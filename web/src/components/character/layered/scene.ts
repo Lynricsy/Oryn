@@ -1,0 +1,346 @@
+/** 把姿势变成一张张要画的部件：从后到前，每张给出「原来的点现在在哪」。怎么画由后端定（`gl.ts`、`flat.ts`）。 */
+import { STAGE } from "../format";
+import type { LayeredPack, LayerPart, Point } from "./format";
+import { type ArmArt, ease, noise, overshoot } from "./motion";
+import { PROPS } from "./props";
+import type { Puppet } from "./puppet";
+
+export type Warp = (x: number, y: number) => Point;
+export interface Quad {
+	alpha?: number;
+	/** 不被台面裁掉。 */
+	free?: boolean;
+	/** 只画在另一个部件盖住的地方（瞳孔不出眼白）：那个部件怎么动，以及这里的点落在它的哪里（0 到 1）。 */
+	within?: { part: string; warp: Warp; uv: Warp };
+}
+export type Paint = (id: string, warp: Warp, quad?: Quad) => void;
+
+/** 角色自己的部件，没有时用播放器自带的道具。 */
+export const partOf = (pack: LayeredPack, id: string): LayerPart | undefined =>
+	pack.parts[id] ?? PROPS[id];
+
+/** 弯曲用的网格，列 × 行；不会变形的一格就够。双手合画的一张要在横向上分开抬。 */
+export const meshOf = (part: LayerPart): Point =>
+	part.mesh ?? (part.bend || part.sheet ? [5, 9] : part.tip ? [8, 8] : [1, 1]);
+
+const RAD = Math.PI / 180;
+const CX = STAGE.width / 2;
+const DESK = STAGE.table;
+const PETALS = 30;
+const { cos, sin } = Math;
+const clamp = (v: number, a = 0, b = 1) => Math.min(b, Math.max(a, v));
+function spin(x: number, y: number, [px, py]: Point, angle: number): Point {
+	const c = cos(angle);
+	const s = sin(angle);
+	return [px + (x - px) * c - (y - py) * s, py + (x - px) * s + (y - py) * c];
+}
+
+export function paintScene(puppet: Puppet, paint: Paint): void {
+	const { pack, time } = puppet;
+	const { rig, parts } = pack;
+	const v = puppet.value.bind(puppet);
+	const turn = (v("headR") + v("lean")) * RAD;
+	const yaw = v("yaw");
+	const pitch = v("pitch");
+	const lean = v("lean");
+
+	/** 跟着身子：越往上动得越多，台面上的一头不动。 */
+	const body = (x: number, y: number, pin = 1): Point => {
+		const up = clamp((DESK - y) / 60) * pin;
+		return [
+			CX + (x + lean * up * 0.9 - CX) * (1 - v("squash") * 0.8),
+			DESK + (y - v("breath") * up - DESK) * (1 + v("squash")) + v("jump"),
+		];
+	};
+	/** 跟着头：越靠前的部件转头时走得越远，看着就有厚度。 */
+	const head = (x: number, y: number, depth: number): Point => {
+		const px = x + yaw * (depth * 3.1 + 1.2);
+		const py = y + pitch * (depth * 2.5 + 1);
+		const [hx, hy] = spin(
+			rig.face[0] +
+				(px - rig.face[0]) * (1 - Math.abs(yaw) * 0.018) +
+				v("headX") +
+				lean * 1.2,
+			py + v("headY"),
+			rig.neck,
+			turn,
+		);
+		return body(hx, hy);
+	};
+	const onFace = (x: number, y: number) => head(x, y, 1.1);
+
+	/** 软的部件自己弯了多少。 */
+	const flex = (id: string): Warp => {
+		const part = parts[id];
+		const springs = puppet.sway.get(id);
+		if (!springs || !part) return (x, y) => [x, y];
+		const root = springs[0].x;
+		const extra = springs[1].x - root;
+		if (part.bend) {
+			const { from, to, pow = 0.8 } = part.bend;
+			const dx = to[0] - from[0];
+			const dy = to[1] - from[1];
+			const length2 = dx * dx + dy * dy || 1;
+			return (x, y) => {
+				const u = clamp(
+					((x - from[0]) * dx + (y - from[1]) * dy) / length2,
+					0,
+					1.25,
+				);
+				return spin(x, y, from, (root * u ** pow + extra * u * u * 1.3) * RAD);
+			};
+		}
+		const [top, bottom] = part.sheet?.y ?? [0, 1];
+		const length = bottom - top;
+		const wave = part.sheet?.wave ?? 0.7;
+		return (x, y) => {
+			const u = clamp((y - top) / length, 0, 1.2);
+			const ripple = sin(time * 1.05 - u * 2.1 + x * 0.045) * wave * u;
+			const swing = root * u ** 1.4 + extra * u * u * 1.4;
+			return [x - swing * RAD * length + ripple, y];
+		};
+	};
+
+	/** 双手合画的一张：中间的手和杯子整块抬起，不变形；小臂斜着跟上去，肩不动。 */
+	const bothArms = (pose: ArmArt, front: boolean, gone: number) => {
+		const id = `arms:${pose}`;
+		const part = parts[id];
+		if (!part?.tip || !!part.front !== front) return;
+		const [middle] = part.tip;
+		const reach = part.box[2] / 2;
+		const bent = flex(id);
+		const lift = ((v("LY") + v("RY")) / 2) * (part.rise ?? 1);
+		paint(id, (x0, y0) => {
+			const [x, y] = bent(x0, y0);
+			const out = Math.abs(x0 - middle) / reach;
+			return body(x, y + gone * 34 + lift * (1 - ease((out - 0.42) / 0.58)));
+		});
+	};
+	const oneArm = (
+		side: "L" | "R",
+		pose: ArmArt,
+		front: boolean,
+		swing: number,
+	) => {
+		// 没画过的姿势退回平时那只
+		const id = parts[`arm${side}:${pose}`]
+			? `arm${side}:${pose}`
+			: `arm${side}:rest`;
+		const part = parts[id];
+		if (!part?.pivot || !!part.front !== front) return;
+		const shoulder = part.pivot;
+		const wrist = part.tip ?? shoulder;
+		const dx = wrist[0] - shoulder[0];
+		const dy = wrist[1] - shoulder[1];
+		const length2 = dx * dx + dy * dy || 1;
+		const bent = flex(id);
+		const resting = id.endsWith(":rest");
+		const [slideX, slideY, angle] = [
+			v(`${side}X`),
+			v(`${side}Y`),
+			v(`${side}R`),
+		];
+		paint(id, (x0, y0) => {
+			let [x, y] = bent(x0, y0);
+			const along = ease(
+				clamp(((x - shoulder[0]) * dx + (y - shoulder[1]) * dy) / length2) *
+					1.3,
+			);
+			[x, y] = spin(
+				x,
+				y,
+				shoulder,
+				(angle * (0.35 + 0.65 * along) + swing) * RAD,
+			);
+			// 平时袖口搁在台面上：贴着台面的地方少动
+			const loose = resting ? clamp((DESK - y) / 20) : 1;
+			x += slideX * along * (resting ? 0.4 + 0.6 * loose : 1);
+			y += slideY * along * loose;
+			return body(x, y, resting ? 1 - along * 0.92 : 1);
+		});
+	};
+	const arms = (front: boolean) => {
+		for (const side of ["L", "R"] as const) {
+			const { was, now, k } = puppet.arms[side];
+			const done = ease(k);
+			// 换手不淡入淡出：带着动作，在一帧里换掉
+			const shown = was && k < 0.45 ? was : now;
+			const changing = was !== null && k < 1;
+			if (parts[`arms:${shown}`]) {
+				if (side === "L")
+					bothArms(
+						shown,
+						front,
+						changing ? (shown === was ? done : 1 - done) : 0,
+					);
+				continue;
+			}
+			const angleOf = (pose: ArmArt) =>
+				parts[`arm${side}:${pose}`]?.angle ??
+				parts[`arm${side}:rest`]?.angle ??
+				0;
+			const swing =
+				!changing || parts[`arms:${was}`] || parts[`arms:${now}`]
+					? 0
+					: (angleOf(now) - angleOf(was)) *
+						0.5 *
+						(shown === was ? done : done - 1);
+			oneArm(side, shown, front, swing);
+		}
+	};
+
+	const eye = (i: 0 | 1) => {
+		const [ex, base] = rig.eyes[i];
+		const lids = Math.max(0.05, v("lids"));
+		const name = `eye${i}`;
+		const look = puppet.eye;
+		const art = look === "open" || (look === "sad" && !parts[`${name}:sad`]);
+		if (!art || lids < 0.2) {
+			const drawn = art ? `${name}:closed` : `${name}:${look}`;
+			paint(parts[drawn] ? drawn : `${name}:closed`, onFace);
+			return;
+		}
+		// 眨眼：眼白和睫毛往下眼睑压，瞳孔不压，只被裁掉
+		const white: Warp = (x, y) => onFace(x, base + (y - base) * lids);
+		paint(`${name}:white`, white);
+		const box = parts[`${name}:white`]?.box;
+		if (box) {
+			const dx = v("lookX") * (rig.look?.[0] ?? 2.3);
+			const dy = v("lookY") * (rig.look?.[1] ?? 1.7);
+			paint(`${name}:iris`, (x, y) => onFace(x + dx, y + dy), {
+				within: {
+					part: `${name}:white`,
+					warp: white,
+					uv: (x, y) => [
+						(x + dx - box[0]) / box[2],
+						(base + (y + dy - base) / lids - box[1]) / box[3],
+					],
+				},
+			});
+		}
+		const slant = v("browR") * (i ? 1 : -1) * 6 * RAD;
+		paint(`${name}:lash`, (x0, y0) => {
+			const [x, y] = spin(x0, y0, [ex, base - 9], slant);
+			return onFace(x, base + (y - base) * (0.25 + 0.75 * lids));
+		});
+	};
+	const brow = (i: 0 | 1) => {
+		const slant = v("browR") * (i ? 1 : -1) * 11 * RAD;
+		const drawn = `brow${i}:${puppet.eye}`;
+		paint(parts[drawn] ? drawn : `brow${i}`, (x0, y0) => {
+			const [x, y] = spin(x0, y0, rig.brows[i], slant);
+			return onFace(x, y - v("browY"));
+		});
+	};
+	const mouth = () => {
+		const drawn = `mouth:${puppet.mouth}`;
+		const id = partOf(pack, drawn) ? drawn : "mouth:rest";
+		const box = partOf(pack, id)?.box;
+		if (!box) return;
+		// 角色自己的嘴画在原位；公用的那张按中心放过去
+		const [cx, cy] = parts[id]
+			? rig.mouth
+			: [box[0] + box[2] / 2, box[1] + box[3] / 2];
+		const k = 0.55 + 0.45 * overshoot(puppet.mouthK);
+		paint(id, (x, y) =>
+			onFace(
+				rig.mouth[0] + (x - cx) * (0.8 + 0.2 * k),
+				rig.mouth[1] + (y - cy) * k,
+			),
+		);
+	};
+
+	/** 彩纸：一半在角色后面，一半在前面。 */
+	const confetti = (half: 0 | 1) => {
+		const t = v("confetti");
+		if (t < 0 || t > 2900) return;
+		for (let i = half; i < PETALS; i += 2) {
+			const u = (t - (i % 11) * 24 - 160) / 2500;
+			if (u <= 0 || u >= 1) continue;
+			const id = `petal${i % 3}`;
+			const box = partOf(pack, id)?.box;
+			if (!box) continue;
+			const aim = -Math.PI / 2 + (noise(3, i) - 0.5) * 2.7;
+			const reach = (70 + noise(5, i) * 75) * (1 - (1 - u) ** 3);
+			const cx = CX + cos(aim) * reach * 1.35 + sin(u * 7 + i) * 6;
+			const cy = 96 + sin(aim) * reach * 0.95 + 95 * u * u;
+			const size = 0.75 + noise(7, i) * 0.55;
+			const angle = u * (4 + noise(9, i) * 7) * (i % 2 ? 1 : -1);
+			const flip = cos(u * 11 + i * 2);
+			paint(
+				id,
+				(x, y) =>
+					spin(
+						cx + (x - box[0] - box[2] / 2) * size * flip,
+						cy + (y - box[1] - box[3] / 2) * size,
+						[cx, cy],
+						angle,
+					),
+				{ alpha: 1 - ease((u - 0.7) / 0.3), free: true },
+			);
+		}
+	};
+
+	confetti(0);
+	for (const id of pack.order) {
+		if (id === "@armsBack") arms(false);
+		else if (id === "@armsFront") arms(true);
+		else if (id === "@eyes") {
+			eye(0);
+			eye(1);
+		} else if (id === "@brows") {
+			brow(0);
+			brow(1);
+		} else if (id === "@mouth") mouth();
+		else if (id === "@laptop")
+			paint("laptop", (x, y) => body(x, y), { alpha: clamp(v("laptop")) });
+		else {
+			const part = parts[id];
+			if (!part) continue;
+			const bent = flex(id);
+			if (part.on === "stage") paint(id, bent, { free: true });
+			else if (part.on === "head")
+				paint(id, (x, y) => {
+					const at = bent(x, y);
+					return head(at[0], at[1], part.depth ?? 0);
+				});
+			else
+				paint(id, (x, y) => {
+					const at = bent(x, y);
+					return body(at[0], at[1]);
+				});
+		}
+	}
+
+	if (v("sweat") > 0.01) {
+		const u = (time * 0.55) % 1;
+		const [dx, dy] = [rig.face[0] - 171, rig.face[1] - 96];
+		paint(
+			"sweat",
+			(x, y) => head(STAGE.width - x + dx, y + dy + 6 + u * 7, 1),
+			{ alpha: clamp(v("sweat") * (1 - u ** 3) * ease(u * 6)) },
+		);
+	}
+	const floating = (id: string, at: Point, size: number, alpha: number) => {
+		const box = partOf(pack, id)?.box;
+		if (!box || alpha < 0.01) return;
+		const [cx, cy] = [box[0] + box[2] / 2, box[1] + box[3] / 2];
+		paint(id, (x, y) => [at[0] + (x - cx) * size, at[1] + (y - cy) * size], {
+			alpha,
+			free: true,
+		});
+	};
+	for (let i = 0; i < 3; i++) {
+		const rise = (time * 0.3 + i / 3) % 1;
+		floating(
+			"z",
+			[236 + rise * 34 + sin(rise * 7) * 4, 84 - rise * 58],
+			0.45 + rise * 0.75,
+			v("sleepy") * sin(rise * Math.PI),
+		);
+		const u = (time * 1.1 - i * 0.18 + 1) % 1;
+		const hop = u < 0.4 ? sin((u / 0.4) * Math.PI) * 3 : 0;
+		floating("dot", [232 + i * 8, 34 - hop], 1, v("dots") * 0.85);
+	}
+	confetti(1);
+}
