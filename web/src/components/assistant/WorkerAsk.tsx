@@ -69,7 +69,7 @@ export function WorkerAsk({
 			// 数字键与回车只在焦点进到这张卡里时作答，别抢主对话那张的（`state/ask-keys.ts`）
 			data-ask-local=""
 			// 窄栏里标题一行放不下，而要批准的命令常写在标题里：折行显示全，太长时自己滚
-			className="min-w-0 overflow-hidden rounded-lg border border-accent/35 bg-panel [&_[data-dock-card]>div:first-child>h3]:max-h-32 [&_[data-dock-card]>div:first-child>h3]:overflow-y-auto [&_[data-dock-card]>div:first-child>h3]:whitespace-normal [&_[data-dock-card]>div:first-child>h3]:[overflow-wrap:anywhere] [&:not(:focus-within)_[data-ask-digit]]:invisible"
+			className="min-w-0 overflow-hidden rounded-lg border border-accent/35 bg-panel [&_legend]:font-semibold [&_legend_.font-medium]:font-semibold [&_[data-dock-card]>div:first-child>h3]:max-h-32 [&_[data-dock-card]>div:first-child>h3]:overflow-y-auto [&_[data-dock-card]>div:first-child>h3]:whitespace-normal [&_[data-dock-card]>div:first-child>h3]:[overflow-wrap:anywhere] [&:not(:focus-within)_[data-ask-digit]]:invisible"
 		>
 			{head && <div className="min-w-0 border-border border-b">{head}</div>}
 			<OutsideContext value={`/t/${threadId}`}>
@@ -78,6 +78,7 @@ export function WorkerAsk({
 					threadId={threadId}
 					req={req}
 					queued={pending.length - 1}
+					titled={head !== undefined}
 				/>
 			</OutsideContext>
 		</div>
