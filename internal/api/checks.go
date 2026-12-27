@@ -43,43 +43,52 @@ func (s *Server) ListThreadChecks(w http.ResponseWriter, r *http.Request, id api
 	WriteJSON(w, http.StatusOK, apigen.ThreadCheckList{Checks: list})
 }
 
-// StartThreadCheck 对应 `POST threads/{id}/checks`。
-func (s *Server) StartThreadCheck(w http.ResponseWriter, r *http.Request, id apigen.ThreadIDPath) {
+// GetThreadReview 对应 `GET threads/{id}/review`。
+func (s *Server) GetThreadReview(w http.ResponseWriter, r *http.Request, id apigen.ThreadIDPath) {
 	svc, ok := s.checksSvc(w)
 	if !ok {
 		return
 	}
-	var body apigen.StartThreadCheckRequest
+	out, err := svc.Review(r.Context(), id)
+	if err != nil {
+		writeCheckErr(w, err)
+		return
+	}
+	WriteJSON(w, http.StatusOK, out)
+}
+
+// PutThreadReview 对应 `PUT threads/{id}/review`。
+func (s *Server) PutThreadReview(w http.ResponseWriter, r *http.Request, id apigen.ThreadIDPath) {
+	svc, ok := s.checksSvc(w)
+	if !ok {
+		return
+	}
+	var body apigen.ThreadReviewSettings
 	if !decodeJSON(w, r, &body) {
 		return
 	}
-	p := crosscheck.StartParams{Model: body.Model}
-	for _, f := range []struct {
-		dst *string
-		src *string
-	}{{&p.Role, body.Role}, {&p.ThinkingLevel, body.ThinkingLevel}, {&p.Focus, body.Focus}} {
-		if f.src != nil {
-			*f.dst = *f.src
-		}
-	}
-	c, err := svc.Start(r.Context(), id, p)
+	out, err := svc.SetReview(r.Context(), id, body)
 	if err != nil {
 		writeCheckErr(w, err)
 		return
 	}
-	WriteJSON(w, http.StatusCreated, c)
+	WriteJSON(w, http.StatusOK, out)
 }
 
-// CancelThreadCheck 对应 `POST threads/{id}/checks/{checkId}/cancel`。
-func (s *Server) CancelThreadCheck(w http.ResponseWriter, r *http.Request, id apigen.ThreadIDPath, checkID string) {
+// ActOnThreadReview 对应 `POST threads/{id}/review/action`。
+func (s *Server) ActOnThreadReview(w http.ResponseWriter, r *http.Request, id apigen.ThreadIDPath) {
 	svc, ok := s.checksSvc(w)
 	if !ok {
 		return
 	}
-	c, err := svc.Cancel(r.Context(), id, checkID)
+	var body apigen.ThreadReviewActionRequest
+	if !decodeJSON(w, r, &body) {
+		return
+	}
+	out, err := svc.Act(r.Context(), id, body)
 	if err != nil {
 		writeCheckErr(w, err)
 		return
 	}
-	WriteJSON(w, http.StatusOK, c)
+	WriteJSON(w, http.StatusOK, out)
 }

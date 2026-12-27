@@ -48,7 +48,7 @@ func TestPublicEntry(t *testing.T) {
 	raw := `{"type":"custom","id":"r1","parentId":"u0","timestamp":"2026-11-15T00:00:00.000Z","customType":"oryn-model-source","secret":"sk-leak",` +
 		`"data":{"v":1,"source":"startup","model":"openai/gpt-6.1-sol","role":"default","alias":"Cyrene","note":"Nahida"}}`
 	e := transcript.Entry{Seq: 3, File: "a.jsonl", EntryID: "r1", Type: "custom", Payload: json.RawMessage(raw)}
-	pe, ok := publicEntry(keysOf("shr_A"), e)
+	pe, ok := publicEntry(keysOf("shr_A"), nil, e)
 	require.True(t, ok)
 	assert.Equal(t, int64(3), pe.Seq)
 	assert.Equal(t, "r1", pe.EntryID)
@@ -61,12 +61,12 @@ func TestPublicEntry(t *testing.T) {
 	for _, leak := range []string{"Cyrene", "Nahida", "sk-leak", `"default"`} {
 		assert.NotContains(t, string(pe.Payload), leak)
 	}
-	pb, _ := publicEntry(keysOf("shr_B"), e)
+	pb, _ := publicEntry(keysOf("shr_B"), nil, e)
 	assert.NotEqual(t, string(pe.Payload), string(pb.Payload), "不同分享的键不同")
 
 	// manual：没有 role / alias 键
 	man := transcript.Entry{File: "a.jsonl", EntryID: "r2", Type: "custom", Payload: json.RawMessage(`{"type":"custom","customType":"oryn-model-source","data":{"v":1,"source":"manual","model":"p/m"}}`)}
-	pe, ok = publicEntry(keysOf("shr_A"), man)
+	pe, ok = publicEntry(keysOf("shr_A"), nil, man)
 	require.True(t, ok)
 	assert.JSONEq(t, `{"type":"custom","customType":"oryn-model-source","data":{"v":1,"source":"manual","model":"p/m"}}`, string(pe.Payload))
 
@@ -75,19 +75,19 @@ func TestPublicEntry(t *testing.T) {
 		`{"type":"custom","customType":"other","data":{"role":"Mare"}}`,
 		`{"type":"custom","customType":"oryn-model-source","data":{"v":2,"source":"role","model":"p/m","role":"Mare"}}`,
 	} {
-		pe, ok := publicEntry(keysOf("shr_A"), transcript.Entry{File: "a.jsonl", EntryID: "x", Type: "custom", Payload: json.RawMessage(payload)})
+		pe, ok := publicEntry(keysOf("shr_A"), nil, transcript.Entry{File: "a.jsonl", EntryID: "x", Type: "custom", Payload: json.RawMessage(payload)})
 		require.True(t, ok)
 		assert.JSONEq(t, `{"type":"custom"}`, string(pe.Payload), payload)
 	}
 
 	// 子 agent 文件的记录不公开
-	_, ok = publicEntry(keysOf("shr_A"), transcript.Entry{File: "a/task.jsonl", EntryID: "r1", Type: "custom", Payload: json.RawMessage(raw)})
+	_, ok = publicEntry(keysOf("shr_A"), nil, transcript.Entry{File: "a/task.jsonl", EntryID: "r1", Type: "custom", Payload: json.RawMessage(raw)})
 	assert.False(t, ok)
 
 	// 其余条目与 transcript.Public 相同
 	msg := transcript.Entry{File: "a.jsonl", EntryID: "m", Type: "message", Payload: json.RawMessage(`{"type":"message","message":{"role":"user","content":"hi"}}`)}
 	want, _ := transcript.Public(msg)
-	got, ok := publicEntry(keysOf("shr_A"), msg)
+	got, ok := publicEntry(keysOf("shr_A"), nil, msg)
 	require.True(t, ok)
 	assert.Equal(t, want, got)
 }
@@ -111,24 +111,24 @@ func TestPublicModelChange(t *testing.T) {
 		return p["role"]
 	}
 
-	pe, ok := publicEntry(keysOf("shr_A"), mc("Nahida"))
+	pe, ok := publicEntry(keysOf("shr_A"), nil, mc("Nahida"))
 	require.True(t, ok)
 	assert.NotContains(t, string(pe.Payload), "Nahida")
 	assert.Equal(t, keysOf("shr_A").of("Nahida"), roleOf(pe))
 
 	for _, r := range []string{"default", "fallback", "prewalk", "temporary"} {
-		pe, ok := publicEntry(keysOf("shr_A"), mc(r))
+		pe, ok := publicEntry(keysOf("shr_A"), nil, mc(r))
 		require.True(t, ok)
 		assert.Equal(t, r, roleOf(pe), "保留值原样")
 	}
-	pe, ok = publicEntry(keysOf("shr_A"), mc(""))
+	pe, ok = publicEntry(keysOf("shr_A"), nil, mc(""))
 	require.True(t, ok)
 	assert.Nil(t, roleOf(pe), "没有 role 键时不添加")
 
-	pe, ok = publicEntry(keysOf("shr_A"), transcript.Entry{File: "a.jsonl", EntryID: "c2", Type: "model_change", Payload: json.RawMessage(`not json`)})
+	pe, ok = publicEntry(keysOf("shr_A"), nil, transcript.Entry{File: "a.jsonl", EntryID: "c2", Type: "model_change", Payload: json.RawMessage(`not json`)})
 	require.True(t, ok)
 	assert.JSONEq(t, `{"type":"model_change"}`, string(pe.Payload), "坏载荷只留类型")
 
-	_, ok = publicEntry(keysOf("shr_A"), transcript.Entry{File: "a/sub.jsonl", EntryID: "c3", Type: "model_change", Payload: mc("Nahida").Payload})
+	_, ok = publicEntry(keysOf("shr_A"), nil, transcript.Entry{File: "a/sub.jsonl", EntryID: "c3", Type: "model_change", Payload: mc("Nahida").Payload})
 	assert.False(t, ok, "子 agent 文件不公开")
 }

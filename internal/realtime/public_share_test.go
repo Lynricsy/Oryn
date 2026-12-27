@@ -425,3 +425,38 @@ func TestPublicReconnectAfterOffBranchMarkerCrash(t *testing.T) {
 	assert.NotContains(t, got2, "b2")
 	p2.assertClean()
 }
+
+// 分享页开着时退回意见才到：推送里只有意见，没有检查编号、第几轮和给模型的指令。
+func TestPublicCheckBackLive(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	svc := share.New(share.Config{PublicURL: "http://oryn.test"}, e.st, e.svc, e.hub, nil, nil, nil)
+	srv := e.shareServer(svc)
+	const tid = "T-01932f6e-8d1a-7c3b-9f2e-000000000009"
+	require.NoError(t, e.st.Q.CreateThread(ctx, db.CreateThreadParams{Kind: "work", ID: tid, Title: "check", TitleSource: "auto", State: "idle", SessionDir: "/x", CreatedAt: 1, UpdatedAt: 1}))
+	u1 := e.addEntry(tid, "u1", "")
+	require.NoError(t, e.st.Q.SetThreadLeaf(ctx, db.SetThreadLeafParams{LeafEntryID: &u1.EntryID, ID: tid}))
+	sh, err := svc.Create(ctx, tid, share.CreateParams{Mode: apigen.ShareModeLive})
+	require.NoError(t, err)
+	p, _, err := dialPublic(t, srv, "slug="+sh.Slug+"&after=0")
+	require.NoError(t, err)
+	collectBackfill(p)
+
+	parent := "u1"
+	text := "[Oryn check chk_live · round 1 · automatic]\nAnother model checked your work.\n\n1. 少了响应头 (src/a.ts:88)\n   两条路径都没有\n"
+	payload, err := json.Marshal(map[string]any{"type": "message", "id": "b1", "parentId": parent, "message": map[string]any{"role": "user", "content": text}})
+	require.NoError(t, err)
+	seq, err := e.st.Q.UpsertEntry(ctx, db.UpsertEntryParams{ThreadID: tid, File: "s.jsonl", EntryID: "b1", ParentID: &parent, Type: "message", Payload: payload})
+	require.NoError(t, err)
+	b1 := threads.Entry{Seq: seq, File: "s.jsonl", EntryID: "b1", ParentID: &parent, Type: "message", Payload: payload}
+	e.hub.Entries(tid, []threads.Entry{b1}, &b1.EntryID, seq)
+
+	got := p.next(func(m msg) bool { return m.Type == "entries" })
+	require.Len(t, got.Entries, 1)
+	assert.Equal(t, "custom_message", got.Entries[0].Type)
+	raw := string(got.Entries[0].Payload)
+	assert.Contains(t, raw, "少了响应头")
+	for _, gone := range []string{"chk_live", "round 1", "Oryn check", "checked your work"} {
+		assert.NotContains(t, raw, gone)
+	}
+}

@@ -36,6 +36,7 @@ ORDER BY s.name;
 -- name: UpdateSpace :execrows
 UPDATE spaces SET name = @name, goal = @goal,
     icon = CASE WHEN CAST(@set_icon AS BOOLEAN) THEN @icon ELSE icon END, project_id = @project_id, notify_level = COALESCE(sqlc.narg('notify_level'), notify_level),
+    review_mode = COALESCE(sqlc.narg('review_mode'), review_mode),
     archived_at = @archived_at,
     updated_at = @updated_at
 WHERE id = @id;

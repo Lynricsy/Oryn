@@ -241,6 +241,10 @@ type Service struct {
 	reported []db.ThreadReport
 	// recheck 是有非 tagged 登记、上次 RecoveredOutcomeMatch 为 !ok 的线程：条目入库后重查（契约 C1.7）。
 	recheck map[string]bool
+	// held 是做完了、等换人查结束再报的终态（登记代号 → 结局）；重启后没有，改从会话记录里找。
+	held map[string]*heldTurn
+	// reviews 是换人查（SetReviews 设置）。
+	reviews Reviews
 	// spaceMailDue 为真时可能有给 Space 协调对话的消息可投（spacemsg.go）；启动时与每分钟也置真。spaceSending 是对话 → 已投出、
 	// 回合还没结束的那条，由 repMu 保护。
 	spaceMailDue atomic.Bool
@@ -308,7 +312,7 @@ func New(cfg Config, st *store.Store, th *threads.Service, o *orbs.Service, host
 	}
 	s := &Service{
 		cfg: cfg, st: st, search: search.New(st), th: th, orbs: o, host: host, sched: sched,
-		lim: newLimiter(), questions: map[string]string{}, armed: map[string]uint64{}, spaceSending: map[string]string{}, recheck: map[string]bool{},
+		lim: newLimiter(), questions: map[string]string{}, armed: map[string]uint64{}, spaceSending: map[string]string{}, recheck: map[string]bool{}, held: map[string]*heldTurn{},
 		unread: map[string]bool{}, catching: map[string]bool{},
 		wake: make(chan struct{}, 1), confirmers: map[string]confirmExec{}, spareKick: make(chan struct{}, 1),
 		bootID: ids.New("boot"), bootedAt: cfg.Now().UnixMilli(), mcpTools: orbs.NewMCPToolCache(),

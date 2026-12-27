@@ -41,7 +41,7 @@ export function ModelPickerPopover({
 			align={align}
 			onClose={onClose}
 			bare
-			maxHeight={480}
+			maxHeight={504}
 			className="w-[720px] overflow-hidden"
 		>
 			{/* 非模态对话框语义：读屏与测试都能按标题找到它（窄屏抽屉本身就是同名对话框） */}
@@ -49,7 +49,7 @@ export function ModelPickerPopover({
 				role="dialog"
 				aria-label={title}
 				data-testid={testId}
-				className="flex h-[460px] min-h-0 shrink"
+				className="flex h-[460px] min-h-0 shrink has-data-tall:h-[484px]"
 			>
 				{children}
 			</div>

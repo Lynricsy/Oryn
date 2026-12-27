@@ -1,8 +1,8 @@
 -- One thread's work checked by another model in a throwaway environment.
 
 -- name: InsertThreadCheck :exec
-INSERT INTO thread_checks (id, thread_id, state, role, model, thinking_level, focus, created_at)
-VALUES (@id, @thread_id, 'preparing', @role, @model, @thinking_level, @focus, @created_at);
+INSERT INTO thread_checks (id, thread_id, state, role, model, thinking_level, focus, cycle, role_alias, created_at)
+VALUES (@id, @thread_id, 'preparing', @role, @model, @thinking_level, @focus, @cycle, @role_alias, @created_at);
 
 -- name: GetThreadCheck :one
 SELECT * FROM thread_checks WHERE id = @id;
