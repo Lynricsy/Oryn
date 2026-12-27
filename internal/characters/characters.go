@@ -377,7 +377,7 @@ func (s *Service) collect(id string, p *Pack, files map[string][]byte) (still st
 		sum := sha256.Sum256(data)
 		sha := hex.EncodeToString(sum[:])
 		portrait := name == p.Avatar.Head || name == p.Avatar.Small
-		if seen[sha] && !portrait {
+		if seen[sha] && (!portrait || portraits[sha] != nil) {
 			return sha, nil
 		}
 		im, err := checkImage(name, data)

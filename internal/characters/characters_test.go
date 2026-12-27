@@ -254,6 +254,7 @@ func TestRejects(t *testing.T) {
 		"缺部件":      {edit: func(m map[string]any) { delete(m["parts"].(map[string]any), "body") }, want: `"body" is missing`},
 		"少一个位置":    {edit: func(m map[string]any) { m["order"] = []string{"body"} }, want: "is missing"},
 		"没写眼睛在哪":   {edit: func(m map[string]any) { m["rig"].(map[string]any)["eyes"] = [][]int{{150, 110}} }, want: "rig.eyes is missing"},
+		"位置只写一个数":  {edit: func(m map[string]any) { m["rig"].(map[string]any)["neck"] = []int{170} }, want: "exactly two numbers"},
 		"没排身体":     {edit: func(m map[string]any) { m["order"] = slots }, want: "body is missing"},
 		"旧格式":      {edit: func(m map[string]any) { m["v"] = 1 }, want: "format version"},
 		"没给的图":     {files: map[string][]byte{"head": good["head"]}, want: "not provided"},

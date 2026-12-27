@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"image"
 	_ "image/png"
@@ -39,6 +40,19 @@ const (
 )
 
 type point [2]float64
+
+// UnmarshalJSON 要求正好两个数：标准库会把少写的补成 0。
+func (p *point) UnmarshalJSON(raw []byte) error {
+	var v []float64
+	if err := json.Unmarshal(raw, &v); err != nil {
+		return err
+	}
+	if len(v) != len(p) {
+		return errors.New("a point needs exactly two numbers")
+	}
+	copy(p[:], v)
+	return nil
+}
 
 type spring struct {
 	Soft *float64 `json:"soft,omitempty"`
