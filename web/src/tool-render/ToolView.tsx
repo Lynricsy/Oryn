@@ -50,7 +50,7 @@ import { isAbortedResult, isRecord, replaceTabs, stripAnsi } from "./util";
 import "./tool-render.css";
 
 /** 工具图标：键是 `registry.ts` 的注册名，同一渲染器的别名共用图标；未列出的名字用 wrench。 */
-const TOOL_ICON: Record<string, IconName> = {
+export const TOOL_ICON: Record<string, IconName> = {
 	read: "fileText",
 	write: "filePlus",
 	edit: "edit",

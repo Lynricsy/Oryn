@@ -1,1 +1,1 @@
-0194_bot_character.sql
+0196_characters.sql

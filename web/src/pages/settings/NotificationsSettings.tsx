@@ -1269,7 +1269,8 @@ function SummaryGroup(): ReactNode {
 				<GroupRow
 					icon="sparkle"
 					title={t("notifySettings.summary.label")}
-					tip={t("notifySettings.summary.hint")}
+					tip={t("notifySettings.summary.tip")}
+					meta={t("notifySettings.summary.hint")}
 					trailing={
 						settings.isPending ? (
 							<Spinner />
