@@ -1,6 +1,7 @@
 package orbs
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -14,6 +15,9 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/link"
+	"github.com/Lynricsy/Oryn/internal/secrets"
+	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/store/storetest"
 )
 
 // 检查环境的连接：只放行 agent 自己要用的，能碰到主人别的东西的请求与流都拒绝，且不断开连接。
@@ -89,4 +93,32 @@ func TestFilterCheckMCP(t *testing.T) {
 		require.NoError(t, err)
 		assert.NotContains(t, string(raw), "deploy")
 	}
+}
+
+// 主人定的：检查环境拿到的环境变量和密钥与做事的环境一样，标了「保密」的也给。
+func TestCheckOrbGetsProjectEnv(t *testing.T) {
+	ctx := t.Context()
+	st := storetest.Open(t, ctx, t.TempDir())
+	t.Cleanup(func() { _ = st.Close() })
+	box, err := secrets.New(bytes.Repeat([]byte{7}, 32))
+	require.NoError(t, err)
+	vault := secrets.NewVault(st, box)
+	prj := "prj_01"
+	require.NoError(t, st.Q.CreateProject(ctx, db.CreateProjectParams{ID: prj, Name: "shop", CreatedAt: 1, UpdatedAt: 1}))
+	_, err = vault.Put(ctx, "GLOBAL_KEY", secrets.ModeEnv, "global-0123456789", nil)
+	require.NoError(t, err)
+	_, err = vault.PutProject(ctx, prj, "PAY_KEY", secrets.ModeEnv, "pay-0123456789", true)
+	require.NoError(t, err)
+	_, err = vault.PutProject(ctx, prj, "REGION", secrets.ModeEnv, "eu", false)
+	require.NoError(t, err)
+
+	d := &DefaultSetup{Store: st, Vault: vault}
+	work, err := d.Plan(ctx, db.Orb{ID: "orb-w", ProjectID: &prj})
+	require.NoError(t, err)
+	check, err := d.Plan(ctx, db.Orb{ID: "orb-c", ProjectID: &prj, CheckOnly: true})
+	require.NoError(t, err)
+	assert.Equal(t, "pay-0123456789", check.Params.Env["PAY_KEY"])
+	assert.Equal(t, "global-0123456789", check.Params.Env["GLOBAL_KEY"])
+	assert.Equal(t, "eu", check.Params.Env["REGION"])
+	assert.Equal(t, work.Params.Env, check.Params.Env)
 }
