@@ -51,7 +51,7 @@ export function useDockNotes(bodyRef: RefObject<HTMLElement | null>): Notes {
 				}
 				if (
 					el.matches(
-						"[data-dock-queue], [data-testid=dock-aside], [data-status-line], [data-dock-decision]",
+						"[data-dock-queue], [data-testid=dock-aside], [data-status-line], [data-dock-desktop], [data-dock-decision]",
 					)
 				)
 					continue;

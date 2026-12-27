@@ -8029,6 +8029,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/rooms/{id}/members/{botId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 房间 id（`room_<ULID>`）或 8 位短 id */
+                id: components["parameters"]["RoomIdPath"];
+                botId: components["schemas"]["BotId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * 改一个成员的「自动回复」
+         * @description 从下一行发言起生效，已经叫醒的回合照常跑完。已归档的房间 → 409 `room_archived`；房间不存在，或它不是在场的成员 →
+         *     404 `not_found`。有变化时广播 `rooms.changed`。
+         */
+        patch: operations["updateRoomMember"];
+        trace?: never;
+    };
     "/api/v1/rooms/{id}/messages": {
         parameters: {
             query?: never;
@@ -16779,6 +16804,11 @@ export interface components {
             inactiveReason?: "removed" | "bot_archived";
             /** @description 正在跑本房间的回合 */
             working: boolean;
+            /** @description 没有点名时要不要考虑叫它回应；关掉后只有 `@` 它、`@所有人` 或回复它的帖才叫醒它。新成员为 true */
+            autoReply: boolean;
+        };
+        RoomMemberUpdate: {
+            autoReply: boolean;
         };
         RoomList: {
             /** @description 最近活跃的在前 */
@@ -18492,6 +18522,8 @@ export interface components {
              * @description 这一轮的正文字数，过程与工具调用不算；每条消息最多算 6000
              */
             chars: number;
+            /** @description 这一轮用改文件的工具改过文件（命令行里改的看不出来） */
+            edited: boolean;
             /**
              * @description 这一轮没做完：最后一条回复是出错或被停下的
              * @enum {string}
@@ -36598,6 +36630,35 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["RoomMembersInput"];
+            };
+        };
+        responses: {
+            /** @description 改后的房间 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Room"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    updateRoomMember: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 房间 id（`room_<ULID>`）或 8 位短 id */
+                id: components["parameters"]["RoomIdPath"];
+                botId: components["schemas"]["BotId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RoomMemberUpdate"];
             };
         };
         responses: {

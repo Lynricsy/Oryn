@@ -149,7 +149,7 @@ function CardFrame({
 						{mark}
 					</span>
 					<div className="flex min-w-0 flex-1 flex-col gap-0.5">
-						<div className="line-clamp-3 font-semibold text-sm leading-5 [overflow-wrap:anywhere]">
+						<div className="font-semibold text-sm leading-5 [overflow-wrap:anywhere]">
 							{title}
 						</div>
 						{meta && (

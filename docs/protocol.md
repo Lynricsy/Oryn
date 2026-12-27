@@ -2722,12 +2722,12 @@ M52 起它有 `create_thread.files`，规则同上（本对话的文件与共享
 
 ## 对话目录
 
-按提问分段的滚动条（长对话）的数据源：`GET /api/v1/threads/{id}/outline` -> `ThreadOutline{turns: {entryId, seq, at?, text, chars, stopped?}[]}`，实现在 `internal/search/outline.go`。
+按提问分段的滚动条、手机上的回翻把手与「我的提问」列表的数据源：`GET /api/v1/threads/{id}/outline` -> `ThreadOutline{turns: {entryId, seq, at?, text, chars, edited, stopped?}[]}`，实现在 `internal/search/outline.go`。
 
 - 范围：该线程活动分支上主人的提问，按 `seq` 升序一次给全；回退后舍弃的分支不算。连着发的几条算一次，取第一条。
 - 自动消息（别的线程、协调者、定时任务、omp 注入等，口径同网页的 `parseAutoMessage`）不算提问，正文不出现在结果里，只计入所在那一轮的字数。以 `[Oryn ` 或 `[Oryn] ` 开头的一律当自动消息，比网页判得宽：主人自己这样开头打的字只是不进目录。
 - `text` 是主人写的话，最多 240 字：附件块、改稿块、视图回执的外壳与包成块的粘贴都去掉；密钥只有引用，与条目里一致。
-- `chars` 只数正文（一条最多算 6000），滚动条按它定各段长短；`stopped` 看这一轮最后一条回复的 `stopReason`。
+- `chars` 只数正文（一条最多算 6000），滚动条按它定各段长短；`edited` 只认成功的 `edit` / `write`（写 `agent://` 这类地址不算）与应用了的 `ast_edit` 预览，命令行里改的看不出来；`stopped` 看这一轮最后一条回复的 `stopReason`。
 - 尾部开窗（`windowStart > 0`）时 Web 才取它（每份转录、每条分支取一次，往前翻页不重取），用来画出、预览和跳到没加载的部分；已加载的部分由转录自己算。
 - 只给主人与有线程读权限的助手，分享页没有对应接口。线程不存在 -> 404 `not_found`；超过 2 秒 -> 503 `search_timeout`，带 `Retry-After`。
 
@@ -5271,6 +5271,7 @@ M45 起归档还会 park 它在共享电脑上的屏；M46 起它离开所在的
 |`PATCH /api/v1/rooms/{id}`|`updateRoom`|`RoomUpdate{name?, topic?}`：省略的不变，`topic` 空串即清除 → `Room`|
 |`POST /api/v1/rooms/{id}/archive`|`archiveRoom`|→ `Room`。取消进行中的触发，已在跑的成员回合照常结束|
 |`POST /api/v1/rooms/{id}/unarchive`|`unarchiveRoom`|→ `Room`|
+|`PATCH /api/v1/rooms/{id}/members/{botId}`|`updateRoomMember`|`{autoReply}`：没点名时要不要考虑叫它，新成员为 `true`；下一行发言起生效。不是在场成员 → 404 `not_found`；已归档 → 409 `room_archived`。返回 `Room`|
 |`PUT /api/v1/rooms/{id}/members`|`putRoomMembers`|`RoomMembersInput{botIds[]}`，替换后的全部成员 → `Room`|
 |`GET /api/v1/rooms/{id}/messages?limit=&cursor=`|`listRoomMessages`|`RoomMessagePage{items, nextCursor?}`，从新到旧。`limit` 1–500（缺省 100）；`cursor` 是上一页的 `nextCursor`（那一页最旧一行的 seq），只返回 seq 更小的行。本页满且最旧一行的 seq 大于 1 时给出 `nextCursor`|
 |`POST /api/v1/rooms/{id}/messages`|`postRoomMessage`|`RoomPost{text, replyToSeq?}` → 201 `RoomMessage`。正文 1–8000 字符、不能全是空白，`replyToSeq` 须是本房间的行。每次发言开一个新触发；活跃成员不足 2 个时照样写入，但不唤醒任何人|
@@ -5362,7 +5363,7 @@ M45 起归档还会 park 它在共享电脑上的屏；M46 起它离开所在的
 
 ### 判官（`rooms.Judge`，R1）
 
-- open 行由判官挑应答者。候选 = 活跃且不是作者的成员；候选为空时不调用。
+- open 行由判官挑应答者。候选 = 活跃、不是作者、开着「自动回复」（`room_members.auto_reply`，`0195_room_auto_reply.sql`）的成员；候选为空时不调用。
 - 模型：`gate.JudgeRole`（`judge`）走 `smol` → `default` 回落链（`gate.ResolveModels` 新增的分支，guard 链不变）。
 - 调用经 `gate.Caller`：与守门人共用上游解析（`relayroute` 注入凭据）与协议选择。用量不进 `usage_records`，模型与延迟记在该行的 `audience.judge` 上。
 - 输入：
@@ -5372,7 +5373,7 @@ M45 起归档还会 park 它在共享电脑上的屏；M46 起它离开所在的
 - 强制工具 `pick_responders(memberIds[])`：`memberIds` 的枚举就是候选 id，空列表合法；不在候选里的 id 丢弃，结果按候选顺序去重。
 - 单次调用 20 秒、整体 30 秒。第一个模型失败时换回落链的下一个，至多换一次；整体超时后不再换。
 - 失败（未配置、没有同意、超时、出错、判官没接上）：
-  - 主人的 open 行唤醒全部活跃的非作者成员，`fallback = everyone`；
+  - 主人的 open 行唤醒全部候选，`fallback = everyone`；
   - Bot 的 open 行谁也不唤醒，`fallback = none`；
   - 原因写进 `audience.judge.error`（≤500 字）。
 - 判官在房间锁外调用，算完写回该行：`audience = {kind, named?, judge?: {picked, model?, latencyMs, error?}, fallback?, woke}`，`woke` 是这一行实际唤醒的成员。
@@ -5966,7 +5967,7 @@ Only what you post with say_in_room (room "<短 id>") is seen by the room; your 
 - 不参与普通录制「保留 20 个」的轮转，靠控制面存库或丢弃后的 `demo/delete` 删除；没被取走的一次在下一次 `demo/start` 时删除；超过上限或存库失败的留在电脑上。
 - 存进文件库的视频由主人在文件库里删。
 
-**Web**（Bot 电脑页）：页头「录一段演示」先弹确认（会接管这块屏、录下这块屏上的全部操作包括输入、最长 10 分钟），确认后调 `demo/start`；录制中按 `control.demo.startedAt` 显示红点与计时；「停止」调 `demo/stop`；`control.demo` 变成 `stopped` 时自动取走一次。结果条两个按钮：「让 X 学成技能」在这个 Bot 主线以主人身份发入口一的固定消息，视频（`fileId`）作附件，Bot 忙时排队；「丢弃」删除文件库里的视频。
+**Web**（Bot 右侧栏里它的电脑）：顶栏「录一段演示」先弹确认（会接管这块屏、录下这块屏上的全部操作包括输入、最长 10 分钟），确认后调 `demo/start`；录制中按 `control.demo.startedAt` 显示红点与计时；「停止」调 `demo/stop`；`control.demo` 变成 `stopped` 时自动取走一次。结果条两个按钮：「让 X 学成技能」在这个 Bot 主线以主人身份发入口一的固定消息，视频（`fileId`）作附件，Bot 忙时排队；「丢弃」删除文件库里的视频。
 
 ### 导入导出（`internal/bots/importer`）
 

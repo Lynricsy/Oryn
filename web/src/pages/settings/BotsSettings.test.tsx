@@ -397,7 +397,7 @@ describe("设置 → Bots", () => {
 		expect(await screen.findByText("就绪")).toBeInTheDocument();
 		expect(screen.getByRole("link", { name: "打开" })).toHaveAttribute(
 			"href",
-			`/assistant/b/${M44_IDS.researcher}/computer`,
+			`/assistant/b/${M44_IDS.researcher}?computer=1`,
 		);
 
 		// 改回共享：原来的独立电脑没删，显示 note
@@ -407,7 +407,7 @@ describe("设置 → Bots", () => {
 			await screen.findByText(/原来的独立电脑没有删除/),
 		).toBeInTheDocument();
 
-		// 不用电脑：不再链到电脑页
+		// 不用电脑：不再给链接
 		fireEvent.click(choice("none"));
 		await waitFor(() => expect(binds()).toHaveLength(3));
 		expect(await screen.findByText("这个 Bot 不用电脑")).toBeInTheDocument();

@@ -138,13 +138,13 @@ describe("attention 规则", () => {
 		).toEqual(["confirm"]);
 	});
 
-	it("深链：电脑屏上的请求到电脑页、worker 到线程页、其余到对话（专职 Bot 的主线是它的落地页）", () => {
+	it("深链：电脑屏上的请求到它的电脑、worker 到线程页、其余到对话（专职 Bot 的主线是它的落地页）", () => {
 		expect(waitingHref(w({ kind: "desktop_ask" }), undefined)).toBe(
-			"/assistant/computer",
+			"/assistant/b/bot_primary?computer=1",
 		);
 		expect(
 			waitingHref(w({ kind: "desktop_ask", botId: "bot_r" }), undefined),
-		).toBe("/assistant/b/bot_r/computer");
+		).toBe("/assistant/b/bot_r?computer=1");
 		expect(waitingHref(w({ kind: "worker", threadId: "T-9" }), undefined)).toBe(
 			"/t/T-9",
 		);
