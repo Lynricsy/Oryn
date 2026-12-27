@@ -26,25 +26,37 @@ const msg = (
 });
 
 describe("timelineRows", () => {
-	it("作者切换才出头行；同作者 6px、换作者 12px，首行 0", () => {
+	it("同一个人连着说的归成一串：头像只画一次、角按位置收；卡片与单个媒体把一串断开", () => {
 		const rows = timelineRows([
 			msg(1, { authorKind: "system", kind: "system" }),
 			msg(2, { authorKind: "owner" }),
 			msg(3, { authorKind: "bot", botId: "bot_a" }),
-			msg(4, { authorKind: "bot", botId: "bot_a", kind: "card" }),
-			msg(5, { authorKind: "bot", botId: "bot_b" }),
-			msg(6, { authorKind: "owner" }),
-			msg(7, { authorKind: "owner" }),
+			msg(4, { authorKind: "bot", botId: "bot_a" }),
+			msg(5, { authorKind: "bot", botId: "bot_a" }),
+			msg(6, { authorKind: "bot", botId: "bot_a", kind: "card" }),
+			msg(7, {
+				authorKind: "bot",
+				botId: "bot_a",
+				text: "![走势](<~/library/a.png>)",
+			}),
+			msg(8, { authorKind: "bot", botId: "bot_b" }),
+			msg(9, { authorKind: "owner" }),
+			msg(10, { authorKind: "owner" }),
 		]);
-		expect(rows.map((r) => [r.msg.seq, r.head, r.gap])).toEqual([
-			[1, true, 0],
-			[2, true, 12],
-			[3, true, 12],
-			[4, false, 6],
-			[5, true, 12],
-			[6, true, 12],
-			[7, false, 6],
-		]);
+		expect(rows.map((r) => [r.msg.seq, r.head, r.gap, r.run, r.media])).toEqual(
+			[
+				[1, true, 0, undefined, null],
+				[2, true, 18, "single", null],
+				[3, true, 18, "first", null],
+				[4, false, 3, "middle", null],
+				[5, false, 3, "last", null],
+				[6, false, 10, "single", null],
+				[7, false, 10, "single", "image"],
+				[8, true, 18, "single", null],
+				[9, true, 18, "first", null],
+				[10, false, 3, "last", null],
+			],
+		);
 	});
 });
 

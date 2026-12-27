@@ -9,6 +9,7 @@
  * 请求带 `screen`，4409 提示电脑不支持分屏，换屏即重建会话。
  * 假会话照 noVNC 1.7 的画布行为：tabIndex=-1、focusOnClick 时 mousedown / touchstart 抢焦点、keydown 全部 preventDefault。
  */
+
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
 	act,
@@ -18,6 +19,7 @@ import {
 	waitFor,
 	within,
 } from "@testing-library/react";
+import type { ComponentProps } from "react";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Orb, Schemas, Thread } from "../../api/client";
@@ -1561,7 +1563,11 @@ describe("OrbDesktop 按屏（M45）", () => {
 		} as unknown as Orb;
 	}
 
-	function view(orb: Orb, shown: string) {
+	function view(
+		orb: Orb,
+		shown: string,
+		more: Partial<ComponentProps<typeof OrbDesktop>> = {},
+	) {
 		return (
 			<QueryClientProvider
 				client={
@@ -1569,7 +1575,13 @@ describe("OrbDesktop 按屏（M45）", () => {
 				}
 			>
 				<MemoryRouter>
-					<OrbDesktop orb={orb} screen={shown} onWake={async () => {}} />
+					<OrbDesktop
+						orb={orb}
+						screen={shown}
+						onWake={async () => {}}
+						onAnswerAsk={async () => true}
+						{...more}
+					/>
 					<ConfirmHost />
 				</MemoryRouter>
 			</QueryClientProvider>
@@ -1613,7 +1625,8 @@ describe("OrbDesktop 按屏（M45）", () => {
 		);
 	});
 
-	it("没有作答入口（助手的电脑页）且持有控制：请求的「完成」「跳过」不可用，仍有单独的「交还」", async () => {
+	it("Bot 右侧栏里：谁在操作写成一行，不出横幅；请求写原因，「完成」作答并交还", async () => {
+		const answer = vi.fn(async () => true);
 		render(
 			view(
 				sharedOrb("ready", {
@@ -1625,20 +1638,26 @@ describe("OrbDesktop 按屏（M45）", () => {
 							threadId: "T-bot",
 							requestId: "req-12",
 							kind: "sign_in",
-							reason: "登录",
+							reason: "登录 GitHub 测试号",
 						},
 					},
 				}),
 				SHORT,
+				{ rail: { fill: false }, onAnswerAsk: answer },
 			),
 		);
-		const banner = screen.getByTestId("desktop-ask");
-		expect(
-			within(banner).getByRole("button", {
+		expect(screen.queryByTestId("desktop-ask")).toBeNull();
+		const who = screen.getByTestId("desktop-who");
+		expect(who).toHaveTextContent("登录 GitHub 测试号");
+		fireEvent.click(
+			within(who).getByRole("button", {
 				name: i18n.t("deskPanel.control.done"),
 			}),
-		).toBeDisabled();
-		fireEvent.click(within(banner).getByTestId("desktop-release"));
+		);
+		expect(answer).toHaveBeenCalledWith(
+			expect.objectContaining({ requestId: "req-12" }),
+			"完成",
+		);
 		await waitFor(() =>
 			expect(
 				requests.find((r) => r.path.endsWith("/desktop/control")),
@@ -1647,6 +1666,45 @@ describe("OrbDesktop 按屏（M45）", () => {
 				body: { action: "release" },
 			}),
 		);
+	});
+
+	it("从侧栏放大到触屏全屏页：请求和「完成」「跳过」还在", () => {
+		vi.stubGlobal(
+			"matchMedia",
+			vi.fn((q: string) => ({
+				matches: q === "(pointer: coarse)",
+				addEventListener: () => {},
+				removeEventListener: () => {},
+			})),
+		);
+		const ask = {
+			threadId: "T-asker",
+			requestId: "req-13",
+			kind: "code",
+			reason: "输入短信验证码",
+		};
+		render(
+			view(
+				sharedOrb("ready", {
+					...READY,
+					control: { state: "ask", userHeld: true, ask },
+				} as typeof READY),
+				SHORT,
+				{ rail: { fill: true }, onBack: () => {} },
+			),
+		);
+		act(() => last().h.onStatus("connected"));
+		expect(screen.getByTestId("desktop-panel")).toHaveAttribute(
+			"data-immersive",
+		);
+		const banner = screen.getByTestId("desktop-ask");
+		expect(banner).toHaveTextContent("输入短信验证码");
+		expect(
+			within(banner).getByRole("button", {
+				name: i18n.t("deskPanel.control.done"),
+			}),
+		).toBeEnabled();
+		vi.unstubAllGlobals();
 	});
 
 	it("非 main 屏 4409：提示电脑不支持分屏，不重试", () => {

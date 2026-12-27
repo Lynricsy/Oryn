@@ -385,7 +385,7 @@ export const featureScenarios: Scenario[] = [
 			await d.page.keyboard.press("Escape");
 
 			if (d.touch) await openTab(d, "对话");
-			await runCommand(d, "按文件名打开文件");
+			await runCommand(d, "打开文件");
 			const dialog = d.page.getByRole("dialog");
 			// 结果没回来时点击不生效：先等到至少两条，输入后再等列表换成这次查询的结果（只剩一条）才点
 			const options = dialog.getByRole("option");
@@ -396,7 +396,7 @@ export const featureScenarios: Scenario[] = [
 			await d.page.getByText("needle-in-file").first().waitFor();
 
 			if (d.touch) await openTab(d, "对话");
-			await runCommand(d, "在项目里搜索内容");
+			await runCommand(d, "搜索项目内容");
 			await dialog.locator("input").first().fill("needle-in");
 			await dialog.getByText("needle.txt").first().waitFor();
 		},
