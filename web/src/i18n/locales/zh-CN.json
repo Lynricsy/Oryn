@@ -4229,12 +4229,12 @@
 			"model": "模型",
 			"dimensions": "维度",
 			"apiKey": "API key",
-			"keySet": "已设置，留空不变",
 			"keyUnset": "未设置",
 			"keyEmpty": "粘贴 API key",
 			"clearKey": "删除已保存的 key",
 			"dimensionsInvalid": "维度必须是正整数。",
-			"keyTip": "key 加密保存，不会显示，只发给你填的这个地址"
+			"keyTip": "key 加密保存，不会显示，只发给你填的这个地址",
+			"keyKeep": "已设置（留空保留）"
 		},
 		"browse": {
 			"title": "浏览",
@@ -4350,7 +4350,6 @@
 				"baseUrl": "地址",
 				"model": "模型",
 				"apiKey": "key",
-				"keySet": "已设置，留空不变",
 				"keyUnset": "未设置",
 				"keyKeep": "已设置（留空保留）",
 				"keyEmpty": "粘贴 key",
@@ -4437,7 +4436,7 @@
 				"more": "加载更早的",
 				"count_one": "{{count}} 项改动",
 				"count_other": "{{count}} 项改动",
-				"hint": "忘掉和排除时删掉的原文找不回来",
+				"hint": "记录保留 90 天",
 				"by": {
 					"daily": "每日整理",
 					"owner": "你",
@@ -4468,8 +4467,7 @@
 					"kept": "保留没有可撤的",
 					"other": "不能撤销"
 				},
-				"pinBefore": "固定刷新前的版本",
-				"tip": "记录保留 90 天"
+				"pinBefore": "固定刷新前的版本"
 			},
 			"versions": {
 				"title": "「{{name}}」的历史版本",
@@ -4533,7 +4531,7 @@
 				"empty": "还没有写入任何来源。",
 				"forgetTitle": "按来源遗忘",
 				"forgetConfirm": "遗忘",
-				"forgetBody": "删除「{{name}}」写入助手记忆的全部 {{n}} 块内容。受影响的主题在刷新完成前不进入注入。工作线程连同副本以后不再进助手记忆，项目记忆不受影响。",
+				"forgetBody": "删除「{{name}}」写入助手记忆的全部 {{n}} 块内容，原文找不回来。受影响的主题在刷新完成前不进入注入。工作线程连同副本以后不再进助手记忆，项目记忆不受影响。",
 				"missing": "线程已删除",
 				"kind": {
 					"conv": "助手对话",
@@ -4561,7 +4559,9 @@
 				"remove": "取消排除",
 				"restoreTitle": "恢复已忘掉的线程「{{name}}」？",
 				"restoreBody": "项目记忆和助手记忆都重新开始记：整段旧对话会重新写进来，并发给记忆用的模型供应商（正在运行的 agent 重启后才开始写）。\n如果这条线程还列着「不进助手记忆」，助手记忆仍然不记，要再取消那一条。\n只恢复这一条，副本要各自取消。",
-				"tip": "从记忆里忘掉的线程也在这里，取消后项目记忆也恢复；副本要各自取消"
+				"tip": "从记忆里忘掉的线程也在这里，取消后项目记忆也恢复；副本要各自取消",
+				"projectTitle": "把项目「{{name}}」排除在助手记忆外？",
+				"projectBody": "它写进助手记忆的内容会全部删掉，原文找不回来，以后也不再写入。项目记忆和对话不受影响。"
 			},
 			"explicit": {
 				"title": "明确记忆",
@@ -9154,7 +9154,10 @@
 				"changed": "（已更改）",
 				"redacted": "密钥类的值已打码"
 			}
-		}
+		},
+		"ownerMemoryExcludeTitle": "这个对话不进助手记忆？",
+		"ownerMemoryExcludeBody": "它写进助手记忆的内容会全部删掉，原文找不回来，以后也不再写入。对话本身不受影响。",
+		"ownerMemoryExcludeAction": "排除"
 	},
 	"library": {
 		"title": "文件库",
@@ -12079,8 +12082,7 @@
 			"clientId": "Client ID",
 			"clientSecret": "Client Secret",
 			"optional": "可选",
-			"secretSet": "已设置",
-			"secretKeep": "留空保留原值",
+			"secretKeep": "已设置（留空保留）",
 			"clearHint": "清空 Client ID 并保存即清除登记，改用 mcp.json 的 clientId 或动态注册。",
 			"fallbackHint": "不登记时使用 mcp.json 的 clientId，或向授权服务器动态注册。",
 			"changeHint": "修改 Client ID 会清空已有令牌，需要重新授权。",

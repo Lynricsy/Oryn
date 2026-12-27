@@ -41,6 +41,7 @@ import {
 import { clearKeptDrafts } from "../state/kept-drafts";
 import { getThreadStore, indexStore, type ThreadStore } from "../state/stores";
 import { loadSideColumns, uiStore } from "../state/ui";
+import { answerConfirm } from "../test/confirm";
 import { AssistantPage } from "./AssistantPage";
 import type * as ThreadPageModule from "./ThreadPage";
 
@@ -260,6 +261,7 @@ describe("AssistantPage", () => {
 		fireEvent.click(
 			await screen.findByRole("menuitemradio", { name: "不进助手记忆" }),
 		);
+		expect((await answerConfirm(true)).body).toContain("原文找不回来");
 		await waitFor(async () => {
 			const res = await server.handleFetch(
 				new Request("http://x/api/v1/owner-memory/exclusions"),

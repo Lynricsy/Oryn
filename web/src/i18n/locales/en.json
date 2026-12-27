@@ -4229,12 +4229,12 @@
 			"model": "Model",
 			"dimensions": "Dimensions",
 			"apiKey": "API key",
-			"keySet": "Set. Leave blank to keep it.",
 			"keyUnset": "Not set",
 			"keyEmpty": "Paste the API key",
 			"clearKey": "Delete the saved key",
 			"dimensionsInvalid": "Dimensions must be a positive integer.",
-			"keyTip": "Stored encrypted, never shown, and sent only to the address you set"
+			"keyTip": "Stored encrypted, never shown, and sent only to the address you set",
+			"keyKeep": "Set (leave empty to keep)"
 		},
 		"browse": {
 			"title": "Browse",
@@ -4350,7 +4350,6 @@
 				"baseUrl": "URL",
 				"model": "Model",
 				"apiKey": "Key",
-				"keySet": "Set. Leave blank to keep it.",
 				"keyUnset": "Not set",
 				"keyKeep": "Set (leave empty to keep)",
 				"keyEmpty": "Paste a key",
@@ -4437,7 +4436,7 @@
 				"more": "Load earlier",
 				"count_one": "{{count}} change",
 				"count_other": "{{count}} changes",
-				"hint": "Originals deleted by forgetting or excluding can't be recovered",
+				"hint": "Kept for 90 days",
 				"by": {
 					"daily": "Daily curation",
 					"owner": "You",
@@ -4468,8 +4467,7 @@
 					"kept": "Nothing to undo",
 					"other": "Can't be undone"
 				},
-				"pinBefore": "Pin the pre-refresh version",
-				"tip": "Kept for 90 days"
+				"pinBefore": "Pin the pre-refresh version"
 			},
 			"versions": {
 				"title": "History of “{{name}}”",
@@ -4533,7 +4531,7 @@
 				"empty": "Nothing has been written yet.",
 				"forgetTitle": "Forget source",
 				"forgetConfirm": "Forget",
-				"forgetBody": "Delete all {{n}} chunks that “{{name}}” wrote to assistant memory. Affected topics aren't injected until they've been refreshed. A work thread and its forks stay out of assistant memory from now on; project memory is unaffected.",
+				"forgetBody": "Delete all {{n}} chunks that “{{name}}” wrote to assistant memory. They can't be recovered. Affected topics aren't injected until they've been refreshed. A work thread and its forks stay out of assistant memory from now on; project memory is unaffected.",
 				"missing": "Thread deleted",
 				"kind": {
 					"conv": "Assistant conversation",
@@ -4561,7 +4559,9 @@
 				"remove": "Remove exclusion",
 				"restoreTitle": "Restore the forgotten thread “{{name}}”?",
 				"restoreBody": "Project memory and assistant memory both record it again: the whole earlier conversation is written again and sent to the model providers used for memory (a running agent starts writing after a restart).\nIf this thread is also listed as “Not in assistant memory”, assistant memory stays off until you remove that one too.\nThis restores this thread only: remove its forks separately.",
-				"tip": "Threads forgotten from memory are listed here too; removing them also restores project memory. Copies are removed one by one."
+				"tip": "Threads forgotten from memory are listed here too; removing them also restores project memory. Copies are removed one by one.",
+				"projectTitle": "Keep project “{{name}}” out of assistant memory?",
+				"projectBody": "Everything it wrote to assistant memory is deleted and can't be recovered, and nothing more is written. Project memory and conversations stay."
 			},
 			"explicit": {
 				"title": "Explicit memories",
@@ -9154,7 +9154,10 @@
 				"changed": "(changed)",
 				"redacted": "Secret values are masked"
 			}
-		}
+		},
+		"ownerMemoryExcludeTitle": "Keep this conversation out of assistant memory?",
+		"ownerMemoryExcludeBody": "Everything it wrote to assistant memory is deleted and can't be recovered, and nothing more is written. The conversation itself stays.",
+		"ownerMemoryExcludeAction": "Exclude"
 	},
 	"library": {
 		"title": "File library",
@@ -12079,8 +12082,7 @@
 			"clientId": "Client ID",
 			"clientSecret": "Client Secret",
 			"optional": "Optional",
-			"secretSet": "Set",
-			"secretKeep": "Leave empty to keep it",
+			"secretKeep": "Set (leave empty to keep)",
 			"clearHint": "Clear the Client ID and save to remove the registration and fall back to the mcp.json clientId or dynamic registration.",
 			"fallbackHint": "Without a registration, the mcp.json clientId or dynamic registration is used.",
 			"changeHint": "Changing the Client ID clears existing tokens; you'll need to authorize again.",

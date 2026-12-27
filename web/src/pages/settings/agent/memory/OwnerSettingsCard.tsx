@@ -336,11 +336,7 @@ export function OwnerDecideCard({
 					</FormField>
 					<FormField
 						label={t("memoryPage.owner.decide.apiKey")}
-						aside={
-							decide?.hasKey
-								? t("memoryPage.owner.decide.keySet")
-								: t("memoryPage.owner.decide.keyUnset")
-						}
+						aside={!decide?.hasKey && t("memoryPage.owner.decide.keyUnset")}
 					>
 						{(p) => (
 							<TextInput
