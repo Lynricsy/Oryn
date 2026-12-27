@@ -137,6 +137,7 @@ export default function BrowserProfilesSettings(): ReactNode {
 		<Group
 			id="browser-profiles"
 			title={t("browserProfiles.title")}
+			tip={t("browserProfiles.emptyHint")}
 			action={
 				<Button size="sm" icon="plus" onClick={() => setCreating(true)}>
 					{t("browserProfiles.add")}
@@ -158,11 +159,6 @@ export default function BrowserProfilesSettings(): ReactNode {
 			)}
 			{profiles.isSuccess && list.length === 0 && (
 				<EmptyPanel>{t("browserProfiles.emptyTitle")}</EmptyPanel>
-			)}
-			{profiles.isSuccess && (
-				<p className="px-1.5 text-faint text-sm">
-					{t("browserProfiles.emptyHint")}
-				</p>
 			)}
 			{creating && <ProfileCreateDialog onClose={() => setCreating(false)} />}
 			{managed && (

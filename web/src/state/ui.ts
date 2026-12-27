@@ -278,6 +278,9 @@ export interface UiState {
 	/** 正开着查找条的线程；null 时没开（不持久化）。 */
 	findFor: string | null;
 	setFind(threadId: string | null): void;
+	/** 开着「我的提问」的线程 */
+	questionsFor: string | null;
+	setQuestions(threadId: string | null): void;
 	panelTab: PanelTab;
 	/** 窄屏线程页当前的同级标签（不持久化，换线程回到 agent）；非 agent 时与 `panelTab` 同步。 */
 	threadTab: ThreadTab;
@@ -436,6 +439,8 @@ export interface RunReviewSel {
 	turn?: string;
 	/** 看完整对比（回合首尾快照）而不是工具改动记录。 */
 	compare?: boolean;
+	/** 完整对比打开时先看的文件（`mount` 缺省 = 主仓库）；不给时由回看自己挑。 */
+	file?: { mount?: string; path: string };
 	/** 正在看撤回清单的几轮（回合 id，旧到新）；取消后回到原来的回看或轮次列表。 */
 	undo?: string[];
 	/** 按轮查看：各轮的列表，不是某一轮。 */
@@ -502,6 +507,8 @@ export const uiStore = createStore<UiState>((set, get) => ({
 	setProcess: (processFor) => set({ processFor }),
 	findFor: null,
 	setFind: (findFor) => set({ findFor }),
+	questionsFor: null,
+	setQuestions: (questionsFor) => set({ questionsFor }),
 	threadTab: "agent",
 	panelWidth: loadPanelWidth(),
 	panelMax: false,
