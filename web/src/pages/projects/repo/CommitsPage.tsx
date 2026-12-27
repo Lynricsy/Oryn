@@ -244,6 +244,7 @@ function CommitsBody({
 					days={activity.days}
 					at={topDay}
 					merges={merges}
+					analysis={`/projects/${project.id}/analysis`}
 					onPick={goDay}
 				/>
 			)}

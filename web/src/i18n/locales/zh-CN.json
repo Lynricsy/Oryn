@@ -10176,7 +10176,8 @@
 			"commits": "提交",
 			"branches": "分支",
 			"tags": "标签",
-			"files": "文件"
+			"files": "文件",
+			"analysis": "分析"
 		},
 		"readme": {
 			"truncated": "README 过长，只显示前 512 KB"
@@ -10299,6 +10300,130 @@
 			"build": "构建",
 			"chore": "杂项",
 			"other": "其他"
+		},
+		"analysis": {
+			"scope": "看哪一块",
+			"groups": "看什么",
+			"group": {
+				"how": "在怎么变",
+				"risk": "容易出问题",
+				"who": "谁在做"
+			},
+			"rangeLabel": "时间",
+			"range": {
+				"w3": "3 周",
+				"w6": "6 周",
+				"h1": "半年"
+			},
+			"span": {
+				"w3": "近 3 周",
+				"w6": "近 6 周",
+				"h1": "近半年"
+			},
+			"computing": "正在算每次合入改了什么",
+			"loose": "根目录的文件",
+			"other": "其他",
+			"everything": "全部",
+			"heat": "每天改了哪些地方",
+			"week": "{{date}}这周",
+			"scale": "改动从少到多",
+			"noChange": "没有改动",
+			"noneInRange": "这段时间没有改动",
+			"cell": "{{where}}，{{n}} 次，增 {{add}} 行，减 {{del}} 行",
+			"cellNone": "{{where}}，没有改动",
+			"times_one": "{{n}} 次",
+			"times_other": "{{n}} 次",
+			"moreAreas_one": "还有 {{count}} 块",
+			"moreAreas_other": "还有 {{count}} 块",
+			"moreTimes_one": "还有 {{count}} 次",
+			"moreTimes_other": "还有 {{count}} 次",
+			"moreItems_one": "还有 {{count}} 个",
+			"moreItems_other": "还有 {{count}} 个",
+			"biggest": "最大的几次",
+			"clear": "取消选中",
+			"openThread": "打开线程 {{title}}",
+			"lines_one": "{{n}} 行",
+			"lines_other": "{{n}} 行",
+			"files_one": "{{n}} 个文件",
+			"files_other": "{{n}} 个文件",
+			"days_one": "{{count}} 天",
+			"days_other": "{{count}} 天",
+			"gone": "已经删掉",
+			"changed_one": "{{span}}改了 {{n}} 次",
+			"changed_other": "{{span}}改了 {{n}} 次",
+			"fixes_one": "{{n}} 次修复",
+			"fixes_other": "{{n}} 次修复",
+			"growth": {
+				"title": "代码量",
+				"how": "从现在的行数往回减，算出每天结束时有多少行。生成的文件和锁文件不算。",
+				"by": "怎么分",
+				"dir": "目录",
+				"lang": "语言"
+			},
+			"tree": {
+				"title": "现在的构成",
+				"how": "面积是行数，颜色越深{{span}}改得越多。一个目录里文件多，次数按文件数折算。",
+				"hits_one": "{{span}}改了 {{n}} 处",
+				"hits_other": "{{span}}改了 {{n}} 处",
+				"last": "上次改动 {{ago}}"
+			},
+			"hot": {
+				"title": "又大又常改",
+				"how": "横着是行数，竖着是{{span}}改的次数，圆越大修复越多。右上角的最值得拆。只看代码，文档、翻译和生成的不算。",
+				"facts": "{{lines}} 行，改了 {{n}} 次，{{fixes}} 次修复"
+			},
+			"fix": {
+				"title": "反复修",
+				"typed": "修复和新功能按提交标题里的 fix、feat 认。",
+				"untyped": "提交标题没有写类型，修复按标题里的 fix、bug、修复 这些字认，可能不全。",
+				"how": "往上是修复，深色是同一个文件加完功能 3 天内又修的，往下是新功能。少于 {{min}} 次修复的不列。",
+				"quick_one": "{{count}} 次在同一个文件加完功能 3 天内",
+				"quick_other": "{{count}} 次在同一个文件加完功能 3 天内",
+				"by": "按什么看",
+				"dir": "目录",
+				"file": "文件"
+			},
+			"pairs": {
+				"title": "总是一起改",
+				"how": "{{span}}至少一起改过 8 次，而且改其中一个时，60% 以上会带上另一个。一次改 40 个以上文件的不算，文件和它自己的测试不算。",
+				"both": "{{a}} 和 {{b}}",
+				"together_one": "{{span}}一起改了 {{count}} 次",
+				"together_other": "{{span}}一起改了 {{count}} 次",
+				"also_one": "其中 {{count}} 次也改了 {{file}}",
+				"also_other": "其中 {{count}} 次也改了 {{file}}"
+			},
+			"quiet": {
+				"title": "很久没人动",
+				"how": "整个目录 21 天以上没有改动，而且有 300 行以上。没动不一定有问题，可能只是稳定。",
+				"since_one": "{{count}} 天没动",
+				"since_other": "{{count}} 天没动"
+			},
+			"who": {
+				"title": "谁在做哪块",
+				"how": "圆越大，{{span}}在那一块合入的次数越多。一次合入动了几块，每块都算。知道是哪个 role 做的写 role，不知道的写作者。",
+				"merges_one": "{{n}} 次合入",
+				"merges_other": "{{n}} 次合入"
+			},
+			"hours": {
+				"title": "什么时候合入",
+				"how": "按你所在的时区，看一周里哪天几点合入最多。重的整包测试、镜像构建可以避开。",
+				"slot": "{{day}} {{from}} 点到 {{to}} 点",
+				"clock": "{{h}} 点"
+			},
+			"detail": {
+				"dispatch": "派线程看看",
+				"openFile": "打开文件",
+				"openDir": "打开目录",
+				"recent_one": "上一次：",
+				"recent_other": "最近几次："
+			},
+			"ask": {
+				"file": "看一下 {{path}}（{{lines}} 行）。\n{{span}}改了 {{n}} 次，其中 {{fixes}} 次是修复。\n\n先说清为什么总在改，再给出办法（拆开、补测试，或者不用动），等我点头再改代码。",
+				"dir": "看一下 {{path}} 为什么总在修。\n{{span}}改了 {{n}} 次，{{fixes}} 次是修复，其中 {{quick}} 次是加完功能 3 天内又修的。\n\n把这些修复按原因归类，说清哪一类能用测试或改写法根治，等我点头再改代码。",
+				"pair": "{{a}}\n{{b}}\n\n这两个文件{{span}}一起改了 {{n}} 次。看看它们为什么总要同时改，能不能把重复的部分收到一处，等我点头再改代码。",
+				"quiet": "{{path}}（{{lines}} 行）已经 {{n}} 天没人动。\n看看还有没有地方在用，没用就列出能删的，有用就说清它负责什么，等我点头再动。"
+			},
+			"empty": "还没有能分析的改动"
 		}
 	},
 	"projectsOverview": {

@@ -15,6 +15,7 @@ import { HomePage } from "./pages/HomePage";
 import { IntakePage } from "./pages/IntakePage";
 import { LEGACY_SECTIONS, SETTINGS_SECTIONS } from "./pages/settings/registry";
 import {
+	loadAnalysisPage,
 	loadArtifactOpenPage,
 	loadArtifactPage,
 	loadArtifactsPage,
@@ -103,6 +104,9 @@ const BranchesPage = lazy(() =>
 );
 const TagsPage = lazy(() =>
 	loadTagsPage().then((m) => ({ default: m.TagsPage })),
+);
+const AnalysisPage = lazy(() =>
+	loadAnalysisPage().then((m) => ({ default: m.AnalysisPage })),
 );
 const FilesPage = lazy(() =>
 	loadFilesPage().then((m) => ({ default: m.FilesPage })),
@@ -248,6 +252,7 @@ export const APP_ROUTES: ReactNode = (
 			/>
 			<Route path="projects/:projectId/branches" element={<BranchesPage />} />
 			<Route path="projects/:projectId/tags" element={<TagsPage />} />
+			<Route path="projects/:projectId/analysis" element={<AnalysisPage />} />
 			<Route path="projects/:projectId/files/*" element={<FilesPage />} />
 			<Route
 				path="projects/:projectId/settings"

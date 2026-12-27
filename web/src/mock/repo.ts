@@ -766,7 +766,7 @@ export class MockRepo {
 				],
 			});
 		const routes =
-			/^(refs|branches|tags|compare|release-notes|commits|activity|counts|paths|tree|blob|commits\/([^/]+)(\/diff)?)$/.exec(
+			/^(refs|branches|tags|compare|release-notes|analysis|commits|activity|counts|paths|tree|blob|commits\/([^/]+)(\/diff)?)$/.exec(
 				rest,
 			);
 		if (!routes && !search) return null;
@@ -778,6 +778,7 @@ export class MockRepo {
 		if (rest === "refs") return this.refs(prj, q);
 		if (rest === "branches") return this.branches(prj);
 		if (rest === "tags") return this.tags(prj);
+		if (rest === "analysis") return this.analysis(prj, s);
 		if (rest === "compare")
 			return this.compare(prj, s, q.get("from") ?? "", q.get("to") ?? "");
 		if (rest === "release-notes")
@@ -1003,6 +1004,57 @@ export class MockRepo {
 	}
 
 	/** 演示：第二条分支有一个检查在跑的 PR。 */
+	private analysis(p: Project, s: Status): Response {
+		const tip = this.resolve(p, s, "") ?? "";
+		const list = history(tip);
+		const files = [...snapshot(tip)].map(
+			([path, text]): Schemas["ProjectRepoAnalysisFile"] => ({
+				path,
+				lines: linesOf(text).length,
+			}),
+		);
+		const idOf = (path: string) => {
+			const i = files.findIndex((f) => f.path === path);
+			return i >= 0 ? i : files.push({ path }) - 1;
+		};
+		const commits = list.map((c): Schemas["ProjectRepoAnalysisCommit"] => {
+			const {
+				sha,
+				subject,
+				authorName,
+				authorEmail,
+				committedAt,
+				role,
+				thread,
+			} = this.commitOf(p.id, c);
+			return {
+				sha,
+				subject,
+				authorName,
+				authorEmail,
+				committedAt,
+				...(role ? { role } : {}),
+				...(thread ? { thread } : {}),
+				changes: changesOf(c).flatMap((f) => [
+					idOf(f.path),
+					f.additions ?? 0,
+					f.deletions ?? 0,
+				]),
+			};
+		});
+		const body: Schemas["ProjectRepoAnalysis"] = {
+			ref: "main",
+			commit: tip,
+			total: list.length,
+			done: list.length,
+			pending: false,
+			truncated: false,
+			files,
+			commits,
+		};
+		return json(body);
+	}
+
 	private branches(p: Project): Response {
 		const [base, ...others] = BRANCHES;
 		const tip = base?.[1];
