@@ -1141,7 +1141,7 @@ export class MockServer {
 		broadcast: (msg) => this.broadcast(msg),
 	});
 	/** 多 Bot（M44）：主 Bot 的身份、备忘与技能就是全局助手那一份。 */
-	readonly bots = new MockBots({
+	readonly bots: MockBots = new MockBots({
 		threads: this.threads,
 		addThread: (t) => this.addThread(t),
 		upsertThread: (t) => this.upsertThread(t),
@@ -1225,7 +1225,7 @@ export class MockServer {
 				this.library.putDemo(threadId, name, size),
 		},
 	}); /** 角色库：自己做的会动的角色。 */
-	readonly characters = new MockCharacters(this.bots);
+	readonly characters: MockCharacters = new MockCharacters(this.bots);
 
 	/** Bot 模板与导入导出（M47）：Bot 的增改经 `MockBots`，例程经定时的 `POST schedules`。 */
 	readonly botImport = new MockBotImport({
