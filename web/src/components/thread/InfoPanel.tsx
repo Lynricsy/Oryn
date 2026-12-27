@@ -1136,7 +1136,10 @@ function OrbSection({ threadId }: { threadId: string }) {
 					}
 				>
 					<div className="-mx-1 flex flex-col gap-5">
-						{meters && <OrbMetricTiles samples={samples} proc={proc} wide />}
+						{/* 刚就绪、还没采到样也要显示：进程排行从这里点开 */}
+						{orb.state !== "deleted" && (last || !stopped) && (
+							<OrbMetricTiles samples={samples} proc={proc} wide />
+						)}
 						<InfoSections>
 							<ServicesRow threadId={threadId} orb={orb} />
 						</InfoSections>
