@@ -539,9 +539,10 @@ func (c *chain) say(t *testing.T, role, text string) {
 	c.add(t, "message", map[string]any{"message": map[string]any{"role": role, "stopReason": "stop", "content": text}})
 }
 
-func (c *chain) skill(t *testing.T, content string) {
+func (c *chain) skill(t *testing.T, content, args string) {
 	t.Helper()
-	c.add(t, "custom_message", map[string]any{"customType": "skill-prompt", "attribution": "user", "content": content})
+	c.add(t, "custom_message", map[string]any{"customType": "skill-prompt", "attribution": "user", "content": content,
+		"details": map[string]any{"name": "review", "args": args}})
 }
 
 // scan 过两小时再扫描一次，返回写完的来源数。
@@ -576,31 +577,53 @@ func (c *chain) requireBuilt(t *testing.T, kind string) string {
 	return body
 }
 
-// 主人运行技能开始的几轮边写边存：每轮的答复各自留全，写进去的与直接整条重建的相同。
+// 主人用技能提问的几轮边写边存：他写的要求与每轮的答复各自留全，写进去的与直接整条重建的相同；整个线程只靠技能提问也一样。
 func TestWriterOwnerSkillTurns(t *testing.T) {
-	for _, kind := range []string{"work", "assistant"} {
-		t.Run(kind, func(t *testing.T) {
+	for _, c := range []struct {
+		name, kind string
+		before     int // 之前的普通回合数
+	}{{"工作线程", "work", 16}, {"对话", "assistant", 16}, {"只靠技能的工作线程", "work", 0}, {"只靠技能的对话", "assistant", 0}} {
+		t.Run(c.name, func(t *testing.T) {
 			e := newEnv(t, true)
 			e.enable(t)
-			e.thread(t, "x", kind, "idle", 16, time.Hour)
-			require.Equal(t, 1, e.scan(t))
-			leaf := "e31"
-			c := &chain{e: e, leaf: &leaf}
-			var answers []string
-			for i := range 6 {
-				a := fmt.Sprintf("第 %d 次技能", i) + strings.Repeat("答", 590)
-				answers = append(answers, a)
-				c.skill(t, "技能正文")
-				c.say(t, "assistant", a)
-				require.Equal(t, 1, c.scan(t))
+			e.thread(t, "x", c.kind, "idle", c.before, time.Hour)
+			ch := &chain{e: e}
+			if c.before > 0 {
+				require.Equal(t, 1, e.scan(t))
+				leaf := fmt.Sprintf("e%d", 2*c.before-1)
+				ch.leaf = &leaf
 			}
-			body := c.requireBuilt(t, kind)
-			for _, a := range answers {
-				assert.Contains(t, body, a)
+			var want []string
+			for i := range 8 {
+				ask, answer := fmt.Sprintf("第 %d 次要求", i), fmt.Sprintf("第 %d 次技能", i)+strings.Repeat("答", 590)
+				want = append(want, "主人："+ask, answer)
+				ch.skill(t, "技能正文", ask)
+				ch.say(t, "assistant", answer)
+				require.Equal(t, 1, ch.scan(t))
+			}
+			body := ch.requireBuilt(t, c.kind)
+			for _, s := range want {
+				assert.Contains(t, body, s)
 			}
 			assert.NotContains(t, body, "技能正文")
 		})
 	}
+}
+
+// 排除的项目里，用技能说的话同样不写入。
+func TestWriterOwnerSkillExcludedProject(t *testing.T) {
+	e := newEnv(t, true)
+	e.enable(t)
+	e.exec(t, `INSERT INTO projects (id, name, created_at, updated_at) VALUES ('p', '项目', 1, 1)`)
+	e.thread(t, "x", "work", "idle", 0, time.Hour)
+	e.exec(t, `UPDATE threads SET project_id = 'p' WHERE id = 'x'`)
+	_, err := e.svc.PutExclusion(context.Background(), apigen.OwnerMemoryExclusionProject, "p")
+	require.NoError(t, err)
+	c := &chain{e: e}
+	c.skill(t, "技能正文", "只看登录")
+	c.say(t, "assistant", "看完了")
+	require.Equal(t, 0, c.scan(t))
+	require.Zero(t, e.retainCount())
 }
 
 // 最后一条答复自成一块，之后被更短的一条顶替、放得进前一块：不论停在读完时还是读到预算时，都与整条重建相同。
@@ -625,7 +648,7 @@ func TestWriterLastUnitShrinks(t *testing.T) {
 			}
 			ch.say(t, "user", strings.Repeat("问", 1800))
 			ch.say(t, "assistant", strings.Repeat("甲", 600))
-			ch.skill(t, "技能正文")
+			ch.skill(t, "技能正文", "")
 			ch.say(t, "assistant", strings.Repeat("乙", 600))
 			tail := func() {
 				ch.say(t, "user", "[Oryn scheduled run]")
@@ -655,7 +678,7 @@ func TestWriterSkillBodyOutsideBudget(t *testing.T) {
 	c := &chain{e: e}
 	c.say(t, "user", "问")
 	for range 101 { // 超过一页载荷
-		c.skill(t, strings.Repeat("s", 1000))
+		c.skill(t, strings.Repeat("s", 1000), "")
 		c.say(t, "assistant", "好")
 	}
 	require.Equal(t, 1, c.scan(t))

@@ -63,7 +63,7 @@ func (s *Service) scheduleTurnCheck(mainID string) {
 }
 
 // willWake 报告是否有东西会把结果带回主线：有回报登记指向它、它上面有启用的线程内定时，或本回合链（since 之后）派过线程、
-// 发过消息、设过定时。读库失败时按「会」处理（宁可不追问）。
+// 发过消息、设过定时、挂着提问卡。读库失败时按「会」处理（宁可不追问）。
 func (s *Service) willWake(ctx context.Context, mainID string, since int64) bool {
 	reps, err := s.st.Q.ListThreadReportsTo(ctx, mainID)
 	if err != nil || slices.ContainsFunc(reps, func(r db.ThreadReport) bool { return r.Phase != phaseNoted && r.Phase != phaseLate }) {
@@ -71,6 +71,9 @@ func (s *Service) willWake(ctx context.Context, mainID string, since int64) bool
 	}
 	n, err := s.st.Q.CountEnabledThreadSchedules(ctx, &mainID)
 	if err != nil || n > 0 {
+		return true
+	}
+	if n, err = s.st.Q.CountPendingOwnerQuestions(ctx, mainID); err != nil || n > 0 {
 		return true
 	}
 	names, err := s.st.Q.ListHostToolIntentNamesSince(ctx, db.ListHostToolIntentNamesSinceParams{ThreadID: mainID, Since: since})

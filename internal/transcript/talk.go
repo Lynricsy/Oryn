@@ -90,14 +90,20 @@ func TalkOf(e Entry) (t Talk, ok bool) {
 	return t, true
 }
 
-// ownerQuestion 去掉给 agent 读的附件块、改稿块、回执外壳与包成块的粘贴，剩下主人写的话。
-func ownerQuestion(text string) string {
+// withoutTails 去掉控制面追加在主人消息末尾、给 agent 读的附件块与改稿块。
+func withoutTails(text string) string {
 	if m := attachmentBlockRE.FindStringIndex(text); m != nil {
 		text = text[:m[0]]
 	}
 	if m := draftEditsBlockRE.FindStringIndex(text); m != nil {
 		text = text[:m[0]]
 	}
+	return text
+}
+
+// ownerQuestion 去掉给 agent 读的附件块、改稿块、回执外壳与包成块的粘贴，剩下主人写的话。
+func ownerQuestion(text string) string {
+	text = withoutTails(text)
 	if m := viewReceiptRE.FindStringSubmatch(text); m != nil {
 		text = viewAnswerJSON.ReplaceAllString(m[1], "")
 	}
