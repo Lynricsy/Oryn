@@ -69,6 +69,7 @@ beforeEach(() => {
 					account: { state: "signed_out" },
 				});
 			if (p === "spaces") return Response.json({ spaces });
+			if (p === "relay-quotas") return Response.json({ providers: [] });
 			if (/^orbs\/[^/]+\/metrics$/.test(p))
 				return Response.json({ orbId: "x", step: 15, samples: [] });
 			if (/^orbs\/[^/]+\/setup-runs$/.test(p))

@@ -2,7 +2,7 @@
  * 输入框的共用外观：线程输入区（`Composer`）与子 agent 页的引导框（`SubagentComposer`）都由这几件拼成，
  * 尺寸、边距与按钮只写在这里。放什么内容（模式、模型、读数）由各自决定。
  */
-import type { ReactNode } from "react";
+import { type ReactNode, useLayoutEffect, useRef } from "react";
 import { useSendKey } from "../../lib/composer";
 import { composerShortcuts, formatCombo } from "../../lib/shortcuts";
 import { useCoarsePointer } from "../../lib/viewport";
@@ -100,14 +100,53 @@ export function ComposerToolRow({
 	);
 }
 
-/** 输入框下面的状态行。 */
+/** 放不下时依次让出的东西，前面的先让；样式在 index.css 的 `[data-yielded]`。额度的横条是主角，最后才变短。 */
+const YIELD = ["hit", "rate", "cost", "name", "status", "bar"];
+
+/** 最后一样超出了右边的留白（留白也要算，scrollWidth 不管这一段） */
+function overflows(el: HTMLElement): boolean {
+	const last = el.lastElementChild?.getBoundingClientRect().right ?? 0;
+	const edge =
+		el.getBoundingClientRect().right -
+		Number.parseFloat(getComputedStyle(el).paddingRight);
+	return last > edge + 0.5;
+}
+
+/** 输入框下面的状态行。放不下时按实际宽度一样一样让，够了就停。 */
 export function ComposerFooter({
 	children,
 }: {
 	children: ReactNode;
 }): ReactNode {
+	const ref = useRef<HTMLDivElement>(null);
+	useLayoutEffect(() => {
+		const el = ref.current;
+		if (!el || typeof ResizeObserver === "undefined") return;
+		const fold = () => {
+			let n = 0;
+			do el.dataset.yielded = YIELD.slice(0, n).join(" ");
+			while (overflows(el) && n++ < YIELD.length);
+		};
+		// 各读数自己更新、不经过这里，所以看每一样的宽度
+		const ro = new ResizeObserver(fold);
+		const watch = () => {
+			ro.disconnect();
+			ro.observe(el);
+			for (const c of el.querySelectorAll("*"))
+				if (c.parentElement?.closest("[data-yield]") === null) ro.observe(c);
+			fold();
+		};
+		const mo = new MutationObserver(watch);
+		mo.observe(el, { childList: true, subtree: true, characterData: true });
+		watch();
+		return () => {
+			ro.disconnect();
+			mo.disconnect();
+		};
+	}, []);
 	return (
 		<div
+			ref={ref}
 			data-testid="composer-footer"
 			data-composer-aside=""
 			className="flex min-h-8 items-center gap-3.5 border-[var(--glass-line)] border-t px-5 py-[7px] text-2xs text-faint leading-4"

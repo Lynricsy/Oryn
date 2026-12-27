@@ -1,0 +1,155 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+	fireEvent,
+	render,
+	screen,
+	waitFor,
+	within,
+} from "@testing-library/react";
+import { MemoryRouter } from "react-router";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { MockServer } from "../../mock/server";
+import RelayQuotaSettings from "./RelayQuotaSettings";
+
+let server: MockServer;
+let client: QueryClient;
+let sent: { method: string; path: string; body: unknown }[];
+
+beforeEach(() => {
+	server = new MockServer();
+	client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	sent = [];
+	vi.stubGlobal("fetch", async (req: Request) => {
+		if (req.method !== "GET")
+			sent.push({
+				method: req.method,
+				path: new URL(req.url).pathname,
+				body: await req
+					.clone()
+					.json()
+					.catch(() => undefined),
+			});
+		return (
+			(await server.handleFetch(req)) ?? new Response(null, { status: 404 })
+		);
+	});
+});
+
+afterEach(() => {
+	client.clear();
+	vi.unstubAllGlobals();
+});
+
+async function open(provider: string) {
+	render(
+		<QueryClientProvider client={client}>
+			<MemoryRouter
+				initialEntries={[
+					`/settings/provider-logins?provider=custom&quota=${provider}`,
+				]}
+			>
+				<RelayQuotaSettings />
+			</MemoryRouter>
+		</QueryClientProvider>,
+	);
+	return within(await screen.findByRole("dialog"));
+}
+
+it("列表写明每个供应商的额度从哪来，对不上的标出来", async () => {
+	const dialog = await open("openrouter");
+	expect(dialog.getByText("没有额度")).toBeVisible();
+	const row = (name: string) =>
+		document.querySelector(`[data-relay="${name}"]`) as HTMLElement;
+	expect(row("codex-pool")).toHaveTextContent("自动认出");
+	expect(row("gemini-home")).toHaveTextContent("单独地址");
+	await waitFor(() =>
+		expect(row("relay")).toHaveTextContent(/83%.*1 个没对上.*约定接口/),
+	);
+});
+
+it("自动对不上的那份选了模型，保存时只写这一份", async () => {
+	const dialog = await open("relay");
+	fireEvent.click(await dialog.findByText("选模型"));
+	fireEvent.click(await dialog.findByRole("button", { name: /DeepSeek/ }));
+	fireEvent.click(dialog.getByRole("button", { name: "保存" }));
+	await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+	expect(sent).toEqual([
+		{
+			method: "PUT",
+			path: "/api/v1/relay-quotas/relay",
+			body: { mode: "auto", bindings: { ":Budget": ["brand:deepseek"] } },
+		},
+	]);
+});
+
+it("单独地址：先试一下，令牌不留在页面的缓存里，保存带上读到的账号对哪家", async () => {
+	const dialog = await open("relay");
+	fireEvent.click(dialog.getByRole("button", { name: "单独地址" }));
+	expect(dialog.getByRole("button", { name: "保存" })).toBeDisabled();
+	fireEvent.change(dialog.getByLabelText("地址"), {
+		target: { value: "https://quota.example.com/v1/quotas" },
+	});
+	fireEvent.change(dialog.getByLabelText("令牌"), {
+		target: { value: "only-for-quota" },
+	});
+	expect(dialog.getByText(/令牌只发给 quota\.example\.com/)).toBeVisible();
+	fireEvent.click(dialog.getByRole("button", { name: "试一下" }));
+	expect(await dialog.findByText("work@example.com")).toBeVisible();
+	fireEvent.click(dialog.getByRole("button", { name: "保存" }));
+	await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+	expect(sent.at(-1)?.body).toEqual({
+		mode: "url",
+		url: "https://quota.example.com/v1/quotas",
+		token: "only-for-quota",
+		bindings: { "claude:work@example.com": ["brand:anthropic"] },
+	});
+	expect(
+		JSON.stringify([
+			...client
+				.getMutationCache()
+				.getAll()
+				.map((m) => m.state),
+			...client
+				.getQueryCache()
+				.getAll()
+				.map((q) => q.state),
+		]),
+	).not.toContain("only-for-quota");
+});
+
+it("存过令牌：同一个主机不用重填，换了主机就不带过去", async () => {
+	const dialog = await open("gemini-home");
+	const go = () =>
+		fireEvent.click(dialog.getByRole("button", { name: "试一下" }));
+	expect(dialog.getByPlaceholderText("已保存，不改就留空")).toBeVisible();
+	go();
+	await waitFor(() => expect(sent).toHaveLength(1));
+	expect(sent[0]?.body).not.toHaveProperty("token");
+	await dialog.findByText("work@example.com");
+	fireEvent.change(dialog.getByLabelText("地址"), {
+		target: { value: "https://other.example.com/v1/quotas" },
+	});
+	go();
+	await waitFor(() => expect(sent).toHaveLength(2));
+	expect(sent[1]?.body).toMatchObject({ token: "" });
+});
+
+it("格式不对时指出是哪个字段；0 到 1 的小数提醒看单位", async () => {
+	const dialog = await open("relay");
+	fireEvent.click(dialog.getByRole("button", { name: "单独地址" }));
+	const tryAt = (path: string) => {
+		fireEvent.change(dialog.getByLabelText("地址"), {
+			target: { value: `https://quota.example.com/${path}` },
+		});
+		fireEvent.click(dialog.getByRole("button", { name: "试一下" }));
+	};
+	tryAt("bad");
+	expect(await dialog.findByText("accounts[0].windows[1].used")).toBeVisible();
+	expect(dialog.getByText(/要数字，收到 "40%"/)).toBeVisible();
+	tryAt("fraction");
+	expect(
+		await dialog.findByText(/收到 0\.42，会当成 0\.42%。想说 42% 就写 42/),
+	).toBeVisible();
+	tryAt("jump");
+	expect(await dialog.findByText(/other\.example\.net/)).toBeVisible();
+});

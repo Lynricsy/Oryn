@@ -11531,7 +11531,7 @@
 			"runtime": "今天运行 {{v}}",
 			"shipped": "个今天交付",
 			"shipped30": "近 30 天 {{n}} 个",
-			"short": "个额度不够用",
+			"short": "个额度快用完",
 			"soonest": "最早 {{v}}后重置",
 			"noAccount": "没有订阅账号"
 		},
@@ -11695,8 +11695,6 @@
 			"refresh": "刷新额度",
 			"fetched": "{{at}}读取",
 			"fetchedNow": "刚刚读取",
-			"allModels": "所有模型",
-			"only": "只算 {{name}}",
 			"early": "约 {{v}}后用完",
 			"resets": "{{v}}后重置",
 			"out": "用完了，{{v}}后重置",
@@ -11725,8 +11723,11 @@
 			"spendTip": "占比怎么算",
 			"spendHint": "按 token 算，只含 Oryn 里的用量。各家怎么折算额度没有公布，只能看个大概。",
 			"empty": "没有订阅账号",
-			"emptyHint": "用 Claude Code、Codex、Stencil 或 Antigravity 的订阅登录后，这里显示额度。",
-			"signIn": "去登录"
+			"emptyHint": "用 Claude Code、Codex、Stencil 或 Antigravity 的订阅登录，或接上能查额度的反代，这里就会显示。",
+			"signIn": "去登录",
+			"stale": "读不到",
+			"low": "快用完",
+			"openSettings": "看设置"
 		},
 		"out": {
 			"perShipped": "每交付花费",
@@ -14406,6 +14407,129 @@
 			"failed": "刚没查成",
 			"now": "换人查",
 			"again": "再查一遍"
+		}
+	},
+	"quotaBar": {
+		"name": "额度",
+		"percent": "{{n}}%",
+		"accounts": "{{n}} 个账号",
+		"unread": "读不到",
+		"reset": "已重置",
+		"said": {
+			"used": "{{name}} 额度已用 {{v}}",
+			"amount": "{{name}} 额度用了 {{v}}",
+			"reset": "{{name}} 额度已重置，等新读数",
+			"unread": "额度读不到新数",
+			"accounts": "额度有 {{n}} 个账号，不知道在用哪个"
+		},
+		"low": "快用完",
+		"out": "用完了",
+		"allLow": "都快用完",
+		"allOut": "都用完了",
+		"more": "看全部",
+		"unknown": "不知道在用哪个账号",
+		"last": "上次用的",
+		"used": "已用 {{v}}",
+		"page": "去额度页"
+	},
+	"relayQuota": {
+		"tab": "自定义",
+		"models": "{{n}} 个模型",
+		"empty": "models.yml 里没有供应商",
+		"emptyLink": "去加",
+		"source": {
+			"contract": "约定接口",
+			"codex_lb": "自动认出",
+			"headers": "自动认出",
+			"url": "单独地址",
+			"none": "没有额度",
+			"off": "不显示"
+		},
+		"how": {
+			"contract": "/v1/quotas",
+			"codex_lb": "codex-lb 自带的接口",
+			"headers": "响应头"
+		},
+		"checking": "正在读取",
+		"unbound": "没对上",
+		"unboundN": "{{n}} 个没对上",
+		"title": "{{name}} 的额度",
+		"from": "额度从哪来",
+		"mode": {
+			"auto": "自动",
+			"url": "单独地址",
+			"off": "不显示"
+		},
+		"try": "试一下",
+		"keySent": "用这个供应商的密钥查，只发给 {{host}}",
+		"url": "地址",
+		"urlHint": "https://quota.example.com/v1/quotas",
+		"token": "令牌",
+		"tokenEmpty": "可以不填",
+		"tokenKept": "已保存，不改就留空",
+		"tokenSent": "令牌只发给 {{host}}，不会带上供应商的密钥",
+		"tokenNever": "不会带上供应商的密钥",
+		"prompt": "让 agent 加上",
+		"duplicate": "额度页用直接登录的那份",
+		"none": "没有账号",
+		"issue": {
+			"title": "格式不对",
+			"unit": "看看单位",
+			"mixed": "分不清账号",
+			"mixedBody": "后面有几个账号轮着用，响应头没说是哪个。加上约定接口就能分开",
+			"whole": "返回",
+			"version": "只认版本 1",
+			"not_object": "要一个对象",
+			"not_array": "要数组",
+			"not_text": "要文字",
+			"not_number": "要数字",
+			"not_positive": "要大于 0 的数字",
+			"not_time": "要日期、带时区的时间或 Unix 秒",
+			"missing": "没写",
+			"too_many": "太多，后面的没读",
+			"got": "{{want}}，收到 {{got}}",
+			"looks_fraction": "收到 {{got}}，会当成 {{as}}%。想说 {{meant}}% 就写 {{meant}}"
+		},
+		"error": {
+			"unauthorized": "令牌不对",
+			"not_found": "没有这个接口",
+			"redirect": "不能跳转",
+			"unreachable": "连不上",
+			"timeout": "没有回应",
+			"not_json": "返回的不是 JSON",
+			"too_large": "返回太大",
+			"insecure_url": "要用 https",
+			"blocked_address": "这个地址不能连",
+			"busy": "对方在忙",
+			"status": "对方出错了",
+			"no_key": "读不到供应商的密钥"
+		},
+		"errorDetail": {
+			"status": "对方返回 {{status}}",
+			"redirect": "对方要跳到 {{host}}，没有跟过去",
+			"timeout": "等了 10 秒",
+			"too_large": "超过 256 KB",
+			"insecure_url": "公网地址不能用 http",
+			"no_key": "密钥写成了环境变量或命令，只在 orb 里有值"
+		},
+		"bind": {
+			"for": "用于",
+			"pick": "选模型",
+			"auto": "自动",
+			"label": "给哪些模型用",
+			"all": "全部 {{n}} 个",
+			"allModels": "全部模型",
+			"count": "{{name}} · {{n}} 个",
+			"countOnly": "· {{n}} 个",
+			"some": "{{n}} 个模型",
+			"find": "找别的",
+			"pageTitle": "{{name}} 用于",
+			"none": "还没选",
+			"search": "搜厂家或模型",
+			"byBrand": "按厂家",
+			"odd": "看不出厂家",
+			"noMatch": "没有找到",
+			"done": "完成"
 		}
 	}
 }

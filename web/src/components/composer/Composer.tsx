@@ -202,6 +202,7 @@ import {
 	cancelPendingCompaction,
 	usePendingCompaction,
 } from "./PendingCompaction";
+import { QuotaReadout } from "./QuotaReadout";
 import { RecallNotices } from "./RecallNotices";
 import { RefHighlight, RefMenu, useRefMenu } from "./RefMenu";
 import { RoleTrack, useRoleActions } from "./RoleTrack";
@@ -2150,6 +2151,9 @@ export const Composer = memo(function Composer({
 						{line && carried > 0 ? carriedKey : attach}
 					</div>
 				)}
+				{line && !mainline && (
+					<QuotaReadout threadId={threadId} onOpen={openAndFocus} />
+				)}
 				{expanded ? row && <div className="min-w-0 flex-1" /> : inputBlock}
 				{row && (
 					<div className="flex h-8 shrink-0 items-center">
@@ -2247,7 +2251,11 @@ export const Composer = memo(function Composer({
 					)}
 					{/* 放页脚而不放停止旁边：每一轮开始它都会消失，不能让停止按钮跟着移位、点空 */}
 					{continuesSoon && (
-						<span role="status" className="truncate text-muted">
+						<span
+							role="status"
+							data-yield="status"
+							className="shrink-0 truncate text-muted"
+						>
 							{t("stopRun.continuesSoon")}
 						</span>
 					)}

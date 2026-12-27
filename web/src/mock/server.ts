@@ -142,6 +142,7 @@ import { MockProjectTodos } from "./project-todos";
 import { MockProviderLogins } from "./provider-logins";
 import { buildMockProvidersOverview } from "./providers-overview";
 import { MockRecap } from "./recap";
+import { MockRelayQuotas } from "./relay-quotas";
 import { MockRepo } from "./repo";
 import { MockReviews } from "./reviews";
 import { MockRooms } from "./rooms";
@@ -1107,6 +1108,7 @@ export class MockServer {
 	/** Antigravity 订阅模型供应商（M50）：状态、选项、安装、登录与额度。 */
 	readonly antigravity = new MockAntigravity();
 	readonly providerLogins = new MockProviderLogins();
+	readonly relayQuotas = new MockRelayQuotas();
 	readonly payments = new MockPayments();
 	/** 1Password 代填登录：`op` CLI 状态、连接账号、断开与安装。 */
 	readonly onePassword = new MockOnePassword();
@@ -2634,6 +2636,8 @@ export class MockServer {
 		if (mcpRes) return mcpRes;
 		const agyRes = await this.antigravity.handle(req, p, m);
 		if (agyRes) return agyRes;
+		const relayRes = await this.relayQuotas.handle(req, p, m);
+		if (relayRes) return relayRes;
 		if (p === "provider-logins" || p.startsWith("provider-logins/"))
 			return this.providerLogins.handle(req, p, m);
 		const paymentsRes = await this.payments.handle(req, p, m);
@@ -3008,7 +3012,9 @@ export class MockServer {
 			if (url.searchParams.get("refresh") === "true")
 				this.catalogFetchedAt = Date.now();
 			return json({
-				models: this.providerLogins.catalog(MOCK_CATALOG_MODELS),
+				models: this.relayQuotas.catalog(
+					this.providerLogins.catalog(MOCK_CATALOG_MODELS),
+				),
 				fetchedAt: this.catalogFetchedAt,
 				stale: false,
 			} satisfies Schemas["ModelCatalog"]);
