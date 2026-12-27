@@ -4,6 +4,11 @@
  */
 import type { CSSProperties, ReactNode } from "react";
 import type { Schemas } from "../../api/client";
+import { characterOf } from "../character/builtin";
+import { CharacterAvatar } from "../character/CharacterAvatar";
+
+/** 头像：上传的图片、选的字形，或（只有 Bot 有）一个角色。有角色时图片是它的静态小头像。 */
+export type Avatar = Schemas["AvatarIdentity"] & { avatarCharacter?: string };
 
 /** 头像归属：写到 `data-avatar-of`，便于测试与截图脚本区分。 */
 export type AvatarOf = "agent" | "assistant" | "role" | "user";
@@ -30,7 +35,7 @@ export function AvatarTile({
 	shape = "tile",
 }: {
 	of: AvatarOf;
-	identity: Schemas["AvatarIdentity"] | undefined;
+	identity: Avatar | undefined;
 	size: number;
 	tone: keyof typeof TONE;
 	/** 未设置时方块里的内容（品牌标、名字首字或图标）。 */
@@ -38,6 +43,24 @@ export function AvatarTile({
 	shape?: AvatarShape;
 }): ReactNode {
 	const box: CSSProperties = { width: size, height: size };
+	// 不认识的角色（服务端比网页新）用它的静态小头像
+	if (identity?.avatarCharacter && characterOf(identity.avatarCharacter))
+		return (
+			<span
+				aria-hidden
+				data-avatar="character"
+				data-avatar-of={of}
+				data-avatar-shape={shape}
+				className={`shrink-0 overflow-hidden ${RADIUS[shape]}`}
+				style={box}
+			>
+				<CharacterAvatar
+					character={identity.avatarCharacter}
+					size={size}
+					round={false}
+				/>
+			</span>
+		);
 	if (identity?.avatarImage)
 		return (
 			<img

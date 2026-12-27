@@ -79,7 +79,6 @@ describe("BotPatrolCard", () => {
 		expect(within(recent).getByText("已开始")).toBeInTheDocument();
 		expect(within(recent).getByText("不要了")).toBeInTheDocument();
 		expect(within(recent).getByText("已过期")).toBeInTheDocument();
-		expect(screen.getByText(/不调模型、不花钱/)).toBeInTheDocument();
 	});
 
 	it("关掉：开着的建议一并过期、现在看一眼不可点；恢复默认回到开", async () => {
@@ -161,14 +160,12 @@ describe("BotPatrolCard", () => {
 		expect(screen.getByTestId("bot-patrol-default")).toHaveTextContent(
 			"默认：关（主 Bot）",
 		);
-		expect(screen.getByTestId("bot-patrol-scope")).toHaveTextContent(
-			"巡视关着",
-		);
+		expect(screen.queryByTestId("bot-patrol-scope")).toBeNull();
 		unmount();
 		mount(M46_IDS.writer);
 		await screen.findByTestId("bot-patrol");
 		expect(screen.getByTestId("bot-patrol-scope")).toHaveTextContent(
-			"没有范围",
+			"还没有可巡视的线程、定时或事项",
 		);
 	});
 });

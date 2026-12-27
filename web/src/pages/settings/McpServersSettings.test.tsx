@@ -121,7 +121,7 @@ describe("设置 → MCP 服务器", () => {
 		mount();
 		await screen.findByRole("switch", { name: "Bots 与后台研究使用 github" });
 		expect(row("filesystem")).toHaveTextContent(
-			"本地进程型服务器，助手的沙箱里无法运行",
+			"助手用不了本地进程型服务器，请换远程的",
 		);
 		expect(row("filesystem")).toHaveTextContent("不可用");
 		expect(

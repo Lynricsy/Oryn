@@ -337,6 +337,74 @@ describe("全局助手", () => {
 		]);
 	});
 
+	it("换成角色后能换回原来的头像；改名字时角色原样带回", async () => {
+		assistant = { name: "小助", avatarIcon: "🤖" };
+		mount();
+		const scope = card("assistant");
+		const owl = await within(scope).findByRole("button", { name: "猫头鹰" });
+		await waitFor(() => expect(owl).toBeEnabled());
+		fireEvent.click(owl);
+		await waitFor(() => expect(puts()).toHaveLength(1));
+		expect(puts()[0]?.body).toEqual({ name: "小助", avatarCharacter: "owl" });
+		await waitFor(() => expect(owl).toHaveAttribute("aria-pressed", "true"));
+		expect(
+			within(scope).getByRole("button", { name: "恢复默认" }),
+		).toBeEnabled();
+
+		const name = within(scope).getByLabelText("名字");
+		fireEvent.change(name, { target: { value: "夜班" } });
+		fireEvent.blur(name);
+		await waitFor(() => expect(puts()).toHaveLength(2));
+		expect(puts()[1]?.body).toEqual({ name: "夜班", avatarCharacter: "owl" });
+
+		await waitFor(() =>
+			expect(toastsStore.getState().toasts.at(-1)?.action?.label).toBe("换回"),
+		);
+		act(() => toastsStore.getState().toasts.at(-1)?.action?.run());
+		await waitFor(() => expect(puts()).toHaveLength(3));
+		expect(puts()[2]?.body).toEqual({ name: "夜班", avatarIcon: "🤖" });
+		toastsStore.setState({ toasts: [] });
+	});
+
+	it("又换了一次还在保存时，点上一次的「换回」不会盖掉新头像", async () => {
+		assistant = { avatarIcon: "🤖" };
+		mount();
+		const scope = card("assistant");
+		const pick = async (name: string) => {
+			const b = await within(scope).findByRole("button", { name });
+			await waitFor(() => expect(b).toBeEnabled());
+			fireEvent.click(b);
+		};
+		await pick("猫头鹰");
+		await waitFor(() =>
+			expect(toastsStore.getState().toasts.at(-1)?.action?.label).toBe("换回"),
+		);
+		const undoOwl = toastsStore.getState().toasts.at(-1)?.action;
+		let release = () => {};
+		holdNextPut = new Promise<void>((r) => {
+			release = r;
+		});
+		await pick("黑猫");
+		await waitFor(() => expect(puts()).toHaveLength(2));
+		act(() => undoOwl?.run());
+		release();
+		await waitFor(() =>
+			expect(toastsStore.getState().toasts.map((x) => x.text)).toContain(
+				"头像后来又换过，没有换回",
+			),
+		);
+		expect(puts()).toHaveLength(2);
+		expect(assistant).toMatchObject({ avatarCharacter: "blackcat" });
+		toastsStore.setState({ toasts: [] });
+	});
+
+	it("Agent 身份不能选角色", () => {
+		mount();
+		expect(
+			within(card("agent")).queryByRole("button", { name: "猫头鹰" }),
+		).toBeNull();
+	});
+
 	it("「恢复默认」清除自己的头像但保留名字", async () => {
 		assistant = { name: "小助", avatarIcon: "🤖" };
 		mount();
@@ -417,9 +485,9 @@ describe("全局助手", () => {
 		assistant = { name: "小助", title: "私人助理" };
 		mount();
 		const scope = card("assistant");
-		const persona = within(scope).getByLabelText("Persona");
+		const persona = within(scope).getByLabelText("说话风格");
 		await waitFor(() => expect(persona).toBeEnabled());
-		const save = within(scope).getByRole("button", { name: "保存Persona" });
+		const save = within(scope).getByRole("button", { name: "保存说话风格" });
 		expect(save).toBeDisabled();
 		fireEvent.change(persona, { target: { value: "  先给结论\n再展开  " } });
 		expect(
@@ -445,14 +513,14 @@ describe("全局助手", () => {
 	it("persona 超过 30000 字：提示并禁止保存", async () => {
 		mount();
 		const scope = card("assistant");
-		const persona = within(scope).getByLabelText("Persona");
+		const persona = within(scope).getByLabelText("说话风格");
 		await waitFor(() => expect(persona).toBeEnabled());
 		fireEvent.change(persona, { target: { value: "字".repeat(30001) } });
 		expect(within(scope).getByRole("alert")).toHaveTextContent("30000");
 		expect(
 			within(scope).getByTestId("assistant-persona-count"),
 		).toHaveTextContent("30001 / 30000");
-		const save = within(scope).getByRole("button", { name: "保存Persona" });
+		const save = within(scope).getByRole("button", { name: "保存说话风格" });
 		expect(save).toBeDisabled();
 		// 删回上限以内即可保存
 		fireEvent.change(persona, { target: { value: "字".repeat(30000) } });
@@ -464,10 +532,12 @@ describe("全局助手", () => {
 	it("persona 保存被拒（413）：显示错误，草稿保留", async () => {
 		mount();
 		const scope = card("assistant");
-		const persona = within(scope).getByLabelText("Persona");
+		const persona = within(scope).getByLabelText("说话风格");
 		await waitFor(() => expect(persona).toBeEnabled());
 		fireEvent.change(persona, { target: { value: "触发 413" } });
-		fireEvent.click(within(scope).getByRole("button", { name: "保存Persona" }));
+		fireEvent.click(
+			within(scope).getByRole("button", { name: "保存说话风格" }),
+		);
 		expect(await within(scope).findByRole("alert")).toHaveTextContent(
 			"persona 太长",
 		);
