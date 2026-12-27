@@ -10508,6 +10508,8 @@
 				"partial": "删了 {{done}} 个，{{left}} 个没删",
 				"restored": "删了 {{done}} 个，恢复了 {{back}} 个",
 				"left": "没删",
+				"again": "没删到，可以重试",
+				"rest": "其他原因",
 				"deleted": "已删除"
 			},
 			"sha": "复制完整的提交号",
@@ -10515,8 +10517,6 @@
 			"copyList": "复制清单",
 			"copyListHint": "每行一个：分支名和完整的提交号",
 			"copied": "复制了",
-			"retryN_one": "重试 {{count}} 个",
-			"retryN_other": "重试 {{count}} 个",
 			"finish": "完成",
 			"history": "删过的",
 			"restore": "恢复",
@@ -10525,6 +10525,7 @@
 			"restoreIssue": {
 				"exists": "已经有同名的分支",
 				"missing": "GitHub 上找不到这个提交了",
+				"other_repo": "项目换过仓库了",
 				"ruled": "GitHub 的规则不让建",
 				"denied": "账号没有权限",
 				"offline": "GitHub 没有回应",

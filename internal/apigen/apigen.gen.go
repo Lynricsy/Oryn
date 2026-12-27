@@ -5611,12 +5611,13 @@ func (e ProjectRepoCleanupItemOutcome) Valid() bool {
 
 // Defines values for ProjectRepoCleanupItemRestoreIssue.
 const (
-	RepoRestoreDenied  ProjectRepoCleanupItemRestoreIssue = "denied"
-	RepoRestoreExists  ProjectRepoCleanupItemRestoreIssue = "exists"
-	RepoRestoreLimited ProjectRepoCleanupItemRestoreIssue = "limited"
-	RepoRestoreMissing ProjectRepoCleanupItemRestoreIssue = "missing"
-	RepoRestoreOffline ProjectRepoCleanupItemRestoreIssue = "offline"
-	RepoRestoreRuled   ProjectRepoCleanupItemRestoreIssue = "ruled"
+	RepoRestoreDenied    ProjectRepoCleanupItemRestoreIssue = "denied"
+	RepoRestoreExists    ProjectRepoCleanupItemRestoreIssue = "exists"
+	RepoRestoreLimited   ProjectRepoCleanupItemRestoreIssue = "limited"
+	RepoRestoreMissing   ProjectRepoCleanupItemRestoreIssue = "missing"
+	RepoRestoreOffline   ProjectRepoCleanupItemRestoreIssue = "offline"
+	RepoRestoreOtherRepo ProjectRepoCleanupItemRestoreIssue = "other_repo"
+	RepoRestoreRuled     ProjectRepoCleanupItemRestoreIssue = "ruled"
 )
 
 // Valid indicates whether the value is a known member of the ProjectRepoCleanupItemRestoreIssue enum.
@@ -5631,6 +5632,8 @@ func (e ProjectRepoCleanupItemRestoreIssue) Valid() bool {
 	case RepoRestoreMissing:
 		return true
 	case RepoRestoreOffline:
+		return true
+	case RepoRestoreOtherRepo:
 		return true
 	case RepoRestoreRuled:
 		return true
@@ -21718,7 +21721,7 @@ type ProjectRepoCleanupItem struct {
 	Outcome       *ProjectRepoCleanupItemOutcome `json:"outcome,omitempty"`
 	RestoreDetail *string                        `json:"restoreDetail,omitempty"`
 
-	// RestoreIssue 上次没恢复成的原因：`exists` = 已经有同名的分支；`missing` = GitHub 上找不到这个提交了；其余同 `outcome`
+	// RestoreIssue 上次没恢复成的原因：`exists` = 已经有同名的分支（下次取名单时同名的没了就去掉）；`missing` = GitHub 上找不到这个提交了；`other_repo` = 项目现在是另一个仓库；其余同 `outcome`
 	RestoreIssue *ProjectRepoCleanupItemRestoreIssue `json:"restoreIssue,omitempty"`
 
 	// Restored 已经恢复
@@ -21731,7 +21734,7 @@ type ProjectRepoCleanupItem struct {
 // ProjectRepoCleanupItemOutcome 还没轮到时省略。`done` = 删掉了；`moved` = 刚有了新提交；`gone` = 已经被别人删了；`kept` = 不再符合清理的条件，`keptReason` 写哪一条；`ruled` = GitHub 的规则不让删；`denied` = 账号没有权限；`offline` = GitHub 没有回应；`limited` = 被 GitHub 限流；`interrupted` = Oryn 中途重启
 type ProjectRepoCleanupItemOutcome string
 
-// ProjectRepoCleanupItemRestoreIssue 上次没恢复成的原因：`exists` = 已经有同名的分支；`missing` = GitHub 上找不到这个提交了；其余同 `outcome`
+// ProjectRepoCleanupItemRestoreIssue 上次没恢复成的原因：`exists` = 已经有同名的分支（下次取名单时同名的没了就去掉）；`missing` = GitHub 上找不到这个提交了；`other_repo` = 项目现在是另一个仓库；其余同 `outcome`
 type ProjectRepoCleanupItemRestoreIssue string
 
 // ProjectRepoCleanupLog defines model for ProjectRepoCleanupLog.

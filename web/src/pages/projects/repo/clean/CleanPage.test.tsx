@@ -109,11 +109,18 @@ describe("清理分支", () => {
 			{ name: "没删" },
 			{ timeout: 5000 },
 		);
-		const why = (n: number) =>
-			within(left).getAllByTestId("clean-row")[n]?.textContent;
-		expect(why(0)).toContain("刚有了新提交，跳过了");
-		expect(why(1)).toContain("GitHub 的规则不让删");
-		expect(why(2)).toContain("GitHub 没有回应");
+		// 能重试的归一组、按钮在组标题上，原因不在每行重复；零散的写在行尾
+		const again = within(left).getByRole("region", { name: "GitHub 没有回应" });
+		const inGroup = within(again).getAllByTestId("clean-row");
+		expect(inGroup).toHaveLength(2);
+		for (const row of inGroup)
+			expect(row).not.toHaveTextContent("GitHub 没有回应");
+		expect(within(again).getByTestId("clean-retry")).toBeVisible();
+		const loose = within(left)
+			.getAllByTestId("clean-row")
+			.filter((row) => !inGroup.includes(row));
+		expect(loose[0]).toHaveTextContent("刚有了新提交，跳过了");
+		expect(loose[1]).toHaveTextContent("GitHub 的规则不让删");
 
 		fireEvent.click(screen.getByTestId("clean-retry"));
 		await waitFor(() => expect(sent).toHaveLength(2));
@@ -133,6 +140,10 @@ describe("清理分支", () => {
 		await within(deleted).findByText("已恢复");
 		if (two) fireEvent.click(two);
 		await within(deleted).findByText("已经有同名的分支");
+		// 同名的还在时再试也没用
+		expect(
+			within(deleted).queryByRole("button", { name: "重试" }),
+		).not.toBeInTheDocument();
 
 		// 恢复的回到名单里，但不预先勾上；没删成的还在、仍勾着
 		fireEvent.click(screen.getByRole("button", { name: "返回分支" }));

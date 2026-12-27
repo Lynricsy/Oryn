@@ -16,7 +16,7 @@ export function useKeptText(base: string): (reason: string) => string {
 const TOGGLE =
 	"flex min-h-8 items-center gap-1.5 rounded-md text-muted text-xs transition-colors duration-150 hover:text-fg pointer-coarse:min-h-10";
 
-function Caret({ open }: { open: boolean }): ReactNode {
+export function Caret({ open }: { open: boolean }): ReactNode {
 	return (
 		<Icon
 			name="chevronRight"

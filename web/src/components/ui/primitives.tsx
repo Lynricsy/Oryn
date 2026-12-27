@@ -232,7 +232,7 @@ function ActionButton({
 					side="top"
 					gap={6}
 					motion={false}
-					className="pointer-events-none w-max max-w-64"
+					className="glass-solid pointer-events-none w-max max-w-64"
 					bodyClassName="px-2.5 py-1.5 text-fg text-xs text-pretty"
 				>
 					{why}

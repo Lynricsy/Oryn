@@ -191,7 +191,7 @@ export class MockRepoCleanup {
 	private restore(p: Project, id: number): Response {
 		const it = this.items.find((x) => x.id === id && x.outcome === "done");
 		if (!it) return error(404, "not_found", "没有这个删掉的分支");
-		if (id === 3 && !it.restoreIssue) it.restoreIssue = "exists";
+		if (id === 3) it.restoreIssue = "exists";
 		else {
 			it.restoreIssue = undefined;
 			it.restored = true;

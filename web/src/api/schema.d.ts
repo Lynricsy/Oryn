@@ -1147,7 +1147,7 @@ export interface paths {
          * 从 GitHub 上删掉这些分支（后台逐个进行）
          * @description 删之前重新算一遍名单：不再符合的、提交号和传来的不一样的跳过，并写明原因。每个分支都只在它还指着传来的提交时
          *     才删。没问到 GitHub 时不开始，回 502 `github_unavailable`；账号没有写权限回 403 `github_no_push`；这个项目正在
-         *     清理回 409 `cleanup_running`。仓库不在 GitHub 回 409 `repo_not_github`。
+         *     清理回 409 `cleanup_running`；重试时项目已经换了仓库回 409 `repo_changed`。仓库不在 GitHub 回 409 `repo_not_github`。
          */
         post: operations["startProjectRepoCleanup"];
         delete?: never;
@@ -13417,10 +13417,10 @@ export interface components {
             /** @description 已经恢复 */
             restored?: boolean;
             /**
-             * @description 上次没恢复成的原因：`exists` = 已经有同名的分支；`missing` = GitHub 上找不到这个提交了；其余同 `outcome`
+             * @description 上次没恢复成的原因：`exists` = 已经有同名的分支（下次取名单时同名的没了就去掉）；`missing` = GitHub 上找不到这个提交了；`other_repo` = 项目现在是另一个仓库；其余同 `outcome`
              * @enum {string}
              */
-            restoreIssue?: "exists" | "missing" | "ruled" | "denied" | "offline" | "limited";
+            restoreIssue?: "exists" | "missing" | "ruled" | "denied" | "offline" | "limited" | "other_repo";
             restoreDetail?: string;
         };
         /** @description 从这个分支开出的最近一个 PR */

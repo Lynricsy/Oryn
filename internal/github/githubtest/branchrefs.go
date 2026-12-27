@@ -18,7 +18,7 @@ const zeroOID = "0000000000000000000000000000000000000000"
 func (s *Server) handleBranchRefs(w http.ResponseWriter, r *http.Request, query string, vars map[string]any) bool {
 	str := func(k string) string { v, _ := vars[k].(string); return v }
 	var kind string
-	for _, k := range []string{"updateRefs(", "headRefOid baseRefName", "pullRequests(states:OPEN,first:100", "object(oid:$oid){oid}", "repository(owner:$owner,name:$name){id}}"} {
+	for _, k := range []string{"updateRefs(", "headRefOid baseRefName", "pullRequests(states:OPEN,first:100", "object(oid:$oid){oid}"} {
 		if strings.Contains(query, k) {
 			kind = k
 		}

@@ -587,6 +587,13 @@ main.pt-safe[data-safe-bleed] {
 		-webkit-backdrop-filter: blur(18px) saturate(1.5);
 		backdrop-filter: blur(18px) saturate(1.5);
 	}
+	/* 文字提示盖在列表上：底色不透，下面的字不和它叠在一起 */
+	.glass-solid::before {
+		background: var(--panel);
+	}
+	:root[data-theme="dark"] .glass-solid::before {
+		background: var(--raised);
+	}
 	/* 加载占位（ui/QueryState.tsx）：150ms 内读完就不出现，免得一闪；只切可见性不淡入，外面的玻璃不会失去模糊 */
 	.skeleton-in {
 		animation: skeleton-in 1ms 150ms both;

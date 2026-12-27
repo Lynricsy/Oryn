@@ -71,6 +71,7 @@ export function InfoTip({
 				<Floating
 					id={id}
 					role="tooltip"
+					className="glass-solid"
 					align="start"
 					motion={false}
 					bodyClassName="px-3 py-2"

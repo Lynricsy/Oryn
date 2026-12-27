@@ -28,9 +28,7 @@ const openPullsQuery = `query($owner:String!,$name:String!,$after:String){reposi
 
 const moveBranchMutation = `mutation($repo:ID!,$ref:GitRefname!,$from:GitObjectID!,$to:GitObjectID!){updateRefs(input:{repositoryId:$repo,refUpdates:[{name:$ref,beforeOid:$from,afterOid:$to}]}){clientMutationId}}`
 
-const branchStateQuery = `query($owner:String!,$name:String!,$ref:String!,$branch:String!,$oid:GitObjectID!){repository(owner:$owner,name:$name){viewerPermission isArchived ref(qualifiedName:$ref){target{oid} associatedPullRequests(states:OPEN,first:1){totalCount}} into:pullRequests(states:OPEN,baseRefName:$branch,first:1){totalCount} object(oid:$oid){oid}}}`
-
-const repoIDQuery = `query($owner:String!,$name:String!){repository(owner:$owner,name:$name){id}}`
+const branchStateQuery = `query($owner:String!,$name:String!,$ref:String!,$branch:String!,$oid:GitObjectID!){repository(owner:$owner,name:$name){id viewerPermission isArchived ref(qualifiedName:$ref){target{oid} associatedPullRequests(states:OPEN,first:1){totalCount}} into:pullRequests(states:OPEN,baseRefName:$branch,first:1){totalCount} object(oid:$oid){oid}}}`
 
 type pageInfo struct {
 	HasNextPage bool   `json:"hasNextPage"`
@@ -196,7 +194,7 @@ func (s *Service) BranchSnapshot(ctx context.Context, projectID string) (*ghrefs
 }
 
 // DeleteBranch 删掉 GitHub 上的分支 name，只在它还指着 sha 时删；RestoreBranch 用 sha 重建它，只在没有同名分支时建。
-// repoID 为空时先查。detail 是 GitHub 拒绝时的原话。连不上、限流或身份失效时返回 err：分支多半没动，说不准的要再查。
+// repoID 是 GitHub 仓库的不可变 id，动的就是它。detail 是 GitHub 拒绝时的原话。连不上、限流或身份失效时返回 err：分支多半没动，说不准的要再查。
 func (s *Service) DeleteBranch(ctx context.Context, projectID, repoID, name, sha string) (res ghrefs.Result, detail string, err error) {
 	return s.moveBranch(ctx, projectID, repoID, name, sha, zeroOID)
 }
@@ -213,20 +211,6 @@ func (s *Service) moveBranch(ctx context.Context, projectID, repoID, name, from,
 	if !ok {
 		return "", "", fmt.Errorf("github: 项目 %s 的仓库不在 github.com", projectID)
 	}
-	if repoID == "" {
-		var out struct {
-			Repository *struct {
-				ID string `json:"id"`
-			} `json:"repository"`
-		}
-		if err := s.graphql(ctx, slotUser, repoIDQuery, map[string]any{"owner": owner, "name": repo}, &out); err != nil {
-			return "", "", err
-		}
-		if out.Repository == nil {
-			return ghrefs.Denied, "repository not found", nil
-		}
-		repoID = out.Repository.ID
-	}
 	ref := "refs/heads/" + name
 	merr := s.graphql(ctx, slotUser, moveBranchMutation, map[string]any{"repo": repoID, "ref": ref, "from": from, "to": to}, nil)
 	if merr == nil {
@@ -240,7 +224,7 @@ func (s *Service) moveBranch(ctx context.Context, projectID, repoID, name, from,
 		sha = from
 	}
 	now, held, err := s.branchState(sctx, owner, repo, name, sha)
-	if err != nil {
+	if err != nil || now.RepoID != repoID {
 		return "", "", merr
 	}
 	var refused gqlError
@@ -283,6 +267,7 @@ func (s *Service) branchState(ctx context.Context, owner, repo, name, oid string
 	}
 	var out struct {
 		Repository *struct {
+			ID         string `json:"id"`
 			Permission string `json:"viewerPermission"`
 			Archived   bool   `json:"isArchived"`
 			Ref        *struct {
@@ -301,6 +286,7 @@ func (s *Service) branchState(ctx context.Context, owner, repo, name, oid string
 	if r == nil {
 		return now, false, &ghError{Kind: kindNotFound, Status: 404, Msg: "repository not found"}
 	}
+	now.RepoID = r.ID
 	now.CanPush, now.Target = canPush(r.Permission, r.Archived), r.Into.Total > 0
 	if r.Ref != nil {
 		now.SHA, now.Open = r.Ref.Target.OID, r.Ref.Pulls.Total > 0

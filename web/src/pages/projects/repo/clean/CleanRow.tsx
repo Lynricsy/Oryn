@@ -77,7 +77,7 @@ export function BranchLine({
 	to?: string;
 	/** 窄屏把提交号写在分支名后面 */
 	sha?: boolean;
-	/** 分支名后面的提醒 */
+	/** 提醒：宽屏跟在分支名后面，窄屏自己一行 */
 	note?: ReactNode;
 	/** 宽屏写出是谁做的 */
 	who?: boolean;
@@ -113,20 +113,18 @@ export function BranchLine({
 							title
 						)}
 					</span>
-					<span className="flex gap-2 text-faint text-xs">
-						<code title={b.name} className="min-w-0 truncate">
-							{b.name}
-						</code>
-						{sha && (
-							<code className="shrink-0 text-muted sm:hidden">
-								{b.commit.shortSha}
+					<span className="flex text-faint text-xs max-sm:flex-col sm:gap-2">
+						<span className="flex min-w-0 gap-2">
+							<code title={b.name} className="min-w-0 truncate">
+								{b.name}
 							</code>
-						)}
-						{note && (
-							<span className="shrink-0 text-warn max-sm:min-w-0 max-sm:truncate">
-								{note}
-							</span>
-						)}
+							{sha && (
+								<code className="shrink-0 text-muted sm:hidden">
+									{b.commit.shortSha}
+								</code>
+							)}
+						</span>
+						{note && <span className="shrink-0 text-warn">{note}</span>}
 					</span>
 				</span>
 				{who && (

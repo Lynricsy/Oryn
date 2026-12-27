@@ -1,8 +1,8 @@
 -- Branch cleanups (migration 0202): one row per branch the owner asked to delete, kept so that it can be restored.
 
 -- name: InsertBranchCleanup :exec
-INSERT INTO branch_cleanups (project_id, repo, run, name, sha, branch, outcome, detail, created_at, done_at)
-VALUES (@project_id, @repo, @run, @name, @sha, @branch, @outcome, @detail, @created_at, @done_at);
+INSERT INTO branch_cleanups (project_id, repo_id, run, name, sha, branch, outcome, detail, created_at, done_at)
+VALUES (@project_id, @repo_id, @run, @name, @sha, @branch, @outcome, @detail, @created_at, @done_at);
 
 -- name: SetBranchCleanupOutcome :exec
 UPDATE branch_cleanups SET outcome = CAST(@outcome AS TEXT), detail = @detail, done_at = CAST(@done_at AS INTEGER) WHERE id = @id;
@@ -19,23 +19,29 @@ UPDATE branch_cleanups SET outcome = 'interrupted', done_at = CAST(@now AS INTEG
 -- name: SetBranchCleanupRestored :exec
 UPDATE branch_cleanups SET restored = CAST(@restored AS TEXT), restore_detail = @restore_detail WHERE id = @id;
 
+-- name: ListRestoreConflicts :many
+SELECT id, name FROM branch_cleanups WHERE project_id = @project_id AND repo_id = @repo_id AND restored = 'exists';
+
+-- name: ClearRestoreConflict :exec
+UPDATE branch_cleanups SET restored = NULL, restore_detail = NULL WHERE id = @id AND restored = 'exists';
+
 -- name: GetBranchCleanup :one
-SELECT * FROM branch_cleanups WHERE id = @id AND project_id = @project_id AND repo = @repo;
+SELECT * FROM branch_cleanups WHERE id = @id AND project_id = @project_id;
 
 -- The latest rows of a project, newest run first, in list order inside a run.
 -- name: ListBranchCleanups :many
 SELECT * FROM (
-    SELECT * FROM branch_cleanups WHERE project_id = @project_id AND repo = @repo ORDER BY id DESC LIMIT @lim
+    SELECT * FROM branch_cleanups WHERE project_id = @project_id ORDER BY id DESC LIMIT @lim
 ) ORDER BY id;
 
 -- name: ListBranchCleanupRun :many
-SELECT * FROM branch_cleanups WHERE project_id = @project_id AND repo = @repo AND run = @run ORDER BY id;
+SELECT * FROM branch_cleanups WHERE project_id = @project_id AND run = @run ORDER BY id;
 
 -- name: HasBranchCleanups :one
-SELECT CAST(EXISTS (SELECT 1 FROM branch_cleanups WHERE project_id = @project_id AND repo = @repo) AS INTEGER);
+SELECT CAST(EXISTS (SELECT 1 FROM branch_cleanups WHERE project_id = @project_id) AS INTEGER);
 
 -- name: ListRestoredBranches :many
-SELECT DISTINCT name, sha FROM branch_cleanups WHERE project_id = @project_id AND repo = @repo AND restored = 'done';
+SELECT DISTINCT name, sha FROM branch_cleanups WHERE project_id = @project_id AND repo_id = @repo_id AND restored = 'done';
 
 -- ---------- which threads are on a branch ----------
 

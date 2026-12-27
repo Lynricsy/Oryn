@@ -22,6 +22,7 @@ type Branch struct {
 
 // Now 是一个分支此刻的样子。
 type Now struct {
+	RepoID  string // 查到的是哪个仓库
 	SHA     string // 空 = 没有这个分支
 	Open    bool   // 有从它开出的、还开着的 PR
 	Target  bool   // 有开着的 PR 要合进它

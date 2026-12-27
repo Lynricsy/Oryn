@@ -10508,6 +10508,8 @@
 				"partial": "Deleted {{done}}, {{left}} not deleted",
 				"restored": "Deleted {{done}}, restored {{back}}",
 				"left": "Not deleted",
+				"again": "Not reached, can be retried",
+				"rest": "Other reasons",
 				"deleted": "Deleted"
 			},
 			"sha": "Copy full commit ID",
@@ -10515,8 +10517,6 @@
 			"copyList": "Copy list",
 			"copyListHint": "One per line: branch name and full commit ID",
 			"copied": "Copied",
-			"retryN_one": "Retry {{count}}",
-			"retryN_other": "Retry {{count}}",
 			"finish": "Done",
 			"history": "Deleted before",
 			"restore": "Restore",
@@ -10525,6 +10525,7 @@
 			"restoreIssue": {
 				"exists": "A branch with this name exists",
 				"missing": "GitHub no longer has this commit",
+				"other_repo": "The project now uses another repository",
 				"ruled": "Blocked by GitHub rules",
 				"denied": "Account has no permission",
 				"offline": "GitHub didn't respond",

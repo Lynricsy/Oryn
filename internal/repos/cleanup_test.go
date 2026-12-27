@@ -24,6 +24,7 @@ type bareGitHub struct {
 	fakeGitHub
 	t    *testing.T
 	bare string
+	id   string
 
 	mu        sync.Mutex
 	pulls     map[string][]ghrefs.Pull
@@ -44,7 +45,7 @@ func (g *bareGitHub) BranchSnapshot(context.Context, string) (*ghrefs.Snapshot, 
 	if g.down != nil {
 		return nil, g.down
 	}
-	snap := &ghrefs.Snapshot{RepoID: "R_42", Login: "owner", CanPush: !g.readOnly, Default: "main"}
+	snap := &ghrefs.Snapshot{RepoID: g.id, Login: "owner", CanPush: !g.readOnly, Default: "main"}
 	for line := range strings.Lines(gitCmd(g.t, "", "--git-dir", g.bare, "for-each-ref", "--format=%(refname:lstrip=2) %(objectname)", "refs/heads/")) {
 		name, sha, _ := strings.Cut(strings.TrimSpace(line), " ")
 		if g.limit > 0 && len(snap.Branches) == g.limit {
@@ -69,12 +70,13 @@ func (g *bareGitHub) BranchNow(_ context.Context, _, name string) (ghrefs.Now, e
 	if g.down != nil {
 		return ghrefs.Now{}, g.down
 	}
-	return ghrefs.Now{SHA: g.head(name), Open: g.open[name], Target: g.target[name], CanPush: !g.readOnly}, nil
+	return ghrefs.Now{RepoID: g.id, SHA: g.head(name), Open: g.open[name], Target: g.target[name], CanPush: !g.readOnly}, nil
 }
 
-func (g *bareGitHub) DeleteBranch(_ context.Context, _, _, name, sha string) (ghrefs.Result, string, error) {
+func (g *bareGitHub) DeleteBranch(_ context.Context, _, repoID, name, sha string) (ghrefs.Result, string, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	require.Equal(g.t, g.id, repoID)
 	g.tried = append(g.tried, name)
 	if g.onDelete != nil {
 		if res, msg, err := g.onDelete(name); res != "" || err != nil {
@@ -91,12 +93,13 @@ func (g *bareGitHub) DeleteBranch(_ context.Context, _, _, name, sha string) (gh
 	return ghrefs.Moved, "", nil
 }
 
-func (g *bareGitHub) RestoreBranch(_ context.Context, _, _, name, sha string) (ghrefs.Result, string, error) {
+func (g *bareGitHub) RestoreBranch(_ context.Context, _, repoID, name, sha string) (ghrefs.Result, string, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.down != nil {
 		return "", "", g.down
 	}
+	require.Equal(g.t, g.id, repoID)
 	if g.head(name) != "" {
 		return ghrefs.Moved, "", nil
 	}
@@ -114,7 +117,7 @@ type cleanEnv struct {
 
 func newCleanEnv(t *testing.T) *cleanEnv {
 	t.Helper()
-	gh := &bareGitHub{t: t, pulls: map[string][]ghrefs.Pull{}, open: map[string]bool{}, target: map[string]bool{}, protected: map[string]bool{}}
+	gh := &bareGitHub{t: t, id: "R_42", pulls: map[string][]ghrefs.Pull{}, open: map[string]bool{}, target: map[string]bool{}, protected: map[string]bool{}}
 	e := &cleanEnv{t: t, gh: gh}
 	e.testEnv, e.pid, gh.bare = readEnv(t, gh, nil)
 	id := int64(widgetsRepoID)
@@ -381,29 +384,65 @@ func TestCleanupRetryTruncated(t *testing.T) {
 	assert.True(t, *it.Restored)
 }
 
-// 项目换了仓库：旧仓库的记录不再列出，也不能拿来在新仓库里建分支；换回来还在。
-func TestCleanupOtherRepo(t *testing.T) {
+// 同一个地址后来换成了另一个仓库（同名重建、共享历史的 fork）：旧记录不能拿来在新仓库里删或建。仓库只是改了名，id 没变，照常能用。
+func TestCleanupRepoIdentity(t *testing.T) {
 	e := newCleanEnv(t)
 	heads := map[string]string{}
 	heads["a"], _ = e.merged("a", "main", true)
+	heads["b"], _ = e.merged("b", "main", true)
 	e.sync(t, e.pid)
+	e.gh.onDelete = func(name string) (ghrefs.Result, string, error) {
+		if name == "b" {
+			return "", "", errors.New("dial tcp: connection refused")
+		}
+		return "", "", nil
+	}
 	ctx := context.Background()
-	_, err := e.svc.StartCleanup(ctx, e.pid, input(t, heads, "a"))
+	_, err := e.svc.StartCleanup(ctx, e.pid, input(t, heads, "a", "b"))
 	require.NoError(t, err)
-	items, _ := e.finish()
-	out, _, _ := e.list()
-	assert.True(t, out.History)
-	e.exec(t, `UPDATE projects SET repo_url = 'https://github.com/acme/other' WHERE id = ?`, e.pid)
+	items, got := e.finish()
+	require.Equal(t, map[string]string{"a": "done", "b": "offline"}, got)
+	e.gh.onDelete = nil
+
+	e.gh.id = "R_other"
+	run := items["b"].Run
+	retry := apigen.ProjectRepoCleanupInput{Retry: &run}
+	_, err = e.svc.StartCleanup(ctx, e.pid, retry)
+	require.ErrorIs(t, err, errOtherRepo)
+	assert.Equal(t, heads["b"], e.gh.head("b"))
+	it, err := e.svc.RestoreBranch(ctx, e.pid, items["a"].ID)
+	require.NoError(t, err)
+	assert.Equal(t, apigen.RepoRestoreOtherRepo, *it.RestoreIssue)
+	assert.Empty(t, e.gh.head("a"))
+
+	e.gh.id = "R_42"
+	e.exec(t, `UPDATE projects SET repo_url = ? WHERE id = ?`, "https://github.com/acme/renamed", e.pid)
 	log, err := e.svc.CleanupLog(ctx, e.pid)
 	require.NoError(t, err)
-	assert.Empty(t, log.Items)
-	_, err = e.svc.RestoreBranch(ctx, e.pid, items["a"].ID)
-	require.Error(t, err)
-	assert.Empty(t, e.gh.head("a"))
-	e.exec(t, `UPDATE projects SET repo_url = ? WHERE id = ?`, widgetsURL, e.pid)
-	_, err = e.svc.RestoreBranch(ctx, e.pid, items["a"].ID)
+	assert.Len(t, log.Items, 2, "改名后记录还在")
+	it, err = e.svc.RestoreBranch(ctx, e.pid, items["a"].ID)
 	require.NoError(t, err)
+	assert.Nil(t, it.RestoreIssue)
 	assert.Equal(t, heads["a"], e.gh.head("a"))
+}
+
+// 删到一半地址换成了另一个仓库：剩下的不删。
+func TestCleanupRepoSwappedMidRun(t *testing.T) {
+	e := newCleanEnv(t)
+	heads := map[string]string{}
+	heads["a"], _ = e.merged("a", "main", true)
+	heads["b"], _ = e.merged("b", "main", true)
+	e.sync(t, e.pid)
+	e.gh.onLook = func(name string) {
+		if name == "b" {
+			e.gh.id = "R_other"
+		}
+	}
+	_, err := e.svc.StartCleanup(context.Background(), e.pid, input(t, heads, "a", "b"))
+	require.NoError(t, err)
+	_, got := e.finish()
+	assert.Equal(t, map[string]string{"a": "done", "b": "offline"}, got)
+	assert.Equal(t, []string{"a"}, e.gh.tried)
 }
 
 // 恢复时同名分支又有了、或没问到 GitHub：写明原因，之后还能再试。
@@ -428,7 +467,18 @@ func TestRestoreBranchFails(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, apigen.RepoRestoreExists, *it.RestoreIssue)
 	assert.Equal(t, main, e.gh.head("a"), "不覆盖同名分支")
+	issue := func() *apigen.ProjectRepoCleanupItemRestoreIssue {
+		_, err := e.svc.Cleanup(ctx, e.pid)
+		require.NoError(t, err)
+		log, err := e.svc.CleanupLog(ctx, e.pid)
+		require.NoError(t, err)
+		require.Len(t, log.Items, 1)
+		return log.Items[0].RestoreIssue
+	}
+	require.NotNil(t, issue(), "同名的还在")
+	assert.Equal(t, apigen.RepoRestoreExists, *issue())
 	gitCmd(t, "", "--git-dir", e.gh.bare, "update-ref", "-d", "refs/heads/a")
+	assert.Nil(t, issue(), "同名的没了，又能恢复")
 	it, err = e.svc.RestoreBranch(ctx, e.pid, items["a"].ID)
 	require.NoError(t, err)
 	assert.Nil(t, it.RestoreIssue)
@@ -526,7 +576,7 @@ func TestCleanupInterrupted(t *testing.T) {
 	e := newCleanEnv(t)
 	ctx := context.Background()
 	sha, _ := e.merged("a", "main", true)
-	require.NoError(t, e.st.Q.InsertBranchCleanup(ctx, db.InsertBranchCleanupParams{ProjectID: e.pid, Repo: widgetsURL, Run: "r1", Name: "a", Sha: sha, Branch: `{"name":"a"}`, CreatedAt: 1}))
+	require.NoError(t, e.st.Q.InsertBranchCleanup(ctx, db.InsertBranchCleanupParams{ProjectID: e.pid, RepoID: "R_42", Run: "r1", Name: "a", Sha: sha, Branch: `{"name":"a"}`, CreatedAt: 1}))
 	svc, err := New(e.svc.cfg, e.st, nil, e.gh)
 	require.NoError(t, err)
 	t.Cleanup(svc.Close)

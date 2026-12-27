@@ -92,13 +92,13 @@ func TestMoveBranch(t *testing.T) {
 	refs := func() string { return git("for-each-ref", "--format=%(refname:short)", "refs/heads/") }
 	del := func(name, sha string) (ghrefs.Result, string) {
 		t.Helper()
-		res, detail, err := e.s.DeleteBranch(e.ctx, p, "", name, sha)
+		res, detail, err := e.s.DeleteBranch(e.ctx, p, "R_42", name, sha)
 		require.NoError(t, err)
 		return res, detail
 	}
 	restore := func(name, sha string) ghrefs.Result {
 		t.Helper()
-		res, _, err := e.s.RestoreBranch(e.ctx, p, "", name, sha)
+		res, _, err := e.s.RestoreBranch(e.ctx, p, "R_42", name, sha)
 		require.NoError(t, err)
 		return res
 	}
@@ -139,10 +139,10 @@ func TestMoveBranch(t *testing.T) {
 	e.fake.AddPull(githubtest.Pull{Issue: githubtest.Issue{RepoID: 42, Number: 9, State: "open"}, HeadRef: "moved", BaseRef: "ruled"})
 	now, err := e.s.BranchNow(e.ctx, p, "moved")
 	require.NoError(t, err)
-	assert.Equal(t, ghrefs.Now{SHA: next, Open: true, CanPush: true}, now)
+	assert.Equal(t, ghrefs.Now{RepoID: "R_42", SHA: next, Open: true, CanPush: true}, now)
 	now, err = e.s.BranchNow(e.ctx, p, "ruled")
 	require.NoError(t, err)
-	assert.Equal(t, ghrefs.Now{SHA: first, Target: true, CanPush: true}, now)
+	assert.Equal(t, ghrefs.Now{RepoID: "R_42", SHA: first, Target: true, CanPush: true}, now)
 	now, err = e.s.BranchNow(e.ctx, p, "a")
 	require.NoError(t, err)
 	assert.Empty(t, now.SHA)
