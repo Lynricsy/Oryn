@@ -80,8 +80,8 @@ func (r *Runtime) gitWithEnv(ctx context.Context, dir string, extra map[string]s
 	}, args...)
 	cmd := r.bins.groupCommand(ctx, gitWaitDelay, "git", full...)
 	env := r.baseEnv()
-	maps.Copy(env, extra)
 	env["GIT_OPTIONAL_LOCKS"] = "0"
+	maps.Copy(env, extra)
 	env["GIT_TERMINAL_PROMPT"] = "0"
 	env["LC_ALL"] = "C"
 	cmd.Env = envList(env)

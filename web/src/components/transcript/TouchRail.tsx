@@ -32,6 +32,7 @@ import {
 	type RailPos,
 	type RailTurn,
 	railY,
+	turnAt,
 } from "./turn-rail";
 
 /** 这么短的时间里翻过这么多屏，算在快速滑 */
@@ -76,13 +77,6 @@ function moved(rows: readonly VirtualItem[], from: Mark, top: number): number {
 			: rows.find((x) => x.key === from.key);
 	return row ? Math.abs(top - row.start - from.past) : 0;
 }
-
-/** 序号是 `seq` 的那一问排第几。 */
-const turnAt = (turns: readonly RailTurn[], seq: number): number =>
-	Math.max(
-		0,
-		turns.findLastIndex((x) => x.seq <= seq),
-	);
 
 export function TouchRail({
 	scrollRef,

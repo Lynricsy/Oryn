@@ -137,8 +137,8 @@ vi.mock("../components/thread/ModeBar", () => ({
 	AboveEditorWidgets: () => null,
 	BelowEditorWidgets: () => null,
 }));
-vi.mock("../components/thread/UiRequestCard", () => ({
-	UiRequestCard: () => null,
+vi.mock("../components/thread/RequestQueue", () => ({
+	RequestQueue: () => null,
 }));
 vi.mock("../components/thread/ThreadHeader", async (orig) => ({
 	...(await orig<typeof ThreadHeaderModule>()),

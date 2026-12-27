@@ -156,9 +156,13 @@ func TestSpaceAbortOwnerTurn(t *testing.T) {
 	}
 	stop := func() {
 		t.Helper()
-		turn, err := e.th.RunningTurn(e.ctx, id)
-		require.NoError(t, err)
-		require.NotNil(t, turn)
+		// 输入进了转录，控制面未必已经对上是哪个回合：在那之前取不到标识（agent_unavailable），停不了
+		var turn *apigen.RunningTurn
+		var err error
+		require.Eventually(t, func() bool {
+			turn, err = e.th.RunningTurn(e.ctx, id)
+			return err == nil && turn != nil
+		}, 20*time.Second, 5*time.Millisecond, "最后一次：%v", &err)
 		owner(map[string]string{"type": "abort", "orynTurn": turn.ID})
 	}
 	owner(map[string]string{"type": "prompt", "message": ownerMark + "\n" + never})

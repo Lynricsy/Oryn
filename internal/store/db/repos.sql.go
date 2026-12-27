@@ -298,7 +298,6 @@ type ListRepoPullThreadsRow struct {
 	Title    string `json:"title"`
 }
 
-// Threads linked to pull requests of a repository, earliest link first.
 func (q *Queries) ListRepoPullThreads(ctx context.Context, repoID int64) ([]ListRepoPullThreadsRow, error) {
 	rows, err := q.db.QueryContext(ctx, listRepoPullThreads, repoID)
 	if err != nil {
@@ -309,6 +308,56 @@ func (q *Queries) ListRepoPullThreads(ctx context.Context, repoID int64) ([]List
 	for rows.Next() {
 		var i ListRepoPullThreadsRow
 		if err := rows.Scan(&i.Number, &i.ThreadID, &i.Title); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRepoPulls = `-- name: ListRepoPulls :many
+SELECT number, title, state, draft, html_url, checks, head_ref, updated_at FROM github_pulls
+WHERE repo_id = ?1 AND same_repo = 1
+ORDER BY number
+`
+
+type ListRepoPullsRow struct {
+	Number    int64   `json:"number"`
+	Title     string  `json:"title"`
+	State     string  `json:"state"`
+	Draft     bool    `json:"draft"`
+	HtmlUrl   string  `json:"htmlUrl"`
+	Checks    *string `json:"checks"`
+	HeadRef   string  `json:"headRef"`
+	UpdatedAt int64   `json:"updatedAt"`
+}
+
+// Threads linked to pull requests of a repository, earliest link first.
+func (q *Queries) ListRepoPulls(ctx context.Context, repoID int64) ([]ListRepoPullsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listRepoPulls, repoID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListRepoPullsRow{}
+	for rows.Next() {
+		var i ListRepoPullsRow
+		if err := rows.Scan(
+			&i.Number,
+			&i.Title,
+			&i.State,
+			&i.Draft,
+			&i.HtmlUrl,
+			&i.Checks,
+			&i.HeadRef,
+			&i.UpdatedAt,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -362,6 +411,50 @@ func (q *Queries) ListSampledCommitThreads(ctx context.Context, arg ListSampledC
 	for rows.Next() {
 		var i ListSampledCommitThreadsRow
 		if err := rows.Scan(&i.Sha, &i.ThreadID, &i.Title); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listThreadAgents = `-- name: ListThreadAgents :many
+SELECT id, CAST(agent_role AS TEXT) AS agent FROM threads
+WHERE id IN (/*SLICE:thread_ids*/?) AND agent_role NOT IN ('', 'default')
+`
+
+type ListThreadAgentsRow struct {
+	ID    string `json:"id"`
+	Agent string `json:"agent"`
+}
+
+// The agent each of these threads was started with; threads without one, or with the plain "default", are left out.
+func (q *Queries) ListThreadAgents(ctx context.Context, threadIds []string) ([]ListThreadAgentsRow, error) {
+	query := listThreadAgents
+	var queryParams []interface{}
+	if len(threadIds) > 0 {
+		for _, v := range threadIds {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:thread_ids*/?", strings.Repeat(",?", len(threadIds))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:thread_ids*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListThreadAgentsRow{}
+	for rows.Next() {
+		var i ListThreadAgentsRow
+		if err := rows.Scan(&i.ID, &i.Agent); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

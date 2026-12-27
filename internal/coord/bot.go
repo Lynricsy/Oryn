@@ -338,9 +338,9 @@ func profileSummary(cur db.Bot, next identity.Profile, changed []string, en bool
 		case "title":
 			fmt.Fprintf(&sb, "\n- %s%s → %s", w.title, val(cur.Title), val(next.Title))
 		case "duties":
-			fmt.Fprintf(&sb, "\n- %s%d → %d%s\n\n%s", w.duties, utf8.RuneCountInString(cur.Duties), utf8.RuneCountInString(next.Duties), w.chars, truncRunes(next.Duties, 1500))
+			fmt.Fprintf(&sb, "\n- %s%d → %d%s\n\n%s", w.duties, utf8.RuneCountInString(cur.Duties), utf8.RuneCountInString(next.Duties), w.chars, truncRunes(next.Duties, oldFactMax))
 		case "persona":
-			fmt.Fprintf(&sb, "\n- %s%d → %d%s\n\n%s", w.persona, utf8.RuneCountInString(cur.Persona), utf8.RuneCountInString(next.Persona), w.chars, truncRunes(next.Persona, 1500))
+			fmt.Fprintf(&sb, "\n- %s%d → %d%s\n\n%s", w.persona, utf8.RuneCountInString(cur.Persona), utf8.RuneCountInString(next.Persona), w.chars, truncRunes(next.Persona, oldFactMax))
 		case "avatar":
 			switch {
 			case next.AvatarIcon != nil:
@@ -385,9 +385,9 @@ func profileCard(cur db.Bot, next identity.Profile, changed []string) *confirmCa
 		case "title":
 			card.Facts = append(card.Facts, confirmFact{Key: "title", Value: val(cur.Title) + " → " + val(next.Title)})
 		case "duties":
-			card.Facts = append(card.Facts, confirmFact{Key: "duties", Value: truncRunes(val(&next.Duties), 1500)})
+			card.longFact("duties", val(&next.Duties))
 		case "persona":
-			card.Facts = append(card.Facts, confirmFact{Key: "persona", Value: truncRunes(val(&next.Persona), 1500)})
+			card.longFact("persona", val(&next.Persona))
 		case "avatar":
 			switch {
 			case next.AvatarIcon != nil:
@@ -396,6 +396,7 @@ func profileCard(cur db.Bot, next identity.Profile, changed []string) *confirmCa
 				card.Facts = append(card.Facts, confirmFact{Key: "avatar", Value: *next.AvatarCharacter, Code: *next.AvatarCharacter})
 			case next.AvatarImage != nil:
 				card.Facts = append(card.Facts, confirmFact{Key: "avatar", Value: "a new image", Code: "image"})
+				card.SummaryTruncated = true // 通知里看不到换成哪张图
 			default:
 				card.Facts = append(card.Facts, confirmFact{Key: "avatar", Value: "(cleared)", Code: "cleared"})
 			}
@@ -533,15 +534,15 @@ func (s *Service) toolWriteSkill(ctx context.Context, c toolCtx, b db.Bot) (any,
 		if en {
 			body = fmt.Sprintf("The assistant wants to write its skill %q (%s):\n\n%s", a.Name, a.Description, truncRunes(a.Content, 1500))
 		}
-		card := &confirmCard{Kind: cardWriteSkill, Object: a.Name, Reason: reasonUnattended, Facts: fact("description", a.Description),
-			Params: truncRunes(a.Content, confirmParamsMax)}
+		card := (&confirmCard{Kind: cardWriteSkill, Object: a.Name, Reason: reasonUnattended, Facts: fact("description", a.Description)}).
+			withParams(a.Content)
 		if a.Delete {
 			title = fmt.Sprintf("Let the assistant delete its skill %q?", a.Name)
 			body = fmt.Sprintf("助手想删除自己的技能「%s」。", a.Name)
 			if en {
 				body = fmt.Sprintf("The assistant wants to delete its skill %q.", a.Name)
 			}
-			card.Kind, card.Facts, card.Params = cardDeleteSkill, nil, ""
+			card = &confirmCard{Kind: cardDeleteSkill, Object: a.Name, Reason: reasonUnattended}
 		}
 		return s.requestConfirm(ctx, c, confirmReq{Action: ToolWriteSkill, Target: b.ID, TargetLabel: a.Name, Title: title, Summary: body, Args: a, Card: card})
 	}
@@ -632,8 +633,8 @@ func (s *Service) toolCreateBot(ctx context.Context, c toolCtx, b db.Bot) (any, 
 			Title:   fmt.Sprintf("Let the assistant create a bot named %q?", a.Name),
 			Summary: createBotSummary(a, title, s.st.OwnerEnglish(ctx)),
 			Args:    a,
-			Card: &confirmCard{Kind: cardCreateBot, Object: a.Name, Reason: reasonUnattended,
-				Facts: append(append(fact("title", derefStr(a.Title)), fact("duties", truncRunes(a.Duties, 1500))...), fact("persona", truncRunes(a.Persona, 1500))...)},
+			Card: (&confirmCard{Kind: cardCreateBot, Object: a.Name, Reason: reasonUnattended, Facts: fact("title", derefStr(a.Title))}).
+				longFact("duties", a.Duties).longFact("persona", a.Persona),
 		})
 	}
 	out, err := s.execCreateBot(ctx, a)
@@ -653,10 +654,10 @@ func createBotSummary(a createBotArgs, title string, en bool) string {
 		job, persona = "\n\nIts job:\n\n", "\n\nIts persona:\n\n"
 	}
 	if a.Duties != "" {
-		s += job + truncRunes(a.Duties, 1500)
+		s += job + truncRunes(a.Duties, oldFactMax)
 	}
 	if a.Persona != "" {
-		s += persona + truncRunes(a.Persona, 1500)
+		s += persona + truncRunes(a.Persona, oldFactMax)
 	}
 	return s
 }

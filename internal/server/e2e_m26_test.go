@@ -392,6 +392,9 @@ func TestE2EM26Follow(t *testing.T) {
 // 每日上限：研究员对话当天已花 1 美元、上限 0.1 美元 → 不发起运行，发一条 budget 通知（当天只发一次）。
 func TestE2EM26Budget(t *testing.T) {
 	clk := useSchedClock(t)
+	// 花费按本地自然日清零：从正午起算，拨动的几分钟不会跨日
+	y, m, d := clk.now.Date()
+	clk.now = time.Date(y, m, d, 12, 0, 0, 0, clk.now.Location())
 	s, _ := newM9Stack(t)
 	ctx := context.Background()
 

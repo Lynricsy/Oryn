@@ -137,7 +137,7 @@ func (s *Service) runHostTool(ctx context.Context, tc toolCtx) threads.HostToolR
 		}
 		v, err = s.toolListSpaces(ctx, tc)
 	case ToolAskOwner, ToolWithdrawQuestion, ToolNotifyOwner:
-		// 提问卡与主动通知（只给 Space 协调者，questionTool 自己核对）
+		// 提问卡与主动通知（主动通知只给 Space 协调者，questionTool 自己核对）
 		v, err = s.questionTool(ctx, tc)
 	case ToolShareThreadFile:
 		v, err = s.toolShareThreadFile(ctx, tc)
@@ -1475,9 +1475,9 @@ func (s *Service) requestSetSchedule(ctx context.Context, c toolCtx, a setSchedu
 	}
 	card := &confirmCard{
 		Kind: kind, Object: name, Repeat: vin.Cron + vin.Every, TZ: vin.Timezone, Reason: reasonUnattended,
-		Facts:  append(fact("mode", vin.Mode), fact("project", a.Project)...),
-		Params: truncRunes(a.Prompt, confirmParamsMax),
+		Facts: append(fact("mode", vin.Mode), fact("project", a.Project)...),
 	}
+	card.withParams(a.Prompt)
 	var deadline int64
 	if vin.At != nil {
 		// 一次性定时：触发时刻之后再批准只会建出一个已过时的定时，卡到点提前过期

@@ -42,6 +42,7 @@ import {
 	railMarks,
 	railY,
 	thumbTop,
+	turnAt,
 } from "./turn-rail";
 
 /** 滚动条占的宽度：悬停与按下都算这么宽 */
@@ -168,6 +169,13 @@ export function TurnRail({
 		size: number;
 		y: number;
 		from: number;
+		/** 按下时的提问与刻度：拖到一半目录才到、多出上百问，指针下的刻度也不变 */
+		turns: readonly RailTurn[];
+		layout: RailLayout;
+		/** 预览着的那一问的序号；还没动过为 null */
+		seq: number | null;
+		/** 那一问还没加载：松手要跳过去 */
+		ahead: boolean;
 	} | null>(null);
 	/** 键盘上次走到的那一问：最后几问挤在一屏里时，按视口位置认不出走到了哪 */
 	const picked = useRef<string | null>(null);
@@ -276,6 +284,13 @@ export function TurnRail({
 	}, [lastKey]);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 段重排、转录增减之后重画滑块
 	useLayoutEffect(paint, [paint, layout, turns, insetBottom]);
+	// 拖着时目录到了、更早的一页并进来了：下标全变，预览重新认出那一问
+	useLayoutEffect(() => {
+		const seq = drag.current?.seq ?? null;
+		if (seq === null) return;
+		const turn = turnAt(turns, seq);
+		setHover((h) => (h && h.turn !== turn ? { ...h, turn } : h));
+	}, [turns]);
 
 	const questionOf = (i: number): string => {
 		const turn = turns[i];
@@ -314,12 +329,13 @@ export function TurnRail({
 				: null;
 		};
 		/** 滑块拖到了还没加载的哪一问；在已加载的部分为 null */
-		const aheadAt = (
-			layout: RailLayout,
-			held: { y: number; size: number },
-		): number | null => {
+		const aheadAt = (held: NonNullable<typeof drag.current>): number | null => {
 			const { turns } = live.current;
-			const { turn } = posAt(layout, railFocus(layout, held));
+			const at =
+				held.turns[posAt(held.layout, railFocus(held.layout, held)).turn];
+			// 按下时就在已加载的那一截里：目录后来到了也不算
+			if (!at || at.row >= 0) return null;
+			const turn = turnAt(turns, at.seq);
 			if ((turns[turn]?.row ?? 0) >= 0) return null;
 			// 窗口从某一轮的半截开始时，那一问的后半是已加载的：还滚得动就照常滚
 			return (turns[turn + 1]?.row ?? 1) <= 0 || el.scrollTop <= 1
@@ -344,22 +360,32 @@ export function TurnRail({
 				const g = geometry();
 				if (!g) return;
 				const y = e.clientY - g.el.getBoundingClientRect().top;
-				const reach = g.layout.height - held.size;
+				const reach = held.layout.height - held.size;
+				const now = live.current.turns;
+				const view = {
+					...g,
+					layout: held.layout,
+					// 多半没变，不用每动一下都逐问重找
+					starts:
+						held.turns === now
+							? g.starts
+							: held.turns.map((x) => g.starts[turnAt(now, x.seq)] as number),
+				};
 				held.y = Math.min(
 					Math.max(0, y - live.current.insetTop - held.grab),
 					reach,
 				);
 				live.current.onDrag(
-					held.y <= 0 ? 0 : held.y >= reach ? g.max : dragOffset(g, held),
+					held.y <= 0 ? 0 : held.y >= reach ? g.max : dragOffset(view, held),
 				);
 				paintNow();
-				const ahead = aheadAt(g.layout, held);
-				const now = posOf(
-					g.starts,
-					g.end,
-					el.scrollTop + live.current.insetTop,
-				);
-				setHover({ turn: ahead ?? now.turn, y: held.y + held.size / 2 });
+				const ahead = aheadAt(held);
+				const turn =
+					ahead ??
+					posOf(g.starts, g.end, el.scrollTop + live.current.insetTop).turn;
+				held.seq = now[turn]?.seq ?? null;
+				held.ahead = ahead !== null;
+				setHover({ turn, y: held.y + held.size / 2 });
 				return;
 			}
 			const y = e.buttons === 0 ? within(e) : null;
@@ -385,7 +411,16 @@ export function TurnRail({
 			claim(e);
 			const { top, size } = thumb.current;
 			if (y >= top && y <= top + size) {
-				drag.current = { grab: y - top, size, y: top, from: top };
+				drag.current = {
+					grab: y - top,
+					size,
+					y: top,
+					from: top,
+					turns,
+					layout,
+					seq: null,
+					ahead: false,
+				};
 				dragging.current = true;
 				el.setPointerCapture?.(e.pointerId);
 				setGrabbed(true);
@@ -407,11 +442,13 @@ export function TurnRail({
 			drag.current = null;
 			dragging.current = false;
 			setGrabbed(false);
-			const { layout, turns, onJump, onDragEnd } = live.current;
+			const { turns, onJump, onDragEnd } = live.current;
 			const done = e.type === "pointerup" && held.y < held.from;
-			const ahead = done && layout ? aheadAt(layout, held) : null;
-			onDragEnd(done && ahead === null);
-			const goal = ahead === null ? undefined : turns[ahead];
+			const goal =
+				done && held.ahead && held.seq !== null
+					? turns[turnAt(turns, held.seq)]
+					: undefined;
+			onDragEnd(done && !goal);
 			if (goal) onJump(goal, false);
 			paint();
 			if (within(e) === null) leave();

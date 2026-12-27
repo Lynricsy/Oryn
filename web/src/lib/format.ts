@@ -182,8 +182,8 @@ export function formatCount(n: number): string {
 /** 改动行数这类只看大小的数：`950`、`2.7k`、`69k`。 */
 export function formatShort(n: number): string {
 	if (n < 1000) return String(n);
-	const k = n / 1000;
-	return `${k < 9.95 ? k.toFixed(1).replace(/\.0$/, "") : Math.round(k)}k`;
+	const [v, unit] = n < 999_500 ? [n / 1000, "k"] : [n / 1_000_000, "M"];
+	return `${v < 9.95 ? v.toFixed(1).replace(/\.0$/, "") : Math.round(v)}${unit}`;
 }
 
 /** 本地日期 `YYYY-MM-DD`，用来按天分组。 */

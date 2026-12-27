@@ -56,7 +56,11 @@ function loadWorker({
 		fetch: vi.fn(async () => {
 			if (fetchImpl) return fetchImpl();
 			if (fetchStatus instanceof Error) throw fetchStatus;
-			return { ok: fetchStatus < 300, status: fetchStatus };
+			return {
+				ok: fetchStatus < 300,
+				status: fetchStatus,
+				json: async () => ({}),
+			};
 		}),
 		caches,
 		crypto: globalThis.crypto,
@@ -440,9 +444,32 @@ describe("service worker：通知上的作答按钮", () => {
 		},
 	});
 
+	it("点按钮时请求已过期：写明没有执行，去掉按钮", async () => {
+		const { self, dispatch } = loadWorker({
+			fetchImpl: async () => ({
+				ok: false,
+				status: 409,
+				json: async () => ({ code: "input_expired" }),
+			}),
+		});
+		await dispatch("notificationclick", {
+			notification: shownNotification(),
+			action: "0",
+		});
+		expect(self.registration.showNotification).toHaveBeenCalledWith(
+			"线程",
+			expect.objectContaining({
+				body: "Expired. Nothing was run.",
+				tag: "oryn-1",
+			}),
+		);
+		const [, opts] = self.registration.showNotification.mock.calls[0] ?? [];
+		expect(opts?.actions ?? []).toEqual([]);
+	});
+
 	it.each([
 		[200, "Answered", false],
-		[409, "Already answered elsewhere", false],
+		[409, "Already answered or expired", false],
 		[422, "Tap to open the thread and respond there.", false],
 		[500, "Allow tool: bash\nCouldn't answer. Tap to open Oryn.", true],
 		[
@@ -486,7 +513,7 @@ describe("service worker：通知上的作答按钮", () => {
 		expect(optionsOf(self).body).toContain("Couldn't answer");
 	});
 
-	it("撤回：只把仍显示着同一 id、未作答的通知换成「已在别处作答」", async () => {
+	it("撤回：只把仍显示着同一 id、未作答的通知换成「已处理过或已过期」", async () => {
 		const same = shownNotification();
 		const newer = {
 			...shownNotification(),
@@ -509,7 +536,7 @@ describe("service worker：通知上的作答按钮", () => {
 		});
 		expect(self.registration.showNotification).toHaveBeenCalledTimes(1);
 		expect(self.registration.showNotification).toHaveBeenCalledWith("线程", {
-			body: "Already answered elsewhere",
+			body: "Already answered or expired",
 			tag: "oryn-1",
 			data: { url: "/t/T-1", id: "ntf_01ABC", actions: [], state: "elsewhere" },
 			icon: "/icon-192.png",
@@ -526,7 +553,7 @@ describe("service worker：通知上的作答按钮", () => {
 		await again.dispatch("push", withdraw);
 		expect(again.self.registration.showNotification).not.toHaveBeenCalled();
 
-		// 作答失败的替换版保留了按钮：别处作答后仍要撤回，换成「已在别处作答」并去掉按钮
+		// 作答失败的替换版保留了按钮：别处作答后仍要撤回，换成「已处理过或已过期」并去掉按钮
 		const failed = {
 			...shownNotification(),
 			data: { ...shownNotification().data, state: "failed" },
@@ -535,7 +562,7 @@ describe("service worker：通知上的作答按钮", () => {
 		await retry.dispatch("push", withdraw);
 		expect(retry.self.registration.showNotification).toHaveBeenCalledTimes(1);
 		expect(optionsOf(retry.self)).toMatchObject({
-			body: "Already answered elsewhere",
+			body: "Already answered or expired",
 			data: { id: "ntf_01ABC", actions: [], state: "elsewhere" },
 		});
 		expect(optionsOf(retry.self)).not.toHaveProperty("actions");
@@ -616,8 +643,38 @@ describe("service worker：通知上的作答按钮", () => {
 			await answering;
 			const now = w.center.get("oryn-1");
 			expect(now).toMatchObject({
-				body: "Already answered elsewhere",
+				body: "Already answered or expired",
 				data: { id: "ntf_01ABC", state: "elsewhere", actions: [] },
+			});
+			expect(now).not.toHaveProperty("actions");
+		});
+
+		it("连点两下，一次得知已过期、另一次网络失败后到：不复活旧按钮", async () => {
+			const d = deferred();
+			let first = true;
+			const w = loadWorker({
+				live: true,
+				fetchImpl: async () => {
+					if (!first)
+						return {
+							ok: false,
+							status: 409,
+							json: async () => ({ code: "input_expired" }),
+						};
+					first = false;
+					return d.fetchImpl();
+				},
+			});
+			await w.dispatch("push", input(two));
+			const n1 = w.center.get("oryn-1") as Record<string, unknown>;
+			const slow = w.dispatch("notificationclick", click(n1));
+			await w.dispatch("notificationclick", click(n1));
+			d.settle(new TypeError("offline"));
+			await slow;
+			const now = w.center.get("oryn-1");
+			expect(now).toMatchObject({
+				body: "Expired. Nothing was run.",
+				data: { state: "expired" },
 			});
 			expect(now).not.toHaveProperty("actions");
 		});

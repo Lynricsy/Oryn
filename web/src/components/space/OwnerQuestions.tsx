@@ -1,5 +1,5 @@
 /**
- * Space 协调对话的提问卡：协调者用 `ask_owner` 挂出的问题，停在输入坞里等主人回答，不占协调者的回合。
+ * 协调对话（Space 协调者、全局助手与专职 Bot）的提问卡：用 `ask_owner` 挂出的问题，停在输入坞里等主人回答，不占协调者的回合。
  * 外框、题目与数字键同工作线程的提问（`RequestFrame`、`QuestionBlock`）。几张同时待答时一次显示一张、可以翻看；每张卡
  * 各自提交、只结自己（问题先后到达，也各自过期），所以没有分步提问那样的汇总页。在输入框里打字不会结掉任何一张。
  * 推荐项只加标记，不预选；问题与选项可能转述不可信内容，一律作文本节点显示。
@@ -12,7 +12,7 @@ import {
 	useState,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { useSearchParams } from "react-router";
+import { useLocation, useSearchParams } from "react-router";
 import {
 	type OwnerQuestion,
 	useOwnerQuestions,
@@ -20,7 +20,9 @@ import {
 	useSettleOwnerQuestion,
 	useSettlingOwnerQuestions,
 } from "../../api/owner-question-queries";
+import { PRIMARY_BOT_ID, threadBotId } from "../../lib/bots";
 import { formatDateTime } from "../../lib/format";
+import { useIntentKey } from "../../lib/intent";
 import {
 	dropAskDraft,
 	isOwnerQuestion,
@@ -30,8 +32,9 @@ import {
 } from "../../state/ask-drafts";
 import { useAskKeyCard } from "../../state/ask-keys";
 import { useNotifications } from "../../state/notifications";
-import { useThread } from "../../state/stores";
+import { useIndex, useThread } from "../../state/stores";
 import { dockPendingUi } from "../../state/thread-reducer";
+import { useBotName } from "../assistant/bot-name";
 import {
 	EMPTY,
 	fieldOf,
@@ -104,6 +107,9 @@ function LostReplies({
 export function OwnerQuestions({ threadId }: { threadId: string }): ReactNode {
 	const { t } = useTranslation();
 	const questions = useOwnerQuestions().filter((q) => q.threadId === threadId);
+	const thread = useIndex((s) => s.threads[threadId]);
+	const ofBot = questions.some((q) => !q.spaceId);
+	const bot = useBotName(thread ? threadBotId(thread) : PRIMARY_BOT_ID, ofBot);
 	const [open, setOpen] = useState(true);
 	// 记住正在看哪一张：别的卡到达或结掉时不换走；它自己结掉后显示同一位置的下一张
 	const [at, setAt] = useState({ id: "", index: 0 });
@@ -115,7 +121,15 @@ export function OwnerQuestions({ threadId }: { threadId: string }): ReactNode {
 	// 从通知点进来（`?question=<id>,<id>` 或 `latest` = 最近一条提问通知）：翻到其中第一张还没答的并展开，随后去掉参数。
 	// 清单或通知还没读到时等它们；都已经结掉的照常显示别的卡
 	const [params, setParams] = useSearchParams();
-	const asked = params.get("question");
+	// 系统通知打开 Bot 的对话时只有对话地址：显式打开和刚启动的那一次按 `latest` 处理，翻到之后或主人自己翻页后作罢
+	const intent = useIntentKey();
+	const { key } = useLocation();
+	const opened = intent ?? (key === "default" ? key : undefined);
+	const [settled, setSettled] = useState<string>();
+	const pointed = params.get("question");
+	const asked =
+		pointed ??
+		(ofBot && opened !== undefined && opened !== settled ? "latest" : null);
 	const latest = useNotifications((s) =>
 		asked === "latest"
 			? s.items
@@ -132,14 +146,16 @@ export function OwnerQuestions({ threadId }: { threadId: string }): ReactNode {
 		if (!targetId) return;
 		setAt({ id: targetId, index: target });
 		setOpen(true);
-		setParams(
-			(p) => {
-				p.delete("question");
-				return p;
-			},
-			{ replace: true },
-		);
-	}, [targetId, target, setParams]);
+		setSettled(opened);
+		if (pointed !== null)
+			setParams(
+				(p) => {
+					p.delete("question");
+					return p;
+				},
+				{ replace: true },
+			);
+	}, [targetId, target, opened, pointed, setParams]);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 主人翻页后聚焦新题的题干（数字键随即可用），卡片自己到达时不抢焦点
 	useLayoutEffect(() => {
 		if (!moved.current) return;
@@ -151,7 +167,8 @@ export function OwnerQuestions({ threadId }: { threadId: string }): ReactNode {
 	const total = questions.length;
 	const go = (to: number) => {
 		// 主人自己翻了页：还没兑现的跳转作废
-		if (asked) setParams({}, { replace: true });
+		setSettled(opened);
+		if (pointed !== null) setParams({}, { replace: true });
 		moved.current = true;
 		setAt({ id: questions[to]?.id ?? "", index: to });
 	};
@@ -160,7 +177,11 @@ export function OwnerQuestions({ threadId }: { threadId: string }): ReactNode {
 			{lost}
 			<RequestFrame
 				data-testid="owner-questions"
-				head={t("space.questions.title")}
+				head={
+					ofBot
+						? t("space.questions.titleBot", { name: bot })
+						: t("space.questions.title")
+				}
 				actions={
 					<>
 						{total > 1 && (

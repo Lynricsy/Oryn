@@ -96,6 +96,9 @@ func (s *Server) listJobs(w http.ResponseWriter, r *http.Request) {
 	if rp == nil {
 		return
 	}
+	if s.rawJobs(w, r) {
+		return
+	}
 	runID, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	var jobs []*WorkflowJob
 	for _, j := range s.Jobs {

@@ -5,12 +5,13 @@
  *   多一项「跟随 {线程}」（镜头跟着它的 focus 走，见 canvas/AgentPointer.tsx）。观看者数大于 1 时显示「在 N 处打开」。
  * - 卡片用 `PresenceStack`：同样的头像排列，不可点（卡片本身是按钮）。
  * 在场信息只有正在观看这个 artifact 的连接收得到（`useArtifactActivity`）；没有时什么都不渲染。
- * 头像：全局助手对话用助手身份，其余用默认 Agent 身份（同转录的回落身份）。
+ * 头像：全局助手对话用它所属 Bot 的身份，其余用默认 Agent 身份（同转录的回落身份）。
  */
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
-import { useAssistantIdentity, useIdentity } from "../../api/identity-queries";
+import { useBotIdentity, useIdentity } from "../../api/identity-queries";
+import { PRIMARY_BOT_ID, threadBotId } from "../../lib/bots";
 import type {
 	ArtifactActivityEvent,
 	RealtimeClient,
@@ -80,9 +81,13 @@ export function ThreadFace({
 	size?: number;
 	working?: boolean;
 }): ReactNode {
-	const assistant = useIndex((s) => s.threads[threadId]?.kind) === "assistant";
+	const thread = useIndex((s) => s.threads[threadId]);
+	const assistant = thread?.kind === "assistant";
 	const agent = useIdentity("agent", !assistant).data;
-	const helper = useAssistantIdentity(assistant);
+	const helper = useBotIdentity(
+		thread ? threadBotId(thread) : PRIMARY_BOT_ID,
+		assistant,
+	);
 	const box = size + RING_PAD * 2;
 	return (
 		<span
