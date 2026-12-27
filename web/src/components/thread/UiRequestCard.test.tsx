@@ -280,17 +280,23 @@ describe("UiRequestCard：助手的确认卡（M19）", () => {
 			"改动太大只有字节数",
 			{ kind: "config_put", diff: { path: "config.yml", omitted: true } },
 		],
-	])("%s：写明内容不完整，只能拒绝", (_, c) => {
+	])("%s：写明内容不完整，仍可以批准或拒绝", (_, c) => {
 		const req = {
 			...base,
 			id: "cfm_cut",
 			oryn: { action: "write_skill", card: c },
 		};
 		card(req);
-		expect(screen.getByText("内容不完整，只能拒绝。")).toBeVisible();
+		expect(screen.getByText("内容不完整。")).toBeVisible();
 		expect(screen.getByRole("button", { name: "拒绝" })).toBeVisible();
-		for (const name of [/允许/, /^是$/, /看全文/])
-			expect(screen.queryByRole("button", { name })).toBeNull();
+		vi.spyOn(performance, "now").mockReturnValue(1e9);
+		fireEvent.click(screen.getByRole("button", { name: /允许|修改/ }));
+		vi.restoreAllMocks();
+		expect(sendAskAnswer).toHaveBeenCalledWith("T-ui", {
+			type: "extension_ui_response",
+			id: "cfm_cut",
+			confirmed: true,
+		});
 	});
 
 	it("没有对应文案的动作回落到帧的 title", () => {

@@ -8,6 +8,7 @@
  */
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Link } from "react-router";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import { ApiError, api, unwrap } from "../../api/client";
@@ -17,6 +18,7 @@ import { notificationsStore } from "../../state/notifications";
 import { indexStore } from "../../state/stores";
 import { showToast } from "../../state/toasts";
 import { Markdown } from "../markdown/Markdown";
+import { LevelBadge } from "../thread/ApprovalFooter";
 import { Icon } from "../ui/icons";
 import { Button, ErrorText } from "../ui/primitives";
 
@@ -95,6 +97,7 @@ export function useQuickAnswer(
 export function QuickAnswer({
 	id,
 	quick,
+	href,
 	className = "",
 	onDone,
 }: {
@@ -103,22 +106,33 @@ export function QuickAnswer({
 	quick: AttentionQuickAnswer;
 	/** 外层的内边距与底色（收件箱行与卡片各自对齐） */
 	className?: string;
+	/** 对话的地址：没显示全时点开看全文 */
+	href?: string;
 	/** 作答成功或已在别处作答 */
 	onDone?: () => void;
 }): ReactNode {
 	const state = useQuickAnswer(id, onDone);
-	return <QuickAnswerBody quick={quick} state={state} className={className} />;
+	return (
+		<QuickAnswerBody
+			quick={quick}
+			state={state}
+			href={href}
+			className={className}
+		/>
+	);
 }
 
 export function QuickAnswerBody({
 	quick,
 	state: { busy, error, pick },
+	href,
 	className = "",
 	hotkeys = false,
 	scrollable = false,
 }: {
 	quick: AttentionQuickAnswer;
 	state: QuickAnswerState;
+	href?: string;
 	className?: string;
 	/** 选项前标出数字键（快答浮层：第 n 个选项按 n） */
 	hotkeys?: boolean;
@@ -128,11 +142,17 @@ export function QuickAnswerBody({
 	 */
 	scrollable?: boolean;
 }): ReactNode {
+	const { t } = useTranslation();
 	return (
 		<div
 			data-inbox-quick=""
 			className={`flex min-h-0 flex-col gap-2.5 ${className}`}
 		>
+			{quick.high && (
+				<span className="flex shrink-0">
+					<LevelBadge level="high" />
+				</span>
+			)}
 			<div
 				data-quick-scroll={scrollable ? "" : undefined}
 				tabIndex={scrollable ? 0 : undefined}
@@ -157,6 +177,25 @@ export function QuickAnswerBody({
 					</span>
 				)}
 			</div>
+			{quick.partial && (
+				<p
+					data-quick-partial=""
+					className="m-0 flex shrink-0 items-start gap-1.5 text-warn-ink text-xs"
+				>
+					<Icon name="alert" size={13} aria-hidden className="mt-px shrink-0" />
+					<span>
+						{t("ui.approval.partial")}
+						{href && (
+							<Link
+								to={href}
+								className="ml-1.5 underline underline-offset-2 hover:text-fg"
+							>
+								{t("ui.approval.openThread")}
+							</Link>
+						)}
+					</span>
+				</p>
+			)}
 			<QuickOptions
 				quick={quick}
 				busy={busy}
@@ -192,7 +231,13 @@ export function QuickOptions({
 				{quick.options.map((o, n) => (
 					<Button
 						key={o.i}
-						variant={o.role === "yes" ? "accent" : "secondary"}
+						variant={
+							o.role === "yes"
+								? quick.high
+									? "danger"
+									: "accent"
+								: "secondary"
+						}
 						busy={busy === o.i}
 						disabled={busy !== null}
 						onClick={() => void pick(o.i)}

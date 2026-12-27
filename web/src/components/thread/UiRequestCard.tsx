@@ -26,6 +26,7 @@ import {
 	useAuthorizeMcpOAuthServer,
 } from "../../api/mcp-oauth-queries";
 import i18n from "../../i18n";
+import { levelOf } from "../../lib/approval-level";
 import {
 	cardTitle,
 	confirmLevel,
@@ -39,10 +40,9 @@ import {
 	parseDesktopAsk,
 } from "../../lib/desktop-ask";
 import { useFocusUnlessTyping } from "../../lib/focus";
-import { gateLevel, parseGateCard } from "../../lib/gate-card";
+import { parseGateCard } from "../../lib/gate-card";
 import { splitConfirmRule } from "../../lib/omfg-rule";
 import { elapsedSince } from "../../lib/server-clock";
-import type { ApprovalLevel } from "../../lib/tool-approval";
 import type {
 	ExtensionUiRequest,
 	ExtensionUiRequestOf,
@@ -269,7 +269,6 @@ export function ConfirmBody({
 				approve={verb ? t(`ui.approval.verb.${verb}.ask`) : t("common.yes")}
 				sure={t(`ui.approval.verb.${verb ?? "allow"}.sure`)}
 				disabled={expired}
-				blocked={incomplete}
 				onDeny={() => reply(false)}
 				onApprove={() => reply(true)}
 			/>
@@ -652,13 +651,7 @@ export function UiRequestCard({
 			? req.toolCallId
 			: undefined;
 	const confirm = parseConfirmCard(req);
-	const level: ApprovalLevel | null = gate
-		? gateLevel(gate)
-		: approval
-			? approval.level
-			: confirm
-				? confirmLevel(confirm)
-				: null;
+	const level = levelOf(req, approval);
 	const desk =
 		req.method === "select" && !gate
 			? parseDesktopAsk(req.title, req.options)

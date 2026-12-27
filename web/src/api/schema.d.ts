@@ -21263,6 +21263,10 @@ export interface components {
             markdown?: boolean;
             /** @description 确定是 agent 用 ask 工具提的问，答案只交给 agent；缺省 = 工具审批、确认、扩展的对话框等，作答可能直接放行动作 */
             ask?: boolean;
+            /** @description 高风险的审批（危险命令、删除、付款、对外公开等）；照样能作答，界面要标明 */
+            high?: boolean;
+            /** @description question 里看不到要批的全部内容（编辑只有文件名、参数没写全或被截断）；照样能作答，界面要写明并能打开对话看全文 */
+            partial?: boolean;
             options: components["schemas"]["NotificationQuickOption"][];
         };
         NotificationQuickOption: {

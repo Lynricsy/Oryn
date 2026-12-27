@@ -45,19 +45,36 @@ var (
 )
 
 // quickChoice 判断请求能否用通知按钮作答：uiprompt.SingleChoice 认可、2–3 个选项、每个选项是不超过
-// maxActionLabel 个字符的单行文字。桌面请求与高风险、看不全的工具审批（uiprompt.NeedsReview）必须进线程处理，
-// 旧通知的按钮也不能直接作答。
+// maxActionLabel 个字符的单行文字（不止批这一次的选项不给，不算在内）。桌面请求必须进线程操作，旧通知的按钮也不能直接作答。
+// 审批不论轻重、长短都能在这里直接批（主人定的），高风险与没显示全的由界面标明。
 func quickChoice(frame json.RawMessage) (uiprompt.Choice, bool) {
 	c, ok := uiprompt.SingleChoice(frame, uiprompt.Labels{})
-	if !ok || c.Text == "" || len(c.Options) < minPushActions || len(c.Options) > maxPushActions || uiprompt.IsDesktopAsk(frame, c) || uiprompt.NeedsReview(c) {
+	if !ok || c.Text == "" || uiprompt.IsDesktopAsk(frame, c) {
 		return uiprompt.Choice{}, false
 	}
-	for _, o := range c.Options {
+	shown := 0
+	for i, o := range c.Options {
+		if c.Grants(i) {
+			continue
+		}
+		shown++
 		if strings.TrimSpace(o) == "" || utf8Len(o) > maxActionLabel || strings.ContainsAny(o, "\r\n") {
 			return uiprompt.Choice{}, false
 		}
 	}
-	return c, true
+	return c, shown >= minPushActions && shown <= maxPushActions
+}
+
+// approvalText 是按钮旁的审批正文，不超过 limit 个字符：高风险写在最前；放不下的截断，没显示全的在末尾写明。
+func approvalText(locale string, c uiprompt.Choice, limit int) string {
+	var head, tail string
+	if c.High {
+		head = text(locale, "highRisk") + "\n"
+	}
+	if c.Partial || utf8Len(head+c.Text) > limit {
+		tail = "\n" + text(locale, "partial")
+	}
+	return head + truncate(c.Text, max(limit-utf8Len(head+tail), 1)) + tail
 }
 
 // pushActions 返回推送应带的按钮与随按钮一起显示的完整问题。只有未解决、属于线程、可一触作答，且完整问题
@@ -68,7 +85,13 @@ func pushActions(m Message) ([]pushAction, string, bool) {
 		return nil, "", false
 	}
 	c, ok := quickChoice(m.Request)
-	if !ok || utf8Len(c.Text) > maxPushBody {
+	if !ok {
+		return nil, "", false
+	}
+	if c.Approval() {
+		return choiceActions(c), approvalText(m.Locale, c, maxPushBody), true
+	}
+	if utf8Len(c.Text) > maxPushBody {
 		return nil, "", false
 	}
 	if c.Markdown {
@@ -122,6 +145,12 @@ func QuickAnswer(n db.Notification) *apigen.NotificationQuickAnswer {
 	}
 	if c.Ask {
 		q.Ask = new(true)
+	}
+	if c.High {
+		q.High = new(true)
+	}
+	if c.Partial {
+		q.Partial = new(true)
 	}
 	return q
 }

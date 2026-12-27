@@ -14,13 +14,9 @@ import {
 	useState,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { confirmLevel, parseConfirmCard } from "../../lib/confirm-card";
-import { gateLevel, parseGateCard } from "../../lib/gate-card";
-import {
-	type ApprovalLevel,
-	parseToolApproval,
-	type ToolApproval,
-} from "../../lib/tool-approval";
+import { levelOf } from "../../lib/approval-level";
+import { parseGateCard } from "../../lib/gate-card";
+import { parseToolApproval, type ToolApproval } from "../../lib/tool-approval";
 import type { ExtensionUiRequest } from "../../omp/types";
 import { Icon, type IconName } from "../ui/icons";
 import {
@@ -32,17 +28,6 @@ import {
 } from "./ToolApprovalCard";
 import { InQueueContext, requestHeading, UiRequestCard } from "./UiRequestCard";
 import { useDockRoom } from "./useDockRoom";
-
-function levelOf(
-	req: ExtensionUiRequest,
-	approval: ToolApproval | null,
-): ApprovalLevel | null {
-	if (approval) return approval.level;
-	const gate = req.method === "select" ? parseGateCard(req) : null;
-	if (gate) return gateLevel(gate);
-	const confirm = parseConfirmCard(req);
-	return confirm ? confirmLevel(confirm) : null;
-}
 
 /** 列表里的一件：要做什么、是哪一类、轻重。 */
 function describe(
