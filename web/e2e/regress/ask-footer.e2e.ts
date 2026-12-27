@@ -140,9 +140,10 @@ const CARDS: Record<
 /**
  * 按钮整个在卡片与可见区域里、中心那一点就是它，卡片标题也没被页头盖住；不满足时返回原因。
  * 不用 `click` 判断：它会先把按钮滚进来，看不出原来被裁掉。
+ * 手机横屏又弹出键盘时放不下整张卡，标题跟着内容滚走（`titled` 为 false），按钮仍要一直看得见。
  */
-const reachable = (button: Locator) =>
-	button.evaluate((el) => {
+const reachable = (button: Locator, titled = true) =>
+	button.evaluate((el, titled) => {
 		const kb = Number.parseFloat(
 			getComputedStyle(document.documentElement).getPropertyValue("--kb-inset"),
 		);
@@ -163,8 +164,8 @@ const reachable = (button: Locator) =>
 			!shown(el)
 		)
 			return "按钮被裁掉或盖住";
-		return shown(title) ? "" : "标题被盖住";
-	});
+		return !titled || shown(title) ? "" : "标题被盖住";
+	}, titled);
 
 for (const [
 	name,
@@ -217,9 +218,9 @@ test("守门人：窗口只有 340 高，拒绝、看全文和批准不用滚就
 });
 
 /** 滚轮一格格往下滚，直到这一处整个露出来、点得到；滚不到就一直是 false */
-const rollTo = async (page: Page, target: Locator) => {
+const rollTo = async (page: Page, target: Locator, step = 40) => {
 	let last = Number.NaN;
-	for (let i = 0; i < 60; i++) {
+	for (let i = 0; i < 2400 / step; i++) {
 		const [seen, y] = await target.evaluate((el) => {
 			const r = el.getBoundingClientRect();
 			const kb = Number.parseFloat(
@@ -239,7 +240,7 @@ const rollTo = async (page: Page, target: Locator) => {
 		// 里层滚到头了：浏览器要停一下才接着滚外层
 		if (y === last) await page.waitForTimeout(600);
 		last = y;
-		await page.mouse.wheel(0, 40);
+		await page.mouse.wheel(0, step);
 		await page.waitForTimeout(30);
 	}
 	return false;
@@ -322,20 +323,23 @@ for (const [room, [width, height, scale = 1, kb = 0]] of Object.entries(ROOMS))
 		await keyboard(page, kb);
 		const submit = card.getByRole("button", { name: "提交", exact: true });
 		const flat = kb > 0 && height < 500;
-		// 横屏又弹出键盘时放不下整张卡，提交跟着内容滚
-		if (!flat) await expect.poll(() => reachable(submit)).toBe("");
+		await expect.poll(() => reachable(submit, !flat)).toBe("");
 		const box = await card.locator("[data-card-scroll]").boundingBox();
 		if (!box) throw new Error("没有卡片");
 		await page.mouse.move(box.x + box.width / 2, box.y + 12);
-		for (let n = 1; n <= 8; n++)
+		for (let n = 1; n <= 8; n++) {
 			expect(
-				await rollTo(page, card.getByText(`第 ${n} 项：`)),
+				await rollTo(page, card.getByText(`第 ${n} 项：`), flat ? 12 : 40),
 				`第 ${n} 项`,
 			).toBe(true);
+			expect(await reachable(submit, !flat), `滚到第 ${n} 项时的提交`).toBe("");
+		}
 		await card.getByText("第 8 项：").click();
-		expect(await rollTo(page, card.getByRole("textbox")), "输入框").toBe(true);
-		if (flat) expect(await rollTo(page, submit), "提交").toBe(true);
-		else expect(await reachable(submit)).toBe("");
+		expect(
+			await rollTo(page, card.getByRole("textbox"), flat ? 12 : 40),
+			"输入框",
+		).toBe(true);
+		expect(await reachable(submit, !flat)).toBe("");
 		// 滚到头不带着后面的对话走。对话停在最底下，只有往上才看得出来：带走了就不再贴底，也不会自己回来。
 		// 量离底多远，不比两次的 scrollTop：正文晚一点量好高度时总高会变，贴着底 scrollTop 也跟着变
 		if (!flat) {
@@ -382,7 +386,6 @@ for (const [room, [width, height, scale = 1, kb = 0]] of Object.entries(ROOMS))
 		const queue = page.locator("[data-request-queue]");
 		await expect(queue).toHaveAttribute("data-request-queue", "8");
 		const bar = queue.getByRole("button", { name: /第 \d 件，共 8 件/ });
-		// 横屏又弹出键盘时放不下整张卡，跟着整块滚
 		const flat = kb > 0 && height < 500;
 		for (const n of [8, 1]) {
 			if (await bar.isVisible()) await bar.click();
@@ -392,12 +395,14 @@ for (const [room, [width, height, scale = 1, kb = 0]] of Object.entries(ROOMS))
 			for (const name of ["拒绝", "运行"]) {
 				const button = card.getByRole("button", { name, exact: true });
 				if (flat) {
-					// `trial`：滚到之后中心点得到就行，不真的点
+					// 队列条和标题占满了，按钮滚一格才出来；`trial`：中心点得到就行，不真的点
 					await button.click({ trial: true });
 					continue;
 				}
 				await expect
-					.poll(() => reachable(button), { message: `第 ${n} 件：${name}` })
+					.poll(() => reachable(button), {
+						message: `第 ${n} 件：${name}`,
+					})
 					.toBe("");
 			}
 		}
@@ -449,7 +454,7 @@ for (const [room, [width, height, scale = 1, kb = 0]] of Object.entries(ROOMS))
 		await keyboard(page, kb);
 		const submit = card.getByRole("button", { name: "提交", exact: true });
 		const flat = kb > 0 && height < 500;
-		if (!flat) await expect.poll(() => reachable(submit)).toBe("");
+		await expect.poll(() => reachable(submit, !flat)).toBe("");
 		const scroll = card.locator("[data-card-scroll]");
 		const tall = () => scroll.evaluate((el) => el.scrollHeight);
 		const before = await tall();
@@ -464,20 +469,24 @@ for (const [room, [width, height, scale = 1, kb = 0]] of Object.entries(ROOMS))
 			)
 			.toEqual([640, 640, 640]);
 		expect(await tall()).toBeGreaterThan(before);
-		if (!flat) expect(await reachable(submit)).toBe("");
+		expect(await reachable(submit, !flat)).toBe("");
 		const box = await scroll.boundingBox();
 		if (!box) throw new Error("没有卡片");
 		await page.mouse.move(box.x + box.width / 2, box.y + 12);
-		for (const n of [1, 4, 8])
+		for (const n of [1, 4, 8]) {
 			expect(
-				await rollTo(page, card.getByText(`第 ${n} 项：`)),
+				await rollTo(page, card.getByText(`第 ${n} 项：`), flat ? 12 : 40),
 				`第 ${n} 项`,
 			).toBe(true);
+			expect(await reachable(submit, !flat), `滚到第 ${n} 项时的提交`).toBe("");
+		}
 		await card.getByText("第 8 项：").click();
 		await expect(card.getByRole("checkbox", { checked: true })).toHaveCount(1);
-		expect(await rollTo(page, card.getByRole("textbox")), "输入框").toBe(true);
-		if (flat) expect(await rollTo(page, submit), "提交").toBe(true);
-		else expect(await reachable(submit)).toBe("");
+		expect(
+			await rollTo(page, card.getByRole("textbox"), flat ? 12 : 40),
+			"输入框",
+		).toBe(true);
+		expect(await reachable(submit, !flat)).toBe("");
 	});
 
 test("数字键选中露在外面的选项时，它自己滚进来", async ({ page, isMobile }) => {
@@ -610,16 +619,20 @@ for (const [who, thread] of [
 			await keyboard(page, kb);
 			const submit = card.getByRole("button", { name: "提交", exact: true });
 			const flat = kb > 0 && height < 500;
-			if (!flat) await expect.poll(() => reachable(submit)).toBe("");
+			await expect.poll(() => reachable(submit, !flat)).toBe("");
 			release();
 			const box = await card.locator("[data-card-scroll]").boundingBox();
 			if (!box) throw new Error("没有卡片");
 			await page.mouse.move(box.x + box.width / 2, box.y + 12);
-			for (let n = 1; n <= 6; n++)
+			for (let n = 1; n <= 6; n++) {
 				expect(
-					await rollTo(page, card.getByText(`第 ${n} 项：`)),
+					await rollTo(page, card.getByText(`第 ${n} 项：`), flat ? 12 : 40),
 					`第 ${n} 项`,
 				).toBe(true);
+				expect(await reachable(submit, !flat), `滚到第 ${n} 项时的提交`).toBe(
+					"",
+				);
+			}
 			await card.getByText("第 6 项：").click();
 			await expect(card.getByRole("radio", { checked: true })).toHaveCount(1);
 			// 图片懒加载，滚到了才取，取到了又把后面的往下推
@@ -631,11 +644,11 @@ for (const [who, thread] of [
 						.evaluate((el) => (el as HTMLImageElement).naturalWidth);
 				})
 				.toBeGreaterThan(0);
-			expect(await rollTo(page, card.getByRole("textbox")), "输入框").toBe(
-				true,
-			);
-			if (flat) expect(await rollTo(page, submit), "提交").toBe(true);
-			else expect(await reachable(submit)).toBe("");
+			expect(
+				await rollTo(page, card.getByRole("textbox"), flat ? 12 : 40),
+				"输入框",
+			).toBe(true);
+			expect(await reachable(submit, !flat)).toBe("");
 		});
 
 /** 卡片上面露出的对话有多高 */
