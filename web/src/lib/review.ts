@@ -38,6 +38,41 @@ export const reviewActive = (r: Review | undefined): boolean =>
 export const reviewWaits = (r: Review | undefined): boolean =>
 	r?.state === "asking";
 
+/**
+ * 线程停着、换人查还没走完时该显示的状态：在查算在跑，断了算出错，等主人定算等你；不能打勾。出错的标志只在控制面内存里，
+ * 重启后线程回到空闲，也靠这里。
+ */
+export function shownState(
+	state: Schemas["ThreadState"],
+	r: Review | undefined,
+): Schemas["ThreadState"] {
+	if (state !== "idle") return state;
+	switch (r?.state) {
+		case "checking":
+		case "fixing":
+			return "working";
+		case "asking":
+			return r.reason === "broke" ? "error" : "awaiting_input";
+	}
+	return state;
+}
+
+/** 换人查没走完时的状态文案；不归它说时为空。 */
+export function reviewStateLabel(
+	t: TFunction,
+	state: Schemas["ThreadState"],
+	r: Review | undefined,
+): string | undefined {
+	if (r?.state === "checking" && state === "idle")
+		return t("crosscheck.checking");
+	if (
+		r?.state === "asking" &&
+		r.reason === "broke" &&
+		(state === "idle" || state === "error")
+	)
+		return t("crosscheck.broke");
+}
+
 /** 查的那边是谁。 */
 export const checkerOf = (r: Review | ReviewCheck): Who => ({
 	role: r.role,

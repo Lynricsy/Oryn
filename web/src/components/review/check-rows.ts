@@ -5,6 +5,7 @@
 import { backCheckId, type ReviewCheck } from "../../lib/review";
 import type { TranscriptItem } from "../../state/transcript";
 
+/** 站内由 `withChecks` 插入，details 是 `{checkId}`；分享页由服务端换好（`internal/share/checks.go`），details 是意见本身。 */
 export const CHECK_ROW = "oryn-check";
 
 const textOf = (content: unknown): string =>

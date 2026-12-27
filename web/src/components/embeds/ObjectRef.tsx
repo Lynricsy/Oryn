@@ -228,7 +228,12 @@ function ThreadRefCard({
 			to={r.href ?? `/t/${id}`}
 			aside={
 				state ? (
-					<ThreadStateIcon state={state} size={14} error={thread?.error} />
+					<ThreadStateIcon
+						state={state}
+						size={14}
+						error={thread?.error}
+						review={thread?.review}
+					/>
 				) : undefined
 			}
 		/>

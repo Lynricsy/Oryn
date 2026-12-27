@@ -14130,6 +14130,7 @@
 		"checkNth": "Check {{n}}",
 		"working": "Working",
 		"yourCall": "Your call",
+		"someone": "Another agent",
 		"checked": "Checked",
 		"checkedTimes_one": "Checked once",
 		"checkedTimes_other": "Checked {{count}} times",

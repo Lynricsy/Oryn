@@ -14130,6 +14130,7 @@
 		"checkNth": "查第 {{n}} 遍",
 		"working": "在做",
 		"yourCall": "等你定",
+		"someone": "另一个 agent",
 		"checked": "查过了",
 		"checkedTimes_one": "查了 {{count}} 遍",
 		"checkedTimes_other": "查了 {{count}} 遍",
