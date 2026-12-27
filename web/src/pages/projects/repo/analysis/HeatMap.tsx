@@ -184,9 +184,7 @@ export function HeatMap({
 						</span>
 					)}
 					{rows.map((r, ri) => {
-						const color = colorOf(
-							at ? at : r.name === LOOSE || !r.dir ? "" : r.name,
-						);
+						const color = colorOf(at ? `${at}/${r.name}` : r.name);
 						return (
 							<div key={r.name} className="contents">
 								<button

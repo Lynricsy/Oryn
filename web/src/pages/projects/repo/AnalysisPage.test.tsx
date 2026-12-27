@@ -109,6 +109,8 @@ it("一次只看一组，换组写进地址，带着地址打开还是那一组"
 	expect(screen.getByTestId("where")).toHaveTextContent("g=risk");
 	expect(screen.getByTestId("analysis-fixes")).toBeInTheDocument();
 	expect(screen.queryByTestId("analysis-merges")).toBeNull();
+	// 格子图只在第一组
+	expect(screen.queryByTestId("analysis-heat")).toBeNull();
 	cleanup();
 	mount("?g=who");
 	expect(await screen.findByTestId("analysis-people")).toBeInTheDocument();
@@ -118,8 +120,8 @@ it("一次只看一组，换组写进地址，带着地址打开还是那一组"
 	);
 });
 
-it("点一格列出那天那一块的合入，从别的组点会回到第一组", async () => {
-	mount("?g=who");
+it("点一格列出那天那一块的合入，刷新后还在", async () => {
+	mount();
 	const heat = await screen.findByTestId("analysis-heat");
 	const cell = heat.querySelector<HTMLElement>(
 		'[data-cell][data-level]:not([data-level="0"])',
@@ -129,7 +131,7 @@ it("点一格列出那天那一块的合入，从别的组点会回到第一组"
 	const n = Number(/，(\d+) 次/.exec(cell?.ariaLabel ?? "")?.[1]);
 	expect(n).toBeGreaterThan(0);
 	expect(within(list).getAllByTestId("analysis-merge")).toHaveLength(n);
-	expect(screen.getByTestId("where")).not.toHaveTextContent("g=");
+	expect(screen.getByTestId("where")).toHaveTextContent(/row=.+&day=/);
 });
 
 it("派线程只把内容填进首页，不会自己发出", async () => {

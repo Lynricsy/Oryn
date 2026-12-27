@@ -28,7 +28,7 @@ export interface Analysis {
 	/** 「近 3 周」 */
 	span: string;
 	phone: boolean;
-	/** 目录（取最上面一层）的颜色 */
+	/** 路径在正看的这一层属于哪一块，那一块的颜色 */
 	colorOf: (path: string) => string;
 	avatar: ReturnType<typeof useAuthorAvatars>;
 	go: (at: string) => void;
