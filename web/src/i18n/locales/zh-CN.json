@@ -3336,7 +3336,7 @@
 			"desktop": "更新 托盘 全局快捷键 令牌 自动更新 update tray 开机自启 启动 隐藏",
 			"provider-logins": "Stencil omp pass Codex ChatGPT OpenAI Claude Code Anthropic OAuth API Key 凭据 授权 配额 Antigravity agy Gemini 订阅 模型供应商 登录 额度 改写 风险 Google 添加模型 接入模型 apikey 订阅",
 			"agent-models": "模型 角色 role 头像 循环 顺序 标签 默认身份 思考档位 thinking 默认模型 换模型",
-			"bots": "Bot 专职 主 Bot 新建 归档 身份 头衔 工作内容 职责 persona 头像 技能 备忘 主线 bots 助手 身份 头像 模型 思考 系统提示词 联网 MCP 研究 Computer 助手记忆 assistant 全局助手 通用设置",
+			"bots": "Bot 专职 主 Bot 新建 归档 身份 头衔 工作内容 职责 persona 说话风格 头像 技能 备忘 主线 bots 助手 身份 头像 模型 思考 系统提示词 联网 MCP 研究 Computer 助手记忆 assistant 全局助手 通用设置",
 			"assistant-gate": "守门人 审查 拦下 确认卡 底线 限额 允许说明 禁止说明 我的身份 环境描述 工具 覆盖 放行 禁用 不信任注解 审查记录 guard gate review 先问我 只读工具也要审查",
 			"automations": "定时 计划 schedule cron 自动化",
 			"agent-instructions": "技能 提示词 上下文 AGENTS.md RULES.md SYSTEM.md 命令 规则 指令 skill prompt rule command skills",
@@ -4175,7 +4175,7 @@
 		"projects": {
 			"title": "项目",
 			"empty": "还没有项目",
-			"hint": "关闭后该项目停用记忆，运行中的 agent 要重启才生效",
+			"hint": "关闭后不再写入和读取，运行中的 agent 要重启才停。重新打开后，关闭期间聊过的线程再有新消息，那段对话也会写进去。",
 			"followsGlobal": "跟随总开关",
 			"toggle": "{{name}} 的记忆"
 		},
@@ -4240,7 +4240,7 @@
 			"keyEmpty": "粘贴 API key",
 			"clearKey": "删除已保存的 key",
 			"dimensionsInvalid": "维度必须是正整数。",
-			"keyTip": "key 加密保存，不会显示"
+			"keyTip": "key 加密保存，不会显示，只发给你填的这个地址"
 		},
 		"browse": {
 			"title": "浏览",
@@ -4277,7 +4277,7 @@
 		"candidates": {
 			"title": "待批准",
 			"empty": "没有待批准的记忆。",
-			"hint": "拒绝就直接删除",
+			"hint": "批准后所有项目都能用，拒绝就删除",
 			"editLabel": "改写后批准的内容",
 			"approve": "批准",
 			"context": "背景：{{text}}",
@@ -10750,7 +10750,7 @@
 			"conflictTitle": "「{{name}}」正被另一块屏独占",
 			"conflictHint": "持有者：{{holder}}。可以改为只读借用，或先在那边归还。",
 			"useReadonly": "改为只读借用",
-			"leaseNote": "同一时间只能给一块屏用。",
+			"leaseNote": "同一时间只能给一块屏独占，别的屏可以只读借用。",
 			"notIsolation": "和其它 Bot 共用文件、进程和网络"
 		}
 	},
@@ -11535,7 +11535,7 @@
 			"allow": "全部放行",
 			"allowHint": "你发起的对话里，付款、改权限也会直接执行",
 			"askTip": "读类和已放行的工具照常执行",
-			"allowTip": "定时、回报这类自动回合仍会审查"
+			"allowTip": "工具表里的禁用、每次问、底线和限额照样有效；定时、回报这类自动回合仍会审查"
 		},
 		"stats": {
 			"title": "近 7 天",
@@ -11618,7 +11618,7 @@
 		},
 		"limits": {
 			"title": "限额",
-			"hint": "超出限额或批量删除时，每次都问你",
+			"hint": "三种模式都有效，超出就问你",
 			"quotaHourly": "每小时对外消息",
 			"quotaNewRecipientsDaily": "每天新收件人",
 			"totalQuotaHourly": "每小时对外消息",
@@ -11637,7 +11637,7 @@
 		},
 		"about": {
 			"title": "我的身份与环境",
-			"hint": "发给这些身份的动作不用审查",
+			"hint": "发给这些身份的动作不用审查；身份和环境描述会发给审查模型",
 			"identities": "我的身份",
 			"identitiesAside": "一行一条",
 			"identitiesPlaceholder": "me@example.com\n@my-handle\nexample.com",
@@ -11647,7 +11647,7 @@
 		},
 		"allow": {
 			"title": "允许说明",
-			"hint": "同类动作以后会直接放行",
+			"hint": "自动审查时会参考这些说明放行",
 			"add": "新的允许说明",
 			"addButton": "添加",
 			"placeholder": "例如：每周报告可以发给 partner.example 的地址",
@@ -11680,7 +11680,7 @@
 			"failing": "每次审查都会出卡",
 			"inUse": "正在使用",
 			"fallback": "审查失败时换用",
-			"hint": "用 guard 角色的模型，没配就用 smol",
+			"hint": "依次用 guard、smol、default 角色的模型，取第一个能用的",
 			"link": "打开模型与角色"
 		},
 		"reviews": {
@@ -11898,7 +11898,7 @@
 		}
 	},
 	"payments": {
-		"intro": "Link 每笔都要你批准；你发起的对话里，支付宝付款直接提交，Oryn 不限金额",
+		"intro": "Link 每笔都要你批准。支付宝：你发起的直接提交，定时等自动回合先问你；Oryn 不限金额。",
 		"noNode": "控制面本机缺少 Node.js 工具（npm、npx），无法在这里安装或更新 CLI。",
 		"active": "已交给 Bots",
 		"inactive": "未启用",

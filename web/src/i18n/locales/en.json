@@ -3336,7 +3336,7 @@
 			"desktop": "update tray global shortcut token auto update 桌面 launch at login autostart start hidden",
 			"provider-logins": "Stencil omp pass Codex ChatGPT OpenAI Claude Code Anthropic OAuth API key credentials authorization login antigravity agy gemini subscription model provider sign in quota rewrite risk google add model apikey",
 			"agent-models": "models roles avatars cycle order tags default identity thinking level 模型 角色 default model",
-			"bots": "bots dedicated primary bot new archive identity title responsibilities duties persona avatar skills notes main conversation 专职 assistant identity avatar model thinking system prompt web mcp research computer memory 助手 global assistant shared settings 全局助手",
+			"bots": "bots dedicated primary bot new archive identity title responsibilities duties persona voice 说话风格 avatar skills notes main conversation 专职 assistant identity avatar model thinking system prompt web mcp research computer memory 助手 global assistant shared settings 全局助手",
 			"assistant-gate": "gate gatekeeper review block confirmation card hard limit quota allow instructions block instructions identity environment tools override disable untrusted annotations guard 守门人 ask me first review read-only tools",
 			"automations": "schedules cron timers automation 定时",
 			"agent-instructions": "skills prompts context AGENTS.md RULES.md SYSTEM.md commands rules instructions 技能",
@@ -4175,7 +4175,7 @@
 		"projects": {
 			"title": "Projects",
 			"empty": "No projects yet",
-			"hint": "Turning a project off stops its memory. Running agents need a restart.",
+			"hint": "When off, nothing is saved or recalled; running agents stop after a restart. If you turn it back on, conversations held while it was off are saved once those threads get a new message.",
 			"followsGlobal": "Follows master switch",
 			"toggle": "Memory for {{name}}"
 		},
@@ -4240,7 +4240,7 @@
 			"keyEmpty": "Paste the API key",
 			"clearKey": "Delete the saved key",
 			"dimensionsInvalid": "Dimensions must be a positive integer.",
-			"keyTip": "Keys are stored encrypted and never shown"
+			"keyTip": "Stored encrypted, never shown, and sent only to the address you set"
 		},
 		"browse": {
 			"title": "Browse",
@@ -4277,7 +4277,7 @@
 		"candidates": {
 			"title": "Pending approval",
 			"empty": "Nothing waiting for approval.",
-			"hint": "Rejecting deletes it",
+			"hint": "Approved memories are shared with every project. Rejecting deletes them.",
 			"editLabel": "Content to approve",
 			"approve": "Approve",
 			"context": "Context: {{text}}",
@@ -10750,7 +10750,7 @@
 			"conflictTitle": "“{{name}}” is held exclusively by another screen",
 			"conflictHint": "Held by: {{holder}}. Borrow it read-only instead, or release it there first.",
 			"useReadonly": "Borrow read-only",
-			"leaseNote": "Only one screen can use it at a time.",
+			"leaseNote": "Only one screen can hold it exclusively at a time; others can borrow it read-only.",
 			"notIsolation": "Files, processes and network are shared with other bots"
 		}
 	},
@@ -11535,7 +11535,7 @@
 			"allow": "Allow all",
 			"allowHint": "In conversations you start, payments and permission changes run without asking",
 			"askTip": "Read-only tools and tools you allowed still run",
-			"allowTip": "Automatic turns, such as schedules and reports, are still reviewed"
+			"allowTip": "Tools set to deny, ask or floor and the limits still apply. Automatic turns, such as schedules and reports, are still reviewed."
 		},
 		"stats": {
 			"title": "Last 7 days",
@@ -11618,7 +11618,7 @@
 		},
 		"limits": {
 			"title": "Limits",
-			"hint": "Going over a limit or deleting in bulk always asks you",
+			"hint": "Apply in all three modes; going over asks you",
 			"quotaHourly": "Outward messages per hour",
 			"quotaNewRecipientsDaily": "New recipients per day",
 			"totalQuotaHourly": "Outward messages per hour",
@@ -11637,7 +11637,7 @@
 		},
 		"about": {
 			"title": "Identity and environment",
-			"hint": "Actions sent to these identities skip review",
+			"hint": "Actions sent to these identities skip review. Identities and the environment description are sent to the review model.",
 			"identities": "My identities",
 			"identitiesAside": "One per line",
 			"identitiesPlaceholder": "me@example.com\n@my-handle\nexample.com",
@@ -11647,7 +11647,7 @@
 		},
 		"allow": {
 			"title": "Allow instructions",
-			"hint": "Similar actions will run without asking",
+			"hint": "Automatic review uses these to decide what can run",
 			"add": "New allow instruction",
 			"addButton": "Add",
 			"placeholder": "For example: weekly reports may go to addresses at partner.example",
@@ -11680,7 +11680,7 @@
 			"failing": "Every review will show a card",
 			"inUse": "In use",
 			"fallback": "Used if review fails",
-			"hint": "Uses the guard role’s model, or smol if there isn’t one",
+			"hint": "Uses the first available model from the guard, smol and default roles",
 			"link": "Open Models & roles"
 		},
 		"reviews": {
@@ -11898,7 +11898,7 @@
 		}
 	},
 	"payments": {
-		"intro": "Every Link payment needs your approval. In conversations you start, Alipay payments are submitted right away; Oryn sets no amount limit.",
+		"intro": "Every Link payment needs your approval. Alipay: payments you start are submitted right away, automatic turns ask you first. Oryn sets no amount limit.",
 		"noNode": "The control plane host is missing Node.js tools (npm or npx). You can't install or update CLIs here.",
 		"active": "Available to Bots",
 		"inactive": "Disabled",
