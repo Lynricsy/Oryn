@@ -48,7 +48,7 @@ export default function CollectionsPage() {
 				]}
 				title={t("agentPages.commands.title")}
 				icon="terminal"
-				hint={t("agentPages.commands.hint")}
+				tip={t("agentPages.commands.hint")}
 				emptyText={t("agentPages.commands.empty")}
 			/>
 			<MarkdownCollection
@@ -74,7 +74,7 @@ export default function CollectionsPage() {
 				]}
 				title={t("agentPages.rules.title")}
 				icon="list"
-				hint={t("agentPages.rules.hint")}
+				tip={t("agentPages.rules.hint")}
 				emptyText={t("agentPages.rules.empty")}
 			/>
 			<MarkdownCollection
@@ -85,7 +85,7 @@ export default function CollectionsPage() {
 				fields={[description]}
 				title={t("agentPages.prompts.title")}
 				icon="message"
-				hint={t("agentPages.prompts.hint")}
+				tip={t("agentPages.prompts.hint")}
 				emptyText={t("agentPages.prompts.empty")}
 			/>
 			<MarkdownCollection
@@ -104,7 +104,7 @@ export default function CollectionsPage() {
 				]}
 				title={t("agentPages.instructions.title")}
 				icon="fileText"
-				hint={t("agentPages.instructions.hint")}
+				tip={t("agentPages.instructions.hint")}
 				emptyText={t("agentPages.instructions.empty")}
 			/>
 		</>

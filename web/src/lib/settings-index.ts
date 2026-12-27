@@ -377,7 +377,8 @@ export const SETTINGS_ROWS = [
 		id: "spotlight-enabled",
 		page: "agent-extensions",
 		labelKey: "spotlightSettings.enabled",
-		keywords: "实验 启用 开关 enable experiment",
+		keywords:
+			"精简工具输出 实验功能 启用 开关 trim tool output experimental enable experiment",
 	},
 	{
 		id: "spotlight-options",

@@ -15,6 +15,7 @@ import {
 	useCallback,
 	useEffect,
 	useId,
+	useLayoutEffect,
 	useMemo,
 	useRef,
 	useState,
@@ -137,6 +138,7 @@ export function FileBrowser({
 	publisher,
 	artifactImporter,
 	renderError,
+	openFirst = false,
 	openPath,
 	onOpened,
 	onDirtyChange,
@@ -153,6 +155,8 @@ export function FileBrowser({
 	artifactImporter?: FileArtifactImporter;
 	/** 来源取根失败时的自定义提示（如停机预览不可用时附带唤醒按钮）；返回 null 则用缺省的错误文案 */
 	renderError?(error: unknown, retry: () => void): ReactNode;
+	/** 左树右内容时，没有选中的文件就打开根目录里的第一个 */
+	openFirst?: boolean;
 	/** 外部请求打开的文件（绝对路径）；`n` 变化即重新处理一次；`line` 给出时以源码打开并跳到该行 */
 	openPath?: { path: string; n: number; line?: number };
 	/** 第 `n` 个 `openPath` 处理完毕（已打开，或不在任何根下而放弃）；被更新的请求取代时不回调 */
@@ -414,6 +418,16 @@ export function FileBrowser({
 		persist({ root: root.key, selected: path });
 	};
 
+	const rootDir = rootPath === undefined ? undefined : dirs[rootPath];
+	const first =
+		openFirst && split && !selected && rootDir?.status === "ok"
+			? rootDir.entries.find((e) => !isDirEntry(e))?.path
+			: undefined;
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 只在该打开的文件变化时处理；与列表同一次提交，之后的点击不会被它顶掉
+	useLayoutEffect(() => {
+		if (first !== undefined) select(first);
+	}, [first]);
+
 	const download = (path: string) => {
 		const url = source?.downloadUrl(path);
 		if (!url) return;
@@ -575,8 +589,22 @@ export function FileBrowser({
 			if (!source) return;
 			await source.remove(entry.path);
 			dropDrafts(source.id, entry.path);
+			const parent = parentPath(entry.path) || (rootPath ?? "");
+			// 先从列表里去掉：重新读目录之前，openFirst 不能又选中刚删的文件
+			setDirs((d) => {
+				const dir = d[parent];
+				return dir?.status === "ok"
+					? {
+							...d,
+							[parent]: {
+								...dir,
+								entries: dir.entries.filter((e) => e.path !== entry.path),
+							},
+						}
+					: d;
+			});
 			if (selected && isWithin(selected, entry.path)) select(null);
-			await loadDir(parentPath(entry.path) || (rootPath ?? ""));
+			await loadDir(parent);
 		});
 	};
 
