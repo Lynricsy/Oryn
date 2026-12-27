@@ -97,7 +97,7 @@ func (s *Service) relationOf(ctx context.Context, repo string, who sender, autho
 
 // openedByOutsider 报告线程是不是升级前按可信建、现在却该算不可信的：触发的人或标题正文的作者没有写权限（那时只看档位）。
 // 两人都取自首条提示词的数据块（Oryn 自己写的 JSON）；带 senderRelation 的首条提示词出自现在的版本，建线程时已经判过。
-// 没有首条提示词时无从判断，为假。
+// 不是规则写的首条提示词、或还没有首条提示词时为假；规则写的却读不出数据块时按外人算。
 func (s *Service) openedByOutsider(ctx context.Context, th db.Thread, repo string, rule driveRule) (bool, error) {
 	if th.Untrusted {
 		return false, nil
@@ -114,14 +114,20 @@ func (s *Service) openedByOutsider(ctx context.Context, th db.Thread, repo strin
 		if !strings.HasPrefix(m.Text, "[Oryn GitHub trigger ") {
 			return false, nil
 		}
-		_, rest, _ := strings.Cut(m.Text, "\n<untrusted-github-content>\n")
-		raw, _, _ := strings.Cut(rest, "\n")
+		// 数据块在最后：前面是主人写的规则提示词，里面可能有同样的字；块里的换行都已转义
+		const open = "\n<untrusted-github-content>\n"
+		raw, _, _ := strings.Cut(m.Text[strings.LastIndex(m.Text, open)+1:], "\n</untrusted-github-content>")
+		raw = strings.TrimPrefix(raw, open[1:])
 		var data struct {
 			Author         string   `json:"author"`
 			Sender         string   `json:"sender"`
 			SenderRelation relation `json:"senderRelation"`
 		}
-		if json.Unmarshal([]byte(raw), &data) != nil || data.SenderRelation != "" {
+		if err := json.Unmarshal([]byte(raw), &data); err != nil {
+			slog.Warn("github: 读不出首条提示词里的作者，按外人触发处理", "thread", th.ID, "err", err)
+			return true, nil
+		}
+		if data.SenderRelation != "" {
 			return false, nil
 		}
 		for _, login := range slices.Compact([]string{data.Sender, data.Author}) {

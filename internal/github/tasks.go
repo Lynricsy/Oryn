@@ -438,6 +438,27 @@ func (o turnObserver) queueHandOff(ev threads.TurnEvent, supplement bool) {
 	}
 }
 
+// restrictedHandOff 报告线程的结果是不是只能交给受限的主线一轮（同入站 Webhook）：不可信的线程，以及升级前由外人触发的
+// 线程。读库出错、判断不了时也受限。
+func (s *Service) restrictedHandOff(ctx context.Context, th db.Thread, rule driveRule) bool {
+	if th.Untrusted {
+		return true
+	}
+	ti, err := s.st.Q.GetThreadIssueByThread(ctx, th.ID)
+	if isNoRows(err) {
+		return false
+	}
+	old := false
+	if err == nil {
+		repo, _ := s.repoFullName(ctx, ti.RepoID)
+		old, err = s.openedByOutsider(ctx, th, repo, rule)
+	}
+	if err != nil {
+		slog.Warn("github: 判断不了线程由谁触发，结果只交给受限的主线", "thread", th.ID, "err", err)
+	}
+	return old || err != nil
+}
+
 // handOff 把开着“交给助手”的触发规则线程的一个回合结果交给 Config.HandOff（M19 步骤 3.3）；supplement 为真时 ev 是交过之后的补充。
 func (s *Service) handOff(ctx context.Context, ev threads.TurnEvent, supplement bool) {
 	trig, ok, err := s.threadRule(ctx, ev.ThreadID)
@@ -451,15 +472,9 @@ func (s *Service) handOff(ctx context.Context, ev threads.TurnEvent, supplement 
 		}
 		return
 	}
-	// 不可信线程的结果只交给受限的主线一轮，同入站 Webhook；升级前由外人触发的线程同样（判断不了时也按受限）
-	restricted := th.Untrusted
-	if ti, err := s.st.Q.GetThreadIssueByThread(ctx, ev.ThreadID); err == nil && !restricted {
-		repo, _ := s.repoFullName(ctx, ti.RepoID)
-		old, err := s.openedByOutsider(ctx, th, repo, ruleOf(trig))
-		restricted = old || err != nil
-	}
 	h := schedule.HandOff{
-		Kind: "trigger", SourceID: trig.ID, SourceName: trig.Name, ThreadID: ev.ThreadID, BotID: deref(trig.BotID), Restricted: restricted,
+		Kind: "trigger", SourceID: trig.ID, SourceName: trig.Name, ThreadID: ev.ThreadID, BotID: deref(trig.BotID),
+		Restricted: s.restrictedHandOff(ctx, th, ruleOf(trig)),
 	}
 	switch ev.Status {
 	case threads.TurnCompleted:

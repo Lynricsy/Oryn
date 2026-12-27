@@ -547,7 +547,7 @@ func ciText(snap ciSnapshot) string {
 	for _, f := range d.Failures {
 		switch {
 		case f.logErr != "":
-			fmt.Fprintf(&b, "\nThe log of %s could not be read: %s\n", singleLine(f.Name), f.logErr)
+			fmt.Fprintf(&b, "\nThe log of %s could not be read: %s\n", singleLine(f.Name), singleLine(f.logErr))
 		case f.LogTail != "":
 			more := ""
 			if f.LogTruncated {

@@ -1276,7 +1276,7 @@ runner 线程与协调宿主不下发任何 GitHub 凭据。我的账号未连�
 |`writers_and_author`（默认）|在上一档之外，再加 issue 或 PR 的作者|
 |`anyone`|任何人，但按发送者限流：上一档的人不限，CONTRIBUTOR 每小时 10 次，其余每小时 3 次，超限记为 `ignored:sender_rate_limited`|
 
-Bot 一律不驱动，除非它在规则的「评审机器人」列表里，这时它的发言视为维护者指令，不需要 @。`issues.labeled` 只看打标签的人，与档位无关：我的账号、仓库 owner、规则维护者，或查到写权限的人。每条规则每小时至多建 10 个线程，`issue_opened` 与 `issue_reopened` 共用同一份额度。不论档位，issue 与评论的内容都只放进 `<untrusted-github-content>` 数据块，并写明作者与仓库的关系；没有确认到写权限的人写的标为外部内容。
+Bot 一律不驱动，除非它在规则的「评审机器人」列表里，这时它的发言视为维护者指令，不需要 @。这个列表只认 GitHub 标为 Bot 的账号，用普通账号跑的机器人加进「维护者」。`issues.labeled` 只看打标签的人，与档位无关：我的账号、仓库 owner、规则维护者，或查到写权限的人。每条规则每小时至多建 10 个线程，`issue_opened` 与 `issue_reopened` 共用同一份额度。不论档位，issue 与评论的内容都只放进 `<untrusted-github-content>` 数据块，并写明作者与仓库的关系；没有确认到写权限的人写的标为外部内容。
 
 ### 事件来源与额度
 

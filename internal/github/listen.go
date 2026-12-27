@@ -292,7 +292,7 @@ func (s *Service) listen(ctx context.Context, ev hookEvent, tgt listenTarget, ki
 		}
 		return "ignored:" + d.reason, nil
 	}
-	it.Actor, it.ActorType = who.Login, who.Type
+	it.Actor, it.ActorType, it.Opener = who.Login, who.Type, subject.User.Login
 	if it.Relation, err = s.relationOf(ctx, ev.Repository.FullName, who, subject.User.Login, rule, false); err != nil { // 投递前还会现查
 		return "", err
 	}
@@ -307,16 +307,11 @@ func (s *Service) listen(ctx context.Context, ev hookEvent, tgt listenTarget, ki
 	if !listen || tgt.pull && !tgt.listening {
 		return "ignored:muted", nil
 	}
-	if it.Relation.external() {
-		old, err := s.openedByOutsider(ctx, th, ev.Repository.FullName, rule)
-		if err != nil {
-			return "", err
-		}
-		// 作者开线程时有写权限、后来没了（或一直查不到）：线程有密钥，不再收他的新内容
-		if old || !th.Untrusted && ruled && it.Relation == relAuthor {
-			s.withheld(ctx, tgt.threadID, ev.Repository.FullName, subject.Number)
-			return "ignored:trusted_thread", nil
-		}
+	if no, err := s.barred(ctx, th, ev.Repository.FullName, it.Relation, rule, ruled); err != nil {
+		return "", err
+	} else if no {
+		s.withheld(ctx, tgt.threadID, ev.Repository.FullName, subject.Number)
+		return "ignored:trusted_thread", nil
 	}
 	repoID, number := ev.Repository.ID, subject.Number
 	now := s.now()
@@ -392,6 +387,18 @@ func (s *Service) threadRule(ctx context.Context, threadID string) (db.GithubTri
 	return t, true, nil
 }
 
+// barred 报告作者关系为 rel 的内容是否不能送进线程，入队与投递前各判一次。拦的是能用主人密钥的线程上的外部内容：线程本该算
+// 不可信（openedByOutsider），或 issue / PR 的作者开线程时有写权限、后来没了（或一直查不到）。出错时没有结论，调用方重试。
+func (s *Service) barred(ctx context.Context, th db.Thread, repo string, rel relation, rule driveRule, ruled bool) (bool, error) {
+	if th.Untrusted || !rel.external() {
+		return false, nil
+	}
+	if ruled && rel == relAuthor {
+		return true, nil
+	}
+	return s.openedByOutsider(ctx, th, repo, rule)
+}
+
 // withheld 告诉主人：线程拿得到主人的凭据，没有写权限的人的新评论没有送进去。每个线程只说一次（重启后可能再说一次）。
 func (s *Service) withheld(ctx context.Context, threadID, repo string, number int64) {
 	s.mu.Lock()
@@ -405,8 +412,8 @@ func (s *Service) withheld(ctx context.Context, threadID, repo string, number in
 		return
 	}
 	body := s.st.OwnerText(ctx,
-		fmt.Sprintf("%s#%d 上有新内容没送进这个线程：写的人没有写权限，或没查到，而这个线程能用你的密钥。要继续处理，请归档它，再给 issue 打标签或 @ Agent 重新触发；新线程拿不到密钥。", repo, number),
-		fmt.Sprintf("New content on %s#%d was not delivered to this thread: its author has no confirmed write access, and this thread can use your credentials. To continue, archive it and trigger the issue again with a label or an @mention of the agent; the new thread will not have your credentials.", repo, number))
+		fmt.Sprintf("%s#%d 上有新内容没送进这个线程：写的人没有写权限，或没查到，而这个线程能用你的密钥。要处理的话，请直接在线程里说；或归档它，再给 issue 打标签或 @ Agent 重新触发，新线程拿不到密钥。", repo, number),
+		fmt.Sprintf("New content on %s#%d was not delivered to this thread: its author has no confirmed write access, and this thread can use your credentials. To act on it, tell the thread directly, or archive it and trigger the issue again with a label or an @mention of the agent; the new thread will not have your credentials.", repo, number))
 	if err := s.n.PostThread(ctx, threadID, "error", body); err != nil {
 		slog.Warn("github: 发送外人内容未送达通知失败", "thread", threadID, "err", err)
 	}
@@ -419,38 +426,75 @@ func (s *Service) turnAhead(ctx context.Context, threadID string) bool {
 	return ahead || err != nil && !errors.Is(err, threads.ErrNotFound)
 }
 
-// recheckAuthors 在投递前按现在的规则与权限复核入队时可以下指令的作者，返回 item 里关系改写过的行。只降不升：
-// 入队时是外部的（含没有这项信息的旧行）保持外部，排队期间权限被收回、被移出规则的改成外部。错误只有 errUnverified：
-// 这一批先不投。
-func (s *Service) recheckAuthors(ctx context.Context, threadID, repo string, rows []db.GithubOutbox) ([]db.GithubOutbox, error) {
+// recheckAuthors 在投递前按现在的规则与权限复核每一条，返回可以送的行（item 里的关系已改写）与不能送的行的 id。
+//
+// 关系只降不升：入队时是外部的（含没有这项信息的旧行）保持外部，排队期间权限被收回、被移出规则的改成外部。外部的再过一次
+// 入队时的闸门（barred）；能用主人密钥的线程另外不收「入队后确认没了权限」的，他现在来说同样进不来。出错时这一批先不投，稍后
+// 重试；last 为真表示重试已到上限，仍查不到的作者按外部算。
+func (s *Service) recheckAuthors(ctx context.Context, threadID, repo string, rows []db.GithubOutbox, last bool) (keep []db.GithubOutbox, held map[string]bool, err error) {
 	ctx, cancel := context.WithTimeout(ctx, recheckTimeout)
 	defer cancel()
-	rule := defaultDriveRule
-	if trig, ok, err := s.threadRule(ctx, threadID); err != nil {
-		slog.Warn("github: 读取线程的规则失败，按没有规则复核作者", "thread", threadID, "err", err)
-	} else if ok {
+	th, err := s.st.Q.GetThread(ctx, threadID)
+	if err != nil {
+		if isNoRows(err) {
+			return rows, nil, nil // 线程没了：由投递结果丢弃
+		}
+		return nil, nil, err
+	}
+	trig, ruled, err := s.threadRule(ctx, threadID)
+	if err != nil {
+		return nil, nil, err
+	}
+	rule, gateCtx := defaultDriveRule, ctx
+	if ruled {
 		rule = ruleOf(trig)
 	}
-	checked := map[sender]relation{}
-	for i, r := range rows {
-		var it outboxItem
-		if r.Kind == "ci" || json.Unmarshal([]byte(r.Item), &it) != nil || it.Relation.external() {
+	if last {
+		gateCtx = withLastTry(ctx)
+	}
+	type verdict struct {
+		rel  relation
+		lost bool // 确认没有权限了，不是没查到
+	}
+	checked, barred := map[sender]verdict{}, map[relation]bool{}
+	held = map[string]bool{}
+	for _, r := range rows {
+		if r.Kind == "ci" {
+			keep = append(keep, r)
 			continue
 		}
-		who := sender{Login: it.Actor, Type: it.ActorType}
-		rel, ok := checked[who]
-		if !ok {
-			var err error
-			if rel, err = s.relationOf(ctx, repo, who, "", rule, true); err != nil {
-				return nil, err
+		var it outboxItem
+		_ = json.Unmarshal([]byte(r.Item), &it) // 读不懂的按没有关系的旧行，即外部
+		lost := false
+		if !it.Relation.external() {
+			who := sender{Login: it.Actor, Type: it.ActorType}
+			v, ok := checked[who]
+			if !ok {
+				rel, err := s.relationOf(ctx, repo, who, it.Opener, rule, true)
+				if err != nil && !last {
+					return nil, nil, err
+				}
+				v = verdict{rel, err == nil && rel.external()}
+				checked[who] = v
 			}
-			checked[who] = rel
+			it.Relation, lost = v.rel, v.lost
+			raw, _ := json.Marshal(it)
+			r.Item = string(raw)
 		}
-		it.Relation = rel
-		raw, _ := json.Marshal(it)
-		rows[i].Item = string(raw)
+		no, ok := barred[it.Relation]
+		if !ok {
+			if no, err = s.barred(gateCtx, th, repo, it.Relation, rule, ruled); err != nil {
+				return nil, nil, err
+			}
+			barred[it.Relation] = no
+		}
+		if no || lost && !th.Untrusted {
+			held[r.ID] = true
+			continue
+		}
+		keep = append(keep, r)
 	}
-	return rows, nil
+	return keep, held, nil
 }
 
 // pauseLink 在 PR 关联超出每小时上限时暂停它，并通知所有者。
@@ -567,11 +611,7 @@ func (s *Service) flushKey(ctx context.Context, k outboxKey, now time.Time) {
 		return
 	}
 	repo := repoFromURL(msg[len(msg)-1].Url)
-	rctx := ctx
-	if retry.unverified >= maxDeliveryAttempts-1 {
-		rctx = withLastTry(ctx)
-	}
-	msg, err = s.recheckAuthors(rctx, k.threadID, repo, msg)
+	msg, held, err := s.recheckAuthors(ctx, k.threadID, repo, msg, retry.unverified >= maxDeliveryAttempts-1)
 	if err != nil || ctx.Err() != nil {
 		if ctx.Err() == nil {
 			slog.Info("github: 没查到评论作者的权限，稍后重试", "thread", k.threadID, "err", err)
@@ -582,7 +622,27 @@ func (s *Service) flushKey(ctx context.Context, k outboxKey, now time.Time) {
 		return
 	}
 	retry.unverified = 0
-	if len(rows) > 0 && s.turnAhead(ctx, k.threadID) { // 现查期间开始了别的回合
+	comments := len(rows) > len(held)
+	if len(held) > 0 {
+		var out, rest []db.GithubOutbox
+		for _, r := range sent {
+			if held[r.ID] {
+				out = append(out, r)
+			} else {
+				rest = append(rest, r)
+			}
+		}
+		slog.Info("github: 排队期间作者没了写权限，不送进能用主人密钥的线程", "thread", k.threadID, "repo", repo, "number", k.number, "rows", len(out))
+		s.settleOutbox(ctx, k.threadID, out, true)
+		s.withheld(ctx, k.threadID, repo, k.number)
+		if sent = rest; len(sent) == 0 {
+			s.outboxMu.Lock()
+			delete(s.outboxRetry, k)
+			s.outboxMu.Unlock()
+			return
+		}
+	}
+	if comments && s.turnAhead(ctx, k.threadID) { // 现查期间开始了别的回合
 		s.releaseOutbox(sent)
 		return
 	}

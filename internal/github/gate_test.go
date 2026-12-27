@@ -144,10 +144,12 @@ func TestCanDriveMatrix(t *testing.T) {
 		}
 	}
 	// 与评审 bot 同名（去掉 [bot]）的人类账号不算评审 bot
-	d, err := e.s.canDrive(e.ctx, "acme/widgets", sender{Login: "coderabbitai[bot]", Type: "User"}, "", "NONE",
-		driveRule{drivers: driversWriters, reviewerBots: []string{"coderabbitai"}})
-	require.NoError(t, err)
-	assert.False(t, d.ok)
+	for _, login := range []string{"coderabbitai[bot]", "coderabbitai"} {
+		d, err := e.s.canDrive(e.ctx, "acme/widgets", sender{Login: login, Type: "User"}, "", "NONE",
+			driveRule{drivers: driversWriters, reviewerBots: []string{"coderabbitai"}})
+		require.NoError(t, err)
+		assert.False(t, d.ok, login)
+	}
 }
 
 // issues.labeled 的发送者判定与档位无关：仓库 owner、规则维护者、我的账号、权限接口返回 write / admin 的人。

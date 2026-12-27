@@ -1142,7 +1142,7 @@ func writeDossier(b *strings.Builder, d releaseDossier) {
 		b.WriteString("\n")
 	}
 	for _, t := range d.Truncated {
-		b.WriteString("\nTRUNCATED: " + t + "\n")
+		b.WriteString("\nTRUNCATED: " + singleLine(t) + "\n")
 	}
 	if len(d.Blocking) == 0 {
 		b.WriteString("\nNo blocking jobs.\n")
@@ -1159,7 +1159,7 @@ func writeDossier(b *strings.Builder, d releaseDossier) {
 			b.WriteString("failed steps: " + singleLine(strings.Join(j.FailedSteps, "; ")) + "\n")
 		}
 		if j.LogError != "" {
-			b.WriteString("log unavailable: " + j.LogError + "\n")
+			b.WriteString("log unavailable: " + singleLine(j.LogError) + "\n")
 		}
 		if j.LogTail != "" {
 			fmt.Fprintf(b, "last %d log lines:\n%s\n", releaseLogLines, fenced(j.LogTail))

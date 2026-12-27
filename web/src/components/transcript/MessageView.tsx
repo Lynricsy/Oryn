@@ -770,14 +770,20 @@ function GitHubEvent({ event }: { event: OrynGitHubEvent }) {
 	const { t } = useTranslation();
 	return (
 		<div data-testid="github-event" className="flex min-w-0 flex-col gap-2">
-			<a
-				href={event.url}
-				target="_blank"
-				rel="noreferrer noopener"
-				className="min-w-0 self-start break-words font-medium text-accent-ink text-sm hover:underline"
-			>
-				{event.title || event.url}
-			</a>
+			{isWebUrl(event.url) ? (
+				<a
+					href={event.url}
+					target="_blank"
+					rel="noreferrer noopener"
+					className="min-w-0 self-start break-words font-medium text-accent-ink text-sm hover:underline"
+				>
+					{event.title || event.url}
+				</a>
+			) : (
+				<span className="min-w-0 break-words font-medium text-sm">
+					{event.title || event.url}
+				</span>
+			)}
 			<ul className="flex min-w-0 flex-col gap-2">
 				{event.items.map((it, i) => (
 					<li

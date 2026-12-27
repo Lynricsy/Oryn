@@ -17,6 +17,7 @@ const maxItemBody = 8000
 type outboxItem struct {
 	Actor     string `json:"actor"`               // 登录名
 	ActorType string `json:"actorType,omitempty"` // User | Bot
+	Opener    string `json:"opener,omitempty"`    // issue / PR 的作者，投递前复核时认出「作者本人」
 	// Relation 是入队时判定的作者关系；投递前由 recheckAuthors 复核，只降不升。旧行没有，按外部处理。
 	Relation relation      `json:"relation,omitempty"`
 	State    string        `json:"state,omitempty"`   // review：approved | changes_requested | commented

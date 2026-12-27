@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -74,18 +75,13 @@ func (r driveRule) isMaintainer(login string) bool {
 	return false
 }
 
-// isReviewerBot 报告 who 是不是规则的评审机器人：登录名与列表项完全相同；或 who 是 Bot 且去掉 `[bot]` 后相同
+// isReviewerBot 报告 who 是不是规则的评审机器人：GitHub 说它是 Bot 账号，且登录名去掉 `[bot]` 后与列表项相同
 // （人类账号不能靠与 bot 同名的登录名冒充）。
 func (r driveRule) isReviewerBot(who sender) bool {
-	if who.Login == "" {
+	if who.Login == "" || who.Type != "Bot" {
 		return false
 	}
-	for _, b := range r.reviewerBots {
-		if strings.EqualFold(strings.TrimSpace(b), who.Login) || who.Type == "Bot" && botLogin(b) == botLogin(who.Login) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(r.reviewerBots, func(b string) bool { return botLogin(b) == botLogin(who.Login) })
 }
 
 // pragmaAllowed 报告 login（这段文字的作者，assoc 是它的 author_association）的 `/model`、`/thinking` 指令是否生效（R14）：
