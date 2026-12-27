@@ -688,6 +688,10 @@ func (s *Server) graphql(w http.ResponseWriter, r *http.Request) {
 		s.branchPulls(w, tok, anyVars)
 		return
 	}
+	if strings.Contains(in.Query, "pullRequests(states:MERGED") {
+		s.mergedPulls(w, anyVars)
+		return
+	}
 	if strings.Contains(in.Query, "authors(first") {
 		s.commitAuthors(w, tok, anyVars)
 		return

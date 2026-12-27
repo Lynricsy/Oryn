@@ -21035,6 +21035,29 @@ type ProjectRepoBranchList struct {
 	Truncated bool `json:"truncated"`
 }
 
+// ProjectRepoCheckStat 一项检查；一次运行算一次，重跑过的也只算一次
+type ProjectRepoCheckStat struct {
+	// Failed 失败过的次数
+	Failed int `json:"failed"`
+
+	// FailedPulls 最近失败在哪些已合入的 PR 上
+	FailedPulls []int `json:"failedPulls"`
+
+	// FastSeconds 最快的一成
+	FastSeconds int `json:"fastSeconds"`
+
+	// Flaky 其中重跑就过的次数
+	Flaky int    `json:"flaky"`
+	Name  string `json:"name"`
+	Runs  int    `json:"runs"`
+
+	// SlowSeconds 最慢的一成
+	SlowSeconds int `json:"slowSeconds"`
+
+	// TypicalSeconds 中位
+	TypicalSeconds int `json:"typicalSeconds"`
+}
+
 // ProjectRepoChecks 头提交的检查；没有检查时省略。只有 `state` 时个数未知
 type ProjectRepoChecks struct {
 	Failed  *int                   `json:"failed,omitempty"`
@@ -21204,6 +21227,42 @@ type ProjectRepoCounts struct {
 	// Mainline 基线分支沿第一个父提交的提交（合入次数）
 	Mainline int64 `json:"mainline"`
 	Tags     int64 `json:"tags"`
+}
+
+// ProjectRepoDelivery defines model for ProjectRepoDelivery.
+type ProjectRepoDelivery struct {
+	Checks []ProjectRepoCheckStat `json:"checks"`
+
+	// Issue 为什么没从 GitHub 取到最新的
+	Issue *ProjectRepoPullsIssue `json:"issue,omitempty"`
+
+	// Pending 第一次还在取，已经取到的先给出
+	Pending bool `json:"pending"`
+
+	// Pulls 近半年合入的，新的在前
+	Pulls []ProjectRepoDeliveryPull `json:"pulls"`
+
+	// Runs 检查是按最近多少次运行算的
+	Runs int `json:"runs"`
+
+	// Updating 后台正在取，含第一次；取完再读一次能看到新的结果或失败原因
+	Updating bool `json:"updating"`
+}
+
+// ProjectRepoDeliveryPull 一个合入的 PR 经过的几个时刻，依次不倒退
+type ProjectRepoDeliveryPull struct {
+	// CheckedAt 最后一个提交的检查全部跑完；没有检查时同 `lastCommitAt`
+	CheckedAt TimestampMs `json:"checkedAt"`
+
+	// FirstCommitAt UTC 毫秒时间戳
+	FirstCommitAt TimestampMs `json:"firstCommitAt"`
+
+	// LastCommitAt UTC 毫秒时间戳
+	LastCommitAt TimestampMs `json:"lastCommitAt"`
+
+	// MergedAt UTC 毫秒时间戳
+	MergedAt TimestampMs `json:"mergedAt"`
+	Number   int         `json:"number"`
 }
 
 // ProjectRepoError 最近一次失败的克隆或拉取
@@ -28546,6 +28605,12 @@ type CompareProjectRepoParams struct {
 	To *string `form:"to,omitempty" json:"to,omitempty"`
 }
 
+// GetProjectRepoDeliveryParams defines parameters for GetProjectRepoDelivery.
+type GetProjectRepoDeliveryParams struct {
+	// Retry 上次没取到时马上再取一次，不等 2 分钟
+	Retry *bool `form:"retry,omitempty" json:"retry,omitempty"`
+}
+
 // ListProjectRepoPathsParams defines parameters for ListProjectRepoPaths.
 type ListProjectRepoPathsParams struct {
 	// Ref 分支、标签或提交 sha；缺省 = 仓库状态里的 `baseBranch`
@@ -34617,6 +34682,9 @@ type ServerInterface interface {
 	// GetProjectRepoCounts 项目仓库基线分支的提交数，以及分支与标签数
 	// (GET /api/v1/projects/{id}/repo/counts)
 	GetProjectRepoCounts(w http.ResponseWriter, r *http.Request, id ProjectIDPath)
+	// GetProjectRepoDelivery 项目仓库近半年合入的 PR 各花了多久，以及最近的检查常不常失败、要多久
+	// (GET /api/v1/projects/{id}/repo/delivery)
+	GetProjectRepoDelivery(w http.ResponseWriter, r *http.Request, id ProjectIDPath, params GetProjectRepoDeliveryParams)
 	// CreateProjectHostedRepo 为没有仓库的项目创建 Oryn 托管仓库（M24 阶段 ③；带一个空树的初始提交，基线分支缺省 main）
 	// (POST /api/v1/projects/{id}/repo/hosted)
 	CreateProjectHostedRepo(w http.ResponseWriter, r *http.Request, id ProjectIDPath)
@@ -38010,6 +38078,12 @@ func (_ Unimplemented) CompareProjectRepo(w http.ResponseWriter, r *http.Request
 // GetProjectRepoCounts 项目仓库基线分支的提交数，以及分支与标签数
 // (GET /api/v1/projects/{id}/repo/counts)
 func (_ Unimplemented) GetProjectRepoCounts(w http.ResponseWriter, r *http.Request, id ProjectIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetProjectRepoDelivery 项目仓库近半年合入的 PR 各花了多久，以及最近的检查常不常失败、要多久
+// (GET /api/v1/projects/{id}/repo/delivery)
+func (_ Unimplemented) GetProjectRepoDelivery(w http.ResponseWriter, r *http.Request, id ProjectIDPath, params GetProjectRepoDeliveryParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -52751,6 +52825,48 @@ func (siw *ServerInterfaceWrapper) GetProjectRepoCounts(w http.ResponseWriter, r
 	handler.ServeHTTP(w, r)
 }
 
+// GetProjectRepoDelivery operation middleware
+func (siw *ServerInterfaceWrapper) GetProjectRepoDelivery(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ProjectIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetProjectRepoDeliveryParams
+
+	// ------------- Optional query parameter "retry" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "retry", r.URL.Query(), &params.Retry, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "retry"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "retry", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetProjectRepoDelivery(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // CreateProjectHostedRepo operation middleware
 func (siw *ServerInterfaceWrapper) CreateProjectHostedRepo(w http.ResponseWriter, r *http.Request) {
 
@@ -61003,6 +61119,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/projects/{id}/repo/analysis", wrapper.GetProjectRepoAnalysis)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/projects/{id}/repo/delivery", wrapper.GetProjectRepoDelivery)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/projects/{id}/repo/counts", wrapper.GetProjectRepoCounts)

@@ -42,6 +42,7 @@ import {
 } from "./CommitLead";
 import { Delta } from "./CommitStat";
 import { useDayTitle } from "./day-title";
+import { IssueAction } from "./IssueAction";
 import type { Version } from "./TagsPage";
 
 const KIND_FIRST = 6;
@@ -212,24 +213,7 @@ function Notes({
 	const retry = useRetryRepoReleaseNotes(projectId, tag);
 	const { body, url, issue } = notes;
 	const why = issue && t(`projectRepo.pull.issue.${issue.reason}`);
-	const again =
-		issue?.reason === "not_connected" ? (
-			<Link
-				to="/settings/git"
-				className="font-medium text-accent-ink text-sm hover:underline"
-			>
-				{t("projectRepo.tags.connect")}
-			</Link>
-		) : (
-			<Button
-				size="sm"
-				icon="refresh"
-				busy={retry.isPending}
-				onClick={() => retry.mutate()}
-			>
-				{t("loadState.retry")}
-			</Button>
-		);
+	const again = <IssueAction issue={issue} retry={retry} />;
 	if (!body)
 		return (
 			<div data-testid="repo-notes">

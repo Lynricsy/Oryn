@@ -18,7 +18,9 @@ import { AnalysisPage } from "./AnalysisPage";
 
 const ORYN = projects[0]?.id ?? "";
 const DAY = 86_400_000;
+const HOUR = 3_600_000;
 type Data = Schemas["ProjectRepoAnalysis"];
+type Delivery = Schemas["ProjectRepoDelivery"];
 
 /** 三周里每天两次合入：一次加功能、一次修，动两块代码。 */
 function busy(): Data {
@@ -47,9 +49,13 @@ function busy(): Data {
 }
 
 let data: Data;
+let delivery: Delivery[];
+let asked: string[];
 beforeEach(() => {
 	window.innerWidth = 1280;
 	data = busy();
+	delivery = [];
+	asked = [];
 	const server = new MockServer();
 	vi.stubGlobal(
 		"ResizeObserver",
@@ -67,6 +73,12 @@ beforeEach(() => {
 					: new Request(new URL(String(input), location.origin), init);
 			if (new URL(req.url).pathname.endsWith("/repo/analysis"))
 				return Response.json(data);
+			if (new URL(req.url).pathname.endsWith("/repo/delivery")) {
+				asked.push(new URL(req.url).search);
+				return Response.json(
+					delivery.length > 1 ? delivery.shift() : delivery[0],
+				);
+			}
 			return (
 				(await server.handleFetch(req)) ?? new Response(null, { status: 404 })
 			);
@@ -171,9 +183,115 @@ it("只有几次合入的仓库不给分组切换；一行改动都没有时说�
 	expect(await screen.findByText("还没有能分析的改动")).toBeInTheDocument();
 });
 
+/** 每次合入都来自一个 PR：改 1 小时、等检查 1 小时、等合入 2 小时。 */
+function withPulls(): Delivery {
+	const all = busy();
+	data = {
+		...all,
+		commits: all.commits.map((c, i) => ({
+			...c,
+			subject: `${c.subject} (#${i + 1})`,
+		})),
+	};
+	return {
+		pending: false,
+		updating: false,
+		runs: 40,
+		pulls: data.commits.map((c, i) => ({
+			number: i + 1,
+			firstCommitAt: c.committedAt - 4 * HOUR,
+			lastCommitAt: c.committedAt - 3 * HOUR,
+			checkedAt: c.committedAt - 2 * HOUR,
+			mergedAt: c.committedAt,
+		})),
+		checks: (["e2e", "test", "lint"] as const).map((name, i) => ({
+			name,
+			runs: 40,
+			failed: [5, 0, 0][i] ?? 0,
+			flaky: [3, 0, 0][i] ?? 0,
+			fastSeconds: 60,
+			typicalSeconds: [120, 900, 30][i] ?? 0,
+			slowSeconds: 1000,
+			failedPulls: i ? [] : [2],
+		})),
+	};
+}
+
+it("一个 PR 要多久、时间花在哪；检查按失败或耗时排，点开是失败过的那几次", async () => {
+	delivery = [withPulls()];
+	mount("?g=flow");
+	const lead = await screen.findByTestId("analysis-lead");
+	expect(lead).toHaveTextContent("4 小时");
+	expect(lead).toHaveTextContent(/改25%等检查25%等合入50%/);
+	const checks = screen.getByTestId("analysis-checks");
+	expect(within(checks).getAllByRole("listitem")).toHaveLength(1);
+	fireEvent.click(within(checks).getByRole("button", { name: "最慢" }));
+	expect(
+		within(checks)
+			.getAllByRole("listitem")
+			.map((li) => /^(e2e|[a-z]+)/.exec(li.textContent ?? "")?.[0]),
+	).toEqual(["test", "e2e", "lint"]);
+	fireEvent.click(within(checks).getByRole("button", { name: "常失败" }));
+	fireEvent.click(within(checks).getByRole("button", { name: /^e2e/ }));
+	const dialog = await screen.findByRole("dialog");
+	expect(dialog).toHaveTextContent("40 次里失败 5 次");
+	expect(dialog).toHaveTextContent("第 1 次");
+});
+
+it("没取到时写原因，重试会马上再取；取过的照样显示", async () => {
+	const good = withPulls();
+	const issue = { reason: "rate_limited" } as const;
+	delivery = [{ ...good, pulls: [], checks: [], runs: 0, issue }, good];
+	mount("?g=flow");
+	expect(await screen.findByText("GitHub 限流了")).toBeInTheDocument();
+	fireEvent.click(screen.getByRole("button", { name: "重试" }));
+	expect(await screen.findByTestId("analysis-lead")).toBeInTheDocument();
+	expect(asked).toEqual(["", "?retry=true"]);
+	cleanup();
+	delivery = [{ ...good, issue }];
+	mount("?g=flow");
+	expect(await screen.findByTestId("analysis-lead")).toBeInTheDocument();
+	expect(
+		screen.getByText(/限流了，现在显示的是之前取到的/),
+	).toBeInTheDocument();
+});
+
+it("后台还在取时先显示已有的，取完自己换上", async () => {
+	const good = withPulls();
+	delivery = [{ ...good, checks: [], pending: true, updating: true }, good];
+	mount("?g=flow");
+	expect(await screen.findByTestId("analysis-lead")).toBeInTheDocument();
+	expect(screen.getByTestId("analysis-flow-pending")).toBeInTheDocument();
+	expect(
+		await screen.findByTestId("analysis-checks", {}, { timeout: 4000 }),
+	).toBeInTheDocument();
+	expect(screen.queryByTestId("analysis-flow-pending")).toBeNull();
+});
+
 it("地址里的目录或那天已经不在时当作没选", async () => {
 	mount("?at=old/dir&row=nope&day=2001-01-01");
 	const heat = await screen.findByTestId("analysis-heat");
 	expect(heat.querySelectorAll("[data-area]").length).toBeGreaterThan(0);
 	expect(screen.getByTestId("analysis-merges")).toHaveTextContent("最大的几次");
+});
+
+it("PR 的点用一个 Tab 位，方向键沿时间走", async () => {
+	const width = vi
+		.spyOn(HTMLElement.prototype, "clientWidth", "get")
+		.mockReturnValue(600);
+	delivery = [withPulls()];
+	mount("?g=flow");
+	const lead = await screen.findByTestId("analysis-lead");
+	const stops = () =>
+		[...lead.querySelectorAll<HTMLElement>("[data-stop]")].filter(
+			(e) => e.tabIndex === 0,
+		);
+	const last = stops()[0] as HTMLElement;
+	expect(stops()).toHaveLength(1);
+	expect(last).toHaveAccessibleName(/^#1，/);
+	last.focus();
+	fireEvent.keyDown(last, { key: "ArrowLeft" });
+	expect(document.activeElement).toHaveAccessibleName(/^#2，/);
+	expect(stops()).toEqual([document.activeElement]);
+	width.mockRestore();
 });
