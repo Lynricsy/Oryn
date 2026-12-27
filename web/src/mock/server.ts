@@ -5749,12 +5749,12 @@ export class MockServer {
 			if (!term.aborted) this.termOut(threadId, term, PROMPT);
 			return;
 		}
-		if (line === "bun run dev" || line === "vitest") {
+		if (/^(bun run dev|vitest)\b/.test(line)) {
 			// 不返回提示符，直到 ^C
 			this.termOut(
 				threadId,
 				term,
-				line === "vitest"
+				line.startsWith("vitest")
 					? "\r\n RERUN  src/main.ts x1\r\n\r\n ✓ src/util.test.ts (4 tests) 12ms\r\n\r\n Test Files  1 passed (1)\r\n PASS  Waiting for file changes...\r\n"
 					: "$ vite\r\n\r\n  VITE v8.3.8  ready in 178 ms\r\n\r\n  ➜  Local:   http://localhost:5173/\r\n",
 			);

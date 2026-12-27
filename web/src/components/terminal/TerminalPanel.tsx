@@ -164,11 +164,19 @@ export default function TerminalPanel({
 		return () => terminalHub.setVisible(threadId, false);
 	}, [threadId]);
 
-	// 新建或切换后，选中的标签滚进标签区的可视范围（标签多时它可能在右侧被挡住）；只滚标签区自己
+	// 选中的标签连它的关闭按钮一起留在看得见的地方：新建、切换之外，名字变长、面板变窄时也要重新滚；只滚标签区自己
 	const tabsRef = useRef<HTMLDivElement>(null);
+	const activeLabel = activeId ? labels[activeId] : undefined;
 	useEffect(() => {
-		if (activeId && tabsRef.current) revealSelectedTab(tabsRef.current);
-	}, [activeId]);
+		const strip = tabsRef.current;
+		if (!activeId || !activeLabel || !strip) return;
+		const reveal = () => revealSelectedTab(strip);
+		reveal();
+		if (typeof ResizeObserver === "undefined") return;
+		const ro = new ResizeObserver(reveal);
+		ro.observe(strip);
+		return () => ro.disconnect();
+	}, [activeId, activeLabel]);
 
 	const active = activeId ? terminals[activeId] : undefined;
 
@@ -200,7 +208,7 @@ export default function TerminalPanel({
 						return (
 							<div
 								key={id}
-								className={`group flex shrink-0 items-center rounded-md pointer-coarse:min-h-10 transition-colors duration-150 ${selected ? "bg-hover" : "hover:bg-hover/60"}`}
+								className={`group flex max-w-full shrink-0 items-center rounded-md pointer-coarse:min-h-10 transition-colors duration-150 ${selected ? "bg-hover" : "hover:bg-hover/60"}`}
 							>
 								<button
 									type="button"
@@ -208,7 +216,7 @@ export default function TerminalPanel({
 									aria-selected={selected}
 									data-terminal-tab={id}
 									title={`${titles[id] || labels[id]} · ${t(`terminal.kind.${e.info.kind}`)}${e.attention ? ` · ${t("terminal.needsInput")}` : ""}`}
-									className={`${tabClass(selected)} pointer-coarse:h-10`}
+									className={`${tabClass(selected)} min-w-0 pointer-coarse:h-10`}
 									onClick={() => terminalHub.activate(threadId, id)}
 								>
 									<StatusDot tone={dot.tone} pulse={dot.pulse} />
@@ -218,7 +226,7 @@ export default function TerminalPanel({
 									type="button"
 									aria-label={t("terminal.close")}
 									title={t("terminal.close")}
-									className={`tap relative -ml-1.5 mr-1 inline-flex h-5 w-5 items-center justify-center rounded text-faint transition-opacity hover:bg-active hover:text-fg ${selected ? "" : "opacity-0 focus-visible:opacity-100 group-hover:opacity-100 pointer-coarse:hidden"}`}
+									className={`tap relative -ml-1.5 mr-1 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-faint transition-opacity hover:bg-active hover:text-fg ${selected ? "" : "opacity-0 focus-visible:opacity-100 group-hover:opacity-100 pointer-coarse:hidden"}`}
 									onClick={() => void terminalHub.close(threadId, id)}
 								>
 									<Icon name="close" size={11} />
