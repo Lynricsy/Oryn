@@ -31,8 +31,10 @@ import { answerUi } from "../../state/actions";
 import { useIndex } from "../../state/stores";
 import { useBotName } from "../assistant/bot-name";
 import { LevelBadge, OutsideContext } from "../thread/ApprovalFooter";
+import { approvalTitle } from "../thread/approval-title";
+import { useAsker } from "../thread/asker";
 import { GateReviewBody } from "../thread/GateReviewCard";
-import { approvalTitle, ToolApprovalBody } from "../thread/ToolApprovalCard";
+import { ToolApprovalBody } from "../thread/ToolApprovalCard";
 import {
 	ConfirmBody,
 	McpAuthorizationBody,
@@ -124,8 +126,9 @@ export function WaitingCard({
 		() => (mode.kind === "select" ? parseToolApproval(mode.req) : null),
 		[mode],
 	);
+	const asker = useAsker(item.threadId);
 	const heading = approval
-		? { head: approvalTitle(approval, t), detail: "" }
+		? { head: approvalTitle(approval, t, asker?.name), detail: "" }
 		: waitingHeading(item, mode, t);
 	const level =
 		"req" in mode
@@ -162,7 +165,9 @@ export function WaitingCard({
 					<span className="min-w-0 flex-1 truncate text-muted">
 						{t(waitingActionKey(item))}
 					</span>
-					{level && <LevelBadge level={level} />}
+					{level && (
+						<LevelBadge level={level} command={approval?.kind === "command"} />
+					)}
 					<Waited
 						since={item.createdAt}
 						now={now}
@@ -237,6 +242,7 @@ export function WaitingCard({
 				) : mode.kind === "quick" ? (
 					<QuickAnswer
 						id={mode.notificationId}
+						threadId={item.threadId}
 						quick={mode.quick}
 						href={href}
 						className="px-3.5 pt-2 pb-3"

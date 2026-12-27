@@ -1911,11 +1911,16 @@
 		"imagesCount": "{{count}} image(s)"
 	},
 	"ui": {
+		"expired": "Expired. Nothing was run.",
 		"approval": {
 			"agent": "The agent",
 			"high": "High risk",
 			"unknown": "Can’t tell",
-			"unknownHint": "No danger rule matched, but what it changes is unclear",
+			"unknownHint": {
+				"command": "Can't tell if this command is risky",
+				"other": "Can't tell if this action is risky"
+			},
+			"runs": "wants to run {{text}}",
 			"deny": "Deny",
 			"note": "Add reason",
 			"notePlaceholder": "Tell the agent what to do instead",

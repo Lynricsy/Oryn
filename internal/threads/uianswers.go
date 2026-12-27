@@ -16,17 +16,33 @@ const uiAnswersCap = 64
 type UIAnswer struct {
 	RequestID string `json:"requestId"`
 	Key       string `json:"key,omitempty"`
+	// Ended 为真时没有人作答，请求自己结束了：过期、撤回、回合停下或进程退出。
+	Ended bool `json:"ended,omitempty"`
 }
 
 // uiAnswers 是最近被受理的作答，旧的在前。带键的同时记在 thread_sends（只有键与请求 id，没有内容），控制面重启后放回。由 thread.mu 保护。
 // 客户端据此分清「请求没了是因为收下了自己的作答」与「被别处答掉」：前者才能删掉主人写的草稿。
 type uiAnswers []UIAnswer
 
-func (a *uiAnswers) add(id, key string) {
+func (a *uiAnswers) add(id, key string) { a.push(UIAnswer{RequestID: id, Key: key}) }
+
+// end 记下没有人作答就结束了的请求；已经答过的不改。
+func (a *uiAnswers) end(id string) {
+	if _, ok := a.by(id); !ok {
+		a.push(UIAnswer{RequestID: id, Ended: true})
+	}
+}
+
+// ended 报告请求 id 是不是没有人作答就结束了。
+func (a uiAnswers) ended(id string) bool {
+	return slices.Contains(a, UIAnswer{RequestID: id, Ended: true})
+}
+
+func (a *uiAnswers) push(e UIAnswer) {
 	if len(*a) >= uiAnswersCap {
 		*a = slices.Delete(*a, 0, 1)
 	}
-	*a = append(*a, UIAnswer{RequestID: id, Key: key})
+	*a = append(*a, e)
 }
 
 // by 返回答掉请求 id 的那次作答的键；ok 为假表示不知道它被答掉过。

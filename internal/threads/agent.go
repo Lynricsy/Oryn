@@ -1605,9 +1605,10 @@ func (s *Service) onFrame(ctx context.Context, t *thread, orbID string, line []b
 	if eff.UIResolved != "" {
 		s.out().UIResolved(t.id, eff.UIResolved)
 		s.observer().InputResolved(t.id, eff.UIResolved)
+		t.answered.end(eff.UIResolved)
 		if d := t.answering[eff.UIResolved]; d != nil {
 			// agent 先撤下了请求：途中的作答用不上了
-			s.settleAnswerLocked(t, d, ErrUIResolved)
+			s.settleAnswerLocked(t, d, ErrUIExpired)
 		}
 	}
 	if eff.UIRequested != "" {
@@ -3420,6 +3421,20 @@ func (s *Service) Wake(ctx context.Context, threadID string) error {
 // ErrUIResolved 表示 UI 请求已被其它客户端作答（先到先得）。
 var ErrUIResolved = &Error{Code: "ui_resolved", Message: "ui request already resolved"}
 
+// ErrUIExpired 表示没有人作答，UI 请求自己结束了（过期、撤回、回合停下或进程退出）：这次作答没有生效，什么都没执行。
+var ErrUIExpired = &Error{Code: "ui_expired", Message: "ui request expired or was withdrawn; nothing was executed"}
+
+// UIExpired 报告请求是不是没有人作答就结束了；控制面重启前结束的不知道，返回假。
+func (s *Service) UIExpired(ctx context.Context, threadID, id string) bool {
+	t, err := s.get(ctx, threadID)
+	if err != nil {
+		return false
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.answered.ended(id)
+}
+
 // UIResponse 提交一次作答并等到有结论（见 UIResponseKeyed），最多等 answerReplyWait。
 func (s *Service) UIResponse(ctx context.Context, threadID string, frame json.RawMessage) error {
 	wait, err := s.UIResponseKeyed(ctx, threadID, "", frame)
@@ -3480,7 +3495,14 @@ func (s *Service) UIResponseKeyed(ctx context.Context, threadID, key string, fra
 			return noWait, err
 		}
 	}
-	if _, ok := t.hostUI[id]; isUI && ok {
+	if req, ok := t.hostUI[id]; isUI && ok {
+		if approvesLate(req, frame, s.now()) {
+			// 过了批准截止：照样交给协调层去作废、告知对话，但不当作受理
+			t.answered.end(id)
+			s.answerHostUILocked(ctx, t, id, frame)
+			t.mu.Unlock()
+			return nil, ErrUIExpired
+		}
 		s.recordAnswerLocked(t, id, key)
 		// 控制面发起的请求（M19 确认卡）：应答交给协调层，不写 agent 流，也不需要 orb
 		s.answerHostUILocked(ctx, t, id, frame)

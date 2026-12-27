@@ -40,11 +40,13 @@ func errAnswerUnconfirmed() error {
 	return errf(CodeAnswerUnconfirmed, "whether the answer was received is unknown")
 }
 
-// goneAnswerLocked 答复提问已经不在时用 key 交来（或核对）的作答：就是答掉它的那次返回 nil，被别的作答答掉的是 ErrUIResolved；
-// 不知道它怎么结束的（进程没了、控制面重启过），也就不知道这次有没有交到。调用方持有 t.mu。
+// goneAnswerLocked 答复提问已经不在时用 key 交来（或核对）的作答：就是答掉它的那次返回 nil，被别的作答答掉的是 ErrUIResolved，
+// 没有人作答就结束的是 ErrUIExpired；不知道它怎么结束的（进程没了、控制面重启过），也就不知道这次有没有交到。调用方持有 t.mu。
 func (t *thread) goneAnswerLocked(id, key string) error {
 	by, ok := t.answered.by(id)
 	switch {
+	case t.answered.ended(id):
+		return ErrUIExpired
 	case ok && key != "" && by == key:
 		return nil
 	case ok || key == "":

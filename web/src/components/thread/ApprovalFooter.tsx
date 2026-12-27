@@ -23,6 +23,7 @@ import {
 import { useTranslation } from "react-i18next";
 import type { ApprovalLevel } from "../../lib/tool-approval";
 import { Badge } from "../ui/data";
+import { InfoTip } from "../ui/InfoTip";
 import { Button, TextInput } from "../ui/primitives";
 
 export const ARM_MS = 450;
@@ -31,7 +32,14 @@ export const ARM_MS = 450;
 export const OutsideContext = createContext<string | null>(null);
 
 /** 高风险与「无法判断」的标签；其余两级不标。 */
-export function LevelBadge({ level }: { level: ApprovalLevel }): ReactNode {
+export function LevelBadge({
+	level,
+	command = false,
+}: {
+	level: ApprovalLevel;
+	/** 要批的是一条命令：说明写「这条命令」 */
+	command?: boolean;
+}): ReactNode {
 	const { t } = useTranslation();
 	if (level === "high")
 		return (
@@ -41,9 +49,12 @@ export function LevelBadge({ level }: { level: ApprovalLevel }): ReactNode {
 		);
 	if (level === "unknown")
 		return (
-			<Badge title={t("ui.approval.unknownHint")}>
-				{t("ui.approval.unknown")}
-			</Badge>
+			<InfoTip
+				label={t("ui.approval.unknown")}
+				trigger={<Badge>{t("ui.approval.unknown")}</Badge>}
+			>
+				{t(`ui.approval.unknownHint.${command ? "command" : "other"}`)}
+			</InfoTip>
 		);
 	return null;
 }
@@ -69,7 +80,7 @@ export function ApprovalFooter({
 	deny,
 	note,
 	said,
-	more = [],
+	more: offered = [],
 	blocked,
 	onReadAll,
 	disabled = false,
@@ -101,6 +112,8 @@ export function ApprovalFooter({
 	const { t } = useTranslation();
 	const outside = use(OutsideContext) !== null;
 	const twice = level === "high" && !outside;
+	// 对话以外的高风险只批这一次：一点就放开后面同类的太重
+	const more = level === "high" && outside ? [] : offered;
 	const [step, setStep] = useState<Step>(said ? "note" : "ask");
 	const [text, setText] = useState(said ?? "");
 	const armed = useRef(0);

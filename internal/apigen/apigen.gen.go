@@ -17990,7 +17990,7 @@ type Notification struct {
 
 	// QuickAnswer 仅未解决、属于线程、可一触作答的 `input`（判定同 `POST notifications/{id}/answer`）：完整问题与选项，
 	// 客户端可就地以选项作答。不受推送正文 300 字符上限约束（站内能显示完整问题）。
-	// 请求在别处作答后已加载的列表不会收到更新：客户端应结合线程状态判断是否仍待作答，作答得 409 `input_resolved` 时提示已在别处作答。
+	// 请求在别处作答后已加载的列表不会收到更新：客户端应结合线程状态判断是否仍待作答，作答得 409 时按错误码提示已在别处作答或已过期。
 	QuickAnswer *NotificationQuickAnswer `json:"quickAnswer,omitempty"`
 
 	// ReadAt UTC 毫秒时间戳
@@ -25946,7 +25946,7 @@ type WsClientTermWatchType string
 // 之一且带字符串 `id`（与 omp `dispatchRpcControlFrame` 的判定一致），否则回 `error{code:"invalid_frame"}`。
 // `extension_ui_response` 先到先得：交到发起请求的 agent 进程之后才广播 `ui.resolved`。
 // 带 `id` 时有回执：受理后回 `res{id, response:{success:true}}`，没有受理回 `error{id, code}`（请求已被别的作答答掉为
-// `ui_resolved`，没有送达为 `answer_undelivered`，无法确认为 `answer_unconfirmed`）。没等到回执时用同一个 `key` 重发：
+// `ui_resolved`，没有人作答就过期、撤回了为 `ui_expired`，没有送达为 `answer_undelivered`，无法确认为 `answer_unconfirmed`）。没等到回执时用同一个 `key` 重发：
 // 请求已被这个 key 答掉就再回一次成功，不会重复下发。
 type WsClientUIResponse struct {
 	// Check 只核对 `key` 那次作答的结果、不下发（等回执超时之后用）：受理了回成功，还在途中的等到有结论再回；没收到过回

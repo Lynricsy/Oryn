@@ -42,6 +42,8 @@ import { SubagentNow, SubagentTime } from "../transcript/SubagentReadout";
 import { StatusDot } from "../ui/data";
 import { Icon } from "../ui/icons";
 import { describeError, Spinner } from "../ui/primitives";
+import { approvalTitle } from "./approval-title";
+import { useAsker } from "./asker";
 import { openSubagent } from "./Dialogs";
 import { usePendingResizeCount } from "./OrbResize";
 import {
@@ -53,7 +55,7 @@ import {
 	useRunStatus,
 } from "./run-status";
 import { useOrbOf } from "./ThreadHeader";
-import { approvalTitle, useToolApproval } from "./ToolApprovalCard";
+import { callIdOf, useToolApproval } from "./ToolApprovalCard";
 import { requestHeading } from "./UiRequestCard";
 
 /** 一句话至少停这么久，一闪而过的跳过 */
@@ -385,9 +387,11 @@ function Asked({
 }): ReactNode {
 	const { t } = useTranslation();
 	const approval = useToolApproval(threadId, req);
+	const asker = useAsker(threadId, callIdOf(req));
 	return useMemo(
-		() => (approval ? approvalTitle(approval, t) : questionOf(req, t)),
-		[approval, req, t],
+		() =>
+			approval ? approvalTitle(approval, t, asker?.name) : questionOf(req, t),
+		[approval, req, t, asker?.name],
 	);
 }
 

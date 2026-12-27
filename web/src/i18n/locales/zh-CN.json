@@ -1911,11 +1911,16 @@
 		"imagesCount": "{{count}} 张图"
 	},
 	"ui": {
+		"expired": "已过期，没有执行。",
 		"approval": {
 			"agent": "agent",
 			"high": "高风险",
 			"unknown": "无法判断",
-			"unknownHint": "没命中危险规则，但看不出会改什么",
+			"unknownHint": {
+				"command": "看不出这条命令有没有风险",
+				"other": "看不出这次操作有没有风险"
+			},
+			"runs": "想运行 {{text}}",
 			"deny": "拒绝",
 			"note": "说明原因",
 			"notePlaceholder": "告诉 agent 改怎么做",

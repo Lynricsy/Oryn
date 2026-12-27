@@ -167,7 +167,7 @@ func TestConfirmRejectExpireAndFail(t *testing.T) {
 	assert.Equal(t, "[Oryn confirmation · automatic] probe thr_target: expired without an answer."+probeSubject, ce.result())
 	assert.Equal(t, confirmExpired, ce.state(exp))
 	assert.Empty(t, pending(t, ce.th, asst.ID), "过期撤回卡片")
-	assert.ErrorIs(t, ce.th.UIResponse(ce.ctx, asst.ID, answer(exp, true)), threads.ErrUIResolved)
+	assert.ErrorIs(t, ce.th.UIResponse(ce.ctx, asst.ID, answer(exp, true)), threads.ErrUIExpired)
 	assert.Zero(t, ce.execs.Load())
 	assert.Empty(t, ce.actions())
 

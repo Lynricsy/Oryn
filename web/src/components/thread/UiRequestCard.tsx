@@ -49,7 +49,6 @@ import { sendAskAnswer, useAskSend } from "../../state/ask-send";
 import { frameAt } from "../../state/message-builder";
 import { uiStore } from "../../state/ui";
 import { Markdown } from "../markdown/Markdown";
-import { type Speaker, useCallSpeaker } from "../transcript/identities";
 import { noticeBodyFormat } from "../transcript/NoticeLine";
 import { CardScroll } from "../ui/CardScroll";
 import { Badge } from "../ui/data";
@@ -62,13 +61,15 @@ import { AskBody, AskStepper, OPTION, OPTION_IDLE } from "./AskBody";
 import { AskFormBody } from "./AskFormView";
 import { AskScope, artifactOpener } from "./AskRich";
 import { AskSendStatus } from "./AskSendStatus";
+import { approvalTitle } from "./approval-title";
+import { type Asker, useAsker } from "./asker";
 import { ConfirmCardView, useCardExpired } from "./ConfirmCardView";
 import { GateReviewBody } from "./GateReviewCard";
 import { usePendingResizeCount } from "./OrbResize";
 import { RuleCard } from "./RuleCard";
 import {
 	approvalIcon,
-	approvalTitle,
+	callIdOf,
 	ToolApprovalBody,
 	useToolApproval,
 } from "./ToolApprovalCard";
@@ -640,10 +641,6 @@ export function UiRequestCard({
 	// 守门人卡（M42）：select 帧带 `oryn.action = "gate_review"`；不认识的 action 照常走 select 卡
 	const gate = req.method === "select" ? parseGateCard(req) : null;
 	const approval = useToolApproval(threadId, req);
-	const callId =
-		approval && "toolCallId" in req && typeof req.toolCallId === "string"
-			? req.toolCallId
-			: undefined;
 	const confirm = parseConfirmCard(req);
 	const level = levelOf(req, approval);
 	const desk =
@@ -746,23 +743,17 @@ export function UiRequestCard({
 		default:
 			return null;
 	}
-	const frame = (title: string, speaker?: Speaker | null) => (
+	const frame = (title: string, asker?: Asker | null) => (
 		<RequestFrame
 			head={title}
 			sub={approval?.intent}
 			mark={
-				speaker && (
+				asker && (
 					<IdentityAvatar
-						identity={speaker.face ?? speaker.identities.fallback?.avatar}
-						of={
-							speaker.face
-								? "role"
-								: speaker.identities.fallbackKind === "assistant"
-									? "assistant"
-									: "agent"
-						}
+						identity={asker.identity}
+						of={asker.of}
 						size={28}
-						glyph={speaker.face?.glyph}
+						glyph={asker.glyph}
 					/>
 				)
 			}
@@ -781,7 +772,9 @@ export function UiRequestCard({
 			}
 			actions={
 				<>
-					{level && <LevelBadge level={level} />}
+					{level && (
+						<LevelBadge level={level} command={approval?.kind === "command"} />
+					)}
 					{waiting > 0 && (
 						<span className="text-faint text-xs tabular-nums">
 							{t("ui.moreQueued", { count: waiting })}
@@ -827,24 +820,24 @@ export function UiRequestCard({
 			</div>
 		</RequestFrame>
 	);
-	return approval && callId ? (
-		<CallSpeaker threadId={threadId} toolCallId={callId}>
-			{(speaker) => frame(approvalTitle(approval, t, speaker?.name), speaker)}
-		</CallSpeaker>
+	return approval ? (
+		<AskerOf threadId={threadId} toolCallId={callIdOf(req)}>
+			{(asker) => frame(approvalTitle(approval, t, asker?.name), asker)}
+		</AskerOf>
 	) : (
 		frame(head)
 	);
 }
 
 /** 审批写明是谁在问：读身份设置，只有工具审批用得到。 */
-function CallSpeaker({
+function AskerOf({
 	threadId,
 	toolCallId,
 	children,
 }: {
 	threadId: string;
-	toolCallId: string;
-	children: (speaker: Speaker | null) => ReactNode;
+	toolCallId: string | undefined;
+	children: (asker: Asker | null) => ReactNode;
 }): ReactNode {
-	return children(useCallSpeaker(threadId, toolCallId));
+	return children(useAsker(threadId, toolCallId));
 }

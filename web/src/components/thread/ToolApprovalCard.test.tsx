@@ -5,7 +5,7 @@ import { mockApprovals } from "../../mock/approvals";
 import type { ExtensionUiRequest } from "../../omp/types";
 import { sendAskAnswer } from "../../state/ask-send";
 import { getThreadStore } from "../../state/stores";
-import { ARM_MS } from "./ApprovalFooter";
+import { ARM_MS, OutsideContext } from "./ApprovalFooter";
 import { UiRequestCard } from "./UiRequestCard";
 
 vi.mock("../../state/ask-send", async (importOriginal) => ({
@@ -19,7 +19,12 @@ const settle = () => {
 };
 const click = (name: string) =>
 	fireEvent.click(screen.getByRole("button", { name }));
-const names = () => screen.getAllByRole("button").map((b) => b.textContent);
+/** 能按的动作；「无法判断」的说明也是按钮，不算 */
+const names = () =>
+	screen
+		.getAllByRole("button")
+		.filter((b) => !b.hasAttribute("aria-expanded"))
+		.map((b) => b.textContent);
 const frame = (text: string, id = "a1") => {
 	const [a] = mockApprovals(text);
 	return {
@@ -32,7 +37,13 @@ const frame = (text: string, id = "a1") => {
 	} as ExtensionUiRequest;
 };
 const mount = (req: ExtensionUiRequest) =>
-	render(<UiRequestCard threadId="T-tool" req={req} queued={0} />);
+	render(<UiRequestCard threadId="T-tool" req={req} queued={0} />, {
+		wrapper: ({ children }) => (
+			<QueryClientProvider client={new QueryClient()}>
+				{children}
+			</QueryClientProvider>
+		),
+	});
 const sent = () => vi.mocked(sendAskAnswer).mock.calls;
 const reply = (value: string, id = "a1") => ({
 	type: "extension_ui_response",
@@ -219,6 +230,35 @@ describe("工具审批卡", () => {
 		expect(names()).toContain("允许");
 		// 再按一次回车不会变成批准
 		expect(screen.getByRole("button", { name: "拒绝" })).toHaveFocus();
+	});
+
+	it("对话以外的高风险只批这一次：不给「本会话都允许」；普通命令照给", () => {
+		const options = ["Approve", "Approve bash for this session", "Deny"];
+		const outside = (text: string) =>
+			render(
+				<QueryClientProvider client={new QueryClient()}>
+					<OutsideContext value="/t/T-tool">
+						<UiRequestCard
+							threadId="T-tool"
+							req={{ ...frame(text), options } as ExtensionUiRequest}
+							queued={0}
+						/>
+					</OutsideContext>
+				</QueryClientProvider>,
+			);
+		const { unmount } = outside("审批 高风险");
+		expect(names()).toEqual(["拒绝", "说明原因", "运行"]);
+		unmount();
+		outside("审批");
+		expect(names()).toEqual(["拒绝", "说明原因", "本会话都允许", "运行"]);
+	});
+
+	it("点「无法判断」写明判断不了什么", () => {
+		mount(frame("审批"));
+		click("无法判断");
+		expect(screen.getByRole("tooltip")).toHaveTextContent(
+			"看不出这条命令有没有风险",
+		);
 	});
 
 	it("看不全的只能拒绝", () => {

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -144,12 +145,13 @@ type uiCall struct {
 type fakeThreads struct {
 	st *store.Store
 
-	mu       sync.Mutex
-	ui       []uiCall
-	cmds     []uiCall
-	keys     []string // 与 cmds 对应的幂等键
-	uiErr    error
-	cmdReply json.RawMessage
+	mu        sync.Mutex
+	ui        []uiCall
+	cmds      []uiCall
+	keys      []string // 与 cmds 对应的幂等键
+	uiExpired []string
+	uiErr     error
+	cmdReply  json.RawMessage
 	// getHook 非空时在 Get 读库之前调用（测试用它在 emit 预登记未读之后、落库之前暂停）。
 	getHook func()
 }
@@ -182,6 +184,12 @@ func (f *fakeThreads) TelegramCommand(_ context.Context, threadID, key string, f
 	}
 	reply(resp)
 	return nil
+}
+
+func (f *fakeThreads) UIExpired(_ context.Context, _, id string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Contains(f.uiExpired, id)
 }
 
 func (f *fakeThreads) UIResponse(_ context.Context, threadID string, frame json.RawMessage) error {

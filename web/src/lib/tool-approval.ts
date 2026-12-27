@@ -291,6 +291,15 @@ export function sessionSubject(option: string): string | undefined {
 export const FOLD_LINES = 7;
 const FOLD_CHARS = 700;
 
+/** 命令审批里的命令，压成一行；认不出时为空。 */
+export function commandOf(a: ToolApproval): string {
+	const parts = clauses(a.detail);
+	const text =
+		a.source?.text ??
+		(parts.length > 0 ? parts.join("; ") : a.detail.replace(/^Command: ?/, ""));
+	return text.replace(/\s+/g, " ").trim();
+}
+
 /** 参数里全部的文字，一段一行起：嵌套的改动正文按它自己的行数算长短。 */
 export function textOf(v: unknown): string {
 	if (typeof v === "string") return v;

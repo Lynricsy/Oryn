@@ -211,6 +211,27 @@ func TestAnswerUnclear(t *testing.T) {
 	assert.Contains(t, string(calls[len(calls)-1].Frame), `"r2"`)
 }
 
+// 没有人作答就过期、撤回了的：不交给线程，说清楚是过期，不说成别处答过。
+func TestAnswerExpired(t *testing.T) {
+	f := newFixture(t)
+	id := f.thread("t")
+	req := frame(map[string]any{"method": "select", "title": "Allow tool: bash\nCommand: ls", "options": []string{"Approve", "Deny"}})
+	n := f.inputNotification(id, "r1", req)
+	f.th.mu.Lock()
+	f.th.uiErr = threads.ErrUIExpired // 还没记成已解决就点了
+	f.th.mu.Unlock()
+	_, err := f.s.Answer(f.ctx, n.ID, 0)
+	assert.ErrorIs(t, err, errInputExpired)
+	f.th.mu.Lock()
+	f.th.uiErr, f.th.uiExpired = nil, []string{"r1"}
+	f.th.mu.Unlock()
+	f.s.InputResolved(id, "r1")
+	f.flush()
+	_, err = f.s.Answer(f.ctx, n.ID, 0)
+	assert.ErrorIs(t, err, errInputExpired)
+	assert.Empty(t, f.th.UICalls())
+}
+
 // 两条长命令，推送上截掉的那段才不同：分不清是哪一件，后到的那条不带按钮，但标记还在；差别看得见、或内容全在的照常能批。
 func TestPushUnclear(t *testing.T) {
 	for _, locale := range []string{"zh-CN", "en"} {
