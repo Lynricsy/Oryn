@@ -16,7 +16,7 @@ export function AssistantMark({
 	botId?: string;
 }): ReactNode {
 	const { avatar } = useBotIdentity(botId);
-	return avatar.avatarIcon || avatar.avatarImage ? (
+	return avatar.avatarIcon || avatar.avatarImage || avatar.avatarCharacter ? (
 		<AssistantAvatar size={size} shape="circle" botId={botId} />
 	) : (
 		<Icon

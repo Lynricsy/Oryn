@@ -29,7 +29,7 @@ export function BotExportCard({
 				<GroupRow
 					icon="download"
 					title={t("botImport.export.row")}
-					meta={<span>{t("botImport.export.hint")}</span>}
+					tip={t("botImport.export.hint")}
 					trailing={
 						<>
 							{!isPrimary && (
