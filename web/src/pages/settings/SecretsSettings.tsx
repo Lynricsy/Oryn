@@ -297,6 +297,7 @@ export default function SecretsSettings(): ReactNode {
 			<Group
 				id="secrets"
 				title={t("secrets.title")}
+				tip={t("secrets.scopeTip")}
 				action={
 					<Button size="sm" icon="plus" onClick={() => setEditing("new")}>
 						{t("secrets.add")}

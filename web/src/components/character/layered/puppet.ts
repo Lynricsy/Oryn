@@ -1,0 +1,238 @@
+/** 图层角色的身体：每个动作量是一根弹簧，头发、尾巴、袖子再晚一拍。只算数字，不画。 */
+import { type CharacterAction, STAGE } from "../format";
+import type { Look } from "../pose";
+import type { LayeredPack } from "./format";
+import {
+	type ArmArt,
+	type EyeArt,
+	HOLD,
+	type MouthArt,
+	type Numbers,
+	type Wish,
+	wish,
+} from "./motion";
+
+/** 每秒算 120 步：弹簧在低帧率下也不会散。 */
+const STEP = 1 / 120;
+/** 弹簧硬度；没写的直接到位。 */
+const STIFF: Partial<Record<keyof Numbers, number>> = {
+	headX: 150,
+	headY: 150,
+	headR: 120,
+	yaw: 90,
+	pitch: 90,
+	lean: 90,
+	squash: 420,
+	tail: 60,
+	tailLift: 55,
+	LX: 220,
+	LY: 260,
+	LR: 240,
+	RX: 220,
+	RY: 260,
+	RR: 240,
+	browY: 260,
+	browR: 260,
+	earL: 320,
+	earR: 320,
+	laptop: 120,
+	sweat: 80,
+	lookX: 700,
+	lookY: 700,
+};
+/** 阻尼：小于 1 会冲过头再回来。 */
+const DAMP: Partial<Record<keyof Numbers, number>> = {
+	squash: 0.42,
+	headR: 0.62,
+	headX: 0.6,
+	headY: 0.62,
+	tail: 0.5,
+	tailLift: 0.42,
+	earL: 0.38,
+	earR: 0.38,
+	LR: 0.55,
+	RR: 0.55,
+	laptop: 0.8,
+	yaw: 0.75,
+	pitch: 0.75,
+	lookX: 1,
+	lookY: 1,
+};
+
+class Spring {
+	x: number;
+	v = 0;
+	constructor(x: number) {
+		this.x = x;
+	}
+	pull(to: number, stiff: number, damp: number): void {
+		this.v +=
+			((to - this.x) * stiff - this.v * 2 * damp * Math.sqrt(stiff)) * STEP;
+		this.x += this.v * STEP;
+	}
+}
+
+/** 换手臂的画：`k` 从 0 走到 1。 */
+export interface ArmSwap {
+	was: ArmArt | null;
+	now: ArmArt;
+	k: number;
+}
+type Side = "L" | "R";
+
+export class Puppet {
+	readonly pack: LayeredPack;
+	readonly arms: Record<Side, ArmSwap> = {
+		L: { was: null, now: "rest", k: 1 },
+		R: { was: null, now: "rest", k: 1 },
+	};
+	eye: EyeArt = "open";
+	mouth: MouthArt = "rest";
+	/** 换嘴形走了多少，0 到 1。 */
+	mouthK = 1;
+	/** 出现了多少秒。 */
+	time = 0;
+	private readonly seed: number;
+	/** 身体画到台面以下多深：跳起来不能超过它，不然底下露空。 */
+	private readonly hem: number;
+	private readonly springs: Record<keyof Numbers, Spring>;
+	/** 会弯的部件：根部和尖端各一根弹簧，值是转了多少度。 */
+	readonly sway: ReadonlyMap<string, readonly [root: Spring, tip: Spring]>;
+	/** 正在做什么。 */
+	action: CharacterAction = "idle";
+	private since = 0;
+
+	constructor(pack: LayeredPack, seed: number) {
+		this.pack = pack;
+		this.seed = seed;
+		const [, top, , height] = pack.parts.body?.box ?? [0, 0, 0, 0];
+		this.hem = Math.max(0, top + height - STAGE.table - 1);
+		const { eye: _, mouth: __, L: ___, R: ____, ...numbers } = this.want();
+		this.springs = Object.fromEntries(
+			Object.entries(numbers).map(([k, v]) => [k, new Spring(v)]),
+		) as Record<keyof Numbers, Spring>;
+		this.sway = new Map(
+			Object.entries(pack.parts)
+				.filter(([, p]) => p.bend ?? p.sheet)
+				.map(([id]) => [id, [new Spring(0), new Spring(0)]]),
+		);
+		// 先晃一秒半：一出来头发就已经在动，不是从僵直开始
+		this.run(1500);
+		this.since = this.time;
+	}
+
+	/** 某个动作停住不动的样子。 */
+	static still(pack: LayeredPack, action: CharacterAction, seed = 1): Puppet {
+		const made = new Puppet(pack, seed);
+		made.go(action);
+		made.run(HOLD[action] ?? HOLD.run ?? 0);
+		// 不停在眨眼的半道上；闲着时看前方
+		made.springs.lids.x = 1;
+		if (action === "idle") made.springs.lookX.x = made.springs.lookY.x = 0;
+		return made;
+	}
+
+	go(action: CharacterAction): void {
+		this.action = action;
+		this.since = this.time;
+	}
+
+	run(ms: number, look?: Look): void {
+		for (let n = Math.max(1, Math.round(ms / 1000 / STEP)); n > 0; n--)
+			this.step(look);
+	}
+
+	value(name: keyof Numbers): number {
+		return this.springs[name].x;
+	}
+	/** 还在动得明显：这时要多画几帧。 */
+	get lively(): boolean {
+		const { lids, earL, earR, headR, lookX } = this.springs;
+		return (
+			(this.action !== "idle" && this.action !== "sleep") ||
+			lids.x < 0.98 ||
+			Math.abs(earL.v) + Math.abs(earR.v) > 8 ||
+			Math.abs(headR.v) > 12 ||
+			Math.abs(lookX.v) > 1.5 ||
+			this.arms.L.k < 1 ||
+			this.arms.R.k < 1
+		);
+	}
+
+	private want(): Wish {
+		return wish(
+			this.action,
+			(this.time - this.since) * 1000,
+			this.time * 1000,
+			this.seed,
+		);
+	}
+
+	private step(look?: Look): void {
+		this.time += STEP;
+		const to = this.want();
+		if (look && look.on > 0) {
+			const toward = (from: number, aim: number) =>
+				from + (aim - from) * look.on;
+			to.lookX = toward(to.lookX, look.x);
+			to.lookY = toward(to.lookY, look.y);
+			to.yaw = toward(to.yaw, look.x * 0.9);
+			to.pitch = toward(to.pitch, look.y * 0.8);
+		}
+		to.jump = Math.max(to.jump, -this.hem);
+
+		const s = this.springs;
+		const turnWas = s.headR.x + s.lean.x;
+		const slideWas = s.headX.x + s.yaw.x * 3;
+		for (const name of Object.keys(s) as (keyof Numbers)[]) {
+			const stiff = STIFF[name];
+			if (stiff) s[name].pull(to[name], stiff, DAMP[name] ?? 0.72);
+			else s[name].x = to[name];
+		}
+		this.follow(
+			(s.headR.x + s.lean.x - turnWas) / STEP,
+			(s.headX.x + s.yaw.x * 3 - slideWas) / STEP,
+		);
+		for (const side of ["L", "R"] as const) {
+			const arm = this.arms[side];
+			if (arm.now !== to[side]) {
+				arm.was = arm.now;
+				arm.now = to[side];
+				arm.k = 0;
+			}
+			arm.k = Math.min(1, arm.k + STEP / 0.2);
+		}
+		this.eye = to.eye;
+		if (this.mouth !== to.mouth) {
+			this.mouth = to.mouth;
+			this.mouthK = 0;
+		}
+		this.mouthK = Math.min(1, this.mouthK + STEP / 0.14);
+	}
+
+	/** 软的部件：头和身子转得越快甩得越开，根部先动，尖端晚一拍。 */
+	private follow(turning: number, sliding: number): void {
+		const s = this.springs;
+		for (const [id, [root, tip]] of this.sway) {
+			const part = this.pack.parts[id];
+			const f = part?.bend ?? part?.sheet;
+			if (!part || !f) continue;
+			// 每个部件的相位不同，不会一起晃
+			const phase = (part.box[0] * 0.037 + part.box[1] * 0.021) % 6;
+			const lag =
+				part.on === "head"
+					? -turning * 0.075 - sliding * 0.11
+					: -s.lean.v * 0.2;
+			const drift =
+				Math.sin(this.time * 1.17 + phase) * 0.9 +
+				Math.sin(this.time * 0.61 + phase * 2.1) * 0.8 +
+				s.wind.x * 0.5;
+			let to = lag * (f.soft ?? 1) + drift * (f.idle ?? 1);
+			if (part.bend?.drive) to += s[part.bend.drive].x * (part.bend.gain ?? 1);
+			if (part.bend?.lift) to += s.tailLift.x * part.bend.lift;
+			const stiff = f.k ?? 70;
+			root.pull(to, stiff, f.z ?? 0.34);
+			tip.pull(root.x * 1.25, stiff * 0.42, 0.3);
+		}
+	}
+}
