@@ -16,6 +16,7 @@ import {
 	statCost,
 	statCount,
 	tokensOf,
+	unpricedKey,
 } from "../format";
 import { Swatch } from "../StatsCard";
 import { useStatsSize } from "../size";
@@ -54,8 +55,8 @@ export function Figures({
 	total: UsageStats;
 	/** `groupBy=model` */
 	models: UsageStats | undefined;
-	/** 这段时间用的全是没有标价的模型 */
-	noPrice: boolean;
+	/** 这段时间的花费一点都算不出来：原因 */
+	noPrice: "noPrice" | "unknown" | undefined;
 	metric: MetricKey;
 	grain: Grain;
 	/** 已经开始的桶数 */
@@ -97,9 +98,14 @@ export function Figures({
 		/>
 	);
 	const tokens = tokensOf(cur);
-	const unpriced = models?.unpricedTokens ?? 0;
+	// 两种都有时只写 token 的，次数看提示里的模型名：一行放不下两个数
+	const unpriced = models?.unpricedTokens
+		? t("stats.fig.unpriced", { v: statCount(models.unpricedTokens) })
+		: models?.unpricedRequests
+			? t("stats.fig.unpricedTimes", { n: statCount(models.unpricedRequests) })
+			: "";
 	const free = (models?.groups ?? []).filter(
-		(g) => g.key !== OTHER_KEY && g.costUsd === 0 && tokensOf(g) > 0,
+		(g) => g.key !== OTHER_KEY && unpricedKey([g]),
 	);
 	const prompt = cur.cacheReadTokens + cur.cacheWriteTokens + cur.inputTokens;
 	const saved = cacheSavings(
@@ -127,7 +133,7 @@ export function Figures({
 				tip={
 					<InfoTip label={t("stats.fig.hintLabel")}>
 						<p>{t("stats.fig.costHint")}</p>
-						{unpriced > 0 && (
+						{unpriced && (
 							<p className="mt-1.5">
 								{t("stats.fig.unpricedHint", {
 									names: free
@@ -139,18 +145,14 @@ export function Figures({
 					</InfoTip>
 				}
 				corner={noPrice ? undefined : corner("cost")}
-				value={noPrice ? t("stats.detail.noPrice") : statCost(cur.costUsd)}
+				value={noPrice ? t(`stats.detail.${noPrice}`) : statCost(cur.costUsd)}
 				foot={[
 					cur.requests > 0 &&
 						!noPrice &&
 						t("stats.fig.perRequest", {
 							v: statCost(cur.costUsd / cur.requests),
 						}),
-					!compact &&
-						!noPrice &&
-						(unpriced > 0
-							? t("stats.fig.unpriced", { v: statCount(unpriced) })
-							: per(cur.costUsd, statCost)),
+					!compact && !noPrice && (unpriced || per(cur.costUsd, statCost)),
 				]
 					.filter(Boolean)
 					.join(" · ")}

@@ -18,6 +18,7 @@ import {
 	metricOf,
 	OTHER_KEY,
 	signedMetric,
+	unpricedKey,
 } from "../format";
 import { MoreButton, ROW_BUTTON, ShareBar, StatsCard } from "../StatsCard";
 import { useStatsSize } from "../size";
@@ -156,6 +157,7 @@ export function Threads({
 						? { name: t("stats.threads.rest"), title: "" }
 						: groupName("thread", g, t);
 				const v = metricOf(metric, g);
+				const none = metric === "cost" && unpricedKey([g]);
 				const share = total > 0 ? v / total : 0;
 				const clickable = g.key !== "" && g.key !== OTHER_KEY;
 				const Row = clickable ? "button" : "div";
@@ -209,7 +211,7 @@ export function Threads({
 						)}
 						<span className="text-right">
 							<b className="font-medium text-fg text-sm">
-								{formatMetric(metric, v)}
+								{none ? t(`stats.detail.${none}`) : formatMetric(metric, v)}
 							</b>
 							{compact && (
 								<span className="block text-faint">

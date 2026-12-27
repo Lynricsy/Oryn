@@ -220,7 +220,8 @@ export function OutputTab({
 								format={(v) =>
 									Number.isInteger(v) ? statCount(v) : v.toFixed(1)
 								}
-								formatAxis={(v) => (Number.isInteger(v) ? statCount(v) : "")}
+								formatAxis={statCount}
+								whole
 								grain={chartGrain}
 								to={chartTo}
 								now={now}

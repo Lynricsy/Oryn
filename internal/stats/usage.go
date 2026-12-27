@@ -372,13 +372,18 @@ func Usage(ctx context.Context, q *db.Queries, uq UsageQuery) (apigen.UsageStats
 		out.Groups = append(out.Groups, out.Total)
 	}
 	if dim == GroupModel {
-		var n int64
+		var tokens, requests int64
 		for _, g := range ranked {
-			if g.total.cost == 0 {
-				n = satAdd(n, g.total.tokens())
+			if g.total.cost != 0 {
+				continue
+			}
+			if n := g.total.tokens(); n > 0 {
+				tokens = satAdd(tokens, n)
+			} else {
+				requests = satAdd(requests, g.total.requests-g.total.requestErrors)
 			}
 		}
-		out.UnpricedTokens = &n
+		out.UnpricedTokens, out.UnpricedRequests = &tokens, &requests
 	}
 	if compare {
 		if dim == GroupTotal { // 本段没有用量时也有合计这一组，比较段要与它对得上

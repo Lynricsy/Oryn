@@ -11131,13 +11131,14 @@
 			"perRequest": "{{v}} per request",
 			"tokensPer": "{{v}} tokens each",
 			"unpriced": "{{v}} tokens unpriced",
+			"unpricedTimes": "{{n}} requests, cost unknown",
 			"saved": "Saved about {{v}}",
 			"read": "Read",
 			"write": "Write",
 			"input": "In",
 			"output": "Out",
 			"costHint": "Estimated from list prices, subagents included. Subscription usage is priced the same way, so this is not a bill.",
-			"unpricedHint": "No list price, not counted: {{names}}",
+			"unpricedHint": "Not counted: {{names}}",
 			"hintLabel": "How cost is estimated",
 			"times": "{{v}}"
 		},
@@ -11159,6 +11160,7 @@
 			"less": "Show less",
 			"share": "Share",
 			"noPrice": "No price",
+			"unknown": "Unknown",
 			"count": "{{n}} items"
 		},
 		"changes": {
@@ -11299,6 +11301,10 @@
 			"days": "Days with shipping",
 			"average": "Avg. on those days",
 			"none": "Nothing shipped"
+		},
+		"purpose": {
+			"image-gen": "Image generation",
+			"character": "Character creation"
 		}
 	},
 	"accel": {

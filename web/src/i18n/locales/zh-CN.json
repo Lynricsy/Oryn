@@ -11131,13 +11131,14 @@
 			"perRequest": "每次请求 {{v}}",
 			"tokensPer": "每次 {{v}} token",
 			"unpriced": "{{v}} token 没有标价",
+			"unpricedTimes": "{{n}} 次花费未知",
 			"saved": "省下约 {{v}}",
 			"read": "读",
 			"write": "写",
 			"input": "输入",
 			"output": "输出",
 			"costHint": "按模型标价估算，含子 agent。订阅内的用量也按标价算，不是账单。",
-			"unpricedHint": "没有标价，没算进去：{{names}}",
+			"unpricedHint": "没算进去：{{names}}",
 			"hintLabel": "花费怎么算",
 			"times": "{{v}} 次"
 		},
@@ -11159,6 +11160,7 @@
 			"less": "收起",
 			"share": "占比",
 			"noPrice": "没有标价",
+			"unknown": "花费未知",
 			"count": "{{n}} 项"
 		},
 		"changes": {
@@ -11299,6 +11301,10 @@
 			"days": "有交付的天数",
 			"average": "有交付时日均",
 			"none": "没有交付"
+		},
+		"purpose": {
+			"image-gen": "出图",
+			"character": "制作角色"
 		}
 	},
 	"accel": {

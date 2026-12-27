@@ -317,6 +317,7 @@ describe("StatsPage 用量", () => {
 		const row = (key: string) =>
 			box.querySelector(`[data-group="${key}"]`) as HTMLElement;
 		expect(row("local/gpt-oss-120b")).toHaveTextContent("没有标价");
+		expect(row("xai/grok-imagine-image")).toHaveTextContent("花费未知");
 		expect(row("openrouter/anthropic/claude-opus-5")).toHaveTextContent(
 			"claude-opus-5OpenRouter",
 		);

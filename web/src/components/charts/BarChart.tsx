@@ -50,6 +50,7 @@ export function BarChart({
 	values,
 	format,
 	formatAxis = format,
+	whole = false,
 	minHeight,
 	elapsed = buckets.length,
 	average,
@@ -70,6 +71,8 @@ export function BarChart({
 	values: number[][];
 	format: (v: number) => string;
 	formatAxis?: (v: number) => string;
+	/** 数的是个数：刻度不落在半个上 */
+	whole?: boolean;
 	/** 最矮多高；所在的格子更高时跟着撑满 */
 	minHeight: number;
 	/** 已经开始的桶数；之后的还没发生，不画也不能选 */
@@ -100,9 +103,9 @@ export function BarChart({
 	const { totals, max, step } = useMemo(() => {
 		const tot = values.map((v) => v.reduce((a, x) => a + Math.max(x, 0), 0));
 		const top = Math.max(0, ...tot, ...(marks ?? []).map((v) => v ?? 0));
-		const s = niceScale(top, 4).step;
+		const s = Math.max(whole ? 1 : 0, niceScale(top, 4).step);
 		return { totals: tot, step: s, max: Math.max(1, Math.ceil(top / s)) * s };
-	}, [values, marks]);
+	}, [values, marks, whole]);
 	const plotW = Math.max(0, width - LEFT - RIGHT);
 	const plotH = height - TOP - BOTTOM;
 	const slot = n > 0 ? plotW / n : 0;
