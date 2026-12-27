@@ -2,11 +2,14 @@
  * 转录里的各轮（含已离开当前对话的）：撤回按轮次来，要知道哪几轮还在当前分支上、每一轮是哪句话开头、
  * 编辑工具在这一轮里记录过哪些文件。回合 id 的规则与 orb 里拍快照的扩展一致（见 `turn-snapshot.ts`）。
  */
+
 import type { Entry } from "../../api/client";
+import i18n from "../../i18n";
 import { parseAttachmentBlock } from "../../lib/attachments";
 import { isSkillPromptCustomMessage } from "../../lib/custom-messages";
 import { parseDraftEditsBlock } from "../../lib/draft-edits";
 import { parseAutoMessage } from "../../lib/oryn-message";
+import { shipText } from "../../lib/turn-ship";
 import type { JsonRecord } from "../../state/message-builder";
 import { activeBranch, groupMainFiles } from "../../state/transcript";
 import { isRecord } from "../../tool-render/util";
@@ -34,7 +37,10 @@ function messageOf(e: Entry): JsonRecord | undefined {
 function labelOf(m: JsonRecord): string {
 	const raw = plainTextOfContent(m.content);
 	const { text } = parseDraftEditsBlock(parseAttachmentBlock(raw).text);
-	return oneLine(parseAutoMessage(m, text)?.body ?? text, 60);
+	return oneLine(
+		parseAutoMessage(m, text)?.body ?? shipText(text, i18n.t) ?? text,
+		60,
+	);
 }
 
 /** 已加载的全部轮次，旧到新。 */

@@ -8,6 +8,9 @@ export type GitFileDiff = Schemas["GitFileDiff"];
 export type GitSnapshotDiff = Schemas["GitSnapshotDiff"];
 export type GitSnapshotReason = Schemas["GitSnapshotReason"];
 export type GitCommit = Schemas["GitCommit"];
+export type GitTurnShip = Schemas["GitTurnShip"];
+export type GitTurnShipRepo = Schemas["GitTurnShipRepo"];
+export type GitTurnShipped = Schemas["GitTurnShipped"];
 export type GitScope = Schemas["GitScope"];
 
 /** 状态字母（改动列表与文件树共用）。 */
@@ -281,6 +284,55 @@ export function listTurns(
 			params: {
 				path: { id: orbId },
 				query: { thread: threadId, undos: undos || undefined },
+			},
+			signal: requestSignal(signal),
+		}),
+	);
+}
+
+/** 主仓库的基线走 `base`，关联仓库的走 `bases`（`挂载名:分支`）。 */
+export interface ShipBase {
+	mount?: string;
+	base: string;
+}
+
+function baseQuery(list: readonly ShipBase[]) {
+	return {
+		base: list.find((x) => !x.mount)?.base,
+		bases: list.filter((x) => x.mount).map((x) => `${x.mount}:${x.base}`),
+	};
+}
+
+/** 交付这一轮会带上什么；会唤醒 orb。 */
+export function getTurnShip(
+	{ orbId, threadId }: UndoTarget,
+	turn: string,
+	bases: readonly ShipBase[],
+	signal?: AbortSignal,
+): Promise<GitTurnShip> {
+	return unwrap(
+		api.GET("/api/v1/orbs/{id}/git/turn-ship", {
+			params: {
+				path: { id: orbId },
+				query: { thread: threadId, turn, ...baseQuery(bases) },
+			},
+			signal: undoSignal(signal),
+		}),
+	);
+}
+
+/** 这一轮里实际提交了哪些文件；不唤醒 orb。 */
+export function getTurnShipped(
+	{ orbId, threadId }: UndoTarget,
+	turn: string,
+	bases: readonly ShipBase[],
+	signal?: AbortSignal,
+): Promise<GitTurnShipped> {
+	return unwrap(
+		api.GET("/api/v1/orbs/{id}/git/turn-shipped", {
+			params: {
+				path: { id: orbId },
+				query: { thread: threadId, turn, ...baseQuery(bases) },
 			},
 			signal: requestSignal(signal),
 		}),

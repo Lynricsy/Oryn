@@ -81,6 +81,7 @@ export function useWidth<E extends HTMLElement>(): [
 		if (!el) return;
 		const read = () => setWidth(el.clientWidth);
 		read();
+		if (typeof ResizeObserver === "undefined") return;
 		const ro = new ResizeObserver(read);
 		ro.observe(el);
 		return () => ro.disconnect();

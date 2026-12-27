@@ -1205,7 +1205,7 @@ func (r *Runtime) hello() apigen.LinkCtlHelloParams {
 	// entries-flush：认识 entries.flush（会话文件读到末尾再答）。
 	// linked-repos（M53）：认识 linked.apply 与 setup 参数里的 linkedRepos，本机 git 接口认 mount（linked.go）。
 	// sync-apply：本机 API 的 /sync/apply（syncapply.go）。
-	features := []string{"fs", "git", "attachments", "services", "portal", "sync", "threads", "repo-update", "setup-defer-resume", "terminal", "metrics", "proc", "omphome-apply", "memory", "computer", "browser-relay", "fs-tar", "swap-probe", "workspace-archive-2", featureSessionRestore, featureSessionFiles, featureKeepRepos, featureTurnUndo, featureSyncApply, "linked-repos", "entries-flush"}
+	features := []string{"fs", "git", "attachments", "services", "portal", "sync", "threads", "repo-update", "setup-defer-resume", "terminal", "metrics", "proc", "omphome-apply", "memory", "computer", "browser-relay", "fs-tar", "swap-probe", "workspace-archive-2", featureSessionRestore, featureSessionFiles, featureKeepRepos, featureTurnUndo, featureTurnShip, featureSyncApply, "linked-repos", "entries-flush"}
 	if r.box != nil {
 		features = append(features, "box") // M23：/box/*（app 运行时与 exec）
 	}
