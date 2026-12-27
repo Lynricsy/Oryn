@@ -353,6 +353,27 @@ describe("FilesPanel", () => {
 			await waitFor(() => expect(wakeCalls).toEqual(["T-off2"]));
 		});
 
+		it("搜不到时只留一个空状态和一个「唤醒」；搜得到时照常列出，并写明只搜了打开过的", async () => {
+			setOrbState("T-off4", ORB, "stopped");
+			renderPanel("T-off4", ORB);
+			await screen.findByText("README.md");
+			const type = (value: string) =>
+				fireEvent.change(screen.getByRole("searchbox"), { target: { value } });
+			const wake = { name: t("files.offline.wake") };
+			// main.ts 在没展开过的 src 里
+			type("main");
+			expect(screen.getByText(t("files.offline.searched"))).toBeInTheDocument();
+			expect(screen.queryByText(t("files.offline.banner"))).toBeNull();
+			expect(screen.queryByText(t("review.filter.empty"))).toBeNull();
+			expect(screen.queryByText(t("actions.searchContent"))).toBeNull();
+			expect(screen.getAllByRole("button", wake)).toHaveLength(1);
+
+			type("READ");
+			expect(screen.getByRole("treeitem", { name: /README/ })).toBeVisible();
+			expect(screen.getByText(t("files.offline.searched"))).toBeInTheDocument();
+			expect(screen.getAllByRole("button", wake)).toHaveLength(1);
+		});
+
 		it("provider 不支持停机预览：就地提示并给出唤醒按钮，Agent 配置仍可用", async () => {
 			setOrbState("T-off3", ORB_NO_OFFLINE, "stopped");
 			renderPanel("T-off3", ORB_NO_OFFLINE);

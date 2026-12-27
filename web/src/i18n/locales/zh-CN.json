@@ -7773,7 +7773,8 @@
 			"wake": "唤醒",
 			"indexing": "正在读取停机 orb 的文件索引…",
 			"unsupported": "这台 orb 的节点不支持停机预览；唤醒后可浏览文件。",
-			"providerUnavailable": "节点不在线，暂时无法读取停机的 orb。"
+			"providerUnavailable": "节点不在线，暂时无法读取停机的 orb。",
+			"searched": "机器停着，只搜了打开过的文件夹"
 		},
 		"outdated": "这台 orb 创建于旧版本，不支持文件面板；新建线程即可。",
 		"retry": "重试",
@@ -7822,7 +7823,8 @@
 			"binaryInfo": "{{mime}} · {{size}}",
 			"discard": "放弃改动",
 			"draftStale": "开始编辑之后，磁盘上的文件又被修改过；保存时会询问是否覆盖。",
-			"tooLargeToPreview": "超过 {{max}}，不在浏览器中预览"
+			"tooLargeToPreview": "超过 {{max}}，不在浏览器中预览",
+			"copyPath": "复制完整路径"
 		},
 		"preview": {
 			"crashed": "预览出错，可以切换到源码查看或下载文件",
@@ -7997,8 +7999,8 @@
 			"reload": "重新加载"
 		},
 		"upload": {
-			"title": "上传：{{pending}} 个进行中 / 共 {{total}} 个",
-			"clear": "清除已完成",
+			"title": "已传 {{finished}} / {{total}}",
+			"clear": "清除",
 			"tooLarge": "超过单文件上限 {{max}}",
 			"tooMany": "一次最多上传 2000 个文件，另有 {{n}} 个未加入",
 			"conflictTitle": "文件已存在",
@@ -8262,7 +8264,8 @@
 		"start": "启动",
 		"failed": "{{name}} 没跑起来",
 		"starting": "{{name}} 正在启动",
-		"restarting": "{{name}} 正在重启"
+		"restarting": "{{name}} 正在重启",
+		"publicShort": "公开"
 	},
 	"procTop": {
 		"title": {

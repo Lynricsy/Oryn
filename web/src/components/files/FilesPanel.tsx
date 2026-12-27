@@ -196,21 +196,22 @@ export default function FilesPanel({
 					openPath={openPath}
 					onOpened={(n) => uiStore.getState().clearFileSel(threadId, n)}
 					onDirtyChange={onDirtyChange}
-					action={offline ? wakeAction : undefined}
-					notice={
-						offline && (
-							<p className="mx-2.5 mb-1.5 rounded-md bg-raised px-3 py-1.5 text-muted text-xs">
-								{t("files.offline.banner")}
-							</p>
-						)
+					offline={
+						orbId && offline
+							? { sourceId: `orb:${orbId}`, action: wakeAction }
+							: undefined
 					}
 					finder={
 						orbId
 							? {
 									sourceId: `orb:${orbId}`,
-									render: (p) => (
-										<FileFinder threadId={threadId} orbId={orbId} {...p} />
-									),
+									// 机器停着搜不了整个仓库：不给「搜索项目内容」，它同样搜不了
+									render: (p) =>
+										offline ? (
+											p.fallback
+										) : (
+											<FileFinder threadId={threadId} orbId={orbId} {...p} />
+										),
 								}
 							: undefined
 					}

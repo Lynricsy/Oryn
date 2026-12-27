@@ -3,7 +3,7 @@
  * 挂载即「可见」：开启 `term.watch` 并经 list + snapshot 同步；卸载即关闭。
  * orb 未运行时显示遮罩 +「唤醒」；进程退出 / agent 重启导致会话终止时保留画面并提示。
  */
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { focusKeys } from "../../lib/roving";
 import { revealSelectedTab } from "../../lib/tab-strip";
@@ -27,7 +27,7 @@ import {
 import { TerminalKeyBar } from "./TerminalKeyBar";
 import { TerminalNotice } from "./TerminalNotice";
 import { TerminalView } from "./TerminalView";
-import { terminalTitle } from "./terminal-title";
+import { terminalLabels } from "./terminal-title";
 import { createXterm } from "./xterm";
 
 terminalHub.setTermFactory(createXterm);
@@ -148,6 +148,11 @@ export default function TerminalPanel({
 	const { t } = useTranslation();
 	const order = useTerminals(threadId, (s) => s.order);
 	const terminals = useTerminals(threadId, (s) => s.terminals);
+	const titles = useTerminals(threadId, (s) => s.titles);
+	const labels = useMemo(
+		() => terminalLabels({ order, terminals, titles }),
+		[order, terminals, titles],
+	);
 	const activeId = useTerminals(threadId, (s) => s.activeId);
 	const offline = useTerminals(threadId, (s) => s.offline);
 	const syncing = useTerminals(threadId, (s) => s.syncing);
@@ -202,14 +207,12 @@ export default function TerminalPanel({
 									role="tab"
 									aria-selected={selected}
 									data-terminal-tab={id}
-									title={`${terminalTitle(e.info)} · ${t(`terminal.kind.${e.info.kind}`)}${e.attention ? ` · ${t("terminal.needsInput")}` : ""}`}
+									title={`${titles[id] || labels[id]} · ${t(`terminal.kind.${e.info.kind}`)}${e.attention ? ` · ${t("terminal.needsInput")}` : ""}`}
 									className={`${tabClass(selected)} pointer-coarse:h-10`}
 									onClick={() => terminalHub.activate(threadId, id)}
 								>
 									<StatusDot tone={dot.tone} pulse={dot.pulse} />
-									<span className="max-w-36 truncate">
-										{terminalTitle(e.info)}
-									</span>
+									<span className="max-w-36 truncate">{labels[id]}</span>
 								</button>
 								<button
 									type="button"

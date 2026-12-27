@@ -306,7 +306,12 @@ export function AccessPopover({
 				className={`tabular-nums pointer-coarse:h-10 ${pub ? "bg-warn/15! text-warn-ink!" : ""} ${open ? "bg-active" : ""}`}
 				onClick={() => setOpen((v) => !v)}
 			>
-				{!iconOnly && <span className="max-w-32 truncate">{who}</span>}
+				{/* 地方窄时公开仍写明；「仅自己」只留锁 */}
+				{iconOnly ? (
+					pub && t("portal.publicShort")
+				) : (
+					<span className="max-w-32 truncate">{who}</span>
+				)}
 			</Button>
 			{open &&
 				(compact ? (

@@ -568,7 +568,7 @@ export function FileTree({
 				</div>
 				{open && (
 					// biome-ignore lint/a11y/useSemanticElements: WAI-ARIA tree 的子项分组，不是表单字段集
-					<div role="group">
+					<div role="group" className={filter ? undefined : "rail-drop"}>
 						{renderDir(e.path, depth + 1, freeBelow(e, filter, free))}
 					</div>
 				)}

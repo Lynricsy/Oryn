@@ -7773,7 +7773,8 @@
 			"wake": "Wake",
 			"indexing": "Reading the stopped orb's file index…",
 			"unsupported": "This orb's node can't preview a stopped orb. Wake it to browse files.",
-			"providerUnavailable": "The node is offline, so the stopped orb can't be read right now."
+			"providerUnavailable": "The node is offline, so the stopped orb can't be read right now.",
+			"searched": "Machine is off. Only searched folders you’ve opened"
 		},
 		"outdated": "This orb was created by an older version and has no file panel. Start a new thread to use it.",
 		"retry": "Retry",
@@ -7822,7 +7823,8 @@
 			"binaryInfo": "{{mime}} · {{size}}",
 			"discard": "Discard changes",
 			"draftStale": "This file changed on disk after you started editing. Saving will ask whether to overwrite.",
-			"tooLargeToPreview": "Larger than {{max}}; not previewed in the browser"
+			"tooLargeToPreview": "Larger than {{max}}; not previewed in the browser",
+			"copyPath": "Copy full path"
 		},
 		"preview": {
 			"crashed": "The preview failed. Switch to the source view or download the file.",
@@ -7997,8 +7999,8 @@
 			"reload": "Reload"
 		},
 		"upload": {
-			"title": "Uploads: {{pending}} in progress / {{total}} total",
-			"clear": "Clear finished",
+			"title": "{{finished}} of {{total}} uploaded",
+			"clear": "Clear",
 			"tooLarge": "Larger than the {{max}} per-file limit",
 			"tooMany": "At most 2000 files per upload; {{n}} more were not added",
 			"conflictTitle": "File already exists",
@@ -8262,7 +8264,8 @@
 		"start": "Start",
 		"failed": "{{name}} didn’t start",
 		"starting": "Starting {{name}}",
-		"restarting": "Restarting {{name}}"
+		"restarting": "Restarting {{name}}",
+		"publicShort": "Public"
 	},
 	"procTop": {
 		"title": {

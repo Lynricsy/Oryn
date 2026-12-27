@@ -41,6 +41,7 @@ import {
 	type FileEntry,
 	type FileSource,
 	isSqliteFile,
+	isWithin,
 	MAX_EDIT_BYTES,
 	MAX_PREVIEW_BLOB_BYTES,
 	PREVIEW_BYTES,
@@ -76,6 +77,7 @@ import {
 	markSaved,
 	useDraft,
 } from "./drafts";
+import { copyFilePath } from "./file-actions";
 import { type RetryWait, withWakeRetry } from "./hooks";
 import { InertFrame } from "./preview/InertFrame";
 import MediaPreview from "./preview/MediaPreview";
@@ -252,9 +254,12 @@ export function FileViewer({
 	fitContent = false,
 	extraTab,
 	jumpTo,
+	rootPath,
 }: {
 	source: FileSource;
 	path: string;
+	/** 标题里的路径从这个目录算起；完整路径在悬停提示里，点一下复制 */
+	rootPath?: string;
 	/** 跳到某行（`n` 变化即再跳一次）：以源码显示，编辑器选中该行并滚到视野中间 */
 	jumpTo?: { line: number; n: number };
 	onSaved?(entry: FileEntry): void;
@@ -491,8 +496,24 @@ export function FileViewer({
 
 	const entry = loaded?.entry;
 	const cut = path.lastIndexOf("/") + 1;
-	const dirPart = path.slice(0, cut);
+	const dirPart = path.slice(
+		rootPath && rootPath !== "/" && isWithin(path, rootPath)
+			? rootPath.length + 1
+			: 0,
+		cut,
+	);
 	const namePart = path.slice(cut);
+	const pathText = (
+		<>
+			{/* fitContent 的页面自己有路径导航，这里只写文件名 */}
+			{dirPart && !fitContent && (
+				<span className="min-w-0 truncate text-faint">{dirPart}</span>
+			)}
+			<span className="min-w-0 max-w-full shrink-0 truncate font-medium text-fg">
+				{namePart}
+			</span>
+		</>
+	);
 	const loading = wait ? (
 		<div className="flex items-center gap-2 p-3 text-muted text-sm">
 			<Spinner />
@@ -627,13 +648,18 @@ export function FileViewer({
 					className="flex min-w-0 flex-1 items-center font-mono text-xs"
 					title={path}
 				>
-					{/* fitContent 的页面自己有路径导航，这里只写文件名 */}
-					{dirPart && !fitContent && (
-						<span className="min-w-0 truncate text-faint">{dirPart}</span>
+					{rootPath ? (
+						<button
+							type="button"
+							title={`${t("files.viewer.copyPath")}\n${path}`}
+							className="-mx-1 flex min-w-0 items-center rounded px-1 py-0.5 text-left transition-colors hover:bg-hover pointer-coarse:py-2.5"
+							onClick={() => void copyFilePath(path, t)}
+						>
+							{pathText}
+						</button>
+					) : (
+						pathText
 					)}
-					<span className="min-w-0 max-w-full shrink-0 truncate font-medium text-fg">
-						{namePart}
-					</span>
 					{dirty && (
 						<span
 							className="ml-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-accent"

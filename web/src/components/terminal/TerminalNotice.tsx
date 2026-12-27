@@ -32,7 +32,8 @@ export function TerminalNotice({
 		<div
 			data-testid="terminal-notice"
 			role="status"
-			className="mx-2.5 mb-2.5 flex shrink-0 items-center gap-3 rounded-lg bg-panel py-2 pr-2 pl-3.5 shadow-sm ring-1 ring-border"
+			data-from="below"
+			className="rail-drop mx-2.5 mb-2.5 flex shrink-0 items-center gap-3 rounded-lg bg-panel py-2 pr-2 pl-3.5 shadow-sm ring-1 ring-border"
 		>
 			<div className="min-w-0 flex-1">
 				<p className="m-0 truncate font-medium text-fg text-sm" title={name}>

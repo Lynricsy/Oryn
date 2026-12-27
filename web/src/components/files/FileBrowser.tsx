@@ -51,7 +51,12 @@ import {
 import { LoadError, Skeleton } from "../ui/QueryState";
 import { dropDrafts, moveDrafts, useDraftPaths } from "./drafts";
 import type { FinderKeys, FinderProps } from "./FileFinder";
-import { type DirState, type FileAction, FileTree } from "./FileTree";
+import {
+	type DirState,
+	type FileAction,
+	FileTree,
+	filterTree,
+} from "./FileTree";
 import { FileViewer } from "./FileViewer";
 import { copyFilePath, shareFile } from "./file-actions";
 import { useGitMarks } from "./git-marks";
@@ -153,8 +158,7 @@ export function FileBrowser({
 	openPath,
 	onOpened,
 	onDirtyChange,
-	action,
-	notice,
+	offline,
 	finder,
 	git,
 }: {
@@ -176,10 +180,8 @@ export function FileBrowser({
 	onOpened?(n: number): void;
 	/** 正显示的文件有没有未保存的改动；卸载时报 false。保持稳定（变化会重新报一次） */
 	onDirtyChange?(dirty: boolean): void;
-	/** 顶栏右侧的主要动作（如停机时的「唤醒」） */
-	action?: ReactNode;
-	/** 顶栏下面的一行说明（如停机时只能看） */
-	notice?: ReactNode;
+	/** 机器停着：这个来源只能看，搜索也只在读过的目录里找；`action` 是「唤醒」一类的动作 */
+	offline?: { sourceId: string; action: ReactNode };
 	/** 这个来源（orb）能搜整个仓库；没有时搜索框只筛已读到的目录 */
 	finder?: { sourceId: string; render(p: FinderProps): ReactNode } | undefined;
 }): ReactNode {
@@ -659,6 +661,13 @@ export function FileBrowser({
 
 	const rootName = (r: Root) => r.name ?? t(r.label as "files.roots.home");
 	const q = query.trim();
+	const stopped = offline !== undefined && offline.sourceId === source?.id;
+	/** 停机时搜不到：只留一个空状态，不再摆横幅和另一个「唤醒」 */
+	const offlineMiss =
+		stopped &&
+		q !== "" &&
+		rootDir?.status === "ok" &&
+		filterTree(rootPath ?? "", dirs, q)?.show.size === 0;
 	const header = (
 		<div className="@container shrink-0">
 			<div className="flex items-center gap-1.5 px-2.5 py-2">
@@ -723,7 +732,7 @@ export function FileBrowser({
 						/>
 					)}
 				</label>
-				{action}
+				{!offlineMiss && offline?.action}
 				{add.length > 0 ? (
 					<Menu
 						items={add}
@@ -812,27 +821,35 @@ export function FileBrowser({
 				</div>
 			</>
 		) : null;
-	const list =
-		q && rootPath !== undefined && finder && finder.sourceId === source?.id
-			? finder.render({
-					query: q,
-					rootPath,
-					fallback: tree,
-					keys: finderKeys,
-					onOpen: (path, line) => {
-						setJump(
-							line === undefined
-								? null
-								: { path, line, n: ++finderJump.current },
-						);
-						select(path);
-					},
-					onReveal: (dir) => {
-						setQuery("");
-						void openDirs([...dirsAbove(dir, rootPath), dir]);
-					},
-				})
-			: tree;
+	const list = offlineMiss ? (
+		<EmptyState
+			icon="search"
+			title={t("files.offline.searched")}
+			action={offline?.action}
+		/>
+	) : q &&
+		rootPath !== undefined &&
+		finder &&
+		finder.sourceId === source?.id ? (
+		finder.render({
+			query: q,
+			rootPath,
+			fallback: tree,
+			keys: finderKeys,
+			onOpen: (path, line) => {
+				setJump(
+					line === undefined ? null : { path, line, n: ++finderJump.current },
+				);
+				select(path);
+			},
+			onReveal: (dir) => {
+				setQuery("");
+				void openDirs([...dirsAbove(dir, rootPath), dir]);
+			},
+		})
+	) : (
+		tree
+	);
 
 	const viewer =
 		source && selected ? (
@@ -848,6 +865,7 @@ export function FileBrowser({
 						? (p) => toArtifact(p)
 						: undefined
 				}
+				rootPath={rootPath}
 				readOnly={!source.caps.write}
 				onSaved={() => void loadDir(parentPath(selected) || (rootPath ?? ""))}
 			/>
@@ -907,7 +925,11 @@ export function FileBrowser({
 		<div ref={hostRef} className="flex h-full min-h-0 flex-col">
 			{/* 列表与内容分两级时，看文件的那一级自带返回和标题，不再压着这一条 */}
 			{(split || !selected) && header}
-			{(split || !selected) && notice}
+			{(split || !selected) && stopped && !offlineMiss && (
+				<p className="mx-2.5 mb-1.5 rounded-md bg-raised px-3 py-1.5 text-muted text-xs">
+					{q ? t("files.offline.searched") : t("files.offline.banner")}
+				</p>
+			)}
 			{wait && sourceRoots && (
 				<p className="flex shrink-0 items-center gap-1.5 bg-warn/8 px-3 py-1.5 text-warn text-xs">
 					<Spinner size={12} />

@@ -235,7 +235,8 @@ type MockPublished = Schemas["PublishedFile"] & { slug: string };
 /** omp 快照返回的回滚上限（字符）。 */
 const SNAPSHOT_CHARS = 262_144;
 const FLOOD_FRAME = 32_768;
-const PROMPT = "fake$ ";
+/** 提示符出现时窗口标题是所在目录，命令开始时是命令行（同 `images/orb/bashrc`）。 */
+const PROMPT = "\x1b]0;~/workspace\x07fake$ ";
 /** CSI 序列与其它 ESC 双字节序列。 */
 // biome-ignore lint/suspicious/noControlCharactersInRegex: 匹配终端转义序列必须用 ESC
 const ESCAPE_SEQ = /\u001b\[[0-9;]*[A-Za-z~]|\u001b./g;
@@ -5697,7 +5698,11 @@ export class MockServer {
 			if (ch === "\r") {
 				const line = term.line;
 				term.line = "";
-				this.termOut(threadId, term, "\r\n");
+				this.termOut(
+					threadId,
+					term,
+					line.trim() ? `\x1b]0;${line.trim()}\x07\r\n` : "\r\n",
+				);
 				void this.runLine(threadId, term, line.trim());
 			} else if (ch === "\x7f") {
 				if (term.line) {
@@ -5742,6 +5747,17 @@ export class MockServer {
 				await sleep(20);
 			}
 			if (!term.aborted) this.termOut(threadId, term, PROMPT);
+			return;
+		}
+		if (line === "bun run dev" || line === "vitest") {
+			// 不返回提示符，直到 ^C
+			this.termOut(
+				threadId,
+				term,
+				line === "vitest"
+					? "\r\n RERUN  src/main.ts x1\r\n\r\n ✓ src/util.test.ts (4 tests) 12ms\r\n\r\n Test Files  1 passed (1)\r\n PASS  Waiting for file changes...\r\n"
+					: "$ vite\r\n\r\n  VITE v8.3.8  ready in 178 ms\r\n\r\n  ➜  Local:   http://localhost:5173/\r\n",
+			);
 			return;
 		}
 		if (line === "bun test") {

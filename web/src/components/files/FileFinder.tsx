@@ -214,11 +214,12 @@ export function FileFinder({
 				<Skeleton variant="rows" count={4} />
 			) : (
 				<div
+					key={mode}
 					ref={listRef}
 					role="listbox"
 					aria-label={t("files.find.results")}
 					aria-busy={stale}
-					className={stale ? "opacity-60" : undefined}
+					className={`rail-drop transition-opacity duration-150 ${stale ? "opacity-60" : ""}`}
 				>
 					{count === 0 && !stale && (
 						<div className="px-2">
