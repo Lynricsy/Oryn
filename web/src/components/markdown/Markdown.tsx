@@ -387,6 +387,7 @@ const MARKDOWN_COMPONENTS: Components = {
 	span: MdSpan,
 	div: MdDiv,
 	img: MdImageSwitch,
+	source: MdSource,
 	table: MdTableWrap,
 	ol: MdOl,
 };
@@ -755,6 +756,27 @@ function MdImage({
 	}
 	// rest 只剩清洗白名单里的属性（内嵌 HTML 的 width / height / align / title）
 	return <ChatImage {...rest} src={resolved ?? raw ?? null} alt={alt ?? ""} />;
+}
+
+/** srcset 的一项：地址，后面可跟 `2x`、`640w`；地址里可以有逗号（`data:`），末尾的逗号是分隔。 */
+const SRCSET_ITEM_RE = /([^\s,](?:\S*[^\s,])?)(\s+[^\s,]+)?\s*(?:,|$)/g;
+
+/** `<picture>` 里按主题、宽度换图的 `<source>`：相对地址与 `<img>` 同样解析；有一项解析不出就整条不用，由 `<img>` 顶上。 */
+function MdSource({
+	srcSet = "",
+	node: _node,
+	...rest
+}: ComponentProps<"source"> & { node?: unknown }): ReactNode {
+	const rel = useContext(RelativeUrlContext);
+	const out: string[] = [];
+	for (const [, url = "", size = ""] of srcSet.matchAll(SRCSET_ITEM_RE)) {
+		const to = isRelativeUrl(url)
+			? (rel?.image(url) ?? (url.startsWith("/") ? url : null))
+			: url;
+		if (to === null) return null;
+		out.push(to + size);
+	}
+	return <source {...rest} srcSet={out.join(", ")} />;
 }
 
 export interface MarkdownProps {

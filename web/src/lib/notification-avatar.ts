@@ -1,7 +1,8 @@
 /**
  * 通知头像解析与移动端 PNG 栅格化：
  * - 普通线程：取线程标题卡图标与线程色；
- * - 全局助手主线（动态）与助手对话线程：取全局助手头像（图片 / 字形 / 默认 sparkle）；
+ * - 全局助手主线（动态）与助手对话线程：取所属 Bot 的头像（图片 / 字形 / 默认 sparkle），本机只缓存着主 Bot 的，
+ *   别的 Bot 不借用；
  * - 无线程系统通知：/settings/assistant 归属全局助手，其余为 system。
  *
  * 移动端（iOS / Android）原生通知在需要显示全局助手自定义图片或 Nerd Font 私有区字形时，
@@ -10,6 +11,7 @@
 import { getCachedAssistantAvatar } from "../api/identity-queries";
 import type { AppNotification } from "../state/notifications";
 import { indexStore } from "../state/stores";
+import { PRIMARY_BOT_ID, threadBotId } from "./bots";
 import type { HostNotificationAvatar, HostPlatform } from "./host";
 import { rasterizeAvatar } from "./native-tab-bar";
 import { isNerdGlyph, parseTitleCard } from "./title";
@@ -66,49 +68,39 @@ function isAssistantUrl(url: string): boolean {
 	);
 }
 
+/** 主 Bot 的头像：设的是字形就带上（图片要栅格化，见 `prepareNotificationAvatar`）。 */
+function primaryAvatar(): HostNotificationAvatar {
+	const cached = getCachedAssistantAvatar();
+	return cached?.avatarIcon && !cached.avatarImage
+		? { kind: "assistant", icon: cached.avatarIcon }
+		: { kind: "assistant" };
+}
+
 /** 解析一条通知的基础头像元数据（同步，不触发网络或 Canvas）。 */
 export function resolveNotificationAvatar(
 	n: Pick<AppNotification, "threadId" | "title" | "url" | "avatar">,
 ): HostNotificationAvatar {
-	const cachedAssistant = getCachedAssistantAvatar();
 	if (n.avatar) {
 		const out: HostNotificationAvatar = { kind: n.avatar.kind };
 		if (n.avatar.icon) out.icon = n.avatar.icon;
 		if (n.avatar.color) out.color = n.avatar.color;
 		if (n.avatar.hash) out.hash = n.avatar.hash;
-		if (
-			out.kind === "assistant" &&
-			!out.icon &&
-			cachedAssistant?.avatarIcon &&
-			!cachedAssistant.avatarImage
-		) {
-			out.icon = cachedAssistant.avatarIcon;
-		}
 		return out;
 	}
 	// 兼容旧服务端（尚未下发 n.avatar）：按本地线程索引或路径兜底推导
 	if (n.threadId) {
 		const th = indexStore.getState().threads[n.threadId];
-		if (th?.kind === "assistant") {
-			const out: HostNotificationAvatar = { kind: "assistant" };
-			if (cachedAssistant?.avatarIcon && !cachedAssistant.avatarImage) {
-				out.icon = cachedAssistant.avatarIcon;
-			}
-			return out;
-		}
+		if (th?.kind === "assistant")
+			return threadBotId(th) === PRIMARY_BOT_ID
+				? primaryAvatar()
+				: { kind: "assistant" };
 		const card = parseTitleCard(th?.title || n.title);
 		const out: HostNotificationAvatar = { kind: "thread" };
 		if (card.icon) out.icon = card.icon;
 		if (th?.color) out.color = th.color;
 		return out;
 	}
-	if (isAssistantUrl(n.url)) {
-		const out: HostNotificationAvatar = { kind: "assistant" };
-		if (cachedAssistant?.avatarIcon && !cachedAssistant.avatarImage) {
-			out.icon = cachedAssistant.avatarIcon;
-		}
-		return out;
-	}
+	if (isAssistantUrl(n.url)) return primaryAvatar();
 	return { kind: "system" };
 }
 
@@ -162,12 +154,8 @@ function cachedImagePng(src: string): Promise<string | null> {
 	);
 }
 
-/** 图片的摘要与通知带的一致（算法同服务端 `internal/notify` 的 avatarDigest）；通知没带摘要时算一致。 */
-async function isAvatarOf(
-	image: string,
-	hash: string | undefined,
-): Promise<boolean> {
-	if (!hash) return true;
+/** 图片的摘要与通知带的一致（算法同服务端 `internal/notify` 的 avatarDigest）。 */
+async function isAvatarOf(image: string, hash: string): Promise<boolean> {
 	const sum = await crypto.subtle.digest(
 		"SHA-256",
 		new TextEncoder().encode(`image\0${image}`),
@@ -188,10 +176,9 @@ export function prepareNotificationAvatar(
 ): HostNotificationAvatar | Promise<HostNotificationAvatar> {
 	if (platform !== "android" && platform !== "ios") return avatar;
 	if (avatar.kind === "assistant") {
-		const cached = getCachedAssistantAvatar();
-		// 缓存的是主 Bot 的图片：通知带着自己的字形，或摘要对不上（别的 Bot 的头像）时不借用
-		const image = avatar.icon ? undefined : cached?.avatarImage;
-		if (image) {
+		const image = getCachedAssistantAvatar()?.avatarImage;
+		// 缓存的是主 Bot 的图片：通知带着自己的字形、没有摘要（没设头像的 Bot）或摘要对不上（别的 Bot 的头像）时不借用
+		if (image && avatar.hash && !avatar.icon) {
 			return isAvatarOf(image, avatar.hash)
 				.then((own) => (own ? cachedImagePng(image) : null))
 				.then((png) => (png ? { ...avatar, image: png } : avatar));

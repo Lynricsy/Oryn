@@ -51,6 +51,19 @@
 	},
 	"overrides": [
 		{
+			"includes": ["src/**"],
+			"linter": {
+				"rules": {
+					"suspicious": {
+						"noConsole": {
+							"level": "error",
+							"options": { "allow": ["error", "warn", "info", "debug"] }
+						}
+					}
+				}
+			}
+		},
+		{
 			"includes": ["package.json"],
 			"formatter": {
 				"indentStyle": "space",

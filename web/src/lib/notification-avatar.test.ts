@@ -91,6 +91,36 @@ describe("resolveNotificationAvatar", () => {
 		).toEqual({ kind: "assistant", hash: "1234abcd" });
 	});
 
+	it("专职 Bot 的通知不借用主 Bot 的字形", () => {
+		setCachedAssistantAvatar({ avatarIcon: "🦊" });
+		// 没设过头像的，与设了图片的
+		for (const avatar of [
+			{ kind: "assistant" },
+			{ kind: "assistant", hash: "1234abcd" },
+		] as const)
+			expect(
+				resolveNotificationAvatar({
+					threadId: TID,
+					title: "运维",
+					url: "/assistant/b/bot_ops",
+					avatar,
+				}),
+			).toEqual(avatar);
+		// 旧服务端没下发 avatar：按线程所属的 Bot
+		indexStore.setState({
+			threads: {
+				[TID]: { id: TID, kind: "assistant", botId: "bot_ops" } as never,
+			},
+		});
+		expect(
+			resolveNotificationAvatar({
+				threadId: TID,
+				title: "运维",
+				url: "/assistant/b/bot_ops",
+			}),
+		).toEqual({ kind: "assistant" });
+	});
+
 	it("无线程系统通知：/settings/assistant 归属全局助手，其余为 system", () => {
 		expect(
 			resolveNotificationAvatar({
@@ -119,6 +149,9 @@ describe("prepareNotificationAvatar", () => {
 		).toEqual({ kind: "assistant", hash, image: `png:${image}` });
 		const other = { kind: "assistant", hash: "1234abcd" } as const;
 		expect(await prepareNotificationAvatar(other, "ios")).toBe(other);
+		// 没设过头像的 Bot 不带摘要
+		const plain = { kind: "assistant" } as const;
+		expect(await prepareNotificationAvatar(plain, "android")).toBe(plain);
 		const glyph = { kind: "assistant", icon: "🛠", hash: "1234abcd" } as const;
 		expect(await prepareNotificationAvatar(glyph, "android")).toBe(glyph);
 	});
