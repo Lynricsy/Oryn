@@ -1187,6 +1187,24 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ProjectRepoCommitAvatars' }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/projects/{id}/repo/paths:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectIdPath' }
+    get:
+      tags: [projects]
+      operationId: listProjectRepoPaths
+      summary: 项目仓库镜像在某个 ref 下全部文件的路径，供按文件名找
+      description: |
+        含符号链接、不含子模块，按 git 的路径顺序；至多 50000 个，超出时 `truncated` 为 true。`ref` 规则同 `listProjectRepoCommits`。
+      parameters:
+        - { $ref: '#/components/parameters/RepoRefQuery' }
+      responses:
+        '200':
+          description: 文件路径
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectRepoPaths' }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/projects/{id}/repo/tree:
     parameters:
       - { $ref: '#/components/parameters/ProjectIdPath' }
@@ -15517,6 +15535,16 @@ components:
           type: string
           enum: [lfs_missing, lfs_auth_failed, lfs_unreachable, lfs_corrupt, lfs_no_space]
           description: 只出现在 self 上：取对象失败的原因（对象 ≤ 100 MiB 时 tree 先取对象）
+    ProjectRepoPaths:
+      type: object
+      required: [ref, commit, paths, truncated]
+      properties:
+        ref: { type: string, description: 实际使用的 ref }
+        commit: { type: string, description: ref 解析出的提交 sha }
+        paths:
+          type: array
+          items: { type: string }
+        truncated: { type: boolean, description: 文件超过 50000 个，只列出前面的 }
     ProjectRepoTree:
       type: object
       required: [ref, commit, path, self, entries, truncated, lastCommitsComplete]
@@ -26311,7 +26339,7 @@ components:
       description: |
         这一轮在这个仓库里撤不了的原因：除快照本身不可用（同 `GitSnapshotReason`）外，`head_moved` 这一轮里切换、拉取、
         合并或重置过代码，和 agent 的改动分不开；`legacy` 快照拍摄于支持撤回之前，没有记录是否切换过代码；
-        `resumed` 收尾之后 agent 没等新消息又接着动过手（顾问插话、重试、换进程后被唤醒），那些改动不在快照里。
+        `resumed` 收尾之后 agent 没等新消息又接着动过手（顾问插话、重试、换进程后被唤醒），而那些改动没能记进快照。
       enum: [missing, incomplete, timeout, too_many_files, misaligned, git_error, head_moved, legacy, resumed]
       x-enum-varnames: [TurnUndoMissing, TurnUndoIncomplete, TurnUndoTimeout, TurnUndoTooManyFiles, TurnUndoMisaligned, TurnUndoGitError, TurnUndoHeadMoved, TurnUndoLegacy, TurnUndoResumed]
     TurnUndoAction:
