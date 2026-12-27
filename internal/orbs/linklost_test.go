@@ -82,6 +82,27 @@ func TestSlowStartRevivedOnce(t *testing.T) {
 	assert.Equal(t, before+1, drv.countOps("spawn"))
 }
 
+// 判断断线之后、真正拉起之前机器已经连着（自己连回来，或由另一次检查拉起并就绪）：不再拉起，正连着的 link 不被换掉。
+func TestReviveSkipsConnected(t *testing.T) {
+	drv := newFakeDriver()
+	h := newHarness(t, drv, nil, nil)
+	orb, _ := h.readyOrb(drv, "")
+	before := drv.countOps("spawn")
+	h.svc.mu.Lock()
+	gen := h.svc.linkUps[orb.ID]
+	h.svc.mu.Unlock()
+
+	require.NoError(t, h.svc.Revive(context.Background(), orb.ID))
+	assert.Equal(t, StateReady, h.waitState(orb.ID, StateReady, time.Second).State)
+	time.Sleep(200 * time.Millisecond)
+	assert.Equal(t, before, drv.countOps("spawn"))
+	assert.True(t, h.svc.Connected(orb.ID))
+	h.svc.mu.Lock()
+	defer h.svc.mu.Unlock()
+	assert.Equal(t, gen, h.svc.linkUps[orb.ID], "还是原来那条 link")
+	assert.False(t, h.svc.respawning[orb.ID], "没有拉起就不留标记，之后真的掉线照常处理")
+}
+
 // 只是断了一下网：orbd 在 linkGrace 内自己连回来，不重新拉起。
 func TestBriefDisconnectNotRevived(t *testing.T) {
 	ctx := context.Background()
