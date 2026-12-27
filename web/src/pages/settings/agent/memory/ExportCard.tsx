@@ -34,17 +34,14 @@ export function ExportCard(): ReactNode {
 					icon="download"
 					title={t("memoryPage.export.rowTitle")}
 					meta={
-						<span>
-							{t("memoryPage.export.hint")}{" "}
-							<a
-								href={MEMORY_DEPLOY_DOC_URL}
-								target="_blank"
-								rel="noopener"
-								className="text-accent-ink underline"
-							>
-								{t("memoryPage.export.backupDoc")}
-							</a>
-						</span>
+						<a
+							href={MEMORY_DEPLOY_DOC_URL}
+							target="_blank"
+							rel="noopener"
+							className="text-accent-ink underline"
+						>
+							{t("memoryPage.export.backupDoc")}
+						</a>
 					}
 					trailing={
 						<>

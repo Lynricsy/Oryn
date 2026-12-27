@@ -158,6 +158,8 @@ export function useMarkdownEmbeds({
 	entryId,
 	snapshotOnly,
 	libraryOnly,
+	libraryUrl,
+	compact,
 	text,
 	threadId,
 	threadCwd,
@@ -169,6 +171,9 @@ export function useMarkdownEmbeds({
 	snapshotOnly: boolean;
 	/** Space 协调者的回复（见 `EmbedEnv.libraryOnly`） */
 	libraryOnly: boolean;
+	/** 见 `EmbedEnv.libraryUrl`；要求引用稳定 */
+	libraryUrl?(target: string): string | undefined;
+	compact?: boolean;
 	text: string;
 	threadId: string;
 	threadCwd?: string;
@@ -198,6 +203,8 @@ export function useMarkdownEmbeds({
 				snapshots,
 				snapshotOnly,
 				libraryOnly,
+				libraryUrl,
+				compact,
 				atoms,
 				openArtifact,
 			}),
@@ -208,6 +215,8 @@ export function useMarkdownEmbeds({
 			snapshots,
 			snapshotOnly,
 			libraryOnly,
+			libraryUrl,
+			compact,
 			atoms,
 			openArtifact,
 		],
