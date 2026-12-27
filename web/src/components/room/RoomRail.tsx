@@ -327,7 +327,6 @@ function NowPane({
 	nameOf,
 	onTab,
 	onMember,
-	onMention,
 	replyTo,
 	cards,
 	waiting,
