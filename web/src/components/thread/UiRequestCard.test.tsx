@@ -309,6 +309,25 @@ describe("UiRequestCard：助手的确认卡（M19）", () => {
 		expect(container.querySelector("h3")?.textContent).toBe(base.title);
 	});
 
+	it("标题里没有对象名、说明只是复述标题时不再写一遍", () => {
+		const req = {
+			...base,
+			id: "cfm_same",
+			oryn: {
+				action: "update_profile",
+				targetLabel: "研究员",
+				card: {
+					kind: "update_profile",
+					object: "研究员",
+					facts: [{ key: "duties", value: "看告警" }],
+				},
+			},
+		};
+		card(req);
+		expect(screen.getByText("看告警")).toBeInTheDocument();
+		expect(screen.queryByTestId("confirm-card-line")).toBeNull();
+	});
+
 	it("结构化卡面：一句中文说明（时刻按本地时区）、原因、截止、键值与可折叠的详情", () => {
 		const at = Date.now() + 3_600_000;
 		const req = {
