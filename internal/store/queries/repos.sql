@@ -104,6 +104,11 @@ WHERE thread_id IN (sqlc.slice('thread_ids')) AND instr(file, '/') = 0
   AND (type = 'model_change' OR instr(payload, CAST('oryn-model-source' AS BLOB)) > 0)
 ORDER BY thread_id, seq;
 
+-- The agent each of these threads was started with (threads without one are left out).
+-- name: ListThreadAgents :many
+SELECT id, CAST(agent_role AS TEXT) AS agent FROM threads
+WHERE id IN (sqlc.slice('thread_ids')) AND agent_role <> '';
+
 -- Commits sampled from threads of the project (M10 thread_commits), most recently active thread first.
 -- name: ListSampledCommitThreads :many
 SELECT tc.sha, tc.thread_id, t.title

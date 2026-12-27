@@ -20887,7 +20887,7 @@ type ProjectRepoAnalysisCommit struct {
 	// Pull 标题里的 PR 编号
 	Pull *int `json:"pull,omitempty"`
 
-	// Role 提交那一刻线程正在用的 role（线程转录里的模型来源记录）；手动选的模型不算
+	// Role 提交是谁做的：派线程时指定了 agent 的是那个 agent；没有指定时是提交那一刻线程正在用的 role（线程转录里的模型来源记录），手动选的模型不算。
 	Role    *ProjectRepoRole `json:"role,omitempty"`
 	Sha     string           `json:"sha"`
 	Subject string           `json:"subject"`
@@ -21016,7 +21016,7 @@ type ProjectRepoCommit struct {
 	// Pull 标题里的 PR 编号
 	Pull *int `json:"pull,omitempty"`
 
-	// Role 提交那一刻线程正在用的 role（线程转录里的模型来源记录）；手动选的模型不算
+	// Role 提交是谁做的：派线程时指定了 agent 的是那个 agent；没有指定时是提交那一刻线程正在用的 role（线程转录里的模型来源记录），手动选的模型不算。
 	Role     *ProjectRepoRole `json:"role,omitempty"`
 	Sha      string           `json:"sha"`
 	ShortSha string           `json:"shortSha"`
@@ -21252,7 +21252,7 @@ type ProjectRepoPersonActivity struct {
 	// Name 作者名（其中一次的）
 	Name string `json:"name"`
 
-	// Role 提交那一刻线程正在用的 role（线程转录里的模型来源记录）；手动选的模型不算
+	// Role 提交是谁做的：派线程时指定了 agent 的是那个 agent；没有指定时是提交那一刻线程正在用的 role（线程转录里的模型来源记录），手动选的模型不算。
 	Role *ProjectRepoRole `json:"role,omitempty"`
 }
 
@@ -21332,8 +21332,11 @@ type ProjectRepoReleaseNotes struct {
 	URL *string `json:"url,omitempty"`
 }
 
-// ProjectRepoRole 提交那一刻线程正在用的 role（线程转录里的模型来源记录）；手动选的模型不算
+// ProjectRepoRole 提交是谁做的：派线程时指定了 agent 的是那个 agent；没有指定时是提交那一刻线程正在用的 role（线程转录里的模型来源记录），手动选的模型不算。
 type ProjectRepoRole struct {
+	// Agent 为 true 时 `role` 是 agent 名（如 `reviewer`），头像取 agent 的；否则省略
+	Agent *bool `json:"agent,omitempty"`
+
 	// Alias role 的配置是指向另一个 role 的别名时，那个 role
 	Alias *string `json:"alias,omitempty"`
 	Role  string  `json:"role"`
@@ -28425,7 +28428,7 @@ type GetProjectRepoActivityParams struct {
 	// Ref 分支、标签或提交 sha；缺省 = 仓库状态里的 `baseBranch`
 	Ref *RepoRefQuery `form:"ref,omitempty" json:"ref,omitempty"`
 
-	// Who `role:<role>` 或 `author:<小写邮箱>`；取自 `ProjectRepoPersonActivity.key`
+	// Who `agent:<agent>`、`role:<role>` 或 `author:<小写邮箱>`；取自 `ProjectRepoPersonActivity.key`
 	Who *RepoWhoQuery `form:"who,omitempty" json:"who,omitempty"`
 
 	// Tz IANA 时区名
@@ -28474,7 +28477,7 @@ type ListProjectRepoCommitsParams struct {
 	// Q 按空白切成词，标题、作者、线程标题、role、`#编号`、sha（至少 4 位）里都要找得到，不分大小写
 	Q *string `form:"q,omitempty" json:"q,omitempty"`
 
-	// Who `role:<role>` 或 `author:<小写邮箱>`；取自 `ProjectRepoPersonActivity.key`
+	// Who `agent:<agent>`、`role:<role>` 或 `author:<小写邮箱>`；取自 `ProjectRepoPersonActivity.key`
 	Who *RepoWhoQuery `form:"who,omitempty" json:"who,omitempty"`
 
 	// Stats 带上每个提交的改动大小（`stat`）；算过的存在镜像目录里，不重算

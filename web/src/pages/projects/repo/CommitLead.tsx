@@ -1,13 +1,17 @@
 /**
  * 提交最前面的图，以及「谁做的」：
- * - 知道是哪个 role 时是 role 的头像，提交类型缩在角上；
+ * - 知道是哪个 agent 或 role 时是它的头像，提交类型缩在角上；
  * - 只有作者时是提交类型的小瓷片，作者头像缩在角上（满屏同一张脸分不出轻重）；
  * - 标题里认不出类型时直接放作者头像。
  */
 import { useQueries } from "@tanstack/react-query";
 import { type ReactNode, useCallback } from "react";
 import type { Schemas } from "../../../api/client";
-import { useRoleIdentities } from "../../../api/identity-queries";
+import {
+	agentFace,
+	useAgentAvatars,
+	useRoleIdentities,
+} from "../../../api/identity-queries";
 import { type RepoCommit, repoAvatarsQuery } from "../../../api/repo-queries";
 import { useRoleAvatar } from "../../../components/composer/RoleTrack";
 import { Avatar, TitleGlyph } from "../../../components/ui/data";
@@ -66,6 +70,14 @@ export function commitHeading(
 	};
 }
 
+/** 是谁做的，归到一起用的键；与服务端 `personKey` 相同。 */
+export const personKey = (
+	c: Pick<LeadCommit, "role" | "authorEmail" | "authorName">,
+): string =>
+	c.role
+		? `${c.role.agent ? "agent" : "role"}:${c.role.role}`
+		: `author:${(c.authorEmail || c.authorName).toLowerCase()}`;
+
 /** 一次列表里至多问几位作者的 GitHub 头像 */
 const AUTHORS_MAX = 6;
 
@@ -93,15 +105,23 @@ export function useAuthorAvatars(
 		githubAvatarUrl(email, size * 2) ?? urls.get(email.toLowerCase());
 }
 
-/** role 的名字与头像：自己没设头像时看它指向的别名；两者都没有时是默认 Agent 身份。 */
+/** 谁做的（agent 或 role）的名字与头像。agent 与线程列表同一份；role 自己没设头像时看它指向的别名；两者都没有时是默认 Agent 身份。 */
 export function useRoleFace(): (role: Role) => {
 	name: string;
 	avatar: ReturnType<ReturnType<typeof useRoleAvatar>>;
 } {
 	const avatarOf = useRoleAvatar();
 	const roles = useRoleIdentities().data?.roles;
+	const agents = useAgentAvatars().data;
 	return useCallback(
 		(r) => {
+			if (r.agent) {
+				const own = agentFace(agents, r.role);
+				return {
+					name: r.role,
+					avatar: { identity: own.face, of: "agent", glyph: own.glyph },
+				};
+			}
 			const own = avatarOf(r.role);
 			const avatar = own.of === "agent" && r.alias ? avatarOf(r.alias) : own;
 			const name =
@@ -111,7 +131,7 @@ export function useRoleFace(): (role: Role) => {
 					: r.role);
 			return { name: roleLabel({ id: r.role, name }), avatar };
 		},
-		[avatarOf, roles],
+		[avatarOf, roles, agents],
 	);
 }
 
