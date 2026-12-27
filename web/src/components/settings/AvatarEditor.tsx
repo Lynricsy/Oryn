@@ -33,6 +33,7 @@ export function AvatarEditor({
 	resetLabel,
 	characters = false,
 	onCharacterGone,
+	defaultCharacter,
 }: {
 	value: Avatar | undefined;
 	/** `{}` = 清除；返回是否保存成功 */
@@ -44,6 +45,8 @@ export function AvatarEditor({
 	characters?: boolean;
 	/** 选着的角色在这里被删掉了 */
 	onCharacterGone?: (id: string) => void;
+	/** 没设过时读出来的角色：显示的就是它时，不能再恢复默认 */
+	defaultCharacter?: string | undefined;
 }): ReactNode {
 	const { t } = useTranslation();
 	const [custom, setCustom] = useState("");
@@ -66,9 +69,9 @@ export function AvatarEditor({
 			sourceRef.current?.release();
 		};
 	}, []);
-	const isSet = Boolean(
-		value?.avatarIcon || value?.avatarImage || value?.avatarCharacter,
-	);
+	const isSet = value?.avatarCharacter
+		? value.avatarCharacter !== defaultCharacter
+		: Boolean(value?.avatarIcon || value?.avatarImage);
 
 	const onFile = (e: ChangeEvent<HTMLInputElement>) => {
 		const file = e.target.files?.[0];
