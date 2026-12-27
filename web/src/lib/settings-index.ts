@@ -140,7 +140,7 @@ export const SETTINGS_ROWS = [
 		id: "new-thread-target",
 		page: "input",
 		labelKey: "identity.newThreadTitle",
-		keywords: "新对话 默认 bot 助手 new thread default",
+		keywords: "新对话默认对象 bot 助手 new thread default target",
 	},
 	{
 		id: "shortcuts",
@@ -341,7 +341,7 @@ export const SETTINGS_ROWS = [
 		id: "agent-identity",
 		page: "agent-models",
 		labelKey: "identity.agentTitle",
-		keywords: "身份 头像 名字 identity avatar name",
+		keywords: "默认 agent 身份 头像 名字 default agent identity avatar name",
 	},
 	{
 		id: "default-thinking",
@@ -359,7 +359,7 @@ export const SETTINGS_ROWS = [
 		id: "other-roles",
 		page: "agent-models",
 		labelKey: "agentPages.roles.othersTitle",
-		keywords: "角色 模型 role model",
+		keywords: "其他角色 模型 other roles model",
 	},
 	{
 		id: "provider-models",

@@ -15,10 +15,7 @@ import {
 	useDeleteBotSkill,
 } from "../../api/bot-queries";
 import { Markdown } from "../../components/markdown/Markdown";
-import {
-	EmptyPanel,
-	GroupNote,
-} from "../../components/settings/agent-config-ui";
+import { EmptyPanel } from "../../components/settings/agent-config-ui";
 import { Badge } from "../../components/ui/data";
 import {
 	Button,
@@ -62,7 +59,11 @@ export function BotSkillsCard({ botId }: { botId: string }): ReactNode {
 	const [viewing, setViewing] = useState<string | null>(null);
 	const [deleting, setDeleting] = useState<string | null>(null);
 	return (
-		<Group title={t("botSkills.title")} action={q.isFetching && <Spinner />}>
+		<Group
+			title={t("botSkills.title")}
+			tip={t("botSkills.hint")}
+			action={q.isFetching && <Spinner />}
+		>
 			<div data-testid="bot-skills" className="contents">
 				<QueryState
 					query={q}
@@ -118,7 +119,6 @@ export function BotSkillsCard({ botId }: { botId: string }): ReactNode {
 					)}
 				</QueryState>
 			</div>
-			<GroupNote>{t("botSkills.hint")}</GroupNote>
 			{viewing && (
 				<SkillDialog
 					botId={botId}
