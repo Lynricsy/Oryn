@@ -122,6 +122,25 @@ describe("连续审阅", () => {
 		await waitFor(() => expect(rows()).toHaveTextContent('"a.ts"'));
 	});
 
+	it("一个文件左右滑不带动别的文件；收起再展开还在原处", async () => {
+		show([group("主仓库", [file("a.ts"), file("b.ts")])]);
+		await waitFor(() => expect(rows()).toHaveTextContent('"b.ts"'));
+		const lane = (path: string) =>
+			[...rows().querySelectorAll<HTMLElement>("[data-stack-lane]")].find((e) =>
+				e.dataset.stackLane?.endsWith(`\0${path}`),
+			) as HTMLElement;
+		const slide = lane("a.ts");
+		expect(slide).toHaveTextContent('"a.ts"');
+		expect(slide).not.toHaveTextContent('"b.ts"');
+		slide.scrollLeft = 120;
+		fireEvent.scroll(slide);
+		expect(lane("b.ts").scrollLeft).toBe(0);
+		fireEvent.click(head("a.ts"));
+		await waitFor(() => expect(lane("a.ts")).toBeUndefined());
+		fireEvent.click(head("a.ts"));
+		await waitFor(() => expect(lane("a.ts").scrollLeft).toBe(120));
+	});
+
 	it("代码里的尖括号原样显示，不当成标签", async () => {
 		show([group("主仓库", [file("a.ts")])]);
 		await waitFor(() => expect(rows()).toHaveTextContent("const <new> ="));

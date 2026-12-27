@@ -3,7 +3,11 @@
  * 文件头吸顶、能单独收起；锁文件、生成的文件和改动太多的先收着。展开上下文、上面的文件加载完时阅读位置不动。
  * 数据由 `DiffSource` 给（本轮快照、某个提交……），这里只读。
  */
-import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
+import {
+	defaultRangeExtractor,
+	useVirtualizer,
+	type VirtualItem,
+} from "@tanstack/react-virtual";
 import {
 	type ReactNode,
 	useCallback,
@@ -67,6 +71,7 @@ import {
 	useRowPx,
 	widestLine,
 } from "./FileDiff";
+import { FileLane } from "./FileLane";
 import {
 	DIFF_CONTEXT,
 	DIFF_CONTEXT_MAX,
@@ -123,6 +128,8 @@ const NO_LINES: PatchParts["lines"] = [];
 interface Loaded {
 	diff: GitFileDiff;
 	parts: PatchParts | null;
+	/** 最长一行占几个字宽 */
+	columns: number;
 	context: number;
 }
 
@@ -159,15 +166,14 @@ function useStackDiffs(files: readonly StackFile[]) {
 		f.group.source
 			.load(f.file, ctl.signal, context === DIFF_CONTEXT ? undefined : context)
 			.then(
-				(diff) =>
-					settle({
-						diff,
-						parts:
-							diff.kind === "text" && diff.patch !== ""
-								? patchModel(diff.patch)
-								: null,
-						context,
-					}),
+				(diff) => {
+					const parts =
+						diff.kind === "text" && diff.patch !== ""
+							? patchModel(diff.patch)
+							: null;
+					const columns = parts ? widestLine(shownLines(parts)).columns : 0;
+					settle({ diff, parts, columns, context });
+				},
 				(error) => {
 					if (ctl.signal.aborted && isAbort(error)) return;
 					const { state, t } = latest.current;
@@ -688,15 +694,15 @@ export function DiffStack({
 		[ctxRef],
 	);
 
-	// 单栏的宽度按取到的内容里最长的一行定，横向滚动时不跳
-	const columns = useMemo(() => {
-		if (split) return 0;
-		let most = 0;
-		for (const s of state.values())
-			if ("parts" in s && s.parts)
-				most = Math.max(most, widestLine(shownLines(s.parts)).columns);
-		return most;
-	}, [state, split]);
+	/** 单栏时这个文件最长一行要多宽；并排时折行，不横向滚动 */
+	const wideOf = (f: number): string | undefined => {
+		const s = files[f] && state.get(files[f].key);
+		return !split && s && "parts" in s && s.parts
+			? `${s.columns + gutterCh + 2}ch`
+			: undefined;
+	};
+	/** 各文件横向滑到哪了 */
+	const offsets = useRef(new Map<string, number>());
 
 	const batch = { left: WORD_DIFF_BATCH_CELLS, deferred: false };
 	const [, again] = useState(0);
@@ -926,6 +932,121 @@ export function DiffStack({
 		</nav>
 	);
 
+	/** 文件头放在整页里（要吸顶），代码按文件分到各自能左右滑的一层 */
+	const stacked: (
+		| { head: VirtualItem }
+		| { f: number; top: number; height: number; items: VirtualItem[] }
+	)[] = [];
+	for (const v of items) {
+		const r = rows[v.index];
+		if (!r) continue;
+		if (r.kind === "head") {
+			stacked.push({ head: v });
+			continue;
+		}
+		const last = stacked.at(-1);
+		if (last && "f" in last && last.f === r.f) {
+			last.items.push(v);
+			continue;
+		}
+		const top = measured[(heads[r.f] ?? 0) + 1]?.start ?? v.start;
+		const next = heads[r.f + 1];
+		const end =
+			next === undefined
+				? virtualizer.getTotalSize()
+				: (measured[next]?.start ?? v.end);
+		stacked.push({ f: r.f, top, height: end - top, items: [v] });
+	}
+	const headRow = (v: VirtualItem) => {
+		const r = rows[v.index];
+		if (!r) return null;
+		const pinned = v.index === stuck.current;
+		const place = pinned
+			? undefined
+			: {
+					position: "absolute" as const,
+					top: 0,
+					left: 0,
+					transform: `translateY(${v.start}px)`,
+				};
+
+		return (
+			<div
+				key={v.key}
+				data-index={v.index}
+				data-stack-head={files[r.f]?.file.path}
+				className={pinned ? "sticky top-0 z-10" : "z-[11]"}
+				style={{ ...place, width: "100%", height: HEAD_PX }}
+			>
+				{head(r.f)}
+			</div>
+		);
+	};
+	const codeRow = (v: VirtualItem, from: number) => {
+		const r = rows[v.index];
+		if (!r || r.kind === "head") return null;
+		const place = {
+			position: "absolute" as const,
+			top: 0,
+			left: 0,
+			transform: `translateY(${v.start - from}px)`,
+		};
+		if (r.kind === "gap" || r.kind === "note")
+			return (
+				<div
+					key={v.key}
+					data-index={v.index}
+					data-stack-note={r.kind === "note" ? r.note : undefined}
+					style={{ ...place, width: "100%", height: v.size }}
+				>
+					{r.kind === "gap"
+						? gap(r, rows[v.index - 1]?.kind === "head")
+						: note(r)}
+				</div>
+			);
+		const here = mark !== null && keys[v.index] === mark ? "" : undefined;
+		if (r.kind === "pair")
+			return (
+				<div
+					key={v.key}
+					ref={virtualizer.measureElement}
+					data-index={v.index}
+					data-f={r.f}
+					data-here={here}
+					className="tv-diff-pair"
+					style={{
+						...place,
+						width: "100%",
+						minHeight: rowPx,
+						lineHeight: `${rowPx}px`,
+					}}
+				>
+					{cell(r.f, r.left, "old")}
+					{cell(r.f, r.right, "new")}
+				</div>
+			);
+		const kind = lineOf(r.f, r.row)?.kind;
+		return (
+			<div
+				key={v.key}
+				data-index={v.index}
+				data-f={r.f}
+				data-row={r.row}
+				data-here={here}
+				data-gutter={gutter(r.f, r.row)}
+				data-ctx-touch=""
+				className={`tv-stack-row${tint(kind)}`}
+				style={{
+					...place,
+					width: "100%",
+					height: rowPx,
+					lineHeight: `${rowPx}px`,
+				}}
+				// biome-ignore lint/security/noDangerouslySetInnerHtml: 着色输出，原文已转义
+				dangerouslySetInnerHTML={{ __html: code(r.f, r.row) }}
+			/>
+		);
+	};
 	const anyOpen = bodies.some((b) => b.state !== "folded");
 	const jumps = (
 		<>
@@ -1045,7 +1166,7 @@ export function DiffStack({
 						ref={scrollHost}
 						data-diff-scroll=""
 						hidden={files.length === 0}
-						className="relative h-full overflow-auto [overflow-anchor:none]"
+						className="relative h-full overflow-y-auto overflow-x-hidden [overflow-anchor:none]"
 						style={{ ["--stack-w" as string]: `${width}px` }}
 					>
 						<div
@@ -1059,9 +1180,6 @@ export function DiffStack({
 							className={`tv-card tv-diff tv-stack${split ? " tv-diff--split" : ""}`}
 							style={{
 								height: virtualizer.getTotalSize(),
-								minWidth: split
-									? "100%"
-									: `max(100%, ${columns + gutterCh + 2}ch)`,
 								["--gutter" as string]: `${gutterCh}ch`,
 							}}
 							onPointerDown={
@@ -1078,87 +1196,22 @@ export function DiffStack({
 									: undefined
 							}
 						>
-							{items.map((v) => {
-								const r = rows[v.index];
-								if (!r) return null;
-								const pinned = v.index === stuck.current;
-								const place = pinned
-									? undefined
-									: {
-											position: "absolute" as const,
-											top: 0,
-											left: 0,
-											transform: `translateY(${v.start}px)`,
-										};
-								if (r.kind === "head")
-									return (
-										<div
-											key={v.key}
-											data-index={v.index}
-											data-stack-head={files[r.f]?.file.path}
-											className={pinned ? "sticky top-0 z-10" : "z-[11]"}
-											style={{ ...place, width: "100%", height: HEAD_PX }}
-										>
-											{head(r.f)}
-										</div>
-									);
-								if (r.kind === "gap" || r.kind === "note")
-									return (
-										<div
-											key={v.key}
-											data-index={v.index}
-											data-stack-note={r.kind === "note" ? r.note : undefined}
-											style={{ ...place, width: "100%", height: v.size }}
-										>
-											{r.kind === "gap"
-												? gap(r, rows[v.index - 1]?.kind === "head")
-												: note(r)}
-										</div>
-									);
-								const here =
-									mark !== null && keys[v.index] === mark ? "" : undefined;
-								if (r.kind === "pair")
-									return (
-										<div
-											key={v.key}
-											ref={virtualizer.measureElement}
-											data-index={v.index}
-											data-f={r.f}
-											data-here={here}
-											className="tv-diff-pair"
-											style={{
-												...place,
-												width: "100%",
-												minHeight: rowPx,
-												lineHeight: `${rowPx}px`,
-											}}
-										>
-											{cell(r.f, r.left, "old")}
-											{cell(r.f, r.right, "new")}
-										</div>
-									);
-								const kind = lineOf(r.f, r.row)?.kind;
-								return (
-									<div
-										key={v.key}
-										data-index={v.index}
-										data-f={r.f}
-										data-row={r.row}
-										data-here={here}
-										data-gutter={gutter(r.f, r.row)}
-										data-ctx-touch=""
-										className={`tv-stack-row${tint(kind)}`}
-										style={{
-											...place,
-											width: "100%",
-											height: rowPx,
-											lineHeight: `${rowPx}px`,
-										}}
-										// biome-ignore lint/security/noDangerouslySetInnerHtml: 着色输出，原文已转义
-										dangerouslySetInnerHTML={{ __html: code(r.f, r.row) }}
-									/>
-								);
-							})}
+							{stacked.map((g) =>
+								"head" in g ? (
+									headRow(g.head)
+								) : (
+									<FileLane
+										key={files[g.f]?.key}
+										name={files[g.f]?.key ?? ""}
+										top={g.top}
+										height={g.height}
+										content={wideOf(g.f)}
+										offsets={offsets.current}
+									>
+										{g.items.map((v) => codeRow(v, g.top))}
+									</FileLane>
+								),
+							)}
 						</div>
 						{groups.some((g) => g.truncated) && (
 							<p className="sticky left-0 w-[var(--stack-w)] px-4 py-3 text-muted text-xs">
