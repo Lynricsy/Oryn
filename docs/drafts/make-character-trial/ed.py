@@ -1,0 +1,6 @@
+from run import *
+K="Keep the same canvas, position, scale, line art and shading. Everything else stays fully transparent with crisp clean alpha edges, no glow, no text."
+o=dict(model='sunburst',size='1536x1024',quality='medium',background='transparent',output_format='png')
+many([('ribbon',"Image 1 is one paint layer of a character: a knitted scarf. Recolour it to a warm brick red. Change nothing but the colour. "+K,['otter/layers/ribbon.png'],'otter2/layers/ribbon.png',o),
+('ears',"Image 1 is one paint layer of a character: two small round otter ears. Make both ears about 40 percent larger, growing upwards and outwards, their inner bases staying at the same place. "+K,['otter/layers/ears.png'],'otter2/layers/ears.png',o),
+('wave',"Image 1 is a finished character, image 2 is its resting arms layer. Output ONLY one raised waving arm on the viewer's right side as a separated paint layer: the shoulder starts at the same place as in image 1, a short chubby chestnut-brown FURRY arm bends up and ends in a small rounded chestnut-brown furry otter paw with four short stubby toes and small darker pads, palm beside the cheek. The paw has exactly the same brown fur as the paws in image 2. No human hand, no bare skin, no pink or beige fingers. No torso, no head, nothing else. "+K,['otter/base.png','otter/layers/arms.png'],'otter2/layers/wave.png',o)],3)
