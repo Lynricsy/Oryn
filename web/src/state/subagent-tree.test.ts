@@ -255,6 +255,14 @@ describe("行的进度与只剩存档的原因", () => {
 						modelRole: "smol",
 						resolvedModel: "anthropic/claude-haiku",
 						toolCount: 3,
+						cost: "0.2",
+						toolsBudget: 9,
+						// Core 给的是新的在前
+						recentTools: [
+							{ tool: "bash", args: "bun test", isError: true, endMs: 2 },
+							{ tool: "read", args: "a.ts", intent: "看\n入口", endMs: 1 },
+							{ args: "没有工具名" },
+						],
 					},
 				},
 			],
@@ -266,6 +274,11 @@ describe("行的进度与只剩存档的原因", () => {
 				status: "running",
 				modelRole: "smol",
 				resolvedModel: "anthropic/claude-haiku",
+				toolCount: 3,
+				recent: [
+					{ tool: "read", args: "a.ts", intent: "看 入口", failed: false },
+					{ tool: "bash", args: "bun test", failed: true },
+				],
 			},
 			undefined,
 		]);

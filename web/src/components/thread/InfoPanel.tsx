@@ -202,7 +202,7 @@ function FaultLine({
 	children?: ReactNode;
 }) {
 	return (
-		<div className="flex h-9 items-center gap-2 px-3 text-[0.8125rem]">
+		<div className="flex min-h-9 items-center gap-2 px-3 py-1.5 text-[0.8125rem] leading-[1.125rem]">
 			{mark === "pending" ? (
 				<span className="inline-flex w-3 shrink-0 justify-center text-faint">
 					<Spinner size={12} />
@@ -214,7 +214,7 @@ function FaultLine({
 				/>
 			)}
 			{/* 重启的进度与结果由读屏播报 */}
-			<span role="status" title={title} className="min-w-0 flex-1 truncate">
+			<span role="status" title={title} className="line-clamp-2 min-w-0 flex-1">
 				{message}
 			</span>
 			{children && (
@@ -1055,6 +1055,7 @@ function OrbSection({ threadId }: { threadId: string }) {
 									base="text-accent"
 								/>
 								<MiniMeter
+									minor
 									label={t("panel.memory")}
 									value={`${(last.memUsedMB / 1024).toFixed(1)}/${formatMemoryMB(last.memLimitMB)}`}
 									values={memValues}
@@ -1165,6 +1166,7 @@ function MiniMeter({
 	max,
 	tone,
 	base,
+	minor = false,
 }: {
 	label: string;
 	value: string;
@@ -1172,11 +1174,15 @@ function MiniMeter({
 	max: number | undefined;
 	tone: ReturnType<typeof thresholdTone>;
 	base: string;
+	/** 栏窄时先收起 */
+	minor?: boolean;
 }): ReactNode {
 	const color =
 		tone === "err" ? "text-err" : tone === "warn" ? "text-warn" : base;
 	return (
-		<span className="hidden w-[5.375rem] shrink-0 @[18.75rem]:block">
+		<span
+			className={`hidden w-[5.375rem] shrink-0 ${minor ? "@[22rem]:block" : "@[18.75rem]:block"}`}
+		>
 			<span className="flex items-baseline justify-between gap-1 whitespace-nowrap">
 				<span className="text-faint text-2xs">{label}</span>
 				<span className="font-semibold text-fg text-xs tabular-nums">
