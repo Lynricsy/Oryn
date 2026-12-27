@@ -51,6 +51,7 @@ import { NotFoundPage } from "../components/layout/NotFoundPage";
 import { useNativePage } from "../components/layout/PageHeader";
 import { withChecks } from "../components/review/check-rows";
 import { isReviewAsk, ReviewAsk } from "../components/review/ReviewAsk";
+import { ReviewBroke } from "../components/review/ReviewBroke";
 import { ReviewLines } from "../components/review/ReviewLines";
 import { ThreadFileCommands } from "../components/search/ThreadFileCommands";
 import { OwnerQuestions } from "../components/space/OwnerQuestions";
@@ -1316,6 +1317,7 @@ export function ThreadScreen({
 											threadId={threadId}
 										/>
 									)}
+									{!firstUi && <ReviewBroke threadId={threadId} />}
 									<DockAside
 										key={`aside:${threadId}`}
 										crowded={deciding || (collapsible && !line)}
