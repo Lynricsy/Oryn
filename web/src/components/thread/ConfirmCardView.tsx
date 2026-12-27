@@ -12,9 +12,14 @@ import {
 	describeCard,
 	describeFact,
 } from "../../lib/confirm-card";
-import { formatBytes, formatDateTime } from "../../lib/format";
+import {
+	formatBytes,
+	formatDateTime,
+	formatShortDateTime,
+} from "../../lib/format";
 import { DiffBlock, ShowAllLines, useLiveNow } from "../../tool-render/parts";
 import "../../tool-render/tool-render.css";
+import { InfoTip } from "../ui/InfoTip";
 import { Icon } from "../ui/icons";
 import { ApprovalParams, type Params } from "./ApprovalParams";
 
@@ -95,7 +100,7 @@ export function ConfirmCardView({
 							expired
 								? "assistant.card.deadlinePassed"
 								: "assistant.card.deadline",
-							{ time: formatDateTime(card.deadline) },
+							{ time: formatShortDateTime(card.deadline) },
 						)}
 					</span>
 				</p>
@@ -121,7 +126,9 @@ export function ConfirmCardView({
 						<span className="font-mono text-fg">{diff.path}</span>
 						{diff.created && <span>{t("assistant.card.diff.created")}</span>}
 						{diff.deleted && <span>{t("assistant.card.diff.deleted")}</span>}
-						<span>{t("assistant.card.diff.redacted")}</span>
+						<InfoTip label={t("ui.tipOf", { name: diff.path })}>
+							{t("assistant.card.diff.redacted")}
+						</InfoTip>
 					</p>
 					{diff.omitted ? (
 						<p className="m-0 text-muted text-xs">

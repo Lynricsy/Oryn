@@ -7,7 +7,7 @@ import {
 	within,
 } from "@testing-library/react";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
-import { formatDateTime } from "../../lib/format";
+import { formatDateTime, formatShortDateTime } from "../../lib/format";
 import type { ExtensionUiRequest } from "../../omp/types";
 import { sendAskAnswer } from "../../state/ask-send";
 import { getThreadStore, resetThreadStores } from "../../state/stores";
@@ -354,10 +354,10 @@ describe("UiRequestCard：助手的确认卡（M19）", () => {
 			`新建定时「检查备份」，${formatDateTime(at)} 运行一次`,
 		);
 		expect(screen.getByTestId("confirm-card-reason")).toHaveTextContent(
-			"这一轮不是你发起的",
+			"这一轮是自动发起的",
 		);
 		expect(screen.getByTestId("confirm-card-deadline")).toHaveTextContent(
-			`${formatDateTime(at)} 前批准才有效`,
+			`${formatShortDateTime(at)} 前批准有效`,
 		);
 		expect(container.querySelector("dd")).toHaveTextContent("在这个对话里运行");
 		const details = screen.getByTestId("confirm-card-details");
@@ -452,7 +452,9 @@ describe("UiRequestCard：助手的确认卡（M19）", () => {
 		expect(screen.getByRole("heading")).toHaveTextContent("mcp.json");
 		expect(screen.queryByTestId("confirm-card-line")).toBeNull();
 		const diff = screen.getByTestId("confirm-card-diff");
-		expect(diff).toHaveTextContent("密钥类的值已打码");
+		expect(
+			within(diff).getByRole("button", { name: "「mcp.json」的说明" }),
+		).toBeInTheDocument();
 		expect(diff).toHaveTextContent('"token": "*** （已更改）"');
 	});
 });

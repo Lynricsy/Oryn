@@ -393,12 +393,12 @@
 		"openToAnswer": "You can’t answer this request here. Open the thread to respond.",
 		"exitCode": "exit code {{code}}",
 		"cause": {
-			"image_pull_denied": "Pulling the environment image was denied: it doesn't exist or access is missing",
+			"image_pull_denied": "Can't pull the environment image. Check its name and access",
 			"image_missing": "The environment image or snapshot wasn't found",
 			"provider_command": "A container runtime command failed",
 			"orb_connect_timeout": "The environment started but never connected back",
 			"fork_failed": "Copying the environment for the fork failed",
-			"dir_not_served": "Directory unavailable: it isn't an absolute path on that machine, or the runner doesn't allow it",
+			"dir_not_served": "Directory unavailable. Use an absolute path the runner allows",
 			"invalid_params": "The agent was started with invalid parameters",
 			"agent_start_timeout": "The agent timed out while starting",
 			"agent_start_failed": "The agent couldn't start",
@@ -459,8 +459,7 @@
 			"count_one": "{{count}}",
 			"count_other": "{{count}}",
 			"each": "One by one",
-			"all_one": "See all {{count}}",
-			"all_other": "See all {{count}}",
+			"all": "See all",
 			"review": "Review and decide"
 		},
 		"quick": {
@@ -2094,6 +2093,7 @@
 		"timeLeft": "{{s}}s",
 		"gate": {
 			"head": "Needs your approval",
+			"wants": "Wants to act outside Oryn: {{what}}",
 			"waitedLabel": "Waiting",
 			"waitedJustNow": "Just now",
 			"internal": "internal",
@@ -2115,7 +2115,7 @@
 			"warning": {
 				"irreversible": "Can't be undone",
 				"account_security": "Changes sign-in or security settings",
-				"shares_outside": "Shares data outside the conversation",
+				"shares_outside": "Will share data outside the conversation",
 				"over_quota": "Over limit",
 				"over_quota_kind": "Over limit: {{quota}}"
 			},
@@ -3285,7 +3285,7 @@
 		"alreadyInitializedTitle": "This Oryn is already set up",
 		"alreadyInitialized": "Sign in instead. If neither your passkey nor your password works, choose “Use a recovery code” on the sign-in page.",
 		"alreadySetUpTitle": "You're signed in",
-		"codesGone": "Recovery codes are shown only once, when they're created, and can't be shown again. If you didn't save them, create a new set; the old codes stop working right away.",
+		"codesGone": "Didn't save your recovery codes? Create new ones; the old ones stop working right away",
 		"enter": "Open Oryn",
 		"regenerateCodes": "Create new recovery codes"
 	},
@@ -3347,7 +3347,7 @@
 		"invalid_target": "The target isn't a work thread",
 		"runner_offline": "The runner is offline. Open Oryn on that computer, or run orbd run --runner there again, then retry.",
 		"runner_unsupported": "Runners don't support this (freeze, stop, delete, snapshot, fork with environment)",
-		"dir_not_served": "Directory unavailable: it isn't an absolute path on that machine, or the runner doesn't allow it",
+		"dir_not_served": "Directory unavailable. Use an absolute path the runner allows",
 		"thread_required": "File and change requests on a runner need a thread",
 		"omfg_in_progress": "Another /omfg is still running in this thread. Finish or cancel it, then try again.",
 		"box_not_found": "This box no longer exists",
@@ -3448,8 +3448,8 @@
 		"alreadyApproved": "This pairing was already approved",
 		"approve": "Approve",
 		"approved": "Approved — the device will finish pairing shortly.",
-		"code": "Pairing code",
-		"hint": "Type the 8-character code shown on the CLI or app, check the device details, then approve.",
+		"code": "8-character pairing code",
+		"placeholder": "Code from the CLI or app",
 		"loginFirst": "Sign in first to approve a device."
 	},
 	"settings": {
@@ -4012,8 +4012,7 @@
 		"defaultOrbType": "Default orb type",
 		"defaultProvider": "Default node",
 		"deleteConfirm": "Delete project {{name}}?",
-		"description": "Description",
-		"descriptionHint": "One line shown on the projects overview and project home (up to 200 characters).",
+		"description": "Short description",
 		"empty": "No projects yet.",
 		"gitAuthorEmail": "Commit author email (override)",
 		"gitAuthorName": "Commit author name (override)",
@@ -4699,7 +4698,7 @@
 				"empty": "Nothing has been written yet.",
 				"forgetTitle": "Forget source",
 				"forgetConfirm": "Forget",
-				"forgetBody": "Delete all {{n}} chunks that “{{name}}” wrote to assistant memory. They can't be recovered. Affected topics aren't injected until they've been refreshed. A work thread and its forks stay out of assistant memory from now on; project memory is unaffected.",
+				"forgetBody": "Delete all {{n}} chunks that “{{name}}” wrote to assistant memory. They can't be recovered. Topics that used it are rebuilt, and the assistant doesn't use them until that's done. A work thread and its forks stay out of assistant memory from now on; project memory is unaffected.",
 				"missing": "Thread deleted",
 				"kind": {
 					"conv": "Assistant conversation",
@@ -5504,8 +5503,8 @@
 			"notFound": "{{script}} calls {{command}}, which isn't installed",
 			"notFoundAny": "{{script}} calls a command that isn't installed",
 			"notFoundHint": "Install it earlier in the script, or make sure it's on PATH.",
-			"package": "{{script}} installs {{pkg}}, which isn't in the package sources",
-			"packageHint": "Check the package name and version exist for this system (run apt-get update first for apt), or install it another way.",
+			"package": "{{pkg}} in {{script}} can't be found",
+			"packageHint": "Check the package name and version. For apt, run apt-get update first",
 			"permission": "{{script}} hit a permission error",
 			"permissionHint": "Make sure the script is executable (chmod +x) and the directories it writes to are writable.",
 			"network": "{{script}} couldn't reach the network",
@@ -6881,7 +6880,7 @@
 			"provider": "Node",
 			"created": "Created",
 			"alwaysOn": "Always on",
-			"footnote": "Files and data stay on the machine between deploys and restarts."
+			"footnote": "Files and data survive deploys and restarts"
 		},
 		"usage": {
 			"title": "Last 21 days",
@@ -7001,7 +7000,7 @@
 		"open": {
 			"loading": "Opening the published page",
 			"gone": "This page is no longer online",
-			"goneHint": "It was unpublished, or the link is wrong.",
+			"goneHint": "It may have been unpublished, or the link is wrong",
 			"failed": "Couldn't open this page right now",
 			"retry": "Retry"
 		},
@@ -7160,7 +7159,7 @@
 			"clearFilters": "Clear filters",
 			"trash": "Recently deleted",
 			"trashLink": "Recently deleted {{n}}",
-			"trashHint": "Deleted artifacts stay here for {{days}} days, then they're removed for good.",
+			"trashHint": "Deleted for good after {{days}} days",
 			"trashEmpty": "Nothing deleted recently",
 			"daysLeft_one": "{{count}} day left",
 			"daysLeft_other": "{{count}} days left",
@@ -8446,7 +8445,8 @@
 			"title": "Budget",
 			"viewUsage": "View usage",
 			"enabled": "Budget alerts",
-			"enabledHint": "Reminds you when spending passes the warning line or a reminder amount: notification center, push, and channels with “Budget alert” checked under Notifications. It does not stop running threads or block new messages.",
+			"enabledHint": "Only reminds you; threads keep running",
+			"enabledWhere": "Goes to the notification center, push, and channels with “Budget alert” checked",
 			"limit": {
 				"day": "Daily reminder",
 				"month": "Monthly reminder",
@@ -8458,13 +8458,12 @@
 				"month": "{{spent}} spent this month"
 			},
 			"warnPct": "Warning line",
-			"warnHint": "Remind once early when spending reaches this share of the amount; 0 = only when it is passed.",
+			"warnHint": "Reminds you once early, at this share of the amount",
 			"warnPctField": "Warning line (%)",
 			"warnInvalid": "Enter a whole number from 0 to 99.",
 			"timezoneInvalid": "Unknown time zone. Use a name like Asia/Shanghai.",
-			"warnZero": "0–99; 0 = only when passed",
-			"timezone": "Time zone",
-			"timezoneHint": "Days and months are split in this time zone.",
+			"warnZero": "0–99; 0 reminds only when passed",
+			"timezone": "Reporting time zone",
 			"timezoneField": "IANA name, e.g. Asia/Shanghai",
 			"optional": "Optional",
 			"dialogTitle": "Edit budget",
@@ -9261,19 +9260,19 @@
 				"repeatTz": ", repeating {{repeat}} ({{tz}})"
 			},
 			"reason": {
-				"unattended": "You didn't start this turn (a schedule, report or other automatic turn), so it asks first.",
+				"unattended": "This turn started on its own, so it asks first",
 				"deletion": "Deleted things can't be recovered.",
 				"force_close": "This is your item and it still has open linked work; the bot wants to force-close it.",
 				"cancel_owner_item": "You created this item; the bot wants to cancel it.",
 				"reopen_owner_canceled": "You canceled this item; the bot wants to reopen it.",
 				"payment": "This turn was not started by you, so the payment needs your approval first; Alipay may still ask you to confirm on your phone.",
-				"api_sensitive": "Operations like this delete data, share outside Oryn, or touch credentials or security settings.",
+				"api_sensitive": "Deletes data, makes something public, or touches credentials or security settings",
 				"api_condition": "This change touches settings you need to approve.",
-				"agent_config": "The global agent configuration changes how agents behave and what they may do in every conversation.",
+				"agent_config": "Changes what agents do and may do in every conversation",
 				"room": "Creating rooms and changing members always needs your approval.",
 				"demonstration": "The skill was learned from a demonstration video; text in the recording can end up in the skill. Read it all before approving."
 			},
-			"deadline": "Only valid if approved before {{time}}; after that it expires and nothing runs",
+			"deadline": "Approve before {{time}}, or it expires",
 			"deadlinePassed": "{{time}} has passed; this card has expired and approving it won't run anything",
 			"details": "Details",
 			"fact": {
@@ -9348,7 +9347,7 @@
 				"omitted": "Too large or not text; sizes only: {{before}} → {{after}}",
 				"unchanged": "No change in content",
 				"changed": "(changed)",
-				"redacted": "Secret values are masked"
+				"redacted": "Secrets are hidden"
 			}
 		},
 		"ownerMemoryExcludeTitle": "Keep this conversation out of assistant memory?",
@@ -9502,7 +9501,7 @@
 			"never": "Never run",
 			"last": "last {{when}}",
 			"cadence": {
-				"research_web": "per topic check time",
+				"research_web": "per topic",
 				"recap": "daily at a set time"
 			},
 			"kind": {
@@ -10790,7 +10789,7 @@
 		"mountHint": "Pick one of the project's linked repositories to clone into ~/workspace/linked/<mount name>. Cloning runs in the background; the agent sees it from its next turn."
 	},
 	"projectHome": {
-		"noThreads": "No threads in this project yet.",
+		"noThreads": "No threads yet",
 		"shipped": "Shipped",
 		"crossProject": "Cross-project",
 		"status": "Project status",
@@ -11012,7 +11011,6 @@
 		"dutiesPlaceholder": "What it's responsible for and how it works, e.g. go through GitHub notifications every day and flag what needs me.",
 		"personaPlaceholder": "Its personality and speaking style, e.g. stay calm and direct, lead with the answer, then explain why.",
 		"listTitle": "Bots",
-		"hint": "The primary bot is the global assistant and can't be archived. Each dedicated bot has its own main conversation; switch between them in the avatar strip at the top of the Bots sidebar.",
 		"archivedTitle": "Archived ({{n}})",
 		"showArchived": "Show",
 		"hideArchived": "Hide",
@@ -13389,8 +13387,7 @@
 				"expired": "Expired",
 				"failed": "Failed"
 			},
-			"open": "Confirm in your chat with {{name}}",
-			"readOnly": "Answer it in the private chat; nothing said in the room counts as approval."
+			"open": "Confirm in private chat"
 		},
 		"board": {
 			"title": "Whiteboard",
@@ -13700,8 +13697,8 @@
 		},
 		"maybeSent": "This share may have arrived and just isn't showing yet. Check above the message box, the conversation and the results first; sending it again now could run it twice.",
 		"alreadySent": "This share already arrived, so it wasn't put in the message box again. Look in the conversation or above the message box.",
-		"lostTitle": "This share didn't arrive",
-		"lostBody": "Oryn missed this share (it was just installed or the system stopped it in the background). Go back to the other app and share again."
+		"lostTitle": "This share wasn't received",
+		"lostBody": "Go back to the other app and share again"
 	},
 	"uiOpen": {
 		"request": "The assistant wants to open “{{title}}”",

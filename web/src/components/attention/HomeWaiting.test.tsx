@@ -171,7 +171,7 @@ it("最多三件：等得最久的在前，未读的出错排在后面，其余�
 	]);
 	expect(
 		screen.getByRole("link", {
-			name: i18n.t("attention.home.all", { count: 4 }),
+			name: i18n.t("attention.home.all"),
 		}),
 	).toHaveAttribute("href", "/inbox");
 });

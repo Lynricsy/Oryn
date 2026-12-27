@@ -10,7 +10,7 @@
  * 卡片 body（`SelectBody`、`ConfirmBody`、`McpAuthorizationBody`）与标题工具（`requestHeading`、`TitleDetail`）导出给
  * 「Bot 等你的」紧凑卡（`components/attention/WaitingCard.tsx`）复用，行为与输入坞里一致。
  */
-import type { ParseKeys } from "i18next";
+import type { ParseKeys, TFunction } from "i18next";
 import {
 	createContext,
 	type ReactNode,
@@ -40,7 +40,7 @@ import {
 	parseDesktopAsk,
 } from "../../lib/desktop-ask";
 import { useFocusUnlessTyping } from "../../lib/focus";
-import { parseGateCard } from "../../lib/gate-card";
+import { gateHeading, parseGateCard } from "../../lib/gate-card";
 import { splitConfirmRule } from "../../lib/omfg-rule";
 import { elapsedSince } from "../../lib/server-clock";
 import type {
@@ -516,8 +516,10 @@ function orynConfirmTitle(req: ExtensionUiRequest): string | null {
  */
 export function requestHeading(
 	req: ExtensionUiRequest,
-	t: (k: ParseKeys) => string,
+	t: TFunction,
 ): { head: string; detail: string } {
+	const gate = parseGateCard(req);
+	if (gate) return { head: gateHeading(gate, t), detail: "" };
 	return splitHeading(orynConfirmTitle(req) ?? titleOf(req, t));
 }
 

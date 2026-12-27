@@ -47,6 +47,7 @@ import {
 } from "../../lib/confirm-card";
 import { isDesktopAsk } from "../../lib/desktop-ask";
 import { formatDateTime } from "../../lib/format";
+import { gateTitleLine } from "../../lib/gate-card";
 import { isImeKeyEvent } from "../../lib/ime";
 import {
 	inputAnswered,
@@ -578,7 +579,7 @@ export function titleOf(e: WaitingEntry, t: TFunction): string {
 	const mode = waitingAnswerOf(e.card);
 	return mode.kind === "confirm"
 		? waitingObject(e.card, mode, t)
-		: e.card.title;
+		: (gateTitleLine(e.card.title, t) ?? e.card.title);
 }
 
 /** 卡面认得出的确认卡；其余为 null，照问题原文显示。 */
