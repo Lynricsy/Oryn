@@ -39,11 +39,13 @@ function account(id: number, provider: string): Account {
 				{
 					label: "Session",
 					window: "5h",
+					windowMs: 5 * 3600_000,
 					usedFraction: 0.32,
 					resetsAt: now + 8400_000,
 				},
 				{
 					label: "Weekly",
+					windowMs: 7 * 86_400_000,
 					usedFraction: 0.57,
 					used: 57,
 					limit: 100,

@@ -134,7 +134,7 @@ func WriteOutputCSV(w io.Writer, o apigen.OutputStats) error {
 // CountUsageRecords 返回 [from, to) 内符合筛选的用量明细行数。
 func CountUsageRecords(ctx context.Context, q *db.Queries, from, to int64, f Filter) (int64, error) {
 	f = f.norm()
-	return q.CountUsageRecords(ctx, db.CountUsageRecordsParams{FromTs: from, ToTs: to, Thread: f.Thread, Project: f.Project, Space: f.Space, Model: f.Model})
+	return q.CountUsageRecords(ctx, db.CountUsageRecordsParams{FromTs: from, ToTs: to, Thread: f.Thread, Project: f.Project, Space: f.Space, Model: f.Model, Provider: f.Provider})
 }
 
 // WriteUsageRecords 把 [from, to) 的用量明细按 (ts, id) 键集分页（每页 5000 行）写成 CSV：每页一次查询、
@@ -149,7 +149,7 @@ func WriteUsageRecords(ctx context.Context, q *db.Queries, w io.Writer, from, to
 	for {
 		rows, err := q.ListUsageRecordsPage(ctx, db.ListUsageRecordsPageParams{
 			FromTs: from, ToTs: to, AfterTs: afterTs, AfterID: afterID,
-			Thread: f.Thread, Project: f.Project, Space: f.Space, Model: f.Model, Limit: exportPageSize,
+			Thread: f.Thread, Project: f.Project, Space: f.Space, Model: f.Model, Provider: f.Provider, Limit: exportPageSize,
 		})
 		if err != nil {
 			return err

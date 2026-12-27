@@ -26,7 +26,11 @@ export function ToggleCard(): ReactNode {
 	const put = usePutMemoryProject();
 	const items = q.data?.items ?? [];
 	return (
-		<Group id="memory-projects" title={t("memoryPage.projects.title")}>
+		<Group
+			id="memory-projects"
+			title={t("memoryPage.projects.title")}
+			tip={t("memoryPage.scope")}
+		>
 			<MemoryError step="loadProjects" query={q} />
 			{q.isPending ? (
 				<Skeleton count={3} />

@@ -18,6 +18,8 @@ import (
 	"slices"
 	"strings"
 	"unicode/utf8"
+
+	nethtml "golang.org/x/net/html"
 )
 
 const (
@@ -195,6 +197,66 @@ func SnapshotTargets(line []byte) []string {
 		return ts
 	}
 	return recordingTargets(line)
+}
+
+// AskTargets 返回一条助手消息里 `ask` 表单引用的本地图片、视频与音频（`<img src>` 等，以及文字里的图片语法）：答完之后回看，
+// 图片仍是提问当时的样子。与 SnapshotTargets 分开：分享页只认那一个，公开范围不因此变大。
+func AskTargets(line []byte) []string {
+	if !bytes.Contains(line, []byte(`"ask"`)) || !bytes.Contains(line, []byte(`"assistant"`)) {
+		return nil
+	}
+	var m struct {
+		Type    string `json:"type"`
+		Message struct {
+			Role    string          `json:"role"`
+			Content json.RawMessage `json:"content"`
+		} `json:"message"`
+	}
+	if json.Unmarshal(line, &m) != nil || m.Type != "message" || m.Message.Role != "assistant" {
+		return nil
+	}
+	var blocks []struct {
+		Type string `json:"type"`
+		Name string `json:"name"`
+		// 别的工具的参数形状各异，只解析 ask 的
+		Arguments json.RawMessage `json:"arguments"`
+	}
+	if json.Unmarshal(m.Message.Content, &blocks) != nil {
+		return nil
+	}
+	var out []string
+	add := func(target string) {
+		if target = strings.TrimSpace(target); PathOf(target) != "" && !slices.Contains(out, target) {
+			out = append(out, target)
+		}
+	}
+	for _, b := range blocks {
+		var args struct {
+			HTML string `json:"html"`
+		}
+		if b.Type != "toolCall" || b.Name != "ask" || json.Unmarshal(b.Arguments, &args) != nil {
+			continue
+		}
+		z := nethtml.NewTokenizer(strings.NewReader(args.HTML))
+		for tt := z.Next(); tt != nethtml.ErrorToken; tt = z.Next() {
+			switch tt {
+			case nethtml.TextToken:
+				for _, t := range Targets(string(z.Text())) {
+					add(t)
+				}
+			case nethtml.StartTagToken, nethtml.SelfClosingTagToken:
+				switch tok := z.Token(); tok.Data {
+				case "img", "video", "audio", "source":
+					for _, a := range tok.Attr {
+						if a.Key == "src" {
+							add(a.Val)
+						}
+					}
+				}
+			}
+		}
+	}
+	return out
 }
 
 // recordingTargets 取成功的录屏结果里的录像路径：直接调用时在 details 里，经 `write xd://…` 派发时在 details.xdev.inner，

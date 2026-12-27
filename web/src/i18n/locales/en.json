@@ -1,4 +1,12 @@
 {
+	"character": {
+		"fox": "White fox",
+		"redfox": "Red fox",
+		"owl": "Owl",
+		"snowowl": "Snowy owl",
+		"cat": "Orange cat",
+		"blackcat": "Black cat"
+	},
 	"glyphPicker": {
 		"icons": "Icons",
 		"emoji": "Emoji",
@@ -51,11 +59,17 @@
 		"theme": "Theme",
 		"avatar": "Agent avatar",
 		"avatarKind": {
+			"character": "Animated character",
 			"default": "Default mark",
 			"image": "Custom image",
 			"icon": "Glyph"
 		},
 		"avatarHint": "Shown at the start of assistant turns; synced across devices. Images are scaled to 128×128.",
+		"avatarCharacter": "Characters",
+		"avatarChanged": "Avatar changed",
+		"avatarUndoStale": "The avatar has changed since, so it was left as is",
+		"avatarUndoFailed": "Couldn't change it back; try again",
+		"avatarUndo": "Change back",
 		"avatarUpload": "Upload image",
 		"avatarReset": "Reset",
 		"avatarGlyphs": "Built-in glyphs",
@@ -2003,6 +2017,7 @@
 		"otherAnswer": "Other answer…",
 		"writeAnswer": "Write your answer…",
 		"recommended": "Recommended",
+		"chosen": "Chosen: ",
 		"required": "Required",
 		"multiChoice": "Multi-select",
 		"selectPlaceholder": "Select an option…",
@@ -2109,7 +2124,9 @@
 				"confirm": "Confirm",
 				"ask": "Question"
 			}
-		}
+		},
+		"tipOf": "About {{name}}",
+		"tip": "More info"
 	},
 	"ttsrRule": {
 		"kind": "TTSR rule",
@@ -3413,8 +3430,8 @@
 			"desktop": "update tray global shortcut token auto update 桌面 launch at login autostart start hidden",
 			"provider-logins": "Stencil omp pass Codex ChatGPT OpenAI Claude Code Anthropic OAuth API key credentials authorization login antigravity agy gemini subscription model provider sign in quota rewrite risk google add model apikey",
 			"agent-models": "models roles avatars cycle order tags default identity thinking level 模型 角色 default model",
-			"bots": "bots dedicated primary bot new archive identity title responsibilities duties persona avatar skills notes main conversation 专职 assistant identity avatar model thinking system prompt web mcp research computer memory 助手 global assistant shared settings 全局助手",
-			"assistant-gate": "gate gatekeeper review block confirmation card hard limit quota allow instructions block instructions identity environment tools override disable untrusted annotations guard 守门人",
+			"bots": "bots dedicated primary bot new archive identity title responsibilities duties persona voice 说话风格 avatar skills notes main conversation 专职 assistant identity avatar model thinking system prompt web mcp research computer memory 助手 global assistant shared settings 全局助手",
+			"assistant-gate": "gate gatekeeper review block confirmation card hard limit quota allow instructions block instructions identity environment tools override disable untrusted annotations guard 守门人 ask me first review read-only tools",
 			"automations": "schedules cron timers automation 定时",
 			"agent-instructions": "skills prompts context AGENTS.md RULES.md SYSTEM.md commands rules instructions 技能",
 			"agent-subagents": "subagents task model override 子 agent",
@@ -3443,25 +3460,24 @@
 		"research": {
 			"menu": "More research actions",
 			"title": "Background research",
-			"hint": "When on, the assistant looks for new information without being asked: public topics you care about, contradictions and stalls across your threads, and the read-only MCP tools you allow. It tells you in the main conversation only when something is worth saying. The web researcher can only search and read public web pages; it never sees your local data.",
+			"hint": "The web researcher only reads public pages and never sees your local data",
 			"enabled": "Turn on background research",
 			"pipeline": {
 				"web": "Follow public topics",
-				"mine": "Pick topics to follow from assistant conversations and the main conversation",
-				"internal": "Cross-thread checks: contradictions, duplicates and stalls",
-				"mcp": "MCP checks: mail, calendar and more through the read-only tools you tick"
+				"mine": "Find topics in conversations",
+				"internal": "Find conflicts, duplicates and stalls across threads",
+				"mcp": "Check mail and calendar"
 			},
 			"model": "Researcher model",
 			"modelDefault": "Same as the assistant",
 			"modelChange": "Change",
 			"modelReset": "Use the assistant's model",
 			"dailyUsd": "Daily spending cap (USD)",
-			"dailyHint": "Research stops for the day when the cap is reached, resumes tomorrow, and you're notified once.",
+			"dailyHint": "Stops for the day at the limit and tells you once",
 			"dailyInvalid": "Enter a number between {{min}} and {{max}}",
 			"spent": "Spent today: {{spent}} of {{cap}}",
 			"capped": "Cap reached today",
 			"preferences": "Research preferences",
-			"preferencesHint": "Instructions for the researchers, e.g. which sources you trust and what not to report.",
 			"tooLong": "Over {{limit}} characters. Shorten it before saving.",
 			"savePreferences": "Save preferences",
 			"mcpTools": {
@@ -3476,7 +3492,8 @@
 				"manualLabel": "Tool names (one per line)",
 				"tooMany": "At most {{max}} tools per server",
 				"tooLong": "Tool names can be at most {{max}} characters"
-			}
+			},
+			"preferencesPlaceholder": "For example: prefer official announcements; skip minor releases"
 		},
 		"proactive": {
 			"open": "Proactive messages…",
@@ -3517,36 +3534,6 @@
 		},
 		"groupHint": {
 			"agent": "Used by work threads"
-		},
-		"desc": {
-			"account": "How you sign in, paired devices and the current server.",
-			"appearance": "Colors, wallpaper, text size, motion and interface language.",
-			"input": "Sending messages, saved phrases and keyboard shortcuts.",
-			"notifications": "Which devices and channels get your alerts.",
-			"desktop": "Launch at login, updates and the quick question window.",
-			"provider-logins": "Sign in to model subscriptions; see accounts and remaining quota.",
-			"agent-models": "The default model, and which model each role uses.",
-			"spending": "When to alert you about spending.",
-			"bots": "Your primary and dedicated bots, and the settings they share.",
-			"assistant-gate": "Checks what bots send or change outside Oryn before it happens.",
-			"assistant-memory": "What the global assistant remembers about you.",
-			"agent-instructions": "Instructions, skills, commands and rules agents read before working.",
-			"agent-subagents": "The helpers an agent can send out, and the model each one uses.",
-			"mcp": "Connected external tools: who can use them and how they are authorized.",
-			"agent-extensions": "Views, crash recovery, extensions, hooks, custom tools and experiments.",
-			"agent-memory": "Project knowledge threads keep across sessions.",
-			"agent-config": "Edit omp's config files directly.",
-			"git": "Who commits are attributed to, and which GitHub accounts are used.",
-			"web-logins": "Let agents open websites with your accounts. Two ways, and you can use both.",
-			"secrets": "Secrets for every project. Set project-only ones in that project.",
-			"ssh": "Servers agents can reach, and the keys they use.",
-			"access-tokens": "Let other programs call Oryn.",
-			"payments": "Wallets bots can pay with.",
-			"compute": "The machines that run your threads' environments.",
-			"server": "How long idle environments and data are kept, and how much disk they use.",
-			"sharing": "Threads, files and pages you have made public.",
-			"privacy": "Which data leaves your server.",
-			"about": "Server and app versions."
 		},
 		"scope": {
 			"appearance": "Only on this device, except language",
@@ -4010,7 +3997,8 @@
 		"projectOpen": "Open",
 		"projectOpenNamed": "Open secrets for {{name}}",
 		"projectsHint": "They only apply to that project's threads and override global ones with the same name.",
-		"deleteConfirmBody": "The value is hidden, so it can't be recovered once deleted, and new environments can't use it. A project's own secret with the same name isn't affected."
+		"deleteConfirmBody": "The value is hidden, so it can't be recovered once deleted, and new environments can't use it. A project's own secret with the same name isn't affected.",
+		"scopeTip": "Available to every project"
 	},
 	"chatSecrets": {
 		"title": "Chat secrets (@s:)",
@@ -4042,7 +4030,7 @@
 		"title": "Agent config"
 	},
 	"memoryPage": {
-		"scope": "Applies to orbs and runners, not the global assistant. Threads in the same project share its memory; global memories are recalled in every project; projects never see each other. Switch changes take effect for newly started agents.",
+		"scope": "Projects can’t see each other’s memory; global memories work everywhere. Changes apply to newly started agents.",
 		"failed": "{{step}} failed",
 		"listSep": ", ",
 		"steps": {
@@ -4207,11 +4195,11 @@
 			"heldBatchesHint": "Their content will not be written to memory. Oryn is removing them; this row disappears when that is done.",
 			"pendingTasksHeld": "Paused, nothing is sent; secrets are masked before they resume.",
 			"failedTasks": "Abandoned background tasks",
-			"failedTasksHint": "Stopped after repeated errors: not retried automatically and not deleted. The deploy docs explain how to retry them.",
+			"failedTasksHint": "Stopped after repeated errors. Retry by hand, see the deploy docs.",
 			"candidates": "Pending approval",
 			"pendingDeletes": "Deletes to retry",
-			"pendingHint": "These documents failed to delete; the control plane retries automatically:",
-			"pendingMeta": "{{n}} attempts · next retry {{when}}"
+			"pendingHint": "These documents weren’t deleted; retrying automatically",
+			"pendingMeta": "Tried {{n}} times, next try {{when}}"
 		},
 		"state": {
 			"unconfigured": {
@@ -4258,12 +4246,13 @@
 		"connection": {
 			"title": "Connection",
 			"enabled": "Enable memory (master switch)",
-			"enabledHint": "When off, background extraction, consolidation, mental models, embedding and reranking stop sending requests to model providers, and assistant memory stops too. A request already sent can't be recalled. Unfinished tasks are kept and resume within about 15 minutes of switching back on; secrets are masked before anything is sent.",
+			"enabledHint": "Turning this off pauses all memory processing, including assistant memory",
 			"url": "Hindsight address",
-			"urlHint": "Root URL of the Hindsight API. Must be https:// unless it's on this machine or a private network.",
-			"language": "Memory output language: {{language}}. It follows the interface language at the time you generate the .env, so regenerate it after switching languages.",
+			"urlHint": "API root URL. Must be https:// outside your network.",
+			"language": "Memory output language: {{language}}. Regenerate the .env to change it.",
 			"keysAt": ".env generated {{when}}",
-			"noKeys": "No .env generated yet"
+			"noKeys": "No .env generated yet",
+			"enabledTip": "Secrets are masked before anything is sent to a model"
 		},
 		"env": {
 			"title": "Generate Hindsight's .env",
@@ -4280,13 +4269,13 @@
 		"projects": {
 			"title": "Projects",
 			"empty": "No projects yet",
-			"hint": "Turning a project off stops it from writing or recalling memory, and nothing it already stored is sent out; queued tasks are kept. Other projects are unaffected. A request already on its way can't be recalled, and running agents drop memory after a restart. When you turn it back on, work resumes within about 15 minutes, and a thread used while it was off is stored in full, including that period, once it gets a new message.",
+			"hint": "When off, nothing is saved or recalled; running agents stop after a restart. If you turn it back on, conversations held while it was off are saved once those threads get a new message.",
 			"followsGlobal": "Follows master switch",
 			"toggle": "Memory for {{name}}"
 		},
 		"models": {
 			"title": "Models",
-			"hint": "Hindsight's model requests are relayed through orynd (the Core gateway) using Oryn's provider keys; pick the thinking level in the model picker's inspector. Changing a model or level takes effect immediately without restarting Hindsight.",
+			"hint": "Uses the provider keys set up in Oryn",
 			"needsRestartBadge": "Restart pending",
 			"pick": "Pick a model",
 			"followNamed": "Follow default ({{name}})",
@@ -4300,17 +4289,10 @@
 		},
 		"purpose": {
 			"default": "Default",
-			"retain": "Retain",
-			"reflect": "Reflect",
-			"consolidation": "Consolidation",
-			"mental_model": "Mental model refresh"
-		},
-		"purposeHint": {
-			"default": "Used by every purpose without its own model. Required.",
-			"retain": "Extracts facts from conversations into memory.",
-			"reflect": "Synthesizes answers when the agent calls reflect.",
-			"consolidation": "Merges and tidies memories in the background.",
-			"mental_model": "Refreshes mental model content."
+			"retain": "Extract memories",
+			"reflect": "Answer from memory",
+			"consolidation": "Tidy up memories",
+			"mental_model": "Refresh mental models"
 		},
 		"family": {
 			"openai": "OpenAI-compatible",
@@ -4330,7 +4312,7 @@
 				"urlPlaceholder": "https://api.cohere.com/v2",
 				"optional": "Optional",
 				"unsetHint": "Not set = no reranking: Hindsight uses its built-in rrf (orders by fused score, no model call). Fill in an endpoint and save to enable reranking.",
-				"configuredHint": "Set: recall results are reranked by this endpoint through orynd. Delete it to fall back to rrf (no reranking).",
+				"configuredHint": "Without it, recall falls back to rrf and isn’t reranked",
 				"delete": "Delete rerank endpoint",
 				"deleteConfirm": "Confirm delete (use rrf)",
 				"restartHint": {
@@ -4339,7 +4321,7 @@
 				}
 			},
 			"lockedBadge": "Model locked",
-			"lockedHint": "The bank already has memories, so the embedding model and dimensions are read-only by default; address and key can still change. Steps for switching embedding models:",
+			"lockedHint": "Memories already exist, so the embedding model and dimensions can’t be changed directly. See",
 			"reembedDoc": "docs/deploy.md “Switching the embedding model”",
 			"reembed": "Switch embedding model (reembed)",
 			"reembedHint": "Stop the Hindsight API first (docker compose stop api). After saving, run the migration in deploy.md “Switching the embedding model”; memory is unavailable while it runs.",
@@ -4347,11 +4329,12 @@
 			"model": "Model",
 			"dimensions": "Dimensions",
 			"apiKey": "API key",
-			"keySet": "Set; leave blank to keep it. Keys are stored encrypted, only relayed by orynd and never shown.",
-			"keyUnset": "Not set. Keys are stored encrypted and only relayed by orynd.",
+			"keySet": "Set. Leave blank to keep it.",
+			"keyUnset": "Not set",
 			"keyEmpty": "Paste the API key",
 			"clearKey": "Delete the saved key",
-			"dimensionsInvalid": "Dimensions must be a positive integer."
+			"dimensionsInvalid": "Dimensions must be a positive integer.",
+			"keyTip": "Stored encrypted, never shown, and sent only to the address you set"
 		},
 		"browse": {
 			"title": "Browse",
@@ -4375,13 +4358,12 @@
 			"forgetConfirm": "Forget and stop recording",
 			"forgetTitle": "Forget thread “{{title}}” in memory?",
 			"forgetBody": "Everything it wrote to project memory is deleted, and whatever reached assistant memory is forgotten too (within minutes, or once assistant memory is turned back on). Neither memory records it from now on; recall still works. The conversation itself is kept.\nWhat the agent chooses to save is no longer kept either, but it may still say it remembered; a notice in the thread then says it was refused.\nExisting and future forks are no longer recorded either. What a fork already wrote to project memory stays: forget it in the fork as well to delete that.\nContent being processed at that moment may still be sent to the model provider once more, and a little of it may be written back.\nTo undo, remove it under Settings → Assistant memory → Exclusions. That restores this thread only, and its whole earlier conversation is written again.",
-			"forgetNote": "Deleting a thread's conversation record forgets the thread; a single memory the agent saved is deleted on its own. A forgotten thread and its forks are no longer written to either memory. To undo, remove it under Settings → Assistant memory → Exclusions.",
+			"forgetNote": "A forgotten thread is no longer written to memory. Undo it in Settings → Assistant memory → Exclusions.",
 			"deleteConfirm": "Confirm delete"
 		},
 		"global": {
 			"title": "Global memories",
 			"add": "New",
-			"hint": "Recalled in every project and in project-less threads. The global user-preferences model refreshes after each change.",
 			"empty": "No global memories yet.",
 			"newLabel": "Content of the new global memory",
 			"editLabel": "Global memory content"
@@ -4389,7 +4371,7 @@
 		"candidates": {
 			"title": "Pending approval",
 			"empty": "Nothing waiting for approval.",
-			"hint": "Global memories proposed by agents, and anything written from project-less threads, wait here and don't reach Hindsight. Approving makes them global memories immediately; rejecting deletes them.",
+			"hint": "Approved memories are shared with every project. Rejecting deletes them.",
 			"editLabel": "Content to approve",
 			"approve": "Approve",
 			"context": "Context: {{text}}",
@@ -4422,18 +4404,17 @@
 		},
 		"usagePurpose": {
 			"default": "Default",
-			"retain": "Retain",
-			"reflect": "Reflect",
-			"consolidation": "Consolidation",
-			"mental_model": "Mental model refresh",
+			"retain": "Extract memories",
+			"reflect": "Answer from memory",
+			"consolidation": "Tidy up memories",
+			"mental_model": "Refresh mental models",
 			"embed": "Embedding",
 			"rerank": "Rerank"
 		},
 		"export": {
 			"title": "Export",
 			"rowTitle": "Memory archive",
-			"hint": "Export every memory in bank oryn as an archive. For scheduled full backups see the",
-			"backupDoc": "deploy docs",
+			"backupDoc": "Scheduled full backups",
 			"start": "Export bank",
 			"running": "Exporting…",
 			"download": "Download archive (started {{when}})",
@@ -9248,7 +9229,7 @@
 				"name": "Name",
 				"title": "Title",
 				"duties": "Job",
-				"persona": "Persona",
+				"persona": "Voice",
 				"avatar": "Avatar",
 				"description": "When to use"
 			},
@@ -9272,6 +9253,12 @@
 					"bot": "The bot"
 				},
 				"avatar": {
+					"fox": "White fox",
+					"redfox": "Red fox",
+					"owl": "Owl",
+					"snowowl": "Snowy owl",
+					"cat": "Orange cat",
+					"blackcat": "Black cat",
 					"image": "A new image",
 					"cleared": "Cleared"
 				},
@@ -10041,7 +10028,7 @@
 		},
 		"notes": {
 			"title": "Notes",
-			"hint": "The assistant reads these notes at the start of every stretch and rewrites them itself.",
+			"hint": "Read at the start of each conversation. The assistant edits it too.",
 			"tooLong": "Over {{limit}} characters. Shorten it before saving."
 		},
 		"reminders": {
@@ -10590,7 +10577,6 @@
 		"name": "Name",
 		"namePlaceholder": "Not set",
 		"assistantTitle": "Global assistant",
-		"assistantHint": "Shown on the assistant tab and on every turn of assistant conversations, even after switching roles. Leave the name or avatar empty to show \"Global assistant\" with the sparkle mark.",
 		"assistantDefault": "Default sparkle mark",
 		"tabPreview": "Tab bar preview",
 		"newThreadTitle": "Default target for new conversations",
@@ -10605,12 +10591,11 @@
 		"titlePlaceholder": "e.g. Personal assistant",
 		"duties": "Responsibilities",
 		"dutiesPlaceholder": "e.g. Check all servers daily and send a summary of alerts to the main conversation. Before changing settings or restarting a server, explain the impact and wait for my approval.",
-		"dutiesHint": "Describe what this bot is responsible for and how it should do the work. These instructions go into its system prompt and can't loosen the built-in rules. The bot can also edit them with update_profile. Changes take effect in the next conversation.",
+		"dutiesHint": "Applies from the next conversation. The bot can edit it too.",
 		"saveField": "Save {{field}}",
 		"revertField": "Revert {{field}}",
-		"persona": "Persona",
+		"persona": "Voice",
 		"personaPlaceholder": "e.g. Be brief and direct, lead with the answer; call me \"boss\"; say so when you're unsure.",
-		"personaHint": "The persona describes the bot's personality and way of speaking. It goes into its system prompt and can't loosen the built-in rules. The bot can also edit it with update_profile. Changes take effect in the next conversation.",
 		"personaTooLong": "Over the {{limit}}-character limit. Shorten it before saving.",
 		"personaRevert": "Revert",
 		"lineNotSaved": "{{label}} wasn't saved: {{text}}"
@@ -10621,14 +10606,13 @@
 		"manage": "Manage bots",
 		"mainFailed": "Couldn't open this bot's main conversation",
 		"identityTitle": "Identity",
-		"identityHint": "Shown on this bot's main conversation, on its turns and in the bot switcher in the sidebar. Use Responsibilities to describe what it does and Persona to describe how it speaks.",
 		"namePlaceholder": "e.g. Researcher",
 		"primary": "Primary",
 		"archivedAt": "Archived {{when}}",
 		"archive": "Archive",
 		"archiveNamed": "Archive “{{name}}”",
 		"unarchive": "Unarchive",
-		"archiveConfirmBody": "Its main conversation is archived and its schedules are paused; unarchiving restores both. Its other conversations are left as they are.",
+		"archiveConfirmBody": "Its main conversation is archived and schedules pause. Unarchive to restore both.",
 		"open": "Details",
 		"openNamed": "Details for “{{name}}”",
 		"openMain": "Open main conversation",
@@ -10673,7 +10657,7 @@
 			"assistant": "From another assistant"
 		},
 		"templates": {
-			"hint": "Templates contain a persona, skills, routines and onboarding notes. Pick one to review it first; nothing is created until you confirm.",
+			"hint": "Templates contain a voice, skills, routines and onboarding notes. Pick one to review it first; nothing is created until you confirm.",
 			"skills_one": "{{count}} skill",
 			"skills_other": "{{count}} skills",
 			"routines_one": "{{count}} routine",
@@ -10740,7 +10724,7 @@
 		},
 		"preview": {
 			"injectionTitle": "This text becomes part of the bot's prompt",
-			"injectionBody": "The responsibilities, persona, notes, skills and routine instructions become the bot's prompt verbatim, and the bot will follow them. Read the full text below and only import what you trust. Routines are always imported paused; secrets keep only their names.",
+			"injectionBody": "The responsibilities, voice, notes, skills and routine instructions become the bot's prompt verbatim, and the bot will follow them. Read the full text below and only import what you trust. Routines are always imported paused; secrets keep only their names.",
 			"source": "Source: {{product}}",
 			"exportedAt": "exported {{when}}",
 			"packageWarnings": "Package warnings",
@@ -10754,7 +10738,7 @@
 			"mergeHint": "This source was imported before: only new skills, routines and memory are added; the existing identity and notes stay as they are.",
 			"warnings": "Warnings",
 			"duties": "Responsibilities (full text)",
-			"persona": "Persona (full text)",
+			"persona": "Voice (full text)",
 			"empty": "(empty)",
 			"notes": "Main-thread notes",
 			"skills": "Skills",
@@ -10807,7 +10791,7 @@
 		"export": {
 			"title": "Export",
 			"row": "Export as a bot package",
-			"hint": "Saves the identity, skills, routines and notes as .oryn-bot.json, for a backup or another Oryn. Secrets, computer binding and conversations are not included.",
+			"hint": "Secrets, computer binding and conversations are left out",
 			"memory": "Include memory",
 			"action": "Export"
 		}
@@ -10831,7 +10815,7 @@
 		"change": "Change",
 		"unavailable": "This model is unavailable right now",
 		"unavailableHint": "The bot is using the model from the shared settings and keeps replying. It switches back when the model returns. You can also pick another model or use the shared settings.",
-		"hint": "Only affects this bot: its main conversation switches right away, including the rest of a running turn, and conversations started later use it too. Other existing conversations are unchanged. Thinking effort still follows the shared settings."
+		"hint": "The main conversation switches right away; other existing ones don’t"
 	},
 	"botAdvisor": {
 		"title": "Advisor",
@@ -10842,20 +10826,15 @@
 		"reset": "Follow global",
 		"model": "Model {{model}}",
 		"noModel": "No model specified; Core will try to pick one automatically, which may add cost",
-		"hint": "The advisor is a second model that listens to every turn of this bot and adds notes when it spots a problem; serious ones bring the bot back to fix it. It costs an extra model call. Unless you change it, it follows the global advisor.enabled. Changes apply when this bot's conversations restart after going idle."
+		"hint": "Costs an extra model call"
 	},
 	"botComputer": {
 		"title": "Computer",
-		"hint": "The shared computer is one orb used by every bot set to Shared. Each bot gets its own screen, so they don't wait for each other (on an older computer there is only one screen and bots still take turns). After a binding change, this bot's conversations restart once they're idle.",
+		"hint": "After a change, this bot’s conversations restart once they’re idle",
 		"choice": {
 			"shared": "Shared computer",
 			"own": "Its own computer",
 			"none": "No computer"
-		},
-		"choiceHint": {
-			"shared": "Shares the assistant's computer with other bots.",
-			"own": "A separate orb that never waits for other bots; node and type follow the shared bot settings.",
-			"none": "Its conversations have no computer tools."
 		},
 		"ownConfirm": "Give “{{name}}” its own computer?",
 		"ownConfirmBody": "If it already has its own computer, that one is used; otherwise a new orb is created with the assistant's node and type, which uses resources.",
@@ -10863,16 +10842,15 @@
 		"open": "Open",
 		"status": {
 			"none": "This bot doesn't use a computer",
-			"noneHint": "Switch to Shared or Its own computer when it needs one.",
 			"gone": "Its computer is gone",
 			"goneHint": "Choose Its own computer again to create a new one, or switch to Shared.",
 			"notYet": "Not started yet",
-			"notYetHint": "Created the first time it's needed, or start it from the computer page.",
+			"notYetHint": "Created the first time it’s needed",
 			"sharedWith": "shared with other bots"
 		},
 		"profile": {
 			"title": "Browser profile",
-			"hint": "Borrow an Oryn browser profile so the browser on this bot's screen carries its sign-ins.",
+			"hint": "The browser on its screen will be signed in with this profile.",
 			"none": "Don't borrow",
 			"inUse": "In use",
 			"modeLabel": "Access",
@@ -10887,14 +10865,14 @@
 			"conflictTitle": "“{{name}}” is held exclusively by another screen",
 			"conflictHint": "Held by: {{holder}}. Borrow it read-only instead, or release it there first.",
 			"useReadonly": "Borrow read-only",
-			"leaseNote": "Only one screen can hold a profile exclusively at a time. While held exclusively, it is saved back before this screen goes idle or the computer freezes.",
-			"notIsolation": "Separate screens aren't isolation: files, processes and network are still shared with the other bots on the shared computer. Give it its own computer if it needs isolation."
+			"leaseNote": "Only one screen can hold it exclusively at a time; others can borrow it read-only.",
+			"notIsolation": "Files, processes and network are shared with other bots"
 		}
 	},
 	"botReach": {
 		"title": "What it can reach",
 		"readOnly": "Read-only",
-		"hint": "The computer, skills and private memory are per bot; items marked \"Shared by all bots\" are global settings, changed on their own settings pages. No credential values are shown here.",
+		"hint": "Credential values aren’t shown. Change shared items in Settings.",
 		"shared": "Shared by all bots",
 		"perBot": "Set per bot",
 		"thisBot": "This bot only",
@@ -10916,12 +10894,11 @@
 		},
 		"tools": {
 			"title": "Tools",
-			"meta": "Tool list at the start of each main-conversation episode",
 			"summary": "{{groups}} groups · {{tools}} tools",
 			"always": "Always loaded",
 			"onDemand": "On demand",
-			"afterFirstStart": "More computer tools appear after the computer first starts.",
-			"hint": "Always-loaded tools are always there; the rest come in groups it loads with load_tools when needed.",
+			"afterFirstStart": "The rest appear after the computer first starts",
+			"hint": "Grouped tools load only when needed",
 			"group": {
 				"core": "Core tools",
 				"artifacts": "Artifacts",
@@ -10936,21 +10913,19 @@
 			}
 		},
 		"skills": {
-			"title": "Skills",
-			"meta": "Loads only Oryn's built-in skills and its own, never other bots' · {{count}} now",
-			"metaPrimary": "Loads only Oryn's built-in skills and the global assistant's own, never specialist bots' · {{count}} now"
+			"title": "Skills"
 		},
 		"memory": {
 			"title": "Memory",
-			"private": "Has private memory only it can read, plus the shared owner memory",
-			"sharedOnly": "Uses the shared owner memory only",
+			"private": "Private + shared owner memory",
+			"sharedOnly": "Shared owner memory",
 			"off": "Assistant memory is off"
 		},
 		"secrets": {
 			"title": "Secrets",
 			"callable": "Can use, cannot read the values:",
 			"none": "none",
-			"env": "Sent to its computer as environment variables, readable there:",
+			"env": "Its computer can read these values:",
 			"envNoComputer": "Environment-variable mode (it has no computer, so it cannot reach them):"
 		},
 		"github": {
@@ -10966,13 +10941,14 @@
 		},
 		"ssh": {
 			"title": "SSH hosts",
-			"hosts": "Its computer can connect through the SSH gateway (keys and passwords never enter the computer):",
+			"hosts": "Its computer can connect to:",
 			"noComputer": "It has no computer, so it cannot connect:",
-			"none": "no enabled global hosts"
+			"none": "no enabled global hosts",
+			"tip": "Keys and passwords never enter the computer"
 		},
 		"web": {
 			"title": "Web access",
-			"on": "On: its conversations can reach the internet (its computer is not governed by this switch)",
+			"on": "On",
 			"off": "Off: its conversations cannot reach the internet (its computer is not governed by this switch)"
 		},
 		"mcp": {
@@ -10980,7 +10956,7 @@
 			"none": "None configured",
 			"disabled": "off",
 			"unusable": "unusable",
-			"untrusted": "annotations untrusted",
+			"untrusted": "read-only tools reviewed too",
 			"some": "some tools",
 			"only": "only: {{names}}",
 			"without": "except: {{names}}",
@@ -10989,46 +10965,46 @@
 		"gate": {
 			"mode": {
 				"ask": "Asks you for every outbound action",
-				"auto": "Reviews automatically, asks you when unsure",
+				"auto": "Reviewed automatically",
 				"allow": "Lets your own turns through"
 			},
 			"title": "Mode and limits",
-			"quota": "Up to {{quota}} outbound actions per bot per hour, {{total}} across all bots",
-			"rules": "Tool overrides: allow {{allow}} · ask {{ask}} · deny {{deny}} · floor {{floor}}; {{allowInstructions}} allow notes · {{blockInstructions}} block notes"
+			"quota": "Up to {{quota}} outward actions per bot per hour, {{total}} in total",
+			"rules": "Tool overrides: allow {{allow}} · ask {{ask}} · deny {{deny}} · floor {{floor}}; {{allowInstructions}} allow notes · {{blockInstructions}} ask-first notes"
 		},
 		"warn": {
-			"web_on": "Web access is on: pages and search results can carry injected instructions.",
+			"web_on": "Web pages may contain instructions meant to mislead it",
 			"gate_allow_mode": "The action gate is set to Allow: outbound actions in your own turns are not reviewed.",
-			"gate_allow_rules_one": "{{count}} tool is set to allow without the gate's judgment.",
-			"gate_allow_rules_other": "{{count}} tools are set to allow without the gate's judgment.",
+			"gate_allow_rules_one": "{{count}} tool runs without the gatekeeper",
+			"gate_allow_rules_other": "{{count}} tools run without the gatekeeper",
 			"profile_signed_in": "The borrowed profile is signed in ({{names}}): the browser on its screen is logged in to those accounts.",
-			"ssh_automation": "Hosts allowed for full automation: {{names}}."
+			"ssh_automation": "It can use these hosts unattended: {{names}}"
 		},
-		"enforced": "Enforced by code (it cannot get around these)",
-		"advisory": "Only in its prompt (relies on the model)",
+		"enforced": "Enforced",
+		"advisory": "Prompt only",
 		"rule": {
-			"credentials_proxy": "Credentials are injected by the egress proxy: secrets, model keys and Git tokens reach its conversations and computer only as placeholders",
-			"web_proxy": "The web access switch is enforced by the egress proxy, for its conversations only",
-			"mcp_proxy": "MCP authentication lives only in the egress proxy; disabled servers are not routed",
-			"gate_review": "Outbound actions (MCP calls, outbound Oryn operations) go through the action gate first",
-			"confirm_ops": "Deleting, publishing, and changing credentials or security settings need your confirmation; it cannot sign in, pair devices or create tokens",
-			"self_confirm": "In automatic turns, changing its identity or skills and creating or archiving bots asks you first",
-			"profile_owner_only": "Only you can lend a browser profile to its screen",
+			"credentials_proxy": "It only sees placeholders for credentials",
+			"mcp_proxy": "MCP sign-ins are never given to the bot",
+			"gate_review": "MCP calls and outward Oryn actions go through the gatekeeper first",
+			"confirm_ops": "Deleting, publishing, and changing credentials or security settings need your confirmation",
+			"self_confirm": "In automatic turns, changing its identity or skills, or creating or archiving bots, needs your confirmation",
+			"profile_owner_only": "Only you can lend it a browser profile",
 			"no_computer": "No computer: its tool list has no computer tools",
 			"skills_allowlist": "Loads only its own skills",
 			"own_bot_guard": "Cannot read other bots' skills",
 			"private_memory": "Only it can read its private memory",
-			"persona": "The persona sets its voice only and never relaxes the rules",
-			"untrusted_content": "Instructions inside web pages, search results and MCP results are not followed",
-			"owner_limits": "Does not sign in, pair devices or answer confirmations for you",
+			"persona": "Voice only affects tone; it can’t relax the rules",
+			"untrusted_content": "Doesn’t follow instructions found in web pages, search or MCP results",
+			"owner_limits": "Doesn’t sign in, pair devices or confirm for you",
 			"custom_prompt": "The custom instructions you wrote in the shared bot settings",
-			"computer_actions": "Commands, browser and file actions on its computer do not go through the action gate"
+			"computer_actions": "What it does on its computer doesn’t go through the gatekeeper",
+			"web_proxy": "Covers its conversations only, not its computer"
 		}
 	},
 	"botSkills": {
 		"title": "Bot skills",
-		"hint": "Skills the bot writes itself with write_skill during conversations; every change is saved as a new version. New, changed or deleted skills take effect from the next conversation.",
-		"empty": "No skills yet. The bot writes its own skills during conversations (write_skill); they take effect from the next conversation.",
+		"hint": "Changes apply from the next conversation",
+		"empty": "No skills yet. The bot writes them as it works.",
 		"view": "View",
 		"viewNamed": "View skill {{name}}",
 		"deleteNamed": "Delete skill {{name}}",
@@ -11655,7 +11631,7 @@
 			"injection": "The action appears to be driven by instructions in untrusted content.",
 			"critical": "The risk is critical.",
 			"high": "The risk is high and you haven't authorized it.",
-			"matched": "It matches your block instruction “{{text}}”."
+			"matched": "It matches your “ask me first” instruction: {{text}}"
 		}
 	},
 	"gateSettings": {
@@ -11668,11 +11644,13 @@
 			"title": "Mode",
 			"default": "Default",
 			"auto": "Auto",
-			"autoHint": "Only clearly problematic actions are blocked or brought to you. Payments, permission changes and permanent deletions always ask you.",
+			"autoHint": "Steps in only when something looks wrong. Permission changes, permanent deletions and payments always ask you. Alipay payments are not covered.",
 			"ask": "Ask me every time",
-			"askHint": "Every reviewed action shows a card for your approval, without calling the review model. Read-only tools and tools you allowed still run.",
+			"askHint": "Every reviewed action waits for you. Alipay payments are not covered; ones you start are submitted right away.",
 			"allow": "Allow all",
-			"allowHint": "Applies only to conversations you start yourself: actions skip the gate's judgment, and payments and permission changes run directly too. Automatic turns from schedules, reports and trigger rules are still reviewed; disabled, ask, hard-limit tools and quotas still apply."
+			"allowHint": "In conversations you start, payments and permission changes run without asking",
+			"askTip": "Read-only tools and tools you allowed still run",
+			"allowTip": "Tools set to deny, ask or floor and the limits still apply. Automatic turns, such as schedules and reports, are still reviewed."
 		},
 		"stats": {
 			"title": "Last 7 days",
@@ -11690,20 +11668,19 @@
 		},
 		"tools": {
 			"title": "Tools",
-			"hint": "The preview only looks at the tool itself (override, annotations, name, mode). Quotas, deny cooldowns and hard limits found by the review model depend on each call and aren't previewed. Disabled tools are hidden from the assistant.",
+			"hint": "The preview ignores limits and deny cooldowns, so the real result may be stricter",
 			"empty": "No MCP servers",
 			"emptyHint": "The global mcp.json has no servers yet.",
 			"count_one": "{{count}} tool",
 			"count_other": "{{count}} tools",
-			"untrusted": "Don't trust annotations",
-			"untrustedHint": "When on, this server's read-only annotations and read-style tool names no longer skip review.",
-			"untrustedLabel": "Don't trust annotations from {{name}}",
+			"untrusted": "Review read-only tools too",
+			"untrustedLabel": "Review read-only tools from {{name}} too",
 			"serverError": "Couldn't list tools",
 			"serverOff": "Turned off in MCP servers",
 			"serverOffHint": "Turned-off servers aren't listed and the assistant can't use them.",
 			"noTools": "This server has no tools",
 			"overrideLabel": "Override for {{name}}",
-			"allowWarning": "Skips the gate's judgment, including payments and deletions.",
+			"allowWarning": "Payments and deletions run too, without review",
 			"noAnnotations": "No annotations",
 			"research": "Research",
 			"choice": {
@@ -11743,7 +11720,7 @@
 		},
 		"oryn": {
 			"title": "Oryn operations",
-			"hint": "Outward operations the assistant runs through the oryn tool also go through the gate. There's no preview here; with Follow mode they're reviewed by mode.",
+			"hint": "Outward oryn actions go through the gatekeeper too. No preview here.",
 			"ops": {
 				"publishArtifact": "Publish artifact",
 				"updateBoxApp": "Update box app",
@@ -11756,22 +11733,28 @@
 		},
 		"limits": {
 			"title": "Limits",
-			"hint": "The first two are per bot; the two “all bots” limits cap every bot combined. They apply in every mode. Going over shows a card with only Approve once / Deny. Bulk delete threshold: any list argument with more items than this counts as a bulk deletion and shows a hard-limit card.",
-			"quotaHourly": "Outward messages per hour, per bot",
-			"quotaNewRecipientsDaily": "New recipients per day, per bot",
-			"totalQuotaHourly": "Outward messages per hour, all bots",
-			"totalQuotaNewRecipientsDaily": "New recipients per day, all bots",
+			"hint": "Apply in all three modes; going over asks you",
+			"quotaHourly": "Outward messages per hour",
+			"quotaNewRecipientsDaily": "New recipients per day",
+			"totalQuotaHourly": "Outward messages per hour",
+			"totalQuotaNewRecipientsDaily": "New recipients per day",
 			"quotaPerMessage": "Recipients per message",
 			"bulkDeleteThreshold": "Bulk delete threshold",
 			"default": "Default {{n}}",
 			"range": "Enter a whole number from 1 to {{max}}",
-			"reset": "Restore defaults"
+			"reset": "Restore defaults",
+			"group": {
+				"perBot": "Each bot",
+				"allBots": "All bots together",
+				"perAction": "Single action"
+			},
+			"bulkDeleteTip": "More items than this in one go counts as a bulk deletion"
 		},
 		"about": {
 			"title": "Identity and environment",
-			"hint": "Actions that only reach you skip review. The environment and your identities go to the review model so it knows what's normal.",
+			"hint": "Actions sent to these identities skip review. Identities and the environment description are sent to the review model.",
 			"identities": "My identities",
-			"identitiesAside": "One per line, {{n}} / {{max}}",
+			"identitiesAside": "One per line",
 			"identitiesPlaceholder": "me@example.com\n@my-handle\nexample.com",
 			"environment": "Environment",
 			"environmentPlaceholder": "People and organizations you work with, trusted domains, where sensitive data lives…",
@@ -11779,7 +11762,7 @@
 		},
 		"allow": {
 			"title": "Allow instructions",
-			"hint": "The review model allows similar actions based on these. Approve and remember on a card adds here too; ones bound to a schedule only apply to that schedule's runs.",
+			"hint": "Automatic review uses these to decide what can run",
 			"add": "New allow instruction",
 			"addButton": "Add",
 			"placeholder": "For example: weekly reports may go to addresses at partner.example",
@@ -11800,9 +11783,8 @@
 			}
 		},
 		"block": {
-			"title": "Block instructions",
-			"hint": "A match asks you first; it's not a hard block. To block a tool outright, disable it in the tools list.",
-			"add": "New block instruction",
+			"title": "Ask me first",
+			"add": "New “ask me first” instruction",
 			"addButton": "Add",
 			"placeholder": "For example: don't reply to recruiting emails for me"
 		},
@@ -11813,7 +11795,7 @@
 			"failing": "Every review will show a card",
 			"inUse": "In use",
 			"fallback": "Used if review fails",
-			"hint": "The gate uses the guard role's model and falls back to the Fast (smol) and Default roles. To pick one, add a role named guard in Models & roles and choose its model.",
+			"hint": "Uses the first available model from the guard, smol and default roles",
 			"link": "Open Models & roles"
 		},
 		"reviews": {
@@ -11929,7 +11911,7 @@
 			"stdio": "stdio"
 		},
 		"reason": {
-			"stdio": "Local process server; it cannot run in the assistant's sandbox",
+			"stdio": "The assistant can’t use local process servers. Use a remote one.",
 			"command_header": "Headers come from a command, not supported yet",
 			"unresolved_env": "A header uses an environment variable that does not exist",
 			"invalid_url": "Invalid URL"
@@ -12031,7 +12013,6 @@
 		}
 	},
 	"payments": {
-		"intro": "Bots can pay with Alipay AI Pay or Link. You must confirm every payment. Sign-in credentials stay on the control plane host.",
 		"noNode": "The control plane host is missing Node.js tools (npm or npx). You can't install or update CLIs here.",
 		"active": "Available to Bots",
 		"inactive": "Disabled",
@@ -12054,7 +12035,9 @@
 			"bindTitle": "Link your Alipay AI wallet",
 			"bindHint": "After setup in Alipay, enter the authorization code from the app.",
 			"qr": "Alipay QR code",
-			"failed": "Wallet request failed"
+			"failed": "Wallet request failed",
+			"note": "Payments you start are submitted right away; automatic turns ask you first. Oryn sets no amount limit.",
+			"tip": "Whether you scan a code and how much can be paid depend on Alipay’s rules and your settings there. Sign-in credentials stay on the control plane."
 		},
 		"link": {
 			"title": "Link wallet",
@@ -12081,7 +12064,8 @@
 				"failed": "Failed"
 			},
 			"conflict": "The global mcp.json already defines a server named “{{serverName}}”. Bots will use that server instead of the Link service managed by Oryn.",
-			"note": "Bots use the server name “{{serverName}}” for wallet_card. Link only supports accounts in the US and Canada."
+			"note": "Every payment needs your approval. US and Canadian accounts only.",
+			"tip": "Sign-in credentials stay on the control plane."
 		}
 	},
 	"onePassword": {
@@ -12831,8 +12815,7 @@
 		},
 		"patrol": {
 			"title": "Patrol",
-			"suggestDaily": "Own suggestions",
-			"suggestDailyHint": "How many suggestion cards this bot may create on its own per 24 hours; 0 turns it off. At most 3 wait for you at once.",
+			"suggestDaily": "Suggestions per day, at most",
 			"suggestDailyReset": "Reset",
 			"switch": "Patrol what it looks after",
 			"defaultOn": "Default: on (dedicated bot)",
@@ -12849,12 +12832,11 @@
 			"schedules_other": "{{count}} schedules",
 			"items_one": "{{count}} item",
 			"items_other": "{{count}} items",
-			"noScope": "Nothing to watch: it hasn't sent out threads and has no schedules or items, so patrol won't run.",
-			"offHint": "Patrol is off; no suggestions are made.",
+			"noScope": "No threads, schedules or items to check yet",
 			"runNow": "Look now",
 			"ran": "Done; anything worth a look shows up under “Coming up”.",
 			"offError": "Patrol is off. Turn it on first.",
-			"hint": "Every 30 minutes it checks by rule: failing CI or green-but-unmerged PRs from threads it sent out, threads that errored or went quiet for 24 hours, failed schedule runs, and items idle for 3 days. Rules only — no model calls, no cost. Anything worth a look becomes a suggestion under “Coming up”; the bot only acts once you press Start.",
+			"hint": "Checks every 30 minutes and posts a suggestion when something’s wrong. No cost.",
 			"recent": "Recent suggestions",
 			"recentEmpty": "No suggestions yet.",
 			"status": {
@@ -12894,11 +12876,10 @@
 				"expired": "Expired"
 			},
 			"title": "Daily recap",
-			"switch": "Recap its work every day",
+			"switch": "Daily recap",
 			"off": "Off. No recaps will be written.",
 			"nextAt": "Next {{when}}",
 			"time": "Time",
-			"timeHint": "Local time in the time zone below.",
 			"days": "Days",
 			"weekdays": "Weekdays",
 			"everyDay": "Every day",
@@ -12909,7 +12890,7 @@
 			"archived": "The bot is archived; its recap can't be changed.",
 			"runNow": "Recap now",
 			"runNowTitle": "Manual recap",
-			"runNowHint": "Ignores the switch and keeps the next scheduled time. Nothing new means no model call.",
+			"runNowHint": "Works even when recaps are off. No model call if nothing’s new.",
 			"ran": {
 				"queued": "Sent to the main thread. The recap will show up there once it's written.",
 				"delivered": "The recap is in the main thread.",
@@ -12943,21 +12924,21 @@
 			"manual": "Manual",
 			"seen": "Read",
 			"openInMain": "View in main thread",
-			"hint": "On schedule, summarizes this bot's work in the window (main-thread turns, threads and PRs it started, items, scheduled runs) into a recap card in its main thread. The primary bot's recap leads with the threads you opened yourself, summarized per project, and has a section for threads other bots started. Nothing under \"Suggested for today\" happens until you press Start. No activity means no recap, no model call and no cost; after 5 unread recaps it pauses itself."
+			"hint": "Skipped when there’s no activity. Pauses after 5 unread recaps."
 		},
 		"journal": {
 			"title": "Work journal",
 			"total_one": "{{count}} entry",
 			"total_other": "{{count}} entries",
-			"primary": "The main bot has no private work journal; what it remembers lives in assistant memory.",
+			"primary": "The primary bot’s journal is in assistant memory",
 			"primaryLink": "Open assistant memory",
 			"unavailable": "Memory isn't enabled or configured, so the work journal can't be read.",
-			"empty": "No journal entries yet. Work notes the bot saves with remember (scope=self) show up here.",
+			"empty": "No journal entries yet",
 			"source": "Conversation that wrote it",
 			"deleteNamed": "Delete the entry from {{date}}",
 			"deleteConfirm": "Delete this journal entry from {{date}}?",
 			"deleteConfirmBody": "The bot will no longer recall it, and it can't be restored. Other entries aren't affected.",
-			"hint": "Work notes the bot keeps in its own private memory; only it reads them. New entries take a few seconds to show up."
+			"hint": "Only this bot reads it. New entries take a few seconds to show up."
 		},
 		"notesHistory": {
 			"open": "History",

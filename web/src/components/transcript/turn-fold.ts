@@ -4,7 +4,7 @@
  *
  * 后台任务结束会在同一回合里再唤醒 agent，所以一个回合可以有几段说完的答复，每段都留着。
  *
- * 不随折叠收起的内容：用户消息、视图（render_ui / render_html）、还没作答的提问表单（ask）、生成的图片与录屏
+ * 不随折叠收起的内容：用户消息、视图（render_ui / render_html）、提问表单（ask：还没作答的，和主人答过的）、生成的图片与录屏
  * （generate_image、`media-work.ts` 与助手消息里的图片块）、没恢复的出错 / 中止提示、回合用量脚注，以及不在 `isProcessRow` 之列的行
  * （崩溃提示、协调者停止、清空上下文……）。答复之后才到的通知也留着：后面没有答复交代它。
  * 失败、待确认、后台任务、顾问阻断的标记由折叠行自己汇总显示（见 TurnFoldLine）。
@@ -40,9 +40,15 @@ const KEEP_TOOLS: Readonly<Record<string, true>> = {
 /** 调用是否已有结果。 */
 type HasResult = (toolCallId: string) => boolean;
 
-/** 提问作答后（有结果）与普通工具一样收起，还等着主人的留在外面。 */
-function keepTool(name: string, id: string, hasResult: HasResult): boolean {
-	return name === "ask" ? !hasResult(id) : Object.hasOwn(KEEP_TOOLS, name);
+/** 提问留在外面：还等着主人的要作答，答过的主人会回来看当时问了什么；没得到回答就结束的与普通工具一样收起。 */
+function keepTool(
+	name: string,
+	id: string,
+	{ hasResult, answered }: FoldHints,
+): boolean {
+	return name === "ask"
+		? !hasResult(id) || answered?.(id) === true
+		: Object.hasOwn(KEEP_TOOLS, name);
 }
 
 /** 插在回合过程里的 Core 消息：后台任务事件、顾问、迟到的诊断、agent 之间的来信。 */
@@ -157,6 +163,8 @@ function isAnswer(message: JsonRecord): boolean {
 export interface FoldHints {
 	/** 调用是否已有结果：用来认出已作答的提问 */
 	hasResult: HasResult;
+	/** 提问得到了主人的回答 */
+	answered?: (toolCallId: string) => boolean;
 	/** 这次调用的结果是成果（见 `media-work.ts`）：卡片不收 */
 	isWork?(call: FoldCall): boolean;
 	/** 已自动恢复的失败（见 `retry-errors.ts`）：提示算过程，随折叠收起 */
@@ -268,10 +276,11 @@ export function foldTurns(
 	starts: ReadonlySet<number>,
 	liveStart: number | undefined,
 	rowKey: (row: BubbleRow) => string,
-	{ hasResult, isWork, recovered }: FoldHints,
+	hints: FoldHints,
 ): TurnFold[] {
+	const { isWork, recovered } = hints;
 	const keepCall = (call: FoldCall) =>
-		keepTool(call.name, call.id, hasResult) || isWork?.(call) === true;
+		keepTool(call.name, call.id, hints) || isWork?.(call) === true;
 	const order = [...starts].sort((a, b) => a - b);
 	const folds: TurnFold[] = [];
 	order.forEach((start, k) => {
