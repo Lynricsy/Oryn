@@ -18,6 +18,7 @@ import { ConfirmHost } from "../../../../components/ui/ConfirmHost";
 import i18n from "../../../../i18n";
 import { MAIN_THREAD } from "../../../../mock/fixtures";
 import { MockServer } from "../../../../mock/server";
+import { answerConfirm } from "../../../../test/confirm";
 import { OwnerExplicitCard } from "./OwnerExplicitCard";
 import { OwnerFactsCard } from "./OwnerFactsCard";
 import OwnerMemorySection from "./OwnerMemorySection";
@@ -172,7 +173,7 @@ describe("助手记忆分区", () => {
 		expect(key).toHaveAttribute("type", "password");
 		expect(key).toHaveValue("");
 		expect(
-			within(form).getByText(T("memoryPage.owner.decide.keySet")),
+			within(form).getByPlaceholderText(T("memoryPage.owner.decide.keyKeep")),
 		).toBeInTheDocument();
 		const save = within(form).getByRole("button", { name: T("common.save") });
 
@@ -194,7 +195,7 @@ describe("助手记忆分区", () => {
 		});
 		await waitFor(() => expect(save).toBeDisabled());
 		expect(
-			within(form).getByText(T("memoryPage.owner.decide.keySet")),
+			within(form).getByPlaceholderText(T("memoryPage.owner.decide.keyKeep")),
 		).toBeInTheDocument();
 
 		// 填新 key：提交后输入框清空，设置里只有 hasKey
@@ -460,5 +461,29 @@ describe("OwnerExclusionsCard", () => {
 		fireEvent.click(await screen.findByRole("button", { name: remove }));
 		await waitFor(() => expect(kinds()).toEqual([]));
 		expect(deletes()).toEqual(["?forgotten=true", "?forgotten=false"]);
+	});
+
+	it("排除项目先确认并写明原文找不回来；取消就不排除", async () => {
+		mount(<OwnerExclusionsCard />);
+		const puts = () =>
+			requests.filter((r) => r.method === "PUT").map((r) => r.path);
+		const select = await screen.findByRole("combobox", {
+			name: T("memoryPage.owner.exclusions.project"),
+		});
+		await waitFor(() => expect(select).toBeEnabled());
+		fireEvent.click(select);
+		fireEvent.click((await screen.findAllByRole("option"))[0] as HTMLElement);
+		const submit = screen.getByRole("button", {
+			name: T("memoryPage.owner.exclusions.excludeProject"),
+		});
+		fireEvent.click(submit);
+		expect(await answerConfirm(false)).toMatchObject({
+			danger: true,
+			body: expect.stringContaining("原文找不回来"),
+		});
+		expect(puts()).toEqual([]);
+		fireEvent.click(submit);
+		await answerConfirm(true);
+		await waitFor(() => expect(puts()).toHaveLength(1));
 	});
 });

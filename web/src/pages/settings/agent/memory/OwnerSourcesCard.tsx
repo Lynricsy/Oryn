@@ -247,11 +247,22 @@ export function OwnerExclusionsCard(): ReactNode {
 				className="flex flex-wrap gap-2"
 				onSubmit={(e) => {
 					e.preventDefault();
-					if (!projectId) return;
-					put.mutate(
-						{ kind: "project", targetId: projectId },
-						{ onSuccess: () => setProjectId("") },
-					);
+					const project = choices.find((p) => p.id === projectId);
+					if (!project) return;
+					void confirmAction({
+						title: t("memoryPage.owner.exclusions.projectTitle", {
+							name: project.name,
+						}),
+						body: t("memoryPage.owner.exclusions.projectBody"),
+						action: t("memoryPage.owner.exclusions.excludeProject"),
+						danger: true,
+					}).then((ok) => {
+						if (ok)
+							put.mutate(
+								{ kind: "project", targetId: project.id },
+								{ onSuccess: () => setProjectId("") },
+							);
+					});
 				}}
 			>
 				<Select
