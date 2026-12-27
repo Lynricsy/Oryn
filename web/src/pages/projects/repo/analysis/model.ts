@@ -5,7 +5,7 @@ import type { Schemas } from "../../../../api/client";
 import type { RepoCommit } from "../../../../api/repo-queries";
 import { dayKey } from "../../../../lib/format";
 import type { CommitTitle } from "../../../../lib/gitmoji";
-import { commitTitle } from "../CommitLead";
+import { commitTitle, personKey } from "../CommitLead";
 
 export type RepoAnalysis = Schemas["ProjectRepoAnalysis"];
 
@@ -19,7 +19,7 @@ export interface Merge {
 	commit: RepoCommit;
 	ts: number;
 	title: CommitTitle;
-	/** 谁做的：`role:<role>` 或 `author:<邮箱>` */
+	/** 谁做的，见 `personKey` */
 	who: string;
 	hits: Hit[];
 	fix: boolean;
@@ -99,9 +99,7 @@ export function buildModel(a: RepoAnalysis, now: number): Model {
 			commit,
 			title,
 			ts: commit.committedAt,
-			who: commit.role
-				? `role:${commit.role.role}`
-				: `author:${(commit.authorEmail || commit.authorName).toLowerCase()}`,
+			who: personKey(commit),
 			hits: [],
 			fix:
 				revert ||

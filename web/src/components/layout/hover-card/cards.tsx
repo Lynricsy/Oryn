@@ -45,6 +45,7 @@ import {
 	prStatusText,
 } from "../../github/PrChip";
 import { MemberStack, useBotNames } from "../../room/members";
+import { approvalLine } from "../../thread/approval-title";
 import { AgentAvatar, agentStateLabel } from "../../transcript/AgentAvatar";
 import {
 	Badge,
@@ -410,7 +411,10 @@ function ThreadCard({ id, ...surface }: CardProps): ReactNode {
 	if (!thread) return null;
 	const { icon } = parseTitleCard(thread.title);
 	const { state, model, pulls = [], schedule, snoozedUntil } = thread;
-	const question = input && (input.body || input.quickAnswer?.question);
+	const question =
+		input &&
+		(approvalLine(input.quickAnswer?.question, input.body, t) ??
+			(input.body || input.quickAnswer?.question));
 	const alert = workAlertOf(thread);
 	const hue =
 		threadHue(thread.color) ?? (project ? nameHue(project.name) : undefined);

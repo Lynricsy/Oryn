@@ -18259,7 +18259,7 @@ type Notification struct {
 
 	// QuickAnswer 仅未解决、属于线程、可一触作答的 `input`（判定同 `POST notifications/{id}/answer`）：完整问题与选项，
 	// 客户端可就地以选项作答。不受推送正文 300 字符上限约束（站内能显示完整问题）。
-	// 请求在别处作答后已加载的列表不会收到更新：客户端应结合线程状态判断是否仍待作答，作答得 409 `input_resolved` 时提示已在别处作答。
+	// 请求在别处作答后已加载的列表不会收到更新：客户端应结合线程状态判断是否仍待作答，作答得 409 时按错误码提示已在别处作答或已过期。
 	QuickAnswer *NotificationQuickAnswer `json:"quickAnswer,omitempty"`
 
 	// ReadAt UTC 毫秒时间戳
@@ -18436,9 +18436,15 @@ type NotificationQuickAnswer struct {
 	// Ask 确定是 agent 用 ask 工具提的问，答案只交给 agent；缺省 = 工具审批、确认、扩展的对话框等，作答可能直接放行动作
 	Ask *bool `json:"ask,omitempty"`
 
+	// High 高风险的审批（危险命令、删除、付款、对外公开等）；照样能作答，界面要标明
+	High *bool `json:"high,omitempty"`
+
 	// Markdown 问题是 agent 用 Markdown 写的提问，可按排版显示；缺省 = 逐字显示（工具审批的命令等）
 	Markdown *bool                     `json:"markdown,omitempty"`
 	Options  []NotificationQuickOption `json:"options"`
+
+	// Partial question 里看不到要批的全部内容（编辑只有文件名、参数没写全或被截断）；照样能作答，界面要写明并能打开对话看全文
+	Partial *bool `json:"partial,omitempty"`
 
 	// Question 完整问题（保留多行；confirm 附上说明）
 	Question string `json:"question"`
@@ -21069,7 +21075,7 @@ type ProjectRepoAnalysisCommit struct {
 	// Pull 标题里的 PR 编号
 	Pull *int `json:"pull,omitempty"`
 
-	// Role 提交那一刻线程正在用的 role（线程转录里的模型来源记录）；手动选的模型不算
+	// Role 提交是谁做的：派线程时指定了 agent 的是那个 agent；没有指定时是提交那一刻线程正在用的 role（线程转录里的模型来源记录），手动选的模型不算。
 	Role    *ProjectRepoRole `json:"role,omitempty"`
 	Sha     string           `json:"sha"`
 	Subject string           `json:"subject"`
@@ -21198,7 +21204,7 @@ type ProjectRepoCommit struct {
 	// Pull 标题里的 PR 编号
 	Pull *int `json:"pull,omitempty"`
 
-	// Role 提交那一刻线程正在用的 role（线程转录里的模型来源记录）；手动选的模型不算
+	// Role 提交是谁做的：派线程时指定了 agent 的是那个 agent；没有指定时是提交那一刻线程正在用的 role（线程转录里的模型来源记录），手动选的模型不算。
 	Role     *ProjectRepoRole `json:"role,omitempty"`
 	Sha      string           `json:"sha"`
 	ShortSha string           `json:"shortSha"`
@@ -21434,7 +21440,7 @@ type ProjectRepoPersonActivity struct {
 	// Name 作者名（其中一次的）
 	Name string `json:"name"`
 
-	// Role 提交那一刻线程正在用的 role（线程转录里的模型来源记录）；手动选的模型不算
+	// Role 提交是谁做的：派线程时指定了 agent 的是那个 agent；没有指定时是提交那一刻线程正在用的 role（线程转录里的模型来源记录），手动选的模型不算。
 	Role *ProjectRepoRole `json:"role,omitempty"`
 }
 
@@ -21514,8 +21520,11 @@ type ProjectRepoReleaseNotes struct {
 	URL *string `json:"url,omitempty"`
 }
 
-// ProjectRepoRole 提交那一刻线程正在用的 role（线程转录里的模型来源记录）；手动选的模型不算
+// ProjectRepoRole 提交是谁做的：派线程时指定了 agent 的是那个 agent；没有指定时是提交那一刻线程正在用的 role（线程转录里的模型来源记录），手动选的模型不算。
 type ProjectRepoRole struct {
+	// Agent 为 true 时 `role` 是 agent 名（如 `reviewer`），头像取 agent 的；否则省略
+	Agent *bool `json:"agent,omitempty"`
+
 	// Alias role 的配置是指向另一个 role 的别名时，那个 role
 	Alias *string `json:"alias,omitempty"`
 	Role  string  `json:"role"`
@@ -26516,7 +26525,7 @@ type WsClientTermWatchType string
 // 之一且带字符串 `id`（与 omp `dispatchRpcControlFrame` 的判定一致），否则回 `error{code:"invalid_frame"}`。
 // `extension_ui_response` 先到先得：交到发起请求的 agent 进程之后才广播 `ui.resolved`。
 // 带 `id` 时有回执：受理后回 `res{id, response:{success:true}}`，没有受理回 `error{id, code}`（请求已被别的作答答掉为
-// `ui_resolved`，没有送达为 `answer_undelivered`，无法确认为 `answer_unconfirmed`）。没等到回执时用同一个 `key` 重发：
+// `ui_resolved`，没有人作答就过期、撤回了为 `ui_expired`，没有送达为 `answer_undelivered`，无法确认为 `answer_unconfirmed`）。没等到回执时用同一个 `key` 重发：
 // 请求已被这个 key 答掉就再回一次成功，不会重复下发。
 type WsClientUIResponse struct {
 	// Check 只核对 `key` 那次作答的结果、不下发（等回执超时之后用）：受理了回成功，还在途中的等到有结论再回；没收到过回
@@ -28664,7 +28673,7 @@ type GetProjectRepoActivityParams struct {
 	// Ref 分支、标签或提交 sha；缺省 = 仓库状态里的 `baseBranch`
 	Ref *RepoRefQuery `form:"ref,omitempty" json:"ref,omitempty"`
 
-	// Who `role:<role>` 或 `author:<小写邮箱>`；取自 `ProjectRepoPersonActivity.key`
+	// Who `agent:<agent>`、`role:<role>` 或 `author:<小写邮箱>`；取自 `ProjectRepoPersonActivity.key`
 	Who *RepoWhoQuery `form:"who,omitempty" json:"who,omitempty"`
 
 	// Tz IANA 时区名
@@ -28713,7 +28722,7 @@ type ListProjectRepoCommitsParams struct {
 	// Q 按空白切成词，标题、作者、线程标题、role、`#编号`、sha（至少 4 位）里都要找得到，不分大小写
 	Q *string `form:"q,omitempty" json:"q,omitempty"`
 
-	// Who `role:<role>` 或 `author:<小写邮箱>`；取自 `ProjectRepoPersonActivity.key`
+	// Who `agent:<agent>`、`role:<role>` 或 `author:<小写邮箱>`；取自 `ProjectRepoPersonActivity.key`
 	Who *RepoWhoQuery `form:"who,omitempty" json:"who,omitempty"`
 
 	// Stats 带上每个提交的改动大小（`stat`）；算过的存在镜像目录里，不重算

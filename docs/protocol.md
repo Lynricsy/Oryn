@@ -575,7 +575,7 @@ Web 端由 `components/layout/UiOpenHost.tsx` 处理：先按主 Bot 主线再�
 - 桌面操作请求（`desktop_ask_user`）必须打开对应线程或 Bot 电脑页处理。`kind` 或 `source` 为 `desktop_ask`，或问题和选项符合「桌面控制状态」约定时，Web Push / Android 推送不带 `actions`，站内通知不带 `quickAnswer`。旧通知点「完成」或「跳过」调用 `POST /api/v1/notifications/{id}/answer` 返回 `422 not_answerable`，不向线程发送作答，待答状态不变。Web Push 撤掉旧按钮并提示打开线程。
 
 - 可一触作答的 `input`（`uiprompt.SingleChoice`：单选 `select`、`confirm`、单个单选题的 `ask` / `askDialog`，以及 agent 用 `ask` 工具提的 HTML 表单里的单个单选题（控制面核对请求与正在执行的 `ask` 调用参数里的 `html` 逐字一致，并在存下的请求上记 `askTool`）；不含文字输入、密钥、多选、多题、扩展自己的表单、带图、链接或表格等按钮旁说不全的表单、计划审批），选项 2–3 个、每个是不超过 24 字符的单行文字，且**完整问题**（`select` 的多行标题原样保留，工具审批即含 `Allow tool: …` 与命令；`confirm` 为标题 + 说明）不超过 300 字符时，Web Push / 网关载荷带 `actions: [{i, label, role?}]`，`body` 换成完整问题。问题会被截断时不带按钮，只发普通通知（点按打开线程）：按钮只与完整说明一起出现。`role` 只在 `confirm` 上，为 `yes` / `no`，客户端按界面语言显示「是 / 否」；其余按钮显示 `label` 原文。载荷超过上限时先去掉按钮（`body` 回到普通摘要）再去掉正文。投递时请求已解决的通知不带按钮。iOS 本轮不显示按钮。
-- **作答回执**：`ui.response` 带 `id` 时，受理后回 `res{id, response:{success:true}}`，没受理回 `error{id, code}`；不带 `id` 照旧没有成功的回执。受理 = orbd 确认已把作答读给发起提问的 agent 进程，之后才移除请求、广播 `ui.resolved`；在那之前请求保持待答，途中的作答只在控制面内存里。错误码：`ui_resolved` 已被别的作答答掉或被撤下；`answer_undelivered` 没有送达、之后也不会再送（15 秒内没有 agent 流，或发起提问的进程已经结束），提问还在的话可以重新提交；`answer_unconfirmed` 已写给 agent 而进程在确认之前结束，或控制面重启、重新同步后提问没有重现，无法确认有没有收下。环境正在唤醒时一直等到它恢复。等回执超时的客户端带 `check: true` 用原来的 `key` 核对，不重新下发：受理了照回成功（控制面重启后仍记得，`thread_sends` 里只留键），途中的等到有结论，没收到过的回 `answer_undelivered` 且之后迟到的原件也不再受理。两端同时作答只采用先到的一份，另一份等到结果后才回 `ui_resolved`。`key` 是这次作答的幂等键：没等到回执时用同一个 `key` 重发会并入同一次，不会重复下发。快照的 `agent.answeredUi: {requestId, key?}[]`（最近 64 条，只在内存里）让刷新后的客户端确认刷新前的作答是否送达。Web 端收到回执后才删草稿（`state/ask-send.ts`）。没送达而提问已随进程结束的，选的与写的内容留在输入框上方，可以作为普通消息发出（`LostAnswers.tsx`）。
+- **作答回执**：`ui.response` 带 `id` 时，受理后回 `res{id, response:{success:true}}`，没受理回 `error{id, code}`；不带 `id` 照旧没有成功的回执。受理 = orbd 确认已把作答读给发起提问的 agent 进程，之后才移除请求、广播 `ui.resolved`；在那之前请求保持待答，途中的作答只在控制面内存里。错误码：`ui_resolved` 已被别的作答答掉（控制面重启前结束的也归这里）；`ui_expired` 没有人作答就结束了：过期、撤回、回合停下、进程退出，或确认卡过了批准截止，什么都没执行，通知的一触作答对应 409 `input_expired`；`answer_undelivered` 没有送达、之后也不会再送（15 秒内没有 agent 流，或发起提问的进程已经结束），提问还在的话可以重新提交；`answer_unconfirmed` 已写给 agent 而进程在确认之前结束，或控制面重启、重新同步后提问没有重现，无法确认有没有收下。环境正在唤醒时一直等到它恢复。等回执超时的客户端带 `check: true` 用原来的 `key` 核对，不重新下发：受理了照回成功（控制面重启后仍记得，`thread_sends` 里只留键），途中的等到有结论，没收到过的回 `answer_undelivered` 且之后迟到的原件也不再受理。两端同时作答只采用先到的一份，另一份等到结果后才回 `ui_resolved`。`key` 是这次作答的幂等键：没等到回执时用同一个 `key` 重发会并入同一次，不会重复下发。快照的 `agent.answeredUi: {requestId, key?}[]`（最近 64 条，只在内存里）让刷新后的客户端确认刷新前的作答是否送达。Web 端收到回执后才删草稿（`state/ask-send.ts`）。没送达而提问已随进程结束的，选的与写的内容留在输入框上方，可以作为普通消息发出（`LostAnswers.tsx`）。
 - 设备点按钮 → `POST /api/v1/notifications/{id}/answer {option}`；与 `ui.response` 同一条先到先得路径（`threads.UIResponse`）。不在载荷里放任何凭据：Web 用会话 Cookie，Android 用设备令牌。
 - **通知文字的语言**：服务端写的通知标题与正文（预算、定时、GitHub、换配置、后台研究、确认卡）在生成时按全局语言设置（`GET /api/v1/settings/language`）取中文或英文，站内、系统推送与第三方渠道同一份；改语言不改写已有通知。确认卡帧的 `title` / `message` 同样如此，中文标题与网页卡片是同一句，不含内部操作名。
 - **去掉排版符号**：`ask` / `askDialog` 与 Space 提问卡的通知正文、推送正文转成纯文本；工具审批（`select` / `confirm`）的文字原样保留。
@@ -2469,6 +2469,15 @@ firecracker:
 
 两条都由事件触发，不轮询。
 
+### 运行状态以 agent 为准
+
+`working` 与静止由 agent 的帧推进（`agent_start`、终结的 `agent_end`、`session_settled`）。以下情形不改变正在跑的回合：
+
+- 回合进行中的 `prompt` / `resume` 被拒，或在 Core 里本地处理（`agentInvoked:false`，如 `/context`）：只结算这条命令，线程仍是 `working`，日志记一条「回合进行中，一条命令没有开启新回合」。
+- 丢帧或控制面重启之后、`get_state` 答复之前：补来的可能是上一个回合的结束，线程不离开 `working`，也不发完成事件。
+
+控制面每 15 秒找一遍可疑的线程，连着两次看到同一个疑点才发一次 `get_state`，不一致时按答复对齐，并记日志「线程状态与 agent 不一致」（`internal/threads/statecheck.go`）。可疑指：不在跑却没有静止、没有回合却收到工具开始或回复正文的帧、显示 `working` 而两分钟没有任何帧、重新同步的查询没有得到答复。已静止且没有疑点的线程不问；一直安静地跑着的，每两分多钟问一次。核对的应答不算 agent 有进展，不影响助手看门狗；问的期间换过回合的答复作废，下一轮再问。
+
 ### 扩展展示类 UI 进快照
 
 扩展的 `setStatus`（页脚状态行）与 `setWidget`（编辑器上下方的小部件）是只展示、不待答的 `extension_ui_request`，Core 只在变化时发一次。以前重新订阅（刷新页面、跨断点重挂载、重连）后它们就丢了。现在：
@@ -3318,7 +3327,7 @@ omp 的空闲压缩（`compaction.idleEnabled`，Core 19.5 起缺省开；上下
 - 主线的提醒：`POST /schedules`（`mode = thread`、`threadId` = 主线）可以建多条，`name` 必填且在主线内唯一（重名 → 409 `schedule_name_taken`），至多 50 条（超出 → 409 `schedule_limit`）。线程 API 的单数 `schedule` 摘要对主线省略。
 - 电脑：`createThread` 以 `executor.kind = orb` 指向助手的电脑 → 409 `orb_is_computer`；预热池与项目快照跳过它。
 
-确认卡没有新接口：主人经现有的 WS `ui.response` 或通知一触作答（`POST /notifications/{id}/answer`）应答，见下文「确认卡」。
+确认卡没有新接口：主人经现有的 WS `ui.response` 或通知一触作答（`POST /notifications/{id}/answer`）应答，不论轻重、长短都有一触作答：高风险的 `quickAnswer.high` 为真，`question` 里看不到全部内容的 `quickAnswer.partial` 为真；同一线程有几件写得一样又都没显示全时分不清是哪一件，作答回 422 `not_answerable`（网页上同一对话里看上去一样的 Bot 卡也只给「去处理」）。见下文「确认卡」。
 
 ### 宿主工具（只给全局助手）
 
@@ -3803,7 +3812,7 @@ orynd 在 `<data_dir>/repos/<projectId>.git` 为每个有 `https://` 仓库地�
 - **ref 解析**：缺省为状态里的 `baseBranch`；依次试 `refs/heads/<ref>`、`refs/tags/<ref>`，形如 sha 时再试提交本身，都不是回 404 `ref_not_found`。
 - **refs**：分支按最近提交时间、标签按创建时间倒序，默认分支排第一，至多列 10000 个；`cursor` 是十进制偏移。
 - **commits**：`cursor` 为 `<头提交 sha>:<偏移>`（`^[0-9a-f]{40}([0-9a-f]{24})?:[0-9]{1,7}$`），翻页沿用第一页的头提交，分支移动后后续页不变。`path` 过滤只看改动该路径的提交。每个提交带 `parents`、关联线程 `thread?: {id, title, source: push|sampled|pull}`，以及 `coAuthors?: [{name, email}]`（git 解析的 `Co-authored-by` trailer，折行展开；按出现顺序，去掉与作者同邮箱的和重复的，有邮箱按邮箱、否则按名字比较，不分大小写）。`total` 只在第一页（不带 `cursor`）给出：头提交可达（带 `path` 时只计改动过它的）的提交数，第一页已到底时就是本页条数，否则 `rev-list --count`，失败时省略。
-- **commits 的归属与大小**：线程依次取提交自己的记录、合并提交第二个父提交的记录、标题里 PR 编号（`(#7)` 或 `Merge pull request #7 from`）最早关联的线程。`role` 是 `committedAt` 那一刻该线程仍生效的模型来源记录（判定同 M9.6）。`stat` 相对第一个父提交、识别重命名，写进镜像目录的 `oryn-commit-stats`（每行 `sha 文件数 增 删 带进来的提交数 其中最早那个的标题`），只追加，读不懂的行重算。`q` / `who` 在最近 50000 个提交里筛。
+- **commits 的归属与大小**：线程依次取提交自己的记录、合并提交第二个父提交的记录、标题里 PR 编号（`(#7)` 或 `Merge pull request #7 from`）最早关联的线程。`role` 是谁做的：线程派出时指定了 agent（`agentRole`）时是它，带 `agent: true`；没有指定时是 `committedAt` 那一刻该线程仍生效的模型来源记录（判定同 M9.6）；都没有就省略，页面显示提交作者。`who` 与 `people[].key` 相应是 `agent:<agent>`、`role:<role>`、`author:<小写邮箱>`。`stat` 相对第一个父提交、识别重命名，写进镜像目录的 `oryn-commit-stats`（每行 `sha 文件数 增 删 带进来的提交数 其中最早那个的标题`），只追加，读不懂的行重算。`q` / `who` 在最近 50000 个提交里筛。
 - **branches**：基线分支第一，其余按头提交时间，至多 500 个。`ahead` / `behind` 由一次读出的提交图数出来，和基线没有共同历史、或历史超过 20 万个提交时省略。`pull` 是从该分支开出的最近一个 PR：`pulls: live` 时来自 GitHub GraphQL（缓存 1 分钟，过期先回旧的、后台重查，有变化推送 `project_repo.changed`）；第一次打开 2.5 秒内没等到时为 `pending`，取到或失败后同样推送；GitHub 问不到（未连接身份、限流、8 秒超时）时为 `stored`，用更早查到的，没有时取 `github_pulls` 里同仓库的行，`checks` 只有 `state`（`pending` 同此），`pullsIssue{reason, at?}` 写原因与这些状态的收到时间，2 分钟后再问，`retry=true` 时马上再问；仓库不在 github.com 时为 `none`。
 - **tags / compare / release-notes**：标签至多 500 个，附注标签取它指向的提交。`prefix` 是版本号前面的名字，`prerelease` 指版本号后面还有内容（`+build` 不算）；`previous` 取同一 `prefix` 里更早的一个，正式版跳过预发布。`count` 与 `unreleased` 由一次读出的提交图数出来，历史超过 20 万个提交时省略。`compare` 的 `commits` 沿第一个父提交、至多 2000 条，带归属与 `stat`；缺的大小超过 60 个时在后台补，其间 `statsPending: true`；文件差异按两个提交缓存在内存里。发布说明先查 GitHub Release（缓存 5 分钟，草稿不算），没有或问不到时取附注标签的说明，只有一行且只重复版本号的不算；没问到时 `issue.reason` 写原因，2 分钟后再问，`retry=true` 时马上再问。
 - **analysis**：基线分支沿第一个父提交、至多最近 5000 次合入，每次带 `changes`（文件序号、增、删，三个一组；改名按现在的路径算）；`files` 是文件现在的行数，已经删掉的省略 `lines`。首次在后台算，其间 `pending: true` 且只给进度，算完推送 `project_repo.changed`；算过的追加在镜像目录的 `oryn-commit-files`，随镜像删除。
@@ -7745,5 +7754,6 @@ agent 工作时主人发的消息，默认先在旁边回答、不打断主任�
 - **不丢、不重复**：正文与别的消息一样落在 `thread_sends`，直到旁问有了去处：答完；Core 把整理后的要求（`custom_message` 的 `btw-inject`）或原话放进主会话；或者退回输入框。没答完时主任务正常结束的，Core 把原话发给主任务；主人停止、出错、agent 进程没了的退回输入框；控制面重启后接着等。
 - **丢帧之后**：断线太久或控制面重启时，说明结束的那一帧可能丢了。重新同步后控制面用 Core 的 `get_btw_history` 核对还没有去处的旁问：答完的补上回答，还在答的继续等；会话静止后仍没有去处的对照会话记录，原话或整理后的要求在里面就是送达，不在就退回输入框。不会再写给 agent。
 - **卡片**：表 `thread_asides` 存问题、回答与去向，与会话条目同样是原文、只给主人看。快照的 `asides` 给出全部；变化时发 `oryn_aside`（`aside` 是完整的一条），回答增量是 `oryn_aside_delta`（`id`、`delta`）。`afterSeq` 是它在转录里的位置。
+- **拒绝审批时附的说明**：`steer` 帧带 `orynDenies: <审批的请求 id>`，不带 `orynAside`。审批还在时先于其它排着的消息交给 agent，客户端等它的回执再交拒绝，于是两者出现在 agent 的同一次请求里；审批已经不在时回 `ui_resolved`，说明不发。
 - **改成引导**：`prompt` 帧带 `orynAsideSteer: <旁问 id>`，正文以库里的问题为准。只有答完且没有转过的可以改，一条一次；否则回 `aside_handled`。发送失败时恢复成没有转过。
 - 旁问不进分享、快照分享与导出；匿名端收不到这两种帧。

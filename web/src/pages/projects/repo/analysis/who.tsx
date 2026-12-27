@@ -1,11 +1,11 @@
 /** 「谁在做」这一组：每个 role（没有记录时是作者）主要在做哪块，以及一周里什么时候合入。 */
-import { Fragment, type ReactNode, useMemo } from "react";
+import { Fragment, type ReactNode, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { formatCount } from "../../../../lib/format";
 import { CommitLead } from "../CommitLead";
 import { useAnalysis } from "./context";
 import { byHour, type Heat, LOOSE, type Merge, type Person } from "./model";
-import { Block, MergeLine, useStops, useWho, useWidth } from "./parts";
+import { Block, MergeLine, MORE, useStops, useWho, useWidth } from "./parts";
 import { showTip, Tip, tipProps } from "./tip";
 
 const PEOPLE = 8;
@@ -21,7 +21,8 @@ export function PeopleByArea({
 	const { at, phone, span, colorOf, avatar, open } = useAnalysis();
 	const who = useWho();
 	const areas = heat.rows.slice(0, phone ? 5 : 8);
-	const rows = people.slice(0, PEOPLE);
+	const [all, setAll] = useState(false);
+	const rows = all ? people : people.slice(0, PEOPLE);
 	const most = Math.max(
 		1,
 		...rows.flatMap((p) => areas.map((a) => p.at.get(a.name)?.length ?? 0)),
@@ -113,6 +114,13 @@ export function PeopleByArea({
 					</Fragment>
 				))}
 			</div>
+			{people.length > rows.length && (
+				<button type="button" className={MORE} onClick={() => setAll(true)}>
+					{t("projectRepo.analysis.moreItems", {
+						count: people.length - rows.length,
+					})}
+				</button>
+			)}
 		</Block>
 	);
 }

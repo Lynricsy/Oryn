@@ -142,3 +142,91 @@ func TestSteerKeepsSendOrder(t *testing.T) {
 		assert.Equal(t, behind, e.how("二"))
 	})
 }
+
+// 拒绝审批附的说明要赶在拒绝之前读到，所以不排在别的消息后面；但审批在它写出之前已经别处处理了的，不能再告诉 agent「不要做」。
+func TestDenyNote(t *testing.T) {
+	const ask = `{"type":"extension_ui_request","id":"ui-1","method":"select","title":"Allow tool: bash\nCommand: ls","options":["Approve","Deny"]}`
+	note := func(e *orderEnv, reply func(json.RawMessage)) error {
+		return e.s.CommandKeyed(e.ctx, e.th.id, "deny-note-1", json.RawMessage(`{"type":"steer","message":"别跑","orynDenies":"ui-1"}`), reply)
+	}
+	t.Run("前面有系统排着的：仍是插话", func(t *testing.T) {
+		e := newOrderEnv(t)
+		e.send("prompt", "一")
+		e.how("一")
+		e.read("一")
+		e.frame(e.th, ask)
+		e.send("prompt", "二")
+		e.queue(nil, []string{"二"})
+		e.how("二")
+		require.NoError(t, note(e, noReply))
+		assert.Equal(t, "steer", e.how("别跑"))
+		assert.NotContains(t, strings.Join(sent(e.a), ""), orynDeniesKey)
+	})
+	t.Run("排着的时候审批已经不在：不写给 agent", func(t *testing.T) {
+		e := newOrderEnv(t)
+		e.frame(e.th, ask)
+		slot := &msgSlot{}
+		e.th.mu.Lock()
+		e.th.msgOrder = append(e.th.msgOrder, slot)
+		e.th.mu.Unlock()
+		reply := make(lateReply, 1)
+		require.NoError(t, note(e, reply.fn))
+		e.frame(e.th, `{"type":"extension_ui_request","id":"x","method":"cancel","targetId":"ui-1"}`)
+		e.th.mu.Lock()
+		require.False(t, e.th.live.HasUI("ui-1"))
+		e.s.readyMsgLocked(e.th, slot, nil, nil)
+		e.th.mu.Unlock()
+		assert.Equal(t, "ui_resolved", reply.code(t))
+		assert.Empty(t, e.how("别跑"))
+	})
+	t.Run("没写出、重新排队的时候审批已经不在：不写给 agent", func(t *testing.T) {
+		e := newOrderEnv(t)
+		e.frame(e.th, ask)
+		reply := make(lateReply, 1)
+		require.NoError(t, note(e, reply.fn))
+		wire := frameOf(sent(e.a), "别跑")
+		e.frame(e.th, `{"type":"extension_ui_request","id":"x","method":"cancel","targetId":"ui-1"}`)
+		before := len(sentOf(e.a, "别跑"))
+		e.th.mu.Lock()
+		e.s.requeueUnwrittenLocked(e.th, [][]byte{[]byte(wire)})
+		e.th.mu.Unlock()
+		assert.Equal(t, "ui_resolved", reply.code(t))
+		assert.Len(t, sentOf(e.a, "别跑"), before)
+	})
+	t.Run("没写出、重新排队时审批还在：仍是插话，不排到后面", func(t *testing.T) {
+		e := newOrderEnv(t)
+		e.send("prompt", "一")
+		e.how("一")
+		e.read("一")
+		e.frame(e.th, ask)
+		e.send("prompt", "二")
+		e.queue(nil, []string{"二"})
+		e.how("二")
+		require.NoError(t, note(e, noReply))
+		wire := frameOf(sent(e.a), "别跑")
+		e.th.mu.Lock()
+		e.s.requeueUnwrittenLocked(e.th, [][]byte{[]byte(wire)})
+		e.th.mu.Unlock()
+		again := sentOf(e.a, "别跑")
+		require.Len(t, again, 1)
+		assert.Contains(t, again[0], `"type":"steer"`)
+	})
+	t.Run("还没有结果时核对：不当作送达", func(t *testing.T) {
+		e := newOrderEnv(t)
+		e.frame(e.th, ask)
+		require.NoError(t, note(e, noReply))
+		err := e.s.CheckCommand(e.ctx, e.th.id, "deny-note-1", json.RawMessage(`{"type":"steer","message":"别跑","orynDenies":"ui-1"}`), noReply)
+		var te *Error
+		require.ErrorAs(t, err, &te)
+		assert.Equal(t, "send_unconfirmed", te.Code)
+	})
+	t.Run("别处的作答正在送：不受理", func(t *testing.T) {
+		e := newOrderEnv(t)
+		e.frame(e.th, ask)
+		e.th.mu.Lock()
+		e.th.answering = map[string]*uiDelivery{"ui-1": {id: "ui-1"}}
+		e.th.mu.Unlock()
+		require.ErrorIs(t, note(e, noReply), ErrUIResolved)
+		assert.Empty(t, e.how("别跑"))
+	})
+}
