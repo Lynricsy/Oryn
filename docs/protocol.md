@@ -1283,7 +1283,7 @@ Space 是「名称 + 目标 + 可选项目 + 一个协调聊天」；全局助�
 |---|---|---|---|
 |`GET /api/v1/spaces?archived=`|`listSpaces`|—|`SpaceList`（按名称；缺省不含已归档）|
 |`POST /api/v1/spaces`|`createSpace`|`SpaceCreate`|`201 Space`；协调宿主不可用 → 409 `coordinator_unavailable`|
-|`GET \| PATCH \| DELETE /api/v1/spaces/{id}`|`getSpace` / `updateSpace` / `deleteSpace`|`SpacePatch`（`notifyLevel` 见「Space 协调对话的通知」）|`Space` / `204`|
+|`GET \| PATCH \| DELETE /api/v1/spaces/{id}`|`getSpace` / `updateSpace` / `deleteSpace`|`SpacePatch`（`notifyLevel` 见「Space 协调对话的通知」，`reviewMode` 见「换人查」）|`Space` / `204`|
 |`GET /api/v1/spaces/{id}/progress?days=&tz=`|`getSpaceProgress`|`days` 1–90（默认 30）、`tz` IANA（默认 UTC）|`SpaceProgress`|
 |`POST /api/v1/assistant/conversations`|`createAssistantConversation`|可省略；`CreateAssistantConversationRequest{prompt?, files?(≤20 个 afl_), images?, model?, thinkingLevel?}`（M13）|`201 ThreadEnvelope`；不可用 → 409 `coordinator_unavailable`；`files` 不存在 → 404 `not_found`，属于别的对话且未共享 → 400 `invalid`|
 |`GET /api/v1/coordinator`|`getCoordinator`|—|`CoordinatorStatus`|
@@ -7781,3 +7781,5 @@ agent 工作时主人发的消息，默认先在旁边回答、不打断主任�
 - **线程状态**：`Thread.state` 不受换人查影响；线程空闲而检查没走完时，网页按 `review` 显示：在查、退回还没开始改算在跑，断了算出错，等主人定算等你，不打勾。
 - **控制面重启**：进度在 `thread_checks` 表里，`preparing` 的换一台重来，`running` 的从会话记录里找回结论，不重查一遍。
 - **花费**：`costUsd` 是检查的对话的花费，记在它自己名下，不算进被查的线程。
+- **协调者派线程**（`internal/coord/review.go`）：Space 的 `reviewMode` 只有主人能改（`PATCH spaces/{id} {reviewMode}`，缺省 `off`）：`off` 主人开口才查，`auto` 协调者看着办（很小的改动、调研倾向不查），`all` 每次都查。`create_thread` 的 `review` 优先于它，`reviewBy` 是由哪个模型角色查，`reviewFocus` 是重点查什么；不给 `reviewBy` 时挑一个用别的模型的角色（先挑别家的），没有就报错；`all` 之下没有可用的角色则照常派出、不查。
+- **回报协调者**：开着换人查的线程做完先不报，查完一起报一次，`reply` 含退回去改之后的答复，`review` 是 `{by, role?, model?, result, sentBack?, open?}`（`by` 是主人看到的检查者名字：角色起过的名字，没起名用角色 id，直接选模型的用模型名）（`result`：`passed` / `accepted` / `skipped` / `stopped`；`open` 是收下时没改的处数）。停下来等主人定时先报一次 `needs_input`，登记保留；改到一半出错照常报 `error`，退回过的另带 `review`（`result: unfinished`，`open` 是还没改完的处数）。控制面重启后，正文只剩做完那一轮的答复。

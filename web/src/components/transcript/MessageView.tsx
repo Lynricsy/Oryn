@@ -49,6 +49,7 @@ import {
 } from "../../lib/format";
 import { rasterMime } from "../../lib/image-src";
 import { localUrlPath } from "../../lib/local-url";
+import { modelErrorKind } from "../../lib/model-error";
 import {
 	describeOrynHeader,
 	type NoticeTopic,
@@ -56,6 +57,7 @@ import {
 	type OrynHeader,
 	type OrynMessage,
 	type OrynQuestion,
+	type OrynReportReview,
 	type OrynResearchFinding,
 	type OrynTone,
 	orynOpen,
@@ -117,6 +119,7 @@ import { useMarkdownEmbeds } from "../embeds";
 import { EMPTY_ATOMS } from "../embeds/atoms";
 import { FileRef } from "../embeds/FileRef";
 import { Markdown } from "../markdown/Markdown";
+import { ReportReview } from "../review/ReportReview";
 import { ReviewNow } from "../review/ReviewNow";
 import { OPTION, OPTION_ON } from "../thread/AskBody";
 import { AskRecord } from "../thread/AskRecord";
@@ -136,6 +139,7 @@ import { FileTypeIcon } from "../ui/FileTypeIcon";
 import { AssistantAvatar } from "../ui/IdentityAvatar";
 import { ImageViewer, type LightboxImage } from "../ui/ImageViewer";
 import { Icon, type IconName } from "../ui/icons";
+import { PlainError } from "../ui/PlainError";
 import {
 	Button,
 	describeError,
@@ -164,7 +168,7 @@ import { BackgroundToolView, JobEventMessage } from "./JobEvents";
 import { mediaWorkOf } from "./media-work";
 import { MD_SIZE } from "./NoticeLine";
 import { useOrynSender } from "./oryn-sender";
-import { type ModelRetry, modelErrorKind } from "./retry-errors";
+import type { ModelRetry } from "./retry-errors";
 import { SubagentModelContext } from "./SubagentModelContext";
 import { useSmoothText } from "./smooth-text";
 import {
@@ -857,12 +861,14 @@ function ThreadReport({
 	state,
 	content,
 	error,
+	review,
 }: {
 	threadId: string;
 	title: string;
 	state: string;
 	content: string;
 	error?: string;
+	review?: OrynReportReview;
 }) {
 	const { t } = useTranslation();
 	const thread = useIndex((s) => s.threads[threadId]);
@@ -873,10 +879,10 @@ function ThreadReport({
 	// 说的是这份回报本身（确认不了），不是线程现在怎样：照消息里的显示，不换成线程当前状态
 	const aboutReport = state === "unknown" || state === "report_unconfirmed";
 	const now = (aboutReport ? state : (thread?.state ?? state)) as ThreadState;
-	const review = aboutReport ? undefined : thread?.review;
+	const check = aboutReport ? undefined : thread?.review;
 	const stateText =
 		now in STATE_KNOWN
-			? threadStateLabel(t, now, thread?.error, review)
+			? threadStateLabel(t, now, thread?.error, check)
 			: t(`threadState.${now}`, { defaultValue: now });
 	return (
 		<div data-testid="thread-report" className="flex min-w-0 flex-col gap-2">
@@ -886,26 +892,29 @@ function ThreadReport({
 				className="inline-flex h-7 max-w-full items-center gap-1.5 self-start rounded-full border border-border bg-panel/70 pr-2.5 pl-2 font-medium text-fg text-xs transition-colors duration-150 hover:bg-hover"
 			>
 				{!aboutReport && (thread || now in STATE_KNOWN) ? (
-					<ThreadStateIcon state={now} size={13} review={review} />
+					<ThreadStateIcon state={now} size={13} review={check} />
 				) : null}
 				<span className="min-w-0 truncate">{name}</span>
 				<span aria-hidden className="shrink-0 font-normal text-faint">
 					{stateText}
 				</span>
 			</Link>
+			{review && <ReportReview review={review} />}
 			{content.trim() && (
 				<blockquote className="min-w-0 border-border-strong border-l-2 pl-3 text-muted">
 					<Markdown text={content} />
 				</blockquote>
 			)}
 			{error && (
-				<p
+				<div
 					data-testid="thread-report-error"
-					className="flex min-w-0 items-start gap-1.5 break-words text-err text-xs"
+					className="flex min-w-0 items-start gap-1.5 text-err text-xs"
 				>
 					<Icon name="alert" size={13} className="mt-px shrink-0" />
-					<span className="min-w-0 whitespace-pre-line">{error}</span>
-				</p>
+					<div className="min-w-0 flex-1">
+						<PlainError message={error} />
+					</div>
+				</div>
 			)}
 		</div>
 	);
@@ -1197,6 +1206,7 @@ function AutoMessage({
 							state={h.state}
 							content={report.content}
 							error={report.error}
+							review={report.review}
 						/>
 					)}
 					{msg.automation && <AutomationResults items={msg.automation} />}
@@ -2561,7 +2571,7 @@ function AnswerVersions({
 	);
 }
 
-/** 没恢复的模型错误：认得出原因时先用一句话说明，原文跟在下面。 */
+/** 没恢复的模型错误。 */
 function ModelError({
 	message,
 	attempts,
@@ -2571,18 +2581,15 @@ function ModelError({
 	attempts: number;
 }): ReactNode {
 	const { t } = useTranslation();
-	const kind = modelErrorKind(message);
 	return (
 		<Callout tone="err" icon="alert">
-			{kind
-				? t("transcript.error", {
-						message: t(`transcript.modelError.${kind}`),
-					})
-				: t("transcript.error", { message })}
-			{attempts > 1 && t("transcript.modelError.attempts", { count: attempts })}
-			{kind && (
-				<div className="mt-0.5 break-words text-muted text-xs">{message}</div>
-			)}
+			<PlainError
+				message={message}
+				note={
+					attempts > 1 &&
+					t("transcript.modelError.attempts", { count: attempts })
+				}
+			/>
 		</Callout>
 	);
 }

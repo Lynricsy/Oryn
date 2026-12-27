@@ -1423,8 +1423,9 @@
 		"compaction": "上下文已压缩",
 		"compactionSaved": "省 {{percent}}%",
 		"compactionWarning": "有提醒",
-		"error": "出错：{{message}}",
 		"modelError": {
+			"quota": "模型额度用完了",
+			"unknown": "出错了",
 			"rateLimit": "模型限流",
 			"auth": "密钥无效或没有权限",
 			"network": "与模型的连接中断",
@@ -9837,6 +9838,12 @@
 			"off": "不通知",
 			"note": "要紧的：回复了你的消息、向你提问、出错，以及协调者主动告诉你的结果。其余只留未读点。"
 		},
+		"review": {
+			"title": "做完换人查",
+			"auto": "协调者看着办",
+			"all": "每次都查",
+			"off": "不查"
+		},
 		"archive": "归档空间",
 		"unarchive": "取消归档",
 		"archived": "已归档",
@@ -14313,6 +14320,8 @@
 		"yourCall": "等你定",
 		"someone": "另一个 agent",
 		"checked": "查过了",
+		"checkedTimes_one": "查了 {{count}} 遍",
+		"checkedTimes_other": "查了 {{count}} 遍",
 		"sentBack_one": "退回 {{count}} 次",
 		"sentBack_other": "退回 {{count}} 次",
 		"progress": "检查进度，{{text}}",

@@ -2253,6 +2253,7 @@ type Space struct {
 	ArchivedAt  *int64  `json:"archivedAt"`
 	Icon        *string `json:"icon"`
 	NotifyLevel string  `json:"notifyLevel"`
+	ReviewMode  string  `json:"reviewMode"`
 }
 
 type SpaceMessage struct {

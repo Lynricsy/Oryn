@@ -64,6 +64,8 @@ const (
 	ownerAdds = "\nThe owner adds:\n"
 	// CheckMessagePrefix 是退回去的消息的开头；界面据此画成退回的卡片。
 	CheckMessagePrefix = "[Oryn check "
+	// BackTagPrefix 是退回去的消息的投递标签前缀。
+	BackTagPrefix = "review_"
 	// CodeStep 是现在这一步做不了这个动作。
 	CodeStep = "review_step"
 )
@@ -348,8 +350,18 @@ func (s *Service) save(ctx context.Context, was, r db.ThreadReview) error {
 	if s.note != nil && was.State != r.State && r.State == ReviewPassed {
 		s.note.ReviewDone(r.ThreadID)
 	}
+	if s.moved != nil && was.State != r.State && !active(r.State) {
+		if r.State != ReviewAsking {
+			s.moved(r.ThreadID, "")
+		} else if r.Reason != reasonBroke { // 做的那边断了：线程出错自己会报
+			s.moved(r.ThreadID, s.askTitle(ctx, r, 0))
+		}
+	}
 	return nil
 }
+
+// SetMoved 设置审查停下来等主人（question 是要定的事）或结束（question 为空）时要告诉谁；须在服务对外可用之前调用。
+func (s *Service) SetMoved(f func(threadID, question string)) { s.moved = f }
 
 // 提问卡上的选项。应答只带选中的文字，两种语言都认。
 var choices = map[apigen.ThreadReviewActionRequestAction][2]string{
@@ -787,7 +799,7 @@ func (s *Service) deliverBack(ctx context.Context, r *db.ThreadReview) error {
 	if err := json.Unmarshal([]byte(c.Verdict), &v); err != nil {
 		return fmt.Errorf("读取检查 %s 的结论: %w", c.ID, err)
 	}
-	key := fmt.Sprintf("review_%s_%d", c.ID, r.Backs)
+	key := fmt.Sprintf(BackTagPrefix+"%s_%d", c.ID, r.Backs)
 	if s.sent[r.ThreadID] == key {
 		return nil // 送过了，在等 agent 读
 	}

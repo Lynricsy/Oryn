@@ -1423,8 +1423,9 @@
 		"compaction": "Context compacted",
 		"compactionSaved": "{{percent}}% smaller",
 		"compactionWarning": "Has a warning",
-		"error": "Error: {{message}}",
 		"modelError": {
+			"quota": "The model is out of quota",
+			"unknown": "Something went wrong",
 			"rateLimit": "the model is rate limited",
 			"auth": "invalid key or no permission",
 			"network": "the connection to the model dropped",
@@ -9837,6 +9838,12 @@
 			"off": "Off",
 			"note": "What matters: replies to your messages, questions for you, failures, and results the coordinator chooses to tell you. Everything else only leaves an unread dot."
 		},
+		"review": {
+			"title": "Second look when done",
+			"auto": "Coordinator decides",
+			"all": "Every time",
+			"off": "Off"
+		},
 		"archive": "Archive Space",
 		"unarchive": "Unarchive",
 		"archived": "Archived",
@@ -14313,6 +14320,8 @@
 		"yourCall": "Your call",
 		"someone": "Another agent",
 		"checked": "Checked",
+		"checkedTimes_one": "Checked once",
+		"checkedTimes_other": "Checked {{count}} times",
 		"sentBack_one": "Sent back once",
 		"sentBack_other": "Sent back {{count}} times",
 		"progress": "Check progress, {{text}}",
