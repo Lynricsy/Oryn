@@ -23,12 +23,11 @@ import {
 	saveRoleAvatar,
 	useRoleIdentities,
 } from "../../../api/identity-queries";
+import { ApplyStatusBanner } from "../../../components/settings/ApplyStatusBanner";
 import { AvatarEditor } from "../../../components/settings/AvatarEditor";
 import {
 	AgentErrorText,
-	AgentPageHead,
 	AvatarRow,
-	GroupNote,
 } from "../../../components/settings/agent-config-ui";
 import { FallbackChainList } from "../../../components/settings/FallbackChainList";
 import { ModelPatternInput } from "../../../components/settings/ModelPatternInput";
@@ -414,7 +413,7 @@ export default function RolesPage(): ReactNode {
 	const editing = open !== null && known.includes(open) ? open : null;
 	return (
 		<>
-			<AgentPageHead reachesAssistant />
+			<ApplyStatusBanner />
 			<AgentIdentityCard />
 			{invalid && (
 				<Callout tone="warn" role="status">
@@ -429,9 +428,7 @@ export default function RolesPage(): ReactNode {
 						id="default-thinking"
 						icon="brain"
 						title={t("agentPages.roles.thinking")}
-						meta={t("agentPages.roles.thinkingHint", {
-							fallback: levelLabel("high"),
-						})}
+						tip={t("agentPages.roles.thinkingHint")}
 						trailing={
 							<Select<ThinkingLevel>
 								className="w-32"
@@ -479,14 +476,12 @@ export default function RolesPage(): ReactNode {
 						<GroupList>{cycle.map((r, i) => row(r, i, true))}</GroupList>
 					</div>
 				)}
-				<GroupNote>{t("agentPages.roles.cycleHint")}</GroupNote>
 			</Group>
 			{config.doc !== undefined && others.length > 0 && (
 				<Group id="other-roles" title={t("agentPages.roles.othersTitle")}>
 					<div data-testid="roles-others" className="contents">
 						<GroupList>{others.map((r, i) => row(r, i, false))}</GroupList>
 					</div>
-					<GroupNote>{t("agentPages.roles.othersHint")}</GroupNote>
 				</Group>
 			)}
 			{/* config.yml 没读到时分不清哪些 role 还在用，不当作遗留 */}
@@ -518,7 +513,6 @@ export default function RolesPage(): ReactNode {
 							);
 						})}
 					</GroupList>
-					<GroupNote>{t("agentPages.roles.orphansHint")}</GroupNote>
 				</Group>
 			)}
 			<div className="flex flex-col gap-1 empty:hidden">

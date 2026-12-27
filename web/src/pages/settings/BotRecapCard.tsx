@@ -20,10 +20,7 @@ import {
 	usePutBotRecap,
 	useRunBotRecap,
 } from "../../api/recap-queries";
-import {
-	EmptyPanel,
-	GroupNote,
-} from "../../components/settings/agent-config-ui";
+import { EmptyPanel } from "../../components/settings/agent-config-ui";
 import { Badge, type Tone } from "../../components/ui/data";
 import type { IconName } from "../../components/ui/icons";
 import {
@@ -141,6 +138,7 @@ export function BotRecapCard({ botId }: { botId: string }): ReactNode {
 		>
 			<Group
 				title={t("proactive.recap.title")}
+				tip={t("proactive.recap.hint")}
 				action={(q.isFetching || put.isPending || run.isPending) && <Spinner />}
 			>
 				<LoadError query={q} />
@@ -226,7 +224,6 @@ export function BotRecapCard({ botId }: { botId: string }): ReactNode {
 				) : (
 					<ErrorText error={put.error} />
 				)}
-				<GroupNote>{t("proactive.recap.hint")}</GroupNote>
 			</Group>
 		</div>
 	);
@@ -256,7 +253,6 @@ function TimeRow({
 		<GroupRow
 			icon="clock"
 			title={t("proactive.recap.time")}
-			meta={t("proactive.recap.timeHint")}
 			trailing={
 				<TextInput
 					type="time"
@@ -435,7 +431,7 @@ function RunRow({
 		<GroupRow
 			icon="play"
 			title={t("proactive.recap.runNowTitle")}
-			meta={t("proactive.recap.runNowHint")}
+			tip={t("proactive.recap.runNowHint")}
 			trailing={
 				<Button
 					size="sm"

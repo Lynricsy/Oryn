@@ -137,7 +137,7 @@ describe("设置 → Bots", () => {
 		fireEvent.change(duties, { target: { value: "字".repeat(30001) } });
 		expect(create).toBeDisabled();
 		fireEvent.change(duties, { target: { value: " 每周五整理进展 " } });
-		fireEvent.change(within(dialog).getByLabelText("Persona"), {
+		fireEvent.change(within(dialog).getByLabelText("说话风格"), {
 			target: { value: "简洁直接" },
 		});
 		fireEvent.click(create);
@@ -423,7 +423,7 @@ describe("设置 → Bots", () => {
 			name: "浏览器 Profile",
 		});
 		expect(screen.getByTestId("bot-screen-isolation")).toHaveTextContent(
-			"分屏不是隔离",
+			"和其它 Bot 共用文件、进程和网络",
 		);
 		const path = `/api/v1/bots/${M44_IDS.researcher}/computer/profile`;
 		const sent = () =>

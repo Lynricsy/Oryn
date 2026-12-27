@@ -3,8 +3,10 @@
  * `MockServer.handleFetch` 开头调用 `handleOrbFetch`；非 `orbs/{id}/fs|git/*` 的请求返回 null。
  * 特例：id 以 `e4` 结尾的 orb 模拟旧版 orbd（409 `orbd_outdated`），以 `e8` 结尾的 orb 工作目录不是仓库。
  */
+
 import type { components } from "../api/schema";
 import { searchContents } from "./content-search";
+import { chartBytes } from "./embeds";
 
 type S = components["schemas"];
 
@@ -83,6 +85,7 @@ function seedFiles(): Record<string, string | Uint8Array> {
 		[`${REPO}/assets/logo.svg`]: LOGO_SVG,
 		[`${REPO}/assets/pixel.png`]: PIXEL_PNG,
 		[`${REPO}/data.bin`]: bin,
+		[`${REPO}/docs/chart.png`]: chartBytes(),
 		[`${REPO}/logs/big.log`]: Array.from(
 			{ length: 60_000 },
 			(_, i) =>
