@@ -656,7 +656,7 @@ function Branches({ project }: { project: Project }): ReactNode {
 					<StaleBadge projectId={project.id} issue={q.data.pullsIssue} />
 				)}
 				<div className="flex items-center gap-2 max-sm:contents sm:ml-auto">
-					{list.length > 1 && classed && clean.data?.supported !== false && (
+					{list.length > 1 && (clean.data?.supported ?? classed) && (
 						<Button
 							size="sm"
 							variant="ghost"

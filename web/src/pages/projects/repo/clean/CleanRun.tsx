@@ -1,6 +1,7 @@
 /** 一次清理的过程与结果：逐个删的进度；删完没删成的排前面、写原因，删掉的带最后的提交号，能恢复。 */
 import { type ReactNode, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
+import { useNavigate } from "react-router";
 import {
 	type RepoCleanupItem,
 	useRestoreRepoBranch,
@@ -53,6 +54,7 @@ export function Progress({
 						ref={i === cur ? now : undefined}
 						branch={x.branch}
 						faces={faces}
+						who
 						mark={i === cur}
 						dim={i > cur && !x.outcome}
 						end={
@@ -115,43 +117,36 @@ function Restore({
 	const restore = useRestoreRepoBranch(projectId);
 	const again = item.restoreIssue !== undefined;
 	return (
-		<>
-			{item.restoreIssue && !restore.isPending && (
-				<Badge tone="warn" title={item.restoreDetail}>
-					{t(`projectRepo.clean.restoreIssue.${item.restoreIssue}`)}
-				</Badge>
+		<span className="relative z-10 inline-flex shrink-0 items-center justify-end sm:w-20">
+			{item.restored ? (
+				<span className="clean-pop inline-flex">
+					<Badge tone="ok" icon="check">
+						{t("projectRepo.clean.restored")}
+					</Badge>
+				</span>
+			) : (
+				item.restoreIssue !== "missing" && (
+					<Button
+						size="sm"
+						variant="ghost"
+						icon={again ? "refresh" : "undo"}
+						pending={restore.isPending}
+						className="pointer-coarse:min-h-10"
+						title={t("projectRepo.clean.restoreHint", {
+							name: item.branch.name,
+						})}
+						onClick={() =>
+							restore.mutate(item.id, {
+								onError: (e) =>
+									showToast({ text: describeError(e, t), tone: "err" }),
+							})
+						}
+					>
+						{t(`projectRepo.clean.${again ? "retry" : "restore"}`)}
+					</Button>
+				)
 			)}
-			<span className="relative z-10 inline-flex shrink-0 items-center justify-end sm:w-20">
-				{item.restored ? (
-					<span className="clean-pop inline-flex">
-						<Badge tone="ok" icon="check">
-							{t("projectRepo.clean.restored")}
-						</Badge>
-					</span>
-				) : (
-					item.restoreIssue !== "missing" && (
-						<Button
-							size="sm"
-							variant="ghost"
-							icon={again ? "refresh" : "undo"}
-							pending={restore.isPending}
-							className="pointer-coarse:min-h-10"
-							title={t("projectRepo.clean.restoreHint", {
-								name: item.branch.name,
-							})}
-							onClick={() =>
-								restore.mutate(item.id, {
-									onError: (e) =>
-										showToast({ text: describeError(e, t), tone: "err" }),
-								})
-							}
-						>
-							{t(`projectRepo.clean.${again ? "retry" : "restore"}`)}
-						</Button>
-					)
-				)}
-			</span>
-		</>
+		</span>
 	);
 }
 
@@ -172,7 +167,15 @@ function DoneRows({
 					key={x.id}
 					branch={x.branch}
 					faces={faces}
+					who
 					sha
+					note={
+						x.restoreIssue && (
+							<span title={x.restoreDetail}>
+								{t(`projectRepo.clean.restoreIssue.${x.restoreIssue}`)}
+							</span>
+						)
+					}
 					to={x.restored ? commitsOf(projectId, x) : undefined}
 					end={
 						<>
@@ -226,6 +229,7 @@ export function Results({
 	}) => ReactNode;
 }): ReactNode {
 	const { t } = useTranslation();
+	const nav = useNavigate();
 	const kept = useKeptText("");
 	const [items = [], ...older] = runs;
 	const done = items.filter((x) => x.outcome === "done");
@@ -267,22 +271,25 @@ export function Results({
 									key={x.id}
 									branch={x.branch}
 									faces={faces}
+									who
 									to={
 										x.outcome === "gone" ? undefined : commitsOf(projectId, x)
 									}
 									end={
-										<Badge
-											tone={
-												x.outcome === "moved" ||
-												x.outcome === "gone" ||
-												x.outcome === "kept"
-													? "neutral"
-													: "warn"
-											}
-											title={x.detail}
-										>
-											{why(x)}
-										</Badge>
+										<span className="inline-flex shrink-0 justify-end sm:w-48">
+											<Badge
+												tone={
+													x.outcome === "moved" ||
+													x.outcome === "gone" ||
+													x.outcome === "kept"
+														? "neutral"
+														: "warn"
+												}
+												title={x.detail}
+											>
+												{why(x)}
+											</Badge>
+										</span>
 									}
 								/>
 							))}
@@ -334,24 +341,28 @@ export function Results({
 						{t("projectRepo.clean.copyList")}
 					</Button>
 				)}
-				<span className="flex-1" />
+				<span
+					role="alert"
+					className="min-w-0 flex-1 text-err text-sm max-sm:not-empty:order-first max-sm:not-empty:basis-full"
+				>
+					{retry.isError && again.length > 0
+						? describeError(retry.error, t)
+						: null}
+				</span>
 				{again.length > 0 && items[0] && (
 					<Button
 						size="sm"
 						icon="refresh"
 						data-testid="clean-retry"
 						pending={retry.isPending}
-						onClick={() =>
-							retry.mutate(
-								{ retry: items[0]?.run },
-								{
-									onError: (e) =>
-										showToast({ text: describeError(e, t), tone: "err" }),
-								},
-							)
-						}
+						onClick={() => retry.mutate({ retry: items[0]?.run })}
 					>
 						{t("projectRepo.clean.retryN", { count: again.length })}
+					</Button>
+				)}
+				{left.some((x) => x.outcome === "denied") && (
+					<Button size="sm" icon="link" onClick={() => nav("/settings/git")}>
+						{t("projectRepo.clean.switchAccount")}
 					</Button>
 				)}
 				<Button size="sm" variant="primary" onClick={onDone}>

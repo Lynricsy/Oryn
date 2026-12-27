@@ -341,9 +341,9 @@ export function CleanPage({
 			onClose={onClose}
 		>
 			{note}
-			<ul className="p-1.5">
+			<ul className="px-1.5 pb-1.5">
 				{!locked && shown.length > 1 && (
-					<li>
+					<li className="sticky top-0 z-20 -mx-1.5 bg-panel px-1.5">
 						{/* biome-ignore lint/a11y/noLabelWithoutControl: 控件为 Checkbox 组件（内含原生 input） */}
 						<label className="flex h-9 cursor-pointer items-center gap-3 rounded-md px-2.5 text-muted text-xs transition-colors duration-150 hover:bg-hover active:bg-active pointer-coarse:h-11">
 							<Checkbox
@@ -371,6 +371,7 @@ export function CleanPage({
 							ref={b.name === focus ? target : undefined}
 							branch={b}
 							faces={faces}
+							who
 							label={!locked}
 							dim={!locked && !on}
 							mark={b.name === focus}

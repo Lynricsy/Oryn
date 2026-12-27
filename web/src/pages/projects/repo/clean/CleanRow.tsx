@@ -9,6 +9,7 @@ import {
 	CommitLead,
 	commitTitle,
 	useAuthorAvatars,
+	useRoleFace,
 } from "../CommitLead";
 
 export type Faces = ReturnType<typeof useAuthorAvatars>;
@@ -58,6 +59,8 @@ export function BranchLine({
 	label = false,
 	to,
 	sha = false,
+	who = false,
+	note,
 	compact = false,
 	ref,
 }: {
@@ -74,10 +77,15 @@ export function BranchLine({
 	to?: string;
 	/** 窄屏把提交号写在分支名后面 */
 	sha?: boolean;
+	/** 分支名后面的提醒 */
+	note?: ReactNode;
+	/** 宽屏写出是谁做的 */
+	who?: boolean;
 	compact?: boolean;
 	ref?: Ref<HTMLLIElement>;
 }): ReactNode {
 	const Tag = label ? "label" : "div";
+	const face = useRoleFace();
 	const commit = branchCommit(b);
 	const { title } = commitTitle(commit);
 	return (
@@ -114,8 +122,18 @@ export function BranchLine({
 								{b.commit.shortSha}
 							</code>
 						)}
+						{note && (
+							<span className="shrink-0 text-warn max-sm:min-w-0 max-sm:truncate">
+								{note}
+							</span>
+						)}
 					</span>
 				</span>
+				{who && (
+					<span className="hidden w-28 shrink-0 truncate text-muted text-xs lg:block">
+						{b.commit.role ? face(b.commit.role).name : b.commit.authorName}
+					</span>
+				)}
 				{end}
 			</Tag>
 		</li>

@@ -391,7 +391,7 @@ func (s *Service) StartCleanup(ctx context.Context, projectID string, in apigen.
 			return none, err
 		}
 		slog.Warn("清理分支前核对", "project", projectID, "err", err)
-		return none, &Error{Status: http.StatusBadGateway, Code: "github_unavailable", Message: "没问到 GitHub，一个也没删"}
+		return none, &Error{Status: http.StatusBadGateway, Code: "github_unavailable", Message: "没问到 GitHub，这次一个也没动"}
 	case sv.snap == nil:
 		return none, errNotGitHub
 	case !sv.snap.CanPush:
