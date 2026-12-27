@@ -205,7 +205,14 @@ function Line({
 	const count = known ? turnFiles(git) : run.files.length;
 	const undone = turn ? undoneCount(undos, turn) : 0;
 	if (count === 0 && undone === 0) return null;
-	const names = run.files.slice(0, 3).map((f) => baseName(f.path));
+	// 后来改了名的不写旧名
+	const renamed = new Set(
+		run.files.flatMap((f) => f.changes.map((c) => c.from)),
+	);
+	const names = run.files
+		.filter((f) => !renamed.has(f.path))
+		.slice(0, 3)
+		.map((f) => baseName(f.path));
 	const line = (
 		<button
 			type="button"
