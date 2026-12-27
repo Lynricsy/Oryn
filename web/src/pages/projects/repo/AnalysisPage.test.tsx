@@ -295,3 +295,21 @@ it("PR 的点用一个 Tab 位，方向键沿时间走", async () => {
 	expect(stops()).toEqual([document.activeElement]);
 	width.mockRestore();
 });
+
+it("谁在做：人多时先列一部分，展开后提交作者也在", async () => {
+	const all = busy();
+	data = {
+		...all,
+		commits: all.commits.map((c, i) =>
+			i % 10 ? { ...c, role: { role: `r${i % 10}`, agent: true } } : c,
+		),
+	};
+	mount("?g=who");
+	const people = await screen.findByTestId("analysis-people");
+	expect(within(people).queryByTitle("Bob")).toBeNull();
+	fireEvent.click(
+		within(people).getByRole("button", { name: /^还有 \d+ 个$/ }),
+	);
+	expect(within(people).getAllByText("Bob").length).toBeGreaterThan(0);
+	expect(within(people).queryByRole("button", { name: /^还有/ })).toBeNull();
+});

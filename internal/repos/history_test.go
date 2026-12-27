@@ -154,6 +154,13 @@ func TestCommitHistory(t *testing.T) {
 	assert.Equal(t, act.People, who.People)
 	assert.Contains(t, act.People, apigen.ProjectRepoPersonActivity{Key: "role:Mare", Role: m1.Role, Name: m1.AuthorName, Email: "t@example.com", Count: 1})
 
+	// default 就是没有指定：照旧看 role，没有记录的仍是作者
+	e.exec(t, `UPDATE threads SET agent_role = 'default' WHERE id IN (?, ?)`, work, squash)
+	list, err = e.svc.Commits(ctx, pid, CommitsQuery{FirstParent: true, Limit: new(4)})
+	require.NoError(t, err)
+	assert.Nil(t, list.Commits[1].Role)
+	assert.Equal(t, *m1.Role, *list.Commits[2].Role)
+
 	// 派线程时指定过 agent 的，不管当时用什么模型都算它做的
 	e.exec(t, `UPDATE threads SET agent_role = 'reviewer' WHERE id IN (?, ?)`, work, squash)
 	list, err = e.svc.Commits(ctx, pid, CommitsQuery{Who: "agent:reviewer", FirstParent: true})

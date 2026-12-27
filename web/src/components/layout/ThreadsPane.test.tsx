@@ -84,7 +84,7 @@ describe("侧边栏线程树", () => {
 		};
 		expect(face({ title: "补全脚本", modelRole: "smol" })).toEqual([
 			"role",
-			"smol",
+			"快速",
 			undefined,
 		]);
 		expect(face({ title: "补全脚本" })).toEqual(["agent", "Agent", undefined]);

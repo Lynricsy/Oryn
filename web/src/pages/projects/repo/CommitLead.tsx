@@ -7,19 +7,15 @@
 import { useQueries } from "@tanstack/react-query";
 import { type ReactNode, useCallback } from "react";
 import type { Schemas } from "../../../api/client";
-import {
-	agentFace,
-	useAgentAvatars,
-	useRoleIdentities,
-} from "../../../api/identity-queries";
 import { type RepoCommit, repoAvatarsQuery } from "../../../api/repo-queries";
-import { useRoleAvatar } from "../../../components/composer/RoleTrack";
+import {
+	type ThreadFaceInfo,
+	useFaceOf,
+} from "../../../components/rail/thread-face";
 import { Avatar, TitleGlyph } from "../../../components/ui/data";
 import { IdentityAvatar } from "../../../components/ui/IdentityAvatar";
 import { githubAvatarUrl } from "../../../lib/github-avatar";
 import { type CommitTitle, describeCommit } from "../../../lib/gitmoji";
-import { BUILTIN_ROLE_NAMES, type BuiltinRole } from "../../../lib/model-roles";
-import { roleLabel } from "../../../lib/role-label";
 
 type Role = Schemas["ProjectRepoRole"];
 type LeadCommit = Schemas["ProjectRepoCommitSummary"] &
@@ -105,33 +101,17 @@ export function useAuthorAvatars(
 		githubAvatarUrl(email, size * 2) ?? urls.get(email.toLowerCase());
 }
 
-/** 谁做的（agent 或 role）的名字与头像。agent 与线程列表同一份；role 自己没设头像时看它指向的别名；两者都没有时是默认 Agent 身份。 */
-export function useRoleFace(): (role: Role) => {
-	name: string;
-	avatar: ReturnType<ReturnType<typeof useRoleAvatar>>;
-} {
-	const avatarOf = useRoleAvatar();
-	const roles = useRoleIdentities().data?.roles;
-	const agents = useAgentAvatars().data;
+/** 谁做的（agent 或 role）的名字与头像，与线程列表同一套。 */
+export function useRoleFace(): (role: Role) => ThreadFaceInfo {
+	const faceOf = useFaceOf();
 	return useCallback(
-		(r) => {
-			if (r.agent) {
-				const own = agentFace(agents, r.role);
-				return {
-					name: r.role,
-					avatar: { identity: own.face, of: "agent", glyph: own.glyph },
-				};
-			}
-			const own = avatarOf(r.role);
-			const avatar = own.of === "agent" && r.alias ? avatarOf(r.alias) : own;
-			const name =
-				roles?.find((x) => x.role === r.role)?.name ??
-				(Object.hasOwn(BUILTIN_ROLE_NAMES, r.role)
-					? BUILTIN_ROLE_NAMES[r.role as BuiltinRole]
-					: r.role);
-			return { name: roleLabel({ id: r.role, name }), avatar };
-		},
-		[avatarOf, roles, agents],
+		(r) =>
+			faceOf(
+				r.agent
+					? { agentRole: r.role }
+					: { modelRole: r.role, modelRoleAlias: r.alias },
+			),
+		[faceOf],
 	);
 }
 
@@ -165,12 +145,12 @@ export function CommitLead({
 	let main: ReactNode;
 	let corner: ReactNode = null;
 	if (c.role) {
-		const { avatar } = face(c.role);
+		const own = face(c.role);
 		main = (
 			<IdentityAvatar
-				identity={avatar.identity}
-				of={avatar.of}
-				glyph={avatar.glyph}
+				identity={own.identity}
+				of={own.of}
+				glyph={own.glyph}
 				size={size}
 			/>
 		);

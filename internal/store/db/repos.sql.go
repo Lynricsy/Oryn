@@ -426,7 +426,7 @@ func (q *Queries) ListSampledCommitThreads(ctx context.Context, arg ListSampledC
 
 const listThreadAgents = `-- name: ListThreadAgents :many
 SELECT id, CAST(agent_role AS TEXT) AS agent FROM threads
-WHERE id IN (/*SLICE:thread_ids*/?) AND agent_role <> ''
+WHERE id IN (/*SLICE:thread_ids*/?) AND agent_role NOT IN ('', 'default')
 `
 
 type ListThreadAgentsRow struct {
@@ -434,7 +434,7 @@ type ListThreadAgentsRow struct {
 	Agent string `json:"agent"`
 }
 
-// The agent each of these threads was started with (threads without one are left out).
+// The agent each of these threads was started with; threads without one, or with the plain "default", are left out.
 func (q *Queries) ListThreadAgents(ctx context.Context, threadIds []string) ([]ListThreadAgentsRow, error) {
 	query := listThreadAgents
 	var queryParams []interface{}
