@@ -37,6 +37,8 @@ import {
 /** 这么短的时间里翻过这么多屏，算在快速滑 */
 const FAST_MS = 450;
 const FAST_SCREENS = 0.7;
+/** 两次按下之间挪了这么多，就不是手指滑的 */
+const JUMPED = 48;
 const GRIP_STAY_MS = 1400;
 const HERE_STAY_MS = 3200;
 /** 松手后这么久没再滚，惯性就算停了 */
@@ -173,9 +175,9 @@ export function TouchRail({
 	/** 手指滑起来的（含惯性）；跳转、贴底跟随这些不算 */
 	const swiping = useRef(false);
 	const touching = useRef(false);
-	/** 从 `at` 起，画面顶上那一行（`key`）当时露出到哪里 */
-	const speed = useRef<Mark>({ at: 0, index: 0, past: 0 });
-	const lastTop = useRef<Mark>(speed.current);
+	/** 最近 `FAST_MS` 里画面停过的地方，旧的在前 */
+	const trail = useRef<Mark[]>([]);
+	const lastTop = useRef<Mark>({ at: 0, index: 0, past: 0 });
 	const rest = useRef(0);
 	const restSwipe = useCallback(() => {
 		window.clearTimeout(rest.current);
@@ -213,10 +215,15 @@ export function TouchRail({
 			moved(g.rows, lastTop.current, top) > 0.5
 		)
 			restSwipe();
-		lastTop.current = mark(g.rows, top);
-		if (performance.now() - speed.current.at > FAST_MS)
-			speed.current = lastTop.current;
-		if (moved(g.rows, speed.current, top) > g.el.clientHeight * FAST_SCREENS) {
+		const last = mark(g.rows, top);
+		lastTop.current = last;
+		const seen = trail.current;
+		seen.push(last);
+		while (last.at - (seen[0] as Mark).at > FAST_MS) seen.shift();
+		if (
+			moved(g.rows, seen[0] as Mark, top) >
+			g.el.clientHeight * FAST_SCREENS
+		) {
 			setGrip(true);
 			later("grip", GRIP_STAY_MS);
 		}
@@ -258,11 +265,14 @@ export function TouchRail({
 			swiping.current = false;
 		};
 		const onMove = () => {
-			if (!swiping.current)
-				lastTop.current = speed.current = mark(
-					virtualizer.measurementsCache,
-					el.scrollTop,
-				);
+			if (!swiping.current) {
+				const rows = virtualizer.measurementsCache;
+				// 连着快滑几下接着算；两下之间画面自己跳走了（点了按钮）就从头算
+				if (moved(rows, lastTop.current, el.scrollTop) > JUMPED)
+					trail.current = [];
+				lastTop.current = mark(rows, el.scrollTop);
+				trail.current.push(lastTop.current);
+			}
 			window.clearTimeout(rest.current);
 			swiping.current = true;
 		};
@@ -294,7 +304,7 @@ export function TouchRail({
 	useLayoutEffect(() => {
 		const now = drag.current;
 		if (!now) return;
-		const turn = turnAt(turns, now.seq);
+		const turn = now.end ? turns.length - 1 : turnAt(turns, now.seq);
 		if (turn === now.pos.turn) return;
 		now.pos = { ...now.pos, turn };
 		setHeld(turn);
@@ -332,6 +342,8 @@ export function TouchRail({
 		now.seq = now.turns[at.turn]?.seq ?? 0;
 		now.pos = { turn: turnAt(turns, now.seq), part: at.part };
 		now.end = part >= 1;
+		// 拖到底就是最新一问，包括拖着时才来的
+		if (now.end) now.pos = { turn: turns.length - 1, part: 1 };
 		setHeld(now.pos.turn);
 		if ((turns[now.pos.turn]?.row ?? -1) >= 0)
 			onDrag(offsetOf(g.starts, g.end, now.pos) - insetTop);

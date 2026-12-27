@@ -1996,6 +1996,75 @@ describe("行测高不逐行强制布局", () => {
 		},
 	);
 
+	it("把手：拖着时来了新提问，拖到底写的就是最新一问", async () => {
+		vi.spyOn(viewport, "useCoarsePointer").mockReturnValue(true);
+		const { tree } = setup();
+		const view = render(tree(range(1, 200)));
+		await settle();
+		const { at, card } = gripping();
+		at("pointerDown", 0);
+		at("pointerMove", 200);
+		view.rerender(tree(range(1, 202)));
+		await settle();
+		at("pointerMove", 5000);
+		expect(card()).toContain("第 101 / 101 问");
+		view.rerender(tree(range(1, 204)));
+		await settle();
+		expect(card()).toContain("第 102 / 102 问");
+		at("pointerUp", 5000);
+	});
+
+	it.each([
+		["一下里快滑，跨过计时的整点也出来", "一下"],
+		["连着快滑两下也出来", "两下"],
+		["两下之间点按钮跳走的那段不算，不出来", "跳走"],
+	])("把手：%s", async (_, how) => {
+		vi.spyOn(viewport, "useCoarsePointer").mockReturnValue(true);
+		const { tree } = setup();
+		render(tree(range(1, 200)));
+		await settle();
+		const el = screen.getByTestId("transcript");
+		const began = performance.now();
+		const clock = vi.spyOn(performance, "now");
+		const move = async (at: number, top: number) => {
+			clock.mockReturnValue(began + at);
+			await act(async () => {
+				el.scrollTop = top;
+				fireEvent.scroll(el);
+				await new Promise<void>((r) => setTimeout(r, 40));
+			});
+		};
+		const press = () => {
+			fireEvent.touchStart(el, { touches: [{ clientY: 100 }] });
+			fireEvent.touchMove(el, { touches: [{ clientY: 160 }] });
+		};
+		fireEvent.wheel(el, { deltaY: -100 });
+		await move(0, 15_000);
+		await move(0, 15_000);
+		press();
+		await move(400, 14_990);
+		await move(440, 14_690);
+		// 一屏 600，0.7 屏是 420
+		expect(screen.getByTestId("rail-grip")).not.toHaveAttribute("data-on");
+		const grip = screen.getByTestId("rail-grip");
+		if (how === "跳走") {
+			fireEvent.touchEnd(el, { touches: [] });
+			// 按下那个按钮
+			fireEvent.touchStart(document.body, { touches: [{ clientY: 9 }] });
+			await move(450, 9000);
+			press();
+			await move(460, 8990);
+			expect(grip).not.toHaveAttribute("data-on");
+			return;
+		}
+		if (how === "两下") {
+			fireEvent.touchEnd(el, { touches: [] });
+			press();
+		}
+		await move(460, 14_390);
+		expect(grip).toHaveAttribute("data-on");
+	});
+
 	it("把手：慢慢往上翻时补进更早的一页，画面没动就不出来", async () => {
 		vi.spyOn(viewport, "useCoarsePointer").mockReturnValue(true);
 		const { load } = windowed();
