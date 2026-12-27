@@ -1642,6 +1642,24 @@ export const Transcript = memo(function Transcript({
 		directDomUpdates: true,
 		directDomUpdatesMode: "position",
 		measureElement: (el, entry, v) => {
+			// 正在看的那块和整行长得不一样多（图片在它上面、回复还在下面长）：先只按它挪动的距离补，剩下的不补
+			const at = reading.current;
+			const index = v.indexFromElement(el);
+			const was = v.itemSizeCache.get(v.options.getItemKey(index));
+			if (
+				was !== undefined &&
+				at?.index === index &&
+				at.node.isConnected &&
+				!stick.current &&
+				!foldAnchor.current &&
+				jumpTween.current === 0
+			) {
+				const size = measureElement(el, entry, v);
+				const moved = topIn(at.node, at.row) - at.top;
+				if (Math.abs(moved) > 1 && moved !== size - was)
+					v.resizeItem(index, was + moved);
+				return size;
+			}
 			if (
 				entry ||
 				v.itemSizeCache.has(v.options.getItemKey(v.indexFromElement(el)))
@@ -2021,7 +2039,8 @@ export const Transcript = memo(function Transcript({
 			report("forward");
 			return;
 		}
-		if (!user || bottom) return;
+		// 离底不远也算翻开：PageUp 的动画被补位置打断时只走几十像素
+		if (!user || stick.current) return;
 		const prev = travel.current;
 		travel.current =
 			prev.dir === dir

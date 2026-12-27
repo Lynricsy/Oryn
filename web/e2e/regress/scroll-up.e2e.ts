@@ -17,6 +17,7 @@ const STALL_MS = 700;
 
 interface Mock {
 	ownerQuestions: { open: object[] };
+	delay: number;
 	runTextReply(id: string, reply: string): Promise<void>;
 }
 type Probe = { __orynMock: Mock; tops: number[] };
@@ -106,12 +107,12 @@ const watch = (page: Page) =>
 
 type Input = "滚轮" | "触控板" | "手指";
 /** 慢慢往上翻 `far`；返回实际翻的距离 */
-async function up(page: Page, input: Input, far: number) {
+async function up(page: Page, input: Input, far: number, hold = 0) {
 	const step = input === "触控板" ? 2 : 8;
 	const steps = Math.ceil(far / step);
 	if (input === "手指")
 		await scroller(page).evaluate(
-			async (el, [steps, step]) => {
+			async (el, [steps, step, hold]) => {
 				const touch = (type: string, clientY: number) => {
 					const at = [{ identifier: 1, target: el, clientX: 180, clientY }];
 					const e = new Event(type, { bubbles: true, cancelable: true });
@@ -129,9 +130,10 @@ async function up(page: Page, input: Input, far: number) {
 					el.scrollTop -= step;
 					await new Promise((done) => requestAnimationFrame(done));
 				}
+				await new Promise((done) => setTimeout(done, hold));
 				touch("touchend", 300 + steps * step);
 			},
-			[steps, step] as const,
+			[steps, step, hold] as const,
 		);
 	else
 		for (let i = 0; i < steps; i++) {
@@ -415,7 +417,8 @@ test("PageUp、拖滚动条：都收起卡片", async ({ page, isMobile }) => {
 	await page.mouse.click(box.x + 4, box.y - 14);
 	await page.keyboard.press("PageUp");
 	await staysFolded(page);
-	await page.getByRole("button", { name: "回到底部" }).click();
+	// 图片正好撑高时翻页动画会提前停下，可能只走几十像素，还没有「回到底部」按钮
+	await page.mouse.wheel(0, 3000);
 	await expect.poll(() => fromEnd(page)).toBeLessThan(2);
 	await unfolded(page);
 	// 直接按在滚动容器上就是拖滚动条
@@ -532,8 +535,9 @@ test.describe("iPhone", () => {
 		await open(page, SPACE, false);
 		await watch(page);
 		await scroller(page).evaluate((el) => {
-			const w = globalThis as unknown as { writes: number };
+			const w = globalThis as unknown as { writes: number; grew: boolean };
 			w.writes = 0;
+			w.grew = false;
 			let down = false;
 			el.addEventListener("touchstart", () => {
 				down = true;
@@ -541,21 +545,109 @@ test.describe("iPhone", () => {
 			el.addEventListener("touchend", () => {
 				down = false;
 			});
+			const heights = new Map<Element, number>();
+			const ro = new ResizeObserver((seen) => {
+				for (const { target } of seen) {
+					const height = target.getBoundingClientRect().height;
+					const was = heights.get(target);
+					if (down && was !== undefined && height > was + 50) w.grew = true;
+					heights.set(target, height);
+				}
+			});
+			for (const row of el.querySelectorAll("[data-index]")) ro.observe(row);
+			let moves = 0;
+			el.addEventListener("touchmove", () => {
+				if (++moves !== 8) return;
+				const edge = el.getBoundingClientRect().top + 60;
+				const row = [
+					...el.querySelectorAll<HTMLElement>("[data-index]"),
+				].findLast((r) => r.getBoundingClientRect().top < edge);
+				const box = document.createElement("div");
+				box.style.height = "160px";
+				row?.prepend(box);
+			});
+			// 用例模拟的手指只会把数字改小；补位置是改大。两种写法都记
+			const note = (to: number | undefined) => {
+				if (down && to !== undefined && to > el.scrollTop) w.writes++;
+			};
+			const raw = Object.getOwnPropertyDescriptor(
+				Element.prototype,
+				"scrollTop",
+			);
+			if (!raw?.get || !raw.set) throw new Error("读不到 scrollTop");
+			const { get, set } = raw;
+			Object.defineProperty(el, "scrollTop", {
+				configurable: true,
+				get: () => get.call(el),
+				set: (to: number) => {
+					note(to);
+					set.call(el, to);
+				},
+			});
 			const to = el.scrollTo.bind(el) as (o?: ScrollToOptions) => void;
 			el.scrollTo = ((o?: ScrollToOptions) => {
-				if (down) w.writes++;
+				note(o?.top);
 				to(o);
 			}) as typeof el.scrollTo;
 		});
-		const went = await up(page, "手指", 120);
+		const went = await up(page, "手指", 120, 1200);
 		await page.waitForTimeout(1000);
-		const { tops, writes } = await page.evaluate(() => {
-			const w = globalThis as unknown as Probe & { writes: number };
-			return { tops: w.tops, writes: w.writes };
+		const { tops, writes, grew } = await page.evaluate(() => {
+			const w = globalThis as unknown as Probe & {
+				writes: number;
+				grew: boolean;
+			};
+			return { tops: w.tops, writes: w.writes, grew: w.grew };
 		});
+		expect(grew, "按着的时候图片没有撑高").toBe(true);
 		expect(writes).toBe(0);
 		const first = tops[0] ?? Number.NaN;
 		for (const top of tops) expect(top - first).toBeLessThan(went + 3);
 		expect(Math.abs((tops.at(-1) ?? 0) - first - went)).toBeLessThan(3);
 	});
+});
+
+test("同一条回复里，正在看的那段上下一起变高：那段不动", async ({
+	page,
+	isMobile,
+}) => {
+	test.skip(isMobile, "滚轮只在电脑上");
+	await open(page, WORK, false);
+	await page.evaluate(() => {
+		(globalThis as unknown as Probe).__orynMock.delay = 1;
+	});
+	await stream(page, WORK);
+	await grows(page, 1200);
+	await page.mouse.wheel(0, -500);
+	await expect.poll(() => fromEnd(page)).toBeGreaterThan(400);
+	// 上面的行这时都量过了
+	await page.waitForTimeout(400);
+	const moved = await scroller(page).evaluate(async (el) => {
+		const row = [...el.querySelectorAll<HTMLElement>("[data-index]")].find(
+			(r) =>
+				r.getBoundingClientRect().top < el.getBoundingClientRect().top - 200 &&
+				r.getBoundingClientRect().bottom > innerHeight,
+		);
+		const parts = [...(row?.querySelectorAll("p") ?? [])];
+		const mid = el.getBoundingClientRect().top + 200;
+		const at = parts.find((p) => p.getBoundingClientRect().top > mid);
+		const [first, last] = [parts[0], parts.at(-1)];
+		if (!at || !first || !last || first === at || last === at)
+			throw new Error("没有一条占满整屏的回复");
+		const out: number[] = [];
+		for (const [above, below] of [
+			[40, 160],
+			[90, 0],
+			[0, 120],
+		]) {
+			const was = at.getBoundingClientRect().top;
+			first.style.paddingTop = `${(Number.parseFloat(first.style.paddingTop) || 0) + (above ?? 0)}px`;
+			last.style.paddingBottom = `${(Number.parseFloat(last.style.paddingBottom) || 0) + (below ?? 0)}px`;
+			for (let i = 0; i < 3; i++)
+				await new Promise((done) => requestAnimationFrame(done));
+			out.push(Math.round(at.getBoundingClientRect().top - was));
+		}
+		return out;
+	});
+	for (const px of moved) expect(Math.abs(px)).toBeLessThanOrEqual(2);
 });
