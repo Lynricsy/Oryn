@@ -210,7 +210,7 @@ func (r *Runtime) turnShippedRepo(ctx context.Context, repo turnRepo, s *snapsho
 }
 
 // shipLanding 看这次的提交到了哪里：origin 的某个分支、基线，还是和基线冲突。
-// 之后又变基过的，收尾时的提交不在当前分支上了：现在的 HEAD 动过同样的文件就按 HEAD 认，否则按原来的提交认。
+// 之后又变基过的，收尾时的提交不在当前分支上了：HEAD 上找得到重写后的每个提交才按 HEAD 认，否则按原来的提交认。
 func (r *Runtime) shipLanding(ctx context.Context, top string, s *snapshotTurn, base string, res *apigen.GitTurnShippedRepo) error {
 	at := s.Tip
 	head, err := r.revParse(ctx, top, "HEAD^{commit}")
@@ -222,17 +222,21 @@ func (r *Runtime) shipLanding(ctx context.Context, top string, s *snapshotTurn, 
 	if head != "" {
 		current = r.isAncestor(ctx, top, env, s.Tip, head)
 		if !current && s.Base != "" {
-			was, err := r.treeNames(ctx, top, s.Base+"^{tree}", s.Tip+"^{tree}")
+			// 变基会留着作者、作者时间和标题；解决冲突会改内容，所以不比补丁
+			commits := func(to string) (map[string]bool, error) {
+				return r.nameSet(ctx, top, "log", "-z", "--no-merges", "--format=%ae %at %s", s.Base+".."+to, "--")
+			}
+			was, err := commits(s.Tip)
 			if err != nil {
 				return err
 			}
-			now, err := r.treeNames(ctx, top, s.Base+"^{tree}", head+"^{tree}")
+			now, err := commits(head)
 			if err != nil {
 				return err
 			}
 			current = len(was) > 0
-			for p := range was {
-				current = current && now[p]
+			for c := range was {
+				current = current && now[c]
 			}
 			if current {
 				at = head

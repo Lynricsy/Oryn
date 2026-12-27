@@ -230,6 +230,18 @@ func TestTurnShippedLanding(t *testing.T) {
 		got := f.shipped("T2")
 		assert.False(t, got.Landed || got.Pushed)
 	})
+	t.Run("没推成，切到别人改过同一文件的基线，不当成推上去了", func(t *testing.T) {
+		f := setup(t, "b")
+		f.turn("T2", func() { reject(f) })
+		// 同一个作者、同样的标题，只是另一次提交
+		f.git("checkout", "-q", "--detach", "origin/main")
+		f.write("a", "别人的\n")
+		f.git("commit", "-q", "-am", "x", "--date=2026-01-03T00:00:00Z")
+		f.git("push", "-q", "origin", "HEAD:main")
+		got := f.shipped("T2")
+		assert.False(t, got.Landed)
+		assert.Nil(t, got.Conflicts)
+	})
 	t.Run("停在变基半路", func(t *testing.T) {
 		f := setup(t, "a")
 		f.turn("T2", func() {
