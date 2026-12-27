@@ -5483,7 +5483,8 @@ export class MockServer {
 		this.subs.set(socket, new Set());
 		socket.deliver({
 			type: "index",
-			threads: [...this.threads.values()].filter((t) => !t.archivedAt),
+			// 同 orynd（`Service.Index`）：归档的也在索引里
+			threads: [...this.threads.values()],
 			rev: this.rev,
 		});
 	}

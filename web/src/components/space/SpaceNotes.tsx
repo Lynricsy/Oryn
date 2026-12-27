@@ -2,8 +2,8 @@
  * Space 侧栏的「笔记」：主人的笔记（就地编辑，与目标同级）与协调者自己的笔记（只读，可清空）分开显示，都是全文。
  *
  * 两份都带修订号。编辑期间主人的笔记在别处变了，或保存时服务端回 409，保留草稿并让主人选择载入最新还是覆盖；清空协调者的笔记
- * 只对正在显示的那一版生效，它刚改写过就拒绝，看过新内容再清。协调者的笔记可能抄录了不可信内容，按纯文本显示，不渲染 Markdown
- * （不会加载其中的图片与链接）。没保存的草稿留着：换页签、换页再回来还在编辑。
+ * 只对正在显示的那一版生效，它刚改写过就拒绝，看过新内容再清。协调者的笔记可能抄录了不可信内容，按 Markdown 排，其中的 HTML 只当
+ * 文字，网页图片不加载、只留链接（同协调者的提问）。没保存的草稿留着：换页签、换页再回来还在编辑。
  */
 
 import { type ReactNode, useRef, useState } from "react";
@@ -11,6 +11,7 @@ import { useTranslation } from "react-i18next";
 import {
 	isNotesConflict,
 	SPACE_NOTES_LIMIT,
+	type Space,
 	type SpaceNotes as SpaceNotesData,
 	useClearSpaceAgentNotes,
 	usePutSpaceOwnerNotes,
@@ -21,6 +22,7 @@ import { confirmDiscard, useMounted } from "../../lib/dialog-draft";
 import { formatRelative } from "../../lib/format";
 import { useKeptDraft } from "../../state/kept-drafts";
 import { RAIL_LINK, RailLoadError, RailSection } from "../rail/parts";
+import { AskProse, AskScope } from "../thread/AskRich";
 import { Callout } from "../ui/data";
 import { Button, ErrorText, TextArea } from "../ui/primitives";
 import { Skeleton } from "../ui/QueryState";
@@ -31,8 +33,10 @@ interface Draft {
 	base: number;
 }
 
+type SpaceRef = Pick<Space, "id" | "threadId">;
+
 const NOTE =
-	"m-0 mx-2 whitespace-pre-wrap rounded-lg bg-raised px-3 py-2.5 text-sm leading-[1.65] [overflow-wrap:anywhere]";
+	"m-0 mx-2 rounded-lg bg-raised px-3 py-2.5 text-sm leading-[1.65] [overflow-wrap:anywhere]";
 
 function HeadAction({
 	label,
@@ -180,14 +184,14 @@ function OwnerEditor({
 }
 
 function AgentNotes({
-	spaceId,
+	space,
 	notes,
 }: {
-	spaceId: string;
+	space: SpaceRef;
 	notes: SpaceNotesData;
 }): ReactNode {
 	const { t } = useTranslation();
-	const clear = useClearSpaceAgentNotes(spaceId);
+	const clear = useClearSpaceAgentNotes(space.id);
 	const title = t("space.notes.coordinator");
 	const onClear = async () => {
 		// 确认框开着时协调者可能又改写了：清空的始终是点按钮时看到的那一版
@@ -238,9 +242,14 @@ function AgentNotes({
 				</div>
 			)}
 			{notes.notes ? (
-				<p data-testid="space-agent-notes-text" className={NOTE}>
-					{notes.notes}
-				</p>
+				<div
+					data-testid="space-agent-notes-text"
+					className={`${NOTE} [&_.md]:text-sm! [&_.md]:leading-[1.65]!`}
+				>
+					<AskScope threadId={space.threadId} text={notes.notes} libraryOnly>
+						<AskProse text={notes.notes} />
+					</AskScope>
+				</div>
 			) : (
 				<p
 					data-testid="space-agent-notes-text"
@@ -253,8 +262,9 @@ function AgentNotes({
 	);
 }
 
-export function SpaceNotes({ spaceId }: { spaceId: string }): ReactNode {
+export function SpaceNotes({ space }: { space: SpaceRef }): ReactNode {
 	const { t } = useTranslation();
+	const spaceId = space.id;
 	const query = useSpaceNotes(spaceId);
 	const [draft, setDraft] = useKeptDraft<Draft | null>(
 		`space-notes:${spaceId}`,
@@ -311,14 +321,16 @@ export function SpaceNotes({ spaceId }: { spaceId: string }): ReactNode {
 								onClose={() => setOpened(false)}
 							/>
 						) : notes.ownerNotes ? (
-							<p className={NOTE}>{notes.ownerNotes}</p>
+							<p className={`${NOTE} whitespace-pre-wrap`}>
+								{notes.ownerNotes}
+							</p>
 						) : (
 							<p className="m-0 px-2 text-faint text-sm">
 								{t("space.notes.ownerEmpty")}
 							</p>
 						)}
 					</RailSection>
-					<AgentNotes spaceId={spaceId} notes={notes} />
+					<AgentNotes space={space} notes={notes} />
 				</>
 			)}
 		</div>

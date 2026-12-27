@@ -1,5 +1,5 @@
 /**
- * Space 笔记小节：两份分开显示、协调者那份按纯文本；主人编辑期间在别处改过时保留草稿并可覆盖；协调者刚改写过时清空被拒绝。
+ * Space 笔记小节：两份分开显示、协调者那份按 Markdown、HTML 只当文字；主人编辑期间在别处改过时保留草稿并可覆盖；协调者刚改写过时清空被拒绝。
  * 数据走 mock 后端（修订号规则同 orynd）。
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -38,7 +38,7 @@ beforeEach(() => {
 	qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	render(
 		<QueryClientProvider client={qc}>
-			<SpaceNotes spaceId={M9_IDS.space} />
+			<SpaceNotes space={{ id: M9_IDS.space, threadId: M9_IDS.spaceChat }} />
 		</QueryClientProvider>,
 	);
 });
@@ -58,7 +58,7 @@ const editor = async () => {
 	return within(screen.getByTestId("space-owner-editor"));
 };
 
-it("协调者的笔记按纯文本显示，只能清空，不动主人的那份", async () => {
+it("协调者的笔记里 HTML 只当文字，只能清空，不动主人的那份", async () => {
 	const card = await screen.findByTestId("space-agent-notes");
 	expect(card).toHaveTextContent("<b>截断</b>");
 	expect(card.querySelector("b")).toBeNull();
@@ -67,6 +67,21 @@ it("协调者的笔记按纯文本显示，只能清空，不动主人的那份"
 	await answerConfirm(true);
 	await waitFor(() => expect(stored()?.notes).toBe(""));
 	expect(stored()?.ownerNotes).toBe(fixture.ownerNotes);
+});
+
+it("协调者的笔记按 Markdown 排，网页图片只留链接", async () => {
+	const card = await screen.findByTestId("space-agent-notes");
+	elsewhere({
+		notes:
+			"## 计划\n\n- 先收 **Space 页**\n\n![进度](https://example.com/a.png)",
+		notesRevision: 6,
+	});
+	await act(() => qc.invalidateQueries());
+	const image = await within(card).findByRole("link", { name: "进度" });
+	expect(image).toHaveAttribute("href", "https://example.com/a.png");
+	expect(card.querySelector("img")).toBeNull();
+	expect(within(card).getByRole("heading", { name: "计划" })).toBeVisible();
+	expect(within(card).getByRole("listitem")).toHaveTextContent("先收 Space 页");
 });
 
 it("协调者刚改写过时清空被拒绝，并显示新内容", async () => {

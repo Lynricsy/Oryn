@@ -212,6 +212,9 @@ export const M9_IDS = {
 	spaceNeedsYou: "T-0193a1b2-0000-7000-8000-00000000b002",
 	spaceWorking: "T-0193a1b2-0000-7000-8000-00000000b003",
 	spaceIdle: "T-0193a1b2-0000-7000-8000-00000000b004",
+	/** 近 7 天归档的两条：一条已交付 */
+	spaceShipped: "T-0193a1b2-0000-7000-8000-00000000b005",
+	spaceDropped: "T-0193a1b2-0000-7000-8000-00000000b006",
 	assistant: "T-0193a1b2-0000-7000-8000-00000000b010",
 	/** 全局助手的主线对话（M19，单例；不进对话列表） */
 	main: "T-0193a1b2-0000-7000-8000-00000000b011",
@@ -1190,6 +1193,25 @@ function m9Threads(): Thread[] {
 			},
 		}),
 		thread({
+			id: M9_IDS.spaceShipped,
+			modelRole: "task",
+			title: "📈 CHART: 近 30 天的进度图",
+			projectId: oryn,
+			spaceId: M9_IDS.space,
+			archivedAt: NOW - 26 * HOUR,
+			shippedAt: NOW - 26 * HOUR,
+			lastMessageAt: NOW - 27 * HOUR,
+		}),
+		thread({
+			id: M9_IDS.spaceDropped,
+			modelRole: "slow",
+			title: "🧭 NAV: 空间导航换成标签页",
+			projectId: oryn,
+			spaceId: M9_IDS.space,
+			archivedAt: NOW - 3 * 24 * HOUR,
+			lastMessageAt: NOW - 3 * 24 * HOUR,
+		}),
+		thread({
 			id: M9_IDS.assistant,
 			title: "今天有哪些线程在等我",
 			kind: "assistant",
@@ -1596,7 +1618,7 @@ export const spaceNotes: Record<string, Schemas["SpaceNotes"]> = {
 		ownerRevision: 2,
 		ownerUpdatedAt: NOW - 26 * HOUR,
 		notes:
-			"计划：先收 Space 页，再收定时，最后全局助手。\n决定：进度图用自然日，时区取浏览器（主人 11-12 确认）。\n未决：长标题 <b>截断</b> 还是折行，等主人回复。",
+			"## 计划\n\n1. 先收 Space 页\n2. 再收定时\n3. 最后全局助手\n\n## 决定\n\n- 进度图用**自然日**，时区取浏览器（主人 11-12 确认）\n- 截图走 `shots:all --only m9`\n\n## 未决\n\n- 长标题 <b>截断</b> 还是折行，等主人回复",
 		notesRevision: 5,
 		notesUpdatedAt: NOW - 3 * HOUR,
 	},
@@ -7927,6 +7949,77 @@ export function buildM9Transcripts(): Record<string, Entry[]> {
 	]);
 	return {
 		[M9_IDS.spaceChat]: space,
+		[M9_IDS.spaceWorking]: scriptTranscript("sw", NOW - 14 * MIN, [
+			{
+				user: "定时对话框要支持「每天」和「自定义」两种模式，改完补上预览。",
+			},
+			{
+				assistant: "先看现在的对话框怎么算下次运行。",
+				calls: [
+					{
+						name: "read",
+						args: {
+							path: "web/src/components/schedule/ScheduleDialog.tsx",
+							i: "看对话框现在怎么算下次运行",
+						},
+						text: "export function ScheduleDialog() {}",
+					},
+					{
+						name: "grep",
+						args: {
+							pattern: "previewSchedule",
+							path: "web/src",
+							i: "找预览接口的用处",
+						},
+						text: "web/src/api/schedule-queries.ts:88",
+					},
+				],
+			},
+			{
+				assistant:
+					"两种模式已经拆开：「每天」只选时间，「自定义」写 cron。\n\n预览现在每按一个键就请求一次，正在加防抖；之后补夏令时切换那天的用例。",
+				calls: [
+					{
+						name: "edit",
+						args: {
+							path: "web/src/components/schedule/ScheduleDialog.tsx",
+							i: "拆出「每天」和「自定义」两种模式",
+						},
+						text: "ok",
+					},
+					{
+						name: "bash",
+						args: {
+							command: "bunx vitest run src/components/schedule",
+							i: "跑定时相关用例",
+						},
+						text: "Tests 41 passed (41)",
+					},
+				],
+			},
+		]),
+		[M9_IDS.spaceIdle]: scriptTranscript("si", NOW - 40 * MIN, [
+			{
+				user: "等侧栏折叠和定时对话框合入后，补齐 M9 的截图矩阵（明暗 × 390 / 1280）。",
+			},
+			{
+				assistant: "先跑一遍现有脚本。",
+				calls: [
+					{
+						name: "bash",
+						args: {
+							command: "bun run shots:all --only m9",
+							i: "跑 M9 的截图",
+						},
+						text: "36 张",
+					},
+				],
+			},
+			{
+				assistant:
+					"电脑和手机各 18 张都拍好了，深色也补齐了。3 个提交还没推送。",
+			},
+		]),
 		[M9_IDS.assistant]: helper,
 		[M9_IDS.main]: main,
 		[M9_IDS.scheduledThread]: scheduled,

@@ -526,7 +526,9 @@ it.each([
 	},
 	{
 		name: "Space 笔记",
-		node: () => <SpaceNotes spaceId={M9_IDS.space} />,
+		node: () => (
+			<SpaceNotes space={{ id: M9_IDS.space, threadId: M9_IDS.spaceChat }} />
+		),
 		open: openSpaceNotes,
 		field: label("我的笔记"),
 	},
@@ -759,7 +761,9 @@ it.each([
 	},
 	{
 		name: "Space 笔记",
-		node: () => <SpaceNotes spaceId={M9_IDS.space} />,
+		node: () => (
+			<SpaceNotes space={{ id: M9_IDS.space, threadId: M9_IDS.spaceChat }} />
+		),
 		open: openSpaceNotes,
 		field: () => screen.queryByRole("textbox", { name: "我的笔记" }),
 		submit: () => fireEvent.click(button("保存")),

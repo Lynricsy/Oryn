@@ -112,7 +112,7 @@ export function SpaceRail({
 							onAnswer={onAnswer}
 						/>
 					) : tab === "notes" ? (
-						<SpaceNotes spaceId={space.id} />
+						<SpaceNotes space={space} />
 					) : (
 						<SpaceSchedules space={space} />
 					)}
