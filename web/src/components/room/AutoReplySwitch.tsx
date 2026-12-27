@@ -18,22 +18,22 @@ export function AutoReplySwitch({
 	label: string;
 }): ReactNode {
 	const { t } = useTranslation();
-	const save = useSetRoomMemberAutoReply(roomId, member.botId);
+	const { saving, mutate } = useSetRoomMemberAutoReply(
+		roomId,
+		member.botId,
+		(e) =>
+			showToast({
+				tone: "err",
+				text: `${t("rail.room.autoReplyFailed")} · ${describeError(e, t)}`,
+			}),
+	);
 	return (
 		<Toggle
 			hideLabel
 			label={label}
-			checked={save.isPending ? save.variables : member.autoReply}
-			busy={save.isPending}
-			onChange={(on) =>
-				save.mutate(on, {
-					onError: (e) =>
-						showToast({
-							tone: "err",
-							text: `${t("rail.room.autoReplyFailed")} · ${describeError(e, t)}`,
-						}),
-				})
-			}
+			checked={saving ?? member.autoReply}
+			busy={saving !== undefined}
+			onChange={(on) => mutate(on)}
 		/>
 	);
 }

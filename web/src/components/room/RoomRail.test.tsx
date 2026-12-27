@@ -218,6 +218,31 @@ describe("自动回复", () => {
 		expect(within(layer).getByRole("switch")).not.toBeChecked();
 	});
 
+	it("还在存就切到白板：没存成照样提示，回来时开关是原来的", async () => {
+		toastsStore.setState({ toasts: [] });
+		await mount(M46_IDS.launch);
+		const sw = () => within(row(M46_IDS.writer)).getByRole("switch");
+		const settle = holdWrite("PATCH", `/members/${M46_IDS.writer}`);
+		fireEvent.click(sw());
+		await waitFor(() => expect(sw()).toHaveAttribute("aria-busy", "true"));
+		// 详情里的同一个开关也显示正在存
+		const layer = await openMember(M46_IDS.writer);
+		expect(within(layer).getByRole("switch")).toHaveAttribute(
+			"aria-busy",
+			"true",
+		);
+		fireEvent.click(screen.getByTestId("rail-back"));
+		tab("白板");
+		await settle(broken());
+		await waitFor(() =>
+			expect(toastsStore.getState().toasts.at(-1)?.text).toContain(
+				"没能保存自动回复",
+			),
+		);
+		tab("现在");
+		expect(sw()).toBeChecked();
+	});
+
 	it("没存成：开关退回去，并说明原因", async () => {
 		toastsStore.setState({ toasts: [] });
 		await mount(M46_IDS.launch);
