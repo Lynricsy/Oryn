@@ -57,7 +57,30 @@ const MODELS: {
 	{ key: "xai/grok-5", price: [3, 15, 0.75, 0], w: 4 },
 	{ key: "qwen/qwen3-max", price: [1.2, 6, 0.24, 0], w: 3 },
 	{ key: "mistral/mistral-large-3", price: [2, 6, 0.2, 0], w: 2 },
+	// 同一个模型的第二家供应商、名字很长的模型、没有标价的本地模型
+	{
+		key: "openrouter/anthropic/claude-opus-5",
+		price: [15, 75, 1.5, 18.75],
+		w: 2,
+	},
+	{
+		key: "google/gemini-3.1-pro-preview-customtools",
+		price: [2, 12, 0.5, 0],
+		w: 2,
+	},
+	{ key: "local/gpt-oss-120b", price: [0, 0, 0, 0], w: 3 },
 ];
+/** 一天 24 个钟点的忙闲：白天多、凌晨少 */
+const HOURS = [
+	2, 1, 1, 0.4, 0.2, 0.2, 0.4, 1, 3, 7, 9, 8, 4, 6, 8, 10, 9, 8, 5, 5, 7, 9, 8,
+	5,
+];
+/** 几天前突然用得很多：倍数，以及占大头的线程与模型在各自列表里的位置 */
+const SPIKES: Record<number, { times: number; thread: number; model: number }> =
+	{
+		9: { times: 5, thread: 0, model: 1 },
+		17: { times: 3.5, thread: 3, model: 10 },
+	};
 const PURPOSES = ["title", "cache-warm", "memory", "auto-thinking"];
 const TOOLS = [
 	"bash",
@@ -149,16 +172,29 @@ function facts(deps: StatsDeps): Facts {
 		const end = d === 0 ? NOW : start + DAY;
 		const weekday = new Date(start).getDay();
 		const busy = weekday === 0 || weekday === 6 ? 0.4 : 1;
-		const n = Math.round(
-			(12 + r() * 28) * busy * (0.6 + (HISTORY_DAYS - d) / HISTORY_DAYS),
+		const spike = SPIKES[d];
+		// 偶尔有一天几乎没用
+		const idle = !spike && r() < 0.06 ? 0 : 1;
+		const usual = Math.round(
+			(12 + r() * 28) * busy * idle * (0.6 + (HISTORY_DAYS - d) / HISTORY_DAYS),
+		);
+		const n = spike ? Math.round(24 * spike.times) : usual;
+		const hours = HOURS.map((w, h) => ({ w, h })).filter(
+			(x) => start + x.h * HOUR < end,
 		);
 		for (let i = 0; i < n; i++) {
+			const burst = spike !== undefined && r() < 0.85;
 			const th =
 				work.length === 0
 					? undefined
-					: pick(r, work, (t) => (t.id === MAIN_THREAD ? 6 : 1));
-			const m = pick(r, MODELS, (x) => x.w);
-			const ts = Math.floor(start + r() * Math.max(1, end - start));
+					: burst
+						? work[spike.thread % work.length]
+						: pick(r, work, (t) => (t.id === MAIN_THREAD ? 6 : 1));
+			const m = (burst && MODELS[spike.model]) || pick(r, MODELS, (x) => x.w);
+			const from = start + pick(r, hours, (x) => x.w).h * HOUR;
+			const ts = Math.floor(
+				from + r() * Math.max(1, Math.min(HOUR, end - from)),
+			);
 			const purpose =
 				r() < 0.86
 					? ""
@@ -1068,8 +1104,6 @@ let budget: Schemas["Budget"] = {
 	timezone: "Asia/Shanghai",
 	enabled: true,
 };
-/** 预算卡展示用的当期花费（与用量事实无关，固定为一警一超）。 */
-const SPENT = { day: 8.16, month: 214.52 };
 
 export function resetStatsMock() {
 	budget = {
@@ -1093,27 +1127,31 @@ function level(
 	return "none";
 }
 
-function budgetStatus(): Schemas["BudgetStatus"] {
+function budgetStatus(deps: StatsDeps): Schemas["BudgetStatus"] {
 	const d = new Date(NOW);
 	const dayFrom = dayStart(0);
 	const monthFrom = new Date(d.getFullYear(), d.getMonth(), 1).getTime();
+	const since = (from: number) =>
+		facts(deps).usage.reduce((n, f) => (f.ts >= from ? n + f.cost : n), 0);
+	const day = since(dayFrom);
+	const month = since(monthFrom);
 	return {
 		budget,
 		day: {
 			key: `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`,
 			from: dayFrom,
 			to: dayFrom + DAY,
-			spentUsd: SPENT.day,
+			spentUsd: day,
 			...(budget.dailyUsd ? { limitUsd: budget.dailyUsd } : {}),
-			level: level(SPENT.day, budget.dailyUsd),
+			level: level(day, budget.dailyUsd),
 		},
 		month: {
 			key: `${d.getFullYear()}-${pad(d.getMonth() + 1)}`,
 			from: monthFrom,
 			to: new Date(d.getFullYear(), d.getMonth() + 1, 1).getTime(),
-			spentUsd: SPENT.month,
+			spentUsd: month,
 			...(budget.monthlyUsd ? { limitUsd: budget.monthlyUsd } : {}),
-			level: level(SPENT.month, budget.monthlyUsd),
+			level: level(month, budget.monthlyUsd),
 		},
 	};
 }
@@ -1293,7 +1331,7 @@ export async function handleStatsFetch(
 				return json({ code: "invalid_budget", message: "invalid budget" }, 400);
 			budget = { ...b };
 		}
-		return json(budgetStatus());
+		return json(budgetStatus(deps));
 	}
 	return json({ code: "not_found", message: p }, 404);
 }
