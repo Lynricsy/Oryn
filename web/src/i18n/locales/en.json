@@ -3351,7 +3351,7 @@
 			"sharing": "public share links artifacts auto publish consent 分享 Artifacts",
 			"privacy": "privacy data consent third party AI revoke push gateway policy 隐私",
 			"about": "version coordinator about 版本 update version",
-			"assistant-memory": "memory assistant memory about me facts sources exclusions forget topics 助手记忆 记忆",
+			"assistant-memory": "memory assistant memory about me facts sources exclusions forget topics 助手记忆 记忆 names aliases 主人的名字与别名 my your names and aliases",
 			"web-logins": "browser profiles logins proxy egress 浏览器 代理 password 1Password op autofill fill login sign in account Secret Key master password 2FA TOTP 密码 代填 登录 website login sign in",
 			"spending": "budget spend cost limit alert timezone 预算 花费 cost"
 		},
@@ -3440,7 +3440,10 @@
 		"scope": {
 			"appearance": "This device only, except language",
 			"mcp": "Shared by threads and bots",
-			"botDefaults": "Applies to every bot"
+			"botDefaults": "Applies to every bot",
+			"orb": "Applies to orbs only, not the global assistant",
+			"extensions": "Extensions, hooks and custom tools apply to orbs only. The rest also applies to the assistant.",
+			"config": "Applies to orbs only. config.yml and models.yml also go to the assistant and bots. Bots can use HTTP / SSE servers in the global mcp.json too; choose who in Settings → MCP servers."
 		},
 		"tabs": {
 			"input": "Input",
@@ -3927,9 +3930,7 @@
 	},
 	"agentConfig": {
 		"extracted": "Extracted into the secret store: {{names}}",
-		"hint": "omp's text config (config.yml, models.yml, AGENTS.md, skills/ …). Literal API keys in models.yml are moved into the secret store on save.",
-		"pushHint": "Import from your machine with `oryn config push`.",
-		"scopeConfigYml": "config.yml and models.yml are exceptions: they are pushed to the assistant and bots too. Bots can also use the HTTP / SSE servers in the global mcp.json (not local-process ones); choose who can under Settings → MCP servers.",
+		"hint": "Plaintext API keys in models.yml are moved to the secret store when you save. You can also import from your machine with oryn config push.",
 		"title": "Agent config"
 	},
 	"memoryPage": {
@@ -4326,15 +4327,13 @@
 		},
 		"owner": {
 			"title": "Assistant memory",
-			"scope": "The global assistant's long-term memory about you (bank oryn-owner): your identity, preferences and recent work, distilled from assistant conversations and work threads and appended to the system prompt when an assistant conversation starts. Stored separately from Agent memory (Settings → Project memory).",
 			"unavailableTitle": "Set up Agent memory first",
 			"unavailable": "Assistant memory builds on Agent memory (Hindsight): enable and configure its connection in Settings → Project memory first (Hindsight URL, .env and master switch), then these settings appear.",
 			"settings": {
 				"title": "Settings",
 				"enabled": "Turn on assistant memory",
-				"enabledHint": "The first time it's turned on, the last 30 days of conversations are backfilled. Turning it off stops writing, topic curation, injection and recall, and its background tasks send nothing more (a request already sent can't be recalled); existing data and unfinished tasks are kept. Project memory is unaffected.",
-				"names": "Your names and aliases",
-				"namesHint": "When writing memories, these names are all treated as you. Up to {{max}}, each at most {{chars}} characters.",
+				"enabledHint": "The first time you turn it on, it reads the last 30 days of conversations. Turning it off stops it and keeps the data.",
+				"names": "My names",
 				"namePlaceholder": "Type a name or alias, press Enter to add",
 				"addName": "Add",
 				"nameProblem": {
@@ -4349,13 +4348,13 @@
 			"decide": {
 				"title": "Decision model (recall reranking)",
 				"optional": "Optional",
-				"configuredHint": "Recall results are scored and reranked by the decision model. Without it they come back in RRF order, marked as not reranked.",
+				"configuredHint": "The redacted query and recalled results are sent to this model for ranking. Deleting the endpoint stops ranking.",
 				"unsetHint": "Not configured: recall results come back in RRF order, marked as not reranked. Supports Google Gemini Decisions and TypeSafe Jev, told apart by model name (jev-* uses TypeSafe).",
 				"presets": "Presets:",
 				"baseUrl": "URL",
 				"model": "Model",
 				"apiKey": "Key",
-				"keySet": "Set. Saving with this empty keeps the current key.",
+				"keySet": "Set. Leave blank to keep it.",
 				"keyUnset": "Not set",
 				"keyKeep": "Set (leave empty to keep)",
 				"keyEmpty": "Paste a key",
@@ -4412,7 +4411,6 @@
 			"topics": {
 				"title": "Topics",
 				"curate": "Curate now",
-				"hint": "The “about you” injection is the current content of each active topic. Curation creates or archives topics based on recent activity; the pinned seed is never archived.",
 				"empty": "No topics yet.",
 				"seed": "Pinned",
 				"status": {
@@ -4442,7 +4440,7 @@
 				"more": "Load earlier",
 				"count_one": "{{count}} change",
 				"count_other": "{{count}} changes",
-				"hint": "Daily curation, invalidated facts and forgetting are all logged here for 90 days. Created, archived and restored topics, and invalidated or restored facts, can be undone; text deleted by forgetting a source or by an exclusion can't come back, so those are only logged.",
+				"hint": "Kept for 90 days. Originals deleted by forgetting or excluding can’t be recovered.",
 				"by": {
 					"daily": "Daily curation",
 					"owner": "You",
@@ -4466,8 +4464,8 @@
 				"undoConfirm": "Undo “{{what}}”?",
 				"undoConfirmBody": "The topic or fact goes back to how it was before (a created topic is archived, an archived one restored, an invalidated fact restored). The undo is logged too, and that entry can't be undone.",
 				"why": {
-					"undo": "An undo can't be undone",
-					"forgotten": "Deleted text can't come back",
+					"undo": "Can’t be undone again",
+					"forgotten": "The original is deleted and can’t be recovered",
 					"exclusion": "Text deleted by the exclusion can't come back",
 					"refreshed": "Refreshes aren't rolled back",
 					"kept": "Nothing to undo",
@@ -4491,7 +4489,7 @@
 			},
 			"facts": {
 				"title": "Facts",
-				"hint": "World facts are about you; observations are generalized from several facts. World facts can be invalidated; to correct an observation, invalidate its source facts.",
+				"hint": "If an observation is wrong, invalidate the facts behind it",
 				"type": "Type",
 				"allTypes": "All types",
 				"types": {
@@ -4532,7 +4530,7 @@
 			},
 			"sources": {
 				"title": "Sources",
-				"hint": "Assistant conversations and work threads that were written (or failed and are waiting to retry), most recent first. Forgetting a source deletes every document it wrote. New content in an assistant conversation will be written again unless it's excluded; a work thread and its forks are excluded from assistant memory, while project memory is unaffected.",
+				"hint": "Forgetting deletes the memories it wrote. Assistant conversations are remembered again when they get new content; threads aren’t.",
 				"forgotten": "Deleted {{n}} documents.",
 				"empty": "Nothing has been written yet.",
 				"forgetTitle": "Forget source",
@@ -4552,7 +4550,7 @@
 			},
 			"exclusions": {
 				"title": "Exclusions",
-				"hint": "These conversations and projects stay out of assistant memory; whatever they already wrote is forgotten when excluded. Toggle a single assistant conversation from its menu. Threads forgotten in memory are listed too, marked “Forgotten in memory”, and stay out of both memories; removing one restores both and writes its whole earlier conversation again (a running agent starts writing after a restart). If the same thread is also excluded from assistant memory on its own, that is listed and removed separately. This applies to that thread only: remove its forks separately.",
+				"hint": "Excluding deletes existing assistant memories. Once every related exclusion is removed, old conversations are written back.",
 				"empty": "No exclusions.",
 				"project": "Project to exclude",
 				"pickProject": "Pick a project…",
@@ -4564,12 +4562,13 @@
 				},
 				"remove": "Remove exclusion",
 				"restoreTitle": "Restore the forgotten thread “{{name}}”?",
-				"restoreBody": "Project memory and assistant memory both record it again: the whole earlier conversation is written again and sent to the model providers used for memory (a running agent starts writing after a restart).\nIf this thread is also listed as “Not in assistant memory”, assistant memory stays off until you remove that one too.\nThis restores this thread only: remove its forks separately."
+				"restoreBody": "Project memory and assistant memory both record it again: the whole earlier conversation is written again and sent to the model providers used for memory (a running agent starts writing after a restart).\nIf this thread is also listed as “Not in assistant memory”, assistant memory stays off until you remove that one too.\nThis restores this thread only: remove its forks separately.",
+				"tip": "Threads forgotten from memory are listed here too; removing them also restores project memory. Copies are removed one by one."
 			},
 			"explicit": {
 				"title": "Explicit memories",
 				"add": "New",
-				"hint": "Things you explicitly asked to remember. If the assistant couldn't verify your words in the conversation, it waits here for review; ones created here take effect immediately.",
+				"hint": "Items without a matching quote from you wait for confirmation",
 				"empty": "No explicit memories yet.",
 				"newLabel": "New explicit memory",
 				"editLabel": "Edit explicit memory",
@@ -4736,7 +4735,6 @@
 		}
 	},
 	"agentPages": {
-		"scope": "Changes are pushed to orbs after saving. They don't apply to the global assistant.",
 		"apply": {
 			"pushing": "Pushing to running orbs…",
 			"pushed": "Pushed. Idle sessions pick it up now; sessions mid-turn pick it up when the turn ends.",
@@ -4793,29 +4791,28 @@
 		},
 		"skills": {
 			"title": "Skills",
-			"hint": "Each skill is a skills/<name>/ folder: SKILL.md plus the scripts, references and other files it points to. The agent reads it when the description fits the task.",
 			"empty": "No skills yet.",
 			"nameHint": "Lowercase letters, digits and hyphens; starts with a letter or digit; up to 64 characters.",
 			"descriptionHint": "Say when to use it. Skills without a description aren't loaded."
 		},
 		"commands": {
 			"title": "Slash commands",
-			"hint": "commands/<name>.md, invoked as /<name>; the body is the prompt it expands to.",
+			"hint": "Run with /<name> in the composer",
 			"empty": "No commands yet."
 		},
 		"rules": {
 			"title": "Rules",
-			"hint": "rules/<name>.md or .mdc, loaded on demand by description and file globs, or always applied.",
+			"hint": "Loaded by description and file match",
 			"empty": "No rules yet."
 		},
 		"prompts": {
 			"title": "Prompt snippets",
-			"hint": "prompts/<name>.md, available from the /prompts menu.",
+			"hint": "Insert from the /prompts menu",
 			"empty": "No prompt snippets yet."
 		},
 		"instructions": {
 			"title": "Instructions",
-			"hint": "instructions/<name>.md, attached when working on files that match applyTo.",
+			"hint": "Attached when working on matching files",
 			"empty": "No instructions yet."
 		},
 		"files": {
@@ -4873,30 +4870,29 @@
 		},
 		"context": {
 			"title": "Prompt files",
-			"hint": "Prompt and context files at the top of the omp home. Missing ones can be created here.",
 			"missing": "Not created",
 			"replacesBuiltin": "Replaces built-in prompt",
 			"systemWarningTitle": "SYSTEM.md replaces the built-in system prompt",
 			"systemWarning": "Its content is used instead of omp's built-in system prompt. To add to the prompt instead, use APPEND_SYSTEM.md.",
 			"files": {
-				"agents": "Global context: conventions and preferences every session reads",
-				"rules": "Sticky rules: the full text is sent with every request",
-				"appendSystem": "Appended to the end of the system prompt",
-				"personality": "The agent's tone and personality",
-				"titleSystem": "Prompt used to generate session titles",
-				"system": "Replaces the entire built-in system prompt"
+				"agents": "Global context",
+				"rules": "Always-on rules, sent in full with every request",
+				"appendSystem": "Appended to the system prompt",
+				"personality": "Tone and personality",
+				"titleSystem": "Session title prompt",
+				"system": "Replaces the whole built-in system prompt"
 			}
 		},
 		"code": {
 			"views": {
 				"title": "Generative UI",
 				"label": "Answer with views",
-				"hint": "Lets agents answer with interactive views (forms, buttons, charts and more). Takes effect the next time an agent starts; existing views stay visible."
+				"hint": "Takes effect the next time an agent starts"
 			},
 			"autoResume": {
 				"title": "Crash recovery",
 				"label": "Auto-resume after an agent crash",
-				"hint": "When the agent process crashes mid-turn and is restarted, finish the interrupted turn automatically, at most once per turn. Turn this off if tools with side effects shouldn't be retried from an uncertain state. Projects can override it."
+				"hint": "Resumes once after a crash; tools with side effects may run twice"
 			},
 			"notLoaded": "Won't load",
 			"open": "Edit source of {{name}}",
@@ -4914,19 +4910,19 @@
 			"hookPost": "post: after the tool call",
 			"extensions": {
 				"title": "Extension modules",
-				"hint": ".ts and .js files in extensions/, or subfolders with index.ts or package.json.",
+				"hint": ".ts, .js, or a folder with index.ts or package.json",
 				"empty": "No extension modules yet.",
 				"nameHint": "Ends in .ts or .js, e.g. my-extension.ts."
 			},
 			"hooks": {
 				"title": "Hooks",
-				"hint": "Files in hooks/pre and hooks/post; the file name without extension is the tool to intercept, * means every tool.",
+				"hint": "Name the file after the tool to intercept; * means every tool",
 				"empty": "No hooks yet.",
 				"nameHint": "Tool name plus extension, e.g. bash.ts; *.ts intercepts every tool."
 			},
 			"tools": {
 				"title": "Custom tools",
-				"hint": ".ts, .js, .sh, .bash, .py, .md and .json files in tools/, or subfolders with index.ts.",
+				"hint": ".ts, .js, .sh, .bash, .py, .md, .json, or a folder with index.ts",
 				"empty": "No custom tools yet.",
 				"nameHint": "Ends in .ts, .js, .sh, .bash, .py, .md or .json."
 			}
@@ -4941,18 +4937,17 @@
 		},
 		"subagents": {
 			"bundledTitle": "Built-in agents",
-			"bundledHint": "Subagents that ship with omp. Their definitions can't be edited, but you can disable them, override their model or change their avatar.",
 			"bundledDescriptions": {
-				"task": "General-purpose subagent with full capabilities for delegated multi-step tasks.",
-				"sonic": "Low-reasoning agent for strictly mechanical updates or data collection.",
-				"scout": "Fast scout for codebase exploration, quick code analysis and broad searches; returns compressed context.",
-				"reviewer": "Code review specialist for quality and security.",
-				"security-reviewer": "Read-only security specialist for evidence-backed vulnerability discovery.",
-				"seance": "Reads a past session and its nested transcripts to answer a question.",
-				"advisor": "Advisor runtime: reviews each turn and adds notes."
+				"task": "Any multi-step work",
+				"sonic": "Mechanical edits, data",
+				"scout": "Fast code search",
+				"reviewer": "Reviews code changes",
+				"security-reviewer": "Read-only security audit",
+				"seance": "Answers from old sessions",
+				"advisor": "Advises on every turn"
 			},
 			"customTitle": "Custom agents",
-			"customHint": "Each agent is agents/<name>.md. It only loads when it has both a name and a description.",
+			"customHint": "Needs a name and a description to load",
 			"empty": "No custom agents yet.",
 			"orphansTitle": "Leftover avatars",
 			"orphansHint": "These agents were deleted or renamed; only their avatars remain.",
@@ -11737,7 +11732,7 @@
 		"turnTitlesHint": "After each turn, the smol model writes a title and a one-line outcome for the timeline in the side panel (at most 200 per bot per day). When off, nothing new is generated; existing titles stay and other turns show text taken from the conversation.",
 		"webHint": "The assistant reaches the public internet through Oryn's proxy for web_search and reading web pages; private addresses are refused by default. Both fail when this is off. Changes apply once the assistant's conversations are idle.",
 		"mcpTitle": "MCP servers",
-		"mcpHint": "Servers come from the global mcp.json in Settings → Config files. Turning off a server disables it for all bots and background research without affecting regular threads. Use Access to choose whether regular threads can use the server and which bots can use each tool. Oryn injects the auth headers and OAuth tokens; they never enter the assistant's sandbox. Bots support only HTTP and SSE servers.",
+		"mcpHint": "The switches cover bots and background research only, not regular threads. Auth headers and tokens stay out of the assistant sandbox. HTTP and SSE only.",
 		"mcpEntry": "MCP servers",
 		"mcpEntryMeta": "The bot switch, access (threads, bots, tools), OAuth authorization and research tools all live in Settings → MCP servers.",
 		"mcpEntryLink": "Open",
@@ -11802,7 +11797,7 @@
 	},
 	"mcpOAuth": {
 		"title": "OAuth servers",
-		"hint": "The Oryn control plane handles authorization for HTTP and SSE servers marked as OAuth in the global or project mcp.json. Only threads and bots with access to a server share its authorization. Tokens stay in the control plane and are injected by the egress proxy; they never enter an orb.",
+		"hint": "Once authorized, permitted threads and bots share it",
 		"empty": "No server in the global or project mcp.json is marked as OAuth yet.",
 		"emptyHint": "Add \"oauth\": {} to an HTTP / SSE server entry to mark it (clientId and scope are optional); it shows up here once saved:",
 		"status": {
@@ -11841,7 +11836,7 @@
 			"dcr": "Dynamic registration"
 		},
 		"lastError": "Last error",
-		"secretIgnored": "The clientSecret in mcp.json has no effect; register it here instead",
+		"secretIgnored": "clientSecret in mcp.json has no effect. Enter it here.",
 		"dialog": {
 			"title": "Register client",
 			"intro": "Register an OAuth client here when the authorization server doesn't support dynamic registration, or to use a client of your own. The client secret stays in the control plane; it never enters the secret store or environment variables. Server:",
@@ -11885,7 +11880,8 @@
 			"hint": "This card closes on its own once you approve on the authorization server.",
 			"go": "Authorize",
 			"done": "I'm done"
-		}
+		},
+		"tip": "Tokens stay on the control plane and never enter orbs"
 	},
 	"payments": {
 		"noNode": "The control plane host is missing Node.js tools (npm or npx). You can't install or update CLIs here.",
@@ -12351,28 +12347,25 @@
 		}
 	},
 	"spotlightSettings": {
-		"title": "Experiment: Spotlight",
+		"title": "Trim tool output (experimental)",
 		"enabled": "Enable Spotlight experiment",
-		"description": "Trim tool output by relevance, rank find results and record what was kept or cut in the session. This switch leaves context compaction unchanged.",
-		"restart": "Restart omp in existing sessions to apply experiment settings.",
+		"restart": "Existing sessions need an omp restart.",
 		"disclosure": "Cloud ranking sends Stencil the session ID, excerpts from the task and assistant reply, recent commands, tool intent and arguments, and candidates such as file paths, code or logs.",
-		"fallback": "Without a signed-in account or plan access, or if a request times out, omp can still trim output using rules without scores.",
+		"fallback": "Without sign-in or plan access, or on timeout, output is still trimmed by rules.",
 		"restricted": "models.noSpotlight or models.offline is set. Only sessions using a Stencil model at the default endpoint can request cloud ranking.",
 		"configInvalid": "Check the YAML and spotlight fields in config.yml before editing here.",
 		"loadError": "Could not load settings. Try again.",
 		"saveError": "Could not save settings. Check the configuration and try again.",
 		"stencil": "Stencil · omp pass",
-		"connected": "Signed in. Ranking access is checked when you use it.",
+		"connected": "Signed in",
 		"disconnected": "Signed out. Rules can still trim output.",
 		"custom": "Custom spotlight.url detected. Review the recipient in configuration files and remove the custom URL before enabling the experiment here.",
 		"options": "Spotlight settings",
 		"tools": "Tools",
-		"toolsHint": "Separate tool names with commas, e.g. read, grep. Use * for all tools or [] to skip trimming all tool output.",
+		"toolsHint": "Separate with commas, e.g. read, grep. * is all, [] is none.",
 		"toolsError": "Enter tool names, * on its own or [].",
 		"holdout": "Holdout share",
-		"holdoutHint": "Share of would-be cuts sent to the model in full.",
 		"scoreFree": "Score-free share",
-		"scoreFreeHint": "Share of the remaining results trimmed without scores.",
 		"shareError": "Enter a number from 0 to 1 inclusive.",
 		"model": "Ranking model",
 		"thinking": "Thinking level",
@@ -12380,7 +12373,7 @@
 		"timeoutError": "Enter an integer from 1 to 2147483647.",
 		"reset": "Restore defaults",
 		"saved": "Experiment settings saved.",
-		"scopeExcept": "Spotlight, the last group, is the exception."
+		"holdoutHint": "Share of trimmable output still sent to the session model in full"
 	},
 	"inputSettings": {
 		"composer": "Composer",
