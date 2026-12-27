@@ -1289,7 +1289,7 @@ export function ThreadScreen({
 											</DockTokenEnv>
 										</div>
 									)}
-									{coordinator && space && (
+									{coordinator && (
 										// 作废的提问还有写过的字可取回，没有待答的也要画
 										<div data-dock-decision="" className="empty:hidden">
 											<DockTokenEnv threadId={threadId}>

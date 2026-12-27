@@ -19,7 +19,7 @@ import { Link } from "react-router";
 import type { ThreadState } from "../../api/client";
 import { assistantFileContentUrl } from "../../api/library-queries";
 import { turnAnswers } from "../../lib/answers";
-import { optionParts } from "../../lib/ask-refs";
+import { allPictured, optionParts, PICTURE_TILES } from "../../lib/ask-refs";
 import { useAssetUrls } from "../../lib/asset-urls";
 import { asyncFrameOf, withJobFrame } from "../../lib/async-jobs";
 import {
@@ -116,6 +116,7 @@ import { useMarkdownEmbeds } from "../embeds";
 import { EMPTY_ATOMS } from "../embeds/atoms";
 import { FileRef } from "../embeds/FileRef";
 import { Markdown } from "../markdown/Markdown";
+import { OPTION, OPTION_ON } from "../thread/AskBody";
 import { AskRecord } from "../thread/AskRecord";
 import {
 	AskProse,
@@ -1256,6 +1257,10 @@ function QuestionResult({ id, q }: { id: string; q: OrynQuestion }): ReactNode {
 		() => askedOptions(entries, id) ?? q.selected.map((label) => ({ label })),
 		[entries, id, q.selected],
 	);
+	const parts = options.map((o: AskedOption) =>
+		optionParts([{ kind: "text", text: o.label }]),
+	);
+	const tiled = allPictured(parts);
 	return (
 		<AskScope
 			threadId={ctx.threadId}
@@ -1270,17 +1275,18 @@ function QuestionResult({ id, q }: { id: string; q: OrynQuestion }): ReactNode {
 			>
 				<AskProse text={q.question} />
 				{options.length > 0 && (
-					<ul className="m-0 flex list-none flex-col gap-1 p-0">
-						{options.map((o: AskedOption) => {
+					<ul
+						data-ask-tiles={tiled ? "" : undefined}
+						className={`m-0 list-none p-0 ${tiled ? PICTURE_TILES : "flex flex-col gap-1"}`}
+					>
+						{options.map((o: AskedOption, i) => {
 							const on = q.selected.includes(o.label);
-							const { text, media } = optionParts([
-								{ kind: "text", text: o.label },
-							]);
+							const { text, media } = parts[i] as (typeof parts)[number];
 							return (
 								<li
 									key={o.label}
 									data-selected={on || undefined}
-									className={`flex items-start gap-2 ${on ? "font-medium text-fg" : "text-muted"}`}
+									className={`flex items-start gap-2 ${on ? "font-medium text-fg" : "text-muted"} ${tiled ? `${OPTION} ${on ? OPTION_ON : "border-transparent"}` : ""}`}
 								>
 									<Icon
 										name={on ? "checkCircle" : "circle"}

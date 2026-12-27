@@ -7306,9 +7306,9 @@ Space 协调者与 Bot 用 `create_thread` 派出的线程，完成、出错、�
 - `owner` 沿父进程链归因：受管服务 `service` 带 `serviceName`；Core 主进程 `agent`、后台子进程 `background`、终端 `terminal` 带 `threadId`。能在 Core 的活跃终端列表中匹配的终端及后台命令另带 `terminalId`，列表未及时返回时根据控制终端区分子进程。其他进程为 `{"kind":"other"}`。
 - Web 调用 `getOrbProcTop(orbId, { sort: "rss", limit: 10 }, signal)`。一次调用只请求一份排行；关闭面板时取消请求并停止发起新请求。
 
-## Space 协调者的提问卡（ask_owner）
+## 协调者与 Bot 的提问卡（ask_owner）
 
-Space 协调者向主人提问的方式。没有用 Core 的 `ask`：它占住回合直到作答，期间线程回报送不进来，orynd 重启就丢。
+Space 协调者、全局助手与专职 Bot 向主人提问的方式。没有用 Core 的 `ask`：它占住回合直到作答，期间线程回报送不进来，orynd 重启就丢。
 
 - `ask_owner{question, options?: [{label, description?}], multi?, recommended?}` 立即返回 `{status: "awaiting_owner", questionId, expiresAt}`。`options` 2–8 项，省略 = 填空；`recommended` 是选项下标，只作标记。每个对话同时待答至多 5 张，每 10 分钟至多提 10 次、每天 40 次，超出 → `rate_limited`（附上待答的卡；`withdraw_question` 找不到卡时也附）。附上的问题先脱敏再截到 120 字，放在不可信包裹里；看不出问题转述自哪条线程，所以遮住协调者现在读得到的全部线程（含已归档的）的线程级密钥，已移出范围的线程除外。
 - `withdraw_question{questionId, reason}` 撤回一张待答的卡，记为 `withdrawn`，不算回答。
@@ -7319,7 +7319,7 @@ Space 协调者向主人提问的方式。没有用 Core 的 `ask`：它占住�
 
 |路径|operationId|助手策略|说明|
 |---|---|---|---|
-|`GET /api/v1/owner-questions`|`listOwnerQuestions`|read|全部 Space 待答的卡，先问的在前|
+|`GET /api/v1/owner-questions`|`listOwnerQuestions`|read|全部待答的卡，先问的在前；Bot 挂的没有 `spaceId`|
 |`POST /api/v1/owner-questions/{id}/answer`|`answerOwnerQuestion`|deny（只有主人）|`{threadId, selected?, text?}` → 204。已结的卡 → 409 `question_answered` / `question_dismissed` / `question_withdrawn` / `question_expired` / `question_closed`|
 |`POST /api/v1/owner-questions/{id}/dismiss`|`dismissOwnerQuestion`|deny（只有主人）|`{threadId}` → 204，错误码同上|
 
@@ -7328,12 +7328,12 @@ Space 协调者向主人提问的方式。没有用 Core 的 `ask`：它占住�
 ```
 [Oryn question oqs_… · automatic] answered by the owner
 <一行说明：只回答这一个问题，不是对其它操作的批准>
-{"question":"…","selected":["…"],"text":"…"}
+{"question":"…","selected":["…"],"descriptions":["…"],"text":"…"}
 ```
 
-首行的结局另有 `dismissed by the owner`、`expired without an answer`、`closed without an answer`。投递失败按 10 秒起、至多 5 分钟的间隔重投，不设次数上限；orynd 重启后，投出而没等到应答的先查转录，已经在里面的不再投。极少数情况下仍可能重复，靠同一个 id 识别。问题与选项里的 `@s:` 写成 `\u0040s:`，不会绑定密钥。
+`descriptions` 与 `selected` 逐项对应，选中的都没有说明时省略。Bot 主线处在受限的一段时不投，等那一段结束。主线里主人答过或忽略的卡留一行，过期与归档关闭的不留。首行的结局另有 `dismissed by the owner`、`expired without an answer`、`closed without an answer`。投递失败按 10 秒起、至多 5 分钟的间隔重投，不设次数上限；orynd 重启后，投出而没等到应答的先查转录，已经在里面的不再投。极少数情况下仍可能重复，靠同一个 id 识别。问题与选项里的 `@s:` 写成 `\u0040s:`，不会绑定密钥。
 
-WS `owner_questions.changed{threadId}` 发给全部私有连接，客户端据此重取清单。问题与选项可能转述不可信内容：Space 页的卡片与收件箱按 Markdown 显示问题（链接要点才打开，网页图片只留成链接、不自动加载），卡片里另认助手回复的引用写法（线程、artifact、本对话的附件与共享文件等），选项只认引用；回答之后，对话里那条结果列出当时的全部选项（取自对话里的 `ask_owner` 调用），通知与推送去掉排版符号。操作记录：`ask_owner`、`withdraw_question`，以及主人的 `answer_question`、`dismiss_question`（`origin = owner`，不含答案）。
+WS `owner_questions.changed{threadId}` 发给全部私有连接，客户端据此重取清单。问题与选项可能转述不可信内容：Space 页的卡片与收件箱按 Markdown 显示问题（链接要点才打开，网页图片只留成链接、不自动加载），卡片里另认助手回复的引用写法（线程、artifact、本对话的附件与共享文件等），选项只认引用，每项各带一张图时并排放；回答之后，对话里那条结果列出当时的全部选项（取自对话里的 `ask_owner` 调用），通知与推送去掉排版符号。操作记录：`ask_owner`、`withdraw_question`，以及主人的 `answer_question`、`dismiss_question`（`origin = owner`，不含答案）。
 
 ## Space 协调者的模型角色（modelRole）
 

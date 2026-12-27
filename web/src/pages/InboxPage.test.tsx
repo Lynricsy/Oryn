@@ -117,7 +117,7 @@ describe("收件箱页", () => {
 			within(row)
 				.getAllByRole("link")
 				.map((a) => a.getAttribute("href")),
-		).toContain(`/space/${q.spaceId}`);
+		).toContain(`/space/${q.spaceId}?question=${q.id}`);
 	});
 
 	it("agent 申请换配置：线程静音、没停下也列出理由并带到线程，计进等你的数；归档或已处理的不列", async () => {

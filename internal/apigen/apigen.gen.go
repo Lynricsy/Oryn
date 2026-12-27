@@ -20306,8 +20306,8 @@ type OwnerQuestion struct {
 	// Recommended 协调者推荐的选项下标，只作提示
 	Recommended *int `json:"recommended,omitempty"`
 
-	// SpaceID `spc_<ulid>`（M9）
-	SpaceID SpaceID `json:"spaceId"`
+	// SpaceID 提问的 Space；Bot 提的没有
+	SpaceID *SpaceID `json:"spaceId,omitempty"`
 
 	// ThreadID `T-<uuidv7>`
 	//

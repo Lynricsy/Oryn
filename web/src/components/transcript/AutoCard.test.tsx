@@ -188,14 +188,14 @@ const ROWS: Row[] = [
 		'[Oryn confirmation · automatic] set_schedule 检查备份: approved and done.\nSubject: "检查备份"\n\nSchedule sch_1',
 	],
 	[
-		"你回答了协调者的提问",
+		"你回答了提问",
 		"question",
 		"ok",
 		false,
 		'[Oryn question oqs_01ABC · automatic] answered by the owner\nnote\n{"question":"用哪个标题？","selected":["甲"]}',
 	],
 	[
-		"协调者的提问已过期，没有答案",
+		"提问已过期，没有答案",
 		"question",
 		"warn",
 		true,

@@ -10,6 +10,7 @@ import type { TFunction } from "i18next";
 import type { Schemas, Thread } from "../api/client";
 import i18n from "../i18n";
 import type { ExtensionUiRequest, ExtensionUiRequestOf } from "../omp/types";
+import { isOwnerQuestion } from "../state/ask-drafts";
 import { assistantThreadPath, botComputerPath } from "./bots";
 import { isDesktopAsk, parseDesktopAsk } from "./desktop-ask";
 import { formatBytes, formatRelative } from "./format";
@@ -52,9 +53,13 @@ export function waitingHref(
 ): string {
 	if (w.kind === "desktop_ask") return botComputerPath(w.botId);
 	if (w.kind === "worker") return `/t/${w.threadId}`;
-	return thread
+	const path = thread
 		? assistantThreadPath(thread)
 		: `/assistant/${encodeURIComponent(w.threadId)}`;
+	// 提问卡可能同时挂几张：停在点的那一张
+	return w.requestId && isOwnerQuestion(w.requestId)
+		? `${path}?question=${w.requestId}`
+		: path;
 }
 
 /** 卡片的作答方式（见文件头）。 */
