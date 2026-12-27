@@ -10496,7 +10496,7 @@
 		"name": "Name",
 		"namePlaceholder": "Not set",
 		"assistantTitle": "Global assistant",
-		"assistantHint": "Shown on the assistant tab and on every turn of assistant conversations, even after switching roles. Leave the name or avatar empty to show \"Global assistant\" with the sparkle mark.",
+		"assistantHint": "Shown on the assistant tab and on every turn of assistant conversations, even after switching roles.",
 		"assistantDefault": "Default sparkle mark",
 		"tabPreview": "Tab bar preview",
 		"newThreadTitle": "Default target for new conversations",

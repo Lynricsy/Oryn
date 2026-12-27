@@ -3,12 +3,14 @@ package api_test
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/Lynricsy/Oryn/internal/identity"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
@@ -79,7 +81,7 @@ func testAvatarIdentityAPI(t *testing.T, path string) {
 
 	r := e.do("GET", path, c, nil)
 	require.Equal(t, 200, r.status, string(r.body))
-	assert.JSONEq(t, `{}`, string(r.body))
+	assert.JSONEq(t, `{}`, ownIdentity(t, r.body))
 	if path != assistantIdentityPath { // 助手身份在主 Bot 上，不依赖所有者行
 		assert.Equal(t, 409, e.do("PUT", path, c, map[string]any{"avatarIcon": "🤖"}).status, "尚未初始化所有者")
 	}
@@ -106,21 +108,21 @@ func testAvatarIdentityAPI(t *testing.T, path string) {
 
 	r = e.do("PUT", path, c, map[string]any{"avatarIcon": " \U000F06A9 "})
 	require.Equal(t, 200, r.status, string(r.body))
-	assert.JSONEq(t, "{\"avatarIcon\":\"\U000F06A9\"}", string(r.body), "首尾空白被去掉")
+	assert.JSONEq(t, "{\"avatarIcon\":\"\U000F06A9\"}", ownIdentity(t, r.body), "首尾空白被去掉")
 	r = e.do("GET", path, h2Cred{cookie: e.webSession()}, nil)
 	require.Equal(t, 200, r.status)
-	assert.JSONEq(t, "{\"avatarIcon\":\"\U000F06A9\"}", string(r.body))
+	assert.JSONEq(t, "{\"avatarIcon\":\"\U000F06A9\"}", ownIdentity(t, r.body))
 
 	// 整体替换：换成图片后图标被清除；空串等同省略
 	r = e.do("PUT", path, c, map[string]any{"avatarImage": png, "avatarIcon": ""})
 	require.Equal(t, 200, r.status, string(r.body))
 	r = e.do("GET", path, c, nil)
-	assert.JSONEq(t, `{"avatarImage":"`+png+`"}`, string(r.body))
+	assert.JSONEq(t, `{"avatarImage":"`+png+`"}`, ownIdentity(t, r.body))
 
 	// 都省略：恢复默认
 	require.Equal(t, 200, e.do("PUT", path, c, map[string]any{}).status)
 	r = e.do("GET", path, c, nil)
-	assert.JSONEq(t, `{}`, string(r.body))
+	assert.JSONEq(t, `{}`, ownIdentity(t, r.body))
 }
 
 // 两组列互不覆盖：写一个不影响另一个，恢复默认也只清自己那组。
@@ -132,15 +134,15 @@ func TestAvatarIdentitiesIndependent(t *testing.T) {
 	jpeg := "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString([]byte("\xff\xd8 fake"))
 
 	require.Equal(t, 200, e.do("PUT", agent, c, map[string]any{"avatarIcon": "🤖"}).status)
-	assert.JSONEq(t, `{}`, string(e.do("GET", user, c, nil).body), "写 agent 头像不影响用户头像")
+	assert.JSONEq(t, `{}`, ownIdentity(t, e.do("GET", user, c, nil).body), "写 agent 头像不影响用户头像")
 
 	require.Equal(t, 200, e.do("PUT", user, c, map[string]any{"avatarImage": jpeg}).status)
-	assert.JSONEq(t, `{"avatarIcon":"🤖"}`, string(e.do("GET", agent, c, nil).body), "写用户头像不影响 agent 头像")
-	assert.JSONEq(t, `{"avatarImage":"`+jpeg+`"}`, string(e.do("GET", user, c, nil).body))
+	assert.JSONEq(t, `{"avatarIcon":"🤖"}`, ownIdentity(t, e.do("GET", agent, c, nil).body), "写用户头像不影响 agent 头像")
+	assert.JSONEq(t, `{"avatarImage":"`+jpeg+`"}`, ownIdentity(t, e.do("GET", user, c, nil).body))
 
 	require.Equal(t, 200, e.do("PUT", agent, c, map[string]any{}).status)
-	assert.JSONEq(t, `{}`, string(e.do("GET", agent, c, nil).body))
-	assert.JSONEq(t, `{"avatarImage":"`+jpeg+`"}`, string(e.do("GET", user, c, nil).body), "恢复 agent 默认不清用户头像")
+	assert.JSONEq(t, `{}`, ownIdentity(t, e.do("GET", agent, c, nil).body))
+	assert.JSONEq(t, `{"avatarImage":"`+jpeg+`"}`, ownIdentity(t, e.do("GET", user, c, nil).body), "恢复 agent 默认不清用户头像")
 
 	row, err := e.st.Q.GetOwnerUserIdentity(context.Background())
 	require.NoError(t, err)
@@ -174,32 +176,32 @@ func testIdentityNameAPI(t *testing.T, path string) {
 	// 往返：名字与头像一起读写，首尾空白被去掉
 	r = e.do("PUT", path, c, map[string]any{"name": "  昔涟 Cyrene \t", "avatarIcon": "🤖"})
 	require.Equal(t, 200, r.status, string(r.body))
-	assert.JSONEq(t, `{"name":"昔涟 Cyrene","avatarIcon":"🤖"}`, string(r.body))
+	assert.JSONEq(t, `{"name":"昔涟 Cyrene","avatarIcon":"🤖"}`, ownIdentity(t, r.body))
 	r = e.do("GET", path, h2Cred{cookie: e.webSession()}, nil)
 	require.Equal(t, 200, r.status)
-	assert.JSONEq(t, `{"name":"昔涟 Cyrene","avatarIcon":"🤖"}`, string(r.body))
+	assert.JSONEq(t, `{"name":"昔涟 Cyrene","avatarIcon":"🤖"}`, ownIdentity(t, r.body))
 
 	// 整体替换：不带 name 的 PUT 清除名字
 	r = e.do("PUT", path, c, map[string]any{"avatarIcon": "🦊"})
 	require.Equal(t, 200, r.status, string(r.body))
-	assert.JSONEq(t, `{"avatarIcon":"🦊"}`, string(r.body))
-	assert.JSONEq(t, `{"avatarIcon":"🦊"}`, string(e.do("GET", path, c, nil).body))
+	assert.JSONEq(t, `{"avatarIcon":"🦊"}`, ownIdentity(t, r.body))
+	assert.JSONEq(t, `{"avatarIcon":"🦊"}`, ownIdentity(t, e.do("GET", path, c, nil).body))
 
 	// 40 个字符（多字节）可以，41 个不行；控制字符不行；纯空白等同省略
 	forty := strings.Repeat("名", 40)
 	r = e.do("PUT", path, c, map[string]any{"name": forty})
 	require.Equal(t, 200, r.status, string(r.body))
-	assert.JSONEq(t, `{"name":"`+forty+`"}`, string(r.body))
+	assert.JSONEq(t, `{"name":"`+forty+`"}`, ownIdentity(t, r.body))
 	for _, bad := range []string{strings.Repeat("a", 41), strings.Repeat("名", 41), "a\nb", "a\u0000b", "a\u007fb"} {
 		r := e.do("PUT", path, c, map[string]any{"name": bad, "avatarIcon": "🤖"})
 		assert.Equal(t, 400, r.status, "%q: %s", bad, r.body)
 		assert.Equal(t, "invalid_request", r.code(t))
 	}
-	assert.JSONEq(t, `{"name":"`+forty+`"}`, string(e.do("GET", path, c, nil).body), "被拒的请求不改动已存的值")
+	assert.JSONEq(t, `{"name":"`+forty+`"}`, ownIdentity(t, e.do("GET", path, c, nil).body), "被拒的请求不改动已存的值")
 	r = e.do("PUT", path, c, map[string]any{"name": "   "})
 	require.Equal(t, 200, r.status)
-	assert.JSONEq(t, `{}`, string(r.body))
-	assert.JSONEq(t, `{}`, string(e.do("GET", path, c, nil).body))
+	assert.JSONEq(t, `{}`, ownIdentity(t, r.body))
+	assert.JSONEq(t, `{}`, ownIdentity(t, e.do("GET", path, c, nil).body))
 }
 
 // agent 与助手是两组列：写名字 / 头像互不影响，用户头像也不受影响。
@@ -211,17 +213,17 @@ func TestAgentAssistantIdentityIndependent(t *testing.T) {
 	const agent, assistant, user = "/api/v1/settings/agent-identity", "/api/v1/settings/assistant-identity", "/api/v1/settings/user-identity"
 
 	require.Equal(t, 200, e.do("PUT", agent, c, map[string]any{"name": "Agent", "avatarIcon": "🤖"}).status)
-	assert.JSONEq(t, `{}`, string(e.do("GET", assistant, c, nil).body), "助手返回原始值，不回落到 agent")
+	assert.JSONEq(t, `{}`, ownIdentity(t, e.do("GET", assistant, c, nil).body), "助手返回原始值，不回落到 agent")
 	require.Equal(t, 200, e.do("PUT", user, c, map[string]any{"avatarIcon": "🙂"}).status)
 
 	require.Equal(t, 200, e.do("PUT", assistant, c, map[string]any{"name": "Helper"}).status)
-	assert.JSONEq(t, `{"name":"Helper"}`, string(e.do("GET", assistant, c, nil).body))
-	assert.JSONEq(t, `{"name":"Agent","avatarIcon":"🤖"}`, string(e.do("GET", agent, c, nil).body))
+	assert.JSONEq(t, `{"name":"Helper"}`, ownIdentity(t, e.do("GET", assistant, c, nil).body))
+	assert.JSONEq(t, `{"name":"Agent","avatarIcon":"🤖"}`, ownIdentity(t, e.do("GET", agent, c, nil).body))
 
 	require.Equal(t, 200, e.do("PUT", agent, c, map[string]any{}).status)
-	assert.JSONEq(t, `{}`, string(e.do("GET", agent, c, nil).body))
-	assert.JSONEq(t, `{"name":"Helper"}`, string(e.do("GET", assistant, c, nil).body), "清 agent 不清助手")
-	assert.JSONEq(t, `{"avatarIcon":"🙂"}`, string(e.do("GET", user, c, nil).body))
+	assert.JSONEq(t, `{}`, ownIdentity(t, e.do("GET", agent, c, nil).body))
+	assert.JSONEq(t, `{"name":"Helper"}`, ownIdentity(t, e.do("GET", assistant, c, nil).body), "清 agent 不清助手")
+	assert.JSONEq(t, `{"avatarIcon":"🙂"}`, ownIdentity(t, e.do("GET", user, c, nil).body))
 
 	// 写用户头像不碰 agent / 助手名字
 	require.Equal(t, 200, e.do("PUT", agent, c, map[string]any{"name": "Agent"}).status)
@@ -247,8 +249,8 @@ func TestAssistantIdentityTitlePersona(t *testing.T) {
 	r := e.do("PUT", assistantIdentityPath, c, map[string]any{"name": "酒狐", "title": " 工程搭档 ", "persona": "\n说话简短。\n\t先给结论。\n"})
 	require.Equal(t, 200, r.status, string(r.body))
 	want := `{"name":"酒狐","title":"工程搭档","persona":"说话简短。\n\t先给结论。"}`
-	assert.JSONEq(t, want, string(r.body))
-	assert.JSONEq(t, want, string(e.do("GET", assistantIdentityPath, c, nil).body))
+	assert.JSONEq(t, want, ownIdentity(t, r.body))
+	assert.JSONEq(t, want, ownIdentity(t, e.do("GET", assistantIdentityPath, c, nil).body))
 
 	for _, bad := range []map[string]any{
 		{"title": strings.Repeat("头", 81)},
@@ -262,11 +264,57 @@ func TestAssistantIdentityTitlePersona(t *testing.T) {
 	r = e.do("PUT", assistantIdentityPath, c, map[string]any{"persona": strings.Repeat("字", 30001)})
 	assert.Equal(t, 413, r.status)
 	assert.Equal(t, "too_large", r.code(t))
-	assert.JSONEq(t, want, string(e.do("GET", assistantIdentityPath, c, nil).body), "被拒的请求不改动已存的值")
+	assert.JSONEq(t, want, ownIdentity(t, e.do("GET", assistantIdentityPath, c, nil).body), "被拒的请求不改动已存的值")
 
 	r = e.do("PUT", assistantIdentityPath, c, map[string]any{"persona": strings.Repeat("字", 30000)})
 	require.Equal(t, 200, r.status, "30000 个字符可以")
 	r = e.do("PUT", assistantIdentityPath, c, map[string]any{"name": "酒狐"})
 	require.Equal(t, 200, r.status)
-	assert.JSONEq(t, `{"name":"酒狐"}`, string(e.do("GET", assistantIdentityPath, c, nil).body), "整体替换：省略的头衔与 persona 被清除")
+	assert.JSONEq(t, `{"name":"酒狐"}`, ownIdentity(t, e.do("GET", assistantIdentityPath, c, nil).body), "整体替换：省略的头衔与 persona 被清除")
+}
+
+// ownIdentity 去掉主 Bot 缺省的白狐（没设过头像时由接口补上，见 TestAssistantDefaultAvatar），剩下的就是自己设过的字段。
+func ownIdentity(t *testing.T, body []byte) string {
+	t.Helper()
+	var v map[string]any
+	require.NoError(t, json.Unmarshal(body, &v))
+	if v["avatarCharacter"] == identity.DefaultCharacter {
+		delete(v, "avatarCharacter")
+		delete(v, "avatarImage")
+	}
+	out, err := json.Marshal(v)
+	require.NoError(t, err)
+	return string(out)
+}
+
+// 主 Bot 没设过头像时是白狐，两条身份接口一致；设过的不受影响，清除后又是白狐；专职 Bot 没设过时照旧留空，库里都不写。
+func TestAssistantDefaultAvatar(t *testing.T) {
+	e := newH2Env(t)
+	c := h2DeviceToken(t, e)
+	get := func(path string) map[string]any {
+		r := e.do("GET", path, c, nil)
+		require.Equal(t, 200, r.status, string(r.body))
+		var v map[string]any
+		require.NoError(t, json.Unmarshal(r.body, &v))
+		return v
+	}
+	fox := func(path string) {
+		v := get(path)
+		assert.Equal(t, "fox", v["avatarCharacter"], path)
+		assert.Contains(t, v["avatarImage"], "data:image/webp;base64,", path)
+	}
+	fox(assistantIdentityPath)
+	fox("/api/v1/bots/bot_primary")
+	b, err := e.st.Q.GetPrimaryBot(context.Background())
+	require.NoError(t, err)
+	assert.Nil(t, b.AvatarCharacter)
+
+	require.Equal(t, 200, e.do("PUT", assistantIdentityPath, c, map[string]any{"avatarIcon": "🦊"}).status)
+	assert.Equal(t, map[string]any{"avatarIcon": "🦊"}, get(assistantIdentityPath))
+	require.Equal(t, 200, e.do("PUT", assistantIdentityPath, c, map[string]any{}).status)
+	fox(assistantIdentityPath)
+
+	r := e.do("POST", "/api/v1/bots", c, map[string]any{"name": "Ada"})
+	require.Equal(t, 201, r.status, string(r.body))
+	assert.NotContains(t, string(r.body), "avatarCharacter")
 }

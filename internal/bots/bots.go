@@ -140,6 +140,15 @@ func ShortID(b db.Bot) string {
 	return ""
 }
 
+// WithDefaultAvatar 给没设过头像的主 Bot 补上缺省角色（见 identity.Profile.WithDefaultAvatar）；专职 Bot 原样返回。
+func WithDefaultAvatar(b db.Bot) db.Bot {
+	if IsPrimary(b) {
+		p := Profile(b).WithDefaultAvatar()
+		b.AvatarImage, b.AvatarCharacter = p.AvatarImage, p.AvatarCharacter
+	}
+	return b
+}
+
 // Profile 返回 Bot 的身份。
 func Profile(b db.Bot) identity.Profile {
 	return identity.Profile{Name: b.Name, Title: b.Title, Duties: b.Duties, Persona: b.Persona, AvatarIcon: b.AvatarIcon, AvatarImage: b.AvatarImage, AvatarCharacter: b.AvatarCharacter}

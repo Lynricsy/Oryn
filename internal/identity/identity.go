@@ -123,6 +123,19 @@ type Profile struct {
 	AvatarCharacter *string
 }
 
+// WithDefaultAvatar 给没设过头像的主 Bot 身份补上缺省角色；图片、字形、角色设过任一个的原样返回。
+// 只用在给人看的地方（身份接口、通知），不写库；Bot 改自己的资料、导出仍看原始值。
+func (p Profile) WithDefaultAvatar() Profile {
+	for _, v := range []*string{p.AvatarIcon, p.AvatarImage, p.AvatarCharacter} {
+		if v != nil && *v != "" {
+			return p
+		}
+	}
+	p.AvatarCharacter = new(DefaultCharacter)
+	p.AvatarImage = new(characterImages()[DefaultCharacter])
+	return p
+}
+
 // Normalize 校验并规范化全部字段。
 func (p Profile) Normalize() (Profile, error) {
 	var out Profile

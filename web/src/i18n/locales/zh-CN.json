@@ -10496,7 +10496,7 @@
 		"name": "名字",
 		"namePlaceholder": "未设置",
 		"assistantTitle": "全局助手",
-		"assistantHint": "显示在底栏的助手标签和助手对话的每个回合头上，切到 role 也不变。名字或头像留空时显示「全局助手」与 sparkle 标记。",
+		"assistantHint": "显示在底栏的助手标签和助手对话的每个回合头上，切到 role 也不变。",
 		"assistantDefault": "默认 sparkle 标记",
 		"tabPreview": "底栏预览",
 		"newThreadTitle": "新对话默认对象",
