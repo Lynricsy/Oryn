@@ -73,7 +73,11 @@ export function ModelsCard(): ReactNode {
 	const { t } = useTranslation();
 	const q = useMemoryModels();
 	return (
-		<Group id="memory-models" title={t("memoryPage.models.title")}>
+		<Group
+			id="memory-models"
+			title={t("memoryPage.models.title")}
+			tip={t("memoryPage.models.hint")}
+		>
 			<MemoryError step="loadModels" query={q} />
 			{q.isPending ? (
 				<Skeleton variant="block" height={280} />
@@ -198,7 +202,6 @@ function ModelsForm({ models }: { models: MemoryModels }): ReactNode {
 											)}
 										</span>
 									}
-									aside={t(`memoryPage.purposeHint.${purpose}`)}
 								>
 									{(p) => (
 										<ModelField
@@ -335,11 +338,11 @@ function ModelsForm({ models }: { models: MemoryModels }): ReactNode {
 					</div>
 				</Callout>
 			)}
-			<GroupNote>
-				{t("memoryPage.models.hint")}
-				{unavailable > 0 &&
-					` ${t("memoryPage.models.unavailable", { n: unavailable })}`}
-			</GroupNote>
+			{unavailable > 0 && (
+				<GroupNote>
+					{t("memoryPage.models.unavailable", { n: unavailable })}
+				</GroupNote>
+			)}
 		</>
 	);
 }

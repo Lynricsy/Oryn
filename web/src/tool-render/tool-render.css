@@ -249,6 +249,19 @@
 	display: none;
 }
 
+/* 提问卡：答案最多占四成，长了截断，剩下的宽度留给问题 */
+.tv-meta:has(> .tv-ask-answer) {
+	flex: 0 1 auto;
+	min-width: 0;
+	max-width: 40%;
+}
+
+.tv-ask-answer {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
 .tv-meta-add,
 .tv-meta-del {
 	font-family: var(--tv-mono);
@@ -4219,12 +4232,6 @@ button.tv-term-row:hover {
 	overflow-wrap: anywhere;
 }
 
-.tv-ask-qtext--sheet {
-	font-size: 12px;
-	font-weight: 500;
-	color: var(--tv-muted);
-}
-
 .tv-ask-kind {
 	margin-left: 6px;
 	font-size: 11px;
@@ -4272,6 +4279,7 @@ button.tv-term-row:hover {
 }
 
 .tv-ask-rec {
+	flex: none;
 	padding: 0 5px;
 	border-radius: var(--r-xs, 4px);
 	background: var(--tv-inset);
@@ -4309,7 +4317,16 @@ button.tv-term-row:hover {
 	box-shadow: inset 0 0 0 3.5px var(--tv-fg);
 }
 
-/* 回执：选中的选项描边加深、字重加粗，未选的淡出 */
+/* 选项带图：图在文字下面，圆点与「推荐」跟着第一行 */
+.tv-ask-opt:has([data-ask-option-media]) {
+	align-items: flex-start;
+}
+
+.tv-ask-opt:has([data-ask-option-media]) > .tv-ask-mark {
+	margin-top: 3px;
+}
+
+/* 答完后：选中的选项描边加深、字重加粗，未选的文字减淡；里面的图不减淡，回看时还要看清 */
 .tv-ask-opt--on {
 	box-shadow: inset 0 0 0 1.5px
 		color-mix(in oklab, var(--tv-fg) 55%, transparent);
@@ -4332,7 +4349,7 @@ button.tv-term-row:hover {
 }
 
 .tv-ask-opt--off {
-	opacity: 0.5;
+	color: var(--tv-muted);
 }
 
 .tv-ask-free {

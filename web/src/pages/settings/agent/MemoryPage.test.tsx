@@ -197,9 +197,17 @@ describe("ConnectionCard", () => {
 });
 
 describe("MemoryPage", () => {
-	it("说明作用范围；项目开关变化后出现待重启提示", async () => {
+	it("作用范围点图标看；项目开关变化后出现待重启提示", async () => {
 		mount(<MemoryPage />);
-		expect(screen.getByText(T("memoryPage.scope"))).toBeInTheDocument();
+		expect(screen.queryByText(T("memoryPage.scope"))).toBeNull();
+		fireEvent.click(
+			screen.getByRole("button", {
+				name: T("ui.tipOf", { name: T("memoryPage.projects.title") }),
+			}),
+		);
+		expect(screen.getByRole("tooltip")).toHaveTextContent(
+			T("memoryPage.scope"),
+		);
 		const name = projects[0]?.name ?? "";
 		const toggle = await screen.findByRole("switch", {
 			name: T("memoryPage.projects.toggle", { name }),
