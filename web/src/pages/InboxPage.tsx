@@ -152,11 +152,12 @@ function QuestionRow({
 	const thread = useIndex((s) => s.threads[q.threadId]);
 	const botId = q.spaceId || !thread ? PRIMARY_BOT_ID : threadBotId(thread);
 	const bot = useBotName(botId, !q.spaceId);
-	const home = q.spaceId
+	const path = q.spaceId
 		? `/space/${q.spaceId}`
 		: thread
 			? assistantThreadPath(thread)
 			: `/assistant/${encodeURIComponent(q.threadId)}`;
+	const home = `${path}?question=${q.id}`;
 	return (
 		<li>
 			{/* 链接铺满整行，问题里的链接浮在它上面 */}

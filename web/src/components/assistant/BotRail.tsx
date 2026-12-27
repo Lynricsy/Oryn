@@ -12,7 +12,6 @@ import { useTranslation } from "react-i18next";
 import { Link, useNavigate } from "react-router";
 import { useAttention } from "../../api/attention-queries";
 import { useBots } from "../../api/bot-queries";
-import { useOwnerQuestions } from "../../api/owner-question-queries";
 import { useBotRecap } from "../../api/recap-queries";
 import { useSchedules } from "../../api/schedule-queries";
 import { useWorkItems } from "../../api/workitem-queries";
@@ -25,7 +24,6 @@ import {
 	threadBotId,
 } from "../../lib/bots";
 import { useIntentKey } from "../../lib/intent";
-import { firstLine } from "../../lib/oryn-message";
 import { RECAP_ANCHOR } from "../../lib/recap";
 import { useKeptDraft } from "../../state/kept-drafts";
 import { useIndex, useThread } from "../../state/stores";
@@ -52,6 +50,7 @@ import { WorkItemCreateDialog } from "../workitems/WorkItemCreateDialog";
 import { BotNotesDialog } from "./BotNotesDialog";
 import { useBotName } from "./bot-name";
 import { type BotStatus, botStatus } from "./bot-status";
+import { useBotWaiting } from "./bot-waiting";
 import { FollowUpsDialog } from "./FollowUpsDialog";
 import { useHeroMenu } from "./hero-menu";
 import { LibraryDialog } from "./LibraryDialog";
@@ -157,32 +156,7 @@ export function BotRail({
 		[threads, botId],
 	);
 	const live = useMemo(() => workers.filter(isLiveWorker), [workers]);
-	const questions = useOwnerQuestions();
-	const cards = attention.data?.waiting;
-	// 这个 Bot 自己挂的提问卡不在等你清单里，补成同样的一条
-	const waiting = useMemo(
-		() =>
-			cards && [
-				...questions.flatMap((q): AttentionWaiting[] => {
-					const th = threads[q.threadId];
-					return th?.kind === "assistant" && threadBotId(th) === botId
-						? [
-								{
-									kind: "ask",
-									botId,
-									threadId: q.threadId,
-									requestId: q.id,
-									title: firstLine(q.question),
-									summary: "",
-									createdAt: q.createdAt,
-								},
-							]
-						: [];
-				}),
-				...cards,
-			],
-		[cards, questions, threads, botId],
-	);
+	const waiting = useBotWaiting(botId);
 	const needs = useMemo(
 		() =>
 			(waiting ?? []).filter(

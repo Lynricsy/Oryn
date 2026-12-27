@@ -502,10 +502,19 @@ func questionMessage(row db.OwnerQuestion, state string, selected []int, text st
 	body := struct {
 		Question json.RawMessage   `json:"question"`
 		Selected []json.RawMessage `json:"selected,omitempty"`
-		Text     string            `json:"text,omitempty"`
+		// Descriptions 与 Selected 逐项对应：答案可能隔几天才到，那时提问的那次调用已经不在上下文里。
+		Descriptions []json.RawMessage `json:"descriptions,omitempty"`
+		Text         string            `json:"text,omitempty"`
 	}{Question: quoteInert(row.Question), Text: text}
+	described := false
 	for _, i := range selected {
 		body.Selected = append(body.Selected, quoteInert(opts[i].Label))
+		described = described || opts[i].Description != ""
+	}
+	if described {
+		for _, i := range selected {
+			body.Descriptions = append(body.Descriptions, quoteInert(opts[i].Description))
+		}
 	}
 	b, err := json.Marshal(body)
 	if err != nil {

@@ -79,7 +79,7 @@ func TestQuestionSettledOnlyByCard(t *testing.T) {
 	lines := strings.Split(*q.Message, "\n")
 	require.Len(t, lines, 3)
 	assert.Equal(t, "[Oryn question "+first+" · automatic] answered by the owner", lines[0])
-	assert.JSONEq(t, `{"question":"合并吗？","selected":["先等等"],"text":"周一再说"}`, lines[2])
+	assert.JSONEq(t, `{"question":"合并吗？","selected":["先等等"],"descriptions":["等 CI"],"text":"周一再说"}`, lines[2])
 	assert.Equal(t, questionPending, e.question(second).State)
 	open, err := e.c.OwnerQuestions(e.ctx)
 	require.NoError(t, err)
@@ -106,7 +106,7 @@ func TestBotQuestions(t *testing.T) {
 	e.c.mu.Lock()
 	e.c.mainOfLocked(main.ID).restrict.want = true
 	e.c.mu.Unlock()
-	require.NoError(t, e.c.AnswerQuestion(e.ctx, main.ID, id, []int{0}, ""))
+	require.NoError(t, e.c.AnswerQuestion(e.ctx, main.ID, id, []int{1}, ""))
 	e.c.questionTick(e.ctx)
 	assert.Empty(t, sink.to(main.ID))
 	e.c.mu.Lock()
@@ -117,8 +117,8 @@ func TestBotQuestions(t *testing.T) {
 	require.Len(t, msgs, 1)
 	assert.True(t, msgs[0].OwnerReply)
 	assert.True(t, isQuestionAnswer(msgs[0].Text), "主人的回答按主人的话处理：Bot 没调 tell_owner 时照样送达")
+	assert.Contains(t, msgs[0].Text, `"selected":["先等等"],"descriptions":["等 CI"]`, "隔几天才答也看得懂选的是什么")
 	assert.False(t, isQuestionAnswer("[Oryn question "+id+" · automatic] dismissed by the owner\n"))
-
 }
 
 // 两个页面同时提交、协调者同时撤回：只有一个成功，其余得到同一个终态；协调者至多收到一条回答。

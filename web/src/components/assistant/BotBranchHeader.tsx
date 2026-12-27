@@ -11,7 +11,6 @@
 import { type ReactNode, useContext, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
-import { useAttention } from "../../api/attention-queries";
 import { useBotIdentity } from "../../api/identity-queries";
 import { botPath } from "../../lib/bots";
 import type { NativeTool } from "../../lib/host";
@@ -42,6 +41,7 @@ import { describeError, type MenuItem } from "../ui/primitives";
 import { LevelGlyph } from "../ui/ThinkingDial";
 import { HeroSideContext } from "./BotHeroHeader";
 import { useBotName } from "./bot-name";
+import { useBotWaiting } from "./bot-waiting";
 import { useConversationActions } from "./conversation-actions";
 
 /** 头像钮里头像的边长（44px 圆钮四周各留 4）。 */
@@ -63,7 +63,7 @@ export function BotBranchHeader({
 	const thread = useIndex((s) => s.threads[threadId]);
 	const name = useBotName(botId);
 	const { avatar } = useBotIdentity(botId);
-	const waiting = useAttention(botId).data?.waiting.length ?? 0;
+	const waiting = useBotWaiting(botId)?.length ?? 0;
 	const actions = useConversationActions({ threadId, botId, available });
 	const { model, short } = useModelName(threadId);
 	const thinking = useThinkingOptions(threadId);

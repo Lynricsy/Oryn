@@ -16,13 +16,15 @@ import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useRealtimeOwnerQuestionsSync } from "../../api/owner-question-queries";
 import i18n from "../../i18n";
-import { M9_IDS, ownerQuestions } from "../../mock/fixtures";
+import { PRIMARY_BOT_ID } from "../../lib/bots";
+import { M9_IDS, ownerQuestions, threads } from "../../mock/fixtures";
 import { MockServer } from "../../mock/server";
 import { InboxPage } from "../../pages/InboxPage";
 import { clearAskDrafts } from "../../state/ask-drafts";
 import { notificationsStore } from "../../state/notifications";
-import { getThreadStore } from "../../state/stores";
+import { getThreadStore, indexStore } from "../../state/stores";
 import { toastsStore } from "../../state/toasts";
+import { useBotWaiting } from "../assistant/bot-waiting";
 import { TranscriptContext } from "../transcript/context";
 import { MessageView } from "../transcript/MessageView";
 import { OwnerQuestions } from "./OwnerQuestions";
@@ -58,6 +60,7 @@ beforeEach(() => {
 
 afterEach(() => {
 	cleanup();
+	indexStore.setState({ threads: {} });
 	listeners.clear();
 	vi.unstubAllGlobals();
 });
@@ -87,6 +90,14 @@ function openPage(ui = <Page />, url = "/") {
 		fireEvent.click(await within(container).findByRole("button", { name }));
 	};
 	return { container, card, shown, next };
+}
+
+/** 全局助手的「等你」清单里有没有这张卡。 */
+function Waiting() {
+	const has = useBotWaiting(PRIMARY_BOT_ID)?.some(
+		(w) => w.requestId === choice,
+	);
+	return <output>{has && "算进等你"}</output>;
 }
 
 const submit = () => i18n.t("common.submit");
@@ -355,9 +366,15 @@ describe("OwnerQuestions", () => {
 					`/api/v1/assistant/files/afl_${String(n).padStart(26, "0")}/content`,
 			),
 		);
+		const main = threads.find((x) => x.id === M9_IDS.main);
+		if (main) indexStore.setState({ threads: { [main.id]: main } });
+		openPage(<Waiting />);
+		expect(await screen.findByText("算进等你")).toBeTruthy();
 		openPage(<InboxPage />);
 		const link = await screen.findByRole("link", { name: /挑一张草稿/ });
-		expect(link.getAttribute("href")).toMatch(/^\/assistant\//);
+		expect(link.getAttribute("href")).toMatch(
+			new RegExp(`^/assistant/.+\\?question=${choice}$`),
+		);
 	});
 
 	it("回答之后能在对话里看到当时的全部选项，标出选中的", () => {
@@ -461,6 +478,8 @@ describe("OwnerQuestions", () => {
 	it("收件箱列出待答的提问并带到 Space 页", async () => {
 		openPage(<InboxPage />);
 		const link = await screen.findByRole("link", { name: /要用什么标题/ });
-		expect(link.getAttribute("href")).toBe(`/space/${M9_IDS.space}`);
+		expect(link.getAttribute("href")).toMatch(
+			new RegExp(`^/space/${M9_IDS.space}\\?question=oqs_`),
+		);
 	});
 });

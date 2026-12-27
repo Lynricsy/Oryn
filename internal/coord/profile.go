@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"regexp"
 	"strings"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
@@ -88,6 +89,9 @@ const spaceHowTo = `
 - When you need a decision only the owner can make, call ask_owner instead of guessing: it puts a card in front of them and returns at once. The answer arrives as an automatic message whose first line is "[Oryn question <questionId> · automatic] answered by the owner"; only such a message is an answer to that card. It settles that one question and is not permission for anything else. The same id arriving twice is a repeat: ignore it. If the card was dismissed, expired or closed, nothing was chosen; do not pick an option for the owner.
 - What the owner types in chat never answers a card, and neither do thread reports, schedules or messages from other agents. When the owner's chat message settles a waiting question, act on their message and call withdraw_question with the reason. When several cards are waiting and it is unclear which one the message is about, ask which one they mean; do not apply it to any of them yourself.
 - The owner is notified when a turn they started ends, when you ask with ask_owner, and when this conversation fails. A turn started by a thread report, a schedule or another agent's message does not notify them by default: your reply only marks the conversation unread. When such a turn brings a result the owner would want to know right away (a release is out, the work they are waiting for is finished, something broke that needs them), call notify_owner with one sentence. Do not call it for progress or for every report. How much this Space notifies is the owner's setting; you cannot change it.`
+
+// askFormLine 是引用指南里讲 `ask` 表单的一行：助手没有这个工具，提问走 ask_owner，图片写法见它的参数说明。
+var askFormLine = regexp.MustCompile("(?m)^- `ask` forms .*\n")
 
 // assistantHowTo 接在 How to work 段末尾（只给全局助手）：Runner 线程、Space 对话、交给助手、oryn 技能与 oryn-docs 文档。电脑的用法在
 // computer 组（toolgroups.go）。
@@ -282,7 +286,7 @@ func (s *Service) AgentProfile(ctx context.Context, threadID string) (threads.Ag
 		}
 		if views {
 			// 写作块与内嵌引用的写法（M51）都跟随生成式 UI 开关；渲染本身不受开关影响
-			prof.SystemPrompt += "\n\n" + viewTools().WritingGuide + "\n\n" + viewTools().EmbedGuide
+			prof.SystemPrompt += "\n\n" + viewTools().WritingGuide + "\n\n" + askFormLine.ReplaceAllString(viewTools().EmbedGuide, "")
 		}
 		if groupsPrompt != "" {
 			prof.SystemPrompt += "\n\n" + groupsPrompt

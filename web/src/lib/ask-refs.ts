@@ -126,13 +126,21 @@ export function optionParts(nodes: readonly RichNode[]): {
 	return { text, media };
 }
 
+/** 图片：文件，或主人发过的 `$$IMG1$$`。 */
+function isPicture(token: AskToken | undefined): boolean {
+	return (
+		token?.kind === "image" ||
+		(token?.kind === "atom" && token.name.startsWith("IMG"))
+	);
+}
+
 /** 每个选项各带一张图：并排放，一眼比着选；回看时同样。 */
 export function allPictured(
 	parts: readonly { media: readonly AskToken[] }[],
 ): boolean {
 	return (
 		parts.length > 1 &&
-		parts.every(({ media }) => media.length === 1 && media[0]?.kind === "image")
+		parts.every(({ media }) => media.length === 1 && isPicture(media[0]))
 	);
 }
 

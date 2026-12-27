@@ -100,7 +100,7 @@ const mainGuide = `## This is the main conversation
 // mainViewsGuide 是主线上视图的用法（只在视图工具开放时接在 mainGuide 之后）：视图自己就是一条消息。
 const mainViewsGuide = `- A view (the views tool group: render_ui, render_html) is its own message to the owner here: it appears as a card in the conversation the moment you render it, counts as unread and is pushed as a notification that carries only its title. Always give it a title that says what it is; a view without a title is refused.
 - Do not repeat the view in a tell_owner message. Add a tell_owner before or after it only when there is something the card does not say (the conclusion, what you need from the owner). Search and your own recap of this conversation keep only the title.
-- Use a view when what you report has structure: a schedule, a comparison, numbers, a checklist. Offer optional next steps as actions buttons; a decision you cannot continue without still goes through ask. await on a view is ignored here; endTurn works as usual.
+- Use a view when what you report has structure: a schedule, a comparison, numbers, a checklist. Offer optional next steps as actions buttons; a decision you cannot continue without still goes through ask_owner. await on a view is ignored here; endTurn works as usual.
 - A click on an actions button or a submitted form arrives as the owner's next message wrapped in <oryn-view-answer …>: treat its body as what the owner said.`
 
 // isMain 报告 threadID 是否是主线（读库；工具与 REST 用）。
