@@ -129,7 +129,8 @@ export function Rail<T extends string>({
 					seen.current = e.target;
 				}}
 			>
-				<div className="rail-top">
+				{/* 这一行自己不接指针，拖动落在下面的页头上 */}
+				<div className="rail-top" data-window-drag="">
 					{lead}
 					<span className="flex-1" />
 					{actions}
@@ -254,7 +255,11 @@ export function RailLayer({
 	}, [slot, onBack]);
 	return (
 		<div className="rail-layer" data-testid={testId}>
-			<div className="rail-layer-top" data-big={big ? "" : undefined}>
+			<div
+				className="rail-layer-top"
+				data-window-drag=""
+				data-big={big ? "" : undefined}
+			>
 				{big ? (
 					<ChromeLead />
 				) : (
