@@ -21,7 +21,7 @@
 import type { Entry, Orb, Project, Schemas, Thread } from "../api/client";
 import { runeCount } from "../lib/artifacts/editable";
 import { AGENT_DEFAULT_GLYPHS } from "../lib/avatar-defaults";
-import { PRIMARY_BOT_ID } from "../lib/bots";
+import { PRIMARY_BOT_ID, PRIMARY_CHARACTER } from "../lib/bots";
 import {
 	DESKTOP_ASK_DONE,
 	DESKTOP_ASK_SKIP,
@@ -54,7 +54,12 @@ import { MockChatSecrets } from "./chat-secrets";
 import { MockComposer } from "./composer";
 import { MockConfigCopies } from "./config-copies";
 import { MockDesktop } from "./desktop";
-import { embedBlobResponse, embedDemoEntries, resolveMockRefs } from "./embeds";
+import {
+	CHART_SHA,
+	embedBlobResponse,
+	embedDemoEntries,
+	resolveMockRefs,
+} from "./embeds";
 import {
 	ARTIFACT_IDS,
 	assistant,
@@ -69,6 +74,7 @@ import {
 	threads as fixtureThreads,
 	GATE_CARD_THREAD,
 	gateCardRequest,
+	M9_IDS,
 	M39_IDS,
 	M96_IDS,
 	M96_ROLE_THREAD_MODEL,
@@ -116,6 +122,7 @@ import { MockOnePassword } from "./onepassword";
 import {
 	handleOrbFetch,
 	seedBashSnapshot,
+	seedLargeSnapshot,
 	seedLinkedRepo,
 	seedOrbFiles,
 	seedReviewSnapshot,
@@ -157,6 +164,8 @@ interface MockToolStep {
 	isError?: boolean;
 	/** 执行到它时才定的结果（提问要等作答）。 */
 	run?: () => Promise<{ result: Json; isError: boolean }>;
+	/** 这条助手消息带的图片存档（提问里的图片） */
+	embeds?: Entry["embeds"];
 }
 
 export interface MockSocket {
@@ -268,6 +277,7 @@ const MOCK_CATALOG_MODELS: Schemas["CatalogModel"][] = [
 			["low", "medium", "high", "xhigh"],
 		),
 		contextWindow: 200_000,
+		cost: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 },
 	},
 	mockCatalogModel("anthropic", "claude-opus-5-5", "Claude Opus 5.5", "chat", [
 		"low",
@@ -560,10 +570,21 @@ function botIdentity(
 		};
 	const bot = botProfile(b);
 	if ("error" in bot) return bot;
-	const av = avatarFields(b);
+	const av = avatarFields(b.avatarCharacter ? { avatarIcon: b.avatarIcon } : b);
 	if ("error" in av) return av;
+	if (b.avatarCharacter && av.avatar.avatarIcon)
+		return {
+			error: json(
+				{
+					code: "invalid_request",
+					message: "avatarIcon 与 avatarCharacter 至多给一个",
+				},
+				400,
+			),
+		};
 	return {
 		identity: {
+			...(b.avatarCharacter ? { avatarCharacter: b.avatarCharacter } : {}),
 			...(name.name ? { name: name.name } : {}),
 			...bot.profile,
 			...av.avatar,
@@ -1126,7 +1147,7 @@ export class MockServer {
 		addThread: (t) => this.addThread(t),
 		upsertThread: (t) => this.upsertThread(t),
 		broadcast: (msg) => this.broadcast(msg),
-		primaryIdentity: () => this.assistantIdentity,
+		primaryIdentity: () => this.shownAssistant(),
 		setPrimaryIdentity: (v) => {
 			this.assistantIdentity = v;
 		},
@@ -1347,6 +1368,13 @@ export class MockServer {
 	agentIdentity: Schemas["AgentIdentity"] = {};
 	/** 全局助手（主 Bot）身份（原始值；缺省时客户端显示「全局助手」与 sparkle，不跟随 agent）；另有头衔、工作内容与 persona。 */
 	assistantIdentity: Schemas["AssistantIdentity"] = {};
+	/** 读出来的主 Bot 身份：没设过头像时补上缺省角色（同 orynd）。 */
+	private shownAssistant(): Schemas["AssistantIdentity"] {
+		const v = this.assistantIdentity;
+		return v.avatarIcon || v.avatarImage || v.avatarCharacter
+			? v
+			: { ...v, avatarCharacter: PRIMARY_CHARACTER };
+	}
 	/** 用户头像（内存态）；默认给一个 emoji，截图里能看到效果。 */
 	userIdentity: Schemas["AvatarIdentity"] = { avatarIcon: "🦊" };
 	/** 模型目录的读取时间；`?refresh=true` 时更新。 */
@@ -2927,7 +2955,7 @@ export class MockServer {
 						botId: "bot_primary",
 					});
 			}
-			return json(this[key]);
+			return json(assistant ? this.shownAssistant() : this[key]);
 		}
 		if (p === "models/catalog") {
 			if (url.searchParams.get("refresh") === "true")
@@ -5785,6 +5813,7 @@ export class MockServer {
 		type: string,
 		body: Json,
 		ts = Date.now(),
+		embeds?: Entry["embeds"],
 	): string {
 		const list = this.entries.get(threadId) ?? [];
 		const leaf = this.leafOf(threadId, list);
@@ -5803,6 +5832,7 @@ export class MockServer {
 				timestamp: new Date(ts).toISOString(),
 				...body,
 			},
+			...(embeds ? { embeds } : {}),
 		};
 		list.push(e);
 		this.entries.set(threadId, list);
@@ -5833,12 +5863,17 @@ export class MockServer {
 			?.entryId;
 	}
 
-	private appendEntry(threadId: string, message: Json): string {
+	private appendEntry(
+		threadId: string,
+		message: Json,
+		embeds?: Entry["embeds"],
+	): string {
 		return this.appendRaw(
 			threadId,
 			"message",
 			{ message },
 			typeof message.timestamp === "number" ? message.timestamp : Date.now(),
+			embeds,
 		);
 	}
 
@@ -7449,9 +7484,14 @@ export class MockServer {
 			);
 			return;
 		}
-		// 提示词含「选一个」：agent 用 ask 提问；再含「打断」时没等回答就被另一条自动消息打断
+		// 提示词含「选一个」：agent 用 ask 提问；再含「打断」时没等回答就被另一条自动消息打断，再含「很多」时给 8 个长选项，含「看图」时选项带图
 		if (/选一个|pick one/i.test(text)) {
-			await this.runAskTurn(threadId, /打断|cut off/i.test(text));
+			await this.runAskTurn(
+				threadId,
+				/打断|cut off/i.test(text),
+				/很多|long/i.test(text),
+				/看图|picture/i.test(text),
+			);
 			return;
 		}
 		// 提示词含「子代理」：一次派出四个后台子 agent（一个失败、一个窗口未知），手测行上的工具、计时与占用条（T41）
@@ -7462,6 +7502,11 @@ export class MockServer {
 		// 提示词含「回看」：本轮改动回看（T02）的两轮场景——第一轮改 a.ts 两次、新建一个文件、一次改两个文件；
 		// bash 新文件只见于完整对比；之后每轮再改一次 a.ts。加「超时」演示快照不可用；
 		// 加「命令」演示只用 bash 改文件的一轮（没有改动芯片，从回合菜单打开完整对比）。
+		// 加「很多」演示一次改几十个文件
+		if (/回看很多/.test(text)) {
+			await this.runLargeTurn(threadId);
+			return;
+		}
 		if (/回看命令/.test(text)) {
 			await this.runBashOnlyTurn(threadId);
 			return;
@@ -7941,6 +7986,54 @@ export class MockServer {
 		);
 	}
 
+	/** 改了几十个文件的一轮：两个用编辑工具，其余由命令批量替换。 */
+	private async runLargeTurn(threadId: string) {
+		const orbId = this.threads.get(threadId)?.orbId;
+		const turn = this.leafOf(threadId, this.entries.get(threadId) ?? []);
+		const ok = (details: Json): Json => ({
+			content: [{ type: "text", text: "ok" }],
+			details,
+		});
+		await this.runToolSteps(
+			threadId,
+			[
+				{
+					thinking: "先把圆角改成分档。",
+					name: "edit",
+					args: { input: "[web/src/theme/tokens.ts]", i: "圆角分三档" },
+					result: ok({
+						path: "web/src/theme/tokens.ts",
+						diff: "-1|export const radius = 8;\n+1|export const radius = { sm: 9, md: 12, lg: 18 };",
+						firstChangedLine: 1,
+					}),
+				},
+				{
+					thinking: "加一个取圆角的 hook。",
+					name: "write",
+					args: {
+						path: "web/src/theme/useRadius.ts",
+						content:
+							'import { radius, type Radius } from "./tokens";\n\nexport function useRadius(size: Radius): number {\n\treturn radius[size];\n}\n',
+						i: "新建 useRadius",
+					},
+					result: { content: [{ type: "text", text: "ok" }] },
+				},
+				{
+					thinking: "其余组件用脚本替换。",
+					name: "bash",
+					args: { command: "bun scripts/codemod-radius.ts", i: "批量替换" },
+					result: ok({ exitCode: 0 }),
+				},
+			],
+			false,
+		);
+		if (orbId && turn) seedLargeSnapshot(orbId, turn);
+		await this.runTextReply(
+			threadId,
+			"圆角改成三档，28 个组件都换成了 `useRadius`，检查和测试都过了。",
+		);
+	}
+
 	/** 只用 bash 改文件的一轮。 */
 	private async runBashOnlyTurn(threadId: string) {
 		const orbId = this.threads.get(threadId)?.orbId;
@@ -8041,11 +8134,21 @@ export class MockServer {
 
 	/**
 	 * agent 用 ask 提问（同真实 Core 的 html 表单）：选了、不回答、直接发消息三种结局都接得上；`cut` 时没等主人回答，另一条
-	 * 自动消息先到。
+	 * 自动消息先到；`long` 时选项又多又长。
 	 */
-	private async runAskTurn(threadId: string, cut: boolean) {
+	private async runAskTurn(
+		threadId: string,
+		cut: boolean,
+		long: boolean,
+		pictures: boolean,
+	) {
+		const longOptions = Array.from(
+			{ length: 6 },
+			(_, i) =>
+				`<label><input type="radio" name="store" value="more${i}"> 备选 ${i + 1}：沿用现在的存法，只在登录过期前十分钟换一次，换的时候旧的还能用三十秒，免得正在发的请求被拒</label>`,
+		).join("");
 		const question = "登录态存在哪里？";
-		const html = `<form><fieldset><legend>${question}</legend><label><input type="radio" name="store" value="sqlite" checked> SQLite：一个文件，不用另起服务</label><label><input type="radio" name="store" value="redis"> Redis：多个实例能共用</label></fieldset></form>`;
+		const html = `<form><p>两种都在 <a href="oryn://thread/${M9_IDS.spaceNeedsYou}">折叠运行线程</a> 里试过，对比写在 <code>web/src/realtime/socket.ts:42</code> 和 pr://oryn-demo/webapp/12。</p><p><a href="oryn://artifact/art_01JDNAVARIANTS000000000000">导航的几个方案</a></p><p><img src="docs/chart.png" alt="两种存法的读写耗时"></p><fieldset><legend>${question}</legend><label><input type="radio" name="store" value="sqlite" checked> SQLite：一个文件，不用另起服务${pictures ? ' <img src="docs/chart.png" alt="单机读写">' : ""}</label><label><input type="radio" name="store" value="redis"> Redis：多个实例能共用${pictures ? ' <img src="docs/chart.png" alt="多实例读写">' : ""}</label>${long ? longOptions : ""}</fieldset></form>`;
 		let after: string | undefined;
 		const run = async () => {
 			const id = `ui-${this.idSeq++}`;
@@ -8082,7 +8185,9 @@ export class MockServer {
 			const answer =
 				value === "redis"
 					? "Redis：多个实例能共用"
-					: "SQLite：一个文件，不用另起服务";
+					: value === "sqlite"
+						? "SQLite：一个文件，不用另起服务"
+						: `Other: ${value}`;
 			return {
 				result: {
 					content: [{ type: "text", text: JSON.stringify({ store: value }) }],
@@ -8103,6 +8208,14 @@ export class MockServer {
 					args: { html },
 					result: {},
 					run,
+					embeds: [
+						{
+							target: "docs/chart.png",
+							sha256: CHART_SHA,
+							size: 1257,
+							mime: "image/png",
+						},
+					],
 				},
 			],
 			false,
@@ -8225,7 +8338,7 @@ export class MockServer {
 				messageId: mid,
 				message: msg,
 			});
-			this.commit(threadId, mid, this.appendEntry(threadId, msg));
+			this.commit(threadId, mid, this.appendEntry(threadId, msg, step.embeds));
 			this.frame(threadId, {
 				type: "tool_execution_start",
 				toolCallId,

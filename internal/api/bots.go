@@ -48,7 +48,8 @@ func (s *Server) CreateBot(w http.ResponseWriter, r *http.Request) {
 	}
 	// M49：主人在 Web 新建的 Bot 带首轮（create_bot 工具不带）
 	p := bots.CreateParams{Name: &req.Name, Title: req.Title, AvatarIcon: req.AvatarIcon, AvatarImage: req.AvatarImage,
-		CreatedBy: bots.CreatedByOwner, FirstRun: true}
+		AvatarCharacter: req.AvatarCharacter,
+		CreatedBy:       bots.CreatedByOwner, FirstRun: true}
 	if req.Duties != nil {
 		p.Duties = *req.Duties
 	}
@@ -92,7 +93,7 @@ func (s *Server) PutBotIdentity(w http.ResponseWriter, r *http.Request, id apige
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	p := identity.Profile{Name: req.Name, Title: req.Title, AvatarIcon: req.AvatarIcon, AvatarImage: req.AvatarImage}
+	p := identity.Profile{Name: req.Name, Title: req.Title, AvatarIcon: req.AvatarIcon, AvatarImage: req.AvatarImage, AvatarCharacter: req.AvatarCharacter}
 	if req.Duties != nil {
 		p.Duties = *req.Duties
 	}
@@ -209,10 +210,12 @@ func (s *Server) botByID(w http.ResponseWriter, r *http.Request, id string) (*bo
 
 // botJSON 转成 API 形状；首轮还没结束的 Bot 经导入台账带上模板的上手说明（M49；读失败只记日志、不带）。
 func (s *Server) botJSON(ctx context.Context, b db.Bot) apigen.Bot {
+	b = bots.WithDefaultAvatar(b)
 	out := apigen.Bot{
 		ID: b.ID, ShortID: bots.ShortID(b), IsPrimary: bots.IsPrimary(b), CreatedBy: b.CreatedBy,
 		ComputerBinding: b.ComputerBinding, Name: nonEmpty(b.Name), Title: nonEmpty(b.Title),
-		AvatarIcon: nonEmpty(b.AvatarIcon), AvatarImage: nonEmpty(b.AvatarImage), ArchivedAt: b.ArchivedAt, CreatedAt: b.CreatedAt,
+		AvatarIcon: nonEmpty(b.AvatarIcon), AvatarImage: nonEmpty(b.AvatarImage),
+		AvatarCharacter: nonEmpty(b.AvatarCharacter), ArchivedAt: b.ArchivedAt, CreatedAt: b.CreatedAt,
 	}
 	if b.Duties != "" {
 		out.Duties = &b.Duties

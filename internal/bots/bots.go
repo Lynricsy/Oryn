@@ -140,9 +140,18 @@ func ShortID(b db.Bot) string {
 	return ""
 }
 
+// WithDefaultAvatar 给没设过头像的主 Bot 补上缺省角色（见 identity.Profile.WithDefaultAvatar）；专职 Bot 原样返回。
+func WithDefaultAvatar(b db.Bot) db.Bot {
+	if IsPrimary(b) {
+		p := Profile(b).WithDefaultAvatar()
+		b.AvatarImage, b.AvatarCharacter = p.AvatarImage, p.AvatarCharacter
+	}
+	return b
+}
+
 // Profile 返回 Bot 的身份。
 func Profile(b db.Bot) identity.Profile {
-	return identity.Profile{Name: b.Name, Title: b.Title, Duties: b.Duties, Persona: b.Persona, AvatarIcon: b.AvatarIcon, AvatarImage: b.AvatarImage}
+	return identity.Profile{Name: b.Name, Title: b.Title, Duties: b.Duties, Persona: b.Persona, AvatarIcon: b.AvatarIcon, AvatarImage: b.AvatarImage, AvatarCharacter: b.AvatarCharacter}
 }
 
 // CreateParams 是新建专职 Bot 的参数。身份字段的校验同 identity.Profile.Normalize，另外名字必填。
@@ -150,6 +159,7 @@ type CreateParams struct {
 	Name, Title             *string
 	Duties, Persona         string
 	AvatarIcon, AvatarImage *string
+	AvatarCharacter         *string
 	// CreatedBy 是 CreatedByOwner 或 CreatedByBot(id)。
 	CreatedBy string
 	// FirstRun 为真时新 Bot 带首轮标志（M49）：只有 Web「新建 Bot」与模板创建传真。
@@ -168,7 +178,7 @@ func (c Created) Crowded() bool { return c.Active > MaxSpecialBots }
 
 // Create 校验并新建一个专职 Bot（id 为 bot_<ULID>，短 id 撞车时重试），成功后通知 Changed。
 func (s *Service) Create(ctx context.Context, p CreateParams) (Created, error) {
-	prof, err := identity.Profile{Name: p.Name, Title: p.Title, Duties: p.Duties, Persona: p.Persona, AvatarIcon: p.AvatarIcon, AvatarImage: p.AvatarImage}.Normalize()
+	prof, err := identity.Profile{Name: p.Name, Title: p.Title, Duties: p.Duties, Persona: p.Persona, AvatarIcon: p.AvatarIcon, AvatarImage: p.AvatarImage, AvatarCharacter: p.AvatarCharacter}.Normalize()
 	if err != nil {
 		return Created{}, err
 	}
@@ -187,7 +197,7 @@ func (s *Service) Create(ctx context.Context, p CreateParams) (Created, error) {
 	for attempt := 0; ; attempt++ {
 		err = s.st.Q.InsertBot(ctx, db.InsertBotParams{
 			ID: id, Name: prof.Name, Title: prof.Title, Duties: prof.Duties, Persona: prof.Persona, AvatarIcon: prof.AvatarIcon,
-			AvatarImage: prof.AvatarImage, SpeechSince: now, CreatedAt: now, UpdatedAt: now, CreatedBy: p.CreatedBy,
+			AvatarImage: prof.AvatarImage, AvatarCharacter: prof.AvatarCharacter, SpeechSince: now, CreatedAt: now, UpdatedAt: now, CreatedBy: p.CreatedBy,
 			ComputerBinding: ComputerShared, ShortID: s.newShortID(), FirstRun: firstRun,
 		})
 		if err == nil {
@@ -277,9 +287,12 @@ func (s *Service) SetIdentity(ctx context.Context, id string, p identity.Profile
 	if !IsPrimary(b) && p.Name == nil {
 		return identity.Profile{}, invalid("name is required")
 	}
+	if IsPrimary(b) {
+		p = p.WithoutDefaultAvatar()
+	}
 	if err := s.st.Q.UpdateBotIdentity(ctx, db.UpdateBotIdentityParams{
 		ID: b.ID, Name: p.Name, Title: p.Title, Duties: p.Duties, Persona: p.Persona, AvatarIcon: p.AvatarIcon, AvatarImage: p.AvatarImage,
-		UpdatedAt: s.cfg.Now().UnixMilli(),
+		AvatarCharacter: p.AvatarCharacter, UpdatedAt: s.cfg.Now().UnixMilli(),
 	}); err != nil {
 		return identity.Profile{}, err
 	}

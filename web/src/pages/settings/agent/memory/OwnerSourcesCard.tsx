@@ -223,7 +223,11 @@ export function OwnerExclusionsCard(): ReactNode {
 		(p) => !p.archivedAt && !excluded.has(p.id),
 	);
 	return (
-		<Group id="owner-exclusions" title={t("memoryPage.owner.exclusions.title")}>
+		<Group
+			id="owner-exclusions"
+			title={t("memoryPage.owner.exclusions.title")}
+			tip={t("memoryPage.owner.exclusions.tip")}
+		>
 			<MemoryError step="ownerLoadExclusions" query={q} />
 			{q.isPending ? (
 				<Skeleton count={1} />

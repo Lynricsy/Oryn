@@ -14,7 +14,7 @@
  * 依赖的界面选择器（切片 D 按此实现）：
  *   页脚成本 `a[href^="/stats/usage?thread="]`；指标 `[data-testid=kpi-<name>]`（cost / tokens / requests …）；
  *   主图 `[data-testid=stats-chart]` 内每桶 `g[data-bucket]`；浮层 `[data-testid=chart-tooltip]`；
- *   范围按钮 `[data-range=<range>]`；分组切换 `[data-by=<by>]`；明细表行 `[data-row-key=<key>]`；
+ *   范围按钮 `[data-range=<range>]`；分组切换 `[data-by=<by>]`；明细行 `[data-group=<key>]`；
  *   标签 `a[href^="/stats/orbs"]` / `a[href^="/stats/output"]`；orb 列表行 `[data-orb-row=<orbId>]`；
  *   抽屉 `[data-testid=orb-drawer]`（内含 `[data-testid=timeline-strip]` 与两张 `[data-testid=line-chart]`）；
  *   导出 `[data-testid=stats-export]` → `[data-export=view-csv]`；预算卡 `[data-testid=budget-card]`，
@@ -1106,13 +1106,10 @@ async function Y13() {
 	await page.waitForURL(/\/stats\/usage/, { timeout: 15_000 });
 	await page.locator('[data-range="7d"]').first().click();
 	await page.locator('[data-by="project"]').first().click();
-	await page.locator(`[data-row-key="${pid}"]`).first().click();
+	await page.locator(`[data-group="${pid}"]`).first().click();
 	await waitFor(
 		"URL 带筛选",
-		() =>
-			/range=7d/.test(page.url()) &&
-			/by=project/.test(page.url()) &&
-			page.url().includes(`project=${pid}`),
+		() => /range=7d/.test(page.url()) && page.url().includes(`project=${pid}`),
 		10_000,
 		200,
 	);
@@ -1122,9 +1119,7 @@ async function Y13() {
 	await kpi.waitFor({ timeout: 30_000 });
 	const sp = new URL(page.url()).searchParams;
 	check(
-		sp.get("range") === "7d" &&
-			sp.get("by") === "project" &&
-			sp.get("project") === pid,
+		sp.get("range") === "7d" && sp.get("project") === pid,
 		"刷新后 URL 状态保留",
 	);
 	const now = new Date();

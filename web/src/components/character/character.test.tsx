@@ -1,3 +1,4 @@
+import { readdir } from "node:fs/promises";
 import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { avatarSvg } from "./avatar";
@@ -211,6 +212,13 @@ describe("角色画面", () => {
 });
 
 describe("小头像", () => {
+	it("每个自带角色都有服务端用的静态小头像，不多不少", async () => {
+		const files = await readdir("../internal/identity/characters");
+		expect(files.map((f) => f.replace(".webp", "")).sort()).toEqual(
+			[...BUILTIN_IDS].sort(),
+		);
+	});
+
 	it("小尺寸描边，大尺寸不描", () => {
 		expect(avatarSvg(pack(), 28, "idle", "a")).toContain("ch-edge");
 		expect(avatarSvg(pack(), 64, "idle", "a")).not.toContain("ch-edge");

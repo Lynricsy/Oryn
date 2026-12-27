@@ -29,7 +29,6 @@ import {
 } from "../components/boxes/BoxDialogs";
 import { ProfileManageDialog } from "../components/desktop/ProfileManageDialog";
 import { ProjectTodoList } from "../components/project-todos/ProjectTodoList";
-import { RoomBoardDialog } from "../components/room/RoomBoard";
 import {
 	CreateRoomDialog,
 	RoomMembersDialog,
@@ -170,15 +169,6 @@ function BotNotes(): ReactNode {
 	);
 }
 
-function Board({ onClose }: { onClose: () => void }): ReactNode {
-	const room = useRoom(M46_IDS.launch).data;
-	return (
-		room && (
-			<RoomBoardDialog room={room} open onClose={onClose} nameOf={String} />
-		)
-	);
-}
-
 const type = (el: HTMLElement, value: string) =>
 	fireEvent.change(el, { target: { value } });
 const dialog = () => screen.getByRole("dialog");
@@ -287,7 +277,7 @@ const CASES: Case[] = [
 			await clickNew("新建 Bot");
 			await fill(/^名字|^名称/, "写手");
 		},
-		field: label(/^persona/i),
+		field: label(/^说话风格/),
 		save: "新建",
 		again: "保存",
 		second: /^PUT .*\/bots\/[^/]+\/identity$/,
@@ -334,15 +324,6 @@ const CASES: Case[] = [
 		save: "添加",
 		stays: true,
 		second: /^PATCH .*\/research\/topics\/[^/]+$/,
-	},
-	{
-		name: "房间白板",
-		node: () => <Host>{(close) => <Board onClose={close} />}</Host>,
-		open: async () => clickNew("编辑"),
-		field: label("白板正文"),
-		save: "保存",
-		stays: true,
-		second: /^PUT .*\/rooms\/[^/]+\/board$/,
 	},
 	{
 		name: "GitHub 触发规则",

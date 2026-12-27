@@ -74,7 +74,9 @@ export const SPACE_SIDE_WIDTH_KEY = "oryn.spaceSide.width";
 /** 右列里没有标签条，只要放得下线程卡片就行，下限比线程页的面板小。 */
 export const SIDE_MIN_WIDTH = 280;
 const SIDE_DEFAULT_WIDTH = 320;
-/** Bot 主线「现场」列的开合（"1" / "0"；没动过时没有值，按窗口宽度决定）与列宽，和 Space 的分开记。 */
+/** Bot 对话与群聊右侧栏的默认宽度：台面和提问卡要这么宽才不挤。 */
+const RAIL_DEFAULT_WIDTH = 360;
+/** Bot 对话与群聊右侧栏的开合（"1" / "0"；没动过时没有值，按窗口宽度决定）与列宽，和 Space 的分开记。 */
 export const BOT_SIDE_OPEN_KEY = "oryn.botSide.open";
 export const BOT_SIDE_WIDTH_KEY = "oryn.botSide.width";
 
@@ -90,8 +92,8 @@ export function clampPanelWidth(
 	return Math.round(Math.min(max, Math.max(min, width)));
 }
 
-const clampSide = (width: number) =>
-	clampPanelWidth(width, viewportWidth(), SIDE_MIN_WIDTH, SIDE_DEFAULT_WIDTH);
+const clampSide = (width: number, fallback = SIDE_DEFAULT_WIDTH) =>
+	clampPanelWidth(width, viewportWidth(), SIDE_MIN_WIDTH, fallback);
 
 const defaultBotSideOpen = () => viewportWidth() >= RIGHT_COLUMN_AUTO_OPEN;
 
@@ -108,7 +110,10 @@ export function loadSideColumns(): {
 	return {
 		spaceSideOpen: readKey(SPACE_SIDE_OPEN_KEY) !== "0",
 		spaceSideWidth: clampSide(width ? Number(width) : Number.NaN),
-		botSideWidth: clampSide(botWidth ? Number(botWidth) : Number.NaN),
+		botSideWidth: clampSide(
+			botWidth ? Number(botWidth) : Number.NaN,
+			RAIL_DEFAULT_WIDTH,
+		),
 		botSideOpen: bot === null ? defaultBotSideOpen() : bot === "1",
 	};
 }
@@ -434,6 +439,8 @@ export interface RunReviewSel {
 	turn?: string;
 	/** 看完整对比（回合首尾快照）而不是工具改动记录。 */
 	compare?: boolean;
+	/** 完整对比打开时先看的文件（`mount` 缺省 = 主仓库）；不给时由回看自己挑。 */
+	file?: { mount?: string; path: string };
 	/** 正在看撤回清单的几轮（回合 id，旧到新）；取消后回到原来的回看或轮次列表。 */
 	undo?: string[];
 	/** 按轮查看：各轮的列表，不是某一轮。 */

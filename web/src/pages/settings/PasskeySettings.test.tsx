@@ -203,7 +203,7 @@ describe("Passkey 列表", () => {
 		);
 		mount();
 		const alert = await screen.findByRole("alert");
-		expect(alert).toHaveTextContent("没能读取这部分内容");
+		expect(alert).toHaveTextContent("没能读取，请重试");
 		expect(screen.queryByText("还没有 Passkey")).not.toBeInTheDocument();
 		down = false;
 		fireEvent.click(within(alert).getByRole("button", { name: "重试" }));

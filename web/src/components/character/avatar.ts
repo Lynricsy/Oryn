@@ -11,7 +11,7 @@ import { colorVars, headMarkup } from "./markup";
 import { type PoseNumbers, stillPose } from "./pose";
 
 /** 不大于这个尺寸时描一圈细边：浅色角色不会融进底色。再大轮廓本来就清楚。 */
-const EDGE_MAX = 40;
+export const EDGE_MAX = 40;
 const EDGE_WIDTH = 0.7;
 /** 占位的实例名，用时换成真的。 */
 const ID = "__ch__";
