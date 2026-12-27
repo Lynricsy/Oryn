@@ -506,6 +506,7 @@ function BotNotesCard({ botId }: { botId: string }): ReactNode {
 	return (
 		<Group
 			title={t("mainline.notes.title")}
+			tip={t("mainline.notes.hint")}
 			action={
 				<>
 					{(notes.isFetching || put.isPending) && <Spinner />}
@@ -519,9 +520,6 @@ function BotNotesCard({ botId }: { botId: string }): ReactNode {
 		>
 			<GroupPanel>
 				<div data-testid="bot-notes" className="flex flex-col gap-2">
-					<p className="text-xs text-muted leading-normal">
-						{t("mainline.notes.hint")}
-					</p>
 					<LoadError query={notes} />
 					{notes.isPending ? (
 						<Skeleton variant="block" height={140} />
@@ -606,12 +604,10 @@ function BotComputerCard({ botId }: { botId: string }): ReactNode {
 			return;
 		put.mutate(c);
 	};
-	let status: { title: ReactNode; meta: ReactNode } | null = null;
+	let status: { title: ReactNode; meta?: ReactNode; tip?: string } | null =
+		null;
 	if (data && current === "none")
-		status = {
-			title: t("botComputer.status.none"),
-			meta: t("botComputer.status.noneHint"),
-		};
+		status = { title: t("botComputer.status.none") };
 	else if (data && !data.orbId)
 		status =
 			current === "own"
@@ -623,7 +619,7 @@ function BotComputerCard({ botId }: { botId: string }): ReactNode {
 					}
 				: {
 						title: t("botComputer.status.notYet"),
-						meta: t("botComputer.status.notYetHint"),
+						tip: t("botComputer.status.notYetHint"),
 					};
 	else if (data)
 		status = {
@@ -666,21 +662,15 @@ function BotComputerCard({ botId }: { botId: string }): ReactNode {
 								{/* biome-ignore lint/a11y/noLabelWithoutControl: 控件为 Radio 组件（内含原生 input） */}
 								<label
 									data-computer-choice={c}
-									className="flex min-h-14 cursor-pointer items-start gap-3 py-3 pr-3 pl-3.5 transition-colors duration-150 hover:bg-raised"
+									className="flex min-h-12 cursor-pointer items-center gap-3 py-2 pr-3 pl-3.5 transition-colors duration-150 hover:bg-raised"
 								>
 									<Radio
 										name={`bot-computer-${botId}`}
-										className="mt-0.5"
 										checked={shown === c}
 										onChange={() => void choose(c)}
 									/>
-									<span className="flex min-w-0 flex-1 flex-col gap-0.5">
-										<span className="font-[550] text-fg text-sm">
-											{t(`botComputer.choice.${c}`)}
-										</span>
-										<span className="text-xs text-muted leading-normal">
-											{t(`botComputer.choiceHint.${c}`)}
-										</span>
+									<span className="min-w-0 flex-1 font-[550] text-fg text-sm">
+										{t(`botComputer.choice.${c}`)}
 									</span>
 								</label>
 							</li>
@@ -693,6 +683,7 @@ function BotComputerCard({ botId }: { botId: string }): ReactNode {
 					<GroupRow
 						icon="laptop"
 						title={status.title}
+						tip={status.tip}
 						meta={status.meta}
 						trailing={
 							current !== "none" && (
@@ -767,7 +758,19 @@ function BotProfileCard({
 			<GroupRow
 				icon="browser"
 				title={t("botComputer.profile.title")}
-				meta={<span>{t("botComputer.profile.hint")}</span>}
+				tip={
+					<>
+						<p className="m-0">{t("botComputer.profile.hint")}</p>
+						<p className="m-0">{t("botComputer.profile.leaseNote")}</p>
+					</>
+				}
+				meta={
+					computer.shared && (
+						<span data-testid="bot-screen-isolation">
+							{t("botComputer.profile.notIsolation")}
+						</span>
+					)
+				}
 				trailing={
 					<>
 						{mut.isPending && <Spinner />}
@@ -789,75 +792,66 @@ function BotProfileCard({
 					</>
 				}
 			>
-				<div className="flex flex-col gap-2">
-					<LoadError query={profiles} />
-					{shown && (
-						<fieldset
-							data-testid="bot-profile-mode"
-							disabled={mut.isPending}
-							className="flex flex-wrap gap-x-4 gap-y-1.5"
-							aria-label={t("botComputer.profile.modeLabel")}
-						>
-							{PROFILE_MODES.map((m) => (
-								// biome-ignore lint/a11y/noLabelWithoutControl: 控件为 Radio 组件（内含原生 input）
-								<label
-									key={m}
-									data-profile-mode={m}
-									className="flex cursor-pointer items-center gap-2 text-fg text-sm"
-								>
-									<Radio
-										name={`bot-profile-mode-${botId}`}
-										checked={shown.mode === m}
-										onChange={() =>
-											pick({ profileId: shown.profileId, mode: m })
+				{(shown || conflict || profiles.error || mut.error) && (
+					<div className="flex flex-col gap-2">
+						<LoadError query={profiles} />
+						{shown && (
+							<fieldset
+								data-testid="bot-profile-mode"
+								disabled={mut.isPending}
+								className="flex flex-wrap gap-x-4 gap-y-1.5"
+								aria-label={t("botComputer.profile.modeLabel")}
+							>
+								{PROFILE_MODES.map((m) => (
+									// biome-ignore lint/a11y/noLabelWithoutControl: 控件为 Radio 组件（内含原生 input）
+									<label
+										key={m}
+										data-profile-mode={m}
+										className="flex cursor-pointer items-center gap-2 text-fg text-sm"
+									>
+										<Radio
+											name={`bot-profile-mode-${botId}`}
+											checked={shown.mode === m}
+											onChange={() =>
+												pick({ profileId: shown.profileId, mode: m })
+											}
+										/>
+										<span>{t(`botComputer.profile.mode.${m}`)}</span>
+										<span className="text-xs/normal text-muted">
+											{t(`botComputer.profile.modeHint.${m}`)}
+										</span>
+									</label>
+								))}
+							</fieldset>
+						)}
+						{conflict ? (
+							<Callout
+								tone="warn"
+								icon="browser"
+								title={t("botComputer.profile.conflictTitle", {
+									name: conflict.profileName,
+								})}
+								actions={
+									<Button
+										size="sm"
+										pending={mut.isPending}
+										onClick={() =>
+											pick({ profileId: conflict.profileId, mode: "readonly" })
 										}
-									/>
-									<span>{t(`botComputer.profile.mode.${m}`)}</span>
-									<span className="text-xs/normal text-muted">
-										{t(`botComputer.profile.modeHint.${m}`)}
-									</span>
-								</label>
-							))}
-						</fieldset>
-					)}
-					{conflict ? (
-						<Callout
-							tone="warn"
-							icon="browser"
-							title={t("botComputer.profile.conflictTitle", {
-								name: conflict.profileName,
-							})}
-							actions={
-								<Button
-									size="sm"
-									pending={mut.isPending}
-									onClick={() =>
-										pick({ profileId: conflict.profileId, mode: "readonly" })
-									}
-								>
-									{t("botComputer.profile.useReadonly")}
-								</Button>
-							}
-						>
-							{t("botComputer.profile.conflictHint", {
-								holder: holderTitle(conflict.holder, t),
-							})}
-						</Callout>
-					) : (
-						<ErrorText error={mut.error} />
-					)}
-					<p className="text-xs text-muted leading-normal">
-						{t("botComputer.profile.leaseNote")}
-					</p>
-					{computer.shared && (
-						<p
-							data-testid="bot-screen-isolation"
-							className="text-xs text-muted leading-normal"
-						>
-							{t("botComputer.profile.notIsolation")}
-						</p>
-					)}
-				</div>
+									>
+										{t("botComputer.profile.useReadonly")}
+									</Button>
+								}
+							>
+								{t("botComputer.profile.conflictHint", {
+									holder: holderTitle(conflict.holder, t),
+								})}
+							</Callout>
+						) : (
+							<ErrorText error={mut.error} />
+						)}
+					</div>
+				)}
 			</GroupRow>
 		</GroupList>
 	);

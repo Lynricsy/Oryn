@@ -73,6 +73,7 @@ function ConnectionForm({ settings }: { settings: MemorySettings }): ReactNode {
 				<GroupRow
 					icon="brain"
 					title={t("memoryPage.connection.enabled")}
+					tip={t("memoryPage.connection.enabledTip")}
 					meta={t("memoryPage.connection.enabledHint")}
 					trailing={
 						<Toggle
