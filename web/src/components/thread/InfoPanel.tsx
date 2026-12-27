@@ -905,7 +905,7 @@ function StartFailed({ threadId, orb }: { threadId: string; orb: Orb }) {
 				</p>
 				<div className="mt-3 flex items-center gap-2">
 					<Button
-						variant="primary"
+						variant="accent"
 						icon="refresh"
 						busy={retry.isPending}
 						onClick={() => retry.mutate()}
