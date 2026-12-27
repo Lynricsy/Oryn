@@ -9,6 +9,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/keep"
 	"github.com/Lynricsy/Oryn/internal/portal"
 	"github.com/Lynricsy/Oryn/internal/providerlogin"
+	"github.com/Lynricsy/Oryn/internal/quota"
 	"github.com/Lynricsy/Oryn/internal/relayquota"
 	"github.com/Lynricsy/Oryn/internal/rooms"
 )
@@ -96,6 +97,8 @@ type area struct {
 	Antigravity    *AntigravityDeps
 	ProviderLogins *providerlogin.Service
 	RelayQuotas    *relayquota.Service
+	// Quota 判断哪份额度给哪些模型用、用完没有。
+	Quota *quota.Service
 	// Payments 是 Bots 的付款后端（payments.go）；nil 时回 501。
 	Payments *PaymentsDeps
 	// OnePassword 是 1Password 代填登录的设置（onepassword.go）；nil 时回 501。

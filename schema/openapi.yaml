@@ -7550,6 +7550,27 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/McpOAuthServer' }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/quota-status:
+    get:
+      tags: [settings]
+      operationId: getQuotaStatus
+      summary: 某个模型现在用的订阅额度用完没有、几点恢复
+      description: |
+        只看管得到这个模型的窗口；几个账号全用完才是 `exhausted`，`resumeAt` 是最早恢复的时刻，供应商没给时省略。
+        手上的数说用完了、还没到重置时间就直接回答，其余情况先重读一次再答。
+        `unknown` 是说不准：对不上是哪份额度、没读到，或重置时间过了还没有新读数。它既不是用完，也不是恢复了。
+        到了 `resumeAt` 要再问一次，`available` 才接着做；还不是就等到这次给的 `checkAt` 再问，不要连着问，也不要直接重试。
+        不含令牌、密钥，也不含反代返回的报错原文。
+      parameters:
+        - { name: provider, in: query, required: true, schema: { type: string, minLength: 1 } }
+        - { name: model, in: query, required: true, description: 不带供应商前缀的模型 id, schema: { type: string, minLength: 1 } }
+      responses:
+        '200':
+          description: 额度状态
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/QuotaStatus' }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/relay-quotas:
     get:
       tags: [settings]
@@ -20546,6 +20567,26 @@ components:
       required: [providers]
       properties:
         providers: { type: array, items: { $ref: '#/components/schemas/RelayQuota' } }
+    QuotaState:
+      type: string
+      enum: [available, exhausted, unknown]
+      x-enum-varnames: [QuotaAvailable, QuotaExhausted, QuotaUnknown]
+    QuotaStatus:
+      type: object
+      required: [state]
+      properties:
+        state: { $ref: '#/components/schemas/QuotaState' }
+        resumeAt: { $ref: '#/components/schemas/TimestampMs' }
+        checkAt: { $ref: '#/components/schemas/TimestampMs' }
+        window: { $ref: '#/components/schemas/QuotaStatusWindow' }
+    QuotaStatusWindow:
+      type: object
+      description: 用完的那个窗口。名字是供应商或反代写的，只当纯文本显示，不交给任何模型
+      required: [label]
+      properties:
+        label: { type: string }
+        windowMs: { type: integer, format: int64, description: 窗口时长；不知道时省略 }
+        scope: { type: string, description: 只算某些模型时它们的名字 }
     RelayQuota:
       type: object
       required: [provider, host, mode, url, hasToken, checking, bindings, reading]
@@ -20578,11 +20619,14 @@ components:
         seenAt: { $ref: '#/components/schemas/TimestampMs' }
         error: { type: string, enum: [login_expired, unavailable], x-enum-varnames: [RelayQuotaLoginExpired, RelayQuotaUnavailable] }
         windows: { type: array, items: { $ref: '#/components/schemas/RelayQuotaWindow' } }
+        models: { type: array, items: { type: string }, description: '这份额度给这个供应商的哪些模型 id 用；空为对不上或主人清空了。试一下的结果里没有' }
+        auto: { type: array, items: { type: string }, description: 控制面能自动对上的绑定（写法同 bindings）；对不上时省略。单独地址要主人存过才生效 }
     RelayQuotaWindow:
       type: object
       properties:
         label: { type: string }
         model: { type: string, description: 只算某个模型时它的名字 }
+        models: { type: array, items: { type: string }, description: 有 model 时：这个窗口管的模型 id }
         windowMs: { type: integer, format: int64 }
         resetsAt: { $ref: '#/components/schemas/TimestampMs' }
         usedFraction: { type: number, format: double, description: 0–1，可以超过 1；只有用量没有上限时省略 }
@@ -20675,6 +20719,7 @@ components:
       required: [fetchedAt, limits]
       properties:
         fetchedAt: { $ref: '#/components/schemas/TimestampMs' }
+        stale: { type: boolean, description: 很久没读到新数了，这是上次的 }
         plan: { type: string }
         availableResets: { type: integer }
         redeemableResets: { type: integer }
@@ -20684,6 +20729,8 @@ components:
       required: [label]
       properties:
         label: { type: string }
+        scope: { type: string, description: 只算某些模型时它们的名字，如 Opus }
+        models: { type: array, items: { type: string }, description: 有 scope 时：这个窗口管的模型 id }
         window: { type: string }
         windowMs: { type: integer, format: int64, description: 窗口时长（毫秒）；供应商没有给时省略 }
         status: { type: string }
@@ -20986,6 +21033,7 @@ components:
         buckets:
           type: array
           items: { $ref: '#/components/schemas/AntigravityQuotaBucket' }
+        models: { type: array, items: { type: string }, x-go-type-skip-optional-pointer: true, description: 这组额度管的模型 id }
     AntigravityQuota:
       type: object
       required: [groups, fetchedAt]

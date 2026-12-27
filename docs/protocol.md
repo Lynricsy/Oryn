@@ -7780,9 +7780,11 @@ agent 工作时主人发的消息，默认先在旁边回答、不打断主任�
 |`POST /api/v1/relay-quotas/refresh`|先重读再返回，没认出来源的也重新认；30 秒内读过的不再读|
 |`PUT /api/v1/relay-quotas/{provider}`|`{mode, url?, token?, bindings}`，`mode` ∈ `auto`、`url`、`off`。`token` 省略 = 不动，空串 = 删掉；地址换了协议、主机或端口又没给令牌时，存着的一并删掉|
 |`POST /api/v1/relay-quotas/{provider}/try`|按没保存的设置读一次，不落库|
+|`GET /api/v1/quota-status?provider=&model=`|这个模型的订阅额度用完没有：`{state, resumeAt?, checkAt?, window?}`，`state` ∈ `available`、`exhausted`、`unknown`。直接登录的和反代的都管。规则与「到点接着做」的用法见 `relay-quota.md`|
 
 - 只有主人的客户端能用，助手、Bot 与 agent 都拿不到：里面有对方写的文字，也能让控制面去连一个地址。
 - 表 `relay_quotas`（`0201_relay_quotas.sql`）存来源、绑定和最近一次读数；单独地址的令牌在密钥库，名字是 `quota/<provider>/token`。
+- 账号的 `models` 是这份额度给哪些模型 id 用，`auto` 是能自动对上的绑定；只算某些模型的窗口也有 `models`。`provider-logins` 的窗口、`antigravity` 的额度组同样带 `models`。都由控制面 `internal/quota` 判断，网页不自己算。
 - 响应头读到的额度记在内存里，隔一会儿存一次最近的，控制面重启后先显示存着的；七天没有新的就不列。
 
 ## 换人查

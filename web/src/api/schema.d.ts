@@ -6551,6 +6551,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/quota-status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 某个模型现在用的订阅额度用完没有、几点恢复
+         * @description 只看管得到这个模型的窗口；几个账号全用完才是 `exhausted`，`resumeAt` 是最早恢复的时刻，供应商没给时省略。
+         *     手上的数说用完了、还没到重置时间就直接回答，其余情况先重读一次再答。
+         *     `unknown` 是说不准：对不上是哪份额度、没读到，或重置时间过了还没有新读数。它既不是用完，也不是恢复了。
+         *     到了 `resumeAt` 要再问一次，`available` 才接着做；还不是就等到这次给的 `checkAt` 再问，不要连着问，也不要直接重试。
+         *     不含令牌、密钥，也不含反代返回的报错原文。
+         */
+        get: operations["getQuotaStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/relay-quotas": {
         parameters: {
             query?: never;
@@ -16563,6 +16587,25 @@ export interface components {
         RelayQuotaList: {
             providers: components["schemas"]["RelayQuota"][];
         };
+        /** @enum {string} */
+        QuotaState: "available" | "exhausted" | "unknown";
+        QuotaStatus: {
+            state: components["schemas"]["QuotaState"];
+            resumeAt?: components["schemas"]["TimestampMs"];
+            checkAt?: components["schemas"]["TimestampMs"];
+            window?: components["schemas"]["QuotaStatusWindow"];
+        };
+        /** @description 用完的那个窗口。名字是供应商或反代写的，只当纯文本显示，不交给任何模型 */
+        QuotaStatusWindow: {
+            label: string;
+            /**
+             * Format: int64
+             * @description 窗口时长；不知道时省略
+             */
+            windowMs?: number;
+            /** @description 只算某些模型时它们的名字 */
+            scope?: string;
+        };
         RelayQuota: {
             provider: string;
             /** @description 供应商自己的地址（主机与端口） */
@@ -16595,11 +16638,17 @@ export interface components {
             /** @enum {string} */
             error?: "login_expired" | "unavailable";
             windows: components["schemas"]["RelayQuotaWindow"][];
+            /** @description 这份额度给这个供应商的哪些模型 id 用；空为对不上或主人清空了。试一下的结果里没有 */
+            models?: string[];
+            /** @description 控制面能自动对上的绑定（写法同 bindings）；对不上时省略。单独地址要主人存过才生效 */
+            auto?: string[];
         };
         RelayQuotaWindow: {
             label?: string;
             /** @description 只算某个模型时它的名字 */
             model?: string;
+            /** @description 有 model 时：这个窗口管的模型 id */
+            models?: string[];
             /** Format: int64 */
             windowMs?: number;
             resetsAt?: components["schemas"]["TimestampMs"];
@@ -16687,6 +16736,8 @@ export interface components {
         };
         ProviderLoginQuota: {
             fetchedAt: components["schemas"]["TimestampMs"];
+            /** @description 很久没读到新数了，这是上次的 */
+            stale?: boolean;
             plan?: string;
             availableResets?: number;
             redeemableResets?: number;
@@ -16694,6 +16745,10 @@ export interface components {
         };
         ProviderLoginLimit: {
             label: string;
+            /** @description 只算某些模型时它们的名字，如 Opus */
+            scope?: string;
+            /** @description 有 scope 时：这个窗口管的模型 id */
+            models?: string[];
             window?: string;
             /**
              * Format: int64
@@ -16966,6 +17021,8 @@ export interface components {
         AntigravityQuotaGroup: {
             name: string;
             buckets: components["schemas"]["AntigravityQuotaBucket"][];
+            /** @description 这组额度管的模型 id */
+            models?: string[];
         };
         AntigravityQuota: {
             groups: components["schemas"]["AntigravityQuotaGroup"][];
@@ -35666,6 +35723,31 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["McpOAuthServer"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getQuotaStatus: {
+        parameters: {
+            query: {
+                provider: string;
+                /** @description 不带供应商前缀的模型 id */
+                model: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 额度状态 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuotaStatus"];
                 };
             };
             default: components["responses"]["Error"];

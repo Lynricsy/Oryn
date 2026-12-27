@@ -15,3 +15,9 @@ var OpenAPI []byte
 //
 //go:embed view-tools.json
 var ViewTools []byte
+
+// ModelBrands 是 model-brands.json 的原文：从模型名认厂家的规则。网页（web/src/lib/model-brand.ts）与控制面
+// （internal/quota）读同一份。
+//
+//go:embed model-brands.json
+var ModelBrands []byte

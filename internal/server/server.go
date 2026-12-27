@@ -20,6 +20,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/agentcfg"
 	"github.com/Lynricsy/Oryn/internal/agy"
+	"github.com/Lynricsy/Oryn/internal/agy/agyapi"
 	"github.com/Lynricsy/Oryn/internal/agy/host"
 	"github.com/Lynricsy/Oryn/internal/aiconsent"
 	"github.com/Lynricsy/Oryn/internal/api"
@@ -74,6 +75,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/portal"
 	"github.com/Lynricsy/Oryn/internal/portalhost"
 	"github.com/Lynricsy/Oryn/internal/providerlogin"
+	"github.com/Lynricsy/Oryn/internal/quota"
 	"github.com/Lynricsy/Oryn/internal/realtime"
 	"github.com/Lynricsy/Oryn/internal/recap"
 	"github.com/Lynricsy/Oryn/internal/redact"
@@ -1161,6 +1163,7 @@ func (s *Server) init(ctx context.Context) error {
 	s.API.Antigravity = &api.AntigravityDeps{Service: s.Antigravity, Active: s.Antigravity.Active}
 	s.API.ProviderLogins = s.ProviderLogins
 	s.API.RelayQuotas = s.RelayQuotas
+	s.API.Quota = quota.New(s.quotaSources())
 	s.API.Payments = &api.PaymentsDeps{Service: pay}
 	s.API.OnePassword = &api.OnePasswordDeps{Service: s.OnePassword}
 	s.API.Artifacts = &api.ArtifactsDeps{Service: s.Artifacts, Host: frames, Render: renderer}
@@ -1244,6 +1247,36 @@ func (s *Server) providerHandler(key string) http.Handler {
 }
 
 // githubModels 把中央模型目录适配为 github.ModelCatalog（github 不导入 modelcat）：取缓存中的目录（不强制刷新）。
+// quotaSources 接上订阅额度的几个来源；没配置的不接。
+func (s *Server) quotaSources() quota.Config {
+	cfg := quota.Config{Relay: s.RelayQuotas.One}
+	if s.ProviderLogins != nil {
+		cfg.Logins = s.ProviderLogins.Status
+	}
+	if s.Antigravity != nil {
+		cfg.Antigravity = func(ctx context.Context, refresh bool) (agyapi.Status, error) {
+			if refresh {
+				return s.Antigravity.RefreshQuota(ctx)
+			}
+			return s.Antigravity.Status(ctx)
+		}
+	}
+	if c := s.API.Auth.ModelCatalog; c != nil {
+		cfg.Models = func(ctx context.Context) ([]quota.Model, error) {
+			r, err := c.Get(ctx, false)
+			if err != nil {
+				return nil, err
+			}
+			out := make([]quota.Model, len(r.Models))
+			for i, m := range r.Models {
+				out[i] = quota.Model{Provider: m.Provider, ID: m.ID, Chat: m.Kind == "chat"}
+			}
+			return out, nil
+		}
+	}
+	return cfg
+}
+
 type githubModels struct{ c *modelcat.Catalog }
 
 func (m githubModels) Models(ctx context.Context) ([]apigen.ModelRef, error) {
