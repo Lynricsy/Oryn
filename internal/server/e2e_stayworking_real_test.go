@@ -6,16 +6,22 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/Lynricsy/Oryn/core/coretest"
+	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
 )
@@ -116,10 +122,22 @@ func (r *busyRig) prompt(text string) bool {
 	return r.cmd(map[string]any{"type": "prompt", "message": text, "streamingBehavior": "steer"}).Success
 }
 
+// refused 发一条 Core 会拒绝的消息。
+func (r *busyRig) refused() {
+	r.t.Helper()
+	require.False(r.t, r.cmd(map[string]any{"type": "prompt", "message": "x", "streamingBehavior": "steer", "audios": []any{map[string]any{"bad": 1}}}).Success)
+}
+
 // long 让线程停在一个长工具里。
 func (r *busyRig) long(name string) {
 	r.t.Helper()
 	require.True(r.t, r.prompt("LONG-"+name))
+	r.started(name)
+}
+
+// started 等 name 的长工具跑起来。
+func (r *busyRig) started(name string) {
+	r.t.Helper()
 	require.Eventually(r.t, func() bool { _, err := os.Stat(filepath.Join(r.dir, "start-"+name)); return err == nil }, 60*time.Second, 5*time.Millisecond)
 }
 
@@ -184,9 +202,7 @@ func TestE2EStaysWorkingRealOmp(t *testing.T) {
 	}{
 		{"回退后重发", func() {}},
 		{"本地处理的斜杠命令", func() { require.True(r.t, r.prompt("/context")) }},
-		{"被拒的消息", func() {
-			require.False(r.t, r.cmd(map[string]any{"type": "prompt", "message": "x", "streamingBehavior": "steer", "audios": []any{map[string]any{"bad": 1}}}).Success)
-		}},
+		{"被拒的消息", func() { r.refused() }},
 		{"断线重连", func() { r.srv.Orbs.Kick(*r.threadRow(r.id).OrbID, "test") }},
 		{"控制面重启", func() { r.restart() }},
 	} {
@@ -222,4 +238,86 @@ func TestE2EStaysWorkingRealOmp(t *testing.T) {
 		require.True(t, r.cmd(map[string]any{"type": "abort", "orynTurn": turn.ID}).Success)
 		r.idle(r.id)
 	})
+}
+
+// 回合进行中插进本地命令或被拒的消息、控制面重启：完成通知与给协调者的回报都等真的做完，各一次。
+func TestE2EDoneOnceRealOmp(t *testing.T) {
+	prevDone := notifyDoneDelay
+	notifyDoneDelay = 50 * time.Millisecond
+	t.Cleanup(func() { notifyDoneDelay = prevDone })
+	coretest.PinnedOmp(t, "../..")
+
+	var mu sync.Mutex
+	hooks := map[string][]string{} // 线程 → 收到的通知事件
+	hook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var e hookEvent
+		_ = json.NewDecoder(r.Body).Decode(&e)
+		mu.Lock()
+		hooks[e.Thread.ID] = append(hooks[e.Thread.ID], e.Event)
+		mu.Unlock()
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer hook.Close()
+
+	s, _ := newM9Stack(t)
+	llm := &busyLLM{dir: t.TempDir()}
+	r := &busyRig{resendRig: newRealRigOn(t, s, llm), t: t, llm: llm, dir: llm.dir}
+	var sp apigen.Space
+	s.rest("POST", "/api/v1/spaces", map[string]any{"name": "S", "goal": "x"}, &sp, 201)
+	var created struct {
+		Thread threadView `json:"thread"`
+	}
+	s.rest("POST", "/api/v1/threads", map[string]any{"prompt": "hi", "spaceId": sp.ID, "executor": map[string]any{"kind": "new_orb", "provider": "local", "type": "small"}}, &created, 201)
+	r.id = created.Thread.ID
+	r.idle(r.id)
+	s.idle(sp.ThreadID)
+	s.rest("POST", "/api/v1/notification-channels", map[string]any{"kind": "webhook", "name": "e2e", "webhook": map[string]any{"url": hook.URL, "secret": "s"}}, nil, 201)
+
+	notified := func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(hooks[r.id])
+	}
+	reports := func() (n int) {
+		es, err := r.srv.Store.Q.ListEntriesAfter(context.Background(), db.ListEntriesAfterParams{ThreadID: sp.ThreadID, Limit: 500})
+		require.NoError(t, err)
+		for _, e := range es {
+			var m struct{ Message struct{ Role string } }
+			// 假的协调 agent 会在回答里复述原文，只数它收到的
+			if e.Type == "message" && json.Unmarshal(e.Payload, &m) == nil && m.Message.Role == "user" && strings.Contains(string(e.Payload), "[Oryn thread report · automatic] "+r.id) {
+				n++
+			}
+		}
+		return n
+	}
+	for i, c := range []struct {
+		name string
+		do   func()
+	}{
+		{"没有插曲", func() {}},
+		{"本地处理的斜杠命令", func() { require.True(r.t, r.prompt("/context")) }},
+		{"被拒的消息", func() { r.refused() }},
+		{"断线重连", func() { r.srv.Orbs.Kick(*r.threadRow(r.id).OrbID, "test") }},
+		{"控制面重启", func() { r.restart() }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r.on(t)
+			name := fmt.Sprintf("d%d", i)
+			notes, reps := len(notified()), reports()
+			args, _ := json.Marshal(map[string]any{"threadId": r.id, "message": "LONG-" + name})
+			res := r.srv.Coord.HostToolCall(context.Background(), threads.HostToolCall{ThreadID: sp.ThreadID, Kind: threads.KindSpace, SpaceID: sp.ID, Name: "send_message", Args: args})
+			require.False(t, res.IsError, res.Text)
+			r.started(name)
+			defer r.release(name)
+			c.do()
+			time.Sleep(2 * time.Second)
+			assert.Len(t, notified(), notes, "没做完就通知了")
+			assert.Equal(t, reps, reports(), "没做完就回报了")
+			r.release(name)
+			assert.Eventually(t, func() bool { return len(notified()) == notes+1 && reports() == reps+1 }, 30*time.Second, 20*time.Millisecond, "做完之后各来一次")
+			time.Sleep(2 * time.Second)
+			assert.Equal(t, []string{"thread.done"}, notified()[notes:], "只通知一次")
+			assert.Equal(t, reps+1, reports(), "只回报一次")
+		})
+	}
 }
