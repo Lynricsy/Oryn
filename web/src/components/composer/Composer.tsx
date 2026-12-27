@@ -2263,6 +2263,7 @@ export const Composer = memo(function Composer({
 					{predicted.cycle && (
 						<span
 							role="status"
+							data-yield="cycle"
 							className="shrink-0 tabular-nums"
 							title={t("composer.predictionCycle")}
 						>

@@ -101,7 +101,7 @@ export function ComposerToolRow({
 }
 
 /** 放不下时依次让出的东西，前面的先让；样式在 index.css 的 `[data-yielded]`。额度的横条是主角，最后才变短。 */
-const YIELD = ["hit", "rate", "cost", "name", "status", "bar"];
+const YIELD = ["hit", "rate", "cost", "cycle", "name", "status", "gap", "bar"];
 
 /** 最后一样超出了右边的留白（留白也要算，scrollWidth 不管这一段） */
 function overflows(el: HTMLElement): boolean {

@@ -3960,7 +3960,9 @@ section[data-settings-row] {
 [data-yielded~="hit"] [data-yield="hit"],
 [data-yielded~="rate"] [data-yield="rate"],
 [data-yielded~="cost"] [data-yield="cost"],
-[data-yielded~="name"] [data-yield="name"] {
+[data-yielded~="cycle"] [data-yield="cycle"],
+[data-yielded~="name"] [data-yield="name"],
+[data-yielded~="bar"] [data-yield="status"] {
 	display: none;
 }
 [data-yielded~="name"] [data-yield="short-name"] {
@@ -3969,6 +3971,9 @@ section[data-settings-row] {
 [data-yielded~="status"] [data-yield="status"] {
 	min-width: 0;
 	flex-shrink: 1;
+}
+[data-yielded~="gap"] {
+	gap: 0.5rem;
 }
 [data-yielded~="bar"] [data-yield="bar"] {
 	width: 1rem;
