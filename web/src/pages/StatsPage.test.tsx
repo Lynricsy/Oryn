@@ -49,7 +49,11 @@ beforeEach(() => {
 			const url = new URL(req.url);
 			const p = url.pathname.replace(/^\/api\/v1\//, "");
 			if (req.method === "POST") {
-				posts.push({ path: url.pathname, body: await req.json() });
+				const body = await req.text();
+				posts.push({
+					path: url.pathname,
+					body: body ? JSON.parse(body) : undefined,
+				});
 				return new Response(null, { status: 204 });
 			}
 			if (p === "notifications")
@@ -58,6 +62,12 @@ beforeEach(() => {
 			const o = override(url);
 			if (o) return o;
 			if (p === "projects") return Response.json({ projects });
+			if (p === "antigravity")
+				return Response.json({
+					enabled: false,
+					binary: {},
+					account: { state: "signed_out" },
+				});
 			if (p === "spaces") return Response.json({ spaces });
 			if (/^orbs\/[^/]+\/metrics$/.test(p))
 				return Response.json({ orbId: "x", step: 15, samples: [] });
@@ -505,13 +515,13 @@ describe("StatsPage 用量", () => {
 		expect(screen.queryByTestId("stats-chart")).toBeNull();
 	});
 
-	it("进入用量标签：store 里每条未读预算通知各按 id 标一次已读（已读的与线程通知不动）", async () => {
+	it("进入额度标签：store 里每条未读预算通知各按 id 标一次已读（已读的与线程通知不动）", async () => {
 		const n = (p: Partial<AppNotification>): AppNotification => ({
 			id: "x",
 			kind: "budget",
 			title: "Daily budget warning",
 			body: "",
-			url: "/stats/usage",
+			url: "/stats/quota",
 			createdAt: 1,
 			deliveries: [],
 			...p,
@@ -530,7 +540,7 @@ describe("StatsPage 用量", () => {
 			],
 			unread: 3,
 		});
-		mount("/stats/usage");
+		mount("/stats/quota");
 		await waitFor(() =>
 			expect(posts.map((p) => p.body)).toEqual([
 				{ id: "ntf_b1" },
@@ -543,6 +553,99 @@ describe("StatsPage 用量", () => {
 	});
 });
 
+describe("StatsPage 额度", () => {
+	const DAY = 86_400_000;
+	const logins = (accounts: unknown[]) => (url: URL) =>
+		url.pathname === "/api/v1/provider-logins"
+			? Response.json({
+					providers: [
+						{ provider: "anthropic", shadowed: false, models: [], accounts },
+					],
+				})
+			: undefined;
+
+	it("撑不到重置的写什么时候用完，撑得到的写什么时候重置；切到剩余时数字反过来", async () => {
+		const now = Date.now();
+		const limit = (label: string, usedFraction: number) => ({
+			label,
+			window: "7d",
+			windowMs: 7 * DAY,
+			usedFraction,
+			resetsAt: now + 4 * DAY,
+		});
+		override = logins([
+			{
+				id: 1,
+				type: "oauth",
+				quota: {
+					plan: "Max",
+					fetchedAt: now,
+					limits: [
+						limit("Claude 7 Day", 0.3),
+						limit("Claude 7 Day (Opus)", 0.9),
+					],
+				},
+			},
+		]);
+		mount("/stats/quota");
+		const card = await screen.findByTestId("quota-account");
+		const row = (kind: string) =>
+			card.querySelector(`[data-outlook="${kind}"]`) as HTMLElement;
+		await waitFor(() => expect(row("early")).not.toBeNull());
+		expect(row("early")).toHaveTextContent(/90%.*后用完/);
+		expect(row("ok")).toHaveTextContent(/30%.*后重置/);
+		fireEvent.click(screen.getByRole("button", { name: "剩余" }));
+		expect(row("early")).toHaveTextContent("10%");
+		expect(row("ok")).toHaveTextContent("70%");
+	});
+
+	it("Antigravity 登录了但还没读数：列出来并去读一次，不说没有账号", async () => {
+		override = (url) =>
+			logins([])(url) ??
+			(url.pathname === "/api/v1/antigravity"
+				? Response.json({
+						enabled: true,
+						binary: {},
+						account: { state: "ok", email: "a@example.com" },
+					})
+				: undefined);
+		mount("/stats/quota");
+		const card = await screen.findByTestId("quota-account");
+		expect(card).toHaveTextContent("Antigravity");
+		await waitFor(() =>
+			expect(posts.map((p) => p.path)).toContain(
+				"/api/v1/antigravity/quota/refresh",
+			),
+		);
+	});
+
+	it("登录失效的写明要重新登录，给出入口", async () => {
+		override = logins([
+			{
+				id: 1,
+				type: "oauth",
+				disabled: true,
+			},
+		]);
+		mount("/stats/quota");
+		const card = await screen.findByTestId("quota-account");
+		expect(within(card).getByRole("link")).toHaveAttribute(
+			"href",
+			"/settings/provider-logins",
+		);
+	});
+
+	it("接口读不到：报错可重试，不当成没有登录", async () => {
+		override = (url) =>
+			url.pathname === "/api/v1/provider-logins"
+				? Response.json({ code: "internal", message: "x" }, { status: 500 })
+				: undefined;
+		mount("/stats/quota");
+		await screen.findByRole("alert");
+		expect(screen.queryByTestId("quota-empty")).toBeNull();
+	});
+});
+
 describe("StatsPage Orb 与产出", () => {
 	it("Orb 标签：按粒度 / 类型 / 单台三次请求；不标预算通知；点一行打开抽屉，Esc 关闭", async () => {
 		notificationsStore.setState({
@@ -552,7 +655,7 @@ describe("StatsPage Orb 与产出", () => {
 					kind: "budget",
 					title: "Daily budget warning",
 					body: "",
-					url: "/stats/usage",
+					url: "/stats/quota",
 					createdAt: 1,
 					deliveries: [],
 				},

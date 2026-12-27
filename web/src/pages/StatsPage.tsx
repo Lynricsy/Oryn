@@ -1,8 +1,8 @@
 /**
  * 统计页 `/stats/:tab`（M10 计划 5.3）：用量 / Orb / 产出三个标签，范围与筛选都在 URL 查询串里（刷新、分享后视图不变）。
  * 独立的全宽数据页（不进设置），整页懒加载。回填未完成时页头下方一条提示。
- * 用量标签挂载期间把通知 store 里未读的预算通知逐条按 id 标为已读（修订 R4.3：看到即已读）。预算只在设置里改：
- * 没设上限时页头的「预算…」链到「设置 → 花费提醒」。
+ * 花费提醒卡在额度标签：它挂载期间把通知 store 里未读的预算通知逐条按 id 标为已读（修订 R4.3：看到即已读）。预算只在设置里改：
+ * 没设上限时用量标签页头的「预算…」链到「设置 → 花费提醒」。
  */
 
 import { type ReactNode, useEffect, useRef } from "react";
@@ -21,6 +21,7 @@ import { hasBudget } from "../components/stats/BudgetCard";
 import { OrbsTab } from "../components/stats/OrbsTab";
 import { OutputTab } from "../components/stats/OutputTab";
 import { KpiSkeleton } from "../components/stats/parts";
+import { QuotaTab } from "../components/stats/quota/QuotaTab";
 import {
 	type ExportLinks,
 	StatsTitleBar,
@@ -49,6 +50,7 @@ import { notificationsStore, useNotifications } from "../state/notifications";
 /** 各标签认的筛选：orb 只按项目，产出按项目与空间。 */
 const TAB_FILTERS: Record<StatsTab, readonly FilterKey[]> = {
 	usage: ["provider", "project", "space", "model", "thread"],
+	quota: [],
 	orbs: ["project"],
 	output: ["project", "space"],
 };
@@ -95,7 +97,7 @@ function exportLinks(
 	};
 }
 
-/** 进入用量标签时，把未读的预算通知逐条按 id 标已读。 */
+/** 进入额度标签时，把未读的预算通知逐条按 id 标已读。 */
 function useReadBudgetNotifications(active: boolean): void {
 	const unread = useNotifications((s) =>
 		s.items
@@ -129,8 +131,8 @@ function StatsScreen({ tab }: { tab: StatsTab }): ReactNode {
 	const [sp] = useSearchParams();
 	const params = parseStatsParams(sp);
 	const meta = useStatsMeta();
-	const budget = useBudget(tab === "usage");
-	useReadBudgetNotifications(tab === "usage");
+	const budget = useBudget(tab === "usage" || tab === "quota");
+	useReadBudgetNotifications(tab === "quota");
 	// 最早的记录时刻决定「全部」的起点，也决定用量能不能和前一段比：等它回来再取数，免得整轮查询发两遍。
 	// 没读到时「全部」不取（兜底窗只有 30 天，会被当成「全部」），其余范围照常，只是不比。
 	const waiting =
@@ -165,19 +167,21 @@ function StatsScreen({ tab }: { tab: StatsTab }): ReactNode {
 						className={`stats-viz @container ${PAGE_WIDE} flex flex-col gap-3 *:data-[testid=stats-toolbar]:-my-1.5`}
 					>
 						<StatsNav tab={tab} params={params} />
-						<StatsToolbar
-							params={params}
-							window={w}
-							filterKeys={TAB_FILTERS[tab]}
-							onChange={onChange}
-							links={exportLinks(tab, params, w)}
-							budgetLink={
-								tab === "usage" &&
-								budget.data !== undefined &&
-								!hasBudget(budget.data)
-							}
-						/>
-						{backfill && (
+						{tab !== "quota" && (
+							<StatsToolbar
+								params={params}
+								window={w}
+								filterKeys={TAB_FILTERS[tab]}
+								onChange={onChange}
+								links={exportLinks(tab, params, w)}
+								budgetLink={
+									tab === "usage" &&
+									budget.data !== undefined &&
+									!hasBudget(budget.data)
+								}
+							/>
+						)}
+						{backfill && tab !== "quota" && (
 							<Callout tone="neutral" role="status">
 								{t("stats.backfill", {
 									done: backfill.done,
@@ -185,8 +189,13 @@ function StatsScreen({ tab }: { tab: StatsTab }): ReactNode {
 								})}
 							</Callout>
 						)}
-						<LoadError query={meta} />
-						{waiting ? (
+						{tab !== "quota" && <LoadError query={meta} />}
+						{tab === "quota" ? (
+							<>
+								<LoadError query={budget} />
+								<QuotaTab budget={budget.data} />
+							</>
+						) : waiting ? (
 							meta.isPending && (
 								<>
 									{tab === "usage" ? (
@@ -199,14 +208,12 @@ function StatsScreen({ tab }: { tab: StatsTab }): ReactNode {
 							)
 						) : (
 							<>
-								{tab === "usage" && <LoadError query={budget} />}
 								{tab === "usage" && (
 									<UsageTab
 										params={params}
 										window={w}
 										onChange={onChange}
 										onDrill={onDrill}
-										budget={budget.data}
 										earliestTs={meta.data?.earliestTs}
 									/>
 								)}
