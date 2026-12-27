@@ -344,6 +344,8 @@ export interface SnapshotRepo {
 	label: string;
 	/** 可用时的文件；加载中为 null */
 	files: GitFileChange[] | null;
+	/** `files` 里 agent 自己写过的，含在命令里写的；旧环境没有 */
+	byAgent?: readonly string[];
 	truncated: boolean;
 	/** 不可用的原因（已翻译） */
 	unavailable?: string;
@@ -479,6 +481,7 @@ export function useTurnSnapshot(
 		return {
 			...repo,
 			files: q?.data?.files ?? null,
+			byAgent: q?.data?.byAgent,
 			truncated: q?.data?.truncated ?? false,
 		};
 	});

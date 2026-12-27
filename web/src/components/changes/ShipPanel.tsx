@@ -129,7 +129,7 @@ export function ShipPanel({
 	}
 	// 主人这期间存过文件、或有别的线程在跑时，没有编辑记录的说不准是谁改的：默认不勾（与撤回清单一样）
 	const doubtful = (f: CardFile) =>
-		scope === "turn" && !f.run && mixed.has(f.repo?.mount);
+		scope === "turn" && !f.known && mixed.has(f.repo?.mount);
 	const earlier = (f: CardFile) =>
 		scope === "turn" &&
 		pathsOf(f).some((p) => flags.get(fileKey(f.repo?.mount, p)));
@@ -327,7 +327,7 @@ export function ShipPanel({
 											: []),
 										...(doubtful(f)
 											? [{ text: t("turnUndo.group.mixed"), warn: true }]
-											: scope === "turn" && !f.run
+											: scope === "turn" && !f.known
 												? [{ text: t("turnUndo.unsure"), warn: false }]
 												: []),
 									]}
@@ -569,6 +569,7 @@ function useAllFiles(
 				repo,
 				path: change.path,
 				change,
+				known: true,
 			});
 	});
 	return {

@@ -112,7 +112,7 @@ func (r *Runtime) snapshotCall(ctx context.Context, method string, params json.R
 		if reason != "" {
 			repo.tree, repo.reason = "", reason
 		}
-		if err := r.saveSnapshot(ctx, repo.top, p.Turn, p.Phase, repo.tree, repo.reason, turnNote{head: repo.head, others: others}); err != nil {
+		if err := r.saveSnapshot(ctx, repo.top, p.Turn, p.Phase, repo.tree, repo.reason, turnNote{head: repo.head, others: others, thread: p.ThreadID}); err != nil {
 			errs = append(errs, err)
 			// 例如净改动计数超时，不能让一次失败永远显示为“等待收拍”。
 			if repo.reason == "" {
