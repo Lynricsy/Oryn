@@ -6,7 +6,7 @@
  * - 停止、发消息与线程页是同一套动作：运行中默认插话（steer），没在跑就开始新的一轮；停止或出错后发一条就能继续。
  * - 流式增量不进来：正文与步骤只按已落地的条目和运行中的工具算。
  */
-import { type ReactNode, useMemo, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useLocation } from "react-router";
 import type { Thread } from "../../api/client";
@@ -16,6 +16,7 @@ import { useSharedClock } from "../../lib/clock";
 import { formatRelative, formatUptime } from "../../lib/format";
 import { elapsedSince } from "../../lib/server-clock";
 import { parseTitleCard } from "../../lib/title";
+import { watchThread } from "../../state/notifications";
 import { stopRun, useAutoContinuing, useStopping } from "../../state/stop-run";
 import {
 	useConnection,
@@ -78,6 +79,7 @@ function WorkerScreen({
 }): ReactNode {
 	const { t } = useTranslation();
 	useWorkerSubscription(threadId);
+	useEffect(() => watchThread(threadId), [threadId]);
 	const gone = useThreadGone(threadId);
 	const indexed = useIndex((s) => s.threads[threadId]);
 	const loaded = useThread(threadId, (s) => s.thread);
