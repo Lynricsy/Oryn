@@ -286,6 +286,8 @@ func (s *Service) listen(ctx context.Context, ev hookEvent, tgt listenTarget, ki
 	if !d.ok {
 		return "ignored:" + d.reason, nil
 	}
+	it.Actor, it.ActorType = who.Login, who.Type
+	it.Relation = s.relationOf(ctx, ev.Repository.FullName, who, subject.User.Login, rule, permTTL)
 	// issue 任务：评论授权实现（R16）；终态任务只接受维护者 @Agent 的重开指令，其余评论回一条固定回帖（R15）
 	if out, err := s.taskComment(ctx, ev, tgt.threadID, kind, subject.Number, it.Body, assoc, rule); err != nil || out != "" {
 		return out, err
@@ -296,6 +298,14 @@ func (s *Service) listen(ctx context.Context, ev hookEvent, tgt listenTarget, ki
 	}
 	if !listen || tgt.pull && !tgt.listening {
 		return "ignored:muted", nil
+	}
+	if it.Relation.external() {
+		if old, err := s.openedByOutsider(ctx, th, ev.Repository.FullName, rule); err != nil {
+			return "", err
+		} else if old {
+			s.withheld(ctx, tgt.threadID, ev.Repository.FullName, subject.Number)
+			return "ignored:trusted_thread", nil
+		}
 	}
 	repoID, number := ev.Repository.ID, subject.Number
 	now := s.now()
@@ -312,7 +322,6 @@ func (s *Service) listen(ctx context.Context, ev hookEvent, tgt listenTarget, ki
 		return "ignored:rate_limited", nil
 	}
 	text := it.Body
-	it.Actor = ev.Sender.Login
 	it.Body = clip(it.Body, maxItemBody)
 	raw, err := json.Marshal(it)
 	if err != nil {
@@ -353,6 +362,47 @@ func (s *Service) threadRule(ctx context.Context, threadID string) (db.GithubTri
 		return db.GithubTrigger{}, false, err
 	}
 	return t, true, nil
+}
+
+// withheld 告诉主人：升级前由外人触发的线程拿得到主人的凭据，外人的新评论不再送进去。每个线程只说一次（重启后可能再说一次）。
+func (s *Service) withheld(ctx context.Context, threadID, repo string, number int64) {
+	s.mu.Lock()
+	told := s.withheldTold[threadID]
+	if s.withheldTold == nil {
+		s.withheldTold = map[string]bool{}
+	}
+	s.withheldTold[threadID] = true
+	s.mu.Unlock()
+	if told || s.n == nil {
+		return
+	}
+	body := s.st.OwnerText(ctx,
+		fmt.Sprintf("%s#%d 有没有写权限的人发来新内容，没有送进这个线程：它是升级前开的，能用你的密钥。要继续处理，请归档它，再给 issue 打标签或 @ Agent 重新触发。", repo, number),
+		fmt.Sprintf("New content on %s#%d from someone without write access was not delivered to this thread: it was started before the upgrade and can use your credentials. To continue, archive it and trigger the issue again with a label or an @mention of the agent.", repo, number))
+	if err := s.n.PostThread(ctx, threadID, "error", body); err != nil {
+		slog.Warn("github: 发送外人内容未送达通知失败", "thread", threadID, "err", err)
+	}
+}
+
+// recheckAuthors 在投递前按现在的规则与权限复核入队时可以下指令的作者，返回 item 里关系改写过的行。只降不升：
+// 入队时是外部的（含没有这项信息的旧行）保持外部，排队期间权限被收回、被移出规则或查不到的改成外部。
+func (s *Service) recheckAuthors(ctx context.Context, threadID, repo string, rows []db.GithubOutbox) []db.GithubOutbox {
+	rule := defaultDriveRule
+	if trig, ok, err := s.threadRule(ctx, threadID); err != nil {
+		slog.Warn("github: 读取线程的规则失败，按没有规则复核作者", "thread", threadID, "err", err)
+	} else if ok {
+		rule = ruleOf(trig)
+	}
+	for i, r := range rows {
+		var it outboxItem
+		if r.Kind == "ci" || json.Unmarshal([]byte(r.Item), &it) != nil || it.Relation.external() {
+			continue
+		}
+		it.Relation = s.relationOf(ctx, repo, sender{Login: it.Actor, Type: it.ActorType}, "", rule, permRecheck)
+		raw, _ := json.Marshal(it)
+		rows[i].Item = string(raw)
+	}
+	return rows
 }
 
 // pauseLink 在 PR 关联超出每小时上限时暂停它，并通知所有者。
@@ -453,6 +503,7 @@ func (s *Service) flushKey(ctx context.Context, k outboxKey, now time.Time) {
 		return
 	}
 	repo := repoFromURL(msg[len(msg)-1].Url)
+	msg = s.recheckAuthors(ctx, k.threadID, repo, msg)
 	ack := func(err error) {
 		// 在线程锁下回调：只做本服务的落库与集合维护，不回调线程服务
 		if err == nil {

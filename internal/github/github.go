@@ -165,6 +165,8 @@ type Service struct {
 	mu        sync.Mutex
 	repoLists map[[32]byte]repoListEntry // 用户令牌的 sha256 → 仓库列表（步骤 2.2，惰性初始化）
 	perms     map[permKey]permEntry      // (仓库, 登录名) → 驱动判定的权限结果（惰性初始化）
+	// withheldTold 是已通知过「外人内容没有送进可信线程」的线程（惰性初始化，见 withheld）
+	withheldTold map[string]bool
 	// 令牌刷新（受 refreshMu 保护，惰性初始化）：每槽位同时只发一次 refresh_token 轮换请求；
 	// lastConnectedAt 保证进程内同槽位即使断开后同毫秒重连，授权代际也严格递增。
 	refreshMu       sync.Mutex

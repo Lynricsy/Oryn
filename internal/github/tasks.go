@@ -443,7 +443,23 @@ func (s *Service) handOff(ctx context.Context, ev threads.TurnEvent, supplement 
 	if err != nil || !ok || trig.HandToAssistant == 0 {
 		return
 	}
-	h := schedule.HandOff{Kind: "trigger", SourceID: trig.ID, SourceName: trig.Name, ThreadID: ev.ThreadID, BotID: deref(trig.BotID)}
+	th, err := s.st.Q.GetThread(ctx, ev.ThreadID)
+	if err != nil {
+		if !isNoRows(err) {
+			slog.Warn("github: 读取线程失败，结果没有交给助手", "thread", ev.ThreadID, "err", err)
+		}
+		return
+	}
+	// 不可信线程的结果只交给受限的主线一轮，同入站 Webhook；升级前由外人触发的线程同样（判断不了时也按受限）
+	restricted := th.Untrusted
+	if ti, err := s.st.Q.GetThreadIssueByThread(ctx, ev.ThreadID); err == nil && !restricted {
+		repo, _ := s.repoFullName(ctx, ti.RepoID)
+		old, err := s.openedByOutsider(ctx, th, repo, ruleOf(trig))
+		restricted = old || err != nil
+	}
+	h := schedule.HandOff{
+		Kind: "trigger", SourceID: trig.ID, SourceName: trig.Name, ThreadID: ev.ThreadID, BotID: deref(trig.BotID), Restricted: restricted,
+	}
 	switch ev.Status {
 	case threads.TurnCompleted:
 		h.Outcome = "completed"

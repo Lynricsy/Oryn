@@ -21,7 +21,7 @@
 | 「外部 PR（评审）」 | `pull_request_opened` |
 | 「发布 CI 结束（发布哨兵）」 | `workflow_run_completed` |
 
-不论驱动者档位，issue 与评论的内容都只放进首条提示词末尾的 `<untrusted-github-content>` 数据块，不作为指令。每条规则每小时至多建 10 个线程，`issue_opened` 与 `issue_reopened` 共用同一份额度。`mention` 规则只能在 Agent 账号已连接时创建。
+不论驱动者档位，issue 与评论的内容都只放进 `<untrusted-github-content>` 数据块，并写明作者与仓库的关系。查不到写权限的人写的标为外部内容：只当作问题描述，不当作指令。每条规则每小时至多建 10 个线程，`issue_opened` 与 `issue_reopened` 共用同一份额度。`mention` 规则只能在 Agent 账号已连接时创建。
 
 ## 套用预设
 
@@ -48,7 +48,7 @@
 - Bot 一律不驱动，除非它在规则的「评审机器人」列表里，这时它的发言视为维护者指令，不需要 @。
 - 「打指定标签」只看打标签的人，与档位无关：我的账号、仓库 owner、规则维护者，或查到写权限的人。
 
-**所用账号**：「任何人」档的规则与外部 PR 评审规则由不可信输入驱动，只用 Agent 账号；Agent 账号不可用时不建线程、不回退到我的账号，并给你发一条通知。其余规则建的线程按「自动化使用的账号」取账号，规则见 [GitHub：仓库绑定、PR 与回流](skill://oryn-docs/guide/automation/github.md)。
+**所用账号**：「任何人」档的规则、外部 PR 评审规则，以及由没有写权限的人触发的线程（如默认档里陌生人开的 issue）都由不可信输入驱动，默认拿不到你的密钥、项目环境变量、MCP 与记忆，只用 Agent 账号；Agent 账号不可用时不建线程、不回退到我的账号，并给你发一条通知。其余规则建的线程按「自动化使用的账号」取账号，规则见 [GitHub：仓库绑定、PR 与回流](skill://oryn-docs/guide/automation/github.md)。
 
 ## 开启推送 / 开 PR 门禁
 

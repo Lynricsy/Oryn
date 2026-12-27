@@ -47,7 +47,7 @@ var restrictedMainTools = map[string]bool{
 // mainRestrictedNote 接在受限主线的系统提示词末尾。
 const mainRestrictedNote = `## Limited turn
 
-This episode handles content that came from outside: findings from web pages, mail or calendar, or results of runs started by an inbound webhook. Only read tools and tell_owner are available: you cannot start threads, send messages, use the computer, browse or change anything. Tell the owner what you found with tell_owner, or say nothing if it is not worth their attention. If they want action they will reply, and the full tools return with their next message.`
+This episode handles content that came from outside: findings from web pages, mail or calendar, or results of runs started by an inbound webhook or by a GitHub event from someone without write access. Only read tools and tell_owner are available: you cannot start threads, send messages, use the computer, browse or change anything. Tell the owner what you found with tell_owner, or say nothing if it is not worth their attention. If they want action they will reply, and the full tools return with their next message.`
 
 // mainRestrict 是一条主线受限一段的状态（s.mu 保护）：want 为真时主线下一次启动取受限的 Profile；inflight 是已投出、回合
 // 还没结束的受限投递（键 = 标签去掉前缀）。每个 Bot 一份（M44）。

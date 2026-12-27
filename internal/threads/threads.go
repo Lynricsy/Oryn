@@ -75,7 +75,7 @@ type CreateParams struct {
 	// Automation 为真表示由全自动入口创建——GitHub 触发、项目级定时、发布哨兵（M14 / M15）：新 orb 的 GitHub 身份由
 	// GitHub.ResolveAutomationSlot 决定（R6），回退到我的账号时把回退提示追加到首条提示词末尾（Q6）。
 	Automation bool
-	// Untrusted 与 Automation 同用：入口由不可信输入驱动（「任何人」档规则、外部 PR 评审，M15 Q6）。身份只用 Agent 账号，
+	// Untrusted 与 Automation 同用：入口由不可信输入驱动（「任何人」档规则、外部 PR 评审、没有写权限的人触发，M15 Q6）。身份只用 Agent 账号，
 	// Agent 槽位不可用时 Create 原样返回 GitHub.ResolveAutomationSlot 的错误，不回退、不建线程。
 	Untrusted bool
 	// InitTx 非 nil 时在写线程行与首批命令的同一事务里执行（SetThreadStartupFrames 之后），threadID 是新线程的 id：
@@ -139,8 +139,8 @@ func (s *Service) githubIdentity(ctx context.Context, p CreateParams) (slot, not
 // CodeGithubAgentRequired 是不可信线程要求 Agent GitHub 账号、而它不可用时的错误码（M38，HTTP 409；与 github 包同名码一致）。
 const CodeGithubAgentRequired = "github_agent_required"
 
-// restrictUntrusted 落实不可信线程的规则（M38 第 3 节，全部在建 orb 之前）：父线程不可信时子线程继承（Untrusted 且
-// Automation）；不可信线程必须全自动、只能新建 orb、不用浏览器 Profile（nil 改成空串，不走项目默认，D6），GitHub
+// restrictUntrusted 落实不可信线程的规则（M38 第 3 节，全部在建 orb 之前）：父线程或它的 orb 不可信时子线程继承（Untrusted 且
+// Automation；旧的 fork 只有 orb 带着标记）；不可信线程必须全自动、只能新建 orb、不用浏览器 Profile（nil 改成空串，不走项目默认，D6），GitHub
 // 未接入时失败关闭（不回落到我的账号）。
 func (s *Service) restrictUntrusted(ctx context.Context, p *CreateParams) error {
 	if p.ParentThreadID != "" && !p.Untrusted {
@@ -148,7 +148,15 @@ func (s *Service) restrictUntrusted(ctx context.Context, p *CreateParams) error 
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
-		if err == nil && parent.Untrusted {
+		tainted := err == nil && parent.Untrusted
+		if err == nil && !tainted && parent.OrbID != nil {
+			o, err := s.st.Q.GetOrb(ctx, *parent.OrbID)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+			tainted = err == nil && o.Untrusted
+		}
+		if tainted {
 			p.Untrusted, p.Automation = true, true
 		}
 	}
@@ -1735,6 +1743,8 @@ func (s *Service) Fork(ctx context.Context, srcID string, entryID *string, env s
 		AgentRole: row.AgentRole, AppendSystemPrompt: row.AppendSystemPrompt, AllowedTools: row.AllowedTools,
 		// M48：fork 继承源线程的 Bot 来源；Bot 线程的 fork 仍是 Bot 线程。静音不继承：fork 是主人开的，没有派出方收回报
 		OriginBotID: row.OriginBotID,
+		// 不可信的副本仍不可信：否则它派生的子线程会按可信建
+		Untrusted: row.Untrusted,
 	}
 	if row.BotOnly == 1 {
 		child.BotOnly = new(int64(1))

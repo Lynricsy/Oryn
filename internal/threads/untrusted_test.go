@@ -169,3 +169,34 @@ func TestTurnSettledQueuedWhileFrozen(t *testing.T) {
 	_, err = f.s.TurnSettled(f.ctx, ids.Thread())
 	assert.ErrorIs(t, err, ErrNotFound)
 }
+
+// 不可信线程的 fork 仍不可信，它派生的子线程因此也是；旧的 fork 行上没有标记、只有 orb 带着，派生时同样认。
+func TestForkKeepsUntrusted(t *testing.T) {
+	src := newFixture(t, Config{}).scene()
+	gh := &recordingAutomation{}
+	src.s.SetGitHub(gh)
+	src.chat("m1", []string{"A"}, nil)
+	_, err := src.st.DB.ExecContext(src.ctx, `UPDATE threads SET untrusted = 1 WHERE id = ?`, src.scope)
+	require.NoError(t, err)
+	fork := src.fork("m1").scope
+	row, err := src.st.Q.GetThread(src.ctx, fork)
+	require.NoError(t, err)
+	assert.True(t, row.Untrusted)
+
+	child := func() bool {
+		th, err := src.s.Create(src.ctx, CreateParams{Prompt: "child", ParentThreadID: fork})
+		require.NoError(t, err)
+		row, err := src.st.Q.GetThread(src.ctx, th.ID)
+		require.NoError(t, err)
+		return row.Untrusted
+	}
+	assert.True(t, child())
+
+	orb := src.orb("ready")
+	_, err = src.st.DB.ExecContext(src.ctx, `UPDATE threads SET untrusted = 0, orb_id = ? WHERE id = ?`, orb, fork)
+	require.NoError(t, err)
+	assert.False(t, child(), "对照：线程与 orb 都可信")
+	_, err = src.st.DB.ExecContext(src.ctx, `UPDATE orbs SET untrusted = 1 WHERE id = ?`, orb)
+	require.NoError(t, err)
+	assert.True(t, child(), "旧的 fork：只有 orb 带着标记")
+}
