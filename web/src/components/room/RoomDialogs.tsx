@@ -3,6 +3,7 @@
  * - `BotPicker`：未归档的 Bot（主 Bot 在前），可搜索（名字、头衔）；勾满 6 个后其余项禁用并提示上限，不足 2 个时提示下限。
  * - `CreateRoomDialog`：选成员 + 房间名（按所选成员的名字自动生成，手动改过之后不再跟随）+ 可选话题；建好后进入房间页。
  * - `RoomMembersDialog`：整体替换已有房间的成员（预选当前的活跃成员）。
+ * - `useRoomActions`：改名与话题、调整成员、归档 / 取消归档（直接做，归档后可撤销），页头与侧栏的菜单共用一份。
  * 对话框在手机宽度下是底部抽屉（`Dialog` 自带）。
  */
 import { type ReactNode, useId, useMemo, useState } from "react";
@@ -16,12 +17,13 @@ import {
 	ROOM_TOPIC_MAX,
 	type Room,
 	useCreateRoom,
-	usePutRoomMembers,
+	useSetRoomArchived,
 	useUpdateRoom,
 } from "../../api/room-queries";
 import { useBackGuard } from "../../lib/back-guard";
 import { roomPath } from "../../lib/bots";
 import { confirmDiscard, sameDraft, useSettle } from "../../lib/dialog-draft";
+import { showToast } from "../../state/toasts";
 import { closeOnCompact } from "../layout/pane-parts";
 import { AssistantAvatar } from "../ui/IdentityAvatar";
 import { Icon } from "../ui/icons";
@@ -30,11 +32,13 @@ import {
 	Checkbox,
 	Dialog,
 	describeError,
+	type MenuItem,
 	TextInput,
 } from "../ui/primitives";
 import { EmptyLine, LoadError } from "../ui/QueryState";
 import { useBotNames } from "./members";
 import { autoRoomName } from "./room-model";
+import { useRoomMembersWrite } from "./room-writes";
 
 export function BotPicker({
 	selected,
@@ -280,7 +284,7 @@ export function RoomMembersDialog({
 	onClose: () => void;
 }): ReactNode {
 	const { t } = useTranslation();
-	const put = usePutRoomMembers(room.id);
+	const write = useRoomMembersWrite(room.id);
 	const current = room.members.filter((m) => m.active).map((m) => m.botId);
 	const [selected, setSelected] = useState<string[] | null>(null);
 	const picked = selected ?? current;
@@ -291,7 +295,7 @@ export function RoomMembersDialog({
 		picked.length >= ROOM_MIN_MEMBERS && picked.length <= ROOM_MAX_MEMBERS;
 	const close = () => {
 		setSelected(null);
-		put.reset();
+		write.reset();
 		onClose();
 	};
 	const settle = useSettle(selected, close);
@@ -306,10 +310,14 @@ export function RoomMembersDialog({
 					<Button onClick={close}>{t("common.cancel")}</Button>
 					<Button
 						variant="primary"
-						busy={put.isPending}
+						busy={write.pending}
 						disabled={!valid || !changed}
 						onClick={() =>
-							put.mutate(picked, { onSuccess: () => settle(selected) })
+							void write.run({ botIds: picked })?.then(
+								() => settle(selected),
+								// 原因由 `write.error` 显示
+								() => undefined,
+							)
 						}
 					>
 						{t("rooms.save")}
@@ -320,9 +328,9 @@ export function RoomMembersDialog({
 			<div className="flex flex-col gap-3">
 				<p className="text-muted text-sm">{t("rooms.membersHint")}</p>
 				<BotPicker selected={picked} onChange={setSelected} />
-				{put.error && (
+				{write.error && write.sent?.removing === undefined && (
 					<p role="alert" className="text-err text-xs">
-						{t("rooms.saveFailed")} · {describeError(put.error, t)}
+						{t("rooms.saveFailed")} · {describeError(write.error, t)}
 					</p>
 				)}
 			</div>
@@ -426,4 +434,82 @@ export function RoomRenameDialog({
 			</form>
 		</Dialog>
 	);
+}
+
+export interface RoomActions {
+	/** 改名与话题、调整成员（归档的房间不能改成员） */
+	edit: MenuItem[];
+	archive: MenuItem;
+	open: (which: "rename" | "members") => void;
+	/** 随页面挂一次 */
+	dialogs: ReactNode;
+}
+
+export function useRoomActions(room: Room): RoomActions {
+	const { t } = useTranslation();
+	const [open, setOpen] = useState<"rename" | "members" | null>(null);
+	const put = useSetRoomArchived(room.id);
+	const changing = useRoomMembersWrite(room.id).pending;
+	const failed = (e: unknown) =>
+		showToast({
+			tone: "err",
+			text: `${t("rooms.saveFailed")} · ${describeError(e, t)}`,
+		});
+	const archived = room.archivedAt !== undefined;
+	// 归档随时能恢复：直接做，给一个撤销；取消归档就是恢复本身
+	const toggleArchive = async () => {
+		try {
+			await put.mutateAsync(!archived);
+		} catch (e) {
+			failed(e);
+			return;
+		}
+		if (archived) return;
+		showToast({
+			text: t("rooms.archivedToast", { name: room.name }),
+			action: {
+				label: t("rooms.undo"),
+				run: () => void put.mutateAsync(false).catch(failed),
+			},
+		});
+	};
+	return {
+		edit: [
+			{
+				key: "rename",
+				icon: "edit",
+				label: t("rooms.rename"),
+				onSelect: () => setOpen("rename"),
+			},
+			{
+				key: "members",
+				icon: "room",
+				label: t("rooms.editMembers"),
+				// 上一次换成员落定之前，这里的名单是旧的
+				disabled: archived || changing,
+				onSelect: () => setOpen("members"),
+			},
+		],
+		archive: {
+			key: "archive",
+			icon: "archive",
+			label: archived ? t("rooms.unarchive") : t("rooms.archive"),
+			onSelect: () => void toggleArchive(),
+		},
+		open: setOpen,
+		dialogs: (
+			<>
+				<RoomRenameDialog
+					room={room}
+					open={open === "rename"}
+					onClose={() => setOpen(null)}
+				/>
+				<RoomMembersDialog
+					room={room}
+					open={open === "members"}
+					onClose={() => setOpen(null)}
+				/>
+			</>
+		),
+	};
 }

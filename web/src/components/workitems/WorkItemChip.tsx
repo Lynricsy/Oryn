@@ -8,15 +8,15 @@ import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import { useWorkItem } from "../../api/workitem-queries";
-import type { TileTone } from "../assistant/side-parts";
 import { CardGlyph } from "../layout/pane-parts";
+import type { RailTone } from "../rail/parts";
 import { LINK_CHIP } from "../transcript/ActivityLine";
 import { Icon } from "../ui/icons";
 import { useWorkItemLink } from "./item-link";
 import { itemStatusTile, linkSummary, staleDays } from "./work-item-view";
 
 /** 状态图标的着色（同右栏图标块的色调，只给字形上色）。 */
-const TONE_TEXT: Record<TileTone, string> = {
+const TONE_TEXT: Record<RailTone, string> = {
 	neutral: "text-muted",
 	accent: "text-accent-ink",
 	warn: "text-warn-ink",

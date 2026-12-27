@@ -89,12 +89,8 @@ describe("BotBranchHeader", () => {
 		expect(screen.getByTestId("branch-meta")).toHaveTextContent("出错了");
 	});
 
-	it("主线有等你的事：头像钮带点；点头像钮回到这个 Bot 的主线", async () => {
-		stubAttention(2);
+	it("点头像钮回到这个 Bot 的主线", () => {
 		mount({});
-		await waitFor(() =>
-			expect(screen.getByTestId("branch-main-dot")).toBeTruthy(),
-		);
 		fireEvent.click(screen.getByTestId("branch-main"));
 		expect(screen.getByText("主线页")).toBeTruthy();
 	});
@@ -102,10 +98,9 @@ describe("BotBranchHeader", () => {
 	it("标题菜单的「回到主线」写出等你的件数，选中后回到主线", async () => {
 		stubAttention(2);
 		mount({});
-		await waitFor(() => screen.getByTestId("branch-main-dot"));
 		fireEvent.click(screen.getByTestId("branch-title"));
 		const row = await screen.findByRole("menuitem", { name: /的主线/ });
-		expect(row).toHaveTextContent("2 件等你");
+		await waitFor(() => expect(row).toHaveTextContent("2 件等你"));
 		fireEvent.click(row);
 		expect(screen.getByText("主线页")).toBeTruthy();
 	});
