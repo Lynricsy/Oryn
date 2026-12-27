@@ -14,10 +14,7 @@ import {
 	useOwnerMemoryFacts,
 	useSetOwnerMemoryFactState,
 } from "../../../../api/owner-memory-queries";
-import {
-	EmptyPanel,
-	GroupNote,
-} from "../../../../components/settings/agent-config-ui";
+import { EmptyPanel } from "../../../../components/settings/agent-config-ui";
 import { Badge } from "../../../../components/ui/data";
 import {
 	Button,
@@ -51,7 +48,11 @@ export function OwnerFactsCard({ enabled }: { enabled: boolean }): ReactNode {
 	);
 	const items = q.data?.items ?? [];
 	return (
-		<Group id="owner-facts" title={t("memoryPage.owner.facts.title")}>
+		<Group
+			id="owner-facts"
+			title={t("memoryPage.owner.facts.title")}
+			tip={t("memoryPage.owner.facts.hint")}
+		>
 			<div className="flex flex-wrap gap-2">
 				<Select<OwnerMemoryFactType | "all">
 					aria-label={t("memoryPage.owner.facts.type")}
@@ -140,7 +141,6 @@ export function OwnerFactsCard({ enabled }: { enabled: boolean }): ReactNode {
 					onOffset={setOffset}
 				/>
 			)}
-			<GroupNote>{t("memoryPage.owner.facts.hint")}</GroupNote>
 		</Group>
 	);
 }

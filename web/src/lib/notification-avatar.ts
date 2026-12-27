@@ -162,6 +162,22 @@ function cachedImagePng(src: string): Promise<string | null> {
 	);
 }
 
+/** 图片的摘要与通知带的一致（算法同服务端 `internal/notify` 的 avatarDigest）；通知没带摘要时算一致。 */
+async function isAvatarOf(
+	image: string,
+	hash: string | undefined,
+): Promise<boolean> {
+	if (!hash) return true;
+	const sum = await crypto.subtle.digest(
+		"SHA-256",
+		new TextEncoder().encode(`image\0${image}`),
+	);
+	const hex = [...new Uint8Array(sum, 0, 4)]
+		.map((b) => b.toString(16).padStart(2, "0"))
+		.join("");
+	return hash === hex;
+}
+
 /**
  * 移动端（android / ios）按需补齐预栅格化 PNG（全局助手自定义图片或 Nerd Font 字形）。
  * 不需要异步栅格化时同步返回原对象，保证绝大多数场景无微任务延迟。
@@ -173,10 +189,12 @@ export function prepareNotificationAvatar(
 	if (platform !== "android" && platform !== "ios") return avatar;
 	if (avatar.kind === "assistant") {
 		const cached = getCachedAssistantAvatar();
-		if (cached?.avatarImage) {
-			return cachedImagePng(cached.avatarImage).then((png) =>
-				png ? { ...avatar, image: png } : avatar,
-			);
+		// 缓存的是主 Bot 的图片：通知带着自己的字形，或摘要对不上（别的 Bot 的头像）时不借用
+		const image = avatar.icon ? undefined : cached?.avatarImage;
+		if (image) {
+			return isAvatarOf(image, avatar.hash)
+				.then((own) => (own ? cachedImagePng(image) : null))
+				.then((png) => (png ? { ...avatar, image: png } : avatar));
 		}
 		if (avatar.icon && isNerdGlyph(avatar.icon)) {
 			return cachedNerdPng(

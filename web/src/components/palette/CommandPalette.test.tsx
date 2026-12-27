@@ -318,7 +318,7 @@ describe("CommandPalette", () => {
 		const failed = async () => {
 			const group = await screen.findByRole("group", { name: "对话内容" });
 			const alert = await within(group).findByRole("alert");
-			expect(alert).toHaveTextContent("没能读取这部分内容");
+			expect(alert).toHaveTextContent("没能读取，请重试");
 			return within(alert).getByRole("button", { name: "重试" });
 		};
 

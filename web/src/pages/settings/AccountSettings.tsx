@@ -54,7 +54,6 @@ function ConnectionGroup() {
 					<GroupRow
 						icon="signOut"
 						title={t("account.session")}
-						meta={t("account.sessionHint")}
 						trailing={
 							<Button
 								size="sm"

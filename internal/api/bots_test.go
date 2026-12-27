@@ -161,7 +161,7 @@ func TestBotsAPIPerBot(t *testing.T) {
 	r = e.do("PUT", "/api/v1/bots/bot_primary/identity", c, map[string]any{"title": "Chief"})
 	require.Equal(t, 200, r.status, string(r.body))
 	r = e.do("GET", "/api/v1/settings/assistant-identity", c, nil)
-	assert.JSONEq(t, `{"title":"Chief"}`, string(r.body), "旧路径与 bots/bot_primary 等价")
+	assert.JSONEq(t, `{"title":"Chief"}`, ownIdentity(t, r.body), "旧路径与 bots/bot_primary 等价")
 
 	// 备忘
 	r = e.do("PUT", "/api/v1/bots/"+ada+"/notes", c, map[string]any{"text": "ada notes"})

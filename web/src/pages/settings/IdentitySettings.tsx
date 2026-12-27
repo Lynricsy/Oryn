@@ -47,7 +47,7 @@ import {
 	GroupRow,
 } from "../../components/ui/workbench";
 import { runeCount } from "../../lib/artifacts/editable";
-import { PRIMARY_BOT_ID } from "../../lib/bots";
+import { PRIMARY_BOT_ID, PRIMARY_CHARACTER } from "../../lib/bots";
 import { clearSent, useMounted } from "../../lib/dialog-draft";
 import { isImeKeyEvent } from "../../lib/ime";
 import { holdsOnUnload, useUnsaved } from "../../lib/leave-page";
@@ -345,25 +345,22 @@ function MultilineField({
 	);
 }
 
-/** 面板顶部：大头像 + 头像种类 + 一句说明（+ 右侧附加，如底栏预览）。 */
+/** 面板顶部：大头像 + 头像种类（+ 右侧附加，如底栏预览）。 */
 function AvatarHead({
 	avatar,
 	kind,
-	hint,
 	aside,
 }: {
 	avatar: ReactNode;
 	kind: ReactNode;
-	hint?: string;
 	aside?: ReactNode;
 }): ReactNode {
 	return (
 		<div className="flex flex-wrap items-center gap-3">
 			{avatar}
-			<div className="flex min-w-40 flex-1 flex-col gap-0.5">
-				<p className="truncate font-[550] text-fg text-sm">{kind}</p>
-				{hint && <p className="text-xs text-muted leading-normal">{hint}</p>}
-			</div>
+			<p className="min-w-40 flex-1 truncate font-[550] text-fg text-sm">
+				{kind}
+			</p>
 			{aside}
 		</div>
 	);
@@ -390,7 +387,6 @@ export function AgentIdentityCard(): ReactNode {
 								unset={t("appearance.avatarKind.default")}
 							/>
 						}
-						hint={t("identity.agentHint")}
 					/>
 					<LineField
 						label={t("identity.name")}
@@ -477,11 +473,15 @@ export function BotIdentityCard({ botId }: { botId: string }): ReactNode {
 					/>
 					<AvatarEditor
 						characters
+						defaultCharacter={primary ? PRIMARY_CHARACTER : undefined}
 						value={cur}
 						busy={save.busy || own.isPending}
 						resetLabel={t("appearance.avatarReset")}
 						onChange={async (avatar) => {
 							const before = cur ?? {};
+							// 主 Bot 恢复默认后，读出来的是缺省角色
+							const face =
+								faceOf(avatar) ?? (primary ? PRIMARY_CHARACTER : undefined);
 							const ok = await save.write({ avatar });
 							if (ok)
 								showToast({
@@ -493,7 +493,7 @@ export function BotIdentityCard({ botId }: { botId: string }): ReactNode {
 											let replaced = false;
 											void save
 												.write({ avatar: before }, (latest) => {
-													replaced = faceOf(latest) !== faceOf(avatar);
+													replaced = faceOf(latest) !== face;
 													return !replaced;
 												})
 												.then((done) => {
@@ -569,7 +569,6 @@ export function NewThreadTargetCard(): ReactNode {
 									{t(`identity.newThreadTargets.${v}`)}
 								</label>
 							}
-							meta={t(`identity.newThreadTargets.${v}Hint`)}
 							trailing={
 								<Radio
 									id={`${base}-${v}`}
@@ -586,9 +585,6 @@ export function NewThreadTargetCard(): ReactNode {
 						/>
 					))}
 				</GroupList>
-				<p className="px-1.5 text-xs text-muted leading-normal">
-					{t("identity.newThreadHint")}
-				</p>
 				<LoadError query={q} />
 				<ErrorText error={save.error} />
 			</div>
@@ -617,7 +613,6 @@ export function UserAvatarCard(): ReactNode {
 								unset={t("appearance.userAvatarDefault")}
 							/>
 						}
-						hint={t("appearance.userAvatarHint")}
 					/>
 					<AvatarEditor
 						value={q.data}
