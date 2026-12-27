@@ -1,0 +1,331 @@
+import { act, cleanup, render } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { CharacterAvatar } from "../CharacterAvatar";
+import { CharacterStage } from "../CharacterStage";
+import type { CharacterAction } from "../format";
+import type { LayeredPack, LayerPart } from "./format";
+import { Puppet } from "./puppet";
+import { paintScene } from "./scene";
+import { Strain } from "./strain";
+
+const PNG = "data:image/png;base64,AAAA";
+const at = (x: number, y: number, w: number, h: number): LayerPart => ({
+	box: [x, y, w, h],
+	img: PNG,
+});
+const arm = (x: number, over: Partial<LayerPart> = {}): LayerPart => ({
+	...at(x - 20, 150, 40, 70),
+	pivot: [x, 160],
+	tip: [x, 206],
+	angle: 90,
+	...over,
+});
+/** 只有必须的部件；身体画到 `bottom`。 */
+const pack = (
+	parts: Record<string, LayerPart> = {},
+	bottom = 226,
+): LayeredPack => ({
+	v: 2,
+	name: "测试",
+	rig: {
+		neck: [170, 140],
+		face: [170, 96],
+		eyes: [
+			[148, 112],
+			[192, 112],
+		],
+		brows: [
+			[148, 84],
+			[192, 84],
+		],
+		mouth: [170, 120],
+	},
+	order: [
+		"body",
+		"@armsBack",
+		"face",
+		"@mouth",
+		"@eyes",
+		"@brows",
+		"tail",
+		"hair",
+		"@laptop",
+		"@armsFront",
+	],
+	parts: {
+		body: at(120, 130, 100, bottom - 130),
+		face: { ...at(110, 40, 120, 100), on: "head" },
+		tail: {
+			...at(220, 120, 40, 90),
+			bend: { from: [220, 200], to: [250, 120], drive: "tail", lift: -0.4 },
+		},
+		hair: {
+			...at(110, 30, 120, 90),
+			on: "head",
+			sheet: { y: [50, 120], soft: 0.9 },
+		},
+		"armL:rest": arm(130),
+		"armR:rest": arm(210),
+		"mouth:rest": at(162, 117, 16, 6),
+		...Object.fromEntries(
+			[0, 1].flatMap((i) => [
+				[`eye${i}:white`, at(136 + i * 44, 92, 24, 22)],
+				[`eye${i}:iris`, at(140 + i * 44, 92, 18, 20)],
+				[`eye${i}:lash`, at(134 + i * 44, 88, 28, 26)],
+				[`eye${i}:closed`, at(136 + i * 44, 104, 24, 8)],
+				[`brow${i}`, at(140 + i * 44, 80, 16, 6)],
+			]),
+		),
+		...parts,
+	},
+	avatar: { small: `${PNG}small`, head: `${PNG}head` },
+});
+const ACTIONS: CharacterAction[] = [
+	"idle",
+	"run",
+	"wait",
+	"err",
+	"done",
+	"think",
+	"read",
+	"edit",
+	"shell",
+	"web",
+	"call",
+	"stretch",
+	"sip",
+	"yawn",
+	"sleep",
+	"poke",
+];
+/** 这一刻画了哪些部件，每个的四角在哪。 */
+function sceneOf(puppet: Puppet): Map<string, number[]> {
+	const drawn = new Map<string, number[]>();
+	paintScene(puppet, (id, warp, quad) => {
+		const [x, y, w, h] = puppet.pack.parts[id]?.box ?? [0, 0, 10, 10];
+		drawn.set(id, [
+			...warp(x, y),
+			...warp(x + w, y + h),
+			...(quad?.within?.uv(x, y) ?? []),
+			quad?.alpha ?? 1,
+		]);
+	});
+	return drawn;
+}
+
+afterEach(() => {
+	cleanup();
+	vi.unstubAllGlobals();
+	vi.restoreAllMocks();
+	delete document.documentElement.dataset.motion;
+});
+
+describe("图层角色的画面", () => {
+	it("只有必须的部件时，每个动作的每一刻都画得出来，也不会少了手臂和眼睛", () => {
+		for (const action of ACTIONS) {
+			const puppet = new Puppet(pack(), 2.4);
+			puppet.go(action);
+			for (let t = 0; t < 6000; t += 150) {
+				puppet.run(150);
+				const drawn = sceneOf(puppet);
+				expect(
+					[...drawn.values()].flat().every(Number.isFinite),
+					`${action} ${t}`,
+				).toBe(true);
+				const has = (...ids: string[]) => ids.some((id) => drawn.has(id));
+				expect(has("armL:rest"), `${action} ${t}`).toBe(true);
+				expect(has("armR:rest"), `${action} ${t}`).toBe(true);
+				expect(has("eye0:white", "eye0:closed"), `${action} ${t}`).toBe(true);
+			}
+		}
+	});
+
+	it("跳起来时身体底边不离开台面；画得够长才跳得高", () => {
+		const highest = (bottom: number) => {
+			const puppet = new Puppet(pack({}, bottom), 2.4);
+			puppet.go("done");
+			let min = Number.POSITIVE_INFINITY;
+			for (let t = 0; t < 3000; t += 16) {
+				puppet.run(16);
+				min = Math.min(min, sceneOf(puppet).get("body")?.[3] ?? 0);
+			}
+			return min;
+		};
+		// 台面在 206
+		expect(highest(209)).toBeGreaterThanOrEqual(206);
+		expect(highest(206)).toBeGreaterThanOrEqual(205.9);
+		const long = new Puppet(pack(), 2.4);
+		long.go("done");
+		let jump = 0;
+		for (let t = 0; t < 3000; t += 16) {
+			long.run(16);
+			jump = Math.min(jump, long.value("jump"));
+		}
+		expect(jump).toBeLessThan(-8);
+	});
+
+	it("双手合画的姿势只画一次，替掉两只单独的手臂", () => {
+		const puppet = new Puppet(
+			pack({
+				"arms:cover": {
+					...at(100, 120, 140, 70),
+					front: true,
+					pivot: [170, 190],
+					tip: [170, 130],
+				},
+			}),
+			2.4,
+		);
+		puppet.go("err");
+		puppet.run(1500);
+		let times = 0;
+		const ids: string[] = [];
+		paintScene(puppet, (id) => {
+			ids.push(id);
+			if (id === "arms:cover") times++;
+		});
+		expect(times).toBe(1);
+		expect(ids).not.toContain("armL:rest");
+	});
+});
+
+describe("捧着杯子喝茶", () => {
+	it("手和杯子抬起来，不被拉长；肩膀留在原处", () => {
+		const cup = {
+			...at(95, 155, 150, 50),
+			front: true,
+			pivot: [170, 200],
+			tip: [170, 160],
+			rise: 1.7,
+		} as const;
+		const spread = (t: number) => {
+			const puppet = new Puppet(pack({ "arms:hold": cup }), 2.4);
+			puppet.go("sip");
+			puppet.run(t);
+			const y: Record<string, number> = {};
+			paintScene(puppet, (id, warp) => {
+				if (id !== "arms:hold") return;
+				y.top = warp(170, 160)[1];
+				y.bottom = warp(170, 195)[1];
+				y.shoulder = warp(95, 175)[1];
+			});
+			return y;
+		};
+		const low = spread(1300);
+		const high = spread(2700);
+		expect((low.top ?? 0) - (high.top ?? 0)).toBeGreaterThan(25);
+		expect((high.bottom ?? 0) - (high.top ?? 0)).toBeCloseTo(35, 0);
+		expect(Math.abs((low.shoulder ?? 0) - (high.shoulder ?? 0))).toBeLessThan(
+			3,
+		);
+	});
+});
+
+describe("静止的姿势", () => {
+	it("睁着眼的姿势不会停在眨眼的半道上", () => {
+		for (const action of ACTIONS) {
+			const puppet = Puppet.still(pack(), action);
+			if (puppet.eye === "open") expect(puppet.value("lids"), action).toBe(1);
+		}
+	});
+});
+
+describe("带不带得动", () => {
+	const feed = (s: Strain, ms: number, took: number, spent = 1) => {
+		const wanted = s.level ? 64 : 32;
+		for (let t = 0; t < ms; t += took) s.add(spent, wanted, took, 1);
+	};
+	it("刚打开时卡三秒不降；一直慢先减半再停住", () => {
+		const s = new Strain();
+		feed(s, 3_000, 200);
+		feed(s, 3_000, 32);
+		expect(s.level).toBe(0);
+		feed(s, 5_000, 200);
+		expect(s.level).toBe(1);
+		feed(s, 10_000, 200);
+		expect(s.level).toBe(2);
+	});
+	it("减半后缓过来了就恢复", () => {
+		const s = new Strain();
+		feed(s, 5_000, 200);
+		feed(s, 12_000, 64);
+		expect(s.level).toBe(0);
+	});
+	it("帧没晚到但每帧画得太久，也算吃力", () => {
+		const s = new Strain();
+		feed(s, 5_000, 32, 20);
+		expect(s.level).toBe(1);
+	});
+});
+
+describe("图层角色的组件", () => {
+	let load: () => Promise<void>;
+	const drawImage = vi.fn();
+	beforeEach(() => {
+		load = () => Promise.resolve();
+		drawImage.mockClear();
+		vi.stubGlobal(
+			"Image",
+			class {
+				src = "";
+				naturalWidth = 10;
+				naturalHeight = 10;
+				decode() {
+					return load();
+				}
+			},
+		);
+		vi.stubGlobal("requestAnimationFrame", () => 1);
+		const context = new Proxy(
+			{ drawImage },
+			{ get: (o, k) => (k in o ? o[k as "drawImage"] : () => {}) },
+		);
+		vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(((
+			kind: string,
+		) => (kind === "2d" ? context : null)) as never);
+		document.documentElement.dataset.motion = "full";
+	});
+	const settle = () => act(() => new Promise((r) => setTimeout(r, 0)));
+
+	it("没有 WebGL 时停在姿势上：换状态会重画，平时不动", async () => {
+		const p = pack();
+		const { rerender } = render(<CharacterStage character={p} fallback="退" />);
+		await settle();
+		expect(drawImage).toHaveBeenCalled();
+		const idle = drawImage.mock.calls.length;
+		await settle();
+		expect(drawImage.mock.calls.length).toBe(idle);
+		rerender(<CharacterStage character={p} state="err" fallback="退" />);
+		expect(drawImage.mock.calls.length).toBeGreaterThan(idle);
+		expect(document.body.textContent).toBe("");
+	});
+
+	it("图片取不到，或不是本包内的，换成外面给的头像", async () => {
+		load = () => Promise.reject(new Error("坏图"));
+		render(<CharacterStage character={pack()} fallback="退" />);
+		await settle();
+		expect(document.body.textContent).toBe("退");
+		cleanup();
+		load = () => Promise.resolve();
+		const outside = { ...at(0, 0, 9, 9), img: "https://example.com/a.webp" };
+		render(
+			<CharacterStage character={pack({ face: outside })} fallback="退" />,
+		);
+		await settle();
+		expect(document.body.textContent).toBe("退");
+	});
+
+	it("小头像 32 像素以内用图标，再大用头部特写，缺一个用另一个", () => {
+		const src = (size: number, avatar: LayeredPack["avatar"]) => {
+			const { container } = render(
+				<CharacterAvatar character={{ ...pack(), avatar }} size={size} />,
+			);
+			return container.querySelector("img")?.getAttribute("src");
+		};
+		const both = { small: "s", head: "h" };
+		expect(src(24, both)).toBe("s");
+		expect(src(48, both)).toBe("h");
+		expect(src(24, { head: "h" })).toBe("h");
+		expect(src(48, { small: "s" })).toBe("s");
+	});
+});

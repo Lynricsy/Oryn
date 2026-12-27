@@ -1,8 +1,8 @@
 /** 小头像里的角色：只有头，不动。 */
 import { type ReactNode, useId } from "react";
-import { avatarSvg } from "./avatar";
+import { avatarSvg, EDGE_MAX } from "./avatar";
 import { characterOf } from "./builtin";
-import type { CharacterPack, CharacterState } from "./format";
+import { type Character, type CharacterState, SMALL_AVATAR } from "./format";
 
 export function CharacterAvatar({
 	character,
@@ -11,7 +11,7 @@ export function CharacterAvatar({
 	round = true,
 }: {
 	/** 自带角色的 id，或一个角色包。 */
-	character: string | CharacterPack;
+	character: string | Character;
 	size: number;
 	mood?: CharacterState;
 	/** 不裁成圆形：外面已经有方形的框。 */
@@ -20,12 +20,32 @@ export function CharacterAvatar({
 	const id = useId().replace(/\W/g, "");
 	const pack = characterOf(character);
 	if (!pack) return null;
+	const shell = {
+		"aria-hidden": true,
+		"data-testid": "character-avatar",
+		className: `block shrink-0 overflow-hidden bg-accent-soft ${round ? "rounded-full" : ""}`,
+		style: { width: size, height: size },
+	} as const;
+	if (pack.v === 2) {
+		// 图层角色的小头像是现成的图片，表情不变
+		const { small, head } = pack.avatar ?? {};
+		const src = size <= SMALL_AVATAR ? (small ?? head) : (head ?? small);
+		return (
+			<span {...shell}>
+				{src && (
+					<img
+						src={src}
+						alt=""
+						draggable={false}
+						className={`block size-full ${size <= EDGE_MAX ? "ch-edge-img" : ""}`}
+					/>
+				)}
+			</span>
+		);
+	}
 	return (
 		<span
-			aria-hidden
-			data-testid="character-avatar"
-			className={`block shrink-0 overflow-hidden bg-accent-soft ${round ? "rounded-full" : ""}`}
-			style={{ width: size, height: size }}
+			{...shell}
 			// biome-ignore lint/security/noDangerouslySetInnerHtml: 角色包在保存时由服务端按白名单重写过，自带角色是代码里的常量
 			dangerouslySetInnerHTML={{ __html: avatarSvg(pack, size, mood, id) }}
 		/>
