@@ -21,6 +21,7 @@ import {
 	OTHER_KEY,
 	shortModelLabels,
 	tokensOf,
+	unpricedKey,
 } from "./format";
 import { useStatsSize } from "./size";
 import {
@@ -180,12 +181,14 @@ export function UsageTab({
 
 	const [hot, setHot] = useState<string | null>(null);
 	const total = totalQ.data;
-	// 用的全是没有标价的模型时按花费看只有一片 $0，改按 token 看
-	const noPrice =
-		total !== undefined &&
-		total.total.costUsd === 0 &&
-		tokensOf(total.total) > 0;
-	const metric = noPrice && params.metric === "cost" ? "tokens" : params.metric;
+	// 用的全是没有标价的模型时按花费看只有一片 $0，改按 token 看；连 token 也没有时按请求看
+	const noPrice = total && unpricedKey([total.total]);
+	const metric =
+		!noPrice || params.metric !== "cost"
+			? params.metric
+			: tokensOf(total.total) > 0
+				? "tokens"
+				: "requests";
 	const main = mainQ.data;
 	// 刚换分组、新数据还没到时留着的是上一个分组的数：名字、颜色和点开后的筛选都按数据自己的分组算
 	const by = (main?.groupBy ?? params.by) as ByKey;
@@ -337,6 +340,7 @@ export function UsageTab({
 										names={names}
 										format={(v) => formatMetric(metric, v)}
 										formatAxis={(v) => axisMetric(metric, v)}
+										whole={metric !== "cost"}
 										grain={w.grain}
 										to={w.to}
 										now={now}

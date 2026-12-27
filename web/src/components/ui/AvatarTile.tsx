@@ -4,8 +4,8 @@
  */
 import type { CSSProperties, ReactNode } from "react";
 import type { Schemas } from "../../api/client";
-import { characterOf } from "../character/builtin";
 import { CharacterAvatar } from "../character/CharacterAvatar";
+import { mayHaveCharacter } from "../character/LibraryCharacter";
 
 /** 头像：上传的图片、选的字形，或（只有 Bot 有）一个角色。有角色时图片是它的静态小头像。 */
 export type Avatar = Schemas["AvatarIdentity"] & { avatarCharacter?: string };
@@ -44,7 +44,7 @@ export function AvatarTile({
 }): ReactNode {
 	const box: CSSProperties = { width: size, height: size };
 	// 不认识的角色（服务端比网页新）用它的静态小头像
-	if (identity?.avatarCharacter && characterOf(identity.avatarCharacter))
+	if (identity?.avatarCharacter && mayHaveCharacter(identity.avatarCharacter))
 		return (
 			<span
 				aria-hidden
@@ -58,6 +58,15 @@ export function AvatarTile({
 					character={identity.avatarCharacter}
 					size={size}
 					round={false}
+					fallback={
+						identity.avatarImage && (
+							<img
+								src={identity.avatarImage}
+								alt=""
+								className="size-full object-cover"
+							/>
+						)
+					}
 				/>
 			</span>
 		);

@@ -500,7 +500,6 @@ export default function SubagentsPage(): ReactNode {
 						})}
 					</GroupList>
 				)}
-				<GroupNote>{t("agentPages.subagents.customHint")}</GroupNote>
 			</Group>
 			{orphans.length > 0 && (
 				<Group title={t("agentPages.subagents.orphansTitle")}>

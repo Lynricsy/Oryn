@@ -4060,6 +4060,121 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/characters": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 自己做的角色（不含自带的 6 个），按创建顺序；`deleted=true` 只列「最近删除」里的 */
+        get: operations["listCharacters"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/characters/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["CharacterIdPath"];
+            };
+            cookie?: never;
+        };
+        /** 一个角色和它现在用的角色包（不存在 → 404 `not_found`；「最近删除」里的也能取） */
+        get: operations["getCharacter"];
+        put?: never;
+        post?: never;
+        /** 移到「最近删除」（保留 30 天）；正在用它的 Bot 换成默认头像 */
+        delete: operations["deleteCharacter"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/characters/{id}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["CharacterIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 从「最近删除」恢复；删除时在用它、之后没有另选头像的 Bot 重新用上 */
+        post: operations["restoreCharacter"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/characters/{id}/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["CharacterIdPath"];
+            };
+            cookie?: never;
+        };
+        /** 角色的每一版，从新到旧 */
+        get: operations["listCharacterVersions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/characters/{id}/versions/{version}/use": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["CharacterIdPath"];
+                version: number;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 换到某一版；正在用它的 Bot 一起换。没有这一版、或角色已删除 → 404 `not_found` */
+        post: operations["useCharacterVersion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/characters/{id}/files/{sha256}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["CharacterIdPath"];
+                sha256: components["schemas"]["Sha256"];
+            };
+            cookie?: never;
+        };
+        /** 角色包里的一张图片（png / webp），内容寻址，可长期缓存 */
+        get: operations["getCharacterFile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/favicon": {
         parameters: {
             query?: never;
@@ -8073,6 +8188,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/rooms/{id}/members/{botId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 房间 id（`room_<ULID>`）或 8 位短 id */
+                id: components["parameters"]["RoomIdPath"];
+                botId: components["schemas"]["BotId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * 改一个成员的「自动回复」
+         * @description 从下一行发言起生效，已经叫醒的回合照常跑完。已归档的房间 → 409 `room_archived`；房间不存在，或它不是在场的成员 →
+         *     404 `not_found`。有变化时广播 `rooms.changed`。
+         */
+        patch: operations["updateRoomMember"];
+        trace?: never;
+    };
     "/api/v1/rooms/{id}/messages": {
         parameters: {
             query?: never;
@@ -11894,6 +12034,51 @@ export interface components {
         ProviderId: string;
         /** @description `dev_<ulid>` */
         DeviceId: string;
+        CharacterId: string;
+        CharacterAvatar: {
+            /** @description 头部特写的地址 */
+            head: string;
+            /** @description 单独画的小图标的地址，32 像素以内用；省略 = 用头部特写 */
+            small?: string;
+        };
+        CharacterInfo: {
+            id: components["schemas"]["CharacterId"];
+            name: string;
+            about?: string;
+            avatar: components["schemas"]["CharacterAvatar"];
+            /**
+             * Format: int64
+             * @description 现在用的那一版
+             */
+            version: number;
+            /** @description 正在用它当头像的 Bot */
+            wornBy: components["schemas"]["BotId"][];
+            createdAt: components["schemas"]["TimestampMs"];
+            updatedAt: components["schemas"]["TimestampMs"];
+            /** @description 移到「最近删除」的时刻；省略 = 没删 */
+            deletedAt?: components["schemas"]["TimestampMs"];
+            /** @description 永久删除的时刻；只在 `deletedAt` 有值时给 */
+            purgeAt?: components["schemas"]["TimestampMs"];
+        };
+        CharacterDetail: {
+            character: components["schemas"]["CharacterInfo"];
+            /** @description 角色包（格式第 2 版，见 docs/design/character.md），图片字段已换成取图地址 */
+            pack: {
+                [key: string]: unknown;
+            };
+        };
+        CharacterList: {
+            characters: components["schemas"]["CharacterInfo"][];
+        };
+        CharacterVersion: {
+            /** Format: int64 */
+            version: number;
+            avatar: components["schemas"]["CharacterAvatar"];
+            createdAt: components["schemas"]["TimestampMs"];
+        };
+        CharacterVersionList: {
+            versions: components["schemas"]["CharacterVersion"][];
+        };
         /** @description `bot_<ULID>`；迁移出来的主 Bot 为 `bot_primary` */
         BotId: string;
         /** @description `room_<ULID>`（M46 房间） */
@@ -14058,7 +14243,7 @@ export interface components {
             /** @description `data:image/(png|webp|jpeg);base64,...`，前端先缩到 128×128；整串 ≤ 128KiB；空串等同省略 */
             avatarImage?: string;
             /**
-             * @description 会动的角色头像的 id（现有 `fox`、`redfox`、`owl`、`snowowl`、`cat`、`blackcat`）；与 `avatarIcon` 互斥，不认识的 id → 400。
+             * @description 会动的角色头像的 id（自带的 `fox`、`redfox`、`owl`、`snowowl`、`cat`、`blackcat`，或自己做的 `chr_…`）；与 `avatarIcon` 互斥，不存在或已删除的 id → 400 `character_gone`。
              *     给了它时忽略 `avatarImage`，服务端换成这个角色的静态小头像。空串等同省略
              */
             avatarCharacter?: string;
@@ -16530,7 +16715,7 @@ export interface components {
             /** @description `data:image/(png|webp|jpeg);base64,...`；空串等同省略 */
             avatarImage?: string;
             /**
-             * @description 会动的角色头像的 id（现有 `fox`、`redfox`、`owl`、`snowowl`、`cat`、`blackcat`）；与 `avatarIcon` 互斥，不认识的 id → 400。
+             * @description 会动的角色头像的 id（自带的 `fox`、`redfox`、`owl`、`snowowl`、`cat`、`blackcat`，或自己做的 `chr_…`）；与 `avatarIcon` 互斥，不存在或已删除的 id → 400 `character_gone`。
              *     给了它时忽略 `avatarImage`，服务端换成这个角色的静态小头像。空串等同省略
              */
             avatarCharacter?: string;
@@ -16823,6 +17008,11 @@ export interface components {
             inactiveReason?: "removed" | "bot_archived";
             /** @description 正在跑本房间的回合 */
             working: boolean;
+            /** @description 没有点名时要不要考虑叫它回应；关掉后只有 `@` 它、`@所有人` 或回复它的帖才叫醒它。新成员为 true */
+            autoReply: boolean;
+        };
+        RoomMemberUpdate: {
+            autoReply: boolean;
         };
         RoomList: {
             /** @description 最近活跃的在前 */
@@ -18536,6 +18726,8 @@ export interface components {
              * @description 这一轮的正文字数，过程与工具调用不算；每条消息最多算 6000
              */
             chars: number;
+            /** @description 这一轮用改文件的工具改过文件（命令行里改的看不出来） */
+            edited: boolean;
             /**
              * @description 这一轮没做完：最后一条回复是出错或被停下的
              * @enum {string}
@@ -20420,6 +20612,11 @@ export interface components {
              * @description 仅 `groupBy=model`：窗口内花费为 0 的模型的 token 数（目录里没有标价，或标价就是 0）
              */
             unpricedTokens?: number;
+            /**
+             * Format: int64
+             * @description 仅 `groupBy=model`：窗口内花费与 token 都为 0 的模型里没有报错的请求数（如按张收费、接口又不返回价格的出图）
+             */
+            unpricedRequests?: number;
         };
         /** @description 比较段里与顶层 `groups` 相同的分组；没有用量的为全零。有分组不在其中时末尾有一项 `__other__` */
         UsagePrevious: {
@@ -25049,6 +25246,7 @@ export interface components {
         OrbScreenQuery: components["schemas"]["OrbScreenId"];
         AttachmentIdPath: components["schemas"]["AttachmentId"];
         AssistantFileIdPath: components["schemas"]["AssistantFileId"];
+        CharacterIdPath: components["schemas"]["CharacterId"];
         ArtifactIdPath: components["schemas"]["ArtifactId"];
         ArtifactOfficeSessionIdPath: components["schemas"]["ArtifactOfficeSessionId"];
         ArtifactVersionPath: number;
@@ -30818,6 +31016,169 @@ export interface operations {
                 };
                 content: {
                     "*/*": string;
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listCharacters: {
+        parameters: {
+            query?: {
+                deleted?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 角色 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CharacterList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getCharacter: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["CharacterIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 角色 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CharacterDetail"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteCharacter: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["CharacterIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 移走后的角色 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CharacterInfo"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    restoreCharacter: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["CharacterIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 恢复后的角色 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CharacterInfo"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listCharacterVersions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["CharacterIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 每一版 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CharacterVersionList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    useCharacterVersion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["CharacterIdPath"];
+                version: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 换好的角色 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CharacterInfo"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getCharacterFile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["CharacterIdPath"];
+                sha256: components["schemas"]["Sha256"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 图片 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/*": string;
                 };
             };
             default: components["responses"]["Error"];
@@ -36787,6 +37148,35 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["RoomMembersInput"];
+            };
+        };
+        responses: {
+            /** @description 改后的房间 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Room"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    updateRoomMember: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 房间 id（`room_<ULID>`）或 8 位短 id */
+                id: components["parameters"]["RoomIdPath"];
+                botId: components["schemas"]["BotId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RoomMemberUpdate"];
             };
         };
         responses: {

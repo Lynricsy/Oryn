@@ -83,6 +83,15 @@ export function applyScale(rfb: RFB, mode: DesktopScale) {
 	rfb.resizeSession = mode === "follow";
 }
 
+/** 等第一帧的上限：远端一直不给画面时不能停在「正在连接」。 */
+const FIRST_FRAME_MS = 3000;
+
+/** noVNC 的画布还没画过（左上角是透明的）。 */
+function blank(target: HTMLElement): boolean {
+	const c = target.querySelector("canvas");
+	return c?.getContext("2d")?.getImageData(0, 0, 1, 1).data[3] === 0;
+}
+
 /**
  * `quality`：JPEG 画质（noVNC `qualityLevel`，0–9，缺省 6）；缩略图用低画质省流量。
  */
@@ -161,7 +170,14 @@ export function openDesktopSession(
 			r.addEventListener("connect", () => {
 				live = true;
 				if (hold) remember(r);
-				emit("connected");
+				// 握手完到第一帧还隔一个来回，这时画布是空的：画面到了才算连上，之前一直是「正在连接」
+				const until = Date.now() + FIRST_FRAME_MS;
+				const wait = () => {
+					if (!live) return;
+					if (blank(target) && Date.now() < until) setTimeout(wait, 16);
+					else emit("connected");
+				};
+				wait();
 			});
 			r.addEventListener("disconnect", () => {
 				live = false;

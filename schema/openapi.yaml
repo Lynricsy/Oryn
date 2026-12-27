@@ -4519,6 +4519,113 @@ paths:
               schema: { type: string, format: binary }
         default: { $ref: '#/components/responses/Error' }
 
+  # ---------------------------------------------------------------- characters
+  /api/v1/characters:
+    get:
+      tags: [spaces]
+      operationId: listCharacters
+      summary: 自己做的角色（不含自带的 6 个），按创建顺序；`deleted=true` 只列「最近删除」里的
+      parameters:
+        - name: deleted
+          in: query
+          schema: { type: boolean, default: false }
+      responses:
+        '200':
+          description: 角色
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CharacterList' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/characters/{id}:
+    parameters:
+      - { $ref: '#/components/parameters/CharacterIdPath' }
+    get:
+      tags: [spaces]
+      operationId: getCharacter
+      summary: 一个角色和它现在用的角色包（不存在 → 404 `not_found`；「最近删除」里的也能取）
+      responses:
+        '200':
+          description: 角色
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CharacterDetail' }
+        default: { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [spaces]
+      operationId: deleteCharacter
+      summary: 移到「最近删除」（保留 30 天）；正在用它的 Bot 换成默认头像
+      responses:
+        '200':
+          description: 移走后的角色
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CharacterInfo' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/characters/{id}/restore:
+    parameters:
+      - { $ref: '#/components/parameters/CharacterIdPath' }
+    post:
+      tags: [spaces]
+      operationId: restoreCharacter
+      summary: 从「最近删除」恢复；删除时在用它、之后没有另选头像的 Bot 重新用上
+      responses:
+        '200':
+          description: 恢复后的角色
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CharacterInfo' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/characters/{id}/versions:
+    parameters:
+      - { $ref: '#/components/parameters/CharacterIdPath' }
+    get:
+      tags: [spaces]
+      operationId: listCharacterVersions
+      summary: 角色的每一版，从新到旧
+      responses:
+        '200':
+          description: 每一版
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CharacterVersionList' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/characters/{id}/versions/{version}/use:
+    parameters:
+      - { $ref: '#/components/parameters/CharacterIdPath' }
+      - name: version
+        in: path
+        required: true
+        schema: { type: integer, format: int64, minimum: 1 }
+    post:
+      tags: [spaces]
+      operationId: useCharacterVersion
+      summary: 换到某一版；正在用它的 Bot 一起换。没有这一版、或角色已删除 → 404 `not_found`
+      responses:
+        '200':
+          description: 换好的角色
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CharacterInfo' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/characters/{id}/files/{sha256}:
+    parameters:
+      - { $ref: '#/components/parameters/CharacterIdPath' }
+      - name: sha256
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/Sha256' }
+    get:
+      tags: [spaces]
+      operationId: getCharacterFile
+      summary: 角色包里的一张图片（png / webp），内容寻址，可长期缓存
+      responses:
+        '200':
+          description: 图片
+          content:
+            image/*:
+              schema: { type: string, format: binary }
+        default: { $ref: '#/components/responses/Error' }
+
   # ---------------------------------------------------------------- favicons
   /api/v1/favicon:
     get:
@@ -9347,6 +9454,36 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Room' }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/rooms/{id}/members/{botId}:
+    parameters:
+      - $ref: '#/components/parameters/RoomIdPath'
+      - name: botId
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/BotId' }
+    patch:
+      tags: [rooms]
+      operationId: updateRoomMember
+      summary: 改一个成员的「自动回复」
+      description: |
+        从下一行发言起生效，已经叫醒的回合照常跑完。已归档的房间 → 409 `room_archived`；房间不存在，或它不是在场的成员 →
+        404 `not_found`。有变化时广播 `rooms.changed`。
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RoomMemberUpdate' }
+      responses:
+        '200':
+          description: 改后的房间
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Room' }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/rooms/{id}/messages:
     parameters:
       - $ref: '#/components/parameters/RoomIdPath'
@@ -14025,6 +14162,11 @@ components:
       in: path
       required: true
       schema: { $ref: '#/components/schemas/AssistantFileId' }
+    CharacterIdPath:
+      name: id
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/CharacterId' }
     ArtifactIdPath:
       name: id
       in: path
@@ -14472,6 +14614,68 @@ components:
       type: string
       pattern: '^dev_[0-9A-Z]{26}$'
       description: '`dev_<ulid>`'
+    CharacterId:
+      type: string
+      pattern: '^chr_[0-9A-Z]{26}$'
+    CharacterAvatar:
+      type: object
+      required: [head]
+      properties:
+        head: { type: string, description: 头部特写的地址 }
+        small: { type: string, description: 单独画的小图标的地址，32 像素以内用；省略 = 用头部特写 }
+    CharacterInfo:
+      type: object
+      required: [id, name, avatar, version, wornBy, createdAt, updatedAt]
+      properties:
+        id: { $ref: '#/components/schemas/CharacterId' }
+        name: { type: string, maxLength: 40 }
+        about: { type: string }
+        avatar: { $ref: '#/components/schemas/CharacterAvatar' }
+        version: { type: integer, format: int64, description: 现在用的那一版 }
+        wornBy:
+          type: array
+          items: { $ref: '#/components/schemas/BotId' }
+          description: 正在用它当头像的 Bot
+        createdAt: { $ref: '#/components/schemas/TimestampMs' }
+        updatedAt: { $ref: '#/components/schemas/TimestampMs' }
+        deletedAt:
+          allOf:
+            - $ref: '#/components/schemas/TimestampMs'
+          description: 移到「最近删除」的时刻；省略 = 没删
+        purgeAt:
+          allOf:
+            - $ref: '#/components/schemas/TimestampMs'
+          description: 永久删除的时刻；只在 `deletedAt` 有值时给
+    CharacterDetail:
+      type: object
+      required: [character, pack]
+      properties:
+        character: { $ref: '#/components/schemas/CharacterInfo' }
+        pack:
+          type: object
+          additionalProperties: true
+          description: 角色包（格式第 2 版，见 docs/design/character.md），图片字段已换成取图地址
+    CharacterList:
+      type: object
+      required: [characters]
+      properties:
+        characters:
+          type: array
+          items: { $ref: '#/components/schemas/CharacterInfo' }
+    CharacterVersion:
+      type: object
+      required: [version, avatar, createdAt]
+      properties:
+        version: { type: integer, format: int64 }
+        avatar: { $ref: '#/components/schemas/CharacterAvatar' }
+        createdAt: { $ref: '#/components/schemas/TimestampMs' }
+    CharacterVersionList:
+      type: object
+      required: [versions]
+      properties:
+        versions:
+          type: array
+          items: { $ref: '#/components/schemas/CharacterVersion' }
     BotId:
       type: string
       pattern: '^bot_[0-9A-Za-z]{1,40}$'
@@ -17490,7 +17694,7 @@ components:
           type: string
           maxLength: 64
           description: |
-            会动的角色头像的 id（现有 `fox`、`redfox`、`owl`、`snowowl`、`cat`、`blackcat`）；与 `avatarIcon` 互斥，不认识的 id → 400。
+            会动的角色头像的 id（自带的 `fox`、`redfox`、`owl`、`snowowl`、`cat`、`blackcat`，或自己做的 `chr_…`）；与 `avatarIcon` 互斥，不存在或已删除的 id → 400 `character_gone`。
             给了它时忽略 `avatarImage`，服务端换成这个角色的静态小头像。空串等同省略
     RoleIdentity:
       type: object
@@ -20733,7 +20937,7 @@ components:
           type: string
           maxLength: 64
           description: |
-            会动的角色头像的 id（现有 `fox`、`redfox`、`owl`、`snowowl`、`cat`、`blackcat`）；与 `avatarIcon` 互斥，不认识的 id → 400。
+            会动的角色头像的 id（自带的 `fox`、`redfox`、`owl`、`snowowl`、`cat`、`blackcat`，或自己做的 `chr_…`）；与 `avatarIcon` 互斥，不存在或已删除的 id → 400 `character_gone`。
             给了它时忽略 `avatarImage`，服务端换成这个角色的静态小头像。空串等同省略
     BotCreated:
       type: object
@@ -21098,7 +21302,7 @@ components:
           description: 最近活跃时刻（新行、改名、归档）
     RoomMember:
       type: object
-      required: [botId, active, working]
+      required: [botId, active, working, autoReply]
       properties:
         botId: { $ref: '#/components/schemas/BotId' }
         active: { type: boolean }
@@ -21110,6 +21314,14 @@ components:
         working:
           type: boolean
           description: 正在跑本房间的回合
+        autoReply:
+          type: boolean
+          description: 没有点名时要不要考虑叫它回应；关掉后只有 `@` 它、`@所有人` 或回复它的帖才叫醒它。新成员为 true
+    RoomMemberUpdate:
+      type: object
+      required: [autoReply]
+      properties:
+        autoReply: { type: boolean }
     RoomList:
       type: object
       required: [rooms]
@@ -23323,7 +23535,7 @@ components:
     ThreadOutlineTurn:
       type: object
       description: 主人的一次提问，到下一次提问之前算一轮
-      required: [entryId, seq, text, chars]
+      required: [entryId, seq, text, chars, edited]
       properties:
         entryId: { type: string }
         seq:
@@ -23340,6 +23552,9 @@ components:
           type: integer
           format: int64
           description: 这一轮的正文字数，过程与工具调用不算；每条消息最多算 6000
+        edited:
+          type: boolean
+          description: 这一轮用改文件的工具改过文件（命令行里改的看不出来）
         stopped:
           type: string
           enum: [error, aborted]
@@ -26004,6 +26219,10 @@ components:
           type: integer
           format: int64
           description: 仅 `groupBy=model`：窗口内花费为 0 的模型的 token 数（目录里没有标价，或标价就是 0）
+        unpricedRequests:
+          type: integer
+          format: int64
+          description: 仅 `groupBy=model`：窗口内花费与 token 都为 0 的模型里没有报错的请求数（如按张收费、接口又不返回价格的出图）
     UsagePrevious:
       type: object
       description: 比较段里与顶层 `groups` 相同的分组；没有用量的为全零。有分组不在其中时末尾有一项 `__other__`

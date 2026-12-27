@@ -299,7 +299,7 @@ export function RailHead({
 
 	return (
 		<>
-			<div className="rail-head-pin">
+			<div className="rail-head-pin" data-window-drag="">
 				<div ref={head} className="rail-head" data-testid="rail-head">
 					<div className="rail-head-in">
 						{stage}
