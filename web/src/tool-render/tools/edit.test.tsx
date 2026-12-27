@@ -2,7 +2,7 @@
  * edit / write / ast_edit / resolve：带号 diff 的解析（跳过的未改动行补成省略行）、逐文件小节、
  * 补丁输入的分段、预览横幅与结局横幅。
  */
-import { render } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { parseDiagnostics, parseDiff } from "../parts";
 import { ToolView } from "../ToolView";
@@ -83,13 +83,61 @@ describe("edit / write / ast_edit / resolve 卡片", () => {
 				defaultOpen
 			/>,
 		);
-		const input = container.querySelector(".tv-sec--in");
-		expect(input?.querySelector(".tv-cl-row--hunk")?.textContent).toContain(
+		fireEvent.click(screen.getByRole("button", { name: "编辑指令" }));
+		expect(container.querySelector(".tv-cl-row--hunk")?.textContent).toContain(
 			"PUT 3.=3:",
 		);
 		const out = container.querySelector(".tv-sec--out");
 		expect(out?.querySelector(".tv-fh-path")?.textContent).toBe("src/a.ts:3");
 		expect(container.querySelector(".tv-meta")?.textContent).toBe("+1−1");
+	});
+
+	describe("写成了的编辑先看改动", () => {
+		const patch = `[src/a.ts#AB12]\nPUT 1.=1:\n${Array.from({ length: 30 }, (_, i) => `+第 ${i} 行`).join("\n")}`;
+		const card = (result?: ToolResultLike) => (
+			<ToolView
+				name="edit"
+				args={{ input: patch }}
+				running={!result}
+				result={result}
+				defaultOpen
+			/>
+		);
+		const done = ok("ok", { path: "src/a.ts", diff: "+1|新内容" });
+
+		it("指令收在改动后面，点开直接是全文", () => {
+			const { container } = render(card(done));
+			const row = screen.getByRole("button", { name: "编辑指令" });
+			expect(row).toHaveAttribute("aria-expanded", "false");
+			expect(container.textContent).not.toContain("第 0 行");
+			const diff = screen.getByText("新内容");
+			expect(
+				diff.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING,
+			).toBeTruthy();
+			fireEvent.click(row);
+			expect(container.textContent).toContain("第 29 行");
+			expect(
+				screen.getByRole("button", { name: "复制编辑指令" }),
+			).toBeInTheDocument();
+		});
+
+		it("还在写时先显示已有的指令，写完换成改动", () => {
+			const { container, rerender } = render(card());
+			expect(container.textContent).toContain("第 0 行");
+			expect(screen.queryByRole("button", { name: "编辑指令" })).toBeNull();
+			rerender(card(done));
+			expect(container.textContent).toContain("新内容");
+			expect(container.textContent).not.toContain("第 0 行");
+		});
+
+		it("一处都没写成：指令和原因都直接显示", () => {
+			const { container } = render(
+				card({ ...ok("stale anchor", { path: "src/a.ts" }), isError: true }),
+			);
+			expect(container.textContent).toContain("第 0 行");
+			expect(container.textContent).toContain("stale anchor");
+			expect(screen.queryByRole("button", { name: "编辑指令" })).toBeNull();
+		});
 	});
 
 	it("write 覆盖：结局写「覆盖原文件」与字节数，附上 diff", () => {
@@ -133,6 +181,7 @@ describe("edit / write / ast_edit / resolve 卡片", () => {
 		expect(text).toContain("v1");
 		expect(text).toContain("+1");
 		expect(text).toContain("Operation 2 makes no change");
+		expect(text).toContain("部分写入");
 	});
 
 	it("多文件里有的操作全被拒：头部只算落地的文件，各文件的原因都显示", () => {
@@ -160,6 +209,11 @@ describe("edit / write / ast_edit / resolve 卡片", () => {
 		);
 		expect(container.querySelector(".tv-meta")?.textContent).toBe("+1");
 		expect(container.textContent).toContain("op 1 is stale");
+		const heads = [...container.querySelectorAll(".tv-sec--out .tv-fgroup")];
+		expect(heads.map((h) => h.textContent?.includes("未写入"))).toEqual([
+			false,
+			true,
+		]);
 	});
 
 	it("移动文件：头条是原路径，后面写移动到哪", () => {

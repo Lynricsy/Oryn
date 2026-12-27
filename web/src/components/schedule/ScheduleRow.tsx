@@ -1,15 +1,14 @@
 /**
- * 定时列表的一行（设置 → 自动化、项目设置里的「定时任务」、Space 页的「定时」小节共用），D 的 `GroupRow`，放在 `GroupList` 里：
+ * 定时列表的一行（项目设置里的「定时任务」、Space 页的「定时」小节共用；自动化页用卡片），D 的 `GroupRow`，放在 `GroupList` 里：
  * 标题 = 名称或线程标题（点击 = 编辑，对话框由调用方渲染）与 `由 agent 创建` 徽标；
- * 说明 = 可选的目标（项目徽标 / 线程链接）、所属的专职 Bot（M44，主 Bot 不显示）、表达式摘要、下次运行（「手动 / Webhook」启用时
+ * 说明 = 所属的专职 Bot（M44，主 Bot 不显示）、表达式摘要、下次运行（「手动 / Webhook」启用时
  * 不显示）、入站 Webhook 标记、运行前闸门摘要（主机 + 命令首行）；
  * 行尾 = 最近一次状态（定宽状态列）· ⋯（编辑 / 立即运行 / 运行记录 / 删除）· 启停开关。出错原文在行下方。
  */
+import type { TFunction } from "i18next";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Link } from "react-router";
 import type { Schemas } from "../../api/client";
-import { useProjects } from "../../api/queries";
 import {
 	type Schedule,
 	useDeleteSchedule,
@@ -22,9 +21,15 @@ import { describeSchedule, gateCommandSummary } from "../../lib/schedule";
 import { parseTitleCard } from "../../lib/title";
 import { useIndex } from "../../state/stores";
 import { BotTag } from "../assistant/bot-options";
-import { Badge, ProjectBadge, type Tone } from "../ui/data";
+import { Badge, type Tone } from "../ui/data";
 import { Icon } from "../ui/icons";
-import { ErrorText, IconButton, Menu, Toggle } from "../ui/primitives";
+import {
+	ErrorText,
+	IconButton,
+	Menu,
+	type MenuItem,
+	Toggle,
+} from "../ui/primitives";
 import { GroupRow, StatusCell, StatusText } from "../ui/workbench";
 
 const LAST_TONE: Record<Schemas["ScheduleRunStatus"], Tone> = {
@@ -40,33 +45,113 @@ const LAST_TONE: Record<Schemas["ScheduleRunStatus"], Tone> = {
 export function useScheduleTitle(s: Schedule | undefined): string {
 	const { t } = useTranslation();
 	const thread = useIndex((st) =>
-		s?.threadId ? st.threads[s.threadId] : undefined,
+		s?.threadId ? st.threads[s.threadId]?.title : undefined,
 	);
+	return scheduleTitle(s, thread, t);
+}
+
+/** 同 `useScheduleTitle`；`thread` 是目标线程的标题原文。 */
+export function scheduleTitle(
+	s: Schedule | undefined,
+	thread: string | undefined,
+	t: TFunction,
+): string {
 	if (s?.name.trim()) return s.name.trim();
-	if (thread) return parseTitleCard(thread.title).text || t("thread.untitled");
+	if (thread !== undefined)
+		return parseTitleCard(thread).text || t("thread.untitled");
 	return s?.threadId ?? t("sidebar.scheduledRuns");
+}
+
+/** 一条定时能做的事：菜单各项（编辑 / 立即运行 / 运行记录 / 删除）与启停，列表行和自动化页的卡片共用。 */
+export function useScheduleActions(
+	s: Schedule,
+	title: string,
+	onEdit: () => void,
+	{
+		onRuns = onEdit,
+		onError,
+	}: { onRuns?: () => void; onError?: (e: unknown) => void } = {},
+) {
+	const { t } = useTranslation();
+	const setEnabled = useSetScheduleEnabled();
+	const run = useRunSchedule();
+	const del = useDeleteSchedule();
+	const runNow = () => run.mutate(s.id, { onError });
+	const toggle = (enabled: boolean) =>
+		setEnabled.mutate({ id: s.id, enabled }, { onError });
+	const items: MenuItem[] = [
+		{
+			key: "edit",
+			icon: "edit",
+			label: t("common.edit"),
+			onSelect: onEdit,
+		},
+		{
+			key: "run",
+			icon: "play",
+			label: t("schedule.runNow"),
+			onSelect: runNow,
+		},
+		{
+			key: "runs",
+			icon: "list",
+			label: t("automation.runs"),
+			onSelect: onRuns,
+		},
+		// M55：助手自行设定的提醒只在菜单里说明，不在行上加徽标
+		...(s.selfInitiated
+			? [
+					{
+						key: "selfInitiated",
+						icon: "robot" as const,
+						label: t("automation.selfInitiated"),
+						title: t("automation.selfInitiatedHint"),
+						disabled: true,
+					},
+				]
+			: []),
+		{
+			key: "delete",
+			icon: "trash",
+			danger: true,
+			label: t("common.delete"),
+			onSelect: async () => {
+				if (
+					await confirmAction({
+						title: t("schedule.deleteConfirm", { name: title }),
+						body: t("schedule.deleteConfirmBody"),
+						action: t("common.delete"),
+						danger: true,
+					})
+				)
+					del.mutate(s.id, { onError });
+			},
+		},
+	];
+	return {
+		items,
+		runNow,
+		starting: run.isPending,
+		toggle,
+		switching: setEnabled.isPending,
+		error: setEnabled.error ?? run.error ?? del.error,
+	};
 }
 
 export function ScheduleRow({
 	schedule: s,
 	onEdit,
-	showTarget = false,
 }: {
 	schedule: Schedule;
 	onEdit: () => void;
-	/** 显示目标（项目徽标或线程链接）：全局列表用 */
-	showTarget?: boolean;
 }): ReactNode {
 	const { t } = useTranslation();
 	const title = useScheduleTitle(s);
-	const projects = useProjects();
-	const setEnabled = useSetScheduleEnabled();
-	const run = useRunSchedule();
-	const del = useDeleteSchedule();
-	const project = s.projectId
-		? projects.data?.projects?.find((p) => p.id === s.projectId)
-		: undefined;
-	const error = setEnabled.error ?? run.error ?? del.error;
+	const { items, toggle, switching, error } = useScheduleActions(
+		s,
+		title,
+		onEdit,
+	);
 	return (
 		<GroupRow
 			icon={s.mode === "new_thread" ? "repeat" : "clock"}
@@ -89,33 +174,6 @@ export function ScheduleRow({
 			}
 			meta={
 				<>
-					{showTarget &&
-						(s.mode === "new_thread" ? (
-							<span className="inline-flex min-w-0 items-center gap-1">
-								{project ? (
-									<ProjectBadge
-										name={project.name}
-										icon={project.icon}
-										size={14}
-									/>
-								) : (
-									<Icon name="folder" size={12} aria-hidden />
-								)}
-								<span className="truncate">
-									{project?.name ?? t("sidebar.noProject")}
-								</span>
-							</span>
-						) : (
-							s.threadId && (
-								<Link
-									to={`/t/${s.threadId}`}
-									className="inline-flex min-w-0 items-center gap-1 text-accent-ink hover:underline"
-								>
-									<Icon name="message" size={12} aria-hidden />
-									<span className="truncate">{t("automation.openThread")}</span>
-								</Link>
-							)
-						))}
 					<BotTag botId={s.botId} />
 					<span>{describeSchedule(s, t)}</span>
 					{/* 「手动 / Webhook」没有下次运行：启用时摘要已说明，不再显示「已暂停」 */}
@@ -165,55 +223,7 @@ export function ScheduleRow({
 						)}
 					</StatusCell>
 					<Menu
-						items={[
-							{
-								key: "edit",
-								icon: "edit",
-								label: t("common.edit"),
-								onSelect: onEdit,
-							},
-							{
-								key: "run",
-								icon: "play",
-								label: t("schedule.runNow"),
-								onSelect: () => run.mutate(s.id),
-							},
-							{
-								key: "runs",
-								icon: "list",
-								label: t("automation.runs"),
-								onSelect: onEdit,
-							},
-							// M55：助手自行设定的提醒只在菜单里说明，不在行上加徽标
-							...(s.selfInitiated
-								? [
-										{
-											key: "selfInitiated",
-											icon: "robot" as const,
-											label: t("automation.selfInitiated"),
-											title: t("automation.selfInitiatedHint"),
-											disabled: true,
-										},
-									]
-								: []),
-							{
-								key: "delete",
-								icon: "trash",
-								danger: true,
-								label: t("common.delete"),
-								onSelect: async () => {
-									if (
-										await confirmAction({
-											title: t("schedule.deleteConfirm", { name: title }),
-											body: t("schedule.deleteConfirmBody"),
-											action: t("common.delete"),
-											danger: true,
-										})
-									)
-										del.mutate(s.id);
-								},
-							},
-						]}
+						items={items}
 						trigger={(p) => (
 							<IconButton
 								icon="more"
@@ -226,8 +236,8 @@ export function ScheduleRow({
 					<Toggle
 						hideLabel
 						checked={s.enabled}
-						busy={setEnabled.isPending}
-						onChange={(v) => setEnabled.mutate({ id: s.id, enabled: v })}
+						busy={switching}
+						onChange={toggle}
 						label={t("automation.toggle", { name: title })}
 					/>
 				</>

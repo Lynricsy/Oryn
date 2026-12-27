@@ -438,21 +438,15 @@
 		"starting": "Starting",
 		"error": "Something went wrong",
 		"thinking": "Thinking level",
-		"settings": "Bot settings"
+		"settings": "Bot settings",
+		"openRail": "{{name}}, open side panel"
 	},
 	"botSide": {
-		"label": "Now",
-		"toggle": "Now panel",
-		"running_one": "{{count}} running",
-		"running_other": "{{count}} running",
-		"revealWorkers": "Show the threads it dispatched in the sidebar",
-		"more": "Now panel actions",
+		"label": "Side panel",
+		"more": "More actions",
 		"needsYou": "Needs you",
 		"inProgress": "In progress",
-		"scheduled_one": "{{count}} scheduled task",
-		"scheduled_other": "{{count}} scheduled tasks",
 		"manageFollowUps": "Manage follow-ups",
-		"empty": "Nothing yet. What it does will show up here.",
 		"timeline": {
 			"ownerUntitled": "You sent a message",
 			"from": "Message from {{name}}",
@@ -460,15 +454,9 @@
 			"quoted": " “{{name}}”",
 			"and": ", ",
 			"working": "Working on it…",
-			"quiet": "Looked, didn't disturb you",
-			"earlier": "Earlier activity is in the main conversation"
+			"quiet": "Looked, didn't disturb you"
 		},
-		"workersWaiting_one": "Plus {{count}} dispatched thread waiting on you",
-		"workersWaiting_other": "Plus {{count}} dispatched threads waiting on you",
-		"inDock_one": "Plus {{count}} in the composer on the left",
-		"inDock_other": "Plus {{count}} in the composer on the left",
 		"computer": "Its computer",
-		"computerLabel": "Its computer: {{state}}",
 		"computerError": "Couldn't read the computer's status",
 		"computerState": {
 			"unused": "Doesn't use a computer",
@@ -488,14 +476,197 @@
 		"pausedReminders_other": "{{count}} reminders paused",
 		"recap": "Daily recap"
 	},
+	"rail": {
+		"agent": "Agent",
+		"tabs": "Sidebar tabs",
+		"expand": "Expand",
+		"back": "Chat",
+		"thread": {
+			"stop": "Stop",
+			"stopped": "Stopped",
+			"elapsed": "{{time}} so far",
+			"waited": "waiting {{time}}",
+			"from": "Started from here",
+			"reply": "Latest reply",
+			"files_one": "{{count}} file changed",
+			"files_other": "{{count}} files changed",
+			"recentFiles_one": "{{count}} file changed recently",
+			"recentFiles_other": "{{count}} files changed recently",
+			"allFiles_one": "Show all {{count}}",
+			"allFiles_other": "Show all {{count}}",
+			"steps": "Steps",
+			"stepFailed": "This step failed",
+			"open": "Open thread",
+			"append": "Add instructions",
+			"held": "Sends once the environment is ready",
+			"dead": "The environment was deleted, so you can’t send messages",
+			"handle": "Open",
+			"elsewhere": {
+				"desktop": "Needs you to do something on its desktop",
+				"plan": "The plan is ready for your approval",
+				"view": "A card is waiting for your input",
+				"resize": "Wants to change its machine size",
+				"approve": "A step needs your approval in the thread"
+			}
+		},
+		"memory": {
+			"back": "Memory",
+			"group": "Memory type",
+			"you": "Memories",
+			"topic": "Topics",
+			"log": "Journal",
+			"off": "{{n}} off",
+			"offBack": "Back",
+			"search": "Search memories",
+			"clear": "Clear search",
+			"noHits": "Nothing about “{{q}}”",
+			"empty": "No memories yet",
+			"offEmpty": "Nothing is turned off",
+			"logEmpty": "No journal entries yet",
+			"topicEmpty": "No topics yet",
+			"add": "Add one",
+			"text": "Memory text",
+			"kind": {
+				"explicit": "You asked",
+				"found": "Picked up",
+				"pending": "To confirm",
+				"log": "Journal"
+			},
+			"keep": "Remember",
+			"drop": "Don't remember",
+			"disable": "Turn off",
+			"disableNote": "Turning this off rebuilds the topics and clears their earlier versions.",
+			"restore": "Turn back on",
+			"forget": "Forget",
+			"forgetNote": {
+				"explicit": "This can't be undone. Earlier versions of topics are cleared too.",
+				"conv": "Everything remembered from “{{name}}” will be forgotten for good, and earlier versions of topics are cleared. New messages there can still be remembered.",
+				"thread": "Everything remembered from “{{name}}” will be forgotten for good, and earlier versions of topics are cleared. Nothing from this thread or its forks will be remembered again.",
+				"gone": "Everything remembered from the same source will be forgotten for good, and earlier versions of topics are cleared.",
+				"log": "This can't be undone, and the Bot won't recall this entry again."
+			},
+			"from": "From “{{name}}”",
+			"fromGone": "The source chat was deleted",
+			"quote": "See the original",
+			"openThread": "Open chat",
+			"curate": "Organize now",
+			"curating": "Organizing…",
+			"curateFailed": "Last run didn't finish",
+			"refresh": "Rebuild",
+			"refreshedAt": "Rebuilt {{when}}",
+			"stale": "Waiting for a rebuild, not in use",
+			"pinned": "Earlier version pinned",
+			"unavailable": "Memory isn't set up yet",
+			"disabled": "Memory is off",
+			"settings": "Go to settings",
+			"done": {
+				"disable": "Turned off",
+				"restore": "Turned back on",
+				"forget": "Forgotten",
+				"forgetPending": "Forgotten, {{n}} parts still being deleted",
+				"log": "Deleted",
+				"refresh": "Rebuilding “{{name}}”"
+			}
+		},
+		"room": {
+			"back": "Room",
+			"label": "Room sidebar",
+			"see": "View {{name}}",
+			"thinking_one": "{{names}} is thinking",
+			"thinking_other": "{{names}} are thinking",
+			"waiting_one": "{{count}} waiting on you",
+			"waiting_other": "{{count}} waiting on you",
+			"members_one": "{{count}} member",
+			"members_other": "{{count}} members",
+			"state": {
+				"thinking": "Thinking",
+				"waiting": "Needs your approval",
+				"idle": "Idle",
+				"left": "Left"
+			},
+			"willReply": "Will reply to this",
+			"needs": "Needs your approval",
+			"approve": "{{name}} · approve in private chat",
+			"mention": "Mention",
+			"mentionName": "Mention {{name}}",
+			"chat": "Private chat",
+			"open": "Open",
+			"links": "Links",
+			"noActivity": "No activity yet",
+			"lastSaid": "Last message",
+			"remove": "Remove from room",
+			"removeEffect": "They won't see new messages.",
+			"removeMin_one": "A room needs at least {{count}} member.",
+			"removeMin_other": "A room needs at least {{count}} members.",
+			"removeConfirm": "Remove",
+			"removeFailed": "Couldn't remove"
+		},
+		"open": "Open side panel",
+		"collapse": "Close side panel",
+		"toChat": "Back to chat",
+		"editAvatar": "Change avatar",
+		"botSettings": "Bot settings",
+		"message": "Send a message",
+		"needsMore_one": "{{count}} more",
+		"needsMore_other": "{{count}} more",
+		"showMore_one": "Show {{count}} more",
+		"showMore_other": "Show {{count}} more",
+		"tab": {
+			"now": "Now",
+			"activity": "Activity",
+			"memory": "Memory",
+			"schedule": "Schedule"
+		},
+		"status": {
+			"failed_one": "{{count}} failed",
+			"failed_other": "{{count}} failed",
+			"idle": "Idle",
+			"replying": "Replying",
+			"running_one": "{{count}} running",
+			"running_other": "{{count}} running"
+		},
+		"now": {
+			"things": "Computer and files",
+			"files_one": "{{count}} file",
+			"files_other": "{{count}} files",
+			"blank": "Empty",
+			"updated": "Updated {{when}}",
+			"done": "Done",
+			"empty": "Nothing in progress",
+			"suggestions": "Suggestions"
+		},
+		"worker": {
+			"waiting": "Waiting for you",
+			"failed": "Failed",
+			"running": "Running",
+			"starting": "Starting",
+			"done": "Done"
+		},
+		"activity": {
+			"earlier": "Load earlier",
+			"empty": "No activity yet",
+			"filter": "Filter activity",
+			"kind": {
+				"all": "All",
+				"done": "Done",
+				"failed": "Failed",
+				"owner": "From you",
+				"check": "Checks"
+			}
+		},
+		"schedule": {
+			"empty": "Nothing scheduled",
+			"today": "Today",
+			"tomorrow": "Tomorrow",
+			"later": "Later",
+			"events": "Waiting for an event"
+		}
+	},
 	"workItems": {
 		"newLong": "New item",
 		"group": {
-			"planned": "Planned",
-			"closed": "Closed"
+			"planned": "Planned"
 		},
-		"showMore_one": "Show {{count}} more",
-		"showMore_other": "Show {{count}} more",
 		"status": {
 			"planned": "Planned",
 			"working": "Working",
@@ -726,6 +897,46 @@
 		"pick": "Select",
 		"keyMove": "Move",
 		"keyClose": "Close"
+	},
+	"composerLine": {
+		"open": "Expand the input",
+		"carried_one": "{{count}} attachment or quote",
+		"carried_other": "{{count}} attachments or quotes"
+	},
+	"dockAside": {
+		"more": "{{count}} more",
+		"failed": "needs attention",
+		"less": "Show less",
+		"queued": "{{count}} queued",
+		"separator": " · "
+	},
+	"statusLine": {
+		"waiting": "Waiting for you",
+		"answer": "Answer",
+		"retryIn": "Request failed. Retry {{n}} in {{s}}s",
+		"retrying": "Retry {{n}} in progress",
+		"giveUp": "Stop retrying",
+		"silent": "Waiting for the model, {{d}}",
+		"silentAll": "Waiting for the model",
+		"done": "Done",
+		"doneIn": "Done in {{d}}",
+		"changed_one": ", {{count}} file changed",
+		"changed_other": ", {{count}} files changed",
+		"answered": "Answered",
+		"agents_one": "{{count}} subagent",
+		"agents_other": "{{count}} subagents",
+		"background_one": "{{count}} still running",
+		"background_other": "{{count}} still running",
+		"failed_one": "{{count}} failed",
+		"failed_other": "{{count}} failed",
+		"someFailed": "{{failed}} failed, {{running}} running",
+		"agentFailed": "Failed",
+		"desktop": "Using the desktop",
+		"envReady": "Environment ready",
+		"working": "Working",
+		"stopping": "Stopping",
+		"retryingShort": "Retrying",
+		"backgroundShort": "Running in background"
 	},
 	"dockPill": {
 		"expand": "Expand composer",
@@ -1099,6 +1310,7 @@
 		"aborted": "Aborted",
 		"abortedUnread": "Aborted before the model started answering. Messages in the conversation are kept; it reads them next turn.",
 		"advisor": {
+			"followUp": "Added after an advisor note",
 			"title": "Advisor",
 			"copy": "Copy advisor notes",
 			"rank": {
@@ -1282,8 +1494,28 @@
 			"hours": "{{hours}}h {{minutes}}m",
 			"steps_one": "{{count}} step",
 			"steps_other": "{{count}} steps",
-			"editedFiles_one": "edited {{count}} file",
-			"editedFiles_other": "edited {{count}} files",
+			"join": ", ",
+			"edited": "Edited {{names}}",
+			"editing": "Edited {{names}} so far",
+			"read": "Read {{names}}",
+			"andMore": "{{names}} and more",
+			"andOthers_one": "{{names}} ({{count}} file)",
+			"andOthers_other": "{{names}} and others ({{count}} files)",
+			"deeds_one": "{{names}} ({{count}} change)",
+			"deeds_other": "{{names}} and more ({{count}} changes)",
+			"stoppedAt": "Stopped at “{{step}}”",
+			"agents_one": "Sent {{count}} subagent",
+			"agents_other": "Sent {{count}} subagents",
+			"searched_one": "Searched {{count}} time",
+			"searched_other": "Searched {{count}} times",
+			"ran_one": "Ran {{count}} command",
+			"ran_other": "Ran {{count}} commands",
+			"checkPassed": "{{name}} passed",
+			"checkFailed": "{{name}} failed",
+			"passed": "checks passed",
+			"notPassed": "checks failed",
+			"failedEarlier_one": "{{count}} failed earlier",
+			"failedEarlier_other": "{{count}} failed earlier",
 			"failed_one": "{{count}} failed",
 			"failed_other": "{{count}} failed",
 			"agentsFailed_one": "{{count}} subagent failed",
@@ -3205,7 +3437,6 @@
 			"bots": "Your primary and dedicated bots, and the settings they share.",
 			"assistant-gate": "Checks what bots send or change outside Oryn before it happens.",
 			"assistant-memory": "What the global assistant remembers about you.",
-			"automations": "Schedules, background jobs and the action log.",
 			"agent-instructions": "Instructions, skills, commands and rules agents read before working.",
 			"agent-subagents": "The helpers an agent can send out, and the model each one uses.",
 			"mcp": "Connected external tools: who can use them and how they are authorized.",
@@ -5493,7 +5724,11 @@
 			"replaceAll": "replace all",
 			"ops_one": "{{count}} op",
 			"ops_other": "{{count}} ops",
-			"errorKind": "Failure kind"
+			"errorKind": "Failure kind",
+			"partly": "Partly written",
+			"notWritten": "Not written",
+			"instructions": "Edit instructions",
+			"copyInstructions": "Copy edit instructions"
 		},
 		"astEdit": {
 			"limit": "Limit reached",
@@ -6093,7 +6328,30 @@
 		},
 		"oryn": {
 			"threads_one": "{{count}} thread",
-			"threads_other": "{{count}} threads"
+			"threads_other": "{{count}} threads",
+			"send": {
+				"to_one": "To {{count}} thread",
+				"to_other": "To {{count}} threads",
+				"partTo_one": "To {{count}}",
+				"partTo_other": "To {{count}}",
+				"unsure_one": "{{count}} not confirmed",
+				"unsure_other": "{{count}} not confirmed",
+				"sep": ", ",
+				"failed_one": "{{count}} not sent",
+				"failed_other": "{{count}} not sent",
+				"sent": "Delivered",
+				"waiting": "Queued",
+				"already_sent": "Already delivered",
+				"unconfirmed": "Not confirmed",
+				"not_delivered": "Not delivered",
+				"forbidden": "Not found or out of scope",
+				"not_found": "Thread not found",
+				"invalid_target": "Not a work thread",
+				"runner_unsupported": "On a runner, can't send",
+				"archived": "Archived",
+				"rate_limited": "Rate limited",
+				"queue_full": "Queue full"
+			}
 		},
 		"terminal": {
 			"viewInPanel": "View in terminal panel",
@@ -8527,11 +8785,6 @@
 		"more": "More",
 		"back": "Back to chat",
 		"apps": "Apps",
-		"live": {
-			"title": "Agent is using the computer",
-			"hint": "Open to watch live; take over anytime",
-			"open": "Open the desktop to watch live"
-		},
 		"fullscreen": "Full screen",
 		"exitFullscreen": "Exit full screen (Esc)",
 		"expand": "More",
@@ -8985,11 +9238,6 @@
 	},
 	"automation": {
 		"schedules": "Schedules",
-		"projectSchedules": "Project schedules (new thread each run)",
-		"threadSchedules": "Thread schedules",
-		"none": "No schedules yet.",
-		"filteredBy": "Only project “{{name}}”",
-		"showAll": "Show all",
 		"nextRun": "next {{when}}",
 		"byAgent": "Created by an agent",
 		"toggle": "Enable “{{name}}”",
@@ -8997,7 +9245,6 @@
 		"runs": "Run history",
 		"openThread": "Open thread",
 		"log": "Activity log",
-		"logHint": "What Spaces, the assistant and agents in orbs did to your threads, newest first. Kept for 90 days.",
 		"logEmpty": "No activity yet.",
 		"loadMore": "Load more",
 		"auto": "Auto",
@@ -9084,8 +9331,6 @@
 		"selfInitiatedHint": "You did not ask for this; messages it brings count as proactive and are subject to the daily push limits",
 		"jobs": {
 			"title": "System background jobs",
-			"hint": "Jobs Oryn runs on its own in the background. Read-only; their switches are on their own settings pages — click a name to go there.",
-			"off": "Off",
 			"never": "Never run",
 			"last": "last {{when}}",
 			"cadence": {
@@ -9106,8 +9351,83 @@
 				"ok": "OK",
 				"failed": "Failed",
 				"running": "Running"
-			}
-		}
+			},
+			"ran": "Has run"
+		},
+		"filter": {
+			"label": "Filter",
+			"all": "All",
+			"new": "New thread",
+			"same": "Same thread",
+			"system": "System"
+		},
+		"next24": "Next 24 hours",
+		"items_one": "{{count}} schedule",
+		"items_other": "{{count}} schedules",
+		"needsYou": "Needs you",
+		"fine": "On track",
+		"search": "Search",
+		"noMatch": "Nothing matches “{{q}}”",
+		"empty": "No schedules yet",
+		"onlyProject": "Only {{name}}",
+		"clearProject": "Show all projects",
+		"again": "Run again",
+		"records": "History",
+		"onRequest": "On request",
+		"orOnRequest": "{{rhythm}}, or on request",
+		"byHand": "Run by hand",
+		"waiting": "Waiting for your answer",
+		"enable": "Turn on",
+		"state": {
+			"runningFor": "Running {{d}}",
+			"doneIn": "Done in {{d}}",
+			"failedTimes": "Failed {{n}} times",
+			"failedStopped": "Failed {{n}} times, stopped",
+			"never": "Never run",
+			"open": "Not finished"
+		},
+		"time": {
+			"under": "<1 min",
+			"min": "{{n}} min",
+			"hour": "{{h}} h",
+			"hourMin": "{{h}} h {{m}} min"
+		},
+		"until": {
+			"now": "now",
+			"min": "in {{n}} min",
+			"hour": "in {{h}} h",
+			"hourMin": "in {{h}} h {{m}} min",
+			"day_one": "in {{count}} day",
+			"day_other": "in {{count}} days"
+		},
+		"day": {
+			"today": "Today",
+			"tomorrow": "Tomorrow"
+		},
+		"unknownReason": "No reason recorded",
+		"logSpan": "last 90 days",
+		"reason": {
+			"aborted": "Interrupted",
+			"agent_crashed": "Agent crashed",
+			"agent_exited": "Agent quit midway",
+			"deliver_timeout": "Message never reached the thread",
+			"environment_missing": "The thread's environment is gone",
+			"gate": "Gate said no need",
+			"github_agent_required": "GitHub Agent account not connected",
+			"interrupted": "Cut off by a server restart",
+			"outcome_unknown": "Outcome unknown",
+			"overlap": "Previous run still going",
+			"overlap_cap": "Too many runs at once",
+			"project_archived": "Project archived",
+			"stale": "Never finished",
+			"thread_archived": "Thread archived",
+			"thread_deleted": "Thread deleted",
+			"thread_error": "The turn failed"
+		},
+		"comma": ", ",
+		"bars_one": "Last run, {{failed}} failed",
+		"bars_other": "Last {{count}} runs, {{failed}} failed",
+		"stillOpen": "A run is still open"
 	},
 	"schedule": {
 		"discardTitle": "Discard changes to this schedule?",
@@ -9318,7 +9638,12 @@
 				"5": "Fri",
 				"6": "Sat",
 				"7": "Sun"
-			}
+			},
+			"weekdays": "Weekdays",
+			"weekends": "Weekends",
+			"weekly": "Every {{days}}",
+			"monthly": "Monthly on day {{days}}",
+			"onceOnly": "Once"
 		}
 	},
 	"space": {
@@ -12404,9 +12729,7 @@
 		"createFailed": "Couldn't create the room",
 		"save": "Save",
 		"saveFailed": "Couldn't save",
-		"memberCount": "{{n}} members",
 		"members": "Members",
-		"membersAndSettings": "Members and settings",
 		"settings": "Room settings",
 		"rename": "Name and topic",
 		"editMembers": "Change members",
@@ -12467,7 +12790,6 @@
 			"openVersion": "Whiteboard (v{{n}})",
 			"version": "v{{n}}",
 			"empty": "The whiteboard is empty",
-			"emptyHint": "Note decisions, who does what and to-dos; member Bots can update it too.",
 			"edit": "Edit",
 			"history": "History",
 			"back": "Back to whiteboard",
@@ -12475,7 +12797,6 @@
 			"placeholder": "Note decisions, owners and to-dos in Markdown…",
 			"count": "{{n}} / {{max}}",
 			"tooLong": "{{n}} characters over the limit",
-			"shortcut": "⌘ / Ctrl + Enter to save · Esc to cancel",
 			"updated": "{{name}} · {{time}}",
 			"restoredFrom": "Restored from v{{n}}",
 			"current": "Current",
@@ -12490,8 +12811,7 @@
 			"versionsEmpty": "No versions yet",
 			"blank": "(blank)",
 			"showText": "Show v{{n}}",
-			"hideText": "Hide v{{n}}",
-			"archived": "This room is archived; the whiteboard is read-only."
+			"hideText": "Hide v{{n}}"
 		},
 		"archivedToast": "Archived the room “{{name}}”. Members won't be woken up",
 		"undo": "Undo"
@@ -12823,8 +13143,6 @@
 	"runReview": {
 		"chipEdits_one": "{{count}} edit",
 		"chipEdits_other": "{{count}} edits",
-		"chipFiles_one": "{{files}} files · {{count}} edit",
-		"chipFiles_other": "{{files}} files · {{count}} edits",
 		"open": "Review this turn's changes",
 		"title": "This turn's changes",
 		"titleAt": "Turn changes · {{time}}",

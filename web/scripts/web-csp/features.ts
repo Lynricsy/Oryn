@@ -357,7 +357,12 @@ export const featureScenarios: Scenario[] = [
 			await d.page.getByText(/^完整对比不可用/).waitFor();
 			await d.goto(`/t/${id}`);
 			await openTab(d, "改动");
-			await d.page.getByText(name).last().click();
+			// 折叠行也写文件名，手机上它在面板背后：要点的是面板里的那一个
+			await d.page
+				.getByText(name)
+				.and(d.page.locator(":not([data-fold-lead])"))
+				.last()
+				.click();
 			await d.page.getByText("+probe-after").first().waitFor();
 		},
 	},

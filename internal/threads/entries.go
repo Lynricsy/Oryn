@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -21,6 +22,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/link"
 	"github.com/Lynricsy/Oryn/internal/sessiondigest"
+	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/transcript"
 )
@@ -232,7 +234,7 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 	prevLast := t.lastSeq
 	now := s.now()
 	leaf := t.leaf
-	titled, leafJumped := false, false
+	titled, leafJumped, roleMoved, roleChanged := false, false, false, false
 	var jumped []string
 	var lastMsg, lastPrompt *int64
 	var rev int64
@@ -268,6 +270,7 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 	var embedBlobs []string
 	// 只记录实际需要推送的行和序号，提交后再组装 Entry，不在写事务中复制整批解析结果。
 	out := make([]ingested, 0, len(parsed))
+	var billed []db.InsertUsageBillingParams
 	err := s.st.BatchTx(ctx, len(parsed), func(q *db.Queries) error {
 		if resending != nil {
 			resentSeq = resending.seq
@@ -336,6 +339,11 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 			if err := writeFacts(ctx, q, t.id, seq, p.File, *pe, now); err != nil {
 				return err
 			}
+			if isNew {
+				if b, ok := s.billingOf(orbID, pe, now); ok {
+					billed = append(billed, b)
+				}
+			}
 			// 新内容不再产出的旧键回到仍持有它的副本上
 			if err := restoreFacts(ctx, q, released, now); err != nil {
 				return err
@@ -359,7 +367,10 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 				}
 				titled = titled || n > 0
 			}
-			if isNew && !strings.HasPrefix(pe.EntryID, "__") {
+			synthetic := strings.HasPrefix(pe.EntryID, "__")
+			// 顺着叶子接上的普通条目不改变来源；原位改写、换了位置、接到别处或另起文件的，活动分支可能经过别的来源记录
+			roleMoved = roleMoved || !synthetic && (movesRole(*pe) || !isNew || moved || !pe.OffBranch && !eqPtr(pe.ParentID, leaf))
+			if isNew && !synthetic {
 				if pe.OffBranch {
 					// 写在活动分支之外的条目（迟到的 model_usage、oryn-leaf 等）不把自身当作叶子；它记下的叶子为 null 即空分支。
 					// 若它把叶子移离紧前位置（如 oryn-leaf 落盘切换），随同一事务递增 transcript_rev，避免应答前崩溃漏掉版本推进。
@@ -390,6 +401,12 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 			if err := q.SetThreadLeaf(ctx, db.SetThreadLeafParams{LeafEntryID: leaf, ID: t.id}); err != nil {
 				return err
 			}
+			if roleMoved || leafJumped {
+				var err error
+				if roleChanged, err = syncRole(ctx, q, t.id, leaf); err != nil {
+					return err
+				}
+			}
 			if leafJumped {
 				var err error
 				if rev, err = q.BumpTranscriptRev(ctx, t.id); err != nil {
@@ -417,6 +434,7 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 	if s.afterIngestCommit != nil {
 		s.afterIngestCommit()
 	}
+	s.writeBilling(ctx, orbID, billed)
 
 	var blobs []string
 	var msgs []UserMessage
@@ -460,8 +478,8 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 	if len(entries) > 0 && main && leafJumped {
 		// 离分支标记把叶子移到别的分支或空分支：同 switchLeafLocked，以新版本发 transcript.reset，
 		// 避免先经 Entries 触发匿名连接以旧版本重建；私有与匿名端收到 reset 后均按新版本整段重拉。
-		published := !eqPtr(leaf, t.leaf)
-		s.announceTranscriptLocked(ctx, t, leaf, rev)
+		published := roleChanged || !eqPtr(leaf, t.leaf)
+		s.announceTranscriptLocked(ctx, t, leaf, rev, roleChanged)
 		t.recordIngestedLeafJumpsLocked(jumped, rev)
 		if !published && (titled || lastMsg != nil) {
 			s.publish(ctx, t.id)
@@ -480,7 +498,7 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 			}
 			s.out().Entries(t.id, batch, t.leaf, covered)
 		}
-		if titled || lastMsg != nil {
+		if titled || lastMsg != nil || roleChanged {
 			s.publish(ctx, t.id)
 		}
 	}
@@ -719,6 +737,7 @@ func (s *Service) loaded(t *thread) bool {
 func (s *Service) rewriteTranscriptLocked(ctx context.Context, t *thread, file string, mark bool) error {
 	leaf := t.leaf
 	var rev int64
+	var roleChanged bool
 	err := s.st.Tx(ctx, func(q *db.Queries) error {
 		leaf = t.leaf
 		if mark {
@@ -756,24 +775,27 @@ func (s *Service) rewriteTranscriptLocked(ctx context.Context, t *thread, file s
 			}
 		}
 		var err error
+		if roleChanged, err = syncRole(ctx, q, t.id, leaf); err != nil {
+			return err
+		}
 		rev, err = q.BumpTranscriptRev(ctx, t.id)
 		return err
 	})
 	if err != nil {
 		return err
 	}
-	s.announceTranscriptLocked(ctx, t, leaf, rev)
+	s.announceTranscriptLocked(ctx, t, leaf, rev, roleChanged)
 	return nil
 }
 
-// announceTranscriptLocked 在转录版本加一的事务提交后更新内存状态并广播 transcript.reset（叶子变了再推 index.patch）。
+// announceTranscriptLocked 在转录版本加一的事务提交后更新内存状态并广播 transcript.reset（叶子或模型 role 变了再推 index.patch）。
 // 调用方持有 t.mu。
-func (s *Service) announceTranscriptLocked(ctx context.Context, t *thread, leaf *string, rev int64) {
+func (s *Service) announceTranscriptLocked(ctx context.Context, t *thread, leaf *string, rev int64, roleChanged bool) {
 	leafChanged := !eqPtr(leaf, t.leaf)
 	t.trailSeqs = nil
 	t.leaf, t.transcriptRev = leaf, rev
 	s.out().TranscriptReset(t.id, rev)
-	if leafChanged {
+	if leafChanged || roleChanged {
 		s.publish(ctx, t.id)
 	}
 }
@@ -792,10 +814,19 @@ func orEmptyLeaf(leaf *string) *string {
 // 只持有旧分支条目的客户端（其它窗口、断线中的匿名观众）重订阅 / 重连时版本不符，整线程按新分支重拉（B7）。
 // 调用方持有 t.mu。
 func (s *Service) switchLeafLocked(ctx context.Context, t *thread, leaf *string, moved bool) {
+	var rev int64
+	var roleChanged bool
+	write := func(q *db.Queries) error {
+		if err := q.SetThreadLeaf(ctx, db.SetThreadLeafParams{LeafEntryID: leaf, ID: t.id}); err != nil {
+			return err
+		}
+		var err error
+		roleChanged, err = syncRole(ctx, q, t.id, leaf)
+		return err
+	}
 	if moved {
-		var rev int64
 		err := s.st.Tx(ctx, func(q *db.Queries) error {
-			if err := q.SetThreadLeaf(ctx, db.SetThreadLeafParams{LeafEntryID: leaf, ID: t.id}); err != nil {
+			if err := write(q); err != nil {
 				return err
 			}
 			var err error
@@ -803,17 +834,59 @@ func (s *Service) switchLeafLocked(ctx context.Context, t *thread, leaf *string,
 			return err
 		})
 		if err == nil {
-			s.announceTranscriptLocked(ctx, t, leaf, rev)
+			s.announceTranscriptLocked(ctx, t, leaf, rev, roleChanged)
 			return
 		}
 		slog.Warn("threads: 切换分支后递增转录版本失败", "thread", t.id, "err", err)
 	}
 	t.trailSeqs = nil
 	t.leaf = leaf
-	if err := s.st.Q.SetThreadLeaf(ctx, db.SetThreadLeafParams{LeafEntryID: leaf, ID: t.id}); err != nil {
+	if err := s.st.Tx(ctx, write); err != nil {
 		slog.Warn("threads: 写入叶子失败", "thread", t.id, "err", err)
 	}
 	s.publish(ctx, t.id)
+}
+
+// movesRole 报告条目本身是不是来源记录或模型切换。
+func movesRole(e ParsedEntry) bool {
+	if e.Type == "model_change" {
+		return true
+	}
+	_, ok := transcript.ParseModelSource(transcript.Entry{Type: e.Type, Payload: e.Payload})
+	return ok
+}
+
+// syncRole 按叶子 leaf 所在活动分支末端的来源记录更新线程行上的模型 role，报告有没有变。与条目、叶子的写入同一事务：
+// 分开写时中途退出，已推进的游标不会让它再算一次。
+func syncRole(ctx context.Context, q *db.Queries, threadID string, leaf *string) (bool, error) {
+	role, alias, err := branchRole(ctx, q, threadID, leaf)
+	if err != nil {
+		return false, err
+	}
+	n, err := q.SetThreadModelRole(ctx, db.SetThreadModelRoleParams{ModelRole: optStr(role), ModelRoleAlias: optStr(alias), ID: threadID})
+	return n > 0, err
+}
+
+// branchRole 读出叶子 leaf 所在活动分支末端仍然生效的模型 role 与 alias。
+func branchRole(ctx context.Context, q *db.Queries, threadID string, leaf *string) (role, alias string, err error) {
+	srcs, err := q.ListModelSourceEntries(ctx, db.ListModelSourceEntriesParams{ThreadID: threadID, UntilSeq: math.MaxInt64})
+	if err != nil || len(srcs) == 0 {
+		return "", "", err
+	}
+	bySeq := make(map[int64]transcript.Entry, len(srcs))
+	for _, r := range srcs {
+		bySeq[r.Seq] = transcript.Entry{Type: r.Type, Payload: r.Payload}
+	}
+	links, err := store.MainBranchLinks(ctx, q, threadID, math.MaxInt64)
+	if err != nil {
+		return "", "", err
+	}
+	var branch []transcript.Entry
+	for _, seq := range transcript.BranchSeqs(links, leaf, func(e *transcript.Entry) bool { _, ok := bySeq[e.Seq]; return ok }) {
+		branch = append(branch, bySeq[seq])
+	}
+	role, alias = transcript.CurrentRole(branch)
+	return role, alias, nil
 }
 
 func copyStr(p *string) *string {

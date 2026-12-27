@@ -14712,7 +14712,7 @@ type GitTurnRepo struct {
 
 	// Reason 这一轮在这个仓库里撤不了的原因：除快照本身不可用（同 `GitSnapshotReason`）外，`head_moved` 这一轮里切换、拉取、
 	// 合并或重置过代码，和 agent 的改动分不开；`legacy` 快照拍摄于支持撤回之前，没有记录是否切换过代码；
-	// `resumed` 收尾之后 agent 没等新消息又接着动过手（顾问插话、重试、换进程后被唤醒），那些改动不在快照里。
+	// `resumed` 收尾之后 agent 没等新消息又接着动过手（顾问插话、重试、换进程后被唤醒），而那些改动没能记进快照。
 	Reason *TurnUndoReason `json:"reason,omitempty"`
 }
 
@@ -24270,6 +24270,9 @@ type Thread struct {
 	// 单行、至多 120 字符；只在内存中维护（不落库，控制面重启后为空），离开 `working` 即省略。变化时随 index.patch 推送
 	Activity *string `json:"activity,omitempty"`
 
+	// AgentRole 派这条线程时指定的 agent 名（`threads.agent_role`，如 `reviewer`）；创建后不变，fork 继承。没有则省略
+	AgentRole *string `json:"agentRole,omitempty"`
+
 	// ArchivedAt UTC 毫秒时间戳
 	ArchivedAt *TimestampMs `json:"archivedAt,omitempty"`
 
@@ -24330,6 +24333,12 @@ type Thread struct {
 	// Main 是否为某个 Bot 的主线对话（M19；M44 起每个 Bot 一条，见 `botId`）；不是则省略
 	Main  *bool     `json:"main,omitempty"`
 	Model *ModelRef `json:"model,omitempty"`
+
+	// ModelRole 正在用的模型 role 的 id，取活动分支末端仍生效的来源记录（M9.6「模型选择来源」）。没有记录、或最后是手动选的模型则省略；不从模型反推
+	ModelRole *string `json:"modelRole,omitempty"`
+
+	// ModelRoleAlias `modelRole` 的配置指向另一个 role 时，那个 role 的 id；没有则省略
+	ModelRoleAlias *string `json:"modelRoleAlias,omitempty"`
 
 	// Muted 静音（`threads.muted`）：这条线程不发通知（推送、通知渠道、应用内提示）；待答请求仍可在收件箱里作答。Space 协调者与 Bot 用 `create_thread` 派出的线程缺省静音（带 `notify` 时不静音），其 orb 内 `thread.create` 的子线程继承、fork 不继承。用 `ThreadPatch.muted` 开关。不是时省略
 	Muted *bool `json:"muted,omitempty"`
@@ -25083,7 +25092,7 @@ type TurnUndoItemStatus string
 type TurnUndoMissingTurn struct {
 	// Reason 这一轮在这个仓库里撤不了的原因：除快照本身不可用（同 `GitSnapshotReason`）外，`head_moved` 这一轮里切换、拉取、
 	// 合并或重置过代码，和 agent 的改动分不开；`legacy` 快照拍摄于支持撤回之前，没有记录是否切换过代码；
-	// `resumed` 收尾之后 agent 没等新消息又接着动过手（顾问插话、重试、换进程后被唤醒），那些改动不在快照里。
+	// `resumed` 收尾之后 agent 没等新消息又接着动过手（顾问插话、重试、换进程后被唤醒），而那些改动没能记进快照。
 	Reason TurnUndoReason `json:"reason"`
 	Turn   string         `json:"turn"`
 }
@@ -25104,7 +25113,7 @@ type TurnUndoPreviewRequest struct {
 
 // TurnUndoReason 这一轮在这个仓库里撤不了的原因：除快照本身不可用（同 `GitSnapshotReason`）外，`head_moved` 这一轮里切换、拉取、
 // 合并或重置过代码，和 agent 的改动分不开；`legacy` 快照拍摄于支持撤回之前，没有记录是否切换过代码；
-// `resumed` 收尾之后 agent 没等新消息又接着动过手（顾问插话、重试、换进程后被唤醒），那些改动不在快照里。
+// `resumed` 收尾之后 agent 没等新消息又接着动过手（顾问插话、重试、换进程后被唤醒），而那些改动没能记进快照。
 type TurnUndoReason string
 
 // TurnUndoRecord 一次还没有恢复的撤回；恢复了的文件从这里去掉，全部恢复后整条去掉

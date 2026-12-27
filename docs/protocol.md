@@ -203,6 +203,8 @@ M3 只新增两条通道：终端走现有 agent 流（WS `cmd` / `frame` 透传
 
 主 agent 通过本地 socket 通知 orbd 起拍和收拍，工具屏障让本轮工具在起拍后执行，收拍完成再放行下一轮。主仓库与各挂载仓库分别用临时 `GIT_INDEX_FILE` 执行 `git add -A`、`git write-tree`，不改真实索引或暂存状态。每次拍摄限时 10 秒，改动文件超过 5000 个时放弃该仓库的快照；每个仓库只保留最近 200 轮。对比的是这段时间内的工作区净变化，包含 bash 和并发写入造成的改动；先改再还原的内容不出现，之后的编辑不影响旧回合。
 
+收拍之后 agent 可能没等新消息又动起来（顾问插话、后台任务唤醒）。它再次执行工具之前，扩展以 `phase: "resume"` 重新起拍：先让这一轮原来的收拍作废，再记下此刻的工作区；停下时把各段接成一个收拍树，两段之间别人的改动不算这一轮的，接不上（同一处两边都改过）时原因是 `misaligned`。重开到再次收拍之间，以及期间进程或环境中断，都是 `incomplete`。中断后又接着做完的，说不清中间是谁改的，记为 `mixed`。
+
 - `turn` 必填，取本轮首条用户消息的 `entryId`，须匹配 `^[a-zA-Z0-9_-]{1,128}$`。沿用 `thread` 的工作目录规则；`root` 和 `mount` 不能同时传。参数错误回 400。
 - 可用时回 200 `available:true`。不带 `path` 返回 `files: GitFileChange[]`（无改动为 `[]`，最多 5000 个）和 `truncated`；带 `path` 返回 `diff: GitFileDiff`，重命名时一并传 `oldPath`。单文件截断和二进制规则同 `/git/diff`；`contentVersion` 同 `commit` 范围，取收拍树中的 blob ID。
 - 不可用时回 200，仅有 `available:false` 和 `reason`：`missing` 未拍、已清理或不是仓库；`incomplete` 尚未收拍或未确认；`timeout` 拍摄超时；`too_many_files` 改动文件超限；`misaligned` 回合边界错位；`git_error` Git 操作失败。客户端可继续显示工具改动记录，不应拿当前工作区的 diff 代替。
@@ -223,7 +225,7 @@ M3 只新增两条通道：终端走现有 agent 流（WS `cmd` / `frame` 透传
 - **写入**：选中的（跨仓库）要么全部写成，要么都不写。先把内容写成同一文件系统上的临时文件，记下日志（`~/.oryn/turn-undo.json`），再逐个改名换上，换每一处之前在 `turn-undo.step` 里加一个字节；换每个文件之前再比一次大小、修改时间与 inode，变过就停下、退回已换上的，回 409 `turn_undo_changed`。写入都经 `os.Root`，不会落到仓库外面。写入期间下一轮的起拍等着，工具不会和它抢文件。
 - **中断**：orbd 中途被杀时，下次启动在 agent 之前退回撤回之前的样子（只退 `turn-undo.step` 记着动过的，且那个位置还是同一份工作树），`GitTurnList.interrupted` 说明是哪几轮；中断后又被改过（内容、权限或修改时间与写下时不同）的文件不动，列在 `left`。仓库暂时读不了时留着日志，下次再收拾；没退完之前不接受新的撤回。
 - **恢复**：撤回前后的工作区各存一棵树（`refs/oryn/undos/<id>/{before,after}`），恢复是同一套判断反过来；撤回之后又改过同一处的留在记录里（`kept`），其余的恢复。至多保留最近 200 次。
-- **快照多记的**：起拍与收拍各记一次 HEAD 和它的 reflog 位置。同一个提交上的 `reset --hard`、`checkout -- .`、`stash` 与 `merge --squash` 不移动 HEAD，算这一轮自己的改动，可以撤（丢掉的未提交内容也就回来了）。这一轮里 HEAD 因提交（含 `--amend`）以外的原因换到别的提交（切换、拉取、合并、变基、重置），原因是 `head_moved`，不能撤；更早版本拍的没有记录，是 `legacy`。收尾之后没有新的用户消息又接着干（顾问插话、重试、换进程后被唤醒）时，扩展在第一个可能改文件的工具执行前发 `snapshot.resumed`（`{threadId, turn}`，这一段结束时再发一次、带 `end`），那一轮记为 `resumed`、整轮不能撤：收尾后的改动不在快照里。只说话、只用只读工具的不算；后台任务没跑完时还没有收尾，不属于这种。同时记下这一轮里主人经 `/fs/*` 改过的路径（`saved`），以及同一环境有没有别的线程在跑（`mixed`）。
+- **快照多记的**：起拍与收拍各记一次 HEAD 和它的 reflog 位置。同一个提交上的 `reset --hard`、`checkout -- .`、`stash` 与 `merge --squash` 不移动 HEAD，算这一轮自己的改动，可以撤（丢掉的未提交内容也就回来了）。这一轮里 HEAD 因提交（含 `--amend`）以外的原因换到别的提交（切换、拉取、合并、变基、重置），原因是 `head_moved`，不能撤；更早版本拍的没有记录，是 `legacy`。收尾之后又接着干的一轮靠上面的 `resume` 接着记，照常能撤；重开或之后的结果没能写进记录时，orbd 先在内存里把那一轮当作 `resumed`（整轮不能撤），再次收拍写成功后以记录为准。同时记下这一轮里主人经 `/fs/*` 改过的路径（`saved`），以及同一环境有没有别的线程在跑（`mixed`）。
 - **控制面**：五个接口都要 hello 特性 `turn-undo`，没有时 409 `orbd_outdated`。`git/turns` 不唤醒 orb，其余会唤醒。撤回与恢复要求这台 orb 上的线程全部空闲或出错，否则 409 `agent_working`（没跑完的后台任务也算在跑）；做完即触发一次「没推送的代码」留存。全局助手、Bot 与 Space 协调者不能调用（`apipolicy.go` 为 deny）。
 - **告诉 agent**：撤回与恢复都不另起一轮。扩展在主 agent 的 `before_agent_start` 里沿当前分支收集用户消息与已经说过的事，经 `orbd.sock` 的 `undo.notice`（`{turns: [{id, text}], told: []}` → `{text, told}`）问还有什么要说，有就附一条 `display:false` 的自定义消息 `oryn-turn-undo`，`details.told` 记下说过的。因此说没说过跟着对话分支走：只提分支上有的轮次；回退、撤销回退、切换分支、重新生成之后按那时的分支重新判断；没说过就恢复了的不提；说过之后恢复的再说一次放回来了。
 
@@ -1360,7 +1362,7 @@ P2 的视图即协调宿主（H4）的只读路径清单，`ReadOnlyDirs` / `Rea
 |`overlap = allow` 并存的未结束运行|≤3，超出记 `skipped`（`error = overlap_cap`）|
 |运行记录|每个定时保留最近 200 条（未结束的不裁剪）|
 |宿主工具单次调用|60 秒超时|
-|协调者限速（每对话，滑动窗口）|`create_thread` ≤10 / 10 分钟，不设每日累计上限；`send_message` ≤60 / 10 分钟；`set_schedule`（任一 action，含 orb 内 `schedule.put / delete / enable`）≤10 / 10 分钟且 ≤40 / 24 小时；自动回报与工作线程补发消息合计 ≤120 / 小时|
+|协调者限速（每对话，滑动窗口）|`create_thread` ≤10 / 10 分钟，不设每日累计上限；`send_message` ≤60 / 10 分钟（`threads` 按条数算）；`set_schedule`（任一 action，含 orb 内 `schedule.put / delete / enable`）≤10 / 10 分钟且 ≤40 / 24 小时；自动回报与工作线程补发消息合计 ≤120 / 小时|
 |agent 定义的定时（`createdBy = agent`）|启用中的 ≤20（另受全库 200 约束；两种模式都算，agent 改写一个主人启用中的定时后它也计入）；`new_thread` 模式间隔 ≥15 分钟（cron 取接下来 7 次触发的最小间隔）、`overlap` 只能 `skip`、`keepLast` 更新时不得调小；违反 → `invalid_schedule` / `schedule_limit`|
 |orb 内 agent|每线程未归档的直接子线程 ≤10；父子深度 ≤3；全库 agent 创建的线程 ≤30 / 小时|
 |`read_thread`、`thread://`|默认最近 6 条消息、上限 30；单条一段 ≤8000 字符，按 `seq` + `offset` + `check` 续读；一次合计 ≤40000 字符|
@@ -1413,7 +1415,17 @@ P2 的视图即协调宿主（H4）的只读路径清单，`ReadOnlyDirs` / `Rea
   - **结局**：回合里最后一条结束它的 assistant 消息，按 `stopReason` 判 error / aborted / completed。下一个回合已经开始却没有结束记录 → `unknown`（崩溃后没有续跑的 → error / `agent_crashed`）。回合没结束、条目还没入库时没有定论，等条目入库（`Observer.EntriesAppended`）或状态变化再查。读库失败返回错误，什么也不说明：回报登记原样留着、下一分钟再查，定时到了兜底时限则一分钟后再查。任何情况下都不带别的回合的正文与状态。
 - 定时的结算：`completed` → 运行 `completed`、清零连续失败；`aborted` → `failed / aborted`，不计失败；`error` → `failed / <原因>`，计失败（到上限自动暂停）；`unknown` → `failed / outcome_unknown`，不计失败。带标签的运行忽略裸 idle；恢复的运行：下一个回合已经开始却没有自己的结束记录 → 立即 `failed / outcome_unknown`；从第一次「线程已静止但没有定论」起 10 分钟内仍没有 → 同样结算，不挡下一次触发（不从重启时刻起算，避免把重启时仍在进行的长回合误判）。`ScheduleRun.error` 因此新增 `aborted`、`agent_exited`、`agent_crashed`、`outcome_unknown`、`thread_deleted`。
 
-**受理与送达**。`send_message` 返回 `ok` 表示已受理。那条线程里还有没写给 agent 的消息时（环境在唤醒、agent 在启动），结果另带 `waiting`（条数，含这一条）与说明；没有 `waiting` 就是已经交给 agent。
+**受理与送达**。`send_message` 返回 `ok` 表示已受理。那条线程里还有没写给 agent 的消息时（环境在唤醒、agent 在启动），结果另带 `waiting`（条数，含这一条）与说明；没确认送达时带 `status: "unconfirmed"` 与说明（单发不去重，先读那条线程再决定要不要重发）；投出后马上被退回是出错 `not_delivered`。都没有就是已经交给 agent。
+
+**一次发给多条线程**。`send_message` 的 `threads: [{threadId, note?}]` 与 `threadId`、`space`、`replyTo`、`needsReply` 二选一：`message` 发给每一条，`note` 接在它后面、只给那条线程（空一行）。例：`{"message": "文案简短自然一些", "threads": [{"threadId": "T-a"}, {"threadId": "T-b", "note": "截图也重拍"}]}`。实现在 `internal/coord/sendmany.go`。
+
+- 目标校验、投递（`steer` 相同）、回报登记与操作记录逐条做，走单发的同一段代码；一条没发出去不影响别的。
+- 结果是 `{results: [{threadId, status, error?}], note?}`，重复的线程只算一条。`status`：`sent` = 已交给 agent；`waiting` = 已收下、还没交给 agent（重试时发现还排着也是它，不会再发）；`already_sent` = 重试时发现刚才已经交给 agent；`unconfirmed` = 已收下，但没查到投递状态，或收下它的进程没了，不知道 agent 读到没有（10 分钟内重试整批不会重复发）；没发出去的是单发时的错误码（`forbidden`、`not_found`、`invalid_target`、`runner_unsupported`、`archived`、`orb_lost`、`queue_full` 等），或 `not_delivered` = 投出后马上被退回。Space 协调者查不到的线程与范围外的线程同为 `forbidden`，分不出来是有意的。
+- 一条都没发出去时结果是出错（`not_sent` 或 `rate_limited`），首行之后仍附 `results`（Core 对出错的结果只保留文本）。
+- 一次最多 20 条线程：每条线程都会送回一份回报，额度也只有每 10 分钟 60 条。
+- 限流按条数从单发的同一份额度里扣；放不下时一条都不发、不扣额度，错误里写明还剩几条、几分钟后放得下。越界的不占额度，已经发过的也不占。
+- 重试：同一个对话 10 分钟内用 `threads` 给同一条线程发同样的正文（含 `note`）不会再发，时限从那条线程收下时算起；确定没有执行、已经退回的照常补发，不知道执行没有的不补发；去重键存在 `thread_sends`，控制面重启后仍有效。单发不去重，确实要再说一遍用 `threadId`。
+- 同一条线程给了两段不同的 `note`、超过 20 条、与单发的参数混用：`invalid`，整批不发。
 
 **协调回报**。登记按（线程，回报对象）各一份（迁移 `0186`）：几个协调对话先后给同一条线程发消息时，各自收到一次终态，投递状态、重试、范围判断与回话窗口互不影响；同一个协调对话再发消息只替换自己还在等终态的那份，不会多收；已经在投递的不受影响。`send_message` / `create_thread` 在同一把锁（`coord.repMu`）下「登记 + 投递」，登记写入新的 `gen` 并以它为投递标签；回报处理持同一把锁，按事件入队序号丢弃登记之前的旧事件。终态回报以 `TurnEnded` 为准，正文取 `TurnEvent.Text`（不读库，不会读到上一轮）；登记存在时任意前态进入非 prompt 的 `error`（orb 失败、agent 启动失败）同样回报。回报格式（首行不再有标题，包裹内一律一行 JSON，`<` `>` `&` 写成 `\u003c` 等，闭合标签无法伪造）：
 
@@ -1597,6 +1609,15 @@ tag `settings` 的四个接口鉴权与 CSRF 同 `agent-identity`；身份接口
 |切到别的分支，活动模型没跟着变|—|该分支上旧记录的 `model` 与回合模型不等 → 第 4 步否决|
 |config.yml 里改了 role 的模型 / 删了 role|—|不影响已有记录（记录存的是 role id 与当时的模型）；role 的头像被清掉后该回合回落|
 
+**线程列表里的 role**：`Thread` 带三个可省略的字段，列表、单条读取和索引推送都有，客户端不必打开对话就能显示是谁在做。
+
+|字段|含义|
+|---|---|
+|`agentRole`|派这条线程时指定的 agent 名（如 `reviewer`），创建后不变，fork 继承|
+|`modelRole` / `modelRoleAlias`|活动分支末端仍生效的来源记录里的 `role` / `alias`；没有记录、已失效、`manual` 时省略|
+
+`modelRole` 只按上面的轨迹取，不做第 4 步的模型否决，也不表示重试回退；它与会话条目、叶子在同一事务里更新：来源记录、`model_change`、切换分支，以及改写了父链的条目都会重算。显示时先用 `agentRole`（agent 头像或默认字形），再用 `modelRole` / `modelRoleAlias`（按第 5 步选脸），都没有就用默认 Agent 身份。升级前的线程由 orynd 启动后在后台从新到旧分批补上（游标 `stats_state.model_role_cursor`，中断后续作，补完删除）：没补到的先省略这两个字段，没归档的补完即推 `index.patch`，归档的下次读取时带上。
+
 **旧 Core**（升级前建的 orb，容器里的 omp 不认识新命令）：切换照常生效（经 `set_model` 回退路径）；会话里没有来源记录 → 所有回合回落显示。不做任何补偿性的匹配。输入区角色轨道的「当前格」在没有任何来源记录的线程上维持现状（本机记忆 + 现有逻辑），它不是身份显示。
 
 **只有启动元数据的会话文件**：不是最后一个主会话文件、且其分支上只有 `session / title / model_change / thinking_level_change / service_tier_change / reset_boundary / model_usage / session_init / credential_pin / label / 来源记录` 的文件不渲染、也不出「新会话」分隔线；它的条目照常参与轨迹。转录里尚无实质对话内容时的 `reset_boundary` 不渲染，连续重复的 `reset_boundary` 只保留一条。
@@ -1742,6 +1763,16 @@ tag `settings` 的四个接口鉴权与 CSRF 同 `agent-identity`；身份接口
 - **产出**：`threadsCreated / threadsShipped / threadsArchived` 只统计 `kind = work` 的线程，分别按 `created_at` / `shipped_at` / `archived_at`（仅 `shipped_at` 为空的）落桶；`turns` 与 `commits` 不按线程种类过滤；`commits` 按 sha 去重（`total.commits` 单独不分组计一次）；`shippedCostUsd` 按线程的 `shipped_at` 落桶。
 - **提交采样**：线程由 `working / awaiting_input` 转入 `idle` 后按线程去抖 5 秒，经 orbd 的 git 接口（不唤醒 orb、不计用户交互）读相对项目基线分支的提交，整体替换 `thread_commits` 里该线程的行；线程须为 `work`、有 orb、所属项目有仓库；解析不出基线时只清空、绝不取整段 `HEAD` 历史。
 - **保留期**（`orynd.yaml` 的 `stats.retention.{samples, events, usage}`，启动时与每小时清理一次）：`samples` → `orb_samples`；`events` → 已删除 orb 的 `orb_events` 与 `orb_setup_runs`（活 orb 的事件被运行逻辑依赖，永不删）、`budget_alerts`；`usage` → 三张事实表。
+
+### 计费方式
+
+`usage_billing(ukey, ts, billing)`（`0193_usage_billing.sql`）记一次模型请求走的是订阅还是按量付费，`ukey` 与 `usage_records` 相同。没有行 = 判断不了，也包括这张表之前的全部用量（不补猜）。界面与统计接口目前都不读它。
+
+- 依据是控制面转发请求时实际用的凭据（`internal/billing`），不看模型名：转发时按（orb、供应商键）把结论记在内存里，条目入库时按请求时间取回。控制面重启过、前后换过凭据、请求没经过控制面，都不写。
+- `subscription`：经「供应商登录」的 Claude、ChatGPT 或 Antigravity 发出，全部账号都有额度读数，且没有一个套餐窗口用到 95%。用满后有的账号会转按量扣费，发给控制面的响应里看不出来，所以快用满时不再断言。
+- `metered`：用 `models.yml` 里的 API key 直连供应商自己的按量接口（`internal/billing` 的 `meteredKeys`；OpenRouter 的 `:free` 模型除外）。
+- 不写：中转站与自定义地址、有免费档的接口、Stencil、订阅账号签发的长期令牌、以环境变量下发的 key、Runner 上自带凭据的 agent。
+- 只存结论，不存凭据、账号或地址。写入失败只记日志，条目与用量照常入库；用量行随条目重发、回填重建时它不动，保留期与用量相同。
 
 ### 预算告警
 
@@ -6249,10 +6280,12 @@ Only what you post with say_in_room (room "<短 id>") is seen by the room; your 
   - 出卡：任意工具结果为 `status: "awaiting_owner"`（按结果识别，不按工具名）→「就 <动作> 问了你」。确认结果 `[Oryn confirmation …]` →「你批准了 / 拒绝了 <动作>」、「你批准了，但执行失败」、「<动作>的确认已过期」。
   - 定时：`set_schedule` →「新建 / 修改 / 暂停 / 恢复 / 删除了定时 <名字>」；结果未到时「正在设置定时…」。
   - 同一段里连续的同类事件合并成一组。结果出错或调用被打断的不算事件；没有结构化事件的幕后仍是原来的折叠行。线程 chip 取索引里的实时标题与状态，索引里没有时用回报里的快照；每组最多 3 个 chip，其余写「+N」。
-- **Bot 主线右栏**（`components/assistant/BotSide.tsx`，只挂在 Bot 主线上；`BotLandingShell` 与普通助手对话不挂）：
-  - 自上而下：摘要「N 件等你 · N 个在跑」（N 等你 = 该 Bot 的 `waiting` 总数，含 worker；「在跑」点击调 `revealBotWorkers`，为 0 时不可点）→ 等你的（`WaitingList`，不显示 Bot 名）→ 它的电脑（一行状态，`computer-line.ts` 纯函数推导：不用电脑 → 还没开过 / 已不在 → 失败 → 休眠 → 启动中 → 录演示 → 等你操作 → 你接管 → 正在用 → 空闲；共享电脑标「共享」；点开电脑页；只读，不唤醒）→ 接下来（`UpcomingList`，带分组小标题；主 Bot 的「跟进」组总在，空时写「还没有跟进」，「管理」打开 `FollowUpsDialog`；「新建提醒」打开 `ScheduleDialog target={mode:"thread", threadId}`；主线上有已暂停的提醒时一行「N 个提醒已暂停」打开 `RemindersDialog`）→ 备忘（底部可折叠的 `main_notes` 就地编辑，上限 `NOTES_LIMIT`，收起时露前三行，开合记在 localStorage `oryn.botSide.notesOpen`）。
-  - **不在相邻两处重复**：并排显示时，主线自己输入坞里的卡不再成卡，只写「另有 N 件在左边主线的输入框里」；在等你或出错的派出线程也不成卡，写「另有 N 个派出的线程在等你」，点它展开侧栏分组。摘要的 N 仍计入它们。窄屏「现场」标签里主线自己的卡照常全部列出。
-  - 布局：expanded 为聊天（`edgeRight={false}`）+ `aside w-80`，右栏顶行放摘要与自绘窗口按钮（`WindowControls side="right"`，可拖窗）；medium / compact 为「聊天 | 现场」标签，聊天层 `inert` 保活，换 Bot 回到聊天，「现场」标签在有等你的事时带小圆点；双段视口右段常驻现场。
+- **Bot 对话的右侧栏**（`components/assistant/BotRail.tsx`，主线与旁支共用；骨架在 `components/rail/`，群聊的 `RoomRail` 用同一套）：
+  - 页头 `RailHead`：高度只由滚过的距离决定（`head-geometry.ts`），内容滚不动时一直是大的，栏太矮时只留一条。状态那一句由 `bot-status.ts` 按「等你 > 出错 > 在做 > 空闲」取一句，恰好对应一条线程时点了进它。
+  - 四页：现在（`RailNow`：等你的 → 在做的事项与派出的线程 → 计划中 → 已完成 → 建议 → 电脑、文件库、备忘）、动态（`RailActivity`）、记忆（`RailMemory`）、定时（`RailSchedule`）。电脑一行由 `computer-line.ts` 推导，只读，不唤醒。
+  - 点开线程（`WorkerLayer`）或记忆（`MemoryLayer`）是盖住侧栏的一层，下面那页保持挂载。`WorkerLayer` 打开时才订阅那条线程，作答、发消息、停止走线程自己的接口。
+  - **不在相邻两处重复**：并排显示时，左边对话自己输入框上的卡（确认、守门人、提问）不列；状态里的件数仍计入。窄屏全部列出。
+  - 布局：expanded 为聊天（`edgeRight={false}`）+ 可拖宽的一列（默认 360）；medium / compact 切成整页，聊天层 `inert` 保活，换对话回到聊天；双段视口右段常驻。
   - 页头去掉备忘、提醒、跟进三个按钮，入口都在右栏；原 `NotesDialog` 删除，`RemindersDialog` 移到 `components/assistant/`。
 
 ### 错误码（M48 新增或新用途）
@@ -6539,7 +6572,7 @@ M49 新端点对助手（Bot）的定级：
 
 - **事项**（`components/workitems/`、`api/workitem-queries.ts`）：
   - 查询键在 `["workItems"]` 前缀下（`list` / `item` / `events`），`staleTime` 60 秒，不轮询。`useRealtimeWorkItemsSync` 在 `work_items.changed`（该 Bot 的列表与单条，事件全部）、WS（重新）连上与 `attention.changed`（全部）时失效；索引里被链接线程的状态、归档、交付、标题或 PR 变了，只失效含这些线程的单条与列表。写入成功把返回的事项写进单条缓存（编号与 id 两个键）。
-  - **右栏**：`BotSide` 里「它的电脑」与「接下来」之间是「事项」，三组「在做的」（working + waiting）/「计划的」/「已关闭的」，只有「在做的」默认展开，空组不渲染；一次读 50 条，每组先显示 5 行，其余「再显示 N 个」就地展开，读满一页时组头计数写 `N+`。在做的里「在等你」的排前，其余按最近动静。行：状态点、`#编号`、标题、waiting 的「在等：…」、完成标准首行、链接摘要（N 个线程在跑 / 出错，每个 PR 的 CI 或合并状态，至多 2 个 PR）、未关闭且 3 天没动静的「N 天没动静」，以及 `needsYou` 时的「在等你」chip：`waitingOn` 里的卡在右栏找得到就滚过去并聚焦，否则深链（线程 → `/t/<id>`，卡 → 「等你的」里同一张卡的去处），都对不上就打开事项对话框。不列 worker。窄屏「现场」标签同样可用。主人可从组头「新建」或空态新建事项（缺省「在做」），建好直接打开对话框。
+  - **右侧栏**：`RailNow` 的「进行中」列在做的（working + waiting），先显示 6 行，其余「再显示 N 个」就地展开；计划中、已完成收着。一次读 50 条，读满一页时计数写 `N+`。在做的里「在等你」的排前，其余按最近动静。恰好有一条活着的派出线程链接到事项时并进那一行（写谁在做什么），点行在侧栏里打开它，其余线程单独成行。`needsYou` 时图标是按钮：`waitingOn` 里的卡在右侧栏找得到就展开、滚过去并聚焦，否则打开对应线程或深链。
   - **对话框** `WorkItemDialog`：头部状态、「在等你」、谁建的、最近活动；就地编辑标题、完成标准、说明（只发改了的字段）；按当前状态给出可去的状态（等待要写一行说明，取消要写理由，重开），PATCH 带 `expectedVersion`。409 `item_has_open_work` 时显示「还有没做完的工作」清单（用事项的现算 `openWork`，并重拉一次事项），「仍要关闭」要写理由后带 `force`；409 `item_changed` 提示「事项刚被改过」并禁用改状态，「刷新」重拉、写到一半的内容留着；编辑途中没动过的字段跟着最新的显示，别处也改了同一字段的列出最新内容，由主人选用哪份后才能保存。链接区按种类显示状态（PR 标出读取时间，`unread` 写「Oryn 没读到这个 PR，状态不明」，派生的标「经 <线程>」），时间线从旧到新，评论框 `Ctrl/⌘ + Enter` 发出。Bot 写的文字都按纯文本显示。
   - **链接**：`/items/:n`（`WorkItemPage`）读出所属 Bot，替换到它的主线 `?item=N` 并打开对话框；读不到写「找不到事项 #N」。Markdown 里的 `/items/<n>` 走站内导航；在主线页内（`WorkItemHost`）只改当前地址的 `?item=`，关对话框时有站内来源就后退，否则替换掉参数。
 - **主线活动行**：`item_add` →「建了事项 #N」；`item_update` 按目标状态写「#N 进入等待：…」「关闭了 / 取消了 #N」「#N 开始做了 / 放回计划」「评论了 / 改了 #N」，结果未到时占位，编号未知的不显示；`[Oryn item · automatic]` →「你改了 / 你建了 #N」；`[Oryn suggestion · started by owner]` →「你从建议开始了：<标题>」。
@@ -7569,6 +7602,8 @@ Space 协调者的 `abort_thread {threadId, reason}`（M56；全局助手的同�
 ### 强制停止
 
 只用于 `verifiable: false`。用户看着当前回合确认后，客户端发 `stop.confirm{threadId, id, turn}`；回合没变时回 `stop.ticket{ticket, expiresInMs}`，变了回 `turn_changed` / `turn_ended`，要重新询问。随后的中止命令带 `orynTurn` 与 `orynForce: ticket`。票只在换票的那条连接上有效、只能用一次、5 秒内要写进 agent 流。断线、超时、重连都不补发：orbd 没确认收到的，重连时换成一条 Core 不认识的 `oryn_stop_expired`，只为保持命令计数。恰好在两条交接的一瞬间，它仍可能停到下一条。助手、协调者与 CLI 的非交互用法都不能强制。
+
+`abort_retry`（状态行的「不等了」）没有回合标识可核对，同样只在当场有效：agent 连不上时回 `agent_unavailable`、不排队；断线后不补发，orbd 没确认收到的也换成 `oryn_stop_expired`。
 
 ### 客户端
 

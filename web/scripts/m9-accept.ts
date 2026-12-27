@@ -1826,7 +1826,7 @@ async function S9() {
 		);
 		await uiStep("设置 → 自动化 → 操作记录里该行带「自动」", async () => {
 			await withPage(async (page) => {
-				await page.goto(`${BASE}/settings/automations`);
+				await page.goto(`${BASE}/automations?view=system`);
 				const log = page.getByTestId("automation-actions");
 				await log.waitFor({ timeout: 30_000 });
 				const row = log
@@ -2300,14 +2300,14 @@ async function S15() {
 		bad.status === 400 && codeOf(bad) === "invalid_schedule",
 		`预览非法表达式 → ${bad.status} ${codeOf(bad)}`,
 	);
-	await uiStep("设置 → 自动化页列出该定时", async () => {
+	await uiStep("自动化页列出该定时", async () => {
 		await withPage(async (page) => {
-			await page.goto(`${BASE}/settings/automations`);
-			const sec = page.getByTestId("automation-thread-schedules");
+			await page.goto(`${BASE}/automations?view=same`);
+			const sec = page.getByTestId("automations-scroll");
 			await sec
 				.locator(`[data-schedule="${rest.id}"]`)
 				.waitFor({ timeout: 15_000 });
-			check(true, "自动化页「线程内定时」列出该定时");
+			check(true, "自动化页「同一线程」列出该定时");
 			await shot(page, `S15-automations-${RUN}`);
 		});
 	});
@@ -3046,26 +3046,25 @@ async function S20() {
 			sp.spaceId === s.id && sp.mode === "new_thread",
 			`Space 里新建的定时 ${sp.id} spaceId 正确`,
 		);
-		await page.goto(`${BASE}/settings/automations`);
-		const proj = page.getByTestId("automation-project-schedules");
-		await proj.waitFor({ timeout: 15_000 });
+		await page.goto(`${BASE}/automations`);
+		const proj = page.getByTestId("automations-scroll");
+		await proj
+			.locator(`article[data-schedule="${tick.id}"]`)
+			.waitFor({ timeout: 15_000 });
 		const ptxt = (await proj.textContent()) ?? "";
 		check(
 			[...names, spName].every((n) => ptxt.includes(n)),
-			"自动化页「项目定时」含 tick、slow、bad 与 Space 里新建的那一项",
+			"自动化页含 tick、slow、bad 与 Space 里新建的那一项",
 		);
-		const ttxt =
-			(await page.getByTestId("automation-thread-schedules").textContent()) ??
-			"";
 		const tTitle = T ? (threadRow(T.tid)?.title ?? "") : "";
 		check(
-			!T || ttxt.includes(tTitle) || ttxt.includes("日报"),
+			!T || ptxt.includes(tTitle) || ptxt.includes("日报"),
 			T
-				? `「线程内定时」段含 $T 的定时（${tTitle}）`
-				: "（本次没跑 S10–S16，没有 $T；「线程内定时」段不检查）",
+				? `自动化页含 $T 的定时（${tTitle}）`
+				: "（本次没跑 S10–S16，没有 $T；它的定时不检查）",
 		);
 		await shot(page, `S20-automations-${RUN}`);
-		const trow = proj.locator(`[data-schedule="${tick.id}"]`);
+		const trow = proj.locator(`article[data-schedule="${tick.id}"]`);
 		await trow.getByRole("button", { name: "「tick」的操作" }).click();
 		await page.getByRole("menuitem", { name: "编辑" }).click();
 		const ed = page.getByRole("dialog");

@@ -58,7 +58,7 @@ export interface RunChanges {
 }
 
 /** 路径写法统一：工作目录下的绝对路径改成相对路径（同一文件可能一次以相对、一次以绝对路径出现）。 */
-function displayPath(path: string, cwd: string | undefined): string {
+export function displayPath(path: string, cwd: string | undefined): string {
 	if (!cwd) return path;
 	const root = cwd.endsWith("/") ? cwd : `${cwd}/`;
 	return path.startsWith(root) ? path.slice(root.length) : path;

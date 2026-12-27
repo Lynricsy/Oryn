@@ -86,13 +86,13 @@ spec：`web/e2e/ui-audit/settings.e2e.ts`。代码：`web/src/pages/SettingsPage
 | `settings.notifications.channel-edit` | 编辑渠道 | 渠道行铅笔 | 弹窗 |
 | `settings.shares` | 公开分享 | 更多 → 公开分享 | 页面 |
 | `settings.artifacts` | 已授权的 Artifacts | 更多 → Artifacts 授权 | 页面 |
-| `settings.automations` | 自动化：定时任务 | 更多 → 自动化 | 页面 |
-| `settings.automations.actions` | 自动化：操作记录（下半页） | 自动化页向下滚到「操作记录」 | 页面 |
-| `settings.automations.row-menu` | 定时行「…」菜单 | 自动化 → nightly 行「…」 | 菜单 |
-| `settings.automations.new` | 新建定时任务 | 自动化 → 创建 | 弹窗（手机为底部抽屉） |
-| `settings.automations.new.role-picker` | 定时对话框里的「对象」选择 | 新建定时任务 → 对象胶囊 | 对话框内下拉（手机为抽屉） |
-| `settings.automations.new.model-picker` | 定时对话框里对象选择器输入筛选后的状态 | 对象胶囊 → 搜索框输入 | 对话框内下拉（手机为抽屉） |
-| `settings.automations.edit` | 编辑定时（含运行记录） | 自动化 → 点 nightly | 弹窗 |
+| `automations` | 自动化 | 更多 → 自动化 | 页面 |
+| `automations.system` | 自动化：系统后台作业与操作记录 | 自动化 → 系统 | 页面 |
+| `automations.row-menu` | 定时卡片「…」菜单 | 自动化 → nightly 卡片「…」 | 菜单 |
+| `automations.new` | 新建定时任务 | 自动化 → 新建 | 弹窗（手机为底部抽屉） |
+| `automations.new.role-picker` | 定时对话框里的「对象」选择 | 新建定时任务 → 对象胶囊 | 对话框内下拉（手机为抽屉） |
+| `automations.new.model-picker` | 定时对话框里对象选择器输入筛选后的状态 | 对象胶囊 → 搜索框输入 | 对话框内下拉（手机为抽屉） |
+| `automations.edit` | 编辑定时（含运行记录） | 自动化 → 点 nightly | 弹窗 |
 | `settings.about` | 关于、协调宿主、退出登录 | 更多 → 关于 | 页面 |
 | `settings.desktop` | 桌面应用（仅桌面壳；只跑桌面视口） | 桌面 App → 更多 → 桌面应用 | 页面 |
 | `settings.desktop.notifications` | 桌面壳的通知页（桌面通知卡；只跑桌面视口） | 桌面 App → 通知 | 页面 |
@@ -106,9 +106,9 @@ spec：`web/e2e/ui-audit/settings.e2e.ts`。代码：`web/src/pages/SettingsPage
 
 | # | 界面 id | 问题 | 类别 | 截图 | 处理 |
 |---|---|---|---|---|---|
-| 1 | settings.automations.new.role-picker | **用户报告的那个下拉**：新建定时任务里「对象」弹层是对话框正文里的 `absolute` 玻璃层。1920×1080 下从胶囊向下展开到 y=1140，超出视口；被对话框正文 `div.overflow-y-auto` 裁掉 15/25 个采样点，只露出「角色」与第一项，下面的「上一次还没结束时」输入框、页脚「启用」开关压在可见区边缘；弹层自己就是滚动容器，内容一滚 `::before` 的模糊底跟着滚走，文字直接透出；打开时自身与对话框面板都在做 opacity 动画，模糊被截断（时有时无） | 错乱 | `shots/settings.automations.new.role-picker/d1920-light-before.png` | 1bec702（主 agent：`Popover` 改用顶层 `ui/Floating`，外壳不滚、内层滚，进入只位移）。after 6 视口 0 问题，见 `shots/settings.automations.new.role-picker/d1366-light-after.png` |
-| 2 | settings.automations.new.model-picker | 同一胶囊里的「指定模型」：被对话框正文裁掉 5/25 个采样点；玻璃兼滚动容器，滚到底后底色跟着滚走；打开时 opacity 动画 | 错乱 | `shots/settings.automations.new.model-picker/d1920-light-before.png` | 1bec702（同上） |
-| 3 | settings.agent-ssh.host-menu、settings.agent-ssh.key-menu、settings.automations.row-menu、settings.notifications.add-menu | `Menu` 是 `absolute z-40` 的玻璃层，打开时自身做 opacity 淡入，淡入期间模糊被截断；离卡片边缘近时会被卡片 / 主滚动区裁切 | 错乱 | `shots/settings.agent-ssh.host-menu/d1920-light-before.png` | 1bec702（`Menu` 改用 `ui/Floating`） |
+| 1 | automations.new.role-picker | **用户报告的那个下拉**：新建定时任务里「对象」弹层是对话框正文里的 `absolute` 玻璃层。1920×1080 下从胶囊向下展开到 y=1140，超出视口；被对话框正文 `div.overflow-y-auto` 裁掉 15/25 个采样点，只露出「角色」与第一项，下面的「上一次还没结束时」输入框、页脚「启用」开关压在可见区边缘；弹层自己就是滚动容器，内容一滚 `::before` 的模糊底跟着滚走，文字直接透出；打开时自身与对话框面板都在做 opacity 动画，模糊被截断（时有时无） | 错乱 | `shots/automations.new.role-picker/d1920-light-before.png` | 1bec702（主 agent：`Popover` 改用顶层 `ui/Floating`，外壳不滚、内层滚，进入只位移）。after 6 视口 0 问题，见 `shots/automations.new.role-picker/d1366-light-after.png` |
+| 2 | automations.new.model-picker | 同一胶囊里的「指定模型」：被对话框正文裁掉 5/25 个采样点；玻璃兼滚动容器，滚到底后底色跟着滚走；打开时 opacity 动画 | 错乱 | `shots/automations.new.model-picker/d1920-light-before.png` | 1bec702（同上） |
+| 3 | settings.agent-ssh.host-menu、settings.agent-ssh.key-menu、automations.row-menu、settings.notifications.add-menu | `Menu` 是 `absolute z-40` 的玻璃层，打开时自身做 opacity 淡入，淡入期间模糊被截断；离卡片边缘近时会被卡片 / 主滚动区裁切 | 错乱 | `shots/settings.agent-ssh.host-menu/d1920-light-before.png` | 1bec702（`Menu` 改用 `ui/Floating`） |
 | 4 | settings.agent-config.file-menu | 文件行的上下文菜单 `fixed z-50` 玻璃层既是滚动容器又在打开时做 opacity 动画 | 错乱 | `shots/settings.agent-config.file-menu/d1920-light-before.png` | 1bec702（`ContextMenu` 外壳不滚、内层滚） |
 | 5 | settings.agent-commands、settings.agent-extensions、settings.agent-subagents、settings.selection-actions | 空列表用 48px 内边距的大号 `EmptyState`（圆形图标 + 粗体），命令与规则页三张空卡片各占约 240px，一屏只看到两张半；同页其他卡片（provider、渠道、SSH）的空列表都是一行淡色提示 | 设计 | `shots/settings.agent-commands/d1366-light-before.png` | 91fd86d、047580c（改为一行 `text-faint text-sm` 提示） |
 | 6 | settings.agent-skills、settings.agent-commands、settings.agent-extensions、settings.agent-subagents、settings.agent-roles | 卡片标题栏的「新建」按钮带 `-mr-1.5`，比其他卡片（自动化「创建」、SSH「添加主机」、选区「添加动作」）的操作按钮向右多突出 6px，几乎贴到卡片描边 | 设计 | `shots/settings.agent-skills/d1366-light-before.png` | 91fd86d |
@@ -118,7 +118,7 @@ spec：`web/e2e/ui-audit/settings.e2e.ts`。代码：`web/src/pages/SettingsPage
 | 10 | settings.shares | 「Artifacts 自动发布」单独一张卡片，里面只有一行开关，紧跟着「已发布的 Artifacts」卡片：两张卡片说的是同一件事 | 冗余 | `shots/settings.shares/d1366-light-before.png` | 91fd86d（开关并入「已发布的 Artifacts」卡片首行，信息不减） |
 | 11 | settings.browser-profiles | Profile 列表的说明在卡片底部，其他设置卡片的说明都在标题下方 | 设计 | `shots/settings.browser-profiles/d1366-light-before.png` | 91fd86d |
 | 12 | settings.agent-ssh | 全局主机卡片里的标签筛选是一排 ghost 按钮（infra、prod、web），没有任何前缀，看起来像普通文字，不像能点的筛选 | 设计 | `shots/settings.agent-ssh/d1366-light-before.png` | 91fd86d（前置漏斗图标） |
-| 13 | settings.automations.new | 新建定时任务里「项目」下拉单独占一行且只有半宽，名称独占一整行；两者都是目标信息，可以并排 | 设计 | `shots/settings.automations.new/d1366-light-before.png` | 047580c、c9e4c22（名称与项目两列并排，Space 在下一行；同名报错跟在名称列下） |
+| 13 | automations.new | 新建定时任务里「项目」下拉单独占一行且只有半宽，名称独占一整行；两者都是目标信息，可以并排 | 设计 | `shots/automations.new/d1366-light-before.png` | 047580c、c9e4c22（名称与项目两列并排，Space 在下一行；同名报错跟在名称列下） |
 | 14 | settings.agent-ssh | mock 数据太整齐：主机名都很短、没有停用主机、标签少，看不出截断与换行 | 设计 | — | b06d329（mock 加一台长名称、长地址、长描述、4 个标签、已停用的主机）；after 截图里名称、地址整行显示，描述正常换行，未发现溢出 |
 | 15 | settings.agent-memory | 记忆页一页 11 张卡片 + 助手记忆分区 6 张卡片，1366×768 要滚约 9 屏；没有页内目录 | 设计 | `shots/settings.agent-memory.toc/d1366-light-after.png` | 5b96b6c（主人决定：加吸顶页内目录，卡片按主题分 6 节，点哪节滚到哪节并高亮当前节；页面结构与卡片顺序不变） |
 | 16 | settings.devices | 深色主题下「用手机扫码连接」的二维码底是浅色纸面，在深色卡片里很亮 | 设计 | `shots/settings.devices/d1366-dark-before.png` | 不修：二维码必须浅底深码才能稳定被扫出，代码里已注明是有意为之 |

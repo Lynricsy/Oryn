@@ -19,6 +19,21 @@ export function inputAnswered(n: Notification): boolean {
 	return n.resolvedAt !== undefined || n.localAnswerFor !== undefined;
 }
 
+/**
+ * 线程此刻挂着的选择、批准类请求能不能在对话以外就地答：收件箱、通知按钮用的同一个结论（服务端给不给 `quickAnswer`）。
+ * 通知不带请求 id，对不上是哪一个：挂着的每一个都要有通知、每条都给了才算能；通知还没到时算不能。
+ */
+export function answerableOutside(
+	items: readonly Notification[],
+	thread: Thread,
+	pending: number,
+): boolean {
+	const open = items.filter((n) => waitsOn(n, thread));
+	return (
+		open.length >= pending && open.every((n) => n.quickAnswer !== undefined)
+	);
+}
+
 export type InboxState = "you" | "ready" | "stopped" | "running";
 
 /**
@@ -172,12 +187,16 @@ export function waitingInputOf(
 	items: readonly Notification[],
 	thread: Thread,
 ): Notification | undefined {
-	return items.find(
-		(n) =>
-			n.kind === "input" &&
-			n.threadId === thread.id &&
-			!inputAnswered(n) &&
-			n.createdAt + INPUT_SLACK_MS >= thread.stateChangedAt,
+	return items.find((n) => waitsOn(n, thread));
+}
+
+/** 这条是不是线程这次等待里还没答的 input 通知。 */
+function waitsOn(n: Notification, thread: Thread): boolean {
+	return (
+		n.kind === "input" &&
+		n.threadId === thread.id &&
+		!inputAnswered(n) &&
+		n.createdAt + INPUT_SLACK_MS >= thread.stateChangedAt
 	);
 }
 

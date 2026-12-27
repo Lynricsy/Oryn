@@ -386,7 +386,7 @@ func TestForcedStopNotResent(t *testing.T) {
 	f, _ := send()
 	lines := [][]byte{[]byte(f), []byte(`{"id":"other","type":"steer","message":"m"}`)}
 	g.th.mu.Lock()
-	expireForcedLocked(g.th, lines)
+	expireOnceLocked(g.th, lines)
 	g.th.mu.Unlock()
 	assert.Equal(t, []string{"oryn_stop_expired", "steer"}, typesOf([]string{string(lines[0]), string(lines[1])}))
 	assert.Equal(t, idOf(t, f), idOf(t, string(lines[0])), "命令计数与应答照旧对得上")
@@ -688,4 +688,29 @@ func TestFirstTurnMarked(t *testing.T) {
 			assert.False(t, ok, "中间可能换过回合，证实不了")
 		})
 	}
+}
+
+// 「不等了」同样不跨断线：重连后不重发、没写出的直接报错，免得停掉下一轮的重试。
+func TestAbortRetryNotResentAfterReconnect(t *testing.T) {
+	g := newStopFixture(t)
+	send := func() (string, <-chan json.RawMessage) {
+		ch, err := g.command(g.ctx, `{"type":"abort_retry"}`)
+		require.NoError(t, err)
+		return recvFrame(t, g.a), ch
+	}
+	f, _ := send()
+	lines := [][]byte{[]byte(f)}
+	g.th.mu.Lock()
+	expireOnceLocked(g.th, lines)
+	g.th.mu.Unlock()
+	assert.Equal(t, []string{"oryn_stop_expired"}, typesOf([]string{string(lines[0])}))
+	assert.Equal(t, idOf(t, f), idOf(t, string(lines[0])), "命令计数与应答照旧对得上")
+
+	f, ch := send()
+	g.th.mu.Lock()
+	g.s.requeueUnwrittenLocked(g.th, [][]byte{[]byte(f)})
+	assert.Empty(t, g.th.queue)
+	g.th.mu.Unlock()
+	assert.Equal(t, CodeAgentUnavailable, respCode(t, ch))
+	assert.Empty(t, sent(g.a))
 }
