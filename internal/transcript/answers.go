@@ -102,6 +102,15 @@ func (t *AnswerTracker) custom(f answerFrame) {
 	}
 }
 
+// IsOwnerSkill 报告一条条目是不是主人运行的技能：它不带 user 条目，自己就开始新的一轮。
+func IsOwnerSkill(e Entry) bool {
+	if e.Type != "custom_message" {
+		return false
+	}
+	var f answerFrame
+	return json.Unmarshal(e.Payload, &f) == nil && f.Attribution == "user"
+}
+
 // wake：说完之后被顾问以外的事唤醒，接下来的答复另起一段。干活途中插进来的不算。
 func (t *AnswerTracker) wake() {
 	if t.rested {
@@ -186,11 +195,7 @@ func (l *LastTurn) Back(e Entry) (more bool) {
 		return true
 	}
 	if e.Type == "custom_message" {
-		var f answerFrame
-		if json.Unmarshal(e.Payload, &f) != nil {
-			return true
-		}
-		if f.Attribution == "user" {
+		if IsOwnerSkill(e) {
 			return l.boundary()
 		}
 		l.entries = append(l.entries, e)
