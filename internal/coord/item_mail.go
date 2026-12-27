@@ -8,7 +8,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/Lynricsy/Oryn/internal/research"
 	"github.com/Lynricsy/Oryn/internal/secrets"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
@@ -81,11 +80,8 @@ func (s *Service) sendItemMail(ctx context.Context, rows []db.ListDueWorkItemMai
 		slog.Info("coord: 主线暂不可用，事项通知稍后重试", "bot", botID, "err", err)
 		return
 	}
-	if s.mainRestricted(main.ID) {
-		return // 受限的一段在跑：等它结束（每分钟重查）
-	}
-	if v, known := s.th.AgentVariant(ctx, main.ID); known && v == research.VariantMainRestricted {
-		return
+	if s.mainBusyRestricted(ctx, main.ID) {
+		return // 等它结束（每分钟重查）
 	}
 	it, err := s.st.Q.GetWorkItem(ctx, rows[0].ItemID)
 	if err != nil {

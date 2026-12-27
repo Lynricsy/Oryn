@@ -6798,7 +6798,8 @@ paths:
         只接受可一触作答的请求：单选 `select`、`confirm`、单个单选题的 `ask` / `askDialog`，2–3 个不超过 24 字符的单行选项；
         与推送载荷里 `actions` 的判定相同（载荷另要求完整问题不超过 300 字符）。作答走与 `ui.response` 相同的先到先得路径。
         通知不存在 → 404 `not_found`；不是可一触作答的 input（done / error / 计划审批 / 文字输入 / 表单 / 多选等）→ 422 `not_answerable`；
-        `option` 越界 → 400 `invalid_option`；已在别处作答或已取消 → 409 `input_resolved`。
+        `option` 越界 → 400 `invalid_option`；已在别处作答 → 409 `input_resolved`；
+        没有人作答就过期、撤回了 → 409 `input_expired`，什么都没执行。
       security:
         - cookieAuth: []
           csrfHeader: []
@@ -7051,7 +7052,7 @@ paths:
       tags: [spaces]
       operationId: listOwnerQuestions
       summary: 待答的提问卡
-      description: Space 协调者用 `ask_owner` 挂出、还在等主人回答的问题，全部 Space 的都列，先问的在前。
+      description: Space 协调者与 Bot 用 `ask_owner` 挂出、还在等主人回答的问题，全部都列，先问的在前。
       responses:
         '200':
           description: 待答的提问卡
@@ -14498,7 +14499,7 @@ components:
     RepoWhoQuery:
       name: who
       in: query
-      description: '`role:<role>` 或 `author:<小写邮箱>`；取自 `ProjectRepoPersonActivity.key`'
+      description: '`agent:<agent>`、`role:<role>` 或 `author:<小写邮箱>`；取自 `ProjectRepoPersonActivity.key`'
       schema: { type: string, maxLength: 300 }
     RepoPathQuery:
       name: path
@@ -15930,10 +15931,12 @@ components:
           x-enum-varnames: [RepoThreadPush, RepoThreadSampled, RepoThreadPull]
     ProjectRepoRole:
       type: object
-      description: 提交那一刻线程正在用的 role（线程转录里的模型来源记录）；手动选的模型不算
+      description: |
+        提交是谁做的：派线程时指定了 agent 的是那个 agent；没有指定时是提交那一刻线程正在用的 role（线程转录里的模型来源记录），手动选的模型不算。
       required: [role]
       properties:
         role: { type: string }
+        agent: { type: boolean, description: 为 true 时 `role` 是 agent 名（如 `reviewer`），头像取 agent 的；否则省略 }
         alias: { type: string, description: role 的配置是指向另一个 role 的别名时，那个 role }
     ProjectRepoCommitStat:
       type: object
@@ -25492,11 +25495,14 @@ components:
     OwnerQuestion:
       type: object
       description: 一张待答的提问卡。`question` 与选项文字由协调者写，可能转述别处的内容：题干按 Markdown 显示，选项只认引用；链接点了才打开，网页图片只留成链接、不自动加载
-      required: [id, threadId, spaceId, question, options, multi, createdAt, expiresAt]
+      required: [id, threadId, question, options, multi, createdAt, expiresAt]
       properties:
         id: { $ref: '#/components/schemas/OwnerQuestionId' }
         threadId: { $ref: '#/components/schemas/ThreadId' }
-        spaceId: { $ref: '#/components/schemas/SpaceId' }
+        spaceId:
+          allOf:
+            - $ref: '#/components/schemas/SpaceId'
+          description: 提问的 Space；Bot 提的没有
         question: { type: string, maxLength: 1000 }
         options:
           type: array
@@ -27945,7 +27951,7 @@ components:
           description: |
             仅未解决、属于线程、可一触作答的 `input`（判定同 `POST notifications/{id}/answer`）：完整问题与选项，
             客户端可就地以选项作答。不受推送正文 300 字符上限约束（站内能显示完整问题）。
-            请求在别处作答后已加载的列表不会收到更新：客户端应结合线程状态判断是否仍待作答，作答得 409 `input_resolved` 时提示已在别处作答。
+            请求在别处作答后已加载的列表不会收到更新：客户端应结合线程状态判断是否仍待作答，作答得 409 时按错误码提示已在别处作答或已过期。
         avatar:
           allOf:
             - $ref: '#/components/schemas/NotificationAvatar'
@@ -28034,6 +28040,12 @@ components:
         ask:
           type: boolean
           description: 确定是 agent 用 ask 工具提的问，答案只交给 agent；缺省 = 工具审批、确认、扩展的对话框等，作答可能直接放行动作
+        high:
+          type: boolean
+          description: 高风险的审批（危险命令、删除、付款、对外公开等）；照样能作答，界面要标明
+        partial:
+          type: boolean
+          description: question 里看不到要批的全部内容（编辑只有文件名、参数没写全或被截断）；照样能作答，界面要写明并能打开对话看全文
         options:
           type: array
           minItems: 2
@@ -28849,7 +28861,7 @@ components:
         之一且带字符串 `id`（与 omp `dispatchRpcControlFrame` 的判定一致），否则回 `error{code:"invalid_frame"}`。
         `extension_ui_response` 先到先得：交到发起请求的 agent 进程之后才广播 `ui.resolved`。
         带 `id` 时有回执：受理后回 `res{id, response:{success:true}}`，没有受理回 `error{id, code}`（请求已被别的作答答掉为
-        `ui_resolved`，没有送达为 `answer_undelivered`，无法确认为 `answer_unconfirmed`）。没等到回执时用同一个 `key` 重发：
+        `ui_resolved`，没有人作答就过期、撤回了为 `ui_expired`，没有送达为 `answer_undelivered`，无法确认为 `answer_unconfirmed`）。没等到回执时用同一个 `key` 重发：
         请求已被这个 key 答掉就再回一次成功，不会重复下发。
       required: [type, threadId, frame]
       properties:

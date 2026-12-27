@@ -38,7 +38,7 @@ type holdLLM struct {
 	gates map[string]chan struct{}
 	seen  map[string]int // 名字 → 带着它的请求数
 	last  []byte         // 最近一次主会话请求的正文
-	// calls 是带着某个名字的请求依次要发起的工具调用（{"name", "arguments"}），发完才回「done」。
+	// calls 是带着某个名字的请求依次要发起的工具调用（{"name", "arguments"}），发完才回「done」；{"batch": […]} 一次并行发起几个。
 	calls map[string][]map[string]any
 	// say 是带着某个名字的请求的回答，没有时回「done」。
 	say map[string]string
@@ -117,7 +117,13 @@ func (l *holdLLM) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		n := l.seen[name]
 		l.mu.Unlock()
 		if call != nil {
-			chunk(map[string]any{"tool_calls": []any{map[string]any{"index": 0, "id": fmt.Sprintf("call_%s_%d", name, n), "type": "function", "function": call}}}, nil)
+			batch, ok := call["batch"].([]map[string]any)
+			if !ok {
+				batch = []map[string]any{call}
+			}
+			for i, c := range batch {
+				chunk(map[string]any{"tool_calls": []any{map[string]any{"index": i, "id": fmt.Sprintf("call_%s_%d_%d", name, n, i), "type": "function", "function": c}}}, nil)
+			}
 			chunk(map[string]any{}, "tool_calls")
 			_, _ = io.WriteString(w, "data: [DONE]\n\n")
 			return

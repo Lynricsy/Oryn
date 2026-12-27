@@ -286,9 +286,9 @@ function CommitsBody({
 									>
 										{role ? (
 											<IdentityAvatar
-												identity={role.avatar.identity}
-												of={role.avatar.of}
-												glyph={role.avatar.glyph}
+												identity={role.identity}
+												of={role.of}
+												glyph={role.glyph}
 												size={22}
 											/>
 										) : (

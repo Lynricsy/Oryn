@@ -73,7 +73,7 @@ func (s *Service) WithdrawUI(ctx context.Context, threadID, id string) bool {
 		return false
 	}
 	delete(t.hostUI, id)
-	t.answered.add(id, "") // 之后到的作答明确没有收下
+	t.answered.end(id) // 之后到的作答明确没有收下
 	t.live.ResolveUI(id)
 	s.out().UIResolved(t.id, id)
 	s.observer().InputResolved(t.id, id)
@@ -102,4 +102,23 @@ func (s *Service) answerHostUILocked(ctx context.Context, t *thread, id string, 
 		threadID, resp := t.id, append(json.RawMessage(nil), frame...)
 		s.go_(func(ctx context.Context) { c.UIAnswered(ctx, threadID, id, resp) })
 	}
+}
+
+// approvesLate 报告 answer 是不是在批准截止之后批准一张确认卡（卡面的 deadline，UTC 毫秒）。
+func approvesLate(req, answer json.RawMessage, now int64) bool {
+	var r struct {
+		Oryn struct {
+			Card struct {
+				Deadline int64 `json:"deadline"`
+			} `json:"card"`
+		} `json:"oryn"`
+	}
+	var a struct {
+		Confirmed bool `json:"confirmed"`
+	}
+	if json.Unmarshal(req, &r) != nil || json.Unmarshal(answer, &a) != nil {
+		return false
+	}
+	d := r.Oryn.Card.Deadline
+	return a.Confirmed && d != 0 && now >= d
 }

@@ -1003,7 +1003,7 @@ export function orynOpen(msg: OrynMessage): boolean {
 }
 
 /** 一段正文里第一行有字的内容，去掉 Markdown 记号；开头就是标签或代码块（给 agent 读的数据）时为空。 */
-function firstLine(body: string): string {
+export function firstLine(body: string): string {
 	const line = body.split("\n").find((l) => l.trim() !== "") ?? "";
 	if (/^\s*(?:<|```)/.test(line)) return "";
 	return line

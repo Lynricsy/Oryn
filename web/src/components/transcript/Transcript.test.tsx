@@ -1514,6 +1514,42 @@ describe("贴底跟随", () => {
 		expect(jump()).not.toBeNull();
 	});
 
+	it.each([
+		["手指还按着", false],
+		["卡着时松了手", true],
+	])(
+		"往上翻时画面卡住、滚动事件晚到，%s：算主人在翻；跟随刚写的位置还没报也不抵消",
+		(_, lift) => {
+			const { el, m, rerender } = mount(base);
+			m.top = 500;
+			fireEvent.scroll(el);
+			m.height = 3000;
+			rerender([...base, user(5)]);
+			// 跟到了新的底部，滚动事件还没来
+			expect(m.top).toBe(2500);
+			const began = performance.now();
+			fireEvent.touchStart(el, { touches: [{ clientY: 100 }] });
+			fireEvent.touchMove(el, { touches: [{ clientY: 260 }] });
+			m.top = 2340;
+			vi.spyOn(performance, "now").mockReturnValue(began + 900);
+			if (lift) fireEvent.touchEnd(el, { touches: [] });
+			fireEvent.scroll(el);
+			expect(jump()).not.toBeNull();
+			expect(m.top).toBe(2340);
+		},
+	);
+
+	it("手指只是按着没有翻：上面的卡收起让画面上移，仍在跟随", () => {
+		const { el, m } = mount(base);
+		m.top = 500;
+		fireEvent.scroll(el);
+		fireEvent.touchStart(el, { touches: [{ clientY: 100 }] });
+		m.height = 3000;
+		m.top = 450;
+		fireEvent.scroll(el);
+		expect(jump()).toBeNull();
+	});
+
 	it("startAtTop（快照）：非用户滚动不会开始跟随", () => {
 		const { el, m } = mount(base, true);
 		m.height = 3000;
@@ -2179,6 +2215,61 @@ describe("行测高不逐行强制布局", () => {
 		expect(rail.getAttribute("aria-valuetext")).toContain("第 1 问");
 		expect(screen.queryByTestId("rail-seek")).toBeNull();
 	});
+
+	it.each([
+		["马上松手", 0],
+		["再往上挪一点才松手", 1],
+	])(
+		"分段滚动条：拖着时目录才到，%s，停在原来指着的那一问",
+		async (_, more) => {
+			const { load, arrive } = windowed({ late: true });
+			await settle();
+			const el = screen.getByTestId("transcript");
+			const rail = screen.getByTestId("turn-rail");
+			const y = Number(
+				/translateY\((.+)px\)/.exec(
+					rail.querySelector<HTMLElement>(".turn-rail-thumb")?.style
+						.transform ?? "",
+				)?.[1],
+			);
+			const at = (
+				type: "pointerDown" | "pointerMove" | "pointerUp",
+				up: number,
+			) =>
+				fireEvent[type](el, {
+					button: 0,
+					clientX: 0,
+					clientY: y + Number.parseFloat(rail.style.top) + 5 - up,
+				});
+			at("pointerDown", 0);
+			at("pointerMove", 250);
+			await settle();
+			/** 画面顶上是第几问：第 n 问那一行是 E(2n−1) */
+			const reading = () => {
+				const row = [
+					...el.querySelectorAll<HTMLElement>("[data-entry-id]"),
+				].findLast((r) => Number.parseFloat(r.style.top) <= el.scrollTop + 1);
+				return Math.ceil(Number(row?.dataset.entryId?.slice(1)) / 2);
+			};
+			const n = reading();
+			// 加载着的是后 50 问
+			expect(n).toBeGreaterThan(51);
+			await act(async () => {
+				arrive();
+				await new Promise<void>((r) => setTimeout(r, 40));
+			});
+			expect(rail.getAttribute("aria-valuemax")).toBe("100");
+			const card = screen.getByTestId("turn-rail-card").textContent ?? "";
+			const said = Number(/第 (\d+) 问/.exec(card)?.[1]);
+			expect(Math.abs(said - n)).toBeLessThanOrEqual(1);
+			if (more) at("pointerMove", 250 + more);
+			expect(Math.abs(reading() - n)).toBeLessThanOrEqual(1);
+			at("pointerUp", 250 + more);
+			await settle();
+			expect(load).not.toHaveBeenCalled();
+			expect(Math.abs(reading() - n)).toBeLessThanOrEqual(1);
+		},
+	);
 
 	it("分段滚动条：翻页途中自己滚了就不再跳", async () => {
 		const { load } = windowed();

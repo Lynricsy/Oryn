@@ -1,4 +1,4 @@
--- Owner question cards (migration 0148): asked by a Space coordinator, settled only by the owner (or withdrawn, expired, closed).
+-- Owner question cards (migration 0148): asked by a Space coordinator or a bot, settled only by the owner (or withdrawn, expired, closed).
 
 -- name: InsertOwnerQuestion :exec
 INSERT INTO owner_questions (id, thread_id, question, options, multi, recommended, created_at, expires_at)
@@ -17,7 +17,7 @@ SELECT * FROM owner_questions WHERE thread_id = @thread_id AND state = 'pending'
 -- Pending cards of every Space, oldest first (cards about to be closed by the sweep are left out).
 -- name: ListOpenOwnerQuestions :many
 SELECT sqlc.embed(q), s.id AS space_id FROM owner_questions q
-JOIN threads t ON t.id = q.thread_id JOIN spaces s ON s.id = t.space_id
+JOIN threads t ON t.id = q.thread_id LEFT JOIN spaces s ON s.id = t.space_id
 WHERE q.state = 'pending' AND q.expires_at > @now AND t.archived_at IS NULL
 ORDER BY q.created_at, q.id;
 

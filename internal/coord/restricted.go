@@ -77,6 +77,15 @@ func (s *Service) mainRestricted(threadID string) bool {
 	return bm != nil && (bm.restrict.want || len(bm.restrict.inflight) > 0)
 }
 
+// mainBusyRestricted 报告主线 threadID 是否要跑或正在跑受限的一段（不是主线时为假）。
+func (s *Service) mainBusyRestricted(ctx context.Context, threadID string) bool {
+	if s.mainRestricted(threadID) {
+		return true
+	}
+	v, known := s.th.AgentVariant(ctx, threadID)
+	return known && v == research.VariantMainRestricted
+}
+
 // restrictProfile 把主线的完整 Profile 收窄成受限的一段：只留放行表里的工具，不联网、没有 MCP 凭据。withRecap 为真（有
 // 待投或在途的每日回顾）时另带 post_recap 与回顾说明（M54）。
 func restrictProfile(prof threads.AgentProfile, withRecap bool) threads.AgentProfile {

@@ -40,6 +40,8 @@ type Threads interface {
 	Get(ctx context.Context, id string) (apigen.Thread, error)
 	TelegramCommand(ctx context.Context, threadID, key string, frame json.RawMessage, reply func(json.RawMessage)) error
 	UIResponse(ctx context.Context, threadID string, frame json.RawMessage) error
+	// UIExpired 报告请求是不是没有人作答就结束了。
+	UIExpired(ctx context.Context, threadID, requestID string) bool
 }
 
 // Broadcaster 把应用内通知推给已登录的客户端（realtime hub 实现）。

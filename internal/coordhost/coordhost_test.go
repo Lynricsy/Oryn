@@ -893,6 +893,31 @@ func TestProbesInsideSandbox(t *testing.T) { probesInsideSandbox(t, false) }
 // 同上，但固定为建不了命名空间的环境：网络只靠 Landlock 的端口规则。
 func TestProbesInsideSandboxPortMode(t *testing.T) { probesInsideSandbox(t, true) }
 
+// Core 的 snapcompact 压缩把历史画成图片，靠系统字体画汉字：沙箱里读不到字体时，中文对话每次都退到更慢的压缩方式。
+func TestSystemFontsReadableInSandbox(t *testing.T) {
+	const fontDir = "/usr/share/fonts"
+	var font string
+	_ = filepath.WalkDir(fontDir, func(p string, d os.DirEntry, err error) error {
+		if err == nil && d.Type().IsRegular() {
+			font = p
+			return filepath.SkipAll
+		}
+		return nil
+	})
+	if font == "" {
+		t.Skipf("no font installed under %s", fontDir)
+	}
+	e := newEnv(t, nil)
+	succeeded(t, e.runJob("spawn", map[string]any{}), e.h)
+	e.hello()
+	a, _ := e.startCoordinatorAgent(nil, "You are a probe.\nReply briefly.", []apigen.OmpFrame{
+		{"type": "open_session", "sessionDir": "~/.oryn/threads/" + coordThread},
+		{"type": "set_event_filter", "events": nil, "messageUpdates": "delta"},
+	})
+	a.send(map[string]any{"id": "p1", "type": "prompt", "message": "probe read " + font})
+	assert.Equal(t, "probe:read:ok", lastAssistantText(a.until("agent_end", typeIs("agent_end"))))
+}
+
 func probesInsideSandbox(t *testing.T, portMode bool) {
 	e := newEnv(t, nil, func(h *Host) { h.noNS = portMode })
 	succeeded(t, e.runJob("spawn", map[string]any{}), e.h)

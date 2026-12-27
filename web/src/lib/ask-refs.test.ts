@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+	allPictured,
 	askHref,
 	askPlainText,
 	askTokens,
@@ -10,6 +11,14 @@ import {
 const kinds = (text: string) => askTokens(text).map((t) => t.kind);
 
 describe("提问文字里的引用", () => {
+	it("每项各一张图才并排：文件与主人发过的图都算，视频不算", () => {
+		const all = (...labels: string[]) =>
+			allPictured(labels.map((text) => optionParts([{ kind: "text", text }])));
+		expect(all("甲 ![甲](a.png)", "乙 $$IMG2$$")).toBe(true);
+		expect(all("甲 ![甲](a.png)", "都不要")).toBe(false);
+		expect(all("甲 $$VID1$$", "乙 $$VID2$$")).toBe(false);
+	});
+
 	it("认出链接、图片、附件记号与裸地址，其余原样", () => {
 		expect(
 			askTokens("看 [线程](oryn://thread/T-1)，pr://o/r/12。再看 $$IMG1$$"),
