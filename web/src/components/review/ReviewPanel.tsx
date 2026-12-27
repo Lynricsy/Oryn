@@ -1,4 +1,4 @@
-/** 右栏「检查」：第几遍、结论、意见，和检查的 agent 一步步做了什么（它那条隐藏对话的只读转录）。 */
+/** 右栏「检查」：第几遍、结论、意见，和检查的 agent 一步步做了什么（它那条隐藏对话的转录）。 */
 import { type ReactNode, useEffect, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { useReview, useThreadChecks } from "../../api/review-queries";
@@ -147,11 +147,11 @@ function CheckBody({
 								</>
 							)}
 							<span
-								title={t("crosscheck.readOnlyHint")}
+								title={t("crosscheck.reach")}
 								className="inline-flex items-center gap-1"
 							>
 								<Icon name="lock" size={12} />
-								{t("crosscheck.readOnly")}
+								{t("crosscheck.apart")}
 							</span>
 						</div>
 					</div>
