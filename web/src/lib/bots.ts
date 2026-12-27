@@ -70,6 +70,9 @@ export function threadHomePath(
 		: "/";
 }
 
+/** 主 Bot 没设过头像时的角色（同 orynd `identity.DefaultCharacter`；身份接口读出来就是它）。 */
+export const PRIMARY_CHARACTER = "fox";
+
 /** 该 Bot 的电脑页：主 Bot 保持旧地址 `/assistant/computer`。 */
 export function botComputerPath(botId: string): string {
 	return botId === PRIMARY_BOT_ID

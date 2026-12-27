@@ -34,4 +34,48 @@ export const PROPS: Readonly<Record<string, LayerPart>> = {
 		box: [167.5, 112.5, 7.1, 8.1],
 		svg: '<ellipse cx="171" cy="116.400" rx="2.100" ry="2.500" fill="#9a393c"/><ellipse cx="171" cy="117.600" rx="1.300" ry="1" fill="#ee8784"/><ellipse cx="171" cy="116.400" rx="2.100" ry="2.500" fill="none" stroke="#8d3432" stroke-width=".45"/>',
 	},
+	book: {
+		box: [118, 150, 104, 58],
+		svg: '<defs><linearGradient id="c" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#b9543f"/><stop offset=".42" stop-color="#a84433"/><stop offset=".5" stop-color="#7d2f26"/><stop offset=".58" stop-color="#b04a38"/><stop offset="1" stop-color="#c9634c"/></linearGradient><linearGradient id="p" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fffaf0"/><stop offset="1" stop-color="#e6d8bf"/></linearGradient></defs><path d="M170 157C156 150 138 150 123 154V200H217V154C202 150 184 150 170 157Z" fill="url(#p)" stroke="#a98f6d" stroke-width=".7"/><path d="M127 153.400C141 150.800 157 152 170 159C183 152 199 150.800 213 153.400" fill="none" stroke="#c9b795" stroke-width=".7"/><path d="M170 162.500C157 156 139 155.500 121 159V206H219V159C201 155.500 183 156 170 162.500Z" fill="url(#c)" stroke="#6e2a22" stroke-width=".9" stroke-linejoin="round"/><path d="M126.500 164C140 161.500 153 162.200 163.500 166.500V203H126.500ZM213.500 164C200 161.500 187 162.200 176.500 166.500V203H213.500Z" fill="none" stroke="#e8b27a" stroke-opacity=".75" stroke-width=".9"/><path d="M195 174L198.200 180.800L205 184L198.200 187.200L195 194L191.800 187.200L185 184L191.800 180.800Z" fill="#f0c48c" fill-opacity=".9"/><path d="M170 162.500V206" stroke="#5c211b" stroke-opacity=".55" stroke-width="1.200"/>',
+	},
+	page: {
+		box: [169, 144, 50, 34],
+		svg: '<defs><linearGradient id="q" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#e4d6bb"/><stop offset=".3" stop-color="#fffaf0"/></linearGradient></defs><path d="M170 157C184 147 201 146 216 149.500V176H170Z" fill="url(#q)" stroke="#b39a76" stroke-width=".7"/>',
+	},
+	terminal: {
+		box: [112, 144, 116, 64],
+		svg: '<defs><linearGradient id="f" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5a6675"/><stop offset=".06" stop-color="#3a4452"/><stop offset="1" stop-color="#2a323d"/></linearGradient><linearGradient id="s" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#16241f"/><stop offset="1" stop-color="#0d1517"/></linearGradient></defs><rect x="114" y="146" width="112" height="70" rx="7" fill="url(#f)" stroke="#1d242d" stroke-width=".9"/><rect x="118.500" y="150.500" width="103" height="60" rx="3.500" fill="url(#s)"/><path d="M118.500 158V154A3.500 3.500 0 0 1 122 150.500H218A3.500 3.500 0 0 1 221.500 154V158Z" fill="#24332f"/><circle cx="123.500" cy="154.300" r="1.300" fill="#e8776a"/><circle cx="128" cy="154.300" r="1.300" fill="#e9bd62"/><circle cx="132.500" cy="154.300" r="1.300" fill="#74c58a"/><path d="M120 211L146 150.500H158L132 211Z" fill="#fff" fill-opacity=".035"/>',
+	},
+	prompt: {
+		box: [122, 160, 7, 8],
+		svg: '<path d="M123.500 162L126.800 164.200L123.500 166.400" fill="none" stroke="#7fe3a0" stroke-width="1.500" stroke-linecap="round" stroke-linejoin="round"/>',
+	},
+	code: {
+		box: [130, 162, 64, 5],
+		svg: '<rect x="130.500" y="162.600" width="26" height="3.200" rx="1.600" fill="#7fe3a0"/><rect x="159.500" y="162.600" width="14" height="3.200" rx="1.600" fill="#5aa9c9"/><rect x="176.500" y="162.600" width="16" height="3.200" rx="1.600" fill="#7fe3a0" fill-opacity=".6"/>',
+	},
+	cursor: {
+		box: [0, 0, 5, 6],
+		svg: '<rect x=".5" y=".5" width="4" height="5" rx=".8" fill="#b8f5cb"/>',
+	},
+	globeStand: {
+		box: [136, 144, 68, 64],
+		svg: '<defs><linearGradient id="b" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e2b870"/><stop offset="1" stop-color="#9a6a35"/></linearGradient></defs><path d="M152 206C152 201 160 200 165 199.500V196H175V199.500C180 200 188 201 188 206Z" fill="url(#b)" stroke="#6f4a24" stroke-width=".8" stroke-linejoin="round"/><path d="M153 150A28.500 28.500 0 1 0 193 156" fill="none" stroke="#6f4a24" stroke-width="4.600" stroke-linecap="round"/><path d="M153 150A28.500 28.500 0 1 0 193 156" fill="none" stroke="url(#b)" stroke-width="3" stroke-linecap="round"/>',
+	},
+	globe: {
+		box: [146, 148, 48, 48],
+		svg: '<defs><radialGradient id="o" cx=".36" cy=".3" r=".8"><stop offset="0" stop-color="#8fd3ea"/><stop offset=".55" stop-color="#4a9fc9"/><stop offset="1" stop-color="#276a9b"/></radialGradient></defs><circle cx="170" cy="172" r="23.200" fill="url(#o)"/>',
+	},
+	land: {
+		box: [146, 150, 112, 44],
+		svg: '<g fill="#8cc271" stroke="#5e9a55" stroke-width=".7"><path d="M152 158C158 153 166 156 166 161C166 166 160 166 160 171C160 177 155 178 152 172C150 167 147 163 152 158ZM163 181C168 178 173 182 171 187C169 191 163 190 162 186ZM180 156C187 153 196 156 197 163C198 169 192 169 190 174C188 180 182 179 182 173C182 168 176 166 176 161C176 158 178 157 180 156ZM190 184C194 182 198 184 197 188C195 191 189 189 190 184Z"/><path d="M152 158C158 153 166 156 166 161C166 166 160 166 160 171C160 177 155 178 152 172C150 167 147 163 152 158ZM163 181C168 178 173 182 171 187C169 191 163 190 162 186ZM180 156C187 153 196 156 197 163C198 169 192 169 190 174C188 180 182 179 182 173C182 168 176 166 176 161C176 158 178 157 180 156ZM190 184C194 182 198 184 197 188C195 191 189 189 190 184Z" transform="translate(56 0)"/></g>',
+	},
+	globeShine: {
+		box: [146, 148, 48, 48],
+		svg: '<defs><radialGradient id="h" cx=".34" cy=".28" r=".82"><stop offset="0" stop-color="#fff" stop-opacity=".5"/><stop offset=".3" stop-color="#fff" stop-opacity=".08"/><stop offset=".62" stop-color="#0d2c4a" stop-opacity="0"/><stop offset="1" stop-color="#0d2c4a" stop-opacity=".45"/></radialGradient></defs><circle cx="170" cy="172" r="23.200" fill="url(#h)" stroke="#1f5078" stroke-width=".9"/><path d="M155.500 163.500C157 159 160.500 156 164.500 155" fill="none" stroke="#fff" stroke-opacity=".75" stroke-width="1.800" stroke-linecap="round"/>',
+	},
+	plane: {
+		box: [-15, -11, 31, 23],
+		svg: '<path d="M-13.500 -1.500L14 -9.500L4 9.500L-1 2.500Z" fill="#fdfdfb" stroke="#8798a8" stroke-width=".8" stroke-linejoin="round"/><path d="M14 -9.500L-1 2.500L-3 9L4 9.500Z" fill="#dbe6ee" stroke="#8798a8" stroke-width=".8" stroke-linejoin="round"/><path d="M14 -9.500L-13.500 -1.500L-1 2.500Z" fill="#fff" stroke="#8798a8" stroke-width=".8" stroke-linejoin="round"/>',
+	},
 };

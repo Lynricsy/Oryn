@@ -380,7 +380,9 @@ describe("自动化：定时", () => {
 });
 
 describe("自动化：操作记录", () => {
-	it("每行 = 时间、发起方、动作、目标线程；自动回合带「自动」，失败带错误码", async () => {
+	it("每行 = 时间、发起方、动作、目标线程；自动回合带「自动」，失败写人话", async () => {
+		// 服务端的索引含已归档线程
+		indexStore.getState().setAll(fixtureThreads, 1);
 		mount(<AutomationsPage />, "/automations?view=system");
 		const list = screen.getByTestId("automation-actions");
 		await waitFor(() =>
@@ -395,7 +397,13 @@ describe("自动化：操作记录", () => {
 			`/assistant/${M9_IDS.assistant}`,
 		);
 		const failed = row("cac_01JD0000000000000000CAC003");
-		expect(failed).toHaveTextContent("forbidden");
+		expect(failed).toHaveTextContent("没有权限");
+		expect(failed).not.toHaveTextContent("forbidden");
+		expect(auto).toHaveTextContent("nightly");
+		expect(auto).toHaveTextContent("已交付");
+		expect(list).toHaveTextContent("每日巡检 · 工作日 9:00");
+		expect(list).not.toHaveTextContent("new_thread");
+		expect(auto).not.toHaveTextContent("T-0193a1b2");
 		expect(failed).not.toHaveTextContent("自动");
 		const space = row("cac_01JD0000000000000000CAC001");
 		await waitFor(() =>
@@ -408,6 +416,90 @@ describe("自动化：操作记录", () => {
 		).toHaveAttribute("href", `/t/${M9_IDS.spaceNeedsYou}`);
 		// 不满一页时没有「加载更多」
 		expect(screen.queryByRole("button", { name: "加载更多" })).toBeNull();
+	});
+
+	it("固定格式的摘要换成人话，线程已不在时不给链接", async () => {
+		const base = server.automation.actions[0];
+		if (!base) throw new Error("夹具缺操作记录");
+		// [动作, 服务端写的摘要, 标题, 说明]；格式见 internal/coord/tools.go 的 scheduleSummary 与 toolArchiveThread
+		const cases = [
+			["archive_thread", "outcome: archived", "归档线程", null],
+			[
+				"set_schedule",
+				"pause · 巡检 · cron 0 9 * * 1-5 · thread",
+				"暂停定时",
+				"巡检 · 工作日 9:00",
+			],
+			[
+				"set_schedule",
+				"resume · 巡检 · cron 0 9 * * 1-5 · thread",
+				"恢复定时",
+				"巡检 · 工作日 9:00",
+			],
+			["set_schedule", "pause", "暂停定时", null],
+			[
+				"set_schedule",
+				"untitled · every 6h0m0s · thread",
+				"设置定时",
+				"每 6 小时",
+			],
+			[
+				"set_schedule",
+				"催一下 · once 2026-12-28T12:00:00Z · thread",
+				"设置定时",
+				/^催一下 · .*12月28日.* 运行一次$/,
+			],
+			[
+				"set_schedule",
+				"分诊 · manual  · new_thread",
+				"设置定时",
+				"分诊 · 手动 / Webhook 触发",
+			],
+			[
+				"delete_schedule",
+				"delete · a · b · every 1h0m0s · thread",
+				"删除定时",
+				"a · b · 每 1 小时",
+			],
+			["delete_schedule", "delete", "删除定时", null],
+			[
+				"send_message",
+				"delete · a · every 1h0m0s · thread",
+				"发送消息",
+				"delete · a · every 1h0m0s · thread",
+			],
+		] as const;
+		server.automation.actions.splice(
+			0,
+			Number.POSITIVE_INFINITY,
+			...cases.map(([action, summary], i) => ({
+				...base,
+				id: `cac_case${i}`,
+				action,
+				summary,
+				targetThreadId: "T-gone",
+			})),
+		);
+		mount(<AutomationsPage />, "/automations?view=system");
+		const list = screen.getByTestId("automation-actions");
+		await waitFor(() =>
+			expect(list.querySelectorAll("[data-action]")).toHaveLength(cases.length),
+		);
+		cases.forEach(([, , label, want], i) => {
+			const row = rowOf(list, `[data-action="cac_case${i}"]`);
+			const text = row.querySelector("p")?.textContent ?? null;
+			if (want instanceof RegExp) expect(text).toMatch(want);
+			else expect(text).toBe(want);
+			expect(within(row).getByText(label, { exact: true })).toBeVisible();
+			expect(within(row).getByText("线程已不在")).toHaveAttribute(
+				"title",
+				"T-gone",
+			);
+			expect(row).not.toHaveTextContent("T-gone");
+			expect(
+				within(row).queryByRole("link", { name: "线程已不在" }),
+			).toBeNull();
+		});
 	});
 
 	it("「加载更多」每次再取 50 条", async () => {

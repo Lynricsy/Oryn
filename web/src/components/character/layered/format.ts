@@ -71,13 +71,13 @@ export interface LayeredPack {
 	};
 	/**
 	 * 从后到前。除了部件名，还有几个位置由播放器按当时的动作放东西：`@armsBack`、`@armsFront`、`@eyes`、
-	 * `@brows`、`@mouth`、`@laptop`。
+	 * `@brows`、`@mouth`、`@desk`（桌上的电脑、书这些）。
 	 */
 	order: readonly string[];
 	/**
 	 * 播放器认得的名字：`body`；`eye0:` / `eye1:` 加 `white`、`iris`、`lash`、`closed`，可选 `happy`、`sad`；
 	 * `brow0` / `brow1`，可选 `:happy`、`:sad`、`:closed`；`mouth:rest`，可选 `:open`、`:sad`、`:o`；`armL:` / `armR:` 加
-	 * `rest`，可选 `wave`、`think`；`arms:hold`、`arms:cover` 是双手合画的一张。缺了可选的就退回平时那张。
+	 * `rest`，可选 `wave`、`think`；`handL:rest` / `handR:rest` 可选，是平时那只的手，袖子会被斗篷盖住时另给一张；`arms:hold`、`arms:cover` 是双手合画的一张。缺了可选的就退回平时那张。
 	 */
 	parts: Readonly<Record<string, LayerPart>>;
 	/** 正方形的小头像：`small` 是单独画的图标，32 像素以内用；`head` 是头部特写。缺一个就用另一个。 */

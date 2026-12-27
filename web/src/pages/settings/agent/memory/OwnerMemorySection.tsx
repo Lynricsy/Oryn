@@ -6,7 +6,6 @@
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useOwnerMemorySettings } from "../../../../api/owner-memory-queries";
-import { GroupNote } from "../../../../components/settings/agent-config-ui";
 import { Skeleton } from "../../../../components/ui/QueryState";
 import {
 	Group,
@@ -44,7 +43,6 @@ export default function OwnerMemorySection(): ReactNode {
 						/>
 					</GroupList>
 				)}
-				<GroupNote>{t("memoryPage.owner.scope")}</GroupNote>
 			</Group>
 			{data && (
 				<>
