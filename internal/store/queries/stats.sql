@@ -15,6 +15,13 @@ INSERT OR IGNORE INTO usage_records (thread_id, entry_seq, ts, provider, model, 
 VALUES (@thread_id, @entry_seq, @ts, @provider, @model, @purpose, @stop_reason, @ukey,
     @input_tokens, @output_tokens, @cache_read_tokens, @cache_write_tokens, @cost_usd, @duration_ms, @ttft_ms, @is_subagent);
 
+-- A request the control plane made by itself, not through a conversation entry. Its entry_seq is negative (unique within the
+-- thread), so the rebuilds below, which only replace rows that come from entries, leave it alone.
+-- name: InsertDirectUsage :execrows
+INSERT OR IGNORE INTO usage_records (thread_id, entry_seq, ts, provider, model, purpose, stop_reason, ukey, input_tokens, output_tokens, cost_usd, duration_ms)
+VALUES (@thread_id, (SELECT MIN(COALESCE(MIN(u.entry_seq), 0), 0) - 1 FROM usage_records AS u WHERE u.thread_id = @thread_id),
+    @ts, @provider, @model, @purpose, @stop_reason, @ukey, @input_tokens, @output_tokens, @cost_usd, @duration_ms);
+
 -- name: InsertToolCall :execrows
 INSERT OR IGNORE INTO tool_calls (thread_id, entry_seq, ts, tool, is_error, ukey)
 VALUES (@thread_id, @entry_seq, @ts, @tool, @is_error, @ukey);
@@ -36,7 +43,7 @@ DELETE FROM tool_calls WHERE thread_id = CAST(@thread_id AS TEXT) AND entry_seq 
 DELETE FROM turns WHERE thread_id = CAST(@thread_id AS TEXT) AND entry_seq = @entry_seq;
 
 -- name: DeleteThreadUsage :exec
-DELETE FROM usage_records WHERE thread_id = CAST(@thread_id AS TEXT);
+DELETE FROM usage_records WHERE thread_id = CAST(@thread_id AS TEXT) AND entry_seq >= 0;
 
 -- name: DeleteThreadToolCalls :exec
 DELETE FROM tool_calls WHERE thread_id = CAST(@thread_id AS TEXT);
@@ -46,7 +53,7 @@ DELETE FROM turns WHERE thread_id = CAST(@thread_id AS TEXT);
 
 -- All live threads (manual full rebuild only); rows of deleted threads stay.
 -- name: DeleteLiveUsage :exec
-DELETE FROM usage_records WHERE thread_id IS NOT NULL;
+DELETE FROM usage_records WHERE thread_id IS NOT NULL AND entry_seq >= 0;
 
 -- name: DeleteLiveToolCalls :exec
 DELETE FROM tool_calls WHERE thread_id IS NOT NULL;
@@ -56,7 +63,7 @@ DELETE FROM turns WHERE thread_id IS NOT NULL;
 
 -- Orphans: fact rows of a thread whose entry (thread_id, entry_seq) no longer exists (after reset_done / dropFile).
 -- name: DeleteOrphanUsage :execrows
-DELETE FROM usage_records WHERE thread_id = CAST(@thread_id AS TEXT)
+DELETE FROM usage_records WHERE thread_id = CAST(@thread_id AS TEXT) AND entry_seq >= 0
   AND NOT EXISTS (SELECT 1 FROM entries e WHERE e.thread_id = usage_records.thread_id AND e.seq = usage_records.entry_seq);
 
 -- name: DeleteOrphanToolCalls :execrows

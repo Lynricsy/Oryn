@@ -110,6 +110,12 @@ var toolGroups = []toolGroup{
 		},
 	},
 	{
+		name:    "character",
+		summary: "make an animated character for the owner, or for yourself as your avatar, and change one made before. Load it whenever they want a new look, mascot or avatar drawn.",
+		guide:   characterGuide,
+		has:     isCharacterTool,
+	},
+	{
 		name:    "rooms",
 		summary: "group chat rooms with other bots: create a room or change who is in one (the owner confirms first).",
 		has:     func(n string) bool { return n == ToolCreateRoom || n == ToolSetRoomMembers },

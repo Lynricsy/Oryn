@@ -4737,7 +4737,12 @@ paths:
     get:
       tags: [spaces]
       operationId: getCharacter
-      summary: 一个角色和它现在用的角色包（不存在 → 404 `not_found`；「最近删除」里的也能取）
+      summary: 一个角色和它的角色包（不存在、没有这一版 → 404 `not_found`；「最近删除」里的也能取）
+      parameters:
+        - name: version
+          in: query
+          schema: { type: integer, format: int64, minimum: 1 }
+          description: 要哪一版的角色包；省略 = 现在用的
       responses:
         '200':
           description: 角色
@@ -4819,6 +4824,52 @@ paths:
           content:
             image/*:
               schema: { type: string, format: binary }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/character-jobs/{jobId}:
+    parameters:
+      - { $ref: '#/components/parameters/CharacterJobIdPath' }
+    get:
+      tags: [spaces]
+      operationId: getCharacterJob
+      summary: 制作角色的一次活做到哪了（不存在 → 404 `not_found`）
+      responses:
+        '200':
+          description: 进度
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CharacterJob' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/character-jobs/{jobId}/picture:
+    parameters:
+      - { $ref: '#/components/parameters/CharacterJobIdPath' }
+      - name: v
+        in: query
+        description: 哪一张；只用来让换了图之后不取旧缓存
+        schema: { type: string, maxLength: 64 }
+    get:
+      tags: [spaces]
+      operationId: getCharacterJobPicture
+      summary: 选中的草稿图，改一处时是现在的样子（webp，裁到只剩角色）；还没选、已经清掉 → 404 `not_found`
+      responses:
+        '200':
+          description: 图片
+          content:
+            image/webp:
+              schema: { type: string, format: binary }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/character-jobs/{jobId}/cancel:
+    parameters:
+      - { $ref: '#/components/parameters/CharacterJobIdPath' }
+    post:
+      tags: [spaces]
+      operationId: cancelCharacterJob
+      summary: 停下来不做了，已经花的照记；已经做完或停了的 → 409 `wrong_state`
+      responses:
+        '200':
+          description: 停下后的进度
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CharacterJob' }
         default: { $ref: '#/components/responses/Error' }
 
   # ---------------------------------------------------------------- favicons
@@ -14358,6 +14409,11 @@ components:
       in: path
       required: true
       schema: { $ref: '#/components/schemas/AssistantFileId' }
+    CharacterJobIdPath:
+      name: jobId
+      in: path
+      required: true
+      schema: { type: string, pattern: '^chj_[0-9A-Z]{26}$' }
     CharacterIdPath:
       name: id
       in: path
@@ -14832,6 +14888,10 @@ components:
           type: array
           items: { $ref: '#/components/schemas/BotId' }
           description: 正在用它当头像的 Bot
+        cost:
+          allOf:
+            - $ref: '#/components/schemas/CharacterCost'
+          description: 做它、改它一共花了多少；省略 = 不是在这里做的
         createdAt: { $ref: '#/components/schemas/TimestampMs' }
         updatedAt: { $ref: '#/components/schemas/TimestampMs' }
         deletedAt:
@@ -14842,6 +14902,44 @@ components:
           allOf:
             - $ref: '#/components/schemas/TimestampMs'
           description: 永久删除的时刻；只在 `deletedAt` 有值时给
+    CharacterCost:
+      type: object
+      description: 出图的实际花费，和用量页「制作角色」的行是同一个数
+      required: [usd, pictures]
+      properties:
+        usd: { type: number, format: double, description: 按标价算出来的合计 }
+        pictures: { type: integer, format: int64, description: 画了几张 }
+        unpriced: { type: integer, format: int64, description: 没有标价、没算进 `usd` 的张数 }
+        unknown: { type: integer, format: int64, description: 没拿到结果、不知道收没收费的次数 }
+    CharacterJob:
+      type: object
+      required: [id, botId, name, state, edit, done, total, cost, createdAt, updatedAt]
+      properties:
+        id: { type: string, pattern: '^chj_[0-9A-Z]{26}$' }
+        botId: { $ref: '#/components/schemas/BotId' }
+        name: { type: string }
+        state:
+          type: string
+          enum: [drafting, choosing, making, checking, stuck, done, failed, cancelled]
+          x-enum-varnames: [CharacterJobDrafting, CharacterJobChoosing, CharacterJobMaking, CharacterJobChecking, CharacterJobStuck, CharacterJobDone, CharacterJobFailed, CharacterJobCancelled]
+          description: |
+            `making` 在画图层、检查、重画坏的；`checking` 装好了，等 Bot 自己看一眼（最多 10 分钟）；`stuck` 有的图层重画几次还不行，
+            等主人决定
+        edit: { type: boolean, description: 改做好的角色，而不是做新的 }
+        done: { type: integer, description: 这次要画的图层里画好了几张 }
+        total: { type: integer }
+        waiting: { type: boolean, description: 出图的位置占满了，还没轮到 }
+        picture: { type: string, description: 选中的草稿图的地址；还没选时没有 }
+        problems:
+          type: array
+          items: { type: string }
+          description: '`stuck` 时没画好的图层名'
+        error: { type: string, description: '`failed` 的原因' }
+        characterId: { $ref: '#/components/schemas/CharacterId' }
+        version: { type: integer, format: int64, description: 做出来的是哪一版；做完才有 }
+        cost: { $ref: '#/components/schemas/CharacterCost' }
+        createdAt: { $ref: '#/components/schemas/TimestampMs' }
+        updatedAt: { $ref: '#/components/schemas/TimestampMs' }
     CharacterDetail:
       type: object
       required: [character, pack]
@@ -29073,6 +29171,7 @@ components:
         - $ref: '#/components/schemas/WsServerAssistantIdentityChanged'
         - $ref: '#/components/schemas/WsServerAssistantGateChanged'
         - $ref: '#/components/schemas/WsServerBotsChanged'
+        - $ref: '#/components/schemas/WsServerCharactersChanged'
         - $ref: '#/components/schemas/WsServerAttentionChanged'
         - $ref: '#/components/schemas/WsServerRoomsChanged'
         - $ref: '#/components/schemas/WsServerRoomMessage'
@@ -29127,6 +29226,7 @@ components:
           assistant.identity.changed: '#/components/schemas/WsServerAssistantIdentityChanged'
           assistant.gate.changed: '#/components/schemas/WsServerAssistantGateChanged'
           bots.changed: '#/components/schemas/WsServerBotsChanged'
+          characters.changed: '#/components/schemas/WsServerCharactersChanged'
           attention.changed: '#/components/schemas/WsServerAttentionChanged'
           rooms.changed: '#/components/schemas/WsServerRoomsChanged'
           room.message: '#/components/schemas/WsServerRoomMessage'
@@ -29557,6 +29657,13 @@ components:
       required: [type]
       properties:
         type: { type: string, enum: [bots.changed], x-enum-varnames: [WsServerBotsChangedTypeBotsChanged] }
+    WsServerCharactersChanged:
+      type: object
+      description: 角色库或制作角色的进度变了；发给全部私有连接
+      required: [type]
+      properties:
+        type: { type: string, enum: [characters.changed], x-enum-varnames: [WsServerCharactersChangedTypeCharactersChanged] }
+        jobId: { type: string, description: 有进展的那次活；省略 = 角色库变了 }
     WsServerAttentionChanged:
       type: object
       description: |

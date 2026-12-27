@@ -4,6 +4,7 @@ import { applyReduce } from "../../../lib/motion";
 import { CharacterAvatar } from "../CharacterAvatar";
 import { CharacterStage } from "../CharacterStage";
 import type { CharacterAction } from "../format";
+import { drawFlat } from "./flat";
 import type { LayeredPack, LayerPart } from "./format";
 import { GlSurface } from "./gl";
 import { Puppet } from "./puppet";
@@ -448,6 +449,31 @@ describe("图层角色的组件", () => {
 		rerender(<CharacterStage character={p} state="err" fallback="退" />);
 		expect(drawImage.mock.calls.length).toBeGreaterThan(idle);
 		expect(document.body.textContent).toBe("");
+	});
+
+	it("分格画的部件，相邻两格在屏幕上重叠一个像素以上，不露出网格线", () => {
+		const width = 254; // 对话卡片里、1 倍屏的大小
+		const p = {
+			...pack(),
+			parts: { body: { box: [0, 0, 80, 80], svg: "", mesh: [4, 4] } },
+		} as unknown as LayeredPack;
+		const image = { naturalWidth: 80, naturalHeight: 80 } as HTMLImageElement;
+		const target = document
+			.createElement("canvas")
+			.getContext("2d") as CanvasRenderingContext2D;
+		Object.defineProperty(target, "canvas", { value: { width, height: 184 } });
+		drawFlat(target, p, new Map([["body", image]]), (paint) =>
+			paint("body", (x, y) => [x, y]),
+		);
+		const cells = drawImage.mock.calls.map(
+			(c) => [c[7], c[8]] as unknown as [number, number],
+		);
+		expect(cells).toHaveLength(16);
+		const scale = width / 340;
+		const [wide = 0, high = 0] = cells[0] ?? [];
+		expect((wide - 20) * scale).toBeGreaterThan(1);
+		expect((high - 20) * scale).toBeGreaterThan(1);
+		expect(cells[15]).toEqual([20, 20]);
 	});
 
 	it("加载期间关掉减少动态效果，加载好后仍做该做的动作", async () => {

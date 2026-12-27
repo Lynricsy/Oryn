@@ -39,7 +39,7 @@ func TestCharactersAPI(t *testing.T) {
 	var pic bytes.Buffer
 	require.NoError(t, png.Encode(&pic, image.NewNRGBA(image.Rect(0, 0, 4, 4))))
 	pack := strings.ReplaceAll(testCharacter, "P", `{"box":[1,1,9,9],"img":"a","pivot":[1,1],"tip":[2,2]}`)
-	made, err := svc.Create(context.Background(), []byte(pack), map[string][]byte{"a": pic.Bytes()})
+	made, err := svc.Create(context.Background(), []byte(pack), map[string][]byte{"a": pic.Bytes()}, nil)
 	require.NoError(t, err)
 	base := "/api/v1/characters/" + made.ID
 

@@ -10,10 +10,15 @@
 import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useNavigate } from "react-router";
+import { ensureBotMain } from "../../api/bot-queries";
 import type { Schemas } from "../../api/client";
 import {
-	fetchBot,
+	faceOf,
+	fetchBotIdentity,
 	fetchIdentity,
+	type IdentityPatch,
+	identityBody,
 	saveBotIdentity,
 	saveComposerPrefs,
 	saveIdentity,
@@ -32,6 +37,7 @@ import {
 } from "../../components/ui/IdentityAvatar";
 import {
 	Button,
+	describeError,
 	ErrorText,
 	Radio,
 	Spinner,
@@ -48,56 +54,23 @@ import {
 	GroupRow,
 } from "../../components/ui/workbench";
 import { runeCount } from "../../lib/artifacts/editable";
-import { PRIMARY_BOT_ID, PRIMARY_CHARACTER } from "../../lib/bots";
+import { botPath, PRIMARY_BOT_ID, PRIMARY_CHARACTER } from "../../lib/bots";
 import { clearSent, useMounted } from "../../lib/dialog-draft";
 import { isImeKeyEvent } from "../../lib/ime";
 import { holdsOnUnload, useUnsaved } from "../../lib/leave-page";
+import {
+	getComposerDraft,
+	insertIntoComposer,
+} from "../../state/composer-drafts";
 import { showToast } from "../../state/toasts";
 
 /** 身份的读写形状；Agent 身份只有名字与头像（缓存里没有的字段，PUT 体里也就不会带）。 */
 type Identity = Schemas["AssistantIdentity"];
-type AvatarIdentity = Avatar;
 type NewThreadTarget = Schemas["ComposerPrefs"]["defaultTarget"];
 
 /** Bot 头衔、工作内容与 persona 的长度上限（Unicode 字符，同服务端）。 */
 const TITLE_LIMIT = 80;
 export const PERSONA_LIMIT = 30000;
-
-/** 一次身份编辑只是局部意图：改名字、头衔、工作内容、persona 或头像之一。 */
-type IdentityPatch =
-	| { name: string }
-	| { title: string }
-	| { duties: string }
-	| { persona: string }
-	| { avatar: AvatarIdentity };
-
-/** PUT 体：当前身份合并本次改动；文字字段去首尾空白后为空则不带；头像的角色、图片、字形至多其一。 */
-function identityBody(
-	cur: Identity | undefined,
-	patch: IdentityPatch,
-): Identity {
-	const text = {
-		name: cur?.name,
-		title: cur?.title,
-		duties: cur?.duties,
-		persona: cur?.persona,
-		...("avatar" in patch ? {} : patch),
-	};
-	const out: Identity = {};
-	for (const k of ["name", "title", "duties", "persona"] as const) {
-		const v = text[k]?.trim();
-		if (v) out[k] = v;
-	}
-	const avatar = "avatar" in patch ? patch.avatar : cur;
-	if (avatar?.avatarCharacter) out.avatarCharacter = avatar.avatarCharacter;
-	else if (avatar?.avatarImage) out.avatarImage = avatar.avatarImage;
-	else if (avatar?.avatarIcon) out.avatarIcon = avatar.avatarIcon;
-	return out;
-}
-
-/** 两个头像是不是同一个：有角色时图片只是它的静态小头像，只比角色。 */
-const faceOf = (v: AvatarIdentity) =>
-	v.avatarCharacter ?? v.avatarImage ?? v.avatarIcon;
 
 /** 身份写到哪里：`load` 取服务端的当前值，`save` 整体替换并写回缓存。 */
 interface IdentityTarget {
@@ -112,8 +85,7 @@ const AGENT_TARGET: IdentityTarget = {
 
 function botTarget(botId: string): IdentityTarget {
 	return {
-		load: () =>
-			botId === PRIMARY_BOT_ID ? fetchIdentity("assistant") : fetchBot(botId),
+		load: () => fetchBotIdentity(botId),
 		save: (qc, body) => saveBotIdentity(qc, botId, body),
 	};
 }
@@ -150,7 +122,7 @@ function AvatarKind({
 	value,
 	unset,
 }: {
-	value: AvatarIdentity | undefined;
+	value: Avatar | undefined;
 	unset: string;
 }): ReactNode {
 	const { t } = useTranslation();
@@ -420,7 +392,19 @@ export function BotIdentityCard({ botId }: { botId: string }): ReactNode {
 	const own = useBotIdentityRaw(botId);
 	const effective = useBotIdentity(botId);
 	const save = useIdentityWriter(botTarget(botId));
+	const navigate = useNavigate();
 	const cur = own.data;
+	const make = async () => {
+		try {
+			const main = await ensureBotMain(botId);
+			const text = t("character.makePrompt");
+			if (!getComposerDraft(main.id).text.includes(text))
+				insertIntoComposer(main.id, text, { own: true });
+			navigate(botPath(botId));
+		} catch (e) {
+			showToast({ text: describeError(e, t), tone: "err" });
+		}
+	};
 	return (
 		<Group
 			title={t("bots.identityTitle")}
@@ -475,6 +459,7 @@ export function BotIdentityCard({ botId }: { botId: string }): ReactNode {
 					/>
 					<AvatarEditor
 						characters
+						onMakeCharacter={() => void make()}
 						defaultCharacter={primary ? PRIMARY_CHARACTER : undefined}
 						value={cur}
 						busy={save.busy || own.isPending}
