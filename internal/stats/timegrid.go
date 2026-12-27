@@ -193,6 +193,18 @@ type timePlan struct {
 	// SQL 的桶：序号 = (ts + 片段偏移 + shiftMs) / bucketMs。hour 用小时；week 用 7 天并平移 3 天（1970-01-01 是周四，
 	// 平移后序号以本地周一零点为界）；day / month 用日（月由日折叠）。
 	bucketMs, shiftMs int64
+	// hourOfDay 为真时各天叠在一起，下标是本地钟点。
+	hourOfDay bool
+}
+
+// hourOfDayPlan 按本地钟点切分：grid 只用来给 24 组起名，没有起止时刻，也不受 MaxBuckets 限制。
+// 夏令时回拨重复的那个小时归进同一个钟点。
+func hourOfDayPlan(loc *time.Location, from, to int64) timePlan {
+	p := timePlan{bucketed: true, hourOfDay: true, segs: offsetSegments(loc, from, to), bucketMs: hourMs, grid: make([]Bucket, 24)}
+	for h := range p.grid {
+		p.grid[h].Key = fmt.Sprintf("%02d", h)
+	}
+	return p
 }
 
 // newTimePlan 为 grain（空 = 不分时间桶）构造切分。
@@ -223,6 +235,9 @@ func (p timePlan) sqlOffset(seg segment) int64 { return seg.OffsetMs + p.shiftMs
 func (p timePlan) slot(seg segment, ord int64) int {
 	if !p.bucketed {
 		return 0
+	}
+	if p.hourOfDay {
+		return int((ord%24 + 24) % 24)
 	}
 	at := max(ord*p.bucketMs-p.sqlOffset(seg), seg.From)
 	i := sort.Search(len(p.grid), func(i int) bool { return p.grid[i].End > at })

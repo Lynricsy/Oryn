@@ -60,6 +60,7 @@ import { ApprovalFooter, LevelBadge } from "./ApprovalFooter";
 import { Incomplete, useParams } from "./ApprovalParams";
 import { AskBody, AskStepper, OPTION, OPTION_IDLE } from "./AskBody";
 import { AskFormBody } from "./AskFormView";
+import { AskScope, artifactOpener } from "./AskRich";
 import { AskSendStatus } from "./AskSendStatus";
 import { ConfirmCardView, useCardExpired } from "./ConfirmCardView";
 import { GateReviewBody } from "./GateReviewCard";
@@ -725,10 +726,18 @@ export function UiRequestCard({
 			break;
 		case "ask":
 		case "askDialog":
-			body = stepped ? (
-				<AskStepper threadId={threadId} req={req} answer={answer} />
-			) : (
-				<AskBody threadId={threadId} req={req} answer={answer} />
+			body = (
+				<AskScope
+					threadId={threadId}
+					text={JSON.stringify(req.questions)}
+					openArtifact={artifactOpener(threadId)}
+				>
+					{stepped ? (
+						<AskStepper threadId={threadId} req={req} answer={answer} />
+					) : (
+						<AskBody threadId={threadId} req={req} answer={answer} />
+					)}
+				</AskScope>
 			);
 			break;
 		case "form":

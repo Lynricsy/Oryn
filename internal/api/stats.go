@@ -132,8 +132,10 @@ func (s *Server) GetUsageStats(w http.ResponseWriter, r *http.Request, params ap
 	}
 	u, err := stats.Usage(r.Context(), s.Store.Reader(), stats.UsageQuery{
 		GroupBy: string(params.GroupBy), Series: string(deref(params.Series)), From: from, To: to, Loc: loc,
-		Filter: stats.Filter{Project: params.Project, Space: params.Space, Thread: params.Thread, Model: params.Model},
+		CompareFrom: params.CompareFrom, CompareTo: params.CompareTo,
+		Filter: stats.Filter{Project: params.Project, Space: params.Space, Thread: params.Thread, Model: params.Model, Provider: params.Provider},
 		Limit:  deref(params.Limit),
+		Models: deref(params.Models), NoTools: params.Tools != nil && !*params.Tools,
 	})
 	if err != nil {
 		writeStatsErr(w, err)
@@ -143,6 +145,21 @@ func (s *Server) GetUsageStats(w http.ResponseWriter, r *http.Request, params ap
 		func(out io.Writer) error { return stats.WriteUsageCSV(out, u) })
 }
 
+// GetUsageChanges 实现 GET /api/v1/stats/usage/changes。
+func (s *Server) GetUsageChanges(w http.ResponseWriter, r *http.Request, params apigen.GetUsageChangesParams) {
+	c, err := stats.Changes(r.Context(), s.Store.Reader(), stats.ChangesQuery{
+		By: string(params.By), Metric: string(deref(params.Metric)), From: params.From, To: params.To,
+		CompareFrom: params.CompareFrom, CompareTo: params.CompareTo,
+		Filter: stats.Filter{Project: params.Project, Space: params.Space, Thread: params.Thread, Model: params.Model, Provider: params.Provider},
+		Limit:  deref(params.Limit),
+	})
+	if err != nil {
+		writeStatsErr(w, err)
+		return
+	}
+	WriteJSON(w, http.StatusOK, c)
+}
+
 // ExportUsageRecords 实现 GET /api/v1/stats/usage/records：先计数（超过 500000 → range_too_large），
 // 再按键集分页边取边写。
 func (s *Server) ExportUsageRecords(w http.ResponseWriter, r *http.Request, params apigen.ExportUsageRecordsParams) {
@@ -150,7 +167,7 @@ func (s *Server) ExportUsageRecords(w http.ResponseWriter, r *http.Request, para
 	if !ok {
 		return
 	}
-	f := stats.Filter{Project: params.Project, Space: params.Space, Thread: params.Thread, Model: params.Model}
+	f := stats.Filter{Project: params.Project, Space: params.Space, Thread: params.Thread, Model: params.Model, Provider: params.Provider}
 	n, err := stats.CountUsageRecords(r.Context(), s.Store.Reader(), from, to, f)
 	if err != nil {
 		writeStatsErr(w, err)

@@ -1,4 +1,4 @@
-/** 设置页每一页的页头：分组颜色的图标、大标题、一句说明，分成几块的页再带标签。 */
+/** 设置页每一页的页头：分组颜色的图标、大标题，分成几块的页再带标签。 */
 import type { CSSProperties, ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
@@ -44,7 +44,7 @@ export function SettingsHead({
 	section: SettingsSection;
 	/** 当前标签（`SettingsTab.at`） */
 	tab: string;
-	/** 带图标与大标题；iOS 悬浮页头里已有时只留说明与标签 */
+	/** 带图标与大标题；iOS 悬浮页头里已有时只留作用范围与标签 */
 	titled: boolean;
 }): ReactNode {
 	const { t } = useTranslation();
@@ -56,30 +56,26 @@ export function SettingsHead({
 			: section === "bots" && tab === "/defaults"
 				? t("settings.scope.botDefaults")
 				: null;
+	if (!titled && !scope && !tabs) return null;
 	return (
 		<header className="flex flex-col gap-4">
-			<div className="flex items-start gap-3.5">
-				{titled && <HueTile icon={icon} hue={hue} size="lg" />}
-				<div className="flex min-w-0 flex-1 flex-col gap-0.5">
-					{(titled || scope) && (
-						<div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-							{titled && (
-								<h1 className="font-semibold text-2xl text-fg">
-									{t(`settings.${section}`)}
-								</h1>
-							)}
-							{scope && (
-								<span className="rounded-full bg-accent-soft px-2.5 py-0.5 text-fg text-xs">
-									{scope}
-								</span>
-							)}
-						</div>
-					)}
-					<p className="text-pretty text-muted text-sm">
-						{t(`settings.desc.${section}`)}
-					</p>
+			{(titled || scope) && (
+				<div className="flex items-center gap-3.5">
+					{titled && <HueTile icon={icon} hue={hue} size="lg" />}
+					<div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2.5 gap-y-1">
+						{titled && (
+							<h1 className="font-semibold text-2xl text-fg">
+								{t(`settings.${section}`)}
+							</h1>
+						)}
+						{scope && (
+							<span className="rounded-full bg-accent-soft px-2.5 py-0.5 text-fg text-xs">
+								{scope}
+							</span>
+						)}
+					</div>
 				</div>
-			</div>
+			)}
 			{tabs && (
 				<nav
 					aria-label={t(`settings.${section}`)}

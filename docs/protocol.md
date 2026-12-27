@@ -1677,10 +1677,11 @@ tag `settings` 的四个接口鉴权与 CSRF 同 `agent-identity`；身份接口
 金额字段一律 `number / double`（美元）；`avgTtftMs`、`tokensPerSecond` 同为 `double`。
 
 - `StatsGrain`：`hour | day | week | month`。`StatsFormat`：`json | csv`。
-- `UsageGroupBy`：`total | hour | day | week | month | model | thread | project | space | purpose`；`OrbGroupBy`：`type | day | week | month | project | orb`；`OutputGroupBy`：`day | week | month | project | space`。
+- `UsageGroupBy`：`total | hour | day | week | month | hourOfDay | model | provider | thread | project | space | purpose`；`OrbGroupBy`：`type | day | week | month | project | orb`；`OutputGroupBy`：`day | week | month | project | space`。
 - `UsageStat{key, label?, start?, requests, requestErrors, inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, costUsd, subagentCostUsd?, avgTtftMs?, tokensPerSecond?, toolCalls, toolErrors, turns}`。`key`：时间桶标签（`2026-11-14T13:00` / `2026-11-14` / `2026-W46` / `2026-11`）、`<provider>/<model>`、线程 id（已删线程为空串）、项目 id（无项目为空串）、Space id（无为空串）、用途（对话回合为空串）、`total`、折叠项 `__other__`。`start` 仅时间桶。`subagentCostUsd` 已含在 `costUsd` 内。
 - `UsageSeriesPoint{key, start, total: UsageStat, groups: UsageStat[]}`（`groups` 只含非零分组，键与顶层 `groups` 一致）。
-- `UsageStats{groupBy, from, to, tz, total: UsageStat, groups, series?}`。
+- `UsageStats{groupBy, from, to, tz, total: UsageStat, groups, series?, previous?: {from, to, total, groups}, unpricedTokens?}`；按线程分组且 `models=true` 时 `UsageStat` 多一个 `models: string[]`。
+- `UsageChange{key, label?, current, previous}`；`UsageChanges{by, metric, current, previous, up: UsageChange[], down: UsageChange[], otherUp: {count, delta}, otherDown: {count, delta}}`。
 - `ToolStat{tool, calls, errors}`（`total.tool` 为空串）；`ToolSeriesPoint{key, start, calls, errors}`；`ToolStats{from, to, tz, total, tools, series?}`。
 - `OrbStat{key, label?, start?, type?, cpus?, memoryMB?, orbs, runningMs, frozenMs, stoppedMs, setupMs, spawns, snapshotSpawns, freezes, stops, wakes, failures}`：`setupMs` = 处于 `setting_up` / `resuming` 的时长（已含在 `runningMs` 内）；`snapshotSpawns` = 窗口内创建且 `snapshot_of` 非空的 orb 数。`groupBy=type` 带 `type / cpus / memoryMB`；`project` 的 `label` 为项目名；`orb` 的 `key` 为 orb id、`label` 为它第一个线程的标题、另带 `type / cpus / memoryMB`。
 - `OrbSetupStats{runs, failures, slowRuns, resumeRuns, resumeFailures, p50Ms?, p95Ms?, maxMs?}`：口径为 `phase = setup` 且 `setup_ran = 1` 的记录（`resume*` 为 `phase = resume`），`slowRuns` = `duration_ms ≥ 120000`，分位数取最近邻法。
@@ -1697,8 +1698,9 @@ tag `settings` 的四个接口鉴权与 CSRF 同 `agent-identity`；身份接口
 |方法与路径|operationId|参数|响应|
 |---|---|---|---|
 |`GET /api/v1/stats/meta`|`getStatsMeta`|—|`StatsMeta`|
-|`GET /api/v1/stats/usage`|`getUsageStats`|`groupBy`（必填）、`series?`、`from?`、`to?`、`tz?`、`project?`、`space?`、`thread?`、`model?`、`limit?`、`format?`、`download?`|`UsageStats` 或 `text/csv`|
-|`GET /api/v1/stats/usage/records`|`exportUsageRecords`|`from?`、`to?`、`project?`、`space?`、`thread?`、`model?`|`text/csv`（明细，每请求一行）|
+|`GET /api/v1/stats/usage`|`getUsageStats`|`groupBy`（必填）、`series?`、`from?`、`to?`、`tz?`、`project?`、`space?`、`thread?`、`model?`、`provider?`、`compareFrom?`、`compareTo?`、`models?`、`tools?`、`limit?`、`format?`、`download?`|`UsageStats` 或 `text/csv`|
+|`GET /api/v1/stats/usage/changes`|`getUsageChanges`|`by`（必填）、`metric?`（默认 `cost`）、`from`、`to`、`compareFrom`、`compareTo`（均必填）、`project?`、`space?`、`thread?`、`model?`、`provider?`、`limit?`（默认 6）|`UsageChanges`|
+|`GET /api/v1/stats/usage/records`|`exportUsageRecords`|`from?`、`to?`、`project?`、`space?`、`thread?`、`model?`、`provider?`|`text/csv`（明细，每请求一行）|
 |`GET /api/v1/stats/tools`|`getToolStats`|`series?`、`from?`、`to?`、`tz?`、`project?`、`space?`、`thread?`、`limit?`、`format?`、`download?`|`ToolStats` 或 `text/csv`|
 |`GET /api/v1/stats/orbs`|`getOrbStats`|`groupBy?`（默认 `type`）、`from?`、`to?`、`tz?`、`project?`、`orb?`、`format?`、`download?`|`OrbStats` 或 `text/csv`|
 |`GET /api/v1/orbs/{id}/timeline`|`getOrbTimeline`|`from?`、`to?`|`OrbTimeline`|
@@ -1710,7 +1712,12 @@ tag `settings` 的四个接口鉴权与 CSRF 同 `agent-identity`；身份接口
 
 - `groupBy` 是时间粒度时不得再给 `series`。时间粒度的 `groups` 与 `series` 是**稠密**的（窗口内每个桶都有，含全零）。
 - 非时间分组按成本降序（并列按键）取前 `limit` 个，其余折叠成 `key = "__other__"` 的一项；`series` 各点的 `groups` 用同一批键；`total` 在折叠前对全部分组求和。
-- `model` 筛选生效或 `groupBy ∈ {model, purpose}` 时 `toolCalls / toolErrors / turns` 为 0（工具与回合不归属到模型）；只有工具或回合、没有请求的分组也会出现。
+- `groupBy=hourOfDay` 把窗口里各天叠在一起，按本地钟点分 24 组（稠密，键 `00`–`23`），不受桶数上限限制；夏令时回拨重复的那个小时归进同一个钟点。
+- `compareFrom` / `compareTo` 另算一段：`previous.groups` 与顶层 `groups` 同键同序，落选的合进末尾的 `__other__`，所以各组之和总等于 `previous.total`。要看「谁变得最多」用 `changes`：它先取两段分组的并集再按变化量排，不受花费排名影响。
+- `tools=false` 时不统计工具调用与回合（都为 0，没有请求的分组也不出现），省去两张表的扫描；大账本上只要用量时用它。
+- `models=true`（仅 `groupBy=thread`）时各组多一个 `models`：这条线程在窗口内花费最多的至多 3 个模型。
+- `unpricedTokens`（仅 `groupBy=model`）是窗口内花费为 0 的模型的 token 数。
+- `model` / `provider` 筛选生效或 `groupBy ∈ {model, provider, purpose}` 时 `toolCalls / toolErrors / turns` 为 0（工具与回合不归属到模型）；只有工具或回合、没有请求的分组也会出现。
 - `avgTtftMs = Σttft / 有 ttft 的请求数`，`tokensPerSecond = 有时长的请求的输出 tokens / (时长 / 1000)`；分母为 0 时省略。
 - 标签：线程取标题（已删为空）、项目取名称、Space 取名称。
 - `format=csv`：`Content-Type: text/csv; charset=utf-8`、`Content-Disposition: attachment; filename="oryn-<usage|tools|orbs|output>-<groupBy>-<from 的 UTC 日期 YYYYMMDD>-<to 的>.csv"`、`X-Content-Type-Options: nosniff`、`Cache-Control: no-store`；`download=true` 的 JSON 带同名 `.json` 附件头。不写 BOM。列：
@@ -3358,7 +3365,7 @@ omp 的空闲压缩（`compaction.idleEnabled`，Core 19.5 起缺省开；上下
 |`at`|动作涉及的时刻（UTC 毫秒），如一次性定时的触发时间；客户端按本机时区显示|
 |`repeat`、`tz`|重复定时的规则（cron 或间隔）与时区|
 |`reason`|出卡原因码，语言包 `assistant.card.reason.<reason>`：`unattended`（不是主人发起的回合）、`deletion`、`force_close`、`cancel_owner_item`、`reopen_owner_canceled`、`payment`、`api_sensitive`（策略表定为 confirm）、`api_condition`（请求体命中 ConfirmWhen）、`agent_config`、`room`、`demonstration`|
-|`facts`|`[{key, value, code?, nums?}]`（`nums` 是译文里要填的数），键名语言包 `assistant.card.fact.<key>`；带 `code` 时值取 `assistant.card.value.<key>.<code>`（策略表的英文说明以 operationId 作代码，归档 Bot 的说明是 `archive_bot`，头像是 `image` / `cleared`），没有译文时显示 `value`；`status` / `newStatus` / `mode` / `createdBy` 的值是枚举，按语言包翻译|
+|`facts`|`[{key, value, code?, nums?}]`（`nums` 是译文里要填的数），键名语言包 `assistant.card.fact.<key>`；带 `code` 时值取 `assistant.card.value.<key>.<code>`（策略表的英文说明以 operationId 作代码，归档 Bot 的说明是 `archive_bot`，头像是 `image` / `cleared` 或角色 id），没有译文时显示 `value`；`status` / `newStatus` / `mode` / `createdBy` 的值是枚举，按语言包翻译|
 |`params`|参数、提示词或技能全文（打码后；≤8000 字，演示学来的技能不截断）；空时没有「详情」|
 |`deadline`|批准截止（UTC 毫秒），见下|
 |`diff`|改全局 Agent 配置单个文件（`putAgentConfigFile` / `deleteAgentConfigFile`）时的前后对比：`{path, unified, created?, deleted?, omitted?, beforeBytes, afterBytes}`。`unified` 是带 `@@` 分段头、3 行上下文的统一 diff；JSON 文件逐键、其余文本按「键: 值」行把键名含 token / secret / password / authorization / cookie / credential / 以 key 结尾的值换成 `***`，改动前后同一位置的值变了时写 `*** (changed)`，变量引用（`${NAME}`）原样；行内 `Bearer` / `Basic` 凭据抹掉。单个文件超过 256 KiB 或不是 UTF-8 时 `omitted`，只给字节数|
@@ -4688,14 +4695,14 @@ access_tokens:
 ### 身份与提示词
 
 - 校验在 `internal/identity`：名字 ≤40、头衔 ≤80、persona ≤30000 字符（去首尾空白，名字与头衔不含控制字符，persona 只允许换行与制表符），头像规则同 `AgentIdentity`；超长 → `too_large`，其余 → `invalid_request`。
-- `GET / PUT /api/v1/settings/assistant-identity` 读写主 Bot，schema `AssistantIdentity` = `AgentIdentity` 加 `title?`、`persona?`，PUT 整体替换。写入后广播 WS `assistant.identity.changed {}`（发给全部私有连接，客户端让身份查询失效；重新 open 后自行失效一次）。M44 起任意 Bot 走 `PUT /api/v1/bots/{id}/identity`，事件带 `botId`。
+- `GET / PUT /api/v1/settings/assistant-identity` 读写主 Bot，schema `AssistantIdentity` = `AgentIdentity` 加 `title?`、`persona?`、`avatarCharacter?`（规则见下文 `Bot`），PUT 整体替换。写入后广播 WS `assistant.identity.changed {}`（发给全部私有连接，客户端让身份查询失效；重新 open 后自行失效一次）。M44 起任意 Bot 走 `PUT /api/v1/bots/{id}/identity`，事件带 `botId`。
 - 全局助手（含主线，不含 Space 协调者与研究员）的系统提示词开头加 `You are <name>[, <title>].`（名字为空不加），persona 放在规则之后、主人自定义指令之前，标题 `## Your persona (written by you or the owner)`，并声明不能放宽上面的规则。
 
 ### 自管理工具（工具组 `self`）
 
 |工具|参数|主人回合（`OwnerTurn`）|自动回合|
 |---|---|---|---|
-|`update_profile`|`name? title? persona? avatarIcon? avatarImage?`（给出的才改，至少一个）|直接生效|确认卡 `update_profile`|
+|`update_profile`|`name? title? persona? avatarIcon? avatarImage? avatarCharacter?`（给出的才改，至少一个）|直接生效|确认卡 `update_profile`|
 |`set_effort`|`level`：思考档位或 `default`|直接生效|直接生效|
 |`write_skill`|`name`（`[a-z0-9-]{1,40}`）、`description`（单行 ≤500）、`content`（≤64 KiB）、`delete?`|直接生效|确认卡 `write_skill`|
 
@@ -4885,7 +4892,7 @@ Bot 主线右栏时间线的每条是一个回合（以 user 消息或会话分�
 |路径|operationId|助手策略|说明|
 |---|---|---|---|
 |`GET /api/v1/bots?archived=`|`listBots`|read|`BotList{bots}`；`archived=true` 时含已归档的专职 Bot|
-|`POST /api/v1/bots`|`createBot`|deny（用 `create_bot`）|`BotCreate{name, title?, persona?, avatarIcon?, avatarImage?}` → 201 `BotCreated{bot, warning?}`。与 `create_bot` 同一入口（`coord.CreateBot`）：建完确保主线，主线建不出来（如协调宿主不可用）不算失败，之后按需再建。`warning` 是超过 20 个的提醒|
+|`POST /api/v1/bots`|`createBot`|deny（用 `create_bot`）|`BotCreate{name, title?, persona?, avatarIcon?, avatarImage?, avatarCharacter?}` → 201 `BotCreated{bot, warning?}`。与 `create_bot` 同一入口（`coord.CreateBot`）：建完确保主线，主线建不出来（如协调宿主不可用）不算失败，之后按需再建。`warning` 是超过 20 个的提醒|
 |`GET /api/v1/bots/{id}`|`getBot`|read|`Bot`，含已归档|
 |`PUT /api/v1/bots/{id}/identity`|`putBotIdentity`|deny（`update_profile`）|请求 `AssistantIdentity`，整体替换，响应 `Bot`；广播带 `botId` 的 `assistant.identity.changed`|
 |`POST /api/v1/bots/{id}/archive`|`archiveBot`|deny（`archive_bot`）|→ `Bot`。主 Bot → 400 `invalid_request`|
@@ -4896,7 +4903,7 @@ Bot 主线右栏时间线的每条是一个回合（以 user 消息或会话分�
 |`/api/v1/bots/{id}/computer*`|见下文「电脑绑定与共享电脑租约」|||
 
 - 公共错误：Bot 不存在 → 404 `not_found`；身份字段非法 → 400 `invalid_request`，persona 过长 → 413 `too_large`；Bot 服务未启用 → 501 `not_implemented`。
-- `Bot{id, shortId, isPrimary, createdBy, computerBinding, name?, title?, persona?, avatarIcon?, avatarImage?, archivedAt?, createdAt}`：身份字段是原始值，主 Bot 的名字、头像省略即跟随 agent 身份。`BotId` 匹配 `^bot_[0-9A-Za-z]{1,40}$`，主 Bot 为 `bot_primary`。
+- `Bot{id, shortId, isPrimary, createdBy, computerBinding, name?, title?, persona?, avatarIcon?, avatarImage?, avatarCharacter?, archivedAt?, createdAt}`：`avatarCharacter` 是会动的角色头像（id），与 `avatarIcon` 互斥；写入时给了它就忽略 `avatarImage`，服务端把后者换成这个角色的静态小头像（推送通知、iOS 原生页头用），不认识的 id → 400。身份字段是原始值，主 Bot 的名字、头像省略即跟随 agent 身份。`BotId` 匹配 `^bot_[0-9A-Za-z]{1,40}$`，主 Bot 为 `bot_primary`。
 - `Thread.botId?`：助手对话（含主线）所属的 Bot，其它种类省略。`Thread.main` 的含义改为「某个 Bot 的主线」。
 - `CreateAssistantConversationRequest.botId?`：省略为主 Bot；不存在 → 404 `not_found`，已归档 → 400 `invalid_request`。备用对话只给主 Bot 预热，专职 Bot 的对话按需新建。
 - 旧单例路径保留，作主 Bot 的别名：`GET /assistant/main`（= 主 Bot 的 `getBotMain`）、`/assistant/main/notes`、`/assistant/skills*`、`/settings/assistant-identity`、`/assistant/computer*`。助手经 `oryn` 读 `listBotSkills` / `getBotSkill` 只限主 Bot 的对话，专职 Bot 调用 → `forbidden`（提示改用 `listSkillsOfBot` 带自己的 id）。
@@ -4929,7 +4936,7 @@ Bot 主线右栏时间线的每条是一个回合（以 user 消息或会话分�
 
 |工具|参数|主人回合（`OwnerTurn`）|自动回合|意图分级|
 |---|---|---|---|---|
-|`create_bot`|`name`、`persona`（必填）、`title?`、`avatarIcon?`|直接建|确认卡 `create_bot`|`verify`|
+|`create_bot`|`name`、`persona`（必填）、`title?`、`avatarIcon?`、`avatarCharacter?`|直接建|确认卡 `create_bot`|`verify`|
 |`archive_bot`|`botId`|直接归档|确认卡 `archive_bot`|`redo`|
 
 - `create_bot`：`created_by = bot:<发起的 Bot>`，身份校验同 `createBot`。结果 `{ok, botId, name, mainThreadId?, note, warning?}`：`mainThreadId` 只在主线当场建出来时有，`warning` 是超过 20 个的提醒。
@@ -7304,7 +7311,7 @@ Space 协调者向主人提问的方式。没有用 Core 的 `ask`：它占住�
 
 首行的结局另有 `dismissed by the owner`、`expired without an answer`、`closed without an answer`。投递失败按 10 秒起、至多 5 分钟的间隔重投，不设次数上限；orynd 重启后，投出而没等到应答的先查转录，已经在里面的不再投。极少数情况下仍可能重复，靠同一个 id 识别。问题与选项里的 `@s:` 写成 `\u0040s:`，不会绑定密钥。
 
-WS `owner_questions.changed{threadId}` 发给全部私有连接，客户端据此重取清单。问题与选项可能转述不可信内容：Space 页的卡片按纯文本显示；收件箱按 Markdown 显示问题（链接要点才打开，图片只留成链接、不自动加载），通知与推送去掉排版符号。操作记录：`ask_owner`、`withdraw_question`，以及主人的 `answer_question`、`dismiss_question`（`origin = owner`，不含答案）。
+WS `owner_questions.changed{threadId}` 发给全部私有连接，客户端据此重取清单。问题与选项可能转述不可信内容：Space 页的卡片与收件箱按 Markdown 显示问题（链接要点才打开，网页图片只留成链接、不自动加载），卡片里另认助手回复的引用写法（线程、artifact、本对话的附件与共享文件等），选项只认引用；回答之后，对话里那条结果列出当时的全部选项（取自对话里的 `ask_owner` 调用），通知与推送去掉排版符号。操作记录：`ask_owner`、`withdraw_question`，以及主人的 `answer_question`、`dismiss_question`（`origin = owner`，不含答案）。
 
 ## Space 协调者的模型角色（modelRole）
 
