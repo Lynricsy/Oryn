@@ -8,8 +8,8 @@ import (
 )
 
 // 「换人查」的检查环境：GitHub 上什么都不能写（评论与 review 也不行），不能推送；读照常。
-func TestGateReadOnly(t *testing.T) {
-	e := newThreadEnv(t, ThreadGates{ReadOnly: true})
+func TestGateCheckOnly(t *testing.T) {
+	e := newThreadEnv(t, ThreadGates{CheckOnly: true})
 	base := "/gh/api.github.com/repos/acme/widgets"
 	gqlURL := "/gh/api.github.com/graphql"
 	e.denied("评论", "POST", base+"/issues/3/comments", []byte(`{"body":"looks good"}`), denyCheckOnly)

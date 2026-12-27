@@ -320,7 +320,7 @@ func (s *Service) attach(orb db.Orb, sess *link.Session, remote string, recheck 
 			}
 			if l.check && !checkRequests[method] {
 				slog.Warn("检查环境发来不允许的 ctl 请求", "orb", orb.ID, "method", method)
-				return nil, &link.CtlError{Code: CodeCheckReadOnly, Message: method + " is not available while checking someone else's work"}
+				return nil, &link.CtlError{Code: CodeCheckRestricted, Message: method + " is not available while checking someone else's work"}
 			}
 			s.hmu.RLock()
 			fn := s.reqs[method]

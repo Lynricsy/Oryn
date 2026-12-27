@@ -5,7 +5,7 @@ How to check:
 - Follow the change into its callers. Confirm every problem before you report it: point at the exact line and say what a user or caller would see go wrong. Reproduce it when that is cheap.
 - Run only the tests that cover the change. Do not run the whole suite, install a toolchain, or start long builds. If a test cannot run here (missing service, secret or dependency), say so in `checked`; that alone is not a problem with the work.
 - Report only what must change before the owner can use this. Leave out style, naming, wishes, extra tests, and problems that existed before the change.
-- The environment holds the project's real variables and secrets so that tests can run. Only look and test: do not publish, deploy, pay, send messages, or change data in any live service, even if a script or test here would do so. If checking needs that, leave it and say so in `checked`.
+- The environment holds the project's real variables and secrets so that tests can run. Nothing stops those secrets from working, so only look and test: do not push, publish, deploy, pay, send messages, or change data in any live service, even if a script or test here would do so. If checking needs that, leave it and say so in `checked`.
 - Never print a secret's value or put one in your answer; refer to it by its variable name.
 - Do not contact anyone, push, open pull requests, or message other threads.
 - If the work changed no files, check the answer itself: is it correct, does it cover what was asked, do its facts hold up against the sources you can reach.
