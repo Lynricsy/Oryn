@@ -109,6 +109,7 @@ import {
 	ResultImages,
 } from "../../tool-render/parts";
 import { ToolView, type ToolViewProps } from "../../tool-render/ToolView";
+import { AskMark, askOptionClass } from "../../tool-render/tools/ask";
 import type {
 	ToolRenderHost,
 	ToolResultLike,
@@ -121,7 +122,6 @@ import { FileRef } from "../embeds/FileRef";
 import { Markdown } from "../markdown/Markdown";
 import { ReportReview } from "../review/ReportReview";
 import { ReviewNow } from "../review/ReviewNow";
-import { OPTION, OPTION_ON } from "../thread/AskBody";
 import { AskRecord } from "../thread/AskRecord";
 import {
 	AskProse,
@@ -1270,7 +1270,6 @@ function ExchangeBadge({
 
 /** 提问卡的原问题、当时的全部选项与主人的回答；选项取自对话里的 `ask_owner` 调用，记录没加载到时只列选中的。 */
 function QuestionResult({ id, q }: { id: string; q: OrynQuestion }): ReactNode {
-	const { t } = useTranslation();
 	const ctx = useTranscriptContext();
 	const entries = useThread(ctx.threadId, (s) => s.entries);
 	const options = useMemo(
@@ -1297,7 +1296,7 @@ function QuestionResult({ id, q }: { id: string; q: OrynQuestion }): ReactNode {
 				{options.length > 0 && (
 					<ul
 						data-ask-tiles={tiled ? "" : undefined}
-						className={`m-0 list-none p-0 ${tiled ? PICTURE_TILES : "flex flex-col gap-1"}`}
+						className={`tv-vars ${tiled ? `m-0 list-none p-0 ${PICTURE_TILES}` : "tv-ask-opts"}`}
 					>
 						{options.map((o: AskedOption, i) => {
 							const on = q.selected.includes(o.label);
@@ -1306,18 +1305,16 @@ function QuestionResult({ id, q }: { id: string; q: OrynQuestion }): ReactNode {
 								<li
 									key={o.label}
 									data-selected={on || undefined}
-									className={`flex items-start gap-2 ${on ? "font-medium text-fg" : "text-muted"} ${tiled ? `${OPTION} ${on ? OPTION_ON : "border-transparent"}` : ""}`}
+									className={askOptionClass(on)}
 								>
-									<Icon
-										name={on ? "checkCircle" : "circle"}
-										size={14}
-										className={`mt-[3px] shrink-0 ${on ? "text-accent-ink" : "text-faint"}`}
+									<AskMark
+										kind={q.selected.length > 1 ? "multi" : "single"}
+										on={on}
 									/>
-									<span className="min-w-0">
-										{on && <span className="sr-only">{t("ui.chosen")}</span>}
+									<span className="tv-ask-opt-text">
 										<RichContent nodes={text} option />
 										{o.description && (
-											<span className="block font-normal text-muted text-xs">
+											<span className="tv-ask-hint">
 												<RichText text={o.description} option />
 											</span>
 										)}
