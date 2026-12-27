@@ -294,7 +294,9 @@ function EndpointForm({
 			<FormField
 				label={t("memoryPage.endpoints.apiKey")}
 				tip={t("memoryPage.endpoints.keyTip")}
-				aside={!endpoint?.hasKey && t("memoryPage.endpoints.keyUnset")}
+				aside={
+					endpoint?.hasKey ? undefined : t("memoryPage.endpoints.keyUnset")
+				}
 			>
 				{(p) => (
 					<TextInput
