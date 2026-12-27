@@ -50,7 +50,6 @@ import {
 	ConfirmDeleteDialog,
 	EditConflict,
 	EmptyPanel,
-	GroupNote,
 } from "./agent-config-ui";
 import { EntryFilesDialog } from "./EntryFilesDialog";
 import { EntryImportDialog } from "./EntryImportDialog";
@@ -82,8 +81,8 @@ export interface MarkdownCollectionProps {
 	title: string;
 	/** 行首图标 */
 	icon: IconName;
-	/** 分组下方的说明 */
-	hint?: ReactNode;
+	/** 分组标题旁的说明 */
+	tip?: ReactNode;
 	emptyText: string;
 	/** `flat-md`：文件名 → 条目名；缺省去掉扩展名 */
 	nameFromFile?(file: string): string;
@@ -198,7 +197,7 @@ export function MarkdownCollection(props: MarkdownCollectionProps) {
 		keyOf,
 		title,
 		icon,
-		hint,
+		tip,
 		emptyText,
 		requireDescription,
 	} = props;
@@ -264,6 +263,7 @@ export function MarkdownCollection(props: MarkdownCollectionProps) {
 		<Group
 			id={id}
 			title={title}
+			tip={tip}
 			action={
 				<div className="flex items-center gap-1.5">
 					{multiFile && (
@@ -377,7 +377,6 @@ export function MarkdownCollection(props: MarkdownCollectionProps) {
 					})}
 				</GroupList>
 			)}
-			{hint && <GroupNote>{hint}</GroupNote>}
 			<div className="flex flex-col gap-1 empty:hidden">
 				<LoadError
 					query={{

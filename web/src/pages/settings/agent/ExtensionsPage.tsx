@@ -12,6 +12,7 @@
  * - 自定义工具（`loadTools`，键 `tool:<名称>`）：顶层 `json` 取其 `name`、`md` 取 frontmatter `name`，否则文件名去扩展名；
  *   `ts|js|sh|bash|py` 取文件名去扩展名；子目录有 `index.ts` 时名称为目录名。
  */
+
 import { useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -31,9 +32,9 @@ import {
 	useGenerativeUiSettings,
 	useSetGenerativeUi,
 } from "../../../api/generative-ui-queries";
+import { ApplyStatusBanner } from "../../../components/settings/ApplyStatusBanner";
 import {
 	AgentErrorText,
-	AgentPageHead,
 	ConfirmDeleteDialog,
 	EmptyPanel,
 	GroupNote,
@@ -385,7 +386,7 @@ export default function ExtensionsPage() {
 
 	return (
 		<>
-			<AgentPageHead>{t("spotlightSettings.scopeExcept")}</AgentPageHead>
+			<ApplyStatusBanner />
 			<GenerativeUiGroup />
 			<AgentAutoResumeGroup />
 			{/* 三组都来自这两份数据，失败提示只出一次 */}
@@ -396,6 +397,7 @@ export default function ExtensionsPage() {
 					key={s.id}
 					id={`code-${s.id}`}
 					title={t(`agentPages.code.${s.id}.title`)}
+					tip={s.id !== "hooks" && t(`agentPages.code.${s.id}.hint`)}
 					action={
 						<div className="flex items-center gap-1.5">
 							{IMPORT_KIND[s.id] && (
@@ -430,7 +432,9 @@ export default function ExtensionsPage() {
 					) : (
 						<GroupList>{s.entries.map((e) => row(e, s.icon))}</GroupList>
 					)}
-					<GroupNote>{t(`agentPages.code.${s.id}.hint`)}</GroupNote>
+					{s.id === "hooks" && (
+						<GroupNote>{t("agentPages.code.hooks.hint")}</GroupNote>
+					)}
 				</Group>
 			))}
 			<LoadError
@@ -514,7 +518,7 @@ function GenerativeUiGroup(): ReactNode {
 				<GroupRow
 					icon="views"
 					title={t("agentPages.code.views.label")}
-					meta={t("agentPages.code.views.hint")}
+					tip={t("agentPages.code.views.hint")}
 					trailing={
 						settings.isPending ? (
 							<Spinner />

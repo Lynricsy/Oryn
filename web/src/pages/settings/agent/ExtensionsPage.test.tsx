@@ -146,9 +146,6 @@ describe("ExtensionsPage", () => {
 	it("没改动时没有常驻的重启提示；启停写扩展模块、hook、工具的键", async () => {
 		renderPage(<ExtensionsPage />);
 		expect(screen.queryByText(/会话重启后才生效/)).toBeNull();
-		expect(
-			screen.getByText(/保存后下发到 orb，不作用于全局助手。/),
-		).toBeInTheDocument();
 		const notify = await screen.findByRole("switch", { name: "启用 notify" });
 		await waitFor(() => expect(notify).toBeEnabled());
 		fireEvent.click(notify);

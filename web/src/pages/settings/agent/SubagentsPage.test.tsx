@@ -125,11 +125,8 @@ afterEach(() => {
 });
 
 describe("SubagentsPage", () => {
-	it("标注作用范围；停用 foo：PUT config.yml，task.disabledAgents 含 foo", async () => {
+	it("停用 foo：PUT config.yml，task.disabledAgents 含 foo", async () => {
 		renderPage(<SubagentsPage />);
-		expect(
-			screen.getByText("保存后下发到 orb，不作用于全局助手。"),
-		).toBeInTheDocument();
 		const sw = await screen.findByRole("switch", { name: "启用 foo" });
 		await waitFor(() => expect(sw).toBeEnabled());
 		fireEvent.click(sw);
@@ -142,7 +139,7 @@ describe("SubagentsPage", () => {
 		renderPage(<SubagentsPage />);
 		const row = (await screen.findByText("task")).closest("li");
 		if (!row) throw new Error("no task row");
-		expect(row).toHaveTextContent("通用子 agent");
+		expect(row).toHaveTextContent("什么都能做，适合多步任务");
 		expect(within(row).queryByRole("button", { name: "编辑 task" })).toBeNull();
 		expect(within(row).queryByRole("button", { name: "删除 task" })).toBeNull();
 		await waitFor(() =>
