@@ -3,7 +3,7 @@
  * 一轮只有一张（`turn-tail.ts`）。最新一轮展开；后面有了新消息就收成一行，主人自己展开过的不收。
  *
  * - 文件与行数取首尾快照，与撤回动的是同一份；快照没好或拿不到时按编辑记录列文件，不写行数（`turn-card.ts`）。
- * - 撤回只开 #撤回清单（`openTurnUndo`），预览、确认、规则都在那边；这里不直接改文件。
+ * - 撤回只开撤回清单（`openTurnUndo`），预览、确认、规则都在那边；这里不直接改文件。
  * - 收起的一行只用各轮的文件数（整条对话一次请求），展开才取这一轮的文件列表。
  */
 import { useQuery } from "@tanstack/react-query";
@@ -33,6 +33,7 @@ import { Button, describeError, Spinner } from "../ui/primitives";
 import { Skeleton } from "../ui/QueryState";
 import type { GitTurn, GitTurnList } from "./git";
 import { useRunReviewHost } from "./RunReviewDialog";
+import { ShipResult, ShipStatus } from "./ShipResult";
 import { useTurns } from "./TurnUndo";
 import {
 	CARD_MAX_ROWS,
@@ -42,6 +43,7 @@ import {
 	snapshotFiles,
 	totals,
 } from "./turn-card";
+import { type ShipState, useShipOffer, useShipState } from "./turn-ship";
 import {
 	hasSnapshots,
 	openTurnCompare,
@@ -138,6 +140,7 @@ function TurnChanges({ entryId, messages, state }: TurnTailProps): ReactNode {
 	const touched = ui.all || (ui.files?.length ?? 0) > 0;
 	const open = ui.open ?? (state !== "old" || touched);
 	const git = list?.turns.find((x) => x.turn === turn);
+	const ship = useShipState(threadId, turn);
 	const shared = {
 		id,
 		foldKey,
@@ -149,6 +152,7 @@ function TurnChanges({ entryId, messages, state }: TurnTailProps): ReactNode {
 		undos: list?.undos ?? [],
 		ui,
 		update,
+		ship,
 	};
 	return open || state !== "old" ? (
 		<Card
@@ -178,25 +182,44 @@ interface CardProps {
 	undos: GitTurnList["undos"];
 	ui: CardUi;
 	update(next: CardUi): void;
+	/** 交付到哪一步了；没交付过为 null */
+	ship: ShipState | null;
 }
 
 const baseName = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 
 /** 前面几轮：一行带过，点开恢复原样。 */
-function Line({ foldKey, turn, run, git, undos, ui, update }: CardProps) {
+function Line({
+	foldKey,
+	threadId,
+	turn,
+	run,
+	git,
+	undos,
+	ui,
+	update,
+	ship,
+}: CardProps) {
 	const { t } = useTranslation();
 	const known = git?.repos.some((r) => !r.reason);
 	const count = known ? turnFiles(git) : run.files.length;
 	const undone = turn ? undoneCount(undos, turn) : 0;
 	if (count === 0 && undone === 0) return null;
-	const names = run.files.slice(0, 3).map((f) => baseName(f.path));
-	return (
+	// 后来改了名的不写旧名
+	const renamed = new Set(
+		run.files.flatMap((f) => f.changes.map((c) => c.from)),
+	);
+	const names = run.files
+		.filter((f) => !renamed.has(f.path))
+		.slice(0, 3)
+		.map((f) => baseName(f.path));
+	const line = (
 		<button
 			type="button"
 			data-turn-changes="line"
 			data-fold-key={foldKey}
 			aria-expanded={false}
-			className="group/line mt-2 flex h-7 pointer-coarse:h-9 max-w-full items-center gap-2 rounded-sm pr-2 pl-0.5 text-left text-muted text-sm transition-colors duration-150 hover:bg-hover hover:text-fg"
+			className="group/line flex h-7 pointer-coarse:h-9 max-w-full items-center gap-2 rounded-sm pr-2 pl-0.5 text-left text-muted text-sm transition-colors duration-150 hover:bg-hover hover:text-fg"
 			onClick={() => update({ ...ui, open: true })}
 		>
 			<Icon
@@ -223,6 +246,19 @@ function Line({ foldKey, turn, run, git, undos, ui, update }: CardProps) {
 			/>
 		</button>
 	);
+	return ship ? (
+		<div className="mt-2">
+			<div className="flex min-w-0 items-center gap-1.5">
+				{line}
+				<span className="shrink-0">
+					<ShipStatus threadId={threadId} state={ship} />
+				</span>
+			</div>
+			<ShipResult threadId={threadId} state={ship} />
+		</div>
+	) : (
+		line
+	);
 }
 
 function Card({
@@ -236,6 +272,7 @@ function Card({
 	undos,
 	ui,
 	update,
+	ship,
 	open,
 	held,
 	compact,
@@ -281,7 +318,9 @@ function Card({
 		onReview(f?.change && { mount: f.repo?.mount, path: f.path }, dialog);
 	// 部分撤回后按撤没撤排，两组混在一起，不分组
 	const mixed =
-		goneCount === 0 && shown.some((f) => f.run) && shown.some((f) => !f.run);
+		goneCount === 0 &&
+		shown.some((f) => f.known) &&
+		shown.some((f) => !f.known);
 	return (
 		<section
 			data-turn-changes="card"
@@ -331,6 +370,7 @@ function Card({
 					allGone={allGone}
 					held={held}
 					compact={compact}
+					ship={ship}
 					undoable={
 						source !== "records" || snapshot.repos[0]?.code === "not_ready"
 					}
@@ -341,7 +381,7 @@ function Card({
 				<div className="flex flex-col pt-1 @max-md:pt-0">
 					{shown.map((f, i) => (
 						<div key={f.key}>
-							{mixed && !f.run && shown[i - 1]?.run && (
+							{mixed && !f.known && shown[i - 1]?.known && (
 								<p className="m-0 flex h-7 items-center gap-1.5 px-1.5 text-faint text-xs">
 									{t("turnUndo.group.other")}
 									<span title={t("turnUndo.unsureHint")}>
@@ -392,6 +432,7 @@ function Card({
 				held={held}
 				undone={goneCount > 0}
 			/>
+			<ShipResult threadId={threadId} state={ship} />
 		</section>
 	);
 }
@@ -455,6 +496,7 @@ function Actions({
 	held,
 	compact,
 	undoable,
+	ship,
 	onReview,
 }: {
 	threadId: string;
@@ -465,9 +507,18 @@ function Actions({
 	held: boolean;
 	compact: boolean;
 	undoable: boolean;
+	ship: ShipState | null;
 	onReview(): void;
 }): ReactNode {
 	const { t } = useTranslation();
+	// 只有最新一轮能从头交付；交付失败的旧卡片由状态按钮再来一次
+	const offer = useShipOffer(
+		threadId,
+		turn,
+		git,
+		!compact && !allGone && !ship,
+	);
+	const plain = compact || offer || ship !== null;
 	const block = useUndoBlock(threadId);
 	const { restore, pending } = useRestoreUndo(threadId);
 	const wide =
@@ -513,12 +564,35 @@ function Actions({
 			)}
 			<Button
 				size="sm"
-				variant={compact ? "ghost" : "secondary"}
-				className={`${wide} ${compact ? "@max-md:border" : ""}`}
+				variant={plain ? "ghost" : "secondary"}
+				className={`${wide} ${plain ? "@max-md:border" : ""}`}
 				onClick={onReview}
 			>
 				{t("turnCard.review")}
 			</Button>
+			{ship ? (
+				<ShipStatus
+					threadId={threadId}
+					state={ship}
+					wide="@max-md:h-10.5 @max-md:flex-1"
+				/>
+			) : (
+				offer && (
+					<Button
+						size="sm"
+						variant="primary"
+						icon="pullRequest"
+						className="@max-md:h-10.5 @max-md:flex-1"
+						disabled={busy}
+						disabledReason={t("turnShip.busy")}
+						onClick={() =>
+							turn && uiStore.getState().openTurnShip(threadId, turn)
+						}
+					>
+						{t("turnShip.open")}
+					</Button>
+				)
+			)}
 		</div>
 	);
 }
@@ -539,67 +613,85 @@ function Row({
 	onToggle(): void;
 	children: ReactNode;
 }): ReactNode {
-	const { t } = useTranslation();
-	const { change, path, repo } = file;
-	const slash = path.lastIndexOf("/");
-	const dir = `${repo?.mount ? `${repo.label} · ` : ""}${path.slice(0, slash + 1)}`;
 	return (
 		<>
 			{/* 行与行相接，点得到每一处；底色收在行内，两行之间看着仍有缝 */}
 			<button
 				type="button"
-				data-card-file={path}
+				data-card-file={file.path}
 				aria-expanded={open}
-				title={path}
+				title={file.path}
 				className="group/file relative isolate flex h-8 w-full min-w-0 items-center gap-2 px-1.5 text-left text-sm before:absolute before:inset-x-0 before:inset-y-px before:-z-1 before:rounded-sm before:transition-colors before:duration-150 hover:before:bg-hover active:before:bg-active aria-expanded:before:bg-hover @max-md:h-9"
 				onClick={onToggle}
 			>
-				<span
-					className={`relative grid size-4 shrink-0 place-items-center ${gone ? "opacity-55" : ""}`}
-				>
-					<span className="transition-opacity duration-150 group-hover/file:opacity-0 group-focus-visible/file:opacity-0 group-aria-expanded/file:opacity-0 pointer-coarse:group-hover/file:opacity-100">
-						<FileTypeIcon name={path} size={16} />
-					</span>
-					<Icon
-						name="chevronRight"
-						size={12}
-						aria-hidden
-						className="absolute text-faint opacity-0 transition-[opacity,rotate] duration-150 group-hover/file:opacity-100 group-focus-visible/file:opacity-100 group-aria-expanded/file:rotate-90 group-aria-expanded/file:opacity-100 pointer-coarse:group-[:not([aria-expanded=true])]/file:opacity-0"
-					/>
-				</span>
-				<span className="flex min-w-0 whitespace-nowrap">
-					{/* 目录先让位，从左边截，留住离文件最近的几级；全让完还不够才截文件名 */}
-					<span
-						className="min-w-0 truncate text-faint"
-						style={{ direction: "rtl" } as CSSProperties}
-					>
-						<bdi>{dir}</bdi>
-					</span>
-					<span
-						className={`max-w-full shrink-0 truncate ${gone ? "text-faint" : "text-fg"}`}
-					>
-						{path.slice(slash + 1)}
-					</span>
-				</span>
-				{word ? (
-					<span className="shrink-0 text-muted text-xs">{word}</span>
-				) : (
-					change && <StatusWord change={change} />
-				)}
-				<span className="flex-1" />
-				{!gone && change && <RowCounts file={file} />}
-				{!change && file.run && file.run.changes.length > 1 && (
-					<span className="shrink-0 text-faint text-xs">
-						{t("turnCard.times", { count: file.run.changes.length })}
-					</span>
-				)}
+				<FileCells file={file} gone={gone} word={word} />
 			</button>
 			{open && children}
 		</>
 	);
 }
 
-function StatusWord({
+/** 文件行的内容：图标、路径、状态、增减。外层是带 `group/file` 与 `aria-expanded` 的按钮；交付面板也用。 */
+export function FileCells({
+	file,
+	gone = false,
+	word,
+}: {
+	file: CardFile;
+	gone?: boolean;
+	word?: string;
+}): ReactNode {
+	const { t } = useTranslation();
+	const { change, path, repo } = file;
+	const slash = path.lastIndexOf("/");
+	const dir = `${repo?.mount ? `${repo.label} · ` : ""}${path.slice(0, slash + 1)}`;
+	return (
+		<>
+			<span
+				className={`relative grid size-4 shrink-0 place-items-center ${gone ? "opacity-55" : ""}`}
+			>
+				<span className="transition-opacity duration-150 group-hover/file:opacity-0 group-focus-visible/file:opacity-0 group-aria-expanded/file:opacity-0 pointer-coarse:group-hover/file:opacity-100">
+					<FileTypeIcon name={path} size={16} />
+				</span>
+				<Icon
+					name="chevronRight"
+					size={12}
+					aria-hidden
+					className="absolute text-faint opacity-0 transition-[opacity,rotate] duration-150 group-hover/file:opacity-100 group-focus-visible/file:opacity-100 group-aria-expanded/file:rotate-90 group-aria-expanded/file:opacity-100 pointer-coarse:group-[:not([aria-expanded=true])]/file:opacity-0"
+				/>
+			</span>
+			<span className="flex min-w-0 whitespace-nowrap">
+				{/* 目录先让位，从左边截，留住离文件最近的几级；全让完还不够才截文件名 */}
+				<span
+					className="min-w-0 truncate text-faint"
+					style={{ direction: "rtl" } as CSSProperties}
+				>
+					<bdi>{dir}</bdi>
+				</span>
+				<span
+					className={`max-w-full shrink-0 truncate ${gone ? "text-faint" : "text-fg"}`}
+				>
+					{path.slice(slash + 1)}
+				</span>
+			</span>
+			{word ? (
+				<span className="shrink-0 text-muted text-xs">{word}</span>
+			) : (
+				change && <StatusWord change={change} />
+			)}
+			<span className="flex-1" />
+			{!gone && change && <RowCounts file={file} />}
+			{!change && file.run && file.run.changes.length > 1 && (
+				<span className="shrink-0 text-faint text-xs">
+					{t("turnCard.times", { count: file.run.changes.length })}
+				</span>
+			)}
+		</>
+	);
+}
+
+/** 新建、删除、改名、只改了权限；普通改动不写。 */
+export function StatusWord({
 	change,
 }: {
 	change: NonNullable<CardFile["change"]>;
@@ -781,13 +873,13 @@ function Note({
 				)
 				.join(t("turnUndo.semicolon")),
 		);
-	if (files.every((f) => !f.run))
+	if (files.every((f) => !f.known))
 		return line(t("turnUndo.unsure"), t("turnUndo.unsureHint"));
 	return null;
 }
 
 /** 就地看这个文件的改动；长的先给一段。 */
-function Preview({
+export function Preview({
 	file,
 	snapshot,
 	threadId,
@@ -795,10 +887,11 @@ function Preview({
 	onReview,
 }: {
 	file: CardFile;
-	snapshot: TurnSnapshot;
+	snapshot: Pick<TurnSnapshot, "load">;
 	threadId: string;
 	turn: string | undefined;
-	onReview(): void;
+	/** 省略时不给「在改动里打开」 */
+	onReview?(): void;
 }): ReactNode {
 	const { t } = useTranslation();
 	const { change, repo } = file;
@@ -851,7 +944,7 @@ function Preview({
 			) : (
 				<p className="m-0 px-2 py-1 text-muted text-xs">{empty}</p>
 			)}
-			{change && (
+			{change && onReview && (
 				<div className="flex justify-end px-1.5 pt-1">
 					<Button size="sm" variant="ghost" onClick={onReview}>
 						{t("turnCard.openInReview")}

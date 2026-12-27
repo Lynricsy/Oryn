@@ -45,6 +45,7 @@ import {
 	type SourceTrail,
 	trailOf,
 } from "../../lib/turn-role";
+import { shipText } from "../../lib/turn-ship";
 import { parseViewReceipt } from "../../lib/view/answer";
 import { useBreakpoint, useCoarsePointer } from "../../lib/viewport";
 import { patchComposerDraft } from "../../state/composer-drafts";
@@ -839,7 +840,7 @@ function PendingPrompt({ text }: { text: string }) {
 			{receipt && <Badge icon="views">{t("view.receipt.badge")}</Badge>}
 			<span className="sr-only">{t("transcript.you")}</span>
 			<UserBubble avatar={!bubbles} dim>
-				<UserText text={receipt?.display ?? text} />
+				<UserText text={receipt?.display ?? shipText(text, t) ?? text} />
 			</UserBubble>
 			<span className="inline-flex items-center gap-1 text-2xs text-faint">
 				<Icon name="clock" size={11} aria-hidden />

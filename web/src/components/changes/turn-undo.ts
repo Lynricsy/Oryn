@@ -118,6 +118,9 @@ export function useRefreshSnapshots(threadId: string): void {
 			void client.invalidateQueries({
 				queryKey: ["git-snapshot", orbId, threadId, turn],
 			});
+		void client.invalidateQueries({
+			queryKey: ["turn-ship", orbId, threadId],
+		});
 		refreshTurns(client, orbId);
 	}, [client, orbId, running, threadId]);
 }

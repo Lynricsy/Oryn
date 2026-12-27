@@ -135,7 +135,8 @@ func headMoved(from, to *headMark) bool {
 		if f[0] != at {
 			return true
 		}
-		if f[0] != f[1] && !strings.HasPrefix(why, "commit:") && !strings.HasPrefix(why, "commit (initial):") && !strings.HasPrefix(why, "commit (amend):") {
+		// omp 的提交工具只写「commit」，没有标题
+		if f[0] != f[1] && why != "commit" && !strings.HasPrefix(why, "commit:") && !strings.HasPrefix(why, "commit (initial):") && !strings.HasPrefix(why, "commit (amend):") {
 			return true
 		}
 		at = f[1]
@@ -362,4 +363,5 @@ func savedPath(saved []string, path string) bool {
 type turnNote struct {
 	head   *headMark
 	others turnOthers
+	thread string
 }

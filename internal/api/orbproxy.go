@@ -549,6 +549,16 @@ func (s *Server) ListOrbGitTurns(w http.ResponseWriter, r *http.Request, id apig
 	s.proxyOrb(w, r, id, "/git/turns", orbProxyOpt{bg: true, feature: orbs.FeatureTurnUndo})
 }
 
+// GetOrbTurnShip 实现 GET /api/v1/orbs/{id}/git/turn-ship。
+func (s *Server) GetOrbTurnShip(w http.ResponseWriter, r *http.Request, id apigen.OrbIDPath, _ apigen.GetOrbTurnShipParams) {
+	s.proxyOrb(w, r, id, "/git/turn-ship", orbProxyOpt{injectBase: true, feature: orbs.FeatureTurnShip})
+}
+
+// GetOrbTurnShipped 实现 GET /api/v1/orbs/{id}/git/turn-shipped，历史回看不唤醒 orb。
+func (s *Server) GetOrbTurnShipped(w http.ResponseWriter, r *http.Request, id apigen.OrbIDPath, _ apigen.GetOrbTurnShippedParams) {
+	s.proxyOrb(w, r, id, "/git/turn-shipped", orbProxyOpt{bg: true, feature: orbs.FeatureTurnShip})
+}
+
 // PreviewOrbTurnUndo 实现 POST /api/v1/orbs/{id}/git/turn-undo/preview。
 func (s *Server) PreviewOrbTurnUndo(w http.ResponseWriter, r *http.Request, id apigen.OrbIDPath, _ apigen.PreviewOrbTurnUndoParams) {
 	s.proxyOrb(w, r, id, "/git/turn-undo/preview", orbProxyOpt{feature: orbs.FeatureTurnUndo, maxBody: maxOrbJSONBody, timeout: orbMutateTimeout})

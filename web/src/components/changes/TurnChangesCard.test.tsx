@@ -4,6 +4,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
 	act,
+	cleanup,
 	fireEvent,
 	render,
 	screen,
@@ -346,6 +347,42 @@ describe("清单", () => {
 		expect(c).toHaveTextContent(t("turnUndo.unsure"));
 	});
 
+	it("agent 用命令改的不标「可能不是 agent 改的」；没有记录的分开列并标明", async () => {
+		const change = (path: string, additions: number) => ({
+			path,
+			status: "modified",
+			additions,
+			deletions: 0,
+			binary: false,
+			staged: "none",
+		});
+		seedBashSnapshot(ORB, U1);
+		handleSnapshot({
+			available: true,
+			files: [change("other.ts", 9), change("byCommand.ts", 1)],
+			byAgent: ["byCommand.ts"],
+			truncated: false,
+		});
+		mount(bashTurn());
+		const c = await card("snapshot");
+		expect(files(c)).toEqual(["byCommand.ts", "other.ts"]);
+		expect(c).toHaveTextContent(t("turnUndo.group.other"));
+		handleSnapshot({
+			available: true,
+			files: [change("byCommand.ts", 1)],
+			byAgent: ["byCommand.ts"],
+			truncated: false,
+		});
+		cleanup();
+		U1 += "b";
+		seedBashSnapshot(ORB, U1);
+		mount(bashTurn());
+		const only = await card("snapshot");
+		expect(files(only)).toEqual(["byCommand.ts"]);
+		expect(only).not.toHaveTextContent(t("turnUndo.unsure"));
+		expect(only).not.toHaveTextContent(t("turnUndo.group.other"));
+	});
+
 	it("关联仓库里的也算，写明是哪个仓库；卡片与回看数字一致，线程上没挂着它也一样", async () => {
 		seedLinkedRepo(ORB, "oryn-core");
 		seedReviewSnapshot(ORB, "U2", 1);
@@ -361,7 +398,7 @@ describe("清单", () => {
 		fireEvent.click(button(c, "turnCard.review") as HTMLElement);
 		await screen.findByRole("region", { name: "oryn-core" });
 		expect(
-			screen.getByText(t("runReview.compare.summary", { count: 5 })),
+			screen.getByText(t("diffStack.at", { n: 1, count: 5 })),
 		).toBeInTheDocument();
 	});
 
@@ -401,7 +438,7 @@ describe("清单", () => {
 		expect(files(c)).toHaveLength(3);
 		fireEvent.click(c.querySelector("[data-card-more]") as HTMLElement);
 		expect(files(c)).toHaveLength(8);
-		fireEvent.click(within(c).getByText(t("turnCard.seeAll", { count: 31 })));
+		fireEvent.click(within(c).getByText(t("turnCard.seeAll", { count: 34 })));
 		expect(uiStore.getState().runReview[T]?.turn).toBe(U1);
 	});
 
@@ -434,6 +471,32 @@ describe("前面几轮", () => {
 		fireEvent.click(line);
 		expect(files(await card("snapshot"))).toHaveLength(1);
 	});
+
+	it("改过又改了名的文件只写新名", async () => {
+		mount([
+			user("U5"),
+			calls("A5", "edit", { path: "b.ts" }),
+			result("A5", { path: "b.ts", op: "update", diff: "-2|v0\n+2|v1" }),
+			calls("A6", "edit", { path: "b.ts" }),
+			result("A6", {
+				path: "c.ts",
+				sourcePath: "b.ts",
+				move: "c.ts",
+				op: "update",
+				diff: "-3|v0\n+3|v1",
+			}),
+			answer("A6z"),
+			user("U6"),
+			answer("A7z"),
+		]);
+		const line = await waitFor(() => {
+			const el = document.querySelector('[data-turn-changes="line"]');
+			expect(el).not.toBeNull();
+			return el as HTMLElement;
+		});
+		expect(line).toHaveTextContent("c.ts");
+		expect(line).not.toHaveTextContent("b.ts");
+	});
 });
 
 describe("撤回", () => {
@@ -458,7 +521,7 @@ describe("撤回", () => {
 		expect(button(c, "turnUndo.open")).toBeNull();
 		// 都撤完了，回看底部也不再留「撤回…」
 		fireEvent.click(button(c, "turnCard.review") as HTMLElement);
-		await screen.findByRole("switch", { name: t("runReview.compare.toggle") });
+		await screen.findByTestId("diff-rows");
 		expect(button(document.body, "turnUndo.open")).toBeNull();
 		fireEvent.click(button(c, "turnUndo.restore") as HTMLElement);
 		await waitFor(() =>
