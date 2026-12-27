@@ -128,6 +128,15 @@ describe("底部写什么", () => {
 		expect(stale(0.9)).toEqual({ kind: "unread", at: NOW });
 		expect(stale(1)).toMatchObject({ kind: "window", level: "out" });
 		expect(stale(1, -1)).toEqual({ kind: "unread", at: NOW });
+		// 没有重置时间：说不准恢复没有
+		const open = win("w", 1, { resetsAt: undefined });
+		expect(readoutOf([account("a", [open], { stale: true })], "m")).toEqual({
+			kind: "unread",
+			at: NOW,
+		});
+		expect(readoutOf([account("a", [open])], "m")).toMatchObject({
+			level: "out",
+		});
 	});
 
 	it("登录都失效了写要重新登录，还有别的账号时不写", () => {

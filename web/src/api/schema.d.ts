@@ -6561,9 +6561,10 @@ export interface paths {
         /**
          * 某个模型现在用的订阅额度用完没有、几点恢复
          * @description 只看管得到这个模型的窗口；几个账号全用完才是 `exhausted`，`resumeAt` 是最早恢复的时刻，供应商没给时省略。
-         *     手上的数说用完了、还没到重置时间就直接回答，其余情况先重读一次再答。
+         *     手上的数说用完了、知道几点重置而且还没到，就直接回答；其余情况先重读一次再答。
          *     `unknown` 是说不准：对不上是哪份额度、没读到，或重置时间过了还没有新读数。它既不是用完，也不是恢复了。
          *     到了 `resumeAt` 要再问一次，`available` 才接着做；还不是就等到这次给的 `checkAt` 再问，不要连着问，也不要直接重试。
+         *     没有 `checkAt` 就是等不来：供应商没给重置时间，或 `reason` 是 `signed_out`，要主人重新登录。不要把空的时间当成现在。
          *     不含令牌、密钥，也不含反代返回的报错原文。
          */
         get: operations["getQuotaStatus"];
@@ -16593,8 +16594,16 @@ export interface components {
             state: components["schemas"]["QuotaState"];
             resumeAt?: components["schemas"]["TimestampMs"];
             checkAt?: components["schemas"]["TimestampMs"];
+            reason?: components["schemas"]["QuotaUnknownReason"];
+            /** @description 管这个模型的账号里登录失效的有几个；没有时省略 */
+            signedOut?: number;
             window?: components["schemas"]["QuotaStatusWindow"];
         };
+        /**
+         * @description signed_out 是管这个模型的账号登录都失效了，要主人重新登录，等不来
+         * @enum {string}
+         */
+        QuotaUnknownReason: "signed_out";
         /** @description 用完的那个窗口。名字是供应商或反代写的，只当纯文本显示，不交给任何模型 */
         QuotaStatusWindow: {
             label: string;

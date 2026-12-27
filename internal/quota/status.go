@@ -86,27 +86,33 @@ func (r *rereader) do(ctx context.Context, now func() time.Time, read func(refre
 // Status 回答这个供应商的这个模型现在还有没有额度、几点恢复。
 //
 //   - 只看管得到这个模型的窗口。一个账号有几个窗口用完时等最晚重置的；几个账号全用完才算用完，等最早恢复的那个。
-//   - 手上的数说用完了、重置时间还没到：直接照它回答。其余情况先重读一次再回答，所以到点之后再问，得到的是新读数。
-//   - 重置时间过了却没有新读数、对不上是哪份额度、没读到：都是 unknown。既不当作用完，也不当作恢复了。
+//   - 手上的数说用完了、几点重置都知道而且还没到：直接照它回答，重置之前不会变回去。其余情况先重读一次再回答，
+//     所以到点之后再问，得到的是新读数。
+//   - 重置时间过了却没有新读数、没读到又不知道几点重置、对不上是哪份额度：都是 unknown。既不当作用完，也不当作恢复了。
 //
 // 「到点接着做」这样用：exhausted 且有 ResumeAt 时等到那时再问一次；available 才接着做；仍是 exhausted 就等新的
-// ResumeAt；unknown 等到 CheckAt 再问。不要在 CheckAt 之前反复问，也不要跳过这一问直接重试。
+// ResumeAt；unknown 等到 CheckAt 再问。没有 CheckAt 就是等不来的：供应商没给重置时间，或者登录都失效了
+// （Reason 是 signed_out，要让主人去重新登录）。这时停下，不要把空的时间当成「现在」。不要在 CheckAt 之前反复问，也不要跳过这一问直接重试。
 func (s *Service) Status(ctx context.Context, provider, model string) (apigen.QuotaStatus, error) {
 	accounts, err := s.read(ctx, provider, false)
 	if err != nil {
 		return apigen.QuotaStatus{}, err
 	}
-	out := judge(accounts, model, s.cfg.Now())
-	if out.State == apigen.QuotaExhausted || len(accounts) == 0 {
+	out, settled := judge(accounts, model, s.cfg.Now())
+	if settled || len(accounts) == 0 {
 		return out, nil
 	}
 	if accounts, err = s.read(ctx, provider, true); err != nil {
 		if ctx.Err() != nil {
 			return apigen.QuotaStatus{}, err
 		}
+		if out.Reason != nil {
+			return out, nil // 登录失效不会因为读不到就好了
+		}
 		return unknown(s.cfg.Now()), nil
 	}
-	return judge(accounts, model, s.cfg.Now()), nil
+	out, _ = judge(accounts, model, s.cfg.Now())
+	return out, nil
 }
 
 // account 是判断用的一个账号。
@@ -255,16 +261,19 @@ func unknown(now time.Time) apigen.QuotaStatus {
 	return apigen.QuotaStatus{State: apigen.QuotaUnknown, CheckAt: new(now.Add(askAgain).UnixMilli())}
 }
 
-// judge 是规则本身，见 Status。
-func judge(accounts []account, model string, now time.Time) apigen.QuotaStatus {
+// judge 是规则本身，见 Status。settled 表示用完了，而且每个账号几点重置都知道：不用重读。
+func judge(accounts []account, model string, now time.Time) (out apigen.QuotaStatus, settled bool) {
 	var spent []window
-	unsure := false
+	unsure, available, dead := false, false, 0
 	for _, a := range accounts {
-		if a.disabled {
-			continue
-		}
 		yes, known := a.serves(model)
 		if known && !yes {
+			continue
+		}
+		if a.disabled {
+			if known {
+				dead++
+			}
 			continue
 		}
 		state, w := apigen.QuotaUnknown, window{}
@@ -273,28 +282,39 @@ func judge(accounts []account, model string, now time.Time) apigen.QuotaStatus {
 		}
 		switch state {
 		case apigen.QuotaAvailable:
-			return apigen.QuotaStatus{State: apigen.QuotaAvailable}
+			available = true
 		case apigen.QuotaExhausted:
 			spent = append(spent, w)
 		default:
 			unsure = true
 		}
 	}
-	if unsure || len(spent) == 0 {
-		return unknown(now)
+	defer func() {
+		if dead > 0 {
+			out.SignedOut = &dead
+		}
+	}()
+	switch {
+	case available:
+		return apigen.QuotaStatus{State: apigen.QuotaAvailable}, false
+	case !unsure && len(spent) == 0 && dead > 0:
+		return apigen.QuotaStatus{State: apigen.QuotaUnknown, Reason: new(apigen.QuotaSignedOut)}, false
+	case unsure || len(spent) == 0:
+		return unknown(now), false
 	}
 	w := slices.MinFunc(spent, byReset)
-	out := apigen.QuotaStatus{State: apigen.QuotaExhausted, Window: &apigen.QuotaStatusWindow{Label: w.label}}
+	out = apigen.QuotaStatus{State: apigen.QuotaExhausted, Window: &apigen.QuotaStatusWindow{Label: w.label}}
 	if w.spanMs > 0 {
 		out.Window.WindowMs = &w.spanMs
 	}
 	if w.scope != "" {
 		out.Window.Scope = &w.scope
 	}
+	settled = !slices.ContainsFunc(spent, func(w window) bool { return w.resetsAt == 0 })
 	if w.resetsAt != 0 {
 		out.ResumeAt, out.CheckAt = &w.resetsAt, &w.resetsAt
 	}
-	return out
+	return out, settled
 }
 
 // judge 看一个账号；用完时一并返回最晚重置的那个用完的窗口。
@@ -310,11 +330,13 @@ func (a account) judge(model string, now time.Time) (apigen.QuotaState, window) 
 		case w.resetsAt != 0 && w.resetsAt <= now.UnixMilli(), !w.known:
 			unsure = true // 重置过了，数还是旧的
 		case w.out:
-			spent = append(spent, w) // 没读到新数也算：重置之前不会变回去
+			spent = append(spent, w)
 		}
 	}
+	// 没读到新数时，还没到重置时间的仍是用完；不知道几点重置的说不准
+	certain := func(w window) bool { return !a.stale || w.resetsAt != 0 }
 	switch {
-	case len(spent) > 0:
+	case slices.ContainsFunc(spent, certain):
 		return apigen.QuotaExhausted, slices.MaxFunc(spent, byReset)
 	case unsure || !seen:
 		return apigen.QuotaUnknown, window{}

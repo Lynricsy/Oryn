@@ -52,8 +52,12 @@ export type Readout =
 function accountLevel(a: QuotaView, model: string): Level | undefined {
 	const w = a.disabled ? undefined : leadWindow(a, model);
 	const level = w && levelOf(w);
-	// 没读到新数时上次的不作数；用完的例外，重置之前不会变回去
-	return a.stale && level !== "out" ? undefined : level;
+	if (!a.stale) return level;
+	// 没读到新数时上次的不作数；知道几点重置、还没到的例外，在那之前不会变回去
+	const still = a.windows.some(
+		(x) => covers(x, model) && x.outlook.kind === "out" && x.resetsAt,
+	);
+	return level === "out" && still ? "out" : undefined;
 }
 
 /**

@@ -114,24 +114,26 @@ func TestStatusLogins(t *testing.T) {
 		state    apigen.QuotaState
 		resume   *int64
 	}{
-		"还有":             {[]apigen.ProviderLoginAccount{login(0, lim("5h", "", 0.9, in(2)))}, "claude-opus-5", "available", nil},
-		"两个窗口用完等最晚的":     {[]apigen.ProviderLoginAccount{login(0, lim("5h", "", 1, in(2)), lim("7d", "", 1, in(50)))}, "claude-opus-5", "exhausted", in(50)},
-		"Opus 用完管不到别的模型": {[]apigen.ProviderLoginAccount{login(0, lim("5h", "", 0.2, in(2)), lim("7d", "Opus", 1, in(50)))}, "claude-sonnet-5", "available", nil},
-		"Opus 用完":        {[]apigen.ProviderLoginAccount{login(0, lim("5h", "", 0.2, in(2)), lim("7d", "Opus", 1, in(50)))}, "claude-opus-5", "exhausted", in(50)},
-		"两个账号有一个还能用":     {[]apigen.ProviderLoginAccount{login(0, lim("5h", "", 1, in(2))), login(0, lim("5h", "", 0.3, in(2)))}, "claude-opus-5", "available", nil},
-		"两个账号都用完等最早的":    {[]apigen.ProviderLoginAccount{login(0, lim("5h", "", 1, in(4))), login(0, lim("5h", "", 1, in(2)))}, "claude-opus-5", "exhausted", in(2)},
-		"失效的账号不算数":       {[]apigen.ProviderLoginAccount{expired, login(0, lim("5h", "", 1, in(4)))}, "claude-opus-5", "exhausted", in(4)},
-		"只有失效的账号":        {[]apigen.ProviderLoginAccount{expired}, "claude-opus-5", "unknown", nil},
-		"没有重置时间":         {[]apigen.ProviderLoginAccount{login(0, lim("5h", "", 1, nil))}, "claude-opus-5", "exhausted", nil},
-		"有一个窗口不知道几点恢复":   {[]apigen.ProviderLoginAccount{login(0, lim("5h", "", 1, in(2)), lim("月", "", 1, nil))}, "claude-opus-5", "exhausted", nil},
-		"重置过了还是旧数":       {[]apigen.ProviderLoginAccount{login(0, lim("5h", "", 1, in(-1)))}, "claude-opus-5", "unknown", nil},
-		"重置过了但周额度也用完":    {[]apigen.ProviderLoginAccount{login(0, lim("5h", "", 1, in(-1)), lim("7d", "", 1, in(30)))}, "claude-opus-5", "exhausted", in(30)},
-		"没读到新数、上次用完":     {[]apigen.ProviderLoginAccount{login(3, lim("5h", "", 1, in(1)))}, "claude-opus-5", "exhausted", in(1)},
-		"没读到新数、上次还有":     {[]apigen.ProviderLoginAccount{login(3, lim("5h", "", 0.5, in(1)))}, "claude-opus-5", "unknown", nil},
-		"一个用完一个说不准":      {[]apigen.ProviderLoginAccount{login(0, lim("5h", "", 1, in(2))), login(3, lim("5h", "", 0.5, in(1)))}, "claude-opus-5", "unknown", nil},
-		"没到 100% 就拒绝了":   {[]apigen.ProviderLoginAccount{login(0, refused)}, "claude-opus-5", "exhausted", in(2)},
-		"到了 100% 还让用":    {[]apigen.ProviderLoginAccount{login(0, allowed)}, "claude-opus-5", "available", nil},
-		"没有登录":           {nil, "claude-opus-5", "unknown", nil},
+		"还有":                {[]apigen.ProviderLoginAccount{login(0, lim("5h", "", 0.9, in(2)))}, "claude-opus-5", "available", nil},
+		"两个窗口用完等最晚的":        {[]apigen.ProviderLoginAccount{login(0, lim("5h", "", 1, in(2)), lim("7d", "", 1, in(50)))}, "claude-opus-5", "exhausted", in(50)},
+		"Opus 用完管不到别的模型":    {[]apigen.ProviderLoginAccount{login(0, lim("5h", "", 0.2, in(2)), lim("7d", "Opus", 1, in(50)))}, "claude-sonnet-5", "available", nil},
+		"Opus 用完":           {[]apigen.ProviderLoginAccount{login(0, lim("5h", "", 0.2, in(2)), lim("7d", "Opus", 1, in(50)))}, "claude-opus-5", "exhausted", in(50)},
+		"两个账号有一个还能用":        {[]apigen.ProviderLoginAccount{login(0, lim("5h", "", 1, in(2))), login(0, lim("5h", "", 0.3, in(2)))}, "claude-opus-5", "available", nil},
+		"两个账号都用完等最早的":       {[]apigen.ProviderLoginAccount{login(0, lim("5h", "", 1, in(4))), login(0, lim("5h", "", 1, in(2)))}, "claude-opus-5", "exhausted", in(2)},
+		"失效的账号不算数":          {[]apigen.ProviderLoginAccount{expired, login(0, lim("5h", "", 1, in(4)))}, "claude-opus-5", "exhausted", in(4)},
+		"只有失效的账号":           {[]apigen.ProviderLoginAccount{expired}, "claude-opus-5", "unknown", nil},
+		"没有重置时间":            {[]apigen.ProviderLoginAccount{login(0, lim("5h", "", 1, nil))}, "claude-opus-5", "exhausted", nil},
+		"有一个窗口不知道几点恢复":      {[]apigen.ProviderLoginAccount{login(0, lim("5h", "", 1, in(2)), lim("月", "", 1, nil))}, "claude-opus-5", "exhausted", nil},
+		"重置过了还是旧数":          {[]apigen.ProviderLoginAccount{login(0, lim("5h", "", 1, in(-1)))}, "claude-opus-5", "unknown", nil},
+		"重置过了但周额度也用完":       {[]apigen.ProviderLoginAccount{login(0, lim("5h", "", 1, in(-1)), lim("7d", "", 1, in(30)))}, "claude-opus-5", "exhausted", in(30)},
+		"没读到新数、上次用完":        {[]apigen.ProviderLoginAccount{login(3, lim("5h", "", 1, in(1)))}, "claude-opus-5", "exhausted", in(1)},
+		"没读到新数、上次还有":        {[]apigen.ProviderLoginAccount{login(3, lim("5h", "", 0.5, in(1)))}, "claude-opus-5", "unknown", nil},
+		"一个用完一个说不准":         {[]apigen.ProviderLoginAccount{login(0, lim("5h", "", 1, in(2))), login(3, lim("5h", "", 0.5, in(1)))}, "claude-opus-5", "unknown", nil},
+		"没读到新数、上次用完但没有重置时间": {[]apigen.ProviderLoginAccount{login(3, lim("5h", "", 1, nil))}, "claude-opus-5", "unknown", nil},
+		"没读到新数、有一个窗口确定没重置":  {[]apigen.ProviderLoginAccount{login(3, lim("5h", "", 1, in(1)), lim("月", "", 1, nil))}, "claude-opus-5", "exhausted", nil},
+		"没到 100% 就拒绝了":      {[]apigen.ProviderLoginAccount{login(0, refused)}, "claude-opus-5", "exhausted", in(2)},
+		"到了 100% 还让用":       {[]apigen.ProviderLoginAccount{login(0, allowed)}, "claude-opus-5", "available", nil},
+		"没有登录":              {nil, "claude-opus-5", "unknown", nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := New(Config{Now: func() time.Time { return now }, Logins: func(context.Context, bool) (apigen.ProviderLoginList, error) {
@@ -141,10 +143,15 @@ func TestStatusLogins(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, c.state, got.State)
 			assert.Equal(t, c.resume, got.ResumeAt)
-			if c.state == apigen.QuotaUnknown {
-				assert.Greater(t, *got.CheckAt, now.UnixMilli())
-			} else {
+			switch {
+			case c.state == apigen.QuotaAvailable:
+				assert.Nil(t, got.CheckAt)
+			case c.resume != nil:
 				assert.Equal(t, c.resume, got.CheckAt)
+			case c.state == apigen.QuotaExhausted:
+				assert.Nil(t, got.CheckAt, "没有重置时间：等不来，不能让人拿空值当现在")
+			case got.Reason == nil:
+				assert.Equal(t, now.Add(askAgain).UnixMilli(), *got.CheckAt)
 			}
 		})
 	}
@@ -188,6 +195,80 @@ func TestStatusRereads(t *testing.T) {
 	clock, fail = clock.Add(askAgain), nil
 	assert.Equal(t, apigen.QuotaAvailable, ask().State)
 	assert.Equal(t, 2, refreshes)
+}
+
+func TestStatusSignedOut(t *testing.T) {
+	dead := apigen.ProviderLoginAccount{Type: "oauth", Disabled: new(true)}
+	spent, ok := login(0, lim("5h", "", 1, in(4))), login(0, lim("5h", "", 0.2, in(4)))
+	for name, c := range map[string]struct {
+		accounts []apigen.ProviderLoginAccount
+		want     apigen.QuotaStatus
+	}{
+		"全失效":      {[]apigen.ProviderLoginAccount{dead, dead}, apigen.QuotaStatus{State: "unknown", Reason: new(apigen.QuotaSignedOut), SignedOut: new(2)}},
+		"一个失效一个用完": {[]apigen.ProviderLoginAccount{dead, spent}, apigen.QuotaStatus{State: "exhausted", ResumeAt: in(4), CheckAt: in(4), SignedOut: new(1), Window: &apigen.QuotaStatusWindow{Label: "5h"}}},
+		"一个失效一个还有": {[]apigen.ProviderLoginAccount{ok, dead}, apigen.QuotaStatus{State: "available", SignedOut: new(1)}},
+	} {
+		for _, broken := range []bool{false, true} {
+			s := New(Config{Now: func() time.Time { return now }, Logins: func(_ context.Context, refresh bool) (apigen.ProviderLoginList, error) {
+				if refresh && broken {
+					return apigen.ProviderLoginList{}, errors.New("读不到")
+				}
+				return apigen.ProviderLoginList{Providers: []apigen.ProviderLoginStatus{{Provider: "anthropic", Accounts: c.accounts}}}, nil
+			}})
+			got, err := s.Status(context.Background(), "anthropic", "claude-opus-5")
+			require.NoError(t, err)
+			if broken && c.want.State == apigen.QuotaAvailable {
+				assert.Equal(t, apigen.QuotaUnknown, got.State, name)
+				continue
+			}
+			assert.Equal(t, c.want, got, name)
+		}
+	}
+}
+
+// 供应商不给重置时间：用完了也要重读才知道恢复没有，读不到就不能再说用完。
+func TestStatusNoResetTime(t *testing.T) {
+	clock, used, refreshes := now, 1.0, 0
+	var fail error
+	limited := login(0, lim("5h", "", 1, in(9))) // 另一个账号知道几点恢复，也不能因此不重读
+	for _, others := range [][]apigen.ProviderLoginAccount{nil, {limited}} {
+		clock, used, refreshes, fail = now, 1.0, 0, nil
+		s := New(Config{Now: func() time.Time { return clock }, Logins: func(_ context.Context, refresh bool) (apigen.ProviderLoginList, error) {
+			if refresh {
+				refreshes++
+				if fail != nil {
+					return apigen.ProviderLoginList{}, fail
+				}
+			}
+			a := login(0, lim("5h", "", used, nil))
+			a.Quota.FetchedAt = clock.UnixMilli()
+			return apigen.ProviderLoginList{Providers: []apigen.ProviderLoginStatus{{Provider: "anthropic", Accounts: append([]apigen.ProviderLoginAccount{a}, others...)}}}, nil
+		}})
+		ask := func() apigen.QuotaStatus {
+			got, err := s.Status(context.Background(), "anthropic", "claude-opus-5")
+			require.NoError(t, err)
+			return got
+		}
+		got := ask()
+		assert.Equal(t, apigen.QuotaExhausted, got.State)
+		if others == nil {
+			assert.Nil(t, got.ResumeAt)
+			assert.Nil(t, got.CheckAt)
+		} else {
+			assert.Equal(t, in(9), got.CheckAt)
+		}
+		assert.Equal(t, apigen.QuotaExhausted, ask().State)
+		assert.Equal(t, 1, refreshes, "一分钟内不重复读")
+
+		clock, fail = clock.Add(askAgain), errors.New("读不到")
+		got = ask()
+		assert.Equal(t, apigen.QuotaUnknown, got.State)
+		assert.Equal(t, clock.Add(askAgain).UnixMilli(), *got.CheckAt)
+
+		clock, fail, used = clock.Add(askAgain), nil, 0.1
+		assert.Equal(t, apigen.QuotaAvailable, ask().State)
+		assert.Equal(t, 3, refreshes)
+	}
 }
 
 func TestStatusRelay(t *testing.T) {

@@ -6065,6 +6065,21 @@ func (e QuotaState) Valid() bool {
 	}
 }
 
+// Defines values for QuotaUnknownReason.
+const (
+	QuotaSignedOut QuotaUnknownReason = "signed_out"
+)
+
+// Valid indicates whether the value is a known member of the QuotaUnknownReason enum.
+func (e QuotaUnknownReason) Valid() bool {
+	switch e {
+	case QuotaSignedOut:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for RecapOpenLineState.
 const (
 	RecapOpenBlocked      RecapOpenLineState = "blocked"
@@ -23271,9 +23286,15 @@ type QuotaStatus struct {
 	// CheckAt UTC 毫秒时间戳
 	CheckAt *TimestampMs `json:"checkAt,omitempty"`
 
+	// Reason signed_out 是管这个模型的账号登录都失效了，要主人重新登录，等不来
+	Reason *QuotaUnknownReason `json:"reason,omitempty"`
+
 	// ResumeAt UTC 毫秒时间戳
 	ResumeAt *TimestampMs `json:"resumeAt,omitempty"`
-	State    QuotaState   `json:"state"`
+
+	// SignedOut 管这个模型的账号里登录失效的有几个；没有时省略
+	SignedOut *int       `json:"signedOut,omitempty"`
+	State     QuotaState `json:"state"`
 
 	// Window 用完的那个窗口。名字是供应商或反代写的，只当纯文本显示，不交给任何模型
 	Window *QuotaStatusWindow `json:"window,omitempty"`
@@ -23289,6 +23310,9 @@ type QuotaStatusWindow struct {
 	// WindowMs 窗口时长；不知道时省略
 	WindowMs *int64 `json:"windowMs,omitempty"`
 }
+
+// QuotaUnknownReason signed_out 是管这个模型的账号登录都失效了，要主人重新登录，等不来
+type QuotaUnknownReason string
 
 // ReauthResult defines model for ReauthResult.
 type ReauthResult struct {
