@@ -1,7 +1,8 @@
 /**
  * 本轮改动卡的数据：把首尾快照的净改动与编辑工具的记录合成一份文件清单。
  *
- * 快照能用时文件与行数只认快照（撤回动的也是这些）；编辑记录只用来认出哪些是 agent 用工具改的、先列哪几个。
+ * 快照能用时文件与行数只认快照（撤回动的也是这些）；编辑记录与环境里的改动日志（`byAgent`，命令里写的也有）
+ * 只用来认出哪些是 agent 改的、先列哪几个。
  * 快照还没拍完或拿不到时按记录列，不写行数：同一个文件多次编辑累加不等于最后的差别。
  */
 import {
@@ -24,6 +25,8 @@ export interface CardFile {
 	change?: GitFileChange;
 	/** 编辑工具的记录；命令、子 agent 改的没有 */
 	run?: RunFile;
+	/** 有 agent 写它的记录；没有的可能是没记下来，也可能不是 agent 改的 */
+	known: boolean;
 }
 
 /** 关联仓库挂在 `~/workspace/linked/<挂载名>/` 下 */
@@ -68,11 +71,13 @@ export function recordedFiles(run: RunChanges): CardFile[] {
 		key: fileKey(undefined, f.path),
 		path: f.path,
 		run: f,
+		known: true,
 	}));
 }
 
 /**
- * 快照的清单：有编辑记录的在前，顺序与只有记录时相同（快照晚到，行不跳）；其余按改动行数排，二进制最后。
+ * 快照的清单：有编辑记录的在前，顺序与只有记录时相同（快照晚到，行不跳）；再是 agent 用命令改的，最后是没有记录的，
+ * 各按改动行数排，二进制最后。
  */
 export function snapshotFiles(
 	repos: readonly SnapshotRepo[],
@@ -80,29 +85,32 @@ export function snapshotFiles(
 	cwd: string | undefined,
 ): CardFile[] {
 	const order = byRecord(run);
-	const known: CardFile[] = [];
+	const edited: CardFile[] = [];
 	const rest: CardFile[] = [];
-	for (const repo of repos)
+	for (const repo of repos) {
+		const byAgent = new Set(repo.byAgent);
 		for (const change of repo.files ?? []) {
 			const hit = order.find((f) =>
 				[change.path, change.oldPath].some(
 					(p) => p !== undefined && samePath(f.path, repo.mount, p, cwd),
 				),
 			);
-			(hit ? known : rest).push({
+			(hit ? edited : rest).push({
 				key: fileKey(repo.mount, change.path),
 				repo,
 				path: change.path,
 				change,
+				known: hit !== undefined || byAgent.has(change.path),
 				...(hit ? { run: hit } : {}),
 			});
 		}
+	}
 	const rank = (f: CardFile) => order.indexOf(f.run as RunFile);
 	const lines = ({ change: c }: CardFile) =>
 		c?.binary ? -1 : (c?.additions ?? 0) + (c?.deletions ?? 0);
-	known.sort((a, b) => rank(a) - rank(b));
-	rest.sort((a, b) => lines(b) - lines(a));
-	return [...known, ...rest];
+	edited.sort((a, b) => rank(a) - rank(b));
+	rest.sort((a, b) => +b.known - +a.known || lines(b) - lines(a));
+	return [...edited, ...rest];
 }
 
 export function totals(files: readonly CardFile[]): {

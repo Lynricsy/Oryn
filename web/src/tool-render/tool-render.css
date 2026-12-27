@@ -7,7 +7,9 @@
  * 颜色一律经 `--tv-*` 桥接到全站令牌（index.css 的桥接块），
  * 圆角、字体、缓动只用原始变量 --r-* / --mono / --sans / --ease。 */
 
-.tv-card {
+/* 只取配色与字体，不要卡片外框的地方用 tv-vars（对话消息里的提问回看）。 */
+.tv-card,
+.tv-vars {
 	--tv-fg: var(--fg, var(--text, oklch(0.92 0.01 307)));
 	--tv-muted: var(--fg-muted, var(--muted, oklch(0.71 0.016 307)));
 	--tv-faint: var(--fg-faint, var(--dim, oklch(0.53 0.018 307)));
@@ -32,7 +34,9 @@
 		Consolas,
 		monospace
 	);
+}
 
+.tv-card {
 	margin: 0;
 	border: 1px solid var(--tv-border);
 	border-radius: var(--r-lg, 10px);
@@ -982,6 +986,88 @@
 
 .tv-diff-expand button:disabled {
 	color: inherit;
+}
+
+/* 连续审阅：几十个文件连成一页，滚动交给外层；`.tv-card` 只为配色变量 */
+.tv-card.tv-stack {
+	position: relative;
+	border: 0;
+	border-radius: 0;
+	padding: 0;
+	overflow: visible;
+	contain: none;
+	background: var(--tv-inset);
+	line-height: 1.6;
+}
+
+.tv-stack-row {
+	padding-right: 2ch;
+	background: var(--tv-inset);
+	white-space: pre;
+}
+
+/* 行号与增删号：在伪元素里不进选区，横向滚动时留在左边 */
+.tv-stack-row::before {
+	position: sticky;
+	z-index: 1;
+	left: 0;
+	display: inline-block;
+	width: var(--gutter);
+	background: inherit;
+	color: var(--tv-faint);
+	content: attr(data-gutter);
+	white-space: pre;
+}
+
+.tv-stack--add {
+	--stack-tone: var(--tv-ok);
+}
+
+.tv-stack--del {
+	--stack-tone: var(--tv-err);
+}
+
+/* 文件末尾没有换行 */
+.tv-stack--note {
+	color: var(--tv-faint);
+	font-style: italic;
+}
+
+/* 底色不透明：横向滚动时代码从行号下面过去 */
+.tv-stack--add,
+.tv-stack--del {
+	background: color-mix(in oklab, var(--stack-tone) 11%, var(--tv-inset));
+}
+
+.tv-stack--add::before,
+.tv-stack--del::before {
+	color: color-mix(in oklab, var(--stack-tone) 70%, var(--tv-faint));
+}
+
+.tv-stack .tv-diff-word {
+	border-radius: 0;
+	background: color-mix(in oklab, var(--stack-tone) 26%, transparent);
+}
+
+.tv-stack--add::before {
+	box-shadow: inset 2px 0 0 var(--tv-ok);
+}
+
+.tv-stack--del::before {
+	box-shadow: inset 2px 0 0 var(--tv-err);
+}
+
+/* 上一处 / 下一处停下的那一行 */
+@keyframes tv-here {
+	from {
+		background: color-mix(in oklab, var(--tv-accent) 32%, var(--tv-inset));
+	}
+}
+
+@media (prefers-reduced-motion: no-preference) {
+	.tv-stack [data-here] {
+		animation: tv-here 1.2s ease-out;
+	}
 }
 
 /* ---- bash 的 Pseudo 视图（omp 原生 ShellVisualization 的行：运行中由 Oryn Core、结束时由 orb 扩展写进 details.orynPseudo） ---- */
