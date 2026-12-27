@@ -12,7 +12,7 @@ import {
 	useState,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { useSearchParams } from "react-router";
+import { useLocation, useSearchParams } from "react-router";
 import {
 	type OwnerQuestion,
 	useOwnerQuestions,
@@ -121,11 +121,15 @@ export function OwnerQuestions({ threadId }: { threadId: string }): ReactNode {
 	// 从通知点进来（`?question=<id>,<id>` 或 `latest` = 最近一条提问通知）：翻到其中第一张还没答的并展开，随后去掉参数。
 	// 清单或通知还没读到时等它们；都已经结掉的照常显示别的卡
 	const [params, setParams] = useSearchParams();
-	// 系统通知打开 Bot 的对话时只有对话地址：显式打开的那一次按 `latest` 处理，翻到之后或主人自己翻页后作罢
+	// 系统通知打开 Bot 的对话时只有对话地址：显式打开和刚启动的那一次按 `latest` 处理，翻到之后或主人自己翻页后作罢
 	const intent = useIntentKey();
+	const { key } = useLocation();
+	const opened = intent ?? (key === "default" ? key : undefined);
 	const [settled, setSettled] = useState<string>();
+	const pointed = params.get("question");
 	const asked =
-		params.get("question") ?? (ofBot && intent !== settled ? "latest" : null);
+		pointed ??
+		(ofBot && opened !== undefined && opened !== settled ? "latest" : null);
 	const latest = useNotifications((s) =>
 		asked === "latest"
 			? s.items
@@ -142,15 +146,16 @@ export function OwnerQuestions({ threadId }: { threadId: string }): ReactNode {
 		if (!targetId) return;
 		setAt({ id: targetId, index: target });
 		setOpen(true);
-		setSettled(intent);
-		setParams(
-			(p) => {
-				p.delete("question");
-				return p;
-			},
-			{ replace: true },
-		);
-	}, [targetId, target, intent, setParams]);
+		setSettled(opened);
+		if (pointed !== null)
+			setParams(
+				(p) => {
+					p.delete("question");
+					return p;
+				},
+				{ replace: true },
+			);
+	}, [targetId, target, opened, pointed, setParams]);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 主人翻页后聚焦新题的题干（数字键随即可用），卡片自己到达时不抢焦点
 	useLayoutEffect(() => {
 		if (!moved.current) return;
@@ -162,8 +167,8 @@ export function OwnerQuestions({ threadId }: { threadId: string }): ReactNode {
 	const total = questions.length;
 	const go = (to: number) => {
 		// 主人自己翻了页：还没兑现的跳转作废
-		setSettled(intent);
-		if (params.has("question")) setParams({}, { replace: true });
+		setSettled(opened);
+		if (pointed !== null) setParams({}, { replace: true });
 		moved.current = true;
 		setAt({ id: questions[to]?.id ?? "", index: to });
 	};

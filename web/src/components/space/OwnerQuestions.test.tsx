@@ -197,13 +197,14 @@ describe("OwnerQuestions", () => {
 				<OwnerQuestions threadId={M9_IDS.main} />
 			</>,
 		);
-		await page.shown(choice);
-		fireEvent.click(screen.getByText("打开"));
+		// 冷启动
 		await page.shown(free);
 		fireEvent.click(
 			screen.getByRole("button", { name: i18n.t("space.questions.prev") }),
 		);
 		await page.shown(choice);
+		fireEvent.click(screen.getByText("打开"));
+		await page.shown(free);
 		act(() => notificationsStore.setState({ items: [] }));
 	});
 
