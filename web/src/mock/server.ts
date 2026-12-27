@@ -561,10 +561,21 @@ function botIdentity(
 		};
 	const bot = botProfile(b);
 	if ("error" in bot) return bot;
-	const av = avatarFields(b);
+	const av = avatarFields(b.avatarCharacter ? { avatarIcon: b.avatarIcon } : b);
 	if ("error" in av) return av;
+	if (b.avatarCharacter && av.avatar.avatarIcon)
+		return {
+			error: json(
+				{
+					code: "invalid_request",
+					message: "avatarIcon 与 avatarCharacter 至多给一个",
+				},
+				400,
+			),
+		};
 	return {
 		identity: {
+			...(b.avatarCharacter ? { avatarCharacter: b.avatarCharacter } : {}),
 			...(name.name ? { name: name.name } : {}),
 			...bot.profile,
 			...av.avatar,
@@ -4659,8 +4670,15 @@ export class MockServer {
 	}
 
 	private upsertThread(input: Thread) {
-		// 同 orynd：离开 working 即清空活动
-		const t = settleActivity(input);
+		const was = this.threads.get(input.id);
+		// 同 orynd：离开 working 即清空活动，状态一变就记下时刻
+		const t = settleActivity(
+			was &&
+				was.state !== input.state &&
+				was.stateChangedAt === input.stateChangedAt
+				? { ...input, stateChangedAt: Date.now() }
+				: input,
+		);
 		this.threads.set(t.id, t);
 		this.broadcast({
 			type: "index.patch",

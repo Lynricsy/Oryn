@@ -3359,7 +3359,7 @@ omp 的空闲压缩（`compaction.idleEnabled`，Core 19.5 起缺省开；上下
 |`at`|动作涉及的时刻（UTC 毫秒），如一次性定时的触发时间；客户端按本机时区显示|
 |`repeat`、`tz`|重复定时的规则（cron 或间隔）与时区|
 |`reason`|出卡原因码，语言包 `assistant.card.reason.<reason>`：`unattended`（不是主人发起的回合）、`deletion`、`force_close`、`cancel_owner_item`、`reopen_owner_canceled`、`payment`、`api_sensitive`（策略表定为 confirm）、`api_condition`（请求体命中 ConfirmWhen）、`agent_config`、`room`、`demonstration`|
-|`facts`|`[{key, value, code?, nums?}]`（`nums` 是译文里要填的数），键名语言包 `assistant.card.fact.<key>`；带 `code` 时值取 `assistant.card.value.<key>.<code>`（策略表的英文说明以 operationId 作代码，归档 Bot 的说明是 `archive_bot`，头像是 `image` / `cleared`），没有译文时显示 `value`；`status` / `newStatus` / `mode` / `createdBy` 的值是枚举，按语言包翻译|
+|`facts`|`[{key, value, code?, nums?}]`（`nums` 是译文里要填的数），键名语言包 `assistant.card.fact.<key>`；带 `code` 时值取 `assistant.card.value.<key>.<code>`（策略表的英文说明以 operationId 作代码，归档 Bot 的说明是 `archive_bot`，头像是 `image` / `cleared` 或角色 id），没有译文时显示 `value`；`status` / `newStatus` / `mode` / `createdBy` 的值是枚举，按语言包翻译|
 |`params`|参数、提示词或技能全文（打码后；≤8000 字，演示学来的技能不截断）；空时没有「详情」|
 |`deadline`|批准截止（UTC 毫秒），见下|
 |`diff`|改全局 Agent 配置单个文件（`putAgentConfigFile` / `deleteAgentConfigFile`）时的前后对比：`{path, unified, created?, deleted?, omitted?, beforeBytes, afterBytes}`。`unified` 是带 `@@` 分段头、3 行上下文的统一 diff；JSON 文件逐键、其余文本按「键: 值」行把键名含 token / secret / password / authorization / cookie / credential / 以 key 结尾的值换成 `***`，改动前后同一位置的值变了时写 `*** (changed)`，变量引用（`${NAME}`）原样；行内 `Bearer` / `Basic` 凭据抹掉。单个文件超过 256 KiB 或不是 UTF-8 时 `omitted`，只给字节数|
@@ -4689,14 +4689,14 @@ access_tokens:
 ### 身份与提示词
 
 - 校验在 `internal/identity`：名字 ≤40、头衔 ≤80、persona ≤30000 字符（去首尾空白，名字与头衔不含控制字符，persona 只允许换行与制表符），头像规则同 `AgentIdentity`；超长 → `too_large`，其余 → `invalid_request`。
-- `GET / PUT /api/v1/settings/assistant-identity` 读写主 Bot，schema `AssistantIdentity` = `AgentIdentity` 加 `title?`、`persona?`，PUT 整体替换。写入后广播 WS `assistant.identity.changed {}`（发给全部私有连接，客户端让身份查询失效；重新 open 后自行失效一次）。M44 起任意 Bot 走 `PUT /api/v1/bots/{id}/identity`，事件带 `botId`。
+- `GET / PUT /api/v1/settings/assistant-identity` 读写主 Bot，schema `AssistantIdentity` = `AgentIdentity` 加 `title?`、`persona?`、`avatarCharacter?`（规则见下文 `Bot`），PUT 整体替换。写入后广播 WS `assistant.identity.changed {}`（发给全部私有连接，客户端让身份查询失效；重新 open 后自行失效一次）。M44 起任意 Bot 走 `PUT /api/v1/bots/{id}/identity`，事件带 `botId`。
 - 全局助手（含主线，不含 Space 协调者与研究员）的系统提示词开头加 `You are <name>[, <title>].`（名字为空不加），persona 放在规则之后、主人自定义指令之前，标题 `## Your persona (written by you or the owner)`，并声明不能放宽上面的规则。
 
 ### 自管理工具（工具组 `self`）
 
 |工具|参数|主人回合（`OwnerTurn`）|自动回合|
 |---|---|---|---|
-|`update_profile`|`name? title? persona? avatarIcon? avatarImage?`（给出的才改，至少一个）|直接生效|确认卡 `update_profile`|
+|`update_profile`|`name? title? persona? avatarIcon? avatarImage? avatarCharacter?`（给出的才改，至少一个）|直接生效|确认卡 `update_profile`|
 |`set_effort`|`level`：思考档位或 `default`|直接生效|直接生效|
 |`write_skill`|`name`（`[a-z0-9-]{1,40}`）、`description`（单行 ≤500）、`content`（≤64 KiB）、`delete?`|直接生效|确认卡 `write_skill`|
 
@@ -4886,7 +4886,7 @@ Bot 主线右栏时间线的每条是一个回合（以 user 消息或会话分�
 |路径|operationId|助手策略|说明|
 |---|---|---|---|
 |`GET /api/v1/bots?archived=`|`listBots`|read|`BotList{bots}`；`archived=true` 时含已归档的专职 Bot|
-|`POST /api/v1/bots`|`createBot`|deny（用 `create_bot`）|`BotCreate{name, title?, persona?, avatarIcon?, avatarImage?}` → 201 `BotCreated{bot, warning?}`。与 `create_bot` 同一入口（`coord.CreateBot`）：建完确保主线，主线建不出来（如协调宿主不可用）不算失败，之后按需再建。`warning` 是超过 20 个的提醒|
+|`POST /api/v1/bots`|`createBot`|deny（用 `create_bot`）|`BotCreate{name, title?, persona?, avatarIcon?, avatarImage?, avatarCharacter?}` → 201 `BotCreated{bot, warning?}`。与 `create_bot` 同一入口（`coord.CreateBot`）：建完确保主线，主线建不出来（如协调宿主不可用）不算失败，之后按需再建。`warning` 是超过 20 个的提醒|
 |`GET /api/v1/bots/{id}`|`getBot`|read|`Bot`，含已归档|
 |`PUT /api/v1/bots/{id}/identity`|`putBotIdentity`|deny（`update_profile`）|请求 `AssistantIdentity`，整体替换，响应 `Bot`；广播带 `botId` 的 `assistant.identity.changed`|
 |`POST /api/v1/bots/{id}/archive`|`archiveBot`|deny（`archive_bot`）|→ `Bot`。主 Bot → 400 `invalid_request`|
@@ -4897,7 +4897,7 @@ Bot 主线右栏时间线的每条是一个回合（以 user 消息或会话分�
 |`/api/v1/bots/{id}/computer*`|见下文「电脑绑定与共享电脑租约」|||
 
 - 公共错误：Bot 不存在 → 404 `not_found`；身份字段非法 → 400 `invalid_request`，persona 过长 → 413 `too_large`；Bot 服务未启用 → 501 `not_implemented`。
-- `Bot{id, shortId, isPrimary, createdBy, computerBinding, name?, title?, persona?, avatarIcon?, avatarImage?, archivedAt?, createdAt}`：身份字段是原始值，主 Bot 的名字、头像省略即跟随 agent 身份。`BotId` 匹配 `^bot_[0-9A-Za-z]{1,40}$`，主 Bot 为 `bot_primary`。
+- `Bot{id, shortId, isPrimary, createdBy, computerBinding, name?, title?, persona?, avatarIcon?, avatarImage?, avatarCharacter?, archivedAt?, createdAt}`：`avatarCharacter` 是会动的角色头像（id），与 `avatarIcon` 互斥；写入时给了它就忽略 `avatarImage`，服务端把后者换成这个角色的静态小头像（推送通知、iOS 原生页头用），不认识的 id → 400。身份字段是原始值，主 Bot 的名字、头像省略即跟随 agent 身份。`BotId` 匹配 `^bot_[0-9A-Za-z]{1,40}$`，主 Bot 为 `bot_primary`。
 - `Thread.botId?`：助手对话（含主线）所属的 Bot，其它种类省略。`Thread.main` 的含义改为「某个 Bot 的主线」。
 - `CreateAssistantConversationRequest.botId?`：省略为主 Bot；不存在 → 404 `not_found`，已归档 → 400 `invalid_request`。备用对话只给主 Bot 预热，专职 Bot 的对话按需新建。
 - 旧单例路径保留，作主 Bot 的别名：`GET /assistant/main`（= 主 Bot 的 `getBotMain`）、`/assistant/main/notes`、`/assistant/skills*`、`/settings/assistant-identity`、`/assistant/computer*`。助手经 `oryn` 读 `listBotSkills` / `getBotSkill` 只限主 Bot 的对话，专职 Bot 调用 → `forbidden`（提示改用 `listSkillsOfBot` 带自己的 id）。
@@ -4930,7 +4930,7 @@ Bot 主线右栏时间线的每条是一个回合（以 user 消息或会话分�
 
 |工具|参数|主人回合（`OwnerTurn`）|自动回合|意图分级|
 |---|---|---|---|---|
-|`create_bot`|`name`、`persona`（必填）、`title?`、`avatarIcon?`|直接建|确认卡 `create_bot`|`verify`|
+|`create_bot`|`name`、`persona`（必填）、`title?`、`avatarIcon?`、`avatarCharacter?`|直接建|确认卡 `create_bot`|`verify`|
 |`archive_bot`|`botId`|直接归档|确认卡 `archive_bot`|`redo`|
 
 - `create_bot`：`created_by = bot:<发起的 Bot>`，身份校验同 `createBot`。结果 `{ok, botId, name, mainThreadId?, note, warning?}`：`mainThreadId` 只在主线当场建出来时有，`warning` 是超过 20 个的提醒。
@@ -6271,10 +6271,12 @@ Only what you post with say_in_room (room "<短 id>") is seen by the room; your 
   - 出卡：任意工具结果为 `status: "awaiting_owner"`（按结果识别，不按工具名）→「就 <动作> 问了你」。确认结果 `[Oryn confirmation …]` →「你批准了 / 拒绝了 <动作>」、「你批准了，但执行失败」、「<动作>的确认已过期」。
   - 定时：`set_schedule` →「新建 / 修改 / 暂停 / 恢复 / 删除了定时 <名字>」；结果未到时「正在设置定时…」。
   - 同一段里连续的同类事件合并成一组。结果出错或调用被打断的不算事件；没有结构化事件的幕后仍是原来的折叠行。线程 chip 取索引里的实时标题与状态，索引里没有时用回报里的快照；每组最多 3 个 chip，其余写「+N」。
-- **Bot 主线右栏**（`components/assistant/BotSide.tsx`，只挂在 Bot 主线上；`BotLandingShell` 与普通助手对话不挂）：
-  - 自上而下：摘要「N 件等你 · N 个在跑」（N 等你 = 该 Bot 的 `waiting` 总数，含 worker；「在跑」点击调 `revealBotWorkers`，为 0 时不可点）→ 等你的（`WaitingList`，不显示 Bot 名）→ 它的电脑（一行状态，`computer-line.ts` 纯函数推导：不用电脑 → 还没开过 / 已不在 → 失败 → 休眠 → 启动中 → 录演示 → 等你操作 → 你接管 → 正在用 → 空闲；共享电脑标「共享」；点开电脑页；只读，不唤醒）→ 接下来（`UpcomingList`，带分组小标题；主 Bot 的「跟进」组总在，空时写「还没有跟进」，「管理」打开 `FollowUpsDialog`；「新建提醒」打开 `ScheduleDialog target={mode:"thread", threadId}`；主线上有已暂停的提醒时一行「N 个提醒已暂停」打开 `RemindersDialog`）→ 备忘（底部可折叠的 `main_notes` 就地编辑，上限 `NOTES_LIMIT`，收起时露前三行，开合记在 localStorage `oryn.botSide.notesOpen`）。
-  - **不在相邻两处重复**：并排显示时，主线自己输入坞里的卡不再成卡，只写「另有 N 件在左边主线的输入框里」；在等你或出错的派出线程也不成卡，写「另有 N 个派出的线程在等你」，点它展开侧栏分组。摘要的 N 仍计入它们。窄屏「现场」标签里主线自己的卡照常全部列出。
-  - 布局：expanded 为聊天（`edgeRight={false}`）+ `aside w-80`，右栏顶行放摘要与自绘窗口按钮（`WindowControls side="right"`，可拖窗）；medium / compact 为「聊天 | 现场」标签，聊天层 `inert` 保活，换 Bot 回到聊天，「现场」标签在有等你的事时带小圆点；双段视口右段常驻现场。
+- **Bot 对话的右侧栏**（`components/assistant/BotRail.tsx`，主线与旁支共用；骨架在 `components/rail/`，群聊的 `RoomRail` 用同一套）：
+  - 页头 `RailHead`：高度只由滚过的距离决定（`head-geometry.ts`），内容滚不动时一直是大的，栏太矮时只留一条。状态那一句由 `bot-status.ts` 按「等你 > 出错 > 在做 > 空闲」取一句，恰好对应一条线程时点了进它。
+  - 四页：现在（`RailNow`：等你的 → 在做的事项与派出的线程 → 计划中 → 已完成 → 建议 → 电脑、文件库、备忘）、动态（`RailActivity`）、记忆（`RailMemory`）、定时（`RailSchedule`）。电脑一行由 `computer-line.ts` 推导，只读，不唤醒。
+  - 点开线程（`WorkerLayer`）或记忆（`MemoryLayer`）是盖住侧栏的一层，下面那页保持挂载。`WorkerLayer` 打开时才订阅那条线程，作答、发消息、停止走线程自己的接口。
+  - **不在相邻两处重复**：并排显示时，左边对话自己输入框上的卡（确认、守门人、提问）不列；状态里的件数仍计入。窄屏全部列出。
+  - 布局：expanded 为聊天（`edgeRight={false}`）+ 可拖宽的一列（默认 360）；medium / compact 切成整页，聊天层 `inert` 保活，换对话回到聊天；双段视口右段常驻。
   - 页头去掉备忘、提醒、跟进三个按钮，入口都在右栏；原 `NotesDialog` 删除，`RemindersDialog` 移到 `components/assistant/`。
 
 ### 错误码（M48 新增或新用途）
@@ -6561,7 +6563,7 @@ M49 新端点对助手（Bot）的定级：
 
 - **事项**（`components/workitems/`、`api/workitem-queries.ts`）：
   - 查询键在 `["workItems"]` 前缀下（`list` / `item` / `events`），`staleTime` 60 秒，不轮询。`useRealtimeWorkItemsSync` 在 `work_items.changed`（该 Bot 的列表与单条，事件全部）、WS（重新）连上与 `attention.changed`（全部）时失效；索引里被链接线程的状态、归档、交付、标题或 PR 变了，只失效含这些线程的单条与列表。写入成功把返回的事项写进单条缓存（编号与 id 两个键）。
-  - **右栏**：`BotSide` 里「它的电脑」与「接下来」之间是「事项」，三组「在做的」（working + waiting）/「计划的」/「已关闭的」，只有「在做的」默认展开，空组不渲染；一次读 50 条，每组先显示 5 行，其余「再显示 N 个」就地展开，读满一页时组头计数写 `N+`。在做的里「在等你」的排前，其余按最近动静。行：状态点、`#编号`、标题、waiting 的「在等：…」、完成标准首行、链接摘要（N 个线程在跑 / 出错，每个 PR 的 CI 或合并状态，至多 2 个 PR）、未关闭且 3 天没动静的「N 天没动静」，以及 `needsYou` 时的「在等你」chip：`waitingOn` 里的卡在右栏找得到就滚过去并聚焦，否则深链（线程 → `/t/<id>`，卡 → 「等你的」里同一张卡的去处），都对不上就打开事项对话框。不列 worker。窄屏「现场」标签同样可用。主人可从组头「新建」或空态新建事项（缺省「在做」），建好直接打开对话框。
+  - **右侧栏**：`RailNow` 的「进行中」列在做的（working + waiting），先显示 6 行，其余「再显示 N 个」就地展开；计划中、已完成收着。一次读 50 条，读满一页时计数写 `N+`。在做的里「在等你」的排前，其余按最近动静。恰好有一条活着的派出线程链接到事项时并进那一行（写谁在做什么），点行在侧栏里打开它，其余线程单独成行。`needsYou` 时图标是按钮：`waitingOn` 里的卡在右侧栏找得到就展开、滚过去并聚焦，否则打开对应线程或深链。
   - **对话框** `WorkItemDialog`：头部状态、「在等你」、谁建的、最近活动；就地编辑标题、完成标准、说明（只发改了的字段）；按当前状态给出可去的状态（等待要写一行说明，取消要写理由，重开），PATCH 带 `expectedVersion`。409 `item_has_open_work` 时显示「还有没做完的工作」清单（用事项的现算 `openWork`，并重拉一次事项），「仍要关闭」要写理由后带 `force`；409 `item_changed` 提示「事项刚被改过」并禁用改状态，「刷新」重拉、写到一半的内容留着；编辑途中没动过的字段跟着最新的显示，别处也改了同一字段的列出最新内容，由主人选用哪份后才能保存。链接区按种类显示状态（PR 标出读取时间，`unread` 写「Oryn 没读到这个 PR，状态不明」，派生的标「经 <线程>」），时间线从旧到新，评论框 `Ctrl/⌘ + Enter` 发出。Bot 写的文字都按纯文本显示。
   - **链接**：`/items/:n`（`WorkItemPage`）读出所属 Bot，替换到它的主线 `?item=N` 并打开对话框；读不到写「找不到事项 #N」。Markdown 里的 `/items/<n>` 走站内导航；在主线页内（`WorkItemHost`）只改当前地址的 `?item=`，关对话框时有站内来源就后退，否则替换掉参数。
 - **主线活动行**：`item_add` →「建了事项 #N」；`item_update` 按目标状态写「#N 进入等待：…」「关闭了 / 取消了 #N」「#N 开始做了 / 放回计划」「评论了 / 改了 #N」，结果未到时占位，编号未知的不显示；`[Oryn item · automatic]` →「你改了 / 你建了 #N」；`[Oryn suggestion · started by owner]` →「你从建议开始了：<标题>」。
@@ -7591,6 +7593,8 @@ Space 协调者的 `abort_thread {threadId, reason}`（M56；全局助手的同�
 ### 强制停止
 
 只用于 `verifiable: false`。用户看着当前回合确认后，客户端发 `stop.confirm{threadId, id, turn}`；回合没变时回 `stop.ticket{ticket, expiresInMs}`，变了回 `turn_changed` / `turn_ended`，要重新询问。随后的中止命令带 `orynTurn` 与 `orynForce: ticket`。票只在换票的那条连接上有效、只能用一次、5 秒内要写进 agent 流。断线、超时、重连都不补发：orbd 没确认收到的，重连时换成一条 Core 不认识的 `oryn_stop_expired`，只为保持命令计数。恰好在两条交接的一瞬间，它仍可能停到下一条。助手、协调者与 CLI 的非交互用法都不能强制。
+
+`abort_retry`（状态行的「不等了」）没有回合标识可核对，同样只在当场有效：agent 连不上时回 `agent_unavailable`、不排队；断线后不补发，orbd 没确认收到的也换成 `oryn_stop_expired`。
 
 ### 客户端
 
