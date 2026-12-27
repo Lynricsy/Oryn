@@ -1680,7 +1680,7 @@ tag `settings` 的四个接口鉴权与 CSRF 同 `agent-identity`；身份接口
 - `UsageGroupBy`：`total | hour | day | week | month | hourOfDay | model | provider | thread | project | space | purpose`；`OrbGroupBy`：`type | day | week | month | project | orb`；`OutputGroupBy`：`day | week | month | project | space`。
 - `UsageStat{key, label?, start?, requests, requestErrors, inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, costUsd, subagentCostUsd?, avgTtftMs?, tokensPerSecond?, toolCalls, toolErrors, turns}`。`key`：时间桶标签（`2026-11-14T13:00` / `2026-11-14` / `2026-W46` / `2026-11`）、`<provider>/<model>`、线程 id（已删线程为空串）、项目 id（无项目为空串）、Space id（无为空串）、用途（对话回合为空串）、`total`、折叠项 `__other__`。`start` 仅时间桶。`subagentCostUsd` 已含在 `costUsd` 内。
 - `UsageSeriesPoint{key, start, total: UsageStat, groups: UsageStat[]}`（`groups` 只含非零分组，键与顶层 `groups` 一致）。
-- `UsageStats{groupBy, from, to, tz, total: UsageStat, groups, series?, previous?: {from, to, total, groups}, unpricedTokens?}`；按线程分组且 `models=true` 时 `UsageStat` 多一个 `models: string[]`。
+- `UsageStats{groupBy, from, to, tz, total: UsageStat, groups, series?, previous?: {from, to, total, groups}, unpricedTokens?, unpricedRequests?}`；按线程分组且 `models=true` 时 `UsageStat` 多一个 `models: string[]`。
 - `UsageChange{key, label?, current, previous}`；`UsageChanges{by, metric, current, previous, up: UsageChange[], down: UsageChange[], otherUp: {count, delta}, otherDown: {count, delta}}`。
 - `ToolStat{tool, calls, errors}`（`total.tool` 为空串）；`ToolSeriesPoint{key, start, calls, errors}`；`ToolStats{from, to, tz, total, tools, series?}`。
 - `OrbStat{key, label?, start?, type?, cpus?, memoryMB?, orbs, runningMs, frozenMs, stoppedMs, setupMs, spawns, snapshotSpawns, freezes, stops, wakes, failures}`：`setupMs` = 处于 `setting_up` / `resuming` 的时长（已含在 `runningMs` 内）；`snapshotSpawns` = 窗口内创建且 `snapshot_of` 非空的 orb 数。`groupBy=type` 带 `type / cpus / memoryMB`；`project` 的 `label` 为项目名；`orb` 的 `key` 为 orb id、`label` 为它第一个线程的标题、另带 `type / cpus / memoryMB`。
@@ -1716,7 +1716,7 @@ tag `settings` 的四个接口鉴权与 CSRF 同 `agent-identity`；身份接口
 - `compareFrom` / `compareTo` 另算一段：`previous.groups` 与顶层 `groups` 同键同序，落选的合进末尾的 `__other__`，所以各组之和总等于 `previous.total`。要看「谁变得最多」用 `changes`：它先取两段分组的并集再按变化量排，不受花费排名影响。
 - `tools=false` 时不统计工具调用与回合（都为 0，没有请求的分组也不出现），省去两张表的扫描；大账本上只要用量时用它。
 - `models=true`（仅 `groupBy=thread`）时各组多一个 `models`：这条线程在窗口内花费最多的至多 3 个模型。
-- `unpricedTokens`（仅 `groupBy=model`）是窗口内花费为 0 的模型的 token 数。
+- `unpricedTokens`（仅 `groupBy=model`）是窗口内花费为 0 的模型的 token 数；`unpricedRequests` 是其中连 token 也没有的模型里没报错的请求数（按张收费、接口又不返回价格的出图）。
 - `model` / `provider` 筛选生效或 `groupBy ∈ {model, provider, purpose}` 时 `toolCalls / toolErrors / turns` 为 0（工具与回合不归属到模型）；只有工具或回合、没有请求的分组也会出现。
 - `avgTtftMs = Σttft / 有 ttft 的请求数`，`tokensPerSecond = 有时长的请求的输出 tokens / (时长 / 1000)`；分母为 0 时省略。
 - 标签：线程取标题（已删为空）、项目取名称、Space 取名称。
@@ -1734,7 +1734,7 @@ tag `settings` 的四个接口鉴权与 CSRF 同 `agent-identity`；身份接口
 |请求|一行用量事实：带 `usage` 的 assistant 消息（`purpose = ''`），或一条 `model_usage` 条目（`purpose` 取其值，空则 `unknown`）|
 |回合|主会话文件里的一条 `role = user` 消息（含 steer 与自动化消息）|
 |请求错误|`stop_reason = 'error'`（`aborted` 不算）；工具错误 = `toolResult.isError`|
-|成本|omp 写进条目的 `usage.cost.total`（按目录标价的估算；无标价的模型为 0），**含子 agent**|
+|成本|omp 写进条目的 `usage.cost.total`（按目录标价的估算；无标价的模型为 0），**含子 agent**。`generate_image` 走 OpenAI 图片接口时接口不回金额，2026-12-28 起由控制面按官方标价补（`internal/imageprice`），没有核对过标价的型号仍为 0|
 |归属|活线程取其当前项目 / Space；已删线程取删除时的快照；fork 拷贝的历史只记在先入库的线程|
 |时间|事实时间 = 消息的 `timestamp`（`model_usage` 取条目时间）；缺失时取入库时间|
 |周|周一为一周之始，键为 ISO 周 `YYYY-Www`|
@@ -4908,8 +4908,25 @@ Bot 主线右栏时间线的每条是一个回合（以 user 消息或会话分�
 |`GET /api/v1/bots/{id}/skills`、`GET \| DELETE /api/v1/bots/{id}/skills/{name}`|`listSkillsOfBot` / `getSkillOfBot` / `deleteSkillOfBot`|read（只能读自己）/ read（只能读自己）/ deny（`write_skill` 带 `delete`）|形状与规则同 M41 的 `/assistant/skills*`。助手经 `oryn` 读时 `{id}` 必须是对话所属的 Bot，否则 `forbidden`、不发请求（D4 硬隔离）；主人的 REST 不受限|
 |`/api/v1/bots/{id}/computer*`|见下文「电脑绑定与共享电脑租约」|||
 
+#### 自己做的角色
+
+自带的 6 个写在网页里；自己做的存在角色库，id 匹配 `^chr_[0-9A-Z]{26}$`，所有 Bot 共用，`avatarCharacter` 两种都收。角色包的格式见 [design/character.md](design/character.md)。
+
+|端点|operationId|助手（`oryn`）|说明|
+|---|---|---|---|
+|`GET /api/v1/characters?deleted=`|`listCharacters`|read|`CharacterInfo[]`，按创建顺序；`deleted=true` 只列「最近删除」里的|
+|`GET /api/v1/characters/{id}`|`getCharacter`|read|`CharacterDetail{character, pack}`：现在用的那一版，图片字段已换成下面的取图地址|
+|`GET /api/v1/characters/{id}/versions`|`listCharacterVersions`|read|每一版，从新到旧|
+|`POST /api/v1/characters/{id}/versions/{version}/use`|`useCharacterVersion`|deny（主人在选头像的面板里换）|换到某一版；用着它的 Bot 一起换静态小头像|
+|`DELETE /api/v1/characters/{id}`、`POST /api/v1/characters/{id}/restore`|`deleteCharacter` / `restoreCharacter`|deny|删除保留 30 天，用着它的 Bot 换成默认头像；恢复时，之后没有另选头像的 Bot 重新用上|
+|`GET /api/v1/characters/{id}/files/{sha256}`|`getCharacterFile`|deny|包里的一张 png / webp，可长期缓存|
+
+- 不存在、版本不对、要换版的角色已删除 → 404 `not_found`；角色库未启用 → 501 `not_implemented`。
+- 换版、删除、恢复对每个受影响的 Bot 各推一次 `assistant.identity.changed`，客户端收到后让角色查询一起失效。
+- 存一版之前全部检查：格式版本、不认识的字段、必需的部件与位置、坐标范围；矢量只收白名单里的图形和属性，引用只能指向同一段里的 id；图片只收能完整解码的 png / webp，单张 1 MiB、每边 2048 像素，一版合计 4 MiB。
+
 - 公共错误：Bot 不存在 → 404 `not_found`；身份字段非法 → 400 `invalid_request`，persona 过长 → 413 `too_large`；Bot 服务未启用 → 501 `not_implemented`。
-- `Bot{id, shortId, isPrimary, createdBy, computerBinding, name?, title?, persona?, avatarIcon?, avatarImage?, avatarCharacter?, archivedAt?, createdAt}`：`avatarCharacter` 是会动的角色头像（id），与 `avatarIcon` 互斥；写入时给了它就忽略 `avatarImage`，服务端把后者换成这个角色的静态小头像（推送通知、iOS 原生页头用），不认识的 id → 400。身份字段是原始值，主 Bot 的名字、头像省略即跟随 agent 身份。`BotId` 匹配 `^bot_[0-9A-Za-z]{1,40}$`，主 Bot 为 `bot_primary`。
+- `Bot{id, shortId, isPrimary, createdBy, computerBinding, name?, title?, persona?, avatarIcon?, avatarImage?, avatarCharacter?, archivedAt?, createdAt}`：`avatarCharacter` 是会动的角色头像（id），与 `avatarIcon` 互斥；写入时给了它就忽略 `avatarImage`，服务端把后者换成这个角色的静态小头像（推送通知、iOS 原生页头用），不存在或已删除的 id → 400 `character_gone`。身份字段是原始值，主 Bot 的名字、头像省略即跟随 agent 身份。`BotId` 匹配 `^bot_[0-9A-Za-z]{1,40}$`，主 Bot 为 `bot_primary`。
 - `Thread.botId?`：助手对话（含主线）所属的 Bot，其它种类省略。`Thread.main` 的含义改为「某个 Bot 的主线」。
 - `CreateAssistantConversationRequest.botId?`：省略为主 Bot；不存在 → 404 `not_found`，已归档 → 400 `invalid_request`。备用对话只给主 Bot 预热，专职 Bot 的对话按需新建。
 - 旧单例路径保留，作主 Bot 的别名：`GET /assistant/main`（= 主 Bot 的 `getBotMain`）、`/assistant/main/notes`、`/assistant/skills*`、`/settings/assistant-identity`、`/assistant/computer*`。助手经 `oryn` 读 `listBotSkills` / `getBotSkill` 只限主 Bot 的对话，专职 Bot 调用 → `forbidden`（提示改用 `listSkillsOfBot` 带自己的 id）。
@@ -5969,7 +5986,7 @@ Only what you post with say_in_room (room "<短 id>") is seen by the room; your 
 - 不参与普通录制「保留 20 个」的轮转，靠控制面存库或丢弃后的 `demo/delete` 删除；没被取走的一次在下一次 `demo/start` 时删除；超过上限或存库失败的留在电脑上。
 - 存进文件库的视频由主人在文件库里删。
 
-**Web**（Bot 电脑页）：页头「录一段演示」先弹确认（会接管这块屏、录下这块屏上的全部操作包括输入、最长 10 分钟），确认后调 `demo/start`；录制中按 `control.demo.startedAt` 显示红点与计时；「停止」调 `demo/stop`；`control.demo` 变成 `stopped` 时自动取走一次。结果条两个按钮：「让 X 学成技能」在这个 Bot 主线以主人身份发入口一的固定消息，视频（`fileId`）作附件，Bot 忙时排队；「丢弃」删除文件库里的视频。
+**Web**（Bot 右侧栏里它的电脑）：顶栏「录一段演示」先弹确认（会接管这块屏、录下这块屏上的全部操作包括输入、最长 10 分钟），确认后调 `demo/start`；录制中按 `control.demo.startedAt` 显示红点与计时；「停止」调 `demo/stop`；`control.demo` 变成 `stopped` 时自动取走一次。结果条两个按钮：「让 X 学成技能」在这个 Bot 主线以主人身份发入口一的固定消息，视频（`fileId`）作附件，Bot 忙时排队；「丢弃」删除文件库里的视频。
 
 ### 导入导出（`internal/bots/importer`）
 

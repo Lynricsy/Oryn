@@ -277,6 +277,7 @@ export function ProfileMenu({
 	choice,
 	onSave,
 	saving,
+	iconOnly = false,
 }: {
 	orbId: string;
 	current: OrbDesktopProfile | undefined;
@@ -286,6 +287,8 @@ export function ProfileMenu({
 	choice: OrbProfileChoice;
 	onSave: () => void;
 	saving: boolean;
+	/** 触发钮只有头像，名字在悬停提示里 */
+	iconOnly?: boolean;
 }): ReactNode {
 	const { t } = useTranslation();
 	const navigate = useNavigate();
@@ -494,7 +497,7 @@ export function ProfileMenu({
 						aria-label={t("deskPanel.menu.label", { name: label })}
 						title={t("deskPanel.menu.label", { name: label })}
 						disabled={choice.pending}
-						className={`inline-flex h-7 min-w-0 max-w-full items-center gap-1.5 rounded-md px-2 text-xs transition-colors duration-150 hover:bg-hover hover:text-fg disabled:opacity-50 ${p["aria-expanded"] ? "bg-active text-fg" : "text-muted"}`}
+						className={`inline-flex h-7 min-w-0 max-w-full items-center rounded-md text-xs ${iconOnly ? "relative w-7 shrink-0 justify-center" : "gap-1.5 px-2"} transition-colors duration-150 hover:bg-hover hover:text-fg disabled:opacity-50 ${p["aria-expanded"] ? "bg-active text-fg" : "text-muted"}`}
 						{...p}
 					>
 						{current ? (
@@ -502,24 +505,26 @@ export function ProfileMenu({
 						) : (
 							<Icon name="browser" size={14} className="shrink-0" />
 						)}
-						<span className="min-w-0 truncate">{label}</span>
+						{!iconOnly && <span className="min-w-0 truncate">{label}</span>}
 						{proxy?.supported && proxy.error && (
 							<span
 								data-testid="desktop-egress-error"
 								title={t("deskPanel.egress.failed", {
 									reason: egressErrorText(proxy.error, t),
 								})}
-								className="h-1.5 w-1.5 shrink-0 rounded-full bg-err"
+								className={`h-1.5 w-1.5 shrink-0 rounded-full bg-err ${iconOnly ? "absolute top-1 right-1" : ""}`}
 							/>
 						)}
-						{current?.mode === "readonly" && (
+						{current?.mode === "readonly" && !iconOnly && (
 							<Badge>{t("deskPanel.profile.readonlyShort")}</Badge>
 						)}
-						<Icon
-							name="chevronDown"
-							size={11}
-							className="shrink-0 text-faint"
-						/>
+						{!iconOnly && (
+							<Icon
+								name="chevronDown"
+								size={11}
+								className="shrink-0 text-faint"
+							/>
+						)}
 					</button>
 				)}
 			/>

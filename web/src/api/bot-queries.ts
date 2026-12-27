@@ -105,6 +105,9 @@ export function useCreateBot() {
 			qc.setQueryData(identityKeys.bot(res.bot.id), res.bot);
 			void qc.invalidateQueries({ queryKey: botKeys.lists });
 		},
+		// 选着的角色在别处删掉了：让选角色的列表跟上
+		onError: () =>
+			void qc.invalidateQueries({ queryKey: identityKeys.characters }),
 	});
 }
 
