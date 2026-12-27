@@ -324,33 +324,34 @@ func TestAttentionAggregate(t *testing.T) {
 	assert.Equal(t, CodeNotFound, errCode(err))
 }
 
-// 高风险、看不全的审批不给一触作答（收件箱与 Bot 侧栏据此改成「去处理」），普通的照给。
-func TestAttentionNeedsReview(t *testing.T) {
+// 审批不论轻重、长短都给一触作答，高风险与没显示全的标明（收件箱与 Bot 侧栏据此显示）。
+func TestAttentionApprovalMarks(t *testing.T) {
 	a := &attnEnv{env: newEnv(t, true)}
 	a.now = a.clk.Now().UnixMilli()
 	_, err := a.c.EnsureMain(a.ctx, "")
 	require.NoError(t, err)
-	want := map[string]bool{}
+	type marks struct{ high, partial bool }
+	want := map[string]marks{}
 	for i, c := range []struct {
 		title string
-		quick bool
+		marks marks
 	}{
-		{"Allow tool: bash\nCommand: git status", true},
-		{"Allow tool: bash\nReason: Critical pattern detected\nCommand: rm -rf /", false},
-		{"Allow tool: bash\nCommand: " + strings.Repeat("ls\n", 9), false},
+		{"Allow tool: bash\nCommand: git status", marks{}},
+		{"Allow tool: bash\nReason: Critical pattern detected\nCommand: rm -rf /", marks{high: true}},
+		{"Allow tool: edit\nFile: a.ts", marks{partial: true}},
 	} {
 		id := a.worker(bots.PrimaryID, threads.StateAwaitingInput, a.now-int64(i)-1, false)
 		req, _ := json.Marshal(map[string]any{"type": "extension_ui_request", "id": "r", "method": "select", "title": c.title, "options": []string{"Approve", "Deny"}})
 		a.exec(`INSERT INTO notifications (id, thread_id, kind, title, body, request_id, request, created_at) VALUES (?, ?, 'input', 't', 'b', 'r', ?, ?)`,
 			"ntf_"+id, id, string(req), a.now)
-		want[id] = c.quick
+		want[id] = c.marks
 	}
 	all, err := a.c.Attention(a.ctx, "")
 	require.NoError(t, err)
-	got := map[string]bool{}
+	got := map[string]marks{}
 	for _, w := range waitingOf(all.Waiting, apigen.AttentionWorker) {
-		require.NotNil(t, w.NotificationID)
-		got[w.ThreadID] = w.QuickAnswer != nil
+		require.NotNil(t, w.QuickAnswer)
+		got[w.ThreadID] = marks{w.QuickAnswer.High != nil, w.QuickAnswer.Partial != nil}
 	}
 	assert.Equal(t, want, got)
 }

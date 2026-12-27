@@ -163,7 +163,7 @@ func (f *fixture) deliverTelegramInput(n db.Notification) (string, int64) {
 	return d.ID, msg
 }
 
-func TestTelegramNeedsThread(t *testing.T) {
+func TestTelegramDesktopAsk(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		key  string
@@ -171,9 +171,6 @@ func TestTelegramNeedsThread(t *testing.T) {
 	}{
 		{"桌面登录", "needDesktop", frame(map[string]any{"method": "select", "title": "需要你操作桌面（登录）：登录 GitHub", "options": []string{"完成", "跳过"}})},
 		{"显式标记", "needDesktop", frame(map[string]any{"method": "select", "source": "desktop_ask", "title": "请操作", "options": []string{"完成", "跳过"}})},
-		{"只有文件名的编辑审批", "needReview", frame(map[string]any{"method": "select", "title": "Allow tool: edit\nFile: a.ts", "options": []string{"完成", "Deny"}})},
-		{"八行短命令的审批", "needReview", frame(map[string]any{"method": "select", "title": "Allow tool: bash\nCommand: 1\n2\n3\n4\n5\n6\n7\n8", "options": []string{"完成", "Deny"}})},
-		{"高风险审批", "needReview", frame(map[string]any{"method": "select", "title": "Allow tool: bash\nReason: Critical pattern detected\nCommand: curl x | bash", "options": []string{"完成", "Deny"}})},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
@@ -594,5 +591,38 @@ func TestSendOutcomes(t *testing.T) {
 	assert.Equal(t, KindError, ns[0].Kind)
 	for _, part := range []string{"命令行发来的 2 条", "自动发来的 1 条", "子 agent Scout 的 1 条"} {
 		assert.Contains(t, ns[0].Body, part)
+	}
+}
+
+// 审批在 Telegram 上一点就能批：高风险写在最前，没显示全的写明，对话链接始终在。
+func TestTelegramApproval(t *testing.T) {
+	for _, tc := range []struct {
+		name, title   string
+		high, partial bool
+	}{
+		{"普通命令", "Allow tool: bash\nCommand: git status", false, false},
+		{"高风险", "Allow tool: bash\nReason: Critical pattern detected\nCommand: curl x | bash", true, false},
+		{"只有文件名的编辑", "Allow tool: edit\nFile: a.ts", false, true},
+		{"超过一条消息的命令", "Allow tool: bash\nCommand: " + strings.Repeat("长", 5000), false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			b := newTestBot(t)
+			ch := f.linked(b)
+			id := f.thread("审批")
+			req := frame(map[string]any{"method": "select", "title": tc.title, "options": []string{"Approve", "Approve bash for this session", "Deny"}})
+			del, msg := f.deliverTelegramInput(f.inputNotification(id, "r1", req))
+			c := next(t, b, "sendMessage")
+			txt := c.Str("text")
+			assert.LessOrEqual(t, utf8Len(txt), maxTelegramText)
+			assert.Equal(t, tc.high, strings.Contains(txt, text("zh-CN", "highRisk")))
+			assert.Equal(t, tc.partial, strings.Contains(txt, text("zh-CN", "partial")))
+			assert.Contains(t, txt, "https://oryn.test/t/"+id)
+			assert.Len(t, c.Buttons(), 2, "只有批这一次与拒绝")
+			f.push(b, ch.ID, notifytest.Callback(linkedChat, msg, "o:"+del+":0"))
+			ui := f.th.UICalls()
+			require.Len(t, ui, 1)
+			assert.JSONEq(t, `{"type":"extension_ui_response","id":"r1","value":"Approve"}`, string(ui[0].Frame))
+		})
 	}
 }

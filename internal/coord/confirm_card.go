@@ -65,7 +65,7 @@ type confirmCard struct {
 	Facts []confirmFact `json:"facts,omitempty"`
 	// Params 是参数或提示词全文（可折叠的「详情」；空 = 客户端用帧的 message）。
 	Params string `json:"params,omitempty"`
-	// ParamsTruncated 为真时 Params 超过 confirmParamsMax、不是全文：看不全，卡片只能拒绝。
+	// ParamsTruncated 为真时 Params 超过 confirmParamsMax、不是全文，卡片要写明内容不完整。
 	ParamsTruncated bool `json:"paramsTruncated,omitempty"`
 	// Deadline（UTC 毫秒）非零时，到这一刻仍未批准的卡提前过期、不执行（如一次性定时的触发时间）。由 requestConfirm 填写。
 	Deadline int64 `json:"deadline,omitempty"`

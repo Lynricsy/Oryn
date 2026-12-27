@@ -934,6 +934,7 @@ function InboxRow({
 						key={ask.id}
 						id={ask.id}
 						quick={ask.quickAnswer}
+						href={`/t/${thread.id}`}
 						className={`pr-3.5 pb-3 pl-10 ${card ? "" : "bg-accent-soft/45"}`}
 					/>
 				)}

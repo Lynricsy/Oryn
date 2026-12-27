@@ -50,10 +50,12 @@ func TestPushPayloadActions(t *testing.T) {
 		{"四个选项", Message{Body: "摘要", Request: frame(map[string]any{"method": "select", "title": "选", "options": []string{"a", "b", "c", "d"}})}, nil, "摘要"},
 		{"一个选项", Message{Body: "摘要", Request: frame(map[string]any{"method": "select", "title": "选", "options": []string{"a"}})}, nil, "摘要"},
 		{"选项过长", Message{Body: "摘要", Request: frame(map[string]any{"method": "select", "title": "选", "options": []string{"a", strings.Repeat("长", 25)}})}, nil, "摘要"},
-		{"命中危险规则的审批：不给按钮", Message{Body: risky, Request: frame(map[string]any{"method": "select", "title": risky, "options": []string{"Approve", "Deny"}})}, nil, risky},
-		{"编辑审批只有文件名：不给按钮", Message{Body: edit, Request: frame(map[string]any{"method": "select", "title": edit, "options": []string{"Approve", "Deny"}})}, nil, edit},
-		{"八行短命令要看全文：不给按钮", Message{Body: lines, Request: frame(map[string]any{"method": "select", "title": lines, "options": []string{"Approve", "Deny"}})}, nil, lines},
-		{"问题会被截断：不给按钮", Message{Body: long, Request: frame(map[string]any{"method": "select", "title": long, "options": []string{"Approve", "Deny"}})}, nil, truncate(long, maxPushBody)},
+		{"命中危险规则的审批：照样能批，标高风险", Message{Body: risky, Request: frame(map[string]any{"method": "select", "title": risky, "options": []string{"Approve", "Deny"}})}, []act{{"i": 0.0, "label": "Approve"}, {"i": 1.0, "label": "Deny"}}, text("zh-CN", "highRisk") + "\n" + risky},
+		{"编辑审批只有文件名：写明没显示全", Message{Body: edit, Request: frame(map[string]any{"method": "select", "title": edit, "options": []string{"Approve", "Deny"}})}, []act{{"i": 0.0, "label": "Approve"}, {"i": 1.0, "label": "Deny"}}, edit + "\n" + text("zh-CN", "partial")},
+		{"八行短命令", Message{Body: lines, Request: frame(map[string]any{"method": "select", "title": lines, "options": []string{"Approve", "Deny"}})}, []act{{"i": 0.0, "label": "Approve"}, {"i": 1.0, "label": "Deny"}}, lines},
+		{"审批放不下：截断并写明，照样能批", Message{Body: long, Request: frame(map[string]any{"method": "select", "title": long, "options": []string{"Approve", "Deny"}})}, []act{{"i": 0.0, "label": "Approve"}, {"i": 1.0, "label": "Deny"}},
+			truncate(long, maxPushBody-utf8Len(text("zh-CN", "partial"))-1) + "\n" + text("zh-CN", "partial")},
+		{"提问放不下：不给按钮", Message{Body: "摘要", Request: frame(map[string]any{"method": "select", "title": strings.Repeat("长", 301), "options": []string{"a", "b"}})}, nil, "摘要"},
 		{"文字输入", Message{Body: "名字？", Request: frame(map[string]any{"method": "input", "title": "名字？"})}, nil, "名字？"},
 		{"密钥输入", Message{Body: "Token", Request: frame(map[string]any{"method": "input", "title": "Token", "secret": true})}, nil, "Token"},
 		{"多选 ask", Message{Body: "选", Request: frame(map[string]any{"method": "ask", "questions": []any{map[string]any{"id": "q", "question": "选", "multi": true, "options": []any{map[string]any{"label": "a"}, map[string]any{"label": "b"}}}}})}, nil, "选"},
@@ -262,7 +264,9 @@ func TestQuickAnswerAPI(t *testing.T) {
 	for body, q := range got {
 		switch {
 		case strings.Contains(body, "Critical pattern"):
-			assert.Nil(t, q, "高风险要打开对话处理")
+			require.NotNil(t, q)
+			assert.True(t, *q.High)
+			assert.Nil(t, q.Partial)
 		case strings.HasPrefix(body, "Allow tool"):
 			require.NotNil(t, q)
 			assert.Equal(t, long, q.Question)

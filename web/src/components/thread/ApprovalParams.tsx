@@ -1,11 +1,13 @@
 /**
  * 审批卡里的参数全文（守门人、助手确认卡）：短的直接显示；长的收着，看过全文才能批准（`useParams`）。
  */
-import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, use, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Link } from "react-router";
 import { foldSource } from "../../lib/tool-approval";
 import { CodeBlock } from "../markdown/Markdown";
 import { Icon } from "../ui/icons";
+import { OutsideContext } from "./ApprovalFooter";
 
 export interface Params {
 	open: boolean;
@@ -77,16 +79,35 @@ export function ApprovalParams({
 	);
 }
 
-/** 内容不完整、只能拒绝时的说明。 */
-export function Incomplete(): ReactNode {
+/**
+ * 内容不完整时的说明。`denyOnly`：在对话里也看不到全文，只能拒绝；`inThread`：打开对话能看到全文，对话以外给链接。
+ */
+export function Incomplete({
+	denyOnly = false,
+	inThread = false,
+}: {
+	denyOnly?: boolean;
+	inThread?: boolean;
+}): ReactNode {
 	const { t } = useTranslation();
+	const href = use(OutsideContext);
 	return (
 		<p
 			data-approval-truncated=""
 			className="m-0 flex items-start gap-1.5 text-warn-ink text-xs"
 		>
 			<Icon name="alert" size={13} aria-hidden className="mt-px shrink-0" />
-			<span>{t("ui.approval.truncated")}</span>
+			<span>
+				{t(denyOnly ? "ui.approval.truncated" : "ui.approval.incomplete")}
+				{inThread && href && (
+					<Link
+						to={href}
+						className="ml-1.5 underline underline-offset-2 hover:text-fg"
+					>
+						{t("ui.approval.openThread")}
+					</Link>
+				)}
+			</span>
 		</p>
 	);
 }

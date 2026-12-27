@@ -15,7 +15,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/threads"
 )
 
-// 工具审批在真实的控制面、orbd 与钉住的 omp 上：网页的审批卡（web/src/lib/tool-approval.ts）与 uiprompt.NeedsReview
+// 工具审批在真实的控制面、orbd 与钉住的 omp 上：网页的审批卡（web/src/lib/tool-approval.ts）与 uiprompt 的高风险标记
 // 靠 Core 的英文提示认轻重，这里钉住它的写法；升级 Core 后写法变了，这里先失败。
 
 type approvalReq struct {

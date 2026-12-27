@@ -3,7 +3,7 @@
  * 内容与轻重见 `lib/tool-approval.ts`；完整参数按 `toolCallId` 从对话里取，取不到又被截断的只能拒绝。
  */
 import type { TFunction } from "i18next";
-import { type ReactNode, useMemo, useState } from "react";
+import { type ReactNode, use, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
 	type ApprovalCall,
@@ -24,7 +24,7 @@ import { mcpOrigin } from "../../tool-render/tools/xdev";
 import { isRecord } from "../../tool-render/util";
 import { CardScroll } from "../ui/CardScroll";
 import type { IconName } from "../ui/icons";
-import { ApprovalFooter } from "./ApprovalFooter";
+import { ApprovalFooter, OutsideContext } from "./ApprovalFooter";
 import { Incomplete } from "./ApprovalParams";
 
 const KIND_ICON: Record<ToolApproval["kind"], IconName> = {
@@ -162,6 +162,8 @@ export function ToolApprovalBody({
 	said?: string;
 }): ReactNode {
 	const { t } = useTranslation();
+	const outside = use(OutsideContext) !== null;
+	const blocked = a.truncated && !outside;
 	const [whole, setWhole] = useState(false);
 	const folded = useMemo(
 		() => (a.source ? foldSource(a.source.text) : null),
@@ -223,7 +225,7 @@ export function ToolApprovalBody({
 						</div>
 					)}
 					{detail && <pre className={PRE}>{detail}</pre>}
-					{a.truncated && <Incomplete />}
+					{a.truncated && <Incomplete denyOnly={blocked} inThread />}
 				</div>
 			</CardScroll>
 			<ApprovalFooter
@@ -236,7 +238,7 @@ export function ToolApprovalBody({
 				onApprove={() => answer(a.approve)}
 				onDeny={(said) => answer(a.deny, said)}
 				note={note}
-				blocked={a.truncated}
+				blocked={blocked}
 				onReadAll={unread ? () => setWhole(true) : undefined}
 				more={a.more.map((opt) => {
 					const subject = sessionSubject(opt);

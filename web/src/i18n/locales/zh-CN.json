@@ -1898,6 +1898,9 @@
 			"hidden_one": "还有 {{count}} 行没显示",
 			"hidden_other": "还有 {{count}} 行没显示",
 			"truncated": "内容不完整，只能拒绝。",
+			"incomplete": "内容不完整。",
+			"partial": "没显示全。",
+			"openThread": "打开对话看全文",
 			"session": "本会话都允许",
 			"sessionScope": "本会话里 {{name}} 都不再问。",
 			"title": {

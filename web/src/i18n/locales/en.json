@@ -1898,6 +1898,9 @@
 			"hidden_one": "{{count}} more line",
 			"hidden_other": "{{count}} more lines",
 			"truncated": "The content is incomplete, so you can only deny.",
+			"incomplete": "This isn’t the full content.",
+			"partial": "Not shown in full.",
+			"openThread": "Open the thread to read it all",
 			"session": "Allow for this session",
 			"sessionScope": "{{name}} won’t ask again in this session.",
 			"title": {

@@ -18048,9 +18048,15 @@ type NotificationQuickAnswer struct {
 	// Ask 确定是 agent 用 ask 工具提的问，答案只交给 agent；缺省 = 工具审批、确认、扩展的对话框等，作答可能直接放行动作
 	Ask *bool `json:"ask,omitempty"`
 
+	// High 高风险的审批（危险命令、删除、付款、对外公开等）；照样能作答，界面要标明
+	High *bool `json:"high,omitempty"`
+
 	// Markdown 问题是 agent 用 Markdown 写的提问，可按排版显示；缺省 = 逐字显示（工具审批的命令等）
 	Markdown *bool                     `json:"markdown,omitempty"`
 	Options  []NotificationQuickOption `json:"options"`
+
+	// Partial question 里看不到要批的全部内容（编辑只有文件名、参数没写全或被截断）；照样能作答，界面要写明并能打开对话看全文
+	Partial *bool `json:"partial,omitempty"`
 
 	// Question 完整问题（保留多行；confirm 附上说明）
 	Question string `json:"question"`

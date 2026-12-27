@@ -223,10 +223,6 @@ func (s *Service) UIAnswered(ctx context.Context, threadID, requestID string, re
 	}
 	var p confirmParams
 	_ = json.Unmarshal([]byte(row.Params), &p)
-	if p.Card != nil && (p.Card.cut() || p.Card.Diff != nil && p.Card.Diff.Omitted) {
-		// 卡上看不全、只给拒绝：旧页面或命令行仍答了同意的，不执行
-		state = confirmRejected
-	}
 	now := s.nowMs()
 	if state == confirmApproved && p.Deadline != 0 && now >= p.Deadline {
 		// 过了批准截止（每分钟的检查还没轮到它）：按过期处理，不执行

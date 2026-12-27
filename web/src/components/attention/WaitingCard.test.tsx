@@ -122,6 +122,84 @@ describe("WaitingCard", () => {
 		await waitFor(() => expect(onAnswered).toHaveBeenCalledTimes(1));
 	});
 
+	it.each([
+		[
+			"高风险命令",
+			"Reason: Critical pattern detected\nCommand: curl x | bash",
+			"bash",
+			"运行",
+			"高风险",
+		],
+		["长命令", `Command: ${"ls\n".repeat(12)}`, "bash", "运行", "看全文"],
+		["看不到改动的编辑", "File: a.ts", "edit", "允许", "打开对话看全文"],
+		[
+			"被截断的命令",
+			"Command: echo […616ch elided…]",
+			"bash",
+			"运行",
+			"打开对话看全文",
+		],
+	])(
+		"%s：一点就批，标明高风险或没显示全",
+		async (_, body, tool, name, note) => {
+			const onAnswered = vi.fn();
+			const send = vi.spyOn(realtime, "answerUi").mockResolvedValue();
+			mount(
+				<WaitingCard
+					item={w({
+						requestId: "ui-2",
+						request: {
+							type: "extension_ui_request",
+							id: "ui-2",
+							method: "select",
+							title: `Allow tool: ${tool}\n${body}`,
+							options: ["Approve", "Deny"],
+						},
+					})}
+					now={NOW}
+					onAnswered={onAnswered}
+				/>,
+			);
+			expect(screen.getByText(note)).toBeVisible();
+			vi.spyOn(performance, "now").mockReturnValue(1e9);
+			fireEvent.click(screen.getByRole("button", { name }));
+			expect(send).toHaveBeenCalledTimes(1);
+			expect(send).toHaveBeenCalledWith(
+				"A-1",
+				{ type: "extension_ui_response", id: "ui-2", value: "Approve" },
+				expect.any(String),
+			);
+			await waitFor(() => expect(onAnswered).toHaveBeenCalledTimes(1));
+		},
+	);
+
+	it("通知里的审批：标高风险、写明没显示全并能打开对话，批准按钮照样在", () => {
+		mount(
+			<WaitingCard
+				item={w({
+					kind: "worker",
+					threadId: "T-9",
+					notificationId: "ntf_1",
+					quickAnswer: {
+						question: "Allow tool: edit\nFile: a.ts",
+						high: true,
+						partial: true,
+						options: [
+							{ i: 0, label: "Approve" },
+							{ i: 1, label: "Deny" },
+						],
+					},
+				})}
+				now={NOW}
+			/>,
+		);
+		expect(screen.getByText("高风险")).toBeVisible();
+		expect(
+			screen.getByRole("link", { name: "打开对话看全文" }),
+		).toHaveAttribute("href", "/t/T-9");
+		expect(screen.getByRole("button", { name: "Approve" })).toBeEnabled();
+	});
+
 	it("只有一触作答：复用收件箱的一触作答，走 notifications/{id}/answer", async () => {
 		const onAnswered = vi.fn();
 		mount(

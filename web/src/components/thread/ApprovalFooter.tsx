@@ -7,10 +7,14 @@
  *   连点两下、顺手去点「拒绝」都不会批准。焦点落在「返回」；
  * - 范围更大的选项（以后都不问）一律再确认一次；
  * - 没有快捷键：数字键与输入框里的回车不会批准任何东西。
+ *
+ * 对话以外（{@link OutsideContext}：收件箱、Bot 侧栏）一点就批：高风险不要第二下，长内容不要求先看全文，只标明（主人定的）。
  */
 import {
+	createContext,
 	type KeyboardEvent,
 	type ReactNode,
+	use,
 	useEffect,
 	useLayoutEffect,
 	useRef,
@@ -22,6 +26,9 @@ import { Badge } from "../ui/data";
 import { Button, TextInput } from "../ui/primitives";
 
 export const ARM_MS = 450;
+
+/** 审批卡画在对话以外时，那条对话的地址；在对话里为 null。 */
+export const OutsideContext = createContext<string | null>(null);
 
 /** 高风险与「无法判断」的标签；其余两级不标。 */
 export function LevelBadge({ level }: { level: ApprovalLevel }): ReactNode {
@@ -86,12 +93,14 @@ export function ApprovalFooter({
 	more?: ApprovalMore[];
 	/** 不能批准：只留拒绝 */
 	blocked?: boolean;
-	/** 内容还没看全：「看全文」占着批准的位置 */
+	/** 内容还没看全：「看全文」占着批准的位置（对话以外两个都在） */
 	onReadAll?: () => void;
 	disabled?: boolean;
 	className?: string;
 }): ReactNode {
 	const { t } = useTranslation();
+	const outside = use(OutsideContext) !== null;
+	const twice = level === "high" && !outside;
 	const [step, setStep] = useState<Step>(said ? "note" : "ask");
 	const [text, setText] = useState(said ?? "");
 	const armed = useRef(0);
@@ -231,7 +240,7 @@ export function ApprovalFooter({
 						)}
 						{/* 放不下时这一组整个换到下一行，批准仍在右边 */}
 						<div className="ml-auto flex items-center gap-2">
-							{!blocked && !onReadAll && only && (
+							{!blocked && (!onReadAll || outside) && only && (
 								<Button
 									variant="ghost"
 									className={big}
@@ -243,9 +252,10 @@ export function ApprovalFooter({
 									{more.length > 1 ? t("ui.approval.more") : only.label}
 								</Button>
 							)}
-							{blocked ? null : onReadAll ? (
+							{!blocked && onReadAll && (
 								<Button
 									key="read"
+									variant={outside ? "ghost" : "secondary"}
 									className={big}
 									onClick={() => {
 										// 批准接着出现在同一处：焦点先移开，再按一次回车不会变成批准
@@ -255,7 +265,8 @@ export function ApprovalFooter({
 								>
 									{t("ui.approval.readAll")}
 								</Button>
-							) : (
+							)}
+							{!blocked && (!onReadAll || outside) && (
 								<Button
 									key="approve"
 									variant={
@@ -268,11 +279,9 @@ export function ApprovalFooter({
 									data-approval="approve"
 									className={big}
 									disabled={disabled}
-									onClick={press(
-										level === "high" ? () => setStep("sure") : onApprove,
-									)}
+									onClick={press(twice ? () => setStep("sure") : onApprove)}
 								>
-									{level === "high"
+									{twice
 										? t("ui.approval.ellipsis", { action: approve })
 										: approve}
 								</Button>
