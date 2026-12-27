@@ -36,13 +36,16 @@ const grow = (page: Page, above: number, below: number) =>
 		[above, below] as const,
 	);
 
-/** 总高与位置连着 20 帧不变：行都量过了，滚动也停了（滚动没停时虚拟列表不补偿上方的行） */
+/** 总高与位置连着 300ms 不变：行都量过了，滚动也停了（停下 150ms 后虚拟列表才重新补偿上方的行） */
 const settled = (page: Page) =>
 	scroller(page).evaluate(async (el) => {
-		for (let same = 0, seen = ""; same < 20; ) {
+		for (
+			let since = performance.now(), seen = "";
+			performance.now() - since < 300;
+		) {
 			await new Promise((done) => requestAnimationFrame(done));
 			const now = `${el.scrollHeight} ${el.scrollTop}`;
-			same = now === seen ? same + 1 : 0;
+			if (now !== seen) since = performance.now();
 			seen = now;
 		}
 	});
