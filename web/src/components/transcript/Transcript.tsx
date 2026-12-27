@@ -164,6 +164,12 @@ import {
 	railTurns,
 	withOutline,
 } from "./turn-rail";
+import {
+	HoldRowContext,
+	type TurnTail,
+	TurnTailContext,
+	turnTails,
+} from "./turn-tail";
 import { UserText } from "./UserText";
 
 /** 滚轮 / 键盘 / 触摸之后多久内的滚动算作用户在翻动（含平滑滚动的余程）。 */
@@ -338,6 +344,9 @@ const NO_RETRIES: RetryView = {
 	recovered: new Set(),
 };
 
+/** 没有宿主要用回合末尾，或这里不放（主线气泡、Rewind 预览、只读页）。 */
+const NO_TAILS: ReadonlyMap<number, TurnTail> = new Map();
+
 const MERGED_ERROR: JsonRecord = { role: "assistant", content: [] };
 
 const EMPTY_LIVE_TOOLS: Record<
@@ -351,9 +360,12 @@ function ItemView({
 	turnStart,
 	latest,
 	retry,
+	tail,
 }: {
 	item: BubbleRow;
 	turn?: TurnUsage;
+	/** 这一行是某一轮的末尾（见 `turn-tail.ts`）。 */
+	tail?: TurnTail;
 	turnStart: boolean;
 	/** 线程里最新的已结束回合（只给它的脚注行）。 */
 	latest?: LatestTurn;
@@ -394,6 +406,7 @@ function ItemView({
 					reacts={item.reacts}
 					latest={latest}
 					retry={retry}
+					tail={tail}
 				/>
 			);
 		case "tool":
@@ -1485,6 +1498,20 @@ export const Transcript = memo(function Transcript({
 		retries.merged,
 		toolResults,
 	]);
+	const hasTail = useContext(TurnTailContext) !== null;
+	const tails = useMemo(
+		() =>
+			!hasTail || mainline || rewinding || readOnly
+				? NO_TAILS
+				: turnTails(
+						rows,
+						turns.footers,
+						openTurn,
+						(row) => isUserRow(row) || isTurnBreak(row),
+						cachedTurnUsage,
+					),
+		[hasTail, mainline, rewinding, readOnly, rows, turns.footers, openTurn],
+	);
 	const sessionModel = useThread(threadId, (s) => s.state?.model);
 	const sessionThinking = useThread(threadId, (s) => s.state?.thinkingLevel);
 	// 回合已开始、agent 还没有任何输出（最后一个回合边界之后没有 agent 行）：末尾先画回合头 + 跃动的三点，
@@ -2315,6 +2342,15 @@ export const Transcript = memo(function Transcript({
 		resetSelection();
 		jumpToEnd("snap");
 	}, [intentKey, resetSelection, jumpToEnd]);
+	// 刚展开收起过、没再滚动就发了消息：不再按住那一行，跟到自己刚发的这条
+	const lastSent = useMemo(() => {
+		const row = rows.findLast(isOwnerRow);
+		return row && rowKeyOf(row);
+	}, [rows]);
+	useLayoutEffect(() => {
+		if (lastSent !== undefined && foldAnchor.current && !foldAnchor.current.row)
+			jumpToEnd("snap");
+	}, [lastSent, jumpToEnd]);
 	const itemsRef = useRef(items);
 	itemsRef.current = items;
 	const rowsRef = useRef(rows);
@@ -2702,6 +2738,7 @@ export const Transcript = memo(function Transcript({
 										}
 										latest={latest?.index === v.index ? latest : undefined}
 										retry={retries.lines.get(v.index)}
+										tail={tails.get(v.index)}
 									/>
 								</RowRevealedContext.Provider>
 							)
@@ -2764,6 +2801,7 @@ export const Transcript = memo(function Transcript({
 		shutFold,
 		holdFold,
 		latest,
+		tails,
 		retries.lines,
 		runs,
 		pendingPrompts,
@@ -2826,7 +2864,9 @@ export const Transcript = memo(function Transcript({
 							<EnterArmedContext.Provider value={armed}>
 								<BubbleModeContext.Provider value={mainline}>
 									<LiveLatestContext.Provider value={liveLatest}>
-										{rendered}
+										<HoldRowContext.Provider value={holdFold}>
+											{rendered}
+										</HoldRowContext.Provider>
 									</LiveLatestContext.Provider>
 								</BubbleModeContext.Provider>
 							</EnterArmedContext.Provider>

@@ -286,11 +286,6 @@ export default function BrowserProxiesGroup(): ReactNode {
 			{proxies.isSuccess && list.length === 0 && (
 				<EmptyPanel>{t("browserProfiles.proxy.emptyTitle")}</EmptyPanel>
 			)}
-			{proxies.isSuccess && (
-				<p className="px-1.5 text-faint text-sm">
-					{t("browserProfiles.proxy.hint")}
-				</p>
-			)}
 			{(editing === "new" || edited) && (
 				<ProxyEditDialog
 					key={editing}

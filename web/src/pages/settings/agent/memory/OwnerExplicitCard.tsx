@@ -14,10 +14,7 @@ import {
 	useOwnerMemoryExplicit,
 	useUpdateOwnerMemoryExplicit,
 } from "../../../../api/owner-memory-queries";
-import {
-	EmptyPanel,
-	GroupNote,
-} from "../../../../components/settings/agent-config-ui";
+import { EmptyPanel } from "../../../../components/settings/agent-config-ui";
 import { ConfirmButton } from "../../../../components/share/ConfirmButton";
 import { Badge } from "../../../../components/ui/data";
 import { Button } from "../../../../components/ui/primitives";
@@ -44,6 +41,7 @@ export function OwnerExplicitCard(): ReactNode {
 		<Group
 			id="owner-explicit"
 			title={t("memoryPage.owner.explicit.title")}
+			tip={t("memoryPage.owner.explicit.hint")}
 			meta={
 				pending > 0
 					? t("memoryPage.owner.explicit.pendingCount", { n: pending })
@@ -70,7 +68,6 @@ export function OwnerExplicitCard(): ReactNode {
 					))}
 				</GroupList>
 			)}
-			<GroupNote>{t("memoryPage.owner.explicit.hint")}</GroupNote>
 		</Group>
 	);
 }

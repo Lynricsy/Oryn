@@ -503,7 +503,7 @@ describe("项目设置：Agent", () => {
 		).toBeInTheDocument();
 		expect(await scope.findByText("rules")).toBeInTheDocument();
 		expect(scope.queryByText("AGENTS.md")).toBeNull();
-		fireEvent.click(scope.getByText("mcp.json"));
+		// 不用点：默认打开第一个文件
 		const editor = await scope.findByLabelText("editor:mcp.json");
 		expect(editor).toHaveValue("{}\n");
 		fireEvent.change(editor, {

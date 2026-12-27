@@ -1,9 +1,12 @@
 /**
  * 房间页（M46）的纯函数：时间线的作者分组、`@` 补全的令牌、草稿点到了谁、白板待办、消息里的链接、新建房间的自动名、确认卡状态。
  */
+
 import type { RoomMessage } from "../../api/room-queries";
 import { FILE_ID_RE } from "../../lib/attachments";
 import { classifyTarget } from "../../lib/embed-target";
+import { type SoloMedia, soloMediaOf } from "../../lib/solo-media";
+import type { BubbleRun } from "../transcript/bubble-rows";
 
 /** 卡片帖的状态（同确认卡）；不认识的值按中性显示原文。 */
 export const CARD_STATES = [
@@ -29,20 +32,54 @@ function authorKey(m: RoomMessage): string {
 	return m.authorKind === "bot" ? `bot:${m.botId ?? ""}` : m.authorKind;
 }
 
-/** 时间线的一行：`head` = 作者切换（画头像与名字），`gap` = 与上一行的间距（同作者 6px，换作者 12px）。 */
+/** 时间线的一行。 */
 export interface TimelineRow {
 	msg: RoomMessage;
+	/** 换了作者：画头像与名字 */
 	head: boolean;
-	gap: 0 | 6 | 12;
+	/** 与上一行的间距（同 Bot 主线的气泡）：同作者的气泡紧挨着，卡片与单个媒体隔开一点，换作者再远些 */
+	gap: 0 | 3 | 10 | 18;
+	/** 气泡在同作者连发里的位置，串内相接的角收小；卡片与单个媒体自成一块，系统行没有 */
+	run: BubbleRun | undefined;
+	/** 正文只有一个媒体或文件：不套气泡 */
+	media: SoloMedia | null;
 }
 
 export function timelineRows(messages: readonly RoomMessage[]): TimelineRow[] {
-	let prev: string | undefined;
-	return messages.map((msg, i) => {
-		const key = authorKey(msg);
-		const head = key !== prev;
-		prev = key;
-		return { msg, head, gap: i === 0 ? 0 : head ? 12 : 6 };
+	const rows = messages.map((msg) => {
+		const media =
+			msg.authorKind === "bot" && msg.kind === "text"
+				? soloMediaOf(msg.text)
+				: null;
+		return {
+			msg,
+			media,
+			key: authorKey(msg),
+			bubble: msg.authorKind !== "system" && msg.kind === "text" && !media,
+		};
+	});
+	return rows.map(({ msg, media, key, bubble }, i) => {
+		const prev = rows[i - 1];
+		const next = rows[i + 1];
+		const head = prev?.key !== key;
+		const up = !head && bubble && prev?.bubble === true;
+		const down = bubble && next?.key === key && next.bubble;
+		return {
+			msg,
+			media,
+			head,
+			gap: !prev ? 0 : head ? 18 : up ? 3 : 10,
+			run:
+				msg.authorKind === "system"
+					? undefined
+					: up
+						? down
+							? "middle"
+							: "last"
+						: down
+							? "first"
+							: "single",
+		};
 	});
 }
 

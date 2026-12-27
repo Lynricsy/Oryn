@@ -79,13 +79,13 @@
 | `inbox.by-project` | 收件箱（按项目） | 页头「按项目」 | 页面 |
 | `inbox.bottom` | 收件箱滚到底 | 收件箱往下滚 | 页面 |
 | `stats.usage` | 统计 · 用量 | 更多 → 统计 | 页面 |
-| `stats.usage.tables` | 用量：按模型 / 项目表 | 用量页往下滚 | 页面 |
-| `stats.usage.tables-bottom` | 用量：线程 / 用途 / 工具表（页底） | 用量页滚到底 | 页面 |
-| `stats.usage.range-menu` | 范围菜单（窄屏） | 工具行「近 30 天」 | 菜单（仅手机；宽屏是分段按钮） |
-| `stats.usage.custom-range` | 自定义范围对话框 | 范围「自定义…」 | 弹窗 |
-| `stats.usage.export` | 导出菜单 | 工具行「导出」 | 菜单 |
+| `stats.usage.tables` | 用量：明细 | 用量页往下滚 | 页面 |
+| `stats.usage.tables-bottom` | 用量：线程、活动、按小时（页底） | 用量页滚到底 | 页面 |
+| `stats.usage.filter-menu` | 筛选与导出菜单（窄屏） | 工具行的漏斗 | 菜单（仅手机；宽屏各有按钮） |
+| `stats.usage.custom-range` | 自定义范围对话框 | 工具行的日历 →「自定义…」 | 弹窗 |
+| `stats.usage.export` | 导出菜单 | 工具行「导出」 | 菜单（仅宽屏） |
 | `stats.usage.budget` | 设置预算对话框 | 预算卡「设置预算」 | 弹窗 |
-| `stats.usage.tooltip` | 主图浮层 | 点主图某根柱子 | 提示 |
+| `stats.usage.tooltip` | 主图选中一天的读数 | 点主图某根柱子 | 页面 |
 | `stats.orbs` | 统计 · Orb | 统计页「Orb」标签 | 页面 |
 | `stats.orbs.list` | Orb 列表 | Orb 页往下滚 | 页面 |
 | `stats.orbs.drawer` | Orb 详情抽屉 | Orb 列表点某行 | 抽屉 |
