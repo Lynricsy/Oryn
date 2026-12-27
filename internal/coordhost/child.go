@@ -34,7 +34,7 @@ const (
 // ReadOnlyDirs / ReadOnlyFiles 是协调宿主沙箱里只读可见的系统路径（docs/protocol.md「M9」的 P2 视图）。
 var (
 	ReadOnlyDirs = []string{
-		"/usr/lib", "/usr/lib64", "/lib", "/lib64", "/usr/share/zoneinfo", "/proc",
+		"/usr/lib", "/usr/lib64", "/lib", "/lib64", "/usr/share/zoneinfo", "/usr/share/fonts", "/proc",
 		"/sys/devices/system/cpu", "/sys/fs/cgroup",
 	}
 	ReadOnlyFiles = []string{
