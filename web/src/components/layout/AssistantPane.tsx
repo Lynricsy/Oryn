@@ -10,8 +10,7 @@
  * （同线程分区子线程树的引导线，不设分组标题；没有主线行时平铺），行复用线程分区的 `ThreadRow`（不带子线程树）；
  * 活的全显示、其余最多 3 条，末尾分支「再显示 N 个」；没有 worker 时整组不渲染。这棵树是 `#bot-workers`
  * （带名字的 `<section>`、`data-testid="bot-workers"`），`revealBotWorkers(botId)` 让它滚进侧栏可视区（不在助手分区或当前 Bot 不是它时
- * 先导航到该 Bot 的主线页）。再下是「助手的电脑」（M19；M44 起按 Bot：主 Bot 是 `/assistant/computer`，专职 Bot 是
- * `/assistant/b/<id>/computer`），电脑绑定为 `none` 时不显示（绑定还没读到时只给主 Bot 显示）。
+ * 先导航到该 Bot 的主线页）。再下是「助手的电脑」（M19；M44 起按 Bot；开在主线的右侧栏里），电脑绑定为 `none` 时不显示（绑定还没读到时只给主 Bot 显示）。
  * 再下是「新对话」（带当前 Bot 的 `botId`；协调宿主不可用时禁用，下面一条警告）；
  * 会话行 = 状态图标 + 标题卡图标（有则显示）+ 标题 + 未读点或相对时间，悬停 / 聚焦时行尾出现归档按钮；末尾折叠组「已归档」展开才拉取。
  * 链接的 textContent 只等于标题（时间走 `data-time` 伪元素）。主线不在对话列表里。
@@ -775,13 +774,13 @@ export const AssistantPane = memo(function AssistantPane({
 					scroller={scroller}
 				/>
 				{hasComputer && (
-					<NavLink
+					<Link
 						to={botComputerPath(botId)}
 						onPointerEnter={() => preloadRouteForPath(botComputerPath(botId))}
 						onFocus={() => preloadRouteForPath(botComputerPath(botId))}
 						onClick={closeOnCompact}
 						data-testid="assistant-computer-row"
-						className={NAV_ROW}
+						className={NAV_ROW({ isActive: false })}
 					>
 						<span className="grid h-[22px] w-[22px] shrink-0 place-items-center">
 							<Icon
@@ -794,7 +793,7 @@ export const AssistantPane = memo(function AssistantPane({
 						<span className="min-w-0 flex-1 truncate">
 							{t("assistantPane.computer")}
 						</span>
-					</NavLink>
+					</Link>
 				)}
 				<button
 					type="button"

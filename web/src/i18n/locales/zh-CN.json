@@ -8809,7 +8809,9 @@
 				"code": "输入验证码",
 				"check": "完成人工验证",
 				"other": "操作"
-			}
+			},
+			"idle": "没人在操作",
+			"userPaused": "Agent 的浏览器操作已暂停"
 		},
 		"stage": "远端桌面",
 		"stageHint": "按 Enter 开始操作桌面；操作中单独按一下 Ctrl+Alt 交还键盘",
@@ -12477,20 +12479,15 @@
 			"sent": "已发给{{name}}，它学完会请你确认技能草稿",
 			"discarded": "已丢弃这段演示"
 		},
-		"noneHintShared": "这个 Bot 用共享电脑：和其它选了共享的 Bot 共用一台 orb。第一次用到时会自动创建，也可以现在启动。",
 		"unusedTitle": "这个 Bot 不用电脑",
-		"unusedHint": "它的对话里没有电脑工具。要让它用电脑，到 Bot 设置里改成共享或它自己的电脑。",
 		"goneTitle": "绑定的电脑已不在",
-		"goneHint": "这个 Bot 绑定的独立电脑已经删除，不会自动重建。到 Bot 设置里重新给它一台，或改成共享。",
 		"openSettings": "Bot 设置",
 		"binding": "绑定",
-		"noneTitle": "助手还没有电脑",
-		"noneHint": "这是一台属于全局助手的 orb，主线与所有对话共用。助手在里面跑命令、处理文件、用浏览器；空闲时自动冻结，用到时唤醒。助手第一次用到时会自动创建，也可以现在启动。",
+		"noneTitle": "还没有电脑",
 		"start": "启动",
 		"starting": "启动中…",
 		"more": "更多操作",
 		"copyId": "复制 orb ID",
-		"since": "{{when}}进入此状态",
 		"timeline": "最近 24 小时",
 		"details": "详情",
 		"created": "创建于",
@@ -12503,7 +12500,6 @@
 		"tools": "电脑工具",
 		"toolsReady": "已就绪",
 		"toolsWaiting": "等待首次唤醒",
-		"toolsPending": "电脑里的工具还没就绪：第一次唤醒后，助手从下一轮起就能用它们。",
 		"wake": "唤醒",
 		"pause": "暂停",
 		"reset": "重置",
@@ -12527,7 +12523,12 @@
 			"desktop": "桌面",
 			"files": "文件"
 		},
-		"resetTitleOwn": "重置「{{name}}」的电脑？"
+		"resetTitleOwn": "重置「{{name}}」的电脑？",
+		"changeBinding": "更换",
+		"frozenSince": "{{when}}冻结",
+		"stoppedSince": "{{when}}停机",
+		"enlarge": "放大",
+		"shrink": "收回"
 	},
 	"markdownTable": {
 		"copyCsv": "复制为 CSV",
