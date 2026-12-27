@@ -2,7 +2,7 @@
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useCharacterPack } from "../../api/character-queries";
-import { characterOf } from "./builtin";
+import { BUILTIN_IDS, characterOf } from "./builtin";
 import type { Character } from "./format";
 
 /** 角色库里的角色（自己做的）的 id。 */
@@ -18,7 +18,8 @@ export function useCharacterName(id: string | undefined): string | undefined {
 	const library = id !== undefined && isLibraryId(id);
 	const pack = useCharacterPack(id ?? "", library).data;
 	if (library) return pack?.name;
-	return id !== undefined && characterOf(id) ? t(`character.${id}`) : undefined;
+	const builtin = BUILTIN_IDS.find((k) => k === id);
+	return builtin && t(`character.${builtin}`);
 }
 
 export function WithCharacter({
