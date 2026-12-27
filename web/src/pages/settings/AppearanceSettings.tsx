@@ -196,7 +196,6 @@ function WallpaperRow() {
 			id="wallpaper"
 			icon="image"
 			title={t("appearance.wallpaper")}
-			meta={t("appearance.wallpaperHint")}
 			trailing={
 				image && (
 					<>
@@ -386,7 +385,7 @@ function DisplayGroup() {
 					id="text-scale"
 					icon="textT"
 					title={t("appearance.textScale")}
-					meta={t("appearance.textScaleHint")}
+					tip={t("appearance.textScaleHint")}
 					trailing={
 						<Segmented
 							label={t("appearance.textScale")}
@@ -403,7 +402,6 @@ function DisplayGroup() {
 					id="conv-width"
 					icon="maximize"
 					title={t("appearance.convWidth")}
-					meta={t("appearance.convWidthHint")}
 					trailing={
 						<Segmented
 							label={t("appearance.convWidth")}
@@ -420,7 +418,6 @@ function DisplayGroup() {
 					id="motion"
 					icon="bolt"
 					title={t("appearance.motion")}
-					meta={t("appearance.motionHint")}
 					trailing={
 						<Segmented
 							label={t("appearance.motion")}
@@ -434,7 +431,6 @@ function DisplayGroup() {
 					id="transparency"
 					icon="stack"
 					title={t("appearance.transparency")}
-					meta={t("appearance.transparencyHint")}
 					trailing={
 						<Segmented
 							label={t("appearance.transparency")}
@@ -468,7 +464,7 @@ function LanguageGroup() {
 					id="language"
 					icon="globe"
 					title={t("language.title")}
-					meta={t("language.hint")}
+					tip={t("language.hint")}
 					trailing={
 						<Segmented
 							label={t("language.title")}
@@ -505,7 +501,7 @@ function LayoutGroup() {
 					id="reset-layout"
 					icon="sidebar"
 					title={t("appearance.resetLayout")}
-					meta={t("appearance.resetLayoutHint")}
+					tip={t("appearance.resetLayoutHint")}
 					trailing={
 						<>
 							{done && (

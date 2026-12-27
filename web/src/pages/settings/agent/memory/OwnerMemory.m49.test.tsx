@@ -61,8 +61,8 @@ describe("整理记录", () => {
 		expect(change("omc_09")).toHaveTextContent("新建主题「工作习惯」");
 		expect(within(change("omc_09")).getByText("撤销")).toBeInTheDocument();
 		expect(change("omc_08")).toHaveTextContent("保留没有可撤的");
-		expect(change("omc_04")).toHaveTextContent("删掉的原文回不来");
-		expect(change("omc_03")).toHaveTextContent("这是一次撤销，不能再撤");
+		expect(change("omc_04")).toHaveTextContent("原文已删，找不回来");
+		expect(change("omc_03")).toHaveTextContent("不能再撤");
 		expect(change("omc_02")).toHaveTextContent("已撤销");
 		expect(within(change("omc_06")).getByText("固定刷新前的版本")).toBeTruthy();
 	});
