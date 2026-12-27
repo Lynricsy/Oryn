@@ -76,9 +76,12 @@ export default function RunReview({
 	compare,
 	openFile,
 	title,
+	initialFile,
 }: {
 	threadId: string;
 	review: RunReviewSel;
+	/** 打开时先看哪个文件（路径同 `review.run.files`） */
+	initialFile?: string;
 	/** 不是某一轮时的标题；缺省「本轮改动」加时间 */
 	title?: string;
 	/** 关掉回看，回到相对基线的改动列表；不给时不显示返回钮（弹层自带关闭） */
@@ -104,7 +107,7 @@ export default function RunReview({
 		RUN_REVIEW_SPLIT_WIDTH,
 		RUN_REVIEW_SPLIT_WIDTH,
 	);
-	const [picked, setPicked] = useState<string | null>(null);
+	const [picked, setPicked] = useState<string | null>(initialFile ?? null);
 	// 分栏时默认第一个文件；窄屏只有一个文件时也直接显示，不必先点列表
 	const single = run.files.length === 1;
 	const file =

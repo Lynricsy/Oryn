@@ -4679,9 +4679,16 @@ export class MockServer {
 	}
 
 	private upsertThread(input: Thread) {
-		// 同 orynd：离开 working 即清空活动
-		const t = settleActivity(input);
-		const prev = this.threads.get(t.id)?.state;
+		const was = this.threads.get(input.id);
+		// 同 orynd：离开 working 即清空活动，状态一变就记下时刻
+		const t = settleActivity(
+			was &&
+				was.state !== input.state &&
+				was.stateChangedAt === input.stateChangedAt
+				? { ...input, stateChangedAt: Date.now() }
+				: input,
+		);
+		const prev = was?.state;
 		this.threads.set(t.id, t);
 		this.broadcast({
 			type: "index.patch",
