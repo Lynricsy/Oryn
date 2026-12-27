@@ -22,7 +22,8 @@ export function TerminalNotice({
 	const how =
 		entry.status === "lost"
 			? "lost"
-			: code === undefined
+			: // 137 = 被 SIGKILL 结束（内存不够时也是它）
+				code === undefined || code === 137
 				? "killed"
 				: code === 0
 					? "ended"
@@ -37,7 +38,7 @@ export function TerminalNotice({
 				<p className="m-0 truncate font-medium text-fg text-sm" title={name}>
 					{t(`terminal.${how}`, { name })}
 				</p>
-				{how === "exited" && (
+				{entry.status === "exited" && Boolean(code) && (
 					<p className="m-0 text-muted text-xs tabular-nums">
 						{t("terminal.exitCode", { code })}
 					</p>

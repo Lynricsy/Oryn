@@ -45,7 +45,8 @@ describe("TerminalNotice", () => {
 	it.each([
 		[undefined, "zsh 被强制结束"],
 		[0, "zsh 结束了"],
-		[137, "zsh 出错退出退出码 137"],
+		[1, "zsh 出错退出退出码 1"],
+		[137, "zsh 被强制结束退出码 137"],
 	])("进程自己退出（%s）：说清怎么结束的", (exitCode, text) => {
 		const e = entry("exited");
 		render(
