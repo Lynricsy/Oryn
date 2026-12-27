@@ -7,8 +7,8 @@
 import type { ReactNode } from "react";
 import { useBotIdentity } from "../../api/identity-queries";
 import { PRIMARY_BOT_ID } from "../../lib/bots";
-import { characterOf } from "../character/builtin";
 import { CharacterStage } from "../character/CharacterStage";
+import { mayHaveCharacter } from "../character/LibraryCharacter";
 import { AssistantAvatar } from "../ui/IdentityAvatar";
 
 export type Mood = "idle" | "run" | "wait" | "err";
@@ -109,7 +109,7 @@ function Portrait({
 			)}
 		</span>
 	);
-	if (!avatar.avatarCharacter || !characterOf(avatar.avatarCharacter))
+	if (!avatar.avatarCharacter || !mayHaveCharacter(avatar.avatarCharacter))
 		return portrait;
 	return (
 		<span className="rail-figure">

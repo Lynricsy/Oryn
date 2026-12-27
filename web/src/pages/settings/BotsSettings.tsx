@@ -380,6 +380,9 @@ function CreateBotDialog({ onClose }: { onClose: () => void }): ReactNode {
 				</FormField>
 				<AvatarEditor
 					characters
+					onCharacterGone={(id) =>
+						setAvatar((a) => (a.avatarCharacter === id ? {} : a))
+					}
 					value={avatar}
 					busy={busy}
 					resetLabel={t("appearance.avatarReset")}

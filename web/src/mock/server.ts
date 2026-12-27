@@ -50,6 +50,7 @@ import { MockBotImport } from "./bot-import";
 import { MockBotMemory } from "./bot-memory";
 import { MockBots, type ReachGlobals } from "./bots";
 import { MockBoxes } from "./boxes";
+import { MockCharacters } from "./characters";
 import { MockChatSecrets } from "./chat-secrets";
 import { MockComposer } from "./composer";
 import { MockConfigCopies } from "./config-copies";
@@ -1144,7 +1145,7 @@ export class MockServer {
 		broadcast: (msg) => this.broadcast(msg),
 	});
 	/** 多 Bot（M44）：主 Bot 的身份、备忘与技能就是全局助手那一份。 */
-	readonly bots = new MockBots({
+	readonly bots: MockBots = new MockBots({
 		threads: this.threads,
 		addThread: (t) => this.addThread(t),
 		upsertThread: (t) => this.upsertThread(t),
@@ -1153,7 +1154,20 @@ export class MockServer {
 		setPrimaryIdentity: (v) => {
 			this.assistantIdentity = v;
 		},
-		validIdentity: botIdentity,
+		validIdentity: (b) => {
+			const v = botIdentity(b);
+			const id = "error" in v ? undefined : v.identity.avatarCharacter;
+			if ("error" in v || !id?.startsWith("chr_")) return v;
+			const look = this.characters.wearable(id);
+			return look
+				? { identity: { ...v.identity, ...look } }
+				: {
+						error: json(
+							{ code: "character_gone", message: "没有这个角色，或已删除" },
+							400,
+						),
+					};
+		},
 		primaryNotes: () => this.assistant.notes,
 		setPrimaryNotes: (v) => {
 			this.assistant.notes = v;
@@ -1214,7 +1228,9 @@ export class MockServer {
 			save: (threadId, name, size) =>
 				this.library.putDemo(threadId, name, size),
 		},
-	});
+	}); /** 角色库：自己做的会动的角色。 */
+	readonly characters: MockCharacters = new MockCharacters(this.bots);
+
 	/** Bot 模板与导入导出（M47）：Bot 的增改经 `MockBots`，例程经定时的 `POST schedules`。 */
 	readonly botImport = new MockBotImport({
 		activeBots: () => this.bots.activeBots(),
@@ -2579,6 +2595,8 @@ export class MockServer {
 		if (botMemoryRes) return botMemoryRes;
 		const botsRes = await this.bots.handle(req, p, m);
 		if (botsRes) return botsRes;
+		const charactersRes = this.characters.handle(p, m, url.searchParams);
+		if (charactersRes) return charactersRes;
 		const composerRes = await this.composer.handle(req, p, m);
 		if (composerRes) return composerRes;
 		const roomsRes = await this.rooms.handle(req, p, m);

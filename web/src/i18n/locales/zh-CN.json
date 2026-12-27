@@ -5,7 +5,17 @@
 		"owl": "猫头鹰",
 		"snowowl": "雪鸮",
 		"cat": "橘猫",
-		"blackcat": "黑猫"
+		"blackcat": "黑猫",
+		"versions": "以前的样子",
+		"version": "第 {{n}} 版",
+		"delete": "删除",
+		"deleted": "已删除「{{name}}」",
+		"undo": "撤销",
+		"recentlyDeleted": "最近删除",
+		"restore": "恢复",
+		"changeFailed": "没有改成，请再试一次",
+		"daysLeft_one": "剩 {{count}} 天",
+		"daysLeft_other": "剩 {{count}} 天"
 	},
 	"glyphPicker": {
 		"icons": "图标",
@@ -3284,6 +3294,7 @@
 			"unknown": "操作没有完成，请重试"
 		},
 		"withDetail": "{{text}}（原始信息：{{detail}}）",
+		"character_gone": "选着的角色已经被删除，换一个头像就能保存。填好的内容还在。",
 		"orb_not_ready": "运行环境还没准备好，请稍后再试",
 		"orbd_unreachable": "连不上运行环境，请稍后重试",
 		"no_orb": "这条线程现在没有可用的运行环境",
