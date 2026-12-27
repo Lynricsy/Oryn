@@ -480,7 +480,7 @@ func (s *Service) threadGates(ctx context.Context, orbID string) (egress.ThreadG
 		return tg, fmt.Errorf("读取 orb %s：%w", orbID, err)
 	}
 	if orb.CheckOnly {
-		tg.ReadOnly = true
+		tg.CheckOnly = true
 		return tg, nil
 	}
 	tid, err := s.workThread(ctx, orbID)

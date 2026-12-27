@@ -435,7 +435,7 @@ func (s *Server) refuseCheckOrb(w http.ResponseWriter, r *http.Request, orbID st
 		return true
 	}
 	if o.CheckOnly {
-		WriteError(w, http.StatusForbidden, orbs.CodeCheckReadOnly, "files of a check environment cannot be opened directly")
+		WriteError(w, http.StatusForbidden, orbs.CodeCheckRestricted, "files of a check environment cannot be opened directly")
 	}
 	return o.CheckOnly
 }
