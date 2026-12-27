@@ -255,7 +255,7 @@ func (s *Service) telegramNeedsThread(ctx context.Context, n db.Notification) st
 	if !ok {
 		return ""
 	}
-	if same, err := s.unclear(ctx, n, c); err != nil {
+	if same, err := s.unclear(ctx, n, c, maxTelegramText*3/4); err != nil {
 		slog.Warn("notify: 读取同时等待的请求失败", "notification", n.ID, "err", err)
 		return "needPick"
 	} else if same {

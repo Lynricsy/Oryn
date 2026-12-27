@@ -727,9 +727,10 @@ type orynCard struct {
 		Kind   string `json:"kind"`
 		Reason string `json:"reason"`
 		Params string `json:"params"`
-		// ParamsTruncated 为真时卡面本身就不是全文
-		ParamsTruncated bool `json:"paramsTruncated"`
-		Diff            struct {
+		// ParamsTruncated 为真时卡面本身就不是全文；SummaryTruncated 为真时帧的 message 不是
+		ParamsTruncated  bool `json:"paramsTruncated"`
+		SummaryTruncated bool `json:"summaryTruncated"`
+		Diff             struct {
 			Path string `json:"path"`
 		} `json:"diff"`
 	} `json:"card"`
@@ -753,7 +754,7 @@ func (o orynCard) high() bool {
 func (o orynCard) partial(text string) bool {
 	flat := func(s string) string { return strings.Join(strings.Fields(s), "") }
 	in := func(s string) bool { return s == "" || strings.Contains(flat(text), flat(s)) }
-	return !in(o.Args) || !in(o.Card.Params) || o.Card.ParamsTruncated || o.Card.Diff.Path != ""
+	return !in(o.Args) || !in(o.Card.Params) || o.Card.ParamsTruncated || o.Card.SummaryTruncated || o.Card.Diff.Path != ""
 }
 
 // SingleChoice 判断请求能否一触作答，能则返回其完整问题与选项。只认 select、confirm 与单个单选题的
