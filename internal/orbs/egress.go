@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/Lynricsy/Oryn/internal/aiconsent"
+	"github.com/Lynricsy/Oryn/internal/billing"
 	"github.com/Lynricsy/Oryn/internal/egress"
 	"github.com/Lynricsy/Oryn/internal/link"
 	"github.com/Lynricsy/Oryn/internal/mcpprobe"
@@ -355,6 +356,27 @@ func (s *Service) SetAntigravity(a Antigravity) { s.antigravity = a }
 
 // SetProviderHandler 设置托管登录的模型网关查询函数，须在服务对外可用之前调用。
 func (s *Service) SetProviderHandler(f func(string) http.Handler) { s.providerHandler = f }
+
+// SetBuiltinBilling 设置内置网关的计费方式查询，须在服务对外可用之前调用。
+func (s *Service) SetBuiltinBilling(f func(key string) billing.Mode) { s.builtinBilling = f }
+
+// ModelBilling 取一台 orb 在 at 时刻（毫秒）发出的一次模型请求的计费方式；判断不了时是 billing.Unknown。
+func (s *Service) ModelBilling(orbID, provider, model string, at int64) billing.Mode {
+	return s.billing.At(orbID, provider, model, at)
+}
+
+// BuiltinBilling 实现 egress.BillingRecorder。
+func (r egressResolver) BuiltinBilling(key string) billing.Mode {
+	if r.s.builtinBilling == nil {
+		return billing.Unknown
+	}
+	return r.s.builtinBilling(key)
+}
+
+// ModelRequest 实现 egress.BillingRecorder。
+func (r egressResolver) ModelRequest(provider string, mode billing.Mode) func() {
+	return r.s.billing.Begin(r.orbID, provider, mode)
+}
 
 // ProviderHandler 实现 egress.ProviderLookup。
 func (r egressResolver) ProviderHandler(key string) http.Handler {

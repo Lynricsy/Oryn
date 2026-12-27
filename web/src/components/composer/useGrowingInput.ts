@@ -48,6 +48,8 @@ export function useGrowingInput(
 	text: string,
 	expanded: boolean,
 	overlay?: { ref: RefObject<HTMLElement | null>; text: string },
+	/** 收成一行（手机）：边距不同，切换后重新量 */
+	line = false,
 ): void {
 	// 开合右栏、旋转屏幕改变宽度后重新量高
 	const [width, setWidth] = useState(0);
@@ -60,7 +62,7 @@ export function useGrowingInput(
 		return () => ro.disconnect();
 	}, [expanded]);
 
-	const last = useRef({ text: "", over: "", width: 0, h: 0 });
+	const last = useRef({ text: "", over: "", width: 0, line: false, h: 0 });
 	const overRef = overlay?.ref;
 	const over = overlay?.text ?? "";
 	useLayoutEffect(() => {
@@ -77,6 +79,7 @@ export function useGrowingInput(
 			!text.startsWith(prev.text) ||
 			!over.startsWith(prev.over) ||
 			width !== prev.width ||
+			line !== prev.line ||
 			text === "";
 		if (shrunk || prev.h === 0) el.style.height = "auto";
 		const content = Math.max(
@@ -85,6 +88,6 @@ export function useGrowingInput(
 		);
 		const h = Math.min(content, Math.round(window.innerHeight * 0.4));
 		if (shrunk || h !== prev.h) el.style.height = `${h}px`;
-		last.current = { text, over, width, h };
-	}, [ref, overRef, text, over, expanded, width]);
+		last.current = { text, over, width, line, h };
+	}, [ref, overRef, text, over, expanded, width, line]);
 }

@@ -157,6 +157,9 @@ it.each(Object.entries(ENTRIES))(
 		);
 		const copy = () =>
 			screen.queryByRole("button", { name: i18n.t("imageAnnotator.copy") });
+		// 排队条平时一行，点开才有图
+		const queued = screen.queryByRole("button", { name: /排队中/ });
+		if (queued) fireEvent.click(queued);
 		if (!copy()) {
 			const img = await waitFor(() => {
 				const el = container.querySelector("img");

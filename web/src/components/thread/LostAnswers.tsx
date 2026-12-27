@@ -153,32 +153,36 @@ export function LostAnswers({ threadId }: { threadId: string }): ReactNode {
 	}, [threadId, empty]);
 	if (lost.length === 0 && undelivered.length === 0) return null;
 	return (
-		<div className="px-3.5 pt-2.5">
+		// 一份一个节点：输入框上方一次只铺开一条
+		<>
 			{undelivered.map((u) => (
-				<UndeliveredAnswer key={u.reqId} threadId={threadId} {...u} />
+				<div key={u.reqId} data-tone="err" className="px-3.5 pt-2.5">
+					<UndeliveredAnswer threadId={threadId} {...u} />
+				</div>
 			))}
 			{lost.map((d) => (
-				<LostText
-					key={d.reqId}
-					testId="ask-lost-answer"
-					message={t(
-						d.text === ""
-							? "ui.lostUnsureAfterReload"
-							: d.received
-								? "ui.lostRewritten"
-								: d.sent
-									? "ui.lostUnsure"
-									: "ui.lostAnswer",
-						{ title: d.title },
-					)}
-					text={d.text}
-					masked={writtenText(d, { masked: true })}
-					onDone={() => {
-						dropAskDraft(threadId, d.reqId);
-						dropAskSend(threadId, d.reqId);
-					}}
-				/>
+				<div key={d.reqId} className="px-3.5 pt-2.5">
+					<LostText
+						testId="ask-lost-answer"
+						message={t(
+							d.text === ""
+								? "ui.lostUnsureAfterReload"
+								: d.received
+									? "ui.lostRewritten"
+									: d.sent
+										? "ui.lostUnsure"
+										: "ui.lostAnswer",
+							{ title: d.title },
+						)}
+						text={d.text}
+						masked={writtenText(d, { masked: true })}
+						onDone={() => {
+							dropAskDraft(threadId, d.reqId);
+							dropAskSend(threadId, d.reqId);
+						}}
+					/>
+				</div>
 			))}
-		</div>
+		</>
 	);
 }
