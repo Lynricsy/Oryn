@@ -3300,8 +3300,10 @@ main.pt-safe[data-safe-bleed] {
 	overflow: visible;
 	mask-image: none;
 }
-/* 内容跟着整块滚，按钮那一栏贴在看得见的底边；中间的外框不能裁，裁了就贴不住 */
-.glass-dock[data-flat] > .dock-body :has([data-card-scroll]) {
+/* 内容跟着整块滚，按钮那一栏贴在看得见的底边；中间的外框不能裁，裁了就贴不住；收起时照旧裁掉 */
+.glass-dock[data-flat]:not([data-cards="folded"], [data-dock="folded"])
+	> .dock-body
+	:has([data-card-scroll]) {
 	overflow: visible;
 }
 .glass-dock[data-flat] [data-card-scroll] ~ .shrink-0 {

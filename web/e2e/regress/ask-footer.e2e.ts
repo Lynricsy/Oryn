@@ -867,3 +867,49 @@ for (const [room, [width, height, scale = 1, kb = 0]] of Object.entries({
 			"提交",
 		).toBe(true);
 	});
+
+test("手机横屏弹出键盘时往上翻：卡片收起后不留空白，输入框看得见", async ({
+	page,
+	isMobile,
+}) => {
+	test.skip(isMobile, "视口由用例自己定");
+	await page.setViewportSize({ width: 844, height: 390 });
+	await seed(page, WORK, ask([{ id: "q1", ...SIX, multi: true }]));
+	await page.goto(`/t/${WORK}`);
+	const tray = page.getByTestId("dock-tray");
+	const card = tray.getByRole("dialog");
+	await expect(card.getByText("第 6 项：")).toBeAttached();
+	const field = tray.locator("[data-composer] textarea");
+	await field.focus();
+	await keyboard(page, 190);
+	await expect(tray).toHaveAttribute("data-flat", "");
+	const body = tray.locator(".dock-body");
+	await body.evaluate((el) => el.scrollTo(0, el.scrollHeight));
+	const box = await tray.boundingBox();
+	if (!box) throw new Error("没有输入坞");
+	await page.mouse.move(box.x + box.width / 2, box.y - 12);
+	await expect
+		.poll(async () => {
+			await page.mouse.wheel(0, -80);
+			return tray.getAttribute("data-cards");
+		})
+		.toBe("folded");
+	await expect
+		.poll(() =>
+			tray.evaluate((el) => {
+				const text = el.querySelector("[data-composer] textarea");
+				const inner = el.querySelector(".dock-body");
+				if (!text || !inner) return "没有输入框";
+				const r = text.getBoundingClientRect();
+				const at = document.elementFromPoint(
+					r.x + r.width / 2,
+					r.y + r.height / 2,
+				);
+				if (at !== text) return "输入框不在可见区";
+				return inner.scrollHeight - inner.clientHeight > 80
+					? "下面留着大段空白"
+					: "";
+			}),
+		)
+		.toBe("");
+});
