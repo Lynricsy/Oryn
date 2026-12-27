@@ -7498,6 +7498,73 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/McpOAuthServer' }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/relay-quotas:
+    get:
+      tags: [settings]
+      operationId: getRelayQuotas
+      summary: models.yml 里各供应商（反代）的订阅额度与来源
+      description: |
+        立即返回手上的读数；到时间该重读的在后台去取，那几个带 `checking: true`，稍后再查即可。不含密钥。
+        `accounts` 里的名字、套餐、单位都是对方写的文字，只能当纯文本显示，不交给任何模型。
+      responses:
+        '200':
+          description: 各供应商的额度
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RelayQuotaList' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/relay-quotas/refresh:
+    post:
+      tags: [settings]
+      operationId: refreshRelayQuotas
+      summary: 现在就重读各供应商的额度（同一个地址最快 30 秒取一次）
+      responses:
+        '200':
+          description: 重读后的额度
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RelayQuotaList' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/relay-quotas/{provider}:
+    parameters:
+      - { name: provider, in: path, required: true, schema: { type: string } }
+    put:
+      tags: [settings]
+      operationId: putRelayQuota
+      summary: 设置一个供应商的额度从哪来、给哪些模型用
+      description: |
+        供应商不在 models.yml 里 → 404；地址不合规 → 400 `invalid_request`。地址换了主机而没有重填令牌时，存着的令牌一并删掉。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RelayQuotaUpdate' }
+      responses:
+        '200':
+          description: 保存后的状态
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RelayQuota' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/relay-quotas/{provider}/try:
+    parameters:
+      - { name: provider, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [settings]
+      operationId: tryRelayQuota
+      summary: 按给出的设置取一次额度，不保存
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RelayQuotaTry' }
+      responses:
+        '200':
+          description: 读到的内容；没读到时带 `error`
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RelayQuotaReading' }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/provider-logins:
     get:
       tags: [settings]
@@ -20362,6 +20429,110 @@ components:
         days:
           type: array
           items: { $ref: '#/components/schemas/AssistantGateStatDay' }
+    RelayQuotaMode:
+      type: string
+      description: '`auto` 自动认；`url` 主人填的单独地址；`off` 不显示'
+      enum: [auto, url, off]
+      x-enum-varnames: [RelayQuotaAuto, RelayQuotaURL, RelayQuotaOff]
+    RelayQuotaSource:
+      type: string
+      description: '读数从哪来：`contract` 约定接口（含单独地址）；`codex_lb` codex-lb 自带的接口；`headers` 模型请求的响应头；`none` 没有'
+      enum: [none, contract, codex_lb, headers]
+      x-enum-varnames: [RelayQuotaNone, RelayQuotaContract, RelayQuotaCodexLB, RelayQuotaHeaders]
+    RelayQuotaList:
+      type: object
+      required: [providers]
+      properties:
+        providers: { type: array, items: { $ref: '#/components/schemas/RelayQuota' } }
+    RelayQuota:
+      type: object
+      required: [provider, host, mode, url, hasToken, checking, bindings, reading]
+      properties:
+        provider: { type: string }
+        host: { type: string, description: 供应商自己的地址（主机与端口） }
+        mode: { $ref: '#/components/schemas/RelayQuotaMode' }
+        url: { type: string, description: 单独地址；没填过为空 }
+        hasToken: { type: boolean, description: 单独地址存着令牌 }
+        checking: { type: boolean, description: 正在取，稍后再查 }
+        bindings: { $ref: '#/components/schemas/RelayQuotaBindings' }
+        reading: { $ref: '#/components/schemas/RelayQuotaReading' }
+    RelayQuotaReading:
+      type: object
+      required: [source, accounts, issues]
+      properties:
+        source: { $ref: '#/components/schemas/RelayQuotaSource' }
+        readAt: { $ref: '#/components/schemas/TimestampMs' }
+        accounts: { type: array, items: { $ref: '#/components/schemas/RelayQuotaAccount' } }
+        issues: { type: array, items: { $ref: '#/components/schemas/RelayQuotaIssue' } }
+        error: { $ref: '#/components/schemas/RelayQuotaError' }
+    RelayQuotaAccount:
+      type: object
+      required: [key, name, windows]
+      properties:
+        key: { type: string, description: 绑定用的键：厂家加账号名 }
+        name: { type: string }
+        vendor: { type: string, description: 'claude、chatgpt、gemini、antigravity、stencil、grok、kimi、glm；没写或不认识时省略' }
+        plan: { type: string }
+        seenAt: { $ref: '#/components/schemas/TimestampMs' }
+        error: { type: string, enum: [login_expired, unavailable], x-enum-varnames: [RelayQuotaLoginExpired, RelayQuotaUnavailable] }
+        windows: { type: array, items: { $ref: '#/components/schemas/RelayQuotaWindow' } }
+    RelayQuotaWindow:
+      type: object
+      properties:
+        label: { type: string }
+        model: { type: string, description: 只算某个模型时它的名字 }
+        windowMs: { type: integer, format: int64 }
+        resetsAt: { $ref: '#/components/schemas/TimestampMs' }
+        usedFraction: { type: number, format: double, description: 0–1，可以超过 1；只有用量没有上限时省略 }
+        used: { type: number, format: double, description: 按 unit 计的用量；百分比的省略 }
+        limit: { type: number, format: double }
+        unit: { type: string }
+    RelayQuotaIssue:
+      type: object
+      required: [code, path]
+      properties:
+        code:
+          type: string
+          description: |
+            `looks_fraction` 只是提醒，照样收；`mixed_accounts` 是响应头来自几个分不清的账号；其余是写错的字段，只丢那一处
+          enum: [version, not_object, not_array, not_text, not_number, not_positive, not_time, missing, too_many, looks_fraction, mixed_accounts]
+          x-enum-varnames: [RelayIssueVersion, RelayIssueNotObject, RelayIssueNotArray, RelayIssueNotText, RelayIssueNotNumber, RelayIssueNotPositive, RelayIssueNotTime, RelayIssueMissing, RelayIssueTooMany, RelayIssueLooksFraction, RelayIssueMixedAccounts]
+        path: { type: string, description: '出错的字段，如 `accounts[0].windows[1].used`；整份不对时为空' }
+        got: { type: string, description: 收到的内容（截短） }
+    RelayQuotaError:
+      type: object
+      required: [code]
+      properties:
+        code:
+          type: string
+          description: |
+            `unauthorized` 401/403；`not_found` 没有这个接口；`redirect` 对方要跳转，没有跟；`unreachable` 连不上；`timeout` 10 秒没回应；
+            `not_json` 返回的不是 JSON；`too_large` 超过 256 KB；`insecure_url` 公网地址要用 https；`blocked_address` 云主机元数据等不能连的地址；
+            `busy` 429/503；`status` 其他状态码；`no_key` 供应商的密钥读不到
+          enum: [unauthorized, not_found, redirect, unreachable, timeout, not_json, too_large, insecure_url, blocked_address, busy, status, no_key]
+          x-enum-varnames: [RelayErrUnauthorized, RelayErrNotFound, RelayErrRedirect, RelayErrUnreachable, RelayErrTimeout, RelayErrNotJSON, RelayErrTooLarge, RelayErrInsecureURL, RelayErrBlockedAddress, RelayErrBusy, RelayErrStatus, RelayErrNoKey]
+        status: { type: integer }
+        host: { type: string, description: 跳转要去的主机 }
+    RelayQuotaBindings:
+      type: object
+      description: |
+        主人选过的「给哪些模型用」：账号的键 → 选项。选项是 `*`（全部）、`brand:<厂家>` 或 `model:<模型 id>`。没选过的账号不在里面，由页面自动对
+      additionalProperties: { type: array, items: { type: string } }
+    RelayQuotaUpdate:
+      type: object
+      required: [mode, bindings]
+      properties:
+        mode: { $ref: '#/components/schemas/RelayQuotaMode' }
+        url: { type: string }
+        token: { type: string, description: 省略 = 不动；空串 = 删掉 }
+        bindings: { $ref: '#/components/schemas/RelayQuotaBindings' }
+    RelayQuotaTry:
+      type: object
+      required: [mode]
+      properties:
+        mode: { $ref: '#/components/schemas/RelayQuotaMode' }
+        url: { type: string }
+        token: { type: string, description: 省略 = 用存着的 }
     ProviderLoginList:
       type: object
       required: [providers]

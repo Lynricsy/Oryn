@@ -1,0 +1,395 @@
+package relayquota_test
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/Lynricsy/Oryn/internal/agentcfg"
+	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/relayquota"
+	"github.com/Lynricsy/Oryn/internal/secrets"
+	"github.com/Lynricsy/Oryn/internal/store"
+)
+
+type hit struct{ path, auth string }
+
+// relay 是一个假反代，记下收到的每个请求。
+type relay struct {
+	*httptest.Server
+	mu    sync.Mutex
+	hits  []hit
+	reply map[string]func(http.ResponseWriter)
+}
+
+func newRelay(t *testing.T) *relay {
+	r := &relay{reply: map[string]func(http.ResponseWriter){}}
+	r.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		r.mu.Lock()
+		r.hits = append(r.hits, hit{req.URL.Path, req.Header.Get("Authorization")})
+		f := r.reply[req.URL.Path]
+		r.mu.Unlock()
+		if f == nil {
+			http.NotFound(w, req)
+			return
+		}
+		f(w)
+	}))
+	t.Cleanup(r.Close)
+	return r
+}
+
+func (r *relay) say(path, body string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.reply[path] = func(w http.ResponseWriter) { _, _ = w.Write([]byte(body)) }
+}
+
+func (r *relay) seen() []hit {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]hit(nil), r.hits...)
+}
+
+type env struct {
+	t     *testing.T
+	s     *relayquota.Service
+	vault *secrets.Vault
+	mu    sync.Mutex
+	yml   string
+	now   time.Time
+}
+
+func (e *env) models(s string) { e.mu.Lock(); e.yml = s; e.mu.Unlock() }
+func (e *env) skip(d time.Duration) {
+	e.mu.Lock()
+	e.now = e.now.Add(d)
+	e.mu.Unlock()
+}
+
+func newEnv(t *testing.T) *env {
+	st, err := store.Open(context.Background(), t.TempDir())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = st.Close() })
+	box, err := secrets.New(make([]byte, 32))
+	require.NoError(t, err)
+	e := &env{t: t, vault: secrets.NewVault(st, box), now: time.Now()}
+	e.s = relayquota.New(relayquota.Config{Store: st, Vault: e.vault,
+		Models: func() ([]byte, error) { e.mu.Lock(); defer e.mu.Unlock(); return []byte(e.yml), nil },
+		Now:    func() time.Time { e.mu.Lock(); defer e.mu.Unlock(); return e.now }})
+	t.Cleanup(e.s.Close)
+	return e
+}
+
+func (e *env) key(provider, value string) {
+	_, err := e.vault.Put(context.Background(), agentcfg.ModelKeySecretName(provider), secrets.ModeProxy, value, []string{"127.0.0.1"})
+	require.NoError(e.t, err)
+}
+
+// settled 等后台读完再给出一个供应商。
+func (e *env) settled(provider string) apigen.RelayQuota {
+	e.t.Helper()
+	var out apigen.RelayQuota
+	require.Eventually(e.t, func() bool {
+		l, err := e.s.List(context.Background(), false)
+		require.NoError(e.t, err)
+		for _, p := range l.Providers {
+			if p.Provider == provider {
+				out = p
+				return !p.Checking
+			}
+		}
+		return false
+	}, 5*time.Second, 5*time.Millisecond)
+	return out
+}
+
+func yml(key, base string) string {
+	return fmt.Sprintf("providers:\n  %s:\n    baseUrl: %s\n    apiKey: %q\n    models: [{id: m}]\n", key, base, agentcfg.SecretRef(agentcfg.ModelKeySecretName(key)))
+}
+
+const oneAccount = `{"accounts":[{"name":"a@example.com","provider":"claude","windows":[{"used":42,"minutes":300}]}]}`
+
+// 配好反代就自动认出来：先问约定接口，再问 codex-lb；用的是它自己的密钥。
+func TestDiscover(t *testing.T) {
+	for name, tc := range map[string]struct {
+		path, reply string
+		hidden401   bool
+		source      apigen.RelayQuotaSource
+		hits        []string
+	}{
+		"约定接口":     {path: "/x/v1/quotas", reply: oneAccount, source: apigen.RelayQuotaContract, hits: []string{"/x/v1/quotas"}},
+		"codex-lb": {path: "/x/v1/usage", reply: `{"upstream_limits":[{"limit_type":"credits","limit_window":"5h","max_value":10,"current_value":4,"reset_at":"2027-01-01T00:00:00Z"}]}`, source: apigen.RelayQuotaCodexLB, hits: []string{"/x/v1/quotas", "/x/v1/usage"}},
+		"没有额度":     {source: apigen.RelayQuotaNone, hits: []string{"/x/v1/quotas", "/x/v1/usage"}},
+		"网页兜底":     {path: "/x/v1/quotas", reply: `<!doctype html>`, source: apigen.RelayQuotaNone, hits: []string{"/x/v1/quotas", "/x/v1/usage"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e, r := newEnv(t), newRelay(t)
+			if tc.path != "" {
+				r.say(tc.path, tc.reply)
+			}
+			e.key("p", "sk-relay")
+			e.models(yml("p", r.URL+"/x/v1/"))
+			q := e.settled("p")
+			assert.Equal(t, tc.source, q.Reading.Source)
+			var got []string
+			for _, h := range r.seen() {
+				got = append(got, h.path)
+				assert.Equal(t, "Bearer sk-relay", h.auth)
+			}
+			assert.Equal(t, tc.hits, got)
+
+			e.skip(time.Hour)
+			e.settled("p")
+			if tc.source == apigen.RelayQuotaNone {
+				assert.Len(t, r.seen(), len(tc.hits), "没有就不再问")
+				require.Equal(t, apigen.RelayErrNotFound, q.Reading.Error.Code)
+			} else {
+				assert.Greater(t, len(r.seen()), len(tc.hits), "过了五分钟再读一次")
+				require.Len(t, q.Reading.Accounts, 1)
+			}
+		})
+	}
+}
+
+// 换了密钥或地址就重新认一遍。
+func TestReprobeOnConfigChange(t *testing.T) {
+	e, r := newEnv(t), newRelay(t)
+	e.key("p", "old")
+	e.models(yml("p", r.URL))
+	require.Equal(t, apigen.RelayQuotaNone, e.settled("p").Reading.Source)
+	r.say("/v1/quotas", oneAccount)
+	assert.Equal(t, apigen.RelayQuotaNone, e.settled("p").Reading.Source)
+	time.Sleep(2 * time.Millisecond) // 密钥版本按毫秒记
+	e.key("p", "new")
+	assert.Equal(t, apigen.RelayQuotaContract, e.settled("p").Reading.Source)
+}
+
+// 暂时读不到：留着上次的数和时刻，标出这次没读到。令牌不对时不留。
+func TestKeepsLastReading(t *testing.T) {
+	e, r := newEnv(t), newRelay(t)
+	r.say("/v1/quotas", oneAccount)
+	e.models("providers:\n  p: {baseUrl: " + r.URL + "}\n")
+	first := e.settled("p").Reading
+	require.Len(t, first.Accounts, 1)
+	assert.Empty(t, r.seen()[0].auth, "没写密钥就不带")
+
+	r.mu.Lock()
+	r.reply["/v1/quotas"] = func(w http.ResponseWriter) { w.WriteHeader(http.StatusInternalServerError) }
+	r.mu.Unlock()
+	e.skip(6 * time.Minute)
+	got := e.settled("p").Reading
+	assert.Len(t, got.Accounts, 1)
+	assert.Equal(t, first.ReadAt, got.ReadAt)
+	assert.NotNil(t, got.Error)
+}
+
+// 单独地址只带主人另填的令牌；令牌只发给填写时的那个地址。
+func TestOwnURL(t *testing.T) {
+	ctx := context.Background()
+	e, r, side, other := newEnv(t), newRelay(t), newRelay(t), newRelay(t)
+	side.say("/q", oneAccount)
+	other.say("/q", oneAccount)
+	e.key("p", "sk-relay")
+	e.models(yml("p", r.URL))
+	e.settled("p")
+
+	put := func(raw string, token *string) apigen.RelayQuota {
+		_, err := e.s.Put(ctx, "p", apigen.RelayQuotaUpdate{Mode: apigen.RelayQuotaURL, URL: &raw, Token: token,
+			Bindings: apigen.RelayQuotaBindings{"claude:a@example.com": {"brand:anthropic"}}})
+		require.NoError(t, err)
+		return e.settled("p")
+	}
+	q := put(side.URL+"/q", new("side-token"))
+	assert.True(t, q.HasToken)
+	require.Len(t, q.Reading.Accounts, 1)
+	assert.Equal(t, []string{"brand:anthropic"}, q.Bindings["claude:a@example.com"])
+	assert.Equal(t, []hit{{"/q", "Bearer side-token"}}, side.seen())
+
+	// 不重填令牌就换到另一个地址：试一下和保存都不带
+	_, err := e.s.Try(ctx, "p", apigen.RelayQuotaTry{Mode: apigen.RelayQuotaURL, URL: new(other.URL + "/q?a=1")})
+	require.NoError(t, err)
+	q = put(other.URL+"/q", nil)
+	assert.False(t, q.HasToken)
+	for _, h := range other.seen() {
+		assert.Empty(t, h.auth)
+	}
+
+	// 换回自动：令牌与地址都不留
+	_, err = e.s.Put(ctx, "p", apigen.RelayQuotaUpdate{Mode: apigen.RelayQuotaAuto})
+	require.NoError(t, err)
+	assert.Empty(t, e.settled("p").URL)
+	metas, err := e.vault.List(ctx)
+	require.NoError(t, err)
+	assert.Len(t, metas, 1)
+}
+
+// 跳转不跟，密钥不会到别的主机。
+func TestNoRedirect(t *testing.T) {
+	e, r, evil := newEnv(t), newRelay(t), newRelay(t)
+	evil.say("/v1/quotas", oneAccount)
+	r.mu.Lock()
+	for _, p := range []string{"/v1/quotas", "/v1/usage"} {
+		r.reply[p] = func(w http.ResponseWriter) {
+			w.Header().Set("Location", evil.URL+"/v1/quotas")
+			w.WriteHeader(http.StatusFound)
+		}
+	}
+	r.mu.Unlock()
+	e.key("p", "sk-relay")
+	e.models(yml("p", r.URL))
+	assert.Empty(t, e.settled("p").Reading.Accounts)
+	assert.Empty(t, evil.seen())
+}
+
+// 内网可以，云主机元数据不行，公网明文不行。地址都不会真的连出去。
+func TestBlockedAddresses(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t)
+	e.models("providers:\n  p: {baseUrl: 'http://127.0.0.1:1'}\n")
+	for raw, want := range map[string]apigen.RelayQuotaErrorCode{
+		"http://169.254.169.254/latest":    apigen.RelayErrBlockedAddress,
+		"https://169.254.169.254/latest":   apigen.RelayErrBlockedAddress,
+		"http://[::ffff:169.254.169.254]/": apigen.RelayErrBlockedAddress,
+		"http://100.100.100.200/":          apigen.RelayErrBlockedAddress,
+		"http://0.0.0.0/":                  apigen.RelayErrBlockedAddress,
+		"http://203.0.113.9/v1/quotas":     apigen.RelayErrInsecureURL,
+		"http://127.0.0.1:1/v1/quotas":     apigen.RelayErrUnreachable,
+	} {
+		got, err := e.s.Try(ctx, "p", apigen.RelayQuotaTry{Mode: apigen.RelayQuotaURL, URL: &raw})
+		require.NoError(t, err, raw)
+		require.NotNil(t, got.Error, raw)
+		assert.Equal(t, want, got.Error.Code, raw)
+	}
+	for _, raw := range []string{"", "ftp://a", "https://u:p@a.example/", "a.example"} {
+		_, err := e.s.Try(ctx, "p", apigen.RelayQuotaTry{Mode: apigen.RelayQuotaURL, URL: &raw})
+		var bad *relayquota.InvalidError
+		assert.ErrorAs(t, err, &bad, raw)
+	}
+	_, err := e.s.Try(ctx, "nope", apigen.RelayQuotaTry{Mode: apigen.RelayQuotaAuto})
+	assert.ErrorIs(t, err, relayquota.ErrNotFound)
+}
+
+// 同一个地址 30 秒内只取一次：试一下之后保存不会再打扰对方。
+func TestTryThenSaveFetchesOnce(t *testing.T) {
+	ctx := context.Background()
+	e, r := newEnv(t), newRelay(t)
+	e.models("providers:\n  p: {baseUrl: " + r.URL + "}\n")
+	e.settled("p")
+	before := len(r.seen())
+	e.skip(time.Minute)
+	r.say("/v1/quotas", oneAccount)
+	got, err := e.s.Try(ctx, "p", apigen.RelayQuotaTry{Mode: apigen.RelayQuotaAuto})
+	require.NoError(t, err)
+	require.Len(t, got.Accounts, 1)
+	_, err = e.s.Put(ctx, "p", apigen.RelayQuotaUpdate{Mode: apigen.RelayQuotaAuto})
+	require.NoError(t, err)
+	assert.Equal(t, apigen.RelayQuotaContract, e.settled("p").Reading.Source)
+	assert.Len(t, r.seen(), before+1)
+}
+
+// 绑定、地址和令牌跟着供应商走：改名带过去，删掉一起删，models.yml 写错时都留着。
+func TestFollowsModelsYML(t *testing.T) {
+	ctx := context.Background()
+	setup := func(t *testing.T) (*env, *relay) {
+		e, r := newEnv(t), newRelay(t)
+		r.say("/q", oneAccount)
+		e.models("providers:\n  p: {baseUrl: " + r.URL + "}\n")
+		_, err := e.s.Put(ctx, "p", apigen.RelayQuotaUpdate{Mode: apigen.RelayQuotaURL, URL: new(r.URL + "/q"), Token: new("t0ken"),
+			Bindings: apigen.RelayQuotaBindings{"claude:a@example.com": {"model:m"}}})
+		require.NoError(t, err)
+		e.settled("p")
+		return e, r
+	}
+	tokens := func(e *env) (names []string) {
+		l, err := e.vault.List(ctx)
+		require.NoError(e.t, err)
+		for _, m := range l {
+			names = append(names, m.Name)
+		}
+		return names
+	}
+	t.Run("改名", func(t *testing.T) {
+		e, r := setup(t)
+		e.models("providers:\n  renamed: {baseUrl: " + r.URL + "}\n")
+		e.s.Reconcile(ctx)
+		q := e.settled("renamed")
+		assert.Equal(t, r.URL+"/q", q.URL)
+		assert.True(t, q.HasToken)
+		assert.Equal(t, []string{"model:m"}, q.Bindings["claude:a@example.com"])
+		assert.Equal(t, []string{"quota/renamed/token"}, tokens(e))
+	})
+	t.Run("换了地址的新供应商不继承", func(t *testing.T) {
+		e, _ := setup(t)
+		e.models("providers:\n  renamed: {baseUrl: 'http://127.0.0.1:1'}\n")
+		e.s.Reconcile(ctx)
+		assert.Empty(t, e.settled("renamed").Bindings)
+		assert.Empty(t, tokens(e))
+	})
+	t.Run("删掉", func(t *testing.T) {
+		e, r := setup(t)
+		e.models("providers: {}\n")
+		e.s.Reconcile(ctx)
+		assert.Empty(t, tokens(e))
+		e.models("providers:\n  p: {baseUrl: " + r.URL + "}\n")
+		assert.Empty(t, e.settled("p").Bindings, "再加回来也是新的")
+	})
+	t.Run("写错时留着", func(t *testing.T) {
+		e, r := setup(t)
+		for _, bad := range []string{"providers: [", "providers:\n  p: oops\n"} {
+			e.models(bad)
+			e.s.Reconcile(ctx)
+			_, _ = e.s.List(ctx, false)
+		}
+		e.models("providers:\n  p: {baseUrl: " + r.URL + "}\n")
+		q := e.settled("p")
+		assert.True(t, q.HasToken)
+		assert.Len(t, q.Bindings, 1)
+	})
+}
+
+// 模型响应里的限额头直接就能显示；有约定接口时以接口为准。
+func TestObserve(t *testing.T) {
+	e, r := newEnv(t), newRelay(t)
+	e.models("providers:\n  p: {baseUrl: " + r.URL + "}\n")
+	h := http.Header{}
+	h.Set("Anthropic-Ratelimit-Unified-5h-Utilization", "0.42")
+	e.s.Observe("p", h)
+	q := e.settled("p")
+	assert.Equal(t, apigen.RelayQuotaHeaders, q.Reading.Source)
+	require.Len(t, q.Reading.Accounts, 1)
+	assert.InDelta(t, 0.42, *q.Reading.Accounts[0].Windows[0].UsedFraction, 1e-9)
+
+	r.say("/v1/quotas", oneAccount)
+	e.skip(time.Minute)
+	_, err := e.s.Put(context.Background(), "p", apigen.RelayQuotaUpdate{Mode: apigen.RelayQuotaAuto})
+	require.NoError(t, err)
+	assert.Equal(t, apigen.RelayQuotaContract, e.settled("p").Reading.Source)
+
+	_, err = e.s.Put(context.Background(), "p", apigen.RelayQuotaUpdate{Mode: apigen.RelayQuotaOff})
+	require.NoError(t, err)
+	assert.Empty(t, e.settled("p").Reading.Accounts, "选了不显示")
+}
+
+// 密钥限定了主机、地址却被改到别处：不发。
+func TestKeyHostBound(t *testing.T) {
+	e, r := newEnv(t), newRelay(t)
+	r.say("/v1/quotas", oneAccount)
+	u, err := url.Parse(r.URL)
+	require.NoError(t, err)
+	e.key("p", "sk-relay")
+	e.models(yml("p", strings.Replace(r.URL, u.Hostname(), "localhost", 1)))
+	q := e.settled("p")
+	require.NotNil(t, q.Reading.Error)
+	assert.Equal(t, apigen.RelayErrNoKey, q.Reading.Error.Code)
+	assert.Empty(t, r.seen())
+}

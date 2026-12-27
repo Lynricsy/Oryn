@@ -6059,6 +6059,162 @@ func (e RecapThreadLineState) Valid() bool {
 	}
 }
 
+// Defines values for RelayQuotaAccountError.
+const (
+	RelayQuotaLoginExpired RelayQuotaAccountError = "login_expired"
+	RelayQuotaUnavailable  RelayQuotaAccountError = "unavailable"
+)
+
+// Valid indicates whether the value is a known member of the RelayQuotaAccountError enum.
+func (e RelayQuotaAccountError) Valid() bool {
+	switch e {
+	case RelayQuotaLoginExpired:
+		return true
+	case RelayQuotaUnavailable:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RelayQuotaErrorCode.
+const (
+	RelayErrBlockedAddress RelayQuotaErrorCode = "blocked_address"
+	RelayErrBusy           RelayQuotaErrorCode = "busy"
+	RelayErrInsecureURL    RelayQuotaErrorCode = "insecure_url"
+	RelayErrNoKey          RelayQuotaErrorCode = "no_key"
+	RelayErrNotFound       RelayQuotaErrorCode = "not_found"
+	RelayErrNotJSON        RelayQuotaErrorCode = "not_json"
+	RelayErrRedirect       RelayQuotaErrorCode = "redirect"
+	RelayErrStatus         RelayQuotaErrorCode = "status"
+	RelayErrTimeout        RelayQuotaErrorCode = "timeout"
+	RelayErrTooLarge       RelayQuotaErrorCode = "too_large"
+	RelayErrUnauthorized   RelayQuotaErrorCode = "unauthorized"
+	RelayErrUnreachable    RelayQuotaErrorCode = "unreachable"
+)
+
+// Valid indicates whether the value is a known member of the RelayQuotaErrorCode enum.
+func (e RelayQuotaErrorCode) Valid() bool {
+	switch e {
+	case RelayErrBlockedAddress:
+		return true
+	case RelayErrBusy:
+		return true
+	case RelayErrInsecureURL:
+		return true
+	case RelayErrNoKey:
+		return true
+	case RelayErrNotFound:
+		return true
+	case RelayErrNotJSON:
+		return true
+	case RelayErrRedirect:
+		return true
+	case RelayErrStatus:
+		return true
+	case RelayErrTimeout:
+		return true
+	case RelayErrTooLarge:
+		return true
+	case RelayErrUnauthorized:
+		return true
+	case RelayErrUnreachable:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RelayQuotaIssueCode.
+const (
+	RelayIssueLooksFraction RelayQuotaIssueCode = "looks_fraction"
+	RelayIssueMissing       RelayQuotaIssueCode = "missing"
+	RelayIssueMixedAccounts RelayQuotaIssueCode = "mixed_accounts"
+	RelayIssueNotArray      RelayQuotaIssueCode = "not_array"
+	RelayIssueNotNumber     RelayQuotaIssueCode = "not_number"
+	RelayIssueNotObject     RelayQuotaIssueCode = "not_object"
+	RelayIssueNotPositive   RelayQuotaIssueCode = "not_positive"
+	RelayIssueNotText       RelayQuotaIssueCode = "not_text"
+	RelayIssueNotTime       RelayQuotaIssueCode = "not_time"
+	RelayIssueTooMany       RelayQuotaIssueCode = "too_many"
+	RelayIssueVersion       RelayQuotaIssueCode = "version"
+)
+
+// Valid indicates whether the value is a known member of the RelayQuotaIssueCode enum.
+func (e RelayQuotaIssueCode) Valid() bool {
+	switch e {
+	case RelayIssueLooksFraction:
+		return true
+	case RelayIssueMissing:
+		return true
+	case RelayIssueMixedAccounts:
+		return true
+	case RelayIssueNotArray:
+		return true
+	case RelayIssueNotNumber:
+		return true
+	case RelayIssueNotObject:
+		return true
+	case RelayIssueNotPositive:
+		return true
+	case RelayIssueNotText:
+		return true
+	case RelayIssueNotTime:
+		return true
+	case RelayIssueTooMany:
+		return true
+	case RelayIssueVersion:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RelayQuotaMode.
+const (
+	RelayQuotaAuto RelayQuotaMode = "auto"
+	RelayQuotaOff  RelayQuotaMode = "off"
+	RelayQuotaURL  RelayQuotaMode = "url"
+)
+
+// Valid indicates whether the value is a known member of the RelayQuotaMode enum.
+func (e RelayQuotaMode) Valid() bool {
+	switch e {
+	case RelayQuotaAuto:
+		return true
+	case RelayQuotaOff:
+		return true
+	case RelayQuotaURL:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RelayQuotaSource.
+const (
+	RelayQuotaCodexLB  RelayQuotaSource = "codex_lb"
+	RelayQuotaContract RelayQuotaSource = "contract"
+	RelayQuotaHeaders  RelayQuotaSource = "headers"
+	RelayQuotaNone     RelayQuotaSource = "none"
+)
+
+// Valid indicates whether the value is a known member of the RelayQuotaSource enum.
+func (e RelayQuotaSource) Valid() bool {
+	switch e {
+	case RelayQuotaCodexLB:
+		return true
+	case RelayQuotaContract:
+		return true
+	case RelayQuotaHeaders:
+		return true
+	case RelayQuotaNone:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ResearchRunPipeline.
 const (
 	ResearchPipelineInternal ResearchRunPipeline = "internal"
@@ -23047,6 +23203,151 @@ type RecoveryCodes struct {
 	RecoveryCodes []string `json:"recoveryCodes"`
 }
 
+// RelayQuota defines model for RelayQuota.
+type RelayQuota struct {
+	// Bindings 主人选过的「给哪些模型用」：账号的键 → 选项。选项是 `*`（全部）、`brand:<厂家>` 或 `model:<模型 id>`。没选过的账号不在里面，由页面自动对
+	Bindings RelayQuotaBindings `json:"bindings"`
+
+	// Checking 正在取，稍后再查
+	Checking bool `json:"checking"`
+
+	// HasToken 单独地址存着令牌
+	HasToken bool `json:"hasToken"`
+
+	// Host 供应商自己的地址（主机与端口）
+	Host string `json:"host"`
+
+	// Mode `auto` 自动认；`url` 主人填的单独地址；`off` 不显示
+	Mode     RelayQuotaMode    `json:"mode"`
+	Provider string            `json:"provider"`
+	Reading  RelayQuotaReading `json:"reading"`
+
+	// URL 单独地址；没填过为空
+	URL string `json:"url"`
+}
+
+// RelayQuotaAccount defines model for RelayQuotaAccount.
+type RelayQuotaAccount struct {
+	Error *RelayQuotaAccountError `json:"error,omitempty"`
+
+	// Key 绑定用的键：厂家加账号名
+	Key  string  `json:"key"`
+	Name string  `json:"name"`
+	Plan *string `json:"plan,omitempty"`
+
+	// SeenAt UTC 毫秒时间戳
+	SeenAt *TimestampMs `json:"seenAt,omitempty"`
+
+	// Vendor claude、chatgpt、gemini、antigravity、stencil、grok、kimi、glm；没写或不认识时省略
+	Vendor  *string            `json:"vendor,omitempty"`
+	Windows []RelayQuotaWindow `json:"windows"`
+}
+
+// RelayQuotaAccountError defines model for RelayQuotaAccount.Error.
+type RelayQuotaAccountError string
+
+// RelayQuotaBindings 主人选过的「给哪些模型用」：账号的键 → 选项。选项是 `*`（全部）、`brand:<厂家>` 或 `model:<模型 id>`。没选过的账号不在里面，由页面自动对
+type RelayQuotaBindings map[string][]string
+
+// RelayQuotaError defines model for RelayQuotaError.
+type RelayQuotaError struct {
+	// Code `unauthorized` 401/403；`not_found` 没有这个接口；`redirect` 对方要跳转，没有跟；`unreachable` 连不上；`timeout` 10 秒没回应；
+	// `not_json` 返回的不是 JSON；`too_large` 超过 256 KB；`insecure_url` 公网地址要用 https；`blocked_address` 云主机元数据等不能连的地址；
+	// `busy` 429/503；`status` 其他状态码；`no_key` 供应商的密钥读不到
+	Code RelayQuotaErrorCode `json:"code"`
+
+	// Host 跳转要去的主机
+	Host   *string `json:"host,omitempty"`
+	Status *int    `json:"status,omitempty"`
+}
+
+// RelayQuotaErrorCode `unauthorized` 401/403；`not_found` 没有这个接口；`redirect` 对方要跳转，没有跟；`unreachable` 连不上；`timeout` 10 秒没回应；
+// `not_json` 返回的不是 JSON；`too_large` 超过 256 KB；`insecure_url` 公网地址要用 https；`blocked_address` 云主机元数据等不能连的地址；
+// `busy` 429/503；`status` 其他状态码；`no_key` 供应商的密钥读不到
+type RelayQuotaErrorCode string
+
+// RelayQuotaIssue defines model for RelayQuotaIssue.
+type RelayQuotaIssue struct {
+	// Code `looks_fraction` 只是提醒，照样收；`mixed_accounts` 是响应头来自几个分不清的账号；其余是写错的字段，只丢那一处
+	Code RelayQuotaIssueCode `json:"code"`
+
+	// Got 收到的内容（截短）
+	Got *string `json:"got,omitempty"`
+
+	// Path 出错的字段，如 `accounts[0].windows[1].used`；整份不对时为空
+	Path string `json:"path"`
+}
+
+// RelayQuotaIssueCode `looks_fraction` 只是提醒，照样收；`mixed_accounts` 是响应头来自几个分不清的账号；其余是写错的字段，只丢那一处
+type RelayQuotaIssueCode string
+
+// RelayQuotaList defines model for RelayQuotaList.
+type RelayQuotaList struct {
+	Providers []RelayQuota `json:"providers"`
+}
+
+// RelayQuotaMode `auto` 自动认；`url` 主人填的单独地址；`off` 不显示
+type RelayQuotaMode string
+
+// RelayQuotaReading defines model for RelayQuotaReading.
+type RelayQuotaReading struct {
+	Accounts []RelayQuotaAccount `json:"accounts"`
+	Error    *RelayQuotaError    `json:"error,omitempty"`
+	Issues   []RelayQuotaIssue   `json:"issues"`
+
+	// ReadAt UTC 毫秒时间戳
+	ReadAt *TimestampMs `json:"readAt,omitempty"`
+
+	// Source 读数从哪来：`contract` 约定接口（含单独地址）；`codex_lb` codex-lb 自带的接口；`headers` 模型请求的响应头；`none` 没有
+	Source RelayQuotaSource `json:"source"`
+}
+
+// RelayQuotaSource 读数从哪来：`contract` 约定接口（含单独地址）；`codex_lb` codex-lb 自带的接口；`headers` 模型请求的响应头；`none` 没有
+type RelayQuotaSource string
+
+// RelayQuotaTry defines model for RelayQuotaTry.
+type RelayQuotaTry struct {
+	// Mode `auto` 自动认；`url` 主人填的单独地址；`off` 不显示
+	Mode RelayQuotaMode `json:"mode"`
+
+	// Token 省略 = 用存着的
+	Token *string `json:"token,omitempty"`
+	URL   *string `json:"url,omitempty"`
+}
+
+// RelayQuotaUpdate defines model for RelayQuotaUpdate.
+type RelayQuotaUpdate struct {
+	// Bindings 主人选过的「给哪些模型用」：账号的键 → 选项。选项是 `*`（全部）、`brand:<厂家>` 或 `model:<模型 id>`。没选过的账号不在里面，由页面自动对
+	Bindings RelayQuotaBindings `json:"bindings"`
+
+	// Mode `auto` 自动认；`url` 主人填的单独地址；`off` 不显示
+	Mode RelayQuotaMode `json:"mode"`
+
+	// Token 省略 = 不动；空串 = 删掉
+	Token *string `json:"token,omitempty"`
+	URL   *string `json:"url,omitempty"`
+}
+
+// RelayQuotaWindow defines model for RelayQuotaWindow.
+type RelayQuotaWindow struct {
+	Label *string  `json:"label,omitempty"`
+	Limit *float64 `json:"limit,omitempty"`
+
+	// Model 只算某个模型时它的名字
+	Model *string `json:"model,omitempty"`
+
+	// ResetsAt UTC 毫秒时间戳
+	ResetsAt *TimestampMs `json:"resetsAt,omitempty"`
+	Unit     *string      `json:"unit,omitempty"`
+
+	// Used 按 unit 计的用量；百分比的省略
+	Used *float64 `json:"used,omitempty"`
+
+	// UsedFraction 0–1，可以超过 1；只有用量没有上限时省略
+	UsedFraction *float64 `json:"usedFraction,omitempty"`
+	WindowMs     *int64   `json:"windowMs,omitempty"`
+}
+
 // RenamePasskeyRequest defines model for RenamePasskeyRequest.
 type RenamePasskeyRequest struct {
 	Name string `json:"name"`
@@ -30267,6 +30568,12 @@ type OpenPublicShareViewFrameJSONRequestBody = ViewFrameRequest
 // CreatePushSubscriptionJSONRequestBody defines body for CreatePushSubscription for application/json ContentType.
 type CreatePushSubscriptionJSONRequestBody = PushSubscriptionInput
 
+// PutRelayQuotaJSONRequestBody defines body for PutRelayQuota for application/json ContentType.
+type PutRelayQuotaJSONRequestBody = RelayQuotaUpdate
+
+// TryRelayQuotaJSONRequestBody defines body for TryRelayQuota for application/json ContentType.
+type TryRelayQuotaJSONRequestBody = RelayQuotaTry
+
 // CreateRoomJSONRequestBody defines body for CreateRoom for application/json ContentType.
 type CreateRoomJSONRequestBody = RoomCreate
 
@@ -35420,6 +35727,18 @@ type ServerInterface interface {
 	// GetVapidKey Web Push 的 VAPID 公钥（`applicationServerKey`）
 	// (GET /api/v1/push/vapid-key)
 	GetVapidKey(w http.ResponseWriter, r *http.Request)
+	// GetRelayQuotas models.yml 里各供应商（反代）的订阅额度与来源
+	// (GET /api/v1/relay-quotas)
+	GetRelayQuotas(w http.ResponseWriter, r *http.Request)
+	// RefreshRelayQuotas 现在就重读各供应商的额度（同一个地址最快 30 秒取一次）
+	// (POST /api/v1/relay-quotas/refresh)
+	RefreshRelayQuotas(w http.ResponseWriter, r *http.Request)
+	// PutRelayQuota 设置一个供应商的额度从哪来、给哪些模型用
+	// (PUT /api/v1/relay-quotas/{provider})
+	PutRelayQuota(w http.ResponseWriter, r *http.Request, provider string)
+	// TryRelayQuota 按给出的设置取一次额度，不保存
+	// (POST /api/v1/relay-quotas/{provider}/try)
+	TryRelayQuota(w http.ResponseWriter, r *http.Request, provider string)
 	// ListRooms 房间列表（M46：最近活跃的在前；缺省只列未归档的）
 	// (GET /api/v1/rooms)
 	ListRooms(w http.ResponseWriter, r *http.Request, params ListRoomsParams)
@@ -38990,6 +39309,30 @@ func (_ Unimplemented) DeletePushSubscription(w http.ResponseWriter, r *http.Req
 // GetVapidKey Web Push 的 VAPID 公钥（`applicationServerKey`）
 // (GET /api/v1/push/vapid-key)
 func (_ Unimplemented) GetVapidKey(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetRelayQuotas models.yml 里各供应商（反代）的订阅额度与来源
+// (GET /api/v1/relay-quotas)
+func (_ Unimplemented) GetRelayQuotas(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// RefreshRelayQuotas 现在就重读各供应商的额度（同一个地址最快 30 秒取一次）
+// (POST /api/v1/relay-quotas/refresh)
+func (_ Unimplemented) RefreshRelayQuotas(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// PutRelayQuota 设置一个供应商的额度从哪来、给哪些模型用
+// (PUT /api/v1/relay-quotas/{provider})
+func (_ Unimplemented) PutRelayQuota(w http.ResponseWriter, r *http.Request, provider string) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// TryRelayQuota 按给出的设置取一次额度，不保存
+// (POST /api/v1/relay-quotas/{provider}/try)
+func (_ Unimplemented) TryRelayQuota(w http.ResponseWriter, r *http.Request, provider string) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -55192,6 +55535,86 @@ func (siw *ServerInterfaceWrapper) GetVapidKey(w http.ResponseWriter, r *http.Re
 	handler.ServeHTTP(w, r)
 }
 
+// GetRelayQuotas operation middleware
+func (siw *ServerInterfaceWrapper) GetRelayQuotas(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetRelayQuotas(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RefreshRelayQuotas operation middleware
+func (siw *ServerInterfaceWrapper) RefreshRelayQuotas(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RefreshRelayQuotas(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PutRelayQuota operation middleware
+func (siw *ServerInterfaceWrapper) PutRelayQuota(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "provider" -------------
+	var provider string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "provider", chi.URLParam(r, "provider"), &provider, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "provider", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PutRelayQuota(w, r, provider)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// TryRelayQuota operation middleware
+func (siw *ServerInterfaceWrapper) TryRelayQuota(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "provider" -------------
+	var provider string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "provider", chi.URLParam(r, "provider"), &provider, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "provider", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.TryRelayQuota(w, r, provider)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListRooms operation middleware
 func (siw *ServerInterfaceWrapper) ListRooms(w http.ResponseWriter, r *http.Request) {
 
@@ -62906,6 +63329,18 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/mcp/oauth/{key}/callback", wrapper.FinishMcpOAuthManual)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/relay-quotas", wrapper.GetRelayQuotas)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/relay-quotas/refresh", wrapper.RefreshRelayQuotas)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/api/v1/relay-quotas/{provider}", wrapper.PutRelayQuota)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/relay-quotas/{provider}/try", wrapper.TryRelayQuota)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/provider-logins", wrapper.GetProviderLogins)

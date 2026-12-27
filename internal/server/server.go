@@ -5,8 +5,10 @@ import (
 	"cmp"
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
@@ -75,6 +77,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/recap"
 	"github.com/Lynricsy/Oryn/internal/redact"
 	"github.com/Lynricsy/Oryn/internal/refs"
+	"github.com/Lynricsy/Oryn/internal/relayquota"
 	"github.com/Lynricsy/Oryn/internal/repos"
 	"github.com/Lynricsy/Oryn/internal/research"
 	"github.com/Lynricsy/Oryn/internal/rooms"
@@ -197,6 +200,8 @@ type Server struct {
 	// Antigravity 是 M50 Antigravity 订阅模型网关（agy 进程与凭据只在控制面）。
 	Antigravity    *agy.Service
 	ProviderLogins *providerlogin.Service
+	// RelayQuotas 读 models.yml 里反代的订阅额度。
+	RelayQuotas *relayquota.Service
 	// SSH 是 M18 的 SSH 主机目录与控制面 SSH 网关。
 	SSH *sshgw.Service
 	// Repos 是 M24 的项目仓库裸镜像（克隆、拉取与仓库浏览）。
@@ -369,6 +374,14 @@ func (s *Server) init(ctx context.Context) error {
 		s.ProviderLogins.Restore()
 	}
 	s.Orbs.SetBuiltinBilling(s.builtinBilling)
+	s.RelayQuotas = relayquota.New(relayquota.Config{Store: s.Store, Vault: s.Vault, Models: s.modelsFile})
+	s.closers = append(s.closers, s.RelayQuotas.Close)
+	s.Orbs.SetQuotaObserver(s.RelayQuotas.Observe)
+	s.Orbs.OnOmpApplied(func(rep orbs.ApplyReport) {
+		if rep.ProjectID == "" && slices.Contains(rep.Changed, agentcfg.ModelsFile) {
+			s.RelayQuotas.Reconcile(context.Background())
+		}
+	})
 	// 线程服务须在 orb 服务接受 link / 发出事件之前构造：它在构造时注册 entries.* / agent.* 处理器
 	s.Threads = threads.New(threads.Config{
 		DataDir: cfg.DataDir, WakeOnFocus: live.Idle.WakeOnFocus, PortalURLTemplate: threadPortalTemplate, Memory: lazyMemory{s},
@@ -1140,6 +1153,7 @@ func (s *Server) init(ctx context.Context) error {
 	s.API.MCPOAuth = &api.MCPOAuthDeps{Service: s.MCPAuth}
 	s.API.Antigravity = &api.AntigravityDeps{Service: s.Antigravity, Active: s.Antigravity.Active}
 	s.API.ProviderLogins = s.ProviderLogins
+	s.API.RelayQuotas = s.RelayQuotas
 	s.API.Payments = &api.PaymentsDeps{Service: pay}
 	s.API.OnePassword = &api.OnePasswordDeps{Service: s.OnePassword}
 	s.API.Artifacts = &api.ArtifactsDeps{Service: s.Artifacts, Host: frames, Render: renderer}
@@ -1181,6 +1195,15 @@ func (s *Server) Close() {
 		s.closers[i]()
 	}
 	s.closers = nil
+}
+
+// modelsFile 读全局的 models.yml；还没有时为空。
+func (s *Server) modelsFile() ([]byte, error) {
+	b, _, err := s.Home.Get(agentcfg.ModelsFile)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	return b, err
 }
 
 // builtinBilling 是内置网关 key 此刻的计费方式。
