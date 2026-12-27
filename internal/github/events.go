@@ -317,6 +317,15 @@ func (s *Service) process(ctx context.Context, guid, event string) {
 			slog.Info("github: 投递处理失败，稍后重试", "guid", guid, "event", event, "attempts", n, "wait", wait, "err", err)
 			return
 		}
+		if errors.Is(err, errUnverified) { // 一直查不到作者的权限：按外部处理，不丢掉事件
+			if outcome, err = h(withLastTry(ctx), head.Action, body); err == nil {
+				s.finish(ctx, guid, outcome)
+				return
+			}
+			if ctx.Err() != nil {
+				return
+			}
+		}
 	}
 	slog.Warn("github: 投递处理失败", "guid", guid, "event", event, "err", err)
 	s.finish(ctx, guid, "error:"+clip(err.Error(), 200))

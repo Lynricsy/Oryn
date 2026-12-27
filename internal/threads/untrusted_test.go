@@ -9,6 +9,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/ids"
+	"github.com/Lynricsy/Oryn/internal/link"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
@@ -147,6 +148,51 @@ func TestCreateUntrustedInheritedByChild(t *testing.T) {
 	// 继承后同样不能挂已有 orb 或显式 Profile
 	_, err = f.s.Create(f.ctx, CreateParams{Prompt: "child", ParentThreadID: parentID, OrbID: parentOrb})
 	assert.Equal(t, "invalid", threadErrCode(t, err))
+}
+
+// 只有 agent 真的在跑一轮时，新消息才排在后面；只剩后台任务或确认卡时立即开始，状态却仍是 working / awaiting_input。
+func TestTurnAhead(t *testing.T) {
+	f := newFixture(t, Config{})
+	th, _, _ := readyThread(f)
+	ahead := func() bool {
+		t.Helper()
+		v, err := f.s.TurnAhead(f.ctx, th.id)
+		require.NoError(t, err)
+		return v
+	}
+	assert.False(t, ahead())
+	f.frame(th, `{"type":"agent_start"}`)
+	assert.True(t, ahead())
+	th.mu.Lock()
+	th.live.pendingAsync = true
+	th.mu.Unlock()
+	f.frame(th, `{"type":"agent_end"}`)
+	th.mu.Lock()
+	th.live.pendingAsync = true
+	f.s.recompute(f.ctx, th)
+	state := th.state
+	th.mu.Unlock()
+	require.Equal(t, StateWorking, state)
+	assert.False(t, ahead(), "只剩后台任务")
+
+	_, err := f.s.TurnAhead(f.ctx, ids.Thread())
+	assert.ErrorIs(t, err, ErrNotFound)
+}
+
+// 控制面重启后按库里的「工作中」恢复：link 没回来时 agent 可能仍在跑，要等；回来了却没人启动它，就得靠新消息叫醒。
+func TestTurnAheadAfterRestart(t *testing.T) {
+	f := newFixture(t, Config{})
+	orb := f.orb("ready")
+	links := &toggleCtlOrbs{Orbs: f.s.orbs, orbID: orb}
+	f.s.orbs = links
+	th := f.thread(orb, StateWorking)
+	ahead, err := f.s.TurnAhead(f.ctx, th.id)
+	require.NoError(t, err)
+	assert.True(t, ahead)
+	links.ctl.Store(&link.Ctl{})
+	ahead, err = f.s.TurnAhead(f.ctx, th.id)
+	require.NoError(t, err)
+	assert.False(t, ahead)
 }
 
 // M38 S3：消息已排队、orb 冻结待唤醒、状态仍是 idle 时 TurnSettled 为假；不存在的线程回 not_found。

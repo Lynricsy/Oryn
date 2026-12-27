@@ -1455,6 +1455,28 @@ func (s *Service) ActiveBranch(ctx context.Context, id string) ([]transcript.Ent
 	return out, nil
 }
 
+// TurnAhead 报告此刻投递的自动消息是否会排在别的回合后面：agent 正在跑一轮，或前面的消息正等它启动。与线程状态
+// working / awaiting_input 不同：只剩后台任务或确认卡时新消息立即开始一轮，不算；agent 不会自己起来时也不算，要靠
+// 新消息唤醒（控制面重启后 link 还没连回来的不在此列：agent 可能仍在跑）。线程不存在 → ErrNotFound。
+func (s *Service) TurnAhead(ctx context.Context, id string) (bool, error) {
+	t, err := s.get(ctx, id)
+	if err != nil {
+		return false, err
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.deliveries > 0 || t.crashResume != nil {
+		return true, nil
+	}
+	if st := s.orbState(t.orbID); s.agentWontStart(t, st) {
+		if _, up := s.orbs.Ctl(t.orbID); up || st != orbStateReady || t.agentStatus == apigen.AgentStatusExited {
+			return false, nil
+		}
+	}
+	first := t.state == StateProvisioning && !t.startIdleLocked()
+	return t.live.working || t.unsynced && t.state == StateWorking || first || len(t.msgOrder) > 0 || queuedMessage(t.queue), nil
+}
+
 // TurnSettled 报告线程的回合是否已静止，且没有已受理、尚未下发或尚未应答的消息（M38 对外状态）：补上「消息已排队、
 // orb 还在唤醒、状态仍是 idle」的窗口。线程不存在 → ErrNotFound。
 func (s *Service) TurnSettled(ctx context.Context, id string) (bool, error) {

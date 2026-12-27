@@ -3,9 +3,10 @@ package github
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
-	"time"
 
 	"github.com/Lynricsy/Oryn/internal/secrets"
 	"github.com/Lynricsy/Oryn/internal/store/db"
@@ -38,50 +39,59 @@ func (r relation) external() bool {
 	return true
 }
 
-// permRecheck 是投递前复核作者权限时可接受的缓存年龄：比回流的合并窗口短，排队期间收回的权限因此看得到；
-// 线程拒收、每轮重试时又不必每次都查上游。
-const permRecheck = 10 * time.Second
+// errUnverified 包住「上游暂时出错，作者权限没查到」：调用方稍后重试，重试到上限再以 withLastTry 的 ctx 调用。
+var errUnverified = errors.New("author permission could not be verified")
 
-// relationOf 判定 who 与仓库 repo（owner/name）的关系；author 是 issue / PR 的作者，r 是来源规则的选项，
-// 权限结果只用 maxAge 之内的缓存。只认查得到的写权限：author_association 的 MEMBER / COLLABORATOR 可能只有读权限，
-// 不作依据。上游故障、我的账号查不了权限时都按外部。
-func (s *Service) relationOf(ctx context.Context, repo string, who sender, author string, r driveRule, maxAge time.Duration) relation {
+type lastTryKey struct{}
+
+// withLastTry 表示不再重试：relationOf 查不到权限时按外部处理，不再报错。
+func withLastTry(ctx context.Context) context.Context {
+	return context.WithValue(ctx, lastTryKey{}, true)
+}
+
+// relationOf 判定 who 与仓库 repo（owner/name）的关系；author 是 issue / PR 的作者，r 是来源规则的选项。
+// 结果决定给不给凭据、或能不能照做时 fresh 必须为真：刚被收回的权限不能靠缓存放行。只认查得到的写权限：
+// author_association 的 MEMBER / COLLABORATOR 可能只有读权限，不作依据；我的账号查不了权限时按外部。
+// 错误只有 errUnverified，此时返回的关系是外部。
+func (s *Service) relationOf(ctx context.Context, repo string, who sender, author string, r driveRule, fresh bool) (relation, error) {
 	external := relExternal
 	if who.Login != "" && strings.EqualFold(who.Login, author) {
 		external = relAuthor
 	}
 	switch {
 	case who.Login == "":
-		return external
+		return external, nil
 	case r.isReviewerBot(who):
-		return relReviewerBot
+		return relReviewerBot, nil
 	case who.Type == "Bot":
-		return external
+		return external, nil
 	}
 	mine, err := s.isUserLogin(ctx, who.Login)
 	if err != nil {
 		slog.Warn("github: 判定作者身份失败，按外部内容处理", "repo", repo, "login", who.Login, "err", err)
-		return external
+		return external, nil
 	}
 	owner, _, _ := strings.Cut(repo, "/")
 	switch {
 	case mine:
-		return relOwner
+		return relOwner, nil
 	case r.isMaintainer(who.Login):
-		return relMaintainer
+		return relMaintainer, nil
 	case strings.EqualFold(owner, who.Login):
-		return relWriter
+		return relWriter, nil
 	case repo == "":
-		return external
+		return external, nil
 	}
-	ok, err := s.isWriter(ctx, repo, who.Login, maxAge)
-	if err != nil {
+	ok, err := s.isWriter(ctx, repo, who.Login, fresh)
+	switch {
+	case ok:
+		return relWriter, nil
+	case err != nil && retryable(err) && ctx.Value(lastTryKey{}) == nil:
+		return external, fmt.Errorf("%w: %w", errUnverified, err)
+	case err != nil:
 		slog.Warn("github: 查询作者权限失败，按外部内容处理", "repo", repo, "login", who.Login, "err", err)
 	}
-	if ok {
-		return relWriter
-	}
-	return external
+	return external, nil
 }
 
 // openedByOutsider 报告线程是不是升级前由没有写权限的人触发、却按可信建的：那时只看档位，默认档按作者放行的陌生人也会开出
@@ -116,7 +126,8 @@ func (s *Service) openedByOutsider(ctx context.Context, th db.Thread, repo strin
 		if strings.HasSuffix(data.Sender, "[bot]") {
 			who.Type = "Bot"
 		}
-		return s.relationOf(ctx, repo, who, "", rule, permTTL).external(), nil
+		rel, err := s.relationOf(ctx, repo, who, "", rule, true)
+		return rel.external(), err
 	}
 	return false, nil
 }

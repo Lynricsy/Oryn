@@ -767,9 +767,14 @@ func (s *Service) fire(ctx context.Context, ev triggerEvent, cands []db.GithubTr
 			return "ignored:sender_rate_limited", nil
 		}
 	}
-	authors := triggerAuthors{
-		author: s.relationOf(ctx, ev.repo, senderOf(ev.issue.User), ev.issue.User.Login, rule, permTTL),
-		sender: s.relationOf(ctx, ev.repo, ev.sender, ev.issue.User.Login, rule, permTTL),
+	var authors triggerAuthors
+	if authors.sender, err = s.relationOf(ctx, ev.repo, ev.sender, ev.issue.User.Login, rule, true); err != nil {
+		return "", err
+	}
+	if authors.author = authors.sender; senderOf(ev.issue.User) != ev.sender {
+		if authors.author, err = s.relationOf(ctx, ev.repo, senderOf(ev.issue.User), ev.issue.User.Login, rule, true); err != nil {
+			return "", err
+		}
 	}
 	// 「任何人」档、外部 PR 评审，以及触发的人没有写权限（如 writers_and_author 档按作者放行的陌生人）或查不到的，
 	// 都由不可信输入驱动：线程不给主人凭据，只用 Agent 账号，不可用时不回退（Q6）

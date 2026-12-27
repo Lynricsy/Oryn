@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -486,6 +487,7 @@ func (s *Service) handOff(ctx context.Context, ev threads.TurnEvent, supplement 
 func (o turnObserver) StateChanged(ev threads.StateEvent) {
 	if ev.Prev == threads.StateWorking && ev.State != threads.StateWorking {
 		o.s.onThreadLeftWorking(ev.ThreadID)
+		o.s.enqueue(o.s.flush) // 等这一轮结束的回流马上投；队列满时由下一次定时投递补上
 	}
 }
 
@@ -518,6 +520,12 @@ func (s *Service) remind(ctx context.Context, threadID string) {
 		return
 	}
 	if !remindStates[ti.State] || ti.Classification != nil && !remindClasses[*ti.Classification] || ti.Reminders >= maxCompletionReminders {
+		return
+	}
+	// 有评论等着投：先让它开始下一轮，那一轮结束后会再检查
+	if rows, err := s.st.Q.ListDueGithubOutbox(ctx, s.nowMs()); err != nil || slices.ContainsFunc(rows, func(r db.GithubOutbox) bool {
+		return r.ThreadID == threadID && r.Kind != "ci"
+	}) {
 		return
 	}
 	trig, ok, err := s.threadRule(ctx, threadID)

@@ -127,11 +127,6 @@ func TestEventRelations(t *testing.T) {
 
 // 投递前复核，只降不升。
 func TestRecheckAuthorsBeforeDelivery(t *testing.T) {
-	permFail := func(e *triggerEnv) {
-		e.fake.Lock()
-		defer e.fake.Unlock()
-		e.fake.Fail = map[string]int{"GET /repos/acme/widgets/collaborators/alice/permission": 500}
-	}
 	for _, c := range []struct {
 		name, login string
 		during      func(e *triggerEnv, trigger string)
@@ -139,7 +134,6 @@ func TestRecheckAuthorsBeforeDelivery(t *testing.T) {
 	}{
 		{"没有变化", "alice", func(*triggerEnv, string) {}, relWriter},
 		{"写权限被收回", "alice", func(e *triggerEnv, _ string) { e.setPerm("alice", "read") }, relExternal},
-		{"权限接口出错", "alice", func(e *triggerEnv, _ string) { permFail(e) }, relExternal},
 		{"被移出维护者名单", "maint", func(e *triggerEnv, id string) {
 			_, err := e.s.UpdateTrigger(e.ctx, id, apigen.GitHubTriggerPatch{Maintainers: []string{}})
 			require.NoError(e.t, err)
@@ -309,17 +303,117 @@ func TestTriggerTrustMatrix(t *testing.T) {
 	}
 }
 
-// 查不到触发者的权限（接口出错、我的账号没有 push）一律按不可信；没连 Agent 账号时不建线程并通知主人。
+// permBroken 让查 alice 权限的请求出错：500，或额度用尽（GitHub 回 403）。
+func (e *testEnv) permBroken(how string) {
+	e.fake.Lock()
+	defer e.fake.Unlock()
+	switch how {
+	case "接口出错":
+		e.fake.Fail = map[string]int{"GET /repos/acme/widgets/collaborators/alice/permission": 500}
+	case "限流":
+		e.fake.ExhaustedUntil = time.Now().Add(time.Minute)
+	default:
+		e.fake.Fail, e.fake.ExhaustedUntil = nil, time.Time{}
+	}
+}
+
+// retryDeliveries 过一段退避，重试没处理成的事件。
+func (e *testEnv) retryDeliveries() {
+	e.clock.Add(2*deliveryRetryBase + time.Second)
+	e.s.recoverPending(e.ctx)
+	e.drain()
+}
+
+// 触发时查权限临时出错：先重试，恢复后照常按有写权限的人开线程；限流的 403 不当成没有权限，也不缓存。
+func TestTriggerWaitsForPermission(t *testing.T) {
+	for _, how := range []string{"接口出错", "限流"} {
+		for _, push := range []bool{false, true} { // 我的账号的 push 权限是否已在缓存里
+			t.Run(how+map[bool]string{true: "，已知有 push"}[push], func(t *testing.T) {
+				e := newTriggerEnv(t)
+				e.trigger(apigen.GitHubTriggerInput{Name: "New", Event: apigen.IssueOpened, Prompt: "p", Announce: new(false)})
+				if push {
+					ok, err := e.s.isWriter(e.ctx, "acme/widgets", "bob", true)
+					require.NoError(t, err)
+					require.True(t, ok)
+				}
+				e.permBroken(how)
+				e.deliver("issues", issuesEvent("opened", assocIssue(1, "alice", "MEMBER", "b"), "alice", ""))
+				require.Empty(t, e.ct.created())
+				e.permBroken("")
+				e.retryDeliveries()
+				require.Len(t, e.ct.created(), 1)
+				assert.False(t, e.ct.created()[0].Untrusted)
+				assert.Contains(t, e.ct.created()[0].Prompt, `"senderRelation":"write_access"`)
+			})
+		}
+	}
+}
+
+// 评论入队前、投递前查权限临时出错：恢复后按正确的身份送到，后来的评论不越过它；一直出错时最后按外部送到，不丢。
+func TestCommentWaitsForPermission(t *testing.T) {
+	for _, how := range []string{"接口出错", "限流"} {
+		t.Run("入队前"+how, func(t *testing.T) {
+			e := newListenEnv(t)
+			e.permBroken(how)
+			e.deliver("issue_comment", issueCommentEvent(12, true, "alice", "stop"))
+			require.Zero(t, e.outboxCount())
+			e.permBroken("")
+			e.retryDeliveries()
+			assert.Equal(t, relWriter, eventOf(t, e.flushed()).Items[0].Relation)
+		})
+		for _, recovers := range []bool{true, false} {
+			t.Run("投递前"+how+map[bool]string{true: "后恢复", false: "不恢复"}[recovers], func(t *testing.T) {
+				e := newListenEnv(t)
+				e.mustHandle("issue_comment", issueCommentEvent(12, true, "alice", "stop"))
+				e.permBroken(how)
+				e.clock.Add(16 * time.Second)
+				e.s.flush(e.ctx)
+				require.Empty(t, e.delivered())
+				e.mustHandle("issue_comment", issueCommentEvent(12, true, "owner", "second"))
+				want := relExternal
+				if recovers {
+					e.permBroken("")
+					want = relWriter
+				} else {
+					e.clock.Add(outboxRetryAfter)
+					e.s.flush(e.ctx)
+					require.Empty(t, e.delivered(), "没到上限")
+				}
+				e.clock.Add(2 * outboxRetryAfter)
+				e.s.flush(e.ctx)
+				require.Len(t, e.delivered(), 1)
+				items := eventOf(t, e.delivered()[0]).Items
+				require.Len(t, items, 2)
+				assert.Equal(t, []string{"stop", "second"}, []string{items[0].Body, items[1].Body})
+				assert.Equal(t, []relation{want, relOwner}, []relation{items[0].Relation, items[1].Relation})
+			})
+		}
+	}
+	t.Run("入队前一直出错", func(t *testing.T) {
+		e := newListenEnv(t)
+		comment := issueCommentEvent(12, true, "alice", "stop")
+		comment["comment"].(map[string]any)["author_association"] = "MEMBER"
+		e.permBroken("接口出错")
+		e.deliver("issue_comment", comment)
+		for range maxDeliveryAttempts - 1 {
+			require.Zero(t, e.outboxCount())
+			e.retryDeliveries()
+		}
+		assert.Equal(t, relExternal, eventOf(t, e.flushed()).Items[0].Relation)
+	})
+}
+
+// 重试到上限仍查不到触发者的权限、我的账号没有 push 时按不可信；没连 Agent 账号时不建线程并通知主人。
 func TestUnverifiedTriggerIsUntrusted(t *testing.T) {
 	e := newTriggerEnv(t)
 	e.trigger(apigen.GitHubTriggerInput{Name: "New", Event: apigen.IssueOpened, Prompt: "p", Announce: new(false)})
-	e.fake.Lock()
-	e.fake.Fail = map[string]int{"GET /repos/acme/widgets/collaborators/alice/permission": 500}
-	e.fake.Unlock()
-	e.mustHandle("issues", issuesEvent("opened", assocIssue(1, "alice", "MEMBER", "b"), "alice", ""))
-	e.fake.Lock()
-	e.fake.Fail = nil
-	e.fake.Unlock()
+	e.permBroken("接口出错")
+	e.deliver("issues", issuesEvent("opened", assocIssue(1, "alice", "MEMBER", "b"), "alice", ""))
+	for range maxDeliveryAttempts - 1 {
+		require.Empty(t, e.ct.created())
+		e.retryDeliveries()
+	}
+	e.permBroken("")
 	e.setPerm("owner", "read")
 	e.clock.Add(permTTL + time.Second)
 	e.mustHandle("issues", issuesEvent("opened", assocIssue(2, "bob", "MEMBER", "b"), "bob", ""))
@@ -400,4 +494,105 @@ func TestOldTrustedThreadOpenedByOutsider(t *testing.T) {
 	assert.True(t, got[0].Restricted)
 	assert.False(t, got[1].Restricted)
 	assert.Equal(t, "handled", by(8, "dave"), "外人是 issue 8 的作者（载荷里），但线程由 alice 触发")
+}
+
+// 权限刚查过（缓存里是「有」）就被收回：建线程时现查，不能凭缓存给凭据。
+func TestRevokedWriterOpensUntrustedThread(t *testing.T) {
+	e := newTriggerEnv(t)
+	e.trigger(apigen.GitHubTriggerInput{Name: "New", Event: apigen.IssueOpened, Prompt: "p", Announce: new(false)})
+	e.mustHandle("issues", issuesEvent("opened", assocIssue(1, "alice", "NONE", "b"), "alice", ""))
+	e.setPerm("alice", "read")
+	e.mustHandle("issues", issuesEvent("opened", assocIssue(2, "alice", "NONE", "b"), "alice", ""))
+	made := e.ct.created()
+	require.Len(t, made, 2)
+	assert.False(t, made[0].Untrusted)
+	assert.True(t, made[1].Untrusted)
+	assert.Contains(t, made[1].Prompt, `"authorRelation":"author_without_confirmed_write_access"`)
+}
+
+// 没到期的行随同一批提前投递：入队时刚写进缓存的「有」也不作数。
+func TestRecheckIgnoresFreshCacheInBatch(t *testing.T) {
+	e := newListenEnv(t)
+	e.mustHandle("issue_comment", issueCommentEvent(12, true, "alice", "first"))
+	e.clock.Add(15 * time.Second)
+	e.mustHandle("issue_comment", issueCommentEvent(12, true, "bob", "second"))
+	e.setPerm("bob", "read")
+	e.s.flush(e.ctx)
+	got := e.delivered()
+	require.Len(t, got, 1)
+	items := eventOf(t, got[0]).Items
+	require.Len(t, items, 2)
+	assert.Equal(t, []relation{relWriter, relExternal}, []relation{items[0].Relation, items[1].Relation})
+}
+
+// 真实线程服务上，agent 跑着一轮时来的评论先不交出去；这一轮结束（不等定时）、或中途重启控制面之后，按先后送到一次。
+func TestCommentsAfterRunningTurn(t *testing.T) {
+	for _, how := range []string{"回合结束", "控制面重启"} {
+		t.Run(how, func(t *testing.T) { commentsAfterRunningTurn(t, how == "控制面重启") })
+	}
+}
+
+func commentsAfterRunningTurn(t *testing.T, restart bool) {
+	e := newHeldEnv(t)
+	_, err := e.ts.CancelSwap(e.ctx, e.orb)
+	require.NoError(t, err)
+	e.ts.AddObserver(e.s.TurnObserver())
+	_, err = e.ts.Deliver(e.ctx, e.thr, threads.AutoMessage{Text: "please ask me"}, nil)
+	require.NoError(t, err)
+	asked := func() bool {
+		th, err := e.ts.Get(e.ctx, e.thr)
+		return err == nil && th.State == threads.StateAwaitingInput
+	}
+	require.Eventually(t, asked, 20*time.Second, 10*time.Millisecond)
+	for _, body := range []string{"first", "second", "third"} {
+		e.mustHandle("issue_comment", issueCommentEvent(heldPull, true, "alice", body))
+		e.clock.Add(time.Second)
+	}
+	e.flushDue()
+	assert.Empty(t, e.s.outboxSending)
+	require.Equal(t, 3, e.owed())
+	if restart {
+		e.restart() // 假 agent 随之换了进程，那一轮不再继续
+		require.Eventually(t, func() bool { e.flushDue(); return e.owed() == 0 }, 20*time.Second, 50*time.Millisecond)
+	} else {
+		require.NoError(t, e.ts.Abort(e.ctx, e.thr))
+		require.Eventually(t, func() bool { e.drain(); return e.owed() == 0 }, 20*time.Second, 10*time.Millisecond)
+	}
+	assert.Equal(t, 1, e.ran())
+	for _, c := range e.o.Commands(e.thr) {
+		if strings.Contains(c, "Oryn GitHub event on") {
+			assert.Regexp(t, `first.*second.*third`, c)
+		}
+	}
+}
+
+// agent 在跑一轮时评论留在 outbox，期间收回的权限在投递时看得到；这一轮一结束就投，不等定时；积压的分批投，不丢。
+func TestCommentsWaitForTurnEnd(t *testing.T) {
+	t.Run("权限被收回", func(t *testing.T) {
+		e := newListenEnv(t)
+		e.th.setAhead(true)
+		e.mustHandle("issue_comment", issueCommentEvent(12, true, "alice", "hi"))
+		e.clock.Add(16 * time.Second)
+		e.s.flush(e.ctx)
+		assert.Empty(t, e.delivered())
+		e.setPerm("alice", "read")
+		e.th.setAhead(false)
+		e.s.TurnObserver().StateChanged(threads.StateEvent{ThreadID: e.thr, Prev: threads.StateWorking, State: threads.StateIdle})
+		e.drain()
+		require.Len(t, e.delivered(), 1)
+		assert.Equal(t, relExternal, eventOf(t, e.delivered()[0]).Items[0].Relation)
+	})
+	t.Run("积压", func(t *testing.T) {
+		e := newListenEnv(t)
+		e.th.setAhead(true)
+		for i := range maxPerLinkPerHour + 1 {
+			if i == maxPerLinkPerHour {
+				e.clock.Add(time.Hour + time.Second)
+			}
+			e.mustHandle("issue_comment", issueCommentEvent(12, true, "alice", "c"+itoa(int64(i))))
+		}
+		e.th.setAhead(false)
+		assert.Len(t, eventOf(t, e.flushed()).Items, maxPerLinkPerHour)
+		assert.Equal(t, "c"+itoa(maxPerLinkPerHour), eventOf(t, e.flushed()).Items[0].Body)
+	})
 }

@@ -171,7 +171,7 @@ func (s *Service) writerDrive(ctx context.Context, repo, login string) (drive, e
 	if repo == "" {
 		return drive{reason: "no_write_access"}, nil
 	}
-	allowed, err := s.isWriter(ctx, repo, login, permTTL)
+	allowed, err := s.isWriter(ctx, repo, login, false)
 	if err != nil {
 		return drive{}, err
 	}
@@ -183,10 +183,10 @@ func (s *Service) writerDrive(ctx context.Context, repo, login string) (drive, e
 
 // isWriter 经 `collaborators/{login}/permission` 判定 login 对仓库是否有 write / admin 权限。该接口要求调用者有 push 权限
 // （否则回 403，附录 B-9），所以先看我的账号的 permissions.push：为假时直接判否、不调接口；接口回 403 / 404 也判否。
-// 两级结果都缓存 permTTL，只用 maxAge 之内的。我的账号未连接或读不到仓库时判否。
-func (s *Service) isWriter(ctx context.Context, repo, login string, maxAge time.Duration) (bool, error) {
+// 两级结果都缓存 permTTL；fresh 为真时不用缓存里的「有写权限」（可能刚被收回），现查一次。我的账号未连接或读不到仓库时判否。
+func (s *Service) isWriter(ctx context.Context, repo, login string, fresh bool) (bool, error) {
 	repoKey := strings.ToLower(repo)
-	push, err := s.cachedPerm(permKey{repo: repoKey}, maxAge, func() (bool, error) {
+	push, err := s.cachedPerm(permKey{repo: repoKey}, false, func() (bool, error) {
 		var r struct {
 			Permissions struct {
 				Push bool `json:"push"`
@@ -197,6 +197,8 @@ func (s *Service) isWriter(ctx context.Context, repo, login string, maxAge time.
 		switch kind := errKind(err); {
 		case err == nil:
 			return r.Permissions.Push, nil
+		case kind == kindRateLimited: // 限流也回 403，不说明有没有权限
+			return false, err
 		case errors.As(err, &ge) && ge.Code == "github_identity_required",
 			kind == kindNotFound, kind == kindOrgRestricted, kind == kindSSORequired, isStatus(err, http.StatusForbidden):
 			return false, nil
@@ -206,7 +208,7 @@ func (s *Service) isWriter(ctx context.Context, repo, login string, maxAge time.
 	if err != nil || !push {
 		return false, err
 	}
-	return s.cachedPerm(permKey{repo: repoKey, login: strings.ToLower(login)}, maxAge, func() (bool, error) {
+	return s.cachedPerm(permKey{repo: repoKey, login: strings.ToLower(login)}, fresh, func() (bool, error) {
 		var out struct {
 			Permission string `json:"permission"`
 		}
@@ -214,6 +216,8 @@ func (s *Service) isWriter(ctx context.Context, repo, login string, maxAge time.
 		switch {
 		case err == nil:
 			return out.Permission == "admin" || out.Permission == "write", nil
+		case errKind(err) == kindRateLimited:
+			return false, err
 		case isStatus(err, http.StatusForbidden), isStatus(err, http.StatusNotFound):
 			return false, nil
 		}
@@ -221,12 +225,12 @@ func (s *Service) isWriter(ctx context.Context, repo, login string, maxAge time.
 	})
 }
 
-// cachedPerm 取 perms 缓存里 maxAge（至多 permTTL）之内的结果；没有时调用 fetch，成功的结果缓存 permTTL（上游故障不缓存）。
-func (s *Service) cachedPerm(key permKey, maxAge time.Duration, fetch func() (bool, error)) (bool, error) {
+// cachedPerm 取 perms 缓存里未过期的结果（fresh 为真时不取其中为真的）；没有时调用 fetch，成功的结果缓存 permTTL（上游故障不缓存）。
+func (s *Service) cachedPerm(key permKey, fresh bool, fetch func() (bool, error)) (bool, error) {
 	s.mu.Lock()
 	c, hit := s.perms[key]
 	s.mu.Unlock()
-	if hit && s.now().Before(c.exp.Add(maxAge-permTTL)) {
+	if hit && s.now().Before(c.exp) && !(fresh && c.ok) {
 		return c.ok, nil
 	}
 	ok, err := fetch()

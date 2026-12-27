@@ -42,6 +42,8 @@ const (
 	maxDeliveryAttempts = 3
 	deliveryRetention   = 7 * 24 * time.Hour
 	outboxMaxAge        = 24 * time.Hour
+	outboxRetryAfter    = 30 * time.Second // 回流第一次没投成后隔多久再投
+	recheckTimeout      = 10 * time.Second // 投递前现查一批作者权限的总时限
 	webhookMaxBody      = 25 << 20
 	// 防回流与审计（M15 步骤 2.3，docs/plan-m15.md「全局约束」）
 	selfWriteWindow    = 120 * time.Second // 无正文的动作与预登记的匹配时间窗
@@ -81,6 +83,8 @@ type Threads interface {
 	Deliver(ctx context.Context, threadID string, m threads.AutoMessage, ack func(err error)) (cancel func() bool, err error)
 	Publish(ctx context.Context, threadID string)
 	MarkShipped(ctx context.Context, threadID string, at int64) error
+	// TurnAhead 报告此刻投递的消息是否会排在别的回合后面，而不是立即开始一轮。
+	TurnAhead(ctx context.Context, threadID string) (bool, error)
 	// SetModel 切换线程的模型与思考级别（M15 R14 的指令覆盖）；m 为零值时不改模型，thinking 为空时不改级别。
 	SetModel(ctx context.Context, threadID string, m apigen.ModelRef, thinking string) error
 	// Abort 中止线程正在进行的回合（M15 R25 的任务时限）；线程不在工作中时什么也不做。
@@ -202,6 +206,8 @@ type Service struct {
 	// 不跨线程服务调用持有。
 	outboxMu      sync.Mutex
 	outboxSending map[string]bool
+	// outboxRetry 是没投成的各键的退避（受 outboxMu 保护）：每次投递都要现查作者权限，不能每轮都重试。
+	outboxRetry map[outboxKey]outboxBackoff
 
 	// whMu 保护 whN / whBytes：同时读体的 webhook 请求数与在途字节（见 ReserveWebhookBody）。
 	whMu    sync.Mutex

@@ -59,6 +59,7 @@ func (t *taskThreads) Publish(context.Context, string)                          
 func (t *taskThreads) MarkShipped(context.Context, string, int64) error                { return nil }
 func (t *taskThreads) SetModel(context.Context, string, apigen.ModelRef, string) error { return nil }
 func (t *taskThreads) Abort(context.Context, string) error                             { return nil }
+func (t *taskThreads) TurnAhead(context.Context, string) (bool, error)                 { return false, nil }
 
 // newGitHubTaskEnv 建好带线程桩的环境：我的账号为 owner，项目绑定 acme/widgets（仓库 id 42）。返回项目 id。
 func newGitHubTaskEnv(t *testing.T) (*h2Env, *githubtest.Server, *taskThreads, string) {

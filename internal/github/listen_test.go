@@ -309,11 +309,18 @@ func TestFlushDeliverErrors(t *testing.T) {
 	e := newListenEnv(t)
 	ft := &failingThreads{stubThreads: e.th, err: &threads.Error{Code: "queue_full", Message: "full"}}
 	e.s.th = ft
-	e.deliver("issue_comment", issueCommentEvent(12, true, "owner", "hi"))
+	e.deliver("issue_comment", issueCommentEvent(12, true, "alice", "hi"))
 	e.clock.Add(16 * time.Second)
 	e.s.flush(e.ctx)
 	assert.Empty(t, e.delivered())
+	// 拒收期间不每轮都现查权限，隔一段再投
+	checks := func() int { return len(e.fake.CallsTo("GET", "/repos/acme/widgets/collaborators/alice/permission")) }
+	n := checks()
+	require.Positive(t, n)
+	e.s.flush(e.ctx)
+	assert.Equal(t, n, checks())
 	ft.err = nil
+	e.clock.Add(outboxRetryAfter)
 	e.s.flush(e.ctx)
 	assert.Len(t, e.delivered(), 1)
 
@@ -336,7 +343,7 @@ func TestFlushDeliverErrors(t *testing.T) {
 }
 
 // GH1-02：线程服务受理（Deliver 返回 nil）只表示消息进了内存队列；agent 接受前回流不得标为已投递，否则此刻重启
-// 控制面，评论既不在线程里也不再是待投，永久丢失。等应答期间下一轮 flush 不重复投递；拒收后下一轮重投，接受后才结算。
+// 控制面，评论既不在线程里也不再是待投，永久丢失。等应答期间下一轮 flush 不重复投递；拒收后隔一段重投，接受后才结算。
 func TestFlushAcksOnlyAfterAgentAccepts(t *testing.T) {
 	e := newListenEnv(t)
 	e.th.mu.Lock()
@@ -370,8 +377,9 @@ func TestFlushAcksOnlyAfterAgentAccepts(t *testing.T) {
 
 	takeAck()(errors.New("agent exited"))
 	assert.Equal(t, 1, pending(), "拒收：留作待投")
+	e.clock.Add(outboxRetryAfter)
 	e.s.flush(e.ctx)
-	assert.Len(t, e.delivered(), 2, "拒收后下一轮重投")
+	assert.Len(t, e.delivered(), 2, "拒收后重投")
 
 	takeAck()(nil)
 	assert.Zero(t, pending(), "agent 接受后标为已投递")
