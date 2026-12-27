@@ -187,7 +187,7 @@ func (q *Queries) GetAssistantSettings(ctx context.Context) (AssistantSetting, e
 }
 
 const getComputerOrb = `-- name: GetComputerOrb :one
-SELECT id, provider_id, type, cpus, memory_mb, image, project_id, state, state_changed_at, token_hash, snapshot_of, last_agent_activity_at, last_user_interaction_at, orbd_version, agent_version, created_at, deleted_at, token_gen, coordinator, pool_state, config_hash, claimed_at, base_image_id, kind, github_identity, computer, automation, box, sandbox_network, env_fallback, untrusted, workspace_archive_unsupported, computer_bot_id, lost_at, lost_reason, rescue FROM orbs WHERE computer = 1 AND computer_bot_id IS NULL AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 1
+SELECT id, provider_id, type, cpus, memory_mb, image, project_id, state, state_changed_at, token_hash, snapshot_of, last_agent_activity_at, last_user_interaction_at, orbd_version, agent_version, created_at, deleted_at, token_gen, coordinator, pool_state, config_hash, claimed_at, base_image_id, kind, github_identity, computer, automation, box, sandbox_network, env_fallback, untrusted, workspace_archive_unsupported, computer_bot_id, lost_at, lost_reason, rescue, check_only FROM orbs WHERE computer = 1 AND computer_bot_id IS NULL AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 1
 `
 
 // The shared assistant computer (computer_bot_id IS NULL), used by bots bound to "shared".
@@ -231,12 +231,13 @@ func (q *Queries) GetComputerOrb(ctx context.Context) (Orb, error) {
 		&i.LostAt,
 		&i.LostReason,
 		&i.Rescue,
+		&i.CheckOnly,
 	)
 	return i, err
 }
 
 const getComputerOrbForBot = `-- name: GetComputerOrbForBot :one
-SELECT id, provider_id, type, cpus, memory_mb, image, project_id, state, state_changed_at, token_hash, snapshot_of, last_agent_activity_at, last_user_interaction_at, orbd_version, agent_version, created_at, deleted_at, token_gen, coordinator, pool_state, config_hash, claimed_at, base_image_id, kind, github_identity, computer, automation, box, sandbox_network, env_fallback, untrusted, workspace_archive_unsupported, computer_bot_id, lost_at, lost_reason, rescue FROM orbs
+SELECT id, provider_id, type, cpus, memory_mb, image, project_id, state, state_changed_at, token_hash, snapshot_of, last_agent_activity_at, last_user_interaction_at, orbd_version, agent_version, created_at, deleted_at, token_gen, coordinator, pool_state, config_hash, claimed_at, base_image_id, kind, github_identity, computer, automation, box, sandbox_network, env_fallback, untrusted, workspace_archive_unsupported, computer_bot_id, lost_at, lost_reason, rescue, check_only FROM orbs
 WHERE computer = 1 AND computer_bot_id = CAST(?1 AS TEXT) AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 1
 `
 
@@ -281,6 +282,7 @@ func (q *Queries) GetComputerOrbForBot(ctx context.Context, botID string) (Orb, 
 		&i.LostAt,
 		&i.LostReason,
 		&i.Rescue,
+		&i.CheckOnly,
 	)
 	return i, err
 }

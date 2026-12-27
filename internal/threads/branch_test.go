@@ -92,3 +92,29 @@ func latest(ctx context.Context, b MessageBranch) (role, text string, err error)
 	answers, err := b.LastAnswers(ctx, transcript.LastTurn{})
 	return role, transcript.JoinTexts(transcript.AnswerTexts(answers), 1000), err
 }
+
+// 只算活动分支上实际答过话的模型：换过模型的都在，重新生成后丢掉的那条不算。
+func TestBranchModels(t *testing.T) {
+	ctx := t.Context()
+	st := storetest.Open(t, ctx, t.TempDir())
+	t.Cleanup(func() { require.NoError(t, st.Close()) })
+	s := &Service{st: st}
+	const id = "work"
+	require.NoError(t, st.Q.CreateThread(ctx, db.CreateThreadParams{
+		ID: id, Kind: KindWork, State: StateIdle, TitleSource: "auto", SessionDir: "/a", CreatedAt: 1, UpdatedAt: 1,
+	}))
+	reply := func(entry string, parent *string, model string) db.UpsertEntryParams {
+		return db.UpsertEntryParams{ThreadID: id, File: "a.jsonl", EntryID: entry, ParentID: parent, Type: "message",
+			Payload: []byte(`{"message":{"role":"assistant","content":"x","provider":"p","model":"` + model + `"}}`)}
+	}
+	for _, p := range []db.UpsertEntryParams{
+		{ThreadID: id, File: "a.jsonl", EntryID: "u", Type: "message", Payload: []byte(`{"message":{"role":"user","content":"do it"}}`)},
+		reply("dropped", new("u"), "sonnet"), reply("a", new("u"), "opus"), reply("b", new("a"), "astra"), reply("c", new("b"), "opus"),
+	} {
+		_, err := st.Q.UpsertEntry(ctx, p)
+		require.NoError(t, err)
+	}
+	got, err := s.BranchModels(ctx, id)
+	require.NoError(t, err)
+	require.Equal(t, []string{"opus", "astra"}, got)
+}
