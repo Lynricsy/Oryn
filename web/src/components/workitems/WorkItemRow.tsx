@@ -1,5 +1,5 @@
 /**
- * 右栏的一行事项（M49）：两行以内——状态图标块、编号、标题；第二行是一句最新状态（次要色）：等待中写在等什么，否则
+ * 右栏的一行事项（M49）：事项的图标（右下角标状态，没设图标时用状态图标）、编号、标题；第二行是一句最新状态（次要色）：等待中写在等什么，否则
  * 「N 天没动静」，否则链接摘要（「2 个线程在跑 · PR #41 CI 失败」）。状态只靠图标块表达（见 `rowTile`），不用彩色文字。
  * 完成标准等字段只在事项对话框里。整行点开事项对话框（`useWorkItemLink`）。
  * 巡视对这件事项的建议（「事项 #N 超过 3 天没动静」）不单独成卡：行尾一个低调的灯泡图标按钮，点开建议详情（开始 / 不要了）。
@@ -8,15 +8,17 @@
  * 卡片按「等你的」聚合里的同一张卡的「去处理」地址，线程到线程页，都对不上时打开事项。
  */
 import type { TFunction } from "i18next";
-import { type ReactNode, useRef } from "react";
+import { type MouseEvent, type ReactNode, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate } from "react-router";
+import type { Thread } from "../../api/client";
 import type { WorkItem } from "../../api/workitem-queries";
 import { type AttentionWaiting, waitingHref } from "../../lib/attention";
 import { motionAllowed } from "../../lib/motion";
 import { indexStore } from "../../state/stores";
-import { IconTile, SIDE_ROW, SideText } from "../assistant/side-parts";
+import { WorkerLine, workerTone } from "../assistant/WorkerRow";
 import { CardGlyph } from "../layout/pane-parts";
+import { RAIL_ROW, RailRowText, RailTile, railStateOf } from "../rail/parts";
 import { IconButton } from "../ui/primitives";
 import { useOpenWorkItem, useWorkItemLink } from "./item-link";
 import {
@@ -50,7 +52,7 @@ function revealCard(root: ParentNode, cardId: string): boolean {
 			scroller.scrollTop +
 			card.getBoundingClientRect().top -
 			scroller.getBoundingClientRect().top -
-			8;
+			(Number.parseFloat(getComputedStyle(card).scrollMarginTop) || 8);
 		scroller.scrollTo({
 			top: Math.max(0, top),
 			behavior: motionAllowed() ? "smooth" : "instant",
@@ -96,6 +98,9 @@ export function WorkItemRow({
 	now,
 	waiting,
 	onSuggestion,
+	onBeforeReveal,
+	worker,
+	onOpenThread,
 }: {
 	item: WorkItem;
 	/** 「没动静」的基准（调用方的分钟钟） */
@@ -104,6 +109,12 @@ export function WorkItemRow({
 	waiting: readonly AttentionWaiting[];
 	/** 有对这件事项的建议时：点行内「建议」打开它 */
 	onSuggestion?: () => void;
+	/** 找卡之前先让收着的卡露出来 */
+	onBeforeReveal?: () => void;
+	/** 正在为它干活的线程（恰好一条时）：第二行写谁在做什么，点行打开它 */
+	worker?: Thread;
+	/** 在侧栏里打开一条线程；不给时去线程页 */
+	onOpenThread?: (threadId: string) => void;
 }): ReactNode {
 	const { t } = useTranslation();
 	const link = useWorkItemLink(item.number);
@@ -124,11 +135,17 @@ export function WorkItemRow({
 					: "";
 	const jump = () => {
 		// 右栏范围内找卡：并排与窄屏标签都在 `[data-testid=bot-side]` 里
+		onBeforeReveal?.();
 		const root =
 			rowRef.current?.closest<HTMLElement>("[data-testid='bot-side']") ??
 			document;
 		for (const w of item.waitingOn)
 			if (w.kind === "card" && revealCard(root, w.id)) return;
+		const thread = item.waitingOn.find((w) => w.kind === "thread");
+		if (thread && onOpenThread) {
+			onOpenThread(thread.id);
+			return;
+		}
 		const href = waitingLink(item, waiting);
 		if (href) navigate(href);
 		else open(item.number);
@@ -140,17 +157,38 @@ export function WorkItemRow({
 			data-work-item={item.number}
 			data-status={item.status}
 		>
-			<Link {...link} className={`${SIDE_ROW} ${onSuggestion ? "pr-10" : ""}`}>
-				<IconTile icon={tile.icon} tone={tile.tone} />
+			<Link
+				{...link}
+				className={`${RAIL_ROW} hover:bg-hover ${onSuggestion ? "pr-10" : ""}`}
+				{...(worker && onOpenThread
+					? {
+							onClick: (e: MouseEvent) => {
+								if (e.metaKey || e.ctrlKey || e.shiftKey) return;
+								e.preventDefault();
+								onOpenThread(worker.id);
+							},
+						}
+					: {})}
+			>
+				<RailTile
+					{...(item.icon
+						? { children: <CardGlyph icon={item.icon} bare /> }
+						: { icon: tile.icon })}
+					tone={item.icon && !item.needsYou ? "neutral" : tile.tone}
+					{...(item.needsYou
+						? { state: "wait" as const }
+						: worker
+							? { state: railStateOf(worker.state) }
+							: closed
+								? { state: "done" as const }
+								: tile.tone === "err"
+									? { state: "err" as const }
+									: {})}
+				/>
 				<span className="sr-only">{t(`workItems.status.${item.status}`)}</span>
-				<SideText
+				<RailRowText
 					title={
 						<>
-							{item.icon && (
-								<span className="mr-1.5 inline-flex align-[-2px]">
-									<CardGlyph icon={item.icon} />
-								</span>
-							)}
 							<span className="mr-1.5 font-normal text-faint tabular-nums">
 								#{item.number}
 							</span>
@@ -167,7 +205,23 @@ export function WorkItemRow({
 							</span>
 						</>
 					}
-					sub={sub ? <span data-work-item-summary="">{sub}</span> : undefined}
+					sub={
+						worker ? (
+							<WorkerLine thread={worker} face />
+						) : sub ? (
+							<span data-work-item-summary="" className="truncate">
+								{sub}
+							</span>
+						) : undefined
+					}
+					extra={
+						worker && sub ? (
+							<span data-work-item-summary="" className="truncate">
+								{sub}
+							</span>
+						) : undefined
+					}
+					{...(worker ? { tone: workerTone(worker) } : {})}
 				/>
 			</Link>
 			{item.needsYou && (
@@ -177,7 +231,7 @@ export function WorkItemRow({
 					data-work-item-needs-you=""
 					aria-label={t("workItems.needsYou")}
 					title={t("workItems.needsYouHint")}
-					className="absolute top-1/2 left-2 h-7 w-7 -translate-y-1/2 rounded-xs transition-shadow duration-150 hover:ring-2 hover:ring-accent/40"
+					className="absolute top-1/2 left-2 h-8 w-8 -translate-y-1/2 rounded-xs transition-shadow duration-150 hover:ring-2 hover:ring-accent/40"
 					onClick={jump}
 				/>
 			)}

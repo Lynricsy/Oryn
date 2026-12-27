@@ -42,8 +42,11 @@ const (
 	patchMax        = 1 << 20  // 单文件 patch 上限（同 orbd）
 	treeEntriesMax  = 5000
 	treeOutMax      = 16 << 20 // ls-tree 的输出上限
-	treeWalkMax     = 2000     // 找子项最后提交时至多读的提交数
+	treeWalkMax     = 200000   // 找子项最后提交时至多读的提交数
 	treeWalkTime    = 3 * time.Second
+	treeFillTime    = 3 * time.Second // 走完一遍仍没找到的子项逐个再查的总时长
+	pathsMax        = 50000           // 按文件名找时至多返回的路径数
+	pathsOutMax     = 16 << 20
 	treeCacheMax    = 256
 	blobMax         = 64 << 20 // 同 web 的 MAX_PREVIEW_BLOB_BYTES
 	blobTimeout     = 30 * time.Minute
@@ -649,7 +652,7 @@ func (s *Service) catBlobs(ctx context.Context, dir string, oids []string, total
 }
 
 // Tree 返回 ref（空 = 基线分支）下 p 的条目；目录时列出直接子项（目录在前、按名不分大小写排序，至多 5000 个），
-// lastCommits 时给子项找最后一次改动它的提交（至多读 treeWalkMax 个提交、treeWalkTime 时长）。
+// lastCommits 时给子项找最后一次改动它的提交（至多读 treeWalkMax 个提交、treeWalkTime 时长；没找到的再逐个查，至多 treeFillTime）。
 func (s *Service) Tree(ctx context.Context, projectID, ref, p string, lastCommits bool) (apigen.ProjectRepoTree, error) {
 	ctx = browsing(ctx)
 	var out apigen.ProjectRepoTree
@@ -863,8 +866,12 @@ func (s *Service) lastCommits(ctx context.Context, dir, commit, p string, entrie
 			for _, e := range entries {
 				want[e.Name] = true
 			}
-			// 用 WithoutCancel 避免单个并发调用方取消牵连同目录的其他等待者（walkLastCommits 自身有 treeWalkTime 限时）。
-			res, cacheable := s.walkLastCommits(context.WithoutCancel(ctx), dir, commit, p, want)
+			// 用 WithoutCancel 避免单个并发调用方取消牵连同目录的其他等待者（两步各自限时）。
+			wctx := context.WithoutCancel(ctx)
+			res, cacheable := s.walkLastCommits(wctx, dir, commit, p, want)
+			if !cacheable {
+				cacheable = s.fillLastCommits(wctx, dir, commit, p, want, res)
+			}
 			if cacheable {
 				s.treeMu.Lock()
 				if len(s.treeCache) >= treeCacheMax {
@@ -895,15 +902,49 @@ func (s *Service) lastCommits(ctx context.Context, dir, commit, p string, entrie
 	return complete
 }
 
+// lastCommitFormat 是 parseLastCommit 解析的提交摘要格式（不含记录开头的 \x1e）。
+const lastCommitFormat = "%H%x1f%h%x1f%an%x1f%ae%x1f%at%x1f%s"
+
+func parseLastCommit(rec string) (apigen.ProjectRepoCommitSummary, bool) {
+	f := strings.SplitN(rec, "\x1f", 6)
+	if len(f) != 6 {
+		return apigen.ProjectRepoCommitSummary{}, false
+	}
+	return apigen.ProjectRepoCommitSummary{Sha: f[0], ShortSha: f[1], AuthorName: f[2], AuthorEmail: f[3], TS: unixMs(f[4]), Subject: f[5]}, true
+}
+
+// fillLastCommits 给 walkLastCommits 没来得及找到的子项逐个查最后一次改动（限定单个路径时 git 只比较沿途的树，很久
+// 没动的子项也很快），结果写进 found。总时长不超过 treeFillTime；全部查完时返回 true。
+func (s *Service) fillLastCommits(ctx context.Context, dir, commit, p string, want map[string]bool, found map[string]apigen.ProjectRepoCommitSummary) bool {
+	ctx, cancel := context.WithTimeout(ctx, treeFillTime)
+	defer cancel()
+	for name := range want {
+		if _, ok := found[name]; ok {
+			continue
+		}
+		res, err := s.gitRead(ctx, dir, 64<<10, nil, "log", "-1", "--format="+lastCommitFormat, "--end-of-options", commit, "--", literal(path.Join(p, name)))
+		if err != nil {
+			if ctx.Err() == nil {
+				slog.Warn("读取子项的最后提交", "dir", dir, "path", path.Join(p, name), "err", err)
+			}
+			return false
+		}
+		if c, ok := parseLastCommit(strings.TrimSuffix(string(res.out), "\n")); ok {
+			found[name] = c
+		}
+	}
+	return true
+}
+
 // walkLastCommits 流式读 `log --name-only`，把改动路径映射到 p 的直接子项名，首次见到就记下该提交。子项全部找到、
-// 读满 treeWalkMax 个提交或耗时 treeWalkTime 时停止。cacheable = 结果是确定的（没有因超时或出错而提前结束）。
+// 读满 treeWalkMax 个提交或耗时 treeWalkTime 时停止。complete = 子项全部找到，或历史已经读到头。
 // 合并提交按 dense-combined 列出与所有父提交都不同的路径（冲突解决、两边都改过的文件），与 `git log -1 -- <path>`
 // 一致；不选 diff 模式时合并提交不输出路径，这些文件会被归到更早的父分支提交。
-func (s *Service) walkLastCommits(ctx context.Context, dir, commit, p string, want map[string]bool) (map[string]apigen.ProjectRepoCommitSummary, bool) {
+func (s *Service) walkLastCommits(ctx context.Context, dir, commit, p string, want map[string]bool) (_ map[string]apigen.ProjectRepoCommitSummary, complete bool) {
 	found := map[string]apigen.ProjectRepoCommitSummary{}
 	wctx, cancel := context.WithTimeout(ctx, treeWalkTime)
 	defer cancel()
-	args := []string{"log", "--no-renames", "--diff-merges=dense-combined", "--name-only", "--format=%x1e%H%x1f%h%x1f%an%x1f%ae%x1f%at%x1f%s", "--end-of-options", commit, "--"}
+	args := []string{"log", "--no-renames", "--diff-merges=dense-combined", "--name-only", "--format=%x1e" + lastCommitFormat, "--end-of-options", commit, "--"}
 	prefix := ""
 	if p != "" {
 		args = append(args, literal(p))
@@ -930,11 +971,8 @@ func (s *Service) walkLastCommits(ctx context.Context, dir, commit, p string, wa
 				stopped = true
 				break
 			}
-			f := strings.SplitN(line[1:], "\x1f", 6)
-			have = len(f) == 6
-			if have {
+			if cur, have = parseLastCommit(line[1:]); have {
 				seen++
-				cur = apigen.ProjectRepoCommitSummary{Sha: f[0], ShortSha: f[1], AuthorName: f[2], AuthorEmail: f[3], TS: unixMs(f[4]), Subject: f[5]}
 			}
 		} else if have && line != "" {
 			if strings.HasPrefix(line, `"`) {
@@ -964,7 +1002,40 @@ func (s *Service) walkLastCommits(ctx context.Context, dir, commit, p string, wa
 		proc.stop()
 	}
 	_, err = proc.finish(stopped, rerr)
-	return found, err == nil && wctx.Err() == nil
+	return found, len(found) == len(want) || !stopped && err == nil && wctx.Err() == nil
+}
+
+// Paths 列出 ref（空 = 基线分支）下全部文件的路径（含符号链接，不含子模块），供按文件名找；至多 pathsMax 个。
+func (s *Service) Paths(ctx context.Context, projectID, ref string) (apigen.ProjectRepoPaths, error) {
+	ctx = browsing(ctx)
+	out := apigen.ProjectRepoPaths{Paths: []string{}}
+	r, err := s.openRead(ctx, projectID)
+	if err != nil {
+		return out, err
+	}
+	if out.Ref, out.Commit, err = s.resolveRef(ctx, r, ref); err != nil {
+		return out, err
+	}
+	res, err := s.gitRead(ctx, r.dir, pathsOutMax, nil, "ls-tree", "-r", "-z", out.Commit)
+	if err != nil {
+		return out, err
+	}
+	recs := gitdiff.NULFields(res.out)
+	if res.truncated && len(recs) > 0 {
+		recs, out.Truncated = recs[:len(recs)-1], true
+	}
+	for _, rec := range recs {
+		meta, p, ok := strings.Cut(rec, "\t")
+		if !ok || strings.HasPrefix(meta, "160000 ") {
+			continue
+		}
+		if len(out.Paths) == pathsMax {
+			out.Truncated = true
+			break
+		}
+		out.Paths = append(out.Paths, p)
+	}
+	return out, nil
 }
 
 // contentType 先按扩展名、再按前 512 字节判断媒体类型。

@@ -110,3 +110,54 @@ export function parseCommitSubject(subject: string): CommitSubject {
 	}
 	return { text: emojify(subject) };
 }
+
+/** 常见 Conventional Commits 类型的图：标题里没写 gitmoji 时用。 */
+const TYPE_GLYPHS: Readonly<Record<string, string>> = {
+	feat: "✨",
+	fix: "🐛",
+	docs: "📝",
+	test: "✅",
+	refactor: "♻️",
+	perf: "⚡️",
+	style: "🎨",
+	build: "📦️",
+	ci: "👷",
+	chore: "🔧",
+	merge: "🔀",
+	revert: "⏪️",
+};
+const TYPE_RE = /^([A-Za-z]+)(?:\(([^)]*)\))?!?:\s*/;
+const PULL_RE = /\s*\(#(\d+)\)$/;
+
+export interface CommitTitle {
+	/** 提交类型的图：标题里的 gitmoji，没有时按类型取；认不出类型时缺省 */
+	glyph?: string;
+	/** `type(scope):` 里的 scope */
+	scope?: string;
+	/** 标题结尾 `(#123)` 里的编号 */
+	pull?: number;
+	/** 去掉类型前缀、gitmoji 与结尾编号的标题；去完什么都不剩时是原文 */
+	title: string;
+}
+
+/** 把提交标题拆成类型的图、scope、PR 编号与读得顺的正文；不认识的前缀（如 `lib: `）原样留在正文里。 */
+export function describeCommit(subject: string): CommitTitle {
+	const { glyph, text } = parseCommitSubject(subject);
+	const head = TYPE_RE.exec(text);
+	const type = TYPE_GLYPHS[head?.[1]?.toLowerCase() ?? ""];
+	const rest = head && type ? text.slice(head[0].length) : text;
+	const pull = PULL_RE.exec(rest);
+	const scope = type && head?.[2];
+	const icon =
+		glyph ??
+		type ??
+		(/^Merge (pull request|branch|remote-tracking|tag|commit)\b/.test(rest)
+			? TYPE_GLYPHS.merge
+			: undefined);
+	return {
+		...(icon ? { glyph: icon } : {}),
+		...(scope ? { scope } : {}),
+		...(pull ? { pull: Number(pull[1]) } : {}),
+		title: (pull ? rest.slice(0, pull.index) : rest) || text,
+	};
+}

@@ -11,7 +11,7 @@ import type {
 	WorkItemLinkView,
 	WorkItemStatus,
 } from "../../api/workitem-queries";
-import type { TileTone } from "../assistant/side-parts";
+import type { RailTone } from "../rail/parts";
 import type { Tone } from "../ui/data";
 import type { IconName } from "../ui/icons";
 
@@ -37,7 +37,7 @@ export function itemStatusTile(
 	item: WorkItem,
 	parts: readonly LinkSummaryPart[],
 	stale: number,
-): { icon: IconName; tone: TileTone } {
+): { icon: IconName; tone: RailTone } {
 	if (item.needsYou) return { icon: "hand", tone: "accent" };
 	switch (item.status) {
 		case "done":

@@ -12,7 +12,8 @@ import { EMPTY_ATOMS } from "../embeds/atoms";
 import { markdownEmbeds } from "../embeds/index";
 import type { MarkdownEmbeds } from "../markdown/Markdown";
 
-function libraryUrl(target: string): string | undefined {
+/** 文件库文件的地址；不是文件库的路径时 undefined。 */
+export function libraryUrl(target: string): string | undefined {
 	const id = FILE_ID_RE.exec(target)?.[1];
 	return id ? assistantFileContentUrl(id, mediaOf(target) !== null) : undefined;
 }
