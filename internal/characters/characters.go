@@ -13,6 +13,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"image"
 	"log/slog"
 	"net/http"
 	"os"
@@ -363,7 +364,7 @@ func (s *Service) File(id, sha string) ([]byte, error) {
 // collect 检查包里用到的每张图片，把字段换成 sha256，返回静态头像和要新写的文件。
 func (s *Service) collect(id string, p *Pack, files map[string][]byte) (still string, write map[string][]byte, err error) {
 	write = map[string][]byte{}
-	seen := map[string]bool{}
+	seen := map[string]image.Image{}
 	total, pixels := 0, 0
 	err = p.images(func(name string) (string, error) {
 		data, fresh := files[name]
@@ -374,14 +375,17 @@ func (s *Service) collect(id string, p *Pack, files map[string][]byte) (still st
 		}
 		sum := sha256.Sum256(data)
 		sha := hex.EncodeToString(sum[:])
-		if !seen[sha] {
-			seen[sha] = true
-			w, h, err := checkImage(name, data)
+		if seen[sha] == nil {
+			im, err := checkImage(name, data)
 			if err != nil {
 				return "", err
 			}
 			total += len(data)
-			pixels += w * h
+			pixels += im.Bounds().Dx() * im.Bounds().Dy()
+			if pixels > maxPixels {
+				return "", invalid("the images add up to more than %d pixels", maxPixels)
+			}
+			seen[sha] = im
 			if fresh {
 				write[sha] = data
 			}
@@ -391,8 +395,16 @@ func (s *Service) collect(id string, p *Pack, files map[string][]byte) (still st
 	if err != nil {
 		return "", nil, err
 	}
-	if total > MaxPackBytes || pixels > maxPixels {
-		return "", nil, invalid("the images add up to %d bytes and %d pixels; at most %d and %d", total, pixels, MaxPackBytes, maxPixels)
+	if total > MaxPackBytes {
+		return "", nil, invalid("the images add up to %d bytes; at most %d", total, MaxPackBytes)
+	}
+	if err := checkPortrait("avatar.head", seen[p.Avatar.Head]); err != nil {
+		return "", nil, err
+	}
+	if p.Avatar.Small != "" {
+		if err := checkPortrait("avatar.small", seen[p.Avatar.Small]); err != nil {
+			return "", nil, err
+		}
 	}
 	head := write[p.Avatar.Head]
 	if head == nil {

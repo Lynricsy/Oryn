@@ -39,9 +39,10 @@ export function useCharacters(deleted: boolean) {
 }
 
 /** 一个角色现在用的角色包。同一个角色在几处出现时共用一份，图片也只取一次。 */
-export function useCharacterPack(id: string) {
+export function useCharacterPack(id: string, enabled = true) {
 	return useQuery({
 		queryKey: characterKeys.one(id),
+		enabled,
 		staleTime: Number.POSITIVE_INFINITY,
 		queryFn: async () =>
 			// 存的时候由服务端逐项检查过

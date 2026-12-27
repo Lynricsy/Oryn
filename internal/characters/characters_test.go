@@ -25,7 +25,19 @@ import (
 func pngOf(t *testing.T, side int, shade uint8) []byte {
 	t.Helper()
 	im := image.NewNRGBA(image.Rect(0, 0, side, side))
-	im.Set(0, 0, color.NRGBA{R: shade, A: 255})
+	im.Set(side/2, side/2, color.NRGBA{R: shade, A: 255})
+	var b bytes.Buffer
+	require.NoError(t, png.Encode(&b, im))
+	return b.Bytes()
+}
+
+// eared 是耳朵伸到左上角的头像：裁成圆形会被切掉。
+func eared(t *testing.T) []byte {
+	t.Helper()
+	im := image.NewNRGBA(image.Rect(0, 0, 40, 40))
+	for i := range 400 {
+		im.Set(i%20, i/20, color.NRGBA{A: 255})
+	}
 	var b bytes.Buffer
 	require.NoError(t, png.Encode(&b, im))
 	return b.Bytes()
@@ -227,6 +239,7 @@ func TestRejects(t *testing.T) {
 		"没给的图":     {files: map[string][]byte{"head": good["head"]}, want: "not provided"},
 		"不是图片":     {files: map[string][]byte{"layer": []byte("<svg/>"), "head": good["head"]}, want: "not a png or webp"},
 		"半张图":      {files: map[string][]byte{"layer": good["layer"][:len(good["layer"])-20], "head": good["head"]}, want: "cannot be decoded"},
+		"头像切到耳朵":   {files: map[string][]byte{"layer": good["layer"], "head": eared(t)}, want: "cuts off"},
 		"尺寸太大":     {files: map[string][]byte{"layer": pngOf(t, 2049, 1), "head": good["head"]}, want: "at most 2048"},
 	} {
 		t.Run(name, func(t *testing.T) {

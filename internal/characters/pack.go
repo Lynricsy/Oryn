@@ -352,20 +352,47 @@ func checkSVG(s string) error {
 	}
 }
 
-// checkImage 完整解码一张图片，返回像素数。
-func checkImage(name string, data []byte) (width, height int, err error) {
+// checkImage 完整解码一张图片。
+func checkImage(name string, data []byte) (image.Image, error) {
 	if len(data) > MaxFileBytes {
-		return 0, 0, invalid("image %q exceeds %d bytes", name, MaxFileBytes)
+		return nil, invalid("image %q exceeds %d bytes", name, MaxFileBytes)
 	}
 	cfg, format, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil || format != "png" && format != "webp" {
-		return 0, 0, invalid("image %q is not a png or webp", name)
+		return nil, invalid("image %q is not a png or webp", name)
 	}
 	if cfg.Width < 1 || cfg.Height < 1 || cfg.Width > maxSide || cfg.Height > maxSide {
-		return 0, 0, invalid("image %q is %d × %d; at most %d per side", name, cfg.Width, cfg.Height, maxSide)
+		return nil, invalid("image %q is %d × %d; at most %d per side", name, cfg.Width, cfg.Height, maxSide)
 	}
-	if _, _, err := image.Decode(bytes.NewReader(data)); err != nil {
-		return 0, 0, invalid("image %q cannot be decoded", name)
+	im, _, err := image.Decode(bytes.NewReader(data))
+	if err != nil {
+		return nil, invalid("image %q cannot be decoded", name)
 	}
-	return cfg.Width, cfg.Height, nil
+	return im, nil
+}
+
+// checkPortrait 检查小头像：正方形，头完整地落在圆里（多数地方裁成圆形）。只看上面七成，肩膀和围巾本来就从下边出去。
+func checkPortrait(name string, im image.Image) error {
+	b := im.Bounds()
+	side := b.Dx()
+	if side != b.Dy() {
+		return invalid("%s must be square", name)
+	}
+	r := float64(side) / 2
+	cut := 0
+	for y := range side * 7 / 10 {
+		for x := range side {
+			dx, dy := float64(x)+.5-r, float64(y)+.5-r
+			if dx*dx+dy*dy > r*r {
+				if _, _, _, a := im.At(b.Min.X+x, b.Min.Y+y).RGBA(); a > 0x7fff {
+					cut++
+				}
+			}
+		}
+	}
+	// 边上的毛刺不算
+	if cut*500 > side*side {
+		return invalid("%s cuts off the ears, hat or hair: fit the whole head inside the circle", name)
+	}
+	return nil
 }
