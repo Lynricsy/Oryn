@@ -193,7 +193,11 @@ func (s *Service) setActivityLocked(ctx context.Context, t *thread, v string) {
 		s.activity[t.id] = v
 	}
 	s.mu.Unlock()
-	if changed {
-		s.publish(ctx, t.id)
+	if !changed {
+		return
+	}
+	s.publish(ctx, t.id)
+	if checked := s.checking(t.id); checked != "" { // 隐藏的对话自己不推送：换成推送被查的那条
+		s.go_(func(ctx context.Context) { s.Publish(ctx, checked) })
 	}
 }

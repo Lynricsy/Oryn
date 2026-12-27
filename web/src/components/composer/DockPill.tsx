@@ -34,7 +34,8 @@ interface Notes {
 /** 数托盘内容里输入框以外的各节（可见的才算；输入框没标出来的页面只数它之前的）；节增减时重数。 */
 export function useDockNotes(bodyRef: RefObject<HTMLElement | null>): Notes {
 	const [notes, setNotes] = useState<Notes>({ count: 0, err: false });
-	useLayoutEffect(() => {
+	// 与容器同时挂载时，容器的 ref 要到 effect 才有
+	useEffect(() => {
 		const body = bodyRef.current;
 		if (!body) return;
 		const count = () => {
@@ -51,7 +52,7 @@ export function useDockNotes(bodyRef: RefObject<HTMLElement | null>): Notes {
 				}
 				if (
 					el.matches(
-						"[data-dock-queue], [data-testid=dock-aside], [data-status-line], [data-dock-desktop], [data-dock-decision]",
+						"[data-dock-queue], [data-testid=dock-aside], [data-status-line], [data-dock-desktop], [data-dock-decision], [data-review]",
 					)
 				)
 					continue;

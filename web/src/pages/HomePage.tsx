@@ -82,6 +82,7 @@ const LazyProjectCreateDialog = lazy(() =>
 	})),
 );
 
+import { useModelCatalog } from "../api/model-catalog-queries";
 import {
 	CommandMenu,
 	type MenuEntry,
@@ -102,6 +103,7 @@ import {
 } from "../components/composer/RefMenu";
 import {
 	RoleCapsule,
+	reviewDoer,
 	type Target,
 	useRoleOptions,
 } from "../components/composer/RoleCapsule";
@@ -137,6 +139,7 @@ import {
 	ChromeTail,
 	useChromeSides,
 } from "../components/layout/WindowControls";
+import { catalogPickerModels } from "../components/model-picker/ModelPicker";
 import {
 	type DirChoice,
 	type DirConflict,
@@ -186,6 +189,7 @@ import {
 	useNativeHeaderPart,
 	useSlotFrame,
 } from "../lib/native-header";
+import { resolveChecker, reviewBody } from "../lib/review-pick";
 import { runnerBaseName } from "../lib/runner-path";
 import { rememberSentTokens } from "../lib/sent-token-labels";
 import {
@@ -378,6 +382,7 @@ export function HomePage(): ReactNode {
 		profile: profilePick,
 		linked: linkedPick,
 		target: picked,
+		review,
 	} = useHomeChoice();
 	const boxes = useBoxes(pill === "executor" || boxPick !== null);
 	// 项目弹层里的「新建项目」对话框；创建成功即选中新项目
@@ -818,6 +823,7 @@ export function HomePage(): ReactNode {
 		: t("newThread.noProject");
 	const projectText: PillText = { label: projectName, main: projectName };
 	const roles = useRoleOptions();
+	const catalog = useModelCatalog().data;
 	// 普通 role 的托盘光晕与色场用该 role 的色相（与 Ctrl+P 轨道同色）；指定模型与全局助手由 CSS 各自取色
 	const trayHue =
 		target.kind === "role"
@@ -1062,6 +1068,15 @@ export function HomePage(): ReactNode {
 				setError(t("runner.worktreeNameInvalid"));
 				return false;
 			}
+			const checker =
+				review.on && !boxPick && !runnerPick
+					? resolveChecker(
+							review,
+							reviewDoer(target, roles),
+							roles,
+							catalogPickerModels(catalog),
+						)
+					: undefined;
 			return send(
 				{
 					prompt: text,
@@ -1094,6 +1109,9 @@ export function HomePage(): ReactNode {
 								},
 							}),
 					...(target.thinking ? { thinkingLevel: target.thinking } : {}),
+					...(checker
+						? { review: { enabled: true, ...reviewBody(review, checker) } }
+						: {}),
 					...(!runnerPick && !boxPick && profilePick !== null
 						? { browserProfileId: profilePick }
 						: {}),
@@ -1769,6 +1787,10 @@ export function HomePage(): ReactNode {
 												value={target}
 												onChange={choose}
 												allowAssistant
+												review={boxPick || runnerPick ? undefined : review}
+												onReviewChange={(next) =>
+													patchHomeChoice({ review: next })
+												}
 												open={pill === "role"}
 												onOpenChange={(open) => setPill(open ? "role" : null)}
 												shape={compact ? "short" : "pill"}

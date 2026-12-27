@@ -282,7 +282,7 @@ func (s *Service) WSHandler() http.Handler {
 				if strings.HasPrefix(e.EntryID, "__") {
 					return threads.Entry{}, false
 				}
-				pe, ok := publicEntry(keys, fromThreads(e))
+				pe, ok := publicEntry(keys, s.checkerOf, fromThreads(e))
 				if ok {
 					pe.Payload = m.Raw(pe.Payload)
 				}
