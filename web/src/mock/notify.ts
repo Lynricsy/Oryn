@@ -269,7 +269,7 @@ function seed(): State {
 			kind: "budget",
 			title: "今日预算快用完了",
 			body: "已花 $8.16，预算 $10.00，超过了 80% 的提醒线（2026-11-15，Asia/Shanghai）。",
-			url: "/stats/usage",
+			url: "/stats/quota",
 			createdAt: NOW - 40 * MIN,
 			deliveries: [
 				{
@@ -372,7 +372,7 @@ function olderNotifications(): Notification[] {
 		kind,
 		title,
 		body,
-		url: kind === "budget" ? "/stats/usage" : `/t/${MAIN_THREAD}`,
+		url: kind === "budget" ? "/stats/quota" : `/t/${MAIN_THREAD}`,
 		...(kind === "budget" ? {} : { threadId: MAIN_THREAD }),
 		createdAt: NOW - (30 + i * 9) * 3_600_000,
 		readAt: NOW - (29 + i * 9) * 3_600_000,

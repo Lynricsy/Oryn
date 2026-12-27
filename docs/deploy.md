@@ -1233,7 +1233,7 @@ Oryn 按 403 响应区分这两种情况：
 |状态|判定|出现的位置|界面给出的操作|
 |---|---|---|---|
 |`org_restricted`|403，message 含 `OAuth App access restrictions`|项目的未绑定原因（`bindStatus`）、仓库 webhook 状态|「申请组织批准」：`<web_url>/settings/connections/applications/<client_id>`|
-|`sso_required`|403，且带 `X-GitHub-SSO` 响应头|同上|「完成 SSO 授权」：响应头 `X-GitHub-SSO: required; url=…` 里的地址，记在该 hook 的 `error` 中|
+|`sso_required`|403，且带 `X-GitHub-SSO` 响应头|同上|「去授权」：响应头 `X-GitHub-SSO: required; url=…` 里的地址，记在该 hook 的 `error` 中|
 
 项目未绑定的第三种原因是 `not_found`，表示仓库不存在，或我的账号读不到它。组织批准或完成 SSO 授权之后，下一轮同步（每 10 分钟，依次重新绑定项目、校正仓库 webhook）会自动恢复。也可以重新连接我的账号，连接完成后会立即重新绑定全部项目。
 

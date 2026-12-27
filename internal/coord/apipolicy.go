@@ -273,6 +273,7 @@ func buildAPIPolicy() map[string]opPolicy {
 	set("rooms", opDeny, deny("only the owner browses rooms; the rooms you are in are listed in your system prompt, read one with read_room"), "listRooms", "getRoom")
 	set("rooms", opDeny, deny(denyNative("create_room (it asks the owner to confirm)")), "createRoom")
 	set("rooms", opDeny, deny(denyNative("set_room_members (it asks the owner to confirm)")), "putRoomMembers")
+	set("rooms", opDeny, deny("only the owner decides which members reply without being mentioned"), "updateRoomMember")
 	set("rooms", opDeny, deny("only the owner renames rooms and changes their topic"), "updateRoom")
 	set("rooms", opDeny, deny("only the owner archives and unarchives rooms, in Oryn"), "archiveRoom", "unarchiveRoom")
 	set("rooms", opDeny, deny(denyNative("read_room")), "listRoomMessages")
