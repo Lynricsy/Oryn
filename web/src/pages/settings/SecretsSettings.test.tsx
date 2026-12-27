@@ -73,15 +73,15 @@ describe("设置 → 密钥与环境变量", () => {
 		const row = async (name: string) =>
 			(await screen.findByText(name)).closest("li") as HTMLElement;
 		expect(await row("omp/models/mistral/apiKey")).toHaveTextContent(
-			"填上 baseUrl 后，密钥只留在 Oryn",
+			"在 models.yml 填 baseUrl 可避免",
 		);
 		for (const name of ["tavily", "amazon-bedrock"]) {
 			const text = (await row(`omp/models/${name}/apiKey`)).textContent;
-			expect(text).toContain("会直接放进 orb");
-			expect(text).not.toContain("填上 baseUrl");
+			expect(text).toContain("agent 能读到这把密钥");
+			expect(text).not.toContain("填 baseUrl 可避免");
 		}
 		expect(await row("omp/models/anthropic/apiKey")).not.toHaveTextContent(
-			"放进 orb",
+			"agent 能读到",
 		);
 	});
 

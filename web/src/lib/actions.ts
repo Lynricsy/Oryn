@@ -178,7 +178,8 @@ const definitions = [
 		scope: "thread",
 		title: "actions.quickOpen",
 		icon: "fileText",
-		keywords: "quick open file go to 快速打开 文件名 查找文件",
+		keywords:
+			"quick open file by name go to 快速打开 按文件名打开文件 查找文件",
 		// 不用 ⇧E：Ctrl+Shift+E 在 Firefox 是网络监视器，在 Edge 是侧栏搜索
 		combos: [mod("1", true)],
 		// 从命令面板里选它时换成文件模式，面板不关
@@ -189,7 +190,8 @@ const definitions = [
 		scope: "thread",
 		title: "actions.searchContent",
 		icon: "search",
-		keywords: "search in files find content grep 项目 内容 搜索 全文 代码",
+		keywords:
+			"search in files project find content grep 在项目里搜索内容 全文 代码",
 		combos: [mod("f", true)],
 	},
 	{
@@ -235,7 +237,7 @@ const definitions = [
 		scope: "thread",
 		title: "actions.fork",
 		icon: "fork",
-		keywords: "fork 分支",
+		keywords: "fork current thread 从当前线程分叉（Fork） 分支",
 		combos: [],
 	},
 	{
