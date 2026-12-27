@@ -103,16 +103,20 @@ const SURFACES: Record<string, (page: Page) => Promise<Locator>> = {
 	改动面板: (page) => openChanges(page),
 	本轮改动: async (page) => {
 		const review = await openRunReview(page);
-		// 有完整对比时默认就是它：等它出来，再关掉开关看编辑记录
-		await review.locator('[data-snapshot-file$="/a.ts"]').waitFor();
-		await review.getByText("完整对比（含 bash 改动）").click();
+		// 有完整对比时默认就是它：等它出来，再换成只看编辑记录
+		await review.locator('[data-stack-head$="/a.ts"]').waitFor();
+		await page
+			.getByRole("button", { name: "更多", exact: true })
+			.last()
+			.click();
+		await page.getByRole("menuitem", { name: "只看编辑记录" }).click();
 		await review.locator('[data-run-file$="/a.ts"] button').first().click();
 		return review.getByTestId("diff-rows").first();
 	},
 	完整对比: async (page) => {
 		const review = await openRunReview(page);
-		await review.locator('[data-snapshot-file$="/a.ts"] button').click();
-		return review.getByTestId("diff-rows").first();
+		// 每个文件自己一层横向滚动
+		return review.locator('[data-stack-lane$="/a.ts"] > div');
 	},
 	"render_ui 的 diff": async (page) => {
 		await open(page, ZOO);
@@ -129,6 +133,10 @@ const SURFACES: Record<string, (page: Page) => Promise<Locator>> = {
 		return rows;
 	},
 };
+
+/** 连成一页的完整对比不显示 hunk 头。 */
+const tails = (name: string) =>
+	name === "完整对比" ? LINES : [...LINES, "函数末尾"];
 
 /** 这段文字最后几个字是否真的露在滚动容器的可视区里、没有被别的东西盖住；否则给出差在哪。 */
 const seen = (rows: Locator, tail: string) =>
@@ -210,11 +218,11 @@ async function scrollRight(page: Page, rows: Locator) {
 for (const [name, enter] of Object.entries(SURFACES)) {
 	test(`${name}：单栏的长行滚到底能看到整行末尾`, async ({ page }) => {
 		const rows = await enter(page);
-		await expect(rows.locator("[data-row]").nth(5)).toBeVisible();
+		await expect(rows.locator("[data-row]").nth(4)).toBeVisible();
 		for (const tail of LINES)
 			expect(await seen(rows, tail)).toContain("在横向视野外");
 		await scrollRight(page, rows);
-		for (const tail of [...LINES, "函数末尾"])
+		for (const tail of tails(name))
 			await expect
 				.poll(async () => {
 					const got = await seen(rows, tail);
@@ -236,12 +244,43 @@ for (const name of ["改动面板", "本轮改动", "完整对比"]) {
 		if (!rows) throw new Error(name);
 		await page.getByRole("button", { name: "并排显示" }).first().click();
 		await expect(rows.locator("[data-side=old]").first()).toBeVisible();
-		for (const tail of [...LINES, "函数末尾"]) {
+		for (const tail of tails(name)) {
 			await rows.getByText(tail).first().scrollIntoViewIfNeeded();
 			await expect.poll(() => seen(rows, tail)).toBe("看得到");
 		}
 	});
 }
+
+test("完整对比：一个文件滑到右边，别的文件还在最左，上下翻也不变", async ({
+	page,
+}) => {
+	const rows = await SURFACES.完整对比?.(page);
+	if (!rows) throw new Error("没有完整对比");
+	await expect(rows.locator("[data-row]").nth(4)).toBeVisible();
+	await scrollRight(page, rows);
+	const lefts = () =>
+		page
+			.locator("[data-stack-lane]")
+			.evaluateAll((all) =>
+				all.map((el) => [
+					el.getAttribute("data-stack-lane")?.endsWith("/a.ts"),
+					el.scrollLeft > 0,
+				]),
+			);
+	const check = async () => {
+		const got = await lefts();
+		expect(got.length).toBeGreaterThan(1);
+		for (const [mine, slid] of got) expect(slid).toBe(mine);
+	};
+	await check();
+	const pane = page.locator("[data-diff-scroll]");
+	await pane.evaluate((el) => {
+		el.scrollTop = 120;
+	});
+	await page.waitForTimeout(300);
+	await check();
+	expect(await pane.evaluate((el) => el.scrollLeft)).toBe(0);
+});
 
 test("几千行的 diff：横向滚过去再往下翻，横向位置不跳回，仍只挂载视口附近的行", async ({
 	page,
