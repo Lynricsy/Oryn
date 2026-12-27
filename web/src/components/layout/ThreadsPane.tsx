@@ -52,6 +52,7 @@ import { TAIL_ENTRIES, useIndex } from "../../state/stores";
 import { uiStore, useUi } from "../../state/ui";
 import { Waited } from "../attention/Waited";
 import { useThreadFace } from "../rail/thread-face";
+import { approvalLine } from "../thread/approval-title";
 import { threadRowGroups } from "../thread/thread-row-menu";
 import { AgentAvatar, agentStateLabel } from "../transcript/AgentAvatar";
 import type { AgentVisualState } from "../ui/AgentStatusAvatar";
@@ -409,7 +410,10 @@ export const ThreadRow = memo(function ThreadRow({
 	const input = useNotifications((s) =>
 		waiting ? waitingInputOf(s.items, thread) : undefined,
 	);
-	const question = input ? input.body || input.quickAnswer?.question : "";
+	const question =
+		input &&
+		(approvalLine(input.quickAnswer?.question, input.body, t) ??
+			(input.body || input.quickAnswer?.question));
 	const rawKids = childMap?.get(thread.id);
 	let seen: Set<string> | undefined;
 	let kids: Thread[] | undefined;

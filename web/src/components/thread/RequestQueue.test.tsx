@@ -1,4 +1,6 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, within } from "@testing-library/react";
+import type { ReactElement, ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mockApprovals } from "../../mock/approvals";
 import type { ExtensionUiRequest } from "../../omp/types";
@@ -41,6 +43,16 @@ const sent = () =>
 		.mocked(sendAskAnswer)
 		.mock.calls.map(([, r]) => [r.id, "value" in r ? r.value : undefined]);
 
+/** 标题里写谁想做，要读身份设置。 */
+function mount(ui: ReactElement) {
+	const client = new QueryClient();
+	return render(ui, {
+		wrapper: ({ children }: { children: ReactNode }) => (
+			<QueryClientProvider client={client}>{children}</QueryClientProvider>
+		),
+	});
+}
+
 describe("几件一起等", () => {
 	beforeEach(() => {
 		vi.mocked(sendAskAnswer).mockClear();
@@ -50,7 +62,7 @@ describe("几件一起等", () => {
 	afterEach(() => vi.restoreAllMocks());
 
 	it("先处理第三件：答的就是第三件；刚切过去的点击不算", () => {
-		render(queue(command(1), command(2), command(3), command(4)));
+		mount(queue(command(1), command(2), command(3), command(4)));
 		settle();
 		pick(3);
 		click("运行");
@@ -61,9 +73,7 @@ describe("几件一起等", () => {
 	});
 
 	it("别的件先被处理掉、又来新的：正在看的不变，停在的那一步也还在", () => {
-		const { rerender } = render(
-			queue(command(1), command(2, true), command(3)),
-		);
+		const { rerender } = mount(queue(command(1), command(2, true), command(3)));
 		settle();
 		pick(2);
 		settle();
@@ -77,7 +87,7 @@ describe("几件一起等", () => {
 	});
 
 	it("只有一件时写了一半的说明，第二件到来后还在", () => {
-		const { rerender } = render(queue(command(1)));
+		const { rerender } = mount(queue(command(1)));
 		expect(screen.queryByRole("navigation")).toBeNull();
 		settle();
 		click("说明原因");
@@ -91,7 +101,7 @@ describe("几件一起等", () => {
 	});
 
 	it("说明写了一半去看别的件，回来还在；没有串到别的件", () => {
-		render(queue(command(1), command(2)));
+		mount(queue(command(1), command(2)));
 		settle();
 		click("说明原因");
 		fireEvent.change(screen.getByRole("textbox", { name: "说明原因" }), {
@@ -106,7 +116,7 @@ describe("几件一起等", () => {
 	});
 
 	it("处理完一件换到下一件：按钮重新防误触，焦点落在列表而不是批准上", () => {
-		const { rerender } = render(queue(command(1), command(2), command(3)));
+		const { rerender } = mount(queue(command(1), command(2), command(3)));
 		settle();
 		pick(2);
 		settle();
@@ -121,13 +131,13 @@ describe("几件一起等", () => {
 	});
 
 	it("别处处理掉了正在看的那件：不抢焦点", () => {
-		const { rerender } = render(queue(command(1), command(2)));
+		const { rerender } = mount(queue(command(1), command(2)));
 		rerender(queue(command(2)));
 		expect(document.body).toHaveFocus();
 	});
 
 	it("窄处收成一行：写明第几件、别的件里有没有高风险，点开再选", () => {
-		render(queue(command(1), command(2, true)));
+		mount(queue(command(1), command(2, true)));
 		const bar = screen.getByRole("button", { name: /第 1 件，共 2 件/ });
 		expect(bar).toHaveTextContent("还有高风险");
 		fireEvent.click(bar);

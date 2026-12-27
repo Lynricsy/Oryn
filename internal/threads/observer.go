@@ -285,6 +285,7 @@ func (s *Service) resetLiveLocked(t *thread) {
 	o := s.observer()
 	for _, id := range ids {
 		if _, ok := t.hostUI[id]; !ok {
+			t.answered.end(id)
 			o.InputResolved(t.id, id)
 		}
 	}

@@ -11,6 +11,7 @@ import {
 	statCost,
 	statCount,
 	tokensOf,
+	unpricedKey,
 } from "../format";
 import { ShareCard } from "../ShareCard";
 import { BYS, type ByKey, type MetricKey } from "../statsParams";
@@ -50,12 +51,21 @@ export function Breakdown({
 		list.reduce((a, g) => a + of(g), 0);
 	const top = headOf(groups).length;
 	const rest = groups.slice(top);
-	const second = (cost: number, tokens: number) =>
+	const main = (list: UsageStat[]) => {
+		const none = metric === "cost" && unpricedKey(list);
+		return none
+			? t(`stats.detail.${none}`)
+			: formatMetric(
+					metric,
+					sum(list, (g) => metricOf(metric, g)),
+				);
+	};
+	const second = (list: UsageStat[]) =>
 		metric !== "tokens"
-			? statCount(tokens)
-			: cost === 0 && tokens > 0
+			? statCount(sum(list, tokensOf))
+			: unpricedKey(list)
 				? "–"
-				: statCost(cost);
+				: statCost(sum(list, (g) => g.costUsd));
 	const logo = (key: string) =>
 		key === OTHER_KEY ? undefined : by === "model" ? (
 			<ModelLogo model={key} size={14} />
@@ -90,25 +100,13 @@ export function Breakdown({
 					extra: n?.extra,
 					logo: logo(g.key),
 					value,
-					cells: [
-						metric === "cost" && value === 0 && tokensOf(g) > 0
-							? t("stats.detail.noPrice")
-							: formatMetric(metric, value),
-						second(g.costUsd, tokensOf(g)),
-					],
+					cells: [main([g]), second([g])],
+					none: metric === "cost" && unpricedKey([g]) !== undefined,
 				};
 			})}
 			top={top}
-			rest={[
-				formatMetric(
-					metric,
-					sum(rest, (g) => metricOf(metric, g)),
-				),
-				second(
-					sum(rest, (g) => g.costUsd),
-					sum(rest, tokensOf),
-				),
-			]}
+			rest={[main(rest), second(rest)]}
+			restNone={metric === "cost" && unpricedKey(rest) !== undefined}
 			big={formatMetric(
 				metric,
 				sum(groups, (g) => metricOf(metric, g)),

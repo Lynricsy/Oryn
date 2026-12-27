@@ -40,6 +40,8 @@ var (
 	errNotAnswerable = &Error{Status: http.StatusUnprocessableEntity, Code: "not_answerable", Message: "notification is not a question answerable with one tap"}
 	// errInputResolved 是 409 input_resolved：请求已在别处作答或已取消。
 	errInputResolved = &Error{Status: http.StatusConflict, Code: "input_resolved", Message: "request already answered elsewhere"}
+	// errInputExpired 是 409 input_expired：没有人作答，请求已过期或被撤回，什么都没执行。
+	errInputExpired = &Error{Status: http.StatusConflict, Code: "input_expired", Message: "request expired or was withdrawn; nothing was executed"}
 	// errInvalidOption 是 400 invalid_option：选项序号越界。
 	errInvalidOption = &Error{Status: http.StatusBadRequest, Code: "invalid_option", Message: "option out of range"}
 )
@@ -219,6 +221,9 @@ func (s *Service) Answer(ctx context.Context, id string, option int) (string, er
 		return "", errNotAnswerable
 	}
 	if n.ResolvedAt != nil {
+		if s.expired(ctx, n) {
+			return "", errInputExpired
+		}
 		return "", errInputResolved
 	}
 	if option < 0 || option >= len(c.Options) || c.Grants(option) {
@@ -238,9 +243,24 @@ func (s *Service) Answer(ctx context.Context, id string, option int) (string, er
 		return *n.ThreadID, nil
 	case errors.Is(err, threads.ErrUIResolved):
 		return "", errInputResolved
+	case errors.Is(err, threads.ErrUIExpired):
+		return "", errInputExpired
 	default:
 		return "", err
 	}
+}
+
+// expired 报告通知对应的请求是不是没有人作答就结束了。
+func (s *Service) expired(ctx context.Context, n db.Notification) bool {
+	return n.ThreadID != nil && n.RequestID != nil && s.th.UIExpired(ctx, *n.ThreadID, *n.RequestID)
+}
+
+// goneText 是已经结束的请求在渠道里的回话。
+func (s *Service) goneText(ctx context.Context, n db.Notification) string {
+	if s.expired(ctx, n) {
+		return "expired"
+	}
+	return "answeredElsewhere"
 }
 
 // withdraw 向已收到某条带按钮推送或提问卡推送的订阅发撤回消息（请求已作答 / 取消）。尽力而为、不重试：撤回没送到时，

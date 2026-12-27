@@ -4016,6 +4016,121 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/characters": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 自己做的角色（不含自带的 6 个），按创建顺序；`deleted=true` 只列「最近删除」里的 */
+        get: operations["listCharacters"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/characters/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["CharacterIdPath"];
+            };
+            cookie?: never;
+        };
+        /** 一个角色和它现在用的角色包（不存在 → 404 `not_found`；「最近删除」里的也能取） */
+        get: operations["getCharacter"];
+        put?: never;
+        post?: never;
+        /** 移到「最近删除」（保留 30 天）；正在用它的 Bot 换成默认头像 */
+        delete: operations["deleteCharacter"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/characters/{id}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["CharacterIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 从「最近删除」恢复；删除时在用它、之后没有另选头像的 Bot 重新用上 */
+        post: operations["restoreCharacter"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/characters/{id}/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["CharacterIdPath"];
+            };
+            cookie?: never;
+        };
+        /** 角色的每一版，从新到旧 */
+        get: operations["listCharacterVersions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/characters/{id}/versions/{version}/use": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["CharacterIdPath"];
+                version: number;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 换到某一版；正在用它的 Bot 一起换。没有这一版、或角色已删除 → 404 `not_found` */
+        post: operations["useCharacterVersion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/characters/{id}/files/{sha256}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["CharacterIdPath"];
+                sha256: components["schemas"]["Sha256"];
+            };
+            cookie?: never;
+        };
+        /** 角色包里的一张图片（png / webp），内容寻址，可长期缓存 */
+        get: operations["getCharacterFile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/favicon": {
         parameters: {
             query?: never;
@@ -5540,7 +5655,8 @@ export interface paths {
          * @description 只接受可一触作答的请求：单选 `select`、`confirm`、单个单选题的 `ask` / `askDialog`，2–3 个不超过 24 字符的单行选项；
          *     与推送载荷里 `actions` 的判定相同（载荷另要求完整问题不超过 300 字符）。作答走与 `ui.response` 相同的先到先得路径。
          *     通知不存在 → 404 `not_found`；不是可一触作答的 input（done / error / 计划审批 / 文字输入 / 表单 / 多选等）→ 422 `not_answerable`；
-         *     `option` 越界 → 400 `invalid_option`；已在别处作答或已取消 → 409 `input_resolved`。
+         *     `option` 越界 → 400 `invalid_option`；已在别处作答 → 409 `input_resolved`；
+         *     没有人作答就过期、撤回了 → 409 `input_expired`，什么都没执行。
          */
         post: operations["answerNotification"];
         delete?: never;
@@ -11875,6 +11991,51 @@ export interface components {
         ProviderId: string;
         /** @description `dev_<ulid>` */
         DeviceId: string;
+        CharacterId: string;
+        CharacterAvatar: {
+            /** @description 头部特写的地址 */
+            head: string;
+            /** @description 单独画的小图标的地址，32 像素以内用；省略 = 用头部特写 */
+            small?: string;
+        };
+        CharacterInfo: {
+            id: components["schemas"]["CharacterId"];
+            name: string;
+            about?: string;
+            avatar: components["schemas"]["CharacterAvatar"];
+            /**
+             * Format: int64
+             * @description 现在用的那一版
+             */
+            version: number;
+            /** @description 正在用它当头像的 Bot */
+            wornBy: components["schemas"]["BotId"][];
+            createdAt: components["schemas"]["TimestampMs"];
+            updatedAt: components["schemas"]["TimestampMs"];
+            /** @description 移到「最近删除」的时刻；省略 = 没删 */
+            deletedAt?: components["schemas"]["TimestampMs"];
+            /** @description 永久删除的时刻；只在 `deletedAt` 有值时给 */
+            purgeAt?: components["schemas"]["TimestampMs"];
+        };
+        CharacterDetail: {
+            character: components["schemas"]["CharacterInfo"];
+            /** @description 角色包（格式第 2 版，见 docs/design/character.md），图片字段已换成取图地址 */
+            pack: {
+                [key: string]: unknown;
+            };
+        };
+        CharacterList: {
+            characters: components["schemas"]["CharacterInfo"][];
+        };
+        CharacterVersion: {
+            /** Format: int64 */
+            version: number;
+            avatar: components["schemas"]["CharacterAvatar"];
+            createdAt: components["schemas"]["TimestampMs"];
+        };
+        CharacterVersionList: {
+            versions: components["schemas"]["CharacterVersion"][];
+        };
         /** @description `bot_<ULID>`；迁移出来的主 Bot 为 `bot_primary` */
         BotId: string;
         /** @description `room_<ULID>`（M46 房间） */
@@ -14039,7 +14200,7 @@ export interface components {
             /** @description `data:image/(png|webp|jpeg);base64,...`，前端先缩到 128×128；整串 ≤ 128KiB；空串等同省略 */
             avatarImage?: string;
             /**
-             * @description 会动的角色头像的 id（现有 `fox`、`redfox`、`owl`、`snowowl`、`cat`、`blackcat`）；与 `avatarIcon` 互斥，不认识的 id → 400。
+             * @description 会动的角色头像的 id（自带的 `fox`、`redfox`、`owl`、`snowowl`、`cat`、`blackcat`，或自己做的 `chr_…`）；与 `avatarIcon` 互斥，不存在或已删除的 id → 400 `character_gone`。
              *     给了它时忽略 `avatarImage`，服务端换成这个角色的静态小头像。空串等同省略
              */
             avatarCharacter?: string;
@@ -16511,7 +16672,7 @@ export interface components {
             /** @description `data:image/(png|webp|jpeg);base64,...`；空串等同省略 */
             avatarImage?: string;
             /**
-             * @description 会动的角色头像的 id（现有 `fox`、`redfox`、`owl`、`snowowl`、`cat`、`blackcat`）；与 `avatarIcon` 互斥，不认识的 id → 400。
+             * @description 会动的角色头像的 id（自带的 `fox`、`redfox`、`owl`、`snowowl`、`cat`、`blackcat`，或自己做的 `chr_…`）；与 `avatarIcon` 互斥，不存在或已删除的 id → 400 `character_gone`。
              *     给了它时忽略 `avatarImage`，服务端换成这个角色的静态小头像。空串等同省略
              */
             avatarCharacter?: string;
@@ -20408,6 +20569,11 @@ export interface components {
              * @description 仅 `groupBy=model`：窗口内花费为 0 的模型的 token 数（目录里没有标价，或标价就是 0）
              */
             unpricedTokens?: number;
+            /**
+             * Format: int64
+             * @description 仅 `groupBy=model`：窗口内花费与 token 都为 0 的模型里没有报错的请求数（如按张收费、接口又不返回价格的出图）
+             */
+            unpricedRequests?: number;
         };
         /** @description 比较段里与顶层 `groups` 相同的分组；没有用量的为全零。有分组不在其中时末尾有一项 `__other__` */
         UsagePrevious: {
@@ -21442,7 +21608,7 @@ export interface components {
             /**
              * @description 仅未解决、属于线程、可一触作答的 `input`（判定同 `POST notifications/{id}/answer`）：完整问题与选项，
              *     客户端可就地以选项作答。不受推送正文 300 字符上限约束（站内能显示完整问题）。
-             *     请求在别处作答后已加载的列表不会收到更新：客户端应结合线程状态判断是否仍待作答，作答得 409 `input_resolved` 时提示已在别处作答。
+             *     请求在别处作答后已加载的列表不会收到更新：客户端应结合线程状态判断是否仍待作答，作答得 409 时按错误码提示已在别处作答或已过期。
              */
             quickAnswer?: components["schemas"]["NotificationQuickAnswer"];
             /** @description 通知发送者头像元数据：普通线程取线程标题卡图标与线程色；全局助手主线与助手线程取全局助手头像；无线程系统通知取系统默认 */
@@ -22054,7 +22220,7 @@ export interface components {
          *     之一且带字符串 `id`（与 omp `dispatchRpcControlFrame` 的判定一致），否则回 `error{code:"invalid_frame"}`。
          *     `extension_ui_response` 先到先得：交到发起请求的 agent 进程之后才广播 `ui.resolved`。
          *     带 `id` 时有回执：受理后回 `res{id, response:{success:true}}`，没有受理回 `error{id, code}`（请求已被别的作答答掉为
-         *     `ui_resolved`，没有送达为 `answer_undelivered`，无法确认为 `answer_unconfirmed`）。没等到回执时用同一个 `key` 重发：
+         *     `ui_resolved`，没有人作答就过期、撤回了为 `ui_expired`，没有送达为 `answer_undelivered`，无法确认为 `answer_unconfirmed`）。没等到回执时用同一个 `key` 重发：
          *     请求已被这个 key 答掉就再回一次成功，不会重复下发。
          */
         WsClientUiResponse: {
@@ -24966,6 +25132,7 @@ export interface components {
         OrbScreenQuery: components["schemas"]["OrbScreenId"];
         AttachmentIdPath: components["schemas"]["AttachmentId"];
         AssistantFileIdPath: components["schemas"]["AssistantFileId"];
+        CharacterIdPath: components["schemas"]["CharacterId"];
         ArtifactIdPath: components["schemas"]["ArtifactId"];
         ArtifactOfficeSessionIdPath: components["schemas"]["ArtifactOfficeSessionId"];
         ArtifactVersionPath: number;
@@ -30661,6 +30828,169 @@ export interface operations {
                 };
                 content: {
                     "*/*": string;
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listCharacters: {
+        parameters: {
+            query?: {
+                deleted?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 角色 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CharacterList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getCharacter: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["CharacterIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 角色 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CharacterDetail"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteCharacter: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["CharacterIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 移走后的角色 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CharacterInfo"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    restoreCharacter: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["CharacterIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 恢复后的角色 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CharacterInfo"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listCharacterVersions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["CharacterIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 每一版 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CharacterVersionList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    useCharacterVersion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["CharacterIdPath"];
+                version: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 换好的角色 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CharacterInfo"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getCharacterFile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["CharacterIdPath"];
+                sha256: components["schemas"]["Sha256"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 图片 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/*": string;
                 };
             };
             default: components["responses"]["Error"];

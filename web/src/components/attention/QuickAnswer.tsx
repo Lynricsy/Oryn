@@ -1,6 +1,6 @@
 /**
  * 一触作答（收件箱的「等你处理」行与「Bot 等你的」卡共用）：完整问题按原文纯文本显示（不解析反引号等标记：审批要看清
- * 真正会执行的命令）+ 选项按钮，走 `POST notifications/{id}/answer`。作答成功或得到 409 `input_resolved`（已在别处作答 / 取消）
+ * 真正会执行的命令）+ 选项按钮，走 `POST notifications/{id}/answer`。作答成功或得到 409（`input_resolved` 已在别处作答，`input_expired` 已过期）
  * 都把这条通知记为已解决并调 `onDone`，这一块随之消失；409 另用 toast 说明。
  * 快答浮层要用键盘选项（数字键）：作答逻辑在 `useQuickAnswer`，界面在 `QuickAnswerBody`，`QuickAnswer` 是两者的组合。
  * 「提交中」按通知 id 记在组件之外：卡片卸载又挂回（浮层跳过再切回、关掉再打开、收件箱行重排）后仍是提交中，
@@ -23,7 +23,10 @@ import { indexStore } from "../../state/stores";
 import { showToast } from "../../state/toasts";
 import { Markdown } from "../markdown/Markdown";
 import { LevelBadge, OutsideContext } from "../thread/ApprovalFooter";
-import { approvalTitle, ToolApprovalBody } from "../thread/ToolApprovalCard";
+import { approvalTitle } from "../thread/approval-title";
+import { useAsker } from "../thread/asker";
+import { ToolApprovalBody } from "../thread/ToolApprovalCard";
+import { IdentityAvatar } from "../ui/IdentityAvatar";
 import { Icon } from "../ui/icons";
 import { Button, ErrorText } from "../ui/primitives";
 
@@ -79,9 +82,16 @@ export function useQuickAnswer(
 				}),
 			);
 		} catch (e) {
-			if (e instanceof ApiError && e.code === "input_resolved") {
+			if (
+				e instanceof ApiError &&
+				(e.code === "input_resolved" || e.code === "input_expired")
+			) {
 				elsewhere = true;
-				showToast({ text: t("inbox.answeredElsewhere") });
+				showToast(
+					e.code === "input_expired"
+						? { text: t("ui.expired"), tone: "err" }
+						: { text: t("inbox.answeredElsewhere") },
+				);
 			} else {
 				setError(
 					e instanceof ApiError && e.code === "not_answerable"
@@ -99,8 +109,36 @@ export function useQuickAnswer(
 	return { busy, error, pick };
 }
 
+/** 「阿橘想运行一条命令」，带谁的头像。 */
+function AskedBy({
+	threadId,
+	approval,
+}: {
+	threadId: string;
+	approval: ToolApproval;
+}): ReactNode {
+	const { t } = useTranslation();
+	const asker = useAsker(threadId);
+	return (
+		<>
+			{asker && (
+				<IdentityAvatar
+					identity={asker.identity}
+					of={asker.of}
+					size={20}
+					glyph={asker.glyph}
+				/>
+			)}
+			<span className="min-w-0 font-medium text-fg text-sm">
+				{approvalTitle(approval, t, asker?.name)}
+			</span>
+		</>
+	);
+}
+
 export function QuickAnswer({
 	id,
+	threadId,
 	quick,
 	href,
 	className = "",
@@ -108,6 +146,7 @@ export function QuickAnswer({
 }: {
 	/** 通知 id */
 	id: string;
+	threadId: string;
 	quick: AttentionQuickAnswer;
 	/** 外层的内边距与底色（收件箱行与卡片各自对齐） */
 	className?: string;
@@ -119,6 +158,7 @@ export function QuickAnswer({
 	const state = useQuickAnswer(id, onDone);
 	return (
 		<QuickAnswerBody
+			threadId={threadId}
 			quick={quick}
 			state={state}
 			href={href}
@@ -140,6 +180,7 @@ function approvalOf(quick: AttentionQuickAnswer): ToolApproval | null {
 }
 
 export function QuickAnswerBody({
+	threadId,
 	quick,
 	state: { busy, error, pick },
 	href,
@@ -147,6 +188,7 @@ export function QuickAnswerBody({
 	hotkeys = false,
 	scrollable = false,
 }: {
+	threadId: string;
 	quick: AttentionQuickAnswer;
 	state: QuickAnswerState;
 	href?: string;
@@ -169,10 +211,11 @@ export function QuickAnswerBody({
 				className={`flex min-h-0 flex-col gap-2 ${busy !== null ? "opacity-60" : ""} ${className}`}
 			>
 				<div className="flex shrink-0 flex-wrap items-center gap-2">
-					<span className="min-w-0 font-medium text-fg text-sm">
-						{approvalTitle(approval, t)}
-					</span>
-					<LevelBadge level={approval.level} />
+					<AskedBy threadId={threadId} approval={approval} />
+					<LevelBadge
+						level={approval.level}
+						command={approval.kind === "command"}
+					/>
 				</div>
 				<OutsideContext value={href ?? ""}>
 					<ToolApprovalBody

@@ -19,11 +19,10 @@ import { parseGateCard } from "../../lib/gate-card";
 import { parseToolApproval, type ToolApproval } from "../../lib/tool-approval";
 import type { ExtensionUiRequest } from "../../omp/types";
 import { Icon, type IconName } from "../ui/icons";
+import { baseName, toolLabel } from "./approval-title";
 import {
 	approvalIcon,
-	baseName,
 	NoteDraftsContext,
-	toolLabel,
 	useToolApproval,
 } from "./ToolApprovalCard";
 import { InQueueContext, requestHeading, UiRequestCard } from "./UiRequestCard";

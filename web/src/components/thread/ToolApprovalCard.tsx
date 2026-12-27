@@ -2,7 +2,6 @@
  * 工具审批（Core 的 `Allow tool: …` select）的卡面：先写要紧的后果，再给原文，底栏是拒绝与批准（`ApprovalFooter`）。
  * 内容与轻重见 `lib/tool-approval.ts`；完整参数按 `toolCallId` 从对话里取，取不到又被截断的只能拒绝。
  */
-import type { TFunction } from "i18next";
 import { createContext, type ReactNode, use, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -20,12 +19,12 @@ import { messageOf } from "../../state/thread-reducer";
 import { CommandLine, ShowAllLines } from "../../tool-render/parts";
 import "../../tool-render/tool-render.css";
 import { editRenderer } from "../../tool-render/tools/edit";
-import { mcpOrigin } from "../../tool-render/tools/xdev";
 import { isRecord } from "../../tool-render/util";
 import { CardScroll } from "../ui/CardScroll";
 import type { IconName } from "../ui/icons";
 import { ApprovalFooter, OutsideContext } from "./ApprovalFooter";
 import { Incomplete } from "./ApprovalParams";
+import { toolLabel } from "./approval-title";
 
 const KIND_ICON: Record<ToolApproval["kind"], IconName> = {
 	command: "terminal",
@@ -42,15 +41,19 @@ export function approvalIcon(a: ToolApproval): IconName {
 
 const NO_CALL = undefined;
 
+/** 审批帧对应的那次工具调用；旧 Core 不带。 */
+export function callIdOf(req: ExtensionUiRequest): string | undefined {
+	return "toolCallId" in req && typeof req.toolCallId === "string"
+		? req.toolCallId
+		: undefined;
+}
+
 /** 按审批帧的 `toolCallId` 从对话里取那次调用；参数以助手消息里的为准，运行帧补意图。 */
 export function useApprovalCall(
 	threadId: string,
 	req: ExtensionUiRequest,
 ): ApprovalCall | undefined {
-	const id =
-		"toolCallId" in req && typeof req.toolCallId === "string"
-			? req.toolCallId
-			: undefined;
+	const id = callIdOf(req);
 	const live = useThread(threadId, (s) => (id ? s.liveTools[id] : NO_CALL));
 	const block = useThread(threadId, (s) => {
 		if (!id) return NO_CALL;
@@ -83,47 +86,6 @@ export function useToolApproval(
 ): ToolApproval | null {
 	const call = useApprovalCall(threadId, req);
 	return useMemo(() => parseToolApproval(req, call), [req, call]);
-}
-
-/** MCP 工具写成「server / tool」，与工具卡头部一致。 */
-export function toolLabel(name: string): string {
-	const mcp = mcpOrigin(name, undefined);
-	return mcp ? `${mcp.server} / ${mcp.tool}` : name;
-}
-
-export function baseName(path: string): string {
-	return path.split("/").filter(Boolean).at(-1) ?? path;
-}
-
-/** 卡片标题：「Sonnet 想运行一条命令」；不知道是谁时写「agent」。 */
-export function approvalTitle(
-	a: ToolApproval,
-	t: TFunction,
-	name?: string,
-): string {
-	const who = name ?? t("ui.approval.agent");
-	const [first] = a.paths;
-	switch (a.kind) {
-		case "command":
-			return t("ui.approval.title.command", { who });
-		case "code":
-			return t("ui.approval.title.code", { who });
-		case "edit":
-			return a.paths.length === 1 && first
-				? t("ui.approval.title.edit", { who, name: baseName(first) })
-				: a.paths.length === 0
-					? t("ui.approval.title.editUnknown", { who })
-					: t("ui.approval.title.edits", { who, count: a.paths.length });
-		case "read":
-			return a.tool === "read" && first
-				? t("ui.approval.title.read", { who, name: baseName(first) })
-				: t("ui.approval.title.search", { who });
-		default:
-			return t("ui.approval.title.tool", {
-				who,
-				name: toolLabel(a.tool),
-			});
-	}
 }
 
 const PRE =

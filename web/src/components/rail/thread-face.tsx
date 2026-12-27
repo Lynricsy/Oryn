@@ -10,6 +10,7 @@ import {
 	useIdentity,
 	useRoleIdentities,
 } from "../../api/identity-queries";
+import { BUILTIN_ROLE_NAMES, type BuiltinRole } from "../../lib/model-roles";
 import { siteRoleFaces } from "../../lib/turn-role";
 import { IdentityAvatar } from "../ui/IdentityAvatar";
 import { type RailState, StateBadge } from "./parts";
@@ -21,6 +22,8 @@ export interface ThreadFaceInfo {
 	identity: Schemas["AvatarIdentity"] | undefined;
 	glyph: string | undefined;
 	of: "agent" | "role";
+	/** 主人给 role 起的名字；用内置叫法时没有 */
+	custom?: string;
 }
 
 export function useThreadFace(thread: Who | undefined): ThreadFaceInfo {
@@ -56,10 +59,15 @@ export function useThreadFace(thread: Who | undefined): ThreadFaceInfo {
 		};
 	if (face)
 		return {
-			name: face.name || face.role,
+			name:
+				face.name ||
+				(Object.hasOwn(BUILTIN_ROLE_NAMES, face.role)
+					? t(`roles.names.${face.role as BuiltinRole}`)
+					: face.role),
 			identity: face,
 			glyph: face.glyph,
 			of: "role",
+			custom: face.name,
 		};
 	return {
 		name: fallback?.name || t("rail.agent"),

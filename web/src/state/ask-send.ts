@@ -20,12 +20,12 @@ import { askSentOf, markAskSent, settleAskDraft } from "./ask-drafts";
 import { getThreadStore } from "./stores";
 import { showToast } from "./toasts";
 
-/** 作答被拒的结论：`resolved` 已由别的作答答掉；`undelivered` 确定没有送达；其余（核对不出结果、断线、提问已结束）无法确认。 */
+/** 作答被拒的结论：`resolved` 已由别的作答答掉，或没有人作答就过期、撤回了；`undelivered` 确定没有送达；其余（核对不出结果、断线、提问已结束）无法确认。 */
 export function answerFailure(
 	error: unknown,
 ): "resolved" | "undelivered" | "unsure" {
 	const code = error instanceof OmpCommandError ? error.code : undefined;
-	if (code === "ui_resolved") return "resolved";
+	if (code === "ui_resolved" || code === "ui_expired") return "resolved";
 	// 作为消息发的回答：除了没等到回执，明确报错的都没有交给 agent；同一个键只会重放那次的错误，重试要换新键
 	if (
 		error instanceof OmpCommandError &&
@@ -244,7 +244,11 @@ export async function sendAskAnswer(
 		else if (note && !answered)
 			showToast({ text: i18n.t("ui.approval.noteOnly"), tone: "err" });
 		// 第一次提交就被拒：确定没有收下。重试才被拒的，可能是上一次已经送到
-		else if (!again) markAskSent(threadId, response.id, undefined);
+		else {
+			if (!again) markAskSent(threadId, response.id, undefined);
+			if (!timedOut && e instanceof OmpCommandError && e.code === "ui_expired")
+				showToast({ text: i18n.t("ui.expired"), tone: "err" });
+		}
 	}
 	getThreadStore(threadId)
 		.getState()

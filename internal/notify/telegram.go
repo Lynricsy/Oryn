@@ -684,7 +684,7 @@ func (s *Service) handleUpdate(ctx context.Context, id string, cfg tgConfig, loc
 	if n.Kind == KindInput {
 		switch {
 		case n.ResolvedAt != nil:
-			reply(m.Chat.ID, "answeredElsewhere")
+			reply(m.Chat.ID, s.goneText(ctx, n))
 			return
 		case n.Request == nil:
 			reply(m.Chat.ID, "needWeb")
@@ -715,6 +715,8 @@ func (s *Service) handleUpdate(ctx context.Context, id string, cfg tgConfig, loc
 			reply(m.Chat.ID, "answered")
 		case errors.Is(err, threads.ErrUIResolved):
 			reply(m.Chat.ID, "answeredElsewhere")
+		case errors.Is(err, threads.ErrUIExpired):
+			reply(m.Chat.ID, "expired")
 		default:
 			reply(m.Chat.ID, "failed", err.Error())
 		}
@@ -821,7 +823,7 @@ func (s *Service) handleCallback(ctx context.Context, id string, cfg tgConfig, l
 	}
 	dropButtons := func() { s.tgClearButtons(ctx, cfg, cb.Message.Chat.ID, cb.Message.MessageID) }
 	if n.ResolvedAt != nil {
-		answer("answeredElsewhere")
+		answer(s.goneText(ctx, n))
 		dropButtons()
 		return
 	}
@@ -845,6 +847,9 @@ func (s *Service) handleCallback(ctx context.Context, id string, cfg tgConfig, l
 		dropButtons()
 	case errors.Is(err, threads.ErrUIResolved):
 		answer("answeredElsewhere")
+		dropButtons()
+	case errors.Is(err, threads.ErrUIExpired):
+		answer("expired")
 		dropButtons()
 	default:
 		answer("failed")
