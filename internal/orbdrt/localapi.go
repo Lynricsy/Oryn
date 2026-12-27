@@ -73,6 +73,7 @@ func (r *Runtime) localHandler() http.Handler {
 	mux.HandleFunc("GET /services/{name}/log", r.handleServiceLog)
 	mux.HandleFunc("POST /sync/prepare", r.handleSyncPrepare)
 	mux.HandleFunc("GET /sync/bundle", r.handleSyncBundle)
+	mux.HandleFunc("POST /sync/apply", r.handleSyncApply)
 	r.deskRoutes(mux)
 	r.boxRoutes(mux)
 	r.wsArchiveRoutes(mux)

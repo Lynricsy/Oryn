@@ -45,8 +45,8 @@ func TestM45MigrationBackfillAndReplay(t *testing.T) {
 	}
 	const orbA, orbB = "orb-a", "orb-b"
 
+	m45Orbs(ctx, t, s.Q, orbA, orbB) // 建环境的语句按最新的表结构写，先建再退
 	downTo(ctx, t, p, 106)
-	m45Orbs(ctx, t, s.Q, orbA, orbB)
 	for _, q := range []string{
 		`INSERT INTO browser_profiles (id, name, holder_orb_id, held_at, fence, created_at, updated_at)
 			VALUES ('bpf_1', 'one', 'orb-a', 5, 3, 1, 1), ('bpf_2', 'two', NULL, NULL, 0, 1, 1), ('bpf_3', 'three', NULL, NULL, 0, 1, 1)`,

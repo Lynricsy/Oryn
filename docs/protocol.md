@@ -590,6 +590,7 @@ Web 端由 `components/layout/UiOpenHost.tsx` 处理：先按主 Bot 主线再�
 |---|---|
 |`POST /sync/prepare`|体 `OrbSyncPrepareRequest`。用同步专用 index（`<git-dir>/oryn-sync-v2.index`，跨轮保留以复用 stat 缓存；首次或出错后以真实 index 的副本为初值，副本沿用原 mtime，否则与它同一秒写入的等长改动会漏掉，无真实 index 时 `read-tree HEAD`；不碰真实 index、不跑钩子）`git add -A`，再按真实 index 对齐「被忽略但已跟踪」的文件（`ls-files -c -i --exclude-standard`），然后 `write-tree`；树与 HEAD 相同 → `snapshot = head`、`dirty=false`，否则 `commit-tree <tree> -p <head>`（作者 / 提交者固定为 `Oryn Sync <sync@oryn.invalid>`、时间 `@0 +0000`：同树同父 → 同 sha）；更新 `refs/oryn/sync/{snapshot,head}`；`common` = `have` 中本仓库已有的提交；`snapshot ∉ have` 时 `git bundle create - refs/oryn/sync/snapshot refs/oryn/sync/head --not <common…>`，stdout 写入 `$HOME/.oryn/tmp/sync-<16 hex>.bundle.part`，完成后改名为 `sync-<16 hex>.bundle`。同一仓库排队中的请求合并为一批（一次快照，`common` 相同者共用一个 bundle），全部请求离开后取消；各批串行。git 在独立进程组中运行，取消 / 超时（单次 5 分钟）/ 超限时整组 SIGKILL（含 `pack-objects`）。单个 bundle ≤1GiB，全部 bundle 合计 ≤2GiB（不足时回收 1 分钟前的旧 bundle），写入时计数、超限即停；`.part` 与旧版遗留的 `.lock` 在每批开始与 orbd 启动时删除，10 分钟前的 bundle 每批开始时删除、启动时全部删除|
 |`GET /sync/bundle?id=`|`http.ServeContent`；文件不存在 → 404 `sync_bundle_gone`|
+|`POST /sync/apply?head=&snapshot=&mount=`|hello 特性 `sync-apply`。把另一台 orb `/sync/prepare` 的结果放进这台的仓库：体是 bundle 字节（对象本地都有时为空），检出 `head`（分离），工作区变成 `snapshot` 的样子，没提交的仍显示为没提交（来源暂存过的新文件在这里是未跟踪文件）；会丢掉这个仓库现有的改动，被忽略的文件留着。没推送的 LFS 内容不在 bundle 里，留指针。已有线程的 orb → 409 `orb_in_use`；应答 `OrbSyncApplied{root}`|
 
 hello `features` 追加 `sync`；旧版 orbd → 409 `orbd_outdated`。控制面代理：`prepare` 截止 6 分钟（`bg=1` 时 orb 不可用直接 409 `orb_not_ready`，不唤醒、不计交互），`bundle` 以原始字节转发。
 
@@ -7758,3 +7759,20 @@ agent 工作时主人发的消息，默认先在旁边回答、不打断主任�
 - **拒绝审批时附的说明**：`steer` 帧带 `orynDenies: <审批的请求 id>`，不带 `orynAside`。审批还在时先于其它排着的消息交给 agent，客户端等它的回执再交拒绝，于是两者出现在 agent 的同一次请求里；审批已经不在时回 `ui_resolved`，说明不发。
 - **改成引导**：`prompt` 帧带 `orynAsideSteer: <旁问 id>`，正文以库里的问题为准。只有答完且没有转过的可以改，一条一次；否则回 `aside_handled`。发送失败时恢复成没有转过。
 - 旁问不进分享、快照分享与导出；匿名端收不到这两种帧。
+
+## 换人查
+
+一个线程做完后，由另一个模型在一次性的环境里检查，给出「没问题」或「要改」。实现在 `internal/crosscheck`；目前只有接口，没有界面入口，也不会自动开始。
+
+|接口|operationId|说明|
+|---|---|---|
+|`GET /api/v1/threads/{id}/checks`|`listThreadChecks`|新的在前|
+|`POST /api/v1/threads/{id}/checks`|`startThreadCheck`|体 `{role?, model?, thinkingLevel?, focus?}`，`role` 与 `model` 恰好给一个，`thinkingLevel` 缺省 `medium`；立即返回。409 `thread_busy`（线程没停）、`check_running`（已经在查）、`check_unsupported`（没有环境、在 runner / box / 电脑上、不可信线程）|
+|`POST /api/v1/threads/{id}/checks/{checkId}/cancel`|`cancelThreadCheck`|不查了；已经结束的原样返回|
+
+- **过程**：`preparing`（开一台同项目、同类型的 orb，等 setup 跑完，用 `/sync/prepare` 与 `/sync/apply` 放进做的那边此刻的改动，关联仓库一样）→ `running`（在里面开一条隐藏、静音的线程去查）→ `passed` / `changes` / `failed` / `canceled`。结束后归档检查的对话、删掉环境；一时删不掉的由清理循环接着删。做的那边只被读，工作区、暂存区与分支都不动。
+- **没查成不算通过**：只有读到合格的结论（答复末尾的 `json` 块，且结论与意见不矛盾）才是 `passed` 或 `changes`。其余都是 `failed`，`reason`：`env` 环境没开成（换一台试过一次）、`agent` 检查的 agent 报错或中断、`quota` 额度用完、`timeout` 超过 20 分钟、`silent` 催过一次仍没给结论、`same` 查的和做的其实是同一个模型（按两边对话里实际用的模型核对，角色是别名、或模型不可用退回了别的都认得出）。
+- **能碰到什么**：改不到主人的工作区，也不能用 Oryn 连的 GitHub 写；项目里的密钥能做什么，它就能做什么。检查的 agent 有终端，可以在自己那份副本里随便跑、随便改，这些改动随环境删掉。经 Oryn 的路都在控制面关掉（`orbs.check_only`，`internal/orbs/check.go`）：ctl 请求只放行会话上报，其余回 `check_restricted`；流只放行出站代理、agent 与图片；出站代理拒绝用 Oryn 的 GitHub 身份推送与写入；不下发 MCP 服务器与 SSH 主机，不接记忆。环境不断网，环境变量和密钥与做事的环境一样，标了「保密」的也给（setup 与测试要用）：拿它们直连外部服务拦不住，例如用项目变量里的部署密钥经 SSH 推送（已实测能推上去），只由提示词要求不推送、不发布、不付款、不改线上数据。结论、没查成的原因与日志落地前按已知密钥（`secrets.Known`）遮成 `[REDACTED:secret]`；密钥读不出来时记为没查成，不存原文。
+- **检查过程里的密钥**：检查对话在进实时缓冲、入库之前按已知密钥与凭据格式遮掉（`internal/threads/veil.go`，与公开分享同一套遮盖），实时推送、重连补发、历史、搜索读到的都是遮过的；增量文本跨帧拼着看，没见到 `message_start` 的增量不发。不登记文件快照、不留存附属文件，`/orbs/{id}/…` 直读检查环境回 403 `check_restricted`。读不到已知密钥时过程不显示、会话行不入库，等 orbd 重发。遮不到的：编码（base64 除外）、拆开或只打印一部分的值，图片里的字，短于 8 个字符的值，没标「保密」又不像凭据的环境变量。
+- **控制面重启**：进度在 `thread_checks` 表里，`preparing` 的换一台重来，`running` 的从会话记录里找回结论，不重查一遍。
+- **花费**：`costUsd` 是检查的对话的花费，记在它自己名下，不算进被查的线程。

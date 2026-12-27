@@ -45,7 +45,7 @@ func deltasOf(t *testing.T, frames []json.RawMessage) string {
 	t.Helper()
 	var out strings.Builder
 	for _, f := range frames {
-		var d deltaEvent
+		var d redact.Delta
 		require.NoError(t, json.Unmarshal(f, &d))
 		out.WriteString(d.Event.Delta)
 	}
