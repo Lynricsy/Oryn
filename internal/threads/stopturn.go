@@ -276,6 +276,9 @@ type sentStop struct {
 
 const cmdAbort = "abort"
 
+// cmdAbortRetry 停掉眼前这次模型请求的自动重试。
+const cmdAbortRetry = "abort_retry"
+
 // stopTurnLocked 核对并下发；没有进行中的回合时返回 nil。旧 Core 上没查过模式（modesChecked 为假）时不下发，返回
 // errCheckModes。调用方持有 t.mu。
 func (s *Service) stopTurnLocked(t *thread, p StopTurnParams, modesChecked bool) (*sentStop, error) {
