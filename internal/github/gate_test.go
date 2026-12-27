@@ -34,7 +34,7 @@ func TestCanDrive(t *testing.T) {
 	e.setPerm("writer", "write")
 	const repo = "acme/widgets"
 	can := func(login, typ, author, assoc string, r driveRule) (drive, error) {
-		return e.s.canDrive(e.ctx, repo, sender{Login: login, Type: typ}, author, assoc, r)
+		return e.s.canDrive(e.ctx, 42, sender{Login: login, Type: typ}, author, assoc, r)
 	}
 
 	d, err := can("reader", "User", "", "", tier(driversWriters))
@@ -49,11 +49,11 @@ func TestCanDrive(t *testing.T) {
 		assert.True(t, d.ok)
 		assert.Empty(t, d.reason)
 	}
-	assert.Len(t, e.fake.CallsTo("GET", "/repos/acme/widgets/collaborators/*"), 1, "权限结果缓存 permTTL")
+	assert.Len(t, e.fake.CallsTo("GET", "/repositories/42/collaborators/*"), 1, "权限结果缓存 permTTL")
 	e.clock.Add(permTTL + time.Second)
 	_, err = can("writer", "User", "", "", tier(driversWriters))
 	require.NoError(t, err)
-	assert.Len(t, e.fake.CallsTo("GET", "/repos/acme/widgets/collaborators/*"), 2)
+	assert.Len(t, e.fake.CallsTo("GET", "/repositories/42/collaborators/*"), 2)
 
 	// author_association 是 OWNER / MEMBER / COLLABORATOR 时直接放行，不查上游
 	e.fake.ResetCalls()
@@ -89,7 +89,7 @@ func TestCanDrive(t *testing.T) {
 	// 上游 5xx：可重试的错误，不缓存
 	e.fake.AddUser(22, "flaky", "")
 	e.fake.Lock()
-	e.fake.Fail = map[string]int{"GET /repos/acme/widgets/collaborators/flaky/permission": 500}
+	e.fake.Fail = map[string]int{"GET /repositories/42/collaborators/flaky/permission": 500}
 	e.fake.Unlock()
 	_, err = can("flaky", "User", "", "", tier(driversWriters))
 	require.Error(t, err)
@@ -138,14 +138,14 @@ func TestCanDriveMatrix(t *testing.T) {
 	for _, drivers := range []string{driversWriters, driversWritersAndAuthor, driversAnyone} {
 		r := driveRule{drivers: drivers, reviewerBots: bots}
 		for _, w := range senders {
-			d, err := e.s.canDrive(e.ctx, "acme/widgets", sender{Login: w.login, Type: w.typ}, "author", w.assoc, r)
+			d, err := e.s.canDrive(e.ctx, 42, sender{Login: w.login, Type: w.typ}, "author", w.assoc, r)
 			require.NoError(t, err)
 			assert.Equal(t, want[drivers][w.name], d, "%s × %s", drivers, w.name)
 		}
 	}
 	// 与评审 bot 同名（去掉 [bot]）的人类账号不算评审 bot
 	for _, login := range []string{"coderabbitai[bot]", "coderabbitai"} {
-		d, err := e.s.canDrive(e.ctx, "acme/widgets", sender{Login: login, Type: "User"}, "", "NONE",
+		d, err := e.s.canDrive(e.ctx, 42, sender{Login: login, Type: "User"}, "", "NONE",
 			driveRule{drivers: driversWriters, reviewerBots: []string{"coderabbitai"}})
 		require.NoError(t, err)
 		assert.False(t, d.ok, login)
@@ -163,12 +163,12 @@ func TestCanLabel(t *testing.T) {
 	e.setPerm("reader", "read")
 	r := driveRule{drivers: driversAnyone, maintainers: []string{"maint"}}
 	for login, ok := range map[string]bool{"acme": true, "maint": true, "owner": true, "writer": true, "reader": false} {
-		d, err := e.s.canLabel(e.ctx, "acme/widgets", sender{Login: login, Type: "User"}, r)
+		d, err := e.s.canLabel(e.ctx, 42, "acme/widgets", sender{Login: login, Type: "User"}, r)
 		require.NoError(t, err)
 		assert.Equal(t, ok, d.ok, login)
 		assert.Zero(t, d.limit, login)
 	}
-	d, err := e.s.canLabel(e.ctx, "acme/widgets", sender{Login: "maint", Type: "Bot"}, r)
+	d, err := e.s.canLabel(e.ctx, 42, "acme/widgets", sender{Login: "maint", Type: "Bot"}, r)
 	require.NoError(t, err)
 	assert.Equal(t, "bot", d.reason)
 }
@@ -181,20 +181,20 @@ func TestCanDriveWithoutPush(t *testing.T) {
 	e.setPerm("owner", "read")
 	e.setPerm("writer", "write")
 	e.fake.ResetCalls()
-	d, err := e.s.canDrive(e.ctx, "acme/widgets", sender{Login: "writer", Type: "User"}, "", "", tier(driversWriters))
+	d, err := e.s.canDrive(e.ctx, 42, sender{Login: "writer", Type: "User"}, "", "", tier(driversWriters))
 	require.NoError(t, err)
 	assert.False(t, d.ok)
 	assert.Equal(t, "no_write_access", d.reason)
-	assert.Len(t, e.fake.CallsTo("GET", "/repos/acme/widgets"), 1)
-	assert.Empty(t, e.fake.CallsTo("GET", "/repos/acme/widgets/collaborators/*"))
+	assert.Len(t, e.fake.CallsTo("GET", "/repositories/42"), 1)
+	assert.Empty(t, e.fake.CallsTo("GET", "/repositories/42/collaborators/*"))
 
 	// 权限接口回 403（push 判断过期之后权限被收回）：判否、不报错
 	e.setPerm("owner", "write")
 	e.clock.Add(permTTL + time.Second)
 	e.fake.Lock()
-	e.fake.Fail = map[string]int{"GET /repos/acme/widgets/collaborators/writer/permission": 403}
+	e.fake.Fail = map[string]int{"GET /repositories/42/collaborators/writer/permission": 403}
 	e.fake.Unlock()
-	d, err = e.s.canDrive(e.ctx, "acme/widgets", sender{Login: "writer", Type: "User"}, "", "", tier(driversWriters))
+	d, err = e.s.canDrive(e.ctx, 42, sender{Login: "writer", Type: "User"}, "", "", tier(driversWriters))
 	require.NoError(t, err)
 	assert.False(t, d.ok)
 }

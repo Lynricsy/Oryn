@@ -450,8 +450,7 @@ func (s *Service) restrictedHandOff(ctx context.Context, th db.Thread, rule driv
 	}
 	old := false
 	if err == nil {
-		repo, _ := s.repoFullName(ctx, ti.RepoID)
-		old, err = s.openedByOutsider(ctx, th, repo, rule)
+		old, err = s.openedByOutsider(ctx, th, ti.RepoID, rule)
 	}
 	if err != nil {
 		slog.Warn("github: 判断不了线程由谁触发，结果只交给受限的主线", "thread", th.ID, "err", err)

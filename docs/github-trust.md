@@ -9,7 +9,7 @@
 | 称呼 | 怎么算 | 他写的内容标成 |
 |---|---|---|
 | 主人 | 「我的账号」 | `oryn_owner` |
-| 有写权限 | 现查到有 write / admin 权限；仓库 owner 也要查，不看名字 | `write_access` |
+| 有写权限 | 按仓库 id 现查到有 write / admin 权限；仓库 owner 也要查，不看名字 | `write_access` |
 | 规则维护者 | 规则的「维护者」名单 | `rule_maintainer` |
 | 评审机器人 | 规则的「评审机器人」名单 | `rule_reviewer_bot` |
 | 只读成员 | 组织成员或协作者，但没有写权限 | 外部内容 |
@@ -108,9 +108,13 @@
 - 授权失效、没有 push 权限、权限接口回 404：`TestCannotCheckIsNotLost`。
 - 投递前碰上额度用尽时等到恢复再查，不算进重试次数：`TestFlushWaitsForQuotaReset`。
 - 同一批里别人的照常按先后送，不送的那几条不再重试。
-- 通知写明不送的是谁的、开头几个字。确认没有写权限的，每个人在一个线程里只说一次；没查到的可能是自己人的话，每一批都说：`TestWithheldNotices`。
+- 通知写明不送的是谁的、开头几个字。确认没有写权限的，每个人在一个线程里只说一次。暂时出错的可能是自己人的话，逐条说，一条通知写两条：`TestWithheldNotices`。
+- 通知不会刷屏：「我的账号」一直查不了时（授权失效、没有 push 权限）每个线程只说一次，写明怎么办，恢复后再失效再说；暂时出错的每个线程每小时至多 4 条通知，超出的合成一条写总数和是谁：`TestHeldNoticesDoNotFlood`。
 - 升级前入队、没有作者关系的行按外部算：旧的外人线程不送，其余标成外部送。
-- 排队期间仓库改名或转给别人：按现在的仓库查权限，旧 owner 不再算有权限；读不出现在的名字时先不送。`TestRepoMovedWhileQueued`、`TestRepoNameUnreadableBeforeDelivery`；迟到的事件带着旧名字时同样：`TestLateEventAfterTransferIsUntrusted`。
+- 排队期间仓库改名或转给别人：权限一律按仓库 id 查，不看名字，旧 owner 不再算有权限；旧名字被别人拿去另建仓库也不会查到那一个。没收到改名通知、没有项目记着这个仓库时同样：`TestRepoMovedWhileQueued`。读不出现在的名字时先不送：`TestRepoNameUnreadableBeforeDelivery`。
+- 迟到的事件带着旧名字、旧名字又被占用：按事件里的仓库 id 查，不算有写权限，线程不可信：`TestLateEventAfterTransferIsUntrusted`。
+- 还凭仓库名认 owner 的只有两处，都不决定给不给密钥：`canLabel`（打标签能不能触发，线程可不可信仍现查）和 `implAuthorizer`（能不能授权实现）。不改成现查，是因为「我的账号」没有 push 权限时查不了，owner 打的标签会失效。
+- 入队时就确认没有写权限的，后来被拦时通知照样写「没有写权限」，只说一次；升级前入队的行没有这一项，算没查到：`TestHeldNoticeKeepsQueuedVerdict`。
 - 旧线程由谁触发暂时查不到时先不送，稍后再查；一直查不到按外人触发算：`TestOldThreadOpenerUnverifiedBeforeDelivery`。
 
 ## 线程开出来之后
@@ -145,14 +149,14 @@
    - 正常：`untrusted` 那一行把「任何人」档、PR 打开、触发的人是外部、作者是外部四种情况用「或」连起来；之后建线程时原样传 `Untrusted: untrusted`。
    - 有问题：少了其中一种；中间有别的地方把 `untrusted` 改回假；上面查权限出错时没有直接返回，而是接着往下开线程。
 2. **`internal/github/content.go` 的 `relationOf`**：判定一个人是谁。
-   - 正常：先假定是外部，只有是主人、在规则名单里，或现查到有写权限，才返回别的；仓库 owner 没有捷径，同样现查。查询出错时返回外部加一个错误；没查到的 `unsure` 为真，只有 GitHub 明确答了没有才为假。
-   - 有问题：拿 GitHub 事件里自带的 `author_association` 当依据；登录名和仓库名的前半段相同就算有权限；出错时返回了「有写权限」；没查到时 `unsure` 为假，被当成「确认没有」；机器人只比名字、不看它是不是机器人账号。
+   - 正常：先假定是外部，只有是主人、在规则名单里，或现查到有写权限，才返回别的；仓库 owner 没有捷径，同样现查。查询出错时返回外部加一个错误；没查到的 `why` 写明原因，只有 GitHub 明确答了没有才是 `doubtNone`。
+   - 有问题：拿 GitHub 事件里自带的 `author_association` 当依据；登录名和仓库名的前半段相同就算有权限；出错时返回了「有写权限」；没查到时 `why` 是 `doubtNone`，被当成「确认没有」；机器人只比名字、不看它是不是机器人账号。
 3. **`internal/github/gate.go` 的 `isWriter` 与 `cachedPerm`**：真正去 GitHub 查权限。
    - 正常：`fresh` 为真时，缓存里的「有权限」不算数，要重新查；限流先于 403 判断，当成出错，不缓存。
    - 有问题：`relationOf` 在开线程（`fire`）或投递前（`recheckAuthors`）传了 `fresh = false`；限流被当成「没有权限」存进缓存。
 4. **`internal/github/listen.go` 的 `recheckAuthors` 与 `flushKey`**：评论送进线程前再查一次。
    - 正常：先按仓库 id 取现在的名字，再查权限，再拼消息，再交给线程；入队时是外部的永远保持外部；查不到就整批先不送。每条都再过一次 `barred`（和入队的 `listen` 用的是同一个），被拦的从要送的行里去掉、结清、通知主人。
-   - 有问题：拼好消息之后才查；有把外部改成别的身份的路径；出错后照样送出去；`listen` 与 `recheckAuthors` 有一处没有调用 `barred`，或被拦的行仍在拼消息的 `msg` 里；查权限用的是行里旧地址的仓库名，而不是 `repoFullName`；读不出现在的名字时照样送了。
+   - 有问题：拼好消息之后才查；有把外部改成别的身份的路径；出错后照样送出去；`listen` 与 `recheckAuthors` 有一处没有调用 `barred`，或被拦的行仍在拼消息的 `msg` 里；查权限按仓库名、而不是仓库 id；读不出现在的名字时照样送了。
 5. **`internal/github/message.go` 的 `composeEvent` 与 `content.go` 的 `dataBlock`**：把别人写的字和 Oryn 的话分开。
    - 正常：标题、正文、文件名、检查名、作者名都只进 `dataBlock` 的一行 JSON；块外只有固定句子、仓库名、编号、地址和条目序号。
    - 有问题：在块外拼了标题、正文或检查名；自己拼 JSON 而没有用 `json.Marshal`。

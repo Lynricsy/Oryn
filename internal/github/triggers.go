@@ -523,10 +523,10 @@ func autocloseHours(t db.GithubTrigger) int64 {
 }
 
 // triggerAuthors 是触发事件里各段内容的作者关系：author 写了标题与正文，sender 触发事件（提及时写了评论）。关系是外部而
-// unsure 为真时，是没查到有没有写权限。
+// Doubt 不是零值是没查到有没有写权限。
 type triggerAuthors struct {
-	author, sender             relation
-	authorUnsure, senderUnsure bool
+	author, sender           relation
+	authorDoubt, senderDoubt doubt
 }
 
 // triggerPrompt 拼出新线程的首条提示词：首行、规则提示词（只替换五个变量），空一行后是不可信数据块。
@@ -737,9 +737,9 @@ func (s *Service) fire(ctx context.Context, ev triggerEvent, cands []db.GithubTr
 	}
 	var d drive
 	if ev.event == evIssueLabeled {
-		d, err = s.canLabel(ctx, ev.repo, ev.sender, rule)
+		d, err = s.canLabel(ctx, ev.repoID, ev.repo, ev.sender, rule)
 	} else {
-		d, err = s.canDrive(ctx, ev.repo, ev.sender, ev.issue.User.Login, ev.assoc, rule)
+		d, err = s.canDrive(ctx, ev.repoID, ev.sender, ev.issue.User.Login, ev.assoc, rule)
 	}
 	if err != nil {
 		return "", err
@@ -787,12 +787,12 @@ func (s *Service) fire(ctx context.Context, ev triggerEvent, cands []db.GithubTr
 		}
 	}
 	var authors triggerAuthors
-	if authors.sender, authors.senderUnsure, err = s.relationOf(ctx, ev.repo, ev.sender, ev.issue.User.Login, rule, true); err != nil {
+	if authors.sender, authors.senderDoubt, err = s.relationOf(ctx, ev.repoID, ev.sender, ev.issue.User.Login, rule, true); err != nil {
 		return "", err
 	}
-	authors.author, authors.authorUnsure = authors.sender, authors.senderUnsure
+	authors.author, authors.authorDoubt = authors.sender, authors.senderDoubt
 	if senderOf(ev.issue.User) != ev.sender {
-		if authors.author, authors.authorUnsure, err = s.relationOf(ctx, ev.repo, senderOf(ev.issue.User), ev.issue.User.Login, rule, true); err != nil {
+		if authors.author, authors.authorDoubt, err = s.relationOf(ctx, ev.repoID, senderOf(ev.issue.User), ev.issue.User.Login, rule, true); err != nil {
 			return "", err
 		}
 	}
@@ -945,16 +945,16 @@ func (s *Service) agentRequiredText(ctx context.Context, ev triggerEvent, author
 		againEN = ", then " + againEN
 	}
 	// 作者与触发的人都没有写权限时说作者：线程要处理的是他写的内容
-	who, unsure, what, whatEN := senderOf(ev.issue.User), authors.authorUnsure, "处理他写的 "+at, "their "+at
+	who, unknown, what, whatEN := senderOf(ev.issue.User), authors.authorDoubt, "处理他写的 "+at, "their "+at
 	if !authors.author.external() {
-		who, unsure, what, whatEN = ev.sender, authors.senderUnsure, "处理他触发的 "+at, at+", which they triggered,"
+		who, unknown, what, whatEN = ev.sender, authors.senderDoubt, "处理他触发的 "+at, at+", which they triggered,"
 	}
 	var why, whyEN string
 	switch {
 	case !authors.author.external() && !authors.sender.external():
 		why, whyEN = "这条规则接受外人的内容", "This rule accepts content from outsiders"
 		what, whatEN = "处理 "+at, at
-	case !unsure:
+	case unknown == doubtNone:
 		why, whyEN = "@"+who.Login+" 没有写权限", "@"+who.Login+" has no write access"
 	default:
 		why, whyEN = "没查到 @"+who.Login+" 有没有写权限", "Could not confirm write access for @"+who.Login

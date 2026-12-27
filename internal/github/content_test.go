@@ -319,7 +319,7 @@ func (e *testEnv) permBroken(how string) {
 	defer e.fake.Unlock()
 	switch how {
 	case "接口出错":
-		e.fake.Fail = map[string]int{"GET /repos/acme/widgets/collaborators/alice/permission": 500}
+		e.fake.Fail = map[string]int{"GET /repositories/42/collaborators/alice/permission": 500}
 	case "限流":
 		e.fake.ExhaustedUntil = time.Now().Add(time.Minute)
 	default:
@@ -342,7 +342,7 @@ func TestTriggerWaitsForPermission(t *testing.T) {
 				e := newTriggerEnv(t)
 				e.trigger(apigen.GitHubTriggerInput{Name: "New", Event: apigen.IssueOpened, Prompt: "p", Announce: new(false)})
 				if push {
-					ok, err := e.s.isWriter(e.ctx, "acme/widgets", "bob", true)
+					ok, err := e.s.isWriter(e.ctx, 42, "bob", true)
 					require.NoError(t, err)
 					require.True(t, ok)
 				}

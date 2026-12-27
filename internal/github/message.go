@@ -20,6 +20,7 @@ type outboxItem struct {
 	Opener    string `json:"opener,omitempty"`    // issue / PR 的作者，投递前复核时认出「作者本人」
 	// Relation 是入队时判定的作者关系；投递前由 recheckAuthors 复核，只降不升。旧行没有，按外部处理。
 	Relation relation      `json:"relation,omitempty"`
+	Doubt    *doubt        `json:"doubt,omitempty"`   // 入队时是外部的：是确认没有写权限，还是没查到、为什么；旧行没有
 	State    string        `json:"state,omitempty"`   // review：approved | changes_requested | commented
 	Path     string        `json:"path,omitempty"`    // review_comment
 	Line     int           `json:"line,omitempty"`    // review_comment

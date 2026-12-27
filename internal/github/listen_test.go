@@ -314,7 +314,7 @@ func TestFlushDeliverErrors(t *testing.T) {
 	e.s.flush(e.ctx)
 	assert.Empty(t, e.delivered())
 	// 拒收期间不每轮都现查权限，隔一段再投
-	checks := func() int { return len(e.fake.CallsTo("GET", "/repos/acme/widgets/collaborators/alice/permission")) }
+	checks := func() int { return len(e.fake.CallsTo("GET", "/repositories/42/collaborators/alice/permission")) }
 	n := checks()
 	require.Positive(t, n)
 	e.s.flush(e.ctx)

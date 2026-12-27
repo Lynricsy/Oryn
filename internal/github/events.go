@@ -457,12 +457,16 @@ func (s *Service) Run(ctx context.Context) {
 	})
 	go loop(restPollInterval, false, s.pollWatches)
 	go loop(pullRecheckInterval, false, s.recheckPulls) // 不在启动时跑：停机期间的事件先由 pollHooks 补上
-	go loop(s.cfg.FlushInterval, false, s.flush)
+	go loop(s.cfg.FlushInterval, false, func(ctx context.Context) {
+		s.flush(ctx)
+		s.tellHeldOver(ctx, false)
+	})
 	go loop(time.Hour, true, s.cleanup)
 	go loop(scanInterval, false, s.scan)
 	for range loops {
 		<-done
 	}
+	s.tellHeldOver(context.WithoutCancel(ctx), true) // 还没说的总数只在内存里
 }
 
 // cleanup 是每小时的清理：过期的一次性 state、超过保留期的投递记录、已投递的回流行、自身写入记录与审计、按人限流记录、

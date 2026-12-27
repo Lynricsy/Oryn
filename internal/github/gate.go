@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -31,8 +32,8 @@ const (
 var writerAssociations = map[string]bool{"OWNER": true, "MEMBER": true, "COLLABORATOR": true}
 
 type permKey struct {
-	repo  string // owner/name，小写
-	login string // 小写；空串表示「我的账号对该仓库有没有 push 权限」
+	repoID int64
+	login  string // 小写；空串表示「我的账号对该仓库有没有 push 权限」
 }
 
 type permEntry struct {
@@ -95,6 +96,7 @@ type drive struct {
 	ok     bool
 	reason string
 	limit  int
+	doubt  doubt // reason 为 reasonUnverified 时：为什么没查到
 }
 
 // canDrive 报告发送者 who 能否在仓库 repo（owner/name）上驱动 agent（R13）。author 是 issue / PR 的作者，assoc 是发送者
@@ -106,7 +108,7 @@ type drive struct {
 //   - 其余经 isWriter 查权限接口。
 //
 // err 非 nil 表示上游故障（可重试）。
-func (s *Service) canDrive(ctx context.Context, repo string, who sender, author, assoc string, r driveRule) (drive, error) {
+func (s *Service) canDrive(ctx context.Context, repoID int64, who sender, author, assoc string, r driveRule) (drive, error) {
 	if r.isReviewerBot(who) {
 		return drive{ok: true}, nil
 	}
@@ -131,12 +133,13 @@ func (s *Service) canDrive(ctx context.Context, repo string, who sender, author,
 	if r.drivers == driversWritersAndAuthor && author != "" && strings.EqualFold(author, who.Login) {
 		return drive{ok: true}, nil
 	}
-	return s.writerDrive(ctx, repo, who.Login)
+	return s.writerDrive(ctx, repoID, who.Login)
 }
 
 // canLabel 是 issues.labeled 事件的发送者判定（R13，与档位无关：打标签本身需要仓库的分诊权限）：Bot 拒绝；我的账号、
-// 仓库 owner、规则维护者放行；其余经 isWriter 查权限接口。
-func (s *Service) canLabel(ctx context.Context, repo string, who sender, r driveRule) (drive, error) {
+// 仓库 owner、规则维护者放行；其余经 isWriter 查权限接口。owner 按事件里的仓库名 repo 认，只决定触不触发；线程可不可信由
+// relationOf 现查。
+func (s *Service) canLabel(ctx context.Context, repoID int64, repo string, who sender, r driveRule) (drive, error) {
 	if who.Type == "Bot" {
 		return drive{reason: "bot"}, nil
 	}
@@ -149,7 +152,7 @@ func (s *Service) canLabel(ctx context.Context, repo string, who sender, r drive
 	if owner, _, _ := strings.Cut(repo, "/"); strings.EqualFold(owner, who.Login) || r.isMaintainer(who.Login) {
 		return drive{ok: true}, nil
 	}
-	return s.writerDrive(ctx, repo, who.Login)
+	return s.writerDrive(ctx, repoID, who.Login)
 }
 
 // isUserLogin 报告 login 是不是「我的账号」；我的账号未连接时为否。
@@ -168,19 +171,16 @@ func (s *Service) isUserLogin(ctx context.Context, login string) (bool, error) {
 const reasonUnverified = "unverified"
 
 // writerDrive 经 isWriter 判定；没有写权限时拒绝为 no_write_access，一直查不到时为 reasonUnverified。
-func (s *Service) writerDrive(ctx context.Context, repo, login string) (drive, error) {
-	if repo == "" {
-		return drive{reason: "no_write_access"}, nil
-	}
-	allowed, err := s.isWriter(ctx, repo, login, false)
+func (s *Service) writerDrive(ctx context.Context, repoID int64, login string) (drive, error) {
+	allowed, err := s.isWriter(ctx, repoID, login, false)
 	switch {
 	case errors.Is(err, errNoAnswer): // 一直都答不了：不逐条打扰主人
 		return drive{reason: "no_write_access"}, nil
 	case err != nil && retryable(err) && ctx.Value(lastTryKey{}) == nil:
 		return drive{}, fmt.Errorf("%w: %w", errUnverified, err)
 	case err != nil:
-		slog.Warn("github: 查询权限失败，不放行", "repo", repo, "login", login, "err", err)
-		return drive{reason: reasonUnverified}, nil
+		slog.Warn("github: 查询权限失败，不放行", "repo", repoID, "login", login, "err", err)
+		return drive{reason: reasonUnverified, doubt: doubtOf(err)}, nil
 	case !allowed:
 		return drive{reason: "no_write_access"}, nil
 	}
@@ -188,24 +188,30 @@ func (s *Service) writerDrive(ctx context.Context, repo, login string) (drive, e
 }
 
 // errNoAnswer 是 GitHub 没法回答某人有没有写权限（我的账号没有 push 权限、未连接、读不到仓库等），重试也没用：不等于没有。
-var errNoAnswer = errors.New("GitHub cannot tell whether the user has write access")
+var (
+	errNoAnswer = errors.New("GitHub cannot tell whether the user has write access")
+	errReauth   = fmt.Errorf("%w: the owner's account is not connected or needs re-authorization", errNoAnswer)
+	errNoPush   = fmt.Errorf("%w: the owner's account has no push access to the repository", errNoAnswer)
+)
 
 // isWriter 经 `collaborators/{login}/permission` 判定 login 对仓库是否有 write / admin 权限；(false, nil) 只表示 GitHub 明确
 // 答了没有。该接口要求调用者有 push 权限（否则回 403，附录 B-9），所以先看我的账号的 permissions.push：为假时不调接口，回
-// errNoAnswer；接口回 403 / 404 同样。两级结果都缓存 permTTL；fresh 为真时不用缓存里的「有写权限」（可能刚被收回），现查一次。
-func (s *Service) isWriter(ctx context.Context, repo, login string, fresh bool) (bool, error) {
-	push, err := s.canPush(ctx, repo)
+// errNoPush；接口回 403 / 404 时回 errNoAnswer。两级结果都缓存 permTTL；fresh 为真时不用缓存里的「有写权限」（可能刚被收回），现查一次。
+//
+// 请求与缓存都按仓库 id，不按名字：仓库改名、转走之后，旧名字可能被别人拿去建了另一个仓库，按名字会查到那一个的权限。
+func (s *Service) isWriter(ctx context.Context, repoID int64, login string, fresh bool) (bool, error) {
+	push, err := s.canPush(ctx, repoID)
 	if err != nil {
 		return false, err
 	}
 	if !push {
-		return false, errNoAnswer
+		return false, errNoPush
 	}
-	return s.cachedPerm(permKey{repo: strings.ToLower(repo), login: strings.ToLower(login)}, fresh, func() (bool, error) {
+	return s.cachedPerm(permKey{repoID: repoID, login: strings.ToLower(login)}, fresh, func() (bool, error) {
 		var out struct {
 			Permission string `json:"permission"`
 		}
-		err := s.callAs(ctx, slotUser, http.MethodGet, "/repos/"+repo+"/collaborators/"+url.PathEscape(login)+"/permission", nil, &out)
+		err := s.callAs(ctx, slotUser, http.MethodGet, repoIDPath(repoID)+"/collaborators/"+url.PathEscape(login)+"/permission", nil, &out)
 		switch {
 		case err == nil:
 			return out.Permission == "admin" || out.Permission == "write", nil
@@ -218,23 +224,29 @@ func (s *Service) isWriter(ctx context.Context, repo, login string, fresh bool) 
 	})
 }
 
+// repoIDPath 是按 id 访问仓库的接口路径：不受改名、转移影响。
+func repoIDPath(repoID int64) string { return "/repositories/" + strconv.FormatInt(repoID, 10) }
+
 // canPush 报告我的账号对仓库有没有 push 权限（没有时查不了别人的权限）。
-func (s *Service) canPush(ctx context.Context, repo string) (bool, error) {
-	return s.cachedPerm(permKey{repo: strings.ToLower(repo)}, false, func() (bool, error) {
+func (s *Service) canPush(ctx context.Context, repoID int64) (bool, error) {
+	return s.cachedPerm(permKey{repoID: repoID}, false, func() (bool, error) {
 		var r struct {
 			Permissions struct {
 				Push bool `json:"push"`
 			} `json:"permissions"`
 		}
-		err := s.callAs(ctx, slotUser, http.MethodGet, "/repos/"+repo, nil, &r)
+		err := s.callAs(ctx, slotUser, http.MethodGet, repoIDPath(repoID), nil, &r)
 		var ge *Error
 		switch kind := errKind(err); {
 		case err == nil:
+			if r.Permissions.Push {
+				s.accessRestored(repoID)
+			}
 			return r.Permissions.Push, nil
 		case kind == kindRateLimited: // 限流也回 403，不说明有没有权限
 			return false, err
 		case errors.As(err, &ge) && ge.Code == "github_identity_required": // 不缓存：重新授权后马上查得到
-			return false, errNoAnswer
+			return false, errReauth
 		case kind == kindNotFound, kind == kindOrgRestricted, kind == kindSSORequired, isStatus(err, http.StatusForbidden):
 			return false, nil
 		}

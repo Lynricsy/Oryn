@@ -283,7 +283,7 @@ func repoPrefixes(r repoPayload) []string {
 		out = append(out, "/repos/"+strings.ToLower(r.FullName))
 	}
 	if r.ID != 0 {
-		out = append(out, "/repositories/"+strconv.FormatInt(r.ID, 10))
+		out = append(out, repoIDPath(r.ID))
 	}
 	return out
 }
