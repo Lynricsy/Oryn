@@ -941,6 +941,38 @@ function TurnHead({
 	);
 }
 
+/** 离行首多远。按排版位置算，不受展开收起动画的位移影响 */
+function topIn(node: HTMLElement, row: Element): number {
+	let top = 0;
+	for (let at: Element | null = node; at !== row; ) {
+		if (!(at instanceof HTMLElement)) break;
+		top += at.offsetTop;
+		at = at.offsetParent;
+	}
+	return top;
+}
+
+/** 从一行往里找正在看的第一块：整块都在 `edge` 下面的最先那块；没有就取压着 `edge` 的最里层 */
+function firstBelow(row: HTMLElement, edge: number): HTMLElement {
+	let at = row;
+	for (;;) {
+		let next: HTMLElement | undefined;
+		for (const child of at.children) {
+			if (!(child instanceof HTMLElement)) continue;
+			const box = child.getBoundingClientRect();
+			if (box.height === 0 || box.bottom <= edge) continue;
+			// 头像、浮动按钮这类脱离排版的块不跟着内容走
+			const { position } = getComputedStyle(child);
+			if (position !== "static" && position !== "relative") continue;
+			if (box.top >= edge) return child;
+			next = child;
+			break;
+		}
+		if (!next) return at;
+		at = next;
+	}
+}
+
 /**
  * memo：线程页因页头 / 面板 / 侧栏开合等与转录无关的状态重渲染时（每次 260ms 开合的第一帧），不必重算整段虚拟列表；
  * 条目变化时 `items` 换引用照常更新。调用方须让 `footer`、回调保持稳定（useMemo / useCallback）。
@@ -1526,6 +1558,17 @@ export const Transcript = memo(function Transcript({
 	// 手指在往上翻：按着时一直算，松手后再算 INTENT_MS。画面卡住时滚动事件晚到，intentUntil 可能早过了
 	const pullUntil = useRef(0);
 	const lastTop = useRef(0);
+	/** 上次滚动或测高后的滚动上限 */
+	const lastMax = useRef(0);
+	/** 正在看的第一块内容：所在行与它离行首多远。上面的图片晚到、把它往下推时照这个补回来 */
+	const reading = useRef<{
+		row: HTMLElement;
+		node: HTMLElement;
+		index: number;
+		top: number;
+	} | null>(null);
+	/** 上面被页头盖着的行刚长了多少：虚拟列表只替完全翻出视口的行补位置 */
+	const grown = useRef(0);
 	// 同一方向连续翻过的距离（换方向清零），超过 READ_TRAVEL 报告一次
 	const travel = useRef({ dir: 0, px: 0 });
 	const onReadRef = useRef(onReadDirection);
@@ -1578,6 +1621,15 @@ export const Transcript = memo(function Transcript({
 		directDomUpdates: true,
 		directDomUpdatesMode: "position",
 		measureElement: (el, entry, v) => {
+			if (entry && reading.current) {
+				const index = v.indexFromElement(el);
+				const row = v.measurementsCache[index];
+				if (row && index < reading.current.index && row.end > lastTop.current) {
+					const size = measureElement(el, entry, v);
+					grown.current += size - row.size;
+					return size;
+				}
+			}
 			if (
 				entry ||
 				v.itemSizeCache.has(v.options.getItemKey(v.indexFromElement(el)))
@@ -1795,6 +1847,32 @@ export const Transcript = memo(function Transcript({
 	const quoteBar = selection.quote !== null && (bp === "compact" || coarse);
 	// 往上翻到离顶部不到一屏时自动加载更早的一页（与顶部按钮同一入口）；loadEarlier 在下面定义
 	const loadEarlierRef = useRef<() => void>(() => {});
+	const insetTopRef = useRef(insetTop);
+	insetTopRef.current = insetTop;
+	const markReading = useCallback(() => {
+		const el = scrollRef.current;
+		if (!el || stick.current) {
+			reading.current = null;
+			return;
+		}
+		const edge = el.scrollTop + insetTopRef.current;
+		const row = virtualizer.getVirtualItems().find((r) => r.end > edge);
+		if (!row) return;
+		const node = virtualizer.elementsCache.get(row.key);
+		if (!(node instanceof HTMLElement)) return;
+		// 已经变高、还没量到：这时记的是推下去之后的位置，留着上一次的
+		if (reading.current && Math.abs(node.offsetHeight - row.size) > 1) return;
+		const first = firstBelow(
+			node,
+			el.getBoundingClientRect().top + insetTopRef.current,
+		);
+		reading.current = {
+			row: node,
+			node: first,
+			index: row.index,
+			top: topIn(first, node),
+		};
+	}, [virtualizer]);
 	const onScroll = useCallback(() => {
 		const el = scrollRef.current;
 		if (!el) return;
@@ -1803,11 +1881,13 @@ export const Transcript = memo(function Transcript({
 		const top = el.scrollTop;
 		const now = performance.now();
 		lastScrollAt.current = now;
+		const max = el.scrollHeight - el.clientHeight;
 		const delta = top - lastTop.current;
 		const movedUp = delta < -1;
 		lastTop.current = top;
+		lastMax.current = max;
 		if (movedUp) passSeen.current();
-		const bottom = el.scrollHeight - top - el.clientHeight < 48;
+		const bottom = max - top < 48;
 		// 折叠行锚点：主人自己滚动就放下；否则（测高补偿等非用户滚动）把折叠行放回原处，到底也不恢复跟随
 		if (foldAnchor.current) {
 			if (
@@ -1829,15 +1909,24 @@ export const Transcript = memo(function Transcript({
 			cancelJump(); // 途中主人自己滚了：停在他滚到的地方
 		if (now < intentUntil.current || now < forwardUntil.current)
 			cancelSeek.current();
+		// 离底不远也算翻开了：只有往下翻回来或真到了底才重新跟随，否则内容一长又被拉下去
+		const leaving =
+			(now < intentUntil.current &&
+				intentUntil.current > forwardUntil.current &&
+				delta < 0) ||
+			((dragging.current || now < pullUntil.current) && movedUp);
 		if (jumpTween.current !== 0) stick.current = false;
-		else if (bottom && !foldAnchor.current) stick.current = true;
-		else if (
+		else if (bottom && !foldAnchor.current) {
+			if (max - top <= 1 || (delta > 0 && !leaving)) stick.current = true;
+			else if (leaving) stick.current = false;
+		} else if (
 			now < intentUntil.current ||
 			((dragging.current || now < pullUntil.current) && movedUp)
 		)
 			stick.current = false;
 		else if (stick.current && !hold.current) scrollToEnd("follow");
 		setAtBottom(stick.current || bottom);
+		markReading();
 		if (
 			movedUp &&
 			top < el.clientHeight &&
@@ -1870,7 +1959,7 @@ export const Transcript = memo(function Transcript({
 			travel.current = { dir, px: 0 };
 			report(dir < 0 ? "back" : "forward");
 		}
-	}, [scrollToEnd, syncVeilIdle, keepFoldAnchor, cancelJump]);
+	}, [scrollToEnd, syncVeilIdle, keepFoldAnchor, cancelJump, markReading]);
 
 	// 只观察、不拦截（被动监听）：哪些滚动出自用户往上 / 往下翻的动作
 	useEffect(() => {
@@ -1954,6 +2043,19 @@ export const Transcript = memo(function Transcript({
 			// 位置没变就没有滚动事件：展开后离了底，由这里亮出「回到底部」
 			setAtBottom(el.scrollHeight - el.scrollTop - el.clientHeight < 48);
 		} else if (stick.current && !hold.current && !rewind) scrollToEnd("follow");
+		else if (!stick.current && el) {
+			const at = reading.current;
+			if (at?.node.isConnected && jumpTween.current === 0) {
+				const shift = grown.current + topIn(at.node, at.row) - at.top;
+				if (Math.abs(shift) > 1) el.scrollTop += shift;
+			}
+			// 这段位移不是主人在滚：随后的滚动事件不能当成往下翻到了底
+			lastTop.current = el.scrollTop;
+			lastMax.current = el.scrollHeight - el.clientHeight;
+			setAtBottom(lastMax.current - lastTop.current < 48);
+			markReading();
+		}
+		grown.current = 0;
 	};
 	// 提交末尾（行位置与总高已写好）：丢掉本次读好的行高，行测高攒下的总高变化在这里贴底一次
 	useLayoutEffect(() => {
@@ -2374,7 +2476,10 @@ export const Transcript = memo(function Transcript({
 		return row && rowKeyOf(row);
 	}, [rows]);
 	useLayoutEffect(() => {
-		if (lastSent !== undefined && foldAnchor.current && !foldAnchor.current.row)
+		if (lastSent === undefined || stick.current) return;
+		// 只翻开了一点点（「回到底部」都没出来）就发消息：照样跟到这条
+		const near = !foldAnchor.current && lastMax.current - lastTop.current < 48;
+		if (near || (foldAnchor.current && !foldAnchor.current.row))
 			jumpToEnd("snap");
 	}, [lastSent, jumpToEnd]);
 	const itemsRef = useRef(items);
@@ -2848,12 +2953,13 @@ export const Transcript = memo(function Transcript({
 	return (
 		<TokenEnvContext.Provider value={tokenEnv}>
 			<div className="relative min-h-0 flex-1">
-				{/* 只拦纵向的滚动链：横向要能传到根滚动（iOS 下沉侧栏的原生滚动模式靠它拖开卡片）。
+				{/* 关掉浏览器自带的滚动锚定：行变高时总高要晚一步，它在底部附近只能补到旧的底，内容就跳了；由 onResize 补。
+			    只拦纵向的滚动链：横向要能传到根滚动（iOS 下沉侧栏的原生滚动模式靠它拖开卡片）。
 			    精确指针（桌面触控板）连纵向回弹也关掉：macOS WebKit 回弹中写 scrollTop 会被丢弃并冻住回弹，贴底跟随会停进空白（见 pullBack）；触屏保留原生回弹 */}
 				<div
 					ref={setScrollEl}
 					onScroll={onScroll}
-					className={`h-full overflow-y-auto ${coarse ? "overscroll-y-contain" : "overscroll-y-none"} ${railOn ? "[scrollbar-width:none] [&::-webkit-scrollbar]:hidden" : ""}`}
+					className={`h-full overflow-y-auto [overflow-anchor:none] ${coarse ? "overscroll-y-contain" : "overscroll-y-none"} ${railOn ? "[scrollbar-width:none] [&::-webkit-scrollbar]:hidden" : ""}`}
 					style={{
 						// 换成分段滚动条后原来那条不占宽度了，用同样宽的内边距补上，正文不挪动
 						paddingRight: railOn ? scrollbarWidth() : undefined,
@@ -3014,6 +3120,13 @@ export const Transcript = memo(function Transcript({
 						className="glass pop-in absolute left-1/2 z-20 inline-grid h-7 w-7 -translate-x-1/2 place-items-center rounded-full text-muted hover:text-fg"
 						style={{ bottom: trayTop + 8 }}
 						onClick={() => jumpToEnd("jump")}
+						// 按钮刚好冒在鼠标底下：滚轮照样滚对话
+						onWheel={(e) => {
+							const el = scrollRef.current;
+							if (!el || e.ctrlKey) return;
+							el.dispatchEvent(new WheelEvent("wheel", e.nativeEvent));
+							el.scrollTop += e.deltaY * (e.deltaMode === 1 ? 16 : 1);
+						}}
 					>
 						<Icon name="arrowDown" size={14} />
 					</button>
