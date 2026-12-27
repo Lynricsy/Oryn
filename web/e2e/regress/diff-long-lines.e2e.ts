@@ -89,7 +89,11 @@ async function openRunReview(page: Page): Promise<Locator> {
 		.getByText("命令生成了 build.txt")
 		.first()
 		.waitFor({ timeout: 40_000 });
-	await page.locator("[data-run-changes]").last().click();
+	await page
+		.locator('[data-turn-changes="card"]')
+		.last()
+		.getByRole("button", { name: "看改动" })
+		.click();
 	const review = page.locator("[data-run-review]");
 	await review.waitFor();
 	return review;
