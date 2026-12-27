@@ -287,6 +287,9 @@ func (s *Service) SetIdentity(ctx context.Context, id string, p identity.Profile
 	if !IsPrimary(b) && p.Name == nil {
 		return identity.Profile{}, invalid("name is required")
 	}
+	if IsPrimary(b) {
+		p = p.WithoutDefaultAvatar()
+	}
 	if err := s.st.Q.UpdateBotIdentity(ctx, db.UpdateBotIdentityParams{
 		ID: b.ID, Name: p.Name, Title: p.Title, Duties: p.Duties, Persona: p.Persona, AvatarIcon: p.AvatarIcon, AvatarImage: p.AvatarImage,
 		AvatarCharacter: p.AvatarCharacter, UpdatedAt: s.cfg.Now().UnixMilli(),

@@ -314,6 +314,17 @@ func TestAssistantDefaultAvatar(t *testing.T) {
 	require.Equal(t, 200, e.do("PUT", assistantIdentityPath, c, map[string]any{}).status)
 	fox(assistantIdentityPath)
 
+	// 设置页改名字会把读出来的头像一起带回来：缺省的不写库
+	v := get(assistantIdentityPath)
+	v["name"] = "Ling"
+	require.Equal(t, 200, e.do("PUT", assistantIdentityPath, c, v).status)
+	fox(assistantIdentityPath)
+	b, err = e.st.Q.GetPrimaryBot(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, "Ling", *b.Name)
+	assert.Nil(t, b.AvatarCharacter)
+	assert.Nil(t, b.AvatarImage)
+
 	r := e.do("POST", "/api/v1/bots", c, map[string]any{"name": "Ada"})
 	require.Equal(t, 201, r.status, string(r.body))
 	assert.NotContains(t, string(r.body), "avatarCharacter")

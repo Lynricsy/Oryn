@@ -136,6 +136,14 @@ func (p Profile) WithDefaultAvatar() Profile {
 	return p
 }
 
+// WithoutDefaultAvatar 去掉缺省角色，写库前用：读出时补上的值会随整体替换带回来，选缺省的那个也等于没设。
+func (p Profile) WithoutDefaultAvatar() Profile {
+	if p.AvatarCharacter != nil && *p.AvatarCharacter == DefaultCharacter {
+		p.AvatarCharacter, p.AvatarImage = nil, nil
+	}
+	return p
+}
+
 // Normalize 校验并规范化全部字段。
 func (p Profile) Normalize() (Profile, error) {
 	var out Profile
