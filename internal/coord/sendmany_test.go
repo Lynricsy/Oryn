@@ -239,12 +239,14 @@ func TestSendManyRetryReturned(t *testing.T) {
 	case <-time.After(30 * time.Second):
 		t.Fatal("没有等到回报")
 	}
-	// 只改已经结清的：还没结清的改了也会被随后的结清盖回去
-	r, err := e.st.DB.ExecContext(e.ctx, `UPDATE thread_sends SET state = 'returned' WHERE thread_id = ? AND peer = ? AND state = 'done'`, a, chat.ID)
-	require.NoError(t, err)
-	n, err := r.RowsAffected()
-	require.NoError(t, err)
-	require.EqualValues(t, 1, n, "回报之前就该结清")
+	// 回报可能先于这条投递记录结清：没结清就改，随后的结清会把它盖回 done
+	require.Eventually(t, func() bool {
+		r, err := e.st.DB.ExecContext(e.ctx, `UPDATE thread_sends SET state = 'returned' WHERE thread_id = ? AND peer = ? AND state = 'done'`, a, chat.ID)
+		require.NoError(t, err)
+		n, err := r.RowsAffected()
+		require.NoError(t, err)
+		return n == 1
+	}, 20*time.Second, 5*time.Millisecond, "投递记录没有结清")
 	_, status, _ := manyResults(t, e.call(chat, ToolSendMessage, args, true))
 	assert.Equal(t, sendStatusSent, status[a])
 	select {
