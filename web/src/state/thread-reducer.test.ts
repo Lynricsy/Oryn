@@ -804,9 +804,35 @@ describe("帧覆盖面", () => {
 		expect(s.notices.map((n) => n.kind)).toEqual(kinds);
 	});
 
+	it.each([
+		{
+			when: "后台预压缩失败",
+			action: "remote",
+			errorMessage:
+				"Speculative remote compaction failed; trying the next preferred compaction method.",
+		},
+		{
+			when: "Shake 腾出的不够",
+			action: "shake",
+			errorMessage:
+				"Auto-shake reclaimed ~1200 tokens but context is still above the threshold; trying the next preferred compaction method.",
+		},
+	])(
+		"$when、Core 会换下一种方法时只提示，不算压缩失败",
+		({ action, errorMessage }) => {
+			const s = frames(initialThreadState(TID), [
+				{ type: "auto_compaction_start", reason: "threshold", action },
+				{ type: "auto_compaction_end", action, aborted: false, errorMessage },
+			]);
+			expect(s.compaction).toBeNull();
+			expect(s.notices).toMatchObject([
+				{ kind: "notice", level: "warning", text: errorMessage },
+			]);
+		},
+	);
+
 	describe("压缩失败与通知同文", () => {
-		const text =
-			"snapcompact could not fit; trying the next preferred compaction method.";
+		const text = "snapcompact compaction would not reduce context.";
 		const start = {
 			type: "auto_compaction_start",
 			reason: "threshold",
