@@ -52,6 +52,7 @@ export function useDockRoom(card: RefObject<HTMLElement | null>): void {
 			}
 			// 查找条打开时转录顶上多留一条
 			if (talk) mo.observe(talk, { attributeFilter: ["style"] });
+			else arrival.observe(document.body, { childList: true, subtree: true });
 			if (body) mo.observe(body, { childList: true });
 			// 收成胶囊或正在变形：托盘不是展开的大小，等它展开完再量
 			if (tray.dataset.dock === "mini" || tray.hasAttribute("data-morphing"))
@@ -104,6 +105,12 @@ export function useDockRoom(card: RefObject<HTMLElement | null>): void {
 		const ro =
 			typeof ResizeObserver === "undefined" ? null : new ResizeObserver(later);
 		const mo = new MutationObserver(later);
+		// 对话比卡片晚挂上：那时才知道页头多高，托盘自己不变大小，没有别的通知
+		const arrival = new MutationObserver(() => {
+			if (!transcriptOf(tray)) return;
+			arrival.disconnect();
+			later();
+		});
 		mo.observe(tray, { attributeFilter: ["data-dock", "data-morphing"] });
 		measure();
 		window.addEventListener("resize", later);
@@ -114,6 +121,7 @@ export function useDockRoom(card: RefObject<HTMLElement | null>): void {
 			window.visualViewport?.removeEventListener("resize", later);
 			ro?.disconnect();
 			mo.disconnect();
+			arrival.disconnect();
 			// 还有别的卡时由它接着管
 			if (tray.querySelectorAll(CARD).length > 1) return;
 			tray.removeAttribute("data-tight");
