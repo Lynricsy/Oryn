@@ -319,8 +319,15 @@ func (r *Runtime) previewRepo(ctx context.Context, repo turnRepo, turns []string
 	if err != nil {
 		return u, err
 	}
+	wrote := map[string]map[string]bool{}
+	for turn, s := range at {
+		wrote[turn] = r.agentWrote(repo.top, s)
+	}
 	for i := range u.plan.items {
 		it := &u.plan.items[i]
+		it.ByAgent = slices.ContainsFunc(it.File.Turns, func(turn string) bool {
+			return slices.ContainsFunc(it.File.Paths, func(p string) bool { return wrote[turn][p] })
+		})
 		it.Saved = slices.ContainsFunc(it.File.Paths, func(p string) bool { return savedPath(saved, p) })
 		last := it.File.Turns[len(it.File.Turns)-1]
 		it.End = &steps[slices.IndexFunc(steps, func(s undoStep) bool { return s.turn == last })].to

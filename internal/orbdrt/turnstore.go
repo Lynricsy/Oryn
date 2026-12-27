@@ -128,10 +128,13 @@ type snapshotTurn struct {
 	Base string `json:"base,omitempty"`
 	Tip  string `json:"tip,omitempty"`
 	// Rules 是整轮没变过的树外忽略规则（见 outsideRules）；变过时为空。Started 是起拍的时刻（unix 纳秒）
-	Rules   string   `json:"rules,omitempty"`
-	Started int64    `json:"started,omitempty"`
-	Saved   []string `json:"saved,omitempty"`
-	Mixed   bool     `json:"mixed,omitempty"`
+	Rules   string `json:"rules,omitempty"`
+	Started int64  `json:"started,omitempty"`
+	// Thread、Ended 是哪个线程的一轮、收拍的时刻：和 Started 一起认出改动日志里属于这一轮的写入（见 agentWrote）
+	Thread string   `json:"thread,omitempty"`
+	Ended  int64    `json:"ended,omitempty"`
+	Saved  []string `json:"saved,omitempty"`
+	Mixed  bool     `json:"mixed,omitempty"`
 	// 收尾之后同一轮又动起来，到再次收尾之前：Prev 是前面几段合起来的结尾（end 引用仍指着它），
 	// From 是这一段开始时的工作区。期间 End 为空，这一轮算没拍完
 	Prev string `json:"prev,omitempty"`
@@ -307,6 +310,7 @@ func (r *Runtime) saveSnapshot(ctx context.Context, top, turn, phase, tree, reas
 			}
 			if note.head != nil {
 				s.Tip = note.head.Head
+				s.Thread, s.Ended = note.thread, note.head.At
 			}
 			s.Mark, s.Prev, s.From = nil, "", ""
 		}

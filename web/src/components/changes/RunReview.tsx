@@ -18,7 +18,6 @@ import { type ReactNode, useCallback, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useContextTarget } from "../../lib/context-menu/registry";
 import { anchorOf } from "../../lib/context-menu/selection";
-import { formatShortDateTime } from "../../lib/format";
 import {
 	newFileDiff,
 	type RunChange,
@@ -54,6 +53,7 @@ import {
 	selectedRows,
 } from "./FileDiff";
 import { readChangesRoot } from "./git";
+import { reviewTitle } from "./review-title";
 
 /** 宽度够时左右分栏，否则先列文件、点开再看改动。 */
 const RUN_REVIEW_SPLIT_WIDTH = 560;
@@ -81,7 +81,7 @@ export default function RunReview({
 	review: RunReviewSel;
 	/** 打开时先看哪个文件（路径同 `review.run.files`） */
 	initialFile?: string;
-	/** 不是某一轮时的标题；缺省「本轮改动」加时间 */
+	/** 不是某一轮时的标题；缺省「本轮改动」加时间，空串不写（外面已经写了） */
 	title?: string;
 	/** 关掉回看，回到相对基线的改动列表；不给时不显示返回钮（弹层自带关闭） */
 	onClose?(): void;
@@ -206,10 +206,13 @@ export default function RunReview({
 export function ReviewTitle({
 	review,
 	title,
+	compact,
 	onClose,
 }: {
 	review: Pick<RunReviewSel, "startedAt">;
 	title?: string;
+	/** 放不下：时间放到悬停提示里 */
+	compact?: boolean;
 	onClose?(): void;
 }): ReactNode {
 	const { t } = useTranslation();
@@ -218,14 +221,14 @@ export function ReviewTitle({
 			{onClose && (
 				<IconButton icon="back" label={t("runReview.back")} onClick={onClose} />
 			)}
-			<span className="min-w-0 truncate px-1 font-medium text-sm">
-				{title ??
-					(review.startedAt !== undefined
-						? t("runReview.titleAt", {
-								time: formatShortDateTime(review.startedAt),
-							})
-						: t("runReview.title"))}
-			</span>
+			{title !== "" && (
+				<span
+					title={compact ? reviewTitle(review, t) : undefined}
+					className="min-w-0 truncate px-1 font-medium text-sm"
+				>
+					{title ?? (compact ? t("runReview.title") : reviewTitle(review, t))}
+				</span>
+			)}
 		</>
 	);
 }

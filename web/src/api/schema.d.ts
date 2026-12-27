@@ -21025,6 +21025,11 @@ export interface components {
             files?: components["schemas"]["GitFileChange"][];
             /** @description 文件列表是否截断 */
             truncated?: boolean;
+            /**
+             * @description `files` 里 agent（含子 agent）这一轮自己写过的，包括在命令里写的。不在其中的，可能是命令启动的别的程序
+             *     改的，也可能不是 agent 改的；旧环境没有这一项
+             */
+            byAgent?: string[];
             diff?: components["schemas"]["GitFileDiff"];
         };
         /**
@@ -21067,6 +21072,8 @@ export interface components {
             merged: boolean;
             /** @description 主人在这几轮进行时经 Oryn 存过它 */
             saved: boolean;
+            /** @description agent（含子 agent）在改到它的这几轮里自己写过它，同 `GitSnapshotDiff` 的 `byAgent` */
+            byAgent?: boolean;
             /** @description 这几轮里最后改过它的那一轮结束时的树；与 `now` 比就是之后又改了什么 */
             end?: string;
         };

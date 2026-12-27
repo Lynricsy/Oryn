@@ -5,6 +5,7 @@
  */
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import { useBreakpoint } from "../../lib/viewport";
 import { type RunReviewSel, uiStore } from "../../state/ui";
 import { useOrbOf } from "../thread/ThreadHeader";
 import { Callout } from "../ui/data";
@@ -16,6 +17,7 @@ import { TurnList } from "./TurnList";
 import {
 	InterruptedNotice,
 	UndoBar,
+	UndoButton,
 	UndoneNotices,
 	UndoReview,
 	useTurns,
@@ -35,6 +37,8 @@ export default function TurnReview(props: {
 	review: RunReviewSel;
 	onClose?(): void;
 	openFile?: ((path: string) => void) | null;
+	/** 手机上返回和标题在外面那一行里，这里给出那一行留的位置（没有时为 null） */
+	bar?: HTMLElement | null;
 }): ReactNode {
 	const { threadId, review, onClose } = props;
 	if (review.undo) return <UndoReview key={review.undo.join()} {...props} />;
@@ -56,14 +60,23 @@ function OneTurn({
 	review,
 	onClose,
 	openFile,
+	bar,
 }: {
 	threadId: string;
 	review: RunReviewSel;
 	onClose?(): void;
 	openFile?: ((path: string) => void) | null;
+	bar?: HTMLElement | null;
 }): ReactNode {
 	const { t } = useTranslation();
-	const base = { threadId, review, onClose, openFile };
+	const phone = useBreakpoint() === "compact";
+	const hosted = bar !== undefined;
+	const base = {
+		threadId,
+		review,
+		openFile,
+		...(hosted ? { title: "" } : { onClose }),
+	};
 	const list = useTurnList(threadId, false, review.turn !== undefined);
 	const git = list.data?.turns.find((x) => x.turn === review.turn);
 	const snapshot = useTurnSnapshot(threadId, review.turn, git?.repos);
@@ -101,7 +114,13 @@ function OneTurn({
 	const notices = (off || undone.length > 0 || list.data?.interrupted) && (
 		<div className="flex flex-col gap-2 empty:hidden">
 			<InterruptedNotice list={list.data} turn={review.turn} />
-			<UndoneNotices threadId={threadId} records={undone} left={left} />
+			<UndoneNotices
+				threadId={threadId}
+				records={undone}
+				left={left}
+				// 文件就在下面，撤了哪几个标在文件上
+				listed={on}
+			/>
 			{off && (
 				<Callout
 					tone="neutral"
@@ -128,16 +147,12 @@ function OneTurn({
 	const empty =
 		(status === "ready" && files === 0 && blocked !== "resumed") ||
 		fullyUndone(git, list.data?.undos ?? []);
-	const undo = (bare: boolean) =>
-		!empty &&
-		!coordinator && (
-			<UndoBar
-				threadId={threadId}
-				turns={[{ id: review.turn ?? "", label }]}
-				reason={why}
-				bare={bare}
-			/>
-		);
+	const entry = !empty &&
+		!coordinator && {
+			threadId,
+			turns: [{ id: review.turn ?? "", label }],
+			reason: why,
+		};
 	const setCompare = (v: boolean) =>
 		uiStore.getState().setRunReviewCompare(threadId, v);
 	if (on && review.turn !== undefined)
@@ -149,8 +164,24 @@ function OneTurn({
 					file={review.file}
 					turn={review.turn}
 					snapshot={snapshot}
-					undone={undone.length > 0 ? back : undefined}
-					lead={<ReviewTitle review={review} onClose={onClose} />}
+					undone={left.length > 0 ? back : undefined}
+					lead={
+						hosted
+							? undefined
+							: (compact) => (
+									<ReviewTitle
+										review={review}
+										compact={compact}
+										onClose={onClose}
+									/>
+								)
+					}
+					bar={bar}
+					action={
+						entry
+							? (compact) => <UndoButton {...entry} compact={compact} />
+							: undefined
+					}
 					menu={[
 						{
 							key: "recorded",
@@ -160,7 +191,7 @@ function OneTurn({
 						},
 					]}
 					notice={notices}
-					footer={undo(true)}
+					footer={entry && <UndoBar {...entry} bare />}
 				/>
 			</div>
 		);
@@ -170,23 +201,26 @@ function OneTurn({
 				<RunReview
 					{...base}
 					headerExtra={
-						<span title={off ? reason : undefined}>
-							<Toggle
-								checked={on}
-								disabled={off}
-								onChange={setCompare}
-								label={
-									<span className="text-xs">
-										{t("runReview.compare.toggle")}
-									</span>
-								}
-							/>
-						</span>
+						<>
+							<span title={off ? reason : undefined}>
+								<Toggle
+									checked={on}
+									disabled={off}
+									onChange={setCompare}
+									label={
+										<span className="text-xs">
+											{t("runReview.compare.toggle")}
+										</span>
+									}
+								/>
+							</span>
+							{!phone && entry && <UndoButton {...entry} />}
+						</>
 					}
 					notice={notices}
 				/>
 			</div>
-			{undo(false)}
+			{phone && entry && <UndoBar {...entry} />}
 		</div>
 	);
 }

@@ -19,6 +19,8 @@ export function SnapshotReview({
 	undone,
 	file,
 	lead,
+	bar,
+	action,
 	menu,
 	notice,
 	footer,
@@ -28,10 +30,12 @@ export function SnapshotReview({
 	snapshot: TurnSnapshot;
 	/** 打开时先看的文件；换一个文件打开时由调用方换 `key` 重挂。 */
 	file?: { mount?: string; path: string };
-	/** 撤回过这一轮时，已经撤掉的文件（键见 `fileKey`）。 */
+	/** 只撤回了一部分时，已经撤掉的文件（键见 `fileKey`）。 */
 	undone?: ReadonlySet<string>;
 	/** 见 `DiffStack` 的同名参数 */
-	lead?: ReactNode;
+	lead?: ReactNode | ((compact: boolean) => ReactNode);
+	bar?: HTMLElement | null;
+	action?(compact: boolean): ReactNode;
 	menu?: MenuItem[];
 	notice?: ReactNode;
 	footer?: ReactNode;
@@ -52,14 +56,10 @@ export function SnapshotReview({
 								},
 								files: repo.files,
 								truncated: repo.truncated,
-								badge:
-									undone &&
-									((f) =>
-										undone.has(fileKey(repo.mount, f.path)) ? (
-											<Badge>{t("turnUndo.undone")}</Badge>
-										) : (
-											<Badge tone="warn">{t("turnUndo.keptOne")}</Badge>
-										)),
+								badge: (f) =>
+									undone?.has(fileKey(repo.mount, f.path)) && (
+										<Badge>{t("turnUndo.undone")}</Badge>
+									),
 							},
 						]
 					: [],
@@ -75,6 +75,8 @@ export function SnapshotReview({
 			groups={groups}
 			threadId={threadId}
 			lead={lead}
+			bar={bar}
+			action={action}
 			menu={menu}
 			footer={footer}
 			countHint={t("runReview.compare.noteHint")}

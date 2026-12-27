@@ -13429,7 +13429,7 @@
 		"group": {
 			"kept": "Can't undo",
 			"edited": "Edited by the agent",
-			"other": "No edit record",
+			"other": "No record",
 			"mixed": "Not sure who changed these"
 		},
 		"missingTitle": "Some changes can't be undone",
@@ -13516,7 +13516,7 @@
 		"bound": "Undone together: {{files}}",
 		"showFiles": "Show files",
 		"unsure": "Might not be from the agent",
-		"unsureHint": "Not changed with an edit tool. Could be a command the agent ran, you, or another program",
+		"unsureHint": "No record of the agent writing it. It may not have been logged, or you or another program changed it",
 		"mixedHint": "You saved files or another thread was running during this turn, so these start unchecked",
 		"partial": "Undoing only some files may break the code",
 		"scope": "Only changes files in the workspace, not the conversation, commits, staging area or databases",

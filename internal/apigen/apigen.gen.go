@@ -14695,9 +14695,13 @@ type GitScope string
 // GitSnapshotDiff 不可用时只返回 `available=false` 与 `reason`。可用时，不带 `path` 返回 `files`（无改动为 `[]`）
 // 和 `truncated`，带 `path` 返回 `diff`。文件的 `contentVersion` 标识收拍树中的内容。
 type GitSnapshotDiff struct {
-	Available bool             `json:"available"`
-	Diff      *GitFileDiff     `json:"diff,omitempty"`
-	Files     *[]GitFileChange `json:"files,omitempty"`
+	Available bool `json:"available"`
+
+	// ByAgent `files` 里 agent（含子 agent）这一轮自己写过的，包括在命令里写的。不在其中的，可能是命令启动的别的程序
+	// 改的，也可能不是 agent 改的；旧环境没有这一项
+	ByAgent []string         `json:"byAgent,omitempty"`
+	Diff    *GitFileDiff     `json:"diff,omitempty"`
+	Files   *[]GitFileChange `json:"files,omitempty"`
 
 	// Reason `missing` 未拍、已清理或不是仓库；`incomplete` 尚未收拍或未确认；`timeout` 拍摄超时；
 	// `too_many_files` 改动超过 5000 个文件；`misaligned` 回合边界错位；`git_error` Git 操作失败。
@@ -25034,6 +25038,9 @@ type TurnUndoInterrupted struct {
 
 // TurnUndoItem defines model for TurnUndoItem.
 type TurnUndoItem struct {
+	// ByAgent agent（含子 agent）在改到它的这几轮里自己写过它，同 `GitSnapshotDiff` 的 `byAgent`
+	ByAgent bool `json:"byAgent,omitempty"`
+
 	// End 这几轮里最后改过它的那一轮结束时的树；与 `now` 比就是之后又改了什么
 	End  *string      `json:"end,omitempty"`
 	File TurnUndoFile `json:"file"`

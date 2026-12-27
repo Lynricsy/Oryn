@@ -21,6 +21,33 @@ export function foldedByDefault(f: GitFileChange): boolean {
 	);
 }
 
+/** 同名文件要带上哪几级目录才分得清；没有重名的不在里面。 */
+export function sameNameDirs(paths: readonly string[]): Map<string, string> {
+	const byName = new Map<string, string[][]>();
+	for (const p of paths) {
+		const parts = p.split("/");
+		const name = parts.pop() ?? "";
+		const all = byName.get(name);
+		if (all) all.push(parts);
+		else byName.set(name, [parts]);
+	}
+	const out = new Map<string, string>();
+	for (const [name, dirs] of byName) {
+		if (dirs.length < 2) continue;
+		for (const dir of dirs) {
+			let n = 1;
+			const tail = (d: string[]) => d.slice(-n).join("/");
+			while (
+				n < dir.length &&
+				dirs.some((d) => d !== dir && tail(d) === tail(dir))
+			)
+				n++;
+			out.set([...dir, name].join("/"), tail(dir));
+		}
+	}
+	return out;
+}
+
 export interface PatchParts {
 	raw: readonly string[];
 	lines: readonly PatchLine[];

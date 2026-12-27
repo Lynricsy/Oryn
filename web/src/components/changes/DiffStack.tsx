@@ -13,6 +13,7 @@ import {
 	useRef,
 	useState,
 } from "react";
+import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { useContextTarget } from "../../lib/context-menu/registry";
 import { anchorOf } from "../../lib/context-menu/selection";
@@ -46,6 +47,7 @@ import {
 	type SideTexts,
 	type StackBody,
 	type StackRow,
+	sameNameDirs,
 	sideTexts,
 	stackRowKey,
 	stackRows,
@@ -73,6 +75,7 @@ import {
 	type GitFileDiff,
 	isAbort,
 } from "./git";
+import { PopNote } from "./PopNote";
 import { changePairs } from "./patch-layout";
 import { StatusWord } from "./TurnChangesCard";
 import {
@@ -110,6 +113,10 @@ const MAX_LOADING = 4;
 const LIST_MIN_WIDTH = 860;
 /** 显示新旧两列行号的宽度；更窄只显示一列。 */
 const TWO_NUMBERS_WIDTH = 640;
+/** 文件数写全的宽度；更窄只写「1 / 34」。 */
+const ROOMY_WIDTH = 560;
+/** 抬头里的操作带文字的宽度；更窄只留图标。 */
+const ACTION_LABEL_WIDTH = 400;
 
 const NO_LINES: PatchParts["lines"] = [];
 
@@ -271,7 +278,9 @@ export function DiffStack({
 	initial,
 	threadId,
 	lead,
+	bar,
 	countHint,
+	action,
 	menu,
 	notice,
 	footer,
@@ -282,15 +291,19 @@ export function DiffStack({
 	initial?: { repo?: string; path: string };
 	/** 给出时，选中或右键代码可以引用到这个对话的输入框 */
 	threadId?: string;
-	/** 抬头最左边：返回、标题 */
-	lead?: ReactNode;
-	/** 文件数的悬停说明 */
+	/** 抬头最左边：返回、标题；`compact` 时放不下长标题 */
+	lead?: ReactNode | ((compact: boolean) => ReactNode);
+	/** 外面那一行里留给抬头的位置：放进去，自己不再占一行 */
+	bar?: HTMLElement | null;
+	/** 文件数的说明，点一下弹出来 */
 	countHint?: string;
+	/** 抬头右边的操作；`compact` 时放不下文字 */
+	action?(compact: boolean): ReactNode;
 	/** 「更多」菜单里追加的项 */
 	menu?: MenuItem[];
 	/** 抬头与代码之间的提示 */
 	notice?: ReactNode;
-	/** 底部的操作；手机上和上一处、下一处排成一条 */
+	/** 手机底部的操作，和上一处、下一处排成一条 */
 	footer?: ReactNode;
 	/** 一个文件也没有时显示 */
 	empty?: ReactNode;
@@ -312,6 +325,12 @@ export function DiffStack({
 	/** 手机宽度全给代码；行号仍能从引用里带出 */
 	const numbers = !phone;
 	const split = useDiffSplit() && splitFits;
+	const labelled = useWidthAtLeast(
+		hostRef,
+		ACTION_LABEL_WIDTH,
+		ACTION_LABEL_WIDTH,
+	);
+	const roomy = useWidthAtLeast(hostRef, ROOMY_WIDTH, ROOMY_WIDTH);
 	const [listOpen, setListOpen] = useState(false);
 
 	const files = useMemo(
@@ -817,7 +836,7 @@ export function DiffStack({
 		);
 	};
 
-	const gap = (r: Extract<StackRow, { kind: "gap" }>) => {
+	const gap = (r: Extract<StackRow, { kind: "gap" }>, top: boolean) => {
 		const f = files[r.f];
 		const s = f && state.get(f.key);
 		const context = s && "context" in s ? s.context : DIFF_CONTEXT;
@@ -834,15 +853,23 @@ export function DiffStack({
 				}
 			>
 				<Icon name="unfold" size={12} aria-hidden />
-				{r.hidden === null
-					? t("changes.diff.expand", { n: DIFF_CONTEXT_STEP })
-					: t("changes.diff.hidden", { n: r.hidden })}
+				{t("changes.diff.expand", {
+					// 两处改动之间的从两头各展开一截
+					n: Math.min(
+						r.hidden ?? DIFF_CONTEXT_STEP,
+						DIFF_CONTEXT_STEP * (top || r.hidden === null ? 1 : 2),
+					),
+				})}
 			</button>
 		);
 	};
 
 	const width = useClientWidth(paneRef);
 	const current = rows[stuck.current]?.f ?? 0;
+	const dirs = useMemo(
+		() => groups.map((g) => sameNameDirs(g.files.map((f) => f.path))),
+		[groups],
+	);
 	const list = (
 		<nav aria-label={t("diffStack.files")} className="py-1.5">
 			{groups.map((g, gi) => (
@@ -875,6 +902,11 @@ export function DiffStack({
 										<span className="min-w-0 truncate">
 											{f.file.path.slice(f.file.path.lastIndexOf("/") + 1)}
 										</span>
+										{dirs[gi]?.get(f.file.path) && (
+											<span className="min-w-0 truncate text-faint text-xs">
+												{dirs[gi].get(f.file.path)}
+											</span>
+										)}
 										<StatusWord change={f.file} />
 										<span className="ml-auto flex shrink-0 gap-1.5 font-mono text-2xs tabular-nums">
 											{f.file.additions ? (
@@ -911,67 +943,90 @@ export function DiffStack({
 			/>
 		</>
 	);
+	const count =
+		files.length > 1
+			? t("diffStack.at", { n: current + 1, count: files.length })
+			: t("runReview.compare.summary", { count: 1 });
+	const shortCount =
+		!roomy && files.length > 1 ? `${current + 1} / ${files.length}` : count;
+	const toolbar = (
+		<div
+			role="toolbar"
+			aria-label={t("diffStack.toolbar")}
+			className={`flex shrink-0 items-center gap-0.5 ${bar ? "" : "h-11 border-border border-b pr-1.5 pl-2"}`}
+		>
+			{typeof lead === "function" ? lead(!roomy) : lead}
+			{files.length > 0 &&
+				(countHint ? (
+					<PopNote
+						align={bar ? "end" : "start"}
+						trigger={(p) => (
+							<button
+								type="button"
+								title={countHint}
+								aria-label={count}
+								className={`rounded-sm px-1.5 text-muted text-xs tabular-nums hover:text-fg ${phone ? "h-11" : "h-8"}`}
+								{...p}
+							>
+								{shortCount}
+							</button>
+						)}
+					>
+						{countHint}
+					</PopNote>
+				) : (
+					<span className="shrink-0 px-1.5 text-muted text-xs tabular-nums">
+						{shortCount}
+					</span>
+				))}
+			{!bar && <span className="flex-1" />}
+			{!phone && files.length > 0 && jumps}
+			{splitFits && <DiffSplitToggle />}
+			{!listed && files.length > 1 && (
+				<IconButton
+					icon="sidebar"
+					label={t("diffStack.files")}
+					active={listOpen}
+					aria-expanded={listOpen}
+					onClick={() => setListOpen((v) => !v)}
+				/>
+			)}
+			{!phone && action?.(!labelled)}
+			<Menu
+				trigger={(p) => (
+					<IconButton {...p} icon="more" label={t("diffStack.more")} />
+				)}
+				items={[
+					...(files.length > 0
+						? [
+								{
+									key: "fold",
+									icon: anyOpen ? ("fold" as const) : ("unfold" as const),
+									label: t(
+										anyOpen ? "diffStack.foldAll" : "diffStack.unfoldAll",
+									),
+									onSelect: () => {
+										const f = files[current];
+										holdKey.current = f ? `${f.key}\0head` : null;
+										setFolds(
+											Object.fromEntries(files.map((x) => [x.key, anyOpen])),
+										);
+									},
+								},
+							]
+						: []),
+					...(menu ?? []),
+				]}
+			/>
+		</div>
+	);
 	return (
 		<div
 			ref={hostRef}
 			data-diff-stack=""
 			className="flex h-full min-h-0 min-w-0 flex-1 flex-col"
 		>
-			<div
-				role="toolbar"
-				aria-label={t("diffStack.toolbar")}
-				className="flex h-11 shrink-0 items-center gap-0.5 border-border border-b pr-1.5 pl-2"
-			>
-				{lead}
-				{files.length > 0 && (
-					<span
-						title={countHint}
-						className="shrink-0 px-1.5 text-muted text-xs tabular-nums"
-					>
-						{files.length > 1
-							? t("diffStack.at", { n: current + 1, count: files.length })
-							: t("runReview.compare.summary", { count: 1 })}
-					</span>
-				)}
-				<span className="flex-1" />
-				{!phone && files.length > 0 && jumps}
-				{splitFits && <DiffSplitToggle />}
-				{!listed && files.length > 1 && (
-					<IconButton
-						icon="sidebar"
-						label={t("diffStack.files")}
-						active={listOpen}
-						aria-expanded={listOpen}
-						onClick={() => setListOpen((v) => !v)}
-					/>
-				)}
-				<Menu
-					trigger={(p) => (
-						<IconButton {...p} icon="more" label={t("diffStack.more")} />
-					)}
-					items={[
-						...(files.length > 0
-							? [
-									{
-										key: "fold",
-										icon: anyOpen ? ("fold" as const) : ("unfold" as const),
-										label: t(
-											anyOpen ? "diffStack.foldAll" : "diffStack.unfoldAll",
-										),
-										onSelect: () => {
-											const f = files[current];
-											holdKey.current = f ? `${f.key}\0head` : null;
-											setFolds(
-												Object.fromEntries(files.map((x) => [x.key, anyOpen])),
-											);
-										},
-									},
-								]
-							: []),
-						...(menu ?? []),
-					]}
-				/>
-			</div>
+			{bar ? createPortal(toolbar, bar) : toolbar}
 			{notice}
 			<div className="relative flex min-h-0 flex-1">
 				{listed && (
@@ -1055,7 +1110,9 @@ export function DiffStack({
 											data-stack-note={r.kind === "note" ? r.note : undefined}
 											style={{ ...place, width: "100%", height: v.size }}
 										>
-											{r.kind === "gap" ? gap(r) : note(r)}
+											{r.kind === "gap"
+												? gap(r, rows[v.index - 1]?.kind === "head")
+												: note(r)}
 										</div>
 									);
 								const here =
@@ -1111,10 +1168,10 @@ export function DiffStack({
 					</div>
 				</div>
 			</div>
-			{(footer || (phone && files.length > 0)) && (
+			{phone && (footer || files.length > 0) && (
 				<div className="flex min-h-12 shrink-0 items-center gap-1 border-border border-t px-3 py-1.5">
 					<div className="flex min-w-0 flex-1 items-center">{footer}</div>
-					{phone && files.length > 0 && jumps}
+					{files.length > 0 && jumps}
 				</div>
 			)}
 		</div>

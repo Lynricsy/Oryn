@@ -363,4 +363,5 @@ func savedPath(saved []string, path string) bool {
 type turnNote struct {
 	head   *headMark
 	others turnOthers
+	thread string
 }

@@ -40,7 +40,8 @@ interface OrbFs {
 	linked: Map<string, OrbFs["git"]>;
 	snapshots: Map<
 		string,
-		{ main: GitFile[]; core: GitFile[] } | S["GitSnapshotReason"]
+		| { main: GitFile[]; core: GitFile[]; byAgent?: string[] }
+		| S["GitSnapshotReason"]
 	>;
 	undos: S["TurnUndoRecord"][];
 	/** 交付的那一轮 → 核对结果；`landed` 是推送过的路径（`挂载名\0路径`） */
@@ -373,7 +374,30 @@ export function seedLargeSnapshot(orbId: string, turn: string): void {
 			),
 		},
 	];
-	orbFs(orbId).snapshots.set(turn, { main, core: [] });
+	for (const [dir, line] of [
+		["theme", 'export { radius, gap, type Radius } from "./tokens";'],
+		[
+			"components/ui",
+			`export type { ${names.map((n) => `${n}Props`).join(", ")} } from "./props";`,
+		],
+		["hooks", 'export { useRadius } from "../theme/useRadius";'],
+	] as const)
+		main.splice(
+			2,
+			0,
+			change(
+				`web/src/${dir}/index.ts`,
+				"modified",
+				[],
+				[line],
+				['export * from "./types";'],
+			),
+		);
+	orbFs(orbId).snapshots.set(turn, {
+		main,
+		core: [],
+		byAgent: main.map((f) => f.path).filter((f) => f !== "web/bun.lock"),
+	});
 }
 
 /** 只保留该轮收拍时的净改动，后续「回看」请求不读工作区。 */
@@ -1002,7 +1026,11 @@ async function handleGit(
 			available: true,
 			...(path
 				? { diff: fileDiff(path, files, true) }
-				: { files: files.map((f) => fileChange(f, true)), truncated: false }),
+				: {
+						files: files.map((f) => fileChange(f, true)),
+						byAgent: saved.byAgent,
+						truncated: false,
+					}),
 		} satisfies S["GitSnapshotDiff"]);
 	}
 	if (op === "status" && m === "GET") {
@@ -1132,6 +1160,7 @@ async function handleTurnUndo(
 								: "ready",
 						merged: false,
 						saved: false,
+						byAgent: saved.byAgent?.includes(f.path),
 						end: "end",
 					});
 				}

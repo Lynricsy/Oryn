@@ -4,6 +4,7 @@ import {
 	foldedByDefault,
 	markHtml,
 	type StackBody,
+	sameNameDirs,
 	sideTexts,
 	stackRowKey,
 	stackRows,
@@ -36,6 +37,25 @@ const ready = (patch: string, context = 3): StackBody => ({
 	diff: { path: "a.ts", kind: "text", patch, truncated: false },
 	parts: parts(patch),
 	context,
+});
+
+it("重名的文件带上分得清的那几级目录，不重名的不带", () => {
+	expect(
+		Object.fromEntries(
+			sameNameDirs([
+				"index.ts",
+				"src/a/index.ts",
+				"src/b/index.ts",
+				"lib/b/index.ts",
+				"src/a/only.ts",
+			]),
+		),
+	).toEqual({
+		"index.ts": "",
+		"src/a/index.ts": "a",
+		"src/b/index.ts": "src/b",
+		"lib/b/index.ts": "lib/b",
+	});
 });
 
 describe("连续审阅的显示行", () => {

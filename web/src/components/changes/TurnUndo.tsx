@@ -3,7 +3,7 @@
  * 回看底部的入口（`UndoBar`）。清单在回看原来的位置展开，不另弹窗；窄屏同一份布局，按钮固定在底部。
  */
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { type ReactNode, useMemo, useRef, useState } from "react";
+import { type ReactNode, type Ref, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { formatShortDateTime } from "../../lib/format";
 import { reviewRepoLabel } from "../../state/review-drafts";
@@ -28,6 +28,7 @@ import {
 	type TurnUndoRepo,
 	undoTurns,
 } from "./git";
+import { PopNote } from "./PopNote";
 import {
 	askAgentToUndo,
 	countFiles,
@@ -78,13 +79,13 @@ function rowsOf(
 ): Row[] {
 	return repos.flatMap((repo) =>
 		repo.items.map((item) => {
-			const known = wasEdited(repo, item.file, edited);
+			const known = !!item.byAgent || wasEdited(repo, item.file, edited);
 			return {
 				key: fileKey(repo.mount, item.file.path),
 				repo,
 				item,
 				edited: known,
-				// 没有编辑记录的多半是命令改的，默认也撤；这期间主人存过文件、或有别的线程在跑，就说不准是谁改的
+				// 没有记录的多半是命令启动的程序改的，默认也撤；这期间主人存过文件、或有别的线程在跑，就说不准是谁改的
 				on: known || !repo.mixed,
 			};
 		}),
@@ -549,10 +550,13 @@ export function UndoneNotices({
 	threadId,
 	records,
 	left = [],
+	listed,
 }: {
 	threadId: string;
 	records: readonly TurnUndoRecord[];
 	left?: readonly string[];
+	/** 文件已经列在旁边：只有一次撤回、又只涉及这一轮时，不再写一遍 */
+	listed?: boolean;
 }): ReactNode {
 	const { t } = useTranslation();
 	const { restore, pending } = useRestoreUndo(threadId);
@@ -580,18 +584,25 @@ export function UndoneNotices({
 				</Button>
 			}
 		>
-			<RecordFiles rec={rec} />
-			{i === 0 && left.length > 0 && (
-				<p className="m-0">
-					{t("turnUndo.leftFiles", {
-						count: left.length,
-						files: left.slice(0, 3).join("、"),
-					})}
-				</p>
+			{listed && records.length === 1 && turnsIn(rec) === 1 ? null : (
+				<>
+					<RecordFiles rec={rec} />
+					{!listed && i === 0 && left.length > 0 && (
+						<p className="m-0">
+							{t("turnUndo.leftFiles", {
+								count: left.length,
+								files: left.slice(0, 3).join("、"),
+							})}
+						</p>
+					)}
+				</>
 			)}
 		</Callout>
 	));
 }
+
+const turnsIn = (rec: TurnUndoRecord) =>
+	new Set(rec.repos.flatMap((r) => r.files.flatMap((f) => f.turns))).size;
 
 /** 这次撤回了哪些文件：几个的直接写出来，多了收起。恢复是整次一起恢复，点之前要能看清。 */
 function RecordFiles({ rec }: { rec: TurnUndoRecord }): ReactNode {
@@ -608,9 +619,7 @@ function RecordFiles({ rec }: { rec: TurnUndoRecord }): ReactNode {
 			return r.mount ? `${r.mount}: ${name}` : name;
 		}),
 	);
-	const turns = new Set(
-		rec.repos.flatMap((r) => r.files.flatMap((f) => f.turns)),
-	).size;
+	const turns = turnsIn(rec);
 	const note = turns > 1 && t("turnUndo.together", { count: turns });
 	if (files.length <= 3)
 		return (
@@ -634,41 +643,94 @@ function RecordFiles({ rec }: { rec: TurnUndoRecord }): ReactNode {
 	);
 }
 
-/** 回看底部的入口；撤不了时按钮还在，原因写在旁边。 */
-export function UndoBar({
-	threadId,
-	turns,
-	reason,
-	bare,
-}: {
+interface UndoEntry {
 	threadId: string;
 	turns: readonly Pick<Turn, "id" | "label">[];
-	/** 放进已有的底栏里：不带自己的边框 */
-	bare?: boolean;
 	/** 这几轮本身撤不了的原因（已翻译） */
 	reason?: string;
-}): ReactNode {
+}
+
+/** 入口的状态：`text` 是现在撤不了的原因；`ask` 给出时可以让 agent 去撤。 */
+function useUndoEntry({ threadId, turns, reason }: UndoEntry) {
 	const { t } = useTranslation();
 	const block = useUndoBlock(threadId);
 	const why = block && block !== "busy" ? t(`turnUndo.block.${block}`) : reason;
-	const text = why ?? (block ? t("turnUndo.block.busy") : undefined);
+	return {
+		text: why ?? (block ? t("turnUndo.block.busy") : undefined),
+		label:
+			turns.length === 1
+				? t("turnUndo.open")
+				: t("turnUndo.openMany", { count: turns.length }),
+		open: () =>
+			uiStore.getState().openTurnUndo(
+				threadId,
+				turns.map((x) => x.id),
+			),
+		ask:
+			why !== undefined &&
+			(() =>
+				askAgentToUndo(
+					threadId,
+					turns.map((x) => x.label),
+					t,
+				)),
+	};
+}
+
+/** 回看抬头里的入口；撤不了时按钮还在，点了说原因。 */
+export function UndoButton({
+	compact,
+	...entry
+}: UndoEntry & {
+	/** 只留图标 */
+	compact?: boolean;
+}): ReactNode {
+	const { t } = useTranslation();
+	const { text, label, open, ask } = useUndoEntry(entry);
+	const button = (p: {
+		onClick(): void;
+		ref?: Ref<HTMLButtonElement>;
+		"aria-expanded"?: boolean;
+	}) => {
+		const dim = text === undefined ? "" : "text-faint";
+		return compact ? (
+			<IconButton icon="undo" label={label} className={dim} {...p} />
+		) : (
+			<Button size="sm" variant="ghost" icon="undo" className={dim} {...p}>
+				{label}
+			</Button>
+		);
+	};
+	if (text === undefined) return button({ onClick: open });
+	return (
+		<PopNote align="end" trigger={button}>
+			{text}
+			{ask && (
+				<Button size="sm" onClick={ask}>
+					{t("turnUndo.ask")}
+				</Button>
+			)}
+		</PopNote>
+	);
+}
+
+/** 底部的入口（手机的回看、按轮列表）；撤不了时按钮还在，原因写在旁边。 */
+export function UndoBar({
+	bare,
+	...entry
+}: UndoEntry & {
+	/** 放进已有的底栏里：不带自己的边框 */
+	bare?: boolean;
+}): ReactNode {
+	const { t } = useTranslation();
+	const { text, label, open, ask } = useUndoEntry(entry);
 	return (
 		<div
 			className={`flex items-center gap-2 ${bare ? "min-w-0 flex-1" : "shrink-0 border-border border-t px-3 py-2"}`}
 		>
 			<span className="min-w-0 flex-1 text-2xs text-muted">{text}</span>
-			{why && (
-				<Button
-					size="sm"
-					variant="ghost"
-					onClick={() =>
-						askAgentToUndo(
-							threadId,
-							turns.map((x) => x.label),
-							t,
-						)
-					}
-				>
+			{ask && (
+				<Button size="sm" variant="ghost" onClick={ask}>
 					{t("turnUndo.ask")}
 				</Button>
 			)}
@@ -676,16 +738,9 @@ export function UndoBar({
 				size="sm"
 				icon="undo"
 				disabled={text !== undefined}
-				onClick={() =>
-					uiStore.getState().openTurnUndo(
-						threadId,
-						turns.map((x) => x.id),
-					)
-				}
+				onClick={open}
 			>
-				{turns.length === 1
-					? t("turnUndo.open")
-					: t("turnUndo.openMany", { count: turns.length })}
+				{label}
 			</Button>
 		</div>
 	);

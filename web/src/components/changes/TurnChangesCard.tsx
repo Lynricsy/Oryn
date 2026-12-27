@@ -318,7 +318,9 @@ function Card({
 		onReview(f?.change && { mount: f.repo?.mount, path: f.path }, dialog);
 	// 部分撤回后按撤没撤排，两组混在一起，不分组
 	const mixed =
-		goneCount === 0 && shown.some((f) => f.run) && shown.some((f) => !f.run);
+		goneCount === 0 &&
+		shown.some((f) => f.known) &&
+		shown.some((f) => !f.known);
 	return (
 		<section
 			data-turn-changes="card"
@@ -379,7 +381,7 @@ function Card({
 				<div className="flex flex-col pt-1 @max-md:pt-0">
 					{shown.map((f, i) => (
 						<div key={f.key}>
-							{mixed && !f.run && shown[i - 1]?.run && (
+							{mixed && !f.known && shown[i - 1]?.known && (
 								<p className="m-0 flex h-7 items-center gap-1.5 px-1.5 text-faint text-xs">
 									{t("turnUndo.group.other")}
 									<span title={t("turnUndo.unsureHint")}>
@@ -871,7 +873,7 @@ function Note({
 				)
 				.join(t("turnUndo.semicolon")),
 		);
-	if (files.every((f) => !f.run))
+	if (files.every((f) => !f.known))
 		return line(t("turnUndo.unsure"), t("turnUndo.unsureHint"));
 	return null;
 }

@@ -52,6 +52,7 @@ import {
 	useUi,
 } from "../../state/ui";
 import { type GitStatus, getGitStatus, readChangesRoot } from "../changes/git";
+import { reviewTitle } from "../changes/review-title";
 import { useWorkspaceActivity } from "../files/hooks";
 import { NativePageHeader, useNativePage } from "../layout/PageHeader";
 import {
@@ -714,13 +715,34 @@ export const RightPanel = memo(function RightPanel({
 	const [immersive, setImmersive] = useState(false);
 	// 提醒点只由视图菜单画：`useTabDots` 同一屏只能有一处调用
 	const views = viewItems(t, tabs, shown, {});
+	// 手机上看某一轮：返回、标题与它的工具条合成这一行
+	const reading =
+		viewMenu &&
+		shown === "changes" &&
+		runReview &&
+		!runReview.undo &&
+		!runReview.ship &&
+		!(runReview.list && runReview.turn === undefined)
+			? runReview
+			: undefined;
+	const [bar, setBar] = useState<HTMLElement | null>(null);
+	const title = reading
+		? reviewTitle(reading, t)
+		: t(`rightPanel.tabs.${shown}`);
+	const back = () => {
+		const ui = uiStore.getState();
+		// 从「按轮查看」点进来的回到列表，其余回到对话
+		if (reading?.list) return ui.openTurnList(threadId);
+		ui.setThreadTab("agent");
+		if (reading) ui.closeRunReview(threadId);
+	};
 	const nativeHeader = nativePage && (
 		<NativePageHeader
 			flow
 			bleed={false}
 			nav={{
 				id: `${threadId}:panel`,
-				title: t(`rightPanel.tabs.${shown}`),
+				title,
 				glyph: (
 					<Icon
 						name={TAB_ICON[shown]}
@@ -730,7 +752,7 @@ export const RightPanel = memo(function RightPanel({
 					/>
 				),
 				nativeIcon: { symbol: SF_ICON[TAB_ICON[shown]] ?? "circle" },
-				back: () => uiStore.getState().setThreadTab("agent"),
+				back,
 				menu: [views],
 				trailing: (
 					<ThreadViewMenu threadId={threadId} tabs={tabs} shown={shown} round />
@@ -757,8 +779,10 @@ export const RightPanel = memo(function RightPanel({
 						<>
 							<IconButton
 								icon="back"
-								label={t("rightPanel.backToAgent")}
-								onClick={() => uiStore.getState().setThreadTab("agent")}
+								label={t(
+									reading?.list ? "runReview.back" : "rightPanel.backToAgent",
+								)}
+								onClick={back}
 							/>
 							<h2
 								data-testid="peer-panel-title"
@@ -770,10 +794,11 @@ export const RightPanel = memo(function RightPanel({
 									aria-hidden
 									className="shrink-0 text-muted"
 								/>
-								<span className="truncate">
-									{t(`rightPanel.tabs.${shown}`)}
-								</span>
+								<span className="truncate">{title}</span>
 							</h2>
+							{reading && (
+								<div ref={setBar} className="flex shrink-0 items-center" />
+							)}
 							<ThreadViewMenu threadId={threadId} tabs={tabs} shown={shown} />
 						</>
 					) : (
@@ -851,6 +876,7 @@ export const RightPanel = memo(function RightPanel({
 										key={`${threadId}:${runReview.key}`}
 										threadId={threadId}
 										review={runReview}
+										bar={reading && bar}
 										onClose={() => uiStore.getState().closeRunReview(threadId)}
 									/>
 								) : (
