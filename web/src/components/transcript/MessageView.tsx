@@ -54,6 +54,7 @@ import {
 	describeOrynHeader,
 	type NoticeTopic,
 	type OrynAutomationItem,
+	type OrynGitHubEvent,
 	type OrynHeader,
 	type OrynMessage,
 	type OrynQuestion,
@@ -70,6 +71,7 @@ import {
 	type AskedOption,
 	askedOptions,
 } from "../../lib/owner-question-source";
+import { conclusionText } from "../../lib/pull-detail";
 import { normalizeQuote, splitLeadingQuote } from "../../lib/quote";
 import { splitReaction } from "../../lib/reaction";
 import { readSpotlightText } from "../../lib/spotlight";
@@ -763,6 +765,96 @@ function AutomationResults({ items }: { items: OrynAutomationItem[] }) {
 	);
 }
 
+/** GitHub 回流：标题链到 GitHub，逐条写明作者与位置；作者没有写权限的带「外部内容」标签，评论按 Markdown 排。 */
+function GitHubEvent({ event }: { event: OrynGitHubEvent }) {
+	const { t } = useTranslation();
+	return (
+		<div data-testid="github-event" className="flex min-w-0 flex-col gap-2">
+			<a
+				href={event.url}
+				target="_blank"
+				rel="noreferrer noopener"
+				className="min-w-0 self-start break-words font-medium text-accent-ink text-sm hover:underline"
+			>
+				{event.title || event.url}
+			</a>
+			<ul className="flex min-w-0 flex-col gap-2">
+				{event.items.map((it, i) => (
+					<li
+						// biome-ignore lint/suspicious/noArrayIndexKey: 回流的各条没有 id，按位置区分
+						key={i}
+						data-testid="github-event-item"
+						className="flex min-w-0 flex-col gap-1.5 rounded-md border border-border bg-panel/60 px-2.5 py-2"
+					>
+						<span className="flex min-w-0 flex-wrap items-center gap-1.5 text-xs">
+							{it.kind === "ci" ? (
+								<span className="font-medium text-fg">
+									{t("oryn.github.ciFailed", { sha: it.sha ?? "" })}
+								</span>
+							) : (
+								<span className="min-w-0 break-all font-medium text-fg">
+									@{it.author}
+								</span>
+							)}
+							{it.state === "approved" && (
+								<Badge tone="ok">{t("oryn.github.review.approved")}</Badge>
+							)}
+							{it.state === "changes_requested" && (
+								<Badge tone="warn">
+									{t("oryn.github.review.changes_requested")}
+								</Badge>
+							)}
+							{it.external && <Badge>{t("oryn.github.external")}</Badge>}
+							{it.path && (
+								<code className="min-w-0 break-all text-muted">
+									{it.line ? `${it.path}:${it.line}` : it.path}
+								</code>
+							)}
+						</span>
+						{it.checks.map((c, k) => (
+							<span
+								// biome-ignore lint/suspicious/noArrayIndexKey: 检查可能同名，按位置区分
+								key={k}
+								className="flex min-w-0 items-center gap-1.5 text-xs"
+							>
+								<Badge tone="err">{conclusionText(c.conclusion)}</Badge>
+								{isWebUrl(c.url) ? (
+									<a
+										href={c.url}
+										target="_blank"
+										rel="noreferrer noopener"
+										className="min-w-0 truncate text-accent-ink hover:underline"
+									>
+										{c.name}
+									</a>
+								) : (
+									<span className="min-w-0 truncate">{c.name}</span>
+								)}
+							</span>
+						))}
+						{it.more > 0 && (
+							<span className="text-muted text-xs">
+								{t("thread.pr.prompt.moreChecks", { count: it.more })}
+							</span>
+						)}
+						{it.body && (
+							<Foldable
+								lines={it.body.split("\n").length}
+								testId="oryn-body"
+								toggleClassName="-ml-1.5 pt-1"
+							>
+								<div className={`text-fg ${MD_SIZE}`}>
+									<Markdown text={it.body} html />
+								</div>
+							</Foldable>
+						)}
+					</li>
+				))}
+			</ul>
+		</div>
+	);
+}
+
 /** 来源链接只接受 http(s)；其余（`javascript:` 等）不显示。 */
 function isWebUrl(url: string): boolean {
 	try {
@@ -1171,6 +1263,7 @@ function AutoMessage({
 		report ||
 		msg.automation ||
 		msg.research ||
+		msg.github ||
 		msg.question ||
 		h.kind === "messageStatus" ||
 		body ||
@@ -1211,6 +1304,7 @@ function AutoMessage({
 					)}
 					{msg.automation && <AutomationResults items={msg.automation} />}
 					{msg.research && <ResearchFindings items={msg.research} />}
+					{msg.github && <GitHubEvent event={msg.github} />}
 					{msg.question && h.kind === "question" && (
 						<QuestionResult id={h.id} q={msg.question} />
 					)}
