@@ -9,6 +9,7 @@ export function Figure({
 	tip,
 	corner,
 	value,
+	muted = false,
 	aside,
 	foot,
 	pressed,
@@ -21,6 +22,8 @@ export function Figure({
 	tip?: ReactNode;
 	corner?: ReactNode;
 	value: string;
+	/** 不是数，是「没有标价」这类字：写淡一些 */
+	muted?: boolean;
 	/** 大数字同一行的右端 */
 	aside?: ReactNode;
 	foot?: string;
@@ -60,7 +63,11 @@ export function Figure({
 				</span>
 			</div>
 			<p className="pointer-events-none mt-[3px] flex items-baseline justify-between whitespace-nowrap font-semibold text-[25px] leading-[31px] tracking-[-0.018em]">
-				{value}
+				{muted ? (
+					<span className="font-normal text-lg text-muted">{value}</span>
+				) : (
+					value
+				)}
 				{aside}
 			</p>
 			<div className="pointer-events-none flex min-h-0 flex-1 flex-col justify-end pb-1.5">

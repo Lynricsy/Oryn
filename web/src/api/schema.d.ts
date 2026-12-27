@@ -20408,6 +20408,11 @@ export interface components {
              * @description 仅 `groupBy=model`：窗口内花费为 0 的模型的 token 数（目录里没有标价，或标价就是 0）
              */
             unpricedTokens?: number;
+            /**
+             * Format: int64
+             * @description 仅 `groupBy=model`：窗口内花费与 token 都为 0 的模型里没有报错的请求数（如按张收费、接口又不返回价格的出图）
+             */
+            unpricedRequests?: number;
         };
         /** @description 比较段里与顶层 `groups` 相同的分组；没有用量的为全零。有分组不在其中时末尾有一项 `__other__` */
         UsagePrevious: {

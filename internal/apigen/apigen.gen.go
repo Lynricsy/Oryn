@@ -25231,6 +25231,9 @@ type UsageStats struct {
 	// Tz 实际使用的 IANA 时区
 	Tz string `json:"tz"`
 
+	// UnpricedRequests 仅 `groupBy=model`：窗口内花费与 token 都为 0 的模型里没有报错的请求数（如按张收费、接口又不返回价格的出图）
+	UnpricedRequests *int64 `json:"unpricedRequests,omitempty"`
+
 	// UnpricedTokens 仅 `groupBy=model`：窗口内花费为 0 的模型的 token 数（目录里没有标价，或标价就是 0）
 	UnpricedTokens *int64 `json:"unpricedTokens,omitempty"`
 }
