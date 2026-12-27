@@ -114,6 +114,34 @@ afterEach(() => {
 	setFollowing(ID, null);
 });
 
+it("专职 Bot 的对话显示它自己的头像，不是主 Bot 的", async () => {
+	const avatars: Record<string, string> = {
+		"/api/v1/settings/assistant-identity": "🦊",
+		"/api/v1/bots/bot_ops": "🛠",
+	};
+	vi.stubGlobal(
+		"fetch",
+		vi.fn(async (req: Request) => {
+			const avatarIcon = avatars[new URL(req.url).pathname];
+			return avatarIcon
+				? Response.json({ avatarIcon })
+				: new Response(null, { status: 404 });
+		}),
+	);
+	const bot = (id: string, botId?: string) =>
+		({ id, title: id, kind: "assistant", botId }) as unknown as Thread;
+	indexStore.getState().setAll([bot("T-ops", "bot_ops"), bot("T-main")], 2);
+	const client = fakeActivityClient();
+	mount(client);
+	client.emit([
+		{ threadId: "T-ops", doing: "write" },
+		{ threadId: "T-main", doing: "read" },
+	]);
+	const [ops, main] = screen.getAllByTestId("presence-face");
+	await vi.waitFor(() => expect(ops).toHaveTextContent("🛠"));
+	await vi.waitFor(() => expect(main).toHaveTextContent("🦊"));
+});
+
 describe("presenceOrder", () => {
 	it("正在改的在前，同一线程只留一项（取正在改的）", () => {
 		const order = presenceOrder([
