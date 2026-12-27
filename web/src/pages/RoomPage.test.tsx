@@ -266,7 +266,7 @@ describe("RoomPage", () => {
 		);
 		mount(`/assistant/rooms/${M46_IDS.launch}`);
 		const dots = await screen.findAllByTestId("room-working");
-		expect(dots.map((el) => el.dataset["bot"])).toEqual([
+		expect(dots.map((el) => el.dataset.bot)).toEqual([
 			M46_IDS.writer,
 			M44_IDS.researcher,
 		]);
