@@ -64,6 +64,8 @@ type Chunk struct {
 	SeqTo      int64
 	Hash       string
 	Items      []RetainItem
+
+	units int // 装了几个单元（见 firstOpen）
 }
 
 // ThreadMeta 是构造块头与标签用的线程信息。
@@ -479,9 +481,19 @@ func finish(src, threadID string, start int, groups [][]unit, render func(us []u
 			panic(err) // 只含字符串与切片，不会失败
 		}
 		sum := sha256.Sum256(b)
-		out = append(out, Chunk{Idx: idx, DocumentID: docID, SeqFrom: from, SeqTo: to, Hash: hex.EncodeToString(sum[:]), Items: items})
+		out = append(out, Chunk{Idx: idx, DocumentID: docID, SeqFrom: from, SeqTo: to, Hash: hex.EncodeToString(sum[:]), Items: items, units: len(g)})
 	}
 	return out
+}
+
+// firstOpen 返回以后还可能变的第一块的下标，它之前的块已定稿。再来消息时只有最后一个单元会变：它与别的单元同块时，这一块从哪里
+// 开始已经定了；独占一块时，它可能变短到放得进前一块，所以前一块也不算定稿。
+func firstOpen(chunks []Chunk) int {
+	n := len(chunks) - 1
+	if n > 0 && chunks[n].units == 1 {
+		n--
+	}
+	return n
 }
 
 // newItem 构造一个 item（DocumentID 由 finish 填写）：timestamp 取首条带时间的消息，实体固定为「主人」。

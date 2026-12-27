@@ -513,63 +513,153 @@ func TestWriterSplitsRetainRequests(t *testing.T) {
 	}
 }
 
+// chain 往线程 x 末尾接条目。
+type chain struct {
+	e    *env
+	leaf *string
+	n    int
+}
+
+func (c *chain) add(t *testing.T, typ string, payload map[string]any) {
+	t.Helper()
+	c.n++
+	id, ts := fmt.Sprintf("s%d", c.n), c.e.now.UnixMilli()
+	payload["type"] = typ
+	b, err := json.Marshal(payload)
+	require.NoError(t, err)
+	_, err = c.e.st.Q.UpsertEntry(context.Background(), db.UpsertEntryParams{
+		ThreadID: "x", File: "s.jsonl", EntryID: id, ParentID: c.leaf, Type: typ, Ts: &ts, Payload: b,
+	})
+	require.NoError(t, err)
+	c.leaf = &id
+}
+
+func (c *chain) say(t *testing.T, role, text string) {
+	t.Helper()
+	c.add(t, "message", map[string]any{"message": map[string]any{"role": role, "stopReason": "stop", "content": text}})
+}
+
+func (c *chain) skill(t *testing.T, content string) {
+	t.Helper()
+	c.add(t, "custom_message", map[string]any{"customType": "skill-prompt", "attribution": "user", "content": content})
+}
+
+// scan 过两小时再扫描一次，返回写完的来源数。
+func (c *chain) scan(t *testing.T) int {
+	t.Helper()
+	c.e.now = c.e.now.Add(2 * time.Hour)
+	c.e.touch(t, "x", time.Hour)
+	return c.e.scan(t)
+}
+
+// requireBuilt 确认已写入的块与直接整条重建的逐块相同，返回全部正文。
+func (c *chain) requireBuilt(t *testing.T, kind string) string {
+	t.Helper()
+	ctx := context.Background()
+	rows, err := c.e.st.Q.ListEntriesAfter(ctx, db.ListEntriesAfterParams{ThreadID: "x", Limit: 1000})
+	require.NoError(t, err)
+	var branch []transcript.Entry
+	for _, r := range rows {
+		branch = append(branch, transcript.Entry{Seq: r.Seq, File: r.File, EntryID: r.EntryID, ParentID: r.ParentID, Type: r.Type, TS: r.Ts, Payload: r.Payload})
+	}
+	want := ownermem.Build(ownermem.ThreadMeta{ID: "x", Kind: kind, Title: "标题x", State: "idle"}, branch, nil)
+	chunks, err := c.e.st.Q.ListOwnerMemoryChunks(ctx, "x")
+	require.NoError(t, err)
+	require.Len(t, chunks, len(want))
+	body := ""
+	for i, w := range want {
+		assert.Equal(t, w.Hash, chunks[i].Hash, "第 %d 块与整条重建一致", i)
+		for _, it := range w.Items {
+			body += it.Content + "\n"
+		}
+	}
+	return body
+}
+
 // 主人运行技能开始的几轮边写边存：每轮的答复各自留全，写进去的与直接整条重建的相同。
 func TestWriterOwnerSkillTurns(t *testing.T) {
 	for _, kind := range []string{"work", "assistant"} {
 		t.Run(kind, func(t *testing.T) {
-			ctx := context.Background()
 			e := newEnv(t, true)
 			e.enable(t)
 			e.thread(t, "x", kind, "idle", 16, time.Hour)
 			require.Equal(t, 1, e.scan(t))
-			leaf, seq := "e31", 0
-			var branch []transcript.Entry
-			add := func(typ string, payload map[string]any) {
-				t.Helper()
-				seq++
-				id, parent, ts := fmt.Sprintf("s%d", seq), leaf, e.now.UnixMilli()
-				payload["type"] = typ
-				b, err := json.Marshal(payload)
-				require.NoError(t, err)
-				_, err = e.st.Q.UpsertEntry(ctx, db.UpsertEntryParams{
-					ThreadID: "x", File: "s.jsonl", EntryID: id, ParentID: &parent, Type: typ, Ts: &ts, Payload: b,
-				})
-				require.NoError(t, err)
-				leaf = id
-			}
+			leaf := "e31"
+			c := &chain{e: e, leaf: &leaf}
 			var answers []string
 			for i := range 6 {
-				e.now = e.now.Add(2 * time.Hour)
-				add("custom_message", map[string]any{"customType": "skill-prompt", "attribution": "user", "content": "技能正文"})
 				a := fmt.Sprintf("第 %d 次技能", i) + strings.Repeat("答", 590)
 				answers = append(answers, a)
-				add("message", map[string]any{"message": map[string]any{"role": "assistant", "stopReason": "stop", "content": a}})
-				e.touch(t, "x", time.Hour)
-				require.Equal(t, 1, e.scan(t))
+				c.skill(t, "技能正文")
+				c.say(t, "assistant", a)
+				require.Equal(t, 1, c.scan(t))
 			}
-			rows, err := e.st.Q.ListEntriesAfter(ctx, db.ListEntriesAfterParams{ThreadID: "x", Limit: 1000})
-			require.NoError(t, err)
-			for _, r := range rows {
-				branch = append(branch, transcript.Entry{Seq: r.Seq, File: r.File, EntryID: r.EntryID, ParentID: r.ParentID, Type: r.Type, TS: r.Ts, Payload: r.Payload})
-			}
-			want := ownermem.Build(ownermem.ThreadMeta{ID: "x", Kind: kind, Title: "标题x", State: "idle"}, branch, nil)
-			chunks, err := e.st.Q.ListOwnerMemoryChunks(ctx, "x")
-			require.NoError(t, err)
-			require.Len(t, chunks, len(want))
-			body := ""
-			for i, c := range want {
-				assert.Equal(t, c.Hash, chunks[i].Hash, "第 %d 块与整条重建一致", i)
-				for _, it := range c.Items {
-					body += it.Content + "\n"
-				}
-			}
+			body := c.requireBuilt(t, kind)
 			for _, a := range answers {
 				assert.Contains(t, body, a)
 			}
 			assert.NotContains(t, body, "技能正文")
-			e.requireSameAsFullRebuild(t, "x")
 		})
 	}
+}
+
+// 最后一条答复自成一块，之后被更短的一条顶替、放得进前一块：不论停在读完时还是读到预算时，都与整条重建相同。
+func TestWriterLastUnitShrinks(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		before int // 前面主人消息的条数；196 条让一页载荷正好停在那条答复上
+		budget int
+		first  int // 顶替之前的一次扫描写完几个来源
+	}{
+		{"读完之后又来", 0, 32 << 20, 1},
+		{"停在预算处", 196, 1, 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			defer ownermem.SetBudgets(c.budget, 1<<20, 1<<20)()
+			e := newEnv(t, true)
+			e.enable(t)
+			e.thread(t, "x", "assistant", "idle", 0, time.Hour)
+			ch := &chain{e: e}
+			for range c.before {
+				ch.say(t, "user", strings.Repeat("前", 1000))
+			}
+			ch.say(t, "user", strings.Repeat("问", 1800))
+			ch.say(t, "assistant", strings.Repeat("甲", 600))
+			ch.skill(t, "技能正文")
+			ch.say(t, "assistant", strings.Repeat("乙", 600))
+			tail := func() {
+				ch.say(t, "user", "[Oryn scheduled run]")
+				ch.say(t, "assistant", "收到")
+			}
+			if c.first == 0 {
+				tail() // 已经在转录里，只是这一轮读不到
+			}
+			require.Equal(t, c.first, ch.scan(t))
+			if c.first == 1 {
+				tail()
+			}
+			for i := 0; ch.scan(t) == 0; i++ {
+				require.Less(t, i, 10)
+			}
+			assert.Contains(t, ch.requireBuilt(t, "assistant"), "助手：收到")
+		})
+	}
+}
+
+// 技能正文不写入，再大也不占读取预算：否则一直没有新主人消息的线程会因为定稿不了一块而写不进去。
+func TestWriterSkillBodyOutsideBudget(t *testing.T) {
+	defer ownermem.SetBudgets(4000, 1<<20, 1<<20)()
+	e := newEnv(t, true)
+	e.enable(t)
+	e.thread(t, "x", "work", "idle", 0, time.Hour)
+	c := &chain{e: e}
+	c.say(t, "user", "问")
+	for range 101 { // 超过一页载荷
+		c.skill(t, strings.Repeat("s", 1000))
+		c.say(t, "assistant", "好")
+	}
+	require.Equal(t, 1, c.scan(t))
+	c.requireBuilt(t, "work")
 }
 
 // 增量写入（从最后一块重建）与整条重建结果一致：工作线程与助手对话两种分块都验证。
