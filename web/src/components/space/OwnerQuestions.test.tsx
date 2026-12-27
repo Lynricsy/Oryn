@@ -12,7 +12,7 @@ import {
 	waitFor,
 	within,
 } from "@testing-library/react";
-import { MemoryRouter } from "react-router";
+import { Link, MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useRealtimeOwnerQuestionsSync } from "../../api/owner-question-queries";
 import i18n from "../../i18n";
@@ -164,6 +164,46 @@ describe("OwnerQuestions", () => {
 			}),
 		);
 		await a.shown(free);
+		act(() => notificationsStore.setState({ items: [] }));
+	});
+
+	it("系统通知打开 Bot 的对话时没有参数：翻到最近一条通知里的卡，主人翻走后不再跳回", async () => {
+		const bot = { threadId: M9_IDS.main, spaceId: undefined };
+		server.ownerQuestions.open.splice(
+			0,
+			9,
+			...ownerQuestions.map((q) => ({ ...q, ...bot })),
+		);
+		notificationsStore.setState({
+			items: [
+				{
+					id: "ntf_1",
+					kind: "input",
+					title: "",
+					body: "",
+					url: `/t/${M9_IDS.main}`,
+					threadId: M9_IDS.main,
+					createdAt: 1,
+					deliveries: [],
+					questionIds: [free],
+				},
+			],
+		});
+		const page = openPage(
+			<>
+				<Link to="/assistant/x" state={{ orynIntent: true }}>
+					打开
+				</Link>
+				<OwnerQuestions threadId={M9_IDS.main} />
+			</>,
+		);
+		await page.shown(choice);
+		fireEvent.click(screen.getByText("打开"));
+		await page.shown(free);
+		fireEvent.click(
+			screen.getByRole("button", { name: i18n.t("space.questions.prev") }),
+		);
+		await page.shown(choice);
 		act(() => notificationsStore.setState({ items: [] }));
 	});
 

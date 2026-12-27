@@ -331,18 +331,10 @@ export function ThreadPage(): ReactNode {
 			? workThreadPath(th)
 			: undefined;
 	});
-	// 系统通知只带线程地址：有待答的提问时翻到最近一条通知里的卡
-	const asked = useOwnerQuestions().some((q) => q.threadId === threadId);
 	const { pathname } = useLocation();
 	const gone = useThreadGone(threadId);
 	if (gone) return <NotFoundPage kind="thread" />;
-	if (assistantPath)
-		return (
-			<ChatRedirect
-				pathname={assistantPath}
-				fallbackSearch={asked ? "?question=latest" : ""}
-			/>
-		);
+	if (assistantPath) return <ChatRedirect pathname={assistantPath} />;
 	if (kind === "space") return <SpaceChatRedirect threadId={threadId} />;
 	if (workPath && pathname.replace(/\/$/, "") !== workPath)
 		return <ChatRedirect pathname={workPath} />;

@@ -31,7 +31,7 @@ import {
 	useOwnerQuestionsQuery,
 } from "../api/owner-question-queries";
 import { useProjects } from "../api/queries";
-import { useSpaces } from "../api/space-queries";
+import { type Space, useSpaces } from "../api/space-queries";
 import { useBotName } from "../components/assistant/bot-name";
 import { QuickAnswer } from "../components/attention/QuickAnswer";
 import { UpcomingList } from "../components/attention/UpcomingList";
@@ -146,7 +146,7 @@ function QuestionRow({
 	space,
 }: {
 	q: OwnerQuestion;
-	space: string | undefined;
+	space: Space | undefined;
 }): ReactNode {
 	const { t } = useTranslation();
 	const thread = useIndex((s) => s.threads[q.threadId]);
@@ -161,22 +161,35 @@ function QuestionRow({
 	return (
 		<li>
 			{/* 链接铺满整行，问题里的链接浮在它上面 */}
-			<div className="relative flex min-w-0 flex-col gap-0.5 px-4 py-3 transition-colors duration-150 hover:bg-hover">
-				<div
-					id={`question-${q.id}`}
-					className="line-clamp-3 text-sm [&_a]:relative [&_a]:z-10"
-				>
-					{/* 问题可能转述外部内容：图片只留成链接，不自动去取 */}
-					<Markdown text={q.question.replace(/!(\[[^\]\n]*\]\()/g, "$1")} />
+			<div className="relative flex min-w-0 gap-2.5 px-4 py-3 transition-colors duration-150 hover:bg-hover">
+				<span aria-hidden="true" className="shrink-0">
+					{q.spaceId ? (
+						<ProjectBadge
+							name={space?.name ?? ""}
+							icon={space?.icon}
+							size={20}
+						/>
+					) : (
+						<AssistantAvatar botId={botId} size={20} shape="circle" />
+					)}
+				</span>
+				<div className="flex min-w-0 flex-1 flex-col gap-0.5">
+					<div
+						id={`question-${q.id}`}
+						className="line-clamp-3 text-sm [&_a]:relative [&_a]:z-10"
+					>
+						{/* 问题可能转述外部内容：图片只留成链接，不自动去取 */}
+						<Markdown text={q.question.replace(/!(\[[^\]\n]*\]\()/g, "$1")} />
+					</div>
+					<Link
+						to={home}
+						aria-labelledby={`question-${q.id} question-from-${q.id}`}
+						id={`question-from-${q.id}`}
+						className="truncate text-faint text-xs after:absolute after:inset-0"
+					>
+						{q.spaceId ? (space?.name ?? t("space.questions.section")) : bot}
+					</Link>
 				</div>
-				<Link
-					to={home}
-					aria-labelledby={`question-${q.id} question-from-${q.id}`}
-					id={`question-from-${q.id}`}
-					className="truncate text-faint text-xs after:absolute after:inset-0"
-				>
-					{q.spaceId ? (space ?? t("space.questions.section")) : bot}
-				</Link>
 			</div>
 		</li>
 	);
@@ -389,7 +402,7 @@ export function InboxPage(): ReactNode {
 						<QuestionRow
 							key={q.id}
 							q={q}
-							space={spaces.data?.spaces.find((s) => s.id === q.spaceId)?.name}
+							space={spaces.data?.spaces.find((s) => s.id === q.spaceId)}
 						/>
 					))}
 				</ul>

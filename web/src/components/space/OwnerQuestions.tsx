@@ -22,6 +22,7 @@ import {
 } from "../../api/owner-question-queries";
 import { PRIMARY_BOT_ID, threadBotId } from "../../lib/bots";
 import { formatDateTime } from "../../lib/format";
+import { useIntentKey } from "../../lib/intent";
 import {
 	dropAskDraft,
 	isOwnerQuestion,
@@ -120,7 +121,11 @@ export function OwnerQuestions({ threadId }: { threadId: string }): ReactNode {
 	// 从通知点进来（`?question=<id>,<id>` 或 `latest` = 最近一条提问通知）：翻到其中第一张还没答的并展开，随后去掉参数。
 	// 清单或通知还没读到时等它们；都已经结掉的照常显示别的卡
 	const [params, setParams] = useSearchParams();
-	const asked = params.get("question");
+	// 系统通知打开 Bot 的对话时只有对话地址：显式打开的那一次按 `latest` 处理，翻到之后或主人自己翻页后作罢
+	const intent = useIntentKey();
+	const [settled, setSettled] = useState<string>();
+	const asked =
+		params.get("question") ?? (ofBot && intent !== settled ? "latest" : null);
 	const latest = useNotifications((s) =>
 		asked === "latest"
 			? s.items
@@ -137,6 +142,7 @@ export function OwnerQuestions({ threadId }: { threadId: string }): ReactNode {
 		if (!targetId) return;
 		setAt({ id: targetId, index: target });
 		setOpen(true);
+		setSettled(intent);
 		setParams(
 			(p) => {
 				p.delete("question");
@@ -144,7 +150,7 @@ export function OwnerQuestions({ threadId }: { threadId: string }): ReactNode {
 			},
 			{ replace: true },
 		);
-	}, [targetId, target, setParams]);
+	}, [targetId, target, intent, setParams]);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 主人翻页后聚焦新题的题干（数字键随即可用），卡片自己到达时不抢焦点
 	useLayoutEffect(() => {
 		if (!moved.current) return;
@@ -156,7 +162,8 @@ export function OwnerQuestions({ threadId }: { threadId: string }): ReactNode {
 	const total = questions.length;
 	const go = (to: number) => {
 		// 主人自己翻了页：还没兑现的跳转作废
-		if (asked) setParams({}, { replace: true });
+		setSettled(intent);
+		if (params.has("question")) setParams({}, { replace: true });
 		moved.current = true;
 		setAt({ id: questions[to]?.id ?? "", index: to });
 	};
