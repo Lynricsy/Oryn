@@ -552,7 +552,13 @@ export function SpaceNow({
 					{lines(groups.archived)}
 				</RailFold>
 			)}
-			<RailLoadError queries={[progress]} />
+			{progress.error && (
+				<RailSection title={t("space.progress.days", { count: 30 })}>
+					<div className="-mx-2">
+						<RailLoadError queries={[progress]} />
+					</div>
+				</RailSection>
+			)}
 			{days && !quiet && (
 				<div className="px-2">
 					<SpaceProgress days={days} />
