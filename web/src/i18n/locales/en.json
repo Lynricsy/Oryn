@@ -15,7 +15,37 @@
 		"restore": "Restore",
 		"changeFailed": "That didn’t go through. Try again.",
 		"daysLeft_one": "{{count}} day left",
-		"daysLeft_other": "{{count}} days left"
+		"daysLeft_other": "{{count}} days left",
+		"card": {
+			"waiting": "Waiting for other pictures",
+			"making": "Painting {{done}} / {{total}}",
+			"checking": "Painted, checking",
+			"failed": "Could not finish",
+			"cancelled": "Stopped",
+			"stop": "Stop",
+			"cost": "About {{usd}}",
+			"night": "Try the other background",
+			"states": "Looks",
+			"deleted": "Deleted",
+			"worn": "In use",
+			"changed": "New look is on",
+			"wear": "Use it",
+			"state": {
+				"idle": "Idle",
+				"run": "Working",
+				"wait": "Needs you",
+				"err": "Error",
+				"done": "Done"
+			},
+			"stuck_one": "{{count}} picture came out wrong",
+			"stuck_other": "{{count}} pictures came out wrong",
+			"unpriced_one": "{{count}} picture without a price",
+			"unpriced_other": "{{count}} pictures without a price",
+			"unknown_one": "cost of {{count}} request unknown",
+			"unknown_other": "cost of {{count}} requests unknown"
+		},
+		"make": "Make a new one",
+		"makePrompt": "Make yourself a character: "
 	},
 	"glyphPicker": {
 		"icons": "Icons",

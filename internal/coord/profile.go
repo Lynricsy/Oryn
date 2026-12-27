@@ -674,6 +674,7 @@ func ToolDefs(o ToolSet) []apigen.OmpFrame {
 	defs = append(defs, roomToolDefs()...)
 	// M49：事项工具（items 组；作用于对话所属的 Bot）
 	defs = append(defs, itemToolDefs()...)
+	defs = append(defs, characterToolDefs()...)
 	if !o.NoComputer {
 		defs = append(defs, computerToolDefs()...)
 		// 钱包的卡只能在电脑的浏览器里用（wallet 组）

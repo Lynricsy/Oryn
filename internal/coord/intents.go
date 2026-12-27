@@ -73,6 +73,8 @@ var toolIntentClass = map[string]string{
 	ToolSendMessage:                 intentVerify,
 	ToolSetSchedule:                 intentVerify,
 	ToolCreateBot:                   intentVerify,
+	ToolDraftCharacter:              intentVerify,
+	ToolChangeCharacter:             intentVerify,
 	ToolSuggestAction:               intentVerify,
 	ToolOpenInApp:                   intentVerify,
 	ToolWriteThreadFile:             intentVerify,

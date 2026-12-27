@@ -561,11 +561,28 @@ type Character struct {
 	DeletedAt *int64 `json:"deletedAt"`
 }
 
+type CharacterJob struct {
+	ID          string  `json:"id"`
+	BotID       string  `json:"botId"`
+	ThreadID    string  `json:"threadId"`
+	State       string  `json:"state"`
+	Body        string  `json:"body"`
+	CharacterID *string `json:"characterId"`
+	Version     *int64  `json:"version"`
+	CostUsd     float64 `json:"costUsd"`
+	Images      int64   `json:"images"`
+	Unpriced    int64   `json:"unpriced"`
+	Unknown     int64   `json:"unknown"`
+	CreatedAt   int64   `json:"createdAt"`
+	UpdatedAt   int64   `json:"updatedAt"`
+}
+
 type CharacterVersion struct {
-	CharacterID string `json:"characterId"`
-	Version     int64  `json:"version"`
-	Pack        string `json:"pack"`
-	CreatedAt   int64  `json:"createdAt"`
+	CharacterID string  `json:"characterId"`
+	Version     int64   `json:"version"`
+	Pack        string  `json:"pack"`
+	CreatedAt   int64   `json:"createdAt"`
+	Source      *string `json:"source"`
 }
 
 type ChatSecret struct {

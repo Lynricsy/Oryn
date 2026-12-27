@@ -271,7 +271,8 @@ func TestAssistantToolDefs(t *testing.T) {
 		ToolCreateArtifact, ToolReadArtifact, ToolUpdateArtifact, ToolListArtifacts, ToolReadArtifactGuide, ToolScreenshotArtifact,
 		ToolOryn, ToolComputerStatus, ToolComputerUpload, ToolComputerDownload, ToolComputerRecord, ToolWalletCard,
 		ToolUpdateProfile, ToolSetEffort, ToolWriteSkill, ToolCreateBot, ToolArchiveBot,
-		ToolSayInRoom, ToolReadRoom, ToolUpdateRoomBoard, ToolCreateRoom, ToolSetRoomMembers, ToolItemList, ToolItemAdd, ToolItemUpdate)
+		ToolSayInRoom, ToolReadRoom, ToolUpdateRoomBoard, ToolCreateRoom, ToolSetRoomMembers, ToolItemList, ToolItemAdd, ToolItemUpdate,
+		ToolDraftCharacter, ToolMakeCharacter, ToolChangeCharacter, ToolCharacterJob, ToolListMadeCharacters)
 	assert.ElementsMatch(t, want, slices.Collect(maps.Keys(asst)))
 	assert.Equal(t, "essential", asst[ToolOryn]["loadMode"])
 	assert.Equal(t, "essential", asst[ToolSayInRoom]["loadMode"])

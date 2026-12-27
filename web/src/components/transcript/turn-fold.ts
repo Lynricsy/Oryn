@@ -12,6 +12,7 @@
  */
 import { ANSWER_STOPS, turnAnswers } from "../../lib/answers";
 import { JOB_EVENT_TYPES } from "../../lib/async-jobs";
+import { CHARACTER_CARD_TOOLS } from "../../lib/character-tools";
 import {
 	ADVISOR_MESSAGE_TYPE,
 	IRC_CUSTOM_TYPES,
@@ -33,11 +34,12 @@ import {
 import { isAutoMessage } from "./mainline";
 import { isProse } from "./thinking-presentation";
 
-/** 折叠时仍然显示的工具：视图、健康卡片、生成的图片。 */
+/** 折叠时仍然显示的工具：视图、健康卡片、制作角色的卡片、生成的图片。 */
 const KEEP_TOOLS: Readonly<Record<string, true>> = {
 	[VIEW_TOOL_UI]: true,
 	[VIEW_TOOL_HTML]: true,
 	[HEALTH_CARD_TOOL]: true,
+	...Object.fromEntries(CHARACTER_CARD_TOOLS.map((name) => [name, true])),
 	generate_image: true,
 };
 

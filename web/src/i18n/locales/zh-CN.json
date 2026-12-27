@@ -15,7 +15,37 @@
 		"restore": "恢复",
 		"changeFailed": "没有改成，请再试一次",
 		"daysLeft_one": "剩 {{count}} 天",
-		"daysLeft_other": "剩 {{count}} 天"
+		"daysLeft_other": "剩 {{count}} 天",
+		"card": {
+			"waiting": "前面还有图在画",
+			"making": "在画 {{done}} / {{total}}",
+			"checking": "画好了，在检查",
+			"failed": "没有做成",
+			"cancelled": "停下了",
+			"stop": "停下",
+			"cost": "约 {{usd}}",
+			"night": "换个底色看",
+			"states": "样子",
+			"deleted": "已删除",
+			"worn": "在用",
+			"changed": "换上了",
+			"wear": "换上",
+			"state": {
+				"idle": "空闲",
+				"run": "在做",
+				"wait": "等你",
+				"err": "出错",
+				"done": "做完"
+			},
+			"stuck_one": "{{count}} 张没画好",
+			"stuck_other": "{{count}} 张没画好",
+			"unpriced_one": "{{count}} 张没有标价",
+			"unpriced_other": "{{count}} 张没有标价",
+			"unknown_one": "{{count}} 次花费未知",
+			"unknown_other": "{{count}} 次花费未知"
+		},
+		"make": "做一个新的",
+		"makePrompt": "给你自己做个形象，"
 	},
 	"glyphPicker": {
 		"icons": "图标",

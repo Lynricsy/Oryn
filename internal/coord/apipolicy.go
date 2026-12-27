@@ -252,9 +252,10 @@ func buildAPIPolicy() map[string]opPolicy {
 	set("assistant", opDeny, deny(denyNative(ToolItemUpdate)), "updateWorkItem")
 	set("assistant", opDeny, deny(denyNative(ToolItemUpdate+" with comment")), "commentWorkItem")
 	// 自己做的角色：助手能看；换旧版、删、恢复由主人在选头像的面板里做
-	set("assistant", opRead, none, "listCharacters", "getCharacter", "listCharacterVersions")
+	set("assistant", opRead, none, "listCharacters", "getCharacter", "listCharacterVersions", "getCharacterJob")
 	set("assistant", opDeny, deny("only the owner changes or deletes characters, in the avatar picker"),
 		"useCharacterVersion", "deleteCharacter", "restoreCharacter")
+	set("assistant", opDeny, deny("use character_job (tool group character)"), "cancelCharacterJob")
 	// M44：Bot 资源。助手只能读；建、归档、改身份、改备忘、删技能走它自己的工具（只作用于自己或自己建的 Bot），
 	// 取消归档只有主人能做
 	// getBotMain 同 getAssistantMain：可能建出主线，但那是幂等的「确保」，按读处理

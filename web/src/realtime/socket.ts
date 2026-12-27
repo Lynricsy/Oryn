@@ -391,6 +391,21 @@ export class RealtimeClient {
 		};
 	}
 
+	/** 角色库与制作进度的监听者：收到 `characters.changed` 与每次连接建立时调用。 */
+	private readonly charactersListeners = new Set<(jobId?: string) => void>();
+
+	/** 订阅「某次制作有进展」（带 `jobId`）或「角色库、全部进度可能变了」（不带）；连接（重新）建立时也通知。返回取消订阅。 */
+	onCharactersChanged(cb: (jobId?: string) => void): () => void {
+		this.charactersListeners.add(cb);
+		return () => {
+			this.charactersListeners.delete(cb);
+		};
+	}
+
+	private emitCharactersChanged(jobId?: string) {
+		for (const cb of [...this.charactersListeners]) cb(jobId);
+	}
+
 	private emitBotsChanged() {
 		for (const cb of [...this.botsListeners]) cb();
 	}
@@ -1228,6 +1243,7 @@ export class RealtimeClient {
 				this.emitBoxesChanged();
 				this.emitAssistantIdentityChanged(null);
 				this.emitBotsChanged();
+				this.emitCharactersChanged();
 				for (const roomId of this.roomWatches.keys())
 					this.send({ type: "room.watch", roomId });
 				this.emitRoomsChanged(null);
@@ -1959,6 +1975,9 @@ export class RealtimeClient {
 				return;
 			case "bots.changed":
 				this.emitBotsChanged();
+				return;
+			case "characters.changed":
+				this.emitCharactersChanged(msg.jobId);
 				return;
 			case "assistant.gate.changed":
 				this.emitAssistantGateChanged();

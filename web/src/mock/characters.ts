@@ -1,5 +1,6 @@
 /**
  * mock 的角色库（与控制面同形）：`GET characters`、`GET | DELETE characters/{id}`、`POST characters/{id}/restore`、
+ * `GET character-jobs/{id}`、`POST character-jobs/{id}/cancel`、
  * `GET characters/{id}/versions`、`POST characters/{id}/versions/{version}/use`。换版、删除、恢复时用着它的 Bot 跟着变。
  */
 import type { Schemas } from "../api/client";
@@ -139,6 +140,24 @@ const json = (body: unknown, status = 200) =>
 	});
 const missing = () => json({ code: "not_found", message: "没有这个角色" }, 404);
 
+const job = (
+	id: string,
+	name: string,
+	state: Schemas["CharacterJob"]["state"],
+	done: number,
+): Schemas["CharacterJob"] => ({
+	id,
+	botId: "bot_primary",
+	name,
+	state,
+	edit: false,
+	done,
+	total: 16,
+	cost: { usd: done * 0.05, pictures: done },
+	createdAt: Date.now() - 90_000,
+	updatedAt: Date.now(),
+});
+
 export class MockCharacters {
 	private readonly bots: Pick<MockBots, "wearers" | "wear">;
 	private readonly entries: Entry[];
@@ -171,7 +190,31 @@ export class MockCharacters {
 		];
 	}
 
+	/** 制作角色的几次活：在画、卡住、做好了。 */
+	private readonly jobs: Schemas["CharacterJob"][] = [
+		job("chj_01HZX3J9Q4W8E5R6T7Y8U9ABC1", "青瓷茶壶", "making", 7),
+		{
+			...job("chj_01HZX3J9Q4W8E5R6T7Y8U9ABC2", "夜班管理员", "stuck", 14),
+			problems: ["hold", "cover"],
+		},
+		{
+			...job("chj_01HZX3J9Q4W8E5R6T7Y8U9ABC3", "耳机水獭", "done", 3),
+			edit: true,
+			total: 3,
+			characterId: MOCK_CHARACTER_ID,
+			version: 2,
+			cost: { usd: 0.152, pictures: 3 },
+		},
+	];
+
 	handle(p: string, m: string, query: URLSearchParams): Response | null {
+		const making = /^character-jobs\/([^/]+)(\/cancel)?$/.exec(p);
+		if (making) {
+			const j = this.jobs.find((x) => x.id === making[1]);
+			if (!j) return missing();
+			if (making[2]) j.state = "cancelled";
+			return json(j);
+		}
 		if (p === "characters" && m === "GET")
 			return json({
 				characters: this.entries
@@ -190,7 +233,11 @@ export class MockCharacters {
 		if (rest === "" && m === "GET")
 			return json({
 				character: this.info(e),
-				pack: pack(e.name, this.current(e)),
+				pack: pack(
+					e.name,
+					e.versions.find((v) => String(v.version) === query.get("version")) ??
+						this.current(e),
+				),
 			});
 		if (rest === "" && m === "DELETE") {
 			if (e.deletedAt === undefined) {

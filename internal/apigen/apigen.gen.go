@@ -1898,6 +1898,42 @@ func (e BudgetLevel) Valid() bool {
 	}
 }
 
+// Defines values for CharacterJobState.
+const (
+	CharacterJobCancelled CharacterJobState = "cancelled"
+	CharacterJobChecking  CharacterJobState = "checking"
+	CharacterJobChoosing  CharacterJobState = "choosing"
+	CharacterJobDone      CharacterJobState = "done"
+	CharacterJobDrafting  CharacterJobState = "drafting"
+	CharacterJobFailed    CharacterJobState = "failed"
+	CharacterJobMaking    CharacterJobState = "making"
+	CharacterJobStuck     CharacterJobState = "stuck"
+)
+
+// Valid indicates whether the value is a known member of the CharacterJobState enum.
+func (e CharacterJobState) Valid() bool {
+	switch e {
+	case CharacterJobCancelled:
+		return true
+	case CharacterJobChecking:
+		return true
+	case CharacterJobChoosing:
+		return true
+	case CharacterJobDone:
+		return true
+	case CharacterJobDrafting:
+		return true
+	case CharacterJobFailed:
+		return true
+	case CharacterJobMaking:
+		return true
+	case CharacterJobStuck:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ChatSecretScope.
 const (
 	ChatSecretScopeGlobal  ChatSecretScope = "global"
@@ -8513,6 +8549,21 @@ func (e WsServerBrowserRelayStateType) Valid() bool {
 	}
 }
 
+// Defines values for WsServerCharactersChangedType.
+const (
+	WsServerCharactersChangedTypeCharactersChanged WsServerCharactersChangedType = "characters.changed"
+)
+
+// Valid indicates whether the value is a known member of the WsServerCharactersChangedType enum.
+func (e WsServerCharactersChangedType) Valid() bool {
+	switch e {
+	case WsServerCharactersChangedTypeCharactersChanged:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for WsServerComposerChangedType.
 const (
 	WsServerComposerChangedTypeComposerChanged WsServerComposerChangedType = "composer.changed"
@@ -12983,6 +13034,21 @@ type CharacterAvatar struct {
 	Small *string `json:"small,omitempty"`
 }
 
+// CharacterCost 出图的实际花费，和用量页「制作角色」的行是同一个数
+type CharacterCost struct {
+	// Pictures 画了几张
+	Pictures int64 `json:"pictures"`
+
+	// Unknown 没拿到结果、不知道收没收费的次数
+	Unknown *int64 `json:"unknown,omitempty"`
+
+	// Unpriced 没有标价、没算进 `usd` 的张数
+	Unpriced *int64 `json:"unpriced,omitempty"`
+
+	// Usd 按标价算出来的合计
+	Usd float64 `json:"usd"`
+}
+
 // CharacterDetail defines model for CharacterDetail.
 type CharacterDetail struct {
 	Character CharacterInfo `json:"character"`
@@ -12998,6 +13064,9 @@ type CharacterID = string
 type CharacterInfo struct {
 	About  *string         `json:"about,omitempty"`
 	Avatar CharacterAvatar `json:"avatar"`
+
+	// Cost 做它、改它一共花了多少；省略 = 不是在这里做的
+	Cost *CharacterCost `json:"cost,omitempty"`
 
 	// CreatedAt UTC 毫秒时间戳
 	CreatedAt TimestampMs `json:"createdAt"`
@@ -13019,6 +13088,51 @@ type CharacterInfo struct {
 	// WornBy 正在用它当头像的 Bot
 	WornBy []BotID `json:"wornBy"`
 }
+
+// CharacterJob defines model for CharacterJob.
+type CharacterJob struct {
+	// BotID `bot_<ULID>`；迁移出来的主 Bot 为 `bot_primary`
+	BotID       BotID        `json:"botId"`
+	CharacterID *CharacterID `json:"characterId,omitempty"`
+
+	// Cost 出图的实际花费，和用量页「制作角色」的行是同一个数
+	Cost CharacterCost `json:"cost"`
+
+	// CreatedAt UTC 毫秒时间戳
+	CreatedAt TimestampMs `json:"createdAt"`
+
+	// Done 这次要画的图层里画好了几张
+	Done int `json:"done"`
+
+	// Edit 改做好的角色，而不是做新的
+	Edit bool `json:"edit"`
+
+	// Error `failed` 的原因
+	Error *string `json:"error,omitempty"`
+	ID    string  `json:"id"`
+	Name  string  `json:"name"`
+
+	// Problems `stuck` 时没画好的图层名
+	Problems []string `json:"problems,omitempty"`
+
+	// State `making` 在画图层、检查、重画坏的；`checking` 装好了，等 Bot 自己看一眼（最多 10 分钟）；`stuck` 有的图层重画几次还不行，
+	// 等主人决定
+	State CharacterJobState `json:"state"`
+	Total int               `json:"total"`
+
+	// UpdatedAt UTC 毫秒时间戳
+	UpdatedAt TimestampMs `json:"updatedAt"`
+
+	// Version 做出来的是哪一版；做完才有
+	Version *int64 `json:"version,omitempty"`
+
+	// Waiting 出图的位置占满了，还没轮到
+	Waiting *bool `json:"waiting,omitempty"`
+}
+
+// CharacterJobState `making` 在画图层、检查、重画坏的；`checking` 装好了，等 Bot 自己看一眼（最多 10 分钟）；`stuck` 有的图层重画几次还不行，
+// 等主人决定
+type CharacterJobState string
 
 // CharacterList defines model for CharacterList.
 type CharacterList struct {
@@ -26373,6 +26487,16 @@ type WsServerBrowserRelayState struct {
 // WsServerBrowserRelayStateType defines model for WsServerBrowserRelayState.Type.
 type WsServerBrowserRelayStateType string
 
+// WsServerCharactersChanged 角色库或制作角色的进度变了；发给全部私有连接
+type WsServerCharactersChanged struct {
+	// JobID 有进展的那次活；省略 = 角色库变了
+	JobID *string                       `json:"jobId,omitempty"`
+	Type  WsServerCharactersChangedType `json:"type"`
+}
+
+// WsServerCharactersChangedType defines model for WsServerCharactersChanged.Type.
+type WsServerCharactersChangedType string
+
 // WsServerComposerChanged M47：输入框的常用语、输入设置变了，或习惯被清空；发给全部私有连接。客户端据此让常用语、设置与候选查询失效
 type WsServerComposerChanged struct {
 	Type WsServerComposerChangedType `json:"type"`
@@ -26919,6 +27043,9 @@ type BrowserProxyIDPath = BrowserProxyID
 // CharacterIDPath defines model for CharacterIdPath.
 type CharacterIDPath = CharacterID
 
+// CharacterJobIDPath defines model for CharacterJobIdPath.
+type CharacterJobIDPath = string
+
 // ConfigCopyIDPath defines model for ConfigCopyIdPath.
 type ConfigCopyIDPath = string
 
@@ -27432,6 +27559,12 @@ type UndeployBoxAppParams struct {
 // ListCharactersParams defines parameters for ListCharacters.
 type ListCharactersParams struct {
 	Deleted *bool `form:"deleted,omitempty" json:"deleted,omitempty"`
+}
+
+// GetCharacterParams defines parameters for GetCharacter.
+type GetCharacterParams struct {
+	// Version 要哪一版的角色包；省略 = 现在用的
+	Version *int64 `form:"version,omitempty" json:"version,omitempty"`
 }
 
 // ListChatSecretsParams defines parameters for ListChatSecrets.
@@ -32022,6 +32155,40 @@ func (t *WsServerMessage) MergeWsServerBotsChanged(v WsServerBotsChanged) error 
 	return err
 }
 
+// AsWsServerCharactersChanged returns the union data inside the WsServerMessage as a WsServerCharactersChanged
+func (t WsServerMessage) AsWsServerCharactersChanged() (WsServerCharactersChanged, error) {
+	var body WsServerCharactersChanged
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromWsServerCharactersChanged overwrites any union data inside the WsServerMessage as the provided WsServerCharactersChanged
+func (t *WsServerMessage) FromWsServerCharactersChanged(v WsServerCharactersChanged) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"characters.changed"}`))
+	t.union = b
+	return err
+}
+
+// MergeWsServerCharactersChanged performs a merge with any union data inside the WsServerMessage, using the provided WsServerCharactersChanged
+func (t *WsServerMessage) MergeWsServerCharactersChanged(v WsServerCharactersChanged) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"characters.changed"}`))
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
 // AsWsServerAttentionChanged returns the union data inside the WsServerMessage as a WsServerAttentionChanged
 func (t WsServerMessage) AsWsServerAttentionChanged() (WsServerAttentionChanged, error) {
 	var body WsServerAttentionChanged
@@ -32748,6 +32915,8 @@ func (t WsServerMessage) ValueByDiscriminator() (interface{}, error) {
 		return t.AsWsServerBrowserRelayClients()
 	case "browser_relay.state":
 		return t.AsWsServerBrowserRelayState()
+	case "characters.changed":
+		return t.AsWsServerCharactersChanged()
 	case "composer.changed":
 		return t.AsWsServerComposerChanged()
 	case "composer.draft":
@@ -33560,15 +33729,21 @@ type ServerInterface interface {
 	// ListBrowserRelayClients 列出当前在线的本机浏览器扩展客户端（M27）
 	// (GET /api/v1/browser-relay/clients)
 	ListBrowserRelayClients(w http.ResponseWriter, r *http.Request)
+	// GetCharacterJob 制作角色的一次活做到哪了（不存在 → 404 `not_found`）
+	// (GET /api/v1/character-jobs/{jobId})
+	GetCharacterJob(w http.ResponseWriter, r *http.Request, jobID CharacterJobIDPath)
+	// CancelCharacterJob 停下来不做了，已经花的照记；已经做完或停了的 → 409 `wrong_state`
+	// (POST /api/v1/character-jobs/{jobId}/cancel)
+	CancelCharacterJob(w http.ResponseWriter, r *http.Request, jobID CharacterJobIDPath)
 	// ListCharacters 自己做的角色（不含自带的 6 个），按创建顺序；`deleted=true` 只列「最近删除」里的
 	// (GET /api/v1/characters)
 	ListCharacters(w http.ResponseWriter, r *http.Request, params ListCharactersParams)
 	// DeleteCharacter 移到「最近删除」（保留 30 天）；正在用它的 Bot 换成默认头像
 	// (DELETE /api/v1/characters/{id})
 	DeleteCharacter(w http.ResponseWriter, r *http.Request, id CharacterIDPath)
-	// GetCharacter 一个角色和它现在用的角色包（不存在 → 404 `not_found`；「最近删除」里的也能取）
+	// GetCharacter 一个角色和它的角色包（不存在、没有这一版 → 404 `not_found`；「最近删除」里的也能取）
 	// (GET /api/v1/characters/{id})
-	GetCharacter(w http.ResponseWriter, r *http.Request, id CharacterIDPath)
+	GetCharacter(w http.ResponseWriter, r *http.Request, id CharacterIDPath, params GetCharacterParams)
 	// GetCharacterFile 角色包里的一张图片（png / webp），内容寻址，可长期缓存
 	// (GET /api/v1/characters/{id}/files/{sha256})
 	GetCharacterFile(w http.ResponseWriter, r *http.Request, id CharacterIDPath, sha256 Sha256)
@@ -36242,6 +36417,18 @@ func (_ Unimplemented) ListBrowserRelayClients(w http.ResponseWriter, r *http.Re
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// GetCharacterJob 制作角色的一次活做到哪了（不存在 → 404 `not_found`）
+// (GET /api/v1/character-jobs/{jobId})
+func (_ Unimplemented) GetCharacterJob(w http.ResponseWriter, r *http.Request, jobID CharacterJobIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// CancelCharacterJob 停下来不做了，已经花的照记；已经做完或停了的 → 409 `wrong_state`
+// (POST /api/v1/character-jobs/{jobId}/cancel)
+func (_ Unimplemented) CancelCharacterJob(w http.ResponseWriter, r *http.Request, jobID CharacterJobIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // ListCharacters 自己做的角色（不含自带的 6 个），按创建顺序；`deleted=true` 只列「最近删除」里的
 // (GET /api/v1/characters)
 func (_ Unimplemented) ListCharacters(w http.ResponseWriter, r *http.Request, params ListCharactersParams) {
@@ -36254,9 +36441,9 @@ func (_ Unimplemented) DeleteCharacter(w http.ResponseWriter, r *http.Request, i
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// GetCharacter 一个角色和它现在用的角色包（不存在 → 404 `not_found`；「最近删除」里的也能取）
+// GetCharacter 一个角色和它的角色包（不存在、没有这一版 → 404 `not_found`；「最近删除」里的也能取）
 // (GET /api/v1/characters/{id})
-func (_ Unimplemented) GetCharacter(w http.ResponseWriter, r *http.Request, id CharacterIDPath) {
+func (_ Unimplemented) GetCharacter(w http.ResponseWriter, r *http.Request, id CharacterIDPath, params GetCharacterParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -44576,6 +44763,58 @@ func (siw *ServerInterfaceWrapper) ListBrowserRelayClients(w http.ResponseWriter
 	handler.ServeHTTP(w, r)
 }
 
+// GetCharacterJob operation middleware
+func (siw *ServerInterfaceWrapper) GetCharacterJob(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "jobId" -------------
+	var jobID CharacterJobIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "jobId", chi.URLParam(r, "jobId"), &jobID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "jobId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetCharacterJob(w, r, jobID)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CancelCharacterJob operation middleware
+func (siw *ServerInterfaceWrapper) CancelCharacterJob(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "jobId" -------------
+	var jobID CharacterJobIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "jobId", chi.URLParam(r, "jobId"), &jobID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "jobId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CancelCharacterJob(w, r, jobID)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListCharacters operation middleware
 func (siw *ServerInterfaceWrapper) ListCharacters(w http.ResponseWriter, r *http.Request) {
 
@@ -44650,8 +44889,24 @@ func (siw *ServerInterfaceWrapper) GetCharacter(w http.ResponseWriter, r *http.R
 		return
 	}
 
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetCharacterParams
+
+	// ------------- Optional query parameter "version" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "version", r.URL.Query(), &params.Version, runtime.BindQueryParameterOptions{Type: "integer", Format: "int64"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "version"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "version", Err: err})
+		}
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.GetCharacter(w, r, id)
+		siw.Handler.GetCharacter(w, r, id, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -60849,6 +61104,12 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/characters/{id}/files/{sha256}", wrapper.GetCharacterFile)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/character-jobs/{jobId}", wrapper.GetCharacterJob)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/character-jobs/{jobId}/cancel", wrapper.CancelCharacterJob)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/favicon", wrapper.GetFavicon)
