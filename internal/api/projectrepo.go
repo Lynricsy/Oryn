@@ -125,11 +125,18 @@ func (s *Server) GetProjectRepoCommitAvatars(w http.ResponseWriter, r *http.Requ
 
 // GetProjectRepoCommitDiff 返回提交里一个文件的 diff。
 func (s *Server) GetProjectRepoCommitDiff(w http.ResponseWriter, r *http.Request, id apigen.ProjectIDPath, sha apigen.RepoShaPath, params apigen.GetProjectRepoCommitDiffParams) {
+	if !validGitDiffContext(w, params.Context) {
+		return
+	}
 	svc, ok := s.reposSvc(w)
 	if !ok {
 		return
 	}
-	out, err := svc.CommitDiff(r.Context(), id, sha, params.Path, deref(params.OldPath))
+	lines := 3
+	if params.Context != nil {
+		lines = *params.Context
+	}
+	out, err := svc.CommitDiff(r.Context(), id, sha, params.Path, deref(params.OldPath), lines)
 	if err != nil {
 		writeRepoErr(w, r, err)
 		return

@@ -13274,6 +13274,7 @@ export interface components {
             ts: components["schemas"]["TimestampMs"];
             parents: string[];
             thread?: components["schemas"]["ProjectRepoThreadLink"];
+            role?: components["schemas"]["ProjectRepoRole"];
             /** @description 去掉 subject 行后的正文（≤64KiB） */
             body: string;
             committerName: string;
@@ -26957,6 +26958,8 @@ export interface operations {
                 path: components["parameters"]["GitDiffPathQuery"];
                 /** @description 重命名 / 复制前的路径（`GitFileChange.oldPath`） */
                 oldPath?: components["parameters"]["GitDiffOldPathQuery"];
+                /** @description unified diff 每处改动前后各保留的上下文行数（`git diff -U<n>`）；0 表示只显示改动行 */
+                context?: components["parameters"]["GitDiffContextQuery"];
             };
             header?: never;
             path: {
@@ -26967,7 +26970,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description 文件 diff（`-U3`，≤1MiB） */
+            /** @description 文件 diff（≤1MiB） */
             200: {
                 headers: {
                     [name: string]: unknown;
