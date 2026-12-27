@@ -219,6 +219,15 @@ describe("RoomPage", () => {
 			"href",
 			`/assistant/b/${M44_IDS.primary}`,
 		);
+		// 卡片自己就是一块，不套气泡
+		expect(card.closest("[data-testid=room-bubble]")).toBeNull();
+		// 引文和它的回复在同一个气泡里
+		const reply = timeline().querySelector('[data-seq="8"]') as HTMLElement;
+		expect(
+			within(within(reply).getByTestId("room-bubble")).getByRole("button", {
+				name: /先别发/,
+			}),
+		).toBeInTheDocument();
 		// 房间里没有作答路径
 		expect(within(card).queryByRole("button")).toBeNull();
 		expect(screen.getAllByTestId("room-working")).toHaveLength(2);
