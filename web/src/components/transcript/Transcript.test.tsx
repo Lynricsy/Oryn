@@ -2017,6 +2017,7 @@ describe("行测高不逐行强制布局", () => {
 	it.each([
 		["一下里快滑，跨过计时的整点也出来", "一下"],
 		["连着快滑两下也出来", "两下"],
+		["翻过头马上快滑回来也出来", "回来"],
 		["两下之间点按钮跳走的那段不算，不出来", "跳走"],
 	])("把手：%s", async (_, how) => {
 		vi.spyOn(viewport, "useCoarsePointer").mockReturnValue(true);
@@ -2057,11 +2058,11 @@ describe("行测高不逐行强制布局", () => {
 			expect(grip).not.toHaveAttribute("data-on");
 			return;
 		}
-		if (how === "两下") {
+		if (how !== "一下") {
 			fireEvent.touchEnd(el, { touches: [] });
 			press();
 		}
-		await move(460, 14_390);
+		await move(460, how === "回来" ? 15_190 : 14_390);
 		expect(grip).toHaveAttribute("data-on");
 	});
 

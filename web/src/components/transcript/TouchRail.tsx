@@ -220,10 +220,9 @@ export function TouchRail({
 		const seen = trail.current;
 		seen.push(last);
 		while (last.at - (seen[0] as Mark).at > FAST_MS) seen.shift();
-		if (
-			moved(g.rows, seen[0] as Mark, top) >
-			g.el.clientHeight * FAST_SCREENS
-		) {
+		const far = g.el.clientHeight * FAST_SCREENS;
+		// 和最远的比：翻过头马上滑回来，前一段不能抵掉后一段
+		if (seen.some((from) => moved(g.rows, from, top) > far)) {
 			setGrip(true);
 			later("grip", GRIP_STAY_MS);
 		}
