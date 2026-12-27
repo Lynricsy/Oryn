@@ -60,7 +60,8 @@ describe("attention 规则", () => {
 					method: "confirm",
 					id,
 					title: "t",
-					message: "m",
+					message: `m（请在 ${id} 之前批准）`,
+					orynAt: Number(id),
 					oryn: {
 						card: {
 							kind: "update_profile",
@@ -82,6 +83,45 @@ describe("attention 规则", () => {
 			"confirm",
 			"confirm",
 		]);
+		const tool = (id: string, title: string) =>
+			w({
+				requestId: id,
+				request: {
+					type: "extension_ui_request",
+					method: "select",
+					id,
+					toolCallId: `call_${id}`,
+					orynAt: Number(id),
+					title,
+					options: ["Approve", "Deny"],
+				},
+			});
+		const cut = "Allow tool: edit\nFile: a.ts";
+		expect(kinds(tool("1", cut), tool("2", cut))).toEqual(["link", "link"]);
+		expect(kinds(tool("1", cut), tool("2", "Allow tool: bash"))).toEqual([
+			"select",
+			"select",
+		]);
+		const gate = (id: string) =>
+			w({
+				kind: "gate",
+				confirmationId: id,
+				request: {
+					type: "extension_ui_request",
+					method: "select",
+					id,
+					title: "发邮件",
+					options: ["Approve once", "Deny"],
+					oryn: {
+						action: "gate_review",
+						reviewId: id,
+						createdAt: Number(id),
+						args: "{}",
+					},
+				},
+			});
+		expect(kinds(gate("1"))).toEqual(["gate"]);
+		expect(kinds(gate("1"), gate("2"))).toEqual(["link", "link"]);
 		expect(
 			kinds(
 				w({ requestId: "1", notificationId: "n1", quickAnswer: quick }),

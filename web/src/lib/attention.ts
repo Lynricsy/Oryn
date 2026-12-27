@@ -61,19 +61,24 @@ export function waitingHref(
 		: `/assistant/${encodeURIComponent(w.threadId)}`;
 }
 
-/** 主人在卡上看得到的内容；请求编号和截止时间分不出批的是哪一件，不算。没有就地作答的为 null。 */
+/** 主人在卡上看得到的内容，只取会显示的字段；请求编号、挂出与截止时间分不出批的是哪一件，不算。只有「去处理」的为 null。 */
 function visibleOf(w: AttentionWaiting): string | null {
 	const mode = waitingAnswerOf(w);
 	if (mode.kind === "link") return null;
 	const seen =
 		mode.kind === "quick"
 			? mode.quick
-			: mode.kind === "confirm"
-				? (parseConfirmCard(mode.req) ?? mode.req)
-				: mode.req;
-	return JSON.stringify([w.threadId, w.title, seen], (k, v) =>
-		k === "id" || k === "toolCallId" || k === "deadline" ? undefined : v,
-	);
+			: mode.kind === "gate"
+				? { ...mode.card, reviewId: undefined, createdAt: undefined }
+				: mode.kind === "select"
+					? [mode.req.title, mode.req.options]
+					: { ...parseConfirmCard(mode.req), deadline: undefined };
+	// 确认卡带卡面时不显示正文（正文里写着截止时间）；没有卡面的显示正文
+	const message =
+		mode.kind === "confirm" && !parseConfirmCard(mode.req)
+			? mode.req.message
+			: undefined;
+	return JSON.stringify([w.threadId, w.title, seen, message]);
 }
 
 /** 标出同一对话里看上去一模一样的几件：不在列表里就地作答，要打开对话。 */
