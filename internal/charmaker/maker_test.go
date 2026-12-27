@@ -1,6 +1,7 @@
 package charmaker
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -9,6 +10,7 @@ import (
 	"image/color"
 	"math"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -517,6 +519,34 @@ func TestRedoStopsAtLimit(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, Checking, f.wait(t).State)
 	assert.Equal(t, 4, f.studio.calls["ears"])
+}
+
+// 同一次制作里两层画出来一模一样、同时存盘：都要存成，不留临时文件；已经有同一张时再存也算成。
+func TestPutSamePicture(t *testing.T) {
+	m := &Maker{dir: t.TempDir()}
+	data := bytes.Repeat([]byte("same picture"), 4096)
+	for range 50 {
+		start := make(chan struct{})
+		errs := make([]error, 8)
+		var wg sync.WaitGroup
+		for i := range errs {
+			wg.Go(func() {
+				<-start
+				_, errs[i] = m.put("job", data)
+			})
+		}
+		close(start)
+		wg.Wait()
+		require.NoError(t, errors.Join(errs...))
+	}
+	name, err := m.put("job", data)
+	require.NoError(t, err)
+	got, err := m.read("job", name)
+	require.NoError(t, err)
+	assert.Equal(t, data, got)
+	left, err := os.ReadDir(filepath.Join(m.dir, "job"))
+	require.NoError(t, err)
+	assert.Len(t, left, 1)
 }
 
 // 主人在上一轮刚写好结果、还没退出的一瞬间回话：活要接着做，不能一直停在制作中。

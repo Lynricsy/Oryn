@@ -118,6 +118,17 @@ func (f *fixture) get(t *testing.T, id string) db.Bot {
 	return b
 }
 
+// 存不进去时把临时文件删掉。
+func TestWriteFileCleansUp(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "taken")
+	require.NoError(t, os.MkdirAll(filepath.Join(path, "x"), 0o700)) // 占住名字，改名必失败
+	require.Error(t, WriteFile(path, []byte("picture")))
+	left, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	assert.Len(t, left, 1)
+}
+
 func TestVersions(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)
