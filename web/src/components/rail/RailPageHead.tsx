@@ -6,9 +6,15 @@ import { IconButton } from "../ui/primitives";
 
 export function RailPageHead({
 	onBack,
+	backLabel,
+	actions,
 	children,
 }: {
 	onBack: () => void;
+	/** 不是回到对话时，写回到哪里 */
+	backLabel?: string;
+	/** 右边的按钮 */
+	actions?: ReactNode;
 	children: ReactNode;
 }): ReactNode {
 	const { t } = useTranslation();
@@ -21,12 +27,13 @@ export function RailPageHead({
 			<IconButton
 				icon="chevronLeft"
 				size={18}
-				label={t("rail.toChat")}
+				label={backLabel ?? t("rail.toChat")}
 				data-testid="rail-to-chat"
 				onClick={onBack}
 			/>
 			{children}
 			<span className="flex-1" />
+			{actions}
 			<ChromeTail />
 		</div>
 	);

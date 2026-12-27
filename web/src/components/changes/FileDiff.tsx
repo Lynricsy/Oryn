@@ -186,7 +186,7 @@ export interface PatchModel {
 	lines: readonly PatchLine[];
 }
 
-function patchModel(patch: string): PatchModel {
+export function patchModel(patch: string): PatchModel {
 	const raw = patchRawLines(patch);
 	return { raw, lines: patchLines(raw) };
 }
@@ -955,8 +955,11 @@ const OVERSCAN = 40;
 /** 估最长行时每行最多看这么多字；更长的行挂载时自己把滚动范围撑开。 */
 const WIDEST_SCAN_CHARS = 4000;
 
-/** 显示出来最宽的一行：等宽字体的字宽约 0.6em，全角字由后备字体显示、宽 1em，按 1.67 个字宽估。 */
-function widestLine(lines: readonly string[]): string {
+/** 显示出来最宽的一行与它占多少个字宽：等宽字体的字宽约 0.6em，全角字由后备字体显示、宽 1em，按 1.67 个字宽估。 */
+export function widestLine(lines: readonly string[]): {
+	text: string;
+	columns: number;
+} {
 	let widest = "";
 	let most = 0;
 	for (const line of lines) {
@@ -969,11 +972,11 @@ function widestLine(lines: readonly string[]): string {
 		most = columns;
 		widest = line;
 	}
-	return widest.slice(0, WIDEST_SCAN_CHARS);
+	return { text: widest.slice(0, WIDEST_SCAN_CHARS), columns: most };
 }
 
 /** 量 `1.5em` 的探针得到行高；字号变化时跟着变。没有布局（jsdom）时用缺省值。 */
-function useRowPx(probe: RefObject<HTMLElement | null>): number {
+export function useRowPx(probe: RefObject<HTMLElement | null>): number {
 	const [px, setPx] = useState(DIFF_ROW_PX);
 	useLayoutEffect(() => {
 		const el = probe.current;
@@ -1099,7 +1102,7 @@ function VirtualPatch({
 	}, [parsed, split, context, truncated, rowPx]);
 	const { rows } = layout;
 	const widest = useMemo(
-		() => (split ? undefined : widestLine(lines)),
+		() => (split ? undefined : widestLine(lines).text),
 		[lines, split],
 	);
 
