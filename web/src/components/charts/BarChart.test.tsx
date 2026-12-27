@@ -75,4 +75,26 @@ describe("BarChart", () => {
 		tap();
 		expect(onOpen).toHaveBeenCalledWith(0);
 	});
+
+	it("数个数时刻度不重复：最多 2 个就标 1、2", () => {
+		render(
+			<BarChart
+				buckets={buckets}
+				series={[{ key: "x", label: "X", color: "--viz-1" }]}
+				values={[[2], [0], [1], [0]]}
+				format={(v) => `读数 ${v}`}
+				formatAxis={(v) => `刻度 ${v}`}
+				whole
+				minHeight={200}
+				selected={null}
+				onSelect={() => {}}
+				ariaLabel="图"
+				animationKey="a"
+			/>,
+		);
+		expect(screen.getAllByText(/^刻度/).map((e) => e.textContent)).toEqual([
+			"刻度 1",
+			"刻度 2",
+		]);
+	});
 });

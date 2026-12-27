@@ -50,6 +50,7 @@ import { MockBotImport } from "./bot-import";
 import { MockBotMemory } from "./bot-memory";
 import { MockBots, type ReachGlobals } from "./bots";
 import { MockBoxes } from "./boxes";
+import { MockCharacters } from "./characters";
 import { MockChatSecrets } from "./chat-secrets";
 import { MockComposer } from "./composer";
 import { MockConfigCopies } from "./config-copies";
@@ -156,6 +157,8 @@ type Json = Record<string, unknown>;
 
 /** 多步工具调用示例里的一步（`runToolSteps`）。 */
 interface MockToolStep {
+	/** 动手之前说的一句话 */
+	say?: string;
 	thinking: string;
 	/** 预先定好的调用 id（返回后还要按它推帧时）；缺省自动生成。 */
 	toolCallId?: string;
@@ -1143,7 +1146,7 @@ export class MockServer {
 		broadcast: (msg) => this.broadcast(msg),
 	});
 	/** 多 Bot（M44）：主 Bot 的身份、备忘与技能就是全局助手那一份。 */
-	readonly bots = new MockBots({
+	readonly bots: MockBots = new MockBots({
 		threads: this.threads,
 		addThread: (t) => this.addThread(t),
 		upsertThread: (t) => this.upsertThread(t),
@@ -1152,7 +1155,20 @@ export class MockServer {
 		setPrimaryIdentity: (v) => {
 			this.assistantIdentity = v;
 		},
-		validIdentity: botIdentity,
+		validIdentity: (b) => {
+			const v = botIdentity(b);
+			const id = "error" in v ? undefined : v.identity.avatarCharacter;
+			if ("error" in v || !id?.startsWith("chr_")) return v;
+			const look = this.characters.wearable(id);
+			return look
+				? { identity: { ...v.identity, ...look } }
+				: {
+						error: json(
+							{ code: "character_gone", message: "没有这个角色，或已删除" },
+							400,
+						),
+					};
+		},
 		primaryNotes: () => this.assistant.notes,
 		setPrimaryNotes: (v) => {
 			this.assistant.notes = v;
@@ -1213,7 +1229,9 @@ export class MockServer {
 			save: (threadId, name, size) =>
 				this.library.putDemo(threadId, name, size),
 		},
-	});
+	}); /** 角色库：自己做的会动的角色。 */
+	readonly characters: MockCharacters = new MockCharacters(this.bots);
+
 	/** Bot 模板与导入导出（M47）：Bot 的增改经 `MockBots`，例程经定时的 `POST schedules`。 */
 	readonly botImport = new MockBotImport({
 		activeBots: () => this.bots.activeBots(),
@@ -2601,6 +2619,8 @@ export class MockServer {
 		if (botMemoryRes) return botMemoryRes;
 		const botsRes = await this.bots.handle(req, p, m);
 		if (botsRes) return botsRes;
+		const charactersRes = this.characters.handle(p, m, url.searchParams);
+		if (charactersRes) return charactersRes;
 		const composerRes = await this.composer.handle(req, p, m);
 		if (composerRes) return composerRes;
 		const roomsRes = await this.rooms.handle(req, p, m);
@@ -8183,7 +8203,27 @@ export class MockServer {
 				},
 			},
 		];
-		await this.runToolSteps(threadId, steps, /确认|confirm/i.test(text));
+		// 「长回合 18 步」：照这几步反复做到那么多，带几句说明，手测按段看（丙）；步数多时放快
+		const total = Number(/(\d+)\s*(?:步|steps)/i.exec(text)?.[1] ?? 0);
+		if (total > steps.length) {
+			const says = [
+				"先把重连这一块读清楚。",
+				"退避写反了，**先改这里**再补测试。",
+				"换一条路：把补拉挪到握手之后。",
+				"检查一遍协议文档和手机端。",
+			];
+			const base = steps.length;
+			for (let i = base; i < total; i++)
+				steps.push({ ...(steps[i % base] as MockToolStep) });
+			for (let k = 0; k * 7 < total; k++)
+				(steps[k * 7] as MockToolStep).say = says[k % says.length];
+		}
+		await this.runToolSteps(
+			threadId,
+			steps,
+			/确认|confirm/i.test(text),
+			total > 30 ? this.delay / 10 : undefined,
+		);
 		await this.runTextReply(
 			threadId,
 			"改好了：退避与补拉两处都已调整，补了测试断言，检查通过。",
@@ -8330,8 +8370,8 @@ export class MockServer {
 		threadId: string,
 		steps: MockToolStep[],
 		confirmLast: boolean,
+		d = this.delay,
 	) {
-		const d = this.delay;
 		for (const [k, step] of steps.entries()) {
 			if (k === steps.length - 1 && confirmLast) {
 				const reqId = `ui-${this.idSeq++}`;
@@ -8387,7 +8427,11 @@ export class MockServer {
 			upd({ type: "toolcall_start", contentIndex: 1, block: { ...call } });
 			upd({ type: "toolcall_end", contentIndex: 1, toolCall: call });
 			const msg = assistant(
-				[{ type: "thinking", thinking: step.thinking }, call],
+				[
+					{ type: "thinking", thinking: step.thinking },
+					...(step.say ? [{ type: "text", text: step.say }] : []),
+					call,
+				],
 				ts,
 				{ stopReason: "toolUse", ...this.turnModel(threadId) },
 			);

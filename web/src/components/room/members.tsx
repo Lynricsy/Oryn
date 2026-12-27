@@ -25,8 +25,8 @@ export function useBotNames(): (botId: string) => string {
 	}, [bots, t]);
 }
 
-/** 成员此刻的状态：离开的不看别的；有待批准的卡时先说等主人。 */
-export type MemberState = "waiting" | "thinking" | "idle" | "left";
+/** 成员此刻的状态：离开的不看别的；有待批准的卡时先说等主人；`mention` 是空闲且关了自动回复。 */
+export type MemberState = "waiting" | "thinking" | "idle" | "mention" | "left";
 
 export function memberState(
 	member: RoomMember,
@@ -34,7 +34,8 @@ export function memberState(
 ): MemberState {
 	if (!member.active) return "left";
 	if (waiting.has(member.botId)) return "waiting";
-	return member.working ? "thinking" : "idle";
+	if (member.working) return "thinking";
+	return member.autoReply ? "idle" : "mention";
 }
 
 /** 成员的圆形小头像：不活跃时灰显，在忙时右下角一枚中性小点。只作装饰。 */

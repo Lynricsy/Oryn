@@ -41,6 +41,7 @@ import {
 import { clearKeptDrafts } from "../state/kept-drafts";
 import { getThreadStore, indexStore, type ThreadStore } from "../state/stores";
 import { loadSideColumns, uiStore } from "../state/ui";
+import { answerConfirm } from "../test/confirm";
 import { AssistantPage } from "./AssistantPage";
 import type * as ThreadPageModule from "./ThreadPage";
 
@@ -54,6 +55,7 @@ vi.mock("./ThreadPage", async (orig) => ({
 		dockNotice,
 		mainline,
 		edgeRight = true,
+		hidden,
 		subheader,
 	}: {
 		threadId: string;
@@ -63,6 +65,7 @@ vi.mock("./ThreadPage", async (orig) => ({
 		dockNotice?: ReactNode;
 		mainline?: boolean;
 		edgeRight?: boolean;
+		hidden?: boolean;
 		subheader?: ReactNode;
 	}) => (
 		<div
@@ -72,6 +75,7 @@ vi.mock("./ThreadPage", async (orig) => ({
 			data-disabled={String(Boolean(disabled))}
 			data-mainline={String(Boolean(mainline))}
 			data-edge-right={String(edgeRight)}
+			data-hidden={String(Boolean(hidden))}
 		>
 			{header?.({
 				sidebarToggle: false,
@@ -260,6 +264,7 @@ describe("AssistantPage", () => {
 		fireEvent.click(
 			await screen.findByRole("menuitemradio", { name: "不进助手记忆" }),
 		);
+		expect((await answerConfirm(true)).body).toContain("原文找不回来");
 		await waitFor(async () => {
 			const res = await server.handleFetch(
 				new Request("http://x/api/v1/owner-memory/exclusions"),
@@ -651,6 +656,37 @@ describe("AssistantPage：主线（M19）", () => {
 	});
 });
 
+describe("AssistantPage：它的电脑", () => {
+	it("按链接打开时右侧栏露出来；放大盖住对话、收回还在旁边；收起右侧栏就关掉，地址也不留", async () => {
+		uiStore.setState({ botSideOpen: false });
+		const width = window.innerWidth;
+		window.innerWidth = 1440;
+		try {
+			mount("/assistant/b/bot_primary?computer=1");
+			const chat = await screen.findByTestId("screen");
+			const layer = await screen.findByTestId("computer-layer");
+			expect(layer).toBeVisible();
+			act(() => go("/assistant/b/bot_primary?computer=full"));
+			expect(chat.closest("[inert]")).not.toBeNull();
+			// 盖住时不算在看这段对话，新消息照常通知
+			expect(chat).toHaveAttribute("data-hidden", "true");
+			expect(screen.getByTestId("computer-layer")).toBe(layer);
+			// 点左侧栏的 Bot：露出对话，电脑还在旁边
+			act(() => go("/assistant/b/bot_primary"));
+			expect(chat.closest("[inert]")).toBeNull();
+			expect(screen.getByTestId("computer-layer")).toBe(layer);
+			act(() => uiStore.getState().setBotSide(false));
+			expect(screen.queryByTestId("computer-layer")).toBeNull();
+			act(() => uiStore.getState().setBotSide(true));
+			expect(screen.queryByTestId("computer-layer")).toBeNull();
+			expect(screen.getByTestId("screen")).toBe(chat);
+			expect(chat).toHaveAttribute("data-hidden", "false");
+		} finally {
+			window.innerWidth = width;
+		}
+	});
+});
+
 describe("AssistantPage：主线的窄屏（M48）", () => {
 	let width = 0;
 	beforeEach(() => {
@@ -679,6 +715,15 @@ describe("AssistantPage：主线的窄屏（M48）", () => {
 		fireEvent.click(sideTab);
 		const reopened = await openNotes(screen.getByTestId("bot-side"));
 		expect(within(reopened).getByRole("textbox")).toHaveValue("还未保存");
+	});
+
+	it("按链接打开它的电脑：切到右侧栏那一页，返回一层还在右侧栏", async () => {
+		mount("/assistant/b/bot_primary?computer=1");
+		const layer = await screen.findByTestId("computer-layer");
+		expect(screen.getByTestId("assistant-chat")).toHaveAttribute("inert");
+		fireEvent.click(within(layer).getByTestId("rail-back"));
+		expect(screen.queryByTestId("computer-layer")).toBeNull();
+		expect(screen.getByTestId("assistant-chat")).toHaveAttribute("inert");
 	});
 
 	it("页头开关：切到右侧栏时聊天保持挂载但 inert；角上写等你的件数；侧栏左上角回到聊天；换 Bot 回到聊天", async () => {

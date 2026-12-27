@@ -303,7 +303,10 @@ describe("AssistantPane", () => {
 		await waitFor(() => expect(pane().firstElementChild).toBe(mainRow()));
 		const computerRow = screen.getByTestId("assistant-computer-row");
 		expect(mainRow().nextElementSibling).toBe(computerRow);
-		expect(computerRow).toHaveAttribute("href", "/assistant/computer");
+		expect(computerRow).toHaveAttribute(
+			"href",
+			"/assistant/b/bot_primary?computer=1",
+		);
 		expect(computerRow).toHaveTextContent("助手的电脑");
 		expect(computerRow.nextElementSibling).toBe(newButton());
 	});
@@ -600,16 +603,16 @@ describe("AssistantPane：多 Bot（M44）", () => {
 		expect(
 			within(r as HTMLElement).getByRole("img", { name: "未读" }),
 		).toBeTruthy();
-		// 专职 Bot 绑定不是 none：电脑入口指向它自己的电脑页
+		// 专职 Bot 绑定不是 none：电脑入口指向它自己的电脑
 		expect(screen.getByTestId("assistant-computer-row")).toHaveAttribute(
 			"href",
-			"/assistant/b/bot_r/computer",
+			"/assistant/b/bot_r?computer=1",
 		);
 	});
 
-	it("专职 Bot 绑定 none 时不显示电脑入口；停在它的电脑页时当前 Bot 仍是它", async () => {
+	it("专职 Bot 绑定 none 时不显示电脑入口；开着它的电脑时当前 Bot 仍是它", async () => {
 		stubBots("none");
-		mount("/assistant/b/bot_r/computer");
+		mount("/assistant/b/bot_r?computer=1");
 		await waitFor(() =>
 			expect(mainRow()).toHaveAttribute("href", "/assistant/b/bot_r"),
 		);
