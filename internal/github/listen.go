@@ -488,6 +488,11 @@ func (s *Service) flushKey(ctx context.Context, k outboxKey, now time.Time) {
 	rows, err := s.st.Q.ListPendingGithubOutboxByKey(ctx, db.ListPendingGithubOutboxByKeyParams{
 		ThreadID: k.threadID, RepoID: k.repoID, Number: k.number,
 	})
+	// 定时与回合结束的投递会并发：前一批评论还没结清时后面的不能越过它，整键等下一轮
+	if slices.ContainsFunc(rows, func(r db.GithubOutbox) bool { return r.Kind != "ci" && s.outboxSending[r.ID] }) {
+		s.outboxMu.Unlock()
+		return
+	}
 	rows = slices.DeleteFunc(rows, func(r db.GithubOutbox) bool { return s.outboxSending[r.ID] })
 	rows = rows[:min(len(rows), maxPerLinkPerHour)] // 线程忙时会积压：一条消息不超过一小时的量，其余下一轮
 	if err != nil || len(rows) == 0 {

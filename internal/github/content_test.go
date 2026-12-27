@@ -3,6 +3,7 @@ package github
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -523,6 +524,53 @@ func TestRecheckIgnoresFreshCacheInBatch(t *testing.T) {
 	items := eventOf(t, got[0]).Items
 	require.Len(t, items, 2)
 	assert.Equal(t, []relation{relWriter, relExternal}, []relation{items[0].Relation, items[1].Relation})
+}
+
+// gateTransport 在查权限的请求上停住：到达时发 reached，等 pass 关闭再放行。
+type gateTransport struct {
+	base          http.RoundTripper
+	reached, pass chan struct{}
+}
+
+func (g *gateTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if strings.HasSuffix(req.URL.Path, "/permission") {
+		g.reached <- struct{}{}
+		<-g.pass
+	}
+	return g.base.RoundTrip(req)
+}
+
+// 前一批评论还在现查权限时另一轮投递并发进来：积压在后面的、新来的都不越过它。
+func TestConcurrentFlushKeepsOrder(t *testing.T) {
+	e := newListenEnv(t)
+	for i := range maxPerLinkPerHour {
+		e.mustHandle("issue_comment", issueCommentEvent(12, true, "alice", "c"+itoa(int64(i))))
+	}
+	e.clock.Add(time.Hour + time.Second)
+	e.mustHandle("issue_comment", issueCommentEvent(12, true, "owner", "last"))
+	e.clock.Add(16 * time.Second)
+
+	c := *e.s.cfg.HTTP
+	g := &gateTransport{base: c.Transport, reached: make(chan struct{}, 8), pass: make(chan struct{})}
+	if g.base == nil {
+		g.base = http.DefaultTransport
+	}
+	c.Transport = g
+	e.s.cfg.HTTP = &c
+	first := make(chan struct{})
+	go func() { defer close(first); e.s.flush(e.ctx) }()
+	<-g.reached
+	e.s.flush(e.ctx)
+	early := e.delivered()
+	close(g.pass)
+	<-first
+	require.Empty(t, early)
+	e.s.flush(e.ctx)
+	got := e.delivered()
+	require.Len(t, got, 2)
+	assert.Len(t, eventOf(t, got[0]).Items, maxPerLinkPerHour)
+	assert.Equal(t, "c0", eventOf(t, got[0]).Items[0].Body)
+	assert.Equal(t, "last", eventOf(t, got[1]).Items[0].Body)
 }
 
 // 真实线程服务上，agent 跑着一轮时来的评论先不交出去；这一轮结束（不等定时）、或中途重启控制面之后，按先后送到一次。
