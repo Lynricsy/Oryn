@@ -172,6 +172,7 @@ export const ModelChip = memo(function ModelChip({
 	const query = useUi((s) =>
 		s.dialog?.kind === "model" ? s.dialog.query : undefined,
 	);
+	const checker = useUi((s) => s.dialog?.kind === "model" && s.dialog.checker);
 	const close = () => uiStore.getState().close();
 	return (
 		<span
@@ -218,6 +219,7 @@ export const ModelChip = memo(function ModelChip({
 				<ThreadModelPicker
 					threadId={threadId}
 					initialQuery={query}
+					checker={checker}
 					onClose={close}
 				/>
 			)}

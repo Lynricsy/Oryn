@@ -41,6 +41,8 @@ type scope struct {
 	reads *readBudget
 	// mask 是公开面的密钥遮挡（guard.go）；nil 只用于创建前扫描、后台检查与私有导出。
 	mask *mask
+	// who 查一遍检查是谁做的（checks.go）。
+	who func(id string) checker
 }
 
 // scopeOf 读取线程行后计算分享的公开范围，内容与标题按当前的已知密钥遮挡；线程已不存在 → ErrNotFound，暂时读不到
@@ -71,7 +73,7 @@ func (s *Service) cachedIndex(ctx context.Context, key string, build func(contex
 
 // branchScope 计算 until 之前、以 leaf 为叶子的活动分支（实时分享，以及创建快照时的扫描范围）。
 func (s *Service) branchScope(ctx context.Context, sh db.ThreadShare, th db.Thread, until int64, leaf *string) (*scope, error) {
-	sc := &scope{share: sh, keys: s.roleKeys(sh.ID), thread: th, title: threads.PublicTitle(th), until: until, leaf: leaf, reads: s.reads}
+	sc := &scope{share: sh, keys: s.roleKeys(sh.ID), thread: th, title: threads.PublicTitle(th), until: until, leaf: leaf, reads: s.reads, who: s.checkerOf}
 	leafKey := "\x00nil"
 	if leaf != nil {
 		leafKey = *leaf
@@ -93,7 +95,7 @@ func (s *Service) branchScope(ctx context.Context, sh db.ThreadShare, th db.Thre
 
 // frozenScope 读出快照创建时固化的条目集合（只在创建时写入，按分享 id 缓存）。
 func (s *Service) frozenScope(ctx context.Context, sh db.ThreadShare, th db.Thread) (*scope, error) {
-	sc := &scope{share: sh, keys: s.roleKeys(sh.ID), thread: th, reads: s.reads}
+	sc := &scope{share: sh, keys: s.roleKeys(sh.ID), thread: th, reads: s.reads, who: s.checkerOf}
 	if sh.UntilSeq != nil {
 		sc.until = *sh.UntilSeq
 	}
@@ -160,7 +162,7 @@ func (sc *scope) view(r db.Entry, record bool) (transcript.Entry, bool) {
 			sc.record[r.Seq] = sum[:]
 		}
 	}
-	e, ok := publicEntry(sc.keys, fromDB(r))
+	e, ok := publicEntry(sc.keys, sc.who, fromDB(r))
 	if ok && sc.mask != nil {
 		e.Payload = sc.mask.Raw(e.Payload)
 	}

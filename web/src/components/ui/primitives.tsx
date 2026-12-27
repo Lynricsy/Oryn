@@ -36,6 +36,7 @@ import {
 	trapTab,
 } from "../../lib/modal";
 import type { NativeHint } from "../../lib/native-header";
+import { type Review, reviewStateLabel, shownState } from "../../lib/review";
 import { moveFocus } from "../../lib/roving";
 import { useCoarsePointer } from "../../lib/viewport";
 import {
@@ -1400,10 +1401,12 @@ export function threadStateLabel(
 	t: TFunction,
 	state: ThreadState,
 	error?: Pick<Schemas["ThreadError"], "kind">,
+	review?: Review,
 ): string {
 	return state === "error" && error?.kind === "agent_crashed"
 		? t("threadState.agentCrashed")
-		: t(`threadState.${state}`);
+		: (reviewStateLabel(t, state, review) ??
+				t(`threadState.${shownState(state, review)}`));
 }
 
 export function ThreadStateIcon({
@@ -1411,6 +1414,7 @@ export function ThreadStateIcon({
 	size = 14,
 	work,
 	error,
+	review,
 }: {
 	state: ThreadState;
 	size?: number;
@@ -1418,9 +1422,11 @@ export function ThreadStateIcon({
 	work?: WorkRepos;
 	/** 线程的 `error`：出错的原因是 agent 崩溃时提示文案换成「上一轮异常结束」 */
 	error?: Pick<Schemas["ThreadError"], "kind">;
+	/** 换人查走到哪一步：没走完时空闲的线程不打勾 */
+	review?: Review;
 }) {
 	const { t } = useTranslation();
-	const label = threadStateLabel(t, state, error);
+	const label = threadStateLabel(t, state, error, review);
 	const alert = work ? workAlert(state, work) : null;
 	// 槽宽固定为 size：工作中的转圈比其它字形小 2px，状态切换时后面的标题不能跟着挪动
 	if (alert && work) {
@@ -1449,7 +1455,7 @@ export function ThreadStateIcon({
 			style={{ width: size }}
 			title={label}
 		>
-			<ThreadStateGlyph state={state} size={size} />
+			<ThreadStateGlyph state={shownState(state, review)} size={size} />
 		</span>
 	);
 }
