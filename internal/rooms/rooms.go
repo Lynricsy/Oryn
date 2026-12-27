@@ -58,6 +58,8 @@ var (
 	// ErrTooFewMembers / ErrTooManyMembers 表示成员数不在 MinMembers–MaxMembers 之间。
 	ErrTooFewMembers  = fmt.Errorf("rooms: a room needs at least %d bots", MinMembers)
 	ErrTooManyMembers = fmt.Errorf("rooms: a room holds at most %d bots", MaxMembers)
+	// ErrMemberNotFound 表示这个 Bot 不是房间里在场的成员。
+	ErrMemberNotFound = errors.New("rooms: the bot is not an active member")
 	// ErrBotArchived 表示成员列表里有已归档的 Bot。
 	ErrBotArchived = errors.New("rooms: the bot is archived")
 	// ErrInvalid 表示参数不合法；具体原因以 "rooms: invalid request: <原因>" 包装，见 InvalidReason。
@@ -341,6 +343,43 @@ func (s *Service) setArchived(ctx context.Context, id string, archived bool) (Ro
 
 // errRace 让事务回滚：归档状态已被并发请求改过。
 var errRace = errors.New("rooms: concurrent change")
+
+// SetAutoReply 改在场成员的「自动回复」：关掉后，没有点名的话不再考虑叫它。已归档的房间 → ErrArchived；不是在场成员 →
+// ErrMemberNotFound。没有变化时不广播。
+func (s *Service) SetAutoReply(ctx context.Context, id, botID string, on bool) (Room, error) {
+	r, err := resolve(ctx, s.st.Q, id)
+	if err != nil {
+		return Room{}, err
+	}
+	if r.ArchivedAt != nil {
+		return Room{}, ErrArchived
+	}
+	room, err := s.load(ctx, r)
+	if err != nil {
+		return Room{}, err
+	}
+	i := slices.IndexFunc(room.Members, func(m db.RoomMember) bool { return m.BotID == botID && m.InactiveReason == nil })
+	if i < 0 {
+		return Room{}, ErrMemberNotFound
+	}
+	if (room.Members[i].AutoReply != 0) == on {
+		return room, nil
+	}
+	var v int64
+	if on {
+		v = 1
+	}
+	n, err := s.st.Q.SetRoomMemberAutoReply(ctx, db.SetRoomMemberAutoReplyParams{AutoReply: v, RoomID: r.ID, BotID: botID})
+	if err != nil {
+		return Room{}, err
+	}
+	if n == 0 { // 读到之后刚被移出
+		return Room{}, ErrMemberNotFound
+	}
+	room.Members[i].AutoReply = v
+	s.changed(r.ID)
+	return room, nil
+}
 
 // SetMembers 整体替换成员（2-6 个未归档的 Bot，去重）：新来的加入（之前离开过的恢复），不在列表里的标 removed；
 // 每个加入或离开的活跃成员写一条系统行。已归档的房间 → ErrArchived。之后以新旧成员的并集通知 MembersChanged。

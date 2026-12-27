@@ -74,6 +74,7 @@ export function MainChart({
 	names,
 	format: fmt,
 	formatAxis,
+	whole,
 	grain,
 	to,
 	now,
@@ -101,6 +102,8 @@ export function MainChart({
 	names?: Map<string, Named>;
 	format: (v: number) => string;
 	formatAxis: (v: number) => string;
+	/** 数的是个数（token、请求），不是钱 */
+	whole: boolean;
 	grain: Grain;
 	to: number;
 	now: number;
@@ -336,6 +339,7 @@ export function MainChart({
 						values={shown}
 						format={fmt}
 						formatAxis={formatAxis}
+						whole={whole}
 						minHeight={compact ? 218 : 260}
 						elapsed={elapsed}
 						average={average}

@@ -2,7 +2,13 @@ import { describe, expect, it } from "vitest";
 import type { Schemas } from "../../../api/client";
 import type { UsageStat } from "../../../api/stats-queries";
 import { heatLevels } from "../../charts/Heatmap";
-import { formatChange, rangeText, statCost, statCount } from "../format";
+import {
+	formatChange,
+	rangeText,
+	statCost,
+	statCount,
+	unpricedKey,
+} from "../format";
 import { changeSteps } from "./Changes";
 import { assignColors } from "./colors";
 import { cacheSavings } from "./Figures";
@@ -143,6 +149,20 @@ describe("数字写法", () => {
 });
 
 describe("cacheSavings", () => {
+	it("算不出花费分两种：有 token 是没有标价，连 token 也没有是花费未知；全都报错的就是没花钱", () => {
+		const image = stat({ requests: 2, requestErrors: 1 });
+		expect(unpricedKey([stat({ requests: 1, outputTokens: 9 })])).toBe(
+			"noPrice",
+		);
+		expect(unpricedKey([image])).toBe("unknown");
+		expect(
+			unpricedKey([stat({ requests: 1, requestErrors: 1 })]),
+		).toBeUndefined();
+		expect(
+			unpricedKey([image, stat({ requests: 1, costUsd: 0.1 })]),
+		).toBeUndefined();
+	});
+
 	it("读缓存省下的减去写缓存多付的；没有价格的模型不算", () => {
 		const groups = [
 			stat({ key: "p/a", cacheReadTokens: 1e6, cacheWriteTokens: 1e6 }),

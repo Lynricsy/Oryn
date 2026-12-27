@@ -1,5 +1,5 @@
 /**
- * 「录一段演示」（M47 演示模式，C 入口二）：Bot 的电脑页页头的录制控件与停下后的结果条。
+ * 「录一段演示」（M47 演示模式，C 入口二）：Bot 的电脑顶栏的录制控件与停下后的结果条。
  *
  * - 开始：`confirmAction` 写明「录制期间你在这块屏上的所有操作，包括输入的内容，都会被录下来，最长 10 分钟」，确认后
  *   `POST …/demo/start`（控制面代主人接管这块屏并开始录制），页面切到「桌面」页签、这个 Bot 自己的屏，本地「可控制」打开。
@@ -10,7 +10,6 @@
  */
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useNavigate } from "react-router";
 import { useStartBotDemo, useStopBotDemo } from "../../api/bot-demo-queries";
 import { ApiError, type Orb } from "../../api/client";
 import { useDeleteAssistantFile } from "../../api/library-queries";
@@ -25,6 +24,7 @@ import {
 	sendDemoToBot,
 } from "../../lib/demo-recording";
 import { formatBytes } from "../../lib/format";
+import { useIntentNavigation } from "../../lib/intent";
 import { elapsedSince } from "../../lib/server-clock";
 import { showToast } from "../../state/toasts";
 import { uiStore } from "../../state/ui";
@@ -67,7 +67,7 @@ export function useDemoRecorder({
 	onStarted: () => void;
 }): DemoRecorder {
 	const { t } = useTranslation();
-	const navigate = useNavigate();
+	const navigate = useIntentNavigation();
 	const startMut = useStartBotDemo(botId);
 	const stopMut = useStopBotDemo(botId);
 	const del = useDeleteAssistantFile();
@@ -136,7 +136,7 @@ export function useDemoRecorder({
 				showToast({
 					text: t("assistantComputer.demo.sent", { name: botName }),
 				});
-				void navigate(botPath(botId));
+				navigate(botPath(botId));
 			} catch (e) {
 				setError(e);
 			} finally {
@@ -197,7 +197,9 @@ export function DemoControl({
 						<span className="absolute inset-0 animate-ping rounded-full bg-err opacity-50" />
 						<span className="relative h-2 w-2 rounded-full bg-err" />
 					</span>
-					{!compact && <span>{t("assistantComputer.demo.recording")}</span>}
+					<span className={compact ? "sr-only" : undefined}>
+						{t("assistantComputer.demo.recording")}
+					</span>
 					<span data-testid="demo-elapsed">{formatDemoElapsed(elapsed)}</span>
 				</span>
 				<Button

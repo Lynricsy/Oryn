@@ -93,7 +93,7 @@ function seed(p: Partial<Thread>, view: Partial<ThreadViewState> = {}) {
 		.patchLocal({ thread: th, snapshotReceived: true, ...view });
 }
 
-/** 线程这次等待的通知：`quick` = 服务端给不给就地作答（高风险、看不全的审批不给）。 */
+/** 线程这次等待的通知：`quick` = 服务端给不给就地作答。 */
 function notify(...quick: boolean[]) {
 	notificationsStore.setState({
 		items: quick.map((q, i) => ({

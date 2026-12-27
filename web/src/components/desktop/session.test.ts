@@ -132,6 +132,23 @@ describe("openDesktopSession", () => {
 		expect(onStatus).toHaveBeenLastCalledWith("connected", undefined);
 	});
 
+	it("握手完但第一帧还没到：仍是「正在连接」，画面到了才算连上", async () => {
+		const { target, onStatus, rfb } = await connected();
+		let alpha = 0;
+		const canvas = document.createElement("canvas");
+		vi.spyOn(canvas, "getContext").mockReturnValue({
+			getImageData: () => ({ data: [0, 0, 0, alpha] }),
+		} as unknown as CanvasRenderingContext2D);
+		target.append(canvas);
+		rfb.dispatchEvent(new CustomEvent("connect"));
+		await new Promise((r) => setTimeout(r, 60));
+		expect(onStatus).toHaveBeenLastCalledWith("connecting", undefined);
+		alpha = 255;
+		await vi.waitFor(() =>
+			expect(onStatus).toHaveBeenLastCalledWith("connected", undefined),
+		);
+	});
+
 	it("按屏（M45）：非 main 屏的地址带 screen，显式传 main 与缺省相同", async () => {
 		expect(desktopSocketUrl("orb-abc", "tk/1", "main")).toBe(
 			desktopSocketUrl("orb-abc", "tk/1"),
