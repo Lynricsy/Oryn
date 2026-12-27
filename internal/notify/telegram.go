@@ -245,6 +245,25 @@ func labelsFor(locale string) uiprompt.Labels {
 	return uiprompt.Labels{Yes: text(locale, "yes"), No: text(locale, "no")}
 }
 
+// telegramNeedsThread 返回不能在 Telegram 里作答时要回的那句文案的键：要在桌面上操作，或分不清是哪一件；能作答时为空。
+func (s *Service) telegramNeedsThread(ctx context.Context, n db.Notification) string {
+	req := json.RawMessage(*n.Request)
+	if telegramDesktopAsk(req) {
+		return "needDesktop"
+	}
+	c, ok := uiprompt.SingleChoice(req, uiprompt.Labels{})
+	if !ok {
+		return ""
+	}
+	if same, err := s.unclear(ctx, n, c); err != nil {
+		slog.Warn("notify: 读取同时等待的请求失败", "notification", n.ID, "err", err)
+		return "needPick"
+	} else if same {
+		return "needPick"
+	}
+	return ""
+}
+
 // Telegram 还支持长选项、表单和自由文本，只复用桌面判定，不套用推送的 quickChoice 限制。
 func telegramDesktopAsk(frame json.RawMessage) bool {
 	c, _ := uiprompt.SingleChoice(frame, uiprompt.Labels{})
@@ -594,11 +613,11 @@ func (s *Service) SendOutcomes(ctx context.Context, en bool, batch []threads.Sen
 // ---- 入站 ----
 
 // 回调提示不能点击链接，和文字回复一样另发一条可打开线程的消息。
-func (s *Service) tgDesktopHint(ctx context.Context, cfg tgConfig, chatID int64, locale string, n db.Notification) {
+func (s *Service) tgThreadHint(ctx context.Context, cfg tgConfig, chatID int64, locale, key string, n db.Notification) {
 	path := s.newAvatarResolver().path(ctx, n.ThreadID, n.Link)
-	txt := text(locale, "needDesktop") + "\n" + strings.TrimRight(s.cfg.PublicURL, "/") + path
+	txt := text(locale, key) + "\n" + strings.TrimRight(s.cfg.PublicURL, "/") + path
 	if _, err := s.tgSend(ctx, cfg, chatID, txt, nil); err != nil {
-		slog.Debug("notify: 回复 Telegram 桌面请求失败", "err", err)
+		slog.Debug("notify: 回复 Telegram 打开对话的提示失败", "err", err)
 	}
 }
 
@@ -666,8 +685,8 @@ func (s *Service) handleUpdate(ctx context.Context, id string, cfg tgConfig, loc
 			return
 		}
 		req := json.RawMessage(*n.Request)
-		if telegramDesktopAsk(req) {
-			s.tgDesktopHint(ctx, cfg, m.Chat.ID, locale, n)
+		if key := s.telegramNeedsThread(ctx, n); key != "" {
+			s.tgThreadHint(ctx, cfg, m.Chat.ID, locale, key, n)
 			return
 		}
 		frame, err := uiprompt.AnswerText(req, txt)
@@ -801,10 +820,10 @@ func (s *Service) handleCallback(ctx context.Context, id string, cfg tgConfig, l
 		return
 	}
 	req := json.RawMessage(*n.Request)
-	if telegramDesktopAsk(req) {
-		answer("needDesktop")
-		s.tgDesktopHint(ctx, cfg, cb.Message.Chat.ID, locale, n)
-		if d.ExternalRef != nil && *d.ExternalRef == fmt.Sprintf("%d:%d", cb.Message.Chat.ID, cb.Message.MessageID) {
+	if key := s.telegramNeedsThread(ctx, n); key != "" {
+		answer(key)
+		s.tgThreadHint(ctx, cfg, cb.Message.Chat.ID, locale, key, n)
+		if key == "needDesktop" && d.ExternalRef != nil && *d.ExternalRef == fmt.Sprintf("%d:%d", cb.Message.Chat.ID, cb.Message.MessageID) {
 			dropButtons()
 		}
 		return

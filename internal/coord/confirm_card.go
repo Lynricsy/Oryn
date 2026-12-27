@@ -65,7 +65,7 @@ type confirmCard struct {
 	Facts []confirmFact `json:"facts,omitempty"`
 	// Params 是参数或提示词全文（可折叠的「详情」；空 = 客户端用帧的 message）。
 	Params string `json:"params,omitempty"`
-	// ParamsTruncated 为真时 Params 超过 confirmParamsMax、不是全文，卡片要写明内容不完整。
+	// ParamsTruncated 为真时 Params 或 Facts 里有放不下的、不是全文，卡片要写明内容不完整。
 	ParamsTruncated bool `json:"paramsTruncated,omitempty"`
 	// Deadline（UTC 毫秒）非零时，到这一刻仍未批准的卡提前过期、不执行（如一次性定时的触发时间）。由 requestConfirm 填写。
 	Deadline int64 `json:"deadline,omitempty"`
@@ -112,6 +112,14 @@ func (c *confirmCard) cut() bool {
 func (c *confirmCard) withParams(s string) *confirmCard {
 	c.Params = truncRunes(s, confirmParamsMax)
 	c.ParamsTruncated = c.Params != s
+	return c
+}
+
+// longFact 加一项可能很长的键值：超过 1500 字的截断并标明；空的不加。
+func (c *confirmCard) longFact(key, value string) *confirmCard {
+	v := truncRunes(value, 1500)
+	c.Facts = append(c.Facts, fact(key, v)...)
+	c.ParamsTruncated = c.ParamsTruncated || v != value
 	return c
 }
 

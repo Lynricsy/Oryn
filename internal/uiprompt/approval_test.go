@@ -29,13 +29,15 @@ func TestApprovalMarks(t *testing.T) {
 		assert.Equal(t, want, marks{c.High, c.Partial}, text)
 	}
 	for frame, want := range map[string]marks{
-		`"method":"confirm","title":"付款？","oryn":{"action":"pay","card":{"kind":"alipay_pay","reason":"payment"}}`:                   {high: true},
-		`"method":"confirm","title":"删技能？","oryn":{"action":"write_skill","card":{"kind":"delete_skill","reason":"unattended"}}`:     {high: true},
-		`"method":"confirm","title":"建定时？","oryn":{"action":"set_schedule","card":{"kind":"schedule_create","reason":"unattended"}}`: {},
-		`"method":"confirm","title":"写技能？","message":"正文","oryn":{"card":{"kind":"write_skill","params":"正文"}}`:                      {},
-		`"method":"confirm","title":"写技能？","message":"正…","oryn":{"card":{"kind":"write_skill","params":"正文"}}`:                      {partial: true},
-		`"method":"confirm","title":"公开应用？","oryn":{"card":{"kind":"api_call","reason":"api_condition"}}`:                            {high: true},
-		`"method":"confirm","title":"改配置？","oryn":{"card":{"kind":"config_put","reason":"agent_config","diff":{"path":"a.md"}}}`:     {true, true},
+		`"method":"confirm","title":"付款？","oryn":{"action":"pay","card":{"kind":"alipay_pay","reason":"payment"}}`:                                              {high: true},
+		`"method":"confirm","title":"删技能？","oryn":{"action":"write_skill","card":{"kind":"delete_skill","reason":"unattended"}}`:                                {high: true},
+		`"method":"confirm","title":"建定时？","oryn":{"action":"set_schedule","card":{"kind":"schedule_create","reason":"unattended"}}`:                            {},
+		`"method":"confirm","title":"写技能？","message":"正文","oryn":{"card":{"kind":"write_skill","params":"正文"}}`:                                                 {},
+		`"method":"confirm","title":"写技能？","message":"正…","oryn":{"card":{"kind":"write_skill","params":"正文"}}`:                                                 {partial: true},
+		`"method":"confirm","title":"归档？","message":"{\"id\":1,\"on\":true}","oryn":{"card":{"kind":"api_call","params":"{\n  \"id\": 1,\n  \"on\": true\n}"}}`: {},
+		`"method":"confirm","title":"新建 Bot？","oryn":{"card":{"kind":"create_bot","paramsTruncated":true}}`:                                                     {partial: true},
+		`"method":"confirm","title":"公开应用？","oryn":{"card":{"kind":"api_call","reason":"api_condition"}}`:                                                       {high: true},
+		`"method":"confirm","title":"改配置？","oryn":{"card":{"kind":"config_put","reason":"agent_config","diff":{"path":"a.md"}}}`:                                {true, true},
 		`"method":"confirm","title":"继续吗？"`: {},
 		`"method":"select","title":"发邮件","options":["Approve once","Deny"],"oryn":{"action":"gate_review","args":"{\"to\":\"a\"}"}`:       {partial: true},
 		`"method":"select","title":"发邮件","options":["Approve once","Deny"],"oryn":{"action":"gate_review","warnings":["shares_outside"]}`: {high: true},

@@ -70,6 +70,7 @@ import {
 	inputAnswered,
 	loadInboxGroupBy,
 	saveInboxGroupBy,
+	unclear,
 } from "../lib/inbox";
 import { useListPresence } from "../lib/list-presence";
 import { isCoordinatorThread } from "../lib/thread-kind";
@@ -124,7 +125,8 @@ function previewsOf(items: readonly AppNotification[]): Previews {
 	for (const n of items) {
 		if (!n.threadId) continue;
 		const slot = out.get(n.threadId) ?? {};
-		if (n.kind === "input" && !inputAnswered(n) && !slot.input) slot.input = n;
+		if (n.kind === "input" && !inputAnswered(n) && !slot.input)
+			slot.input = unclear(items, n) ? { ...n, quickAnswer: undefined } : n;
 		if (n.kind === "done" && n.body && slot.done === undefined)
 			slot.done = n.body;
 		if (n.kind === "error" && n.body && slot.error === undefined)

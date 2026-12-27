@@ -557,6 +557,7 @@ export function RequestFrame({
 	mark,
 	prominent = false,
 	actions,
+	wrap = false,
 	children,
 	...rest
 }: {
@@ -568,6 +569,8 @@ export function RequestFrame({
 	mark?: ReactNode;
 	/** 高风险的审批 */
 	prominent?: boolean;
+	/** 标题写全、放不下就折行：审批的标题里有要动的是哪一个 */
+	wrap?: boolean;
 	actions: ReactNode;
 	children: ReactNode;
 	"data-testid"?: string;
@@ -594,7 +597,10 @@ export function RequestFrame({
 					</span>
 				)}
 				<div className="min-w-0 flex-1">
-					<h3 className="m-0 truncate font-medium text-fg text-sm" title={head}>
+					<h3
+						className={`m-0 font-medium text-fg text-sm ${wrap ? "[overflow-wrap:anywhere]" : "truncate"}`}
+						title={head}
+					>
 						{head}
 					</h3>
 					{sub && (
@@ -765,6 +771,7 @@ export function UiRequestCard({
 				)
 			}
 			prominent={level === "high"}
+			wrap={level !== null}
 			icon={
 				level === "high"
 					? "octagonAlert"

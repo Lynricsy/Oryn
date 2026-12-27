@@ -321,6 +321,7 @@ func (s *Service) deliverOne(ctx context.Context, now int64, d db.NotificationDe
 			slog.Warn("notify: 读取推送订阅失败", "subscription", *d.SubscriptionID, "err", err)
 			return false, err
 		}
+		m.Locale = s.st.OwnerText(ctx, "zh-CN", "en")
 		mk := s.pushSenders[sub.Kind]
 		if mk == nil {
 			return s.settle(d, func() error { return s.finish(ctx, d, statusFailed, d.Attempts, "unsupported subscription", "") })
