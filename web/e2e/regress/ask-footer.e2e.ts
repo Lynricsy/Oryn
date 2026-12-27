@@ -282,17 +282,21 @@ for (const [room, [width, height, scale = 1, kb = 0]] of Object.entries(ROOMS))
 		expect(await rollTo(page, card.getByRole("textbox")), "输入框").toBe(true);
 		if (flat) expect(await rollTo(page, submit), "提交").toBe(true);
 		else expect(await reachable(submit)).toBe("");
-		// 滚到头不带着后面的对话走。对话停在最底下，只有往上才看得出来；贴底时会有 1px 的取整
+		// 滚到头不带着后面的对话走。对话停在最底下，只有往上才看得出来：带走了就不再贴底，也不会自己回来。
+		// 量离底多远，不比两次的 scrollTop：正文晚一点量好高度时总高会变，贴着底 scrollTop 也跟着变
 		if (!flat) {
 			const talk = page.locator("[data-ask-keys]").first();
-			const top = () => talk.evaluate((el) => el.scrollTop);
-			const before = await top();
-			expect(before).toBeGreaterThan(400);
+			const fromBottom = () =>
+				talk.evaluate((el) =>
+					Math.abs(el.scrollHeight - el.clientHeight - el.scrollTop),
+				);
+			expect(await talk.evaluate((el) => el.scrollTop)).toBeGreaterThan(400);
+			await expect.poll(fromBottom, "滚之前贴着底").toBeLessThanOrEqual(1);
 			for (let i = 0; i < 4; i++) {
 				await page.mouse.wheel(0, -2000);
 				await page.waitForTimeout(150);
 			}
-			expect(Math.abs((await top()) - before)).toBeLessThanOrEqual(1);
+			await expect.poll(fromBottom, "滚之后还贴着底").toBeLessThanOrEqual(1);
 		}
 		await submit.click();
 		await expect(card.getByText("第 8 项：")).toBeAttached();
