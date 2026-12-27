@@ -1514,6 +1514,42 @@ describe("贴底跟随", () => {
 		expect(jump()).not.toBeNull();
 	});
 
+	it.each([
+		["手指还按着", false],
+		["卡着时松了手", true],
+	])(
+		"往上翻时画面卡住、滚动事件晚到，%s：算主人在翻；跟随刚写的位置还没报也不抵消",
+		(_, lift) => {
+			const { el, m, rerender } = mount(base);
+			m.top = 500;
+			fireEvent.scroll(el);
+			m.height = 3000;
+			rerender([...base, user(5)]);
+			// 跟到了新的底部，滚动事件还没来
+			expect(m.top).toBe(2500);
+			const began = performance.now();
+			fireEvent.touchStart(el, { touches: [{ clientY: 100 }] });
+			fireEvent.touchMove(el, { touches: [{ clientY: 260 }] });
+			m.top = 2340;
+			vi.spyOn(performance, "now").mockReturnValue(began + 900);
+			if (lift) fireEvent.touchEnd(el, { touches: [] });
+			fireEvent.scroll(el);
+			expect(jump()).not.toBeNull();
+			expect(m.top).toBe(2340);
+		},
+	);
+
+	it("手指只是按着没有翻：上面的卡收起让画面上移，仍在跟随", () => {
+		const { el, m } = mount(base);
+		m.top = 500;
+		fireEvent.scroll(el);
+		fireEvent.touchStart(el, { touches: [{ clientY: 100 }] });
+		m.height = 3000;
+		m.top = 450;
+		fireEvent.scroll(el);
+		expect(jump()).toBeNull();
+	});
+
 	it("startAtTop（快照）：非用户滚动不会开始跟随", () => {
 		const { el, m } = mount(base, true);
 		m.height = 3000;

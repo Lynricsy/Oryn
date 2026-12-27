@@ -1562,13 +1562,15 @@ export const Transcript = memo(function Transcript({
 		[awaiting, entries, leafEntryId, startTrail],
 	);
 	const scrollRef = useRef<HTMLDivElement>(null);
-	// 用户向上阅读的意图：滚轮 / 键盘 / 触摸之后 INTENT_MS 内，或按住滚动条往上拖。
+	// 用户向上阅读的意图：滚轮 / 键盘 / 触摸之后 INTENT_MS 内，或手指往上翻着、滚动条按着时画面往上走。
 	// 只有它能让转录退出跟随；测高补偿、程序写 scrollTop 等非用户滚动不改变跟随状态
 	const intentUntil = useRef(0);
 	// 往下翻的意图（只用于报告阅读方向，不影响跟随）
 	const forwardUntil = useRef(0);
 	const dragging = useRef(false);
 	const touchY = useRef<number | null>(null);
+	// 手指在往上翻：按着时一直算，松手后再算 INTENT_MS。画面卡住时滚动事件晚到，intentUntil 可能早过了
+	const pullUntil = useRef(0);
 	const lastTop = useRef(0);
 	// 同一方向连续翻过的距离（换方向清零），超过 READ_TRAVEL 报告一次
 	const travel = useRef({ dir: 0, px: 0 });
@@ -1873,7 +1875,10 @@ export const Transcript = memo(function Transcript({
 			cancelSeek.current();
 		if (jumpTween.current !== 0) stick.current = false;
 		else if (bottom && !foldAnchor.current) stick.current = true;
-		else if (now < intentUntil.current || (dragging.current && movedUp))
+		else if (
+			now < intentUntil.current ||
+			((dragging.current || now < pullUntil.current) && movedUp)
+		)
 			stick.current = false;
 		else if (stick.current && !hold.current) scrollToEnd("follow");
 		setAtBottom(stick.current || bottom);
@@ -1932,16 +1937,26 @@ export const Transcript = memo(function Transcript({
 		const onTouchStart = (e: TouchEvent) => {
 			touchY.current = e.touches[0]?.clientY ?? null;
 			touching.current = true;
+			pullUntil.current = 0;
+			// 跟随刚写的位置可能还没报滚动事件：从按下的地方算起，否则那一段会抵掉往上翻的距离
+			lastTop.current = el.scrollTop;
 		};
 		const onTouchEnd = () => {
 			touching.current = false;
+			if (pullUntil.current === Number.POSITIVE_INFINITY)
+				pullUntil.current = performance.now() + INTENT_MS;
 		};
 		const onTouchMove = (e: TouchEvent) => {
 			const y = e.touches[0]?.clientY;
 			if (y === undefined) return;
 			// 手指往下拖 = 内容往上翻；手指往上推 = 往下翻
-			if (touchY.current !== null && y > touchY.current + 2) markUp();
-			else if (touchY.current !== null && y < touchY.current - 2) markDown();
+			if (touchY.current !== null && y > touchY.current + 2) {
+				markUp();
+				pullUntil.current = Number.POSITIVE_INFINITY;
+			} else if (touchY.current !== null && y < touchY.current - 2) {
+				markDown();
+				pullUntil.current = 0;
+			}
 			touchY.current = y;
 		};
 		const onPointerDown = (e: PointerEvent) => {
@@ -2062,6 +2077,7 @@ export const Transcript = memo(function Transcript({
 			stick.current = true;
 			foldAnchor.current = null;
 			intentUntil.current = 0;
+			pullUntil.current = 0;
 			setAtBottom(true);
 			scrollToEnd(mode);
 		},
@@ -2338,6 +2354,7 @@ export const Transcript = memo(function Transcript({
 		dragging.current = false;
 		// 另一根按在正文上的手指不算在滚：松手后的对齐不能被它打断
 		touching.current = false;
+		pullUntil.current = 0;
 		const el = scrollRef.current;
 		if (
 			movedUp &&
