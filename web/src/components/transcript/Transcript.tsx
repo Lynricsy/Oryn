@@ -7,7 +7,11 @@
  * 左缘只有一条锚线：agent 头像（回合起点内容上方单独一行）与其余一切左对齐的块共用；用户气泡靠右。
  */
 import { useQuery } from "@tanstack/react-query";
-import { measureElement, useVirtualizer } from "@tanstack/react-virtual";
+import {
+	elementScroll,
+	measureElement,
+	useVirtualizer,
+} from "@tanstack/react-virtual";
 import {
 	memo,
 	type ReactNode,
@@ -198,6 +202,8 @@ const REVEAL_MS = 2400;
 const REVEAL_TRIES = 30;
 /** 跟随新内容的平滑滚动：指数逼近的时间常数（ms），约 3τ 追平；流式增长读起来是连续的滑动而不是逐行跳。 */
 const FOLLOW_TAU = 90;
+/** 主人刚往上翻，跟随先让这么多帧 */
+const YIELD_FRAMES = 10;
 /** 「回到底部」从很远处出发时先跳到离底 (1 + JUMP_LEAD) 屏处，再滑完最后一段。 */
 const JUMP_LEAD = 0.6;
 /** 跳到某一问：近处滑过去的时长；「回到刚才」留多久 */
@@ -1296,6 +1302,7 @@ export const Transcript = memo(function Transcript({
 			stick.current = false;
 			// 点按本身不是滚动：空格激活折叠行时冒泡上来的「往下翻」不算主人接手
 			intentUntil.current = 0;
+			pulling.current = false;
 			forwardUntil.current = 0;
 			cancelAnimationFrame(glide.current);
 			glide.current = 0;
@@ -1557,6 +1564,11 @@ export const Transcript = memo(function Transcript({
 	const touchY = useRef<number | null>(null);
 	// 手指在往上翻：按着时一直算，松手后再算 INTENT_MS。画面卡住时滚动事件晚到，intentUntil 可能早过了
 	const pullUntil = useRef(0);
+	// 最后一次操作是往上翻，之后程序还没动过位置：此时画面往上走就是主人翻的，隔多久都算。
+	// 机器忙时滚动事件会晚到，只看 intentUntil 会把它当成程序在滚，又拉回底部、卡片也不收
+	const pulling = useRef(false);
+	/** 往上翻之后跟随已经让了几帧：等晚到的滚动事件，数画面不数时间，机器越慢等得越久 */
+	const yielded = useRef(0);
 	const lastTop = useRef(0);
 	/** 上次滚动或测高后的滚动上限 */
 	const lastMax = useRef(0);
@@ -1614,6 +1626,13 @@ export const Transcript = memo(function Transcript({
 		...(initialRect && { initialRect }),
 		getScrollElement: () => scrollRef.current,
 		estimateSize: () => ESTIMATED_ROW_HEIGHT,
+		// 替上方的行补位置不是主人在滚：不算进下一次滚动事件走的距离
+		scrollToFn: (offset, options, v) => {
+			const el = v.scrollElement;
+			const from = el?.scrollTop ?? 0;
+			elementScroll(offset, options, v);
+			if (el && options.adjustments) lastTop.current += el.scrollTop - from;
+		},
 		overscan: deferOverscan ? (initialRect ? 1 : 0) : OVERSCAN,
 		paddingStart: insetTop + (hasEarlier ? EARLIER_H : 0),
 		paddingEnd: insetBottom,
@@ -1719,6 +1738,19 @@ export const Transcript = memo(function Transcript({
 				pullBack();
 				return;
 			}
+			if (
+				mode === "follow" &&
+				pulling.current &&
+				yielded.current < YIELD_FRAMES
+			) {
+				if (glide.current) return;
+				glide.current = requestAnimationFrame(() => {
+					glide.current = 0;
+					yielded.current++;
+					if (stick.current && !hold.current) scrollToEnd("follow");
+				});
+				return;
+			}
 			const smooth =
 				mode !== "snap" &&
 				motionAllowed() &&
@@ -1727,6 +1759,7 @@ export const Transcript = memo(function Transcript({
 			if (!smooth) {
 				cancelAnimationFrame(glide.current);
 				glide.current = 0;
+				pulling.current = false;
 				el.scrollTop = el.scrollHeight;
 				return;
 			}
@@ -1745,6 +1778,10 @@ export const Transcript = memo(function Transcript({
 					now < intentUntil.current
 				)
 					return;
+				if (pulling.current && yielded.current < YIELD_FRAMES) {
+					scrollToEnd("follow");
+					return;
+				}
 				// 高刷屏（120Hz/240Hz）下将贴底滑行节流至 ~60Hz：兼顾流畅度，并把页头纱与输入坞的模糊重算降到 1/4
 				const elapsed = now - last;
 				if (elapsed < 14) {
@@ -1759,6 +1796,7 @@ export const Transcript = memo(function Transcript({
 				const dt = Math.min(48, Math.max(0, elapsed));
 				last = now;
 				const step = rest * (1 - Math.exp(-dt / FOLLOW_TAU));
+				pulling.current = false;
 				// 每步至少 1px（小数滚动位置会被取整到设备像素，太小的步子走不动）
 				el.scrollTop =
 					rest - step < 1 ? el.scrollHeight : el.scrollTop + Math.max(1, step);
@@ -1888,9 +1926,18 @@ export const Transcript = memo(function Transcript({
 		lastMax.current = max;
 		if (movedUp) passSeen.current();
 		const bottom = max - top < 48;
+		// 主人在往上翻。内容变矮时浏览器把位置收到新的底，那不算
+		const leaving =
+			max - top > 1 &&
+			((delta < 0 &&
+				(pulling.current ||
+					(now < intentUntil.current &&
+						intentUntil.current > forwardUntil.current))) ||
+				((dragging.current || now < pullUntil.current) && movedUp));
 		// 折叠行锚点：主人自己滚动就放下；否则（测高补偿等非用户滚动）把折叠行放回原处，到底也不恢复跟随
 		if (foldAnchor.current) {
 			if (
+				leaving ||
 				now < intentUntil.current ||
 				now < forwardUntil.current ||
 				dragging.current ||
@@ -1901,29 +1948,21 @@ export const Transcript = memo(function Transcript({
 		}
 		if (
 			jumpTween.current !== 0 &&
-			(now < intentUntil.current ||
+			(leaving ||
+				now < intentUntil.current ||
 				now < forwardUntil.current ||
 				dragging.current ||
 				touching.current)
 		)
 			cancelJump(); // 途中主人自己滚了：停在他滚到的地方
-		if (now < intentUntil.current || now < forwardUntil.current)
+		if (leaving || now < intentUntil.current || now < forwardUntil.current)
 			cancelSeek.current();
-		// 离底不远也算翻开了：只有往下翻回来或真到了底才重新跟随，否则内容一长又被拉下去
-		const leaving =
-			(now < intentUntil.current &&
-				intentUntil.current > forwardUntil.current &&
-				delta < 0) ||
-			((dragging.current || now < pullUntil.current) && movedUp);
 		if (jumpTween.current !== 0) stick.current = false;
 		else if (bottom && !foldAnchor.current) {
+			// 离底不远也算翻开了：只有往下翻回来或真到了底才重新跟随，否则内容一长又被拉下去
 			if (max - top <= 1 || (delta > 0 && !leaving)) stick.current = true;
 			else if (leaving) stick.current = false;
-		} else if (
-			now < intentUntil.current ||
-			((dragging.current || now < pullUntil.current) && movedUp)
-		)
-			stick.current = false;
+		} else if (leaving || now < intentUntil.current) stick.current = false;
 		else if (stick.current && !hold.current) scrollToEnd("follow");
 		setAtBottom(stick.current || bottom);
 		markReading();
@@ -1933,7 +1972,7 @@ export const Transcript = memo(function Transcript({
 			!earlierFailedRef.current &&
 			// 拖着分段滚动条时不翻页：内容一长滑块就对不上指针，松手再补
 			!rail.current?.dragging &&
-			(now < intentUntil.current || dragging.current)
+			(leaving || now < intentUntil.current || dragging.current)
 		)
 			loadEarlierRef.current();
 
@@ -1941,6 +1980,7 @@ export const Transcript = memo(function Transcript({
 		if (!report || Math.abs(delta) <= 1) return;
 		const dir = Math.sign(delta);
 		const user =
+			leaving ||
 			dragging.current ||
 			now < (dir < 0 ? intentUntil.current : forwardUntil.current);
 		if (bottom && dir > 0) {
@@ -1967,9 +2007,12 @@ export const Transcript = memo(function Transcript({
 		if (!el) return;
 		const markUp = () => {
 			intentUntil.current = performance.now() + INTENT_MS;
+			pulling.current = true;
+			yielded.current = 0;
 		};
 		const markDown = () => {
 			forwardUntil.current = performance.now() + INTENT_MS;
+			pulling.current = false;
 		};
 		const onWheel = (e: WheelEvent) => {
 			if (e.deltaY < 0) markUp();
@@ -1978,6 +2021,11 @@ export const Transcript = memo(function Transcript({
 		const onKey = (e: KeyboardEvent) => {
 			if (UP_KEYS[e.key] || (e.key === " " && e.shiftKey)) markUp();
 			else if (DOWN_KEYS[e.key] || e.key === " ") markDown();
+		};
+		const onPageKey = (e: KeyboardEvent) => {
+			const at = e.target;
+			if (at === document.body || (at instanceof Node && el.contains(at)))
+				onKey(e);
 		};
 		const onTouchStart = (e: TouchEvent) => {
 			touchY.current = e.touches[0]?.clientY ?? null;
@@ -2013,7 +2061,8 @@ export const Transcript = memo(function Transcript({
 		};
 		const passive = { passive: true };
 		el.addEventListener("wheel", onWheel, passive);
-		el.addEventListener("keydown", onKey);
+		// 焦点不在任何控件上（点过空白处、刚打开）时，翻页键照样滚对话
+		window.addEventListener("keydown", onPageKey);
 		el.addEventListener("touchstart", onTouchStart, passive);
 		el.addEventListener("touchmove", onTouchMove, passive);
 		el.addEventListener("touchend", onTouchEnd, passive);
@@ -2023,7 +2072,7 @@ export const Transcript = memo(function Transcript({
 		window.addEventListener("pointercancel", onPointerUp);
 		return () => {
 			el.removeEventListener("wheel", onWheel);
-			el.removeEventListener("keydown", onKey);
+			window.removeEventListener("keydown", onPageKey);
 			el.removeEventListener("touchstart", onTouchStart);
 			el.removeEventListener("touchmove", onTouchMove);
 			el.removeEventListener("touchend", onTouchEnd);
@@ -2047,12 +2096,15 @@ export const Transcript = memo(function Transcript({
 			const at = reading.current;
 			if (at?.node.isConnected && jumpTween.current === 0) {
 				const shift = grown.current + topIn(at.node, at.row) - at.top;
-				if (Math.abs(shift) > 1) el.scrollTop += shift;
+				if (Math.abs(shift) > 1) {
+					// 这段位移也不是主人在滚：不能当成往下翻到了底
+					const from = el.scrollTop;
+					el.scrollTop += shift;
+					lastTop.current += el.scrollTop - from;
+				}
 			}
-			// 这段位移不是主人在滚：随后的滚动事件不能当成往下翻到了底
-			lastTop.current = el.scrollTop;
 			lastMax.current = el.scrollHeight - el.clientHeight;
-			setAtBottom(lastMax.current - lastTop.current < 48);
+			setAtBottom(lastMax.current - el.scrollTop < 48);
 			markReading();
 		}
 		grown.current = 0;
@@ -2135,6 +2187,7 @@ export const Transcript = memo(function Transcript({
 			stick.current = true;
 			foldAnchor.current = null;
 			intentUntil.current = 0;
+			pulling.current = false;
 			pullUntil.current = 0;
 			setAtBottom(true);
 			scrollToEnd(mode);
@@ -2299,6 +2352,7 @@ export const Transcript = memo(function Transcript({
 			if (!el || goal === null) return;
 			stick.current = false;
 			intentUntil.current = 0;
+			pulling.current = false;
 			forwardUntil.current = 0;
 			cancelAnimationFrame(glide.current);
 			glide.current = 0;
@@ -2366,6 +2420,7 @@ export const Transcript = memo(function Transcript({
 	const seekTo = useCallback((turn: RailTurn) => {
 		// 点之前那一下滚动的余程不算「途中又滚了」
 		intentUntil.current = 0;
+		pulling.current = false;
 		forwardUntil.current = 0;
 		setFailedAt(undefined);
 		setSeek({ turn });
@@ -2403,6 +2458,7 @@ export const Transcript = memo(function Transcript({
 			glide.current = 0;
 			foldAnchor.current = null;
 			dragging.current = true;
+			pulling.current = false;
 			stick.current = top >= el.scrollHeight - el.clientHeight - 1;
 			el.scrollTop = top;
 		},
@@ -2476,10 +2532,7 @@ export const Transcript = memo(function Transcript({
 		return row && rowKeyOf(row);
 	}, [rows]);
 	useLayoutEffect(() => {
-		if (lastSent === undefined || stick.current) return;
-		// 只翻开了一点点（「回到底部」都没出来）就发消息：照样跟到这条
-		const near = !foldAnchor.current && lastMax.current - lastTop.current < 48;
-		if (near || (foldAnchor.current && !foldAnchor.current.row))
+		if (lastSent !== undefined && foldAnchor.current && !foldAnchor.current.row)
 			jumpToEnd("snap");
 	}, [lastSent, jumpToEnd]);
 	const itemsRef = useRef(items);
@@ -2539,6 +2592,7 @@ export const Transcript = memo(function Transcript({
 				stick.current = false;
 				foldAnchor.current = null;
 				setAtBottom(false);
+				pulling.current = false;
 				virtualizer.scrollToIndex(index, { align: "center" });
 				setRevealed(
 					bubbles
@@ -2590,6 +2644,7 @@ export const Transcript = memo(function Transcript({
 			foldAnchor.current = null;
 			stick.current = false;
 			setAtBottom(false);
+			pulling.current = false;
 			virtualizer.scrollToIndex(idx, { align: "center" });
 		};
 		scroll();

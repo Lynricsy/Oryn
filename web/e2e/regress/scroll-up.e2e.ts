@@ -1,0 +1,469 @@
+/**
+ * 从最底下往上翻：翻多少走多少，不跳回底部；图片翻到才加载、agent 正在输出、机器忙到滚动事件晚到时也一样。
+ * 有提问卡时翻开就收起，程序自己滚动时不收。两种内核都跑（playwright.regress.config.ts）。
+ */
+import { expect, type Page, test } from "@playwright/test";
+
+const id = (tail: string) => `T-0193a1b2-0000-7000-8000-00000000${tail}`;
+const WORK = id("a001");
+/** 靠近底部有一张翻到才加载的图片 */
+const SPACE = id("b001");
+const BOT = id("b041");
+const REPLY = "一段还在往下写的回复，每一行都会把画面顶高一点。\n\n".repeat(
+	400,
+);
+/** 比 Transcript.tsx 的 INTENT_MS（600ms）长 */
+const STALL_MS = 700;
+
+interface Mock {
+	ownerQuestions: { open: object[] };
+	runTextReply(id: string, reply: string): Promise<void>;
+}
+type Probe = { __orynMock: Mock; tops: number[] };
+
+const scroller = (page: Page) => page.getByTestId("transcript");
+const tray = (page: Page) => page.getByTestId("dock-tray");
+const place = (page: Page) =>
+	scroller(page).evaluate((el) => ({
+		top: el.scrollTop,
+		left: el.scrollHeight - el.clientHeight - el.scrollTop,
+	}));
+const fromEnd = async (page: Page) => (await place(page)).left;
+
+/** 打开对话，停在最底下，鼠标放在对话上；`card`：有一张提问卡在等 */
+async function open(page: Page, thread: string, card: boolean) {
+	await page.addInitScript(
+		([threadId, card]) => {
+			localStorage.setItem("oryn.debug", "1");
+			let mock: Mock | undefined;
+			Object.defineProperty(globalThis, "__orynMock", {
+				configurable: true,
+				get: () => mock,
+				set: (m: Mock) => {
+					mock = m;
+					const one = {
+						id: "oqs_up",
+						threadId,
+						question: "发版前还有几件事要定。",
+						multi: true,
+						options: [1, 2, 3, 4, 5, 6].map((n) => ({
+							label: `第 ${n} 项`,
+							description: "这一项的说明，要占上一两行。",
+						})),
+						createdAt: Date.now(),
+						expiresAt: Date.now() + 1e8,
+					};
+					m.ownerQuestions.open.splice(
+						0,
+						Number.POSITIVE_INFINITY,
+						...(card ? [one] : []),
+					);
+				},
+			});
+		},
+		[thread, card] as const,
+	);
+	await page.goto(`/t/${thread}`);
+	await expect(scroller(page).locator("[data-index]").first()).toBeAttached();
+	if (card) await expect(tray(page).getByText("第 6 项")).toBeAttached();
+	// 刚打开的 1.5 秒里一律直接贴底，等它过去
+	await page.waitForTimeout(1800);
+	await expect.poll(() => fromEnd(page)).toBeLessThanOrEqual(1);
+	const box = await tray(page).boundingBox();
+	if (!box) throw new Error("没有输入坞");
+	await page.mouse.move(box.x + 40, box.y - 14);
+}
+
+/** 盯住正在看的一块内容，逐帧记它画在哪（取绘制前的最终位置，不额外触发排版） */
+const watch = (page: Page) =>
+	scroller(page).evaluate((el) => {
+		const w = globalThis as unknown as Probe;
+		const dock = document.querySelector("[data-testid=dock-tray]");
+		const low = dock?.getBoundingClientRect().top ?? innerHeight;
+		const high = el.getBoundingClientRect().top + 60;
+		const block = [
+			...el.querySelectorAll(":is(p, li, pre, button, span):not(:has(img))"),
+		].findLast((x) => {
+			const box = x.getBoundingClientRect();
+			return box.height > 8 && box.top < low && box.bottom > high;
+		});
+		if (!block) throw new Error("没有看得见的内容");
+		w.tops = [];
+		const io = new IntersectionObserver((seen) => {
+			const top = seen.at(-1)?.boundingClientRect.top;
+			if (top !== undefined) w.tops.push(top);
+		});
+		const next = () => {
+			io.unobserve(block);
+			io.observe(block);
+			requestAnimationFrame(next);
+		};
+		next();
+		return new Promise((done) =>
+			requestAnimationFrame(() => requestAnimationFrame(done)),
+		);
+	});
+
+type Input = "滚轮" | "触控板" | "手指";
+/** 慢慢往上翻 `far`；返回实际翻的距离 */
+async function up(page: Page, input: Input, far: number) {
+	const step = input === "触控板" ? 2 : 8;
+	const steps = Math.ceil(far / step);
+	if (input === "手指")
+		await scroller(page).evaluate(
+			async (el, [steps, step]) => {
+				const touch = (type: string, clientY: number) => {
+					const at = [{ identifier: 1, target: el, clientX: 180, clientY }];
+					const e = new Event(type, { bubbles: true, cancelable: true });
+					for (const [key, value] of Object.entries({
+						touches: type === "touchend" ? [] : at,
+						targetTouches: type === "touchend" ? [] : at,
+						changedTouches: at,
+					}))
+						Object.defineProperty(e, key, { value });
+					el.dispatchEvent(e);
+				};
+				touch("touchstart", 300);
+				for (let i = 1; i <= steps; i++) {
+					touch("touchmove", 300 + i * step);
+					el.scrollTop -= step;
+					await new Promise((done) => requestAnimationFrame(done));
+				}
+				touch("touchend", 300 + steps * step);
+			},
+			[steps, step] as const,
+		);
+	else
+		for (let i = 0; i < steps; i++) {
+			await page.mouse.wheel(0, -step);
+			await page.waitForTimeout(16);
+		}
+	return steps * step;
+}
+
+const stream = async (page: Page, thread: string) => {
+	const from = await scroller(page).evaluate((el) => el.scrollHeight);
+	await page.evaluate(
+		([id, reply]) => {
+			void (globalThis as unknown as Probe).__orynMock.runTextReply(id, reply);
+		},
+		[thread, REPLY] as const,
+	);
+	await grows(page, 80, from);
+};
+/** 等内容再长高 `px` */
+async function grows(page: Page, px: number, from?: number) {
+	const height = () => scroller(page).evaluate((el) => el.scrollHeight);
+	const start = from ?? (await height());
+	await expect.poll(height).toBeGreaterThan(start + px);
+}
+
+/** 滚轮处理完，页面又忙了 STALL_MS：滚动事件那时才到 */
+const stall = (page: Page) =>
+	scroller(page).evaluate((el, ms) => {
+		el.addEventListener(
+			"wheel",
+			() => {
+				const until = performance.now() + ms;
+				while (performance.now() < until);
+			},
+			{ passive: true },
+		);
+	}, STALL_MS);
+
+for (const input of ["滚轮", "触控板", "手指"] as const) {
+	const skip = (isMobile: boolean) =>
+		test.skip(isMobile !== (input === "手指"), "电脑和手机各走各的操作");
+
+	for (const card of [false, true])
+		for (const far of [24, 48, 80])
+			test(`${input}往上翻 ${far}px${card ? "，有提问卡" : ""}：翻多少走多少，图片晚到也不跳`, async ({
+				page,
+				isMobile,
+			}) => {
+				skip(isMobile);
+				await open(page, SPACE, card);
+				await watch(page);
+				const went = await up(page, input, far);
+				await page.waitForTimeout(800);
+				const tops = await page.evaluate(
+					() => (globalThis as unknown as Probe).tops,
+				);
+				const first = tops[0] ?? Number.NaN;
+				let high = first;
+				for (const top of tops) {
+					expect(top, "往回跳了").toBeGreaterThan(high - 3);
+					expect(top - first, "多走了").toBeLessThan(went + 3);
+					high = Math.max(high, top);
+				}
+				// WebKit 里程序补位置时偶尔吃掉一格滚轮，不算跳
+				expect(high - first).toBeGreaterThan(went - 12);
+			});
+
+	test(`${input}在输出中往上翻一点点：停在那里，点「回到底部」才接着跟`, async ({
+		page,
+		isMobile,
+	}) => {
+		skip(isMobile);
+		await open(page, WORK, false);
+		await stream(page, WORK);
+		await expect.poll(() => fromEnd(page)).toBeLessThan(48);
+		await up(page, input, 24);
+		await page.waitForTimeout(150);
+		const { top } = await place(page);
+		await grows(page, 200);
+		expect(Math.abs((await place(page)).top - top)).toBeLessThan(3);
+		await page.getByRole("button", { name: "回到底部" }).click();
+		await expect.poll(() => fromEnd(page)).toBeLessThan(48);
+		await grows(page, 120);
+		await expect.poll(() => fromEnd(page)).toBeLessThan(48);
+	});
+}
+
+for (const [who, thread] of [
+	["协调者", SPACE],
+	["Bot 主对话", BOT],
+] as const) {
+	test(`${who}，机器忙、滚动晚到：翻一格就收起提问卡，不被拉回底部`, async ({
+		page,
+		isMobile,
+	}) => {
+		test.skip(isMobile, "滚轮只在电脑上");
+		await open(page, thread, true);
+		await stall(page);
+		await page.mouse.wheel(0, -80);
+		await expect(tray(page)).toHaveAttribute("data-cards", "folded");
+		await page.waitForTimeout(800);
+		expect(await fromEnd(page)).toBeGreaterThan(60);
+		await expect(tray(page)).toHaveAttribute("data-cards", "folded");
+	});
+
+	test(`${who}，程序自己滚动时提问卡不收：翻开又回到底，接着输出`, async ({
+		page,
+		isMobile,
+	}) => {
+		test.skip(isMobile, "滚轮只在电脑上");
+		await open(page, thread, true);
+		// 往上翻过、没有别的操作接着，最容易把程序滚动错认成人在翻
+		await page.mouse.wheel(0, 40);
+		await page.mouse.wheel(0, -4);
+		await page.evaluate(() => {
+			const w = globalThis as unknown as { folds: number };
+			w.folds = 0;
+			const tray = document.querySelector("[data-testid=dock-tray]");
+			if (tray)
+				new MutationObserver(() => {
+					if (tray.getAttribute("data-cards") === "folded") w.folds++;
+				}).observe(tray, { attributeFilter: ["data-cards"] });
+		});
+		await stream(page, thread);
+		await grows(page, 400);
+		expect(
+			await page.evaluate(
+				() => (globalThis as unknown as { folds: number }).folds,
+			),
+		).toBe(0);
+	});
+}
+
+test("输出中、机器忙、滚动晚到：往上翻一格就停住", async ({
+	page,
+	isMobile,
+}) => {
+	test.skip(isMobile, "滚轮只在电脑上");
+	await open(page, WORK, false);
+	await stream(page, WORK);
+	await stall(page);
+	await page.mouse.wheel(0, -120);
+	await page.waitForTimeout(STALL_MS + 300);
+	const { top } = await place(page);
+	await grows(page, 200);
+	expect(Math.abs((await place(page)).top - top)).toBeLessThan(3);
+});
+
+test("「回到底部」冒在鼠标底下：滚轮照样翻对话", async ({ page, isMobile }) => {
+	test.skip(isMobile, "滚轮只在电脑上");
+	await open(page, WORK, false);
+	await page.mouse.wheel(0, -200);
+	const end = page.getByRole("button", { name: "回到底部" });
+	await end.hover();
+	const { top } = await place(page);
+	await page.mouse.wheel(0, -120);
+	await expect
+		.poll(async () => Math.round(top - (await place(page)).top))
+		.toBe(120);
+	await page.mouse.wheel(0, 120);
+	await expect
+		.poll(async () => Math.round(top - (await place(page)).top))
+		.toBe(0);
+});
+
+test("只翻开一点点就发消息：照样到最底下", async ({ page, isMobile }) => {
+	test.skip(isMobile, "滚轮只在电脑上");
+	await open(page, WORK, false);
+	await page.mouse.wheel(0, -24);
+	await expect.poll(() => fromEnd(page)).toBeGreaterThan(20);
+	await page.waitForTimeout(700);
+	await page.getByRole("textbox", { name: "消息" }).fill("接着做");
+	await page.keyboard.press("Enter");
+	await expect(scroller(page).getByText("接着做").last()).toBeVisible();
+	await expect.poll(() => fromEnd(page)).toBeLessThan(48);
+});
+
+const folded = (page: Page) =>
+	tray(page).evaluate((el) =>
+		// 电脑、手机各用一个标记
+		[el.dataset.cards, el.dataset.dock].includes("folded"),
+	);
+/** 卡片收着，而且过一阵也没有自己弹回来 */
+const staysFolded = async (page: Page) => {
+	await expect.poll(() => folded(page)).toBe(true);
+	for (let i = 0; i < 10; i++) {
+		await page.waitForTimeout(100);
+		expect(await folded(page), "又弹回来了").toBe(true);
+	}
+};
+const unfolded = (page: Page) => expect.poll(() => folded(page)).toBe(false);
+
+test("只拨一格就停手，图片这时才撑高：卡片收起后不弹回来", async ({
+	page,
+	isMobile,
+}) => {
+	test.skip(isMobile, "滚轮只在电脑上");
+	await open(page, SPACE, true);
+	await page.mouse.wheel(0, -80);
+	await staysFolded(page);
+});
+
+test("翻开停手，agent 接着输出：卡片不弹回来，画面不动", async ({
+	page,
+	isMobile,
+}) => {
+	test.skip(isMobile, "滚轮只在电脑上");
+	await open(page, SPACE, true);
+	await stream(page, SPACE);
+	await expect.poll(() => fromEnd(page)).toBeLessThan(48);
+	await page.mouse.wheel(0, -80);
+	await staysFolded(page);
+	const { top } = await place(page);
+	await grows(page, 300);
+	expect(Math.abs((await place(page)).top - top)).toBeLessThan(3);
+	await expect(tray(page)).toHaveAttribute("data-cards", "folded");
+});
+
+for (const where of ["卡片里", "自己能滚的代码块里", "已经在最顶上"] as const)
+	test(`滚轮落在${where}：对话没翻动，卡片不收，之后照样跟着输出`, async ({
+		page,
+		isMobile,
+	}) => {
+		test.skip(isMobile, "滚轮只在电脑上");
+		// 窗口很高时内容不满一屏：在最顶上，也在最底下
+		if (where === "已经在最顶上")
+			await page.setViewportSize({ width: 1280, height: 5000 });
+		await open(page, SPACE, true);
+		if (where === "卡片里") {
+			const box = await tray(page).locator("[data-card-scroll]").boundingBox();
+			if (!box) throw new Error("没有卡片");
+			await page.mouse.move(box.x + box.width / 2, box.y + 20);
+			await page.mouse.wheel(0, 120);
+			await page.waitForTimeout(300);
+			for (let i = 0; i < 3; i++) await page.mouse.wheel(0, -20);
+		} else if (where === "自己能滚的代码块里") {
+			await scroller(page).evaluate((el) => {
+				const box = document.createElement("div");
+				box.dataset.testid = "nested";
+				box.style.cssText = "height:120px;overflow:auto";
+				const long = document.createElement("div");
+				long.style.height = "2000px";
+				box.append(long);
+				[...el.querySelectorAll("[data-index]")].at(-1)?.append(box);
+				box.scrollTop = 1500;
+			});
+			await expect.poll(() => fromEnd(page)).toBeLessThan(2);
+			await page.waitForTimeout(400);
+			await page.getByTestId("nested").hover();
+			for (let i = 0; i < 3; i++) await page.mouse.wheel(0, -80);
+			await expect
+				.poll(() =>
+					page.getByTestId("nested").evaluate((el) => el.scrollTop < 1400),
+				)
+				.toBe(true);
+		} else {
+			const { top, left } = await place(page);
+			expect(top + left, "内容应当不满一屏").toBe(0);
+			for (let i = 0; i < 3; i++) await page.mouse.wheel(0, -80);
+		}
+		await page.waitForTimeout(600);
+		await unfolded(page);
+		if (where === "已经在最顶上") return;
+		await stream(page, SPACE);
+		await grows(page, 200);
+		await expect.poll(() => fromEnd(page)).toBeLessThan(48);
+		await unfolded(page);
+	});
+
+test("PageUp、拖滚动条：都收起卡片", async ({ page, isMobile }) => {
+	test.skip(isMobile, "电脑上的操作");
+	await open(page, SPACE, true);
+	// 点一下对话的空白处再按：焦点在页面上，浏览器照样滚对话
+	const box = await tray(page).boundingBox();
+	if (!box) throw new Error("没有输入坞");
+	await page.mouse.click(box.x + 4, box.y - 14);
+	await page.keyboard.press("PageUp");
+	await staysFolded(page);
+	await page.getByRole("button", { name: "回到底部" }).click();
+	await expect.poll(() => fromEnd(page)).toBeLessThan(2);
+	await unfolded(page);
+	// 直接按在滚动容器上就是拖滚动条
+	await scroller(page).evaluate(async (el) => {
+		el.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+		for (let i = 0; i < 8; i++) {
+			el.scrollTop -= 20;
+			await new Promise((done) => requestAnimationFrame(done));
+		}
+		window.dispatchEvent(new PointerEvent("pointerup"));
+	});
+	await staysFolded(page);
+});
+
+test("手指甩一下，松手后靠惯性走：卡片收起", async ({ page, isMobile }) => {
+	test.skip(!isMobile, "只有触屏");
+	await open(page, SPACE, true);
+	await scroller(page).evaluate(async (el) => {
+		const touch = (type: string, clientY: number) => {
+			const at = [{ identifier: 1, target: el, clientX: 180, clientY }];
+			const e = new Event(type, { bubbles: true, cancelable: true });
+			Object.defineProperty(e, "touches", {
+				value: type === "touchend" ? [] : at,
+			});
+			el.dispatchEvent(e);
+		};
+		const frame = () => new Promise((done) => requestAnimationFrame(done));
+		touch("touchstart", 300);
+		touch("touchmove", 308);
+		el.scrollTop -= 8;
+		await frame();
+		touch("touchend", 308);
+		// 松手后先卡住一阵，惯性才走
+		await new Promise((done) => setTimeout(done, 800));
+		for (let left = 24; left > 1; left *= 0.9) {
+			el.scrollTop -= left;
+			await frame();
+		}
+	});
+	await staysFolded(page);
+});
+
+for (const how of ["点「回到底部」", "发新消息"] as const)
+	test(`收起后${how}：到最底下，卡片回来`, async ({ page, isMobile }) => {
+		test.skip(isMobile, "滚轮只在电脑上");
+		await open(page, SPACE, true);
+		await page.mouse.wheel(0, -160);
+		await staysFolded(page);
+		if (how === "发新消息") {
+			await page.getByRole("textbox", { name: "消息" }).fill("接着做");
+			await page.keyboard.press("Enter");
+		} else await page.getByRole("button", { name: "回到底部" }).click();
+		await expect.poll(() => fromEnd(page)).toBeLessThan(48);
+		await unfolded(page);
+	});
