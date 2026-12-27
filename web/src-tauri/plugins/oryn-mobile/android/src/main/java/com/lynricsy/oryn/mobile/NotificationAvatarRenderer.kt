@@ -128,13 +128,10 @@ object NotificationAvatarRenderer {
     // 服务端有 hash 且没有 icon → 自定义图片头像（或旧缓存），比对缓存并按需后台拉取
     val wantedHash = av.hash?.takeIf { it.isNotEmpty() }
     if (wantedHash != null) {
-      var cached = readCache(context)
-      if (cached == null || cached.hash != wantedHash) {
-        if (allowNetwork) {
-          fetchAssistantIdentity(context)?.let { fetched ->
-            cached = fetched
-          }
-        }
+      // 对不上的是主 Bot 的头像，这条通知属于别的 Bot：不借用
+      var cached = readCache(context)?.takeIf { it.hash == wantedHash }
+      if (cached == null && allowNetwork) {
+        cached = fetchAssistantIdentity(context)?.takeIf { it.hash == wantedHash }
       }
       cached?.image?.let { img ->
         decodeCircularBitmap(img)?.let { return it }

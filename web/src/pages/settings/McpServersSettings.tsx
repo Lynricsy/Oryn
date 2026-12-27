@@ -23,10 +23,7 @@ import { useResearchSettings } from "../../api/research-queries";
 import { botLabel } from "../../components/assistant/bot-name";
 import { McpAccessDialog } from "../../components/assistant/McpAccessDialog";
 import { McpResearchToolsDialog } from "../../components/assistant/McpResearchToolsDialog";
-import {
-	EmptyPanel,
-	GroupNote,
-} from "../../components/settings/agent-config-ui";
+import { EmptyPanel } from "../../components/settings/agent-config-ui";
 import { Button, ErrorText, Toggle } from "../../components/ui/primitives";
 import { LoadError, Skeleton } from "../../components/ui/QueryState";
 import {
@@ -212,7 +209,11 @@ function GlobalServersGroup(): ReactNode {
 			return { disabledMcpServers: on ? rest : [...rest, name] };
 		});
 	return (
-		<Group id="mcp-servers" title={t("mcpServers.globalTitle")}>
+		<Group
+			id="mcp-servers"
+			title={t("mcpServers.globalTitle")}
+			tip={t("assistantSettings.mcpHint")}
+		>
 			<LoadError query={servers} />
 			<LoadError query={settings} />
 			<LoadError query={research} />
@@ -242,7 +243,6 @@ function GlobalServersGroup(): ReactNode {
 					))}
 				</GroupList>
 			)}
-			<GroupNote>{t("assistantSettings.mcpHint")}</GroupNote>
 			<ErrorText error={patch.error} />
 			{toolsFor && (
 				<McpResearchToolsDialog

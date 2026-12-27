@@ -1,10 +1,16 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setCachedAssistantAvatar } from "../api/identity-queries";
 import { indexStore } from "../state/stores";
 import {
 	clearNotificationAvatarCache,
+	prepareNotificationAvatar,
 	resolveNotificationAvatar,
 } from "./notification-avatar";
+
+// jsdom 不能栅格化：直接回原地址
+vi.mock("./native-tab-bar", () => ({
+	rasterizeAvatar: (src: string) => Promise.resolve(`png:${src}`),
+}));
 
 const TID = "T-0193a1b2-0000-7000-8000-0000000000a1";
 
@@ -98,5 +104,22 @@ describe("resolveNotificationAvatar", () => {
 				url: "/stats/usage",
 			}),
 		).toEqual({ kind: "system" });
+	});
+});
+
+describe("prepareNotificationAvatar", () => {
+	const image = "data:image/webp;base64,Rk9Y";
+	// printf 'image\0data:image/webp;base64,Rk9Y' | sha256sum，与服务端 avatarDigest 一致
+	const hash = "e06f7872";
+
+	it("主 Bot 的图片只给摘要对得上的通知；别的 Bot 的图片、字形不被它盖掉", async () => {
+		setCachedAssistantAvatar({ avatarImage: image });
+		expect(
+			await prepareNotificationAvatar({ kind: "assistant", hash }, "android"),
+		).toEqual({ kind: "assistant", hash, image: `png:${image}` });
+		const other = { kind: "assistant", hash: "1234abcd" } as const;
+		expect(await prepareNotificationAvatar(other, "ios")).toBe(other);
+		const glyph = { kind: "assistant", icon: "🛠", hash: "1234abcd" } as const;
+		expect(await prepareNotificationAvatar(glyph, "android")).toBe(glyph);
 	});
 });

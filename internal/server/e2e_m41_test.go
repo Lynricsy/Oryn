@@ -16,6 +16,9 @@ func TestE2EAssistantIdentity(t *testing.T) {
 	ws := s.dial()
 	var got map[string]any
 	s.rest("PUT", "/api/v1/settings/assistant-identity", map[string]any{"name": "酒狐", "title": "工程搭档", "duties": " 巡检服务器。 ", "persona": "  说话简短。\n先给结论。  "}, &got, 200)
+	assert.Equal(t, "fox", got["avatarCharacter"], "没设过头像是白狐")
+	delete(got, "avatarCharacter")
+	delete(got, "avatarImage")
 	assert.Equal(t, map[string]any{"name": "酒狐", "title": "工程搭档", "duties": "巡检服务器。", "persona": "说话简短。\n先给结论。"}, got)
 	ws.until(30*time.Second, func(m wsMsg) bool { return m.Type == "assistant.identity.changed" })
 
