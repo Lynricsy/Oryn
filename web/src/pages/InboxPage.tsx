@@ -26,6 +26,7 @@ import { Link, useNavigate } from "react-router";
 import { useAttention } from "../api/attention-queries";
 import type { Project, Thread, ThreadState } from "../api/client";
 import {
+	type OwnerQuestion,
 	useOwnerQuestions,
 	useOwnerQuestionsQuery,
 } from "../api/owner-question-queries";
@@ -54,7 +55,12 @@ import {
 } from "../components/ui/primitives";
 import { LoadError, Skeleton } from "../components/ui/QueryState";
 import { botCards, diskLowTitle } from "../lib/attention";
-import { workThreadPath } from "../lib/bots";
+import {
+	assistantThreadPath,
+	PRIMARY_BOT_ID,
+	threadBotId,
+	workThreadPath,
+} from "../lib/bots";
 import { useContextTarget } from "../lib/context-menu/registry";
 import { isDesktopAsk } from "../lib/desktop-ask";
 import { formatRelative } from "../lib/format";
@@ -132,6 +138,47 @@ function previewsOf(items: readonly AppNotification[]): Previews {
 		out.set(n.threadId, slot);
 	}
 	return out;
+}
+
+/** 一条待答的提问：整行打开提问的对话，问题按排版显示，其中的链接单独能点。 */
+function QuestionRow({
+	q,
+	space,
+}: {
+	q: OwnerQuestion;
+	space: string | undefined;
+}): ReactNode {
+	const { t } = useTranslation();
+	const thread = useIndex((s) => s.threads[q.threadId]);
+	const botId = q.spaceId || !thread ? PRIMARY_BOT_ID : threadBotId(thread);
+	const bot = useBotName(botId, !q.spaceId);
+	const home = q.spaceId
+		? `/space/${q.spaceId}`
+		: thread
+			? assistantThreadPath(thread)
+			: `/assistant/${encodeURIComponent(q.threadId)}`;
+	return (
+		<li>
+			{/* 链接铺满整行，问题里的链接浮在它上面 */}
+			<div className="relative flex min-w-0 flex-col gap-0.5 px-4 py-3 transition-colors duration-150 hover:bg-hover">
+				<div
+					id={`question-${q.id}`}
+					className="line-clamp-3 text-sm [&_a]:relative [&_a]:z-10"
+				>
+					{/* 问题可能转述外部内容：图片只留成链接，不自动去取 */}
+					<Markdown text={q.question.replace(/!(\[[^\]\n]*\]\()/g, "$1")} />
+				</div>
+				<Link
+					to={home}
+					aria-labelledby={`question-${q.id} question-from-${q.id}`}
+					id={`question-from-${q.id}`}
+					className="truncate text-faint text-xs after:absolute after:inset-0"
+				>
+					{q.spaceId ? (space ?? t("space.questions.section")) : bot}
+				</Link>
+			</div>
+		</li>
+	);
 }
 
 export function InboxPage(): ReactNode {
@@ -321,7 +368,7 @@ export function InboxPage(): ReactNode {
 				</ul>
 			</InboxSection>
 		) : null;
-	// Space 协调者挂出的提问：在 Space 页作答，这里只列出并带过去；问题按排版显示，其中的链接单独能点
+	// 协调者与 Bot 挂出的提问：在它们的对话里作答，这里只列出并带过去
 	const questionSection = () =>
 		questions.length > 0 && (only === null || only === "you") ? (
 			<InboxSection
@@ -338,29 +385,11 @@ export function InboxPage(): ReactNode {
 			>
 				<ul className={PANEL}>
 					{questions.map((q) => (
-						<li key={q.id}>
-							{/* 整行打开 Space：链接铺满整行，问题里的链接浮在它上面 */}
-							<div className="relative flex min-w-0 flex-col gap-0.5 px-4 py-3 transition-colors duration-150 hover:bg-hover">
-								<div
-									id={`question-${q.id}`}
-									className="line-clamp-3 text-sm [&_a]:relative [&_a]:z-10"
-								>
-									{/* 问题可能转述外部内容：图片只留成链接，不自动去取 */}
-									<Markdown
-										text={q.question.replace(/!(\[[^\]\n]*\]\()/g, "$1")}
-									/>
-								</div>
-								<Link
-									to={`/space/${q.spaceId}`}
-									aria-labelledby={`question-${q.id} question-space-${q.id}`}
-									id={`question-space-${q.id}`}
-									className="truncate text-faint text-xs after:absolute after:inset-0"
-								>
-									{spaces.data?.spaces.find((s) => s.id === q.spaceId)?.name ??
-										t("space.questions.section")}
-								</Link>
-							</div>
-						</li>
+						<QuestionRow
+							key={q.id}
+							q={q}
+							space={spaces.data?.spaces.find((s) => s.id === q.spaceId)?.name}
+						/>
 					))}
 				</ul>
 			</InboxSection>

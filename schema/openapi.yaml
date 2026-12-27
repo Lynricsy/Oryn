@@ -6695,7 +6695,7 @@ paths:
       tags: [spaces]
       operationId: listOwnerQuestions
       summary: 待答的提问卡
-      description: Space 协调者用 `ask_owner` 挂出、还在等主人回答的问题，全部 Space 的都列，先问的在前。
+      description: Space 协调者与 Bot 用 `ask_owner` 挂出、还在等主人回答的问题，全部都列，先问的在前。
       responses:
         '200':
           description: 待答的提问卡
@@ -24708,11 +24708,14 @@ components:
     OwnerQuestion:
       type: object
       description: 一张待答的提问卡。`question` 与选项文字由协调者写，可能转述别处的内容：题干按 Markdown 显示，选项只认引用；链接点了才打开，网页图片只留成链接、不自动加载
-      required: [id, threadId, spaceId, question, options, multi, createdAt, expiresAt]
+      required: [id, threadId, question, options, multi, createdAt, expiresAt]
       properties:
         id: { $ref: '#/components/schemas/OwnerQuestionId' }
         threadId: { $ref: '#/components/schemas/ThreadId' }
-        spaceId: { $ref: '#/components/schemas/SpaceId' }
+        spaceId:
+          allOf:
+            - $ref: '#/components/schemas/SpaceId'
+          description: 提问的 Space；Bot 提的没有
         question: { type: string, maxLength: 1000 }
         options:
           type: array

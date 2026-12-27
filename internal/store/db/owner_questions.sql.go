@@ -102,7 +102,7 @@ type InsertOwnerQuestionParams struct {
 	ExpiresAt   int64  `json:"expiresAt"`
 }
 
-// Owner question cards (migration 0148): asked by a Space coordinator, settled only by the owner (or withdrawn, expired, closed).
+// Owner question cards (migration 0148): asked by a Space coordinator or a bot, settled only by the owner (or withdrawn, expired, closed).
 func (q *Queries) InsertOwnerQuestion(ctx context.Context, arg InsertOwnerQuestionParams) error {
 	_, err := q.db.ExecContext(ctx, insertOwnerQuestion,
 		arg.ID,
@@ -156,14 +156,14 @@ func (q *Queries) ListDueOwnerQuestionMessages(ctx context.Context, arg ListDueO
 
 const listOpenOwnerQuestions = `-- name: ListOpenOwnerQuestions :many
 SELECT q.id, q.thread_id, q.question, q.options, q.multi, q.recommended, q.state, q.selected, q.answer, q.reason, q.created_at, q.expires_at, q.settled_at, q.message, q.sent_at, q.next_at, q.attempts, q.delivered_at, s.id AS space_id FROM owner_questions q
-JOIN threads t ON t.id = q.thread_id JOIN spaces s ON s.id = t.space_id
+JOIN threads t ON t.id = q.thread_id LEFT JOIN spaces s ON s.id = t.space_id
 WHERE q.state = 'pending' AND q.expires_at > ?1 AND t.archived_at IS NULL
 ORDER BY q.created_at, q.id
 `
 
 type ListOpenOwnerQuestionsRow struct {
 	OwnerQuestion OwnerQuestion `json:"ownerQuestion"`
-	SpaceID       string        `json:"spaceId"`
+	SpaceID       *string       `json:"spaceId"`
 }
 
 // Pending cards of every Space, oldest first (cards about to be closed by the sweep are left out).

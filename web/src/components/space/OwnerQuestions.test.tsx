@@ -331,6 +331,35 @@ describe("OwnerQuestions", () => {
 		expect(radios.map((r) => r.checked)).toEqual([true, false]);
 	});
 
+	it("Bot 挂的提问：标题写它的名字，选项里文件库的图片直接显示，收件箱带到它的对话", async () => {
+		const file = (n: number) =>
+			`~/library/threads/${M9_IDS.main}/afl_${String(n).padStart(26, "0")}/draft.png`;
+		server.ownerQuestions.open.splice(0, 9, {
+			...(ownerQuestions[0] as (typeof ownerQuestions)[number]),
+			threadId: M9_IDS.main,
+			spaceId: "",
+			question: "挑一张草稿",
+			options: [1, 2].map((n) => ({
+				label: `草稿 ${n} ![草稿 ${n}](<${file(n)}>)`,
+				description: "",
+			})),
+			recommended: undefined,
+		});
+		const page = openPage(<OwnerQuestions threadId={M9_IDS.main} />);
+		const card = await page.shown(choice);
+		expect(await screen.findByText("全局助手的提问")).toBeTruthy();
+		const pics = card.getAllByRole<HTMLImageElement>("img");
+		expect(pics.map((p) => new URL(p.src).pathname)).toEqual(
+			[1, 2].map(
+				(n) =>
+					`/api/v1/assistant/files/afl_${String(n).padStart(26, "0")}/content`,
+			),
+		);
+		openPage(<InboxPage />);
+		const link = await screen.findByRole("link", { name: /挑一张草稿/ });
+		expect(link.getAttribute("href")).toMatch(/^\/assistant\//);
+	});
+
 	it("回答之后能在对话里看到当时的全部选项，标出选中的", () => {
 		const threadId = "T-questions-record";
 		const asked = [

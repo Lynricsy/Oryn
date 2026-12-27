@@ -1156,6 +1156,15 @@
 :where(td, th) .md-embed-block > img {
 	max-height: 10rem;
 }
+/* 提问卡的选项：图片压低；每项各带一张、并排比着选时放大些，不再套内框 */
+:where([data-ask-option-media]) .md-embed-block > img {
+	max-height: 10rem;
+}
+:where([data-ask-tiles]) .md-embed-block > img {
+	max-height: 14rem;
+	margin-inline: auto;
+	border: 0;
+}
 /* 放映框：宽高比由行内 style 预留（元数据到之前按 16:9） */
 .md-embed-video {
 	display: block;

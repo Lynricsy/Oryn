@@ -46,6 +46,8 @@ interface AskRefs {
 	embeds: MarkdownEmbeds;
 	/** 答完后的记录：图片取提问当时的存档，不去读 orb 上现在的文件 */
 	record: boolean;
+	/** 文件只认文件库（协调对话的提问）：本地图片也不去 orb 取 */
+	libraryOnly: boolean;
 }
 
 const AskRefsContext = createContext<AskRefs | null>(null);
@@ -128,6 +130,7 @@ export function AskScope({
 		() => ({
 			threadId,
 			record,
+			libraryOnly,
 			embeds: libraryOnly
 				? {
 						...base,
@@ -447,7 +450,7 @@ function AskImage(props: {
 		target.kind === "local" &&
 		(target.media === null || target.media.kind === "image");
 	const embedded =
-		refs && !(orbImage && !refs.record)
+		refs && !(orbImage && !refs.record && !refs.libraryOnly)
 			? refs.embeds.image({
 					target: props.src,
 					alt: props.alt,

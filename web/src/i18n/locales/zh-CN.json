@@ -9622,13 +9622,14 @@
 	"space": {
 		"questions": {
 			"title": "协调者的提问",
+			"titleBot": "{{name}}的提问",
 			"prev": "上一个提问",
 			"next": "下一个提问",
 			"collapse": "收起提问",
 			"expand": "展开提问",
 			"badge_one": "{{count}} 问",
 			"badge_other": "{{count}} 问",
-			"section": "Space 协调者的提问",
+			"section": "等你回答的提问",
 			"dismiss": "不用答了",
 			"expires": "{{time}} 过期"
 		},
@@ -9820,9 +9821,9 @@
 		"suggestionUntitled": "从建议开始",
 		"recap": "做了每日回顾（覆盖 {{since}} 起）",
 		"question": {
-			"answered": "你回答了协调者的提问",
-			"dismissed": "你忽略了协调者的提问",
-			"expired": "协调者的提问已过期，没有答案",
+			"answered": "你回答了提问",
+			"dismissed": "你没有回答这个提问",
+			"expired": "提问已过期，没有答案",
 			"closed": "对话归档时提问未回答，已关闭"
 		},
 		"recapPaused": "每日回顾已自动暂停：连续 5 次没看",

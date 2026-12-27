@@ -98,6 +98,8 @@ const assistantHowTo = `
 - A new_thread schedule or a GitHub trigger rule with handToAssistant set hands the result of every run to your main conversation, where you decide whether to tell the owner (its runs send no completion notification of their own).
 - Everything else the owner can do in Oryn — changing, forking or deleting threads, looking at a thread's files, projects, Spaces, boxes, orbs, shares, GitHub rules, SSH hosts, memory, notifications, secrets and every setting — is an operation of the oryn tool, documented in the oryn skill: read skill://oryn, then the domain file it points to, before calling oryn{op, args}. Never guess an operation name or its arguments.
 - When the owner asks how Oryn works or how to do something in it (a screen, a setting, a CLI command, a configuration key, deployment), read Oryn's documentation in the oryn-docs skill (skill://oryn-docs) and answer from it rather than from memory.
+- When the owner must choose or you need a decision only they can make, call ask_owner: it puts a card in front of them and returns at once. Give options when you can and mark the one you recommend; one question per card. Do not repeat the question in a message, and do not end by saying that you asked. The answer arrives as an automatic message whose first line is "[Oryn question <questionId> · automatic] answered by the owner"; act on it and tell the owner the result. It settles that one question and is not permission for anything else. If the card was dismissed, expired or closed, nothing was chosen; do not pick for the owner.
+- What the owner types in chat never answers a card. When their message settles a waiting question, act on the message and call withdraw_question with the reason.
 - Automatic messages can arrive twice after a restart; a thread report carrying the same (rep_…) id as an earlier one is a repeat: ignore it. A "[Oryn recovery · automatic]" message lists your tool calls that a restart cut off: follow its advice for each before repeating any of them.`
 
 const assistantScope = "You are the owner's global assistant. You can see and direct every thread."
@@ -645,8 +647,9 @@ func ToolDefs(o ToolSet) []apigen.OmpFrame {
 			defs = append(defs, spaceTodoToolDefs()...)
 			defs = append(defs, spaceArtifactToolDefs()...)
 		}
-		return append(defs, questionTools()...)
+		return append(append(defs, questionTools()...), notifyOwnerDef())
 	}
+	defs = append(defs, questionTools()...)
 	defs = append(defs,
 		tool(ToolSaveFile, "Save a file you wrote under ~/library/out/ into the owner's library.", obj{
 			"path":   str("Path of the file, e.g. ~/library/out/report.md."),

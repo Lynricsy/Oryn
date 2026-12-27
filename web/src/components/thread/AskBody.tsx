@@ -14,7 +14,7 @@ import {
 	useRef,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { optionParts } from "../../lib/ask-refs";
+import { allPictured, optionParts, PICTURE_TILES } from "../../lib/ask-refs";
 import { useImeComposition } from "../../lib/ime";
 import type {
 	AskQuestion,
@@ -135,8 +135,12 @@ export function QuestionBlock({
 	const { t } = useTranslation();
 	// 题目 id 只在一次提问内唯一：同页两张卡的单选若同名，浏览器会当成一组互相取消
 	const group = useId();
+	const parts = q.options.map((opt) =>
+		optionParts([{ kind: "text", text: opt.label }]),
+	);
+	const tiled = allPictured(parts);
 	return (
-		<fieldset className="m-0 flex flex-col gap-1.5 border-0 p-0">
+		<fieldset className="m-0 flex min-w-0 flex-col gap-1.5 border-0 p-0">
 			{q.header && (
 				<div className="font-medium text-2xs text-faint">{q.header}</div>
 			)}
@@ -147,59 +151,65 @@ export function QuestionBlock({
 			>
 				<AskProse text={q.question} />
 			</legend>
-			{q.options.map((opt, i) => {
-				const checked = value.selected.includes(opt.label);
-				const Control = q.multi ? Checkbox : Radio;
-				const { text, media } = optionParts([
-					{ kind: "text", text: opt.label },
-				]);
-				return (
-					<div
-						key={opt.label}
-						className={`${OPTION_BOX} ${checked ? OPTION_ON : OPTION_IDLE}`}
-					>
-						{/* biome-ignore lint/a11y/noLabelWithoutControl: 控件为 Checkbox / Radio 组件（内含原生 input） */}
-						<label className="flex cursor-pointer items-start gap-2.5 px-3 py-2">
-							<Control
-								name={group}
-								className="mt-0.5"
-								checked={checked}
-								onChange={() => onChange(toggleOption(q, value, opt.label))}
+			<div
+				data-ask-tiles={tiled ? "" : undefined}
+				className={tiled ? PICTURE_TILES : "contents"}
+			>
+				{q.options.map((opt, i) => {
+					const checked = value.selected.includes(opt.label);
+					const Control = q.multi ? Checkbox : Radio;
+					const { text, media } = parts[i] as (typeof parts)[number];
+					return (
+						<div
+							key={opt.label}
+							className={`${OPTION_BOX} ${checked ? OPTION_ON : OPTION_IDLE}`}
+						>
+							{/* biome-ignore lint/a11y/noLabelWithoutControl: 控件为 Checkbox / Radio 组件（内含原生 input） */}
+							<label className="flex cursor-pointer items-start gap-2.5 px-3 py-2">
+								<Control
+									name={group}
+									className="mt-0.5"
+									checked={checked}
+									onChange={() => onChange(toggleOption(q, value, opt.label))}
+								/>
+								<span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+									<span className="text-fg text-sm">
+										<RichContent nodes={text} option />
+									</span>
+									{q.recommended === i && (
+										<span className="ml-2 inline-flex align-middle">
+											<Badge tone="accent">{t("ui.recommended")}</Badge>
+										</span>
+									)}
+									{opt.description && (
+										<span className="mt-0.5 block text-muted text-xs leading-relaxed">
+											<RichText text={opt.description} option />
+										</span>
+									)}
+									{opt.preview && (
+										<pre className="mt-1.5 max-h-32 overflow-auto rounded-md bg-inset p-2 font-mono text-2xs">
+											{opt.preview}
+										</pre>
+									)}
+								</span>
+								{i < 9 && (
+									<span
+										aria-hidden
+										data-ask-digit={i + 1}
+										className="shrink-0 pointer-coarse:hidden"
+									>
+										<Kbd>{i + 1}</Kbd>
+									</span>
+								)}
+							</label>
+							<OptionMedia
+								media={media}
+								className={tiled ? "px-3 pb-3" : "pr-3 pb-2.5 pl-9"}
 							/>
-							<span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-								<span className="text-fg text-sm">
-									<RichContent nodes={text} option />
-								</span>
-								{q.recommended === i && (
-									<span className="ml-2 inline-flex align-middle">
-										<Badge tone="accent">{t("ui.recommended")}</Badge>
-									</span>
-								)}
-								{opt.description && (
-									<span className="mt-0.5 block text-muted text-xs leading-relaxed">
-										<RichText text={opt.description} option />
-									</span>
-								)}
-								{opt.preview && (
-									<pre className="mt-1.5 max-h-32 overflow-auto rounded-md bg-inset p-2 font-mono text-2xs">
-										{opt.preview}
-									</pre>
-								)}
-							</span>
-							{i < 9 && (
-								<span
-									aria-hidden
-									data-ask-digit={i + 1}
-									className="shrink-0 pointer-coarse:hidden"
-								>
-									<Kbd>{i + 1}</Kbd>
-								</span>
-							)}
-						</label>
-						<OptionMedia media={media} className="pr-3 pb-2.5 pl-9" />
-					</div>
-				);
-			})}
+						</div>
+					);
+				})}
+			</div>
 			<TextInput
 				placeholder={t(
 					q.options.length > 0 ? "ui.otherAnswer" : "ui.writeAnswer",

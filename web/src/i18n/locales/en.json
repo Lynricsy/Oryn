@@ -9622,13 +9622,14 @@
 	"space": {
 		"questions": {
 			"title": "Question from the coordinator",
+			"titleBot": "Question from {{name}}",
 			"prev": "Previous question",
 			"next": "Next question",
 			"collapse": "Collapse question",
 			"expand": "Expand question",
 			"badge_one": "{{count}} question",
 			"badge_other": "{{count}} questions",
-			"section": "Questions from Space coordinators",
+			"section": "Questions waiting for you",
 			"dismiss": "No answer needed",
 			"expires": "Expires {{time}}"
 		},
@@ -9820,10 +9821,10 @@
 		"suggestionUntitled": "Started from a suggestion",
 		"recap": "Wrote the daily recap (covering since {{since}})",
 		"question": {
-			"answered": "You answered the coordinator's question",
-			"dismissed": "You dismissed the coordinator's question",
-			"expired": "The coordinator's question expired without an answer",
-			"closed": "The coordinator's question was closed when the conversation was archived"
+			"answered": "You answered a question",
+			"dismissed": "You dismissed a question",
+			"expired": "The question expired without an answer",
+			"closed": "The question was closed when the conversation was archived"
 		},
 		"recapPaused": "Daily recap paused automatically: the last 5 went unread",
 		"researchSources": "Sources",

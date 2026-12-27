@@ -126,6 +126,20 @@ export function optionParts(nodes: readonly RichNode[]): {
 	return { text, media };
 }
 
+/** 每个选项各带一张图：并排放，一眼比着选；回看时同样。 */
+export function allPictured(
+	parts: readonly { media: readonly AskToken[] }[],
+): boolean {
+	return (
+		parts.length > 1 &&
+		parts.every(({ media }) => media.length === 1 && media[0]?.kind === "image")
+	);
+}
+
+/** 并排时的网格：窄屏一行两张，放得下就排成一行。 */
+export const PICTURE_TILES =
+	"grid grid-cols-[repeat(auto-fit,minmax(9rem,1fr))] gap-2";
+
 /** 只要文字的地方（工具卡标题、回执）：引用留下它的文字。 */
 export function askPlainText(text: string): string {
 	return askTokens(text)

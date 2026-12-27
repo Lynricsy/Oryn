@@ -1,5 +1,5 @@
 /**
- * Space 协调对话的提问卡：协调者用 `ask_owner` 挂出的问题，停在输入坞里等主人回答，不占协调者的回合。
+ * 协调对话（Space 协调者、全局助手与专职 Bot）的提问卡：用 `ask_owner` 挂出的问题，停在输入坞里等主人回答，不占协调者的回合。
  * 外框、题目与数字键同工作线程的提问（`RequestFrame`、`QuestionBlock`）。几张同时待答时一次显示一张、可以翻看；每张卡
  * 各自提交、只结自己（问题先后到达，也各自过期），所以没有分步提问那样的汇总页。在输入框里打字不会结掉任何一张。
  * 推荐项只加标记，不预选；问题与选项可能转述不可信内容，一律作文本节点显示。
@@ -20,6 +20,7 @@ import {
 	useSettleOwnerQuestion,
 	useSettlingOwnerQuestions,
 } from "../../api/owner-question-queries";
+import { PRIMARY_BOT_ID, threadBotId } from "../../lib/bots";
 import { formatDateTime } from "../../lib/format";
 import {
 	dropAskDraft,
@@ -30,8 +31,9 @@ import {
 } from "../../state/ask-drafts";
 import { useAskKeyCard } from "../../state/ask-keys";
 import { useNotifications } from "../../state/notifications";
-import { useThread } from "../../state/stores";
+import { useIndex, useThread } from "../../state/stores";
 import { dockPendingUi } from "../../state/thread-reducer";
+import { useBotName } from "../assistant/bot-name";
 import {
 	EMPTY,
 	fieldOf,
@@ -104,6 +106,9 @@ function LostReplies({
 export function OwnerQuestions({ threadId }: { threadId: string }): ReactNode {
 	const { t } = useTranslation();
 	const questions = useOwnerQuestions().filter((q) => q.threadId === threadId);
+	const thread = useIndex((s) => s.threads[threadId]);
+	const ofBot = questions[0]?.spaceId === "";
+	const bot = useBotName(thread ? threadBotId(thread) : PRIMARY_BOT_ID, ofBot);
 	const [open, setOpen] = useState(true);
 	// 记住正在看哪一张：别的卡到达或结掉时不换走；它自己结掉后显示同一位置的下一张
 	const [at, setAt] = useState({ id: "", index: 0 });
@@ -160,7 +165,11 @@ export function OwnerQuestions({ threadId }: { threadId: string }): ReactNode {
 			{lost}
 			<RequestFrame
 				data-testid="owner-questions"
-				head={t("space.questions.title")}
+				head={
+					ofBot
+						? t("space.questions.titleBot", { name: bot })
+						: t("space.questions.title")
+				}
 				actions={
 					<>
 						{total > 1 && (
