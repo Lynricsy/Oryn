@@ -127,7 +127,12 @@ export function WaitingCard({
 	const heading = approval
 		? { head: approvalTitle(approval, t), detail: "" }
 		: waitingHeading(item, mode, t);
-	const level = "req" in mode ? levelOf(mode.req, approval) : null;
+	const level =
+		"req" in mode
+			? levelOf(mode.req, approval)
+			: item.unclear && item.quickAnswer?.high
+				? "high"
+				: null;
 	const mcp = mode.kind === "confirm" ? mcpAuthorizationOf(mode.req) : null;
 	// confirm 的说明由 ConfirmBody 显示、守门人卡的动作与理由由 GateReviewBody 显示、一触作答带完整问题：不再重复摘要
 	const summary =
@@ -199,7 +204,8 @@ export function WaitingCard({
 				) : mode.kind === "confirm" || mode.kind === "select" ? (
 					<div
 						inert={sending}
-						className={`flex min-w-0 flex-col px-3.5 pt-2 pb-3 ${sending ? "opacity-60" : ""}`}
+						// 确认卡给全文，可能很长：限高，正文自己滚，按钮留在底部
+						className={`flex min-w-0 flex-col px-3.5 pt-2 pb-3 ${mode.kind === "confirm" ? "max-h-[28rem] min-h-0" : ""} ${sending ? "opacity-60" : ""}`}
 					>
 						{heading.detail && <TitleDetail text={heading.detail} />}
 						{mode.kind === "select" && approval ? (

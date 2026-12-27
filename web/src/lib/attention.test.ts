@@ -7,6 +7,7 @@ import {
 	type AttentionWaiting,
 	botCards,
 	formatUpcoming,
+	markUnclear,
 	waitingAnswerOf,
 	waitingHref,
 	waitingKey,
@@ -46,6 +47,47 @@ describe("attention 规则", () => {
 		expect(waitingKey(w({ kind: "worker", threadId: "T-9" }))).toBe(
 			"worker:T-9",
 		);
+	});
+
+	it("同一对话里看上去一模一样的几件只给「去处理」，看得出差别、或不在同一对话的照常就地作答", () => {
+		const card = (id: string, duties: string, threadId = "A-1") =>
+			w({
+				kind: "confirm",
+				threadId,
+				confirmationId: id,
+				request: {
+					type: "extension_ui_request",
+					method: "confirm",
+					id,
+					title: "t",
+					message: "m",
+					oryn: {
+						card: {
+							kind: "update_profile",
+							deadline: Number(id),
+							facts: [{ key: "duties", value: duties }],
+							paramsTruncated: true,
+						},
+					},
+				},
+			});
+		const kinds = (...items: AttentionWaiting[]) =>
+			markUnclear(items).map((x) => waitingAnswerOf(x).kind);
+		expect(kinds(card("1", "甲"), card("2", "甲"), card("3", "乙"))).toEqual([
+			"link",
+			"link",
+			"confirm",
+		]);
+		expect(kinds(card("1", "甲"), card("2", "甲", "A-2"))).toEqual([
+			"confirm",
+			"confirm",
+		]);
+		expect(
+			kinds(
+				w({ requestId: "1", notificationId: "n1", quickAnswer: quick }),
+				w({ requestId: "2", notificationId: "n2", quickAnswer: quick }),
+			),
+		).toEqual(["link", "link"]);
 	});
 
 	it("Bot 卡不含 worker", () => {

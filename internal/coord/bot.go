@@ -338,9 +338,9 @@ func profileSummary(cur db.Bot, next identity.Profile, changed []string, en bool
 		case "title":
 			fmt.Fprintf(&sb, "\n- %s%s → %s", w.title, val(cur.Title), val(next.Title))
 		case "duties":
-			fmt.Fprintf(&sb, "\n- %s%d → %d%s\n\n%s", w.duties, utf8.RuneCountInString(cur.Duties), utf8.RuneCountInString(next.Duties), w.chars, truncRunes(next.Duties, 1500))
+			fmt.Fprintf(&sb, "\n- %s%d → %d%s\n\n%s", w.duties, utf8.RuneCountInString(cur.Duties), utf8.RuneCountInString(next.Duties), w.chars, truncRunes(next.Duties, oldFactMax))
 		case "persona":
-			fmt.Fprintf(&sb, "\n- %s%d → %d%s\n\n%s", w.persona, utf8.RuneCountInString(cur.Persona), utf8.RuneCountInString(next.Persona), w.chars, truncRunes(next.Persona, 1500))
+			fmt.Fprintf(&sb, "\n- %s%d → %d%s\n\n%s", w.persona, utf8.RuneCountInString(cur.Persona), utf8.RuneCountInString(next.Persona), w.chars, truncRunes(next.Persona, oldFactMax))
 		case "avatar":
 			switch {
 			case next.AvatarIcon != nil:
@@ -396,6 +396,7 @@ func profileCard(cur db.Bot, next identity.Profile, changed []string) *confirmCa
 				card.Facts = append(card.Facts, confirmFact{Key: "avatar", Value: *next.AvatarCharacter, Code: *next.AvatarCharacter})
 			case next.AvatarImage != nil:
 				card.Facts = append(card.Facts, confirmFact{Key: "avatar", Value: "a new image", Code: "image"})
+				card.SummaryTruncated = true // 通知里看不到换成哪张图
 			default:
 				card.Facts = append(card.Facts, confirmFact{Key: "avatar", Value: "(cleared)", Code: "cleared"})
 			}
@@ -653,10 +654,10 @@ func createBotSummary(a createBotArgs, title string, en bool) string {
 		job, persona = "\n\nIts job:\n\n", "\n\nIts persona:\n\n"
 	}
 	if a.Duties != "" {
-		s += job + truncRunes(a.Duties, 1500)
+		s += job + truncRunes(a.Duties, oldFactMax)
 	}
 	if a.Persona != "" {
-		s += persona + truncRunes(a.Persona, 1500)
+		s += persona + truncRunes(a.Persona, oldFactMax)
 	}
 	return s
 }

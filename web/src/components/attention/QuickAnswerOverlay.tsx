@@ -196,6 +196,7 @@ export function quickOf(
 	if (c)
 		return c.notificationId &&
 			c.quickAnswer &&
+			!c.unclear &&
 			c.kind !== "gate" &&
 			c.kind !== "gate_queued"
 			? { id: c.notificationId, quick: c.quickAnswer }

@@ -116,7 +116,7 @@ func (s *Service) requestConfirm(ctx context.Context, c toolCtx, r confirmReq) (
 	}
 	summary := truncRunes(r.Summary, cmp.Or(r.SummaryMax, confirmSummaryMax))
 	if r.Card != nil {
-		r.Card.SummaryTruncated = summary != r.Summary
+		r.Card.SummaryTruncated = r.Card.SummaryTruncated || summary != r.Summary
 	}
 	if r.Deadline != 0 {
 		// 通知只看正文：截止写在末尾，不会被截掉
