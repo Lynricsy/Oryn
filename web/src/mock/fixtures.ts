@@ -6446,6 +6446,19 @@ const ZOO_VIEW_CALLS: (ZooCall & { id: string })[] = [
 		text: VIEW_RENDERED,
 		details: viewRendered(VIEW_OVERVIEW),
 	},
+	...(
+		[
+			["青瓷茶壶", "1"],
+			["夜班管理员", "2"],
+			["围巾换成红的，耳朵大一点", "3"],
+		] as const
+	).map(([title, n]) => ({
+		id: `toolu_zoo_character_${n}`,
+		name: n === "3" ? "change_character" : "make_character",
+		args: n === "3" ? { title } : { name: title },
+		text: "Started.",
+		details: { characterJob: `chj_01HZX3J9Q4W8E5R6T7Y8U9ABC${n}` },
+	})),
 	...HEALTH_CARDS.map((args) => ({
 		id: `toolu_zoo_health_${args.kind}`,
 		name: "health_card",

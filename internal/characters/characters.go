@@ -49,12 +49,22 @@ type Character struct {
 	Pack Pack
 	// Wearers 是正在用它的 Bot（db.Character.WornBy 是删除那一刻的名单）。
 	Wearers []string
+	// Cost 是做它、改它一共花了多少；不是在这里做的为 nil。
+	Cost *Cost
+}
+
+// Cost 是出图的实际花费（制作角色的活记下的合计）。
+type Cost struct {
+	USD                       float64
+	Images, Unpriced, Unknown int64
 }
 
 // Version 是角色的一版。
 type Version struct {
 	Version, CreatedAt int64
 	Pack               Pack
+	// Source 是这一版的来历；手工放进来的是 nil。
+	Source *Source
 }
 
 // Service 是角色库。
@@ -79,45 +89,59 @@ func New(st *store.Store, dataDir string, worn func(botID string)) (*Service, er
 
 var idRe = regexp.MustCompile(`^chr_[0-9A-Z]{26}$`)
 
-// Create 存一个新角色。pack 里的图片字段是 files 的键。
-func (s *Service) Create(ctx context.Context, pack []byte, files map[string][]byte) (Character, error) {
-	return s.save(ctx, ids.Character(), true, pack, files)
+// Source 是一版角色的来历，改一处时从这里接着做。Layers 的值在存的时候是 files 的键，读出来是 sha256。
+type Source struct {
+	Spec json.RawMessage `json:"spec"`
+	// Layers 是每一层的原图（没有裁过、压过的）；base 是选中的草稿。
+	Layers map[string]string `json:"layers"`
 }
 
-// Update 给角色存新的一版并换上。pack 里的图片字段是 files 的键，或这个角色已有图片的 sha256。
-func (s *Service) Update(ctx context.Context, id string, pack []byte, files map[string][]byte) (Character, error) {
-	return s.save(ctx, id, false, pack, files)
+// Create 存一个新角色。pack 里的图片字段和 src.Layers 是 files 的键。
+func (s *Service) Create(ctx context.Context, pack []byte, files map[string][]byte, src *Source) (Character, error) {
+	id := ids.Character()
+	if _, err := s.save(ctx, id, true, pack, files, src); err != nil {
+		return Character{}, err
+	}
+	return s.Get(ctx, id)
 }
 
-func (s *Service) save(ctx context.Context, id string, create bool, raw []byte, files map[string][]byte) (Character, error) {
+// Add 给角色存新的一版，返回版本号。有 Bot 正用着它时只存不换，等主人点头再 Use；没人用时直接换到新的一版。
+// 图片字段可以是 files 的键，或这个角色已有图片的 sha256。
+func (s *Service) Add(ctx context.Context, id string, pack []byte, files map[string][]byte, src *Source) (int64, error) {
+	return s.save(ctx, id, false, pack, files, src)
+}
+
+func (s *Service) save(ctx context.Context, id string, create bool, raw []byte, files map[string][]byte, src *Source) (int64, error) {
 	p, err := parsePack(raw)
 	if err != nil {
-		return Character{}, err
+		return 0, err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !create {
 		if c, err := s.Get(ctx, id); err != nil {
-			return Character{}, err
+			return 0, err
 		} else if c.DeletedAt != nil {
-			return Character{}, ErrNotFound
+			return 0, ErrNotFound
 		}
 	}
 	still, write, err := s.collect(id, p, files)
 	if err != nil {
-		return Character{}, err
+		return 0, err
+	}
+	source, err := s.keepSource(id, src, files, write)
+	if err != nil {
+		return 0, err
 	}
 	if err := s.writeFiles(id, write); err != nil {
-		return Character{}, err
+		return 0, err
 	}
 	body, err := json.Marshal(p)
 	if err != nil {
-		return Character{}, err
+		return 0, err
 	}
-	now := s.now().UnixMilli()
-	var bots []string
+	now, version := s.now().UnixMilli(), int64(1)
 	err = s.st.Tx(ctx, func(q *db.Queries) error {
-		version := int64(1)
 		if create {
 			if err := q.InsertCharacter(ctx, db.InsertCharacterParams{ID: id, Now: now}); err != nil {
 				return err
@@ -129,17 +153,59 @@ func (s *Service) save(ctx context.Context, id string, create bool, raw []byte, 
 			}
 			version = last + 1
 		}
-		if err := q.InsertCharacterVersion(ctx, db.InsertCharacterVersionParams{CharacterID: id, Version: version, Pack: string(body), CreatedAt: now}); err != nil {
+		if err := q.InsertCharacterVersion(ctx, db.InsertCharacterVersionParams{CharacterID: id, Version: version, Pack: string(body), Source: source, CreatedAt: now}); err != nil {
 			return err
 		}
-		bots, err = use(ctx, q, id, version, still, now)
+		worn, err := q.ListBotsWearing(ctx, id)
+		if err != nil || len(worn) > 0 {
+			return err
+		}
+		_, err = use(ctx, q, id, version, still, now)
 		return err
 	})
-	if err != nil {
-		return Character{}, err
+	return version, err
+}
+
+// keepSource 把来历里的原图加进要写的文件，返回存库的 JSON。
+func (s *Service) keepSource(id string, src *Source, files, write map[string][]byte) (*string, error) {
+	if src == nil {
+		return nil, nil
 	}
-	s.notify(bots)
-	return s.Get(ctx, id)
+	out := Source{Spec: src.Spec, Layers: make(map[string]string, len(src.Layers))}
+	for n, name := range src.Layers {
+		data, ok := files[name]
+		if !ok {
+			if _, err := s.File(id, name); err != nil {
+				return nil, invalid("layer %q was not provided", n)
+			}
+			out.Layers[n] = name
+			continue
+		}
+		sum := sha256.Sum256(data)
+		sha := hex.EncodeToString(sum[:])
+		write[sha], out.Layers[n] = data, sha
+	}
+	b, err := json.Marshal(out)
+	if err != nil {
+		return nil, err
+	}
+	text := string(b)
+	return &text, nil
+}
+
+// PackOf 返回一版的角色包。
+func (s *Service) PackOf(ctx context.Context, id string, version int64) (Pack, error) {
+	v, err := s.version(ctx, id, version)
+	return v.Pack, err
+}
+
+// Source 返回一版的来历；手工放进来的没有，返回 nil。
+func (s *Service) Source(ctx context.Context, id string, version int64) (*Source, error) {
+	v, err := s.version(ctx, id, version)
+	if err != nil {
+		return nil, err
+	}
+	return v.Source, nil
 }
 
 // Use 换回（或换到）某一版，正在用它的 Bot 一起换。
@@ -214,7 +280,13 @@ func (s *Service) fill(ctx context.Context, row db.Character, pack string) (Char
 		return Character{}, err
 	}
 	var err error
-	c.Wearers, err = s.st.Q.ListBotsWearing(ctx, row.ID)
+	if c.Wearers, err = s.st.Q.ListBotsWearing(ctx, row.ID); err != nil {
+		return c, err
+	}
+	cost, err := s.st.Q.CharacterCost(ctx, row.ID)
+	if cost.Images+cost.Unknown > 0 {
+		c.Cost = &Cost{cost.CostUsd, cost.Images, cost.Unpriced, cost.Unknown}
+	}
 	return c, err
 }
 
@@ -231,6 +303,12 @@ func (s *Service) Versions(ctx context.Context, id string) ([]Version, error) {
 	for i, r := range rows {
 		out[i] = Version{Version: r.Version, CreatedAt: r.CreatedAt}
 		if err := json.Unmarshal([]byte(r.Pack), &out[i].Pack); err != nil {
+			return nil, err
+		}
+		if r.Source == nil {
+			continue
+		}
+		if err := json.Unmarshal([]byte(*r.Source), &out[i].Source); err != nil {
 			return nil, err
 		}
 	}
