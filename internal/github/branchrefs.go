@@ -1,8 +1,10 @@
 package github
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -16,14 +18,17 @@ import (
 // zeroOID 在 updateRefs 里表示「不存在」：作旧值是新建，作新值是删除。
 const zeroOID = "0000000000000000000000000000000000000000"
 
-const branchSnapshotQuery = `query($owner:String!,$name:String!,$after:String){viewer{login} repository(owner:$owner,name:$name){id viewerPermission isArchived defaultBranchRef{name} refs(refPrefix:"refs/heads/",first:100,after:$after,orderBy:{field:TAG_COMMIT_DATE,direction:DESC}){pageInfo{hasNextPage endCursor} nodes{name target{oid} associatedPullRequests(first:10,orderBy:{field:CREATED_AT,direction:DESC}){nodes{number title state isDraft url headRefName headRefOid baseRefName isCrossRepository mergedAt}}}}}}`
+// stateTimeout 是删、建之后再看一眼分支的时限。
+const stateTimeout = 10 * time.Second
+
+const branchSnapshotQuery = `query($owner:String!,$name:String!,$after:String){viewer{login} repository(owner:$owner,name:$name){id viewerPermission isArchived defaultBranchRef{name} refs(refPrefix:"refs/heads/",first:100,after:$after,orderBy:{field:TAG_COMMIT_DATE,direction:DESC}){pageInfo{hasNextPage endCursor} nodes{name target{oid} associatedPullRequests(first:10,orderBy:{field:CREATED_AT,direction:DESC}){nodes{number title state isDraft url headRefName headRefOid baseRefName isCrossRepository headRepository{id} mergedAt}}}}}}`
 
 // openPullsQuery 取开着的 PR 两头的分支：分支上的 PR 列表只有最近几个，也看不出谁要合进它。
 const openPullsQuery = `query($owner:String!,$name:String!,$after:String){repository(owner:$owner,name:$name){pullRequests(states:OPEN,first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{headRefName baseRefName isCrossRepository}}}}`
 
 const moveBranchMutation = `mutation($repo:ID!,$ref:GitRefname!,$from:GitObjectID!,$to:GitObjectID!){updateRefs(input:{repositoryId:$repo,refUpdates:[{name:$ref,beforeOid:$from,afterOid:$to}]}){clientMutationId}}`
 
-const branchStateQuery = `query($owner:String!,$name:String!,$ref:String!,$oid:GitObjectID!){repository(owner:$owner,name:$name){viewerPermission isArchived ref(qualifiedName:$ref){target{oid}} object(oid:$oid){oid}}}`
+const branchStateQuery = `query($owner:String!,$name:String!,$ref:String!,$branch:String!,$oid:GitObjectID!){repository(owner:$owner,name:$name){viewerPermission isArchived ref(qualifiedName:$ref){target{oid} associatedPullRequests(states:OPEN,first:1){totalCount}} into:pullRequests(states:OPEN,baseRefName:$branch,first:1){totalCount} object(oid:$oid){oid}}}`
 
 const repoIDQuery = `query($owner:String!,$name:String!){repository(owner:$owner,name:$name){id}}`
 
@@ -47,6 +52,9 @@ type refPull struct {
 	Base     string     `json:"baseRefName"`
 	Fork     bool       `json:"isCrossRepository"`
 	MergedAt *time.Time `json:"mergedAt"`
+	HeadRepo *struct {
+		ID string `json:"id"`
+	} `json:"headRepository"`
 }
 
 func canPush(permission string, archived bool) bool {
@@ -159,7 +167,12 @@ func (s *Service) BranchSnapshot(ctx context.Context, projectID string) (*ghrefs
 		for _, n := range r.Refs.Nodes {
 			b := ghrefs.Branch{Name: n.Name, SHA: n.Target.OID, Protected: protected[n.Name], Target: into[n.Name], Open: from[n.Name]}
 			for _, p := range n.Pulls.Nodes {
-				if p.Fork || p.Head != n.Name {
+				if p.Fork {
+					// 本仓库是 fork 时，从这个分支开给上游的 PR 也算在用；别人 fork 里的同名分支不算
+					b.Open = b.Open || p.State == "OPEN" && p.HeadRepo != nil && p.HeadRepo.ID == r.ID
+					continue
+				}
+				if p.Head != n.Name {
 					continue
 				}
 				v := ghrefs.Pull{Number: p.Number, Title: p.Title, URL: p.URL, State: strings.ToLower(p.State), Draft: p.IsDraft, Base: p.Base, HeadSHA: p.HeadSHA}
@@ -183,7 +196,7 @@ func (s *Service) BranchSnapshot(ctx context.Context, projectID string) (*ghrefs
 }
 
 // DeleteBranch 删掉 GitHub 上的分支 name，只在它还指着 sha 时删；RestoreBranch 用 sha 重建它，只在没有同名分支时建。
-// repoID 为空时先查。detail 是 GitHub 拒绝时的原话。连不上、限流或身份失效时返回 err，分支还是原样。
+// repoID 为空时先查。detail 是 GitHub 拒绝时的原话。连不上、限流或身份失效时返回 err：分支多半没动，说不准的要再查。
 func (s *Service) DeleteBranch(ctx context.Context, projectID, repoID, name, sha string) (res ghrefs.Result, detail string, err error) {
 	return s.moveBranch(ctx, projectID, repoID, name, sha, zeroOID)
 }
@@ -219,45 +232,78 @@ func (s *Service) moveBranch(ctx context.Context, projectID, repoID, name, from,
 	if merr == nil {
 		return ghrefs.Done, "", nil
 	}
-	// 没有回应时分支可能已经动了，被拒时原话说不清是哪一种：都看一眼分支现在在哪
+	// 没读到完整回答时分支可能已经动了，被拒时原话说不清是哪一种：都看一眼分支现在在哪。刚才那次可能就是超时，另给时间
+	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), stateTimeout)
+	defer cancel()
+	sha := to
+	if to == zeroOID {
+		sha = from
+	}
+	now, held, err := s.branchState(sctx, owner, repo, name, sha)
+	if err != nil {
+		return "", "", merr
+	}
+	var refused gqlError
+	said := errors.As(merr, &refused)
+	at := cmp.Or(now.SHA, zeroOID)
+	switch {
+	case at == to && (to != zeroOID || !said):
+		return ghrefs.Done, "", nil
+	case at == to:
+		return ghrefs.Gone, "", nil
+	case at != from:
+		return ghrefs.Moved, "", nil
+	case !said:
+		return "", "", merr
+	case !now.CanPush:
+		return ghrefs.Denied, string(refused), nil
+	case !held:
+		return ghrefs.Missing, "", nil
+	}
+	return ghrefs.Ruled, string(refused), nil
+}
+
+// BranchNow 现查一个分支。
+func (s *Service) BranchNow(ctx context.Context, projectID, name string) (ghrefs.Now, error) {
+	_, owner, repo, ok, err := s.projectOnGitHub(ctx, projectID)
+	if err != nil {
+		return ghrefs.Now{}, err
+	}
+	if !ok {
+		return ghrefs.Now{}, fmt.Errorf("github: 项目 %s 的仓库不在 github.com", projectID)
+	}
+	now, _, err := s.branchState(ctx, owner, repo, name, zeroOID)
+	return now, err
+}
+
+// branchState 查分支 name 此刻的样子，以及提交 oid 在不在仓库里。
+func (s *Service) branchState(ctx context.Context, owner, repo, name, oid string) (now ghrefs.Now, held bool, err error) {
+	type count struct {
+		Total int `json:"totalCount"`
+	}
 	var out struct {
 		Repository *struct {
 			Permission string `json:"viewerPermission"`
 			Archived   bool   `json:"isArchived"`
 			Ref        *struct {
 				Target gqlOID `json:"target"`
+				Pulls  count  `json:"associatedPullRequests"`
 			} `json:"ref"`
+			Into   count   `json:"into"`
 			Object *gqlOID `json:"object"`
 		} `json:"repository"`
 	}
-	sha := to
-	if to == zeroOID {
-		sha = from
-	}
-	if err := s.graphql(ctx, slotUser, branchStateQuery, map[string]any{"owner": owner, "name": repo, "ref": ref, "oid": sha}, &out); err != nil {
-		return "", "", merr
+	vars := map[string]any{"owner": owner, "name": repo, "ref": "refs/heads/" + name, "branch": name, "oid": oid}
+	if err := s.graphql(ctx, slotUser, branchStateQuery, vars, &out); err != nil {
+		return now, false, err
 	}
 	r := out.Repository
 	if r == nil {
-		return ghrefs.Denied, merr.Error(), nil
+		return now, false, &ghError{Kind: kindNotFound, Status: 404, Msg: "repository not found"}
 	}
-	now := zeroOID
+	now.CanPush, now.Target = canPush(r.Permission, r.Archived), r.Into.Total > 0
 	if r.Ref != nil {
-		now = r.Ref.Target.OID
+		now.SHA, now.Open = r.Ref.Target.OID, r.Ref.Pulls.Total > 0
 	}
-	switch {
-	case now == to && to != zeroOID, now == to && IsUpstream(merr):
-		return ghrefs.Done, "", nil
-	case now == to:
-		return ghrefs.Gone, "", nil
-	case now != from:
-		return ghrefs.Moved, "", nil
-	case IsUpstream(merr):
-		return "", "", merr
-	case !canPush(r.Permission, r.Archived):
-		return ghrefs.Denied, merr.Error(), nil
-	case r.Object == nil:
-		return ghrefs.Missing, "", nil
-	}
-	return ghrefs.Ruled, strings.TrimPrefix(merr.Error(), "github: graphql: "), nil
+	return now, r.Object != nil, nil
 }

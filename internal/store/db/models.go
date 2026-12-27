@@ -493,6 +493,7 @@ type BoxSecret struct {
 type BranchCleanup struct {
 	ID            int64   `json:"id"`
 	ProjectID     string  `json:"projectId"`
+	Repo          string  `json:"repo"`
 	Run           string  `json:"run"`
 	Name          string  `json:"name"`
 	Sha           string  `json:"sha"`

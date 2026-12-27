@@ -21653,6 +21653,9 @@ type ProjectRepoCleanup struct {
 	// CanDelete 这个账号能删这个仓库的分支
 	CanDelete bool `json:"canDelete"`
 
+	// History 以前清理过，`/repo/cleanup/log` 里有记录
+	History bool `json:"history"`
+
 	// Issue 没问到 GitHub 的原因
 	Issue *ProjectRepoPullsIssue `json:"issue,omitempty"`
 

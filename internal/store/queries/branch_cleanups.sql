@@ -1,8 +1,8 @@
 -- Branch cleanups (migration 0202): one row per branch the owner asked to delete, kept so that it can be restored.
 
 -- name: InsertBranchCleanup :exec
-INSERT INTO branch_cleanups (project_id, run, name, sha, branch, outcome, detail, created_at, done_at)
-VALUES (@project_id, @run, @name, @sha, @branch, @outcome, @detail, @created_at, @done_at);
+INSERT INTO branch_cleanups (project_id, repo, run, name, sha, branch, outcome, detail, created_at, done_at)
+VALUES (@project_id, @repo, @run, @name, @sha, @branch, @outcome, @detail, @created_at, @done_at);
 
 -- name: SetBranchCleanupOutcome :exec
 UPDATE branch_cleanups SET outcome = CAST(@outcome AS TEXT), detail = @detail, done_at = CAST(@done_at AS INTEGER) WHERE id = @id;
@@ -20,21 +20,35 @@ UPDATE branch_cleanups SET outcome = 'interrupted', done_at = CAST(@now AS INTEG
 UPDATE branch_cleanups SET restored = CAST(@restored AS TEXT), restore_detail = @restore_detail WHERE id = @id;
 
 -- name: GetBranchCleanup :one
-SELECT * FROM branch_cleanups WHERE id = @id AND project_id = @project_id;
+SELECT * FROM branch_cleanups WHERE id = @id AND project_id = @project_id AND repo = @repo;
 
 -- The latest rows of a project, newest run first, in list order inside a run.
 -- name: ListBranchCleanups :many
 SELECT * FROM (
-    SELECT * FROM branch_cleanups WHERE project_id = @project_id ORDER BY id DESC LIMIT @lim
+    SELECT * FROM branch_cleanups WHERE project_id = @project_id AND repo = @repo ORDER BY id DESC LIMIT @lim
 ) ORDER BY id;
 
 -- name: ListBranchCleanupRun :many
-SELECT * FROM branch_cleanups WHERE project_id = @project_id AND run = @run ORDER BY id;
+SELECT * FROM branch_cleanups WHERE project_id = @project_id AND repo = @repo AND run = @run ORDER BY id;
+
+-- name: HasBranchCleanups :one
+SELECT CAST(EXISTS (SELECT 1 FROM branch_cleanups WHERE project_id = @project_id AND repo = @repo) AS INTEGER);
 
 -- name: ListRestoredBranches :many
-SELECT DISTINCT name, sha FROM branch_cleanups WHERE project_id = @project_id AND restored = 'done';
+SELECT DISTINCT name, sha FROM branch_cleanups WHERE project_id = @project_id AND repo = @repo AND restored = 'done';
 
 -- ---------- which threads are on a branch ----------
+
+-- Threads linked to pull requests opened from a branch of the repo itself, by branch: GitHub lists only the latest few.
+-- name: ListHeadRefThreads :many
+SELECT DISTINCT gp.head_ref, tp.thread_id
+FROM thread_pulls tp JOIN github_pulls gp ON gp.repo_id = tp.repo_id AND gp.number = tp.number
+WHERE tp.repo_id = @repo_id AND tp.unlinked = 0 AND gp.same_repo;
+
+-- Every thread that has one of these commits, not just the one credited with it.
+-- name: ListThreadsHoldingCommits :many
+SELECT DISTINCT tc.sha, tc.thread_id FROM thread_commits tc JOIN threads t ON t.id = tc.thread_id
+WHERE t.project_id = CAST(@project_id AS TEXT) AND tc.sha IN (sqlc.slice('shas'));
 
 -- name: ListRepoPushThreads :many
 SELECT DISTINCT ref, thread_id FROM repo_pushes WHERE project_id = @project_id;

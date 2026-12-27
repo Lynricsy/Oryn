@@ -71,6 +71,7 @@ export class MockRepoCleanup {
 				kept: [],
 				truncated: false,
 				running: false,
+				history: false,
 			};
 		return {
 			supported: true,
@@ -79,6 +80,7 @@ export class MockRepoCleanup {
 			login: "can1357",
 			truncated: false,
 			running: this.running,
+			history: this.items.length > 0,
 			branches: commits
 				.map((c, i) => {
 					const name = nameOf(c, i);

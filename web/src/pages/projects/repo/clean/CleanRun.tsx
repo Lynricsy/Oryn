@@ -205,6 +205,53 @@ function DoneRows({
 const commitsOf = (projectId: string, x: RepoCleanupItem): string =>
 	`/projects/${projectId}/commits?ref=${encodeURIComponent(x.branch.name)}`;
 
+/** 没删成的，写原因。 */
+function LeftRows({
+	projectId,
+	items,
+	faces,
+}: {
+	projectId: string;
+	items: readonly RepoCleanupItem[];
+	faces: Faces;
+}): ReactNode {
+	const { t } = useTranslation();
+	const kept = useKeptText("");
+	const why = (x: RepoCleanupItem): string =>
+		x.outcome === "kept" && x.keptReason
+			? kept(x.keptReason)
+			: t(`projectRepo.clean.outcome.${x.outcome ?? "interrupted"}`);
+	return (
+		<ul>
+			{items.map((x) => (
+				<BranchLine
+					key={x.id}
+					branch={x.branch}
+					faces={faces}
+					who
+					to={x.outcome === "gone" ? undefined : commitsOf(projectId, x)}
+					end={
+						<span className="inline-flex shrink-0 justify-end sm:w-48">
+							<Badge
+								tone={
+									x.outcome === "moved" ||
+									x.outcome === "gone" ||
+									x.outcome === "kept"
+										? "neutral"
+										: "warn"
+								}
+								title={x.detail}
+							>
+								{why(x)}
+							</Badge>
+						</span>
+					}
+				/>
+			))}
+		</ul>
+	);
+}
+
 const HEAD = "px-2.5 pt-2 pb-1 font-medium text-muted text-xs";
 
 export function Results({
@@ -230,19 +277,19 @@ export function Results({
 }): ReactNode {
 	const { t } = useTranslation();
 	const nav = useNavigate();
-	const kept = useKeptText("");
 	const [items = [], ...older] = runs;
 	const done = items.filter((x) => x.outcome === "done");
 	const left = items.filter((x) => x.outcome !== "done");
 	const again = left.filter((x) => x.outcome && AGAIN.has(x.outcome));
 	const back = done.filter((x) => x.restored).length;
+	// 更早的几次只列删掉的，和没问清楚、还能再试的
 	const past = older
-		.map((run) => run.filter((x) => x.outcome === "done"))
+		.map((run) =>
+			run.filter(
+				(x) => x.outcome === "done" || (x.outcome && AGAIN.has(x.outcome)),
+			),
+		)
 		.filter((run) => run.length > 0);
-	const why = (x: RepoCleanupItem): string =>
-		x.outcome === "kept" && x.keptReason
-			? kept(x.keptReason)
-			: t(`projectRepo.clean.outcome.${x.outcome ?? "interrupted"}`);
 	const title =
 		done.length === 0
 			? t("projectRepo.clean.result.none", { count: left.length })
@@ -265,35 +312,7 @@ export function Results({
 						className="p-1.5"
 					>
 						<h3 className={HEAD}>{t("projectRepo.clean.result.left")}</h3>
-						<ul>
-							{left.map((x) => (
-								<BranchLine
-									key={x.id}
-									branch={x.branch}
-									faces={faces}
-									who
-									to={
-										x.outcome === "gone" ? undefined : commitsOf(projectId, x)
-									}
-									end={
-										<span className="inline-flex shrink-0 justify-end sm:w-48">
-											<Badge
-												tone={
-													x.outcome === "moved" ||
-													x.outcome === "gone" ||
-													x.outcome === "kept"
-														? "neutral"
-														: "warn"
-												}
-												title={x.detail}
-											>
-												{why(x)}
-											</Badge>
-										</span>
-									}
-								/>
-							))}
-						</ul>
+						<LeftRows projectId={projectId} items={left} faces={faces} />
 					</section>
 				)}
 				{done.length > 0 && (
@@ -309,10 +328,36 @@ export function Results({
 				)}
 				{past.map((run) => (
 					<section key={run[0]?.run} className="border-border border-t p-1.5">
-						<h3 className={`${HEAD} tabular-nums`}>
-							{formatDateTime(run[0]?.at ?? 0)}
-						</h3>
-						<DoneRows projectId={projectId} items={run} faces={faces} />
+						<div className="flex min-h-8 items-center justify-between gap-3 pr-2.5">
+							<h3 className={`${HEAD} tabular-nums`}>
+								{formatDateTime(run[0]?.at ?? 0)}
+							</h3>
+							{run.some((x) => x.outcome !== "done") && (
+								<Button
+									size="sm"
+									variant="ghost"
+									icon="refresh"
+									pending={
+										retry.isPending && retry.variables?.retry === run[0]?.run
+									}
+									onClick={() => retry.mutate({ retry: run[0]?.run })}
+								>
+									{t("projectRepo.clean.retryN", {
+										count: run.filter((x) => x.outcome !== "done").length,
+									})}
+								</Button>
+							)}
+						</div>
+						<LeftRows
+							projectId={projectId}
+							items={run.filter((x) => x.outcome !== "done")}
+							faces={faces}
+						/>
+						<DoneRows
+							projectId={projectId}
+							items={run.filter((x) => x.outcome === "done")}
+							faces={faces}
+						/>
 					</section>
 				))}
 			</div>
@@ -341,20 +386,21 @@ export function Results({
 						{t("projectRepo.clean.copyList")}
 					</Button>
 				)}
-				<span
-					role="alert"
-					className="min-w-0 flex-1 text-err text-sm max-sm:not-empty:order-first max-sm:not-empty:basis-full"
-				>
-					{retry.isError && again.length > 0
-						? describeError(retry.error, t)
-						: null}
-				</span>
+				{retry.isError && (
+					<p
+						role="alert"
+						className="min-w-0 text-err text-sm max-sm:order-first max-sm:basis-full"
+					>
+						{describeError(retry.error, t)}
+					</p>
+				)}
+				<span className="flex-1" />
 				{again.length > 0 && items[0] && (
 					<Button
 						size="sm"
 						icon="refresh"
 						data-testid="clean-retry"
-						pending={retry.isPending}
+						pending={retry.isPending && retry.variables?.retry === items[0].run}
 						onClick={() => retry.mutate({ retry: items[0]?.run })}
 					>
 						{t("projectRepo.clean.retryN", { count: again.length })}

@@ -33,6 +33,8 @@ type bareGitHub struct {
 	readOnly  bool
 	down      error                                            // 查分支时的失败
 	onDelete  func(name string) (ghrefs.Result, string, error) // 返回空结果且没有错误时照常删
+	onLook    func(name string)                                // 轮到这个分支、单独再查它之前
+	limit     int                                              // 大于 0 时名单只查到这么多个
 	tried     []string
 }
 
@@ -45,6 +47,10 @@ func (g *bareGitHub) BranchSnapshot(context.Context, string) (*ghrefs.Snapshot, 
 	snap := &ghrefs.Snapshot{RepoID: "R_42", Login: "owner", CanPush: !g.readOnly, Default: "main"}
 	for line := range strings.Lines(gitCmd(g.t, "", "--git-dir", g.bare, "for-each-ref", "--format=%(refname:lstrip=2) %(objectname)", "refs/heads/")) {
 		name, sha, _ := strings.Cut(strings.TrimSpace(line), " ")
+		if g.limit > 0 && len(snap.Branches) == g.limit {
+			snap.Truncated = true
+			break
+		}
 		snap.Branches = append(snap.Branches, ghrefs.Branch{Name: name, SHA: sha, Pulls: g.pulls[name], Open: g.open[name], Target: g.target[name], Protected: g.protected[name]})
 	}
 	return snap, nil
@@ -52,6 +58,18 @@ func (g *bareGitHub) BranchSnapshot(context.Context, string) (*ghrefs.Snapshot, 
 
 func (g *bareGitHub) head(name string) string {
 	return gitCmd(g.t, "", "--git-dir", g.bare, "for-each-ref", "--format=%(objectname)", "refs/heads/"+name)
+}
+
+func (g *bareGitHub) BranchNow(_ context.Context, _, name string) (ghrefs.Now, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.onLook != nil {
+		g.onLook(name)
+	}
+	if g.down != nil {
+		return ghrefs.Now{}, g.down
+	}
+	return ghrefs.Now{SHA: g.head(name), Open: g.open[name], Target: g.target[name], CanPush: !g.readOnly}, nil
 }
 
 func (g *bareGitHub) DeleteBranch(_ context.Context, _, _, name, sha string) (ghrefs.Result, string, error) {
@@ -209,6 +227,19 @@ func TestCleanupSurvey(t *testing.T) {
 	gh.pulls["closed"] = []ghrefs.Pull{{Number: 90, State: "closed", Base: "main", HeadSHA: gh.head("closed")}}
 	tree := gitCmd(t, "", "--git-dir", gh.bare, "rev-parse", "main^{tree}")
 	gitCmd(t, "", "--git-dir", gh.bare, "update-ref", "refs/heads/heavy/base", gitCmd(t, "", "--git-dir", gh.bare, "commit-tree", tree, "-m", "root"))
+	// 更早的 PR 是另一条还没归档的线程做的，GitHub 只给最近几个；采样里没有分支名的旧行，靠提交认出来；设成基线的分支
+	reused, _ := e.merged("reused", "main", true)
+	early := e.thread(t, e.pid)
+	require.NoError(t, e.st.Q.UpsertGithubPull(context.Background(), db.UpsertGithubPullParams{RepoID: widgetsRepoID, Number: 900, RepoFullName: "acme/widgets",
+		State: "closed", SameRepo: true, HeadRef: "reused", HeadSha: "x", BaseRef: "main", UpdatedAt: 1}))
+	_, err := e.st.Q.LinkThreadPull(context.Background(), db.LinkThreadPullParams{ThreadID: early, RepoID: widgetsRepoID, Number: 900, LinkedAt: 1})
+	require.NoError(t, err)
+	lent, _ := e.merged("lent", "main", true)
+	holder := e.thread(t, e.pid)
+	e.exec(t, `INSERT INTO thread_commits (thread_id, sha, ts) VALUES (?, ?, 1)`, holder, lent)
+	require.NotEqual(t, reused, lent)
+	e.merged("发布/稳定", "main", true)
+	e.exec(t, `UPDATE projects SET base_branch = '发布/稳定' WHERE id = ?`, e.pid)
 	// 另一条线程停在已经合并的分支上，没经过它的 PR
 	e.merged("borrowed", "main", true)
 	other := e.thread(t, e.pid)
@@ -219,13 +250,13 @@ func TestCleanupSurvey(t *testing.T) {
 	out, can, kept := e.list()
 	assert.True(t, out.Supported && out.CanDelete)
 	assert.Equal(t, []string{"away", "newer", "ok"}, can, "最近合并的在前")
-	assert.Equal(t, map[string]string{"used": "used", "dirty": "used", "unpushed": "used", "borrowed": "used", "stale": "unsure", "orphan": "unsure",
+	assert.Equal(t, map[string]string{"used": "used", "dirty": "used", "unpushed": "used", "borrowed": "used", "reused": "used", "lent": "used", "stale": "unsure", "orphan": "unsure",
 		"reopened": "open", "base-of": "target", "nested": "elsewhere", "ahead": "ahead", "wip": "unmerged", "closed": "closed",
 		"heavy/base": "unrelated", "late": "syncing"}, kept, "默认分支与受保护的分支两边都不出现")
 	for _, k := range out.Kept {
 		if k.Reason == apigen.RepoKeptUsed {
 			require.NotNil(t, k.Branches[len(k.Branches)-1].Thread)
-			assert.Contains(t, []string{tid, dirty, unpushed, other}, k.Branches[0].Thread.ID)
+			assert.Contains(t, []string{tid, dirty, unpushed, other, early, holder}, k.Branches[0].Thread.ID)
 		}
 	}
 }
@@ -293,6 +324,86 @@ func TestCleanupDelete(t *testing.T) {
 	var re *Error
 	require.ErrorAs(t, err, &re)
 	assert.Equal(t, "not_found", re.Code)
+}
+
+// 开始之后、轮到它之前才有变化的：新开了 PR、有 PR 要合进它、又有线程用上它，都不删。
+func TestCleanupChangesMidRun(t *testing.T) {
+	e := newCleanEnv(t)
+	heads, tids := map[string]string{}, map[string]string{}
+	names := []string{"a", "opened", "target", "woken", "b"}
+	for _, n := range names {
+		heads[n], tids[n] = e.merged(n, "main", true)
+	}
+	e.sync(t, e.pid)
+	e.gh.onLook = func(name string) {
+		switch name {
+		case "opened":
+			e.gh.open[name] = true
+		case "target":
+			e.gh.target[name] = true
+		case "woken":
+			e.exec(t, `UPDATE threads SET archived_at = NULL WHERE id = ?`, tids[name])
+		}
+	}
+	_, err := e.svc.StartCleanup(context.Background(), e.pid, input(t, heads, names...))
+	require.NoError(t, err)
+	items, got := e.finish()
+	assert.Equal(t, map[string]string{"a": "done", "opened": "kept", "target": "kept", "woken": "kept", "b": "done"}, got)
+	assert.Equal(t, []string{"open", "target", "used"}, []string{*items["opened"].KeptReason, *items["target"].KeptReason, *items["woken"].KeptReason})
+	assert.Equal(t, []string{"a", "b"}, e.gh.tried)
+}
+
+// 分支太多、名单没查全时重试：上次其实删掉了的单独查一次就知道，不能变成既不能重试也不能恢复。
+func TestCleanupRetryTruncated(t *testing.T) {
+	e := newCleanEnv(t)
+	heads := map[string]string{}
+	for _, n := range []string{"y", "z"} {
+		heads[n], _ = e.merged(n, "main", true)
+	}
+	e.sync(t, e.pid)
+	e.gh.onDelete = func(name string) (ghrefs.Result, string, error) {
+		gitCmd(t, "", "--git-dir", e.gh.bare, "update-ref", "-d", "refs/heads/"+name)
+		return "", "", errors.New("dial tcp: i/o timeout")
+	}
+	ctx := context.Background()
+	log, err := e.svc.StartCleanup(ctx, e.pid, input(t, heads, "y", "z"))
+	require.NoError(t, err)
+	e.finish()
+	e.gh.limit = 1
+	gitCmd(t, "", "--git-dir", e.gh.bare, "branch", "another", "main")
+	_, err = e.svc.StartCleanup(ctx, e.pid, apigen.ProjectRepoCleanupInput{Retry: &log.Items[0].Run})
+	require.NoError(t, err)
+	items, got := e.finish()
+	assert.Equal(t, map[string]string{"y": "done", "z": "done"}, got)
+	e.gh.onDelete = nil
+	it, err := e.svc.RestoreBranch(ctx, e.pid, items["y"].ID)
+	require.NoError(t, err)
+	assert.True(t, *it.Restored)
+}
+
+// 项目换了仓库：旧仓库的记录不再列出，也不能拿来在新仓库里建分支；换回来还在。
+func TestCleanupOtherRepo(t *testing.T) {
+	e := newCleanEnv(t)
+	heads := map[string]string{}
+	heads["a"], _ = e.merged("a", "main", true)
+	e.sync(t, e.pid)
+	ctx := context.Background()
+	_, err := e.svc.StartCleanup(ctx, e.pid, input(t, heads, "a"))
+	require.NoError(t, err)
+	items, _ := e.finish()
+	out, _, _ := e.list()
+	assert.True(t, out.History)
+	e.exec(t, `UPDATE projects SET repo_url = 'https://github.com/acme/other' WHERE id = ?`, e.pid)
+	log, err := e.svc.CleanupLog(ctx, e.pid)
+	require.NoError(t, err)
+	assert.Empty(t, log.Items)
+	_, err = e.svc.RestoreBranch(ctx, e.pid, items["a"].ID)
+	require.Error(t, err)
+	assert.Empty(t, e.gh.head("a"))
+	e.exec(t, `UPDATE projects SET repo_url = ? WHERE id = ?`, widgetsURL, e.pid)
+	_, err = e.svc.RestoreBranch(ctx, e.pid, items["a"].ID)
+	require.NoError(t, err)
+	assert.Equal(t, heads["a"], e.gh.head("a"))
 }
 
 // 恢复时同名分支又有了、或没问到 GitHub：写明原因，之后还能再试。
@@ -415,7 +526,7 @@ func TestCleanupInterrupted(t *testing.T) {
 	e := newCleanEnv(t)
 	ctx := context.Background()
 	sha, _ := e.merged("a", "main", true)
-	require.NoError(t, e.st.Q.InsertBranchCleanup(ctx, db.InsertBranchCleanupParams{ProjectID: e.pid, Run: "r1", Name: "a", Sha: sha, Branch: `{"name":"a"}`, CreatedAt: 1}))
+	require.NoError(t, e.st.Q.InsertBranchCleanup(ctx, db.InsertBranchCleanupParams{ProjectID: e.pid, Repo: widgetsURL, Run: "r1", Name: "a", Sha: sha, Branch: `{"name":"a"}`, CreatedAt: 1}))
 	svc, err := New(e.svc.cfg, e.st, nil, e.gh)
 	require.NoError(t, err)
 	t.Cleanup(svc.Close)

@@ -84,9 +84,11 @@ type GitHub interface {
 	BranchPulls(ctx context.Context, projectID string) (map[string]apigen.ProjectRepoPull, error)
 	// BranchSnapshot 现查全部分支的头提交、PR 与保护；仓库不在 github.com 时返回 (nil, nil)。
 	BranchSnapshot(ctx context.Context, projectID string) (*ghrefs.Snapshot, error)
-	// DeleteBranch 只在分支还指着 sha 时删掉它；RestoreBranch 只在没有同名分支时用 sha 重建。err 非 nil 时分支没有动。
+	// DeleteBranch 只在分支还指着 sha 时删掉它；RestoreBranch 只在没有同名分支时用 sha 重建。err 非 nil 时多半没动，但说不准。
 	DeleteBranch(ctx context.Context, projectID, repoID, name, sha string) (ghrefs.Result, string, error)
 	RestoreBranch(ctx context.Context, projectID, repoID, name, sha string) (ghrefs.Result, string, error)
+	// BranchNow 现查一个分支。
+	BranchNow(ctx context.Context, projectID, name string) (ghrefs.Now, error)
 	// ReleaseNotes 查标签对应的 GitHub Release 的正文与页面地址；没有 Release 或仓库不在 github.com 时都为空。
 	ReleaseNotes(ctx context.Context, projectID, tag string) (body, url string, err error)
 	// MergedPulls 取一页已经合入的 PR，最近有动静的在前；仓库不在 github.com 时 ok 为 false。

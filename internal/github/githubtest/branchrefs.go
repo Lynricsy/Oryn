@@ -36,7 +36,9 @@ func (s *Server) handleBranchRefs(w http.ResponseWriter, r *http.Request, query 
 		err := s.moveRef(u, rp, str("ref"), str("from"), str("to"))
 		if s.DropRefUpdates > 0 {
 			s.DropRefUpdates--
-			panic(http.ErrAbortHandler) // 改完了，但答复没送到
+			w.Header().Set("Content-Length", "100")
+			_, _ = w.Write([]byte(`{"data"`)) // 改完了，但答复只送到一半
+			panic(http.ErrAbortHandler)
 		}
 		if err != nil {
 			writeJSON(w, http.StatusOK, map[string]any{"data": map[string]any{"updateRefs": nil}, "errors": []map[string]any{{"message": err.Error()}}})
@@ -63,6 +65,11 @@ func (s *Server) handleBranchRefs(w http.ResponseWriter, r *http.Request, query 
 					pulls = append(pulls, refPullJSON(rp, p))
 				}
 			}
+			if s.CrossPulls[b[0]] {
+				v := refPullJSON(rp, &Pull{Issue: Issue{Number: 1, State: "open"}, HeadRef: b[0], HeadSHA: b[1], BaseRef: "main"})
+				v["isCrossRepository"] = true
+				pulls = append(pulls, v)
+			}
 			nodes = append(nodes, map[string]any{"name": b[0], "target": map[string]any{"oid": b[1]}, "associatedPullRequests": map[string]any{"nodes": pulls}})
 		}
 		repo["refs"] = map[string]any{"pageInfo": one, "nodes": nodes}
@@ -75,9 +82,20 @@ func (s *Server) handleBranchRefs(w http.ResponseWriter, r *http.Request, query 
 		}
 		repo["pullRequests"] = map[string]any{"pageInfo": one, "nodes": nodes}
 	case "object(oid:$oid){oid}":
-		repo["ref"], repo["object"] = nil, nil
+		var from, into int
+		for _, p := range s.Pulls {
+			if p.RepoID == rp.ID && p.State == "open" && p.MergedAt.IsZero() {
+				if p.HeadRef == str("branch") && (p.HeadRepoID == 0 || p.HeadRepoID == rp.ID) {
+					from++
+				}
+				if p.BaseRef == str("branch") {
+					into++
+				}
+			}
+		}
+		repo["ref"], repo["object"], repo["into"] = nil, nil, map[string]any{"totalCount": into}
 		if sha, _, ok := s.bareRef(rp.FullName, strings.TrimPrefix(str("ref"), "refs/")); ok {
-			repo["ref"] = map[string]any{"target": map[string]any{"oid": sha}}
+			repo["ref"] = map[string]any{"target": map[string]any{"oid": sha}, "associatedPullRequests": map[string]any{"totalCount": from}}
 		}
 		if _, err := gitOut(s.barePath(rp.FullName), "cat-file", "-e", str("oid")); err == nil {
 			repo["object"] = map[string]any{"oid": str("oid")}
@@ -90,7 +108,8 @@ func (s *Server) handleBranchRefs(w http.ResponseWriter, r *http.Request, query 
 func refPullJSON(rp *Repo, p *Pull) map[string]any {
 	v := map[string]any{"number": p.Number, "title": p.Title, "state": pullStateGQL(p), "isDraft": p.Draft,
 		"url": fmt.Sprintf("https://github.com/%s/pull/%d", rp.FullName, p.Number), "headRefName": p.HeadRef, "headRefOid": p.HeadSHA,
-		"baseRefName": p.BaseRef, "isCrossRepository": p.HeadRepoID != 0 && p.HeadRepoID != rp.ID, "mergedAt": nil}
+		"baseRefName": p.BaseRef, "isCrossRepository": p.HeadRepoID != 0 && p.HeadRepoID != rp.ID, "mergedAt": nil,
+		"headRepository": map[string]any{"id": RepoNodeID(cmp.Or(p.HeadRepoID, rp.ID))}}
 	if !p.MergedAt.IsZero() {
 		v["mergedAt"] = p.MergedAt.UTC().Format(time.RFC3339)
 	}

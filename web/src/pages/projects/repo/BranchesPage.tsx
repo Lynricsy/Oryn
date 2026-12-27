@@ -618,7 +618,7 @@ function Branches({ project }: { project: Project }): ReactNode {
 	const show = (classed && SHOW.find((x) => x === sp.get("show"))) || "all";
 	const clean = useRepoCleanup(
 		project.id,
-		cleaning || (list.length > 1 && q.data?.pulls !== undefined),
+		cleaning || q.data?.pulls !== undefined,
 	);
 	if (cleaning)
 		return (
@@ -656,7 +656,9 @@ function Branches({ project }: { project: Project }): ReactNode {
 					<StaleBadge projectId={project.id} issue={q.data.pullsIssue} />
 				)}
 				<div className="flex items-center gap-2 max-sm:contents sm:ml-auto">
-					{list.length > 1 && (clean.data?.supported ?? classed) && (
+					{(list.length > 1
+						? (clean.data?.supported ?? classed)
+						: clean.data?.history) && (
 						<Button
 							size="sm"
 							variant="ghost"

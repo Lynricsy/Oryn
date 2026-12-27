@@ -4,6 +4,7 @@
 CREATE TABLE branch_cleanups (
     id            INTEGER PRIMARY KEY AUTOINCREMENT,
     project_id    TEXT    NOT NULL REFERENCES projects (id) ON DELETE CASCADE,
+    repo          TEXT    NOT NULL,             -- 当时项目的仓库地址；换了仓库后旧记录不再列出，也不能拿来恢复
     run           TEXT    NOT NULL,             -- 同一次清理的行相同
     name          TEXT    NOT NULL,             -- 不含 refs/heads/
     sha           TEXT    NOT NULL,             -- 主人看到名单时的头提交，也是恢复用的

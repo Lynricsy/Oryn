@@ -35,7 +35,7 @@ export function CleanConfirm({
 	return (
 		<Dialog
 			open={open}
-			onClose={onClose}
+			onClose={pending ? undefined : onClose}
 			title={t("projectRepo.clean.confirm.title", { count })}
 			wrapTitle
 			footer={
@@ -43,6 +43,7 @@ export function CleanConfirm({
 					<Button
 						variant="ghost"
 						autoFocus
+						disabled={pending}
 						className="max-sm:min-h-11 max-sm:flex-1"
 						onClick={onClose}
 					>

@@ -52,6 +52,10 @@ func TestBranchSnapshot(t *testing.T) {
 	pull(3, "again", "stack", false, 0)
 	pull(4, "done", "main", false, 99) // 别人 fork 里的同名分支
 	e.fake.ProtectedBranches = []string{"rel"}
+	// 本仓库是 fork：从自己的分支给上游开着 PR
+	git("branch", "upstream", "main")
+	pull(5, "upstream", "main", true, 0)
+	e.fake.CrossPulls = map[string]bool{"upstream": true}
 
 	snap, err := e.s.BranchSnapshot(e.ctx, e.project("https://github.com/acme/widgets"))
 	require.NoError(t, err)
@@ -62,7 +66,8 @@ func TestBranchSnapshot(t *testing.T) {
 	for _, b := range snap.Branches {
 		by[b.Name] = b
 	}
-	require.Len(t, by, 5)
+	require.Len(t, by, 6)
+	assert.True(t, by["upstream"].Open, "开给上游的也算")
 	assert.False(t, by["done"].Open, "fork 里同名分支的 PR 不算")
 	require.Len(t, by["done"].Pulls, 1)
 	assert.Equal(t, ghrefs.Pull{Number: 1, Title: "done", URL: "https://github.com/Acme/Widgets/pull/1", State: "merged", Base: "main", HeadSHA: first, MergedAt: 1700000000000}, by["done"].Pulls[0])
@@ -131,9 +136,20 @@ func TestMoveBranch(t *testing.T) {
 	res, _ = del("a", first)
 	assert.Equal(t, ghrefs.Done, res)
 
+	e.fake.AddPull(githubtest.Pull{Issue: githubtest.Issue{RepoID: 42, Number: 9, State: "open"}, HeadRef: "moved", BaseRef: "ruled"})
+	now, err := e.s.BranchNow(e.ctx, p, "moved")
+	require.NoError(t, err)
+	assert.Equal(t, ghrefs.Now{SHA: next, Open: true, CanPush: true}, now)
+	now, err = e.s.BranchNow(e.ctx, p, "ruled")
+	require.NoError(t, err)
+	assert.Equal(t, ghrefs.Now{SHA: first, Target: true, CanPush: true}, now)
+	now, err = e.s.BranchNow(e.ctx, p, "a")
+	require.NoError(t, err)
+	assert.Empty(t, now.SHA)
+
 	// 连不上：报错，不当成任何结果
 	e.fake.Close()
-	_, _, err := e.s.DeleteBranch(e.ctx, p, "R_42", "denied", first)
+	_, _, err = e.s.DeleteBranch(e.ctx, p, "R_42", "denied", first)
 	require.Error(t, err)
 	assert.True(t, IsUpstream(err))
 }

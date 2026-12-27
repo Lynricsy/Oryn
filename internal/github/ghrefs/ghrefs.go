@@ -20,6 +20,14 @@ type Branch struct {
 	Pulls     []Pull
 }
 
+// Now 是一个分支此刻的样子。
+type Now struct {
+	SHA     string // 空 = 没有这个分支
+	Open    bool   // 有从它开出的、还开着的 PR
+	Target  bool   // 有开着的 PR 要合进它
+	CanPush bool
+}
+
 // Pull 是从本仓库的分支开出的 PR。
 type Pull struct {
 	Number     int

@@ -16256,7 +16256,7 @@ components:
         pull: { $ref: '#/components/schemas/ProjectRepoPull' }
     ProjectRepoCleanup:
       type: object
-      required: [supported, base, canDelete, branches, kept, truncated, running]
+      required: [supported, base, canDelete, branches, kept, truncated, running, history]
       properties:
         supported: { type: boolean, description: 仓库在 GitHub 上；为 false 时没有清理分支 }
         base: { type: string, description: 基线分支名 }
@@ -16276,6 +16276,7 @@ components:
           items: { $ref: '#/components/schemas/ProjectRepoKeptBranches' }
         truncated: { type: boolean, description: 分支超过 500 个，只看了最近的 }
         running: { type: boolean, description: 正在清理 }
+        history: { type: boolean, description: 以前清理过，`/repo/cleanup/log` 里有记录 }
     ProjectRepoCleanupBranch:
       type: object
       required: [branch, restored]

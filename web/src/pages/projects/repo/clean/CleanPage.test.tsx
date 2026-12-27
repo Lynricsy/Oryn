@@ -1,6 +1,7 @@
 /** 清理分支：对 mock 后端走完勾选、确认、逐个删、部分没删成、重试、恢复；从别处跳来只勾那一个；没权限与没问到 GitHub。 */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
+	act,
 	cleanup,
 	fireEvent,
 	render,
@@ -21,10 +22,13 @@ type List = Schemas["ProjectRepoCleanup"];
 const ORYN = projects[0]?.id ?? "";
 let patch: (v: List) => List;
 let sent: unknown[];
+/** 仓库只剩默认分支 */
+let alone: boolean;
 
 beforeEach(() => {
 	patch = (v) => v;
 	sent = [];
+	alone = false;
 	const mock = new MockServer();
 	vi.stubGlobal(
 		"fetch",
@@ -39,6 +43,10 @@ beforeEach(() => {
 			if (own && req.method === "POST") sent.push(await req.clone().json());
 			const res =
 				(await mock.handleFetch(req)) ?? new Response(null, { status: 404 });
+			if (alone && new URL(req.url).pathname.endsWith("/repo/branches")) {
+				const all = (await res.json()) as Schemas["ProjectRepoBranchList"];
+				return Response.json({ ...all, branches: all.branches.slice(0, 1) });
+			}
 			return own && req.method === "GET"
 				? Response.json(patch((await res.json()) as List))
 				: res;
@@ -50,13 +58,12 @@ afterEach(() => {
 	vi.unstubAllGlobals();
 });
 
-function mount(at: string) {
+function mount(at: string): QueryClient {
+	const client = new QueryClient({
+		defaultOptions: { queries: { retry: false } },
+	});
 	render(
-		<QueryClientProvider
-			client={
-				new QueryClient({ defaultOptions: { queries: { retry: false } } })
-			}
-		>
+		<QueryClientProvider client={client}>
 			<MemoryRouter initialEntries={[`/projects/${ORYN}/${at}`]}>
 				<Routes>
 					<Route
@@ -69,6 +76,7 @@ function mount(at: string) {
 			</MemoryRouter>
 		</QueryClientProvider>,
 	);
+	return client;
 }
 
 const rows = () => screen.findAllByTestId("clean-row");
@@ -162,6 +170,44 @@ describe("清理分支", () => {
 		expect(
 			screen.getByText(new RegExp(`没显示的 ${total - 1} 个`)),
 		).toBeVisible();
+	});
+
+	it("确认框开着时名单变了：只删看过的那些", async () => {
+		let hide = true;
+		patch = (v) => ({
+			...v,
+			branches: hide ? v.branches.slice(1) : v.branches,
+		});
+		const client = mount("branches?clean=1");
+		const seen = names(await rows());
+		fireEvent.click(screen.getByTestId("clean-delete"));
+		const list = await screen.findByTestId("clean-confirm-list");
+		hide = false;
+		await act(() => client.invalidateQueries());
+		await waitFor(() =>
+			expect(screen.getAllByTestId("clean-row").length).toBeGreaterThan(
+				seen.length * 2,
+			),
+		);
+		expect(names(within(list).getAllByTestId("clean-row"))).toEqual(seen);
+		fireEvent.click(screen.getByTestId("clean-confirm"));
+		await waitFor(() => expect(sent).toHaveLength(1));
+		expect(
+			(sent[0] as { branches: { name: string }[] }).branches.map((b) => b.name),
+		).toEqual(seen);
+	});
+
+	it("只剩默认分支：清理过的仍能进去恢复，没清理过的不出现入口", async () => {
+		alone = true;
+		mount("branches");
+		await screen.findAllByTestId("repo-branch");
+		await act(() => new Promise((r) => setTimeout(r, 50)));
+		expect(screen.queryByTestId("clean-open")).toBeNull();
+		cleanup();
+		patch = (v) => ({ ...v, branches: [], kept: [], history: true });
+		mount("branches");
+		fireEvent.click(await screen.findByTestId("clean-open"));
+		await screen.findByText("没有可以清理的分支");
 	});
 
 	it("账号没有写权限：看得到名单，没有勾选和删除，能换账号", async () => {

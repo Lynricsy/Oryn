@@ -80,7 +80,11 @@ func (s *Service) survey(ctx context.Context, r repoRead) (survey, error) {
 		sha, ref, _ := strings.Cut(strings.TrimSpace(line), " ")
 		sv.tips[strings.TrimPrefix(ref, "refs/heads/")] = sha
 	}
-	use, err := s.loadBranchUse(ctx, r.prj, sv.snap)
+	heads := make([]string, len(sv.snap.Branches))
+	for i, b := range sv.snap.Branches {
+		heads[i] = b.SHA
+	}
+	use, err := s.loadBranchUse(ctx, r.prj, heads)
 	if err != nil {
 		return sv, err
 	}
@@ -92,7 +96,7 @@ func (s *Service) survey(ctx context.Context, r repoRead) (survey, error) {
 		keep := func(reason apigen.ProjectRepoKeptBranchesReason) {
 			sv.kept[b.Name] = keptBranch{reason: string(reason)}
 		}
-		if b.Name == sv.base || b.Name == sv.snap.Default || b.Protected {
+		if b.Name == sv.base || b.Name == deref(r.prj.BaseBranch) || b.Name == sv.snap.Default || b.Protected {
 			sv.kept[b.Name] = keptBranch{reason: keptProtected}
 			continue
 		}
@@ -152,7 +156,7 @@ func (s *Service) survey(ctx context.Context, r repoRead) (survey, error) {
 	if err != nil {
 		return sv, err
 	}
-	rows, err := s.st.Reader().ListRestoredBranches(ctx, r.prj.ID)
+	rows, err := s.st.Reader().ListRestoredBranches(ctx, db.ListRestoredBranchesParams{ProjectID: r.prj.ID, Repo: deref(r.prj.RepoUrl)})
 	if err != nil {
 		return sv, err
 	}
@@ -184,7 +188,7 @@ type branchUse struct {
 	workstate map[string]db.ListThreadsOnBranchesRow
 }
 
-func (s *Service) loadBranchUse(ctx context.Context, prj db.Project, snap *ghrefs.Snapshot) (*branchUse, error) {
+func (s *Service) loadBranchUse(ctx context.Context, prj db.Project, tips []string) (*branchUse, error) {
 	q := s.st.Reader()
 	u := &branchUse{byPull: map[int64][]string{}, byName: map[string][]string{}, byHead: map[string][]string{},
 		threads: map[string]db.ListThreadTitlesRow{}, workstate: map[string]db.ListThreadsOnBranchesRow{}}
@@ -196,6 +200,13 @@ func (s *Service) loadBranchUse(ctx context.Context, prj db.Project, snap *ghref
 		}
 		for _, r := range rows {
 			u.byPull[r.Number], ids[r.ThreadID] = append(u.byPull[r.Number], r.ThreadID), true
+		}
+		heads, err := q.ListHeadRefThreads(ctx, *prj.GithubRepoID)
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range heads {
+			u.byName[r.HeadRef], ids[r.ThreadID] = append(u.byName[r.HeadRef], r.ThreadID), true
 		}
 	}
 	pushes, err := q.ListRepoPushThreads(ctx, prj.ID)
@@ -226,9 +237,12 @@ func (s *Service) loadBranchUse(ctx context.Context, prj db.Project, snap *ghref
 	for _, r := range trees {
 		u.byName[r.Branch], ids[r.ID] = append(u.byName[r.Branch], r.ID), true
 	}
-	tips := make([]string, len(snap.Branches))
-	for i, b := range snap.Branches {
-		tips[i] = b.SHA
+	holders, err := q.ListThreadsHoldingCommits(ctx, db.ListThreadsHoldingCommitsParams{ProjectID: prj.ID, Shas: tips})
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range holders {
+		u.byHead[r.Sha], ids[r.ThreadID] = append(u.byHead[r.Sha], r.ThreadID), true
 	}
 	links, _ := s.threadsFor(ctx, prj, tips)
 	for sha, l := range links {
@@ -292,6 +306,11 @@ func (s *Service) Cleanup(ctx context.Context, projectID string) (apigen.Project
 	if err != nil {
 		return out, err
 	}
+	had, err := s.st.Reader().HasBranchCleanups(ctx, db.HasBranchCleanupsParams{ProjectID: projectID, Repo: deref(r.prj.RepoUrl)})
+	if err != nil {
+		return out, err
+	}
+	out.History = had != 0
 	sv, err := s.survey(ctx, r)
 	out.Base = sv.base
 	if err != nil {
@@ -401,7 +420,7 @@ func (s *Service) StartCleanup(ctx context.Context, projectID string, in apigen.
 	now := s.cfg.Now().UnixMilli()
 	run := deref(in.Retry)
 	if run != "" {
-		if err := s.requeue(ctx, projectID, run, sv, now); err != nil {
+		if err := s.requeue(ctx, r.prj, run, sv, now); err != nil {
 			return none, err
 		}
 	} else {
@@ -416,7 +435,7 @@ func (s *Service) StartCleanup(ctx context.Context, projectID string, in apigen.
 			s.Kick(projectID)
 			s.changed(projectID)
 		}()
-		s.runCleanup(ctx, projectID, run, sv.snap.RepoID)
+		s.runCleanup(ctx, r.prj, run, sv.snap.RepoID, in.Retry != nil)
 	})
 	return s.CleanupLog(ctx, projectID)
 }
@@ -474,7 +493,7 @@ func (s *Service) enqueue(ctx context.Context, r repoRead, run string, want []st
 		if err != nil {
 			return err
 		}
-		p := db.InsertBranchCleanupParams{ProjectID: r.prj.ID, Run: run, Name: w.Name, Sha: w.Sha, Branch: string(raw), Detail: optional(reason), CreatedAt: now}
+		p := db.InsertBranchCleanupParams{ProjectID: r.prj.ID, Repo: deref(r.prj.RepoUrl), Run: run, Name: w.Name, Sha: w.Sha, Branch: string(raw), Detail: optional(reason), CreatedAt: now}
 		if outcome != "" {
 			p.Outcome, p.DoneAt = &outcome, &now
 		}
@@ -509,10 +528,10 @@ func (s *Service) lostBranch(ctx context.Context, r repoRead, name, sha string, 
 }
 
 // requeue 把一次清理里没问到 GitHub、被中断的分支重新排上。上次可能删掉了只是没等到回答：现在没了的就算删掉了。
-func (s *Service) requeue(ctx context.Context, projectID, run string, sv survey, now int64) error {
+func (s *Service) requeue(ctx context.Context, prj db.Project, run string, sv survey, now int64) error {
 	n := 0
 	err := s.st.Tx(ctx, func(q *db.Queries) error {
-		rows, err := q.ListBranchCleanupRun(ctx, db.ListBranchCleanupRunParams{ProjectID: projectID, Run: run})
+		rows, err := q.ListBranchCleanupRun(ctx, db.ListBranchCleanupRunParams{ProjectID: prj.ID, Repo: deref(prj.RepoUrl), Run: run})
 		if err != nil {
 			return err
 		}
@@ -522,6 +541,9 @@ func (s *Service) requeue(ctx context.Context, projectID, run string, sv survey,
 			}
 			n++
 			outcome, reason := sv.judge(row.Name, row.Sha)
+			if _, seen := sv.all[row.Name]; !seen && sv.snap.Truncated {
+				outcome, reason = "", "" // 名单没查全：删之前会单独查它
+			}
 			if outcome == string(apigen.RepoCleanupGone) {
 				outcome = outcomeDone
 			}
@@ -538,11 +560,11 @@ func (s *Service) requeue(ctx context.Context, projectID, run string, sv survey,
 }
 
 // runCleanup 逐个删，每删一个就落库。限流、没有权限时后面的不再试；连着几个没回应也不再试。服务关闭时停下，没轮到的
-// 下次启动记成被中断。
-func (s *Service) runCleanup(ctx context.Context, projectID, run, repoID string) {
-	rows, err := s.st.Q.ListBranchCleanupRun(ctx, db.ListBranchCleanupRunParams{ProjectID: projectID, Run: run})
+// 下次启动记成被中断。retry 时这些分支上次可能已经删掉了。
+func (s *Service) runCleanup(ctx context.Context, prj db.Project, run, repoID string, retry bool) {
+	rows, err := s.st.Q.ListBranchCleanupRun(ctx, db.ListBranchCleanupRunParams{ProjectID: prj.ID, Repo: deref(prj.RepoUrl), Run: run})
 	if err != nil {
-		slog.Warn("读取要清理的分支", "project", projectID, "err", err)
+		slog.Warn("读取要清理的分支", "project", prj.ID, "err", err)
 		return
 	}
 	stop, stopDetail, offline := "", "", 0
@@ -552,16 +574,13 @@ func (s *Service) runCleanup(ctx context.Context, projectID, run, repoID string)
 		}
 		outcome, detail := stop, stopDetail
 		if outcome == "" {
-			cctx, cancel := context.WithTimeout(ctx, moveTimeout)
-			res, msg, err := s.gh.DeleteBranch(cctx, projectID, repoID, row.Name, row.Sha)
-			cancel()
-			if ctx.Err() != nil && err != nil {
+			var err error
+			if outcome, detail, err = s.cleanOne(ctx, prj, repoID, row, retry); err != nil && ctx.Err() != nil {
 				return
 			}
-			outcome, detail = moveOutcome(res, msg, err)
 			switch outcome {
 			case outcomeDone, string(apigen.RepoCleanupGone):
-				s.dropMirrorBranch(ctx, projectID, row.Name, row.Sha)
+				s.dropMirrorBranch(ctx, prj.ID, row.Name, row.Sha)
 			case outcomeLimited, outcomeDenied:
 				stop, stopDetail = outcome, detail
 			}
@@ -573,10 +592,59 @@ func (s *Service) runCleanup(ctx context.Context, projectID, run, repoID string)
 		}
 		// 分支已经删了，就算正在关闭也要记下来
 		if err := s.st.Q.SetBranchCleanupOutcome(context.WithoutCancel(ctx), db.SetBranchCleanupOutcomeParams{ID: row.ID, Outcome: outcome, Detail: optional(detail), DoneAt: s.cfg.Now().UnixMilli()}); err != nil {
-			slog.Warn("记录分支清理结果", "project", projectID, "branch", row.Name, "outcome", outcome, "err", err)
+			slog.Warn("记录分支清理结果", "project", prj.ID, "branch", row.Name, "outcome", outcome, "err", err)
 			return
 		}
 	}
+}
+
+// cleanOne 删一个分支。轮到它时名单可能已经过去好一会儿，所以先单独再查一遍：还指着原来的提交、没有新开的 PR、也没有
+// 线程用上它。没删成时 err 是没问到 GitHub 的原因，此时 outcome 也已经归好类。
+func (s *Service) cleanOne(ctx context.Context, prj db.Project, repoID string, row db.BranchCleanup, retry bool) (outcome, detail string, err error) {
+	ctx, cancel := context.WithTimeout(ctx, moveTimeout)
+	defer cancel()
+	failed := func(err error) (string, string, error) {
+		outcome, detail := moveOutcome("", "", err)
+		return outcome, detail, err
+	}
+	now, err := s.gh.BranchNow(ctx, prj.ID, row.Name)
+	kept := func(reason apigen.ProjectRepoKeptBranchesReason) (string, string, error) {
+		return outcomeKept, string(reason), nil
+	}
+	switch {
+	case err != nil:
+		return failed(err)
+	case now.SHA == "" && retry:
+		return outcomeDone, "", nil
+	case now.SHA == "":
+		return string(apigen.RepoCleanupGone), "", nil
+	case now.SHA != row.Sha:
+		return string(apigen.RepoCleanupMoved), "", nil
+	case now.Open:
+		return kept(apigen.RepoKeptOpen)
+	case now.Target:
+		return kept(apigen.RepoKeptTarget)
+	}
+	var b apigen.ProjectRepoBranch
+	if err := json.Unmarshal([]byte(row.Branch), &b); err != nil {
+		return failed(err)
+	}
+	head := ghrefs.Branch{Name: row.Name, SHA: row.Sha}
+	if b.Pull != nil {
+		head.Pulls = []ghrefs.Pull{{Number: b.Pull.Number}}
+	}
+	use, err := s.loadBranchUse(ctx, prj, []string{row.Sha})
+	if err != nil {
+		return failed(err)
+	}
+	if k, free := use.of(head); !free {
+		return outcomeKept, k.reason, nil
+	}
+	res, msg, err := s.gh.DeleteBranch(ctx, prj.ID, repoID, row.Name, row.Sha)
+	if err != nil {
+		return failed(err)
+	}
+	return string(res), msg, nil
 }
 
 // moveOutcome 把移动分支的结果或失败归成 outcome。
@@ -610,11 +678,12 @@ func optional(v string) *string {
 // CleanupLog 列出最近清理过的分支与进行中的进度。
 func (s *Service) CleanupLog(ctx context.Context, projectID string) (apigen.ProjectRepoCleanupLog, error) {
 	out := apigen.ProjectRepoCleanupLog{Items: []apigen.ProjectRepoCleanupItem{}, Running: s.isCleaning(projectID)}
-	if _, err := s.project(ctx, projectID); err != nil {
+	prj, err := s.project(ctx, projectID)
+	if err != nil {
 		return out, err
 	}
 	// 先看还在不在跑，再读行：反过来会把最后一刻的进度当成最终结果
-	rows, err := s.st.Reader().ListBranchCleanups(ctx, db.ListBranchCleanupsParams{ProjectID: projectID, Lim: cleanupLogMax})
+	rows, err := s.st.Reader().ListBranchCleanups(ctx, db.ListBranchCleanupsParams{ProjectID: projectID, Repo: deref(prj.RepoUrl), Lim: cleanupLogMax})
 	if err != nil {
 		return out, err
 	}
@@ -658,7 +727,11 @@ func (s *Service) RestoreBranch(ctx context.Context, projectID string, id int64)
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), moveTimeout)
 	defer cancel()
 	var none apigen.ProjectRepoCleanupItem
-	key := db.GetBranchCleanupParams{ID: id, ProjectID: projectID}
+	prj, err := s.project(ctx, projectID)
+	if err != nil {
+		return none, err
+	}
+	key := db.GetBranchCleanupParams{ID: id, ProjectID: projectID, Repo: deref(prj.RepoUrl)}
 	row, err := s.st.Q.GetBranchCleanup(ctx, key)
 	if errors.Is(err, sql.ErrNoRows) || err == nil && deref(row.Outcome) != outcomeDone {
 		return none, &Error{Status: http.StatusNotFound, Code: "not_found", Message: "没有这个删掉的分支"}

@@ -84,6 +84,10 @@ func (f fakeGitHub) BranchSnapshot(context.Context, string) (*ghrefs.Snapshot, e
 	return nil, f.avatarErr
 }
 
+func (f fakeGitHub) BranchNow(context.Context, string, string) (ghrefs.Now, error) {
+	return ghrefs.Now{}, f.avatarErr
+}
+
 func (f fakeGitHub) DeleteBranch(context.Context, string, string, string, string) (ghrefs.Result, string, error) {
 	return "", "", f.avatarErr
 }

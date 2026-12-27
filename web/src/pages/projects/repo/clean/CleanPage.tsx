@@ -86,10 +86,12 @@ function FocusNote({
 	name,
 	kept,
 	base,
+	truncated,
 }: {
 	name: string;
 	kept: readonly KeptGroup[];
 	base: string;
+	truncated: boolean;
 }): ReactNode {
 	const { t } = useTranslation();
 	const text = useKeptText(base);
@@ -107,7 +109,12 @@ function FocusNote({
 			/>
 			{why
 				? t("projectRepo.clean.focus.kept", { name, reason: text(why.reason) })
-				: t("projectRepo.clean.focus.missing", { name })}
+				: t(
+						truncated
+							? "projectRepo.clean.truncated"
+							: "projectRepo.clean.focus.missing",
+						{ name },
+					)}
 		</p>
 	);
 }
@@ -130,6 +137,8 @@ export function CleanPage({
 	/** 主人动过的勾；没动过的按缺省（恢复过的不勾，从别处跳来的只勾那一个） */
 	const [ticks, setTicks] = useState<ReadonlyMap<string, boolean>>(new Map());
 	const [find, setFind] = useState("");
+	/** 点「删除」那一刻勾着的：确认框开着时名单再变，也只删看过的这些 */
+	const [asked, setAsked] = useState<readonly RepoBranch[]>([]);
 	const [asking, setAsking] = useState(false);
 	const [viewing, setViewing] = useState(false);
 	const target = useRef<HTMLLIElement>(null);
@@ -167,7 +176,10 @@ export function CleanPage({
 		if (running) setViewing(true);
 	}, [running]);
 
-	const [latest] = runs;
+	// 重试的可能是更早的一次
+	const [newest] = runs;
+	const latest =
+		(running && runs.find((run) => run.some((x) => !x.outcome))) || newest;
 	if (running && latest)
 		return (
 			<Frame title={t("projectRepo.clean.deleting")} onClose={onClose}>
@@ -259,13 +271,20 @@ export function CleanPage({
 	}
 
 	const note = focus !== undefined && !located && (
-		<FocusNote name={focus} kept={data.kept} base={data.base} />
+		<FocusNote
+			name={focus}
+			kept={data.kept}
+			base={data.base}
+			truncated={data.truncated}
+		/>
 	);
 	if (can.length === 0)
 		return (
 			<Frame title={title} tools={history} onClose={onClose}>
 				{note}
-				<EmptyState icon="check" title={t("projectRepo.clean.none")} />
+				<EmptyState icon="check" title={t("projectRepo.clean.none")}>
+					{data.truncated && <p>{t("projectRepo.clean.truncated")}</p>}
+				</EmptyState>
 				<Kept groups={data.kept} base={data.base} open />
 			</Frame>
 		);
@@ -328,6 +347,7 @@ export function CleanPage({
 							data-testid="clean-delete"
 							onClick={() => {
 								start.reset();
+								setAsked(picked.map((b) => b.branch));
 								setAsking(true);
 							}}
 						>
@@ -414,7 +434,7 @@ export function CleanPage({
 			)}
 			<CleanConfirm
 				open={asking}
-				branches={picked.map((b) => b.branch)}
+				branches={asked}
 				base={data.base}
 				faces={faces}
 				pending={start.isPending}
@@ -423,7 +443,7 @@ export function CleanPage({
 				onConfirm={() =>
 					start.mutate(
 						{
-							branches: picked.map(({ branch: b }) => ({
+							branches: asked.map((b) => ({
 								name: b.name,
 								sha: b.commit.sha,
 							})),

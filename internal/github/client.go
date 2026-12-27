@@ -396,6 +396,11 @@ func (s *Service) paged(ctx context.Context, slot, path string, maxPages int, pa
 	return nil
 }
 
+// gqlError 是 GitHub 明确拒绝一条 GraphQL 时的原话；没读到完整回答的失败不是它。
+type gqlError string
+
+func (e gqlError) Error() string { return "github: graphql: " + string(e) }
+
 // graphql 以槽位 slot 的令牌发一条 GraphQL 查询；响应带 errors 时返回错误。
 func (s *Service) graphql(ctx context.Context, slot, query string, vars map[string]any, out any) error {
 	var resp struct {
@@ -417,7 +422,7 @@ func (s *Service) graphql(ctx context.Context, slot, query string, vars map[stri
 			}
 			msgs[i] = e.Message
 		}
-		return fmt.Errorf("github: graphql: %s", strings.Join(msgs, "; "))
+		return gqlError(strings.Join(msgs, "; "))
 	}
 	if out != nil && len(resp.Data) > 0 {
 		return json.Unmarshal(resp.Data, out)

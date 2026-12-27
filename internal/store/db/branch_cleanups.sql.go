@@ -11,20 +11,22 @@ import (
 )
 
 const getBranchCleanup = `-- name: GetBranchCleanup :one
-SELECT id, project_id, run, name, sha, branch, outcome, detail, restored, restore_detail, created_at, done_at FROM branch_cleanups WHERE id = ?1 AND project_id = ?2
+SELECT id, project_id, repo, run, name, sha, branch, outcome, detail, restored, restore_detail, created_at, done_at FROM branch_cleanups WHERE id = ?1 AND project_id = ?2 AND repo = ?3
 `
 
 type GetBranchCleanupParams struct {
 	ID        int64  `json:"id"`
 	ProjectID string `json:"projectId"`
+	Repo      string `json:"repo"`
 }
 
 func (q *Queries) GetBranchCleanup(ctx context.Context, arg GetBranchCleanupParams) (BranchCleanup, error) {
-	row := q.db.QueryRowContext(ctx, getBranchCleanup, arg.ID, arg.ProjectID)
+	row := q.db.QueryRowContext(ctx, getBranchCleanup, arg.ID, arg.ProjectID, arg.Repo)
 	var i BranchCleanup
 	err := row.Scan(
 		&i.ID,
 		&i.ProjectID,
+		&i.Repo,
 		&i.Run,
 		&i.Name,
 		&i.Sha,
@@ -39,14 +41,31 @@ func (q *Queries) GetBranchCleanup(ctx context.Context, arg GetBranchCleanupPara
 	return i, err
 }
 
+const hasBranchCleanups = `-- name: HasBranchCleanups :one
+SELECT CAST(EXISTS (SELECT 1 FROM branch_cleanups WHERE project_id = ?1 AND repo = ?2) AS INTEGER)
+`
+
+type HasBranchCleanupsParams struct {
+	ProjectID string `json:"projectId"`
+	Repo      string `json:"repo"`
+}
+
+func (q *Queries) HasBranchCleanups(ctx context.Context, arg HasBranchCleanupsParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, hasBranchCleanups, arg.ProjectID, arg.Repo)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const insertBranchCleanup = `-- name: InsertBranchCleanup :exec
 
-INSERT INTO branch_cleanups (project_id, run, name, sha, branch, outcome, detail, created_at, done_at)
-VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+INSERT INTO branch_cleanups (project_id, repo, run, name, sha, branch, outcome, detail, created_at, done_at)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
 `
 
 type InsertBranchCleanupParams struct {
 	ProjectID string  `json:"projectId"`
+	Repo      string  `json:"repo"`
 	Run       string  `json:"run"`
 	Name      string  `json:"name"`
 	Sha       string  `json:"sha"`
@@ -61,6 +80,7 @@ type InsertBranchCleanupParams struct {
 func (q *Queries) InsertBranchCleanup(ctx context.Context, arg InsertBranchCleanupParams) error {
 	_, err := q.db.ExecContext(ctx, insertBranchCleanup,
 		arg.ProjectID,
+		arg.Repo,
 		arg.Run,
 		arg.Name,
 		arg.Sha,
@@ -84,16 +104,17 @@ func (q *Queries) InterruptBranchCleanups(ctx context.Context, now int64) error 
 }
 
 const listBranchCleanupRun = `-- name: ListBranchCleanupRun :many
-SELECT id, project_id, run, name, sha, branch, outcome, detail, restored, restore_detail, created_at, done_at FROM branch_cleanups WHERE project_id = ?1 AND run = ?2 ORDER BY id
+SELECT id, project_id, repo, run, name, sha, branch, outcome, detail, restored, restore_detail, created_at, done_at FROM branch_cleanups WHERE project_id = ?1 AND repo = ?2 AND run = ?3 ORDER BY id
 `
 
 type ListBranchCleanupRunParams struct {
 	ProjectID string `json:"projectId"`
+	Repo      string `json:"repo"`
 	Run       string `json:"run"`
 }
 
 func (q *Queries) ListBranchCleanupRun(ctx context.Context, arg ListBranchCleanupRunParams) ([]BranchCleanup, error) {
-	rows, err := q.db.QueryContext(ctx, listBranchCleanupRun, arg.ProjectID, arg.Run)
+	rows, err := q.db.QueryContext(ctx, listBranchCleanupRun, arg.ProjectID, arg.Repo, arg.Run)
 	if err != nil {
 		return nil, err
 	}
@@ -104,6 +125,7 @@ func (q *Queries) ListBranchCleanupRun(ctx context.Context, arg ListBranchCleanu
 		if err := rows.Scan(
 			&i.ID,
 			&i.ProjectID,
+			&i.Repo,
 			&i.Run,
 			&i.Name,
 			&i.Sha,
@@ -129,19 +151,20 @@ func (q *Queries) ListBranchCleanupRun(ctx context.Context, arg ListBranchCleanu
 }
 
 const listBranchCleanups = `-- name: ListBranchCleanups :many
-SELECT id, project_id, run, name, sha, branch, outcome, detail, restored, restore_detail, created_at, done_at FROM (
-    SELECT id, project_id, run, name, sha, branch, outcome, detail, restored, restore_detail, created_at, done_at FROM branch_cleanups WHERE project_id = ?1 ORDER BY id DESC LIMIT ?2
+SELECT id, project_id, repo, run, name, sha, branch, outcome, detail, restored, restore_detail, created_at, done_at FROM (
+    SELECT id, project_id, repo, run, name, sha, branch, outcome, detail, restored, restore_detail, created_at, done_at FROM branch_cleanups WHERE project_id = ?1 AND repo = ?2 ORDER BY id DESC LIMIT ?3
 ) ORDER BY id
 `
 
 type ListBranchCleanupsParams struct {
 	ProjectID string `json:"projectId"`
+	Repo      string `json:"repo"`
 	Lim       int64  `json:"lim"`
 }
 
 // The latest rows of a project, newest run first, in list order inside a run.
 func (q *Queries) ListBranchCleanups(ctx context.Context, arg ListBranchCleanupsParams) ([]BranchCleanup, error) {
-	rows, err := q.db.QueryContext(ctx, listBranchCleanups, arg.ProjectID, arg.Lim)
+	rows, err := q.db.QueryContext(ctx, listBranchCleanups, arg.ProjectID, arg.Repo, arg.Lim)
 	if err != nil {
 		return nil, err
 	}
@@ -152,6 +175,7 @@ func (q *Queries) ListBranchCleanups(ctx context.Context, arg ListBranchCleanups
 		if err := rows.Scan(
 			&i.ID,
 			&i.ProjectID,
+			&i.Repo,
 			&i.Run,
 			&i.Name,
 			&i.Sha,
@@ -163,6 +187,43 @@ func (q *Queries) ListBranchCleanups(ctx context.Context, arg ListBranchCleanups
 			&i.CreatedAt,
 			&i.DoneAt,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listHeadRefThreads = `-- name: ListHeadRefThreads :many
+
+SELECT DISTINCT gp.head_ref, tp.thread_id
+FROM thread_pulls tp JOIN github_pulls gp ON gp.repo_id = tp.repo_id AND gp.number = tp.number
+WHERE tp.repo_id = ?1 AND tp.unlinked = 0 AND gp.same_repo
+`
+
+type ListHeadRefThreadsRow struct {
+	HeadRef  string `json:"headRef"`
+	ThreadID string `json:"threadId"`
+}
+
+// ---------- which threads are on a branch ----------
+// Threads linked to pull requests opened from a branch of the repo itself, by branch: GitHub lists only the latest few.
+func (q *Queries) ListHeadRefThreads(ctx context.Context, repoID int64) ([]ListHeadRefThreadsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listHeadRefThreads, repoID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListHeadRefThreadsRow{}
+	for rows.Next() {
+		var i ListHeadRefThreadsRow
+		if err := rows.Scan(&i.HeadRef, &i.ThreadID); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -211,7 +272,6 @@ func (q *Queries) ListProjectWorktreeBranches(ctx context.Context, projectID str
 }
 
 const listRepoPushThreads = `-- name: ListRepoPushThreads :many
-
 SELECT DISTINCT ref, thread_id FROM repo_pushes WHERE project_id = ?1
 `
 
@@ -220,7 +280,6 @@ type ListRepoPushThreadsRow struct {
 	ThreadID string `json:"threadId"`
 }
 
-// ---------- which threads are on a branch ----------
 func (q *Queries) ListRepoPushThreads(ctx context.Context, projectID string) ([]ListRepoPushThreadsRow, error) {
 	rows, err := q.db.QueryContext(ctx, listRepoPushThreads, projectID)
 	if err != nil {
@@ -245,16 +304,21 @@ func (q *Queries) ListRepoPushThreads(ctx context.Context, projectID string) ([]
 }
 
 const listRestoredBranches = `-- name: ListRestoredBranches :many
-SELECT DISTINCT name, sha FROM branch_cleanups WHERE project_id = ?1 AND restored = 'done'
+SELECT DISTINCT name, sha FROM branch_cleanups WHERE project_id = ?1 AND repo = ?2 AND restored = 'done'
 `
+
+type ListRestoredBranchesParams struct {
+	ProjectID string `json:"projectId"`
+	Repo      string `json:"repo"`
+}
 
 type ListRestoredBranchesRow struct {
 	Name string `json:"name"`
 	Sha  string `json:"sha"`
 }
 
-func (q *Queries) ListRestoredBranches(ctx context.Context, projectID string) ([]ListRestoredBranchesRow, error) {
-	rows, err := q.db.QueryContext(ctx, listRestoredBranches, projectID)
+func (q *Queries) ListRestoredBranches(ctx context.Context, arg ListRestoredBranchesParams) ([]ListRestoredBranchesRow, error) {
+	rows, err := q.db.QueryContext(ctx, listRestoredBranches, arg.ProjectID, arg.Repo)
 	if err != nil {
 		return nil, err
 	}
@@ -306,6 +370,56 @@ func (q *Queries) ListThreadTitles(ctx context.Context, ids []string) ([]ListThr
 	for rows.Next() {
 		var i ListThreadTitlesRow
 		if err := rows.Scan(&i.ID, &i.Title, &i.ArchivedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listThreadsHoldingCommits = `-- name: ListThreadsHoldingCommits :many
+SELECT DISTINCT tc.sha, tc.thread_id FROM thread_commits tc JOIN threads t ON t.id = tc.thread_id
+WHERE t.project_id = CAST(?1 AS TEXT) AND tc.sha IN (/*SLICE:shas*/?)
+`
+
+type ListThreadsHoldingCommitsParams struct {
+	ProjectID string   `json:"projectId"`
+	Shas      []string `json:"shas"`
+}
+
+type ListThreadsHoldingCommitsRow struct {
+	Sha      string `json:"sha"`
+	ThreadID string `json:"threadId"`
+}
+
+// Every thread that has one of these commits, not just the one credited with it.
+func (q *Queries) ListThreadsHoldingCommits(ctx context.Context, arg ListThreadsHoldingCommitsParams) ([]ListThreadsHoldingCommitsRow, error) {
+	query := listThreadsHoldingCommits
+	var queryParams []interface{}
+	queryParams = append(queryParams, arg.ProjectID)
+	if len(arg.Shas) > 0 {
+		for _, v := range arg.Shas {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:shas*/?", strings.Repeat(",?", len(arg.Shas))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:shas*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListThreadsHoldingCommitsRow{}
+	for rows.Next() {
+		var i ListThreadsHoldingCommitsRow
+		if err := rows.Scan(&i.Sha, &i.ThreadID); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

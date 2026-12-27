@@ -13357,6 +13357,8 @@ export interface components {
             truncated: boolean;
             /** @description 正在清理 */
             running: boolean;
+            /** @description 以前清理过，`/repo/cleanup/log` 里有记录 */
+            history: boolean;
         };
         ProjectRepoCleanupBranch: {
             branch: components["schemas"]["ProjectRepoBranch"];
