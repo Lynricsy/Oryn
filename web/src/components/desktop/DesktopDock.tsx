@@ -227,7 +227,6 @@ export function DesktopDock({
 	controlLocked,
 	onTakeOver,
 	onError,
-	placement = "bottom",
 	onAction,
 }: {
 	orbId: string;
@@ -241,8 +240,6 @@ export function DesktopDock({
 	onTakeOver: () => Promise<void>;
 	/** 操作出错时给出错误（面板显示在横幅区），每次操作开始时以 `null` 清除 */
 	onError: (error: unknown) => void;
-	/** 舞台下方单独一行，或嵌进顶部工具条 */
-	placement?: "bottom" | "toolbar";
 	/** 一次启动或窗口操作成功之后（触屏全屏页据此收起浮出的任务栏） */
 	onAction?: () => void;
 }): ReactNode {
@@ -351,24 +348,17 @@ export function DesktopDock({
 			: t("deskPanel.dock.others")
 		: "";
 
-	const inToolbar = placement === "toolbar";
-
 	return (
 		<div
 			data-testid="desktop-dock"
-			data-placement={placement}
-			className={
-				inToolbar
-					? "flex min-w-0 shrink justify-center"
-					: "flex shrink-0 justify-center px-2 pb-2"
-			}
+			className="flex shrink-0 justify-center px-2 pb-2"
 		>
 			<div
 				role="toolbar"
 				aria-label={t("deskPanel.dock.label")}
 				aria-orientation="horizontal"
 				onKeyDown={onToolbarKey}
-				className={`focus-inset flex max-w-full items-center gap-1 overflow-x-auto rounded-full [scrollbar-width:none] ${inToolbar ? "h-9" : "h-11 border border-border bg-panel px-1 shadow-xs"}`}
+				className="focus-inset flex h-11 max-w-full items-center gap-1 overflow-x-auto rounded-full border border-border bg-panel px-1 shadow-xs [scrollbar-width:none]"
 			>
 				{slots.map((slot, i) => (
 					<Fragment key={slot.key}>
@@ -400,9 +390,9 @@ export function DesktopDock({
 					key={open.key}
 					ref={menuRef}
 					anchor={anchor}
-					side={inToolbar ? "bottom" : "top"}
-					// 锚点是胶囊里的图标：再让出胶囊的内边距与描边，菜单与任务栏之间留 8px；嵌在工具条里时没有胶囊
-					gap={inToolbar ? 8 : 12}
+					side="top"
+					// 锚点是胶囊里的图标：再让出胶囊的内边距与描边，菜单与任务栏之间留 8px
+					gap={12}
 					role="menu"
 					aria-label={openName}
 					data-testid="desktop-dock-menu"

@@ -619,7 +619,8 @@ export const uiStore = createStore<UiState>((set, get) => ({
 	setThreadTab: (threadTab) =>
 		set((s) => {
 			if (s.threadTab === threadTab && !s.beside) return s;
-			if (threadTab === "agent") return { threadTab, beside: null };
+			if (threadTab === "agent")
+				return { threadTab, beside: null, panelMax: false };
 			return {
 				threadTab,
 				beside: null,

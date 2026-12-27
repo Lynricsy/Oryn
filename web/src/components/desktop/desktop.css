@@ -1,0 +1,220 @@
+/* 手机上放大后的远程画面（RemotePad） */
+.remote-view {
+	position: absolute;
+	top: 0;
+	left: 0;
+	will-change: transform;
+}
+/* 点「放大」时缓过去；手指在动的时候跟手，不缓 */
+.remote-view[data-ease] {
+	transition:
+		width 0.22s cubic-bezier(0.22, 0.9, 0.3, 1),
+		height 0.22s cubic-bezier(0.22, 0.9, 0.3, 1),
+		transform 0.22s cubic-bezier(0.22, 0.9, 0.3, 1);
+}
+.remote-pointer {
+	position: absolute;
+	width: 0;
+	height: 0;
+	pointer-events: none;
+}
+.remote-pointer svg {
+	position: absolute;
+	left: -2px;
+	top: -1px;
+	filter: drop-shadow(0 1px 2px rgb(0 0 0 / 0.4));
+}
+/* 按下时指针处的一圈：左键实心，右键空心 */
+.remote-pointer i {
+	position: absolute;
+	inset: -17px;
+	width: 34px;
+	height: 34px;
+	border-radius: 50%;
+	corner-shape: round;
+	background: color-mix(in oklab, var(--accent) 40%, transparent);
+	animation: remote-tap 0.42s ease-out both;
+}
+.remote-pointer i[data-button="right"] {
+	background: none;
+	box-shadow: inset 0 0 0 3px var(--accent);
+}
+@keyframes remote-tap {
+	from {
+		transform: scale(0.35);
+	}
+	60% {
+		opacity: 1;
+	}
+	to {
+		transform: scale(1.15);
+		opacity: 0;
+	}
+}
+
+/* 放大的底：画面放不满的地方是黑的，不随明暗主题变 */
+.desk-dark {
+	background: #0c0f12;
+	color: #eef2f6;
+}
+
+/* 手机上放大：竖屏时按钮在上下两行，横屏时在左右两列，画面在中间 */
+.desk-full {
+	position: fixed;
+	inset: 0;
+	z-index: 40;
+	display: flex;
+	flex-direction: column;
+	padding-bottom: var(--kb-inset, 0px);
+	animation: desk-full-in 0.22s cubic-bezier(0.22, 0.9, 0.3, 1);
+}
+@keyframes desk-full-in {
+	from {
+		opacity: 0;
+		transform: scale(0.96);
+	}
+}
+.desk-cells {
+	display: flex;
+	flex: none;
+	justify-content: space-around;
+	padding: 6px 8px;
+}
+.desk-cells[data-side="start"] {
+	padding-top: calc(var(--safe-top) + 6px);
+}
+.desk-cells[data-side="end"] {
+	padding-bottom: calc(var(--safe-bottom) + 6px);
+}
+.desk-full[data-typing] .desk-cells[data-side="end"] {
+	padding-bottom: 6px;
+}
+.desk-full[data-land] {
+	flex-direction: row;
+	padding-bottom: 0;
+}
+.desk-full[data-land] .desk-cells {
+	flex-direction: column;
+	justify-content: flex-start;
+	gap: 4px;
+	padding-block: calc(var(--safe-top) + 10px) 10px;
+	overflow-y: auto;
+	scrollbar-width: none;
+}
+/* 最外面 24px 是系统的返回手势，按钮和画面都让开 */
+.desk-full[data-land] .desk-cells[data-side="start"] {
+	padding-inline: max(24px, var(--safe-left)) 2px;
+}
+.desk-full[data-land] .desk-cells[data-side="end"] {
+	padding-inline: 2px max(24px, var(--safe-right));
+}
+/* 横屏时键盘只顶起中间，两边的按钮留在原处 */
+.desk-full[data-land] .desk-middle {
+	padding-bottom: var(--kb-inset, 0px);
+}
+.desk-cell {
+	display: flex;
+	flex: none;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: 4px;
+	width: 64px;
+	min-height: 56px;
+	border-radius: 14px;
+	color: inherit;
+	font-size: 0.71875rem;
+	line-height: 1.25;
+	text-align: center;
+	transition:
+		background-color 0.15s,
+		transform 0.15s;
+}
+.desk-full[data-land] .desk-cell {
+	width: 58px;
+}
+button.desk-cell:active {
+	background: rgb(255 255 255 / 0.1);
+	transform: scale(0.95);
+}
+button.desk-cell:disabled {
+	opacity: 0.4;
+}
+.desk-cell[aria-pressed="true"],
+.desk-cell[aria-expanded="true"] {
+	background: rgb(255 255 255 / 0.15);
+}
+.desk-cell[data-main] {
+	color: oklch(0.85 0.1 195);
+}
+@media (hover: hover) {
+	button.desk-cell:hover {
+		background: rgb(255 255 255 / 0.08);
+	}
+}
+.desk-cell:focus-visible {
+	outline: 2px solid oklch(0.85 0.1 195);
+	outline-offset: -2px;
+}
+.desk-stat {
+	color: #c3cdd6;
+}
+.desk-who {
+	flex: none;
+	width: 8px;
+	height: 8px;
+	border-radius: 50%;
+	corner-shape: round;
+	background: var(--text-faint);
+}
+.desk-who[data-who="agent"] {
+	background: var(--ok);
+}
+.desk-who:is([data-who="user"], [data-who="ask"]) {
+	background: var(--accent);
+}
+.desk-dark .desk-who[data-who="agent"] {
+	background: oklch(0.75 0.17 150);
+}
+.desk-dark .desk-who:is([data-who="user"], [data-who="ask"]) {
+	background: oklch(0.82 0.12 195);
+}
+
+/* 电脑上放大：两条浮在画面上，挡住画面时才收起 */
+.desk-bar {
+	position: absolute;
+	left: 50%;
+	z-index: 15;
+	max-width: calc(100% - 24px);
+	translate: -50% 0;
+	transition:
+		translate 0.25s cubic-bezier(0.22, 0.9, 0.3, 1),
+		opacity 0.2s;
+}
+.desk-bar[data-at="top"] {
+	top: 8px;
+}
+.desk-bar[data-at="bottom"] {
+	bottom: 0;
+}
+[data-bars="away"] > .desk-bar:not(:focus-within, :hover) {
+	opacity: 0;
+	pointer-events: none;
+}
+[data-bars="away"] > .desk-bar[data-at="top"]:not(:focus-within, :hover) {
+	translate: -50% -72px;
+}
+[data-bars="away"] > .desk-bar[data-at="bottom"]:not(:focus-within, :hover) {
+	translate: -50% 72px;
+}
+@media (prefers-reduced-motion: reduce) {
+	.remote-view[data-ease],
+	.desk-bar,
+	.desk-cell {
+		transition: none;
+	}
+	.desk-full,
+	.remote-pointer i {
+		animation: none;
+	}
+}
