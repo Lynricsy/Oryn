@@ -27,11 +27,8 @@ afterEach(() => {
 });
 
 describe("InstructionsPage", () => {
-	it("作用范围说明只出现一次；技能、提示词与上下文、命令、规则、提示片段、instruction 各一组", async () => {
+	it("技能、提示词与上下文、命令、规则、提示片段、instruction 各一组", async () => {
 		renderPage(<InstructionsPage />);
-		expect(
-			screen.getAllByText("保存后下发到 orb，不作用于全局助手。"),
-		).toHaveLength(1);
 		await screen.findByRole("switch", { name: "启用 x" });
 		expect(
 			screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent),

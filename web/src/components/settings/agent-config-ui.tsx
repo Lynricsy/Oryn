@@ -19,23 +19,8 @@ import {
 import { useDialogDraft } from "../../lib/dialog-draft";
 import { Button, Dialog, ErrorText } from "../ui/primitives";
 import { LoadError, Skeleton } from "../ui/QueryState";
-import { ApplyStatusBanner } from "./ApplyStatusBanner";
 
 const CodeEditor = lazy(() => import("../editor/CodeEditor"));
-
-/**
- * R31：各子页都标明不作用于全局助手；保存即下发。中性说明，一行次要灰字，不用 Callout。
- * 对全局助手同样有效的页面（模型角色）不放。
- */
-export function AgentScopeNote({ children }: { children?: ReactNode }) {
-	const { t } = useTranslation();
-	return (
-		<p className="px-1.5 text-xs text-muted leading-normal">
-			{t("agentPages.scope")}
-			{children && <> {children}</>}
-		</p>
-	);
-}
 
 /** 分组下方的中性说明（12.5、次要灰，与分组标题左对齐）：放不进行 meta 的长说明。 */
 export function GroupNote({ children }: { children: ReactNode }) {
@@ -92,18 +77,6 @@ export function AvatarRow({
 				)}
 			</div>
 		</li>
-	);
-}
-
-/**
- * Agent 子页的页头：作用范围说明 + 下发状态横幅（没有待办时不渲染）。每页只放一次，放在第一个 `Group` 之前。
- */
-export function AgentPageHead({ children }: { children?: ReactNode }) {
-	return (
-		<div className="flex flex-col gap-2">
-			<AgentScopeNote>{children}</AgentScopeNote>
-			<ApplyStatusBanner />
-		</div>
 	);
 }
 

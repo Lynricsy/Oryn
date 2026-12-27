@@ -17,7 +17,6 @@ import {
 import {
 	AgentErrorText,
 	ConfirmDeleteDialog,
-	GroupNote,
 	TextFileDialog,
 } from "../../../components/settings/agent-config-ui";
 import { Badge, Callout } from "../../../components/ui/data";
@@ -155,7 +154,6 @@ export default function PromptsPage() {
 					})}
 				</GroupList>
 			)}
-			<GroupNote>{t("agentPages.context.hint")}</GroupNote>
 			<AgentErrorText error={config.mutateError} />
 			{editing && (
 				<TextFileDialog
