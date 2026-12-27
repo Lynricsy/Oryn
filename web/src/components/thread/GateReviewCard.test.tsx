@@ -326,7 +326,7 @@ describe("守门人卡：理由本地化", () => {
 				reason:
 					"This message has 64 recipients, over the limit of 50 per message.",
 			}),
-		).toBe("这条消息有 64 个收件人，超过了单条 50 个的上限。");
+		).toBe("收件人有 64 个，单条最多 50 个");
 		expect(
 			reasonOf({
 				path: "quota",
@@ -367,7 +367,7 @@ describe("守门人卡：理由本地化", () => {
 				path: "tool_ask",
 				reason: "The owner asked to confirm every use of this tool.",
 			}),
-		).toBe("你把这个工具设成了每次都问你。");
+		).toBe("你设了每次都问");
 		expect(
 			reasonOf({
 				path: "ask_mode",
@@ -381,7 +381,7 @@ describe("守门人卡：理由本地化", () => {
 				reason:
 					"The bot retried an action the review had already blocked; the owner decides directly.",
 			}),
-		).toBe("助手重提了审查已经拦下的动作，由你直接决定。");
+		).toBe("这个动作被拦过，助手又提了，你来定");
 	});
 
 	it("审查失败：有错误原因时不重复那句固定理由；参数读不了另有说明；参数太长的后缀剥掉", () => {
@@ -410,7 +410,7 @@ describe("守门人卡：理由本地化", () => {
 				reason:
 					"The owner asked to confirm every use of this tool. The arguments are 20480 bytes, too long to show in full on the card, so it can only be denied.",
 			}),
-		).toBe("你把这个工具设成了每次都问你。");
+		).toBe("你设了每次都问");
 	});
 
 	it("第二阶段判官的理由与认不出的原文照原样显示", () => {

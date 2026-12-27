@@ -184,7 +184,7 @@ describe("设置 → 守门人", () => {
 		expect(
 			within(floor).getByRole("link", { name: /打开对话/ }),
 		).toHaveAttribute("href", expect.stringMatching(/^\/t\/T-/));
-		expect(reviews).toHaveTextContent("这条消息有 64 个收件人");
+		expect(reviews).toHaveTextContent("收件人有 64 个");
 	});
 
 	it("探测工具清单失败：本地化标签加错误原文", async () => {

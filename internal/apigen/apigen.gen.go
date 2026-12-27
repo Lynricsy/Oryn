@@ -19856,6 +19856,9 @@ type OutputStats struct {
 	GroupBy OutputGroupBy `json:"groupBy"`
 	Groups  []OutputStat  `json:"groups"`
 
+	// Recent 这段时间里最近交付的线程，新的在前，至多 5 条；只在 `groupBy` 是时间粒度时给出
+	Recent []ShippedThread `json:"recent,omitempty"`
+
 	// To UTC 毫秒时间戳
 	To    TimestampMs `json:"to"`
 	Total OutputStat  `json:"total"`
@@ -22747,6 +22750,9 @@ type RoomList struct {
 type RoomMember struct {
 	Active bool `json:"active"`
 
+	// AutoReply 没有点名时要不要考虑叫它回应；关掉后只有 `@` 它、`@所有人` 或回复它的帖才叫醒它。新成员为 true
+	AutoReply bool `json:"autoReply"`
+
 	// BotID `bot_<ULID>`；迁移出来的主 Bot 为 `bot_primary`
 	BotID BotID `json:"botId"`
 
@@ -22759,6 +22765,11 @@ type RoomMember struct {
 
 // RoomMemberInactiveReason 不活跃的原因：被移出房间，或 Bot 已归档（取消归档后恢复）；活跃时省略
 type RoomMemberInactiveReason string
+
+// RoomMemberUpdate defines model for RoomMemberUpdate.
+type RoomMemberUpdate struct {
+	AutoReply bool `json:"autoReply"`
+}
 
 // RoomMembersInput defines model for RoomMembersInput.
 type RoomMembersInput struct {
@@ -23675,6 +23686,22 @@ type ShareScanConflictCode string
 
 // ShareSlug 公开分享 / 发布文件的能力令牌（16 字节随机的小写十六进制，明文存储）
 type ShareSlug = string
+
+// ShippedThread defines model for ShippedThread.
+type ShippedThread struct {
+	// CostUsd 这条线程全生命周期的估算花费
+	CostUsd float64 `json:"costUsd"`
+
+	// ID `T-<uuidv7>`
+	//
+	// Example: T-01932f6e-8d1a-7c3b-9f2e-0123456789ab
+	ID        ThreadID `json:"id"`
+	ProjectID *string  `json:"projectId,omitempty"`
+
+	// ShippedAt UTC 毫秒时间戳
+	ShippedAt TimestampMs `json:"shippedAt"`
+	Title     string      `json:"title"`
+}
 
 // SlashCommandInfo defines model for SlashCommandInfo.
 type SlashCommandInfo struct {
@@ -24628,7 +24655,10 @@ type ThreadOutlineTurn struct {
 	At *TimestampMs `json:"at,omitempty"`
 
 	// Chars 这一轮的正文字数，过程与工具调用不算；每条消息最多算 6000
-	Chars   int64  `json:"chars"`
+	Chars int64 `json:"chars"`
+
+	// Edited 这一轮用改文件的工具改过文件（命令行里改的看不出来）
+	Edited  bool   `json:"edited"`
 	EntryID string `json:"entryId"`
 
 	// Seq 提问条目在线程内的序号（定位用）
@@ -29305,6 +29335,9 @@ type RestoreRoomBoardJSONRequestBody = RoomBoardRestore
 
 // PutRoomMembersJSONRequestBody defines body for PutRoomMembers for application/json ContentType.
 type PutRoomMembersJSONRequestBody = RoomMembersInput
+
+// UpdateRoomMemberJSONRequestBody defines body for UpdateRoomMember for application/json ContentType.
+type UpdateRoomMemberJSONRequestBody = RoomMemberUpdate
 
 // PostRoomMessageJSONRequestBody defines body for PostRoomMessage for application/json ContentType.
 type PostRoomMessageJSONRequestBody = RoomPost
@@ -34426,6 +34459,9 @@ type ServerInterface interface {
 	// PutRoomMembers 整体替换房间成员（2–6 个未归档的 Bot）
 	// (PUT /api/v1/rooms/{id}/members)
 	PutRoomMembers(w http.ResponseWriter, r *http.Request, id RoomIDPath)
+	// UpdateRoomMember 改一个成员的「自动回复」
+	// (PATCH /api/v1/rooms/{id}/members/{botId})
+	UpdateRoomMember(w http.ResponseWriter, r *http.Request, id RoomIDPath, botID BotID)
 	// ListRoomMessages 房间的行（从新到旧，按 seq 分页）
 	// (GET /api/v1/rooms/{id}/messages)
 	ListRoomMessages(w http.ResponseWriter, r *http.Request, id RoomIDPath, params ListRoomMessagesParams)
@@ -37933,6 +37969,12 @@ func (_ Unimplemented) ListRoomBoardVersions(w http.ResponseWriter, r *http.Requ
 // PutRoomMembers 整体替换房间成员（2–6 个未归档的 Bot）
 // (PUT /api/v1/rooms/{id}/members)
 func (_ Unimplemented) PutRoomMembers(w http.ResponseWriter, r *http.Request, id RoomIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// UpdateRoomMember 改一个成员的「自动回复」
+// (PATCH /api/v1/rooms/{id}/members/{botId})
+func (_ Unimplemented) UpdateRoomMember(w http.ResponseWriter, r *http.Request, id RoomIDPath, botID BotID) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -53847,6 +53889,41 @@ func (siw *ServerInterfaceWrapper) PutRoomMembers(w http.ResponseWriter, r *http
 	handler.ServeHTTP(w, r)
 }
 
+// UpdateRoomMember operation middleware
+func (siw *ServerInterfaceWrapper) UpdateRoomMember(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id RoomIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "botId" -------------
+	var botID BotID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "botId", chi.URLParam(r, "botId"), &botID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "botId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdateRoomMember(w, r, id, botID)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListRoomMessages operation middleware
 func (siw *ServerInterfaceWrapper) ListRoomMessages(w http.ResponseWriter, r *http.Request) {
 
@@ -61455,6 +61532,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Put(options.BaseURL+"/api/v1/rooms/{id}/members", wrapper.PutRoomMembers)
+	})
+	r.Group(func(r chi.Router) {
+		r.Patch(options.BaseURL+"/api/v1/rooms/{id}/members/{botId}", wrapper.UpdateRoomMember)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/rooms/{id}/messages", wrapper.ListRoomMessages)

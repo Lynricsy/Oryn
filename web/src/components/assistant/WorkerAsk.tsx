@@ -47,7 +47,7 @@ export function WorkerAsk({
 	threadId: string;
 	/** 卡片顶上一行 */
 	head?: ReactNode;
-	/** 还在读，或没有能就地作答的请求（高风险、看不全的审批要打开对话） */
+	/** 还在读，或没有能就地作答的请求 */
 	fallback?: ReactNode;
 }): ReactNode {
 	useWorkerSubscription(threadId);

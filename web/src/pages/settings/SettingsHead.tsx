@@ -37,10 +37,11 @@ export function HueTile({
 	);
 }
 
-/** 只对一部分设备或 agent 生效的页（`settings.scope.*` 的键）；「Bot」只有「通用」标签有。 */
+/** 只对一部分设备或 agent 生效的页（`settings.scope.*` 的键）。 */
 const SCOPES = {
 	appearance: "appearance",
 	mcp: "mcp",
+	secrets: "secrets",
 	"agent-instructions": "orb",
 	"agent-subagents": "orb",
 	"agent-extensions": "extensions",
@@ -61,10 +62,7 @@ export function SettingsHead({
 	const { t } = useTranslation();
 	const { icon, hue } = settingsEntry(section);
 	const tabs: readonly SettingsTab[] | undefined = SETTINGS_TABS[section];
-	const scopeKey =
-		section === "bots"
-			? tab === "/defaults" && "botDefaults"
-			: section in SCOPES && SCOPES[section as keyof typeof SCOPES];
+	const scopeKey = section in SCOPES && SCOPES[section as keyof typeof SCOPES];
 	const scope = scopeKey && t(`settings.scope.${scopeKey}`);
 	if (!titled && !scope && !tabs) return null;
 	return (
