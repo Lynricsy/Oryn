@@ -5489,6 +5489,27 @@ func (e ProjectPrebuildState) Valid() bool {
 	}
 }
 
+// Defines values for ProjectRepoChecksState.
+const (
+	RepoChecksFailure ProjectRepoChecksState = "failure"
+	RepoChecksPending ProjectRepoChecksState = "pending"
+	RepoChecksSuccess ProjectRepoChecksState = "success"
+)
+
+// Valid indicates whether the value is a known member of the ProjectRepoChecksState enum.
+func (e ProjectRepoChecksState) Valid() bool {
+	switch e {
+	case RepoChecksFailure:
+		return true
+	case RepoChecksPending:
+		return true
+	case RepoChecksSuccess:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ProjectRepoErrorCode.
 const (
 	RepoErrAuthFailed     ProjectRepoErrorCode = "auth_failed"
@@ -5552,6 +5573,75 @@ func (e ProjectRepoLfsError) Valid() bool {
 	case ProjectRepoLfsErrorLfsNoSpace:
 		return true
 	case ProjectRepoLfsErrorLfsUnreachable:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ProjectRepoPullSource.
+const (
+	RepoPullLive    ProjectRepoPullSource = "live"
+	RepoPullNone    ProjectRepoPullSource = "none"
+	RepoPullPending ProjectRepoPullSource = "pending"
+	RepoPullStored  ProjectRepoPullSource = "stored"
+)
+
+// Valid indicates whether the value is a known member of the ProjectRepoPullSource enum.
+func (e ProjectRepoPullSource) Valid() bool {
+	switch e {
+	case RepoPullLive:
+		return true
+	case RepoPullNone:
+		return true
+	case RepoPullPending:
+		return true
+	case RepoPullStored:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ProjectRepoPullState.
+const (
+	RepoPullClosed ProjectRepoPullState = "closed"
+	RepoPullMerged ProjectRepoPullState = "merged"
+	RepoPullOpen   ProjectRepoPullState = "open"
+)
+
+// Valid indicates whether the value is a known member of the ProjectRepoPullState enum.
+func (e ProjectRepoPullState) Valid() bool {
+	switch e {
+	case RepoPullClosed:
+		return true
+	case RepoPullMerged:
+		return true
+	case RepoPullOpen:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ProjectRepoPullsIssueReason.
+const (
+	RepoPullsNotConnected ProjectRepoPullsIssueReason = "not_connected"
+	RepoPullsRateLimited  ProjectRepoPullsIssueReason = "rate_limited"
+	RepoPullsTimeout      ProjectRepoPullsIssueReason = "timeout"
+	RepoPullsUnreachable  ProjectRepoPullsIssueReason = "unreachable"
+)
+
+// Valid indicates whether the value is a known member of the ProjectRepoPullsIssueReason enum.
+func (e ProjectRepoPullsIssueReason) Valid() bool {
+	switch e {
+	case RepoPullsNotConnected:
+		return true
+	case RepoPullsRateLimited:
+		return true
+	case RepoPullsTimeout:
+		return true
+	case RepoPullsUnreachable:
 		return true
 	default:
 		return false
@@ -11002,7 +11092,7 @@ type AssistantGateTrigger struct {
 
 // AssistantIdentity M41：全局助手（主 Bot）的身份。名字省略 = 未设置；没设过头像时，读出来的是缺省角色 `fox` 与它的静态小头像
 type AssistantIdentity struct {
-	// AvatarCharacter 会动的角色头像的 id（现有 `fox`、`redfox`、`owl`、`snowowl`、`cat`、`blackcat`）；与 `avatarIcon` 互斥，不认识的 id → 400。
+	// AvatarCharacter 会动的角色头像的 id（自带的 `fox`、`redfox`、`owl`、`snowowl`、`cat`、`blackcat`，或自己做的 `chr_…`）；与 `avatarIcon` 互斥，不存在或已删除的 id → 400 `character_gone`。
 	// 给了它时忽略 `avatarImage`，服务端换成这个角色的静态小头像。空串等同省略
 	AvatarCharacter *string `json:"avatarCharacter,omitempty"`
 
@@ -11562,7 +11652,7 @@ type BotComputerProfileInput struct {
 
 // BotCreate 新建专职 Bot 的身份（校验同 `AssistantIdentity`，名字必填）
 type BotCreate struct {
-	// AvatarCharacter 会动的角色头像的 id（现有 `fox`、`redfox`、`owl`、`snowowl`、`cat`、`blackcat`）；与 `avatarIcon` 互斥，不认识的 id → 400。
+	// AvatarCharacter 会动的角色头像的 id（自带的 `fox`、`redfox`、`owl`、`snowowl`、`cat`、`blackcat`，或自己做的 `chr_…`）；与 `avatarIcon` 互斥，不存在或已删除的 id → 400 `character_gone`。
 	// 给了它时忽略 `avatarImage`，服务端换成这个角色的静态小头像。空串等同省略
 	AvatarCharacter *string `json:"avatarCharacter,omitempty"`
 
@@ -12974,6 +13064,71 @@ type CatalogModel struct {
 	ThinkingDefault *string `json:"thinkingDefault,omitempty"`
 }
 
+// CharacterAvatar defines model for CharacterAvatar.
+type CharacterAvatar struct {
+	// Head 头部特写的地址
+	Head string `json:"head"`
+
+	// Small 单独画的小图标的地址，32 像素以内用；省略 = 用头部特写
+	Small *string `json:"small,omitempty"`
+}
+
+// CharacterDetail defines model for CharacterDetail.
+type CharacterDetail struct {
+	Character CharacterInfo `json:"character"`
+
+	// Pack 角色包（格式第 2 版，见 docs/design/character.md），图片字段已换成取图地址
+	Pack map[string]interface{} `json:"pack"`
+}
+
+// CharacterID defines model for CharacterId.
+type CharacterID = string
+
+// CharacterInfo defines model for CharacterInfo.
+type CharacterInfo struct {
+	About  *string         `json:"about,omitempty"`
+	Avatar CharacterAvatar `json:"avatar"`
+
+	// CreatedAt UTC 毫秒时间戳
+	CreatedAt TimestampMs `json:"createdAt"`
+
+	// DeletedAt 移到「最近删除」的时刻；省略 = 没删
+	DeletedAt *TimestampMs `json:"deletedAt,omitempty"`
+	ID        CharacterID  `json:"id"`
+	Name      string       `json:"name"`
+
+	// PurgeAt 永久删除的时刻；只在 `deletedAt` 有值时给
+	PurgeAt *TimestampMs `json:"purgeAt,omitempty"`
+
+	// UpdatedAt UTC 毫秒时间戳
+	UpdatedAt TimestampMs `json:"updatedAt"`
+
+	// Version 现在用的那一版
+	Version int64 `json:"version"`
+
+	// WornBy 正在用它当头像的 Bot
+	WornBy []BotID `json:"wornBy"`
+}
+
+// CharacterList defines model for CharacterList.
+type CharacterList struct {
+	Characters []CharacterInfo `json:"characters"`
+}
+
+// CharacterVersion defines model for CharacterVersion.
+type CharacterVersion struct {
+	Avatar CharacterAvatar `json:"avatar"`
+
+	// CreatedAt UTC 毫秒时间戳
+	CreatedAt TimestampMs `json:"createdAt"`
+	Version   int64       `json:"version"`
+}
+
+// CharacterVersionList defines model for CharacterVersionList.
+type CharacterVersionList struct {
+	Versions []CharacterVersion `json:"versions"`
+}
+
 // ChatSecret 对话密钥元数据（从不含值）
 type ChatSecret struct {
 	// CreatedAt UTC 毫秒时间戳
@@ -13785,7 +13940,7 @@ type Error struct {
 	// `worktree_failed`（400）、`worktree_dirty`（409）。
 	// M14 / M15（GitHub）：`github_not_configured`（409，尚未配置 OAuth App）、`github_identity_required`（409，所需身份未连接或需要重新授权）、
 	// `github_agent_required`（409，Agent 账号未连接）、`github_not_bound`（409，项目未绑定 GitHub 仓库）、`github_upstream`（502，GitHub 请求失败）。
-	// M24（项目仓库镜像）：`repo_unavailable`（503，控制面没有可用的 git）、`no_repo`（409，项目没有仓库地址）、`repo_not_ready`（409，镜像不存在、克隆中或克隆失败）、
+	// M24（项目仓库镜像）：`repo_unavailable`（503，控制面没有可用的 git）、`repo_analysis_failed`（503，分析页的后台计算没做完）、`no_repo`（409，项目没有仓库地址）、`repo_not_ready`（409，镜像不存在、克隆中或克隆失败）、
 	// `ref_not_found`、`commit_not_found`、`path_not_found`（404）、`not_a_file`、`not_a_directory`（409）、`too_large`（413）；
 	// Git LFS：`lfs_missing`（404）、`lfs_auth_failed`（409）、`lfs_unreachable`（502）、`lfs_corrupt`（502）、`lfs_no_space`（507）。
 	// M24（托管仓库）：`repo_hosted`（409，托管项目上改外部仓库地址或同步）、`repo_exists`（409，项目已有仓库时再创建托管仓库）、
@@ -20760,6 +20915,78 @@ type ProjectRepoActivityDay struct {
 	Deletions *int   `json:"deletions,omitempty"`
 }
 
+// ProjectRepoAnalysis defines model for ProjectRepoAnalysis.
+type ProjectRepoAnalysis struct {
+	// Commit ref 解析出的提交
+	Commit string `json:"commit"`
+
+	// Commits 新的在前
+	Commits []ProjectRepoAnalysisCommit `json:"commits"`
+
+	// Done 已经算好的合入次数
+	Done  int                       `json:"done"`
+	Files []ProjectRepoAnalysisFile `json:"files"`
+
+	// Pending 还在后台算
+	Pending bool   `json:"pending"`
+	Ref     string `json:"ref"`
+
+	// Total 要看的合入次数
+	Total int `json:"total"`
+
+	// Truncated 主线上还有更早的合入没有列出
+	Truncated bool `json:"truncated"`
+}
+
+// ProjectRepoAnalysisCommit defines model for ProjectRepoAnalysisCommit.
+type ProjectRepoAnalysisCommit struct {
+	AuthorEmail string `json:"authorEmail"`
+	AuthorName  string `json:"authorName"`
+
+	// Changes 每三个数一组：文件在 `files` 里的序号、增加行数、删除行数
+	Changes []int `json:"changes"`
+
+	// CommittedAt UTC 毫秒时间戳
+	CommittedAt TimestampMs `json:"committedAt"`
+
+	// FirstSubject 合并带进来的最早那个提交的标题
+	FirstSubject *string `json:"firstSubject,omitempty"`
+
+	// Pull 标题里的 PR 编号
+	Pull *int `json:"pull,omitempty"`
+
+	// Role 提交是谁做的：派线程时指定了 agent 的是那个 agent；没有指定时是提交那一刻线程正在用的 role（线程转录里的模型来源记录），手动选的模型不算。
+	Role    *ProjectRepoRole `json:"role,omitempty"`
+	Sha     string           `json:"sha"`
+	Subject string           `json:"subject"`
+
+	// Thread 提交关联的线程
+	Thread *ProjectRepoThreadLink `json:"thread,omitempty"`
+
+	// Title GitHub 合并提交正文里的 PR 标题
+	Title *string `json:"title,omitempty"`
+}
+
+// ProjectRepoAnalysisFile defines model for ProjectRepoAnalysisFile.
+type ProjectRepoAnalysisFile struct {
+	// Lines 现在的行数；二进制文件为 0，已经删掉的省略
+	Lines *int `json:"lines,omitempty"`
+
+	// Path 改过名的文件写现在的路径
+	Path string `json:"path"`
+}
+
+// ProjectRepoArea defines model for ProjectRepoArea.
+type ProjectRepoArea struct {
+	Files int `json:"files"`
+
+	// Lines 增加加删除的行数
+	Lines int `json:"lines"`
+
+	// Name 顶层目录；根目录下的文件为空
+	Name string `json:"name"`
+}
+
 // ProjectRepoAvatar 一个提交里的人对上的 GitHub 账号
 type ProjectRepoAvatar struct {
 	// AvatarURL GitHub 头像地址（https）
@@ -20769,6 +20996,78 @@ type ProjectRepoAvatar struct {
 	Email string `json:"email"`
 	Login string `json:"login"`
 }
+
+// ProjectRepoBranch defines model for ProjectRepoBranch.
+type ProjectRepoBranch struct {
+	// Ahead 比基线分支多几个提交；没有共同历史、或历史太长没算时省略
+	Ahead *int `json:"ahead,omitempty"`
+
+	// Behind 比基线分支少几个提交；没有共同历史、或历史太长没算时省略
+	Behind *int `json:"behind,omitempty"`
+
+	// Commit 提交摘要、父提交、关联线程与 role
+	Commit ProjectRepoCommit `json:"commit"`
+
+	// Default 基线分支
+	Default bool   `json:"default"`
+	Name    string `json:"name"`
+
+	// Pull 从这个分支开出的最近一个 PR
+	Pull *ProjectRepoPull `json:"pull,omitempty"`
+}
+
+// ProjectRepoBranchList defines model for ProjectRepoBranchList.
+type ProjectRepoBranchList struct {
+	// Base 基线分支名
+	Base string `json:"base"`
+
+	// BaseCommit 基线分支的头提交
+	BaseCommit string              `json:"baseCommit"`
+	Branches   []ProjectRepoBranch `json:"branches"`
+
+	// Pulls `live` = 刚从 GitHub 取的；`pending` = 还没等到 GitHub，先用 Oryn 收到过的，取到后经 `project_repo.changed` 通知；`stored` = GitHub 问不到，用更早的；`none` = 仓库不在 GitHub
+	Pulls ProjectRepoPullSource `json:"pulls"`
+
+	// PullsIssue 为什么没从 GitHub 取到最新的
+	PullsIssue *ProjectRepoPullsIssue `json:"pullsIssue,omitempty"`
+
+	// Truncated 分支超过 500 个，只列出最近的
+	Truncated bool `json:"truncated"`
+}
+
+// ProjectRepoCheckStat 一项检查；一次运行算一次，重跑过的也只算一次
+type ProjectRepoCheckStat struct {
+	// Failed 失败过的次数
+	Failed int `json:"failed"`
+
+	// FailedPulls 最近失败在哪些已合入的 PR 上
+	FailedPulls []int `json:"failedPulls"`
+
+	// FastSeconds 最快的一成
+	FastSeconds int `json:"fastSeconds"`
+
+	// Flaky 其中重跑就过的次数
+	Flaky int    `json:"flaky"`
+	Name  string `json:"name"`
+	Runs  int    `json:"runs"`
+
+	// SlowSeconds 最慢的一成
+	SlowSeconds int `json:"slowSeconds"`
+
+	// TypicalSeconds 中位
+	TypicalSeconds int `json:"typicalSeconds"`
+}
+
+// ProjectRepoChecks 头提交的检查；没有检查时省略。只有 `state` 时个数未知
+type ProjectRepoChecks struct {
+	Failed  *int                   `json:"failed,omitempty"`
+	Passed  *int                   `json:"passed,omitempty"`
+	Pending *int                   `json:"pending,omitempty"`
+	State   ProjectRepoChecksState `json:"state"`
+}
+
+// ProjectRepoChecksState defines model for ProjectRepoChecksState.
+type ProjectRepoChecksState string
 
 // ProjectRepoCommit 提交摘要、父提交、关联线程与 role
 type ProjectRepoCommit struct {
@@ -20785,7 +21084,7 @@ type ProjectRepoCommit struct {
 	// Pull 标题里的 PR 编号
 	Pull *int `json:"pull,omitempty"`
 
-	// Role 提交那一刻线程正在用的 role（线程转录里的模型来源记录）；手动选的模型不算
+	// Role 提交是谁做的：派线程时指定了 agent 的是那个 agent；没有指定时是提交那一刻线程正在用的 role（线程转录里的模型来源记录），手动选的模型不算。
 	Role     *ProjectRepoRole `json:"role,omitempty"`
 	Sha      string           `json:"sha"`
 	ShortSha string           `json:"shortSha"`
@@ -20887,6 +21186,37 @@ type ProjectRepoCommitSummary struct {
 	TS TimestampMs `json:"ts"`
 }
 
+// ProjectRepoComparison defines model for ProjectRepoComparison.
+type ProjectRepoComparison struct {
+	Additions int `json:"additions"`
+
+	// Areas 按顶层目录分，改得多的在前，至多 12 块
+	Areas []ProjectRepoArea `json:"areas"`
+
+	// Commits 每次合入，新到旧，至多 2000 个
+	Commits   []ProjectRepoCommit `json:"commits"`
+	Deletions int                 `json:"deletions"`
+	Files     int                 `json:"files"`
+
+	// From 起点的提交 sha
+	From *string `json:"from,omitempty"`
+
+	// Mainline 合入次数（沿第一个父提交）
+	Mainline int `json:"mainline"`
+
+	// StatsPending 各次合入的改动大小还在后台算，算完经 `project_repo.changed` 通知
+	StatsPending bool `json:"statsPending"`
+
+	// To 终点的提交 sha
+	To string `json:"to"`
+
+	// Total 全部提交数
+	Total int `json:"total"`
+
+	// Truncated 合入超过 2000 次，只列出最近的
+	Truncated bool `json:"truncated"`
+}
+
 // ProjectRepoCounts defines model for ProjectRepoCounts.
 type ProjectRepoCounts struct {
 	Branches int64 `json:"branches"`
@@ -20897,6 +21227,42 @@ type ProjectRepoCounts struct {
 	// Mainline 基线分支沿第一个父提交的提交（合入次数）
 	Mainline int64 `json:"mainline"`
 	Tags     int64 `json:"tags"`
+}
+
+// ProjectRepoDelivery defines model for ProjectRepoDelivery.
+type ProjectRepoDelivery struct {
+	Checks []ProjectRepoCheckStat `json:"checks"`
+
+	// Issue 为什么没从 GitHub 取到最新的
+	Issue *ProjectRepoPullsIssue `json:"issue,omitempty"`
+
+	// Pending 第一次还在取，已经取到的先给出
+	Pending bool `json:"pending"`
+
+	// Pulls 近半年合入的，新的在前
+	Pulls []ProjectRepoDeliveryPull `json:"pulls"`
+
+	// Runs 检查是按最近多少次运行算的
+	Runs int `json:"runs"`
+
+	// Updating 后台正在取，含第一次；取完再读一次能看到新的结果或失败原因
+	Updating bool `json:"updating"`
+}
+
+// ProjectRepoDeliveryPull 一个合入的 PR 经过的几个时刻，依次不倒退
+type ProjectRepoDeliveryPull struct {
+	// CheckedAt 最后一个提交的检查全部跑完；没有检查时同 `lastCommitAt`
+	CheckedAt TimestampMs `json:"checkedAt"`
+
+	// FirstCommitAt UTC 毫秒时间戳
+	FirstCommitAt TimestampMs `json:"firstCommitAt"`
+
+	// LastCommitAt UTC 毫秒时间戳
+	LastCommitAt TimestampMs `json:"lastCommitAt"`
+
+	// MergedAt UTC 毫秒时间戳
+	MergedAt TimestampMs `json:"mergedAt"`
+	Number   int         `json:"number"`
 }
 
 // ProjectRepoError 最近一次失败的克隆或拉取
@@ -20954,8 +21320,47 @@ type ProjectRepoPersonActivity struct {
 	// Name 作者名（其中一次的）
 	Name string `json:"name"`
 
-	// Role 提交那一刻线程正在用的 role（线程转录里的模型来源记录）；手动选的模型不算
+	// Role 提交是谁做的：派线程时指定了 agent 的是那个 agent；没有指定时是提交那一刻线程正在用的 role（线程转录里的模型来源记录），手动选的模型不算。
 	Role *ProjectRepoRole `json:"role,omitempty"`
+}
+
+// ProjectRepoPull 从这个分支开出的最近一个 PR
+type ProjectRepoPull struct {
+	// Checks 头提交的检查；没有检查时省略。只有 `state` 时个数未知
+	Checks *ProjectRepoChecks `json:"checks,omitempty"`
+
+	// Conflict 与目标分支有冲突；GitHub 还没算出来时省略
+	Conflict *bool                `json:"conflict,omitempty"`
+	Draft    bool                 `json:"draft"`
+	Number   int                  `json:"number"`
+	State    ProjectRepoPullState `json:"state"`
+	Title    string               `json:"title"`
+	URL      string               `json:"url"`
+}
+
+// ProjectRepoPullSource `live` = 刚从 GitHub 取的；`pending` = 还没等到 GitHub，先用 Oryn 收到过的，取到后经 `project_repo.changed` 通知；`stored` = GitHub 问不到，用更早的；`none` = 仓库不在 GitHub
+type ProjectRepoPullSource string
+
+// ProjectRepoPullState defines model for ProjectRepoPullState.
+type ProjectRepoPullState string
+
+// ProjectRepoPullsIssue 为什么没从 GitHub 取到最新的
+type ProjectRepoPullsIssue struct {
+	// At 现在显示的 PR 与检查是什么时候收到的；一个都没有时省略
+	At     *TimestampMs                `json:"at,omitempty"`
+	Reason ProjectRepoPullsIssueReason `json:"reason"`
+}
+
+// ProjectRepoPullsIssueReason defines model for ProjectRepoPullsIssue.Reason.
+type ProjectRepoPullsIssueReason string
+
+// ProjectRepoRangeCount defines model for ProjectRepoRangeCount.
+type ProjectRepoRangeCount struct {
+	// Commits 全部提交
+	Commits int `json:"commits"`
+
+	// Mainline 沿第一个父提交走的个数（一次合入算一个）
+	Mainline int `json:"mainline"`
 }
 
 // ProjectRepoRef defines model for ProjectRepoRef.
@@ -20983,8 +21388,23 @@ type ProjectRepoRefList struct {
 	Refs       []ProjectRepoRef `json:"refs"`
 }
 
-// ProjectRepoRole 提交那一刻线程正在用的 role（线程转录里的模型来源记录）；手动选的模型不算
+// ProjectRepoReleaseNotes defines model for ProjectRepoReleaseNotes.
+type ProjectRepoReleaseNotes struct {
+	// Body Markdown
+	Body *string `json:"body,omitempty"`
+
+	// Issue GitHub 没问到的原因；这时 `body` 只可能来自附注标签
+	Issue *ProjectRepoPullsIssue `json:"issue,omitempty"`
+
+	// URL GitHub Release 的页面；取自附注标签时省略
+	URL *string `json:"url,omitempty"`
+}
+
+// ProjectRepoRole 提交是谁做的：派线程时指定了 agent 的是那个 agent；没有指定时是提交那一刻线程正在用的 role（线程转录里的模型来源记录），手动选的模型不算。
 type ProjectRepoRole struct {
+	// Agent 为 true 时 `role` 是 agent 名（如 `reviewer`），头像取 agent 的；否则省略
+	Agent *bool `json:"agent,omitempty"`
+
 	// Alias role 的配置是指向另一个 role 的别名时，那个 role
 	Alias *string `json:"alias,omitempty"`
 	Role  string  `json:"role"`
@@ -21029,6 +21449,48 @@ type ProjectRepoStatusState string
 
 // ProjectRepoStatusUnavailableReason defines model for ProjectRepoStatus.UnavailableReason.
 type ProjectRepoStatusUnavailableReason string
+
+// ProjectRepoTag defines model for ProjectRepoTag.
+type ProjectRepoTag struct {
+	// Commit 标签指向的提交
+	Commit string `json:"commit"`
+
+	// Count 比上一版多的提交；历史太长没算时省略
+	Count *ProjectRepoRangeCount `json:"count,omitempty"`
+	Name  string                 `json:"name"`
+
+	// Prefix 版本号前面的名字（`desktop-v0.1.0` → `desktop`），没有时为空
+	Prefix string `json:"prefix"`
+
+	// Prerelease 版本号后面还有内容（`-rc.1`）
+	Prerelease bool `json:"prerelease"`
+
+	// Previous 同一系列的上一版；第一版没有
+	Previous *string `json:"previous,omitempty"`
+
+	// TS 附注标签的创建时间，轻量标签取提交时间
+	TS TimestampMs `json:"ts"`
+
+	// Version 名字里有版本号
+	Version bool `json:"version"`
+}
+
+// ProjectRepoTagList defines model for ProjectRepoTagList.
+type ProjectRepoTagList struct {
+	// Base 基线分支名
+	Base       string `json:"base"`
+	BaseCommit string `json:"baseCommit"`
+
+	// Latest 当前版本：最近的正式版，没有时依次取预发布、带前缀的版本、别的标签
+	Latest *string          `json:"latest,omitempty"`
+	Tags   []ProjectRepoTag `json:"tags"`
+
+	// Truncated 标签超过 500 个，只列出最近的
+	Truncated bool `json:"truncated"`
+
+	// Unreleased `latest`（没有标签时从头）之后基线分支上的提交；历史太长没算时省略
+	Unreleased *ProjectRepoRangeCount `json:"unreleased,omitempty"`
+}
 
 // ProjectRepoThreadLink 提交关联的线程
 type ProjectRepoThreadLink struct {
@@ -22655,6 +23117,9 @@ type RoomList struct {
 type RoomMember struct {
 	Active bool `json:"active"`
 
+	// AutoReply 没有点名时要不要考虑叫它回应；关掉后只有 `@` 它、`@所有人` 或回复它的帖才叫醒它。新成员为 true
+	AutoReply bool `json:"autoReply"`
+
 	// BotID `bot_<ULID>`；迁移出来的主 Bot 为 `bot_primary`
 	BotID BotID `json:"botId"`
 
@@ -22667,6 +23132,11 @@ type RoomMember struct {
 
 // RoomMemberInactiveReason 不活跃的原因：被移出房间，或 Bot 已归档（取消归档后恢复）；活跃时省略
 type RoomMemberInactiveReason string
+
+// RoomMemberUpdate defines model for RoomMemberUpdate.
+type RoomMemberUpdate struct {
+	AutoReply bool `json:"autoReply"`
+}
 
 // RoomMembersInput defines model for RoomMembersInput.
 type RoomMembersInput struct {
@@ -24552,7 +25022,10 @@ type ThreadOutlineTurn struct {
 	At *TimestampMs `json:"at,omitempty"`
 
 	// Chars 这一轮的正文字数，过程与工具调用不算；每条消息最多算 6000
-	Chars   int64  `json:"chars"`
+	Chars int64 `json:"chars"`
+
+	// Edited 这一轮用改文件的工具改过文件（命令行里改的看不出来）
+	Edited  bool   `json:"edited"`
 	EntryID string `json:"entryId"`
 
 	// Seq 提问条目在线程内的序号（定位用）
@@ -25219,6 +25692,9 @@ type UsageStats struct {
 
 	// Tz 实际使用的 IANA 时区
 	Tz string `json:"tz"`
+
+	// UnpricedRequests 仅 `groupBy=model`：窗口内花费与 token 都为 0 的模型里没有报错的请求数（如按张收费、接口又不返回价格的出图）
+	UnpricedRequests *int64 `json:"unpricedRequests,omitempty"`
 
 	// UnpricedTokens 仅 `groupBy=model`：窗口内花费为 0 的模型的 token 数（目录里没有标价，或标价就是 0）
 	UnpricedTokens *int64 `json:"unpricedTokens,omitempty"`
@@ -26837,6 +27313,9 @@ type BrowserProfileIDPath = BrowserProfileID
 // BrowserProxyIDPath `bpx_<ulid>`（M36 浏览器出口代理）
 type BrowserProxyIDPath = BrowserProxyID
 
+// CharacterIDPath defines model for CharacterIdPath.
+type CharacterIDPath = CharacterID
+
 // ConfigCopyIDPath defines model for ConfigCopyIdPath.
 type ConfigCopyIDPath = string
 
@@ -27345,6 +27824,11 @@ type ListBoxActivityParams struct {
 // UndeployBoxAppParams defines parameters for UndeployBoxApp.
 type UndeployBoxAppParams struct {
 	PurgeData *bool `form:"purgeData,omitempty" json:"purgeData,omitempty"`
+}
+
+// ListCharactersParams defines parameters for ListCharacters.
+type ListCharactersParams struct {
+	Deleted *bool `form:"deleted,omitempty" json:"deleted,omitempty"`
 }
 
 // ListChatSecretsParams defines parameters for ListChatSecrets.
@@ -28050,7 +28534,7 @@ type GetProjectRepoActivityParams struct {
 	// Ref 分支、标签或提交 sha；缺省 = 仓库状态里的 `baseBranch`
 	Ref *RepoRefQuery `form:"ref,omitempty" json:"ref,omitempty"`
 
-	// Who `role:<role>` 或 `author:<小写邮箱>`；取自 `ProjectRepoPersonActivity.key`
+	// Who `agent:<agent>`、`role:<role>` 或 `author:<小写邮箱>`；取自 `ProjectRepoPersonActivity.key`
 	Who *RepoWhoQuery `form:"who,omitempty" json:"who,omitempty"`
 
 	// Tz IANA 时区名
@@ -28070,6 +28554,12 @@ type GetProjectRepoBlobParams struct {
 
 	// IfNoneMatch 上次响应的 `ETag`；未变 → 304
 	IfNoneMatch *string `json:"If-None-Match,omitempty"`
+}
+
+// ListProjectRepoBranchesParams defines parameters for ListProjectRepoBranches.
+type ListProjectRepoBranchesParams struct {
+	// Retry 上次没问到 GitHub 时马上再问一次，不等 2 分钟
+	Retry *bool `form:"retry,omitempty" json:"retry,omitempty"`
 }
 
 // ListProjectRepoCommitsParams defines parameters for ListProjectRepoCommits.
@@ -28093,7 +28583,7 @@ type ListProjectRepoCommitsParams struct {
 	// Q 按空白切成词，标题、作者、线程标题、role、`#编号`、sha（至少 4 位）里都要找得到，不分大小写
 	Q *string `form:"q,omitempty" json:"q,omitempty"`
 
-	// Who `role:<role>` 或 `author:<小写邮箱>`；取自 `ProjectRepoPersonActivity.key`
+	// Who `agent:<agent>`、`role:<role>` 或 `author:<小写邮箱>`；取自 `ProjectRepoPersonActivity.key`
 	Who *RepoWhoQuery `form:"who,omitempty" json:"who,omitempty"`
 
 	// Stats 带上每个提交的改动大小（`stat`）；算过的存在镜像目录里，不重算
@@ -28109,6 +28599,21 @@ type GetProjectRepoCommitDiffParams struct {
 	OldPath *GitDiffOldPathQuery `form:"oldPath,omitempty" json:"oldPath,omitempty"`
 }
 
+// CompareProjectRepoParams defines parameters for CompareProjectRepo.
+type CompareProjectRepoParams struct {
+	// From 从哪个分支、标签或提交之后算起；省略时从头算起
+	From *string `form:"from,omitempty" json:"from,omitempty"`
+
+	// To 到哪个分支、标签或提交为止；省略时取基线分支
+	To *string `form:"to,omitempty" json:"to,omitempty"`
+}
+
+// GetProjectRepoDeliveryParams defines parameters for GetProjectRepoDelivery.
+type GetProjectRepoDeliveryParams struct {
+	// Retry 上次没取到时马上再取一次，不等 2 分钟
+	Retry *bool `form:"retry,omitempty" json:"retry,omitempty"`
+}
+
 // ListProjectRepoPathsParams defines parameters for ListProjectRepoPaths.
 type ListProjectRepoPathsParams struct {
 	// Ref 分支、标签或提交 sha；缺省 = 仓库状态里的 `baseBranch`
@@ -28122,6 +28627,14 @@ type ListProjectRepoRefsParams struct {
 	// Cursor 上一页返回的 `nextCursor`
 	Cursor *RepoCursorQuery `form:"cursor,omitempty" json:"cursor,omitempty"`
 	Limit  *int             `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// GetProjectRepoReleaseNotesParams defines parameters for GetProjectRepoReleaseNotes.
+type GetProjectRepoReleaseNotesParams struct {
+	Tag string `form:"tag" json:"tag"`
+
+	// Retry 上次没问到 GitHub 时马上再问一次，不等 2 分钟
+	Retry *bool `form:"retry,omitempty" json:"retry,omitempty"`
 }
 
 // GetProjectRepoTreeParams defines parameters for GetProjectRepoTree.
@@ -29195,6 +29708,9 @@ type RestoreRoomBoardJSONRequestBody = RoomBoardRestore
 
 // PutRoomMembersJSONRequestBody defines body for PutRoomMembers for application/json ContentType.
 type PutRoomMembersJSONRequestBody = RoomMembersInput
+
+// UpdateRoomMemberJSONRequestBody defines body for UpdateRoomMember for application/json ContentType.
+type UpdateRoomMemberJSONRequestBody = RoomMemberUpdate
 
 // PostRoomMessageJSONRequestBody defines body for PostRoomMessage for application/json ContentType.
 type PostRoomMessageJSONRequestBody = RoomPost
@@ -33470,6 +33986,27 @@ type ServerInterface interface {
 	// ListBrowserRelayClients 列出当前在线的本机浏览器扩展客户端（M27）
 	// (GET /api/v1/browser-relay/clients)
 	ListBrowserRelayClients(w http.ResponseWriter, r *http.Request)
+	// ListCharacters 自己做的角色（不含自带的 6 个），按创建顺序；`deleted=true` 只列「最近删除」里的
+	// (GET /api/v1/characters)
+	ListCharacters(w http.ResponseWriter, r *http.Request, params ListCharactersParams)
+	// DeleteCharacter 移到「最近删除」（保留 30 天）；正在用它的 Bot 换成默认头像
+	// (DELETE /api/v1/characters/{id})
+	DeleteCharacter(w http.ResponseWriter, r *http.Request, id CharacterIDPath)
+	// GetCharacter 一个角色和它现在用的角色包（不存在 → 404 `not_found`；「最近删除」里的也能取）
+	// (GET /api/v1/characters/{id})
+	GetCharacter(w http.ResponseWriter, r *http.Request, id CharacterIDPath)
+	// GetCharacterFile 角色包里的一张图片（png / webp），内容寻址，可长期缓存
+	// (GET /api/v1/characters/{id}/files/{sha256})
+	GetCharacterFile(w http.ResponseWriter, r *http.Request, id CharacterIDPath, sha256 Sha256)
+	// RestoreCharacter 从「最近删除」恢复；删除时在用它、之后没有另选头像的 Bot 重新用上
+	// (POST /api/v1/characters/{id}/restore)
+	RestoreCharacter(w http.ResponseWriter, r *http.Request, id CharacterIDPath)
+	// ListCharacterVersions 角色的每一版，从新到旧
+	// (GET /api/v1/characters/{id}/versions)
+	ListCharacterVersions(w http.ResponseWriter, r *http.Request, id CharacterIDPath)
+	// UseCharacterVersion 换到某一版；正在用它的 Bot 一起换。没有这一版、或角色已删除 → 404 `not_found`
+	// (POST /api/v1/characters/{id}/versions/{version}/use)
+	UseCharacterVersion(w http.ResponseWriter, r *http.Request, id CharacterIDPath, version int64)
 	// ListChatSecrets 对话密钥列表（命名的全局密钥，加上给定项目的项目密钥；不含值）
 	// (GET /api/v1/chat-secrets)
 	ListChatSecrets(w http.ResponseWriter, r *http.Request, params ListChatSecretsParams)
@@ -34121,9 +34658,15 @@ type ServerInterface interface {
 	// GetProjectRepoActivity 项目仓库主线按天汇总：每天几次合入、改了多少行、最近是谁在做
 	// (GET /api/v1/projects/{id}/repo/activity)
 	GetProjectRepoActivity(w http.ResponseWriter, r *http.Request, id ProjectIDPath, params GetProjectRepoActivityParams)
+	// GetProjectRepoAnalysis 项目仓库主线上每次合入改了哪些文件，以及每个文件现在多少行
+	// (GET /api/v1/projects/{id}/repo/analysis)
+	GetProjectRepoAnalysis(w http.ResponseWriter, r *http.Request, id ProjectIDPath)
 	// GetProjectRepoBlob 项目仓库镜像里一个文件的内容（M24）
 	// (GET /api/v1/projects/{id}/repo/blob)
 	GetProjectRepoBlob(w http.ResponseWriter, r *http.Request, id ProjectIDPath, params GetProjectRepoBlobParams)
+	// ListProjectRepoBranches 项目仓库的分支与各自的状态（头提交、领先落后、最近的 PR 与检查）
+	// (GET /api/v1/projects/{id}/repo/branches)
+	ListProjectRepoBranches(w http.ResponseWriter, r *http.Request, id ProjectIDPath, params ListProjectRepoBranchesParams)
 	// ListProjectRepoCommits 项目仓库镜像的提交（M24；新到旧，可按路径、人与关键字过滤）
 	// (GET /api/v1/projects/{id}/repo/commits)
 	ListProjectRepoCommits(w http.ResponseWriter, r *http.Request, id ProjectIDPath, params ListProjectRepoCommitsParams)
@@ -34136,9 +34679,15 @@ type ServerInterface interface {
 	// GetProjectRepoCommitDiff 提交里一个文件的 unified diff（M24；合并提交相对第一个父提交，根提交相对空树）
 	// (GET /api/v1/projects/{id}/repo/commits/{sha}/diff)
 	GetProjectRepoCommitDiff(w http.ResponseWriter, r *http.Request, id ProjectIDPath, sha RepoShaPath, params GetProjectRepoCommitDiffParams)
+	// CompareProjectRepo 两个版本之间合入了什么、改了哪里
+	// (GET /api/v1/projects/{id}/repo/compare)
+	CompareProjectRepo(w http.ResponseWriter, r *http.Request, id ProjectIDPath, params CompareProjectRepoParams)
 	// GetProjectRepoCounts 项目仓库基线分支的提交数，以及分支与标签数
 	// (GET /api/v1/projects/{id}/repo/counts)
 	GetProjectRepoCounts(w http.ResponseWriter, r *http.Request, id ProjectIDPath)
+	// GetProjectRepoDelivery 项目仓库近半年合入的 PR 各花了多久，以及最近的检查常不常失败、要多久
+	// (GET /api/v1/projects/{id}/repo/delivery)
+	GetProjectRepoDelivery(w http.ResponseWriter, r *http.Request, id ProjectIDPath, params GetProjectRepoDeliveryParams)
 	// CreateProjectHostedRepo 为没有仓库的项目创建 Oryn 托管仓库（M24 阶段 ③；带一个空树的初始提交，基线分支缺省 main）
 	// (POST /api/v1/projects/{id}/repo/hosted)
 	CreateProjectHostedRepo(w http.ResponseWriter, r *http.Request, id ProjectIDPath)
@@ -34148,9 +34697,15 @@ type ServerInterface interface {
 	// ListProjectRepoRefs 项目仓库镜像的分支或标签（M24；按最近提交倒序，默认分支排第一）
 	// (GET /api/v1/projects/{id}/repo/refs)
 	ListProjectRepoRefs(w http.ResponseWriter, r *http.Request, id ProjectIDPath, params ListProjectRepoRefsParams)
+	// GetProjectRepoReleaseNotes 一个标签的发布说明（GitHub Release 的正文，没有时取附注标签的说明）
+	// (GET /api/v1/projects/{id}/repo/release-notes)
+	GetProjectRepoReleaseNotes(w http.ResponseWriter, r *http.Request, id ProjectIDPath, params GetProjectRepoReleaseNotesParams)
 	// SyncProjectRepo 立即克隆或拉取项目仓库镜像（M24；已归档项目也可以；在后台进行）
 	// (POST /api/v1/projects/{id}/repo/sync)
 	SyncProjectRepo(w http.ResponseWriter, r *http.Request, id ProjectIDPath)
+	// ListProjectRepoTags 项目仓库的版本（标签）与每版比上一版多了多少提交
+	// (GET /api/v1/projects/{id}/repo/tags)
+	ListProjectRepoTags(w http.ResponseWriter, r *http.Request, id ProjectIDPath)
 	// GetProjectRepoTree 项目仓库镜像在某个 ref 下的目录或文件（M24）
 	// (GET /api/v1/projects/{id}/repo/tree)
 	GetProjectRepoTree(w http.ResponseWriter, r *http.Request, id ProjectIDPath, params GetProjectRepoTreeParams)
@@ -34310,6 +34865,9 @@ type ServerInterface interface {
 	// PutRoomMembers 整体替换房间成员（2–6 个未归档的 Bot）
 	// (PUT /api/v1/rooms/{id}/members)
 	PutRoomMembers(w http.ResponseWriter, r *http.Request, id RoomIDPath)
+	// UpdateRoomMember 改一个成员的「自动回复」
+	// (PATCH /api/v1/rooms/{id}/members/{botId})
+	UpdateRoomMember(w http.ResponseWriter, r *http.Request, id RoomIDPath, botID BotID)
 	// ListRoomMessages 房间的行（从新到旧，按 seq 分页）
 	// (GET /api/v1/rooms/{id}/messages)
 	ListRoomMessages(w http.ResponseWriter, r *http.Request, id RoomIDPath, params ListRoomMessagesParams)
@@ -36128,6 +36686,48 @@ func (_ Unimplemented) ListBrowserRelayClients(w http.ResponseWriter, r *http.Re
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// ListCharacters 自己做的角色（不含自带的 6 个），按创建顺序；`deleted=true` 只列「最近删除」里的
+// (GET /api/v1/characters)
+func (_ Unimplemented) ListCharacters(w http.ResponseWriter, r *http.Request, params ListCharactersParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// DeleteCharacter 移到「最近删除」（保留 30 天）；正在用它的 Bot 换成默认头像
+// (DELETE /api/v1/characters/{id})
+func (_ Unimplemented) DeleteCharacter(w http.ResponseWriter, r *http.Request, id CharacterIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetCharacter 一个角色和它现在用的角色包（不存在 → 404 `not_found`；「最近删除」里的也能取）
+// (GET /api/v1/characters/{id})
+func (_ Unimplemented) GetCharacter(w http.ResponseWriter, r *http.Request, id CharacterIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetCharacterFile 角色包里的一张图片（png / webp），内容寻址，可长期缓存
+// (GET /api/v1/characters/{id}/files/{sha256})
+func (_ Unimplemented) GetCharacterFile(w http.ResponseWriter, r *http.Request, id CharacterIDPath, sha256 Sha256) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// RestoreCharacter 从「最近删除」恢复；删除时在用它、之后没有另选头像的 Bot 重新用上
+// (POST /api/v1/characters/{id}/restore)
+func (_ Unimplemented) RestoreCharacter(w http.ResponseWriter, r *http.Request, id CharacterIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListCharacterVersions 角色的每一版，从新到旧
+// (GET /api/v1/characters/{id}/versions)
+func (_ Unimplemented) ListCharacterVersions(w http.ResponseWriter, r *http.Request, id CharacterIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// UseCharacterVersion 换到某一版；正在用它的 Bot 一起换。没有这一版、或角色已删除 → 404 `not_found`
+// (POST /api/v1/characters/{id}/versions/{version}/use)
+func (_ Unimplemented) UseCharacterVersion(w http.ResponseWriter, r *http.Request, id CharacterIDPath, version int64) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // ListChatSecrets 对话密钥列表（命名的全局密钥，加上给定项目的项目密钥；不含值）
 // (GET /api/v1/chat-secrets)
 func (_ Unimplemented) ListChatSecrets(w http.ResponseWriter, r *http.Request, params ListChatSecretsParams) {
@@ -37430,9 +38030,21 @@ func (_ Unimplemented) GetProjectRepoActivity(w http.ResponseWriter, r *http.Req
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// GetProjectRepoAnalysis 项目仓库主线上每次合入改了哪些文件，以及每个文件现在多少行
+// (GET /api/v1/projects/{id}/repo/analysis)
+func (_ Unimplemented) GetProjectRepoAnalysis(w http.ResponseWriter, r *http.Request, id ProjectIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // GetProjectRepoBlob 项目仓库镜像里一个文件的内容（M24）
 // (GET /api/v1/projects/{id}/repo/blob)
 func (_ Unimplemented) GetProjectRepoBlob(w http.ResponseWriter, r *http.Request, id ProjectIDPath, params GetProjectRepoBlobParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListProjectRepoBranches 项目仓库的分支与各自的状态（头提交、领先落后、最近的 PR 与检查）
+// (GET /api/v1/projects/{id}/repo/branches)
+func (_ Unimplemented) ListProjectRepoBranches(w http.ResponseWriter, r *http.Request, id ProjectIDPath, params ListProjectRepoBranchesParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -37460,9 +38072,21 @@ func (_ Unimplemented) GetProjectRepoCommitDiff(w http.ResponseWriter, r *http.R
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// CompareProjectRepo 两个版本之间合入了什么、改了哪里
+// (GET /api/v1/projects/{id}/repo/compare)
+func (_ Unimplemented) CompareProjectRepo(w http.ResponseWriter, r *http.Request, id ProjectIDPath, params CompareProjectRepoParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // GetProjectRepoCounts 项目仓库基线分支的提交数，以及分支与标签数
 // (GET /api/v1/projects/{id}/repo/counts)
 func (_ Unimplemented) GetProjectRepoCounts(w http.ResponseWriter, r *http.Request, id ProjectIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetProjectRepoDelivery 项目仓库近半年合入的 PR 各花了多久，以及最近的检查常不常失败、要多久
+// (GET /api/v1/projects/{id}/repo/delivery)
+func (_ Unimplemented) GetProjectRepoDelivery(w http.ResponseWriter, r *http.Request, id ProjectIDPath, params GetProjectRepoDeliveryParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -37484,9 +38108,21 @@ func (_ Unimplemented) ListProjectRepoRefs(w http.ResponseWriter, r *http.Reques
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// GetProjectRepoReleaseNotes 一个标签的发布说明（GitHub Release 的正文，没有时取附注标签的说明）
+// (GET /api/v1/projects/{id}/repo/release-notes)
+func (_ Unimplemented) GetProjectRepoReleaseNotes(w http.ResponseWriter, r *http.Request, id ProjectIDPath, params GetProjectRepoReleaseNotesParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // SyncProjectRepo 立即克隆或拉取项目仓库镜像（M24；已归档项目也可以；在后台进行）
 // (POST /api/v1/projects/{id}/repo/sync)
 func (_ Unimplemented) SyncProjectRepo(w http.ResponseWriter, r *http.Request, id ProjectIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListProjectRepoTags 项目仓库的版本（标签）与每版比上一版多了多少提交
+// (GET /api/v1/projects/{id}/repo/tags)
+func (_ Unimplemented) ListProjectRepoTags(w http.ResponseWriter, r *http.Request, id ProjectIDPath) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -37805,6 +38441,12 @@ func (_ Unimplemented) ListRoomBoardVersions(w http.ResponseWriter, r *http.Requ
 // PutRoomMembers 整体替换房间成员（2–6 个未归档的 Bot）
 // (PUT /api/v1/rooms/{id}/members)
 func (_ Unimplemented) PutRoomMembers(w http.ResponseWriter, r *http.Request, id RoomIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// UpdateRoomMember 改一个成员的「自动回复」
+// (PATCH /api/v1/rooms/{id}/members/{botId})
+func (_ Unimplemented) UpdateRoomMember(w http.ResponseWriter, r *http.Request, id RoomIDPath, botID BotID) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -44405,6 +45047,213 @@ func (siw *ServerInterfaceWrapper) ListBrowserRelayClients(w http.ResponseWriter
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ListBrowserRelayClients(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListCharacters operation middleware
+func (siw *ServerInterfaceWrapper) ListCharacters(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListCharactersParams
+
+	// ------------- Optional query parameter "deleted" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "deleted", r.URL.Query(), &params.Deleted, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "deleted"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "deleted", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListCharacters(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeleteCharacter operation middleware
+func (siw *ServerInterfaceWrapper) DeleteCharacter(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id CharacterIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteCharacter(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetCharacter operation middleware
+func (siw *ServerInterfaceWrapper) GetCharacter(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id CharacterIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetCharacter(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetCharacterFile operation middleware
+func (siw *ServerInterfaceWrapper) GetCharacterFile(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id CharacterIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "sha256" -------------
+	var sha256 Sha256
+
+	err = runtime.BindStyledParameterWithOptions("simple", "sha256", chi.URLParam(r, "sha256"), &sha256, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "sha256", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetCharacterFile(w, r, id, sha256)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RestoreCharacter operation middleware
+func (siw *ServerInterfaceWrapper) RestoreCharacter(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id CharacterIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RestoreCharacter(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListCharacterVersions operation middleware
+func (siw *ServerInterfaceWrapper) ListCharacterVersions(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id CharacterIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListCharacterVersions(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UseCharacterVersion operation middleware
+func (siw *ServerInterfaceWrapper) UseCharacterVersion(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id CharacterIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "version" -------------
+	var version int64
+
+	err = runtime.BindStyledParameterWithOptions("simple", "version", chi.URLParam(r, "version"), &version, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "version", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UseCharacterVersion(w, r, id, version)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -51461,6 +52310,32 @@ func (siw *ServerInterfaceWrapper) GetProjectRepoActivity(w http.ResponseWriter,
 	handler.ServeHTTP(w, r)
 }
 
+// GetProjectRepoAnalysis operation middleware
+func (siw *ServerInterfaceWrapper) GetProjectRepoAnalysis(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ProjectIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetProjectRepoAnalysis(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetProjectRepoBlob operation middleware
 func (siw *ServerInterfaceWrapper) GetProjectRepoBlob(w http.ResponseWriter, r *http.Request) {
 
@@ -51541,6 +52416,48 @@ func (siw *ServerInterfaceWrapper) GetProjectRepoBlob(w http.ResponseWriter, r *
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetProjectRepoBlob(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListProjectRepoBranches operation middleware
+func (siw *ServerInterfaceWrapper) ListProjectRepoBranches(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ProjectIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListProjectRepoBranchesParams
+
+	// ------------- Optional query parameter "retry" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "retry", r.URL.Query(), &params.Retry, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "retry"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "retry", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListProjectRepoBranches(w, r, id, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -51830,6 +52747,61 @@ func (siw *ServerInterfaceWrapper) GetProjectRepoCommitDiff(w http.ResponseWrite
 	handler.ServeHTTP(w, r)
 }
 
+// CompareProjectRepo operation middleware
+func (siw *ServerInterfaceWrapper) CompareProjectRepo(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ProjectIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CompareProjectRepoParams
+
+	// ------------- Optional query parameter "from" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "from", r.URL.Query(), &params.From, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "from"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "from", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "to" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "to", r.URL.Query(), &params.To, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "to"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "to", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CompareProjectRepo(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetProjectRepoCounts operation middleware
 func (siw *ServerInterfaceWrapper) GetProjectRepoCounts(w http.ResponseWriter, r *http.Request) {
 
@@ -51847,6 +52819,48 @@ func (siw *ServerInterfaceWrapper) GetProjectRepoCounts(w http.ResponseWriter, r
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetProjectRepoCounts(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetProjectRepoDelivery operation middleware
+func (siw *ServerInterfaceWrapper) GetProjectRepoDelivery(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ProjectIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetProjectRepoDeliveryParams
+
+	// ------------- Optional query parameter "retry" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "retry", r.URL.Query(), &params.Retry, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "retry"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "retry", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetProjectRepoDelivery(w, r, id, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -51992,6 +53006,61 @@ func (siw *ServerInterfaceWrapper) ListProjectRepoRefs(w http.ResponseWriter, r 
 	handler.ServeHTTP(w, r)
 }
 
+// GetProjectRepoReleaseNotes operation middleware
+func (siw *ServerInterfaceWrapper) GetProjectRepoReleaseNotes(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ProjectIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetProjectRepoReleaseNotesParams
+
+	// ------------- Required query parameter "tag" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "tag", r.URL.Query(), &params.Tag, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "tag"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "tag", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "retry" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "retry", r.URL.Query(), &params.Retry, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "retry"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "retry", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetProjectRepoReleaseNotes(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // SyncProjectRepo operation middleware
 func (siw *ServerInterfaceWrapper) SyncProjectRepo(w http.ResponseWriter, r *http.Request) {
 
@@ -52009,6 +53078,32 @@ func (siw *ServerInterfaceWrapper) SyncProjectRepo(w http.ResponseWriter, r *htt
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.SyncProjectRepo(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListProjectRepoTags operation middleware
+func (siw *ServerInterfaceWrapper) ListProjectRepoTags(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ProjectIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListProjectRepoTags(w, r, id)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -53548,6 +54643,41 @@ func (siw *ServerInterfaceWrapper) PutRoomMembers(w http.ResponseWriter, r *http
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.PutRoomMembers(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UpdateRoomMember operation middleware
+func (siw *ServerInterfaceWrapper) UpdateRoomMember(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id RoomIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "botId" -------------
+	var botID BotID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "botId", chi.URLParam(r, "botId"), &botID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "botId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdateRoomMember(w, r, id, botID)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -59991,7 +61121,25 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Get(options.BaseURL+"/api/v1/projects/{id}/repo/activity", wrapper.GetProjectRepoActivity)
 	})
 	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/projects/{id}/repo/analysis", wrapper.GetProjectRepoAnalysis)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/projects/{id}/repo/delivery", wrapper.GetProjectRepoDelivery)
+	})
+	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/projects/{id}/repo/counts", wrapper.GetProjectRepoCounts)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/projects/{id}/repo/branches", wrapper.ListProjectRepoBranches)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/projects/{id}/repo/tags", wrapper.ListProjectRepoTags)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/projects/{id}/repo/release-notes", wrapper.GetProjectRepoReleaseNotes)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/projects/{id}/repo/compare", wrapper.CompareProjectRepo)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/projects/{id}/repo/paths", wrapper.ListProjectRepoPaths)
@@ -60424,6 +61572,27 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/blobs/{sha256}", wrapper.GetBlob)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/characters", wrapper.ListCharacters)
+	})
+	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/api/v1/characters/{id}", wrapper.DeleteCharacter)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/characters/{id}", wrapper.GetCharacter)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/characters/{id}/restore", wrapper.RestoreCharacter)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/characters/{id}/versions", wrapper.ListCharacterVersions)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/characters/{id}/versions/{version}/use", wrapper.UseCharacterVersion)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/characters/{id}/files/{sha256}", wrapper.GetCharacterFile)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/favicon", wrapper.GetFavicon)
@@ -61159,6 +62328,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Put(options.BaseURL+"/api/v1/rooms/{id}/members", wrapper.PutRoomMembers)
+	})
+	r.Group(func(r chi.Router) {
+		r.Patch(options.BaseURL+"/api/v1/rooms/{id}/members/{botId}", wrapper.UpdateRoomMember)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/rooms/{id}/messages", wrapper.ListRoomMessages)

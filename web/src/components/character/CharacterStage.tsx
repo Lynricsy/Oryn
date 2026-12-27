@@ -1,8 +1,8 @@
 /** 台面上会动的角色：填满外层容器，脚贴底边，头顶可以溢出。外层缩放时不重建，动作也不重置。 */
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { useReducedMotion } from "../../lib/motion";
-import { characterOf } from "./builtin";
 import type { Character, CharacterState, CharacterWork } from "./format";
+import { WithCharacter } from "./LibraryCharacter";
 import { CharacterPlayer } from "./player";
 
 interface Playback {
@@ -20,14 +20,25 @@ export function CharacterStage({
 	fallback = null,
 	...playback
 }: Playback & {
-	/** 自带角色的 id，或一个角色包。 */
+	/** 角色 id，或一个角色包。 */
 	character: string | Character;
-	/** 没有这个角色、或画不出来时放什么。 */
+	/** 没有这个角色、还没取到、或画不出来时放什么。 */
 	fallback?: ReactNode;
 }): ReactNode {
-	const pack = characterOf(character);
+	return (
+		<WithCharacter character={character} fallback={fallback}>
+			{(pack) => <Guarded pack={pack} fallback={fallback} {...playback} />}
+		</WithCharacter>
+	);
+}
+
+function Guarded({
+	pack,
+	fallback,
+	...playback
+}: Playback & { pack: Character; fallback: ReactNode }): ReactNode {
 	const [broken, setBroken] = useState<Character | null>(null);
-	if (!pack || broken === pack) return fallback;
+	if (broken === pack) return fallback;
 	return <Playing pack={pack} onBroken={setBroken} {...playback} />;
 }
 

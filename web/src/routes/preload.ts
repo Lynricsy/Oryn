@@ -18,8 +18,6 @@ export const loadThreadPage = () => import("../pages/ThreadPage");
 export const loadSubagentPage = () => import("../pages/SubagentPage");
 export const loadSpacePage = () => import("../pages/SpacePage");
 export const loadAssistantPage = () => import("../pages/AssistantPage");
-export const loadAssistantComputerPage = () =>
-	import("../pages/AssistantComputerPage");
 export const loadRoomPage = () => import("../pages/RoomPage");
 export const loadProjectsOverviewPage = () =>
 	import("../pages/projects/ProjectsOverviewPage");
@@ -34,6 +32,8 @@ export const loadCommitsPage = () =>
 export const loadBranchesPage = () =>
 	import("../pages/projects/repo/BranchesPage");
 export const loadTagsPage = () => import("../pages/projects/repo/TagsPage");
+export const loadAnalysisPage = () =>
+	import("../pages/projects/repo/AnalysisPage");
 export const loadFilesPage = () => import("../pages/projects/repo/FilesPage");
 export const loadProjectSettingsPage = () =>
 	import("../pages/projects/settings/ProjectSettingsPage");
@@ -81,11 +81,6 @@ export function preloadRouteForPath(pathname: string): void {
 		fire("thread", loadThreadPage);
 	else if (pathname.startsWith("/space/")) fire("space", loadSpacePage);
 	else if (pathname.startsWith("/assistant/rooms/")) fire("room", loadRoomPage);
-	else if (
-		pathname === "/assistant/computer" ||
-		/^\/assistant\/b\/[^/]+\/computer(?:\/|$)/.test(pathname)
-	)
-		fire("assistant-computer", loadAssistantComputerPage);
 	else if (pathname.startsWith("/assistant"))
 		fire("assistant", loadAssistantPage);
 	else if (pathname === "/projects" || pathname === "/projects/")
@@ -100,6 +95,8 @@ export function preloadRouteForPath(pathname: string): void {
 		fire("project-branches", loadBranchesPage);
 	else if (/^\/projects\/[^/]+\/tags(?:\/|$)/.test(pathname))
 		fire("project-tags", loadTagsPage);
+	else if (/^\/projects\/[^/]+\/analysis(?:\/|$)/.test(pathname))
+		fire("project-analysis", loadAnalysisPage);
 	else if (/^\/projects\/[^/]+\/files(?:\/|$)/.test(pathname))
 		fire("project-files", loadFilesPage);
 	else if (/^\/projects\/[^/]+\/settings(?:\/|$)/.test(pathname))

@@ -22,6 +22,7 @@ import {
 	useComposerPrefs,
 	useIdentity,
 } from "../../api/identity-queries";
+import { useCharacterName } from "../../components/character/LibraryCharacter";
 import { AvatarEditor } from "../../components/settings/AvatarEditor";
 import { useAsync } from "../../components/settings/useAsync";
 import type { Avatar } from "../../components/ui/AvatarTile";
@@ -153,11 +154,12 @@ function AvatarKind({
 	unset: string;
 }): ReactNode {
 	const { t } = useTranslation();
+	const character = useCharacterName(value?.avatarCharacter);
 	if (!value) return "—";
 	return (
 		<>
 			{value.avatarCharacter
-				? t("appearance.avatarKind.character")
+				? (character ?? t("appearance.avatarKind.character"))
 				: value.avatarImage
 					? t("appearance.avatarKind.image")
 					: value.avatarIcon

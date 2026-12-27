@@ -29,6 +29,13 @@ export type RepoRef = Schemas["ProjectRepoRef"];
 export type RepoRefKind = Schemas["ProjectRepoRefKind"];
 export type RepoCommit = Schemas["ProjectRepoCommit"];
 export type RepoCommitDetail = Schemas["ProjectRepoCommitDetail"];
+export type RepoBranch = Schemas["ProjectRepoBranch"];
+export type RepoBranchList = Schemas["ProjectRepoBranchList"];
+export type RepoPull = Schemas["ProjectRepoPull"];
+export type RepoTag = Schemas["ProjectRepoTag"];
+export type RepoTagList = Schemas["ProjectRepoTagList"];
+export type RepoComparison = Schemas["ProjectRepoComparison"];
+export type RepoReleaseNotes = Schemas["ProjectRepoReleaseNotes"];
 export type RepoTree = Schemas["ProjectRepoTree"];
 export type RepoTreeEntry = Schemas["ProjectRepoTreeEntry"];
 
@@ -307,6 +314,151 @@ export function useRepoActivity(
 			),
 		staleTime: 30_000,
 		retry: repoRetry,
+	});
+}
+
+/** 分支与各自的状态：头提交、领先落后、最近的 PR 与检查。 */
+export function useRepoBranches(projectId: string) {
+	return useQuery({
+		queryKey: [...repoKeys.all(projectId), "branches"] as const,
+		queryFn: () =>
+			unwrap(
+				api.GET("/api/v1/projects/{id}/repo/branches", {
+					params: { path: { id: projectId } },
+				}),
+			),
+		staleTime: 30_000,
+		retry: repoRetry,
+	});
+}
+
+/** 版本（标签）、各属哪个系列、比上一版多多少提交。 */
+export function useRepoTags(projectId: string) {
+	return useQuery({
+		queryKey: [...repoKeys.all(projectId), "tags"] as const,
+		queryFn: () =>
+			unwrap(
+				api.GET("/api/v1/projects/{id}/repo/tags", {
+					params: { path: { id: projectId } },
+				}),
+			),
+		staleTime: 30_000,
+		retry: repoRetry,
+	});
+}
+
+/** 两个提交之间合入了什么、改了哪里；`from` 缺省时从头算起。 */
+export function useRepoCompare(
+	projectId: string,
+	from: string | undefined,
+	to: string,
+) {
+	return useQuery({
+		queryKey: [...repoKeys.all(projectId), "compare", from ?? "", to] as const,
+		queryFn: () =>
+			unwrap(
+				api.GET("/api/v1/projects/{id}/repo/compare", {
+					params: {
+						path: { id: projectId },
+						query: { to, ...(from ? { from } : {}) },
+					},
+				}),
+			),
+		staleTime: 60_000,
+		retry: repoRetry,
+	});
+}
+
+/** 标签的发布说明；`tag` 缺省时不请求。 */
+export function useRepoReleaseNotes(projectId: string, tag?: string) {
+	return useQuery({
+		queryKey: [...repoKeys.all(projectId), "notes", tag ?? ""] as const,
+		enabled: !!tag,
+		queryFn: () =>
+			unwrap(
+				api.GET("/api/v1/projects/{id}/repo/release-notes", {
+					params: { path: { id: projectId }, query: { tag: tag ?? "" } },
+				}),
+			),
+		staleTime: 5 * 60_000,
+		retry: repoRetry,
+	});
+}
+
+/** 上次没问到 GitHub 时马上再问一次，结果直接换进这一版的发布说明。 */
+export function useRetryRepoReleaseNotes(projectId: string, tag: string) {
+	const qc = useQueryClient();
+	return useMutation({
+		mutationFn: () =>
+			unwrap(
+				api.GET("/api/v1/projects/{id}/repo/release-notes", {
+					params: { path: { id: projectId }, query: { tag, retry: true } },
+				}),
+			),
+		onSuccess: (data) =>
+			qc.setQueryData([...repoKeys.all(projectId), "notes", tag], data),
+	});
+}
+
+/** 上次没问到 GitHub 时马上再问一次，结果直接换进分支列表。 */
+export function useRetryRepoBranches(projectId: string) {
+	const qc = useQueryClient();
+	return useMutation({
+		mutationFn: () =>
+			unwrap(
+				api.GET("/api/v1/projects/{id}/repo/branches", {
+					params: { path: { id: projectId }, query: { retry: true } },
+				}),
+			),
+		onSuccess: (data) =>
+			qc.setQueryData([...repoKeys.all(projectId), "branches"], data),
+	});
+}
+
+const deliveryKey = (projectId: string) =>
+	[...repoKeys.all(projectId), "delivery"] as const;
+
+const getDelivery = (projectId: string, retry: boolean) =>
+	unwrap(
+		api.GET("/api/v1/projects/{id}/repo/delivery", {
+			params: { path: { id: projectId }, query: retry ? { retry } : {} },
+		}),
+	);
+
+/** 合入的 PR 各花了多久、检查常不常失败；后台在取的时候每两秒问一次（失败得快时，推送会比第一次应答先到）。 */
+export function useRepoDelivery(projectId: string) {
+	return useQuery({
+		queryKey: deliveryKey(projectId),
+		queryFn: () => getDelivery(projectId, false),
+		staleTime: 60_000,
+		retry: repoRetry,
+		refetchInterval: (q) => (q.state.data?.updating ? 2000 : false),
+	});
+}
+
+/** 上次没取到时马上再取一次。 */
+export function useRetryRepoDelivery(projectId: string) {
+	const qc = useQueryClient();
+	return useMutation({
+		mutationFn: () => getDelivery(projectId, true),
+		onSuccess: (data) => qc.setQueryData(deliveryKey(projectId), data),
+	});
+}
+
+/** 主线上每次合入改了哪些文件；第一次在后台算，其间每秒问一次进度。 */
+export function useRepoAnalysis(projectId: string) {
+	return useQuery({
+		queryKey: [...repoKeys.all(projectId), "analysis"] as const,
+		queryFn: () =>
+			unwrap(
+				api.GET("/api/v1/projects/{id}/repo/analysis", {
+					params: { path: { id: projectId } },
+				}),
+			),
+		staleTime: 60_000,
+		retry: repoRetry,
+		refetchInterval: (q) =>
+			q.state.data?.pending && q.state.status !== "error" ? 1000 : false,
 	});
 }
 

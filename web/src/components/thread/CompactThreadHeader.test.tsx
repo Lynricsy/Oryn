@@ -149,6 +149,16 @@ describe("CompactThreadHeader 标题菜单", () => {
 		vi.unstubAllGlobals();
 	});
 
+	it("标题菜单里能打开「我的提问」", () => {
+		mount();
+		fireEvent.click(capsule());
+		const entry = item("questions");
+		if (!entry) throw new Error("没有「我的提问」");
+		fireEvent.click(entry);
+		expect(uiStore.getState().questionsFor).toBe(A);
+		uiStore.getState().setQuestions(null);
+	});
+
 	it("A 的颜色子菜单开着时切到 B：菜单收起；再打开后改的是 B 的颜色", () => {
 		const show = mount();
 		openColorSubmenu();

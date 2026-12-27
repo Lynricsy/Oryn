@@ -3,11 +3,18 @@
  * 只读聚合，作答与编辑走各自原有的接口。
  *
  * - 状态那一句只写最要紧的（`botStatus`）；恰好对应一条线程时点了就进它。
- * - 点开派出的线程或一条记忆是侧栏里的一层，左边的对话、阅读位置和草稿不动。
+ * - 点开派出的线程、一条记忆或它的电脑是侧栏里的一层，左边的对话、阅读位置和草稿不动。
  * - `beside`：和对话并排。这时对话自己挂在输入框上的待答卡已经在左边，不在这里重复。
  * - 动态和跟进、备忘、提醒都属于这个 Bot；旁支对话里看到的和主线里一样，点动态里的一条会回到主线。
  */
-import { type ReactNode, useLayoutEffect, useMemo, useState } from "react";
+import {
+	lazy,
+	type ReactNode,
+	Suspense,
+	useLayoutEffect,
+	useMemo,
+	useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate } from "react-router";
 import { useAttention } from "../../api/attention-queries";
@@ -50,6 +57,7 @@ import { WorkItemCreateDialog } from "../workitems/WorkItemCreateDialog";
 import { BotNotesDialog } from "./BotNotesDialog";
 import { useBotName } from "./bot-name";
 import { type BotStatus, botStatus } from "./bot-status";
+import type { ComputerView } from "./computer-view";
 import { FollowUpsDialog } from "./FollowUpsDialog";
 import { useHeroMenu } from "./hero-menu";
 import { LibraryDialog } from "./LibraryDialog";
@@ -61,6 +69,9 @@ import { RailSchedule } from "./RailSchedule";
 import { RemindersDialog } from "./RemindersDialog";
 import { WorkerLayer } from "./WorkerLayer";
 import { workerLive, workerTitle } from "./WorkerRow";
+
+/** 桌面连接（noVNC）只在点开电脑时加载。 */
+const ComputerLayer = lazy(() => import("./ComputerLayer"));
 
 /** 挂在对话输入框上的待答卡种类（并排时已经在左边）。 */
 const IN_DOCK: Partial<Record<AttentionWaiting["kind"], true>> = {
@@ -94,6 +105,8 @@ export function BotRail({
 	beside,
 	shown,
 	chrome = false,
+	computer,
+	onComputer,
 	onChat,
 	onMessage,
 	onClose,
@@ -111,6 +124,9 @@ export function BotRail({
 	shown: boolean;
 	/** 这一列是最右侧表面：带自绘窗口按钮 */
 	chrome?: boolean;
+	/** 开着的「它的电脑」（地址里记着，见 `useComputerView`） */
+	computer: ComputerView | null;
+	onComputer: (view: ComputerView | null) => void;
 	/** 露出左边的对话（并排时本来就在） */
 	onChat: () => void;
 	/** 去那段对话的输入框打字 */
@@ -406,7 +422,17 @@ export function BotRail({
 					</>
 				}
 				layer={
-					layer?.kind === "thread" ? (
+					computer ? (
+						<Suspense fallback={<div className="rail-layer" />}>
+							<ComputerLayer
+								botId={botId}
+								back={name}
+								view={computer}
+								onView={onComputer}
+								compact={compact}
+							/>
+						</Suspense>
+					) : layer?.kind === "thread" ? (
 						<WorkerLayer
 							key={layer.id}
 							threadId={layer.id}
@@ -421,7 +447,7 @@ export function BotRail({
 						/>
 					) : null
 				}
-				onLayerClose={() => setLayer(null)}
+				onLayerClose={() => (computer ? onComputer(null) : setLayer(null))}
 				onExit={compact && shown ? onChat : undefined}
 			>
 				{heroMenu.error ? (
@@ -444,6 +470,7 @@ export function BotRail({
 							onSuggestion={setSuggestion}
 							onSuggestionHandled={markHandled}
 							onOpenThread={openThread}
+							onComputer={() => onComputer({ screen: null, big: false })}
 							onLibrary={() => setLibraryFor(threadId)}
 							onNotes={() => setDialog("notes")}
 							onChat={onChat}

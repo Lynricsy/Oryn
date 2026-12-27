@@ -380,6 +380,9 @@ function CreateBotDialog({ onClose }: { onClose: () => void }): ReactNode {
 				</FormField>
 				<AvatarEditor
 					characters
+					onCharacterGone={(id) =>
+						setAvatar((a) => (a.avatarCharacter === id ? {} : a))
+					}
 					value={avatar}
 					busy={busy}
 					resetLabel={t("appearance.avatarReset")}
@@ -576,7 +579,7 @@ const COMPUTER_CHOICES: readonly ComputerBindingChoice[] = [
 ];
 
 /**
- * 某个 Bot 的电脑：三选一的绑定（选中即保存；改成「自己的电脑」先确认），下面一行是电脑的状态（链到电脑页），
+ * 某个 Bot 的电脑：三选一的绑定（选中即保存；改成「自己的电脑」先确认），下面一行是电脑的状态（链到它的电脑），
  * 改绑的附注（原来的独立电脑没删）显示在下面。
  */
 function BotComputerCard({ botId }: { botId: string }): ReactNode {

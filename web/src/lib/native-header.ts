@@ -99,6 +99,7 @@ export const SF_ICON: Partial<Record<IconName, string>> = {
 	device: "laptopcomputer.and.iphone",
 	box: "cube",
 	search: "magnifyingglass",
+	listBullets: "list.bullet",
 	info: "info.circle",
 	pause: "pause",
 	play: "play",

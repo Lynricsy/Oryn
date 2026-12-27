@@ -148,7 +148,7 @@ describe("WaitingCard", () => {
 		await waitFor(() => expect(onAnswered).toHaveBeenCalled());
 	});
 
-	it("其余给深链：worker 到线程页（标题去掉标题卡图标）、电脑屏上的请求到电脑页", () => {
+	it("其余给深链：worker 到线程页（标题去掉标题卡图标）、电脑屏上的请求到它的电脑", () => {
 		mount(
 			<>
 				<WaitingCard
@@ -177,7 +177,7 @@ describe("WaitingCard", () => {
 		);
 		expect(
 			within(desk as HTMLElement).getByRole("link", { name: /去电脑上操作/ }),
-		).toHaveAttribute("href", "/assistant/b/bot_r/computer");
+		).toHaveAttribute("href", "/assistant/b/bot_r?computer=1");
 	});
 });
 
