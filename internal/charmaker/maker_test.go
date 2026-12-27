@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"image"
 	"image/color"
 	"math"
@@ -539,4 +540,26 @@ func TestAnswerBeforeRunExits(t *testing.T) {
 	_, err := f.m.Make(ctx, f.draft(t).ID, 1, bearSpec())
 	require.NoError(t, err)
 	require.Equal(t, Checking, f.wait(t).State)
+}
+
+// 做到一半出了没法重画的错（图片服务用不了了）：活要记成失败并告诉 Bot，不能停在制作中。
+func TestWorkErrorFails(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	j := f.draft(t)
+	model, asked := f.m.cfg.Model, 0
+	f.m.cfg.Model = func(ctx context.Context) (Model, error) {
+		if asked++; asked > 1 { // 开工前查的那次还好好的
+			return Model{}, errors.New("no picture model")
+		}
+		return model(ctx)
+	}
+	_, err := f.m.Make(ctx, j.ID, 1, bearSpec())
+	require.NoError(t, err)
+	j = f.wait(t)
+	assert.Equal(t, Failed, j.State)
+	assert.Contains(t, j.Error, "no picture model")
+	got, err := f.m.Get(ctx, j.ID)
+	require.NoError(t, err)
+	assert.Equal(t, Failed, got.State)
 }

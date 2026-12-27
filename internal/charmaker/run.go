@@ -33,6 +33,7 @@ func (m *Maker) start(id string) {
 	m.runs[id] = stop
 	m.wg.Go(func() {
 		err := m.work(ctx, id)
+		stopped := ctx.Err() != nil // 主人停下的，或程序要退出；要在下面自己 stop 之前看
 		m.mu.Lock()
 		delete(m.runs, id)
 		again := m.again[id]
@@ -42,7 +43,7 @@ func (m *Maker) start(id string) {
 		if again {
 			m.start(id)
 		}
-		if err == nil || errors.Is(err, errGone) || ctx.Err() != nil {
+		if err == nil || errors.Is(err, errGone) || stopped {
 			return
 		}
 		slog.Warn("charmaker: 角色做不下去", "job", id, "err", err)
