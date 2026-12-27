@@ -7297,7 +7297,7 @@ Space 协调者、全局助手与专职 Bot 向主人提问的方式。没有用
 
 |路径|operationId|助手策略|说明|
 |---|---|---|---|
-|`GET /api/v1/owner-questions`|`listOwnerQuestions`|read|全部待答的卡，先问的在前；Bot 挂的 `spaceId` 为空串|
+|`GET /api/v1/owner-questions`|`listOwnerQuestions`|read|全部待答的卡，先问的在前；Bot 挂的没有 `spaceId`|
 |`POST /api/v1/owner-questions/{id}/answer`|`answerOwnerQuestion`|deny（只有主人）|`{threadId, selected?, text?}` → 204。已结的卡 → 409 `question_answered` / `question_dismissed` / `question_withdrawn` / `question_expired` / `question_closed`|
 |`POST /api/v1/owner-questions/{id}/dismiss`|`dismissOwnerQuestion`|deny（只有主人）|`{threadId}` → 204，错误码同上|
 

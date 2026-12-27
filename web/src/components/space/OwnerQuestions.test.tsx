@@ -337,7 +337,7 @@ describe("OwnerQuestions", () => {
 		server.ownerQuestions.open.splice(0, 9, {
 			...(ownerQuestions[0] as (typeof ownerQuestions)[number]),
 			threadId: M9_IDS.main,
-			spaceId: "",
+			spaceId: undefined,
 			question: "挑一张草稿",
 			options: [1, 2].map((n) => ({
 				label: `草稿 ${n} ![草稿 ${n}](<${file(n)}>)`,

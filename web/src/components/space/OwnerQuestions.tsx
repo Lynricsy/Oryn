@@ -107,7 +107,7 @@ export function OwnerQuestions({ threadId }: { threadId: string }): ReactNode {
 	const { t } = useTranslation();
 	const questions = useOwnerQuestions().filter((q) => q.threadId === threadId);
 	const thread = useIndex((s) => s.threads[threadId]);
-	const ofBot = questions[0]?.spaceId === "";
+	const ofBot = questions.some((q) => !q.spaceId);
 	const bot = useBotName(thread ? threadBotId(thread) : PRIMARY_BOT_ID, ofBot);
 	const [open, setOpen] = useState(true);
 	// 记住正在看哪一张：别的卡到达或结掉时不换走；它自己结掉后显示同一位置的下一张
