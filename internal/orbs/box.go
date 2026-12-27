@@ -39,15 +39,16 @@ func (s *Service) BoxStopped(ctx context.Context, orbID string) bool {
 // Revive 把 ready 却没有 link 的 orb 送回 waking 并入队 spawn（宿主重启、容器退出后的恢复）；状态已变或已经连着则无操作。
 // 之后走现成的 spawn → connecting → hello → resuming → ready，orbd 在 resume 结尾拉起服务。
 func (s *Service) Revive(ctx context.Context, orbID string) error {
-	return s.respawn(ctx, orbID, StateReady)
+	_, err := s.respawn(ctx, orbID, StateReady)
+	return err
 }
 
-// respawn 把断了线的 orb 从 from 送回 waking 并入队 spawn；状态已变或已经连着则无操作。先记进 respawning：新机器启动得慢不是又断了线，
+// respawn 把断了线的 orb 从 from 送回 waking 并入队 spawn，返回有没有拉起；状态已变或已经连着则无操作。先记进 respawning：新机器启动得慢不是又断了线，
 // 连上之前 reviveIfLost 不再拉起第二次，一直连不上由 connect 超时处理。
 //
 // 连没连上在改状态的事务里再看一次：调用方判断断线之后还要读库，期间原来的机器可能自己连回来，也可能已经由另一次检查拉起并就绪
 // （状态又是 from）。这时再拉起会换掉正连着的机器，打断上面的回合。
-func (s *Service) respawn(ctx context.Context, orbID, from string) error {
+func (s *Service) respawn(ctx context.Context, orbID, from string) (bool, error) {
 	s.mu.Lock()
 	marked := s.respawning[orbID]
 	s.respawning[orbID] = true
@@ -62,5 +63,5 @@ func (s *Service) respawn(ctx context.Context, orbID, from string) error {
 		delete(s.respawning, orbID)
 		s.mu.Unlock()
 	}
-	return err
+	return ch != nil, err
 }
