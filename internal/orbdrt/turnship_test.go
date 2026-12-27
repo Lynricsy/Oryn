@@ -222,6 +222,13 @@ func TestTurnShippedLanding(t *testing.T) {
 		got = f.shipped("T2")
 		assert.True(t, got.Landed)
 		assert.Nil(t, got.Conflicts)
+
+		// 之后又有没推的提交，和这次交付无关
+		f.write("b", "后来的\n")
+		f.git("commit", "-q", "-am", "later")
+		got = f.shipped("T2")
+		assert.True(t, got.Landed && got.Pushed)
+		assert.Nil(t, got.Conflicts)
 	})
 	t.Run("这次的提交被丢掉，不当成推上去了", func(t *testing.T) {
 		f := setup(t, "b")

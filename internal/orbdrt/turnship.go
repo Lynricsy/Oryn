@@ -1,6 +1,7 @@
 package orbdrt
 
 import (
+	"cmp"
 	"context"
 	"net/http"
 	"slices"
@@ -210,7 +211,7 @@ func (r *Runtime) turnShippedRepo(ctx context.Context, repo turnRepo, s *snapsho
 }
 
 // shipLanding 看这次的提交到了哪里：origin 的某个分支、基线，还是和基线冲突。
-// 之后又变基过的，收尾时的提交不在当前分支上了：HEAD 上找得到重写后的每个提交才按 HEAD 认，否则按原来的提交认。
+// 之后又变基过的，收尾时的提交不在当前分支上了：HEAD 上找得到重写后的每个提交才按重写后的认，否则按原来的提交认。
 func (r *Runtime) shipLanding(ctx context.Context, top string, s *snapshotTurn, base string, res *apigen.GitTurnShippedRepo) error {
 	at := s.Tip
 	head, err := r.revParse(ctx, top, "HEAD^{commit}")
@@ -223,8 +224,13 @@ func (r *Runtime) shipLanding(ctx context.Context, top string, s *snapshotTurn, 
 		current = r.isAncestor(ctx, top, env, s.Tip, head)
 		if !current && s.Base != "" {
 			// 变基会留着作者、作者时间和标题；解决冲突会改内容，所以不比补丁
-			commits := func(to string) (map[string]bool, error) {
-				return r.nameSet(ctx, top, "log", "-z", "--no-merges", "--format=%ae %at %s", s.Base+".."+to, "--")
+			// 新的在前，每项是「哈希 作者 时间 标题」
+			commits := func(to string) ([]string, error) {
+				out, truncated, err := r.gitOK(ctx, top, nil, maxGitOutput, "log", "-z", "--topo-order", "--no-merges", "--format=%H %ae %at %s", s.Base+".."+to, "--")
+				if err == nil && truncated {
+					err = errTooManyNames
+				}
+				return gitdiff.NULFields(out), err
 			}
 			was, err := commits(s.Tip)
 			if err != nil {
@@ -234,12 +240,22 @@ func (r *Runtime) shipLanding(ctx context.Context, top string, s *snapshotTurn, 
 			if err != nil {
 				return err
 			}
-			current = len(was) > 0
-			for c := range was {
-				current = current && now[c]
+			left := map[string]bool{}
+			for _, c := range was {
+				_, id, _ := strings.Cut(c, " ")
+				left[id] = true
 			}
-			if current {
-				at = head
+			newest := ""
+			for _, c := range now {
+				hash, id, _ := strings.Cut(c, " ")
+				if left[id] {
+					delete(left, id)
+					newest = cmp.Or(newest, hash)
+				}
+			}
+			// 核对重写后的那个提交，不是 HEAD：后面可能又有没推的提交
+			if current = newest != "" && len(left) == 0; current {
+				at = newest
 			}
 		}
 	}
