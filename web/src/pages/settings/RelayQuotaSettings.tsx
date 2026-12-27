@@ -262,19 +262,24 @@ function QuotaDialog({
 	const { t, i18n } = useTranslation();
 	const [mode, setMode] = useState<Mode>(q.mode);
 	const [url, setUrl] = useState(q.url);
-	const [token, setToken] = useState("");
+	/** 手上填的令牌，和填它时的地址；先填令牌后填地址的，离开地址框时才定下来 */
+	const [typed, setTyped] = useState({ token: "", origin: "" });
 	const [tried, setTried] = useState<RelayQuotaReading>();
 	const [bindings, setBindings] = useState(q.bindings);
 	/** 第二页：给这个账号挑模型 */
 	const [picking, setPicking] = useState<string>();
 
+	const origin = originOf(url);
+	// 给别的地址填的不带过去，地址改回来又有
+	const token =
+		!typed.origin || typed.origin === origin ? typed.token.trim() : "";
 	// 换了来源或地址，之前读到的就不是这一份了
 	const same =
 		mode === q.mode && (mode !== "url" || (url.trim() === q.url && !token));
 	const reading = tried ?? (same && mode !== "off" ? q.reading : undefined);
 	const host = hostOf(url);
 	// 存着的令牌只跟着原来的地址走
-	const kept = q.hasToken && host !== "" && originOf(url) === originOf(q.url);
+	const kept = q.hasToken && host !== "" && origin === originOf(q.url);
 	const draft = { ...q, mode, bindings, reading: reading ?? q.reading };
 	const accounts = reading?.accounts ?? [];
 
@@ -282,8 +287,8 @@ function QuotaDialog({
 		mode,
 		...(mode === "url" && {
 			url: url.trim(),
-			// 没填：同一个主机用存着的，换了主机就不带
-			...(token.trim() || !kept ? { token: token.trim() } : {}),
+			// 没填：同一个地址用存着的，换了就不带
+			...(token || !kept ? { token } : {}),
 		}),
 	};
 	/** 单独地址不自动对，先替主人选好同一家的，保存就算确认 */
@@ -420,6 +425,9 @@ function QuotaDialog({
 										setUrl(e.target.value);
 										stale();
 									}}
+									onBlur={() =>
+										setTyped((v) => (v.origin ? v : { ...v, origin }))
+									}
 								/>
 							)}
 						</FormField>
@@ -429,12 +437,12 @@ function QuotaDialog({
 									{...control}
 									type="password"
 									autoComplete="off"
-									value={token}
+									value={token && typed.token}
 									placeholder={t(
 										kept ? "relayQuota.tokenKept" : "relayQuota.tokenEmpty",
 									)}
 									onChange={(e) => {
-										setToken(e.target.value);
+										setTyped({ token: e.target.value, origin });
 										stale();
 									}}
 								/>

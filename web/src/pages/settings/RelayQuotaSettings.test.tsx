@@ -179,3 +179,29 @@ it("格式不对时指出是哪个字段；0 到 1 的小数提醒看单位", as
 	tryAt("jump");
 	expect(await dialog.findByText(/other\.example\.net/)).toBeVisible();
 });
+
+it("刚填的令牌只给填它时的那个地址，改了地址就空出来；先填令牌也一样", async () => {
+	const dialog = await open("relay");
+	fireEvent.click(dialog.getByRole("button", { name: "单独地址" }));
+	const to = (value: string) =>
+		fireEvent.change(dialog.getByLabelText("地址"), { target: { value } });
+	const go = async () => {
+		const n = sent.length;
+		fireEvent.click(dialog.getByRole("button", { name: "试一下" }));
+		await waitFor(() => expect(sent).toHaveLength(n + 1));
+		return sent[n]?.body;
+	};
+	fireEvent.change(dialog.getByLabelText("令牌"), {
+		target: { value: "for-a" },
+	});
+	to("https://a.example.com/v1/quotas");
+	fireEvent.blur(dialog.getByLabelText("地址"));
+	expect(await go()).toMatchObject({ token: "for-a" });
+	to("https://b.example.com/v1/quotas");
+	expect(dialog.getByLabelText("令牌")).toHaveValue("");
+	expect(await go()).toMatchObject({ token: "" });
+	to("http://a.example.com/v1/quotas");
+	expect(dialog.getByLabelText("令牌")).toHaveValue("");
+	to("https://a.example.com/other");
+	expect(await go()).toMatchObject({ token: "for-a" });
+});
