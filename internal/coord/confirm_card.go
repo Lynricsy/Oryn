@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -102,12 +103,16 @@ func (c *confirmCard) titleZH() string {
 // confirmParamsMax 是卡面详情（参数、提示词全文）的字数上限；技能正文最长 64 KiB，放得下全文。
 const confirmParamsMax = 64 << 10
 
-// oldParamsMax 是旧版的上限。
-const oldParamsMax = 8000
+// oldParamsMax、oldFactMax 是旧版的上限；确认正文里的长键值现在仍只放 oldFactMax 字。
+const (
+	oldParamsMax = 8000
+	oldFactMax   = 1500
+)
 
-// cut 报告 Params 不是全文。旧版截断时不标明：升级前留下的卡刚好到旧上限的，当作看不全。
+// cut 报告卡面不是全文。旧版截断时不标明：升级前留下的卡刚好到旧上限的，当作看不全。
 func (c *confirmCard) cut() bool {
-	return c.ParamsTruncated || utf8.RuneCountInString(c.Params) == oldParamsMax
+	return c.ParamsTruncated || utf8.RuneCountInString(c.Params) == oldParamsMax ||
+		slices.ContainsFunc(c.Facts, func(f confirmFact) bool { return utf8.RuneCountInString(f.Value) == oldFactMax })
 }
 
 // withParams 填上参数全文；太长放不下时截断并标明。
@@ -117,11 +122,12 @@ func (c *confirmCard) withParams(s string) *confirmCard {
 	return c
 }
 
-// longFact 加一项可能很长的键值：超过 1500 字的截断并标明；空的不加。
+// longFact 加一项可能很长的键值，卡面给全文；空的不加。确认正文里它只有前 oldFactMax 字，超过时标明正文没写全。
 func (c *confirmCard) longFact(key, value string) *confirmCard {
-	v := truncRunes(value, 1500)
+	v := truncRunes(value, confirmParamsMax)
 	c.Facts = append(c.Facts, fact(key, v)...)
 	c.ParamsTruncated = c.ParamsTruncated || v != value
+	c.SummaryTruncated = c.SummaryTruncated || utf8.RuneCountInString(value) > oldFactMax
 	return c
 }
 

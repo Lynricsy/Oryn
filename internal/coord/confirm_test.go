@@ -244,13 +244,18 @@ func TestConfirmRestoredParamsCut(t *testing.T) {
 	}
 }
 
-// 身份说明在卡上只放得下前 1500 字：写明不是全文，放得下的不标。
-func TestLongFactMarked(t *testing.T) {
-	short := (&confirmCard{}).longFact("duties", strings.Repeat("字", 1500))
-	assert.False(t, short.cut())
-	long := (&confirmCard{}).longFact("duties", strings.Repeat("字", 1501)).longFact("persona", "短")
-	assert.True(t, long.cut())
-	assert.Len(t, long.Facts, 2)
+// 身份说明在卡上给全文：只有后半不同的两份也看得出差别；通知正文放不下全文，要标明。
+// 旧版卡上只有前 1500 字、没有标明的，当作看不全。
+func TestLongFactWhole(t *testing.T) {
+	same := strings.Repeat("字", 1500)
+	a := (&confirmCard{}).longFact("duties", same+"甲").longFact("persona", "短")
+	b := (&confirmCard{}).longFact("duties", same+"乙").longFact("persona", "短")
+	assert.Equal(t, same+"甲", a.Facts[0].Value)
+	assert.NotEqual(t, a.Facts, b.Facts)
+	assert.False(t, a.cut())
+	assert.True(t, a.SummaryTruncated)
+	assert.False(t, (&confirmCard{}).longFact("duties", "短").SummaryTruncated)
+	assert.True(t, (&confirmCard{Facts: fact("duties", same)}).cut())
 }
 
 // 重启后动作已没有执行函数的待答卡（升级前已删除工具的确认）不再挂出：置 expired 并告知对话。
