@@ -1,5 +1,5 @@
 /**
- * 仓库子页的子导航（M24 阶段 ②）：提交 / 分支 / 标签 / 文件四个分段链接，选中项是纸面色的小块（同线程子页的状态筛选）。
+ * 仓库子页的子导航（M24 阶段 ②）：提交 / 分支 / 标签 / 文件 / 分析五个分段链接，选中项是纸面色的小块（同线程子页的状态筛选）。
  * 提交、分支、标签后面写着数目（窄屏不写）。放在各仓库子页正文的最上面；文件页的任意路径下都选中「文件」（NavLink 匹配子路径）。
  */
 import type { ReactNode } from "react";
@@ -15,6 +15,7 @@ const TABS = [
 	["branches", "branch"],
 	["tags", "tag"],
 	["files", "folder"],
+	["analysis", "chart"],
 ] as const satisfies readonly (readonly [string, IconName])[];
 
 export function RepoNav({ projectId }: { projectId: string }): ReactNode {
@@ -36,7 +37,7 @@ export function RepoNav({ projectId }: { projectId: string }): ReactNode {
 				>
 					<Icon name={icon} size={13} aria-hidden />
 					{t(`projectRepo.nav.${sub}`)}
-					{counts && sub !== "files" && (
+					{counts && sub !== "files" && sub !== "analysis" && (
 						<span className="hidden font-normal text-faint tabular-nums sm:inline">
 							{formatCount(counts[sub])}
 						</span>

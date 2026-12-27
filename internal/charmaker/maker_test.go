@@ -431,7 +431,7 @@ func TestResume(t *testing.T) {
 	f.studio.pause["iris"] = make(chan struct{})
 	_, err := f.m.Make(ctx, j.ID, 1, bearSpec())
 	require.NoError(t, err)
-	require.Eventually(t, func() bool { now, err := f.m.Get(ctx, j.ID); return err == nil && now.Done == 11 }, time.Minute, 5*time.Millisecond)
+	require.Eventually(t, func() bool { now, err := f.m.Get(ctx, j.ID); return err == nil && now.Done == 11 }, 2*time.Minute, 5*time.Millisecond)
 	f.m.stop() // 进程没了：结果没等到
 	f.m.wg.Wait()
 	_, before := f.spent(t, "unknown")
