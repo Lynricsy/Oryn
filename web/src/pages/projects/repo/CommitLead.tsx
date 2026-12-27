@@ -1,21 +1,21 @@
 /**
  * 提交最前面的图，以及「谁做的」：
- * - 知道是哪个 role 时是 role 的头像，提交类型缩在角上；
+ * - 知道是哪个 agent 或 role 时是它的头像，提交类型缩在角上；
  * - 只有作者时是提交类型的小瓷片，作者头像缩在角上（满屏同一张脸分不出轻重）；
  * - 标题里认不出类型时直接放作者头像。
  */
 import { useQueries } from "@tanstack/react-query";
 import { type ReactNode, useCallback } from "react";
 import type { Schemas } from "../../../api/client";
-import { useRoleIdentities } from "../../../api/identity-queries";
 import { type RepoCommit, repoAvatarsQuery } from "../../../api/repo-queries";
-import { useRoleAvatar } from "../../../components/composer/RoleTrack";
+import {
+	type ThreadFaceInfo,
+	useFaceOf,
+} from "../../../components/rail/thread-face";
 import { Avatar, TitleGlyph } from "../../../components/ui/data";
 import { IdentityAvatar } from "../../../components/ui/IdentityAvatar";
 import { githubAvatarUrl } from "../../../lib/github-avatar";
 import { type CommitTitle, describeCommit } from "../../../lib/gitmoji";
-import { BUILTIN_ROLE_NAMES, type BuiltinRole } from "../../../lib/model-roles";
-import { roleLabel } from "../../../lib/role-label";
 
 type Role = Schemas["ProjectRepoRole"];
 type LeadCommit = Schemas["ProjectRepoCommitSummary"] &
@@ -66,6 +66,14 @@ export function commitHeading(
 	};
 }
 
+/** 是谁做的，归到一起用的键；与服务端 `personKey` 相同。 */
+export const personKey = (
+	c: Pick<LeadCommit, "role" | "authorEmail" | "authorName">,
+): string =>
+	c.role
+		? `${c.role.agent ? "agent" : "role"}:${c.role.role}`
+		: `author:${(c.authorEmail || c.authorName).toLowerCase()}`;
+
 /** 一次列表里至多问几位作者的 GitHub 头像 */
 const AUTHORS_MAX = 6;
 
@@ -93,25 +101,17 @@ export function useAuthorAvatars(
 		githubAvatarUrl(email, size * 2) ?? urls.get(email.toLowerCase());
 }
 
-/** role 的名字与头像：自己没设头像时看它指向的别名；两者都没有时是默认 Agent 身份。 */
-export function useRoleFace(): (role: Role) => {
-	name: string;
-	avatar: ReturnType<ReturnType<typeof useRoleAvatar>>;
-} {
-	const avatarOf = useRoleAvatar();
-	const roles = useRoleIdentities().data?.roles;
+/** 谁做的（agent 或 role）的名字与头像，与线程列表同一套。 */
+export function useRoleFace(): (role: Role) => ThreadFaceInfo {
+	const faceOf = useFaceOf();
 	return useCallback(
-		(r) => {
-			const own = avatarOf(r.role);
-			const avatar = own.of === "agent" && r.alias ? avatarOf(r.alias) : own;
-			const name =
-				roles?.find((x) => x.role === r.role)?.name ??
-				(Object.hasOwn(BUILTIN_ROLE_NAMES, r.role)
-					? BUILTIN_ROLE_NAMES[r.role as BuiltinRole]
-					: r.role);
-			return { name: roleLabel({ id: r.role, name }), avatar };
-		},
-		[avatarOf, roles],
+		(r) =>
+			faceOf(
+				r.agent
+					? { agentRole: r.role }
+					: { modelRole: r.role, modelRoleAlias: r.alias },
+			),
+		[faceOf],
 	);
 }
 
@@ -145,12 +145,12 @@ export function CommitLead({
 	let main: ReactNode;
 	let corner: ReactNode = null;
 	if (c.role) {
-		const { avatar } = face(c.role);
+		const own = face(c.role);
 		main = (
 			<IdentityAvatar
-				identity={avatar.identity}
-				of={avatar.of}
-				glyph={avatar.glyph}
+				identity={own.identity}
+				of={own.of}
+				glyph={own.glyph}
 				size={size}
 			/>
 		);

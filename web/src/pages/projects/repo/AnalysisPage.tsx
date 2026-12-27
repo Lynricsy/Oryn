@@ -21,6 +21,7 @@ import {
 	type Detail,
 } from "./analysis/context";
 import { DetailDialog } from "./analysis/DetailDialog";
+import { FlowGroup, PULLS_MIN } from "./analysis/flow";
 import { GrowthChart } from "./analysis/GrowthChart";
 import { HeatMap, type Picked } from "./analysis/HeatMap";
 import {
@@ -35,6 +36,7 @@ import {
 	heat as heatOf,
 	inside,
 	LOOSE,
+	type Merge,
 	type Model,
 	pairs,
 	peopleByArea,
@@ -58,7 +60,7 @@ import { useAuthorAvatars } from "./CommitLead";
 import { RepoGate } from "./RepoGate";
 import { RepoNav } from "./RepoNav";
 
-const GROUPS = ["how", "risk", "who"] as const;
+const GROUPS = ["how", "risk", "who", "flow"] as const;
 type Group = (typeof GROUPS)[number];
 
 /** 一行里的一块与它占的份数（一行共 12 份） */
@@ -243,13 +245,32 @@ function Loaded({
 				recent.length >= 40 && [<MergeHours key="hours" merges={recent} />, 5],
 			],
 		],
+		flow: [],
 	};
+	// 仓库在 GitHub 上，而且最近有够多的 PR 合入或配了 Actions，才看得出顺不顺
+	const pullOf = useMemo(() => {
+		const out = new Map<number, Merge>();
+		for (const m of model.merges) {
+			const n = m.commit.pull ?? m.title.pull;
+			if (n && !out.has(n)) out.set(n, m);
+		}
+		return out;
+	}, [model]);
+	const delivers =
+		/\bgithub\.com[/:]/i.test(project.repoUrl ?? "") &&
+		(recent.filter((m) => m.commit.pull ?? m.title.pull).length >= PULLS_MIN ||
+			(!at &&
+				model.files.some(
+					(f) => f.lines >= 0 && f.path.startsWith(".github/workflows/"),
+				)));
 	const groups = GROUPS.map((id) => ({
 		id,
 		rows: all[id]
 			.map((row) => row.filter((s) => s !== false))
 			.filter((row) => row.length > 0),
-	})).filter((g) => g.id === "how" || g.rows.length > 0);
+	})).filter(
+		(g) => g.id === "how" || g.rows.length > 0 || (g.id === "flow" && delivers),
+	);
 	const group = groups.find((g) => g.id === sp.get("g")) ?? groups[0];
 
 	const ctx: Analysis = {
@@ -355,7 +376,11 @@ function Loaded({
 				) : (
 					grid
 				))}
-			{group && <Rows key={group.id} rows={group.rows} />}
+			{group?.id === "flow" ? (
+				<FlowGroup pullOf={pullOf} />
+			) : (
+				group && <Rows key={group.id} rows={group.rows} />
+			)}
 			{detail && (
 				<DetailDialog detail={detail} onClose={() => setDetail(null)} />
 			)}

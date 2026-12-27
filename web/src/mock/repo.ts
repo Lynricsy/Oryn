@@ -254,13 +254,13 @@ function statOf(c: MockCommit): Schemas["ProjectRepoCommitStat"] {
 	};
 }
 
-/** 同服务端：有 role 按 role，否则按作者邮箱。 */
+/** 同服务端：有 agent 或 role 按它，否则按作者邮箱。 */
 function personOf(
 	c: Schemas["ProjectRepoCommit"],
 ): Schemas["ProjectRepoPersonActivity"] {
 	return {
 		key: c.role
-			? `role:${c.role.role}`
+			? `${c.role.agent ? "agent" : "role"}:${c.role.role}`
 			: `author:${c.authorEmail.toLowerCase()}`,
 		...(c.role ? { role: c.role } : {}),
 		name: c.authorName,
@@ -766,7 +766,7 @@ export class MockRepo {
 				],
 			});
 		const routes =
-			/^(refs|branches|tags|compare|release-notes|analysis|commits|activity|counts|paths|tree|blob|commits\/([^/]+)(\/diff)?)$/.exec(
+			/^(refs|branches|tags|compare|release-notes|analysis|delivery|commits|activity|counts|paths|tree|blob|commits\/([^/]+)(\/diff)?)$/.exec(
 				rest,
 			);
 		if (!routes && !search) return null;
@@ -779,6 +779,7 @@ export class MockRepo {
 		if (rest === "branches") return this.branches(prj);
 		if (rest === "tags") return this.tags(prj);
 		if (rest === "analysis") return this.analysis(prj, s);
+		if (rest === "delivery") return this.delivery();
 		if (rest === "compare")
 			return this.compare(prj, s, q.get("from") ?? "", q.get("to") ?? "");
 		if (rest === "release-notes")
@@ -1004,6 +1005,36 @@ export class MockRepo {
 	}
 
 	/** 演示：第二条分支有一个检查在跑的 PR。 */
+	/** 演示数据里的 PR 太少，看不出要多久；检查给几项。 */
+	private delivery(): Response {
+		const check = (
+			name: string,
+			failed: number,
+			flaky: number,
+			typical: number,
+		): Schemas["ProjectRepoCheckStat"] => ({
+			name,
+			runs: 60,
+			failed,
+			flaky,
+			fastSeconds: Math.round(typical * 0.8),
+			typicalSeconds: typical,
+			slowSeconds: Math.round(typical * 1.4),
+			failedPulls: [],
+		});
+		return json({
+			pending: false,
+			updating: false,
+			pulls: [],
+			runs: 60,
+			checks: [
+				check("e2e", 9, 6, 780),
+				check("test", 3, 0, 320),
+				check("lint", 1, 0, 45),
+			],
+		} satisfies Schemas["ProjectRepoDelivery"]);
+	}
+
 	private analysis(p: Project, s: Status): Response {
 		const tip = this.resolve(p, s, "") ?? "";
 		const list = history(tip);

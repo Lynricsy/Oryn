@@ -2469,6 +2469,15 @@ firecracker:
 
 两条都由事件触发，不轮询。
 
+### 运行状态以 agent 为准
+
+`working` 与静止由 agent 的帧推进（`agent_start`、终结的 `agent_end`、`session_settled`）。以下情形不改变正在跑的回合：
+
+- 回合进行中的 `prompt` / `resume` 被拒，或在 Core 里本地处理（`agentInvoked:false`，如 `/context`）：只结算这条命令，线程仍是 `working`，日志记一条「回合进行中，一条命令没有开启新回合」。
+- 丢帧或控制面重启之后、`get_state` 答复之前：补来的可能是上一个回合的结束，线程不离开 `working`，也不发完成事件。
+
+控制面每 15 秒找一遍可疑的线程，连着两次看到同一个疑点才发一次 `get_state`，不一致时按答复对齐，并记日志「线程状态与 agent 不一致」（`internal/threads/statecheck.go`）。可疑指：不在跑却没有静止、没有回合却收到工具开始或回复正文的帧、显示 `working` 而两分钟没有任何帧、重新同步的查询没有得到答复。已静止且没有疑点的线程不问；一直安静地跑着的，每两分多钟问一次。核对的应答不算 agent 有进展，不影响助手看门狗；问的期间换过回合的答复作废，下一轮再问。
+
 ### 扩展展示类 UI 进快照
 
 扩展的 `setStatus`（页脚状态行）与 `setWidget`（编辑器上下方的小部件）是只展示、不待答的 `extension_ui_request`，Core 只在变化时发一次。以前重新订阅（刷新页面、跨断点重挂载、重连）后它们就丢了。现在：
@@ -3789,6 +3798,7 @@ orynd 在 `<data_dir>/repos/<projectId>.git` 为每个有 `https://` 仓库地�
 |`GET /api/v1/projects/{id}/repo/compare`|`compareProjectRepo`|`from?`、`to?`|`ProjectRepoComparison{from?, to, total, mainline, commits, files, additions, deletions, areas, statsPending, truncated}`|
 |`GET /api/v1/projects/{id}/repo/release-notes`|`getProjectRepoReleaseNotes`|`tag`（必填）、`retry?`|`ProjectRepoReleaseNotes{body?, url?, issue?}`|
 |`GET /api/v1/projects/{id}/repo/analysis`|`getProjectRepoAnalysis`|—|`ProjectRepoAnalysis{ref, commit, total, done, pending, truncated, files, commits}`|
+|`GET /api/v1/projects/{id}/repo/delivery`|`getProjectRepoDelivery`|`retry?`|`ProjectRepoDelivery{pending, issue?, pulls, runs, checks}`|
 |`GET /api/v1/projects/{id}/repo/counts`|`getProjectRepoCounts`|—|`ProjectRepoCounts{commits, mainline, branches, tags}`|
 |`GET /api/v1/projects/{id}/repo/commits/{sha}`|`getProjectRepoCommit`|—|`ProjectRepoCommitDetail`|
 |`GET /api/v1/projects/{id}/repo/commits/{sha}/diff`|`getProjectRepoCommitDiff`|`path`、`oldPath?`|`GitFileDiff`|
@@ -3802,10 +3812,11 @@ orynd 在 `<data_dir>/repos/<projectId>.git` 为每个有 `https://` 仓库地�
 - **ref 解析**：缺省为状态里的 `baseBranch`；依次试 `refs/heads/<ref>`、`refs/tags/<ref>`，形如 sha 时再试提交本身，都不是回 404 `ref_not_found`。
 - **refs**：分支按最近提交时间、标签按创建时间倒序，默认分支排第一，至多列 10000 个；`cursor` 是十进制偏移。
 - **commits**：`cursor` 为 `<头提交 sha>:<偏移>`（`^[0-9a-f]{40}([0-9a-f]{24})?:[0-9]{1,7}$`），翻页沿用第一页的头提交，分支移动后后续页不变。`path` 过滤只看改动该路径的提交。每个提交带 `parents`、关联线程 `thread?: {id, title, source: push|sampled|pull}`，以及 `coAuthors?: [{name, email}]`（git 解析的 `Co-authored-by` trailer，折行展开；按出现顺序，去掉与作者同邮箱的和重复的，有邮箱按邮箱、否则按名字比较，不分大小写）。`total` 只在第一页（不带 `cursor`）给出：头提交可达（带 `path` 时只计改动过它的）的提交数，第一页已到底时就是本页条数，否则 `rev-list --count`，失败时省略。
-- **commits 的归属与大小**：线程依次取提交自己的记录、合并提交第二个父提交的记录、标题里 PR 编号（`(#7)` 或 `Merge pull request #7 from`）最早关联的线程。`role` 是 `committedAt` 那一刻该线程仍生效的模型来源记录（判定同 M9.6）。`stat` 相对第一个父提交、识别重命名，写进镜像目录的 `oryn-commit-stats`（每行 `sha 文件数 增 删 带进来的提交数 其中最早那个的标题`），只追加，读不懂的行重算。`q` / `who` 在最近 50000 个提交里筛。
+- **commits 的归属与大小**：线程依次取提交自己的记录、合并提交第二个父提交的记录、标题里 PR 编号（`(#7)` 或 `Merge pull request #7 from`）最早关联的线程。`role` 是谁做的：线程派出时指定了 agent（`agentRole`）时是它，带 `agent: true`；没有指定时是 `committedAt` 那一刻该线程仍生效的模型来源记录（判定同 M9.6）；都没有就省略，页面显示提交作者。`who` 与 `people[].key` 相应是 `agent:<agent>`、`role:<role>`、`author:<小写邮箱>`。`stat` 相对第一个父提交、识别重命名，写进镜像目录的 `oryn-commit-stats`（每行 `sha 文件数 增 删 带进来的提交数 其中最早那个的标题`），只追加，读不懂的行重算。`q` / `who` 在最近 50000 个提交里筛。
 - **branches**：基线分支第一，其余按头提交时间，至多 500 个。`ahead` / `behind` 由一次读出的提交图数出来，和基线没有共同历史、或历史超过 20 万个提交时省略。`pull` 是从该分支开出的最近一个 PR：`pulls: live` 时来自 GitHub GraphQL（缓存 1 分钟，过期先回旧的、后台重查，有变化推送 `project_repo.changed`）；第一次打开 2.5 秒内没等到时为 `pending`，取到或失败后同样推送；GitHub 问不到（未连接身份、限流、8 秒超时）时为 `stored`，用更早查到的，没有时取 `github_pulls` 里同仓库的行，`checks` 只有 `state`（`pending` 同此），`pullsIssue{reason, at?}` 写原因与这些状态的收到时间，2 分钟后再问，`retry=true` 时马上再问；仓库不在 github.com 时为 `none`。
 - **tags / compare / release-notes**：标签至多 500 个，附注标签取它指向的提交。`prefix` 是版本号前面的名字，`prerelease` 指版本号后面还有内容（`+build` 不算）；`previous` 取同一 `prefix` 里更早的一个，正式版跳过预发布。`count` 与 `unreleased` 由一次读出的提交图数出来，历史超过 20 万个提交时省略。`compare` 的 `commits` 沿第一个父提交、至多 2000 条，带归属与 `stat`；缺的大小超过 60 个时在后台补，其间 `statsPending: true`；文件差异按两个提交缓存在内存里。发布说明先查 GitHub Release（缓存 5 分钟，草稿不算），没有或问不到时取附注标签的说明，只有一行且只重复版本号的不算；没问到时 `issue.reason` 写原因，2 分钟后再问，`retry=true` 时马上再问。
 - **analysis**：基线分支沿第一个父提交、至多最近 5000 次合入，每次带 `changes`（文件序号、增、删，三个一组；改名按现在的路径算）；`files` 是文件现在的行数，已经删掉的省略 `lines`。首次在后台算，其间 `pending: true` 且只给进度，算完推送 `project_repo.changed`；算过的追加在镜像目录的 `oryn-commit-files`，随镜像删除。
+- **delivery**：近半年合入的 PR（至多 1000 个）经过的几个时刻，与最近 500 次跑完或取消的 Actions 工作流里各项检查的失败次数和耗时；跑过不到 20 次的检查不列，重跑过的只算一次，`flaky` 是失败后重跑就过的。用主人的 GitHub 身份在后台取，首次 `pending: true`；取到的追加在镜像目录的 `oryn-delivery`，之后最多每 10 分钟补一次新的，补完推送 `project_repo.changed`。没取到时 `issue` 同分支列表，2 分钟后再取，`retry=true` 时马上再取。仓库不在 github.com 时都为空。
 - **activity**：主线按 `tz` 切天，日期取提交者时间；缺的改动大小不超过 60 个时当场算，更多的在后台补最近 5000 次合入，其间 `statsPending: true`、相应的天省略增删，补完推送 `project_repo.changed`。
 - **avatars**：`sha` 须为完整 40 位（否则 400）。仓库地址在 github.com 时以 `user` 身份查 GraphQL `repository.object(oid).authors`（git 作者 + `Co-authored-by`），只返回对上账号、头像为 https 的人，按邮箱去重（不分大小写）；仓库不在 github.com、没连接身份、GitHub 上没有这个提交或查询失败时回 `{avatars: []}`。按「项目 + 提交」在内存缓存：成功 24 小时，失败 10 分钟，至多 2000 条（满了整体清空）。前端 GitHub noreply 邮箱直接推出头像地址，只对其余邮箱才调用。
 - **commit / diff**：提交不存在回 404 `commit_not_found`。`files` 是相对第一个父提交（根提交相对空树 `4b825dc6…`）的 `--name-status -M` 与 `--numstat`，按路径排序、至多 2000 个（超出 `truncated`），`staged` 恒为 `none`；`additions` / `deletions` 只计非二进制文件；`body` 去掉 subject 行、≤ 64 KiB。diff 为 `-U3`、≤ 1 MiB（按行截断），二进制文件 `kind = binary`，规则同 orbd 的 `/git/diff`。

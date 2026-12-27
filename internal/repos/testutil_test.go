@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/github/ghhistory"
 	"github.com/Lynricsy/Oryn/internal/github/githubtest"
 	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/store"
@@ -76,6 +77,18 @@ func (f fakeGitHub) BranchPulls(context.Context, string) (map[string]apigen.Proj
 		return nil, nil
 	}
 	return f.branches()
+}
+
+func (f fakeGitHub) MergedPulls(context.Context, string, string) ([]ghhistory.Pull, string, bool, error) {
+	return nil, "", false, f.avatarErr
+}
+
+func (f fakeGitHub) FinishedRuns(context.Context, string, int) ([]ghhistory.Run, bool, error) {
+	return nil, false, f.avatarErr
+}
+
+func (f fakeGitHub) RunJobs(context.Context, string, int64) ([]ghhistory.Job, error) {
+	return nil, f.avatarErr
 }
 
 func (f fakeGitHub) UserToken(context.Context) (string, error) {

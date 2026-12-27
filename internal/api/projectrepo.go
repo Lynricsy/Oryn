@@ -170,6 +170,20 @@ func (s *Server) GetProjectRepoAnalysis(w http.ResponseWriter, r *http.Request, 
 	WriteJSON(w, http.StatusOK, out)
 }
 
+// GetProjectRepoDelivery 返回项目仓库合入的 PR 各花了多久与检查的情况。
+func (s *Server) GetProjectRepoDelivery(w http.ResponseWriter, r *http.Request, id apigen.ProjectIDPath, params apigen.GetProjectRepoDeliveryParams) {
+	svc, ok := s.reposSvc(w)
+	if !ok {
+		return
+	}
+	out, err := svc.Delivery(r.Context(), id, deref(params.Retry))
+	if err != nil {
+		writeRepoErr(w, r, err)
+		return
+	}
+	WriteJSON(w, http.StatusOK, out)
+}
+
 // GetProjectRepoCounts 返回项目仓库的提交、分支与标签数。
 func (s *Server) GetProjectRepoCounts(w http.ResponseWriter, r *http.Request, id apigen.ProjectIDPath) {
 	svc, ok := s.reposSvc(w)

@@ -183,6 +183,7 @@ func (s *Service) StartSwaps() error {
 	})
 	s.go_(s.retainLoop)
 	s.go_(s.resizeLoop)
+	s.go_(s.stateCheckLoop)
 	return nil
 }
 
