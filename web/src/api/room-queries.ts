@@ -312,6 +312,21 @@ export function useSetRoomArchived(id: string) {
 	});
 }
 
+/** 改一个在场成员的「自动回复」。 */
+export function useSetRoomMemberAutoReply(id: string, botId: string) {
+	const qc = useQueryClient();
+	return useMutation({
+		mutationFn: (autoReply: boolean) =>
+			unwrap(
+				api.PATCH("/api/v1/rooms/{id}/members/{botId}", {
+					params: { path: { id, botId } },
+					body: { autoReply },
+				}),
+			),
+		onSuccess: (room) => putRoom(qc, room),
+	});
+}
+
 /** 整体替换成员（2–6 个未归档的 Bot）。 */
 export function usePutRoomMembers(id: string) {
 	const qc = useQueryClient();

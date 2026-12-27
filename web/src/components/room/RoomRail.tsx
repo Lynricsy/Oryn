@@ -29,6 +29,7 @@ import { ChromeLead, ChromeTail } from "../layout/WindowControls";
 import {
 	RAIL_LINK,
 	RAIL_ROW,
+	RailChevron,
 	RailEmpty,
 	RailRow,
 	RailRowText,
@@ -45,6 +46,7 @@ import { Icon } from "../ui/icons";
 import { describeError, IconButton, Menu } from "../ui/primitives";
 import { LoadError, Skeleton } from "../ui/QueryState";
 import { UserAvatar } from "../ui/UserAvatar";
+import { AutoReplySwitch } from "./AutoReplySwitch";
 import { type MemberState, memberState } from "./members";
 import { RoomBoardPane } from "./RoomBoard";
 import { roomDraftKey } from "./RoomComposer";
@@ -71,6 +73,7 @@ const MOOD: Record<MemberState, Mood> = {
 	waiting: "wait",
 	thinking: "run",
 	idle: "idle",
+	mention: "idle",
 	left: "idle",
 };
 
@@ -385,6 +388,13 @@ function NowPane({
 			<RailSection
 				title={t("rooms.members")}
 				count={present.length}
+				right={
+					!archived && (
+						<span aria-hidden className="pr-1 font-normal text-faint text-xs">
+							{t("rail.room.autoReply")}
+						</span>
+					)
+				}
 				testId="room-rail-members"
 			>
 				<ul className="m-0 list-none p-0">
@@ -397,9 +407,7 @@ function NowPane({
 							state={memberState(m, waiting)}
 							reached={reached.has(m.botId)}
 							onOpen={() => onMember(m.botId)}
-							onMention={
-								archived || !m.active ? undefined : () => onMention(m.botId)
-							}
+							{...(archived || !m.active ? {} : { roomId: room.id })}
 						/>
 					))}
 				</ul>
@@ -419,7 +427,7 @@ function MemberRow({
 	state,
 	reached,
 	onOpen,
-	onMention,
+	roomId,
 }: {
 	member: RoomMember;
 	name: string;
@@ -428,7 +436,8 @@ function MemberRow({
 	/** 输入框里点到了它 */
 	reached: boolean;
 	onOpen: () => void;
-	onMention?: (() => void) | undefined;
+	/** 能改「自动回复」时给；归档的房间、离开的成员不给 */
+	roomId?: string;
 }): ReactNode {
 	const { t } = useTranslation();
 	return (
@@ -471,12 +480,13 @@ function MemberRow({
 								: "neutral"
 					}
 				/>
+				<RailChevron open={false} />
 			</button>
-			{onMention && (
-				<IconButton
-					icon="at"
-					label={t("rail.room.mentionName", { name })}
-					onClick={onMention}
+			{roomId !== undefined && (
+				<AutoReplySwitch
+					roomId={roomId}
+					member={member}
+					label={t("rail.room.autoReplyName", { name })}
 				/>
 			)}
 		</li>

@@ -312,7 +312,7 @@ func (q *Queries) GetRoomCardByConfirmation(ctx context.Context, confirmationID 
 }
 
 const getRoomMember = `-- name: GetRoomMember :one
-SELECT room_id, bot_id, joined_at, inactive_reason, woken_through, woke_depth, dispatched_through, shown_through, owed, failed_in_a_row, running_tag, running_since, seen_through, board_shown FROM room_members WHERE room_id = ?1 AND bot_id = ?2
+SELECT room_id, bot_id, joined_at, inactive_reason, woken_through, woke_depth, dispatched_through, shown_through, owed, failed_in_a_row, running_tag, running_since, seen_through, board_shown, auto_reply FROM room_members WHERE room_id = ?1 AND bot_id = ?2
 `
 
 type GetRoomMemberParams struct {
@@ -338,12 +338,13 @@ func (q *Queries) GetRoomMember(ctx context.Context, arg GetRoomMemberParams) (R
 		&i.RunningSince,
 		&i.SeenThrough,
 		&i.BoardShown,
+		&i.AutoReply,
 	)
 	return i, err
 }
 
 const getRoomMemberByRunningTag = `-- name: GetRoomMemberByRunningTag :one
-SELECT room_id, bot_id, joined_at, inactive_reason, woken_through, woke_depth, dispatched_through, shown_through, owed, failed_in_a_row, running_tag, running_since, seen_through, board_shown FROM room_members WHERE running_tag = CAST(?1 AS TEXT)
+SELECT room_id, bot_id, joined_at, inactive_reason, woken_through, woke_depth, dispatched_through, shown_through, owed, failed_in_a_row, running_tag, running_since, seen_through, board_shown, auto_reply FROM room_members WHERE running_tag = CAST(?1 AS TEXT)
 `
 
 // The member whose room turn carries this delivery tag (turn-end settlement).
@@ -365,6 +366,7 @@ func (q *Queries) GetRoomMemberByRunningTag(ctx context.Context, runningTag stri
 		&i.RunningSince,
 		&i.SeenThrough,
 		&i.BoardShown,
+		&i.AutoReply,
 	)
 	return i, err
 }
@@ -614,7 +616,7 @@ func (q *Queries) ListActiveRoomsForBot(ctx context.Context, botID string) ([]Ro
 }
 
 const listDueRoomMembers = `-- name: ListDueRoomMembers :many
-SELECT m.room_id, m.bot_id, m.joined_at, m.inactive_reason, m.woken_through, m.woke_depth, m.dispatched_through, m.shown_through, m.owed, m.failed_in_a_row, m.running_tag, m.running_since, m.seen_through, m.board_shown FROM room_members m JOIN rooms r ON r.id = m.room_id
+SELECT m.room_id, m.bot_id, m.joined_at, m.inactive_reason, m.woken_through, m.woke_depth, m.dispatched_through, m.shown_through, m.owed, m.failed_in_a_row, m.running_tag, m.running_since, m.seen_through, m.board_shown, m.auto_reply FROM room_members m JOIN rooms r ON r.id = m.room_id
 WHERE (CAST(?1 AS TEXT) IS NULL OR m.room_id = CAST(?1 AS TEXT))
   AND r.archived_at IS NULL AND m.inactive_reason IS NULL AND m.running_tag IS NULL
   AND m.woken_through > m.dispatched_through
@@ -647,6 +649,7 @@ func (q *Queries) ListDueRoomMembers(ctx context.Context, roomID *string) ([]Roo
 			&i.RunningSince,
 			&i.SeenThrough,
 			&i.BoardShown,
+			&i.AutoReply,
 		); err != nil {
 			return nil, err
 		}
@@ -705,7 +708,7 @@ func (q *Queries) ListRoomBoardVersions(ctx context.Context, arg ListRoomBoardVe
 
 const listRoomMembers = `-- name: ListRoomMembers :many
 
-SELECT room_id, bot_id, joined_at, inactive_reason, woken_through, woke_depth, dispatched_through, shown_through, owed, failed_in_a_row, running_tag, running_since, seen_through, board_shown FROM room_members WHERE room_id = ?1 ORDER BY joined_at, bot_id
+SELECT room_id, bot_id, joined_at, inactive_reason, woken_through, woke_depth, dispatched_through, shown_through, owed, failed_in_a_row, running_tag, running_since, seen_through, board_shown, auto_reply FROM room_members WHERE room_id = ?1 ORDER BY joined_at, bot_id
 `
 
 // ---------- members ----------
@@ -733,6 +736,7 @@ func (q *Queries) ListRoomMembers(ctx context.Context, roomID string) ([]RoomMem
 			&i.RunningSince,
 			&i.SeenThrough,
 			&i.BoardShown,
+			&i.AutoReply,
 		); err != nil {
 			return nil, err
 		}
@@ -952,7 +956,7 @@ func (q *Queries) ListRooms(ctx context.Context, archived bool) ([]Room, error) 
 }
 
 const listStaleRoomMembers = `-- name: ListStaleRoomMembers :many
-SELECT room_id, bot_id, joined_at, inactive_reason, woken_through, woke_depth, dispatched_through, shown_through, owed, failed_in_a_row, running_tag, running_since, seen_through, board_shown FROM room_members WHERE running_since IS NOT NULL AND running_since < CAST(?1 AS INTEGER) ORDER BY running_since
+SELECT room_id, bot_id, joined_at, inactive_reason, woken_through, woke_depth, dispatched_through, shown_through, owed, failed_in_a_row, running_tag, running_since, seen_through, board_shown, auto_reply FROM room_members WHERE running_since IS NOT NULL AND running_since < CAST(?1 AS INTEGER) ORDER BY running_since
 `
 
 // Room turns running since before @before (the turn timeout).
@@ -980,6 +984,7 @@ func (q *Queries) ListStaleRoomMembers(ctx context.Context, before int64) ([]Roo
 			&i.RunningSince,
 			&i.SeenThrough,
 			&i.BoardShown,
+			&i.AutoReply,
 		); err != nil {
 			return nil, err
 		}
@@ -1151,6 +1156,25 @@ func (q *Queries) SetRoomCardState(ctx context.Context, arg SetRoomCardStatePara
 	var i SetRoomCardStateRow
 	err := row.Scan(&i.RoomID, &i.Seq)
 	return i, err
+}
+
+const setRoomMemberAutoReply = `-- name: SetRoomMemberAutoReply :execrows
+UPDATE room_members SET auto_reply = ?1
+WHERE room_id = ?2 AND bot_id = ?3 AND inactive_reason IS NULL
+`
+
+type SetRoomMemberAutoReplyParams struct {
+	AutoReply int64  `json:"autoReply"`
+	RoomID    string `json:"roomId"`
+	BotID     string `json:"botId"`
+}
+
+func (q *Queries) SetRoomMemberAutoReply(ctx context.Context, arg SetRoomMemberAutoReplyParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setRoomMemberAutoReply, arg.AutoReply, arg.RoomID, arg.BotID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const setRoomMessageAudience = `-- name: SetRoomMessageAudience :execrows

@@ -506,7 +506,7 @@
 				"plan": "The plan is ready for your approval",
 				"view": "A card is waiting for your input",
 				"resize": "Wants to change its machine size",
-				"approve": "A step needs your approval in the thread"
+				"approve": "A step needs your approval"
 			}
 		},
 		"memory": {
@@ -582,13 +582,13 @@
 				"thinking": "Thinking",
 				"waiting": "Needs your approval",
 				"idle": "Idle",
+				"mention": "Replies when mentioned",
 				"left": "Left"
 			},
 			"willReply": "Will reply to this",
 			"needs": "Needs your approval",
 			"approve": "{{name}} · approve in private chat",
 			"mention": "Mention",
-			"mentionName": "Mention {{name}}",
 			"chat": "Private chat",
 			"open": "Open",
 			"links": "Links",
@@ -599,7 +599,10 @@
 			"removeMin_one": "A room needs at least {{count}} member.",
 			"removeMin_other": "A room needs at least {{count}} members.",
 			"removeConfirm": "Remove",
-			"removeFailed": "Couldn't remove"
+			"removeFailed": "Couldn't remove",
+			"autoReply": "Auto-reply",
+			"autoReplyName": "Auto-reply for {{name}}",
+			"autoReplyFailed": "Couldn't save auto-reply"
 		},
 		"open": "Open side panel",
 		"collapse": "Close side panel",

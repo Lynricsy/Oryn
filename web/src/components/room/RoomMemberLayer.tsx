@@ -21,6 +21,7 @@ import { RailLayer } from "../rail/Rail";
 import { RailStage } from "../rail/RailStage";
 import { Icon } from "../ui/icons";
 import { Button, describeError } from "../ui/primitives";
+import { AutoReplySwitch } from "./AutoReplySwitch";
 import type { MemberState } from "./members";
 import { useRoomMembersWrite } from "./room-writes";
 
@@ -105,6 +106,18 @@ export function RoomMemberLayer({
 						</button>
 					)}
 				</div>
+				{member.active && room.archivedAt === undefined && (
+					<div className="mt-6 flex items-center gap-3">
+						<span className="min-w-0 flex-1 text-fg text-sm">
+							{t("rail.room.autoReply")}
+						</span>
+						<AutoReplySwitch
+							roomId={room.id}
+							member={member}
+							label={t("rail.room.autoReply")}
+						/>
+					</div>
+				)}
 				{said && (
 					<section className="mt-6">
 						<h3 className="m-0 font-semibold text-muted text-xs">

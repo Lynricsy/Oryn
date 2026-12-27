@@ -506,7 +506,7 @@
 				"plan": "计划写好了，等你批准",
 				"view": "有一张卡片等你填写",
 				"resize": "想给环境换个配置，等你批准",
-				"approve": "有一步要你打开对话看过再批准"
+				"approve": "有一步等你批准"
 			}
 		},
 		"memory": {
@@ -582,13 +582,13 @@
 				"thinking": "思考中",
 				"waiting": "等你批准",
 				"idle": "空闲",
+				"mention": "仅 @ 时回复",
 				"left": "已离开"
 			},
 			"willReply": "会回复这条",
 			"needs": "等你批准",
 			"approve": "{{name}} · 去私聊批准",
 			"mention": "点名",
-			"mentionName": "点名{{name}}",
 			"chat": "私聊",
 			"open": "打开",
 			"links": "链接",
@@ -599,7 +599,10 @@
 			"removeMin_one": "房间至少要有 {{count}} 个成员。",
 			"removeMin_other": "房间至少要有 {{count}} 个成员。",
 			"removeConfirm": "移出",
-			"removeFailed": "没能移出"
+			"removeFailed": "没能移出",
+			"autoReply": "自动回复",
+			"autoReplyName": "{{name}}自动回复",
+			"autoReplyFailed": "没能保存自动回复"
 		},
 		"open": "打开侧栏",
 		"collapse": "收起侧栏",
