@@ -7,7 +7,6 @@
  * 编辑框的关闭规则与保存基线同 MarkdownCollection 的 EntryDialog：打开之后文件在别处被改，保存一律冲突，
  * 只能「载入最新内容」后重做，不会静默覆盖。
  */
-
 import { useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -48,7 +47,6 @@ import {
 import { useAsync } from "../../../components/settings/useAsync";
 import { Badge, Callout } from "../../../components/ui/data";
 import { IdentityAvatar } from "../../../components/ui/IdentityAvatar";
-import { InfoTip } from "../../../components/ui/InfoTip";
 import { Icon } from "../../../components/ui/icons";
 import {
 	Button,
@@ -356,8 +354,6 @@ export default function SubagentsPage(): ReactNode {
 		props: {
 			title?: ReactNode;
 			description?: string;
-			/** 名字旁的说明（内置 agent） */
-			tip?: string;
 			actions?: ReactNode;
 			/** 名字缺失（不会加载）的条目不给启停与头像 */
 			inert?: boolean;
@@ -374,16 +370,7 @@ export default function SubagentsPage(): ReactNode {
 				leading={
 					<IdentityAvatar identity={face} of="agent" glyph={glyph} size={28} />
 				}
-				title={
-					props.title ?? (
-						<>
-							<span className="min-w-0 truncate">{name}</span>
-							{props.tip && (
-								<InfoTip label={t("ui.tipOf", { name })}>{props.tip}</InfoTip>
-							)}
-						</>
-					)
-				}
+				title={props.title ?? <span className="min-w-0 truncate">{name}</span>}
 				meta={
 					(props.description || override.length > 0) && (
 						<>
@@ -443,7 +430,7 @@ export default function SubagentsPage(): ReactNode {
 					<GroupList>
 						{bundled.map((a) =>
 							row(a.name, {
-								tip: bundledDescription(a.name, a.description),
+								description: bundledDescription(a.name, a.description),
 							}),
 						)}
 					</GroupList>

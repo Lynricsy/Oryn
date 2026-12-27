@@ -4938,12 +4938,12 @@
 			"bundledTitle": "内置 agent",
 			"bundledDescriptions": {
 				"task": "什么都能做，适合多步任务",
-				"sonic": "推理档位低，只做机械改动和收集数据",
-				"scout": "快速搜代码库，带回摘要",
+				"sonic": "只做机械改动和收集数据",
+				"scout": "快速搜代码，带回摘要",
 				"reviewer": "评审代码质量与安全",
-				"security-reviewer": "只读，查找仓库里的漏洞",
-				"seance": "读取历史会话及其嵌套记录，回答相关问题。",
-				"advisor": "旁听每个回合，随时插入建议"
+				"security-reviewer": "只读，找仓库里的漏洞",
+				"seance": "翻历史会话，回答问题",
+				"advisor": "旁听对话，随时给建议"
 			},
 			"customTitle": "自定义 agent",
 			"customHint": "要有名称和描述才会加载",

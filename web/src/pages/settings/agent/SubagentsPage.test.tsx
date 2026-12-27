@@ -139,12 +139,7 @@ describe("SubagentsPage", () => {
 		renderPage(<SubagentsPage />);
 		const row = (await screen.findByText("task")).closest("li");
 		if (!row) throw new Error("no task row");
-		const about = within(row).getByRole("button", { name: "「task」的说明" });
-		fireEvent.click(about);
-		expect(await screen.findByRole("tooltip")).toHaveTextContent(
-			"什么都能做，适合多步任务",
-		);
-		fireEvent.click(about);
+		expect(row).toHaveTextContent("什么都能做，适合多步任务");
 		expect(within(row).queryByRole("button", { name: "编辑 task" })).toBeNull();
 		expect(within(row).queryByRole("button", { name: "删除 task" })).toBeNull();
 		await waitFor(() =>

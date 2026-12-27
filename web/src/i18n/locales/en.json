@@ -4937,13 +4937,13 @@
 		"subagents": {
 			"bundledTitle": "Built-in agents",
 			"bundledDescriptions": {
-				"task": "Does anything; good for multi-step work",
-				"sonic": "Low reasoning; mechanical edits and data collection only",
-				"scout": "Searches the codebase fast and brings back a summary",
-				"reviewer": "Reviews code quality and security",
-				"security-reviewer": "Read-only; looks for vulnerabilities in the repository",
-				"seance": "Reads a past session and its nested transcripts to answer a question.",
-				"advisor": "Listens to every turn and adds advice"
+				"task": "Any multi-step work",
+				"sonic": "Mechanical edits, data",
+				"scout": "Fast code search",
+				"reviewer": "Reviews code changes",
+				"security-reviewer": "Read-only security audit",
+				"seance": "Answers from old sessions",
+				"advisor": "Advises on every turn"
 			},
 			"customTitle": "Custom agents",
 			"customHint": "Needs a name and a description to load",
