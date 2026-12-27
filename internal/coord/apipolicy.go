@@ -179,7 +179,7 @@ func buildAPIPolicy() map[string]opPolicy {
 
 	// projects
 	set("projects", opRead, none, "listProjects", "getProject", "getProjectRepo", "listProjectRepoRefs", "listProjectRepoCommits",
-		"getProjectRepoCommit", "getProjectRepoCommitAvatars", "getProjectRepoCommitDiff", "getProjectRepoTree", "listProjectRepoPaths", "getProjectRepoActivity", "getProjectRepoCounts", "getProjectRepoBlob", "listProjectSnapshots",
+		"getProjectRepoCommit", "getProjectRepoCommitAvatars", "getProjectRepoCommitDiff", "getProjectRepoTree", "listProjectRepoPaths", "getProjectRepoActivity", "getProjectRepoAnalysis", "getProjectRepoCounts", "listProjectRepoBranches", "listProjectRepoTags", "getProjectRepoReleaseNotes", "compareProjectRepo", "getProjectRepoBlob", "listProjectSnapshots",
 		"listProjectAgentConfigFiles", "getProjectAgentConfigFile", "listProjectSecrets", "listProjectTodos",
 		"listProjectLinks", "searchProjectFiles")
 	set("projects", opWrite, none, "createProject", "syncProjectRepo", "createProjectHostedRepo", "deleteProjectSnapshots",
@@ -251,6 +251,10 @@ func buildAPIPolicy() map[string]opPolicy {
 	set("assistant", opDeny, deny(denyNative(ToolItemAdd)), "createWorkItem")
 	set("assistant", opDeny, deny(denyNative(ToolItemUpdate)), "updateWorkItem")
 	set("assistant", opDeny, deny(denyNative(ToolItemUpdate+" with comment")), "commentWorkItem")
+	// 自己做的角色：助手能看；换旧版、删、恢复由主人在选头像的面板里做
+	set("assistant", opRead, none, "listCharacters", "getCharacter", "listCharacterVersions")
+	set("assistant", opDeny, deny("only the owner changes or deletes characters, in the avatar picker"),
+		"useCharacterVersion", "deleteCharacter", "restoreCharacter")
 	// M44：Bot 资源。助手只能读；建、归档、改身份、改备忘、删技能走它自己的工具（只作用于自己或自己建的 Bot），
 	// 取消归档只有主人能做
 	// getBotMain 同 getAssistantMain：可能建出主线，但那是幂等的「确保」，按读处理
@@ -560,7 +564,7 @@ func buildAPIPolicy() map[string]opPolicy {
 	set("desktop", opWrite, thread, "unbindThreadBrowserRelay")
 	set("desktop", opConfirm, thread, "bindThreadBrowserRelay")
 	// 内部接口：不是用户操作，不进文档
-	set("", opDeny, none, "getBlob", "getFavicon", "createWsTicket", "connectWs", "orbDesktopSocket", "browserRelaySocket", "sshHostTerminal", "connectPublicShareWs",
+	set("", opDeny, none, "getBlob", "getCharacterFile", "getFavicon", "createWsTicket", "connectWs", "orbDesktopSocket", "browserRelaySocket", "sshHostTerminal", "connectPublicShareWs",
 		"getPublicShare", "getPublicShareIdentity", "listPublicShareEntries", "getPublicShareBlob", "openPublicShareViewFrame",
 		"receiveGitHubWebhook", "receiveScheduleWebhook",
 		"finishGitHubOAuth", "finishMcpOAuth", "providerHello", "providerClaimJob", "providerCompleteJob", "providerBye", "providerClaimFs",

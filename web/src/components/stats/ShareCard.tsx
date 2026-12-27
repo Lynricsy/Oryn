@@ -7,6 +7,9 @@ import { MoreButton, ROW, StatsCard, Swatch } from "./StatsCard";
 
 const GRID = "grid grid-cols-[minmax(0,1fr)_60px_48px_36px] items-center gap-2";
 
+const HAS = "font-medium text-fg";
+const NONE = "text-muted";
+
 export interface ShareItem {
 	key: string;
 	name?: string;
@@ -18,6 +21,8 @@ export interface ShareItem {
 	value: number;
 	/** 中间两列：这一项的数、旁边那个参考数 */
 	cells: [string, string];
+	/** 算不出这一项的数：字写淡一些，占比写「–」 */
+	none?: boolean;
 }
 
 export function ShareCard({
@@ -27,6 +32,7 @@ export function ShareCard({
 	items,
 	top,
 	rest,
+	restNone,
 	big,
 	colorOf,
 	hot,
@@ -43,6 +49,8 @@ export function ShareCard({
 	top: number;
 	/** 其余各项合起来的两列 */
 	rest: [string, string];
+	/** 其余各项都算不出 */
+	restNone?: boolean;
 	/** 圆环旁的合计 */
 	big: string;
 	colorOf: (key: string) => string;
@@ -71,6 +79,8 @@ export function ShareCard({
 	const open = (key: string) =>
 		onOpen && key !== OTHER_KEY ? () => onOpen(key) : undefined;
 	const hotValue = parts.find((p) => p.key === hot)?.value;
+	const hotNone =
+		head.find((x) => x.key === hot)?.none ?? (hot === OTHER_KEY && restNone);
 	return (
 		<StatsCard
 			testId={testId}
@@ -82,7 +92,13 @@ export function ShareCard({
 				<Donut
 					parts={parts}
 					active={parts.some((p) => p.key === hot) ? hot : null}
-					center={hotValue === undefined ? "" : formatShare(hotValue, total)}
+					center={
+						hotNone
+							? "–"
+							: hotValue === undefined
+								? ""
+								: formatShare(hotValue, total)
+					}
 					onActive={onHot}
 					onOpen={(k) => open(k)?.()}
 				/>
@@ -130,12 +146,12 @@ export function ShareCard({
 									)}
 								</span>
 							</span>
-							<span className="text-right font-medium text-fg">
+							<span className={`text-right ${x.none ? NONE : HAS}`}>
 								{x.cells[0]}
 							</span>
 							<span className="text-right text-muted">{x.cells[1]}</span>
 							<span className="text-right text-muted">
-								{formatShare(x.value, total)}
+								{x.none ? "–" : formatShare(x.value, total)}
 							</span>
 						</Row>
 					);
@@ -148,10 +164,12 @@ export function ShareCard({
 								n: folded ? `${tail.length - 1}+` : tail.length,
 							})}
 						</span>
-						<span className="text-right font-medium text-fg">{rest[0]}</span>
+						<span className={`text-right ${restNone ? NONE : HAS}`}>
+							{rest[0]}
+						</span>
 						<span className="text-right text-muted">{rest[1]}</span>
 						<span className="text-right text-muted">
-							{formatShare(tailValue, total)}
+							{restNone ? "–" : formatShare(tailValue, total)}
 						</span>
 					</div>
 				)}

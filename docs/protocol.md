@@ -1690,7 +1690,7 @@ tag `settings` 的四个接口鉴权与 CSRF 同 `agent-identity`；身份接口
 - `UsageGroupBy`：`total | hour | day | week | month | hourOfDay | model | provider | thread | project | space | purpose`；`OrbGroupBy`：`type | day | week | month | project | orb`；`OutputGroupBy`：`day | week | month | project | space`。
 - `UsageStat{key, label?, start?, requests, requestErrors, inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, costUsd, subagentCostUsd?, avgTtftMs?, tokensPerSecond?, toolCalls, toolErrors, turns}`。`key`：时间桶标签（`2026-11-14T13:00` / `2026-11-14` / `2026-W46` / `2026-11`）、`<provider>/<model>`、线程 id（已删线程为空串）、项目 id（无项目为空串）、Space id（无为空串）、用途（对话回合为空串）、`total`、折叠项 `__other__`。`start` 仅时间桶。`subagentCostUsd` 已含在 `costUsd` 内。
 - `UsageSeriesPoint{key, start, total: UsageStat, groups: UsageStat[]}`（`groups` 只含非零分组，键与顶层 `groups` 一致）。
-- `UsageStats{groupBy, from, to, tz, total: UsageStat, groups, series?, previous?: {from, to, total, groups}, unpricedTokens?}`；按线程分组且 `models=true` 时 `UsageStat` 多一个 `models: string[]`。
+- `UsageStats{groupBy, from, to, tz, total: UsageStat, groups, series?, previous?: {from, to, total, groups}, unpricedTokens?, unpricedRequests?}`；按线程分组且 `models=true` 时 `UsageStat` 多一个 `models: string[]`。
 - `UsageChange{key, label?, current, previous}`；`UsageChanges{by, metric, current, previous, up: UsageChange[], down: UsageChange[], otherUp: {count, delta}, otherDown: {count, delta}}`。
 - `ToolStat{tool, calls, errors}`（`total.tool` 为空串）；`ToolSeriesPoint{key, start, calls, errors}`；`ToolStats{from, to, tz, total, tools, series?}`。
 - `OrbStat{key, label?, start?, type?, cpus?, memoryMB?, orbs, runningMs, frozenMs, stoppedMs, setupMs, spawns, snapshotSpawns, freezes, stops, wakes, failures}`：`setupMs` = 处于 `setting_up` / `resuming` 的时长（已含在 `runningMs` 内）；`snapshotSpawns` = 窗口内创建且 `snapshot_of` 非空的 orb 数。`groupBy=type` 带 `type / cpus / memoryMB`；`project` 的 `label` 为项目名；`orb` 的 `key` 为 orb id、`label` 为它第一个线程的标题、另带 `type / cpus / memoryMB`。
@@ -1726,7 +1726,7 @@ tag `settings` 的四个接口鉴权与 CSRF 同 `agent-identity`；身份接口
 - `compareFrom` / `compareTo` 另算一段：`previous.groups` 与顶层 `groups` 同键同序，落选的合进末尾的 `__other__`，所以各组之和总等于 `previous.total`。要看「谁变得最多」用 `changes`：它先取两段分组的并集再按变化量排，不受花费排名影响。
 - `tools=false` 时不统计工具调用与回合（都为 0，没有请求的分组也不出现），省去两张表的扫描；大账本上只要用量时用它。
 - `models=true`（仅 `groupBy=thread`）时各组多一个 `models`：这条线程在窗口内花费最多的至多 3 个模型。
-- `unpricedTokens`（仅 `groupBy=model`）是窗口内花费为 0 的模型的 token 数。
+- `unpricedTokens`（仅 `groupBy=model`）是窗口内花费为 0 的模型的 token 数；`unpricedRequests` 是其中连 token 也没有的模型里没报错的请求数（按张收费、接口又不返回价格的出图）。
 - `model` / `provider` 筛选生效或 `groupBy ∈ {model, provider, purpose}` 时 `toolCalls / toolErrors / turns` 为 0（工具与回合不归属到模型）；只有工具或回合、没有请求的分组也会出现。
 - `avgTtftMs = Σttft / 有 ttft 的请求数`，`tokensPerSecond = 有时长的请求的输出 tokens / (时长 / 1000)`；分母为 0 时省略。
 - 标签：线程取标题（已删为空）、项目取名称、Space 取名称。
@@ -1744,7 +1744,7 @@ tag `settings` 的四个接口鉴权与 CSRF 同 `agent-identity`；身份接口
 |请求|一行用量事实：带 `usage` 的 assistant 消息（`purpose = ''`），或一条 `model_usage` 条目（`purpose` 取其值，空则 `unknown`）|
 |回合|主会话文件里的一条 `role = user` 消息（含 steer 与自动化消息）|
 |请求错误|`stop_reason = 'error'`（`aborted` 不算）；工具错误 = `toolResult.isError`|
-|成本|omp 写进条目的 `usage.cost.total`（按目录标价的估算；无标价的模型为 0），**含子 agent**|
+|成本|omp 写进条目的 `usage.cost.total`（按目录标价的估算；无标价的模型为 0），**含子 agent**。`generate_image` 走 OpenAI 图片接口时接口不回金额，2026-12-28 起由控制面按官方标价补（`internal/imageprice`），没有核对过标价的型号仍为 0|
 |归属|活线程取其当前项目 / Space；已删线程取删除时的快照；fork 拷贝的历史只记在先入库的线程|
 |时间|事实时间 = 消息的 `timestamp`（`model_usage` 取条目时间）；缺失时取入库时间|
 |周|周一为一周之始，键为 ISO 周 `YYYY-Www`|
@@ -3794,6 +3794,11 @@ orynd 在 `<data_dir>/repos/<projectId>.git` 为每个有 `https://` 仓库地�
 |`GET /api/v1/projects/{id}/repo/refs`|`listProjectRepoRefs`|`kind`（`branch\|tag`，必填）、`cursor?`、`limit?`（1–200，缺省 50）|`ProjectRepoRefList{refs, nextCursor?}`|
 |`GET /api/v1/projects/{id}/repo/commits`|`listProjectRepoCommits`|`ref?`、`path?`、`cursor?`、`limit?`（1–100，缺省 30）、`firstParent?`、`merge?`、`q?`、`who?`、`stats?`|`ProjectRepoCommitList{ref, commit, commits, nextCursor?, total?}`|
 |`GET /api/v1/projects/{id}/repo/activity`|`getProjectRepoActivity`|`tz`（必填）、`ref?`、`who?`|`ProjectRepoActivity{ref, commit, days, people, statsPending}`|
+|`GET /api/v1/projects/{id}/repo/branches`|`listProjectRepoBranches`|`retry?`|`ProjectRepoBranchList{base, baseCommit, pulls, pullsIssue?, branches, truncated}`|
+|`GET /api/v1/projects/{id}/repo/tags`|`listProjectRepoTags`|—|`ProjectRepoTagList{base, baseCommit, latest?, unreleased?, tags, truncated}`|
+|`GET /api/v1/projects/{id}/repo/compare`|`compareProjectRepo`|`from?`、`to?`|`ProjectRepoComparison{from?, to, total, mainline, commits, files, additions, deletions, areas, statsPending, truncated}`|
+|`GET /api/v1/projects/{id}/repo/release-notes`|`getProjectRepoReleaseNotes`|`tag`（必填）、`retry?`|`ProjectRepoReleaseNotes{body?, url?, issue?}`|
+|`GET /api/v1/projects/{id}/repo/analysis`|`getProjectRepoAnalysis`|—|`ProjectRepoAnalysis{ref, commit, total, done, pending, truncated, files, commits}`|
 |`GET /api/v1/projects/{id}/repo/counts`|`getProjectRepoCounts`|—|`ProjectRepoCounts{commits, mainline, branches, tags}`|
 |`GET /api/v1/projects/{id}/repo/commits/{sha}`|`getProjectRepoCommit`|—|`ProjectRepoCommitDetail`|
 |`GET /api/v1/projects/{id}/repo/commits/{sha}/diff`|`getProjectRepoCommitDiff`|`path`、`oldPath?`|`GitFileDiff`|
@@ -3808,6 +3813,9 @@ orynd 在 `<data_dir>/repos/<projectId>.git` 为每个有 `https://` 仓库地�
 - **refs**：分支按最近提交时间、标签按创建时间倒序，默认分支排第一，至多列 10000 个；`cursor` 是十进制偏移。
 - **commits**：`cursor` 为 `<头提交 sha>:<偏移>`（`^[0-9a-f]{40}([0-9a-f]{24})?:[0-9]{1,7}$`），翻页沿用第一页的头提交，分支移动后后续页不变。`path` 过滤只看改动该路径的提交。每个提交带 `parents`、关联线程 `thread?: {id, title, source: push|sampled|pull}`，以及 `coAuthors?: [{name, email}]`（git 解析的 `Co-authored-by` trailer，折行展开；按出现顺序，去掉与作者同邮箱的和重复的，有邮箱按邮箱、否则按名字比较，不分大小写）。`total` 只在第一页（不带 `cursor`）给出：头提交可达（带 `path` 时只计改动过它的）的提交数，第一页已到底时就是本页条数，否则 `rev-list --count`，失败时省略。
 - **commits 的归属与大小**：线程依次取提交自己的记录、合并提交第二个父提交的记录、标题里 PR 编号（`(#7)` 或 `Merge pull request #7 from`）最早关联的线程。`role` 是 `committedAt` 那一刻该线程仍生效的模型来源记录（判定同 M9.6）。`stat` 相对第一个父提交、识别重命名，写进镜像目录的 `oryn-commit-stats`（每行 `sha 文件数 增 删 带进来的提交数 其中最早那个的标题`），只追加，读不懂的行重算。`q` / `who` 在最近 50000 个提交里筛。
+- **branches**：基线分支第一，其余按头提交时间，至多 500 个。`ahead` / `behind` 由一次读出的提交图数出来，和基线没有共同历史、或历史超过 20 万个提交时省略。`pull` 是从该分支开出的最近一个 PR：`pulls: live` 时来自 GitHub GraphQL（缓存 1 分钟，过期先回旧的、后台重查，有变化推送 `project_repo.changed`）；第一次打开 2.5 秒内没等到时为 `pending`，取到或失败后同样推送；GitHub 问不到（未连接身份、限流、8 秒超时）时为 `stored`，用更早查到的，没有时取 `github_pulls` 里同仓库的行，`checks` 只有 `state`（`pending` 同此），`pullsIssue{reason, at?}` 写原因与这些状态的收到时间，2 分钟后再问，`retry=true` 时马上再问；仓库不在 github.com 时为 `none`。
+- **tags / compare / release-notes**：标签至多 500 个，附注标签取它指向的提交。`prefix` 是版本号前面的名字，`prerelease` 指版本号后面还有内容（`+build` 不算）；`previous` 取同一 `prefix` 里更早的一个，正式版跳过预发布。`count` 与 `unreleased` 由一次读出的提交图数出来，历史超过 20 万个提交时省略。`compare` 的 `commits` 沿第一个父提交、至多 2000 条，带归属与 `stat`；缺的大小超过 60 个时在后台补，其间 `statsPending: true`；文件差异按两个提交缓存在内存里。发布说明先查 GitHub Release（缓存 5 分钟，草稿不算），没有或问不到时取附注标签的说明，只有一行且只重复版本号的不算；没问到时 `issue.reason` 写原因，2 分钟后再问，`retry=true` 时马上再问。
+- **analysis**：基线分支沿第一个父提交、至多最近 5000 次合入，每次带 `changes`（文件序号、增、删，三个一组；改名按现在的路径算）；`files` 是文件现在的行数，已经删掉的省略 `lines`。首次在后台算，其间 `pending: true` 且只给进度，算完推送 `project_repo.changed`；算过的追加在镜像目录的 `oryn-commit-files`，随镜像删除。
 - **activity**：主线按 `tz` 切天，日期取提交者时间；缺的改动大小不超过 60 个时当场算，更多的在后台补最近 5000 次合入，其间 `statsPending: true`、相应的天省略增删，补完推送 `project_repo.changed`。
 - **avatars**：`sha` 须为完整 40 位（否则 400）。仓库地址在 github.com 时以 `user` 身份查 GraphQL `repository.object(oid).authors`（git 作者 + `Co-authored-by`），只返回对上账号、头像为 https 的人，按邮箱去重（不分大小写）；仓库不在 github.com、没连接身份、GitHub 上没有这个提交或查询失败时回 `{avatars: []}`。按「项目 + 提交」在内存缓存：成功 24 小时，失败 10 分钟，至多 2000 条（满了整体清空）。前端 GitHub noreply 邮箱直接推出头像地址，只对其余邮箱才调用。
 - **commit / diff**：提交不存在回 404 `commit_not_found`。`files` 是相对第一个父提交（根提交相对空树 `4b825dc6…`）的 `--name-status -M` 与 `--numstat`，按路径排序、至多 2000 个（超出 `truncated`），`staged` 恒为 `none`；`additions` / `deletions` 只计非二进制文件；`body` 去掉 subject 行、≤ 64 KiB。diff 为 `-U3`、≤ 1 MiB（按行截断），二进制文件 `kind = binary`，规则同 orbd 的 `/git/diff`。
@@ -3839,6 +3847,7 @@ orynd 在 `<data_dir>/repos/<projectId>.git` 为每个有 `https://` 仓库地�
 |`repo_exists`|409|项目已有仓库地址或托管仓库时再 `createProjectHostedRepo`|
 |`project_archived`|409|已归档项目上 `createProjectHostedRepo`|
 |`repo_not_hosted`|409|非托管项目上 `putProjectWebhook`|
+|`repo_analysis_failed`|503|分析页第一次在后台算时出错（`getProjectRepoAnalysis`）；说一次，再请求就从断处接着算|
 |`no_repo`|409|项目没有仓库地址|
 |`repo_not_ready`|409|镜像不存在、克隆中或克隆失败|
 |`ref_not_found`、`commit_not_found`、`path_not_found`|404|分支 / 标签 / 提交、提交、路径不存在|
@@ -4916,8 +4925,25 @@ Bot 主线右栏时间线的每条是一个回合（以 user 消息或会话分�
 |`GET /api/v1/bots/{id}/skills`、`GET \| DELETE /api/v1/bots/{id}/skills/{name}`|`listSkillsOfBot` / `getSkillOfBot` / `deleteSkillOfBot`|read（只能读自己）/ read（只能读自己）/ deny（`write_skill` 带 `delete`）|形状与规则同 M41 的 `/assistant/skills*`。助手经 `oryn` 读时 `{id}` 必须是对话所属的 Bot，否则 `forbidden`、不发请求（D4 硬隔离）；主人的 REST 不受限|
 |`/api/v1/bots/{id}/computer*`|见下文「电脑绑定与共享电脑租约」|||
 
+#### 自己做的角色
+
+自带的 6 个写在网页里；自己做的存在角色库，id 匹配 `^chr_[0-9A-Z]{26}$`，所有 Bot 共用，`avatarCharacter` 两种都收。角色包的格式见 [design/character.md](design/character.md)。
+
+|端点|operationId|助手（`oryn`）|说明|
+|---|---|---|---|
+|`GET /api/v1/characters?deleted=`|`listCharacters`|read|`CharacterInfo[]`，按创建顺序；`deleted=true` 只列「最近删除」里的|
+|`GET /api/v1/characters/{id}`|`getCharacter`|read|`CharacterDetail{character, pack}`：现在用的那一版，图片字段已换成下面的取图地址|
+|`GET /api/v1/characters/{id}/versions`|`listCharacterVersions`|read|每一版，从新到旧|
+|`POST /api/v1/characters/{id}/versions/{version}/use`|`useCharacterVersion`|deny（主人在选头像的面板里换）|换到某一版；用着它的 Bot 一起换静态小头像|
+|`DELETE /api/v1/characters/{id}`、`POST /api/v1/characters/{id}/restore`|`deleteCharacter` / `restoreCharacter`|deny|删除保留 30 天，用着它的 Bot 换成默认头像；恢复时，之后没有另选头像的 Bot 重新用上|
+|`GET /api/v1/characters/{id}/files/{sha256}`|`getCharacterFile`|deny|包里的一张 png / webp，可长期缓存|
+
+- 不存在、版本不对、要换版的角色已删除 → 404 `not_found`；角色库未启用 → 501 `not_implemented`。
+- 换版、删除、恢复对每个受影响的 Bot 各推一次 `assistant.identity.changed`，客户端收到后让角色查询一起失效。
+- 存一版之前全部检查：格式版本、不认识的字段、必需的部件与位置、坐标范围；矢量只收白名单里的图形和属性，引用只能指向同一段里的 id；图片只收能完整解码的 png / webp，单张 1 MiB、每边 2048 像素，一版合计 4 MiB。
+
 - 公共错误：Bot 不存在 → 404 `not_found`；身份字段非法 → 400 `invalid_request`，persona 过长 → 413 `too_large`；Bot 服务未启用 → 501 `not_implemented`。
-- `Bot{id, shortId, isPrimary, createdBy, computerBinding, name?, title?, persona?, avatarIcon?, avatarImage?, avatarCharacter?, archivedAt?, createdAt}`：`avatarCharacter` 是会动的角色头像（id），与 `avatarIcon` 互斥；写入时给了它就忽略 `avatarImage`，服务端把后者换成这个角色的静态小头像（推送通知、iOS 原生页头用），不认识的 id → 400。身份字段是原始值，主 Bot 的名字、头像省略即跟随 agent 身份。`BotId` 匹配 `^bot_[0-9A-Za-z]{1,40}$`，主 Bot 为 `bot_primary`。
+- `Bot{id, shortId, isPrimary, createdBy, computerBinding, name?, title?, persona?, avatarIcon?, avatarImage?, avatarCharacter?, archivedAt?, createdAt}`：`avatarCharacter` 是会动的角色头像（id），与 `avatarIcon` 互斥；写入时给了它就忽略 `avatarImage`，服务端把后者换成这个角色的静态小头像（推送通知、iOS 原生页头用），不存在或已删除的 id → 400 `character_gone`。身份字段是原始值，主 Bot 的名字、头像省略即跟随 agent 身份。`BotId` 匹配 `^bot_[0-9A-Za-z]{1,40}$`，主 Bot 为 `bot_primary`。
 - `Thread.botId?`：助手对话（含主线）所属的 Bot，其它种类省略。`Thread.main` 的含义改为「某个 Bot 的主线」。
 - `CreateAssistantConversationRequest.botId?`：省略为主 Bot；不存在 → 404 `not_found`，已归档 → 400 `invalid_request`。备用对话只给主 Bot 预热，专职 Bot 的对话按需新建。
 - 旧单例路径保留，作主 Bot 的别名：`GET /assistant/main`（= 主 Bot 的 `getBotMain`）、`/assistant/main/notes`、`/assistant/skills*`、`/settings/assistant-identity`、`/assistant/computer*`。助手经 `oryn` 读 `listBotSkills` / `getBotSkill` 只限主 Bot 的对话，专职 Bot 调用 → `forbidden`（提示改用 `listSkillsOfBot` 带自己的 id）。

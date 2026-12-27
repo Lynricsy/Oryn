@@ -32,6 +32,8 @@ export const loadCommitsPage = () =>
 export const loadBranchesPage = () =>
 	import("../pages/projects/repo/BranchesPage");
 export const loadTagsPage = () => import("../pages/projects/repo/TagsPage");
+export const loadAnalysisPage = () =>
+	import("../pages/projects/repo/AnalysisPage");
 export const loadFilesPage = () => import("../pages/projects/repo/FilesPage");
 export const loadProjectSettingsPage = () =>
 	import("../pages/projects/settings/ProjectSettingsPage");
@@ -93,6 +95,8 @@ export function preloadRouteForPath(pathname: string): void {
 		fire("project-branches", loadBranchesPage);
 	else if (/^\/projects\/[^/]+\/tags(?:\/|$)/.test(pathname))
 		fire("project-tags", loadTagsPage);
+	else if (/^\/projects\/[^/]+\/analysis(?:\/|$)/.test(pathname))
+		fire("project-analysis", loadAnalysisPage);
 	else if (/^\/projects\/[^/]+\/files(?:\/|$)/.test(pathname))
 		fire("project-files", loadFilesPage);
 	else if (/^\/projects\/[^/]+\/settings(?:\/|$)/.test(pathname))
