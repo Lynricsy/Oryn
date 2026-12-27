@@ -1,7 +1,8 @@
 /**
  * 设置 → Bots → 某个 Bot：「能碰到什么」（M48，`GET bots/{id}/reach`），插在电脑卡之后，只读。
  * 顺序：电脑与工具（绑定、屏借用的 Profile、技能白名单、私有记忆、主线一段开始时的工具组，可折叠）→ 凭据（密钥写「能调用、
- * 拿不到值」，env 模式的另列；GitHub、SSH、联网、MCP）→ 守门人（档位、限额、规则条数）→ 两栏说明（代码强制 / 只写在提示词里）。
+ * 拿不到值」，env 模式的另列；GitHub、SSH、联网、MCP）→ 守门人（档位、限额、规则条数）→ 规则（强制执行 / 仅提示词约束），
+ * 规则里要主人知道后果的几条常驻，其余收进标题旁的说明图标。
  * 全局项标「所有 Bot 共用」并链到对应设置页；MCP 标「按 Bot 设定」（服务器与工具可按 Bot 限定，链到全局助手设置），逐台
  * 写这个 Bot 能用到的范围（部分工具、不给）；`warn[]` 里的放宽项用警示色就地显示在对应的行里。
  * 不含任何凭据值（服务端只给名字）。
@@ -12,11 +13,11 @@ import { Link } from "react-router";
 import { useBotReach } from "../../api/bot-queries";
 import type { Schemas } from "../../api/client";
 import { Badge } from "../../components/ui/data";
-import { Icon } from "../../components/ui/icons";
+import { InfoTip } from "../../components/ui/InfoTip";
+import { Icon, type IconName } from "../../components/ui/icons";
 import { Spinner } from "../../components/ui/primitives";
 import { LoadError, Skeleton } from "../../components/ui/QueryState";
 import { Group, GroupList, GroupRow } from "../../components/ui/workbench";
-import { PRIMARY_BOT_ID } from "../../lib/bots";
 
 type Reach = Schemas["BotReach"];
 type WarnKey = Schemas["BotReachWarnKey"];
@@ -182,63 +183,74 @@ function ToolGroups({ groups }: { groups: Reach["toolGroups"] }): ReactNode {
 									? t("botReach.tools.always")
 									: t("botReach.tools.onDemand")}
 							</Badge>
+							{g.note === "after_first_start" && (
+								<InfoTip
+									label={t("ui.tipOf", {
+										name: isGroupName(g.name)
+											? t(`botReach.tools.group.${g.name}`)
+											: g.name,
+									})}
+								>
+									{t("botReach.tools.afterFirstStart")}
+								</InfoTip>
+							)}
 						</span>
 						<span className="font-mono text-[12px] text-muted [overflow-wrap:anywhere]">
 							{g.tools.join(", ")}
 						</span>
-						{g.note === "after_first_start" && (
-							<span className="text-faint">
-								{t("botReach.tools.afterFirstStart")}
-							</span>
-						)}
 					</li>
 				))}
 			</ul>
-			<p className="mt-2 text-faint">{t("botReach.tools.hint")}</p>
 		</details>
 	);
 }
 
-/** 两栏说明的一栏。 */
-function RuleColumn({
-	title,
-	rules,
-	testId,
-}: {
-	title: string;
-	rules: readonly Rule[];
-	testId: string;
-}): ReactNode {
+/** 常驻显示的规则：哪些事一定会问主人、哪些事不过守门人。 */
+const SHOWN_RULES: Partial<Record<Rule["key"], true>> = {
+	confirm_ops: true,
+	computer_actions: true,
+};
+
+/** 几条规则：一行一条。 */
+function Rules({ rules }: { rules: readonly Rule[] }): ReactNode {
 	const { t } = useTranslation();
 	return (
-		<div
-			data-testid={testId}
-			className="glass-static flex min-w-0 flex-col gap-2 rounded-lg px-4 py-3.5"
-		>
-			<h5 className="m-0 font-semibold text-xs text-fg">{title}</h5>
-			<ul className="m-0 flex list-none flex-col gap-1.5 p-0">
-				{rules.map((r) => (
-					<li
-						key={r.key}
-						data-rule={r.key}
-						className="flex items-start gap-1.5 text-xs text-muted leading-normal"
-					>
-						<span
-							aria-hidden
-							className="mt-[7px] h-1 w-1 shrink-0 rounded-full bg-current"
-						/>
-						<span className="min-w-0 flex-1">
-							{t(`botReach.rule.${r.key}`)}
-							{!r.global && (
-								<span className="ml-1.5 inline-flex align-middle">
-									<Badge tone="accent">{t("botReach.thisBot")}</Badge>
-								</span>
-							)}
+		<ul className="m-0 flex list-none flex-col gap-1 p-0">
+			{rules.map((r) => (
+				<li key={r.key} data-rule={r.key}>
+					{t(`botReach.rule.${r.key}`)}
+					{!r.global && (
+						<span className="ml-1.5 inline-flex align-middle">
+							<Badge tone="accent">{t("botReach.thisBot")}</Badge>
 						</span>
-					</li>
-				))}
-			</ul>
-		</div>
+					)}
+				</li>
+			))}
+		</ul>
+	);
+}
+
+/** 一类规则一行：`SHOWN_RULES` 写在标题下，其余在说明图标里。 */
+function RuleRow({
+	icon,
+	title,
+	rules,
+}: {
+	icon: IconName;
+	title: string;
+	rules: readonly Rule[];
+}): ReactNode {
+	// 联网开关的范围写在「联网」那一行
+	const listed = rules.filter((r) => r.key !== "web_proxy");
+	const shown = listed.filter((r) => SHOWN_RULES[r.key]);
+	const rest = listed.filter((r) => !SHOWN_RULES[r.key]);
+	return (
+		<GroupRow
+			icon={icon}
+			title={title}
+			tip={rest.length > 0 && <Rules rules={rest} />}
+			meta={shown.length > 0 && <Rules rules={shown} />}
+		/>
 	);
 }
 
@@ -250,6 +262,7 @@ export function BotReachCard({ botId }: { botId: string }): ReactNode {
 	return (
 		<Group
 			title={t("botReach.title")}
+			tip={t("botReach.hint")}
 			meta={t("botReach.readOnly")}
 			action={q.isFetching && <Spinner />}
 		>
@@ -275,10 +288,6 @@ function ReachBody({ reach: r }: { reach: Reach }): ReactNode {
 	const gate = r.gate;
 	return (
 		<div data-testid="bot-reach" className="flex flex-col gap-3">
-			<p className="m-0 px-1.5 text-xs text-muted leading-normal">
-				{t("botReach.hint")}
-			</p>
-
 			<Section title={t("botReach.section.computer")}>
 				<GroupList>
 					<GroupRow
@@ -317,22 +326,21 @@ function ReachBody({ reach: r }: { reach: Reach }): ReactNode {
 					<GroupRow
 						icon="wrench"
 						title={t("botReach.tools.title")}
-						meta={<span>{t("botReach.tools.meta")}</span>}
-					>
-						<ToolGroups groups={r.toolGroups} />
-					</GroupRow>
+						tip={t("botReach.tools.hint")}
+						meta={<ToolGroups groups={r.toolGroups} />}
+					/>
 					<GroupRow
 						icon="sparkle"
-						title={t("botReach.skills.title")}
-						meta={
-							<span>
-								{t(
-									r.botId === PRIMARY_BOT_ID
-										? "botReach.skills.metaPrimary"
-										: "botReach.skills.meta",
-									{ count: r.skills.count },
-								)}
-							</span>
+						title={
+							<>
+								{t("botReach.skills.title")}
+								<span
+									data-testid="reach-skill-count"
+									className="font-normal text-faint text-xs tabular-nums"
+								>
+									{r.skills.count}
+								</span>
+							</>
 						}
 					/>
 					<GroupRow
@@ -413,6 +421,8 @@ function ReachBody({ reach: r }: { reach: Reach }): ReactNode {
 					<GroupRow
 						icon="terminal"
 						title={<GlobalTitle>{t("botReach.ssh.title")}</GlobalTitle>}
+						tip={noComputer ? undefined : t("botReach.ssh.tip")}
+						tipName={t("botReach.ssh.title")}
 						meta={
 							<span>
 								{noComputer
@@ -436,6 +446,8 @@ function ReachBody({ reach: r }: { reach: Reach }): ReactNode {
 					<GroupRow
 						icon="globe"
 						title={<GlobalTitle>{t("botReach.web.title")}</GlobalTitle>}
+						tip={noComputer ? undefined : t("botReach.rule.web_proxy")}
+						tipName={t("botReach.web.title")}
 						meta={
 							<span>
 								{r.web.access ? t("botReach.web.on") : t("botReach.web.off")}
@@ -488,16 +500,15 @@ function ReachBody({ reach: r }: { reach: Reach }): ReactNode {
 					<GroupRow
 						icon="gatekeeper"
 						title={<GlobalTitle>{t("botReach.gate.title")}</GlobalTitle>}
+						tip={t("botReach.gate.quota", {
+							quota: gate.quotaHourly,
+							total: gate.totalQuotaHourly,
+						})}
+						tipName={t("botReach.gate.title")}
 						meta={
 							<span className="flex min-w-0 flex-col gap-0.5">
 								<span className="text-fg">
 									{t(`botReach.gate.mode.${gate.mode}`)}
-								</span>
-								<span>
-									{t("botReach.gate.quota", {
-										quota: gate.quotaHourly,
-										total: gate.totalQuotaHourly,
-									})}
 								</span>
 								<span>{t("botReach.gate.rules", gate.ruleCounts)}</span>
 							</span>
@@ -528,18 +539,18 @@ function ReachBody({ reach: r }: { reach: Reach }): ReactNode {
 			</Section>
 
 			<Section title={t("botReach.section.rules")}>
-				<div className="grid gap-3 md:grid-cols-2">
-					<RuleColumn
-						testId="reach-enforced"
+				<GroupList>
+					<RuleRow
+						icon="lock"
 						title={t("botReach.enforced")}
 						rules={r.enforced}
 					/>
-					<RuleColumn
-						testId="reach-advisory"
+					<RuleRow
+						icon="note"
 						title={t("botReach.advisory")}
 						rules={r.advisory}
 					/>
-				</div>
+				</GroupList>
 			</Section>
 		</div>
 	);

@@ -277,7 +277,7 @@ const CASES: Case[] = [
 			await clickNew("新建 Bot");
 			await fill(/^名字|^名称/, "写手");
 		},
-		field: label(/^persona/i),
+		field: label(/^说话风格/),
 		save: "新建",
 		again: "保存",
 		second: /^PUT .*\/bots\/[^/]+\/identity$/,
