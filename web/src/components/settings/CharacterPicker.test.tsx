@@ -34,8 +34,11 @@ beforeEach(() => {
 			await new Promise((ok) => setTimeout(ok, 30));
 		if (failing) return Response.json({ code: "x" }, { status: 500 });
 		return (
-			library.handle(url.pathname, input.method, url.searchParams) ??
-			Response.json({ code: "not_found" }, { status: 404 })
+			library.handle(
+				url.pathname.replace("/api/v1/", ""),
+				input.method,
+				url.searchParams,
+			) ?? Response.json({ code: "not_found" }, { status: 404 })
 		);
 	});
 });

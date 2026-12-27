@@ -172,7 +172,7 @@ export class MockCharacters {
 	}
 
 	handle(p: string, m: string, query: URLSearchParams): Response | null {
-		if (p === "/api/v1/characters" && m === "GET")
+		if (p === "characters" && m === "GET")
 			return json({
 				characters: this.entries
 					.filter(
@@ -181,7 +181,7 @@ export class MockCharacters {
 					)
 					.map((e) => this.info(e)),
 			});
-		const hit = /^\/api\/v1\/characters\/([^/]+)(?:\/(.+))?$/.exec(p);
+		const hit = /^characters\/([^/]+)(?:\/(.+))?$/.exec(p);
 		if (!hit) return null;
 		const e = this.entries.find((x) => x.id === hit[1]);
 		const now = Date.now();
