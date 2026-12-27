@@ -17,6 +17,7 @@ import { useTranslation } from "react-i18next";
 import type { Entry } from "../../api/client";
 import { useOwnerQuestions } from "../../api/owner-question-queries";
 import i18n from "../../i18n";
+import { levelOf } from "../../lib/approval-level";
 import {
 	askFormTitle,
 	parseAskHtml,
@@ -25,6 +26,7 @@ import {
 import { useSharedClock } from "../../lib/clock";
 import { isSkillPromptCustomMessage } from "../../lib/custom-messages";
 import { elapsedSince } from "../../lib/server-clock";
+import { parseToolApproval } from "../../lib/tool-approval";
 import type { ExtensionUiRequest } from "../../omp/types";
 import { realtime } from "../../realtime/socket";
 import { useThread } from "../../state/stores";
@@ -397,10 +399,15 @@ function Asked({
 
 function Waiting({ threadId }: { threadId: string }): ReactNode {
 	const { t } = useTranslation();
-	const req = useThread(threadId, (s) => dockPendingUi(s)[0]);
-	const asked = useOwnerQuestions().find((q) => q.threadId === threadId);
+	const reqs = useThread(threadId, dockPendingUi);
+	const questions = useOwnerQuestions().filter((q) => q.threadId === threadId);
 	const plan = useThread(threadId, (s) => s.planProposal !== null);
-	const resize = useOrbOf(threadId)?.resize;
+	const asking = useOrbOf(threadId)?.resize;
+	const resize = asking?.state === "pending" ? asking : undefined;
+	const high = reqs.find((r) => levelOf(r, parseToolApproval(r)) === "high");
+	const req = high ?? reqs[0];
+	const count =
+		reqs.length + questions.length + (plan ? 1 : 0) + (resize ? 1 : 0);
 	const since = useThread(threadId, (s) =>
 		s.thread?.state === "awaiting_input" ? s.thread.stateChangedAt : undefined,
 	);
@@ -409,14 +416,20 @@ function Waiting({ threadId }: { threadId: string }): ReactNode {
 			{since !== undefined && (
 				<Clock since={Date.now() - elapsedSince(since, Date.now())} />
 			)}
+			{count > 1 && (
+				<span className="shrink-0 font-medium text-accent-ink">
+					{t("statusLine.waitingCount", { count })}
+				</span>
+			)}
+			{/* 几件一起等时写高风险的那件 */}
 			<span className="min-w-0 truncate text-fg">
-				{plan ? (
+				{plan && !high ? (
 					t("dockPill.plan")
 				) : req ? (
 					<Asked threadId={threadId} req={req} />
 				) : (
-					(asked?.question ??
-					(resize?.state === "pending"
+					(questions[0]?.question ??
+					(resize
 						? t("orbResize.title", { type: resize.toType })
 						: t("statusLine.waiting")))
 				)}

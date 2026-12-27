@@ -21472,14 +21472,23 @@ type ProjectRepoCommitDetail struct {
 	Deletions int `json:"deletions"`
 
 	// Files 按路径排序；合并提交相对第一个父提交，根提交相对空树；`staged` 恒为 `none`
-	Files    []GitFileChange `json:"files"`
-	Parents  []string        `json:"parents"`
-	Sha      string          `json:"sha"`
-	ShortSha string          `json:"shortSha"`
-	Subject  string          `json:"subject"`
+	Files   []GitFileChange `json:"files"`
+	Parents []string        `json:"parents"`
+
+	// Role 提交是谁做的：派线程时指定了 agent 的是那个 agent；没有指定时是提交那一刻线程正在用的 role（线程转录里的模型来源记录），手动选的模型不算。
+	Role     *ProjectRepoRole `json:"role,omitempty"`
+	Sha      string           `json:"sha"`
+	ShortSha string           `json:"shortSha"`
+
+	// Stat 相对第一个父提交的改动大小（二进制文件只计文件数）
+	Stat    *ProjectRepoCommitStat `json:"stat,omitempty"`
+	Subject string                 `json:"subject"`
 
 	// Thread 提交关联的线程
 	Thread *ProjectRepoThreadLink `json:"thread,omitempty"`
+
+	// Title GitHub 合并提交（`Merge pull request #1 from …`）正文里的 PR 标题
+	Title *string `json:"title,omitempty"`
 
 	// Truncated 改动文件超过 2000 个，只列出前 2000 个
 	Truncated bool `json:"truncated"`
@@ -29170,6 +29179,9 @@ type GetProjectRepoCommitDiffParams struct {
 
 	// OldPath 重命名 / 复制前的路径（`GitFileChange.oldPath`）
 	OldPath *GitDiffOldPathQuery `form:"oldPath,omitempty" json:"oldPath,omitempty"`
+
+	// Context unified diff 每处改动前后各保留的上下文行数（`git diff -U<n>`）；0 表示只显示改动行
+	Context *GitDiffContextQuery `form:"context,omitempty" json:"context,omitempty"`
 }
 
 // CompareProjectRepoParams defines parameters for CompareProjectRepo.
@@ -53527,6 +53539,19 @@ func (siw *ServerInterfaceWrapper) GetProjectRepoCommitDiff(w http.ResponseWrite
 			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "oldPath"})
 		} else {
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "oldPath", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "context" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "context", r.URL.Query(), &params.Context, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "context"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "context", Err: err})
 		}
 		return
 	}

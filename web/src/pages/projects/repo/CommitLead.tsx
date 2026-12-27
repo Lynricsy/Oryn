@@ -66,6 +66,24 @@ export function commitHeading(
 	};
 }
 
+const TRAILER_RE = /^(?:Co-authored-by|Signed-off-by|Reviewed-by): *(.+)$/i;
+
+/** 说明末尾的署名行单独拿出来，正文中间的不动。 */
+export function splitTrailers(body: string): {
+	text: string;
+	people: string[];
+} {
+	const lines = body.trimEnd().split("\n");
+	const people: string[] = [];
+	for (let at = lines.at(-1); at !== undefined; at = lines.at(-1)) {
+		const who = TRAILER_RE.exec(at)?.[1];
+		if (who) people.unshift(who);
+		else if (at.trim() !== "") break;
+		lines.pop();
+	}
+	return { text: lines.join("\n"), people };
+}
+
 /** 是谁做的，归到一起用的键；与服务端 `personKey` 相同。 */
 export const personKey = (
 	c: Pick<LeadCommit, "role" | "authorEmail" | "authorName">,

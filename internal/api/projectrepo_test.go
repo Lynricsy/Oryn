@@ -255,9 +255,10 @@ func TestProjectRepoReadAPI(t *testing.T) {
 		status int
 		code   string
 	}{
-		base + "/tree?ref=-x":                        {400, "invalid_request"},
-		base + "/tree?path=../a":                     {400, "invalid_request"},
-		base + "/commits/zz":                         {400, "invalid_request"},
+		base + "/tree?ref=-x":    {400, "invalid_request"},
+		base + "/tree?path=../a": {400, "invalid_request"},
+		base + "/commits/zz":     {400, "invalid_request"},
+		base + "/commits/" + strings.Repeat("e", 40) + "/diff?path=a&context=201": {400, "invalid_request"},
 		base + "/refs?kind=bogus":                    {400, "invalid_request"},
 		base + "/tree?ref=nope":                      {404, "ref_not_found"},
 		base + "/tree?path=nope":                     {404, "path_not_found"},
