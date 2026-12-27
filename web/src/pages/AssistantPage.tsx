@@ -48,6 +48,7 @@ import { useComputerView } from "../components/assistant/computer-view";
 import { useConversationActions } from "../components/assistant/conversation-actions";
 import { NotFoundPage } from "../components/layout/NotFoundPage";
 import { PageHeader } from "../components/layout/PageHeader";
+import { useBeside } from "../components/rail/beside";
 import { RailToggle, TOGGLE_FLAT } from "../components/rail/RailToggle";
 import { useRailFocus } from "../components/rail/use-rail-focus";
 import { CoordinatorHeader } from "../components/thread/CoordinatorHeader";
@@ -383,8 +384,24 @@ function RailLayout({
 		threadId,
 		tab: "chat",
 	});
-	const tab = picked.threadId === threadId ? picked.tab : "chat";
-	const setTab = (next: MainTab) => setPicked({ threadId, tab: next });
+	// 从对话里点开的线程：右侧栏收着也先露出来，窄屏盖住对话；关掉即恢复原样
+	const besideId = useBeside(threadId);
+	const { closeBeside } = uiStore.getState();
+	const tab: MainTab =
+		besideId !== null
+			? "side"
+			: picked.threadId === threadId
+				? picked.tab
+				: "chat";
+	const setTab = (next: MainTab) => {
+		closeBeside();
+		setPicked({ threadId, tab: next });
+	};
+	const column = sideOpen || besideId !== null;
+	const setColumn = (open: boolean) => {
+		closeBeside();
+		uiStore.getState().setBotSide(open);
+	};
 	const showChat = () => {
 		if (bp !== "expanded" && !segments) setTab("chat");
 	};
@@ -398,8 +415,8 @@ function RailLayout({
 		? null
 		: bp === "expanded"
 			? {
-					open: sideOpen,
-					toggle: () => uiStore.getState().setBotSide(!sideOpen),
+					open: column,
+					toggle: () => setColumn(!column),
 					waiting,
 				}
 			: {
@@ -411,16 +428,17 @@ function RailLayout({
 	// 双段：左段聊天，右段隔着铰链常驻右侧栏；expanded：右侧栏是右列，收起时聊天成为最右侧纸面；窄屏：右侧栏是盖住聊天的一页
 	const tabbed = !segments && bp !== "expanded";
 	const away = tabbed && tab === "side";
-	const sideShown = segments !== null || (tabbed ? away : sideOpen);
+	const sideShown = segments !== null || (tabbed ? away : column);
 	useRailFocus(sideShown, chatRef, sideRef);
 	// 能拖宽的右列（expanded 单段）
-	const column = !segments && !tabbed;
+	const wide = !segments && !tabbed;
 	const [computer, setComputer] = useComputerView({
 		botId,
 		beside: !tabbed,
 		onOpen: () => {
 			if (tabbed) setTab("side");
-			else if (column) uiStore.getState().setBotSide(true);
+			else if (wide) setColumn(true);
+			else closeBeside();
 		},
 	});
 	// 收起右侧栏时电脑一起关掉，不在看不见的地方连着
@@ -438,7 +456,7 @@ function RailLayout({
 		<HeroSideContext.Provider value={heroSide}>
 			<div
 				data-testid="assistant-page"
-				className={`relative flex h-full min-w-0 flex-1 ${column ? "@container" : ""}`}
+				className={`relative flex h-full min-w-0 flex-1 ${wide ? "@container" : ""}`}
 			>
 				{/* 切到右侧栏时聊天不用 display:none（虚拟列表会把在屏行测成 0），叠在原处、透明且 inert（同 Space 页） */}
 				<div
@@ -452,7 +470,7 @@ function RailLayout({
 						{screen(
 							tabbed
 								? { hidden: away }
-								: { edgeRight: !segments && !sideOpen, hidden: cover },
+								: { edgeRight: !segments && !column, hidden: cover },
 						)}
 					</NativeHeaderContext.Provider>
 					{/* 第一次对话的空状态叠在聊天区上，让出头像页头 */}
@@ -474,7 +492,7 @@ function RailLayout({
 								? undefined
 								: segments
 									? { marginLeft: segments.gap, flex: 1 }
-									: column
+									: wide
 										? ({
 												"--pw": `${sideWidth}px`,
 												"--pw-eff": PANEL_W,
@@ -482,7 +500,7 @@ function RailLayout({
 										: undefined
 						}
 					>
-						{column && !cover && (
+						{wide && !cover && (
 							<PanelResizer
 								width={sideWidth}
 								min={SIDE_MIN_WIDTH}
@@ -490,8 +508,8 @@ function RailLayout({
 							/>
 						)}
 						<Sheet
-							inset={column}
-							className={`h-full overflow-hidden ${column && !cover ? DC_SHEET_RIGHT : ""}`}
+							inset={wide}
+							className={`h-full overflow-hidden ${wide && !cover ? DC_SHEET_RIGHT : ""}`}
 						>
 							<div
 								className="h-full"
@@ -531,11 +549,7 @@ function RailLayout({
 												?.focus(),
 										);
 									}}
-									onClose={
-										column
-											? () => uiStore.getState().setBotSide(false)
-											: undefined
-									}
+									onClose={wide ? () => setColumn(false) : undefined}
 								/>
 							</div>
 						</Sheet>
@@ -603,6 +617,7 @@ function AssistantThread({ threadId }: { threadId: string }): ReactNode {
 	const screen = (opts: { edgeRight?: boolean; hidden?: boolean }) => (
 		<ConversationThreadContext.Provider value={threadId}>
 			<ThreadScreen
+				beside
 				threadId={threadId}
 				variant="coordinator"
 				disabled={unavailable}

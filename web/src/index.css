@@ -2846,6 +2846,13 @@ main.pt-safe[data-safe-bleed] {
 .live-row[data-state="idle"] {
 	color: var(--text-muted);
 }
+/* 正在旁边打开着 */
+.live-row[data-opened] {
+	background: color-mix(in oklab, var(--accent-soft) 70%, var(--panel));
+	box-shadow: inset 0 0 0 1px
+		color-mix(in oklab, var(--accent) 45%, transparent);
+	color: var(--text);
+}
 .live-st {
 	display: grid;
 	flex: none;

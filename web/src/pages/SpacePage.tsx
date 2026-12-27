@@ -12,6 +12,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import {
 	type CSSProperties,
 	type ReactNode,
+	useCallback,
 	useEffect,
 	useLayoutEffect,
 	useMemo,
@@ -35,6 +36,7 @@ import {
 import { RailPageHead } from "../components/rail/RailPageHead";
 import { RailToggle, TOGGLE_FLAT } from "../components/rail/RailToggle";
 import "../components/rail/rail.css";
+import { useBeside } from "../components/rail/beside";
 import { useRailFocus } from "../components/rail/use-rail-focus";
 import { SpaceDialog } from "../components/space/SpaceDialog";
 import { SpaceRail } from "../components/space/SpaceRail";
@@ -401,27 +403,39 @@ function SpaceView({
 	const compact = bp === "compact";
 	const sideOpen = useUi((x) => x.spaceSideOpen);
 	const sideWidth = useUi((x) => x.spaceSideWidth);
-	const side = usePresence(expanded && sideOpen, PANEL_ANIM_MS);
 	const space = useSpace(spaceId);
-	const [tab, setTab] = useState<SpaceTab>("chat");
+	// 从对话里点开的线程：右列收着也先展开，窄屏盖住对话；关掉即恢复原样
+	const besideId = useBeside(space.data?.threadId ?? "");
+	const column = sideOpen || besideId !== null;
+	const side = usePresence(expanded && column, PANEL_ANIM_MS);
+	const [picked, setPicked] = useState<SpaceTab>("chat");
+	const tab: SpaceTab = besideId === null ? picked : "threads";
+	const setTab = useCallback((next: SpaceTab) => {
+		uiStore.getState().closeBeside();
+		setPicked(next);
+	}, []);
 	const chatKey = useChatKey();
 	const native = useNativePage();
 	const waiting = useSpaceWaiting(spaceId);
 	const navigate = useNavigate();
 	const chatRef = useRef<HTMLDivElement>(null);
 	const sideRef = useRef<HTMLElement>(null);
-	useRailFocus(expanded ? sideOpen : tab !== "chat", chatRef, sideRef);
+	useRailFocus(expanded ? column : tab !== "chat", chatRef, sideRef);
 	// 手机上「线程」是盖住对话的一页：返回手势先回到对话
-	useBackGuard(compact && tab !== "chat", () => setTab("chat"));
+	// 从对话点开的线程由侧栏那一层自己拦；原生页头下它不盖整页，才由这里拦
+	useBackGuard(
+		compact && (picked !== "chat" || (native && besideId !== null)),
+		() => setTab("chat"),
+	);
 	useProgressRefresh(spaceId);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 换 Space 时回到聊天标签
-	useLayoutEffect(() => setTab("chat"), [spaceId]);
+	useLayoutEffect(() => setPicked("chat"), [spaceId]);
 	useLayoutEffect(() => {
-		if (chatKey) setTab("chat");
+		if (chatKey) setPicked("chat");
 	}, [chatKey]);
 	// 「线程」一侧首次露出后保持挂载，收起只用 hidden：换布局时里面写到一半的内容不丢
 	const [sideMounted, setSideMounted] = useState(false);
-	if (!sideMounted && (expanded ? sideOpen : tab !== "chat"))
+	if (!sideMounted && (expanded ? column : tab !== "chat"))
 		setSideMounted(true);
 	// 提问卡在对话输入框上方：露出对话，翻到还没答的那张并展开（`?question=`，与通知点进来是同一条路）
 	const onAnswer = () => {
@@ -443,13 +457,13 @@ function SpaceView({
 							view={
 								compact ? { onThreads: () => setTab("threads") } : undefined
 							}
-							sideOpen={expanded ? sideOpen : undefined}
+							sideOpen={expanded ? column : undefined}
 							waiting={waits}
 							onEdit={() => onEdit(s)}
 						/>
 					)
 				: undefined,
-		[s, onEdit, compact, expanded, sideOpen, waits],
+		[s, onEdit, compact, expanded, column, waits, setTab],
 	);
 	if (!s || !header) {
 		if (space.isPending)
@@ -501,8 +515,9 @@ function SpaceView({
 							header={header}
 							headerVeil={compact ? COMPACT_HEADER_VEIL : undefined}
 							subheader={bp === "medium" ? tabs : undefined}
-							edgeRight={expanded ? !sideOpen : undefined}
+							edgeRight={expanded ? !column : undefined}
 							hidden={away}
+							beside
 						/>
 					</ConversationThreadContext.Provider>
 				</NativeHeaderContext.Provider>
@@ -514,7 +529,7 @@ function SpaceView({
 					aria-label={expanded ? t("nav.infoPanel") : undefined}
 					hidden={!sideShown}
 					data-rail-cover={compact && !native ? "" : undefined}
-					inert={expanded && !sideOpen}
+					inert={expanded && !column}
 					// 与线程页的面板列同一套开合与列宽；收起后只是 hidden，写到一半的内容不丢
 					className={`h-full min-w-0 ${
 						!expanded
@@ -594,7 +609,10 @@ function SpaceView({
 								wide={bp === "medium"}
 								onClose={
 									expanded
-										? () => uiStore.getState().setSpaceSide(false)
+										? () => {
+												uiStore.getState().closeBeside();
+												uiStore.getState().setSpaceSide(false);
+											}
 										: undefined
 								}
 								onAnswer={onAnswer}

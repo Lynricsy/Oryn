@@ -14,6 +14,7 @@ import { motionAllowed } from "../../lib/motion";
 import { parseTitleCard } from "../../lib/title";
 import { openShellDialog } from "../../state/shell-dialog";
 import { useIndex } from "../../state/stores";
+import { useUi } from "../../state/ui";
 import { Icon } from "../ui/icons";
 import { ThreadStateIcon } from "../ui/primitives";
 import type { BubbleLive } from "./bubble-rows";
@@ -31,6 +32,7 @@ const HEAD =
 
 export function LiveCard({ row }: { row: BubbleLive }): ReactNode {
 	const { t, i18n } = useTranslation();
+	const opened = useUi((s) => s.beside?.id);
 	const threads = useIndex(
 		useShallow((s) => row.threads.map((id) => s.threads[id])),
 	).filter((th) => th !== undefined && !th.archivedAt);
@@ -87,6 +89,7 @@ export function LiveCard({ row }: { row: BubbleLive }): ReactNode {
 											to={`/t/${th.id}`}
 											data-live-thread={th.id}
 											data-state={th.state}
+											data-opened={opened === th.id ? "" : undefined}
 											className={ROW}
 										>
 											<span className="live-st">

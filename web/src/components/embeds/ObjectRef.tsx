@@ -25,6 +25,7 @@ import {
 import { parseTitleCard } from "../../lib/title";
 import type { TokenCategory, TokenKind } from "../../lib/token-style";
 import { useIndex } from "../../state/stores";
+import { useUi } from "../../state/ui";
 import { ArtifactCard } from "../artifacts/ArtifactCard";
 import { ThreadChip } from "../transcript/ActivityLine";
 import type { IconName } from "../ui/icons";
@@ -216,9 +217,11 @@ function ThreadRefCard({
 		t("thread.untitled");
 	const state = (thread?.state ?? r.state) as ThreadState | undefined;
 	const glyph = parseTitleCard(thread?.title || r.title || "").icon;
+	const opened = useUi((s) => s.beside?.id === id);
 	return (
 		<RefCard
 			marker="oryn-thread"
+			opened={opened}
 			g={glyph ? { glyph } : { icon: LOOK.thread.icon }}
 			title={title}
 			detail={r.detail}

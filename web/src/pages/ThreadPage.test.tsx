@@ -262,6 +262,51 @@ afterEach(() => {
 	resetThreadStores();
 });
 
+describe("旁边打开线程", () => {
+	const OTHER = "T-0193a1b2-0000-7000-8000-0000000000ee";
+	const open = () => act(() => uiStore.getState().openBeside(ID, OTHER));
+	const back = () => act(() => uiStore.getState().closeBeside());
+	afterEach(back);
+
+	it("宽屏：右栏本来收着也展开，对话照常用；关掉后又收着", async () => {
+		uiStore.setState({ panelOpen: false });
+		renderPage(1440);
+		expect(screen.queryByTestId("right-panel")).toBeNull();
+		open();
+		expect(screen.getByTestId("right-panel")).toBeInTheDocument();
+		expect(pane()).not.toHaveAttribute("inert");
+		back();
+		await waitFor(() => expect(screen.queryByTestId("right-panel")).toBeNull());
+	});
+
+	it("宽屏：右栏最大化时让出对话，关掉后还是最大化", () => {
+		uiStore.setState({ panelTab: "changes", panelMax: true });
+		renderPage(1440);
+		expect(pane()).toHaveAttribute("inert");
+		open();
+		expect(pane()).not.toHaveAttribute("inert");
+		back();
+		expect(pane()).toHaveAttribute("inert");
+	});
+
+	it("手机：盖住整页，关掉回到对话而不是面板", () => {
+		renderPage(390);
+		open();
+		expect(screen.getByTestId("right-panel")).toBeInTheDocument();
+		expect(pane()).toHaveAttribute("inert");
+		back();
+		expect(screen.queryByTestId("right-panel")).toBeNull();
+		expect(pane()).not.toHaveAttribute("inert");
+	});
+
+	it("换到别的线程时关掉", async () => {
+		renderPage(1440);
+		open();
+		act(() => void navigateTo(`/t/${OTHER}`));
+		await waitFor(() => expect(uiStore.getState().beside).toBeNull());
+	});
+});
+
 describe("线程动作", () => {
 	const thread: Thread = {
 		id: ID,

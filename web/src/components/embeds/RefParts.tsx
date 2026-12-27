@@ -130,6 +130,7 @@ export function RefCard({
 	aside,
 	actions,
 	unavailable = false,
+	opened = false,
 	marker,
 }: {
 	g: RefGlyph;
@@ -143,6 +144,8 @@ export function RefCard({
 	aside?: ReactNode;
 	actions?: ReactNode;
 	unavailable?: boolean;
+	/** 正在旁边打开着 */
+	opened?: boolean;
 	marker?: string;
 }): ReactNode {
 	const body = (
@@ -171,9 +174,10 @@ export function RefCard({
 			<Link
 				data-embed-ref={marker}
 				data-lightbox-skip=""
+				data-opened={opened ? "" : undefined}
 				to={to}
 				title={hint}
-				className={`${CARD} transition-colors duration-150 hover:border-border-strong hover:bg-hover focus-visible:outline-2 focus-visible:outline-[var(--ring)] focus-visible:outline-offset-2`}
+				className={`${CARD} transition-colors duration-150 hover:border-border-strong hover:bg-hover focus-visible:outline-2 focus-visible:outline-[var(--ring)] focus-visible:outline-offset-2 data-opened:border-accent/55 data-opened:bg-accent-soft/60`}
 			>
 				{body}
 			</Link>

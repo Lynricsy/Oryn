@@ -34,8 +34,10 @@ import { useIntentKey } from "../../lib/intent";
 import { RECAP_ANCHOR } from "../../lib/recap";
 import { useKeptDraft } from "../../state/kept-drafts";
 import { useIndex, useThread } from "../../state/stores";
+import { uiStore } from "../../state/ui";
 import { SuggestionDialog } from "../attention/SuggestionList";
 import { useNow } from "../layout/pane-parts";
+import { useBeside } from "../rail/beside";
 import { RailLoadError, railStateOf } from "../rail/parts";
 import { Rail } from "../rail/Rail";
 import { RailStage, type StageCrew } from "../rail/RailStage";
@@ -231,6 +233,9 @@ export function BotRail({
 		attention.isPending && !attention.error
 			? { mood: "idle", text: headline ?? "" }
 			: known;
+	// 从左边对话里点开的线程，盖在最上面
+	const besideId = useBeside(threadId);
+	const { closeBeside } = uiStore.getState();
 	const openThread = (id: string) => setLayer({ kind: "thread", id });
 	const paused = (reminders.data?.schedules ?? []).filter(
 		(s) => !s.enabled,
@@ -414,7 +419,15 @@ export function BotRail({
 				onClose={onClose}
 				chrome={chrome}
 				layer={
-					computer ? (
+					besideId !== null ? (
+						<WorkerLayer
+							key={besideId}
+							threadId={besideId}
+							// 窄屏上返回就是对话
+							back={compact ? t("rail.back") : name}
+							onBack={closeBeside}
+						/>
+					) : computer ? (
 						<Suspense fallback={<div className="rail-layer" />}>
 							<ComputerLayer
 								botId={botId}
@@ -439,7 +452,13 @@ export function BotRail({
 						/>
 					) : null
 				}
-				onLayerClose={() => (computer ? onComputer(null) : setLayer(null))}
+				onLayerClose={() =>
+					besideId !== null
+						? closeBeside()
+						: computer
+							? onComputer(null)
+							: setLayer(null)
+				}
 				onExit={compact && shown ? onChat : undefined}
 			>
 				{heroMenu.error ? (
