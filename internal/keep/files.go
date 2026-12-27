@@ -204,6 +204,11 @@ func (s *Service) syncFiles(ctx context.Context, threadID string) error {
 		return err
 	}
 	orbID := *th.OrbID
+	if o, err := s.st.Reader().GetOrb(ctx, orbID); err != nil {
+		return err
+	} else if o.CheckOnly {
+		return nil // 一次性的检查环境：查完就删，原文里还可能有密钥
+	}
 	hd := http.Header{}
 	s.tagMu.Lock()
 	if t := s.tags[threadID]; t.orbID == orbID {

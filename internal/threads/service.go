@@ -26,6 +26,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/billing"
 	"github.com/Lynricsy/Oryn/internal/orbs"
+	"github.com/Lynricsy/Oryn/internal/redact"
 	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/transcript"
@@ -159,6 +160,8 @@ type Service struct {
 	sessionFiles SessionFiles
 	// links 解析建线程时的关联仓库挂载（M53，SetLinks；nil = 新线程不挂关联仓库）。
 	links LinkResolver
+	// veil 遮检查对话里的密钥，见 veil.go。
+	veil veil
 	// profiles 是浏览器 Profile 服务（M8；nil = 不支持）。
 	profiles Profiles
 	// handOver 在热换改绑时移交 Profile 与桌面出口（M37，SetHandOver；nil = 改绑只执行线程事务）。
@@ -463,6 +466,8 @@ type thread struct {
 	agentRole          string
 	appendSystemPrompt string
 	allowedTools       []string
+	// veiled 是检查对话遮密钥用的实时流状态（veil.go，创建后不变）；普通线程为 nil。
+	veiled *redact.Frames
 
 	mu sync.Mutex
 	// hidden 为真表示尚未被认领的备用助手对话或隐藏研究员对话（threads.hidden；ClaimSpare 认领后置假）。
@@ -771,8 +776,15 @@ func (s *Service) get(ctx context.Context, id string) (*thread, error) {
 	if err != nil {
 		return nil, err
 	}
+	check, err := s.isCheck(ctx, row)
+	if err != nil {
+		return nil, err
+	}
 	startup, held := s.pendingStartup(ctx, row)
 	t = newThread(row)
+	if check {
+		t.veiled = &redact.Frames{NeedStart: true}
+	}
 	// 登记之前先排好已受理的命令，保证它们先于任何其它命令下发
 	t.mu.Lock()
 	defer t.mu.Unlock()

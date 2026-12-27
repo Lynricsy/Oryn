@@ -539,7 +539,9 @@ func (s *Service) startAgent(ctx context.Context, threadID string) {
 			}
 			params.Tools = &tools
 		}
-		if viewTools {
+		if t.hidden { // 隐藏的工作线程只有换人查的检查对话
+			params.Bare = new(true)
+		} else if viewTools {
 			params.ViewTools = &viewTools
 		}
 	}
@@ -1510,7 +1512,15 @@ func (s *Service) onFrame(ctx context.Context, t *thread, orbID string, line []b
 	// 音频块与 data URL 在实时帧里裁掉（见 elideLiveMedia）：其后的实时缓冲、广播、observer 与活动都只拿改写后的帧
 	line = elideLiveMedia(line)
 	frame = line
-	h, activity := decodeAgentFrame(env.Type, frame)
+	shown := true
+	if t.veiled != nil {
+		frame, shown = s.veilFrame(ctx, t, env.Type, frame)
+	}
+	var h *frameHead
+	var activity string
+	if shown {
+		h, activity = decodeAgentFrame(env.Type, frame)
+	}
 	var title string
 	if env.Type == "session_info_update" {
 		var info struct {
@@ -1612,7 +1622,9 @@ func (s *Service) onFrame(ctx context.Context, t *thread, orbID string, line []b
 			s.settledLocked(ctx, t)
 		}
 	}
-	s.out().Frame(t.id, frame)
+	if shown {
+		s.out().Frame(t.id, frame)
+	}
 	if eff.UIResolved != "" {
 		s.out().UIResolved(t.id, eff.UIResolved)
 		s.observer().InputResolved(t.id, eff.UIResolved)
@@ -1721,6 +1733,13 @@ func (s *Service) notStartedLocked(t *thread, env omprpc.Envelope) {
 
 // onResponse 把应答交给发起方，并处理少数会改变线程状态的应答。
 func (s *Service) onResponse(ctx context.Context, t *thread, env omprpc.Envelope, frame json.RawMessage) {
+	if t.veiled != nil {
+		if red, err := s.veil.load(ctx); err == nil {
+			frame = red.Raw(frame)
+		} else {
+			frame, _ = json.Marshal(map[string]any{"type": "response", "id": env.ID, "command": env.Command, "success": false, "error": "stored secrets could not be loaded"})
+		}
+	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	p := t.pending[env.ID]

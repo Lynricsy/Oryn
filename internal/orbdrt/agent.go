@@ -44,6 +44,8 @@ const (
 	// envRoleTools 是工作线程按 subagent 配置启动时传入 oryn-orb.ts 扩展的工具白名单 JSON 数组环境变量名；
 	// 未设置表示不限制，空数组 "[]" 表示禁用全部工具（由 orbd 在 p.Env 之后写入，防止用户密钥覆盖）。
 	envRoleTools = "ORYN_ROLE_TOOLS"
+	// envBare 为 1 时 oryn-orb.ts 不追加 orb 操作说明（换人查的检查对话）。
+	envBare = "ORYN_BARE"
 	// envLanguage 是全局语言设置（控制面在 agent.start 下发，约束 omp 标题生成与工具调用 intent 的语言）。
 	envLanguage = "ORYN_LANGUAGE"
 	// envViewTools 是视图工具契约文件（view-tools.json）的绝对路径（M33）：控制面在 agent.start 下发 viewTools 为真时设置，
@@ -885,6 +887,11 @@ func (r *Runtime) agentStart(p apigen.LinkCtlAgentStartParams) (apigen.LinkCtlAg
 		delete(env, envViewTools)
 		if p.ViewTools != nil && *p.ViewTools {
 			env[envViewTools] = r.viewToolsPath()
+		}
+		delete(env, envBare)
+		if p.Bare != nil && *p.Bare {
+			env[envBare] = "1"
+			args = append(args, "--no-skills")
 		}
 		if p.AppendSystemPrompt != nil && *p.AppendSystemPrompt != "" {
 			promptFile := filepath.Join(dir, "role-prompt.md")

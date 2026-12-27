@@ -10,6 +10,7 @@ import type { TFunction } from "i18next";
 import type { Schemas, Thread } from "../api/client";
 import i18n from "../i18n";
 import type { ExtensionUiRequest, ExtensionUiRequestOf } from "../omp/types";
+import { isOwnerQuestion } from "../state/ask-drafts";
 import { assistantThreadPath, botComputerPath } from "./bots";
 import { parseConfirmCard } from "./confirm-card";
 import { isDesktopAsk, parseDesktopAsk } from "./desktop-ask";
@@ -56,9 +57,13 @@ export function waitingHref(
 ): string {
 	if (w.kind === "desktop_ask") return botComputerPath(w.botId);
 	if (w.kind === "worker") return `/t/${w.threadId}`;
-	return thread
+	const path = thread
 		? assistantThreadPath(thread)
 		: `/assistant/${encodeURIComponent(w.threadId)}`;
+	// 提问卡可能同时挂几张：停在点的那一张
+	return w.requestId && isOwnerQuestion(w.requestId)
+		? `${path}?question=${w.requestId}`
+		: path;
 }
 
 /** 主人在卡上看得到的内容，只取会显示的字段；请求编号、挂出与截止时间分不出批的是哪一件，不算。只有「去处理」的为 null。 */

@@ -1599,7 +1599,9 @@ export const Transcript = memo(function Transcript({
 			if (size === lastTotal.current) return;
 			lastTotal.current = size;
 			if (measuringRows.current) resizeQueued.current = true;
-			else onResize.current();
+			// 通知之后虚拟列表还会补写一次：上方行的补偿先前被旧总高截住时，总高一长它就按那个位置重写。
+			// 下方的行也长了时那里还不到底，所以等它写完（微任务，仍在这一帧绘制之前）再贴底或放回折叠行
+			else queueMicrotask(() => onResize.current());
 		},
 	});
 	// 本次提交随后会重写 scrollTop（贴底直接到底、并入更早一页后恢复阅读位置）：测高不必逐行补偿滚动位置，

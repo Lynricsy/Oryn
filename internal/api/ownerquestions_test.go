@@ -38,7 +38,7 @@ func TestOwnerQuestionOnlyOwnerAnswers(t *testing.T) {
 	}
 	open := list()
 	require.Len(t, open, 2)
-	assert.Equal(t, sp.ID, open[0].SpaceID)
+	assert.Equal(t, new(sp.ID), open[0].SpaceID)
 	assert.Equal(t, new(1), open[0].Recommended)
 
 	resp, body := me.do("web", http.MethodPost, "/api/v1/owner-questions/"+ids[0]+"/answer", answer)
