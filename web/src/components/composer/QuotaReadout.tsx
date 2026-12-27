@@ -68,7 +68,7 @@ function useModelQuota(threadId: string) {
 	const { model } = useModelName(threadId);
 	const provider = model?.provider ?? "";
 	const id = model?.id ?? "";
-	const { accounts, now, logins, relays } = useQuota();
+	const { every, now, logins, relays } = useQuota();
 	const catalog = useModelCatalog();
 	const last = useThread(threadId, (s) => lastCredential(s.entries, provider));
 	const relay = relays.data?.providers.find((p) => p.provider === provider);
@@ -85,14 +85,16 @@ function useModelQuota(threadId: string) {
 	const shadowed =
 		relay !== undefined ||
 		logins.data?.providers.find((p) => p.provider === provider)?.shadowed;
+	const accounts = (every ?? []).filter((a) =>
+		a.relay
+			? a.relay.provider === provider && bound?.has(a.relay.key)
+			: !shadowed && a.provider === provider,
+	);
 	return {
 		now,
 		model: id,
-		accounts: (accounts ?? []).filter((a) =>
-			a.relay
-				? a.relay.provider === provider && bound?.has(a.relay.key)
-				: !shadowed && a.provider === provider && a.windows.length > 0,
-		),
+		// 有一个读得到，其余没读到的也要算上：下一条可能就是它。都没有额度的不写
+		accounts: accounts.some((a) => a.windows.length > 0) ? accounts : [],
 		lastKey: last === undefined ? undefined : `${provider}:${last}`,
 	};
 }

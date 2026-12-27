@@ -57,6 +57,8 @@ export function viewQuota(
 /** 所有订阅账号的额度与推算，直接登录的和反代读来的一样对待；`undefined` 表示还没读到。 */
 export function useQuota(): {
 	accounts: QuotaView[] | undefined;
+	/** 不去掉重复的：同一个账号直接登录了又从反代读到，两份都在。对当前模型用的是哪份额度时用它 */
+	every: QuotaView[] | undefined;
 	now: number;
 	logins: ReturnType<typeof useProviderLogins>;
 	agy: ReturnType<typeof useAntigravity>;
@@ -96,20 +98,24 @@ export function useQuota(): {
 		return last ? last.start + HOUR : recent.from;
 	};
 	// 没读到不等于没有账号
-	if (!logins.data || agy.isPending || relays.isPending)
-		return { accounts: undefined, now, logins, agy, relays };
+	const none = { accounts: undefined, every: undefined };
+	if (logins.isPending || agy.isPending || relays.isPending)
+		return { ...none, now, logins, agy, relays };
 	const signedIn =
 		agy.data?.enabled && agy.data.account.state === "ok"
 			? agy.data.account.email
 			: undefined;
-	const accounts = [
-		...quotaAccounts(logins.data, agy.data),
-		...(relays.data?.providers ?? []).flatMap((p) =>
-			relayAccounts(p.provider, p.reading).filter((_, i) => {
-				const a = p.reading.accounts[i];
-				return a && !alsoSignedIn(a, logins.data, signedIn);
-			}),
-		),
+	const twins = new Set<string>();
+	const every = [
+		...quotaAccounts(logins.data ?? { providers: [] }, agy.data),
+		...(relays.data?.providers ?? []).flatMap((p) => {
+			const list = relayAccounts(p.provider, p.reading);
+			p.reading.accounts.forEach((a, i) => {
+				const key = list[i]?.key;
+				if (key && alsoSignedIn(a, logins.data, signedIn)) twins.add(key);
+			});
+			return list;
+		}),
 	].map((a) =>
 		viewQuota(
 			a,
@@ -117,5 +123,15 @@ export function useQuota(): {
 			a.sole ? (scope) => lastUsed(a.provider, scope) : undefined,
 		),
 	);
-	return { accounts, now, logins, agy, relays };
+	// 直接登录的没读到、别处也没有：说不准有没有账号
+	if (!logins.data && every.length === 0)
+		return { ...none, now, logins, agy, relays };
+	return {
+		accounts: every.filter((a) => !twins.has(a.key)),
+		every,
+		now,
+		logins,
+		agy,
+		relays,
+	};
 }

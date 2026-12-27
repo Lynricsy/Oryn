@@ -232,6 +232,15 @@ function ProviderRow({
 	);
 }
 
+/** 令牌只跟着填写时的那个地址走：协议、主机、端口都一样，和控制面同一个口径 */
+function originOf(url: string): string {
+	try {
+		return new URL(url.trim()).origin;
+	} catch {
+		return "";
+	}
+}
+
 /** 地址里的主机与端口；还没写完整时为空 */
 function hostOf(url: string): string {
 	try {
@@ -260,11 +269,12 @@ function QuotaDialog({
 	const [picking, setPicking] = useState<string>();
 
 	// 换了来源或地址，之前读到的就不是这一份了
-	const same = mode === q.mode && (mode !== "url" || url.trim() === q.url);
+	const same =
+		mode === q.mode && (mode !== "url" || (url.trim() === q.url && !token));
 	const reading = tried ?? (same && mode !== "off" ? q.reading : undefined);
 	const host = hostOf(url);
-	// 存着的令牌只跟着原来的主机走
-	const kept = q.hasToken && host !== "" && host === hostOf(q.url);
+	// 存着的令牌只跟着原来的地址走
+	const kept = q.hasToken && host !== "" && originOf(url) === originOf(q.url);
 	const draft = { ...q, mode, bindings, reading: reading ?? q.reading };
 	const accounts = reading?.accounts ?? [];
 
@@ -298,10 +308,14 @@ function QuotaDialog({
 		setTried(undefined);
 		attempt.mutate(undefined, { onSuccess: setTried });
 	};
-	const change = (next: Mode) => {
+	/** 改了来源、地址或令牌：手上和路上的结果都不是这一份的了 */
+	const stale = () => {
 		attempt.reset();
-		setMode(next);
 		setTried(undefined);
+	};
+	const change = (next: Mode) => {
+		stale();
+		setMode(next);
 	};
 	const bind = (key: string, list: string[] | undefined) =>
 		setBindings((b) => {
@@ -404,7 +418,7 @@ function QuotaDialog({
 									placeholder={t("relayQuota.urlHint")}
 									onChange={(e) => {
 										setUrl(e.target.value);
-										setTried(undefined);
+										stale();
 									}}
 								/>
 							)}
@@ -419,7 +433,10 @@ function QuotaDialog({
 									placeholder={t(
 										kept ? "relayQuota.tokenKept" : "relayQuota.tokenEmpty",
 									)}
-									onChange={(e) => setToken(e.target.value)}
+									onChange={(e) => {
+										setToken(e.target.value);
+										stale();
+									}}
 								/>
 							)}
 						</FormField>

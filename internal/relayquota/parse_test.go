@@ -217,3 +217,12 @@ func TestHeadersMixedAccounts(t *testing.T) {
 	assert.Len(t, r.Accounts, 2, "带组织编号的按账号分开")
 	assert.NotEqual(t, r.Accounts[0].Key, r.Accounts[1].Key)
 }
+
+// 只有一个账号又读不到时，可以直接写名字和原因。
+func TestSingleAccountError(t *testing.T) {
+	list, issues, ok := contract(decode(t, `{"name":"a@example.com","provider":"claude","error":"login_expired"}`))
+	require.True(t, ok)
+	assert.Empty(t, issues)
+	require.Len(t, list, 1)
+	assert.Equal(t, apigen.RelayQuotaLoginExpired, *list[0].Error)
+}

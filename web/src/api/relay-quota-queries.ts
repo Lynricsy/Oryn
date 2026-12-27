@@ -31,7 +31,7 @@ export function useRefreshRelayQuotas() {
 	});
 }
 
-/** 要提交的内容由 `body` 现取，不作为 mutate 的参数：参数会留在缓存里，里面有令牌。 */
+/** 要提交的内容由 `body` 现取，不作为 mutate 的参数，用完也不留缓存：里面有令牌。 */
 export function useSaveRelayQuota(
 	provider: string,
 	body: () => Schemas["RelayQuotaUpdate"],
@@ -45,6 +45,7 @@ export function useSaveRelayQuota(
 					body: body(),
 				}),
 			),
+		gcTime: 0,
 		onSuccess: () => qc.invalidateQueries({ queryKey: key }),
 	});
 }
@@ -62,5 +63,6 @@ export function useTryRelayQuota(
 					body: body(),
 				}),
 			),
+		gcTime: 0,
 	});
 }

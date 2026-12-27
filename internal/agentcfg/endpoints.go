@@ -1,6 +1,7 @@
 package agentcfg
 
 import (
+	"errors"
 	"slices"
 	"strings"
 
@@ -18,11 +19,23 @@ type Endpoint struct {
 	HasKey, OwnKey bool
 }
 
-// Endpoints 按键列出 models.yml 里的 provider；整份解析不了时返回错误。
+// Endpoints 按键列出 models.yml 里的 provider；整份解析不了、或 providers 写成了别的形状时返回错误，不当成一个都没有。
 func Endpoints(models []byte) ([]Endpoint, error) {
 	doc, providers, err := parseModels(models)
-	if err != nil || providers == nil {
+	if err != nil {
 		return nil, err
+	}
+	if providers == nil {
+		if len(doc.Content) == 0 || isNull(doc.Content[0]) {
+			return nil, nil
+		}
+		if doc.Content[0].Kind != yaml.MappingNode {
+			return nil, errors.New("models.yml 顶层不是映射")
+		}
+		if p := mapGet(doc.Content[0], "providers"); p != nil && !isNull(p) {
+			return nil, errors.New("models.yml 的 providers 不是映射")
+		}
+		return nil, nil
 	}
 	if err := expandAliases(doc); err != nil {
 		return nil, err

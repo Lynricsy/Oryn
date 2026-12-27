@@ -140,3 +140,35 @@ it("长名字按宽度截短，省略号紧跟着字", () => {
 	expect(clip("Shared monthly budget", 7)).toBe("Shared mont…");
 	expect(clip("每月共享额度总量", 4)).toBe("每月共…");
 });
+
+it("直接登录和反代是同一个账号：额度页只列一份，底部照写反代的", async () => {
+	accounts(0.4);
+	const real = globalThis.fetch;
+	vi.stubGlobal("fetch", async (req: Request) => {
+		if (new URL(req.url).pathname !== "/api/v1/provider-logins")
+			return real(req);
+		const list = await ((await real(req)) as Response).json();
+		for (const p of list.providers)
+			if (p.provider === "anthropic")
+				p.accounts = [{ id: 1, type: "oauth", email: "0@example.com" }];
+		return Response.json(list);
+	});
+	mount();
+	expect(await screen.findByTestId("quota-readout")).toHaveTextContent(
+		"5小时40%",
+	);
+});
+
+it("直接登录读不到时，反代的额度照常显示", async () => {
+	const real = globalThis.fetch;
+	vi.stubGlobal("fetch", async (req: Request) =>
+		new URL(req.url).pathname === "/api/v1/provider-logins"
+			? Response.json({ code: "internal", message: "x" }, { status: 501 })
+			: real(req),
+	);
+	accounts(0.4);
+	mount();
+	expect(await screen.findByTestId("quota-readout")).toHaveTextContent(
+		"5小时40%",
+	);
+});

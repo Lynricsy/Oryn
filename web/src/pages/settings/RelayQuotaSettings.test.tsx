@@ -115,6 +115,32 @@ it("单独地址：先试一下，令牌不留在页面的缓存里，保存带�
 				.map((q) => q.state),
 		]),
 	).not.toContain("only-for-quota");
+	// 请求函数里也捏着令牌，用完就要放掉
+	await waitFor(() => expect(client.getMutationCache().getAll()).toEqual([]));
+});
+
+it("试到一半改了地址：先前那次的结果不算", async () => {
+	const dialog = await open("gemini-home");
+	const real = globalThis.fetch;
+	let release = () => {};
+	const held = new Promise<void>((r) => {
+		release = r;
+	});
+	let done = false;
+	vi.stubGlobal("fetch", async (req: Request) => {
+		await held;
+		const res = await real(req);
+		done = true;
+		return res;
+	});
+	fireEvent.click(dialog.getByRole("button", { name: "试一下" }));
+	fireEvent.change(dialog.getByLabelText("地址"), {
+		target: { value: "https://other.example.com/v1/quotas" },
+	});
+	release();
+	await waitFor(() => expect(done).toBe(true));
+	await new Promise((r) => setTimeout(r, 50));
+	expect(dialog.queryByText("work@example.com")).toBeNull();
 });
 
 it("存过令牌：同一个主机不用重填，换了主机就不带过去", async () => {

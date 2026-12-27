@@ -73,6 +73,8 @@ type Service struct {
 	cached   map[string]cachedAnswer  // 地址与令牌 → 最近一次的返回
 	waits    map[string]time.Time     // 供应商 → 对方要求的下次最早时刻
 	observed map[string]*observed
+	// edits 数每个供应商的来源改过几次：取的途中改了，取回来的就作废
+	edits map[string]int
 }
 
 type cachedAnswer struct {
@@ -87,7 +89,7 @@ func New(cfg Config) *Service {
 		cfg.Now = time.Now
 	}
 	s := &Service{cfg: cfg, slots: make(chan struct{}, maxParallel), flights: map[string]chan struct{}{}, cached: map[string]cachedAnswer{},
-		waits: map[string]time.Time{}, observed: map[string]*observed{}}
+		waits: map[string]time.Time{}, observed: map[string]*observed{}, edits: map[string]int{}}
 	s.ctx, s.stop = context.WithCancel(context.Background())
 	return s
 }
@@ -266,16 +268,16 @@ func (s *Service) List(ctx context.Context, refresh bool) (apigen.RelayQuotaList
 	return out, nil
 }
 
-// due 判断要不要现在去取。没认出来源的只在配置变了、或主人点了刷新（asked）时再认，不反复打扰对方。
+// due 判断要不要现在去取。没认出来源的只在配置变了、主人点了刷新（asked）、或上次只是暂时没连上时再认，不反复打扰对方。
 func (s *Service) due(p provider, r db.RelayQuota, age time.Duration, asked bool) bool {
 	mode := modeOf(r)
-	if mode == apigen.RelayQuotaOff || mode == apigen.RelayQuotaAuto && !p.Explicit {
+	if silent(p, mode) {
 		return false
 	}
 	if r.Probed != p.stamp {
 		return true
 	}
-	if src := readingOf(r).Source; !asked && mode == apigen.RelayQuotaAuto && src != apigen.RelayQuotaContract && src != apigen.RelayQuotaCodexLB {
+	if got := readingOf(r); !asked && mode == apigen.RelayQuotaAuto && got.Source != apigen.RelayQuotaContract && got.Source != apigen.RelayQuotaCodexLB && !passing(got.Error) {
 		return false
 	}
 	now := s.cfg.Now()
@@ -307,22 +309,39 @@ func (s *Service) start(p provider) chan struct{} {
 		case <-s.ctx.Done():
 			return
 		}
-		if err := s.read(s.ctx, p); err != nil && s.ctx.Err() == nil {
-			slog.Warn("反代额度没能保存", "provider", p.Key, "err", err)
+		for {
+			edited, err := s.read(s.ctx, p)
+			if edited {
+				var ps map[string]provider
+				if ps, err = s.providers(s.ctx); err == nil {
+					var ok bool
+					if p, ok = ps[p.Key]; ok {
+						continue
+					}
+				}
+			}
+			if err != nil && s.ctx.Err() == nil {
+				slog.Warn("反代额度没能保存", "provider", p.Key, "err", err)
+			}
+			return
 		}
 	}()
 	return ch
 }
 
-func (s *Service) read(ctx context.Context, p provider) error {
+// read 取一次并存下。取的途中主人改了来源时不存，edited 为真：要按新的设置再取。
+func (s *Service) read(ctx context.Context, p provider) (edited bool, err error) {
+	s.saveMu.Lock()
+	edit := s.edits[p.Key]
 	r, err := s.row(ctx, p.Key)
-	if err != nil {
-		return err
+	s.saveMu.Unlock()
+	if err != nil || silent(p, modeOf(r)) {
+		return false, err
 	}
 	token := ""
 	if modeOf(r) == apigen.RelayQuotaURL {
 		if token, err = s.token(ctx, p.Key, r.Url); err != nil {
-			return err
+			return false, err
 		}
 	}
 	known := apigen.RelayQuotaSource("")
@@ -331,6 +350,19 @@ func (s *Service) read(ctx context.Context, p provider) error {
 	}
 	got, wait := s.ask(ctx, p, modeOf(r), r.Url, token, known)
 	now := s.cfg.Now()
+	if got.Error != nil && modeOf(r) == apigen.RelayQuotaURL || got.Error != nil && got.Error.Code != apigen.RelayErrNotFound {
+		slog.Info("没读到反代额度", "provider", p.Key, "code", got.Error.Code, "status", val(got.Error.Status))
+	}
+
+	s.saveMu.Lock()
+	defer s.saveMu.Unlock()
+	if s.edits[p.Key] != edit {
+		return true, nil
+	}
+	cur, err := s.row(ctx, p.Key)
+	if err != nil {
+		return false, err
+	}
 	s.mu.Lock()
 	if wait > 0 {
 		s.waits[p.Key] = now.Add(wait)
@@ -338,19 +370,6 @@ func (s *Service) read(ctx context.Context, p provider) error {
 		delete(s.waits, p.Key)
 	}
 	s.mu.Unlock()
-	if got.Error != nil && modeOf(r) == apigen.RelayQuotaURL || got.Error != nil && got.Error.Code != apigen.RelayErrNotFound {
-		slog.Info("没读到反代额度", "provider", p.Key, "code", got.Error.Code, "status", val(got.Error.Status))
-	}
-
-	s.saveMu.Lock()
-	defer s.saveMu.Unlock()
-	cur, err := s.row(ctx, p.Key)
-	if err != nil {
-		return err
-	}
-	if cur.Mode != r.Mode || cur.Url != r.Url {
-		return nil // 取的时候主人改了设置：这份作废，下次按新的取
-	}
 	if cur.Probed != "" && cur.Probed != p.stamp {
 		// 换了地址或密钥：响应头说的不再是同一批账号
 		s.mu.Lock()
@@ -363,7 +382,18 @@ func (s *Service) read(ctx context.Context, p provider) error {
 		old.Error = got.Error
 		got = old
 	}
-	return s.save(ctx, p, got, now.UnixMilli())
+	return false, s.save(ctx, p, got, now.UnixMilli())
+}
+
+// silent 报告这个供应商是不是不该去问：主人关了，或地址不是主人自己写的。
+func silent(p provider, mode apigen.RelayQuotaMode) bool {
+	return mode == apigen.RelayQuotaOff || mode == apigen.RelayQuotaAuto && !p.Explicit
+}
+
+// passing 报告是不是暂时的错：过一会儿再问可能就有了。
+func passing(e *apigen.RelayQuotaError) bool {
+	return e != nil && (e.Code == apigen.RelayErrTimeout || e.Code == apigen.RelayErrUnreachable || e.Code == apigen.RelayErrBusy ||
+		e.Code == apigen.RelayErrStatus && val(e.Status) >= 500)
 }
 
 // keepOld：暂时没读到才留着上次的数；接口没了、令牌不对时上次的数不再说明什么。
@@ -542,6 +572,9 @@ func (s *Service) view(ctx context.Context, p provider, r db.RelayQuota) (apigen
 		q.Bindings = apigen.RelayQuotaBindings{}
 	}
 	if q.Mode == apigen.RelayQuotaAuto && q.Reading.Source != apigen.RelayQuotaContract && q.Reading.Source != apigen.RelayQuotaCodexLB {
+		if q.Reading.Source == apigen.RelayQuotaHeaders && s.cfg.Now().UnixMilli()-int64(val(q.Reading.ReadAt)) >= staleHeaders.Milliseconds() {
+			q.Reading = readingOf(db.RelayQuota{}) // 重启前存下的，太久没有新的
+		}
 		s.mu.Lock()
 		if o := s.observed[p.Key]; o != nil {
 			if got, ok := o.reading(p.Key, s.cfg.Now()); ok {
@@ -663,6 +696,9 @@ func (s *Service) Put(ctx context.Context, key string, in apigen.RelayQuotaUpdat
 		return q.UpsertRelayQuotaReading(ctx, db.UpsertRelayQuotaReadingParams{Provider: key, BaseUrl: p.BaseURL})
 	}); err != nil {
 		return apigen.RelayQuota{}, err
+	}
+	if reread {
+		s.edits[key]++
 	}
 	r, err := s.row(ctx, key)
 	if err != nil {

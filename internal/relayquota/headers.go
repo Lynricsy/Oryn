@@ -1,7 +1,6 @@
 package relayquota
 
 import (
-	"cmp"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -175,7 +174,7 @@ func (o *observed) reading(provider string, now time.Time) (r apigen.RelayQuotaR
 		if len(live) > 1 && a.org != "" {
 			name += " · " + strings.ToValidUTF8(a.org[:min(len(a.org), 6)], "")
 		}
-		acc := apigen.RelayQuotaAccount{Key: accountKey(a.vendor, cmp.Or(a.org, provider)), Name: name, Vendor: &a.vendor, SeenAt: &a.at, Windows: a.windows}
+		acc := apigen.RelayQuotaAccount{Key: accountKey(a.vendor, a.org), Name: name, Vendor: &a.vendor, SeenAt: &a.at, Windows: a.windows}
 		if a.plan != "" {
 			r0, size := utf8.DecodeRuneInString(a.plan)
 			acc.Plan = new(string(unicode.ToUpper(r0)) + a.plan[size:])

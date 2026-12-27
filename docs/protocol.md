@@ -7778,12 +7778,12 @@ agent 工作时主人发的消息，默认先在旁边回答、不打断主任�
 |---|---|
 |`GET /api/v1/relay-quotas`|`{providers[]{provider, host, mode, url, hasToken, checking, bindings, reading}}`。立即返回手上的读数；到时间的在后台重读，`checking` 为真时稍后再问。不含密钥|
 |`POST /api/v1/relay-quotas/refresh`|先重读再返回，没认出来源的也重新认；30 秒内读过的不再读|
-|`PUT /api/v1/relay-quotas/{provider}`|`{mode, url?, token?, bindings}`，`mode` ∈ `auto`、`url`、`off`。`token` 省略 = 不动，空串 = 删掉；地址换了主机又没给令牌时，存着的一并删掉|
+|`PUT /api/v1/relay-quotas/{provider}`|`{mode, url?, token?, bindings}`，`mode` ∈ `auto`、`url`、`off`。`token` 省略 = 不动，空串 = 删掉；地址换了协议、主机或端口又没给令牌时，存着的一并删掉|
 |`POST /api/v1/relay-quotas/{provider}/try`|按没保存的设置读一次，不落库|
 
 - 只有主人的客户端能用，助手、Bot 与 agent 都拿不到：里面有对方写的文字，也能让控制面去连一个地址。
 - 表 `relay_quotas`（`0201_relay_quotas.sql`）存来源、绑定和最近一次读数；单独地址的令牌在密钥库，名字是 `quota/<provider>/token`。
-- 响应头读到的额度只在内存里，控制面重启后等下一次模型请求。
+- 响应头读到的额度记在内存里，隔一会儿存一次最近的，控制面重启后先显示存着的；七天没有新的就不列。
 
 ## 换人查
 

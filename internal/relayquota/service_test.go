@@ -345,7 +345,7 @@ func TestFollowsModelsYML(t *testing.T) {
 	})
 	t.Run("写错时留着", func(t *testing.T) {
 		e, r := setup(t)
-		for _, bad := range []string{"providers: [", "providers:\n  p: oops\n"} {
+		for _, bad := range []string{"providers: [", "providers:\n  p: oops\n", "providers:\n  - p\n", "- providers\n"} {
 			e.models(bad)
 			e.s.Reconcile(ctx)
 			_, _ = e.s.List(ctx, false)
@@ -406,4 +406,63 @@ func TestKeyHostBound(t *testing.T) {
 	require.NotNil(t, q.Reading.Error)
 	assert.Equal(t, apigen.RelayErrNoKey, q.Reading.Error.Code)
 	assert.Empty(t, r.seen())
+}
+
+// 取的途中换了令牌：旧令牌取回来的不算数，接着按新的取。
+func TestEditDuringRead(t *testing.T) {
+	ctx := context.Background()
+	e, r := newEnv(t), newRelay(t)
+	e.models(yml("p", r.URL))
+	e.key("p", "sk-relay")
+	e.settled("p")
+	asked, release := make(chan struct{}, 1), make(chan struct{})
+	r.mu.Lock()
+	r.reply["/q"] = func(w http.ResponseWriter) {
+		asked <- struct{}{}
+		<-release
+		_, _ = w.Write([]byte(oneAccount))
+	}
+	r.mu.Unlock()
+	put := func(token string) {
+		_, err := e.s.Put(ctx, "p", apigen.RelayQuotaUpdate{Mode: apigen.RelayQuotaURL, URL: new(r.URL + "/q"), Token: &token})
+		require.NoError(t, err)
+	}
+	put("old")
+	<-asked
+	r.say("/q", `{"accounts":[{"name":"new@example.com","provider":"claude","windows":[{"used":7,"minutes":300}]}]}`)
+	put("new")
+	close(release)
+	got := e.settled("p").Reading
+	require.Len(t, got.Accounts, 1)
+	assert.Equal(t, "new@example.com", got.Accounts[0].Name)
+	assert.Equal(t, hit{"/q", "Bearer new"}, r.seen()[len(r.seen())-1])
+}
+
+// 第一次就没连上：恢复后不用主人动手也能认出来。
+func TestRetriesFirstFailure(t *testing.T) {
+	e, r := newEnv(t), newRelay(t)
+	e.key("p", "sk-relay")
+	r.mu.Lock()
+	r.reply["/v1/quotas"] = func(w http.ResponseWriter) { w.WriteHeader(http.StatusServiceUnavailable) }
+	r.mu.Unlock()
+	e.models(yml("p", r.URL))
+	require.Equal(t, apigen.RelayQuotaNone, e.settled("p").Reading.Source)
+	r.say("/v1/quotas", oneAccount)
+	e.skip(10 * time.Minute)
+	assert.Equal(t, apigen.RelayQuotaContract, e.settled("p").Reading.Source)
+}
+
+// codex-lb 的读数里没有账号名：供应商改名后，选过的模型还对得上。
+func TestRenameKeepsCodexLBBinding(t *testing.T) {
+	ctx := context.Background()
+	e, r := newEnv(t), newRelay(t)
+	r.say("/v1/usage", `{"upstream_limits":[{"limit_type":"credits","limit_window":"5h","max_value":10,"current_value":4,"reset_at":"2027-01-01T00:00:00Z"}]}`)
+	e.models("providers:\n  p: {baseUrl: " + r.URL + "}\n")
+	key := e.settled("p").Reading.Accounts[0].Key
+	_, err := e.s.Put(ctx, "p", apigen.RelayQuotaUpdate{Mode: apigen.RelayQuotaAuto, Bindings: apigen.RelayQuotaBindings{key: {"model:m"}}})
+	require.NoError(t, err)
+	e.models("providers:\n  renamed: {baseUrl: " + r.URL + "}\n")
+	e.skip(time.Hour)
+	q := e.settled("renamed")
+	assert.Equal(t, []string{"model:m"}, q.Bindings[q.Reading.Accounts[0].Key])
 }

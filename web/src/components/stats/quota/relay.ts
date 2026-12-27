@@ -63,7 +63,8 @@ export function relayAccounts(
 			at: a.seenAt ?? reading.readAt,
 			disabled: expired(a),
 			stale,
-			sole: reading.accounts.length === 1,
+			// 这个供应商的用量全算它的，才拿账本对；反代常常几家混用，只有 codex-lb 说得准
+			sole: reading.source === "codex_lb" && reading.accounts.length === 1,
 			settings: relaySettingsUrl(provider),
 			relay: { provider, key: a.key },
 			windows: a.windows.map((w, j) => ({

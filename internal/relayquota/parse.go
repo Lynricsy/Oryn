@@ -51,7 +51,7 @@ func contract(body any) (accounts []apigen.RelayQuotaAccount, issues []apigen.Re
 			return nil, p.issues, true
 		}
 		at = func(i int) string { return fmt.Sprintf("accounts[%d]", i) }
-	case isObj && has(obj, "windows"):
+	case isObj && (has(obj, "windows") || has(obj, "name") && has(obj, "error")):
 		if v := obj["version"]; v != nil && v != float64(1) {
 			p.add(apigen.RelayIssueVersion, "version", v)
 			return nil, p.issues, true
@@ -290,6 +290,7 @@ func cut(s string, n int) string {
 
 // codexLB 读 codex-lb 的 GET /v1/usage：upstream_limits 是它后面所有账号加起来的上游额度；limits 是站长给这把密钥定的上限，
 // 不是订阅额度，不看。ok 为假表示不是 codex-lb。
+// 键里不带供应商名，改名后绑定还对得上。
 func codexLB(body any, name string) (accounts []apigen.RelayQuotaAccount, ok bool) {
 	m, _ := body.(map[string]any)
 	list, ok := m["upstream_limits"].([]any)
@@ -297,7 +298,7 @@ func codexLB(body any, name string) (accounts []apigen.RelayQuotaAccount, ok boo
 		return nil, false
 	}
 	vendor := "chatgpt"
-	a := apigen.RelayQuotaAccount{Key: accountKey(vendor, name), Name: name, Vendor: &vendor, Windows: []apigen.RelayQuotaWindow{}}
+	a := apigen.RelayQuotaAccount{Key: accountKey(vendor, ""), Name: name, Vendor: &vendor, Windows: []apigen.RelayQuotaWindow{}}
 	p := &parser{}
 	for _, raw := range list[:min(len(list), maxWindows)] {
 		l, _ := raw.(map[string]any)
