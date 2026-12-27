@@ -796,6 +796,38 @@ describe("RightPanel peer（手机视图菜单）", () => {
 		expect(uiStore.getState().threadTab).toBe("agent");
 	});
 
+	it("看某一轮的改动时只有一个返回：从对话进来的回到对话，从按轮查看进来的回到列表", async () => {
+		const run = { files: [], edits: 0, sig: "" };
+		const ui = () => uiStore.getState();
+		ui().setThreadTab("changes");
+		ui().openRunReview("T-rpA", { key: "u1", turn: "u1", run });
+		render(withQuery(<RightPanel threadId="T-rpA" peer />));
+		await waitFor(() =>
+			expect(document.querySelector("[data-run-review]")).not.toBeNull(),
+		);
+		expect(screen.getByTestId("peer-panel-title")).toHaveTextContent(
+			i18n.t("runReview.title"),
+		);
+		const names = [i18n.t("rail.toChat"), i18n.t("runReview.back")];
+		const backs = () =>
+			screen
+				.getAllByRole("button")
+				.filter((b) => names.includes(b.getAttribute("aria-label") ?? ""));
+		expect(backs()).toHaveLength(1);
+		fireEvent.click(backs()[0] as HTMLElement);
+		expect(ui().threadTab).toBe("agent");
+		expect(ui().runReview["T-rpA"]).toBeUndefined();
+		act(() => {
+			ui().setThreadTab("changes");
+			ui().openRunReview("T-rpA", { key: "u1", turn: "u1", run, list: true });
+		});
+		fireEvent.click(backs()[0] as HTMLElement);
+		expect(ui().threadTab).toBe("changes");
+		expect(ui().runReview["T-rpA"]).toMatchObject({ list: true });
+		expect(ui().runReview["T-rpA"]?.turn).toBeUndefined();
+		act(() => ui().closeRunReview("T-rpA"));
+	});
+
 	it("线程等你回答时视图菜单按钮亮点，菜单里对话一项带注意点", () => {
 		const id = "T-rpM";
 		getThreadStore(id)

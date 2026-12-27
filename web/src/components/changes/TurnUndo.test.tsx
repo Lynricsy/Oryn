@@ -217,6 +217,9 @@ function open() {
 const box = (path: string) => screen.findByRole("checkbox", { name: path });
 const submit = (count: number) =>
 	screen.findByRole("button", { name: t("turnUndo.submit", { count }) });
+/** 已经知道撤不了的「撤回…」 */
+const blockedUndo = () =>
+	screen.findByRole("button", { name: t("turnUndo.open"), expanded: false });
 const sent = () => calls.filter((c) => c.path === "turn-undo");
 
 it("默认全勾；取消的不提交", async () => {
@@ -244,6 +247,17 @@ it("说不准是谁改的时候，没有编辑记录的默认不勾", async () =
 	expect(await box("made.txt")).not.toBeChecked();
 	expect(screen.getByText(t("turnUndo.group.mixed"))).toBeInTheDocument();
 	expect(await submit(1)).toBeEnabled();
+});
+
+it("agent 用命令改的算 agent 改的：有别人在改时照样勾上", async () => {
+	mixed = true;
+	items = [
+		{ ...item("made.txt"), byAgent: true },
+		{ ...item("other.txt"), byAgent: false },
+	];
+	open();
+	expect(await box("made.txt")).toBeChecked();
+	expect(await box("other.txt")).not.toBeChecked();
 });
 
 it("一起撤几轮：只看真改动了这个文件的轮次有没有编辑记录", async () => {
@@ -559,7 +573,7 @@ it("两份撤回：恢复其中一份时另一份不能点，有了结果再放�
 	]);
 });
 
-it("这一轮切换过代码：按钮留着但不能点，写明原因，可以把话放进输入框让 agent 来做", async () => {
+it("这一轮切换过代码：按钮留着，点了说原因，可以把话放进输入框让 agent 来做", async () => {
 	turnRepos = [{ files: 6, reason: "head_moved" }];
 	act(() =>
 		uiStore.getState().openRunReview(T, {
@@ -573,16 +587,15 @@ it("这一轮切换过代码：按钮留着但不能点，写明原因，可以�
 			<Panel />
 		</QueryClientProvider>,
 	);
+	fireEvent.click(await blockedUndo());
 	await screen.findByText(t("turnUndo.reason.head_moved"));
-	expect(
-		screen.getByRole("button", { name: t("turnUndo.open") }),
-	).toBeDisabled();
+	expect(uiStore.getState().runReview[T]?.undo).toBeUndefined();
 	fireEvent.click(screen.getByRole("button", { name: t("turnUndo.ask") }));
 	expect(JSON.stringify(getComposerDraft(T))).toContain("改一下");
 	expect(sent()).toEqual([]);
 });
 
-it("结论后又动过文件的一轮：直接写明撤不了，收尾时没改过文件的也说", async () => {
+it("结论后又动过文件的一轮：点撤回时说明撤不了，收尾时没改过文件的也说", async () => {
 	turnRepos = [{ files: 0, reason: "resumed" }];
 	act(() =>
 		uiStore.getState().openRunReview(T, {
@@ -597,11 +610,75 @@ it("结论后又动过文件的一轮：直接写明撤不了，收尾时没改�
 			<Panel />
 		</QueryClientProvider>,
 	);
+	fireEvent.click(await blockedUndo());
 	await screen.findByText(t("turnUndo.reason.resumed"));
+	expect(uiStore.getState().runReview[T]?.undo).toBeUndefined();
+	expect(screen.getByRole("button", { name: t("turnUndo.ask") })).toBeEnabled();
+});
+
+it("撤了一部分才在文件上标「已撤回」；整轮都撤了只留一句和「恢复」", async () => {
+	const height = vi
+		.spyOn(HTMLElement.prototype, "clientHeight", "get")
+		.mockReturnValue(600);
+	const file = (path: string) => ({
+		path,
+		status: "modified" as const,
+		additions: 1,
+		deletions: 1,
+		binary: false,
+		staged: "none" as const,
+	});
+	snapshot = {
+		available: true,
+		files: [file("edited.ts"), file("made.txt")],
+		truncated: false,
+	};
+	const rec = (...paths: string[]) => ({
+		id: "r9",
+		at: 1,
+		turns: ["u2"],
+		repos: [{ files: paths.map((p) => item(p).file) }],
+	});
+	const show = async (count: number) => {
+		act(() =>
+			uiStore.getState().openRunReview(T, {
+				key: "u2",
+				turn: "u2",
+				run: { files: [], edits: 0, sig: "" },
+			}),
+		);
+		const view = render(
+			<QueryClientProvider client={new QueryClient()}>
+				<Panel />
+			</QueryClientProvider>,
+		);
+		await screen.findByRole("button", { name: t("turnUndo.restore") });
+		expect(document.body.textContent).toContain(
+			t("turnUndo.undoneAt", { count, time: "" }).trim(),
+		);
+		expect(screen.queryByText(t("turnUndo.showFiles"))).toBeNull();
+		return view;
+	};
+	const marked = () =>
+		[...document.querySelectorAll("[data-stack-head]")]
+			.filter((h) => h.textContent?.includes(t("turnUndo.undone")))
+			.map((h) => h.getAttribute("data-stack-head"));
+	undos = [rec("edited.ts")];
+	const some = await show(1);
+	await waitFor(() => expect(marked()).toEqual(["edited.ts"]));
 	expect(
 		screen.getByRole("button", { name: t("turnUndo.open") }),
-	).toBeDisabled();
-	expect(screen.getByRole("button", { name: t("turnUndo.ask") })).toBeEnabled();
+	).toBeVisible();
+	some.unmount();
+	turnRepos = [{ files: 2 }];
+	undos = [rec("edited.ts", "made.txt")];
+	await show(2);
+	await waitFor(() =>
+		expect(document.querySelectorAll("[data-stack-head]")).toHaveLength(2),
+	);
+	expect(marked()).toEqual([]);
+	height.mockRestore();
+	expect(screen.queryByRole("button", { name: t("turnUndo.open") })).toBeNull();
 });
 
 it("按轮查看：离开的一轮撤了一部分还能接着撤，全撤了就不再请主人撤", async () => {
