@@ -35,7 +35,7 @@ import {
 import { OrbDesktop } from "../desktop/DesktopPanel";
 import { ScreenSwitcher } from "../desktop/ScreenSwitcher";
 import { FileBrowser } from "../files/FileBrowser";
-import { RailLayer } from "../rail/Rail";
+import { RailLayer } from "../rail/RailLayer";
 import { Icon, type IconName } from "../ui/icons";
 import { OrbBead } from "../ui/OrbBead";
 import {

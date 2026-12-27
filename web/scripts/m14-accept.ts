@@ -483,7 +483,7 @@ async function openPanel(p: Page, tab: "info" | "changes") {
 	}
 	const btn = p.locator(`[data-panel-tab=${tab}]`);
 	if (!(await btn.isVisible().catch(() => false)))
-		await p.getByRole("button", { name: "信息面板", exact: true }).click();
+		await p.getByTestId("rail-toggle").click();
 	await btn.waitFor({ timeout: 10_000 });
 	if ((await btn.getAttribute("aria-selected")) !== "true") await btn.click();
 	await sleep(400);

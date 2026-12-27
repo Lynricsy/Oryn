@@ -7649,6 +7649,7 @@
 	},
 	"rightPanel": {
 		"label": "Right panel",
+		"more": "More",
 		"tabs": {
 			"agent": "Agent",
 			"info": "Info",
@@ -7667,8 +7668,7 @@
 		"resize": "Resize panel",
 		"unseenChanges": "New changes",
 		"desktopAttention": "Browser profile needs your attention",
-		"views": "Views",
-		"backToAgent": "Back to conversation"
+		"views": "Views"
 	},
 	"terminal": {
 		"title": "Terminals",

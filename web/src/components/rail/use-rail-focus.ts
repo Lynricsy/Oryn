@@ -12,11 +12,22 @@ export function useRailFocus(
 		was.current = shown;
 		const at = document.activeElement;
 		if (at && at !== document.body && !at.closest("[inert],[hidden]")) return;
-		(shown
-			? side.current?.querySelector<HTMLElement>(
-					"[role=tab][aria-selected=true]",
-				)
-			: chat.current?.querySelector<HTMLElement>("[data-testid=rail-toggle]")
-		)?.focus({ preventScroll: true });
+		const move = () => {
+			const el = shown
+				? (side.current?.querySelector<HTMLElement>(
+						"[role=tab][aria-selected=true]",
+					) ??
+					side.current?.querySelector<HTMLElement>(
+						"[data-testid=rail-collapse],[data-testid=rail-to-chat]",
+					))
+				: chat.current?.querySelector<HTMLElement>("[data-testid=rail-toggle]");
+			el?.focus({ preventScroll: true });
+			// 还藏着的元素拿不到焦点
+			return el != null && document.activeElement === el;
+		};
+		if (move()) return;
+		// 侧栏带进场动画时晚一次渲染才露出来
+		const id = setTimeout(move);
+		return () => clearTimeout(id);
 	}, [shown, chat, side]);
 }

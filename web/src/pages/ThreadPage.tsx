@@ -14,6 +14,7 @@ import {
 	memo,
 	type PointerEvent,
 	type ReactNode,
+	type RefObject,
 	useCallback,
 	useEffect,
 	useLayoutEffect,
@@ -49,6 +50,7 @@ import { useLineDock } from "../components/composer/useLineDock";
 import { DesktopLiveCard } from "../components/desktop/DesktopLiveCard";
 import { NotFoundPage } from "../components/layout/NotFoundPage";
 import { useNativePage } from "../components/layout/PageHeader";
+import { useRailFocus } from "../components/rail/use-rail-focus";
 import { ThreadFileCommands } from "../components/search/ThreadFileCommands";
 import { OwnerQuestions } from "../components/space/OwnerQuestions";
 import { useArchiveThread } from "../components/thread/ArchiveDialog";
@@ -255,10 +257,12 @@ const PanelColumn = memo(function PanelColumn({
 	threadId,
 	open,
 	full,
+	ref,
 }: {
 	threadId: string;
 	open: boolean;
 	full: boolean;
+	ref: RefObject<HTMLDivElement | null>;
 }) {
 	const { mounted, shown } = usePresence(open, PANEL_ANIM_MS);
 	const width = useUi((s) => (mounted ? s.panelWidth : 0));
@@ -266,6 +270,7 @@ const PanelColumn = memo(function PanelColumn({
 	if (!mounted) return null;
 	return (
 		<div
+			ref={ref}
 			inert={!open}
 			data-panel={shown ? "shown" : "collapsed"}
 			className={`relative h-full min-w-0 transition-[width,margin-left] duration-[260ms] ease-out [&.is-resizing]:transition-none ${
@@ -826,6 +831,8 @@ export function ThreadScreen({
 	const bleedTop = bleed ? safeTop : 0;
 	const rootElRef = useRef<HTMLDivElement | null>(null);
 	const paneRef = useRef<HTMLDivElement>(null);
+	const panelRef = useRef<HTMLDivElement>(null);
+	useRailFocus(showPanelColumn, paneRef, panelRef);
 	useLayoutEffect(() => {
 		const main = rootElRef.current?.closest("main");
 		if (!main) return;
@@ -1416,6 +1423,7 @@ export function ThreadScreen({
 			{expanded && !coordinator && (
 				<PanelColumn
 					threadId={threadId}
+					ref={panelRef}
 					open={showPanelColumn}
 					full={panelFull}
 				/>

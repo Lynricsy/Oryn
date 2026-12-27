@@ -24,7 +24,7 @@ export function CoordinatorHeader({
 	return (
 		<header
 			data-window-drag=""
-			className="veil-host relative isolate @container/header flex shrink-0 items-center gap-1.5 px-2 sm:px-3"
+			className="veil-host relative isolate @container/header flex shrink-0 items-center gap-1.5 px-2 sm:pl-3"
 			// 铺到状态栏下面时整体往下推一个安全区（48px 一行仍在安全区下方），纱从屏幕顶部盖起
 			style={{ height: 48 + safeTop, paddingTop: safeTop }}
 		>
