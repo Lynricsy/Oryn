@@ -5,6 +5,7 @@ import type { LayeredPack } from "./format";
 import {
 	type ArmArt,
 	type EyeArt,
+	type Held,
 	HOLD,
 	type MouthArt,
 	type Numbers,
@@ -13,6 +14,8 @@ import {
 } from "./motion";
 
 /** 每秒算 120 步：弹簧在低帧率下也不会散。 */
+/** 手尖离嘴多近才算托着腮（画布单位）。 */
+const CHIN = 20;
 const STEP = 1 / 120;
 /** 弹簧硬度；没写的直接到位。 */
 const STIFF: Partial<Record<keyof Numbers, number>> = {
@@ -35,7 +38,10 @@ const STIFF: Partial<Record<keyof Numbers, number>> = {
 	browR: 260,
 	earL: 320,
 	earR: 320,
-	laptop: 120,
+	laptop: 150,
+	book: 150,
+	terminal: 150,
+	globe: 150,
 	sweat: 80,
 	lookX: 700,
 	lookY: 700,
@@ -52,7 +58,10 @@ const DAMP: Partial<Record<keyof Numbers, number>> = {
 	earR: 0.38,
 	LR: 0.55,
 	RR: 0.55,
-	laptop: 0.8,
+	laptop: 0.75,
+	book: 0.75,
+	terminal: 0.75,
+	globe: 0.75,
 	yaw: 0.75,
 	pitch: 0.75,
 	lookX: 1,
@@ -88,6 +97,8 @@ export class Puppet {
 	};
 	eye: EyeArt = "open";
 	mouth: MouthArt = "rest";
+	/** 手扶着哪些还立着的东西：这时平时的手画在前面。 */
+	readonly held = new Set<Held>();
 	/** 换嘴形走了多少，0 到 1。 */
 	mouthK = 1;
 	/** 出现了多少秒。 */
@@ -95,6 +106,8 @@ export class Puppet {
 	private readonly seed: number;
 	/** 身体画到台面以下多深：跳起来不能超过它，不然底下露空。 */
 	private readonly hem: number;
+	/** 托腮的手够得到脸；个子矮、脸圆的够不到。 */
+	private readonly chin: boolean;
 	private readonly springs: Record<keyof Numbers, Spring>;
 	/** 会弯的部件：根部和尖端各一根弹簧，值是转了多少度。 */
 	readonly sway: ReadonlyMap<string, readonly [root: Spring, tip: Spring]>;
@@ -107,9 +120,14 @@ export class Puppet {
 		this.seed = seed;
 		const [, top, , height] = pack.parts.body?.box ?? [0, 0, 0, 0];
 		this.hem = Math.max(0, top + height - STAGE.table - 1);
-		const { eye: _, mouth: __, L: ___, R: ____, ...numbers } = this.want();
+		const [hand, mouth] = [pack.parts["armR:think"]?.tip, pack.rig.mouth];
+		this.chin =
+			!!hand && Math.hypot(hand[0] - mouth[0], hand[1] - mouth[1]) < CHIN;
+		const numbers = Object.entries(this.want()).filter(
+			(e): e is [string, number] => typeof e[1] === "number",
+		);
 		this.springs = Object.fromEntries(
-			Object.entries(numbers).map(([k, v]) => [k, new Spring(v)]),
+			numbers.map(([k, v]) => [k, new Spring(v)]),
 		) as Record<keyof Numbers, Spring>;
 		this.sway = new Map(
 			Object.entries(pack.parts)
@@ -142,6 +160,11 @@ export class Puppet {
 			this.step(look);
 	}
 
+	/** 现在这个动作做了多少毫秒。 */
+	get elapsed(): number {
+		return (this.time - this.since) * 1000;
+	}
+
 	value(name: keyof Numbers): number {
 		return this.springs[name].x;
 	}
@@ -162,9 +185,10 @@ export class Puppet {
 	private want(): Wish {
 		return wish(
 			this.action,
-			(this.time - this.since) * 1000,
+			this.elapsed,
 			this.time * 1000,
 			this.seed,
+			this.chin,
 		);
 	}
 
@@ -203,6 +227,10 @@ export class Puppet {
 			arm.k = Math.min(1, arm.k + STEP / 0.2);
 		}
 		this.eye = to.eye;
+		// 手里的东西还立着就不松手，不然手会一下跑到后面去
+		if (to.grip) this.held.add(to.grip);
+		for (const id of this.held)
+			if (id !== to.grip && this.springs[id].x < 0.3) this.held.delete(id);
 		if (this.mouth !== to.mouth) {
 			this.mouth = to.mouth;
 			this.mouthK = 0;

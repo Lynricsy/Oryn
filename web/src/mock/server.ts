@@ -21,7 +21,7 @@
 import type { Entry, Orb, Project, Schemas, Thread } from "../api/client";
 import { runeCount } from "../lib/artifacts/editable";
 import { AGENT_DEFAULT_GLYPHS } from "../lib/avatar-defaults";
-import { PRIMARY_BOT_ID } from "../lib/bots";
+import { PRIMARY_BOT_ID, PRIMARY_CHARACTER } from "../lib/bots";
 import {
 	DESKTOP_ASK_DONE,
 	DESKTOP_ASK_SKIP,
@@ -122,6 +122,7 @@ import { MockOnePassword } from "./onepassword";
 import {
 	handleOrbFetch,
 	seedBashSnapshot,
+	seedLargeSnapshot,
 	seedLinkedRepo,
 	seedOrbFiles,
 	seedReviewSnapshot,
@@ -276,6 +277,7 @@ const MOCK_CATALOG_MODELS: Schemas["CatalogModel"][] = [
 			["low", "medium", "high", "xhigh"],
 		),
 		contextWindow: 200_000,
+		cost: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 },
 	},
 	mockCatalogModel("anthropic", "claude-opus-5-5", "Claude Opus 5.5", "chat", [
 		"low",
@@ -1145,7 +1147,7 @@ export class MockServer {
 		addThread: (t) => this.addThread(t),
 		upsertThread: (t) => this.upsertThread(t),
 		broadcast: (msg) => this.broadcast(msg),
-		primaryIdentity: () => this.assistantIdentity,
+		primaryIdentity: () => this.shownAssistant(),
 		setPrimaryIdentity: (v) => {
 			this.assistantIdentity = v;
 		},
@@ -1366,6 +1368,13 @@ export class MockServer {
 	agentIdentity: Schemas["AgentIdentity"] = {};
 	/** 全局助手（主 Bot）身份（原始值；缺省时客户端显示「全局助手」与 sparkle，不跟随 agent）；另有头衔、工作内容与 persona。 */
 	assistantIdentity: Schemas["AssistantIdentity"] = {};
+	/** 读出来的主 Bot 身份：没设过头像时补上缺省角色（同 orynd）。 */
+	private shownAssistant(): Schemas["AssistantIdentity"] {
+		const v = this.assistantIdentity;
+		return v.avatarIcon || v.avatarImage || v.avatarCharacter
+			? v
+			: { ...v, avatarCharacter: PRIMARY_CHARACTER };
+	}
 	/** 用户头像（内存态）；默认给一个 emoji，截图里能看到效果。 */
 	userIdentity: Schemas["AvatarIdentity"] = { avatarIcon: "🦊" };
 	/** 模型目录的读取时间；`?refresh=true` 时更新。 */
@@ -2946,7 +2955,7 @@ export class MockServer {
 						botId: "bot_primary",
 					});
 			}
-			return json(this[key]);
+			return json(assistant ? this.shownAssistant() : this[key]);
 		}
 		if (p === "models/catalog") {
 			if (url.searchParams.get("refresh") === "true")
@@ -7493,6 +7502,11 @@ export class MockServer {
 		// 提示词含「回看」：本轮改动回看（T02）的两轮场景——第一轮改 a.ts 两次、新建一个文件、一次改两个文件；
 		// bash 新文件只见于完整对比；之后每轮再改一次 a.ts。加「超时」演示快照不可用；
 		// 加「命令」演示只用 bash 改文件的一轮（没有改动芯片，从回合菜单打开完整对比）。
+		// 加「很多」演示一次改几十个文件
+		if (/回看很多/.test(text)) {
+			await this.runLargeTurn(threadId);
+			return;
+		}
 		if (/回看命令/.test(text)) {
 			await this.runBashOnlyTurn(threadId);
 			return;
@@ -7969,6 +7983,54 @@ export class MockServer {
 			round === 1
 				? "修改了 a.ts，新建了 NOTES.md，把 b.ts 改名为 c.ts，同步了关联仓库，命令生成了 build.txt。"
 				: `又改了一次 a.ts（第 ${round} 轮）。`,
+		);
+	}
+
+	/** 改了几十个文件的一轮：两个用编辑工具，其余由命令批量替换。 */
+	private async runLargeTurn(threadId: string) {
+		const orbId = this.threads.get(threadId)?.orbId;
+		const turn = this.leafOf(threadId, this.entries.get(threadId) ?? []);
+		const ok = (details: Json): Json => ({
+			content: [{ type: "text", text: "ok" }],
+			details,
+		});
+		await this.runToolSteps(
+			threadId,
+			[
+				{
+					thinking: "先把圆角改成分档。",
+					name: "edit",
+					args: { input: "[web/src/theme/tokens.ts]", i: "圆角分三档" },
+					result: ok({
+						path: "web/src/theme/tokens.ts",
+						diff: "-1|export const radius = 8;\n+1|export const radius = { sm: 9, md: 12, lg: 18 };",
+						firstChangedLine: 1,
+					}),
+				},
+				{
+					thinking: "加一个取圆角的 hook。",
+					name: "write",
+					args: {
+						path: "web/src/theme/useRadius.ts",
+						content:
+							'import { radius, type Radius } from "./tokens";\n\nexport function useRadius(size: Radius): number {\n\treturn radius[size];\n}\n',
+						i: "新建 useRadius",
+					},
+					result: { content: [{ type: "text", text: "ok" }] },
+				},
+				{
+					thinking: "其余组件用脚本替换。",
+					name: "bash",
+					args: { command: "bun scripts/codemod-radius.ts", i: "批量替换" },
+					result: ok({ exitCode: 0 }),
+				},
+			],
+			false,
+		);
+		if (orbId && turn) seedLargeSnapshot(orbId, turn);
+		await this.runTextReply(
+			threadId,
+			"圆角改成三档，28 个组件都换成了 `useRadius`，检查和测试都过了。",
 		);
 	}
 
