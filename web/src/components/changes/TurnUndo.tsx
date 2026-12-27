@@ -639,9 +639,12 @@ export function UndoBar({
 	threadId,
 	turns,
 	reason,
+	bare,
 }: {
 	threadId: string;
 	turns: readonly Pick<Turn, "id" | "label">[];
+	/** 放进已有的底栏里：不带自己的边框 */
+	bare?: boolean;
 	/** 这几轮本身撤不了的原因（已翻译） */
 	reason?: string;
 }): ReactNode {
@@ -650,7 +653,9 @@ export function UndoBar({
 	const why = block && block !== "busy" ? t(`turnUndo.block.${block}`) : reason;
 	const text = why ?? (block ? t("turnUndo.block.busy") : undefined);
 	return (
-		<div className="flex shrink-0 items-center gap-2 border-border border-t px-3 py-2">
+		<div
+			className={`flex items-center gap-2 ${bare ? "min-w-0 flex-1" : "shrink-0 border-border border-t px-3 py-2"}`}
+		>
 			<span className="min-w-0 flex-1 text-2xs text-muted">{text}</span>
 			{why && (
 				<Button

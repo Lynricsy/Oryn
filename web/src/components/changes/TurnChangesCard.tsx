@@ -688,7 +688,8 @@ export function FileCells({
 	);
 }
 
-function StatusWord({
+/** 新建、删除、改名、只改了权限；普通改动不写。 */
+export function StatusWord({
 	change,
 }: {
 	change: NonNullable<CardFile["change"]>;

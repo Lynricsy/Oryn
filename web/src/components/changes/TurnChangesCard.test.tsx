@@ -361,7 +361,7 @@ describe("清单", () => {
 		fireEvent.click(button(c, "turnCard.review") as HTMLElement);
 		await screen.findByRole("region", { name: "oryn-core" });
 		expect(
-			screen.getByText(t("runReview.compare.summary", { count: 5 })),
+			screen.getByText(t("diffStack.at", { n: 1, count: 5 })),
 		).toBeInTheDocument();
 	});
 
@@ -484,7 +484,7 @@ describe("撤回", () => {
 		expect(button(c, "turnUndo.open")).toBeNull();
 		// 都撤完了，回看底部也不再留「撤回…」
 		fireEvent.click(button(c, "turnCard.review") as HTMLElement);
-		await screen.findByRole("switch", { name: t("runReview.compare.toggle") });
+		await screen.findByTestId("diff-rows");
 		expect(button(document.body, "turnUndo.open")).toBeNull();
 		fireEvent.click(button(c, "turnUndo.restore") as HTMLElement);
 		await waitFor(() =>

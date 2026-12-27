@@ -9,8 +9,7 @@ import { type RunReviewSel, uiStore } from "../../state/ui";
 import { useOrbOf } from "../thread/ThreadHeader";
 import { Callout } from "../ui/data";
 import { Button, Toggle } from "../ui/primitives";
-import { Skeleton } from "../ui/QueryState";
-import RunReview from "./RunReview";
+import RunReview, { ReviewTitle } from "./RunReview";
 import { ShipPanel } from "./ShipPanel";
 import { SnapshotReview } from "./SnapshotReview";
 import { TurnList } from "./TurnList";
@@ -99,99 +98,95 @@ function OneTurn({
 					: undefined;
 	const label =
 		turns.find((x) => x.id === review.turn)?.label || t("turnUndo.someTurn");
-	const main = (
-		<RunReview
-			{...base}
-			headerExtra={
-				<span title={off ? reason : undefined}>
-					<Toggle
-						checked={on}
-						disabled={off}
-						onChange={(v) =>
-							uiStore.getState().setRunReviewCompare(threadId, v)
-						}
-						label={
-							<span className="text-xs">{t("runReview.compare.toggle")}</span>
-						}
-					/>
-				</span>
-			}
-			notice={
-				(off || undone.length > 0 || list.data?.interrupted) && (
-					<div className="flex flex-col gap-2 empty:hidden">
-						<InterruptedNotice list={list.data} turn={review.turn} />
-						<UndoneNotices threadId={threadId} records={undone} left={left} />
-						{off && (
-							<Callout
-								tone="neutral"
-								icon="info"
-								actions={
-									snapshot.repos.some((r) => r.retryable) && (
-										<Button
-											size="sm"
-											icon="refresh"
-											pending={refreshing}
-											onClick={snapshot.refresh}
-										>
-											{t("runReview.compare.refresh")}
-										</Button>
-									)
-								}
+	const notices = (off || undone.length > 0 || list.data?.interrupted) && (
+		<div className="flex flex-col gap-2 empty:hidden">
+			<InterruptedNotice list={list.data} turn={review.turn} />
+			<UndoneNotices threadId={threadId} records={undone} left={left} />
+			{off && (
+				<Callout
+					tone="neutral"
+					icon="info"
+					actions={
+						snapshot.repos.some((r) => r.retryable) && (
+							<Button
+								size="sm"
+								icon="refresh"
+								pending={refreshing}
+								onClick={snapshot.refresh}
 							>
-								{t("runReview.compare.unavailable", { reason })}
-							</Callout>
-						)}
-					</div>
-				)
-			}
-			compare={
-				on && review.turn !== undefined
-					? {
-							summary:
-								status === "ready"
-									? t("runReview.compare.summary", { count: files })
-									: null,
-							note: (
-								<span title={t("runReview.compare.noteHint")}>
-									{t("runReview.compare.note")}
-								</span>
-							),
-							body:
-								status === "ready" ? (
-									<SnapshotReview
-										key={
-											review.file &&
-											fileKey(review.file.mount, review.file.path)
-										}
-										file={review.file}
-										turn={review.turn}
-										snapshot={snapshot}
-										undone={undone.length > 0 ? back : undefined}
-									/>
-								) : (
-									<div className="p-3">
-										<Skeleton variant="rows" count={4} />
-									</div>
-								),
-						}
-					: undefined
-			}
-		/>
+								{t("runReview.compare.refresh")}
+							</Button>
+						)
+					}
+				>
+					{t("runReview.compare.unavailable", { reason })}
+				</Callout>
+			)}
+		</div>
 	);
 	// 一处也没改过、或都已经撤回的一轮没什么可撤；恢复在上面的说明里
 	const empty =
 		(status === "ready" && files === 0 && blocked !== "resumed") ||
 		fullyUndone(git, list.data?.undos ?? []);
+	const undo = (bare: boolean) =>
+		!empty &&
+		!coordinator && (
+			<UndoBar
+				threadId={threadId}
+				turns={[{ id: review.turn ?? "", label }]}
+				reason={why}
+				bare={bare}
+			/>
+		);
+	const setCompare = (v: boolean) =>
+		uiStore.getState().setRunReviewCompare(threadId, v);
+	if (on && review.turn !== undefined)
+		return (
+			<div data-run-review={review.key} className="flex h-full min-h-0">
+				<SnapshotReview
+					key={review.file && fileKey(review.file.mount, review.file.path)}
+					threadId={threadId}
+					file={review.file}
+					turn={review.turn}
+					snapshot={snapshot}
+					undone={undone.length > 0 ? back : undefined}
+					lead={<ReviewTitle review={review} onClose={onClose} />}
+					menu={[
+						{
+							key: "recorded",
+							icon: "list",
+							label: t("runReview.compare.off"),
+							onSelect: () => setCompare(false),
+						},
+					]}
+					notice={notices}
+					footer={undo(true)}
+				/>
+			</div>
+		);
 	return (
 		<div className="flex h-full min-h-0 flex-col">
-			<div className="min-h-0 flex-1">{main}</div>
-			{!empty && !coordinator && (
-				<UndoBar
-					threadId={threadId}
-					turns={[{ id: review.turn ?? "", label }]}
-					reason={why}
+			<div className="min-h-0 flex-1">
+				<RunReview
+					{...base}
+					headerExtra={
+						<span title={off ? reason : undefined}>
+							<Toggle
+								checked={on}
+								disabled={off}
+								onChange={setCompare}
+								label={
+									<span className="text-xs">
+										{t("runReview.compare.toggle")}
+									</span>
+								}
+							/>
+						</span>
+					}
+					notice={notices}
 				/>
-			)}
+			</div>
+			{undo(false)}
 		</div>
 	);
 }

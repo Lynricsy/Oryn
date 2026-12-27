@@ -56,7 +56,7 @@ import {
 import { readChangesRoot } from "./git";
 
 /** 宽度够时左右分栏，否则先列文件、点开再看改动。 */
-export const RUN_REVIEW_SPLIT_WIDTH = 560;
+const RUN_REVIEW_SPLIT_WIDTH = 560;
 
 /** 有专门说明的操作；其余（`update` 等）不标。 */
 const RUN_OPS = ["create", "delete", "move", "overwrite"] as const;
@@ -73,7 +73,6 @@ export default function RunReview({
 	onClose,
 	headerExtra,
 	notice,
-	compare,
 	openFile,
 	title,
 	initialFile,
@@ -90,8 +89,6 @@ export default function RunReview({
 	headerExtra?: ReactNode;
 	/** 主体上方的提示 */
 	notice?: ReactNode;
-	/** 完整对比：换掉工具改动记录的说明、计数与主体 */
-	compare?: { summary: ReactNode; note: ReactNode; body: ReactNode };
 	/** 「打开当前文件」（绝对路径）；缺省在右栏 Files 里打开，null = 没有能打开文件的地方，不显示该按钮 */
 	openFile?: ((path: string) => void) | null;
 }): ReactNode {
@@ -170,41 +167,22 @@ export default function RunReview({
 			data-run-review={review.key}
 		>
 			<div className="flex min-h-9 shrink-0 flex-wrap items-center gap-x-1.5 gap-y-1 border-border border-b px-2 py-1">
-				{onClose && (
-					<IconButton
-						icon="back"
-						label={t("runReview.back")}
-						onClick={onClose}
-					/>
-				)}
-				<Icon name="diff" size={14} className="shrink-0 text-faint" />
-				<span className="min-w-0 truncate font-medium text-sm">
-					{title ??
-						(review.startedAt !== undefined
-							? t("runReview.titleAt", {
-									time: formatShortDateTime(review.startedAt),
-								})
-							: t("runReview.title"))}
-				</span>
+				<ReviewTitle review={review} title={title} onClose={onClose} />
 				<span className="shrink-0 text-2xs text-muted tabular-nums">
-					{compare
-						? compare.summary
-						: t("runReview.summary", {
-								files: run.files.length,
-								count: run.edits,
-							})}
+					{t("runReview.summary", {
+						files: run.files.length,
+						count: run.edits,
+					})}
 				</span>
 				<span className="flex-1" />
 				{headerExtra}
 			</div>
 			<div className="flex shrink-0 items-center gap-1.5 border-border border-b px-3 py-1.5 text-2xs text-muted">
 				<Icon name="info" size={12} className="shrink-0" aria-hidden />
-				<span>{compare ? compare.note : t("runReview.note")}</span>
+				<span>{t("runReview.note")}</span>
 			</div>
 			{notice && <div className="shrink-0 px-3 py-2">{notice}</div>}
-			{compare ? (
-				compare.body
-			) : run.files.length === 0 ? (
+			{run.files.length === 0 ? (
 				<div className="flex min-h-0 flex-1 items-center justify-center p-6">
 					<EmptyState icon="checkCircle" title={t("runReview.empty")} />
 				</div>
@@ -221,6 +199,34 @@ export default function RunReview({
 				<div className="min-h-0 flex-1 overflow-y-auto">{list}</div>
 			)}
 		</div>
+	);
+}
+
+/** 回看的返回钮与标题。 */
+export function ReviewTitle({
+	review,
+	title,
+	onClose,
+}: {
+	review: Pick<RunReviewSel, "startedAt">;
+	title?: string;
+	onClose?(): void;
+}): ReactNode {
+	const { t } = useTranslation();
+	return (
+		<>
+			{onClose && (
+				<IconButton icon="back" label={t("runReview.back")} onClick={onClose} />
+			)}
+			<span className="min-w-0 truncate px-1 font-medium text-sm">
+				{title ??
+					(review.startedAt !== undefined
+						? t("runReview.titleAt", {
+								time: formatShortDateTime(review.startedAt),
+							})
+						: t("runReview.title"))}
+			</span>
+		</>
 	);
 }
 

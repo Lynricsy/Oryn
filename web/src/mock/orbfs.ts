@@ -343,7 +343,25 @@ export function seedLargeSnapshot(orbId: string, turn: string): void {
 				"modified",
 				[`\tconst r = radius;`, ...Array(i % 4).fill("\t// 旧的圆角写法")],
 				[`\tconst r = useRadius("${i % 3 ? "sm" : "md"}");`],
-				[`export function ${n}(props: ${n}Props) {`],
+				[
+					'import type { ComponentProps, ReactNode } from "react";',
+					"",
+					`export interface ${n}Props extends ComponentProps<"div"> {`,
+					'\ttone?: "neutral" | "accent";',
+					"}",
+					"",
+					`export function ${n}({ tone = "neutral", ...props }: ${n}Props): ReactNode {`,
+				],
+				[
+					"\treturn (",
+					`\t\t<div data-ui="${n.toLowerCase()}" data-tone={tone} style={{ borderRadius: r }} {...props} />`,
+					"\t);",
+					"}",
+					...Array.from(
+						{ length: 24 },
+						(_, k) => `export const ${n.toLowerCase()}Size${k} = ${k * 4};`,
+					),
+				],
 			),
 		),
 		{

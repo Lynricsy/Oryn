@@ -21,8 +21,10 @@ import { ArrowSquareOut } from "@phosphor-icons/react/dist/csr/ArrowSquareOut";
 import { ArrowsClockwise } from "@phosphor-icons/react/dist/csr/ArrowsClockwise";
 import { ArrowsHorizontal } from "@phosphor-icons/react/dist/csr/ArrowsHorizontal";
 import { ArrowsIn } from "@phosphor-icons/react/dist/csr/ArrowsIn";
+import { ArrowsInLineVertical } from "@phosphor-icons/react/dist/csr/ArrowsInLineVertical";
 import { ArrowsInSimple } from "@phosphor-icons/react/dist/csr/ArrowsInSimple";
 import { ArrowsLeftRight } from "@phosphor-icons/react/dist/csr/ArrowsLeftRight";
+import { ArrowsOutLineVertical } from "@phosphor-icons/react/dist/csr/ArrowsOutLineVertical";
 import { ArrowsOutSimple } from "@phosphor-icons/react/dist/csr/ArrowsOutSimple";
 import { ArrowsVertical } from "@phosphor-icons/react/dist/csr/ArrowsVertical";
 import { ArrowUp } from "@phosphor-icons/react/dist/csr/ArrowUp";
@@ -240,6 +242,9 @@ const ICONS = {
 	chevronLeft: CaretLeft,
 	chevronUp: CaretUp,
 	caretUpDown: CaretUpDown,
+	/** 一次收起、展开一串内容 */
+	fold: ArrowsInLineVertical,
+	unfold: ArrowsOutLineVertical,
 	close: X,
 	pin: PushPin,
 	archive: Archive,

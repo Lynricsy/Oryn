@@ -13017,11 +13017,10 @@
 			"other": "No diff recorded"
 		},
 		"compare": {
+			"off": "Show recorded edits",
 			"toggle": "Full comparison (includes bash changes)",
-			"note": "May include changes from elsewhere",
 			"summary_one": "{{count}} file",
 			"summary_other": "{{count}} files",
-			"pick": "Pick a file to see its net change in this turn",
 			"repoEmpty": "No net change",
 			"truncated": "Too many files; only the first 5000 are shown.",
 			"unavailable": "Full comparison unavailable: {{reason}}",
@@ -13072,6 +13071,18 @@
 		"cannot": "Can’t undo: {{reason}}",
 		"repoCannot": "Can’t undo {{repo}}: {{reason}}",
 		"mainRepo": "main repo"
+	},
+	"diffStack": {
+		"toolbar": "Review changes",
+		"missing": "Can’t show changes in {{repo}}: {{reason}}",
+		"files": "File list",
+		"at_one": "{{n}} of {{count}} file",
+		"at_other": "{{n}} of {{count}} files",
+		"more": "More",
+		"foldAll": "Collapse all",
+		"unfoldAll": "Expand all",
+		"prev": "Previous change",
+		"next": "Next change"
 	},
 	"turnShip": {
 		"open": "Ship…",
