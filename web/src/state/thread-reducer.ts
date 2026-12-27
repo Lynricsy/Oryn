@@ -367,8 +367,9 @@ export interface ThreadViewState {
 
 const MAX_NOTICES = 200;
 const MAX_DEBUG = 200;
-/** Core 换下一种压缩方法时，结束帧说明的固定结尾；帧里没有单独的字段，认不出来就仍按失败显示。 */
-const TRYING_NEXT_COMPACTION = "; trying the next preferred compaction method.";
+/** Core 换下一种压缩方法时，结束帧说明的固定结尾（Smolscan 用短的那句）；帧里没有单独的字段，认不出来就仍按失败显示。 */
+const TRYING_NEXT_COMPACTION =
+	/; trying the next (?:preferred compaction )?method\.$/;
 
 /** 需要弹出对话框并等待应答的 UI 请求方法。 */
 export const DIALOG_UI_METHODS: Record<string, true> = {
@@ -1169,7 +1170,7 @@ export function applyFrame(
 				)
 					return next;
 				// 有的路径不发通知、只发结束帧；还会换下一种方法，这次压缩就还没有失败
-				return error.endsWith(TRYING_NEXT_COMPACTION)
+				return TRYING_NEXT_COMPACTION.test(error)
 					? pushNotice(next, "notice", "warning", error, f)
 					: pushNotice(next, "compaction", "error", error, f);
 			}

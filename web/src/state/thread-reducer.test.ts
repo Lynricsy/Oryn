@@ -817,16 +817,33 @@ describe("帧覆盖面", () => {
 			errorMessage:
 				"Auto-shake reclaimed ~1200 tokens but context is still above the threshold; trying the next preferred compaction method.",
 		},
+		{
+			when: "Smolscan 没有足够的回合可压",
+			action: "smolscan",
+			skipped: true,
+			errorMessage:
+				"Auto-smolscan found fewer than 2 turns to compact; trying the next method.",
+		},
+		{
+			when: "Smolscan 出错",
+			action: "smolscan",
+			skipped: true,
+			errorMessage: "Auto-smolscan failed (boom); trying the next method.",
+		},
 	])(
 		"$when、Core 会换下一种方法时只提示，不算压缩失败",
-		({ action, errorMessage }) => {
+		({ when: _, ...end }) => {
 			const s = frames(initialThreadState(TID), [
-				{ type: "auto_compaction_start", reason: "threshold", action },
-				{ type: "auto_compaction_end", action, aborted: false, errorMessage },
+				{
+					type: "auto_compaction_start",
+					reason: "threshold",
+					action: end.action,
+				},
+				{ type: "auto_compaction_end", aborted: false, ...end },
 			]);
 			expect(s.compaction).toBeNull();
 			expect(s.notices).toMatchObject([
-				{ kind: "notice", level: "warning", text: errorMessage },
+				{ kind: "notice", level: "warning", text: end.errorMessage },
 			]);
 		},
 	);
