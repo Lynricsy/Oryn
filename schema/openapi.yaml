@@ -14430,7 +14430,7 @@ components:
     RepoWhoQuery:
       name: who
       in: query
-      description: '`role:<role>` 或 `author:<小写邮箱>`；取自 `ProjectRepoPersonActivity.key`'
+      description: '`agent:<agent>`、`role:<role>` 或 `author:<小写邮箱>`；取自 `ProjectRepoPersonActivity.key`'
       schema: { type: string, maxLength: 300 }
     RepoPathQuery:
       name: path
@@ -15862,10 +15862,12 @@ components:
           x-enum-varnames: [RepoThreadPush, RepoThreadSampled, RepoThreadPull]
     ProjectRepoRole:
       type: object
-      description: 提交那一刻线程正在用的 role（线程转录里的模型来源记录）；手动选的模型不算
+      description: |
+        提交是谁做的：派线程时指定了 agent 的是那个 agent；没有指定时是提交那一刻线程正在用的 role（线程转录里的模型来源记录），手动选的模型不算。
       required: [role]
       properties:
         role: { type: string }
+        agent: { type: boolean, description: 为 true 时 `role` 是 agent 名（如 `reviewer`），头像取 agent 的；否则省略 }
         alias: { type: string, description: role 的配置是指向另一个 role 的别名时，那个 role }
     ProjectRepoCommitStat:
       type: object

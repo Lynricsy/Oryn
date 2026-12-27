@@ -37,6 +37,7 @@ import { areaColors } from "./area-colors";
 import {
 	CommitLead,
 	commitTitle,
+	personKey,
 	useAuthorAvatars,
 	useRoleFace,
 } from "./CommitLead";
@@ -550,9 +551,7 @@ interface Person {
 function peopleOf(commits: readonly RepoCommit[]): Person[] {
 	const by = new Map<string, Person>();
 	for (const c of commits) {
-		const key = c.role
-			? `role:${c.role.role}`
-			: `author:${c.authorEmail.toLowerCase()}`;
+		const key = personKey(c);
 		const p = by.get(key);
 		if (p) p.count++;
 		else by.set(key, { key, commit: c, count: 1 });
