@@ -18,7 +18,12 @@ declare module "i18next" {
 		// biome-ignore lint/style/useShorthandFunctionType: 要与 i18next 的同名接口合并，不能写成 type
 		(
 			key: string | string[],
-			options: TOptions & { defaultValue: string },
+			options: TOptions & {
+				defaultValue: string;
+				// 这两种返回的不是字符串，仍走自带的重载
+				returnObjects?: false;
+				returnDetails?: false;
+			},
 		): string;
 	}
 }
