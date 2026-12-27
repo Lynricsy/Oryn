@@ -260,6 +260,8 @@ describe("InfoPanel orb 规格（M14）", () => {
 		await act(() => vi.advanceTimersByTimeAsync(0));
 		fireEvent.click(screen.getByTestId("info-machine-open"));
 		expect(screen.getByText("@oryn-owner")).toBeInTheDocument();
+		// 还没采到样时也能看进程排行
+		expect(screen.getByRole("button", { name: "CPU 占用排行" })).toBeVisible();
 	});
 });
 

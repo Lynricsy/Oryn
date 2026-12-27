@@ -378,12 +378,17 @@ export const featureScenarios: Scenario[] = [
 			await d.page.locator(".xterm canvas, .xterm-rows").first().waitFor();
 
 			await openTab(d, "信息");
+			await d.page.getByTestId("info-machine-open").click();
 			await d.button("CPU 占用排行").click();
 			await d.page
 				.getByText(/^PID \d+/)
 				.first()
 				.waitFor();
 			await d.page.keyboard.press("Escape");
+			await d.page
+				.getByTestId("machine-layer")
+				.getByRole("button", { name: "返回", exact: true })
+				.click();
 
 			if (d.touch) await openTab(d, "对话");
 			await runCommand(d, "打开文件");
