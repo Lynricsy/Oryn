@@ -27,8 +27,65 @@ export type GroupDim =
 	| "thread"
 	| "purpose";
 
-/** 有名字的用途；其余照键显示 */
-const PURPOSES = ["image-gen", "character"] as const;
+/** 有名字的用途（文案键：`memory:extract` 的冒号写成 `-`） */
+const PURPOSES = [
+	"title",
+	"title-drift",
+	"title-fork",
+	"auto-thinking",
+	"auto-prewalk",
+	"auto-parallel",
+	"auto-graph",
+	"memory",
+	"memory-extract",
+	"memory-consolidate",
+	"memory-relevance",
+	"cache-warm",
+	"compaction",
+	"compaction-handoff",
+	"branch-summary",
+	"discarded-turn",
+	"btw",
+	"recap",
+	"step-summary",
+	"composer-prediction",
+	"commit-message",
+	"job-widget",
+	"job-caption",
+	"task-label",
+	"task-completion-probe",
+	"unexpected-stop",
+	"judge",
+	"judge_batch",
+	"tool-interceptor",
+	"find",
+	"web-search",
+	"ttsr",
+	"omfg",
+	"edit-repair",
+	"magic-edit",
+	"image-gen",
+	"image-describe",
+	"image-question",
+	"character",
+	"speech-rewrite",
+	"skill-description",
+	"extension",
+	"unknown",
+] as const;
+
+/** 用途的显示名；`<用途>:<细分>` 没有单独的名字时写「用途 · 细分」，认不出的照键显示。 */
+function purposeName(key: string, t: TFunction): string {
+	const named = (k: string) => {
+		const p = PURPOSES.find((x) => x === k.replaceAll(":", "-"));
+		return p && t(`stats.purpose.${p}`);
+	};
+	const whole = named(key);
+	if (whole) return whole;
+	const cut = key.indexOf(":");
+	const base = cut > 0 && named(key.slice(0, cut));
+	return base ? `${base} · ${key.slice(cut + 1)}` : key;
+}
 
 /**
  * 分组的显示名与全名（`title`，悬停提示）：折叠项为「其他」，空键按维度给（无项目 / 无空间 / 已删除的线程 / 对话回合）；
@@ -49,8 +106,7 @@ export function groupName(
 		return { name: g.key.slice(g.key.lastIndexOf("/") + 1), title: g.key };
 	}
 	if (dim === "provider") return { name: providerLabel(g.key), title: g.key };
-	const purpose = dim === "purpose" && PURPOSES.find((p) => p === g.key);
-	if (purpose) return { name: t(`stats.purpose.${purpose}`), title: g.key };
+	if (dim === "purpose") return { name: purposeName(g.key, t), title: g.key };
 	const name = g.label || g.key;
 	return { name, title: g.label ? `${g.label} (${g.key})` : g.key };
 }

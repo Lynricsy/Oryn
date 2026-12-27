@@ -145,7 +145,8 @@ export function Figures({
 					</InfoTip>
 				}
 				corner={noPrice ? undefined : corner("cost")}
-				value={noPrice ? t(`stats.detail.${noPrice}`) : statCost(cur.costUsd)}
+				value={noPrice ? t(`stats.fig.none.${noPrice}`) : statCost(cur.costUsd)}
+				muted={noPrice !== undefined}
 				foot={[
 					cur.requests > 0 &&
 						!noPrice &&

@@ -101,10 +101,12 @@ export function Breakdown({
 					logo: logo(g.key),
 					value,
 					cells: [main([g]), second([g])],
+					none: metric === "cost" && unpricedKey([g]) !== undefined,
 				};
 			})}
 			top={top}
 			rest={[main(rest), second(rest)]}
+			restNone={metric === "cost" && unpricedKey(rest) !== undefined}
 			big={formatMetric(
 				metric,
 				sum(groups, (g) => metricOf(metric, g)),

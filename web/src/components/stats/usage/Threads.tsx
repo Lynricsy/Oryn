@@ -159,6 +159,7 @@ export function Threads({
 				const v = metricOf(metric, g);
 				const none = metric === "cost" && unpricedKey([g]);
 				const share = total > 0 ? v / total : 0;
+				const part = none ? "–" : formatShare(v, total);
 				const clickable = g.key !== "" && g.key !== OTHER_KEY;
 				const Row = clickable ? "button" : "div";
 				const where = clickable ? place(g.key) : "";
@@ -210,12 +211,14 @@ export function Threads({
 							</span>
 						)}
 						<span className="text-right">
-							<b className="font-medium text-fg text-sm">
+							<b
+								className={`text-sm ${none ? "font-normal text-muted" : "font-medium text-fg"}`}
+							>
 								{none ? t(`stats.detail.${none}`) : formatMetric(metric, v)}
 							</b>
 							{compact && (
 								<span className="block text-faint">
-									{formatShare(v, total)}
+									{part}
 									{d && ` · ${d}`}
 								</span>
 							)}
@@ -224,7 +227,7 @@ export function Threads({
 							<span className="flex items-center gap-2">
 								{roomy && <ShareBar share={share} className="flex-1" />}
 								<span className="w-9 shrink-0 text-right text-muted @max-4xl:w-full">
-									{formatShare(v, total)}
+									{part}
 								</span>
 							</span>
 						)}
