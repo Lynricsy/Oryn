@@ -281,6 +281,7 @@ export const Composer = memo(function Composer({
 	mainline = false,
 	line: lineMode = false,
 	folded = false,
+	status,
 	onOpen,
 }: {
 	threadId: string;
@@ -294,6 +295,8 @@ export const Composer = memo(function Composer({
 	line?: boolean;
 	/** 往上翻历史时：连主线的常用语也收起 */
 	folded?: boolean;
+	/** 输入框上方的状态行在不在：在时常用语让位。没有状态行的页面不给，重试进度写在读数里 */
+	status?: boolean;
 	/** 一行里点了附件数、模型标：展开 */
 	onOpen?: () => void;
 	/** 外层容器（如线程页整张对话纸面）已接管文件拖拽投放与遮罩时为真，避免双层遮罩与重复加入。 */
@@ -522,7 +525,7 @@ export const Composer = memo(function Composer({
 					],
 				})
 			: [];
-	const stripHidden = reviewing || (mainline ? folded : line);
+	const stripHidden = status || reviewing || (mainline ? folded : line);
 	const shown = shownSet(ghost?.choice ?? null, stripHidden ? [] : strip);
 	const shownRef = useRef(shown);
 	shownRef.current = shown;
@@ -2239,7 +2242,9 @@ export const Composer = memo(function Composer({
 					{!mainline && (
 						<ContextReadout threadId={threadId} drafting={text !== ""} />
 					)}
-					{!coordinator && <ModeStatus threadId={threadId} />}
+					{!coordinator && (
+						<ModeStatus threadId={threadId} retrying={status === undefined} />
+					)}
 					{/* 放页脚而不放停止旁边：每一轮开始它都会消失，不能让停止按钮跟着移位、点空 */}
 					{continuesSoon && (
 						<span role="status" className="truncate text-muted">

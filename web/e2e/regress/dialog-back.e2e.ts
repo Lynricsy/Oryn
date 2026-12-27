@@ -10,7 +10,7 @@ const HOME = "/assistant/b/bot_primary";
 /** 打开第一件在做的事项，开始改说明。返回事项的地址 */
 async function editItem(page: Page) {
 	const row = page.locator("[data-work-item] a").first();
-	const toggle = page.getByTestId("bot-side-toggle");
+	const toggle = page.getByTestId("rail-toggle");
 	await expect(row.or(toggle).first()).toBeVisible();
 	if (!(await row.isVisible())) await toggle.click();
 	await row.click();
@@ -19,6 +19,18 @@ async function editItem(page: Page) {
 	await page.getByRole("textbox", { name: "说明" }).fill(LONG);
 	await expect(page).toHaveURL(/\?item=/);
 	return page.url();
+}
+
+/** 离开主线：手机上侧栏盖着聊天，先退回聊天，再退一步才离开 */
+async function leave(page: Page) {
+	const covered = page.locator("[data-testid=assistant-chat][inert]");
+	if ((await covered.count()) > 0) {
+		await page.goBack();
+		await expect(covered).toHaveCount(0);
+		await expect(page).toHaveURL(new RegExp(`${HOME}$`));
+	}
+	await page.goBack();
+	await expect(page).toHaveURL(/\/projects/);
 }
 
 test("事项写到一半：后退先确认，取消后都还在、再退还会问，确认后只关掉弹窗", async ({
@@ -43,8 +55,7 @@ test("事项写到一半：后退先确认，取消后都还在、再退还会�
 	// 主线页自己没被退掉，再退一步才离开
 	await page.waitForTimeout(300);
 	await expect(page).toHaveURL(new RegExp(`${HOME}$`));
-	await page.goBack();
-	await expect(page).toHaveURL(/\/projects/);
+	await leave(page);
 });
 
 test("事项写到一半：按 Esc 确认后关掉，后退不会再打开它", async ({ page }) => {
@@ -57,8 +68,7 @@ test("事项写到一半：按 Esc 确认后关掉，后退不会再打开它", 
 		.getByRole("button", { name: "放弃并关闭" })
 		.click();
 	await expect(page).toHaveURL(new RegExp(`${HOME}$`));
-	await page.goBack();
-	await expect(page).toHaveURL(/\/projects/);
+	await leave(page);
 	await expect(page.getByRole("dialog")).toHaveCount(0);
 });
 
