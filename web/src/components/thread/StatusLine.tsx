@@ -55,7 +55,8 @@ import {
 	useRunStatus,
 } from "./run-status";
 import { useOrbOf } from "./ThreadHeader";
-import { titleOf } from "./UiRequestCard";
+import { approvalTitle, useToolApproval } from "./ToolApprovalCard";
+import { requestHeading } from "./UiRequestCard";
 
 /** 一句话至少停这么久，一闪而过的跳过 */
 const HOLD_MS = 1500;
@@ -385,14 +386,29 @@ function questionOf(req: ExtensionUiRequest, t: TFunction): string {
 				: resolveAskFormDoc(req.sections, {}, [], []);
 		ask = doc ? askFormTitle(doc) : undefined;
 	}
-	return ask || (titleOf(req, t).split("\n")[0] ?? "");
+	return ask || requestHeading(req, t).head;
+}
+
+/** 在等的那一件：工具审批写成和卡头一样的话。 */
+function Asked({
+	threadId,
+	req,
+}: {
+	threadId: string;
+	req: ExtensionUiRequest;
+}): ReactNode {
+	const { t } = useTranslation();
+	const approval = useToolApproval(threadId, req);
+	return useMemo(
+		() => (approval ? approvalTitle(approval, t) : questionOf(req, t)),
+		[approval, req, t],
+	);
 }
 
 function Waiting({ threadId }: { threadId: string }): ReactNode {
 	const { t } = useTranslation();
 	const req = useThread(threadId, (s) => dockPendingUi(s)[0]);
 	const asked = useOwnerQuestions().find((q) => q.threadId === threadId);
-	const question = useMemo(() => req && questionOf(req, t), [req, t]);
 	const plan = useThread(threadId, (s) => s.planProposal !== null);
 	const resize = useOrbOf(threadId)?.resize;
 	const since = useThread(threadId, (s) =>
@@ -404,14 +420,16 @@ function Waiting({ threadId }: { threadId: string }): ReactNode {
 				<Clock since={Date.now() - elapsedSince(since, Date.now())} />
 			)}
 			<span className="min-w-0 truncate text-fg">
-				{plan
-					? t("dockPill.plan")
-					: req
-						? question
-						: (asked?.question ??
-							(resize?.state === "pending"
-								? t("orbResize.title", { type: resize.toType })
-								: t("statusLine.waiting")))}
+				{plan ? (
+					t("dockPill.plan")
+				) : req ? (
+					<Asked threadId={threadId} req={req} />
+				) : (
+					(asked?.question ??
+					(resize?.state === "pending"
+						? t("orbResize.title", { type: resize.toType })
+						: t("statusLine.waiting")))
+				)}
 			</span>
 		</>
 	);
