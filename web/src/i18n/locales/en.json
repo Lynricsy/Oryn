@@ -73,13 +73,12 @@
 		"avatarUpload": "Upload image",
 		"avatarReset": "Reset",
 		"avatarGlyphs": "Built-in glyphs",
-		"avatarCustom": "Custom (one emoji or Nerd glyph)",
-		"avatarCustomPlaceholder": "Paste one character",
+		"avatarCustom": "Custom",
+		"avatarCustomPlaceholder": "Emoji or Nerd glyph",
 		"avatarUse": "Use",
 		"avatarTooLarge": "The image is still over 128 KiB after compression; try a simpler one.",
 		"avatarDecodeFailed": "Couldn't read this image; use PNG, WebP or JPEG.",
 		"userAvatar": "My avatar",
-		"userAvatarHint": "Shown next to your messages and at the bottom of the sidebar; synced across devices. Images are resized to 128×128.",
 		"userAvatarDefault": "Default (initial of your Git name, or a person icon)",
 		"wallpaper": "Wallpaper",
 		"wallpapers": {
@@ -91,7 +90,6 @@
 		"wallpaperUpload": "Upload image",
 		"wallpaperReplace": "Replace image",
 		"wallpaperRemove": "Remove image",
-		"wallpaperHint": "Appearance and the wallpaper image are saved in this browser only; the image is automatically blurred.",
 		"wallpaperError": "Couldn't use this image: it failed to load or browser storage is full. Wallpaper unchanged.",
 		"appIcon": "App icon",
 		"appIcons": {
@@ -102,28 +100,25 @@
 		"appIconError": "The icon wasn't changed: {{message}}",
 		"layout": "Layout",
 		"resetLayout": "Reset interface layout",
-		"resetLayoutHint": "Restores the collapsed sidebar, thread side panel width, collapsed info cards and desktop view scaling to their defaults. Only affects this device; theme, wallpaper and language stay as they are.",
+		"resetLayoutHint": "Only this device’s layout. Theme, wallpaper and language stay.",
 		"resetLayoutAction": "Reset",
 		"resetLayoutDone": "Restored defaults",
 		"display": "Display",
 		"textScale": "Text size",
-		"textScaleHint": "Scales the interface, terminal and code editor together.",
+		"textScaleHint": "Also scales the terminal and code editor",
 		"textScales": {
 			"s": "Small",
 			"m": "Default",
 			"l": "Large"
 		},
 		"convWidth": "Conversation width",
-		"convWidthHint": "Maximum width of messages and the composer. Narrow screens always use the full width.",
 		"convWidths": {
 			"standard": "Standard",
 			"wide": "Wide",
 			"full": "Full"
 		},
 		"motion": "Motion",
-		"motionHint": "When reduced, transitions and animations finish instantly.",
 		"transparency": "Transparency",
-		"transparencyHint": "When reduced, frosted glass becomes solid panels.",
 		"reducePrefs": {
 			"system": "System",
 			"reduce": "Reduced",
@@ -3257,7 +3252,7 @@
 			"server": "The server ran into an error. Try again in a moment; if it keeps happening, check the orynd log",
 			"unauthorized": "Your session has expired. Sign in again",
 			"forbidden": "You don't have permission to do this",
-			"notFound": "This no longer exists. It may have been deleted",
+			"notFound": "Not found. It may have been deleted.",
 			"conflict": "This conflicts with the current state. Refresh and try again",
 			"tooLarge": "This is too large for the server to accept",
 			"rateLimited": "Too many requests. Try again in a moment",
@@ -3331,11 +3326,11 @@
 		"keywords": {
 			"account": "avatar devices pairing qr code revoke log out change server account 头像 设备 passkey recovery codes",
 			"appearance": "theme dark light accent color wallpaper icon language layout sidebar 主题 语言",
-			"input": "composer send key enter shortcuts keyboard predictions new thread default selection actions phrases habits learning clear 快捷键 常用语",
+			"input": "composer send key enter shortcuts keyboard predictions new thread default selection actions phrases habits learning clear 快捷键 常用语 default target 新对话默认对象",
 			"notifications": "push channels telegram webhook ntfy bark 通知",
 			"desktop": "update tray global shortcut token auto update 桌面 launch at login autostart start hidden",
 			"provider-logins": "Stencil omp pass Codex ChatGPT OpenAI Claude Code Anthropic OAuth API key credentials authorization login antigravity agy gemini subscription model provider sign in quota rewrite risk google add model apikey",
-			"agent-models": "models roles avatars cycle order tags default identity thinking level 模型 角色 default model",
+			"agent-models": "models roles avatars cycle order tags default identity thinking level 模型 角色 default model leftover avatars removed roles other roles 遗留头像",
 			"bots": "bots dedicated primary bot new archive identity title responsibilities duties persona voice 说话风格 avatar skills notes main conversation 专职 assistant identity avatar model thinking system prompt web mcp research computer memory 助手 global assistant shared settings 全局助手",
 			"assistant-gate": "gate gatekeeper review block confirmation card hard limit quota allow instructions block instructions identity environment tools override disable untrusted annotations guard 守门人 ask me first review read-only tools",
 			"automations": "schedules cron timers automation 定时",
@@ -3442,7 +3437,7 @@
 			"agent": "Used by work threads"
 		},
 		"scope": {
-			"appearance": "Only on this device, except language",
+			"appearance": "This device only, except language",
 			"mcp": "Shared by threads and bots",
 			"botDefaults": "Applies to every bot"
 		},
@@ -3549,7 +3544,7 @@
 		"pairQr": {
 			"title": "Connect a phone by scanning",
 			"label": "Server address QR code: {{server}}",
-			"hint": "Tap Scan on the Oryn app's connect page. Scanning only fills in the server address; you still approve by entering the app's pairing code under Approve pairing above."
+			"hint": "After scanning, enter the app’s pairing code under Approve pairing"
 		},
 		"approveTitle": "Approve pairing",
 		"current": "current",
@@ -3569,10 +3564,11 @@
 		"pairInBrowserLink": "Open in browser",
 		"browserRelay": {
 			"title": "Local browser extension (Chrome)",
-			"hint": "Load the Oryn / OMP Browser Relay extension in Chrome, switch to Oryn Cloud mode, and pair with this server. Unshared existing tabs stay hidden from the cloud; creating new tabs and sensitive actions require your confirmation in the extension popup by default.",
+			"hint": "Install the extension in Chrome, switch to Oryn Cloud mode and enter the server address",
 			"onlineCount": "{{count}} extension(s) online",
 			"noneOnline": "No extension online",
-			"pairRisk": "Once approved, this Chrome extension can connect to Oryn and let bound threads drive tabs you explicitly share or approve. You can revoke it anytime under Settings → Account & devices."
+			"pairRisk": "Once approved, this Chrome extension can connect to Oryn and let bound threads drive tabs you explicitly share or approve. You can revoke it anytime under Settings → Account & devices.",
+			"tip": "Existing tabs you haven’t shared stay hidden from the cloud. New tabs and risky actions need your OK in the extension by default."
 		},
 		"revokeConfirmBody": "It's signed out right away and has to be paired again to be used. Threads running on this device itself are disconnected, with their transcripts kept. Other threads aren't affected."
 	},
@@ -4740,7 +4736,6 @@
 	},
 	"agentPages": {
 		"scope": "Changes are pushed to orbs after saving. They don't apply to the global assistant.",
-		"scopeConfig": "Saved to config.yml and pushed to orbs and to the global assistant.",
 		"apply": {
 			"pushing": "Pushing to running orbs…",
 			"pushed": "Pushed. Idle sessions pick it up now; sessions mid-turn pick it up when the turn ends.",
@@ -4995,11 +4990,8 @@
 		},
 		"roles": {
 			"cycleTitle": "Cycle order",
-			"cycleHint": "/model and the role track switch roles in this order. Drag or use the arrows to reorder.",
-			"othersTitle": "Other roles",
-			"othersHint": "Roles outside the cycle. They can still be referenced with @role or used internally.",
-			"orphansTitle": "Leftover avatars",
-			"orphansHint": "These roles are no longer in config.yml; only their avatars remain.",
+			"othersTitle": "Not in the cycle",
+			"orphansTitle": "Removed roles",
 			"new": "New role",
 			"newTitle": "New custom role",
 			"roleId": "Role ID",
@@ -5036,16 +5028,16 @@
 			"displayNameInput": "Display name for {{name}}",
 			"delete": "Delete this role",
 			"deleteConfirm": "Delete the role “{{name}}”?",
-			"deleteBody": "Removes its cycle position, model, fallback chain and display name from config.yml. Its avatar stays under leftover avatars, where you can clear it.",
+			"deleteBody": "Removes its cycle position, model, fallback chain and display name from config.yml. Its avatar stays under Removed roles, where you can clear it.",
 			"sessionTitle": "New sessions",
 			"thinking": "Default thinking level",
-			"thinkingHint": "New sessions start here when no thinking level is given (defaultThinkingLevel in config.yml); a model's own default level takes precedence. Unset means “{{fallback}}”."
+			"thinkingHint": "A model’s own default level takes precedence"
 		}
 	},
 	"language": {
 		"title": "Global language",
 		"label": "Language",
-		"hint": "Synced across devices. Applies to the interface, generated agent titles, and tool call intents."
+		"hint": "Synced across devices; agents write titles in it too"
 	},
 	"account": {
 		"connection": "Connection and session",
@@ -5053,7 +5045,6 @@
 		"serverHint": "Takes you to the connect page; after you confirm, this device's sign-in on this server is removed.",
 		"changeServer": "Change server…",
 		"session": "Sign-in on this browser",
-		"sessionHint": "You'll need to sign in again afterwards.",
 		"logout": "Sign out",
 		"passkeys": {
 			"title": "Passkeys",
@@ -8151,7 +8142,7 @@
 		"summary": {
 			"title": "Notification summary",
 			"label": "Summarize finished-turn notifications with a model",
-			"hint": "When a thread finishes, its last reply is condensed into a line or two before it is pushed. On timeout or failure the plain-text excerpt is sent instead. Questions and error notifications are unaffected.",
+			"hint": "Makes an extra model call to summarize the last reply before pushing. On timeout or failure, sends a plain-text excerpt.",
 			"model": "Summary model",
 			"modelDefault": "Not set: uses the default role's model",
 			"modelChange": "Change",
@@ -8170,12 +8161,12 @@
 				"unsupported": "Unsupported"
 			},
 			"allow": "Allow system notifications",
-			"deniedHint": "The browser blocked them; allow notifications again in the site settings.",
+			"deniedHint": "The browser blocked notifications. Allow them in site settings.",
 			"unsupported": "This browser doesn't support system notifications; they still show up in the sidebar bell.",
 			"insecure": "System notifications and background push need HTTPS. This connection isn't secure, so notifications only show up in the sidebar bell.",
 			"homeScreen": "On iPhone / iPad, use Safari's Share → Add to Home Screen first, then open Oryn from the home screen to turn on background push.",
 			"push": "Background push",
-			"pushHint": "Works even with the tab closed; delivered through the browser's push service.",
+			"pushHint": "Arrives even with the tab closed, through the browser’s push service",
 			"others": "Other subscribed browsers and devices",
 			"subscribedAt": "Subscribed {{when}}",
 			"viaGateway": "Via push gateway {{host}}",
@@ -10457,20 +10448,16 @@
 		"overview": "Overview"
 	},
 	"identity": {
-		"agentTitle": "Default agent identity",
-		"agentHint": "Default name and avatar on turns in regular conversations: shown when no role is picked, or when a custom role has no avatar. Synced across devices.",
+		"agentTitle": "Default name and avatar",
 		"name": "Name",
 		"namePlaceholder": "Not set",
 		"assistantTitle": "Global assistant",
 		"assistantDefault": "Default sparkle mark",
 		"tabPreview": "Tab bar preview",
-		"newThreadTitle": "Default target for new conversations",
-		"newThreadHint": "What the composer on the home screen preselects each time it opens. Stored on the server, so it's the same on every device.",
+		"newThreadTitle": "New conversations go to",
 		"newThreadTargets": {
-			"role": "Agent (default role)",
-			"roleHint": "Works in a new thread with the default role from config.yml.",
-			"assistant": "Global assistant",
-			"assistantHint": "Sends it to the global assistant, which decides what to do."
+			"role": "New thread",
+			"assistant": "Global assistant"
 		},
 		"title": "Title",
 		"titlePlaceholder": "e.g. Personal assistant",
@@ -12008,9 +11995,8 @@
 	},
 	"providerLogins": {
 		"provider": "Model provider",
-		"intro": "Credentials stay on the control plane. After signing in, choose a model in Models and roles. Running agents may need a restart.",
+		"intro": "Credentials stay on the control plane. Running agents may need a restart.",
 		"about": {
-			"stencil": "Use omp pass or a Stencil API key for chat models, Jev judgments, Spotlight ranking and web search, depending on your plan.",
 			"openai-codex": "Sign in to Codex with your ChatGPT account. If the browser callback fails, try a device code.",
 			"anthropic": "Sign in with your Claude Code subscription. Long-lived credentials last longer, so only use them on a trusted server."
 		},
@@ -12341,11 +12327,10 @@
 	"composerSettings": {
 		"title": "Phrases and habits",
 		"phrases": "Show saved phrases",
-		"phrasesHint": "Your saved phrases appear above an empty message box. Tap one to fill the box; nothing is sent. They also complete what you type by prefix.",
 		"learning": "Learn from messages I send",
-		"learningHint": "Only remembers short messages you typed yourself (up to 120 characters, without attachments, quotes or messages sent on your behalf). Used only to rank and complete suggestions in the message box, never sent to a model. Entries not seen again for 90 days are deleted. Turning this off stops recording; what was learned stays until cleared or expired.",
+		"learningHint": "Only short messages you typed. Never sent to a model; removed after 90 days unused. Turning it off stops learning but keeps what was learned.",
 		"clear": "Clear learned habits",
-		"clearHint": "Deletes the habits learned for every Bot and project. Saved phrases are kept.",
+		"clearHint": "Clears habits learned across all bots and projects",
 		"cleared": "Learned habits cleared.",
 		"clearConfirm": "Clear all learned habits?",
 		"clearConfirmBody": "Habits learned for every Bot and project are deleted and cannot be restored. Saved phrases and conversations are not affected.",
@@ -12355,7 +12340,6 @@
 		"editTitle": "Edit phrase",
 		"phraseText": "Text",
 		"empty": "No saved phrases yet",
-		"phraseListHint": "Shared across your devices and Bots. Drag or use move up / down to reorder; earlier ones show first.",
 		"moveUp": "Move up",
 		"moveDown": "Move down",
 		"more": "More actions",
@@ -12400,16 +12384,14 @@
 		"composer": "Composer",
 		"sendKey": {
 			"title": "Send key",
-			"hint": "This device only. The other combination inserts a new line.",
-			"option": "{{key}} sends"
+			"option": "{{key}} sends, {{newline}} new line"
 		},
 		"predictions": {
 			"title": "Predict my next message",
-			"hint": "After each turn, the active model guesses your next message and shows it as gray text in the empty composer; Tab or → inserts it (tap it on touch screens). One extra billed request per turn.",
+			"hint": "One extra billed request per turn",
 			"alternatives": "Offer alternatives",
-			"alternativesHint": "Up to four predictions in one request; press Tab again after inserting to switch to the next.",
-			"needsPredictions": "Turn on predictions first.",
-			"omp": "omp setting: saved to config.yml and pushed to orbs and the global assistant."
+			"alternativesHint": "Press Tab for the next one",
+			"needsPredictions": "Turn on predictions first."
 		},
 		"shortcuts": {
 			"title": "Keyboard shortcuts",
@@ -12439,7 +12421,7 @@
 	},
 	"selectionActions": {
 		"title": "Selection actions",
-		"hint": "Shown in the context menu when text is selected; your prompt is sent to the model together with the selection.",
+		"hint": "Used from the context menu; sends the prompt and your selection to the model",
 		"add": "Add action",
 		"name": "Name",
 		"prompt": "Prompt",
@@ -13381,7 +13363,7 @@
 	},
 	"loadState": {
 		"loading": "Loading…",
-		"failed": "Couldn't load this",
+		"failed": "Couldn’t load. Try again.",
 		"stale": "Couldn't refresh. Showing what was loaded last",
 		"retry": "Retry",
 		"more": "Couldn't load more"
