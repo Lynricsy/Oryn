@@ -451,7 +451,9 @@ function RailLayout({
 				>
 					<NativeHeaderContext.Provider value={!away}>
 						{screen(
-							tabbed ? { hidden: away } : { edgeRight: !segments && !sideOpen },
+							tabbed
+								? { hidden: away }
+								: { edgeRight: !segments && !sideOpen, hidden: cover },
 						)}
 					</NativeHeaderContext.Provider>
 					{/* 第一次对话的空状态叠在聊天区上，让出头像页头 */}

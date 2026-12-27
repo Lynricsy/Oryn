@@ -1668,6 +1668,45 @@ describe("OrbDesktop 按屏（M45）", () => {
 		);
 	});
 
+	it("从侧栏放大到触屏全屏页：请求和「完成」「跳过」还在", () => {
+		vi.stubGlobal(
+			"matchMedia",
+			vi.fn((q: string) => ({
+				matches: q === "(pointer: coarse)",
+				addEventListener: () => {},
+				removeEventListener: () => {},
+			})),
+		);
+		const ask = {
+			threadId: "T-asker",
+			requestId: "req-13",
+			kind: "code",
+			reason: "输入短信验证码",
+		};
+		render(
+			view(
+				sharedOrb("ready", {
+					...READY,
+					control: { state: "ask", userHeld: true, ask },
+				} as typeof READY),
+				SHORT,
+				{ rail: { fill: true }, onBack: () => {} },
+			),
+		);
+		act(() => last().h.onStatus("connected"));
+		expect(screen.getByTestId("desktop-panel")).toHaveAttribute(
+			"data-immersive",
+		);
+		const banner = screen.getByTestId("desktop-ask");
+		expect(banner).toHaveTextContent("输入短信验证码");
+		expect(
+			within(banner).getByRole("button", {
+				name: i18n.t("deskPanel.control.done"),
+			}),
+		).toBeEnabled();
+		vi.unstubAllGlobals();
+	});
+
 	it("非 main 屏 4409：提示电脑不支持分屏，不重试", () => {
 		render(view(sharedOrb("ready", READY), SHORT));
 		act(() => last().h.onStatus("closed", 4409));

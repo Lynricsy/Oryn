@@ -5,7 +5,13 @@
  * 页签语义（tablist，下面的桌面就是所选屏的面板）：Tab 进入当前选中的一项，左右方向键（Home / End）移动并选中。
  * 不做缩略图（计划 D4 的非目标）。
  */
-import { type KeyboardEvent, type ReactNode, useRef } from "react";
+import {
+	type KeyboardEvent,
+	type ReactNode,
+	type RefObject,
+	useEffect,
+	useRef,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { type Bot, useBots } from "../../api/bot-queries";
 import type { Orb } from "../../api/client";
@@ -105,6 +111,7 @@ export function ScreenSwitcher({
 	value,
 	own,
 	onChange,
+	refocus,
 }: {
 	orb: Orb;
 	/** 要列出的屏（`main` 在前） */
@@ -114,10 +121,17 @@ export function ScreenSwitcher({
 	/** 页面所属 Bot 的屏（`AssistantComputer.screen`） */
 	own: string;
 	onChange: (screen: string) => void;
+	/** 用方向键换屏时置真：换屏会重建这一排，挂上后把焦点放回选中的一项 */
+	refocus: RefObject<boolean>;
 }): ReactNode {
 	const { t } = useTranslation();
 	const bots = useBots().data?.bots ?? [];
 	const buttons = useRef(new Map<string, HTMLButtonElement>());
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 只在挂上时
+	useEffect(() => {
+		if (refocus.current) buttons.current.get(value)?.focus();
+		refocus.current = false;
+	}, []);
 	const move = (e: KeyboardEvent<HTMLButtonElement>, i: number) => {
 		const n = screens.length;
 		const next =
@@ -133,8 +147,8 @@ export function ScreenSwitcher({
 		const target = screens[next];
 		if (!target) return;
 		e.preventDefault();
+		refocus.current = target.id !== value;
 		onChange(target.id);
-		buttons.current.get(target.id)?.focus();
 	};
 	return (
 		<div

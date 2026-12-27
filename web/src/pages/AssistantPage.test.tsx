@@ -54,6 +54,7 @@ vi.mock("./ThreadPage", async (orig) => ({
 		dockNotice,
 		mainline,
 		edgeRight = true,
+		hidden,
 		subheader,
 	}: {
 		threadId: string;
@@ -63,6 +64,7 @@ vi.mock("./ThreadPage", async (orig) => ({
 		dockNotice?: ReactNode;
 		mainline?: boolean;
 		edgeRight?: boolean;
+		hidden?: boolean;
 		subheader?: ReactNode;
 	}) => (
 		<div
@@ -72,6 +74,7 @@ vi.mock("./ThreadPage", async (orig) => ({
 			data-disabled={String(Boolean(disabled))}
 			data-mainline={String(Boolean(mainline))}
 			data-edge-right={String(edgeRight)}
+			data-hidden={String(Boolean(hidden))}
 		>
 			{header?.({
 				sidebarToggle: false,
@@ -663,6 +666,8 @@ describe("AssistantPage：它的电脑", () => {
 			expect(layer).toBeVisible();
 			act(() => go("/assistant/b/bot_primary?computer=full"));
 			expect(chat.closest("[inert]")).not.toBeNull();
+			// 盖住时不算在看这段对话，新消息照常通知
+			expect(chat).toHaveAttribute("data-hidden", "true");
 			expect(screen.getByTestId("computer-layer")).toBe(layer);
 			// 点左侧栏的 Bot：露出对话，电脑还在旁边
 			act(() => go("/assistant/b/bot_primary"));
@@ -673,6 +678,7 @@ describe("AssistantPage：它的电脑", () => {
 			act(() => uiStore.getState().setBotSide(true));
 			expect(screen.queryByTestId("computer-layer")).toBeNull();
 			expect(screen.getByTestId("screen")).toBe(chat);
+			expect(chat).toHaveAttribute("data-hidden", "false");
 		} finally {
 			window.innerWidth = width;
 		}

@@ -9,7 +9,7 @@
  * - 没有电脑、不用电脑、绑定的那台已不在时，没有标签，只有一句话和一个动作。
  * - 状态取 `GET bots/{id}/computer`，实时状态取 WS 推送的 orb；刷新失败时在标签下面写明并给重试，已读到的照常显示。
  */
-import { type ReactNode, useCallback, useMemo, useState } from "react";
+import { type ReactNode, useCallback, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate } from "react-router";
 import {
@@ -143,6 +143,7 @@ export default function ComputerLayer({
 		view.screen && screens?.some((s) => s.id === view.screen)
 			? view.screen
 			: ownScreen;
+	const refocus = useRef(false);
 	const selectScreen = (id: string) =>
 		onView({ ...view, screen: id === ownScreen ? null : id });
 	const binding = computer?.binding
@@ -301,6 +302,7 @@ export default function ComputerLayer({
 									value={screen}
 									own={ownScreen}
 									onChange={selectScreen}
+									refocus={refocus}
 								/>
 							),
 						}}

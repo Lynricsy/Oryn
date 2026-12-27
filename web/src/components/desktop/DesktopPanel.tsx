@@ -76,7 +76,7 @@ import {
 	screenDesktop,
 	screenOf,
 } from "../../lib/desktop-screens";
-import { useCoarsePointer } from "../../lib/viewport";
+import { useBreakpoint, useCoarsePointer } from "../../lib/viewport";
 import { answerUi, wakeThread } from "../../state/actions";
 import { uiStore, useDesktopScale, useUi } from "../../state/ui";
 import { ChromeLead, ChromeTail } from "../layout/WindowControls";
@@ -492,6 +492,7 @@ function DesktopView({
 	// 会话里读最新偏好（会话只在连接条件变化时重建）
 	// 侧栏里的画面很小：跟着它改分辨率，桌面就小得没法用，只缩放
 	const thumb = rail !== undefined && !rail.fill && !fs;
+	const expanded = useBreakpoint() === "expanded";
 	const effectiveScale = kbOpen || thumb ? "fit" : operating ? "follow" : scale;
 	const holdSize = operating && scale === "fit";
 	// 软键盘打开时点画面不抢焦点，系统键盘不收起
@@ -1058,9 +1059,10 @@ function DesktopView({
 	);
 
 	// 全屏页的顶栏已有 agent / 用户操作的标题与主按钮，横幅区只留 agent 的请求
-	// 侧栏里谁在操作写在画面下面那一行，也不出横幅
-	const shownControl =
-		rail || (immersive && ctl.state !== "ask") ? null : controlBanner;
+	// 侧栏里谁在操作写在画面下面那一行，也不出横幅；从侧栏放大到全屏页时，请求照样在横幅里
+	const shownControl = (immersive ? ctl.state === "ask" : !rail)
+		? controlBanner
+		: null;
 	const notes = (shownControl ||
 		banner ||
 		notice ||
@@ -1433,6 +1435,8 @@ function DesktopView({
 				data-testid="desktop-panel"
 				data-layout={thumb ? "rail" : "page"}
 				data-fullscreen={fs || undefined}
+				// 窄屏时外层已经让出软键盘
+				style={expanded ? { paddingBottom: "var(--kb-inset, 0px)" } : undefined}
 			>
 				<div
 					className={
@@ -1453,7 +1457,8 @@ function DesktopView({
 						aria-label={t("deskPanel.toolbar")}
 						className={`flex min-w-0 items-center gap-0.5 ${thumb ? "pr-2 pl-2.5" : ""}`}
 					>
-						{rail.screens ?? <span className="flex-1" />}
+						{/* 换屏会重建这一块，全屏随之退出：全屏里不给 */}
+						{(!fs && rail.screens) || <span className="flex-1" />}
 						{profileMenu}
 						<ClipboardPopover
 							remoteText={remoteClip}
