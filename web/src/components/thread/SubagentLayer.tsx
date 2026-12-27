@@ -5,6 +5,7 @@
 import { type KeyboardEvent, type ReactNode, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { isSendKey } from "../../lib/composer";
+import { formatCost } from "../../lib/format";
 import { useImeComposition } from "../../lib/ime";
 import { steerSubagentFrame } from "../../state/actions";
 import { useKeptDraft, useKeptSend } from "../../state/kept-drafts";
@@ -21,7 +22,7 @@ import { composerInputClass, SendKey } from "../composer/ComposerParts";
 import { useGrowingInput } from "../composer/useGrowingInput";
 import { Markdown } from "../markdown/Markdown";
 import { RAIL_LINK } from "../rail/parts";
-import { lastReply, recentSteps, StepRow } from "../rail/steps";
+import { BriefStep, lastReply, recentSteps, StepRow } from "../rail/steps";
 import { agentStateLabel } from "../transcript/AgentAvatar";
 import { SubagentModelContext } from "../transcript/SubagentModelContext";
 import { SubagentNow, SubagentTime } from "../transcript/SubagentReadout";
@@ -73,7 +74,10 @@ export function SubagentLayer({
 	const agent = session.agent ?? row.agent;
 	const running = state === "running" || state === "pending";
 	const label = agentStateLabel(t, state, session.archiveReason);
-	const empty = steps.length === 0 && !text;
+	const now = running ? progress?.activity : undefined;
+	const recent = steps.length === 0 ? (progress?.recent ?? []) : [];
+	const listed = steps.length + recent.length;
+	const empty = listed === 0 && !text;
 	return (
 		<InfoLayer
 			testId="subagent-layer"
@@ -118,9 +122,17 @@ export function SubagentLayer({
 			<h2 className="m-0 mt-2 font-semibold text-fg text-lg leading-6 [overflow-wrap:anywhere]">
 				{session.description ?? subagentName(row.id)}
 			</h2>
-			{session.timing && (
+			{(session.timing || progress?.toolCount) && (
 				<p className="m-0 mt-1 flex items-center gap-2 text-faint text-xs tabular-nums">
-					<SubagentTime running={running} timing={session.timing} />
+					{session.timing && (
+						<SubagentTime running={running} timing={session.timing} />
+					)}
+					{progress?.toolCount !== undefined && (
+						<span>{t("panel.stepCount", { count: progress.toolCount })}</span>
+					)}
+					{progress?.cost !== undefined && (
+						<span>{formatCost(progress.cost)}</span>
+					)}
 					{progress?.contextTokens !== undefined && progress.resolvedModel && (
 						<SubagentModelContext
 							tokens={progress.contextTokens}
@@ -141,17 +153,30 @@ export function SubagentLayer({
 				</div>
 			) : (
 				<>
-					{(steps.length > 0 || (running && progress?.activity)) && (
+					{(listed > 0 || now) && (
 						<ul className="m-0 mt-4 list-none p-0">
-							{steps.map((s) => (
-								<StepRow key={s.id} step={s} failed={!running} />
+							{steps.map((s, i) => (
+								<StepRow
+									key={s.id}
+									step={s}
+									failed={!running}
+									past={now !== undefined || i < listed - 1}
+								/>
 							))}
-							{running && progress?.activity && (
+							{recent.map((s, i) => (
+								<BriefStep
+									// biome-ignore lint/suspicious/noArrayIndexKey: 只有最近几条，没有编号
+									key={i}
+									{...s}
+									past={now !== undefined || i < listed - 1}
+								/>
+							))}
+							{now && (
 								<li className="rail-row-in flex items-center gap-2.5 py-1 font-medium text-[0.8125rem] text-fg leading-5">
 									<span className="grid h-5 w-5 shrink-0 place-items-center">
 										<Spinner size={12} />
 									</span>
-									<SubagentNow activity={progress.activity} />
+									<SubagentNow activity={now} brief />
 								</li>
 							)}
 						</ul>

@@ -1,14 +1,16 @@
 /** 一段对话最近做了什么：最后说完的答复，和最近几次工具调用。派出的线程、子 agent 的详情共用。 */
+
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { turnAnswers } from "../../lib/answers";
 import type { JsonRecord } from "../../state/message-builder";
+import type { SubagentRecentStep } from "../../state/subagent-tree";
 import type { LiveTool } from "../../state/thread-reducer";
 import type { TranscriptHistory } from "../../state/transcript";
 import { toolCallStatus } from "../../tool-render/facts";
 import { Elapsed } from "../../tool-render/parts";
 import { baseToolName, resolveToolRenderer } from "../../tool-render/registry";
-import { xdevCardOf } from "../../tool-render/tools/xdev";
+import { mcpOrigin, xdevCardOf } from "../../tool-render/tools/xdev";
 import { isRecord } from "../../tool-render/util";
 import { textOfContent, toolResultLike } from "../transcript/MessageView";
 import { Icon } from "../ui/icons";
@@ -95,9 +97,12 @@ export function recentSteps(
 export function StepRow({
 	step,
 	failed,
+	past = false,
 }: {
 	step: Step;
 	failed: boolean;
+	/** 后面还有更新的一步：淡一档 */
+	past?: boolean;
 }): ReactNode {
 	const result = toolResultLike(step.result);
 	const partialResult = result
@@ -126,7 +131,9 @@ export function StepRow({
 				<StepMark status={status} />
 			</span>
 			{intent ? (
-				<span className="line-clamp-2 min-w-0 flex-1 text-fg [overflow-wrap:anywhere]">
+				<span
+					className={`line-clamp-2 min-w-0 flex-1 [overflow-wrap:anywhere] ${past ? "text-muted" : "text-fg"}`}
+				>
 					{intent}
 				</span>
 			) : (
@@ -146,6 +153,39 @@ export function StepRow({
 					className="shrink-0 text-2xs text-faint tabular-nums"
 				/>
 			)}
+		</li>
+	);
+}
+
+/** 只有名字和摘要的一步：对话还没拿到时，按进度里报的最近几次工具调用列。 */
+export function BriefStep({
+	tool,
+	args,
+	intent,
+	failed,
+	past,
+}: SubagentRecentStep & { past: boolean }): ReactNode {
+	const mcp = mcpOrigin(tool, undefined);
+	return (
+		<li
+			data-worker-step={failed ? "error" : "ok"}
+			className="flex gap-2.5 py-1 text-[13px] leading-5"
+		>
+			<span className="grid h-5 w-5 shrink-0 place-items-center">
+				<StepMark status={failed ? "error" : "ok"} />
+			</span>
+			<span
+				className={`line-clamp-2 min-w-0 flex-1 [overflow-wrap:anywhere] ${past ? "text-muted" : "text-fg"}`}
+			>
+				{intent ?? (
+					<>
+						<span className="font-medium">
+							{mcp ? `${mcp.server} / ${mcp.tool}` : baseToolName(tool)}
+						</span>{" "}
+						{args}
+					</>
+				)}
+			</span>
 		</li>
 	);
 }

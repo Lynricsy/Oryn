@@ -27,7 +27,7 @@ function mount(data: Schemas["SessionFiles"]) {
 
 /** 展开状态会记住，别的用例可能已经点开过。 */
 async function expand() {
-	const row = screen.getByRole("button", { name: /对话引用的文件/ });
+	const row = screen.getByRole("button", { name: /引用的文件/ });
 	if (row.getAttribute("aria-expanded") !== "true") await userEvent.click(row);
 }
 

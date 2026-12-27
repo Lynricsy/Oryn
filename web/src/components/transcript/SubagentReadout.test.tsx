@@ -205,7 +205,7 @@ describe("信息面板的子 agent 行", () => {
 				lastIntent: "跑测试",
 			}),
 		);
-		expect(now()).toBe("bash跑 测试");
+		expect(now()).toBe("跑 测试");
 		deliver(
 			progress("A", {
 				currentTool: "read",

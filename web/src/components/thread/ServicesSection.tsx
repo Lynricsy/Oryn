@@ -181,7 +181,8 @@ function ServiceRow({
 						{t("services.restarts", { count: s.restarts })}
 					</span>
 				)}
-				<span className="-mr-1.5 ml-auto flex shrink-0 items-center">
+				{/* 触屏上每个按钮各占 40×44，挨着也不会点错 */}
+				<span className="-mr-1.5 ml-auto flex shrink-0 items-center pointer-coarse:-my-1 pointer-coarse:[&>button]:h-10 pointer-coarse:[&>button]:w-10">
 					{busy && <Spinner size={12} />}
 					{active ? (
 						<IconButton

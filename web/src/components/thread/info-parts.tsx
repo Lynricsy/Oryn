@@ -602,12 +602,19 @@ function MetricTile({
 	proc?: ProcSource;
 	sort: ProcSort;
 }): ReactNode {
+	const { t } = useTranslation();
 	const tile = wide ? (
-		<InfoBlock
-			className={`h-32 pb-0 ${proc ? "transition-colors duration-150 group-hover/tile:bg-hover" : ""}`}
-		>
+		<InfoBlock className="h-32 pb-0">
 			<div className="relative z-[1] flex items-baseline justify-between gap-3">
-				<h3 className="text-muted text-sm">{label}</h3>
+				<h3 className="flex items-center gap-2 text-muted text-sm">
+					{label}
+					{proc && (
+						<span className="inline-flex items-center gap-0.5 text-faint text-xs transition-colors duration-150 group-hover/tile:text-accent-ink">
+							{t("panel.processes")}
+							<Icon name="chevronRight" size={10} aria-hidden />
+						</span>
+					)}
+				</h3>
 				<BigValue
 					value={value}
 					suffix={suffix}

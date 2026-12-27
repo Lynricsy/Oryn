@@ -98,6 +98,7 @@ import { DockerBadge } from "../ui/OrbBadges";
 import { OrbEmblem } from "../ui/OrbEmblem";
 import {
 	Button,
+	Dialog,
 	ErrorText,
 	IconButton,
 	Menu,
@@ -160,13 +161,7 @@ function useCardFold(key: string) {
 }
 
 /** orb 停机时状态行右侧的唤醒按钮（打开线程页不会自动唤醒：冷启动代价高）。 */
-function WakeButton({
-	threadId,
-	label = "thread.orbWake",
-}: {
-	threadId: string;
-	label?: "thread.orbWake" | "env.retry";
-}) {
+function WakeButton({ threadId }: { threadId: string }) {
 	const { t } = useTranslation();
 	const [pending, setPending] = useState(false);
 	const [error, setError] = useState<unknown>(null);
@@ -184,7 +179,7 @@ function WakeButton({
 	return (
 		<div className="ml-auto flex min-w-0 flex-col items-end gap-1 text-right">
 			<Button size="sm" busy={pending} onClick={() => void wake()}>
-				{t(label)}
+				{t("thread.orbWake")}
 			</Button>
 			{error !== null && <ErrorText error={error} />}
 		</div>
@@ -417,7 +412,7 @@ function FaultNotice({
 						<>
 							{who} {t(`services.status.${s.status}`)}
 							{s.restarts > 0 &&
-								` · ${t("services.restarts", { count: s.restarts })}`}
+								t("panel.restartedTimes", { count: s.restarts })}
 						</>
 					}
 				>
@@ -862,8 +857,11 @@ function WorkspaceSection({
 					)}
 				</Spec>
 			</div>
-			<p className="mt-2.5 text-faint text-xs leading-[18px]">
-				{t(restoring ? "envBanner.restoringHint" : "workspace.hint")}
+			<p
+				className="mt-2.5 text-faint text-xs leading-[18px]"
+				title={restoring ? undefined : t("workspace.hint")}
+			>
+				{t(restoring ? "envBanner.restoringHint" : "workspace.restart")}
 				{workspace.workspaceOnly && ` ${t("envBanner.savedWorkspaceOnly")}`}
 			</p>
 			{error !== null && (
@@ -872,6 +870,70 @@ function WorkspaceSection({
 				</div>
 			)}
 		</InfoBlock>
+	);
+}
+
+/** orb 没能启动：大字说出了什么事、一句原因，下面重试；「日志」看服务端给的原文。 */
+function StartFailed({ threadId, orb }: { threadId: string; orb: Orb }) {
+	const { t } = useTranslation();
+	const [log, setLog] = useState(false);
+	const thread = useThread(threadId, (s) => s.thread?.error);
+	const retry = useMutation({ mutationFn: () => wakeThread(threadId) });
+	const raw = orb.failureReason ?? "";
+	const lost = lostReasonKey(raw);
+	const why =
+		(thread?.kind === "orb_failed" && threadFailureText(t, thread)) ||
+		(lost ? t(lost, { detail: "" }) : raw.split("\n")[0]);
+	return (
+		<section
+			data-testid="info-start-failed"
+			className="flex gap-3 rounded-lg bg-err/8 p-3.5"
+		>
+			<OrbEmblem
+				state="failed"
+				size={52}
+				cpu={[]}
+				label={t("orbState.failed")}
+				className="-ml-1 shrink-0"
+			/>
+			<div className="min-w-0 flex-1">
+				<h3 className="font-semibold text-xl leading-7 tracking-tight">
+					{t("panel.startFailed")}
+				</h3>
+				<p className="m-0 mt-0.5 text-muted text-sm leading-5 [overflow-wrap:anywhere]">
+					{why || t("env.noReason")}
+				</p>
+				<div className="mt-3 flex items-center gap-2">
+					<Button
+						variant="primary"
+						icon="refresh"
+						busy={retry.isPending}
+						onClick={() => retry.mutate()}
+					>
+						{t("env.retry")}
+					</Button>
+					{raw && (
+						<Button variant="ghost" onClick={() => setLog(true)}>
+							{t("env.log")}
+						</Button>
+					)}
+				</div>
+				<div className="empty:hidden">
+					<ErrorText error={retry.error} />
+				</div>
+			</div>
+			{log && (
+				<Dialog
+					open
+					title={t("panel.startFailed")}
+					onClose={() => setLog(false)}
+				>
+					<pre className="m-0 whitespace-pre-wrap font-mono text-xs leading-5 [overflow-wrap:anywhere]">
+						{raw}
+					</pre>
+				</Dialog>
+			)}
+		</section>
 	);
 }
 
@@ -900,9 +962,6 @@ function OrbSection({ threadId }: { threadId: string }) {
 	const cpuValues = useMemo(() => samples.map(cpuShare), [samples]);
 	const memValues = useMemo(() => samples.map((x) => x.memUsedMB), [samples]);
 	const layer = useInfoLayer("machine");
-	const threadError = useThread(threadId, (s) => s.thread?.error);
-	const failure =
-		threadError?.kind === "orb_failed" ? threadFailureText(t, threadError) : "";
 	if (!orb) {
 		if (workspace)
 			return <WorkspaceSection threadId={threadId} workspace={workspace} />;
@@ -931,20 +990,16 @@ function OrbSection({ threadId }: { threadId: string }) {
 	// runner 停机 = 离线，只能等它自己重连，唤醒必然失败（runner_offline）；box 的启停只由 Boxes 页决定
 	const stopped = orb.state === "stopped" || orb.state === "stopping";
 	const wake = !runner && !orb.box && !running && stopped;
+	if (orb.state === "failed" && !runner)
+		return <StartFailed threadId={threadId} orb={orb} />;
 	const last = samples[samples.length - 1];
 	const lastCpu = last ? cpuShare(last) : undefined;
-	const broken = orb.state === "failed" && !runner;
-	const raw = broken ? orb.failureReason : undefined;
-	const lost = raw ? lostReasonKey(raw) : null;
-	const why = broken
-		? failure || (lost ? t(lost, { detail: "" }) : raw)
-		: undefined;
-	const meters = last !== undefined && !stopped && !broken;
+	const meters = last !== undefined && !stopped;
 	return (
 		<>
 			<section
 				data-testid="info-machine"
-				className={`shrink-0 overflow-hidden rounded-lg ${broken ? "bg-err/8" : "bg-raised"}`}
+				className="shrink-0 overflow-hidden rounded-lg bg-raised"
 			>
 				{/* 按 orb 而不是按服务挂载：重启的服务恢复后离开故障列表，提示行仍要把结果说完 */}
 				<FaultNotice
@@ -975,7 +1030,7 @@ function OrbSection({ threadId }: { threadId: string }) {
 						/>
 						<span className="min-w-0 flex-1">
 							<span className="block truncate font-semibold text-[1rem] leading-5">
-								{broken ? t("env.orbFailed") : stateLabel}
+								{stateLabel}
 							</span>
 							<span className="block truncate text-faint text-xs leading-[17px]">
 								{runner && t("runner.label")}
@@ -1013,7 +1068,7 @@ function OrbSection({ threadId }: { threadId: string }) {
 								/>
 							</>
 						)}
-						{!wake && !broken && (
+						{!wake && (
 							<Icon
 								name="chevronRight"
 								size={12}
@@ -1027,25 +1082,13 @@ function OrbSection({ threadId }: { threadId: string }) {
 							<BoxStartLink boxId={box.id} />
 						</div>
 					) : (
-						(wake || broken) && (
+						wake && (
 							<div className="pr-3">
-								<WakeButton
-									threadId={threadId}
-									{...(broken && { label: "env.retry" })}
-								/>
+								<WakeButton threadId={threadId} />
 							</div>
 						)
 					)}
 				</div>
-				{why && (
-					<p
-						className="m-0 pr-3 pb-3 pl-[3.875rem] text-fg text-sm leading-5 [overflow-wrap:anywhere]"
-						title={raw}
-						data-testid="info-machine-why"
-					>
-						{why}
-					</p>
-				)}
 				<div className="px-3 pb-3 empty:hidden">
 					<SwapNotice orb={orb} />
 					<PressureNotice orb={orb} />
@@ -1060,9 +1103,7 @@ function OrbSection({ threadId }: { threadId: string }) {
 					title={
 						<>
 							{t("panel.machine")}
-							<InfoTag tone={broken ? "err" : stopped ? "neutral" : "ok"}>
-								{stateLabel}
-							</InfoTag>
+							<InfoTag tone={stopped ? "neutral" : "ok"}>{stateLabel}</InfoTag>
 							{faults > 0 && <InfoTag tone="err">{faultLabel}</InfoTag>}
 						</>
 					}
@@ -1481,7 +1522,7 @@ function TodoRow({
 		>
 			<button
 				type="button"
-				className={`tap shrink-0 rounded-full transition-[color,scale] duration-150 active:scale-90 ${now ? "mt-[3px]" : "mt-px"} ${mark.className}`}
+				className={`tap flex h-[1lh] shrink-0 items-center rounded-full transition-[color,scale] duration-150 active:scale-90 ${mark.className}`}
 				aria-label={t(`todo.status.${task.status}`)}
 				title={t(`todo.status.${task.status}`)}
 				onClick={onNext}
@@ -1499,7 +1540,7 @@ function TodoRow({
 			</span>
 			{now && (
 				// 有悬停的设备上右缘与标题行的进度对齐、悬停时让位给删除钮；触屏上删除钮常显，标签排在它左边
-				<span className="pointer-fine:-mr-6 mt-0.5 shrink-0 transition-opacity duration-150 pointer-fine:group-hover:opacity-0 pointer-fine:group-has-[:focus-visible]:opacity-0">
+				<span className="pointer-fine:-mr-6 flex h-[1lh] shrink-0 items-center transition-opacity duration-150 pointer-fine:group-hover:opacity-0 pointer-fine:group-has-[:focus-visible]:opacity-0">
 					<span className="inline-flex h-5 items-center rounded-full bg-accent/12 px-2 font-semibold text-2xs text-accent-ink">
 						{t("todo.status.in_progress")}
 					</span>
@@ -1508,7 +1549,7 @@ function TodoRow({
 			{/* 隐藏时不接收点击（透明按钮叠在「进行中」上会被误点）；触屏没有悬停，常显并放大点击区 */}
 			<button
 				type="button"
-				className={`absolute right-2.5 text-faint transition-opacity duration-150 after:absolute after:-inset-2 after:content-[''] hover:text-err pointer-fine:pointer-events-none pointer-fine:opacity-0 pointer-fine:group-hover:pointer-events-auto pointer-fine:group-hover:opacity-100 pointer-fine:focus-visible:pointer-events-auto pointer-fine:focus-visible:opacity-100 ${now ? "top-[17px]" : "top-3 pointer-coarse:top-4"}`}
+				className={`absolute right-2.5 flex h-[1lh] items-center text-faint transition-opacity duration-150 after:absolute after:-inset-2 after:content-[''] hover:text-err pointer-fine:pointer-events-none pointer-fine:opacity-0 pointer-fine:group-hover:pointer-events-auto pointer-fine:group-hover:opacity-100 pointer-fine:focus-visible:pointer-events-auto pointer-fine:focus-visible:opacity-100 ${now ? "top-[11px]" : "top-2 pointer-coarse:top-3"}`}
 				aria-label={t("common.delete")}
 				onClick={onDelete}
 			>
@@ -1705,7 +1746,7 @@ function SubagentBranch({
 						<>
 							<span className="shrink-0 font-medium text-fg">{row.agent}</span>
 							{now ? (
-								<SubagentNow activity={now} />
+								<SubagentNow activity={now} brief />
 							) : (
 								// 做完的有角标，存档的停在头像上能看到；只有没做成的写出来
 								(state === "failed" || state === "aborted") && (

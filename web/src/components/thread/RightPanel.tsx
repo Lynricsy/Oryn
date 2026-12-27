@@ -433,7 +433,10 @@ export function ThreadTabStrip({
 				label: t(`rightPanel.tabs.${id}`),
 				icon: TAB_ICON[id],
 				dot: dots[id] && (
-					<Dot dot={dots[id]} className="absolute top-1 right-0.5" />
+					<Dot
+						dot={dots[id]}
+						className="absolute -top-0.5 -right-1 ring-2 ring-panel"
+					/>
 				),
 			}))}
 			rank={TAB_RANK}
