@@ -284,6 +284,49 @@ func TestIdentityPerBot(t *testing.T) {
 	assert.Len(t, f.ids, 2)
 }
 
+// 角色头像：服务端配上静态小头像；其余字段照旧整体替换，换成别的头像后角色清掉。
+func TestIdentityCharacter(t *testing.T) {
+	f := newFixture(t)
+	a := f.create("Alpha")
+	stale := "data:image/png;base64,iVBORw0KGgo="
+
+	_, err := f.svc.SetIdentity(f.ctx, a.ID, identity.Profile{Name: new("Alpha"), AvatarImage: &stale, AvatarCharacter: new("fox")})
+	require.NoError(t, err)
+	got, err := f.svc.Get(f.ctx, a.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "fox", ptrVal(got.AvatarCharacter))
+	assert.True(t, strings.HasPrefix(ptrVal(got.AvatarImage), "data:image/webp;base64,"), "静态小头像由服务端给，不用传来的图片")
+	fox := *got.AvatarImage
+
+	next := Profile(got)
+	next.AvatarCharacter = new("owl")
+	_, err = f.svc.SetIdentity(f.ctx, a.ID, next)
+	require.NoError(t, err)
+	got, err = f.svc.Get(f.ctx, a.ID)
+	require.NoError(t, err)
+	assert.NotEqual(t, fox, ptrVal(got.AvatarImage), "换角色时静态小头像一起换")
+
+	for _, bad := range []identity.Profile{
+		{Name: new("Alpha"), AvatarCharacter: new("nobody")},
+		{Name: new("Alpha"), AvatarCharacter: new("fox"), AvatarIcon: new("🦊")},
+	} {
+		var ie *identity.Error
+		_, err = f.svc.SetIdentity(f.ctx, a.ID, bad)
+		require.ErrorAs(t, err, &ie)
+	}
+
+	_, err = f.svc.SetIdentity(f.ctx, a.ID, identity.Profile{Name: new("Alpha"), AvatarIcon: new("🔬")})
+	require.NoError(t, err)
+	got, err = f.svc.Get(f.ctx, a.ID)
+	require.NoError(t, err)
+	assert.Nil(t, got.AvatarCharacter)
+	assert.Nil(t, got.AvatarImage)
+
+	b, err := f.svc.Create(f.ctx, CreateParams{Name: new("Beta"), AvatarCharacter: new("cat"), CreatedBy: CreatedByOwner})
+	require.NoError(t, err)
+	assert.Equal(t, "cat", ptrVal(b.Bot.AvatarCharacter))
+}
+
 func ptrVal(p *string) string {
 	if p == nil {
 		return ""

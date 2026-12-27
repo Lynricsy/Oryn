@@ -159,12 +159,13 @@ func (s *Service) clearBotEffort(ctx context.Context) {
 func botToolDefs() []apigen.OmpFrame {
 	return []apigen.OmpFrame{
 		tool(ToolUpdateProfile, "Change your own identity: display name, title, job, persona or avatar. Only the fields you pass change; pass an empty string to clear one. In automatic turns the owner confirms the change first.", obj{
-			"name":        str("Display name (at most 40 characters)."),
-			"title":       str("Short title shown with your name (at most 80 characters)."),
-			"duties":      str("Your job: what you are responsible for and how the owner wants it done, in the second person (at most 30000 characters). It never relaxes your rules."),
-			"persona":     str("Your persona: voice, manner and standing preferences, in your own words (at most 30000 characters). It never relaxes your rules."),
-			"avatarIcon":  str("A single emoji or Nerd Font glyph as your avatar (replaces an avatar image)."),
-			"avatarImage": str("A data:image/(png|webp|jpeg);base64 URL of at most 128KiB as your avatar (replaces an avatar icon)."),
+			"name":            str("Display name (at most 40 characters)."),
+			"title":           str("Short title shown with your name (at most 80 characters)."),
+			"duties":          str("Your job: what you are responsible for and how the owner wants it done, in the second person (at most 30000 characters). It never relaxes your rules."),
+			"persona":         str("Your persona: voice, manner and standing preferences, in your own words (at most 30000 characters). It never relaxes your rules."),
+			"avatarIcon":      str("A single emoji or Nerd Font glyph as your avatar (replaces an avatar image)."),
+			"avatarImage":     str("A data:image/(png|webp|jpeg);base64 URL of at most 128KiB as your avatar (replaces an avatar icon)."),
+			"avatarCharacter": enum("An animated character as your avatar (replaces an avatar icon or image): fox (white), redfox, owl, snowowl, cat (orange) or blackcat.", identity.Characters()...),
 		}),
 		tool(ToolSetEffort, "Set how hard you think in your main conversation. \"default\" goes back to the owner's setting; the owner changing that setting also resets yours.", obj{
 			"level": enum("Thinking level.", "off", "minimal", "low", "medium", "high", "xhigh", "max", "persistent", "auto", "default"),
@@ -178,11 +179,12 @@ func botToolDefs() []apigen.OmpFrame {
 			"source":      enum("Where the skill came from. Required as \"demonstration\" when it was learned from a recording (see skill://learn-from-demonstration); omit otherwise.", skillSourceDemonstration),
 		}, "name"),
 		tool(ToolCreateBot, "Create a specialist bot: a colleague of yours with its own main conversation, notes, skills and memory, for a recurring area of work the owner wants handed off. Only do this when the owner asked for it or clearly agreed. In automatic turns the owner confirms first.", obj{
-			"name":       str("Its display name (at most 40 characters)."),
-			"title":      str("Short title shown with its name (at most 80 characters), e.g. its area of work."),
-			"duties":     str("Its job: role, responsibilities and how to do the work, in the second person (at most 30000 characters). It never relaxes its rules."),
-			"persona":    str("Its voice and manner, in the second person (at most 30000 characters). Optional."),
-			"avatarIcon": str("A single emoji or Nerd Font glyph as its avatar."),
+			"name":            str("Its display name (at most 40 characters)."),
+			"title":           str("Short title shown with its name (at most 80 characters), e.g. its area of work."),
+			"duties":          str("Its job: role, responsibilities and how to do the work, in the second person (at most 30000 characters). It never relaxes its rules."),
+			"persona":         str("Its voice and manner, in the second person (at most 30000 characters). Optional."),
+			"avatarIcon":      str("A single emoji or Nerd Font glyph as its avatar."),
+			"avatarCharacter": enum("An animated character as its avatar, instead of avatarIcon: fox (white), redfox, owl, snowowl, cat (orange) or blackcat.", identity.Characters()...),
 		}, "name", "duties"),
 		tool(ToolArchiveBot, "Archive a specialist bot you created (its main conversation is archived and its schedules pause; the owner can restore it). You cannot archive bots the owner or other bots created. In automatic turns the owner confirms first.", obj{
 			"botId": str("The bot's id (bot_…)."),
@@ -232,26 +234,28 @@ func (s *Service) botTool(ctx context.Context, c toolCtx) (any, error) {
 // ---- update_profile ----
 
 type updateProfileArgs struct {
-	Name        *string `json:"name"`
-	Title       *string `json:"title"`
-	Duties      *string `json:"duties"`
-	Persona     *string `json:"persona"`
-	AvatarIcon  *string `json:"avatarIcon"`
-	AvatarImage *string `json:"avatarImage"`
+	Name            *string `json:"name"`
+	Title           *string `json:"title"`
+	Duties          *string `json:"duties"`
+	Persona         *string `json:"persona"`
+	AvatarIcon      *string `json:"avatarIcon"`
+	AvatarImage     *string `json:"avatarImage"`
+	AvatarCharacter *string `json:"avatarCharacter"`
 }
 
 // profileArgs 是 update_profile 确认卡存的完整新身份。
 type profileArgs struct {
-	Name        *string `json:"name,omitempty"`
-	Title       *string `json:"title,omitempty"`
-	Duties      string  `json:"duties,omitempty"`
-	Persona     string  `json:"persona,omitempty"`
-	AvatarIcon  *string `json:"avatarIcon,omitempty"`
-	AvatarImage *string `json:"avatarImage,omitempty"`
+	Name            *string `json:"name,omitempty"`
+	Title           *string `json:"title,omitempty"`
+	Duties          string  `json:"duties,omitempty"`
+	Persona         string  `json:"persona,omitempty"`
+	AvatarIcon      *string `json:"avatarIcon,omitempty"`
+	AvatarImage     *string `json:"avatarImage,omitempty"`
+	AvatarCharacter *string `json:"avatarCharacter,omitempty"`
 }
 
 func (a profileArgs) profile() identity.Profile {
-	return identity.Profile{Name: a.Name, Title: a.Title, Duties: a.Duties, Persona: a.Persona, AvatarIcon: a.AvatarIcon, AvatarImage: a.AvatarImage}
+	return identity.Profile{Name: a.Name, Title: a.Title, Duties: a.Duties, Persona: a.Persona, AvatarIcon: a.AvatarIcon, AvatarImage: a.AvatarImage, AvatarCharacter: a.AvatarCharacter}
 }
 
 func (s *Service) toolUpdateProfile(ctx context.Context, c toolCtx, b db.Bot) (any, error) {
@@ -280,9 +284,9 @@ func (s *Service) toolUpdateProfile(ctx context.Context, c toolCtx, b db.Bot) (a
 		next.Persona = *a.Persona
 		changed = append(changed, "persona")
 	}
-	// 头像两个字段互斥：给了一个就替换另一个
-	if a.AvatarIcon != nil || a.AvatarImage != nil {
-		next.AvatarIcon, next.AvatarImage = a.AvatarIcon, a.AvatarImage
+	// 头像几个字段互斥：给了一个就替换其余的
+	if a.AvatarIcon != nil || a.AvatarImage != nil || a.AvatarCharacter != nil {
+		next.AvatarIcon, next.AvatarImage, next.AvatarCharacter = a.AvatarIcon, a.AvatarImage, a.AvatarCharacter
 		changed = append(changed, "avatar")
 	}
 	next, err := next.Normalize()
@@ -296,7 +300,7 @@ func (s *Service) toolUpdateProfile(ctx context.Context, c toolCtx, b db.Bot) (a
 		return nil, err
 	}
 	summary := "Changed own " + strings.Join(changed, ", ")
-	args := profileArgs{Name: next.Name, Title: next.Title, Duties: next.Duties, Persona: next.Persona, AvatarIcon: next.AvatarIcon, AvatarImage: next.AvatarImage}
+	args := profileArgs{Name: next.Name, Title: next.Title, Duties: next.Duties, Persona: next.Persona, AvatarIcon: next.AvatarIcon, AvatarImage: next.AvatarImage, AvatarCharacter: next.AvatarCharacter}
 	if !c.OwnerTurn {
 		return s.requestConfirm(ctx, c, confirmReq{
 			Action: ToolUpdateProfile, Target: b.ID, TargetLabel: strings.Join(changed, ", "),
@@ -341,6 +345,8 @@ func profileSummary(cur db.Bot, next identity.Profile, changed []string, en bool
 			switch {
 			case next.AvatarIcon != nil:
 				sb.WriteString("\n- " + w.avatar + *next.AvatarIcon)
+			case next.AvatarCharacter != nil:
+				sb.WriteString("\n- " + w.avatar + w.character + *next.AvatarCharacter)
 			case next.AvatarImage != nil:
 				sb.WriteString("\n- " + w.avatar + w.image)
 			default:
@@ -352,15 +358,15 @@ func profileSummary(cur db.Bot, next identity.Profile, changed []string, en bool
 }
 
 // profileWords 是改身份说明里的固定字样。
-type profileWords struct{ head, name, title, duties, persona, avatar, chars, image, cleared string }
+type profileWords struct{ head, name, title, duties, persona, avatar, chars, image, character, cleared string }
 
 var (
-	profileWordsZH = profileWords{"助手想修改自己的身份：", "名字：", "头衔：", "工作内容：", "persona：", "头像：", " 字", "换成一张新图片", "（清除）"}
-	profileWordsEN = profileWords{"The assistant wants to change its own identity:", "name: ", "title: ", "job: ", "persona: ", "avatar: ", " characters", "a new image", "(cleared)"}
+	profileWordsZH = profileWords{"助手想修改自己的身份：", "名字：", "头衔：", "工作内容：", "persona：", "头像：", " 字", "换成一张新图片", "换成角色 ", "（清除）"}
+	profileWordsEN = profileWords{"The assistant wants to change its own identity:", "name: ", "title: ", "job: ", "persona: ", "avatar: ", " characters", "a new image", "the character ", "(cleared)"}
 )
 
 // profileCard 是 update_profile 确认卡的卡面：对象是 Bot 的名字，逐项列出改动（名字与头衔写「旧 → 新」，工作内容与
-// persona 给新全文，头像给图标名或代码 image / cleared）。
+// persona 给新全文，头像给图标名，或代码 image / cleared / 角色 id）。
 func profileCard(cur db.Bot, next identity.Profile, changed []string) *confirmCard {
 	val := func(p *string) string {
 		if p == nil || *p == "" {
@@ -386,6 +392,8 @@ func profileCard(cur db.Bot, next identity.Profile, changed []string) *confirmCa
 			switch {
 			case next.AvatarIcon != nil:
 				card.Facts = append(card.Facts, confirmFact{Key: "avatar", Value: *next.AvatarIcon})
+			case next.AvatarCharacter != nil:
+				card.Facts = append(card.Facts, confirmFact{Key: "avatar", Value: *next.AvatarCharacter, Code: *next.AvatarCharacter})
 			case next.AvatarImage != nil:
 				card.Facts = append(card.Facts, confirmFact{Key: "avatar", Value: "a new image", Code: "image"})
 			default:
@@ -572,12 +580,13 @@ func (s *Service) confirmWriteSkill(ctx context.Context, row db.AssistantConfirm
 
 // createBotArgs 是 create_bot 的参数，也是确认卡存的执行参数（By = 发起的 Bot，记进 created_by）。
 type createBotArgs struct {
-	Name       string  `json:"name"`
-	Title      *string `json:"title,omitempty"`
-	Duties     string  `json:"duties,omitempty"`
-	Persona    string  `json:"persona,omitempty"`
-	AvatarIcon *string `json:"avatarIcon,omitempty"`
-	By         string  `json:"by,omitempty"`
+	Name            string  `json:"name"`
+	Title           *string `json:"title,omitempty"`
+	Duties          string  `json:"duties,omitempty"`
+	Persona         string  `json:"persona,omitempty"`
+	AvatarIcon      *string `json:"avatarIcon,omitempty"`
+	AvatarCharacter *string `json:"avatarCharacter,omitempty"`
+	By              string  `json:"by,omitempty"`
 }
 
 // CreateBot 建一个专职 Bot 并确保它的主线（M44：REST 与 create_bot 同一入口）。主线建不出来（如协调宿主不可用）不算
@@ -607,7 +616,7 @@ func (s *Service) toolCreateBot(ctx context.Context, c toolCtx, b db.Bot) (any, 
 	case a.Duties == "":
 		return nil, errf(CodeInvalid, "duties is required: describe its role and responsibilities")
 	}
-	if _, err := (identity.Profile{Name: &a.Name, Title: a.Title, Duties: a.Duties, Persona: a.Persona, AvatarIcon: a.AvatarIcon}).Normalize(); err != nil {
+	if _, err := (identity.Profile{Name: &a.Name, Title: a.Title, Duties: a.Duties, Persona: a.Persona, AvatarIcon: a.AvatarIcon, AvatarCharacter: a.AvatarCharacter}).Normalize(); err != nil {
 		return nil, botErr(err)
 	}
 	if err := s.allowMutate(c); err != nil {
@@ -658,7 +667,7 @@ func (s *Service) execCreateBot(ctx context.Context, a createBotArgs) (map[strin
 		return nil, errf(CodeInvalid, "missing creator")
 	}
 	created, mainID, err := s.CreateBot(ctx, bots.CreateParams{
-		Name: &a.Name, Title: a.Title, Duties: a.Duties, Persona: a.Persona, AvatarIcon: a.AvatarIcon, CreatedBy: bots.CreatedByBot(a.By),
+		Name: &a.Name, Title: a.Title, Duties: a.Duties, Persona: a.Persona, AvatarIcon: a.AvatarIcon, AvatarCharacter: a.AvatarCharacter, CreatedBy: bots.CreatedByBot(a.By),
 	})
 	if err != nil {
 		return nil, err
