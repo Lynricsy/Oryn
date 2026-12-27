@@ -113,7 +113,10 @@ func TestForcedStopOverWebSocket(t *testing.T) {
 	s := newStopEnv(t, "FAKEOMP_LEGACY_CORE=1")
 	// 第一条写出时还不知道这个 Core 发不发标识，先算能核对（那时的停止会先扣着）；它答复 get_state 之后才定下来
 	turnA := s.running("")
-	require.Eventually(t, func() bool { return !s.running("").Verifiable }, 20*time.Second, 5*time.Millisecond, "旧 Core 不能核对")
+	require.Eventually(t, func() bool {
+		turn, err := s.svc.RunningTurn(context.Background(), s.th)
+		return err == nil && turn != nil && !turn.Verifiable
+	}, 20*time.Second, 5*time.Millisecond, "旧 Core 不能核对")
 	turnA.Verifiable = false
 	assert.Equal(t, turnA, s.running(""), "只是知道了不能核对，还是同一个回合")
 	s.cmd(s.a, "", map[string]any{"type": "follow_up", "message": "please ask B"})
