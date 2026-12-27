@@ -72,6 +72,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/providerlogin"
 	"github.com/Lynricsy/Oryn/internal/realtime"
 	"github.com/Lynricsy/Oryn/internal/recap"
+	"github.com/Lynricsy/Oryn/internal/redact"
 	"github.com/Lynricsy/Oryn/internal/refs"
 	"github.com/Lynricsy/Oryn/internal/repos"
 	"github.com/Lynricsy/Oryn/internal/research"
@@ -712,6 +713,13 @@ func (s *Server) init(ctx context.Context) error {
 	s.Coord.SetResearch(s.Research, s.Research)
 	s.Threads.AddObserver(s.Research)
 	s.Checks = crosscheck.New(s.Store, s.Threads, s.Orbs)
+	s.Checks.SetSecrets(func(ctx context.Context) (*redact.Redactor, error) {
+		set, err := known.Load(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return set.Redactor, nil
+	})
 	s.Threads.AddObserver(s.Checks)
 	// M14：GitHub 集成（webhook、轮询、回流在 Run 里；线程按自动化身份给新 orb 取 GitHub 身份）
 	s.GitHub = github.New(github.Config{

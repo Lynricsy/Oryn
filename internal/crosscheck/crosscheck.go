@@ -25,6 +25,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/orbs"
+	"github.com/Lynricsy/Oryn/internal/redact"
 	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
@@ -110,6 +111,9 @@ type Service struct {
 	now   func() time.Time
 	wake  chan struct{}
 	limit struct{ env, run, poll time.Duration }
+
+	// secrets 见 SetSecrets。
+	secrets func(ctx context.Context) (*redact.Redactor, error)
 
 	mu sync.Mutex
 	// active 是正在带的检查：收回合结束的通知。
@@ -358,7 +362,7 @@ func (s *Service) drive(ctx context.Context, c db.ThreadCheck, events <-chan thr
 			if ctx.Err() != nil {
 				return // 控制面在退出：下次启动重来
 			}
-			log.Warn("检查环境没开成", "err", err)
+			log.Warn("检查环境没开成", "err", s.hide(ctx, err))
 			reason := ReasonEnv
 			if e, ok := errors.AsType[*Error](err); ok && e.Code == codeSame {
 				reason = ReasonSame
@@ -384,7 +388,46 @@ func failed(reason, detail string) db.FinishThreadCheckParams {
 	return db.FinishThreadCheckParams{State: StateFailed, Reason: reason, Detail: detail}
 }
 
+// SetSecrets 设置要遮掉的已知密钥的来源；须在 Run 之前调用。检查环境里有项目的全部密钥，结论、没查成的原因与日志落地前都过一遍。
+func (s *Service) SetSecrets(load func(ctx context.Context) (*redact.Redactor, error)) {
+	s.secrets = load
+}
+
+// redactor 读现在的已知密钥；没设置来源时只按格式遮。
+func (s *Service) redactor(ctx context.Context) (*redact.Redactor, error) {
+	if s.secrets == nil {
+		return redact.New(nil), nil
+	}
+	r, err := s.secrets(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return r.With("secret", nil), nil
+}
+
+// hide 遮掉要进日志的错误里的密钥；密钥读不出来时不写原文。
+func (s *Service) hide(ctx context.Context, err error) string {
+	r, rerr := s.redactor(context.WithoutCancel(ctx))
+	if rerr != nil {
+		return "(withheld: stored secrets could not be loaded)"
+	}
+	return r.Text(err.Error())
+}
+
 func (s *Service) finish(ctx context.Context, id string, p db.FinishThreadCheckParams) error {
+	if r, err := s.redactor(ctx); err != nil {
+		// 说不准里面有没有密钥：不能存，也不能当作查过
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		p = failed(ReasonAgent, "stored secrets could not be loaded, so the result cannot be shown")
+	} else {
+		p.Detail = r.Text(p.Detail)
+		if p.Verdict != "" {
+			v, _ := r.RawJSON(json.RawMessage(p.Verdict))
+			p.Verdict = string(v)
+		}
+	}
 	p.ID, p.FinishedAt = id, new(s.now().UnixMilli())
 	_, err := s.st.Q.FinishThreadCheck(ctx, p)
 	return err
@@ -596,7 +639,7 @@ func (s *Service) open(ctx context.Context, c db.ThreadCheck) (db.ThreadCheck, e
 		if errors.As(last, &e) {
 			break // 换一台也一样
 		}
-		slog.Warn("检查环境没开成，换一台", "check", c.ID, "attempt", n+1, "err", last)
+		slog.Warn("检查环境没开成，换一台", "check", c.ID, "attempt", n+1, "err", s.hide(ctx, last))
 	}
 	if last == nil {
 		last = errors.New("the control plane restarted while the environment was starting")

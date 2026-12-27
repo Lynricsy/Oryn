@@ -3,6 +3,7 @@ package crosscheck
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -17,6 +18,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/orbs"
+	"github.com/Lynricsy/Oryn/internal/redact"
 	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/store/storetest"
@@ -218,6 +220,8 @@ type env struct {
 	s      *Service
 	thread string
 	stop   func()
+	// secrets 给出已知密钥；缺省没有
+	secrets func(context.Context) (*redact.Redactor, error)
 }
 
 func newEnv(t *testing.T) *env {
@@ -244,6 +248,7 @@ func (e *env) boot() {
 	}
 	e.s = New(e.st, e.th, e.orbs)
 	e.s.limit.poll = 20 * time.Millisecond
+	e.s.SetSecrets(e.secrets)
 	ctx, cancel := context.WithCancel(e.ctx)
 	done := make(chan struct{})
 	go func() { defer close(done); e.s.Run(ctx) }()
@@ -325,6 +330,37 @@ func TestCheckPassesAndCleansUp(t *testing.T) {
 }
 
 // 没查成的每一种都不能显示成通过或要改。
+// 检查环境里有项目的密钥：查的 agent 把值写进结论或没查成的原因里，存下来的也没有原文。
+func TestCheckHidesSecrets(t *testing.T) {
+	const key = "wh-live-5up3rS3cretValue"
+	e := newEnv(t)
+	e.secrets = func(context.Context) (*redact.Redactor, error) {
+		return redact.New([]redact.Value{{ID: "PAY_KEY", Secret: key}}), nil
+	}
+	e.boot()
+
+	id := e.start()
+	e.running(id)
+	e.reply(id, fence(`{"verdict":"changes","summary":"密钥 `+key+` 写死了","checked":["用 `+key+` 跑了测试"],"items":[{"title":"`+key+` 进了日志","detail":"日志里有 `+key+`","path":"a/`+key+`.go","line":3}]}`))
+	c := e.ended(id, StateChanges, "")
+	assert.NotContains(t, c.Verdict, key)
+	assert.Contains(t, c.Verdict, "[REDACTED:secret] 写死了")
+	assert.True(t, json.Valid([]byte(c.Verdict)))
+
+	id = e.start()
+	e.running(id)
+	e.s.TurnEnded(threads.TurnEvent{Tag: id, Status: threads.TurnError, Error: "bad key " + key})
+	assert.NotContains(t, e.ended(id, StateFailed, ReasonAgent).Detail, key)
+
+	// 密钥读不出来：说不准有没有，不存结论，也不算通过
+	e.secrets = func(context.Context) (*redact.Redactor, error) { return nil, errors.New("db closed") }
+	e.boot()
+	id = e.start()
+	e.running(id)
+	e.reply(id, fence(passBody))
+	assert.Empty(t, e.ended(id, StateFailed, ReasonAgent).Verdict)
+}
+
 func TestCheckFailures(t *testing.T) {
 	t.Run("没给结论：催一次，还不给就是没查成", func(t *testing.T) {
 		e := newEnv(t)
