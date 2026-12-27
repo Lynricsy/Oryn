@@ -2041,6 +2041,7 @@ type RoomMember struct {
 	RunningSince      *int64  `json:"runningSince"`
 	SeenThrough       int64   `json:"seenThrough"`
 	BoardShown        int64   `json:"boardShown"`
+	AutoReply         int64   `json:"autoReply"`
 }
 
 type RoomMessage struct {

@@ -127,10 +127,12 @@ import {
 	usePendingPrompts,
 	waitingPendingPrompts,
 } from "./pending-prompt";
+import { QuestionList } from "./QuestionList";
 import { QuoteBar, QuoteChip, useQuoteSelection } from "./quote-selection";
 import { type ModelRetry, type RetryView, retryErrors } from "./retry-errors";
 import { cancelPendingReveal, findRevealHit, registerRevealer } from "./reveal";
 import { transcriptSelection } from "./selection-context";
+import { TouchRail } from "./TouchRail";
 import { TurnFoldLine } from "./TurnFoldLine";
 import { type RailHandle, scrollbarWidth, TurnRail } from "./TurnRail";
 import { TokenEnvContext, useTokenEnv } from "./token-env";
@@ -144,7 +146,9 @@ import {
 	type TurnFold,
 } from "./turn-fold";
 import {
+	aheadTurn,
 	isQuestion,
+	type OutlineTurn,
 	RAIL_LEAD,
 	RAIL_MIN_SCREENS,
 	RAIL_MIN_TURNS,
@@ -152,6 +156,12 @@ import {
 	railTurns,
 	withOutline,
 } from "./turn-rail";
+import {
+	HoldRowContext,
+	type TurnTail,
+	TurnTailContext,
+	turnTails,
+} from "./turn-tail";
 import { UserText } from "./UserText";
 
 /** 滚轮 / 键盘 / 触摸之后多久内的滚动算作用户在翻动（含平滑滚动的余程）。 */
@@ -326,6 +336,9 @@ const NO_RETRIES: RetryView = {
 	recovered: new Set(),
 };
 
+/** 没有宿主要用回合末尾，或这里不放（主线气泡、Rewind 预览、只读页）。 */
+const NO_TAILS: ReadonlyMap<number, TurnTail> = new Map();
+
 const MERGED_ERROR: JsonRecord = { role: "assistant", content: [] };
 
 const EMPTY_LIVE_TOOLS: Record<
@@ -339,9 +352,12 @@ function ItemView({
 	turnStart,
 	latest,
 	retry,
+	tail,
 }: {
 	item: BubbleRow;
 	turn?: TurnUsage;
+	/** 这一行是某一轮的末尾（见 `turn-tail.ts`）。 */
+	tail?: TurnTail;
 	turnStart: boolean;
 	/** 线程里最新的已结束回合（只给它的脚注行）。 */
 	latest?: LatestTurn;
@@ -382,6 +398,7 @@ function ItemView({
 					reacts={item.reacts}
 					latest={latest}
 					retry={retry}
+					tail={tail}
 				/>
 			);
 		case "tool":
@@ -930,6 +947,9 @@ export const Transcript = memo(function Transcript({
 	onHiddenReveal,
 	busy,
 	findHits,
+	questionsOpen = false,
+	onQuestions,
+	topCovered = false,
 }: {
 	items: TranscriptItem[];
 	/** 显式打开这条对话：同一线程每次打开也要重新贴底；普通路由、快照分享页不传。 */
@@ -969,6 +989,11 @@ export const Transcript = memo(function Transcript({
 	rewind?: RewindTranscriptState;
 	/** 查找条开着时的命中（条目序号）：滚动条上只标它们 */
 	findHits?: readonly number[] | null;
+	/** 「我的提问」开没开着；没有 `onQuestions` 时（分享页）不提供 */
+	questionsOpen?: boolean;
+	onQuestions?: (open: boolean) => void;
+	/** 顶上已有别的浮层（连接提示、「返回聊天」）：提问条让开 */
+	topCovered?: boolean;
 	/** 主线：要定位的条目在聊天里没有对应的消息（草稿、工具、自动来料）；线程页据此切到「查看过程」。 */
 	onHiddenReveal?: () => void;
 }): ReactNode {
@@ -1261,6 +1286,20 @@ export const Transcript = memo(function Transcript({
 			followUps,
 		};
 	}, [folds, openFolds, rows, turns, gaps, retries.merged]);
+	const hasTail = useContext(TurnTailContext) !== null;
+	const tails = useMemo(
+		() =>
+			!hasTail || mainline || rewinding || readOnly
+				? NO_TAILS
+				: turnTails(
+						rows,
+						turns.footers,
+						openTurn,
+						(row) => isUserRow(row) || isTurnBreak(row),
+						cachedTurnUsage,
+					),
+		[hasTail, mainline, rewinding, readOnly, rows, turns.footers, openTurn],
+	);
 	const sessionModel = useThread(threadId, (s) => s.state?.model);
 	const sessionThinking = useThread(threadId, (s) => s.state?.thinkingLevel);
 	// 回合已开始、agent 还没有任何输出（最后一个回合边界之后没有 agent 行）：末尾先画回合头 + 跃动的三点，
@@ -1848,13 +1887,14 @@ export const Transcript = memo(function Transcript({
 					signal,
 				}),
 			),
-		enabled:
-			!coarse && bp !== "compact" && !readOnly && !rewind && windowStart > 0,
+		enabled: !readOnly && !rewind && windowStart > 0,
 		staleTime: Number.POSITIVE_INFINITY,
 		// 离开线程就丢：下次打开时可能已经换了分支、多了提问
 		gcTime: 0,
 	}).data?.turns;
-	const railMay = !coarse && bp !== "compact" && !rewind;
+	const railMay = !rewind;
+	/** 触屏与手机不放细条，用把手和提问条（`TouchRail`） */
+	const touchRail = coarse || bp === "compact";
 	// 实时分享没有线程状态：末行是流式消息也算正在写
 	const writing = working || rows.at(-1)?.kind === "live";
 	const questions = useMemo(() => {
@@ -1872,7 +1912,8 @@ export const Transcript = memo(function Transcript({
 		if (virtualizer.getTotalSize() >= view * RAIL_MIN_SCREENS)
 			setRailLong(true);
 	});
-	const railOn = railFits && railLong;
+	const guided = railFits && railLong;
+	const railOn = guided && !touchRail;
 	// 「上次看到这里」：离开（换线程、切走窗口）时看到哪一条；回来后底下多出超过一屏才标，翻过它或又发了消息就撤
 	const lastSeq = items.findLast((x) => x.kind === "message")?.seq ?? 0;
 	const [seen, setSeen] = useState<number | null>(null);
@@ -2073,6 +2114,8 @@ export const Transcript = memo(function Transcript({
 	);
 	const dragEnd = useCallback((movedUp: boolean) => {
 		dragging.current = false;
+		// 另一根按在正文上的手指不算在滚：松手后的对齐不能被它打断
+		touching.current = false;
 		const el = scrollRef.current;
 		if (
 			movedUp &&
@@ -2083,6 +2126,43 @@ export const Transcript = memo(function Transcript({
 		)
 			loadEarlierRef.current();
 	}, []);
+	const toNewest = useCallback(() => {
+		cancelPendingReveal();
+		jumpToEnd("snap");
+	}, [jumpToEnd]);
+	const openList = onQuestions && (() => onQuestions(true));
+	const pickQuestion = (o: OutlineTurn) => {
+		onQuestions?.(false);
+		const turn = questions.find((x) => x.seq === o.seq);
+		if (turn || o.seq <= windowStart) {
+			jumpToQuestion(turn ?? aheadTurn(o), false);
+			return;
+		}
+		// 主线气泡把连着的两句并成一段：目录里是两问，直接找那一行
+		const row = rows.findIndex((r) => "seq" in r && r.seq === o.seq);
+		const at = rows[row];
+		if (at) jumpToQuestion({ ...aheadTurn(o), key: rowKeyOf(at), row }, false);
+	};
+	// Alt+↑ / ↓：上一问、下一问。正在写的输入框、编辑器与终端里归它们自己
+	useEffect(() => {
+		if (!railOn) return;
+		const onKey = (e: KeyboardEvent) => {
+			if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+			if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+			const el = e.target instanceof Element ? e.target : null;
+			if (e.defaultPrevented || e.isComposing) return;
+			// 对话被面板盖住时不动它
+			if (scrollRef.current?.closest("[inert]")) return;
+			if (el?.closest(".xterm, .cm-editor, [contenteditable], select")) return;
+			const field = el?.closest<HTMLInputElement>("input, textarea");
+			if (field && field.value !== "") return;
+			if (document.querySelector("[role=dialog]")) return;
+			e.preventDefault();
+			rail.current?.step?.(e.key === "ArrowUp" ? -1 : 1);
+		};
+		window.addEventListener("keydown", onKey);
+		return () => window.removeEventListener("keydown", onKey);
+	}, [railOn]);
 	// 首次挂载已贴底。同一线程再次打开时，取消旧选区的暂停及定位工具卡的逐帧滚动。
 	const lastIntent = useRef(intentKey);
 	const resetSelection = selection.reset;
@@ -2093,6 +2173,15 @@ export const Transcript = memo(function Transcript({
 		resetSelection();
 		jumpToEnd("snap");
 	}, [intentKey, resetSelection, jumpToEnd]);
+	// 刚展开收起过、没再滚动就发了消息：不再按住那一行，跟到自己刚发的这条
+	const lastSent = useMemo(() => {
+		const row = rows.findLast(isOwnerRow);
+		return row && rowKeyOf(row);
+	}, [rows]);
+	useLayoutEffect(() => {
+		if (lastSent !== undefined && foldAnchor.current && !foldAnchor.current.row)
+			jumpToEnd("snap");
+	}, [lastSent, jumpToEnd]);
 	const itemsRef = useRef(items);
 	itemsRef.current = items;
 	const rowsRef = useRef(rows);
@@ -2437,6 +2526,7 @@ export const Transcript = memo(function Transcript({
 										}
 										latest={latest?.index === v.index ? latest : undefined}
 										retry={retries.lines.get(v.index)}
+										tail={tails.get(v.index)}
 									/>
 								</RowRevealedContext.Provider>
 							)
@@ -2495,6 +2585,7 @@ export const Transcript = memo(function Transcript({
 		toggleFold,
 		holdFold,
 		latest,
+		tails,
 		retries.lines,
 		runs,
 		pendingPrompts,
@@ -2557,7 +2648,9 @@ export const Transcript = memo(function Transcript({
 							<EnterArmedContext.Provider value={armed}>
 								<BubbleModeContext.Provider value={mainline}>
 									<LiveLatestContext.Provider value={liveLatest}>
-										{rendered}
+										<HoldRowContext.Provider value={holdFold}>
+											{rendered}
+										</HoldRowContext.Provider>
 									</LiveLatestContext.Provider>
 								</BubbleModeContext.Provider>
 							</EnterArmedContext.Provider>
@@ -2580,6 +2673,33 @@ export const Transcript = memo(function Transcript({
 						)}
 					</div>
 				</div>
+				{guided && touchRail && (
+					<TouchRail
+						scrollRef={scrollRef}
+						virtualizer={virtualizer}
+						turns={questions}
+						partial={hasEarlier && !outline}
+						insetTop={insetTop}
+						insetBottom={insetBottom}
+						trayTop={trayTop}
+						onJump={jumpToQuestion}
+						onDrag={dragTo}
+						onDragEnd={dragEnd}
+						onEnd={toNewest}
+						onList={openList}
+						covered={topCovered}
+						handle={rail}
+					/>
+				)}
+				{questionsOpen && onQuestions && (
+					<QuestionList
+						threadId={threadId}
+						version={`${transcriptRev}:${branch.current.id}`}
+						current={rail.current?.seq() ?? null}
+						onPick={pickQuestion}
+						onClose={() => onQuestions(false)}
+					/>
+				)}
 				{railOn && (
 					<TurnRail
 						scrollRef={scrollRef}
@@ -2592,10 +2712,8 @@ export const Transcript = memo(function Transcript({
 						onJump={jumpToQuestion}
 						onDrag={dragTo}
 						onDragEnd={dragEnd}
-						onEnd={() => {
-							cancelPendingReveal();
-							jumpToEnd("snap");
-						}}
+						onEnd={toNewest}
+						onList={openList}
 						handle={rail}
 					/>
 				)}
@@ -2608,7 +2726,7 @@ export const Transcript = memo(function Transcript({
 						onDismiss={selection.dismiss}
 					/>
 				)}
-				{seek && railOn && !quoteBar && (
+				{seek && !quoteBar && (
 					<div
 						role="status"
 						data-testid="rail-seek"
@@ -2631,7 +2749,7 @@ export const Transcript = memo(function Transcript({
 						)}
 					</div>
 				)}
-				{back && !seek && railOn && !quoteBar && (
+				{back && !seek && guided && !quoteBar && (
 					<button
 						type="button"
 						data-testid="rail-back"

@@ -8,10 +8,15 @@ import { Icon } from "./icons";
 export function InfoTip({
 	label,
 	children,
+	trigger,
+	className = "",
 }: {
 	/** 按钮的无障碍名（在说明什么） */
 	label: string;
 	children: ReactNode;
+	/** 换成别的可点的东西（如进度条）；缺省是小问号 */
+	trigger?: ReactNode;
+	className?: string;
 }): ReactNode {
 	const [open, setOpen] = useState<"hover" | "pin" | null>(null);
 	const id = useId();
@@ -37,7 +42,7 @@ export function InfoTip({
 	return (
 		<span
 			ref={ref}
-			className="relative inline-flex shrink-0"
+			className={`relative inline-flex shrink-0 ${className}`}
 			onPointerEnter={(e) => {
 				if (e.pointerType === "mouse") setOpen((o) => o ?? "hover");
 			}}
@@ -48,7 +53,11 @@ export function InfoTip({
 				aria-label={label}
 				aria-expanded={open !== null}
 				aria-describedby={open ? id : undefined}
-				className="tap grid size-4 place-items-center rounded-full text-faint hover:text-fg"
+				className={
+					trigger
+						? "tap w-full rounded-full"
+						: "tap grid size-4 place-items-center rounded-full text-faint hover:text-fg"
+				}
 				onClick={() => setOpen((o) => (o === "pin" ? null : "pin"))}
 				onFocus={(e) => {
 					if (e.currentTarget.matches(":focus-visible"))
@@ -56,7 +65,7 @@ export function InfoTip({
 				}}
 				onBlur={() => setOpen(null)}
 			>
-				<Icon name="info" size={13} />
+				{trigger ?? <Icon name="info" size={13} />}
 			</button>
 			{open && (
 				<Floating

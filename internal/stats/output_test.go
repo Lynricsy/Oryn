@@ -58,6 +58,10 @@ func TestOutput(t *testing.T) {
 	assert.EqualValues(t, 1, d1.ThreadsShipped)
 	assert.InDelta(t, 1.5, d1.ShippedCostUsd, 1e-9, "全生命周期成本")
 	assert.EqualValues(t, 1, d1.ThreadsArchived)
+	recent := o.Recent
+	require.Len(t, recent, 2, "没交付的不列")
+	assert.Equal(t, []string{"W3", "W1"}, []string{recent[0].ID, recent[1].ID}, "新的在前")
+	assert.InDelta(t, 1.5, recent[1].CostUsd, 1e-9)
 	assert.EqualValues(t, 1, d1.Commits)
 	assert.EqualValues(t, 1, d2.ThreadsShipped)
 	assert.EqualValues(t, 0, d2.ThreadsArchived, "已交付的不算归档")

@@ -506,7 +506,7 @@ export const SETTINGS_ROWS = [
 		id: "idle-reclaim",
 		page: "server",
 		labelKey: "serverSettings.groups.idle",
-		keywords: "空闲 冻结 停机 回收 idle freeze stop",
+		keywords: "空闲 离开时长 冻结 停机 回收 idle away after freeze stop",
 	},
 	{
 		id: "data-retention",

@@ -139,7 +139,7 @@ describe("设置 → Bot → 通用设置", () => {
 		mount();
 		await screen.findByRole("switch", { name: "允许助手联网" });
 		expect(screen.queryByTestId("research-card")).toBeNull();
-		expect(screen.getByRole("link", { name: "去主 Bot 设置" })).toHaveAttribute(
+		expect(screen.getByRole("link", { name: "主 Bot 设置" })).toHaveAttribute(
 			"href",
 			"/settings/bots/bot_primary#research",
 		);

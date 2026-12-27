@@ -460,6 +460,54 @@ func TestRoomResumeAfterRestart(t *testing.T) {
 	assert.Empty(t, f.take())
 }
 
+// 关了「自动回复」的成员：没点名的话不拿给判官挑，判官不可用时也不叫；点名和 @所有人 照常叫醒。
+func TestRoomAutoReplyOff(t *testing.T) {
+	f := newRoomFixture(t, "Alice", "Bob", "Carol")
+	r := f.room("Alice", "Bob", "Carol")
+	_, err := f.svc.SetAutoReply(f.e.ctx, r.ID, f.id("Bob"), false)
+	require.NoError(t, err)
+	woke := func() []string {
+		out := []string{}
+		for _, s := range f.take() {
+			out = append(out, s.bot)
+			f.end(s, threads.TurnCompleted)
+		}
+		return out
+	}
+
+	f.judge.set([]string{f.id("Carol")}, nil)
+	f.post(r, "what should we ship first?")
+	f.judge.mu.Lock()
+	cands := f.judge.calls[0].Candidates
+	f.judge.mu.Unlock()
+	require.Len(t, cands, 2)
+	assert.Equal(t, []string{f.id("Alice"), f.id("Carol")}, []string{cands[0].BotID, cands[1].BotID})
+	assert.Equal(t, []string{f.id("Carol")}, woke())
+
+	f.judge.set(nil, errors.New("no model configured"))
+	f.post(r, "anyone?")
+	assert.ElementsMatch(t, []string{f.id("Alice"), f.id("Carol")}, woke())
+
+	f.post(r, "@Bob your turn")
+	assert.Equal(t, []string{f.id("Bob")}, woke())
+	f.post(r, "@everyone wrap up")
+	assert.Len(t, woke(), 3)
+
+	// 全都关了：不调判官，谁也不叫
+	for _, n := range []string{"Alice", "Carol"} {
+		_, err := f.svc.SetAutoReply(f.e.ctx, r.ID, f.id(n), false)
+		require.NoError(t, err)
+	}
+	f.judge.mu.Lock()
+	before := len(f.judge.calls)
+	f.judge.mu.Unlock()
+	f.post(r, "still there?")
+	assert.Empty(t, woke())
+	f.judge.mu.Lock()
+	assert.Len(t, f.judge.calls, before)
+	f.judge.mu.Unlock()
+}
+
 // open 行：判官挑 A 只唤醒 A，结论记在行上；判官失败时主人的行唤醒全体、Bot 的行谁也不唤醒。
 func TestRoomOpenLineJudge(t *testing.T) {
 	f := newRoomFixture(t, "Alice", "Bob", "Carol")

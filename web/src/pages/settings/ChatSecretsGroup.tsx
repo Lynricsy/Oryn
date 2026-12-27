@@ -106,8 +106,11 @@ export function ChatSecretsGroup(): ReactNode {
 	const { t } = useTranslation();
 	const { query, secrets, remove, busy, error } = useScopedChatSecrets();
 	return (
-		<Group id="chat-secrets" title={t("chatSecrets.title")}>
-			<p className="px-1.5 text-muted text-sm">{t("chatSecrets.intro")}</p>
+		<Group
+			id="chat-secrets"
+			title={t("chatSecrets.title")}
+			tip={t("chatSecrets.intro")}
+		>
 			{query.isPending && <Skeleton count={2} />}
 			<LoadError query={query} />
 			<ErrorText error={error} />
