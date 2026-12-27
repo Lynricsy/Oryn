@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/Lynricsy/Oryn/internal/imageprice"
 )
 
 // 无 id 行的合成 id。
@@ -94,6 +96,28 @@ type usageJSON struct {
 	Cost       *struct {
 		Total float64 `json:"total"`
 	} `json:"cost"`
+	// ImageTokens 是出图时图片占的 token，其余是文字；供应商没分开时缺失。
+	ImageTokens *struct {
+		Input *float64 `json:"input"`
+	} `json:"imageTokens"`
+}
+
+// imageCostSince 起的出图才按标价补花费（2026-12-28 00:00 UTC）：之前的保持 0，整体重算时也不变。
+const imageCostSince = 1798416000000
+
+// priceImage 给接口没回金额的出图补上按标价估算的花费。走 Responses 的（api 不是 openai-images）记的是整次请求的用量，
+// 不能按图片价算；没有标价的型号不动。
+func (u *usageJSON) priceImage(r *UsageRecord, api string) {
+	if r.Purpose != "image-gen" || api != "openai-images" || r.TS < imageCostSince || r.CostUSD > 0 {
+		return
+	}
+	t := imageprice.Tokens{Input: float64(r.Input), Output: float64(r.Output)}
+	if u.ImageTokens != nil {
+		t.ImageInput = u.ImageTokens.Input
+	}
+	if usd, ok := imageprice.USD(r.Model, t); ok {
+		r.CostUSD, _ = clampCost(usd)
+	}
 }
 
 // record 生成一行用量并钳制数值与字符串；clamped 为真时至少有一个数值越界（记 0）。
@@ -178,6 +202,7 @@ type lineHead struct {
 	ActiveLeafID json.RawMessage `json:"activeLeafId"`
 	// 以下为 model_usage 条目的顶层字段。
 	Purpose    string     `json:"purpose"`
+	API        string     `json:"api"`
 	Provider   string     `json:"provider"`
 	Model      string     `json:"model"`
 	StopReason string     `json:"stopReason"`
@@ -293,6 +318,7 @@ func parseEntry(payload []byte) (ParsedEntry, error) {
 			ts = *p.TS
 		}
 		u, clamped := h.Usage.record(ts, h.Provider, h.Model, cleanPurpose(h.Purpose), h.StopReason)
+		h.Usage.priceImage(u, h.API)
 		warnClamped(p.EntryID, clamped)
 		p.Usage = u
 	}

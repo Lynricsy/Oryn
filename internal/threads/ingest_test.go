@@ -106,3 +106,35 @@ func TestParseLineBashToolCommands(t *testing.T) {
 		})
 	}
 }
+
+// 图片接口只回 token：按官方标价补花费。图片与文字输入单价不同，没分开时全按图片算；补价之前的、走别的接口的、接口自己回了
+// 金额的、没有标价的都不动。
+func TestImageCost(t *testing.T) {
+	line := func(ts, api, model, usage string) string {
+		return `{"type":"model_usage","id":"u1","timestamp":"` + ts + `","purpose":"image-gen","api":"` + api +
+			`","provider":"openai","model":"` + model + `","stopReason":"stop","usage":` + usage + `}`
+	}
+	const (
+		after = "2026-12-28T08:00:00Z"
+		plain = `{"input":1000,"output":2000,"cost":{"total":0}}`
+	)
+	for name, c := range map[string]struct {
+		line string
+		want float64
+	}{
+		"没分开":       {line(after, "openai-images", "gpt-image-2.6-flare", plain), 0.068},
+		"分开":        {line(after, "openai-images", "gpt-image-2", `{"input":1000,"output":2000,"imageTokens":{"input":600,"output":2000}}`), 0.0668},
+		"没收费的失败":    {line(after, "openai-images", "gpt-image-2", `{"input":0,"output":0}`), 0},
+		"接口回了金额":    {line(after, "openai-images", "gpt-image-2", `{"input":1000,"output":2000,"cost":{"total":0.5}}`), 0.5},
+		"补价之前":      {line("2026-12-27T08:00:00Z", "openai-images", "gpt-image-2", plain), 0},
+		"Responses": {line(after, "openai-responses", "gpt-image-2", plain), 0},
+		"没有标价":      {line(after, "openai-images", "grok-imagine-image-2.0", plain), 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p, err := ParseLine(c.line)
+			require.NoError(t, err)
+			require.NotNil(t, p.Usage)
+			assert.InDelta(t, c.want, p.Usage.CostUSD, 1e-9)
+		})
+	}
+}
