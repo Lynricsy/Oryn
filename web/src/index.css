@@ -587,12 +587,14 @@ main.pt-safe[data-safe-bleed] {
 		-webkit-backdrop-filter: blur(18px) saturate(1.5);
 		backdrop-filter: blur(18px) saturate(1.5);
 	}
-	/* 文字提示盖在列表上：底色不透，下面的字不和它叠在一起 */
-	.glass-solid::before {
-		background: var(--panel);
+	/* 文字提示盖在别的字上：底色不透，也不跟着浮窗变半透明 */
+	.glass-solid {
+		border-color: var(--tip-line);
 	}
-	:root[data-theme="dark"] .glass-solid::before {
-		background: var(--raised);
+	.glass-solid::before {
+		background: var(--tip);
+		-webkit-backdrop-filter: none;
+		backdrop-filter: none;
 	}
 	/* 加载占位（ui/QueryState.tsx）：150ms 内读完就不出现，免得一闪；只切可见性不淡入，外面的玻璃不会失去模糊 */
 	.skeleton-in {
