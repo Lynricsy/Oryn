@@ -15,7 +15,10 @@ import {
 	usePinOwnerMemoryTopicVersion,
 	useUndoOwnerMemoryChange,
 } from "../../../../api/owner-memory-queries";
-import { EmptyPanel } from "../../../../components/settings/agent-config-ui";
+import {
+	EmptyPanel,
+	GroupNote,
+} from "../../../../components/settings/agent-config-ui";
 import { Badge } from "../../../../components/ui/data";
 import { Icon, type IconName } from "../../../../components/ui/icons";
 import { Button, Spinner } from "../../../../components/ui/primitives";
@@ -75,7 +78,7 @@ export function OwnerChangesCard(): ReactNode {
 		<Group
 			id="owner-changes"
 			title={t("memoryPage.owner.changes.title")}
-			tip={t("memoryPage.owner.changes.hint")}
+			tip={t("memoryPage.owner.changes.tip")}
 			action={(q.isFetching || undo.isPending || pin.isPending) && <Spinner />}
 		>
 			<div data-testid="owner-changes" className="contents">
@@ -122,6 +125,7 @@ export function OwnerChangesCard(): ReactNode {
 				<MemoryError step="ownerUndoChange" error={undo.error} />
 				<MemoryError step="ownerPinVersion" error={pin.error} />
 			</div>
+			<GroupNote>{t("memoryPage.owner.changes.hint")}</GroupNote>
 		</Group>
 	);
 }

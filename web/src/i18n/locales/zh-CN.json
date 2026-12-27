@@ -4346,7 +4346,7 @@
 			"decide": {
 				"title": "判断模型（召回重排）",
 				"optional": "可选",
-				"configuredHint": "脱敏后的问题和召回结果会发给这个模型打分重排，删掉接口后不再重排",
+				"configuredHint": "删掉接口后不再重排",
 				"unsetHint": "未配置：召回结果按 RRF 顺序给出并标注未经重排。支持 Google Gemini Decisions 与 TypeSafe Jev，按模型名区分（jev-* 走 TypeSafe）。",
 				"presets": "预设：",
 				"baseUrl": "地址",
@@ -4359,7 +4359,8 @@
 				"clearKey": "清除 key",
 				"clearKeyConfirm": "确认清除 key",
 				"delete": "删除接口",
-				"deleteConfirm": "确认删除接口"
+				"deleteConfirm": "确认删除接口",
+				"sendHint": "脱敏后的问题和召回结果会发给这个模型"
 			},
 			"state": {
 				"unavailable": {
@@ -4438,7 +4439,7 @@
 				"more": "加载更早的",
 				"count_one": "{{count}} 项改动",
 				"count_other": "{{count}} 项改动",
-				"hint": "记录保留 90 天；忘掉和排除时删掉的原文找不回来",
+				"hint": "忘掉和排除时删掉的原文找不回来",
 				"by": {
 					"daily": "每日整理",
 					"owner": "你",
@@ -4469,7 +4470,8 @@
 					"kept": "保留没有可撤的",
 					"other": "不能撤销"
 				},
-				"pinBefore": "固定刷新前的版本"
+				"pinBefore": "固定刷新前的版本",
+				"tip": "记录保留 90 天"
 			},
 			"versions": {
 				"title": "「{{name}}」的历史版本",
@@ -4945,7 +4947,6 @@
 				"advisor": "旁听对话，随时给建议"
 			},
 			"customTitle": "自定义 agent",
-			"customHint": "要有名称和描述才会加载",
 			"empty": "还没有自定义 agent。",
 			"orphansTitle": "遗留头像",
 			"orphansHint": "这些 agent 的定义已删除或改名，只剩头像。",
@@ -8136,14 +8137,15 @@
 		"summary": {
 			"title": "通知摘要",
 			"label": "用模型总结完成通知",
-			"hint": "推送前会多调用模型总结最后一条回复；超时或失败就发纯文本摘要",
+			"hint": "会多调用模型，把最后一条回复发给它",
 			"model": "总结模型",
 			"modelDefault": "未单独指定：用默认（default）角色的模型",
 			"modelChange": "更改",
 			"modelReset": "恢复默认",
 			"timeout": "超时（秒）",
 			"timeoutHint": "总结超过这个时间就放弃，改发原文摘要。",
-			"timeoutInvalid": "请输入 {{min}}–{{max}} 的整数。"
+			"timeoutInvalid": "请输入 {{min}}–{{max}} 的整数。",
+			"tip": "超时或失败就发纯文本摘要"
 		},
 		"device": {
 			"title": "此设备",
@@ -12320,7 +12322,7 @@
 		"title": "常用语与习惯",
 		"phrases": "显示常用语",
 		"learning": "从我发的消息里学习",
-		"learningHint": "只记你亲手发的短句，不发给模型，90 天没再用就删。关掉后不再记，已学的留着。",
+		"learningHint": "90 天没再用就删",
 		"clear": "清空学习记录",
 		"clearHint": "会清空所有 Bot 和项目里学到的习惯",
 		"cleared": "学习记录已清空。",
@@ -12338,7 +12340,8 @@
 		"deleteConfirm": "删除这条常用语？",
 		"errors": {
 			"exists": "已有相同的常用语（忽略大小写、空白和首尾标点）。"
-		}
+		},
+		"learningTip": "只记你亲手发的短句，不发给模型。关掉后不再记，已学的留着。"
 	},
 	"spotlightSettings": {
 		"title": "精简工具输出（实验）",
@@ -12411,7 +12414,7 @@
 	},
 	"selectionActions": {
 		"title": "选区快捷动作",
-		"hint": "在右键菜单里用，会把提示词和选中的内容发给模型",
+		"hint": "提示词和选中的内容会发给模型",
 		"add": "添加动作",
 		"name": "名称",
 		"prompt": "提示词",
@@ -12421,7 +12424,8 @@
 		"moveUp": "上移",
 		"moveDown": "下移",
 		"more": "更多操作",
-		"deleteConfirmBody": "它的提示词一起删除，不能恢复。以前用它发出的消息不受影响。"
+		"deleteConfirmBody": "它的提示词一起删除，不能恢复。以前用它发出的消息不受影响。",
+		"tip": "在右键菜单里用"
 	},
 	"view": {
 		"html": {

@@ -4346,7 +4346,7 @@
 			"decide": {
 				"title": "Decision model (recall reranking)",
 				"optional": "Optional",
-				"configuredHint": "The redacted query and recalled results are sent to this model for ranking. Deleting the endpoint stops ranking.",
+				"configuredHint": "Deleting the endpoint stops ranking",
 				"unsetHint": "Not configured: recall results come back in RRF order, marked as not reranked. Supports Google Gemini Decisions and TypeSafe Jev, told apart by model name (jev-* uses TypeSafe).",
 				"presets": "Presets:",
 				"baseUrl": "URL",
@@ -4359,7 +4359,8 @@
 				"clearKey": "Clear key",
 				"clearKeyConfirm": "Confirm clear key",
 				"delete": "Delete endpoint",
-				"deleteConfirm": "Confirm delete endpoint"
+				"deleteConfirm": "Confirm delete endpoint",
+				"sendHint": "The redacted query and recalled results are sent to this model"
 			},
 			"state": {
 				"unavailable": {
@@ -4438,7 +4439,7 @@
 				"more": "Load earlier",
 				"count_one": "{{count}} change",
 				"count_other": "{{count}} changes",
-				"hint": "Kept for 90 days. Originals deleted by forgetting or excluding can’t be recovered.",
+				"hint": "Originals deleted by forgetting or excluding can't be recovered",
 				"by": {
 					"daily": "Daily curation",
 					"owner": "You",
@@ -4469,7 +4470,8 @@
 					"kept": "Nothing to undo",
 					"other": "Can't be undone"
 				},
-				"pinBefore": "Pin the pre-refresh version"
+				"pinBefore": "Pin the pre-refresh version",
+				"tip": "Kept for 90 days"
 			},
 			"versions": {
 				"title": "History of “{{name}}”",
@@ -4945,7 +4947,6 @@
 				"advisor": "Advises on every turn"
 			},
 			"customTitle": "Custom agents",
-			"customHint": "Needs a name and a description to load",
 			"empty": "No custom agents yet.",
 			"orphansTitle": "Leftover avatars",
 			"orphansHint": "These agents were deleted or renamed; only their avatars remain.",
@@ -8136,14 +8137,15 @@
 		"summary": {
 			"title": "Notification summary",
 			"label": "Summarize finished-turn notifications with a model",
-			"hint": "Makes an extra model call to summarize the last reply before pushing. On timeout or failure, sends a plain-text excerpt.",
+			"hint": "Makes extra model calls with the last reply",
 			"model": "Summary model",
 			"modelDefault": "Not set: uses the default role's model",
 			"modelChange": "Change",
 			"modelReset": "Use default",
 			"timeout": "Timeout (seconds)",
 			"timeoutHint": "If summarizing takes longer than this, the plain-text excerpt is sent instead.",
-			"timeoutInvalid": "Enter a whole number from {{min}} to {{max}}."
+			"timeoutInvalid": "Enter a whole number from {{min}} to {{max}}.",
+			"tip": "On timeout or failure, sends a plain-text excerpt"
 		},
 		"device": {
 			"title": "This device",
@@ -12320,7 +12322,7 @@
 		"title": "Phrases and habits",
 		"phrases": "Show saved phrases",
 		"learning": "Learn from messages I send",
-		"learningHint": "Only short messages you typed. Never sent to a model; removed after 90 days unused. Turning it off stops learning but keeps what was learned.",
+		"learningHint": "Removed after 90 days unused",
 		"clear": "Clear learned habits",
 		"clearHint": "Clears habits learned across all bots and projects",
 		"cleared": "Learned habits cleared.",
@@ -12338,7 +12340,8 @@
 		"deleteConfirm": "Delete this phrase?",
 		"errors": {
 			"exists": "That phrase already exists (case, spacing and surrounding punctuation are ignored)."
-		}
+		},
+		"learningTip": "Only short messages you typed, never sent to a model. Turning it off keeps what was learned."
 	},
 	"spotlightSettings": {
 		"title": "Trim tool output (experimental)",
@@ -12411,7 +12414,7 @@
 	},
 	"selectionActions": {
 		"title": "Selection actions",
-		"hint": "Used from the context menu; sends the prompt and your selection to the model",
+		"hint": "The prompt and your selection are sent to the model",
 		"add": "Add action",
 		"name": "Name",
 		"prompt": "Prompt",
@@ -12421,7 +12424,8 @@
 		"moveUp": "Move up",
 		"moveDown": "Move down",
 		"more": "More actions",
-		"deleteConfirmBody": "Its prompt is deleted too and can't be recovered. Messages already sent with it aren't affected."
+		"deleteConfirmBody": "Its prompt is deleted too and can't be recovered. Messages already sent with it aren't affected.",
+		"tip": "Used from the context menu"
 	},
 	"view": {
 		"html": {
