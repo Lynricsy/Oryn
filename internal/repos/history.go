@@ -96,8 +96,8 @@ func parseLog(out []byte) []apigen.ProjectRepoCommit {
 	return list
 }
 
-// attribute 给提交补上 PR 编号、关联线程，以及提交那一刻线程正在用的 role。线程依次取：提交自己的记录；合并提交带进来的
-// 那条分支末端的记录；标题里的 PR 编号关联的线程。查不到就留空，失败只记日志。
+// attribute 给提交补上 PR 编号、关联线程，以及提交那一刻线程正在用的 role。线程依次取：提交自己的记录；PR 编号（标题里写的，
+// 或调用方已经填上的）关联的线程；合并提交带进来的那条分支末端的记录。查不到就留空，失败只记日志。
 func (s *Service) attribute(ctx context.Context, prj db.Project, commits []apigen.ProjectRepoCommit) {
 	shas := make([]string, 0, len(commits))
 	for _, c := range commits {
@@ -121,11 +121,11 @@ func (s *Service) attribute(ctx context.Context, prj db.Project, commits []apige
 			c.Pull = &n
 		}
 		l, ok := links[c.Sha]
-		if !ok && len(c.Parents) > 1 {
-			l, ok = links[c.Parents[1]]
-		}
 		if !ok && c.Pull != nil {
 			l, ok = pulls()[int64(*c.Pull)]
+		}
+		if !ok && len(c.Parents) > 1 {
+			l, ok = links[c.Parents[1]]
 		}
 		if ok {
 			c.Thread = &l
@@ -419,33 +419,24 @@ func (s *Service) fillStats(projectID, dir string, commits []apigen.ProjectRepoC
 	if busy {
 		return
 	}
-	s.mu.Lock()
-	closed := s.closed
-	if !closed {
-		s.wg.Add(1)
-	}
-	s.mu.Unlock()
 	done := func() {
 		c.mu.Lock()
 		c.filling = false
 		c.mu.Unlock()
 	}
-	if closed {
-		done()
-		return
-	}
-	go func() {
-		defer s.wg.Done()
-		_, err := s.commitStats(s.ctx, dir, commits, true)
+	if !s.background(func(ctx context.Context) {
+		_, err := s.commitStats(ctx, dir, commits, true)
 		done()
 		switch {
-		case s.ctx.Err() != nil:
+		case ctx.Err() != nil:
 		case err != nil:
 			slog.Warn("补提交的改动大小", "project", projectID, "err", err)
 		default:
 			s.changed(projectID)
 		}
-	}()
+	}) {
+		done()
+	}
 }
 
 func applyStats(commits []apigen.ProjectRepoCommit, stats map[string]commitStat) {
