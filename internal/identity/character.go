@@ -30,5 +30,8 @@ var characterImages = sync.OnceValue(func() map[string]string {
 	return out
 })
 
+// DefaultCharacter 是主 Bot 没设过头像时的样子（白狐）。
+const DefaultCharacter = "fox"
+
 // Characters 是可用的角色 id（按字母序）。
 func Characters() []string { return slices.Sorted(maps.Keys(characterImages())) }

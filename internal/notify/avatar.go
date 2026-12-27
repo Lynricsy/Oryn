@@ -107,7 +107,7 @@ func (r *avatarResolver) thread(ctx context.Context, id string) *db.Thread {
 
 // assistantAvatar 读取 Bot（botID 空 = 主 Bot，M41/M44）自己的头像设置（不跟随默认 Agent 身份，与客户端 AssistantMark 一致）：
 // 自定义图片只下发 8 位摘要 hash，由移动端按需拉取并缓存；自定义字形直接随载荷下发并附 hash；
-// 均未设置时 icon 与 hash 皆空，客户端显示默认 sparkle 标记。
+// 主 Bot 没设过时是缺省角色的静态小头像；专职 Bot 没设过时 icon 与 hash 皆空，客户端显示默认 sparkle 标记。
 func (r *avatarResolver) assistantAvatar(ctx context.Context, botID string) *apigen.NotificationAvatar {
 	av, ok := r.bots[botID]
 	if !ok {
@@ -144,6 +144,7 @@ func ThreadAvatar(rawTitle string, color *string) apigen.NotificationAvatar {
 
 // BotAvatar 是 Bot 自己的头像元数据（kind = assistant）。通知与分享进来的落点列表（M52）共用。
 func BotAvatar(b db.Bot) apigen.NotificationAvatar {
+	b = bots.WithDefaultAvatar(b)
 	av := apigen.NotificationAvatar{Kind: apigen.NotificationAvatarKindAssistant}
 	switch {
 	case b.AvatarImage != nil && *b.AvatarImage != "":

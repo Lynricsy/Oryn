@@ -515,6 +515,22 @@ button.rail-one:hover {
 	--s: 68px;
 	bottom: 4px;
 }
+/* 会动的角色：脚踩在台面上，头顶和两边的道具可以伸出去 */
+.rail-figure {
+	--h: 186px;
+	position: absolute;
+	left: 50%;
+	bottom: 2px;
+	width: calc(var(--h) * 340 / 216);
+	height: var(--h);
+	margin-left: calc(var(--h) * -170 / 216);
+	transform-origin: 50% 100%;
+}
+.rail-stage:not([data-n="1"]) .rail-figure {
+	--h: 100px;
+	bottom: 0;
+	pointer-events: none;
+}
 .rail-portrait::after {
 	content: "";
 	position: absolute;
