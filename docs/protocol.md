@@ -1734,7 +1734,7 @@ tag `settings` 的四个接口鉴权与 CSRF 同 `agent-identity`；身份接口
 |请求|一行用量事实：带 `usage` 的 assistant 消息（`purpose = ''`），或一条 `model_usage` 条目（`purpose` 取其值，空则 `unknown`）|
 |回合|主会话文件里的一条 `role = user` 消息（含 steer 与自动化消息）|
 |请求错误|`stop_reason = 'error'`（`aborted` 不算）；工具错误 = `toolResult.isError`|
-|成本|omp 写进条目的 `usage.cost.total`（按目录标价的估算；无标价的模型为 0），**含子 agent**|
+|成本|omp 写进条目的 `usage.cost.total`（按目录标价的估算；无标价的模型为 0），**含子 agent**。`generate_image` 走 OpenAI 图片接口时接口不回金额，2026-12-28 起由控制面按官方标价补（`internal/imageprice`），没有核对过标价的型号仍为 0|
 |归属|活线程取其当前项目 / Space；已删线程取删除时的快照；fork 拷贝的历史只记在先入库的线程|
 |时间|事实时间 = 消息的 `timestamp`（`model_usage` 取条目时间）；缺失时取入库时间|
 |周|周一为一周之始，键为 ISO 周 `YYYY-Www`|
