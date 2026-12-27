@@ -3635,7 +3635,7 @@
 			},
 			"maxTotalGb": {
 				"title": "Total snapshot limit",
-				"hint": "Lowering it deletes nothing right away. If the next snapshot goes over, the least recently used ones are removed."
+				"hint": "Over the limit, the least recently used are deleted. Applies from the next snapshot."
 			},
 			"maxSnapshotGb": {
 				"title": "Single snapshot limit",
@@ -3651,7 +3651,7 @@
 			},
 			"archiveRetentionMs": {
 				"title": "Workspace backups",
-				"hint": "With the thread: deleted once all its threads are gone. Custom: counted from release, then deleted for good."
+				"hint": "With the thread: deleted once all its threads are gone. Custom: deleted when time is up, for good."
 			},
 			"archiveMaxTotalGb": {
 				"title": "Total backup limit",
@@ -7149,7 +7149,7 @@
 			"visitorsHint": "Viewing the shared link, read-only",
 			"settings": {
 				"autoTitle": "Artifacts auto-publishing",
-				"autoPublish": "Publish new artifacts privately and keep them up to date",
+				"autoPublish": "Publish new artifacts automatically: private at first, always the latest version",
 				"title": "Published Artifacts",
 				"empty": "No published artifacts yet. Publish one from its Share button.",
 				"unpublishTitle": "Unpublish “{{title}}”?",
@@ -11722,7 +11722,7 @@
 		"webAccess": "Let the assistant use the web",
 		"turnTitlesTitle": "Main timeline",
 		"turnTitles": "Turn titles",
-		"turnTitlesHint": "Up to 200 turns per bot in 24 hours. Uses the smol model first, and another one if it fails.",
+		"turnTitlesHint": "Makes extra model calls, for up to 200 turns per bot in 24 hours",
 		"webHint": "Private addresses are blocked by default. Takes effect once conversations are idle.",
 		"mcpTitle": "MCP servers",
 		"mcpHint": "The switches cover bots and background research only, not regular threads. Auth headers and tokens stay out of the assistant sandbox. HTTP and SSE only.",
@@ -11782,7 +11782,8 @@
 		"computerHint": "An existing computer changes only after a reset",
 		"computerProvider": "Node",
 		"computerOrbType": "Type",
-		"computerDefault": "Default"
+		"computerDefault": "Default",
+		"turnTitlesTip": "Uses the smol model first, and another one if it fails"
 	},
 	"mcpServers": {
 		"globalTitle": "Global mcp.json"

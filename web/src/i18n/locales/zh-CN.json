@@ -3635,7 +3635,7 @@
 			},
 			"maxTotalGb": {
 				"title": "快照总量上限",
-				"hint": "调小不会马上删；下次建快照时超了，先删最久没用的"
+				"hint": "超出时删最久没用的，下次建快照生效"
 			},
 			"maxSnapshotGb": {
 				"title": "单个快照上限",
@@ -3651,7 +3651,7 @@
 			},
 			"archiveRetentionMs": {
 				"title": "工作区备份",
-				"hint": "跟随线程：线程都删了才删备份。自定义：从释放时算起，到期就删，不能再恢复"
+				"hint": "跟随线程：线程都删了才删。自定义：到期就删，不能再恢复"
 			},
 			"archiveMaxTotalGb": {
 				"title": "备份总量上限",
@@ -7149,7 +7149,7 @@
 			"visitorsHint": "在看分享链接，只读",
 			"settings": {
 				"autoTitle": "Artifacts 自动发布",
-				"autoPublish": "自动私有发布新 Artifact，之后跟着更新",
+				"autoPublish": "新 Artifact 自动发布，默认私有，跟着新版更新",
 				"title": "已发布的 Artifacts",
 				"empty": "还没有发布的 Artifact。在 Artifact 的「分享」里发布。",
 				"unpublishTitle": "取消发布「{{title}}」？",
@@ -11722,7 +11722,7 @@
 		"webAccess": "允许助手联网",
 		"turnTitlesTitle": "主线时间线",
 		"turnTitles": "回合标题",
-		"turnTitlesHint": "每个 Bot 24 小时内最多给 200 个回合起标题，优先用 smol 模型，失败时换别的",
+		"turnTitlesHint": "会额外调用模型，每个 Bot 24 小时最多 200 个回合",
 		"webHint": "内网地址默认不能访问，对话空闲后生效",
 		"mcpTitle": "MCP 服务器",
 		"mcpHint": "开关只管 Bot 和后台研究，普通线程不受影响；鉴权头和令牌不进助手沙箱。只支持 HTTP 与 SSE。",
@@ -11782,7 +11782,8 @@
 		"computerHint": "已有的电脑重置后才会换",
 		"computerProvider": "节点",
 		"computerOrbType": "类型",
-		"computerDefault": "默认"
+		"computerDefault": "默认",
+		"turnTitlesTip": "优先用 smol 模型，失败时换别的"
 	},
 	"mcpServers": {
 		"globalTitle": "全局 mcp.json"

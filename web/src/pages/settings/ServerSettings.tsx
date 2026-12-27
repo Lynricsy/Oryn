@@ -71,7 +71,7 @@ interface NumberSpec {
 	name: NumberName;
 	/** YAML 点路径，对应 `overridden` 里的元素 */
 	key: string;
-	/** 说明收进标题旁的小图标；缺省一直显示在标题下 */
+	/** 说明收进标题旁的小图标；缺省一直显示在标题下（会删数据的必须留在外面） */
 	hintAsTip?: true;
 	unit: Unit;
 	icon: IconName;
@@ -187,7 +187,6 @@ const DISK: readonly NumberSpec[] = [
 	},
 	{
 		name: "maxTotalGb",
-		hintAsTip: true,
 		key: "snapshots.max_total_gb",
 		unit: "gb",
 		icon: "stack",
@@ -228,7 +227,6 @@ const WORKSPACE: readonly NumberSpec[] = [
 	},
 	{
 		name: "archiveRetentionMs",
-		hintAsTip: true,
 		zero: "thread",
 		key: "workspace.archive_retention",
 		unit: "days",

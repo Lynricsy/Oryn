@@ -371,7 +371,8 @@ function MainGroups({ editor }: { editor: Editor }): ReactNode {
 						id="turn-titles"
 						icon="sparkle"
 						title={t("assistantSettings.turnTitles")}
-						tip={t("assistantSettings.turnTitlesHint")}
+						tip={t("assistantSettings.turnTitlesTip")}
+						meta={t("assistantSettings.turnTitlesHint")}
 						trailing={
 							<Toggle
 								hideLabel
