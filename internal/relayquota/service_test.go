@@ -357,6 +357,20 @@ func TestFollowsModelsYML(t *testing.T) {
 	})
 }
 
+// 反代后来才加上接口：平时不去问，主人点刷新就重新认。
+func TestRefreshReprobes(t *testing.T) {
+	e, r := newEnv(t), newRelay(t)
+	e.key("p", "sk-relay")
+	e.models(yml("p", r.URL))
+	require.Equal(t, apigen.RelayQuotaNone, e.settled("p").Reading.Source)
+	r.say("/v1/quotas", oneAccount)
+	e.skip(time.Hour)
+	require.Equal(t, apigen.RelayQuotaNone, e.settled("p").Reading.Source)
+	_, err := e.s.List(context.Background(), true)
+	require.NoError(t, err)
+	assert.Equal(t, apigen.RelayQuotaContract, e.settled("p").Reading.Source)
+}
+
 // 模型响应里的限额头直接就能显示；有约定接口时以接口为准。
 func TestObserve(t *testing.T) {
 	e, r := newEnv(t), newRelay(t)

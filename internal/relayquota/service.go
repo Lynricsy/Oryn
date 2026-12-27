@@ -238,7 +238,7 @@ func (s *Service) List(ctx context.Context, refresh bool) (apigen.RelayQuotaList
 	var waiting []chan struct{}
 	maps.DeleteFunc(ps, func(_ string, p provider) bool { return p.BaseURL == "" })
 	for key, p := range ps {
-		if s.due(p, rows[key], age) {
+		if s.due(p, rows[key], age, refresh) {
 			waiting = append(waiting, s.start(p))
 		}
 	}
@@ -266,8 +266,8 @@ func (s *Service) List(ctx context.Context, refresh bool) (apigen.RelayQuotaList
 	return out, nil
 }
 
-// due 判断要不要现在去取。没认出来源的只在配置变了之后再认一次，不反复打扰对方。
-func (s *Service) due(p provider, r db.RelayQuota, age time.Duration) bool {
+// due 判断要不要现在去取。没认出来源的只在配置变了、或主人点了刷新（asked）时再认，不反复打扰对方。
+func (s *Service) due(p provider, r db.RelayQuota, age time.Duration, asked bool) bool {
 	mode := modeOf(r)
 	if mode == apigen.RelayQuotaOff || mode == apigen.RelayQuotaAuto && !p.Explicit {
 		return false
@@ -275,7 +275,7 @@ func (s *Service) due(p provider, r db.RelayQuota, age time.Duration) bool {
 	if r.Probed != p.stamp {
 		return true
 	}
-	if src := readingOf(r).Source; mode == apigen.RelayQuotaAuto && src != apigen.RelayQuotaContract && src != apigen.RelayQuotaCodexLB {
+	if src := readingOf(r).Source; !asked && mode == apigen.RelayQuotaAuto && src != apigen.RelayQuotaContract && src != apigen.RelayQuotaCodexLB {
 		return false
 	}
 	now := s.cfg.Now()
@@ -668,7 +668,7 @@ func (s *Service) Put(ctx context.Context, key string, in apigen.RelayQuotaUpdat
 	if err != nil {
 		return apigen.RelayQuota{}, err
 	}
-	if s.due(p, r, every) {
+	if s.due(p, r, every, false) {
 		s.start(p)
 	}
 	return s.view(ctx, p, r)
