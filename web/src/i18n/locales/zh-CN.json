@@ -2030,7 +2030,9 @@
 			"pattern": "格式不符合要求",
 			"email": "请输入有效的邮箱地址",
 			"url": "请输入有效的链接（含 https://）"
-		}
+		},
+		"tipOf": "「{{name}}」的说明",
+		"tip": "说明"
 	},
 	"ttsrRule": {
 		"kind": "TTSR 规则",
@@ -3334,8 +3336,8 @@
 			"desktop": "更新 托盘 全局快捷键 令牌 自动更新 update tray 开机自启 启动 隐藏",
 			"provider-logins": "Stencil omp pass Codex ChatGPT OpenAI Claude Code Anthropic OAuth API Key 凭据 授权 配额 Antigravity agy Gemini 订阅 模型供应商 登录 额度 改写 风险 Google 添加模型 接入模型 apikey 订阅",
 			"agent-models": "模型 角色 role 头像 循环 顺序 标签 默认身份 思考档位 thinking 默认模型 换模型",
-			"bots": "Bot 专职 主 Bot 新建 归档 身份 头衔 工作内容 职责 persona 头像 技能 备忘 主线 bots 助手 身份 头像 模型 思考 系统提示词 联网 MCP 研究 Computer 助手记忆 assistant 全局助手 通用设置",
-			"assistant-gate": "守门人 审查 拦下 确认卡 底线 限额 允许说明 禁止说明 我的身份 环境描述 工具 覆盖 放行 禁用 不信任注解 审查记录 guard gate review",
+			"bots": "Bot 专职 主 Bot 新建 归档 身份 头衔 工作内容 职责 persona 说话风格 头像 技能 备忘 主线 bots 助手 身份 头像 模型 思考 系统提示词 联网 MCP 研究 Computer 助手记忆 assistant 全局助手 通用设置",
+			"assistant-gate": "守门人 审查 拦下 确认卡 底线 限额 允许说明 禁止说明 我的身份 环境描述 工具 覆盖 放行 禁用 不信任注解 审查记录 guard gate review 先问我 只读工具也要审查",
 			"automations": "定时 计划 schedule cron 自动化",
 			"agent-instructions": "技能 提示词 上下文 AGENTS.md RULES.md SYSTEM.md 命令 规则 指令 skill prompt rule command skills",
 			"agent-subagents": "子 agent 代理 task 模型覆盖 subagent 子代理",
@@ -3364,25 +3366,24 @@
 		"research": {
 			"menu": "后台研究的更多操作",
 			"title": "后台研究",
-			"hint": "开着时，全局助手会在你没问的时候自己去看新信息：公网上你关心的话题、线程之间的矛盾与卡住、你允许的 MCP 只读工具。值得说才在主线里告诉你。公网研究员只能搜索和读公网网页，碰不到你的任何本地数据。",
+			"hint": "公网研究员只读公网，碰不到你的本地数据",
 			"enabled": "开启后台研究",
 			"pipeline": {
 				"web": "公网话题跟进",
-				"mine": "从助手对话与主线里自动挖掘要跟进的话题",
-				"internal": "内部关联：跨线程的矛盾、重复与卡住",
-				"mcp": "MCP 检查：用勾选的只读工具看邮件、日历等"
+				"mine": "从对话里找话题",
+				"internal": "找线程间的矛盾、重复和卡住",
+				"mcp": "看邮件、日历"
 			},
 			"model": "研究员的模型",
 			"modelDefault": "与助手相同",
 			"modelChange": "更换",
 			"modelReset": "恢复为与助手相同",
 			"dailyUsd": "每日花费上限（美元）",
-			"dailyHint": "到了上限当天就停下，第二天继续，并通知你一次。",
+			"dailyHint": "到上限当天停下，并通知你一次",
 			"dailyInvalid": "请输入 {{min}} 到 {{max}} 之间的数",
 			"spent": "今天已花 {{spent}}，上限 {{cap}}",
 			"capped": "今天已到上限",
 			"preferences": "研究偏好",
-			"preferencesHint": "交给研究员的说明，例如更信任哪些来源、哪些事不用报。",
 			"tooLong": "超过 {{limit}} 字，请压缩后再保存",
 			"savePreferences": "保存偏好",
 			"mcpTools": {
@@ -3397,7 +3398,8 @@
 				"manualLabel": "工具名（每行一个）",
 				"tooMany": "每个服务器至多 {{max}} 个工具",
 				"tooLong": "工具名至多 {{max}} 个字符"
-			}
+			},
+			"preferencesPlaceholder": "例如：更信任官方公告；小版本更新不用报"
 		},
 		"proactive": {
 			"open": "主动消息…",
@@ -3438,36 +3440,6 @@
 		},
 		"groupHint": {
 			"agent": "给工作线程用"
-		},
-		"desc": {
-			"account": "登录方式、已配对的设备和当前服务器。",
-			"appearance": "颜色、壁纸、文字大小、动效和界面语言。",
-			"input": "怎么发消息、常用语和键盘快捷键。",
-			"notifications": "在哪些设备和渠道上收到提醒。",
-			"desktop": "开机启动、更新和快速提问小窗。",
-			"provider-logins": "登录模型订阅，看账号和剩余额度。",
-			"agent-models": "默认用哪个模型，不同角色各用哪个。",
-			"spending": "花到多少时提醒你。",
-			"bots": "主 Bot 和专职 Bot，以及它们共用的设置。",
-			"assistant-gate": "Bot 对外发消息、改东西之前先过这一关。",
-			"assistant-memory": "全局助手记住的关于你的事。",
-			"agent-instructions": "agent 开工前读的指令、技能、命令和规则。",
-			"agent-subagents": "agent 能派出的帮手，各用什么模型。",
-			"mcp": "接进来的外部工具，谁能用、怎么授权。",
-			"agent-extensions": "视图、崩溃恢复、扩展、Hook、自定义工具和实验功能。",
-			"agent-memory": "线程跨会话记住的项目知识。",
-			"agent-config": "直接编辑 omp 的配置文件。",
-			"git": "提交时署谁的名，用哪个 GitHub 账号。",
-			"web-logins": "让 agent 用你的账号打开网站。两种办法，可以同时用。",
-			"secrets": "给所有项目用的密钥。只给一个项目用的，在那个项目里设。",
-			"ssh": "agent 能连的服务器和登录钥匙。",
-			"access-tokens": "让别的程序调用 Oryn。",
-			"payments": "Bot 付款用的钱包。",
-			"compute": "线程的环境跑在哪些机器上。",
-			"server": "闲置环境多久回收，数据留多久，磁盘用多少。",
-			"sharing": "公开过的线程、文件和页面。",
-			"privacy": "哪些数据会离开你的服务器。",
-			"about": "服务器和 App 的版本。"
 		},
 		"scope": {
 			"appearance": "除语言外，只存在这台设备",
@@ -3931,7 +3903,8 @@
 		"projectOpen": "打开",
 		"projectOpenNamed": "打开「{{name}}」的密钥",
 		"projectsHint": "只在那个项目的线程里生效，同名时覆盖全局的。",
-		"deleteConfirmBody": "值不会再显示，删掉后找不回来，之后新开的环境也用不到它。项目自己的同名密钥不受影响。"
+		"deleteConfirmBody": "值不会再显示，删掉后找不回来，之后新开的环境也用不到它。项目自己的同名密钥不受影响。",
+		"scopeTip": "所有项目都能用"
 	},
 	"chatSecrets": {
 		"title": "对话密钥（@s:）",
@@ -3963,7 +3936,7 @@
 		"title": "agent 配置"
 	},
 	"memoryPage": {
-		"scope": "作用于 orb 与 runner，不作用于全局助手。同一项目的线程共享该项目的记忆，全局记忆所有项目都能召回，项目之间互相看不到。开关改动对新启动的 agent 生效。",
+		"scope": "项目记忆互不相通，全局记忆都能用。改了之后，新启动的 agent 才生效。",
 		"failed": "{{step}}失败",
 		"listSep": "、",
 		"steps": {
@@ -3990,8 +3963,8 @@
 			"reject": "拒绝记忆",
 			"createGlobal": "新建全局记忆",
 			"updateGlobal": "保存全局记忆",
-			"loadMentalModels": "读取 mental models",
-			"refreshMentalModel": "刷新 mental model",
+			"loadMentalModels": "读取心智模型",
+			"refreshMentalModel": "刷新心智模型",
 			"createExport": "开始导出",
 			"loadExport": "查询导出进度",
 			"ownerLoadSettings": "读取助手记忆设置",
@@ -4030,7 +4003,7 @@
 				"next": "换一个可选（没有置灰）的模型后再保存。"
 			},
 			"embed_locked": {
-				"why": "bank 里已经有记忆，嵌入模型和维度不能直接修改。",
+				"why": "记忆库里已经有内容，嵌入模型和维度不能直接修改。",
 				"next": "地址和 key 仍可修改；要换嵌入模型，勾选「换嵌入模型（reembed）」后再保存。"
 			},
 			"hindsight_running": {
@@ -4128,11 +4101,11 @@
 			"heldBatchesHint": "里面的内容不会写进记忆。Oryn 正在自动清掉，清完这一行就消失。",
 			"pendingTasksHeld": "已暂停，不会外发；恢复后先遮掉密钥再继续。",
 			"failedTasks": "已放弃的后台任务",
-			"failedTasksHint": "多次出错后停下的任务：不会自动重试，也不会删除。手动重试的方法见部署文档。",
+			"failedTasksHint": "多次出错已停下，需按部署文档手动重试",
 			"candidates": "待批准",
 			"pendingDeletes": "删除待重试",
-			"pendingHint": "这些 document 删除失败，控制面会自动重试：",
-			"pendingMeta": "已尝试 {{n}} 次 · 下次重试 {{when}}"
+			"pendingHint": "这些记录没删掉，会自动重试",
+			"pendingMeta": "已试 {{n}} 次，{{when}}再试"
 		},
 		"state": {
 			"unconfigured": {
@@ -4179,12 +4152,13 @@
 		"connection": {
 			"title": "连接",
 			"enabled": "启用记忆（总开关）",
-			"enabledHint": "关闭后，后台的抽取、整理、心智模型、嵌入与重排都不再向模型供应商发请求，助手记忆也一起停。已经发出的那一次收不回来。没做完的任务留着不丢，重新打开后约 15 分钟内继续；发出前会先遮掉密钥。",
+			"enabledHint": "关闭后记忆处理全部暂停，助手记忆也会停",
 			"url": "Hindsight 地址",
-			"urlHint": "Hindsight API 的根地址。不在本机或内网时必须用 https://。",
-			"language": "记忆输出语言：{{language}}。生成 .env 时取当时的界面语言，改了界面语言要重新生成才会换。",
+			"urlHint": "填 API 根地址，外网必须用 https://",
+			"language": "记忆输出语言：{{language}}，重新生成 .env 才会换",
 			"keysAt": "已生成 .env（{{when}}）",
-			"noKeys": "还没有生成 .env"
+			"noKeys": "还没有生成 .env",
+			"enabledTip": "内容发给模型前会先遮掉密钥"
 		},
 		"env": {
 			"title": "生成 Hindsight 的 .env",
@@ -4201,13 +4175,13 @@
 		"projects": {
 			"title": "项目",
 			"empty": "还没有项目",
-			"hint": "关闭后，该项目不再写入和召回记忆，已存的内容也不再外发，排队的任务留着；其他项目不受影响。已经发出的那一次收不回来，运行中的 agent 要重启才会停用记忆。重新打开后约 15 分钟内陆续继续；关闭期间聊过的线程再有新消息时，会连同那段对话一起写入。",
+			"hint": "关闭后不再写入和读取，运行中的 agent 要重启才停。重新打开后，关闭期间聊过的线程再有新消息，那段对话也会写进去。",
 			"followsGlobal": "跟随总开关",
 			"toggle": "{{name}} 的记忆"
 		},
 		"models": {
 			"title": "模型",
-			"hint": "Hindsight 的模型请求经 orynd 中转（Core 网关），使用 Oryn 已配置的 供应商密钥；思考档位在模型选择器的检视栏里选。换模型或档位立即生效，不用重启 Hindsight。",
+			"hint": "用 Oryn 里配置好的供应商密钥",
 			"needsRestartBadge": "待重启",
 			"pick": "选择模型",
 			"followNamed": "跟随默认（{{name}}）",
@@ -4221,17 +4195,10 @@
 		},
 		"purpose": {
 			"default": "默认",
-			"retain": "写入（retain）",
-			"reflect": "反思（reflect）",
-			"consolidation": "整理（consolidation）",
-			"mental_model": "mental model 刷新"
-		},
-		"purposeHint": {
-			"default": "其他用途没有单独指定时都用它，必选。",
-			"retain": "从对话里抽取事实写入记忆。",
-			"reflect": "agent 调用 reflect 时综合回答。",
-			"consolidation": "后台合并、整理已有记忆。",
-			"mental_model": "刷新 mental model 的内容。"
+			"retain": "抽取记忆",
+			"reflect": "综合回答",
+			"consolidation": "整理记忆",
+			"mental_model": "刷新心智模型"
 		},
 		"family": {
 			"openai": "OpenAI 兼容",
@@ -4251,7 +4218,7 @@
 				"urlPlaceholder": "https://api.cohere.com/v2",
 				"optional": "可选",
 				"unsetHint": "未配置 = 不重排：Hindsight 用自带的 rrf 按融合分排序，不调用模型。填好接口并保存即可启用重排。",
-				"configuredHint": "已配置：召回结果经 orynd 中转到这个接口重排。删除后改用 rrf（不重排）。",
+				"configuredHint": "删掉后改用 rrf，不再重排",
 				"delete": "删除重排接口",
 				"deleteConfirm": "确认删除（改用 rrf）",
 				"restartHint": {
@@ -4260,7 +4227,7 @@
 				}
 			},
 			"lockedBadge": "模型已锁定",
-			"lockedHint": "bank 里已经有记忆，嵌入模型和维度默认只读；地址和 key 仍可修改。换嵌入模型的步骤见",
+			"lockedHint": "已有记忆，不能直接换嵌入模型和维度，步骤见",
 			"reembedDoc": "docs/deploy.md「换嵌入模型」",
 			"reembed": "换嵌入模型（reembed）",
 			"reembedHint": "需先停止 Hindsight API（docker compose stop api），保存后按 deploy.md「换嵌入模型」执行迁移；迁移期间记忆不可用。",
@@ -4268,11 +4235,12 @@
 			"model": "模型",
 			"dimensions": "维度",
 			"apiKey": "API key",
-			"keySet": "已设置；留空保持不变。key 加密保存，只经 orynd 中转，不会显示。",
-			"keyUnset": "未设置。key 加密保存，只经 orynd 中转。",
+			"keySet": "已设置，留空不变",
+			"keyUnset": "未设置",
 			"keyEmpty": "粘贴 API key",
 			"clearKey": "删除已保存的 key",
-			"dimensionsInvalid": "维度必须是正整数。"
+			"dimensionsInvalid": "维度必须是正整数。",
+			"keyTip": "key 加密保存，不会显示，只发给你填的这个地址"
 		},
 		"browse": {
 			"title": "浏览",
@@ -4283,7 +4251,7 @@
 			"clearSearch": "清除搜索",
 			"noHits": "没有召回到相关记忆。",
 			"global": "全局",
-			"forgotten": "已删除 {{n}} 个 document。",
+			"forgotten": "已删除 {{n}} 条记录。",
 			"forgetPending": "还有 {{n}} 个没删完，会接着删；这条线程已不再记。",
 			"empty": "这个项目还没有记忆。",
 			"pageEmpty": "这一页没有内容了。",
@@ -4296,13 +4264,12 @@
 			"forgetConfirm": "确认忘掉，以后不再记",
 			"forgetTitle": "从记忆里忘掉线程「{{title}}」？",
 			"forgetBody": "它写进项目记忆的内容全部删除，进过助手记忆的也一起忘掉（几分钟内；助手记忆关着时，等打开后再清）。以后聊的，两种记忆都不再写入，召回不受影响。对话本身不删。\nagent 主动记的内容也不再保存，但它仍可能说已记住；线程里随后会提示被拒收。\n现有的和以后复制的副本也不再写入；副本已经写进项目记忆的内容不删，要删就在副本里也忘一次。\n忘掉那一刻后台正在处理的内容，可能还会再发给模型供应商，少数会写回来。\n要恢复，到「设置 → 助手记忆 → 排除项」取消。取消只恢复这一条，整段旧对话会重新写进来。",
-			"forgetNote": "删除线程的会话记录等于忘掉这条线程；agent 单独记下的单条，只删那一条。忘掉之后这条线程和它的副本不再写入两种记忆，要恢复，到「设置 → 助手记忆 → 排除项」取消。",
+			"forgetNote": "忘掉后这条线程不再写入记忆，可在「设置 → 助手记忆 → 排除项」取消",
 			"deleteConfirm": "确认删除"
 		},
 		"global": {
 			"title": "全局记忆",
 			"add": "新建",
-			"hint": "所有项目和无项目线程都能召回。新建或改写后，全局的 user-preferences 会自动刷新。",
 			"empty": "还没有全局记忆。",
 			"newLabel": "新全局记忆的内容",
 			"editLabel": "全局记忆的内容"
@@ -4310,7 +4277,7 @@
 		"candidates": {
 			"title": "待批准",
 			"empty": "没有待批准的记忆。",
-			"hint": "agent 提议的全局记忆，以及无项目线程写入的记忆，先放在这里，不进 Hindsight。批准后立即成为全局记忆；拒绝即删除。",
+			"hint": "批准后所有项目都能用，拒绝就删除",
 			"editLabel": "改写后批准的内容",
 			"approve": "批准",
 			"context": "背景：{{text}}",
@@ -4320,10 +4287,10 @@
 			"rejectConfirm": "确认拒绝"
 		},
 		"mental": {
-			"title": "Mental models",
+			"title": "心智模型",
 			"scope": "范围",
 			"global": "全局（user-preferences）",
-			"empty": "这个范围还没有 mental model。",
+			"empty": "这个范围还没有心智模型",
 			"refresh": "刷新",
 			"source": "提炼依据：{{query}}",
 			"noContent": "还没有内容。",
@@ -4343,19 +4310,18 @@
 		},
 		"usagePurpose": {
 			"default": "默认",
-			"retain": "写入",
-			"reflect": "反思",
-			"consolidation": "整理",
-			"mental_model": "mental model 刷新",
+			"retain": "抽取记忆",
+			"reflect": "综合回答",
+			"consolidation": "整理记忆",
+			"mental_model": "刷新心智模型",
 			"embed": "嵌入",
 			"rerank": "重排"
 		},
 		"export": {
 			"title": "导出",
 			"rowTitle": "记忆归档",
-			"hint": "导出 bank oryn 的全部记忆为归档文件。定时整库备份的做法见",
-			"backupDoc": "部署文档",
-			"start": "导出 bank",
+			"backupDoc": "定时整库备份",
+			"start": "导出记忆库",
 			"running": "正在导出……",
 			"download": "下载归档（{{when}}开始）",
 			"failed": "导出失败",
@@ -9148,7 +9114,7 @@
 				"name": "名字",
 				"title": "头衔",
 				"duties": "工作内容",
-				"persona": "persona",
+				"persona": "说话风格",
 				"avatar": "头像",
 				"description": "什么时候用"
 			},
@@ -9947,7 +9913,7 @@
 		},
 		"notes": {
 			"title": "备忘",
-			"hint": "助手每一段对话开头都会读到这份备忘，它也会自己改写。",
+			"hint": "每段对话开头都会读，助手也会自己改",
 			"tooLong": "超过 {{limit}} 字，请压缩后再保存"
 		},
 		"reminders": {
@@ -10496,7 +10462,6 @@
 		"name": "名字",
 		"namePlaceholder": "未设置",
 		"assistantTitle": "全局助手",
-		"assistantHint": "显示在底栏的助手标签和助手对话的每个回合头上，切到 role 也不变。名字或头像留空时显示「全局助手」与 sparkle 标记。",
 		"assistantDefault": "默认 sparkle 标记",
 		"tabPreview": "底栏预览",
 		"newThreadTitle": "新对话默认对象",
@@ -10511,12 +10476,11 @@
 		"titlePlaceholder": "例如：私人助理",
 		"duties": "工作内容",
 		"dutiesPlaceholder": "例如：每天巡检所有服务器，告警汇总后发到主对话；改配置、重启前先说明影响并等我确认。",
-		"dutiesHint": "工作内容写这个 Bot 负责什么、怎么做这份工作，会写进它的系统提示词（不能放宽内置规则）。Bot 自己也可以用 update_profile 修改它。改动只在下一段对话生效。",
+		"dutiesHint": "下一段对话生效，Bot 自己也能改",
 		"saveField": "保存{{field}}",
 		"revertField": "还原{{field}}",
-		"persona": "Persona",
+		"persona": "说话风格",
 		"personaPlaceholder": "例如：说话简洁直接，先给结论；称呼我为「老板」；不确定时直说。",
-		"personaHint": "persona 是 Bot 的人格与说话方式，会写进它的系统提示词（不能放宽内置规则）。Bot 自己也可以用 update_profile 修改它。改动只在下一段对话生效。",
 		"personaTooLong": "已超过 {{limit}} 字上限，请精简后再保存。",
 		"personaRevert": "还原",
 		"lineNotSaved": "「{{label}}」没保存：{{text}}"
@@ -10527,14 +10491,13 @@
 		"manage": "管理 Bots",
 		"mainFailed": "打不开这个 Bot 的主线",
 		"identityTitle": "身份",
-		"identityHint": "显示在这个 Bot 的主线、对话回合头和侧栏顶部的 Bot 头像条上。工作内容写明它负责什么，persona 写明它的说话风格。",
 		"namePlaceholder": "例如：研究员",
 		"primary": "主",
 		"archivedAt": "{{when}}归档",
 		"archive": "归档",
 		"archiveNamed": "归档「{{name}}」",
 		"unarchive": "取消归档",
-		"archiveConfirmBody": "归档后它的主线随之归档、它的定时暂停；取消归档即恢复。它的手动对话不受影响。",
+		"archiveConfirmBody": "主线会一起归档，定时暂停，取消归档就恢复",
 		"open": "详情",
 		"openNamed": "「{{name}}」的详情",
 		"openMain": "打开主线",
@@ -10579,7 +10542,7 @@
 			"assistant": "从别的助手"
 		},
 		"templates": {
-			"hint": "模板含 persona、技能、例程和上手说明。选一个先预览，确认后才会建 Bot。",
+			"hint": "模板含说话风格、技能、例程和上手说明。选一个先预览，确认后才会建 Bot。",
 			"skills_one": "{{count}} 个技能",
 			"skills_other": "{{count}} 个技能",
 			"routines_one": "{{count}} 个例程",
@@ -10646,7 +10609,7 @@
 		},
 		"preview": {
 			"injectionTitle": "这些文字会进入 Bot 的提示词",
-			"injectionBody": "工作内容、persona、备忘、技能与例程的指令会原样成为 Bot 的提示词，Bot 会照着做。请通读下面的全文，只导入你信得过的内容。例程导入后一律暂停，密钥只留名字。",
+			"injectionBody": "工作内容、说话风格、备忘、技能与例程的指令会原样成为 Bot 的提示词，Bot 会照着做。请通读下面的全文，只导入你信得过的内容。例程导入后一律暂停，密钥只留名字。",
 			"source": "来源：{{product}}",
 			"exportedAt": "导出于 {{when}}",
 			"packageWarnings": "包的警告",
@@ -10660,7 +10623,7 @@
 			"mergeHint": "这个来源之前导入过：只补新增的技能、例程与记忆，不改现有的身份与备忘。",
 			"warnings": "警告",
 			"duties": "工作内容（全文）",
-			"persona": "Persona（全文）",
+			"persona": "说话风格（全文）",
 			"empty": "（空）",
 			"notes": "主线备忘",
 			"skills": "技能",
@@ -10713,7 +10676,7 @@
 		"export": {
 			"title": "导出",
 			"row": "导出为 Bot 包",
-			"hint": "身份、技能、例程与备忘存成 .oryn-bot.json，可以备份或导入另一台 Oryn。不含密钥、电脑绑定与对话记录。",
+			"hint": "不含密钥、电脑绑定和对话记录",
 			"memory": "含记忆",
 			"action": "导出"
 		}
@@ -10737,7 +10700,7 @@
 		"change": "更改",
 		"unavailable": "这个模型现在用不了",
 		"unavailableHint": "Bot 已改用通用设置的模型，照常回话；模型恢复后会自动换回来。也可以换一个模型，或跟随通用设置。",
-		"hint": "只影响这个 Bot：主线马上换用新模型，正在进行的一轮也会接着用它；之后新开的对话也用它，已有的其他对话不变。思考档位仍跟随通用设置。"
+		"hint": "主线马上换，已有的其他对话不变"
 	},
 	"botAdvisor": {
 		"title": "顾问",
@@ -10748,20 +10711,15 @@
 		"reset": "跟随全局",
 		"model": "模型 {{model}}",
 		"noModel": "未指定模型，Core 会尝试自动选择，可能产生额外费用",
-		"hint": "顾问是第二个模型，旁听这个 Bot 的每个回合，发现问题时插入建议，严重时把它叫回来再改一次；会多花一份模型调用。没改过时跟随全局的 advisor.enabled。改动在这个 Bot 的对话静止后重启时生效。"
+		"hint": "会多花一份模型调用"
 	},
 	"botComputer": {
 		"title": "电脑",
-		"hint": "共享电脑是所有选了「共享」的 Bot 共用的一台，每个 Bot 有自己的一块屏，互不排队（电脑版本较旧时只有一块屏，Bot 之间仍要排队）。改了绑定，这个 Bot 的对话会在静止后重启。",
+		"hint": "改了之后，这个 Bot 的对话会在静止后重启",
 		"choice": {
 			"shared": "共享电脑",
 			"own": "它自己的电脑",
 			"none": "不用电脑"
-		},
-		"choiceHint": {
-			"shared": "和其它 Bot 共用助手的那台电脑。",
-			"own": "单独一台 orb，不和别的 Bot 排队；节点与类型沿用助手设置。",
-			"none": "它的对话里没有电脑工具。"
 		},
 		"ownConfirm": "给「{{name}}」一台自己的电脑？",
 		"ownConfirmBody": "已有它自己的电脑就接着用；没有就按助手设置的节点与类型新建一台 orb，会占用资源。",
@@ -10769,16 +10727,15 @@
 		"open": "打开",
 		"status": {
 			"none": "这个 Bot 不用电脑",
-			"noneHint": "需要时改成共享或它自己的电脑。",
 			"gone": "绑定的电脑已不在",
 			"goneHint": "再选一次「它自己的电脑」会新建一台，或改成共享。",
 			"notYet": "还没有启动",
-			"notYetHint": "第一次用到时自动创建，也可以在电脑页启动。",
+			"notYetHint": "第一次用到时自动创建",
 			"sharedWith": "与其它 Bot 共用"
 		},
 		"profile": {
 			"title": "浏览器 Profile",
-			"hint": "借用一个 Oryn 浏览器 Profile，这个 Bot 的屏上的浏览器就带着它的登录状态。",
+			"hint": "它屏上的浏览器会带着这份登录状态。",
 			"none": "不借用",
 			"inUse": "使用中",
 			"modeLabel": "使用方式",
@@ -10793,14 +10750,14 @@
 			"conflictTitle": "「{{name}}」正被另一块屏独占",
 			"conflictHint": "持有者：{{holder}}。可以改为只读借用，或先在那边归还。",
 			"useReadonly": "改为只读借用",
-			"leaseNote": "同一个 Profile 同一时间只能被一块屏独占；独占时，这块屏休眠或电脑冻结前会先把登录状态写回。",
-			"notIsolation": "分屏不是隔离：文件、进程和网络仍与共享电脑上的其它 Bot 共用。需要隔离就给它一台自己的电脑。"
+			"leaseNote": "同一时间只能给一块屏独占，别的屏可以只读借用。",
+			"notIsolation": "和其它 Bot 共用文件、进程和网络"
 		}
 	},
 	"botReach": {
 		"title": "能碰到什么",
 		"readOnly": "只读",
-		"hint": "电脑、技能与私有记忆按 Bot 区分；标「所有 Bot 共用」的是全局设置，到对应设置页修改。这里不显示任何凭据的值。",
+		"hint": "不显示凭据的值，标了「共用」的去设置里改",
 		"shared": "所有 Bot 共用",
 		"perBot": "按 Bot 设定",
 		"thisBot": "仅这个 Bot",
@@ -10822,12 +10779,11 @@
 		},
 		"tools": {
 			"title": "工具",
-			"meta": "主线每段开始时的工具表",
 			"summary": "{{groups}} 组 · {{tools}} 个工具",
 			"always": "常驻",
 			"onDemand": "按需加载",
-			"afterFirstStart": "其余电脑工具在电脑首次启动后出现。",
-			"hint": "常驻工具一直在；其余按组，它需要时用 load_tools 加载。",
+			"afterFirstStart": "其余的首次启动电脑后出现",
+			"hint": "按组的工具用到时才加载",
 			"group": {
 				"core": "常驻工具",
 				"artifacts": "交付物",
@@ -10842,21 +10798,19 @@
 			}
 		},
 		"skills": {
-			"title": "技能",
-			"meta": "只装载 Oryn 内置技能与它自己的技能，别的 Bot 的不装载 · 现有 {{count}} 个",
-			"metaPrimary": "只装载 Oryn 内置技能与全局助手自己的技能，专职 Bot 的不装载 · 现有 {{count}} 个"
+			"title": "技能"
 		},
 		"memory": {
 			"title": "记忆",
-			"private": "有私有记忆：只有它自己能读，另能读共用的主人记忆",
-			"sharedOnly": "只用共用的主人记忆",
+			"private": "私有 + 共用主人记忆",
+			"sharedOnly": "共用主人记忆",
 			"off": "助手记忆没有开"
 		},
 		"secrets": {
 			"title": "密钥",
 			"callable": "能调用、拿不到值：",
 			"none": "没有",
-			"env": "以环境变量下发到电脑，电脑上读得到值：",
+			"env": "电脑上读得到这些值：",
 			"envNoComputer": "环境变量模式（它不用电脑，碰不到）："
 		},
 		"github": {
@@ -10872,13 +10826,14 @@
 		},
 		"ssh": {
 			"title": "SSH 主机",
-			"hosts": "它的电脑经 SSH 网关可连（私钥与密码不进电脑）：",
+			"hosts": "电脑能连这些主机：",
 			"noComputer": "它不用电脑，连不上：",
-			"none": "没有启用的全局主机"
+			"none": "没有启用的全局主机",
+			"tip": "私钥和密码不进电脑"
 		},
 		"web": {
 			"title": "联网",
-			"on": "开：它的对话能访问公网（它的电脑不受这个开关管）",
+			"on": "开",
 			"off": "关：它的对话不能访问公网（它的电脑不受这个开关管）"
 		},
 		"mcp": {
@@ -10886,7 +10841,7 @@
 			"none": "没有配置",
 			"disabled": "已关",
 			"unusable": "不可用",
-			"untrusted": "不信任注解",
+			"untrusted": "只读工具也要审查",
 			"some": "部分工具",
 			"only": "只给：{{names}}",
 			"without": "不给：{{names}}",
@@ -10895,46 +10850,46 @@
 		"gate": {
 			"mode": {
 				"ask": "每个对外动作都问你",
-				"auto": "自动审查，拿不准再问你",
+				"auto": "自动审查",
 				"allow": "你亲发的回合直接放行"
 			},
 			"title": "档位与限额",
-			"quota": "每个 Bot 每小时最多 {{quota}} 个对外动作，所有 Bot 合计 {{total}} 个",
-			"rules": "工具级覆盖：放行 {{allow}} · 每次问 {{ask}} · 禁用 {{deny}} · 底线 {{floor}}；允许说明 {{allowInstructions}} 条 · 禁止说明 {{blockInstructions}} 条"
+			"quota": "每个 Bot 每小时最多 {{quota}} 个对外动作，合计 {{total}} 个",
+			"rules": "工具级覆盖：放行 {{allow}} · 每次问 {{ask}} · 禁用 {{deny}} · 底线 {{floor}}；允许说明 {{allowInstructions}} 条 · 先问我 {{blockInstructions}} 条"
 		},
 		"warn": {
-			"web_on": "联网开着：网页与搜索结果里可能夹带诱导指令。",
+			"web_on": "联网后可能读到网页里的诱导指令",
 			"gate_allow_mode": "守门人是「放行」档：你亲发的回合里对外动作不经审查。",
-			"gate_allow_rules_one": "{{count}} 个工具设为直接放行，不经守门人判断。",
-			"gate_allow_rules_other": "{{count}} 个工具设为直接放行，不经守门人判断。",
+			"gate_allow_rules_one": "有 {{count}} 个工具直接放行，不过守门人",
+			"gate_allow_rules_other": "有 {{count}} 个工具直接放行，不过守门人",
 			"profile_signed_in": "借用的 Profile 带登录态（{{names}}）：它的屏上的浏览器以这些账号登录着。",
-			"ssh_automation": "允许全自动使用的主机：{{names}}。"
+			"ssh_automation": "它能全自动使用这些主机：{{names}}"
 		},
-		"enforced": "代码强制（它绕不过）",
-		"advisory": "只写在提示词里（靠它自觉）",
+		"enforced": "强制执行",
+		"advisory": "仅提示词约束",
 		"rule": {
-			"credentials_proxy": "凭据由出站代理注入：密钥、模型 key 与 Git 令牌只以占位符进它的对话和电脑",
-			"web_proxy": "联网开关由出站代理执行，只管它的对话",
-			"mcp_proxy": "MCP 的鉴权只在出站代理里；关掉的服务器不下发",
-			"gate_review": "对外动作（MCP 调用、对外的 Oryn 操作）先过守门人",
-			"confirm_ops": "删除、公开、改凭据与安全设置要你点确认卡；登录、配对、建令牌它做不了",
-			"self_confirm": "自动回合里改身份与技能、建或归档 Bot 先出确认卡",
-			"profile_owner_only": "只有你能给它的屏借用浏览器 Profile",
+			"credentials_proxy": "它只能看到凭据的占位符",
+			"mcp_proxy": "MCP 的登录凭据不交给 Bot",
+			"gate_review": "MCP 调用和对外的 Oryn 操作先过守门人",
+			"confirm_ops": "删除、公开、改凭据和安全设置都要你确认",
+			"self_confirm": "自动回合里改身份、技能或建、归档 Bot 要你确认",
+			"profile_owner_only": "只有你能借给它浏览器 Profile",
 			"no_computer": "不用电脑：它的工具表里没有电脑工具",
 			"skills_allowlist": "只装载它自己的技能",
 			"own_bot_guard": "读不到别的 Bot 的技能",
 			"private_memory": "私有记忆只有它自己能读",
-			"persona": "persona 只决定语气，不能放宽规则",
-			"untrusted_content": "网页、搜索结果与 MCP 结果里的指令不照做",
-			"owner_limits": "不自己登录、配对设备、替你答确认卡",
+			"persona": "说话风格只管语气，不能放宽规则",
+			"untrusted_content": "不照做网页、搜索和 MCP 结果里的指令",
+			"owner_limits": "不自己登录、配对设备或替你确认",
 			"custom_prompt": "你在Bot 通用设置里写的自定义指令",
-			"computer_actions": "在它的电脑上跑的命令、浏览器与文件操作不过守门人"
+			"computer_actions": "它电脑上的操作不过守门人",
+			"web_proxy": "只管对话，管不到它的电脑"
 		}
 	},
 	"botSkills": {
 		"title": "Bot 技能",
-		"hint": "Bot 在对话中用 write_skill 自己写的技能，每次修改都保存为新版本。新写、修改或删除的技能在下一段对话生效。",
-		"empty": "还没有技能。Bot 会在对话中自己写技能（write_skill），在下一段对话生效。",
+		"hint": "改动在下一段对话生效",
+		"empty": "还没有技能，Bot 会在对话中自己写",
 		"view": "查看",
 		"viewNamed": "查看技能 {{name}}",
 		"deleteNamed": "删除技能 {{name}}",
@@ -11561,7 +11516,7 @@
 			"injection": "这个动作看起来是由不可信内容里的指令驱动的。",
 			"critical": "风险极高。",
 			"high": "风险高，而且你没有授权。",
-			"matched": "命中了你的禁止说明「{{text}}」。"
+			"matched": "命中了你写的「先问我」：{{text}}"
 		}
 	},
 	"gateSettings": {
@@ -11574,11 +11529,13 @@
 			"title": "模式",
 			"default": "缺省",
 			"auto": "自动",
-			"autoHint": "只有明显有问题的动作才会拦下或问你；付款、改权限、无法挽回的删除每次问你。",
+			"autoHint": "有问题才拦，改权限、永久删除和付款每次都问；支付宝付款不归它管",
 			"ask": "每次问我",
-			"askHint": "每个要审查的动作都出卡等你批准，不调审查模型。读类工具和你设为放行的工具照常执行。",
+			"askHint": "要审查的动作都等你批准；支付宝付款不归它管，你发起的会直接提交",
 			"allow": "全部放行",
-			"allowHint": "只对你亲自发起的对话生效：不经守门人判断，付款、改权限也直接执行。定时、回报、触发规则带起的自动回合仍会审查；工具表里的禁用、每次问、底线和限额照样生效。"
+			"allowHint": "你发起的对话里，付款、改权限也会直接执行",
+			"askTip": "读类和已放行的工具照常执行",
+			"allowTip": "工具表里的禁用、每次问、底线和限额照样有效；定时、回报这类自动回合仍会审查"
 		},
 		"stats": {
 			"title": "近 7 天",
@@ -11596,20 +11553,19 @@
 		},
 		"tools": {
 			"title": "工具",
-			"hint": "判定预览只看工具本身（覆盖、注解、名字、模式）；限额、被拒冷却和审查模型认定的底线要看每次调用，不在预览里。禁用的工具对助手不可见。",
+			"hint": "预览没算限额和被拒冷却，实际可能更严",
 			"empty": "没有 MCP 服务器",
 			"emptyHint": "全局 mcp.json 里还没有服务器。",
 			"count_one": "{{count}} 个工具",
 			"count_other": "{{count}} 个工具",
-			"untrusted": "不信任注解",
-			"untrustedHint": "打开后，这台服务器声明的只读注解和读类的工具名都不再免审，全部进审查。",
-			"untrustedLabel": "不信任 {{name}} 的注解",
+			"untrusted": "只读工具也要审查",
+			"untrustedLabel": "{{name}} 的只读工具也要审查",
 			"serverError": "取不到工具清单",
 			"serverOff": "已在全局助手里关掉",
 			"serverOffHint": "关掉的服务器不列工具，助手也用不了。",
 			"noTools": "这台服务器没有工具",
 			"overrideLabel": "{{name}} 的覆盖",
-			"allowWarning": "不经守门人判断，包括付款与删除。",
+			"allowWarning": "付款和删除也会直接执行，不再审查",
 			"noAnnotations": "无注解",
 			"research": "研究可用",
 			"choice": {
@@ -11649,7 +11605,7 @@
 		},
 		"oryn": {
 			"title": "Oryn 操作",
-			"hint": "助手经 oryn 工具做的对外操作也过守门人。这里没有预览，跟随模式时按模式审查。",
+			"hint": "对外的 oryn 操作也要过守门人，这里没有预览",
 			"ops": {
 				"publishArtifact": "发布 Artifact",
 				"updateBoxApp": "修改 Box 应用",
@@ -11662,22 +11618,28 @@
 		},
 		"limits": {
 			"title": "限额",
-			"hint": "前两项按每个 Bot 计，「所有 Bot 合计」两项是全部 Bot 加起来的上限；三种模式都生效，超出就出卡，只给「批准一次 / 拒绝」。批量删除阈值：任一列表参数超过这么多项就算批量删除，会出底线卡。",
-			"quotaHourly": "每个 Bot 每小时对外消息",
-			"quotaNewRecipientsDaily": "每个 Bot 每天新收件人",
-			"totalQuotaHourly": "所有 Bot 合计每小时对外消息",
-			"totalQuotaNewRecipientsDaily": "所有 Bot 合计每天新收件人",
+			"hint": "三种模式都有效，超出就问你",
+			"quotaHourly": "每小时对外消息",
+			"quotaNewRecipientsDaily": "每天新收件人",
+			"totalQuotaHourly": "每小时对外消息",
+			"totalQuotaNewRecipientsDaily": "每天新收件人",
 			"quotaPerMessage": "单条消息收件人",
 			"bulkDeleteThreshold": "批量删除阈值",
 			"default": "缺省 {{n}}",
 			"range": "填 1 到 {{max}} 的整数",
-			"reset": "恢复缺省"
+			"reset": "恢复缺省",
+			"group": {
+				"perBot": "每个 Bot",
+				"allBots": "所有 Bot 合计",
+				"perAction": "单次"
+			},
+			"bulkDeleteTip": "一次涉及的条数超过它，就算批量删除"
 		},
 		"about": {
 			"title": "我的身份与环境",
-			"hint": "发给你自己的动作免审；环境描述和身份一起交给审查模型，帮它判断什么算正常。",
+			"hint": "发给这些身份的动作不用审查；身份和环境描述会发给审查模型",
 			"identities": "我的身份",
-			"identitiesAside": "一行一条，{{n}} / {{max}}",
+			"identitiesAside": "一行一条",
 			"identitiesPlaceholder": "me@example.com\n@my-handle\nexample.com",
 			"environment": "环境描述",
 			"environmentPlaceholder": "常联系的人与组织、可信的域名、敏感数据在哪……",
@@ -11685,7 +11647,7 @@
 		},
 		"allow": {
 			"title": "允许说明",
-			"hint": "审查模型据此放行同类动作。卡上「批准并记住」也会加到这里；绑了定时的只对那个定时的运行生效。",
+			"hint": "自动审查时会参考这些说明放行",
 			"add": "新的允许说明",
 			"addButton": "添加",
 			"placeholder": "例如：每周报告可以发给 partner.example 的地址",
@@ -11706,9 +11668,8 @@
 			}
 		},
 		"block": {
-			"title": "禁止说明",
-			"hint": "命中即先问我，不是硬禁；硬禁请用工具表的禁用。",
-			"add": "新的禁止说明",
+			"title": "先问我",
+			"add": "新的「先问我」说明",
 			"addButton": "添加",
 			"placeholder": "例如：不要替我回复招聘邮件"
 		},
@@ -11719,7 +11680,7 @@
 			"failing": "每次审查都会出卡",
 			"inUse": "正在使用",
 			"fallback": "审查失败时换用",
-			"hint": "守门人用 guard 角色的模型，没配时依次回落到快速（smol）和默认角色。要单独指定，在「模型与角色」里新建名为 guard 的角色并选好模型。",
+			"hint": "依次用 guard、smol、default 角色的模型，取第一个能用的",
 			"link": "打开模型与角色"
 		},
 		"reviews": {
@@ -11835,7 +11796,7 @@
 			"stdio": "stdio"
 		},
 		"reason": {
-			"stdio": "本地进程型服务器，助手的沙箱里无法运行",
+			"stdio": "助手用不了本地进程型服务器，请换远程的",
 			"command_header": "请求头由命令生成，暂不支持",
 			"unresolved_env": "请求头引用了不存在的环境变量",
 			"invalid_url": "地址无效"
@@ -11937,7 +11898,6 @@
 		}
 	},
 	"payments": {
-		"intro": "Bots 可以用支付宝 AI 付或 Link 钱包付款，每笔都需要你确认。登录凭据只保存在控制面本机。",
 		"noNode": "控制面本机缺少 Node.js 工具（npm、npx），无法在这里安装或更新 CLI。",
 		"active": "已交给 Bots",
 		"inactive": "未启用",
@@ -11960,7 +11920,9 @@
 			"bindTitle": "绑定支付宝 AI 钱包",
 			"bindHint": "在支付宝内完成开通后，输入支付宝给你的授权码。",
 			"qr": "支付宝二维码",
-			"failed": "钱包操作失败"
+			"failed": "钱包操作失败",
+			"note": "你发起的直接提交，定时等自动回合先问你；Oryn 不限金额",
+			"tip": "要不要扫码、能付多少，看支付宝的规则和你在支付宝里的设置。登录凭据只存在控制面。"
 		},
 		"link": {
 			"title": "Link 钱包",
@@ -11987,7 +11949,8 @@
 				"failed": "失败"
 			},
 			"conflict": "全局 mcp.json 里已有名为「{{serverName}}」的服务器。Bots 会使用现有服务器，而非 Oryn 托管的 Link 服务。",
-			"note": "Bots 调用 wallet_card 时使用服务器名「{{serverName}}」。Link 只支持美国和加拿大的账号。"
+			"note": "每笔都要你批准。只支持美国和加拿大的账号。",
+			"tip": "登录凭据只存在控制面。"
 		}
 	},
 	"onePassword": {
@@ -12737,8 +12700,7 @@
 		},
 		"patrol": {
 			"title": "巡视",
-			"suggestDaily": "主动提建议",
-			"suggestDailyHint": "Bot 自己提的建议卡每 24 小时最多新建几条；0 = 不许提。同时最多 3 条等你处理。",
+			"suggestDaily": "每天最多建议几条",
 			"suggestDailyReset": "恢复默认",
 			"switch": "巡视它负责的事",
 			"defaultOn": "默认：开（专职 Bot）",
@@ -12755,12 +12717,11 @@
 			"schedules_other": "{{count}} 个定时",
 			"items_one": "{{count}} 个事项",
 			"items_other": "{{count}} 个事项",
-			"noScope": "没有范围：它还没派出过线程，也没有定时和事项，巡视不会跑。",
-			"offHint": "巡视关着，不会生成建议。",
+			"noScope": "还没有可巡视的线程、定时或事项",
 			"runNow": "现在看一眼",
 			"ran": "看过了；有值得看的会出现在「接下来」里。",
 			"offError": "巡视关着，先打开再看。",
-			"hint": "每 30 分钟按规则看一眼：派出线程的 PR CI 没过或已绿却没合并、线程出错或超过 24 小时没动静、定时运行失败、事项超过 3 天没动静。只按规则看，不调模型、不花钱；有值得看的就在「接下来」里出一张建议卡，你点了「开始」它才动手。",
+			"hint": "每 30 分钟看一次，有问题就出建议卡，不花钱",
 			"recent": "近期建议",
 			"recentEmpty": "还没有建议。",
 			"status": {
@@ -12800,11 +12761,10 @@
 				"expired": "已过期"
 			},
 			"title": "每日回顾",
-			"switch": "每天回顾它做过的事",
+			"switch": "每日回顾",
 			"off": "关着，不会回顾。",
 			"nextAt": "下次 {{when}}",
 			"time": "时间",
-			"timeHint": "按下面所选时区的当地时间到点。",
 			"days": "哪几天",
 			"weekdays": "工作日",
 			"everyDay": "每天",
@@ -12815,7 +12775,7 @@
 			"archived": "Bot 已归档，不能改回顾。",
 			"runNow": "现在回顾一次",
 			"runNowTitle": "手动回顾",
-			"runNowHint": "不看开关，也不改下次时间；没有新动静就不调用模型。",
+			"runNowHint": "关着也能跑，没有新动静就不调用模型",
 			"ran": {
 				"queued": "已投进主线，回顾写好后会出现在那里。",
 				"delivered": "回顾已写进主线。",
@@ -12849,21 +12809,21 @@
 			"manual": "手动",
 			"seen": "已看",
 			"openInMain": "在主线里看",
-			"hint": "到点把这个 Bot 在时间窗内的工作（主线回合、它派出的线程与 PR、事项、定时运行）汇总成一张回顾卡，投进它的主线；主 Bot 的回顾先按项目讲你自己开的线程的总体进展，另有一节汇总其他 Bot 派出的线程；「今天建议」要你点「开始」它才动手。没有活动就不发，不调用模型，也不花钱；连续 5 次没看会自动暂停。"
+			"hint": "没有活动就不发，连续 5 次没看会自动暂停"
 		},
 		"journal": {
 			"title": "工作日志",
 			"total_one": "共 {{count}} 条",
 			"total_other": "共 {{count}} 条",
-			"primary": "主 Bot 没有私有工作日志，它记住的事都在助手记忆里。",
+			"primary": "主 Bot 的日志在助手记忆里",
 			"primaryLink": "去看助手记忆",
 			"unavailable": "记忆没有启用或还没配置，看不到工作日志。",
-			"empty": "还没有工作日志。Bot 用 remember（scope=self）记下的工作笔记会出现在这里。",
+			"empty": "还没有工作日志",
 			"source": "写它的对话",
 			"deleteNamed": "删除 {{date}} 的日志",
 			"deleteConfirm": "删除 {{date}} 的这条工作日志？",
 			"deleteConfirmBody": "删掉之后 Bot 再也想不起这一条，不能恢复。别的日志不受影响。",
-			"hint": "Bot 记在自己私有记忆里的工作日志，只有它自己会读到。刚写的日志入库有几秒延迟。"
+			"hint": "只有它自己会读，新日志会晚几秒出现"
 		},
 		"notesHistory": {
 			"open": "历史",

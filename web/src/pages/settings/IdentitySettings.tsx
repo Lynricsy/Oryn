@@ -260,7 +260,7 @@ function LineField({
 function MultilineField({
 	label,
 	placeholder,
-	hint,
+	tip,
 	countTestId,
 	value,
 	disabled,
@@ -269,7 +269,7 @@ function MultilineField({
 }: {
 	label: string;
 	placeholder: string;
-	hint: string;
+	tip?: string;
 	countTestId: string;
 	value: string | undefined;
 	disabled: boolean;
@@ -285,7 +285,7 @@ function MultilineField({
 	const dirty = draft !== null && draft.trim() !== saved;
 	useUnsaved(dirty);
 	return (
-		<FormField label={label}>
+		<FormField label={label} tip={tip}>
 			{(p) => (
 				<div className="flex flex-col gap-2">
 					<TextArea
@@ -293,16 +293,12 @@ function MultilineField({
 						mono={false}
 						rows={6}
 						aria-invalid={over || undefined}
-						aria-describedby={`${p.id}-hint`}
 						placeholder={placeholder}
 						disabled={disabled}
 						value={text}
 						data-draft-kept={dirty ? undefined : ""}
 						onChange={(e) => setDraft(e.target.value)}
 					/>
-					<p id={`${p.id}-hint`} className="text-xs text-muted leading-normal">
-						{hint}
-					</p>
 					<div className="flex flex-wrap items-center justify-between gap-3 text-xs">
 						<span role={over ? "alert" : undefined} className="text-err">
 							{over
@@ -358,7 +354,7 @@ function AvatarHead({
 }: {
 	avatar: ReactNode;
 	kind: ReactNode;
-	hint: string;
+	hint?: string;
 	aside?: ReactNode;
 }): ReactNode {
 	return (
@@ -366,7 +362,7 @@ function AvatarHead({
 			{avatar}
 			<div className="flex min-w-40 flex-1 flex-col gap-0.5">
 				<p className="truncate font-[550] text-fg text-sm">{kind}</p>
-				<p className="text-xs text-muted leading-normal">{hint}</p>
+				{hint && <p className="text-xs text-muted leading-normal">{hint}</p>}
 			</div>
 			{aside}
 		</div>
@@ -438,9 +434,6 @@ export function BotIdentityCard({ botId }: { botId: string }): ReactNode {
 						avatar={<AssistantAvatar size={40} botId={botId} />}
 						kind={
 							<AvatarKind value={cur} unset={t("identity.assistantDefault")} />
-						}
-						hint={
-							primary ? t("identity.assistantHint") : t("bots.identityHint")
 						}
 						aside={
 							primary && (
@@ -524,7 +517,7 @@ export function BotIdentityCard({ botId }: { botId: string }): ReactNode {
 					<MultilineField
 						label={t("identity.duties")}
 						placeholder={t("identity.dutiesPlaceholder")}
-						hint={t("identity.dutiesHint")}
+						tip={t("identity.dutiesHint")}
 						countTestId="assistant-duties-count"
 						value={cur?.duties}
 						disabled={!cur}
@@ -534,7 +527,6 @@ export function BotIdentityCard({ botId }: { botId: string }): ReactNode {
 					<MultilineField
 						label={t("identity.persona")}
 						placeholder={t("identity.personaPlaceholder")}
-						hint={t("identity.personaHint")}
 						countTestId="assistant-persona-count"
 						value={cur?.persona}
 						disabled={!cur}
