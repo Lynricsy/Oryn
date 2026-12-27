@@ -1301,7 +1301,22 @@
 		}
 	},
 	"transcript": {
+		"questions": {
+			"title": "我的提问",
+			"open": "我的提问，正在看：{{text}}",
+			"filter": "筛选",
+			"all": "全部",
+			"stopped": "没做完",
+			"edited": "有改动",
+			"empty": {
+				"all": "还没有提问",
+				"stopped": "都做完了",
+				"edited": "没有改动"
+			}
+		},
 		"rail": {
+			"count": "第 {{i}} / {{n}} 问",
+			"release": "未加载",
 			"stopped": "没做完",
 			"seeking": "加载中…",
 			"seekFailed": "加载失败，重试",

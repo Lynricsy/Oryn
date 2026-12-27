@@ -846,6 +846,17 @@ export function ThreadScreen({
 				? undefined
 				: () => uiStore.getState().setFind(threadId),
 	});
+	const listing = useUi((s) => s.questionsFor === threadId);
+	const setQuestions = useCallback(
+		(open: boolean) => uiStore.getState().setQuestions(open ? threadId : null),
+		[threadId],
+	);
+	useEffect(() => () => setQuestions(false), [setQuestions]);
+	// 回退有自己的一套键盘与选择，不看对话时也没有地方跳
+	const questionsOpen = listing && !rewind.active && !away;
+	useEffect(() => {
+		if (listing && !questionsOpen) setQuestions(false);
+	}, [listing, questionsOpen, setQuestions]);
 	// 进入回退（另有一套键盘与行选择）、离开线程时收起
 	useEffect(() => {
 		if (rewind.active) closeFind();
@@ -1078,6 +1089,9 @@ export function ThreadScreen({
 														key={`${threadId}:${process ? "process" : "chat"}`}
 														intentKey={intentKey}
 														findHits={findHits}
+														questionsOpen={questionsOpen}
+														onQuestions={setQuestions}
+														topCovered={conn !== "open" || process}
 														items={transcriptItems}
 														footer={
 															rewind.active ? undefined : transcriptFooter
