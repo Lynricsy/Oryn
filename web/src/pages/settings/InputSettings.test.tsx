@@ -48,14 +48,16 @@ describe("发送键", () => {
 		const select = within(region("输入框")).getByRole("combobox", {
 			name: "发送键",
 		});
-		expect(select).toHaveTextContent("Enter 发送");
+		expect(select).toHaveTextContent("Enter 发送，Shift+Enter 换行");
 		expect(row("快捷键", "发送")).toHaveTextContent("Enter");
 		expect(row("快捷键", "换行")).toHaveTextContent("Shift+Enter");
 
 		fireEvent.click(select);
-		fireEvent.click(screen.getByRole("option", { name: "Ctrl+Enter 发送" }));
+		fireEvent.click(
+			screen.getByRole("option", { name: "Ctrl+Enter 发送，Enter 换行" }),
+		);
 
-		expect(select).toHaveTextContent("Ctrl+Enter 发送");
+		expect(select).toHaveTextContent("Ctrl+Enter 发送，Enter 换行");
 		expect(localStorage.getItem(SEND_KEY_STORAGE)).toBe("mod");
 		// 输入框不传发送键，读的就是这项偏好
 		expect(composerKeyAction({ key: "Enter" }, false, null, 0).action).toBe(
@@ -76,7 +78,7 @@ describe("发送键", () => {
 });
 
 describe("输入预测", () => {
-	it("两个开关写 config.yml（预测缺省开启）；关掉预测后「提供多个候选」不可用，说明里写明是 omp 配置", async () => {
+	it("两个开关写 config.yml（预测缺省开启）；关掉预测后「提供多个候选」不可用；写明每轮多一次计费", async () => {
 		renderPage(
 			<>
 				<InputSettings />
@@ -93,7 +95,7 @@ describe("输入预测", () => {
 		expect(predictions).toBeChecked();
 		expect(alternatives).toBeEnabled();
 		expect(row("输入框", "预测我的下一条消息")).toHaveTextContent(
-			"omp 配置：写进 config.yml",
+			"每轮多一次计费请求",
 		);
 
 		fireEvent.click(alternatives);

@@ -491,9 +491,17 @@ describe("NotificationsSettings 此设备", () => {
 		);
 	});
 
-	it("官方推送网关的订阅：手机图标行显示网关主机名", async () => {
+	it("官方推送网关的订阅：说明里写明网关主机名", async () => {
 		mount();
-		expect(await screen.findByTestId("push-sub-gateway")).toHaveTextContent(
+		const remove = await screen.findAllByRole("button", { name: "移除订阅" });
+		const tips = remove.flatMap((b) =>
+			within(b.closest("li") as HTMLElement).queryAllByRole("button", {
+				name: /的说明$/,
+			}),
+		);
+		expect(tips).toHaveLength(1);
+		fireEvent.click(tips[0] as HTMLElement);
+		expect(await screen.findByRole("tooltip")).toHaveTextContent(
 			"经推送网关 push.oryn.best",
 		);
 	});

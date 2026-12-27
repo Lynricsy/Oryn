@@ -11,10 +11,7 @@ import {
 	useMemoryDocuments,
 	useUpdateGlobalMemory,
 } from "../../../../api/memory-queries";
-import {
-	EmptyPanel,
-	GroupNote,
-} from "../../../../components/settings/agent-config-ui";
+import { EmptyPanel } from "../../../../components/settings/agent-config-ui";
 import { ConfirmButton } from "../../../../components/share/ConfirmButton";
 import { Button, TextArea } from "../../../../components/ui/primitives";
 import { Skeleton } from "../../../../components/ui/QueryState";
@@ -70,7 +67,6 @@ export function GlobalCard(): ReactNode {
 				hasMore={q.data?.hasMore}
 				onOffset={setOffset}
 			/>
-			<GroupNote>{t("memoryPage.global.hint")}</GroupNote>
 		</Group>
 	);
 }

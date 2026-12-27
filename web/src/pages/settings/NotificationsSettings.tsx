@@ -332,11 +332,8 @@ function DeviceCard() {
 							id="push"
 							icon="broadcast"
 							title={t("notifySettings.device.push")}
-							meta={
-								homeScreen
-									? t("notifySettings.device.homeScreen")
-									: t("notifySettings.device.pushHint")
-							}
+							tip={!homeScreen && t("notifySettings.device.pushHint")}
+							meta={homeScreen && t("notifySettings.device.homeScreen")}
 							trailing={
 								supported && (
 									<Toggle
@@ -372,6 +369,15 @@ function DeviceCard() {
 											{uaSummary(s.userAgent)}
 										</span>
 									}
+									tip={
+										s.kind === "gateway" &&
+										t("notifySettings.device.viaGateway", {
+											host: URL.canParse(s.endpoint)
+												? new URL(s.endpoint).host
+												: s.endpoint,
+										})
+									}
+									tipName={uaSummary(s.userAgent)}
 									meta={
 										<>
 											<span>
@@ -379,18 +385,6 @@ function DeviceCard() {
 													when: formatRelative(s.createdAt),
 												})}
 											</span>
-											{s.kind === "gateway" && (
-												<>
-													{SEP}
-													<span data-testid="push-sub-gateway">
-														{t("notifySettings.device.viaGateway", {
-															host: URL.canParse(s.endpoint)
-																? new URL(s.endpoint).host
-																: s.endpoint,
-														})}
-													</span>
-												</>
-											)}
 											{s.lastError && (
 												<>
 													{SEP}
@@ -1275,7 +1269,7 @@ function SummaryGroup(): ReactNode {
 				<GroupRow
 					icon="sparkle"
 					title={t("notifySettings.summary.label")}
-					meta={t("notifySettings.summary.hint")}
+					tip={t("notifySettings.summary.hint")}
 					trailing={
 						settings.isPending ? (
 							<Spinner />
