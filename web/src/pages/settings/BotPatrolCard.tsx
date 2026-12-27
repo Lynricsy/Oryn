@@ -22,10 +22,7 @@ import {
 	useRunBotPatrol,
 } from "../../api/patrol-queries";
 import { suggestionSource } from "../../components/attention/SuggestionList";
-import {
-	EmptyPanel,
-	GroupNote,
-} from "../../components/settings/agent-config-ui";
+import { EmptyPanel } from "../../components/settings/agent-config-ui";
 import { Badge, type Tone } from "../../components/ui/data";
 import {
 	Button,
@@ -62,6 +59,7 @@ export function BotPatrolCard({ botId }: { botId: string }): ReactNode {
 	return (
 		<Group
 			title={t("proactive.patrol.title")}
+			tip={t("proactive.patrol.hint")}
 			action={
 				(q.isFetching || put.isPending || run.isPending || limit.isPending) && (
 					<Spinner />
@@ -131,10 +129,9 @@ export function BotPatrolCard({ botId }: { botId: string }): ReactNode {
 									</span>
 								}
 								meta={
-									<span data-testid="bot-patrol-scope">
-										{!p.on
-											? t("proactive.patrol.offHint")
-											: hasScope && scope
+									p.on && (
+										<span data-testid="bot-patrol-scope">
+											{hasScope && scope
 												? t("proactive.patrol.scope", {
 														threads: t("proactive.patrol.threads", {
 															count: scope.threads,
@@ -147,7 +144,8 @@ export function BotPatrolCard({ botId }: { botId: string }): ReactNode {
 														}),
 													})
 												: t("proactive.patrol.noScope")}
-									</span>
+										</span>
+									)
 								}
 								trailing={
 									<Button
@@ -181,7 +179,6 @@ export function BotPatrolCard({ botId }: { botId: string }): ReactNode {
 			)}
 			<ErrorText error={put.error} />
 			<ErrorText error={limit.error} />
-			<GroupNote>{t("proactive.patrol.hint")}</GroupNote>
 		</Group>
 	);
 }
@@ -211,7 +208,6 @@ function SuggestLimitRow({
 		<GroupRow
 			icon="sparkle"
 			title={t("proactive.patrol.suggestDaily")}
-			meta={t("proactive.patrol.suggestDailyHint")}
 			trailing={
 				<>
 					{p.suggestDaily !== p.suggestDailyDefault && (
