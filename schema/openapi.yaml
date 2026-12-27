@@ -1308,6 +1308,85 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ProjectRepoBranchList' }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/projects/{id}/repo/cleanup:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectIdPath' }
+    get:
+      tags: [projects]
+      operationId: getProjectRepoCleanup
+      summary: 能清理的分支：已经合并、没有线程在用、也没有开着的 PR
+      description: |
+        每次都现查 GitHub。只列 PR 已经合进基线分支、分支仍指着合并时那个提交的；拿不准的不列。默认分支与受保护的
+        分支两边都不出现。没问到 GitHub 时 `issue` 写原因，`branches` 与 `kept` 为空。
+      responses:
+        '200':
+          description: 名单
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectRepoCleanup' }
+        default: { $ref: '#/components/responses/Error' }
+    post:
+      tags: [projects]
+      operationId: startProjectRepoCleanup
+      summary: 从 GitHub 上删掉这些分支（后台逐个进行）
+      description: |
+        删之前重新算一遍名单：不再符合的、提交号和传来的不一样的跳过，并写明原因。每个分支都只在它还指着传来的提交时
+        才删。没问到 GitHub 时不开始，回 502 `github_unavailable`；账号没有写权限回 403 `github_no_push`；这个项目正在
+        清理回 409 `cleanup_running`。仓库不在 GitHub 回 409 `repo_not_github`。
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProjectRepoCleanupInput' }
+      responses:
+        '202':
+          description: 已经开始；进度在 `/repo/cleanup/log`
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectRepoCleanupLog' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/projects/{id}/repo/cleanup/log:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectIdPath' }
+    get:
+      tags: [projects]
+      operationId: getProjectRepoCleanupLog
+      summary: 清理过的分支：进行中的进度，与删掉的分支最后的提交号
+      responses:
+        '200':
+          description: 至多最近 500 个，先清理的在前
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectRepoCleanupLog' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/projects/{id}/repo/cleanup/log/{itemId}/restore:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectIdPath' }
+      - name: itemId
+        in: path
+        required: true
+        schema: { type: integer, format: int64 }
+    post:
+      tags: [projects]
+      operationId: restoreProjectRepoBranch
+      summary: 用原来的提交号在 GitHub 上重建一个删掉的分支
+      description: |
+        已经有同名分支时不覆盖。没恢复成时仍回 200，`restoreIssue` 写原因；没有这条记录、或它没有被删掉，回 404 `not_found`。
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      responses:
+        '200':
+          description: 恢复后的记录
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectRepoCleanupItem' }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/projects/{id}/repo/tags:
     parameters:
       - { $ref: '#/components/parameters/ProjectIdPath' }
@@ -16175,6 +16254,109 @@ components:
         ahead: { type: integer, description: 比基线分支多几个提交；没有共同历史、或历史太长没算时省略 }
         behind: { type: integer, description: 比基线分支少几个提交；没有共同历史、或历史太长没算时省略 }
         pull: { $ref: '#/components/schemas/ProjectRepoPull' }
+    ProjectRepoCleanup:
+      type: object
+      required: [supported, base, canDelete, branches, kept, truncated, running]
+      properties:
+        supported: { type: boolean, description: 仓库在 GitHub 上；为 false 时没有清理分支 }
+        base: { type: string, description: 基线分支名 }
+        issue:
+          allOf:
+            - $ref: '#/components/schemas/ProjectRepoPullsIssue'
+          description: 没问到 GitHub 的原因
+        login: { type: string, description: 用来删分支的 GitHub 账号 }
+        canDelete: { type: boolean, description: 这个账号能删这个仓库的分支 }
+        branches:
+          type: array
+          description: 能清理的，最近合并的在前
+          items: { $ref: '#/components/schemas/ProjectRepoCleanupBranch' }
+        kept:
+          type: array
+          description: 留下的分支，按原因分组
+          items: { $ref: '#/components/schemas/ProjectRepoKeptBranches' }
+        truncated: { type: boolean, description: 分支超过 500 个，只看了最近的 }
+        running: { type: boolean, description: 正在清理 }
+    ProjectRepoCleanupBranch:
+      type: object
+      required: [branch, restored]
+      properties:
+        branch: { $ref: '#/components/schemas/ProjectRepoBranch' }
+        mergedAt: { $ref: '#/components/schemas/TimestampMs' }
+        restored: { type: boolean, description: 主人清理过又恢复的，默认不勾 }
+    ProjectRepoKeptBranches:
+      type: object
+      required: [reason, branches]
+      properties:
+        reason:
+          type: string
+          enum: [used, unsure, open, target, ahead, elsewhere, closed, unmerged, unrelated, syncing]
+          x-enum-varnames: [RepoKeptUsed, RepoKeptUnsure, RepoKeptOpen, RepoKeptTarget, RepoKeptAhead, RepoKeptElsewhere, RepoKeptClosed, RepoKeptUnmerged, RepoKeptUnrelated, RepoKeptSyncing]
+          description: '`used` = 有线程在用；`unsure` = 查不清有没有线程在用；`open` = 开着 PR；`target` = 别的 PR 要合进它；`ahead` = 合并后又有新提交；`elsewhere` = 合进了别的分支；`closed` = PR 关了没合并；`unmerged` = 没合并；`unrelated` = 和基线没有共同历史；`syncing` = 刚有变动，Oryn 还没同步下来'
+        branches:
+          type: array
+          items: { $ref: '#/components/schemas/ProjectRepoKeptBranch' }
+    ProjectRepoKeptBranch:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string }
+        thread:
+          allOf:
+            - $ref: '#/components/schemas/ProjectRepoThreadRef'
+          description: 在用它的线程；只有 `used` 与 `unsure` 可能带
+    ProjectRepoThreadRef:
+      type: object
+      required: [id, title]
+      properties:
+        id: { $ref: '#/components/schemas/ThreadId' }
+        title: { type: string }
+    ProjectRepoCleanupInput:
+      type: object
+      description: 新开一次清理给 `branches`；接着做上次没删成的给 `retry`
+      properties:
+        branches:
+          type: array
+          maxItems: 500
+          items:
+            type: object
+            required: [name, sha]
+            properties:
+              name: { type: string, minLength: 1, maxLength: 255 }
+              sha: { type: string, pattern: '^[0-9a-f]{40}$', description: 主人看到名单时的头提交 }
+        retry: { type: string, description: 那次清理的 `run`：把其中没问到 GitHub、被中断的再删一遍 }
+    ProjectRepoCleanupLog:
+      type: object
+      required: [running, items]
+      properties:
+        running: { type: boolean }
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/ProjectRepoCleanupItem' }
+    ProjectRepoCleanupItem:
+      type: object
+      required: [id, run, branch, at]
+      properties:
+        id: { type: integer, format: int64 }
+        run: { type: string, description: 同一次清理的相同 }
+        branch:
+          allOf:
+            - $ref: '#/components/schemas/ProjectRepoBranch'
+          description: 清理时的样子；`commit.sha` 是它最后的提交，恢复也用它
+        at: { $ref: '#/components/schemas/TimestampMs' }
+        outcome:
+          type: string
+          enum: [done, moved, gone, kept, ruled, denied, offline, limited, interrupted]
+          x-enum-varnames: [RepoCleanupDone, RepoCleanupMoved, RepoCleanupGone, RepoCleanupKept, RepoCleanupRuled, RepoCleanupDenied, RepoCleanupOffline, RepoCleanupLimited, RepoCleanupInterrupted]
+          description: '还没轮到时省略。`done` = 删掉了；`moved` = 刚有了新提交；`gone` = 已经被别人删了；`kept` = 不再符合清理的条件，`keptReason` 写哪一条；`ruled` = GitHub 的规则不让删；`denied` = 账号没有权限；`offline` = GitHub 没有回应；`limited` = 被 GitHub 限流；`interrupted` = Oryn 中途重启'
+        keptReason: { type: string, description: 同 `ProjectRepoKeptBranches.reason`；受保护的是 `protected` }
+        detail: { type: string, description: GitHub 拒绝时的原话 }
+        restored: { type: boolean, description: 已经恢复 }
+        restoreIssue:
+          type: string
+          enum: [exists, missing, ruled, denied, offline, limited]
+          x-enum-varnames: [RepoRestoreExists, RepoRestoreMissing, RepoRestoreRuled, RepoRestoreDenied, RepoRestoreOffline, RepoRestoreLimited]
+          description: '上次没恢复成的原因：`exists` = 已经有同名的分支；`missing` = GitHub 上找不到这个提交了；其余同 `outcome`'
+        restoreDetail: { type: string }
     ProjectRepoPull:
       type: object
       description: 从这个分支开出的最近一个 PR

@@ -1,0 +1,426 @@
+package repos
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/github/ghrefs"
+	"github.com/Lynricsy/Oryn/internal/store/db"
+)
+
+const widgetsRepoID = 42
+
+// bareGitHub 用一个真的裸仓库扮演 GitHub：分支从里面读、删和建也落在里面。
+type bareGitHub struct {
+	fakeGitHub
+	t    *testing.T
+	bare string
+
+	mu        sync.Mutex
+	pulls     map[string][]ghrefs.Pull
+	open      map[string]bool
+	target    map[string]bool
+	protected map[string]bool
+	readOnly  bool
+	down      error                                            // 查分支时的失败
+	onDelete  func(name string) (ghrefs.Result, string, error) // 返回空结果且没有错误时照常删
+	tried     []string
+}
+
+func (g *bareGitHub) BranchSnapshot(context.Context, string) (*ghrefs.Snapshot, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.down != nil {
+		return nil, g.down
+	}
+	snap := &ghrefs.Snapshot{RepoID: "R_42", Login: "owner", CanPush: !g.readOnly, Default: "main"}
+	for line := range strings.Lines(gitCmd(g.t, "", "--git-dir", g.bare, "for-each-ref", "--format=%(refname:lstrip=2) %(objectname)", "refs/heads/")) {
+		name, sha, _ := strings.Cut(strings.TrimSpace(line), " ")
+		snap.Branches = append(snap.Branches, ghrefs.Branch{Name: name, SHA: sha, Pulls: g.pulls[name], Open: g.open[name], Target: g.target[name], Protected: g.protected[name]})
+	}
+	return snap, nil
+}
+
+func (g *bareGitHub) head(name string) string {
+	return gitCmd(g.t, "", "--git-dir", g.bare, "for-each-ref", "--format=%(objectname)", "refs/heads/"+name)
+}
+
+func (g *bareGitHub) DeleteBranch(_ context.Context, _, _, name, sha string) (ghrefs.Result, string, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.tried = append(g.tried, name)
+	if g.onDelete != nil {
+		if res, msg, err := g.onDelete(name); res != "" || err != nil {
+			return res, msg, err
+		}
+	}
+	switch g.head(name) {
+	case "":
+		return ghrefs.Gone, "", nil
+	case sha:
+		gitCmd(g.t, "", "--git-dir", g.bare, "update-ref", "-d", "refs/heads/"+name, sha)
+		return ghrefs.Done, "", nil
+	}
+	return ghrefs.Moved, "", nil
+}
+
+func (g *bareGitHub) RestoreBranch(_ context.Context, _, _, name, sha string) (ghrefs.Result, string, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.down != nil {
+		return "", "", g.down
+	}
+	if g.head(name) != "" {
+		return ghrefs.Moved, "", nil
+	}
+	gitCmd(g.t, "", "--git-dir", g.bare, "update-ref", "refs/heads/"+name, sha)
+	return ghrefs.Done, "", nil
+}
+
+type cleanEnv struct {
+	*testEnv
+	t   *testing.T
+	gh  *bareGitHub
+	pid string
+	n   int
+}
+
+func newCleanEnv(t *testing.T) *cleanEnv {
+	t.Helper()
+	gh := &bareGitHub{t: t, pulls: map[string][]ghrefs.Pull{}, open: map[string]bool{}, target: map[string]bool{}, protected: map[string]bool{}}
+	e := &cleanEnv{t: t, gh: gh}
+	e.testEnv, e.pid, gh.bare = readEnv(t, gh, nil)
+	id := int64(widgetsRepoID)
+	e.exec(t, `UPDATE projects SET github_repo_id = ? WHERE id = ?`, id, e.pid)
+	return e
+}
+
+// merged 建一个分支：有自己的提交、PR 以 squash 方式合进 base，并由一条线程做出来。返回头提交与线程。
+func (e *cleanEnv) merged(name, base string, archived bool) (string, string) {
+	e.t.Helper()
+	e.n++
+	commitTo(e.t, e.gh.bare, name, map[string]string{name + ".txt": name}, "feat: "+name)
+	sha := e.gh.head(name)
+	e.gh.pulls[name] = []ghrefs.Pull{{Number: e.n, Title: "feat: " + name, State: "merged", Base: base, HeadSHA: sha, MergedAt: int64(e.n) * 1000}}
+	tid := e.thread(e.t, e.pid)
+	ctx := context.Background()
+	require.NoError(e.t, e.st.Q.UpsertGithubPull(ctx, db.UpsertGithubPullParams{RepoID: widgetsRepoID, Number: int64(e.n), RepoFullName: "acme/widgets",
+		State: "merged", SameRepo: true, HeadRef: name, HeadSha: sha, BaseRef: base, UpdatedAt: 1}))
+	_, err := e.st.Q.LinkThreadPull(ctx, db.LinkThreadPullParams{ThreadID: tid, RepoID: widgetsRepoID, Number: int64(e.n), LinkedAt: 1})
+	require.NoError(e.t, err)
+	if archived {
+		e.exec(e.t, `UPDATE threads SET archived_at = 5 WHERE id = ?`, tid)
+		e.work(tid, name, 0, "pushed", 20)
+	}
+	return sha, tid
+}
+
+// work 记一条线程的采样：停在哪个分支、几处没提交、推没推完；checked 小于 10 时结论比采样旧。
+func (e *cleanEnv) work(tid, branch string, uncommitted int, state string, checked int) {
+	e.t.Helper()
+	e.exec(e.t, `INSERT OR REPLACE INTO thread_work_states (thread_id, project_id, head, branch, uncommitted, uncommitted_truncated, commits, commits_truncated, sampled_at, state, unpushed, checked_at)
+		VALUES (?, ?, 'h', ?, ?, 0, '[]', 0, 10, ?, 0, ?)`, tid, e.pid, branch, uncommitted, state, checked)
+}
+
+func (e *cleanEnv) list() (apigen.ProjectRepoCleanup, []string, map[string]string) {
+	e.t.Helper()
+	out, err := e.svc.Cleanup(context.Background(), e.pid)
+	require.NoError(e.t, err)
+	var can []string
+	for _, b := range out.Branches {
+		can = append(can, b.Branch.Name)
+	}
+	kept := map[string]string{}
+	for _, k := range out.Kept {
+		for _, b := range k.Branches {
+			kept[b.Name] = string(k.Reason)
+		}
+	}
+	return out, can, kept
+}
+
+func input(t *testing.T, heads map[string]string, order ...string) (in apigen.ProjectRepoCleanupInput) {
+	t.Helper()
+	list := []map[string]string{}
+	for _, name := range order {
+		list = append(list, map[string]string{"name": name, "sha": heads[name]})
+	}
+	raw, err := json.Marshal(map[string]any{"branches": list})
+	require.NoError(t, err)
+	require.NoError(t, json.Unmarshal(raw, &in))
+	return in
+}
+
+// finish 等这次清理跑完，返回各分支的结果。
+func (e *cleanEnv) finish() (map[string]apigen.ProjectRepoCleanupItem, map[string]string) {
+	e.t.Helper()
+	var log apigen.ProjectRepoCleanupLog
+	require.Eventually(e.t, func() bool {
+		var err error
+		log, err = e.svc.CleanupLog(context.Background(), e.pid)
+		require.NoError(e.t, err)
+		return !log.Running
+	}, 20*time.Second, 20*time.Millisecond)
+	e.waitIdle(e.t, e.pid)
+	items, got := map[string]apigen.ProjectRepoCleanupItem{}, map[string]string{}
+	for _, it := range log.Items {
+		require.NotNil(e.t, it.Outcome, it.Branch.Name)
+		items[it.Branch.Name], got[it.Branch.Name] = it, string(*it.Outcome)
+	}
+	return items, got
+}
+
+func TestCleanupSurvey(t *testing.T) {
+	e := newCleanEnv(t)
+	gh := e.gh
+	e.merged("ok", "main", true)
+	e.merged("newer", "main", true)
+	_, tid := e.merged("used", "main", false)
+	_, dirty := e.merged("dirty", "main", true)
+	e.work(dirty, "dirty", 2, "pushed", 20)
+	_, unpushed := e.merged("unpushed", "main", true)
+	e.work(unpushed, "unpushed", 0, "unpushed", 20)
+	_, stale := e.merged("stale", "main", true)
+	e.work(stale, "stale", 0, "pushed", 5)
+	_, away := e.merged("away", "main", true)
+	e.work(away, "elsewhere-now", 3, "unpushed", 20)
+	_, orphan := e.merged("orphan", "main", true)
+	e.exec(t, `DELETE FROM threads WHERE id = ?`, orphan)
+	e.merged("reopened", "main", true)
+	gh.open["reopened"] = true
+	e.merged("base-of", "main", true)
+	gh.target["base-of"] = true
+	e.merged("release", "main", true)
+	gh.protected["release"] = true
+	e.merged("nested", "ok", true)
+	e.merged("ahead", "main", true)
+	commitTo(t, gh.bare, "ahead", map[string]string{"more.txt": "x"}, "feat: 合并后又写了一点")
+	commitTo(t, gh.bare, "wip", map[string]string{"wip.txt": "x"}, "wip")
+	commitTo(t, gh.bare, "closed", map[string]string{"closed.txt": "x"}, "no")
+	gh.pulls["closed"] = []ghrefs.Pull{{Number: 90, State: "closed", Base: "main", HeadSHA: gh.head("closed")}}
+	tree := gitCmd(t, "", "--git-dir", gh.bare, "rev-parse", "main^{tree}")
+	gitCmd(t, "", "--git-dir", gh.bare, "update-ref", "refs/heads/heavy/base", gitCmd(t, "", "--git-dir", gh.bare, "commit-tree", tree, "-m", "root"))
+	// 另一条线程停在已经合并的分支上，没经过它的 PR
+	e.merged("borrowed", "main", true)
+	other := e.thread(t, e.pid)
+	e.work(other, "borrowed", 0, "pushed", 20)
+
+	e.sync(t, e.pid)
+	e.merged("late", "main", true) // 镜像里还没有
+	out, can, kept := e.list()
+	assert.True(t, out.Supported && out.CanDelete)
+	assert.Equal(t, []string{"away", "newer", "ok"}, can, "最近合并的在前")
+	assert.Equal(t, map[string]string{"used": "used", "dirty": "used", "unpushed": "used", "borrowed": "used", "stale": "unsure", "orphan": "unsure",
+		"reopened": "open", "base-of": "target", "nested": "elsewhere", "ahead": "ahead", "wip": "unmerged", "closed": "closed",
+		"heavy/base": "unrelated", "late": "syncing"}, kept, "默认分支与受保护的分支两边都不出现")
+	for _, k := range out.Kept {
+		if k.Reason == apigen.RepoKeptUsed {
+			require.NotNil(t, k.Branches[len(k.Branches)-1].Thread)
+			assert.Contains(t, []string{tid, dirty, unpushed, other}, k.Branches[0].Thread.ID)
+		}
+	}
+}
+
+func TestCleanupDelete(t *testing.T) {
+	e := newCleanEnv(t)
+	heads := map[string]string{}
+	for _, n := range []string{"a", "b", "c", "d", "gone", "ruled"} {
+		heads[n], _ = e.merged(n, "main", true)
+	}
+	heads["used"], _ = e.merged("used", "main", false)
+	e.sync(t, e.pid)
+	in := input(t, heads, "a", "b", "c", "d", "gone", "ruled", "used", "a")
+
+	// 名单打开之后：b 又有了提交；gone 被别人删掉。轮到 c 之前它又动了；d 刚好也被别人删掉
+	commitTo(t, e.gh.bare, "b", map[string]string{"b2": "x"}, "feat: 又写了一点")
+	gitCmd(t, "", "--git-dir", e.gh.bare, "update-ref", "-d", "refs/heads/gone")
+	e.gh.onDelete = func(name string) (ghrefs.Result, string, error) {
+		switch name {
+		case "c":
+			gitCmd(t, "", "--git-dir", e.gh.bare, "update-ref", "refs/heads/c", heads["a"])
+		case "d":
+			gitCmd(t, "", "--git-dir", e.gh.bare, "update-ref", "-d", "refs/heads/d")
+		case "ruled":
+			return ghrefs.Ruled, "Cannot delete this branch", nil
+		}
+		return "", "", nil
+	}
+	log, err := e.svc.StartCleanup(context.Background(), e.pid, in)
+	require.NoError(t, err)
+	require.Len(t, log.Items, 7, "重复的只算一次")
+	items, got := e.finish()
+	assert.Equal(t, map[string]string{"a": "done", "b": "moved", "c": "moved", "d": "gone", "gone": "gone", "ruled": "ruled", "used": "kept"}, got)
+	assert.Equal(t, []string{"a", "c", "d", "ruled"}, e.gh.tried, "已经知道不能删的不去试")
+	assert.Equal(t, "used", *items["used"].KeptReason)
+	assert.Equal(t, "Cannot delete this branch", *items["ruled"].Detail)
+	assert.Equal(t, "feat: a", items["a"].Branch.Commit.Subject)
+	assert.NotEmpty(t, e.gh.head("b"))
+	assert.NotEmpty(t, e.gh.head("used"))
+
+	// 页面上马上就看不到了
+	br, err := e.svc.Branches(context.Background(), e.pid, false)
+	require.NoError(t, err)
+	for _, b := range br.Branches {
+		assert.NotEqual(t, "a", b.Name)
+	}
+
+	// 恢复：用原来的提交号建回来，页面上也马上有；再点一次不出错
+	ctx := context.Background()
+	for range 2 {
+		it, err := e.svc.RestoreBranch(ctx, e.pid, items["a"].ID)
+		require.NoError(t, err)
+		require.NotNil(t, it.Restored)
+	}
+	assert.Equal(t, heads["a"], e.gh.head("a"))
+	e.waitIdle(t, e.pid)
+	out, can, _ := e.list()
+	assert.Contains(t, can, "a")
+	for _, b := range out.Branches {
+		assert.Equal(t, b.Branch.Name == "a", b.Restored, "刚恢复的不预先勾上")
+	}
+
+	// 没删掉的不能恢复
+	_, err = e.svc.RestoreBranch(ctx, e.pid, items["b"].ID)
+	var re *Error
+	require.ErrorAs(t, err, &re)
+	assert.Equal(t, "not_found", re.Code)
+}
+
+// 恢复时同名分支又有了、或没问到 GitHub：写明原因，之后还能再试。
+func TestRestoreBranchFails(t *testing.T) {
+	e := newCleanEnv(t)
+	heads := map[string]string{}
+	heads["a"], _ = e.merged("a", "main", true)
+	e.sync(t, e.pid)
+	ctx := context.Background()
+	_, err := e.svc.StartCleanup(ctx, e.pid, input(t, heads, "a"))
+	require.NoError(t, err)
+	items, _ := e.finish()
+	e.gh.down = errors.New("dial tcp: connection refused")
+	it, err := e.svc.RestoreBranch(ctx, e.pid, items["a"].ID)
+	require.NoError(t, err)
+	assert.Nil(t, it.Restored)
+	assert.Equal(t, apigen.RepoRestoreOffline, *it.RestoreIssue)
+	e.gh.down = nil
+	main := e.gh.head("main")
+	gitCmd(t, "", "--git-dir", e.gh.bare, "update-ref", "refs/heads/a", main)
+	it, err = e.svc.RestoreBranch(ctx, e.pid, items["a"].ID)
+	require.NoError(t, err)
+	assert.Equal(t, apigen.RepoRestoreExists, *it.RestoreIssue)
+	assert.Equal(t, main, e.gh.head("a"), "不覆盖同名分支")
+	gitCmd(t, "", "--git-dir", e.gh.bare, "update-ref", "-d", "refs/heads/a")
+	it, err = e.svc.RestoreBranch(ctx, e.pid, items["a"].ID)
+	require.NoError(t, err)
+	assert.Nil(t, it.RestoreIssue)
+	assert.Equal(t, heads["a"], e.gh.head("a"))
+}
+
+// 删到一半断网：连着两个没回应就停，剩下的不再试；重试只排没删成的，上次其实删掉了的算删掉。
+func TestCleanupOffline(t *testing.T) {
+	e := newCleanEnv(t)
+	heads := map[string]string{}
+	names := []string{"a", "b", "c", "d", "e"}
+	for _, n := range names {
+		heads[n], _ = e.merged(n, "main", true)
+	}
+	e.sync(t, e.pid)
+	down := errors.New("dial tcp: connection refused")
+	e.gh.onDelete = func(name string) (ghrefs.Result, string, error) {
+		if name == "a" {
+			return "", "", nil
+		}
+		if name == "b" { // 删掉了，但答复没回来
+			gitCmd(t, "", "--git-dir", e.gh.bare, "update-ref", "-d", "refs/heads/b")
+		}
+		return "", "", down
+	}
+	ctx := context.Background()
+	log, err := e.svc.StartCleanup(ctx, e.pid, input(t, heads, names...))
+	require.NoError(t, err)
+	_, got := e.finish()
+	assert.Equal(t, map[string]string{"a": "done", "b": "offline", "c": "offline", "d": "offline", "e": "offline"}, got)
+	assert.Equal(t, []string{"a", "b", "c"}, e.gh.tried)
+
+	run := log.Items[0].Run
+	e.gh.onDelete, e.gh.down = nil, down
+	_, err = e.svc.StartCleanup(ctx, e.pid, apigen.ProjectRepoCleanupInput{Retry: &run})
+	var re *Error
+	require.ErrorAs(t, err, &re)
+	assert.Equal(t, "github_unavailable", re.Code)
+	_, got = e.finish()
+	assert.Equal(t, "offline", got["c"], "还是没问到：原来的结果不动")
+
+	e.gh.down = nil
+	_, err = e.svc.StartCleanup(ctx, e.pid, apigen.ProjectRepoCleanupInput{Retry: &run})
+	require.NoError(t, err)
+	_, got = e.finish()
+	assert.Equal(t, map[string]string{"a": "done", "b": "done", "c": "done", "d": "done", "e": "done"}, got)
+	assert.Equal(t, []string{"a", "b", "c", "c", "d", "e"}, e.gh.tried)
+	_, err = e.svc.StartCleanup(ctx, e.pid, apigen.ProjectRepoCleanupInput{Retry: &run})
+	require.Error(t, err, "没有要重试的")
+}
+
+func TestCleanupRefused(t *testing.T) {
+	e := newCleanEnv(t)
+	heads := map[string]string{}
+	heads["a"], _ = e.merged("a", "main", true)
+	heads["b"], _ = e.merged("b", "main", true)
+	e.sync(t, e.pid)
+	ctx := context.Background()
+
+	// 没有写权限：名单照样看，删不了
+	e.gh.readOnly = true
+	out, can, _ := e.list()
+	assert.False(t, out.CanDelete)
+	assert.Len(t, can, 2)
+	_, err := e.svc.StartCleanup(ctx, e.pid, input(t, heads, "a"))
+	require.ErrorIs(t, err, errNoPush)
+	e.gh.readOnly = false
+
+	// 删的时候才被收回权限：后面的不再试
+	entered, leave := make(chan struct{}), make(chan struct{})
+	e.gh.onDelete = func(string) (ghrefs.Result, string, error) {
+		close(entered)
+		<-leave
+		return ghrefs.Denied, "no permission", nil
+	}
+	_, err = e.svc.StartCleanup(ctx, e.pid, input(t, heads, "a", "b"))
+	require.NoError(t, err)
+	<-entered
+	_, err = e.svc.StartCleanup(ctx, e.pid, input(t, heads, "b"))
+	require.ErrorIs(t, err, errCleanupRunning)
+	close(leave)
+	_, got := e.finish()
+	assert.Equal(t, map[string]string{"a": "denied", "b": "denied"}, got)
+	assert.Equal(t, []string{"a"}, e.gh.tried)
+
+	// 没问到 GitHub：名单说明原因，不是空名单
+	e.gh.down = errors.New("dial tcp: connection refused")
+	out, _, _ = e.list()
+	require.NotNil(t, out.Issue)
+	assert.Equal(t, apigen.RepoPullsUnreachable, out.Issue.Reason)
+}
+
+// 删到一半进程退出：没轮到的在下次启动时记成被中断，可以重试。
+func TestCleanupInterrupted(t *testing.T) {
+	e := newCleanEnv(t)
+	ctx := context.Background()
+	sha, _ := e.merged("a", "main", true)
+	require.NoError(t, e.st.Q.InsertBranchCleanup(ctx, db.InsertBranchCleanupParams{ProjectID: e.pid, Run: "r1", Name: "a", Sha: sha, Branch: `{"name":"a"}`, CreatedAt: 1}))
+	svc, err := New(e.svc.cfg, e.st, nil, e.gh)
+	require.NoError(t, err)
+	t.Cleanup(svc.Close)
+	log, err := svc.CleanupLog(ctx, e.pid)
+	require.NoError(t, err)
+	require.Len(t, log.Items, 1)
+	assert.Equal(t, apigen.RepoCleanupInterrupted, *log.Items[0].Outcome)
+}

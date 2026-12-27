@@ -24,6 +24,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/egress"
 	"github.com/Lynricsy/Oryn/internal/github/ghhistory"
+	"github.com/Lynricsy/Oryn/internal/github/ghrefs"
 	"github.com/Lynricsy/Oryn/internal/secrets"
 	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
@@ -81,6 +82,11 @@ type GitHub interface {
 	CommitAvatars(ctx context.Context, projectID, sha string) ([]apigen.ProjectRepoAvatar, error)
 	// BranchPulls 查仓库各分支最近的一个 PR，按分支名；仓库不在 github.com 时返回 (nil, nil)。
 	BranchPulls(ctx context.Context, projectID string) (map[string]apigen.ProjectRepoPull, error)
+	// BranchSnapshot 现查全部分支的头提交、PR 与保护；仓库不在 github.com 时返回 (nil, nil)。
+	BranchSnapshot(ctx context.Context, projectID string) (*ghrefs.Snapshot, error)
+	// DeleteBranch 只在分支还指着 sha 时删掉它；RestoreBranch 只在没有同名分支时用 sha 重建。err 非 nil 时分支没有动。
+	DeleteBranch(ctx context.Context, projectID, repoID, name, sha string) (ghrefs.Result, string, error)
+	RestoreBranch(ctx context.Context, projectID, repoID, name, sha string) (ghrefs.Result, string, error)
 	// ReleaseNotes 查标签对应的 GitHub Release 的正文与页面地址；没有 Release 或仓库不在 github.com 时都为空。
 	ReleaseNotes(ctx context.Context, projectID, tag string) (body, url string, err error)
 	// MergedPulls 取一页已经合入的 PR，最近有动静的在前；仓库不在 github.com 时 ok 为 false。
@@ -156,6 +162,10 @@ type Service struct {
 	pullsCache map[string]pullsEntry // 项目 id → 各分支的 PR（见 branches.go）
 	pullsGroup singleflight.Group
 
+	cleanMu  sync.Mutex
+	cleaning map[string]bool      // 正在清理分支的项目（见 cleanup.go）
+	nudged   map[string]time.Time // 上次因为镜像落后催同步的时间
+
 	compareMu    sync.Mutex
 	compareCache map[string]compareEntry // 镜像目录 + 两个提交 → 文件差异汇总（见 tags.go）
 	notesCache   map[string]notesEntry   // 项目 id + "\x00" + 标签 → GitHub 上的发布说明
@@ -224,7 +234,11 @@ func New(cfg Config, st *store.Store, sec Secrets, gh GitHub) (*Service, error) 
 		cfg: cfg, st: st, sec: sec, gh: gh,
 		sem: make(chan struct{}, 2), monitorEvery: 5 * time.Second, browse: newBrowseGate(browseSlots()),
 		treeWalkMax: treeWalkMax, maxBlobBytes: blobMax, inlineLFSMax: lfsInlineMax,
-		treeCache: map[string]map[string]apigen.ProjectRepoCommitSummary{}, statCaches: map[string]*statCache{}, analysisCache: map[string]analysisEntry{}, changesFills: map[string]*changesFill{}, deliveries: map[string]*deliveryState{}, pullsCache: map[string]pullsEntry{}, compareCache: map[string]compareEntry{}, notesCache: map[string]notesEntry{}, ctx: ctx, cancel: cancel, flights: map[string]*flight{},
+		treeCache: map[string]map[string]apigen.ProjectRepoCommitSummary{}, statCaches: map[string]*statCache{}, analysisCache: map[string]analysisEntry{}, changesFills: map[string]*changesFill{}, deliveries: map[string]*deliveryState{}, pullsCache: map[string]pullsEntry{}, cleaning: map[string]bool{}, nudged: map[string]time.Time{}, compareCache: map[string]compareEntry{}, notesCache: map[string]notesEntry{}, ctx: ctx, cancel: cancel, flights: map[string]*flight{},
+	}
+	if err := st.Q.InterruptBranchCleanups(ctx, cfg.Now().UnixMilli()); err != nil {
+		cancel()
+		return nil, fmt.Errorf("收尾中断的分支清理: %w", err)
 	}
 	s.gitBin, s.reason = locateGit(cmp.Or(cfg.Git, "git"))
 	if s.reason != "" {

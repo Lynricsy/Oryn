@@ -93,6 +93,11 @@ type Server struct {
 	CommitAuthors map[string][]CommitAuthor
 	// BranchPullPages 是 GraphQL `refs` 逐页返回的节点（JSON 数组，字段同 GitHub）。
 	BranchPullPages []string
+	// ProtectedBranches 是受保护的分支名；RefRules 是分支名 → GitHub 拒绝改它时的说法；DropRefUpdates 大于 0 时，接下来
+	// 这么多次删建分支改完就断开连接。
+	ProtectedBranches []string
+	RefRules          map[string]string
+	DropRefUpdates    int
 	// MergedPullPages 是 GraphQL `pullRequests(states:MERGED)` 逐页返回的节点（JSON 数组，字段同 GitHub）。
 	MergedPullPages []string
 	// RunPages 是 `GET …/actions/runs` 逐页返回的 `workflow_runs`；RunJobs 是各次运行的 `jobs`（JSON 数组，字段同 GitHub）。

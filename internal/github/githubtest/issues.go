@@ -684,6 +684,9 @@ func (s *Server) graphql(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusUnauthorized, "Bad credentials")
 		return
 	}
+	if s.handleBranchRefs(w, r, in.Query, anyVars) {
+		return
+	}
 	if strings.Contains(in.Query, `refPrefix:"refs/heads/"`) {
 		s.branchPulls(w, tok, anyVars)
 		return
