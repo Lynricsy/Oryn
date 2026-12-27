@@ -79,12 +79,15 @@ function CommitsBody({
 	refName,
 	isBase,
 	split,
+	bar,
 }: {
 	project: Project;
 	refName: string;
 	/** 看的就是基线分支：只有它有总数 */
 	isBase: boolean;
 	split: boolean;
+	/** 窄屏看一个提交时，页头里留给改动抬头的位置 */
+	bar: HTMLElement | null;
 }): ReactNode {
 	const { t } = useTranslation();
 	const { sha } = useParams();
@@ -220,7 +223,8 @@ function CommitsBody({
 			projectId={project.id}
 			sha={pick}
 			parentHref={href}
-			onBack={split ? undefined : () => navigate(base + search)}
+			side={split}
+			bar={split ? undefined : bar}
 		/>
 	);
 	if (detail && !split) return detail;
@@ -376,7 +380,7 @@ function CommitsBody({
 				/>
 			</div>
 			{split ? (
-				<div className="grid min-h-0 flex-1 grid-cols-[minmax(20rem,26rem)_minmax(0,1fr)] grid-rows-[minmax(0,1fr)] gap-3">
+				<div className="grid min-h-0 flex-1 grid-cols-[minmax(20rem,min(26rem,40%))_minmax(0,1fr)] grid-rows-[minmax(0,1fr)] gap-3">
 					<section
 						aria-label={t("projectRepo.nav.commits")}
 						className="flex min-h-0 flex-col overflow-hidden rounded-lg border border-border bg-panel"
@@ -386,7 +390,7 @@ function CommitsBody({
 							{rows}
 						</div>
 					</section>
-					<div className="max-h-full min-h-0 overflow-y-auto rounded-lg">
+					<div className="min-h-0 min-w-0">
 						{detail ||
 							(commits.isPending && <Skeleton variant="block" height={120} />)}
 					</div>
@@ -406,13 +410,18 @@ function Commits({ project }: { project: Project }): ReactNode {
 	const { sha } = useParams();
 	const [sp] = useSearchParams();
 	const split = useBreakpoint() === "expanded";
+	const [bar, setBar] = useState<HTMLElement | null>(null);
 	const search = sp.toString() ? `?${sp}` : "";
 	return (
 		<ProjectShell
 			project={project}
 			wide
-			// 宽屏左右分栏时两栏各自滚动；窄屏照常整页滚
-			fill={split}
+			// 宽屏左右分栏时两栏各自滚动，窄屏的提交详情自己滚；窄屏的列表照常整页滚
+			fill={split || !!sha}
+			actions={
+				!split &&
+				sha && <div ref={setBar} className="flex shrink-0 items-center" />
+			}
 			crumbs={
 				sha
 					? [
@@ -434,6 +443,7 @@ function Commits({ project }: { project: Project }): ReactNode {
 							refName={refName}
 							isBase={refName === status.baseBranch}
 							split={split}
+							bar={bar}
 						/>
 					);
 				}}

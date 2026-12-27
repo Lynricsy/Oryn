@@ -115,7 +115,6 @@ func (s *Service) attribute(ctx context.Context, prj db.Project, commits []apige
 		}
 	}
 	pulls := sync.OnceValue(func() map[int64]apigen.ProjectRepoThreadLink { return s.pullThreads(ctx, prj) })
-	threads := map[string]bool{}
 	for i := range commits {
 		c := &commits[i]
 		if n := pullNumber(c.Subject); n > 0 {
@@ -130,7 +129,17 @@ func (s *Service) attribute(ctx context.Context, prj db.Project, commits []apige
 		}
 		if ok {
 			c.Thread = &l
-			threads[l.ID] = true
+		}
+	}
+	s.credit(ctx, commits)
+}
+
+// credit 按提交已经填上的线程写明是谁做的。
+func (s *Service) credit(ctx context.Context, commits []apigen.ProjectRepoCommit) {
+	threads := map[string]bool{}
+	for _, c := range commits {
+		if c.Thread != nil {
+			threads[c.Thread.ID] = true
 		}
 	}
 	agents := s.agentsOf(ctx, threads)
