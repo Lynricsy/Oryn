@@ -488,3 +488,29 @@ func TestBrowsAndLashes(t *testing.T) {
 	assert.False(t, marked.has("brow0:sad"))
 	assert.True(t, marked.has("brow1:sad"))
 }
+
+// Bot 自己要求重画也算次数：一层画满三次就停下等主人决定，不再出图；主人说再试才重新计数。
+func TestRedoStopsAtLimit(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	j := f.draft(t)
+	_, err := f.m.Make(ctx, j.ID, 1, bearSpec())
+	require.NoError(t, err)
+	require.Equal(t, Checking, f.wait(t).State)
+	note := []Note{{"ears", "a dark speck on the left ear"}}
+	for range 2 {
+		_, err = f.m.Redo(ctx, j.ID, note)
+		require.NoError(t, err)
+		require.Equal(t, Checking, f.wait(t).State)
+	}
+	require.Equal(t, 3, f.studio.calls["ears"])
+	j, err = f.m.Redo(ctx, j.ID, note)
+	require.NoError(t, err)
+	assert.Equal(t, Stuck, j.State)
+	assert.Equal(t, "ears", j.Problems[0].Layer)
+	assert.Equal(t, 3, f.studio.calls["ears"])
+	_, err = f.m.Redo(ctx, j.ID, nil)
+	require.NoError(t, err)
+	require.Equal(t, Checking, f.wait(t).State)
+	assert.Equal(t, 4, f.studio.calls["ears"])
+}

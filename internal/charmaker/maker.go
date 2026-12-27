@@ -487,7 +487,8 @@ func (m *Maker) Edit(ctx context.Context, p EditParams) (Job, error) {
 	return m.Get(ctx, id)
 }
 
-// Redo 重画几层：Bot 自己看出毛病，或主人说再试试。
+// Redo 重画几层。Bot 自己看出毛病时，次数和自动检查算在一起，画满 maxTries 次的停在 Stuck 等主人决定；
+// 已经停在 Stuck、主人说再试试的，重新计数。
 func (m *Maker) Redo(ctx context.Context, id string, notes []Note) (Job, error) {
 	job, err := m.change(ctx, id, func(r *db.CharacterJob, b *body) error {
 		if r.State != Checking && r.State != Stuck {
@@ -498,17 +499,31 @@ func (m *Maker) Redo(ctx context.Context, id string, notes []Note) (Job, error) 
 				notes = append(notes, Note{p.Layer, p.Hint})
 			}
 		}
+		var spent []problem
 		for _, n := range notes {
 			l := b.Layers[n.Layer]
 			if l == nil {
 				return errf(CodeInvalid, "there is no layer %q; the layers are %s", n.Layer, strings.Join(b.names(), ", "))
 			}
-			l.Todo, l.Tries, l.Hint, l.Fine = true, 0, n.Note, false
+			if r.State == Checking && l.Tries >= maxTries {
+				spent = append(spent, problem{Layer: n.Layer, Why: n.Note, Hint: n.Note})
+			}
+		}
+		if len(spent) > 0 {
+			r.State, b.Problems = Stuck, spent
+			return nil
+		}
+		for _, n := range notes {
+			l := b.Layers[n.Layer]
+			if r.State == Stuck {
+				l.Tries = 0
+			}
+			l.Todo, l.Hint, l.Fine = true, n.Note, false
 		}
 		r.State, b.Problems = Making, nil
 		return nil
 	})
-	if err == nil {
+	if err == nil && job.State == Making {
 		m.start(id)
 	}
 	return job, err
