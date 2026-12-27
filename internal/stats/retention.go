@@ -90,6 +90,11 @@ func (s *Service) Sweep(ctx context.Context) {
 					return q.DeleteUsageBeforeBatch(ctx, db.DeleteUsageBeforeBatchParams{Before: before, Lim: lim})
 				})
 			}},
+			step{"usage_billing", func(ctx context.Context, before int64) (int64, error) {
+				return deleteBatched(ctx, factSweepBatch, func(ctx context.Context, lim int64) (int64, error) {
+					return q.DeleteUsageBillingBeforeBatch(ctx, db.DeleteUsageBillingBeforeBatchParams{Before: before, Lim: lim})
+				})
+			}},
 			step{"tool_calls", func(ctx context.Context, before int64) (int64, error) {
 				return deleteBatched(ctx, factSweepBatch, func(ctx context.Context, lim int64) (int64, error) {
 					return q.DeleteToolCallsBeforeBatch(ctx, db.DeleteToolCallsBeforeBatchParams{Before: before, Lim: lim})

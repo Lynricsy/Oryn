@@ -48,6 +48,7 @@ import (
 	"time"
 
 	"github.com/Lynricsy/Oryn/internal/aiconsent"
+	"github.com/Lynricsy/Oryn/internal/billing"
 	"github.com/Lynricsy/Oryn/internal/lfs"
 	"github.com/Lynricsy/Oryn/internal/memory"
 	"github.com/Lynricsy/Oryn/internal/nettunnel"
@@ -95,6 +96,14 @@ func ProviderHost(key string) string {
 // ProviderLookup 按托管登录的 provider 键选择网关，未登录时返回 nil。
 type ProviderLookup interface {
 	ProviderHandler(key string) http.Handler
+}
+
+// BillingRecorder 是可选接口：Resolver 实现它时，每个转发的模型请求都告诉它实际用的是哪种凭据（internal/billing）。
+type BillingRecorder interface {
+	// BuiltinBilling 是内置网关 key 此刻的计费方式。
+	BuiltinBilling(key string) billing.Mode
+	// ModelRequest 记下 provider 的一次请求，返回的函数在响应结束时调用。
+	ModelRequest(provider string, mode billing.Mode) (end func())
 }
 
 // ProviderHandlerFunc 将控制面的网关查询函数适配为 ProviderLookup。
@@ -360,6 +369,8 @@ func NewHandler(orbID string, r Resolver) *Handler {
 func (h *Handler) Close() { h.tunnels.Close() }
 
 type target struct {
+	// provider 是模型路由所属的 provider 键（条目自带 baseUrl 的 `<provider>.m<n>` 归到 provider）。
+	provider string
 	// err 非空时按 writeResolveError 拒绝。
 	err    error
 	url    *url.URL
@@ -543,6 +554,15 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		http.Error(w, "oryn egress: 占位符位置无效或不允许用于该路由", http.StatusForbidden)
 		return
+	}
+	if t.model {
+		mode := billing.Unknown
+		for _, id := range t.own {
+			if v, ok := used[id]; ok {
+				mode = billing.OfKey(t.url.Hostname(), v)
+			}
+		}
+		defer h.billed(r, t.provider, mode)()
 	}
 	aud, responded := h.beginGitHubWrites(w, r, t)
 	if responded {
@@ -735,6 +755,17 @@ func (h *Handler) serveMemory(w http.ResponseWriter, r *http.Request, pol Policy
 	gw.ServeHTTP(w, r2)
 }
 
+// modelRouteRe 匹配 agentcfg 给自带 baseUrl 的模型条目另建的路由键后缀。
+var modelRouteRe = regexp.MustCompile(`\.m\d+$`)
+
+// billed 把一次生成请求走的凭据告诉 Resolver；读模型列表之类的 GET 不产生用量，不记。
+func (h *Handler) billed(r *http.Request, provider string, mode billing.Mode) (end func()) {
+	if b, ok := h.R.(BillingRecorder); ok && r.Method == http.MethodPost {
+		return b.ModelRequest(provider, mode)
+	}
+	return func() {}
+}
+
 // serveBuiltin 在 resolve 判定同意后去掉前缀和客户端凭据，把调用方身份放进 ctx。网关负责自己的上游鉴权与脱敏。
 func (h *Handler) serveBuiltin(w http.ResponseWriter, r *http.Request, t target) {
 	var gw http.Handler
@@ -748,6 +779,9 @@ func (h *Handler) serveBuiltin(w http.ResponseWriter, r *http.Request, t target)
 	if gw == nil {
 		WriteModelMissing(w)
 		return
+	}
+	if b, ok := h.R.(BillingRecorder); ok {
+		defer h.billed(r, t.provider, b.BuiltinBilling(t.builtin))()
 	}
 	c := LLMCaller{OrbID: h.OrbID, Untrusted: t.untrusted != nil}
 	r2 := r.Clone(WithLLMCaller(r.Context(), c))
@@ -791,7 +825,7 @@ func (h *Handler) resolve(r *http.Request, pol Policy) (target, int) {
 			if rt.Builtin != BuiltinAntigravity && ProviderHost(rt.Builtin) == "" {
 				return target{}, http.StatusNotFound
 			}
-			t := target{builtin: rt.Builtin, builtinPath: rest, model: true}
+			t := target{provider: rt.Builtin, builtin: rt.Builtin, builtinPath: rest, model: true}
 			if pol.Untrusted {
 				t.untrusted = &pol.Allow
 			}
@@ -802,7 +836,7 @@ func (h *Handler) resolve(r *http.Request, pol Policy) (target, int) {
 			return target{}, http.StatusNotFound
 		}
 		u.Path = rest
-		t := target{url: u, own: rt.SecretIDs, hostBound: rt.HostBoundIDs, model: true}
+		t := target{provider: modelRouteRe.ReplaceAllString(parts[1], ""), url: u, own: rt.SecretIDs, hostBound: rt.HostBoundIDs, model: true}
 		if pol.Untrusted {
 			t.untrusted = &pol.Allow
 		}
