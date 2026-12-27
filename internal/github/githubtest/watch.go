@@ -293,6 +293,9 @@ func (s *Server) listRuns(w http.ResponseWriter, r *http.Request) {
 	if rp == nil {
 		return
 	}
+	if s.rawRuns(w, r) {
+		return
+	}
 	q := r.URL.Query()
 	var runs []*WorkflowRun
 	for _, run := range s.Runs {

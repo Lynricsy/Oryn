@@ -3785,6 +3785,12 @@ orynd 在 `<data_dir>/repos/<projectId>.git` 为每个有 `https://` 仓库地�
 |`GET /api/v1/projects/{id}/repo/refs`|`listProjectRepoRefs`|`kind`（`branch\|tag`，必填）、`cursor?`、`limit?`（1–200，缺省 50）|`ProjectRepoRefList{refs, nextCursor?}`|
 |`GET /api/v1/projects/{id}/repo/commits`|`listProjectRepoCommits`|`ref?`、`path?`、`cursor?`、`limit?`（1–100，缺省 30）、`firstParent?`、`merge?`、`q?`、`who?`、`stats?`|`ProjectRepoCommitList{ref, commit, commits, nextCursor?, total?}`|
 |`GET /api/v1/projects/{id}/repo/activity`|`getProjectRepoActivity`|`tz`（必填）、`ref?`、`who?`|`ProjectRepoActivity{ref, commit, days, people, statsPending}`|
+|`GET /api/v1/projects/{id}/repo/branches`|`listProjectRepoBranches`|`retry?`|`ProjectRepoBranchList{base, baseCommit, pulls, pullsIssue?, branches, truncated}`|
+|`GET /api/v1/projects/{id}/repo/tags`|`listProjectRepoTags`|—|`ProjectRepoTagList{base, baseCommit, latest?, unreleased?, tags, truncated}`|
+|`GET /api/v1/projects/{id}/repo/compare`|`compareProjectRepo`|`from?`、`to?`|`ProjectRepoComparison{from?, to, total, mainline, commits, files, additions, deletions, areas, statsPending, truncated}`|
+|`GET /api/v1/projects/{id}/repo/release-notes`|`getProjectRepoReleaseNotes`|`tag`（必填）、`retry?`|`ProjectRepoReleaseNotes{body?, url?, issue?}`|
+|`GET /api/v1/projects/{id}/repo/analysis`|`getProjectRepoAnalysis`|—|`ProjectRepoAnalysis{ref, commit, total, done, pending, truncated, files, commits}`|
+|`GET /api/v1/projects/{id}/repo/delivery`|`getProjectRepoDelivery`|`retry?`|`ProjectRepoDelivery{pending, issue?, pulls, runs, checks}`|
 |`GET /api/v1/projects/{id}/repo/counts`|`getProjectRepoCounts`|—|`ProjectRepoCounts{commits, mainline, branches, tags}`|
 |`GET /api/v1/projects/{id}/repo/commits/{sha}`|`getProjectRepoCommit`|—|`ProjectRepoCommitDetail`|
 |`GET /api/v1/projects/{id}/repo/commits/{sha}/diff`|`getProjectRepoCommitDiff`|`path`、`oldPath?`|`GitFileDiff`|
@@ -3799,6 +3805,10 @@ orynd 在 `<data_dir>/repos/<projectId>.git` 为每个有 `https://` 仓库地�
 - **refs**：分支按最近提交时间、标签按创建时间倒序，默认分支排第一，至多列 10000 个；`cursor` 是十进制偏移。
 - **commits**：`cursor` 为 `<头提交 sha>:<偏移>`（`^[0-9a-f]{40}([0-9a-f]{24})?:[0-9]{1,7}$`），翻页沿用第一页的头提交，分支移动后后续页不变。`path` 过滤只看改动该路径的提交。每个提交带 `parents`、关联线程 `thread?: {id, title, source: push|sampled|pull}`，以及 `coAuthors?: [{name, email}]`（git 解析的 `Co-authored-by` trailer，折行展开；按出现顺序，去掉与作者同邮箱的和重复的，有邮箱按邮箱、否则按名字比较，不分大小写）。`total` 只在第一页（不带 `cursor`）给出：头提交可达（带 `path` 时只计改动过它的）的提交数，第一页已到底时就是本页条数，否则 `rev-list --count`，失败时省略。
 - **commits 的归属与大小**：线程依次取提交自己的记录、合并提交第二个父提交的记录、标题里 PR 编号（`(#7)` 或 `Merge pull request #7 from`）最早关联的线程。`role` 是 `committedAt` 那一刻该线程仍生效的模型来源记录（判定同 M9.6）。`stat` 相对第一个父提交、识别重命名，写进镜像目录的 `oryn-commit-stats`（每行 `sha 文件数 增 删 带进来的提交数 其中最早那个的标题`），只追加，读不懂的行重算。`q` / `who` 在最近 50000 个提交里筛。
+- **branches**：基线分支第一，其余按头提交时间，至多 500 个。`ahead` / `behind` 由一次读出的提交图数出来，和基线没有共同历史、或历史超过 20 万个提交时省略。`pull` 是从该分支开出的最近一个 PR：`pulls: live` 时来自 GitHub GraphQL（缓存 1 分钟，过期先回旧的、后台重查，有变化推送 `project_repo.changed`）；第一次打开 2.5 秒内没等到时为 `pending`，取到或失败后同样推送；GitHub 问不到（未连接身份、限流、8 秒超时）时为 `stored`，用更早查到的，没有时取 `github_pulls` 里同仓库的行，`checks` 只有 `state`（`pending` 同此），`pullsIssue{reason, at?}` 写原因与这些状态的收到时间，2 分钟后再问，`retry=true` 时马上再问；仓库不在 github.com 时为 `none`。
+- **tags / compare / release-notes**：标签至多 500 个，附注标签取它指向的提交。`prefix` 是版本号前面的名字，`prerelease` 指版本号后面还有内容（`+build` 不算）；`previous` 取同一 `prefix` 里更早的一个，正式版跳过预发布。`count` 与 `unreleased` 由一次读出的提交图数出来，历史超过 20 万个提交时省略。`compare` 的 `commits` 沿第一个父提交、至多 2000 条，带归属与 `stat`；缺的大小超过 60 个时在后台补，其间 `statsPending: true`；文件差异按两个提交缓存在内存里。发布说明先查 GitHub Release（缓存 5 分钟，草稿不算），没有或问不到时取附注标签的说明，只有一行且只重复版本号的不算；没问到时 `issue.reason` 写原因，2 分钟后再问，`retry=true` 时马上再问。
+- **analysis**：基线分支沿第一个父提交、至多最近 5000 次合入，每次带 `changes`（文件序号、增、删，三个一组；改名按现在的路径算）；`files` 是文件现在的行数，已经删掉的省略 `lines`。首次在后台算，其间 `pending: true` 且只给进度，算完推送 `project_repo.changed`；算过的追加在镜像目录的 `oryn-commit-files`，随镜像删除。
+- **delivery**：近半年合入的 PR（至多 1000 个）经过的几个时刻，与最近 500 次跑完或取消的 Actions 工作流里各项检查的失败次数和耗时；跑过不到 20 次的检查不列，重跑过的只算一次，`flaky` 是失败后重跑就过的。用主人的 GitHub 身份在后台取，首次 `pending: true`；取到的追加在镜像目录的 `oryn-delivery`，之后最多每 10 分钟补一次新的，补完推送 `project_repo.changed`。没取到时 `issue` 同分支列表，2 分钟后再取，`retry=true` 时马上再取。仓库不在 github.com 时都为空。
 - **activity**：主线按 `tz` 切天，日期取提交者时间；缺的改动大小不超过 60 个时当场算，更多的在后台补最近 5000 次合入，其间 `statsPending: true`、相应的天省略增删，补完推送 `project_repo.changed`。
 - **avatars**：`sha` 须为完整 40 位（否则 400）。仓库地址在 github.com 时以 `user` 身份查 GraphQL `repository.object(oid).authors`（git 作者 + `Co-authored-by`），只返回对上账号、头像为 https 的人，按邮箱去重（不分大小写）；仓库不在 github.com、没连接身份、GitHub 上没有这个提交或查询失败时回 `{avatars: []}`。按「项目 + 提交」在内存缓存：成功 24 小时，失败 10 分钟，至多 2000 条（满了整体清空）。前端 GitHub noreply 邮箱直接推出头像地址，只对其余邮箱才调用。
 - **commit / diff**：提交不存在回 404 `commit_not_found`。`files` 是相对第一个父提交（根提交相对空树 `4b825dc6…`）的 `--name-status -M` 与 `--numstat`，按路径排序、至多 2000 个（超出 `truncated`），`staged` 恒为 `none`；`additions` / `deletions` 只计非二进制文件；`body` 去掉 subject 行、≤ 64 KiB。diff 为 `-U3`、≤ 1 MiB（按行截断），二进制文件 `kind = binary`，规则同 orbd 的 `/git/diff`。
@@ -3830,6 +3840,7 @@ orynd 在 `<data_dir>/repos/<projectId>.git` 为每个有 `https://` 仓库地�
 |`repo_exists`|409|项目已有仓库地址或托管仓库时再 `createProjectHostedRepo`|
 |`project_archived`|409|已归档项目上 `createProjectHostedRepo`|
 |`repo_not_hosted`|409|非托管项目上 `putProjectWebhook`|
+|`repo_analysis_failed`|503|分析页第一次在后台算时出错（`getProjectRepoAnalysis`）；说一次，再请求就从断处接着算|
 |`no_repo`|409|项目没有仓库地址|
 |`repo_not_ready`|409|镜像不存在、克隆中或克隆失败|
 |`ref_not_found`、`commit_not_found`、`path_not_found`|404|分支 / 标签 / 提交、提交、路径不存在|

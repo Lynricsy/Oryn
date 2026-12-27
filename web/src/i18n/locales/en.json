@@ -10182,8 +10182,8 @@
 		"refs": {
 			"default": "Default",
 			"files": "Files",
-			"loadMore": "Load more",
-			"none": "No tags"
+			"none": "No tags",
+			"filesOf": "Files of {{ref}}"
 		},
 		"refPicker": {
 			"label": "Branch or tag: {{ref}}",
@@ -10217,7 +10217,8 @@
 			"commits": "Commits",
 			"branches": "Branches",
 			"tags": "Tags",
-			"files": "Files"
+			"files": "Files",
+			"analysis": "Analysis"
 		},
 		"readme": {
 			"truncated": "README is too long; showing the first 512 KB"
@@ -10241,6 +10242,274 @@
 				"lfs_unreachable": "Can't reach the host that stores the LFS object, or its address isn't a public https address and was blocked.",
 				"lfs_corrupt": "The content from the upstream doesn't match the LFS pointer.",
 				"lfs_no_space": "The control plane is low on disk space, so this LFS object can't be loaded right now."
+			}
+		},
+		"branches": {
+			"show": {
+				"all": "All",
+				"open": "With PR",
+				"loose": "No PR",
+				"done": "Finished"
+			},
+			"open": "Open PRs",
+			"draft": "Drafts",
+			"loose": "No PR",
+			"done": "Finished",
+			"others": "Other branches",
+			"find": "Search",
+			"noMatch": "No matches",
+			"merged": "Already in {{base}}",
+			"unmerged": "Not merged",
+			"diverged": "{{ahead}} ahead of {{base}}, {{behind}} behind",
+			"thread": "Open thread {{title}}",
+			"openPull": "Open on GitHub",
+			"allCommits_one": "All {{count}} commit",
+			"allCommits_other": "All {{count}} commits",
+			"more_one": "{{count}} more",
+			"more_other": "{{count}} more",
+			"truncated_one": "Only the latest {{count}} is listed",
+			"truncated_other": "Only the latest {{count}} are listed"
+		},
+		"pull": {
+			"merged": "Merged",
+			"closed": "Closed",
+			"draft": "Draft",
+			"conflict": "Conflicts",
+			"noChecks": "No checks",
+			"failure": "Checks failed",
+			"pending": "Checks running",
+			"success": "Checks passed",
+			"fetching": "Fetching GitHub status",
+			"stale": "Status may be out of date",
+			"issue": {
+				"not_connected": "No GitHub account connected",
+				"rate_limited": "GitHub rate limit reached",
+				"timeout": "GitHub took too long",
+				"unreachable": "Can't reach GitHub"
+			},
+			"receivedAt": "Showing what was received {{time}}",
+			"retry": "Click to retry",
+			"connect": "Click to connect"
+		},
+		"tags": {
+			"group": {
+				"stable": "Releases",
+				"pre": "Pre-releases",
+				"other": "Other"
+			},
+			"prefix": {
+				"desktop": "Desktop",
+				"mobile": "Mobile"
+			},
+			"unreleased": "Unreleased",
+			"now": "Now",
+			"since": "Since {{tag}}",
+			"sinceStart": "From the start",
+			"compareWith": "Compare with {{tag}}",
+			"seeCommits": "View commits",
+			"seeFiles": "View files",
+			"changes": "Changes",
+			"notes": "Release notes",
+			"same": "No new commits between these versions",
+			"rootFiles": "Root",
+			"merges_one": "{{n}} merge",
+			"merges_other": "{{n}} merges",
+			"commits_one": "{{n}} commit",
+			"commits_other": "{{n}} commits",
+			"mergesUnit_one": "merge",
+			"mergesUnit_other": "merges",
+			"commitsUnit_one": "commit",
+			"commitsUnit_other": "commits",
+			"files_one": "{{n}} file",
+			"files_other": "{{n}} files",
+			"more_one": "{{count}} more",
+			"more_other": "{{count}} more",
+			"truncated_one": "Only the latest {{count}} is listed",
+			"truncated_other": "Only the latest {{count}} are listed",
+			"notesFailed": "Couldn't get the release notes",
+			"notesOwn": "{{why}}. This is the message from the tag itself",
+			"connect": "Connect"
+		},
+		"kind": {
+			"feat": "Features",
+			"fix": "Fixes",
+			"perf": "Performance",
+			"refactor": "Refactoring",
+			"style": "Interface",
+			"docs": "Docs",
+			"test": "Tests",
+			"build": "Build",
+			"chore": "Chores",
+			"other": "Other"
+		},
+		"analysis": {
+			"scope": "Area",
+			"groups": "What to look at",
+			"group": {
+				"how": "What's changing",
+				"risk": "Trouble spots",
+				"who": "Who's on it",
+				"flow": "How it flows"
+			},
+			"rangeLabel": "Time range",
+			"range": {
+				"w3": "3 weeks",
+				"w6": "6 weeks",
+				"h1": "6 months"
+			},
+			"span": {
+				"w3": "in 3 weeks",
+				"w6": "in 6 weeks",
+				"h1": "in 6 months"
+			},
+			"computing": "Reading what each merge changed",
+			"loose": "Files in the root",
+			"other": "Other",
+			"everything": "Everything",
+			"heat": "What changed each day",
+			"week": "Week of {{date}}",
+			"scale": "Fewer to more changes",
+			"noChange": "No changes",
+			"noneInRange": "No changes in this period",
+			"cell": "{{where}}, {{n}} merges, {{add}} lines added, {{del}} removed",
+			"cellNone": "{{where}}, no changes",
+			"times_one": "{{n}} merge",
+			"times_other": "{{n}} merges",
+			"moreAreas_one": "{{count}} more area",
+			"moreAreas_other": "{{count}} more areas",
+			"moreTimes_one": "{{count}} more",
+			"moreTimes_other": "{{count}} more",
+			"moreItems_one": "{{count}} more",
+			"moreItems_other": "{{count}} more",
+			"biggest": "Biggest merges",
+			"clear": "Clear selection",
+			"openThread": "Open thread {{title}}",
+			"lines_one": "{{n}} line",
+			"lines_other": "{{n}} lines",
+			"files_one": "{{n}} file",
+			"files_other": "{{n}} files",
+			"days_one": "{{count}} day",
+			"days_other": "{{count}} days",
+			"gone": "Deleted",
+			"changed_one": "Changed once {{span}}",
+			"changed_other": "Changed {{n}} times {{span}}",
+			"fixes_one": "{{n}} fix",
+			"fixes_other": "{{n}} fixes",
+			"growth": {
+				"title": "Lines of code",
+				"how": "Counted back from today's line count, one point per day. Generated files and lock files are left out.",
+				"by": "Split by",
+				"dir": "Folder",
+				"lang": "Language"
+			},
+			"tree": {
+				"title": "What's in it now",
+				"how": "Size is lines of code; the darker, the more it changed {{span}}. For folders, changes are scaled by the number of files.",
+				"hits_one": "Changed in {{n}} place {{span}}",
+				"hits_other": "Changed in {{n}} places {{span}}",
+				"last": "Last changed {{ago}}"
+			},
+			"hot": {
+				"title": "Large and busy",
+				"how": "Across is lines, up is how often it changed {{span}}, and bigger dots had more fixes. The top right is most worth splitting. Code only: docs, translations and generated files are left out.",
+				"facts": "{{lines}} lines, changed {{n}} times, {{fixes}} fixes"
+			},
+			"fix": {
+				"title": "Fixed again and again",
+				"typed": "Fixes and features are told apart by fix and feat in commit titles. ",
+				"untyped": "Commit titles don't state a type, so fixes are found by words like fix and bug and may be incomplete. ",
+				"how": "Bars up are fixes, dark ones came within 3 days of a feature in the same file, and bars down are features. Anything with fewer than {{min}} fixes is left out.",
+				"quick_one": "{{count}} within 3 days of a feature in the same file",
+				"quick_other": "{{count}} within 3 days of a feature in the same file",
+				"by": "Show by",
+				"dir": "Folder",
+				"file": "File"
+			},
+			"pairs": {
+				"title": "Always changed together",
+				"how": "Changed together at least 8 times {{span}}, and changing one brings the other along over 60% of the time. Merges touching over 40 files are left out, and so is a file with its own test.",
+				"both": "{{a}} and {{b}}",
+				"together_one": "Changed together once {{span}}",
+				"together_other": "Changed together {{count}} times {{span}}",
+				"also_one": "{{count}} of them also changed {{file}}",
+				"also_other": "{{count}} of them also changed {{file}}"
+			},
+			"quiet": {
+				"title": "Untouched for a while",
+				"how": "Whole folders with no changes for 21 days or more, and at least 300 lines. That isn't always a problem: it may just be stable.",
+				"since_one": "Untouched for {{count}} day",
+				"since_other": "Untouched for {{count}} days"
+			},
+			"who": {
+				"title": "Who works on what",
+				"how": "The bigger the dot, the more merges in that area {{span}}. A merge touching several areas counts in each. Shows the role when it's known, otherwise the author.",
+				"merges_one": "{{n}} merge",
+				"merges_other": "{{n}} merges"
+			},
+			"hours": {
+				"title": "When merges land",
+				"how": "In your time zone: which days and hours are busiest. Heavy test runs and image builds can avoid them.",
+				"slot": "{{day}} {{from}}:00 to {{to}}:00",
+				"clock": "{{h}}:00"
+			},
+			"detail": {
+				"dispatch": "Start a thread on this",
+				"openFile": "Open file",
+				"openDir": "Open folder",
+				"recent_one": "Last merge:",
+				"recent_other": "Recent merges:"
+			},
+			"ask": {
+				"file": "Look at {{path}} ({{lines}} lines).\nIt changed {{n}} times {{span}}, {{fixes}} of them fixes.\n\nExplain why it keeps changing first, then suggest what to do (split it, add tests, or leave it). Wait for my go-ahead before changing code.",
+				"dir": "Look into why {{path}} keeps needing fixes.\nIt changed {{n}} times {{span}}; {{fixes}} were fixes, and {{quick}} of those came within 3 days of a feature.\n\nGroup the fixes by cause and say which kind could be solved for good with tests or a rewrite. Wait for my go-ahead before changing code.",
+				"pair": "{{a}}\n{{b}}\n\nThese two files changed together {{n}} times {{span}}. Find out why they always change at once and whether the shared part can live in one place. Wait for my go-ahead before changing code.",
+				"quiet": "{{path}} ({{lines}} lines) hasn't been touched for {{n}} days.\nCheck whether anything still uses it. If not, list what can go; if so, explain what it does. Wait for my go-ahead before changing anything.",
+				"check": "The check \"{{name}}\" failed {{failed}} of its last {{n}} runs; {{flaky}} passed on rerun. It typically takes {{span}}.\n\nRead the logs of the latest failures, tell code problems from an unstable check, and suggest what to do. Wait for my go-ahead before changing anything."
+			},
+			"empty": "Nothing to analyse yet",
+			"flow": {
+				"pending": "Getting merged pull requests and checks from GitHub",
+				"failed": "Couldn't get pull requests and checks",
+				"none": "Not enough merged pull requests or checks yet",
+				"stale": "{{why}}. Showing what was fetched earlier"
+			},
+			"took": {
+				"seconds": "{{n}} s",
+				"minutes": "{{n}} min",
+				"hours": "{{n}} h",
+				"days": "{{n}} d"
+			},
+			"lead": {
+				"title": "How long a pull request takes",
+				"how": "From the first commit to the merge, merged pull requests only. The bar adds up the time of all of them; each dot is one pull request, colored by its longest stage.",
+				"count_one": "{{n}} pull request",
+				"count_other": "{{n}} pull requests",
+				"half": "half are faster",
+				"write": "Changes",
+				"writeHow": "First commit to last commit; time spent before the first commit isn't visible",
+				"check": "Checks",
+				"checkHow": "Last commit until every check finished",
+				"wait": "Merge",
+				"waitHow": "Checks finished until merged",
+				"share": "{{percent}}% of the time, typically {{typical}}",
+				"total": "{{span}} in total"
+			},
+			"checks": {
+				"title": "Checks",
+				"how": "The bar runs from the fastest tenth to the slowest tenth, with a line at the middle. Passed on rerun: the same code failed, then passed, so the check itself is probably unstable. Checks with fewer than 20 runs are left out.",
+				"runs_one": "last run",
+				"runs_other": "last {{n}} runs",
+				"by": "Sort by",
+				"failedTab": "Fails most",
+				"slowTab": "Slowest",
+				"failed": "Failed {{failed}} of {{n}} runs",
+				"flaky_one": "{{count}} passed on rerun",
+				"flaky_other": "{{count}} passed on rerun",
+				"flakyShort_one": "{{count}} passed on rerun",
+				"flakyShort_other": "{{count}} passed on rerun",
+				"typical": "Typically {{span}}",
+				"usual": "Usually {{typical}}, {{slow}} when slow",
+				"allGood": "No recent failures"
 			}
 		}
 	},

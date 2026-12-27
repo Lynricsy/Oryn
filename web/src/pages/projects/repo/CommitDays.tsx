@@ -1,6 +1,7 @@
 /** 提交列表顶上的小柱图：近 30 天每天合入几次，正在看的那天是主题色，点一下跳到那天。左边是那天的次数与增删。 */
 import { type ReactNode, useMemo } from "react";
 import { useTranslation } from "react-i18next";
+import { Link } from "react-router";
 import type { Schemas } from "../../../api/client";
 import { dayKey, formatShort } from "../../../lib/format";
 import { useDayTitle } from "./day-title";
@@ -13,6 +14,7 @@ export function CommitDays({
 	days,
 	at,
 	merges,
+	analysis,
 	onPick,
 }: {
 	/** 有合入的日子，新到旧 */
@@ -21,6 +23,8 @@ export function CommitDays({
 	at?: string;
 	/** 有合并提交的仓库说「合入」，否则说「提交」 */
 	merges: boolean;
+	/** 分析页的地址：点那天的数字过去 */
+	analysis: string;
 	onPick: (date: string) => void;
 }): ReactNode {
 	const { t } = useTranslation();
@@ -45,7 +49,11 @@ export function CommitDays({
 			: `  +${formatShort(d.additions)} −${formatShort(d.deletions ?? 0)}`;
 	return (
 		<div data-testid="repo-commit-days" className="flex items-end gap-3.5">
-			<div className="grid min-w-24 shrink-0 grid-cols-[auto_1fr] items-baseline gap-x-1.5">
+			<Link
+				to={analysis}
+				title={t("projectRepo.nav.analysis")}
+				className="-m-1.5 grid min-w-24 shrink-0 grid-cols-[auto_1fr] items-baseline gap-x-1.5 rounded-md p-1.5 hover:bg-hover"
+			>
 				<b className="font-semibold text-2xl leading-none tracking-tight tabular-nums">
 					{cur?.count}
 				</b>
@@ -58,7 +66,7 @@ export function CommitDays({
 				<span className="col-span-2 mt-1.5 min-h-4 font-mono text-2xs text-faint tabular-nums">
 					{cur && size(cur).trim()}
 				</span>
-			</div>
+			</Link>
 			<div className="flex h-11 min-w-0 flex-1 items-end gap-0.5">
 				{bars.map((d) => {
 					const label = `${title(d.date).date} ${t("projectRepo.commits.times", { count: d.count })}${size(d)}`;
