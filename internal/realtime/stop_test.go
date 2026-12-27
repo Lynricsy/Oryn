@@ -111,8 +111,11 @@ func TestStopOverWebSocket(t *testing.T) {
 // 旧 Core：默认不停；用户确认换到的票只在那条连接上有效，用一次作废；确认时已经换了回合要重新询问。
 func TestForcedStopOverWebSocket(t *testing.T) {
 	s := newStopEnv(t, "FAKEOMP_LEGACY_CORE=1")
+	// 第一条写出时还不知道这个 Core 发不发标识，先算能核对（那时的停止会先扣着）；它答复 get_state 之后才定下来
 	turnA := s.running("")
-	assert.False(t, turnA.Verifiable)
+	require.Eventually(t, func() bool { return !s.running("").Verifiable }, 20*time.Second, 5*time.Millisecond, "旧 Core 不能核对")
+	turnA.Verifiable = false
+	assert.Equal(t, turnA, s.running(""), "只是知道了不能核对，还是同一个回合")
 	s.cmd(s.a, "", map[string]any{"type": "follow_up", "message": "please ask B"})
 	assert.Equal(t, "stop_unverifiable", s.outcome(s.a, s.cmd(s.a, "", abortFrame(turnA.ID))))
 

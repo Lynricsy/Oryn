@@ -234,12 +234,17 @@ func TestSendManyRetryReturned(t *testing.T) {
 	args := manyArgs("go", a)
 	details(t, e.call(chat, ToolSendMessage, args, true))
 	select {
-	case <-e.texts: // 上一次的回合与回报都结束了，内存里不再有它
+	case text := <-e.texts: // 上一次的回合与回报都结束了，内存里不再有它
+		require.Contains(t, text, `"outcome":"completed"`)
 	case <-time.After(30 * time.Second):
 		t.Fatal("没有等到回报")
 	}
-	_, err := e.st.DB.ExecContext(e.ctx, `UPDATE thread_sends SET state = 'returned' WHERE thread_id = ? AND peer = ?`, a, chat.ID)
+	// 只改已经结清的：还没结清的改了也会被随后的结清盖回去
+	r, err := e.st.DB.ExecContext(e.ctx, `UPDATE thread_sends SET state = 'returned' WHERE thread_id = ? AND peer = ? AND state = 'done'`, a, chat.ID)
 	require.NoError(t, err)
+	n, err := r.RowsAffected()
+	require.NoError(t, err)
+	require.EqualValues(t, 1, n, "回报之前就该结清")
 	_, status, _ := manyResults(t, e.call(chat, ToolSendMessage, args, true))
 	assert.Equal(t, sendStatusSent, status[a])
 	select {
