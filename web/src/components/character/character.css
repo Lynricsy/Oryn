@@ -49,6 +49,7 @@
 		radial-gradient(56% 60% at 82% 30%, oklch(0.95 0.045 70), transparent 74%),
 		oklch(0.955 0.015 240);
 }
+:root[data-theme="dark"] .ch-preview:not([data-theme]),
 .ch-preview[data-theme="dark"] {
 	background:
 		radial-gradient(60% 70% at 24% 24%, oklch(0.36 0.05 200), transparent 74%),

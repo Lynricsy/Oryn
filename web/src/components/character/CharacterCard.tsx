@@ -65,10 +65,7 @@ function Draft({ src }: { src: string }): ReactNode {
 	const [gone, setGone] = useState(false);
 	if (gone) return null;
 	return (
-		<div
-			className="ch-preview"
-			data-theme={document.documentElement.dataset.theme}
-		>
+		<div className="ch-preview">
 			<img
 				src={src}
 				alt={t("character.card.draft")}
