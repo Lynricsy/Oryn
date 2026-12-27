@@ -5785,7 +5785,8 @@ export interface paths {
          * @description 只接受可一触作答的请求：单选 `select`、`confirm`、单个单选题的 `ask` / `askDialog`，2–3 个不超过 24 字符的单行选项；
          *     与推送载荷里 `actions` 的判定相同（载荷另要求完整问题不超过 300 字符）。作答走与 `ui.response` 相同的先到先得路径。
          *     通知不存在 → 404 `not_found`；不是可一触作答的 input（done / error / 计划审批 / 文字输入 / 表单 / 多选等）→ 422 `not_answerable`；
-         *     `option` 越界 → 400 `invalid_option`；已在别处作答或已取消 → 409 `input_resolved`。
+         *     `option` 越界 → 400 `invalid_option`；已在别处作答 → 409 `input_resolved`；
+         *     没有人作答就过期、撤回了 → 409 `input_expired`，什么都没执行。
          */
         post: operations["answerNotification"];
         delete?: never;
@@ -21943,7 +21944,7 @@ export interface components {
             /**
              * @description 仅未解决、属于线程、可一触作答的 `input`（判定同 `POST notifications/{id}/answer`）：完整问题与选项，
              *     客户端可就地以选项作答。不受推送正文 300 字符上限约束（站内能显示完整问题）。
-             *     请求在别处作答后已加载的列表不会收到更新：客户端应结合线程状态判断是否仍待作答，作答得 409 `input_resolved` 时提示已在别处作答。
+             *     请求在别处作答后已加载的列表不会收到更新：客户端应结合线程状态判断是否仍待作答，作答得 409 时按错误码提示已在别处作答或已过期。
              */
             quickAnswer?: components["schemas"]["NotificationQuickAnswer"];
             /** @description 通知发送者头像元数据：普通线程取线程标题卡图标与线程色；全局助手主线与助手线程取全局助手头像；无线程系统通知取系统默认 */
@@ -22012,6 +22013,10 @@ export interface components {
             markdown?: boolean;
             /** @description 确定是 agent 用 ask 工具提的问，答案只交给 agent；缺省 = 工具审批、确认、扩展的对话框等，作答可能直接放行动作 */
             ask?: boolean;
+            /** @description 高风险的审批（危险命令、删除、付款、对外公开等）；照样能作答，界面要标明 */
+            high?: boolean;
+            /** @description question 里看不到要批的全部内容（编辑只有文件名、参数没写全或被截断）；照样能作答，界面要写明并能打开对话看全文 */
+            partial?: boolean;
             options: components["schemas"]["NotificationQuickOption"][];
         };
         NotificationQuickOption: {
@@ -22551,7 +22556,7 @@ export interface components {
          *     之一且带字符串 `id`（与 omp `dispatchRpcControlFrame` 的判定一致），否则回 `error{code:"invalid_frame"}`。
          *     `extension_ui_response` 先到先得：交到发起请求的 agent 进程之后才广播 `ui.resolved`。
          *     带 `id` 时有回执：受理后回 `res{id, response:{success:true}}`，没有受理回 `error{id, code}`（请求已被别的作答答掉为
-         *     `ui_resolved`，没有送达为 `answer_undelivered`，无法确认为 `answer_unconfirmed`）。没等到回执时用同一个 `key` 重发：
+         *     `ui_resolved`，没有人作答就过期、撤回了为 `ui_expired`，没有送达为 `answer_undelivered`，无法确认为 `answer_unconfirmed`）。没等到回执时用同一个 `key` 重发：
          *     请求已被这个 key 答掉就再回一次成功，不会重复下发。
          */
         WsClientUiResponse: {

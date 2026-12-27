@@ -365,6 +365,8 @@ func (a *answerThreads) TelegramCommand(context.Context, string, string, json.Ra
 	return nil
 }
 
+func (a *answerThreads) UIExpired(context.Context, string, string) bool { return false }
+
 func (a *answerThreads) UIResponse(_ context.Context, _ string, frame json.RawMessage) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()

@@ -236,6 +236,12 @@ func TestAnswerCutMidSubmit(t *testing.T) {
 				assert.Equal(t, []string{"ui-1"}, sc.uiResolved())
 			} else {
 				assert.Empty(t, sc.uiResolved())
+				// 它退出前可能已经照做：再点也不能说「没有执行」
+				sc.agentStatus(sc.th, "ready")
+				sc.answerState(false)
+				assert.False(t, sc.s.UIExpired(sc.ctx, sc.th.id, "ui-1"))
+				assert.Equal(t, tc.code, answerCode(t, sc.answerAsync(sc.th, "key-first", answerFrame)), "同一个键重试")
+				assert.Equal(t, tc.code, answerCode(t, sc.answerAsync(sc.th, "", answerFrame)), "通知上再点")
 			}
 		})
 	}

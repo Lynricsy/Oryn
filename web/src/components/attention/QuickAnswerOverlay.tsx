@@ -49,10 +49,12 @@ import {
 import { leaveThen } from "../../lib/leave-page";
 import { overlayRoot, pushModal, trapTab } from "../../lib/modal";
 import { parseTitleCard } from "../../lib/title";
+import { isApprovalText } from "../../lib/tool-approval";
 import { useCoarsePointer } from "../../lib/viewport";
 import { useNotifications } from "../../state/notifications";
 import { indexStore, useIndex } from "../../state/stores";
 import { closeOnCompact } from "../layout/pane-parts";
+import { approvalLine } from "../thread/approval-title";
 import { Icon } from "../ui/icons";
 import { Button, IconButton } from "../ui/primitives";
 import { QuickAnswerBody, useAnswering, useQuickAnswer } from "./QuickAnswer";
@@ -195,6 +197,7 @@ export function quickOf(
 	if (c)
 		return c.notificationId &&
 			c.quickAnswer &&
+			!c.unclear &&
 			c.kind !== "gate" &&
 			c.kind !== "gate_queued"
 			? { id: c.notificationId, quick: c.quickAnswer }
@@ -423,7 +426,8 @@ export function QuickAnswerOverlay({
 		}
 		if (/^[1-9]$/.test(e.key) && quick) {
 			e.preventDefault();
-			if (!ready) return;
+			// 数字键不批准工具：点按钮
+			if (!ready || isApprovalText(quick.quick.question)) return;
 			const option = quick.quick.options[Number(e.key) - 1];
 			if (option && pick.current?.id === quick.id) pick.current.run(option.i);
 		}
@@ -528,7 +532,11 @@ export function QuickAnswerOverlay({
 					<footer className="flex shrink-0 items-center gap-2 border-border border-t px-4 py-2.5">
 						<span className="min-w-0 flex-1 truncate text-2xs text-faint">
 							{!coarse &&
-								t(quick ? "attention.quick.hintQuick" : "attention.quick.hint")}
+								t(
+									quick && !isApprovalText(quick.quick.question)
+										? "attention.quick.hintQuick"
+										: "attention.quick.hint",
+								)}
 						</span>
 						{following && (
 							<Button variant="ghost" data-quick-skip="" onClick={advance}>
@@ -582,7 +590,8 @@ function EntryBody({
 }): ReactNode {
 	const { t } = useTranslation();
 	const title = titleOf(entry, t);
-	const preview = entry.card ? entry.card.summary : (entry.input?.body ?? "");
+	const body = entry.card ? entry.card.summary : (entry.input?.body ?? "");
+	const preview = approvalLine(undefined, body, t) ?? body;
 	return (
 		<div
 			data-quick-card={entry.key}
@@ -606,6 +615,7 @@ function EntryBody({
 			{quick ? (
 				<QuickBody
 					id={quick.id}
+					threadId={entry.threadId}
 					quick={quick.quick}
 					pick={pick}
 					onDone={(elsewhere) => onDone(entry, elsewhere)}
@@ -623,11 +633,13 @@ function EntryBody({
 
 function QuickBody({
 	id,
+	threadId,
 	quick,
 	pick,
 	onDone,
 }: {
 	id: string;
+	threadId: string;
 	quick: AttentionQuickAnswer;
 	pick: PickRef;
 	onDone: (elsewhere: boolean) => void;
@@ -646,6 +658,7 @@ function QuickBody({
 	});
 	return (
 		<QuickAnswerBody
+			threadId={threadId}
 			quick={quick}
 			state={state}
 			className="flex-1"

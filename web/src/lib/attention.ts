@@ -3,7 +3,7 @@
  * - 卡片的键：确认卡 / 守门人卡用 `confirmationId`，排队的守门人卡用 `reviewId`，其余待答请求用 `requestId`，worker 用线程 id。
  * - 「Bot 卡」= 除 worker 以外的等你项：worker 是工作线程，已经在收件箱「等你处理」节里，不重复列、不重复计数。
  * - 作答方式：帧原文是 confirm / select / 守门人卡时就地作答（复用输入坞卡片的 body），否则有一触作答用一触作答，
- *   再不然只给「去处理」深链（多问题 ask、表单、编辑器、没有原文的 ask、排队的守门人卡、电脑屏上的请求、worker）。
+ *   再不然只给「去处理」深链（同一对话里看上去一模一样的几件、多问题 ask、表单、编辑器、没有原文的 ask、排队的守门人卡、电脑屏上的请求、worker）。
  * - 「接下来」的时间：一小时内写相对时间（「42 分钟后」），再远写「明天 9:00」「周三 9:00」「12/9 9:00」。
  */
 import type { TFunction } from "i18next";
@@ -11,11 +11,15 @@ import type { Schemas, Thread } from "../api/client";
 import i18n from "../i18n";
 import type { ExtensionUiRequest, ExtensionUiRequestOf } from "../omp/types";
 import { assistantThreadPath, botComputerPath } from "./bots";
+import { parseConfirmCard } from "./confirm-card";
 import { isDesktopAsk, parseDesktopAsk } from "./desktop-ask";
 import { formatBytes, formatRelative } from "./format";
 import { type GateCard, parseGateCard } from "./gate-card";
 
-export type AttentionWaiting = Schemas["AttentionWaiting"];
+export type AttentionWaiting = Schemas["AttentionWaiting"] & {
+	/** 同一对话里还有一件看上去一模一样的：分不清批的是哪一件，只给「去处理」（见 `markUnclear`） */
+	unclear?: boolean;
+};
 export type AttentionUpcoming = Schemas["AttentionUpcoming"];
 export type AttentionQuickAnswer = Schemas["NotificationQuickAnswer"];
 
@@ -57,6 +61,38 @@ export function waitingHref(
 		: `/assistant/${encodeURIComponent(w.threadId)}`;
 }
 
+/** 主人在卡上看得到的内容，只取会显示的字段；请求编号、挂出与截止时间分不出批的是哪一件，不算。只有「去处理」的为 null。 */
+function visibleOf(w: AttentionWaiting): string | null {
+	const mode = waitingAnswerOf(w);
+	if (mode.kind === "link") return null;
+	const seen =
+		mode.kind === "quick"
+			? mode.quick
+			: mode.kind === "gate"
+				? { ...mode.card, reviewId: undefined, createdAt: undefined }
+				: mode.kind === "select"
+					? [mode.req.title, mode.req.options]
+					: { ...parseConfirmCard(mode.req), deadline: undefined };
+	// 确认卡带卡面时不显示正文（正文里写着截止时间）；没有卡面的显示正文
+	const message =
+		mode.kind === "confirm" && !parseConfirmCard(mode.req)
+			? mode.req.message
+			: undefined;
+	return JSON.stringify([w.threadId, w.title, seen, message]);
+}
+
+/** 标出同一对话里看上去一模一样的几件：不在列表里就地作答，要打开对话。 */
+export function markUnclear(
+	waiting: readonly AttentionWaiting[],
+): AttentionWaiting[] {
+	const seen = waiting.map(visibleOf);
+	return waiting.map((w, i) =>
+		seen[i] !== null && seen.some((o, j) => j !== i && o === seen[i])
+			? { ...w, unclear: true }
+			: w,
+	);
+}
+
 /** 卡片的作答方式（见文件头）。 */
 export type WaitingAnswer =
 	| { kind: "confirm"; req: ExtensionUiRequestOf<"confirm"> }
@@ -74,7 +110,7 @@ function requestOf(w: AttentionWaiting): ExtensionUiRequest | null {
 }
 
 export function waitingAnswerOf(w: AttentionWaiting): WaitingAnswer {
-	if (isDesktopAsk(w)) return { kind: "link" };
+	if (w.unclear || isDesktopAsk(w)) return { kind: "link" };
 	const req =
 		w.kind === "confirm" || w.kind === "gate" || w.kind === "ask"
 			? requestOf(w)

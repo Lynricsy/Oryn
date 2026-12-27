@@ -1,7 +1,8 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ExtensionUiRequest } from "../../omp/types";
 import { sendAskAnswer } from "../../state/ask-send";
+import { ARM_MS } from "./ApprovalFooter";
 import { UiRequestCard } from "./UiRequestCard";
 
 vi.mock("../../state/ask-send", async (importOriginal) => ({
@@ -43,16 +44,35 @@ function card(req: ExtensionUiRequest) {
 	return render(<UiRequestCard threadId="T-gate" req={req} queued={0} />);
 }
 
-function optionButtons(container: HTMLElement) {
-	return Array.from(
-		container.querySelectorAll<HTMLButtonElement>("[data-gate-option]"),
+const names = () =>
+	Array.from(
+		document.querySelectorAll("[data-approval-step] button"),
+		(b) => b.textContent,
 	);
-}
+const click = (name: string) =>
+	fireEvent.click(screen.getByRole("button", { name }));
+/** 过了防误触的那一小段时间 */
+let now = 0;
+const settle = () => {
+	now += ARM_MS + 1;
+};
 
 describe("UiRequestCard：守门人卡（M42）", () => {
-	beforeEach(() => vi.mocked(sendAskAnswer).mockClear());
+	beforeEach(() => {
+		vi.mocked(sendAskAnswer).mockClear();
+		now = 1000;
+		vi.spyOn(performance, "now").mockImplementation(() => now);
+	});
+	afterEach(() => vi.restoreAllMocks());
 
-	it("once_remember_deny：三个按钮按帧顺序，记住的说明与「只对这个定时生效」可见，作答回传原选项文字", () => {
+	const answered = (value: string) =>
+		expect(sendAskAnswer).toHaveBeenLastCalledWith("T-gate", {
+			type: "extension_ui_response",
+			id: "cfm_gate",
+			value,
+		});
+
+	it("批准并记住：先写明会记住什么、管多大范围，再确认一次才回传原选项文字；拒绝一次就行，不另给「忽略」", () => {
 		const { container } = card(
 			gateReq(["Approve once", REMEMBER, "Deny"], {
 				choices: "once_remember_deny",
@@ -60,70 +80,58 @@ describe("UiRequestCard：守门人卡（M42）", () => {
 				rememberSchedule: "sch_1",
 			}),
 		);
-		expect(container.querySelector("h3")?.textContent).toBe(
-			"守门人：这个动作要你批准",
-		);
 		expect(container.querySelector("[data-gate-what]")?.textContent).toBe(
 			"Email the report",
 		);
 		expect(screen.getByText("It goes to a new address.")).toBeVisible();
-		const buttons = optionButtons(container);
-		expect(buttons.map((b) => b.dataset.gateOption)).toEqual([
-			"approve",
-			"remember",
-			"deny",
-		]);
-		expect(buttons[0]).toHaveTextContent("批准一次");
-		expect(buttons[1]).toHaveTextContent("批准并记住");
-		expect(buttons[1]).toHaveTextContent(`「${REMEMBER}」`);
-		expect(buttons[1]).toHaveTextContent("只对这个定时生效");
-		expect(buttons[2]).toHaveTextContent("拒绝");
-		// 拒绝就是取消的效果，不另给「忽略」
-		expect(screen.queryByRole("button", { name: "忽略" })).toBeNull();
-
-		fireEvent.click(buttons[1] as HTMLButtonElement);
-		expect(sendAskAnswer).toHaveBeenLastCalledWith("T-gate", {
-			type: "extension_ui_response",
-			id: "cfm_gate",
-			value: REMEMBER,
-		});
-		fireEvent.click(buttons[2] as HTMLButtonElement);
-		expect(sendAskAnswer).toHaveBeenLastCalledWith("T-gate", {
-			type: "extension_ui_response",
-			id: "cfm_gate",
-			value: "Deny",
-		});
+		expect(names()).toEqual(["拒绝", "批准并记住", "批准"]);
+		settle();
+		click("批准并记住");
+		expect(sendAskAnswer).not.toHaveBeenCalled();
+		expect(screen.getByRole("dialog")).toHaveTextContent(`「${REMEMBER}」`);
+		expect(screen.getByRole("dialog")).toHaveTextContent("只对这个定时生效");
+		settle();
+		click("批准并记住");
+		answered(REMEMBER);
+		click("返回");
+		settle();
+		click("拒绝");
+		answered("Deny");
 	});
 
 	it("没绑定时「批准并记住」写明存进全局允许说明", () => {
-		const { container } = card(
+		card(
 			gateReq(["Approve once", REMEMBER, "Deny"], {
 				choices: "once_remember_deny",
 				remember: REMEMBER,
 			}),
 		);
-		const remember = container.querySelector('[data-gate-option="remember"]');
-		expect(remember).toHaveTextContent("存进你的全局允许说明");
-		expect(remember).not.toHaveTextContent("只对这个定时生效");
+		settle();
+		click("批准并记住");
+		expect(screen.getByRole("dialog")).toHaveTextContent(
+			"存进你的全局允许说明",
+		);
+		expect(screen.getByRole("dialog")).not.toHaveTextContent(
+			"只对这个定时生效",
+		);
 	});
 
-	it("once_deny（底线卡）：只有批准一次与拒绝，标明底线类别；批准回传 Approve once", () => {
-		const { container } = card(
+	it("底线卡是高风险：标明类别，点两次才批准，回传 Approve once", () => {
+		card(
 			gateReq(["Approve once", "Deny"], {
 				choices: "once_deny",
 				floor: "financial",
 				path: "floor",
 			}),
 		);
-		const buttons = optionButtons(container);
-		expect(buttons.map((b) => b.textContent)).toEqual(["批准一次", "拒绝"]);
 		expect(screen.getByText("底线：付款或签约")).toBeVisible();
-		fireEvent.click(buttons[0] as HTMLButtonElement);
-		expect(sendAskAnswer).toHaveBeenLastCalledWith("T-gate", {
-			type: "extension_ui_response",
-			id: "cfm_gate",
-			value: "Approve once",
-		});
+		expect(screen.getByText("高风险")).toBeVisible();
+		settle();
+		click("批准…");
+		expect(sendAskAnswer).not.toHaveBeenCalled();
+		settle();
+		click("确认批准");
+		answered("Approve once");
 	});
 
 	it("deny_only / 参数截断：只有拒绝，并说明看不全只能拒绝", () => {
@@ -134,9 +142,7 @@ describe("UiRequestCard：守门人卡（M42）", () => {
 				args: '{"to":["a@b.example"],"body":"aaaa',
 			}),
 		);
-		expect(optionButtons(container).map((b) => b.textContent)).toEqual([
-			"拒绝",
-		]);
+		expect(names()).toEqual(["拒绝"]);
 		expect(container.querySelector("[data-gate-truncated]")?.textContent).toBe(
 			"参数太长，卡上看不全，只能拒绝。",
 		);
@@ -144,21 +150,14 @@ describe("UiRequestCard：守门人卡（M42）", () => {
 		expect(container.querySelector("details pre")?.textContent).toBe(
 			'{"to":["a@b.example"],"body":"aaaa',
 		);
-		fireEvent.click(screen.getByRole("button", { name: /拒绝/ }));
-		expect(sendAskAnswer).toHaveBeenLastCalledWith("T-gate", {
-			type: "extension_ui_response",
-			id: "cfm_gate",
-			value: "Deny",
-		});
+		settle();
+		click("拒绝");
+		answered("Deny");
 	});
 
 	it("参数截断时即使帧里还有批准选项也不给批", () => {
-		const { container } = card(
-			gateReq(["Approve once", "Deny"], { argsTruncated: true }),
-		);
-		expect(optionButtons(container).map((b) => b.dataset.gateOption)).toEqual([
-			"deny",
-		]);
+		card(gateReq(["Approve once", "Deny"], { argsTruncated: true }));
+		expect(names()).toEqual(["拒绝"]);
 	});
 
 	it("警示标签：无法撤销、改登录或安全设置、共享到对话之外、超出限额（带限额类别）；醒目卡有标记", () => {

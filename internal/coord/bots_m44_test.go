@@ -16,6 +16,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/schedule"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
+	"github.com/Lynricsy/Oryn/internal/uiprompt"
 )
 
 // M44：每个 Bot 一条主线（状态分片、收件按 Bot、备忘与发言按 Bot）、按 Bot 的提示词与技能白名单、建与归档 Bot。
@@ -260,6 +261,20 @@ func TestCreateBotCardThenApprove(t *testing.T) {
 	main, err := e.st.Q.GetMainThreadByBot(e.ctx, nb.ID)
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), main.Main)
+}
+
+// 工作内容与 persona 各自放得下、合起来超过通知正文的上限：标明没写全，通知据此写「没显示全」；卡面上两项都是全文。
+func TestCreateBotSummaryCut(t *testing.T) {
+	e := newEnv(t, true)
+	conv := e.assistant()
+	r := e.call(conv, ToolCreateBot, `{"name":"R","duties":"`+strings.Repeat("字", 1200)+`","persona":"`+strings.Repeat("文", 1200)+`"}`, false)
+	require.False(t, r.IsError, r.Text)
+	var frames []json.RawMessage
+	require.Eventually(t, func() bool { frames = pending(t, e.th, conv.ID); return len(frames) == 1 }, 10*time.Second, 20*time.Millisecond)
+	c, ok := uiprompt.SingleChoice(frames[0], uiprompt.Labels{})
+	require.True(t, ok)
+	assert.True(t, c.Partial)
+	assert.NotContains(t, string(frames[0]), `"paramsTruncated"`)
 }
 
 // archive_bot 只能归档自己建的 Bot；归档使主线归档，取消归档恢复。

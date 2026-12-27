@@ -73,7 +73,13 @@ const LONG_ASK = { question: QUESTION, options: OPTIONS, multi: true };
 /** 每种卡：挂在哪条线程、请求（不写就用 mock 自带的）、底栏里要够得着的按钮。 */
 const CARDS: Record<
 	string,
-	{ thread?: string; req?: object; button: string; pick?: boolean }
+	{
+		thread?: string;
+		req?: object /** 先点它，按钮才出现 */;
+		first?: string;
+		button: string;
+		pick?: boolean;
+	}
 > = {
 	协调者的提问: {
 		thread: SPACE,
@@ -118,6 +124,15 @@ const CARDS: Record<
 		button: "完成",
 	},
 	守门人: { thread: id("b011"), button: "拒绝" },
+	工具审批: {
+		req: ui("select", {
+			title: `Allow tool: launch\n${LINES.join("\n")}`,
+			options: ["Approve", "Approve launch for this session", "Deny"],
+			approval: true,
+		}),
+		first: "看全文",
+		button: "允许",
+	},
 	换配置: { button: "批准" },
 };
 
@@ -150,14 +165,21 @@ const reachable = (button: Locator) =>
 		return shown(title) ? "" : "标题被盖住";
 	});
 
-for (const [name, { thread = WORK, req, button, pick }] of Object.entries(
-	CARDS,
-))
+for (const [
+	name,
+	{ thread = WORK, req, first, button, pick },
+] of Object.entries(CARDS))
 	test(`${name}：按钮一直看得见，内容自己滚`, async ({ page, isMobile }) => {
 		await seed(page, thread, ...(req ? [req] : []));
 		await page.goto(`/t/${thread}`);
 		const card = page.getByTestId("dock-tray").getByRole("dialog");
 		const go = card.getByRole("button", { name: button, exact: true });
+		if (first) {
+			const open = card.getByRole("button", { name: first, exact: true });
+			await expect(open).toBeAttached();
+			expect(await reachable(open), first).toBe("");
+			await open.click();
+		}
 		await expect(go).toBeAttached();
 		for (const height of isMobile ? [844] : [800, 500]) {
 			await page.setViewportSize({ width: isMobile ? 390 : 1280, height });
@@ -174,20 +196,23 @@ for (const [name, { thread = WORK, req, button, pick }] of Object.entries(
 		await go.click();
 	});
 
-test("守门人：窗口矮到放不下三个选项时，滚动能够到最后一个", async ({
+test("守门人：窗口只有 340 高，拒绝、看全文和批准不用滚就够得着", async ({
 	page,
 	isMobile,
 }) => {
-	test.skip(isMobile, "手机 WebKit 不支持模拟滚轮");
+	test.skip(isMobile, "视口由用例自己定");
 	await page.setViewportSize({ width: 1280, height: 340 });
 	await page.goto(`/t/${id("b011")}`);
 	const card = page.getByTestId("dock-tray").getByRole("dialog");
-	const deny = card.getByRole("button", { name: "拒绝", exact: true });
-	await expect(deny).toBeAttached();
-	expect(await reachable(deny)).toBe("按钮被裁掉或盖住");
-	await card.locator("[data-gate-options]").hover();
-	await page.mouse.wheel(0, 600);
-	await expect.poll(() => reachable(deny)).toBe("");
+	const check = (name: string) =>
+		expect
+			.poll(() => reachable(card.getByRole("button", { name, exact: true })))
+			.toBe("");
+	// 参数长，看过全文才出现「批准」
+	await check("看全文");
+	await card.getByRole("button", { name: "看全文" }).click();
+	await check("拒绝");
+	await check("批准…");
 });
 
 /** 滚轮一格格往下滚，直到这一处整个露出来、点得到；滚不到就一直是 false */
