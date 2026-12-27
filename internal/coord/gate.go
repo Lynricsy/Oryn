@@ -24,6 +24,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
 	"github.com/Lynricsy/Oryn/internal/transcript"
+	"github.com/Lynricsy/Oryn/internal/uiprompt"
 )
 
 // 守门人（M42 S3）：Bot 对外部世界的动作（MCP tools/call、对外类 oryn 操作）执行前由 GateReview 组装审查输入、
@@ -794,7 +795,7 @@ func (s *Service) gateCardOf(call GateCall, d gate.Decision, r gate.Request, gc 
 	if what == "" {
 		what = "Run " + call.Target
 	}
-	c.Title = "The bot wants to act outside Oryn: " + what + "\n" + d.Reason
+	c.Title = uiprompt.GateTitle + what + "\n" + d.Reason
 	return c
 }
 

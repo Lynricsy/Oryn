@@ -487,3 +487,26 @@ func TestWithdrawAfterRacingSend(t *testing.T) {
 	assert.Equal(t, "withdraw", p["kind"])
 	assert.Equal(t, n.ID, p["id"])
 }
+
+// 守门人卡的标题在推送、Telegram、ntfy 等处按渠道语言写，别的提问原样。
+func TestGateTitleLocale(t *testing.T) {
+	frame := json.RawMessage(`{"type":"extension_ui_request","id":"1","method":"select","title":"The bot wants to act outside Oryn: Email the report\nNew address.","options":["Approve once","Deny"],"oryn":{"action":"gate_review"}}`)
+	m := Message{Kind: KindInput, ThreadID: "T-1", Locale: "zh-CN", Request: frame, Body: "The bot wants to act outside Oryn: Email the report New address."}
+	if _, body, ok := pushActions(m); !ok || body != "想在 Oryn 外操作：Email the report\nNew address." {
+		t.Fatalf("推送正文 = %q, %v", body, ok)
+	}
+	if body := displayBody(m); body != "想在 Oryn 外操作：Email the report New address." {
+		t.Fatalf("渠道正文 = %q", body)
+	}
+	if text, _ := telegramText(m); !strings.Contains(text, "想在 Oryn 外操作：Email the report") || strings.Contains(text, "The bot wants") {
+		t.Fatalf("Telegram = %q", text)
+	}
+	m.Locale = "en"
+	if body := displayBody(m); body != "Wants to act outside Oryn: Email the report New address." {
+		t.Fatalf("英文正文 = %q", body)
+	}
+	m.Body = "选哪个？"
+	if body := displayBody(m); body != "选哪个？" {
+		t.Fatalf("普通提问 = %q", body)
+	}
+}

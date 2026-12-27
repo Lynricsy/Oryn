@@ -70,13 +70,14 @@ func quickChoice(frame json.RawMessage) (uiprompt.Choice, bool) {
 // approvalText 是按钮旁的审批正文，不超过 limit 个字符：高风险写在最前；放不下的截断，没显示全的在末尾写明。
 func approvalText(locale string, c uiprompt.Choice, limit int) string {
 	var head, tail string
+	body := gateText(locale, c.Text)
 	if c.High {
 		head = text(locale, "highRisk") + "\n"
 	}
-	if c.Partial || utf8Len(head+c.Text) > limit {
+	if c.Partial || utf8Len(head+body) > limit {
 		tail = "\n" + text(locale, "partial")
 	}
-	return head + truncate(c.Text, max(limit-utf8Len(head+tail), 1)) + tail
+	return head + truncate(body, max(limit-utf8Len(head+tail), 1)) + tail
 }
 
 // pushActions 返回推送应带的按钮与随按钮一起显示的问题。只有未解决、属于线程、可一触作答时才给按钮。提问超过推送

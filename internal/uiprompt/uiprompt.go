@@ -736,6 +736,9 @@ type orynCard struct {
 	} `json:"card"`
 }
 
+// GateTitle 是守门人卡标题的开头，后面接要做的事；渠道通知认出它后按语言改写。
+const GateTitle = "The bot wants to act outside Oryn: "
+
 func (o orynCard) gate() bool { return o.Action == "gate_review" }
 
 func (o orynCard) high() bool {

@@ -1,5 +1,11 @@
 package notify
 
+import (
+	"strings"
+
+	"github.com/Lynricsy/Oryn/internal/uiprompt"
+)
+
 // 渠道消息的固定文案（M5 计划 3.2）：键 → 语言 → 文本。Web Push 与应用内通知的固定文案由前端按界面语言渲染。
 var texts = map[string]map[string]string{
 	"untitled":          {"zh-CN": "未命名线程", "en": "Untitled thread"},
@@ -13,6 +19,7 @@ var texts = map[string]map[string]string{
 	"answerHint":        {"zh-CN": "点按钮，或回复选项编号 / 文字作答。", "en": "Tap a button, or reply with an option number or text."},
 	"needWeb":           {"zh-CN": "这个请求需要在 Oryn 网页里作答。", "en": "Answer this request in the Oryn web app."},
 	"needDesktop":       {"zh-CN": "请在电脑上打开线程，完成桌面操作。", "en": "Open the thread on your computer to complete the desktop action."},
+	"gateAsk":           {"zh-CN": "想在 Oryn 外操作：", "en": "Wants to act outside Oryn: "},
 	"highRisk":          {"zh-CN": "⚠️ 高风险", "en": "⚠️ High risk"},
 	"needPick":          {"zh-CN": "同时有几件写得一样，打开对话看清是哪一件再批。", "en": "Several requests look the same. Open the thread to see which one this is."},
 	"partial":           {"zh-CN": "内容没显示全，打开对话看全文。", "en": "Not shown in full. Open the thread to read it all."},
@@ -39,3 +46,11 @@ func text(locale, key string) string {
 }
 
 const defaultLocale = "zh-CN"
+
+// gateText 把守门人卡的英文标题开头换成 locale 的说法；别的文字原样返回。
+func gateText(locale, s string) string {
+	if what, ok := strings.CutPrefix(s, uiprompt.GateTitle); ok {
+		return text(locale, "gateAsk") + what
+	}
+	return s
+}
