@@ -50,6 +50,7 @@ import { MockBotImport } from "./bot-import";
 import { MockBotMemory } from "./bot-memory";
 import { MockBots, type ReachGlobals } from "./bots";
 import { MockBoxes } from "./boxes";
+import { MockCharacters } from "./characters";
 import { MockChatSecrets } from "./chat-secrets";
 import { MockComposer } from "./composer";
 import { MockConfigCopies } from "./config-copies";
@@ -1210,7 +1211,9 @@ export class MockServer {
 			save: (threadId, name, size) =>
 				this.library.putDemo(threadId, name, size),
 		},
-	});
+	}); /** 角色库：自己做的会动的角色。 */
+	readonly characters = new MockCharacters(this.bots);
+
 	/** Bot 模板与导入导出（M47）：Bot 的增改经 `MockBots`，例程经定时的 `POST schedules`。 */
 	readonly botImport = new MockBotImport({
 		activeBots: () => this.bots.activeBots(),
@@ -2568,6 +2571,8 @@ export class MockServer {
 		if (botMemoryRes) return botMemoryRes;
 		const botsRes = await this.bots.handle(req, p, m);
 		if (botsRes) return botsRes;
+		const charactersRes = this.characters.handle(p, m, url.searchParams);
+		if (charactersRes) return charactersRes;
 		const composerRes = await this.composer.handle(req, p, m);
 		if (composerRes) return composerRes;
 		const roomsRes = await this.rooms.handle(req, p, m);

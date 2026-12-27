@@ -5,7 +5,17 @@
 		"owl": "猫头鹰",
 		"snowowl": "雪鸮",
 		"cat": "橘猫",
-		"blackcat": "黑猫"
+		"blackcat": "黑猫",
+		"versions": "以前的样子",
+		"version": "第 {{n}} 版",
+		"delete": "删除",
+		"deleted": "已删除「{{name}}」",
+		"undo": "撤销",
+		"recentlyDeleted": "最近删除",
+		"restore": "恢复",
+		"changeFailed": "没有改成，请再试一次",
+		"daysLeft_one": "剩 {{count}} 天",
+		"daysLeft_other": "剩 {{count}} 天"
 	},
 	"glyphPicker": {
 		"icons": "图标",

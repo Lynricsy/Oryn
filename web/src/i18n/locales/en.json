@@ -5,7 +5,17 @@
 		"owl": "Owl",
 		"snowowl": "Snowy owl",
 		"cat": "Orange cat",
-		"blackcat": "Black cat"
+		"blackcat": "Black cat",
+		"versions": "Earlier looks",
+		"version": "Version {{n}}",
+		"delete": "Delete",
+		"deleted": "Deleted “{{name}}”",
+		"undo": "Undo",
+		"recentlyDeleted": "Recently deleted",
+		"restore": "Restore",
+		"changeFailed": "That didn’t go through. Try again.",
+		"daysLeft_one": "{{count}} day left",
+		"daysLeft_other": "{{count}} days left"
 	},
 	"glyphPicker": {
 		"icons": "Icons",
