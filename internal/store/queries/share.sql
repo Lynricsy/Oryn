@@ -109,6 +109,13 @@ WHERE thread_id = @thread_id AND seq <= @until_seq AND instr(file, '/') = 0
   AND (type = 'model_change' OR instr(payload, CAST('oryn-model-source' AS BLOB)) > 0)
 ORDER BY seq;
 
+-- Main-session messages up to until_seq that send a check's findings back (payload included; caller parses).
+-- name: ListCheckBackEntries :many
+SELECT seq, payload FROM entries
+WHERE thread_id = @thread_id AND seq <= @until_seq AND instr(file, '/') = 0
+  AND type = 'message' AND instr(payload, CAST('[Oryn check ' AS BLOB)) > 0
+ORDER BY seq;
+
 -- Main-session message entries up to until_seq that may contain a `task` tool call (payload included; caller parses).
 -- name: ListTaskCallEntries :many
 SELECT seq, type, payload FROM entries

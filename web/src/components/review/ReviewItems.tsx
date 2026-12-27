@@ -39,12 +39,15 @@ export function ReviewItems({
 	items,
 	fates,
 	narrow = false,
+	still = false,
 }: {
 	threadId: string;
 	items: readonly ReviewItem[];
 	fates: readonly Fate[];
 	/** 右栏里：位置另起一行 */
 	narrow?: boolean;
+	/** 分享页：点不开文件 */
+	still?: boolean;
 }): ReactNode {
 	const { t } = useTranslation();
 	const phone = useBreakpoint() === "compact";
@@ -64,7 +67,7 @@ export function ReviewItems({
 					<li key={k}>
 						<button
 							type="button"
-							disabled={!loc}
+							disabled={!loc || still}
 							onClick={open}
 							title={loc}
 							className="flex w-full items-start gap-2.5 px-3.5 py-2 text-left transition-colors hover:bg-hover disabled:hover:bg-transparent"

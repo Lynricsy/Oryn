@@ -818,34 +818,6 @@ func (s *Service) unsent(threadID, key string) {
 	}()
 }
 
-// backMessage 写出退回去的话。
-func backMessage(checkID string, round int, v apigen.ThreadCheckVerdict, say string) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "%s%s · round %d · automatic]\nAnother model checked your work and found something to change. Fix each point below and nothing else, then say briefly what you did about each. If you are sure one of them is wrong, leave the code alone and say why.\n", CheckMessagePrefix, checkID, round)
-	writeItems(&b, v.Items)
-	if say != "" {
-		b.WriteString(ownerAdds + say + "\n")
-	}
-	return b.String()
-}
-
-func writeItems(b *strings.Builder, items []apigen.ThreadCheckItem) {
-	for i, it := range items {
-		fmt.Fprintf(b, "\n%d. %s", i+1, it.Title)
-		if it.Path != nil {
-			fmt.Fprintf(b, " (%s", *it.Path)
-			if it.Line != nil {
-				fmt.Fprintf(b, ":%d", *it.Line)
-			}
-			b.WriteByte(')')
-		}
-		if it.Detail != "" {
-			b.WriteString("\n   " + strings.ReplaceAll(it.Detail, "\n", "\n   "))
-		}
-		b.WriteByte('\n')
-	}
-}
-
 // ---- 对话里发生了什么 ----
 
 // progress 是进入这一步之后对话里多了什么。

@@ -14123,6 +14123,7 @@
 		"checkNth": "查第 {{n}} 遍",
 		"working": "在做",
 		"yourCall": "等你定",
+		"someone": "另一个 agent",
 		"checked": "查过了",
 		"sentBack_one": "退回 {{count}} 次",
 		"sentBack_other": "退回 {{count}} 次",

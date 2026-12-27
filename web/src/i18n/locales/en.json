@@ -14123,6 +14123,7 @@
 		"checkNth": "Check {{n}}",
 		"working": "Working",
 		"yourCall": "Your call",
+		"someone": "Another agent",
 		"checked": "Checked",
 		"sentBack_one": "Sent back once",
 		"sentBack_other": "Sent back {{count}} times",
