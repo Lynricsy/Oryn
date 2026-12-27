@@ -281,3 +281,21 @@ export function windowTitle(w: QuotaWindow, lang: string): string {
 		.filter(Boolean)
 		.join(" ");
 }
+
+/**
+ * 输入框底部与点开的面板里的名字。对方起的「Tokens」「Credits」说的是单位，看不出是哪一轮，知道时长就写时长；
+ * 两个窗口一样长时才用对方的名字。`full` 是读屏和面板用的，两样都写。
+ */
+export function barTitle(
+	w: QuotaWindow,
+	siblings: readonly QuotaWindow[],
+	lang: string,
+	full = false,
+): string {
+	const alone =
+		siblings.filter((x) => x.ms === w.ms && x.scope === w.scope).length < 2;
+	if (!w.named || !w.ms || !(alone || full)) return windowTitle(w, lang);
+	return [w.scope, spanText(w.ms, lang), full && w.label]
+		.filter(Boolean)
+		.join(" ");
+}

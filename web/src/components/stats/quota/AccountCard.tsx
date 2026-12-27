@@ -67,7 +67,7 @@ export function AccountCard({
 			data-account={a.key}
 			className={`flex min-w-0 flex-col ${className}`}
 		>
-			<div className="mb-2 flex min-w-0 items-center gap-2 text-sm">
+			<div className="mb-2 flex min-w-0 items-center gap-x-2 gap-y-0.5 text-sm @max-sm:flex-wrap">
 				<QuotaLogo logo={a.logo} size={16} />
 				{/* 对方自己起的名字可能很长 */}
 				<h2
@@ -86,7 +86,9 @@ export function AccountCard({
 					</span>
 				)}
 				{twin && a.who && (
-					<span className="min-w-0 truncate text-faint text-xs">{a.who}</span>
+					<span className="min-w-0 truncate text-faint text-xs @max-sm:order-last @max-sm:basis-full @max-sm:pl-6">
+						{a.who}
+					</span>
 				)}
 				<span className="ml-auto shrink-0 text-faint text-xs">
 					{a.at !== undefined &&

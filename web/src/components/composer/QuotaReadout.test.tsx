@@ -117,7 +117,7 @@ it("自动对不上的额度不显示，主人选过才显示", async () => {
 	if (relay) relay.bindings = { ":Budget": ["brand:deepseek"] };
 	await client.invalidateQueries({ queryKey: ["relay-quotas"] });
 	expect(await screen.findByTestId("quota-readout")).toHaveTextContent(
-		"Tokens20%",
+		"30天20%",
 	);
 });
 

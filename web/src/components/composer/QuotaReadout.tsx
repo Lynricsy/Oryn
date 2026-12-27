@@ -18,11 +18,11 @@ import {
 	statusText,
 } from "../stats/quota/AccountCard";
 import {
+	barTitle,
 	covers,
 	LEVEL_BAR,
 	type Level,
 	levelOf,
-	windowTitle,
 } from "../stats/quota/quota";
 import { leadWindow, type Readout, readoutOf } from "../stats/quota/readout";
 import { bindingCovers, bindingOf, providerModels } from "../stats/quota/relay";
@@ -176,7 +176,7 @@ function readoutLabel(
 			...(r.level === "out" ? [t("quotaBar.allOut")] : []),
 		];
 	const { window: w } = r;
-	const name = windowTitle(w, lang);
+	const name = barTitle(w, r.account.windows, lang, true);
 	if (w.outlook.kind === "reset") return [t("quotaBar.said.reset", { name })];
 	const head =
 		w.used === undefined
@@ -219,7 +219,8 @@ function Face({ r, short }: { r: Readout; short: boolean }): ReactNode {
 				{t("quotaBar.name")} {t("quotaBar.reset")}
 			</Swap>
 		);
-	const full = windowTitle(w, i18n.language) || t("quotaBar.name");
+	const full =
+		barTitle(w, r.account.windows, i18n.language) || t("quotaBar.name");
 	const long = clip(full, short ? SHORT : LONG);
 	const tight = clip(full, SHORT);
 	const used = level === "out" ? 1 : w.used;
@@ -323,7 +324,7 @@ function Panel({
 	const { t } = useTranslation();
 	const many = accounts.length > 1;
 	return (
-		<div className="text-xs">
+		<div className="stats-viz text-xs">
 			{r.kind === "accounts" && (
 				<p className="mb-2.5 font-medium text-fg">{t("quotaBar.unknown")}</p>
 			)}
@@ -408,9 +409,10 @@ function Windows({
 }): ReactNode {
 	const { t, i18n } = useTranslation();
 	const lang = i18n.language;
+	const title = (w: QuotaRow) => barTitle(w, a.windows, lang, true);
 	const bar = (w: QuotaRow, thick: string) => (
 		<span
-			className={`${thick} overflow-hidden rounded-full bg-[var(--stats-track,var(--line-strong))]`}
+			className={`${thick} overflow-hidden rounded-full bg-[var(--stats-track)]`}
 		>
 			<i
 				className="block h-full rounded-full"
@@ -437,9 +439,7 @@ function Windows({
 								? amountText(lead, "used") || "–"
 								: t("quotaBar.used", { v: value(lead) })}
 						</span>
-						<span className="min-w-0 truncate text-muted">
-							{windowTitle(lead, lang)}
-						</span>
+						<span className="min-w-0 truncate text-muted">{title(lead)}</span>
 						<span
 							className={`ml-auto shrink-0 text-2xs ${INK[levelOf(lead)] || "text-faint"}`}
 						>
@@ -459,8 +459,8 @@ function Windows({
 							key={w.key}
 							className={`contents ${covers(w.scope, model) ? "text-muted" : "text-ghost"}`}
 						>
-							<span className="truncate" title={windowTitle(w, lang)}>
-								{windowTitle(w, lang)}
+							<span className="truncate" title={title(w)}>
+								{title(w)}
 							</span>
 							{bar(w, "h-1")}
 							<span className="text-right">{value(w)}</span>

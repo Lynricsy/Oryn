@@ -70,6 +70,30 @@ function quota(provider: string, host: string, reading: Reading): Quota {
 const MODELS: Record<string, string[]> = {
 	"codex-pool": ["gpt-6.3-astra", "gpt-6.1-sol"],
 	"gemini-home": ["gemini-3.5-pro", "gemini-3.5-flash"],
+	// 厂家多、还有看不出厂家的：选模型要进第二页
+	hub: [
+		"claude-opus-5-5",
+		"claude-sonnet-5",
+		"claude-haiku-5",
+		"gpt-6.3-astra",
+		"gpt-6.1-sol",
+		"gemini-3.5-pro",
+		"gemini-3.5-flash",
+		"qwen4-max",
+		"qwen4-coder",
+		"glm-5",
+		"deepseek-flash",
+		"kimi-k3-thinking",
+		"mistral-large-4",
+		"grok-5",
+		"auto",
+		"auto-cheap",
+		"code-large",
+		"fast-zh",
+		"house-long",
+		"smart",
+		"vision-hd",
+	],
 	relay: [
 		"claude-opus-5-5",
 		"claude-sonnet-5",
@@ -113,6 +137,23 @@ export class MockRelayQuotas {
 			url: "https://quota.home.lan/v1/quotas",
 			hasToken: true,
 		},
+		quota(
+			"hub",
+			"hub.example.net",
+			read("contract", [
+				account(undefined, "Team pool", undefined, [
+					{
+						label: "Credits",
+						windowMs: 720 * HOUR,
+						usedFraction: 0.31,
+						used: 6200,
+						limit: 20_000,
+						unit: "credits",
+						resetsAt: Date.now() + 260 * HOUR,
+					},
+				]),
+			]),
+		),
 		quota("openrouter", "openrouter.ai", NONE),
 		quota(
 			"relay",

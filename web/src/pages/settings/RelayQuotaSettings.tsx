@@ -99,7 +99,7 @@ export default function RelayQuotaSettings(): ReactNode {
 					<p className="flex gap-2 text-muted text-sm">
 						{t("relayQuota.empty")}
 						<Link
-							to="/settings/agent-models"
+							to="/settings/agent-config"
 							className="font-medium text-accent hover:underline"
 						>
 							{t("relayQuota.emptyLink")}
@@ -490,7 +490,7 @@ function Result({ children }: { children: ReactNode }): ReactNode {
 	return (
 		<div
 			role="status"
-			className="flex flex-col gap-2 rounded-md bg-inset px-3.5 py-3"
+			className="flex flex-col items-start gap-2 rounded-md bg-inset px-3.5 py-3"
 		>
 			{children}
 		</div>
@@ -548,7 +548,7 @@ function Reading({
 				</Result>
 			)}
 			{views.length > 0 ? (
-				<div className="flex flex-col divide-y divide-border rounded-md bg-[var(--stats-card,var(--inset))] px-3.5">
+				<div className="stats-viz flex flex-col divide-y divide-border rounded-md bg-[var(--stats-card)] px-3.5">
 					{views.map((a, i) => {
 						const raw = reading.accounts[i];
 						return (
@@ -747,7 +747,7 @@ function BindRow({
 				<fieldset
 					// 在弹窗最下面展开时，选项不能藏在按钮后面
 					ref={revealed}
-					className="m-0 mt-1.5 flex min-w-0 flex-wrap gap-1.5 border-0 p-0"
+					className="m-0 mt-1.5 flex min-w-0 scroll-mb-3 flex-wrap gap-1.5 border-0 p-0"
 				>
 					<legend className="sr-only">{t("relayQuota.bind.label")}</legend>
 					{canAuto && (
@@ -813,7 +813,7 @@ function Chip({
 			type="button"
 			aria-pressed={on}
 			onClick={onClick}
-			className={`tap inline-flex h-7 max-w-full items-center gap-1.5 rounded-full px-2.5 ring-1 ring-inset transition-colors duration-150 ${on ? "bg-active font-medium text-fg ring-border-strong" : "text-muted ring-border hover:bg-hover hover:text-fg"}`}
+			className={`tap inline-flex h-7 max-w-full items-center gap-1.5 rounded-full px-2.5 ring-1 ring-inset transition-colors duration-150 ${on ? "bg-active font-medium text-fg ring-[var(--control-line)]" : "bg-panel text-muted ring-border hover:bg-hover hover:text-fg"}`}
 		>
 			{children}
 		</button>
