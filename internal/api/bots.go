@@ -210,6 +210,7 @@ func (s *Server) botByID(w http.ResponseWriter, r *http.Request, id string) (*bo
 
 // botJSON 转成 API 形状；首轮还没结束的 Bot 经导入台账带上模板的上手说明（M49；读失败只记日志、不带）。
 func (s *Server) botJSON(ctx context.Context, b db.Bot) apigen.Bot {
+	b = bots.WithDefaultAvatar(b)
 	out := apigen.Bot{
 		ID: b.ID, ShortID: bots.ShortID(b), IsPrimary: bots.IsPrimary(b), CreatedBy: b.CreatedBy,
 		ComputerBinding: b.ComputerBinding, Name: nonEmpty(b.Name), Title: nonEmpty(b.Title),

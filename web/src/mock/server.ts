@@ -21,7 +21,7 @@
 import type { Entry, Orb, Project, Schemas, Thread } from "../api/client";
 import { runeCount } from "../lib/artifacts/editable";
 import { AGENT_DEFAULT_GLYPHS } from "../lib/avatar-defaults";
-import { PRIMARY_BOT_ID } from "../lib/bots";
+import { PRIMARY_BOT_ID, PRIMARY_CHARACTER } from "../lib/bots";
 import {
 	DESKTOP_ASK_DONE,
 	DESKTOP_ASK_SKIP,
@@ -1145,7 +1145,7 @@ export class MockServer {
 		addThread: (t) => this.addThread(t),
 		upsertThread: (t) => this.upsertThread(t),
 		broadcast: (msg) => this.broadcast(msg),
-		primaryIdentity: () => this.assistantIdentity,
+		primaryIdentity: () => this.shownAssistant(),
 		setPrimaryIdentity: (v) => {
 			this.assistantIdentity = v;
 		},
@@ -1366,6 +1366,13 @@ export class MockServer {
 	agentIdentity: Schemas["AgentIdentity"] = {};
 	/** 全局助手（主 Bot）身份（原始值；缺省时客户端显示「全局助手」与 sparkle，不跟随 agent）；另有头衔、工作内容与 persona。 */
 	assistantIdentity: Schemas["AssistantIdentity"] = {};
+	/** 读出来的主 Bot 身份：没设过头像时补上缺省角色（同 orynd）。 */
+	private shownAssistant(): Schemas["AssistantIdentity"] {
+		const v = this.assistantIdentity;
+		return v.avatarIcon || v.avatarImage || v.avatarCharacter
+			? v
+			: { ...v, avatarCharacter: PRIMARY_CHARACTER };
+	}
 	/** 用户头像（内存态）；默认给一个 emoji，截图里能看到效果。 */
 	userIdentity: Schemas["AvatarIdentity"] = { avatarIcon: "🦊" };
 	/** 模型目录的读取时间；`?refresh=true` 时更新。 */
@@ -2946,7 +2953,7 @@ export class MockServer {
 						botId: "bot_primary",
 					});
 			}
-			return json(this[key]);
+			return json(assistant ? this.shownAssistant() : this[key]);
 		}
 		if (p === "models/catalog") {
 			if (url.searchParams.get("refresh") === "true")

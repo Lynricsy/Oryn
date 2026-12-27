@@ -1485,7 +1485,7 @@ Core 会把超过 `tools.artifactSpillThreshold`（缺省 50 KiB）的工具结�
 
 ## M9.6：身份与角色头像
 
-三类 agent 侧身份：**全局 agent 身份**（界面上叫「默认 Agent 身份」；名字 + 头像，普通对话回合头的缺省身份）、**全局助手身份**（名字、头像各自可单独设置；留空时显示「全局助手」与 sparkle 标记，M13 起不再跟随 agent 身份）、**role 头像**（为 omp 的 role 在 Oryn 侧设头像，不写进 omp 配置文本；内置 role 没设头像时有前端常量的默认 Nerd 字形）。用户头像不变。回合头显示 role 的唯一依据是会话里的**模型选择来源记录**（Oryn Core `oryn-v18.19.0-4` 起写入）；不做任何「模型 → role」的反推。公开分享页展示 agent 身份与这段对话里用到的 role 的身份（快照固化、实时跟随）。不新增 WS 消息。
+三类 agent 侧身份：**全局 agent 身份**（界面上叫「默认 Agent 身份」；名字 + 头像，普通对话回合头的缺省身份）、**全局助手身份**（名字、头像各自可单独设置；名字留空时显示「全局助手」，没设过头像时是白狐；M13 起不再跟随 agent 身份）、**role 头像**（为 omp 的 role 在 Oryn 侧设头像，不写进 omp 配置文本；内置 role 没设头像时有前端常量的默认 Nerd 字形）。用户头像不变。回合头显示 role 的唯一依据是会话里的**模型选择来源记录**（Oryn Core `oryn-v18.19.0-4` 起写入）；不做任何「模型 → role」的反推。公开分享页展示 agent 身份与这段对话里用到的 role 的身份（快照固化、实时跟随）。不新增 WS 消息。
 
 ### 模型
 
@@ -1504,13 +1504,13 @@ tag `settings` 的四个接口鉴权与 CSRF 同 `agent-identity`；身份接口
 |---|---|---|---|
 |`GET /api/v1/settings/agent-identity`|`getAgentIdentity`（改）|—|`AgentIdentity`（无所有者 → `{}`）|
 |`PUT /api/v1/settings/agent-identity`|`putAgentIdentity`（改）|`AgentIdentity`|`AgentIdentity`；整体替换，省略的字段即清除|
-|`GET /api/v1/settings/assistant-identity`|`getAssistantIdentity`|—|`AgentIdentity`，**原始值**：名字、头像各自省略 = 未设置，显示处给「全局助手」与 sparkle|
+|`GET /api/v1/settings/assistant-identity`|`getAssistantIdentity`|—|`AssistantIdentity`：名字省略 = 未设置，显示处给「全局助手」；没设过头像时补上缺省的角色 `fox` 与它的静态小头像（不写库，`GET bots/bot_primary` 同）|
 |`PUT /api/v1/settings/assistant-identity`|`putAssistantIdentity`|`AgentIdentity`|同 agent：整体替换|
 |`GET /api/v1/settings/role-identities`|`listRoleIdentities`|—|`RoleIdentityList`（不唤醒任何 orb）|
 |`PUT /api/v1/settings/role-identities`|`putRoleIdentity`|`RoleIdentityInput`|`RoleIdentity`；两个头像字段都省略 = 清除该 role 的头像|
 |`GET /api/v1/public/shares/{slug}/identity`|`getPublicShareIdentity`（`security: [{}]`）|—|`PublicShareIdentity`（默认 Agent、用户头像 `user`、用到的 role、用到的子 agent 与顾问 `advisor`）；头同 `getPublicShare`（`X-Robots-Tag: noindex, nofollow`、`Cache-Control: no-store`）。快照的身份行带 `rev`（当前 1），更早的行读出时按当前设置补上用户头像与顾问头像|
 
-客户端：助手的**生效身份**只取助手自己的名字与头像，不回落到 agent 身份（M13 R3）；名字留空显示「全局助手」，头像留空显示 sparkle 标记。
+客户端：助手的**生效身份**只取助手自己的名字与头像，不回落到 agent 身份（M13 R3）；名字留空显示「全局助手」，没设过头像时接口给的是白狐（`fox`）；专职 Bot 没设过时是 sparkle 标记。
 
 ### 错误码
 
@@ -1592,7 +1592,7 @@ tag `settings` 的四个接口鉴权与 CSRF 同 `agent-identity`；身份接口
 
 **显示**：
 
-- **助手对话**（`kind = assistant`，M13 R4）：不做 role 判定，每个回合头都是全局助手的生效身份（留空为「全局助手」+ sparkle），切到哪个 role 都不变。
+- **助手对话**（`kind = assistant`，M13 R4）：不做 role 判定，每个回合头都是全局助手的生效身份（留空为「全局助手」+ 白狐），切到哪个 role 都不变。
 - 得到 role → 回合头 = role 头像（没设头像的内置 role 用默认字形）+ role 名 + 模型 logo + 模型短名。role 名：`name`（`modelTags.<role>.name`）有就用；否则内置 role 用本地化名（`roles.names.<id>`），自定义 role 用 id。
 - 无 role → 回落为全局 agent 身份（工作线程、Space 聊天）；设了名字显示「头像 + 名字 + 模型 logo + 短名」，没设名字「头像 + 模型 logo + 短名」。
 - 分享页：同一套规则；role 的身份与回落身份来自匿名身份接口（只含设了头像的 role，键是不透明键，所以分享页上没有内置 role 的默认字形），接口里没有的一律默认品牌标。

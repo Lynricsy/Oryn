@@ -546,10 +546,10 @@ describe("全局助手", () => {
 	});
 });
 
-describe("默认 Agent 身份", () => {
-	it("标题是「默认 Agent 身份」；不写角色头像", () => {
+describe("默认名字和头像", () => {
+	it("标题是「默认名字和头像」；不写角色头像", () => {
 		mount();
-		expect(screen.getByText("默认 Agent 身份")).toBeInTheDocument();
+		expect(screen.getByText("默认名字和头像")).toBeInTheDocument();
 		expect(writes.some((w) => w.path.includes("role-identities"))).toBe(false);
 	});
 });
@@ -559,7 +559,7 @@ describe("新对话默认对象", () => {
 		mount();
 		const scope = card("new-thread");
 		const role = within(scope).getByRole("radio", {
-			name: /Agent（default role）/,
+			name: "新线程",
 		});
 		const helper = within(scope).getByRole("radio", { name: /全局助手/ });
 		await waitFor(() => expect(role).toBeChecked());

@@ -93,6 +93,24 @@ function mount(
 const DOCKED = ["confirm", "gate", "ask"];
 
 describe("BotRail", () => {
+	it("台面：没设过头像的全局助手是会动的白狐；自己设过的用自己的", async () => {
+		const view = mount("bot_primary", M9_IDS.main);
+		const stage = await screen.findByTestId("character-stage");
+		expect(stage).toBeInTheDocument();
+		view.unmount();
+
+		await server.handleFetch(
+			new Request("http://localhost/api/v1/settings/assistant-identity", {
+				method: "PUT",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ avatarIcon: "🦉" }),
+			}),
+		);
+		mount("bot_primary", M9_IDS.main);
+		expect((await screen.findAllByText("🦉")).length).toBeGreaterThan(0);
+		expect(screen.queryByTestId("character-stage")).toBeNull();
+	});
+
 	it("状态写等你的总件数；并排时输入框上的卡不重复列，窄屏全列", async () => {
 		const { waiting } = server.attention.snapshot("bot_primary");
 		const docked = waiting.filter(

@@ -21,3 +21,13 @@
 	stroke-linejoin: round;
 	opacity: var(--ch-edge-o);
 }
+/* 图片没有线可描粗，用四个不模糊的投影拼一圈，粗细和颜色同上。 */
+.ch-edge-img {
+	--e: color-mix(
+		in srgb,
+		var(--ch-edge) calc(var(--ch-edge-o) * 100%),
+		transparent
+	);
+	filter: drop-shadow(0.5px 0 0 var(--e)) drop-shadow(-0.5px 0 0 var(--e))
+		drop-shadow(0 0.5px 0 var(--e)) drop-shadow(0 -0.5px 0 var(--e));
+}
