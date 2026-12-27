@@ -482,6 +482,10 @@ function DesktopView({
 	const inThread = rail.onBig !== undefined && !rail.computer;
 	/** 电脑上线程里放大：控件浮在画面上 */
 	const over = inThread && rail.fill && !immersive;
+	// 第一次挂上时不动，之后放大、收回才有过渡
+	const first = useRef(over);
+	const [moved, setMoved] = useState(false);
+	if (!moved && first.current !== over) setMoved(true);
 	useLayoutEffect(() => {
 		if (!(immersive || over) || !onImmersive) return;
 		onImmersive(true);
@@ -646,7 +650,8 @@ function DesktopView({
 		};
 	}, [want, gaveUp, orb.id, screen, frameKey, nonce]);
 
-	useEffect(() => {
+	// 赶在触控层开始操作之前放开：它一上来就要把远端指针移过来
+	useLayoutEffect(() => {
 		sessionRef.current?.setViewOnly(!control);
 	}, [control]);
 	useEffect(() => {
@@ -1573,9 +1578,10 @@ function DesktopView({
 		return (
 			<div
 				ref={rootRef}
-				className={`flex flex-col ${over || fs ? "desk-dark relative h-full min-h-0" : "h-full min-h-0 overflow-y-auto bg-panel"}`}
+				className={`desk flex flex-col ${over || fs ? "desk-dark relative h-full min-h-0" : "h-full min-h-0 overflow-y-auto bg-panel"}`}
 				data-testid="desktop-panel"
 				data-layout={over || fs ? "over" : "rail"}
+				data-moved={moved ? (over ? "big" : "small") : undefined}
 				data-fullscreen={fs || undefined}
 				data-bars={(over || fs) && bars.away ? "away" : undefined}
 				onPointerMoveCapture={over || fs ? bars.onMove : undefined}
@@ -1672,9 +1678,10 @@ function DesktopView({
 							<div
 								role="toolbar"
 								aria-label={t("deskPanel.toolbar")}
-								className="flex shrink-0 items-center gap-1 py-2 pr-2 pl-4"
+								className="flex shrink-0 flex-wrap items-center gap-1 py-2 pr-2 pl-4"
 							>
-								{!asking && whoLine}
+								{/* 大字号、窄栏时换行，不把谁在操作挤没 */}
+								{!asking && <span className="mr-2 shrink-0">{whoLine}</span>}
 								<span className="flex-1" />
 								{!coarse && profileMenu}
 								{!asking && actButton}
@@ -1687,7 +1694,7 @@ function DesktopView({
 										className="shrink-0 pointer-coarse:h-10"
 										onClick={() => rail.onBig?.(true)}
 									>
-										{t("deskPanel.zoom")}
+										{t("assistantComputer.enlarge")}
 									</Button>
 								)}
 								{coarse ? (

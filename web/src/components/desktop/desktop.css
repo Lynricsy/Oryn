@@ -68,10 +68,30 @@
 	padding-bottom: var(--kb-inset, 0px);
 	animation: desk-full-in 0.22s cubic-bezier(0.22, 0.9, 0.3, 1);
 }
+/* 不从全透明起：小画面已经撤下，第一帧会闪白 */
 @keyframes desk-full-in {
 	from {
-		opacity: 0;
+		opacity: 0.6;
 		transform: scale(0.96);
+	}
+}
+/* 电脑上放大、收回：同一块画面换大小，轻轻推一下 */
+.desk[data-moved="big"] {
+	animation: desk-big-in 0.22s cubic-bezier(0.22, 0.9, 0.3, 1);
+}
+.desk[data-moved="small"] {
+	animation: desk-small-in 0.22s cubic-bezier(0.22, 0.9, 0.3, 1);
+}
+@keyframes desk-big-in {
+	from {
+		opacity: 0.6;
+		transform: scale(0.97);
+	}
+}
+@keyframes desk-small-in {
+	from {
+		opacity: 0.6;
+		transform: scale(1.03);
 	}
 }
 .desk-cells {
@@ -158,6 +178,9 @@ button.desk-cell:disabled {
 }
 .desk-stat {
 	color: #c3cdd6;
+	/* 折行时按词分，不剩一个字 */
+	word-break: keep-all;
+	text-wrap: balance;
 }
 .desk-who {
 	flex: none;
@@ -214,6 +237,7 @@ button.desk-cell:disabled {
 		transition: none;
 	}
 	.desk-full,
+	.desk[data-moved],
 	.remote-pointer i {
 		animation: none;
 	}

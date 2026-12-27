@@ -260,6 +260,8 @@ export function RemotePad({
 				y: clamp((view.bh / 2 - view.at.y) / H, 0, 1),
 			};
 		api.paint();
+		// 远端自己的指针还停在原处：移过来，不然画面上有两个
+		api.emit(0);
 		const hidden = () => {
 			if (document.hidden) pad.cancel();
 		};

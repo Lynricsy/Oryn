@@ -1807,6 +1807,11 @@ describe("手机上放大", () => {
 		await screen.findByTestId("desktop-release");
 		// 远端分辨率不改：agent 回来时桌面还是原来的大小
 		expect(s.setScale).not.toHaveBeenCalledWith("follow");
+		// 一接管远端指针就移到这里，画面上不会有两个
+		expect(s.pointer.mock.calls).toEqual([[640, 400, 0]]);
+		const free = s.setViewOnly.mock.invocationCallOrder.at(-1) ?? 0;
+		expect(free).toBeLessThan(s.pointer.mock.invocationCallOrder[0] ?? 0);
+		s.pointer.mockClear();
 		finger("pointerDown");
 		finger("pointerMove", 40);
 		finger("pointerUp");
