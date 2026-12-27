@@ -339,12 +339,15 @@ export const ModeStrip = memo(function ModeStrip({
 /** 压缩中、重试中、扩展状态与模式命令错误；什么都没有时不渲染。 */
 export const ModeStatus = memo(function ModeStatus({
 	threadId,
+	retrying = true,
 }: {
 	threadId: string;
+	/** 重试进度写在这里；有状态行时由它写 */
+	retrying?: boolean;
 }): ReactNode {
 	const { t } = useTranslation();
 	const compaction = useThread(threadId, (s) => s.compaction);
-	const retry = useThread(threadId, (s) => s.retry);
+	const retry = useThread(threadId, (s) => (retrying ? s.retry : null));
 	const statuses = useThread(threadId, (s) => s.statuses);
 	const error = useStore(modeErrorStore, (s) => s.errors[threadId]);
 	const entries = Object.entries(statuses);

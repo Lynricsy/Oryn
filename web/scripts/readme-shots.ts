@@ -3274,11 +3274,14 @@ const filePreview: Shooter = async (scheme) => {
 	);
 };
 
-/** 主线、它派出的线程和右侧「现场」同屏。 */
+/** 主线、它派出的线程和右侧栏同屏。 */
 const assistant: Shooter = (scheme) =>
 	capture(mac(scheme, 1360, 880), async (page) => {
-		await go(page, `/assistant/${T.main}`, "[data-testid=bot-side-items]");
-		await page.getByTestId("transcript").waitFor();
+		await go(page, `/assistant/${T.main}`, "[data-testid=transcript]");
+		const items = page.getByTestId("bot-side-items");
+		if (!(await items.isVisible()))
+			await page.getByTestId("rail-toggle").click();
+		await items.waitFor();
 	});
 
 /** 首页命令与工作线程里待审的计划。 */
@@ -3393,7 +3396,10 @@ const roomBoard: Shooter = async (scheme) => {
 		await capture(opts, openRoom),
 		await capture(opts, async (page) => {
 			await openRoom(page);
-			await page.getByTestId("room-board-button").click();
+			const board = page.getByRole("tab", { name: "白板" });
+			if (!(await board.isVisible()))
+				await page.getByTestId("rail-toggle").click();
+			await board.click();
 			await page.getByTestId("room-board-view").waitFor();
 		}),
 		[
@@ -3632,11 +3638,11 @@ const research: Shooter = async (scheme) =>
 		scheme,
 		await capture(mac(scheme, DUO_W, DUO_H), async (page) => {
 			await go(page, `/assistant/${T.main}`, "[data-testid=transcript]", 1_000);
-			await page.getByRole("button", { name: "现场面板" }).click();
-			await page
-				.locator('[data-upcoming-group="topic"]')
-				.getByRole("button", { name: "管理" })
-				.click();
+			const rail = page.getByTestId("bot-side");
+			if (!(await rail.isVisible()))
+				await page.getByTestId("rail-toggle").click();
+			await rail.getByRole("tab", { name: "定时" }).click();
+			await rail.getByRole("button", { name: "管理跟进" }).click();
 			await page
 				.getByRole("dialog")
 				.getByRole("button", {
