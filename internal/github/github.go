@@ -169,7 +169,7 @@ type Service struct {
 	mu        sync.Mutex
 	repoLists map[[32]byte]repoListEntry // 用户令牌的 sha256 → 仓库列表（步骤 2.2，惰性初始化）
 	perms     map[permKey]permEntry      // (仓库, 登录名) → 驱动判定的权限结果（惰性初始化）
-	// withheldTold 是已通知过「外人内容没有送进可信线程」的线程（惰性初始化，见 withheld）
+	// withheldTold 是已通知过「没有写权限，内容不送进这个线程」的（线程, 登录名）（惰性初始化，见 withheld）
 	withheldTold map[string]bool
 	// agentRequiredTold 是发过的「没有开线程」通知与时刻（惰性初始化，见 tellOnce）
 	agentRequiredTold map[string]time.Time

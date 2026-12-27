@@ -106,7 +106,7 @@ func TestTriggerUntrustedAgentRequired(t *testing.T) {
 	sys := e.n.systemPosts()
 	require.Len(t, sys, 1)
 	assert.True(t, strings.HasPrefix(sys[0], "error\n没有开线程：需要先连接 Agent 账号\n"), sys[0])
-	assert.Contains(t, sys[0], "@carol 新开了 acme/widgets#1")
+	assert.Contains(t, sys[0], "@carol 没有写权限，处理他写的 acme/widgets#1 要用 Agent 账号")
 	assert.True(t, strings.HasSuffix(sys[0], "\n"+githubAgentPath))
 	assert.Empty(t, e.fake.CallsTo("POST", "/repos/acme/widgets/issues/1/reactions"))
 

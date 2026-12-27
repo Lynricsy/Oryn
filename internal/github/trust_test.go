@@ -152,6 +152,12 @@ func TestTrustTableTriage(t *testing.T) {
 			}
 		}
 		assert.Equal(t, want, got, "%s写（%v）", author.name, err)
+		if want == "-" {
+			require.ErrorIs(t, err, errUnverified, author.name)
+			assert.Empty(t, e.n.systemPosts(), "当场报错，不另发通知")
+		} else {
+			require.NoError(t, err, author.name)
+		}
 	}
 	require.NoError(t, e.s.Disconnect(e.ctx, slotAgent))
 	e.fake.AddIssue(githubtest.Issue{RepoID: 42, Number: 200, Title: "t", Author: "dave"})
@@ -291,19 +297,19 @@ func TestAgentRequiredNotice(t *testing.T) {
 		want  string
 	}{
 		{"没连接，主人打标签", apigen.IssueLabeled, disconnect, func() (string, map[string]any) { return labeled("dave", "owner") }, missing +
-			"\n你给 acme/widgets#7 打了标签，但内容是 @dave 写的，对方没有仓库的写权限。处理外人写的内容只能用 Agent 的 GitHub 账号，现在还没连接。连接后，把标签去掉再打一次。\n" + githubAgentPath},
+			"\n@dave 没有写权限，处理他写的 acme/widgets#7 要用 Agent 账号，现在还没连接。连上后，把标签去掉再打一次。\n" + githubAgentPath},
 		{"没连接，别的维护者打标签", apigen.IssueLabeled, disconnect, func() (string, map[string]any) { return labeled("dave", "alice") }, missing +
-			"\n@alice 给 acme/widgets#7 打了标签，但内容是 @dave 写的，对方没有仓库的写权限。处理外人写的内容只能用 Agent 的 GitHub 账号，现在还没连接。连接后，把标签去掉再打一次。\n" + githubAgentPath},
+			"\n@dave 没有写权限，处理他写的 acme/widgets#7 要用 Agent 账号，现在还没连接。连上后，把标签去掉再打一次。\n" + githubAgentPath},
 		{"查不到作者的权限", apigen.IssueLabeled, disconnect, func() (string, map[string]any) { return labeled("erin", "owner") }, missing +
-			"\n你给 acme/widgets#7 打了标签，但内容是 @erin 写的，没查到对方有没有仓库的写权限。处理外人写的内容只能用 Agent 的 GitHub 账号，现在还没连接。连接后，把标签去掉再打一次。\n" + githubAgentPath},
+			"\n没查到 @erin 有没有写权限，处理他写的 acme/widgets#7 要用 Agent 账号，现在还没连接。连上后，把标签去掉再打一次。\n" + githubAgentPath},
 		{"需要重新授权，主人 @", apigen.Mention, expire, func() (string, map[string]any) {
 			return "issue_comment", issueCommentEvent(7, false, "owner", "@oryn-bot go")
 		}, reauth +
-			"\n你在 acme/widgets#7 提到了 Agent，但内容是 @dave 写的，对方没有仓库的写权限。处理外人写的内容只能用 Agent 的 GitHub 账号，它需要重新授权。重新授权后，再 @ 一次。\n" + githubAgentReauthPath},
+			"\n@dave 没有写权限，处理他写的 acme/widgets#7 要用 Agent 账号，它需要重新授权。授权后，再 @ 一次。\n" + githubAgentReauthPath},
 		{"外人自己开的", apigen.IssueOpened, disconnect, func() (string, map[string]any) {
 			return "issues", issuesEvent("opened", assocIssue(7, "dave", "NONE", "b"), "dave", "")
 		}, missing +
-			"\n@dave 新开了 acme/widgets#7，但对方没有仓库的写权限。处理外人写的内容只能用 Agent 的 GitHub 账号，现在还没连接。连接后，新来的会照常开线程，这一条不会补开。\n" + githubAgentPath},
+			"\n@dave 没有写权限，处理他写的 acme/widgets#7 要用 Agent 账号，现在还没连接。连上后，新来的会照常开线程，这条不补开。\n" + githubAgentPath},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			e := newTrustEnv(t)
@@ -359,7 +365,8 @@ func TestOldTrustedThreadWithOutsiderContent(t *testing.T) {
 	}
 	assert.Equal(t, "ignored:trusted_thread", by("dave", "NONE"))
 	assert.Equal(t, "ignored:trusted_thread", by("carol", "MEMBER"))
-	assert.Len(t, e.n.kinds(), 1)
+	assert.Equal(t, "ignored:trusted_thread", by("dave", "NONE"))
+	assert.Len(t, e.n.kinds(), 2, "两个人各一次")
 	assert.Equal(t, "handled", by("alice", "NONE"))
 	th, err := e.st.Q.GetThread(e.ctx, thr)
 	require.NoError(t, err)
@@ -368,11 +375,9 @@ func TestOldTrustedThreadWithOutsiderContent(t *testing.T) {
 	assert.True(t, restricted, "结果只交给受限的主线")
 }
 
-// restartQueue 等于重启控制面：排队与退避只在内存里，没处理完的事件按库里收到的先后重新入队。
-func (e *testEnv) restartQueue() {
-	e.s.qmu.Lock()
-	e.s.retryAt, e.s.waiting = map[string]time.Time{}, nil
-	e.s.qmu.Unlock()
+// restart 重启控制面：在同一个库上新建服务，排队、在途、退避与权限缓存都从头来；没处理完的事件按收到的先后重新入队。
+func (e *testEnv) restart() {
+	e.s = New(e.s.cfg, e.st, e.s.th, e.s.n)
 	e.s.recoverPending(e.ctx)
 	e.drain()
 }
@@ -395,7 +400,7 @@ func TestRepliesWaitForEarlierRetry(t *testing.T) {
 				e.mustHandle("issue_comment", issueCommentEvent(13, true, "owner", "other pull"))
 				if restart {
 					e.permBroken("接口出错")
-					e.restartQueue()
+					e.restart()
 					require.Equal(t, 1, e.outboxCount())
 					e.permBroken("")
 				}
@@ -576,7 +581,7 @@ func TestExpiredReplyDoesNotDropNewer(t *testing.T) {
 			reject(e)
 			e.drain()
 			require.Len(t, e.n.posts, 1)
-			assert.Contains(t, e.n.posts[0], `acme/widgets#12 上有 1 条内容超过一天没能送进这个线程，不再重试：@alice: "old one"`)
+			assert.Contains(t, e.n.posts[0], `acme/widgets#12 有 1 条超过一天没能送进来，不再重试：@alice: "old one"`)
 			e.clock.Add(outboxRetryAfter)
 			e.s.flush(e.ctx)
 			e.s.flush(e.ctx)
@@ -603,10 +608,10 @@ func TestUnverifiedTriggerTellsOwner(t *testing.T) {
 	}{
 		{apigen.IssueLabeled, func() (string, map[string]any) {
 			return "issues", issuesEvent("labeled", assocIssue(7, "dave", "NONE", "b"), "alice", "go")
-		}, "@alice 给 acme/widgets#7 打了标签，但试了几次都没从 GitHub 查到对方有没有仓库的写权限。你可以自己把标签去掉再打一次。"},
+		}, "@alice 给 acme/widgets#7 打了标签，但没查到他有没有写权限。你可以自己把标签去掉再打一次。"},
 		{apigen.Mention, func() (string, map[string]any) {
 			return "issue_comment", issueCommentEvent(7, false, "alice", "@oryn-bot go")
-		}, "@alice 在 acme/widgets#7 提到了 Agent，但试了几次都没从 GitHub 查到对方有没有仓库的写权限。你可以自己再 @ 一次。"},
+		}, "@alice 在 acme/widgets#7 提到了 Agent，但没查到他有没有写权限。你可以自己再 @ 一次。"},
 	} {
 		t.Run(string(c.event), func(t *testing.T) {
 			e := newTrustEnv(t)
@@ -694,12 +699,19 @@ func TestPermissionLostWhileQueued(t *testing.T) {
 					e.mustHandle("issue_comment", ev)
 					e.clock.Add(time.Second)
 				}
+				// 线程正忙：到期了也留在队列里，权限在这期间变
+				e.th.setAhead(true)
+				e.clock.Add(16 * time.Second)
+				e.s.flush(e.ctx)
+				require.Empty(t, e.delivered())
+				require.Equal(t, len(c.by), e.pendingReplies())
 				c.during(e)
-				if restart { // 在途与退避只在内存里
-					e.s.outboxMu.Lock()
-					e.s.outboxSending, e.s.outboxRetry = nil, nil
-					e.s.outboxMu.Unlock()
+				if restart {
+					before := e.s
+					e.restart()
+					require.NotSame(t, before, e.s)
 				}
+				e.th.setAhead(false)
 				for range maxDeliveryAttempts + 1 {
 					e.clock.Add(9 * time.Minute)
 					e.s.flush(e.ctx)
@@ -801,4 +813,292 @@ func TestHandOffRestrictedWhenTaskUnreadable(t *testing.T) {
 	manual, err := e.st.Q.GetThread(e.ctx, e.thr)
 	require.NoError(t, err)
 	assert.False(t, e.s.restrictedHandOff(e.ctx, manual, rule), "没有任务行")
+}
+
+// 界面是英文时，同一条通知的几种说法。
+func TestAgentRequiredNoticeEnglish(t *testing.T) {
+	e := newTrustEnv(t)
+	issue := hookIssue{Number: 7, User: senderPayload{Login: "dave", Type: "User"}}
+	labeled := triggerEvent{event: evIssueLabeled, repo: "acme/widgets", issue: issue, sender: sender{Login: "owner", Type: "User"}}
+	opened := triggerEvent{event: evIssueOpened, repo: "acme/widgets", issue: issue, sender: sender{Login: "dave", Type: "User"}}
+	_, err := e.st.DB.ExecContext(e.ctx, `INSERT INTO owner (id, display_name, user_handle, language, created_at) VALUES (1, 'o', x'00', 'en', 1)`)
+	require.NoError(t, err)
+	_, body, _ := e.s.agentRequiredText(e.ctx, labeled, triggerAuthors{author: relAuthor, sender: relOwner}, false)
+	assert.Equal(t, "@dave has no write access, so their acme/widgets#7 needs the Agent account, which is not connected. Connect it, then remove the label and add it again.", body)
+	_, body, _ = e.s.agentRequiredText(e.ctx, opened, triggerAuthors{author: relAuthor, sender: relAuthor}, true)
+	assert.Equal(t, "@dave has no write access, so their acme/widgets#7 needs the Agent account, which needs re-authorization. Re-authorize it; new ones will start threads as usual, this one will not.", body)
+}
+
+// 排队期间仓库转给别人或改名：投递前按现在的仓库查权限，旧 owner 不因为名字和旧地址对得上就算有权限。
+func TestRepoMovedWhileQueued(t *testing.T) {
+	follow := func(e *triggerEnv, to string) { require.NoError(e.t, e.s.followRename(e.ctx, 42, to)) }
+	lost := func(e *triggerEnv) { e.setPerm("acme", "read") }
+	for _, c := range []struct {
+		name string
+		move func(*triggerEnv)
+		repo string // 消息里的仓库名；空串是不送
+	}{
+		{"转给别人", func(e *triggerEnv) {
+			e.fake.Rename("Acme/Widgets", "neworg/widgets")
+			lost(e)
+			follow(e, "neworg/widgets")
+		}, ""},
+		{"转给别人，还没收到通知", func(e *triggerEnv) { e.fake.Rename("Acme/Widgets", "neworg/widgets"); lost(e) }, ""},
+		{"转给别人，旧名字又被旧 owner 占用", func(e *triggerEnv) {
+			e.fake.Rename("Acme/Widgets", "neworg/widgets")
+			lost(e)
+			follow(e, "neworg/widgets")
+			e.fake.Lock()
+			delete(e.fake.Renamed, "acme/widgets")
+			e.fake.Unlock()
+			e.fake.AddRepo(githubtest.Repo{ID: 99, FullName: "acme/widgets", Permissions: map[string]string{"acme": "admin", "owner": "admin"}})
+		}, ""},
+		{"转给别人，没有项目记着这个仓库", func(e *triggerEnv) {
+			e.fake.Rename("Acme/Widgets", "neworg/widgets")
+			lost(e)
+			_, err := e.st.DB.ExecContext(e.ctx, `UPDATE projects SET github_repo_id = NULL`)
+			require.NoError(e.t, err)
+		}, ""},
+		{"只改名", func(e *triggerEnv) { e.fake.Rename("Acme/Widgets", "acme/gadgets"); follow(e, "acme/gadgets") }, "acme/gadgets"},
+		{"没有项目记着这个仓库，权限还在", func(e *triggerEnv) {
+			_, err := e.st.DB.ExecContext(e.ctx, `UPDATE projects SET github_repo_id = NULL`)
+			require.NoError(e.t, err)
+		}, "acme/widgets"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := newTriggerEnv(t)
+			e.setPerm("acme", "admin")
+			e.trustRule(apigen.IssueOpened)
+			e.mustHandle("issues", issuesEvent("opened", assocIssue(7, "alice", "NONE", "b"), "alice", ""))
+			e.mustHandle("issue_comment", issueCommentEvent(7, false, "acme", "hi"))
+			c.move(e)
+			e.clock.Add(16 * time.Second)
+			e.s.flush(e.ctx)
+			assert.Zero(t, e.pendingReplies())
+			if c.repo == "" {
+				assert.Empty(t, e.delivered())
+				assert.Len(t, e.n.kinds(), 1)
+				return
+			}
+			require.Len(t, e.delivered(), 1)
+			assert.Contains(t, e.delivered()[0], "[Oryn GitHub event on "+c.repo+"#7 ")
+			assert.Equal(t, relWriter, eventOf(t, e.delivered()[0]).Items[0].Relation)
+			assert.Empty(t, e.n.kinds())
+		})
+	}
+}
+
+// 读不出仓库现在的名字：先不送，也不退回旧地址；读得出了再查、再送。
+func TestRepoNameUnreadableBeforeDelivery(t *testing.T) {
+	e := newTriggerEnv(t)
+	e.trustRule(apigen.IssueOpened)
+	e.mustHandle("issues", issuesEvent("opened", assocIssue(7, "alice", "NONE", "b"), "alice", ""))
+	e.mustHandle("issue_comment", issueCommentEvent(7, false, "alice", "hi"))
+	rename := func(from, to string) {
+		_, err := e.st.DB.ExecContext(e.ctx, `ALTER TABLE projects RENAME COLUMN `+from+` TO `+to)
+		require.NoError(t, err)
+	}
+	rename("github_repo_id", "github_repo_id_x")
+	e.clock.Add(16 * time.Second)
+	e.s.flush(e.ctx)
+	assert.Empty(t, e.delivered())
+	assert.Equal(t, 1, e.pendingReplies())
+	rename("github_repo_id_x", "github_repo_id")
+	e.clock.Add(time.Minute)
+	e.s.flush(e.ctx)
+	require.Len(t, e.delivered(), 1)
+	assert.Equal(t, relWriter, eventOf(t, e.delivered()[0]).Items[0].Relation)
+}
+
+// 迟到的事件里还是旧仓库名：旧 owner 开的 issue 按现在的权限判，线程不可信。
+func TestLateEventAfterTransferIsUntrusted(t *testing.T) {
+	e := newTriggerEnv(t)
+	e.trustRule(apigen.IssueOpened)
+	e.fake.Rename("Acme/Widgets", "neworg/widgets")
+	e.setPerm("acme", "read")
+	e.mustHandle("issues", issuesEvent("opened", assocIssue(7, "acme", "OWNER", "b"), "acme", ""))
+	require.Len(t, e.ct.created(), 1)
+	assert.True(t, e.ct.created()[0].Untrusted)
+}
+
+// 可信线程里只读成员的评论，排队期间他才拿到写权限：仍标成外部。
+func TestPermissionGainedWhileQueuedStaysExternal(t *testing.T) {
+	e := newTriggerEnv(t)
+	e.trustRule(apigen.IssueOpened)
+	e.mustHandle("issues", issuesEvent("opened", assocIssue(7, "alice", "NONE", "b"), "alice", ""))
+	require.False(t, e.ct.created()[0].Untrusted)
+	ev := issueCommentEvent(7, false, "carol", "hi")
+	ev["comment"].(map[string]any)["author_association"] = "MEMBER"
+	e.mustHandle("issue_comment", ev)
+	e.setPerm("carol", "write")
+	msg := e.flushed()
+	assert.Equal(t, relExternal, eventOf(t, msg).Items[0].Relation)
+	assert.Contains(t, msg, externalRule)
+}
+
+// 一批评论全被拦、只剩 CI，而查权限期间线程开始了别的回合：CI 也等这一轮结束。
+func TestCIWaitsWhenHeldCommentsAndTurnStarts(t *testing.T) {
+	e, _, _ := rollupEnv(t)
+	e.s.n = &stubNotifier{}
+	e.setPerm("owner", "admin")
+	e.setPerm("alice", "write")
+	e.fake.SetRollup(shaA, "PENDING")
+	e.deliver("pull_request", prEvent("opened", 12, shaA, 0, nil))
+	e.fake.SetRollup(shaA, "FAILURE")
+	e.fake.SetChecks(shaA, []githubtest.CheckRun{{Name: "build", Conclusion: "failure", URL: "https://ci.test/1"}}, nil)
+	e.s.rollup(e.ctx, 42, 12, false)
+	e.mustHandle("issue_comment", issueCommentEvent(12, true, "alice", "hi"))
+	require.Equal(t, 2, e.pendingReplies())
+	e.setPerm("alice", "read")
+	e.clock.Add(16 * time.Second)
+
+	c := *e.s.cfg.HTTP
+	g := &gateTransport{base: c.Transport, reached: make(chan struct{}, 8), pass: make(chan struct{})}
+	if g.base == nil {
+		g.base = http.DefaultTransport
+	}
+	c.Transport = g
+	e.s.cfg.HTTP = &c
+	done := make(chan struct{})
+	go func() { defer close(done); e.s.flush(e.ctx) }()
+	<-g.reached
+	e.th.setAhead(true)
+	close(g.pass)
+	<-done
+	assert.Empty(t, e.delivered())
+	assert.Equal(t, 1, e.pendingReplies(), "评论已结清，CI 留着")
+	e.th.setAhead(false)
+	e.clock.Add(time.Minute)
+	e.s.flush(e.ctx)
+	require.Len(t, e.delivered(), 1)
+	assert.Equal(t, "ci", eventOf(t, e.delivered()[0]).Items[0].Kind)
+}
+
+// 投递前没法问 GitHub（主人的授权失效、没有 push 权限）不等于作者没了写权限：别的维护者的评论标成外部照送；issue 作者的不送，
+// 通知里写明是谁、说了什么。
+func TestCannotCheckIsNotLost(t *testing.T) {
+	for name, block := range map[string]func(*triggerEnv){
+		"授权失效": func(e *triggerEnv) { e.revoke(slotUser) },
+		"没有 push 权限": func(e *triggerEnv) {
+			e.setPerm("owner", "read")
+			e.clock.Add(permTTL + time.Second)
+		},
+		"权限接口回 404": func(e *triggerEnv) {
+			e.fake.Lock()
+			defer e.fake.Unlock()
+			e.fake.Fail = map[string]int{}
+			for _, login := range []string{"alice", "bob"} {
+				e.fake.Fail["GET /repos/acme/widgets/collaborators/"+login+"/permission"] = 404
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newTriggerEnv(t)
+			e.trustRule(apigen.IssueOpened)
+			e.mustHandle("issues", issuesEvent("opened", assocIssue(7, "alice", "NONE", "b"), "alice", ""))
+			for _, c := range []struct{ login, body string }{{"bob", "from bob"}, {"alice", "stop the deploy first"}} {
+				ev := issueCommentEvent(7, false, c.login, c.body)
+				ev["issue"].(map[string]any)["user"] = who("alice")
+				e.mustHandle("issue_comment", ev)
+			}
+			block(e)
+			e.clock.Add(16 * time.Second)
+			e.s.flush(e.ctx)
+			assert.Zero(t, e.pendingReplies())
+			require.Len(t, e.delivered(), 1)
+			items := eventOf(t, e.delivered()[0]).Items
+			require.Len(t, items, 1)
+			assert.Equal(t, "bob", items[0].Author)
+			assert.Equal(t, relExternal, items[0].Relation)
+			require.Len(t, e.n.posts, 1)
+			assert.True(t, strings.HasSuffix(e.n.posts[0],
+				"acme/widgets#7 有 1 条没送进来：@alice: \"stop the deploy …\"。没查到有没有写权限，请直接在线程里说。"), e.n.posts[0])
+		})
+	}
+}
+
+// 没送的都告诉主人是谁、说了什么：没查到权限的每一批都说；确认没有写权限的，每个人只说一次。
+func TestWithheldNotices(t *testing.T) {
+	say := func(e *triggerEnv, login, body string) {
+		ev := issueCommentEvent(7, false, login, body)
+		ev["issue"].(map[string]any)["user"] = who("alice")
+		e.mustHandle("issue_comment", ev)
+		e.clock.Add(time.Second)
+	}
+	open := func(t *testing.T) *triggerEnv {
+		e := newTriggerEnv(t)
+		e.trustRule(apigen.IssueOpened)
+		e.mustHandle("issues", issuesEvent("opened", assocIssue(7, "alice", "NONE", "b"), "alice", ""))
+		return e
+	}
+	flush := func(e *triggerEnv) {
+		for range maxDeliveryAttempts {
+			e.clock.Add(9 * time.Minute)
+			e.s.flush(e.ctx)
+		}
+		assert.Zero(t, e.pendingReplies())
+	}
+	t.Run("没查到，每一批都说", func(t *testing.T) {
+		e := open(t)
+		for i, want := range []string{
+			`有 4 条没送进来：@alice: "one"; @alice: "a long comment t…"; @alice: "three"; …。没查到`,
+			`有 1 条没送进来：@alice: "again"。没查到`,
+		} {
+			e.permBroken("")
+			e.clock.Add(permTTL + time.Second)
+			for _, body := range [][]string{{"one", "a long comment that goes on and on", "three", "four"}, {"again"}}[i] {
+				say(e, "alice", body)
+			}
+			e.permBroken("接口出错")
+			flush(e)
+			require.Len(t, e.n.posts, i+1)
+			assert.Contains(t, e.n.posts[i], want)
+		}
+		assert.Empty(t, e.delivered())
+	})
+	t.Run("确认没有，每个人只说一次", func(t *testing.T) {
+		e := open(t)
+		say(e, "alice", "one")
+		say(e, "bob", "two")
+		e.setPerm("alice", "read")
+		flush(e)
+		require.Len(t, e.n.posts, 1)
+		assert.Contains(t, e.n.posts[0], `有 1 条没送进来：@alice: "one"。没有写权限，线程有你的密钥，之后也不送。`)
+		say2 := issueCommentEvent(7, false, "alice", "more")
+		say2["issue"].(map[string]any)["user"] = who("alice")
+		assert.Equal(t, "ignored:trusted_thread", e.delivery(e.deliver("issue_comment", say2)).Outcome)
+		assert.Len(t, e.n.posts, 1)
+		say(e, "bob", "three")
+		e.setPerm("bob", "read")
+		flush(e)
+		require.Len(t, e.n.posts, 2)
+		assert.Contains(t, e.n.posts[1], `@bob: "three"。没有写权限`)
+	})
+}
+
+// 投递前碰上额度用尽：等到恢复的时刻再查，不计入重试次数，其间不再请求；恢复后按正确身份送到。
+func TestFlushWaitsForQuotaReset(t *testing.T) {
+	e := newListenEnv(t)
+	asked := func() int { // 查权限的请求：先查我的账号，再查作者
+		return len(e.fake.CallsTo("GET", "/repos/acme/widgets")) + len(e.fake.CallsTo("GET", "/repos/acme/widgets/collaborators/alice/permission"))
+	}
+	e.mustHandle("issue_comment", issueCommentEvent(12, true, "alice", "hi"))
+	e.fake.Lock()
+	e.fake.ExhaustedUntil = time.Now().Add(40 * time.Minute)
+	e.fake.Unlock()
+	before := asked()
+	for range 3 * maxDeliveryAttempts {
+		e.clock.Add(3 * time.Minute)
+		e.s.retryRejected(func(outboxKey) bool { return true }) // agent 就绪、来新评论都不提前
+		e.s.flush(e.ctx)
+	}
+	assert.Empty(t, e.delivered())
+	assert.Equal(t, 1, e.pendingReplies())
+	assert.Equal(t, before+1, asked(), "只在第一次碰上时问过")
+	e.permBroken("")
+	e.clock.Add(20 * time.Minute)
+	e.s.flush(e.ctx)
+	require.Len(t, e.delivered(), 1)
+	assert.Equal(t, relWriter, eventOf(t, e.delivered()[0]).Items[0].Relation)
+	assert.Empty(t, e.n.kinds())
 }

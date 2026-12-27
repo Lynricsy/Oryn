@@ -61,7 +61,7 @@ function Toast({ n }: { n: AppNotification }) {
 							{title}
 						</span>
 						<span
-							className={`break-words text-muted text-xs ${action ? "" : "line-clamp-2"}`}
+							className={`break-words text-muted text-xs ${action ? "" : n.kind === "error" ? "line-clamp-3" : "line-clamp-2"}`}
 						>
 							{body}
 						</span>

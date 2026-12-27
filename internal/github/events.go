@@ -315,7 +315,7 @@ func (s *Service) process(ctx context.Context, guid, event string) {
 	if ctx.Err() != nil {
 		return // 停机中：保持 pending，重启后恢复
 	}
-	if retryable(err) {
+	if retryable(err) || errors.Is(err, errUnverified) {
 		n, berr := s.st.Q.BumpGithubDeliveryAttempts(ctx, guid)
 		if berr != nil {
 			slog.Warn("github: 记录投递重试次数失败", "guid", guid, "err", berr)

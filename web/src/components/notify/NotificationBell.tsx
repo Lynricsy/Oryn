@@ -94,7 +94,7 @@ function Row({
 					</span>
 					<span className="flex min-w-0 items-center gap-1.5">
 						<span
-							className={`min-w-0 flex-1 text-faint text-xs ${action ? "break-words" : "truncate"}`}
+							className={`min-w-0 flex-1 text-faint text-xs ${action ? "break-words" : n.kind === "error" ? "line-clamp-3 break-words" : "truncate"}`}
 						>
 							{body}
 						</span>

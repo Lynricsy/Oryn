@@ -174,6 +174,8 @@ func (s *Service) writerDrive(ctx context.Context, repo, login string) (drive, e
 	}
 	allowed, err := s.isWriter(ctx, repo, login, false)
 	switch {
+	case errors.Is(err, errNoAnswer): // 一直都答不了：不逐条打扰主人
+		return drive{reason: "no_write_access"}, nil
 	case err != nil && retryable(err) && ctx.Value(lastTryKey{}) == nil:
 		return drive{}, fmt.Errorf("%w: %w", errUnverified, err)
 	case err != nil:
@@ -185,13 +187,19 @@ func (s *Service) writerDrive(ctx context.Context, repo, login string) (drive, e
 	return drive{ok: true}, nil
 }
 
-// isWriter 经 `collaborators/{login}/permission` 判定 login 对仓库是否有 write / admin 权限。该接口要求调用者有 push 权限
-// （否则回 403，附录 B-9），所以先看我的账号的 permissions.push：为假时直接判否、不调接口；接口回 403 / 404 也判否。
-// 两级结果都缓存 permTTL；fresh 为真时不用缓存里的「有写权限」（可能刚被收回），现查一次。我的账号未连接或读不到仓库时判否。
+// errNoAnswer 是 GitHub 没法回答某人有没有写权限（我的账号没有 push 权限、未连接、读不到仓库等），重试也没用：不等于没有。
+var errNoAnswer = errors.New("GitHub cannot tell whether the user has write access")
+
+// isWriter 经 `collaborators/{login}/permission` 判定 login 对仓库是否有 write / admin 权限；(false, nil) 只表示 GitHub 明确
+// 答了没有。该接口要求调用者有 push 权限（否则回 403，附录 B-9），所以先看我的账号的 permissions.push：为假时不调接口，回
+// errNoAnswer；接口回 403 / 404 同样。两级结果都缓存 permTTL；fresh 为真时不用缓存里的「有写权限」（可能刚被收回），现查一次。
 func (s *Service) isWriter(ctx context.Context, repo, login string, fresh bool) (bool, error) {
 	push, err := s.canPush(ctx, repo)
-	if err != nil || !push {
+	if err != nil {
 		return false, err
+	}
+	if !push {
+		return false, errNoAnswer
 	}
 	return s.cachedPerm(permKey{repo: strings.ToLower(repo), login: strings.ToLower(login)}, fresh, func() (bool, error) {
 		var out struct {
@@ -204,7 +212,7 @@ func (s *Service) isWriter(ctx context.Context, repo, login string, fresh bool) 
 		case errKind(err) == kindRateLimited:
 			return false, err
 		case isStatus(err, http.StatusForbidden), isStatus(err, http.StatusNotFound):
-			return false, nil
+			return false, errNoAnswer
 		}
 		return false, err
 	})
@@ -225,8 +233,9 @@ func (s *Service) canPush(ctx context.Context, repo string) (bool, error) {
 			return r.Permissions.Push, nil
 		case kind == kindRateLimited: // 限流也回 403，不说明有没有权限
 			return false, err
-		case errors.As(err, &ge) && ge.Code == "github_identity_required",
-			kind == kindNotFound, kind == kindOrgRestricted, kind == kindSSORequired, isStatus(err, http.StatusForbidden):
+		case errors.As(err, &ge) && ge.Code == "github_identity_required": // 不缓存：重新授权后马上查得到
+			return false, errNoAnswer
+		case kind == kindNotFound, kind == kindOrgRestricted, kind == kindSSORequired, isStatus(err, http.StatusForbidden):
 			return false, nil
 		}
 		return false, err

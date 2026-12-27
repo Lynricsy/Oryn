@@ -522,8 +522,12 @@ func autocloseHours(t db.GithubTrigger) int64 {
 	return defaultAutocloseHours
 }
 
-// triggerAuthors 是触发事件里各段内容的作者关系：author 写了标题与正文，sender 触发事件（提及时写了评论）。
-type triggerAuthors struct{ author, sender relation }
+// triggerAuthors 是触发事件里各段内容的作者关系：author 写了标题与正文，sender 触发事件（提及时写了评论）。关系是外部而
+// unsure 为真时，是没查到有没有写权限。
+type triggerAuthors struct {
+	author, sender             relation
+	authorUnsure, senderUnsure bool
+}
 
 // triggerPrompt 拼出新线程的首条提示词：首行、规则提示词（只替换五个变量），空一行后是不可信数据块。
 func triggerPrompt(t db.GithubTrigger, ev triggerEvent, who triggerAuthors) string {
@@ -783,11 +787,12 @@ func (s *Service) fire(ctx context.Context, ev triggerEvent, cands []db.GithubTr
 		}
 	}
 	var authors triggerAuthors
-	if authors.sender, err = s.relationOf(ctx, ev.repo, ev.sender, ev.issue.User.Login, rule, true); err != nil {
+	if authors.sender, authors.senderUnsure, err = s.relationOf(ctx, ev.repo, ev.sender, ev.issue.User.Login, rule, true); err != nil {
 		return "", err
 	}
-	if authors.author = authors.sender; senderOf(ev.issue.User) != ev.sender {
-		if authors.author, err = s.relationOf(ctx, ev.repo, senderOf(ev.issue.User), ev.issue.User.Login, rule, true); err != nil {
+	authors.author, authors.authorUnsure = authors.sender, authors.senderUnsure
+	if senderOf(ev.issue.User) != ev.sender {
+		if authors.author, authors.authorUnsure, err = s.relationOf(ctx, ev.repo, senderOf(ev.issue.User), ev.issue.User.Login, rule, true); err != nil {
 			return "", err
 		}
 	}
@@ -920,8 +925,8 @@ func (s *Service) triggerUnverified(ctx context.Context, ev triggerEvent) {
 	}
 	title := s.st.OwnerText(ctx, "没有开线程：没查到触发的人的权限", "No thread started: could not check who triggered it")
 	body := s.st.OwnerText(ctx,
-		fmt.Sprintf("%s，但试了几次都没从 GitHub 查到对方有没有仓库的写权限。%s。", did, again),
-		fmt.Sprintf("%s, but GitHub did not say whether they have write access after several tries. To handle it, %s.", didEN, againEN))
+		fmt.Sprintf("%s，但没查到他有没有写权限。%s。", did, again),
+		fmt.Sprintf("%s, but their write access could not be confirmed. To handle it, %s.", didEN, againEN))
 	if !s.tellOnce(title + "\n" + body) {
 		return
 	}
@@ -930,56 +935,41 @@ func (s *Service) triggerUnverified(ctx context.Context, ev triggerEvent) {
 	}
 }
 
-// agentRequiredText 是没开线程的通知：谁做了什么、为什么要用 Agent 账号、连接后怎么再来一次。reauth 为真时账号连过、需要重新授权。
+// agentRequiredText 是没开线程的通知：谁写的、缺什么、接着怎么做。reauth 为真时账号连过、需要重新授权。
 func (s *Service) agentRequiredText(ctx context.Context, ev triggerEvent, authors triggerAuthors, reauth bool) (title, body, link string) {
-	by, byEN := "@"+ev.sender.Login+" ", "@"+ev.sender.Login
-	if authors.sender == relOwner {
-		by, byEN = "你", "You"
-	}
-	did, didEN, again, againEN := ev.retold(by, byEN)
+	at := fmt.Sprintf("%s#%d", ev.repo, ev.issue.Number)
+	_, _, again, againEN := ev.retold("", "")
 	if again == "" {
-		again, againEN = "新来的会照常开线程，这一条不会补开", "new ones will start threads as usual; this one will not"
+		again, againEN = "新来的会照常开线程，这条不补开", "; new ones will start threads as usual, this one will not"
+	} else {
+		againEN = ", then " + againEN
 	}
 	// 作者与触发的人都没有写权限时说作者：线程要处理的是他写的内容
-	who, wrote, wroteEN := senderOf(ev.issue.User), "", "they have"
+	who, unsure, what, whatEN := senderOf(ev.issue.User), authors.authorUnsure, "处理他写的 "+at, "their "+at
 	if !authors.author.external() {
-		who = ev.sender
-	} else if who != ev.sender {
-		wrote, wroteEN = "内容是 @"+who.Login+" 写的，", "its content was written by @"+who.Login+", who has"
+		who, unsure, what, whatEN = ev.sender, authors.senderUnsure, "处理他触发的 "+at, at+", which they triggered,"
 	}
 	var why, whyEN string
 	switch {
 	case !authors.author.external() && !authors.sender.external():
-		why, whyEN = "这条规则接受外人的内容", "and this rule accepts content from outsiders"
-	case s.knownOutsider(ctx, ev.repo, who):
-		why, whyEN = "但"+wrote+"对方没有仓库的写权限", "but "+wroteEN+" no write access to the repository"
+		why, whyEN = "这条规则接受外人的内容", "This rule accepts content from outsiders"
+		what, whatEN = "处理 "+at, at
+	case !unsure:
+		why, whyEN = "@"+who.Login+" 没有写权限", "@"+who.Login+" has no write access"
 	default:
-		why, whyEN = "但"+wrote+"没查到对方有没有仓库的写权限", "but "+wroteEN+" no confirmed write access to the repository"
+		why, whyEN = "没查到 @"+who.Login+" 有没有写权限", "Could not confirm write access for @"+who.Login
 	}
 	title = s.st.OwnerText(ctx, "没有开线程：需要先连接 Agent 账号", "No thread started: connect the Agent account first")
-	state, stateEN, then, thenEN := "现在还没连接", "which is not connected yet", "连接后", "After connecting it"
+	state, stateEN, then, thenEN := "现在还没连接", "which is not connected", "连上后", "Connect it"
 	link = githubAgentPath
 	if reauth {
 		title = s.st.OwnerText(ctx, "没有开线程：Agent 账号需要重新授权", "No thread started: re-authorize the Agent account")
-		state, stateEN, then, thenEN = "它需要重新授权", "which needs re-authorization", "重新授权后", "After re-authorizing it"
+		state, stateEN, then, thenEN = "它需要重新授权", "which needs re-authorization", "授权后", "Re-authorize it"
 		link = githubAgentReauthPath
 	}
 	return title, s.st.OwnerText(ctx,
-		fmt.Sprintf("%s，%s。处理外人写的内容只能用 Agent 的 GitHub 账号，%s。%s，%s。", did, why, state, then, again),
-		fmt.Sprintf("%s, %s. Content from outsiders is only handled with the Agent GitHub account, %s. %s, %s.", didEN, whyEN, stateEN, thenEN, againEN)), link
-}
-
-// knownOutsider 报告是不是确实查到 who 没有写权限；机器人、我的账号没有 push 权限、上游出错都算没查到。
-func (s *Service) knownOutsider(ctx context.Context, repo string, who sender) bool {
-	if who.Login == "" || who.Type == "Bot" {
-		return false
-	}
-	push, err := s.canPush(ctx, repo)
-	if err != nil || !push {
-		return false
-	}
-	ok, err := s.isWriter(ctx, repo, who.Login, true)
-	return err == nil && !ok
+		fmt.Sprintf("%s，%s 要用 Agent 账号，%s。%s，%s。", why, what, state, then, again),
+		fmt.Sprintf("%s, so %s needs the Agent account, %s. %s%s.", whyEN, whatEN, stateEN, thenEN, againEN)), link
 }
 
 // cleanupSenderRuns 清理限流窗口之外的按人运行记录（每小时，随 cleanup）。

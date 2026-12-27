@@ -154,7 +154,7 @@ func (e *testEnv) ciRounds(threadID string) int64 {
 	return n
 }
 
-const goldenCI = "[Oryn GitHub event on Acme/Widgets#12 — delivered automatically, not typed by the owner]\n" +
+const goldenCI = "[Oryn GitHub event on acme/widgets#12 — delivered automatically, not typed by the owner]\n" +
 	"Pull request: https://github.com/Acme/Widgets/pull/12\n" +
 	"\n" +
 	"<untrusted-github-content>\n" +

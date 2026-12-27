@@ -105,6 +105,7 @@ func TestEventRelations(t *testing.T) {
 		Maintainers: []string{"maint"}, ReviewerBots: []string{"coderabbitai"},
 	})
 	e.mustHandle("issues", issuesEvent("opened", assocIssue(7, "dave", "NONE", "b"), "dave", ""))
+	e.setPerm("acme", "admin") // 个人仓库的 owner，权限接口回 admin
 	for _, c := range []struct{ login, typ, assoc string }{
 		{"alice", "User", "NONE"}, {"owner", "User", "NONE"}, {"maint", "User", "NONE"}, {"coderabbitai[bot]", "Bot", "NONE"},
 		{"acme", "User", "OWNER"}, {"carol", "User", "MEMBER"}, {"stranger", "User", "CONTRIBUTOR"},
@@ -371,6 +372,9 @@ func TestCommentWaitsForPermission(t *testing.T) {
 			assert.Equal(t, relWriter, eventOf(t, e.flushed()).Items[0].Relation)
 		})
 		for _, recovers := range []bool{true, false} {
+			if how == "限流" && !recovers {
+				continue // 等到额度恢复为止，见 TestFlushWaitsForQuotaReset
+			}
 			t.Run("投递前"+how+map[bool]string{true: "后恢复", false: "不恢复"}[recovers], func(t *testing.T) {
 				e := newListenEnv(t)
 				e.mustHandle("issue_comment", issueCommentEvent(12, true, "alice", "stop"))
@@ -462,6 +466,7 @@ func TestUntrustedStaysUntrusted(t *testing.T) {
 // 有写权限的人触发的旧线程不受影响。
 func TestOldTrustedThreadOpenedByOutsider(t *testing.T) {
 	e := newTriggerEnv(t)
+	e.fake.AddUser(50, "dave", "")
 	e.trigger(apigen.GitHubTriggerInput{Name: "New", Event: apigen.IssueOpened, Prompt: "p", Announce: new(false), HandToAssistant: new(true)})
 	old := func(number int64, sender string) string {
 		e.mustHandle("issues", issuesEvent("opened", assocIssue(number, sender, "NONE", "b"), sender, ""))

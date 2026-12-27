@@ -9,12 +9,12 @@
 | 称呼 | 怎么算 | 他写的内容标成 |
 |---|---|---|
 | 主人 | 「我的账号」 | `oryn_owner` |
-| 有写权限 | 现查到有 write / admin 权限，或仓库 owner | `write_access` |
+| 有写权限 | 现查到有 write / admin 权限；仓库 owner 也要查，不看名字 | `write_access` |
 | 规则维护者 | 规则的「维护者」名单 | `rule_maintainer` |
 | 评审机器人 | 规则的「评审机器人」名单 | `rule_reviewer_bot` |
 | 只读成员 | 组织成员或协作者，但没有写权限 | 外部内容 |
 | 外人 | 其他人，以及不在名单里的机器人 | 外部内容 |
-| 查不到 | GitHub 出错或限流，重试 3 次仍没结果；或「我的账号」没有 push 权限，查不了别人 | 外部内容 |
+| 查不到 | GitHub 出错或限流，重试 3 次仍没结果；「我的账号」授权失效或没有 push 权限，查不了别人。不当成「确认没有写权限」 | 外部内容 |
 
 外部内容标成 `no_confirmed_write_access`；写的人就是 issue / PR 的作者时标成 `author_without_confirmed_write_access`。规则维护者与「有写权限」的结果相同，下面不另列。
 
@@ -96,17 +96,21 @@
 
 ### 评论还没送进去，写的人权限变了
 
-入队时有写权限（或在规则名单里），送进线程之前再查一次。一行是一种线程，用例都是 `TestPermissionLostWhileQueued`，每种都另测了重启后再投：
+入队时有写权限（或在规则名单里），送进线程之前再查一次。一行是一种线程，前两列的用例是 `TestPermissionLostWhileQueued`，每种都另测了重启后再投；第三列的用例写在格子里：
 
-| 线程 | 确认没了权限 | 重试到上限仍查不到 | 后来才有权限 |
+| 线程 | GitHub 明确答了没有权限 | 没查到（重试到上限，或授权失效、没有 push 权限） | 后来才有权限 |
 |---|---|---|---|
 | 不可信 | 标成外部送 | 标成外部送 | 仍标外部：`TestRecheckAuthorsBeforeDelivery` |
-| 可信，写的人是 issue 作者 | 不送，通知主人 | 不送，通知主人 | 入队时就不送 |
-| 可信，写的人是别人 | 不送，通知主人 | 标成外部送 | 仍标外部；没测 |
-| 升级前由外人触发、当时按可信开的 | 不送，通知主人 | 不送，通知主人 | 入队时就不送 |
+| 可信，写的人是 issue 作者 | 不送，通知主人 | 不送，通知主人 | 入队时就不送：`TestAuthorPermissionChanges` |
+| 可信，写的人是别人 | 不送，通知主人 | 标成外部送 | 仍标外部：`TestPermissionGainedWhileQueuedStaysExternal` |
+| 升级前由外人触发、当时按可信开的 | 不送，通知主人 | 不送，通知主人 | 入队时就不送：`TestOldTrustedThreadOpenedByOutsider` |
 
+- 授权失效、没有 push 权限、权限接口回 404：`TestCannotCheckIsNotLost`。
+- 投递前碰上额度用尽时等到恢复再查，不算进重试次数：`TestFlushWaitsForQuotaReset`。
 - 同一批里别人的照常按先后送，不送的那几条不再重试。
+- 通知写明不送的是谁的、开头几个字。确认没有写权限的，每个人在一个线程里只说一次；没查到的可能是自己人的话，每一批都说：`TestWithheldNotices`。
 - 升级前入队、没有作者关系的行按外部算：旧的外人线程不送，其余标成外部送。
+- 排队期间仓库改名或转给别人：按现在的仓库查权限，旧 owner 不再算有权限；读不出现在的名字时先不送。`TestRepoMovedWhileQueued`、`TestRepoNameUnreadableBeforeDelivery`；迟到的事件带着旧名字时同样：`TestLateEventAfterTransferIsUntrusted`。
 - 旧线程由谁触发暂时查不到时先不送，稍后再查；一直查不到按外人触发算：`TestOldThreadOpenerUnverifiedBeforeDelivery`。
 
 ## 线程开出来之后
@@ -119,12 +123,12 @@
 | 换环境：原地更换 | 新环境仍不可信 | `TestSwapHappyPath` |
 | 换环境：搬到别的机器 | 新环境仍不可信 | `TestSwapTransferDesktopState/d_untrusted` |
 | 换环境：保存后恢复 | 新环境仍不可信 | `TestRestoreDesktopState/d_untrusted` |
-| 启动失败后重试 | — | 没测 |
+| 启动失败后重试 | 唤醒原来的环境，仍不可信 | `TestExplicitWakeRetriesFailures/不可信线程` |
 | 归档后重新触发 | 按现在的权限重新判 | `TestAuthorPermissionChanges` |
-| 给自己设定时 | 只能设自己这条线程的，不能新开线程 | `TestOrbMethodsSchedule`（用的是普通线程；不可信线程没测） |
+| 给自己设定时 | 只能设自己这条线程的，不能新开线程；仍不可信 | `TestUntrustedThreadSchedulesOnlyItself` |
 | 结果交给 Bot | 只进受限的一轮：只能读、告诉主人 | `TestUntrustedStaysUntrusted`、`TestRestrictedDeliversOnlyToRestrictedAgent` |
 | 协调者读它的回报 | 包成外部内容 | `TestUntrustedBoundaries` |
-| 协调者读过之后另开线程 | — | 没测 |
+| 协调者读过之后另开线程 | 新线程可信；协调者读到的是包好的外部内容，由它判断 | 没有正式用例，复查时跑临时用例确认过 |
 | 换人查 | 不支持，直接拒绝 | `TestStartRejectsWhatCannotBeChecked` |
 
 可信线程里，作者后来失去写权限：不再收他的新内容，通知主人一次，别人的照常（`TestAuthorPermissionChanges`）。已经排在队列里的同样不送，见上面「写的人权限变了」。
@@ -141,14 +145,14 @@
    - 正常：`untrusted` 那一行把「任何人」档、PR 打开、触发的人是外部、作者是外部四种情况用「或」连起来；之后建线程时原样传 `Untrusted: untrusted`。
    - 有问题：少了其中一种；中间有别的地方把 `untrusted` 改回假；上面查权限出错时没有直接返回，而是接着往下开线程。
 2. **`internal/github/content.go` 的 `relationOf`**：判定一个人是谁。
-   - 正常：先假定是外部，只有是主人、在规则名单里、是仓库 owner，或现查到有写权限，才返回别的。查询出错时返回外部加一个错误。
-   - 有问题：拿 GitHub 事件里自带的 `author_association` 当依据；出错时返回了「有写权限」；机器人只比名字、不看它是不是机器人账号。
+   - 正常：先假定是外部，只有是主人、在规则名单里，或现查到有写权限，才返回别的；仓库 owner 没有捷径，同样现查。查询出错时返回外部加一个错误；没查到的 `unsure` 为真，只有 GitHub 明确答了没有才为假。
+   - 有问题：拿 GitHub 事件里自带的 `author_association` 当依据；登录名和仓库名的前半段相同就算有权限；出错时返回了「有写权限」；没查到时 `unsure` 为假，被当成「确认没有」；机器人只比名字、不看它是不是机器人账号。
 3. **`internal/github/gate.go` 的 `isWriter` 与 `cachedPerm`**：真正去 GitHub 查权限。
    - 正常：`fresh` 为真时，缓存里的「有权限」不算数，要重新查；限流先于 403 判断，当成出错，不缓存。
    - 有问题：`relationOf` 在开线程（`fire`）或投递前（`recheckAuthors`）传了 `fresh = false`；限流被当成「没有权限」存进缓存。
 4. **`internal/github/listen.go` 的 `recheckAuthors` 与 `flushKey`**：评论送进线程前再查一次。
-   - 正常：先查，再拼消息，再交给线程；入队时是外部的永远保持外部；查不到就整批先不送。每条都再过一次 `barred`（和入队的 `listen` 用的是同一个），被拦的从要送的行里去掉、结清、通知主人。
-   - 有问题：拼好消息之后才查；有把外部改成别的身份的路径；出错后照样送出去；`listen` 与 `recheckAuthors` 有一处没有调用 `barred`，或被拦的行仍在拼消息的 `msg` 里。
+   - 正常：先按仓库 id 取现在的名字，再查权限，再拼消息，再交给线程；入队时是外部的永远保持外部；查不到就整批先不送。每条都再过一次 `barred`（和入队的 `listen` 用的是同一个），被拦的从要送的行里去掉、结清、通知主人。
+   - 有问题：拼好消息之后才查；有把外部改成别的身份的路径；出错后照样送出去；`listen` 与 `recheckAuthors` 有一处没有调用 `barred`，或被拦的行仍在拼消息的 `msg` 里；查权限用的是行里旧地址的仓库名，而不是 `repoFullName`；读不出现在的名字时照样送了。
 5. **`internal/github/message.go` 的 `composeEvent` 与 `content.go` 的 `dataBlock`**：把别人写的字和 Oryn 的话分开。
    - 正常：标题、正文、文件名、检查名、作者名都只进 `dataBlock` 的一行 JSON；块外只有固定句子、仓库名、编号、地址和条目序号。
    - 有问题：在块外拼了标题、正文或检查名；自己拼 JSON 而没有用 `json.Marshal`。
