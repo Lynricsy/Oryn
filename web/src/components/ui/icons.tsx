@@ -29,6 +29,7 @@ import { ArrowUp } from "@phosphor-icons/react/dist/csr/ArrowUp";
 import { ArrowUpRight } from "@phosphor-icons/react/dist/csr/ArrowUpRight";
 import { At } from "@phosphor-icons/react/dist/csr/At";
 import { Bell } from "@phosphor-icons/react/dist/csr/Bell";
+import { Bookmark } from "@phosphor-icons/react/dist/csr/Bookmark";
 import { BookOpenText } from "@phosphor-icons/react/dist/csr/BookOpenText";
 import { Brain } from "@phosphor-icons/react/dist/csr/Brain";
 import { Broadcast } from "@phosphor-icons/react/dist/csr/Broadcast";
@@ -300,6 +301,8 @@ const ICONS = {
 	tag: Tag,
 	readme: BookOpenText,
 	globe: Globe,
+	/** 右侧栏里主人要求记住的一条 */
+	bookmark: Bookmark,
 	/** 助手记忆（长期记忆）、思考强度；内存容量用 `memory` */
 	brain: Brain,
 	robot: Robot,
