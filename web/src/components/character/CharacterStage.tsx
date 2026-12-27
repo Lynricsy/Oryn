@@ -2,7 +2,7 @@
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { useReducedMotion } from "../../lib/motion";
 import { characterOf } from "./builtin";
-import type { CharacterPack, CharacterState, CharacterWork } from "./format";
+import type { Character, CharacterState, CharacterWork } from "./format";
 import { CharacterPlayer } from "./player";
 
 interface Playback {
@@ -21,12 +21,12 @@ export function CharacterStage({
 	...playback
 }: Playback & {
 	/** 自带角色的 id，或一个角色包。 */
-	character: string | CharacterPack;
+	character: string | Character;
 	/** 没有这个角色、或画不出来时放什么。 */
 	fallback?: ReactNode;
 }): ReactNode {
 	const pack = characterOf(character);
-	const [broken, setBroken] = useState<CharacterPack | null>(null);
+	const [broken, setBroken] = useState<Character | null>(null);
 	if (!pack || broken === pack) return fallback;
 	return <Playing pack={pack} onBroken={setBroken} {...playback} />;
 }
@@ -40,8 +40,8 @@ function Playing({
 	paused = false,
 	poke = false,
 }: Playback & {
-	pack: CharacterPack;
-	onBroken: (pack: CharacterPack) => void;
+	pack: Character;
+	onBroken: (pack: Character) => void;
 }): ReactNode {
 	const host = useRef<HTMLDivElement>(null);
 	const [player, setPlayer] = useState<CharacterPlayer | null>(null);
@@ -53,7 +53,7 @@ function Playing({
 		if (!host.current) return;
 		let made: CharacterPlayer;
 		try {
-			made = new CharacterPlayer(host.current, pack);
+			made = new CharacterPlayer(host.current, pack, () => onBroken(pack));
 		} catch {
 			onBroken(pack);
 			return;
@@ -75,7 +75,7 @@ function Playing({
 			ref={host}
 			aria-hidden
 			data-testid="character-stage"
-			className="size-full"
+			className="relative size-full"
 			onPointerDown={poke ? () => player?.poke() : undefined}
 		/>
 	);

@@ -4,7 +4,13 @@
  * 警示色；两栏说明；工具组清单可折叠；不用电脑时没有 computer 组、SSH 写「连不上」。走 mock 后端（`MockBots`）。
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import {
+	fireEvent,
+	render,
+	screen,
+	waitFor,
+	within,
+} from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { M44_IDS, M46_IDS } from "../../mock/fixtures";
@@ -47,8 +53,14 @@ async function card(): Promise<HTMLElement> {
 	return screen.findByTestId("bot-reach");
 }
 
+/** 点开标题旁的说明图标，返回说明。 */
+function openTip(name: string): HTMLElement {
+	fireEvent.click(screen.getByRole("button", { name: `「${name}」的说明` }));
+	return screen.getByRole("tooltip");
+}
+
 describe("BotReachCard", () => {
-	it("专职 Bot：电脑卡之后；凭据、全局项、放宽项与两栏说明", async () => {
+	it("专职 Bot：电脑卡之后；凭据、全局项、放宽项与规则", async () => {
 		mount(M44_IDS.researcher);
 		const c = await card();
 		// 电脑卡之后
@@ -58,14 +70,12 @@ describe("BotReachCard", () => {
 		).toBeTruthy();
 
 		expect(c).toHaveTextContent("共享电脑");
-		expect(c).toHaveTextContent(
-			"只装载 Oryn 内置技能与它自己的技能，别的 Bot 的不装载 · 现有 1 个",
-		);
+		expect(within(c).getByTestId("reach-skill-count")).toHaveTextContent("1");
 		expect(c).not.toHaveTextContent(`b${M44_IDS.researcherShort}-*`);
 		expect(c).toHaveTextContent("能调用、拿不到值：");
 		expect(c).toHaveTextContent("git/github.com/token");
 		expect(within(c).getByTestId("reach-env-secrets")).toHaveTextContent(
-			"以环境变量下发到电脑，电脑上读得到值： NPM_TOKEN",
+			"电脑上读得到这些值： NPM_TOKEN",
 		);
 		// 全局项：标「所有 Bot 共用」，链到各自的设置页；MCP 按 Bot 设定（使用范围在全局助手设置里）
 		expect(within(c).getAllByText("所有 Bot 共用")).toHaveLength(5);
@@ -90,28 +100,28 @@ describe("BotReachCard", () => {
 		);
 		expect(warns).toEqual(
 			expect.arrayContaining([
-				expect.stringContaining("联网开着"),
+				expect.stringContaining("联网后可能读到"),
 				expect.stringContaining("直接放行"),
 				expect.stringContaining("bastion"),
 			]),
 		);
-		// 两栏
-		const enforced = within(c).getByTestId("reach-enforced");
-		expect(enforced).toHaveTextContent("凭据由出站代理注入");
+		// 规则：一定会问主人的、不过守门人的常驻，其余点图标看
+		expect(c.querySelector('[data-rule="confirm_ops"]')).toBeVisible();
+		expect(c.querySelector('[data-rule="computer_actions"]')).toBeVisible();
+		expect(c.querySelector('[data-rule="private_memory"]')).toBeNull();
+		const enforced = openTip("强制执行");
+		expect(enforced).toHaveTextContent("它只能看到凭据的占位符");
 		expect(
 			enforced.querySelector('[data-rule="private_memory"]'),
 		).not.toBeNull();
-		const advisory = within(c).getByTestId("reach-advisory");
-		expect(
-			advisory.querySelector('[data-rule="computer_actions"]'),
-		).not.toBeNull();
-		expect(advisory).toHaveTextContent("persona 只决定语气");
+		expect(enforced.querySelector('[data-rule="confirm_ops"]')).toBeNull();
+		fireEvent.pointerDown(document.body);
+		expect(screen.queryByRole("tooltip")).toBeNull();
+		expect(openTip("仅提示词约束")).toHaveTextContent("说话风格只管语气");
+		fireEvent.pointerDown(document.body);
+		expect(openTip("联网")).toHaveTextContent("管不到它的电脑");
 		// 工具组可折叠，默认收起
-		const tools = within(c).getByTestId("reach-tools");
-		expect(tools).not.toHaveAttribute("open");
-		expect(
-			tools.querySelector('[data-tool-group="computer"]'),
-		).toHaveTextContent("首次启动后出现");
+		expect(within(c).getByTestId("reach-tools")).not.toHaveAttribute("open");
 	});
 
 	it("MCP 的范围按这个 Bot 算：只给部分工具、不给部分工具、整台不给；不可用的不写「不给」", async () => {
@@ -157,15 +167,9 @@ describe("BotReachCard", () => {
 			).toBeNull(),
 		);
 		expect(
-			within(c)
-				.getByTestId("reach-enforced")
-				.querySelector('[data-rule="no_computer"]'),
+			openTip("强制执行").querySelector('[data-rule="no_computer"]'),
 		).not.toBeNull();
 		expect(c).toHaveTextContent("它不用电脑，连不上：");
-		expect(
-			within(c)
-				.getByTestId("reach-advisory")
-				.querySelector('[data-rule="computer_actions"]'),
-		).toBeNull();
+		expect(c.querySelector('[data-rule="computer_actions"]')).toBeNull();
 	});
 });

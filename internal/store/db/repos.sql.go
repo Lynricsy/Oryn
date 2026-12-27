@@ -285,6 +285,43 @@ func (q *Queries) ListRepoCommitThreads(ctx context.Context, arg ListRepoCommitT
 	return items, nil
 }
 
+const listRepoPullThreads = `-- name: ListRepoPullThreads :many
+SELECT tp.number, tp.thread_id, t.title
+FROM thread_pulls tp JOIN threads t ON t.id = tp.thread_id
+WHERE tp.repo_id = ?1 AND tp.unlinked = 0
+ORDER BY tp.linked_at, tp.thread_id
+`
+
+type ListRepoPullThreadsRow struct {
+	Number   int64  `json:"number"`
+	ThreadID string `json:"threadId"`
+	Title    string `json:"title"`
+}
+
+// Threads linked to pull requests of a repository, earliest link first.
+func (q *Queries) ListRepoPullThreads(ctx context.Context, repoID int64) ([]ListRepoPullThreadsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listRepoPullThreads, repoID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListRepoPullThreadsRow{}
+	for rows.Next() {
+		var i ListRepoPullThreadsRow
+		if err := rows.Scan(&i.Number, &i.ThreadID, &i.Title); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSampledCommitThreads = `-- name: ListSampledCommitThreads :many
 SELECT tc.sha, tc.thread_id, t.title
 FROM thread_commits tc JOIN threads t ON t.id = tc.thread_id
@@ -325,6 +362,60 @@ func (q *Queries) ListSampledCommitThreads(ctx context.Context, arg ListSampledC
 	for rows.Next() {
 		var i ListSampledCommitThreadsRow
 		if err := rows.Scan(&i.Sha, &i.ThreadID, &i.Title); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listThreadsModelSourceEntries = `-- name: ListThreadsModelSourceEntries :many
+SELECT thread_id, type, ts, payload FROM entries
+WHERE thread_id IN (/*SLICE:thread_ids*/?) AND instr(file, '/') = 0
+  AND type IN ('model_change', 'custom')
+  AND (type = 'model_change' OR instr(payload, CAST('oryn-model-source' AS BLOB)) > 0)
+ORDER BY thread_id, seq
+`
+
+type ListThreadsModelSourceEntriesRow struct {
+	ThreadID string `json:"threadId"`
+	Type     string `json:"type"`
+	Ts       *int64 `json:"ts"`
+	Payload  []byte `json:"payload"`
+}
+
+// Main-session model source trail of several threads, oldest first. Explicit type IN (...) matches partial index entries_main_model.
+func (q *Queries) ListThreadsModelSourceEntries(ctx context.Context, threadIds []string) ([]ListThreadsModelSourceEntriesRow, error) {
+	query := listThreadsModelSourceEntries
+	var queryParams []interface{}
+	if len(threadIds) > 0 {
+		for _, v := range threadIds {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:thread_ids*/?", strings.Repeat(",?", len(threadIds))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:thread_ids*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListThreadsModelSourceEntriesRow{}
+	for rows.Next() {
+		var i ListThreadsModelSourceEntriesRow
+		if err := rows.Scan(
+			&i.ThreadID,
+			&i.Type,
+			&i.Ts,
+			&i.Payload,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

@@ -144,10 +144,10 @@ func (s *Service) QuestionThreadRetired(threadID string) {
 func questionTools() []apigen.OmpFrame {
 	return []apigen.OmpFrame{
 		tool(ToolAskOwner, "Put a question card in front of the owner and return at once; it does not wait. The answer arrives later as an automatic message beginning with \"[Oryn question <questionId>\". At most 5 cards can wait at a time; an unanswered card expires after 7 days. Nothing is ever chosen on the owner's behalf.", obj{
-			"question": str("The question, as plain text (max 1000 characters). Links and Markdown are not rendered. Include what the owner needs to decide."),
+			"question": str("The question, as Markdown (max 1000 characters). Include what the owner needs to decide, and link every thread, artifact, file, PR or page you mention, written as in your replies, so the owner can open it from the card. Web images show as links."),
 			"options": obj{"type": "array", "maxItems": questionOptionsMax, "description": "2 to 8 choices. Omit for a free-text question. The owner can always write their own answer instead.",
 				"items": obj{"type": "object", "additionalProperties": false, "required": []string{"label"}, "properties": obj{
-					"label":       str("The choice, as plain text (max 200 characters)."),
+					"label":       str("The choice, in one line (max 200 characters). References work; other Markdown does not."),
 					"description": str("What choosing it means (max 300 characters)."),
 				}}},
 			"multi":       boolean("Let the owner pick several options (default false)."),

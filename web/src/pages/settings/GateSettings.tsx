@@ -2,10 +2,10 @@
  * 设置 → 守门人（M42）：助手对外动作的审查与确认。近 7 天的统计与最近审查记录在「记录」标签，其余在「设置」标签：
  * 1. 模式：自动（缺省）/ 每次问我 / 全部放行，单选即保存。
  * 2. 近 7 天：外部调用、免审、进审查、拦下、出卡、底线卡、限额卡、平均审查延迟；外部调用带按天的迷你曲线。
- * 3. 工具（`GateToolsGroup`）：按 MCP 服务器分组的判定预览与覆盖、「不信任注解」开关，以及过守门人的 oryn 操作。
- * 4. 限额：每小时对外消息、每天新收件人、单条收件人与批量删除阈值，本地校验上下限，整组保存。
+ * 3. 工具（`GateToolsGroup`）：按 MCP 服务器分组的判定预览与覆盖、「只读工具也要审查」开关，以及过守门人的 oryn 操作。
+ * 4. 限额：分「每个 Bot」「所有 Bot 合计」「单次」三小组，本地校验上下限，整组保存。
  * 5. 我的身份与环境描述：身份一行一条，环境描述 2000 字以内，整组保存。
- * 6. 允许说明 / 禁止说明（`GateInstructions`）：逐条增删即保存。
+ * 6. 允许说明 / 先问我（`GateInstructions`）：逐条增删即保存。
  * 7. 守门人模型：`models.chain`（第一个是实际使用的）或解析失败的原因，指向「模型与角色」。
  * 8. 最近审查记录（`GateReviews`）。
  *
@@ -33,6 +33,7 @@ import {
 	useRealtimeGateSync,
 } from "../../api/gate-queries";
 import { GroupNote } from "../../components/settings/agent-config-ui";
+import { InfoTip } from "../../components/ui/InfoTip";
 import { ModelLogo } from "../../components/ui/ModelLogo";
 import {
 	Button,
@@ -65,16 +66,20 @@ import { GateToolsGroup } from "./gate/GateToolsGroup";
 import { FieldMessage, type GateArea, type GateEditor } from "./gate/gate-ui";
 
 const MODES: readonly GateMode[] = ["auto", "ask", "allow"];
-/** 网格两列：每个 Bot 的两项、所有 Bot 合计的两项（M44）、单条收件人与批量删除阈值。 */
-const LIMITS = [
-	"quotaHourly",
-	"quotaNewRecipientsDaily",
-	"totalQuotaHourly",
-	"totalQuotaNewRecipientsDaily",
-	"quotaPerMessage",
-	"bulkDeleteThreshold",
-] as const satisfies readonly (keyof GateDefaults)[];
-type LimitKey = (typeof LIMITS)[number];
+/** 三小组，每组两项。 */
+const LIMIT_GROUPS = [
+	{ key: "perBot", limits: ["quotaHourly", "quotaNewRecipientsDaily"] },
+	{
+		key: "allBots",
+		limits: ["totalQuotaHourly", "totalQuotaNewRecipientsDaily"],
+	},
+	{ key: "perAction", limits: ["quotaPerMessage", "bulkDeleteThreshold"] },
+] as const satisfies readonly {
+	key: string;
+	limits: readonly (keyof GateDefaults)[];
+}[];
+type LimitKey = (typeof LIMIT_GROUPS)[number]["limits"][number];
+const LIMITS: readonly LimitKey[] = LIMIT_GROUPS.flatMap((g) => g.limits);
 
 export default function GateSettings({ tab }: { tab?: string }): ReactNode {
 	useRealtimeGateSync();
@@ -143,11 +148,14 @@ function ModeGroup({ editor }: { editor: GateEditor }): ReactNode {
 			>
 				<ul className="glass-static divide-y divide-border overflow-hidden rounded-lg">
 					{MODES.map((m) => (
-						<li key={m}>
+						<li
+							key={m}
+							className="flex items-start transition-colors duration-150 hover:bg-raised"
+						>
 							{/* biome-ignore lint/a11y/noLabelWithoutControl: 控件为 Radio 组件（内含原生 input） */}
 							<label
 								data-gate-mode={m}
-								className="flex min-h-14 cursor-pointer items-start gap-3 py-3 pr-3 pl-3.5 transition-colors duration-150 hover:bg-raised"
+								className="flex min-h-14 min-w-0 flex-1 cursor-pointer items-start gap-3 py-3 pr-3 pl-3.5"
 							>
 								<Radio
 									name="gate-mode"
@@ -169,6 +177,15 @@ function ModeGroup({ editor }: { editor: GateEditor }): ReactNode {
 									</span>
 								</span>
 							</label>
+							{m !== "auto" && (
+								<span className="inline-flex py-3.5 pr-3.5">
+									<InfoTip
+										label={t("ui.tipOf", { name: t(`gateSettings.mode.${m}`) })}
+									>
+										{t(`gateSettings.mode.${m}Tip`)}
+									</InfoTip>
+								</span>
+							)}
 						</li>
 					))}
 				</ul>
@@ -278,54 +295,76 @@ function LimitsGroup({ editor }: { editor: GateEditor }): ReactNode {
 	// 换到「记录」标签会卸载表单，所以跟着查询参数算
 	useUnsaved(dirty || (busy && draft !== null), true);
 	return (
-		<Group id="gate-limits" title={t("gateSettings.limits.title")}>
+		<Group
+			id="gate-limits"
+			title={t("gateSettings.limits.title")}
+			tip={t("gateSettings.limits.hint")}
+		>
 			<GroupPanel>
-				<div data-draft-kept="" className="grid gap-4 sm:grid-cols-2">
-					{LIMITS.map((k) => {
-						const bad = invalid.includes(k);
-						return (
-							<FormField
-								key={k}
-								label={t(`gateSettings.limits.${k}`)}
-								aside={t("gateSettings.limits.default", { n: defaults[k] })}
-							>
-								{(p) => (
-									<div className="flex flex-col gap-1">
-										<TextInput
-											{...p}
-											type="number"
-											inputMode="numeric"
-											min={1}
-											max={GATE_LIMIT_MAX[k]}
-											step={1}
-											data-gate-limit={k}
-											aria-invalid={bad || fieldError?.field === k || undefined}
-											disabled={busy}
-											value={value(k)}
-											onChange={(e) =>
-												setDraft((d) => ({ ...d, [k]: e.target.value }))
+				<div data-draft-kept="" className="flex flex-col gap-5">
+					{LIMIT_GROUPS.map((g) => (
+						<fieldset key={g.key} className="m-0 min-w-0 border-0 p-0">
+							<legend className="mb-2 p-0 text-muted text-xs">
+								{t(`gateSettings.limits.group.${g.key}`)}
+							</legend>
+							<div className="grid gap-4 sm:grid-cols-2">
+								{g.limits.map((k: LimitKey) => {
+									const bad = invalid.includes(k);
+									return (
+										<FormField
+											key={k}
+											label={t(`gateSettings.limits.${k}`)}
+											tip={
+												k === "bulkDeleteThreshold"
+													? t("gateSettings.limits.bulkDeleteTip")
+													: undefined
 											}
-										/>
-										{bad ? (
-											<FieldMessage>
-												{t("gateSettings.limits.range", {
-													max: GATE_LIMIT_MAX[k],
-												})}
-											</FieldMessage>
-										) : (
-											fieldError?.field === k && (
-												<FieldMessage>
-													{t("gateSettings.fieldError", {
-														detail: fieldError.detail,
-													})}
-												</FieldMessage>
-											)
-										)}
-									</div>
-								)}
-							</FormField>
-						);
-					})}
+											aside={t("gateSettings.limits.default", {
+												n: defaults[k],
+											})}
+										>
+											{(p) => (
+												<div className="flex flex-col gap-1">
+													<TextInput
+														{...p}
+														type="number"
+														inputMode="numeric"
+														min={1}
+														max={GATE_LIMIT_MAX[k]}
+														step={1}
+														data-gate-limit={k}
+														aria-invalid={
+															bad || fieldError?.field === k || undefined
+														}
+														disabled={busy}
+														value={value(k)}
+														onChange={(e) =>
+															setDraft((d) => ({ ...d, [k]: e.target.value }))
+														}
+													/>
+													{bad ? (
+														<FieldMessage>
+															{t("gateSettings.limits.range", {
+																max: GATE_LIMIT_MAX[k],
+															})}
+														</FieldMessage>
+													) : (
+														fieldError?.field === k && (
+															<FieldMessage>
+																{t("gateSettings.fieldError", {
+																	detail: fieldError.detail,
+																})}
+															</FieldMessage>
+														)
+													)}
+												</div>
+											)}
+										</FormField>
+									);
+								})}
+							</div>
+						</fieldset>
+					))}
 				</div>
 				<div className="flex flex-wrap items-center justify-end gap-2">
 					<Button
@@ -375,7 +414,6 @@ function LimitsGroup({ editor }: { editor: GateEditor }): ReactNode {
 					</Button>
 				</div>
 			</GroupPanel>
-			<GroupNote>{t("gateSettings.limits.hint")}</GroupNote>
 			{editor.areaError("limits")}
 		</Group>
 	);
@@ -427,10 +465,7 @@ function AboutGroup({ editor }: { editor: GateEditor }): ReactNode {
 			<GroupPanel>
 				<FormField
 					label={t("gateSettings.about.identities")}
-					aside={t("gateSettings.about.identitiesAside", {
-						n: idList.length,
-						max: GATE_LIST_MAX,
-					})}
+					aside={t("gateSettings.about.identitiesAside")}
 				>
 					{(p) => (
 						<div className="flex flex-col gap-1">
@@ -554,7 +589,19 @@ function ModelGroup({ data }: { data: GateData }): ReactNode {
 	const { t } = useTranslation();
 	const { chain, error } = data.models;
 	return (
-		<Group id="gate-model" title={t("gateSettings.model.title")}>
+		<Group
+			id="gate-model"
+			title={t("gateSettings.model.title")}
+			tip={t("gateSettings.model.hint")}
+			action={
+				<Link
+					to="/settings/agent-models"
+					className="text-accent-ink text-xs underline-offset-2 hover:underline"
+				>
+					{t("gateSettings.model.link")}
+				</Link>
+			}
+		>
 			<GroupList>
 				{error || chain.length === 0 ? (
 					<GroupRow
@@ -608,15 +655,6 @@ function ModelGroup({ data }: { data: GateData }): ReactNode {
 					})
 				)}
 			</GroupList>
-			<GroupNote>
-				{t("gateSettings.model.hint")}{" "}
-				<Link
-					to="/settings/agent-models"
-					className="text-accent-ink underline-offset-2 hover:underline"
-				>
-					{t("gateSettings.model.link")}
-				</Link>
-			</GroupNote>
 		</Group>
 	);
 }

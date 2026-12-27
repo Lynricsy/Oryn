@@ -27,7 +27,6 @@ import { isSkillPromptCustomMessage } from "../../lib/custom-messages";
 import { elapsedSince } from "../../lib/server-clock";
 import type { ExtensionUiRequest } from "../../omp/types";
 import { realtime } from "../../realtime/socket";
-import type { JsonRecord } from "../../state/message-builder";
 import { useThread } from "../../state/stores";
 import { subagentName } from "../../state/subagent-entries";
 import { subagentVisualState } from "../../state/subagent-tree";
@@ -36,7 +35,6 @@ import { showToast } from "../../state/toasts";
 import { activeBranch } from "../../state/transcript";
 import { uiStore } from "../../state/ui";
 import { formatElapsed, isRecord } from "../../tool-render/util";
-import { recordedRun } from "../changes/turn-snapshot";
 import { useDockNotes } from "../composer/DockPill";
 import { useAgentDesktop } from "../desktop/DesktopLiveCard";
 import { AgentAvatar } from "../transcript/AgentAvatar";
@@ -102,26 +100,20 @@ export function runStart(
 	return open ? start : undefined;
 }
 
-/** `since`（本机时间）之后这一轮的结果：正常做完时给改了几个文件，否则为 null。 */
-function runResult(
+/** `since`（本机时间）之后的这一轮是不是正常做完了。 */
+function finishedSince(
 	entries: readonly Entry[],
 	leaf: string | undefined,
 	since: number,
-): { files: number } | null {
-	const messages: JsonRecord[] = [];
-	const results = new Map<string, JsonRecord>();
+): boolean {
+	let stop: unknown;
 	const now = Date.now();
 	for (const e of activeBranch(entries, leaf).flat()) {
 		if (e.ts === undefined || now - elapsedSince(e.ts, now) < since) continue;
 		const m = isRecord(e.payload) ? e.payload.message : undefined;
-		if (!isRecord(m)) continue;
-		if (m.role === "assistant") messages.push(m);
-		else if (m.role === "toolResult" && typeof m.toolCallId === "string")
-			results.set(m.toolCallId, m);
+		if (isRecord(m) && m.role === "assistant") stop = m.stopReason;
 	}
-	return messages.at(-1)?.stopReason === "stop"
-		? { files: recordedRun(messages, results, undefined).files.length }
-		: null;
+	return stop === "stop";
 }
 
 function useVisible(): boolean {
@@ -140,13 +132,13 @@ interface Ended {
 	took: number;
 }
 
-/** 刚做完的那一轮用了多久、改了几个文件；停够时间、又开始跑了就没有了。 */
+/** 刚做完的那一轮用了多久；停够时间、又开始跑了就没有了。 */
 function useJustDone(
 	threadId: string,
 	status: RunStatus | null,
 	since: number | undefined,
 	watching: boolean,
-): { took: number; files: number } | null {
+): { took: number } | null {
 	const [ended, setEnded] = useState<Ended | null>(null);
 	const was = useRef<{
 		threadId: string;
@@ -171,21 +163,18 @@ function useJustDone(
 	// 最后一条消息常比「空闲」晚到一点：每次有新内容都再看一眼
 	const entries = useThread(threadId, (s) => s.entries);
 	const leaf = useThread(threadId, (s) => s.leafEntryId);
-	const result = useMemo(
+	const ready = useMemo(
 		() =>
-			ended?.threadId === threadId
-				? runResult(entries, leaf, ended.since)
-				: null,
+			ended?.threadId === threadId && finishedSince(entries, leaf, ended.since),
 		[ended, threadId, entries, leaf],
 	);
-	const ready = result !== null;
 	const visible = useVisible();
 	useEffect(() => {
 		if (!ended || !ready || !watching || !visible) return;
 		const id = setTimeout(() => setEnded(null), DONE_MS);
 		return () => clearTimeout(id);
 	}, [ended, ready, watching, visible]);
-	return ended && result ? { took: ended.took, files: result.files } : null;
+	return ended && ready ? { took: ended.took } : null;
 }
 
 /** 同一轮里定下的起点不再往后挪：最后一条消息先到、状态重记时，按记录算出来的会变晚。 */
@@ -224,7 +213,7 @@ export interface StatusView {
 	shown: boolean;
 	/** 从什么时候开始的（本机时间） */
 	since: number | undefined;
-	done: { took: number; files: number } | null;
+	done: { took: number } | null;
 	agents: readonly AgentRow[];
 	desktop: boolean;
 	/** 看过的失败不再标红 */
@@ -521,7 +510,6 @@ export function StatusLine({
 					) : done ? (
 						<span className="min-w-0 truncate">
 							{t("statusLine.doneIn", { d: formatElapsed(done.took) })}
-							{done.files > 0 && t("statusLine.changed", { count: done.files })}
 						</span>
 					) : status === "stopping" ? (
 						<span>{t("stopRun.stopping")}</span>

@@ -253,6 +253,18 @@ export function resultFiles(result: ToolResultLike | undefined): string[] {
 
 const ASK_INTERRUPTED = "Ask interrupted by message";
 
+/** 提问（`ask`）得到了主人的回答：至少一题有内容。点了「不回答」或超时时带回的是预选的默认值，不算。 */
+export function askAnswered(result: ToolResultLike | undefined): boolean {
+	const details = isRecord(result?.details) ? result.details : undefined;
+	const answers = details?.answers;
+	return (
+		result?.isError !== true &&
+		details?.timedOut !== true &&
+		Array.isArray(answers) &&
+		answers.some((a) => isRecord(a) && !!a.answer)
+	);
+}
+
 /**
  * 提问（`ask`）是不是被一条消息结束的，是谁的：`owner` 主人改用消息回答；`message` 别的线程、协调者等自动消息先到，主人没来得及
  * 回答。来源由宿主按紧跟着的消息补（`state/transcript.ts` 的 `markAskEnded`），消息还没到时按 `owner`。不是这种情况为 null。

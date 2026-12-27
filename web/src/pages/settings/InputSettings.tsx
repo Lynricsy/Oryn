@@ -89,7 +89,6 @@ function ComposerGroup(): ReactNode {
 			setComposerPredictionSetting(doc, key, on);
 			return true;
 		});
-	const omp = t("inputSettings.predictions.omp");
 	return (
 		<Group
 			title={t("inputSettings.composer")}
@@ -100,10 +99,9 @@ function ComposerGroup(): ReactNode {
 					id="send-key"
 					icon="keyboard"
 					title={t("inputSettings.sendKey.title")}
-					meta={t("inputSettings.sendKey.hint")}
 					trailing={
 						<Select
-							className="w-40"
+							className="w-64 max-sm:w-56"
 							aria-label={t("inputSettings.sendKey.title")}
 							value={send}
 							options={SEND_KEYS.map((k) => ({
@@ -111,6 +109,10 @@ function ComposerGroup(): ReactNode {
 								label: t("inputSettings.sendKey.option", {
 									key: formatCombo(
 										{ key: "Enter", code: "Enter", mod: k === "mod" },
+										mac,
+									),
+									newline: formatCombo(
+										{ key: "Enter", code: "Enter", shift: k === "enter" },
 										mac,
 									),
 								}),
@@ -123,7 +125,8 @@ function ComposerGroup(): ReactNode {
 					id="predictions"
 					icon="sparkle"
 					title={t("inputSettings.predictions.title")}
-					meta={`${t("inputSettings.predictions.hint")} ${omp}`}
+					tip={t("inputSettings.predictions.tip")}
+					meta={t("inputSettings.predictions.hint")}
 					trailing={
 						<Toggle
 							hideLabel
@@ -137,10 +140,10 @@ function ComposerGroup(): ReactNode {
 				<GroupRow
 					icon="stack"
 					title={t("inputSettings.predictions.alternatives")}
+					tip={t("inputSettings.predictions.alternativesHint")}
 					meta={
-						settings.predictions
-							? `${t("inputSettings.predictions.alternativesHint")} ${omp}`
-							: t("inputSettings.predictions.needsPredictions")
+						!settings.predictions &&
+						t("inputSettings.predictions.needsPredictions")
 					}
 					trailing={
 						<Toggle

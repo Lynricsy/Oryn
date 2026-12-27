@@ -53,6 +53,7 @@ class FakeWebSocket implements MockSocket {
 }
 
 export function installMock() {
+	mockServer.providerLogins.seedSubscriptions();
 	const realFetch = globalThis.fetch.bind(globalThis);
 	globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
 		const req = input instanceof Request ? input : new Request(input, init);
