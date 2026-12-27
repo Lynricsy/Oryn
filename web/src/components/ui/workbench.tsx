@@ -7,10 +7,31 @@
  * - 字段标题（L2）：标题 13/550，说明并到标题行右侧，只标「可选」；说明与「可选」经 aria-describedby 读给读屏。
  */
 import { type ReactNode, useId } from "react";
+import { useTranslation } from "react-i18next";
 import type { SettingsRowId } from "../../lib/settings-index";
 import { StatusDot, type Tone } from "./data";
+import { InfoTip } from "./InfoTip";
 import { Icon, type IconName } from "./icons";
 import { FieldError } from "./primitives";
+
+/** 标题旁的说明小图标；`of` 是它在说明的标题（不是文字时另给 `name`）。 */
+function TitleTip({
+	of,
+	name,
+	children,
+}: {
+	of: ReactNode;
+	name?: string;
+	children: ReactNode;
+}): ReactNode {
+	const { t } = useTranslation();
+	const label = name ?? (typeof of === "string" ? of : undefined);
+	return (
+		<InfoTip label={label ? t("ui.tipOf", { name: label }) : t("ui.tip")}>
+			{children}
+		</InfoTip>
+	);
+}
 
 // ---------------------------------------------------------------- 分组与行
 
@@ -18,6 +39,7 @@ import { FieldError } from "./primitives";
 export function Group({
 	id: anchor,
 	title,
+	tip,
 	meta,
 	action,
 	children,
@@ -25,6 +47,8 @@ export function Group({
 	/** 设置搜索跳转的锚点 */
 	id?: SettingsRowId;
 	title: ReactNode;
+	/** 不常驻的说明：标题旁一个小图标，悬停、聚焦或点一下看 */
+	tip?: ReactNode;
 	meta?: ReactNode;
 	action?: ReactNode;
 	children: ReactNode;
@@ -38,12 +62,15 @@ export function Group({
 			className="flex flex-col gap-1.5"
 		>
 			<header className="flex min-h-[22px] items-center gap-2.5 px-1.5">
-				<h3
-					id={id}
-					className="min-w-0 flex-1 truncate font-semibold text-muted text-xs in-[.settings-body]:text-[15px] in-[.settings-body]:text-fg in-[.settings-body]:leading-6"
-				>
-					{title}
-				</h3>
+				<div className="flex min-w-0 flex-1 items-center gap-1.5">
+					<h3
+						id={id}
+						className="min-w-0 truncate font-semibold text-muted text-xs in-[.settings-body]:text-[15px] in-[.settings-body]:text-fg in-[.settings-body]:leading-6"
+					>
+						{title}
+					</h3>
+					{tip && <TitleTip of={title}>{tip}</TitleTip>}
+				</div>
 				{meta && <span className="text-muted text-xs">{meta}</span>}
 				{action}
 			</header>
@@ -92,6 +119,8 @@ export function GroupRow({
 	icon,
 	leading,
 	title,
+	tip,
+	tipName,
 	meta,
 	trailing,
 	children,
@@ -102,6 +131,10 @@ export function GroupRow({
 	/** 自定义行首图形（如 Profile 头像，宽 28px 与图标方块对齐）；与 `icon` 二选一 */
 	leading?: ReactNode;
 	title: ReactNode;
+	/** 不常驻的说明（同 `Group`） */
+	tip?: ReactNode;
+	/** `title` 不是纯文字时，说明图标的无障碍名用它 */
+	tipName?: string;
 	meta?: ReactNode;
 	trailing?: ReactNode;
 	children?: ReactNode;
@@ -117,6 +150,11 @@ export function GroupRow({
 				<div className="flex min-w-40 flex-1 flex-col gap-0.5">
 					<div className="flex min-w-0 items-center gap-1.5 font-[550] text-fg text-sm">
 						{title}
+						{tip && (
+							<TitleTip of={title} name={tipName}>
+								{tip}
+							</TitleTip>
+						)}
 					</div>
 					{meta && (
 						<div className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-xs text-muted leading-normal">
@@ -186,12 +224,15 @@ export interface FieldControlProps {
  */
 export function FormField({
 	label,
+	tip,
 	optional,
 	aside,
 	error,
 	children,
 }: {
 	label: ReactNode;
+	/** 不常驻的说明（同 `Group`） */
+	tip?: ReactNode;
 	/** 「可选」标记的文案；必填字段不传 */
 	optional?: string;
 	aside?: string;
@@ -220,6 +261,11 @@ export function FormField({
 					>
 						{label}
 					</label>
+					{tip && (
+						<span className="inline-flex self-center">
+							<TitleTip of={label}>{tip}</TitleTip>
+						</span>
+					)}
 					{optional && (
 						<span id={optId} className="text-faint text-xs">
 							{optional}

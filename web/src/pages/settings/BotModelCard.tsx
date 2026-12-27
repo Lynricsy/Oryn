@@ -13,7 +13,6 @@ import {
 	modelKey,
 } from "../../components/model-picker/ModelPicker";
 import { ModelPickerPopover } from "../../components/model-picker/ModelPickerPopover";
-import { GroupNote } from "../../components/settings/agent-config-ui";
 import { Callout } from "../../components/ui/data";
 import { ModelLogo } from "../../components/ui/ModelLogo";
 import { Button, ErrorText, Spinner } from "../../components/ui/primitives";
@@ -38,6 +37,7 @@ export function BotModelCard({ botId }: { botId: string }): ReactNode {
 	return (
 		<Group
 			title={t("botModel.title")}
+			tip={t("botModel.hint")}
 			action={q.isFetching && !q.isPending && <Spinner />}
 		>
 			<LoadError query={q} />
@@ -126,7 +126,6 @@ export function BotModelCard({ botId }: { botId: string }): ReactNode {
 				</Callout>
 			)}
 			<ErrorText error={put.error} />
-			<GroupNote>{t("botModel.hint")}</GroupNote>
 		</Group>
 	);
 }

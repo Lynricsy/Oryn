@@ -119,6 +119,8 @@ type Profile struct {
 	Name, Title             *string
 	Duties, Persona         string
 	AvatarIcon, AvatarImage *string
+	// AvatarCharacter 是角色 id。有它时 AvatarImage 一律是这个角色的静态小头像（由 Normalize 填），给画不了角色的地方用。
+	AvatarCharacter *string
 }
 
 // Normalize 校验并规范化全部字段。
@@ -136,6 +138,17 @@ func (p Profile) Normalize() (Profile, error) {
 	}
 	if out.Persona, err = Persona(p.Persona); err != nil {
 		return Profile{}, err
+	}
+	if p.AvatarCharacter != nil && *p.AvatarCharacter != "" {
+		if p.AvatarIcon != nil && *p.AvatarIcon != "" {
+			return Profile{}, invalid("avatarIcon and avatarCharacter are mutually exclusive")
+		}
+		image, ok := characterImages()[*p.AvatarCharacter]
+		if !ok {
+			return Profile{}, invalid("unknown avatarCharacter")
+		}
+		out.AvatarCharacter, out.AvatarImage = p.AvatarCharacter, &image
+		return out, nil
 	}
 	if out.AvatarIcon, out.AvatarImage, err = Avatar(p.AvatarIcon, p.AvatarImage); err != nil {
 		return Profile{}, err

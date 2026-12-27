@@ -284,7 +284,9 @@ export function GateInstructions({
 					</div>
 				</GroupPanel>
 			</div>
-			<GroupNote>{t(`gateSettings.${kind}.hint`)}</GroupNote>
+			{kind === "allow" && (
+				<GroupNote>{t("gateSettings.allow.hint")}</GroupNote>
+			)}
 			{editor.areaError(kind)}
 		</Group>
 	);

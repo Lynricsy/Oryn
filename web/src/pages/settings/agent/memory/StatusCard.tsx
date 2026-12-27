@@ -12,6 +12,7 @@ import {
 } from "../../../../api/memory-queries";
 import { GroupNote } from "../../../../components/settings/agent-config-ui";
 import { Callout, type Tone } from "../../../../components/ui/data";
+import { InfoTip } from "../../../../components/ui/InfoTip";
 import { IconButton } from "../../../../components/ui/primitives";
 import { Skeleton } from "../../../../components/ui/QueryState";
 import {
@@ -201,25 +202,27 @@ function PendingDeletes(): ReactNode {
 			<GroupList>
 				{items.map((d) => (
 					<ItemRow key={d.documentId}>
-						<code
-							className="min-w-0 truncate font-mono text-fg text-xs"
-							title={d.documentId}
-						>
-							{d.documentId}
-						</code>
-						<ItemMeta>
-							<span>
+						<span className="flex min-w-0 items-center gap-1.5">
+							<code
+								className="min-w-0 truncate font-mono text-fg text-xs"
+								title={d.documentId}
+							>
+								{d.documentId}
+							</code>
+							<InfoTip label={t("ui.tipOf", { name: d.documentId })}>
 								{t("memoryPage.status.pendingMeta", {
 									n: d.attempts,
 									when: formatRelative(secToMs(d.nextAttemptAt)),
 								})}
-							</span>
-							{d.lastError && (
+							</InfoTip>
+						</span>
+						{d.lastError && (
+							<ItemMeta>
 								<span className="break-words">
 									{t("memoryPage.status.detail", { detail: d.lastError })}
 								</span>
-							)}
-						</ItemMeta>
+							</ItemMeta>
+						)}
 					</ItemRow>
 				))}
 			</GroupList>
