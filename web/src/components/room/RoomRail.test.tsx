@@ -198,8 +198,7 @@ describe("状态行与等主人的卡", () => {
 
 describe("自动回复", () => {
 	it("在行上关掉：那一行写「仅 @ 时回复」，详情里同一个开关也关着；@ 它仍写会回复", async () => {
-		patch = idle;
-		await mount(M46_IDS.launch);
+		await mount(M46_IDS.empty);
 		const sw = () => within(row(M46_IDS.writer)).getByRole("switch");
 		await waitFor(() => expect(sw()).toBeChecked());
 		expect(sw()).toHaveAccessibleName("写手自动回复");
@@ -559,7 +558,11 @@ describe("手机", () => {
 		expect(input).toHaveValue("写到一半");
 
 		fireEvent.click(screen.getByTestId("rail-toggle"));
-		fireEvent.click(screen.getByRole("button", { name: "点名写手" }));
+		fireEvent.click(
+			within(await openMember(M46_IDS.writer)).getByRole("button", {
+				name: "点名",
+			}),
+		);
 		expect(screen.getByTestId("room-side")).not.toBeVisible();
 		expect(input).toHaveValue("写到一半 @写手 ");
 	});
