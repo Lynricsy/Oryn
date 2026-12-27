@@ -435,6 +435,7 @@ describe("SpacePage", () => {
 				name: "另一个空间",
 				goal: "另一个目标",
 				notifyLevel: "important",
+				reviewMode: "off",
 				threadId: M9_IDS.spaceIdle,
 				createdAt: 1,
 				updatedAt: 1,

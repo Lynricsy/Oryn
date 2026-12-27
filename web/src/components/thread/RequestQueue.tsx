@@ -18,6 +18,7 @@ import { levelOf } from "../../lib/approval-level";
 import { parseGateCard } from "../../lib/gate-card";
 import { parseToolApproval, type ToolApproval } from "../../lib/tool-approval";
 import type { ExtensionUiRequest } from "../../omp/types";
+import { isReviewAsk, ReviewAsk } from "../review/ReviewAsk";
 import { Icon, type IconName } from "../ui/icons";
 import { baseName, toolLabel } from "./approval-title";
 import {
@@ -237,12 +238,16 @@ export function RequestQueue({
 				)}
 				<NoteDraftsContext.Provider value={notes}>
 					<InQueueContext.Provider value={true}>
-						<UiRequestCard
-							key={req.id}
-							threadId={threadId}
-							req={req}
-							queued={0}
-						/>
+						{isReviewAsk(req) ? (
+							<ReviewAsk key={req.id} threadId={threadId} req={req} />
+						) : (
+							<UiRequestCard
+								key={req.id}
+								threadId={threadId}
+								req={req}
+								queued={0}
+							/>
+						)}
 					</InQueueContext.Provider>
 				</NoteDraftsContext.Provider>
 			</div>

@@ -261,7 +261,7 @@ describe("自动重试", () => {
 
 	it("一直失败时只有一条报错，写明原因、次数与原文", () => {
 		const box = mount([user, failed(2), failed(3)]);
-		expect(screen.getAllByText(/出错：模型限流/)).toHaveLength(1);
+		expect(screen.getAllByText("模型限流")).toHaveLength(1);
 		expect(box.textContent).toContain("已连续失败 2 次");
 		expect(box.textContent).toContain("429 Too Many Requests");
 	});

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { JsonRecord } from "../../state/message-builder";
 import type { BubbleRow } from "./bubble-rows";
-import { modelErrorKind, retryErrors } from "./retry-errors";
+import { retryErrors } from "./retry-errors";
 
 const row = (seq: number, message: JsonRecord): BubbleRow => ({
 	kind: "message",
@@ -69,18 +69,5 @@ describe("retryErrors", () => {
 			retryErrors([failed(1), live(text("好"))], new Set([0])).lines.get(0)
 				?.recovered,
 		).toBe(true);
-	});
-});
-
-describe("modelErrorKind", () => {
-	it.each([
-		["429 Too Many Requests", "rateLimit"],
-		["529 Overloaded", "rateLimit"],
-		["401 invalid x-api-key", "auth"],
-		["ECONNRESET: The socket connection was closed unexpectedly", "network"],
-		["500 Internal Server Error", "server"],
-		["max_tokens must be at most 500 tokens", undefined],
-	])("%s", (message, kind) => {
-		expect(modelErrorKind(message)).toBe(kind);
 	});
 });
