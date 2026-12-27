@@ -35,6 +35,7 @@ export function ProjectAgentConfigCard({
 				<FileBrowser
 					sources={sources}
 					storageKey={`project.${project.id}.agent-config`}
+					openFirst
 				/>
 			</div>
 			{result && result.warnings.length > 0 && (

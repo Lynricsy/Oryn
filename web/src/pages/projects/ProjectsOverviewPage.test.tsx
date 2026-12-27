@@ -63,7 +63,7 @@ describe("ProjectsOverviewPage", () => {
 		);
 		mount("/projects");
 		expect(await screen.findByRole("alert")).toHaveTextContent(
-			"没能读取这部分内容",
+			"没能读取，请重试",
 		);
 		expect(screen.queryByTestId("projects-empty")).toBeNull();
 		down = false;

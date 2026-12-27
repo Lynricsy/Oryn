@@ -634,9 +634,9 @@ describe("设置页外框与导航", () => {
 			return title;
 		};
 		expect(await firstCard("account")).toBe("我的头像");
-		expect(await firstCard("input")).toBe("新对话默认对象");
+		expect(await firstCard("input")).toBe("新对话默认发给");
 		expect(await firstCard("bots")).toBe("Bot");
-		expect(await firstCard("agent-models")).toBe("默认 Agent 身份");
+		expect(await firstCard("agent-models")).toBe("默认名字和头像");
 	});
 });
 

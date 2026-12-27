@@ -19,6 +19,7 @@ import { formatDateTime } from "../../../lib/format";
 import { emojify } from "../../../lib/gitmoji";
 import { parseTitleCard } from "../../../lib/title";
 import { CopyIconButton } from "../home/HeaderActions";
+import { commitHeading } from "./CommitLead";
 
 type FileChange = Schemas["GitFileChange"];
 
@@ -123,7 +124,7 @@ export function CommitDetail({
 			</div>
 		);
 	const openByDefault = c.files.length <= OPEN_ALL_MAX;
-	const body = c.body.trim();
+	const { title, pull, body } = commitHeading(c.subject, c.body);
 	return (
 		<div
 			data-testid="repo-commit-detail"
@@ -133,8 +134,16 @@ export function CommitDetail({
 			<section className="flex flex-col gap-3 rounded-lg border border-border bg-panel p-4">
 				<div className="flex items-start gap-2">
 					{back}
-					<h2 className="min-w-0 flex-1 break-words pt-1 font-medium text-base text-fg">
-						{emojify(c.subject)}
+					<h2
+						title={`${c.subject}\n\n${c.body}`.trim()}
+						className="min-w-0 flex-1 break-words pt-1 font-medium text-base text-fg"
+					>
+						{title}
+						{pull && (
+							<span className="ml-2 whitespace-nowrap font-normal text-[var(--violet)] text-sm">
+								#{pull}
+							</span>
+						)}
 					</h2>
 					<CopyIconButton
 						icon="copy"
@@ -217,12 +226,16 @@ export function CommitDetail({
 			</section>
 			<div className="flex items-center gap-2 px-1 text-muted text-xs">
 				<span className="font-medium">
-					{t("projectRepo.commit.filesChanged", { count: c.files.length })}
+					{c.files.length > 0
+						? t("projectRepo.commit.filesChanged", { count: c.files.length })
+						: t("projectRepo.commit.noFiles")}
 				</span>
-				<span className="font-mono text-2xs tabular-nums">
-					<span className="text-ok">{`+${c.additions}`}</span>
-					<span className="ml-1.5 text-err">{`−${c.deletions}`}</span>
-				</span>
+				{c.files.length > 0 && (
+					<span className="font-mono text-2xs tabular-nums">
+						<span className="text-ok">{`+${c.additions}`}</span>
+						<span className="ml-1.5 text-err">{`−${c.deletions}`}</span>
+					</span>
+				)}
 			</div>
 			{c.truncated && (
 				<Callout tone="neutral" icon="info">
