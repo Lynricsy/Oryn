@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
 // 比较段与变化的各部分必须加得回合计，花费排名之外的分组也不能丢。
@@ -58,6 +59,17 @@ func TestUsageCompareAndChanges(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, gift.Total.InputTokens+gift.Total.OutputTokens+gift.Total.CacheReadTokens+gift.Total.CacheWriteTokens, *m.UnpricedTokens)
 	assert.Positive(t, *m.UnpricedTokens)
+	assert.Zero(t, *m.UnpricedRequests)
+
+	// 按张收费又没返回价格的出图没有 token，按次数报；报错的不算
+	none := func(p *db.InsertUsageRecordParams) {
+		p.InputTokens, p.OutputTokens, p.CacheReadTokens, p.CacheWriteTokens = 0, 0, 0, 0
+	}
+	f.usage("T-1", dayD+2*d+1, "image", 0, none)
+	f.usage("T-1", dayD+2*d+2, "image", 0, none, func(p *db.InsertUsageRecordParams) { p.StopReason = "error" })
+	m, err = Usage(f.ctx, f.st.Q, UsageQuery{GroupBy: GroupModel, From: dayD + 2*d, To: dayD + 3*d})
+	require.NoError(t, err)
+	assert.Equal(t, []int64{0, 1}, []int64{*m.UnpricedTokens, *m.UnpricedRequests})
 
 	c, err := Changes(f.ctx, f.st.Q, ChangesQuery{By: GroupThread, From: dayD + d, To: dayD + 2*d, CompareFrom: dayD, CompareTo: dayD + d, Limit: 1})
 	require.NoError(t, err)

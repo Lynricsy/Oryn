@@ -196,7 +196,7 @@ func identityErr(err error) error {
 	if ie.Code == identity.CodeTooLarge {
 		return &statusError{http.StatusRequestEntityTooLarge, ie.Code, ie.Message}
 	}
-	return errInvalid(ie.Message)
+	return &statusError{http.StatusBadRequest, ie.Code, ie.Message}
 }
 
 // validIdentityName 见 identity.Name。

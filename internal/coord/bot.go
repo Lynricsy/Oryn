@@ -165,7 +165,7 @@ func botToolDefs() []apigen.OmpFrame {
 			"persona":         str("Your persona: voice, manner and standing preferences, in your own words (at most 30000 characters). It never relaxes your rules."),
 			"avatarIcon":      str("A single emoji or Nerd Font glyph as your avatar (replaces an avatar image)."),
 			"avatarImage":     str("A data:image/(png|webp|jpeg);base64 URL of at most 128KiB as your avatar (replaces an avatar icon)."),
-			"avatarCharacter": enum("An animated character as your avatar (replaces an avatar icon or image): fox (white), redfox, owl, snowowl, cat (orange) or blackcat.", identity.Characters()...),
+			"avatarCharacter": str("An animated character as your avatar (replaces an avatar icon or image): fox (white), redfox, owl, snowowl, cat (orange) or blackcat, or the id of a character the owner made (chr_…, see listCharacters)."),
 		}),
 		tool(ToolSetEffort, "Set how hard you think in your main conversation. \"default\" goes back to the owner's setting; the owner changing that setting also resets yours.", obj{
 			"level": enum("Thinking level.", "off", "minimal", "low", "medium", "high", "xhigh", "max", "persistent", "auto", "default"),
@@ -184,7 +184,7 @@ func botToolDefs() []apigen.OmpFrame {
 			"duties":          str("Its job: role, responsibilities and how to do the work, in the second person (at most 30000 characters). It never relaxes its rules."),
 			"persona":         str("Its voice and manner, in the second person (at most 30000 characters). Optional."),
 			"avatarIcon":      str("A single emoji or Nerd Font glyph as its avatar."),
-			"avatarCharacter": enum("An animated character as its avatar, instead of avatarIcon: fox (white), redfox, owl, snowowl, cat (orange) or blackcat.", identity.Characters()...),
+			"avatarCharacter": str("An animated character as its avatar, instead of avatarIcon: fox (white), redfox, owl, snowowl, cat (orange) or blackcat, or the id of a character the owner made (chr_…, see listCharacters)."),
 		}, "name", "duties"),
 		tool(ToolArchiveBot, "Archive a specialist bot you created (its main conversation is archived and its schedules pause; the owner can restore it). You cannot archive bots the owner or other bots created. In automatic turns the owner confirms first.", obj{
 			"botId": str("The bot's id (bot_…)."),
@@ -289,7 +289,7 @@ func (s *Service) toolUpdateProfile(ctx context.Context, c toolCtx, b db.Bot) (a
 		next.AvatarIcon, next.AvatarImage, next.AvatarCharacter = a.AvatarIcon, a.AvatarImage, a.AvatarCharacter
 		changed = append(changed, "avatar")
 	}
-	next, err := next.Normalize()
+	next, err := s.bots.Normalize(ctx, next)
 	if err != nil {
 		return nil, botErr(err)
 	}
@@ -616,7 +616,7 @@ func (s *Service) toolCreateBot(ctx context.Context, c toolCtx, b db.Bot) (any, 
 	case a.Duties == "":
 		return nil, errf(CodeInvalid, "duties is required: describe its role and responsibilities")
 	}
-	if _, err := (identity.Profile{Name: &a.Name, Title: a.Title, Duties: a.Duties, Persona: a.Persona, AvatarIcon: a.AvatarIcon, AvatarCharacter: a.AvatarCharacter}).Normalize(); err != nil {
+	if _, err := s.bots.Normalize(ctx, identity.Profile{Name: &a.Name, Title: a.Title, Duties: a.Duties, Persona: a.Persona, AvatarIcon: a.AvatarIcon, AvatarCharacter: a.AvatarCharacter}); err != nil {
 		return nil, botErr(err)
 	}
 	if err := s.allowMutate(c); err != nil {

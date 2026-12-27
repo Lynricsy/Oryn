@@ -27,6 +27,66 @@ export type GroupDim =
 	| "thread"
 	| "purpose";
 
+/** 有名字的用途（文案键：`memory:extract` 的冒号写成 `-`） */
+const PURPOSES = [
+	"title",
+	"title-drift",
+	"title-fork",
+	"auto-thinking",
+	"auto-prewalk",
+	"auto-parallel",
+	"auto-graph",
+	"memory",
+	"memory-extract",
+	"memory-consolidate",
+	"memory-relevance",
+	"cache-warm",
+	"compaction",
+	"compaction-handoff",
+	"branch-summary",
+	"discarded-turn",
+	"btw",
+	"recap",
+	"step-summary",
+	"composer-prediction",
+	"commit-message",
+	"job-widget",
+	"job-caption",
+	"task-label",
+	"task-completion-probe",
+	"unexpected-stop",
+	"judge",
+	"judge_batch",
+	"tool-interceptor",
+	"find",
+	"web-search",
+	"ttsr",
+	"omfg",
+	"edit-repair",
+	"magic-edit",
+	"image-gen",
+	"image-describe",
+	"image-question",
+	"character",
+	"speech-rewrite",
+	"skill-description",
+	"extension",
+	"unknown",
+] as const;
+
+/** 用途的显示名；`<用途>:<细分>` 没有单独的名字时写「用途 · 细分」，认不出的照键显示。 */
+function purposeName(key: string, t: TFunction): string {
+	const named = (k: string) => {
+		const p = PURPOSES.find((x) => x === k.replaceAll(":", "-"));
+		return p && t(`stats.purpose.${p}`);
+	};
+	const whole = named(key);
+	if (whole) return whole;
+	const cut = key.indexOf(":");
+	const base = cut > 0 && named(key.slice(0, cut));
+	return base ? `${base} · ${key.slice(cut + 1)}` : key;
+}
+
 /**
  * 分组的显示名与全名（`title`，悬停提示）：折叠项为「其他」，空键按维度给（无项目 / 无空间 / 已删除的线程 / 对话回合）；
  * 模型键 `<provider>/<model>` 显示完整的模型名（中转站的 `openrouter/anthropic/x` 只留最后一段），整个键进 title；
@@ -46,6 +106,7 @@ export function groupName(
 		return { name: g.key.slice(g.key.lastIndexOf("/") + 1), title: g.key };
 	}
 	if (dim === "provider") return { name: providerLabel(g.key), title: g.key };
+	if (dim === "purpose") return { name: purposeName(g.key, t), title: g.key };
 	const name = g.label || g.key;
 	return { name, title: g.label ? `${g.label} (${g.key})` : g.key };
 }
@@ -64,6 +125,18 @@ export function shortModelLabels(keys: readonly string[]): string[] {
 	return names.map((n) =>
 		names.filter((o) => o.short === n.short).length > 1 ? n.full : n.short,
 	);
+}
+
+/**
+ * 用过却算不出花费的写法：有 token 的是模型没有标价；连 token 也没有的是花费未知（按张收费又没返回价格的
+ * 出图、没等到结果的请求）。有花费、没用过或全都报错时为 undefined。
+ */
+export function unpricedKey(
+	list: readonly UsageStat[],
+): "noPrice" | "unknown" | undefined {
+	if (list.some((s) => s.costUsd > 0)) return undefined;
+	if (list.some((s) => tokensOf(s) > 0)) return "noPrice";
+	return list.some((s) => s.requests > s.requestErrors) ? "unknown" : undefined;
 }
 
 /** 四类 token 之和。 */
@@ -90,9 +163,10 @@ export function statCost(usd: number): string {
 		: `$${Math.round(usd).toLocaleString("en-US")}`;
 }
 
-/** 数量：约三位有效数字，k / M / B。 */
+/** 数量：约三位有效数字，k / M / B；平均下来不到一个写「<1」。 */
 export function statCount(n: number): string {
 	if (!Number.isFinite(n)) return "0";
+	if (n > 0 && n < 1) return "<1";
 	if (n < 1000) return String(Math.round(n));
 	if (n < 1e6) return `${(n / 1e3).toFixed(n < 1e5 ? 1 : 0)}k`;
 	if (n < 1e9) return `${(n / 1e6).toFixed(n < 1e8 ? 1 : 0)}M`;

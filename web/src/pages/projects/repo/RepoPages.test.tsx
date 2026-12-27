@@ -21,7 +21,7 @@ import { BranchesPage } from "./BranchesPage";
 import { commitHeading } from "./CommitLead";
 import { CommitsPage } from "./CommitsPage";
 import { FilesPage } from "./FilesPage";
-import { TagsPage } from "./TagsPage";
+import { barMax, TagsPage } from "./TagsPage";
 
 const download = vi.hoisted(() => vi.fn());
 vi.mock("../../../lib/artifacts/download", () => ({ downloadUrl: download }));
@@ -236,6 +236,17 @@ describe("提交子页", () => {
 	});
 });
 
+describe("版本横条的满格", () => {
+	it.each([
+		["相差不到两倍时等比到最大", [200, 126, 2], 200],
+		["特别大的一版封顶，第二名占八成", [1148, 129, 3], 161.25],
+		["只有一版", [5], 5],
+		["都没有提交", [0, 0], 1],
+	])("%s", (_, counts, want) => {
+		expect(barMax(counts)).toBe(want);
+	});
+});
+
 describe("提交详情的标题", () => {
 	it.each([
 		[
@@ -262,7 +273,7 @@ describe("提交详情的标题", () => {
 describe("分支与标签子页", () => {
 	it("分支：默认分支第一并带「默认」，文件入口带 ?ref=", async () => {
 		mount(`/projects/${ORYN}/branches`);
-		const rows = await screen.findAllByTestId("repo-ref-row");
+		const rows = await screen.findAllByTestId("repo-branch");
 		expect(rows.map((r) => r.dataset.ref)).toEqual([
 			"main",
 			"feature/repo-browser",
@@ -274,7 +285,9 @@ describe("分支与标签子页", () => {
 			within(rows[1] as HTMLElement).queryByText("默认"),
 		).not.toBeInTheDocument();
 		expect(
-			within(rows[1] as HTMLElement).getByRole("link", { name: "文件" }),
+			within(rows[1] as HTMLElement).getByRole("link", {
+				name: "feature/repo-browser 的文件",
+			}),
 		).toHaveAttribute(
 			"href",
 			`/projects/${ORYN}/files?ref=feature%2Frepo-browser`,
@@ -287,10 +300,58 @@ describe("分支与标签子页", () => {
 		).toBeInTheDocument();
 	});
 
-	it("标签：列出 v0.1.0", async () => {
+	it("分支：卡上写检查、领先落后与 PR；?show= 只看一类", async () => {
+		mount(`/projects/${ORYN}/branches?show=open`);
+		const card = await screen.findByTestId("repo-branch");
+		expect(card.dataset.ref).toBe("feature/repo-browser");
+		expect(within(card).getByText("检查中 4/7")).toBeInTheDocument();
+		expect(
+			within(card).getByRole("img", { name: /^比 main 多 1 个、/ }),
+		).toBeInTheDocument();
+		expect(within(card).getByRole("link", { name: "#12" })).toHaveAttribute(
+			"target",
+			"_blank",
+		);
+		fireEvent.click(screen.getByRole("button", { name: "已结束" }));
+		expect(await screen.findByText("没有找到")).toBeInTheDocument();
+		expect(screen.queryByTestId("repo-branch")).not.toBeInTheDocument();
+	});
+
+	it("标签：默认打开最近一版，左边另有还没发布的", async () => {
 		mount(`/projects/${ORYN}/tags`);
-		const rows = await screen.findAllByTestId("repo-ref-row");
-		expect(rows.map((r) => r.dataset.ref)).toEqual(["v0.1.0"]);
+		const list = await screen.findByTestId("repo-versions");
+		expect(
+			within(list)
+				.getAllByRole("button")
+				.map((b) => b.dataset.version),
+		).toEqual(["HEAD", "v0.1.0"]);
+		const detail = await screen.findByTestId("repo-version");
+		expect(
+			within(detail).getByRole("heading", { name: "v0.1.0" }),
+		).toBeInTheDocument();
+		expect(
+			within(detail).getByRole("link", { name: "看文件" }),
+		).toHaveAttribute("href", `/projects/${ORYN}/files?ref=v0.1.0`);
+		fireEvent.click(
+			await within(detail).findByRole("button", { name: "发布说明" }),
+		);
+		expect(
+			await within(detail).findByText("能跟人打招呼了"),
+		).toBeInTheDocument();
+		fireEvent.click(within(list).getByRole("button", { name: /未发布/ }));
+		expect(await screen.findByText("v0.1.0 之后")).toBeInTheDocument();
+	});
+
+	it("标签：窄屏先是列表，点开是详情，返回回到列表", async () => {
+		window.innerWidth = 390;
+		mount(`/projects/${ORYN}/tags`);
+		const list = await screen.findByTestId("repo-versions");
+		expect(screen.queryByTestId("repo-version")).not.toBeInTheDocument();
+		fireEvent.click(within(list).getByRole("button", { name: /v0.1.0/ }));
+		const detail = await screen.findByTestId("repo-version");
+		expect(screen.queryByTestId("repo-versions")).not.toBeInTheDocument();
+		fireEvent.click(within(detail).getByRole("button", { name: "返回" }));
+		expect(await screen.findByTestId("repo-versions")).toBeInTheDocument();
 	});
 
 	it("镜像不可读时只有一条说明", async () => {

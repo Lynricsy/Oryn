@@ -79,6 +79,10 @@ RETURNING trigger_id, trigger_dispatches;
 -- name: ListRoomMembers :many
 SELECT * FROM room_members WHERE room_id = @room_id ORDER BY joined_at, bot_id;
 
+-- name: SetRoomMemberAutoReply :execrows
+UPDATE room_members SET auto_reply = @auto_reply
+WHERE room_id = @room_id AND bot_id = @bot_id AND inactive_reason IS NULL;
+
 -- name: GetRoomMember :one
 SELECT * FROM room_members WHERE room_id = @room_id AND bot_id = @bot_id;
 

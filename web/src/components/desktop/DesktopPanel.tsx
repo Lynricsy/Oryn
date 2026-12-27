@@ -76,7 +76,7 @@ import {
 	screenDesktop,
 	screenOf,
 } from "../../lib/desktop-screens";
-import { useCoarsePointer } from "../../lib/viewport";
+import { useBreakpoint, useCoarsePointer } from "../../lib/viewport";
 import { answerUi, wakeThread } from "../../state/actions";
 import { uiStore, useDesktopScale, useUi } from "../../state/ui";
 import { ChromeLead, ChromeTail } from "../layout/WindowControls";
@@ -240,51 +240,66 @@ function StageCover({
 function OrbCover({
 	orb,
 	onWake,
+	standalone,
 }: {
 	orb: Orb;
 	onWake: () => Promise<unknown>;
+	/** 不在线程里（Bot 的电脑）：启动失败的原因和「唤醒」就写在这里 */
+	standalone: boolean;
 }): ReactNode {
 	const { t } = useTranslation();
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<unknown>(null);
 	const state = orb.state;
+	const wake = (
+		<>
+			<Button
+				variant="accent"
+				icon="play"
+				busy={busy}
+				onClick={async () => {
+					setBusy(true);
+					setError(null);
+					try {
+						await onWake();
+					} catch (e) {
+						setError(e);
+						setBusy(false);
+					}
+				}}
+			>
+				{t("deskPanel.wake")}
+			</Button>
+			<ErrorText error={error} />
+		</>
+	);
 	if (state === "frozen" || state === "stopped")
 		return (
 			<StageCover testId="desktop-asleep">
 				<OrbBead state={state} size={40} />
 				<div className="space-y-1">
-					<p className="font-medium text-fg text-sm">{t("deskPanel.asleep")}</p>
-					<p className="max-w-xs text-muted text-xs">
-						{t("deskPanel.asleepHint")}
+					<p className="font-medium text-fg text-sm">
+						{standalone ? t(`orbState.${state}`) : t("deskPanel.asleep")}
 					</p>
+					{!standalone && (
+						<p className="max-w-xs text-muted text-xs">
+							{t("deskPanel.asleepHint")}
+						</p>
+					)}
 				</div>
-				<Button
-					variant="accent"
-					icon="play"
-					busy={busy}
-					onClick={async () => {
-						setBusy(true);
-						setError(null);
-						try {
-							await onWake();
-						} catch (e) {
-							setError(e);
-							setBusy(false);
-						}
-					}}
-				>
-					{t("deskPanel.wake")}
-				</Button>
-				<ErrorText error={error} />
+				{wake}
 			</StageCover>
 		);
 	if (state === "failed")
 		return (
 			<StageCover testId="desktop-failed">
 				<OrbBead state={state} size={40} />
-				<p className="max-w-xs text-muted text-sm">
-					{t("deskPanel.orbFailed")}
+				<p className="line-clamp-4 max-w-xs text-muted text-sm [overflow-wrap:anywhere]">
+					{standalone
+						? orb.failureReason || t("botSide.computerState.failed")
+						: t("deskPanel.orbFailed")}
 				</p>
+				{standalone && wake}
 			</StageCover>
 		);
 	return (
@@ -296,6 +311,8 @@ function OrbCover({
 						<Spinner size={12} />
 						{t("deskPanel.displayStarting")}
 					</>
+				) : standalone ? (
+					t(`orbState.${state}`)
 				) : (
 					t("deskPanel.orbStarting", { state: t(`orbState.${state}`) })
 				)}
@@ -380,6 +397,7 @@ function DesktopView({
 	viewMenu,
 	pageHeader,
 	onImmersive,
+	rail,
 }: {
 	orb: Orb;
 	/** 屏幕 id（`main` 或共享电脑上专职 Bot 的 shortId） */
@@ -389,7 +407,7 @@ function DesktopView({
 	/** 非 main 屏的状态（`orb.screens[]`）；main 屏为 undefined */
 	screenState: OrbScreenState | undefined;
 	onWake: () => Promise<unknown>;
-	onAnswerAsk?: (
+	onAnswerAsk: (
 		ask: Schemas["OrbDesktopAsk"],
 		value: string,
 	) => Promise<boolean>;
@@ -401,6 +419,8 @@ function DesktopView({
 	pageHeader?: ReactNode;
 	/** 按全屏页布局时为真（卸载或换回时为假）：调用方撤掉被盖住的那份页头 */
 	onImmersive?: (on: boolean) => void;
+	/** Bot 右侧栏里的排法：画面在最上面，控件都在画面下面 */
+	rail?: DesktopRail | undefined;
 }): ReactNode {
 	const { t } = useTranslation();
 	const immersive = onBack !== undefined;
@@ -470,7 +490,10 @@ function DesktopView({
 	const operating =
 		immersive && control && (ctl.state === "user" || ctl.state === "ask");
 	// 会话里读最新偏好（会话只在连接条件变化时重建）
-	const effectiveScale = kbOpen ? "fit" : operating ? "follow" : scale;
+	// 侧栏里的画面很小：跟着它改分辨率，桌面就小得没法用，只缩放
+	const thumb = rail !== undefined && !rail.fill && !fs;
+	const expanded = useBreakpoint() === "expanded";
+	const effectiveScale = kbOpen || thumb ? "fit" : operating ? "follow" : scale;
 	const holdSize = operating && scale === "fit";
 	// 软键盘打开时点画面不抢焦点，系统键盘不收起
 	const kbActive = kbOpen && control;
@@ -592,7 +615,7 @@ function DesktopView({
 	// 「完成」「跳过」作答后一并交还控制（原来单独的「交还」合进来：做完的人不必再点一次）
 	const answerAsk = async (value: string) => {
 		const ask = ctl.ask;
-		if (!ask || !onAnswerAsk) return;
+		if (!ask) return;
 		setAnswered(ask.requestId); // 送达之前不能再点
 		if (!(await onAnswerAsk(ask, value))) {
 			setAnswered(null);
@@ -782,7 +805,7 @@ function DesktopView({
 	const running = desktop.browser === "running";
 	// 有任务栏时，启动浏览器改由任务栏的 Chromium 图标负责
 	const hasDock = (desktop.apps?.length ?? 0) > 0;
-	const moreItems: MenuItem[] = [
+	const scaleItems: MenuItem[] = [
 		// 两个缩放项也带图标：与下面的动作项文字左缘对齐
 		{
 			key: "follow",
@@ -798,6 +821,9 @@ function DesktopView({
 			checked: scale === "fit",
 			onSelect: () => uiStore.getState().setDesktopScale("fit"),
 		},
+	];
+	const moreItems: MenuItem[] = [
+		...(thumb ? [] : scaleItems),
 		running
 			? {
 					key: "browser",
@@ -893,30 +919,18 @@ function DesktopView({
 					size="sm"
 					variant="primary"
 					icon="check"
-					disabled={done || !onAnswerAsk}
+					disabled={done}
 					onClick={() => answerAsk(DESKTOP_ASK_DONE)}
 				>
 					{t("deskPanel.control.done")}
 				</Button>
 				<Button
 					size="sm"
-					disabled={done || !onAnswerAsk}
+					disabled={done}
 					onClick={() => answerAsk(DESKTOP_ASK_SKIP)}
 				>
 					{t("deskPanel.control.skip")}
 				</Button>
-				{/* 这里不能作答（助手的电脑页没有作答入口）：「完成」「跳过」带不走交还，持有控制时单独给「交还」 */}
-				{ctl.userHeld && !onAnswerAsk && (
-					<Button
-						size="sm"
-						variant="ghost"
-						data-testid="desktop-release"
-						pending={ctlMut.isPending}
-						onClick={() => ctlMut.mutate("release")}
-					>
-						{t("deskPanel.control.release")}
-					</Button>
-				)}
 			</>
 		);
 		controlBanner = (
@@ -1039,13 +1053,16 @@ function DesktopView({
 			controlLocked={ctl.locked}
 			onTakeOver={takeOverAsync}
 			onError={setDockError}
-			placement={wide && !immersive ? "toolbar" : "bottom"}
+			placement={wide && !immersive && !rail ? "toolbar" : "bottom"}
 			onAction={immersive ? () => setAppsOpen(false) : undefined}
 		/>
 	);
 
 	// 全屏页的顶栏已有 agent / 用户操作的标题与主按钮，横幅区只留 agent 的请求
-	const shownControl = immersive && ctl.state !== "ask" ? null : controlBanner;
+	// 侧栏里谁在操作写在画面下面那一行，也不出横幅；从侧栏放大到全屏页时，请求照样在横幅里
+	const shownControl = (immersive ? ctl.state === "ask" : !rail)
+		? controlBanner
+		: null;
 	const notes = (shownControl ||
 		banner ||
 		notice ||
@@ -1053,7 +1070,9 @@ function DesktopView({
 		choice.error ||
 		ctlMut.error ||
 		dockError !== null) && (
-		<div className="flex shrink-0 flex-col gap-1.5 border-border border-b px-2 py-2">
+		<div
+			className={`flex shrink-0 flex-col gap-1.5 ${rail ? "px-3 pb-2" : "border-border border-b px-2 py-2"}`}
+		>
 			{shownControl}
 			{banner}
 			{notice && (
@@ -1101,6 +1120,7 @@ function DesktopView({
 			choice={choice}
 			onSave={() => void runSave()}
 			saving={save.isPending}
+			iconOnly={rail !== undefined}
 		/>
 	);
 
@@ -1120,7 +1140,7 @@ function DesktopView({
 			className={
 				immersive
 					? "focus-inset relative h-full overflow-hidden bg-panel [&_canvas]:outline-none"
-					: "focus-inset relative h-full overflow-hidden rounded-lg border border-border bg-panel has-[canvas:focus-visible]:outline-2 has-[canvas:focus-visible]:outline-[var(--ring)] has-[canvas:focus-visible]:outline-offset-2 [&_canvas]:outline-none"
+					: `focus-inset relative h-full overflow-hidden border-border bg-panel ${thumb ? "border-y" : "rounded-lg border"} has-[canvas:focus-visible]:outline-2 has-[canvas:focus-visible]:outline-[var(--ring)] has-[canvas:focus-visible]:outline-offset-2 [&_canvas]:outline-none`
 			}
 		>
 			<div ref={screenRef} className="absolute inset-0" />
@@ -1149,7 +1169,7 @@ function DesktopView({
 					</span>
 				)}
 			{orb.state !== "ready" || (isMain && !desktop.displayReady) ? (
-				<OrbCover orb={orb} onWake={onWake} />
+				<OrbCover orb={orb} onWake={onWake} standalone={rail !== undefined} />
 			) : showClosed ? (
 				<StageCover testId="desktop-closed">
 					<span className="grid h-11 w-11 place-items-center rounded-full bg-inset">
@@ -1395,6 +1415,173 @@ function DesktopView({
 		);
 	}
 
+	if (rail) {
+		const asking = ctl.state === "ask" ? ctl.ask : undefined;
+		const ready = orb.state === "ready";
+		const who = asking
+			? asking.reason
+			: ctl.state === "user"
+				? t("deskPanel.control.userTitle")
+				: ctl.state === "agent"
+					? agentPill
+					: control
+						? t("deskPanel.control.idle")
+						: t("deskPanel.watching");
+		// 小屏里换行往下排，铺满时并成画面下面的一行：两种只换样式，连接不重建
+		return (
+			<div
+				ref={rootRef}
+				className={`flex flex-col bg-panel ${thumb ? "" : "h-full min-h-0"}`}
+				data-testid="desktop-panel"
+				data-layout={thumb ? "rail" : "page"}
+				data-fullscreen={fs || undefined}
+				// 窄屏时外层已经让出软键盘
+				style={expanded ? { paddingBottom: "var(--kb-inset, 0px)" } : undefined}
+			>
+				<div
+					className={
+						thumb ? "aspect-[16/10] shrink-0" : "min-h-0 flex-1 px-3 pt-3"
+					}
+				>
+					{stage}
+				</div>
+				<div
+					className={
+						thumb
+							? "flex flex-col gap-2 pt-2.5 pb-3"
+							: "grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3 px-3 pt-2 pb-2"
+					}
+				>
+					<div
+						role="toolbar"
+						aria-label={t("deskPanel.toolbar")}
+						className={`flex min-w-0 items-center gap-0.5 ${thumb ? "pr-2 pl-2.5" : ""}`}
+					>
+						{/* 换屏会重建这一块，全屏随之退出：全屏里不给 */}
+						{(!fs && rail.screens) || <span className="flex-1" />}
+						{profileMenu}
+						<ClipboardPopover
+							remoteText={remoteClip}
+							disabled={clipDisabled}
+							onSend={sendClip}
+						/>
+						{kbButton}
+						<Menu
+							side={thumb ? "bottom" : "top"}
+							items={[
+								{
+									key: "control",
+									label: control
+										? t("deskPanel.toWatch")
+										: t("deskPanel.toControl"),
+									icon: control ? "eye" : "cursor",
+									disabled: ctl.locked,
+									onSelect: () =>
+										uiStore.getState().setDesktopControl(!controlPref),
+								},
+								{
+									key: "fullscreen",
+									label: fs
+										? t("deskPanel.exitFullscreen")
+										: t("deskPanel.fullscreen"),
+									icon: fs ? "minimize" : "maximize",
+									onSelect: () => void toggleFullscreen(),
+								},
+								...moreItems,
+							]}
+							trigger={(p) => (
+								<IconButton
+									icon="more"
+									box="sm"
+									label={t("deskPanel.more")}
+									{...p}
+								/>
+							)}
+						/>
+					</div>
+					{ready && (
+						<div
+							data-testid="desktop-who"
+							data-state={ctl.state}
+							className={`flex min-w-0 items-center gap-2 ${thumb ? "min-h-8 pr-3 pl-4" : "order-3 justify-end"}`}
+						>
+							<span
+								data-testid="desktop-status"
+								data-state={shownStatus}
+								className="sr-only"
+							>
+								{t(`deskPanel.status.${shownStatus}`)}
+							</span>
+							<div
+								className={`min-w-0 text-sm ${thumb ? "flex-1" : "text-right"}`}
+							>
+								<div
+									className={
+										asking
+											? "line-clamp-2 font-medium text-fg"
+											: "truncate font-medium text-fg"
+									}
+									title={asking?.reason}
+								>
+									{who}
+								</div>
+								{(ctl.state === "user" || ctl.userHeld) && (
+									<div className="truncate text-muted text-xs">
+										{t("deskPanel.control.userPaused")}
+									</div>
+								)}
+							</div>
+							{asking ? (
+								<>
+									<Button
+										size="sm"
+										disabled={answered === asking.requestId}
+										onClick={() => answerAsk(DESKTOP_ASK_SKIP)}
+									>
+										{t("deskPanel.control.skip")}
+									</Button>
+									<Button
+										size="sm"
+										variant="primary"
+										disabled={answered === asking.requestId}
+										onClick={() => answerAsk(DESKTOP_ASK_DONE)}
+									>
+										{t("deskPanel.control.done")}
+									</Button>
+								</>
+							) : ctl.state === "user" ? (
+								<Button
+									size="sm"
+									variant="primary"
+									data-testid="desktop-release"
+									pending={ctlMut.isPending}
+									onClick={() => ctlMut.mutate("release")}
+								>
+									{t("deskPanel.control.release")}
+								</Button>
+							) : (
+								<Button
+									size="sm"
+									data-testid="desktop-take"
+									pending={ctlMut.isPending}
+									onClick={takeOver}
+								>
+									{t("deskPanel.control.take")}
+								</Button>
+							)}
+						</div>
+					)}
+					<div className={thumb ? "" : "order-2 [&>div]:pb-0"}>
+						{ready && dock}
+					</div>
+				</div>
+				{notes}
+				{softKeyboard}
+				{choice.dialog}
+			</div>
+		);
+	}
+
 	return (
 		<div
 			ref={rootRef}
@@ -1474,10 +1661,18 @@ function DesktopView({
 	);
 }
 
+/** Bot 右侧栏里的桌面（见 {@link DesktopView} 的 `rail`）。 */
+export interface DesktopRail {
+	/** 放大成整页：画面占满剩下的高度，控件并成一行 */
+	fill: boolean;
+	/** 换屏的那一排（共享电脑） */
+	screens?: ReactNode;
+}
+
 /**
- * 以 orb 为参数的桌面内核（M19）：线程页的 {@link DesktopPanel} 与助手的电脑页共用。
+ * 以 orb 为参数的桌面内核（M19）：线程页的 {@link DesktopPanel} 与 Bot 的电脑（`assistant/ComputerLayer`）共用。
  * `screen`（M45）：看哪块屏，缺省 `main`；非 main 屏取 `orb.screens[]` 里那一项，还没上报过（第一次打开这块屏）时按已 park 处理，
- * 连接会把它建出来。`onWake`：orb 冻结 / 停机时遮罩上「唤醒」的动作；`onAnswerAsk`：作答 agent 的桌面请求，省略时作答按钮禁用。
+ * 连接会把它建出来。`onWake`：orb 冻结 / 停机时遮罩上「唤醒」的动作；`onAnswerAsk`：作答 agent 的桌面请求。
  * `onBack`：给出且主指针是触屏时按触屏全屏页布局（见文件头），顶栏「返回」调它；省略时总是嵌在页面里。
  * `viewMenu`：全屏页盖住了面板自己的页头，手机线程页把切换视图的菜单放进顶栏最右边。
  * `pageHeader`、`onImmersive`：iOS 悬浮页头改由全屏页放在最上面，见 {@link DesktopView}。
@@ -1491,11 +1686,12 @@ export function OrbDesktop({
 	viewMenu,
 	pageHeader,
 	onImmersive,
+	rail,
 }: {
 	orb: Orb | undefined;
 	screen?: string;
 	onWake: () => Promise<unknown>;
-	onAnswerAsk?: (
+	onAnswerAsk: (
 		ask: Schemas["OrbDesktopAsk"],
 		value: string,
 	) => Promise<boolean>;
@@ -1503,19 +1699,20 @@ export function OrbDesktop({
 	viewMenu?: ReactNode;
 	pageHeader?: ReactNode;
 	onImmersive?: (on: boolean) => void;
+	rail?: DesktopRail | undefined;
 }): ReactNode {
 	const { t } = useTranslation();
 	const immersive = useCoarsePointer() && onBack !== undefined;
 	if (!orb || orb.state === "deleted")
 		return (
 			<EmptyState icon="monitor" title={t("deskPanel.orbGone")}>
-				{t("deskPanel.orbGoneHint")}
+				{!rail && t("deskPanel.orbGoneHint")}
 			</EmptyState>
 		);
 	if (!orb.desktop)
 		return (
 			<EmptyState icon="monitor" title={t("deskPanel.unsupported")}>
-				{t("deskPanel.unsupportedHint")}
+				{!rail && t("deskPanel.unsupportedHint")}
 			</EmptyState>
 		);
 	const entry = screen === MAIN_SCREEN ? undefined : screenOf(orb, screen);
@@ -1536,6 +1733,7 @@ export function OrbDesktop({
 			viewMenu={viewMenu}
 			pageHeader={pageHeader}
 			onImmersive={onImmersive}
+			rail={rail}
 		/>
 	);
 }
