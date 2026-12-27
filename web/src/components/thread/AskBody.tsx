@@ -34,7 +34,7 @@ const OPTION_BOX =
 	"rounded-lg border text-left text-sm transition-colors duration-150";
 export const OPTION = `${OPTION_BOX} px-3 py-2`;
 export const OPTION_IDLE = "border-border bg-panel/60 hover:bg-hover";
-export const OPTION_ON = "border-accent bg-accent-soft";
+const OPTION_ON = "border-accent bg-accent-soft";
 
 type AskRequest =
 	| ExtensionUiRequestOf<"ask">

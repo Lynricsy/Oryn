@@ -787,7 +787,7 @@ describe("ThreadPage 窄屏同级标签", () => {
 			},
 		);
 
-		it("电脑上的主线没有状态行：往上翻时卡片留着，不收到找不回来", () => {
+		it("主线往上翻时卡片也收成一行，点它放回来；平时没有这一行", () => {
 			window.innerWidth = 1280;
 			render(
 				<MemoryRouter initialEntries={[`/assistant/${ID}`]}>
@@ -821,9 +821,15 @@ describe("ThreadPage 窄屏同级标签", () => {
 						},
 					]),
 			);
+			const line = () => document.querySelector("[data-status-line]");
 			expect(document.querySelector("[data-dock-decision]")).not.toBeNull();
+			expect(line()).toBeNull();
 			act(() => reportRead?.("back"));
+			expect(tray()).toHaveAttribute("data-cards", "folded");
+			expect(line()).toHaveTextContent("用哪个？");
+			fireEvent.click(screen.getByRole("button", { name: "去回答" }));
 			expect(tray()).not.toHaveAttribute("data-cards");
+			expect(line()).toBeNull();
 		});
 	});
 });

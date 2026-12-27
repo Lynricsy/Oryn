@@ -261,16 +261,18 @@ export function repoAvatarsQuery(projectId: string, sha: string) {
 	});
 }
 
-/** 提交里一个文件的 diff；提交不可变，缓存永不过期。 */
-export function useRepoCommitDiff(
+/** 提交里一个文件的 diff，`context` 是上下文行数；提交不可变，缓存永不过期。 */
+export function repoCommitDiffQuery(
 	projectId: string,
 	sha: string,
 	file: Pick<Schemas["GitFileChange"], "path" | "oldPath">,
-	enabled = true,
+	context?: number,
 ) {
-	return useQuery({
-		queryKey: repoKeys.diff(projectId, sha, file.path, file.oldPath),
-		enabled,
+	return queryOptions({
+		queryKey: [
+			...repoKeys.diff(projectId, sha, file.path, file.oldPath),
+			context,
+		],
 		queryFn: () =>
 			unwrap(
 				api.GET("/api/v1/projects/{id}/repo/commits/{sha}/diff", {
@@ -279,6 +281,7 @@ export function useRepoCommitDiff(
 						query: {
 							path: file.path,
 							...(file.oldPath ? { oldPath: file.oldPath } : {}),
+							...(context === undefined ? {} : { context }),
 						},
 					},
 				}),

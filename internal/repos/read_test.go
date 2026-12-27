@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -158,16 +159,20 @@ func TestReadCommitDetailAndDiff(t *testing.T) {
 	assert.Equal(t, apigen.GitFileChangeStatusAdded, root.Files[0].Status)
 	assert.Equal(t, 1, root.Additions)
 
-	diff, err := e.svc.CommitDiff(ctx, pid, head, "README.md", "")
+	diff, err := e.svc.CommitDiff(ctx, pid, head, "README.md", "", 3)
 	require.NoError(t, err)
 	assert.Equal(t, apigen.Text, diff.Kind)
 	assert.Contains(t, diff.Patch, "+more\n")
-	diff, err = e.svc.CommitDiff(ctx, pid, head, "big.txt", "")
+	tight, err := e.svc.CommitDiff(ctx, pid, head, "README.md", "", 0)
+	require.NoError(t, err)
+	assert.NotContains(t, tight.Patch, "\n ", "0 行上下文只有改动行")
+	assert.Contains(t, diff.Patch, "\n ")
+	diff, err = e.svc.CommitDiff(ctx, pid, head, "big.txt", "", 3)
 	require.NoError(t, err)
 	assert.True(t, diff.Truncated)
 	assert.LessOrEqual(t, len(diff.Patch), patchMax)
 	assert.True(t, strings.HasSuffix(diff.Patch, "\n"))
-	diff, err = e.svc.CommitDiff(ctx, pid, head, "bin.dat", "")
+	diff, err = e.svc.CommitDiff(ctx, pid, head, "bin.dat", "", 3)
 	require.NoError(t, err)
 	assert.Equal(t, apigen.Binary, diff.Kind)
 	assert.Empty(t, diff.Patch)
@@ -519,13 +524,22 @@ func TestReadThreadLinks(t *testing.T) {
 	// GitHub 项目：反查一次并缓存
 	e.exec(t, `UPDATE projects SET github_repo_id = 42 WHERE id = ?`, pid)
 	gh.pulls[one] = pulled
+	told := 0
+	e.svc.cfg.Changed = func(string) { told++ }
+	e.exec(t, `UPDATE threads SET agent_role = 'reviewer' WHERE id = ?`, pulled)
 	for range 2 {
 		d, err = e.svc.Commit(ctx, pid, one)
 		require.NoError(t, err)
 		require.NotNil(t, d.Thread)
 		assert.Equal(t, apigen.ProjectRepoThreadLink{ID: pulled, Title: "pulled thread", Source: apigen.RepoThreadPull}, *d.Thread)
+		assert.Equal(t, apigen.ProjectRepoRole{Role: "reviewer", Agent: new(true)}, *d.Role)
 	}
 	assert.Equal(t, int32(1), calls.Load())
+	assert.Equal(t, 1, told, "列表里那一条也要跟着换")
+	list, err = e.svc.Commits(ctx, pid, CommitsQuery{})
+	require.NoError(t, err)
+	at := slices.IndexFunc(list.Commits, func(c apigen.ProjectRepoCommit) bool { return c.Sha == one })
+	assert.Equal(t, d.Role, list.Commits[at].Role)
 
 	// 没有线程：24 小时内不再反查
 	root := strings.TrimSpace(gitCmd(t, bare, "--git-dir", bare, "rev-list", "--max-parents=0", "main"))

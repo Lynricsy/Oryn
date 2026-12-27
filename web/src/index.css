@@ -3300,6 +3300,26 @@ main.pt-safe[data-safe-bleed] {
 	overflow: visible;
 	mask-image: none;
 }
+/* 内容跟着整块滚，按钮那一栏贴在看得见的底边；中间的外框不能裁，裁了就贴不住；收起时照旧裁掉 */
+.glass-dock[data-flat]:not([data-cards="folded"], [data-dock="folded"])
+	> .dock-body
+	:has([data-card-scroll]) {
+	overflow: visible;
+}
+.glass-dock[data-flat] [data-card-scroll] ~ .shrink-0 {
+	position: sticky;
+	bottom: 0;
+	z-index: 1;
+	justify-content: flex-end;
+	padding-block: 0.125rem;
+	background: var(--panel);
+}
+.glass-dock[data-flat] [data-card-scroll] ~ .shrink-0 button {
+	height: 1.75rem;
+}
+.glass-dock[data-flat] [data-card-note] {
+	display: none;
+}
 
 /* 手机标题菜单（components/thread/CompactThreadHeader.tsx）：比普通玻璃更实的一层（底下是变暗的转录），白色内高光 + 大投影 */
 .title-menu {
