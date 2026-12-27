@@ -4296,7 +4296,7 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** 一个角色和它现在用的角色包（不存在 → 404 `not_found`；「最近删除」里的也能取） */
+        /** 一个角色和它的角色包（不存在、没有这一版 → 404 `not_found`；「最近删除」里的也能取） */
         get: operations["getCharacter"];
         put?: never;
         post?: never;
@@ -4379,6 +4379,66 @@ export interface paths {
         get: operations["getCharacterFile"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/character-jobs/{jobId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                jobId: components["parameters"]["CharacterJobIdPath"];
+            };
+            cookie?: never;
+        };
+        /** 制作角色的一次活做到哪了（不存在 → 404 `not_found`） */
+        get: operations["getCharacterJob"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/character-jobs/{jobId}/picture": {
+        parameters: {
+            query?: {
+                /** @description 哪一张；只用来让换了图之后不取旧缓存 */
+                v?: string;
+            };
+            header?: never;
+            path: {
+                jobId: components["parameters"]["CharacterJobIdPath"];
+            };
+            cookie?: never;
+        };
+        /** 选中的草稿图，改一处时是现在的样子（webp，裁到只剩角色）；还没选、已经清掉 → 404 `not_found` */
+        get: operations["getCharacterJobPicture"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/character-jobs/{jobId}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                jobId: components["parameters"]["CharacterJobIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 停下来不做了，已经花的照记；已经做完或停了的 → 409 `wrong_state` */
+        post: operations["cancelCharacterJob"];
         delete?: never;
         options?: never;
         head?: never;
@@ -12343,12 +12403,70 @@ export interface components {
             version: number;
             /** @description 正在用它当头像的 Bot */
             wornBy: components["schemas"]["BotId"][];
+            /** @description 做它、改它一共花了多少；省略 = 不是在这里做的 */
+            cost?: components["schemas"]["CharacterCost"];
             createdAt: components["schemas"]["TimestampMs"];
             updatedAt: components["schemas"]["TimestampMs"];
             /** @description 移到「最近删除」的时刻；省略 = 没删 */
             deletedAt?: components["schemas"]["TimestampMs"];
             /** @description 永久删除的时刻；只在 `deletedAt` 有值时给 */
             purgeAt?: components["schemas"]["TimestampMs"];
+        };
+        /** @description 出图的实际花费，和用量页「制作角色」的行是同一个数 */
+        CharacterCost: {
+            /**
+             * Format: double
+             * @description 按标价算出来的合计
+             */
+            usd: number;
+            /**
+             * Format: int64
+             * @description 画了几张
+             */
+            pictures: number;
+            /**
+             * Format: int64
+             * @description 没有标价、没算进 `usd` 的张数
+             */
+            unpriced?: number;
+            /**
+             * Format: int64
+             * @description 没拿到结果、不知道收没收费的次数
+             */
+            unknown?: number;
+        };
+        CharacterJob: {
+            id: string;
+            botId: components["schemas"]["BotId"];
+            name: string;
+            /**
+             * @description `making` 在画图层、检查、重画坏的；`checking` 装好了，等 Bot 自己看一眼（最多 10 分钟）；`stuck` 有的图层重画几次还不行，
+             *     等主人决定
+             * @enum {string}
+             */
+            state: "drafting" | "choosing" | "making" | "checking" | "stuck" | "done" | "failed" | "cancelled";
+            /** @description 改做好的角色，而不是做新的 */
+            edit: boolean;
+            /** @description 这次要画的图层里画好了几张 */
+            done: number;
+            total: number;
+            /** @description 出图的位置占满了，还没轮到 */
+            waiting?: boolean;
+            /** @description 选中的草稿图的地址；还没选时没有 */
+            picture?: string;
+            /** @description `stuck` 时没画好的图层名 */
+            problems?: string[];
+            /** @description `failed` 的原因 */
+            error?: string;
+            characterId?: components["schemas"]["CharacterId"];
+            /**
+             * Format: int64
+             * @description 做出来的是哪一版；做完才有
+             */
+            version?: number;
+            cost: components["schemas"]["CharacterCost"];
+            createdAt: components["schemas"]["TimestampMs"];
+            updatedAt: components["schemas"]["TimestampMs"];
         };
         CharacterDetail: {
             character: components["schemas"]["CharacterInfo"];
@@ -13477,6 +13595,10 @@ export interface components {
             ts: components["schemas"]["TimestampMs"];
             parents: string[];
             thread?: components["schemas"]["ProjectRepoThreadLink"];
+            role?: components["schemas"]["ProjectRepoRole"];
+            /** @description GitHub 合并提交（`Merge pull request #1 from …`）正文里的 PR 标题 */
+            title?: string;
+            stat?: components["schemas"]["ProjectRepoCommitStat"];
             /** @description 去掉 subject 行后的正文（≤64KiB） */
             body: string;
             committerName: string;
@@ -23166,7 +23288,7 @@ export interface components {
             roomId: components["schemas"]["RoomId"];
         };
         /** @description 服务端 → 客户端 WS 消息 */
-        WsServerMessage: components["schemas"]["WsServerIndex"] | components["schemas"]["WsServerIndexPatch"] | components["schemas"]["WsServerThreadSnapshot"] | components["schemas"]["WsServerEntries"] | components["schemas"]["WsServerFrame"] | components["schemas"]["WsServerRes"] | components["schemas"]["WsServerUiResolved"] | components["schemas"]["WsServerLiveReset"] | components["schemas"]["WsServerTranscriptReset"] | components["schemas"]["WsServerPlanResolved"] | components["schemas"]["WsServerAgentWaiting"] | components["schemas"]["WsServerAgentStatus"] | components["schemas"]["WsServerAgentTurn"] | components["schemas"]["WsServerStopTicket"] | components["schemas"]["WsServerOrb"] | components["schemas"]["WsServerError"] | components["schemas"]["WsServerPong"] | components["schemas"]["WsServerTermLagged"] | components["schemas"]["WsServerTermResized"] | components["schemas"]["WsServerUiOpen"] | components["schemas"]["WsServerNotification"] | components["schemas"]["WsServerNotificationsRead"] | components["schemas"]["WsServerNotificationsResolved"] | components["schemas"]["WsServerSchedulesChanged"] | components["schemas"]["WsServerGitHubChanged"] | components["schemas"]["WsServerSshChanged"] | components["schemas"]["WsServerComposerChanged"] | components["schemas"]["WsServerComposerDraft"] | components["schemas"]["WsServerAssistantIdentityChanged"] | components["schemas"]["WsServerAssistantGateChanged"] | components["schemas"]["WsServerBotsChanged"] | components["schemas"]["WsServerAttentionChanged"] | components["schemas"]["WsServerRoomsChanged"] | components["schemas"]["WsServerRoomMessage"] | components["schemas"]["WsServerBoxesChanged"] | components["schemas"]["WsServerSandboxesChanged"] | components["schemas"]["WsServerProjectRepoChanged"] | components["schemas"]["WsServerProjectTodosChanged"] | components["schemas"]["WsServerSpaceNotesChanged"] | components["schemas"]["WsServerOwnerQuestionsChanged"] | components["schemas"]["WsServerProjectLinksChanged"] | components["schemas"]["WsServerWorkItemsChanged"] | components["schemas"]["WsServerMainTurnTitle"] | components["schemas"]["WsServerArtifactsChanged"] | components["schemas"]["WsServerArtifactVersion"] | components["schemas"]["WsServerArtifactActivity"] | components["schemas"]["WsServerArtifactComments"] | components["schemas"]["WsServerArtifactCanvas"] | components["schemas"]["WsServerArtifactConsent"] | components["schemas"]["WsServerBrowserRelayState"] | components["schemas"]["WsServerBrowserRelayClients"];
+        WsServerMessage: components["schemas"]["WsServerIndex"] | components["schemas"]["WsServerIndexPatch"] | components["schemas"]["WsServerThreadSnapshot"] | components["schemas"]["WsServerEntries"] | components["schemas"]["WsServerFrame"] | components["schemas"]["WsServerRes"] | components["schemas"]["WsServerUiResolved"] | components["schemas"]["WsServerLiveReset"] | components["schemas"]["WsServerTranscriptReset"] | components["schemas"]["WsServerPlanResolved"] | components["schemas"]["WsServerAgentWaiting"] | components["schemas"]["WsServerAgentStatus"] | components["schemas"]["WsServerAgentTurn"] | components["schemas"]["WsServerStopTicket"] | components["schemas"]["WsServerOrb"] | components["schemas"]["WsServerError"] | components["schemas"]["WsServerPong"] | components["schemas"]["WsServerTermLagged"] | components["schemas"]["WsServerTermResized"] | components["schemas"]["WsServerUiOpen"] | components["schemas"]["WsServerNotification"] | components["schemas"]["WsServerNotificationsRead"] | components["schemas"]["WsServerNotificationsResolved"] | components["schemas"]["WsServerSchedulesChanged"] | components["schemas"]["WsServerGitHubChanged"] | components["schemas"]["WsServerSshChanged"] | components["schemas"]["WsServerComposerChanged"] | components["schemas"]["WsServerComposerDraft"] | components["schemas"]["WsServerAssistantIdentityChanged"] | components["schemas"]["WsServerAssistantGateChanged"] | components["schemas"]["WsServerBotsChanged"] | components["schemas"]["WsServerCharactersChanged"] | components["schemas"]["WsServerAttentionChanged"] | components["schemas"]["WsServerRoomsChanged"] | components["schemas"]["WsServerRoomMessage"] | components["schemas"]["WsServerBoxesChanged"] | components["schemas"]["WsServerSandboxesChanged"] | components["schemas"]["WsServerProjectRepoChanged"] | components["schemas"]["WsServerProjectTodosChanged"] | components["schemas"]["WsServerSpaceNotesChanged"] | components["schemas"]["WsServerOwnerQuestionsChanged"] | components["schemas"]["WsServerProjectLinksChanged"] | components["schemas"]["WsServerWorkItemsChanged"] | components["schemas"]["WsServerMainTurnTitle"] | components["schemas"]["WsServerArtifactsChanged"] | components["schemas"]["WsServerArtifactVersion"] | components["schemas"]["WsServerArtifactActivity"] | components["schemas"]["WsServerArtifactComments"] | components["schemas"]["WsServerArtifactCanvas"] | components["schemas"]["WsServerArtifactConsent"] | components["schemas"]["WsServerBrowserRelayState"] | components["schemas"]["WsServerBrowserRelayClients"];
         /** @description 线程摘要全量（连接建立后首条） */
         WsServerIndex: {
             /**
@@ -23591,6 +23713,16 @@ export interface components {
              * @enum {string}
              */
             type: "bots.changed";
+        };
+        /** @description 角色库或制作角色的进度变了；发给全部私有连接 */
+        WsServerCharactersChanged: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "characters.changed";
+            /** @description 有进展的那次活；省略 = 角色库变了 */
+            jobId?: string;
         };
         /**
          * @description M48：跨 Bot 的「等你的」可能变了（卡片挂出 / 解决、守门人排队变化、电脑屏上的 `desktop_ask_user` 变化、Bot 派出的工作线程
@@ -26001,6 +26133,7 @@ export interface components {
         OrbScreenQuery: components["schemas"]["OrbScreenId"];
         AttachmentIdPath: components["schemas"]["AttachmentId"];
         AssistantFileIdPath: components["schemas"]["AssistantFileId"];
+        CharacterJobIdPath: string;
         CharacterIdPath: components["schemas"]["CharacterId"];
         ArtifactIdPath: components["schemas"]["ArtifactId"];
         ArtifactOfficeSessionIdPath: components["schemas"]["ArtifactOfficeSessionId"];
@@ -27489,6 +27622,8 @@ export interface operations {
                 path: components["parameters"]["GitDiffPathQuery"];
                 /** @description 重命名 / 复制前的路径（`GitFileChange.oldPath`） */
                 oldPath?: components["parameters"]["GitDiffOldPathQuery"];
+                /** @description unified diff 每处改动前后各保留的上下文行数（`git diff -U<n>`）；0 表示只显示改动行 */
+                context?: components["parameters"]["GitDiffContextQuery"];
             };
             header?: never;
             path: {
@@ -27499,7 +27634,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description 文件 diff（`-U3`，≤1MiB） */
+            /** @description 文件 diff（≤1MiB） */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -32052,7 +32187,10 @@ export interface operations {
     };
     getCharacter: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description 要哪一版的角色包；省略 = 现在用的 */
+                version?: number;
+            };
             header?: never;
             path: {
                 id: components["parameters"]["CharacterIdPath"];
@@ -32185,6 +32323,78 @@ export interface operations {
                 };
                 content: {
                     "image/*": string;
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getCharacterJob: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                jobId: components["parameters"]["CharacterJobIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 进度 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CharacterJob"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getCharacterJobPicture: {
+        parameters: {
+            query?: {
+                /** @description 哪一张；只用来让换了图之后不取旧缓存 */
+                v?: string;
+            };
+            header?: never;
+            path: {
+                jobId: components["parameters"]["CharacterJobIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 图片 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/webp": string;
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    cancelCharacterJob: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                jobId: components["parameters"]["CharacterJobIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 停下后的进度 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CharacterJob"];
                 };
             };
             default: components["responses"]["Error"];

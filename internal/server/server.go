@@ -39,6 +39,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/cfgkeep"
 	"github.com/Lynricsy/Oryn/internal/cfgsync"
 	"github.com/Lynricsy/Oryn/internal/characters"
+	"github.com/Lynricsy/Oryn/internal/charmaker"
 	"github.com/Lynricsy/Oryn/internal/composer"
 	"github.com/Lynricsy/Oryn/internal/config"
 	"github.com/Lynricsy/Oryn/internal/coord"
@@ -170,6 +171,8 @@ type Server struct {
 	Library *library.Service
 	// Characters 是自己做的角色（角色库）。
 	Characters *characters.Service
+	// CharMaker 做新角色、改做好的角色。
+	CharMaker *charmaker.Maker
 	// LibrarySync 把文件库同步进协调宿主，并从 orb 取回文件（M13）。
 	LibrarySync *library.Syncer
 	// Artifacts 是 M14 的 artifact 存储与版本（实时通知经 Hub）。
@@ -828,6 +831,9 @@ func (s *Server) init(ctx context.Context) error {
 	s.Coord.SetRooms(s.Rooms, rooms.NewJudge(smolCaller))
 	// 主线回合标题（缺省开，开关在全局助手设置）：回合结束后用同一个 smol 入口在后台写标题与一句结果，生成后推 main.turn_title
 	s.Coord.SetTurnTitles(smolCaller, s.Hub.MainTurnTitle)
+	if err := s.setCharMaker(cfg.DataDir, memRoutes); err != nil {
+		return fmt.Errorf("character maker: %w", err)
+	}
 	// 通知摘要（缺省关闭，开关、超时、模型与思考档位在设置页）：独立于 smol，设置里没选模型时只用 config.yml 的 default 角色
 	s.Notify.SetSummaryModel(gate.NewCaller(gate.Config{
 		Upstream: memRoutes,
@@ -962,6 +968,7 @@ func (s *Server) init(ctx context.Context) error {
 	go s.Attachments.Run(runCtx)
 	go s.Library.Run(runCtx)
 	go s.Characters.Run(runCtx)
+	go s.CharMaker.Run(runCtx)
 	go s.Artifacts.Run(runCtx)
 	// M32 Office 编辑：配置了引擎时接上；会话与占用的清扫总在跑（去掉引擎配置后也要释放遗留的占用）
 	if oc := cfg.Artifacts.Office; oc.Enabled() {
@@ -1124,7 +1131,7 @@ func (s *Server) init(ctx context.Context) error {
 	s.API.Rooms = &api.RoomsDeps{Service: s.Rooms}
 	s.API.Attachments = &api.AttachmentsDeps{Service: s.Attachments}
 	s.API.Library = &api.LibraryDeps{Service: s.Library}
-	s.API.Characters = &api.CharactersDeps{Service: s.Characters}
+	s.API.Characters = &api.CharactersDeps{Service: s.Characters, Maker: s.CharMaker}
 	s.API.Shares = &api.ShareDeps{Service: s.Share}
 	s.API.Notify = &api.NotifyDeps{Service: s.Notify}
 	s.API.Desktop = &api.DesktopDeps{Service: s.Desktop}

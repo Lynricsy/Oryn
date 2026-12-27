@@ -25,6 +25,8 @@ import (
 	"github.com/Lynricsy/Oryn/internal/artifacts"
 	"github.com/Lynricsy/Oryn/internal/bots"
 	"github.com/Lynricsy/Oryn/internal/boxes"
+	"github.com/Lynricsy/Oryn/internal/characters"
+	"github.com/Lynricsy/Oryn/internal/charmaker"
 	"github.com/Lynricsy/Oryn/internal/github"
 	"github.com/Lynricsy/Oryn/internal/health"
 	"github.com/Lynricsy/Oryn/internal/ids"
@@ -185,6 +187,9 @@ type Service struct {
 	items *workitems.Service
 	// health 是主人的健康数据（M57，health.go）。
 	health *health.Service
+	// maker、characters 是制作角色与角色库（charactertools.go）；nil = 没有这组工具。
+	maker      *charmaker.Maker
+	characters *characters.Service
 	// refs 是 M51 控制面引用的发现（SetRefs 设置）；nil 时 refs.list 回 coordinator_unavailable。
 	refs *refs.Service
 	// itemMailMu 保护事项通知的投递（item_mail.go）：同一时刻只有一个 flushItemMail，与应答落库互斥。

@@ -669,6 +669,7 @@ const ORYN_ICON: Record<
 	recapPaused: "pause",
 	gateStop: "shield",
 	selfCheck: "checkSquare",
+	character: "sparkle",
 	recovery: "restart",
 	watchdog: "timer",
 	room: "chats",
