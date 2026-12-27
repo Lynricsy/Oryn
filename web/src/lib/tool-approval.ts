@@ -257,7 +257,7 @@ export function parseToolApproval(
 	};
 }
 
-/** 逐句列出的命令里各句没有截断的部分。 */
+/** 逐句列出的命令（Core 只对 `&&` 连起来的这样列）里各句没有截断的部分。 */
 function clauses(detail: string): string[] {
 	return detail.split("\n").flatMap((l) => {
 		const m = CLAUSE.exec(l);
@@ -296,7 +296,9 @@ export function commandOf(a: ToolApproval): string {
 	const parts = clauses(a.detail);
 	const text =
 		a.source?.text ??
-		(parts.length > 0 ? parts.join("; ") : a.detail.replace(/^Command: ?/, ""));
+		(parts.length > 0
+			? parts.join(" && ")
+			: a.detail.replace(/^Command: ?/, ""));
 	return text.replace(/\s+/g, " ").trim();
 }
 

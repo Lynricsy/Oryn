@@ -18,6 +18,8 @@ type UIAnswer struct {
 	Key       string `json:"key,omitempty"`
 	// Ended 为真时没有人作答，请求自己结束了：过期、撤回、回合停下或进程退出。
 	Ended bool `json:"ended,omitempty"`
+	// Unsure 为真时有一次作答写给了 agent、没等到确认：不知道收下没有，也就不能说没有执行。
+	Unsure bool `json:"unsure,omitempty"`
 }
 
 // uiAnswers 是最近被受理的作答，旧的在前。带键的同时记在 thread_sends（只有键与请求 id，没有内容），控制面重启后放回。由 thread.mu 保护。
@@ -25,6 +27,14 @@ type UIAnswer struct {
 type uiAnswers []UIAnswer
 
 func (a *uiAnswers) add(id, key string) { a.push(UIAnswer{RequestID: id, Key: key}) }
+
+// doubt 记下一次写出了却没有确认的作答；请求若还在，之后仍可能被答掉或明确结束。
+func (a *uiAnswers) doubt(id string) { a.push(UIAnswer{RequestID: id, Unsure: true}) }
+
+// unsure 报告请求 id 有没有过没确认的作答。
+func (a uiAnswers) unsure(id string) bool {
+	return slices.Contains(a, UIAnswer{RequestID: id, Unsure: true})
+}
 
 // end 记下没有人作答就结束了的请求；已经答过的不改。
 func (a *uiAnswers) end(id string) {
@@ -48,7 +58,7 @@ func (a *uiAnswers) push(e UIAnswer) {
 // by 返回答掉请求 id 的那次作答的键；ok 为假表示不知道它被答掉过。
 func (a uiAnswers) by(id string) (key string, ok bool) {
 	for _, e := range slices.Backward(a) {
-		if e.RequestID == id {
+		if e.RequestID == id && !e.Unsure {
 			return e.Key, true
 		}
 	}

@@ -1,6 +1,6 @@
 /**
  * 审批是谁想做：先看发起这次调用的回合用的 role，再看线程正在用的 role 或派线程时指定的 agent，都没有就是默认 Agent
- * （助手对话是那个 Bot）。子 agent 发起的调用在主对话里找不到，不冒名写成主对话的 role。
+ * （助手对话是那个 Bot）。那一回合换了模型、认不出 role 的，不再按线程的 role 算。子 agent 发起的调用在主对话里找不到，不冒名写成主对话的 role。
  */
 import { useMemo } from "react";
 import type { Schemas } from "../../api/client";
@@ -36,7 +36,7 @@ export function useAsker(threadId: string, toolCallId?: string): Asker | null {
 				glyph: speaker.face.glyph,
 				of: "role",
 			};
-		if (work && (work.agentRole || doing.of === "role"))
+		if (work && (work.agentRole || (!speaker && doing.of === "role")))
 			return work.agentRole || named(work.modelRole, doing.custom)
 				? doing
 				: { ...doing, name: self };

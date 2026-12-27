@@ -13,7 +13,7 @@ describe("approvalLine：列表里的审批写成人话", () => {
 		],
 		[
 			"Allow tool: bash\nCommand:\n  ✓ cd web (allowed: cd *)\n  ? rm -rf dist (requires approval)",
-			"想运行 cd web; rm -rf dist",
+			"想运行 cd web && rm -rf dist",
 		],
 		["Allow tool: edit\nFile: internal/orbs/reconnect.go", "想改 reconnect.go"],
 		[
