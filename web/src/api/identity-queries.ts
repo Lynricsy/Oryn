@@ -41,16 +41,17 @@ const SETTINGS_STALE_MS = 5 * 60_000;
 
 /** 身份的读写形状：主 Bot 身份（名字、头衔、工作内容、persona、头像）；Agent 身份只有名字与头像，用户身份只有头像。 */
 type Identity = Schemas["AssistantIdentity"];
-type AvatarIdentity = Schemas["AvatarIdentity"];
+type AvatarIdentity = Schemas["AvatarIdentity"] & { avatarCharacter?: string };
 type RoleIdentityList = Schemas["RoleIdentityList"];
 type AgentAvatarList = Schemas["AgentAvatarList"];
 type ComposerPrefs = Schemas["ComposerPrefs"];
 
-/** 只取头像两个字段（空串视为未设置）。 */
+/** 只取头像几个字段（空串视为未设置）。 */
 function avatarOf(v: AvatarIdentity | undefined): AvatarIdentity {
 	const out: AvatarIdentity = {};
 	if (v?.avatarIcon) out.avatarIcon = v.avatarIcon;
 	if (v?.avatarImage) out.avatarImage = v.avatarImage;
+	if (v?.avatarCharacter) out.avatarCharacter = v.avatarCharacter;
 	return out;
 }
 
@@ -162,6 +163,7 @@ function identityOf(bot: Schemas["Bot"]): Identity {
 		"persona",
 		"avatarIcon",
 		"avatarImage",
+		"avatarCharacter",
 	] as const) {
 		const v = bot[k];
 		if (v) out[k] = v;
