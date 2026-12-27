@@ -494,6 +494,49 @@ describe("SubagentDialog", () => {
 });
 
 describe("信息面板子 agent 列表", () => {
+	it("正在跑的那一步只列一遍；读到的追加指示留在这一层里", async () => {
+		const call = (id: string, i: string) => ({
+			role: "assistant",
+			content: [{ type: "toolCall", id, name: "bash", arguments: { i } }],
+		});
+		cmd.mockImplementation(async (_t, f) =>
+			f.type === "get_subagent_messages"
+				? {
+						messages: [
+							{ role: "user", content: "改重连" },
+							call("c1", "读协议"),
+							{ role: "toolResult", toolCallId: "c1", content: [] },
+							{ role: "user", steering: true, content: "上限用 10 秒" },
+							call("c2", "跑用例"),
+						],
+						nextByte: 10,
+					}
+				: { subagents: [] },
+		);
+		renderPanel({
+			agentStatus: "ready",
+			entries: [],
+			snapshotReceived: true,
+			subagents: liveSub({
+				status: "started",
+				progress: {
+					status: "running",
+					currentTool: "bash",
+					currentToolIntent: "跑用例",
+				},
+			}),
+		});
+		fireEvent.click(screen.getByRole("button", { name: /scout/i }));
+		const layer = await screen.findByTestId("subagent-layer");
+		await vi.waitFor(() =>
+			expect(within(layer).getByTestId("subagent-told")).toHaveTextContent(
+				"上限用 10 秒",
+			),
+		);
+		expect(within(layer).getAllByText("读协议")).toHaveLength(1);
+		expect(within(layer).getAllByText("跑用例")).toHaveLength(1);
+	});
+
 	it("agent 离线、无实时与快照：列出已入库的子 agent（标签是持久化标题），点开即该存档的转录", async () => {
 		renderPanel({ agentStatus: "none", entries: ENTRIES });
 		expandSettled(1, /scout/i);

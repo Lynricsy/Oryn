@@ -24,6 +24,7 @@ import { Markdown } from "../markdown/Markdown";
 import { RAIL_LINK } from "../rail/parts";
 import { BriefStep, lastReply, recentSteps, StepRow } from "../rail/steps";
 import { agentStateLabel } from "../transcript/AgentAvatar";
+import { textOfContent } from "../transcript/MessageView";
 import { SubagentModelContext } from "../transcript/SubagentModelContext";
 import { SubagentNow, SubagentTime } from "../transcript/SubagentReadout";
 import type { AgentVisualState } from "../ui/AgentStatusAvatar";
@@ -69,12 +70,24 @@ export function SubagentLayer({
 			}),
 		[messages],
 	);
-	const steps = useMemo(() => recentSteps(history, {}, []), [history]);
 	const { text } = useMemo(() => lastReply(history), [history]);
 	const agent = session.agent ?? row.agent;
 	const running = state === "running" || state === "pending";
 	const label = agentStateLabel(t, state, session.archiveReason);
 	const now = running ? progress?.activity : undefined;
+	const steps = useMemo(() => {
+		const all = recentSteps(history, {}, []);
+		// 正在跑的那一步已经在转录里（还没有结果），由最后一行显示，别列两遍
+		const last = all.at(-1);
+		return now && last && last.result === undefined && !last.interrupted
+			? all.slice(0, -1)
+			: all;
+	}, [history, now]);
+	// 最近一句追加的指示，读到之后留在这里；没读到的由 `SubagentSteers` 显示
+	const told = useMemo(() => {
+		const m = messages.findLast((x) => x.role === "user" && x.steering);
+		return m ? textOfContent(m.content).trim() : "";
+	}, [messages]);
 	const recent = steps.length === 0 ? (progress?.recent ?? []) : [];
 	const listed = steps.length + recent.length;
 	const empty = listed === 0 && !text;
@@ -187,6 +200,14 @@ export function SubagentLayer({
 						</div>
 					)}
 				</>
+			)}
+			{told && (
+				<p
+					data-testid="subagent-told"
+					className="m-0 mt-3 ml-auto w-fit max-w-[85%] whitespace-pre-wrap rounded-lg bg-accent-soft px-3.5 py-2 text-[0.84375rem] text-fg leading-[1.3125rem] [overflow-wrap:anywhere]"
+				>
+					{told}
+				</p>
 			)}
 			<div className="mt-3 empty:hidden">
 				<SubagentSteers
