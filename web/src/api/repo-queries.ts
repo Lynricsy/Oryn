@@ -415,6 +415,36 @@ export function useRetryRepoBranches(projectId: string) {
 	});
 }
 
+const deliveryKey = (projectId: string) =>
+	[...repoKeys.all(projectId), "delivery"] as const;
+
+const getDelivery = (projectId: string, retry: boolean) =>
+	unwrap(
+		api.GET("/api/v1/projects/{id}/repo/delivery", {
+			params: { path: { id: projectId }, query: retry ? { retry } : {} },
+		}),
+	);
+
+/** 合入的 PR 各花了多久、检查常不常失败；后台在取的时候每两秒问一次（失败得快时，推送会比第一次应答先到）。 */
+export function useRepoDelivery(projectId: string) {
+	return useQuery({
+		queryKey: deliveryKey(projectId),
+		queryFn: () => getDelivery(projectId, false),
+		staleTime: 60_000,
+		retry: repoRetry,
+		refetchInterval: (q) => (q.state.data?.updating ? 2000 : false),
+	});
+}
+
+/** 上次没取到时马上再取一次。 */
+export function useRetryRepoDelivery(projectId: string) {
+	const qc = useQueryClient();
+	return useMutation({
+		mutationFn: () => getDelivery(projectId, true),
+		onSuccess: (data) => qc.setQueryData(deliveryKey(projectId), data),
+	});
+}
+
 /** 主线上每次合入改了哪些文件；第一次在后台算，其间每秒问一次进度。 */
 export function useRepoAnalysis(projectId: string) {
 	return useQuery({

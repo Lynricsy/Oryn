@@ -1248,6 +1248,29 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ProjectRepoAnalysis' }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/projects/{id}/repo/delivery:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectIdPath' }
+    get:
+      tags: [projects]
+      operationId: getProjectRepoDelivery
+      summary: 项目仓库近半年合入的 PR 各花了多久，以及最近的检查常不常失败、要多久
+      description: |
+        从 GitHub 取（用主人的 GitHub 身份），取到的存在镜像目录里，之后只补新的，最多每 10 分钟一次。第一次在后台取：`pending` 为
+        true，取完推送 `project_repo.changed`。仓库不在 github.com 时 `pulls` 与 `checks` 为空。检查只算最近 500 次跑完或取消的工作流（取消之前跑完的检查照算），
+        跑过不到 20 次的不列。
+      parameters:
+        - name: retry
+          in: query
+          description: 上次没取到时马上再取一次，不等 2 分钟
+          schema: { type: boolean }
+      responses:
+        '200':
+          description: PR 与检查
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectRepoDelivery' }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/projects/{id}/repo/counts:
     parameters:
       - { $ref: '#/components/parameters/ProjectIdPath' }
@@ -15757,6 +15780,50 @@ components:
         name: { type: string, description: 顶层目录；根目录下的文件为空 }
         files: { type: integer }
         lines: { type: integer, description: 增加加删除的行数 }
+    ProjectRepoDelivery:
+      type: object
+      required: [pending, updating, pulls, runs, checks]
+      properties:
+        pending: { type: boolean, description: 第一次还在取，已经取到的先给出 }
+        updating: { type: boolean, description: 后台正在取，含第一次；取完再读一次能看到新的结果或失败原因 }
+        issue: { $ref: '#/components/schemas/ProjectRepoPullsIssue' }
+        pulls:
+          type: array
+          description: 近半年合入的，新的在前
+          items: { $ref: '#/components/schemas/ProjectRepoDeliveryPull' }
+        runs: { type: integer, description: 检查是按最近多少次运行算的 }
+        checks:
+          type: array
+          items: { $ref: '#/components/schemas/ProjectRepoCheckStat' }
+    ProjectRepoDeliveryPull:
+      type: object
+      description: 一个合入的 PR 经过的几个时刻，依次不倒退
+      required: [number, firstCommitAt, lastCommitAt, checkedAt, mergedAt]
+      properties:
+        number: { type: integer }
+        firstCommitAt: { $ref: '#/components/schemas/TimestampMs' }
+        lastCommitAt: { $ref: '#/components/schemas/TimestampMs' }
+        checkedAt:
+          allOf:
+            - $ref: '#/components/schemas/TimestampMs'
+          description: 最后一个提交的检查全部跑完；没有检查时同 `lastCommitAt`
+        mergedAt: { $ref: '#/components/schemas/TimestampMs' }
+    ProjectRepoCheckStat:
+      type: object
+      description: 一项检查；一次运行算一次，重跑过的也只算一次
+      required: [name, runs, failed, flaky, fastSeconds, typicalSeconds, slowSeconds, failedPulls]
+      properties:
+        name: { type: string }
+        runs: { type: integer }
+        failed: { type: integer, description: 失败过的次数 }
+        flaky: { type: integer, description: 其中重跑就过的次数 }
+        fastSeconds: { type: integer, description: 最快的一成 }
+        typicalSeconds: { type: integer, description: 中位 }
+        slowSeconds: { type: integer, description: 最慢的一成 }
+        failedPulls:
+          type: array
+          description: 最近失败在哪些已合入的 PR 上
+          items: { type: integer }
     ProjectRepoAnalysis:
       type: object
       required: [ref, commit, total, done, pending, truncated, files, commits]

@@ -23,6 +23,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/egress"
+	"github.com/Lynricsy/Oryn/internal/github/ghhistory"
 	"github.com/Lynricsy/Oryn/internal/secrets"
 	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
@@ -82,6 +83,11 @@ type GitHub interface {
 	BranchPulls(ctx context.Context, projectID string) (map[string]apigen.ProjectRepoPull, error)
 	// ReleaseNotes 查标签对应的 GitHub Release 的正文与页面地址；没有 Release 或仓库不在 github.com 时都为空。
 	ReleaseNotes(ctx context.Context, projectID, tag string) (body, url string, err error)
+	// MergedPulls 取一页已经合入的 PR，最近有动静的在前；仓库不在 github.com 时 ok 为 false。
+	MergedPulls(ctx context.Context, projectID, after string) (pulls []ghhistory.Pull, next string, ok bool, err error)
+	// FinishedRuns 取一页跑完的工作流（不带各项检查），新的在前；RunJobs 取其中一次的各项检查。
+	FinishedRuns(ctx context.Context, projectID string, page int) (runs []ghhistory.Run, more bool, err error)
+	RunJobs(ctx context.Context, projectID string, runID int64) ([]ghhistory.Job, error)
 }
 
 // CommitThreads 按「提交所属 PR → 最早关联该 PR 的线程」反查提交的线程（GitHub 项目补 squash 合并）。
@@ -157,8 +163,9 @@ type Service struct {
 	statCaches map[string]*statCache // 镜像目录 → 算过的提交改动大小（见 history.go）
 
 	analysisMu    sync.Mutex
-	analysisCache map[string]analysisEntry // 项目 id → 文件表与每次合入的改动（见 analysis.go）
-	changesFills  map[string]*changesFill  // 镜像目录 → 首次计算的进度
+	analysisCache map[string]analysisEntry  // 项目 id → 文件表与每次合入的改动（见 analysis.go）
+	changesFills  map[string]*changesFill   // 镜像目录 → 首次计算的进度
+	deliveries    map[string]*deliveryState // 镜像目录 → 合入的 PR 与跑完的检查（见 delivery.go）
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -216,7 +223,7 @@ func New(cfg Config, st *store.Store, sec Secrets, gh GitHub) (*Service, error) 
 		cfg: cfg, st: st, sec: sec, gh: gh,
 		sem: make(chan struct{}, 2), monitorEvery: 5 * time.Second, browse: newBrowseGate(browseSlots()),
 		treeWalkMax: treeWalkMax, maxBlobBytes: blobMax, inlineLFSMax: lfsInlineMax,
-		treeCache: map[string]map[string]apigen.ProjectRepoCommitSummary{}, statCaches: map[string]*statCache{}, analysisCache: map[string]analysisEntry{}, changesFills: map[string]*changesFill{}, pullsCache: map[string]pullsEntry{}, compareCache: map[string]compareEntry{}, notesCache: map[string]notesEntry{}, ctx: ctx, cancel: cancel, flights: map[string]*flight{},
+		treeCache: map[string]map[string]apigen.ProjectRepoCommitSummary{}, statCaches: map[string]*statCache{}, analysisCache: map[string]analysisEntry{}, changesFills: map[string]*changesFill{}, deliveries: map[string]*deliveryState{}, pullsCache: map[string]pullsEntry{}, compareCache: map[string]compareEntry{}, notesCache: map[string]notesEntry{}, ctx: ctx, cancel: cancel, flights: map[string]*flight{},
 	}
 	s.gitBin, s.reason = locateGit(cmp.Or(cfg.Git, "git"))
 	if s.reason != "" {
