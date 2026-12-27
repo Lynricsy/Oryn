@@ -63,6 +63,8 @@ type request struct {
 	HTML           string     `json:"html"`
 	// AskTool 由控制面在存下的帧上标记（MarkAskTool）：核对过是 agent 的 ask 工具发出的。
 	AskTool bool `json:"askTool"`
+	// Oryn 是控制面发的卡面；没有时为零值。
+	Oryn orynCard `json:"oryn"`
 }
 
 type question struct {
@@ -648,6 +650,9 @@ type Choice struct {
 	Markdown bool
 	// Ask 为真时确定是 agent 的 ask 工具提的问，答案只交给 agent；为假时（工具审批、确认、扩展的对话框）作答可能直接放行动作。
 	Ask bool
+	// High 为真时是高风险的审批，Partial 为真时 Text 里看不到要批的全部内容：都照样能一触作答，界面要标明。
+	High, Partial bool
+	gate          bool // 见 orynCard
 }
 
 // desktop_ask_user 实际发普通 select；格式与 orbdrt.parseDesktopAsk、Web 的 parseDesktopAsk 同步。
@@ -663,6 +668,93 @@ func IsDesktopAsk(frame json.RawMessage, c Choice) bool {
 		return true
 	}
 	return slices.Equal(c.Options, []string{"完成", "跳过"}) && desktopAskTitle.MatchString(c.Text)
+}
+
+// Core 工具审批里的高风险与内容不全（格式同 oryn-core 的 buildApprovalPrompt，Web 的 lib/tool-approval.ts 按同样的规则标高风险）。
+var (
+	riskyReason   = regexp.MustCompile(`^Allow tool: [^\n]*\n(?:Origin: [^\n]*\n)?Reason: (?:Critical pattern detected\n|Restricted folder: )`)
+	riskyClause   = regexp.MustCompile(`(?m)^ {2}\? .*\(critical pattern\)$`)
+	promptElision = regexp.MustCompile(`\[…\d+ch elided…\]`)
+)
+
+func riskyApproval(text string) bool {
+	return strings.HasPrefix(text, toolApproval) && (riskyReason.MatchString(text) || riskyClause.MatchString(text))
+}
+
+// partialApproval 报告工具审批的提示里看不到全部内容：被 Core 截断过，或是编辑（提示里只有文件名）。
+func partialApproval(text string) bool {
+	if !strings.HasPrefix(text, toolApproval) {
+		return false
+	}
+	tool, _, _ := strings.Cut(strings.TrimPrefix(text, toolApproval), "\n")
+	return tool == "edit" || tool == "apply_patch" || promptElision.MatchString(text)
+}
+
+const toolApproval = "Allow tool: "
+
+// Approval 报告请求是要主人点头的（工具审批、确认、守门人卡），不是选择题。
+func (c Choice) Approval() bool {
+	return c.gate || c.Confirm || strings.HasPrefix(c.Text, toolApproval)
+}
+
+// Grants 报告第 i 个选项是不是不止批这一次（本会话都允许、批准并记住）：对话里要写明范围再确认一次，一触作答不给。
+func (c Choice) Grants(i int) bool {
+	if i < 0 || i >= len(c.Options) || c.Options[i] == "Deny" {
+		return false
+	}
+	switch {
+	case c.gate:
+		return c.Options[i] != "Approve once"
+	case strings.HasPrefix(c.Text, toolApproval):
+		// 有「Approve Once」时，「Approve」是把对象记住
+		once := "Approve"
+		if slices.Contains(c.Options, "Approve Once") {
+			once = "Approve Once"
+		}
+		return c.Options[i] != once
+	}
+	return false
+}
+
+// orynCard 是控制面给守门人卡（`action = gate_review`）与确认卡（`card`）附的卡面里判断轻重要用的字段。
+type orynCard struct {
+	Action    string   `json:"action"`
+	Prominent bool     `json:"prominent"`
+	Floor     string   `json:"floor"`
+	Warnings  []string `json:"warnings"`
+	Args      string   `json:"args"`
+	Card      struct {
+		Kind   string `json:"kind"`
+		Reason string `json:"reason"`
+		Params string `json:"params"`
+		// ParamsTruncated 为真时卡面本身就不是全文；SummaryTruncated 为真时帧的 message 不是
+		ParamsTruncated  bool `json:"paramsTruncated"`
+		SummaryTruncated bool `json:"summaryTruncated"`
+		Diff             struct {
+			Path string `json:"path"`
+		} `json:"diff"`
+	} `json:"card"`
+}
+
+func (o orynCard) gate() bool { return o.Action == "gate_review" }
+
+func (o orynCard) high() bool {
+	if o.gate() {
+		return o.Prominent ||
+			slices.Contains([]string{"financial", "account_security", "deletion"}, o.Floor) ||
+			slices.ContainsFunc(o.Warnings, func(w string) bool {
+				return slices.Contains([]string{"irreversible", "account_security", "shares_outside"}, w)
+			})
+	}
+	return slices.Contains([]string{"deletion", "payment", "api_sensitive", "api_condition", "agent_config"}, o.Card.Reason) ||
+		slices.Contains([]string{"schedule_delete", "config_delete", "delete_skill"}, o.Card.Kind)
+}
+
+// partial 报告卡面上的参数或改动没有全写在 text 里（两边的 JSON 缩进可能不同，不看空白）。
+func (o orynCard) partial(text string) bool {
+	flat := func(s string) string { return strings.Join(strings.Fields(s), "") }
+	in := func(s string) bool { return s == "" || strings.Contains(flat(text), flat(s)) }
+	return !in(o.Args) || !in(o.Card.Params) || o.Card.ParamsTruncated || o.Card.SummaryTruncated || o.Card.Diff.Path != ""
 }
 
 // SingleChoice 判断请求能否一触作答，能则返回其完整问题与选项。只认 select、confirm 与单个单选题的
@@ -686,7 +778,9 @@ func SingleChoice(frame json.RawMessage, l Labels) (Choice, bool) {
 	default:
 		return Choice{}, false
 	}
-	return Choice{Text: text, Options: pl.prompt.Options, Confirm: pl.confirm, Markdown: pl.prompt.Markdown}, true
+	o := pl.req.Oryn
+	return Choice{Text: text, Options: pl.prompt.Options, Confirm: pl.confirm, Markdown: pl.prompt.Markdown,
+		High: o.high() || riskyApproval(text), Partial: o.partial(text) || partialApproval(text), gate: o.gate()}, true
 }
 
 // formChoice 把 agent 用 ask 工具提的 HTML 表单（恰好一组单选）当作一触作答的提问。只认控制面标过 AskTool 的帧：
@@ -820,6 +914,15 @@ func AnswerOption(frame json.RawMessage, i int) (json.RawMessage, error) {
 		return nil, ErrNeedOption
 	}
 	return respond(pl.req.ID, pl.answer(i, ""))
+}
+
+// AnswerGrants 报告应答帧选的是不是不止批这一次的选项（见 Choice.Grants）。
+func AnswerGrants(req, answer json.RawMessage) bool {
+	c, ok := SingleChoice(req, Labels{})
+	var a struct {
+		Value string `json:"value"`
+	}
+	return ok && json.Unmarshal(answer, &a) == nil && c.Grants(slices.Index(c.Options, a.Value))
 }
 
 // AnswerText 以一段文字作答：全为数字且在 1..len(Options) 内 = 该序号的选项；与某选项文字相等

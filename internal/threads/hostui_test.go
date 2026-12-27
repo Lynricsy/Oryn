@@ -120,7 +120,8 @@ func TestRequestUISurvivesLiveReset(t *testing.T) {
 	assert.False(t, th.live.HasUI("cfm_1"))
 	assert.Empty(t, th.hostUI)
 	th.mu.Unlock()
-	assert.ErrorIs(t, f.s.UIResponse(f.ctx, th.id, json.RawMessage(`{"type":"extension_ui_response","id":"cfm_1","confirmed":true}`)), ErrUIResolved)
+	assert.ErrorIs(t, f.s.UIResponse(f.ctx, th.id, json.RawMessage(`{"type":"extension_ui_response","id":"cfm_1","confirmed":true}`)), ErrUIExpired)
+	assert.True(t, f.s.UIExpired(f.ctx, th.id, "cfm_1"))
 	assert.False(t, f.s.WithdrawUI(f.ctx, th.id, "cfm_1"), "已撤回的请求再撤回返回 false")
 }
 

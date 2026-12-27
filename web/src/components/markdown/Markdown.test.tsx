@@ -334,6 +334,36 @@ describe("Markdown", () => {
 		expect(ext?.getAttribute("src")).toBe("https://e.com/w.png");
 	});
 
+	it("<picture> 按主题换图：srcset 里的相对地址与 <img> 同样解析，倍率、宽度与绝对地址不动；解析不出就不用这条", async () => {
+		const text =
+			'<picture>\n<source media="(prefers-color-scheme: dark)" srcset="img/dark.png, img/dark@2x.png 2x,https://x.test/d.png 3x">\n<source srcset="data:image/png;base64,AAAA 640w">\n<img alt="首图" src="img/light.png">\n</picture>';
+		const srcsets = (el: HTMLElement) =>
+			[...el.querySelectorAll("picture > source")].map((s) => [
+				s.getAttribute("media"),
+				s.getAttribute("srcset"),
+			]);
+		const relativeTo = {
+			link: () => null,
+			image: (src: string) => `/blob?path=${src}`,
+		};
+		const { container, rerender } = render(
+			<Markdown document text={text} relativeTo={relativeTo} />,
+		);
+		await waitFor(() =>
+			expect(srcsets(container)).toEqual([
+				[
+					"(prefers-color-scheme: dark)",
+					"/blob?path=img/dark.png, /blob?path=img/dark@2x.png 2x, https://x.test/d.png 3x",
+				],
+				[null, "data:image/png;base64,AAAA 640w"],
+			]),
+		);
+		rerender(<Markdown document text={text} />);
+		expect(srcsets(container)).toEqual([
+			[null, "data:image/png;base64,AAAA 640w"],
+		]);
+	});
+
 	it("relativeTo 返回 null 时相对链接原样输出；相对图片无处可解析，不发请求，降级成文字", () => {
 		const none: RelativeUrls = { link: () => null, image: () => null };
 		for (const relativeTo of [none, undefined]) {

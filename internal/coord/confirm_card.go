@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -65,6 +66,10 @@ type confirmCard struct {
 	Facts []confirmFact `json:"facts,omitempty"`
 	// Params 是参数或提示词全文（可折叠的「详情」；空 = 客户端用帧的 message）。
 	Params string `json:"params,omitempty"`
+	// ParamsTruncated 为真时 Params 或 Facts 里有放不下的、不是全文，卡片要写明内容不完整。
+	ParamsTruncated bool `json:"paramsTruncated,omitempty"`
+	// SummaryTruncated 为真时帧的 message 不是全文：通知只看得到它，要写明没显示全；卡面自己有全部键值，不受影响。
+	SummaryTruncated bool `json:"summaryTruncated,omitempty"`
 	// Deadline（UTC 毫秒）非零时，到这一刻仍未批准的卡提前过期、不执行（如一次性定时的触发时间）。由 requestConfirm 填写。
 	Deadline int64 `json:"deadline,omitempty"`
 	// Diff 是改文件的前后对比（密钥类值已打码）。
@@ -95,8 +100,36 @@ func (c *confirmCard) titleZH() string {
 	return strings.ReplaceAll(cardTitlesZH[c.Kind], "%s", c.Object)
 }
 
-// confirmParamsMax 是卡面详情（参数、提示词全文）的字数上限。
-const confirmParamsMax = 8000
+// confirmParamsMax 是卡面详情（参数、提示词全文）的字数上限；技能正文最长 64 KiB，放得下全文。
+const confirmParamsMax = 64 << 10
+
+// oldParamsMax、oldFactMax 是旧版的上限；确认正文里的长键值现在仍只放 oldFactMax 字。
+const (
+	oldParamsMax = 8000
+	oldFactMax   = 1500
+)
+
+// cut 报告卡面不是全文。旧版截断时不标明：升级前留下的卡刚好到旧上限的，当作看不全。
+func (c *confirmCard) cut() bool {
+	return c.ParamsTruncated || utf8.RuneCountInString(c.Params) == oldParamsMax ||
+		slices.ContainsFunc(c.Facts, func(f confirmFact) bool { return utf8.RuneCountInString(f.Value) == oldFactMax })
+}
+
+// withParams 填上参数全文；太长放不下时截断并标明。
+func (c *confirmCard) withParams(s string) *confirmCard {
+	c.Params = truncRunes(s, confirmParamsMax)
+	c.ParamsTruncated = c.Params != s
+	return c
+}
+
+// longFact 加一项可能很长的键值，卡面给全文；空的不加。确认正文里它只有前 oldFactMax 字，超过时标明正文没写全。
+func (c *confirmCard) longFact(key, value string) *confirmCard {
+	v := truncRunes(value, confirmParamsMax)
+	c.Facts = append(c.Facts, fact(key, v)...)
+	c.ParamsTruncated = c.ParamsTruncated || v != value
+	c.SummaryTruncated = c.SummaryTruncated || utf8.RuneCountInString(value) > oldFactMax
+	return c
+}
 
 // confirmFact 是卡面上的一项键值。Code 非空时客户端优先显示语言包 assistant.card.value.<key>.<code>（Value 是英文原文
 // 或占位，没有译文时显示它）。

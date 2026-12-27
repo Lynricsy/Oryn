@@ -298,7 +298,7 @@ it("很久没人动只列最外层的大目录；不知道上次是哪天的不�
 	).toEqual([["cold", 400, 40]]);
 });
 
-it("谁在做哪块：有 role 的在前，一次动两块各算一次", () => {
+it("谁在做哪块：有 agent 或 role 的在前，同名的 agent 与 role 不算一个，一次动两块各算一次", () => {
 	const m = model(
 		[
 			[
@@ -311,6 +311,12 @@ it("谁在做哪块：有 role 的在前，一次动两块各算一次", () => {
 			],
 			[1, "feat: b", [["web/a.ts", 1]]],
 			[2, "feat: c", [["web/a.ts", 1]], { role: { role: "slow" } }],
+			[
+				3,
+				"feat: d",
+				[["web/a.ts", 1]],
+				{ role: { role: "slow", agent: true } },
+			],
 		],
 		{ "web/a.ts": 3, "api/x.go": 1 },
 	);
@@ -321,6 +327,7 @@ it("谁在做哪块：有 role 的在前，一次动两块各算一次", () => {
 		]),
 	).toEqual([
 		["role:slow", [["web", 1]]],
+		["agent:slow", [["web", 1]]],
 		[
 			"author:ann@example.com",
 			[

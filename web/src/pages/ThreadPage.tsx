@@ -51,7 +51,6 @@ import { DesktopLiveCard } from "../components/desktop/DesktopLiveCard";
 import { NotFoundPage } from "../components/layout/NotFoundPage";
 import { useNativePage } from "../components/layout/PageHeader";
 import { withChecks } from "../components/review/check-rows";
-import { isReviewAsk, ReviewAsk } from "../components/review/ReviewAsk";
 import { ReviewBroke } from "../components/review/ReviewBroke";
 import { ReviewLines } from "../components/review/ReviewLines";
 import { ThreadFileCommands } from "../components/search/ThreadFileCommands";
@@ -78,6 +77,7 @@ import {
 } from "../components/thread/OrbResize";
 import { QueueBar } from "../components/thread/QueueBar";
 import { useQueueCount } from "../components/thread/queue-lanes";
+import { RequestQueue } from "../components/thread/RequestQueue";
 import {
 	RewindDockBar,
 	RewindTopPill,
@@ -1294,25 +1294,15 @@ export function ThreadScreen({
 									{firstUi && !reanswer && (
 										<div data-dock-decision="">
 											<DockTokenEnv threadId={threadId}>
-												{isReviewAsk(firstUi) ? (
-													<ReviewAsk
-														key={firstUi.id}
-														threadId={threadId}
-														req={firstUi}
-														queued={pendingUi.length - 1}
-													/>
-												) : (
-													<UiRequestCard
-														key={firstUi.id}
-														threadId={threadId}
-														req={firstUi}
-														queued={pendingUi.length - 1}
-													/>
-												)}
+												<RequestQueue
+													key={`ui:${threadId}`}
+													threadId={threadId}
+													reqs={pendingUi}
+												/>
 											</DockTokenEnv>
 										</div>
 									)}
-									{coordinator && space && (
+									{coordinator && (
 										// 作废的提问还有写过的字可取回，没有待答的也要画
 										<div data-dock-decision="" className="empty:hidden">
 											<DockTokenEnv threadId={threadId}>

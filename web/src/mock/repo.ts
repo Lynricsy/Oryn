@@ -254,13 +254,13 @@ function statOf(c: MockCommit): Schemas["ProjectRepoCommitStat"] {
 	};
 }
 
-/** 同服务端：有 role 按 role，否则按作者邮箱。 */
+/** 同服务端：有 agent 或 role 按它，否则按作者邮箱。 */
 function personOf(
 	c: Schemas["ProjectRepoCommit"],
 ): Schemas["ProjectRepoPersonActivity"] {
 	return {
 		key: c.role
-			? `role:${c.role.role}`
+			? `${c.role.agent ? "agent" : "role"}:${c.role.role}`
 			: `author:${c.authorEmail.toLowerCase()}`,
 		...(c.role ? { role: c.role } : {}),
 		name: c.authorName,

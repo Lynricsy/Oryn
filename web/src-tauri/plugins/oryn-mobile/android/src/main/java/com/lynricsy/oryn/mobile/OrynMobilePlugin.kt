@@ -371,7 +371,6 @@ class OrynMobilePlugin(initial: Activity) : Plugin(initial) {
   fun notify(invoke: Invoke) {
     val a = invoke.parseArgs(NotifyArgs::class.java)
     val avatar = PushPayload.parseAvatar(a.avatar)
-    NotificationAvatarRenderer.updateAssistantCache(activity, avatar)
     val model = PushPayload.Model(
       id = a.id,
       title = a.title,

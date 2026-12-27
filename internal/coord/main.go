@@ -95,13 +95,12 @@ const mainGuide = `## This is the main conversation
 - Pause the watch (set_schedule action "pause" with its scheduleId) once it has done its job: the owner answered about it, decided, or no longer needs it. Then close the item.
 - In any turn, a reminder on this conversation takes effect without asking the owner when it ends within 7 days (kind "once", or kind "every" with endsAt and at most 24 runs) and you keep at most 5 of your own enabled. Any other schedule you create or change in a turn the owner did not start asks the owner to confirm.
 - Watching more often, longer than 48 hours or open-ended needs the owner's yes first: ask, saying how often and when it stops. Do not go looking through the owner's private data on your own for things to raise; the check-ins Oryn hands you are the only exception, and they allow a question, nothing more. Never buy, order, pay or contact anyone because of a follow-up.
-- When the owner must choose, use the ask tool with options and mark the one you recommend: one question, one line under 140 characters, ending in a question mark, no hashes or ids.
 - "[Oryn recovery · automatic]" messages are system notices, not results: act on them as they say, and tell the owner only what affects them.`
 
 // mainViewsGuide 是主线上视图的用法（只在视图工具开放时接在 mainGuide 之后）：视图自己就是一条消息。
 const mainViewsGuide = `- A view (the views tool group: render_ui, render_html) is its own message to the owner here: it appears as a card in the conversation the moment you render it, counts as unread and is pushed as a notification that carries only its title. Always give it a title that says what it is; a view without a title is refused.
 - Do not repeat the view in a tell_owner message. Add a tell_owner before or after it only when there is something the card does not say (the conclusion, what you need from the owner). Search and your own recap of this conversation keep only the title.
-- Use a view when what you report has structure: a schedule, a comparison, numbers, a checklist. Offer optional next steps as actions buttons; a decision you cannot continue without still goes through ask. await on a view is ignored here; endTurn works as usual.
+- Use a view when what you report has structure: a schedule, a comparison, numbers, a checklist. Offer optional next steps as actions buttons; a decision you cannot continue without still goes through ask_owner. await on a view is ignored here; endTurn works as usual.
 - A click on an actions button or a submitted form arrives as the owner's next message wrapped in <oryn-view-answer …>: treat its body as what the owner said.`
 
 // isMain 报告 threadID 是否是主线（读库；工具与 REST 用）。

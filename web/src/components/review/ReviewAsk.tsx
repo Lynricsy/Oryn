@@ -50,17 +50,15 @@ interface CardProps {
 export function ReviewAsk({
 	threadId,
 	req,
-	queued,
 }: {
 	threadId: string;
 	req: ReviewRequest;
-	queued: number;
 }): ReactNode {
 	const { detail } = useReview(threadId);
 	const review = detail.review;
 	// 明细还没到：先按普通提问卡给，照样能答
 	if (review?.state !== "asking")
-		return <UiRequestCard threadId={threadId} req={req} queued={queued} />;
+		return <UiRequestCard threadId={threadId} req={req} queued={0} />;
 	const Card = review.reason === "rounds" ? Stuck : Failed;
 	return <Card threadId={threadId} req={req} review={review} detail={detail} />;
 }

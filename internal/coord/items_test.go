@@ -99,7 +99,7 @@ func TestItemTools(t *testing.T) {
 	assert.Equal(t, "CI on main", m["waitNote"])
 	assert.Nil(t, m["tip"])
 	m = resultMap(t, e.call(a, ToolItemUpdate, `{"number":1,"comment":"Two ways: A) merge now, B) wait for review. Which one?"}`, true))
-	assert.Contains(t, m["tip"], "ask tool", "评论在提问、选项写在正文里")
+	assert.Contains(t, m["tip"], "ask_owner", "评论在提问、选项写在正文里")
 	r = e.call(a, ToolItemUpdate, `{"number":9,"comment":"x"}`, true)
 	assert.True(t, strings.HasPrefix(r.Text, CodeNotFound+":"), r.Text)
 

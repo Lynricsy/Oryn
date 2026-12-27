@@ -119,7 +119,12 @@ func (s *Service) reviveIfLost(ctx context.Context, orbID string) {
 			return
 		}
 		slog.Warn("orb 在准备途中断了线，自动重来一次", "orb", orbID)
-		err = s.respawn(ctx, orbID, StateConnecting)
+		var moved bool
+		if moved, err = s.respawn(ctx, orbID, StateConnecting); !moved { // 刚好连回来了：那一次机会留着
+			s.mu.Lock()
+			delete(s.prepRevived, orbID)
+			s.mu.Unlock()
+		}
 	}
 	if err != nil {
 		slog.Warn("重新拉起断线的 orb 失败", "orb", orbID, "err", err)
