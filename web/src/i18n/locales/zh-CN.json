@@ -3354,7 +3354,7 @@
 			"sharing": "公开 分享 链接 Artifacts 自动发布 授权 share publish",
 			"privacy": "隐私 数据 同意 第三方 AI 撤回 推送网关 隐私政策 privacy consent",
 			"about": "版本 协调宿主 关于 version 更新 版本",
-			"assistant-memory": "记忆 助手记忆 关于我 事实 来源 排除项 忘掉 主题 整理 memory remember forget",
+			"assistant-memory": "记忆 助手记忆 关于我 事实 来源 排除项 忘掉 主题 整理 memory remember forget 主人的名字与别名 我的名字",
 			"web-logins": "浏览器 Profile 登录态 代理 出口 browser proxy 密码 1Password op 代填 自动填写 登录 账号 Secret Key 主密码 两步验证 TOTP password login autofill 登录网站 登录态",
 			"spending": "预算 花费 费用 上限 告警 时区 通知与预算 budget cost spend limit alert 成本 费用 花费 提醒"
 		},
@@ -3443,7 +3443,10 @@
 		"scope": {
 			"appearance": "除语言外，只在这台设备生效",
 			"mcp": "工作线程和 Bot 共用",
-			"botDefaults": "对所有 Bot 生效"
+			"botDefaults": "对所有 Bot 生效",
+			"orb": "只对 orb 生效，不影响全局助手",
+			"extensions": "扩展模块、Hook 和自定义工具只对 orb 生效，其余对助手也有效",
+			"config": "只对 orb 生效。config.yml 和 models.yml 也会下发给助手和 Bot；全局 mcp.json 里的 HTTP / SSE 服务器 Bot 也能用，谁能用在「设置 → MCP 服务器」里定。"
 		},
 		"tabs": {
 			"input": "输入",
@@ -3930,9 +3933,7 @@
 	},
 	"agentConfig": {
 		"extracted": "已抽取进密钥库：{{names}}",
-		"hint": "omp 的文本配置（config.yml、models.yml、AGENTS.md、skills/ …）。models.yml 里的明文 API key 保存时自动抽进密钥库。",
-		"pushHint": "用 oryn config push 从本机导入。",
-		"scopeConfigYml": "config.yml 和 models.yml 例外：它们也下发给助手和 Bot；全局 mcp.json 里的 HTTP / SSE 服务器 Bot 也能用（本地进程型的不行），谁能用在「设置 → MCP 服务器」里定。",
+		"hint": "models.yml 里的明文 API key 保存时会自动存进密钥库。也可以用 oryn config push 从本机导入。",
 		"title": "agent 配置"
 	},
 	"memoryPage": {
@@ -4329,15 +4330,13 @@
 		},
 		"owner": {
 			"title": "助手记忆",
-			"scope": "全局助手关于主人的长期记忆（bank oryn-owner）：从助手对话与工作线程里提炼主人的身份、偏好与近况，助手对话启动时附加到系统提示词。与 Agent 记忆（设置 → 项目记忆）分开存放。",
 			"unavailableTitle": "需要先配置 Agent 记忆",
 			"unavailable": "助手记忆依赖 Agent 记忆（Hindsight）：先在「设置 → 项目记忆」里启用并配置好连接（Hindsight 地址、.env 与总开关），这里的设置才会出现。",
 			"settings": {
 				"title": "设置",
 				"enabled": "开启助手记忆",
-				"enabledHint": "首次开启时回填最近 30 天的对话；关闭后写入、主题整理、注入与检索全部停止，它的后台任务也不再向外发请求（已发出的那一次收不回来），已有数据与没做完的任务保留。工程记忆不受影响。",
-				"names": "主人的名字与别名",
-				"namesHint": "写入记忆时这些名字一律归为「主人」。最多 {{max}} 个，每个不超过 {{chars}} 字。",
+				"enabledHint": "首次开启会读入近 30 天对话；关闭后停用，数据留着",
+				"names": "我的名字",
 				"namePlaceholder": "输入名字或别名，回车添加",
 				"addName": "添加",
 				"nameProblem": {
@@ -4352,13 +4351,13 @@
 			"decide": {
 				"title": "判断模型（召回重排）",
 				"optional": "可选",
-				"configuredHint": "召回结果由判断模型打分重排；删除接口后改按 RRF 顺序给出并标注未经重排。",
+				"configuredHint": "脱敏后的问题和召回结果会发给这个模型打分重排，删掉接口后不再重排",
 				"unsetHint": "未配置：召回结果按 RRF 顺序给出并标注未经重排。支持 Google Gemini Decisions 与 TypeSafe Jev，按模型名区分（jev-* 走 TypeSafe）。",
 				"presets": "预设：",
 				"baseUrl": "地址",
 				"model": "模型",
 				"apiKey": "key",
-				"keySet": "已设置。留空保存会保留原 key。",
+				"keySet": "已设置，留空不变",
 				"keyUnset": "未设置",
 				"keyKeep": "已设置（留空保留）",
 				"keyEmpty": "粘贴 key",
@@ -4382,7 +4381,7 @@
 				},
 				"error": {
 					"label": "出错",
-					"action": "读不到 bank oryn-owner：先在「设置 → 项目记忆」的「状态」卡确认 Hindsight 正常，再点右上角重新检查。"
+					"action": "读不到助手记忆库：先在「设置 → 项目记忆」的「状态」卡确认 Hindsight 正常，再点右上角重新检查。"
 				}
 			},
 			"status": {
@@ -4393,8 +4392,8 @@
 				"backfillSince": "从 {{when}} 起",
 				"failingSources": "写入失败的来源",
 				"pendingExplicit": "待确认的明确记忆",
-				"bank": "bank 统计",
-				"bankCounts": "{{memories}} 条记忆 · {{documents}} 个 document",
+				"bank": "记忆库统计",
+				"bankCounts": "{{memories}} 条记忆 · {{documents}} 条记录",
 				"lastCurated": "最近一次主题整理",
 				"usageDay": "24 小时用量",
 				"usageWeek": "7 天用量",
@@ -4415,7 +4414,6 @@
 			"topics": {
 				"title": "主题",
 				"curate": "立即整理",
-				"hint": "注入「关于主人」的就是各活跃主题的当前内容。整理会按近况新建或归档主题，固定种子不会被归档。",
 				"empty": "还没有主题。",
 				"seed": "固定",
 				"status": {
@@ -4445,7 +4443,7 @@
 				"more": "加载更早的",
 				"count_one": "{{count}} 项改动",
 				"count_other": "{{count}} 项改动",
-				"hint": "每日整理、事实失效与遗忘都记在这里，保留 90 天。新建、归档与恢复主题、事实失效与恢复可以撤销；按来源遗忘和排除删掉的原文回不来，只记录、不能撤。",
+				"hint": "记录保留 90 天；忘掉和排除时删掉的原文找不回来",
 				"by": {
 					"daily": "每日整理",
 					"owner": "你",
@@ -4469,8 +4467,8 @@
 				"undoConfirm": "撤销「{{what}}」？",
 				"undoConfirmBody": "主题或事实回到改动前的状态（新建的归档、归档的恢复、失效的恢复）。撤销本身也记一条，那条不能再撤。",
 				"why": {
-					"undo": "这是一次撤销，不能再撤",
-					"forgotten": "删掉的原文回不来",
+					"undo": "不能再撤",
+					"forgotten": "原文已删，找不回来",
 					"exclusion": "排除时删掉的原文回不来",
 					"refreshed": "刷新不回滚",
 					"kept": "保留没有可撤的",
@@ -4494,7 +4492,7 @@
 			},
 			"facts": {
 				"title": "事实",
-				"hint": "world 是关于主人的事实，observation 是从多条事实归纳出的观察。world 事实可以设为失效；observation 只能通过失效它的来源事实来纠正。",
+				"hint": "归纳有误时，让它的来源事实失效",
 				"type": "类型",
 				"allTypes": "全部类型",
 				"types": {
@@ -4535,8 +4533,8 @@
 			},
 			"sources": {
 				"title": "来源",
-				"hint": "已写入（或写入失败、等待重试）的助手对话与工作线程，按最近更新排列。按来源遗忘会删除它写入的全部 document；助手对话之后有新内容仍会再写入，除非设为排除；工作线程连同副本会设为排除，不再进助手记忆，项目记忆不受影响。",
-				"forgotten": "已删除 {{n}} 个 document。",
+				"hint": "遗忘会删掉它写入的记忆。助手对话有新内容还会再记，工作线程不再记。",
+				"forgotten": "已删除 {{n}} 条记录。",
 				"empty": "还没有写入任何来源。",
 				"forgetTitle": "按来源遗忘",
 				"forgetConfirm": "遗忘",
@@ -4555,7 +4553,7 @@
 			},
 			"exclusions": {
 				"title": "排除项",
-				"hint": "这些对话与项目不进助手记忆，设为排除时已写入的随之遗忘。单个助手对话在它的菜单里切换「不进助手记忆」。从记忆里忘掉的线程也列在这里，标着「已从记忆里忘掉」，两种记忆都不进；取消后都恢复，整段旧对话会重新写进来（正在运行的 agent 重启后才开始写）。同一条线程还单独设过「不进助手记忆」的，另列一条、各自取消。取消只对这一条有效，副本要各自取消。",
+				"hint": "排除会删掉已有的助手记忆；相关排除都取消后，旧对话会重新写进来",
 				"empty": "没有排除项。",
 				"project": "要排除的项目",
 				"pickProject": "选择项目…",
@@ -4567,12 +4565,13 @@
 				},
 				"remove": "取消排除",
 				"restoreTitle": "恢复已忘掉的线程「{{name}}」？",
-				"restoreBody": "项目记忆和助手记忆都重新开始记：整段旧对话会重新写进来，并发给记忆用的模型供应商（正在运行的 agent 重启后才开始写）。\n如果这条线程还列着「不进助手记忆」，助手记忆仍然不记，要再取消那一条。\n只恢复这一条，副本要各自取消。"
+				"restoreBody": "项目记忆和助手记忆都重新开始记：整段旧对话会重新写进来，并发给记忆用的模型供应商（正在运行的 agent 重启后才开始写）。\n如果这条线程还列着「不进助手记忆」，助手记忆仍然不记，要再取消那一条。\n只恢复这一条，副本要各自取消。",
+				"tip": "从记忆里忘掉的线程也在这里，取消后项目记忆也恢复；副本要各自取消"
 			},
 			"explicit": {
 				"title": "明确记忆",
 				"add": "新建",
-				"hint": "主人明确要求记住的内容。助手记下时若没能在对话里核实主人原话，会先进入待确认；在这里新建的直接生效。",
+				"hint": "没核实到原话的会先待确认",
 				"empty": "还没有明确记忆。",
 				"newLabel": "新的明确记忆",
 				"editLabel": "编辑明确记忆",
@@ -4739,7 +4738,6 @@
 		}
 	},
 	"agentPages": {
-		"scope": "保存后下发到 orb，不作用于全局助手。",
 		"apply": {
 			"pushing": "正在下发到运行中的 orb……",
 			"pushed": "已下发：空闲的会话随即生效，正在跑回合的会话在回合结束后生效。",
@@ -4796,29 +4794,28 @@
 		},
 		"skills": {
 			"title": "技能",
-			"hint": "每个技能是 skills/<名称>/ 目录：SKILL.md 加上它引用的脚本、参考资料等附属文件，agent 按描述决定何时读取。",
 			"empty": "还没有技能。",
 			"nameHint": "小写字母、数字与连字符，以字母或数字开头，最长 64 个字符。",
 			"descriptionHint": "写清楚什么时候用。没有描述的技能不会加载。"
 		},
 		"commands": {
 			"title": "斜杠命令",
-			"hint": "commands/<名称>.md，在输入框里用 /<名称> 调用，正文是展开后的提示词。",
+			"hint": "在输入框里用 /<名称> 调用",
 			"empty": "还没有命令。"
 		},
 		"rules": {
 			"title": "规则",
-			"hint": "rules/<名称>.md 或 .mdc，按描述与文件匹配按需加载，也可设为始终应用。",
+			"hint": "按描述和文件匹配加载",
 			"empty": "还没有规则。"
 		},
 		"prompts": {
 			"title": "提示片段",
-			"hint": "prompts/<名称>.md，可从 /prompts 菜单插入。",
+			"hint": "从 /prompts 菜单插入",
 			"empty": "还没有提示片段。"
 		},
 		"instructions": {
 			"title": "指令文件",
-			"hint": "instructions/<名称>.md，处理与适用范围匹配的文件时附上。",
+			"hint": "处理匹配的文件时附上",
 			"empty": "还没有指令文件。"
 		},
 		"files": {
@@ -4876,30 +4873,29 @@
 		},
 		"context": {
 			"title": "提示词文件",
-			"hint": "omp 主目录顶层的提示词与上下文文件，未创建的可以直接创建。",
 			"missing": "未创建",
 			"replacesBuiltin": "替换内置提示词",
 			"systemWarningTitle": "SYSTEM.md 会整段替换内置系统提示词",
 			"systemWarning": "它的内容会代替 omp 内置的系统提示词。只想追加内容时用 APPEND_SYSTEM.md。",
 			"files": {
-				"agents": "全局上下文：每个会话都会读到的约定与偏好",
-				"rules": "常驻规则：全文随每次请求发送",
-				"appendSystem": "追加到系统提示词末尾",
-				"personality": "agent 的语气与性格",
-				"titleSystem": "生成会话标题时用的提示词",
-				"system": "替换整个内置系统提示词"
+				"agents": "全局上下文",
+				"rules": "常驻规则，全文随每次请求发给模型",
+				"appendSystem": "追加系统提示词",
+				"personality": "语气与性格",
+				"titleSystem": "会话标题提示词",
+				"system": "会替换整个内置系统提示词"
 			}
 		},
 		"code": {
 			"views": {
 				"title": "生成式 UI",
 				"label": "在对话里给出视图",
-				"hint": "允许 agent 用可交互的视图（表单、按钮、图表等）回答。下次启动 agent 时生效，已有的视图照常显示。"
+				"hint": "下次启动 agent 时生效"
 			},
 			"autoResume": {
 				"title": "崩溃恢复",
 				"label": "agent 崩溃后自动续跑",
-				"hint": "回合中途 agent 进程崩溃、自动重启后，接着把被打断的一轮跑完；每轮至多一次。不想让有副作用的工具在不确定状态下重来时关掉。项目设置可单独覆盖。"
+				"hint": "崩溃后会续跑一次，有副作用的工具可能重复执行"
 			},
 			"notLoaded": "不会加载",
 			"open": "编辑 {{name}} 的源码",
@@ -4917,19 +4913,19 @@
 			"hookPost": "post：工具调用后",
 			"extensions": {
 				"title": "扩展模块",
-				"hint": "extensions/ 下的 .ts、.js 文件，或带 index.ts、package.json 的子目录。",
+				"hint": "支持 .ts、.js，或带 index.ts、package.json 的子目录",
 				"empty": "还没有扩展模块。",
 				"nameHint": "以 .ts 或 .js 结尾，如 my-extension.ts。"
 			},
 			"hooks": {
 				"title": "Hook",
-				"hint": "hooks/pre 与 hooks/post 下的文件；文件名去掉扩展名是要拦截的工具，* 表示所有工具。",
+				"hint": "文件名写要拦截的工具名，* 表示所有工具",
 				"empty": "还没有 hook。",
 				"nameHint": "工具名加扩展名，如 bash.ts；*.ts 拦截所有工具。"
 			},
 			"tools": {
 				"title": "自定义工具",
-				"hint": "tools/ 下的 .ts、.js、.sh、.bash、.py、.md、.json 文件，或带 index.ts 的子目录。",
+				"hint": "支持 .ts、.js、.sh、.bash、.py、.md、.json，或带 index.ts 的子目录",
 				"empty": "还没有自定义工具。",
 				"nameHint": "以 .ts、.js、.sh、.bash、.py、.md 或 .json 结尾。"
 			}
@@ -4944,18 +4940,17 @@
 		},
 		"subagents": {
 			"bundledTitle": "内置 agent",
-			"bundledHint": "omp 自带的子 agent，定义不可修改；可以停用、改模型或换头像。",
 			"bundledDescriptions": {
-				"task": "通用子 agent，能力完整，适合委派多步任务。",
-				"sonic": "低推理档位，只做机械性改动或收集数据。",
-				"scout": "快速侦察：探索代码库、分析代码、大范围搜索，返回压缩后的上下文。",
-				"reviewer": "代码评审，关注质量与安全。",
-				"security-reviewer": "只读的安全评审，基于证据查找仓库漏洞。",
-				"seance": "读取历史会话及其嵌套记录，回答相关问题。",
-				"advisor": "顾问运行时：旁听每个回合并插入建议。"
+				"task": "什么都能做，适合多步任务",
+				"sonic": "只做机械改动和收集数据",
+				"scout": "快速搜代码，带回摘要",
+				"reviewer": "评审代码质量与安全",
+				"security-reviewer": "只读，找仓库里的漏洞",
+				"seance": "翻历史会话，回答问题",
+				"advisor": "旁听对话，随时给建议"
 			},
 			"customTitle": "自定义 agent",
-			"customHint": "每个 agent 是 agents/<名称>.md；需要同时有名称和描述才会加载。",
+			"customHint": "要有名称和描述才会加载",
 			"empty": "还没有自定义 agent。",
 			"orphansTitle": "遗留头像",
 			"orphansHint": "这些 agent 的定义已删除或改名，只剩头像。",
@@ -10077,8 +10072,31 @@
 			"viewAll": "查看全部",
 			"none": "还没有提交",
 			"loadMore": "加载更早的提交",
-			"selectHint": "选择一个提交查看改动",
-			"clearPath": "看全部提交"
+			"clearPath": "看全部提交",
+			"today": "今天",
+			"yesterday": "昨天",
+			"times_one": "{{count}} 次",
+			"times_other": "{{count}} 次",
+			"day": {
+				"merges": "{{day}}合入",
+				"commits": "{{day}}提交"
+			},
+			"viewLabel": "看哪些提交",
+			"view": {
+				"main": "主线",
+				"all": "全部"
+			},
+			"viewHint": {
+				"main": "一次合入算一次",
+				"all": "合入里带来的提交也算"
+			},
+			"merged_one": "{{count}} 个提交",
+			"merged_other": "{{count}} 个提交",
+			"who": "谁做的",
+			"onlyWho": "只看 {{name}}",
+			"find": "标题、谁、线程、编号",
+			"noMatch": "没有找到",
+			"toLatest": "回到最新"
 		},
 		"commit": {
 			"copySha": "复制 SHA",
@@ -10093,7 +10111,8 @@
 				"push": "由该线程推送",
 				"sampled": "线程里出现过该提交",
 				"pull": "经 PR 合并"
-			}
+			},
+			"noFiles": "没有改动文件"
 		},
 		"refs": {
 			"default": "默认",
@@ -11738,7 +11757,7 @@
 		"turnTitlesHint": "每个回合结束后用 smol 模型给右栏时间线写一个标题与一句结果（每个 Bot 每天至多 200 次）。关掉后不再生成，已有的标题保留，没有标题的回合显示从对话里摘出的文字。",
 		"webHint": "助手经 Oryn 的代理访问公网，用于 web_search 与读网页；内网地址默认拒绝。关闭后这两项会失败。改动在助手对话空闲后生效。",
 		"mcpTitle": "MCP 服务器",
-		"mcpHint": "服务器来自「设置 → 配置文件」中的全局 mcp.json。关闭行尾开关后，所有 Bot 和后台研究都无法使用这台服务器，普通线程不受影响。在「使用范围」里可以设置是否允许普通线程使用，以及哪些 Bot 能用哪些工具。Oryn 负责注入鉴权头与 OAuth 令牌，不把它们送进助手沙箱。Bot 只支持 HTTP 与 SSE 服务器。",
+		"mcpHint": "开关只管 Bot 和后台研究，普通线程不受影响；鉴权头和令牌不进助手沙箱。只支持 HTTP 与 SSE。",
 		"mcpEntry": "MCP 服务器",
 		"mcpEntryMeta": "Bots 的开关、使用范围（普通线程、Bot、工具）、OAuth 授权与研究可用工具，都在「设置 → MCP 服务器」。",
 		"mcpEntryLink": "去设置",
@@ -11803,7 +11822,7 @@
 	},
 	"mcpOAuth": {
 		"title": "OAuth 服务器",
-		"hint": "全局与各项目 mcp.json 里标了 OAuth 的 HTTP / SSE 服务器由 Oryn 控制面统一授权。只有获准使用该服务器的线程与 Bot 共用这份授权。令牌只存在控制面，经出站代理注入，不进任何 orb。",
+		"hint": "授权后，获准的线程和 Bot 会共用它",
 		"empty": "全局与项目的 mcp.json 里还没有标记为 OAuth 的服务器。",
 		"emptyHint": "在 HTTP / SSE 服务器条目里加上 \"oauth\": {} 即可标记（可选写 clientId 与 scope），保存后会出现在这里：",
 		"status": {
@@ -11842,7 +11861,7 @@
 			"dcr": "动态注册"
 		},
 		"lastError": "最近错误",
-		"secretIgnored": "mcp.json 里的 clientSecret 不会生效，请在这里登记",
+		"secretIgnored": "mcp.json 里的 clientSecret 不生效，请填在这里",
 		"dialog": {
 			"title": "登记客户端",
 			"intro": "授权服务器不支持动态注册，或要用自己申请的 OAuth 客户端时，在这里登记。Client Secret 只存在控制面，不进密钥库与环境变量。服务器：",
@@ -11886,7 +11905,8 @@
 			"hint": "在授权服务器上同意后，这张卡片会自动收起。",
 			"go": "去授权",
 			"done": "我已完成"
-		}
+		},
+		"tip": "令牌只存在控制面，不进 orb"
 	},
 	"payments": {
 		"noNode": "控制面本机缺少 Node.js 工具（npm、npx），无法在这里安装或更新 CLI。",
@@ -12353,28 +12373,25 @@
 		}
 	},
 	"spotlightSettings": {
-		"title": "实验功能：Spotlight",
+		"title": "精简工具输出（实验）",
 		"enabled": "启用 Spotlight 实验",
-		"description": "按任务相关性精简工具输出，为 find 结果排序，并在会话中记录保留和裁剪的内容。此开关不改变上下文压缩策略。",
-		"restart": "已有会话需重启 omp 才能应用实验设置。",
+		"restart": "已有会话要重启 omp 才生效。",
 		"disclosure": "云端评分会向 Stencil 发送会话标识、任务和助手回复片段、近期命令、工具用途与参数，以及待评分的文件路径、代码或日志等工具输出。",
-		"fallback": "未登录、订阅无权限或请求超时时，omp 仍可按无评分规则精简输出。",
+		"fallback": "没登录、订阅不支持或超时时，仍会按规则精简。",
 		"restricted": "已设置 models.noSpotlight 或 models.offline。除使用默认端点的 Stencil 模型会话外，omp 会跳过云端评分。",
 		"configInvalid": "无法安全编辑 config.yml，请先检查 YAML 和 spotlight 字段。",
 		"loadError": "无法读取设置，请重试。",
 		"saveError": "设置未保存，请检查配置后重试。",
 		"stencil": "Stencil · omp pass",
-		"connected": "已登录，排名权限以实际请求为准",
+		"connected": "已登录",
 		"disconnected": "未登录，当前可按规则裁剪",
 		"custom": "检测到自定义 spotlight.url。请在配置文件里核对接收方，移除自定义地址后再从这里开启实验。",
 		"options": "Spotlight 参数",
 		"tools": "工具范围",
-		"toolsHint": "用逗号分隔工具名，如 read, grep。* 包括全部工具，[] 不精简任何工具的输出。",
+		"toolsHint": "用逗号分隔，如 read, grep，* 是全部，[] 是都不精简",
 		"toolsError": "请输入工具名、单独的 * 或 []。",
 		"holdout": "原样保留比例",
-		"holdoutHint": "本可裁剪但仍将原文交给模型的比例。",
 		"scoreFree": "不评分比例",
-		"scoreFreeHint": "其余结果中，按无评分规则裁剪的比例。",
 		"shareError": "请输入 0 到 1 之间的数，含 0 和 1。",
 		"model": "评分模型",
 		"thinking": "思考档位",
@@ -12382,7 +12399,7 @@
 		"timeoutError": "请输入 1 至 2147483647 之间的整数。",
 		"reset": "恢复默认值",
 		"saved": "实验参数已保存。",
-		"scopeExcept": "最后的 Spotlight 除外。"
+		"holdoutHint": "本来能精简、仍原样发给会话模型的比例"
 	},
 	"inputSettings": {
 		"composer": "输入框",

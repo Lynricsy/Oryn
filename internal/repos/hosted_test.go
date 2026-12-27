@@ -182,7 +182,7 @@ func TestHostedStatusSelfHeal(t *testing.T) {
 	assert.False(t, st.Empty, "main 上仍有初始提交")
 
 	// 托管仓库可以读
-	list, err := e.svc.Commits(ctx, id, "main", "", "", nil)
+	list, err := e.svc.Commits(ctx, id, CommitsQuery{Ref: "main"})
 	require.NoError(t, err)
 	require.Len(t, list.Commits, 1)
 	assert.Equal(t, "Initial commit", list.Commits[0].Subject)

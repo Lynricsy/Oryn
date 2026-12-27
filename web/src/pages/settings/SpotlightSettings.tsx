@@ -135,7 +135,12 @@ export function SpotlightGroups() {
 						id="spotlight-enabled"
 						icon="target"
 						title={t("spotlightSettings.enabled")}
-						meta={t("spotlightSettings.description")}
+						tip={
+							<>
+								<p className="m-0">{t("spotlightSettings.fallback")}</p>
+								<p className="m-0">{t("spotlightSettings.restart")}</p>
+							</>
+						}
 						trailing={
 							<Toggle
 								hideLabel
@@ -149,10 +154,7 @@ export function SpotlightGroups() {
 						}
 					/>
 				</GroupList>
-				<GroupNote>
-					{t("spotlightSettings.disclosure")} {t("spotlightSettings.fallback")}{" "}
-					{t("spotlightSettings.restart")}
-				</GroupNote>
+				<GroupNote>{t("spotlightSettings.disclosure")}</GroupNote>
 				{settings.customUrl && (
 					<Callout
 						tone="warn"
@@ -186,11 +188,6 @@ export function SpotlightGroups() {
 }
 
 const fields = ["tools", "holdout", "scoreFree", "timeoutMs"] as const;
-const hints = {
-	tools: "toolsHint",
-	holdout: "holdoutHint",
-	scoreFree: "scoreFreeHint",
-} as const;
 const errorKeys = {
 	tools: "toolsError",
 	holdout: "shareError",
@@ -274,7 +271,10 @@ function OptionsForm({
 								className={key === "tools" ? "col-span-full" : "min-w-0"}
 								key={key}
 							>
-								<FormField label={t(`spotlightSettings.${key}`)}>
+								<FormField
+									label={t(`spotlightSettings.${key}`)}
+									tip={key === "holdout" && t("spotlightSettings.holdoutHint")}
+								>
 									{(props) => (
 										<>
 											<TextInput
@@ -294,7 +294,7 @@ function OptionsForm({
 												step={key === "timeoutMs" ? 1 : "any"}
 												aria-invalid={invalid}
 												aria-describedby={
-													invalid || key !== "timeoutMs"
+													invalid || key === "tools"
 														? `${props.id}-hint`
 														: undefined
 												}
@@ -311,12 +311,12 @@ function OptionsForm({
 													{t(`spotlightSettings.${errorKeys[key]}`)}
 												</span>
 											) : (
-												key !== "timeoutMs" && (
+												key === "tools" && (
 													<span
 														id={`${props.id}-hint`}
 														className="text-muted text-xs"
 													>
-														{t(`spotlightSettings.${hints[key]}`)}
+														{t("spotlightSettings.toolsHint")}
 													</span>
 												)
 											)}
