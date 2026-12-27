@@ -174,20 +174,18 @@ describe("状态行与等主人的卡", () => {
 		await waitFor(() => expect(status()).toHaveTextContent("1 件等你"));
 	});
 
-	it("都闲着：人数只算在场的，离开的排在后面、不能点名", async () => {
+	it("都闲着：人数只算在场的，离开的排在后面、没有开关", async () => {
 		await mount(M46_IDS.left);
 		await waitFor(() => expect(status()).toHaveTextContent("1 个成员"));
 		expect(screen.queryByTestId("room-rail-needs")).toBeNull();
 		expect(row(M46_IDS.ops)).toHaveTextContent("已离开");
-		expect(
-			within(row(M46_IDS.ops)).queryByRole("button", { name: /^点名/ }),
-		).toBeNull();
+		expect(within(row(M46_IDS.ops)).queryByRole("switch")).toBeNull();
 	});
 
-	it("归档的房间只读：没有点名、移出，白板不能编辑", async () => {
+	it("归档的房间只读：没有自动回复开关、点名、移出，白板不能编辑", async () => {
 		await mount(M46_IDS.archived);
 		await waitFor(() => expect(status()).toHaveTextContent("已归档"));
-		expect(screen.queryByRole("button", { name: /^点名/ })).toBeNull();
+		expect(screen.queryByRole("switch")).toBeNull();
 		const layer = await openMember(M44_IDS.researcher);
 		expect(within(layer).queryByText("移出房间")).toBeNull();
 		expect(within(layer).queryByText("点名")).toBeNull();
@@ -195,6 +193,67 @@ describe("状态行与等主人的卡", () => {
 		fireEvent.click(screen.getByRole("tab", { name: "白板" }));
 		await screen.findByTestId("room-board-meta");
 		expect(screen.queryByRole("button", { name: "编辑" })).toBeNull();
+	});
+});
+
+describe("自动回复", () => {
+	it("在行上关掉：那一行写「仅 @ 时回复」，详情里同一个开关也关着；@ 它仍写会回复", async () => {
+		await mount(M46_IDS.empty);
+		const sw = () => within(row(M46_IDS.writer)).getByRole("switch");
+		await waitFor(() => expect(sw()).toBeChecked());
+		expect(sw()).toHaveAccessibleName("写手自动回复");
+		const settle = holdWrite("PATCH", `/members/${M46_IDS.writer}`);
+		fireEvent.click(sw());
+		// 存的时候先显示要改成的样子
+		await waitFor(() => expect(sw()).toHaveAttribute("aria-busy", "true"));
+		expect(sw()).not.toBeChecked();
+		await settle();
+		await waitFor(() => expect(sw()).not.toHaveAttribute("aria-busy"));
+		expect(sw()).not.toBeChecked();
+		expect(row(M46_IDS.writer)).toHaveTextContent("仅 @ 时回复");
+		fireEvent.change(composer(), { target: { value: "@写手 改一下" } });
+		expect(row(M46_IDS.writer)).toHaveTextContent("会回复这条");
+		fireEvent.change(composer(), { target: { value: "" } });
+		const layer = await openMember(M46_IDS.writer);
+		expect(within(layer).getByRole("switch")).not.toBeChecked();
+	});
+
+	it("还在存就切到白板：没存成照样提示，回来时开关是原来的", async () => {
+		toastsStore.setState({ toasts: [] });
+		await mount(M46_IDS.launch);
+		const sw = () => within(row(M46_IDS.writer)).getByRole("switch");
+		const settle = holdWrite("PATCH", `/members/${M46_IDS.writer}`);
+		fireEvent.click(sw());
+		await waitFor(() => expect(sw()).toHaveAttribute("aria-busy", "true"));
+		// 详情里的同一个开关也显示正在存
+		const layer = await openMember(M46_IDS.writer);
+		expect(within(layer).getByRole("switch")).toHaveAttribute(
+			"aria-busy",
+			"true",
+		);
+		fireEvent.click(screen.getByTestId("rail-back"));
+		tab("白板");
+		await settle(broken());
+		await waitFor(() =>
+			expect(toastsStore.getState().toasts.at(-1)?.text).toContain(
+				"没能保存自动回复",
+			),
+		);
+		tab("现在");
+		expect(sw()).toBeChecked();
+	});
+
+	it("没存成：开关退回去，并说明原因", async () => {
+		toastsStore.setState({ toasts: [] });
+		await mount(M46_IDS.launch);
+		const sw = () => within(row(M46_IDS.writer)).getByRole("switch");
+		const settle = holdWrite("PATCH", `/members/${M46_IDS.writer}`);
+		fireEvent.click(sw());
+		await settle(broken());
+		await waitFor(() => expect(sw()).toBeChecked());
+		expect(toastsStore.getState().toasts.at(-1)?.text).toContain(
+			"没能保存自动回复",
+		);
 	});
 });
 
@@ -259,7 +318,11 @@ describe("点名", () => {
 		const input = composer() as HTMLTextAreaElement;
 		fireEvent.change(input, { target: { value: "先看这个再说" } });
 		input.setSelectionRange(4, 4);
-		fireEvent.click(await screen.findByRole("button", { name: "点名研究员" }));
+		fireEvent.click(
+			within(await openMember(M44_IDS.researcher)).getByRole("button", {
+				name: "点名",
+			}),
+		);
 		expect(input).toHaveValue("先看这个 @研究员 再说");
 		await waitFor(() => expect(input).toHaveFocus());
 	});
@@ -520,7 +583,11 @@ describe("手机", () => {
 		expect(input).toHaveValue("写到一半");
 
 		fireEvent.click(screen.getByTestId("rail-toggle"));
-		fireEvent.click(screen.getByRole("button", { name: "点名写手" }));
+		fireEvent.click(
+			within(await openMember(M46_IDS.writer)).getByRole("button", {
+				name: "点名",
+			}),
+		);
 		expect(screen.getByTestId("room-side")).not.toBeVisible();
 		expect(input).toHaveValue("写到一半 @写手 ");
 	});

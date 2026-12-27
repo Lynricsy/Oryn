@@ -243,12 +243,19 @@ export function useRecordedChanges(threadId: string): RunReviewSel {
 }
 
 /** 打开某一轮的回看并直接看完整对比；工具改动记录一并算好，快照不可用时作降级视图。 */
-function openTurnCompare(
+export function openTurnCompare(
 	threadId: string,
 	{ entryId, messages, toolResults }: TurnMenuTurn,
 	dialog: boolean,
-	/** 直接到撤回清单；找不到这一轮的开头时仍停在回看，那里写着原因 */
-	undo = false,
+	{
+		undo = false,
+		file,
+	}: {
+		/** 直接到撤回清单；找不到这一轮的开头时仍停在回看，那里写着原因 */
+		undo?: boolean;
+		/** 完整对比里先看哪个文件 */
+		file?: RunReviewSel["file"];
+	} = {},
 ): void {
 	const { entries, thread } = getThreadStore(threadId).getState();
 	const cwd = sessionCwdBefore(entries, undefined) ?? thread?.cwd;
@@ -266,6 +273,7 @@ function openTurnCompare(
 				cwd,
 				run,
 				compare: true,
+				...(file ? { file } : {}),
 				...(dialog ? { dialog } : {}),
 				...(undo && ref?.turn ? { undo: [ref.turn] } : {}),
 			});
@@ -306,7 +314,9 @@ export function useTurnReviewMenu(
 													icon: "undo" as const,
 													label: t("turnUndo.menu"),
 													onSelect: () =>
-														openTurnCompare(threadId, turn, dialog, true),
+														openTurnCompare(threadId, turn, dialog, {
+															undo: true,
+														}),
 												},
 											]),
 								]
@@ -315,7 +325,11 @@ export function useTurnReviewMenu(
 	);
 }
 
-type Unavailable = GitSnapshotReason | "no_turn" | "not_ready" | "outdated";
+export type Unavailable =
+	| GitSnapshotReason
+	| "no_turn"
+	| "not_ready"
+	| "outdated";
 
 /** 重新请求可能有结果的原因；其余是这一轮的定局。 */
 const RETRYABLE: Partial<Record<Unavailable, true>> = {
@@ -333,6 +347,8 @@ export interface SnapshotRepo {
 	truncated: boolean;
 	/** 不可用的原因（已翻译） */
 	unavailable?: string;
+	/** 同上，未翻译；请求本身出错时没有 */
+	code?: Unavailable;
 	/** 重新请求可能有结果 */
 	retryable?: boolean;
 }
@@ -370,14 +386,27 @@ function reasonText(reason: Unavailable, t: TFunction): string {
 	return t(`runReview.compare.reason.${reason}`);
 }
 
-/** 等结束快照拍完的询问间隔。 */
+/** 等结束快照拍完的询问间隔；通常不到一秒就好，头两次问得勤一点。 */
 export const SNAPSHOT_POLL_MS = 3000;
+const SNAPSHOT_FIRST_POLL_MS = 700;
 /** 最多自动问几次：有的回合没有起始快照，永远等不到；之后仍可手动刷新。 */
 const SNAPSHOT_POLLS = 40;
 
+/** 某一轮在某个仓库里的快照请求；单文件的在后面接路径，回合重新收拍时一起作废。 */
+export function snapshotKey(
+	orbId: string | undefined,
+	threadId: string,
+	mount: string | undefined,
+	turn: string | undefined,
+): readonly unknown[] {
+	return ["git-snapshot", orbId, threadId, turn, mount ?? null];
+}
+
+/** `recorded`：环境里记着这一轮改动的仓库。撤回按它来，所以线程上没挂着的也要取，数字才对得上。 */
 export function useTurnSnapshot(
 	threadId: string,
 	turn: string | undefined,
+	recorded?: readonly { mount?: string; files: number }[],
 ): TurnSnapshot {
 	const { t } = useTranslation();
 	const orb = useOrbOf(threadId);
@@ -387,17 +416,23 @@ export function useTurnSnapshot(
 	const mounts = useMemo<(string | undefined)[]>(
 		() => [
 			undefined,
-			...(linked ?? [])
-				.filter((r) => r.state === "ready")
-				.map((r) => r.mountName)
-				.sort((a, b) => a.localeCompare(b)),
+			...[
+				...new Set([
+					...(linked ?? [])
+						.filter((r) => r.state === "ready")
+						.map((r) => r.mountName),
+					...(recorded ?? []).flatMap((r) =>
+						r.mount && r.files > 0 ? [r.mount] : [],
+					),
+				]),
+			].sort((a, b) => a.localeCompare(b)),
 		],
-		[linked],
+		[linked, recorded],
 	);
 	const enabled = supported && orbId !== undefined && turn !== undefined;
 	const queries = useQueries({
 		queries: mounts.map((mount) => ({
-			queryKey: ["git-snapshot", orbId, threadId, mount ?? null, turn],
+			queryKey: snapshotKey(orbId, threadId, mount, turn),
 			queryFn: ({ signal }: { signal: AbortSignal }) =>
 				getSnapshotDiff(
 					turn as string,
@@ -416,7 +451,9 @@ export function useTurnSnapshot(
 			}) =>
 				q.state.data?.reason === "incomplete" &&
 				q.state.dataUpdateCount <= SNAPSHOT_POLLS
-					? SNAPSHOT_POLL_MS
+					? q.state.dataUpdateCount <= 2
+						? SNAPSHOT_FIRST_POLL_MS
+						: SNAPSHOT_POLL_MS
 					: false,
 			// 收拍后的快照不再变；不可用的每次打开都重新问
 			staleTime: (q: { state: { data?: { available: boolean } } }) =>
@@ -433,6 +470,7 @@ export function useTurnSnapshot(
 			truncated: false,
 			unavailable:
 				reason === null ? describeError(q?.error, t) : reasonText(reason, t),
+			...(reason ? { code: reason } : {}),
 			retryable: reason === null || RETRYABLE[reason] === true,
 		});
 		if (turn === undefined) return fail("no_turn");
