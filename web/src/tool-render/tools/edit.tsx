@@ -1,5 +1,5 @@
 /**
- * `edit` / `apply_patch` — 改文件。输入段是补丁本身，按文件拆成文件头条 + 操作行（`PUT 3.=3:`、`@@`）
+ * `edit` / `apply_patch` — 改文件。输入段是补丁本身，按文件拆成文件头条 + 操作行（`PUT 3.=3:`、`@@`、`@@:find`）
  * 与新增 / 删除的正文；输出段逐文件给出真实改动：文件头条（首个改动行、新建 / 删除 / 移动、该文件的
  * +N −M）下接带行号栏的 diff，诊断按文件分组。头部读数是全部改动的 +N −M（多文件时附文件数）。
  * 写成了的改动排在前面，补丁指令收在卡片底部（见 `foldedInput`）。
@@ -62,7 +62,25 @@ interface PatchFile {
 	ops: number;
 }
 
-/** hashline / apply_patch 补丁按文件头拆开；操作行与 `@@` 当作分段头，正文行按增删着色。 */
+/** Core 默认的写法：第一个非空行是 `@@:open 路径`。规则同 oryn-core `utils/src/edit-input-paths.ts`。 */
+const FIND_REPLACE_START_RE = /^(?:[ \t]*\r?\n)*@@:open(?= |\r?\n|$)/;
+
+/** `@@:open 路径` 行里的路径（带空格的写成 JSON 字符串）；不是这种行，或路径还没写完时为 null。 */
+function openPath(line: string): string | null {
+	if (!line.startsWith("@@:open ")) return null;
+	const raw = line.slice(8).trim();
+	if (!raw.startsWith('"')) return raw || null;
+	try {
+		return str(JSON.parse(raw)) || null;
+	} catch {
+		return null;
+	}
+}
+
+/**
+ * hashline / apply_patch 补丁按文件头拆开；操作行与 `@@` 当作分段头，正文行按增删着色。
+ * `@@:open` 写法的正文没有增删前缀，行首的 `+`、`-`、`[` 都是文件内容，照原样留着。
+ */
 function parsePatch(input: string): PatchFile[] {
 	const stripped = input.startsWith("\uFEFF") ? input.slice(1) : input;
 	const files: PatchFile[] = [];
@@ -72,8 +90,25 @@ function parsePatch(input: string): PatchFile[] {
 		files.push(current);
 		return current;
 	};
+	const findReplace = FIND_REPLACE_START_RE.test(stripped);
 	for (const raw of stripped.replace(/\n+$/, "").split("\n")) {
 		const line = raw.replace(/\r$/, "");
+		if (findReplace) {
+			const path = openPath(line);
+			if (path) {
+				open(path);
+				continue;
+			}
+			const file: PatchFile = current ?? open("");
+			const head = line.startsWith("@@:");
+			if (/^@@:(?:repn?|before|after)$/.test(line.trimEnd())) file.ops++;
+			file.rows.push({
+				kind: head ? "hunk" : "ctx",
+				// 开头的反斜杠是转义，不属于文件内容
+				text: /^\\+@@:/.test(line) ? line.slice(1) : line,
+			});
+			continue;
+		}
 		if (/^\*{3} (?:Begin|End) Patch/.test(line.trim())) continue;
 		const fromHashline = headerPath(line);
 		if (fromHashline) {
@@ -183,8 +218,13 @@ export function editOutcome(
 	const details = detailsRecord(result);
 	if (!details) return [];
 	const named = editPaths(args);
+	// 同名文件（`package.json` 与 `web/package.json`）都对得上时取最长的
 	const relative = (p: string | null) =>
-		p && (named.find((n) => p === n || p.endsWith(`/${n}`)) ?? p);
+		p &&
+		(named
+			.filter((n) => p === n || p.endsWith(`/${n}`))
+			.sort((a, b) => b.length - a.length)[0] ??
+			p);
 	if (Array.isArray(details.perFileResults)) {
 		const entries = details.perFileResults.filter(isRecord).map(fileEntry);
 		if (entries.length > 0)

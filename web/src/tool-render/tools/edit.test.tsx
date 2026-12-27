@@ -92,6 +92,91 @@ describe("edit / write / ast_edit / resolve 卡片", () => {
 		expect(container.querySelector(".tv-meta")?.textContent).toBe("+1−1");
 	});
 
+	it("`@@:open` 写法按文件分段，正文行首的 + - [ 是内容；结果里的绝对路径按指令写法显示", () => {
+		const input = [
+			"@@:open src/a.ts",
+			"@@:find",
+			"- 旧的一项",
+			"@@:rep",
+			"- 新的一项",
+			"[不是文件头]",
+			"\\@@:open 也是内容",
+			'@@:open "docs/带 空格.md"',
+			"@@:find",
+			"x",
+			"@@:after",
+			"y",
+		].join("\n");
+		const paths = (el: Element | null) =>
+			[...(el?.querySelectorAll(".tv-fh-path") ?? [])].map(
+				(p) => p.textContent,
+			);
+		const { container, rerender } = render(
+			<ToolView name="edit" args={{ input }} running defaultOpen />,
+		);
+		expect(paths(container)).toEqual(["src/a.ts", "docs/带 空格.md"]);
+		for (const row of ["- 旧的一项", "- 新的一项", "@@:open 也是内容"])
+			expect(screen.getByText(row)).toBeInTheDocument();
+		expect(container.textContent).toContain("[不是文件头]");
+		rerender(
+			<ToolView
+				name="edit"
+				args={{ input }}
+				result={ok("ok", {
+					perFileResults: [
+						{ path: "/repo/src/a.ts", diff: "-1|- 旧的一项\n+1|- 新的一项" },
+						{ path: "/repo/docs/带 空格.md", diff: "+2|y" },
+					],
+				})}
+				defaultOpen
+			/>,
+		);
+		expect(paths(container.querySelector(".tv-sec--out"))).toEqual([
+			"src/a.ts",
+			"docs/带 空格.md",
+		]);
+	});
+
+	it("一次改几个同名文件，各自显示自己的路径", () => {
+		const named = ["package.json", "web/package.json"];
+		const { container } = render(
+			<ToolView
+				name="edit"
+				args={{
+					input: named
+						.map((p) => `@@:open ${p}\n@@:find\na\n@@:rep\nb`)
+						.join("\n"),
+				}}
+				result={ok("ok", {
+					perFileResults: named.map((p) => ({
+						path: `/repo/${p}`,
+						diff: "-1|a\n+1|b",
+					})),
+				})}
+				defaultOpen
+			/>,
+		);
+		expect(
+			[...container.querySelectorAll(".tv-sec--out .tv-fh-path")].map(
+				(p) => p.textContent,
+			),
+		).toEqual(named);
+	});
+
+	it("别的写法正文里提到 `@@:open`，不当成文件", () => {
+		const { container } = render(
+			<ToolView
+				name="edit"
+				args={{ input: "[src/a.ts#AB12]\nPUT 1.=1:\n+x\n@@:open src/b.ts" }}
+				running
+				defaultOpen
+			/>,
+		);
+		expect(
+			[...container.querySelectorAll(".tv-fh-path")].map((p) => p.textContent),
+		).toEqual(["src/a.ts"]);
+	});
+
 	describe("写成了的编辑先看改动", () => {
 		const patch = `[src/a.ts#AB12]\nPUT 1.=1:\n${Array.from({ length: 30 }, (_, i) => `+第 ${i} 行`).join("\n")}`;
 		const card = (result?: ToolResultLike) => (
