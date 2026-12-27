@@ -11090,7 +11090,7 @@ type AssistantGateTrigger struct {
 	ScheduleName *string `json:"scheduleName,omitempty"`
 }
 
-// AssistantIdentity M41：全局助手（主 Bot）的身份。名字与头像同 `AgentIdentity`（省略 = 跟随 agent 身份）；字段都省略表示未设置
+// AssistantIdentity M41：全局助手（主 Bot）的身份。名字省略 = 未设置；没设过头像时，读出来的是缺省角色 `fox` 与它的静态小头像
 type AssistantIdentity struct {
 	// AvatarCharacter 会动的角色头像的 id（现有 `fox`、`redfox`、`owl`、`snowowl`、`cat`、`blackcat`）；与 `avatarIcon` 互斥，不认识的 id → 400。
 	// 给了它时忽略 `avatarImage`，服务端换成这个角色的静态小头像。空串等同省略
