@@ -1,9 +1,11 @@
 import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { applyReduce } from "../../../lib/motion";
 import { CharacterAvatar } from "../CharacterAvatar";
 import { CharacterStage } from "../CharacterStage";
 import type { CharacterAction } from "../format";
 import type { LayeredPack, LayerPart } from "./format";
+import { GlSurface } from "./gl";
 import { Puppet } from "./puppet";
 import { meshOf, paintScene } from "./scene";
 import { Strain } from "./strain";
@@ -316,6 +318,32 @@ describe("图层角色的组件", () => {
 		rerender(<CharacterStage character={p} state="err" fallback="退" />);
 		expect(drawImage.mock.calls.length).toBeGreaterThan(idle);
 		expect(document.body.textContent).toBe("");
+	});
+
+	it("加载期间关掉减少动态效果，加载好后仍做该做的动作", async () => {
+		applyReduce("reduce", "full");
+		const waiting: (() => void)[] = [];
+		const p = pack();
+		load = () => new Promise((ok) => waiting.push(ok));
+		const seen: string[] = [];
+		vi.spyOn(Puppet.prototype, "go").mockImplementation(function (
+			this: Puppet,
+			action,
+		) {
+			seen.push(action);
+			this.action = action;
+		});
+		vi.spyOn(GlSurface, "get").mockReturnValue({
+			lost: false,
+			keep() {},
+			drop() {},
+			draw() {},
+		} as unknown as GlSurface);
+		render(<CharacterStage character={p} state="run" fallback="退" />);
+		act(() => applyReduce("full", "full"));
+		for (const ok of waiting) ok();
+		await settle();
+		expect(seen.at(-1)).toBe("run");
 	});
 
 	it("一次没取到，换个角色还能再试", async () => {

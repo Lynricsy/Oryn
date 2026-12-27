@@ -16,6 +16,22 @@ const MAX_SCALE = 3.2;
 /** 隔得太久（页面切走再回来）只当过了这么久。 */
 const MAX_GAP_MS = 120;
 
+/** 屏幕清晰度变了（换显示器、缩放页面）时叫一声；返回取消。 */
+function watchDensity(changed: () => void): () => void {
+	let query: MediaQueryList | undefined;
+	const arm = () => {
+		query?.removeEventListener("change", again);
+		query = window.matchMedia?.(`(resolution: ${window.devicePixelRatio}dppx)`);
+		query?.addEventListener("change", again);
+	};
+	const again = () => {
+		arm();
+		changed();
+	};
+	arm();
+	return () => query?.removeEventListener("change", again);
+}
+
 const onStage = new Set<LayeredArt>();
 /** 台上没人时换新的，下次从头量。 */
 let strain = new Strain();
@@ -29,6 +45,7 @@ export class LayeredArt implements Art {
 	private readonly target: CanvasRenderingContext2D;
 	private readonly surface: GlSurface | null;
 	private readonly watch: ResizeObserver | undefined;
+	private readonly unwatchDensity: () => void;
 	private images: Images | undefined;
 	private puppet: Puppet;
 	private readonly seed = Math.random() * 7;
@@ -64,11 +81,15 @@ export class LayeredArt implements Art {
 		this.target = target;
 		host.replaceChildren(this.canvas);
 		this.size = [host.clientWidth, host.clientHeight];
+		// 停着的时候也要跟着变清楚；姿势不动
+		const sharpen = () => {
+			if (this.images && this.fit()) this.draw(this.images);
+		};
+		this.unwatchDensity = watchDensity(sharpen);
 		if (typeof ResizeObserver !== "undefined") {
 			this.watch = new ResizeObserver(() => {
 				this.size = [host.clientWidth, host.clientHeight];
-				// 停着的时候也要跟着变清楚；姿势不动
-				if (this.images && this.fit()) this.draw(this.images);
+				sharpen();
 			});
 			this.watch.observe(host);
 		}
@@ -115,6 +136,8 @@ export class LayeredArt implements Art {
 			this.draw(images);
 			return BUSY_MS;
 		}
+		// 不动的时候换过动作：从那个姿势接着做现在的
+		if (this.puppet.action !== this.action) this.puppet.go(this.action);
 		const gap = this.last === undefined ? 16 : now - this.last;
 		this.puppet.run(Math.min(MAX_GAP_MS, gap), look);
 		const began = performance.now();
@@ -133,6 +156,7 @@ export class LayeredArt implements Art {
 	destroy(): void {
 		this.gone = true;
 		this.watch?.disconnect();
+		this.unwatchDensity();
 		onStage.delete(this);
 		if (onStage.size === 0) strain = new Strain();
 		if (this.images) this.surface?.drop(this.images);

@@ -161,9 +161,10 @@ export class CharacterPlayer {
 		return this.reduced || this.art.worn;
 	}
 
-	/** 马上照现在的样子画一帧：图片刚加载好，或刚变成不动。 */
+	/** 马上照现在的样子画一帧：图片刚加载好，或刚变成不动。被叫停时也画摆好的姿势，不画动作的开头。 */
 	private refresh(): void {
-		this.step = this.art.paint(performance.now(), this.look, this.still);
+		const still = this.still || this.paused;
+		this.step = this.art.paint(performance.now(), this.look, still);
 		request();
 	}
 

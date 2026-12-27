@@ -98,7 +98,8 @@ export class Puppet {
 	private readonly springs: Record<keyof Numbers, Spring>;
 	/** 会弯的部件：根部和尖端各一根弹簧，值是转了多少度。 */
 	readonly sway: ReadonlyMap<string, readonly [root: Spring, tip: Spring]>;
-	private action: CharacterAction = "idle";
+	/** 正在做什么。 */
+	action: CharacterAction = "idle";
 	private since = 0;
 
 	constructor(pack: LayeredPack, seed: number) {
