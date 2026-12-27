@@ -1,11 +1,17 @@
 /**
- * 共享电脑的屏幕切换器（M45 D4）：助手电脑页「桌面」页签顶部的一行，每块屏一个选项——所属 Bot 的头像与名字
+ * 共享电脑的屏幕切换器（M45 D4）：Bot 的电脑里桌面画面下面的一排，每块屏一个选项——所属 Bot 的头像与名字
  * （`main` → 主 Bot；其余按屏幕 id 对 Bot 的 `shortId`，对不上时只显示屏幕 id）与状态
- * （运行中 / 已休眠 / 启动中 / 重启中 / 有人接管）。主人可以切到任意一块屏观看或接管；切到已 park 的屏时由桌面连接唤醒它。
+ * （运行中 / 已休眠 / 启动中 / 重启中 / 有人接管；画成点，字在悬停提示里）。主人可以切到任意一块屏观看或接管；切到已 park 的屏时由桌面连接唤醒它。
  * 页签语义（tablist，下面的桌面就是所选屏的面板）：Tab 进入当前选中的一项，左右方向键（Home / End）移动并选中。
  * 不做缩略图（计划 D4 的非目标）。
  */
-import { type KeyboardEvent, type ReactNode, useRef } from "react";
+import {
+	type KeyboardEvent,
+	type ReactNode,
+	type RefObject,
+	useEffect,
+	useRef,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { type Bot, useBots } from "../../api/bot-queries";
 import type { Orb } from "../../api/client";
@@ -79,12 +85,10 @@ function ScreenOption({
 			tabIndex={selected ? 0 : -1}
 			data-screen={screen}
 			data-status={status}
-			title={
-				own ? t("assistantComputer.screens.ownTitle", { name }) : undefined
-			}
+			title={`${own ? t("assistantComputer.screens.ownTitle", { name }) : name} · ${statusText}`}
 			onClick={onSelect}
 			onKeyDown={onKeyDown}
-			className={`inline-flex h-8 shrink-0 items-center gap-2 rounded-full border px-2.5 text-xs transition-colors duration-150 ${selected ? "border-border-strong bg-panel text-fg shadow-xs" : "border-transparent text-muted hover:bg-hover hover:text-fg"}`}
+			className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border pr-2.5 pl-1.5 text-xs transition-colors duration-150 ${selected ? "border-border-strong bg-panel text-fg shadow-xs" : "border-transparent text-muted hover:bg-hover hover:text-fg"}`}
 		>
 			{botId ? (
 				<AssistantAvatar botId={botId} size={18} shape="circle" />
@@ -92,13 +96,11 @@ function ScreenOption({
 				<Icon name="monitor" size={14} className="shrink-0 text-faint" />
 			)}
 			<span className="max-w-32 truncate font-medium">{name}</span>
-			<span className="inline-flex shrink-0 items-center gap-1.5 text-faint">
-				<StatusDot
-					tone={STATUS_TONE[status]}
-					pulse={status === "starting" || status === "restarting"}
-				/>
-				{statusText}
-			</span>
+			<StatusDot
+				tone={STATUS_TONE[status]}
+				pulse={status === "starting" || status === "restarting"}
+			/>
+			<span className="sr-only">{statusText}</span>
 		</button>
 	);
 }
@@ -109,6 +111,7 @@ export function ScreenSwitcher({
 	value,
 	own,
 	onChange,
+	refocus,
 }: {
 	orb: Orb;
 	/** 要列出的屏（`main` 在前） */
@@ -118,10 +121,17 @@ export function ScreenSwitcher({
 	/** 页面所属 Bot 的屏（`AssistantComputer.screen`） */
 	own: string;
 	onChange: (screen: string) => void;
+	/** 用方向键换屏时置真：换屏会重建这一排，挂上后把焦点放回选中的一项 */
+	refocus: RefObject<boolean>;
 }): ReactNode {
 	const { t } = useTranslation();
 	const bots = useBots().data?.bots ?? [];
 	const buttons = useRef(new Map<string, HTMLButtonElement>());
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 只在挂上时
+	useEffect(() => {
+		if (refocus.current) buttons.current.get(value)?.focus();
+		refocus.current = false;
+	}, []);
 	const move = (e: KeyboardEvent<HTMLButtonElement>, i: number) => {
 		const n = screens.length;
 		const next =
@@ -137,39 +147,32 @@ export function ScreenSwitcher({
 		const target = screens[next];
 		if (!target) return;
 		e.preventDefault();
+		refocus.current = target.id !== value;
 		onChange(target.id);
-		buttons.current.get(target.id)?.focus();
 	};
 	return (
 		<div
 			data-testid="screen-switcher"
-			className="flex shrink-0 items-center gap-2 border-border border-b px-3 py-1.5"
+			role="tablist"
+			aria-label={t("assistantComputer.screens.label")}
+			className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none]"
 		>
-			<span className="shrink-0 text-faint text-xs max-sm:sr-only">
-				{t("assistantComputer.screens.label")}
-			</span>
-			<div
-				role="tablist"
-				aria-label={t("assistantComputer.screens.label")}
-				className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none]"
-			>
-				{screens.map((s, i) => (
-					<ScreenOption
-						key={s.id}
-						screen={s.id}
-						botId={ownerOf(s.id, bots)}
-						status={screenStatus(orb, s)}
-						selected={s.id === value}
-						own={s.id === own}
-						onSelect={() => onChange(s.id)}
-						onKeyDown={(e) => move(e, i)}
-						buttonRef={(el) => {
-							if (el) buttons.current.set(s.id, el);
-							else buttons.current.delete(s.id);
-						}}
-					/>
-				))}
-			</div>
+			{screens.map((s, i) => (
+				<ScreenOption
+					key={s.id}
+					screen={s.id}
+					botId={ownerOf(s.id, bots)}
+					status={screenStatus(orb, s)}
+					selected={s.id === value}
+					own={s.id === own}
+					onSelect={() => onChange(s.id)}
+					onKeyDown={(e) => move(e, i)}
+					buttonRef={(el) => {
+						if (el) buttons.current.set(s.id, el);
+						else buttons.current.delete(s.id);
+					}}
+				/>
+			))}
 		</div>
 	);
 }

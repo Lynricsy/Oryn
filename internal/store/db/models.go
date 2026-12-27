@@ -552,6 +552,22 @@ type BudgetAlert struct {
 	CreatedAt int64   `json:"createdAt"`
 }
 
+type Character struct {
+	ID        string `json:"id"`
+	Current   int64  `json:"current"`
+	WornBy    string `json:"wornBy"`
+	CreatedAt int64  `json:"createdAt"`
+	UpdatedAt int64  `json:"updatedAt"`
+	DeletedAt *int64 `json:"deletedAt"`
+}
+
+type CharacterVersion struct {
+	CharacterID string `json:"characterId"`
+	Version     int64  `json:"version"`
+	Pack        string `json:"pack"`
+	CreatedAt   int64  `json:"createdAt"`
+}
+
 type ChatSecret struct {
 	ID        string  `json:"id"`
 	Scope     string  `json:"scope"`

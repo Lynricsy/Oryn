@@ -2,7 +2,7 @@
  * Bot 主线右栏「它的电脑」那一行的状态（M48 S5）：只读 `GET bots/{id}/computer` 与实时 orb，不唤醒。
  * 判定顺序：不用电脑 → 还没有 / 已不在 → 录演示中 → 等你操作 / 你接管着 → 正在用 → 空闲 → 休眠 → 启动中 / 失败。
  * 看的是这个 Bot 自己的屏（`computer.screen`，缺省 main）：orb 没有上报 `screens[]` 时就地合成 main 项（桌面取顶层
- * `orb.desktop`）；共享电脑上它的屏还没上报过时按休眠算（同电脑页的屏幕切换器）。屏的状态复用 `screenStatus`。
+ * `orb.desktop`）；共享电脑上它的屏还没上报过时按休眠算（同电脑里的换屏）。屏的状态复用 `screenStatus`。
  */
 import { type BotComputer, bindingChoice } from "../../api/bot-queries";
 import type { Orb, OrbState } from "../../api/client";
