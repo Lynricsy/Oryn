@@ -99,8 +99,13 @@ describe("设置 → 守门人", () => {
 			within(el('[data-gate-mode="auto"]')).getByRole("radio"),
 		).toBeChecked();
 		expect(el('[data-gate-mode="allow"]')).toHaveTextContent(
-			"只对你亲自发起的对话生效：不经守门人判断，付款、改权限也直接执行",
+			"你发起的对话里，付款、改权限也会直接执行",
 		);
+		// 支付宝付款不经守门人：两档都要写明，免得以为选了「每次问我」就会问
+		for (const m of ["auto", "ask"])
+			expect(el(`[data-gate-mode="${m}"]`)).toHaveTextContent(
+				"支付宝付款不归它管",
+			);
 		// 工具表：判定预览、注解、覆盖与放行提示、服务器错误
 		expect(
 			within(toolRow("list_issues")).getByText("免审"),
@@ -112,12 +117,12 @@ describe("设置 → 守门人", () => {
 		expect(within(toolRow("delete_branch")).getByText("破坏性")).toBeVisible();
 		expect(within(toolRow("create_issue")).getByText("会审查")).toBeVisible();
 		expect(toolRow("merge_pull_request")).toHaveTextContent(
-			"不经守门人判断，包括付款与删除。",
+			"付款和删除也会直接执行，不再审查",
 		);
 		// 不可用的服务器按原因码本地化，不显示后端英文
 		expect(
 			el('[data-gate-server="filesystem"] [data-gate-server-unusable]'),
-		).toHaveTextContent("本地进程型服务器，助手的沙箱里无法运行");
+		).toHaveTextContent("助手用不了本地进程型服务器，请换远程的");
 		expect(el('[data-gate-server="filesystem"]')).not.toHaveTextContent(
 			"not usable",
 		);
@@ -127,8 +132,11 @@ describe("设置 → 守门人", () => {
 		// 限额：缺省值提示；所有 Bot 合计的两项（M44）缺省 300 / 100
 		expect(screen.getAllByText("缺省 100")).toHaveLength(2);
 		expect(screen.getByText("缺省 300")).toBeVisible();
-		expect(screen.getByText("所有 Bot 合计每小时对外消息")).toBeVisible();
-		expect(el('[data-gate-limit="totalQuotaHourly"]')).toHaveValue(300);
+		expect(
+			within(
+				screen.getByRole("group", { name: "所有 Bot 合计" }),
+			).getByLabelText("每小时对外消息"),
+		).toHaveValue(300);
 		expect(el('[data-gate-limit="totalQuotaNewRecipientsDaily"]')).toHaveValue(
 			100,
 		);
@@ -140,15 +148,13 @@ describe("设置 → 守门人", () => {
 		expect(screen.getByTestId("gate-environment-count")).toHaveTextContent(
 			/^\d+ \/ 2000$/,
 		);
-		// 允许说明带定时名，禁止说明写明不是硬禁
+		// 允许说明带定时名
 		await waitFor(() =>
 			expect(el('[data-gate-list="allow"]')).toHaveTextContent(
 				"只对定时「早间简报」",
 			),
 		);
-		expect(
-			screen.getByText("命中即先问我，不是硬禁；硬禁请用工具表的禁用。"),
-		).toBeVisible();
+		expect(screen.getByText("先问我")).toBeVisible();
 		expect(screen.getByText("不要替我回复招聘邮件。")).toBeVisible();
 		// 守门人模型：第一个在用
 		expect(el('[data-gate-model="0"]').closest("li")).toHaveTextContent(
@@ -178,7 +184,7 @@ describe("设置 → 守门人", () => {
 		expect(
 			within(floor).getByRole("link", { name: /打开对话/ }),
 		).toHaveAttribute("href", expect.stringMatching(/^\/t\/T-/));
-		expect(reviews).toHaveTextContent("这条消息有 64 个收件人");
+		expect(reviews).toHaveTextContent("收件人有 64 个");
 	});
 
 	it("探测工具清单失败：本地化标签加错误原文", async () => {

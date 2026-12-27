@@ -308,9 +308,6 @@ function AccountForm({
 						)}
 					</FormField>
 				</div>
-				{!cliReady && (
-					<p className="text-muted text-xs">{t("onePassword.form.needCli")}</p>
-				)}
 				<SignInError error={error} vague={suspect === null} />
 				<div className="flex flex-wrap justify-end gap-2">
 					<Button variant="ghost" disabled={put.isPending} onClick={onCancel}>
@@ -430,7 +427,7 @@ export default function OnePasswordSettings(): ReactNode {
 	const { cli, account } = q.data;
 	return (
 		<>
-			<Group title={t("onePassword.title")}>
+			<Group title={t("onePassword.title")} tip={t("onePassword.introTip")}>
 				<GroupList>
 					<CliRow cli={cli} />
 					{!account && !editing && (
@@ -438,7 +435,6 @@ export default function OnePasswordSettings(): ReactNode {
 							id="op-account"
 							icon="user"
 							title={t("onePassword.account.title")}
-							meta={cli.path ? undefined : t("onePassword.form.needCli")}
 							trailing={
 								<>
 									<StatusText tone="neutral">

@@ -6,7 +6,7 @@ import { schedules } from "../mock/fixtures";
 import { cronClock, describeRhythm } from "./schedule";
 import {
 	currentRun,
-	dayOf,
+	formatNext,
 	formatRunTime,
 	formatUntil,
 	runReason,
@@ -72,22 +72,19 @@ it("时长与还有多久：整点不带 0 分，不到一分钟不写 0", () =>
 	expect(formatUntil(336 * min, 0, t)).toBe("5 小时 36 分后");
 });
 
-it("星期和几天后对得上：跨午夜、跨周、差一点不满 48 小时", () => {
+it("下一次：一天之内带多久后，再远只写哪天（跨午夜、跨周）", () => {
 	// 2026-12-27 是周日
 	const sun = (h: number, m = 0) => new Date(2026, 11, 27, h, m).getTime();
 	const day = (d: number, h: number) => new Date(2026, 11, d, h).getTime();
-	const say = (at: number, now: number) =>
-		`${dayOf(at, now, "zh-CN", t)}，${formatUntil(at, now, t)}`;
-	// 周日凌晨看周一 9:30：是明天，不是两天后
-	expect(say(new Date(2026, 11, 28, 9, 30).getTime(), sun(1))).toBe(
-		"明天，32 小时后",
-	);
+	const say = (at: number, now: number) => formatNext(at, now, "zh-CN", t);
 	expect(say(sun(24), sun(23, 50))).toBe("明天，10 分钟后");
-	expect(say(day(29, 9), sun(1))).toBe("周二，2 天后");
-	// 还差一小时才满 48 小时，仍是隔两天
-	expect(say(day(29, 9), sun(10))).toBe("周二，2 天后");
-	// 同是周日但在下一周：写日期，不写成今天的星期
-	expect(say(day(27 + 7, 9), sun(10))).toBe("1月3日，7 天后");
+	expect(say(day(28, 9), sun(9))).toBe("明天，24 小时后");
+	// 周日凌晨看周一上午，超过 24 小时
+	expect(say(day(28, 9), sun(1))).toBe("明天");
+	// 还差一小时才满 48 小时，也是周二，不是明天
+	expect(say(day(29, 9), sun(10))).toBe("周二");
+	// 同是周日但在下一周：写日期
+	expect(say(day(27 + 7, 9), sun(10))).toBe("1月3日");
 });
 
 it("定时的时区和浏览器不同：大字和哪一天都按浏览器，节拍写明原来的时区", () => {

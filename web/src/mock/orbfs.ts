@@ -3,8 +3,10 @@
  * `MockServer.handleFetch` 开头调用 `handleOrbFetch`；非 `orbs/{id}/fs|git/*` 的请求返回 null。
  * 特例：id 以 `e4` 结尾的 orb 模拟旧版 orbd（409 `orbd_outdated`），以 `e8` 结尾的 orb 工作目录不是仓库。
  */
+
 import type { components } from "../api/schema";
 import { searchContents } from "./content-search";
+import { chartBytes } from "./embeds";
 
 type S = components["schemas"];
 
@@ -83,6 +85,7 @@ function seedFiles(): Record<string, string | Uint8Array> {
 		[`${REPO}/assets/logo.svg`]: LOGO_SVG,
 		[`${REPO}/assets/pixel.png`]: PIXEL_PNG,
 		[`${REPO}/data.bin`]: bin,
+		[`${REPO}/docs/chart.png`]: chartBytes(),
 		[`${REPO}/logs/big.log`]: Array.from(
 			{ length: 60_000 },
 			(_, i) =>
@@ -302,13 +305,63 @@ export function seedBashSnapshot(orbId: string, turn: string): void {
 	if (!fs.git.files.some((f) => f.path === file.path)) fs.git.files.push(file);
 }
 
+/** 「回看很多」：一次改名带动的大改动，命令改的几十个文件，外加编辑工具改的两个。 */
+export function seedLargeSnapshot(orbId: string, turn: string): void {
+	const names =
+		"Badge Button Callout Checkbox Dialog Dropdown EmptyState Field Icon Input Kbd Menu Popover Progress Radio Select Sheet Skeleton Slider Spinner Switch Table Tabs Textarea Toast Toggle Tooltip Tree".split(
+			" ",
+		);
+	const main = [
+		change(
+			"web/src/theme/tokens.ts",
+			"modified",
+			["export const radius = 8;", "export const gap = 8;"],
+			[
+				"export const radius = { sm: 9, md: 12, lg: 18 };",
+				"export const gap = { sm: 6, md: 8, lg: 12 };",
+				"export type Radius = keyof typeof radius;",
+			],
+		),
+		change(
+			"web/src/theme/useRadius.ts",
+			"added",
+			[],
+			[
+				'import { radius, type Radius } from "./tokens";',
+				"",
+				"export function useRadius(size: Radius): number {",
+				"\treturn radius[size];",
+				"}",
+			],
+		),
+		...names.map((n, i) =>
+			change(
+				`web/src/components/ui/${n}.tsx`,
+				"modified",
+				[`\tconst r = radius;`, ...Array(i % 4).fill("\t// 旧的圆角写法")],
+				[`\tconst r = useRadius("${i % 3 ? "sm" : "md"}");`],
+				[`export function ${n}(props: ${n}Props) {`],
+			),
+		),
+		{
+			...change(
+				"web/bun.lock",
+				"modified",
+				['"radii": "1.0.0"'],
+				['"radii": "1.1.0"'],
+			),
+		},
+	];
+	orbFs(orbId).snapshots.set(turn, { main, core: [] });
+}
+
 /** 只保留该轮收拍时的净改动，后续「回看」请求不读工作区。 */
 export function seedReviewSnapshot(
 	orbId: string,
 	turn: string,
 	round: number | "timeout",
 ): void {
-	const snapshots = orbFs(orbId).snapshots;
+	const { snapshots, nodes } = orbFs(orbId);
 	if (round === "timeout") {
 		snapshots.set(turn, round);
 		return;
@@ -347,14 +400,16 @@ export function seedReviewSnapshot(
 			},
 			change(`${dir}/build.txt`, "added", [], ["ready"]),
 		);
-		core.push(
-			change(
-				"src/session.ts",
-				"modified",
-				["export const seq = 0;"],
-				["export const seq = 1;"],
-			),
-		);
+		// 没挂关联仓库的环境，轮次列表里也不会有它
+		if (nodes.get(`${LINKED}/oryn-core`)?.type === "dir")
+			core.push(
+				change(
+					"src/session.ts",
+					"modified",
+					["export const seq = 0;"],
+					["export const seq = 1;"],
+				),
+			);
 	}
 	snapshots.set(turn, { main, core });
 }

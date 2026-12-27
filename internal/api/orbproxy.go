@@ -143,7 +143,7 @@ func rawContentType(filename string) string {
 // runner 的 orb 必须带 thread（否则 400 thread_required）。thread 参数本身不转给 orbd。
 func (s *Server) proxyOrb(w http.ResponseWriter, r *http.Request, orbID, upstream string, opt orbProxyOpt) {
 	svc, ok := s.orbsSvc(w)
-	if !ok {
+	if !ok || s.refuseCheckOrb(w, r, orbID) {
 		return
 	}
 	clientCtx := r.Context()
@@ -427,8 +427,24 @@ func (s *Server) ListOrbFs(w http.ResponseWriter, r *http.Request, id apigen.Orb
 	s.proxyOrb(w, r, id, "/fs/list", orbProxyOpt{bg: bgFlag(params.Bg)})
 }
 
+// refuseCheckOrb 拒绝直接读写「换人查」的检查环境：里面的文件是原文，可能有密钥；检查过程只经遮过的对话给人看。
+func (s *Server) refuseCheckOrb(w http.ResponseWriter, r *http.Request, orbID string) bool {
+	o, err := s.Store.Q.GetOrb(r.Context(), orbID)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		writeErr(w, r, err)
+		return true
+	}
+	if o.CheckOnly {
+		WriteError(w, http.StatusForbidden, orbs.CodeCheckReadOnly, "files of a check environment cannot be opened directly")
+	}
+	return o.CheckOnly
+}
+
 // StatOrbFs 实现 GET /api/v1/orbs/{id}/fs/stat。
 func (s *Server) StatOrbFs(w http.ResponseWriter, r *http.Request, id apigen.OrbIDPath, params apigen.StatOrbFsParams) {
+	if s.refuseCheckOrb(w, r, id) {
+		return
+	}
 	if s.serveKeptFs(w, r, id, params.Path, true, true) {
 		return
 	}
@@ -440,6 +456,9 @@ func (s *Server) StatOrbFs(w http.ResponseWriter, r *http.Request, id apigen.Orb
 
 // ReadOrbFile 实现 GET /api/v1/orbs/{id}/fs/file（支持 Range）。
 func (s *Server) ReadOrbFile(w http.ResponseWriter, r *http.Request, id apigen.OrbIDPath, params apigen.ReadOrbFileParams) {
+	if s.refuseCheckOrb(w, r, id) {
+		return
+	}
 	if s.serveKeptFs(w, r, id, params.Path, false, true) {
 		return
 	}

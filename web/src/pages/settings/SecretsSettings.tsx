@@ -11,10 +11,7 @@ import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import { api, type Schemas, unwrap } from "../../api/client";
 import { qk, useProjects, useSecrets } from "../../api/queries";
-import {
-	EmptyPanel,
-	GroupNote,
-} from "../../components/settings/agent-config-ui";
+import { EmptyPanel } from "../../components/settings/agent-config-ui";
 import { UnreadableNote } from "../../components/settings/UnreadableNote";
 import { Badge, ProjectBadge } from "../../components/ui/data";
 import { Icon } from "../../components/ui/icons";
@@ -297,6 +294,7 @@ export default function SecretsSettings(): ReactNode {
 			<Group
 				id="secrets"
 				title={t("secrets.title")}
+				tip={t("secrets.scopeTip")}
 				action={
 					<Button size="sm" icon="plus" onClick={() => setEditing("new")}>
 						{t("secrets.add")}
@@ -339,7 +337,11 @@ function ProjectSecretsGroup(): ReactNode {
 	const projects = query.data?.projects;
 	if (projects?.length === 0) return null;
 	return (
-		<Group id="project-secrets" title={t("secrets.projects")}>
+		<Group
+			id="project-secrets"
+			title={t("secrets.projects")}
+			tip={t("secrets.projectsHint")}
+		>
 			<LoadError query={query} />
 			{query.isPending && <Skeleton count={2} />}
 			<GroupList>
@@ -361,7 +363,6 @@ function ProjectSecretsGroup(): ReactNode {
 					/>
 				))}
 			</GroupList>
-			<GroupNote>{t("secrets.projectsHint")}</GroupNote>
 		</Group>
 	);
 }

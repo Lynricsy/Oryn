@@ -90,16 +90,32 @@ export function ReviewCheckRow({ checkId }: { checkId: string }): ReactNode {
 	const took = formatDuration((step.end ?? step.at) - step.at);
 	if (check.state === "passed") {
 		// 换人查多花的：每一遍查，加上退回去改的。更早的事没有改的明细，只写这一遍用时
-		const extra =
-			review &&
-			totalsOf(steps.slice(steps.findIndex((s) => s.check)), Date.now());
+		const since = steps.slice(steps.findIndex((s) => s.check));
+		const extra = review && totalsOf(since, Date.now());
+		const split = (checks: boolean) =>
+			formatCost(
+				totalsOf(
+					since.filter((s) => !!s.check === checks),
+					0,
+				).cost,
+			);
 		return (
 			<button type="button" data-check="passed" onClick={go} className={LINE}>
 				<MoodFace face={face} size={24} mood="ok" />
 				<span className="min-w-0 flex-1 truncate font-medium text-[13.5px] text-fg">
 					{t("crosscheck.passed", { name })}
 				</span>
-				<span className="shrink-0 tabular-nums">
+				<span
+					className="shrink-0 tabular-nums"
+					title={
+						extra && since.some((s) => !s.check)
+							? t("crosscheck.costSplit", {
+									checks: split(true),
+									fixes: split(false),
+								})
+							: undefined
+					}
+				>
 					{extra ? formatDuration(extra.ms) : took}
 					{!phone && extra && ` · ${formatCost(extra.cost)}`}
 				</span>

@@ -261,11 +261,14 @@ function HostRow({
 export function HostsCard({
 	projectId,
 	title,
+	tip,
 	intro,
 }: {
 	/** 缺省 = 全局主机 */
 	projectId?: string;
 	title: ReactNode;
+	/** 标题旁小图标里的说明 */
+	tip?: ReactNode;
 	/** 分组下方的说明 */
 	intro?: ReactNode;
 }): ReactNode {
@@ -302,6 +305,7 @@ export function HostsCard({
 			<Group
 				id={projectId ? undefined : "ssh-hosts"}
 				title={title}
+				tip={tip}
 				action={
 					<Button
 						size="sm"

@@ -19,7 +19,7 @@ type Notifier interface {
 }
 
 // budgetLink 是预算告警的站内落点。
-const budgetLink = "/stats/usage"
+const budgetLink = "/stats/quota"
 
 // 预算默认值与校验范围。
 const (

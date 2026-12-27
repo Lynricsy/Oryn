@@ -236,7 +236,7 @@ describe("令牌列表", () => {
 		expect(await row("Zapier")).toHaveTextContent("全部项目");
 		expect(await row("Zapier")).toHaveTextContent("从未使用");
 		expect(await row("旧项目")).toHaveTextContent(
-			"限定的项目都已删除，不能再用于任何项目",
+			"限定的项目都删了，这个令牌已用不了",
 		);
 	});
 

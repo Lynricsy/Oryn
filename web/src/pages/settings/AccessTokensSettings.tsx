@@ -486,6 +486,7 @@ function TokensGroup({
 	return (
 		<Group
 			title={t("accessTokens.title")}
+			tip={t("accessTokens.tip")}
 			action={
 				<Button size="sm" icon="plus" onClick={() => setCreating(true)}>
 					{t("accessTokens.new")}
@@ -546,11 +547,12 @@ function AuditGroup(): ReactNode {
 	const th = "px-1 py-1 font-medium";
 	const td = "px-1 py-1.5 align-top";
 	return (
-		<Group id="access-token-audit" title={t("accessTokens.audit.title")}>
+		<Group
+			id="access-token-audit"
+			title={t("accessTokens.audit.title")}
+			tip={t("accessTokens.audit.intro")}
+		>
 			<GroupPanel>
-				<p className="text-xs/normal text-muted">
-					{t("accessTokens.audit.intro")}
-				</p>
 				<Select
 					className="w-full max-w-64"
 					aria-label={t("accessTokens.audit.tokenFilter")}

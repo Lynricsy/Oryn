@@ -235,6 +235,20 @@ func TestOrbSQLiteDoesNotWake(t *testing.T) {
 	assert.Nil(t, cur.LastUserInteractionAt)
 }
 
+// 「换人查」的检查环境里文件是原文，可能有密钥：不论走在线、停机还是留存都不给直接读。
+func TestCheckOrbFilesNotServed(t *testing.T) {
+	e := newOrbsEnv(t)
+	require.NoError(t, e.st.Q.CreateProvider(context.Background(), db.CreateProviderParams{ID: "prov_c", Name: "c", TokenHash: "c", CreatedAt: 1}))
+	id := e.createOrb("prov_c", orbs.StateReady, nil)
+	_, err := e.st.DB.Exec(`UPDATE orbs SET check_only = 1 WHERE id = ?`, id)
+	require.NoError(t, err)
+	for _, p := range []string{"/fs/file?path=/home/user/a", "/fs/stat?path=/home/user/a", "/fs/file?offline=1&path=/home/user/a", "/fs/list?path=/home/user"} {
+		res, body := e.get("/api/v1/orbs/"+id+p, nil)
+		assert.Equal(t, http.StatusForbidden, res.StatusCode, p)
+		assert.Equal(t, orbs.CodeCheckReadOnly, errCodeOf(t, body), p)
+	}
+}
+
 func TestOfflineFsUnsupported(t *testing.T) {
 	e := newOrbsEnv(t)
 	ctx := context.Background()

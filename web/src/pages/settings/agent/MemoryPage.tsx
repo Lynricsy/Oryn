@@ -7,9 +7,7 @@
  * 吸顶条叠在毛玻璃分组上也会多出一层导航。
  */
 import type { ReactNode } from "react";
-import { useTranslation } from "react-i18next";
 import { ApplyStatusBanner } from "../../../components/settings/ApplyStatusBanner";
-import { GroupNote } from "../../../components/settings/agent-config-ui";
 import { BrowseCard } from "./memory/BrowseCard";
 import { CandidatesCard } from "./memory/CandidatesCard";
 import { ConnectionCard } from "./memory/ConnectionCard";
@@ -23,14 +21,10 @@ import { ToggleCard } from "./memory/ToggleCard";
 import { UsageCard } from "./memory/UsageCard";
 
 export default function MemoryPage(): ReactNode {
-	const { t } = useTranslation();
 	return (
 		<>
-			{/* 作用范围（记忆页的说法比其它 Agent 子页更具体）+ 下发状态，只此一处 */}
-			<div className="flex flex-col gap-2">
-				<GroupNote>{t("memoryPage.scope")}</GroupNote>
-				<ApplyStatusBanner />
-			</div>
+			{/* 下发状态，只此一处；作用范围写在「项目」分组的说明图标里 */}
+			<ApplyStatusBanner />
 			<StatusCard />
 			<ConnectionCard />
 			<ToggleCard />

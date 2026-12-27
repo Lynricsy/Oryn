@@ -977,7 +977,11 @@ func (s *Service) task(ctx context.Context, t db.Thread, c db.ThreadCheck, works
 	if c.Focus != "" {
 		fmt.Fprintf(&b, "\nThe owner wants you to look at this in particular: %s\n", c.Focus)
 	}
-	return b.String(), nil
+	r, err := s.redactor(ctx) // 任务正文也会出现在检查过程里
+	if err != nil {
+		return "", err
+	}
+	return r.Text(b.String()), nil
 }
 
 // foundBefore 是同一件事上一遍列出的问题；第一遍没有。

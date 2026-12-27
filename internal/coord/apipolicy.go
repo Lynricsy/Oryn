@@ -181,7 +181,7 @@ func buildAPIPolicy() map[string]opPolicy {
 
 	// projects
 	set("projects", opRead, none, "listProjects", "getProject", "getProjectRepo", "listProjectRepoRefs", "listProjectRepoCommits",
-		"getProjectRepoCommit", "getProjectRepoCommitAvatars", "getProjectRepoCommitDiff", "getProjectRepoTree", "listProjectRepoPaths", "getProjectRepoBlob", "listProjectSnapshots",
+		"getProjectRepoCommit", "getProjectRepoCommitAvatars", "getProjectRepoCommitDiff", "getProjectRepoTree", "listProjectRepoPaths", "getProjectRepoActivity", "getProjectRepoCounts", "getProjectRepoBlob", "listProjectSnapshots",
 		"listProjectAgentConfigFiles", "getProjectAgentConfigFile", "listProjectSecrets", "listProjectTodos",
 		"listProjectLinks", "searchProjectFiles")
 	set("projects", opWrite, none, "createProject", "syncProjectRepo", "createProjectHostedRepo", "deleteProjectSnapshots",
@@ -552,7 +552,7 @@ func buildAPIPolicy() map[string]opPolicy {
 		"clearComposerHabits")
 
 	// insights
-	set("insights", opRead, none, "getHealthz", "searchMessages", "getStatsMeta", "getUsageStats", "exportUsageRecords", "getToolStats",
+	set("insights", opRead, none, "getHealthz", "searchMessages", "getStatsMeta", "getUsageStats", "getUsageChanges", "exportUsageRecords", "getToolStats",
 		"getOrbStats", "getOutputStats", "getBudget", "getCoordinator", "listAutomationActions", "listSystemJobs")
 	set("insights", opWrite, none, "putBudget")
 

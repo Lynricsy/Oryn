@@ -112,7 +112,7 @@ func TestBudgetWarnThenOver(t *testing.T) {
 	e.s.EvaluateBudget(e.ctx)
 	require.Len(t, e.n.calls, 1)
 	c := e.n.calls[0]
-	assert.Equal(t, postCall{"budget", "今日预算快用完了", "已花 $0.85，预算 $1.00，超过了 80% 的提醒线（2026-11-14，UTC）。", "/stats/usage"}, c)
+	assert.Equal(t, postCall{"budget", "今日预算快用完了", "已花 $0.85，预算 $1.00，超过了 80% 的提醒线（2026-11-14，UTC）。", "/stats/quota"}, c)
 
 	e.spend(0.2)
 	st, err := e.s.Budget(e.ctx)

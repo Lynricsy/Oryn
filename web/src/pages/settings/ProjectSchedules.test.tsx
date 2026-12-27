@@ -34,7 +34,7 @@ it("读取失败不显示空态，重试后显示", async () => {
 		</QueryClientProvider>,
 	);
 	expect(await screen.findByRole("alert")).toHaveTextContent(
-		"没能读取这部分内容",
+		"没能读取，请重试",
 	);
 	expect(screen.queryByText(empty)).toBeNull();
 	down = false;
