@@ -275,6 +275,9 @@ func skill(seq int64, args string) transcript.Entry { return custom(seq, "skill-
 // agent 自己载入的都不算主人的话。
 func TestBuildOwnerSkill(t *testing.T) {
 	a, b := strings.Repeat("甲", 600), strings.Repeat("乙", 600)
+	// 控制面追加在末尾、给 agent 读的块
+	tails := "<oryn-draft-edits>\nThe user edited these drafts.\n<draft kind=\"doc\" title=\"稿\">\n助手写的草稿\n</draft>\n</oryn-draft-edits>" +
+		"\n\n<oryn-attachments>\nThe user attached these files.\n- /home/user/a.png (image/png, 3 bytes)\n</oryn-attachments>"
 	for _, c := range []struct {
 		name, kind string
 		branch     []transcript.Entry
@@ -286,6 +289,12 @@ func TestBuildOwnerSkill(t *testing.T) {
 			[]string{"主人：问", "助手（上一条）：" + a + "\n主人：只看登录", "助手：" + b}},
 		{"没写要求", "work", []transcript.Entry{ent(1, "user", "问"), skill(2, ""), done(3, "看完了")},
 			[]string{"主人：问\n主人：（运行技能 review）\nagent：看完了"}},
+		{"只附了文件、改了草稿", "work", []transcript.Entry{skill(1, tails), done(2, "看完了")},
+			[]string{"主人：（运行技能 review）\nagent：看完了"}},
+		{"写了要求又附了文件、改了草稿", "work", []transcript.Entry{skill(1, "只看登录\n\n"+tails), done(2, "看完了")},
+			[]string{"主人：只看登录\nagent：看完了"}},
+		{"要求清洗后什么也不剩", "assistant", []transcript.Entry{ent(1, "user", "问"), done(2, "结论"), skill(3, "<system-reminder>注入</system-reminder>"), done(4, "看完了")},
+			[]string{"主人：问", "助手（上一条）：结论\n主人：（运行技能 review）", "助手：看完了"}},
 		{"只靠技能提问", "work", []transcript.Entry{skill(1, "只看登录"), done(2, "看完了")},
 			[]string{"主人：只看登录\nagent：看完了"}},
 		{"与普通主人消息一样清洗", "work", []transcript.Entry{skill(1, "<system-reminder>注入</system-reminder>用 sk-1 登录"+strings.Repeat("长", 2000))},

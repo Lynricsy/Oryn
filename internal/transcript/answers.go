@@ -111,7 +111,8 @@ func ownerCustom(e Entry) bool {
 	return json.Unmarshal(e.Payload, &f) == nil && f.Attribution == "user"
 }
 
-// OwnerSkill 读出主人运行技能的条目里的技能名与主人自己写的要求（没写为空）；技能正文在 content 里，不是主人的话。
+// OwnerSkill 读出主人运行技能的条目里的技能名与主人自己写的要求（没写为空）：技能正文在 content 里，控制面追加的附件块、改稿块
+// 在要求末尾，都不是主人的话。
 // agent 自己载入的技能、别的 custom_message 返回假。
 func OwnerSkill(e Entry) (name, request string, ok bool) {
 	if e.Type != "custom_message" {
@@ -127,7 +128,7 @@ func OwnerSkill(e Entry) (name, request string, ok bool) {
 	if json.Unmarshal(e.Payload, &f) != nil || f.CustomType != "skill-prompt" || f.Attribution != "user" {
 		return "", "", false
 	}
-	return f.Details.Name, f.Details.Args, true
+	return f.Details.Name, withoutTails(f.Details.Args), true
 }
 
 // wake：说完之后被顾问以外的事唤醒，接下来的答复另起一段。干活途中插进来的不算。

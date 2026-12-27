@@ -200,7 +200,7 @@ func (c *rowCleaner) add(e transcript.Entry) {
 	}
 	m, ok := transcript.ParseMessage(e)
 	if name, request, skill := transcript.OwnerSkill(e); skill {
-		if strings.TrimSpace(request) == "" {
+		if strings.TrimSpace(stripTags(request)) == "" {
 			request = "（运行技能 " + name + "）"
 		}
 		m, ok = transcript.Message{Role: "user", Text: request}, true
