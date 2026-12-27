@@ -73,13 +73,12 @@
 		"avatarUpload": "上传图片",
 		"avatarReset": "恢复默认",
 		"avatarGlyphs": "内置图标",
-		"avatarCustom": "自定义（单个 emoji 或 Nerd 字形）",
-		"avatarCustomPlaceholder": "粘贴一个字符",
+		"avatarCustom": "自定义",
+		"avatarCustomPlaceholder": "emoji 或 Nerd 字形",
 		"avatarUse": "使用",
 		"avatarTooLarge": "图片压缩后仍超过 128 KiB，请换一张更简单的图片。",
 		"avatarDecodeFailed": "无法读取这张图片，请使用 PNG、WebP 或 JPEG。",
 		"userAvatar": "我的头像",
-		"userAvatarHint": "显示在你的消息旁和侧栏底部；跨设备同步。图片会缩放到 128×128。",
 		"userAvatarDefault": "默认（Git 名字首字，未设置时为人像图标）",
 		"wallpaper": "壁纸",
 		"wallpapers": {
@@ -91,7 +90,6 @@
 		"wallpaperUpload": "上传图片",
 		"wallpaperReplace": "更换图片",
 		"wallpaperRemove": "移除图片",
-		"wallpaperHint": "外观设置与壁纸图片只保存在这台设备的浏览器里，图片会自动做强模糊处理。",
 		"wallpaperError": "无法使用这张图片：读取失败，或浏览器存储空间不足。壁纸保持不变。",
 		"appIcon": "App 图标",
 		"appIcons": {
@@ -102,28 +100,25 @@
 		"appIconError": "图标没有换成：{{message}}",
 		"layout": "布局",
 		"resetLayout": "重置界面布局",
-		"resetLayoutHint": "侧栏收起、线程右侧面板宽度、信息卡片折叠与桌面画面缩放恢复默认；只影响这台设备，不动主题、壁纸与语言。",
+		"resetLayoutHint": "只恢复这台设备的布局，主题、壁纸和语言不变",
 		"resetLayoutAction": "重置",
 		"resetLayoutDone": "已恢复默认",
 		"display": "显示",
 		"textScale": "文字大小",
-		"textScaleHint": "界面、终端与代码编辑器一起缩放。",
+		"textScaleHint": "终端和代码编辑器也一起缩放",
 		"textScales": {
 			"s": "小",
 			"m": "标准",
 			"l": "大"
 		},
 		"convWidth": "对话宽度",
-		"convWidthHint": "对话正文与输入框的最大宽度；窄屏始终占满。",
 		"convWidths": {
 			"standard": "标准",
 			"wide": "宽",
 			"full": "全宽"
 		},
 		"motion": "动效",
-		"motionHint": "减少时过渡与动画直接到位。",
 		"transparency": "透明效果",
-		"transparencyHint": "减少时毛玻璃换成实色面板。",
 		"reducePrefs": {
 			"system": "跟随系统",
 			"reduce": "减少",
@@ -3258,7 +3253,7 @@
 			"server": "服务器出错了，请稍后重试；一直这样就查看 orynd 日志",
 			"unauthorized": "登录已失效，请重新登录",
 			"forbidden": "没有权限做这件事",
-			"notFound": "内容不存在，可能已经被删除",
+			"notFound": "内容不存在，可能已删除",
 			"conflict": "和现在的状态冲突，请刷新后再试",
 			"tooLarge": "内容太大，服务器没有接收",
 			"rateLimited": "请求过于频繁，请稍后再试",
@@ -3332,11 +3327,11 @@
 		"keywords": {
 			"account": "头像 设备 配对 二维码 吊销 退出登录 更换服务器 账号 device pair avatar logout Passkey 通行密钥 恢复码",
 			"appearance": "主题 明暗 深色 浅色 主题色 壁纸 图标 语言 布局 侧栏 theme dark light accent wallpaper language",
-			"input": "输入框 发送键 回车 快捷键 预测 补全 新对话 默认对象 选区 右键 动作 常用语 习惯 学习 清空 composer shortcut enter phrases habits",
+			"input": "输入框 发送键 回车 快捷键 预测 补全 新对话 默认对象 选区 右键 动作 常用语 习惯 学习 清空 composer shortcut enter phrases habits 新对话默认对象 默认发给",
 			"notifications": "推送 渠道 Telegram Webhook ntfy Bark push",
 			"desktop": "更新 托盘 全局快捷键 令牌 自动更新 update tray 开机自启 启动 隐藏",
 			"provider-logins": "Stencil omp pass Codex ChatGPT OpenAI Claude Code Anthropic OAuth API Key 凭据 授权 配额 Antigravity agy Gemini 订阅 模型供应商 登录 额度 改写 风险 Google 添加模型 接入模型 apikey 订阅",
-			"agent-models": "模型 角色 role 头像 循环 顺序 标签 默认身份 思考档位 thinking 默认模型 换模型",
+			"agent-models": "模型 角色 role 头像 循环 顺序 标签 默认身份 思考档位 thinking 默认模型 换模型 遗留头像 已失效的角色 其他角色 默认Agent身份",
 			"bots": "Bot 专职 主 Bot 新建 归档 身份 头衔 工作内容 职责 persona 说话风格 头像 技能 备忘 主线 bots 助手 身份 头像 模型 思考 系统提示词 联网 MCP 研究 Computer 助手记忆 assistant 全局助手 通用设置",
 			"assistant-gate": "守门人 审查 拦下 确认卡 底线 限额 允许说明 禁止说明 我的身份 环境描述 工具 覆盖 放行 禁用 不信任注解 审查记录 guard gate review 先问我 只读工具也要审查",
 			"automations": "定时 计划 schedule cron 自动化",
@@ -3443,7 +3438,7 @@
 			"agent": "给工作线程用"
 		},
 		"scope": {
-			"appearance": "除语言外，只存在这台设备",
+			"appearance": "除语言外，只在这台设备生效",
 			"mcp": "工作线程和 Bot 共用",
 			"botDefaults": "对所有 Bot 生效"
 		},
@@ -3550,7 +3545,7 @@
 		"pairQr": {
 			"title": "用手机扫码连接",
 			"label": "服务器地址二维码：{{server}}",
-			"hint": "在 Oryn App 的连接页点「扫码」。扫码只填好服务器地址，批准仍要在上面的「批准配对」里输入 App 显示的配对码。"
+			"hint": "扫码后，把 App 上的配对码填到「批准配对」"
 		},
 		"approveTitle": "批准配对",
 		"current": "当前",
@@ -3570,10 +3565,11 @@
 		"pairInBrowserLink": "在浏览器中打开",
 		"browserRelay": {
 			"title": "本机浏览器扩展（Chrome）",
-			"hint": "在 Chrome 加载 Oryn / OMP Browser Relay 扩展并切到「Oryn 云端模式」，输入当前服务器地址后按配对码完成授权。未点选共享的现有标签页不会暴露给云端，新建标签页与高危操作默认需在扩展弹窗中确认。",
+			"hint": "在 Chrome 装好扩展，切到「Oryn 云端模式」，填服务器地址",
 			"onlineCount": "当前在线 {{count}} 个扩展",
 			"noneOnline": "暂无在线扩展",
-			"pairRisk": "批准后该 Chrome 扩展可连入控制面，并在你主动点选共享标签页或确认授权后允许指定线程的 agent 操作对应标签页。可随时在「设置 → 账户与设备」吊销。"
+			"pairRisk": "批准后该 Chrome 扩展可连入控制面，并在你主动点选共享标签页或确认授权后允许指定线程的 agent 操作对应标签页。可随时在「设置 → 账户与设备」吊销。",
+			"tip": "没共享的现有标签页，云端看不到；新建标签页和高危操作默认要在扩展里确认"
 		},
 		"revokeConfirmBody": "它会立即退出登录，要再用得重新配对。开在这台设备本机上的线程会断开，对话记录保留；其它线程不受影响。"
 	},
@@ -4741,7 +4737,6 @@
 	},
 	"agentPages": {
 		"scope": "保存后下发到 orb，不作用于全局助手。",
-		"scopeConfig": "保存后写进 config.yml，下发到 orb，也下发给全局助手。",
 		"apply": {
 			"pushing": "正在下发到运行中的 orb……",
 			"pushed": "已下发：空闲的会话随即生效，正在跑回合的会话在回合结束后生效。",
@@ -4996,11 +4991,8 @@
 		},
 		"roles": {
 			"cycleTitle": "轮换顺序",
-			"cycleHint": "/model 与角色轨道按这个顺序切换角色；拖动或用箭头调整。",
-			"othersTitle": "其他角色",
-			"othersHint": "不参与轮换的角色，仍可被 @role 引用或供内部功能使用。",
-			"orphansTitle": "遗留头像",
-			"orphansHint": "这些 role 已不在 config.yml 里，只剩头像。",
+			"othersTitle": "不参与轮换",
+			"orphansTitle": "已失效的角色",
 			"new": "新建角色",
 			"newTitle": "新建自定义角色",
 			"roleId": "角色 ID",
@@ -5037,16 +5029,16 @@
 			"displayNameInput": "{{name}} 的显示名",
 			"delete": "删除这个角色",
 			"deleteConfirm": "删除角色「{{name}}」？",
-			"deleteBody": "会从 config.yml 移除它的轮换位置、模型、回退链与显示名；头像保留在遗留头像里，可另行清除。",
+			"deleteBody": "会从 config.yml 移除它的轮换位置、模型、回退链与显示名；头像留在「已失效的角色」里，可另行清除。",
 			"sessionTitle": "新会话",
 			"thinking": "默认思考档位",
-			"thinkingHint": "新会话没有指定思考档位时从这里起步（写入 config.yml 的 defaultThinkingLevel）；模型自带默认档位时以模型为准。未设置时为「{{fallback}}」。"
+			"thinkingHint": "模型自带默认档位时，以模型为准"
 		}
 	},
 	"language": {
 		"title": "全局语言",
 		"label": "语言",
-		"hint": "跨设备同步，用于界面显示，以及 agent 自动生成标题和工具调用意图的语言。"
+		"hint": "跨设备同步，agent 生成的标题也用这个语言"
 	},
 	"account": {
 		"connection": "连接与会话",
@@ -5054,7 +5046,6 @@
 		"serverHint": "更换时回到连接页确认，并移除这台设备在此服务器上的登录。",
 		"changeServer": "更换服务器…",
 		"session": "此浏览器的登录",
-		"sessionHint": "退出后需要重新登录。",
 		"logout": "退出登录",
 		"passkeys": {
 			"title": "Passkey",
@@ -8152,7 +8143,7 @@
 		"summary": {
 			"title": "通知摘要",
 			"label": "用模型总结完成通知",
-			"hint": "线程完成时先把最后一条回复总结成一两句再推送。超时或失败时用原文转换的纯文本，等待作答与出错的通知不受影响。",
+			"hint": "推送前会多调用模型总结最后一条回复；超时或失败就发纯文本摘要",
 			"model": "总结模型",
 			"modelDefault": "未单独指定：用默认（default）角色的模型",
 			"modelChange": "更改",
@@ -8171,12 +8162,12 @@
 				"unsupported": "不支持"
 			},
 			"allow": "允许系统通知",
-			"deniedHint": "已被浏览器拒绝，请在网站设置里重新允许。",
+			"deniedHint": "浏览器拒绝了通知，请在网站设置里允许",
 			"unsupported": "这个浏览器不支持系统通知；通知仍会出现在侧栏铃铛里。",
 			"insecure": "系统通知与后台推送需要 HTTPS；当前不是安全连接，通知只会出现在侧栏铃铛里。",
 			"homeScreen": "在 iPhone / iPad 上，先用 Safari 的「分享 → 添加到主屏幕」，再从主屏幕打开 Oryn 才能开启后台推送。",
 			"push": "后台推送",
-			"pushHint": "标签页关闭时也能收到；经浏览器的推送服务送达。",
+			"pushHint": "关掉标签页也能收到，经浏览器的推送服务送达",
 			"others": "其它已订阅的浏览器与设备",
 			"subscribedAt": "订阅于 {{when}}",
 			"viaGateway": "经推送网关 {{host}}",
@@ -10458,20 +10449,16 @@
 		"overview": "概览"
 	},
 	"identity": {
-		"agentTitle": "默认 Agent 身份",
-		"agentHint": "普通对话里回合头默认显示的名字与头像：没切到 role、或切到没设头像的自定义 role 时显示它；跨设备同步。",
+		"agentTitle": "默认名字和头像",
 		"name": "名字",
 		"namePlaceholder": "未设置",
 		"assistantTitle": "全局助手",
 		"assistantDefault": "默认 sparkle 标记",
 		"tabPreview": "底栏预览",
-		"newThreadTitle": "新对话默认对象",
-		"newThreadHint": "每次打开首屏时输入框预选的对象；保存在服务端，各设备一致。",
+		"newThreadTitle": "新对话默认发给",
 		"newThreadTargets": {
-			"role": "Agent（default role）",
-			"roleHint": "按 config.yml 里的 default role 在新线程里工作。",
-			"assistant": "全局助手",
-			"assistantHint": "发给全局助手，由它来安排。"
+			"role": "新线程",
+			"assistant": "全局助手"
 		},
 		"title": "头衔",
 		"titlePlaceholder": "例如：私人助理",
@@ -12009,9 +11996,8 @@
 	},
 	"providerLogins": {
 		"provider": "模型供应商",
-		"intro": "凭据保存在控制面。登录后，到「模型与角色」选择模型。已在运行的 Agent 可能需要重启。",
+		"intro": "凭据存在控制面，运行中的 agent 可能要重启",
 		"about": {
-			"stencil": "使用 omp pass 订阅或 Stencil API Key。可按套餐使用对话模型、Jev 判断、Spotlight 重排和联网搜索。",
 			"openai-codex": "用 ChatGPT 账号登录 Codex。无法接收浏览器回调时，可改用设备码登录。",
 			"anthropic": "用 Claude Code 订阅登录。选择长期授权时，凭据有效期更长，请只在受信任的服务器上使用。"
 		},
@@ -12342,11 +12328,10 @@
 	"composerSettings": {
 		"title": "常用语与习惯",
 		"phrases": "显示常用语",
-		"phrasesHint": "空输入框上方显示你的常用语，点一下填入输入框，不会直接发送；打字时也会按前缀补全。",
 		"learning": "从我发的消息里学习",
-		"learningHint": "只记你亲手发的短句（不超过 120 字，不含附件、引用和代发的消息），只用于输入框的排序与补全，不会发给模型；90 天没再出现的自动删除。关闭后不再记录，已学的保留到清空或过期。",
+		"learningHint": "只记你亲手发的短句，不发给模型，90 天没再用就删。关掉后不再记，已学的留着。",
 		"clear": "清空学习记录",
-		"clearHint": "删除所有 Bot 和项目里学到的习惯，常用语不受影响。",
+		"clearHint": "会清空所有 Bot 和项目里学到的习惯",
 		"cleared": "学习记录已清空。",
 		"clearConfirm": "清空全部学习记录？",
 		"clearConfirmBody": "所有 Bot 和项目里学到的习惯都会删除，无法恢复；常用语和对话记录不受影响。",
@@ -12356,7 +12341,6 @@
 		"editTitle": "编辑常用语",
 		"phraseText": "内容",
 		"empty": "还没有常用语",
-		"phraseListHint": "账号级，所有设备与 Bot 共用；拖动或用上移 / 下移调整顺序，排在前面的先显示。",
 		"moveUp": "上移",
 		"moveDown": "下移",
 		"more": "更多操作",
@@ -12401,16 +12385,15 @@
 		"composer": "输入框",
 		"sendKey": {
 			"title": "发送键",
-			"hint": "只对这台设备生效；另一个组合键换行。",
-			"option": "{{key}} 发送"
+			"option": "{{key}} 发送，{{newline}} 换行"
 		},
 		"predictions": {
 			"title": "预测我的下一条消息",
-			"hint": "每轮结束后由当前模型猜你接下来要发的消息，灰字显示在空输入框里，按 Tab 或 → 插入（触屏点灰字）。每轮多一次计费请求。",
+			"hint": "每轮多一次计费请求",
+			"tip": "灰字出现时按 Tab 填入，手机点一下",
 			"alternatives": "提供多个候选",
-			"alternativesHint": "同一次请求给出至多四条预测，插入后再按 Tab 换下一条。",
-			"needsPredictions": "先开启消息预测。",
-			"omp": "omp 配置：写进 config.yml，下发到 orb 和全局助手。"
+			"alternativesHint": "按 Tab 换下一条",
+			"needsPredictions": "先开启消息预测。"
 		},
 		"shortcuts": {
 			"title": "快捷键",
@@ -12440,7 +12423,7 @@
 	},
 	"selectionActions": {
 		"title": "选区快捷动作",
-		"hint": "选中文字后出现在右键菜单里，把你写的提示词连同选中的内容一起交给模型。",
+		"hint": "在右键菜单里用，会把提示词和选中的内容发给模型",
 		"add": "添加动作",
 		"name": "名称",
 		"prompt": "提示词",
@@ -13382,7 +13365,7 @@
 	},
 	"loadState": {
 		"loading": "正在加载…",
-		"failed": "没能读取这部分内容",
+		"failed": "没能读取，请重试",
 		"stale": "没能刷新，下面是上次读到的内容",
 		"retry": "重试",
 		"more": "没能读取更多"

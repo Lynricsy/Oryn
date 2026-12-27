@@ -151,7 +151,7 @@ export function SpotlightGroups() {
 				</GroupList>
 				<GroupNote>
 					{t("spotlightSettings.disclosure")} {t("spotlightSettings.fallback")}{" "}
-					{t("spotlightSettings.restart")} {t("agentPages.scopeConfig")}
+					{t("spotlightSettings.restart")}
 				</GroupNote>
 				{settings.customUrl && (
 					<Callout

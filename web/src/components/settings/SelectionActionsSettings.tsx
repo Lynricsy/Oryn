@@ -119,6 +119,7 @@ export default function SelectionActionsSettings(): ReactNode {
 		<Group
 			id="selection-actions"
 			title={t("selectionActions.title")}
+			tip={t("selectionActions.hint")}
 			action={
 				<>
 					{pending && <Spinner />}
@@ -209,7 +210,6 @@ export default function SelectionActionsSettings(): ReactNode {
 					))}
 				</GroupList>
 			)}
-			<p className="px-1.5 text-faint text-xs">{t("selectionActions.hint")}</p>
 			<ErrorText error={error} />
 			{draft && (
 				<ActionDialog

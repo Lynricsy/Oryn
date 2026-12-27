@@ -170,7 +170,7 @@ export function AvatarEditor({
 			>
 				<Field label={t("appearance.avatarCustom")}>
 					<TextInput
-						className="w-40 text-center"
+						className="w-48 text-center"
 						maxLength={16}
 						placeholder={t("appearance.avatarCustomPlaceholder")}
 						value={custom}

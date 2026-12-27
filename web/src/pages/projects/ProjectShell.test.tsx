@@ -155,7 +155,7 @@ describe("ProjectGate", () => {
 		listStatus = 500;
 		mount("/projects/prj_old");
 		expect(await screen.findByRole("alert")).toHaveTextContent(
-			"没能读取这部分内容",
+			"没能读取，请重试",
 		);
 		expect(screen.queryByTestId("project-not-found")).not.toBeInTheDocument();
 		listStatus = 200;
