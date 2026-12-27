@@ -34,9 +34,15 @@ export function commitTitle(
 	const glyph = pr?.glyph ?? own.glyph;
 	const first =
 		glyph === MERGE_GLYPH && c.stat?.firstSubject
-			? describeCommit(c.stat.firstSubject).glyph
+			? describeCommit(c.stat.firstSubject)
 			: undefined;
-	return { ...own, ...pr, glyph: first ?? glyph };
+	const kind = pr?.kind ?? own.kind ?? first?.kind;
+	return {
+		...own,
+		...pr,
+		glyph: first?.glyph ?? glyph,
+		...(kind ? { kind } : {}),
+	};
 }
 
 const MERGE_PULL_RE = /^Merge pull request #(\d+) from /;

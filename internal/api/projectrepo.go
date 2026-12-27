@@ -156,6 +156,20 @@ func (s *Server) GetProjectRepoActivity(w http.ResponseWriter, r *http.Request, 
 	WriteJSON(w, http.StatusOK, out)
 }
 
+// GetProjectRepoAnalysis 返回项目仓库主线上每次合入改了哪些文件。
+func (s *Server) GetProjectRepoAnalysis(w http.ResponseWriter, r *http.Request, id apigen.ProjectIDPath) {
+	svc, ok := s.reposSvc(w)
+	if !ok {
+		return
+	}
+	out, err := svc.Analysis(r.Context(), id)
+	if err != nil {
+		writeRepoErr(w, r, err)
+		return
+	}
+	WriteJSON(w, http.StatusOK, out)
+}
+
 // GetProjectRepoCounts 返回项目仓库的提交、分支与标签数。
 func (s *Server) GetProjectRepoCounts(w http.ResponseWriter, r *http.Request, id apigen.ProjectIDPath) {
 	svc, ok := s.reposSvc(w)
@@ -163,6 +177,62 @@ func (s *Server) GetProjectRepoCounts(w http.ResponseWriter, r *http.Request, id
 		return
 	}
 	out, err := svc.Counts(r.Context(), id)
+	if err != nil {
+		writeRepoErr(w, r, err)
+		return
+	}
+	WriteJSON(w, http.StatusOK, out)
+}
+
+// ListProjectRepoBranches 列出项目仓库的分支与各自的状态。
+func (s *Server) ListProjectRepoBranches(w http.ResponseWriter, r *http.Request, id apigen.ProjectIDPath, params apigen.ListProjectRepoBranchesParams) {
+	svc, ok := s.reposSvc(w)
+	if !ok {
+		return
+	}
+	out, err := svc.Branches(r.Context(), id, deref(params.Retry))
+	if err != nil {
+		writeRepoErr(w, r, err)
+		return
+	}
+	WriteJSON(w, http.StatusOK, out)
+}
+
+// ListProjectRepoTags 列出项目仓库的版本。
+func (s *Server) ListProjectRepoTags(w http.ResponseWriter, r *http.Request, id apigen.ProjectIDPath) {
+	svc, ok := s.reposSvc(w)
+	if !ok {
+		return
+	}
+	out, err := svc.Tags(r.Context(), id)
+	if err != nil {
+		writeRepoErr(w, r, err)
+		return
+	}
+	WriteJSON(w, http.StatusOK, out)
+}
+
+// GetProjectRepoReleaseNotes 返回一个标签的发布说明。
+func (s *Server) GetProjectRepoReleaseNotes(w http.ResponseWriter, r *http.Request, id apigen.ProjectIDPath, params apigen.GetProjectRepoReleaseNotesParams) {
+	svc, ok := s.reposSvc(w)
+	if !ok {
+		return
+	}
+	out, err := svc.ReleaseNotes(r.Context(), id, params.Tag, deref(params.Retry))
+	if err != nil {
+		writeRepoErr(w, r, err)
+		return
+	}
+	WriteJSON(w, http.StatusOK, out)
+}
+
+// CompareProjectRepo 返回两个版本之间的合入与文件差异。
+func (s *Server) CompareProjectRepo(w http.ResponseWriter, r *http.Request, id apigen.ProjectIDPath, params apigen.CompareProjectRepoParams) {
+	svc, ok := s.reposSvc(w)
+	if !ok {
+		return
+	}
+	out, err := svc.Compare(r.Context(), id, deref(params.From), deref(params.To))
 	if err != nil {
 		writeRepoErr(w, r, err)
 		return
