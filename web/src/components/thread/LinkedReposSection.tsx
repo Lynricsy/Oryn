@@ -12,7 +12,7 @@ import { useProjectLinks } from "../../api/project-links-queries";
 import { useThread } from "../../state/stores";
 import { Badge, ListRow, StatusDot, type Tone } from "../ui/data";
 import { Button, ErrorText, IconButton } from "../ui/primitives";
-import { InfoRow, InfoTag, InfoTags, useExpandedKey } from "./info-parts";
+import { InfoRow, InfoTag, InfoTags, useInfoLayer } from "./info-parts";
 import { useOrbOf } from "./ThreadHeader";
 
 type LinkedRepo = Schemas["LinkedRepo"];
@@ -110,7 +110,7 @@ export function LinkedReposSection({
 }): ReactNode {
 	const { t } = useTranslation();
 	const repos = useThread(threadId, (s) => s.thread?.linkedRepos) ?? NO_REPOS;
-	const { expanded, onToggle } = useExpandedKey("linkedRepos:expanded");
+	const { expanded, onToggle } = useInfoLayer("linkedRepos");
 	const mountable = useMountable(threadId, repos);
 	const [picking, setPicking] = useState(false);
 	const mount = useMutation({
@@ -150,6 +150,15 @@ export function LinkedReposSection({
 							setPicking((v) => !v);
 						}}
 					/>
+				)
+			}
+			brief={
+				alert ? (
+					<InfoTag tone={STATE_TONE[alert]}>
+						{t(`linkedRepos.state.${alert}`)}
+					</InfoTag>
+				) : (
+					repos.length || undefined
 				)
 			}
 			status={

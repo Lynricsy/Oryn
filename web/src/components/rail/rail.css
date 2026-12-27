@@ -215,7 +215,8 @@ button.rail-line:hover {
 		opacity: 0;
 	}
 }
-.rail:has(> .rail-layer) > :not(.rail-layer) {
+:is(.rail, [data-rail-cover]):has(> .rail-layer) > :not(.rail-layer),
+.rail-layer:has(~ .rail-layer) {
 	visibility: hidden;
 }
 .rail-layer {
@@ -776,4 +777,23 @@ button.rail-one:hover {
 :root[data-motion="reduce"]
 	:is(.rail-layer, .rail-page-in, .rail[data-compact], .rail-under[data-back]) {
 	animation: rail-tab-in 0.12s ease-out;
+}
+
+/* 信息栏：做完的待办停一下再收走 */
+.info-todo[data-leaving] {
+	overflow: hidden;
+	animation: info-todo-leave 0.2s ease-in 0.7s forwards;
+}
+@keyframes info-todo-leave {
+	from {
+		max-height: 72px;
+	}
+	to {
+		max-height: 0;
+		padding-block: 0;
+		opacity: 0;
+	}
+}
+:root[data-motion="reduce"] .info-todo[data-leaving] {
+	animation: none;
 }

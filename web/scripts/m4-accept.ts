@@ -860,6 +860,7 @@ async function P12() {
 	const page = await mainPage();
 	const info = page.locator("[data-panel-tab=info]");
 	if ((await info.getAttribute("aria-selected")) !== "true") await info.click();
+	await page.getByTestId("info-machine-open").click();
 	const row = page.locator('[data-service="web"]');
 	await row.waitFor({ timeout: 15_000 });
 	note(`信息面板行「${(await row.textContent())?.trim()}」`);

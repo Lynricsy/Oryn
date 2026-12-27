@@ -5,6 +5,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import type { Schemas } from "../../api/client";
 import "../../i18n";
 import { MockKeptCode } from "../../mock/kept-code";
+import { InfoLayers } from "./info-parts";
 import {
 	KeptCodeBanner,
 	KeptCodeDialog,
@@ -43,7 +44,9 @@ function mount(
 	});
 	return render(
 		<QueryClientProvider client={new QueryClient()}>
-			{node}
+			<InfoLayers resetKey="t" label="信息" compact={false}>
+				{node}
+			</InfoLayers>
 		</QueryClientProvider>,
 	);
 }

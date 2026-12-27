@@ -12,7 +12,7 @@ import {
 	formatShare,
 	partTitle,
 } from "../../lib/context-segments";
-import { formatCount, formatTokens } from "../../lib/format";
+import { formatCount } from "../../lib/format";
 import { useThread } from "../../state/stores";
 import { snapshotBranch } from "../../state/transcript";
 import { Badge, type Tone } from "../ui/data";
@@ -71,9 +71,6 @@ function bySize(parts: readonly ContextPart[]): ContextPart[] {
 	return parts.filter((p) => p.tokens > 0).sort((a, b) => b.tokens - a.tokens);
 }
 
-/** 信息面板图例只列最大的几类，其余并成「其他」，保证图例不超过两行。 */
-const LEGEND_TOP = 3;
-
 function Swatch({ id }: { id: ContextPartId }) {
 	return (
 		<i
@@ -125,91 +122,6 @@ export function ContextBar({
 				/>
 			))}
 		</div>
-	);
-}
-
-// 单个约等号不必下载一整片 CJK 字体并触发全页换字重排。保留全角宽度与数字行高。
-const APPROX = (
-	<span className="inline-block w-[1em] text-center leading-none [font-family:system-ui]">
-		≈
-	</span>
-);
-
-/**
- * 图例（信息面板）：最大的 3 类（色点 + 名称 + 数值）加「其他」合计，排成两列网格（最多 2 行，列对齐，
- * 不会出现第二行只剩一项、右边空一截）；估算值带「≈」，「估算」写在各项 title 里。
- * 「其他」的色点是被合并各类的颜色条纹，title 列出它们的名字。
- */
-export function ContextLegend({
-	parts,
-	contextWindow,
-}: {
-	parts: readonly ContextPart[];
-	contextWindow: number;
-}): ReactNode {
-	const { t, i18n } = useTranslation();
-	const describe = usePartLabel();
-	const sorted = bySize(parts);
-	const top = sorted.slice(0, LEGEND_TOP);
-	const rest = sorted.slice(LEGEND_TOP);
-	// 只剩一类时不必合并
-	const shown = rest.length === 1 ? sorted : top;
-	const merged = rest.length > 1 ? rest : [];
-	const restTokens = merged.reduce((a, p) => a + p.tokens, 0);
-	const restNames = new Intl.ListFormat(i18n.language, {
-		type: "unit",
-	}).format(merged.map((p) => t(`report.ctx.${p.id}`)));
-	const stripes = merged
-		.slice(0, 4)
-		.map((p, i, all) => {
-			const from = (i / all.length) * 100;
-			const to = ((i + 1) / all.length) * 100;
-			return `${PART_COLOR[p.id]} ${from}% ${to}%`;
-		})
-		.join(", ");
-	return (
-		<ul className="mt-[9px] grid grid-cols-2 gap-x-3 gap-y-1 text-2xs text-faint">
-			{shown.map((p) => {
-				const { name, title } = describe(p, contextWindow);
-				return (
-					<li
-						key={p.id}
-						title={title}
-						// 名称可截断（完整文案在 title），数值不压缩：窄栏英文长标签不跨列、不被块裁掉
-						className="flex min-w-0 items-center gap-1.5 whitespace-nowrap"
-					>
-						<Swatch id={p.id} />
-						<span className="min-w-0 truncate">{name}</span>
-						<b className="shrink-0 font-medium text-muted tabular-nums">
-							{p.estimated && APPROX}
-							{formatTokens(p.tokens)}
-						</b>
-					</li>
-				);
-			})}
-			{merged.length > 0 && (
-				<li
-					title={partTitle(
-						t("report.ctx.other"),
-						restTokens,
-						contextWindow,
-						restNames,
-					)}
-					className="flex min-w-0 items-center gap-1.5 whitespace-nowrap"
-				>
-					<i
-						aria-hidden
-						className="inline-block h-[7px] w-[7px] shrink-0 rounded-[2px]"
-						style={{ background: `linear-gradient(90deg, ${stripes})` }}
-					/>
-					<span className="min-w-0 truncate">{t("report.ctx.other")}</span>
-					<b className="shrink-0 font-medium text-muted tabular-nums">
-						{merged.some((p) => p.estimated) && APPROX}
-						{formatTokens(restTokens)}
-					</b>
-				</li>
-			)}
-		</ul>
 	);
 }
 

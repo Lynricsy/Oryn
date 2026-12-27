@@ -105,7 +105,7 @@ export function SettledFold({
 			type="button"
 			aria-expanded={open}
 			onClick={onToggle}
-			className="mx-1.5 mt-px flex h-8 w-[calc(100%-12px)] items-center rounded-md px-2 text-left text-faint text-xs transition-colors duration-150 hover:bg-hover hover:text-muted"
+			className="mt-px flex min-h-8 w-full items-center rounded-md px-2 pointer-coarse:min-h-11 text-left text-faint text-xs transition-colors duration-150 hover:bg-hover hover:text-muted"
 		>
 			{open ? t("panel.settledHide") : t("panel.settledShow", { n: count })}
 		</button>

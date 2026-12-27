@@ -1,12 +1,23 @@
 /**
- * 信息面板的版式件：纸面上只有一层底色。
- * - `InfoBlock`：无描边的浅色块（orb、CPU / 内存、上下文），块里不再套第二层底色；
- * - `InfoGroup`：直接铺在纸面上的列表分组（待办、子 agent），标题可折叠，箭头在标题之后；
- * - `InfoRow`：纸面上的入口行（服务、环境、能力、SSH 主机），右侧状态标签，点开在行下展开详情；
- * - `InfoLink`：纸面上只做跳转的入口行（浏览器 Profile、报告与旁路提问）；
- * - `Spec` / `BigValue` / `OrbMetricTiles`：orb 规格项、大号读数与 CPU / 内存小块（线程信息面板与助手的电脑共用）。
+ * 信息栏的版式件：
+ * - `InfoBlock`：无描边的浅色块（机器、CPU / 内存）；
+ * - `InfoGroup`：直接铺在纸面上的列表分组（待办、子 agent、后台任务），标题可折叠；
+ * - `InfoRow`：一行一项，点开是盖住整栏的一层（`RailLayer`），左上角返回。放在 `InfoSections` 里时直接铺成一节，
+ *   放在 `InfoCells` 里时是最下面两列里的一格；
+ * - `InfoLink`：只做跳转的行，同样能放进两列；
+ * - `Spec` / `BigValue` / `OrbMetricTiles`：orb 规格项、大号读数与 CPU / 内存小块（线程信息栏与助手的电脑共用）。
  */
-import { memo, type ReactNode, useId, useMemo, useRef, useState } from "react";
+import {
+	createContext,
+	memo,
+	type ReactNode,
+	useContext,
+	useEffect,
+	useId,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 import type { Schemas } from "../../api/client";
 import {
@@ -15,20 +26,134 @@ import {
 	formatMemoryMB,
 	formatPercent,
 } from "../../lib/format";
-import { motionAllowed } from "../../lib/motion";
-import { uiStore, useUi } from "../../state/ui";
+import { RailHost, RailLayer, RailPortal } from "../rail/RailLayer";
 import { type Tone, thresholdTone } from "../ui/data";
 import { Icon, type IconName } from "../ui/icons";
 import { Sparkline } from "../ui/primitives";
 import { type ProcSort, ProcTopPopover } from "./ProcTopPopover";
 
-/** 入口行的展开状态：默认收起（展开才查询的小节就靠它），`collapsedCards` 里记「已展开」标记，键名以 `:expanded` 结尾。 */
-export function useExpandedKey(key: `${string}:expanded`) {
-	const expanded = useUi((s) => !!s.collapsedCards[key]);
+interface Layers {
+	open: readonly string[];
+	toggle: (key: string) => void;
+	close: (key: string) => void;
+}
+const LayersContext = createContext<Layers | null>(null);
+type RowStyle = "row" | "section" | "cell";
+const RowStyleContext = createContext<RowStyle>("row");
+
+/** 信息栏的外层：里面的 `InfoRow` 点开后盖住这一整块。`resetKey` 变了（换线程）就全部退出。 */
+export function InfoLayers({
+	resetKey,
+	label,
+	compact,
+	children,
+}: {
+	resetKey: string;
+	label: string;
+	/** 手机整页：点开的一层连页头一起盖住，返回手势先退出它 */
+	compact: boolean;
+	children: ReactNode;
+}): ReactNode {
+	const [state, setState] = useState<{ key: string; open: readonly string[] }>({
+		key: resetKey,
+		open: [],
+	});
+	const open = state.key === resetKey ? state.open : NONE;
+	const layers = useMemo<Layers>(() => {
+		const update = (f: (open: readonly string[]) => readonly string[]) =>
+			setState((s) => ({
+				key: resetKey,
+				open: f(s.key === resetKey ? s.open : NONE),
+			}));
+		return {
+			open,
+			toggle: (key) =>
+				update((l) =>
+					l.includes(key) ? l.filter((k) => k !== key) : [...l, key],
+				),
+			close: (key) =>
+				update((l) => (l.includes(key) ? l.filter((k) => k !== key) : l)),
+		};
+	}, [open, resetKey]);
+	return (
+		<LayersContext.Provider value={layers}>
+			<RailHost label={label} testId="info-panel" cover={compact}>
+				{children}
+			</RailHost>
+		</LayersContext.Provider>
+	);
+}
+const NONE: readonly string[] = [];
+
+/** 里面的 `InfoRow` 直接铺成一节，不用再点开。 */
+export function InfoSections({ children }: { children: ReactNode }): ReactNode {
+	return <RowStyleContext value="section">{children}</RowStyleContext>;
+}
+
+/** 栏最下面两列小字；里面一格都没有时不占位。 */
+export function InfoCells({ children }: { children: ReactNode }): ReactNode {
+	return (
+		<div className="grid grid-cols-2 gap-x-2 border-border border-t pt-2.5 empty:hidden">
+			<RowStyleContext value="cell">{children}</RowStyleContext>
+		</div>
+	);
+}
+
+/** 一层开没开着；这一项不在了（服务没了、没有主机了）就一并退出。 */
+export function useInfoLayer(key: string) {
+	const layers = useContext(LayersContext);
+	const section = useContext(RowStyleContext) === "section";
+	const close = layers?.close;
+	const latest = useRef(close);
+	latest.current = close;
+	useEffect(() => () => latest.current?.(key), [key]);
 	return {
-		expanded,
-		onToggle: () => uiStore.getState().toggleCard(key),
+		expanded: section || (layers?.open.includes(key) ?? false),
+		onToggle: () => layers?.toggle(key),
 	};
+}
+
+/** 点开的一层：标题在返回箭头后面。里面的行仍可以再点开一层。 */
+export function InfoLayer({
+	title,
+	testId,
+	onBack,
+	actions,
+	foot,
+	children,
+}: {
+	title: ReactNode;
+	testId: string;
+	onBack: () => void;
+	actions?: ReactNode;
+	foot?: ReactNode;
+	children: ReactNode;
+}): ReactNode {
+	const { t } = useTranslation();
+	return (
+		<RailPortal>
+			<RowStyleContext value="row">
+				<RailLayer
+					testId={testId}
+					back={t("common.back")}
+					onBack={onBack}
+					heading={
+						<h2 className="m-0 flex min-w-0 flex-1 items-center gap-2 font-semibold text-[0.9375rem]">
+							{typeof title === "string" ? (
+								<span className="truncate">{title}</span>
+							) : (
+								title
+							)}
+						</h2>
+					}
+					actions={actions}
+					foot={foot}
+				>
+					<div className="px-4 pt-1 pb-6">{children}</div>
+				</RailLayer>
+			</RowStyleContext>
+		</RailPortal>
+	);
 }
 
 export function InfoBlock({
@@ -62,30 +187,32 @@ export function InfoBlock({
 	);
 }
 
+const HEAD =
+	"flex min-h-7 w-full items-center gap-1.5 px-2 font-semibold text-muted text-xs";
+
 export function InfoGroup({
 	title,
-	icon,
 	sub,
 	right,
 	collapsed,
 	onToggle,
+	testId,
 	children,
 }: {
 	title: string;
-	icon: IconName;
-	/** 标题后的灰字（如待办只有一个阶段时的阶段名） */
+	/** 标题后的灰字（只有一个阶段时的阶段名、几个在跑） */
 	sub?: ReactNode;
-	/** 标题行右侧（进度、运行计数），收起时照常显示 */
+	/** 标题行右侧，收起时照常显示 */
 	right?: ReactNode;
 	collapsed: boolean;
 	onToggle: () => void;
+	testId?: string;
 	children: ReactNode;
 }): ReactNode {
 	const bodyId = useId();
 	return (
-		<section>
-			<header className="group/head flex h-7 items-center gap-2 px-3.5 font-semibold text-sm">
-				<Icon name={icon} size={16} aria-hidden className="text-faint" />
+		<section data-testid={testId}>
+			<header className={`group/head ${HEAD}`}>
 				{/* 截断放在按钮自己身上：标题若裁剪溢出，会把按钮的焦点环一起切掉 */}
 				<h3 className="flex min-w-0 shrink">
 					<button
@@ -93,28 +220,30 @@ export function InfoGroup({
 						aria-expanded={!collapsed}
 						aria-controls={bodyId}
 						onClick={onToggle}
-						className="min-w-0 cursor-pointer truncate"
+						className="min-w-0 truncate transition-colors duration-150 hover:text-fg"
 					>
 						{title}
 					</button>
 				</h3>
 				{sub && (
-					<span className="min-w-0 truncate font-medium text-muted">{sub}</span>
+					<span className="min-w-0 truncate font-normal text-faint tabular-nums">
+						{sub}
+					</span>
 				)}
 				{/* 展开时箭头只在悬停 / 聚焦时出现，收起时常驻 */}
 				<Icon
-					name={collapsed ? "chevronRight" : "chevronDown"}
+					name="chevronRight"
 					size={12}
 					aria-hidden
-					className={`-ml-1 shrink-0 text-ghost transition-opacity duration-150 ${collapsed ? "" : "opacity-0 group-focus-within/head:opacity-100 group-hover/head:opacity-100"}`}
+					className={`shrink-0 text-faint transition-[rotate,opacity] duration-150 motion-reduce:transition-none ${collapsed ? "" : "rotate-90 opacity-0 group-focus-within/head:opacity-100 group-hover/head:opacity-100"}`}
 				/>
 				{right && (
-					<span className="ml-auto flex shrink-0 items-center gap-2 font-medium text-faint text-xs tabular-nums">
+					<span className="ml-auto flex shrink-0 items-center gap-2 font-semibold text-fg text-xs tabular-nums">
 						{right}
 					</span>
 				)}
 			</header>
-			<div id={bodyId} hidden={collapsed} className="mt-0.5">
+			<div id={bodyId} hidden={collapsed}>
 				{children}
 			</div>
 		</section>
@@ -177,13 +306,62 @@ export function InfoTags({
 	);
 }
 
-const ROW = "relative flex h-10 items-center gap-2.5 rounded-md px-3.5";
-const ROW_HOVER = "transition-colors duration-150 hover:bg-raised";
+const ROW =
+	"flex min-h-9 w-full items-center gap-2.5 rounded-md px-2 text-left text-[0.84375rem] transition-colors duration-150 pointer-coarse:min-h-11";
+const CELL =
+	"flex min-h-[34px] w-full min-w-0 items-center gap-2 rounded-md px-2 text-left text-[0.8125rem] text-muted transition-colors duration-150 pointer-coarse:min-h-11";
+const PRESS = "hover:bg-hover hover:text-fg active:bg-active";
+
+/** 一行或一格的样子：图标、名字、右侧的灰字与标签。 */
+function RowFace({
+	icon,
+	title,
+	status,
+	cell,
+	more,
+}: {
+	icon: IconName;
+	title: string;
+	status?: ReactNode;
+	cell: boolean;
+	more: boolean;
+}): ReactNode {
+	return (
+		<>
+			<Icon
+				name={icon}
+				size={cell ? 15 : 16}
+				aria-hidden
+				className="shrink-0 text-muted"
+			/>
+			<span className={cell ? "min-w-0 flex-1 truncate" : "shrink-0"}>
+				{title}
+			</span>
+			{status && (
+				<span
+					className={`flex min-w-0 items-center justify-end gap-1.5 text-faint text-xs tabular-nums ${cell ? "max-w-[60%] shrink-0" : "flex-1 text-muted"}`}
+				>
+					{status}
+				</span>
+			)}
+			{!cell && !status && <span className="flex-1" />}
+			{more && !cell && (
+				<Icon
+					name="chevronRight"
+					size={12}
+					aria-hidden
+					className="shrink-0 text-faint"
+				/>
+			)}
+		</>
+	);
+}
 
 export function InfoRow({
 	icon,
 	title,
 	status,
+	brief,
 	expanded,
 	onToggle,
 	action,
@@ -194,74 +372,63 @@ export function InfoRow({
 	title: string;
 	/** 行右侧的灰字与标签（`InfoTags`） */
 	status?: ReactNode;
+	/** 放在两列小字里时代替 `status`：一个数，或一个要留意的标签 */
+	brief?: ReactNode;
 	expanded: boolean;
 	onToggle: () => void;
-	/** 展开时显示在箭头前的动作（刷新、添加），叠在整行点击区之上 */
+	/** 点开后右上角的动作（刷新、添加） */
 	action?: ReactNode;
 	children: ReactNode;
 	testId?: string;
 }): ReactNode {
-	const bodyId = useId();
-	const ref = useRef<HTMLElement>(null);
-	const toggle = () => {
-		const opening = !expanded;
-		onToggle();
-		// 行常在纸面底部：展开后把明细滚进可视区，免得点了看不出变化
-		if (opening)
-			requestAnimationFrame(() =>
-				ref.current?.scrollIntoView?.({
-					block: "nearest",
-					behavior: motionAllowed() ? "smooth" : "auto",
-				}),
-			);
-	};
-	return (
-		<section ref={ref} data-testid={testId}>
-			<div
-				className={`${ROW} ${ROW_HOVER} has-[>h3>button:focus-visible]:outline-2 has-[>h3>button:focus-visible]:outline-[var(--ring)] has-[>h3>button:focus-visible]:-outline-offset-2`}
-			>
-				<Icon
-					name={icon}
-					size={18}
-					aria-hidden
-					className="shrink-0 text-faint"
-				/>
-				<h3 className="shrink-0 text-sm">
-					<button
-						type="button"
-						aria-expanded={expanded}
-						aria-controls={bodyId}
-						onClick={toggle}
-						className="cursor-pointer outline-none after:absolute after:inset-0 after:content-['']"
-					>
+	const style = useContext(RowStyleContext);
+	const headId = useId();
+	if (style === "section")
+		return (
+			<section data-testid={testId} aria-labelledby={headId}>
+				<header className={HEAD}>
+					<h3 id={headId} className="min-w-0 truncate">
 						{title}
-					</button>
-				</h3>
-				<span className="ml-auto flex min-w-0 items-center justify-end gap-1.5 overflow-hidden">
-					{status}
-				</span>
-				{expanded && action && (
-					<span className="relative z-10 -my-1 flex shrink-0">{action}</span>
-				)}
-				<Icon
-					name="chevronRight"
-					size={14}
-					aria-hidden
-					className={`-ml-0.5 shrink-0 text-ghost transition-transform duration-150 ${expanded ? "rotate-90" : ""}`}
-				/>
-			</div>
-			<div
-				id={bodyId}
-				hidden={!expanded}
-				className="pt-0.5 pr-3.5 pb-2 pl-[46px]"
+					</h3>
+					{action && <span className="ml-auto flex shrink-0">{action}</span>}
+				</header>
+				<div className="px-2">{children}</div>
+			</section>
+		);
+	const cell = style === "cell";
+	return (
+		<>
+			<button
+				type="button"
+				data-testid={testId}
+				aria-haspopup="true"
+				aria-expanded={expanded}
+				className={`${cell ? CELL : ROW} ${PRESS}`}
+				onClick={onToggle}
 			>
-				{expanded && children}
-			</div>
-		</section>
+				<RowFace
+					icon={icon}
+					title={title}
+					status={cell ? brief : status}
+					cell={cell}
+					more
+				/>
+			</button>
+			{expanded && (
+				<InfoLayer
+					title={title}
+					testId={`${testId ?? "info"}-layer`}
+					onBack={onToggle}
+					actions={action}
+				>
+					{children}
+				</InfoLayer>
+			)}
+		</>
 	);
 }
 
-/** 只做跳转的入口行；没有 `onClick` 时是静态的一行（不画箭头）。 */
+/** 只做跳转的一行或一格；没有 `onClick` 时是静态的（不画箭头）。 */
 export function InfoLink({
 	icon,
 	title,
@@ -272,38 +439,32 @@ export function InfoLink({
 	icon: IconName;
 	title: string;
 	status?: ReactNode;
-	onClick?: () => void;
+	onClick?: (() => void) | undefined;
 	testId?: string;
 }): ReactNode {
-	const body = (
-		<>
-			<Icon name={icon} size={18} aria-hidden className="shrink-0 text-faint" />
-			<span className="shrink-0 text-sm">{title}</span>
-			<span className="ml-auto flex min-w-0 items-center justify-end gap-1.5 overflow-hidden">
-				{status}
-			</span>
-			{onClick && (
-				<Icon
-					name="chevronRight"
-					size={14}
-					aria-hidden
-					className="-ml-0.5 shrink-0 text-ghost"
-				/>
-			)}
-		</>
+	const cell = useContext(RowStyleContext) === "cell";
+	const face = (
+		<RowFace
+			icon={icon}
+			title={title}
+			status={status}
+			cell={cell}
+			more={onClick !== undefined}
+		/>
 	);
+	const cls = cell ? CELL : ROW;
 	return onClick ? (
 		<button
 			type="button"
 			data-testid={testId}
+			className={`${cls} ${PRESS}`}
 			onClick={onClick}
-			className={`${ROW} ${ROW_HOVER} w-full text-left`}
 		>
-			{body}
+			{face}
 		</button>
 	) : (
-		<div data-testid={testId} className={ROW}>
-			{body}
+		<div data-testid={testId} className={cls}>
+			{face}
 		</div>
 	);
 }
@@ -426,10 +587,13 @@ function MetricTile({
 	className,
 	proc,
 	sort,
+	wide,
 }: {
 	icon: IconName;
 	label: string;
 	value: string;
+	/** 占满一行：名字在左、读数在右，曲线更高 */
+	wide: boolean;
 	suffix?: string;
 	/** 读数的悬停说明 */
 	hint?: string;
@@ -438,7 +602,22 @@ function MetricTile({
 	proc?: ProcSource;
 	sort: ProcSort;
 }): ReactNode {
-	const tile = (
+	const tile = wide ? (
+		<InfoBlock
+			className={`h-32 pb-0 ${proc ? "transition-colors duration-150 group-hover/tile:bg-hover" : ""}`}
+		>
+			<div className="relative z-[1] flex items-baseline justify-between gap-3">
+				<h3 className="text-muted text-sm">{label}</h3>
+				<BigValue
+					value={value}
+					suffix={suffix}
+					title={hint}
+					className="text-3xl leading-8"
+				/>
+			</div>
+			<div className={`absolute inset-x-0 bottom-0 ${className}`}>{chart}</div>
+		</InfoBlock>
+	) : (
 		<InfoBlock
 			icon={icon}
 			title={label}
@@ -476,10 +655,13 @@ function MetricTile({
 export const OrbMetricTiles = memo(function OrbMetricTiles({
 	samples,
 	proc,
+	wide = false,
 }: {
 	samples: readonly Schemas["OrbMetricSample"][];
 	/** 须保持引用稳定（本组件是 memo） */
 	proc?: ProcSource;
+	/** 上下两块，各占满一行 */
+	wide?: boolean;
 }): ReactNode {
 	const { t } = useTranslation();
 	const last = samples[samples.length - 1];
@@ -493,8 +675,9 @@ export const OrbMetricTiles = memo(function OrbMetricTiles({
 	const cpuValues = useMemo(() => samples.map(cpuShare), [samples]);
 	const memValues = useMemo(() => samples.map((s) => s.memUsedMB), [samples]);
 	return (
-		<div className="grid grid-cols-2 gap-2">
+		<div className={`grid gap-2 ${wide ? "" : "grid-cols-2"}`}>
 			<MetricTile
+				wide={wide}
 				proc={proc}
 				sort="cpu"
 				icon="cpu"
@@ -507,11 +690,12 @@ export const OrbMetricTiles = memo(function OrbMetricTiles({
 						values={cpuValues}
 						max={100}
 						label={t("panel.cpuChart")}
-						className="h-12!"
+						className={wide ? "h-[72px]!" : "h-12!"}
 					/>
 				}
 			/>
 			<MetricTile
+				wide={wide}
 				proc={proc}
 				sort="rss"
 				icon="memory"
@@ -529,7 +713,7 @@ export const OrbMetricTiles = memo(function OrbMetricTiles({
 						values={memValues}
 						max={memLimit || undefined}
 						label={t("panel.memChart")}
-						className="h-12!"
+						className={wide ? "h-[72px]!" : "h-12!"}
 					/>
 				}
 			/>

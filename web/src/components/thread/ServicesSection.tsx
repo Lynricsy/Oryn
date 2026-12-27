@@ -27,7 +27,7 @@ import {
 	Spinner,
 } from "../ui/primitives";
 import { EmptyLine, LoadError, Skeleton } from "../ui/QueryState";
-import { InfoRow, InfoTag, InfoTags, useExpandedKey } from "./info-parts";
+import { InfoRow, InfoTag, InfoTags, useInfoLayer } from "./info-parts";
 
 type OrbService = Schemas["OrbService"];
 type ServiceStatus = Schemas["OrbServiceStatus"];
@@ -301,7 +301,7 @@ export function ServicesRow({
 }): ReactNode {
 	const { t } = useTranslation();
 	const action = useServiceAction(orb.id);
-	const { expanded, onToggle } = useExpandedKey("services:expanded");
+	const { expanded, onToggle } = useInfoLayer("services");
 	const [logOf, setLogOf] = useState<LogTarget | null>(null);
 	const services = orb.services ?? [];
 	const logName =

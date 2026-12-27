@@ -3165,7 +3165,7 @@
 		}
 	},
 	"panel": {
-		"capabilities": "能力",
+		"capabilities": "工具和能力",
 		"cpu": "CPU",
 		"cores": "{{n}} 核",
 		"coresUsed": "{{used}} / {{n}} 核",
@@ -3193,7 +3193,20 @@
 		"restart": "重启",
 		"restarting": "重启中…",
 		"recovered": "已恢复",
-		"stillFailing": "仍然失败"
+		"stillFailing": "仍然失败",
+		"machine": "机器",
+		"specs": "规格",
+		"size": "大小",
+		"change": "更换",
+		"node": "节点",
+		"dir": "目录",
+		"release": "预计释放",
+		"more": "更多",
+		"openTerminal": "打开终端",
+		"compact": "压缩",
+		"subagentFull": "看完整过程",
+		"turnChanged_one": "这一轮改了 {{count}} 个文件",
+		"turnChanged_other": "这一轮改了 {{count}} 个文件"
 	},
 	"todo": {
 		"status": {

@@ -707,7 +707,8 @@ export const RightPanel = memo(function RightPanel({
 
 	return (
 		<aside
-			className={`flex h-full w-full min-w-0 flex-col bg-panel ${viewMenu && !nativePage ? "rail-page-in" : ""}`}
+			className={`flex h-full w-full min-w-0 flex-col bg-panel ${viewMenu && !nativePage ? "rail-page-in relative overflow-hidden" : ""}`}
+			data-rail-cover={viewMenu && !nativePage ? "" : undefined}
 			aria-label={t("rightPanel.label")}
 		>
 			{!immersive && nativeHeader}

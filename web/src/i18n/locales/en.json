@@ -3165,7 +3165,7 @@
 		}
 	},
 	"panel": {
-		"capabilities": "Capabilities",
+		"capabilities": "Tools & skills",
 		"cpu": "CPU",
 		"cores": "{{n}} cores",
 		"coresUsed": "{{used}} / {{n}} cores",
@@ -3193,7 +3193,20 @@
 		"restart": "Restart",
 		"restarting": "restarting…",
 		"recovered": "recovered",
-		"stillFailing": "still failing"
+		"stillFailing": "still failing",
+		"machine": "Machine",
+		"specs": "Specs",
+		"size": "Size",
+		"change": "Change",
+		"node": "Node",
+		"dir": "Folder",
+		"release": "Releases",
+		"more": "More",
+		"openTerminal": "Open terminal",
+		"compact": "Compact",
+		"subagentFull": "Full log",
+		"turnChanged_one": "{{count}} file changed this turn",
+		"turnChanged_other": "{{count}} files changed this turn"
 	},
 	"todo": {
 		"status": {

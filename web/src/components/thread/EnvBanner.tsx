@@ -62,7 +62,7 @@ import {
 	Spinner,
 } from "../ui/primitives";
 import { EmptyLine, LoadError, Skeleton } from "../ui/QueryState";
-import { InfoRow, InfoTag, InfoTags, useExpandedKey } from "./info-parts";
+import { InfoRow, InfoTag, InfoTags, useInfoLayer } from "./info-parts";
 import { KeptCodeNote } from "./KeptCode";
 import { useKeptOrbs } from "./kept-orbs";
 import { SessionFilesNote } from "./SessionFiles";
@@ -946,7 +946,7 @@ function RunTag({ run }: { run: SetupRun }): ReactNode {
 /** 信息面板「环境」入口行（runner 不跑 setup / resume，不渲染）。 */
 export function EnvRow({ orb }: { orb: Orb }): ReactNode {
 	const { t } = useTranslation();
-	const { expanded, onToggle } = useExpandedKey("env:expanded");
+	const { expanded, onToggle } = useInfoLayer("env");
 	const runs = [orb.lastSetup, orb.lastResume];
 	// 没配过脚本的那次什么也没做，不写「setup 3ms」让人以为自己配过
 	const tags = runs

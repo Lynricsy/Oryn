@@ -255,11 +255,12 @@ describe("信息面板：工作区备份", () => {
 		expect(screen.queryByText(/由旧版本保存/)).toBeNull();
 	});
 
-	it("有 orb 且带 reclaimAt：orb 块显示预计释放时刻", () => {
+	it("有 orb 且带 reclaimAt：「机器」里写预计释放时刻", () => {
 		seed(thread({ orbId: ORB }), orb({ reclaimAt: Date.now() + 3 * DAY }));
 		mount(<InfoPanel threadId={T} />);
+		fireEvent.click(screen.getByTestId("info-machine-open"));
 		const reclaim = screen.getByTestId("orb-reclaim");
-		expect(reclaim).toHaveTextContent("释放");
+		expect(reclaim).toHaveTextContent("预计释放");
 		expect(reclaim.title).toContain("将保存并释放");
 	});
 });

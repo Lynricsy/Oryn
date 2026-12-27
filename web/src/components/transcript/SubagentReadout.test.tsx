@@ -2,7 +2,7 @@
  * 子 agent 行的实时读数（T41）：从收到 Core 的帧，到信息面板与 task 卡片画出当前工具、时长与上下文占用条。
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import i18n from "i18next";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { modelCatalogQuery } from "../../api/model-catalog-queries";
@@ -180,13 +180,19 @@ describe("信息面板的子 agent 行", () => {
 			progress("D", usage),
 		);
 		expect(elapsed()).toHaveLength(4);
-		expect(
-			screen
-				.getAllByTestId("subagent-context")
-				.map((e) =>
-					e.querySelector('[role="meter"]')?.getAttribute("aria-valuenow"),
-				),
-		).toEqual(["25", "25"]);
+		const rows = within(screen.getByTestId("info-subagents"))
+			.getAllByRole("listitem")
+			.map((li) => within(li).getByRole("button"));
+		const used = rows.map((row) => {
+			fireEvent.click(row);
+			const value = screen
+				.queryByTestId("subagent-context")
+				?.querySelector('[role="meter"]')
+				?.getAttribute("aria-valuenow");
+			fireEvent.click(screen.getByRole("button", { name: "返回" }));
+			return value;
+		});
+		expect(used).toEqual(["25", undefined, "25", undefined]);
 	});
 
 	it("工具与意图：都有、只有工具、换工具的间隙用最近的意图、都没有时不占行", () => {

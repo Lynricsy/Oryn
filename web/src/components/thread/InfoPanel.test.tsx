@@ -258,6 +258,7 @@ describe("InfoPanel orb 规格（M14）", () => {
 			</QueryClientProvider>,
 		);
 		await act(() => vi.advanceTimersByTimeAsync(0));
+		fireEvent.click(screen.getByTestId("info-machine-open"));
 		expect(screen.getByText("@oryn-owner")).toBeInTheDocument();
 	});
 });
@@ -565,10 +566,8 @@ describe("InfoPanel 项目待办", () => {
 			.spyOn(realtime, "cmd")
 			.mockResolvedValue({ subagents: [] } as never);
 		mountWith(id, "prj_a");
+		fireEvent.click(screen.getByRole("button", { name: /^项目待办/ }));
 		const row = await screen.findByTestId("project-todo-row");
-		expect(
-			screen.getByRole("button", { name: "项目待办" }),
-		).toBeInTheDocument();
 		fireEvent.click(within(row).getByRole("button", { name: "更多操作" }));
 		fireEvent.click(screen.getByRole("menuitem", { name: "发到当前线程" }));
 		await waitFor(() =>
@@ -589,7 +588,7 @@ describe("InfoPanel 项目待办", () => {
 		vi.spyOn(realtime, "cmd").mockResolvedValue({ subagents: [] } as never);
 		mountWith("T-ptd-none");
 		await act(async () => {});
-		expect(screen.queryByRole("button", { name: "项目待办" })).toBeNull();
+		expect(screen.queryByRole("button", { name: /^项目待办/ })).toBeNull();
 		expect(screen.queryByTestId("project-todo-list")).toBeNull();
 	});
 
@@ -631,20 +630,25 @@ describe("InfoPanel 项目待办", () => {
 				</MemoryRouter>
 			</QueryClientProvider>
 		);
+		const open = () =>
+			fireEvent.click(screen.getByRole("button", { name: /^项目待办/ }));
 		// 线程待办也有一行同名的「添加待办…」：只在项目待办清单里找
 		const label = i18n.t("projectTodos.add");
 		const list = async () =>
 			within(await screen.findByTestId("project-todo-list"));
 		// 先看过 B，切过去时它的待办已在缓存里
 		const { rerender } = render(panel("T-ptd-b"));
+		open();
 		await screen.findByTestId("project-todo-row");
 		rerender(panel("T-ptd-a"));
+		open();
 		fireEvent.click((await list()).getByRole("button", { name: label }));
 		fireEvent.change((await list()).getByRole("textbox", { name: label }), {
 			target: { value: "给项目 A 的" },
 		});
 		rerender(panel("T-ptd-b"));
 		expect(screen.queryByRole("textbox", { name: label })).toBeNull();
+		open();
 		fireEvent.click((await list()).getByRole("button", { name: label }));
 		const field = (await list()).getByRole("textbox", { name: label });
 		fireEvent.change(field, { target: { value: "给项目 B 的" } });
