@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -274,9 +275,11 @@ func (s *Service) listen(ctx context.Context, ev hookEvent, tgt listenTarget, ki
 	}
 	// 驱动判定按线程来源规则的档位（R13）；没有来源规则的线程只认写权限者
 	rule, pool := defaultDriveRule, []apigen.ModelRef(nil)
-	if trig, ok, err := s.threadRule(ctx, tgt.threadID); err != nil {
+	trig, ruled, err := s.threadRule(ctx, tgt.threadID)
+	if err != nil {
 		return "", err
-	} else if ok {
+	}
+	if ruled {
 		rule, pool = ruleOf(trig), modelsOf(trig)
 	}
 	d, err := s.canDrive(ctx, ev.Repository.FullName, who, subject.User.Login, assoc, rule)
@@ -284,6 +287,9 @@ func (s *Service) listen(ctx context.Context, ev hookEvent, tgt listenTarget, ki
 		return "", err
 	}
 	if !d.ok {
+		if d.reason == reasonUnverified {
+			s.replyUnverified(ctx, tgt.threadID, ev.Repository.FullName, subject.Number, who.Login)
+		}
 		return "ignored:" + d.reason, nil
 	}
 	it.Actor, it.ActorType = who.Login, who.Type
@@ -302,9 +308,12 @@ func (s *Service) listen(ctx context.Context, ev hookEvent, tgt listenTarget, ki
 		return "ignored:muted", nil
 	}
 	if it.Relation.external() {
-		if old, err := s.openedByOutsider(ctx, th, ev.Repository.FullName, rule); err != nil {
+		old, err := s.openedByOutsider(ctx, th, ev.Repository.FullName, rule)
+		if err != nil {
 			return "", err
-		} else if old {
+		}
+		// 作者开线程时有写权限、后来没了（或一直查不到）：线程有密钥，不再收他的新内容
+		if old || !th.Untrusted && ruled && it.Relation == relAuthor {
 			s.withheld(ctx, tgt.threadID, ev.Repository.FullName, subject.Number)
 			return "ignored:trusted_thread", nil
 		}
@@ -336,8 +345,25 @@ func (s *Service) listen(ctx context.Context, ev hookEvent, tgt listenTarget, ki
 	}); err != nil {
 		return "", err
 	}
+	s.retryRejected(func(k outboxKey) bool { return k == outboxKey{tgt.threadID, repoID, number} })
 	s.applyPragmas(ctx, tgt.threadID, text, ev.Sender.Login, assoc, rule, pool)
 	return "handled", nil
+}
+
+// replyUnverified 告诉主人：有人的评论没送进线程，因为一直没查到他有没有写权限。
+func (s *Service) replyUnverified(ctx context.Context, threadID, repo string, number int64, login string) {
+	if s.n == nil {
+		return
+	}
+	body := s.st.OwnerText(ctx,
+		fmt.Sprintf("@%s 在 %s#%d 上的评论没送进这个线程：试了几次都没从 GitHub 查到对方有没有仓库的写权限。要处理的话，请直接在线程里说。", login, repo, number),
+		fmt.Sprintf("A comment by @%s on %s#%d was not delivered to this thread: GitHub did not say whether they have write access after several tries. To act on it, tell the thread directly.", login, repo, number))
+	if !s.tellOnce(threadID + "\n" + body) {
+		return
+	}
+	if err := s.n.PostThread(ctx, threadID, "error", body); err != nil {
+		slog.Warn("github: 发送评论未送达通知失败", "thread", threadID, "err", err)
+	}
 }
 
 // threadRule 取线程的来源规则：线程最近一条 issue 任务的 rule_id（缺省取 trigger_id）。没有任务或规则已删除时 ok 为假。
@@ -366,7 +392,7 @@ func (s *Service) threadRule(ctx context.Context, threadID string) (db.GithubTri
 	return t, true, nil
 }
 
-// withheld 告诉主人：升级前由外人触发的线程拿得到主人的凭据，外人的新评论不再送进去。每个线程只说一次（重启后可能再说一次）。
+// withheld 告诉主人：线程拿得到主人的凭据，没有写权限的人的新评论没有送进去。每个线程只说一次（重启后可能再说一次）。
 func (s *Service) withheld(ctx context.Context, threadID, repo string, number int64) {
 	s.mu.Lock()
 	told := s.withheldTold[threadID]
@@ -379,8 +405,8 @@ func (s *Service) withheld(ctx context.Context, threadID, repo string, number in
 		return
 	}
 	body := s.st.OwnerText(ctx,
-		fmt.Sprintf("%s#%d 有没有写权限的人发来新内容，没有送进这个线程：它是升级前开的，能用你的密钥。要继续处理，请归档它，再给 issue 打标签或 @ Agent 重新触发。", repo, number),
-		fmt.Sprintf("New content on %s#%d from someone without write access was not delivered to this thread: it was started before the upgrade and can use your credentials. To continue, archive it and trigger the issue again with a label or an @mention of the agent.", repo, number))
+		fmt.Sprintf("%s#%d 上有新内容没送进这个线程：写的人没有写权限，或没查到，而这个线程能用你的密钥。要继续处理，请归档它，再给 issue 打标签或 @ Agent 重新触发；新线程拿不到密钥。", repo, number),
+		fmt.Sprintf("New content on %s#%d was not delivered to this thread: its author has no confirmed write access, and this thread can use your credentials. To continue, archive it and trigger the issue again with a label or an @mention of the agent; the new thread will not have your credentials.", repo, number))
 	if err := s.n.PostThread(ctx, threadID, "error", body); err != nil {
 		slog.Warn("github: 发送外人内容未送达通知失败", "thread", threadID, "err", err)
 	}
@@ -571,14 +597,7 @@ func (s *Service) flushKey(ctx context.Context, k outboxKey, now time.Time) {
 			s.markSeen(context.Background(), k.threadID, k.repoID, k.number, seen.head, seenDelivered, seen.keys)
 			return
 		}
-		old := sent[0].CreatedAt < s.now().Add(-outboxMaxAge).UnixMilli()
-		if old {
-			slog.Warn("github: 回流超过最长保留时间，丢弃", "thread", k.threadID, "repo", repo, "number", k.number, "err", err)
-		} else {
-			slog.Info("github: 线程未接受回流，稍后重试", "thread", k.threadID, "err", err)
-			s.retryOutbox(k, retry, retry.rejected)
-		}
-		s.settleOutbox(context.Background(), k.threadID, sent, old)
+		s.undelivered(k, repo, sent, retry, err)
 	}
 	// 带标签：回合正常结束时驱动完成提醒（R25，见 TurnObserver）
 	_, err = s.th.Deliver(ctx, k.threadID, threads.AutoMessage{Text: composeEvent(repo, k.number, msg), Tag: newTurnTag()}, ack)
@@ -589,15 +608,59 @@ func (s *Service) flushKey(ctx context.Context, k outboxKey, now time.Time) {
 	case errors.As(err, &te) && (te.Code == "not_found" || te.Code == "archived"):
 		// 线程没了：丢弃
 		s.settleOutbox(ctx, k.threadID, sent, true)
-	case sent[0].CreatedAt < now.Add(-outboxMaxAge).UnixMilli():
-		slog.Warn("github: 回流超过最长保留时间，丢弃", "thread", k.threadID, "repo", repo, "number", k.number, "err", err)
-		s.settleOutbox(ctx, k.threadID, sent, true)
+	case ctx.Err() != nil: // 停机中：重启后再投
+		s.releaseOutbox(sent)
 	default:
-		if ctx.Err() == nil {
-			slog.Info("github: 回流投递失败，稍后重试", "thread", k.threadID, "err", err)
+		s.undelivered(k, repo, sent, retry, err)
+	}
+}
+
+// undelivered 处理线程没收下的一批：逐条看，超过最长保留时间的丢弃并告诉主人，其余留着，按退避再投。可在线程锁下调用，
+// 所以通知另行排队。
+func (s *Service) undelivered(k outboxKey, repo string, rows []db.GithubOutbox, retry outboxBackoff, err error) {
+	cutoff := s.now().Add(-outboxMaxAge).UnixMilli()
+	var expired, kept []db.GithubOutbox
+	for _, r := range rows {
+		if r.CreatedAt < cutoff {
+			expired = append(expired, r)
+		} else {
+			kept = append(kept, r)
 		}
+	}
+	if len(kept) > 0 {
+		slog.Info("github: 线程未接受回流，稍后重试", "thread", k.threadID, "err", err)
 		s.retryOutbox(k, retry, retry.rejected)
-		s.settleOutbox(ctx, k.threadID, sent, false)
+		s.settleOutbox(context.Background(), k.threadID, kept, false)
+	}
+	if len(expired) == 0 {
+		return
+	}
+	slog.Warn("github: 回流超过最长保留时间，丢弃", "thread", k.threadID, "repo", repo, "number", k.number, "rows", len(expired), "err", err)
+	s.settleOutbox(context.Background(), k.threadID, expired, true)
+	if s.n != nil && !s.enqueue(func(ctx context.Context) { s.tellExpired(ctx, k, repo, expired) }) {
+		slog.Warn("github: 任务队列已满，没有通知回流已丢弃", "thread", k.threadID, "number", k.number)
+	}
+}
+
+// maxExpiredListed 是丢弃通知里列出的条数上限。
+const maxExpiredListed = 3
+
+// tellExpired 告诉主人哪些评论一直没送进线程、不再重试。
+func (s *Service) tellExpired(ctx context.Context, k outboxKey, repo string, rows []db.GithubOutbox) {
+	var list []string
+	for _, r := range rows[:min(len(rows), maxExpiredListed)] {
+		var it outboxItem
+		_ = json.Unmarshal([]byte(r.Item), &it)
+		list = append(list, fmt.Sprintf("@%s: %q", it.Actor, clip(strings.Join(strings.Fields(it.Body), " "), 60)))
+	}
+	if len(rows) > maxExpiredListed {
+		list = append(list, "…")
+	}
+	body := s.st.OwnerText(ctx,
+		fmt.Sprintf("%s#%d 上有 %d 条内容超过一天没能送进这个线程，不再重试：%s。要处理的话，请直接在线程里说。", repo, k.number, len(rows), strings.Join(list, "；")),
+		fmt.Sprintf("%d item(s) on %s#%d could not be delivered to this thread for over a day and will not be retried: %s. To act on them, tell the thread directly.", len(rows), repo, k.number, strings.Join(list, "; ")))
+	if err := s.n.PostThread(ctx, k.threadID, "error", body); err != nil {
+		slog.Warn("github: 发送回流丢弃通知失败", "thread", k.threadID, "err", err)
 	}
 }
 
@@ -616,6 +679,13 @@ func (s *Service) retryOutbox(k outboxKey, b outboxBackoff, n int) {
 		s.outboxRetry = map[outboxKey]outboxBackoff{}
 	}
 	s.outboxRetry[k] = b
+}
+
+// retryRejected 清掉 match 的键因线程拒收而排定的等待：agent 就绪、回合结束或来了新评论，不必再等。没查到权限的照旧等。
+func (s *Service) retryRejected(match func(outboxKey) bool) {
+	s.outboxMu.Lock()
+	defer s.outboxMu.Unlock()
+	maps.DeleteFunc(s.outboxRetry, func(k outboxKey, b outboxBackoff) bool { return b.unverified == 0 && match(k) })
 }
 
 // ciVerdict 是 CI 回流行在投递前的对账结论。

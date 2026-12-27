@@ -243,6 +243,8 @@ func TestTriggerTrustMatrix(t *testing.T) {
 			return denied
 		case stranger, ev == apigen.PullRequestOpened, drivers == apigen.GitHubDriversAnyone:
 			return untrusted
+		case ev == apigen.IssueLabeled, ev == apigen.Mention, ev == apigen.IssueReopened:
+			return untrusted // 自己人触发，内容是外人写的
 		}
 		return trusted
 	}
@@ -264,9 +266,12 @@ func TestTriggerTrustMatrix(t *testing.T) {
 				number := int64(100*(i+1) + j)
 				author := p.login
 				if event == apigen.IssueLabeled || event == apigen.Mention || event == apigen.IssueReopened {
-					author = "dave" // 都是外人的 issue：看的是触发的人
+					author = "dave"
 				}
 				issue := assocIssue(number, author, "NONE", "b")
+				if author == p.login {
+					issue["user"].(map[string]any)["type"] = p.typ
+				}
 				kind, payload := "issues", map[string]any(nil)
 				switch event {
 				case apigen.IssueOpened:
@@ -494,7 +499,6 @@ func TestOldTrustedThreadOpenedByOutsider(t *testing.T) {
 	require.Len(t, got, 2)
 	assert.True(t, got[0].Restricted)
 	assert.False(t, got[1].Restricted)
-	assert.Equal(t, "handled", by(8, "dave"), "外人是 issue 8 的作者（载荷里），但线程由 alice 触发")
 }
 
 // 权限刚查过（缓存里是「有」）就被收回：建线程时现查，不能凭缓存给凭据。

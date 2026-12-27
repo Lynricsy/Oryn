@@ -569,6 +569,18 @@ export const SETTINGS_ROWS = [
 		keywords: "github 账号 授权 account authorize",
 	},
 	{
+		id: "github-user",
+		page: "git",
+		labelKey: "github.identity.user",
+		keywords: "github 我的账号 连接 授权 connect account",
+	},
+	{
+		id: "github-agent",
+		page: "git",
+		labelKey: "github.identity.agent",
+		keywords: "github agent 账号 连接 授权 connect account",
+	},
+	{
 		id: "github-oauth",
 		page: "git",
 		labelKey: "github.oauth.title",

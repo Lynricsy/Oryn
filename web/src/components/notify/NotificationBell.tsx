@@ -18,6 +18,7 @@ import { focusablesIn } from "../../lib/modal";
 import { useBreakpoint } from "../../lib/viewport";
 import {
 	type AppNotification,
+	agentAccountAction,
 	notificationHref,
 	notificationsStore,
 	notificationText,
@@ -66,6 +67,7 @@ function Row({
 	const { t } = useTranslation();
 	const { title, body } = notificationText(n, t);
 	const kind = kindIcon(n.kind);
+	const action = agentAccountAction(n);
 	return (
 		<li>
 			<button
@@ -91,7 +93,9 @@ function Row({
 						</span>
 					</span>
 					<span className="flex min-w-0 items-center gap-1.5">
-						<span className="min-w-0 flex-1 truncate text-faint text-xs">
+						<span
+							className={`min-w-0 flex-1 text-faint text-xs ${action ? "break-words" : "truncate"}`}
+						>
 							{body}
 						</span>
 						{!n.readAt && (
@@ -104,6 +108,11 @@ function Row({
 					</span>
 				</span>
 			</button>
+			{action && (
+				<Button size="sm" className="mb-2 ml-[33px]" onClick={() => onOpen(n)}>
+					{t(`notify.${action}`)}
+				</Button>
+			)}
 		</li>
 	);
 }

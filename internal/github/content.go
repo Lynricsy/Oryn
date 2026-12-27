@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 
 	"github.com/Lynricsy/Oryn/internal/secrets"
@@ -94,9 +95,9 @@ func (s *Service) relationOf(ctx context.Context, repo string, who sender, autho
 	return external, nil
 }
 
-// openedByOutsider 报告线程是不是升级前由没有写权限的人触发、却按可信建的：那时只看档位，默认档按作者放行的陌生人也会开出
-// 可信线程。触发者取自首条提示词的数据块（Oryn 自己写的 JSON）；带 senderRelation 的首条提示词出自现在的版本，建线程时
-// 已经判过。没有首条提示词时无从判断，为假。
+// openedByOutsider 报告线程是不是升级前按可信建、现在却该算不可信的：触发的人或标题正文的作者没有写权限（那时只看档位）。
+// 两人都取自首条提示词的数据块（Oryn 自己写的 JSON）；带 senderRelation 的首条提示词出自现在的版本，建线程时已经判过。
+// 没有首条提示词时无从判断，为假。
 func (s *Service) openedByOutsider(ctx context.Context, th db.Thread, repo string, rule driveRule) (bool, error) {
 	if th.Untrusted {
 		return false, nil
@@ -116,18 +117,23 @@ func (s *Service) openedByOutsider(ctx context.Context, th db.Thread, repo strin
 		_, rest, _ := strings.Cut(m.Text, "\n<untrusted-github-content>\n")
 		raw, _, _ := strings.Cut(rest, "\n")
 		var data struct {
+			Author         string   `json:"author"`
 			Sender         string   `json:"sender"`
 			SenderRelation relation `json:"senderRelation"`
 		}
 		if json.Unmarshal([]byte(raw), &data) != nil || data.SenderRelation != "" {
 			return false, nil
 		}
-		who := sender{Login: data.Sender}
-		if strings.HasSuffix(data.Sender, "[bot]") {
-			who.Type = "Bot"
+		for _, login := range slices.Compact([]string{data.Sender, data.Author}) {
+			who := sender{Login: login}
+			if strings.HasSuffix(login, "[bot]") {
+				who.Type = "Bot"
+			}
+			if rel, err := s.relationOf(ctx, repo, who, "", rule, true); err != nil || rel.external() {
+				return true, err
+			}
 		}
-		rel, err := s.relationOf(ctx, repo, who, "", rule, true)
-		return rel.external(), err
+		return false, nil
 	}
 	return false, nil
 }

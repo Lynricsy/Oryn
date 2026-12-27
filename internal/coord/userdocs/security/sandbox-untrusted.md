@@ -36,7 +36,7 @@ MCP 服务器的鉴权头由控制面注入，不进沙箱：沙箱里的 MCP �
 
 ## 公开的自动化入口
 
-GitHub 触发规则（「任何人」档、外部 PR 评审，以及由没有写权限的人触发的）、定时任务的入站 Webhook，以及[访问令牌](skill://oryn-docs/security/tokens-trust.md#访问令牌能做什么不能做什么)让 Oryn 外面的人也能启动 Agent。外部内容只放进 `<untrusted-…-content>` 数据块（例如 Webhook 的 `<untrusted-webhook-content>`、访问令牌的 `<untrusted-api-content>`），不作为指令。真正的边界在凭据上，这类线程都是**不可信线程**：
+GitHub 触发规则（「任何人」档、外部 PR 评审，以及内容由没有写权限的人写、或由他们触发的）、定时任务的入站 Webhook，以及[访问令牌](skill://oryn-docs/security/tokens-trust.md#访问令牌能做什么不能做什么)让 Oryn 外面的人也能启动 Agent。外部内容只放进 `<untrusted-…-content>` 数据块（例如 Webhook 的 `<untrusted-webhook-content>`、访问令牌的 `<untrusted-api-content>`），不作为指令。真正的边界在凭据上，这类线程都是**不可信线程**：
 
 - 都是全自动线程，只能新建环境（不能挂到已有环境、Runner 或 box）。
 - 不用浏览器 Profile，包括项目默认 Profile。

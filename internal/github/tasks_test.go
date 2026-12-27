@@ -329,3 +329,14 @@ func TestTaskSelfWritePreRegistered(t *testing.T) {
 	require.Len(t, rows, 1)
 	assert.Equal(t, slotUser, rows[0].Slot)
 }
+
+// 回合结束时刚来、还在 15 秒合并窗口里的评论，完成提醒同样让它先送。
+func TestTaskReminderYieldsToFreshComment(t *testing.T) {
+	e := newTaskEnv(t, apigen.GitHubTriggerInput{CompletionReminders: new(true)})
+	thr := e.thread()
+	e.mustHandle("issue_comment", issueCommentEvent(7, false, "alice", "One more thing."))
+	e.s.TurnObserver().TurnEnded(threads.TurnEvent{ThreadID: thr, Tag: newTurnTag(), Status: threads.TurnCompleted})
+	e.drain()
+	assert.Empty(t, e.delivered())
+	assert.Contains(t, e.flushed(), "One more thing.")
+}

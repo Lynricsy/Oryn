@@ -487,8 +487,14 @@ func (s *Service) handOff(ctx context.Context, ev threads.TurnEvent, supplement 
 func (o turnObserver) StateChanged(ev threads.StateEvent) {
 	if ev.Prev == threads.StateWorking && ev.State != threads.StateWorking {
 		o.s.onThreadLeftWorking(ev.ThreadID)
-		o.s.enqueue(o.s.flush) // 等这一轮结束的回流马上投；队列满时由下一次定时投递补上
+		o.AgentReady(ev.ThreadID) // 等这一轮结束的回流马上投
 	}
+}
+
+// AgentReady 实现 threads.ReadyObserver：agent 能收消息了，先前拒收的回流马上再投；队列满时由下一次定时投递补上。
+func (o turnObserver) AgentReady(threadID string) {
+	o.s.retryRejected(func(k outboxKey) bool { return k.threadID == threadID })
+	o.s.enqueue(o.s.flush)
 }
 
 func (turnObserver) InputRequested(threads.InputEvent) {}
@@ -522,8 +528,8 @@ func (s *Service) remind(ctx context.Context, threadID string) {
 	if !remindStates[ti.State] || ti.Classification != nil && !remindClasses[*ti.Classification] || ti.Reminders >= maxCompletionReminders {
 		return
 	}
-	// 有评论等着投：先让它开始下一轮，那一轮结束后会再检查
-	if rows, err := s.st.Q.ListDueGithubOutbox(ctx, s.nowMs()); err != nil || slices.ContainsFunc(rows, func(r db.GithubOutbox) bool {
+	// 有评论等着投（含还在合并窗口里的）：先让它开始下一轮，那一轮结束后会再检查
+	if rows, err := s.st.Q.ListDueGithubOutbox(ctx, s.now().Add(s.cfg.Debounce).UnixMilli()); err != nil || slices.ContainsFunc(rows, func(r db.GithubOutbox) bool {
 		return r.ThreadID == threadID && r.Kind != "ci"
 	}) {
 		return

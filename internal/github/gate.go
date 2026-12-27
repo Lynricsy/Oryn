@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
@@ -166,16 +168,22 @@ func (s *Service) isUserLogin(ctx context.Context, login string) (bool, error) {
 	return false, err
 }
 
-// writerDrive 经 isWriter 判定；没有写权限时拒绝为 no_write_access。
+// reasonUnverified 是重试到上限仍没查到权限：不放行，但要告诉主人，不能悄悄丢掉维护者的话。
+const reasonUnverified = "unverified"
+
+// writerDrive 经 isWriter 判定；没有写权限时拒绝为 no_write_access，一直查不到时为 reasonUnverified。
 func (s *Service) writerDrive(ctx context.Context, repo, login string) (drive, error) {
 	if repo == "" {
 		return drive{reason: "no_write_access"}, nil
 	}
 	allowed, err := s.isWriter(ctx, repo, login, false)
-	if err != nil {
-		return drive{}, err
-	}
-	if !allowed {
+	switch {
+	case err != nil && retryable(err) && ctx.Value(lastTryKey{}) == nil:
+		return drive{}, fmt.Errorf("%w: %w", errUnverified, err)
+	case err != nil:
+		slog.Warn("github: 查询权限失败，不放行", "repo", repo, "login", login, "err", err)
+		return drive{reason: reasonUnverified}, nil
+	case !allowed:
 		return drive{reason: "no_write_access"}, nil
 	}
 	return drive{ok: true}, nil
@@ -185,8 +193,30 @@ func (s *Service) writerDrive(ctx context.Context, repo, login string) (drive, e
 // （否则回 403，附录 B-9），所以先看我的账号的 permissions.push：为假时直接判否、不调接口；接口回 403 / 404 也判否。
 // 两级结果都缓存 permTTL；fresh 为真时不用缓存里的「有写权限」（可能刚被收回），现查一次。我的账号未连接或读不到仓库时判否。
 func (s *Service) isWriter(ctx context.Context, repo, login string, fresh bool) (bool, error) {
-	repoKey := strings.ToLower(repo)
-	push, err := s.cachedPerm(permKey{repo: repoKey}, false, func() (bool, error) {
+	push, err := s.canPush(ctx, repo)
+	if err != nil || !push {
+		return false, err
+	}
+	return s.cachedPerm(permKey{repo: strings.ToLower(repo), login: strings.ToLower(login)}, fresh, func() (bool, error) {
+		var out struct {
+			Permission string `json:"permission"`
+		}
+		err := s.callAs(ctx, slotUser, http.MethodGet, "/repos/"+repo+"/collaborators/"+url.PathEscape(login)+"/permission", nil, &out)
+		switch {
+		case err == nil:
+			return out.Permission == "admin" || out.Permission == "write", nil
+		case errKind(err) == kindRateLimited:
+			return false, err
+		case isStatus(err, http.StatusForbidden), isStatus(err, http.StatusNotFound):
+			return false, nil
+		}
+		return false, err
+	})
+}
+
+// canPush 报告我的账号对仓库有没有 push 权限（没有时查不了别人的权限）。
+func (s *Service) canPush(ctx context.Context, repo string) (bool, error) {
+	return s.cachedPerm(permKey{repo: strings.ToLower(repo)}, false, func() (bool, error) {
 		var r struct {
 			Permissions struct {
 				Push bool `json:"push"`
@@ -201,24 +231,6 @@ func (s *Service) isWriter(ctx context.Context, repo, login string, fresh bool) 
 			return false, err
 		case errors.As(err, &ge) && ge.Code == "github_identity_required",
 			kind == kindNotFound, kind == kindOrgRestricted, kind == kindSSORequired, isStatus(err, http.StatusForbidden):
-			return false, nil
-		}
-		return false, err
-	})
-	if err != nil || !push {
-		return false, err
-	}
-	return s.cachedPerm(permKey{repo: repoKey, login: strings.ToLower(login)}, fresh, func() (bool, error) {
-		var out struct {
-			Permission string `json:"permission"`
-		}
-		err := s.callAs(ctx, slotUser, http.MethodGet, "/repos/"+repo+"/collaborators/"+url.PathEscape(login)+"/permission", nil, &out)
-		switch {
-		case err == nil:
-			return out.Permission == "admin" || out.Permission == "write", nil
-		case errKind(err) == kindRateLimited:
-			return false, err
-		case isStatus(err, http.StatusForbidden), isStatus(err, http.StatusNotFound):
 			return false, nil
 		}
 		return false, err

@@ -105,9 +105,9 @@ func TestTriggerUntrustedAgentRequired(t *testing.T) {
 	assert.Empty(t, e.ct.created())
 	sys := e.n.systemPosts()
 	require.Len(t, sys, 1)
-	assert.True(t, strings.HasPrefix(sys[0], "error\n已跳过 GitHub 触发\n"), sys[0])
-	assert.Contains(t, sys[0], "acme/widgets#1 上的 GitHub 触发规则「open」")
-	assert.True(t, strings.HasSuffix(sys[0], "\n"+githubSettingsPath))
+	assert.True(t, strings.HasPrefix(sys[0], "error\n没有开线程：需要先连接 Agent 账号\n"), sys[0])
+	assert.Contains(t, sys[0], "@carol 新开了 acme/widgets#1")
+	assert.True(t, strings.HasSuffix(sys[0], "\n"+githubAgentPath))
 	assert.Empty(t, e.fake.CallsTo("POST", "/repos/acme/widgets/issues/1/reactions"))
 
 	// 同一规则改回 writers_and_author：作者是写权限者时照常建线程（不是不可信规则，由线程服务回退）

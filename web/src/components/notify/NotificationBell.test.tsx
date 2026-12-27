@@ -179,6 +179,23 @@ describe("NotificationBell", () => {
 		expect(s.items.find((n) => n.id === "a")?.readAt).toBeUndefined();
 	});
 
+	it.each([
+		["/settings/git#github-agent", "连接 Agent 账号"],
+		["/settings/git?reauth=agent#github-agent", "重新授权 Agent 账号"],
+	])("Agent 账号不可用的通知带按钮，点了到账号那一行：%s", (url, name) => {
+		notificationsStore.setState({
+			items: [
+				note({ id: "ntf_agent", kind: "error", threadId: undefined, url }),
+			],
+			unread: 1,
+			toasts: [],
+		});
+		mount();
+		fireEvent.click(screen.getByRole("button", { name: /^通知/ }));
+		fireEvent.click(screen.getByRole("button", { name }));
+		expect(screen.getByTestId("where")).toHaveTextContent("/settings/git");
+	});
+
 	it("kindIcon：budget 用 chart；不认识的 kind 回落到 error 的图标", () => {
 		expect(kindIcon("budget")).toEqual({
 			icon: "chart",

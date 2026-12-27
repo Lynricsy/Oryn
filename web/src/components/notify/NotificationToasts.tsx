@@ -12,6 +12,7 @@ import { TOAST_CLOSE } from "../../lib/modal";
 import { useBreakpoint } from "../../lib/viewport";
 import {
 	type AppNotification,
+	agentAccountAction,
 	notificationHref,
 	notificationsStore,
 	notificationText,
@@ -19,7 +20,7 @@ import {
 	useNotifications,
 } from "../../state/notifications";
 import { Icon } from "../ui/icons";
-import { IconButton } from "../ui/primitives";
+import { Button, IconButton } from "../ui/primitives";
 import { ToastLayer, useToastFocusReturn } from "../ui/ToastLayer";
 import { kindIcon } from "./NotificationBell";
 
@@ -30,36 +31,48 @@ function Toast({ n }: { n: AppNotification }) {
 	const kind = kindIcon(n.kind);
 	const store = notificationsStore.getState();
 	const ref = useToastFocusReturn();
+	const action = agentAccountAction(n);
+	const open = () =>
+		leaveThen(t, () => {
+			store.dismissToast(n.id);
+			navigate(notificationHref(n));
+			void store.markRead(readTargetOf(n)).catch(() => {});
+		});
 	return (
 		<div
 			ref={ref}
 			role="status"
 			className="glass pop-in dc-tr pointer-events-auto flex items-start gap-1 rounded-lg py-1.5 pr-1.5 pl-1 [--dc-gap:100vmax] [--dc-r:var(--r-lg)] first:[--dc-gap:var(--toast-gap)]"
 		>
-			<button
-				type="button"
-				className="flex min-w-0 flex-1 items-start gap-2.5 rounded-md px-2 py-1 text-left"
-				onClick={() =>
-					leaveThen(t, () => {
-						store.dismissToast(n.id);
-						navigate(notificationHref(n));
-						void store.markRead(readTargetOf(n)).catch(() => {});
-					})
-				}
-			>
-				<Icon
-					name={kind.icon}
-					size={16}
-					className={`mt-0.5 shrink-0 ${kind.className}`}
-					aria-label={t(`notify.kind.${n.kind}`)}
-				/>
-				<span className="flex min-w-0 flex-1 flex-col gap-0.5">
-					<span className="truncate font-medium text-fg text-sm">{title}</span>
-					<span className="line-clamp-2 break-words text-muted text-xs">
-						{body}
+			<div className="flex min-w-0 flex-1 flex-col items-start">
+				<button
+					type="button"
+					className="flex w-full min-w-0 items-start gap-2.5 rounded-md px-2 py-1 text-left"
+					onClick={open}
+				>
+					<Icon
+						name={kind.icon}
+						size={16}
+						className={`mt-0.5 shrink-0 ${kind.className}`}
+						aria-label={t(`notify.kind.${n.kind}`)}
+					/>
+					<span className="flex min-w-0 flex-1 flex-col gap-0.5">
+						<span className="truncate font-medium text-fg text-sm">
+							{title}
+						</span>
+						<span
+							className={`break-words text-muted text-xs ${action ? "" : "line-clamp-2"}`}
+						>
+							{body}
+						</span>
 					</span>
-				</span>
-			</button>
+				</button>
+				{action && (
+					<Button size="sm" className="my-1 ml-[34px]" onClick={open}>
+						{t(`notify.${action}`)}
+					</Button>
+				)}
+			</div>
 			<IconButton
 				icon="close"
 				box="xs"

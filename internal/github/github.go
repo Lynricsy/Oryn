@@ -171,6 +171,8 @@ type Service struct {
 	perms     map[permKey]permEntry      // (仓库, 登录名) → 驱动判定的权限结果（惰性初始化）
 	// withheldTold 是已通知过「外人内容没有送进可信线程」的线程（惰性初始化，见 withheld）
 	withheldTold map[string]bool
+	// agentRequiredTold 是发过的「没有开线程」通知与时刻（惰性初始化，见 tellOnce）
+	agentRequiredTold map[string]time.Time
 	// 令牌刷新（受 refreshMu 保护，惰性初始化）：每槽位同时只发一次 refresh_token 轮换请求；
 	// lastConnectedAt 保证进程内同槽位即使断开后同毫秒重连，授权代际也严格递增。
 	refreshMu       sync.Mutex
@@ -200,6 +202,9 @@ type Service struct {
 	// retryAt 是可重试失败后各投递的下次处理时刻（受 qmu 保护）：恢复周期跳过还在退避期的投递。只在内存里，
 	// 重启后丢失只是提前重试一次。
 	retryAt map[string]time.Time
+	// waiting 是各 issue / PR 上按先后等着处理的事件，第一条在重试（受 qmu 保护，惰性初始化，见 behind）。只在内存里：重启后
+	// 没处理完的按收到的先后重新入队，第一条再出错时重新排起来。
+	waiting map[subjectKey][]waitingDelivery
 
 	// outboxSending 是已交给线程服务、还没等到 agent 应答的回流行 id（受 outboxMu 保护，惰性初始化）：它们在库里仍未
 	// 投递（重启后由 flush 重投），本进程内不再重复投递。outboxMu 只保护「列出待投 + 过滤」与「标记已投递 + 移出」，
