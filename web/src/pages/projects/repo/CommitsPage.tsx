@@ -244,6 +244,7 @@ function CommitsBody({
 					days={activity.days}
 					at={topDay}
 					merges={merges}
+					analysis={`/projects/${project.id}/analysis`}
 					onPick={goDay}
 				/>
 			)}
@@ -285,9 +286,9 @@ function CommitsBody({
 									>
 										{role ? (
 											<IdentityAvatar
-												identity={role.avatar.identity}
-												of={role.avatar.of}
-												glyph={role.avatar.glyph}
+												identity={role.identity}
+												of={role.of}
+												glyph={role.glyph}
 												size={22}
 											/>
 										) : (

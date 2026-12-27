@@ -5,7 +5,7 @@
 import { useMemo } from "react";
 import type { Schemas } from "../../api/client";
 import { useIndex } from "../../state/stores";
-import { useThreadFace } from "../rail/thread-face";
+import { agentOf, useThreadFace } from "../rail/thread-face";
 import { useCallSpeaker, useThreadIdentities } from "../transcript/identities";
 
 export interface Asker {
@@ -36,8 +36,9 @@ export function useAsker(threadId: string, toolCallId?: string): Asker | null {
 				glyph: speaker.face.glyph,
 				of: "role",
 			};
-		if (work && (work.agentRole || (!speaker && doing.of === "role")))
-			return work.agentRole || named(work.modelRole, doing.custom)
+		const agent = agentOf(work);
+		if (work && (agent || (!speaker && work.modelRole)))
+			return agent || named(work.modelRole, doing.custom)
 				? doing
 				: { ...doing, name: self };
 		if (!thread) return null;
