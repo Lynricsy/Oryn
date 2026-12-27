@@ -254,7 +254,7 @@ func (f *fixture) wait(t *testing.T) Job {
 	select {
 	case j := <-f.settled:
 		return j
-	case <-time.After(2 * time.Minute):
+	case <-time.After(6 * time.Minute): // 带竞态检查时一轮要近一分钟
 		t.Fatal("没等到结果")
 		return Job{}
 	}
@@ -513,4 +513,30 @@ func TestRedoStopsAtLimit(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, Checking, f.wait(t).State)
 	assert.Equal(t, 4, f.studio.calls["ears"])
+}
+
+// 主人在上一轮刚写好结果、还没退出的一瞬间回话：活要接着做，不能一直停在制作中。
+func TestAnswerBeforeRunExits(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	f.studio.spoil = func(n string, _ int) *image.NRGBA {
+		if n == "think" {
+			im := canvas()
+			oval(im, 1100, 800, 90, 130, fur)
+			return im
+		}
+		return nil
+	}
+	settled := f.m.cfg.Settled
+	f.m.cfg.Settled = func(j Job) {
+		if j.State == Stuck {
+			_, err := f.m.Accept(ctx, j.ID)
+			assert.NoError(t, err)
+			return
+		}
+		settled(j)
+	}
+	_, err := f.m.Make(ctx, f.draft(t).ID, 1, bearSpec())
+	require.NoError(t, err)
+	require.Equal(t, Checking, f.wait(t).State)
 }

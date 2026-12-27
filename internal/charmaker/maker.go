@@ -62,7 +62,9 @@ type Maker struct {
 	heavy sync.Mutex
 	// runs 是正在做的活和怎么停下它。
 	runs map[string]context.CancelFunc
-	wg   sync.WaitGroup
+	// again 是上一轮还没退出就又要开工的活。
+	again map[string]bool
+	wg    sync.WaitGroup
 	// life 随 Run 结束。
 	life context.Context
 	stop context.CancelFunc
@@ -75,7 +77,7 @@ func New(cfg Config) (*Maker, error) {
 		return nil, err
 	}
 	life, stop := context.WithCancel(context.Background())
-	return &Maker{cfg: cfg, dir: dir, slots: make(chan struct{}, maxPainting), runs: map[string]context.CancelFunc{}, life: life, stop: stop}, nil
+	return &Maker{cfg: cfg, dir: dir, slots: make(chan struct{}, maxPainting), runs: map[string]context.CancelFunc{}, again: map[string]bool{}, life: life, stop: stop}, nil
 }
 
 // Run 接着做重启前没做完的活，并定时清理。

@@ -21,7 +21,12 @@ var errGone = errors.New("charmaker: 活已经停了")
 func (m *Maker) start(id string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.runs[id] != nil || m.life.Err() != nil {
+	if m.life.Err() != nil {
+		return
+	}
+	if m.runs[id] != nil {
+		// 上一轮已经写好结果、还没退出时主人就回话了：等它退出后接着开一轮
+		m.again[id] = true
 		return
 	}
 	ctx, stop := context.WithCancel(m.life)
@@ -30,8 +35,13 @@ func (m *Maker) start(id string) {
 		err := m.work(ctx, id)
 		m.mu.Lock()
 		delete(m.runs, id)
+		again := m.again[id]
+		delete(m.again, id)
 		m.mu.Unlock()
 		stop()
+		if again {
+			m.start(id)
+		}
 		if err == nil || errors.Is(err, errGone) || ctx.Err() != nil {
 			return
 		}
