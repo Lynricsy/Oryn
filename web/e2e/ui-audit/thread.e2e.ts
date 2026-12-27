@@ -219,13 +219,14 @@ overlay(
 	{ only: "desktop", noReopen: true },
 );
 
-// 手机：往上翻历史，输入坞收成信息胶囊
+// 手机：往上翻历史，提问、提示等收成输入框上面的一行
 overlay(
-	"thread.dock-pill",
+	"thread.dock-folded",
 	async (p) => {
 		await scrollTranscript(p, 0.6);
-		await p.locator("[data-testid=dock-tray][data-dock=mini]").waitFor();
-		return p.getByTestId("dock-pill");
+		const tray = p.locator("[data-testid=dock-tray][data-dock=folded]");
+		await tray.waitFor();
+		return tray;
 	},
 	{ only: "mobile", noReopen: true },
 );

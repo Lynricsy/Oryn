@@ -54,6 +54,8 @@ func TestRouteSessionSwitchCommands(t *testing.T) {
 	assert.True(t, coordinatorAllowed(KindAssistant, "resume"))
 	assert.True(t, coordinatorAllowed(KindAssistant, "abort_and_deliver_queue"))
 	assert.True(t, coordinatorAllowed(KindAssistant, "abort_and_restore_queue"))
+	// 状态行的「不等了」
+	assert.True(t, coordinatorAllowed(KindSpace, "abort_retry"))
 	// 速度菜单的「极速」档在助手对话里也要能切
 	assert.True(t, coordinatorAllowed(KindAssistant, "set_ultrafast_mode"))
 }
