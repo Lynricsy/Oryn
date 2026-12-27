@@ -3,6 +3,7 @@ package notify
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -16,6 +17,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
+	"github.com/Lynricsy/Oryn/internal/uiprompt"
 	"github.com/Lynricsy/Oryn/internal/webpush/webpushtest"
 )
 
@@ -209,28 +211,38 @@ func TestAnswerUnclear(t *testing.T) {
 	assert.Contains(t, string(calls[len(calls)-1].Frame), `"r2"`)
 }
 
-// 两条长命令只有末尾不同：推送上放不下，后到的那条不带按钮；内容全在的地方照常能批。
+// 两条长命令，推送上截掉的那段才不同：分不清是哪一件，后到的那条不带按钮，但标记还在；差别看得见、或内容全在的照常能批。
 func TestPushUnclear(t *testing.T) {
-	f := newFixture(t)
-	id := f.thread("t")
-	long := func(req, tail string) db.Notification {
-		return f.inputNotification(id, req, frame(map[string]any{"method": "select", "title": "Allow tool: bash\nCommand: " + strings.Repeat("x", 400) + tail, "options": []string{"Approve", "Deny"}}))
+	for _, locale := range []string{"zh-CN", "en"} {
+		f := newFixture(t)
+		id := f.thread("t")
+		shown := func(_ json.RawMessage, c uiprompt.Choice) string { return approvalText(locale, c, maxPushBody) }
+		same := func(a db.Notification, seen func(json.RawMessage, uiprompt.Choice) string) bool {
+			c, ok := quickChoice(json.RawMessage(*a.Request))
+			require.True(t, ok)
+			got, err := f.s.unclear(f.ctx, a, c, seen)
+			require.NoError(t, err)
+			return got
+		}
+		n := 0
+		cmd := func(at int, tail string) db.Notification {
+			n++
+			title := "Allow tool: bash\nCommand: " + strings.Repeat("x", at) + tail + strings.Repeat("y", 200)
+			return f.inputNotification(id, fmt.Sprint("r", n), frame(map[string]any{"method": "select", "title": title, "options": []string{"Approve", "Deny"}}))
+		}
+		keep := maxPushBody - utf8Len("\n"+text(locale, "partial")) - 1 - utf8Len("Allow tool: bash\nCommand: ") // 推送上留得下的字数
+		a := cmd(keep, "A")
+		assert.False(t, same(a, shown), "只有一件")
+		cmd(keep-1, "B")
+		assert.False(t, same(a, shown), "差别看得见")
+		cmd(keep, "B")
+		assert.True(t, same(a, shown), "差别被截掉了")
+		assert.False(t, same(a, wholeText), "站内显示全文")
+		acts, body, ok := pushActions(Message{Kind: KindInput, ThreadID: id, Locale: locale, Request: json.RawMessage(*a.Request), Unclear: true})
+		assert.True(t, ok)
+		assert.Empty(t, acts)
+		assert.Contains(t, body, text(locale, "partial"))
 	}
-	a := long("r1", "A")
-	c, ok := quickChoice(json.RawMessage(*a.Request))
-	require.True(t, ok)
-	alone, err := f.s.unclear(f.ctx, a, c, maxPushBody-40)
-	require.NoError(t, err)
-	assert.False(t, alone)
-	long("r2", "B")
-	push, err := f.s.unclear(f.ctx, a, c, maxPushBody-40)
-	require.NoError(t, err)
-	assert.True(t, push)
-	full, err := f.s.unclear(f.ctx, a, c, 0)
-	require.NoError(t, err)
-	assert.False(t, full)
-	_, _, ok = pushActions(Message{Kind: KindInput, ThreadID: id, Request: json.RawMessage(*a.Request), Unclear: true})
-	assert.False(t, ok)
 }
 
 func TestAnswer(t *testing.T) {

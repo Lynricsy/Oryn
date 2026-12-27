@@ -644,3 +644,25 @@ func TestTelegramApprovalUnclear(t *testing.T) {
 	assert.Contains(t, next(t, b, "answerCallbackQuery").Str("text"), text("zh-CN", "needPick"))
 	assert.Contains(t, next(t, b, "sendMessage").Str("text"), "https://oryn.test/t/"+id)
 }
+
+// 两条长命令：Telegram 上差别看得见就照常能批，截掉了才要打开对话。
+func TestTelegramLongApprovals(t *testing.T) {
+	for _, tc := range []struct {
+		same    int
+		unclear bool
+	}{{2900, false}, {5000, true}} {
+		f := newFixture(t)
+		b := newTestBot(t)
+		ch := f.linked(b)
+		id := f.thread("审批")
+		req := func(tail string) json.RawMessage {
+			return frame(map[string]any{"method": "select", "title": "Allow tool: bash\nCommand: " + strings.Repeat("x", tc.same) + tail, "options": []string{"Approve", "Deny"}})
+		}
+		del, msg := f.deliverTelegramInput(f.inputNotification(id, "r1", req("A")))
+		next(t, b, "sendMessage")
+		f.deliverTelegramInput(f.inputNotification(id, "r2", req("B")))
+		next(t, b, "sendMessage")
+		f.push(b, ch.ID, notifytest.Callback(linkedChat, msg, "o:"+del+":0"))
+		assert.Equal(t, tc.unclear, len(f.th.UICalls()) == 0, tc.same)
+	}
+}

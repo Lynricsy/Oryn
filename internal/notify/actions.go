@@ -78,9 +78,10 @@ func approvalText(locale string, c uiprompt.Choice, limit int) string {
 }
 
 // pushActions 返回推送应带的按钮与随按钮一起显示的问题。只有未解决、属于线程、可一触作答时才给按钮。提问超过推送
-// 正文上限（maxPushBody）时只发普通通知、点按打开线程；审批截断并写明（见 approvalText），照样给。
+// 正文上限（maxPushBody）时只发普通通知、点按打开线程；审批截断并写明（见 approvalText），照样给，只有分不清是哪一件
+// （Unclear）时按钮为空、正文不变。
 func pushActions(m Message) ([]pushAction, string, bool) {
-	if m.Kind != KindInput || m.Resolved || m.ThreadID == "" || m.Unclear || len(m.Request) == 0 {
+	if m.Kind != KindInput || m.Resolved || m.ThreadID == "" || len(m.Request) == 0 {
 		return nil, "", false
 	}
 	c, ok := quickChoice(m.Request)
@@ -88,7 +89,11 @@ func pushActions(m Message) ([]pushAction, string, bool) {
 		return nil, "", false
 	}
 	if c.Approval() {
-		return choiceActions(c), approvalText(m.Locale, c, maxPushBody), true
+		body := approvalText(m.Locale, c, maxPushBody)
+		if m.Unclear {
+			return nil, body, true
+		}
+		return choiceActions(c), body, true
 	}
 	if utf8Len(c.Text) > maxPushBody {
 		return nil, "", false
@@ -171,16 +176,11 @@ func applePush(endpoint string) bool {
 }
 
 // unclear 报告 n 是不是和同一线程里另一件待批的看上去一模一样、又都没显示全（例如改同一个文件的两处，或两条长命令只有末尾
-// 不同）：分不清批的是哪一件，要打开对话处理。limit 是那里放得下的字数，0 = 全放得下。内容全在、只是相同的不算：批哪一件
-// 都一样。网页的 lib/inbox.ts 按同样的规则不列按钮。
-func (s *Service) unclear(ctx context.Context, n db.Notification, c uiprompt.Choice, limit int) (bool, error) {
-	seen := func(text string) string {
-		if limit == 0 {
-			return text
-		}
-		return truncate(text, limit)
-	}
-	if !c.Partial && seen(c.Text) == c.Text {
+// 不同）：分不清批的是哪一件，要打开对话处理。seen 给出一件在那里实际显示的文字。内容全在、只是相同的不算：批哪一件都一样。
+// 网页的 lib/inbox.ts 按同样的规则不列按钮。
+func (s *Service) unclear(ctx context.Context, n db.Notification, c uiprompt.Choice, seen func(json.RawMessage, uiprompt.Choice) string) (bool, error) {
+	mine := seen(json.RawMessage(*n.Request), c)
+	if !c.Partial && strings.Contains(mine, c.Text) {
 		return false, nil
 	}
 	open, err := s.st.Q.ListOpenNotificationRequests(ctx, *n.ThreadID)
@@ -189,12 +189,15 @@ func (s *Service) unclear(ctx context.Context, n db.Notification, c uiprompt.Cho
 	}
 	for _, o := range open {
 		other, ok := uiprompt.SingleChoice(json.RawMessage(o.Request), uiprompt.Labels{})
-		if ok && o.ID != n.ID && seen(other.Text) == seen(c.Text) {
+		if ok && o.ID != n.ID && seen(json.RawMessage(o.Request), other) == mine {
 			return true, nil
 		}
 	}
 	return false, nil
 }
+
+// wholeText：站内显示全文。
+func wholeText(_ json.RawMessage, c uiprompt.Choice) string { return c.Text }
 
 // Answer 以第 option 个选项（从 0 起）作答一条 input 通知对应的待答请求（推送通知上的操作按钮）。
 // 通知不存在 → 404 not_found；不是可一触作答的 input → 422 not_answerable；序号越界 → 400 invalid_option；
@@ -221,7 +224,7 @@ func (s *Service) Answer(ctx context.Context, id string, option int) (string, er
 	if option < 0 || option >= len(c.Options) || c.Grants(option) {
 		return "", errInvalidOption
 	}
-	if same, err := s.unclear(ctx, n, c, 0); err != nil {
+	if same, err := s.unclear(ctx, n, c, wholeText); err != nil {
 		return "", err
 	} else if same {
 		return "", errNotAnswerable
