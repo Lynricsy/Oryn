@@ -43,7 +43,7 @@ export function AvatarEditor({
 	/** 能选会动的角色（只有 Bot） */
 	characters?: boolean;
 	/** 选着的角色在这里被删掉了 */
-	onCharacterGone?: () => void;
+	onCharacterGone?: (id: string) => void;
 }): ReactNode {
 	const { t } = useTranslation();
 	const [custom, setCustom] = useState("");

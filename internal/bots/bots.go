@@ -292,9 +292,17 @@ func (s *Service) SetIdentity(ctx context.Context, id string, p identity.Profile
 	if !IsPrimary(b) && p.Name == nil {
 		return identity.Profile{}, invalid("name is required")
 	}
-	if err := s.st.Q.UpdateBotIdentity(ctx, db.UpdateBotIdentityParams{
-		ID: b.ID, Name: p.Name, Title: p.Title, Duties: p.Duties, Persona: p.Persona, AvatarIcon: p.AvatarIcon, AvatarImage: p.AvatarImage,
-		AvatarCharacter: p.AvatarCharacter, UpdatedAt: s.cfg.Now().UnixMilli(),
+	if err := s.st.Tx(ctx, func(q *db.Queries) error {
+		if p.AvatarIcon != nil || p.AvatarImage != nil {
+			// 自己选了头像：之后恢复删掉的角色不再换回来
+			if err := q.ForgetWornCharacters(ctx, b.ID); err != nil {
+				return err
+			}
+		}
+		return q.UpdateBotIdentity(ctx, db.UpdateBotIdentityParams{
+			ID: b.ID, Name: p.Name, Title: p.Title, Duties: p.Duties, Persona: p.Persona, AvatarIcon: p.AvatarIcon, AvatarImage: p.AvatarImage,
+			AvatarCharacter: p.AvatarCharacter, UpdatedAt: s.cfg.Now().UnixMilli(),
+		})
 	}); err != nil {
 		return identity.Profile{}, err
 	}

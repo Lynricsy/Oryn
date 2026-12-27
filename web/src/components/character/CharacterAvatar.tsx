@@ -1,5 +1,5 @@
 /** 小头像里的角色：只有头，不动。 */
-import { type ReactNode, useId } from "react";
+import { type ReactNode, useId, useState } from "react";
 import { avatarSvg, EDGE_MAX } from "./avatar";
 import { type Character, type CharacterState, SMALL_AVATAR } from "./format";
 import { WithCharacter } from "./LibraryCharacter";
@@ -19,12 +19,12 @@ export function CharacterAvatar({
 }: Look & {
 	/** 角色 id，或一个角色包。 */
 	character: string | Character;
-	/** 没有这个角色、还没取到时放什么。 */
+	/** 没有这个角色、还没取到、图片取不下来时放什么。 */
 	fallback?: ReactNode;
 }): ReactNode {
 	return (
 		<WithCharacter character={character} fallback={fallback}>
-			{(pack) => <Head pack={pack} {...look} />}
+			{(pack) => <Head pack={pack} fallback={fallback} {...look} />}
 		</WithCharacter>
 	);
 }
@@ -34,7 +34,9 @@ function Head({
 	size,
 	mood = "idle",
 	round = true,
-}: Look & { pack: Character }): ReactNode {
+	fallback,
+}: Look & { pack: Character; fallback: ReactNode }): ReactNode {
+	const [broken, setBroken] = useState<string>();
 	const id = useId().replace(/\W/g, "");
 	const shell = {
 		"aria-hidden": true,
@@ -48,6 +50,7 @@ function Head({
 		const src = (size <= SMALL_AVATAR ? [small, head] : [head, small]).find(
 			isOwnImage,
 		);
+		if (src !== undefined && src === broken) return fallback;
 		return (
 			<span {...shell}>
 				{src && (
@@ -55,6 +58,7 @@ function Head({
 						src={src}
 						alt=""
 						draggable={false}
+						onError={() => setBroken(src)}
 						className={`block size-full ${size <= EDGE_MAX ? "ch-edge-img" : ""}`}
 					/>
 				)}

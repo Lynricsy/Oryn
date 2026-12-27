@@ -54,3 +54,8 @@ WHERE avatar_character = CAST(@character_id AS TEXT);
 -- name: PutCharacterBackOn :execrows
 UPDATE bots SET avatar_character = CAST(@character_id AS TEXT), avatar_image = CAST(@still AS TEXT), updated_at = @now
 WHERE id = @id AND avatar_character IS NULL AND avatar_image IS NULL AND avatar_icon IS NULL;
+
+-- A bot that picks another avatar gives up getting deleted characters back.
+-- name: ForgetWornCharacters :exec
+UPDATE characters SET worn_by = json_remove(worn_by, (SELECT fullkey FROM json_each(characters.worn_by) WHERE value = CAST(@bot_id AS TEXT)))
+WHERE deleted_at IS NOT NULL AND EXISTS (SELECT 1 FROM json_each(characters.worn_by) WHERE value = CAST(@bot_id AS TEXT));

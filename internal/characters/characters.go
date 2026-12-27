@@ -364,7 +364,8 @@ func (s *Service) File(id, sha string) ([]byte, error) {
 // collect 检查包里用到的每张图片，把字段换成 sha256，返回静态头像和要新写的文件。
 func (s *Service) collect(id string, p *Pack, files map[string][]byte) (still string, write map[string][]byte, err error) {
 	write = map[string][]byte{}
-	seen := map[string]image.Image{}
+	seen := map[string]bool{}
+	portraits := map[string]image.Image{}
 	total, pixels := 0, 0
 	err = p.images(func(name string) (string, error) {
 		data, fresh := files[name]
@@ -375,20 +376,28 @@ func (s *Service) collect(id string, p *Pack, files map[string][]byte) (still st
 		}
 		sum := sha256.Sum256(data)
 		sha := hex.EncodeToString(sum[:])
-		if seen[sha] == nil {
-			im, err := checkImage(name, data)
-			if err != nil {
-				return "", err
-			}
-			total += len(data)
-			pixels += im.Bounds().Dx() * im.Bounds().Dy()
-			if pixels > maxPixels {
-				return "", invalid("the images add up to more than %d pixels", maxPixels)
-			}
-			seen[sha] = im
-			if fresh {
-				write[sha] = data
-			}
+		portrait := name == p.Avatar.Head || name == p.Avatar.Small
+		if seen[sha] && !portrait {
+			return sha, nil
+		}
+		im, err := checkImage(name, data)
+		if err != nil {
+			return "", err
+		}
+		if portrait {
+			portraits[sha] = im
+		}
+		if seen[sha] {
+			return sha, nil
+		}
+		seen[sha] = true
+		total += len(data)
+		pixels += im.Bounds().Dx() * im.Bounds().Dy()
+		if pixels > maxPixels {
+			return "", invalid("the images add up to more than %d pixels", maxPixels)
+		}
+		if fresh {
+			write[sha] = data
 		}
 		return sha, nil
 	})
@@ -398,11 +407,11 @@ func (s *Service) collect(id string, p *Pack, files map[string][]byte) (still st
 	if total > MaxPackBytes {
 		return "", nil, invalid("the images add up to %d bytes; at most %d", total, MaxPackBytes)
 	}
-	if err := checkPortrait("avatar.head", seen[p.Avatar.Head]); err != nil {
+	if err := checkPortrait("avatar.head", portraits[p.Avatar.Head]); err != nil {
 		return "", nil, err
 	}
 	if p.Avatar.Small != "" {
-		if err := checkPortrait("avatar.small", seen[p.Avatar.Small]); err != nil {
+		if err := checkPortrait("avatar.small", portraits[p.Avatar.Small]); err != nil {
 			return "", nil, err
 		}
 	}

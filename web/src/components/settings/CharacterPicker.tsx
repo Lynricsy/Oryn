@@ -33,7 +33,7 @@ export function CharacterPicker({
 	value: string | undefined;
 	onChange: (next: Avatar) => Promise<boolean>;
 	/** 选着的角色被删掉了（已经在用的 Bot 由服务端换成默认头像，还没建的由调用方清掉） */
-	onGone?: () => void;
+	onGone?: (id: string) => void;
 	busy: boolean;
 }): ReactNode {
 	const { t } = useTranslation();
@@ -99,7 +99,7 @@ function Chosen({
 	onGone,
 }: {
 	character: CharacterInfo;
-	onGone?: () => void;
+	onGone?: (id: string) => void;
 }): ReactNode {
 	const { t } = useTranslation();
 	const remove = useDeleteCharacter();
@@ -117,7 +117,7 @@ function Chosen({
 		} catch {
 			return failed();
 		}
-		onGone?.();
+		onGone?.(character.id);
 		showToast({
 			id: `character-${character.id}`,
 			text: t("character.deleted", { name: character.name }),

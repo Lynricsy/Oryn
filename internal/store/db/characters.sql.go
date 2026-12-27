@@ -9,6 +9,17 @@ import (
 	"context"
 )
 
+const forgetWornCharacters = `-- name: ForgetWornCharacters :exec
+UPDATE characters SET worn_by = json_remove(worn_by, (SELECT fullkey FROM json_each(characters.worn_by) WHERE value = CAST(?1 AS TEXT)))
+WHERE deleted_at IS NOT NULL AND EXISTS (SELECT 1 FROM json_each(characters.worn_by) WHERE value = CAST(?1 AS TEXT))
+`
+
+// A bot that picks another avatar gives up getting deleted characters back.
+func (q *Queries) ForgetWornCharacters(ctx context.Context, botID string) error {
+	_, err := q.db.ExecContext(ctx, forgetWornCharacters, botID)
+	return err
+}
+
 const getCharacter = `-- name: GetCharacter :one
 SELECT c.id, c."current", c.worn_by, c.created_at, c.updated_at, c.deleted_at, v.pack FROM characters AS c
 JOIN character_versions AS v ON v.character_id = c.id AND v.version = c.current

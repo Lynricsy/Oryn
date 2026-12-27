@@ -31,6 +31,14 @@ func pngOf(t *testing.T, side int, shade uint8) []byte {
 	return b.Bytes()
 }
 
+// 图层和头像给了同一张图也能存。
+func TestSharedImage(t *testing.T) {
+	f := newFixture(t)
+	im := pngOf(t, 8, 1)
+	_, err := f.svc.Create(context.Background(), packOf(t, nil), map[string][]byte{"layer": im, "head": im})
+	require.NoError(t, err)
+}
+
 // eared 是耳朵伸到左上角的头像：裁成圆形会被切掉。
 func eared(t *testing.T) []byte {
 	t.Helper()
@@ -161,12 +169,12 @@ func TestDeleteAndRestore(t *testing.T) {
 	files := map[string][]byte{"layer": pngOf(t, 8, 1), "head": pngOf(t, 8, 2)}
 	c, err := f.svc.Create(ctx, packOf(t, nil), files)
 	require.NoError(t, err)
-	kept, changed := f.bot(t, "一号", c.ID), f.bot(t, "二号", c.ID)
+	kept, changed, reset := f.bot(t, "一号", c.ID), f.bot(t, "二号", c.ID), f.bot(t, "三号", c.ID)
 
 	c, err = f.svc.Delete(ctx, c.ID)
 	require.NoError(t, err)
 	require.NotNil(t, c.DeletedAt)
-	for _, b := range []string{kept.ID, changed.ID} {
+	for _, b := range []string{kept.ID, changed.ID, reset.ID} {
 		assert.Nil(t, f.get(t, b).AvatarCharacter)
 		assert.Nil(t, f.get(t, b).AvatarImage, "换成默认头像")
 	}
@@ -183,11 +191,21 @@ func TestDeleteAndRestore(t *testing.T) {
 	icon, name := "🦊", "二号"
 	_, err = f.bots.SetIdentity(ctx, changed.ID, identity.Profile{Name: &name, AvatarIcon: &icon})
 	require.NoError(t, err)
+	// 选过别的又恢复默认的，也算自己选的
+	third := "三号"
+	for _, p := range []identity.Profile{{Name: &third, AvatarIcon: &icon}, {Name: &third}} {
+		_, err = f.bots.SetIdentity(ctx, reset.ID, p)
+		require.NoError(t, err)
+	}
+	first := "改了名"
+	_, err = f.bots.SetIdentity(ctx, kept.ID, identity.Profile{Name: &first})
+	require.NoError(t, err)
 	c, err = f.svc.Restore(ctx, c.ID)
 	require.NoError(t, err)
 	assert.Nil(t, c.DeletedAt)
 	assert.Equal(t, []string{kept.ID}, c.Wearers, "后来自己选了头像的不动")
 	assert.NotNil(t, f.get(t, kept.ID).AvatarImage)
+	assert.Nil(t, f.get(t, reset.ID).AvatarImage)
 
 	// 到期后行和图片一起没了；没删的不受影响
 	gone, err := f.svc.Create(ctx, packOf(t, nil), files)
@@ -235,6 +253,8 @@ func TestRejects(t *testing.T) {
 		"坐标离谱":     {edit: part(func(p map[string]any) { p["tip"] = []float64{1e9, 0} }), want: "out of range"},
 		"缺部件":      {edit: func(m map[string]any) { delete(m["parts"].(map[string]any), "body") }, want: `"body" is missing`},
 		"少一个位置":    {edit: func(m map[string]any) { m["order"] = []string{"body"} }, want: "is missing"},
+		"没写眼睛在哪":   {edit: func(m map[string]any) { m["rig"].(map[string]any)["eyes"] = [][]int{{150, 110}} }, want: "rig.eyes is missing"},
+		"没排身体":     {edit: func(m map[string]any) { m["order"] = slots }, want: "body is missing"},
 		"旧格式":      {edit: func(m map[string]any) { m["v"] = 1 }, want: "format version"},
 		"没给的图":     {files: map[string][]byte{"head": good["head"]}, want: "not provided"},
 		"不是图片":     {files: map[string][]byte{"layer": []byte("<svg/>"), "head": good["head"]}, want: "not a png or webp"},

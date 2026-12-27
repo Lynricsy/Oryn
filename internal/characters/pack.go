@@ -183,6 +183,11 @@ func (p *Pack) check() error {
 		return invalid("avatar.head is required")
 	}
 	r := p.Rig
+	for name, at := range map[string]point{"neck": r.Neck, "face": r.Face, "mouth": r.Mouth, "eyes": r.Eyes[0], "eyes ": r.Eyes[1], "brows": r.Brows[0], "brows ": r.Brows[1]} {
+		if at == (point{}) {
+			return invalid("rig.%s is missing", strings.TrimSpace(name))
+		}
+	}
 	if err := within(maxCoord, r.Neck[:], r.Face[:], r.Eyes[0][:], r.Eyes[1][:], r.Brows[0][:], r.Brows[1][:], r.Mouth[:], r.Look.slice()); err != nil {
 		return invalid("rig: %v", err)
 	}
@@ -206,6 +211,9 @@ func (p *Pack) check() error {
 			return invalid("order: %q is unknown or repeated", id)
 		}
 		seen[id] = true
+	}
+	if !seen["body"] {
+		return invalid("order: body is missing")
 	}
 	for _, s := range slots {
 		if !seen[s] {
