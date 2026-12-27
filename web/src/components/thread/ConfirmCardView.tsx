@@ -46,9 +46,11 @@ export function ConfirmCardView({
 	const line = describeCard(card, t, formatDateTime, (k) => i18n.exists(k));
 	// 卡头写全了要对什么做什么，才不再写一遍；时刻、重复规则、付款内容这些卡头没有的照写
 	const extra = card.at !== undefined || card.repeat !== undefined;
+	const title = cardTitle(card, t, (k) => i18n.exists(k));
 	const titled =
-		card.object !== undefined &&
-		(cardTitle(card, t, (k) => i18n.exists(k))?.includes(card.object) ?? false);
+		title !== null &&
+		((card.object !== undefined && title.includes(card.object)) ||
+			(line !== null && title.toLowerCase().includes(line.toLowerCase())));
 	// 认得出的卡面不再显示帧的英文正文：详情只放参数 / 提示词全文
 	const details = card.params;
 	const diff = card.diff;
