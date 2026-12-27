@@ -1,14 +1,14 @@
 /**
  * 手机上的 Bot 旁支对话页头（非主线的助手对话，compact）：骨架是 `CompactHeader`（同线程页）——
- * 左侧栏圆钮；中间两行标题胶囊（标题卡图标 + 标题 / 所属 Bot + 它此刻的状态）；右边是 Bot 的头像圆钮，点了回到它的主线，
- * 主线里有等你的事时带点、右下角标示「返回」。其余操作都在点标题打开的标题菜单里：宫格（新对话、文件库、归档）、
+ * 左侧栏圆钮；中间两行标题胶囊（标题卡图标 + 标题 / 所属 Bot + 它此刻的状态）；右边是右侧栏开关（角上写等你的件数）与
+ * Bot 的头像圆钮（右下角标示「返回」，点了回到它的主线）。其余操作都在点标题打开的标题菜单里：宫格（新对话、文件库、归档）、
  * 状态块（回到主线、模型、思考档位）与「不进助手记忆」。
  *
  * iOS 26+ 的 App 里三件与标题菜单由原生 Liquid Glass 接管（lib/native-header.ts）：侧栏钮与标题胶囊由骨架登记；
- * 头像钮登记成只有一枚钮的工具胶囊，头像交给原生画（`NativeTool.avatar`，壳 bridge ≥ 21）。旧壳或头像还没准备好时
- * 头像钮仍是网页画的，侧栏钮与标题胶囊照样原生。
+ * 右边两枚钮登记成一枚工具胶囊，头像交给原生画（`NativeTool.avatar`，壳 bridge ≥ 21）。旧壳或头像还没准备好时
+ * 右边两枚仍是网页画的，侧栏钮与标题胶囊照样原生。
  */
-import { type ReactNode, useId, useRef } from "react";
+import { type ReactNode, useContext, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
 import { useAttention } from "../../api/attention-queries";
@@ -30,6 +30,7 @@ import type { ScreenHeaderLayout } from "../../pages/ThreadPage";
 import { useIndex } from "../../state/stores";
 import { uiStore } from "../../state/ui";
 import { useModelName, useThinkingOptions } from "../composer/ComposerMeta";
+import { RailToggle } from "../rail/RailToggle";
 import { CompactHeader, type Row } from "../thread/CompactHeader";
 import { runTrayCommand } from "../thread/ModeBar";
 import { StatusDot, TitleGlyph } from "../ui/data";
@@ -39,6 +40,7 @@ import { Icon } from "../ui/icons";
 import { ModelLogo } from "../ui/ModelLogo";
 import { describeError, type MenuItem } from "../ui/primitives";
 import { LevelGlyph } from "../ui/ThinkingDial";
+import { HeroSideContext } from "./BotHeroHeader";
 import { useBotName } from "./bot-name";
 import { useConversationActions } from "./conversation-actions";
 
@@ -65,8 +67,7 @@ export function BotBranchHeader({
 	const actions = useConversationActions({ threadId, botId, available });
 	const { model, short } = useModelName(threadId);
 	const thinking = useThinkingOptions(threadId);
-	const toolsRef = useRef<HTMLButtonElement>(null);
-	const waitingId = useId();
+	const toolsRef = useRef<HTMLDivElement>(null);
 	const native = useNativeHeaderActive();
 	const nativeOn = useNativeHeaderAvailable();
 	const nativeAvatar = useNativeAvatar(avatar, useNativeAvatarAvailable());
@@ -77,6 +78,7 @@ export function BotBranchHeader({
 	const card = parseTitleCard(thread?.title ?? "");
 	const titleMask = useNerdMask(card.icon, nativeOn);
 	const title = card.text || t("assistant.untitled");
+	const side = useContext(HeroSideContext);
 	const state = thread?.state;
 	const failed = state === "error";
 	const status =
@@ -158,13 +160,22 @@ export function BotBranchHeader({
 
 	const tools: NativeTool[] = nativeAvatar
 		? [
+				...(side
+					? [
+							{
+								id: "side",
+								symbol: "sidebar.right",
+								label: t("rail.open"),
+								...(waiting > 0 && { dot: "accent" as const }),
+							},
+						]
+					: []),
 				{
 					id: "main",
 					symbol: "bubble.left.and.bubble.right",
 					label: back,
 					avatar: nativeAvatar,
 					badge: "arrow.uturn.left",
-					...(waiting > 0 && { dot: "accent" as const }),
 				},
 			]
 		: [];
@@ -175,6 +186,7 @@ export function BotBranchHeader({
 			items: tools,
 			onTap: (id) => {
 				if (id === "main") goMain();
+				else if (id === "side") side?.toggle();
 			},
 		},
 		toolsOn,
@@ -243,38 +255,38 @@ export function BotBranchHeader({
 				],
 			})}
 			trailing={
-				<button
+				<div
 					ref={toolsRef}
-					type="button"
-					data-testid="branch-main"
 					data-native-slot={toolsOn ? "tools" : undefined}
-					aria-label={back}
-					aria-describedby={waiting > 0 ? waitingId : undefined}
-					aria-hidden={toolsNative || undefined}
-					tabIndex={toolsNative ? -1 : undefined}
-					className={toolsNative ? ROUND_GLASS_HIDDEN : ROUND_GLASS}
-					onClick={goMain}
+					className="flex shrink-0 items-center gap-1.5"
 				>
-					<AssistantAvatar size={AVATAR} shape="circle" botId={botId} />
-					<span
-						aria-hidden
-						className="absolute right-0 bottom-0 inline-grid h-[18px] w-[18px] place-items-center rounded-full bg-panel text-fg ring-1 ring-border"
-					>
-						<Icon name="reply" size={11} />
-					</span>
-					{waiting > 0 && (
-						<>
-							<span id={waitingId} className="sr-only">
-								{waitingText}
-							</span>
-							<span
-								aria-hidden
-								data-testid="branch-main-dot"
-								className="absolute top-0 right-0 h-2.5 w-2.5 rounded-full bg-accent ring-2 ring-panel"
-							/>
-						</>
+					{side && (
+						<RailToggle
+							open={side.open}
+							waiting={side.waiting}
+							onToggle={() => side.toggle()}
+							tabIndex={toolsNative ? -1 : undefined}
+							className={toolsNative ? ROUND_GLASS_HIDDEN : ROUND_GLASS}
+						/>
 					)}
-				</button>
+					<button
+						type="button"
+						data-testid="branch-main"
+						aria-label={back}
+						aria-hidden={toolsNative || undefined}
+						tabIndex={toolsNative ? -1 : undefined}
+						className={toolsNative ? ROUND_GLASS_HIDDEN : ROUND_GLASS}
+						onClick={goMain}
+					>
+						<AssistantAvatar size={AVATAR} shape="circle" botId={botId} />
+						<span
+							aria-hidden
+							className="absolute right-0 bottom-0 inline-grid h-[18px] w-[18px] place-items-center rounded-full bg-panel text-fg ring-1 ring-border"
+						>
+							<Icon name="reply" size={11} />
+						</span>
+					</button>
+				</div>
 			}
 		>
 			{actions.dialogs}

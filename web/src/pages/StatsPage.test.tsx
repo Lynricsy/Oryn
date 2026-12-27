@@ -241,7 +241,49 @@ describe("StatsPage 用量", () => {
 		).toHaveLength(1);
 	});
 
+	/** 合计写死成这两个花费：前后两段都有 token，刚过零点跑也有得比 */
+	const totals =
+		(cost: number, before: number) =>
+		(url: URL): Response | undefined => {
+			if (
+				!url.pathname.endsWith("/stats/usage") ||
+				url.searchParams.get("groupBy") !== "total"
+			)
+				return undefined;
+			const stat = (costUsd: number) => ({
+				key: "total",
+				requests: 3,
+				requestErrors: 0,
+				inputTokens: 900,
+				outputTokens: 100,
+				cacheReadTokens: 0,
+				cacheWriteTokens: 0,
+				costUsd,
+				unpricedTokens: 1000,
+				toolCalls: 0,
+				toolErrors: 0,
+				turns: 1,
+			});
+			const n = (k: string) => Number(url.searchParams.get(k));
+			return Response.json({
+				groupBy: "total",
+				from: n("from"),
+				to: n("to"),
+				tz: "UTC",
+				total: stat(cost),
+				groups: [stat(cost)],
+				series: [],
+				previous: {
+					from: n("compareFrom"),
+					to: n("compareTo"),
+					total: stat(before),
+					groups: [stat(before)],
+				},
+			});
+		};
+
 	it("今天只和昨天同一时刻比", async () => {
+		override = totals(1, 2);
 		mount("/stats/usage?range=today");
 		await screen.findByTestId("kpi-cost");
 		const q = queries("stats/usage").find(
@@ -361,43 +403,7 @@ describe("StatsPage 用量", () => {
 	});
 
 	it("今天只用没有标价的模型、昨天花过钱：不写成花费降了 100%", async () => {
-		override = (url) => {
-			if (
-				!url.pathname.endsWith("/stats/usage") ||
-				url.searchParams.get("groupBy") !== "total"
-			)
-				return undefined;
-			const stat = (costUsd: number) => ({
-				key: "total",
-				requests: 3,
-				requestErrors: 0,
-				inputTokens: 900,
-				outputTokens: 100,
-				cacheReadTokens: 0,
-				cacheWriteTokens: 0,
-				costUsd,
-				unpricedTokens: 1000,
-				toolCalls: 0,
-				toolErrors: 0,
-				turns: 1,
-			});
-			const n = (k: string) => Number(url.searchParams.get(k));
-			return Response.json({
-				groupBy: "total",
-				from: n("from"),
-				to: n("to"),
-				tz: "UTC",
-				total: stat(0),
-				groups: [stat(0)],
-				series: [],
-				previous: {
-					from: n("compareFrom"),
-					to: n("compareTo"),
-					total: stat(50),
-					groups: [stat(50)],
-				},
-			});
-		};
+		override = totals(0, 50);
 		mount("/stats/usage?range=today");
 		const kpi = await screen.findByTestId("kpi-cost");
 		expect(kpi).toHaveTextContent("没有标价");
