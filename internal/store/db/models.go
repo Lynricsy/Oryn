@@ -329,6 +329,7 @@ type Bot struct {
 	RecapNextAt        *int64  `json:"recapNextAt"`
 	Advisor            *int64  `json:"advisor"`
 	Model              *string `json:"model"`
+	AvatarCharacter    *string `json:"avatarCharacter"`
 }
 
 type BotImport struct {
@@ -2659,6 +2660,12 @@ type TurnQ struct {
 	ProjectID string `json:"projectId"`
 	SpaceID   string `json:"spaceId"`
 	Turns     int64  `json:"turns"`
+}
+
+type UsageBilling struct {
+	Ukey    string `json:"ukey"`
+	Ts      int64  `json:"ts"`
+	Billing string `json:"billing"`
 }
 
 type UsageQ struct {

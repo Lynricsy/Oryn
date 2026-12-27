@@ -380,6 +380,7 @@ test("附件名不被移除按钮挡住；折叠的粘贴与前面的字隔开",
 
 test("存了很多条长常用语：首页与线程的输入框不被撑出屏幕，小条里都能找到", async ({
 	page,
+	isMobile,
 }) => {
 	await open(page, "/");
 	const prompt = page.getByRole("textbox", { name: "提示词" });
@@ -399,6 +400,8 @@ test("存了很多条长常用语：首页与线程的输入框不被撑出屏�
 	const width = page.viewportSize()?.width ?? 0;
 	for (const path of ["/", `/t/${T1}`]) {
 		await goTo(page, path);
+		// 手机上线程的输入框平时一行，点进去才有常用语
+		if (isMobile && path !== "/") await box(page).tap();
 		await expect(last).toHaveCount(1);
 		await expect(send(page)).toBeInViewport({ ratio: 1 });
 		const strip = await chips.boundingBox();
@@ -409,4 +412,35 @@ test("存了很多条长常用语：首页与线程的输入框不被撑出屏�
 			await expect(last).toBeInViewport({ timeout: 1000 });
 		}).toPass();
 	}
+});
+
+test("手机：输入框平时一行，点一下就能打字，点到别处收回；对话一直停在底部", async ({
+	page,
+	isMobile,
+}) => {
+	test.skip(!isMobile, "只有手机宽度收成一行");
+	await open(page, `/t/${T1}`);
+	const tray = page.getByTestId("dock-tray");
+	const height = async () => (await tray.boundingBox())?.height ?? 0;
+	const fromEnd = () =>
+		page
+			.getByTestId("transcript")
+			.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight);
+	await box(page).waitFor();
+	await expect.poll(fromEnd).toBeLessThan(2);
+	const oneLine = await page.getByTestId("composer-row").boundingBox();
+	expect(oneLine?.height).toBeLessThan(60);
+	const folded = await height();
+
+	await box(page).tap();
+	await expect(box(page)).toBeFocused();
+	await expect.poll(height).toBeGreaterThan(folded + 60);
+	await page.keyboard.type("写到一半");
+	expect(await fromEnd()).toBeLessThan(2);
+
+	await page.touchscreen.tap(195, 200);
+	await box(page).blur();
+	await expect.poll(height).toBe(folded);
+	await expect(box(page)).toHaveValue("写到一半");
+	await expect.poll(fromEnd).toBeLessThan(2);
 });

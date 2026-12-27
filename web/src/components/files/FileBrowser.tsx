@@ -33,7 +33,6 @@ import {
 	parentPath,
 } from "../../lib/file-source";
 import { focusKeys } from "../../lib/roving";
-import { openShareSheet } from "../../lib/share-sheet";
 import { revealSelectedTab } from "../../lib/tab-strip";
 import { useBreakpoint } from "../../lib/viewport";
 import { showToast } from "../../state/toasts";
@@ -54,6 +53,7 @@ import { LoadError, Skeleton } from "../ui/QueryState";
 import { dropDrafts, moveDrafts, useDraftPaths } from "./drafts";
 import { type DirState, type FileAction, FileTree } from "./FileTree";
 import { FileViewer } from "./FileViewer";
+import { copyFilePath, shareFile } from "./file-actions";
 import { useGitMarks } from "./git-marks";
 import {
 	isOrbdOutdated,
@@ -480,27 +480,11 @@ export function FileBrowser({
 			case "download":
 				if (entry) download(entry.path);
 				return;
-			case "share": {
-				const url = entry && source.downloadUrl(entry.path);
-				if (!entry || !url) return;
-				void run(async () => {
-					const res = await fetch(url, { credentials: "same-origin" });
-					if (!res.ok) throw new Error(`HTTP ${res.status}`);
-					await openShareSheet({
-						files: [{ name: entry.name, blob: await res.blob() }],
-					});
-				});
+			case "share":
+				if (entry) void run(() => shareFile(source, entry));
 				return;
-			}
 			case "copyPath":
-				if (entry)
-					void copyToClipboard(entry.path).then((ok) =>
-						showToast(
-							ok
-								? { text: t("common.copied") }
-								: { text: t("contextMenu.copyFailed"), tone: "err" },
-						),
-					);
+				if (entry) void copyFilePath(entry.path, t);
 				return;
 			case "publish":
 				if (!entry || !publisher) return;

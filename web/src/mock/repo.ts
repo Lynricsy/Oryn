@@ -738,9 +738,8 @@ export class MockRepo {
 					},
 				],
 			});
-		const routes = /^(refs|commits|tree|blob|commits\/([^/]+)(\/diff)?)$/.exec(
-			rest,
-		);
+		const routes =
+			/^(refs|commits|paths|tree|blob|commits\/([^/]+)(\/diff)?)$/.exec(rest);
 		if (!routes && !search) return null;
 		const s = this.status(prj);
 		if (s.kind === "none") return error(409, "no_repo", "项目没有仓库地址");
@@ -774,6 +773,15 @@ export class MockRepo {
 		}
 		const refName = ref || s.baseBranch || "";
 		if (rest === "commits") return this.commits(prj.id, refName, tip, path, q);
+		if (rest === "paths") {
+			const body: Schemas["ProjectRepoPaths"] = {
+				ref: refName,
+				commit: tip,
+				paths: [...snapshot(tip).keys()].sort(),
+				truncated: false,
+			};
+			return json(body);
+		}
 		if (rest === "tree")
 			return this.tree(refName, tip, path, q.get("lastCommits") !== "false");
 		const download = q.get("download");
