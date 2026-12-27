@@ -246,16 +246,22 @@ func labelsFor(locale string) uiprompt.Labels {
 }
 
 // telegramNeedsThread 返回不能在 Telegram 里作答时要回的那句文案的键：要在桌面上操作，或分不清是哪一件；能作答时为空。
-func (s *Service) telegramNeedsThread(ctx context.Context, n db.Notification) string {
+func (s *Service) telegramNeedsThread(ctx context.Context, n db.Notification, locale string) string {
 	req := json.RawMessage(*n.Request)
 	if telegramDesktopAsk(req) {
 		return "needDesktop"
 	}
 	c, ok := uiprompt.SingleChoice(req, uiprompt.Labels{})
-	if !ok {
+	if !ok || !c.Approval() {
 		return ""
 	}
-	if same, err := s.unclear(ctx, n, c, maxTelegramText*3/4); err != nil {
+	m := s.message(ctx, n, db.NotificationDelivery{})
+	m.Locale = locale
+	if same, err := s.unclear(ctx, n, c, func(req json.RawMessage, _ uiprompt.Choice) string {
+		m.Request = req
+		txt, _ := telegramText(m)
+		return txt
+	}); err != nil {
 		slog.Warn("notify: 读取同时等待的请求失败", "notification", n.ID, "err", err)
 		return "needPick"
 	} else if same {
@@ -685,7 +691,7 @@ func (s *Service) handleUpdate(ctx context.Context, id string, cfg tgConfig, loc
 			return
 		}
 		req := json.RawMessage(*n.Request)
-		if key := s.telegramNeedsThread(ctx, n); key != "" {
+		if key := s.telegramNeedsThread(ctx, n, locale); key != "" {
 			s.tgThreadHint(ctx, cfg, m.Chat.ID, locale, key, n)
 			return
 		}
@@ -820,7 +826,7 @@ func (s *Service) handleCallback(ctx context.Context, id string, cfg tgConfig, l
 		return
 	}
 	req := json.RawMessage(*n.Request)
-	if key := s.telegramNeedsThread(ctx, n); key != "" {
+	if key := s.telegramNeedsThread(ctx, n, locale); key != "" {
 		answer(key)
 		s.tgThreadHint(ctx, cfg, cb.Message.Chat.ID, locale, key, n)
 		if key == "needDesktop" && d.ExternalRef != nil && *d.ExternalRef == fmt.Sprintf("%d:%d", cb.Message.Chat.ID, cb.Message.MessageID) {

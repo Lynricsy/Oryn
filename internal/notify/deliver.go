@@ -17,6 +17,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/uiprompt"
 )
 
 // Message 是交给发送方的一条消息。
@@ -325,8 +326,9 @@ func (s *Service) deliverOne(ctx context.Context, now int64, d db.NotificationDe
 		}
 		m.Locale = s.st.OwnerText(ctx, "zh-CN", "en")
 		if c, ok := quickChoice(m.Request); ok && c.Approval() && n.ThreadID != nil {
-			// 正文前后还有标记，比上限略少
-			same, err := s.unclear(ctx, n, c, maxPushBody-40)
+			same, err := s.unclear(ctx, n, c, func(_ json.RawMessage, c uiprompt.Choice) string {
+				return approvalText(m.Locale, c, maxPushBody)
+			})
 			m.Unclear = same || err != nil
 		}
 		mk := s.pushSenders[sub.Kind]
