@@ -218,6 +218,7 @@ import {
 } from "../state/composer-drafts";
 import {
 	createFromHomeDraft,
+	endHomeHandOver,
 	type HomeSend,
 	holdHomeSend,
 	releaseHomeSend,
@@ -937,7 +938,7 @@ export function HomePage(): ReactNode {
 	/** 已经建好、正在跳过去：离开首页那一刻才带走接着写的，跳转途中打的字也不落下。 */
 	const handOver = useRef<(() => void) | null>(null);
 	const here = useRef(false);
-	const { pathname } = useLocation();
+	const { key: place } = useLocation();
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 换了页面就算离开
 	useLayoutEffect(() => {
 		here.current = true;
@@ -945,7 +946,7 @@ export function HomePage(): ReactNode {
 			here.current = false;
 			handOver.current?.();
 		};
-	}, [pathname]);
+	}, [place]);
 	const exclusive = async (run: () => Promise<boolean>) => {
 		if (sending.current || handOver.current) return;
 		sending.current = true;
@@ -1199,11 +1200,16 @@ export function HomePage(): ReactNode {
 			create,
 			syncedAttachments(left),
 		);
-		handOver.current = () => {
+		const finish = () => {
 			handOver.current = null;
+			window.removeEventListener("popstate", finish);
 			carryOver(made.id, left);
+			endHomeHandOver();
 		};
-		if (!here.current) handOver.current();
+		handOver.current = finish;
+		// 新页面还没出来就按了返回：首页一直没卸载，也算交接完
+		window.addEventListener("popstate", finish);
+		if (!here.current) finish();
 		if (left.length > 0)
 			showToast({
 				text: t("attachments.notSentHome", {

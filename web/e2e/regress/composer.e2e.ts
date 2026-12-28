@@ -247,6 +247,7 @@ test("附件没传完就刷新：说明要重新添加，不会当作发出去�
 
 test("首页草稿正在保存时点发送、接着写：照样新建，后写的带进新线程", async ({
 	page,
+	isMobile,
 }) => {
 	await open(page, "/");
 	const prompt = page.getByRole("textbox", { name: "提示词" });
@@ -260,11 +261,10 @@ test("首页草稿正在保存时点发送、接着写：照样新建，后写�
 	await prompt.press("End");
 	await prompt.pressSequentially("，再改首页");
 	await probe(page, "release");
-	// 跳转途中手不停：落进新线程，顺序不乱
-	await page.keyboard.type("和设置页，最后把用例补上再跑一遍", { delay: 60 });
-	await expect(box(page)).toHaveValue(
-		"，再改首页和设置页，最后把用例补上再跑一遍",
-	);
+	// 电脑上跳转途中手不停：落进新线程，顺序不乱。触屏发出后收起键盘
+	const more = isMobile ? "" : "和设置页，最后把用例补上再跑一遍";
+	await page.keyboard.type(more, { delay: 60 });
+	await expect(box(page)).toHaveValue(`，再改首页${more}`);
 	await expect(
 		page.getByTestId("transcript").getByText("修登录", { exact: true }),
 	).toBeVisible();

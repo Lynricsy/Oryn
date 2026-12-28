@@ -1239,6 +1239,68 @@ describe("首页创建请求在途时不重复发起（WP1-01）", () => {
 			expect(getComposerDraft("T-new").text).toBe("，再改首页");
 		});
 
+		describe("新建成了、还没跳过去", () => {
+			let jump: () => void;
+			beforeEach(() => {
+				Object.assign(document, {
+					startViewTransition: (go: () => void) => {
+						let end = () => {};
+						jump = () => {
+							go();
+							end();
+						};
+						return {
+							finished: new Promise<void>((r) => {
+								end = r;
+							}),
+						};
+					},
+				});
+			});
+			afterEach(() => {
+				Reflect.deleteProperty(document, "startViewTransition");
+			});
+			const arrive = async () => {
+				const release = await sendWhileSaving();
+				type("修登录，再改首页");
+				release();
+				await waitFor(() => expect(prompt()).toHaveValue("，再改首页"));
+			};
+
+			it("接着打的字、别的设备这时写的首页草稿：各归各的", async () => {
+				await arrive();
+				type("");
+				if (remoteDraft)
+					remoteDraft = { ...remoteDraft, rev: 9, text: "手机新写的" };
+				act(() =>
+					onComposerDraftEvent({
+						type: "composer.draft",
+						threadId: "home",
+						cause: "saved",
+						rev: 9,
+						device: "b",
+					}),
+				);
+				await settle();
+				type("，再改设置");
+				act(() => jump());
+				await waitFor(() => expect(prompt()).toHaveValue("手机新写的"));
+				expect(getComposerDraft("T-new").text).toBe("，再改设置");
+			});
+
+			it("没跳成就按了返回：首页还能再发", async () => {
+				await arrive();
+				act(() => void window.dispatchEvent(new PopStateEvent("popstate")));
+				expect(prompt()).toHaveValue("");
+				expect(getComposerDraft("T-new").text).toBe("，再改首页");
+				jump();
+				type("另一件事");
+				fireEvent.keyDown(prompt(), { key: "Enter" });
+				await waitFor(() => expect(threads()).toHaveLength(2));
+				expect(threads()[1]?.body).toMatchObject({ prompt: "另一件事" });
+			});
+		});
+
 		it("保存失败：照常发出", async () => {
 			const release = await sendWhileSaving();
 			saveDown = true;

@@ -238,7 +238,11 @@ function applyRemote(threadId: string, r: Rec, d: ServerComposerDraft) {
 /** 按服务端最近一份草稿对齐本机（见文件头）；本机有未保存的改动时安排保存。 */
 function reconcile(threadId: string) {
 	const r = recs.get(threadId);
-	if (!r || r.disabled || (threadId === HOME_COMPOSER && r.sending.length > 0))
+	if (
+		!r ||
+		r.disabled ||
+		(threadId === HOME_COMPOSER && (r.sending.length > 0 || handingOver))
+	)
 		return;
 	const d = r.remote;
 	const local = localKey(threadId);
@@ -730,6 +734,15 @@ export function referencedElsewhere(threadId: string, key: string): boolean {
 	);
 }
 
+/** 新建成了、首页还没离开：输入框里剩下的都要带进新线程，这期间不换成别的设备的版本。 */
+let handingOver = false;
+
+/** 剩下的已经带走，首页恢复对账。 */
+export function endHomeHandOver(): void {
+	handingOver = false;
+	reconcile(HOME_COMPOSER);
+}
+
 /** 点发送那一刻的首页草稿：之后接着打的字不算在内。 */
 export interface HomeSend {
 	content: { text: string; state: string };
@@ -761,7 +774,7 @@ export function releaseHomeSend({ marker }: HomeSend): void {
 
 /**
  * 首页创建由 HTTP 应答确认，发出的是 `send` 那一刻的内容。先等在途的保存落地，期间别的设备改了草稿就不发。
- * 创建期间只记录推送，提交成功才去掉发出的那份，留下没有随它发出的附件 `kept` 与等待期间接着写的
+ * 建成后首页不对账，直到 `endHomeHandOver`。创建期间只记录推送，提交成功才去掉发出的那份，留下没有随它发出的附件 `kept` 与等待期间接着写的
  * （同线程输入框，见 `composer-drafts.ts` 的 `withoutSent`）；失败时沿用原基准，等待期间有新输入则保留并继续同步。
  */
 export async function createFromHomeDraft<T>(
@@ -808,6 +821,7 @@ export async function createFromHomeDraft<T>(
 	try {
 		const result = await create(claim);
 		sent = true;
+		handingOver = true;
 		return result;
 	} catch (error) {
 		sent = error instanceof ApiError && error.code === "draft_already_sent";
@@ -914,6 +928,7 @@ export function dismissComposerConflict(
 
 /** 仅测试用：清空同步状态，相当于重新打开页面（本机的底稿还在）。 */
 export function resetComposerSync(): void {
+	handingOver = false;
 	for (const r of recs.values()) {
 		clearTimeout(r.timer ?? undefined);
 		clearTimeout(r.reloadTimer ?? undefined);
