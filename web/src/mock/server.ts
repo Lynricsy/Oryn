@@ -7485,6 +7485,7 @@ export class MockServer {
 		const d = this.delay;
 		const t = this.threads.get(threadId);
 		if (!t) return;
+		if (parseTurnShip(text)) this.reviews.delivering.add(threadId);
 		this.upsertThread({ ...t, state: "working", lastMessageAt: Date.now() });
 		this.setTurn(threadId, text);
 		this.frame(threadId, { type: "agent_start" });

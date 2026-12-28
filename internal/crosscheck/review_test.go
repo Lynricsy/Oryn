@@ -326,6 +326,27 @@ func TestReviewRestartsWhenOwnerSpeaks(t *testing.T) {
 	assert.Equal(t, 0, e.review(ReviewPassed, "").Review.Backs)
 }
 
+// 交付只提交已有的改动：交付完不再查一遍，主人跳过的也不重新开始；之后有了新的要求照样查。
+func TestReviewDeliveryIsNotNewWork(t *testing.T) {
+	const ship = "Deliver the file changes from turn m2 (2 files).\n\nCommit only the files listed below."
+	e := newEnv(t)
+	e.turnOn()
+	e.turn("加个导出", "stop")
+	e.verdict(1, passBody)
+	e.review(ReviewPassed, "")
+	e.turn(ship, "stop")
+	e.turn("表头也要翻译", "stop")
+	e.review(ReviewChecking, "")
+	require.NoError(t, e.act(apigen.ReviewSkip, ""))
+	e.review(ReviewSkipped, "")
+	e.turn(ship, "stop")
+	require.NoError(t, e.s.step(e.ctx, e.thread))
+	e.review(ReviewSkipped, "")
+	rows, err := e.st.Q.ListThreadChecks(e.ctx, e.thread)
+	require.NoError(t, err)
+	assert.Len(t, rows, 2, "两次交付都没有多查")
+}
+
 func TestReviewStopSkipAndRewind(t *testing.T) {
 	t.Run("停下正在查的", func(t *testing.T) {
 		e := newEnv(t)
