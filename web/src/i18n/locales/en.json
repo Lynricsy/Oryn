@@ -11508,7 +11508,7 @@
 			"archived": "Archived",
 			"shipRate": "Ship rate",
 			"commits": "Commits",
-			"costPerShipped": "Cost per shipped"
+			"costPerShipped": "Cost each"
 		},
 		"table": {
 			"name": "Name",
@@ -11610,7 +11610,7 @@
 			"cost": "Est. cost",
 			"tokens": "Tokens",
 			"requests": "Requests",
-			"cache": "Cache hit rate",
+			"cache": "Cache hits",
 			"perRequest": "{{v}} per request",
 			"tokensPer": "{{v}} tokens each",
 			"unpriced": "{{v}} tokens unpriced",
@@ -11619,7 +11619,7 @@
 				"unknown": "Unknown"
 			},
 			"unpricedTimes": "{{n}} requests, cost unknown",
-			"saved": "Saved about {{v}}",
+			"saved": "Saved ~{{v}}",
 			"read": "Read",
 			"write": "Write",
 			"input": "In",
@@ -11768,7 +11768,7 @@
 			"signIn": "Sign in"
 		},
 		"out": {
-			"perShipped": "Cost per shipped",
+			"perShipped": "Cost each",
 			"perShippedHint": "Estimated cost of each shipped thread from start to finish, subagents included.",
 			"costTitle": "How cost is counted",
 			"created": "{{n}} created",
