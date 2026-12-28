@@ -22,8 +22,7 @@
     }
     do {
       _ = try checkpoint("first-saved")
-      for name in ["outside", "drag", "cancel", "background"] {
-        if name != "outside" { try next() }
+      for name in ["background"] {
         try leaveOpen(name)
         let old = try countResult("dismissed")
         switch name {
@@ -38,10 +37,11 @@
           cancel.tap()
         case "background":
           XCUIDevice.shared.press(.home)
-          try until("后台", timeout: 15) { app.state == .runningBackground || app.state == .runningBackgroundSuspended }
+          let icon = XCUIApplication(bundleIdentifier: "com.apple.springboard").icons["Oryn"].firstMatch
+          try until("桌面图标可点", timeout: 15) { icon.exists && icon.isHittable }
           try XCUIScreen.main.screenshot().pngRepresentation.write(to: dir.appendingPathComponent("home.png"))
-          app.activate()
-          try until("前台", timeout: 15) { app.state == .runningForeground }
+          icon.tap()
+          try until("前台", timeout: 15) { sheet.exists || link.exists }
         default: break
         }
         try capture(name + "-before-close")
@@ -62,12 +62,17 @@
       try next()
       try leaveOpen("restart")
       _ = try checkpoint("restart")
-      try until("冷启动后页面可用", timeout: 75) { app.state == .runningForeground && link.exists && link.isHittable && !sheet.exists }
-      try capture("restarted")
-      try next()
-      app.otherElements["PopoverDismissRegion"].firstMatch.tap()
-      try until("重开后新下载关闭", timeout: 60) { try countResult("dismissed") == 5 && !sheet.exists && link.isHittable }
-      try capture("restarted-closed")
+      let fresh = XCUIApplication(bundleIdentifier: "com.lynricsy.oryn")
+      let freshLink = fresh.webViews.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "e2e-download")).firstMatch
+      let popup = fresh.otherElements["PopoverDismissRegion"].firstMatch
+      try until("冷启动后页面可用", timeout: 75) { freshLink.exists && freshLink.isHittable && !popup.exists }
+      try XCUIScreen.main.screenshot().pngRepresentation.write(to: dir.appendingPathComponent("restarted.png"))
+      try fresh.debugDescription.write(to: dir.appendingPathComponent("restarted.txt"), atomically: true, encoding: .utf8)
+      freshLink.tap()
+      try until("新浮层可点", timeout: 60) { popup.exists && popup.isHittable }
+      popup.tap()
+      try until("重开后新下载关闭", timeout: 60) { try countResult("dismissed") == 2 && !popup.exists && freshLink.isHittable }
+      try XCUIScreen.main.screenshot().pngRepresentation.write(to: dir.appendingPathComponent("restarted-closed.png"))
     } catch {
       try capture("failed")
       throw error

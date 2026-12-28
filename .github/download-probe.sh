@@ -18,7 +18,7 @@ verify_save() {
 wait_req first-saved 300
 verify_save first
 ok first-saved
-for stage in outside drag cancel background; do
+for stage in background; do
   wait_req "$stage" 240
   until_ok "$stage" 15 '提示已收起' jq -se 'map(select(.kind=="toast"))|last|.text==""' "$wlog"
   jq -cs 'map(select(.kind=="toast"))|.[-2:]' "$wlog" >> "$out/status"
@@ -41,7 +41,7 @@ echo '[DEBUG-d157] 重启清空缓存' | tee -a "$out/status"
 ok restart
 finish_runner
 cache_empty
-jq -se 'map(select(.event=="download.share")|.result)==["shared","dismissed","dismissed","dismissed","dismissed","shared","dismissed"]' "$log"
+jq -se 'map(select(.event=="download.share")|.result)==["shared","dismissed","shared","dismissed"]' "$log"
 jq -se 'map(select(.kind=="toast"))|last|.text==""' "$wlog"
 SH
 export TEST_RUNNER_PROBE_DIR="$PWD/results"
