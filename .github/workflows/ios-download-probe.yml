@@ -32,7 +32,7 @@ jobs:
           run-id: 52182271759
           name: ios-sim-build
           path: ios-build
-      - name: 单跑下载用例，两组反证与两组慢速调度
+      - name: 第二张面板查询前分别阻塞 35 和 75 秒，随后限制宿主调度
         timeout-minutes: 55
         run: |
           tar -xzf ios-build/ios-sim-build.tgz -C ios-build
