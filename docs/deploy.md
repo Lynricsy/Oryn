@@ -365,7 +365,7 @@ provider 在自己的状态目录（以 root 运行时是 `/var/lib/oryn-provide
    sudo systemctl stop orynd
    sudo cp -a --parents <data_dir> /var/backups/oryn/<旧版本>/
    ```
-   `data_dir` 里的 `oryn.db`（连同 `-wal`、`-shm`）、`master.key`、`repos/`、`workspace-archives/`、`kept/`（0.5.0 起）缺一不可。备份含有密钥和对话，妥善保管。
+   `data_dir` 里的 `oryn.db`（连同 `-wal`、`-shm`）、`master.key`、`repos/`、`workspace-archives/`、`kept/` 与 `characters/`（0.5.0 起）缺一不可。备份含有密钥和对话，妥善保管。
 4. **换上新的控制面并启动**。数据库在启动时自动升级，数据多的要等一会儿，中途不要强行结束。确认 `healthz` 是新版本号。
 
 **退回旧版**（升级说明没有禁止时）：数据库升级之后，旧程序不能再用它。0.5.0 起，程序发现数据库比自己新会拒绝启动并说明原因；更早的版本不检查，会照常打开，可能写坏数据。所以程序和数据要一起换回去：
