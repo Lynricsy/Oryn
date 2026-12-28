@@ -352,6 +352,7 @@ export function Dialog({
 	actions,
 	divided,
 	bodyTestId,
+	float,
 	unsaved,
 }: {
 	open: boolean;
@@ -372,6 +373,8 @@ export function Dialog({
 	divided?: boolean;
 	/** 正文滚动体的 `data-testid`（截图的溢出断言量的是真正的滚动体） */
 	bodyTestId?: string;
+	/** 离屏幕边 8 浮着的底座（`ActionPanel` 的 `ActionSheet`）：正文自己滚、自己留边 */
+	float?: boolean;
 	/**
 	 * 里面有没有还没保存的内容；为 false 时换页不用先确认（`lib/leave-page.ts`）。不给就当作可能有，
 	 * 并由对话框自己按输入框判断：写了长内容时，Esc、点遮罩与右上角关闭先确认（{@link holdsLongEdit}）。给了的由调用方确认。
@@ -473,10 +476,18 @@ export function Dialog({
 				data-leave-free={unsaved === false ? "" : undefined}
 				tabIndex={-1}
 				aria-label={typeof title === "string" ? title : undefined}
-				className={`pop-in dc-bl dc-br relative flex max-h-[85dvh] w-full flex-col rounded-t-xl bg-panel shadow-xl outline-none ring-1 ring-[var(--glass-line)] [--dc-gap:0px] [--dc-r:0px] sm:rounded-xl sm:[--dc-gap:100vmax] sm:[--dc-r:var(--r-xl)] ${size === "xl" ? "sm:max-w-5xl" : wide ? "sm:max-w-3xl" : "sm:max-w-lg"} pb-safe`}
+				className={
+					float
+						? "float-sheet relative flex flex-col shadow-xl outline-none ring-1 ring-[var(--glass-line)]"
+						: `pop-in dc-bl dc-br relative flex max-h-[85dvh] w-full flex-col rounded-t-xl bg-panel shadow-xl outline-none ring-1 ring-[var(--glass-line)] [--dc-gap:0px] [--dc-r:0px] sm:rounded-xl sm:[--dc-gap:100vmax] sm:[--dc-r:var(--r-xl)] ${size === "xl" ? "sm:max-w-5xl" : wide ? "sm:max-w-3xl" : "sm:max-w-lg"} pb-safe`
+				}
 			>
 				<div
-					className={`flex items-start gap-3 pt-5 pr-4 pl-5 ${divided ? "border-border/70 border-b pb-4" : "pb-2"}`}
+					className={
+						float
+							? "fs-bar"
+							: `flex items-start gap-3 pt-5 pr-4 pl-5 ${divided ? "border-border/70 border-b pb-4" : "pb-2"}`
+					}
 				>
 					{header ? (
 						<div className="min-w-0 flex-1">{header}</div>
@@ -488,7 +499,19 @@ export function Dialog({
 						</h2>
 					)}
 					{actions}
-					{onClose && (
+					{onClose && float && (
+						<button
+							type="button"
+							aria-label={t("common.close")}
+							className="fs-round"
+							onClick={requestClose}
+						>
+							<i>
+								<Icon name="close" size={14} />
+							</i>
+						</button>
+					)}
+					{onClose && !float && (
 						<IconButton
 							icon="close"
 							box="sm"
@@ -501,7 +524,11 @@ export function Dialog({
 				<div
 					ref={bodyRef}
 					data-testid={bodyTestId}
-					className={`min-h-0 flex-1 overflow-y-auto px-5 ${divided ? "py-4" : `pt-1 ${footer ? "pb-2" : "pb-5"}`}`}
+					className={
+						float
+							? "flex min-h-0 flex-1 flex-col"
+							: `min-h-0 flex-1 overflow-y-auto px-5 ${divided ? "py-4" : `pt-1 ${footer ? "pb-2" : "pb-5"}`}`
+					}
 				>
 					{children}
 				</div>
@@ -624,12 +651,14 @@ const MENU_ITEMS = '[role^="menuitem"]';
  * 下拉菜单（支持一级子菜单）；`side="top"` 时向上展开（贴近输入坞的消息菜单）。
  * `header`：顶层菜单项之上的一块内容（如 Profile 菜单的头部卡片），只在顶层显示；其中的按钮或链接被点击后菜单关闭、
  * 焦点回到触发钮（同选中菜单项）。`footer`：菜单项之下的一段说明（不可点，只在顶层显示）。
+ * `panel`：菜单里不是一列项目，而是自己排版的一组操作（{@link ActionPanel}），取代 `items`。
  * `className` 加在根元素上（默认是块级的 relative 容器）。
  * 键盘：↑ ↓ Home End 在菜单项间移动，→ 进子菜单，← 返回；用键盘打开时焦点直接落到第一项，用鼠标打开时按 ↓ 进入。
  */
 export function Menu({
 	trigger,
-	items,
+	items = [],
+	panel,
 	align = "right",
 	side = "bottom",
 	header,
@@ -642,7 +671,9 @@ export function Menu({
 		"aria-expanded": boolean;
 		"aria-haspopup": "menu";
 	}) => ReactNode;
-	items: MenuItem[];
+	items?: MenuItem[];
+	/** `close`：关掉菜单并把焦点还给触发钮 */
+	panel?: (close: () => void) => ReactNode;
 	align?: "left" | "right";
 	side?: "top" | "bottom";
 	header?: ReactNode;
@@ -722,7 +753,8 @@ export function Menu({
 			setSub(key ?? null);
 		else if (e.key === "ArrowLeft" && sub) setSub(null);
 		else {
-			moveFocus(e, e.currentTarget, MENU_ITEMS, true);
+			// 有一排格子时左右键也要能走
+			moveFocus(e, e.currentTarget, MENU_ITEMS, !panel);
 			return;
 		}
 		e.preventDefault();
@@ -746,11 +778,19 @@ export function Menu({
 					role="menu"
 					side={side}
 					align={align === "right" ? "end" : "start"}
-					className={menuWidth(list, "min-w-52")}
-					bodyClassName="p-1"
+					className={
+						panel
+							? "w-66 max-w-[calc(100vw-16px)]"
+							: menuWidth(list, "min-w-52")
+					}
+					bodyClassName={panel ? "p-1.5" : "p-1"}
 					// 有多高的地方就放多高：项目多的菜单不必在一小格里滚动
 					maxHeight={640}
 				>
+					{panel?.(() => {
+						setOpen(false);
+						focusMenuTrigger(ref.current);
+					})}
 					{header && !sub && (
 						// 冒泡阶段收尾：头部按钮自己的 onClick（如打开对话框）先执行，再关菜单、把焦点还给触发钮
 						// biome-ignore lint/a11y/useKeyWithClickEvents: 只是接住内部按钮或链接冒上来的 click（键盘激活同样派发 click）

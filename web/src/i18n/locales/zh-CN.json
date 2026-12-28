@@ -8963,14 +8963,15 @@
 		"browserStarting": "浏览器正在启动…",
 		"startBrowser": "启动浏览器",
 		"stopBrowser": "关闭浏览器",
+		"stopLose": "打开的网页不会恢复",
+		"stopAction": "关闭",
 		"reconnect": "重新连接",
 		"more": "更多",
 		"apps": "应用",
 		"fullscreen": "全屏",
 		"exitFullscreen": "退出全屏（Esc）",
-		"toWatch": "切换为仅观看（不发送键鼠）",
-		"toControl": "切换为可控制",
 		"watching": "仅观看",
+		"watchLocked": "先点「{{action}}」才能改",
 		"dock": {
 			"label": "桌面任务栏",
 			"runningName": "{{name}}（运行中）",
@@ -9008,6 +9009,12 @@
 				"code": "等你输验证码",
 				"check": "等你验证",
 				"other": "等你操作"
+			},
+			"waitingBy": {
+				"sign_in": "{{name}} 在等你登录",
+				"code": "{{name}} 在等你输验证码",
+				"check": "{{name}} 在等你验证",
+				"other": "{{name}} 在等你操作"
 			},
 			"mine": {
 				"sign_in": "我来登录",

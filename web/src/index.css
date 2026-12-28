@@ -3372,7 +3372,7 @@ main.pt-safe[data-safe-bleed] {
 	--switch-on-fg: var(--brand-fg);
 }
 @layer components {
-	/* 开关（ui/primitives 的 Toggle）：前面是 .peer 原生复选框。轨道 42×22，滑块 22×16，按住时滑块伸长 4px */
+	/* 开关（ui/primitives 的 Toggle）：前面是 .peer 原生复选框；画在自己就是开关的一行、一格里时用 data-on。轨道 42×22，滑块 22×16，按住时滑块伸长 4px */
 	.switch {
 		position: relative;
 		flex-shrink: 0;
@@ -3404,11 +3404,11 @@ main.pt-safe[data-safe-bleed] {
 			width 0.15s,
 			background-color 0.15s;
 	}
-	.peer:checked ~ .switch {
+	:is(.peer:checked ~ .switch, .switch[data-on]) {
 		background: var(--switch-on, var(--ink));
 		box-shadow: none;
 	}
-	.peer:checked ~ .switch::after {
+	:is(.peer:checked ~ .switch, .switch[data-on])::after {
 		translate: 14px 0;
 		background: var(--switch-on-fg, var(--ink-fg));
 		box-shadow: none;

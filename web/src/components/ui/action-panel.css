@@ -1,0 +1,514 @@
+/* ---------- 手机上浮起来的弹窗（Dialog 的 float） ---------- */
+.float-sheet,
+.act {
+	--act-base: var(--panel);
+	--act-tile: color-mix(in oklab, var(--text) 6.5%, transparent);
+	--act-line: color-mix(in oklab, var(--text) 8.5%, transparent);
+	--act-press: color-mix(in oklab, var(--text) 7%, transparent);
+	--switch-on: var(--brand);
+	--switch-on-fg: var(--brand-fg);
+}
+[data-theme="dark"] :is(.float-sheet, .act) {
+	--act-base: oklch(0.262 0.014 230);
+	--act-tile: color-mix(in oklab, var(--text) 9%, transparent);
+	--act-press: color-mix(in oklab, var(--text) 10%, transparent);
+}
+.float-sheet {
+	/* 底部横条（安全区不超过 40）：弹窗照样离屏幕底 8，里面让开；安卓三个键更高，整个弹窗抬到按键栏上面 */
+	--lift: clamp(0px, (var(--safe-bottom) - 40px) * 999, var(--safe-bottom));
+	width: calc(100% - 16px);
+	margin-bottom: calc(max(var(--lift), var(--kb-inset, 0px)) + 8px);
+	max-height: min(
+		88%,
+		100% -
+		var(--safe-top) -
+		16px -
+		max(var(--lift), var(--kb-inset, 0px))
+	);
+	overflow: hidden;
+	color: var(--text);
+	background: color-mix(in oklab, var(--bg) 82%, var(--panel));
+	/* 屏幕圆角由 lib/device-corners.ts 换算；拿不到时和电脑弹窗一样 */
+	border-radius: var(--float-r, var(--r-xl));
+	corner-shape: var(--float-shape, superellipse(1.6));
+	transition:
+		transform 0.3s cubic-bezier(0.22, 0.9, 0.3, 1),
+		opacity 0.12s;
+	@starting-style {
+		transform: translateY(40px);
+		opacity: 0;
+	}
+}
+[data-theme="dark"] .float-sheet {
+	background: oklch(0.205 0.012 230);
+}
+@media (min-width: 640px) {
+	.float-sheet {
+		width: min(600px, 100% - 130px);
+		margin-bottom: 0;
+		max-height: calc(100% - 16px - var(--kb-inset, 0px));
+		border-radius: var(--r-xl);
+		corner-shape: superellipse(1.6);
+		@starting-style {
+			transform: translateY(12px) scale(0.98);
+			opacity: 0;
+		}
+	}
+}
+[data-ghost] {
+	pointer-events: none;
+}
+.fs-bar {
+	position: relative;
+	display: flex;
+	flex: none;
+	align-items: flex-start;
+	gap: 8px;
+	padding: 20px 14px 12px 18px;
+}
+@media (min-width: 640px) {
+	.fs-bar {
+		padding: 12px 12px 10px 18px;
+	}
+}
+.fs-head {
+	display: flex;
+	flex: 1;
+	min-width: 0;
+	min-height: 32px;
+	align-items: center;
+	gap: 10px;
+	touch-action: none;
+}
+.fs-grab {
+	position: absolute;
+	inset: 0 60px auto;
+	height: 20px;
+	display: grid;
+	place-items: center;
+}
+.fs-grab::after {
+	content: "";
+	width: 36px;
+	height: 5px;
+	border-radius: 9px;
+	background: color-mix(in oklab, var(--text) 20%, transparent);
+}
+@media (min-width: 640px) {
+	.fs-grab {
+		display: none;
+	}
+}
+.fs-round {
+	display: grid;
+	flex: none;
+	place-items: center;
+	width: 44px;
+	height: 44px;
+	margin: -6px;
+	border-radius: 999px;
+	corner-shape: round;
+	color: var(--text-muted);
+}
+.fs-round > i {
+	display: grid;
+	place-items: center;
+	width: 32px;
+	height: 32px;
+	border-radius: inherit;
+	corner-shape: round;
+	background: var(--act-tile);
+	transition:
+		background-color 0.15s,
+		transform 0.15s;
+}
+.fs-round:active > i {
+	transform: scale(0.92);
+	background: color-mix(in oklab, var(--text) 14%, transparent);
+}
+.float-sheet [data-card-scroll] {
+	padding: 1px 14px max(14px, min(var(--safe-bottom), 40px) - 8px);
+	scrollbar-width: none;
+}
+@media (min-width: 640px) {
+	.float-sheet [data-card-scroll] {
+		padding-bottom: 14px;
+	}
+}
+.fs-inner {
+	animation: fs-inner 0.22s cubic-bezier(0.22, 0.9, 0.3, 1);
+}
+@keyframes fs-inner {
+	from {
+		opacity: 0;
+		transform: translateX(18px);
+	}
+}
+
+/* ---------- 面板里的内容（手机弹窗与电脑菜单共用） ---------- */
+.act {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	container-type: inline-size;
+}
+.act-base {
+	flex: none;
+	min-width: 0;
+	overflow: hidden;
+	border-radius: 20px;
+	background: var(--act-base);
+	box-shadow:
+		0 0 0 0.5px color-mix(in oklab, var(--text) 5%, transparent),
+		0 1px 2px rgb(10 30 40 / 0.04);
+}
+.act-top,
+.act-groups {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+}
+.act-top:empty {
+	display: none;
+}
+.act-tiles {
+	display: grid;
+	gap: 10px;
+}
+.act-item {
+	position: relative;
+	display: flex;
+	width: 100%;
+	min-width: 0;
+	align-items: center;
+	color: var(--text);
+	font-weight: 500;
+	line-height: 1.3;
+	text-align: left;
+	transition:
+		background-color 0.12s,
+		transform 0.14s,
+		opacity 0.15s;
+}
+.act-item:focus-visible {
+	outline: 2px solid var(--ring);
+	outline-offset: -2px;
+}
+.act-item:disabled {
+	opacity: 0.4;
+}
+.act-item[data-why] {
+	cursor: default;
+}
+.act-item[data-why] :is(.act-name, .act-pic, .act-tile, .act-glyph, .switch) {
+	opacity: 0.5;
+}
+.act-item[data-why] .act-pic .switch {
+	opacity: 1;
+}
+/* 按住开关那一格时滑块伸长，和单独的开关一样 */
+.act-item:active:not([data-why]) .switch::after {
+	width: 26px;
+}
+.act-item:active:not([data-why]) .switch[data-on]::after {
+	translate: 10px 0;
+}
+
+/* 一行：图标有自己的底，行间细线从文字开始 */
+.act-item:is([data-act="row"], [data-act="tail"]) {
+	gap: 12px;
+	min-height: 52px;
+	padding: 7px 14px 7px 11px;
+	font-size: 0.9375rem;
+}
+.act-item[data-act="row"] + .act-item[data-act="row"]::before {
+	content: "";
+	position: absolute;
+	inset: 0 0 auto 55px;
+	height: 1px;
+	background: var(--act-line);
+}
+.act-item[data-act="row"] .act-name {
+	flex: 1 1 auto;
+	min-width: 0;
+}
+.act-value {
+	display: flex;
+	flex: 0 1 auto;
+	min-width: 0;
+	align-items: center;
+	gap: 7px;
+	color: var(--text-muted);
+	font-size: 0.875rem;
+}
+.act-tile {
+	display: grid;
+	flex: none;
+	place-items: center;
+	width: 32px;
+	height: 32px;
+	border-radius: 10px;
+	background: var(--act-tile);
+	color: color-mix(in oklab, var(--text) 82%, transparent);
+}
+
+/* 一格：图在上，字在下 */
+.act-item[data-act="tile"] {
+	flex-direction: column;
+	justify-content: center;
+	gap: 9px;
+	min-height: 88px;
+	padding: 12px 6px 11px;
+	border-radius: 20px;
+	background: var(--act-base);
+	box-shadow:
+		0 0 0 0.5px color-mix(in oklab, var(--text) 5%, transparent),
+		0 1px 2px rgb(10 30 40 / 0.04);
+	font-size: 0.8125rem;
+	line-height: 1.25;
+	text-align: center;
+}
+.act-pic {
+	display: grid;
+	height: 28px;
+	place-items: center;
+}
+.act-glyph {
+	display: none;
+}
+@media (hover: hover) {
+	.act-item:is([data-act="row"], [data-act="tail"]):not([data-why]):hover {
+		background: color-mix(in oklab, var(--text) 3.5%, transparent);
+	}
+}
+.act-item:is([data-act="row"], [data-act="tail"]):not([data-why]):active {
+	background: var(--act-press);
+}
+.act-item[data-act="tile"]:not([data-why]):active {
+	transform: scale(0.96);
+	background: color-mix(in oklab, var(--text) 7%, var(--act-base));
+}
+
+/* 会删除或关掉东西的那一件：单独一整条，红字 */
+.act-item[data-act="tail"] {
+	justify-content: center;
+	gap: 9px;
+	min-height: 50px;
+	padding: 8px 14px;
+}
+.act-item[data-act="tail"] .act-tile {
+	width: auto;
+	height: auto;
+	background: none;
+	color: inherit;
+}
+.act-item[data-danger] {
+	color: var(--bad-ink);
+}
+.act-item[data-danger] .act-tile {
+	color: var(--bad-ink);
+}
+.act-item[data-danger][data-act="row"] .act-tile {
+	background: color-mix(in oklab, var(--bad) 12%, transparent);
+}
+.act-item[data-danger]:not([data-why]):active {
+	background: color-mix(in oklab, var(--bad) 9%, transparent);
+}
+.act-item[aria-busy="true"] .act-name {
+	opacity: 0.55;
+}
+.act-sure {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 6px 8px;
+	min-height: 50px;
+	padding: 5px 6px 5px 16px;
+	background: color-mix(in oklab, var(--bad) 6%, transparent);
+	animation: act-sure 0.2s cubic-bezier(0.22, 0.9, 0.3, 1);
+}
+.act-sure p {
+	flex: 1 1 9em;
+	min-width: 0;
+	color: var(--text);
+	font-size: 0.875rem;
+	font-weight: 500;
+	line-height: 1.35;
+}
+@keyframes act-sure {
+	from {
+		opacity: 0;
+		transform: translateX(10px);
+	}
+}
+/* 手机弹窗里的按钮高 40，点按范围 48 */
+.float-sheet .act-btn {
+	position: relative;
+	height: 40px;
+}
+.float-sheet .act-btn::before {
+	content: "";
+	position: absolute;
+	inset: -4px -3px;
+}
+
+/* 当前用着的那一份：一整张可点的卡 */
+.act-hero-btn {
+	display: flex;
+	width: 100%;
+	height: 100%;
+	align-items: center;
+	gap: 13px;
+	padding: 13px 15px 13px 13px;
+	text-align: left;
+	transition: background-color 0.12s;
+}
+.act-hero-btn:active,
+.act-hero-btn[aria-expanded="true"] {
+	background: var(--act-press);
+}
+.act-hero-btn:focus-visible {
+	outline: 2px solid var(--ring);
+	outline-offset: -2px;
+	border-radius: 20px;
+}
+
+/* 宽：卡和格子并成一排，分块列表排两列 */
+@container (min-width: 33rem) {
+	.act-top[data-hero] {
+		display: grid;
+		grid-template-columns: 1.62fr 3fr;
+	}
+	.act-groups:has(> :nth-child(2)) {
+		display: grid;
+		grid-template-columns: 1fr 1fr;
+	}
+}
+/* 字大、一格放不下一个词：格子排成行 */
+@container (max-width: 17rem) {
+	.act:not([data-menu]) .act-tiles {
+		display: flex;
+		flex-direction: column;
+		gap: 0;
+		overflow: hidden;
+		border-radius: 20px;
+		background: var(--act-base);
+	}
+	.act:not([data-menu]) .act-item[data-act="tile"] {
+		flex-direction: row;
+		justify-content: flex-start;
+		gap: 14px;
+		min-height: 52px;
+		padding: 7px 14px;
+		border-radius: 0;
+		background: none;
+		box-shadow: none;
+		font-size: 0.9375rem;
+		text-align: left;
+	}
+	.act:not([data-menu]) .act-item[data-act="tile"]:active {
+		transform: none;
+		background: var(--act-press);
+	}
+	.act:not([data-menu]) .act-item[data-act="tile"] .act-name {
+		flex: 1;
+		min-width: 0;
+	}
+	.act:not([data-menu]) .act-item[data-act="tile"] .act-pic {
+		width: 28px;
+	}
+	.act:not([data-menu]) .act-item[data-switch] .act-pic {
+		order: 3;
+		width: auto;
+	}
+	.act:not([data-menu]) .act-item[data-switch] .act-glyph {
+		display: grid;
+		width: 28px;
+		place-items: center;
+	}
+	.act:not([data-menu]) .act-item[data-act="tile"] + .act-item::before {
+		content: "";
+		position: absolute;
+		inset: 0 0 auto 56px;
+		height: 1px;
+		background: var(--act-line);
+	}
+}
+
+/* 电脑菜单里：菜单本身就是底座，行矮一些，组间细线 */
+.act[data-menu] {
+	--act-base: transparent;
+	gap: 0;
+}
+.act[data-menu] .act-base {
+	border-radius: 0;
+	box-shadow: none;
+	overflow: visible;
+}
+.act[data-menu] .act-groups {
+	gap: 0;
+}
+.act[data-menu] .act-top + .act-groups {
+	margin-top: 6px;
+}
+.act[data-menu] .act-groups > .act-base + .act-base,
+.act[data-menu] .act-tail {
+	margin-top: 5px;
+	padding-top: 5px;
+	border-top: 1px solid var(--act-line);
+}
+.act[data-menu] .act-item[data-act="row"] {
+	gap: 10px;
+	min-height: 38px;
+	padding: 3px 8px 3px 5px;
+	border-radius: 12px;
+	font-size: 0.875rem;
+}
+.act[data-menu] .act-item[data-act="row"]::before {
+	display: none;
+}
+.act[data-menu] .act-item[data-act] .act-tile {
+	width: 28px;
+	height: 28px;
+	border-radius: 9px;
+}
+.act[data-menu] .act-tiles {
+	gap: 6px;
+}
+.act[data-menu] .act-item[data-act="tile"] {
+	gap: 5px;
+	min-height: 66px;
+	padding: 8px 4px 7px;
+	border-radius: 13px;
+	background: color-mix(in oklab, var(--text) 5%, transparent);
+	box-shadow: none;
+	font-size: 0.75rem;
+}
+.act[data-menu] .act-item[data-act="tile"]:hover:not(:disabled) {
+	background: color-mix(in oklab, var(--text) 8%, transparent);
+}
+.act[data-menu] .act-sure {
+	min-height: 38px;
+	padding: 4px 4px 4px 10px;
+	border-radius: 12px;
+}
+@media (pointer: coarse) {
+	.act[data-menu] .act-item[data-act="row"] {
+		min-height: 44px;
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.float-sheet,
+	.act-item,
+	.act-hero-btn,
+	.fs-round > i {
+		transition: none;
+	}
+	.fs-inner,
+	.act-sure {
+		animation: none;
+	}
+	.act-item[data-act="tile"]:not([data-why]):active {
+		transform: none;
+	}
+}

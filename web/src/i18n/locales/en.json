@@ -8963,14 +8963,15 @@
 		"browserStarting": "Starting the browser…",
 		"startBrowser": "Start browser",
 		"stopBrowser": "Close browser",
+		"stopLose": "Open pages won’t come back",
+		"stopAction": "Close",
 		"reconnect": "Reconnect",
 		"more": "More",
 		"apps": "Apps",
 		"fullscreen": "Full screen",
 		"exitFullscreen": "Exit full screen (Esc)",
-		"toWatch": "Switch to view only (no keyboard or mouse)",
-		"toControl": "Switch to control",
 		"watching": "View only",
+		"watchLocked": "Choose “{{action}}” first",
 		"dock": {
 			"label": "Desktop taskbar",
 			"runningName": "{{name}} (running)",
@@ -9008,6 +9009,12 @@
 				"code": "Needs a code",
 				"check": "Needs a check",
 				"other": "Needs you"
+			},
+			"waitingBy": {
+				"sign_in": "{{name}} needs you to sign in",
+				"code": "{{name}} needs a code",
+				"check": "{{name}} needs you to verify",
+				"other": "{{name}} needs you"
 			},
 			"mine": {
 				"sign_in": "Sign in",

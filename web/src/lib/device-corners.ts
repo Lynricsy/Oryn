@@ -56,6 +56,16 @@ export function applyDeviceCorners(root: HTMLElement, g: DeviceGeometry): void {
 	const r = viewportCornerRadii(g);
 	for (const k of Object.keys(DEVICE_CORNER_VARS) as (keyof CornerRadii)[])
 		root.style.setProperty(DEVICE_CORNER_VARS[k], `${Math.round(r[k])}px`);
+	// 离屏幕边 8 浮着的弹窗（ui/action-panel.css 的 `.float-sheet`）：半径减去缝宽，拐角处的缝才和直边一样宽。
+	// 直角屏、键盘或按键栏把底边顶上来时没有圆角可跟，用弹窗自己的。
+	const bottom = Math.min(r.bl, r.br);
+	if (bottom >= 20) {
+		root.style.setProperty("--float-r", `${Math.round(bottom - 8)}px`);
+		root.style.setProperty("--float-shape", "round");
+	} else {
+		root.style.removeProperty("--float-r");
+		root.style.removeProperty("--float-shape");
+	}
 }
 
 /** 把移动壳上报的系统安全区写到根元素 CSS 变量，并通知 `useSafeTop()` 刷新。 */

@@ -80,12 +80,13 @@ import {
 	turnTo,
 	useLandscape,
 } from "../../lib/landscape";
+import { parseTitleCard } from "../../lib/title";
 import { useBreakpoint, useCoarsePointer } from "../../lib/viewport";
 import { answerUi, wakeThread } from "../../state/actions";
 import { useIndex } from "../../state/stores";
 import { uiStore, useDesktopScale, useUi } from "../../state/ui";
-import { ThreadFace } from "../rail/thread-face";
 import { useOrbOf } from "../thread/ThreadHeader";
+import { ActionPanel, ActionSheet, type PanelAction } from "../ui/ActionPanel";
 import { Callout } from "../ui/data";
 import { Icon, type IconName } from "../ui/icons";
 import { OrbBead } from "../ui/OrbBead";
@@ -96,11 +97,11 @@ import {
 	ErrorText,
 	IconButton,
 	Menu,
-	type MenuItem,
 	Spinner,
 } from "../ui/primitives";
 import { ClipboardBody, ClipboardPopover } from "./ClipboardPopover";
 import { releaseStaleCapture } from "./capture";
+import { AskFace, DeskAskCard } from "./DeskAskCard";
 import { DesktopDock } from "./DesktopDock";
 import { KEYSYM, keysymOf } from "./keysym";
 import { ProfileMenu, useOrbProfileChoice } from "./ProfileMenu";
@@ -347,18 +348,6 @@ function StillFrame({
 	return <div ref={ref} aria-hidden className="absolute inset-0" />;
 }
 
-/** 提出请求的那条线程：它的 role 头像。 */
-function AskFace({
-	threadId,
-	size,
-}: {
-	threadId: string;
-	size: number;
-}): ReactNode {
-	const thread = useIndex((s) => s.threads[threadId]);
-	return <ThreadFace thread={thread} size={size} />;
-}
-
 /** 触屏全屏页上的一格按钮：图标在上，字在下。 */
 function Cell({
 	icon,
@@ -544,7 +533,7 @@ function DesktopView({
 	const [dockError, setDockError] = useState<unknown>(null);
 	// 全屏页：浮出的任务栏、「更多」与剪贴板弹层
 	const [appsOpen, setAppsOpen] = useState(false);
-	const [sheet, setSheet] = useState<"more" | "clip" | null>(null);
+	const [sheet, setSheet] = useState<"more" | "moreClip" | "clip" | null>(null);
 
 	const browser = useOrbBrowser(orb.id, screen);
 	const save = useSaveOrbDesktopProfile(orb.id, screen);
@@ -895,52 +884,29 @@ function DesktopView({
 	const running = desktop.browser === "running";
 	// 有任务栏时，启动浏览器改由任务栏的 Chromium 图标负责
 	const hasDock = (desktop.apps?.length ?? 0) > 0;
-	const scaleItems: MenuItem[] = [
-		// 两个缩放项也带图标：与下面的动作项文字左缘对齐
-		{
-			key: "follow",
-			label: t("deskPanel.scale.follow"),
-			icon: "monitor",
-			checked: scale === "follow",
-			onSelect: () => uiStore.getState().setDesktopScale("follow"),
-		},
-		{
-			key: "fit",
-			label: t("deskPanel.scale.fit"),
-			icon: "minimize",
-			checked: scale === "fit",
-			onSelect: () => uiStore.getState().setDesktopScale("fit"),
-		},
-	];
-	const moreItems: MenuItem[] = [
-		...(thumb || immersive ? [] : scaleItems),
-		running
-			? {
-					key: "browser",
-					label: t("deskPanel.stopBrowser"),
-					icon: "stop",
-					disabled: browser.isPending || orb.state !== "ready",
-					onSelect: () => browser.mutate(false),
-				}
-			: {
-					key: "browser",
-					label: t("deskPanel.startBrowser"),
-					icon: "play",
-					disabled:
-						browser.isPending ||
-						orb.state !== "ready" ||
-						desktop.browser === "starting",
-					onSelect: () => browser.mutate(true),
-				},
-		{
-			key: "reconnect",
-			label: t("deskPanel.reconnect"),
-			icon: "refresh",
-			disabled: !want,
-			onSelect: reconnect,
-		},
-	];
-
+	/** 关闭浏览器：在途时名字不变，免得还没关完就写成「启动」 */
+	const stopping = browser.isPending ? browser.variables === false : running;
+	const browserItem: PanelAction = {
+		key: "browser",
+		icon: "browser",
+		label: stopping ? t("deskPanel.stopBrowser") : t("deskPanel.startBrowser"),
+		danger: stopping,
+		busy: browser.isPending || (!running && desktop.browser === "starting"),
+		disabled: orb.state !== "ready",
+		confirm: stopping
+			? { text: t("deskPanel.stopLose"), action: t("deskPanel.stopAction") }
+			: undefined,
+		stay: true,
+		// 没成时原因写在画面旁边，别让面板盖着
+		onSelect: () => browser.mutate(!running, { onError: () => setSheet(null) }),
+	};
+	const reconnectItem: PanelAction = {
+		key: "reconnect",
+		icon: "refresh",
+		label: t("deskPanel.reconnect"),
+		disabled: !want,
+		onSelect: reconnect,
+	};
 	const closed = shownStatus === "closed" && want;
 	const fatal = closeCode !== undefined && FATAL.has(closeCode);
 	const showClosed = closed && (gaveUp || fatal);
@@ -1054,6 +1020,7 @@ function DesktopView({
 		notice ||
 		save.error ||
 		choice.error ||
+		browser.error ||
 		ctlMut.error ||
 		dockError !== null) && (
 		<div
@@ -1096,8 +1063,9 @@ function DesktopView({
 		/>
 	);
 
-	const profileMenu = (
+	const profileMenu = (card = false) => (
 		<ProfileMenu
+			card={card}
 			orbId={orb.id}
 			current={profile}
 			proxy={desktop.proxy}
@@ -1273,102 +1241,112 @@ function DesktopView({
 					};
 	const actBusy =
 		ctlMut.isPending || (asking !== undefined && answered === asking.requestId);
-	const controlItem: MenuItem = {
+	const watchItem: PanelAction = {
 		key: "control",
-		label: control ? t("deskPanel.toWatch") : t("deskPanel.toControl"),
-		icon: control ? "eye" : "cursor",
-		disabled: ctl.locked || mustTake,
-		attrs: { "data-testid": "desktop-control" },
+		icon: "eye",
+		label: t("deskPanel.watching"),
+		on: !control,
+		why:
+			ctl.locked || mustTake
+				? t("deskPanel.watchLocked", { action: act.label })
+				: undefined,
 		onSelect: () => uiStore.getState().setDesktopControl(!controlPref),
 	};
-	const clipItem: MenuItem = {
+	const clipItem: PanelAction = {
 		key: "clipboard",
-		label: t("deskPanel.clip.title"),
 		icon: "clipboard",
+		label: t("deskPanel.clip.title"),
 		// 仅观看时也能打开：桌面里复制的内容要能拿出来，只是不能发进去
 		disabled: shownStatus !== "connected",
-		onSelect: () => setSheet("clip"),
+		stay: coarse,
+		onSelect: () => setSheet(coarse ? "moreClip" : "clip"),
 	};
-	const sheets = (
-		<>
-			<Dialog
-				open={sheet === "more"}
-				onClose={() => setSheet(null)}
-				title={t("rightPanel.tabs.desktop")}
-			>
-				<div data-testid="desktop-sheet" className="flex flex-col gap-2">
-					{asking && (
-						<div className="flex min-w-0 items-center gap-3 pb-2">
-							<AskFace threadId={asking.threadId} size={36} />
-							<p className="min-w-0 flex-1 font-semibold text-fg text-sm [overflow-wrap:anywhere]">
-								{asking.reason}
-							</p>
-							<Button
-								size="md"
-								variant="soft"
-								disabled={actBusy}
-								onClick={() => {
-									setSheet(null);
-									void answerAsk(DESKTOP_ASK_SKIP);
-								}}
+	const closeSheet = () => setSheet(null);
+	const clipboard = (
+		<ClipboardBody
+			remoteText={remoteClip}
+			onSend={sendClip}
+			disabled={clipDisabled}
+			based={coarse}
+		/>
+	);
+	const sheets = coarse ? (
+		<ActionSheet
+			open={sheet !== null}
+			onClose={closeSheet}
+			title={
+				sheet === "moreClip"
+					? t("deskPanel.clip.title")
+					: rail.title || t("rightPanel.tabs.desktop")
+			}
+			sub={
+				sheet === "more" &&
+				!asking && (
+					<>
+						<i className="desk-who" data-who={whoState} />
+						<span className="truncate">{who}</span>
+					</>
+				)
+			}
+			onBack={sheet === "moreClip" ? () => setSheet("more") : undefined}
+			testId="desktop-sheet"
+		>
+			{sheet === "moreClip" ? (
+				clipboard
+			) : (
+				<ActionPanel
+					testId="desktop-sheet"
+					close={closeSheet}
+					lead={
+						asking && (
+							<DeskAskCard
+								ask={asking}
+								mine={ctl.userHeld}
+								data-testid="desktop-sheet-ask"
 							>
-								{t("deskPanel.control.skip")}
-							</Button>
-						</div>
-					)}
-					<div className="flex items-center justify-between gap-2">
-						<span className="text-muted text-sm">
-							{t("deskPanel.profile.title")}
-						</span>
-						{profileMenu}
-					</div>
-					<div className="-mx-2 flex flex-col">
-						{[controlItem, clipItem, ...moreItems].map((item) => (
-							<button
-								key={item.key}
-								type="button"
-								data-testid={`desktop-sheet-${item.key}`}
-								aria-pressed={item.checked}
-								disabled={item.disabled}
-								className="flex min-h-11 w-full items-center gap-3 rounded-lg px-2 text-left text-fg text-sm hover:bg-hover disabled:opacity-40"
-								onClick={() => {
-									setSheet(null);
-									item.onSelect?.();
-								}}
-							>
-								{item.icon && (
-									<Icon
-										name={item.icon}
-										size={16}
-										className="shrink-0 text-muted"
-									/>
-								)}
-								<span className="min-w-0 flex-1 truncate">{item.label}</span>
-								{item.checked && (
-									<Icon
-										name="check"
-										size={14}
-										weight="bold"
-										className="shrink-0 text-accent-ink"
-									/>
-								)}
-							</button>
-						))}
-					</div>
-				</div>
-			</Dialog>
-			<Dialog
-				open={sheet === "clip"}
-				onClose={() => setSheet(null)}
-				title={t("deskPanel.clip.title")}
-			>
-				<ClipboardBody
-					remoteText={remoteClip}
-					onSend={sendClip}
-					disabled={clipDisabled}
+								<Button
+									size="md"
+									variant="accent"
+									icon={act.icon}
+									className="act-btn"
+									disabled={actBusy}
+									onClick={() => {
+										closeSheet();
+										act.run();
+										if (mustTake) rail.onBig?.(true);
+									}}
+								>
+									{act.label}
+								</Button>
+								<Button
+									size="md"
+									variant="ghost"
+									className="act-btn"
+									disabled={actBusy}
+									onClick={() => {
+										closeSheet();
+										void answerAsk(DESKTOP_ASK_SKIP);
+									}}
+								>
+									{t("deskPanel.control.skip")}
+								</Button>
+							</DeskAskCard>
+						)
+					}
+					hero={profileMenu(true)}
+					tiles={[watchItem, clipItem, reconnectItem]}
+					tail={browserItem}
 				/>
-			</Dialog>
-		</>
+			)}
+		</ActionSheet>
+	) : (
+		<Dialog
+			open={sheet === "clip"}
+			onClose={closeSheet}
+			title={t("deskPanel.clip.title")}
+		>
+			{clipboard}
+		</Dialog>
 	);
 
 	if (immersive) {
@@ -1500,18 +1478,39 @@ function DesktopView({
 	const more = (
 		<Menu
 			side={over ? "bottom" : thumb ? "bottom" : "top"}
-			items={[
-				controlItem,
-				...(inThread ? [clipItem] : []),
-				{
-					key: "fullscreen",
-					label: fs ? t("deskPanel.exitFullscreen") : t("deskPanel.fullscreen"),
-					icon: fs ? "minimize" : "maximize",
-					attrs: { "data-testid": "desktop-fullscreen" },
-					onSelect: () => void toggleFullscreen(),
-				},
-				...moreItems,
-			]}
+			panel={(close) => (
+				<ActionPanel
+					menu
+					testId="desktop"
+					close={close}
+					tiles={[
+						...(inThread ? [clipItem] : []),
+						{
+							key: "fullscreen",
+							icon: fs ? "minimize" : "maximize",
+							label: fs
+								? t("deskPanel.exitFullscreen")
+								: t("deskPanel.fullscreen"),
+							onSelect: () => void toggleFullscreen(),
+						},
+						reconnectItem,
+					]}
+					groups={[
+						[watchItem],
+						// 小画面只缩放，不改桌面的分辨率
+						thumb
+							? []
+							: (["follow", "fit"] as const).map((k) => ({
+									key: k,
+									icon: k === "follow" ? "monitor" : "minimize",
+									label: t(`deskPanel.scale.${k}`),
+									picked: scale === k,
+									onSelect: () => uiStore.getState().setDesktopScale(k),
+								})),
+					]}
+					tail={browserItem}
+				/>
+			)}
 			trigger={(p) => (
 				<IconButton icon="more" box="sm" label={t("deskPanel.more")} {...p} />
 			)}
@@ -1592,28 +1591,16 @@ function DesktopView({
 				}
 			>
 				{asking && !over && !fs && (
-					<div
+					<DeskAskCard
+						ask={asking}
+						mine={ctl.userHeld}
 						data-testid="desktop-ask"
 						data-desk-ask={asking.requestId}
-						className="rail-drop mx-3 mt-3 mb-3 flex shrink-0 flex-col gap-3 rounded-lg border border-accent/35 p-3"
+						className="rail-drop m-3"
 					>
-						<div className="flex min-w-0 items-center gap-3">
-							<AskFace threadId={asking.threadId} size={36} />
-							<div className="min-w-0 flex-1">
-								<div
-									className="line-clamp-2 font-semibold text-fg text-sm [overflow-wrap:anywhere]"
-									title={asking.reason}
-								>
-									{asking.reason}
-								</div>
-								<div className="truncate text-muted text-xs">{who}</div>
-							</div>
-						</div>
-						<div className="flex gap-2">
-							{actButton}
-							{skip}
-						</div>
-					</div>
+						{actButton}
+						{skip}
+					</DeskAskCard>
 				)}
 				<div
 					className={
@@ -1659,7 +1646,7 @@ function DesktopView({
 							<span className="min-w-0 px-1.5">{whoLine}</span>
 							{ready && actButton}
 							{ready && skip}
-							{profileMenu}
+							{profileMenu()}
 							{more}
 						</div>
 						{ready && hasDock && (
@@ -1691,7 +1678,7 @@ function DesktopView({
 									data-testid="desktop-actions"
 									className={`flex min-w-0 max-w-full shrink-0 items-center gap-1 ${asking ? "ml-auto" : ""}`}
 								>
-									{!coarse && profileMenu}
+									{!coarse && profileMenu()}
 									{!asking && actButton}
 									{coarse && (
 										<Button
@@ -1779,7 +1766,7 @@ function DesktopView({
 				>
 					{/* 换屏会重建这一块，全屏随之退出：全屏里不给 */}
 					{(!fs && rail.screens) || <span className="flex-1" />}
-					{profileMenu}
+					{profileMenu()}
 					<ClipboardPopover
 						remoteText={remoteClip}
 						disabled={clipDisabled}
@@ -1881,6 +1868,8 @@ export interface DesktopRail {
 	computer?: boolean;
 	/** 换屏的那一排（共享电脑） */
 	screens?: ReactNode;
+	/** 手机「更多」面板的标题：哪条线程、谁的电脑 */
+	title?: string;
 }
 
 /**
@@ -1957,6 +1946,7 @@ export default function DesktopPanel({
 	threadId: string;
 	onImmersive?: (on: boolean) => void;
 }): ReactNode {
+	const { t } = useTranslation();
 	const orb = useOrbOf(threadId);
 	const big = useUi((s) => s.panelMax);
 	const setBig = useCallback((on: boolean) => {
@@ -1968,6 +1958,8 @@ export default function DesktopPanel({
 		// 在点击里请求：进全屏需要用户手势
 		void turnTo("landscape");
 	}, []);
+	const raw = useIndex((s) => s.threads[threadId]?.title);
+	const title = parseTitleCard(raw ?? "").text || t("thread.untitled");
 	return (
 		<OrbDesktop
 			orb={orb}
@@ -1981,7 +1973,7 @@ export default function DesktopPanel({
 			}
 			onBack={big ? () => setBig(false) : undefined}
 			onImmersive={onImmersive}
-			rail={{ fill: big, onBig: setBig }}
+			rail={{ fill: big, onBig: setBig, title }}
 		/>
 	);
 }

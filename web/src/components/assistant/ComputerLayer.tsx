@@ -299,6 +299,7 @@ export default function ComputerLayer({
 						onBack={big && phone ? () => setBig(false) : undefined}
 						rail={{
 							computer: true,
+							title: name,
 							fill: big,
 							onBig: setBig,
 							screens: screens && (
