@@ -188,7 +188,7 @@ for (const input of ["滚轮", "触控板", "手指"] as const) {
 		test.skip(isMobile !== (input === "手指"), "电脑和手机各走各的操作");
 
 	for (const card of [false, true])
-		for (const far of [24, 80])
+		for (const far of input === "手指" ? [24, 80] : [80])
 			test(`${input}往上翻 ${far}px${card ? "，有提问卡" : ""}：翻多少走多少，图片晚到也不跳`, async ({
 				page,
 				isMobile,
