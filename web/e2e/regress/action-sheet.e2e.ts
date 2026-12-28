@@ -170,9 +170,26 @@ test("选 Profile 在面板里翻页：缝宽不变、每一项 44 高；换完�
 
 	await sheet.getByRole("button", { name: /淘宝采购/ }).click();
 	await page.getByRole("button", { name: "切换", exact: true }).click();
-	await expect(page.getByTestId("desktop-sheet-current")).toContainText(
-		"淘宝采购",
-	);
+	const current = page.getByTestId("desktop-sheet-current");
+	await expect(current).toContainText("淘宝采购");
+	// 当前的只在卡里，原来那个回到清单
+	await expect(sheet.getByText("淘宝采购")).toHaveCount(1);
+	await expect(
+		sheet.getByRole("button", { name: /工作账号/ }),
+	).not.toHaveAttribute("aria-current", "true");
+
+	// 没用 Profile 时点卡片说一句登录态留在哪；换了就收
+	await sheet.getByRole("button", { name: "不使用 Profile" }).click();
+	await page.getByRole("button", { name: "切换", exact: true }).click();
+	await expect(current).toContainText("不使用 Profile");
+	await current.click();
+	await expect(current).toContainText("登录态只留在这台 orb 上");
+	await sheet.getByRole("button", { name: /淘宝采购/ }).click();
+	const sure = page.getByRole("button", { name: "切换", exact: true });
+	await expect(sure.or(current.getByText("淘宝采购")).first()).toBeVisible();
+	if (await sure.isVisible()) await sure.click();
+	await expect(current).toContainText("淘宝采购");
+	await expect(sheet.getByText("登录态只留在这台 orb 上")).toHaveCount(0);
 
 	await page.setViewportSize({ width: 844, height: 390 });
 	const land = await measure(page);

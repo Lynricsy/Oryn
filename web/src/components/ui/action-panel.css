@@ -380,8 +380,22 @@
 	text-align: left;
 	transition: background-color 0.12s;
 }
-.act-hero-btn:active,
-.act-hero-btn[aria-expanded="true"] {
+/* 头像右下角的勾：现在用的就是它 */
+.act-check {
+	position: absolute;
+	right: -3px;
+	bottom: -3px;
+	display: grid;
+	width: 20px;
+	height: 20px;
+	place-items: center;
+	border-radius: 999px;
+	corner-shape: round;
+	color: var(--brand-fg);
+	background: var(--brand);
+	box-shadow: 0 0 0 2.5px var(--act-base);
+}
+.act-hero-btn:active {
 	background: var(--act-press);
 }
 .act-hero-btn:focus-visible {

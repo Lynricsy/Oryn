@@ -1,11 +1,13 @@
 /**
  * 手机「更多」面板里的 Profile：面板上的那张卡（{@link ProfileHero}），点开翻到 Profile 一页，再往里是出口。
- * 各项操作与电脑菜单同一份（`useProfileActions`）；选了之后留在这一页，那一行转圈，换好了勾移过去。
+ * 各项操作与电脑菜单同一份（`useProfileActions`）。当前用着的只在顶上那张卡里（带勾），下面只列能换过去的；
+ * 选了之后留在这一页，那一行转圈，换好了它上到卡里，原来那个回到清单里。
  */
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { Schemas } from "../../api/client";
-import { ActionPanel, type PanelAction, useHint } from "../ui/ActionPanel";
+import { motionAllowed } from "../../lib/motion";
+import { ActionPanel, type PanelAction } from "../ui/ActionPanel";
 import { Badge } from "../ui/data";
 import { Icon } from "../ui/icons";
 import type { MenuItem } from "../ui/primitives";
@@ -102,6 +104,54 @@ export function ProfileHero({
 	);
 }
 
+/** 换好了：卡里的内容淡入，清单里各行从原来的位置挪过去，新回来的那一行淡入。 */
+function useSwap(id: string) {
+	const card = useRef<HTMLButtonElement>(null);
+	const seen = useRef<{ id: string; tops: Map<string, number> } | null>(null);
+	useLayoutEffect(() => {
+		const panel = card.current?.closest(".act");
+		if (!panel || !card.current) {
+			seen.current = null;
+			return;
+		}
+		const rows = [
+			...panel.querySelectorAll<HTMLElement>('[data-act="row"][data-testid]'),
+		];
+		const tops = new Map(
+			rows.map((el) => [el.dataset.testid ?? "", el.offsetTop]),
+		);
+		const was = seen.current;
+		seen.current = { id, tops };
+		if (!was || was.id === id) return;
+		// 点的那一行上到卡里去了，焦点跟过去
+		if (!panel.closest("[role=dialog]")?.contains(document.activeElement))
+			card.current.focus({ preventScroll: true });
+		if (!motionAllowed() || typeof card.current.animate !== "function") return;
+		const timing = { duration: 240, easing: "cubic-bezier(0.22, 0.9, 0.3, 1)" };
+		for (const el of card.current.children)
+			el.animate(
+				[
+					{ opacity: 0.4, transform: "translateY(6px)" },
+					{ opacity: 1, transform: "none" },
+				],
+				timing,
+			);
+		for (const el of rows) {
+			const from = was.tops.get(el.dataset.testid ?? "");
+			if (from === undefined) el.animate([{ opacity: 0.4 }, {}], timing);
+			else if (from !== el.offsetTop)
+				el.animate(
+					[
+						{ transform: `translateY(${from - el.offsetTop}px)` },
+						{ transform: "none" },
+					],
+					timing,
+				);
+		}
+	});
+	return card;
+}
+
 /** 翻开的一页：Profile 清单与操作，或出口 */
 export function ProfilePage({
 	page,
@@ -119,7 +169,10 @@ export function ProfilePage({
 	const { list, listed, profileItems, opItems, manage, dialogs } =
 		useProfileActions(props);
 	const [picking, setPicking] = useState("");
-	const [hint, showHint] = useHint();
+	/** 没用 Profile 时点卡片，在卡里展开一句登录态留在哪；换了 Profile 就收 */
+	const [noted, setNoted] = useState(false);
+	if (noted && current) setNoted(false);
+	const card = useSwap(current?.id ?? "");
 	const base = { testId: "desktop-sheet", close };
 	const egress = opItems.find((m) => m.key === "egress");
 	if (page === "egress") {
@@ -159,25 +212,25 @@ export function ProfilePage({
 				{...base}
 				hero={
 					<button
+						ref={card}
 						type="button"
 						data-testid="desktop-sheet-current"
+						aria-current="true"
+						aria-expanded={current ? undefined : noted}
 						className="act-hero-btn"
-						title={
-							current
-								? t("deskPanel.card.sitesHint")
-								: t("deskPanel.card.noneHint")
-						}
-						onClick={(e) => {
-							if (!current)
-								showHint(e.currentTarget, t("deskPanel.card.noneHint"));
-							else manage?.();
-						}}
+						title={current ? t("deskPanel.card.sitesHint") : undefined}
+						onClick={() => (current ? manage?.() : setNoted(!noted))}
 					>
-						{current ? (
-							<ProfileAvatar profile={listed ?? current} size={52} />
-						) : (
-							<NoFace size={52} />
-						)}
+						<span className="relative shrink-0">
+							{current ? (
+								<ProfileAvatar profile={listed ?? current} size={52} />
+							) : (
+								<NoFace size={52} />
+							)}
+							<span className="act-check">
+								<Icon name="check" size={11} weight="bold" aria-hidden />
+							</span>
+						</span>
 						<span className="min-w-0 flex-1">
 							<span className="flex min-w-0 items-center gap-1.5 font-semibold text-base text-fg">
 								<span className="truncate">
@@ -194,31 +247,44 @@ export function ProfilePage({
 										: t("deskPanel.card.sites", { count: sites })}
 								</span>
 							)}
+							{noted && (
+								<span className="act-told mt-0.5 block text-muted text-xs leading-normal">
+									{t("deskPanel.card.noneHint")}
+								</span>
+							)}
 						</span>
 						{manage && (
 							<span className="shrink-0 text-muted text-sm">
-								{t("deskPanel.card.manage")}
+								{t("deskPanel.card.edit")}
 							</span>
+						)}
+						{!current && (
+							<Icon
+								name="info"
+								size={16}
+								className="shrink-0 text-faint"
+								aria-hidden
+							/>
 						)}
 					</button>
 				}
 				groups={[
-					profileItems.map((m) => {
-						const p = list.find((x) => x.id === m.key);
-						return toAction(m, {
-							busy: choice.pending && picking === m.key,
-							...(p
-								? { leading: <ProfileAvatar profile={p} size={32} /> }
-								: {}),
-							...(m.key === "none"
-								? { title: t("deskPanel.card.noneHint") }
-								: {}),
-							onSelect: () => {
-								setPicking(m.key);
-								m.onSelect?.();
-							},
-						});
-					}),
+					profileItems
+						.filter((m) => !m.checked)
+						.map((m) => {
+							const p = list.find((x) => x.id === m.key);
+							return toAction(m, {
+								busy: choice.pending && picking === m.key,
+								...(p
+									? { leading: <ProfileAvatar profile={p} size={32} /> }
+									: {}),
+								picked: undefined,
+								onSelect: () => {
+									setPicking(m.key);
+									m.onSelect?.();
+								},
+							});
+						}),
 					opItems.map((m) =>
 						toAction(
 							m,
@@ -246,7 +312,6 @@ export function ProfilePage({
 					),
 				]}
 			/>
-			{hint}
 			{dialogs}
 		</>
 	);

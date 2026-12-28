@@ -56,6 +56,9 @@ it("镜像不支持出口：那一行写「不支持」且点不进去；没用 
 
 	const note = i18n.t("deskPanel.card.noneHint");
 	expect(screen.queryByText(note)).toBeNull();
-	fireEvent.click(screen.getByTestId("desktop-sheet-current"));
-	expect(await screen.findByText(note)).toBeInTheDocument();
+	const card = screen.getByTestId("desktop-sheet-current");
+	fireEvent.click(card);
+	expect(card).toHaveTextContent(note);
+	fireEvent.click(card);
+	expect(screen.queryByText(note)).toBeNull();
 });
