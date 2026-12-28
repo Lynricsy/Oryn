@@ -921,6 +921,7 @@ describe("设置 → 桌面壳（M6）/ 移动壳（M7）", () => {
 			rail: null,
 			appIcon: null,
 			health: null,
+			setOrientation: null,
 		};
 	}
 	beforeEach(() => {

@@ -67,6 +67,7 @@ const MOBILE_HOST_PERMISSIONS: &[&str] = &[
     "allow-host-share-ack",
     "allow-host-set-chrome",
     "allow-host-open-notification-settings",
+    "allow-host-orientation-set",
     "allow-host-sync-assistant-avatar",
     "allow-host-clear-notifications",
     "allow-host-health-state",
@@ -615,7 +616,7 @@ mod tests {
         ));
         assert_eq!(DESKTOP_HOST_PERMISSIONS.len(), 21);
         assert!(DESKTOP_HOST_PERMISSIONS.contains(&"allow-host-open-external"));
-        assert_eq!(MOBILE_HOST_PERMISSIONS.len(), 34);
+        assert_eq!(MOBILE_HOST_PERMISSIONS.len(), 35);
         // 健康数据（M57）：只有移动端有
         for p in [
             "allow-host-health-state",

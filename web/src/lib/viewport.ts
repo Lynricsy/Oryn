@@ -332,6 +332,7 @@ export function installViewportTracking(): () => void {
 		const count = readSegments(window) ? "2" : "1";
 		root.style.setProperty("--kb-inset", `${Math.round(inset)}px`);
 		root.style.setProperty("--vvh", `${Math.round(height)}px`);
+		root.toggleAttribute("data-kb", inset > 0);
 		if (root.dataset.bp !== bp) root.dataset.bp = bp;
 		if (root.dataset.segments !== count) root.dataset.segments = count;
 		// 先写 --kb-inset 再判定：输入区按新的让位排版后，才知道拉回会不会把聚焦的输入框压到键盘底下

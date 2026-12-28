@@ -8,7 +8,9 @@ use std::sync::Arc;
 
 use serde_json::json;
 use tauri::{AppHandle, Manager, State};
-use tauri_plugin_oryn_mobile::{HeaderMenuCmd, HeaderShow, HeaderSpec, RailSpec, TabBarSpec};
+use tauri_plugin_oryn_mobile::{
+    CornerRadii, HeaderMenuCmd, HeaderShow, HeaderSpec, Insets, Orientation, RailSpec, TabBarSpec,
+};
 
 use crate::api::{HttpApi, Pool};
 use crate::eventlog;
@@ -54,6 +56,27 @@ impl MobileRt {
             retrying: AtomicBool::new(false),
         }
     }
+}
+
+/// 屏幕圆角、原生外边距或安全区变了：记下（之后打开的页面从 `host_mobile_info` 取），转给当前页面。
+fn on_insets(
+    app: &AppHandle,
+    rt: &MobileRt,
+    corner_radii: CornerRadii,
+    insets: Insets,
+    safe_area: Insets,
+) {
+    if !rt.core.set_insets(corner_radii, insets, safe_area) {
+        return;
+    }
+    eventlog::log(
+        "insets",
+        json!({"cornerRadii": corner_radii, "insets": insets, "safeArea": safe_area}),
+    );
+    host::emit(
+        app,
+        mobile_logic::insets_event(corner_radii, insets, safe_area),
+    );
 }
 
 /// 取移动端状态（`setup` 完成前为 `None`）。
@@ -317,6 +340,31 @@ pub async fn host_open_notification_settings(
         plugin
             .open_notification_settings()
             .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// 请系统把屏幕转到指定方向并停在那里，用户锁着竖屏也转；`None` 还给系统。
+#[tauri::command]
+pub async fn host_orientation_set(
+    app: AppHandle,
+    m: State<'_, Arc<MobileRt>>,
+    to: Option<Orientation>,
+) -> Res<()> {
+    #[cfg(target_os = "android")]
+    {
+        let _ = app;
+        m.core
+            .native()
+            .0
+            .set_orientation(to)
+            .map_err(|e| e.to_string())?;
+    }
+    #[cfg(target_os = "ios")]
+    {
+        let _ = &m;
+        let plugin = ios::plugin(&app).ok_or("unsupported")?;
+        plugin.set_orientation(to).map_err(|e| e.to_string())?;
     }
     Ok(())
 }
@@ -930,6 +978,16 @@ mod ios {
                 }
                 host::emit(&handle, detail);
             }
+            // iOS 只报屏幕圆角（CornerProbe），外边距与安全区都是 0
+            Event::Insets {
+                corner_radii,
+                insets,
+                safe_area,
+            } => {
+                if let Some(rt) = runtime(&handle) {
+                    super::on_insets(&handle, &rt, corner_radii, insets, safe_area);
+                }
+            }
             _ => {}
         });
         if let Err(e) = res {
@@ -1242,14 +1300,7 @@ mod android {
                 corner_radii,
                 insets,
                 safe_area,
-            } => {
-                if m.core.set_insets(corner_radii, insets, safe_area) {
-                    host::emit(
-                        &app,
-                        mobile_logic::insets_event(corner_radii, insets, safe_area),
-                    );
-                }
-            }
+            } => super::on_insets(&app, &m, corner_radii, insets, safe_area),
             // wry 在 setWebView → onWebViewCreate 同步报改绑，然后才加载连接页。
             // 直接在导航锁下记下这一轮恢复候选，不排队等会话锁而错过本轮换码。
             Event::Recreated { url } => {

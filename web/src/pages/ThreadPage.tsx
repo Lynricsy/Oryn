@@ -133,7 +133,7 @@ import { anchorOf } from "../lib/context-menu/selection";
 import { confirmDiscard } from "../lib/dialog-draft";
 import { startFailed } from "../lib/env-banner";
 import { useChatKey, useIntentKey } from "../lib/intent";
-import { isPhone } from "../lib/landscape";
+import { isPhone, turnBackThen } from "../lib/landscape";
 import { hasRegisteredUnsaved } from "../lib/leave-page";
 import { NativeHeaderContext } from "../lib/native-header";
 import { usePresence } from "../lib/presence";
@@ -562,7 +562,10 @@ export function ThreadScreen({
 			const ui = uiStore.getState();
 			if (besideId !== null) return ui.closeBeside();
 			// 桌面放大着：先收回
-			if (ui.panelMax && ui.panelTab === "desktop") return ui.togglePanelMax();
+			if (ui.panelMax && ui.panelTab === "desktop")
+				return turnBackThen(() => {
+					if (uiStore.getState().panelMax) ui.togglePanelMax();
+				});
 			const back = () => uiStore.getState().setThreadTab("agent");
 			// 面板里有没保存的内容（artifact 编辑）：回到对话会卸掉它，先问
 			if (!hasRegisteredUnsaved()) back();

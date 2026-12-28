@@ -100,3 +100,32 @@ test("接管后双指张开放大，单指滑动时画面跟着指针走，指�
 	expect(end.x).toBeLessThan(big.x);
 	expect(end.x + end.width).toBeGreaterThanOrEqual(pad.x + pad.width - 1);
 });
+
+test("Bot 的电脑：放大后横过来、再竖回来都还铺满，画面不重连", async ({
+	page,
+}) => {
+	await page.goto("/assistant/computer");
+	const start = page.getByRole("button", { name: "启动", exact: true });
+	const enlarge = page
+		.locator(
+			"[data-testid=desktop-enlarge-button], [data-testid=desktop-enlarge]",
+		)
+		.filter({ visible: true })
+		.last();
+	await expect(start.or(enlarge).first()).toBeVisible();
+	if (await start.isVisible()) await start.click();
+	await enlarge.click();
+	const full = page.locator("[data-testid=desktop-panel][data-immersive]");
+	await expect(full).toBeVisible();
+	const canvas = await full.locator("canvas").first().elementHandle();
+	// 横屏宽过 840 就换成多栏
+	for (const [width, height] of [
+		[874, 402],
+		[402, 874],
+	] as const) {
+		await page.setViewportSize({ width, height });
+		await page.waitForTimeout(400);
+		await expect(full).toBeVisible();
+		expect(await canvas?.evaluate((el) => el.isConnected)).toBe(true);
+	}
+});

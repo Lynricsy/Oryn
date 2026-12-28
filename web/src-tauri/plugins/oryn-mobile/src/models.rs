@@ -797,6 +797,14 @@ pub struct AssistantAvatarSyncArgs {
 }
 
 /// `clearNotifications` 的参数：`path` 为线程路径（`/t/<id>`）时只清该线程已投递的系统通知，缺省清本应用全部。
+/// 屏幕方向（左右两边的横屏都算横屏）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Orientation {
+    Landscape,
+    Portrait,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ClearNotificationsArgs {

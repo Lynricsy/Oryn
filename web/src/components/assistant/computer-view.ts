@@ -16,6 +16,10 @@ export interface ComputerView {
 
 const PARAM = "computer";
 const SCREEN = "screen";
+/** 地址是这里自己改的（放进或拿掉参数），不是去了别处：开着的和放大都照旧 */
+const OWN = { computerOwn: true };
+const isOwn = (state: unknown): boolean =>
+	(state as Partial<typeof OWN> | null)?.computerOwn === true;
 
 function readView(search: string): ComputerView | null {
 	const p = new URLSearchParams(search);
@@ -41,10 +45,11 @@ export function useComputerView({
 	const [seen, setSeen] = useState({ key, botId });
 	if (seen.key !== key || seen.botId !== botId) {
 		setSeen({ key, botId });
-		setView(
-			readView(search) ??
-				(seen.botId === botId && view ? { ...view, big: false } : null),
-		);
+		if (seen.botId !== botId || !isOwn(location.state))
+			setView(
+				readView(search) ??
+					(seen.botId === botId && view ? { ...view, big: false } : null),
+			);
 	}
 	const open = useRef(onOpen);
 	open.current = onOpen;
@@ -67,7 +72,7 @@ export function useComputerView({
 		if (next === new URLSearchParams(search).toString()) return;
 		navigate(
 			{ pathname, search: next ? `?${next}` : "", hash },
-			{ replace: true },
+			{ replace: true, state: OWN },
 		);
 	}, [beside, view, pathname, search, hash, navigate]);
 	return [view, setView];

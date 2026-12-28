@@ -392,6 +392,15 @@ describe("createSinkScroll", () => {
 		expect(commit.mock.calls).toEqual([["closed"]]);
 	});
 
+	it("转屏时根被系统归零、scroll 事件还没到就到了静止计时：拉回，不当成主人打开了侧栏", () => {
+		const { state, pull, commit, scroll } = setup();
+		scroll("closed");
+		state.rest = "open";
+		vi.advanceTimersByTime(SINK_REST_MS);
+		expect(commit).not.toHaveBeenCalled();
+		expect(pull).toHaveBeenCalledExactlyOnceWith("closed");
+	});
+
 	it("提交之后恢复守卫：非本页引起的位移再次被 pull 回", () => {
 		const { s, pull, commit, scroll } = setup();
 		s.request("open", true);

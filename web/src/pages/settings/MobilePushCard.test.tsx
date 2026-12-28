@@ -43,6 +43,7 @@ let fake: {
 		| "rail"
 		| "appIcon"
 		| "health"
+		| "setOrientation"
 		| "pushTransport"
 	>]: Mock<MobileHost[K]>;
 } & {
@@ -53,6 +54,7 @@ let fake: {
 	rail: null;
 	appIcon: null;
 	health: null;
+	setOrientation: null;
 };
 let mobileCb: (() => void) | undefined;
 const h = host as { mobile: MobileHost | null };
@@ -77,6 +79,7 @@ beforeEach(() => {
 		rail: null,
 		appIcon: null,
 		health: null,
+		setOrientation: null,
 	};
 	h.mobile = fake;
 	vi.spyOn(host, "onMobile").mockImplementation((cb) => {

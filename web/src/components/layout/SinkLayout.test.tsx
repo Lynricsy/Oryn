@@ -43,6 +43,7 @@ const ns = vi.hoisted(() => {
 	const s = {
 		engaged: false,
 		sink: {
+			available: () => true,
 			engaged: () => s.engaged,
 			subscribe: () => () => {},
 			setOn: vi.fn(),

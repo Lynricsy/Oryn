@@ -292,6 +292,8 @@ pub fn run() {
             #[cfg(mobile)]
             mobile::host_open_notification_settings,
             #[cfg(mobile)]
+            mobile::host_orientation_set,
+            #[cfg(mobile)]
             mobile::host_sync_assistant_avatar,
             #[cfg(mobile)]
             mobile::host_clear_notifications,

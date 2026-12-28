@@ -587,6 +587,7 @@ describe("NotificationsSettings 此设备（移动壳，M7）", () => {
 			rail: null,
 			appIcon: null,
 			health: null,
+			setOrientation: null,
 		};
 		mount();
 		expect(await screen.findByTestId("mobile-push-enable")).toBeInTheDocument();

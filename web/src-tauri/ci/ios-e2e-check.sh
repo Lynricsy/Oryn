@@ -47,6 +47,7 @@
 #             键盘占高 > 100pt，输入框底边在键盘上沿之上（lib/viewport.ts：--kb-inset 让位 + settleViewport 拉回），截图
 # 可替换图标（AppIconE2ETests.swift，直接打开 mock 的 /settings/appearance）：点「品牌色」、点掉系统提示、
 #   等 appicon.set（accent），再点「黑白」同样等 appicon.set（default）；测试自己完成，脚本只核对事件顺序。
+# 横屏（OrientationE2ETests.swift）：手机竖着拿，打开线程的「桌面」点「放大」，界面横过来；「竖屏」「横屏」「收回」各转一次。
 # 下载（DownloadE2ETests.swift）：点页面上的 <a download>（途中再点一次），等分享面板弹出，选「存储到“文件”」存下；再下一次，关掉面板。
 #   脚本核对存下的文件逐字节一致、提示里出现过百分比与速度、两次的结果依次是 shared,dismissed、缓存目录清空。
 #   全程冻结模拟器里系统的 Safe Browsing 服务：下载不能等它（它在刚建好的模拟器上会几分钟不答复）。
@@ -821,7 +822,24 @@ else
   echo "- [OK] 可替换图标：品牌色 → 默认" >>"$summary"
 fi
 
-# ---------------------------------------------------------------- 下载（第四次 xcodebuild，只跑 DownloadE2ETests）
+# ---------------------------------------------------------------- 横屏（第四次 xcodebuild，只跑 OrientationE2ETests）
+
+echo >>"$summary"
+echo "### iOS 放大桌面时横屏端到端（手机竖着拿）" >>"$summary"
+events=orientation-events.jsonl
+xlog="$out/xcodebuild-orientation.log"
+app_stop || exit 1
+rm -f "$log"
+start_runner orientation OrientationE2ETests "$origin/t/$thread"
+wait_req o-land 480
+sim_shot "$out/e2e-orientation-land.png" 60 || true
+ok o-land
+wait_req o-back 240
+sim_shot "$out/e2e-orientation-back.png" 60 || true
+ok o-back
+finish_runner
+
+# ---------------------------------------------------------------- 下载（第五次 xcodebuild，只跑 DownloadE2ETests）
 
 echo >>"$summary"
 echo "### iOS 下载端到端（进度 + 分享面板 + 存到「文件」）" >>"$summary"
