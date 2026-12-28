@@ -10,7 +10,8 @@ set -euo pipefail
 version=$1 out=$2 pkg=$3
 go=${GO:-go}
 
-CGO_ENABLED=0 "$go" build -trimpath -tags nodynamic \
+# -race=false：测试时从 GOFLAGS 带进来的 -race 要用 cgo，和 CGO_ENABLED=0 冲突
+CGO_ENABLED=0 "$go" build -trimpath -race=false -tags nodynamic \
 	-ldflags "-s -w -X github.com/Lynricsy/Oryn/internal/version.Version=${version}" -o "$out" "$pkg"
 
 # 只在 Linux 上查：macOS 没有 readelf
