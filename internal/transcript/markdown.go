@@ -220,6 +220,10 @@ func (m *MarkdownStream) write(e Entry) {
 			return
 		}
 		switch r.Role {
+		case "fileMention":
+			if body := r.mentionText("*[", "]*"); body != "" {
+				md.emit("user", body)
+			}
 		case "user":
 			if body := userBody(blocks(r.Content)); body != "" {
 				md.section = ""
@@ -282,7 +286,7 @@ func (m *mdWriter) emit(role, block string) {
 }
 
 // userBody 渲染用户消息：文本（改稿块换成 `*[edited draft: 标题]*` 行，附件块换成 `*[attachment: 名]*` 行），
-// 每张图片一行 `*[image]*`。
+// 媒体和文件只写类型，每个一行，如 `*[image]*`。
 func userBody(bs []block) string {
 	text := blockText(bs)
 	var drafts, attachments []string
@@ -308,8 +312,9 @@ func userBody(bs []block) string {
 	}
 	lines := append(drafts, attachments...)
 	for _, b := range bs {
-		if b.Type == "image" {
-			lines = append(lines, "*[image]*")
+		switch b.Type {
+		case "image", "audio", "video", "file":
+			lines = append(lines, "*["+b.Type+"]*")
 		}
 	}
 	text = strings.TrimRight(text, "\n")
@@ -376,15 +381,15 @@ func blockText(bs []block) string {
 	return strings.Join(parts, "\n")
 }
 
-// resultText 连接工具结果的 text 块，图片写成 `[image]`。
+// resultText 连接工具结果的 text 块，媒体和文件只写类型（如 `[image]`）。
 func resultText(bs []block) string {
 	var parts []string
 	for _, b := range bs {
 		switch b.Type {
 		case "text":
 			parts = append(parts, b.Text)
-		case "image":
-			parts = append(parts, "[image]")
+		case "image", "audio", "video", "file":
+			parts = append(parts, "["+b.Type+"]")
 		}
 	}
 	return strings.TrimRight(strings.Join(parts, "\n"), "\n")

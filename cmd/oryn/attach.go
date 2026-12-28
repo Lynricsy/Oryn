@@ -580,8 +580,13 @@ func (a *attacher) entryLines(e transcript.Entry) []string {
 	switch m.Role {
 	case "user":
 		text := m.Text
-		if text == "" && m.Images > 0 {
-			text = "<image>"
+		if text == "" {
+			if m.Images > 0 {
+				text = "<image>"
+			} else {
+				// 只有音视频或文件的消息也要留在历史里。
+				_, text = transcript.LineText(e)
+			}
 		}
 		if text != "" {
 			out = append(out, "[user] "+text)

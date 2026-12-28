@@ -319,7 +319,7 @@ func (s *Service) FileHandler() http.Handler {
 			h.Set("Content-Type", "text/plain; charset=utf-8")
 			h.Set("Content-Disposition", inlineDisposition(a.Name))
 		default:
-			h.Set("Content-Type", "application/octet-stream")
+			h.Set("Content-Type", attachments.RawContentType(a.Name))
 			h.Set("Content-Disposition", attachments.Disposition(a.Name))
 		}
 		h.Set("X-Content-Type-Options", "nosniff")
