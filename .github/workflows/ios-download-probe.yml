@@ -32,11 +32,33 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p evidence
+          cat > "$RUNNER_TEMP/unpack.swift" <<'SWIFT'
+          import Foundation
+          import Compression
+          let url = URL(fileURLWithPath: CommandLine.arguments[1])
+          var dest = [UInt8](repeating: 0, count: 1048576)
+          for case let file as URL in FileManager.default.enumerator(at: url, includingPropertiesForKeys: nil)! where file.pathExtension == "tracev3" {
+            let data = try Data(contentsOf: file)
+            var i = 0
+            while i+16 <= data.count {
+              let len = data.withUnsafeBytes { Int($0.loadUnaligned(fromByteOffset:i+8,as: UInt64.self)) }
+              i += 16
+              if len <= 0 || len > data.count-i { break }
+              if data[i..<i+3] == Data("ZBM".utf8) {
+                let n = data.withUnsafeBytes { buf in
+                  compression_decode_buffer(&dest, 1048576, buf.baseAddress!.advanced(by:i).assumingMemoryBound(to: UInt8.self), len, nil, COMPRESSION_LZBITMAP)
+                }
+                if n > 0 { FileHandle.standardOutput.write(Data(dest[0..<n])) }
+              }
+              i += (len+7)/8*8
+            }
+          }
+          SWIFT
           for r in 52118535263 52182271759; do
             gh run download "$r" -n ios-screenshot-e2e -D "$RUNNER_TEMP/$r"
             xcrun xcresulttool export diagnostics --path "$RUNNER_TEMP/$r/e2e/download.xcresult" --output-path "$RUNNER_TEMP/diag-$r" || continue
             find "$RUNNER_TEMP/diag-$r" -name '*.logarchive' -print | while read -r archive; do
-              /usr/bin/log show --archive "$archive" --style compact --info --debug --timezone UTC --predicate 'process == "Oryn" OR process == "SpringBoard" OR process == "backboardd" OR process CONTAINS[c] "ShareSheet" OR process == "testmanagerd" OR process == "runningboardd"' | gzip > "evidence/$r-$(basename "$(dirname "$archive")").gz"
+              swift "$RUNNER_TEMP/unpack.swift" "$archive" | gzip > "evidence/$r.bin.gz"
             done
           done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

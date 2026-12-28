@@ -8,7 +8,7 @@ awk '/^start_runner e2e / {omit=1; print "failed=0"} /^# ---+ 下载（/ {omit=0
 source "$ci/ios-sim.sh"
 udid=$(pick_iphone | jq -r .udid)
 failed=0
-for mode in normal delay hold expanded; do
+for mode in gestures; do
   out="$PWD/results/$mode"
   mkdir -p "$out"
   export TEST_RUNNER_PROBE_DIR="$out" TEST_RUNNER_PROBE_MODE="$mode"
@@ -22,6 +22,6 @@ for mode in normal delay hold expanded; do
   data=$(xcrun simctl get_app_container "$udid" com.lynricsy.oryn data)
   find "$data/Library/Caches" -name 'e2e-download*.bin' > "$out/left.txt"
   find "${data%%/Containers/*}/Containers/Shared" -type f -name 'e2e-download*.bin' -delete
-  xcrun simctl spawn "$udid" log show --last 15m --style compact --info --debug --predicate 'process == "Oryn" OR process CONTAINS[c] "ShareSheet"' | gzip > "$out/native.gz" || true
+  xcrun simctl spawn "$udid" log show --last 10m --style compact --info --debug --predicate 'process == "Oryn" OR process == "SharingUIService" OR process == "backboardd" AND category == "TouchEvents"' | gzip > "$out/native.gz" || true
 done
 exit "$failed"
