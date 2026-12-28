@@ -177,7 +177,12 @@ export function ConfirmCardView({
 					testId="confirm-card-request"
 					text={request}
 					label={t("assistant.card.details")}
-					params={{ open: raw, setOpen: setRaw, unread: false }}
+					// 参数都已逐行列出、没有「内容」一节时，要先看的全文就是这里
+					params={
+						params.long && !card.params
+							? params
+							: { open: raw, setOpen: setRaw, long: false, unread: false }
+					}
 				/>
 			)}
 		</div>

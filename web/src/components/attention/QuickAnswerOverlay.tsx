@@ -686,7 +686,7 @@ function ConfirmDetail({
 				// 认不出的种类由卡面直接显示原文
 				message={question}
 				expired={expired}
-				params={{ open, setOpen, unread: false }}
+				params={{ open, setOpen, long: false, unread: false }}
 			/>
 			{!COVERED.has(card.kind) &&
 				i18n.exists(`assistant.card.kind.${card.kind}`) && (

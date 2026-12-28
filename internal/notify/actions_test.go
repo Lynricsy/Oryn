@@ -241,7 +241,7 @@ func TestPushUnclear(t *testing.T) {
 		same := func(a db.Notification, seen func(json.RawMessage, uiprompt.Choice) string) bool {
 			c, ok := quickChoice(json.RawMessage(*a.Request))
 			require.True(t, ok)
-			got, err := f.s.unclear(f.ctx, a, c, seen)
+			got, err := f.s.unclear(f.ctx, a, c, requestWindow, seen)
 			require.NoError(t, err)
 			return got
 		}
@@ -523,7 +523,7 @@ func TestUnclearSameNameDifferentTarget(t *testing.T) {
 		c, ok := quickChoice(json.RawMessage(*n.Request))
 		require.True(t, ok)
 		assert.NotContains(t, c.Text, "DELETE")
-		got, err := f.s.unclear(f.ctx, n, c, wholeText)
+		got, err := f.s.unclear(f.ctx, n, c, requestWindow, wholeText)
 		require.NoError(t, err)
 		return got
 	}
@@ -541,7 +541,7 @@ func TestApprovalIncomplete(t *testing.T) {
 		card map[string]any
 		want string
 	}{
-		"正文放不下，卡面是全的": {map[string]any{"kind": "write_skill", "params": "全文", "summaryTruncated": true}, "内容不完整，打开对话看全文。"},
+		"正文放不下，卡面是全的": {map[string]any{"kind": "write_skill", "params": "全文", "summaryTruncated": true}, "内容不完整，请打开对话看全文。"},
 		"卡面的内容被截断":    {map[string]any{"kind": "write_skill", "params": "x", "paramsTruncated": true}, "内容不完整。"},
 		"改动太大没附上":     {map[string]any{"kind": "config_put", "diff": map[string]any{"path": "config.yml", "omitted": true}}, "内容不完整。"},
 	} {
@@ -553,5 +553,56 @@ func TestApprovalIncomplete(t *testing.T) {
 			lines := strings.Split(body, "\n")
 			assert.Equal(t, tc.want, lines[len(lines)-1])
 		})
+	}
+}
+
+// 参数改写成逐行、守门人标题换成中文后正文变短，不能因此把原来分不清的两件放出来直接批：原始请求很长、前面都一样的，
+// 或守门人请求按原文截断后一样的，仍要打开对话。
+func TestUnclearSurvivesShorterText(t *testing.T) {
+	f := newFixture(t)
+	n := 0
+	unclear := func(th string, req json.RawMessage, window func(uiprompt.Choice) int, seen func(json.RawMessage, uiprompt.Choice) string) bool {
+		n++
+		row := f.inputNotification(th, fmt.Sprint("req", n), req)
+		c, ok := quickChoice(req)
+		require.True(t, ok)
+		got, err := f.s.unclear(f.ctx, row, c, window(c), seen)
+		require.NoError(t, err)
+		return got
+	}
+	site := func(uiprompt.Choice) int { return requestWindow }
+	push := func(_ json.RawMessage, c uiprompt.Choice) string { return approvalText("zh-CN", c, maxPushBody) }
+	card := func(at int, end string) json.RawMessage {
+		value := strings.Repeat("a", at) + end
+		return frame(map[string]any{"method": "confirm", "title": "保存密钥 · T", "message": "名字：" + end,
+			"oryn": map[string]any{"card": map[string]any{"kind": "api_call", "facts": []map[string]string{{"key": "request", "value": "PUT /s\n\n" + value}}}}})
+	}
+	for _, tc := range []struct {
+		name   string
+		at     int
+		window func(uiprompt.Choice) int
+		seen   func(json.RawMessage, uiprompt.Choice) string
+		want   bool
+	}{
+		{"站内，差别在 2000 字以后", 2100, site, wholeText, true},
+		{"站内，差别靠前", 500, site, wholeText, false},
+		{"推送，差别在 300 字以后", 400, pushWindow, push, true},
+		{"推送，差别靠前", 20, pushWindow, push, false},
+	} {
+		th := f.thread(tc.name)
+		assert.False(t, unclear(th, card(tc.at, "A"+strings.Repeat("z", 200)), tc.window, tc.seen), tc.name+"：只有一件")
+		assert.Equal(t, tc.want, unclear(th, card(tc.at, "B"+strings.Repeat("z", 200)), tc.window, tc.seen), tc.name)
+	}
+
+	gate := func(at int, end string) json.RawMessage {
+		return frame(map[string]any{"method": "select", "title": uiprompt.GateTitle + strings.Repeat("a", at) + end + strings.Repeat("z", 300),
+			"options": []string{"Approve once", "Deny"}, "oryn": map[string]any{"action": "gate_review"}})
+	}
+	// 按原文截断时留得下的字数；中文标题更短，也不多露
+	keep := maxPushBody - utf8Len("\n"+text("zh-CN", "partial")) - 1 - utf8Len(uiprompt.GateTitle)
+	for at, want := range map[int]bool{keep: true, keep - 1: false} {
+		th := f.thread(fmt.Sprint("gate", at))
+		unclear(th, gate(at, "A"), pushWindow, push)
+		assert.Equal(t, want, unclear(th, gate(at, "B"), pushWindow, push), at)
 	}
 }

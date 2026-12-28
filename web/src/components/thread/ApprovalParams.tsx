@@ -12,6 +12,8 @@ import { OutsideContext } from "./ApprovalFooter";
 export interface Params {
 	open: boolean;
 	setOpen: (open: boolean) => void;
+	/** 长到要先收着 */
+	long: boolean;
 	/** 长、又没点开过：还不能批准 */
 	unread: boolean;
 }
@@ -22,6 +24,7 @@ export function useParams(text: string | undefined): Params {
 	const [read, setRead] = useState(!long);
 	return {
 		open,
+		long,
 		setOpen: (next) => {
 			setOpen(next);
 			if (next) setRead(true);

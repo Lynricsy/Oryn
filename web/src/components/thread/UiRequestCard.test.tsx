@@ -407,49 +407,83 @@ describe("UiRequestCard：助手的确认卡（M19）", () => {
 		expect(screen.getByRole("button", { name: /^允许/ })).toBeEnabled();
 	});
 
-	it("api_call 卡带参数：只列键值，JSON 与地址收在详情里；长内容没看完不能批", () => {
-		const raw = 'PATCH /api/v1/projects/prj_1\n\n{\n  "setupScript": "x"\n}';
-		const script = `初始化脚本：\n${Array.from({ length: 60 }, (_, i) => `第 ${i} 行`).join("\n")}`;
-		const req = (params?: string) => ({
-			...base,
-			id: `cfm_args_${params ? "long" : "short"}`,
-			title: "修改项目设置 · 官网？",
-			message: "启用：是",
-			oryn: {
-				action: "api_call",
-				card: {
-					kind: "api_call",
-					object: "修改项目设置 · 官网",
-					reason: "api_condition",
-					params,
-					facts: [
-						{ key: "request", value: raw },
-						{ key: "浅克隆", value: "是" },
-					],
-				},
+	/** 接口操作的卡：`args` 是打码后的全部参数，`rows` 是列出来的键值，`params` 是放进「内容」的长参数。 */
+	const apiCard = (
+		id: string,
+		args: unknown,
+		rows: { key: string; value: string }[],
+		params?: string,
+	) => ({
+		...base,
+		id,
+		title: "修改项目设置 · 官网？",
+		message: "说明",
+		oryn: {
+			action: "api_call",
+			card: {
+				kind: "api_call",
+				object: "修改项目设置 · 官网",
+				reason: "api_condition",
+				params,
+				facts: [
+					{
+						key: "request",
+						value: `PATCH /api/v1/projects/prj_1\n\n${JSON.stringify(args, null, 2)}`,
+					},
+					...rows,
+				],
 			},
-		});
-		const { container, unmount } = card(req());
+		},
+	});
+	const button = (name: RegExp) => screen.queryByRole("button", { name });
+
+	it("api_call 卡带参数：只列键值，JSON 与地址收在详情里；参数少的不用看也能批", () => {
+		const { container } = card(
+			apiCard("cfm_short", { body: { shallowClone: true } }, [
+				{ key: "浅克隆", value: "是" },
+			]),
+		);
 		expect(container.querySelector("dl")?.textContent).toBe("浅克隆是");
 		expect(screen.queryByTestId("confirm-card-details")).toBeNull();
-		expect(screen.getByTestId("confirm-card-request")).not.toHaveAttribute(
-			"open",
-		);
-		expect(screen.getByTestId("confirm-card-request")).toHaveTextContent(
-			"setupScript",
-		);
-		expect(screen.getByRole("button", { name: /^允许/ })).toBeEnabled();
-		unmount();
+		const raw = screen.getByTestId("confirm-card-request");
+		expect(raw).not.toHaveAttribute("open");
+		expect(raw).toHaveTextContent("shallowClone");
+		expect(button(/^允许/)).toBeEnabled();
+	});
 
-		card(req(script));
+	it("原始参数长的要先看全文才能批，不管列成键值后还剩多长", () => {
+		const args = Object.fromEntries(
+			Array.from({ length: 12 }, (_, i) => [`k${i}`, i]),
+		);
+		card(apiCard("cfm_rows", args, [{ key: "名字", value: "x" }]));
+		expect(button(/^允许/)).toBeNull();
+		fireEvent.click(button(/看全文/) as HTMLElement);
+		expect(screen.getByTestId("confirm-card-request")).toHaveAttribute("open");
+		expect(button(/^允许/)).toBeInTheDocument();
+	});
+
+	it("长参数在「内容」里：看全文打开它，里面不再折一段", () => {
+		const script = Array.from({ length: 200 }, (_, i) => `第 ${i} 行`).join(
+			"\n",
+		);
+		card(
+			apiCard(
+				"cfm_script",
+				{ setupScript: script },
+				[],
+				`初始化脚本：\n${script}`,
+			),
+		);
 		const content = screen.getByTestId("confirm-card-details");
 		expect(content.querySelector("summary")).toHaveTextContent("内容");
 		expect(content).not.toHaveAttribute("open");
 		expect(content).not.toHaveTextContent("PATCH");
-		// 展开后就是全文，里面不再折一段
 		expect(content.querySelector(".md-code")).not.toBeNull();
 		expect(content.querySelector("[data-folded]")).toBeNull();
-		expect(screen.queryByRole("button", { name: /^允许/ })).toBeNull();
+		expect(button(/^允许/)).toBeNull();
+		fireEvent.click(button(/看全文/) as HTMLElement);
+		expect(content).toHaveAttribute("open");
+		expect(button(/^允许/)).toBeInTheDocument();
 	});
 
 	it("过了批准截止：写明作废，不能再批", () => {

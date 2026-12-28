@@ -2,6 +2,7 @@ package coord
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 	"unicode"
@@ -122,6 +123,10 @@ func TestAPIConfirmAudit(t *testing.T) {
 	ce.c.SetAPI(&fakeAPI{})
 	id := ce.project("Oryn")
 	conv := ce.assistant()
+	want := map[string]string{
+		"clearDoneProjectTodos": "DELETE /api/v1/projects/" + id + "/todos\n" + `{"id":"` + id + `"}`,
+		"putSecret":             "PUT /api/v1/secrets/K\n" + `{"body":{"mode":"env","value":"***"},"name":"K"}`,
+	}
 	for op, args := range map[string]string{
 		"clearDoneProjectTodos": `{"id":"` + id + `"}`,
 		"putSecret":             `{"name":"K","body":{"value":"s3cret","mode":"env"}}`,
@@ -134,17 +139,7 @@ func TestAPIConfirmAudit(t *testing.T) {
 		ce.c.UIAnswered(ce.ctx, conv.ID, v["confirmationId"].(string), json.RawMessage(`{"confirmed":true}`))
 		acts := ce.actions()
 		require.Len(t, acts, before+1)
-		var got string
-		for _, a := range acts {
-			if strings.HasPrefix(a.Summary, op+" ") {
-				got = a.Summary
-			}
-		}
-		if op == "putSecret" {
-			assert.Equal(t, `putSecret /api/v1/secrets/K {"body":{"mode":"env","value":"***"},"name":"K"}`, got)
-		} else {
-			assert.Equal(t, `clearDoneProjectTodos /api/v1/projects/`+id+`/todos {"id":"`+id+`"}`, got)
-		}
+		assert.True(t, slices.ContainsFunc(acts, func(a db.CoordAction) bool { return a.Summary == want[op] }), "%s：%+v", op, acts)
 	}
 }
 

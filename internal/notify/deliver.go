@@ -326,7 +326,7 @@ func (s *Service) deliverOne(ctx context.Context, now int64, d db.NotificationDe
 		}
 		m.Locale = s.st.OwnerText(ctx, "zh-CN", "en")
 		if c, ok := quickChoice(m.Request); ok && c.Approval() && n.ThreadID != nil {
-			same, err := s.unclear(ctx, n, c, func(_ json.RawMessage, c uiprompt.Choice) string {
+			same, err := s.unclear(ctx, n, c, pushWindow(c), func(_ json.RawMessage, c uiprompt.Choice) string {
 				return approvalText(m.Locale, c, maxPushBody)
 			})
 			m.Unclear = same || err != nil

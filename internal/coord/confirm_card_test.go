@@ -97,7 +97,7 @@ func TestAPICardClearDoneTodos(t *testing.T) {
 		assert.Equal(t, want, params.Title)
 		assert.Empty(t, row.Summary)
 		assert.Empty(t, params.Card.Params)
-		assert.Equal(t, fact("request", "DELETE /api/v1/projects/"+id+"/todos"), params.Card.Facts)
+		assert.Equal(t, fact("request", "DELETE /api/v1/projects/"+id+"/todos\n\n{\n  \"id\": \""+id+"\"\n}"), params.Card.Facts, "编号只在收着的详情里")
 	}
 }
 

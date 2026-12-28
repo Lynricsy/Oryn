@@ -738,7 +738,7 @@ func (s *Service) apiConfirmReq(ctx context.Context, op string, rt apiRoute, pol
 		note = policyNoteZH[key]
 	}
 	shown := shownArgs(rt, pol, req.redacted)
-	card := s.apiCard(op, key, rt, pol, req, label, shown)
+	card := s.apiCard(op, key, rt, pol, req, label)
 	skip := map[string]bool{}
 	if op == opPublishArtifact { // publishFacts 已经写了
 		skip = map[string]bool{"access": true, "version": true, "follow": true}
@@ -762,12 +762,27 @@ func (s *Service) apiConfirmReq(ctx context.Context, op string, rt apiRoute, pol
 	}
 	return confirmReq{
 		Action: actionAPICall, Target: op + " " + req.path, TargetLabel: label, Title: label + "?",
-		Summary: strings.Join(lines, "\n"), AuditThread: auditThread, AuditSummary: req.summary(op), Args: apiConfirmArgs{Op: op, Args: args},
+		Summary: strings.Join(lines, "\n"), AuditThread: auditThread, AuditSummary: apiAudit(op, rt, req, cmp.Or(note, pol.Note), en), Args: apiConfirmArgs{Op: op, Args: args},
 		Card: card,
 	}
 }
 
-// shownArgs 是打码后的参数 JSON，卡面按它列键值，原文在「详情」里：路径参数与 NeedQuery 已写进标题与说明，不再列；只剩请求体时去掉外面那层。
+// apiAudit 是批准后写进操作记录的摘要：地址、打码后的参数、策略说明各一行；英文另在开头写操作名。
+func apiAudit(op string, rt apiRoute, req apiRequest, note string, en bool) string {
+	lines := []string{rt.Method + " " + req.path}
+	if en {
+		lines[0] = op + " — " + lines[0]
+	}
+	if req.redacted != "" && req.redacted != "{}" {
+		lines = append(lines, req.redacted)
+	}
+	if note != "" {
+		lines = append(lines, note)
+	}
+	return truncRunes(strings.Join(lines, "\n"), confirmSummaryMax)
+}
+
+// shownArgs 是要列成键值的那部分打码参数，全部的在「详情」里：路径参数与 NeedQuery 已写进标题与说明，不再列；只剩请求体时去掉外面那层。
 // 没有别的参数时为空串。
 func shownArgs(rt apiRoute, pol opPolicy, redacted string) string {
 	var args map[string]json.RawMessage
@@ -812,13 +827,13 @@ const (
 
 // apiCard 是 api_call 确认卡的卡面：操作、策略说明与原始请求（客户端收在「详情」里）；参数的键值由调用方加；改全局 Agent 配置文件时另附前后对比
 // （当前内容读自全局配置，密钥类值打码）。
-func (s *Service) apiCard(op, key string, rt apiRoute, pol opPolicy, req apiRequest, label, shown string) *confirmCard {
+func (s *Service) apiCard(op, key string, rt apiRoute, pol opPolicy, req apiRequest, label string) *confirmCard {
 	card := &confirmCard{Kind: cardAPICall, Object: label, Reason: reasonAPISensitive}
 	note := pol.Note
 	if pol.Class == opWrite { // ConfirmWhen 命中才走到确认卡
 		card.Reason, note = reasonAPICondition, cmp.Or(pol.ConfirmNote, note)
 	}
-	card.Facts = fact("request", rawRequest(rt.Method, req.path, shown))
+	card.Facts = fact("request", rawRequest(rt.Method, req.path, req.redacted))
 	if note != "" {
 		// 策略说明是英文：以操作名作代码，客户端有译文时显示译文
 		card.Facts = append(card.Facts, confirmFact{Key: "note", Value: note, Code: key})

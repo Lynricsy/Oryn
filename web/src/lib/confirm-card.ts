@@ -120,6 +120,13 @@ export function parseConfirmCard(req: ExtensionUiRequest): ConfirmCard | null {
 	};
 }
 
+/** 接口操作打码后的全部参数（JSON，「详情」里地址后面那段）；没有参数、旧控制面的卡为 undefined。 */
+export function requestArgs(card: ConfirmCard): string | undefined {
+	const raw = card.facts.find((f) => f.key === "request")?.value;
+	const at = raw?.indexOf("\n\n") ?? -1;
+	return at < 0 ? undefined : raw?.slice(at + 2);
+}
+
 /** 键值的值要按语言包翻译的键：值是枚举（事项状态、定时模式、建立者）。 */
 const VALUE_KEYS: Record<string, string> = {
 	status: "workItems.status",

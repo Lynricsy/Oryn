@@ -203,11 +203,11 @@ func argLine(f confirmFact, en bool, sep string) string {
 	return f.Key + "：" + strings.TrimPrefix(sep, " ") + f.Value
 }
 
-// rawRequest 是「详情」里的原始请求：地址，加打码后的参数 JSON。
-func rawRequest(method, path, shown string) string {
+// rawRequest 是「详情」里的原始请求：地址，空一行，加打码后的全部参数 JSON。网页按这段 JSON 的长短决定要不要先看全文才能批。
+func rawRequest(method, path, args string) string {
 	s := method + " " + path
 	var buf bytes.Buffer
-	if shown != "" && json.Indent(&buf, []byte(shown), "", "  ") == nil {
+	if args != "" && args != "{}" && json.Indent(&buf, []byte(args), "", "  ") == nil {
 		s += "\n\n" + buf.String()
 	}
 	return truncRunes(s, confirmParamsMax)
