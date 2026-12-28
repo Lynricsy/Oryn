@@ -1834,8 +1834,11 @@ export const Transcript = memo(function Transcript({
 			if (left > view) el.scrollTop = el.scrollHeight - view * (1 + JUMP_LEAD);
 			if (glide.current) return;
 			let last = performance.now();
+			let shown = last;
 			const tick = (now: number) => {
 				glide.current = 0;
+				const frame = now - shown;
+				shown = now;
 				const el = scrollRef.current;
 				if (
 					!el ||
@@ -1866,7 +1869,8 @@ export const Transcript = memo(function Transcript({
 					if (rest < -1) pullBack();
 					return;
 				}
-				const dt = Math.min(48, Math.max(0, elapsed));
+				// 一帧卡久了按实际过去的时间走，一步就到底附近，不会越过去；平常的帧一步最多算 48ms
+				const dt = Math.max(0, frame > 48 ? elapsed : Math.min(48, elapsed));
 				last = now;
 				const step = rest * (1 - Math.exp(-dt / FOLLOW_TAU));
 				pulling.current = false;

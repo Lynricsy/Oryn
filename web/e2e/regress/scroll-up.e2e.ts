@@ -817,3 +817,72 @@ test("在代码里滚到头，接着滚带动了对话：算翻开，不被拉�
 	await grows(page, 200);
 	expect(Math.abs((await place(page)).top - top)).toBeLessThan(3);
 });
+
+test("每帧都要 0.4 秒：跟得上，不冲过头，停下后正好到底", async ({
+	page,
+	isMobile,
+}) => {
+	test.skip(isMobile, "和电脑同一段代码");
+	test.setTimeout(120_000);
+	await open(page, WORK, false);
+	const { late, back, still } = await page.evaluate(async (id) => {
+		const el = document.querySelector("[data-testid=transcript]");
+		if (!el) throw new Error("没有对话");
+		const mock = (globalThis as unknown as Probe).__orynMock;
+		let busy = true;
+		const jam = () => {
+			const until = performance.now() + 400;
+			while (performance.now() < until);
+			if (busy) requestAnimationFrame(jam);
+		};
+		requestAnimationFrame(jam);
+		let done = false;
+		const over = mock
+			.runTextReply(id, "又写了一行，把画面顶高一点。\n\n".repeat(20))
+			.then(() => {
+				done = true;
+			});
+		const seen: { left: number; top: number; all: number }[] = [];
+		const look = () => {
+			seen.push({
+				left: el.scrollHeight - el.clientHeight - el.scrollTop,
+				top: el.scrollTop,
+				all: el.scrollHeight,
+			});
+		};
+		const frame = () => new Promise((ok) => requestAnimationFrame(ok));
+		while (!done && seen.length < 25) {
+			// 上一帧长出来的，这一帧就该追上：跳过刚长出来的那一截，看隔一帧还剩多少
+			const end = el.scrollHeight - el.clientHeight;
+			await frame();
+			await frame();
+			look();
+			const last = seen.at(-1);
+			if (last) last.left = end - el.scrollTop;
+		}
+		await over;
+		// 字出完后还会平滑地补几帧；到底了要停得住
+		let still = 0;
+		for (let i = 0; i < 8 && still < 3; i++) {
+			await frame();
+			look();
+			still = (seen.at(-1)?.left ?? 9) <= 1 ? still + 1 : 0;
+		}
+		busy = false;
+		return {
+			// 刚开始长的那一截可能正好卡在两帧之间，读到一两次不算
+			late: seen.filter((x) => x.left > 10).length,
+			// 新一轮开始时上一轮会收起，总高变小，位置跟着小不算
+			back: Math.max(
+				...seen.map((x, i) => {
+					const was = seen[i - 1] ?? x;
+					return x.all < was.all ? 0 : was.top - x.top;
+				}),
+			),
+			still,
+		};
+	}, WORK);
+	expect(late, "隔两帧还没追上的次数").toBeLessThanOrEqual(2);
+	expect(back, "往回弹了").toBeLessThanOrEqual(1);
+	expect(still, "停下后 8 帧内没到底，或到了又离开").toBe(3);
+});
