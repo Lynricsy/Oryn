@@ -38,6 +38,13 @@ export function ClipboardBody({
 	const { t } = useTranslation();
 	const [draft, setDraft] = useState("");
 	const [sent, setSent] = useState(false);
+	/** 发出去之后提示一次，过一会儿收起 */
+	const [told, setTold] = useState(false);
+	useEffect(() => {
+		if (!told) return;
+		const timer = setTimeout(() => setTold(false), 4000);
+		return () => clearTimeout(timer);
+	}, [told]);
 	return (
 		<div
 			className={`flex flex-col ${based ? "gap-2.5" : "gap-3"}`}
@@ -80,19 +87,25 @@ export function ClipboardBody({
 					onChange={(e) => {
 						setDraft(e.target.value);
 						setSent(false);
+						setTold(false);
 					}}
 				/>
 				<div className="mt-1.5 flex items-center justify-between gap-2">
 					<span className="text-faint text-xs" role="status">
-						{sent ? t("deskPanel.clip.sent") : t("deskPanel.clip.pasteHint")}
+						{told && (
+							<span className="act-told">{t("deskPanel.clip.sent")}</span>
+						)}
 					</span>
 					<Button
-						size="sm"
+						size={based ? "md" : "sm"}
 						variant="primary"
+						className={based ? "act-btn" : ""}
 						icon="send"
 						disabled={disabled || !draft}
 						onClick={() => {
-							setSent(onSend(draft));
+							const ok = onSend(draft);
+							setSent(ok);
+							setTold(ok);
 						}}
 					>
 						{t("deskPanel.clip.send")}

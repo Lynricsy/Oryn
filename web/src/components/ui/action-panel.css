@@ -144,16 +144,6 @@
 [data-theme="dark"] .float-sheet .glass[data-floating]::before {
 	background: oklch(0.3 0.015 230);
 }
-.fs-inner {
-	animation: fs-inner 0.22s cubic-bezier(0.22, 0.9, 0.3, 1);
-}
-@keyframes fs-inner {
-	from {
-		opacity: 0;
-		transform: translateX(18px);
-	}
-}
-
 /* ---------- 面板里的内容（手机弹窗与电脑菜单共用） ---------- */
 .act {
 	display: flex;
@@ -361,6 +351,24 @@
 	inset: -4px -3px;
 }
 
+/* 面板里的小按钮：点按区补到 44 */
+@media (pointer: coarse) {
+	.float-sheet .act-base .tap::after {
+		inset-block: min(0px, (100% - 44px) / 2);
+	}
+}
+/* 冒出来过一会儿就收的一句 */
+.act-told {
+	display: inline-block;
+	animation: act-told 0.2s var(--ease);
+}
+@keyframes act-told {
+	from {
+		opacity: 0;
+		transform: translateY(4px);
+	}
+}
+
 /* 当前用着的那一份：一整张可点的卡 */
 .act-hero-btn {
 	display: flex;
@@ -390,7 +398,12 @@
 	}
 	.act-groups:has(> :nth-child(2)) {
 		display: grid;
+		align-items: start;
 		grid-template-columns: 1fr 1fr;
+	}
+	/* 有一组只剩一行时不分两列，免得空出半边 */
+	.float-sheet .act-groups:has(> .act-base > :only-child) {
+		grid-template-columns: 1fr;
 	}
 }
 /* 字大、一格放不下一个词：格子排成行 */
@@ -513,8 +526,8 @@
 	.fs-round > i {
 		transition: none;
 	}
-	.fs-inner,
-	.act-sure {
+	.act-sure,
+	.act-told {
 		animation: none;
 	}
 	.act-item[data-act="tile"]:not([data-why]):active {
