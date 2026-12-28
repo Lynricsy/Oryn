@@ -308,7 +308,7 @@ export class MockRelayQuotas {
 		);
 		if (!q)
 			return Response.json(
-				{ error: { code: "not_found", message: "没有这个供应商" } },
+				{ code: "not_found", message: "没有这个供应商" },
 				{ status: 404 },
 			);
 		if (m[2] && method === "POST") {
@@ -319,6 +319,16 @@ export class MockRelayQuotas {
 		}
 		if (!m[2] && method === "PUT") {
 			const body: Schemas["RelayQuotaUpdate"] = await req.json();
+			// 控制面只确认密钥是不是受限的；权限不够、没有账号的照样能存
+			const no =
+				body.mode === "sub2api" && body.token
+					? sub2api(body.token).error?.code
+					: undefined;
+			if (no && no !== "missing_permission" && no !== "no_accounts")
+				return Response.json(
+					{ code: `relay_${no}`, message: "没有保存" },
+					{ status: 400 },
+				);
 			q.reading =
 				body.mode === "off"
 					? NONE

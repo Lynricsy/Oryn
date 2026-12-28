@@ -6626,7 +6626,8 @@ export interface paths {
         get?: never;
         /**
          * 设置一个供应商的额度从哪来、给哪些模型用
-         * @description 供应商不在 models.yml 里 → 404；地址不合规 → 400 `invalid_request`。地址换了主机而没有重填令牌时，存着的令牌一并删掉。
+         * @description 供应商不在 models.yml 里 → 404；地址不合规 → 400 `invalid_request`。`sub2api` 的新密钥先去确认是受限的，不是、或确认不了就不保存 → 400，
+         *     `code` 是 `relay_` 加读数里的错误码（如 `relay_full_access`）。地址换了主机而没有重填令牌时，存着的令牌一并删掉。
          */
         put: operations["putRelayQuota"];
         post?: never;

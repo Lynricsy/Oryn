@@ -50,6 +50,13 @@ func (e *InvalidError) Error() string { return e.Reason }
 
 func invalid(s string) error { return &InvalidError{Reason: s} }
 
+// RefusedError：sub2api 的密钥没有确认是受限的，不保存。Code 与「试一下」读数里的错误码相同。
+type RefusedError struct{ Code apigen.RelayQuotaErrorCode }
+
+func (e *RefusedError) Error() string {
+	return "没有确认这把密钥是受限管理密钥，没有保存"
+}
+
 // Config 是 Service 的依赖。
 type Config struct {
 	Store *store.Store
@@ -477,7 +484,7 @@ func (s *Service) ask(ctx context.Context, p provider, mode apigen.RelayQuotaMod
 		return out
 	}
 	if mode == apigen.RelayQuotaSub2API {
-		list, ans, err := s.sub2api(ctx, raw, token, known == apigen.RelayQuotaFromSub2API)
+		list, ans, err := s.sub2api(ctx, raw, token)
 		if err != nil {
 			out.Source, out.Error = apigen.RelayQuotaFromSub2API, err
 			return out, ans.wait
@@ -719,6 +726,11 @@ func (s *Service) Put(ctx context.Context, key string, in apigen.RelayQuotaUpdat
 	default:
 		return apigen.RelayQuota{}, invalid("不认识的来源")
 	}
+	if v := strings.TrimSpace(val(in.Token)); in.Mode == apigen.RelayQuotaSub2API && v != "" {
+		if _, err := confirmScoped(ctx, raw, v); err != nil {
+			return apigen.RelayQuota{}, &RefusedError{Code: err.Code}
+		}
+	}
 	if _, err := s.reconcile(ctx, ps); err != nil {
 		return apigen.RelayQuota{}, err
 	}
@@ -733,9 +745,6 @@ func (s *Service) Put(ctx context.Context, key string, in apigen.RelayQuotaUpdat
 		v := strings.TrimSpace(*in.Token)
 		if len(v) > 8192 {
 			return apigen.RelayQuota{}, invalid("令牌太长")
-		}
-		if in.Mode == apigen.RelayQuotaSub2API && !strings.HasPrefix(v, scopedKeyPrefix) {
-			return apigen.RelayQuota{}, invalid("要填受限管理密钥，以 " + scopedKeyPrefix + " 开头")
 		}
 		u, _ := url.Parse(raw)
 		if _, err := s.cfg.Vault.Put(ctx, tokenName(key), secrets.ModeProxy, v, []string{u.Hostname()}); err != nil {

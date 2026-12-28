@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/relayquota"
 )
 
 const scopedKey = "adm_sc_ab12_secretpart"
@@ -23,6 +24,7 @@ type sub2api struct {
 	*httptest.Server
 	mu       sync.Mutex
 	full     bool // 密钥是全权的
+	down     bool // 一律回 500
 	noList   bool
 	noUsage  bool
 	accounts string
@@ -47,6 +49,8 @@ func newSub2api(t *testing.T) *sub2api {
 		switch {
 		case !api:
 			http.NotFound(w, r)
+		case s.down:
+			deny(w, 500)
 		case r.Header.Get("X-Api-Key") != scopedKey:
 			deny(w, 401)
 		case path == "/system/version" && s.full:
@@ -128,7 +132,7 @@ func TestSub2apiReads(t *testing.T) {
 		assert.NotContains(t, h, "force")
 	}
 
-	// 有一个账号没读到：它留着上次的数，别的照常；认过的密钥不再试权限
+	// 有一个账号没读到：它留着上次的数，别的照常
 	s.set(func() { s.usage["7"], s.hits = "", nil })
 	e.skip(10 * time.Minute)
 	q = e.settled("p")
@@ -136,7 +140,54 @@ func TestSub2apiReads(t *testing.T) {
 	assert.Equal(t, apigen.RelayQuotaUnavailable, *q.Reading.Accounts[0].Error)
 	assert.Equal(t, a.Windows, q.Reading.Accounts[0].Windows)
 	assert.Equal(t, a.SeenAt, q.Reading.Accounts[0].SeenAt)
-	assert.NotContains(t, s.seen(), "GET /sub/api/v1/admin/system/version")
+}
+
+const (
+	askVersion  = "GET /sub/api/v1/admin/system/version"
+	askAccounts = "GET /sub/api/v1/admin/accounts?page=1&page_size=100"
+)
+
+// 权限在 sub2api 那边随时能改：不确认是受限的就不存，每次读账号之前也重新确认。
+func TestSub2apiConfirmsEveryTime(t *testing.T) {
+	ctx := context.Background()
+	e, s := newSub2apiEnv(t)
+	put := func() error {
+		_, err := e.s.Put(ctx, "p", apigen.RelayQuotaUpdate{Mode: apigen.RelayQuotaSub2API, URL: new(s.URL + "/sub"), Token: new(scopedKey)})
+		return err
+	}
+	refused := func(why string, code apigen.RelayQuotaErrorCode) {
+		t.Helper()
+		var bad *relayquota.RefusedError
+		require.ErrorAs(t, put(), &bad, why)
+		assert.Equal(t, code, bad.Code, why)
+		assert.NotContains(t, bad.Error(), scopedKey)
+		q := e.settled("p")
+		assert.False(t, q.HasToken, why)
+		assert.Equal(t, apigen.RelayQuotaAuto, q.Mode, why)
+		assert.NotContains(t, s.seen(), askAccounts, why)
+	}
+	s.set(func() { s.full = true })
+	refused("全权的，没试过就直接存", apigen.RelayErrFullAccess)
+	s.set(func() { s.full, s.down = false, true })
+	refused("确认不了权限", apigen.RelayErrStatus)
+
+	// 存进去以后第一次读就碰上对方出错，恢复时已经成了全权的
+	s.set(func() { s.down = false })
+	require.NoError(t, put())
+	e.settled("p")
+	for _, down := range []bool{true, false} {
+		s.set(func() { s.down, s.full, s.hits = down, !down, nil })
+		e.skip(10 * time.Minute)
+		q := e.settled("p")
+		assert.Equal(t, []string{askVersion}, s.seen(), "没确认受限就不读账号")
+		if down {
+			assert.Equal(t, apigen.RelayErrStatus, q.Reading.Error.Code)
+			assert.NotEmpty(t, q.Reading.Accounts, "上次的数留着")
+		} else {
+			assert.Equal(t, apigen.RelayErrFullAccess, q.Reading.Error.Code)
+			assert.Empty(t, q.Reading.Accounts)
+		}
+	}
 }
 
 func TestSub2apiErrors(t *testing.T) {

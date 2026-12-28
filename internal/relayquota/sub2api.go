@@ -36,37 +36,52 @@ func sub2apiBase(raw string) (string, error) {
 	return (&url.URL{Scheme: u.Scheme, Host: u.Host, Path: path}).String(), nil
 }
 
-// sub2api 用受限管理密钥取一次。known 为真表示这把密钥上次已经认过不是全权的。
-func (s *Service) sub2api(ctx context.Context, base, key string, known bool) ([]apigen.RelayQuotaAccount, answer, *apigen.RelayQuotaError) {
+// getter 是 fetch，或带 30 秒缓存的 Service.get。
+type getter func(context.Context, string, credential) (answer, *apigen.RelayQuotaError)
+
+// sub2apiGet 问一个管理接口，返回外壳里的 data。
+func sub2apiGet(ctx context.Context, get getter, base, key, path string) (map[string]any, answer, *apigen.RelayQuotaError) {
+	ans, err := get(ctx, base+"/api/v1/admin"+path, credential{"X-Api-Key", key})
+	if err != nil {
+		if err.Code == apigen.RelayErrUnauthorized && val(err.Status) == 403 {
+			err = &apigen.RelayQuotaError{Code: apigen.RelayErrMissingPermission, Status: err.Status}
+		}
+		return nil, ans, err
+	}
+	body, _ := ans.body.(map[string]any)
+	data, ok := body["data"].(map[string]any)
+	if !ok {
+		return nil, ans, fail(apigen.RelayErrNotFound)
+	}
+	return data, ans, nil
+}
+
+// confirmScoped 确认这把密钥此刻是受限的，确认不了也算没通过。受限密钥也能随时改成全权，所以存之前和每次读账号之前都要问，
+// 而且不用缓存里的答复。
+func confirmScoped(ctx context.Context, base, key string) (answer, *apigen.RelayQuotaError) {
 	if key == "" {
-		return nil, answer{}, fail(apigen.RelayErrNoKey)
+		return answer{}, fail(apigen.RelayErrNoKey)
 	}
 	if !strings.HasPrefix(key, scopedKeyPrefix) {
-		return nil, answer{}, fail(apigen.RelayErrNotScoped)
+		return answer{}, fail(apigen.RelayErrNotScoped)
+	}
+	switch _, ans, err := sub2apiGet(ctx, fetch, base, key, "/system/version"); {
+	case err == nil:
+		return ans, fail(apigen.RelayErrFullAccess)
+	case err.Code == apigen.RelayErrMissingPermission:
+		return ans, nil
+	default:
+		return ans, err
+	}
+}
+
+// sub2api 用受限管理密钥取一次。
+func (s *Service) sub2api(ctx context.Context, base, key string) ([]apigen.RelayQuotaAccount, answer, *apigen.RelayQuotaError) {
+	if ans, err := confirmScoped(ctx, base, key); err != nil {
+		return nil, ans, err
 	}
 	get := func(path string) (map[string]any, answer, *apigen.RelayQuotaError) {
-		ans, err := s.get(ctx, base+"/api/v1/admin"+path, credential{"X-Api-Key", key})
-		if err != nil {
-			if err.Code == apigen.RelayErrUnauthorized && val(err.Status) == 403 {
-				err = &apigen.RelayQuotaError{Code: apigen.RelayErrMissingPermission, Status: err.Status}
-			}
-			return nil, ans, err
-		}
-		body, _ := ans.body.(map[string]any)
-		data, ok := body["data"].(map[string]any)
-		if !ok {
-			return nil, ans, fail(apigen.RelayErrNotFound)
-		}
-		return data, ans, nil
-	}
-	if !known {
-		_, ans, err := get("/system/version")
-		if err == nil {
-			return nil, ans, fail(apigen.RelayErrFullAccess)
-		}
-		if err.Code != apigen.RelayErrMissingPermission {
-			return nil, ans, err
-		}
+		return sub2apiGet(ctx, s.get, base, key, path)
 	}
 	list, ans, err := get(fmt.Sprintf("/accounts?page=1&page_size=%d", 100))
 	if err != nil {

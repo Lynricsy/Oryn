@@ -7,6 +7,7 @@ import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useSearchParams } from "react-router";
 import { useAntigravity } from "../../api/antigravity-queries";
+import { ApiError } from "../../api/client";
 import { useModelCatalog } from "../../api/model-catalog-queries";
 import { useProviderLogins } from "../../api/provider-login-queries";
 import {
@@ -298,6 +299,10 @@ function QuotaDialog({
 	/** 主人填的地址不自动对，先替主人选好同一家的，保存就算确认 */
 	const suggested = (a: RelayQuotaAccount) =>
 		typing && !bindings[a.key] ? a.auto : undefined;
+	/** 已经认出不是受限的，不能存 */
+	const refused =
+		reading?.error?.code === "not_scoped" ||
+		reading?.error?.code === "full_access";
 	const save = useSaveRelayQuota(q.provider, () => ({
 		...body,
 		bindings: {
@@ -318,6 +323,7 @@ function QuotaDialog({
 	/** 改了来源、地址或令牌：手上和路上的结果都不是这一份的了 */
 	const stale = () => {
 		attempt.reset();
+		save.reset();
 		setTried(undefined);
 	};
 	const change = (next: Mode) => {
@@ -380,8 +386,14 @@ function QuotaDialog({
 					<Button
 						variant="primary"
 						busy={save.isPending}
-						disabled={!ready}
-						onClick={() => save.mutate(undefined, { onSuccess: onClose })}
+						disabled={!ready || refused}
+						onClick={() =>
+							save.mutate(undefined, {
+								onSuccess: onClose,
+								// 没试就存、被服务端拦下的：和「试一下」一样写在结果里
+								onError: (e) => setTried(refusal(e)),
+							})
+						}
 					>
 						{t("common.save")}
 					</Button>
@@ -489,7 +501,9 @@ function QuotaDialog({
 						</div>
 					</>
 				)}
-				<ErrorText error={attempt.error ?? save.error} />
+				<ErrorText
+					error={attempt.error ?? (refusal(save.error) ? null : save.error)}
+				/>
 				{attempt.isPending ? (
 					<Result>
 						<p className="flex items-center gap-2 text-muted text-xs">
@@ -645,6 +659,15 @@ const ownOf = (r: Pick<RelayQuotaReading, "source" | "error">) =>
 	r.source === "sub2api"
 		? SUB2API_OWN.find((c) => c === r.error?.code)
 		: undefined;
+
+/** 存的时候服务端确认密钥没通过：错误码是 `relay_` 加读数里的码 */
+function refusal(e: unknown): RelayQuotaReading | undefined {
+	if (!(e instanceof ApiError && e.code.startsWith("relay_"))) return undefined;
+	const code = e.code.slice("relay_".length) as NonNullable<
+		RelayQuotaReading["error"]
+	>["code"];
+	return { source: "sub2api", accounts: [], issues: [], error: { code } };
+}
 
 function errorName(
 	r: Pick<RelayQuotaReading, "source" | "error">,

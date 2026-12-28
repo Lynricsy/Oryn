@@ -134,8 +134,14 @@ it("sub2api：地址先填供应商自己的，没有密钥不能存；换来源
 	};
 	attempt("admin-0123");
 	expect(await dialog.findByText("不是受限密钥")).toBeVisible();
+	const save = () => dialog.getByRole("button", { name: "保存" });
+	expect(save()).toBeDisabled();
 	attempt("adm_sc_few");
 	expect(await dialog.findByText("权限不够")).toBeVisible();
+	expect(save()).toBeEnabled();
+	attempt("adm_sc_full");
+	expect(await dialog.findByText("密钥权限太大")).toBeVisible();
+	expect(save()).toBeDisabled();
 	attempt("adm_sc_401");
 	expect(await dialog.findByText("密钥不对")).toBeVisible();
 	attempt("adm_sc_ok");
@@ -155,6 +161,32 @@ it("sub2api：地址先填供应商自己的，没有密钥不能存；换来源
 		token: "adm_sc_ok",
 		bindings: { "claude:max-main": ["brand:anthropic"] },
 	});
+});
+
+it("sub2api：没点试一下就存，不是受限的不落库，写同样的原因", async () => {
+	const dialog = await open("relay");
+	fireEvent.click(dialog.getByRole("button", { name: "sub2api" }));
+	const key = dialog.getByLabelText("限定账号的受限管理密钥", {
+		selector: "input",
+	});
+	const save = () => dialog.getByRole("button", { name: "保存" });
+	for (const [value, why] of [
+		["admin-0123", "不是受限密钥"],
+		["adm_sc_full", "密钥权限太大"],
+	] as const) {
+		fireEvent.change(key, { target: { value } });
+		expect(dialog.queryByText(why)).toBeNull();
+		fireEvent.click(save());
+		expect(await dialog.findByText(why)).toBeVisible();
+		expect(dialog.queryByRole("alert")).toBeNull();
+		expect(save()).toBeDisabled();
+	}
+	const q = server.relayQuotas.providers.find((p) => p.provider === "relay");
+	expect(q).toMatchObject({ mode: "auto", hasToken: false });
+	fireEvent.change(key, { target: { value: "adm_sc_few" } });
+	fireEvent.click(save());
+	await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+	expect(q).toMatchObject({ mode: "sub2api", hasToken: true });
 });
 
 it("试到一半改了地址：先前那次的结果不算", async () => {
