@@ -110,7 +110,7 @@ func TestCIReadPullChecksRecorded(t *testing.T) {
 	e.s.flush(e.ctx)
 	got := e.delivered()
 	require.Len(t, got, 1)
-	assert.Contains(t, got[0], "- lint (failure) https://ci.test/102\n- ext (failure) https://ci.test/104\n")
+	assert.Equal(t, []eventCheck{{"lint", "failure", "https://ci.test/102"}, {"ext", "failure", "https://ci.test/104"}}, eventOf(t, got[0]).Items[0].Checks)
 	assert.NotContains(t, got[0], "build")
 }
 

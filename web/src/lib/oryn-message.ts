@@ -298,6 +298,29 @@ export interface OrynMessage {
 	automation?: OrynAutomationItem[];
 	/** 后台研究的发现：包裹里的各项 */
 	research?: OrynResearchFinding[];
+	/** GitHub 回流：数据块里的各条 */
+	github?: OrynGitHubEvent;
+}
+
+/** GitHub 回流的一条（`internal/github/message.go` 的 `eventItem`）；`external` 为真表示作者没有确认到的写权限。 */
+export interface OrynGitHubItem {
+	kind: string;
+	external: boolean;
+	author?: string;
+	state?: string;
+	path?: string;
+	line?: number;
+	body?: string;
+	sha?: string;
+	checks: { name: string; conclusion: string; url: string }[];
+	/** 没列出的失败检查数 */
+	more: number;
+}
+
+export interface OrynGitHubEvent {
+	title: string;
+	url: string;
+	items: OrynGitHubItem[];
 }
 
 const SCHEDULE_RE =
@@ -786,6 +809,45 @@ function unwrapResearch(rest: string): OrynResearchFinding[] | null {
 	return out;
 }
 
+/** 地址行、空行、一行 JSON 的数据块；块后是给 agent 的说明，不显示。 */
+const GITHUB_BLOCK_RE =
+	/^(?:Issue|Pull request): (\S+)\n\n<untrusted-github-content>\n(.*)\n<\/untrusted-github-content>\n/;
+
+/** GitHub 回流的数据块。旧消息（正文直接排在外面）或认不出时返回 null（按原文显示）。 */
+function unwrapGitHub(rest: string): OrynGitHubEvent | null {
+	const m = GITHUB_BLOCK_RE.exec(rest);
+	if (!m) return null;
+	let v: Record<string, unknown> | null;
+	try {
+		v = JSON.parse(m[2] ?? "");
+	} catch {
+		return null;
+	}
+	if (!Array.isArray(v?.items)) return null;
+	return {
+		title: str(v.title) ?? "",
+		url: m[1] ?? "",
+		items: v.items.map((o: Record<string, unknown>) => ({
+			kind: str(o.kind) ?? "",
+			external: o.external === true,
+			author: str(o.author),
+			state: str(o.state),
+			path: str(o.path),
+			line: typeof o.line === "number" ? o.line : undefined,
+			body: str(o.body),
+			sha: str(o.sha),
+			checks: Array.isArray(o.checks)
+				? o.checks.map((c: Record<string, unknown>) => ({
+						name: str(c.name) ?? "",
+						conclusion: str(c.conclusion) ?? "",
+						url: str(c.url) ?? "",
+					}))
+				: [],
+			more: typeof o.more === "number" ? o.more : 0,
+		})),
+	};
+}
+
 /** 提问卡结果的正文：一行说明 + 一行 JSON。认不出时返回 null（按原文显示）。 */
 function questionBody(rest: string): OrynQuestion | null {
 	try {
@@ -885,6 +947,10 @@ export function parseOrynMessage(text: string): OrynMessage | null {
 		const research = unwrapResearch(rest);
 		if (research) return { line, header, body: "", research };
 	}
+	if (header.kind === "github" && header.source === "event") {
+		const github = unwrapGitHub(rest);
+		if (github) return { line, header, body: "", github };
+	}
 	if (header.kind === "question") {
 		const question = questionBody(rest);
 		if (question) return { line, header, body: "", question };
@@ -944,7 +1010,7 @@ export function parseAutoMessage(
 /** 自动消息的语气：转录里的事件卡据此给来源图标方块与描边上色，坏消息一眼可见。 */
 export type OrynTone = "neutral" | "ok" | "warn" | "err";
 
-/** GitHub 回流正文的段落开头（`internal/github/message.go` 的 `composeSection`）。 */
+/** 旧的 GitHub 回流（0.5.0 之前，正文直接排在外面）的段落开头。 */
 const CI_FAILED_RE = /^CI failed on \S+:$/m;
 const CHANGES_REQUESTED_RE = /^@\S+ reviewed \(changes requested\)/m;
 
@@ -958,6 +1024,13 @@ export function orynTone(msg: OrynMessage): OrynTone {
 	switch (h.kind) {
 		case "github":
 			if (h.source !== "event") return "neutral";
+			if (msg.github) {
+				const items = msg.github.items;
+				if (items.some((it) => it.kind === "ci")) return "err";
+				return items.some((it) => it.state === "changes_requested")
+					? "warn"
+					: "neutral";
+			}
 			if (CI_FAILED_RE.test(msg.body)) return "err";
 			return CHANGES_REQUESTED_RE.test(msg.body) ? "warn" : "neutral";
 		case "report":
@@ -1048,6 +1121,8 @@ export function orynSummary(msg: OrynMessage): string {
 			return msg.automation?.map((it) => it.name).join("、") ?? "";
 		case "research":
 			return msg.research?.map((it) => it.title).join("、") ?? "";
+		case "github":
+			return msg.github?.title ?? firstLine(msg.body);
 		case "notes":
 			return [h.title, h.did].filter(Boolean).join(" · ");
 		case "notice":

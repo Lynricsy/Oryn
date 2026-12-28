@@ -545,4 +545,13 @@ func TestStartRejectsWhatCannotBeChecked(t *testing.T) {
 	assert.Equal(t, CodeBusy, code(StartParams{Role: "slow"}))
 	_, err := e.s.Start(e.ctx, "T-"+strings.Repeat("0", 8), StartParams{Role: "slow"})
 	require.ErrorIs(t, err, threads.ErrNotFound)
+	// 不可信线程不能换人查：检查线程会带着它的内容另开环境
+	require.NoError(t, e.st.Q.SetThreadState(e.ctx, db.SetThreadStateParams{ID: e.thread, State: threads.StateIdle}))
+	for _, table := range []string{"threads", "orbs"} {
+		_, err = e.st.DB.ExecContext(e.ctx, `UPDATE `+table+` SET untrusted = 1`)
+		require.NoError(t, err)
+		assert.Equal(t, CodeUnsupported, code(StartParams{Role: "slow"}), table)
+		_, err = e.st.DB.ExecContext(e.ctx, `UPDATE `+table+` SET untrusted = 0`)
+		require.NoError(t, err)
+	}
 }

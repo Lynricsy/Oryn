@@ -167,21 +167,62 @@ export function QuickAnswerHost(): ReactNode {
 
 /** 铃铛旁的「快速作答」：点开快答浮层，件数写在收件箱入口；没有等你的项时不显示。 */
 export function WaitingPill(): ReactNode {
-	const { t } = useTranslation();
 	const n = useWaitingQueue().length;
-	if (n === 0) return null;
+	return n > 0 ? <Pill count={n} /> : null;
+}
+
+/**
+ * 一行里最先让位的就是它：外层按整颗胶囊的宽度参与排版，被压窄时只留图标（macOS 红绿灯旁、窄侧栏）。
+ * 整宽由看不见的 `full` 撑着，收成图标后量到的仍是整宽，不会来回跳。
+ */
+function Pill({ count }: { count: number }): ReactNode {
+	const { t } = useTranslation();
+	const box = useRef<HTMLSpanElement>(null);
+	const full = useRef<HTMLSpanElement>(null);
+	const [fits, setFits] = useState(true);
+	useLayoutEffect(() => {
+		const b = box.current;
+		const f = full.current;
+		if (!b || !f) return;
+		const check = () =>
+			setFits(
+				f.getBoundingClientRect().width <=
+					b.getBoundingClientRect().width + 0.5,
+			);
+		check();
+		if (typeof ResizeObserver === "undefined") return;
+		const ro = new ResizeObserver(check);
+		ro.observe(b);
+		ro.observe(f);
+		return () => ro.disconnect();
+	}, []);
+	const label = t("attention.quick.open");
 	return (
-		<button
-			type="button"
-			data-waiting-pill=""
-			title={t("attention.quick.pill", { count: n })}
-			aria-haspopup="dialog"
-			onClick={openQuickAnswer}
-			className="inline-flex h-6 shrink-0 items-center gap-1 rounded-full bg-accent-soft px-2 font-medium text-accent-ink text-xs tabular-nums transition-colors duration-150 hover:bg-accent/20"
+		<span
+			ref={box}
+			className="flex min-w-6 shrink-[9999] flex-col items-end font-medium text-xs"
 		>
-			<Icon name="bolt" size={12} aria-hidden />
-			{t("attention.quick.open")}
-		</button>
+			<span
+				ref={full}
+				aria-hidden
+				className="invisible flex h-0 shrink-0 gap-1 whitespace-nowrap px-2"
+			>
+				<Icon name="bolt" size={12} />
+				{label}
+			</span>
+			<button
+				type="button"
+				data-waiting-pill=""
+				aria-label={label}
+				title={t("attention.quick.pill", { count })}
+				aria-haspopup="dialog"
+				onClick={openQuickAnswer}
+				className={`relative inline-flex h-6 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-full bg-accent-soft text-accent-ink tabular-nums transition-colors duration-150 after:absolute after:-inset-0.5 after:rounded-full hover:bg-accent/20 ${fits ? "px-2" : "w-6"}`}
+			>
+				<Icon name="bolt" size={12} aria-hidden />
+				{fits && label}
+			</button>
+		</span>
 	);
 }
 

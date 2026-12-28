@@ -1007,6 +1007,7 @@ func (s *Service) onReadyLocked(ctx context.Context, t *thread) {
 		return
 	}
 	s.dispatchReadyLocked(ctx, t)
+	notifyAgentReady(s.observer(), t.id)
 }
 
 // sendForkLocked 向就绪的副本 agent 下发 fork（fork copy / 回退路径，见 forkAtWhole）并挂起其余命令：只有成功且未取消的
