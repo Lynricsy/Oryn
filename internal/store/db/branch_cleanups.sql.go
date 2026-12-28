@@ -207,7 +207,6 @@ func (q *Queries) ListBranchCleanups(ctx context.Context, arg ListBranchCleanups
 }
 
 const listHeadRefThreads = `-- name: ListHeadRefThreads :many
-
 SELECT DISTINCT gp.head_ref, tp.thread_id
 FROM thread_pulls tp JOIN github_pulls gp ON gp.repo_id = tp.repo_id AND gp.number = tp.number
 WHERE tp.repo_id = ?1 AND tp.unlinked = 0 AND gp.same_repo
@@ -218,8 +217,6 @@ type ListHeadRefThreadsRow struct {
 	ThreadID string `json:"threadId"`
 }
 
-// ---------- which threads are on a branch ----------
-// Projects bound to the same GitHub repository count too: their threads work on the same branches.
 // Threads linked to pull requests opened from a branch of the repo itself, by branch: GitHub lists only the latest few.
 func (q *Queries) ListHeadRefThreads(ctx context.Context, repoID int64) ([]ListHeadRefThreadsRow, error) {
 	rows, err := q.db.QueryContext(ctx, listHeadRefThreads, repoID)
@@ -245,15 +242,9 @@ func (q *Queries) ListHeadRefThreads(ctx context.Context, repoID int64) ([]ListH
 }
 
 const listProjectWorktreeBranches = `-- name: ListProjectWorktreeBranches :many
-SELECT id, CAST(json_extract(worktree, '$.branch') AS TEXT) AS branch FROM threads
-WHERE (project_id = CAST(?1 AS TEXT) OR project_id IN (SELECT id FROM projects WHERE github_repo_id = ?2))
-  AND worktree IS NOT NULL AND json_extract(worktree, '$.branch') IS NOT NULL
+SELECT t.id, CAST(json_extract(t.worktree, '$.branch') AS TEXT) AS branch FROM threads t JOIN projects p ON p.id = t.project_id
+WHERE p.id IN (/*SLICE:projects*/?) AND t.worktree IS NOT NULL AND json_extract(t.worktree, '$.branch') IS NOT NULL
 `
-
-type ListProjectWorktreeBranchesParams struct {
-	ProjectID string `json:"projectId"`
-	RepoID    *int64 `json:"repoId"`
-}
 
 type ListProjectWorktreeBranchesRow struct {
 	ID     string `json:"id"`
@@ -261,8 +252,18 @@ type ListProjectWorktreeBranchesRow struct {
 }
 
 // Worktrees Oryn made for runner threads of the project.
-func (q *Queries) ListProjectWorktreeBranches(ctx context.Context, arg ListProjectWorktreeBranchesParams) ([]ListProjectWorktreeBranchesRow, error) {
-	rows, err := q.db.QueryContext(ctx, listProjectWorktreeBranches, arg.ProjectID, arg.RepoID)
+func (q *Queries) ListProjectWorktreeBranches(ctx context.Context, projects []string) ([]ListProjectWorktreeBranchesRow, error) {
+	query := listProjectWorktreeBranches
+	var queryParams []interface{}
+	if len(projects) > 0 {
+		for _, v := range projects {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:projects*/?", strings.Repeat(",?", len(projects))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:projects*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
 	if err != nil {
 		return nil, err
 	}
@@ -285,22 +286,26 @@ func (q *Queries) ListProjectWorktreeBranches(ctx context.Context, arg ListProje
 }
 
 const listRepoPushThreads = `-- name: ListRepoPushThreads :many
-SELECT DISTINCT ref, thread_id FROM repo_pushes
-WHERE project_id = ?1 OR project_id IN (SELECT id FROM projects WHERE github_repo_id = ?2)
+SELECT DISTINCT ref, thread_id FROM repo_pushes WHERE project_id IN (/*SLICE:projects*/?)
 `
-
-type ListRepoPushThreadsParams struct {
-	ProjectID string `json:"projectId"`
-	RepoID    *int64 `json:"repoId"`
-}
 
 type ListRepoPushThreadsRow struct {
 	Ref      string `json:"ref"`
 	ThreadID string `json:"threadId"`
 }
 
-func (q *Queries) ListRepoPushThreads(ctx context.Context, arg ListRepoPushThreadsParams) ([]ListRepoPushThreadsRow, error) {
-	rows, err := q.db.QueryContext(ctx, listRepoPushThreads, arg.ProjectID, arg.RepoID)
+func (q *Queries) ListRepoPushThreads(ctx context.Context, projects []string) ([]ListRepoPushThreadsRow, error) {
+	query := listRepoPushThreads
+	var queryParams []interface{}
+	if len(projects) > 0 {
+		for _, v := range projects {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:projects*/?", strings.Repeat(",?", len(projects))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:projects*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
 	if err != nil {
 		return nil, err
 	}
@@ -309,6 +314,43 @@ func (q *Queries) ListRepoPushThreads(ctx context.Context, arg ListRepoPushThrea
 	for rows.Next() {
 		var i ListRepoPushThreadsRow
 		if err := rows.Scan(&i.Ref, &i.ThreadID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRepoSiblings = `-- name: ListRepoSiblings :many
+
+SELECT id, repo_url, github_repo_id FROM projects
+WHERE github_repo_id = ?1 OR (github_repo_id IS NULL AND repo_url <> '')
+`
+
+type ListRepoSiblingsRow struct {
+	ID           string  `json:"id"`
+	RepoUrl      *string `json:"repoUrl"`
+	GithubRepoID *int64  `json:"githubRepoId"`
+}
+
+// ---------- which threads are on a branch ----------
+// Projects that may be the same GitHub repository: bound to it, or not bound to anything yet (the caller compares addresses).
+func (q *Queries) ListRepoSiblings(ctx context.Context, repoID *int64) ([]ListRepoSiblingsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listRepoSiblings, repoID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListRepoSiblingsRow{}
+	for rows.Next() {
+		var i ListRepoSiblingsRow
+		if err := rows.Scan(&i.ID, &i.RepoUrl, &i.GithubRepoID); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -439,16 +481,71 @@ func (q *Queries) ListThreadTitles(ctx context.Context, ids []string) ([]ListThr
 	return items, nil
 }
 
+const listThreadsCreditedWithCommits = `-- name: ListThreadsCreditedWithCommits :many
+SELECT DISTINCT sha, CAST(thread_id AS TEXT) AS thread_id FROM repo_commit_threads
+WHERE thread_id IS NOT NULL AND project_id IN (/*SLICE:projects*/?) AND sha IN (/*SLICE:shas*/?)
+`
+
+type ListThreadsCreditedWithCommitsParams struct {
+	Projects []string `json:"projects"`
+	Shas     []string `json:"shas"`
+}
+
+type ListThreadsCreditedWithCommitsRow struct {
+	Sha      string `json:"sha"`
+	ThreadID string `json:"threadId"`
+}
+
+// Outlives the push records, which are pruned.
+func (q *Queries) ListThreadsCreditedWithCommits(ctx context.Context, arg ListThreadsCreditedWithCommitsParams) ([]ListThreadsCreditedWithCommitsRow, error) {
+	query := listThreadsCreditedWithCommits
+	var queryParams []interface{}
+	if len(arg.Projects) > 0 {
+		for _, v := range arg.Projects {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:projects*/?", strings.Repeat(",?", len(arg.Projects))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:projects*/?", "NULL", 1)
+	}
+	if len(arg.Shas) > 0 {
+		for _, v := range arg.Shas {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:shas*/?", strings.Repeat(",?", len(arg.Shas))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:shas*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListThreadsCreditedWithCommitsRow{}
+	for rows.Next() {
+		var i ListThreadsCreditedWithCommitsRow
+		if err := rows.Scan(&i.Sha, &i.ThreadID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listThreadsHoldingCommits = `-- name: ListThreadsHoldingCommits :many
-SELECT DISTINCT tc.sha, tc.thread_id FROM thread_commits tc JOIN threads t ON t.id = tc.thread_id
-WHERE (t.project_id = CAST(?1 AS TEXT) OR t.project_id IN (SELECT id FROM projects WHERE github_repo_id = ?2))
-  AND tc.sha IN (/*SLICE:shas*/?)
+SELECT DISTINCT tc.sha, tc.thread_id FROM thread_commits tc JOIN threads t ON t.id = tc.thread_id JOIN projects p ON p.id = t.project_id
+WHERE p.id IN (/*SLICE:projects*/?) AND tc.sha IN (/*SLICE:shas*/?)
 `
 
 type ListThreadsHoldingCommitsParams struct {
-	ProjectID string   `json:"projectId"`
-	RepoID    *int64   `json:"repoId"`
-	Shas      []string `json:"shas"`
+	Projects []string `json:"projects"`
+	Shas     []string `json:"shas"`
 }
 
 type ListThreadsHoldingCommitsRow struct {
@@ -460,8 +557,14 @@ type ListThreadsHoldingCommitsRow struct {
 func (q *Queries) ListThreadsHoldingCommits(ctx context.Context, arg ListThreadsHoldingCommitsParams) ([]ListThreadsHoldingCommitsRow, error) {
 	query := listThreadsHoldingCommits
 	var queryParams []interface{}
-	queryParams = append(queryParams, arg.ProjectID)
-	queryParams = append(queryParams, arg.RepoID)
+	if len(arg.Projects) > 0 {
+		for _, v := range arg.Projects {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:projects*/?", strings.Repeat(",?", len(arg.Projects))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:projects*/?", "NULL", 1)
+	}
 	if len(arg.Shas) > 0 {
 		for _, v := range arg.Shas {
 			queryParams = append(queryParams, v)
@@ -493,26 +596,35 @@ func (q *Queries) ListThreadsHoldingCommits(ctx context.Context, arg ListThreads
 }
 
 const listThreadsOnBranches = `-- name: ListThreadsOnBranches :many
-SELECT thread_id, head, branch, uncommitted, CAST(CASE WHEN checked_at >= sampled_at THEN state ELSE 'unknown' END AS TEXT) AS state FROM thread_work_states
-WHERE project_id = ?1 OR project_id IN (SELECT id FROM projects WHERE github_repo_id = ?2)
+SELECT thread_id, head, branch, uncommitted, CAST(CASE WHEN checked_at >= sampled_at THEN state ELSE 'unknown' END AS TEXT) AS state,
+    boundary, CAST(CASE WHEN branch IS NULL THEN commits ELSE '[]' END AS TEXT) AS commits, commits_truncated
+FROM thread_work_states WHERE project_id IN (/*SLICE:projects*/?)
 `
 
-type ListThreadsOnBranchesParams struct {
-	ProjectID string `json:"projectId"`
-	RepoID    *int64 `json:"repoId"`
-}
-
 type ListThreadsOnBranchesRow struct {
-	ThreadID    string  `json:"threadId"`
-	Head        *string `json:"head"`
-	Branch      *string `json:"branch"`
-	Uncommitted int64   `json:"uncommitted"`
-	State       string  `json:"state"`
+	ThreadID         string  `json:"threadId"`
+	Head             *string `json:"head"`
+	Branch           *string `json:"branch"`
+	Uncommitted      int64   `json:"uncommitted"`
+	State            string  `json:"state"`
+	Boundary         *string `json:"boundary"`
+	Commits          string  `json:"commits"`
+	CommitsTruncated int64   `json:"commitsTruncated"`
 }
 
-// A verdict older than the sample does not describe it.
-func (q *Queries) ListThreadsOnBranches(ctx context.Context, arg ListThreadsOnBranchesParams) ([]ListThreadsOnBranchesRow, error) {
-	rows, err := q.db.QueryContext(ctx, listThreadsOnBranches, arg.ProjectID, arg.RepoID)
+// A verdict older than the sample does not describe it. Without a branch name the commits tell where the thread is.
+func (q *Queries) ListThreadsOnBranches(ctx context.Context, projects []string) ([]ListThreadsOnBranchesRow, error) {
+	query := listThreadsOnBranches
+	var queryParams []interface{}
+	if len(projects) > 0 {
+		for _, v := range projects {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:projects*/?", strings.Repeat(",?", len(projects))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:projects*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
 	if err != nil {
 		return nil, err
 	}
@@ -526,6 +638,9 @@ func (q *Queries) ListThreadsOnBranches(ctx context.Context, arg ListThreadsOnBr
 			&i.Branch,
 			&i.Uncommitted,
 			&i.State,
+			&i.Boundary,
+			&i.Commits,
+			&i.CommitsTruncated,
 		); err != nil {
 			return nil, err
 		}

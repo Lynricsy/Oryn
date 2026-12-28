@@ -616,13 +616,15 @@ func ticked(t *testing.T, heads map[string]string, names ...string) apigen.Proje
 func TestCleanupNoThreadUnknown(t *testing.T) {
 	e := newCleanEnv(t)
 	e.merged("mine", "main", true)
-	for _, n := range []string{"away", "elsewhere", "pushed"} {
-		e.foreign(n)
+	heads := map[string]string{}
+	all := []string{"away", "elsewhere", "pushed", "credited", "unnamed"}
+	for _, n := range all {
+		heads[n] = e.foreign(n)
 	}
 	e.sync(t, e.pid)
 	out, can, _ := e.list()
 	assert.Equal(t, []string{"mine"}, can)
-	assert.ElementsMatch(t, []string{"away", "elsewhere", "pushed"}, untracked(out))
+	assert.ElementsMatch(t, all, untracked(out))
 
 	twin := e.project(t, widgetsURL)
 	e.exec(t, `UPDATE projects SET github_repo_id = ? WHERE id = ?`, int64(widgetsRepoID), twin)
@@ -630,9 +632,18 @@ func TestCleanupNoThreadUnknown(t *testing.T) {
 	e.exec(t, `INSERT INTO thread_work_states (thread_id, project_id, head, branch, uncommitted, uncommitted_truncated, commits, commits_truncated, sampled_at, state, unpushed, checked_at)
 		VALUES (?, ?, 'h', 'elsewhere', 0, 0, '[]', 0, 10, 'pushed', 0, 20)`, there, twin)
 	e.exec(t, `INSERT INTO repo_pushes (project_id, thread_id, orb_id, ref, old_sha, new_sha, pushed_at) VALUES (?, ?, 'o', 'refs/heads/pushed', 'a', 'b', 1)`, twin, pusher)
+	// 推送记录过期清掉了，提交的归属还在；旧采样没有分支名，从提交认
+	e.exec(t, `INSERT INTO repo_commit_threads (project_id, sha, thread_id, source, linked_at) VALUES (?, ?, ?, 'push', 1)`, twin, heads["credited"], pusher)
+	e.exec(t, `INSERT INTO thread_work_states (thread_id, project_id, head, uncommitted, uncommitted_truncated, commits, commits_truncated, sampled_at, state, unpushed, checked_at)
+		VALUES (?, ?, 'h2', 0, 0, ?, 0, 10, 'unpushed', 1, 20)`, e.thread(t, twin), twin, `["h2","`+heads["unnamed"]+`"]`)
+	used := map[string]string{"elsewhere": "used", "pushed": "used", "credited": "used", "unnamed": "used"}
 	out, _, kept := e.list()
 	assert.Equal(t, []string{"away"}, untracked(out))
-	assert.Equal(t, map[string]string{"elsewhere": "used", "pushed": "used"}, kept)
+	assert.Equal(t, used, kept)
+	e.exec(t, `UPDATE projects SET github_repo_id = NULL WHERE id = ?`, twin)
+	out, _, kept = e.list()
+	assert.Equal(t, []string{"away"}, untracked(out))
+	assert.Equal(t, used, kept, "那个项目还没绑上仓库编号，按地址认")
 
 	e.exec(t, `UPDATE projects SET github_repo_id = NULL WHERE id = ?`, e.pid)
 	out, _, kept = e.list()
@@ -644,7 +655,7 @@ func TestCleanupNoThreadUnknown(t *testing.T) {
 		e.exec(t, `ALTER TABLE `+table+` RENAME TO hidden`)
 		out, can, kept = e.list()
 		assert.Empty(t, append(untracked(out), can...), table)
-		assert.Equal(t, map[string]string{"mine": "unsure", "away": "unsure", "elsewhere": "unsure", "pushed": "unsure"}, kept, table)
+		assert.Equal(t, map[string]string{"mine": "unsure", "away": "unsure", "elsewhere": "unsure", "pushed": "unsure", "credited": "unsure", "unnamed": "unsure"}, kept, table)
 		e.exec(t, `ALTER TABLE hidden RENAME TO `+table)
 	}
 }

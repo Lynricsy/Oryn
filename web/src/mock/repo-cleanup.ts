@@ -178,10 +178,7 @@ export class MockRepoCleanup {
 		const { branches, noThread } = this.list(p, commits);
 		const asks = (b: Schemas["ProjectRepoCleanupBranch"]) =>
 			body.branches?.find((x) => x.name === b.branch.name);
-		const picked = [
-			...branches.filter(asks),
-			...noThread.filter((b) => asks(b)?.noThread),
-		];
+		const picked = [...branches.filter(asks), ...noThread.filter(asks)];
 		if (picked.length === 0)
 			return error(400, "invalid_request", "没有要删的分支");
 		const run = `run-${++this.runs}`;
@@ -191,17 +188,25 @@ export class MockRepoCleanup {
 				run,
 				branch,
 				at: now,
+				...(noThread.some((b) => b.branch === branch) &&
+					!asks({ branch, restored: false })?.noThread && {
+						outcome: "kept",
+						keptReason: "no_thread",
+					}),
 			}),
 		);
 		this.items.push(...added);
-		this.run(p, added, (i) =>
-			i === 1
-				? "moved"
-				: i === 3
-					? "ruled"
-					: i === 4 || i === 5
-						? "offline"
-						: "done",
+		this.run(
+			p,
+			added.filter((x) => !x.outcome),
+			(i) =>
+				i === 1
+					? "moved"
+					: i === 3
+						? "ruled"
+						: i === 4 || i === 5
+							? "offline"
+							: "done",
 		);
 		return json(this.log(), 202);
 	}

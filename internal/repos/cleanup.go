@@ -204,6 +204,30 @@ type branchUse struct {
 	partial   bool // PR 与线程的关联查不了：没找到不等于没有
 }
 
+// sameRepoProjects 列出和 prj 是同一个 GitHub 仓库的全部项目（含它自己）：那边的线程也在用这些分支。还没绑上仓库 id 的
+// 按地址认，包括改名前的地址。
+func (s *Service) sameRepoProjects(ctx context.Context, prj db.Project) ([]string, error) {
+	rows, err := s.st.Reader().ListRepoSiblings(ctx, prj.GithubRepoID)
+	if err != nil {
+		return nil, err
+	}
+	var urls []string
+	if err := json.Unmarshal([]byte(prj.GithubPrevUrls), &urls); err != nil {
+		return nil, err
+	}
+	keys := map[string]bool{repoKey(deref(prj.RepoUrl)): true}
+	for _, u := range urls {
+		keys[repoKey(u)] = true
+	}
+	out := []string{prj.ID}
+	for _, r := range rows {
+		if r.ID != prj.ID && (r.GithubRepoID != nil || keys[repoKey(deref(r.RepoUrl))]) {
+			out = append(out, r.ID)
+		}
+	}
+	return out, nil
+}
+
 func (s *Service) loadBranchUse(ctx context.Context, prj db.Project, tips []string) (*branchUse, error) {
 	q := s.st.Reader()
 	u := &branchUse{byPull: map[int64][]string{}, byName: map[string][]string{}, byHead: map[string][]string{},
@@ -225,7 +249,11 @@ func (s *Service) loadBranchUse(ctx context.Context, prj db.Project, tips []stri
 			u.byName[r.HeadRef], ids[r.ThreadID] = append(u.byName[r.HeadRef], r.ThreadID), true
 		}
 	}
-	pushes, err := q.ListRepoPushThreads(ctx, db.ListRepoPushThreadsParams{ProjectID: prj.ID, RepoID: prj.GithubRepoID})
+	projects, err := s.sameRepoProjects(ctx, prj)
+	if err != nil {
+		return nil, err
+	}
+	pushes, err := q.ListRepoPushThreads(ctx, projects)
 	if err != nil {
 		return nil, err
 	}
@@ -233,7 +261,7 @@ func (s *Service) loadBranchUse(ctx context.Context, prj db.Project, tips []stri
 		name := strings.TrimPrefix(r.Ref, "refs/heads/")
 		u.byName[name], ids[r.ThreadID] = append(u.byName[name], r.ThreadID), true
 	}
-	states, err := q.ListThreadsOnBranches(ctx, db.ListThreadsOnBranchesParams{ProjectID: prj.ID, RepoID: prj.GithubRepoID})
+	states, err := q.ListThreadsOnBranches(ctx, projects)
 	if err != nil {
 		return nil, err
 	}
@@ -242,30 +270,40 @@ func (s *Service) loadBranchUse(ctx context.Context, prj db.Project, tips []stri
 		if r.Branch != nil {
 			u.byName[*r.Branch] = append(u.byName[*r.Branch], r.ThreadID)
 		}
-		if r.Head != nil {
-			u.byHead[*r.Head] = append(u.byHead[*r.Head], r.ThreadID)
+		var at []string
+		if err := json.Unmarshal([]byte(r.Commits), &at); err != nil {
+			return nil, err
+		}
+		if r.Branch == nil { // 迁移 0202 之前的采样没有分支名：从它的提交认，认不全时没找到不等于没有
+			at = append(at, deref(r.Boundary))
+			u.partial = u.partial || r.CommitsTruncated != 0
+		}
+		for _, sha := range append(at, deref(r.Head)) {
+			if sha != "" {
+				u.byHead[sha] = append(u.byHead[sha], r.ThreadID)
+			}
 		}
 	}
-	trees, err := q.ListProjectWorktreeBranches(ctx, db.ListProjectWorktreeBranchesParams{ProjectID: prj.ID, RepoID: prj.GithubRepoID})
+	trees, err := q.ListProjectWorktreeBranches(ctx, projects)
 	if err != nil {
 		return nil, err
 	}
 	for _, r := range trees {
 		u.byName[r.Branch], ids[r.ID] = append(u.byName[r.Branch], r.ID), true
 	}
-	holders, err := q.ListThreadsHoldingCommits(ctx, db.ListThreadsHoldingCommitsParams{ProjectID: prj.ID, RepoID: prj.GithubRepoID, Shas: tips})
+	holders, err := q.ListThreadsHoldingCommits(ctx, db.ListThreadsHoldingCommitsParams{Projects: projects, Shas: tips})
 	if err != nil {
 		return nil, err
 	}
 	for _, r := range holders {
 		u.byHead[r.Sha], ids[r.ThreadID] = append(u.byHead[r.Sha], r.ThreadID), true
 	}
-	links, _, err := s.lookupThreads(ctx, prj, tips)
+	credited, err := q.ListThreadsCreditedWithCommits(ctx, db.ListThreadsCreditedWithCommitsParams{Projects: projects, Shas: tips})
 	if err != nil {
 		return nil, err
 	}
-	for sha, l := range links {
-		u.byHead[sha], ids[l.ID] = append(u.byHead[sha], l.ID), true
+	for _, r := range credited {
+		u.byHead[r.Sha], ids[r.ThreadID] = append(u.byHead[r.Sha], r.ThreadID), true
 	}
 	list := make([]string, 0, len(ids))
 	for id := range ids {

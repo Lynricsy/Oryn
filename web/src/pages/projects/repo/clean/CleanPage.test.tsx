@@ -284,6 +284,39 @@ describe("清理分支", () => {
 		).not.toBeChecked();
 	});
 
+	it("勾着的分支换到「没有线程记录」、或又有了新提交：原来的勾不算数", async () => {
+		withLoose = true;
+		let now: (v: List) => List = (v) => v;
+		patch = (v) => now(v);
+		const client = mount("branches?clean=1");
+		const [first = ""] = names(await rows());
+		const [all] = await screen.findAllByLabelText("全选");
+		if (all) {
+			fireEvent.click(all);
+			fireEvent.click(all);
+		}
+		fireEvent.click((await loose()).getByLabelText(/^legacy\//));
+		const mine = (await rows()).filter(isOn).length;
+		now = (v) => {
+			const [b, ...rest] = v.branches;
+			const next = v.noThread.map((x) => ({
+				...x,
+				branch: {
+					...x.branch,
+					commit: { ...x.branch.commit, sha: "f".repeat(40) },
+				},
+			}));
+			return { ...v, branches: rest, noThread: b ? [b, ...next] : next };
+		};
+		await act(() => client.invalidateQueries());
+		const moved = await (await loose()).findByLabelText(first);
+		expect(moved).not.toBeChecked();
+		expect((await loose()).getByLabelText(/^legacy\//)).not.toBeChecked();
+		expect(screen.getByTestId("clean-delete")).toHaveTextContent(
+			`删除 ${mine - 2} 个分支`,
+		);
+	});
+
 	it("没有线程记录的很多时先收着；勾着又收起来的算没显示；搜索能搜到，也能按提交人搜", async () => {
 		withLoose = true;
 		patch = (v) => {

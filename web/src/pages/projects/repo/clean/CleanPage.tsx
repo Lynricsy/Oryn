@@ -36,6 +36,10 @@ import { Caret, Kept, type KeptGroup, useKeptText } from "./Kept";
 /** 没有线程记录的不超过这么多个时直接摊开；再多会把下面的顶出一屏。 */
 const SPREAD_MAX = 5;
 
+/** 勾选按组、分支和提交分开记：换了组或有了新提交的，原来那次勾不算数。 */
+const tickKey = (b: RepoCleanupBranch, loose: boolean): string =>
+	`${loose ? "loose" : "main"} ${b.branch.commit.sha} ${b.branch.name}`;
+
 const titleOf = (b: RepoBranch): string => commitTitle(branchCommit(b)).title;
 
 function Frame({
@@ -154,10 +158,10 @@ export function CleanPage({
 	const can = data?.branches ?? [];
 	const loose = data?.noThread ?? [];
 	const picks = (b: RepoCleanupBranch): boolean =>
-		ticks.get(b.branch.name) ??
+		ticks.get(tickKey(b, false)) ??
 		(focus === undefined ? !b.restored : b.branch.name === focus);
 	const looseOn = (b: RepoCleanupBranch): boolean =>
-		ticks.get(b.branch.name) ?? false;
+		ticks.get(tickKey(b, true)) ?? false;
 	const picked = can.filter(picks);
 	const loosePicked = loose.filter(looseOn);
 	const term = find.trim().toLowerCase();
@@ -312,8 +316,14 @@ export function CleanPage({
 
 	const locked = !data.canDelete;
 	const total = picked.length + loosePicked.length;
-	const tick = (names: string[], on: boolean) =>
-		setTicks((m) => new Map([...m, ...names.map((n) => [n, on] as const)]));
+	const tick = (group: readonly RepoCleanupBranch[], on: boolean) =>
+		setTicks(
+			(m) =>
+				new Map([
+					...m,
+					...group.map((b) => [tickKey(b, loose.includes(b)), on] as const),
+				]),
+		);
 	const isOn = (b: RepoCleanupBranch) =>
 		loose.includes(b) ? looseOn(b) : picks(b);
 	/** 一组自己的全选，不管别的组 */
@@ -325,12 +335,7 @@ export function CleanPage({
 				<Checkbox
 					checked={every}
 					indeterminate={!every && group.some(isOn)}
-					onChange={() =>
-						tick(
-							group.map((b) => b.branch.name),
-							!every,
-						)
-					}
+					onChange={() => tick(group, !every)}
 				/>
 				{term
 					? t("projectRepo.clean.found", { count: group.length })
@@ -363,7 +368,7 @@ export function CleanPage({
 						<Checkbox
 							aria-label={b.name}
 							checked={on}
-							onChange={() => tick([b.name], !on)}
+							onChange={() => tick([c], !on)}
 						/>
 					)
 				}

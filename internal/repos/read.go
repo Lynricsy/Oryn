@@ -1290,22 +1290,14 @@ func etagMatch(header, etag string) bool {
 // threadsFor 查一页提交的关联线程：先看 repo_commit_threads（线程推送、经 PR 合并），未命中的再看线程里采样到的提交。
 // fresh 是 24 小时内 GitHub 反查过、确定没有线程的提交。失败只记日志，返回已查到的部分。
 func (s *Service) threadsFor(ctx context.Context, prj db.Project, shas []string) (links map[string]apigen.ProjectRepoThreadLink, noThread map[string]bool) {
-	links, noThread, err := s.lookupThreads(ctx, prj, shas)
-	if err != nil {
-		slog.Warn("读取提交关联的线程", "project", prj.ID, "err", err)
-	}
-	return links, noThread
-}
-
-// lookupThreads 同 threadsFor，但没查全时返回 err：「没有线程」要当真的调用方不能把没查到算成没有。
-func (s *Service) lookupThreads(ctx context.Context, prj db.Project, shas []string) (links map[string]apigen.ProjectRepoThreadLink, noThread map[string]bool, err error) {
 	links, noThread = map[string]apigen.ProjectRepoThreadLink{}, map[string]bool{}
 	if len(shas) == 0 {
-		return links, noThread, nil
+		return links, noThread
 	}
 	rows, err := s.st.Q.ListRepoCommitThreads(ctx, db.ListRepoCommitThreadsParams{ProjectID: prj.ID, Shas: shas})
 	if err != nil {
-		return links, noThread, err
+		slog.Warn("读取提交关联的线程", "project", prj.ID, "err", err)
+		return links, noThread
 	}
 	since := s.cfg.Now().Add(-noThreadTTL).UnixMilli()
 	for _, r := range rows {
@@ -1325,18 +1317,19 @@ func (s *Service) lookupThreads(ctx context.Context, prj db.Project, shas []stri
 		}
 	}
 	if len(miss) == 0 {
-		return links, noThread, nil
+		return links, noThread
 	}
 	sampled, err := s.st.Q.ListSampledCommitThreads(ctx, db.ListSampledCommitThreadsParams{ProjectID: prj.ID, Shas: miss})
 	if err != nil {
-		return links, noThread, err
+		slog.Warn("读取线程采样到的提交", "project", prj.ID, "err", err)
+		return links, noThread
 	}
 	for _, r := range sampled {
 		if _, ok := links[r.Sha]; !ok {
 			links[r.Sha] = apigen.ProjectRepoThreadLink{ID: r.ThreadID, Title: r.Title, Source: apigen.RepoThreadSampled}
 		}
 	}
-	return links, noThread, nil
+	return links, noThread
 }
 
 // commitThread 查一个提交的关联线程；GitHub 项目在前两步都没有、且 24 小时内没有反查过时，再按「提交所属 PR → 线程」
