@@ -440,7 +440,7 @@ describe("清理分支", () => {
 		expect(screen.getByLabelText(first)).not.toBeChecked();
 	});
 
-	it("归档的线程不知道推没推完：不当成没查出来，不给重试，能点到那条线程", async () => {
+	it("归档的线程不知道推没推完、旧记录不全：不当成没查出来，不给重试，能点到那条线程", async () => {
 		patch = (v) => ({
 			...v,
 			branches: [],
@@ -451,6 +451,7 @@ describe("清理分支", () => {
 						{ name: "feat/old", thread: { id: "T-old", title: "旧线程" } },
 					],
 				},
+				{ reason: "incomplete", branches: [{ name: "feat/lost" }] },
 			],
 		});
 		mount("branches?clean=1");
@@ -460,6 +461,8 @@ describe("清理分支", () => {
 		fireEvent.click(
 			screen.getByRole("button", { name: "归档的线程可能还有没推的" }),
 		);
+		fireEvent.click(screen.getByRole("button", { name: "以前的线程记录不全" }));
+		expect(screen.getByText("feat/lost")).toBeVisible();
 		expect(screen.queryByRole("checkbox")).toBeNull();
 		expect(screen.getByRole("link", { name: "旧线程" })).toHaveAttribute(
 			"href",

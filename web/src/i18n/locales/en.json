@@ -10472,6 +10472,7 @@
 				"used": "Used by a thread",
 				"unsure": "May be used by a thread",
 				"archived": "The archived thread may have unpushed work",
+				"incomplete": "Older thread records are incomplete",
 				"open": "Open pull request",
 				"target": "A pull request targets it",
 				"ahead": "New commits after the merge",

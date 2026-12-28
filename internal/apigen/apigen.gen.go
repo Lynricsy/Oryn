@@ -5686,17 +5686,18 @@ func (e ProjectRepoErrorCode) Valid() bool {
 
 // Defines values for ProjectRepoKeptBranchesReason.
 const (
-	RepoKeptAhead     ProjectRepoKeptBranchesReason = "ahead"
-	RepoKeptArchived  ProjectRepoKeptBranchesReason = "archived"
-	RepoKeptClosed    ProjectRepoKeptBranchesReason = "closed"
-	RepoKeptElsewhere ProjectRepoKeptBranchesReason = "elsewhere"
-	RepoKeptOpen      ProjectRepoKeptBranchesReason = "open"
-	RepoKeptSyncing   ProjectRepoKeptBranchesReason = "syncing"
-	RepoKeptTarget    ProjectRepoKeptBranchesReason = "target"
-	RepoKeptUnmerged  ProjectRepoKeptBranchesReason = "unmerged"
-	RepoKeptUnrelated ProjectRepoKeptBranchesReason = "unrelated"
-	RepoKeptUnsure    ProjectRepoKeptBranchesReason = "unsure"
-	RepoKeptUsed      ProjectRepoKeptBranchesReason = "used"
+	RepoKeptAhead      ProjectRepoKeptBranchesReason = "ahead"
+	RepoKeptArchived   ProjectRepoKeptBranchesReason = "archived"
+	RepoKeptClosed     ProjectRepoKeptBranchesReason = "closed"
+	RepoKeptElsewhere  ProjectRepoKeptBranchesReason = "elsewhere"
+	RepoKeptIncomplete ProjectRepoKeptBranchesReason = "incomplete"
+	RepoKeptOpen       ProjectRepoKeptBranchesReason = "open"
+	RepoKeptSyncing    ProjectRepoKeptBranchesReason = "syncing"
+	RepoKeptTarget     ProjectRepoKeptBranchesReason = "target"
+	RepoKeptUnmerged   ProjectRepoKeptBranchesReason = "unmerged"
+	RepoKeptUnrelated  ProjectRepoKeptBranchesReason = "unrelated"
+	RepoKeptUnsure     ProjectRepoKeptBranchesReason = "unsure"
+	RepoKeptUsed       ProjectRepoKeptBranchesReason = "used"
 )
 
 // Valid indicates whether the value is a known member of the ProjectRepoKeptBranchesReason enum.
@@ -5709,6 +5710,8 @@ func (e ProjectRepoKeptBranchesReason) Valid() bool {
 	case RepoKeptClosed:
 		return true
 	case RepoKeptElsewhere:
+		return true
+	case RepoKeptIncomplete:
 		return true
 	case RepoKeptOpen:
 		return true
@@ -21982,11 +21985,11 @@ type ProjectRepoKeptBranch struct {
 type ProjectRepoKeptBranches struct {
 	Branches []ProjectRepoKeptBranch `json:"branches"`
 
-	// Reason `used` = 有线程在用；`unsure` = 没查出来有没有线程在用，可以重新查；`archived` = 做它的线程归档了，不知道还有没有没推送的；`open` = 开着 PR；`target` = 别的 PR 要合进它；`ahead` = 合并后又有新提交；`elsewhere` = 合进了别的分支；`closed` = PR 关了没合并；`unmerged` = 没合并；`unrelated` = 和基线没有共同历史；`syncing` = 刚有变动，Oryn 还没同步下来
+	// Reason `used` = 有线程在用；`unsure` = 没查出来有没有线程在用，可以重新查；`archived` = 做它的线程归档了，不知道还有没有没推送的；`incomplete` = 升级前的线程记录没记全，对不上是不是没有线程；`open` = 开着 PR；`target` = 别的 PR 要合进它；`ahead` = 合并后又有新提交；`elsewhere` = 合进了别的分支；`closed` = PR 关了没合并；`unmerged` = 没合并；`unrelated` = 和基线没有共同历史；`syncing` = 刚有变动，Oryn 还没同步下来
 	Reason ProjectRepoKeptBranchesReason `json:"reason"`
 }
 
-// ProjectRepoKeptBranchesReason `used` = 有线程在用；`unsure` = 没查出来有没有线程在用，可以重新查；`archived` = 做它的线程归档了，不知道还有没有没推送的；`open` = 开着 PR；`target` = 别的 PR 要合进它；`ahead` = 合并后又有新提交；`elsewhere` = 合进了别的分支；`closed` = PR 关了没合并；`unmerged` = 没合并；`unrelated` = 和基线没有共同历史；`syncing` = 刚有变动，Oryn 还没同步下来
+// ProjectRepoKeptBranchesReason `used` = 有线程在用；`unsure` = 没查出来有没有线程在用，可以重新查；`archived` = 做它的线程归档了，不知道还有没有没推送的；`incomplete` = 升级前的线程记录没记全，对不上是不是没有线程；`open` = 开着 PR；`target` = 别的 PR 要合进它；`ahead` = 合并后又有新提交；`elsewhere` = 合进了别的分支；`closed` = PR 关了没合并；`unmerged` = 没合并；`unrelated` = 和基线没有共同历史；`syncing` = 刚有变动，Oryn 还没同步下来
 type ProjectRepoKeptBranchesReason string
 
 // ProjectRepoLfs 文件是 Git LFS 指针（M24）；此时条目的 size 是对象的真实大小，oid 仍是指针 blob 的 sha

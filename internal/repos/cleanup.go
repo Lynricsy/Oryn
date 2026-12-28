@@ -201,8 +201,8 @@ type branchUse struct {
 	byHead    map[string][]string // 提交 → HEAD 停在它上面、或推送过它的线程
 	threads   map[string]db.ListThreadTitlesRow
 	workstate map[string][]db.ListThreadsOnBranchesRow
-	partial   bool     // PR 与线程的关联查不了：没找到不等于没有
-	cut       []string // 采样没有分支名、提交又没记全的线程：可能停在任何一个分支上
+	partial   bool // PR 与线程的关联查不了：没找到不等于没有
+	cut       bool // 有旧采样没有分支名、提交又没记全：没找到不等于没有，也说不出是哪条线程
 }
 
 // sameRepoProjects 列出和 prj 是同一个 GitHub 仓库的全部项目（含它自己）：那边的线程也在用这些分支。还没绑上仓库 id 的
@@ -277,9 +277,7 @@ func (s *Service) loadBranchUse(ctx context.Context, prj db.Project, tips []stri
 		}
 		if r.Branch == nil { // 迁移 0202 之前的采样没有分支名：从它的提交认，认不全时没找到不等于没有
 			at = append(at, deref(r.Boundary))
-			if r.CommitsTruncated != 0 {
-				u.cut = append(u.cut, r.ThreadID)
-			}
+			u.cut = u.cut || r.CommitsTruncated != 0
 		}
 		for _, sha := range append(at, deref(r.Head)) {
 			if sha != "" {
@@ -326,7 +324,8 @@ func (s *Service) loadBranchUse(ctx context.Context, prj db.Project, tips []stri
 }
 
 // of 判断一个分支有没有线程在用。没归档的线程一律算在用；归档的只在上面还有没推送的提交或没提交的改动时算，不知道
-// 推没推完的是 archived：再查也还是这样，要主人去看那条线程。查全了、确实一条记录也没有的是 keptNoThread。没查全的（u 为 nil
+// 推没推完的是 archived：再查也还是这样，要主人去看那条线程。旧采样没记全、
+// 又没有别的记录的是 incomplete，同样不用重新查。查全了、确实一条记录也没有的是 keptNoThread。没查全的（u 为 nil
 // 是查询出错）一律是 unsure，重新查可能就有结果，所以排在 archived 前面。
 func (u *branchUse) of(b ghrefs.Branch) (keptBranch, bool) {
 	unsure := keptBranch{reason: string(apigen.RepoKeptUnsure)}
@@ -338,17 +337,11 @@ func (u *branchUse) of(b ghrefs.Branch) (keptBranch, bool) {
 		ids = append(ids, u.byPull[int64(p.Number)]...)
 	}
 	archived := keptBranch{reason: string(apigen.RepoKeptArchived)}
-	if len(ids) == 0 && !u.partial {
-		for _, id := range u.cut {
-			t, ok := u.threads[id]
-			if !ok || t.ArchivedAt == nil { // 线程下次采样就清楚了
-				return unsure, false
-			}
-			archived.thread = &apigen.ProjectRepoThreadRef{ID: t.ID, Title: t.Title}
-		}
-		if archived.thread != nil {
-			return archived, false
-		}
+	switch {
+	case len(ids) > 0 || u.partial:
+	case u.cut:
+		return keptBranch{reason: string(apigen.RepoKeptIncomplete)}, false
+	default:
 		return keptBranch{reason: keptNoThread}, false
 	}
 	found, free := false, true
@@ -425,7 +418,7 @@ func (s *Service) Cleanup(ctx context.Context, projectID string) (apigen.Project
 		out.NoThread = sv.none
 	}
 	groups := map[string]*apigen.ProjectRepoKeptBranches{}
-	for _, reason := range []apigen.ProjectRepoKeptBranchesReason{apigen.RepoKeptUsed, apigen.RepoKeptUnsure, apigen.RepoKeptArchived, apigen.RepoKeptSyncing, apigen.RepoKeptAhead,
+	for _, reason := range []apigen.ProjectRepoKeptBranchesReason{apigen.RepoKeptUsed, apigen.RepoKeptUnsure, apigen.RepoKeptArchived, apigen.RepoKeptIncomplete, apigen.RepoKeptSyncing, apigen.RepoKeptAhead,
 		apigen.RepoKeptOpen, apigen.RepoKeptTarget, apigen.RepoKeptElsewhere, apigen.RepoKeptClosed, apigen.RepoKeptUnmerged, apigen.RepoKeptUnrelated} {
 		groups[string(reason)] = &apigen.ProjectRepoKeptBranches{Reason: reason}
 		out.Kept = append(out.Kept, apigen.ProjectRepoKeptBranches{Reason: reason})

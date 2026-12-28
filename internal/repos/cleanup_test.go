@@ -730,15 +730,25 @@ func TestCleanupArchivedOrUnsure(t *testing.T) {
 	assert.Equal(t, map[string]string{"stale": "unsure", "never": "unsure", "done": "unsure", "old": "unsure"}, kept, "查询出错")
 	e.exec(t, `ALTER TABLE hidden RENAME TO thread_commits`)
 
-	// 旧采样没有分支名、提交又没记全：它可能停在没有记录的那个上
+	// 旧采样没有分支名、提交又没记全：不能说「没有线程记录」，也不能指认是哪条线程。推完了的、没归档的都一样
 	e.exec(t, `UPDATE thread_work_states SET branch = NULL, commits_truncated = 1 WHERE thread_id = ?`, stale)
+	for _, q := range []string{`UPDATE thread_work_states SET checked_at = 20 WHERE thread_id = ?`, `UPDATE threads SET archived_at = NULL WHERE id = ?`} {
+		out, _, kept = e.list()
+		assert.Empty(t, untracked(out))
+		assert.Equal(t, "incomplete", kept["old"])
+		assert.NotContains(t, threads(out), "old")
+		e.exec(t, q, stale)
+	}
 	out, _, kept = e.list()
 	assert.Empty(t, untracked(out))
-	assert.Equal(t, "archived", kept["old"])
-	assert.Equal(t, stale, threads(out)["old"])
-	e.exec(t, `UPDATE threads SET archived_at = NULL WHERE id = ?`, stale)
-	_, _, kept = e.list()
-	assert.Equal(t, "unsure", kept["old"], "没归档的下次采样就清楚了")
+	assert.Equal(t, "incomplete", kept["old"])
+	assert.Equal(t, never, threads(out)["never"], "真有关联的照样带线程")
+	old := map[string]string{"old": e.gh.head("old")}
+	_, err = e.svc.StartCleanup(context.Background(), e.pid, ticked(t, old, "old"))
+	require.NoError(t, err)
+	items, _ = e.finish()
+	assert.Equal(t, "incomplete", *items["old"].KeptReason)
+	assert.Empty(t, e.gh.tried)
 }
 
 // 没有线程记录的要逐个写明才删；写明了也只放开这一条，别的原因照样拦。删掉的能恢复，恢复后还在这一组。
