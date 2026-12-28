@@ -1,48 +1,74 @@
 #!/bin/bash
-# [DEBUG-d157] 隔离测试，只在诊断作业的模拟器内运行。
+# [DEBUG-d157] 只在本次工作流的临时模拟器和 UI 测试进程内减速，不给整机加负载。
 set -euo pipefail
 ci=web/src-tauri/ci
 suite=$ci/ios-e2e/Tests/DownloadE2ETests.swift
-cp "$suite" "$RUNNER_TEMP/original.swift"
-awk '/^    \/\/ 点面板外/ {while ((getline line < ".github/probe.swift")>0) print line; omit=1} /^    \/\/ 留时间/ {omit=0} !omit' "$RUNNER_TEMP/original.swift" > "$suite"
-awk '/^start_runner e2e / {omit=1; print "failed=0"} /^# ---+ 下载（/ {omit=0} !omit {print} /^ok download-sheet$/ {exit}' "$ci/ios-e2e-check.sh" > "$ci/download-only.sh"
-cat >> "$ci/download-only.sh" <<'SH'
-bun -e 'const b = Buffer.alloc(8 << 20); for (let i = 0; i < b.length; i++) b[i] = i % 251; await Bun.write(process.argv[1], b)' "$work/want.bin"
-verify_save() {
-  local saved
-  saved=$(find "${data%%/Containers/*}/Containers/Shared" -name 'e2e-download*.bin' -print -quit)
-  cmp "$saved" "$work/want.bin"
-  echo "[DEBUG-d157] $1 逐字节一致" | tee -a "$out/status"
-  mv "$saved" "$work/$1.bin"
-}
-wait_req first-saved 300
-verify_save first
-ok first-saved
-for stage in background; do
-  wait_req "$stage" 240
-  until_ok "$stage" 15 '提示已收起' jq -se 'map(select(.kind=="toast"))|last|.text==""' "$wlog"
-  jq -cs 'map(select(.kind=="toast"))|.[-2:]' "$wlog" >> "$out/status"
-  echo "[DEBUG-d157] $stage $(last download.share)" | tee -a "$out/status"
-  ok "$stage"
-done
-wait_req restart 300
-verify_save second
-find "$data/Library/Caches" -name 'e2e-download*.bin' -print > "$out/pre-kill"
-test -s "$out/pre-kill"
-kill -KILL "$(app_pid)"
-gone() { [[ -z $(app_pid) ]]; }
-until_ok restart 30 '旧进程退出' gone
-SIMCTL_CHILD_ORYN_E2E_URL="$origin/settings/appearance?e2e-download" SIMCTL_CHILD_ORYN_DESKTOP_EVENT_LOG="$log" sim_run 300 xcrun simctl launch "$udid" "$bundle" || fail restart '启动失败'
-started_twice() { [[ $(count app.start) = 2 ]]; }
-until_ok restart 60 '第二次启动' started_twice
-cache_empty() { [[ -z $(find "$data/Library/Caches" -name 'e2e-download*.bin' -print) ]]; }
-until_ok restart 15 '缓存清空' cache_empty
-echo '[DEBUG-d157] 重启清空缓存' | tee -a "$out/status"
-ok restart
-finish_runner
-cache_empty
-jq -se 'map(select(.event=="download.share")|.result)==["shared","dismissed","shared","dismissed"]' "$log"
-jq -se 'map(select(.kind=="toast"))|last|.text==""' "$wlog"
+source "$ci/ios-sim.sh"
+udid=$(pick_iphone | jq -r .udid)
+awk '/^start_runner e2e / {omit=1; print "failed=0"} /^# ---+ 下载（/ {omit=0} !omit' "$ci/ios-e2e-check.sh" > "$ci/download-only.sh"
+cat > "$RUNNER_TEMP/slow.sh" <<'SH'
+if [[ $MODE = slow* ]]; then
+  (
+    until_ok slow 120 '第二次下载' two_downloads
+    pid=$(app_pid)
+    tester=$(pgrep -n -f "/Devices/${udid}/.*/OrynE2E-Runner.app/OrynE2E-Runner( |$)")
+    trap 'kill -CONT "$pid" "$tester" 2>/dev/null || true' EXIT
+    echo "$(date +%T) 测试进程 $tester 取界面前后暂停 ${MODE#slow}s；宿主 $pid 随后按 25% 时间运行" | tee "$out/slow"
+    kill -STOP "$tester"
+    sleep "${MODE#slow}"
+    kill -CONT "$tester"
+    for _ in {1..140}; do
+      kill -STOP "$pid" || break
+      sleep 0.09
+      kill -CONT "$pid" || break
+      sleep 0.03
+      if grep -q '"result":"dismissed"' "$log"; then break; fi
+    done
+    echo "$(date +%T) 已解除调度限制" >> "$out/slow"
+  ) &
+  slow_pid=$!
+fi
 SH
-export TEST_RUNNER_PROBE_DIR="$PWD/results"
-bash "$ci/download-only.sh" ios-build/Oryn.app ios-build/dist-e2e results
+# 反证只改变送往 XCTest 的事件流，真实 JSONL 和网页仍收到系统回执。
+cat > "$RUNNER_TEMP/filter.sh" <<'SH'
+two_downloads() { [[ $(count download) -eq 2 ]]; }
+view_log="$log"
+if [[ $MODE = lost ]]; then
+  view_log="$out/visible.jsonl"
+  touch "$log"
+  tail -n +1 -f "$log" | awk '!/"result":"dismissed"/{print;fflush()}' > "$view_log" &
+fi
+SH
+sed -i '' -e 's/TEST_RUNNER_E2E_LOG="$log"/TEST_RUNNER_E2E_LOG="$view_log"/' -e '/^start_runner download /i\
+source "$RUNNER_TEMP/filter.sh"
+' -e '/^ok download-sheet$/a\
+source "$RUNNER_TEMP/slow.sh"
+' -e '/^finish_runner$/a\
+if [[ $MODE = slow* ]]; then wait "$slow_pid"; fi
+' "$ci/download-only.sh"
+failed=0
+for MODE in slow35 open lost slow75 missing; do
+  export MODE
+  out="$PWD/results/$MODE"
+  mkdir -p "$out"
+  cp "verified/$suite" "$suite"
+  unset E2E_WAIT_SCALE
+  expected=''
+  case $MODE in
+    open) sed -i '' 's/dismiss.tap()/dismiss.press(forDuration: 1.6)/' "$suite"; expected='点关闭区域后分享面板仍在';;
+    lost) expected='分享面板已收起，但没有 download.share（dismissed）';;
+    missing) sed -i '' 's/\["PopoverDismissRegion"\]/["MissingRegion"]/' "$suite"; expected='找不到关闭区域';;
+  esac
+  if [[ -n $expected ]]; then export E2E_WAIT_SCALE=1; fi
+  if bash "$ci/download-only.sh" ios-build/Oryn.app ios-build/dist-e2e "$out"; then
+    if [[ -z $expected && -f $out/.complete && -s $out/slow ]]; then echo "$MODE PASS"; else echo "$MODE 意外通过或没有施加调度限制"; failed=1; fi
+  elif [[ -n $expected ]] && grep -F 'error:' "$out/xcodebuild-download.log" | grep -F "$expected" > "$out/expected.txt"; then
+    echo "$MODE 如预期失败：$expected"
+    if [[ $MODE = lost ]]; then grep -F '"result":"dismissed"' "$out/download-events.jsonl"; ! grep -F '"result":"dismissed"' "$out/visible.jsonl" || exit 1; fi
+  else
+    echo "$MODE 异常失败"; failed=1
+  fi
+  data=$(xcrun simctl get_app_container "$udid" com.lynricsy.oryn data)
+  find "${data%%/Containers/*}/Containers/Shared" -type f -name 'e2e-download*.bin' -delete
+done
+exit "$failed"

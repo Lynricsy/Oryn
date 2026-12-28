@@ -17,6 +17,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: 8063794dbe8fa0afcc6be1e2f3111b3451e7d1ed
+          path: verified
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: web/package.json
@@ -27,7 +32,8 @@ jobs:
           run-id: 52182271759
           name: ios-sim-build
           path: ios-build
-      - name: 验证未关后的四种恢复、重下存储和杀进程重开
+      - name: 单跑下载用例，两组反证与两组慢速调度
+        timeout-minutes: 55
         run: |
           tar -xzf ios-build/ios-sim-build.tgz -C ios-build
           bash .github/download-probe.sh
