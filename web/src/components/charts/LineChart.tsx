@@ -120,7 +120,7 @@ export const LineChart = memo(function LineChart({
 			// biome-ignore lint/a11y/noNoninteractiveTabindex: 图表要能聚焦才能用方向键选采样点
 			tabIndex={0}
 			data-testid="line-chart"
-			className="relative w-full select-none rounded-md outline-none focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+			className="relative w-full select-none rounded-md"
 			onKeyDown={(e) => stepSelection(e, n, sel, setSel)}
 			onPointerMove={(e) => {
 				if (e.pointerType === "mouse" && n > 0) {

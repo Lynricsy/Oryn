@@ -25,6 +25,8 @@ import (
 	"github.com/Lynricsy/Oryn/internal/artifacts"
 	"github.com/Lynricsy/Oryn/internal/bots"
 	"github.com/Lynricsy/Oryn/internal/boxes"
+	"github.com/Lynricsy/Oryn/internal/characters"
+	"github.com/Lynricsy/Oryn/internal/charmaker"
 	"github.com/Lynricsy/Oryn/internal/github"
 	"github.com/Lynricsy/Oryn/internal/health"
 	"github.com/Lynricsy/Oryn/internal/ids"
@@ -185,6 +187,9 @@ type Service struct {
 	items *workitems.Service
 	// health 是主人的健康数据（M57，health.go）。
 	health *health.Service
+	// maker、characters 是制作角色与角色库（charactertools.go）；nil = 没有这组工具。
+	maker      *charmaker.Maker
+	characters *characters.Service
 	// refs 是 M51 控制面引用的发现（SetRefs 设置）；nil 时 refs.list 回 coordinator_unavailable。
 	refs *refs.Service
 	// itemMailMu 保护事项通知的投递（item_mail.go）：同一时刻只有一个 flushItemMail，与应答落库互斥。
@@ -237,8 +242,14 @@ type Service struct {
 	seq    uint64
 	// armed 是本进程内写下的登记：代号 → 登记前的事件序号（序号不大于它的状态事件属于登记之前）；登记被消费或替换时删除。
 	armed map[string]uint64
+	// reported 是最近送出的终态回报（线程、对象、代号），回报之后的补充据此转达（repMu 保护）。
+	reported []db.ThreadReport
 	// recheck 是有非 tagged 登记、上次 RecoveredOutcomeMatch 为 !ok 的线程：条目入库后重查（契约 C1.7）。
 	recheck map[string]bool
+	// held 是做完了、等换人查结束再报的终态（登记代号 → 结局）；重启后没有，改从会话记录里找。
+	held map[string]*heldTurn
+	// reviews 是换人查（SetReviews 设置）。
+	reviews Reviews
 	// spaceMailDue 为真时可能有给 Space 协调对话的消息可投（spacemsg.go）；启动时与每分钟也置真。spaceSending 是对话 → 已投出、
 	// 回合还没结束的那条，由 repMu 保护。
 	spaceMailDue atomic.Bool
@@ -306,7 +317,7 @@ func New(cfg Config, st *store.Store, th *threads.Service, o *orbs.Service, host
 	}
 	s := &Service{
 		cfg: cfg, st: st, search: search.New(st), th: th, orbs: o, host: host, sched: sched,
-		lim: newLimiter(), questions: map[string]string{}, armed: map[string]uint64{}, spaceSending: map[string]string{}, recheck: map[string]bool{},
+		lim: newLimiter(), questions: map[string]string{}, armed: map[string]uint64{}, spaceSending: map[string]string{}, recheck: map[string]bool{}, held: map[string]*heldTurn{},
 		unread: map[string]bool{}, catching: map[string]bool{},
 		wake: make(chan struct{}, 1), confirmers: map[string]confirmExec{}, spareKick: make(chan struct{}, 1),
 		bootID: ids.New("boot"), bootedAt: cfg.Now().UnixMilli(), mcpTools: orbs.NewMCPToolCache(),
@@ -364,6 +375,7 @@ func (s *Service) Run(ctx context.Context) {
 	s.restoreConfirmations(ctx)
 	s.restoreGateQueue(ctx)
 	s.interruptIntents(ctx)
+	s.requeueCutInbox(ctx)
 	s.noticeRecovery(ctx)
 	s.trimActions(ctx)
 	s.trimIntents(ctx)

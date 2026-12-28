@@ -37,6 +37,12 @@ func BrowserProxy() string { return New("bpx") }
 // AssistantFile 返回 afl_<ULID>（M13 全局助手文件库）。
 func AssistantFile() string { return New("afl") }
 
+// Character 返回 chr_<ULID>。
+func Character() string { return New("chr") }
+
+// CharacterJob 返回 chj_<ULID>（制作角色的一次活）。
+func CharacterJob() string { return New("chj") }
+
 // Artifact 返回 art_<ULID>（M14 artifact）。
 func Artifact() string { return New("art") }
 

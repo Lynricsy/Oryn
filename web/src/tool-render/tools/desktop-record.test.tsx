@@ -1,6 +1,6 @@
 /**
- * desktop_record 的转录卡片（M25 3.3）：start 一行、stop 内嵌录像（地址取宿主的 orbFileUrl）、未正常收尾的提示、
- * 没有宿主能力（分享页）或 orb 已删除时只给路径、视频加载失败、出错的调用。
+ * desktop_record 的转录渲染（M25 3.3）：start 一行；stop 是录像卡片——标题与说明取参数，录像先放控制面的存档、
+ * 再退回环境里的原文件；未正常收尾的提示、放不了时的说明、出错的调用。
  */
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
@@ -8,7 +8,7 @@ import i18n from "../../i18n";
 import type zhCN from "../../i18n/locales/zh-CN.json";
 import { resolveToolRenderer } from "../registry";
 import { ToolView } from "../ToolView";
-import type { ToolResultLike } from "../types";
+import type { ToolRenderHost, ToolResultLike } from "../types";
 import { desktopRecordRenderer, formatClock } from "./desktop-record";
 
 const PATH = "/home/user/recordings/20261122-101500.mp4";
@@ -64,30 +64,82 @@ describe("desktop_record 渲染器", () => {
 		expect(screen.queryByTestId("record-video")).toBeNull();
 	});
 
-	it("stop：标题有时长与大小，内嵌 video 的 src 取 host.orbFileUrl", () => {
-		const url = "/api/v1/orbs/orb-1/fs/file?thread=T-1&path=x.mp4";
-		const orbFileUrl = vi.fn(() => url);
+	const card = (
+		host: ToolRenderHost | undefined,
+		args: Record<string, unknown> = {},
+		details: unknown = recording(),
+	) =>
 		render(
 			<ToolView
 				name="desktop_record"
-				args={{ action: "stop" }}
-				result={stopResult(recording())}
+				args={{ action: "stop", ...args }}
+				result={stopResult(details)}
 				defaultOpen
-				host={{ orbFileUrl }}
+				host={host}
 			/>,
 		);
-		expect(orbFileUrl).toHaveBeenCalledWith(PATH);
-		const video = screen.getByTestId("record-video");
-		expect(video.tagName).toBe("VIDEO");
-		expect(video).toHaveAttribute("src", url);
-		// 取视频会唤醒冻结的 orb：只在用户点播放时才请求
+
+	it("stop：agent 写的标题与说明和存档的录像拼成一张卡片，可下载", () => {
+		const snapshotUrl = vi.fn(() => "/api/v1/blobs/abc");
+		card(
+			{ snapshotUrl, orbFileUrl: () => "/orb.mp4" },
+			{ title: "登录页深色模式", summary: "切换后背景与输入框一起变深。" },
+		);
+		expect(snapshotUrl).toHaveBeenCalledWith(PATH);
+		const box = screen.getByTestId("recording-card");
+		expect(box).toHaveTextContent("登录页深色模式");
+		expect(box).toHaveTextContent("切换后背景与输入框一起变深。");
+		expect(box).toHaveTextContent("1:23");
+		expect(box).toHaveTextContent("3.0 MB");
+		expect(box).toHaveTextContent("1280×800");
+		expect(box).not.toHaveTextContent(tr("truncated"));
+		const video = screen.getByLabelText("登录页深色模式");
+		expect(video).toHaveAttribute("src", "/api/v1/blobs/abc");
+		// 存档在控制面上，先取元数据好显示首帧，不碰环境
+		expect(video).toHaveAttribute("preload", "metadata");
+		const link = screen.getByRole("link", { name: i18n.t("embed.download") });
+		expect(link).toHaveAttribute("href", "/api/v1/blobs/abc");
+		expect(link).toHaveAttribute("download", "20261122-101500.mp4");
+	});
+
+	it("没有存档的旧录像从环境里放：标题写「桌面录像」，点播放才请求", () => {
+		card({ snapshotUrl: () => null, orbFileUrl: () => "/orb.mp4" });
+		const video = screen.getByLabelText(tr("video"));
+		expect(video).toHaveAttribute("src", "/orb.mp4");
+		// 取环境里的文件会唤醒冻结的 orb
 		expect(video).toHaveAttribute("preload", "none");
-		expect(video).toHaveAttribute("controls");
-		expect(document.body).toHaveTextContent("1:23");
-		expect(document.body).toHaveTextContent("3.0 MB");
-		expect(document.body).toHaveTextContent("1280×800");
-		expect(document.body).not.toHaveTextContent(tr("truncated"));
-		expect(document.body).not.toHaveTextContent(tr("storedInOrb"));
+	});
+
+	it("存档放不了时改放环境里的原文件，再失败才报错并给「在文件中打开」", () => {
+		const openOrbFile = vi.fn();
+		card({
+			snapshotUrl: () => "/blob",
+			orbFileUrl: () => "/orb.mp4",
+			openOrbFile,
+		});
+		fireEvent.error(screen.getByTestId("record-video"));
+		expect(screen.getByTestId("record-video")).toHaveAttribute(
+			"src",
+			"/orb.mp4",
+		);
+		fireEvent.error(screen.getByTestId("record-video"));
+		expect(screen.queryByTestId("record-video")).toBeNull();
+		expect(document.body).toHaveTextContent(tr("loadFailed"));
+		fireEvent.click(screen.getByRole("button", { name: tr("openInFiles") }));
+		expect(openOrbFile).toHaveBeenCalledWith(PATH);
+	});
+
+	it("分享页：有存档照样播放；没有存档时说明放不了，标题照常", () => {
+		const { unmount } = card({ snapshotUrl: () => "/public/blob" });
+		expect(screen.getByTestId("record-video")).toHaveAttribute(
+			"src",
+			"/public/blob",
+		);
+		unmount();
+		card({ snapshotUrl: () => null }, { title: "登录" });
+		expect(screen.queryByTestId("record-video")).toBeNull();
+		expect(document.body).toHaveTextContent(tr("notSaved"));
+		expect(document.body).toHaveTextContent("登录");
 	});
 
 	it("truncated 与自动停止时给提示", () => {
@@ -125,58 +177,6 @@ describe("desktop_record 渲染器", () => {
 		);
 		expect(document.body).toHaveTextContent(tr("stoppedByControl"));
 		expect(document.body).not.toHaveTextContent(tr("stoppedByError"));
-	});
-
-	it("没有宿主能力（分享页）或返回 null（orb 已删除）时只显示路径与说明", () => {
-		for (const host of [undefined, { orbFileUrl: () => null }]) {
-			const { unmount } = render(
-				<ToolView
-					name="desktop_record"
-					args={{ action: "stop" }}
-					result={stopResult(recording())}
-					defaultOpen
-					host={host}
-				/>,
-			);
-			expect(screen.queryByTestId("record-video")).toBeNull();
-			expect(document.body).toHaveTextContent(tr("storedInOrb"));
-			expect(document.body).toHaveTextContent("20261122-101500.mp4");
-			unmount();
-		}
-	});
-
-	it("视频加载失败时显示错误；有 openOrbFile 时给「在文件中打开」", () => {
-		const openOrbFile = vi.fn();
-		const { unmount } = render(
-			<ToolView
-				name="desktop_record"
-				args={{ action: "stop" }}
-				result={stopResult(recording())}
-				defaultOpen
-				host={{ orbFileUrl: () => "/v.mp4", openOrbFile }}
-			/>,
-		);
-		fireEvent.error(screen.getByTestId("record-video"));
-		expect(screen.queryByTestId("record-video")).toBeNull();
-		expect(document.body).toHaveTextContent(tr("loadFailed"));
-		fireEvent.click(screen.getByRole("button", { name: tr("openInFiles") }));
-		expect(openOrbFile).toHaveBeenCalledWith(PATH);
-		unmount();
-
-		render(
-			<ToolView
-				name="desktop_record"
-				args={{ action: "stop" }}
-				result={stopResult(recording())}
-				defaultOpen
-				host={{ orbFileUrl: () => "/v.mp4" }}
-			/>,
-		);
-		fireEvent.error(screen.getByTestId("record-video"));
-		expect(document.body).toHaveTextContent(tr("loadFailed"));
-		expect(
-			screen.queryByRole("button", { name: tr("openInFiles") }),
-		).toBeNull();
 	});
 
 	it("出错的调用显示 details.error.message，没有就用结果文本，不渲染视频", () => {

@@ -27,6 +27,7 @@ import {
 } from "../../api/artifact-queries";
 import { ApiError } from "../../api/client";
 import { isOfficeType, OFFICE_EXT } from "../../lib/artifacts/office/formats";
+import { inert } from "../../lib/ask-secret";
 import { sendGeneratedPrompt } from "../../state/actions";
 import { showToast } from "../../state/toasts";
 import { uiStore } from "../../state/ui";
@@ -57,7 +58,7 @@ export async function deployToBox(
 	const dir = `~/box-${a.id}`;
 	const prompt = t("artifacts.export.deployPrompt", {
 		id: a.id,
-		title: a.title,
+		title: inert(a.title),
 		dir,
 	});
 	try {

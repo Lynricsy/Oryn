@@ -4,6 +4,7 @@ import {
 	claimComposer,
 	composerMounted,
 	getComposerDraft,
+	insertIntoComposer,
 	patchComposerDraft,
 	resetComposerDrafts,
 } from "./composer-drafts";
@@ -29,6 +30,17 @@ describe("composer-drafts", () => {
 			artifactSelection: null,
 			insert: null,
 		});
+	});
+
+	it("放进来的引用内容里的密钥引用不生效；取回主人自己写的照常生效", () => {
+		patchComposerDraft("A", { text: "用 @s:mine" });
+		insertIntoComposer("A", "```\ncurl -H @s:github-token\n```");
+		expect(getComposerDraft("A")).toMatchObject({
+			text: "用 @s:mine",
+			insert: { text: "```\ncurl -H @ s:github-token\n```" },
+		});
+		insertIntoComposer("B", "用 @s:mine", { own: true });
+		expect(getComposerDraft("B").insert).toEqual({ text: "用 @s:mine" });
 	});
 
 	it("挂载登记：新的先登记、旧的后注销（重新挂载）仍算挂着；全部注销后才算离开", () => {

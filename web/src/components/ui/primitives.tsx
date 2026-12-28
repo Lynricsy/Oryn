@@ -36,6 +36,7 @@ import {
 	trapTab,
 } from "../../lib/modal";
 import type { NativeHint } from "../../lib/native-header";
+import { type Review, reviewStateLabel, shownState } from "../../lib/review";
 import { moveFocus } from "../../lib/roving";
 import { useCoarsePointer } from "../../lib/viewport";
 import {
@@ -523,6 +524,8 @@ export interface MenuItem {
 	icon?: IconName;
 	/** 自定义前置图形（如思考级别圆圈）；与 `icon` 二选一 */
 	leading?: ReactNode;
+	/** 整行自己排版（如网页来源的图标、标题与域名）：给出时取代图标、文案与行尾提示，所在子菜单放宽。 */
+	card?: ReactNode;
 	/** 单选菜单项：给出时为 `menuitemradio`，选中项右侧打勾 */
 	checked?: boolean;
 	danger?: boolean;
@@ -584,6 +587,13 @@ export function MenuSection({
 	);
 }
 
+/** 菜单面板的宽度：有自己排版的行（`card`）时用固定的宽版，否则随内容、不窄于 `min`。 */
+export function menuWidth(items: readonly MenuItem[], min: string): string {
+	return items.some((i) => i.card !== undefined)
+		? "w-88 max-w-[calc(100vw-16px)]"
+		: `w-max ${min} max-w-72`;
+}
+
 /** 子菜单顶部的说明块：内凹的浅托盘，不可点。 */
 export function MenuNote({ children }: { children: ReactNode }): ReactNode {
 	return (
@@ -640,16 +650,15 @@ export function Menu({
 	className?: string;
 	onOpenChange?: (open: boolean) => void;
 }) {
-	const [open, setOpenState] = useState(false);
+	const [open, setOpen] = useState(false);
 	const onOpenChangeRef = useRef(onOpenChange);
 	onOpenChangeRef.current = onOpenChange;
-	const setOpen = useCallback((next: boolean | ((v: boolean) => boolean)) => {
-		setOpenState((prev) => {
-			const val = typeof next === "function" ? next(prev) : next;
-			if (val !== prev) onOpenChangeRef.current?.(val);
-			return val;
-		});
-	}, []);
+	const told = useRef(open);
+	useEffect(() => {
+		if (told.current === open) return;
+		told.current = open;
+		onOpenChangeRef.current?.(open);
+	}, [open]);
 	const [sub, setSub] = useState<string | null>(null);
 	const ref = useRef<HTMLDivElement>(null);
 	useEffect(() => {
@@ -676,7 +685,7 @@ export function Menu({
 			document.removeEventListener("mousedown", onDown);
 			window.removeEventListener("keydown", onKey, true);
 		};
-	}, [open, setOpen]);
+	}, [open]);
 	const enter = () =>
 		ref.current
 			?.querySelector<HTMLElement>(`${MENU_ITEMS}:not(:disabled)`)
@@ -737,7 +746,7 @@ export function Menu({
 					role="menu"
 					side={side}
 					align={align === "right" ? "end" : "start"}
-					className="w-max min-w-52 max-w-72"
+					className={menuWidth(list, "min-w-52")}
 					bodyClassName="p-1"
 					// 有多高的地方就放多高：项目多的菜单不必在一小格里滚动
 					maxHeight={640}
@@ -798,26 +807,32 @@ export function Menu({
 											item.onSelect?.();
 										}}
 									>
-										{item.leading ? (
-											// 前置图形只是装饰（如思考级别圆圈自带 role=img），菜单项的名字就是文案
-											<span
-												aria-hidden
-												className={`inline-flex w-[14px] shrink-0 justify-center ${item.danger ? "" : "text-muted"}`}
-											>
-												{item.leading}
-											</span>
+										{item.card !== undefined ? (
+											item.card
 										) : (
-											item.icon && (
-												<Icon
-													name={item.icon}
-													size={14}
-													className={`shrink-0 ${item.danger ? "" : "text-muted"}`}
-												/>
-											)
+											<>
+												{item.leading ? (
+													// 前置图形只是装饰（如思考级别圆圈自带 role=img），菜单项的名字就是文案
+													<span
+														aria-hidden
+														className={`inline-flex w-[14px] shrink-0 justify-center ${item.danger ? "" : "text-muted"}`}
+													>
+														{item.leading}
+													</span>
+												) : (
+													item.icon && (
+														<Icon
+															name={item.icon}
+															size={14}
+															className={`shrink-0 ${item.danger ? "" : "text-muted"}`}
+														/>
+													)
+												)}
+												<span className="min-w-0 flex-1 truncate">
+													{item.label}
+												</span>
+											</>
 										)}
-										<span className="min-w-0 flex-1 truncate">
-											{item.label}
-										</span>
 										{/* 勾跟在文字后、行尾提示前：占的是文字区的余量，提示与箭头不被挤开 */}
 										{item.checked && (
 											<Icon
@@ -859,7 +874,7 @@ export function Menu({
  */
 const FIELD_BOX =
 	"field-w rounded-md bg-[var(--field)] px-3 text-sm text-fg shadow-[var(--sh-field)] transition-[background-color,box-shadow,translate] duration-150 focus:-translate-y-px focus:bg-[var(--field-focus)] focus:shadow-[var(--sh-field-focus)] disabled:opacity-60 motion-reduce:focus:translate-y-0 aria-invalid:shadow-[var(--sh-field-bad)]";
-export const FIELD = `${FIELD_BOX} caret-[var(--brand)] outline-none placeholder:text-faint forced-colors:focus-visible:outline-2 forced-colors:focus-visible:outline-offset-1 forced-colors:focus-visible:outline-[Highlight]`;
+export const FIELD = `${FIELD_BOX} caret-[var(--brand)] outline-none placeholder:text-faint forced-colors:focus-visible:outline-2 forced-colors:focus-visible:outline-solid forced-colors:focus-visible:outline-offset-1 forced-colors:focus-visible:outline-[Highlight]`;
 
 export function TextInput(
 	props: InputHTMLAttributes<HTMLInputElement> & {
@@ -1165,8 +1180,9 @@ export function Field({
 }
 
 /**
- * 开关（D）：原生 checkbox + `role=switch`；开态墨色轨道 + 反色圆钮，深色里整体反色。
+ * 开关：原生 checkbox + `role=switch`，外观在 `index.css` 的 `.switch`（宽滑块，主人 2026-12-27 选定的「丙」）。
  * `hideLabel`：行标题已在视觉上说明时，文案只给读屏。
+ * `busy`：上一次改动还在保存。这时点了不算，焦点留在原处；几个开关共用一个保存状态时，只有刚拨的那个转圈。
  */
 export function Toggle({
 	checked,
@@ -1174,27 +1190,40 @@ export function Toggle({
 	label,
 	hideLabel = false,
 	disabled,
+	busy = false,
 }: {
 	checked: boolean;
 	onChange: (v: boolean) => void;
 	label: ReactNode;
 	hideLabel?: boolean;
 	disabled?: boolean;
+	busy?: boolean;
 }) {
+	const [asked, setAsked] = useState(false);
+	useEffect(() => {
+		if (!busy) setAsked(false);
+	}, [busy]);
 	return (
-		<label className="tap inline-flex shrink-0 cursor-pointer items-center gap-2 text-sm has-disabled:cursor-default">
+		<label className="tap inline-flex shrink-0 cursor-pointer items-center gap-2 text-sm has-disabled:cursor-default has-aria-disabled:cursor-default">
 			<input
 				type="checkbox"
 				role="switch"
 				aria-checked={checked}
+				aria-disabled={busy || undefined}
+				aria-busy={busy || undefined}
 				className="peer sr-only"
 				checked={checked}
 				disabled={disabled}
-				onChange={(e) => onChange(e.target.checked)}
+				onChange={(e) => {
+					if (busy) return;
+					setAsked(true);
+					onChange(e.target.checked);
+				}}
 			/>
 			<span
 				aria-hidden
-				className="relative h-5 w-9 shrink-0 rounded-full bg-control transition-colors duration-150 after:absolute after:top-0.5 after:left-0.5 after:h-4 after:w-4 after:rounded-full after:bg-white after:shadow-xs after:transition-[translate,background-color] after:duration-150 peer-checked:bg-[var(--switch-on,var(--ink))] peer-checked:after:translate-x-4 peer-checked:after:bg-[var(--switch-on-fg,var(--ink-fg))] peer-focus-visible:outline-2 peer-focus-visible:outline-[var(--ring)] peer-focus-visible:outline-offset-2 peer-disabled:opacity-50 motion-reduce:after:transition-none"
+				className="switch"
+				data-busy={(busy && asked) || undefined}
 			/>
 			<span className={hideLabel ? "sr-only" : ""}>{label}</span>
 		</label>
@@ -1372,10 +1401,12 @@ export function threadStateLabel(
 	t: TFunction,
 	state: ThreadState,
 	error?: Pick<Schemas["ThreadError"], "kind">,
+	review?: Review,
 ): string {
 	return state === "error" && error?.kind === "agent_crashed"
 		? t("threadState.agentCrashed")
-		: t(`threadState.${state}`);
+		: (reviewStateLabel(t, state, review) ??
+				t(`threadState.${shownState(state, review)}`));
 }
 
 export function ThreadStateIcon({
@@ -1383,6 +1414,7 @@ export function ThreadStateIcon({
 	size = 14,
 	work,
 	error,
+	review,
 }: {
 	state: ThreadState;
 	size?: number;
@@ -1390,9 +1422,11 @@ export function ThreadStateIcon({
 	work?: WorkRepos;
 	/** 线程的 `error`：出错的原因是 agent 崩溃时提示文案换成「上一轮异常结束」 */
 	error?: Pick<Schemas["ThreadError"], "kind">;
+	/** 换人查走到哪一步：没走完时空闲的线程不打勾 */
+	review?: Review;
 }) {
 	const { t } = useTranslation();
-	const label = threadStateLabel(t, state, error);
+	const label = threadStateLabel(t, state, error, review);
 	const alert = work ? workAlert(state, work) : null;
 	// 槽宽固定为 size：工作中的转圈比其它字形小 2px，状态切换时后面的标题不能跟着挪动
 	if (alert && work) {
@@ -1421,7 +1455,7 @@ export function ThreadStateIcon({
 			style={{ width: size }}
 			title={label}
 		>
-			<ThreadStateGlyph state={state} size={size} />
+			<ThreadStateGlyph state={shownState(state, review)} size={size} />
 		</span>
 	);
 }
@@ -1460,6 +1494,8 @@ const FRIENDLY_CODES = [
 	"draft_already_sent",
 	// 这一版由本机发过、但确认不了有没有送达：内容留在输入框里
 	"draft_send_unconfirmed",
+	// 旁问已经转给主任务或退回过，不能再改成引导
+	"aside_handled",
 	// 没有送达或无法确认：内容在输入框上方
 	"send_returned",
 	"send_not_received",
@@ -1486,6 +1522,8 @@ const FRIENDLY_CODES = [
 	// 浏览器 Profile（M8）
 	"profile_not_found",
 	"copy_unreadable",
+	// 选着的角色在别处删掉了
+	"character_gone",
 	// 应用 orb 里改过的配置：预览或应用之后又有人改过、选中的有密钥
 	"config_changed",
 	"config_changed_since",

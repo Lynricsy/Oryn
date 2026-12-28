@@ -11,6 +11,8 @@ import type { Entry } from "../api/client";
 import type { FormField, FormSection, FormSpan } from "../omp/types";
 import type { LiveTool } from "../state/thread-reducer";
 import { isRecord } from "../tool-render/util";
+import { askHref } from "./ask-refs";
+import { localPaths, resolveLocalPath } from "./embed-target";
 import { rasterMime } from "./image-src";
 
 // ---------------------------------------------------------------- AST 类型
@@ -105,6 +107,8 @@ export interface AskFieldValue {
 	selected: string[];
 	/** 单选组当前是否选中了「其他」项。 */
 	otherActive?: boolean;
+	/** 主人用「插入密钥」放进来的密钥 id：和预填内容里 agent 写的引用区分开 */
+	secrets?: string[];
 }
 
 export type AskFormValues = Record<string, AskFieldValue>;
@@ -203,13 +207,6 @@ function parseFiniteNum(raw: string | null): number | undefined {
 	return Number.isFinite(n) ? n : undefined;
 }
 
-function safeHref(raw: string | null): string | null {
-	if (!raw) return null;
-	const v = raw.trim();
-	if (/^(https?:|mailto:)/i.test(v)) return v;
-	return null;
-}
-
 /** 仅允许安全尺寸字面量（纯像素或 px/%/em/rem/ch），防止注入。 */
 function safeDimension(raw: string | null): string | undefined {
 	if (!raw) return undefined;
@@ -225,24 +222,9 @@ export type ResolvedFormImage =
 	| { kind: "external"; url: string }
 	| { kind: "data"; url: string }
 	| { kind: "svg"; markup: string }
-	| { kind: "orb"; path: string }
+	/** `paths`：图片可能的路径，按尝试顺序（见 `localPaths`） */
+	| { kind: "orb"; paths: string[] }
 	| { kind: "invalid" };
-
-function normalizePosixPath(path: string): string {
-	const isAbs = path.startsWith("/");
-	const parts = path.split("/");
-	const stack: string[] = [];
-	for (const seg of parts) {
-		if (!seg || seg === ".") continue;
-		if (seg === "..") {
-			if (stack.length > 0 && stack[stack.length - 1] !== "..") stack.pop();
-			else if (!isAbs) stack.push("..");
-		} else {
-			stack.push(seg);
-		}
-	}
-	return `${isAbs ? "/" : ""}${stack.join("/")}` || (isAbs ? "/" : ".");
-}
 
 function decodeDataSvg(uri: string): string | null {
 	const comma = uri.indexOf(",");
@@ -285,28 +267,8 @@ export function resolveFormImageSource(
 	if (/^[a-z][a-z0-9+.-]*:/i.test(src) && !/^file:\/\//i.test(src)) {
 		return { kind: "invalid" };
 	}
-	let localPath = src;
-	if (/^file:\/\//i.test(localPath)) {
-		try {
-			localPath = decodeURIComponent(localPath.replace(/^file:\/\//i, ""));
-		} catch {
-			localPath = localPath.replace(/^file:\/\//i, "");
-		}
-	}
-	if (!localPath) return { kind: "invalid" };
-	if (localPath.startsWith("~/") || localPath.startsWith("/")) {
-		return {
-			kind: "orb",
-			path: localPath.startsWith("~/")
-				? localPath
-				: normalizePosixPath(localPath),
-		};
-	}
-	const base = cwd?.replace(/\/+$/, "");
-	return {
-		kind: "orb",
-		path: base ? normalizePosixPath(`${base}/${localPath}`) : localPath,
-	};
+	const paths = localPaths(src).map((p) => resolveLocalPath(p, cwd) ?? p);
+	return paths.length > 0 ? { kind: "orb", paths } : { kind: "invalid" };
 }
 
 const ALLOWED_SVG_TAGS: Readonly<Record<string, true>> = {
@@ -476,6 +438,24 @@ const INLINE_TAGS: Readonly<Record<string, true>> = {
 	INS: true,
 };
 
+const MEDIA_TAGS: Readonly<Record<string, true>> = {
+	IMG: true,
+	VIDEO: true,
+	AUDIO: true,
+};
+
+function mediaSrc(el: Element): string {
+	return (
+		el.getAttribute("src") ??
+		el.querySelector("source[src]")?.getAttribute("src") ??
+		""
+	).trim();
+}
+
+/** 单选、多选：选项里的图片要留着给主人比较；别的控件的标签只留图片说明。 */
+const isChoice = (el: Element): boolean =>
+	/^(?:radio|checkbox)$/i.test(el.getAttribute("type") ?? "");
+
 function extractRichNodes(
 	container: Node,
 	opts: { skipControls?: boolean; imageAsAlt?: boolean } = {},
@@ -502,9 +482,9 @@ function extractRichNodes(
 			out.push({ kind: "br" });
 			continue;
 		}
-		if (tag === "IMG") {
+		if (MEDIA_TAGS[tag]) {
 			const alt = (el.getAttribute("alt") ?? "").trim();
-			const src = (el.getAttribute("src") ?? "").trim();
+			const src = mediaSrc(el);
 			if (opts.imageAsAlt) {
 				if (alt) out.push({ kind: "text", text: alt });
 			} else if (src) {
@@ -528,7 +508,7 @@ function extractRichNodes(
 			continue;
 		}
 		if (tag === "A") {
-			const href = safeHref(el.getAttribute("href"));
+			const href = askHref(el.getAttribute("href"));
 			const children = extractRichNodes(el, opts);
 			if (children.length > 0) {
 				if (href) out.push({ kind: "link", href, children });
@@ -622,7 +602,7 @@ export function parseAskHtml(html: string): AskFormDoc | null {
 		if (wrapping) {
 			return extractRichNodes(wrapping, {
 				skipControls: true,
-				imageAsAlt: true,
+				imageAsAlt: !isChoice(el),
 			});
 		}
 		const id = el.getAttribute("id");
@@ -631,7 +611,7 @@ export function parseAskHtml(html: string): AskFormDoc | null {
 			if (linked)
 				return extractRichNodes(linked, {
 					skipControls: true,
-					imageAsAlt: true,
+					imageAsAlt: !isChoice(el),
 				});
 		}
 		return [];
@@ -654,7 +634,8 @@ export function parseAskHtml(html: string): AskFormDoc | null {
 			const value = el.getAttribute("value") ?? (plain || "on");
 			const option: AskChoiceOption = {
 				value,
-				label: optLabel.length > 0 ? optLabel : [{ kind: "text", text: value }],
+				// 选项只有图片、又没写说明时，文字用它的值
+				label: plain ? optLabel : [{ kind: "text", text: value }, ...optLabel],
 				plainLabel: plain || value,
 				checked: el.hasAttribute("checked"),
 				disabled: el.hasAttribute("disabled"),
@@ -783,7 +764,7 @@ export function parseAskHtml(html: string): AskFormDoc | null {
 			if (tag === "SCRIPT" || tag === "STYLE" || tag === "BUTTON") continue;
 			if (
 				INLINE_TAGS[tag] &&
-				!el.querySelector("input, select, textarea, svg, img")
+				!el.querySelector("input, select, textarea, svg, img, video, audio")
 			) {
 				inlineBuf.push(el);
 				continue;
@@ -861,8 +842,8 @@ export function parseAskHtml(html: string): AskFormDoc | null {
 				if (tbl) target().push(tbl);
 				continue;
 			}
-			if (tag === "IMG") {
-				const src = (el.getAttribute("src") ?? "").trim();
+			if (MEDIA_TAGS[tag]) {
+				const src = mediaSrc(el);
 				if (src) {
 					target().push({
 						kind: "image",
@@ -908,7 +889,7 @@ export function parseAskHtml(html: string): AskFormDoc | null {
 				if (control) {
 					const labelNodes = extractRichNodes(el, {
 						skipControls: true,
-						imageAsAlt: true,
+						imageAsAlt: !isChoice(control),
 					});
 					registerControl(control, target(), labelNodes);
 				} else {

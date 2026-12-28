@@ -18,6 +18,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/orbs"
 	"github.com/Lynricsy/Oryn/internal/redact"
 	"github.com/Lynricsy/Oryn/internal/schedule"
+	"github.com/Lynricsy/Oryn/internal/secrets"
 	"github.com/Lynricsy/Oryn/internal/stats"
 	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
@@ -136,7 +137,7 @@ func (s *Service) runHostTool(ctx context.Context, tc toolCtx) threads.HostToolR
 		}
 		v, err = s.toolListSpaces(ctx, tc)
 	case ToolAskOwner, ToolWithdrawQuestion, ToolNotifyOwner:
-		// 提问卡与主动通知（只给 Space 协调者，questionTool 自己核对）
+		// 提问卡与主动通知（主动通知只给 Space 协调者，questionTool 自己核对）
 		v, err = s.questionTool(ctx, tc)
 	case ToolShareThreadFile:
 		v, err = s.toolShareThreadFile(ctx, tc)
@@ -205,6 +206,8 @@ func (s *Service) runHostTool(ctx context.Context, tc toolCtx) threads.HostToolR
 	case ToolRenderUI, ToolRenderHTML:
 		// M33：视图（只给全局助手）
 		return s.toolView(ctx, tc)
+	case ToolDraftCharacter, ToolMakeCharacter, ToolChangeCharacter, ToolCharacterJob, ToolListMadeCharacters:
+		return s.characterTool(ctx, tc)
 	case ToolGetHealthData, ToolHealthCard:
 		// M57：健康数据与健康卡片（只给全局助手，toolHealth 自己核对种类与同意）
 		return s.toolHealth(ctx, tc)
@@ -624,6 +627,10 @@ type createThreadArgs struct {
 	Linked *[]string `json:"linked"`
 	// Notify 为真时新线程照常给主人发通知；缺省静音（派出方会收到回报，由它决定告诉主人什么）。
 	Notify bool `json:"notify"`
+	// 做完换人查，仅 Space 协调者：不给 review 时按 Space 的 reviewMode（review.go）。
+	Review      *bool  `json:"review"`
+	ReviewBy    string `json:"reviewBy"`
+	ReviewFocus string `json:"reviewFocus"`
 	// M19：执行位置、Space、role 与标签。除 role 外仅全局助手可用（Space 协调者的 role 用于选择 subagent 配置，其余忽略）。
 	assistantCreateArgs
 }
@@ -648,7 +655,7 @@ func (s *Service) toolCreateThread(ctx context.Context, c toolCtx) (any, error) 
 		return nil, err
 	}
 	// 首条提示词前加来源头行（C9.3），与 send_message 同形；标题只作占位，由 omp 按普通线程的规则自动命名后取代
-	p := threads.CreateParams{Prompt: s.sourceLine(c) + "\n" + a.Prompt, Title: a.Title, TitleProvisional: true, ThinkingLevel: a.ThinkingLevel, Type: a.OrbType, ParentThreadID: c.ThreadID,
+	p := threads.CreateParams{Prompt: s.sourceLine(c) + "\n" + secrets.InertMentions(a.Prompt), Title: a.Title, TitleProvisional: true, ThinkingLevel: a.ThinkingLevel, Type: a.OrbType, ParentThreadID: c.ThreadID,
 		LinkedNames: a.Linked, Muted: !a.Notify}
 	if a.Model != "" {
 		m, ok := parseModelRef(a.Model)
@@ -701,6 +708,17 @@ func (s *Service) toolCreateThread(ctx context.Context, c toolCtx) (any, error) 
 			return itemErr(err)
 		}
 	}
+	var review *apigen.ThreadReviewSettings
+	if c.inSpace() {
+		if review, err = s.createReview(c, a, p); err != nil {
+			return nil, err
+		}
+	}
+	if review != nil {
+		p.InitTx = func(ctx context.Context, q *db.Queries, threadID string) error {
+			return s.reviews.ReviewTx(ctx, q, threadID, *review)
+		}
+	}
 	if !s.lim.allow(c.ThreadID+"|create_thread", s.cfg.Now(), createThreadRules) {
 		err = errf(CodeRateLimited, "create_thread limit reached (10 per 10 minutes per conversation)")
 		return nil, err
@@ -720,6 +738,9 @@ func (s *Service) toolCreateThread(ctx context.Context, c toolCtx) (any, error) 
 		return nil, err
 	}
 	newID = t.ID
+	if review != nil {
+		s.reviews.Created(ctx, t.ID)
+	}
 	if uerr := s.st.Q.UpsertThreadReport(ctx, db.UpsertThreadReportParams{ThreadID: t.ID, ReportTo: c.ThreadID, RequestedAt: requestedAt, Gen: gen}); uerr != nil {
 		slog.Warn("coord: 登记回报失败", "thread", t.ID, "reportTo", c.ThreadID, "err", uerr)
 	} else {
@@ -736,6 +757,9 @@ func (s *Service) toolCreateThread(ctx context.Context, c toolCtx) (any, error) 
 	if mr := strings.TrimSpace(a.ModelRole); mr != "" && c.inSpace() {
 		res["modelRole"] = mr
 	}
+	if review != nil {
+		res["reviewBy"] = s.checkerName(*review.Role, "", "")
+	}
 	if linked.ID != "" {
 		s.items.Notify(linked.BotID)
 		res["item"] = linked.Number
@@ -750,6 +774,8 @@ func (s *Service) toolCreateThread(ctx context.Context, c toolCtx) (any, error) 
 
 type sendMessageArgs struct {
 	ThreadID string `json:"threadId"`
+	// Threads 与 ThreadID 二选一：同一段正文发给多条线程（sendmany.go）。
+	Threads []sendTarget `json:"threads"`
 	// Space 是 Space 名字（与 threadId 二选一）：消息发给该 Space 的协调对话。全局助手的照发给线程的办法投递、收回报（M19）；
 	// Space 协调者的走 spacemsg.go，也接受 id。
 	Space   string `json:"space"`
@@ -802,6 +828,9 @@ func label(s string) string {
 func (s *Service) toolSendMessage(ctx context.Context, c toolCtx) (any, error) {
 	var a sendMessageArgs
 	err := decodeArgs(c.Args, &a)
+	if err == nil && len(a.Threads) > 0 && strings.TrimSpace(a.Message) != "" {
+		return s.sendToMany(ctx, c, a)
+	}
 	defer func() {
 		s.audit(ctx, c.Kind, c.ThreadID, c.OwnerTurn, string(apigen.ActionSendMessage), a.ThreadID, "", a.Message, err)
 	}()
@@ -841,45 +870,72 @@ func (s *Service) toolSendMessage(ctx context.Context, c toolCtx) (any, error) {
 		err = errf(CodeRateLimited, "send_message limit reached (60 per 10 minutes per conversation)")
 		return nil, err
 	}
-	// 「登记 + 投递」持 repMu（契约 C3）：登记写在投递之前，代号同时是投递标签；投递失败时恢复本对话还在等终态的上一份。已经在投递的回报、
-	// 别的协调对话的登记都不受影响
 	s.repMu.Lock()
 	defer s.repMu.Unlock()
-	seq0 := s.curSeq()
-	prev, err := s.st.Q.GetWaitingThreadReport(ctx, db.GetWaitingThreadReportParams{ThreadID: a.ThreadID, ReportTo: c.ThreadID})
-	hasPrev := err == nil
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	var status string
+	if status, err = s.sendToThread(ctx, c, a.ThreadID, a.Message, a.Steer == nil || *a.Steer, ""); err != nil {
 		return nil, err
-	}
-	gen, err := s.arm(ctx, a.ThreadID, c.ThreadID, s.nowMs())
-	if err != nil {
-		return nil, err
-	}
-	text := s.sourceLine(c) + "\n" + a.Message
-	if _, err = s.th.Deliver(ctx, a.ThreadID, threads.AutoMessage{Text: text, Steer: a.Steer == nil || *a.Steer, Tag: gen, Peer: c.ThreadID}, nil); err != nil {
-		if hasPrev {
-			if rerr := s.st.Q.UpsertThreadReport(context.WithoutCancel(ctx), db.UpsertThreadReportParams{ThreadID: prev.ThreadID, ReportTo: prev.ReportTo, RequestedAt: prev.RequestedAt, Gen: prev.Gen}); rerr != nil {
-				slog.Warn("coord: 恢复回报登记失败", "thread", a.ThreadID, "err", rerr)
-			}
-		} else if _, derr := s.st.Q.DeleteThreadReportGen(context.WithoutCancel(ctx), db.DeleteThreadReportGenParams{ThreadID: a.ThreadID, Gen: gen}); derr != nil {
-			slog.Warn("coord: 撤回回报登记失败", "thread", a.ThreadID, "err", derr)
-		}
-		return nil, err
-	}
-	s.setArmed(gen, seq0, prev.Gen)
-	// 已经告诉过它没法确认的，由它接着处理了；还在投递、还没告诉过的不动
-	if derr := s.st.Q.DropToldThreadReports(context.WithoutCancel(ctx), db.DropToldThreadReportsParams{ThreadID: a.ThreadID, ReportTo: c.ThreadID}); derr != nil {
-		slog.Warn("coord: 结清已通知的回报失败", "thread", a.ThreadID, "err", derr)
-	}
-	if s.afterSend != nil {
-		s.afterSend()
 	}
 	res := map[string]any{"ok": true, "threadIds": []string{a.ThreadID}}
+	if status == sendStatusUnconfirmed {
+		res["status"] = status
+		res["note"] = "unconfirmed: accepted, but whether the thread's agent got it is not known. Do not just send it again, it could arrive twice: read the thread first, and send it again only if it is missing there."
+		return res, nil
+	}
 	if n, werr := s.th.WaitingCount(ctx, a.ThreadID); werr == nil && n > 0 {
 		res["waiting"] = n
 		res["note"] = fmt.Sprintf("accepted but not handed to the agent yet: %d message(s) are waiting in this thread, usually while its environment wakes up or the agent starts. They are kept and delivered in order; do not send this message again.", n)
 	}
 	return res, nil
+}
+
+// sendToThread 登记回报并把 body 投给 threadID，返回 sendStatusSent、Waiting 或 Unconfirmed；目标与限流由调用方先核对。
+// key 非空时按它去重（AutoMessage.Key）。
+//
+// 调用方持 repMu（契约 C3）：登记写在投递之前，代号同时是投递标签；投递失败时恢复本对话还在等终态的上一份。已经在投递的回报、
+// 别的协调对话的登记都不受影响。
+func (s *Service) sendToThread(ctx context.Context, c toolCtx, threadID, body string, steer bool, key string) (string, error) {
+	seq0 := s.curSeq()
+	prev, err := s.st.Q.GetWaitingThreadReport(ctx, db.GetWaitingThreadReportParams{ThreadID: threadID, ReportTo: c.ThreadID})
+	hasPrev := err == nil
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return "", err
+	}
+	gen, err := s.arm(ctx, threadID, c.ThreadID, s.nowMs())
+	if err != nil {
+		return "", err
+	}
+	text := s.sourceLine(c) + "\n" + body
+	if _, err = s.th.Deliver(ctx, threadID, threads.AutoMessage{Text: text, Steer: steer, Tag: gen, Peer: c.ThreadID, Key: key}, nil); err != nil {
+		if hasPrev {
+			if rerr := s.st.Q.UpsertThreadReport(context.WithoutCancel(ctx), db.UpsertThreadReportParams{ThreadID: prev.ThreadID, ReportTo: prev.ReportTo, RequestedAt: prev.RequestedAt, Gen: prev.Gen}); rerr != nil {
+				slog.Warn("coord: 恢复回报登记失败", "thread", threadID, "err", rerr)
+			}
+		} else if _, derr := s.st.Q.DeleteThreadReportGen(context.WithoutCancel(ctx), db.DeleteThreadReportGenParams{ThreadID: threadID, Gen: gen}); derr != nil {
+			slog.Warn("coord: 撤回回报登记失败", "thread", threadID, "err", derr)
+		}
+		return "", err
+	}
+	s.setArmed(gen, seq0, prev.Gen)
+	// 已经告诉过它没法确认的，由它接着处理了；还在投递、还没告诉过的不动
+	if derr := s.st.Q.DropToldThreadReports(context.WithoutCancel(ctx), db.DropToldThreadReportsParams{ThreadID: threadID, ReportTo: c.ThreadID}); derr != nil {
+		slog.Warn("coord: 结清已通知的回报失败", "thread", threadID, "err", derr)
+	}
+	if s.afterSend != nil {
+		s.afterSend()
+	}
+	switch sent, err := s.th.TaggedSend(ctx, threadID, gen); {
+	case err != nil:
+		slog.Warn("coord: 查询刚发出的消息走到了哪一步失败", "thread", threadID, "err", err)
+		return sendStatusUnconfirmed, nil
+	case sent.Unsure:
+		return sendStatusUnconfirmed, nil
+	case sent.Queued:
+		return sendStatusWaiting, nil
+	case sent.At == 0:
+		return "", errf(codeNotDelivered, "the thread's agent did not take it")
+	}
+	return sendStatusSent, nil
 }
 
 // ---- archive_thread ----
@@ -1432,7 +1488,7 @@ func (s *Service) requestSetSchedule(ctx context.Context, c toolCtx, a setSchedu
 	}
 	spec := a.Cron + a.Every
 	if a.At != nil {
-		spec = time.UnixMilli(*a.At).UTC().Format(time.RFC3339)
+		spec = s.ownerTime(ctx, *a.At, s.st.OwnerEnglish(ctx))
 	}
 	summary := fmt.Sprintf("助手想在不是你发起的回合里%s定时「%s」（%s，%s）。\n\n提示词：\n%s",
 		map[string]string{"create": "新建", "change": "修改"}[verb], name, spec, scheduleModeZH[in.Mode], truncRunes(a.Prompt, 1200))
@@ -1442,9 +1498,9 @@ func (s *Service) requestSetSchedule(ctx context.Context, c toolCtx, a setSchedu
 	}
 	card := &confirmCard{
 		Kind: kind, Object: name, Repeat: vin.Cron + vin.Every, TZ: vin.Timezone, Reason: reasonUnattended,
-		Facts:  append(fact("mode", vin.Mode), fact("project", a.Project)...),
-		Params: truncRunes(a.Prompt, confirmParamsMax),
+		Facts: append(fact("mode", vin.Mode), fact("project", a.Project)...),
 	}
+	card.withParams(a.Prompt)
 	var deadline int64
 	if vin.At != nil {
 		// 一次性定时：触发时刻之后再批准只会建出一个已过时的定时，卡到点提前过期

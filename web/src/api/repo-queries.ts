@@ -4,12 +4,14 @@
  * 仓库查询失效，WS 每次重新连上时让全部项目的仓库查询失效。
  */
 import {
+	queryOptions,
 	useInfiniteQuery,
 	useMutation,
 	useQuery,
 	useQueryClient,
 } from "@tanstack/react-query";
 import { useEffect } from "react";
+import { browserZone } from "../lib/schedule";
 import { type RealtimeClient, realtime } from "../realtime/socket";
 import {
 	ApiError,
@@ -27,8 +29,33 @@ export type RepoRef = Schemas["ProjectRepoRef"];
 export type RepoRefKind = Schemas["ProjectRepoRefKind"];
 export type RepoCommit = Schemas["ProjectRepoCommit"];
 export type RepoCommitDetail = Schemas["ProjectRepoCommitDetail"];
+export type RepoBranch = Schemas["ProjectRepoBranch"];
+export type RepoBranchList = Schemas["ProjectRepoBranchList"];
+export type RepoPull = Schemas["ProjectRepoPull"];
+export type RepoTag = Schemas["ProjectRepoTag"];
+export type RepoTagList = Schemas["ProjectRepoTagList"];
+export type RepoComparison = Schemas["ProjectRepoComparison"];
+export type RepoReleaseNotes = Schemas["ProjectRepoReleaseNotes"];
 export type RepoTree = Schemas["ProjectRepoTree"];
 export type RepoTreeEntry = Schemas["ProjectRepoTreeEntry"];
+
+/** 提交列表的条件；空串等同不给。 */
+export interface RepoCommitsOptions {
+	ref?: string;
+	/** 只列改过这个文件或目录的 */
+	path?: string;
+	/** 只沿第一个父提交走：一次合入算一条 */
+	firstParent?: boolean;
+	/** 只列这个合并提交带进来的 */
+	merge?: string;
+	q?: string;
+	/** `ProjectRepoPersonActivity.key` */
+	who?: string;
+	/** 带上改动大小 */
+	stats?: boolean;
+	/** 从这个 cursor 开始列（跳到某一天） */
+	from?: string;
+}
 
 export const repoKeys = {
 	all: (projectId: string) => ["projectRepo", projectId] as const,
@@ -36,8 +63,8 @@ export const repoKeys = {
 		[...repoKeys.all(projectId), "status"] as const,
 	refs: (projectId: string, kind: RepoRefKind) =>
 		[...repoKeys.all(projectId), "refs", kind] as const,
-	commits: (projectId: string, ref?: string, path?: string) =>
-		[...repoKeys.all(projectId), "commits", ref ?? "", path ?? ""] as const,
+	commits: (projectId: string, opts: RepoCommitsOptions) =>
+		[...repoKeys.all(projectId), "commits", opts] as const,
 	commit: (projectId: string, sha: string) =>
 		[...repoKeys.all(projectId), "commit", sha] as const,
 	diff: (projectId: string, sha: string, path: string, oldPath?: string) =>
@@ -159,11 +186,15 @@ export const REPO_COMMITS_PAGE = 30;
 /** 提交（新到旧；ref 缺省 = 基线分支，path 过滤到某个文件或目录）；下一页用 `nextCursor`。 */
 export function useRepoCommits(
 	projectId: string,
-	{ ref, path }: { ref?: string; path?: string } = {},
+	{ from, ...rest }: RepoCommitsOptions = {},
 ) {
+	// 去掉空条件：同一份列表在各处用同一个 key
+	const query: Omit<RepoCommitsOptions, "from"> = Object.fromEntries(
+		Object.entries(rest).filter(([, v]) => v),
+	);
 	return useInfiniteQuery({
-		queryKey: repoKeys.commits(projectId, ref, path),
-		initialPageParam: undefined as string | undefined,
+		queryKey: repoKeys.commits(projectId, from ? { ...query, from } : query),
+		initialPageParam: from,
 		queryFn: ({ pageParam }) =>
 			unwrap(
 				api.GET("/api/v1/projects/{id}/repo/commits", {
@@ -171,8 +202,7 @@ export function useRepoCommits(
 						path: { id: projectId },
 						query: {
 							limit: REPO_COMMITS_PAGE,
-							...(ref ? { ref } : {}),
-							...(path ? { path } : {}),
+							...query,
 							...(pageParam !== undefined ? { cursor: pageParam } : {}),
 						},
 					},
@@ -212,9 +242,13 @@ export function useRepoCommitAvatars(
 	sha: string,
 	enabled = true,
 ) {
-	return useQuery({
-		queryKey: [...repoKeys.commit(projectId, sha), "avatars"],
-		enabled,
+	return useQuery({ ...repoAvatarsQuery(projectId, sha), enabled });
+}
+
+/** {@link useRepoCommitAvatars} 的查询参数；一次问好几个提交时直接用。 */
+export function repoAvatarsQuery(projectId: string, sha: string) {
+	return queryOptions({
+		queryKey: [...repoKeys.commit(projectId, sha), "avatars"] as const,
 		queryFn: () =>
 			unwrap(
 				api.GET("/api/v1/projects/{id}/repo/commits/{sha}/avatars", {
@@ -227,16 +261,18 @@ export function useRepoCommitAvatars(
 	});
 }
 
-/** 提交里一个文件的 diff；提交不可变，缓存永不过期。 */
-export function useRepoCommitDiff(
+/** 提交里一个文件的 diff，`context` 是上下文行数；提交不可变，缓存永不过期。 */
+export function repoCommitDiffQuery(
 	projectId: string,
 	sha: string,
 	file: Pick<Schemas["GitFileChange"], "path" | "oldPath">,
-	enabled = true,
+	context?: number,
 ) {
-	return useQuery({
-		queryKey: repoKeys.diff(projectId, sha, file.path, file.oldPath),
-		enabled,
+	return queryOptions({
+		queryKey: [
+			...repoKeys.diff(projectId, sha, file.path, file.oldPath),
+			context,
+		],
 		queryFn: () =>
 			unwrap(
 				api.GET("/api/v1/projects/{id}/repo/commits/{sha}/diff", {
@@ -245,11 +281,217 @@ export function useRepoCommitDiff(
 						query: {
 							path: file.path,
 							...(file.oldPath ? { oldPath: file.oldPath } : {}),
+							...(context === undefined ? {} : { context }),
 						},
 					},
 				}),
 			),
 		staleTime: Number.POSITIVE_INFINITY,
+		retry: repoRetry,
+	});
+}
+
+/** 主线按天汇总：每天几次合入、改了多少行、最近是谁在做；日期按浏览器时区切。 */
+export function useRepoActivity(
+	projectId: string,
+	{ ref, who, enabled }: { ref: string; who?: string; enabled: boolean },
+) {
+	const tz = browserZone();
+	return useQuery({
+		queryKey: [
+			...repoKeys.all(projectId),
+			"activity",
+			ref,
+			who ?? "",
+			tz,
+		] as const,
+		enabled,
+		queryFn: () =>
+			unwrap(
+				api.GET("/api/v1/projects/{id}/repo/activity", {
+					params: {
+						path: { id: projectId },
+						query: { tz, ...(ref ? { ref } : {}), ...(who ? { who } : {}) },
+					},
+				}),
+			),
+		staleTime: 30_000,
+		retry: repoRetry,
+	});
+}
+
+/** 分支与各自的状态：头提交、领先落后、最近的 PR 与检查。 */
+export function useRepoBranches(projectId: string) {
+	return useQuery({
+		queryKey: [...repoKeys.all(projectId), "branches"] as const,
+		queryFn: () =>
+			unwrap(
+				api.GET("/api/v1/projects/{id}/repo/branches", {
+					params: { path: { id: projectId } },
+				}),
+			),
+		staleTime: 30_000,
+		retry: repoRetry,
+	});
+}
+
+/** 版本（标签）、各属哪个系列、比上一版多多少提交。 */
+export function useRepoTags(projectId: string) {
+	return useQuery({
+		queryKey: [...repoKeys.all(projectId), "tags"] as const,
+		queryFn: () =>
+			unwrap(
+				api.GET("/api/v1/projects/{id}/repo/tags", {
+					params: { path: { id: projectId } },
+				}),
+			),
+		staleTime: 30_000,
+		retry: repoRetry,
+	});
+}
+
+/** 两个提交之间合入了什么、改了哪里；`from` 缺省时从头算起。 */
+export function useRepoCompare(
+	projectId: string,
+	from: string | undefined,
+	to: string,
+) {
+	return useQuery({
+		queryKey: [...repoKeys.all(projectId), "compare", from ?? "", to] as const,
+		queryFn: () =>
+			unwrap(
+				api.GET("/api/v1/projects/{id}/repo/compare", {
+					params: {
+						path: { id: projectId },
+						query: { to, ...(from ? { from } : {}) },
+					},
+				}),
+			),
+		staleTime: 60_000,
+		retry: repoRetry,
+	});
+}
+
+/** 标签的发布说明；`tag` 缺省时不请求。 */
+export function useRepoReleaseNotes(projectId: string, tag?: string) {
+	return useQuery({
+		queryKey: [...repoKeys.all(projectId), "notes", tag ?? ""] as const,
+		enabled: !!tag,
+		queryFn: () =>
+			unwrap(
+				api.GET("/api/v1/projects/{id}/repo/release-notes", {
+					params: { path: { id: projectId }, query: { tag: tag ?? "" } },
+				}),
+			),
+		staleTime: 5 * 60_000,
+		retry: repoRetry,
+	});
+}
+
+/** 上次没问到 GitHub 时马上再问一次，结果直接换进这一版的发布说明。 */
+export function useRetryRepoReleaseNotes(projectId: string, tag: string) {
+	const qc = useQueryClient();
+	return useMutation({
+		mutationFn: () =>
+			unwrap(
+				api.GET("/api/v1/projects/{id}/repo/release-notes", {
+					params: { path: { id: projectId }, query: { tag, retry: true } },
+				}),
+			),
+		onSuccess: (data) =>
+			qc.setQueryData([...repoKeys.all(projectId), "notes", tag], data),
+	});
+}
+
+/** 上次没问到 GitHub 时马上再问一次，结果直接换进分支列表。 */
+export function useRetryRepoBranches(projectId: string) {
+	const qc = useQueryClient();
+	return useMutation({
+		mutationFn: () =>
+			unwrap(
+				api.GET("/api/v1/projects/{id}/repo/branches", {
+					params: { path: { id: projectId }, query: { retry: true } },
+				}),
+			),
+		onSuccess: (data) =>
+			qc.setQueryData([...repoKeys.all(projectId), "branches"], data),
+	});
+}
+
+const deliveryKey = (projectId: string) =>
+	[...repoKeys.all(projectId), "delivery"] as const;
+
+const getDelivery = (projectId: string, retry: boolean) =>
+	unwrap(
+		api.GET("/api/v1/projects/{id}/repo/delivery", {
+			params: { path: { id: projectId }, query: retry ? { retry } : {} },
+		}),
+	);
+
+/** 合入的 PR 各花了多久、检查常不常失败；后台在取的时候每两秒问一次（失败得快时，推送会比第一次应答先到）。 */
+export function useRepoDelivery(projectId: string) {
+	return useQuery({
+		queryKey: deliveryKey(projectId),
+		queryFn: () => getDelivery(projectId, false),
+		staleTime: 60_000,
+		retry: repoRetry,
+		refetchInterval: (q) => (q.state.data?.updating ? 2000 : false),
+	});
+}
+
+/** 上次没取到时马上再取一次。 */
+export function useRetryRepoDelivery(projectId: string) {
+	const qc = useQueryClient();
+	return useMutation({
+		mutationFn: () => getDelivery(projectId, true),
+		onSuccess: (data) => qc.setQueryData(deliveryKey(projectId), data),
+	});
+}
+
+/** 主线上每次合入改了哪些文件；第一次在后台算，其间每秒问一次进度。 */
+export function useRepoAnalysis(projectId: string) {
+	return useQuery({
+		queryKey: [...repoKeys.all(projectId), "analysis"] as const,
+		queryFn: () =>
+			unwrap(
+				api.GET("/api/v1/projects/{id}/repo/analysis", {
+					params: { path: { id: projectId } },
+				}),
+			),
+		staleTime: 60_000,
+		retry: repoRetry,
+		refetchInterval: (q) =>
+			q.state.data?.pending && q.state.status !== "error" ? 1000 : false,
+	});
+}
+
+/** 基线分支的提交数、主线合入数，以及分支与标签数。 */
+export function useRepoCounts(projectId: string) {
+	return useQuery({
+		queryKey: [...repoKeys.all(projectId), "counts"] as const,
+		queryFn: () =>
+			unwrap(
+				api.GET("/api/v1/projects/{id}/repo/counts", {
+					params: { path: { id: projectId } },
+				}),
+			),
+		staleTime: 60_000,
+		retry: repoRetry,
+	});
+}
+
+/** 某个 ref 下全部文件的路径，供按文件名找；`enabled` 为假时不请求。 */
+export function useRepoPaths(projectId: string, ref: string, enabled: boolean) {
+	return useQuery({
+		queryKey: [...repoKeys.all(projectId), "paths", ref] as const,
+		enabled,
+		queryFn: () =>
+			unwrap(
+				api.GET("/api/v1/projects/{id}/repo/paths", {
+					params: { path: { id: projectId }, query: ref ? { ref } : {} },
+				}),
+			),
+		staleTime: 30_000,
 		retry: repoRetry,
 	});
 }
@@ -261,7 +503,17 @@ export function useRepoTree(
 	path: string,
 	lastCommits = true,
 ) {
-	return useQuery({
+	return useQuery(repoTreeQuery(projectId, ref, path, lastCommits));
+}
+
+/** {@link useRepoTree} 的查询参数；文件树一次查多个目录时直接用。 */
+export function repoTreeQuery(
+	projectId: string,
+	ref: string | undefined,
+	path: string,
+	lastCommits: boolean,
+) {
+	return queryOptions({
 		queryKey: repoKeys.tree(projectId, ref, path, lastCommits),
 		queryFn: () =>
 			unwrap(

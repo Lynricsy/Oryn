@@ -64,8 +64,8 @@ func TestTailerReportsAssistantEmbeds(t *testing.T) {
 	got := append([]apigen.LinkCtlEntryEmbed(nil), cp.files[thread1]["S.jsonl"].embeds...)
 	cp.mu.Unlock()
 	want := []apigen.LinkCtlEntryEmbed{
-		{Line: 2, Target: media + "/my shot.png", Sha256: shaHex(png), Size: int64(len(png)), Mime: "image/png"},
-		{Line: 2, Target: "file://" + media + "/clip.mp4", Sha256: shaHex(mp4), Size: int64(len(mp4)), Mime: "video/mp4"},
+		{Line: 2, Target: media + "/my shot.png", Sha256: shaHex(png), Size: int64(len(png)), Mime: "image/png", Name: new("my shot.png")},
+		{Line: 2, Target: "file://" + media + "/clip.mp4", Sha256: shaHex(mp4), Size: int64(len(mp4)), Mime: "video/mp4", Name: new("clip.mp4")},
 	}
 	assert.Equal(t, want, got)
 	for _, e := range want {
@@ -73,6 +73,31 @@ func TestTailerReportsAssistantEmbeds(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, e.Sha256, shaHex(b), "blobs/<sha> 的内容与 sha 一致")
 	}
+}
+
+// 停止录屏的结果同样上报快照：agent 不必在正文里贴视频，控制面也有一份。
+func TestTailerReportsRecording(t *testing.T) {
+	cp := newFakeCP(t)
+	rt := startRuntime(t, cp, nil)
+	mp4 := []byte("fake recording")
+	video := filepath.Join(t.TempDir(), "20261225-101500.mp4")
+	require.NoError(t, os.WriteFile(video, mp4, 0o644))
+
+	dir := filepath.Join(rt.home, ".oryn", "threads", thread1)
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	lines := []string{
+		`{"type":"session","id":"s"}`,
+		fmt.Sprintf(`{"type":"message","id":"r1","message":{"role":"toolResult","toolCallId":"c1","toolName":"desktop_record","content":[],"details":{"path":%q},"isError":false}}`, video),
+	}
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "S.jsonl"), []byte(strings.Join(lines, "\n")+"\n"), 0o644))
+	require.NoError(t, rt.reg.add(thread1, dir))
+	rt.thread(thread1, dir)
+	require.Eventually(t, func() bool { return len(cp.mainLines(thread1)) == 2 }, 10*time.Second, 10*time.Millisecond)
+
+	cp.mu.Lock()
+	got := append([]apigen.LinkCtlEntryEmbed(nil), cp.files[thread1]["S.jsonl"].embeds...)
+	cp.mu.Unlock()
+	assert.Equal(t, []apigen.LinkCtlEntryEmbed{{Line: 1, Target: video, Sha256: shaHex(mp4), Size: int64(len(mp4)), Mime: "video/mp4", Name: new("20261225-101500.mp4")}}, got)
 }
 
 // snapTailer 造一个不连控制面的 tailer：线程 agent 的工作目录为 cwd（空串 = 本进程还没启动过 agent）。
@@ -120,6 +145,24 @@ func TestSnapshotRejectsUnsuitableTargets(t *testing.T) {
 		assert.NotContains(t, got, bad)
 	}
 	assert.Equal(t, int64(embedref.MaxBytes), got["edge.webm"].Size)
+}
+
+// 链接里的路径按 URL 解码一次；文件名本来就含 `%20`、`#` 时按字面找到。
+func TestSnapshotDecodesTargetOnce(t *testing.T) {
+	wd := t.TempDir()
+	for _, name := range []string{"兰音 - MV.mp4", "raw%20name.png", "第1集#2.mp4", "both a.png", "both%20a.png", "100%.png", "图"} {
+		require.NoError(t, os.WriteFile(filepath.Join(wd, name), []byte(name), 0o600))
+	}
+	tl := snapTailer(t, wd)
+	got := snapTargets(tl, "兰音%20-%20MV.mp4", "raw%20name.png", "raw%2520name.png", "第1集#2.mp4", "both%20a.png", "100%.png", "图#1.png")
+	assert.NotContains(t, got, "图#1.png", "回退的路径不是图片时不存")
+	for target, name := range map[string]string{
+		"兰音%20-%20MV.mp4": "兰音 - MV.mp4", "raw%20name.png": "raw%20name.png", "raw%2520name.png": "raw%20name.png",
+		"第1集#2.mp4": "第1集#2.mp4", "both%20a.png": "both a.png", "100%.png": "100%.png",
+	} {
+		assert.Equal(t, shaHex([]byte(name)), got[target].Sha256, target)
+		assert.Equal(t, &name, got[target].Name, "报上实际读到的文件名")
+	}
 }
 
 func TestSnapshotLimitsPerLineAndCaches(t *testing.T) {

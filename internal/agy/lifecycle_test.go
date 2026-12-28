@@ -232,7 +232,7 @@ func TestForgetOrbFinishesCleanupBeforeReturning(t *testing.T) {
 	defer first.Body.Close()
 	s := e.onlySession()
 	require.NotNil(t, turnOf(s), "回合应在进行")
-	news := len(e.frames("session/new"))
+	news := len(e.opened())
 	queued := e.chatAsync("orb-1", "c1", chatReq(msgs...))
 	eventually(t, func() bool { return s.waiters.Load() == 1 }, "同键请求应在排队")
 	// 旧会话退场就会唤醒排队者，早于 ForgetOrb 扫完盘上账本。先在出列后的准入复核处
@@ -251,7 +251,7 @@ func TestForgetOrbFinishesCleanupBeforeReturning(t *testing.T) {
 	r := <-queued
 	require.Equal(t, http.StatusOK, r.status)
 	require.Empty(t, e.frames("session/resume"), "同键的请求只能在旧对象退场后拿到新对象，从头重放")
-	require.Len(t, e.frames("session/new"), news+1)
+	require.Len(t, e.opened(), news+1)
 	require.NotSame(t, s, e.sessionOf("orb-1", "c1"))
 }
 
@@ -324,10 +324,10 @@ func TestReleaseAfterAbandonedCallReplays(t *testing.T) {
 		defer s.mu.Unlock()
 		return s.turn != nil && len(s.turn.calls) == 0
 	}, "agy 应已放弃挂起的调用")
-	news := len(e.frames("session/new"))
+	news := len(e.opened())
 	r2 := e.chat(chatReq(append(first, asstMsg("", r1.calls...), toolMsg(r1.calls[0].ID, "RESULT-Z"))...))
 	require.Equal(t, http.StatusOK, r2.status)
-	require.Len(t, e.frames("session/new"), news+1, "调用已不在，应按完整历史重放")
+	require.Len(t, e.opened(), news+1, "调用已不在，应按完整历史重放")
 	require.Contains(t, r2.content, "RESULT-Z")
 	require.NotContains(t, r2.content, "OLD-TURN-WENT-ON")
 }
@@ -339,11 +339,11 @@ func TestSteerNotAcceptedReplays(t *testing.T) {
 	first := []msg{sysMsg(), userMsg("RUN-TOOL")}
 	r1 := e.chat(chatReq(first...))
 	require.Equal(t, "tool_calls", r1.finish)
-	news := len(e.frames("session/new"))
+	news := len(e.opened())
 	big := strings.Repeat("0123456789", 2000)
 	r2 := e.chat(chatReq(append(first, asstMsg("", r1.calls...), toolMsg(r1.calls[0].ID, big))...))
 	require.Equal(t, http.StatusOK, r2.status)
-	require.Len(t, e.frames("session/new"), news+1, "steering 没被接受时不应发出「全文已交付」，改为重放")
+	require.Len(t, e.opened(), news+1, "steering 没被接受时不应发出「全文已交付」，改为重放")
 	require.NotContains(t, r2.content, "Full output delivered")
 }
 
@@ -408,11 +408,11 @@ func TestExpiryRechecksLedgerUnderKeyLock(t *testing.T) {
 	require.Equal(t, http.StatusOK, r2.status)
 	_, err := os.Stat(g.ledgerPath(key))
 	require.NoError(t, err, "扫描之后刚用过的会话不应被当成过期删掉")
-	news := len(e.frames("session/new"))
+	news := len(e.opened())
 	g.beforeExpire = nil
 	r3 := e.chat(chatReq(append(second, asstMsg(r2.content), userMsg("third"))...))
 	require.Equal(t, "prompt:third\n", r3.content)
-	require.Len(t, e.frames("session/new"), news)
+	require.Len(t, e.opened(), news)
 }
 
 // ---- 14：活动的回合持有父进程保活引用 ----
@@ -467,14 +467,15 @@ func TestReleaseWithModelChangeReplays(t *testing.T) {
 	e := newEnv(t, `{"turns":[{"match":"RUN-TOOL","times":1,"steps":[{"tool":{"name":"read","arguments":{}}},{"text":"done"}]}]}`)
 	first := []msg{sysMsg(), userMsg("RUN-TOOL")}
 	r1 := e.chat(chatReq(first...))
-	news := len(e.frames("session/new"))
+	news := len(e.opened())
 	req := chatReq(append(first, asstMsg("", r1.calls...), toolMsg(r1.calls[0].ID, "x"))...)
 	req["model"] = "gemini-4-hydrogen"
+	sets := len(e.frames("session/set_config_option")) // 登录时发现名单也会逐个选模型
 	r2 := e.chat(req)
 	require.Equal(t, http.StatusOK, r2.status)
-	require.Len(t, e.frames("session/new"), news+1, "回合中途换不了模型，应按新模型重放")
+	require.Len(t, e.opened(), news+1, "回合中途换不了模型，应按新模型重放")
 	found := false
-	for _, f := range e.frames("session/set_config_option") {
+	for _, f := range e.frames("session/set_config_option")[sets:] {
 		var p struct{ ConfigID, Value string }
 		require.NoError(t, json.Unmarshal(f, &p))
 		found = found || (p.ConfigID == "model" && p.Value == "gemini-4-hydrogen")
@@ -523,11 +524,11 @@ func TestContinuationUsesPromptBudget(t *testing.T) {
 	e := newEnv(t, "")
 	first := []msg{sysMsg(), userMsg("first")}
 	r1 := e.chat(chatReq(first...))
-	prompts, news := len(e.frames("session/prompt")), len(e.frames("session/new"))
+	prompts, news := len(e.frames("session/prompt")), len(e.opened())
 	second := append(first, asstMsg(r1.content), userMsg(strings.Repeat("b", 150<<10)))
 	r2 := e.chat(chatReq(second...))
 	require.Equal(t, http.StatusOK, r2.status)
-	require.Len(t, e.frames("session/new"), news)
+	require.Len(t, e.opened(), news)
 	require.Len(t, e.frames("session/prompt"), prompts+2, "超过单条上限的输入应分块")
 	r3 := e.chat(chatReq(append(second, asstMsg(r2.content), userMsg(strings.Repeat("c", 1_300_000)))...))
 	require.Equal(t, http.StatusBadRequest, r3.status)

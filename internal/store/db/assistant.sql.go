@@ -187,7 +187,7 @@ func (q *Queries) GetAssistantSettings(ctx context.Context) (AssistantSetting, e
 }
 
 const getComputerOrb = `-- name: GetComputerOrb :one
-SELECT id, provider_id, type, cpus, memory_mb, image, project_id, state, state_changed_at, token_hash, snapshot_of, last_agent_activity_at, last_user_interaction_at, orbd_version, agent_version, created_at, deleted_at, token_gen, coordinator, pool_state, config_hash, claimed_at, base_image_id, kind, github_identity, computer, automation, box, sandbox_network, env_fallback, untrusted, workspace_archive_unsupported, computer_bot_id, lost_at, lost_reason, rescue FROM orbs WHERE computer = 1 AND computer_bot_id IS NULL AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 1
+SELECT id, provider_id, type, cpus, memory_mb, image, project_id, state, state_changed_at, token_hash, snapshot_of, last_agent_activity_at, last_user_interaction_at, orbd_version, agent_version, created_at, deleted_at, token_gen, coordinator, pool_state, config_hash, claimed_at, base_image_id, kind, github_identity, computer, automation, box, sandbox_network, env_fallback, untrusted, workspace_archive_unsupported, computer_bot_id, lost_at, lost_reason, rescue, check_only FROM orbs WHERE computer = 1 AND computer_bot_id IS NULL AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 1
 `
 
 // The shared assistant computer (computer_bot_id IS NULL), used by bots bound to "shared".
@@ -231,12 +231,13 @@ func (q *Queries) GetComputerOrb(ctx context.Context) (Orb, error) {
 		&i.LostAt,
 		&i.LostReason,
 		&i.Rescue,
+		&i.CheckOnly,
 	)
 	return i, err
 }
 
 const getComputerOrbForBot = `-- name: GetComputerOrbForBot :one
-SELECT id, provider_id, type, cpus, memory_mb, image, project_id, state, state_changed_at, token_hash, snapshot_of, last_agent_activity_at, last_user_interaction_at, orbd_version, agent_version, created_at, deleted_at, token_gen, coordinator, pool_state, config_hash, claimed_at, base_image_id, kind, github_identity, computer, automation, box, sandbox_network, env_fallback, untrusted, workspace_archive_unsupported, computer_bot_id, lost_at, lost_reason, rescue FROM orbs
+SELECT id, provider_id, type, cpus, memory_mb, image, project_id, state, state_changed_at, token_hash, snapshot_of, last_agent_activity_at, last_user_interaction_at, orbd_version, agent_version, created_at, deleted_at, token_gen, coordinator, pool_state, config_hash, claimed_at, base_image_id, kind, github_identity, computer, automation, box, sandbox_network, env_fallback, untrusted, workspace_archive_unsupported, computer_bot_id, lost_at, lost_reason, rescue, check_only FROM orbs
 WHERE computer = 1 AND computer_bot_id = CAST(?1 AS TEXT) AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 1
 `
 
@@ -281,13 +282,14 @@ func (q *Queries) GetComputerOrbForBot(ctx context.Context, botID string) (Orb, 
 		&i.LostAt,
 		&i.LostReason,
 		&i.Rescue,
+		&i.CheckOnly,
 	)
 	return i, err
 }
 
 const getMainThread = `-- name: GetMainThread :one
 
-SELECT id, project_id, orb_id, title, title_source, state, state_changed_at, parent_thread_id, forked_from_entry_id, session_dir, leaf_entry_id, model, thinking_level, color, pinned, snoozed_until, archived_at, unread, last_seq, created_at, updated_at, last_message_at, startup_frames, fork_op, transcript_rev, short_code, kind, space_id, shipped_at, schedule_id, schedule_run, cwd, worktree, main, hidden, research, agent_role, append_system_prompt, allowed_tools, tool_groups, last_prompt_at, startup_after, untrusted, workspace_archive_id, bot_id, origin_bot_id, bot_only, muted, image_scope FROM threads WHERE main = 1
+SELECT id, project_id, orb_id, title, title_source, state, state_changed_at, parent_thread_id, forked_from_entry_id, session_dir, leaf_entry_id, model, thinking_level, color, pinned, snoozed_until, archived_at, unread, last_seq, created_at, updated_at, last_message_at, startup_frames, fork_op, transcript_rev, short_code, kind, space_id, shipped_at, schedule_id, schedule_run, cwd, worktree, main, hidden, research, agent_role, append_system_prompt, allowed_tools, tool_groups, last_prompt_at, startup_after, untrusted, workspace_archive_id, bot_id, origin_bot_id, bot_only, muted, image_scope, model_role, model_role_alias FROM threads WHERE main = 1
 `
 
 // ---------- singletons ----------
@@ -344,12 +346,14 @@ func (q *Queries) GetMainThread(ctx context.Context) (Thread, error) {
 		&i.BotOnly,
 		&i.Muted,
 		&i.ImageScope,
+		&i.ModelRole,
+		&i.ModelRoleAlias,
 	)
 	return i, err
 }
 
 const getMainThreadByBot = `-- name: GetMainThreadByBot :one
-SELECT id, project_id, orb_id, title, title_source, state, state_changed_at, parent_thread_id, forked_from_entry_id, session_dir, leaf_entry_id, model, thinking_level, color, pinned, snoozed_until, archived_at, unread, last_seq, created_at, updated_at, last_message_at, startup_frames, fork_op, transcript_rev, short_code, kind, space_id, shipped_at, schedule_id, schedule_run, cwd, worktree, main, hidden, research, agent_role, append_system_prompt, allowed_tools, tool_groups, last_prompt_at, startup_after, untrusted, workspace_archive_id, bot_id, origin_bot_id, bot_only, muted, image_scope FROM threads WHERE main = 1 AND bot_id = CAST(?1 AS TEXT)
+SELECT id, project_id, orb_id, title, title_source, state, state_changed_at, parent_thread_id, forked_from_entry_id, session_dir, leaf_entry_id, model, thinking_level, color, pinned, snoozed_until, archived_at, unread, last_seq, created_at, updated_at, last_message_at, startup_frames, fork_op, transcript_rev, short_code, kind, space_id, shipped_at, schedule_id, schedule_run, cwd, worktree, main, hidden, research, agent_role, append_system_prompt, allowed_tools, tool_groups, last_prompt_at, startup_after, untrusted, workspace_archive_id, bot_id, origin_bot_id, bot_only, muted, image_scope, model_role, model_role_alias FROM threads WHERE main = 1 AND bot_id = CAST(?1 AS TEXT)
 `
 
 // The main conversation of one bot (M44: at most one per bot, threads_main).
@@ -406,6 +410,8 @@ func (q *Queries) GetMainThreadByBot(ctx context.Context, botID string) (Thread,
 		&i.BotOnly,
 		&i.Muted,
 		&i.ImageScope,
+		&i.ModelRole,
+		&i.ModelRoleAlias,
 	)
 	return i, err
 }
@@ -553,7 +559,7 @@ func (q *Queries) ListExpiredAssistantConfirmations(ctx context.Context, before 
 }
 
 const listMainThreads = `-- name: ListMainThreads :many
-SELECT id, project_id, orb_id, title, title_source, state, state_changed_at, parent_thread_id, forked_from_entry_id, session_dir, leaf_entry_id, model, thinking_level, color, pinned, snoozed_until, archived_at, unread, last_seq, created_at, updated_at, last_message_at, startup_frames, fork_op, transcript_rev, short_code, kind, space_id, shipped_at, schedule_id, schedule_run, cwd, worktree, main, hidden, research, agent_role, append_system_prompt, allowed_tools, tool_groups, last_prompt_at, startup_after, untrusted, workspace_archive_id, bot_id, origin_bot_id, bot_only, muted, image_scope FROM threads WHERE main = 1 ORDER BY created_at, id
+SELECT id, project_id, orb_id, title, title_source, state, state_changed_at, parent_thread_id, forked_from_entry_id, session_dir, leaf_entry_id, model, thinking_level, color, pinned, snoozed_until, archived_at, unread, last_seq, created_at, updated_at, last_message_at, startup_frames, fork_op, transcript_rev, short_code, kind, space_id, shipped_at, schedule_id, schedule_run, cwd, worktree, main, hidden, research, agent_role, append_system_prompt, allowed_tools, tool_groups, last_prompt_at, startup_after, untrusted, workspace_archive_id, bot_id, origin_bot_id, bot_only, muted, image_scope, model_role, model_role_alias FROM threads WHERE main = 1 ORDER BY created_at, id
 `
 
 // Every main conversation (one per bot), oldest first.
@@ -616,6 +622,8 @@ func (q *Queries) ListMainThreads(ctx context.Context) ([]Thread, error) {
 			&i.BotOnly,
 			&i.Muted,
 			&i.ImageScope,
+			&i.ModelRole,
+			&i.ModelRoleAlias,
 		); err != nil {
 			return nil, err
 		}
@@ -807,6 +815,27 @@ type MarkAssistantInboxDeliveredParams struct {
 func (q *Queries) MarkAssistantInboxDelivered(ctx context.Context, arg MarkAssistantInboxDeliveredParams) error {
 	_, err := q.db.ExecContext(ctx, markAssistantInboxDelivered, arg.DeliveredAt, arg.ID)
 	return err
+}
+
+const requeueRestrictedInbox = `-- name: RequeueRestrictedInbox :execrows
+UPDATE assistant_inbox SET delivered_at = NULL
+WHERE restricted = 1 AND assistant_inbox.delivered_at >= ?1
+  AND COALESCE(bot_id, (SELECT b.id FROM bots b WHERE b.is_primary = 1)) = CAST(?2 AS TEXT)
+  AND (kind <> 'recap' OR EXISTS (SELECT 1 FROM bot_recap_runs AS r WHERE r.id = assistant_inbox.source_id AND r.status = 'queued'))
+`
+
+type RequeueRestrictedInboxParams struct {
+	Since *int64 `json:"since"`
+	BotID string `json:"botId"`
+}
+
+// The limited turn that read them was cut off by a restart: hand them over again. A recap that was already posted stays.
+func (q *Queries) RequeueRestrictedInbox(ctx context.Context, arg RequeueRestrictedInboxParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, requeueRestrictedInbox, arg.Since, arg.BotID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const setAssistantComputerTools = `-- name: SetAssistantComputerTools :exec

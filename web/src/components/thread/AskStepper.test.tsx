@@ -74,6 +74,9 @@ function fill() {
 	click("检查回答");
 }
 
+const titleOf = (text: string) =>
+	screen.getByText(text).closest("[data-ask-title]");
+
 describe("多问题 ask 分步填写", () => {
 	it("一步一题，前进后退保留已填内容，焦点落在新一步的题干，进度跟着走", () => {
 		mount();
@@ -84,14 +87,14 @@ describe("多问题 ask 分步填写", () => {
 		expect(screen.queryByRole("button", { name: "上一步" })).toBeNull();
 		fireEvent.click(radio("Postgres"));
 		click("下一步");
-		expect(screen.getByText("发布到哪些平台？")).toHaveFocus();
+		expect(titleOf("发布到哪些平台？")).toHaveFocus();
 		expect(screen.getByRole("progressbar")).toHaveAttribute(
 			"aria-valuenow",
 			"2",
 		);
 		fireEvent.change(custom(), { target: { value: "BSD" } });
 		click("上一步");
-		expect(screen.getByText("用哪个数据库？")).toHaveFocus();
+		expect(titleOf("用哪个数据库？")).toHaveFocus();
 		expect(radio("Postgres")).toBeChecked();
 		click("下一步");
 		expect(custom()).toHaveValue("BSD");
@@ -101,7 +104,7 @@ describe("多问题 ask 分步填写", () => {
 	it("汇总页点一项回去改，改完回到汇总并聚焦那一项，最后只提交一次", () => {
 		mount();
 		fill();
-		expect(screen.getByText("检查你的回答，点某一项可以修改")).toHaveFocus();
+		expect(screen.getByText("检查你的回答")).toHaveFocus();
 		click(/用哪个数据库/);
 		fireEvent.click(radio("Postgres"));
 		click("回到汇总");

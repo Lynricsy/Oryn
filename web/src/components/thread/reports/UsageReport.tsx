@@ -423,11 +423,13 @@ export function UsageReport({
 	// 相对时间（重置倒计时、更新于）每分钟走一次
 	const now = useTicker(true, 60_000);
 	const s = data.session;
+	// Core 总会带 reports；万一缺了，照常显示本会话统计，不让整页报错
+	const reports = data.reports ?? [];
 	return (
 		<div className="flex flex-col gap-4">
 			<ReportSection title={t("report.usage.providers")}>
-				{data.reports.length > 0 ? (
-					data.reports.map((r) => (
+				{reports.length > 0 ? (
+					reports.map((r) => (
 						<ProviderCard
 							key={`${r.provider}/${r.account ?? ""}`}
 							report={r}

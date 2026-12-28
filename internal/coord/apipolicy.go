@@ -123,7 +123,7 @@ func buildAPIPolicy() map[string]opPolicy {
 	deny := func(reason string) opPolicy { return opPolicy{Deny: reason} }
 
 	// threads
-	set("threads", opRead, none, "listThreads", "getThread", "getThreadSessionFiles", "listThreadEntries", "findInThread", "listMainMessages", "listThreadAttachments", "listSubagentSteers", "getAttachmentLimits", "listThreadDrafts", "listSlashCommands", "listMentionableThreads",
+	set("threads", opRead, none, "listThreads", "getThread", "getThreadSessionFiles", "listThreadEntries", "findInThread", "getThreadOutline", "listMainMessages", "listThreadAttachments", "listSubagentSteers", "getAttachmentLimits", "listThreadDrafts", "listSlashCommands", "listMentionableThreads",
 		"listNewThreadMentionableThreads")
 	// M51 resolveThreadRefs：POST 只因请求体是一批地址，不改任何数据（同 previewSchedule），按 read
 	set("threads", opRead, none, "resolveThreadRefs")
@@ -131,6 +131,8 @@ func buildAPIPolicy() map[string]opPolicy {
 	set("threads", opWrite, thread, "updateThread", "wakeThread", "removeThreadWorktree", "restoreThreadWorkspace",
 		"mountThreadLinkedRepo")
 	set("threads", opWrite, opPolicy{Guard: guardThread, Timeout: 5 * time.Minute}, "forkThread")
+	set("threads", opRead, none, "listThreadChecks", "getThreadReview")
+	set("threads", opDeny, deny(denyHuman), "putThreadReview", "actOnThreadReview")
 	set("threads", opConfirm, thread, "deleteThread")
 	set("threads", opConfirm, none, "deleteAttachment")
 	set("threads", opDeny, deny(denyNative("create_thread")), "createThread")
@@ -153,7 +155,7 @@ func buildAPIPolicy() map[string]opPolicy {
 	set("threads", opDeny, deny("the composer draft is the owner's unsent input"), "getComposerDraft", "putComposerDraft", "deleteComposerConflict", "dismissWithheldRecall", "closeSubagentSteer",
 		"getHomeComposerDraft", "putHomeComposerDraft", "deleteHomeComposerConflict")
 	set("threads", opDeny, deny("only the owner decides which images may be sent to an agent"), "withholdComposerAttachments", "releaseComposerAttachments", "recordComposerDerivation", "getComposerImageHistory",
-		"withholdHomeComposerAttachments", "releaseHomeComposerAttachments")
+		"withholdHomeComposerAttachments", "releaseHomeComposerAttachments", "recordHomeComposerDerivation", "getHomeComposerImageHistory")
 	// 视图帧（M33）：只有浏览器里的 HTML 视图用，令牌就是帧的访问凭证
 	set("threads", opDeny, deny(denyClient), "openViewFrame", "getThreadSpotlight")
 	// 主线回合标题：Bot 可以读（同 listMainMessages）；补生成只在主人打开主线时由客户端触发（花的是模型额度），Bot 不能调
@@ -175,10 +177,11 @@ func buildAPIPolicy() map[string]opPolicy {
 		"listOrbSQLiteTables", "getOrbSQLiteSchema", "getOrbSQLiteRows")
 	set("thread-files", opDeny, deny(denyNative("write_thread_file or put_thread_file")), "writeOrbFile")
 	set("thread-files", opDeny, deny(denyNative("get_thread_changes")), "getOrbGitStatus", "getOrbGitDiff", "getOrbGitSnapshotDiff")
+	set("thread-files", opDeny, deny(denyHuman), "listOrbGitTurns", "getOrbTurnShip", "getOrbTurnShipped", "previewOrbTurnUndo", "getOrbTurnUndoDiff", "undoOrbTurns", "restoreOrbTurnUndo")
 
 	// projects
 	set("projects", opRead, none, "listProjects", "getProject", "getProjectRepo", "listProjectRepoRefs", "listProjectRepoCommits",
-		"getProjectRepoCommit", "getProjectRepoCommitAvatars", "getProjectRepoCommitDiff", "getProjectRepoTree", "getProjectRepoBlob", "listProjectSnapshots",
+		"getProjectRepoCommit", "getProjectRepoCommitAvatars", "getProjectRepoCommitDiff", "getProjectRepoTree", "listProjectRepoPaths", "getProjectRepoActivity", "getProjectRepoAnalysis", "getProjectRepoDelivery", "getProjectRepoCounts", "listProjectRepoBranches", "listProjectRepoTags", "getProjectRepoReleaseNotes", "compareProjectRepo", "getProjectRepoBlob", "listProjectSnapshots",
 		"listProjectAgentConfigFiles", "getProjectAgentConfigFile", "listProjectSecrets", "listProjectTodos",
 		"listProjectLinks", "searchProjectFiles")
 	set("projects", opWrite, none, "createProject", "syncProjectRepo", "createProjectHostedRepo", "deleteProjectSnapshots",
@@ -250,6 +253,11 @@ func buildAPIPolicy() map[string]opPolicy {
 	set("assistant", opDeny, deny(denyNative(ToolItemAdd)), "createWorkItem")
 	set("assistant", opDeny, deny(denyNative(ToolItemUpdate)), "updateWorkItem")
 	set("assistant", opDeny, deny(denyNative(ToolItemUpdate+" with comment")), "commentWorkItem")
+	// 自己做的角色：助手能看；换旧版、删、恢复由主人在选头像的面板里做
+	set("assistant", opRead, none, "listCharacters", "getCharacter", "listCharacterVersions", "getCharacterJob")
+	set("assistant", opDeny, deny("only the owner changes or deletes characters, in the avatar picker"),
+		"useCharacterVersion", "deleteCharacter", "restoreCharacter")
+	set("assistant", opDeny, deny("use character_job (tool group character)"), "cancelCharacterJob")
 	// M44：Bot 资源。助手只能读；建、归档、改身份、改备忘、删技能走它自己的工具（只作用于自己或自己建的 Bot），
 	// 取消归档只有主人能做
 	// getBotMain 同 getAssistantMain：可能建出主线，但那是幂等的「确保」，按读处理
@@ -272,6 +280,7 @@ func buildAPIPolicy() map[string]opPolicy {
 	set("rooms", opDeny, deny("only the owner browses rooms; the rooms you are in are listed in your system prompt, read one with read_room"), "listRooms", "getRoom")
 	set("rooms", opDeny, deny(denyNative("create_room (it asks the owner to confirm)")), "createRoom")
 	set("rooms", opDeny, deny(denyNative("set_room_members (it asks the owner to confirm)")), "putRoomMembers")
+	set("rooms", opDeny, deny("only the owner decides which members reply without being mentioned"), "updateRoomMember")
 	set("rooms", opDeny, deny("only the owner renames rooms and changes their topic"), "updateRoom")
 	set("rooms", opDeny, deny("only the owner archives and unarchives rooms, in Oryn"), "archiveRoom", "unarchiveRoom")
 	set("rooms", opDeny, deny(denyNative("read_room")), "listRoomMessages")
@@ -549,7 +558,7 @@ func buildAPIPolicy() map[string]opPolicy {
 		"clearComposerHabits")
 
 	// insights
-	set("insights", opRead, none, "getHealthz", "searchMessages", "getStatsMeta", "getUsageStats", "exportUsageRecords", "getToolStats",
+	set("insights", opRead, none, "getHealthz", "searchMessages", "getStatsMeta", "getUsageStats", "getUsageChanges", "exportUsageRecords", "getToolStats",
 		"getOrbStats", "getOutputStats", "getBudget", "getCoordinator", "listAutomationActions", "listSystemJobs")
 	set("insights", opWrite, none, "putBudget")
 
@@ -558,7 +567,7 @@ func buildAPIPolicy() map[string]opPolicy {
 	set("desktop", opWrite, thread, "unbindThreadBrowserRelay")
 	set("desktop", opConfirm, thread, "bindThreadBrowserRelay")
 	// 内部接口：不是用户操作，不进文档
-	set("", opDeny, none, "getBlob", "getFavicon", "createWsTicket", "connectWs", "orbDesktopSocket", "browserRelaySocket", "sshHostTerminal", "connectPublicShareWs",
+	set("", opDeny, none, "getBlob", "getCharacterFile", "getCharacterJobPicture", "getFavicon", "createWsTicket", "connectWs", "orbDesktopSocket", "browserRelaySocket", "sshHostTerminal", "connectPublicShareWs",
 		"getPublicShare", "getPublicShareIdentity", "listPublicShareEntries", "getPublicShareBlob", "openPublicShareViewFrame",
 		"receiveGitHubWebhook", "receiveScheduleWebhook",
 		"finishGitHubOAuth", "finishMcpOAuth", "providerHello", "providerClaimJob", "providerCompleteJob", "providerBye", "providerClaimFs",
@@ -586,11 +595,19 @@ func APIEndpoint(op string) (method, path string, ok bool) {
 // policyNoteZH 是 opPolicy.Note 的中文，与语言包 assistant.card.value.note 同一句（TestConfirmCardZhStrings 核对）：
 // 通知、推送与 Telegram 只看确认卡的正文，删了什么、丢了什么必须写在里面。
 var policyNoteZH = map[string]string{
-	"deleteProject":              "如果项目有 Oryn 托管的仓库，那是唯一的一份，会被永久删除。",
-	"swapOrb":                    "等这台 orb 上的全部线程（含已归档）当前回合结束后，搬到一台新类型的 orb：服务重启、进程里的状态丢失、浏览器重开。旧 orb 保留一段时间，可以回滚。换节点时整份保存再恢复：家目录与装过的系统软件都会带过去，缓存和运行中的程序不会；有内容保存不了就不切换。",
-	"renewOrb":                   "给找不到环境的线程新建一个环境：对话会写回，仓库重新克隆；没推送的提交、未提交的改动和其它文件不会带过来。原来的环境一直保留到你删除。",
-	"rollbackOrbSwap":            "把线程搬回保留的旧 orb：热换之后这台 orb 磁盘上的改动会丢失，之后删除这台 orb。热换后有线程在这台 orb 上跑过新回合时会被拒绝。",
-	"createThreadShare":          "里面已知的密钥会遮住。要公开原文，只能由你在分享对话框里选。",
-	"deleteArtifact":             "这是永久删除；移到「最近删除」用 delete_artifact。",
-	"deleteOwnerMemoryExclusion": "forgotten=true 是取消「从记忆里忘掉」：整段旧对话会重新写进记忆，并发给记忆用的模型供应商。forgotten=false 只恢复助手记忆。",
+	"deleteProject":                        "如果项目有 Oryn 托管的仓库，那是唯一的一份，会被永久删除。",
+	"swapOrb":                              "等这台 orb 上的全部线程（含已归档）当前回合结束后，搬到一台新类型的 orb：服务重启、进程里的状态丢失、浏览器重开。旧 orb 保留一段时间，可以回滚。换节点时整份保存再恢复：家目录与装过的系统软件都会带过去，缓存和运行中的程序不会；有内容保存不了就不切换。",
+	"renewOrb":                             "给找不到环境的线程新建一个环境：对话会写回，仓库重新克隆；没推送的提交、未提交的改动和其它文件不会带过来。原来的环境一直保留到你删除。",
+	"rollbackOrbSwap":                      "把线程搬回保留的旧 orb：热换之后这台 orb 磁盘上的改动会丢失，之后删除这台 orb。热换后有线程在这台 orb 上跑过新回合时会被拒绝。",
+	"createThreadShare":                    "里面已知的密钥会遮住。要公开原文，只能由你在分享对话框里选。",
+	"deleteArtifact":                       "删了找不回来。",
+	"deleteOwnerMemoryExclusion":           "以后有新内容时再写入。",
+	"deleteOwnerMemoryExclusion_forgotten": "整段旧对话会重新写进记忆，并发给记忆用的模型供应商。",
+}
+
+// policyNoteEN 改写 opPolicy.Note 里写给模型看的英文；没列的直接用 Note。
+var policyNoteEN = map[string]string{
+	"deleteArtifact":                       "It can't be recovered.",
+	"deleteOwnerMemoryExclusion":           "New content will be written from now on.",
+	"deleteOwnerMemoryExclusion_forgotten": "The whole earlier conversation is written to memory again and sent to the model providers used for memory.",
 }

@@ -29,7 +29,8 @@ export type DialogState =
 	| { kind: "keptOrbFiles"; orbId: string }
 	| { kind: "report"; report: ReportKind }
 	/** `query`：打开时预填搜索框（`/model <选择器>` 解析不出唯一模型时）。 */
-	| { kind: "model"; query?: string }
+	/** `checker`：直接打开「谁来查」那一边 */
+	| { kind: "model"; query?: string; checker?: true }
 	/** `file`：离线子 agent 的完整存档路径（按它打开存档，而不是按 id 查运行中的）。 */
 	| { kind: "subagent"; id: string; file?: string }
 	/** 后台任务详情。`key`：Core 重启后同一 id 复用时指定哪一次（`state/jobs.ts`）；只给 id 时取最近一次。 */
@@ -48,6 +49,7 @@ export type DialogState =
 
 const PANEL_TABS = [
 	"info",
+	"check",
 	"changes",
 	"files",
 	"terminal",
@@ -72,10 +74,13 @@ const PANEL_DEFAULT_WIDTH = 420;
 export const SPACE_SIDE_OPEN_KEY = "oryn.spaceSide.open";
 export const SPACE_SIDE_WIDTH_KEY = "oryn.spaceSide.width";
 /** 右列里没有标签条，只要放得下线程卡片就行，下限比线程页的面板小。 */
-export const SPACE_SIDE_MIN_WIDTH = 280;
-const SPACE_SIDE_DEFAULT_WIDTH = 320;
-/** Bot 主线「现场」列的开合（"1" / "0"）；没动过时没有值，按窗口宽度决定。 */
+export const SIDE_MIN_WIDTH = 280;
+const SIDE_DEFAULT_WIDTH = 320;
+/** Bot 对话与群聊右侧栏的默认宽度：台面和提问卡要这么宽才不挤。 */
+const RAIL_DEFAULT_WIDTH = 360;
+/** Bot 对话与群聊右侧栏的开合（"1" / "0"；没动过时没有值，按窗口宽度决定）与列宽，和 Space 的分开记。 */
 export const BOT_SIDE_OPEN_KEY = "oryn.botSide.open";
+export const BOT_SIDE_WIDTH_KEY = "oryn.botSide.width";
 
 /** 面板宽度夹到 [min, 视口 70%]（视口过窄时下限优先）。 */
 export function clampPanelWidth(
@@ -89,13 +94,8 @@ export function clampPanelWidth(
 	return Math.round(Math.min(max, Math.max(min, width)));
 }
 
-const clampSpaceSide = (width: number) =>
-	clampPanelWidth(
-		width,
-		viewportWidth(),
-		SPACE_SIDE_MIN_WIDTH,
-		SPACE_SIDE_DEFAULT_WIDTH,
-	);
+const clampSide = (width: number, fallback = SIDE_DEFAULT_WIDTH) =>
+	clampPanelWidth(width, viewportWidth(), SIDE_MIN_WIDTH, fallback);
 
 const defaultBotSideOpen = () => viewportWidth() >= RIGHT_COLUMN_AUTO_OPEN;
 
@@ -104,12 +104,18 @@ export function loadSideColumns(): {
 	spaceSideOpen: boolean;
 	spaceSideWidth: number;
 	botSideOpen: boolean;
+	botSideWidth: number;
 } {
 	const bot = readKey(BOT_SIDE_OPEN_KEY);
 	const width = readKey(SPACE_SIDE_WIDTH_KEY);
+	const botWidth = readKey(BOT_SIDE_WIDTH_KEY);
 	return {
 		spaceSideOpen: readKey(SPACE_SIDE_OPEN_KEY) !== "0",
-		spaceSideWidth: clampSpaceSide(width ? Number(width) : Number.NaN),
+		spaceSideWidth: clampSide(width ? Number(width) : Number.NaN),
+		botSideWidth: clampSide(
+			botWidth ? Number(botWidth) : Number.NaN,
+			RAIL_DEFAULT_WIDTH,
+		),
 		botSideOpen: bot === null ? defaultBotSideOpen() : bot === "1",
 	};
 }
@@ -261,6 +267,8 @@ export interface UiState {
 	/** Bot 主线 expanded 布局右侧的「现场」列展开（存 localStorage）；窄屏标签与双段视口不看它。 */
 	botSideOpen: boolean;
 	setBotSide(open: boolean): void;
+	botSideWidth: number;
+	setBotSideWidth(width: number, persist?: boolean): void;
 	/** Space 页 expanded 布局的右列（进度、笔记、定时、线程）展开与列宽（存 localStorage）；窄屏标签不看它。 */
 	spaceSideOpen: boolean;
 	setSpaceSide(open: boolean): void;
@@ -272,6 +280,9 @@ export interface UiState {
 	/** 正开着查找条的线程；null 时没开（不持久化）。 */
 	findFor: string | null;
 	setFind(threadId: string | null): void;
+	/** 开着「我的提问」的线程 */
+	questionsFor: string | null;
+	setQuestions(threadId: string | null): void;
 	panelTab: PanelTab;
 	/** 窄屏线程页当前的同级标签（不持久化，换线程回到 agent）；非 agent 时与 `panelTab` 同步。 */
 	threadTab: ThreadTab;
@@ -341,6 +352,21 @@ export interface UiState {
 	refreshRunReview(threadId: string, sel: RunReviewSel): void;
 	/** 在工具改动记录与完整对比之间切换打开着的回看。 */
 	setRunReviewCompare(threadId: string, compare: boolean): void;
+	/** 打开撤回这几轮的清单（`turns` 旧到新）；从别处打开、没有回看着的一轮时，取消后关掉。 */
+	openTurnUndo(threadId: string, turns: string[], sel?: RunReviewSel): void;
+	/** 打开「按轮查看」。 */
+	openTurnList(threadId: string): void;
+	/** 离开撤回清单：回到回看或轮次列表，都没有时关掉。 */
+	closeTurnUndo(threadId: string): void;
+	/** 打开这一轮的交付面板；只打开，确认之后才发给 agent */
+	openTurnShip(threadId: string, turn: string): void;
+	closeTurnShip(threadId: string): void;
+	/** 刚回退对话时离开的几轮（按线程，不持久化）；`seq` 是回退那一刻的末条，之后主人再发消息就不再提。 */
+	rewound: Record<string, { turns: string[]; seq: number }>;
+	setRewound(
+		threadId: string,
+		left: { turns: string[]; seq: number } | null,
+	): void;
 	closeRunReview(threadId: string): void;
 	/** Files 标签待打开的文件（按线程，不持久化）：`n` 每次请求自增，同一路径再请求也会重新打开。 */
 	fileSel: Record<string, { path: string; n: number; line?: number }>;
@@ -361,6 +387,12 @@ export interface UiState {
 	 * 右栏里临时预览的文件（快速打开里上下移动时），盖在原来的内容上面：不改面板开关、标签与已选文件，收起即恢复原样。
 	 */
 	filePreview: FilePreview | null;
+	/** 右栏「检查」里看的是哪一遍；没选过就看最近一遍。`enter`：从左侧栏点进来，进了线程就打开它（只认一次）。 */
+	reviewCheck: { threadId: string; checkId?: string; enter?: true } | null;
+	enterReview(threadId: string): void;
+	/** 这条线程是不是点审查行进来的；读过就清掉。 */
+	takeEnterReview(threadId: string): boolean;
+	setReviewCheck(threadId: string, checkId: string): void;
 	/** 临时预览一个文件，`null` 收起。窄屏没有右栏、或右栏正显示有未保存改动的文件时不预览。 */
 	previewFile(preview: FilePreview | null): void;
 	/** 右栏 Files 标签正显示的文件有未保存的改动（按线程）。 */
@@ -418,9 +450,24 @@ export interface RunReviewSel {
 	turn?: string;
 	/** 看完整对比（回合首尾快照）而不是工具改动记录。 */
 	compare?: boolean;
+	/** 完整对比打开时先看的文件（`mount` 缺省 = 主仓库）；不给时由回看自己挑。 */
+	file?: { mount?: string; path: string };
+	/** 正在看撤回清单的几轮（回合 id，旧到新）；取消后回到原来的回看或轮次列表。 */
+	undo?: string[];
+	/** 正在看交付面板的那一轮（回合 id）。 */
+	ship?: string;
+	/** 按轮查看：各轮的列表，不是某一轮。 */
+	list?: boolean;
 	/** 显示在弹层（`RunReviewDialog`）里：这个对话没有可用的右栏 Changes 标签（协调对话、无 Git 的 runner）。 */
 	dialog?: boolean;
 }
+
+/** 「按轮查看」：不是某一轮，没有自己的改动记录。 */
+export const TURN_LIST: RunReviewSel = {
+	key: "turns",
+	list: true,
+	run: { files: [], edits: 0, sig: "" },
+};
 
 /** `openFile` 的请求序号（见 `UiState.fileSel`）。 */
 let fileSelSeq = 0;
@@ -455,12 +502,17 @@ export const uiStore = createStore<UiState>((set, get) => ({
 		writeKey(BOT_SIDE_OPEN_KEY, botSideOpen ? "1" : "0");
 		set({ botSideOpen });
 	},
+	setBotSideWidth: (width, persist = true) => {
+		const botSideWidth = clampSide(width);
+		if (persist) writeKey(BOT_SIDE_WIDTH_KEY, String(botSideWidth));
+		set({ botSideWidth });
+	},
 	setSpaceSide: (spaceSideOpen) => {
 		writeKey(SPACE_SIDE_OPEN_KEY, spaceSideOpen ? "1" : "0");
 		set({ spaceSideOpen });
 	},
 	setSpaceSideWidth: (width, persist = true) => {
-		const spaceSideWidth = clampSpaceSide(width);
+		const spaceSideWidth = clampSide(width);
 		if (persist) writeKey(SPACE_SIDE_WIDTH_KEY, String(spaceSideWidth));
 		set({ spaceSideWidth });
 	},
@@ -468,6 +520,8 @@ export const uiStore = createStore<UiState>((set, get) => ({
 	setProcess: (processFor) => set({ processFor }),
 	findFor: null,
 	setFind: (findFor) => set({ findFor }),
+	questionsFor: null,
+	setQuestions: (questionsFor) => set({ questionsFor }),
 	threadTab: "agent",
 	panelWidth: loadPanelWidth(),
 	panelMax: false,
@@ -632,10 +686,67 @@ export const uiStore = createStore<UiState>((set, get) => ({
 			const cur = s.runReview[threadId];
 			if (cur?.key !== sel.key || cur.run.sig === sel.run.sig) return s;
 			// 回合 id 与正在看的视图是打开时定下的，不随改动记录更新
-			const { turn, compare } = cur;
+			const { turn, compare, undo } = cur;
 			return {
-				runReview: { ...s.runReview, [threadId]: { ...sel, turn, compare } },
+				runReview: {
+					...s.runReview,
+					[threadId]: { ...sel, turn, compare, undo },
+				},
 			};
+		}),
+	openTurnUndo: (threadId, turns, sel) =>
+		set((s) => {
+			const from = sel ?? s.runReview[threadId] ?? TURN_LIST;
+			return {
+				...(from.dialog ? {} : panelTarget(s, "changes")),
+				runReview: {
+					...s.runReview,
+					[threadId]: { ...from, undo: turns, ship: undefined },
+				},
+			};
+		}),
+	openTurnShip: (threadId, turn) =>
+		set((s) => {
+			const from = s.runReview[threadId] ?? TURN_LIST;
+			// 没在看回看时关掉面板就回到「改动」，不落到轮次列表
+			const back = s.runReview[threadId] ? from : { ...from, list: undefined };
+			return {
+				...(from.dialog ? {} : panelTarget(s, "changes")),
+				runReview: {
+					...s.runReview,
+					[threadId]: { ...back, undo: undefined, ship: turn },
+				},
+			};
+		}),
+	closeTurnShip: (threadId) =>
+		set((s) => {
+			const cur = s.runReview[threadId];
+			if (!cur?.ship) return s;
+			const { [threadId]: _, ...rest } = s.runReview;
+			const { ship: __, ...back } = cur;
+			return {
+				runReview:
+					back.turn || back.list ? { ...rest, [threadId]: back } : rest,
+			};
+		}),
+	openTurnList: (threadId) =>
+		uiStore.getState().openRunReview(threadId, TURN_LIST),
+	closeTurnUndo: (threadId) =>
+		set((s) => {
+			const cur = s.runReview[threadId];
+			if (!cur?.undo) return s;
+			const { [threadId]: _, ...rest } = s.runReview;
+			const { undo: __, ...back } = cur;
+			return {
+				runReview:
+					back.turn || back.list ? { ...rest, [threadId]: back } : rest,
+			};
+		}),
+	rewound: {},
+	setRewound: (threadId, left) =>
+		set((s) => {
+			const { [threadId]: _, ...rest } = s.rewound;
+			return { rewound: left ? { ...rest, [threadId]: left } : rest };
 		}),
 	setRunReviewCompare: (threadId, compare) =>
 		set((s) => {
@@ -676,6 +787,16 @@ export const uiStore = createStore<UiState>((set, get) => ({
 			return { fileOrigin: rest };
 		}),
 	filePreview: null,
+	reviewCheck: null,
+	setReviewCheck: (threadId, checkId) =>
+		set({ reviewCheck: { threadId, checkId } }),
+	enterReview: (threadId) => set({ reviewCheck: { threadId, enter: true } }),
+	takeEnterReview: (threadId) => {
+		const at = get().reviewCheck;
+		if (!at?.enter) return false;
+		set({ reviewCheck: null });
+		return at.threadId === threadId;
+	},
 	previewFile: (preview) =>
 		set((s) =>
 			preview && (!hasSidePanel() || s.fileDirty[preview.threadId])

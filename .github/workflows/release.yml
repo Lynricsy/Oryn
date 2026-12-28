@@ -256,6 +256,9 @@ jobs:
       # 同 `make web`，但锁定依赖版本
       - name: 构建 Web UI 并嵌入 orynd
         shell: bash
+        env:
+          # `tsc -b` 接近 Node 默认约 4 GB 的堆上限（同 ci.yml）
+          NODE_OPTIONS: --max-old-space-size=6144
         run: |
           set -euo pipefail
           (cd web && bun install --frozen-lockfile && bun run build)

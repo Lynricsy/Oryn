@@ -142,6 +142,16 @@ func TestMainTurnCheck(t *testing.T) {
 	e.c.checkMainTurn(e.ctx, main.ID)
 	assert.Len(t, sink.to(main.ID), 1, "本回合链派过线程")
 
+	// 说过话之后干的活，最后落在一张提问卡上：提问就是汇报，不追问
+	say("user", "挑个头像")
+	say("assistant", tellCall("t1b", "先画三张。"))
+	_, _, err = e.c.recordMainMessage(e.ctx, main.ID, db.InsertMainMessageParams{Text: "先画三张。", Source: mainMsgTool, ToolCallID: new("t1b")}, speech{})
+	require.NoError(t, err)
+	say("assistant", []any{map[string]any{"type": "toolCall", "id": "c7", "name": ToolDraftCharacter, "arguments": map[string]any{}}})
+	say("assistant", []any{map[string]any{"type": "toolCall", "id": "c8", "name": ToolAskOwner, "arguments": map[string]any{}}})
+	e.c.checkMainTurn(e.ctx, main.ID)
+	assert.Len(t, sink.to(main.ID), 1)
+
 	// 主人回合：说过话之后又调用了别的工具、最后没再说 → 收尾提醒（D2）
 	say("user", "再看下内存")
 	say("assistant", tellCall("t2", "开始看内存"))
@@ -153,7 +163,7 @@ func TestMainTurnCheck(t *testing.T) {
 	got = sink.to(main.ID)
 	require.Len(t, got, 2)
 	assert.Equal(t, closeOutText, got[1].Text)
-	assert.Len(t, messages(), 3, "说过话的回合不兜底")
+	assert.Len(t, messages(), 4, "说过话的回合不兜底")
 
 	// 最后一条说出口的消息承诺稍后汇报、没有后台工作 → 追问
 	say("user", "还有 CPU")
@@ -172,7 +182,7 @@ func TestMainTurnCheck(t *testing.T) {
 	require.NoError(t, err)
 	e.c.checkMainTurn(e.ctx, main.ID)
 	assert.Len(t, sink.to(main.ID), 3)
-	assert.Len(t, messages(), 4, "working 时不兜底")
+	assert.Len(t, messages(), 5, "working 时不兜底")
 	_, err = e.st.DB.ExecContext(e.ctx, `UPDATE threads SET state = 'idle' WHERE id = ?`, main.ID)
 	require.NoError(t, err)
 
@@ -232,4 +242,24 @@ func TestFallbackWatchCheck(t *testing.T) {
 	assert.True(t, strings.HasPrefix(got[0].Text, "[Oryn self-check · automatic] Your last reply told the owner you are watching"), got[0].Text)
 	e.c.checkMainTurn(e.ctx, main.ID)
 	assert.Len(t, sink.to(main.ID), 1, "同一开启消息只追问一次")
+}
+
+// 主人回合忘了调 tell_owner、又分两段说完：兜底把结论和更正一起送达。
+func TestFallbackSendsWholeTurn(t *testing.T) {
+	e := newEnv(t, true)
+	main, err := e.c.EnsureMain(e.ctx, "")
+	require.NoError(t, err)
+	e.exec(t, `UPDATE threads SET state = 'idle' WHERE id = ?`, main.ID)
+	e.exec(t, `UPDATE bots SET speech_since = 0`)
+	e.c.autoDeliver = (&captureDeliver{}).deliver
+	for i, m := range [][2]string{{"user", "改好了吗"}, {"assistant", "三个文件都改了"}, {"assistant", "是两个文件"}} {
+		addMainMsg(t, e, main.ID, i+1, e.c.nowMs()+int64(i)+1000, m[0], m[1])
+	}
+	e.exec(t, `UPDATE entries SET payload = json_set(payload, '$.message.stopReason', 'stop') WHERE thread_id = ? AND json_extract(payload, '$.message.role') = 'assistant'`, main.ID)
+	require.NoError(t, e.st.Q.SetThreadLeaf(e.ctx, db.SetThreadLeafParams{LeafEntryID: new("m003"), ID: main.ID}))
+	e.c.checkMainTurn(e.ctx, main.ID)
+	msgs, err := e.st.Q.ListMainMessagesSince(e.ctx, db.ListMainMessagesSinceParams{ThreadID: main.ID})
+	require.NoError(t, err)
+	require.Len(t, msgs, 1)
+	assert.Equal(t, "三个文件都改了\n\n是两个文件", msgs[0].Text)
 }

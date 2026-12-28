@@ -34,7 +34,7 @@ import type {
 	RpcLoopModeState,
 	SessionState,
 } from "../omp/types";
-import { commandKey, realtime } from "../realtime/socket";
+import { commandKey, OmpCommandError, realtime } from "../realtime/socket";
 import { answerFailure } from "./ask-send";
 import {
 	addCreatedThread,
@@ -52,10 +52,13 @@ export function isThreadBusy(s: ThreadStore): boolean {
 	return s.running || s.thread?.state === "working";
 }
 
-export type SendMode = Extract<
-	ComposerAction,
-	"prompt" | "steer" | "follow_up" | "abort_and_prompt"
->;
+/** `aside` = 旁问：在旁边回答、不打断主任务，是要求时才由 Core 转给主任务（见 docs/protocol.md「旁问」）。 */
+export type SendMode =
+	| Extract<
+			ComposerAction,
+			"prompt" | "steer" | "follow_up" | "abort_and_prompt"
+	  >
+	| "aside";
 
 /**
  * 消息帧的附件字段：内联图片 `images`，已上传附件的 id 写入 Oryn 扩展字段 `orynAttachments`，
@@ -102,6 +105,8 @@ export function promptFrame(
 			return { type: "prompt", message, ...extra };
 		case "steer":
 			return { type: "steer", message, ...extra };
+		case "aside":
+			return { type: "steer", message, orynAside: true, ...extra };
 		case "follow_up":
 			return { type: "follow_up", message, ...extra };
 		case "abort_and_prompt":
@@ -119,6 +124,19 @@ export async function sendGeneratedPrompt(threadId: string, message: string) {
 		threadId,
 		promptFrame(busy ? "follow_up" : "prompt", message, []),
 	);
+}
+
+/** 把没有转给主任务的旁问改成引导：正文以服务端存的问题为准，一条只能改一次。 */
+export async function steerAside(
+	threadId: string,
+	aside: Schemas["ThreadAside"],
+): Promise<void> {
+	await realtime.cmd(threadId, {
+		type: "prompt",
+		message: aside.question,
+		streamingBehavior: "steer",
+		orynAsideSteer: aside.id,
+	});
 }
 
 /** 一次 setup / resume 运行的日志（`text/plain`，末尾 256KiB）。 */
@@ -376,7 +394,7 @@ function closeUi(threadId: string, requestId: string): void {
 		.apply([{ type: "ui.resolved", requestId }]);
 }
 
-/** 应答一个 extension UI 请求并等它送达（先到先得，已在别处答掉也算结束）；没送达时抛出，请求留着。 */
+/** 应答一个 extension UI 请求并等它送达（先到先得，已在别处答掉也算结束；过期的写明没有执行）；没送达时抛出，请求留着。 */
 async function deliverUi(
 	threadId: string,
 	response: ExtensionUiResponse,
@@ -385,6 +403,8 @@ async function deliverUi(
 		await realtime.answerUi(threadId, response, commandKey());
 	} catch (e) {
 		if (answerFailure(e) !== "resolved") throw e;
+		if (e instanceof OmpCommandError && e.code === "ui_expired")
+			showToast({ text: i18n.t("ui.expired"), tone: "err" });
 	}
 	closeUi(threadId, response.id);
 }

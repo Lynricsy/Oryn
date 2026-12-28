@@ -18,6 +18,7 @@ import {
 } from "../../api/github-queries";
 import { qk } from "../../api/queries";
 import { Badge, Card, type Tone } from "../../components/ui/data";
+import { InfoTip } from "../../components/ui/InfoTip";
 import { Icon } from "../../components/ui/icons";
 import { ErrorText, Toggle } from "../../components/ui/primitives";
 import { LoadError, Skeleton } from "../../components/ui/QueryState";
@@ -58,7 +59,7 @@ function ListenToggles({ project }: { project: Project }): ReactNode {
 				<Toggle
 					key={k}
 					checked={listen[k]}
-					disabled={save.isPending}
+					busy={save.isPending}
 					onChange={(v) => save.mutate({ ...listen, [k]: v })}
 					label={t(`github.project.listen.${k}`)}
 				/>
@@ -163,18 +164,27 @@ export function ProjectGitHubCard({
 								<code className="font-mono text-xs">{gh.fullName}</code>
 							</span>
 							{hook && (
-								<span data-testid="project-github-hook" data-status={hook}>
-									<Badge
-										tone={HOOK_TONE[hook]}
-										icon="webhook"
-										title={t(`github.hooks.explain.${hook}`)}
-									>
+								<span
+									data-testid="project-github-hook"
+									data-status={hook}
+									className="inline-flex items-center gap-1.5"
+								>
+									<Badge tone={HOOK_TONE[hook]} icon="webhook">
 										{t(`github.hooks.status.${hook}`)}
 									</Badge>
+									{hook === "no_admin" && (
+										<InfoTip
+											label={t("ui.tipOf", {
+												name: t("github.hooks.status.no_admin"),
+											})}
+										>
+											{t("github.hooks.explain.no_admin")}
+										</InfoTip>
+									)}
 								</span>
 							)}
 						</p>
-						{hook && hook !== "active" && (
+						{hook && hook !== "active" && hook !== "no_admin" && (
 							<p className="text-faint text-xs">
 								{t(`github.hooks.explain.${hook}`)}
 							</p>

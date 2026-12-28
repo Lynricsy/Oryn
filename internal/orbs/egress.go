@@ -16,11 +16,13 @@ import (
 	"time"
 
 	"github.com/Lynricsy/Oryn/internal/aiconsent"
+	"github.com/Lynricsy/Oryn/internal/billing"
 	"github.com/Lynricsy/Oryn/internal/egress"
 	"github.com/Lynricsy/Oryn/internal/link"
 	"github.com/Lynricsy/Oryn/internal/mcpprobe"
 	"github.com/Lynricsy/Oryn/internal/memory"
 	"github.com/Lynricsy/Oryn/internal/secrets"
+	"github.com/Lynricsy/Oryn/internal/store"
 )
 
 // EgressSecrets 是 egress 代理需要的密钥查询（*secrets.Vault 实现）。
@@ -355,6 +357,27 @@ func (s *Service) SetAntigravity(a Antigravity) { s.antigravity = a }
 // SetProviderHandler 设置托管登录的模型网关查询函数，须在服务对外可用之前调用。
 func (s *Service) SetProviderHandler(f func(string) http.Handler) { s.providerHandler = f }
 
+// SetBuiltinBilling 设置内置网关的计费方式查询，须在服务对外可用之前调用。
+func (s *Service) SetBuiltinBilling(f func(key string) billing.Mode) { s.builtinBilling = f }
+
+// ModelBilling 取一台 orb 在 at 时刻（毫秒）发出的一次模型请求的计费方式；判断不了时是 billing.Unknown。
+func (s *Service) ModelBilling(orbID, provider, model string, at int64) billing.Mode {
+	return s.billing.At(orbID, provider, model, at)
+}
+
+// BuiltinBilling 实现 egress.BillingRecorder。
+func (r egressResolver) BuiltinBilling(key string) billing.Mode {
+	if r.s.builtinBilling == nil {
+		return billing.Unknown
+	}
+	return r.s.builtinBilling(key)
+}
+
+// ModelRequest 实现 egress.BillingRecorder。
+func (r egressResolver) ModelRequest(provider string, mode billing.Mode) func() {
+	return r.s.billing.Begin(r.orbID, provider, mode)
+}
+
 // ProviderHandler 实现 egress.ProviderLookup。
 func (r egressResolver) ProviderHandler(key string) http.Handler {
 	return r.s.providerHandler.ProviderHandler(key)
@@ -422,7 +445,7 @@ func (s *Service) memoryCaller(ctx context.Context, orbID, threadID string) (mem
 	if err != nil {
 		return memory.Caller{}, fmt.Errorf("读取 orb %s：%w", orbID, err)
 	}
-	if orb.DeletedAt != nil || orb.Coordinator {
+	if orb.DeletedAt != nil || orb.Coordinator || orb.CheckOnly {
 		return memory.Caller{}, egress.ErrForeignThread
 	}
 	c := memory.Caller{OrbID: orbID, ThreadID: threadID, Runner: IsRunner(orb), ProjectID: orb.ProjectID}
@@ -452,6 +475,14 @@ func (r egressResolver) ThreadGates() (egress.ThreadGates, error) {
 // （出站代理按最严处理）。
 func (s *Service) threadGates(ctx context.Context, orbID string) (egress.ThreadGates, error) {
 	var tg egress.ThreadGates
+	orb, err := s.st.Reader().GetOrb(ctx, orbID)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return tg, fmt.Errorf("读取 orb %s：%w", orbID, err)
+	}
+	if orb.CheckOnly {
+		tg.CheckOnly = true
+		return tg, nil
+	}
 	tid, err := s.workThread(ctx, orbID)
 	if err != nil || tid == "" {
 		return tg, err
@@ -482,7 +513,7 @@ func (s *Service) threadGates(ctx context.Context, orbID string) (egress.ThreadG
 	return tg, nil
 }
 
-// workThread 返回 orb 唯一的未归档工作线程；没有或不止一个时为空串，读库失败返回错误。
+// workThread 返回 orb 唯一的未归档（或归档时那一轮还没结束的）工作线程；没有或不止一个时为空串，读库失败返回错误。
 func (s *Service) workThread(ctx context.Context, orbID string) (string, error) {
 	ths, err := s.st.Reader().ListThreadsByOrb(ctx, &orbID)
 	if err != nil {
@@ -490,7 +521,7 @@ func (s *Service) workThread(ctx context.Context, orbID string) (string, error) 
 	}
 	var tid string
 	for _, th := range ths {
-		if th.Kind != threadKindWork || th.ArchivedAt != nil {
+		if th.Kind != threadKindWork || store.ArchivedAndDone(th) {
 			continue
 		}
 		if tid != "" {

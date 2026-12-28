@@ -11,13 +11,14 @@ import {
 	useState,
 } from "react";
 import { useTranslation } from "react-i18next";
-import type { Schemas } from "../../api/client";
 import { type AvatarSource, loadAvatarSource } from "../../lib/avatar-image";
 import { clearSent } from "../../lib/dialog-draft";
 import { AVATAR_EMOJI, AVATAR_NERD, isSingleGlyph } from "../../lib/glyphs";
+import type { Avatar } from "../ui/AvatarTile";
 import { Icon } from "../ui/icons";
 import { Button, Field, TextInput } from "../ui/primitives";
 import { AvatarCropDialog } from "./AvatarCropDialog";
+import { CharacterPicker } from "./CharacterPicker";
 import { type FeaturedGlyphs, GlyphPicker } from "./GlyphPicker";
 
 const AVATAR_FEATURED: FeaturedGlyphs = {
@@ -30,13 +31,25 @@ export function AvatarEditor({
 	onChange,
 	busy,
 	resetLabel,
+	characters = false,
+	onCharacterGone,
+	onMakeCharacter,
+	defaultCharacter,
 }: {
-	value: Schemas["AvatarIdentity"] | undefined;
+	value: Avatar | undefined;
 	/** `{}` = 清除；返回是否保存成功 */
-	onChange: (next: Schemas["AvatarIdentity"]) => Promise<boolean>;
+	onChange: (next: Avatar) => Promise<boolean>;
 	busy: boolean;
 	/** 「恢复」按钮的文案 */
 	resetLabel: string;
+	/** 能选会动的角色（只有 Bot） */
+	characters?: boolean;
+	/** 选着的角色在这里被删掉了 */
+	onCharacterGone?: (id: string) => void;
+	/** 去这个 Bot 的对话里做一个新角色 */
+	onMakeCharacter?: () => void;
+	/** 没设过时读出来的角色：显示的就是它时，不能再恢复默认 */
+	defaultCharacter?: string | undefined;
 }): ReactNode {
 	const { t } = useTranslation();
 	const [custom, setCustom] = useState("");
@@ -59,7 +72,9 @@ export function AvatarEditor({
 			sourceRef.current?.release();
 		};
 	}, []);
-	const isSet = Boolean(value?.avatarIcon || value?.avatarImage);
+	const isSet = value?.avatarCharacter
+		? value.avatarCharacter !== defaultCharacter
+		: Boolean(value?.avatarIcon || value?.avatarImage);
 
 	const onFile = (e: ChangeEvent<HTMLInputElement>) => {
 		const file = e.target.files?.[0];
@@ -84,6 +99,15 @@ export function AvatarEditor({
 
 	return (
 		<div className="flex flex-col gap-3">
+			{characters && (
+				<CharacterPicker
+					value={value?.avatarCharacter}
+					onChange={onChange}
+					onGone={onCharacterGone}
+					onMake={onMakeCharacter}
+					busy={busy}
+				/>
+			)}
 			<div className="flex flex-wrap items-center gap-2">
 				<label className="inline-flex h-7 cursor-pointer select-none items-center gap-1 rounded-md border border-border bg-panel px-2.5 font-medium text-fg text-xs shadow-xs transition-colors duration-150 hover:bg-hover has-[:disabled]:pointer-events-none has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-[var(--ring)] has-[:focus-visible]:outline-offset-2 has-[:disabled]:opacity-50">
 					<Icon name="upload" size={13} />
@@ -137,7 +161,7 @@ export function AvatarEditor({
 			>
 				<Field label={t("appearance.avatarCustom")}>
 					<TextInput
-						className="w-40 text-center"
+						className="w-48 text-center"
 						maxLength={16}
 						placeholder={t("appearance.avatarCustomPlaceholder")}
 						value={custom}

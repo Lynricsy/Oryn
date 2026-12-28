@@ -32,7 +32,7 @@ Orca 的 Bot 页 = 左聊天 + 右面板。Home 头部「1 needs you · 2 workin
 
 Oryn 现状：
 
-- **右栏本来就有，规则是「右栏 = 这个对象的现场」**：工作线程的右栏是工程面板（信息 / 改动 / 文件 / 终端 / Portal / 桌面 / Artifacts）[Oryn `features.md`「工程面板」]；Space 页右侧 320px 纸面自上而下是进度图 → 定时 → 线程三段（需要你 / 进行中 / 近 7 天已结束）[Oryn `docs/design/ui-redesign.md`「Space 空间」]，已经和 Orca 的 Home 同构。
+- **右栏本来就有，规则是「右栏 = 这个对象的现场」**：工作线程的右栏是工程面板（信息 / 改动 / 文件 / 终端 / Portal / 桌面 / Artifacts）[Oryn `features.md`「工程面板」]；Space 页右侧 320px 纸面自上而下是进度图 → 定时 → 线程四段（需要你 / 运行中 / 已停下 / 近 7 天已归档）[Oryn `docs/design/ui-redesign.md`「Space 空间」]，已经和 Orca 的 Home 同构。
 - **唯一没有右栏的是 Bot 主线**（协调者变体）：页头 + 转录 + 输入框，备忘 / 提醒 / 跟进各是动作菜单里的一个弹窗；等主人的卡只在发起它的转录里，Bot 的定时在设置 → 自动化页且不能按 Bot 筛选，GitHub 触发在项目设置。[Oryn `AssistantPage.tsx`、`lib/inbox.ts:36` 排除助手对话、`ScheduleRow.tsx`]
 
 **借鉴**：不是照搬 Orca 的四个页签，而是把 Space 右列的做法补到 Bot 主线上，只要一列「现场」、不分页签。

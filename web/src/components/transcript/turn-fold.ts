@@ -1,15 +1,18 @@
 /**
  * 整轮折叠（T01）：已结束的回合把过程（思考、工具卡、中途说明，以及插在其间的后台通知、压缩记录、顾问消息、标题变更）
- * 收成回合头下的一行，只留说完的答复；进行中的回合只展开最近几行，更早的过程收进同一行。纯函数：只看显示行，不读 store。
+ * 收成回合头下的一行，只留说完的答复；进行中的回合只展开当前这一批工具卡，更早的过程收进同一行。
+ * 点开以后怎么按段看见 `fold-segments.ts`。纯函数：只看显示行，不读 store。
  *
  * 后台任务结束会在同一回合里再唤醒 agent，所以一个回合可以有几段说完的答复，每段都留着。
  *
- * 不随折叠收起的内容：用户消息、视图（render_ui / render_html）、还没作答的提问表单（ask）、生成的图片与录屏
+ * 不随折叠收起的内容：用户消息、视图（render_ui / render_html）、提问表单（ask：还没作答的，和主人答过的）、生成的图片与录屏
  * （generate_image、`media-work.ts` 与助手消息里的图片块）、没恢复的出错 / 中止提示、回合用量脚注，以及不在 `isProcessRow` 之列的行
  * （崩溃提示、协调者停止、清空上下文……）。答复之后才到的通知也留着：后面没有答复交代它。
  * 失败、待确认、后台任务、顾问阻断的标记由折叠行自己汇总显示（见 TurnFoldLine）。
  */
+import { ANSWER_STOPS, turnAnswers } from "../../lib/answers";
 import { JOB_EVENT_TYPES } from "../../lib/async-jobs";
+import { CHARACTER_CARD_TOOLS } from "../../lib/character-tools";
 import {
 	ADVISOR_MESSAGE_TYPE,
 	IRC_CUSTOM_TYPES,
@@ -21,27 +24,38 @@ import { HEALTH_CARD_TOOL } from "../../lib/health-card";
 import { VIEW_TOOL_HTML, VIEW_TOOL_UI } from "../../lib/view/spec";
 import type { JsonRecord } from "../../state/message-builder";
 import { isRecord } from "../../tool-render/util";
+import { CHECK_ROW } from "../review/check-rows";
 import type { BubbleRow } from "./bubble-rows";
+import {
+	type FoldSegment,
+	keepSegments,
+	noteOf,
+	segmentsOf,
+} from "./fold-segments";
 import { isAutoMessage } from "./mainline";
 import { isProse } from "./thinking-presentation";
 
-/** 进行中的回合保持展开的最近 agent 行数（一行是一条助手消息，可以带多张工具卡）。 */
-export const LIVE_TAIL_ROWS = 10;
-
-/** 折叠时仍然显示的工具：视图、健康卡片、生成的图片。 */
+/** 折叠时仍然显示的工具：视图、健康卡片、制作角色的卡片、生成的图片。 */
 const KEEP_TOOLS: Readonly<Record<string, true>> = {
 	[VIEW_TOOL_UI]: true,
 	[VIEW_TOOL_HTML]: true,
 	[HEALTH_CARD_TOOL]: true,
+	...Object.fromEntries(CHARACTER_CARD_TOOLS.map((name) => [name, true])),
 	generate_image: true,
 };
 
 /** 调用是否已有结果。 */
 type HasResult = (toolCallId: string) => boolean;
 
-/** 提问作答后（有结果）与普通工具一样收起，还等着主人的留在外面。 */
-function keepTool(name: string, id: string, hasResult: HasResult): boolean {
-	return name === "ask" ? !hasResult(id) : Object.hasOwn(KEEP_TOOLS, name);
+/** 提问留在外面：还等着主人的要作答，答过的主人会回来看当时问了什么；没得到回答就结束的与普通工具一样收起。 */
+function keepTool(
+	name: string,
+	id: string,
+	{ hasResult, answered }: FoldHints,
+): boolean {
+	return name === "ask"
+		? !hasResult(id) || answered?.(id) === true
+		: Object.hasOwn(KEEP_TOOLS, name);
 }
 
 /** 插在回合过程里的 Core 消息：后台任务事件、顾问、迟到的诊断、agent 之间的来信。 */
@@ -53,7 +67,7 @@ const PROCESS_MESSAGES: ReadonlySet<unknown> = new Set([
 ]);
 
 /** 自定义消息的负载：落盘的条目，或还在途的 role=custom 消息。 */
-function customOf(row: BubbleRow | undefined): JsonRecord | undefined {
+export function customOf(row: BubbleRow | undefined): JsonRecord | undefined {
 	if (row?.kind === "custom_message") return row.entry;
 	return row?.kind === "message" && row.message.role === "custom"
 		? row.message
@@ -80,9 +94,14 @@ function isProcessRow(row: BubbleRow): boolean {
 	return PROCESS_MESSAGES.has(customOf(row)?.customType);
 }
 
-/** 会话分隔与技能开场：其后的 agent 行另起一个回合（用户消息之外的回合边界）。 */
+/** 换人查的一遍检查。 */
+export function isCheckRow(row: BubbleRow | undefined): boolean {
+	return customOf(row)?.customType === CHECK_ROW;
+}
+
+/** 会话分隔、换人查与技能开场：其后的 agent 行另起一个回合（用户消息之外的回合边界）。 */
 export function isTurnBreak(row: BubbleRow | undefined): boolean {
-	if (row?.kind === "session_divider") return true;
+	if (row?.kind === "session_divider" || isCheckRow(row)) return true;
 	const custom = customOf(row);
 	return custom !== undefined && isSkillPromptCustomMessage(custom);
 }
@@ -126,14 +145,24 @@ export interface TurnFold {
 	key: string;
 	/** 回合还在进行（线程工作中的最后一个回合）。 */
 	live: boolean;
+	/** 已经有一段说完的答复：回合又动起来时改动卡仍留在它下面。 */
+	settled: boolean;
 	/** 整个回合的工具调用（含不随折叠收起的）。 */
 	calls: FoldCall[];
 	/** 收起时整行不画的行。 */
 	hidden: number[];
 	/** 收起时只画保留块的行 → 只含保留块的消息（回合首行没有保留块时是空消息：行里只剩回合头与折叠行）。 */
 	trimmed: Map<number, JsonRecord>;
+	/** 收起的过程分成的段；说完的答复不在里面。点开或进行中才用得到，第一次要时才算。 */
+	segments: () => FoldSegment<FoldCall>[];
+	/** 最近一段说完的答复所在的行（进行中的回合），没有时是 -1：它之前的过程不再列出来，不把正在读的答复推走。 */
+	settledAt: number;
+	/** 最后一条说完的答复是回合的末行（已结束的回合）：过程都在它上面。 */
+	answered: boolean;
 	/** 收起的顾问消息里「阻断」的条数。 */
 	blockers: number;
+	/** 顾问提醒之后的补充：答复所在的行 → 它与上一段答复之间收起的顾问消息所在的行。 */
+	followUps: Map<number, number[]>;
 	/** 回合开始时刻：回合前那条用户消息的时间，没有时取第一条助手消息的时间。 */
 	startedAt?: number;
 	/** 已结束回合的结束时刻：最后一条助手消息流式结束的时间。 */
@@ -144,14 +173,6 @@ function hasText(message: JsonRecord): boolean {
 	return Array.isArray(message.content) && message.content.some(isProse);
 }
 
-/** 说完的一段：不是为了调用工具而停下。被断开、截断或中止的正文也是主人正在读的答复。 */
-const ANSWER_STOPS: Readonly<Record<string, true>> = {
-	stop: true,
-	length: true,
-	error: true,
-	aborted: true,
-};
-
 function isAnswer(message: JsonRecord): boolean {
 	return (
 		Object.hasOwn(ANSWER_STOPS, String(message.stopReason)) && hasText(message)
@@ -160,8 +181,12 @@ function isAnswer(message: JsonRecord): boolean {
 
 /** 要另外看结果才知道的事（由 Transcript 给出）。 */
 export interface FoldHints {
+	/** 进行中的回合从哪一行起保持展开（行键）；主人往上翻着看时不往后推，正在看的卡不会收起来 */
+	tail?: string;
 	/** 调用是否已有结果：用来认出已作答的提问 */
 	hasResult: HasResult;
+	/** 提问得到了主人的回答 */
+	answered?: (toolCallId: string) => boolean;
 	/** 这次调用的结果是成果（见 `media-work.ts`）：卡片不收 */
 	isWork?(call: FoldCall): boolean;
 	/** 已自动恢复的失败（见 `retry-errors.ts`）：提示算过程，随折叠收起 */
@@ -226,18 +251,111 @@ function messageEnd(message: JsonRecord): number | undefined {
 }
 
 /**
- * 按回合首行（`starts`）切出各回合，给出折叠方案。只折有工具调用的回合；进行中的回合只在最近
- * `LIVE_TAIL_ROWS` 行之前还有内容时才折。
+ * 顾问提醒后的补充（`turnAnswers` 判定）→ 它与上一段答复之间收起的顾问消息。流式中的消息先不算：后面可能还有工具调用。
+ */
+function followUpsIn(
+	rows: readonly BubbleRow[],
+	start: number,
+	end: number,
+	hidden: readonly number[],
+): Map<number, number[]> {
+	const out = new Map<number, number[]>();
+	const advisors = hidden.filter(
+		(i) => customOf(rows[i])?.customType === ADVISOR_MESSAGE_TYPE,
+	);
+	if (advisors.length === 0) return out;
+	const at: number[] = [];
+	const messages: JsonRecord[] = [];
+	for (let i = start; i <= end; i++) {
+		const row = rows[i];
+		const custom = customOf(row);
+		const message = custom
+			? { ...custom, role: "custom" }
+			: row?.kind === "message" && !row.live
+				? row.message
+				: undefined;
+		if (!message) continue;
+		at.push(i);
+		messages.push(message);
+	}
+	let previous = -1;
+	for (const { index, supplement } of turnAnswers(messages)) {
+		const i = at[index] as number;
+		const between = advisors.filter((a) => a > previous && a < i);
+		if (supplement && between.length > 0) out.set(i, between);
+		previous = i;
+	}
+	return out;
+}
+
+/** 回合首行的消息 → 上次分出的段。 */
+const segmentCache = new WeakMap<JsonRecord, FoldSegment<FoldCall>[]>();
+
+function callsIn(message: JsonRecord): FoldCall[] {
+	return Array.isArray(message.content)
+		? message.content.flatMap((b) =>
+				isRecord(b) && b.type === "toolCall" && typeof b.id === "string"
+					? [callOf(b)]
+					: [],
+			)
+		: [];
+}
+
+/**
+ * 进行中的回合从 `agent` 的第几行起保持展开：最近一批调用所在的消息，连同后面还没有调用的话。
+ * `held` 是主人往上翻时按住的那一行，比最近一批早就用它。
+ */
+function liveTail(
+	rows: readonly BubbleRow[],
+	agent: readonly number[],
+	rowKey: (row: BubbleRow) => string,
+	held: string | undefined,
+): number {
+	const rowAt = (k: number) => rows[agent[k] as number];
+	const busy = (k: number) => {
+		const row = rowAt(k);
+		return (
+			row?.kind === "tool" ||
+			(row?.kind === "message" && callsIn(row.message).length > 0)
+		);
+	};
+	let k = agent.length - 1;
+	while (k > 0 && !busy(k)) k--;
+	// 还没并入消息的运行中工具各占一行：连着的都是当前这一批
+	while (k > 0 && rowAt(k)?.kind === "tool" && busy(k - 1)) k--;
+	if (held === undefined) return k;
+	const at = agent.findIndex((i) => rowKey(rows[i] as BubbleRow) === held);
+	return at === -1 ? k : Math.min(k, at);
+}
+
+/** 进行中回合当前展开的第一行（行键）：主人往上翻的那一刻按住它。 */
+export function liveTailKey(
+	rows: readonly BubbleRow[],
+	start: number,
+	rowKey: (row: BubbleRow) => string,
+): string | undefined {
+	const agent: number[] = [];
+	for (let i = start; i < rows.length; i++)
+		if (isAgentRow(rows[i])) agent.push(i);
+	const row = rows[agent[liveTail(rows, agent, rowKey, undefined)] as number];
+	return row && rowKey(row);
+}
+
+/**
+ * 按回合首行（`starts`）切出各回合，给出折叠方案。只折有工具调用的回合；进行中的回合只在当前这一批
+ * 之前还有内容、或已经说完过一段答复时才折：答复之后顾问插话、后台任务结束会让 agent 又动起来，
+ * 答复之前的过程这时保持收起，不重新铺开把主人正在读的答复推走。
  */
 export function foldTurns(
 	rows: readonly BubbleRow[],
 	starts: ReadonlySet<number>,
 	liveStart: number | undefined,
 	rowKey: (row: BubbleRow) => string,
-	{ hasResult, isWork, recovered }: FoldHints,
+	hints: FoldHints,
 ): TurnFold[] {
+	const { isWork, recovered, tail: tailKey } = hints;
 	const keepCall = (call: FoldCall) =>
-		keepTool(call.name, call.id, hasResult) || isWork?.(call) === true;
+		keepTool(call.name, call.id, hints) || isWork?.(call) === true;
 	const order = [...starts].sort((a, b) => a - b);
 	const folds: TurnFold[] = [];
 	order.forEach((start, k) => {
@@ -250,10 +368,7 @@ export function foldTurns(
 			agent.push(i);
 			if (row.kind === "tool")
 				calls.push({ id: row.toolCallId, name: row.toolName });
-			else if (row.kind === "message" && Array.isArray(row.message.content))
-				for (const b of row.message.content)
-					if (isRecord(b) && b.type === "toolCall" && typeof b.id === "string")
-						calls.push(callOf(b));
+			else if (row.kind === "message") calls.push(...callsIn(row.message));
 		}
 		if (calls.length === 0) return;
 		const live = start === liveStart;
@@ -261,8 +376,22 @@ export function foldTurns(
 		const tail = rows[last];
 		const answered = !live && tail?.kind === "message" && hasText(tail.message);
 		// 进行中：最近几行保持展开；已结束：最后一条带正文的助手消息是答复。答复只收附带的工具卡
+		const settled = agent.findLastIndex((i) => {
+			const row = rows[i];
+			// 流式中的消息先带着 `stop`，后面可能还有工具调用；出错、中止的正文后面多半是自动重试：都不算说完
+			return (
+				row?.kind === "message" &&
+				!row.live &&
+				isAnswer(row.message) &&
+				(row.message.stopReason === "stop" ||
+					row.message.stopReason === "length")
+			);
+		});
 		const folded = live
-			? agent.slice(0, Math.max(0, agent.length - LIVE_TAIL_ROWS))
+			? agent.slice(
+					0,
+					Math.max(liveTail(rows, agent, rowKey, tailKey), settled + 1),
+				)
 			: answered
 				? agent.slice(0, -1)
 				: agent;
@@ -305,7 +434,12 @@ export function foldTurns(
 		}
 		if (hidden.length === 0 && trimmed.size === 0) return;
 		// 夹在过程中间的通知等：收到第一条仍展开的 agent 行为止（已结束的回合收到答复为止）
-		const shownFrom = live ? (agent[folded.length] as number) : last;
+		// 进行中：最后一段答复之后才到的顾问、通知留在外面，直到它后面的步骤也收起
+		const shownFrom = !live
+			? last
+			: folded.length > settled + 1
+				? (agent[folded.length] as number)
+				: (agent[settled] ?? start);
 		let blockers = 0;
 		for (let i = start + 1; i < shownFrom; i++) {
 			const row = rows[i];
@@ -327,9 +461,41 @@ export function foldTurns(
 				if (isTitleRow(row)) hidden.push(i);
 			}
 		};
+		const within = new Set(folded);
+		const segmentRow = (i: number) => {
+			const row = rows[i];
+			if (!row) return "break";
+			if (!isAgentRow(row)) return isProcessRow(row) ? null : "break";
+			if (!within.has(i)) return "break";
+			if (row.kind === "tool")
+				return {
+					key: rowKey(row),
+					calls: [{ id: row.toolCallId, name: row.toolName }],
+				};
+			if (row.kind !== "message" || isAnswer(row.message)) return "break";
+			// 一直显示的调用（视图、没答的提问）不算进段里
+			const made = callsIn(row.message).filter((c) => !keepCall(c));
+			const note = noteOf(row.message);
+			return made.length > 0 || note
+				? { key: rowKey(row), calls: made, note }
+				: null;
+		};
+		const first = rows[start];
+		const cacheKey = first?.kind === "message" ? first.message : undefined;
+		let parts: FoldSegment<FoldCall>[] | undefined;
+		const segments = () => {
+			if (parts) return parts;
+			parts = keepSegments(
+				cacheKey && segmentCache.get(cacheKey),
+				segmentsOf(start, live ? shownFrom : last + 1, segmentRow),
+			);
+			if (cacheKey) segmentCache.set(cacheKey, parts);
+			return parts;
+		};
 		hideTitles(start - 1, -1);
 		if (!live) hideTitles(last + 1, 1);
 		hidden.sort((a, b) => a - b);
+		const followUps = followUpsIn(rows, start, last, hidden);
 		let startedAt: number | undefined;
 		for (let i = start - 1; i >= 0; i--) {
 			const row = rows[i];
@@ -354,10 +520,15 @@ export function foldTurns(
 			end: last,
 			key: rowKey(rows[start] as BubbleRow),
 			live,
+			settled: settled >= 0,
 			calls,
 			hidden,
 			trimmed,
 			blockers,
+			followUps,
+			segments,
+			settledAt: live ? (agent[settled] ?? -1) : -1,
+			answered,
 			startedAt,
 			endedAt,
 		});

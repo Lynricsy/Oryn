@@ -56,7 +56,8 @@ import {
 } from "../components/ui/primitives";
 import { LoadError, QueryState, Skeleton } from "../components/ui/QueryState";
 import { confirmAction } from "../lib/confirm";
-import { intentGeneration, useIntentKey } from "../lib/intent";
+import { ConversationThreadContext } from "../lib/conversation-thread";
+import { intentGeneration, useChatKey } from "../lib/intent";
 import {
 	NativeHeaderContext,
 	useNativeHeaderAvailable,
@@ -66,7 +67,7 @@ import { usePresence } from "../lib/presence";
 import { focusKeys } from "../lib/roving";
 import { useBreakpoint, useSafeTop } from "../lib/viewport";
 import { useIndex } from "../state/stores";
-import { SPACE_SIDE_MIN_WIDTH, uiStore, useUi } from "../state/ui";
+import { SIDE_MIN_WIDTH, uiStore, useUi } from "../state/ui";
 import {
 	DC_SHEET_RIGHT,
 	PANEL_ANIM_MS,
@@ -182,6 +183,19 @@ function SpaceHeader({
 			onSelect: () => update.mutate({ notifyLevel: level }),
 		})),
 	};
+	// 协调者派出去的线程要不要换人查：同上，只有主人能改
+	const reviewItem: MenuItem = {
+		key: "review",
+		icon: "checkSquare",
+		label: t("space.review.title"),
+		hint: t(`space.review.${space.reviewMode}`),
+		children: (["auto", "all", "off"] as const).map((mode) => ({
+			key: mode,
+			label: t(`space.review.${mode}`),
+			checked: space.reviewMode === mode,
+			onSelect: () => update.mutate({ reviewMode: mode }),
+		})),
+	};
 	const archiveItem: MenuItem = {
 		key: "archive",
 		icon: "archive",
@@ -279,7 +293,7 @@ function SpaceHeader({
 						onSelect: onEdit,
 					},
 				]}
-				groups={[[notifyItem], [deleteItem]]}
+				groups={[[notifyItem, reviewItem], [deleteItem]]}
 				native={({ dark }) => ({
 					icon: badgeSeg(space, spaceMask, dark).icon,
 					meta: [
@@ -339,7 +353,7 @@ function SpaceHeader({
 						/>
 					)}
 					<Menu
-						items={[editItem, notifyItem, archiveItem, deleteItem]}
+						items={[editItem, notifyItem, reviewItem, archiveItem, deleteItem]}
 						trigger={(p) => (
 							<IconButton icon="more" label={t("space.menu")} {...p} />
 						)}
@@ -412,13 +426,13 @@ function SpaceView({
 	const side = usePresence(expanded && sideOpen, PANEL_ANIM_MS);
 	const space = useSpace(spaceId);
 	const [tab, setTab] = useState<SpaceTab>("chat");
-	const intentKey = useIntentKey();
+	const chatKey = useChatKey();
 	useProgressRefresh(spaceId);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 换 Space 时回到聊天标签
 	useLayoutEffect(() => setTab("chat"), [spaceId]);
 	useLayoutEffect(() => {
-		if (intentKey) setTab("chat");
-	}, [intentKey]);
+		if (chatKey) setTab("chat");
+	}, [chatKey]);
 	// 「线程」一侧首次露出后保持挂载，收起只用 hidden：换布局时里面写到一半的内容不丢
 	const [sideMounted, setSideMounted] = useState(false);
 	if (!sideMounted && (expanded ? sideOpen : tab !== "chat"))
@@ -480,16 +494,18 @@ function SpaceView({
 				className={`flex h-full min-w-0 flex-1 ${away ? "pointer-events-none absolute inset-0 opacity-0" : "relative"}`}
 			>
 				<NativeHeaderContext.Provider value={!away}>
-					<ThreadScreen
-						threadId={s.threadId}
-						variant="coordinator"
-						space={s}
-						header={header}
-						headerVeil={compact ? COMPACT_HEADER_VEIL : undefined}
-						subheader={bp === "medium" ? tabs : undefined}
-						edgeRight={expanded ? !sideOpen : undefined}
-						hidden={away}
-					/>
+					<ConversationThreadContext.Provider value={s.threadId}>
+						<ThreadScreen
+							threadId={s.threadId}
+							variant="coordinator"
+							space={s}
+							header={header}
+							headerVeil={compact ? COMPACT_HEADER_VEIL : undefined}
+							subheader={bp === "medium" ? tabs : undefined}
+							edgeRight={expanded ? !sideOpen : undefined}
+							hidden={away}
+						/>
+					</ConversationThreadContext.Provider>
 				</NativeHeaderContext.Provider>
 			</div>
 			{(sideShown || sideMounted) && (
@@ -516,7 +532,7 @@ function SpaceView({
 					{expanded && side.shown && (
 						<PanelResizer
 							width={sideWidth}
-							min={SPACE_SIDE_MIN_WIDTH}
+							min={SIDE_MIN_WIDTH}
 							onWidth={uiStore.getState().setSpaceSideWidth}
 						/>
 					)}

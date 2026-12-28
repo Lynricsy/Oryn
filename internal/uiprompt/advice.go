@@ -26,9 +26,9 @@ const (
 // adviceOrder 是优先级：只有第一个码的 Tip 显示。
 var adviceOrder = []AdviceCode{AdviceProseChoices, AdviceNoQuestion, AdviceLongQuestion, AdviceLongContext, AdviceJargon}
 
-// adviceTips 是各码的 Tip（Oryn 的说法：选项给 ask 工具的 options，推荐项用 recommended）。
+// adviceTips 是各码的 Tip（Oryn 的说法：选项给 ask_owner 的 options，推荐项用 recommended）。
 var adviceTips = map[AdviceCode]string{
-	AdviceProseChoices: "Ask with the ask tool and give the choices as its options (mark the one you recommend), so they show as quick replies.",
+	AdviceProseChoices: "Ask with ask_owner and give the choices as its options (mark the one you recommend), so they show as quick replies.",
 	AdviceNoQuestion:   "Lead with the question itself, ending in a question mark.",
 	AdviceLongQuestion: "Keep the question to one line under 140 characters; put the why after it.",
 	AdviceLongContext:  "Keep the context short or link to the details.",

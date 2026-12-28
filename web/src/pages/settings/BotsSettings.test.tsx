@@ -26,6 +26,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ConfirmHost } from "../../components/ui/ConfirmHost";
 import * as download from "../../lib/artifacts/download";
 import { hasUnsavedInput } from "../../lib/leave-page";
+import { MOCK_CHARACTER_ID } from "../../mock/characters";
 import { BROWSER_PROFILE_IDS, M44_IDS, M46_IDS } from "../../mock/fixtures";
 import { MockServer } from "../../mock/server";
 import { toastsStore } from "../../state/toasts";
@@ -137,7 +138,7 @@ describe("设置 → Bots", () => {
 		fireEvent.change(duties, { target: { value: "字".repeat(30001) } });
 		expect(create).toBeDisabled();
 		fireEvent.change(duties, { target: { value: " 每周五整理进展 " } });
-		fireEvent.change(within(dialog).getByLabelText("Persona"), {
+		fireEvent.change(within(dialog).getByLabelText("说话风格"), {
 			target: { value: "简洁直接" },
 		});
 		fireEvent.click(create);
@@ -162,6 +163,42 @@ describe("设置 → Bots", () => {
 			),
 		);
 		expect(toastsStore.getState().toasts).toEqual([]);
+	});
+
+	it("新建：选着的角色在别处删掉了，说明原因，填的还在，换一个就能建", async () => {
+		mount();
+		await waitFor(() => expect(row(M44_IDS.researcher)).not.toBeNull());
+		fireEvent.click(screen.getByRole("button", { name: "新建 Bot" }));
+		const dialog = await screen.findByRole("dialog", { name: "新建 Bot" });
+		fireEvent.change(within(dialog).getByLabelText("名字"), {
+			target: { value: "周报员" },
+		});
+		fireEvent.click(
+			await within(dialog).findByRole("button", { name: "耳机水獭" }),
+		);
+		server.characters.handle(
+			`characters/${MOCK_CHARACTER_ID}`,
+			"DELETE",
+			new URLSearchParams(),
+		);
+		const create = within(dialog).getByRole("button", { name: "新建" });
+		fireEvent.click(create);
+		expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+			"选着的角色已经被删除，换一个头像就能保存",
+		);
+		expect(within(dialog).getByLabelText("名字")).toHaveValue("周报员");
+		await waitFor(() =>
+			expect(
+				within(dialog).queryByRole("button", { name: "耳机水獭" }),
+			).toBeNull(),
+		);
+		fireEvent.click(within(dialog).getByRole("button", { name: "猫头鹰" }));
+		await waitFor(() => expect(create).toBeEnabled());
+		fireEvent.click(create);
+		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+		expect(
+			server.bots.activeBots().find((b) => b.name === "周报员"),
+		).toMatchObject({ avatarCharacter: "owl" });
 	});
 
 	it("超过 20 个专职 Bot：照样新建，响应里的提醒用轻提示显示", async () => {
@@ -397,7 +434,7 @@ describe("设置 → Bots", () => {
 		expect(await screen.findByText("就绪")).toBeInTheDocument();
 		expect(screen.getByRole("link", { name: "打开" })).toHaveAttribute(
 			"href",
-			`/assistant/b/${M44_IDS.researcher}/computer`,
+			`/assistant/b/${M44_IDS.researcher}?computer=1`,
 		);
 
 		// 改回共享：原来的独立电脑没删，显示 note
@@ -407,7 +444,7 @@ describe("设置 → Bots", () => {
 			await screen.findByText(/原来的独立电脑没有删除/),
 		).toBeInTheDocument();
 
-		// 不用电脑：不再链到电脑页
+		// 不用电脑：不再给链接
 		fireEvent.click(choice("none"));
 		await waitFor(() => expect(binds()).toHaveLength(3));
 		expect(await screen.findByText("这个 Bot 不用电脑")).toBeInTheDocument();
@@ -423,7 +460,7 @@ describe("设置 → Bots", () => {
 			name: "浏览器 Profile",
 		});
 		expect(screen.getByTestId("bot-screen-isolation")).toHaveTextContent(
-			"分屏不是隔离",
+			"和其它 Bot 共用文件、进程和网络",
 		);
 		const path = `/api/v1/bots/${M44_IDS.researcher}/computer/profile`;
 		const sent = () =>

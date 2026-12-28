@@ -8,7 +8,8 @@ import (
 )
 
 // 快照的拍摄和回看共用上限，普通 /git/status 仍使用 maxGitFiles。
-const maxSnapshotFiles = 5000
+// 变量仅为测试可缩小；生产代码不修改。
+var maxSnapshotFiles = 5000
 
 // handleGitSnapshotDiff 只比较已确认的首尾两棵树，不解析 HEAD、项目基线或当前暂存状态。
 func (r *Runtime) handleGitSnapshotDiff(w http.ResponseWriter, req *http.Request) {
@@ -57,7 +58,16 @@ func (r *Runtime) handleGitSnapshotDiff(w http.ResponseWriter, req *http.Request
 			unavailable(apigen.GitSnapshotGitError)
 			return
 		}
-		writeJSON(w, http.StatusOK, apigen.GitSnapshotDiff{Available: true, Files: &files, Truncated: &truncated})
+		res := apigen.GitSnapshotDiff{Available: true, Files: &files, Truncated: &truncated}
+		if idx, err := r.readSnapshotIndex(ctx, loc.top); err == nil {
+			wrote := r.agentWrote(loc.top, idx.find(turn))[turn]
+			for _, f := range files {
+				if wrote[f.Path] || (f.OldPath != nil && wrote[*f.OldPath]) {
+					res.ByAgent = append(res.ByAgent, f.Path)
+				}
+			}
+		}
+		writeJSON(w, http.StatusOK, res)
 		return
 	}
 	diff, err := r.fileDiff(ctx, loc.top, repoState{rng: rng}, opts)

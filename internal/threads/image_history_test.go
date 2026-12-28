@@ -109,6 +109,22 @@ func TestImageHistoryQueuedAndMaybe(t *testing.T) {
 	assert.Equal(t, histMaybe, out.History)
 }
 
+// 首页还没有对话：刚选的图（线程附件、给助手的文件库文件）没有依据；别的对话用过同一张图时只说可能。
+func TestImageHistoryHome(t *testing.T) {
+	f := newFixture(t, Config{})
+	home := lineageScene{f, HomeComposerID}
+	home.upload("a", "a.png")
+	require.NoError(t, f.st.Q.InsertAssistantFile(f.ctx, db.InsertAssistantFileParams{ID: aflCat, Name: "cat.png", Sha256: "c", Scope: "conversation", Source: "upload", CreatedAt: 1}))
+	for _, ref := range []string{attID("a"), aflCat} {
+		assert.Equal(t, apigen.ComposerImageHistory{History: histNone}, home.history(ImageHistoryInput{Refs: []string{ref}, Image: sumOf("A")}), ref)
+	}
+
+	th := f.thread(f.orb("ready"), StateIdle).id
+	require.NoError(t, f.st.Q.InsertAttachment(f.ctx, db.InsertAttachmentParams{ID: attID("b"), ThreadID: &th, Name: "b.png", Mime: "image/png", Sha256: sumOf("B"), CreatedAt: 1}))
+	again := ImageHistoryInput{Refs: []string{itemKey("again")}, Image: sumOf("B")}
+	assert.Equal(t, histMaybe, home.history(again).History, "同一张图在别的对话里用过")
+}
+
 // 文件库里的图：原文件还在；为这份草稿上传的随草稿删除，不算。
 func TestImageHistoryLibrary(t *testing.T) {
 	l := newFixture(t, Config{}).scene()

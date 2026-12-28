@@ -7,7 +7,14 @@ import {
 	waitFor,
 	within,
 } from "@testing-library/react";
-import { MemoryRouter, Route, Routes, useLocation } from "react-router";
+import {
+	Link,
+	MemoryRouter,
+	Route,
+	Routes,
+	useLocation,
+	useNavigate,
+} from "react-router";
 import {
 	afterEach,
 	beforeAll,
@@ -198,6 +205,49 @@ function Where() {
 	return <span data-testid="where">{pathname + search + hash}</span>;
 }
 
+it("后退到上一个设置页时回到原来的滚动位置，点进新的一页从头看起", async () => {
+	const client = new QueryClient({
+		defaultOptions: { queries: { retry: false } },
+	});
+	render(
+		<QueryClientProvider client={client}>
+			<MemoryRouter initialEntries={["/settings/about"]}>
+				<Link to="/settings/account">换页</Link>
+				<BackLink />
+				<Routes>
+					<Route
+						path="/settings/about"
+						element={<SettingsPage section="about" />}
+					/>
+					<Route
+						path="/settings/account"
+						element={<SettingsPage section="account" />}
+					/>
+				</Routes>
+			</MemoryRouter>
+		</QueryClientProvider>,
+	);
+	const box = () =>
+		document.querySelector(
+			".settings-body .flex-1.overflow-y-auto",
+		) as HTMLElement;
+	box().scrollTop = 240;
+	fireEvent.scroll(box());
+	fireEvent.click(screen.getByText("换页"));
+	expect(box().scrollTop).toBe(0);
+	fireEvent.click(screen.getByText("后退"));
+	expect(box().scrollTop).toBe(240);
+});
+
+function BackLink() {
+	const navigate = useNavigate();
+	return (
+		<button type="button" onClick={() => navigate(-1)}>
+			后退
+		</button>
+	);
+}
+
 const writes = () => calls.filter((c) => c.method !== "GET");
 
 /** 手动兑现的 promise（tsconfig 的 lib 没有 `Promise.withResolvers`）。 */
@@ -208,6 +258,11 @@ function deferred<T>() {
 	});
 	return { promise, resolve };
 }
+
+/** 目录列出的分区：页面不在设置里的（自动化）只在搜索里找得到。 */
+const LISTED = visibleEntries(false)
+	.filter((e) => !e.to)
+	.map((e) => e.id);
 
 describe("设置 → Git 身份", () => {
 	beforeEach(() => {
@@ -410,7 +465,7 @@ describe("设置页外框与导航", () => {
 			"系统",
 		]);
 		// 浏览器里没有「桌面应用」
-		expect(entries()).toEqual(visibleEntries(false).map((e) => e.id));
+		expect(entries()).toEqual(LISTED);
 		expect(entries()).not.toContain("desktop");
 		expect(
 			within(nav).getByRole("link", { name: "账户与设备" }),
@@ -487,7 +542,7 @@ describe("设置页外框与导航", () => {
 		expect(screen.getByText("没有匹配的设置")).toBeInTheDocument();
 		fireEvent.keyDown(search, { key: "Escape" });
 		expect(search).toHaveValue("");
-		expect(entries()).toEqual(visibleEntries(false).map((e) => e.id));
+		expect(entries()).toEqual(LISTED);
 	});
 
 	it("手机搜索 omp pass 可进入 Spotlight 实验所在的「工具与行为」", async () => {
@@ -547,7 +602,7 @@ describe("设置页外框与导航", () => {
 		window.innerWidth = 390;
 		mountAt("/settings");
 		expect(where()).toBe("/settings");
-		expect(entries()).toEqual(visibleEntries(false).map((e) => e.id));
+		expect(entries()).toEqual(LISTED);
 		for (const g of [
 			"个人",
 			"模型与花费",
@@ -579,9 +634,9 @@ describe("设置页外框与导航", () => {
 			return title;
 		};
 		expect(await firstCard("account")).toBe("我的头像");
-		expect(await firstCard("input")).toBe("新对话默认对象");
+		expect(await firstCard("input")).toBe("新对话默认发给");
 		expect(await firstCard("bots")).toBe("Bot");
-		expect(await firstCard("agent-models")).toBe("默认 Agent 身份");
+		expect(await firstCard("agent-models")).toBe("默认名字和头像");
 	});
 });
 
@@ -953,12 +1008,12 @@ describe("设置 → 桌面壳（M6）/ 移动壳（M7）", () => {
 		expect(link).toHaveAttribute("href", "/pair");
 		expect(link).toHaveAttribute("target", "_blank");
 		expect(link).toHaveAttribute("rel", "noopener noreferrer");
-		expect(screen.queryByLabelText("配对码")).toBeNull();
+		expect(screen.queryByLabelText("8 位配对码")).toBeNull();
 	});
 
 	it("普通网页会话：批准配对卡照常显示配对码输入", () => {
 		mount("account");
-		expect(screen.getByLabelText("配对码")).toBeInTheDocument();
+		expect(screen.getByLabelText("8 位配对码")).toBeInTheDocument();
 		expect(screen.queryByRole("link", { name: "在浏览器中打开" })).toBeNull();
 	});
 

@@ -404,6 +404,10 @@ func TestAgentOrbMethod(t *testing.T) {
 	assert.Equal(t, CodeForbidden, ctlCode(err))
 	_, err = call("orb_a", "thr_old", OpList, `{}`)
 	assert.Equal(t, CodeForbidden, ctlCode(err))
+	_, err = e.st.DB.ExecContext(ctx, `UPDATE threads SET state = 'working' WHERE id = 'thr_old'`)
+	require.NoError(t, err)
+	_, err = call("orb_a", "thr_old", OpList, `{}`)
+	require.NoError(t, err, "归档时还在跑的一轮照常可用")
 	_, err = call("orb_a", "thr_none", OpList, `{}`)
 	assert.Equal(t, CodeForbidden, ctlCode(err))
 

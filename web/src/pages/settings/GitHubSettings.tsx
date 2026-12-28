@@ -413,6 +413,7 @@ function IdentityRow({
 	const scopes = identity?.scopes ?? [];
 	return (
 		<GroupRow
+			id={`github-${slot}`}
 			icon={slot === "agent" ? "robot" : "user"}
 			title={
 				<span
@@ -667,6 +668,12 @@ function HookRow({
 					{hook.fullName}
 				</span>
 			}
+			tip={
+				hook.status === "no_admin"
+					? t("github.hooks.explain.no_admin")
+					: undefined
+			}
+			tipName={hook.fullName}
 			meta={
 				<span>
 					{hook.lastDeliveryAt
@@ -688,9 +695,9 @@ function HookRow({
 			}
 		>
 			{/* 只有非正常状态才展开说明：正常行不必再念一遍 */}
-			{hook.status !== "active" && (
+			{hook.status !== "active" && hook.status !== "no_admin" && (
 				<div className="flex flex-col gap-1 text-xs/normal text-muted">
-					<span>{t(`github.hooks.explain.${hook.status}`)}</span>
+					{!sso && <span>{t(`github.hooks.explain.${hook.status}`)}</span>}
 					{approval && (
 						<span>
 							<ExternalLink href={approval}>
@@ -726,6 +733,7 @@ function HooksGroup({ status }: { status: GitHubStatus }): ReactNode {
 		<Group
 			id="github-webhooks"
 			title={t("github.hooks.title")}
+			tip={t("github.hooks.intro")}
 			meta={
 				status.lastDeliveryAt !== undefined && (
 					<span data-testid="github-last-delivery">
@@ -751,7 +759,6 @@ function HooksGroup({ status }: { status: GitHubStatus }): ReactNode {
 			{hooks.isSuccess && list.length === 0 && (
 				<EmptyPanel>{t("github.hooks.empty")}</EmptyPanel>
 			)}
-			<p className="px-1.5 text-faint text-xs">{t("github.hooks.intro")}</p>
 		</Group>
 	);
 }
@@ -783,7 +790,7 @@ function AuditGroup(): ReactNode {
 		<Group
 			id="github-audit"
 			title={t("github.audit.title")}
-			meta={t("github.audit.intro")}
+			tip={t("github.audit.intro")}
 		>
 			<GroupPanel>
 				<form

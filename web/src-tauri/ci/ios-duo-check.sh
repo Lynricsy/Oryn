@@ -113,10 +113,11 @@ tool_fail() {
   local why="" report=""
   capture "$@"
   # 系统写崩溃报告要几秒，出错那一刻可能还没有：最多再等 10 秒
+  report=$(crashes)
   for _ in 1 2 3 4 5; do
-    report=$(crashes)
     if [[ -n $report ]]; then break; fi
     sleep 2
+    report=$(crashes)
   done
   if [[ -n $report ]]; then
     why="Oryn 崩溃过（$(basename "$(head -1 <<<"$report")")）"

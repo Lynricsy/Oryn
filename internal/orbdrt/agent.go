@@ -44,6 +44,8 @@ const (
 	// envRoleTools 是工作线程按 subagent 配置启动时传入 oryn-orb.ts 扩展的工具白名单 JSON 数组环境变量名；
 	// 未设置表示不限制，空数组 "[]" 表示禁用全部工具（由 orbd 在 p.Env 之后写入，防止用户密钥覆盖）。
 	envRoleTools = "ORYN_ROLE_TOOLS"
+	// envBare 为 1 时 oryn-orb.ts 不追加 orb 操作说明（换人查的检查对话）。
+	envBare = "ORYN_BARE"
 	// envLanguage 是全局语言设置（控制面在 agent.start 下发，约束 omp 标题生成与工具调用 intent 的语言）。
 	envLanguage = "ORYN_LANGUAGE"
 	// envViewTools 是视图工具契约文件（view-tools.json）的绝对路径（M33）：控制面在 agent.start 下发 viewTools 为真时设置，
@@ -886,6 +888,11 @@ func (r *Runtime) agentStart(p apigen.LinkCtlAgentStartParams) (apigen.LinkCtlAg
 		if p.ViewTools != nil && *p.ViewTools {
 			env[envViewTools] = r.viewToolsPath()
 		}
+		delete(env, envBare)
+		if p.Bare != nil && *p.Bare {
+			env[envBare] = "1"
+			args = append(args, "--no-skills")
+		}
 		if p.AppendSystemPrompt != nil && *p.AppendSystemPrompt != "" {
 			promptFile := filepath.Join(dir, "role-prompt.md")
 			if err := writeFileAtomic(promptFile, []byte(*p.AppendSystemPrompt), 0o600); err != nil {
@@ -1201,7 +1208,20 @@ func (s *supervisor) stop(grace time.Duration) int {
 	return s.lastExit
 }
 
-// run 是监督循环：初始化 → 等待退出 → 按 1s/2s/4s 重启至多 3 次。
+// maxStallDelay 是启动被拖住（startStalled）后重试间隔的封顶。
+const maxStallDelay = time.Minute
+
+// errInitTimeout：进程还在，但在 InitTimeout 内没有就绪。
+var errInitTimeout = errors.New("timed out")
+
+// startStalled 报告一次没能就绪是不是被慢磁盘拖住了：迟迟没有就绪，或 agent.db 被别的 omp 锁着而退出（那边多半正卡在落盘）。
+// 磁盘缓过来就能启动，不算崩溃。
+func startStalled(initErr error, stderrTail string) bool {
+	return errors.Is(initErr, errInitTimeout) || strings.Contains(stderrTail, "SQLITE_BUSY") || strings.Contains(stderrTail, "database is locked")
+}
+
+// run 是监督循环：初始化 → 等待退出 → 重启。崩溃按 1s/2s/4s 重启至多 3 次；启动被拖住的不占这 3 次，间隔从 1s 起逐次加倍、
+// 封顶 maxStallDelay，试到就绪或被停止；连续 StallLimit 都没能就绪就按重启用尽停下。
 func (s *supervisor) run(p *proc) {
 	t := s.t
 	defer func() {
@@ -1209,14 +1229,16 @@ func (s *supervisor) run(p *proc) {
 		close(s.done)
 		t.wake()
 	}()
-	attempt := 0
+	attempt, stalls := 0, 0
+	var stalledSince time.Time // 上次就绪之后第一次被拖住的时刻
 	var spawnErr error
 	for {
-		code, tail, midTurn := -1, "", false
+		code, tail, midTurn, stalled := -1, "", false, false
 		var readyAt time.Time
 		if p != nil {
-			if err := s.initialize(p); err == nil {
-				readyAt = time.Now()
+			err := s.initialize(p)
+			if err == nil {
+				readyAt, stalls = time.Now(), 0
 				// ready 由转发器在当前进程代的流上报（见 forward）：此处只唤醒它。
 				t.wake()
 				if h := testHookAgentInitialized; h != nil {
@@ -1230,8 +1252,10 @@ func (s *supervisor) run(p *proc) {
 				p.kill()
 			}
 			<-p.exited
+			t.r.turns.stop(t.id)
 			code, tail = p.exitCode, p.stderr.String()
 			midTurn = p.turnActive.Load()
+			stalled = err != nil && startStalled(err, tail)
 			if d := t.r.desk; d != nil {
 				d.agentExited(t.id)
 			}
@@ -1247,7 +1271,17 @@ func (s *supervisor) run(p *proc) {
 			attempt = 0
 		}
 		left := len(t.r.cfg.RestartDelays) - attempt
-		t.r.log.Warn("agent exited", "thread", t.id, "code", code, "restartsLeft", left, "midTurn", midTurn)
+		if stalled {
+			if stalls == 0 {
+				stalledSince = time.Now()
+			}
+			if time.Since(stalledSince) < t.r.cfg.StallLimit {
+				left = max(left, 1) // 还会再试：控制面不能当作重启用尽
+			} else {
+				left = 0
+			}
+		}
+		t.r.log.Warn("agent exited", "thread", t.id, "code", code, "restartsLeft", left, "midTurn", midTurn, "stalled", stalled)
 		st := apigen.LinkCtlAgentStatusParams{
 			Status: apigen.LinkCtlAgentStatusParamsStatusExited, ExitCode: &code, StderrTail: &tail, RestartsLeft: &left,
 		}
@@ -1260,8 +1294,14 @@ func (s *supervisor) run(p *proc) {
 		if left <= 0 {
 			return
 		}
-		delay := t.r.cfg.RestartDelays[attempt]
-		attempt++
+		var delay time.Duration
+		if stalled {
+			delay = min(time.Second<<min(stalls, 6), maxStallDelay)
+			stalls++
+		} else {
+			delay = t.r.cfg.RestartDelays[attempt]
+			attempt++
+		}
 		tm := time.NewTimer(delay)
 		select {
 		case <-tm.C:
@@ -1308,6 +1348,7 @@ func (s *supervisor) spawn() (*proc, error) {
 	if s.stopped() {
 		return nil, errors.New("stopped")
 	}
+	t.r.turns.drop(t.id)
 	inR, inW, err := os.Pipe()
 	if err != nil {
 		return nil, err
@@ -1332,7 +1373,8 @@ func (s *supervisor) spawn() (*proc, error) {
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = inR, outW, errW
 	// Pdeathsig：orbd 意外死亡时 omp 随之退出，不留下拿着断管的孤儿（新 orbd 会自己拉起新的 agent）。
 	procgroup.Set(cmd)
-	waited, err := childproc.Start(cmd)
+	var group *procgroup.Group
+	waited, err := childproc.Start(cmd, func(p *os.Process) { group = procgroup.Open(p) })
 	inR.Close()
 	outW.Close()
 	errW.Close()
@@ -1347,6 +1389,7 @@ func (s *supervisor) spawn() (*proc, error) {
 	p := &proc{
 		epoch:      t.epoch,
 		pid:        cmd.Process.Pid,
+		group:      group,
 		cmd:        cmd,
 		stdin:      inW,
 		w:          omprpc.NewWriter(inW, 0),
@@ -1377,7 +1420,8 @@ func (s *supervisor) spawn() (*proc, error) {
 		// 子进程（omp 的工具进程）可能继承了管道：主进程退出后给 2s 读完，再强行关闭。
 		waitOrClose(p.stdoutDone, outR)
 		waitOrClose(stderrDone, errR)
-		_ = procgroup.Kill(p.pid)
+		_ = p.group.Kill()
+		p.group.Close()
 		p.exitCode = exitCodeOf(cmd.ProcessState)
 		_ = inW.Close()
 		t.mu.Lock()
@@ -1427,7 +1471,7 @@ func (s *supervisor) initialize(p *proc) error {
 	case <-s.stopCh:
 		return errors.New("stopped")
 	case <-tm.C:
-		return errors.New("timed out waiting for ready")
+		return fmt.Errorf("%w waiting for ready", errInitTimeout)
 	}
 	if err := s.call(p, []byte(`{"type":"negotiate_protocol","protocolVersion":2}`), initIDPrefix+"negotiate"); err != nil {
 		return err
@@ -1498,7 +1542,7 @@ func (s *supervisor) call(p *proc, frame []byte, id string) error {
 	case <-s.stopCh:
 		return errors.New("stopped")
 	case <-tm.C:
-		return fmt.Errorf("%s: timed out", typ.Type)
+		return fmt.Errorf("%s: %w", typ.Type, errInitTimeout)
 	}
 }
 
@@ -1518,6 +1562,7 @@ func roleToolsOf(env []string) []string {
 type proc struct {
 	epoch int
 	pid   int
+	group *procgroup.Group
 	cmd   *exec.Cmd
 	stdin io.WriteCloser
 	w     *omprpc.Writer
@@ -1553,7 +1598,7 @@ func (p *proc) isReady() bool {
 	}
 }
 
-func (p *proc) kill() { _ = procgroup.Kill(p.pid) }
+func (p *proc) kill() { _ = p.group.Kill() }
 
 // readStdout 解码 omp stdout（含 rpc_chunk 重组）：ready 帧与 orbd 初始化命令的应答由本地消费，
 // 其余帧进入线程帧缓冲。

@@ -1,6 +1,6 @@
 package orbdrt
 
-// M51 快照（docs/plan-m51.md 契约 2）：tailer 复制助手消息时，把其正文里 `![…](本地媒体路径)` 指向的文件按内容哈希存进
+// M51 快照（docs/plan-m51.md 契约 2）：tailer 复制助手消息与录屏结果时，把正文里 `![…](本地媒体路径)` 指向的文件、录好的录像按内容哈希存进
 // <ompAgentDir>/blobs/<sha256>（blobFetch 从这里发），并在 entries.append 里以 embeds 上报。控制面以第一次上报为准，
 // 之后文件被改写、删除或 orb 被释放，转录里的图片、视频、音频仍按当时的样子显示，分享页也能取到。
 // 快照是尽力而为：解析不了、不是普通文件、超限、越界、读写失败的目标只记 debug 日志并跳过，绝不阻塞行的复制。
@@ -31,7 +31,7 @@ type embedKey struct {
 	ino   uint64
 }
 
-// lineTargets 是本批第 line 行（助手消息）正文里的图片目标（已去重，未按媒体过滤）。
+// lineTargets 是本批第 line 行（助手消息或录屏结果）里要做快照的目标（未按媒体过滤）。
 type lineTargets struct {
 	line    int
 	targets []string
@@ -45,10 +45,10 @@ var (
 	errEmbedNoWorkdir = errors.New("thread working directory unknown or not served")
 )
 
-// collectEmbeds 是 readBatch 的逐行回调：只做纯解析（不碰文件系统），把助手消息里的图片目标记到 cands。
+// collectEmbeds 是 readBatch 的逐行回调：只做纯解析（不碰文件系统），把要做快照的目标记到 cands。
 func collectEmbeds(cands *[]lineTargets) func(int, []byte) {
 	return func(i int, raw []byte) {
-		if ts := embedref.MessageTargets(raw); len(ts) > 0 {
+		if ts := append(embedref.SnapshotTargets(raw), embedref.AskTargets(raw)...); len(ts) > 0 {
 			*cands = append(*cands, lineTargets{line: i, targets: ts})
 		}
 	}
@@ -88,25 +88,43 @@ func (tl *tailer) snapshots(ctx context.Context, cands []lineTargets) []apigen.L
 			if ctx.Err() != nil {
 				return out
 			}
-			sha, size, err := tl.snapshot(ctx, target, cwd, root)
+			sha, name, size, err := tl.snapshot(ctx, target, mime, cwd, root)
 			if err != nil {
 				r.log.Debug("embed snapshot skipped", "thread", tl.t.id, "target", target, "err", err)
 				continue
 			}
-			out = append(out, apigen.LinkCtlEntryEmbed{Line: c.line, Target: target, Sha256: sha, Size: size, Mime: mime})
+			out = append(out, apigen.LinkCtlEntryEmbed{Line: c.line, Target: target, Sha256: sha, Size: size, Mime: mime, Name: &name})
 		}
 	}
 	return out
 }
 
-// snapshot 解析目标、校验后把文件存成 blob，返回 sha256 与字节数。root 非空时（runner）目标须在它之下（不含 .git，
-// 同 confined），且经 openConfined 打开：检查之后、打开之前把路径上的目录项换成指向范围外的符号链接时打不开。
-func (tl *tailer) snapshot(ctx context.Context, target, cwd, root string) (string, int64, error) {
-	r := tl.t.r
-	abs, ok := embedref.Resolve(target, r.home, cwd)
-	if !ok {
-		return "", 0, errEmbedNotLocal
+// snapshot 把目标指的文件存成 blob，返回 sha256、实际读到的文件名与字节数；目标有几种可能的路径时取第一个能存的，都不行时返回第一个的错误。
+// 只取扩展名与 mime 相符的路径：`图#1.png` 不存在时不能把旁边叫「图」的文件当图片存下。
+func (tl *tailer) snapshot(ctx context.Context, target, mime, cwd, root string) (sha, name string, size int64, err error) {
+	paths := embedref.Resolve(target, tl.t.r.home, cwd)
+	if len(paths) == 0 {
+		return "", "", 0, errEmbedNotLocal
 	}
+	for i, abs := range paths {
+		if m, _, _ := embedref.MediaOfName(abs); m != mime {
+			continue
+		}
+		s, n, e := tl.snapshotFile(ctx, abs, root)
+		if e == nil {
+			return s, filepath.Base(abs), n, nil
+		}
+		if i == 0 {
+			err = e
+		}
+	}
+	return "", "", 0, err
+}
+
+// snapshotFile 校验后把 abs 存成 blob。root 非空时（runner）目标须在它之下（不含 .git，
+// 同 confined），且经 openConfined 打开：检查之后、打开之前把路径上的目录项换成指向范围外的符号链接时打不开。
+func (tl *tailer) snapshotFile(ctx context.Context, abs, root string) (string, int64, error) {
+	r := tl.t.r
 	real, err := filepath.EvalSymlinks(abs)
 	if err != nil {
 		return "", 0, err

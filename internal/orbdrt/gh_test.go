@@ -19,10 +19,12 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/envtest"
 )
 
 // setup.run 带 gh：写 gh 配置、脚本环境有 GH_CONFIG_DIR、不导出 GH_TOKEN；之后不带 gh 的 resume.run 删除目录。
 func TestSetupGhConfig(t *testing.T) {
+	envtest.Isolate(t)
 	cp := newFakeCP(t)
 	rt := startRuntime(t, cp, nil)
 	home := rt.home

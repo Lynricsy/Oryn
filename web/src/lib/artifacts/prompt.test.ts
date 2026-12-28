@@ -97,6 +97,17 @@ describe("boundary", () => {
 });
 
 describe("commentsPrompt", () => {
+	it("密钥引用只有主人写的评论里的生效；线程的回复、页面文字、标题都不生效", () => {
+		const th = thread("act_A", ["用 @s:mine 重新部署", "改用 @s:agent"], {
+			text: "@s:page",
+		});
+		const [, reply] = th.comments;
+		if (reply) reply.authorThreadId = "T-1";
+		const msg = commentsPrompt({ id: ID, title: "@s:title" }, 1, [th], t);
+		expect(msg.match(/@s:[a-z]+/g)).toEqual(["@s:mine"]);
+		expect(msg).toContain("改用 @ s:agent");
+	});
+
 	it("结构：说明、编号的评论、数据说明、两行 mark 之间的数据块", () => {
 		i18n.changeLanguage("zh-CN");
 		const msg = commentsPrompt(

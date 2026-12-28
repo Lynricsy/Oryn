@@ -25,8 +25,9 @@ const (
 	ToolUpdateTodo   = "update_todo"
 	ToolCompleteTodo = "complete_todo"
 
-	// spaceTurnTodoDone 是协调者单个回合最多完成的条数：被注入的指令骗到时，一次最多误勾这么多，主人来得及发现。
-	spaceTurnTodoDone = 5
+	// spaceTurnTodoDone 是协调者单个回合最多完成的条数：被注入的指令骗到时，一次最多误勾这么多。取舍偏向一次清得完一批
+	// 过时待办，误勾靠事后发现：每条都要写依据、留下记录，主人看得到是谁勾的、为什么，也能改回未完成。
+	spaceTurnTodoDone = 50
 	// todoPageItems / todoPageRunes 是 list_todos 一页的条数与正文总字数上限；放不下的留给下一页，不截断单条。
 	todoPageItems = 50
 	todoPageRunes = 30000
@@ -36,6 +37,9 @@ const (
 // spaceTodoEditRules 覆盖 update_todo（键 `<对话>|todo_edit`）：够一次整理二十条，比 orb 内只改自己登记的（10 次 /
 // 10 分钟）宽；改的可能是主人写的字，每天的总量留在主人还能逐条看过来的范围。
 var spaceTodoEditRules = []rule{{20, 10 * time.Minute}, {60, 24 * time.Hour}}
+
+// spaceTodoDoneRules 覆盖 complete_todo（键 `<对话>|todo_done`）：与单个回合的上限一致，连着几个回合勾也不会更快。
+var spaceTodoDoneRules = []rule{{spaceTurnTodoDone, 10 * time.Minute}}
 
 // turnTodoDone 是各协调对话当前回合已完成的条数（只在内存，控制面重启后清零）。
 type turnTodoDone struct {
@@ -93,7 +97,7 @@ func spaceTodoToolDefs() []apigen.OmpFrame {
 			"reopen":       boolean("true sets a completed todo back to open."),
 			"basis":        str("Why: the owner's request or the evidence, in one sentence. The owner sees it."),
 		}, "todoId", "baseRevision", "basis"),
-		tool(ToolCompleteTodo, "Mark a todo of this Space's project as done. At most 5 per turn.", obj{
+		tool(ToolCompleteTodo, fmt.Sprintf("Mark a todo of this Space's project as done. At most %d per turn.", spaceTurnTodoDone), obj{
 			"todoId":       str("Todo id (ptd_…)."),
 			"baseRevision": base,
 			"basis":        str("The owner's request or the conclusive evidence that it is done (e.g. the merged pull request), in one sentence. The owner sees it."),
@@ -333,8 +337,8 @@ func (s *Service) toolEditTodo(ctx context.Context, c toolCtx, project string) t
 		return failResult(err)
 	}
 	if complete {
-		if !s.lim.allow(c.ThreadID+"|todo_done", s.cfg.Now(), todoDoneRules) {
-			return fail(errf(CodeRateLimited, "completing project todos is limited to 30 per 10 minutes and 100 per 24 hours"))
+		if !s.lim.allow(c.ThreadID+"|todo_done", s.cfg.Now(), spaceTodoDoneRules) {
+			return fail(errf(CodeRateLimited, "completing project todos is limited to %d per 10 minutes", spaceTurnTodoDone))
 		}
 	} else if !s.lim.allow(c.ThreadID+"|todo_edit", s.cfg.Now(), spaceTodoEditRules) {
 		return fail(errf(CodeRateLimited, "changing project todos is limited to 20 per 10 minutes and 60 per 24 hours"))

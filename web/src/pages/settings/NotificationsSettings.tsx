@@ -332,17 +332,15 @@ function DeviceCard() {
 							id="push"
 							icon="broadcast"
 							title={t("notifySettings.device.push")}
-							meta={
-								homeScreen
-									? t("notifySettings.device.homeScreen")
-									: t("notifySettings.device.pushHint")
-							}
+							tip={!homeScreen && t("notifySettings.device.pushHint")}
+							meta={homeScreen && t("notifySettings.device.homeScreen")}
 							trailing={
 								supported && (
 									<Toggle
 										hideLabel
 										checked={pushActive}
-										disabled={busy || permission === "denied"}
+										disabled={permission === "denied"}
+										busy={busy}
 										onChange={(v) => void setPush(v)}
 										label={t("notifySettings.device.push")}
 									/>
@@ -371,6 +369,15 @@ function DeviceCard() {
 											{uaSummary(s.userAgent)}
 										</span>
 									}
+									tip={
+										s.kind === "gateway" &&
+										t("notifySettings.device.viaGateway", {
+											host: URL.canParse(s.endpoint)
+												? new URL(s.endpoint).host
+												: s.endpoint,
+										})
+									}
+									tipName={uaSummary(s.userAgent)}
 									meta={
 										<>
 											<span>
@@ -378,18 +385,6 @@ function DeviceCard() {
 													when: formatRelative(s.createdAt),
 												})}
 											</span>
-											{s.kind === "gateway" && (
-												<>
-													{SEP}
-													<span data-testid="push-sub-gateway">
-														{t("notifySettings.device.viaGateway", {
-															host: URL.canParse(s.endpoint)
-																? new URL(s.endpoint).host
-																: s.endpoint,
-														})}
-													</span>
-												</>
-											)}
 											{s.lastError && (
 												<>
 													{SEP}
@@ -1015,7 +1010,7 @@ function ChannelRow({
 					<Toggle
 						hideLabel
 						checked={ch.enabled}
-						disabled={update.isPending}
+						busy={update.isPending}
 						onChange={(v) =>
 							update.mutate({ id: ch.id, patch: { enabled: v } })
 						}
@@ -1274,6 +1269,7 @@ function SummaryGroup(): ReactNode {
 				<GroupRow
 					icon="sparkle"
 					title={t("notifySettings.summary.label")}
+					tip={t("notifySettings.summary.tip")}
 					meta={t("notifySettings.summary.hint")}
 					trailing={
 						settings.isPending ? (

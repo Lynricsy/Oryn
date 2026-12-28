@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -14,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/bots"
 	"github.com/Lynricsy/Oryn/internal/secrets"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
@@ -31,6 +33,8 @@ func (e *env) question(id string) db.OwnerQuestion {
 	return q
 }
 
+// delivered 等到 id 的结果记为已送达。作答与结卡会叫醒后台的 Run，它可能抢在用例自己的 questionTick 之前认领了这条、还没
+// 交出去；那时 questionTick 什么也不做就返回。所以看投递结果之前先等这里；记为送达之后不会再被认领。
 func (e *env) delivered(id string) {
 	e.t.Helper()
 	require.Eventually(e.t, func() bool { return e.question(id).DeliveredAt != nil }, 20*time.Second, 10*time.Millisecond, "结果没有送达")
@@ -78,12 +82,48 @@ func TestQuestionSettledOnlyByCard(t *testing.T) {
 	lines := strings.Split(*q.Message, "\n")
 	require.Len(t, lines, 3)
 	assert.Equal(t, "[Oryn question "+first+" · automatic] answered by the owner", lines[0])
-	assert.JSONEq(t, `{"question":"合并吗？","selected":["先等等"],"text":"周一再说"}`, lines[2])
+	assert.JSONEq(t, `{"question":"合并吗？","selected":["先等等"],"descriptions":["等 CI"],"text":"周一再说"}`, lines[2])
 	assert.Equal(t, questionPending, e.question(second).State)
 	open, err := e.c.OwnerQuestions(e.ctx)
 	require.NoError(t, err)
 	require.Len(t, open, 1)
 	assert.Equal(t, second, open[0].ID)
+}
+
+// 全局助手与专职 Bot 也能挂提问卡：清单里没有 Space，答案送回原来的主线；主动通知仍只给 Space 协调者。受限的一段办不了
+// 主人选的事，等它结束再送。
+func TestBotQuestions(t *testing.T) {
+	e := newEnv(t, true)
+	sink := &captureDeliver{}
+	e.c.autoDeliver = sink.deliver
+	_, main := e.specialBot("周报员", bots.CreatedByOwner)
+	id := e.ask(main, yesNo)
+	assert.True(t, e.c.willWake(e.ctx, main.ID, e.clk.Now().UnixMilli()), "卡还挂着：答了就会叫醒它")
+	open, err := e.c.OwnerQuestions(e.ctx)
+	require.NoError(t, err)
+	require.Len(t, open, 1)
+	assert.Equal(t, main.ID, open[0].ThreadID)
+	assert.Nil(t, open[0].SpaceID)
+	assert.Equal(t, "unknown_tool", errCodeOf(t, e.call(main, ToolNotifyOwner, `{"text":"好了"}`, true)))
+
+	e.c.mu.Lock()
+	e.c.mainOfLocked(main.ID).restrict.want = true
+	e.c.mu.Unlock()
+	require.NoError(t, e.c.AnswerQuestion(e.ctx, main.ID, id, []int{1}, ""))
+	e.c.questionTick(e.ctx)
+	assert.Nil(t, e.question(id).SentAt, "受限期间连认领都不该有：只看 sink 会漏掉 Run 认领了、还没交出的那一刻")
+	assert.Empty(t, sink.to(main.ID))
+	e.c.mu.Lock()
+	e.c.mainOfLocked(main.ID).restrict.want = false
+	e.c.mu.Unlock()
+	e.c.questionTick(e.ctx)
+	e.delivered(id)
+	msgs := sink.to(main.ID)
+	require.Len(t, msgs, 1)
+	assert.True(t, msgs[0].OwnerReply)
+	assert.True(t, isQuestionAnswer(msgs[0].Text), "主人的回答按主人的话处理：Bot 没调 tell_owner 时照样送达")
+	assert.Contains(t, msgs[0].Text, `"selected":["先等等"],"descriptions":["等 CI"]`, "隔几天才答也看得懂选的是什么")
+	assert.False(t, isQuestionAnswer("[Oryn question "+id+" · automatic] dismissed by the owner\n"))
 }
 
 // 两个页面同时提交、协调者同时撤回：只有一个成功，其余得到同一个终态；协调者至多收到一条回答。
@@ -180,6 +220,7 @@ func TestQuestionExpiresAndCloses(t *testing.T) {
 	_, err = e.st.DB.ExecContext(e.ctx, "UPDATE threads SET archived_at = NULL WHERE id = ?", chat.ID)
 	require.NoError(t, err)
 	e.c.questionTick(e.ctx)
+	e.delivered(id)
 	msgs = sink.to(chat.ID)
 	require.Len(t, msgs, 2)
 	assert.Contains(t, msgs[1].Text, "] closed without an answer\n")
@@ -253,6 +294,12 @@ func (r *recNotices) add(s string) {
 	r.calls = append(r.calls, s)
 }
 
+func (r *recNotices) has(s string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Contains(r.calls, s)
+}
+
 // take 取走至今的调用。
 func (r *recNotices) take() []string {
 	r.mu.Lock()
@@ -295,6 +342,8 @@ func TestQuestionNotices(t *testing.T) {
 		id := e.ask(chat, yesNo)
 		assert.Equal(t, []string{"asked " + id + " true"}, rec.take(), tc.name)
 		require.NoError(t, tc.do(id), tc.name)
+		// 过期的卡可能由后台的 Run 结掉，通知在写下终态之后才发出
+		require.Eventually(t, func() bool { return rec.has("settled " + id) }, 10*time.Second, time.Millisecond, tc.name)
 		assert.Equal(t, []string{"settled " + id}, rec.take(), tc.name)
 		if tc.owner != nil {
 			e.delivered(id)
@@ -350,13 +399,12 @@ func TestSpaceNotifyLevel(t *testing.T) {
 	assert.Equal(t, CodeInvalid, errCode(err))
 }
 
-// 只属于自己的对话、每个对话最多 5 张、只给 Space 协调者；参数与答案越界都被拒绝，且不产生消息。
+// 只属于自己的对话、每个对话最多 5 张；参数与答案越界都被拒绝，且不产生消息。
 func TestQuestionLimitsAndOwnership(t *testing.T) {
 	e := newEnv(t, true)
 	sink := &captureDeliver{}
 	e.c.autoDeliver = sink.deliver
 	chat, other := e.spaceChat(e.space("Alpha", "")), e.spaceChat(e.space("Beta", ""))
-	assert.Equal(t, "unknown_tool", errCodeOf(t, e.call(e.assistant(), ToolAskOwner, yesNo, true)))
 	for _, args := range []string{
 		`{}`, `{"question":"  "}`, `{"question":"` + strings.Repeat("字", questionTextMax+1) + `"}`,
 		`{"question":"q","options":[{"label":"只有一个"}]}`, `{"question":"q","options":[{"label":"a"},{"label":" a "}]}`,

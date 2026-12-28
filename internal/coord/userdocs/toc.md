@@ -1,4 +1,4 @@
-文档对应 Oryn v0.1.0-rc.12-178-g089282f9（089282f9d777）。
+文档对应 Oryn v0.4.0-558-gea5296abe（ea5296abe3bc）。
 
 ## 使用
 
@@ -173,6 +173,8 @@
 - [oryn profile](skill://oryn-docs/reference/cli/profile.md)
 - [oryn project](skill://oryn-docs/reference/cli/project.md)
 - [oryn provider](skill://oryn-docs/reference/cli/provider.md)
+- [oryn refs](skill://oryn-docs/reference/cli/refs.md)
+- [oryn repo](skill://oryn-docs/reference/cli/repo.md)
 - [oryn runner](skill://oryn-docs/reference/cli/runner.md)
 - [oryn sandbox](skill://oryn-docs/reference/cli/sandbox.md)
 - [oryn schedule](skill://oryn-docs/reference/cli/schedule.md)
@@ -182,6 +184,7 @@
 - [oryn stats](skill://oryn-docs/reference/cli/stats.md)
 - [oryn sync](skill://oryn-docs/reference/cli/sync.md)
 - [oryn thread](skill://oryn-docs/reference/cli/thread.md)
+- [oryn todo](skill://oryn-docs/reference/cli/todo.md)
 - [orynd](skill://oryn-docs/reference/cli/orynd.md)
 - [orbd](skill://oryn-docs/reference/cli/orbd.md)
 - [oryn-push-gateway](skill://oryn-docs/reference/cli/oryn-push-gateway.md)

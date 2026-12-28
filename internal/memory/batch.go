@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"slices"
@@ -14,7 +15,7 @@ import (
 // 升级前留下的多条写入任务。Hindsight 并发处理一个任务里的多份 document：其中一份的请求被推迟，任务就改回排队，其余几份却还在
 // 陆续发请求，而这时按「正在跑哪些任务」已经认不出它们。所以：
 //   - 网关从此每份 document 提交一个任务（见 gateway.go 的 retain）；
-//   - 旧的多条任务从第一个请求起就拦住，长期推迟，永远走不到抽取之后的嵌入与整理；内容留着，不会丢；
+//   - 旧的多条任务从第一个请求起就拦住，长期推迟，永远走不到抽取之后的嵌入与整理；停下之后由后台循环清掉，内容不再写入；
 //   - 还有这样的任务、或有内容不能外发时，抽取请求必须能对上某个正在跑的单份任务的会话、上下文与原文，或带着 orynd
 //     正在写的那条全局记忆的记号才放行，对不上的一律推迟。不靠等待多久来判断。
 
@@ -33,20 +34,15 @@ const (
 // extractTails 是原文之后可能出现的固定段落的开头。
 var extractTails = []string{"Extract facts ONLY from what the Content says.", "Extract only what the extraction instructions above ask for.", "Write each fact in ", "Return valid json only."}
 
-// errBatchHeld 表示内容还在一个扣住的旧任务里，那里还有要留的内容，不能整个删掉。
-var errBatchHeld = errors.New("还在升级前扣住的旧任务里：不会发出，也还没删除")
+// errBatchHeld 表示内容还在一个扣住、还没清掉的旧任务里。
+var errBatchHeld = errors.New("还在旧版本留下的任务里：不会发出，那个任务清掉后会接着删除")
 
-// countBatches 数还有多少旧的多条任务；确认没有之后不再数，出口也不再为它们查 Hindsight。
-func (s *Service) countBatches(ctx context.Context, c adminClient) error {
-	if s.noBatches.Load() {
-		return nil
-	}
-	found := map[string]bool{}
-	// 排队的看两遍：任务会在两种状态之间来回，只看一遍可能两边都看不到。已放弃的也算：主人可以手动重试
-	for _, status := range []string{"pending", "processing", "pending", "failed", "cancelled"} {
+// eachBatch 对处于 statuses 的每个旧的多条任务调用 fn。
+func (s *Service) eachBatch(ctx context.Context, c adminClient, statuses []string, fn func(o hsOp, status string, f opFacts)) error {
+	for _, status := range statuses {
 		ops, err := c.listOps(ctx, status)
 		if statusOf(err) == http.StatusNotFound { // 还没有 bank
-			break
+			return nil
 		}
 		if err != nil {
 			return err
@@ -63,13 +59,49 @@ func (s *Service) countBatches(ctx context.Context, c adminClient) error {
 				return err
 			}
 			if f.batch {
-				found[o.ID] = true
+				fn(o, status, f)
 			}
 		}
+	}
+	return nil
+}
+
+// countBatches 数还有多少旧的多条任务；确认没有之后不再数，出口也不再为它们查 Hindsight。
+func (s *Service) countBatches(ctx context.Context, c adminClient) error {
+	if s.noBatches.Load() {
+		return nil
+	}
+	found := map[string]bool{}
+	// 排队的看两遍：任务会在两种状态之间来回，只看一遍可能两边都看不到。已放弃的也算：主人可以手动重试
+	if err := s.eachBatch(ctx, c, []string{"pending", "processing", "pending", "failed", "cancelled"}, func(o hsOp, _ string, _ opFacts) {
+		found[o.ID] = true
+	}); err != nil {
+		return err
 	}
 	s.batches.Store(int64(len(found)))
 	s.noBatches.Store(len(found) == 0)
 	return nil
+}
+
+// dropBatches 清掉旧的多条任务：主人决定放弃里面的内容。还在跑的等出口把它推迟之后再清；没清掉的由后台循环下一轮再试，
+// 都清掉之后不再看。日志只写条数，不写内容。
+func (s *Service) dropBatches(ctx context.Context, c adminClient) error {
+	if s.noBatches.Load() {
+		return nil
+	}
+	dropped, failed := 0, 0
+	err := s.eachBatch(ctx, c, []string{"pending", "failed", "cancelled"}, func(o hsOp, status string, f opFacts) {
+		switch err := s.dropWrite(ctx, c, o, status, f); {
+		case err == nil:
+			dropped++
+		case !errors.Is(err, errQueued):
+			failed++
+		}
+	})
+	if dropped > 0 || failed > 0 {
+		slog.Info("清掉旧版本留下的批量写入", "dropped", dropped, "failed", failed)
+	}
+	return err
 }
 
 // extracts 报告请求是不是一次抽取。

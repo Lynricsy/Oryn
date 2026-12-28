@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/Lynricsy/Oryn/internal/imageprice"
 )
 
 // 无 id 行的合成 id。
@@ -37,13 +39,16 @@ type ParsedEntry struct {
 	TurnTS *int64
 	// Title 非空时为标题槽中的标题。
 	Title string
-	// Assistant 为真时该条目是一条 role=assistant 的消息：只有它可以带 embeds（M51 快照）。
+	// Assistant 为真时该条目是一条 role=assistant 的消息。
 	Assistant bool
 	// OffBranch 为真时该条目写在活动分支之外（omp 的 `activeLeafId` 字段，如迟到的 model_usage）：
 	// 叶子应取 ActiveLeaf 而不是该条目本身；ActiveLeaf 为 nil 表示叶子被清空。
 	OffBranch  bool
 	ActiveLeaf *string
 }
+
+// canEmbed 报告该条目可否带 embeds（M51 快照）：助手消息（正文里的本地媒体）与工具结果（录屏的录像）。
+func (p *ParsedEntry) canEmbed() bool { return p.Assistant || p.Tool != nil }
 
 // UsageRecord 对应 usage_records 的一行（不含 thread / seq / ukey）。
 type UsageRecord struct {
@@ -54,6 +59,7 @@ type UsageRecord struct {
 	StopReason                         string
 	Input, Output, CacheRead, CacheWrt int64
 	CostUSD                            float64
+	UnknownCostError                   bool
 	DurationMs, TTFTMs                 *int64
 }
 
@@ -91,6 +97,29 @@ type usageJSON struct {
 	Cost       *struct {
 		Total float64 `json:"total"`
 	} `json:"cost"`
+	TokensMissing bool `json:"tokensMissing"`
+	// ImageTokens 是出图时图片占的 token，其余是文字；供应商没分开时缺失。
+	ImageTokens *struct {
+		Input *float64 `json:"input"`
+	} `json:"imageTokens"`
+}
+
+// imageCostSince 起的出图才按标价补花费（2026-12-28 00:00 UTC）：之前的保持 0，整体重算时也不变。
+const imageCostSince = 1798416000000
+
+// priceImage 给接口没回金额的出图补上按标价估算的花费。走 Responses 的（api 不是 openai-images）记的是整次请求的用量，
+// 不能按图片价算；没有标价的型号不动。
+func (u *usageJSON) priceImage(r *UsageRecord, api string) {
+	if r.Purpose != "image-gen" || api != "openai-images" || r.TS < imageCostSince || u.Cost != nil && u.Cost.Total != 0 {
+		return
+	}
+	t := imageprice.Tokens{Input: float64(r.Input), Output: float64(r.Output)}
+	if u.ImageTokens != nil {
+		t.ImageInput = u.ImageTokens.Input
+	}
+	if usd, ok := imageprice.USD(r.Model, t); ok {
+		r.CostUSD, _ = clampCost(usd)
+	}
 }
 
 // record 生成一行用量并钳制数值与字符串；clamped 为真时至少有一个数值越界（记 0）。
@@ -175,6 +204,7 @@ type lineHead struct {
 	ActiveLeafID json.RawMessage `json:"activeLeafId"`
 	// 以下为 model_usage 条目的顶层字段。
 	Purpose    string     `json:"purpose"`
+	API        string     `json:"api"`
 	Provider   string     `json:"provider"`
 	Model      string     `json:"model"`
 	StopReason string     `json:"stopReason"`
@@ -290,6 +320,10 @@ func parseEntry(payload []byte) (ParsedEntry, error) {
 			ts = *p.TS
 		}
 		u, clamped := h.Usage.record(ts, h.Provider, h.Model, cleanPurpose(h.Purpose), h.StopReason)
+		h.Usage.priceImage(u, h.API)
+		// 出图请求发出后失败，Core 用 tokensMissing 区分可能收费的失败与明确没收费的拒绝。
+		u.UnknownCostError = h.Usage.TokensMissing && u.Purpose == "image-gen" && u.StopReason == "error" &&
+			u.CostUSD == 0 && u.Input == 0 && u.Output == 0 && u.CacheRead == 0 && u.CacheWrt == 0
 		warnClamped(p.EntryID, clamped)
 		p.Usage = u
 	}

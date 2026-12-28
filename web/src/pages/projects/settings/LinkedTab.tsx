@@ -284,7 +284,13 @@ function AddDialog({
 				</>
 			}
 		>
-			<form id={formId} className="flex flex-col gap-4" onSubmit={submit}>
+			<form
+				id={formId}
+				className="flex flex-col gap-4"
+				// 加好后这个项目就不在候选里了，等结果期间不能再改
+				inert={put.isPending}
+				onSubmit={submit}
+			>
 				<LoadError query={projects} />
 				{all && candidates.length === 0 ? (
 					<EmptyLine>{t("projectLinks.noCandidates")}</EmptyLine>

@@ -335,13 +335,17 @@ type ResultDelivery struct {
 
 // DeliverResult 按三档决定工具结果怎么送（计划默认 16）：不超过 DirectResultBytes 的文本直接作为 MCP 结果；
 // 更大的（到 SteerResultBytes）作为 steering 送进本轮，MCP 结果只给一句引用；再大的先按头 70% 尾 30% 收敛到 SteerResultBytes 再 steer。
-// 结果里的图片一律走 steering（agy 把 MCP 结果里的图片转存成模型看不到的文件）。
+// 结果里的图片与媒体一律走 steering（agy 把 MCP 结果里的图片转存成模型看不到的文件）。
 func (s Shaper) DeliverResult(m Message, toolName string) ResultDelivery {
 	var text strings.Builder
-	var images []Block
+	var attachments []Block
+	what := "Images"
 	for _, b := range m.Content.Blocks() {
-		if b.Type == BlockImage {
-			images = append(images, b)
+		if b.Type != BlockText {
+			attachments = append(attachments, b)
+			if b.IsMedia() {
+				what = "Attachments"
+			}
 			continue
 		}
 		if text.Len() > 0 {
@@ -352,12 +356,12 @@ func (s Shaper) DeliverResult(m Message, toolName string) ResultDelivery {
 	body := s.Cloak.User(text.String())
 	var d ResultDelivery
 	switch {
-	case len(body) <= DirectResultBytes && len(images) == 0:
+	case len(body) <= DirectResultBytes && len(attachments) == 0:
 		d.MCP = []Block{TextBlock(body)}
 		return d
 	case len(body) <= DirectResultBytes:
-		d.MCP = []Block{TextBlock(body), TextBlock(resultReference(m.ToolCallID, toolName, true))}
-		d.Steer = s.steer(m.ToolCallID, toolName, nil, images)
+		d.MCP = []Block{TextBlock(body), TextBlock(resultReference(m.ToolCallID, toolName, what))}
+		d.Steer = s.steer(m.ToolCallID, toolName, nil, attachments)
 		return d
 	}
 	if len(body) > SteerResultBytes {
@@ -365,7 +369,7 @@ func (s Shaper) DeliverResult(m Message, toolName string) ResultDelivery {
 		d.Omitted = len(body) - len(bounded)
 		body = bounded
 	}
-	d.MCP = []Block{TextBlock(resultReference(m.ToolCallID, toolName, false))}
-	d.Steer = s.steer(m.ToolCallID, toolName, []Block{TextBlock(body)}, images)
+	d.MCP = []Block{TextBlock(resultReference(m.ToolCallID, toolName, "Full output"))}
+	d.Steer = s.steer(m.ToolCallID, toolName, []Block{TextBlock(body)}, attachments)
 	return d
 }

@@ -86,8 +86,10 @@ describe("身份设置接口", () => {
 			name: "Oryn",
 			avatarIcon: "🦊",
 		});
+		// 没设过头像的助手是白狐
 		expect((await call(s, "GET", "settings/assistant-identity")).json).toEqual({
 			name: "小助手",
+			avatarCharacter: "fox",
 		});
 	});
 

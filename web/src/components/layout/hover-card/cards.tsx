@@ -5,6 +5,7 @@
  * 数据只读侧栏已经在用的索引与查询缓存，按 id 实时订阅；条目已不存在时不渲染。没有值的事实整行不出，不写占位。
  * 例外是用量（`usage.tsx`）与 orb 占用（`orb.tsx`）：侧栏没有这份数据，卡片弹出时才取。
  */
+
 import type { TFunction } from "i18next";
 import {
 	type CSSProperties,
@@ -28,6 +29,7 @@ import { selectBotWorkers } from "../../../lib/bot-workers";
 import { useSharedClock } from "../../../lib/clock";
 import { formatRelative } from "../../../lib/format";
 import { activityOf, waitingInputOf } from "../../../lib/inbox";
+import { shownState } from "../../../lib/review";
 import { describeSchedule } from "../../../lib/schedule";
 import { hueVar, threadHue } from "../../../lib/thread-color";
 import { isCoordinatorThread } from "../../../lib/thread-kind";
@@ -45,6 +47,7 @@ import {
 	prStatusText,
 } from "../../github/PrChip";
 import { MemberStack, useBotNames } from "../../room/members";
+import { approvalLine } from "../../thread/approval-title";
 import { AgentAvatar, agentStateLabel } from "../../transcript/AgentAvatar";
 import {
 	Badge,
@@ -149,7 +152,7 @@ function CardFrame({
 						{mark}
 					</span>
 					<div className="flex min-w-0 flex-1 flex-col gap-0.5">
-						<div className="line-clamp-3 font-semibold text-sm leading-5 [overflow-wrap:anywhere]">
+						<div className="font-semibold text-sm leading-5 [overflow-wrap:anywhere]">
 							{title}
 						</div>
 						{meta && (
@@ -410,7 +413,10 @@ function ThreadCard({ id, ...surface }: CardProps): ReactNode {
 	if (!thread) return null;
 	const { icon } = parseTitleCard(thread.title);
 	const { state, model, pulls = [], schedule, snoozedUntil } = thread;
-	const question = input && (input.body || input.quickAnswer?.question);
+	const question =
+		input &&
+		(approvalLine(input.quickAnswer?.question, input.body, t) ??
+			(input.body || input.quickAnswer?.question));
 	const alert = workAlertOf(thread);
 	const hue =
 		threadHue(thread.color) ?? (project ? nameHue(project.name) : undefined);
@@ -418,11 +424,12 @@ function ThreadCard({ id, ...surface }: CardProps): ReactNode {
 		? thread.shippedAt
 			? t("space.shippedAt", { when: formatRelative(thread.shippedAt, now) })
 			: t("space.archivedAt", { when: formatRelative(thread.archivedAt, now) })
-		: threadStateLabel(t, state, thread.error);
+		: threadStateLabel(t, state, thread.error, thread.review);
+	const shown = shownState(state, thread.review);
 	const tone =
-		state === "awaiting_input"
+		shown === "awaiting_input"
 			? "text-accent-ink"
-			: state === "error"
+			: shown === "error"
 				? "text-err"
 				: "";
 	return (
@@ -434,7 +441,12 @@ function ThreadCard({ id, ...surface }: CardProps): ReactNode {
 					<TitleGlyph icon={icon} size={32} />
 				) : (
 					<MarkTile>
-						<ThreadStateIcon state={state} size={16} error={thread.error} />
+						<ThreadStateIcon
+							state={state}
+							size={16}
+							error={thread.error}
+							review={thread.review}
+						/>
 					</MarkTile>
 				)
 			}
@@ -442,7 +454,12 @@ function ThreadCard({ id, ...surface }: CardProps): ReactNode {
 			meta={
 				<>
 					{icon && (
-						<ThreadStateIcon state={state} size={12} error={thread.error} />
+						<ThreadStateIcon
+							state={state}
+							size={12}
+							error={thread.error}
+							review={thread.review}
+						/>
 					)}
 					<span className={tone}>{status}</span>
 					{!thread.archivedAt && (

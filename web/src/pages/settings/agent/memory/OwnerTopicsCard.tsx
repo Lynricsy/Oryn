@@ -14,10 +14,7 @@ import {
 	useOwnerMemoryTopics,
 	useRefreshOwnerMemoryTopic,
 } from "../../../../api/owner-memory-queries";
-import {
-	EmptyPanel,
-	GroupNote,
-} from "../../../../components/settings/agent-config-ui";
+import { EmptyPanel } from "../../../../components/settings/agent-config-ui";
 import { Badge } from "../../../../components/ui/data";
 import { Button } from "../../../../components/ui/primitives";
 import { Skeleton } from "../../../../components/ui/QueryState";
@@ -65,7 +62,6 @@ export function OwnerTopicsCard(): ReactNode {
 					{q.data?.lastCuration && <Curation curation={q.data.lastCuration} />}
 				</>
 			)}
-			<GroupNote>{t("memoryPage.owner.topics.hint")}</GroupNote>
 		</Group>
 	);
 }

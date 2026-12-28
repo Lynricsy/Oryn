@@ -11,9 +11,16 @@
 -- copy still exists, threads.restoreFacts rebuilds the row on that copy.
 -- name: InsertUsageRecord :execrows
 INSERT OR IGNORE INTO usage_records (thread_id, entry_seq, ts, provider, model, purpose, stop_reason, ukey,
-    input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd, duration_ms, ttft_ms, is_subagent)
+    input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd, duration_ms, ttft_ms, is_subagent, unknown_cost_error)
 VALUES (@thread_id, @entry_seq, @ts, @provider, @model, @purpose, @stop_reason, @ukey,
-    @input_tokens, @output_tokens, @cache_read_tokens, @cache_write_tokens, @cost_usd, @duration_ms, @ttft_ms, @is_subagent);
+    @input_tokens, @output_tokens, @cache_read_tokens, @cache_write_tokens, @cost_usd, @duration_ms, @ttft_ms, @is_subagent, @unknown_cost_error);
+
+-- A request the control plane made by itself, not through a conversation entry. Its entry_seq is negative (unique within the
+-- thread), so the rebuilds below, which only replace rows that come from entries, leave it alone.
+-- name: InsertDirectUsage :execrows
+INSERT OR IGNORE INTO usage_records (thread_id, entry_seq, ts, provider, model, purpose, stop_reason, ukey, input_tokens, output_tokens, cost_usd, duration_ms)
+VALUES (@thread_id, (SELECT MIN(COALESCE(MIN(u.entry_seq), 0), 0) - 1 FROM usage_records AS u WHERE u.thread_id = @thread_id),
+    @ts, @provider, @model, @purpose, @stop_reason, @ukey, @input_tokens, @output_tokens, @cost_usd, @duration_ms);
 
 -- name: InsertToolCall :execrows
 INSERT OR IGNORE INTO tool_calls (thread_id, entry_seq, ts, tool, is_error, ukey)
@@ -36,7 +43,7 @@ DELETE FROM tool_calls WHERE thread_id = CAST(@thread_id AS TEXT) AND entry_seq 
 DELETE FROM turns WHERE thread_id = CAST(@thread_id AS TEXT) AND entry_seq = @entry_seq;
 
 -- name: DeleteThreadUsage :exec
-DELETE FROM usage_records WHERE thread_id = CAST(@thread_id AS TEXT);
+DELETE FROM usage_records WHERE thread_id = CAST(@thread_id AS TEXT) AND entry_seq >= 0;
 
 -- name: DeleteThreadToolCalls :exec
 DELETE FROM tool_calls WHERE thread_id = CAST(@thread_id AS TEXT);
@@ -46,7 +53,7 @@ DELETE FROM turns WHERE thread_id = CAST(@thread_id AS TEXT);
 
 -- All live threads (manual full rebuild only); rows of deleted threads stay.
 -- name: DeleteLiveUsage :exec
-DELETE FROM usage_records WHERE thread_id IS NOT NULL;
+DELETE FROM usage_records WHERE thread_id IS NOT NULL AND entry_seq >= 0;
 
 -- name: DeleteLiveToolCalls :exec
 DELETE FROM tool_calls WHERE thread_id IS NOT NULL;
@@ -56,7 +63,7 @@ DELETE FROM turns WHERE thread_id IS NOT NULL;
 
 -- Orphans: fact rows of a thread whose entry (thread_id, entry_seq) no longer exists (after reset_done / dropFile).
 -- name: DeleteOrphanUsage :execrows
-DELETE FROM usage_records WHERE thread_id = CAST(@thread_id AS TEXT)
+DELETE FROM usage_records WHERE thread_id = CAST(@thread_id AS TEXT) AND entry_seq >= 0
   AND NOT EXISTS (SELECT 1 FROM entries e WHERE e.thread_id = usage_records.thread_id AND e.seq = usage_records.entry_seq);
 
 -- name: DeleteOrphanToolCalls :execrows
@@ -243,10 +250,13 @@ SELECT
          WHEN 2 THEN COALESCE(t.project_id, u.project_id, '')
          WHEN 3 THEN COALESCE(t.space_id, u.space_id, '')
          WHEN 4 THEN u.provider || '/' || u.model
+         WHEN 7 THEN u.provider
+         WHEN 8 THEN COALESCE(u.thread_id, '') || char(31) || u.provider || '/' || u.model
          WHEN 5 THEN u.purpose
          ELSE '' END AS TEXT) AS "key",
     CAST(COUNT(*) AS INTEGER) AS requests,
     CAST(TOTAL(u.stop_reason = 'error') AS INTEGER) AS request_errors,
+    CAST(TOTAL(u.unknown_cost_error) AS INTEGER) AS unknown_cost_errors,
     CAST(TOTAL(u.input_tokens) AS INTEGER) AS input_tokens,
     CAST(TOTAL(u.output_tokens) AS INTEGER) AS output_tokens,
     CAST(TOTAL(u.cache_read_tokens) AS INTEGER) AS cache_read_tokens,
@@ -266,6 +276,7 @@ WHERE u.ts >= @from_ts AND u.ts < @to_ts
   AND (CAST(sqlc.narg(space) AS TEXT) IS NULL
        OR COALESCE(t.space_id, u.space_id, '') = CAST(sqlc.narg(space) AS TEXT))
   AND (CAST(sqlc.narg(model) AS TEXT) IS NULL OR u.provider || '/' || u.model = CAST(sqlc.narg(model) AS TEXT))
+  AND (CAST(sqlc.narg(provider) AS TEXT) IS NULL OR u.provider = CAST(sqlc.narg(provider) AS TEXT))
 GROUP BY 1, 2;
 
 -- Same parameters (from_q / to_q instead of from_ts / to_ts), dim codes and output as StatsUsageAgg, over the
@@ -280,10 +291,13 @@ SELECT
          WHEN 2 THEN COALESCE(t.project_id, NULLIF(x.project_id, ''), '')
          WHEN 3 THEN COALESCE(t.space_id, NULLIF(x.space_id, ''), '')
          WHEN 4 THEN x.provider || '/' || x.model
+         WHEN 7 THEN x.provider
+         WHEN 8 THEN x.thread_id || char(31) || x.provider || '/' || x.model
          WHEN 5 THEN x.purpose
          ELSE '' END AS TEXT) AS "key",
     CAST(TOTAL(x.requests) AS INTEGER) AS requests,
     CAST(TOTAL(x.request_errors) AS INTEGER) AS request_errors,
+    CAST(TOTAL(x.unknown_cost_errors) AS INTEGER) AS unknown_cost_errors,
     CAST(TOTAL(x.input_tokens) AS INTEGER) AS input_tokens,
     CAST(TOTAL(x.output_tokens) AS INTEGER) AS output_tokens,
     CAST(TOTAL(x.cache_read_tokens) AS INTEGER) AS cache_read_tokens,
@@ -296,9 +310,17 @@ SELECT
     CAST(TOTAL(x.duration_ms) AS INTEGER) AS duration_ms
 -- Mutually exclusive scans: a nullable OR cannot seek the (thread_id, q) index. Skip thread metadata when unused.
 FROM (
-    SELECT u.* FROM usage_q u WHERE CAST(sqlc.narg(thread) AS TEXT) IS NULL AND u.q >= @from_q AND u.q < @to_q
+    SELECT u.*, 0 AS unknown_cost_errors FROM usage_q u WHERE CAST(sqlc.narg(thread) AS TEXT) IS NULL AND u.q >= @from_q AND u.q < @to_q
     UNION ALL
-    SELECT v.* FROM usage_q v WHERE v.thread_id = CAST(sqlc.narg(thread) AS TEXT) AND v.thread_id <> '' AND v.q >= @from_q AND v.q < @to_q
+    SELECT v.*, 0 FROM usage_q v WHERE v.thread_id = CAST(sqlc.narg(thread) AS TEXT) AND v.thread_id <> '' AND v.q >= @from_q AND v.q < @to_q
+    UNION ALL
+    -- Only supplement the missing count via the sparse index. usage_q already includes these requests and errors.
+    SELECT e.ts / 900000, COALESCE(e.thread_id, ''), COALESCE(e.project_id, ''), COALESCE(e.space_id, ''), e.provider, e.model, e.purpose,
+        0 AS requests, 0 AS request_errors, 0 AS input_tokens, 0 AS output_tokens, 0 AS cache_read_tokens, 0 AS cache_write_tokens,
+        0 AS cost_usd, 0 AS subagent_cost_usd, 0 AS ttft_sum_ms, 0 AS ttft_n, 0 AS timed_output_tokens, 0 AS duration_ms, 1 AS unknown_cost_errors
+    FROM usage_records e
+    WHERE e.unknown_cost_error = 1 AND e.ts >= @from_q * 900000 AND e.ts < @to_q * 900000
+      AND (CAST(sqlc.narg(thread) AS TEXT) IS NULL OR e.thread_id = CAST(sqlc.narg(thread) AS TEXT))
 ) x
 LEFT JOIN threads t ON t.id = CASE WHEN x.thread_id <> '' AND
     (CAST(sqlc.arg(dim) AS INTEGER) BETWEEN 2 AND 3 OR CAST(sqlc.narg(project) AS TEXT) IS NOT NULL OR CAST(sqlc.narg(space) AS TEXT) IS NOT NULL) THEN x.thread_id END
@@ -307,6 +329,7 @@ WHERE (CAST(sqlc.narg(project) AS TEXT) IS NULL
   AND (CAST(sqlc.narg(space) AS TEXT) IS NULL
        OR COALESCE(t.space_id, NULLIF(x.space_id, ''), '') = CAST(sqlc.narg(space) AS TEXT))
   AND (CAST(sqlc.narg(model) AS TEXT) IS NULL OR x.provider || '/' || x.model = CAST(sqlc.narg(model) AS TEXT))
+  AND (CAST(sqlc.narg(provider) AS TEXT) IS NULL OR x.provider = CAST(sqlc.narg(provider) AS TEXT))
 GROUP BY 1, 2;
 
 -- dim 1 / 2 / 3 / 6 (see StatsUsageAgg).
@@ -423,7 +446,8 @@ WHERE u.ts >= @from_ts AND u.ts < @to_ts
        OR COALESCE(t.project_id, u.project_id, '') = CAST(sqlc.narg(project) AS TEXT))
   AND (CAST(sqlc.narg(space) AS TEXT) IS NULL
        OR COALESCE(t.space_id, u.space_id, '') = CAST(sqlc.narg(space) AS TEXT))
-  AND (CAST(sqlc.narg(model) AS TEXT) IS NULL OR u.provider || '/' || u.model = CAST(sqlc.narg(model) AS TEXT));
+  AND (CAST(sqlc.narg(model) AS TEXT) IS NULL OR u.provider || '/' || u.model = CAST(sqlc.narg(model) AS TEXT))
+  AND (CAST(sqlc.narg(provider) AS TEXT) IS NULL OR u.provider = CAST(sqlc.narg(provider) AS TEXT));
 
 -- Keyset page of usage facts with their current attribution. First page: after_ts = from_ts, after_id = 0.
 -- max(@from_ts, @after_ts) binds the usage_records_ts index lower bound directly to the cursor (O(log N) per page).
@@ -441,6 +465,7 @@ WHERE u.ts >= max(CAST(@from_ts AS INTEGER), CAST(@after_ts AS INTEGER)) AND u.t
   AND (CAST(sqlc.narg(project) AS TEXT) IS NULL OR COALESCE(t.project_id, u.project_id, '') = CAST(sqlc.narg(project) AS TEXT))
   AND (CAST(sqlc.narg(space) AS TEXT) IS NULL OR COALESCE(t.space_id, u.space_id, '') = CAST(sqlc.narg(space) AS TEXT))
   AND (CAST(sqlc.narg(model) AS TEXT) IS NULL OR u.provider || '/' || u.model = CAST(sqlc.narg(model) AS TEXT))
+  AND (CAST(sqlc.narg(provider) AS TEXT) IS NULL OR u.provider = CAST(sqlc.narg(provider) AS TEXT))
 ORDER BY u.ts, u.id
 LIMIT @limit;
 
@@ -578,6 +603,14 @@ DELETE FROM usage_records WHERE ts < @before;
 -- name: DeleteUsageBeforeBatch :execrows
 DELETE FROM usage_records WHERE rowid IN (
     SELECT r.rowid FROM usage_records AS r WHERE r.ts < @before ORDER BY r.ts LIMIT @lim
+);
+
+-- name: InsertUsageBilling :exec
+INSERT OR IGNORE INTO usage_billing (ukey, ts, billing) VALUES (@ukey, @ts, @billing);
+
+-- name: DeleteUsageBillingBeforeBatch :execrows
+DELETE FROM usage_billing WHERE ukey IN (
+    SELECT b.ukey FROM usage_billing AS b WHERE b.ts < @before ORDER BY b.ts LIMIT @lim
 );
 
 -- name: DeleteToolCallsBefore :execrows

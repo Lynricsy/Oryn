@@ -37,6 +37,16 @@ describe("draft-edits", () => {
 		]);
 	});
 
+	it("改稿里的密钥引用不生效（与 Go 端一致）", () => {
+		expect(
+			buildDraftEditsBlock([
+				{ kind: "doc", title: "@s:prod", text: "用 @s:prod 部署" },
+			]),
+		).toBe(
+			`\n\n${DRAFT_EDITS_HEAD}<draft kind="doc" title="@ s:prod">\n用 @ s:prod 部署\n</draft>\n</oryn-draft-edits>`,
+		);
+	});
+
 	it("没有改稿块时原样返回", () => {
 		expect(parseDraftEditsBlock("你好")).toEqual({ text: "你好", drafts: [] });
 	});

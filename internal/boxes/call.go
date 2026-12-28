@@ -11,6 +11,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/link"
+	"github.com/Lynricsy/Oryn/internal/store"
 )
 
 // orbExecMaxSec 是 orb 内 exec 的上限（ctl 的调用方放弃等待不会结束控制面上的处理，命令跑到结束或超时）。
@@ -65,7 +66,7 @@ func (s *Service) OnCall(ctx context.Context, orbID string, params json.RawMessa
 	return apigen.LinkCtlBoxCallResult{Result: m}, nil
 }
 
-// checkCaller 校验调用方线程：存在、是工作线程、未归档、属于发起 link 的 orb；全自动的 orb 不能用 box。
+// checkCaller 校验调用方线程：存在、是属于发起 link 的 orb 的工作线程、没有归档（正在跑的一轮除外）；全自动的 orb 不能用 box。
 func (s *Service) checkCaller(ctx context.Context, orbID, threadID string) error {
 	t, err := s.st.Q.GetThread(ctx, threadID)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -74,8 +75,8 @@ func (s *Service) checkCaller(ctx context.Context, orbID, threadID string) error
 	if err != nil {
 		return err
 	}
-	if t.Kind != "work" || t.ArchivedAt != nil || t.OrbID == nil || *t.OrbID != orbID {
-		return errf(CodeForbidden, "calling thread does not belong to this orb")
+	if why := store.OrbCallerDenied(t, orbID); why != "" {
+		return errf(CodeForbidden, "%s", why)
 	}
 	o, err := s.st.Q.GetOrb(ctx, orbID)
 	if err != nil {

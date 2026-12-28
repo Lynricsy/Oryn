@@ -437,8 +437,10 @@ export function mergeJobs(
 				: commandlessLabel(frame.jobId, tool.toolName);
 			job.intent = tool.intent;
 			job.cwd = str(args.cwd) ?? undefined;
-			job.startedAt = tool.startedAt;
-			job.events.push({ kind: "started", at: tool.startedAt });
+			if (tool.startedAt !== undefined) {
+				job.startedAt = tool.startedAt;
+				job.events.push({ kind: "started", at: tool.startedAt });
+			}
 			jobs.push(job);
 			byKey.set(key, job);
 			byToolCall.set(tool.toolCallId, key);

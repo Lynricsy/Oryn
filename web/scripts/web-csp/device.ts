@@ -70,6 +70,20 @@ export class Device {
 			acceptDownloads: true,
 			...options,
 		});
+		// 手机上没在写时附件收成一个数：这里查的是每个附件，像主人那样点开
+		if (options.hasTouch)
+			await context.addInitScript(() => {
+				const open = () => {
+					if (!document.querySelector("[role=dialog]"))
+						document
+							.querySelector<HTMLElement>("[data-testid=composer-carried]")
+							?.click();
+				};
+				new MutationObserver(open).observe(document, {
+					childList: true,
+					subtree: true,
+				});
+			});
 		await context.addCookies([
 			{
 				name: "__Host-oryn_session",

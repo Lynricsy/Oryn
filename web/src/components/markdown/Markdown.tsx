@@ -240,12 +240,15 @@ export const CodeBlock = memo(function CodeBlock({
 	lang,
 	streaming = false,
 	title,
+	whole,
 }: {
 	code: string;
 	lang?: string | null;
 	streaming?: boolean;
 	/** 标题栏显示的文件路径（` ```diff src/foo.ts ` 的 info string 第二个词） */
 	title?: string;
+	/** 不折起长代码 */
+	whole?: boolean;
 }): ReactNode {
 	const self = useRef<HTMLDivElement | null>(null);
 	const ctxRef = useContextTarget<HTMLDivElement>({
@@ -307,6 +310,7 @@ export const CodeBlock = memo(function CodeBlock({
 				lang={lang}
 				streaming={streaming}
 				title={title}
+				whole={whole}
 				frameRef={setRef}
 				className="md-code focus-inset group"
 				tools={<CopyButton text={code} />}
@@ -387,6 +391,7 @@ const MARKDOWN_COMPONENTS: Components = {
 	span: MdSpan,
 	div: MdDiv,
 	img: MdImageSwitch,
+	source: MdSource,
 	table: MdTableWrap,
 	ol: MdOl,
 };
@@ -757,6 +762,27 @@ function MdImage({
 	return <ChatImage {...rest} src={resolved ?? raw ?? null} alt={alt ?? ""} />;
 }
 
+/** srcset 的一项：地址，后面可跟 `2x`、`640w`；地址里可以有逗号（`data:`），末尾的逗号是分隔。 */
+const SRCSET_ITEM_RE = /([^\s,](?:\S*[^\s,])?)(\s+[^\s,]+)?\s*(?:,|$)/g;
+
+/** `<picture>` 里按主题、宽度换图的 `<source>`：相对地址与 `<img>` 同样解析；有一项解析不出就整条不用，由 `<img>` 顶上。 */
+function MdSource({
+	srcSet = "",
+	node: _node,
+	...rest
+}: ComponentProps<"source"> & { node?: unknown }): ReactNode {
+	const rel = useContext(RelativeUrlContext);
+	const out: string[] = [];
+	for (const [, url = "", size = ""] of srcSet.matchAll(SRCSET_ITEM_RE)) {
+		const to = isRelativeUrl(url)
+			? (rel?.image(url) ?? (url.startsWith("/") ? url : null))
+			: url;
+		if (to === null) return null;
+		out.push(to + size);
+	}
+	return <source {...rest} srcSet={out.join(", ")} />;
+}
+
 export interface MarkdownProps {
 	text: string;
 	/** 流式中：不渲染 mermaid（代码未完整）。 */
@@ -819,6 +845,7 @@ export const Markdown = memo(function Markdown({
 					src,
 					alt: node.alt || "",
 					caption: node.title || node.alt || undefined,
+					filename: node.dataset.filename,
 					referrerPolicy: "no-referrer",
 				});
 			}
@@ -967,7 +994,14 @@ function markdownGroups(
 	}
 	const img = req.target.closest("img");
 	if (img && root.contains(img))
-		return [imageGroup(img.currentSrc || img.src, req.askThreadId)];
+		return [
+			imageGroup(
+				img.currentSrc || img.src,
+				req.askThreadId,
+				undefined,
+				img.dataset.filename,
+			),
+		];
 	const inline = req.target.closest("code.md-inline-code");
 	if (inline && root.contains(inline))
 		return [

@@ -391,6 +391,21 @@ export class RealtimeClient {
 		};
 	}
 
+	/** 角色库与制作进度的监听者：收到 `characters.changed` 与每次连接建立时调用。 */
+	private readonly charactersListeners = new Set<(jobId?: string) => void>();
+
+	/** 订阅「某次制作有进展」（带 `jobId`）或「角色库、全部进度可能变了」（不带）；连接（重新）建立时也通知。返回取消订阅。 */
+	onCharactersChanged(cb: (jobId?: string) => void): () => void {
+		this.charactersListeners.add(cb);
+		return () => {
+			this.charactersListeners.delete(cb);
+		};
+	}
+
+	private emitCharactersChanged(jobId?: string) {
+		for (const cb of [...this.charactersListeners]) cb(jobId);
+	}
+
 	private emitBotsChanged() {
 		for (const cb of [...this.botsListeners]) cb();
 	}
@@ -1228,6 +1243,7 @@ export class RealtimeClient {
 				this.emitBoxesChanged();
 				this.emitAssistantIdentityChanged(null);
 				this.emitBotsChanged();
+				this.emitCharactersChanged();
 				for (const roomId of this.roomWatches.keys())
 					this.send({ type: "room.watch", roomId });
 				this.emitRoomsChanged(null);
@@ -1562,6 +1578,58 @@ export class RealtimeClient {
 	}
 
 	/**
+	 * 别处（iOS 分享扩展）用 `key` 发往线程的消息，服务端收到过没有；只核对、不下发，回答没收到过的，迟到的原件也不再受理。
+	 * 核对不出结果（没有连接、超时、键已过期）时抛错。
+	 */
+	async wasReceived(
+		threadId: string,
+		key: string,
+		sentAt: number,
+	): Promise<boolean> {
+		// 断线期间请求停表、等连上再问；调用方等着出界面，另设总时限
+		let timer: Timer | undefined;
+		const limit = new Promise<never>((_, reject) => {
+			timer = setTimeout(
+				() => reject(new OmpCommandError("prompt", "timeout", "")),
+				ANSWER_TIMEOUT_MS,
+			);
+		});
+		const msg: KeyedMsg = {
+			type: "cmd",
+			threadId,
+			key,
+			frame: { type: "prompt", message: "" },
+			check: true,
+		};
+		try {
+			await Promise.race([
+				this.request("prompt", msg, ANSWER_TIMEOUT_MS, false, () => {}),
+				limit,
+			]);
+			return true;
+		} catch (e) {
+			// 同一个键再核对一次时，「没收到过」是重放的应答，写在 error 里而没有 code
+			const code =
+				e instanceof OmpCommandError
+					? e.code === "command_failed"
+						? e.message
+						: e.code
+					: "";
+			// 没送达、已还给主人的，正文在输入框上方
+			if (code === "send_returned") return true;
+			// 服务端的键只留 24 小时，隔太久的「没收到过」不能当真
+			if (
+				code === "send_not_received" &&
+				Date.now() - sentAt < RESEND_WITHIN_MS
+			)
+				return false;
+			throw e;
+		} finally {
+			clearTimeout(timer);
+		}
+	}
+
+	/**
 	 * 同 `request`，但超时不等于没送达：再用同一个键核对第一次的结果（不会下发），这时正好断线就等连上再问。
 	 * 仍是 `timeout` 就是核对不出结果。
 	 */
@@ -1664,15 +1732,26 @@ export class RealtimeClient {
 	/**
 	 * 把回答作为主人的一条消息发出（带密钥引用时，见 `lib/ask-secret.ts`）。消息不认提问编号，断线期间提问可能已经结束，
 	 * 所以断线即失败、不自动补发，由主人看着卡片用同一个 `key` 重试。
+	 * `denies`：这是拒绝那条审批时附的说明，审批已在别处处理时服务端不发，回 `ui_resolved`。
 	 */
 	async answerByMessage(
 		threadId: string,
 		message: string,
 		key: string,
+		denies?: string,
 	): Promise<void> {
 		await this.requestChecked(
 			"steer",
-			{ type: "cmd", threadId, frame: { type: "steer", message }, key },
+			{
+				type: "cmd",
+				threadId,
+				frame: {
+					type: "steer",
+					message,
+					...(denies && { orynDenies: denies }),
+				},
+				key,
+			},
 			DEFAULT_TIMEOUT_MS,
 			undefined,
 			true,
@@ -1907,6 +1986,9 @@ export class RealtimeClient {
 				return;
 			case "bots.changed":
 				this.emitBotsChanged();
+				return;
+			case "characters.changed":
+				this.emitCharactersChanged(msg.jobId);
 				return;
 			case "assistant.gate.changed":
 				this.emitAssistantGateChanged();

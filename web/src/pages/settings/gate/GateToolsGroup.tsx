@@ -17,7 +17,6 @@ import {
 	type GateToolRule,
 	useGateTools,
 } from "../../../api/gate-queries";
-import { GroupNote } from "../../../components/settings/agent-config-ui";
 import { Badge, type Tone } from "../../../components/ui/data";
 import type { IconName } from "../../../components/ui/icons";
 import { Select, Toggle } from "../../../components/ui/primitives";
@@ -113,7 +112,11 @@ export function GateToolsGroup({ editor }: { editor: GateEditor }): ReactNode {
 
 	return (
 		<>
-			<Group id="gate-tools" title={t("gateSettings.tools.title")}>
+			<Group
+				id="gate-tools"
+				title={t("gateSettings.tools.title")}
+				tip={t("gateSettings.tools.hint")}
+			>
 				<QueryState
 					query={tools}
 					isEmpty={(d) => d.servers.length === 0}
@@ -168,10 +171,13 @@ export function GateToolsGroup({ editor }: { editor: GateEditor }): ReactNode {
 					}
 				</QueryState>
 				{listError && <FieldMessage>{listError}</FieldMessage>}
-				<GroupNote>{t("gateSettings.tools.hint")}</GroupNote>
 				{editor.areaError("tools")}
 			</Group>
-			<Group id="gate-oryn" title={t("gateSettings.oryn.title")}>
+			<Group
+				id="gate-oryn"
+				title={t("gateSettings.oryn.title")}
+				tip={t("gateSettings.oryn.hint")}
+			>
 				<GroupList>
 					{GATE_ORYN_OPS.map((op) => (
 						<GroupRow
@@ -193,7 +199,6 @@ export function GateToolsGroup({ editor }: { editor: GateEditor }): ReactNode {
 						</GroupRow>
 					))}
 				</GroupList>
-				<GroupNote>{t("gateSettings.oryn.hint")}</GroupNote>
 			</Group>
 		</>
 	);
@@ -229,12 +234,11 @@ function ServerBlock({
 				<GroupRow
 					icon="tag"
 					title={t("gateSettings.tools.untrusted")}
-					meta={t("gateSettings.tools.untrustedHint")}
 					trailing={
 						<Toggle
 							hideLabel
 							checked={untrusted}
-							disabled={busy}
+							busy={busy}
 							label={t("gateSettings.tools.untrustedLabel", {
 								name: server.name,
 							})}

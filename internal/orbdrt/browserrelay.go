@@ -438,7 +438,7 @@ func (f *threadRelayFront) startOmpBrowserRelay(ctx context.Context, port int, t
 		select {
 		case <-done:
 		case <-time.After(browserRelayStopGrace):
-			_ = procgroup.Kill(cmd.Process.Pid)
+			_ = procgroup.KillProcess(cmd.Process)
 			<-done
 		}
 	}

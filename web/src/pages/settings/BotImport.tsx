@@ -1049,7 +1049,7 @@ function ReportCard({ bot }: { bot: BotImportReportBot }): ReactNode {
 									names: bot.routinesCreated.map((r) => r.name).join("、"),
 								})}{" "}
 								<Link
-									to="/settings/automations"
+									to="/automations"
 									className="text-accent-ink underline-offset-2 hover:underline"
 								>
 									{t("botImport.report.enableRoutines")}
@@ -1222,9 +1222,6 @@ export function BotImportPage(): ReactNode {
 					<h1 className="font-semibold text-fg text-xl">
 						{t(`botImport.title.${stage.step}`)}
 					</h1>
-					{stage.step === "source" && (
-						<p className="text-muted text-sm">{t("botImport.subtitle")}</p>
-					)}
 				</div>
 			</div>
 			{stage.step === "source" && (

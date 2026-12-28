@@ -33,10 +33,11 @@ const (
 	mainMsgFallback = "fallback"
 )
 
-// quietAfterTell 是说过话之后调用也不算「干了活没汇报」的工具：派出的线程与定时到时会叫醒主线，事项、备忘与建议是记账。
+// quietAfterTell 是说过话之后调用也不算「干了活没汇报」的工具：派出的线程、定时与提问卡的回答到时会叫醒主线，事项、备忘与建议是记账。
 var quietAfterTell = map[string]bool{
 	ToolCreateThread: true, ToolSendMessage: true, ToolSetSchedule: true, ToolItemAdd: true, ToolItemUpdate: true,
 	ToolUpdateNotes: true, ToolSuggestAction: true, ToolLoadTools: true,
+	ToolAskOwner: true, ToolWithdrawQuestion: true,
 }
 
 // closeOutText 是收尾提醒（D2）：主人回合里说过话，之后又干了活却没再汇报。
@@ -52,9 +53,10 @@ func tellOwnerDef() apigen.OmpFrame {
 		"scheduleId": str("The enabled schedule (sch_…) on this conversation that does the watching."),
 	}, "description": "Required when the message says you are watching something or will tell the owner when it changes: the schedule that will wake you, linked to the item it belongs to."}
 	basis := obj{"type": "array", "maxItems": basisMax, "items": obj{"type": "object", "additionalProperties": false, "required": []string{"kind", "ref"}, "properties": obj{
-		"kind": enum("What the reference is.", "thread", "item", "schedule", "finding", "url"),
-		"ref":  str("Thread id, item number, schedule id (sch_…), research run id (rsr_…) or https URL."),
-	}}, "description": "What this message rests on, when the owner did not ask for it."}
+		"kind":  enum("What the reference is.", "thread", "item", "schedule", "finding", "url"),
+		"ref":   str("Thread id, item number, schedule id (sch_…), research run id (rsr_…) or https URL."),
+		"title": str("For a url: the page's title. The owner sees it in the source list."),
+	}}, "description": "What this message rests on: the web pages its facts come from, and the threads, items or schedules it is about. The owner opens them from the message's menu (Message source), so do not list them in text. At most 12 in total: when there are more (several findings in one message), keep the ones that support what you say."}
 	return essentialTool(ToolTellOwner, "Send one message to the owner: each call is one message bubble, and several calls arrive in the order you make them. Apart from views, this is the only way the owner sees anything from you here: your other text, thinking and tool calls stay behind the scenes. If nothing is worth the owner's attention, do not call it.", obj{
 		"text":    str("The message, in Markdown (at most 8000 characters)."),
 		"endTurn": boolean("End your turn right after this message (default false)."),
@@ -276,11 +278,11 @@ func (s *Service) claimPush(ctx context.Context, id string, sp speech, now int64
 type mainChain struct {
 	// key 是开启它的 user 条目 id；由系统通知（追问、恢复、看门狗）开启时为空（不核查）。
 	key string
-	// since 是开启消息的时间；owner 为真表示开启消息是主人亲自发的（不是 "[Oryn " 开头的自动消息）。
+	// since 是开启消息的时间；owner 为真表示开启消息是主人亲自发的（不是 "[Oryn " 开头的自动消息），或是主人在提问卡上的回答。
 	since int64
 	owner bool
-	// reply / replyEntry 是链里最后一条有文本的 assistant 消息与其条目 id。
-	reply, replyEntry string
+	// reply 是链里说完的全部答复（agent 可能分几段说完）；last / replyEntry 是最后一条有文本的 assistant 消息与其条目 id。
+	reply, last, replyEntry string
 	// tells 是链里投递（tell_owner 与视图）调用的工具调用 id（按出现顺序）；workAfterTell 为真表示最后一次投递之后还调用过
 	// 别的工具。
 	tells         []string
@@ -305,28 +307,34 @@ func lastMainChain(branch []transcript.Entry) mainChain {
 		if branch[i].TS != nil {
 			c.since = *branch[i].TS
 		}
-		c.owner = !transcript.IsAutomatedUserText(strings.TrimSpace(m.Text))
+		text := strings.TrimSpace(m.Text)
+		c.owner = !transcript.IsAutomatedUserText(text) || isQuestionAnswer(text)
 		break
 	}
 	if start < 0 {
 		return mainChain{}
 	}
+	var said transcript.AnswerTracker
 	for _, e := range branch[start+1:] {
+		said.AddEntry(e)
 		m, ok := transcript.ParseMessage(e)
 		if !ok || m.Role != "assistant" {
 			continue
 		}
 		if strings.TrimSpace(m.Text) != "" {
-			c.reply, c.replyEntry = m.Text, e.EntryID
+			c.last, c.replyEntry = m.Text, e.EntryID
 		}
 		for _, tc := range m.ToolCalls {
 			if transcript.IsSpeechTool(tc.Name) {
 				c.tells, c.workAfterTell = append(c.tells, tc.ID), false
+			} else if tc.Name == ToolAskOwner {
+				c.workAfterTell = false // 做完的事已经写进提问里
 			} else if len(c.tells) > 0 && !quietAfterTell[tc.Name] {
 				c.workAfterTell = true
 			}
 		}
 	}
+	c.reply = strings.Join(transcript.AnswerTexts(said.Answers()), "\n\n")
 	return c
 }
 
@@ -371,8 +379,8 @@ func (s *Service) checkMainTurn(ctx context.Context, mainID string) {
 		if err != nil {
 			slog.Warn("coord: 主线送达兜底失败", "thread", mainID, "err", err)
 		}
-		fallbackWatch = id != "" && claimsWatch(c.reply)
-		msgs = append(msgs, db.MainMessage{Text: c.reply})
+		fallbackWatch = id != "" && claimsWatch(c.last)
+		msgs = append(msgs, db.MainMessage{Text: c.last})
 	}
 	var check string
 	switch {

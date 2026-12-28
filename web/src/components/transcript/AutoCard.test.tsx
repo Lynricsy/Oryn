@@ -188,14 +188,14 @@ const ROWS: Row[] = [
 		'[Oryn confirmation · automatic] set_schedule 检查备份: approved and done.\nSubject: "检查备份"\n\nSchedule sch_1',
 	],
 	[
-		"你回答了协调者的提问",
+		"你回答了提问",
 		"question",
 		"ok",
 		false,
 		'[Oryn question oqs_01ABC · automatic] answered by the owner\nnote\n{"question":"用哪个标题？","selected":["甲"]}',
 	],
 	[
-		"协调者的提问已过期，没有答案",
+		"提问已过期，没有答案",
 		"question",
 		"warn",
 		true,
@@ -301,6 +301,25 @@ describe("不是主人说的消息：同一种卡片", () => {
 		fireEvent.click(toggle as HTMLElement);
 		expect(card).toHaveAttribute("data-open", String(!open));
 	});
+
+	it.each([
+		["is ready to check", '「"头巾"小店主」画好了，Bot 在检查'],
+		["needs the owner's decision", '「"头巾"小店主」有几处没画好，等你决定'],
+		["something new", '「"头巾"小店主」有进展'],
+	])(
+		"制作角色的进展（%s）只说一句人话，不露出写给 Bot 的说明",
+		(what, label) => {
+			const { container } = show(
+				user(
+					`[Oryn character chj_01HZX3J9Q4W8E5R6T7Y8U9ABC1 · automatic] "\\"头巾\\"小店主" ${what}.\nCall character_job with action look.`,
+				),
+			);
+			const card = screen.getByTestId("oryn-message");
+			expect(card).toHaveAccessibleName(label);
+			expect(within(card).queryByRole("button", { expanded: true })).toBeNull();
+			expect(container.textContent).not.toMatch(/character_job|\[Oryn/);
+		},
+	);
 
 	it("手动开合过的卡片，滚出视口（卸载）再回来还是原来的样子；别的卡片不受影响", () => {
 		const m = user(ROWS[0]?.[4] ?? "", { timestamp: 1001 });

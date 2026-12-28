@@ -237,43 +237,25 @@ func (s *Service) readMessages(ctx context.Context, t db.Thread, n int, around, 
 	return page, nil
 }
 
-// lastAssistantText 返回活动分支上最后一条有文本的 assistant 消息，截到 maxRunes 个字符。
+// lastAssistantText 返回最近一轮说完的全部答复，合起来至多 maxRunes 个字符。
 func (s *Service) lastAssistantText(ctx context.Context, t db.Thread, maxRunes int) (string, error) {
 	branch, err := s.th.MessageBranch(ctx, t.ID)
 	if err != nil {
 		return "", err
 	}
-	_, text, err := branch.Latest(ctx, true)
-	if err != nil {
-		return "", err
-	}
-	return truncRunes(text, maxRunes), nil
+	answers, err := branch.LastAnswers(ctx, transcript.LastTurn{})
+	return transcript.JoinTexts(transcript.AnswerTexts(answers), maxRunes), err
 }
 
-// turnReplyText 返回活动分支上截至 cutoff（毫秒）的最后一个回合的回复：最后一条 user 消息之后最后一条有文本的 assistant
-// 消息，截到 maxRunes 个字符。该回合没有文本时为空，不向更早的回合取；条目时间晚于 cutoff 的（之后的回合）跳过，没有
-// 时间的条目算在内。
+// turnReplyText 返回活动分支上截至 cutoff（毫秒）的最后一个回合说完的全部答复，合起来至多 maxRunes 个字符。该回合没有文本时为空，
+// 不向更早的回合取；条目时间晚于 cutoff 的（之后的回合）跳过，没有时间的条目算在内。
 func (s *Service) turnReplyText(ctx context.Context, t db.Thread, cutoff int64, maxRunes int) (string, error) {
 	branch, err := s.th.MessageBranch(ctx, t.ID)
 	if err != nil {
 		return "", err
 	}
-	var reply string
-	err = branch.Backward(ctx, func(e transcript.Entry) bool {
-		if e.TS != nil && *e.TS > cutoff {
-			return true
-		}
-		m, ok := transcript.ParseMessage(e)
-		if !ok {
-			return true
-		}
-		if m.Role == "assistant" && strings.TrimSpace(m.Text) != "" {
-			reply = truncRunes(m.Text, maxRunes)
-			return false
-		}
-		return m.Role != "user"
-	})
-	return reply, err
+	answers, err := branch.LastAnswers(ctx, transcript.LastTurn{Until: cutoff})
+	return transcript.JoinTexts(transcript.AnswerTexts(answers), maxRunes), err
 }
 
 // wrapUntrusted 用 <untrusted-thread-content> 包住来自其它线程的内容（C9.1）：v 一律经 json.Marshal 编成一行 JSON——

@@ -31,6 +31,7 @@ import {
 	MenuNote,
 	MenuSection,
 	menuSections,
+	menuWidth,
 } from "./primitives";
 
 const EDGE = 8;
@@ -401,23 +402,29 @@ function MenuBody({
 			onMouseEnter={onEnter}
 			onClick={onClick}
 		>
-			{item.leading ? (
-				<span
-					aria-hidden
-					className={`inline-flex w-[14px] shrink-0 justify-center ${item.danger ? "" : "text-muted"}`}
-				>
-					{item.leading}
-				</span>
+			{item.card !== undefined ? (
+				item.card
 			) : (
-				item.icon && (
-					<Icon
-						name={item.icon}
-						size={14}
-						className={`shrink-0 ${item.danger ? "" : "text-muted"}`}
-					/>
-				)
+				<>
+					{item.leading ? (
+						<span
+							aria-hidden
+							className={`inline-flex w-[14px] shrink-0 justify-center ${item.danger ? "" : "text-muted"}`}
+						>
+							{item.leading}
+						</span>
+					) : (
+						item.icon && (
+							<Icon
+								name={item.icon}
+								size={14}
+								className={`shrink-0 ${item.danger ? "" : "text-muted"}`}
+							/>
+						)
+					)}
+					<span className="min-w-0 flex-1 truncate">{item.label}</span>
+				</>
 			)}
-			<span className="min-w-0 flex-1 truncate">{item.label}</span>
 			{item.checked && (
 				<Icon
 					name="check"
@@ -549,7 +556,7 @@ function MenuBody({
 					aria-activedescendant={subActiveId}
 					data-testid="context-submenu"
 					data-quote-affordance=""
-					className="glass pop-in fixed z-50 flex min-w-44 max-w-72 flex-col rounded-lg shadow-lg outline-none"
+					className={`glass pop-in fixed z-50 flex flex-col rounded-lg shadow-lg outline-none ${menuWidth(parent.children, "min-w-44")}`}
 					// 首帧位置由 useLayoutEffect 在绘制前改正；不能先藏起来（visibility: hidden 的元素拿不到焦点）
 					style={{
 						left: subPos?.left ?? 0,

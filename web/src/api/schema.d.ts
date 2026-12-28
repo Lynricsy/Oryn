@@ -932,8 +932,10 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * 项目仓库镜像的提交（M24；新到旧，可按路径过滤）
-         * @description `ref` 缺省为仓库状态里的 `baseBranch`；依次按分支、标签、提交 sha 解析，都不是 → 404 `ref_not_found`。
+         * 项目仓库镜像的提交（M24；新到旧，可按路径、人与关键字过滤）
+         * @description 每个提交带关联线程与提交那一刻线程正在用的 role（`role`）：合并提交自己没有记录时取它带进来的分支末端，再按标题里的 PR 编号找。
+         *     `q` 与 `who` 在最近 50000 个提交里筛，此时 `total` 是筛出来的条数。
+         *     `ref` 缺省为仓库状态里的 `baseBranch`；依次按分支、标签、提交 sha 解析，都不是 → 404 `ref_not_found`。
          *     翻页的 `cursor` 记着第一页的头提交，分支移动后后续页仍然稳定。镜像不可用时的错误同 `listProjectRepoRefs`。
          */
         get: operations["listProjectRepoCommits"];
@@ -1005,6 +1007,200 @@ export interface paths {
          *     `sha` 须为完整的 40 位；结果在服务端缓存（成功 24 小时，失败 10 分钟）。
          */
         get: operations["getProjectRepoCommitAvatars"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/repo/activity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 项目仓库主线按天汇总：每天几次合入、改了多少行、最近是谁在做
+         * @description 只沿第一个父提交走，日期取提交者时间、按 `tz` 切天；`tz` 不可加载 → 400 `invalid_timezone`。至多看最近 50000 次合入，
+         *     增删行数只算最近 5000 次。首次打开大仓库时增删在后台算：`statsPending` 为 true，相应的天省略增删，算完推送 `project_repo.changed`。
+         */
+        get: operations["getProjectRepoActivity"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/repo/analysis": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 项目仓库主线上每次合入改了哪些文件，以及每个文件现在多少行
+         * @description 基线分支沿第一个父提交走，至多最近 5000 次合入。第一次打开要把每次合入都算一遍，在后台做：`pending` 为 true，`files` 与
+         *     `commits` 为空，`done` / `total` 是进度，算完推送 `project_repo.changed`；算过的存在镜像目录里，之后只补新的。
+         */
+        get: operations["getProjectRepoAnalysis"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/repo/delivery": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 项目仓库近半年合入的 PR 各花了多久，以及最近的检查常不常失败、要多久
+         * @description 从 GitHub 取（用主人的 GitHub 身份），取到的存在镜像目录里，之后只补新的，最多每 10 分钟一次。第一次在后台取：`pending` 为
+         *     true，取完推送 `project_repo.changed`。仓库不在 github.com 时 `pulls` 与 `checks` 为空。检查只算最近 500 次跑完或取消的工作流（取消之前跑完的检查照算），
+         *     跑过不到 20 次的不列。
+         */
+        get: operations["getProjectRepoDelivery"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/repo/counts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectIdPath"];
+            };
+            cookie?: never;
+        };
+        /** 项目仓库基线分支的提交数，以及分支与标签数 */
+        get: operations["getProjectRepoCounts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/repo/branches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 项目仓库的分支与各自的状态（头提交、领先落后、最近的 PR 与检查）
+         * @description 默认分支排第一，其余按头提交时间从新到旧，至多 500 个。PR 与检查取自 GitHub，缓存一分钟；2.5 秒内
+         *     没等到（`pending`）或问不到（`stored`）时用 Oryn 收到过的。
+         */
+        get: operations["listProjectRepoBranches"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/repo/tags": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 项目仓库的版本（标签）与每版比上一版多了多少提交
+         * @description 按创建时间从新到旧，至多 500 个；上一版取同一系列里更早的一个，正式版跳过预发布。
+         */
+        get: operations["listProjectRepoTags"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/repo/release-notes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectIdPath"];
+            };
+            cookie?: never;
+        };
+        /** 一个标签的发布说明（GitHub Release 的正文，没有时取附注标签的说明） */
+        get: operations["getProjectRepoReleaseNotes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/repo/compare": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectIdPath"];
+            };
+            cookie?: never;
+        };
+        /** 两个版本之间合入了什么、改了哪里 */
+        get: operations["compareProjectRepo"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/repo/paths": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 项目仓库镜像在某个 ref 下全部文件的路径，供按文件名找
+         * @description 含符号链接、不含子模块，按 git 的路径顺序；至多 50000 个，超出时 `truncated` 为 true。`ref` 规则同 `listProjectRepoCommits`。
+         */
+        get: operations["listProjectRepoPaths"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2287,6 +2483,72 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/threads/{id}/checks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        /** 这个线程做过的检查（新的在前） */
+        get: operations["listThreadChecks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/threads/{id}/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        /** 这件事做和查的每一步，带用时与花费 */
+        get: operations["getThreadReview"];
+        /**
+         * 开关「做完换人查」，或改由谁查、重点查什么
+         * @description 正在做的时候打开，这一轮做完就查；停着时打开，从下一件事开始。正在做的时候关掉，做完就停。
+         */
+        put: operations["putThreadReview"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/threads/{id}/review/action": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 主人插手：现在查、再改一次、收下、不查了、停
+         * @description `check` 现在查一遍（线程要停着；没查成时用它重查，也可以换人）；`again` 退回够次数后再改一次，`text` 是主人补的话；
+         *     `accept` 就这样收下；`skip` 不查了；`stop` 停下正在查的这一遍。
+         *     409：`thread_busy` 线程还在做；`check_running` 正在查；`review_step` 现在这一步做不了这个动作。
+         */
+        post: operations["actOnThreadReview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/threads/{id}/shares": {
         parameters: {
             query?: never;
@@ -3090,6 +3352,207 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orbs/{id}/git/turns": {
+        parameters: {
+            query?: {
+                /**
+                 * @description 发起请求的线程（M11b）：须是该 orb 上的线程（否则 400 `invalid_request`）；该线程有工作目录（`Thread.cwd`）时，
+                 *     控制面以请求头 `X-Oryn-Workdir` 把它转给 orbd，文件与改动的范围、`root` 的缺省值随之改为该目录。
+                 *     runner 的 orb 必须带（否则 400 `thread_required`）；普通 orb 可省略，行为与 M3 相同。
+                 */
+                thread?: components["parameters"]["OrbThreadQuery"];
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["OrbIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 有工作区快照的各轮、撤不了的原因，与还没有恢复的撤回
+         * @description 不唤醒 orb，未就绪 → 409 `orb_not_ready`。orbd 没有 `turn-undo` 特性 → 409 `orbd_outdated`。
+         */
+        get: operations["listOrbGitTurns"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orbs/{id}/git/turn-ship": {
+        parameters: {
+            query?: {
+                /**
+                 * @description 发起请求的线程（M11b）：须是该 orb 上的线程（否则 400 `invalid_request`）；该线程有工作目录（`Thread.cwd`）时，
+                 *     控制面以请求头 `X-Oryn-Workdir` 把它转给 orbd，文件与改动的范围、`root` 的缺省值随之改为该目录。
+                 *     runner 的 orb 必须带（否则 400 `thread_required`）；普通 orb 可省略，行为与 M3 相同。
+                 */
+                thread?: components["parameters"]["OrbThreadQuery"];
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["OrbIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 交付一轮的改动之前：每个文件交付了没有、会不会带上更早的改动
+         * @description 会唤醒 orb。没有净改动的仓库不列。orbd 没有 `turn-ship` 特性 → 409 `orbd_outdated`。
+         */
+        get: operations["getOrbTurnShip"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orbs/{id}/git/turn-shipped": {
+        parameters: {
+            query?: {
+                /**
+                 * @description 发起请求的线程（M11b）：须是该 orb 上的线程（否则 400 `invalid_request`）；该线程有工作目录（`Thread.cwd`）时，
+                 *     控制面以请求头 `X-Oryn-Workdir` 把它转给 orbd，文件与改动的范围、`root` 的缺省值随之改为该目录。
+                 *     runner 的 orb 必须带（否则 400 `thread_required`）；普通 orb 可省略，行为与 M3 相同。
+                 */
+                thread?: components["parameters"]["OrbThreadQuery"];
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["OrbIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 一轮里实际提交了哪些文件、推上去没有
+         * @description 不唤醒 orb，未就绪 → 409 `orb_not_ready`。orbd 没有 `turn-ship` 特性 → 409 `orbd_outdated`。
+         */
+        get: operations["getOrbTurnShipped"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orbs/{id}/git/turn-undo/preview": {
+        parameters: {
+            query?: {
+                /**
+                 * @description 发起请求的线程（M11b）：须是该 orb 上的线程（否则 400 `invalid_request`）；该线程有工作目录（`Thread.cwd`）时，
+                 *     控制面以请求头 `X-Oryn-Workdir` 把它转给 orbd，文件与改动的范围、`root` 的缺省值随之改为该目录。
+                 *     runner 的 orb 必须带（否则 400 `thread_required`）；普通 orb 可省略，行为与 M3 相同。
+                 */
+                thread?: components["parameters"]["OrbThreadQuery"];
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["OrbIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 看撤回这几轮的文件改动会做什么；不改工作区
+         * @description 会唤醒 orb。一起撤的几轮从新到旧逐轮退。orbd 没有 `turn-undo` 特性 → 409 `orbd_outdated`。
+         */
+        post: operations["previewOrbTurnUndo"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orbs/{id}/git/turn-undo/diff": {
+        parameters: {
+            query?: {
+                /**
+                 * @description 发起请求的线程（M11b）：须是该 orb 上的线程（否则 400 `invalid_request`）；该线程有工作目录（`Thread.cwd`）时，
+                 *     控制面以请求头 `X-Oryn-Workdir` 把它转给 orbd，文件与改动的范围、`root` 的缺省值随之改为该目录。
+                 *     runner 的 orb 必须带（否则 400 `thread_required`）；普通 orb 可省略，行为与 M3 相同。
+                 */
+                thread?: components["parameters"]["OrbThreadQuery"];
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["OrbIdPath"];
+            };
+            cookie?: never;
+        };
+        /** 预览里一个文件的差异（两棵树之间） */
+        get: operations["getOrbTurnUndoDiff"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orbs/{id}/git/turn-undo": {
+        parameters: {
+            query?: {
+                /**
+                 * @description 发起请求的线程（M11b）：须是该 orb 上的线程（否则 400 `invalid_request`）；该线程有工作目录（`Thread.cwd`）时，
+                 *     控制面以请求头 `X-Oryn-Workdir` 把它转给 orbd，文件与改动的范围、`root` 的缺省值随之改为该目录。
+                 *     runner 的 orb 必须带（否则 400 `thread_required`）；普通 orb 可省略，行为与 M3 相同。
+                 */
+                thread?: components["parameters"]["OrbThreadQuery"];
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["OrbIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 撤回选中的文件改动；要么全部写成，要么都不写
+         * @description 409：`agent_working` 这台 orb 上有线程在跑（含没跑完的后台任务）；`turn_undo_stale` 预览之后工作区变了，一个文件也没写；
+         *     `turn_undo_changed` 写的途中有文件被别人改了，已退回原样。
+         */
+        post: operations["undoOrbTurns"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orbs/{id}/git/turn-undo/restore": {
+        parameters: {
+            query?: {
+                /**
+                 * @description 发起请求的线程（M11b）：须是该 orb 上的线程（否则 400 `invalid_request`）；该线程有工作目录（`Thread.cwd`）时，
+                 *     控制面以请求头 `X-Oryn-Workdir` 把它转给 orbd，文件与改动的范围、`root` 的缺省值随之改为该目录。
+                 *     runner 的 orb 必须带（否则 400 `thread_required`）；普通 orb 可省略，行为与 M3 相同。
+                 */
+                thread?: components["parameters"]["OrbThreadQuery"];
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["OrbIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 把一次撤回放回来；撤回之后又改过同一处的不动
+         * @description 409 同 `undoOrbTurns`；这次撤回已经全部恢复或不再留着 → 404 `not_found`。
+         */
+        post: operations["restoreOrbTurnUndo"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orbs/{id}/git/commits": {
         parameters: {
             query?: {
@@ -3807,6 +4270,181 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/characters": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 自己做的角色（不含自带的 6 个），按创建顺序；`deleted=true` 只列「最近删除」里的 */
+        get: operations["listCharacters"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/characters/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["CharacterIdPath"];
+            };
+            cookie?: never;
+        };
+        /** 一个角色和它的角色包（不存在、没有这一版 → 404 `not_found`；「最近删除」里的也能取） */
+        get: operations["getCharacter"];
+        put?: never;
+        post?: never;
+        /** 移到「最近删除」（保留 30 天）；正在用它的 Bot 换成默认头像 */
+        delete: operations["deleteCharacter"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/characters/{id}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["CharacterIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 从「最近删除」恢复；删除时在用它、之后没有另选头像的 Bot 重新用上 */
+        post: operations["restoreCharacter"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/characters/{id}/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["CharacterIdPath"];
+            };
+            cookie?: never;
+        };
+        /** 角色的每一版，从新到旧 */
+        get: operations["listCharacterVersions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/characters/{id}/versions/{version}/use": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["CharacterIdPath"];
+                version: number;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 换到某一版；正在用它的 Bot 一起换。没有这一版、或角色已删除 → 404 `not_found` */
+        post: operations["useCharacterVersion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/characters/{id}/files/{sha256}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["CharacterIdPath"];
+                sha256: components["schemas"]["Sha256"];
+            };
+            cookie?: never;
+        };
+        /** 角色包里的一张图片（png / webp），内容寻址，可长期缓存 */
+        get: operations["getCharacterFile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/character-jobs/{jobId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                jobId: components["parameters"]["CharacterJobIdPath"];
+            };
+            cookie?: never;
+        };
+        /** 制作角色的一次活做到哪了（不存在 → 404 `not_found`） */
+        get: operations["getCharacterJob"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/character-jobs/{jobId}/picture": {
+        parameters: {
+            query?: {
+                /** @description 哪一张；只用来让换了图之后不取旧缓存 */
+                v?: string;
+            };
+            header?: never;
+            path: {
+                jobId: components["parameters"]["CharacterJobIdPath"];
+            };
+            cookie?: never;
+        };
+        /** 选中的草稿图，改一处时是现在的样子（webp，裁到只剩角色）；还没选、已经清掉 → 404 `not_found` */
+        get: operations["getCharacterJobPicture"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/character-jobs/{jobId}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                jobId: components["parameters"]["CharacterJobIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 停下来不做了，已经花的照记；已经做完或停了的 → 409 `wrong_state` */
+        post: operations["cancelCharacterJob"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/favicon": {
         parameters: {
             query?: never;
@@ -4402,6 +5040,46 @@ export interface paths {
          *     格式或数量不对 → 400 `invalid_composer_draft`。有变化时推送 `composer.draft`（`cause: withheld`）。
          */
         post: operations["releaseHomeComposerAttachments"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/composer/home-draft/derivations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 登记首页输入框里一个标注副本由哪个附件条目而来
+         * @description 规则与错误同 `POST /api/v1/threads/{id}/composer-draft/derivations`；`parents` 里的附件只能是还没绑定线程的。
+         */
+        post: operations["recordHomeComposerDerivation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/composer/home-draft/image-history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 首页输入框里的一张图以前是不是交给过 agent
+         * @description 首页还没有对话，自己不会发过：别的对话用过只算 `maybe`。参数同 `GET /api/v1/threads/{id}/composer-draft/image-history`。
+         */
+        get: operations["getHomeComposerImageHistory"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -5012,6 +5690,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/threads/{id}/outline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 一个线程里主人的每一次提问
+         * @description 按提问分段的滚动条与提问列表的数据源：当前活动分支上主人的提问，按 `seq` 升序，不分页，用来显示和跳到还没加载的
+         *     那一段对话。自动消息不算提问，也不出现在结果里。口径见 docs/protocol.md「对话目录」。
+         */
+        get: operations["getThreadOutline"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/threads/{id}/find": {
         parameters: {
             query?: never;
@@ -5062,12 +5763,35 @@ export interface paths {
         };
         /**
          * 模型用量分组聚合（tokens、成本、请求与错误、TTFT、tokens/s、工具调用、回合）
-         * @description `groupBy` 为时间粒度（`hour | day | week | month`）时 `groups` 稠密（窗口内每个桶一项，含全零），且不得再给 `series`。
+         * @description `groupBy=hourOfDay` 把窗口里各天叠在一起，按 `tz` 的钟点分成 24 组（`key` 为 `00`–`23`，没有 `start`），同样不得再给 `series`。
+         *     同时给出 `compareFrom` 与 `compareTo` 时，`previous` 是这一段里相同分组的用量；时间分组不能用。
+         *     `groupBy` 为时间粒度（`hour | day | week | month`）时 `groups` 稠密（窗口内每个桶一项，含全零），且不得再给 `series`。
          *     非时间分组按成本降序（并列按键）取前 `limit` 个，其余折叠成 `key = "__other__"` 的一项；`series` 各点的 `groups` 用同一批键。
-         *     `model` 筛选生效或 `groupBy ∈ {model, purpose}` 时 `toolCalls / toolErrors / turns` 为 0。
+         *     `model` / `provider` 筛选生效或 `groupBy ∈ {model, provider, purpose}` 时 `toolCalls / toolErrors / turns` 为 0。
          *     `format=csv` 时列为 `bucket,key,label,requests,request_errors,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,cost_usd,subagent_cost_usd,avg_ttft_ms,tokens_per_second,tool_calls,tool_errors,turns`。
          */
         get: operations["getUsageStats"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/stats/usage/changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 从比较段到本段变化最大的分组
+         * @description 两段的分组取并集：本段才出现的、本段已经没有的都算在内。`up`、`down` 各按变化量从大到小取前 `limit` 组，其余合进 `otherUp` 与 `otherDown`，
+         *     所以 `current - previous` 等于四部分变化量之和。
+         */
+        get: operations["getUsageChanges"];
         put?: never;
         post?: never;
         delete?: never;
@@ -5245,7 +5969,8 @@ export interface paths {
          * @description 只接受可一触作答的请求：单选 `select`、`confirm`、单个单选题的 `ask` / `askDialog`，2–3 个不超过 24 字符的单行选项；
          *     与推送载荷里 `actions` 的判定相同（载荷另要求完整问题不超过 300 字符）。作答走与 `ui.response` 相同的先到先得路径。
          *     通知不存在 → 404 `not_found`；不是可一触作答的 input（done / error / 计划审批 / 文字输入 / 表单 / 多选等）→ 422 `not_answerable`；
-         *     `option` 越界 → 400 `invalid_option`；已在别处作答或已取消 → 409 `input_resolved`。
+         *     `option` 越界 → 400 `invalid_option`；已在别处作答 → 409 `input_resolved`；
+         *     没有人作答就过期、撤回了 → 409 `input_expired`，什么都没执行。
          */
         post: operations["answerNotification"];
         delete?: never;
@@ -5452,7 +6177,7 @@ export interface paths {
         };
         /**
          * 待答的提问卡
-         * @description Space 协调者用 `ask_owner` 挂出、还在等主人回答的问题，全部 Space 的都列，先问的在前。
+         * @description Space 协调者与 Bot 用 `ask_owner` 挂出、还在等主人回答的问题，全部都列，先问的在前。
          */
         get: operations["listOwnerQuestions"];
         put?: never;
@@ -6450,6 +7175,7 @@ export interface paths {
          *     GitHub 触发（`enabled` 且交给助手；没有 `nextRunAt`，给等待的事件与上次运行）→ 研究话题（只属于主 Bot，`active`）→
          *     巡视建议（M49，`kind: suggestion`：open 且未满 3 天，按 `createdAt`；`kindDetail` 是建议种类，带 `title` / `why` / `ask` /
          *     `link` / `expiresAt`，开始与不要了走 `startBotSuggestion` / `dismissBotSuggestion`）。
+         *     `diskLow`：控制面的数据盘快满时出现，恢复后消失（只在省略 `botId` 时给）。
          *     `botId` 省略 = 全部 Bot；不存在 → 404 `not_found`。对 Bot 的 `oryn` 工具 deny。
          *     变化时向全部私有连接广播 `attention.changed`（节流 1 秒）。
          */
@@ -7731,6 +8457,31 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/v1/rooms/{id}/members/{botId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 房间 id（`room_<ULID>`）或 8 位短 id */
+                id: components["parameters"]["RoomIdPath"];
+                botId: components["schemas"]["BotId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * 改一个成员的「自动回复」
+         * @description 从下一行发言起生效，已经叫醒的回合照常跑完。已归档的房间 → 409 `room_archived`；房间不存在，或它不是在场的成员 →
+         *     404 `not_found`。有变化时广播 `rooms.changed`。
+         */
+        patch: operations["updateRoomMember"];
         trace?: never;
     };
     "/api/v1/rooms/{id}/messages": {
@@ -11554,6 +12305,109 @@ export interface components {
         ProviderId: string;
         /** @description `dev_<ulid>` */
         DeviceId: string;
+        CharacterId: string;
+        CharacterAvatar: {
+            /** @description 头部特写的地址 */
+            head: string;
+            /** @description 单独画的小图标的地址，32 像素以内用；省略 = 用头部特写 */
+            small?: string;
+        };
+        CharacterInfo: {
+            id: components["schemas"]["CharacterId"];
+            name: string;
+            about?: string;
+            avatar: components["schemas"]["CharacterAvatar"];
+            /**
+             * Format: int64
+             * @description 现在用的那一版
+             */
+            version: number;
+            /** @description 正在用它当头像的 Bot */
+            wornBy: components["schemas"]["BotId"][];
+            /** @description 做它、改它一共花了多少；省略 = 不是在这里做的 */
+            cost?: components["schemas"]["CharacterCost"];
+            createdAt: components["schemas"]["TimestampMs"];
+            updatedAt: components["schemas"]["TimestampMs"];
+            /** @description 移到「最近删除」的时刻；省略 = 没删 */
+            deletedAt?: components["schemas"]["TimestampMs"];
+            /** @description 永久删除的时刻；只在 `deletedAt` 有值时给 */
+            purgeAt?: components["schemas"]["TimestampMs"];
+        };
+        /** @description 出图的实际花费，和用量页「制作角色」的行是同一个数 */
+        CharacterCost: {
+            /**
+             * Format: double
+             * @description 按标价算出来的合计
+             */
+            usd: number;
+            /**
+             * Format: int64
+             * @description 画了几张
+             */
+            pictures: number;
+            /**
+             * Format: int64
+             * @description 没有标价、没算进 `usd` 的张数
+             */
+            unpriced?: number;
+            /**
+             * Format: int64
+             * @description 没拿到结果、不知道收没收费的次数
+             */
+            unknown?: number;
+        };
+        CharacterJob: {
+            id: string;
+            botId: components["schemas"]["BotId"];
+            name: string;
+            /**
+             * @description `making` 在画图层、检查、重画坏的；`checking` 装好了，等 Bot 自己看一眼（最多 10 分钟）；`stuck` 有的图层重画几次还不行，
+             *     等主人决定
+             * @enum {string}
+             */
+            state: "drafting" | "choosing" | "making" | "checking" | "stuck" | "done" | "failed" | "cancelled";
+            /** @description 改做好的角色，而不是做新的 */
+            edit: boolean;
+            /** @description 这次要画的图层里画好了几张 */
+            done: number;
+            total: number;
+            /** @description 出图的位置占满了，还没轮到 */
+            waiting?: boolean;
+            /** @description 选中的草稿图的地址；还没选时没有 */
+            picture?: string;
+            /** @description `stuck` 时没画好的图层名 */
+            problems?: string[];
+            /** @description `failed` 的原因 */
+            error?: string;
+            characterId?: components["schemas"]["CharacterId"];
+            /**
+             * Format: int64
+             * @description 做出来的是哪一版；做完才有
+             */
+            version?: number;
+            cost: components["schemas"]["CharacterCost"];
+            createdAt: components["schemas"]["TimestampMs"];
+            updatedAt: components["schemas"]["TimestampMs"];
+        };
+        CharacterDetail: {
+            character: components["schemas"]["CharacterInfo"];
+            /** @description 角色包（格式第 2 版，见 docs/design/character.md），图片字段已换成取图地址 */
+            pack: {
+                [key: string]: unknown;
+            };
+        };
+        CharacterList: {
+            characters: components["schemas"]["CharacterInfo"][];
+        };
+        CharacterVersion: {
+            /** Format: int64 */
+            version: number;
+            avatar: components["schemas"]["CharacterAvatar"];
+            createdAt: components["schemas"]["TimestampMs"];
+        };
+        CharacterVersionList: {
+            versions: components["schemas"]["CharacterVersion"][];
+        };
         /** @description `bot_<ULID>`；迁移出来的主 Bot 为 `bot_primary` */
         BotId: string;
         /** @description `room_<ULID>`（M46 房间） */
@@ -11633,7 +12487,7 @@ export interface components {
              *     `worktree_failed`（400）、`worktree_dirty`（409）。
              *     M14 / M15（GitHub）：`github_not_configured`（409，尚未配置 OAuth App）、`github_identity_required`（409，所需身份未连接或需要重新授权）、
              *     `github_agent_required`（409，Agent 账号未连接）、`github_not_bound`（409，项目未绑定 GitHub 仓库）、`github_upstream`（502，GitHub 请求失败）。
-             *     M24（项目仓库镜像）：`repo_unavailable`（503，控制面没有可用的 git）、`no_repo`（409，项目没有仓库地址）、`repo_not_ready`（409，镜像不存在、克隆中或克隆失败）、
+             *     M24（项目仓库镜像）：`repo_unavailable`（503，控制面没有可用的 git）、`repo_analysis_failed`（503，分析页的后台计算没做完）、`no_repo`（409，项目没有仓库地址）、`repo_not_ready`（409，镜像不存在、克隆中或克隆失败）、
              *     `ref_not_found`、`commit_not_found`、`path_not_found`（404）、`not_a_file`、`not_a_directory`（409）、`too_large`（413）；
              *     Git LFS：`lfs_missing`（404）、`lfs_auth_failed`（409）、`lfs_unreachable`（502）、`lfs_corrupt`（502）、`lfs_no_space`（507）。
              *     M24（托管仓库）：`repo_hosted`（409，托管项目上改外部仓库地址或同步）、`repo_exists`（409，项目已有仓库时再创建托管仓库）、
@@ -11997,7 +12851,7 @@ export interface components {
             status: "starting" | "working" | "waiting_for_owner" | "completed" | "error";
             /** @description 为真时可以停止轮询（`waiting_for_owner`、`completed`、`error`） */
             settled: boolean;
-            /** @description 最后一条有文本的 assistant 消息（≤8000 字符）；只在令牌带 `threads.contents:read` 时给出 */
+            /** @description 最近一轮说完的全部答复（≤8000 字符）；只在令牌带 `threads.contents:read` 时给出 */
             lastAssistantText?: string;
         };
         ExternalMessage: {
@@ -12332,8 +13186,283 @@ export interface components {
              */
             source: "push" | "sampled" | "pull";
         };
-        /** @description 提交摘要、父提交与关联线程 */
+        /** @description 提交是谁做的：派线程时指定了 agent 的是那个 agent；没有指定时是提交那一刻线程正在用的 role（线程转录里的模型来源记录），手动选的模型不算。 */
+        ProjectRepoRole: {
+            role: string;
+            /** @description 为 true 时 `role` 是 agent 名（如 `reviewer`），头像取 agent 的；否则省略 */
+            agent?: boolean;
+            /** @description role 的配置是指向另一个 role 的别名时，那个 role */
+            alias?: string;
+        };
+        /** @description 相对第一个父提交的改动大小（二进制文件只计文件数） */
+        ProjectRepoCommitStat: {
+            files: number;
+            additions: number;
+            deletions: number;
+            /** @description 合并提交带进来的提交数，不含它自己；不是合并时为 0 */
+            merged: number;
+            /** @description 带进来的提交里最早那个的标题；不是合并时省略 */
+            firstSubject?: string;
+        };
+        ProjectRepoActivityDay: {
+            /** @description YYYY-MM-DD */
+            date: string;
+            /** @description 合入次数 */
+            count: number;
+            additions?: number;
+            deletions?: number;
+        };
+        /** @description 最近 500 次合入里的一个人：有 role 按 role，否则按作者 */
+        ProjectRepoPersonActivity: {
+            /** @description `who` 参数的取值 */
+            key: string;
+            role?: components["schemas"]["ProjectRepoRole"];
+            /** @description 作者名（其中一次的） */
+            name: string;
+            email: string;
+            count: number;
+        };
+        ProjectRepoActivity: {
+            /** @description 实际使用的 ref */
+            ref: string;
+            commit: string;
+            /** @description 有合入的日子，新到旧 */
+            days: components["schemas"]["ProjectRepoActivityDay"][];
+            /** @description 多的在前；不受 `who` 影响 */
+            people: components["schemas"]["ProjectRepoPersonActivity"][];
+            /** @description 改动大小还在后台算 */
+            statsPending: boolean;
+        };
+        ProjectRepoBranchList: {
+            /** @description 基线分支名 */
+            base: string;
+            /** @description 基线分支的头提交 */
+            baseCommit: string;
+            pulls: components["schemas"]["ProjectRepoPullSource"];
+            pullsIssue?: components["schemas"]["ProjectRepoPullsIssue"];
+            branches: components["schemas"]["ProjectRepoBranch"][];
+            /** @description 分支超过 500 个，只列出最近的 */
+            truncated: boolean;
+        };
+        /** @description 为什么没从 GitHub 取到最新的 */
+        ProjectRepoPullsIssue: {
+            /** @enum {string} */
+            reason: "not_connected" | "rate_limited" | "timeout" | "unreachable";
+            /** @description 现在显示的 PR 与检查是什么时候收到的；一个都没有时省略 */
+            at?: components["schemas"]["TimestampMs"];
+        };
+        /**
+         * @description `live` = 刚从 GitHub 取的；`pending` = 还没等到 GitHub，先用 Oryn 收到过的，取到后经 `project_repo.changed` 通知；`stored` = GitHub 问不到，用更早的；`none` = 仓库不在 GitHub
+         * @enum {string}
+         */
+        ProjectRepoPullSource: "live" | "pending" | "stored" | "none";
+        ProjectRepoBranch: {
+            name: string;
+            /** @description 基线分支 */
+            default: boolean;
+            commit: components["schemas"]["ProjectRepoCommit"];
+            /** @description 比基线分支多几个提交；没有共同历史、或历史太长没算时省略 */
+            ahead?: number;
+            /** @description 比基线分支少几个提交；没有共同历史、或历史太长没算时省略 */
+            behind?: number;
+            pull?: components["schemas"]["ProjectRepoPull"];
+        };
+        /** @description 从这个分支开出的最近一个 PR */
+        ProjectRepoPull: {
+            number: number;
+            title: string;
+            state: components["schemas"]["ProjectRepoPullState"];
+            draft: boolean;
+            url: string;
+            /** @description 与目标分支有冲突；GitHub 还没算出来时省略 */
+            conflict?: boolean;
+            checks?: components["schemas"]["ProjectRepoChecks"];
+        };
+        /** @enum {string} */
+        ProjectRepoPullState: "open" | "closed" | "merged";
+        /** @description 头提交的检查；没有检查时省略。只有 `state` 时个数未知 */
+        ProjectRepoChecks: {
+            state: components["schemas"]["ProjectRepoChecksState"];
+            passed?: number;
+            failed?: number;
+            pending?: number;
+        };
+        /** @enum {string} */
+        ProjectRepoChecksState: "pending" | "success" | "failure";
+        ProjectRepoRangeCount: {
+            /** @description 全部提交 */
+            commits: number;
+            /** @description 沿第一个父提交走的个数（一次合入算一个） */
+            mainline: number;
+        };
+        ProjectRepoTagList: {
+            /** @description 基线分支名 */
+            base: string;
+            baseCommit: string;
+            /** @description 当前版本：最近的正式版，没有时依次取预发布、带前缀的版本、别的标签 */
+            latest?: string;
+            /** @description `latest`（没有标签时从头）之后基线分支上的提交；历史太长没算时省略 */
+            unreleased?: components["schemas"]["ProjectRepoRangeCount"];
+            tags: components["schemas"]["ProjectRepoTag"][];
+            /** @description 标签超过 500 个，只列出最近的 */
+            truncated: boolean;
+        };
+        ProjectRepoTag: {
+            name: string;
+            /** @description 标签指向的提交 */
+            commit: string;
+            /** @description 附注标签的创建时间，轻量标签取提交时间 */
+            ts: components["schemas"]["TimestampMs"];
+            /** @description 名字里有版本号 */
+            version: boolean;
+            /** @description 版本号前面的名字（`desktop-v0.1.0` → `desktop`），没有时为空 */
+            prefix: string;
+            /** @description 版本号后面还有内容（`-rc.1`） */
+            prerelease: boolean;
+            /** @description 同一系列的上一版；第一版没有 */
+            previous?: string;
+            /** @description 比上一版多的提交；历史太长没算时省略 */
+            count?: components["schemas"]["ProjectRepoRangeCount"];
+        };
+        ProjectRepoReleaseNotes: {
+            /** @description Markdown */
+            body?: string;
+            /** @description GitHub Release 的页面；取自附注标签时省略 */
+            url?: string;
+            /** @description GitHub 没问到的原因；这时 `body` 只可能来自附注标签 */
+            issue?: components["schemas"]["ProjectRepoPullsIssue"];
+        };
+        ProjectRepoComparison: {
+            /** @description 起点的提交 sha */
+            from?: string;
+            /** @description 终点的提交 sha */
+            to: string;
+            /** @description 全部提交数 */
+            total: number;
+            /** @description 合入次数（沿第一个父提交） */
+            mainline: number;
+            /** @description 每次合入，新到旧，至多 2000 个 */
+            commits: components["schemas"]["ProjectRepoCommit"][];
+            files: number;
+            additions: number;
+            deletions: number;
+            /** @description 按顶层目录分，改得多的在前，至多 12 块 */
+            areas: components["schemas"]["ProjectRepoArea"][];
+            /** @description 各次合入的改动大小还在后台算，算完经 `project_repo.changed` 通知 */
+            statsPending: boolean;
+            /** @description 合入超过 2000 次，只列出最近的 */
+            truncated: boolean;
+        };
+        ProjectRepoArea: {
+            /** @description 顶层目录；根目录下的文件为空 */
+            name: string;
+            files: number;
+            /** @description 增加加删除的行数 */
+            lines: number;
+        };
+        ProjectRepoDelivery: {
+            /** @description 第一次还在取，已经取到的先给出 */
+            pending: boolean;
+            /** @description 后台正在取，含第一次；取完再读一次能看到新的结果或失败原因 */
+            updating: boolean;
+            issue?: components["schemas"]["ProjectRepoPullsIssue"];
+            /** @description 近半年合入的，新的在前 */
+            pulls: components["schemas"]["ProjectRepoDeliveryPull"][];
+            /** @description 检查是按最近多少次运行算的 */
+            runs: number;
+            checks: components["schemas"]["ProjectRepoCheckStat"][];
+        };
+        /** @description 一个合入的 PR 经过的几个时刻，依次不倒退 */
+        ProjectRepoDeliveryPull: {
+            number: number;
+            firstCommitAt: components["schemas"]["TimestampMs"];
+            lastCommitAt: components["schemas"]["TimestampMs"];
+            /** @description 最后一个提交的检查全部跑完；没有检查时同 `lastCommitAt` */
+            checkedAt: components["schemas"]["TimestampMs"];
+            mergedAt: components["schemas"]["TimestampMs"];
+        };
+        /** @description 一项检查；一次运行算一次，重跑过的也只算一次 */
+        ProjectRepoCheckStat: {
+            name: string;
+            runs: number;
+            /** @description 失败过的次数 */
+            failed: number;
+            /** @description 其中重跑就过的次数 */
+            flaky: number;
+            /** @description 最快的一成 */
+            fastSeconds: number;
+            /** @description 中位 */
+            typicalSeconds: number;
+            /** @description 最慢的一成 */
+            slowSeconds: number;
+            /** @description 最近失败在哪些已合入的 PR 上 */
+            failedPulls: number[];
+        };
+        ProjectRepoAnalysis: {
+            ref: string;
+            /** @description ref 解析出的提交 */
+            commit: string;
+            /** @description 要看的合入次数 */
+            total: number;
+            /** @description 已经算好的合入次数 */
+            done: number;
+            /** @description 还在后台算 */
+            pending: boolean;
+            /** @description 主线上还有更早的合入没有列出 */
+            truncated: boolean;
+            files: components["schemas"]["ProjectRepoAnalysisFile"][];
+            /** @description 新的在前 */
+            commits: components["schemas"]["ProjectRepoAnalysisCommit"][];
+        };
+        ProjectRepoAnalysisFile: {
+            /** @description 改过名的文件写现在的路径 */
+            path: string;
+            /** @description 现在的行数；二进制文件为 0，已经删掉的省略 */
+            lines?: number;
+        };
+        ProjectRepoAnalysisCommit: {
+            sha: string;
+            subject: string;
+            /** @description GitHub 合并提交正文里的 PR 标题 */
+            title?: string;
+            /** @description 合并带进来的最早那个提交的标题 */
+            firstSubject?: string;
+            authorName: string;
+            authorEmail: string;
+            committedAt: components["schemas"]["TimestampMs"];
+            /** @description 标题里的 PR 编号 */
+            pull?: number;
+            role?: components["schemas"]["ProjectRepoRole"];
+            thread?: components["schemas"]["ProjectRepoThreadLink"];
+            /** @description 每三个数一组：文件在 `files` 里的序号、增加行数、删除行数 */
+            changes: number[];
+        };
+        ProjectRepoCounts: {
+            /**
+             * Format: int64
+             * @description 基线分支可达的全部提交
+             */
+            commits: number;
+            /**
+             * Format: int64
+             * @description 基线分支沿第一个父提交的提交（合入次数）
+             */
+            mainline: number;
+            /** Format: int64 */
+            branches: number;
+            /** Format: int64 */
+            tags: number;
+        };
+        /** @description 提交摘要、父提交、关联线程与 role */
         ProjectRepoCommit: {
+            /** @description 提交者时间 */
+            committedAt: components["schemas"]["TimestampMs"];
+            /** @description GitHub 合并提交（`Merge pull request #1 from …`）正文里的 PR 标题 */
+            title?: string;
+            /** @description 标题里的 PR 编号 */
+            pull?: number;
+            role?: components["schemas"]["ProjectRepoRole"];
+            stat?: components["schemas"]["ProjectRepoCommitStat"];
             sha: string;
             shortSha: string;
             subject: string;
@@ -12387,6 +13516,10 @@ export interface components {
             ts: components["schemas"]["TimestampMs"];
             parents: string[];
             thread?: components["schemas"]["ProjectRepoThreadLink"];
+            role?: components["schemas"]["ProjectRepoRole"];
+            /** @description GitHub 合并提交（`Merge pull request #1 from …`）正文里的 PR 标题 */
+            title?: string;
+            stat?: components["schemas"]["ProjectRepoCommitStat"];
             /** @description 去掉 subject 行后的正文（≤64KiB） */
             body: string;
             committerName: string;
@@ -12449,6 +13582,15 @@ export interface components {
              * @enum {string}
              */
             error?: "lfs_missing" | "lfs_auth_failed" | "lfs_unreachable" | "lfs_corrupt" | "lfs_no_space";
+        };
+        ProjectRepoPaths: {
+            /** @description 实际使用的 ref */
+            ref: string;
+            /** @description ref 解析出的提交 sha */
+            commit: string;
+            paths: string[];
+            /** @description 文件超过 50000 个，只列出前面的 */
+            truncated: boolean;
         };
         ProjectRepoTree: {
             /** @description 实际使用的 ref */
@@ -13625,7 +14767,7 @@ export interface components {
             /** @description `data:image/(png|webp|jpeg);base64,...`，前端先缩到 128×128；整串 ≤ 128KiB；空串等同省略 */
             avatarImage?: string;
         };
-        /** @description M41：全局助手（主 Bot）的身份。名字与头像同 `AgentIdentity`（省略 = 跟随 agent 身份）；字段都省略表示未设置 */
+        /** @description M41：全局助手（主 Bot）的身份。名字省略 = 未设置；没设过头像时，读出来的是缺省角色 `fox` 与它的静态小头像 */
         AssistantIdentity: {
             /** @description 显示名（去首尾空白后 ≤40 个字符，不含控制字符）；空串等同省略 */
             name?: string;
@@ -13639,6 +14781,11 @@ export interface components {
             avatarIcon?: string;
             /** @description `data:image/(png|webp|jpeg);base64,...`，前端先缩到 128×128；整串 ≤ 128KiB；空串等同省略 */
             avatarImage?: string;
+            /**
+             * @description 会动的角色头像的 id（自带的 `fox`、`redfox`、`owl`、`snowowl`、`cat`、`blackcat`，或自己做的 `chr_…`）；与 `avatarIcon` 互斥，不存在或已删除的 id → 400 `character_gone`。
+             *     给了它时忽略 `avatarImage`，服务端换成这个角色的静态小头像。空串等同省略
+             */
+            avatarCharacter?: string;
         };
         RoleIdentity: {
             /** @description omp 的 role id（原样，区分大小写） */
@@ -14499,7 +15646,7 @@ export interface components {
             failedTasks?: number;
             /**
              * Format: int64
-             * @description 升级前留下、一个任务里有多份内容的写入任务数：这一版不会执行，内容留着；还没数过时省略
+             * @description 旧版本留下、一个任务里有多份内容的写入任务数：不会执行，后台自动清掉；没有或还没数过时省略
              */
             heldBatches?: number;
             /** Format: int64 */
@@ -15362,6 +16509,11 @@ export interface components {
         ProviderLoginLimit: {
             label: string;
             window?: string;
+            /**
+             * Format: int64
+             * @description 窗口时长（毫秒）；供应商没有给时省略
+             */
+            windowMs?: number;
             status?: string;
             /** Format: double */
             usedFraction?: number;
@@ -15614,7 +16766,7 @@ export interface components {
             defaultEffort?: string;
             contextWindow: number;
             maxTokens: number;
-            input: ("text" | "image")[];
+            input: ("text" | "image" | "audio" | "video")[];
         };
         AntigravityQuotaBucket: {
             id: string;
@@ -16070,6 +17222,8 @@ export interface components {
             avatarIcon?: string;
             /** @description `data:image/(png|webp|jpeg);base64,...`；省略 = 未设置 */
             avatarImage?: string;
+            /** @description 角色头像的 id；有它时 `avatarImage` 是这个角色的静态小头像，给画不了角色的地方用 */
+            avatarCharacter?: string;
             /** @description 归档时刻；省略 = 未归档 */
             archivedAt?: components["schemas"]["TimestampMs"];
             createdAt: components["schemas"]["TimestampMs"];
@@ -16099,6 +17253,11 @@ export interface components {
             avatarIcon?: string;
             /** @description `data:image/(png|webp|jpeg);base64,...`；空串等同省略 */
             avatarImage?: string;
+            /**
+             * @description 会动的角色头像的 id（自带的 `fox`、`redfox`、`owl`、`snowowl`、`cat`、`blackcat`，或自己做的 `chr_…`）；与 `avatarIcon` 互斥，不存在或已删除的 id → 400 `character_gone`。
+             *     给了它时忽略 `avatarImage`，服务端换成这个角色的静态小头像。空串等同省略
+             */
+            avatarCharacter?: string;
         };
         BotCreated: {
             bot: components["schemas"]["Bot"];
@@ -16388,6 +17547,11 @@ export interface components {
             inactiveReason?: "removed" | "bot_archived";
             /** @description 正在跑本房间的回合 */
             working: boolean;
+            /** @description 没有点名时要不要考虑叫它回应；关掉后只有 `@` 它、`@所有人` 或回复它的帖才叫醒它。新成员为 true */
+            autoReply: boolean;
+        };
+        RoomMemberUpdate: {
+            autoReply: boolean;
         };
         RoomList: {
             /** @description 最近活跃的在前 */
@@ -16722,6 +17886,17 @@ export interface components {
                 [key: string]: number;
             };
             upcoming: components["schemas"]["AttentionUpcoming"][];
+            diskLow?: components["schemas"]["DiskLow"];
+        };
+        /** @description 控制面数据目录所在的盘快满了：剩余不足 5% 或 1 GiB 时出现，回到 7% 且 1.5 GiB 以上后撤下。只提醒，不限制使用 */
+        DiskLow: {
+            /**
+             * Format: int64
+             * @description 最近一次检查（每分钟）时还能写入的字节数
+             */
+            freeBytes: number;
+            /** Format: int64 */
+            totalBytes: number;
         };
         /**
          * @description `confirm` 确认卡；`gate` 亮着的守门人卡；`gate_queued` 排在别的卡后面的守门人卡（还没有卡帧，只能深链）；`ask` 助手对话里
@@ -16908,7 +18083,8 @@ export interface components {
         /**
          * @description `queued` 已投进主线收件、还没写出回顾；`delivered` 回顾已写进主线；`skipped` 没调模型（`reason`：`no_activity`
          *     没有活动 / `previous_queued` 上一次还没完）；`silent` 回顾那一段结束了但没有写回顾；`failed` 没能跑完（`reason`：
-         *     `expired` 收件过期 / `lost` 超过 25 小时没有结果 / `turn_error` 那一段出错 / 其他错误码）
+         *     `expired` 收件过期 / `lost` 超过 25 小时没有结果 / `turn_error` 那一段出错 /
+         *     `aborted` 那一段被停止 / `interrupted` 崩溃、重启打断或没有执行 / `retry_failed` 自动重试的那次也出错 / 其他错误码）。自动重试的那次在写成或出错之前 `reason` 为 `retry`
          * @enum {string}
          */
         BotRecapRunStatus: "queued" | "delivered" | "skipped" | "silent" | "failed";
@@ -17603,6 +18779,8 @@ export interface components {
             executor: components["schemas"]["ThreadExecutor"];
             model?: components["schemas"]["ModelRef"];
             thinkingLevel?: string;
+            /** @description 做完换人查；与线程同一事务写入，首轮做完就查 */
+            review?: components["schemas"]["ThreadReviewSettings"];
             /**
              * @description 新线程以该 omp 模型 role 开场：首条提示词之前先发 `oryn_select_model{role, startup:true}`（写入模型来源记录），给了
              *     `thinkingLevel` 时放在同一帧里；会话已被 `plan.defaultOnStartup` 带进计划模式时 Core 把该 role 记作进入前基线、
@@ -17972,10 +19150,18 @@ export interface components {
             botId?: components["schemas"]["BotId"];
             /** @description M48：派出这条线程的 Bot（`threads.origin_bot_id`；主 Bot 为 `bot_primary`）。来自 Bot 的 `create_thread`、其派出线程在 orb 内的 `thread.create` 与 fork（继承）、交给助手或由 agent 建的定时、交给助手的 GitHub 触发与发布哨兵；主人手动建的、Space 协调者派出的线程省略 */
             originBotId?: components["schemas"]["BotId"];
+            /** @description 派这条线程时指定的 agent 名（`threads.agent_role`，如 `reviewer`）；创建后不变，fork 继承。没有则省略 */
+            agentRole?: string;
+            /** @description 正在用的模型 role 的 id，取活动分支末端仍生效的来源记录（M9.6「模型选择来源」）。没有记录、或最后是手动选的模型则省略；不从模型反推 */
+            modelRole?: string;
+            /** @description `modelRole` 的配置指向另一个 role 时，那个 role 的 id；没有则省略 */
+            modelRoleAlias?: string;
             /** @description Bot 线程（`threads.bot_only`）：Bot 用 `create_thread` 派出的无项目、无 Space 线程缺省如此，只在该 Bot 的界面（`originBotId`）出现、不进线程侧栏；orb 内 `thread.create` 派出的无项目子线程与 fork 继承。其余行为与普通工作线程相同。不是时省略 */
             readonly botOnly?: boolean;
             /** @description 静音（`threads.muted`）：这条线程不发通知（推送、通知渠道、应用内提示）；待答请求仍可在收件箱里作答。Space 协调者与 Bot 用 `create_thread` 派出的线程缺省静音（带 `notify` 时不静音），其 orb 内 `thread.create` 的子线程继承、fork 不继承。用 `ThreadPatch.muted` 开关。不是时省略 */
             muted?: boolean;
+            /** @description 做完换人查；从没开过时省略 */
+            readonly review?: components["schemas"]["ThreadReview"];
             /** @description 线程仓库的推送状态（线程回到 idle 后采样，控制面按项目仓库核对）；项目没有仓库、线程尚未采样或不在仓库里时省略。变化时随 index.patch 推送 */
             readonly workState?: components["schemas"]["ThreadWorkState"];
             /** @description M39：所在 orb 因闲置被保存并释放（`orbId` 省略）且备份仍在时给出；其余情况省略。变化时随 index.patch 推送 */
@@ -18062,6 +19248,34 @@ export interface components {
             nextCursor?: string;
             /** @description 历史消息仍在后台建索引，结果可能不全 */
             indexing: boolean;
+        };
+        ThreadOutline: {
+            turns: components["schemas"]["ThreadOutlineTurn"][];
+        };
+        /** @description 主人的一次提问，到下一次提问之前算一轮 */
+        ThreadOutlineTurn: {
+            entryId: string;
+            /**
+             * Format: int64
+             * @description 提问条目在线程内的序号（定位用）
+             */
+            seq: number;
+            /** @description 提问的时间；条目没有时间时省略 */
+            at?: components["schemas"]["TimestampMs"];
+            /** @description 主人写的话，最多 240 字；附件、改稿与包成块的粘贴不在内，只发附件时为空 */
+            text: string;
+            /**
+             * Format: int64
+             * @description 这一轮的正文字数，过程与工具调用不算；每条消息最多算 6000
+             */
+            chars: number;
+            /** @description 这一轮用改文件的工具改过文件（命令行里改的看不出来） */
+            edited: boolean;
+            /**
+             * @description 这一轮没做完：最后一条回复是出错或被停下的
+             * @enum {string}
+             */
+            stopped?: "error" | "aborted";
         };
         ThreadFindResults: {
             hits: components["schemas"]["ThreadFindHit"][];
@@ -18150,11 +19364,11 @@ export interface components {
             /** @description 行内 `timestamp` 换算的毫秒；无则省略 */
             ts?: components["schemas"]["TimestampMs"];
             payload: components["schemas"]["OmpFrame"];
-            /** @description 该条目（assistant 消息）里内嵌的本地媒体在说完时的快照（M51）；没有时省略 */
+            /** @description 该条目里的本地媒体在写入时的快照（M51）：assistant 消息内嵌的媒体，或 `desktop_record` 结果的录像；没有时省略 */
             embeds?: components["schemas"]["EntryEmbed"][];
         };
         /**
-         * @description 助手消息里 `![…](本地媒体路径)` 的快照：orbd 在复制该行时把文件存成 blob，控制面以第一次上报为准。
+         * @description 助手消息里 `![…](本地媒体路径)`、或 `desktop_record` 停止录制的结果里录像（`details.path`）的快照：orbd 在复制该行时把文件存成 blob，控制面以第一次上报为准。
          *     Web 按 `target`（agent 写的原始目标字符串）对号，取 `GET /api/v1/blobs/{sha256}`。
          */
         EntryEmbed: {
@@ -18168,6 +19382,8 @@ export interface components {
             size: number;
             /** @description 按扩展名定的媒体类型（白名单：图片 png/jpeg/gif/webp/avif/svg+xml，视频 mp4/webm/quicktime/ogg，音频 mpeg/wav/ogg/opus/flac/mp4/aac） */
             mime: string;
+            /** @description 快照取自哪个文件（文件名）：`target` 里的 `%20` 可能是编码过的空格，也可能名字里就有。较早的快照与取自文件库的省略 */
+            name?: string;
             /** @description Space 协调者回复里的文件取自哪个工作线程（`share_thread_file`）；主人上传的与其它对话的快照省略 */
             sourceThreadId?: components["schemas"]["ThreadId"];
         };
@@ -18232,7 +19448,7 @@ export interface components {
             source: "tool" | "fallback";
             /** @description `source = tool` 时是 `tell_owner` 的调用 id */
             toolCallId?: string;
-            /** @description `source = fallback` 时是承载正文的 assistant 条目 id */
+            /** @description `source = fallback` 时是承载正文的 assistant 条目 id；每日回顾重试后仍没写成的告知是那次运行的 id（`brr_`），正文取 `text` */
             anchorEntryId?: string;
             createdAt: components["schemas"]["TimestampMs"];
         };
@@ -19081,12 +20297,18 @@ export interface components {
             /** @description 新线程的默认项目；省略 = 无项目 */
             projectId?: components["schemas"]["ProjectId"];
             notifyLevel: components["schemas"]["SpaceNotifyLevel"];
+            reviewMode: components["schemas"]["SpaceReviewMode"];
             /** @description 它的协调聊天线程（`kind = space`） */
             threadId: components["schemas"]["ThreadId"];
             createdAt: components["schemas"]["TimestampMs"];
             updatedAt: components["schemas"]["TimestampMs"];
             archivedAt?: components["schemas"]["TimestampMs"];
         };
+        /**
+         * @description 协调者派出去的线程做完要不要换人查：`off` 主人说了才查；`auto` 协调者看着办；`all` 每次都查。主人开口要查的一定查。只有主人能改
+         * @enum {string}
+         */
+        SpaceReviewMode: "off" | "auto" | "all";
         /**
          * @description 协调对话的通知档位。`all` = 每个回合结束都通知；`important`（缺省）= 主人发起的回合、提问与待答请求、出错、协调者的
          *     主动通知才通知，线程回报、定时与别的 agent 触发的回合只留未读点；`off` = 都不推送，提问、出错与主动通知仍写进通知列表（已读）。
@@ -19109,6 +20331,7 @@ export interface components {
             /** @description `prj_…`；空串 = 改为无项目 */
             projectId?: string;
             notifyLevel?: components["schemas"]["SpaceNotifyLevel"];
+            reviewMode?: components["schemas"]["SpaceReviewMode"];
             archived?: boolean;
         };
         SpaceList: {
@@ -19140,11 +20363,12 @@ export interface components {
             label: string;
             description?: string;
         };
-        /** @description 一张待答的提问卡。`question` 与选项文字由协调者写，可能转述别处的内容：只按纯文本显示，不渲染链接与图片 */
+        /** @description 一张待答的提问卡。`question` 与选项文字由协调者写，可能转述别处的内容：题干按 Markdown 显示，选项只认引用；链接点了才打开，网页图片只留成链接、不自动加载 */
         OwnerQuestion: {
             id: components["schemas"]["OwnerQuestionId"];
             threadId: components["schemas"]["ThreadId"];
-            spaceId: components["schemas"]["SpaceId"];
+            /** @description 提问的 Space；Bot 提的没有 */
+            spaceId?: components["schemas"]["SpaceId"];
             question: string;
             /** @description 空 = 填空 */
             options: components["schemas"]["OwnerQuestionOption"][];
@@ -19237,7 +20461,7 @@ export interface components {
          *     `new_thread` 不得带 `threadId`，`name` 必填（1–80）；`PUT /schedules/{id}` 里 `mode` / `threadId` / `projectId` 若出现必须与现值相同；
          *     `PUT /threads/{id}/schedule` 隐含 `mode = thread`。
          *     `prompt` 里的占位符 `{{now}}` `{{date}}` `{{scheduled_at}}` `{{run_number}}` `{{last_run_at}}` 在投递时替换。
-         *     安静结束：本次运行这段全由自动化投递的活动里，agent 的最后一条回复是 `[SILENT]`（整条，或独占第一行 / 最后一行；不区分大小写）时，
+         *     安静结束：本次运行这段全由自动化投递的活动里，agent 说完的每一段回复都是 `[SILENT]`（整条，或独占第一行 / 最后一行；不区分大小写）时，
          *     该回合不置未读、不发完成通知，也不交给助手（仅工作线程；主线只经 `tell_owner` 说话，M41）。
          */
         ScheduleInput: {
@@ -19848,7 +21072,7 @@ export interface components {
          * @description `total` 只给一组 `key = "total"`；`hour / day / week / month` 为时间桶；其余为维度
          * @enum {string}
          */
-        UsageGroupBy: "total" | "hour" | "day" | "week" | "month" | "model" | "thread" | "project" | "space" | "purpose";
+        UsageGroupBy: "total" | "hour" | "day" | "week" | "month" | "hourOfDay" | "model" | "provider" | "thread" | "project" | "space" | "purpose";
         /** @enum {string} */
         OrbGroupBy: "type" | "day" | "week" | "month" | "project" | "orb";
         /** @enum {string} */
@@ -19862,6 +21086,8 @@ export interface components {
             key: string;
             /** @description 显示名（线程标题、项目名、Space 名） */
             label?: string;
+            /** @description 仅 `groupBy=thread` 且 `models=true`：花费最多的至多 3 个模型（`<provider>/<model>`） */
+            models?: string[];
             /** @description 仅时间桶：桶起点（已裁到窗口） */
             start?: components["schemas"]["TimestampMs"];
             /**
@@ -19874,6 +21100,11 @@ export interface components {
              * @description `stopReason = error` 的请求数（`aborted` 不算）
              */
             requestErrors: number;
+            /**
+             * Format: int64
+             * @description `requestErrors` 中可能收费但没有返回用量和金额的出图请求数，为 0 时省略
+             */
+            unknownCostErrors?: number;
             /** Format: int64 */
             inputTokens: number;
             /** Format: int64 */
@@ -19931,6 +21162,59 @@ export interface components {
             groups: components["schemas"]["UsageStat"][];
             /** @description 请求了 `series` 时给出（稠密） */
             series?: components["schemas"]["UsageSeriesPoint"][];
+            previous?: components["schemas"]["UsagePrevious"];
+            /**
+             * Format: int64
+             * @description 仅 `groupBy=model`：窗口内花费为 0 的模型的 token 数（目录里没有标价，或标价就是 0）
+             */
+            unpricedTokens?: number;
+            /**
+             * Format: int64
+             * @description 仅 `groupBy=model`：花费与 token 都为 0 的模型中未报错的请求数，加上所有模型的 `unknownCostErrors`
+             */
+            unpricedRequests?: number;
+        };
+        /** @description 比较段里与顶层 `groups` 相同的分组；没有用量的为全零。有分组不在其中时末尾有一项 `__other__` */
+        UsagePrevious: {
+            from: components["schemas"]["TimestampMs"];
+            to: components["schemas"]["TimestampMs"];
+            total: components["schemas"]["UsageStat"];
+            groups: components["schemas"]["UsageStat"][];
+        };
+        UsageChange: {
+            /** @description 与 `UsageStat.key` 相同 */
+            key: string;
+            /** @description 显示名（线程标题、项目名、Space 名） */
+            label?: string;
+            /** Format: double */
+            current: number;
+            /** Format: double */
+            previous: number;
+        };
+        UsageChangeRest: {
+            count: number;
+            /** Format: double */
+            delta: number;
+        };
+        UsageChanges: {
+            /** @enum {string} */
+            by: "model" | "provider" | "thread" | "project" | "space" | "purpose";
+            /** @enum {string} */
+            metric: "cost" | "tokens" | "requests";
+            /**
+             * Format: double
+             * @description 本段合计
+             */
+            current: number;
+            /**
+             * Format: double
+             * @description 比较段合计
+             */
+            previous: number;
+            up: components["schemas"]["UsageChange"][];
+            down: components["schemas"]["UsageChange"][];
+            otherUp: components["schemas"]["UsageChangeRest"];
+            otherDown: components["schemas"]["UsageChangeRest"];
         };
         ToolStat: {
             /** @description 工具名；`total` 为空串；折叠项为 `__other__` */
@@ -20067,6 +21351,19 @@ export interface components {
             tz: string;
             total: components["schemas"]["OutputStat"];
             groups: components["schemas"]["OutputStat"][];
+            /** @description 这段时间里最近交付的线程，新的在前，至多 5 条；只在 `groupBy` 是时间粒度时给出 */
+            recent?: components["schemas"]["ShippedThread"][];
+        };
+        ShippedThread: {
+            id: components["schemas"]["ThreadId"];
+            title: string;
+            projectId?: string;
+            shippedAt: components["schemas"]["TimestampMs"];
+            /**
+             * Format: double
+             * @description 这条线程全生命周期的估算花费
+             */
+            costUsd: number;
         };
         /** @description 历史回填进度（线程数）；完成后不出现 */
         StatsBackfill: {
@@ -20435,7 +21732,188 @@ export interface components {
             files?: components["schemas"]["GitFileChange"][];
             /** @description 文件列表是否截断 */
             truncated?: boolean;
+            /**
+             * @description `files` 里 agent（含子 agent）这一轮自己写过的，包括在命令里写的。不在其中的，可能是没记下来（二进制、
+             *     很大的文件），也可能不是 agent 改的；旧环境和更早拍的快照没有这一项
+             */
+            byAgent?: string[];
             diff?: components["schemas"]["GitFileDiff"];
+        };
+        /**
+         * @description 这一轮在这个仓库里撤不了的原因：除快照本身不可用（同 `GitSnapshotReason`）外，`head_moved` 这一轮里切换、拉取、
+         *     合并或重置过代码，和 agent 的改动分不开；`legacy` 快照拍摄于支持撤回之前，没有记录是否切换过代码；
+         *     `resumed` 收尾之后 agent 没等新消息又接着动过手（顾问插话、重试、换进程后被唤醒），而那些改动没能记进快照。
+         * @enum {string}
+         */
+        TurnUndoReason: "missing" | "incomplete" | "timeout" | "too_many_files" | "misaligned" | "git_error" | "head_moved" | "legacy" | "resumed";
+        /**
+         * @description 对工作区做什么；`rename` 从 `path` 改回 `oldPath`
+         * @enum {string}
+         */
+        TurnUndoAction: "modify" | "create" | "delete" | "rename";
+        TurnUndoFile: {
+            /** @description 仓库内相对路径，工作区里现在的名字 */
+            path: string;
+            oldPath?: string;
+            action: components["schemas"]["TurnUndoAction"];
+            /** @description 一起撤的全部路径（改名的新旧名字），只能一起选 */
+            paths: string[];
+            /** @description 改过它的轮次 */
+            turns: string[];
+        };
+        TurnUndoItem: {
+            file: components["schemas"]["TurnUndoFile"];
+            /**
+             * @description `ready` 可以撤；`done` 已经是撤回后的样子；`conflict` 同一处后来又被改过；`blocked` 见 `reason`。
+             *     后两种不会改动
+             * @enum {string}
+             */
+            status: "ready" | "done" | "conflict" | "blocked";
+            /**
+             * @description `ignored` 磁盘上有同名内容而 git 看不见（多半被忽略）；`submodule` 子模块或嵌套仓库；`path` 上级路径是文件或
+             *     符号链接，或属于 Oryn 自己的目录；`content` 磁盘上的内容和 git 能存下的不一样（换行转换、过滤器）
+             * @enum {string}
+             */
+            reason?: "ignored" | "submodule" | "path" | "content";
+            /** @description 文件后来在别处也改过，那些会保留 */
+            merged: boolean;
+            /** @description 主人在这几轮进行时经 Oryn 存过它 */
+            saved: boolean;
+            /** @description agent（含子 agent）在改到它的这几轮里自己写过它，同 `GitSnapshotDiff` 的 `byAgent` */
+            byAgent?: boolean;
+            /** @description 这几轮里最后改过它的那一轮结束时的树；与 `now` 比就是之后又改了什么 */
+            end?: string;
+        };
+        TurnUndoMissingTurn: {
+            turn: string;
+            reason: components["schemas"]["TurnUndoReason"];
+        };
+        TurnUndoRepo: {
+            /** @description 关联仓库的挂载名；省略 = 主仓库 */
+            mount?: string;
+            /** @description 仓库顶层的绝对路径 */
+            root: string;
+            /** @description 撤不了的轮次，其余轮次照常 */
+            unavailable: components["schemas"]["TurnUndoMissingTurn"][];
+            /** @description 这几轮进行时主人经 Oryn 存过文件，或同一环境有别的线程在跑 */
+            mixed: boolean;
+            items: components["schemas"]["TurnUndoItem"][];
+            /** @description 工作区现在的树 */
+            now?: string;
+            /** @description 全部撤回后的树 */
+            target?: string;
+        };
+        TurnUndoPreviewRequest: {
+            /** @description 各轮首条用户消息的 entryId */
+            turns: string[];
+        };
+        TurnUndoPreview: {
+            /** @description 工作区与清单的指纹，撤回时带回；对不上就什么也不写 */
+            token: string;
+            repos: components["schemas"]["TurnUndoRepo"][];
+        };
+        TurnUndoSelection: {
+            mount?: string;
+            /** @description 选中的 `TurnUndoItem.file.path` */
+            paths: string[];
+        };
+        TurnUndoRequest: {
+            turns: string[];
+            token: string;
+            select: components["schemas"]["TurnUndoSelection"][];
+        };
+        TurnUndoRecordRepo: {
+            mount?: string;
+            files: components["schemas"]["TurnUndoFile"][];
+        };
+        /** @description 一次还没有恢复的撤回；恢复了的文件从这里去掉，全部恢复后整条去掉 */
+        TurnUndoRecord: {
+            id: string;
+            at: components["schemas"]["TimestampMs"];
+            turns: string[];
+            repos: components["schemas"]["TurnUndoRecordRepo"][];
+        };
+        TurnUndoRestoreRequest: {
+            id: string;
+        };
+        TurnUndoRestoreResult: {
+            restored: number;
+            /** @description 撤回之后又改过、没有恢复的文件 */
+            kept: components["schemas"]["TurnUndoSelection"][];
+        };
+        GitTurnShipFile: {
+            /** @description 仓库内相对路径；改名算一删一增两项 */
+            path: string;
+            /**
+             * @description `to_commit` 有没提交的改动；`to_push` 都提交了，还没推送；`pushed` 推到了 origin 的某个分支，还没进基线；`landed` 已进基线
+             * @enum {string}
+             */
+            state: "to_commit" | "to_push" | "pushed" | "landed";
+            /** @description 里面还有这一轮开始之前就在、没有提交的改动 */
+            earlier: boolean;
+        };
+        GitTurnShipRepo: {
+            mount?: string;
+            /** @description 当前分支；分离 HEAD 时省略 */
+            branch?: string;
+            base?: components["schemas"]["GitBase"];
+            /** @description 当前分支上还没推到 origin 的提交数 */
+            ahead: number;
+            /** @description 当前分支比基线多出的提交数，推过的也算；没有基线时同 `ahead` */
+            beyond: number;
+            /** @description 快照里没有起拍时的提交，说不准有没有更早的改动；此时 `earlier` 都为假 */
+            unsure: boolean;
+            /** @description 这一轮里主人存过文件，或有别的线程在跑，没有编辑记录的说不准是谁改的 */
+            mixed: boolean;
+            files: components["schemas"]["GitTurnShipFile"][];
+        };
+        GitTurnShip: {
+            repos: components["schemas"]["GitTurnShipRepo"][];
+        };
+        GitTurnShippedRepo: {
+            mount?: string;
+            /** @description 快照完整；为假时其余各项没有意义 */
+            known: boolean;
+            /** @description 收尾时的提交与开始时不同 */
+            moved: boolean;
+            /** @description 收尾时的提交已经在 origin 的某个分支上，不一定是基线 */
+            pushed: boolean;
+            /** @description 收尾时的提交已经进了 origin 上的基线 */
+            landed: boolean;
+            /** @description 没进基线、而且和基线合不上时，冲突的文件 */
+            conflicts?: string[];
+            /** @description 这一轮提交的路径。没有时省略；`moved` 为真而省略，是期间切换、合并或变基过，分不清 */
+            committed?: string[];
+            /** @description 收尾时还有改动没提交的路径 */
+            left: string[];
+        };
+        GitTurnShipped: {
+            repos: components["schemas"]["GitTurnShippedRepo"][];
+        };
+        GitTurnRepo: {
+            mount?: string;
+            /** @description 净改动的文件数；快照不可用时为 0 */
+            files: number;
+            reason?: components["schemas"]["TurnUndoReason"];
+        };
+        GitTurn: {
+            /** @description 本轮首条用户消息的 entryId */
+            turn: string;
+            repos: components["schemas"]["GitTurnRepo"][];
+        };
+        /** @description 上次撤回或恢复做到一半中断，已退回之前的样子；`left` 是中断后又被改过、没有动的文件 */
+        TurnUndoInterrupted: {
+            at: components["schemas"]["TimestampMs"];
+            turns: string[];
+            /** @description 中断的是恢复 */
+            restore: boolean;
+            left: components["schemas"]["TurnUndoSelection"][];
+        };
+        GitTurnList: {
+            /** @description 旧到新 */
+            turns: components["schemas"]["GitTurn"][];
+            undos: components["schemas"]["TurnUndoRecord"][];
+            interrupted?: components["schemas"]["TurnUndoInterrupted"];
         };
         GitCommit: {
             sha: string;
@@ -20785,7 +22263,7 @@ export interface components {
             /**
              * @description 仅未解决、属于线程、可一触作答的 `input`（判定同 `POST notifications/{id}/answer`）：完整问题与选项，
              *     客户端可就地以选项作答。不受推送正文 300 字符上限约束（站内能显示完整问题）。
-             *     请求在别处作答后已加载的列表不会收到更新：客户端应结合线程状态判断是否仍待作答，作答得 409 `input_resolved` 时提示已在别处作答。
+             *     请求在别处作答后已加载的列表不会收到更新：客户端应结合线程状态判断是否仍待作答，作答得 409 时按错误码提示已在别处作答或已过期。
              */
             quickAnswer?: components["schemas"]["NotificationQuickAnswer"];
             /** @description 通知发送者头像元数据：普通线程取线程标题卡图标与线程色；全局助手主线与助手线程取全局助手头像；无线程系统通知取系统默认 */
@@ -20852,6 +22330,12 @@ export interface components {
             question: string;
             /** @description 问题是 agent 用 Markdown 写的提问，可按排版显示；缺省 = 逐字显示（工具审批的命令等） */
             markdown?: boolean;
+            /** @description 确定是 agent 用 ask 工具提的问，答案只交给 agent；缺省 = 工具审批、确认、扩展的对话框等，作答可能直接放行动作 */
+            ask?: boolean;
+            /** @description 高风险的审批（危险命令、删除、付款、对外公开等）；照样能作答，界面要标明 */
+            high?: boolean;
+            /** @description question 里看不到要批的全部内容（编辑只有文件名、参数没写全或被截断）；照样能作答，界面要写明并能打开对话看全文 */
+            partial?: boolean;
             options: components["schemas"]["NotificationQuickOption"][];
         };
         NotificationQuickOption: {
@@ -21056,6 +22540,159 @@ export interface components {
              * @default false
              */
             force: boolean;
+        };
+        /** @description `role` 与 `model` 至多给一个；都省略时沿用上次的，从没设过则 400 */
+        ThreadReviewSettings: {
+            enabled: boolean;
+            /** @description 模型角色 */
+            role?: string;
+            model?: components["schemas"]["ModelRef"];
+            /** @description 缺省 medium */
+            thinkingLevel?: string;
+            /** @description 重点查什么；省略 = 不改 */
+            focus?: string;
+        };
+        ThreadReviewActionRequest: {
+            /** @enum {string} */
+            action: "check" | "again" | "accept" | "skip" | "stop";
+            /** @description `again`：主人补的话；`check`：重点查什么 */
+            text?: string;
+            /** @description 只用于 `check`：换成谁查 */
+            role?: string;
+            model?: components["schemas"]["ModelRef"];
+            thinkingLevel?: string;
+        };
+        /**
+         * @description `idle` 还没有要查的事；`working` 在做；`checking` 在查；`fixing` 退回去在改；`asking` 等主人定；
+         *     结束：`passed` 没问题；`accepted` 主人收下了，还有没改的；`skipped` 主人不查了；`stopped` 主人停了
+         * @enum {string}
+         */
+        ThreadReviewState: "idle" | "working" | "checking" | "fixing" | "asking" | "passed" | "accepted" | "skipped" | "stopped";
+        ThreadReview: {
+            enabled: boolean;
+            state: components["schemas"]["ThreadReviewState"];
+            /**
+             * @description `asking` 的缘由：`rounds` 退回够次数了还没过；`broke` 做的那边断了；其余是没查成，见 `ThreadCheckReason`，另有 `unsupported` 这条线程查不了
+             * @enum {string}
+             */
+            reason?: "rounds" | "broke" | "env" | "agent" | "quota" | "timeout" | "silent" | "same" | "unsupported";
+            detail?: string;
+            role?: string;
+            /** @description 选下时 `role` 是另一个 role 的别名：那个 role */
+            roleAlias?: string;
+            /** @description provider/id */
+            model?: string;
+            thinkingLevel?: string;
+            focus?: string;
+            /** @description 这件事退回过几次 */
+            backs: number;
+            /** @description 最近一遍列出的问题数 */
+            items: number;
+            /**
+             * Format: int64
+             * @description 进入这一步的时刻
+             */
+            changedAt: number;
+            /** @description `checking`：查的那边正在做什么 */
+            activity?: string;
+        };
+        /** @description 一步：做 / 改（`work`）或查（`check`） */
+        ThreadReviewStep: {
+            /** @enum {string} */
+            kind: "work" | "check";
+            /** Format: int64 */
+            at: number;
+            /**
+             * Format: int64
+             * @description 还在进行时省略
+             */
+            end?: number;
+            /** Format: double */
+            costUsd: number;
+            /** @description `work`：这一段最后用的模型 */
+            model?: string;
+            /** @description `work`：那时生效的模型 role；手动选的模型没有 */
+            role?: string;
+            roleAlias?: string;
+            /**
+             * @description `work` 怎么结束的
+             * @enum {string}
+             */
+            how?: "done" | "broke" | "stopped";
+            check?: components["schemas"]["ThreadCheck"];
+        };
+        ThreadReviewDetail: {
+            review?: components["schemas"]["ThreadReview"];
+            steps: components["schemas"]["ThreadReviewStep"][];
+        };
+        /**
+         * @description `preparing` 在开环境；`running` 在查；`passed` 没问题；`changes` 要改；`failed` 没查成，不等于通过；`canceled` 主人不查了
+         * @enum {string}
+         */
+        ThreadCheckState: "preparing" | "running" | "passed" | "changes" | "failed" | "canceled";
+        /**
+         * @description 没查成：`env` 环境没开成；`agent` 检查的 agent 出错；`quota` 额度用完；`timeout` 超时；`silent` 没给出结论；`same` 查的和做的其实是同一个模型。
+         *     作废（`state` 为 `canceled`）：`void` 查到一半做的那边又动了
+         * @enum {string}
+         */
+        ThreadCheckReason: "env" | "agent" | "quota" | "timeout" | "silent" | "same" | "void";
+        ThreadCheckItem: {
+            title: string;
+            detail: string;
+            /** @description 相对仓库根目录 */
+            path?: string;
+            line?: number;
+            /** @description 上一遍就提过、还没改好的：是那一遍的第几条（从 1 起） */
+            again?: number;
+        };
+        ThreadCheckVerdict: {
+            pass: boolean;
+            summary: string;
+            /** @description 查了哪些 */
+            checked: string[];
+            items: components["schemas"]["ThreadCheckItem"][];
+        };
+        ThreadCheck: {
+            id: string;
+            threadId: string;
+            state: components["schemas"]["ThreadCheckState"];
+            reason?: components["schemas"]["ThreadCheckReason"];
+            /** @description 没查成的原因原文 */
+            detail?: string;
+            role?: string;
+            /** @description 同 `ThreadReview.roleAlias` */
+            roleAlias?: string;
+            /** @description 这条线程的第几件事；相同的是同一件事的几遍 */
+            cycle: number;
+            /** @description provider/id */
+            model?: string;
+            focus?: string;
+            /** @description 查的是哪个提交 */
+            head?: string;
+            /** @description 含未提交改动的快照；与 head 相同表示没有未提交的改动 */
+            snapshot?: string;
+            /** @description 检查的对话 */
+            checkThreadId?: string;
+            verdict?: components["schemas"]["ThreadCheckVerdict"];
+            /** Format: double */
+            costUsd: number;
+            /** Format: int64 */
+            createdAt: number;
+            /**
+             * Format: int64
+             * @description 环境就绪、开始查的时刻
+             */
+            readyAt?: number;
+            /** Format: int64 */
+            finishedAt?: number;
+        };
+        ThreadCheckList: {
+            checks: components["schemas"]["ThreadCheck"][];
+        };
+        /** @description orbd `POST /sync/apply?head=&snapshot=&mount=` 的应答；请求体是 `/sync/bundle` 的字节，没有要传的对象时为空 */
+        OrbSyncApplied: {
+            /** @description 仓库根目录 */
+            root: string;
         };
         KeptCommit: {
             sha: string;
@@ -21339,6 +22976,37 @@ export interface components {
             id: string;
             keys: string[];
         };
+        /**
+         * @description 一条旁问：agent 工作时主人发的消息，先在旁边回答、不打断主任务，模型判断是要求时才转给主任务。
+         *     变化时另以 `frame`（`{type:"oryn_aside", aside}`）推送，回答的增量是 `{type:"oryn_aside_delta", id, delta}`
+         */
+        ThreadAside: {
+            id: string;
+            /**
+             * Format: int64
+             * @description 发出时线程的最大 seq：排在这一条之后
+             */
+            afterSeq: number;
+            question: string;
+            answer: string;
+            /** @description 模型整理后转给主任务的要求；没有转时为空 */
+            request: string;
+            status: components["schemas"]["ThreadAsideStatus"];
+            handling: components["schemas"]["ThreadAsideHandling"];
+            /** Format: int64 */
+            createdAt: number;
+        };
+        /**
+         * @description `running` 正在答；`done` 答完；`failed` 没答完
+         * @enum {string}
+         */
+        ThreadAsideStatus: "running" | "done" | "failed";
+        /**
+         * @description `none` 没有转给主任务；`sending` 正在转；`sent` 已把 `request` 转给主任务；`original` 没答完，原话已转给主任务；
+         *     `returned` 没答完，原话退回了输入框；`steered` 主人把它改成了引导
+         * @enum {string}
+         */
+        ThreadAsideHandling: "none" | "sending" | "sent" | "original" | "returned" | "steered";
         /** @description 控制面受理了、还没写给 agent 的一条消息 */
         WaitingMessage: {
             key: string;
@@ -21360,7 +23028,7 @@ export interface components {
          *     之一且带字符串 `id`（与 omp `dispatchRpcControlFrame` 的判定一致），否则回 `error{code:"invalid_frame"}`。
          *     `extension_ui_response` 先到先得：交到发起请求的 agent 进程之后才广播 `ui.resolved`。
          *     带 `id` 时有回执：受理后回 `res{id, response:{success:true}}`，没有受理回 `error{id, code}`（请求已被别的作答答掉为
-         *     `ui_resolved`，没有送达为 `answer_undelivered`，无法确认为 `answer_unconfirmed`）。没等到回执时用同一个 `key` 重发：
+         *     `ui_resolved`，没有人作答就过期、撤回了为 `ui_expired`，没有送达为 `answer_undelivered`，无法确认为 `answer_unconfirmed`）。没等到回执时用同一个 `key` 重发：
          *     请求已被这个 key 答掉就再回一次成功，不会重复下发。
          */
         WsClientUiResponse: {
@@ -21439,7 +23107,7 @@ export interface components {
             roomId: components["schemas"]["RoomId"];
         };
         /** @description 服务端 → 客户端 WS 消息 */
-        WsServerMessage: components["schemas"]["WsServerIndex"] | components["schemas"]["WsServerIndexPatch"] | components["schemas"]["WsServerThreadSnapshot"] | components["schemas"]["WsServerEntries"] | components["schemas"]["WsServerFrame"] | components["schemas"]["WsServerRes"] | components["schemas"]["WsServerUiResolved"] | components["schemas"]["WsServerLiveReset"] | components["schemas"]["WsServerTranscriptReset"] | components["schemas"]["WsServerPlanResolved"] | components["schemas"]["WsServerAgentWaiting"] | components["schemas"]["WsServerAgentStatus"] | components["schemas"]["WsServerAgentTurn"] | components["schemas"]["WsServerStopTicket"] | components["schemas"]["WsServerOrb"] | components["schemas"]["WsServerError"] | components["schemas"]["WsServerPong"] | components["schemas"]["WsServerTermLagged"] | components["schemas"]["WsServerTermResized"] | components["schemas"]["WsServerUiOpen"] | components["schemas"]["WsServerNotification"] | components["schemas"]["WsServerNotificationsRead"] | components["schemas"]["WsServerNotificationsResolved"] | components["schemas"]["WsServerSchedulesChanged"] | components["schemas"]["WsServerGitHubChanged"] | components["schemas"]["WsServerSshChanged"] | components["schemas"]["WsServerComposerChanged"] | components["schemas"]["WsServerComposerDraft"] | components["schemas"]["WsServerAssistantIdentityChanged"] | components["schemas"]["WsServerAssistantGateChanged"] | components["schemas"]["WsServerBotsChanged"] | components["schemas"]["WsServerAttentionChanged"] | components["schemas"]["WsServerRoomsChanged"] | components["schemas"]["WsServerRoomMessage"] | components["schemas"]["WsServerBoxesChanged"] | components["schemas"]["WsServerSandboxesChanged"] | components["schemas"]["WsServerProjectRepoChanged"] | components["schemas"]["WsServerProjectTodosChanged"] | components["schemas"]["WsServerSpaceNotesChanged"] | components["schemas"]["WsServerOwnerQuestionsChanged"] | components["schemas"]["WsServerProjectLinksChanged"] | components["schemas"]["WsServerWorkItemsChanged"] | components["schemas"]["WsServerMainTurnTitle"] | components["schemas"]["WsServerArtifactsChanged"] | components["schemas"]["WsServerArtifactVersion"] | components["schemas"]["WsServerArtifactActivity"] | components["schemas"]["WsServerArtifactComments"] | components["schemas"]["WsServerArtifactCanvas"] | components["schemas"]["WsServerArtifactConsent"] | components["schemas"]["WsServerBrowserRelayState"] | components["schemas"]["WsServerBrowserRelayClients"];
+        WsServerMessage: components["schemas"]["WsServerIndex"] | components["schemas"]["WsServerIndexPatch"] | components["schemas"]["WsServerThreadSnapshot"] | components["schemas"]["WsServerEntries"] | components["schemas"]["WsServerFrame"] | components["schemas"]["WsServerRes"] | components["schemas"]["WsServerUiResolved"] | components["schemas"]["WsServerLiveReset"] | components["schemas"]["WsServerTranscriptReset"] | components["schemas"]["WsServerPlanResolved"] | components["schemas"]["WsServerAgentWaiting"] | components["schemas"]["WsServerAgentStatus"] | components["schemas"]["WsServerAgentTurn"] | components["schemas"]["WsServerStopTicket"] | components["schemas"]["WsServerOrb"] | components["schemas"]["WsServerError"] | components["schemas"]["WsServerPong"] | components["schemas"]["WsServerTermLagged"] | components["schemas"]["WsServerTermResized"] | components["schemas"]["WsServerUiOpen"] | components["schemas"]["WsServerNotification"] | components["schemas"]["WsServerNotificationsRead"] | components["schemas"]["WsServerNotificationsResolved"] | components["schemas"]["WsServerSchedulesChanged"] | components["schemas"]["WsServerGitHubChanged"] | components["schemas"]["WsServerSshChanged"] | components["schemas"]["WsServerComposerChanged"] | components["schemas"]["WsServerComposerDraft"] | components["schemas"]["WsServerAssistantIdentityChanged"] | components["schemas"]["WsServerAssistantGateChanged"] | components["schemas"]["WsServerBotsChanged"] | components["schemas"]["WsServerCharactersChanged"] | components["schemas"]["WsServerAttentionChanged"] | components["schemas"]["WsServerRoomsChanged"] | components["schemas"]["WsServerRoomMessage"] | components["schemas"]["WsServerBoxesChanged"] | components["schemas"]["WsServerSandboxesChanged"] | components["schemas"]["WsServerProjectRepoChanged"] | components["schemas"]["WsServerProjectTodosChanged"] | components["schemas"]["WsServerSpaceNotesChanged"] | components["schemas"]["WsServerOwnerQuestionsChanged"] | components["schemas"]["WsServerProjectLinksChanged"] | components["schemas"]["WsServerWorkItemsChanged"] | components["schemas"]["WsServerMainTurnTitle"] | components["schemas"]["WsServerArtifactsChanged"] | components["schemas"]["WsServerArtifactVersion"] | components["schemas"]["WsServerArtifactActivity"] | components["schemas"]["WsServerArtifactComments"] | components["schemas"]["WsServerArtifactCanvas"] | components["schemas"]["WsServerArtifactConsent"] | components["schemas"]["WsServerBrowserRelayState"] | components["schemas"]["WsServerBrowserRelayClients"];
         /** @description 线程摘要全量（连接建立后首条） */
         WsServerIndex: {
             /**
@@ -21525,6 +23193,8 @@ export interface components {
             orb?: components["schemas"]["Orb"];
             /** @description 线程换到新环境时机器不见了、保留到主人删除的旧 orb（`Orb.kept`）；没有时省略 */
             keptOrbs?: components["schemas"]["Orb"][];
+            /** @description 这个线程的旁问，按在对话里的位置；没有时省略 */
+            asides?: components["schemas"]["ThreadAside"][];
             agent: components["schemas"]["AgentLiveState"];
             /** @description 同 `Thread.leafEntryId`（空串 = 空分支） */
             leafEntryId?: string;
@@ -21862,6 +23532,16 @@ export interface components {
              * @enum {string}
              */
             type: "bots.changed";
+        };
+        /** @description 角色库或制作角色的进度变了；发给全部私有连接 */
+        WsServerCharactersChanged: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "characters.changed";
+            /** @description 有进展的那次活；省略 = 角色库变了 */
+            jobId?: string;
         };
         /**
          * @description M48：跨 Bot 的「等你的」可能变了（卡片挂出 / 解决、守门人排队变化、电脑屏上的 `desktop_ask_user` 变化、Bot 派出的工作线程
@@ -22730,7 +24410,7 @@ export interface components {
             endOffset: number;
             lines: string[];
             /**
-             * @description M51：本批中 assistant 消息行里内嵌的本地媒体快照（orbd 已把文件写进 `<ompAgentDir>/blobs/<sha256>`，控制面按 `blob.fetch` 取回）。
+             * @description M51：本批中 assistant 消息行里内嵌的本地媒体、`desktop_record` 结果行里录像的快照（orbd 已把文件写进 `<ompAgentDir>/blobs/<sha256>`，控制面按 `blob.fetch` 取回）。
              *     `line` 是该行在 `lines` 里的下标；每行至多 16 项。不合格的项（下标越界、sha 不是 64 位 hex、mime 不在白名单、size 超过 100 MiB、target 超过 1024 字节）由控制面丢弃。
              */
             embeds?: components["schemas"]["LinkCtlEntryEmbed"][];
@@ -22742,6 +24422,8 @@ export interface components {
             /** Format: int64 */
             size: number;
             mime: string;
+            /** @description 实际读到的文件名；旧 orbd 不带。不是 `target` 可能指的文件名时控制面忽略它 */
+            name?: string;
         };
         /** @description `accepted=false` 表示 `baseOffset` 与服务端游标不符，orbd 应从 `offset` 重发 */
         LinkCtlEntriesAppendResult: {
@@ -22769,7 +24451,10 @@ export interface components {
             exitCode?: number;
             /** @description `exited` 时 stderr 尾部 20 行 */
             stderrTail?: string;
-            /** @description `exited` 时剩余自动重启次数；0 表示不再重启 */
+            /**
+             * @description `exited` 时剩余自动重启次数；0 表示不再重启。启动被慢磁盘拖住（超时没有就绪，或 agent.db 被锁着而退出）不占次数，
+             *     orbd 会一直重试，此时至少为 1；连续 30 分钟都没能就绪才报 0。
+             */
             restartsLeft?: number;
             /**
              * @description `exited` 且是崩溃（带 restartsLeft）时：进程退出时正处在回合中（收到过 agent_start、还没有终结的 agent_end）。
@@ -23246,7 +24931,7 @@ export interface components {
         /**
          * @description orbd→orynd：勾选调用方线程所属项目里的一条未完成待办（谁登记的、有没有线程承接都可以），记下 `doneThreadId` = 调用方线程，
          *     可附 `commit`。已完成 → `invalid_request`；`commit` 不是 7–64 位十六进制 → `invalid_request`；不存在 → `not_found`。
-         *     每线程 30 次 / 10 分钟、100 次 / 24 小时，超出 → `rate_limited`；记操作记录 `done_todo`。主人可以随时重新打开。
+         *     每线程 30 次 / 10 分钟，超出 → `rate_limited`；记操作记录 `done_todo`。主人可以随时重新打开。
          */
         LinkCtlTodoDoneParams: {
             threadId: components["schemas"]["ThreadId"];
@@ -23613,6 +25298,8 @@ export interface components {
             appendSystemPrompt?: string;
             /** @description 工作线程允许的工具白名单（省略 = 不限制；空数组 `[]` = 禁用全部内置工具；由 orbd 在启动时与实际注册工具取交集生效）；只有普通工作线程接受 */
             tools?: string[];
+            /** @description 换人查的检查对话：系统提示词不加 orb 的操作说明（开线程、部署、定时……），不加载技能；只有普通工作线程接受 */
+            bare?: boolean;
             language?: components["schemas"]["LanguageCode"];
             /**
              * @description M33：是否给工作线程主 agent 视图工具（render_ui / render_html）。为真时 orbd 设 `ORYN_VIEW_TOOLS` 指向受管的
@@ -23995,7 +25682,7 @@ export interface components {
             state: components["schemas"]["ThreadState"];
             /** @description `state` ∈ {`idle`, `awaiting_input`, `error`} */
             settled: boolean;
-            /** @description 最后一条 assistant 消息的文本（截断到 8000 字符） */
+            /** @description 最近一轮说完的全部答复（至多 8000 字符） */
             lastAssistantText?: string;
             /** @description 线程在 Web 上的地址（`<public_url>/t/<id>`） */
             url: string;
@@ -24265,6 +25952,8 @@ export interface components {
         OrbScreenQuery: components["schemas"]["OrbScreenId"];
         AttachmentIdPath: components["schemas"]["AttachmentId"];
         AssistantFileIdPath: components["schemas"]["AssistantFileId"];
+        CharacterJobIdPath: string;
+        CharacterIdPath: components["schemas"]["CharacterId"];
         ArtifactIdPath: components["schemas"]["ArtifactId"];
         ArtifactOfficeSessionIdPath: components["schemas"]["ArtifactOfficeSessionId"];
         ArtifactVersionPath: number;
@@ -24339,6 +26028,8 @@ export interface components {
         GitDiffContextQuery: number;
         /** @description 分支、标签或提交 sha；缺省 = 仓库状态里的 `baseBranch` */
         RepoRefQuery: string;
+        /** @description `agent:<agent>`、`role:<role>` 或 `author:<小写邮箱>`；取自 `ProjectRepoPersonActivity.key` */
+        RepoWhoQuery: string;
         /** @description 仓库内相对路径；空 = 根 */
         RepoPathQuery: string;
         RepoShaPath: string;
@@ -24368,6 +26059,8 @@ export interface components {
         StatsThreadQuery: components["schemas"]["ThreadId"];
         /** @description 只统计该模型（`<provider>/<model>`）；生效时 `toolCalls` / `toolErrors` / `turns` 为 0 */
         StatsModelQuery: string;
+        /** @description 只统计该供应商（模型键 `<provider>/<model>` 的前半）；生效时 `toolCalls` / `toolErrors` / `turns` 为 0 */
+        StatsProviderQuery: string;
         /** @description 只统计该 orb */
         StatsOrbQuery: components["schemas"]["OrbId"];
         /** @description 非时间分组按成本降序保留的组数，其余折叠成 `key = "__other__"` 的一项 */
@@ -25686,6 +27379,16 @@ export interface operations {
                 /** @description 上一页返回的 `nextCursor` */
                 cursor?: components["parameters"]["RepoCursorQuery"];
                 limit?: number;
+                /** @description 只沿第一个父提交走（主线）：一次合入算一条 */
+                firstParent?: boolean;
+                /** @description 一个合并提交的 sha：只列它带进来的提交（不含它自己），忽略 `ref`、`path`、`q` 与 `who`；不是合并提交时为空 */
+                merge?: string;
+                /** @description 按空白切成词，标题、作者、线程标题、role、`#编号`、sha（至少 4 位）里都要找得到，不分大小写 */
+                q?: string;
+                /** @description `agent:<agent>`、`role:<role>` 或 `author:<小写邮箱>`；取自 `ProjectRepoPersonActivity.key` */
+                who?: components["parameters"]["RepoWhoQuery"];
+                /** @description 带上每个提交的改动大小（`stat`）；算过的存在镜像目录里，不重算 */
+                stats?: boolean;
             };
             header?: never;
             path: {
@@ -25738,6 +27441,8 @@ export interface operations {
                 path: components["parameters"]["GitDiffPathQuery"];
                 /** @description 重命名 / 复制前的路径（`GitFileChange.oldPath`） */
                 oldPath?: components["parameters"]["GitDiffOldPathQuery"];
+                /** @description unified diff 每处改动前后各保留的上下文行数（`git diff -U<n>`）；0 表示只显示改动行 */
+                context?: components["parameters"]["GitDiffContextQuery"];
             };
             header?: never;
             path: {
@@ -25748,7 +27453,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description 文件 diff（`-U3`，≤1MiB） */
+            /** @description 文件 diff（≤1MiB） */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -25779,6 +27484,238 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProjectRepoCommitAvatars"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getProjectRepoActivity: {
+        parameters: {
+            query: {
+                /** @description 分支、标签或提交 sha；缺省 = 仓库状态里的 `baseBranch` */
+                ref?: components["parameters"]["RepoRefQuery"];
+                /** @description `agent:<agent>`、`role:<role>` 或 `author:<小写邮箱>`；取自 `ProjectRepoPersonActivity.key` */
+                who?: components["parameters"]["RepoWhoQuery"];
+                /** @description IANA 时区名 */
+                tz: string;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 按天汇总 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectRepoActivity"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getProjectRepoAnalysis: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 合入与文件 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectRepoAnalysis"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getProjectRepoDelivery: {
+        parameters: {
+            query?: {
+                /** @description 上次没取到时马上再取一次，不等 2 分钟 */
+                retry?: boolean;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description PR 与检查 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectRepoDelivery"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getProjectRepoCounts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 数目 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectRepoCounts"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listProjectRepoBranches: {
+        parameters: {
+            query?: {
+                /** @description 上次没问到 GitHub 时马上再问一次，不等 2 分钟 */
+                retry?: boolean;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 分支 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectRepoBranchList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listProjectRepoTags: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 版本 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectRepoTagList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getProjectRepoReleaseNotes: {
+        parameters: {
+            query: {
+                tag: string;
+                /** @description 上次没问到 GitHub 时马上再问一次，不等 2 分钟 */
+                retry?: boolean;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 发布说明；都没有时 `body` 省略 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectRepoReleaseNotes"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    compareProjectRepo: {
+        parameters: {
+            query?: {
+                /** @description 从哪个分支、标签或提交之后算起；省略时从头算起 */
+                from?: string;
+                /** @description 到哪个分支、标签或提交为止；省略时取基线分支 */
+                to?: string;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 合入与文件差异 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectRepoComparison"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listProjectRepoPaths: {
+        parameters: {
+            query?: {
+                /** @description 分支、标签或提交 sha；缺省 = 仓库状态里的 `baseBranch` */
+                ref?: components["parameters"]["RepoRefQuery"];
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 文件路径 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectRepoPaths"];
                 };
             };
             default: components["responses"]["Error"];
@@ -27672,6 +29609,106 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    listThreadChecks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 检查列表 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThreadCheckList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getThreadReview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 没开过时 `review` 省略、`steps` 为空 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThreadReviewDetail"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    putThreadReview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ThreadReviewSettings"];
+            };
+        };
+        responses: {
+            /** @description 现在的样子 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThreadReview"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    actOnThreadReview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ThreadReviewActionRequest"];
+            };
+        };
+        responses: {
+            /** @description 现在的样子 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThreadReview"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     listThreadShares: {
         parameters: {
             query?: never;
@@ -28788,6 +30825,255 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    listOrbGitTurns: {
+        parameters: {
+            query?: {
+                /**
+                 * @description 发起请求的线程（M11b）：须是该 orb 上的线程（否则 400 `invalid_request`）；该线程有工作目录（`Thread.cwd`）时，
+                 *     控制面以请求头 `X-Oryn-Workdir` 把它转给 orbd，文件与改动的范围、`root` 的缺省值随之改为该目录。
+                 *     runner 的 orb 必须带（否则 400 `thread_required`）；普通 orb 可省略，行为与 M3 相同。
+                 */
+                thread?: components["parameters"]["OrbThreadQuery"];
+                /** @description 为真时只要撤回记录：`turns` 为空，不必逐轮比较快照 */
+                undos?: boolean;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["OrbIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitTurnList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getOrbTurnShip: {
+        parameters: {
+            query: {
+                /**
+                 * @description 发起请求的线程（M11b）：须是该 orb 上的线程（否则 400 `invalid_request`）；该线程有工作目录（`Thread.cwd`）时，
+                 *     控制面以请求头 `X-Oryn-Workdir` 把它转给 orbd，文件与改动的范围、`root` 的缺省值随之改为该目录。
+                 *     runner 的 orb 必须带（否则 400 `thread_required`）；普通 orb 可省略，行为与 M3 相同。
+                 */
+                thread?: components["parameters"]["OrbThreadQuery"];
+                /** @description 本轮首条用户消息的 entryId */
+                turn: string;
+                /** @description 基线分支名（如 `main`） */
+                base?: components["parameters"]["GitBaseQuery"];
+                /** @description 关联仓库的基线，每项是 `挂载名:分支` */
+                bases?: string[];
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["OrbIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitTurnShip"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getOrbTurnShipped: {
+        parameters: {
+            query: {
+                /**
+                 * @description 发起请求的线程（M11b）：须是该 orb 上的线程（否则 400 `invalid_request`）；该线程有工作目录（`Thread.cwd`）时，
+                 *     控制面以请求头 `X-Oryn-Workdir` 把它转给 orbd，文件与改动的范围、`root` 的缺省值随之改为该目录。
+                 *     runner 的 orb 必须带（否则 400 `thread_required`）；普通 orb 可省略，行为与 M3 相同。
+                 */
+                thread?: components["parameters"]["OrbThreadQuery"];
+                /** @description 本轮首条用户消息的 entryId */
+                turn: string;
+                /** @description 基线分支名（如 `main`） */
+                base?: components["parameters"]["GitBaseQuery"];
+                /** @description 关联仓库的基线，每项是 `挂载名:分支` */
+                bases?: string[];
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["OrbIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitTurnShipped"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    previewOrbTurnUndo: {
+        parameters: {
+            query?: {
+                /**
+                 * @description 发起请求的线程（M11b）：须是该 orb 上的线程（否则 400 `invalid_request`）；该线程有工作目录（`Thread.cwd`）时，
+                 *     控制面以请求头 `X-Oryn-Workdir` 把它转给 orbd，文件与改动的范围、`root` 的缺省值随之改为该目录。
+                 *     runner 的 orb 必须带（否则 400 `thread_required`）；普通 orb 可省略，行为与 M3 相同。
+                 */
+                thread?: components["parameters"]["OrbThreadQuery"];
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["OrbIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TurnUndoPreviewRequest"];
+            };
+        };
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TurnUndoPreview"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getOrbTurnUndoDiff: {
+        parameters: {
+            query: {
+                /**
+                 * @description 发起请求的线程（M11b）：须是该 orb 上的线程（否则 400 `invalid_request`）；该线程有工作目录（`Thread.cwd`）时，
+                 *     控制面以请求头 `X-Oryn-Workdir` 把它转给 orbd，文件与改动的范围、`root` 的缺省值随之改为该目录。
+                 *     runner 的 orb 必须带（否则 400 `thread_required`）；普通 orb 可省略，行为与 M3 相同。
+                 */
+                thread?: components["parameters"]["OrbThreadQuery"];
+                /**
+                 * @description M53：关联仓库的挂载名，仓库为 `$HOME/workspace/linked/<mount>`；与 `root` 同时给出 → 400。目录不存在时结果同「不是仓库」。
+                 *     控制面代理在带 `mount` 时按 orb 的挂载取该关联项目的 `baseBranch` 补 `base`；orb 没有这个挂载 → 404。
+                 */
+                mount?: components["parameters"]["GitMountQuery"];
+                /** @description 预览给出的树（`TurnUndoRepo` 的 `now`、`end` 或 `target`） */
+                from: string;
+                to: string;
+                path: string;
+                /** @description 重命名 / 复制前的路径（`GitFileChange.oldPath`） */
+                oldPath?: components["parameters"]["GitDiffOldPathQuery"];
+                /** @description unified diff 每处改动前后各保留的上下文行数（`git diff -U<n>`）；0 表示只显示改动行 */
+                context?: components["parameters"]["GitDiffContextQuery"];
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["OrbIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitFileDiff"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    undoOrbTurns: {
+        parameters: {
+            query?: {
+                /**
+                 * @description 发起请求的线程（M11b）：须是该 orb 上的线程（否则 400 `invalid_request`）；该线程有工作目录（`Thread.cwd`）时，
+                 *     控制面以请求头 `X-Oryn-Workdir` 把它转给 orbd，文件与改动的范围、`root` 的缺省值随之改为该目录。
+                 *     runner 的 orb 必须带（否则 400 `thread_required`）；普通 orb 可省略，行为与 M3 相同。
+                 */
+                thread?: components["parameters"]["OrbThreadQuery"];
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["OrbIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TurnUndoRequest"];
+            };
+        };
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TurnUndoRecord"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    restoreOrbTurnUndo: {
+        parameters: {
+            query?: {
+                /**
+                 * @description 发起请求的线程（M11b）：须是该 orb 上的线程（否则 400 `invalid_request`）；该线程有工作目录（`Thread.cwd`）时，
+                 *     控制面以请求头 `X-Oryn-Workdir` 把它转给 orbd，文件与改动的范围、`root` 的缺省值随之改为该目录。
+                 *     runner 的 orb 必须带（否则 400 `thread_required`）；普通 orb 可省略，行为与 M3 相同。
+                 */
+                thread?: components["parameters"]["OrbThreadQuery"];
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["OrbIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TurnUndoRestoreRequest"];
+            };
+        };
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TurnUndoRestoreResult"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     listOrbGitCommits: {
         parameters: {
             query?: {
@@ -29690,6 +31976,244 @@ export interface operations {
                 };
                 content: {
                     "*/*": string;
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listCharacters: {
+        parameters: {
+            query?: {
+                deleted?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 角色 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CharacterList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getCharacter: {
+        parameters: {
+            query?: {
+                /** @description 要哪一版的角色包；省略 = 现在用的 */
+                version?: number;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["CharacterIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 角色 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CharacterDetail"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteCharacter: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["CharacterIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 移走后的角色 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CharacterInfo"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    restoreCharacter: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["CharacterIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 恢复后的角色 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CharacterInfo"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listCharacterVersions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["CharacterIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 每一版 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CharacterVersionList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    useCharacterVersion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["CharacterIdPath"];
+                version: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 换好的角色 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CharacterInfo"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getCharacterFile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["CharacterIdPath"];
+                sha256: components["schemas"]["Sha256"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 图片 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/*": string;
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getCharacterJob: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                jobId: components["parameters"]["CharacterJobIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 进度 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CharacterJob"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getCharacterJobPicture: {
+        parameters: {
+            query?: {
+                /** @description 哪一张；只用来让换了图之后不取旧缓存 */
+                v?: string;
+            };
+            header?: never;
+            path: {
+                jobId: components["parameters"]["CharacterJobIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 图片 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/webp": string;
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    cancelCharacterJob: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                jobId: components["parameters"]["CharacterJobIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 停下后的进度 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CharacterJob"];
                 };
             };
             default: components["responses"]["Error"];
@@ -30640,6 +33164,59 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WithheldAttachments"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    recordHomeComposerDerivation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ComposerDerivationInput"];
+            };
+        };
+        responses: {
+            /** @description 这个输入框现有的不可发送记录 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WithheldAttachments"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getHomeComposerImageHistory: {
+        parameters: {
+            query: {
+                /** @description 这张图的附件条目 key、附件 id、文件库文件 id */
+                ref: string[];
+                /** @description 图片字节的 sha256（十六进制） */
+                image?: string;
+                /** @description 它是打好码的副本：只看同源里没有遮全的版本；省略时这一份自己发过也算 */
+                masked?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 查得到的依据 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComposerImageHistory"];
                 };
             };
             default: components["responses"]["Error"];
@@ -31635,6 +34212,38 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    getThreadOutline: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 提问目录 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThreadOutline"];
+                };
+            };
+            /** @description `search_timeout`：超过服务端期限被中断（带 `Retry-After`），稍后重试 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     findInThread: {
         parameters: {
             query: {
@@ -31711,6 +34320,16 @@ export interface operations {
                 thread?: components["parameters"]["StatsThreadQuery"];
                 /** @description 只统计该模型（`<provider>/<model>`）；生效时 `toolCalls` / `toolErrors` / `turns` 为 0 */
                 model?: components["parameters"]["StatsModelQuery"];
+                /** @description 只统计该供应商（模型键 `<provider>/<model>` 的前半）；生效时 `toolCalls` / `toolErrors` / `turns` 为 0 */
+                provider?: components["parameters"]["StatsProviderQuery"];
+                /** @description 比较段的起点（含） */
+                compareFrom?: components["schemas"]["TimestampMs"];
+                /** @description 比较段的终点（不含） */
+                compareTo?: components["schemas"]["TimestampMs"];
+                /** @description 只对 `groupBy=thread` 有效：各组带上 `models`（花费最多的至多 3 个模型） */
+                models?: boolean;
+                /** @description 为 `false` 时不统计工具调用与回合（`toolCalls / toolErrors / turns` 为 0，没有请求的分组不出现），查得更快 */
+                tools?: boolean;
                 /** @description 非时间分组按成本降序保留的组数，其余折叠成 `key = "__other__"` 的一项 */
                 limit?: components["parameters"]["StatsLimitQuery"];
                 /** @description `csv` 返回 `text/csv; charset=utf-8` 附件（列见 docs/protocol.md「M10：统计分析」） */
@@ -31737,6 +34356,46 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    getUsageChanges: {
+        parameters: {
+            query: {
+                by: "model" | "provider" | "thread" | "project" | "space" | "purpose";
+                metric?: "cost" | "tokens" | "requests";
+                from: components["schemas"]["TimestampMs"];
+                to: components["schemas"]["TimestampMs"];
+                compareFrom: components["schemas"]["TimestampMs"];
+                compareTo: components["schemas"]["TimestampMs"];
+                /** @description 只统计该项目（项目 id）；字面量 `none` = 无项目 */
+                project?: components["parameters"]["StatsProjectQuery"];
+                /** @description 只统计该 Space（Space id）；字面量 `none` = 不在任何 Space */
+                space?: components["parameters"]["StatsSpaceQuery"];
+                /** @description 只统计该线程 */
+                thread?: components["parameters"]["StatsThreadQuery"];
+                /** @description 只统计该模型（`<provider>/<model>`）；生效时 `toolCalls` / `toolErrors` / `turns` 为 0 */
+                model?: components["parameters"]["StatsModelQuery"];
+                /** @description 只统计该供应商（模型键 `<provider>/<model>` 的前半）；生效时 `toolCalls` / `toolErrors` / `turns` 为 0 */
+                provider?: components["parameters"]["StatsProviderQuery"];
+                /** @description 增、减两侧各自列出的组数 */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 变化 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UsageChanges"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     exportUsageRecords: {
         parameters: {
             query?: {
@@ -31752,6 +34411,8 @@ export interface operations {
                 thread?: components["parameters"]["StatsThreadQuery"];
                 /** @description 只统计该模型（`<provider>/<model>`）；生效时 `toolCalls` / `toolErrors` / `turns` 为 0 */
                 model?: components["parameters"]["StatsModelQuery"];
+                /** @description 只统计该供应商（模型键 `<provider>/<model>` 的前半）；生效时 `toolCalls` / `toolErrors` / `turns` 为 0 */
+                provider?: components["parameters"]["StatsProviderQuery"];
             };
             header?: never;
             path?: never;
@@ -35522,6 +38183,35 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["RoomMembersInput"];
+            };
+        };
+        responses: {
+            /** @description 改后的房间 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Room"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    updateRoomMember: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 房间 id（`room_<ULID>`）或 8 位短 id */
+                id: components["parameters"]["RoomIdPath"];
+                botId: components["schemas"]["BotId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RoomMemberUpdate"];
             };
         };
         responses: {

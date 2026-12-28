@@ -20,8 +20,10 @@
  * M49 事项：主线页（含窄屏现场）按 `?item=N` 打开事项对话框（`MainlineItems`），范围内的事项链接只改这个参数。
  */
 import {
+	type CSSProperties,
 	type ReactNode,
 	useCallback,
+	useContext,
 	useEffect,
 	useLayoutEffect,
 	useRef,
@@ -29,7 +31,6 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate, useParams } from "react-router";
-import { useAttention } from "../api/attention-queries";
 import { ensureBotMain, useBots } from "../api/bot-queries";
 import { useCoordinatorStatus } from "../api/coordinator-queries";
 import { AssistantMark } from "../components/assistant/AssistantMark";
@@ -37,15 +38,18 @@ import { BotBranchHeader } from "../components/assistant/BotBranchHeader";
 import {
 	BotHeroHeader,
 	HERO,
-	HeroPickerContext,
 	type HeroSide,
 	HeroSideContext,
 } from "../components/assistant/BotHeroHeader";
-import { BotSide } from "../components/assistant/BotSide";
+import { BotRail } from "../components/assistant/BotRail";
 import { useBotName } from "../components/assistant/bot-name";
+import { useBotWaiting } from "../components/assistant/bot-waiting";
+import { useComputerView } from "../components/assistant/computer-view";
 import { useConversationActions } from "../components/assistant/conversation-actions";
 import { NotFoundPage } from "../components/layout/NotFoundPage";
 import { PageHeader } from "../components/layout/PageHeader";
+import { RailToggle } from "../components/rail/RailToggle";
+import { useRailFocus } from "../components/rail/use-rail-focus";
 import { CoordinatorHeader } from "../components/thread/CoordinatorHeader";
 import { COMPACT_HEADER_VEIL } from "../components/thread/ThreadHeader";
 import { usePendingPrompts } from "../components/transcript/pending-prompt";
@@ -61,15 +65,22 @@ import { useItemParam, WorkItemHost } from "../components/workitems/item-link";
 import { WorkItemDialog } from "../components/workitems/WorkItemDialog";
 import { useAssistantMain } from "../lib/assistant-conversations";
 import { botSettingsPath, PRIMARY_BOT_ID, threadBotId } from "../lib/bots";
-import { useIntentKey } from "../lib/intent";
+import { ConversationThreadContext } from "../lib/conversation-thread";
+import { useChatKey } from "../lib/intent";
 import { NativeHeaderContext } from "../lib/native-header";
 import { parseTitleCard } from "../lib/title";
-import { useBreakpoint, useViewportSegments } from "../lib/viewport";
+import {
+	useBreakpoint,
+	useSafeTop,
+	useViewportSegments,
+} from "../lib/viewport";
 import { patchComposerDraft, useComposerDraft } from "../state/composer-drafts";
 import { useIndex, useThread, useThreadGone } from "../state/stores";
-import { uiStore, useUi } from "../state/ui";
+import { SIDE_MIN_WIDTH, uiStore, useUi } from "../state/ui";
 import {
 	DC_SHEET_RIGHT,
+	PANEL_W,
+	PanelResizer,
 	type ScreenHeaderLayout,
 	ThreadScreen,
 } from "./ThreadPage";
@@ -192,6 +203,9 @@ function AssistantHeader({
 	const current = useIndex((s) => s.threads[threadId]);
 	const botId = current ? threadBotId(current) : PRIMARY_BOT_ID;
 	const actions = useConversationActions({ threadId, botId, available });
+	const side = useContext(HeroSideContext);
+	// 宽屏右侧栏开着时，收起它的按钮在那边
+	const wide = useBreakpoint() === "expanded";
 	const error = actions.error;
 	// omp 标题卡拆成 图标 + 标题 + 代码徽标（同线程页头）
 	const card = current ? parseTitleCard(current.title) : undefined;
@@ -242,6 +256,16 @@ function AssistantHeader({
 							<IconButton icon="more" label={t("assistant.actions")} {...p} />
 						)}
 					/>
+					{side && !(side.open && wide) && (
+						<div className="glass ml-1 flex h-10 items-center rounded-full px-0.5">
+							<RailToggle
+								open={side.open}
+								waiting={side.waiting}
+								onToggle={() => side.toggle()}
+								className="relative inline-grid h-9 w-11 place-items-center rounded-full text-fg transition-colors duration-150 hover:bg-hover"
+							/>
+						</div>
+					)}
 					{/* 对话框经 portal 渲染到 body，放在动作槽里只为就近持有状态 */}
 					{actions.dialogs}
 				</>
@@ -333,35 +357,44 @@ function FirstRunEmpty({
 	);
 }
 
-/** 主线的布局：聊天 + 现场（见文件头）。`screen` 按给的参数渲染聊天的 `ThreadScreen`。 */
-function MainlineLayout({
+/** 对话 + 右侧栏（见文件头），主线与旁支共用。`screen` 按给的参数渲染对话的 `ThreadScreen`。 */
+function RailLayout({
 	threadId,
 	botId,
-	header,
+	main,
+	available,
 	screen,
 }: {
 	threadId: string;
 	botId: string;
-	header: (layout: ScreenHeaderLayout) => ReactNode;
+	main: boolean;
+	available: boolean;
 	screen: (opts: { edgeRight?: boolean; hidden?: boolean }) => ReactNode;
 }): ReactNode {
 	const { t } = useTranslation();
 	const bp = useBreakpoint();
 	const segments = useViewportSegments();
+	const safeTop = useSafeTop();
+	const chatRef = useRef<HTMLDivElement>(null);
+	const sideRef = useRef<HTMLElement>(null);
 	const sideOpen = useUi((s) => s.botSideOpen);
-	// 窄屏的标签按 Bot 记：换 Bot 时回到聊天
-	const [picked, setPicked] = useState<{ botId: string; tab: MainTab }>({
-		botId,
+	const sideWidth = useUi((s) => s.botSideWidth);
+	// 窄屏切到哪一页按对话记：换对话时回到聊天
+	const [picked, setPicked] = useState<{ threadId: string; tab: MainTab }>({
+		threadId,
 		tab: "chat",
 	});
-	const tab = picked.botId === botId ? picked.tab : "chat";
-	const setTab = (next: MainTab) => setPicked({ botId, tab: next });
-	const intentKey = useIntentKey();
+	const tab = picked.threadId === threadId ? picked.tab : "chat";
+	const setTab = (next: MainTab) => setPicked({ threadId, tab: next });
+	const showChat = () => {
+		if (bp !== "expanded" && !segments) setTab("chat");
+	};
+	const chatKey = useChatKey();
 	useLayoutEffect(() => {
-		if (intentKey) setPicked((cur) => ({ ...cur, tab: "chat" }));
-	}, [intentKey]);
-	const waiting = useAttention(botId).data?.waiting.length ?? 0;
-	// 页头的「现场」钮：expanded 开合右列，窄屏在聊天与现场之间切换；双段视口右段常驻，不给钮
+		if (chatKey) setPicked((cur) => ({ ...cur, tab: "chat" }));
+	}, [chatKey]);
+	const waiting = useBotWaiting(botId)?.length ?? 0;
+	// 页头的开关：expanded 开合右列，窄屏在聊天与右侧栏之间切换；双段视口右段常驻，不给开关
 	const heroSide: HeroSide | null = segments
 		? null
 		: bp === "expanded"
@@ -375,89 +408,136 @@ function MainlineLayout({
 					toggle: () => setTab(tab === "side" ? "chat" : "side"),
 					waiting,
 				};
-	// 三种布局共用一棵树：旋转屏幕、折叠展开、调整窗口宽度时，输入框（光标、上传中的附件）与现场里写到一半的内容不重建。
-	// 双段：左段聊天，右段隔着铰链常驻现场；expanded：现场是右列，收起时聊天成为最右侧纸面；窄屏：聊天与现场两个标签
+	// 三种布局共用一棵树：旋转屏幕、折叠展开、调整窗口宽度时，输入框（光标、上传中的附件）与右侧栏里写到一半的内容不重建。
+	// 双段：左段聊天，右段隔着铰链常驻右侧栏；expanded：右侧栏是右列，收起时聊天成为最右侧纸面；窄屏：右侧栏是盖住聊天的一页
 	const tabbed = !segments && bp !== "expanded";
 	const away = tabbed && tab === "side";
 	const sideShown = segments !== null || (tabbed ? away : sideOpen);
-	// 现场首次露出后保持挂载：收起只用 hidden 退出布局，备忘草稿等局部状态不丢；从没露出过就不挂（省掉它的查询）
+	useRailFocus(sideShown, chatRef, sideRef);
+	// 能拖宽的右列（expanded 单段）
+	const column = !segments && !tabbed;
+	const [computer, setComputer] = useComputerView({
+		botId,
+		beside: !tabbed,
+		onOpen: () => {
+			if (tabbed) setTab("side");
+			else if (column) uiStore.getState().setBotSide(true);
+		},
+	});
+	// 收起右侧栏时电脑一起关掉，不在看不见的地方连着
+	const wasShown = useRef(sideShown);
+	useLayoutEffect(() => {
+		if (wasShown.current && !sideShown) setComputer(null);
+		wasShown.current = sideShown;
+	}, [sideShown, setComputer]);
+	// 放大的电脑铺满整页，盖住对话；对话照旧挂着
+	const cover = !tabbed && sideShown && computer?.big === true;
+	// 右侧栏首次露出后保持挂载：收起只用 hidden 退出布局，写到一半的内容不丢；从没露出过就不挂（省掉它的查询）
 	const [sideFor, setSideFor] = useState<string | null>(null);
 	if (sideShown && sideFor !== botId) setSideFor(botId);
 	return (
 		<HeroSideContext.Provider value={heroSide}>
 			<div
 				data-testid="assistant-page"
-				className="relative flex h-full min-w-0 flex-1"
+				className={`relative flex h-full min-w-0 flex-1 ${column ? "@container" : ""}`}
 			>
-				{/* 切到「现场」时聊天不用 display:none（虚拟列表会把在屏行测成 0），叠在原处、透明且 inert（同 Space 页） */}
+				{/* 切到右侧栏时聊天不用 display:none（虚拟列表会把在屏行测成 0），叠在原处、透明且 inert（同 Space 页） */}
 				<div
+					ref={chatRef}
 					data-testid={tabbed ? "assistant-chat" : undefined}
-					inert={away}
-					className={`flex h-full min-w-0 ${segments ? "" : "flex-1"} ${away ? "pointer-events-none absolute inset-0 opacity-0" : "relative"}`}
+					inert={away || cover}
+					className={`flex h-full min-w-0 ${segments ? "" : "flex-1"} ${away ? "pointer-events-none absolute inset-0 opacity-0" : cover ? "invisible relative" : "relative"}`}
 					style={segments ? { width: segments.left, flex: "none" } : undefined}
 				>
 					<NativeHeaderContext.Provider value={!away}>
 						{screen(
-							tabbed ? { hidden: away } : { edgeRight: !segments && !sideOpen },
+							tabbed
+								? { hidden: away }
+								: { edgeRight: !segments && !sideOpen, hidden: cover },
 						)}
 					</NativeHeaderContext.Provider>
 					{/* 第一次对话的空状态叠在聊天区上，让出头像页头 */}
-					<FirstRunEmpty botId={botId} threadId={threadId} top="top-28" />
+					{main && (
+						<FirstRunEmpty botId={botId} threadId={threadId} top="top-28" />
+					)}
 				</div>
 				{(sideShown || sideFor === botId) && (
 					<aside
-						data-testid={tabbed ? undefined : "bot-side"}
+						ref={sideRef}
+						data-testid="bot-side-column"
 						aria-label={t("botSide.label")}
 						hidden={!sideShown}
-						className={`h-full min-w-0 ${tabbed ? "flex-1" : segments ? "" : "ml-2 w-80 shrink-0"}`}
-						style={segments ? { marginLeft: segments.gap, flex: 1 } : undefined}
+						// 收着时提问卡的数字键也不接
+						inert={!sideShown}
+						className={`h-full min-w-0 ${tabbed ? "flex-1" : cover ? "absolute inset-0 z-20" : segments ? "" : "relative ml-2 w-[var(--pw-eff)] shrink-0"}`}
+						style={
+							cover
+								? undefined
+								: segments
+									? { marginLeft: segments.gap, flex: 1 }
+									: column
+										? ({
+												"--pw": `${sideWidth}px`,
+												"--pw-eff": PANEL_W,
+											} as CSSProperties)
+										: undefined
+						}
 					>
+						{column && !cover && (
+							<PanelResizer
+								width={sideWidth}
+								min={SIDE_MIN_WIDTH}
+								onWidth={uiStore.getState().setBotSideWidth}
+							/>
+						)}
 						<Sheet
-							inset={!segments && !tabbed}
-							className={`h-full ${tabbed ? "flex min-w-0 flex-col" : `overflow-hidden ${segments ? "" : DC_SHEET_RIGHT}`}`}
+							inset={column}
+							className={`h-full overflow-hidden ${column && !cover ? DC_SHEET_RIGHT : ""}`}
 						>
-							{tabbed && (
-								<div className="relative z-10 shrink-0">
-									{/* 聊天那份页头仍挂着，模型选择器只由它弹出；原生页头改由这一份登记 */}
-									<HeroPickerContext.Provider value={false}>
-										<NativeHeaderContext.Provider value={away}>
-											{header({
-												sidebarToggle: true,
-												veil: HERO.compact.veil,
-											})}
-										</NativeHeaderContext.Provider>
-									</HeroPickerContext.Provider>
-								</div>
-							)}
 							<div
-								data-testid={tabbed ? "bot-side" : undefined}
-								className={
-									tabbed
-										? "flex min-h-0 flex-1 flex-col overflow-y-auto px-1 pt-2 pb-safe sm:px-3"
-										: "h-full"
+								className="h-full"
+								// 铺到屏幕边上时：顶上让出状态栏，底部让出手势条与软键盘
+								style={
+									bp === "expanded"
+										? undefined
+										: {
+												paddingTop: safeTop,
+												paddingBottom:
+													"max(var(--safe-bottom), var(--kb-inset))",
+											}
 								}
 							>
-								<div
-									className={
-										tabbed
-											? "mx-auto flex w-full max-w-2xl flex-1 flex-col pb-6"
-											: "h-full"
+								{/* 换 Bot 时备忘草稿、对话框等局部状态随之丢掉 */}
+								<BotRail
+									key={botId}
+									botId={botId}
+									threadId={threadId}
+									main={main}
+									available={available}
+									compact={tabbed}
+									beside={!tabbed}
+									shown={sideShown}
+									chrome={!tabbed}
+									computer={computer}
+									onComputer={setComputer}
+									onChat={showChat}
+									onMessage={() => {
+										showChat();
+										// 切回对话后再聚焦
+										requestAnimationFrame(() =>
+											chatRef.current
+												?.querySelector<HTMLElement>(
+													"textarea[data-draft-kept]",
+												)
+												?.focus(),
+										);
+									}}
+									onClose={
+										column
+											? () => uiStore.getState().setBotSide(false)
+											: undefined
 									}
-								>
-									{/* 换 Bot 时备忘草稿、对话框等局部状态随之丢掉 */}
-									<BotSide
-										key={botId}
-										botId={botId}
-										threadId={threadId}
-										column={!tabbed}
-										onShowChat={tabbed ? () => setTab("chat") : undefined}
-										onClose={
-											tabbed || segments
-												? undefined
-												: () => uiStore.getState().setBotSide(false)
-										}
-									/>
-								</div>
+								/>
 							</div>
 						</Sheet>
 					</aside>
@@ -522,45 +602,42 @@ function AssistantThread({ threadId }: { threadId: string }): ReactNode {
 		[main, branch, threadId, botId, unavailable],
 	);
 	const screen = (opts: { edgeRight?: boolean; hidden?: boolean }) => (
-		<ThreadScreen
-			threadId={threadId}
-			variant="coordinator"
-			disabled={unavailable}
-			mainline={main}
-			deferSubscribe={!identified}
-			dockNotice={
-				unavailable ? (
-					<div className="px-3 pt-3">
-						<Unavailable reason={reason} />
-					</div>
-				) : undefined
-			}
-			header={header}
-			headerVeil={
-				main
-					? HERO[bp === "expanded" ? "wide" : "compact"].veil
-					: branch
-						? COMPACT_HEADER_VEIL
-						: undefined
-			}
-			{...opts}
-		/>
+		<ConversationThreadContext.Provider value={threadId}>
+			<ThreadScreen
+				threadId={threadId}
+				variant="coordinator"
+				disabled={unavailable}
+				mainline={main}
+				deferSubscribe={!identified}
+				dockNotice={
+					unavailable ? (
+						<div className="px-3 pt-3">
+							<Unavailable reason={reason} />
+						</div>
+					) : undefined
+				}
+				header={header}
+				headerVeil={
+					main
+						? HERO[bp === "expanded" ? "wide" : "compact"].veil
+						: branch
+							? COMPACT_HEADER_VEIL
+							: undefined
+				}
+				{...opts}
+			/>
+		</ConversationThreadContext.Provider>
 	);
-	if (main)
-		return (
-			<MainlineItems>
-				<MainlineLayout
-					threadId={threadId}
-					botId={botId}
-					header={header}
-					screen={screen}
-				/>
-			</MainlineItems>
-		);
 	return (
-		<div data-testid="assistant-page" className="flex h-full min-w-0 flex-1">
-			{screen({})}
-		</div>
+		<MainlineItems>
+			<RailLayout
+				threadId={threadId}
+				botId={botId}
+				main={main}
+				available={!unavailable}
+				screen={screen}
+			/>
+		</MainlineItems>
 	);
 }
 

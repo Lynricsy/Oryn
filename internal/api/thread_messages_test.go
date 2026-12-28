@@ -199,6 +199,15 @@ func TestPostThreadMessageWork(t *testing.T) {
 	assert.Equal(t, "again", got[2])
 	assert.Equal(t, [][]string{{"att_01JZ0000000000000000000001"}}, e.att.calls())
 
+	// 扩展没等到结果时，网页用分享 id 核对收到过没有（WS cmd 的 check），不下发
+	check := json.RawMessage(`{"type":"prompt","message":""}`)
+	var res json.RawMessage
+	require.NoError(t, e.th.CheckCommand(e.ctx, id, "share-0001", check, func(r json.RawMessage) { res = r }))
+	assert.Contains(t, string(res), `"success":true`)
+	var te *threads.Error
+	require.ErrorAs(t, e.th.CheckCommand(e.ctx, id, "share-none", check, func(json.RawMessage) {}), &te)
+	assert.Equal(t, threads.CodeSendNotReceived, te.Code)
+
 	for _, c := range []struct {
 		name   string
 		body   map[string]any

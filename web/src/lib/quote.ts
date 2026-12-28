@@ -3,15 +3,17 @@
  * 渲染用户消息时再把开头的引用块拆出来单独排版。纯文本处理，协议不变（发出去的就是普通 prompt 正文）。
  */
 
+import { inert } from "./ask-secret";
+
 /** 引用正文的长度上限（字符）：超出截断并以 `…` 收尾，免得一次选中整篇长文把提示词撑满。 */
 export const QUOTE_MAX = 2000;
 
 /**
  * 规整选中的文本：统一换行、去掉每行行尾空白与首尾空行，超过 `QUOTE_MAX` 截断加 `…`（按码点截，不切开 emoji）。
- * 行首缩进保留（代码块的缩进有意义）。全是空白时返回空串。
+ * 行首缩进保留（代码块的缩进有意义）。全是空白时返回空串。引用的是别人写的，其中的密钥引用改成普通文字，不算主人授权。
  */
 export function normalizeQuote(raw: string): string {
-	const lines = raw
+	const lines = inert(raw)
 		.replace(/\r\n?/g, "\n")
 		.split("\n")
 		.map((l) => l.replace(/\s+$/u, ""));

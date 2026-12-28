@@ -408,9 +408,11 @@ func TestPoolSetupFailureBackoff(t *testing.T) {
 	prj := e.warmProject("app", 1, nil)
 	e.mode.Store(modeFail)
 	e.svc.poolReconcile(ctx)
-	pool := e.pool(prj)
-	require.Len(t, pool, 1)
-	id := pool[0].ID
+	// 机器忙时 setup 可能在这里读之前就失败、已经在回收：按项目找，不看池状态
+	var n int
+	var id string
+	require.NoError(t, e.st.DB.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(MAX(id), '') FROM orbs WHERE project_id = ?`, prj).Scan(&n, &id))
+	require.Equal(t, 1, n)
 	e.waitState(id, StateDeleted, 10*time.Second)
 	assert.Equal(t, PoolRetiring, derefStr(mustOrb(t, e, id).PoolState))
 	assert.NotContains(t, e.stateEvents(id), "setting_up>ready", "setup 失败的池 orb 不进 ready")

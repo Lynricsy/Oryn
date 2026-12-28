@@ -83,7 +83,8 @@ function LocalAgentGroup() {
 						<Toggle
 							hideLabel
 							checked={info?.enabled === true}
-							disabled={!info || busy || info.state === "unsupported"}
+							disabled={!info || info.state === "unsupported"}
+							busy={busy}
 							onChange={(v) => void toggle(v)}
 							label={t("desktop.localAgent")}
 						/>
@@ -380,7 +381,7 @@ export default function DesktopSettings(): ReactNode {
 							<Toggle
 								hideLabel
 								checked={info.settings.autoUpdate}
-								disabled={saving}
+								busy={saving}
 								onChange={(v) => void save({ autoUpdate: v })}
 								label={t("desktop.autoUpdate")}
 							/>
@@ -409,7 +410,8 @@ export default function DesktopSettings(): ReactNode {
 									<Toggle
 										hideLabel
 										checked={info.settings.autostart === true}
-										disabled={saving || info.settings.autostart === null}
+										disabled={info.settings.autostart === null}
+										busy={saving}
 										onChange={(v) => void save({ autostart: v })}
 										label={t("desktop.autostart")}
 									/>
@@ -424,7 +426,8 @@ export default function DesktopSettings(): ReactNode {
 									<Toggle
 										hideLabel
 										checked={info.settings.startHidden === true}
-										disabled={saving || info.settings.autostart !== true}
+										disabled={info.settings.autostart !== true}
+										busy={saving}
 										onChange={(v) => void save({ startHidden: v })}
 										label={t("desktop.startHidden")}
 									/>
@@ -441,7 +444,7 @@ export default function DesktopSettings(): ReactNode {
 							<Toggle
 								hideLabel
 								checked={info.settings.closeToTray}
-								disabled={saving}
+								busy={saving}
 								onChange={(v) => void save({ closeToTray: v })}
 								label={t("desktop.closeToTray")}
 							/>

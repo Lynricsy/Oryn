@@ -109,6 +109,7 @@ export function ComposerFooter({
 	return (
 		<div
 			data-testid="composer-footer"
+			data-composer-aside=""
 			className="flex min-h-8 items-center gap-3.5 border-[var(--glass-line)] border-t px-5 py-[7px] text-2xs text-faint leading-4"
 		>
 			{children}

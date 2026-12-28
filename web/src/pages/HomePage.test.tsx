@@ -13,7 +13,9 @@ import {
 } from "@testing-library/react";
 import { MemoryRouter, useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type * as AnnotateLib from "../components/composer/image-annotate";
 import i18n from "../i18n";
+import type * as AttachmentsLib from "../lib/attachments";
 import type { Attachment } from "../lib/attachments";
 import { setSendKey } from "../lib/composer";
 import { GLYPH } from "../lib/composer-glyphs";
@@ -22,6 +24,7 @@ import {
 	getComposerDraft,
 	resetComposerDrafts,
 } from "../state/composer-drafts";
+import { setJournalSession } from "../state/composer-journal";
 import {
 	onComposerDraftEvent,
 	resetComposerSync,
@@ -38,7 +41,22 @@ import {
 	resetThreadStores,
 } from "../state/stores";
 import { uiStore } from "../state/ui";
+import { resetWithheld } from "../state/withheld";
+import { FakeWithheld } from "../test/withheld";
 import { HomePage } from "./HomePage";
+
+const { loadImage } = vi.hoisted(() => ({ loadImage: vi.fn() }));
+const upload = vi.hoisted(() => vi.fn());
+vi.mock("../lib/attachments", async (orig) => {
+	const lib = await orig<typeof AttachmentsLib>();
+	upload.mockImplementation(lib.uploadAttachment);
+	return { ...lib, uploadAttachment: upload };
+});
+
+vi.mock("../components/composer/image-annotate", async (orig) => ({
+	...(await orig<typeof AnnotateLib>()),
+	loadAnnotatorImage: loadImage,
+}));
 
 /**
  * 中央模型目录里的一个对话模型。`thinkingDefault`：档位 = 模型自带默认档位，null = 已知没有。
@@ -68,6 +86,11 @@ let postGate: Promise<void> = Promise.resolve();
 /** 为 true 时下一个写请求以 500 失败（之后复位）。 */
 let failNextPost = false;
 let remoteDraft: ServerComposerDraft | undefined;
+/** 首页草稿的保存：挂起到它完成，或直接失败；`saves` 是收到几次。 */
+let saveGate: Promise<void> = Promise.resolve();
+let saveDown = false;
+let saves = 0;
+let deletes: string[] = [];
 /** `GET providers` / `GET projects` 的响应。 */
 let providerList: Record<string, unknown> = {};
 /** 有一个能新建环境的节点、没有机型：执行位置不显示具体落点。 */
@@ -118,12 +141,16 @@ const fetchMock = vi.fn(
 			if (req.method === "GET") return Response.json(remoteDraft);
 			if (req.method === "PUT") {
 				const { text, state, baseRev } = await req.json();
+				saves++;
+				await saveGate;
+				if (saveDown) return new Response(null, { status: 500 });
 				if (baseRev !== remoteDraft.rev)
 					return Response.json({ saved: false, draft: remoteDraft });
 				remoteDraft = { ...remoteDraft, text, state, rev: baseRev + 1 };
 				return Response.json({ saved: true, draft: remoteDraft });
 			}
 		}
+		if (req.method === "DELETE") deletes.push(url.pathname);
 		if (req.method === "POST") {
 			const text = await req.text();
 			posts.push({
@@ -238,6 +265,10 @@ beforeEach(() => {
 	posts = [];
 	postGate = Promise.resolve();
 	failNextPost = false;
+	saveGate = Promise.resolve();
+	saveDown = false;
+	saves = 0;
+	deletes = [];
 	identityRoles = IDENTITY_ROLES;
 	providerList = ONE_PROVIDER;
 	runnerList = null;
@@ -251,6 +282,7 @@ afterEach(() => {
 	remoteDraft = undefined;
 	resetComposerSync();
 	resetComposerDrafts();
+	resetWithheld();
 	resetThreadStores();
 	uiStore.getState().takeHomeSeed();
 });
@@ -409,6 +441,62 @@ describe("首页的不可发送附件（T28）", () => {
 		fireEvent.keyDown(prompt(), { key: "Enter" });
 		await waitFor(() => expect(posts).toHaveLength(1));
 		expect(posts[0]?.body).toMatchObject({ attachments: ["att_NOTES"] });
+	});
+
+	it("附件条上能编辑图片：打码与副本的来源都登记在首页，副本换下原图", async () => {
+		const c = document.createElement("canvas");
+		c.width = 40;
+		c.height = 30;
+		loadImage.mockResolvedValue({ source: c, width: 40, height: 30 });
+		const server = new FakeWithheld();
+		const paths: string[] = [];
+		vi.stubGlobal("fetch", async (input: Request, init?: RequestInit) => {
+			const res = input instanceof Request && (await server.handle(input));
+			if (!res) return fetchMock(input, init);
+			paths.push(new URL(input.url).pathname);
+			return res;
+		});
+		remoteDraft = {
+			rev: 3,
+			text: "看看",
+			state: encodeSyncState([], [image]),
+			updatedAt: 1,
+			conflicts: [],
+			withheld: { rev: 0, items: [], redactions: [], recalls: [] },
+		};
+		renderHome();
+		const button = (name: string) => screen.findByRole("button", { name });
+		fireEvent.click(
+			await button(i18n.t("imageAnnotator.open", { name: "shot.png" })),
+		);
+		const canvas = await screen.findByTestId("annotator-canvas");
+		vi.spyOn(canvas, "getBoundingClientRect").mockReturnValue(
+			new DOMRect(0, 0, 40, 30),
+		);
+		fireEvent.click(await button(i18n.t("imageAnnotator.tool.redact")));
+		const at = { button: 0, pointerId: 1 };
+		fireEvent.pointerDown(canvas, { ...at, clientX: 5, clientY: 5 });
+		fireEvent.pointerUp(canvas, { ...at, clientX: 30, clientY: 20 });
+		await waitFor(() =>
+			expect(server.record().items.map((i) => i.ref)).toEqual(
+				expect.arrayContaining(["k1", "att_SHOT"]),
+			),
+		);
+		expect(paths).toContain("/api/v1/composer/home-draft/image-history");
+		expect(paths).toContain("/api/v1/composer/home-draft/withheld");
+
+		// 完成：来源也登记在首页，副本换下原图
+		fireEvent.click(await button(i18n.t("imageAnnotator.done")));
+		await screen.findByText("shot-annotated.png");
+		expect(paths).toContain("/api/v1/composer/home-draft/derivations");
+		expect(server.derived[0]).toMatchObject({
+			parents: ["k1", "att_SHOT"],
+			redacted: true,
+		});
+		expect(screen.queryByText("shot.png")).toBeNull();
+		expect(screen.queryByTestId("annotator-canvas")).toBeNull();
+		// 打码的边界写在附件条下面
+		expect(screen.getByTestId("redacted-scope")).toBeInTheDocument();
 	});
 });
 
@@ -1039,6 +1127,306 @@ describe("首页创建请求在途时不重复发起（WP1-01）", () => {
 		);
 		expect(prompt()).toHaveValue("");
 		expect(getComposerDraft("T-new").text).toBe("，另外加个用例");
+	});
+
+	describe("草稿正在保存时点发送", () => {
+		const threads = () => posts.filter((p) => p.path === "/api/v1/threads");
+		/** 改成「修登录」、等它开始保存（应答挂着）再点发送；返回放行函数。 */
+		const sendWhileSaving = async (file?: string) => {
+			remoteDraft = {
+				rev: 1,
+				text: "旧稿",
+				state: "",
+				updatedAt: 1,
+				conflicts: [],
+				withheld: { rev: 0, items: [], redactions: [], recalls: [] },
+			};
+			let release = () => {};
+			saveGate = new Promise<void>((r) => {
+				release = r;
+			});
+			const view = renderHome();
+			await waitFor(() => expect(prompt()).toHaveValue("旧稿"));
+			if (file) {
+				upload.mockResolvedValueOnce({
+					id: "att_NOTES",
+					name: file,
+					mime: "text/plain",
+					size: 3,
+					sha256: "0",
+					createdAt: 1,
+				});
+				fireEvent.change(screen.getByTestId("attach-file-input"), {
+					target: { files: [new File(["abc"], file, { type: "text/plain" })] },
+				});
+				await waitFor(() =>
+					expect(getComposerDraft("home").attachments).toHaveLength(1),
+				);
+			}
+			// 附件在正文里有占位，删掉占位就是移除它
+			const el = prompt() as HTMLTextAreaElement;
+			fireEvent.change(el, {
+				target: { value: el.value.replace("旧稿", "修登录") },
+			});
+			await waitFor(() => expect(saves).toBe(1));
+			fireEvent.keyDown(prompt(), { key: "Enter" });
+			return Object.assign(release, { view });
+		};
+		const type = (value: string) =>
+			fireEvent.change(prompt(), { target: { value } });
+
+		it("接着打字：点的那一刻的内容照发，后写的带进新线程；连点只建一条", async () => {
+			const release = await sendWhileSaving();
+			type("修登录，再");
+			fireEvent.keyDown(prompt(), { key: "Enter" });
+			// 等保存的时候一直在打字，不再排新的保存，发送不会一直等下去
+			await act(() => new Promise((r) => setTimeout(r, 600)));
+			type("修登录，再改首页");
+			release();
+			await waitFor(() =>
+				expect(screen.getByTestId("where")).toHaveTextContent("/t/T-new"),
+			);
+			expect(threads()).toHaveLength(1);
+			expect(threads()[0]?.body).toMatchObject({
+				prompt: "修登录",
+				homeDraft: { rev: 2, edited: false },
+			});
+			expect(saves).toBe(1);
+			expect(prompt()).toHaveValue("");
+			expect(getComposerDraft("T-new").text).toBe("，再改首页");
+		});
+
+		it.each([
+			[
+				"删掉附件",
+				() =>
+					fireEvent.click(
+						screen.getByRole("button", {
+							name: i18n.t("attachments.remove", { name: "notes.txt" }),
+						}),
+					),
+			],
+			[
+				"改发给全局助手",
+				() => patchHomeChoice({ target: { kind: "assistant" } }),
+			],
+		])(
+			"等的时候%s：发出的那条照样带着，不删已上传的文件",
+			async (_, change) => {
+				const release = await sendWhileSaving("notes.txt");
+				act(() => void change());
+				release();
+				await waitFor(() => expect(threads()).toHaveLength(1));
+				expect(threads()[0]?.body).toMatchObject({
+					attachments: ["att_NOTES"],
+				});
+				expect(deletes).toEqual([]);
+			},
+		);
+
+		it("切走再回来又点一次：不发第二条，已发的不留下、也不带进新线程", async () => {
+			const release = await sendWhileSaving();
+			const answer = holdPosts();
+			release();
+			await waitFor(() => expect(threads()).toHaveLength(1));
+			release.view.unmount();
+			renderHome();
+			type("修登录，再改首页");
+			fireEvent.keyDown(prompt(), { key: "Enter" });
+			await screen.findByText(i18n.t("composer.sync.changed"));
+			answer();
+			await waitFor(() => expect(prompt()).toHaveValue(""));
+			expect(threads()).toHaveLength(1);
+			expect(getComposerDraft("T-new").text).toBe("，再改首页");
+		});
+
+		describe("新建成了、还没跳过去", () => {
+			let jump: () => void;
+			beforeEach(() => {
+				Object.assign(document, {
+					startViewTransition: (go: () => void) => {
+						let end = () => {};
+						jump = () => {
+							go();
+							end();
+						};
+						return {
+							finished: new Promise<void>((r) => {
+								end = r;
+							}),
+						};
+					},
+				});
+			});
+			afterEach(() => {
+				Reflect.deleteProperty(document, "startViewTransition");
+			});
+			const arrive = async (file?: string) => {
+				const release = await sendWhileSaving(file);
+				act(() => prompt().focus());
+				type(`${(prompt() as HTMLTextAreaElement).value}，再改首页`);
+				release();
+				await waitFor(() => expect(threads()).toHaveLength(1));
+				await settle();
+				return release.view;
+			};
+
+			it("这时刷新：本机底稿里只有接着写的，发出的那份不会再放回来", async () => {
+				setJournalSession("s1");
+				await arrive();
+				const kept = JSON.stringify({ ...localStorage });
+				expect(kept).toContain("，再改首页");
+				expect(kept).not.toContain("修登录");
+			});
+
+			const addLater = async () => {
+				upload.mockResolvedValueOnce({
+					id: "att_LATER",
+					name: "later.txt",
+					mime: "text/plain",
+					size: 3,
+					sha256: "0",
+					createdAt: 1,
+				});
+				fireEvent.change(screen.getByTestId("attach-file-input"), {
+					target: {
+						files: [new File(["abc"], "later.txt", { type: "text/plain" })],
+					},
+				});
+				await waitFor(() =>
+					expect(
+						getComposerDraft("home").attachments.map((a) => a.attachment?.id),
+					).toContain("att_LATER"),
+				);
+			};
+			const ids = (id: string) =>
+				getComposerDraft(id).attachments.map((a) => a.attachment?.id);
+
+			it.each([undefined, "notes.txt"])(
+				"这时加的附件只进新线程，回到首页一个都没有（首条带着 %s）",
+				async (first) => {
+					const view = await arrive(first);
+					await addLater();
+					view.unmount();
+					expect(ids("T-new")).toEqual(["att_LATER"]);
+					renderHome();
+					await settle();
+					expect(ids("home")).toEqual([]);
+					expect(screen.queryByText(/later\.txt|notes\.txt/)).toBeNull();
+				},
+			);
+
+			it("离开以后别的设备加的附件，回到首页还在", async () => {
+				(await arrive()).unmount();
+				const phone = {
+					key: "p1",
+					name: "phone.png",
+					size: 3,
+					attachment: {
+						id: "att_PHONE",
+						name: "phone.png",
+						mime: "image/png",
+						size: 3,
+						sha256: "0",
+						createdAt: 1,
+					},
+				};
+				if (remoteDraft)
+					remoteDraft = {
+						...remoteDraft,
+						rev: 9,
+						text: "看图",
+						state: encodeSyncState([], [phone]),
+					};
+				onComposerDraftEvent({
+					type: "composer.draft",
+					threadId: "home",
+					cause: "saved",
+					rev: 9,
+					device: "b",
+				});
+				await waitFor(() => expect(ids("home")).toEqual(["att_PHONE"]));
+				renderHome();
+				await settle();
+				expect(ids("home")).toEqual(["att_PHONE"]);
+			});
+
+			it("接着打的字、别的设备这时写的首页草稿：各归各的", async () => {
+				await arrive();
+				type("");
+				if (remoteDraft)
+					remoteDraft = { ...remoteDraft, rev: 9, text: "手机新写的" };
+				act(() =>
+					onComposerDraftEvent({
+						type: "composer.draft",
+						threadId: "home",
+						cause: "saved",
+						rev: 9,
+						device: "b",
+					}),
+				);
+				await settle();
+				type("，再改设置");
+				act(() => jump());
+				await waitFor(() => expect(prompt()).toHaveValue("手机新写的"));
+				expect(getComposerDraft("T-new").text).toBe("，再改设置");
+			});
+
+			it("没跳成就按了返回：首页还能再发", async () => {
+				await arrive();
+				act(() => void window.dispatchEvent(new PopStateEvent("popstate")));
+				expect(prompt()).toHaveValue("");
+				expect(getComposerDraft("T-new").text).toBe("，再改首页");
+				jump();
+				type("另一件事");
+				fireEvent.keyDown(prompt(), { key: "Enter" });
+				await waitFor(() => expect(threads()).toHaveLength(2));
+				expect(threads()[1]?.body).toMatchObject({ prompt: "另一件事" });
+			});
+		});
+
+		it("保存失败：照常发出", async () => {
+			const release = await sendWhileSaving();
+			saveDown = true;
+			type("修登录，再改首页");
+			release();
+			await waitFor(() => expect(threads()).toHaveLength(1));
+			expect(threads()[0]?.body).toMatchObject({ prompt: "修登录" });
+		});
+
+		it.each(["修登录", "修登录，再改首页"])(
+			"别的设备同时改了：不发、不覆盖那一版，提示接着打字也在（框里是「%s」）",
+			async (now) => {
+				const release = await sendWhileSaving();
+				if (now !== "修登录") type(now);
+				if (remoteDraft)
+					remoteDraft = { ...remoteDraft, rev: 7, text: "手机定稿" };
+				release();
+				const alert = await screen.findByText(i18n.t("composer.sync.changed"));
+				expect(threads()).toHaveLength(0);
+				expect(remoteDraft?.text).toBe("手机定稿");
+				expect(prompt()).toHaveValue(now === "修登录" ? "手机定稿" : now);
+				type("又打了几个字");
+				expect(alert).toBeInTheDocument();
+			},
+		);
+
+		it("没建成：字都留在框里，提示接着打字也在，再发一次就好", async () => {
+			const release = await sendWhileSaving();
+			type("修登录，再改首页");
+			failNextPost = true;
+			release();
+			const alert = await screen.findByRole("alert");
+			expect(prompt()).toHaveValue("修登录，再改首页");
+			type("修登录，再改首页吧");
+			expect(alert).toBeInTheDocument();
+			fireEvent.keyDown(prompt(), { key: "Enter" });
+			await waitFor(() => expect(threads()).toHaveLength(2));
+			expect(threads()[1]?.body).toMatchObject({
+				prompt: "修登录，再改首页吧",
+			});
+			expect(screen.queryByRole("alert")).toBeNull();
+		});
 	});
 
 	it("断网时按发送：连上后才新建，只建一条；取消后不发，内容还在", async () => {

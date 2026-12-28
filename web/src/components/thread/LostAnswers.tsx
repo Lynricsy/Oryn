@@ -1,5 +1,6 @@
 import { type ReactNode, useEffect } from "react";
 import { useTranslation } from "react-i18next";
+import { inert } from "../../lib/ask-secret";
 import { sendGeneratedPrompt } from "../../state/actions";
 import {
 	type AskDraft,
@@ -42,15 +43,18 @@ function UndeliveredAnswer({
 	const { response, req } = send;
 	const title = draft?.title || (req ? requestHeading(req, t).head : "");
 	// 带密钥引用的回答本来就是一条消息：原样再发，里面没有明文（见 `lib/ask-secret.ts`）
-	const text = send.message
-		? send.message
-		: draft
-			? answeredText(draft)
-			: "value" in response
-				? response.value
-				: "confirmed" in response
-					? t(response.confirmed ? "common.yes" : "common.no")
-					: "";
+	// 没有草稿就是没写过字，值只会是 agent 给的选项或预填内容：其中的引用不算主人授权
+	const note = send.note && !send.note.sent ? send.note.text : undefined;
+	const text =
+		(send.message ?? note)
+			? (send.message ?? note ?? "")
+			: draft
+				? answeredText(draft)
+				: "value" in response
+					? inert(response.value)
+					: "confirmed" in response
+						? t(response.confirmed ? "common.yes" : "common.no")
+						: "";
 	const secret = draft?.answers.some((a) => a.secret) ?? false;
 	const done = () => {
 		dropAskDraft(threadId, reqId);
@@ -75,7 +79,8 @@ function UndeliveredAnswer({
 							try {
 								await sendGeneratedPrompt(
 									threadId,
-									send.message ?? t("ui.lostAsMessage", { title, text }),
+									send.message ??
+										t("ui.lostAsMessage", { title: inert(title), text }),
 								);
 								done();
 							} catch (e) {
@@ -150,32 +155,36 @@ export function LostAnswers({ threadId }: { threadId: string }): ReactNode {
 	}, [threadId, empty]);
 	if (lost.length === 0 && undelivered.length === 0) return null;
 	return (
-		<div className="px-3.5 pt-2.5">
+		// 一份一个节点：输入框上方一次只铺开一条
+		<>
 			{undelivered.map((u) => (
-				<UndeliveredAnswer key={u.reqId} threadId={threadId} {...u} />
+				<div key={u.reqId} data-tone="err" className="px-3.5 pt-2.5">
+					<UndeliveredAnswer threadId={threadId} {...u} />
+				</div>
 			))}
 			{lost.map((d) => (
-				<LostText
-					key={d.reqId}
-					testId="ask-lost-answer"
-					message={t(
-						d.text === ""
-							? "ui.lostUnsureAfterReload"
-							: d.received
-								? "ui.lostRewritten"
-								: d.sent
-									? "ui.lostUnsure"
-									: "ui.lostAnswer",
-						{ title: d.title },
-					)}
-					text={d.text}
-					masked={writtenText(d, { masked: true })}
-					onDone={() => {
-						dropAskDraft(threadId, d.reqId);
-						dropAskSend(threadId, d.reqId);
-					}}
-				/>
+				<div key={d.reqId} className="px-3.5 pt-2.5">
+					<LostText
+						testId="ask-lost-answer"
+						message={t(
+							d.text === ""
+								? "ui.lostUnsureAfterReload"
+								: d.received
+									? "ui.lostRewritten"
+									: d.sent
+										? "ui.lostUnsure"
+										: "ui.lostAnswer",
+							{ title: d.title },
+						)}
+						text={d.text}
+						masked={writtenText(d, { masked: true })}
+						onDone={() => {
+							dropAskDraft(threadId, d.reqId);
+							dropAskSend(threadId, d.reqId);
+						}}
+					/>
+				</div>
 			))}
-		</div>
+		</>
 	);
 }

@@ -6,6 +6,7 @@
  * 同一个函数（`lib/turn-role.ts`），接口里没有的一律默认品牌标 / 默认字形。转录子树挂一个独立的 QueryClient，其中的
  * 查询一律不发请求（用户头像等单用户设置按默认显示）。
  */
+
 import {
 	QueryClient,
 	QueryClientProvider,
@@ -23,6 +24,7 @@ import {
 	ChromeLead,
 	ChromeTail,
 } from "../components/layout/WindowControls";
+import { CHECK_ROW } from "../components/review/check-rows";
 import { HEADER_VEIL } from "../components/thread/ThreadHeader";
 import {
 	TranscriptContext,
@@ -143,6 +145,14 @@ export function usedSourceKeys(entries: readonly Entry[]): string[] {
 		if (next.record !== trail.record) flush();
 		trail = next;
 		if (e.type === "message" && trail.record) used = true;
+		const p = e.payload;
+		if (
+			e.type === "custom_message" &&
+			p?.customType === CHECK_ROW &&
+			isRecord(p.details)
+		)
+			for (const k of [p.details.role, p.details.alias])
+				if (typeof k === "string") keys.add(k);
 	}
 	flush();
 	return [...keys];
@@ -588,6 +598,7 @@ function ShareView({
 		() => ({
 			threadId: key,
 			toolResults: model.toolResults,
+			toolEmbeds: model.toolEmbeds,
 			liveTools: model.liveTools,
 			interruptedTools: model.interruptedTools,
 			subagents: {},
@@ -607,6 +618,7 @@ function ShareView({
 		[
 			key,
 			model.toolResults,
+			model.toolEmbeds,
 			model.liveTools,
 			model.interruptedTools,
 			model.viewAnswers,

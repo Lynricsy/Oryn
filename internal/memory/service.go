@@ -88,7 +88,7 @@ type Service struct {
 	globals sync.Map
 	// sync 唤醒后台循环对齐项目开关；consolidated 是上次为开着的项目提交整理时的状态，只由后台循环读写。
 	sync chan struct{}
-	// noBatches 为真表示确认过没有升级前留下的多条写入任务；batches 是还扣着多少个（见 batch.go）。
+	// noBatches 为真表示确认过没有升级前留下的多条写入任务；batches 是还没清掉多少个（见 batch.go）。
 	// missionLang 是本进程最近一次写进 bank `oryn` 的 mission 的语言（见 probe）。
 	missionLang  atomic.Value
 	noBatches    atomic.Bool

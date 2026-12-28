@@ -12,11 +12,11 @@ import (
 
 func TestAgentAutoResumeSetting(t *testing.T) {
 	f := newFixture(t, Config{})
-	assert.True(t, f.s.agentAutoResume(f.ctx, "T-missing"), "线程不存在：按开启")
+	assert.True(t, f.s.AgentAutoResume(f.ctx, "T-missing"), "线程不存在：按开启")
 
 	orb := f.orb("ready")
 	bare := f.thread(orb, "idle")
-	assert.True(t, f.s.agentAutoResume(f.ctx, bare.id), "尚无所有者：缺省开启")
+	assert.True(t, f.s.AgentAutoResume(f.ctx, bare.id), "尚无所有者：缺省开启")
 
 	require.NoError(t, f.st.Q.CreateOwner(f.ctx, db.CreateOwnerParams{DisplayName: "o", UserHandle: []byte("h"), CreatedAt: 1}))
 	on, off := true, false
@@ -45,8 +45,8 @@ func TestAgentAutoResumeSetting(t *testing.T) {
 			id := ids.Thread()
 			require.NoError(t, f.st.Q.CreateThread(f.ctx, db.CreateThreadParams{Kind: "work", ID: id, ProjectID: &prj, OrbID: &orb,
 				TitleSource: "auto", State: "idle", SessionDir: sessionDirOf(id), CreatedAt: 1, UpdatedAt: 1}))
-			assert.Equal(t, tc.want, f.s.agentAutoResume(f.ctx, id))
-			assert.Equal(t, tc.global, f.s.agentAutoResume(f.ctx, bare.id), "无项目的线程跟随全局")
+			assert.Equal(t, tc.want, f.s.AgentAutoResume(f.ctx, id))
+			assert.Equal(t, tc.global, f.s.AgentAutoResume(f.ctx, bare.id), "无项目的线程跟随全局")
 		})
 	}
 }

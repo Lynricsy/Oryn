@@ -39,6 +39,8 @@ type fakeOrbs struct {
 	subs      []func(orbs.Event)
 	// onCreate 在建出沙箱 orb 之后调用（默认：立即 ready、在线、带 sandbox 与 fs-tar 特性）。
 	onCreate func(orbID string)
+	// onDelete 在删除沙箱 orb 的途中调用。
+	onDelete func()
 	netErr   error
 	// created 是每次 Create 收到的参数（核对验收沙箱零凭据）。
 	created []orbs.CreateParams
@@ -92,6 +94,9 @@ func (f *fakeOrbs) Get(ctx context.Context, id string) (db.Orb, error) {
 
 func (f *fakeOrbs) Delete(ctx context.Context, id string) error {
 	f.rec("delete:" + id)
+	if f.onDelete != nil {
+		f.onDelete()
+	}
 	return f.st.Q.SetOrbState(ctx, db.SetOrbStateParams{State: orbs.StateDeleting, StateChangedAt: 2, ID: id})
 }
 
@@ -335,6 +340,15 @@ func (e *env) row(id string) db.Sandbox {
 	r, err := e.st.Q.GetSandbox(e.ctx, id)
 	require.NoError(e.t, err)
 	return r
+}
+
+// holds 要求 ok 在 d 这段时间里一直成立。不用 assert.Never：它在别的协程里跑条件，最后一次可能到用例结束、库关掉之后才跑完，
+// 条件里就不能用 e.row 这类会让用例失败的断言。
+func (e *env) holds(d time.Duration, ok func() bool, msg string) {
+	e.t.Helper()
+	for end := time.Now().Add(d); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+		require.True(e.t, ok(), msg)
+	}
 }
 
 // ---- 测试 ----
@@ -616,12 +630,94 @@ func TestExtendAndNetwork(t *testing.T) {
 	assert.Equal(t, CodeNetworkUnavailable, code, "创建时没有网卡的沙箱不能开网")
 }
 
+func (e *env) archive(state string) {
+	e.t.Helper()
+	_, err := e.st.DB.ExecContext(e.ctx, `UPDATE threads SET archived_at = 5, state = ? WHERE id = ?`, state, e.thread)
+	require.NoError(e.t, err)
+}
+
+// 归档时一轮还在跑：沙箱留着、这一轮里照常可用，也能再开；这一轮结束后由对账销毁。取消归档的不销毁；一直不结束的到空闲超时为止。
+func TestArchivedMidTurnKeepsSandbox(t *testing.T) {
+	for _, c := range []struct {
+		name, then, reason string
+	}{
+		{"这一轮结束", `UPDATE threads SET state = 'idle'`, ReasonThreadArchived},
+		{"取消归档", `UPDATE threads SET archived_at = NULL, state = 'idle'`, ""},
+		{"一直不结束", "", ReasonIdle},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := newEnv(t, nil)
+			sb := e.create(map[string]any{"network": "none"})
+			for _, state := range []string{"working", "awaiting_input"} {
+				e.archive(state)
+				e.s.ThreadRetired(e.thread, false)
+				e.s.Reconcile(e.ctx)
+				// ThreadRetired 在后台销毁：等到确实有机会动手
+				e.holds(100*time.Millisecond, func() bool { return e.row(sb.ID).State == stateReady }, state)
+			}
+			_, code := e.call("list", map[string]any{})
+			assert.Empty(t, code)
+			if c.then == "" {
+				e.orbs.handle(sb.OrbID, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					_ = json.NewEncoder(w).Encode(apigen.OrbSandboxJobList{Jobs: []apigen.OrbSandboxJob{}})
+				}))
+				e.clk.Add(31 * time.Minute)
+			} else {
+				_, err := e.st.DB.ExecContext(e.ctx, c.then)
+				require.NoError(t, err)
+			}
+			e.s.Reconcile(e.ctx)
+			if row := e.row(sb.ID); c.reason == "" {
+				assert.Equal(t, stateReady, row.State)
+			} else {
+				assert.Equal(t, stateDestroying, row.State)
+				assert.Equal(t, c.reason, *row.DestroyReason)
+			}
+		})
+	}
+}
+
+// 归档后逐台销毁，删第一台的途中主人取消归档、或又开始了一轮：后面的留着。
+func TestUnarchiveStopsDestroying(t *testing.T) {
+	for name, back := range map[string]string{
+		"取消归档":  `UPDATE threads SET archived_at = NULL`,
+		"又在跑一轮": `UPDATE threads SET state = 'working'`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t, nil)
+			ids := []string{e.create(map[string]any{"network": "none"}).ID, e.create(map[string]any{"network": "none"}).ID}
+			ready := func() (n int) {
+				for _, id := range ids {
+					if e.row(id).State == stateReady {
+						n++
+					}
+				}
+				return n
+			}
+			e.archive("idle")
+			deleting, resume := make(chan struct{}), make(chan struct{})
+			var first sync.Once
+			e.orbs.onDelete = func() { first.Do(func() { close(deleting); <-resume }) }
+			e.s.ThreadRetired(e.thread, false)
+			<-deleting
+			require.Equal(t, 1, ready())
+			_, err := e.st.DB.ExecContext(e.ctx, back)
+			require.NoError(t, err)
+			close(resume)
+			e.holds(200*time.Millisecond, func() bool { return ready() == 1 }, "第二台不再销毁")
+			e.s.Reconcile(e.ctx)
+			assert.Equal(t, 1, ready())
+		})
+	}
+}
+
 func TestCascade(t *testing.T) {
 	e := newEnv(t, nil)
 	a := e.create(map[string]any{"network": "none"})
 	b := e.create(map[string]any{"network": "none"})
 
 	// 线程归档
+	e.archive("idle")
 	e.s.ThreadRetired(e.thread, false)
 	require.Eventually(t, func() bool { return e.row(a.ID).State == stateDestroying && e.row(b.ID).State == stateDestroying },
 		5*time.Second, 10*time.Millisecond)

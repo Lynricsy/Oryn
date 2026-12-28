@@ -564,6 +564,47 @@ func (q *Queries) ListAdvisorEntries(ctx context.Context, arg ListAdvisorEntries
 	return items, nil
 }
 
+const listCheckBackEntries = `-- name: ListCheckBackEntries :many
+SELECT seq, payload FROM entries
+WHERE thread_id = ?1 AND seq <= ?2 AND instr(file, '/') = 0
+  AND type = 'message' AND instr(payload, CAST('[Oryn check ' AS BLOB)) > 0
+ORDER BY seq
+`
+
+type ListCheckBackEntriesParams struct {
+	ThreadID string `json:"threadId"`
+	UntilSeq int64  `json:"untilSeq"`
+}
+
+type ListCheckBackEntriesRow struct {
+	Seq     int64  `json:"seq"`
+	Payload []byte `json:"payload"`
+}
+
+// Main-session messages up to until_seq that send a check's findings back (payload included; caller parses).
+func (q *Queries) ListCheckBackEntries(ctx context.Context, arg ListCheckBackEntriesParams) ([]ListCheckBackEntriesRow, error) {
+	rows, err := q.db.QueryContext(ctx, listCheckBackEntries, arg.ThreadID, arg.UntilSeq)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListCheckBackEntriesRow{}
+	for rows.Next() {
+		var i ListCheckBackEntriesRow
+		if err := rows.Scan(&i.Seq, &i.Payload); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listEntriesBySeqRange = `-- name: ListEntriesBySeqRange :many
 SELECT thread_id, seq, file, entry_id, parent_id, type, ts, payload, stale FROM entries
 WHERE thread_id = ?1 AND seq > ?2 AND seq <= ?3 AND instr(file, '/') = 0

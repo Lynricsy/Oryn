@@ -42,7 +42,7 @@ oryn config push ~/.omp/agent --exclude 'extensions/omp-notify'
 
 ## 在网页上直接编辑配置文件
 
-「设置 → 助手与 Agent → 配置文件」是全局 omp 配置的文件浏览器与编辑器。在这里保存 `models.yml` 时，其中的明文 API key 同样自动抽进密钥库，页面列出「已抽取进密钥库」的条目。`config.yml` 是例外：它除了下发到环境，也下发给全局助手。
+「设置 → 配置文件」是全局 omp 配置的文件浏览器与编辑器。在这里保存 `models.yml` 时，其中的明文 API key 同样自动抽进密钥库，页面列出「已抽取进密钥库」的条目。`config.yml` 是例外：它除了下发到环境，也下发给全局助手。
 
 技能、规则、角色等常用内容有表单页，见[技能、规则与指令](skill://oryn-docs/guide/agent/instructions.md)与[模型角色与思考档位](skill://oryn-docs/guide/agent/roles.md)。
 
@@ -70,7 +70,7 @@ oryn config pull
 
 `proxy` 模式下，请求经环境里 `orbd` 的本地端口回到控制面，控制面按密钥绑定的上游主机注入真实值，并把响应里回显的凭据脱敏回占位符。只有显式设为 `env` 的自定义密钥，或没有绑定上游主机的模型 Key，才会以环境变量下发。机制细节见[凭据隔离与出站代理](skill://oryn-docs/security/credentials.md)。
 
-在「设置 → 工作区 → 密钥」里管理密钥，或用命令行：
+在「设置 → 密钥与环境变量」里管理密钥，或用命令行：
 
 ```bash
 # proxy 模式：只允许注入到列出的上游主机

@@ -15,12 +15,12 @@ import (
 	"github.com/Lynricsy/Oryn/internal/transcript"
 )
 
-// publicEmbeds 返回 es 中目标仍出现在公开 payload（助手消息正文的图片语法）里的那些；一个也没有时为 nil。
+// publicEmbeds 返回 es 中目标仍出现在公开 payload（助手正文的图片语法、录屏结果的录像路径）里的那些；一个也没有时为 nil。
 func publicEmbeds(payload []byte, es []apigen.EntryEmbed) []apigen.EntryEmbed {
 	if len(es) == 0 {
 		return nil
 	}
-	targets := embedref.MessageTargets(payload)
+	targets := embedref.SnapshotTargets(payload)
 	var out []apigen.EntryEmbed
 	for _, e := range es {
 		if slices.Contains(targets, e.Target) {
@@ -66,7 +66,7 @@ func (sc *scope) embedded(ctx context.Context, q *db.Queries, sha string) (bool,
 		if err != nil {
 			return false, err
 		}
-		found := ok && slices.Contains(embedref.MessageTargets(pe.Payload), r.Target)
+		found := ok && slices.Contains(embedref.SnapshotTargets(pe.Payload), r.Target)
 		release()
 		if found {
 			return true, nil

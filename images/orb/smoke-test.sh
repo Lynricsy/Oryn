@@ -28,7 +28,7 @@ for cmd in omp orbd oryn node npm npx pnpm bun bunx python python3 pip pipx uv u
 	optipng pngquant jpegoptim gifsicle exiftool dot qrencode zbarimg sox soxi mediainfo \
 	yt-dlp aria2c http mlr duckdb \
 	chromium Xvnc openbox docker dockerd containerd \
-	xfce4-terminal mousepad pcmanfm code dbus-daemon xsetroot; do
+	xfce4-terminal mousepad pcmanfm code dbus-daemon gnome-keyring-daemon secret-tool xsetroot; do
 	command -v "$cmd" >/dev/null || { echo "缺少工具：$cmd" >&2; exit 1; }
 done
 
@@ -69,6 +69,32 @@ lo="$(pacman -Q libreoffice-fresh | awk '{ print $2 }' | cut -d. -f1,2)"
 grep -q "<value>$lo</value>" /usr/lib/libreoffice/share/registry/oryn.xcd
 [[ "${GLYCIN_DISABLE_SANDBOX:-}" == i-know-the-risks ]] # glycin 误判 bwrap 可用的绕过，见 Dockerfile
 printf '桌面应用清单 / 图标 / 代码编辑器：通过\n'
+
+# 密钥环：没有显示、没有登录流程时也能直接存取；换一条总线（桌面重启）后还在；非 main 屏的目录互不可见；
+# 已有的密钥环不被改写。
+(
+	HOME="$(mktemp -d)"
+	XDG_RUNTIME_DIR="$HOME/run"
+	export HOME XDG_RUNTIME_DIR
+	unset DISPLAY XDG_DATA_HOME ORYN_KEYRING_DATA_HOME
+	mkdir -m 0700 "$XDG_RUNTIME_DIR"
+	trap 'rm -rf "$HOME"' EXIT
+	bus() { timeout 30 dbus-run-session -- "$@" 2>>"$HOME/bus.log"; }
+	printf 'main-value' | bus secret-tool store --label=smoke app oryn-smoke
+	[[ "$(bus secret-tool lookup app oryn-smoke)" == main-value ]]
+	[[ "$(stat -c %a "$HOME/.local/share/keyrings/login.keyring")" == 600 ]]
+	export ORYN_KEYRING_DATA_HOME="$HOME/screen"
+	[[ -z "$(bus secret-tool lookup app oryn-smoke || true)" ]]
+	printf 'screen-value' | bus secret-tool store --label=smoke app oryn-smoke
+	[[ "$(bus secret-tool lookup app oryn-smoke)" == screen-value ]]
+	unset ORYN_KEYRING_DATA_HOME
+	[[ "$(bus secret-tool lookup app oryn-smoke)" == main-value ]]
+	mkdir -p "$HOME/own/keyrings"
+	printf 'mine' >"$HOME/own/keyrings/default"
+	XDG_DATA_HOME="$HOME/own" bus secret-tool lookup app oryn-smoke || true
+	[[ ! -e "$HOME/own/keyrings/login.keyring" && "$(<"$HOME/own/keyrings/default")" == mine ]]
+)
+printf '密钥环：通过\n'
 
 # 等宽字体：monospace（含中文语言环境）落到 JetBrains Maple Mono，它同时带中文与 Nerd 字形。
 for pattern in monospace 'monospace:lang=zh-cn'; do

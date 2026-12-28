@@ -1,5 +1,11 @@
 /** ask 表单的 html 帧：图片原样渲染；普通 orb 线程（无 cwd）的相对路径以 fs/roots 的 workdir 为基准读取。 */
-import { fireEvent, render, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+	fireEvent,
+	render as rawRender,
+	waitFor,
+} from "@testing-library/react";
+import type { ReactElement, ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { orbFileSource } from "../../lib/file-source";
 import { realtime } from "../../realtime/socket";
@@ -19,6 +25,15 @@ function htmlForm(images: string): string {
 		<label><input type="radio" name="v" value="R1" checked> R1</label>
 		<label><input type="radio" name="v" value="R2"> R2</label></fieldset></form>`;
 }
+
+const render = (node: ReactElement) =>
+	rawRender(node, {
+		wrapper: ({ children }: { children: ReactNode }) => (
+			<QueryClientProvider client={new QueryClient()}>
+				{children}
+			</QueryClientProvider>
+		),
+	});
 
 function mount(html: string) {
 	return render(
@@ -60,6 +75,35 @@ describe("AskFormBody：html 帧中的图片", () => {
 
 	afterEach(() => {
 		resetThreadStores();
+	});
+
+	it("选项里的图片直接显示在选项下面：点图不选，点文字才选，提交的值不变", () => {
+		const answer = vi.fn();
+		const view = render(
+			<AskFormBody
+				threadId="T-ask"
+				req={{
+					type: "extension_ui_request",
+					id: "f1",
+					method: "form",
+					html: `<form><fieldset><legend>选哪版</legend><label><input type="radio" name="v" value="R1"> 左栏：窄 <img src="data:image/png;base64,${PNG}" alt="左栏图"></label><label><input type="radio" name="v" value="R2"><img src="data:image/png;base64,${PNG}" alt="顶栏图"></label></fieldset></form>`,
+				}}
+				answer={answer}
+			/>,
+		);
+		const radios = view.getAllByRole("radio") as HTMLInputElement[];
+		const pictures = [
+			view.getByRole("img", { name: "左栏图" }),
+			view.getByRole("img", { name: "顶栏图" }),
+		];
+		expect(pictures.map((p) => p.closest("label"))).toEqual([null, null]);
+		fireEvent.click(pictures[1] as HTMLElement);
+		expect(radios[1]?.checked).toBe(false);
+		// 只有图片的选项用图片的说明当文字
+		fireEvent.click(view.getByText("顶栏图", { selector: "label *" }));
+		expect(radios[1]?.checked).toBe(true);
+		fireEvent.submit(view.getByTestId("ask-form"));
+		expect(answer.mock.calls[0]?.[0]).toMatchObject({ data: { v: "R2" } });
 	});
 
 	it("三张 data URI 图片全部直接渲染，不经 orb 读取", () => {

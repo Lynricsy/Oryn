@@ -138,7 +138,7 @@ export const StackedBars = memo(function StackedBars({
 			// biome-ignore lint/a11y/noNoninteractiveTabindex: 图表要能聚焦才能用方向键选桶
 			tabIndex={0}
 			data-testid="stats-chart"
-			className="relative w-full select-none rounded-md outline-none focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+			className="relative w-full select-none rounded-md"
 			onKeyDown={(e) => stepSelection(e, n, sel, setSel)}
 			onPointerLeave={() => setSel((s) => (s?.pinned ? s : null))}
 		>

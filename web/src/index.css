@@ -1,6 +1,8 @@
 @import "tailwindcss";
 
 @import "./styles/tokens.css";
+@import "./styles/stats.css";
+@import "./components/character/character.css";
 
 /* 减少动效看 <html data-motion>（设置或系统，见 lib/motion.ts），不直接看媒体查询 */
 @custom-variant motion-reduce (&:where([data-motion="reduce"] *));
@@ -425,6 +427,17 @@ body {
 @utility pr-safe {
 	padding-right: var(--safe-right);
 }
+/* 输入坞里卡片的限高：平时 58% 屏高，不超过页头与输入框之间剩下的地方（`--dock-room`，见 useDockRoom.ts）；地方小时全给它 */
+@utility max-h-dock-card {
+	--dock-left: var(
+		--dock-room,
+		calc(100dvh - var(--kb-inset) - var(--safe-top) - 15rem)
+	);
+	max-height: max(
+		var(--dock-min, 10rem),
+		min(var(--dock-cap, 58dvh), var(--dock-left))
+	);
+}
 /* 输入区随软键盘上移 */
 @utility pb-keyboard {
 	padding-bottom: max(var(--safe-bottom), var(--kb-inset));
@@ -605,6 +618,14 @@ main.pt-safe[data-safe-bleed] {
 	}
 	:root[data-theme="dark"] .glass-static {
 		background: color-mix(in oklab, var(--raised) 58%, var(--panel));
+	}
+	/* 回答末尾的本轮改动卡：浅色下比纸面沉一档；深色下沉下去会成黑坑，改成浮起一档加细边 */
+	.change-card {
+		background: var(--inset);
+	}
+	:root[data-theme="dark"] .change-card {
+		background: var(--raised);
+		box-shadow: inset 0 0 0 1px var(--glass-line);
 	}
 	/*
 	 * 输入托盘玻璃（线程页输入坞与首页输入卡共用）：底色薄、模糊中等，底下的表格线与文字块读得出轮廓；
@@ -1092,6 +1113,135 @@ main.pt-safe[data-safe-bleed] {
 			border-radius: calc(var(--sheet-r) - 1px) calc(var(--sheet-r) - 1px) 0 0;
 		}
 	}
+	/*
+	 * 分段滚动条（TurnRail）：平时细，指针靠近时变宽。自己不接指针（滚轮要落在转录上），
+	 * 键盘聚焦时整条描边。
+	 */
+	.turn-rail {
+		position: absolute;
+		right: 0;
+		z-index: 10;
+		width: 18px;
+		pointer-events: none;
+		outline: none;
+		border-radius: 6px;
+	}
+	.turn-rail:focus-visible {
+		box-shadow: inset 0 0 0 2px var(--ring);
+	}
+	.turn-rail-seg,
+	.turn-rail-thumb {
+		position: absolute;
+		border-radius: 4px;
+		transition:
+			width 120ms var(--ease),
+			right 120ms var(--ease),
+			background-color 120ms var(--ease);
+	}
+	.turn-rail-seg {
+		right: 5px;
+		width: 4px;
+		background: color-mix(in oklab, var(--text) 13%, transparent);
+	}
+	.turn-rail-thumb {
+		top: 0;
+		right: 4px;
+		width: 6px;
+		background: color-mix(in oklab, var(--text) 42%, transparent);
+	}
+	.turn-rail[data-near] .turn-rail-seg {
+		width: 8px;
+		background: color-mix(in oklab, var(--text) 18%, transparent);
+	}
+	.turn-rail .turn-rail-seg[data-on] {
+		background: color-mix(in oklab, var(--brand) 55%, transparent);
+	}
+	.turn-rail[data-near] .turn-rail-thumb {
+		width: 10px;
+		background: color-mix(in oklab, var(--text) 52%, transparent);
+	}
+	.turn-rail[data-grabbed] .turn-rail-thumb {
+		background: var(--brand);
+	}
+	/* 还没加载的：空心 */
+	.turn-rail .turn-rail-seg[data-ahead]:not([data-on]) {
+		background: none;
+		box-shadow: inset 0 0 0 1px
+			color-mix(in oklab, var(--text) 30%, transparent);
+	}
+	.turn-rail-mark {
+		position: absolute;
+		box-sizing: border-box;
+		border-radius: 1px;
+		transition: right 120ms var(--ease);
+	}
+	.turn-rail-mark[data-kind="stopped"] {
+		right: 11px;
+		width: 6px;
+		height: 6px;
+		margin-top: -3px;
+		background: var(--err);
+		transform: rotate(45deg);
+	}
+	.turn-rail-mark[data-kind="waiting"] {
+		right: 11px;
+		width: 9px;
+		height: 9px;
+		margin-top: -5px;
+		border: 2.5px solid var(--accent);
+		border-radius: 50%;
+		background: var(--panel);
+	}
+	.turn-rail[data-near]
+		.turn-rail-mark:is([data-kind="stopped"], [data-kind="waiting"]) {
+		right: 15px;
+	}
+	.turn-rail-mark[data-kind="seen"] {
+		right: 2px;
+		width: 14px;
+		height: 2px;
+		margin-top: -1px;
+		background: var(--text);
+	}
+	.turn-rail-mark[data-kind="hit"] {
+		right: 2px;
+		width: 10px;
+		height: 3px;
+		margin-top: -1px;
+		background: var(--warn);
+	}
+	/* 触屏的回翻把手（TouchRail）：手指够得着的 44×52，看得见的是里面那块 */
+	.touch-rail-grip {
+		position: absolute;
+		top: 0;
+		right: 26px;
+		z-index: 20;
+		display: grid;
+		width: 44px;
+		height: 52px;
+		place-items: center;
+		opacity: 0;
+		pointer-events: none;
+		touch-action: none;
+		user-select: none;
+		-webkit-user-select: none;
+		transition: opacity 160ms var(--ease);
+	}
+	.touch-rail-grip[data-on] {
+		opacity: 1;
+		pointer-events: auto;
+	}
+	.touch-rail-grip > span {
+		display: grid;
+		width: 34px;
+		height: 46px;
+		place-content: center;
+		border-radius: 14px;
+		color: var(--muted);
+	}
+	.touch-rail-grip[data-held] > span {
+		color: var(--brand);
+	}
 	/* 浮层进入：只做进入，退出不做动画 */
 	.pop-in {
 		transition:
@@ -1472,6 +1622,83 @@ main.pt-safe[data-safe-bleed] {
 		color: oklch(0.87 0.1 var(--h));
 	}
 	/* 线程色（用户给线程挑的颜色）：竖条 / 圆点，色相由 --h 给出，与强调色的圆点区分开 */
+	/* 自动化卡片的状态标签：一张卡一个，颜色加图标加文字 */
+	.run-tag {
+		--c: var(--text-muted);
+		--mix: 14%;
+		color: var(--k, var(--text-muted));
+		background: color-mix(in oklab, var(--c) var(--mix), var(--panel));
+	}
+	:root[data-theme="dark"] .run-tag {
+		--mix: 22%;
+	}
+	.run-tag[data-state="ok"] {
+		--c: var(--good);
+		--k: var(--good-ink);
+	}
+	.run-tag[data-state="failed"] {
+		--c: var(--bad);
+		--k: var(--bad-ink);
+	}
+	.run-tag[data-state="skipped"] {
+		--c: var(--caution);
+		--k: var(--caution-ink);
+	}
+	.run-tag:is(
+		[data-state="running"],
+		[data-state="queued"],
+		[data-state="open"]
+	) {
+		--c: var(--info);
+		--k: color-mix(in oklab, var(--info) 82%, var(--text));
+	}
+	.run-tag:is([data-state="queued"], [data-state="open"]) {
+		background: none;
+		box-shadow: inset 0 0 0 1px
+			color-mix(in oklab, var(--info) 55%, var(--panel));
+	}
+	.run-tag[data-state="need"] {
+		--k: var(--brand-fg);
+		background: var(--brand);
+	}
+	.run-tag[data-state="never"] {
+		background: none;
+		outline: 1px dashed var(--control-line);
+		outline-offset: -1px;
+	}
+	/* 运行记录的柱子：成功的高低是用时，失败的整根红，站在卡底 */
+	.run-bar {
+		height: 3px;
+		border-radius: 2.5px 2.5px 0 0;
+		corner-shape: round;
+		background: color-mix(in oklab, var(--text) 10%, transparent);
+	}
+	.run-bar[data-status] {
+		height: var(--v);
+		background: var(--text-ghost);
+	}
+	.run-bar[data-status="completed"] {
+		background: color-mix(in oklab, var(--good) 62%, var(--panel));
+	}
+	.run-bar[data-status="failed"] {
+		background: var(--bad);
+	}
+	.run-bar:is(
+		[data-status="running"],
+		[data-status="needs_input"],
+		[data-status="pending"]
+	) {
+		background: var(--info);
+	}
+	.run-bar[data-status="running"] {
+		animation: pulse 1.6s ease-in-out infinite;
+	}
+	[data-off] > .run-bar[data-status="completed"] {
+		background: color-mix(in oklab, var(--text) 20%, var(--panel));
+	}
+	.run-bar[data-at] {
+		filter: brightness(0.88);
+	}
 	.thread-mark {
 		background: oklch(0.64 0.15 var(--h));
 	}
@@ -2440,6 +2667,36 @@ main.pt-safe[data-safe-bleed] {
 	--porcelain-tray: inset 0 0 0 1px
 		color-mix(in oklab, var(--text) 5%, transparent);
 }
+/*
+ * 消息菜单「消息来源」里的站点标记（BubbleMessage.tsx）。`.tv-site` 的颜色变量只在 `.tv-card` 里有定义，菜单里从全站
+ * 令牌补上。`src-tile` 是来源行左侧的大图标；`src-stack` 是菜单行尾叠放的小图标，后一枚压住前一枚、留一圈底色缝。
+ */
+.src-site {
+	--tv-fg: var(--text);
+	--tv-panel: var(--panel);
+	--tv-raised: var(--raised);
+	--tv-border: var(--border);
+	--tv-sans: var(--sans);
+	display: inline-flex;
+	flex: none;
+}
+.src-tile > .tv-site {
+	width: 30px;
+	height: 30px;
+	border-radius: var(--r-md, 8px);
+	font-size: 14px;
+	--tv-site-icon-size: 60%;
+}
+.src-stack > .tv-site {
+	width: 16px;
+	height: 16px;
+	border-radius: 5px;
+	font-size: 9px;
+	outline: 1.5px solid var(--panel);
+}
+.src-stack > .tv-site + .tv-site {
+	margin-left: -4px;
+}
 /* 正文首尾段落不再叠外边距，气泡上下留白只由 padding 决定 */
 :is(.bubble-bot, .bubble-owner) > :first-child,
 :is(.bubble-bot, .bubble-owner) .md > :first-child {
@@ -2989,6 +3246,81 @@ main.pt-safe[data-safe-bleed] {
 	transition-delay: 60ms, 0ms;
 }
 
+/*
+ * ---- 线程页的手机输入坞（components/composer/useLineDock.ts）----
+ * 往上翻历史时各节压平、只留状态行（没在跑、正换人查时是进度行）与输入框（内容仍在，数得出有几条）；桌面上只压平等着回答的卡片；收矮的那一小段里内容贴底、上沿被玻璃裁掉。
+ */
+.glass-dock[data-dock="folded"]
+	> .dock-body
+	> :not([data-composer], [data-status-line], [data-dock-stay]),
+.glass-dock[data-cards="folded"] > .dock-body > [data-dock-decision] {
+	max-height: 0;
+	overflow: hidden;
+	visibility: hidden;
+	border-width: 0;
+	padding-block: 0;
+}
+.glass-dock[data-shrinking] {
+	display: flex;
+	flex-direction: column;
+	justify-content: flex-end;
+	overflow: clip;
+}
+
+/* 有卡片等着回答、地方又小（useDockRoom.ts）：常用语与读数、桌面小画面收起，让给卡片 */
+.glass-dock[data-tight] {
+	--dock-cap: 100dvh;
+}
+[data-dock-card] {
+	--dock-min: 6rem;
+}
+.glass-dock[data-tight] [data-composer-aside],
+.glass-dock[data-tight]:not([data-cards="folded"]) [data-dock-desktop] {
+	display: none;
+}
+/* 连一张卡都放不下（横屏加键盘、字很大）：整块滚，卡片先占满，输入框在下面 */
+.glass-dock[data-cramped] > .dock-body {
+	max-height: var(--dock-view);
+	overflow-y: auto;
+	overscroll-behavior: contain;
+}
+/* 卡片滚到头接着滚整块 */
+.glass-dock[data-cramped] [data-card-scroll] {
+	overscroll-behavior: auto;
+}
+/* 往上弹的菜单伸在托盘外面，开着时不能裁 */
+.glass-dock[data-cramped] > .dock-body:has([data-dock-menu]) {
+	max-height: none;
+	overflow: visible;
+}
+.glass-dock[data-flat] :is([data-dock-card], [data-dock-panel]) {
+	max-height: none;
+}
+.glass-dock[data-flat] [data-card-scroll] {
+	overflow: visible;
+	mask-image: none;
+}
+/* 内容跟着整块滚，按钮那一栏贴在看得见的底边；中间的外框不能裁，裁了就贴不住；收起时照旧裁掉 */
+.glass-dock[data-flat]:not([data-cards="folded"], [data-dock="folded"])
+	> .dock-body
+	:has([data-card-scroll]) {
+	overflow: visible;
+}
+.glass-dock[data-flat] [data-card-scroll] ~ .shrink-0 {
+	position: sticky;
+	bottom: 0;
+	z-index: 1;
+	justify-content: flex-end;
+	padding-block: 0.125rem;
+	background: var(--panel);
+}
+.glass-dock[data-flat] [data-card-scroll] ~ .shrink-0 button {
+	height: 1.75rem;
+}
+.glass-dock[data-flat] [data-card-note] {
+	display: none;
+}
+
 /* 手机标题菜单（components/thread/CompactThreadHeader.tsx）：比普通玻璃更实的一层（底下是变暗的转录），白色内高光 + 大投影 */
 .title-menu {
 	border: 1px solid var(--glass-line);
@@ -3031,6 +3363,103 @@ main.pt-safe[data-safe-bleed] {
 .settings-body {
 	--switch-on: var(--brand);
 	--switch-on-fg: var(--brand-fg);
+}
+@layer components {
+	/* 开关（ui/primitives 的 Toggle）：前面是 .peer 原生复选框。轨道 42×22，滑块 22×16，按住时滑块伸长 4px */
+	.switch {
+		position: relative;
+		flex-shrink: 0;
+		width: 42px;
+		height: 22px;
+		border-radius: 999px;
+		corner-shape: round;
+		background: color-mix(in oklab, var(--text) 9%, var(--panel));
+		box-shadow: inset 0 0 0 1px var(--control-line);
+		transition:
+			background-color 0.15s,
+			box-shadow 0.15s;
+	}
+	.switch::after {
+		content: "";
+		position: absolute;
+		top: 3px;
+		left: 3px;
+		width: 22px;
+		height: 16px;
+		border-radius: inherit;
+		corner-shape: round;
+		background: var(--switch-thumb);
+		box-shadow:
+			var(--sh-xs),
+			0 0 0 0.5px var(--line-strong);
+		transition:
+			translate 0.2s cubic-bezier(0.3, 0.9, 0.3, 1),
+			width 0.15s,
+			background-color 0.15s;
+	}
+	.peer:checked ~ .switch {
+		background: var(--switch-on, var(--ink));
+		box-shadow: none;
+	}
+	.peer:checked ~ .switch::after {
+		translate: 14px 0;
+		background: var(--switch-on-fg, var(--ink-fg));
+		box-shadow: none;
+	}
+	@media (hover: hover) {
+		label:hover > .peer:not(:disabled, [aria-disabled]) ~ .switch {
+			background: color-mix(in oklab, var(--text) 15%, var(--panel));
+		}
+		label:hover > .peer:checked:not(:disabled, [aria-disabled]) ~ .switch {
+			background: color-mix(
+				in oklab,
+				var(--switch-on, var(--ink)) 86%,
+				var(--panel)
+			);
+		}
+	}
+	label:active > .peer:not(:disabled, [aria-disabled]) ~ .switch::after {
+		width: 26px;
+	}
+	label:active
+		> .peer:checked:not(:disabled, [aria-disabled])
+		~ .switch::after {
+		translate: 10px 0;
+	}
+	.peer:focus-visible ~ .switch {
+		outline: 2px solid var(--ring);
+		outline-offset: 2px;
+	}
+	.peer:disabled ~ .switch {
+		opacity: 0.45;
+	}
+	/* 切换中：滑块里转圈，150ms 后才出现，很快就存好的不闪 */
+	.switch[data-busy]::before {
+		content: "";
+		position: absolute;
+		z-index: 1;
+		top: 6px;
+		left: 9px;
+		width: 10px;
+		height: 10px;
+		border-radius: 50%;
+		corner-shape: round;
+		border: 1.5px solid var(--text-faint);
+		border-top-color: transparent;
+		animation:
+			spin 0.8s linear infinite,
+			busy-out 1ms 150ms reverse backwards;
+	}
+	.peer:checked ~ .switch[data-busy]::before {
+		translate: 14px 0;
+		border-color: var(--switch-on, var(--ink));
+		border-top-color: transparent;
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.switch::after {
+			transition: none;
+		}
+	}
 }
 /* 手机上状态栏那一条由外面的 <main> 铺底，跟着一起换；写在层外才压得过 bg-panel */
 :root:not([data-theme="dark"]) :is(.settings-body, main:has(> .settings-body)) {
@@ -3419,4 +3848,109 @@ section[data-settings-row] {
 }
 ::highlight(find-current) {
 	background-color: color-mix(in oklab, var(--warn) 62%, transparent);
+}
+
+/* 换人查的流程连线：做过的实线，正在走的往前流，没到的虚线，退回的换色 */
+@keyframes review-flow {
+	to {
+		background-position: 12px 0;
+	}
+}
+.seg {
+	height: 2px;
+	border-radius: 2px;
+	background: var(--line-strong);
+}
+.seg-done {
+	background: color-mix(in oklab, var(--text) 30%, transparent);
+}
+.seg-ghost {
+	background: repeating-linear-gradient(
+		90deg,
+		var(--line-strong) 0 4px,
+		transparent 4px 8px
+	);
+}
+.seg-live {
+	background: repeating-linear-gradient(
+		90deg,
+		color-mix(in oklab, var(--text) 58%, transparent) 0 6px,
+		transparent 6px 12px
+	);
+	animation: review-flow 0.8s linear infinite;
+}
+.seg-back {
+	background: repeating-linear-gradient(
+		90deg,
+		var(--caution) 0 5px,
+		transparent 5px 9px
+	);
+}
+.flow-bed {
+	background-image: radial-gradient(
+		color-mix(in oklab, var(--text) 12%, transparent) 0.7px,
+		transparent 0.8px
+	);
+	background-position: 7px 7px;
+	background-size: 14px 14px;
+}
+/* 左侧栏的审查行：交接时有一点光沿引导线走一次，之后静止 */
+.review-line::after {
+	content: "";
+	position: absolute;
+	left: -1.5px;
+	width: 1.5px;
+	height: 10px;
+	border-radius: 2px;
+	background: var(--text);
+	opacity: 0;
+}
+@keyframes review-pass {
+	0% {
+		top: 0;
+		opacity: 0;
+	}
+	25% {
+		opacity: 0.8;
+	}
+	100% {
+		top: calc(100% - 10px);
+		opacity: 0;
+	}
+}
+.review-down::after {
+	animation: review-pass 0.7s var(--ease) both;
+}
+.review-up::after {
+	background: var(--caution);
+	animation: review-pass 0.7s var(--ease) reverse both;
+}
+.review-fold {
+	display: grid;
+	grid-template-rows: 1fr;
+	transition:
+		grid-template-rows 0.22s var(--ease),
+		opacity 0.18s;
+}
+.review-shut {
+	grid-template-rows: 0fr;
+	opacity: 0;
+}
+.review-shut > div {
+	overflow: hidden;
+}
+@media (prefers-reduced-motion: reduce) {
+	.seg-live,
+	.review-line::after {
+		animation: none;
+	}
+	.review-fold {
+		transition: none;
+	}
+}
+:root[data-motion="reduce"] :is(.seg-live, .review-line::after) {
+	animation: none;
+}
+:root[data-motion="reduce"] .review-fold {
+	transition: none;
 }

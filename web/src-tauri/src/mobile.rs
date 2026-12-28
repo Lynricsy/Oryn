@@ -575,14 +575,16 @@ pub async fn host_header_set(app: AppHandle, spec: Option<HeaderSpec>) -> Res<()
     }
     #[cfg(target_os = "ios")]
     {
+        // 被拒也记一条：没有 header.set 时据此分清「网页没发」与「发了被拒」（by = sink：根滚动跟随不在；native：没画进窗口）
         if !mobile_logic::native_chrome_allowed(ios::sink_on(), spec.is_some()) {
+            eventlog::log("header.refused", json!({"by": "sink"}));
             return Err("unsupported".into());
         }
         let plugin = ios::plugin(&app).ok_or("unsupported")?;
-        plugin
-            .header_set(spec.as_ref())
-            .await
-            .map_err(|e| e.to_string())?;
+        plugin.header_set(spec.as_ref()).await.map_err(|e| {
+            eventlog::log("header.refused", json!({"by": "native"}));
+            e.to_string()
+        })?;
         // key / 三件矩形：CI 端到端检查据此确认网页接管了页头与量出的位置（mobile.yml 的 ios-check）
         eventlog::log(
             "header.set",

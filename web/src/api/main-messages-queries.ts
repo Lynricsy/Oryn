@@ -85,10 +85,18 @@ export function useMainSpeech(
 	return useMemo(() => {
 		if (!enabled || !pages || pages.length === 0) return undefined;
 		const anchors = new Set<string>();
+		const recapNotes = new Map<string, string>();
 		for (const p of pages)
 			for (const m of p.items)
-				if (m.source === "fallback" && m.anchorEntryId)
-					anchors.add(m.anchorEntryId);
-		return { since: (pages[0] as (typeof pages)[0]).speechSince, anchors };
+				if (m.source === "fallback" && m.anchorEntryId) {
+					if (m.anchorEntryId.startsWith("brr_"))
+						recapNotes.set(m.anchorEntryId, m.text);
+					else anchors.add(m.anchorEntryId);
+				}
+		return {
+			since: (pages[0] as (typeof pages)[0]).speechSince,
+			anchors,
+			recapNotes,
+		};
 	}, [enabled, pages]);
 }

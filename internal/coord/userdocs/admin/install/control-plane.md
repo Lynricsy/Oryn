@@ -61,7 +61,7 @@ repos: { git: "", max_mirror_gb: 5, max_lfs_cache_gb: 2, min_free_gb: 2 }   # �
 
 ## 在界面里覆盖运维参数
 
-「设置 → 控制面」可以覆盖下面 16 个键。覆盖优先于 `orynd.yaml`，存在 `oryn.db` 里，改完不用重启。在那里点「恢复」删除覆盖后，回落到 `orynd.yaml` 里的值。
+「设置 → 回收与存储」可以覆盖下面 16 个键。覆盖优先于 `orynd.yaml`，存在 `oryn.db` 里，改完不用重启。在那里点「恢复」删除覆盖后，回落到 `orynd.yaml` 里的值。
 
 | 分组 | 键 |
 |---|---|

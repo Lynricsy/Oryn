@@ -7,6 +7,9 @@
 	     缺这个键 App Store Connect 会以 ITMS-90683 退回构建。 -->
 	<key>NSCameraUsageDescription</key>
 	<string>Oryn uses the camera to scan the pairing QR code shown on your computer and to take photos you attach to messages.</string>
+	<!-- 分享面板里的「存储图像」「存储视频」由本进程写相册：缺了它一点就被系统终止 -->
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Oryn saves an image or video to your photo library when you choose to save it from the share sheet.</string>
 	<!-- 健康数据（M57）：只读。写入说明也要有：引用了 requestAuthorization 的包缺任一个，App Store Connect 都可能退回；App 不写入。 -->
 	<key>NSHealthShareUsageDescription</key>
 	<string>If you turn it on, Oryn reads your sleep, activity, heart, weight and workout data and sends daily summaries to your own Oryn server, so your assistant can answer questions about your health.</string>

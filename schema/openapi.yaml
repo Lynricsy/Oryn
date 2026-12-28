@@ -1115,8 +1115,10 @@ paths:
     get:
       tags: [projects]
       operationId: listProjectRepoCommits
-      summary: 项目仓库镜像的提交（M24；新到旧，可按路径过滤）
+      summary: 项目仓库镜像的提交（M24；新到旧，可按路径、人与关键字过滤）
       description: |
+        每个提交带关联线程与提交那一刻线程正在用的 role（`role`）：合并提交自己没有记录时取它带进来的分支末端，再按标题里的 PR 编号找。
+        `q` 与 `who` 在最近 50000 个提交里筛，此时 `total` 是筛出来的条数。
         `ref` 缺省为仓库状态里的 `baseBranch`；依次按分支、标签、提交 sha 解析，都不是 → 404 `ref_not_found`。
         翻页的 `cursor` 记着第一页的头提交，分支移动后后续页仍然稳定。镜像不可用时的错误同 `listProjectRepoRefs`。
       parameters:
@@ -1126,6 +1128,23 @@ paths:
         - name: limit
           in: query
           schema: { type: integer, minimum: 1, maximum: 100, default: 30 }
+        - name: firstParent
+          in: query
+          description: 只沿第一个父提交走（主线）：一次合入算一条
+          schema: { type: boolean, default: false }
+        - name: merge
+          in: query
+          description: 一个合并提交的 sha：只列它带进来的提交（不含它自己），忽略 `ref`、`path`、`q` 与 `who`；不是合并提交时为空
+          schema: { type: string }
+        - name: q
+          in: query
+          description: 按空白切成词，标题、作者、线程标题、role、`#编号`、sha（至少 4 位）里都要找得到，不分大小写
+          schema: { type: string, maxLength: 200 }
+        - $ref: '#/components/parameters/RepoWhoQuery'
+        - name: stats
+          in: query
+          description: 带上每个提交的改动大小（`stat`）；算过的存在镜像目录里，不重算
+          schema: { type: boolean, default: false }
       responses:
         '200':
           description: 一页提交
@@ -1161,9 +1180,10 @@ paths:
       parameters:
         - { $ref: '#/components/parameters/GitDiffPathQuery' }
         - { $ref: '#/components/parameters/GitDiffOldPathQuery' }
+        - { $ref: '#/components/parameters/GitDiffContextQuery' }
       responses:
         '200':
-          description: 文件 diff（`-U3`，≤1MiB）
+          description: 文件 diff（≤1MiB）
           content:
             application/json:
               schema: { $ref: '#/components/schemas/GitFileDiff' }
@@ -1186,6 +1206,186 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ProjectRepoCommitAvatars' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/projects/{id}/repo/activity:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectIdPath' }
+    get:
+      tags: [projects]
+      operationId: getProjectRepoActivity
+      summary: 项目仓库主线按天汇总：每天几次合入、改了多少行、最近是谁在做
+      description: |
+        只沿第一个父提交走，日期取提交者时间、按 `tz` 切天；`tz` 不可加载 → 400 `invalid_timezone`。至多看最近 50000 次合入，
+        增删行数只算最近 5000 次。首次打开大仓库时增删在后台算：`statsPending` 为 true，相应的天省略增删，算完推送 `project_repo.changed`。
+      parameters:
+        - { $ref: '#/components/parameters/RepoRefQuery' }
+        - $ref: '#/components/parameters/RepoWhoQuery'
+        - name: tz
+          in: query
+          required: true
+          description: IANA 时区名
+          schema: { type: string }
+      responses:
+        '200':
+          description: 按天汇总
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectRepoActivity' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/projects/{id}/repo/analysis:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectIdPath' }
+    get:
+      tags: [projects]
+      operationId: getProjectRepoAnalysis
+      summary: 项目仓库主线上每次合入改了哪些文件，以及每个文件现在多少行
+      description: |
+        基线分支沿第一个父提交走，至多最近 5000 次合入。第一次打开要把每次合入都算一遍，在后台做：`pending` 为 true，`files` 与
+        `commits` 为空，`done` / `total` 是进度，算完推送 `project_repo.changed`；算过的存在镜像目录里，之后只补新的。
+      responses:
+        '200':
+          description: 合入与文件
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectRepoAnalysis' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/projects/{id}/repo/delivery:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectIdPath' }
+    get:
+      tags: [projects]
+      operationId: getProjectRepoDelivery
+      summary: 项目仓库近半年合入的 PR 各花了多久，以及最近的检查常不常失败、要多久
+      description: |
+        从 GitHub 取（用主人的 GitHub 身份），取到的存在镜像目录里，之后只补新的，最多每 10 分钟一次。第一次在后台取：`pending` 为
+        true，取完推送 `project_repo.changed`。仓库不在 github.com 时 `pulls` 与 `checks` 为空。检查只算最近 500 次跑完或取消的工作流（取消之前跑完的检查照算），
+        跑过不到 20 次的不列。
+      parameters:
+        - name: retry
+          in: query
+          description: 上次没取到时马上再取一次，不等 2 分钟
+          schema: { type: boolean }
+      responses:
+        '200':
+          description: PR 与检查
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectRepoDelivery' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/projects/{id}/repo/counts:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectIdPath' }
+    get:
+      tags: [projects]
+      operationId: getProjectRepoCounts
+      summary: 项目仓库基线分支的提交数，以及分支与标签数
+      responses:
+        '200':
+          description: 数目
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectRepoCounts' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/projects/{id}/repo/branches:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectIdPath' }
+    get:
+      tags: [projects]
+      operationId: listProjectRepoBranches
+      parameters:
+        - name: retry
+          in: query
+          description: 上次没问到 GitHub 时马上再问一次，不等 2 分钟
+          schema: { type: boolean }
+      summary: 项目仓库的分支与各自的状态（头提交、领先落后、最近的 PR 与检查）
+      description: |
+        默认分支排第一，其余按头提交时间从新到旧，至多 500 个。PR 与检查取自 GitHub，缓存一分钟；2.5 秒内
+        没等到（`pending`）或问不到（`stored`）时用 Oryn 收到过的。
+      responses:
+        '200':
+          description: 分支
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectRepoBranchList' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/projects/{id}/repo/tags:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectIdPath' }
+    get:
+      tags: [projects]
+      operationId: listProjectRepoTags
+      summary: 项目仓库的版本（标签）与每版比上一版多了多少提交
+      description: 按创建时间从新到旧，至多 500 个；上一版取同一系列里更早的一个，正式版跳过预发布。
+      responses:
+        '200':
+          description: 版本
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectRepoTagList' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/projects/{id}/repo/release-notes:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectIdPath' }
+    get:
+      tags: [projects]
+      operationId: getProjectRepoReleaseNotes
+      summary: 一个标签的发布说明（GitHub Release 的正文，没有时取附注标签的说明）
+      parameters:
+        - name: tag
+          in: query
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 250 }
+        - name: retry
+          in: query
+          description: 上次没问到 GitHub 时马上再问一次，不等 2 分钟
+          schema: { type: boolean }
+      responses:
+        '200':
+          description: 发布说明；都没有时 `body` 省略
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectRepoReleaseNotes' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/projects/{id}/repo/compare:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectIdPath' }
+    get:
+      tags: [projects]
+      operationId: compareProjectRepo
+      summary: 两个版本之间合入了什么、改了哪里
+      parameters:
+        - name: from
+          in: query
+          description: 从哪个分支、标签或提交之后算起；省略时从头算起
+          schema: { type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._/-]{0,200}$' }
+        - name: to
+          in: query
+          description: 到哪个分支、标签或提交为止；省略时取基线分支
+          schema: { type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._/-]{0,200}$' }
+      responses:
+        '200':
+          description: 合入与文件差异
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectRepoComparison' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/projects/{id}/repo/paths:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectIdPath' }
+    get:
+      tags: [projects]
+      operationId: listProjectRepoPaths
+      summary: 项目仓库镜像在某个 ref 下全部文件的路径，供按文件名找
+      description: |
+        含符号链接、不含子模块，按 git 的路径顺序；至多 50000 个，超出时 `truncated` 为 true。`ref` 规则同 `listProjectRepoCommits`。
+      parameters:
+        - { $ref: '#/components/parameters/RepoRefQuery' }
+      responses:
+        '200':
+          description: 文件路径
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectRepoPaths' }
         default: { $ref: '#/components/responses/Error' }
   /api/v1/projects/{id}/repo/tree:
     parameters:
@@ -2737,6 +2937,74 @@ paths:
               schema: { $ref: '#/components/schemas/ThreadExportConflict' }
         default: { $ref: '#/components/responses/Error' }
 
+  /api/v1/threads/{id}/checks:
+    parameters:
+      - { $ref: '#/components/parameters/ThreadIdPath' }
+    get:
+      tags: [threads]
+      operationId: listThreadChecks
+      summary: 这个线程做过的检查（新的在前）
+      responses:
+        '200':
+          description: 检查列表
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ThreadCheckList' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/threads/{id}/review:
+    parameters:
+      - { $ref: '#/components/parameters/ThreadIdPath' }
+    get:
+      tags: [threads]
+      operationId: getThreadReview
+      summary: 这件事做和查的每一步，带用时与花费
+      responses:
+        '200':
+          description: 没开过时 `review` 省略、`steps` 为空
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ThreadReviewDetail' }
+        default: { $ref: '#/components/responses/Error' }
+    put:
+      tags: [threads]
+      operationId: putThreadReview
+      summary: 开关「做完换人查」，或改由谁查、重点查什么
+      description: 正在做的时候打开，这一轮做完就查；停着时打开，从下一件事开始。正在做的时候关掉，做完就停。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ThreadReviewSettings' }
+      responses:
+        '200':
+          description: 现在的样子
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ThreadReview' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/threads/{id}/review/action:
+    parameters:
+      - { $ref: '#/components/parameters/ThreadIdPath' }
+    post:
+      tags: [threads]
+      operationId: actOnThreadReview
+      summary: 主人插手：现在查、再改一次、收下、不查了、停
+      description: |
+        `check` 现在查一遍（线程要停着；没查成时用它重查，也可以换人）；`again` 退回够次数后再改一次，`text` 是主人补的话；
+        `accept` 就这样收下；`skip` 不查了；`stop` 停下正在查的这一遍。
+        409：`thread_busy` 线程还在做；`check_running` 正在查；`review_step` 现在这一步做不了这个动作。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ThreadReviewActionRequest' }
+      responses:
+        '200':
+          description: 现在的样子
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ThreadReview' }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/threads/{id}/shares:
     parameters:
       - { $ref: '#/components/parameters/ThreadIdPath' }
@@ -3545,6 +3813,192 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/GitSnapshotDiff' }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/orbs/{id}/git/turns:
+    parameters:
+      - { $ref: '#/components/parameters/OrbIdPath' }
+      - { $ref: '#/components/parameters/OrbThreadQuery' }
+    get:
+      tags: [orbs]
+      operationId: listOrbGitTurns
+      parameters:
+        - name: undos
+          in: query
+          description: 为真时只要撤回记录：`turns` 为空，不必逐轮比较快照
+          schema: { type: boolean }
+      summary: 有工作区快照的各轮、撤不了的原因，与还没有恢复的撤回
+      description: 不唤醒 orb，未就绪 → 409 `orb_not_ready`。orbd 没有 `turn-undo` 特性 → 409 `orbd_outdated`。
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GitTurnList' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/orbs/{id}/git/turn-ship:
+    parameters:
+      - { $ref: '#/components/parameters/OrbIdPath' }
+      - { $ref: '#/components/parameters/OrbThreadQuery' }
+    get:
+      tags: [orbs]
+      operationId: getOrbTurnShip
+      summary: 交付一轮的改动之前：每个文件交付了没有、会不会带上更早的改动
+      description: 会唤醒 orb。没有净改动的仓库不列。orbd 没有 `turn-ship` 特性 → 409 `orbd_outdated`。
+      parameters:
+        - name: turn
+          in: query
+          required: true
+          description: 本轮首条用户消息的 entryId
+          schema: { type: string, pattern: '^[a-zA-Z0-9_-]{1,128}$' }
+        - { $ref: '#/components/parameters/GitBaseQuery' }
+        - name: bases
+          in: query
+          description: 关联仓库的基线，每项是 `挂载名:分支`
+          schema: { type: array, items: { type: string } }
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GitTurnShip' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/orbs/{id}/git/turn-shipped:
+    parameters:
+      - { $ref: '#/components/parameters/OrbIdPath' }
+      - { $ref: '#/components/parameters/OrbThreadQuery' }
+    get:
+      tags: [orbs]
+      operationId: getOrbTurnShipped
+      summary: 一轮里实际提交了哪些文件、推上去没有
+      description: 不唤醒 orb，未就绪 → 409 `orb_not_ready`。orbd 没有 `turn-ship` 特性 → 409 `orbd_outdated`。
+      parameters:
+        - name: turn
+          in: query
+          required: true
+          description: 本轮首条用户消息的 entryId
+          schema: { type: string, pattern: '^[a-zA-Z0-9_-]{1,128}$' }
+        - { $ref: '#/components/parameters/GitBaseQuery' }
+        - name: bases
+          in: query
+          description: 关联仓库的基线，每项是 `挂载名:分支`
+          schema: { type: array, items: { type: string } }
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GitTurnShipped' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/orbs/{id}/git/turn-undo/preview:
+    parameters:
+      - { $ref: '#/components/parameters/OrbIdPath' }
+      - { $ref: '#/components/parameters/OrbThreadQuery' }
+    post:
+      tags: [orbs]
+      operationId: previewOrbTurnUndo
+      summary: 看撤回这几轮的文件改动会做什么；不改工作区
+      description: |
+        会唤醒 orb。一起撤的几轮从新到旧逐轮退。orbd 没有 `turn-undo` 特性 → 409 `orbd_outdated`。
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TurnUndoPreviewRequest' }
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TurnUndoPreview' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/orbs/{id}/git/turn-undo/diff:
+    parameters:
+      - { $ref: '#/components/parameters/OrbIdPath' }
+      - { $ref: '#/components/parameters/OrbThreadQuery' }
+    get:
+      tags: [orbs]
+      operationId: getOrbTurnUndoDiff
+      summary: 预览里一个文件的差异（两棵树之间）
+      parameters:
+        - { $ref: '#/components/parameters/GitMountQuery' }
+        - name: from
+          in: query
+          required: true
+          description: 预览给出的树（`TurnUndoRepo` 的 `now`、`end` 或 `target`）
+          schema: { type: string }
+        - name: to
+          in: query
+          required: true
+          schema: { type: string }
+        - name: path
+          in: query
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 4096 }
+        - { $ref: '#/components/parameters/GitDiffOldPathQuery' }
+        - { $ref: '#/components/parameters/GitDiffContextQuery' }
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GitFileDiff' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/orbs/{id}/git/turn-undo:
+    parameters:
+      - { $ref: '#/components/parameters/OrbIdPath' }
+      - { $ref: '#/components/parameters/OrbThreadQuery' }
+    post:
+      tags: [orbs]
+      operationId: undoOrbTurns
+      summary: 撤回选中的文件改动；要么全部写成，要么都不写
+      description: |
+        409：`agent_working` 这台 orb 上有线程在跑（含没跑完的后台任务）；`turn_undo_stale` 预览之后工作区变了，一个文件也没写；
+        `turn_undo_changed` 写的途中有文件被别人改了，已退回原样。
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TurnUndoRequest' }
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TurnUndoRecord' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/orbs/{id}/git/turn-undo/restore:
+    parameters:
+      - { $ref: '#/components/parameters/OrbIdPath' }
+      - { $ref: '#/components/parameters/OrbThreadQuery' }
+    post:
+      tags: [orbs]
+      operationId: restoreOrbTurnUndo
+      summary: 把一次撤回放回来；撤回之后又改过同一处的不动
+      description: |
+        409 同 `undoOrbTurns`；这次撤回已经全部恢复或不再留着 → 404 `not_found`。
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TurnUndoRestoreRequest' }
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TurnUndoRestoreResult' }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/orbs/{id}/git/commits:
     parameters:
       - { $ref: '#/components/parameters/OrbIdPath' }
@@ -4258,6 +4712,164 @@ paths:
           content:
             '*/*':
               schema: { type: string, format: binary }
+        default: { $ref: '#/components/responses/Error' }
+
+  # ---------------------------------------------------------------- characters
+  /api/v1/characters:
+    get:
+      tags: [spaces]
+      operationId: listCharacters
+      summary: 自己做的角色（不含自带的 6 个），按创建顺序；`deleted=true` 只列「最近删除」里的
+      parameters:
+        - name: deleted
+          in: query
+          schema: { type: boolean, default: false }
+      responses:
+        '200':
+          description: 角色
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CharacterList' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/characters/{id}:
+    parameters:
+      - { $ref: '#/components/parameters/CharacterIdPath' }
+    get:
+      tags: [spaces]
+      operationId: getCharacter
+      summary: 一个角色和它的角色包（不存在、没有这一版 → 404 `not_found`；「最近删除」里的也能取）
+      parameters:
+        - name: version
+          in: query
+          schema: { type: integer, format: int64, minimum: 1 }
+          description: 要哪一版的角色包；省略 = 现在用的
+      responses:
+        '200':
+          description: 角色
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CharacterDetail' }
+        default: { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [spaces]
+      operationId: deleteCharacter
+      summary: 移到「最近删除」（保留 30 天）；正在用它的 Bot 换成默认头像
+      responses:
+        '200':
+          description: 移走后的角色
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CharacterInfo' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/characters/{id}/restore:
+    parameters:
+      - { $ref: '#/components/parameters/CharacterIdPath' }
+    post:
+      tags: [spaces]
+      operationId: restoreCharacter
+      summary: 从「最近删除」恢复；删除时在用它、之后没有另选头像的 Bot 重新用上
+      responses:
+        '200':
+          description: 恢复后的角色
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CharacterInfo' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/characters/{id}/versions:
+    parameters:
+      - { $ref: '#/components/parameters/CharacterIdPath' }
+    get:
+      tags: [spaces]
+      operationId: listCharacterVersions
+      summary: 角色的每一版，从新到旧
+      responses:
+        '200':
+          description: 每一版
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CharacterVersionList' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/characters/{id}/versions/{version}/use:
+    parameters:
+      - { $ref: '#/components/parameters/CharacterIdPath' }
+      - name: version
+        in: path
+        required: true
+        schema: { type: integer, format: int64, minimum: 1 }
+    post:
+      tags: [spaces]
+      operationId: useCharacterVersion
+      summary: 换到某一版；正在用它的 Bot 一起换。没有这一版、或角色已删除 → 404 `not_found`
+      responses:
+        '200':
+          description: 换好的角色
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CharacterInfo' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/characters/{id}/files/{sha256}:
+    parameters:
+      - { $ref: '#/components/parameters/CharacterIdPath' }
+      - name: sha256
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/Sha256' }
+    get:
+      tags: [spaces]
+      operationId: getCharacterFile
+      summary: 角色包里的一张图片（png / webp），内容寻址，可长期缓存
+      responses:
+        '200':
+          description: 图片
+          content:
+            image/*:
+              schema: { type: string, format: binary }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/character-jobs/{jobId}:
+    parameters:
+      - { $ref: '#/components/parameters/CharacterJobIdPath' }
+    get:
+      tags: [spaces]
+      operationId: getCharacterJob
+      summary: 制作角色的一次活做到哪了（不存在 → 404 `not_found`）
+      responses:
+        '200':
+          description: 进度
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CharacterJob' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/character-jobs/{jobId}/picture:
+    parameters:
+      - { $ref: '#/components/parameters/CharacterJobIdPath' }
+      - name: v
+        in: query
+        description: 哪一张；只用来让换了图之后不取旧缓存
+        schema: { type: string, maxLength: 64 }
+    get:
+      tags: [spaces]
+      operationId: getCharacterJobPicture
+      summary: 选中的草稿图，改一处时是现在的样子（webp，裁到只剩角色）；还没选、已经清掉 → 404 `not_found`
+      responses:
+        '200':
+          description: 图片
+          content:
+            image/webp:
+              schema: { type: string, format: binary }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/character-jobs/{jobId}/cancel:
+    parameters:
+      - { $ref: '#/components/parameters/CharacterJobIdPath' }
+    post:
+      tags: [spaces]
+      operationId: cancelCharacterJob
+      summary: 停下来不做了，已经花的照记；已经做完或停了的 → 409 `wrong_state`
+      responses:
+        '200':
+          description: 停下后的进度
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CharacterJob' }
         default: { $ref: '#/components/responses/Error' }
 
   # ---------------------------------------------------------------- favicons
@@ -5044,6 +5656,60 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/WithheldAttachments' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/composer/home-draft/derivations:
+    post:
+      tags: [threads]
+      operationId: recordHomeComposerDerivation
+      summary: 登记首页输入框里一个标注副本由哪个附件条目而来
+      description: |-
+        规则与错误同 `POST /api/v1/threads/{id}/composer-draft/derivations`；`parents` 里的附件只能是还没绑定线程的。
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ComposerDerivationInput' }
+      responses:
+        '200':
+          description: 这个输入框现有的不可发送记录
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WithheldAttachments' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/composer/home-draft/image-history:
+    get:
+      tags: [threads]
+      operationId: getHomeComposerImageHistory
+      summary: 首页输入框里的一张图以前是不是交给过 agent
+      description: |-
+        首页还没有对话，自己不会发过：别的对话用过只算 `maybe`。参数同 `GET /api/v1/threads/{id}/composer-draft/image-history`。
+      security:
+        - cookieAuth: []
+        - deviceBearer: []
+      parameters:
+        - name: ref
+          in: query
+          required: true
+          description: 这张图的附件条目 key、附件 id、文件库文件 id
+          schema: { type: array, minItems: 1, maxItems: 64, items: { type: string } }
+        - name: image
+          in: query
+          description: 图片字节的 sha256（十六进制）
+          schema: { type: string, pattern: '^[0-9a-f]{64}$' }
+        - name: masked
+          in: query
+          description: 它是打好码的副本：只看同源里没有遮全的版本；省略时这一份自己发过也算
+          schema: { type: boolean }
+      responses:
+        '200':
+          description: 查得到的依据
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ComposerImageHistory' }
         default: { $ref: '#/components/responses/Error' }
   /api/v1/composer/home-draft/conflicts/{conflictId}:
     delete:
@@ -5859,6 +6525,28 @@ paths:
               schema: { $ref: '#/components/schemas/Error' }
         default: { $ref: '#/components/responses/Error' }
 
+  /api/v1/threads/{id}/outline:
+    parameters:
+      - { $ref: '#/components/parameters/ThreadIdPath' }
+    get:
+      tags: [threads]
+      operationId: getThreadOutline
+      summary: 一个线程里主人的每一次提问
+      description: |
+        按提问分段的滚动条与提问列表的数据源：当前活动分支上主人的提问，按 `seq` 升序，不分页，用来显示和跳到还没加载的
+        那一段对话。自动消息不算提问，也不出现在结果里。口径见 docs/protocol.md「对话目录」。
+      responses:
+        '200':
+          description: 提问目录
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ThreadOutline' }
+        '503':
+          description: '`search_timeout`：超过服务端期限被中断（带 `Retry-After`），稍后重试'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/threads/{id}/find:
     parameters:
       - { $ref: '#/components/parameters/ThreadIdPath' }
@@ -5910,9 +6598,11 @@ paths:
       operationId: getUsageStats
       summary: 模型用量分组聚合（tokens、成本、请求与错误、TTFT、tokens/s、工具调用、回合）
       description: |
+        `groupBy=hourOfDay` 把窗口里各天叠在一起，按 `tz` 的钟点分成 24 组（`key` 为 `00`–`23`，没有 `start`），同样不得再给 `series`。
+        同时给出 `compareFrom` 与 `compareTo` 时，`previous` 是这一段里相同分组的用量；时间分组不能用。
         `groupBy` 为时间粒度（`hour | day | week | month`）时 `groups` 稠密（窗口内每个桶一项，含全零），且不得再给 `series`。
         非时间分组按成本降序（并列按键）取前 `limit` 个，其余折叠成 `key = "__other__"` 的一项；`series` 各点的 `groups` 用同一批键。
-        `model` 筛选生效或 `groupBy ∈ {model, purpose}` 时 `toolCalls / toolErrors / turns` 为 0。
+        `model` / `provider` 筛选生效或 `groupBy ∈ {model, provider, purpose}` 时 `toolCalls / toolErrors / turns` 为 0。
         `format=csv` 时列为 `bucket,key,label,requests,request_errors,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,cost_usd,subagent_cost_usd,avg_ttft_ms,tokens_per_second,tool_calls,tool_errors,turns`。
       parameters:
         - name: groupBy
@@ -5927,6 +6617,23 @@ paths:
         - { $ref: '#/components/parameters/StatsSpaceQuery' }
         - { $ref: '#/components/parameters/StatsThreadQuery' }
         - { $ref: '#/components/parameters/StatsModelQuery' }
+        - { $ref: '#/components/parameters/StatsProviderQuery' }
+        - name: compareFrom
+          in: query
+          description: 比较段的起点（含）
+          schema: { $ref: '#/components/schemas/TimestampMs' }
+        - name: compareTo
+          in: query
+          description: 比较段的终点（不含）
+          schema: { $ref: '#/components/schemas/TimestampMs' }
+        - name: models
+          in: query
+          description: 只对 `groupBy=thread` 有效：各组带上 `models`（花费最多的至多 3 个模型）
+          schema: { type: boolean, default: false }
+        - name: tools
+          in: query
+          description: 为 `false` 时不统计工具调用与回合（`toolCalls / toolErrors / turns` 为 0，没有请求的分组不出现），查得更快
+          schema: { type: boolean, default: true }
         - { $ref: '#/components/parameters/StatsLimitQuery' }
         - { $ref: '#/components/parameters/StatsFormatQuery' }
         - { $ref: '#/components/parameters/StatsDownloadQuery' }
@@ -5938,6 +6645,54 @@ paths:
               schema: { $ref: '#/components/schemas/UsageStats' }
             text/csv:
               schema: { type: string }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/stats/usage/changes:
+    get:
+      tags: [stats]
+      operationId: getUsageChanges
+      summary: 从比较段到本段变化最大的分组
+      description: |
+        两段的分组取并集：本段才出现的、本段已经没有的都算在内。`up`、`down` 各按变化量从大到小取前 `limit` 组，其余合进 `otherUp` 与 `otherDown`，
+        所以 `current - previous` 等于四部分变化量之和。
+      parameters:
+        - name: by
+          in: query
+          required: true
+          schema: { type: string, enum: [model, provider, thread, project, space, purpose] }
+        - name: metric
+          in: query
+          schema: { type: string, enum: [cost, tokens, requests], default: cost }
+        - name: from
+          in: query
+          required: true
+          schema: { $ref: '#/components/schemas/TimestampMs' }
+        - name: to
+          in: query
+          required: true
+          schema: { $ref: '#/components/schemas/TimestampMs' }
+        - name: compareFrom
+          in: query
+          required: true
+          schema: { $ref: '#/components/schemas/TimestampMs' }
+        - name: compareTo
+          in: query
+          required: true
+          schema: { $ref: '#/components/schemas/TimestampMs' }
+        - { $ref: '#/components/parameters/StatsProjectQuery' }
+        - { $ref: '#/components/parameters/StatsSpaceQuery' }
+        - { $ref: '#/components/parameters/StatsThreadQuery' }
+        - { $ref: '#/components/parameters/StatsModelQuery' }
+        - { $ref: '#/components/parameters/StatsProviderQuery' }
+        - name: limit
+          in: query
+          description: 增、减两侧各自列出的组数
+          schema: { type: integer, minimum: 1, maximum: 500, default: 6 }
+      responses:
+        '200':
+          description: 变化
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UsageChanges' }
         default: { $ref: '#/components/responses/Error' }
   /api/v1/stats/usage/records:
     get:
@@ -5954,6 +6709,7 @@ paths:
         - { $ref: '#/components/parameters/StatsSpaceQuery' }
         - { $ref: '#/components/parameters/StatsThreadQuery' }
         - { $ref: '#/components/parameters/StatsModelQuery' }
+        - { $ref: '#/components/parameters/StatsProviderQuery' }
       responses:
         '200':
           description: CSV 附件
@@ -6148,7 +6904,8 @@ paths:
         只接受可一触作答的请求：单选 `select`、`confirm`、单个单选题的 `ask` / `askDialog`，2–3 个不超过 24 字符的单行选项；
         与推送载荷里 `actions` 的判定相同（载荷另要求完整问题不超过 300 字符）。作答走与 `ui.response` 相同的先到先得路径。
         通知不存在 → 404 `not_found`；不是可一触作答的 input（done / error / 计划审批 / 文字输入 / 表单 / 多选等）→ 422 `not_answerable`；
-        `option` 越界 → 400 `invalid_option`；已在别处作答或已取消 → 409 `input_resolved`。
+        `option` 越界 → 400 `invalid_option`；已在别处作答 → 409 `input_resolved`；
+        没有人作答就过期、撤回了 → 409 `input_expired`，什么都没执行。
       security:
         - cookieAuth: []
           csrfHeader: []
@@ -6401,7 +7158,7 @@ paths:
       tags: [spaces]
       operationId: listOwnerQuestions
       summary: 待答的提问卡
-      description: Space 协调者用 `ask_owner` 挂出、还在等主人回答的问题，全部 Space 的都列，先问的在前。
+      description: Space 协调者与 Bot 用 `ask_owner` 挂出、还在等主人回答的问题，全部都列，先问的在前。
       responses:
         '200':
           description: 待答的提问卡
@@ -7396,6 +8153,7 @@ paths:
         GitHub 触发（`enabled` 且交给助手；没有 `nextRunAt`，给等待的事件与上次运行）→ 研究话题（只属于主 Bot，`active`）→
         巡视建议（M49，`kind: suggestion`：open 且未满 3 天，按 `createdAt`；`kindDetail` 是建议种类，带 `title` / `why` / `ask` /
         `link` / `expiresAt`，开始与不要了走 `startBotSuggestion` / `dismissBotSuggestion`）。
+        `diskLow`：控制面的数据盘快满时出现，恢复后消失（只在省略 `botId` 时给）。
         `botId` 省略 = 全部 Bot；不存在 → 404 `not_found`。对 Bot 的 `oryn` 工具 deny。
         变化时向全部私有连接广播 `attention.changed`（节流 1 秒）。
       parameters:
@@ -8936,6 +9694,36 @@ paths:
         content:
           application/json:
             schema: { $ref: '#/components/schemas/RoomMembersInput' }
+      responses:
+        '200':
+          description: 改后的房间
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Room' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/rooms/{id}/members/{botId}:
+    parameters:
+      - $ref: '#/components/parameters/RoomIdPath'
+      - name: botId
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/BotId' }
+    patch:
+      tags: [rooms]
+      operationId: updateRoomMember
+      summary: 改一个成员的「自动回复」
+      description: |
+        从下一行发言起生效，已经叫醒的回合照常跑完。已归档的房间 → 409 `room_archived`；房间不存在，或它不是在场的成员 →
+        404 `not_found`。有变化时广播 `rooms.changed`。
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RoomMemberUpdate' }
       responses:
         '200':
           description: 改后的房间
@@ -13621,6 +14409,16 @@ components:
       in: path
       required: true
       schema: { $ref: '#/components/schemas/AssistantFileId' }
+    CharacterJobIdPath:
+      name: jobId
+      in: path
+      required: true
+      schema: { type: string, pattern: '^chj_[0-9A-Z]{26}$' }
+    CharacterIdPath:
+      name: id
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/CharacterId' }
     ArtifactIdPath:
       name: id
       in: path
@@ -13809,6 +14607,11 @@ components:
       in: query
       description: 分支、标签或提交 sha；缺省 = 仓库状态里的 `baseBranch`
       schema: { type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._/-]{0,200}$' }
+    RepoWhoQuery:
+      name: who
+      in: query
+      description: '`agent:<agent>`、`role:<role>` 或 `author:<小写邮箱>`；取自 `ProjectRepoPersonActivity.key`'
+      schema: { type: string, maxLength: 300 }
     RepoPathQuery:
       name: path
       in: query
@@ -13887,6 +14690,11 @@ components:
       in: query
       description: 只统计该模型（`<provider>/<model>`）；生效时 `toolCalls` / `toolErrors` / `turns` 为 0
       schema: { type: string, maxLength: 256 }
+    StatsProviderQuery:
+      name: provider
+      in: query
+      description: 只统计该供应商（模型键 `<provider>/<model>` 的前半）；生效时 `toolCalls` / `toolErrors` / `turns` 为 0
+      schema: { type: string, maxLength: 128 }
     StatsOrbQuery:
       name: orb
       in: query
@@ -14058,6 +14866,110 @@ components:
       type: string
       pattern: '^dev_[0-9A-Z]{26}$'
       description: '`dev_<ulid>`'
+    CharacterId:
+      type: string
+      pattern: '^chr_[0-9A-Z]{26}$'
+    CharacterAvatar:
+      type: object
+      required: [head]
+      properties:
+        head: { type: string, description: 头部特写的地址 }
+        small: { type: string, description: 单独画的小图标的地址，32 像素以内用；省略 = 用头部特写 }
+    CharacterInfo:
+      type: object
+      required: [id, name, avatar, version, wornBy, createdAt, updatedAt]
+      properties:
+        id: { $ref: '#/components/schemas/CharacterId' }
+        name: { type: string, maxLength: 40 }
+        about: { type: string }
+        avatar: { $ref: '#/components/schemas/CharacterAvatar' }
+        version: { type: integer, format: int64, description: 现在用的那一版 }
+        wornBy:
+          type: array
+          items: { $ref: '#/components/schemas/BotId' }
+          description: 正在用它当头像的 Bot
+        cost:
+          allOf:
+            - $ref: '#/components/schemas/CharacterCost'
+          description: 做它、改它一共花了多少；省略 = 不是在这里做的
+        createdAt: { $ref: '#/components/schemas/TimestampMs' }
+        updatedAt: { $ref: '#/components/schemas/TimestampMs' }
+        deletedAt:
+          allOf:
+            - $ref: '#/components/schemas/TimestampMs'
+          description: 移到「最近删除」的时刻；省略 = 没删
+        purgeAt:
+          allOf:
+            - $ref: '#/components/schemas/TimestampMs'
+          description: 永久删除的时刻；只在 `deletedAt` 有值时给
+    CharacterCost:
+      type: object
+      description: 出图的实际花费，和用量页「制作角色」的行是同一个数
+      required: [usd, pictures]
+      properties:
+        usd: { type: number, format: double, description: 按标价算出来的合计 }
+        pictures: { type: integer, format: int64, description: 画了几张 }
+        unpriced: { type: integer, format: int64, description: 没有标价、没算进 `usd` 的张数 }
+        unknown: { type: integer, format: int64, description: 没拿到结果、不知道收没收费的次数 }
+    CharacterJob:
+      type: object
+      required: [id, botId, name, state, edit, done, total, cost, createdAt, updatedAt]
+      properties:
+        id: { type: string, pattern: '^chj_[0-9A-Z]{26}$' }
+        botId: { $ref: '#/components/schemas/BotId' }
+        name: { type: string }
+        state:
+          type: string
+          enum: [drafting, choosing, making, checking, stuck, done, failed, cancelled]
+          x-enum-varnames: [CharacterJobDrafting, CharacterJobChoosing, CharacterJobMaking, CharacterJobChecking, CharacterJobStuck, CharacterJobDone, CharacterJobFailed, CharacterJobCancelled]
+          description: |
+            `making` 在画图层、检查、重画坏的；`checking` 装好了，等 Bot 自己看一眼（最多 10 分钟）；`stuck` 有的图层重画几次还不行，
+            等主人决定
+        edit: { type: boolean, description: 改做好的角色，而不是做新的 }
+        done: { type: integer, description: 这次要画的图层里画好了几张 }
+        total: { type: integer }
+        waiting: { type: boolean, description: 出图的位置占满了，还没轮到 }
+        picture: { type: string, description: 选中的草稿图的地址；还没选时没有 }
+        problems:
+          type: array
+          items: { type: string }
+          description: '`stuck` 时没画好的图层名'
+        error: { type: string, description: '`failed` 的原因' }
+        characterId: { $ref: '#/components/schemas/CharacterId' }
+        version: { type: integer, format: int64, description: 做出来的是哪一版；做完才有 }
+        cost: { $ref: '#/components/schemas/CharacterCost' }
+        createdAt: { $ref: '#/components/schemas/TimestampMs' }
+        updatedAt: { $ref: '#/components/schemas/TimestampMs' }
+    CharacterDetail:
+      type: object
+      required: [character, pack]
+      properties:
+        character: { $ref: '#/components/schemas/CharacterInfo' }
+        pack:
+          type: object
+          additionalProperties: true
+          description: 角色包（格式第 2 版，见 docs/design/character.md），图片字段已换成取图地址
+    CharacterList:
+      type: object
+      required: [characters]
+      properties:
+        characters:
+          type: array
+          items: { $ref: '#/components/schemas/CharacterInfo' }
+    CharacterVersion:
+      type: object
+      required: [version, avatar, createdAt]
+      properties:
+        version: { type: integer, format: int64 }
+        avatar: { $ref: '#/components/schemas/CharacterAvatar' }
+        createdAt: { $ref: '#/components/schemas/TimestampMs' }
+    CharacterVersionList:
+      type: object
+      required: [versions]
+      properties:
+        versions:
+          type: array
+          items: { $ref: '#/components/schemas/CharacterVersion' }
     BotId:
       type: string
       pattern: '^bot_[0-9A-Za-z]{1,40}$'
@@ -14184,7 +15096,7 @@ components:
             `worktree_failed`（400）、`worktree_dirty`（409）。
             M14 / M15（GitHub）：`github_not_configured`（409，尚未配置 OAuth App）、`github_identity_required`（409，所需身份未连接或需要重新授权）、
             `github_agent_required`（409，Agent 账号未连接）、`github_not_bound`（409，项目未绑定 GitHub 仓库）、`github_upstream`（502，GitHub 请求失败）。
-            M24（项目仓库镜像）：`repo_unavailable`（503，控制面没有可用的 git）、`no_repo`（409，项目没有仓库地址）、`repo_not_ready`（409，镜像不存在、克隆中或克隆失败）、
+            M24（项目仓库镜像）：`repo_unavailable`（503，控制面没有可用的 git）、`repo_analysis_failed`（503，分析页的后台计算没做完）、`no_repo`（409，项目没有仓库地址）、`repo_not_ready`（409，镜像不存在、克隆中或克隆失败）、
             `ref_not_found`、`commit_not_found`、`path_not_found`（404）、`not_a_file`、`not_a_directory`（409）、`too_large`（413）；
             Git LFS：`lfs_missing`（404）、`lfs_auth_failed`（409）、`lfs_unreachable`（502）、`lfs_corrupt`（502）、`lfs_no_space`（507）。
             M24（托管仓库）：`repo_hosted`（409，托管项目上改外部仓库地址或同步）、`repo_exists`（409，项目已有仓库时再创建托管仓库）、
@@ -14701,7 +15613,7 @@ components:
           description: 为真时可以停止轮询（`waiting_for_owner`、`completed`、`error`）
         lastAssistantText:
           type: string
-          description: 最后一条有文本的 assistant 消息（≤8000 字符）；只在令牌带 `threads.contents:read` 时给出
+          description: 最近一轮说完的全部答复（≤8000 字符）；只在令牌带 `threads.contents:read` 时给出
     ExternalMessage:
       type: object
       required: [id, role, text]
@@ -15170,11 +16082,311 @@ components:
           description: '`push` = 由该线程经出站代理推送；`sampled` = 线程里采样到过该提交；`pull` = 经 GitHub PR 合并'
           enum: [push, sampled, pull]
           x-enum-varnames: [RepoThreadPush, RepoThreadSampled, RepoThreadPull]
+    ProjectRepoRole:
+      type: object
+      description: |
+        提交是谁做的：派线程时指定了 agent 的是那个 agent；没有指定时是提交那一刻线程正在用的 role（线程转录里的模型来源记录），手动选的模型不算。
+      required: [role]
+      properties:
+        role: { type: string }
+        agent: { type: boolean, description: 为 true 时 `role` 是 agent 名（如 `reviewer`），头像取 agent 的；否则省略 }
+        alias: { type: string, description: role 的配置是指向另一个 role 的别名时，那个 role }
+    ProjectRepoCommitStat:
+      type: object
+      description: 相对第一个父提交的改动大小（二进制文件只计文件数）
+      required: [files, additions, deletions, merged]
+      properties:
+        files: { type: integer }
+        additions: { type: integer }
+        deletions: { type: integer }
+        merged: { type: integer, description: 合并提交带进来的提交数，不含它自己；不是合并时为 0 }
+        firstSubject: { type: string, description: 带进来的提交里最早那个的标题；不是合并时省略 }
+    ProjectRepoActivityDay:
+      type: object
+      required: [date, count]
+      properties:
+        date: { type: string, description: YYYY-MM-DD }
+        count: { type: integer, description: 合入次数 }
+        additions: { type: integer }
+        deletions: { type: integer }
+    ProjectRepoPersonActivity:
+      type: object
+      description: 最近 500 次合入里的一个人：有 role 按 role，否则按作者
+      required: [key, name, email, count]
+      properties:
+        key: { type: string, description: '`who` 参数的取值' }
+        role: { $ref: '#/components/schemas/ProjectRepoRole' }
+        name: { type: string, description: 作者名（其中一次的） }
+        email: { type: string }
+        count: { type: integer }
+    ProjectRepoActivity:
+      type: object
+      required: [ref, commit, days, people, statsPending]
+      properties:
+        ref: { type: string, description: 实际使用的 ref }
+        commit: { type: string }
+        days:
+          type: array
+          description: 有合入的日子，新到旧
+          items: { $ref: '#/components/schemas/ProjectRepoActivityDay' }
+        people:
+          type: array
+          maxItems: 8
+          description: 多的在前；不受 `who` 影响
+          items: { $ref: '#/components/schemas/ProjectRepoPersonActivity' }
+        statsPending: { type: boolean, description: 改动大小还在后台算 }
+    ProjectRepoBranchList:
+      type: object
+      required: [base, baseCommit, pulls, branches, truncated]
+      properties:
+        base: { type: string, description: 基线分支名 }
+        baseCommit: { type: string, description: 基线分支的头提交 }
+        pulls: { $ref: '#/components/schemas/ProjectRepoPullSource' }
+        pullsIssue: { $ref: '#/components/schemas/ProjectRepoPullsIssue' }
+        branches:
+          type: array
+          items: { $ref: '#/components/schemas/ProjectRepoBranch' }
+        truncated: { type: boolean, description: 分支超过 500 个，只列出最近的 }
+    ProjectRepoPullsIssue:
+      type: object
+      description: 为什么没从 GitHub 取到最新的
+      required: [reason]
+      properties:
+        reason:
+          type: string
+          enum: [not_connected, rate_limited, timeout, unreachable]
+          x-enum-varnames: [RepoPullsNotConnected, RepoPullsRateLimited, RepoPullsTimeout, RepoPullsUnreachable]
+        at:
+          allOf:
+            - $ref: '#/components/schemas/TimestampMs'
+          description: 现在显示的 PR 与检查是什么时候收到的；一个都没有时省略
+    ProjectRepoPullSource:
+      type: string
+      enum: [live, pending, stored, none]
+      x-enum-varnames: [RepoPullLive, RepoPullPending, RepoPullStored, RepoPullNone]
+      description: '`live` = 刚从 GitHub 取的；`pending` = 还没等到 GitHub，先用 Oryn 收到过的，取到后经 `project_repo.changed` 通知；`stored` = GitHub 问不到，用更早的；`none` = 仓库不在 GitHub'
+    ProjectRepoBranch:
+      type: object
+      required: [name, default, commit]
+      properties:
+        name: { type: string }
+        default: { type: boolean, description: 基线分支 }
+        commit: { $ref: '#/components/schemas/ProjectRepoCommit' }
+        ahead: { type: integer, description: 比基线分支多几个提交；没有共同历史、或历史太长没算时省略 }
+        behind: { type: integer, description: 比基线分支少几个提交；没有共同历史、或历史太长没算时省略 }
+        pull: { $ref: '#/components/schemas/ProjectRepoPull' }
+    ProjectRepoPull:
+      type: object
+      description: 从这个分支开出的最近一个 PR
+      required: [number, title, state, draft, url]
+      properties:
+        number: { type: integer }
+        title: { type: string }
+        state: { $ref: '#/components/schemas/ProjectRepoPullState' }
+        draft: { type: boolean }
+        url: { type: string, x-go-name: URL }
+        conflict: { type: boolean, description: 与目标分支有冲突；GitHub 还没算出来时省略 }
+        checks: { $ref: '#/components/schemas/ProjectRepoChecks' }
+    ProjectRepoPullState:
+      type: string
+      enum: [open, closed, merged]
+      x-enum-varnames: [RepoPullOpen, RepoPullClosed, RepoPullMerged]
+    ProjectRepoChecks:
+      type: object
+      description: 头提交的检查；没有检查时省略。只有 `state` 时个数未知
+      required: [state]
+      properties:
+        state: { $ref: '#/components/schemas/ProjectRepoChecksState' }
+        passed: { type: integer }
+        failed: { type: integer }
+        pending: { type: integer }
+    ProjectRepoChecksState:
+      type: string
+      enum: [pending, success, failure]
+      x-enum-varnames: [RepoChecksPending, RepoChecksSuccess, RepoChecksFailure]
+    ProjectRepoRangeCount:
+      type: object
+      required: [commits, mainline]
+      properties:
+        commits: { type: integer, description: 全部提交 }
+        mainline: { type: integer, description: 沿第一个父提交走的个数（一次合入算一个） }
+    ProjectRepoTagList:
+      type: object
+      required: [base, baseCommit, tags, truncated]
+      properties:
+        base: { type: string, description: 基线分支名 }
+        baseCommit: { type: string }
+        latest: { type: string, description: 当前版本：最近的正式版，没有时依次取预发布、带前缀的版本、别的标签 }
+        unreleased:
+          allOf:
+            - $ref: '#/components/schemas/ProjectRepoRangeCount'
+          description: '`latest`（没有标签时从头）之后基线分支上的提交；历史太长没算时省略'
+        tags:
+          type: array
+          items: { $ref: '#/components/schemas/ProjectRepoTag' }
+        truncated: { type: boolean, description: 标签超过 500 个，只列出最近的 }
+    ProjectRepoTag:
+      type: object
+      required: [name, commit, ts, version, prefix, prerelease]
+      properties:
+        name: { type: string }
+        commit: { type: string, description: 标签指向的提交 }
+        ts:
+          allOf:
+            - $ref: '#/components/schemas/TimestampMs'
+          description: 附注标签的创建时间，轻量标签取提交时间
+          x-go-name: TS
+        version: { type: boolean, description: 名字里有版本号 }
+        prefix: { type: string, description: '版本号前面的名字（`desktop-v0.1.0` → `desktop`），没有时为空' }
+        prerelease: { type: boolean, description: '版本号后面还有内容（`-rc.1`）' }
+        previous: { type: string, description: 同一系列的上一版；第一版没有 }
+        count:
+          allOf:
+            - $ref: '#/components/schemas/ProjectRepoRangeCount'
+          description: 比上一版多的提交；历史太长没算时省略
+    ProjectRepoReleaseNotes:
+      type: object
+      properties:
+        body: { type: string, description: Markdown }
+        url: { type: string, x-go-name: URL, description: GitHub Release 的页面；取自附注标签时省略 }
+        issue:
+          allOf:
+            - $ref: '#/components/schemas/ProjectRepoPullsIssue'
+          description: GitHub 没问到的原因；这时 `body` 只可能来自附注标签
+    ProjectRepoComparison:
+      type: object
+      required: [to, total, mainline, commits, files, additions, deletions, areas, statsPending, truncated]
+      properties:
+        from: { type: string, description: 起点的提交 sha }
+        to: { type: string, description: 终点的提交 sha }
+        total: { type: integer, description: 全部提交数 }
+        mainline: { type: integer, description: 合入次数（沿第一个父提交） }
+        commits:
+          type: array
+          description: 每次合入，新到旧，至多 2000 个
+          items: { $ref: '#/components/schemas/ProjectRepoCommit' }
+        files: { type: integer }
+        additions: { type: integer }
+        deletions: { type: integer }
+        areas:
+          type: array
+          description: 按顶层目录分，改得多的在前，至多 12 块
+          items: { $ref: '#/components/schemas/ProjectRepoArea' }
+        statsPending: { type: boolean, description: 各次合入的改动大小还在后台算，算完经 `project_repo.changed` 通知 }
+        truncated: { type: boolean, description: 合入超过 2000 次，只列出最近的 }
+    ProjectRepoArea:
+      type: object
+      required: [name, files, lines]
+      properties:
+        name: { type: string, description: 顶层目录；根目录下的文件为空 }
+        files: { type: integer }
+        lines: { type: integer, description: 增加加删除的行数 }
+    ProjectRepoDelivery:
+      type: object
+      required: [pending, updating, pulls, runs, checks]
+      properties:
+        pending: { type: boolean, description: 第一次还在取，已经取到的先给出 }
+        updating: { type: boolean, description: 后台正在取，含第一次；取完再读一次能看到新的结果或失败原因 }
+        issue: { $ref: '#/components/schemas/ProjectRepoPullsIssue' }
+        pulls:
+          type: array
+          description: 近半年合入的，新的在前
+          items: { $ref: '#/components/schemas/ProjectRepoDeliveryPull' }
+        runs: { type: integer, description: 检查是按最近多少次运行算的 }
+        checks:
+          type: array
+          items: { $ref: '#/components/schemas/ProjectRepoCheckStat' }
+    ProjectRepoDeliveryPull:
+      type: object
+      description: 一个合入的 PR 经过的几个时刻，依次不倒退
+      required: [number, firstCommitAt, lastCommitAt, checkedAt, mergedAt]
+      properties:
+        number: { type: integer }
+        firstCommitAt: { $ref: '#/components/schemas/TimestampMs' }
+        lastCommitAt: { $ref: '#/components/schemas/TimestampMs' }
+        checkedAt:
+          allOf:
+            - $ref: '#/components/schemas/TimestampMs'
+          description: 最后一个提交的检查全部跑完；没有检查时同 `lastCommitAt`
+        mergedAt: { $ref: '#/components/schemas/TimestampMs' }
+    ProjectRepoCheckStat:
+      type: object
+      description: 一项检查；一次运行算一次，重跑过的也只算一次
+      required: [name, runs, failed, flaky, fastSeconds, typicalSeconds, slowSeconds, failedPulls]
+      properties:
+        name: { type: string }
+        runs: { type: integer }
+        failed: { type: integer, description: 失败过的次数 }
+        flaky: { type: integer, description: 其中重跑就过的次数 }
+        fastSeconds: { type: integer, description: 最快的一成 }
+        typicalSeconds: { type: integer, description: 中位 }
+        slowSeconds: { type: integer, description: 最慢的一成 }
+        failedPulls:
+          type: array
+          description: 最近失败在哪些已合入的 PR 上
+          items: { type: integer }
+    ProjectRepoAnalysis:
+      type: object
+      required: [ref, commit, total, done, pending, truncated, files, commits]
+      properties:
+        ref: { type: string }
+        commit: { type: string, description: ref 解析出的提交 }
+        total: { type: integer, description: 要看的合入次数 }
+        done: { type: integer, description: 已经算好的合入次数 }
+        pending: { type: boolean, description: 还在后台算 }
+        truncated: { type: boolean, description: 主线上还有更早的合入没有列出 }
+        files:
+          type: array
+          items: { $ref: '#/components/schemas/ProjectRepoAnalysisFile' }
+        commits:
+          type: array
+          description: 新的在前
+          items: { $ref: '#/components/schemas/ProjectRepoAnalysisCommit' }
+    ProjectRepoAnalysisFile:
+      type: object
+      required: [path]
+      properties:
+        path: { type: string, description: 改过名的文件写现在的路径 }
+        lines: { type: integer, description: 现在的行数；二进制文件为 0，已经删掉的省略 }
+    ProjectRepoAnalysisCommit:
+      type: object
+      required: [sha, subject, authorName, authorEmail, committedAt, changes]
+      properties:
+        sha: { type: string }
+        subject: { type: string }
+        title: { type: string, description: 'GitHub 合并提交正文里的 PR 标题' }
+        firstSubject: { type: string, description: 合并带进来的最早那个提交的标题 }
+        authorName: { type: string }
+        authorEmail: { type: string }
+        committedAt: { $ref: '#/components/schemas/TimestampMs' }
+        pull: { type: integer, description: 标题里的 PR 编号 }
+        role: { $ref: '#/components/schemas/ProjectRepoRole' }
+        thread: { $ref: '#/components/schemas/ProjectRepoThreadLink' }
+        changes:
+          type: array
+          description: 每三个数一组：文件在 `files` 里的序号、增加行数、删除行数
+          items: { type: integer }
+    ProjectRepoCounts:
+      type: object
+      required: [commits, mainline, branches, tags]
+      properties:
+        commits: { type: integer, format: int64, description: 基线分支可达的全部提交 }
+        mainline: { type: integer, format: int64, description: 基线分支沿第一个父提交的提交（合入次数） }
+        branches: { type: integer, format: int64 }
+        tags: { type: integer, format: int64 }
     ProjectRepoCommit:
       type: object
-      description: 提交摘要、父提交与关联线程
-      required: [sha, shortSha, subject, authorName, authorEmail, ts, parents]
+      description: 提交摘要、父提交、关联线程与 role
+      required: [sha, shortSha, subject, authorName, authorEmail, ts, committedAt, parents]
       properties:
+        committedAt:
+          allOf:
+            - $ref: '#/components/schemas/TimestampMs'
+          description: 提交者时间
+        title: { type: string, description: 'GitHub 合并提交（`Merge pull request #1 from …`）正文里的 PR 标题' }
+        pull: { type: integer, description: 标题里的 PR 编号 }
+        role: { $ref: '#/components/schemas/ProjectRepoRole' }
+        stat: { $ref: '#/components/schemas/ProjectRepoCommitStat' }
         sha: { type: string }
         shortSha: { type: string }
         subject: { type: string }
@@ -15247,6 +16459,9 @@ components:
           type: array
           items: { type: string }
         thread: { $ref: '#/components/schemas/ProjectRepoThreadLink' }
+        role: { $ref: '#/components/schemas/ProjectRepoRole' }
+        title: { type: string, description: 'GitHub 合并提交（`Merge pull request #1 from …`）正文里的 PR 标题' }
+        stat: { $ref: '#/components/schemas/ProjectRepoCommitStat' }
         body: { type: string, description: 去掉 subject 行后的正文（≤64KiB） }
         committerName: { type: string }
         committerEmail: { type: string }
@@ -15308,6 +16523,16 @@ components:
           type: string
           enum: [lfs_missing, lfs_auth_failed, lfs_unreachable, lfs_corrupt, lfs_no_space]
           description: 只出现在 self 上：取对象失败的原因（对象 ≤ 100 MiB 时 tree 先取对象）
+    ProjectRepoPaths:
+      type: object
+      required: [ref, commit, paths, truncated]
+      properties:
+        ref: { type: string, description: 实际使用的 ref }
+        commit: { type: string, description: ref 解析出的提交 sha }
+        paths:
+          type: array
+          items: { type: string }
+        truncated: { type: boolean, description: 文件超过 50000 个，只列出前面的 }
     ProjectRepoTree:
       type: object
       required: [ref, commit, path, self, entries, truncated, lastCommitsComplete]
@@ -16969,7 +18194,7 @@ components:
           description: '`data:image/(png|webp|jpeg);base64,...`，前端先缩到 128×128；整串 ≤ 128KiB；空串等同省略'
     AssistantIdentity:
       type: object
-      description: M41：全局助手（主 Bot）的身份。名字与头像同 `AgentIdentity`（省略 = 跟随 agent 身份）；字段都省略表示未设置
+      description: M41：全局助手（主 Bot）的身份。名字省略 = 未设置；没设过头像时，读出来的是缺省角色 `fox` 与它的静态小头像
       properties:
         name:
           type: string
@@ -16995,6 +18220,12 @@ components:
           type: string
           maxLength: 131072
           description: '`data:image/(png|webp|jpeg);base64,...`，前端先缩到 128×128；整串 ≤ 128KiB；空串等同省略'
+        avatarCharacter:
+          type: string
+          maxLength: 64
+          description: |
+            会动的角色头像的 id（自带的 `fox`、`redfox`、`owl`、`snowowl`、`cat`、`blackcat`，或自己做的 `chr_…`）；与 `avatarIcon` 互斥，不存在或已删除的 id → 400 `character_gone`。
+            给了它时忽略 `avatarImage`，服务端换成这个角色的静态小头像。空串等同省略
     RoleIdentity:
       type: object
       required: [role, inCycle]
@@ -18197,7 +19428,7 @@ components:
           x-enum-varnames: [MemoryHoldDisabled, MemoryHoldSecrets]
         pendingTasks: { type: integer, format: int64, description: bank `oryn` 里排队的后台任务数（含暂停期间推迟的） }
         failedTasks: { type: integer, format: int64, description: bank `oryn` 里已放弃的后台任务数：不会自动重试，也不会删除 }
-        heldBatches: { type: integer, format: int64, description: 升级前留下、一个任务里有多份内容的写入任务数：这一版不会执行，内容留着；还没数过时省略 }
+        heldBatches: { type: integer, format: int64, description: 旧版本留下、一个任务里有多份内容的写入任务数：不会执行，后台自动清掉；没有或还没数过时省略 }
         checkedAt: { type: integer, format: int64 }
         error: { type: string, description: 失败时给人看的原因 }
     MemoryEnvFile:
@@ -19283,6 +20514,7 @@ components:
       properties:
         label: { type: string }
         window: { type: string }
+        windowMs: { type: integer, format: int64, description: 窗口时长（毫秒）；供应商没有给时省略 }
         status: { type: string }
         usedFraction: { type: number, format: double }
         used: { type: number, format: double }
@@ -19563,8 +20795,8 @@ components:
           type: array
           items:
             type: string
-            enum: [text, image]
-            x-enum-varnames: [AntigravityInputText, AntigravityInputImage]
+            enum: [text, image, audio, video]
+            x-enum-varnames: [AntigravityInputText, AntigravityInputImage, AntigravityInputAudio, AntigravityInputVideo]
     AntigravityQuotaBucket:
       type: object
       required: [id, name, remainingFraction, disabled]
@@ -20175,6 +21407,11 @@ components:
           type: string
           maxLength: 131072
           description: '`data:image/(png|webp|jpeg);base64,...`；省略 = 未设置'
+        avatarCharacter:
+          type: string
+          maxLength: 64
+          description: |
+            角色头像的 id；有它时 `avatarImage` 是这个角色的静态小头像，给画不了角色的地方用
         archivedAt:
           allOf:
             - $ref: '#/components/schemas/TimestampMs'
@@ -20226,6 +21463,12 @@ components:
           type: string
           maxLength: 131072
           description: '`data:image/(png|webp|jpeg);base64,...`；空串等同省略'
+        avatarCharacter:
+          type: string
+          maxLength: 64
+          description: |
+            会动的角色头像的 id（自带的 `fox`、`redfox`、`owl`、`snowowl`、`cat`、`blackcat`，或自己做的 `chr_…`）；与 `avatarIcon` 互斥，不存在或已删除的 id → 400 `character_gone`。
+            给了它时忽略 `avatarImage`，服务端换成这个角色的静态小头像。空串等同省略
     BotCreated:
       type: object
       required: [bot]
@@ -20589,7 +21832,7 @@ components:
           description: 最近活跃时刻（新行、改名、归档）
     RoomMember:
       type: object
-      required: [botId, active, working]
+      required: [botId, active, working, autoReply]
       properties:
         botId: { $ref: '#/components/schemas/BotId' }
         active: { type: boolean }
@@ -20601,6 +21844,14 @@ components:
         working:
           type: boolean
           description: 正在跑本房间的回合
+        autoReply:
+          type: boolean
+          description: 没有点名时要不要考虑叫它回应；关掉后只有 `@` 它、`@所有人` 或回复它的帖才叫醒它。新成员为 true
+    RoomMemberUpdate:
+      type: object
+      required: [autoReply]
+      properties:
+        autoReply: { type: boolean }
     RoomList:
       type: object
       required: [rooms]
@@ -21041,6 +22292,14 @@ components:
         upcoming:
           type: array
           items: { $ref: '#/components/schemas/AttentionUpcoming' }
+        diskLow: { $ref: '#/components/schemas/DiskLow' }
+    DiskLow:
+      type: object
+      description: 控制面数据目录所在的盘快满了：剩余不足 5% 或 1 GiB 时出现，回到 7% 且 1.5 GiB 以上后撤下。只提醒，不限制使用
+      required: [freeBytes, totalBytes]
+      properties:
+        freeBytes: { type: integer, format: int64, description: 最近一次检查（每分钟）时还能写入的字节数 }
+        totalBytes: { type: integer, format: int64 }
     AttentionWaitingKind:
       type: string
       description: |
@@ -21287,7 +22546,8 @@ components:
       description: |
         `queued` 已投进主线收件、还没写出回顾；`delivered` 回顾已写进主线；`skipped` 没调模型（`reason`：`no_activity`
         没有活动 / `previous_queued` 上一次还没完）；`silent` 回顾那一段结束了但没有写回顾；`failed` 没能跑完（`reason`：
-        `expired` 收件过期 / `lost` 超过 25 小时没有结果 / `turn_error` 那一段出错 / 其他错误码）
+        `expired` 收件过期 / `lost` 超过 25 小时没有结果 / `turn_error` 那一段出错 /
+        `aborted` 那一段被停止 / `interrupted` 崩溃、重启打断或没有执行 / `retry_failed` 自动重试的那次也出错 / 其他错误码）。自动重试的那次在写成或出错之前 `reason` 为 `retry`
       enum: [queued, delivered, skipped, silent, failed]
       x-enum-varnames: [RecapQueued, RecapDelivered, RecapSkipped, RecapSilent, RecapFailed]
     BotRecapRun:
@@ -22237,6 +23497,10 @@ components:
         executor: { $ref: '#/components/schemas/ThreadExecutor' }
         model: { $ref: '#/components/schemas/ModelRef' }
         thinkingLevel: { type: string }
+        review:
+          allOf:
+            - $ref: '#/components/schemas/ThreadReviewSettings'
+          description: 做完换人查；与线程同一事务写入，首轮做完就查
         role:
           type: string
           maxLength: 128
@@ -22657,6 +23921,15 @@ components:
           allOf:
             - $ref: '#/components/schemas/BotId'
           description: M48：派出这条线程的 Bot（`threads.origin_bot_id`；主 Bot 为 `bot_primary`）。来自 Bot 的 `create_thread`、其派出线程在 orb 内的 `thread.create` 与 fork（继承）、交给助手或由 agent 建的定时、交给助手的 GitHub 触发与发布哨兵；主人手动建的、Space 协调者派出的线程省略
+        agentRole:
+          type: string
+          description: 派这条线程时指定的 agent 名（`threads.agent_role`，如 `reviewer`）；创建后不变，fork 继承。没有则省略
+        modelRole:
+          type: string
+          description: 正在用的模型 role 的 id，取活动分支末端仍生效的来源记录（M9.6「模型选择来源」）。没有记录、或最后是手动选的模型则省略；不从模型反推
+        modelRoleAlias:
+          type: string
+          description: '`modelRole` 的配置指向另一个 role 时，那个 role 的 id；没有则省略'
         botOnly:
           type: boolean
           readOnly: true
@@ -22664,6 +23937,11 @@ components:
         muted:
           type: boolean
           description: 静音（`threads.muted`）：这条线程不发通知（推送、通知渠道、应用内提示）；待答请求仍可在收件箱里作答。Space 协调者与 Bot 用 `create_thread` 派出的线程缺省静音（带 `notify` 时不静音），其 orb 内 `thread.create` 的子线程继承、fork 不继承。用 `ThreadPatch.muted` 开关。不是时省略
+        review:
+          allOf:
+            - $ref: '#/components/schemas/ThreadReview'
+          readOnly: true
+          description: 做完换人查；从没开过时省略
         workState:
           allOf:
             - $ref: '#/components/schemas/ThreadWorkState'
@@ -22786,6 +24064,40 @@ components:
         indexing:
           type: boolean
           description: 历史消息仍在后台建索引，结果可能不全
+    ThreadOutline:
+      type: object
+      required: [turns]
+      properties:
+        turns:
+          type: array
+          items: { $ref: '#/components/schemas/ThreadOutlineTurn' }
+    ThreadOutlineTurn:
+      type: object
+      description: 主人的一次提问，到下一次提问之前算一轮
+      required: [entryId, seq, text, chars, edited]
+      properties:
+        entryId: { type: string }
+        seq:
+          type: integer
+          format: int64
+          description: 提问条目在线程内的序号（定位用）
+        at:
+          allOf: [{ $ref: '#/components/schemas/TimestampMs' }]
+          description: 提问的时间；条目没有时间时省略
+        text:
+          type: string
+          description: 主人写的话，最多 240 字；附件、改稿与包成块的粘贴不在内，只发附件时为空
+        chars:
+          type: integer
+          format: int64
+          description: 这一轮的正文字数，过程与工具调用不算；每条消息最多算 6000
+        edited:
+          type: boolean
+          description: 这一轮用改文件的工具改过文件（命令行里改的看不出来）
+        stopped:
+          type: string
+          enum: [error, aborted]
+          description: 这一轮没做完：最后一条回复是出错或被停下的
     ThreadFindResults:
       type: object
       required: [hits, indexing]
@@ -22909,12 +24221,12 @@ components:
           $ref: '#/components/schemas/OmpFrame'
         embeds:
           type: array
-          description: 该条目（assistant 消息）里内嵌的本地媒体在说完时的快照（M51）；没有时省略
+          description: 该条目里的本地媒体在写入时的快照（M51）：assistant 消息内嵌的媒体，或 `desktop_record` 结果的录像；没有时省略
           items: { $ref: '#/components/schemas/EntryEmbed' }
     EntryEmbed:
       type: object
       description: |
-        助手消息里 `![…](本地媒体路径)` 的快照：orbd 在复制该行时把文件存成 blob，控制面以第一次上报为准。
+        助手消息里 `![…](本地媒体路径)`、或 `desktop_record` 停止录制的结果里录像（`details.path`）的快照：orbd 在复制该行时把文件存成 blob，控制面以第一次上报为准。
         Web 按 `target`（agent 写的原始目标字符串）对号，取 `GET /api/v1/blobs/{sha256}`。
       required: [target, sha256, size, mime]
       properties:
@@ -22932,6 +24244,9 @@ components:
         mime:
           type: string
           description: 按扩展名定的媒体类型（白名单：图片 png/jpeg/gif/webp/avif/svg+xml，视频 mp4/webm/quicktime/ogg，音频 mpeg/wav/ogg/opus/flac/mp4/aac）
+        name:
+          type: string
+          description: 快照取自哪个文件（文件名）：`target` 里的 `%20` 可能是编码过的空格，也可能名字里就有。较早的快照与取自文件库的省略
         sourceThreadId:
           description: Space 协调者回复里的文件取自哪个工作线程（`share_thread_file`）；主人上传的与其它对话的快照省略
           allOf:
@@ -23025,7 +24340,7 @@ components:
           description: '`source = tool` 时是 `tell_owner` 的调用 id'
         anchorEntryId:
           type: string
-          description: '`source = fallback` 时是承载正文的 assistant 条目 id'
+          description: '`source = fallback` 时是承载正文的 assistant 条目 id；每日回顾重试后仍没写成的告知是那次运行的 id（`brr_`），正文取 `text`'
         createdAt: { $ref: '#/components/schemas/TimestampMs' }
     MainTurnTitlePage:
       type: object
@@ -24236,7 +25551,7 @@ components:
           minimum: 1
     Space:
       type: object
-      required: [id, name, goal, notifyLevel, threadId, createdAt, updatedAt]
+      required: [id, name, goal, notifyLevel, reviewMode, threadId, createdAt, updatedAt]
       properties:
         id: { $ref: '#/components/schemas/SpaceId' }
         name: { type: string, minLength: 1, maxLength: 100 }
@@ -24249,6 +25564,7 @@ components:
             - $ref: '#/components/schemas/ProjectId'
           description: 新线程的默认项目；省略 = 无项目
         notifyLevel: { $ref: '#/components/schemas/SpaceNotifyLevel' }
+        reviewMode: { $ref: '#/components/schemas/SpaceReviewMode' }
         threadId:
           allOf:
             - $ref: '#/components/schemas/ThreadId'
@@ -24256,6 +25572,12 @@ components:
         createdAt: { $ref: '#/components/schemas/TimestampMs' }
         updatedAt: { $ref: '#/components/schemas/TimestampMs' }
         archivedAt: { $ref: '#/components/schemas/TimestampMs' }
+    SpaceReviewMode:
+      type: string
+      enum: [off, auto, all]
+      x-enum-varnames: [SpaceReviewOff, SpaceReviewAuto, SpaceReviewAll]
+      description: |
+        协调者派出去的线程做完要不要换人查：`off` 主人说了才查；`auto` 协调者看着办；`all` 每次都查。主人开口要查的一定查。只有主人能改
     SpaceNotifyLevel:
       type: string
       enum: [all, important, off]
@@ -24288,6 +25610,7 @@ components:
           type: string
           description: '`prj_…`；空串 = 改为无项目'
         notifyLevel: { $ref: '#/components/schemas/SpaceNotifyLevel' }
+        reviewMode: { $ref: '#/components/schemas/SpaceReviewMode' }
         archived: { type: boolean }
     SpaceList:
       type: object
@@ -24327,12 +25650,15 @@ components:
         description: { type: string, maxLength: 300 }
     OwnerQuestion:
       type: object
-      description: 一张待答的提问卡。`question` 与选项文字由协调者写，可能转述别处的内容：只按纯文本显示，不渲染链接与图片
-      required: [id, threadId, spaceId, question, options, multi, createdAt, expiresAt]
+      description: 一张待答的提问卡。`question` 与选项文字由协调者写，可能转述别处的内容：题干按 Markdown 显示，选项只认引用；链接点了才打开，网页图片只留成链接、不自动加载
+      required: [id, threadId, question, options, multi, createdAt, expiresAt]
       properties:
         id: { $ref: '#/components/schemas/OwnerQuestionId' }
         threadId: { $ref: '#/components/schemas/ThreadId' }
-        spaceId: { $ref: '#/components/schemas/SpaceId' }
+        spaceId:
+          allOf:
+            - $ref: '#/components/schemas/SpaceId'
+          description: 提问的 Space；Bot 提的没有
         question: { type: string, maxLength: 1000 }
         options:
           type: array
@@ -24453,7 +25779,7 @@ components:
         `new_thread` 不得带 `threadId`，`name` 必填（1–80）；`PUT /schedules/{id}` 里 `mode` / `threadId` / `projectId` 若出现必须与现值相同；
         `PUT /threads/{id}/schedule` 隐含 `mode = thread`。
         `prompt` 里的占位符 `{{now}}` `{{date}}` `{{scheduled_at}}` `{{run_number}}` `{{last_run_at}}` 在投递时替换。
-        安静结束：本次运行这段全由自动化投递的活动里，agent 的最后一条回复是 `[SILENT]`（整条，或独占第一行 / 最后一行；不区分大小写）时，
+        安静结束：本次运行这段全由自动化投递的活动里，agent 说完的每一段回复都是 `[SILENT]`（整条，或独占第一行 / 最后一行；不区分大小写）时，
         该回合不置未读、不发完成通知，也不交给助手（仅工作线程；主线只经 `tell_owner` 说话，M41）。
       required: [kind, prompt]
       properties:
@@ -25342,7 +26668,7 @@ components:
     UsageGroupBy:
       type: string
       description: '`total` 只给一组 `key = "total"`；`hour / day / week / month` 为时间桶；其余为维度'
-      enum: [total, hour, day, week, month, model, thread, project, space, purpose]
+      enum: [total, hour, day, week, month, hourOfDay, model, provider, thread, project, space, purpose]
     OrbGroupBy:
       type: string
       enum: [type, day, week, month, project, orb]
@@ -25362,6 +26688,10 @@ components:
         label:
           type: string
           description: 显示名（线程标题、项目名、Space 名）
+        models:
+          type: array
+          items: { type: string }
+          description: 仅 `groupBy=thread` 且 `models=true`：花费最多的至多 3 个模型（`<provider>/<model>`）
         start:
           allOf:
             - $ref: '#/components/schemas/TimestampMs'
@@ -25374,6 +26704,10 @@ components:
           type: integer
           format: int64
           description: '`stopReason = error` 的请求数（`aborted` 不算）'
+        unknownCostErrors:
+          type: integer
+          format: int64
+          description: '`requestErrors` 中可能收费但没有返回用量和金额的出图请求数，为 0 时省略'
         inputTokens: { type: integer, format: int64 }
         outputTokens: { type: integer, format: int64 }
         cacheReadTokens: { type: integer, format: int64 }
@@ -25434,6 +26768,52 @@ components:
           type: array
           description: 请求了 `series` 时给出（稠密）
           items: { $ref: '#/components/schemas/UsageSeriesPoint' }
+        previous: { $ref: '#/components/schemas/UsagePrevious' }
+        unpricedTokens:
+          type: integer
+          format: int64
+          description: 仅 `groupBy=model`：窗口内花费为 0 的模型的 token 数（目录里没有标价，或标价就是 0）
+        unpricedRequests:
+          type: integer
+          format: int64
+          description: 仅 `groupBy=model`：花费与 token 都为 0 的模型中未报错的请求数，加上所有模型的 `unknownCostErrors`
+    UsagePrevious:
+      type: object
+      description: 比较段里与顶层 `groups` 相同的分组；没有用量的为全零。有分组不在其中时末尾有一项 `__other__`
+      required: [from, to, total, groups]
+      properties:
+        from: { $ref: '#/components/schemas/TimestampMs' }
+        to: { $ref: '#/components/schemas/TimestampMs' }
+        total: { $ref: '#/components/schemas/UsageStat' }
+        groups:
+          type: array
+          items: { $ref: '#/components/schemas/UsageStat' }
+    UsageChange:
+      type: object
+      required: [key, current, previous]
+      properties:
+        key: { type: string, description: 与 `UsageStat.key` 相同 }
+        label: { type: string, description: 显示名（线程标题、项目名、Space 名） }
+        current: { type: number, format: double }
+        previous: { type: number, format: double }
+    UsageChangeRest:
+      type: object
+      required: [count, delta]
+      properties:
+        count: { type: integer }
+        delta: { type: number, format: double }
+    UsageChanges:
+      type: object
+      required: [by, metric, current, previous, up, down, otherUp, otherDown]
+      properties:
+        by: { type: string, enum: [model, provider, thread, project, space, purpose] }
+        metric: { type: string, enum: [cost, tokens, requests] }
+        current: { type: number, format: double, description: 本段合计 }
+        previous: { type: number, format: double, description: 比较段合计 }
+        up: { type: array, items: { $ref: '#/components/schemas/UsageChange' } }
+        down: { type: array, items: { $ref: '#/components/schemas/UsageChange' } }
+        otherUp: { $ref: '#/components/schemas/UsageChangeRest' }
+        otherDown: { $ref: '#/components/schemas/UsageChangeRest' }
     ToolStat:
       type: object
       required: [tool, calls, errors]
@@ -25593,6 +26973,19 @@ components:
         groups:
           type: array
           items: { $ref: '#/components/schemas/OutputStat' }
+        recent:
+          type: array
+          description: 这段时间里最近交付的线程，新的在前，至多 5 条；只在 `groupBy` 是时间粒度时给出
+          items: { $ref: '#/components/schemas/ShippedThread' }
+    ShippedThread:
+      type: object
+      required: [id, title, shippedAt, costUsd]
+      properties:
+        id: { $ref: '#/components/schemas/ThreadId' }
+        title: { type: string }
+        projectId: { type: string }
+        shippedAt: { $ref: '#/components/schemas/TimestampMs' }
+        costUsd: { type: number, format: double, description: 这条线程全生命周期的估算花费 }
     StatsBackfill:
       type: object
       description: 历史回填进度（线程数）；完成后不出现
@@ -26044,7 +27437,201 @@ components:
         truncated:
           type: boolean
           description: 文件列表是否截断
+        byAgent:
+          type: array
+          description: |
+            `files` 里 agent（含子 agent）这一轮自己写过的，包括在命令里写的。不在其中的，可能是没记下来（二进制、
+            很大的文件），也可能不是 agent 改的；旧环境和更早拍的快照没有这一项
+          items: { type: string }
         diff: { $ref: '#/components/schemas/GitFileDiff' }
+    TurnUndoReason:
+      type: string
+      description: |
+        这一轮在这个仓库里撤不了的原因：除快照本身不可用（同 `GitSnapshotReason`）外，`head_moved` 这一轮里切换、拉取、
+        合并或重置过代码，和 agent 的改动分不开；`legacy` 快照拍摄于支持撤回之前，没有记录是否切换过代码；
+        `resumed` 收尾之后 agent 没等新消息又接着动过手（顾问插话、重试、换进程后被唤醒），而那些改动没能记进快照。
+      enum: [missing, incomplete, timeout, too_many_files, misaligned, git_error, head_moved, legacy, resumed]
+      x-enum-varnames: [TurnUndoMissing, TurnUndoIncomplete, TurnUndoTimeout, TurnUndoTooManyFiles, TurnUndoMisaligned, TurnUndoGitError, TurnUndoHeadMoved, TurnUndoLegacy, TurnUndoResumed]
+    TurnUndoAction:
+      type: string
+      description: 对工作区做什么；`rename` 从 `path` 改回 `oldPath`
+      enum: [modify, create, delete, rename]
+      x-enum-varnames: [TurnUndoModify, TurnUndoCreate, TurnUndoDelete, TurnUndoRename]
+    TurnUndoFile:
+      type: object
+      required: [path, action, paths, turns]
+      properties:
+        path: { type: string, description: 仓库内相对路径，工作区里现在的名字 }
+        oldPath: { type: string }
+        action: { $ref: '#/components/schemas/TurnUndoAction' }
+        paths: { type: array, items: { type: string }, description: 一起撤的全部路径（改名的新旧名字），只能一起选 }
+        turns: { type: array, items: { type: string }, description: 改过它的轮次 }
+    TurnUndoItem:
+      type: object
+      required: [file, status, merged, saved]
+      properties:
+        file: { $ref: '#/components/schemas/TurnUndoFile' }
+        status:
+          type: string
+          description: |
+            `ready` 可以撤；`done` 已经是撤回后的样子；`conflict` 同一处后来又被改过；`blocked` 见 `reason`。
+            后两种不会改动
+          enum: [ready, done, conflict, blocked]
+          x-enum-varnames: [TurnUndoReady, TurnUndoDone, TurnUndoConflict, TurnUndoBlocked]
+        reason:
+          type: string
+          description: |
+            `ignored` 磁盘上有同名内容而 git 看不见（多半被忽略）；`submodule` 子模块或嵌套仓库；`path` 上级路径是文件或
+            符号链接，或属于 Oryn 自己的目录；`content` 磁盘上的内容和 git 能存下的不一样（换行转换、过滤器）
+          enum: [ignored, submodule, path, content]
+          x-enum-varnames: [TurnUndoIgnored, TurnUndoSubmodule, TurnUndoPathBlocked, TurnUndoContent]
+        merged: { type: boolean, description: 文件后来在别处也改过，那些会保留 }
+        saved: { type: boolean, description: 主人在这几轮进行时经 Oryn 存过它 }
+        byAgent: { type: boolean, x-go-type-skip-optional-pointer: true, description: agent（含子 agent）在改到它的这几轮里自己写过它，同 `GitSnapshotDiff` 的 `byAgent` }
+        end: { type: string, description: 这几轮里最后改过它的那一轮结束时的树；与 `now` 比就是之后又改了什么 }
+    TurnUndoMissingTurn:
+      type: object
+      required: [turn, reason]
+      properties:
+        turn: { type: string }
+        reason: { $ref: '#/components/schemas/TurnUndoReason' }
+    TurnUndoRepo:
+      type: object
+      required: [root, unavailable, mixed, items]
+      properties:
+        mount: { type: string, description: 关联仓库的挂载名；省略 = 主仓库 }
+        root: { type: string, description: 仓库顶层的绝对路径 }
+        unavailable: { type: array, items: { $ref: '#/components/schemas/TurnUndoMissingTurn' }, description: 撤不了的轮次，其余轮次照常 }
+        mixed: { type: boolean, description: 这几轮进行时主人经 Oryn 存过文件，或同一环境有别的线程在跑 }
+        items: { type: array, items: { $ref: '#/components/schemas/TurnUndoItem' } }
+        now: { type: string, description: 工作区现在的树 }
+        target: { type: string, description: 全部撤回后的树 }
+    TurnUndoPreviewRequest:
+      type: object
+      required: [turns]
+      properties:
+        turns: { type: array, minItems: 1, maxItems: 200, items: { type: string }, description: 各轮首条用户消息的 entryId }
+    TurnUndoPreview:
+      type: object
+      required: [token, repos]
+      properties:
+        token: { type: string, description: 工作区与清单的指纹，撤回时带回；对不上就什么也不写 }
+        repos: { type: array, items: { $ref: '#/components/schemas/TurnUndoRepo' } }
+    TurnUndoSelection:
+      type: object
+      required: [paths]
+      properties:
+        mount: { type: string }
+        paths: { type: array, items: { type: string }, description: 选中的 `TurnUndoItem.file.path` }
+    TurnUndoRequest:
+      type: object
+      required: [turns, token, select]
+      properties:
+        turns: { type: array, minItems: 1, maxItems: 200, items: { type: string } }
+        token: { type: string }
+        select: { type: array, items: { $ref: '#/components/schemas/TurnUndoSelection' } }
+    TurnUndoRecordRepo:
+      type: object
+      required: [files]
+      properties:
+        mount: { type: string }
+        files: { type: array, items: { $ref: '#/components/schemas/TurnUndoFile' } }
+    TurnUndoRecord:
+      type: object
+      required: [id, at, turns, repos]
+      description: 一次还没有恢复的撤回；恢复了的文件从这里去掉，全部恢复后整条去掉
+      properties:
+        id: { type: string }
+        at: { $ref: '#/components/schemas/TimestampMs' }
+        turns: { type: array, items: { type: string } }
+        repos: { type: array, items: { $ref: '#/components/schemas/TurnUndoRecordRepo' } }
+    TurnUndoRestoreRequest:
+      type: object
+      required: [id]
+      properties:
+        id: { type: string }
+    TurnUndoRestoreResult:
+      type: object
+      required: [restored, kept]
+      properties:
+        restored: { type: integer }
+        kept: { type: array, items: { $ref: '#/components/schemas/TurnUndoSelection' }, description: 撤回之后又改过、没有恢复的文件 }
+    GitTurnShipFile:
+      type: object
+      required: [path, state, earlier]
+      properties:
+        path: { type: string, description: 仓库内相对路径；改名算一删一增两项 }
+        state:
+          type: string
+          enum: [to_commit, to_push, pushed, landed]
+          description: '`to_commit` 有没提交的改动；`to_push` 都提交了，还没推送；`pushed` 推到了 origin 的某个分支，还没进基线；`landed` 已进基线'
+        earlier: { type: boolean, description: 里面还有这一轮开始之前就在、没有提交的改动 }
+    GitTurnShipRepo:
+      type: object
+      required: [files, ahead, beyond, unsure, mixed]
+      properties:
+        mount: { type: string }
+        branch: { type: string, description: 当前分支；分离 HEAD 时省略 }
+        base: { $ref: '#/components/schemas/GitBase' }
+        ahead: { type: integer, description: 当前分支上还没推到 origin 的提交数 }
+        beyond: { type: integer, description: 当前分支比基线多出的提交数，推过的也算；没有基线时同 `ahead` }
+        unsure: { type: boolean, description: 快照里没有起拍时的提交，说不准有没有更早的改动；此时 `earlier` 都为假 }
+        mixed: { type: boolean, description: 这一轮里主人存过文件，或有别的线程在跑，没有编辑记录的说不准是谁改的 }
+        files: { type: array, items: { $ref: '#/components/schemas/GitTurnShipFile' } }
+    GitTurnShip:
+      type: object
+      required: [repos]
+      properties:
+        repos: { type: array, items: { $ref: '#/components/schemas/GitTurnShipRepo' } }
+    GitTurnShippedRepo:
+      type: object
+      required: [known, moved, pushed, landed, left]
+      properties:
+        mount: { type: string }
+        known: { type: boolean, description: 快照完整；为假时其余各项没有意义 }
+        moved: { type: boolean, description: 收尾时的提交与开始时不同 }
+        pushed: { type: boolean, description: 收尾时的提交已经在 origin 的某个分支上，不一定是基线 }
+        landed: { type: boolean, description: 收尾时的提交已经进了 origin 上的基线 }
+        conflicts: { type: array, items: { type: string }, description: 没进基线、而且和基线合不上时，冲突的文件 }
+        committed:
+          type: array
+          items: { type: string }
+          description: 这一轮提交的路径。没有时省略；`moved` 为真而省略，是期间切换、合并或变基过，分不清
+        left: { type: array, items: { type: string }, description: 收尾时还有改动没提交的路径 }
+    GitTurnShipped:
+      type: object
+      required: [repos]
+      properties:
+        repos: { type: array, items: { $ref: '#/components/schemas/GitTurnShippedRepo' } }
+    GitTurnRepo:
+      type: object
+      required: [files]
+      properties:
+        mount: { type: string }
+        files: { type: integer, description: 净改动的文件数；快照不可用时为 0 }
+        reason: { $ref: '#/components/schemas/TurnUndoReason' }
+    GitTurn:
+      type: object
+      required: [turn, repos]
+      properties:
+        turn: { type: string, description: 本轮首条用户消息的 entryId }
+        repos: { type: array, items: { $ref: '#/components/schemas/GitTurnRepo' } }
+    TurnUndoInterrupted:
+      type: object
+      required: [at, turns, restore, left]
+      description: 上次撤回或恢复做到一半中断，已退回之前的样子；`left` 是中断后又被改过、没有动的文件
+      properties:
+        at: { $ref: '#/components/schemas/TimestampMs' }
+        turns: { type: array, items: { type: string } }
+        restore: { type: boolean, description: 中断的是恢复 }
+        left: { type: array, items: { $ref: '#/components/schemas/TurnUndoSelection' } }
+    GitTurnList:
+      type: object
+      required: [turns, undos]
+      properties:
+        turns: { type: array, items: { $ref: '#/components/schemas/GitTurn' }, description: 旧到新 }
+        undos: { type: array, items: { $ref: '#/components/schemas/TurnUndoRecord' } }
+        interrupted: { $ref: '#/components/schemas/TurnUndoInterrupted' }
     GitCommit:
       type: object
       required: [sha, shortSha, subject, authorName, authorEmail, ts]
@@ -26578,7 +28165,7 @@ components:
           description: |
             仅未解决、属于线程、可一触作答的 `input`（判定同 `POST notifications/{id}/answer`）：完整问题与选项，
             客户端可就地以选项作答。不受推送正文 300 字符上限约束（站内能显示完整问题）。
-            请求在别处作答后已加载的列表不会收到更新：客户端应结合线程状态判断是否仍待作答，作答得 409 `input_resolved` 时提示已在别处作答。
+            请求在别处作答后已加载的列表不会收到更新：客户端应结合线程状态判断是否仍待作答，作答得 409 时按错误码提示已在别处作答或已过期。
         avatar:
           allOf:
             - $ref: '#/components/schemas/NotificationAvatar'
@@ -26664,6 +28251,15 @@ components:
         markdown:
           type: boolean
           description: 问题是 agent 用 Markdown 写的提问，可按排版显示；缺省 = 逐字显示（工具审批的命令等）
+        ask:
+          type: boolean
+          description: 确定是 agent 用 ask 工具提的问，答案只交给 agent；缺省 = 工具审批、确认、扩展的对话框等，作答可能直接放行动作
+        high:
+          type: boolean
+          description: 高风险的审批（危险命令、删除、付款、对外公开等）；照样能作答，界面要标明
+        partial:
+          type: boolean
+          description: question 里看不到要批的全部内容（编辑只有文件名、参数没写全或被截断）；照样能作答，界面要写明并能打开对话看全文
         options:
           type: array
           minItems: 2
@@ -26959,6 +28555,142 @@ components:
           type: boolean
           default: false
           description: 无共同提交时仍打包完整历史（浅克隆仍会 409 `sync_shallow`）
+    ThreadReviewSettings:
+      type: object
+      required: [enabled]
+      description: '`role` 与 `model` 至多给一个；都省略时沿用上次的，从没设过则 400'
+      properties:
+        enabled: { type: boolean }
+        role: { type: string, maxLength: 128, description: 模型角色 }
+        model: { $ref: '#/components/schemas/ModelRef' }
+        thinkingLevel: { type: string, maxLength: 32, description: 缺省 medium }
+        focus: { type: string, maxLength: 500, description: 重点查什么；省略 = 不改 }
+    ThreadReviewActionRequest:
+      type: object
+      required: [action]
+      properties:
+        action:
+          type: string
+          enum: [check, again, accept, skip, stop]
+          x-enum-varnames: [ReviewCheck, ReviewAgain, ReviewAccept, ReviewSkip, ReviewStop]
+        text: { type: string, maxLength: 8000, description: '`again`：主人补的话；`check`：重点查什么' }
+        role: { type: string, maxLength: 128, description: 只用于 `check`：换成谁查 }
+        model: { $ref: '#/components/schemas/ModelRef' }
+        thinkingLevel: { type: string, maxLength: 32 }
+    ThreadReviewState:
+      type: string
+      enum: [idle, working, checking, fixing, asking, passed, accepted, skipped, stopped]
+      description: |
+        `idle` 还没有要查的事；`working` 在做；`checking` 在查；`fixing` 退回去在改；`asking` 等主人定；
+        结束：`passed` 没问题；`accepted` 主人收下了，还有没改的；`skipped` 主人不查了；`stopped` 主人停了
+    ThreadReview:
+      type: object
+      required: [enabled, state, backs, items, changedAt]
+      properties:
+        enabled: { type: boolean }
+        state: { $ref: '#/components/schemas/ThreadReviewState' }
+        reason:
+          type: string
+          enum: [rounds, broke, env, agent, quota, timeout, silent, same, unsupported]
+          description: '`asking` 的缘由：`rounds` 退回够次数了还没过；`broke` 做的那边断了；其余是没查成，见 `ThreadCheckReason`，另有 `unsupported` 这条线程查不了'
+        detail: { type: string }
+        role: { type: string }
+        roleAlias: { type: string, description: 选下时 `role` 是另一个 role 的别名：那个 role }
+        model: { type: string, description: 'provider/id' }
+        thinkingLevel: { type: string }
+        focus: { type: string }
+        backs: { type: integer, description: 这件事退回过几次 }
+        items: { type: integer, description: 最近一遍列出的问题数 }
+        changedAt: { type: integer, format: int64, description: 进入这一步的时刻 }
+        activity: { type: string, description: '`checking`：查的那边正在做什么' }
+    ThreadReviewStep:
+      type: object
+      required: [kind, at, costUsd]
+      description: 一步：做 / 改（`work`）或查（`check`）
+      properties:
+        kind:
+          type: string
+          enum: [work, check]
+          x-enum-varnames: [ReviewStepWork, ReviewStepCheck]
+        at: { type: integer, format: int64 }
+        end: { type: integer, format: int64, description: 还在进行时省略 }
+        costUsd: { type: number, format: double }
+        model: { type: string, description: '`work`：这一段最后用的模型' }
+        role: { type: string, description: '`work`：那时生效的模型 role；手动选的模型没有' }
+        roleAlias: { type: string }
+        how:
+          type: string
+          enum: [done, broke, stopped]
+          x-enum-varnames: [ReviewWorkDone, ReviewWorkBroke, ReviewWorkStopped]
+          description: '`work` 怎么结束的'
+        check: { $ref: '#/components/schemas/ThreadCheck' }
+    ThreadReviewDetail:
+      type: object
+      required: [steps]
+      properties:
+        review: { $ref: '#/components/schemas/ThreadReview' }
+        steps: { type: array, items: { $ref: '#/components/schemas/ThreadReviewStep' } }
+    ThreadCheckState:
+      type: string
+      enum: [preparing, running, passed, changes, failed, canceled]
+      description: |
+        `preparing` 在开环境；`running` 在查；`passed` 没问题；`changes` 要改；`failed` 没查成，不等于通过；`canceled` 主人不查了
+    ThreadCheckReason:
+      type: string
+      enum: [env, agent, quota, timeout, silent, same, void]
+      description: |
+        没查成：`env` 环境没开成；`agent` 检查的 agent 出错；`quota` 额度用完；`timeout` 超时；`silent` 没给出结论；`same` 查的和做的其实是同一个模型。
+        作废（`state` 为 `canceled`）：`void` 查到一半做的那边又动了
+    ThreadCheckItem:
+      type: object
+      required: [title, detail]
+      properties:
+        title: { type: string }
+        detail: { type: string }
+        path: { type: string, description: 相对仓库根目录 }
+        line: { type: integer }
+        again: { type: integer, description: 上一遍就提过、还没改好的：是那一遍的第几条（从 1 起） }
+    ThreadCheckVerdict:
+      type: object
+      required: [pass, summary, checked, items]
+      properties:
+        pass: { type: boolean }
+        summary: { type: string }
+        checked: { type: array, items: { type: string }, description: 查了哪些 }
+        items: { type: array, items: { $ref: '#/components/schemas/ThreadCheckItem' } }
+    ThreadCheck:
+      type: object
+      required: [id, threadId, state, costUsd, createdAt, cycle]
+      properties:
+        id: { type: string }
+        threadId: { type: string }
+        state: { $ref: '#/components/schemas/ThreadCheckState' }
+        reason: { $ref: '#/components/schemas/ThreadCheckReason' }
+        detail: { type: string, description: 没查成的原因原文 }
+        role: { type: string }
+        roleAlias: { type: string, description: 同 `ThreadReview.roleAlias` }
+        cycle: { type: integer, description: 这条线程的第几件事；相同的是同一件事的几遍 }
+        model: { type: string, description: 'provider/id' }
+        focus: { type: string }
+        head: { type: string, description: 查的是哪个提交 }
+        snapshot: { type: string, description: 含未提交改动的快照；与 head 相同表示没有未提交的改动 }
+        checkThreadId: { type: string, description: 检查的对话 }
+        verdict: { $ref: '#/components/schemas/ThreadCheckVerdict' }
+        costUsd: { type: number, format: double }
+        createdAt: { type: integer, format: int64 }
+        readyAt: { type: integer, format: int64, description: 环境就绪、开始查的时刻 }
+        finishedAt: { type: integer, format: int64 }
+    ThreadCheckList:
+      type: object
+      required: [checks]
+      properties:
+        checks: { type: array, items: { $ref: '#/components/schemas/ThreadCheck' } }
+    OrbSyncApplied:
+      type: object
+      description: 'orbd `POST /sync/apply?head=&snapshot=&mount=` 的应答；请求体是 `/sync/bundle` 的字节，没有要传的对象时为空'
+      required: [root]
+      properties:
+        root: { type: string, description: 仓库根目录 }
     KeptCommit:
       type: object
       required: [sha, subject]
@@ -27284,6 +29016,36 @@ components:
         keys:
           type: array
           items: { type: string }
+    ThreadAside:
+      type: object
+      description: |
+        一条旁问：agent 工作时主人发的消息，先在旁边回答、不打断主任务，模型判断是要求时才转给主任务。
+        变化时另以 `frame`（`{type:"oryn_aside", aside}`）推送，回答的增量是 `{type:"oryn_aside_delta", id, delta}`
+      required: [id, afterSeq, question, answer, request, status, handling, createdAt]
+      properties:
+        id: { type: string }
+        afterSeq:
+          type: integer
+          format: int64
+          description: 发出时线程的最大 seq：排在这一条之后
+        question: { type: string }
+        answer: { type: string }
+        request:
+          type: string
+          description: 模型整理后转给主任务的要求；没有转时为空
+        status: { $ref: '#/components/schemas/ThreadAsideStatus' }
+        handling: { $ref: '#/components/schemas/ThreadAsideHandling' }
+        createdAt: { type: integer, format: int64 }
+    ThreadAsideStatus:
+      type: string
+      enum: [running, done, failed]
+      description: '`running` 正在答；`done` 答完；`failed` 没答完'
+    ThreadAsideHandling:
+      type: string
+      enum: [none, sending, sent, original, returned, steered]
+      description: |
+        `none` 没有转给主任务；`sending` 正在转；`sent` 已把 `request` 转给主任务；`original` 没答完，原话已转给主任务；
+        `returned` 没答完，原话退回了输入框；`steered` 主人把它改成了引导
     WaitingMessage:
       type: object
       description: 控制面受理了、还没写给 agent 的一条消息
@@ -27313,7 +29075,7 @@ components:
         之一且带字符串 `id`（与 omp `dispatchRpcControlFrame` 的判定一致），否则回 `error{code:"invalid_frame"}`。
         `extension_ui_response` 先到先得：交到发起请求的 agent 进程之后才广播 `ui.resolved`。
         带 `id` 时有回执：受理后回 `res{id, response:{success:true}}`，没有受理回 `error{id, code}`（请求已被别的作答答掉为
-        `ui_resolved`，没有送达为 `answer_undelivered`，无法确认为 `answer_unconfirmed`）。没等到回执时用同一个 `key` 重发：
+        `ui_resolved`，没有人作答就过期、撤回了为 `ui_expired`，没有送达为 `answer_undelivered`，无法确认为 `answer_unconfirmed`）。没等到回执时用同一个 `key` 重发：
         请求已被这个 key 答掉就再回一次成功，不会重复下发。
       required: [type, threadId, frame]
       properties:
@@ -27413,6 +29175,7 @@ components:
         - $ref: '#/components/schemas/WsServerAssistantIdentityChanged'
         - $ref: '#/components/schemas/WsServerAssistantGateChanged'
         - $ref: '#/components/schemas/WsServerBotsChanged'
+        - $ref: '#/components/schemas/WsServerCharactersChanged'
         - $ref: '#/components/schemas/WsServerAttentionChanged'
         - $ref: '#/components/schemas/WsServerRoomsChanged'
         - $ref: '#/components/schemas/WsServerRoomMessage'
@@ -27467,6 +29230,7 @@ components:
           assistant.identity.changed: '#/components/schemas/WsServerAssistantIdentityChanged'
           assistant.gate.changed: '#/components/schemas/WsServerAssistantGateChanged'
           bots.changed: '#/components/schemas/WsServerBotsChanged'
+          characters.changed: '#/components/schemas/WsServerCharactersChanged'
           attention.changed: '#/components/schemas/WsServerAttentionChanged'
           rooms.changed: '#/components/schemas/WsServerRoomsChanged'
           room.message: '#/components/schemas/WsServerRoomMessage'
@@ -27605,6 +29369,10 @@ components:
           type: array
           items: { $ref: '#/components/schemas/Orb' }
           description: 线程换到新环境时机器不见了、保留到主人删除的旧 orb（`Orb.kept`）；没有时省略
+        asides:
+          type: array
+          items: { $ref: '#/components/schemas/ThreadAside' }
+          description: 这个线程的旁问，按在对话里的位置；没有时省略
         agent: { $ref: '#/components/schemas/AgentLiveState' }
         leafEntryId:
           type: string
@@ -27893,6 +29661,13 @@ components:
       required: [type]
       properties:
         type: { type: string, enum: [bots.changed], x-enum-varnames: [WsServerBotsChangedTypeBotsChanged] }
+    WsServerCharactersChanged:
+      type: object
+      description: 角色库或制作角色的进度变了；发给全部私有连接
+      required: [type]
+      properties:
+        type: { type: string, enum: [characters.changed], x-enum-varnames: [WsServerCharactersChangedTypeCharactersChanged] }
+        jobId: { type: string, description: 有进展的那次活；省略 = 角色库变了 }
     WsServerAttentionChanged:
       type: object
       description: |
@@ -29034,7 +30809,7 @@ components:
           type: array
           maxItems: 1600
           description: |
-            M51：本批中 assistant 消息行里内嵌的本地媒体快照（orbd 已把文件写进 `<ompAgentDir>/blobs/<sha256>`，控制面按 `blob.fetch` 取回）。
+            M51：本批中 assistant 消息行里内嵌的本地媒体、`desktop_record` 结果行里录像的快照（orbd 已把文件写进 `<ompAgentDir>/blobs/<sha256>`，控制面按 `blob.fetch` 取回）。
             `line` 是该行在 `lines` 里的下标；每行至多 16 项。不合格的项（下标越界、sha 不是 64 位 hex、mime 不在白名单、size 超过 100 MiB、target 超过 1024 字节）由控制面丢弃。
           items: { $ref: '#/components/schemas/LinkCtlEntryEmbed' }
     LinkCtlEntryEmbed:
@@ -29046,6 +30821,9 @@ components:
         sha256: { type: string }
         size: { type: integer, format: int64 }
         mime: { type: string }
+        name:
+          type: string
+          description: 实际读到的文件名；旧 orbd 不带。不是 `target` 可能指的文件名时控制面忽略它
     LinkCtlEntriesAppendResult:
       type: object
       description: '`accepted=false` 表示 `baseOffset` 与服务端游标不符，orbd 应从 `offset` 重发'
@@ -29084,7 +30862,9 @@ components:
           description: '`exited` 时 stderr 尾部 20 行'
         restartsLeft:
           type: integer
-          description: '`exited` 时剩余自动重启次数；0 表示不再重启'
+          description: |
+            `exited` 时剩余自动重启次数；0 表示不再重启。启动被慢磁盘拖住（超时没有就绪，或 agent.db 被锁着而退出）不占次数，
+            orbd 会一直重试，此时至少为 1；连续 30 分钟都没能就绪才报 0。
         interrupted:
           type: boolean
           description: |
@@ -29698,7 +31478,7 @@ components:
       description: |
         orbd→orynd：勾选调用方线程所属项目里的一条未完成待办（谁登记的、有没有线程承接都可以），记下 `doneThreadId` = 调用方线程，
         可附 `commit`。已完成 → `invalid_request`；`commit` 不是 7–64 位十六进制 → `invalid_request`；不存在 → `not_found`。
-        每线程 30 次 / 10 分钟、100 次 / 24 小时，超出 → `rate_limited`；记操作记录 `done_todo`。主人可以随时重新打开。
+        每线程 30 次 / 10 分钟，超出 → `rate_limited`；记操作记录 `done_todo`。主人可以随时重新打开。
       required: [threadId, todoId]
       properties:
         threadId: { $ref: '#/components/schemas/ThreadId' }
@@ -30194,6 +31974,9 @@ components:
           description: 工作线程允许的工具白名单（省略 = 不限制；空数组 `[]` = 禁用全部内置工具；由 orbd 在启动时与实际注册工具取交集生效）；只有普通工作线程接受
           items: { type: string }
           x-go-type-skip-optional-pointer: false
+        bare:
+          type: boolean
+          description: 换人查的检查对话：系统提示词不加 orb 的操作说明（开线程、部署、定时……），不加载技能；只有普通工作线程接受
         # 全局语言设置（由控制面下发；orbd 以 ORYN_LANGUAGE 传入 omp，约束标题生成与工具调用 intent 的语言；省略时不设置）
         language: { $ref: '#/components/schemas/LanguageCode' }
         viewTools:
@@ -30726,7 +32509,7 @@ components:
         lastAssistantText:
           type: string
           maxLength: 8000
-          description: 最后一条 assistant 消息的文本（截断到 8000 字符）
+          description: 最近一轮说完的全部答复（至多 8000 字符）
         url:
           type: string
           description: 线程在 Web 上的地址（`<public_url>/t/<id>`）

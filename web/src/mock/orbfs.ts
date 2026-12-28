@@ -3,8 +3,10 @@
  * `MockServer.handleFetch` 开头调用 `handleOrbFetch`；非 `orbs/{id}/fs|git/*` 的请求返回 null。
  * 特例：id 以 `e4` 结尾的 orb 模拟旧版 orbd（409 `orbd_outdated`），以 `e8` 结尾的 orb 工作目录不是仓库。
  */
+
 import type { components } from "../api/schema";
 import { searchContents } from "./content-search";
+import { chartBytes } from "./embeds";
 
 type S = components["schemas"];
 
@@ -38,8 +40,13 @@ interface OrbFs {
 	linked: Map<string, OrbFs["git"]>;
 	snapshots: Map<
 		string,
-		{ main: GitFile[]; core: GitFile[] } | S["GitSnapshotReason"]
+		| { main: GitFile[]; core: GitFile[]; byAgent?: string[] }
+		| S["GitSnapshotReason"]
 	>;
+	undos: S["TurnUndoRecord"][];
+	/** 交付的那一轮 → 核对结果；`landed` 是推送过的路径（`挂载名\0路径`） */
+	shipped: Map<string, S["GitTurnShipped"]>;
+	landed: Set<string>;
 }
 
 const enc = new TextEncoder();
@@ -82,6 +89,7 @@ function seedFiles(): Record<string, string | Uint8Array> {
 		[`${REPO}/assets/logo.svg`]: LOGO_SVG,
 		[`${REPO}/assets/pixel.png`]: PIXEL_PNG,
 		[`${REPO}/data.bin`]: bin,
+		[`${REPO}/docs/chart.png`]: chartBytes(),
 		[`${REPO}/logs/big.log`]: Array.from(
 			{ length: 60_000 },
 			(_, i) =>
@@ -301,13 +309,118 @@ export function seedBashSnapshot(orbId: string, turn: string): void {
 	if (!fs.git.files.some((f) => f.path === file.path)) fs.git.files.push(file);
 }
 
+/** 「回看很多」：一次改名带动的大改动，命令改的几十个文件，外加编辑工具改的两个。 */
+export function seedLargeSnapshot(orbId: string, turn: string): void {
+	const names =
+		"Badge Button Callout Checkbox Dialog Dropdown EmptyState Field Icon Input Kbd Menu Popover Progress Radio Select Sheet Skeleton Slider Spinner Switch Table Tabs Textarea Toast Toggle Tooltip Tree".split(
+			" ",
+		);
+	const main = [
+		change(
+			"web/src/theme/tokens.ts",
+			"modified",
+			["export const radius = 8;", "export const gap = 8;"],
+			[
+				"export const radius = { sm: 9, md: 12, lg: 18 };",
+				"export const gap = { sm: 6, md: 8, lg: 12 };",
+				"export type Radius = keyof typeof radius;",
+			],
+		),
+		change(
+			"web/src/theme/useRadius.ts",
+			"added",
+			[],
+			[
+				'import { radius, type Radius } from "./tokens";',
+				"",
+				"export function useRadius(size: Radius): number {",
+				"\treturn radius[size];",
+				"}",
+			],
+		),
+		...names.map((n, i) =>
+			change(
+				`web/src/components/ui/${n}.tsx`,
+				"modified",
+				[`\tconst r = radius;`, ...Array(i % 4).fill("\t// 旧的圆角写法")],
+				[`\tconst r = useRadius("${i % 3 ? "sm" : "md"}");`],
+				[
+					'import type { ComponentProps, ReactNode } from "react";',
+					"",
+					`export interface ${n}Props extends ComponentProps<"div"> {`,
+					'\ttone?: "neutral" | "accent";',
+					"}",
+					"",
+					`export function ${n}({ tone = "neutral", ...props }: ${n}Props): ReactNode {`,
+				],
+				[
+					"\treturn (",
+					`\t\t<div data-ui="${n.toLowerCase()}" data-tone={tone} style={{ borderRadius: r }} {...props} />`,
+					"\t);",
+					"}",
+					...Array.from(
+						{ length: 24 },
+						(_, k) => `export const ${n.toLowerCase()}Size${k} = ${k * 4};`,
+					),
+				],
+			),
+		),
+		{
+			...change(
+				"web/bun.lock",
+				"modified",
+				['"radii": "1.0.0"'],
+				['"radii": "1.1.0"'],
+			),
+		},
+	];
+	for (const [dir, line] of [
+		["theme", 'export { radius, gap, type Radius } from "./tokens";'],
+		[
+			"components/ui",
+			`export type { ${names.map((n) => `${n}Props`).join(", ")} } from "./props";`,
+		],
+		["hooks", 'export { useRadius } from "../theme/useRadius";'],
+	] as const)
+		main.splice(
+			2,
+			0,
+			change(
+				`web/src/${dir}/index.ts`,
+				"modified",
+				[],
+				[line],
+				['export * from "./types";'],
+			),
+		);
+	orbFs(orbId).snapshots.set(turn, {
+		main,
+		core: [],
+		byAgent: main.map((f) => f.path).filter((f) => f !== "web/bun.lock"),
+	});
+}
+
 /** 只保留该轮收拍时的净改动，后续「回看」请求不读工作区。 */
+/** 记下一次交付的核对结果；推上去了的之后不再列。 */
+export function seedShipped(
+	orbId: string,
+	turn: string,
+	repos: S["GitTurnShippedRepo"][],
+): void {
+	const fs = orbFs(orbId);
+	fs.shipped.set(turn, { repos });
+	for (const r of repos)
+		if (r.landed || r.pushed)
+			for (const p of r.committed ?? [])
+				fs.landed.add(`${r.mount ?? ""}\0${p}`);
+}
+
 export function seedReviewSnapshot(
 	orbId: string,
 	turn: string,
 	round: number | "timeout",
 ): void {
-	const snapshots = orbFs(orbId).snapshots;
+	const { snapshots, nodes } = orbFs(orbId);
 	if (round === "timeout") {
 		snapshots.set(turn, round);
 		return;
@@ -346,14 +459,16 @@ export function seedReviewSnapshot(
 			},
 			change(`${dir}/build.txt`, "added", [], ["ready"]),
 		);
-		core.push(
-			change(
-				"src/session.ts",
-				"modified",
-				["export const seq = 0;"],
-				["export const seq = 1;"],
-			),
-		);
+		// 没挂关联仓库的环境，轮次列表里也不会有它
+		if (nodes.get(`${LINKED}/oryn-core`)?.type === "dir")
+			core.push(
+				change(
+					"src/session.ts",
+					"modified",
+					["export const seq = 0;"],
+					["export const seq = 1;"],
+				),
+			);
 	}
 	snapshots.set(turn, { main, core });
 }
@@ -394,6 +509,9 @@ function orbFs(orbId: string): OrbFs {
 		git: seedGit(),
 		linked: new Map(),
 		snapshots: new Map(),
+		shipped: new Map(),
+		landed: new Set(),
+		undos: [],
 	};
 	orbs.set(orbId, fs);
 	return fs;
@@ -908,7 +1026,11 @@ async function handleGit(
 			available: true,
 			...(path
 				? { diff: fileDiff(path, files, true) }
-				: { files: files.map((f) => fileChange(f, true)), truncated: false }),
+				: {
+						files: files.map((f) => fileChange(f, true)),
+						byAgent: saved.byAgent,
+						truncated: false,
+					}),
 		} satisfies S["GitSnapshotDiff"]);
 	}
 	if (op === "status" && m === "GET") {
@@ -975,7 +1097,223 @@ async function handleGit(
 	return fail(404, "not_found", `mock: ${m} git/${op}`);
 }
 
-const ROUTE = /^\/api\/v1\/orbs\/([^/]+)\/(fs|git)\/([a-z-]+)$/;
+/**
+ * 撤回一轮的文件改动：只改「撤过哪些」的记录，不改模拟工作区。后面的轮次又改过同一个文件（且没有一起撤）算冲突。
+ */
+async function handleTurnUndo(
+	fs: OrbFs,
+	op: string,
+	req: Request,
+	url: URL,
+): Promise<Response> {
+	const all = [...fs.snapshots].map(([turn, saved]) => ({ turn, saved }));
+	const undoneIn = (turn: string, mount: string | undefined, path: string) =>
+		fs.undos.some((u) =>
+			u.repos.some(
+				(r) =>
+					r.mount === mount &&
+					r.files.some((f) => f.path === path && f.turns.includes(turn)),
+			),
+		);
+	const token = JSON.stringify([fs.undos.map((u) => u.id), all.length]);
+	const preview = (turns: string[]): S["TurnUndoPreview"] => {
+		const repo = (mount: string | undefined, root: string) => {
+			const items = new Map<string, S["TurnUndoItem"]>();
+			const unavailable: S["TurnUndoMissingTurn"][] = [];
+			for (const [i, { turn, saved }] of all.entries()) {
+				if (!turns.includes(turn)) continue;
+				if (typeof saved === "string") {
+					unavailable.push({ turn, reason: saved });
+					continue;
+				}
+				for (const f of mount ? saved.core : saved.main) {
+					const later = all
+						.slice(i + 1)
+						.some(
+							(x) =>
+								!turns.includes(x.turn) &&
+								typeof x.saved !== "string" &&
+								(mount ? x.saved.core : x.saved.main).some(
+									(y) => y.path === f.path,
+								) &&
+								!undoneIn(x.turn, mount, f.path),
+						);
+					items.set(f.path, {
+						file: {
+							path: f.path,
+							oldPath: f.oldPath,
+							action:
+								f.status === "added"
+									? "delete"
+									: f.status === "deleted"
+										? "create"
+										: f.status === "renamed"
+											? "rename"
+											: "modify",
+							paths: f.oldPath ? [f.path, f.oldPath] : [f.path],
+							turns: [...(items.get(f.path)?.file.turns ?? []), turn],
+						},
+						status: undoneIn(turn, mount, f.path)
+							? "done"
+							: later
+								? "conflict"
+								: "ready",
+						merged: false,
+						saved: false,
+						byAgent: saved.byAgent?.includes(f.path),
+						end: "end",
+					});
+				}
+			}
+			return {
+				mount,
+				root,
+				unavailable,
+				mixed: false,
+				items: [...items.values()],
+				now: "now",
+				target: "target",
+			};
+		};
+		const core = repo("oryn-core", `${LINKED}/oryn-core`);
+		return {
+			token,
+			repos: [repo(undefined, REPO), ...(core.items.length ? [core] : [])],
+		};
+	};
+	if (op === "turns")
+		return json({
+			turns: url.searchParams.get("undos")
+				? []
+				: all.map(({ turn, saved }) => ({
+						turn,
+						repos:
+							typeof saved === "string"
+								? [{ files: 0, reason: saved }]
+								: [
+										{ files: saved.main.length },
+										...(saved.core.length
+											? [{ mount: "oryn-core", files: saved.core.length }]
+											: []),
+									],
+					})),
+			undos: fs.undos,
+		} satisfies S["GitTurnList"]);
+	if (op === "turn-ship") {
+		const at = all.findIndex((x) => x.turn === url.searchParams.get("turn"));
+		const saved = all[at]?.saved;
+		const repo = (
+			mount: string | undefined,
+			key: "main" | "core",
+		): S["GitTurnShipRepo"][] => {
+			if (!saved || typeof saved === "string" || saved[key].length === 0)
+				return [];
+			const before = all
+				.slice(0, at)
+				.flatMap((x) => (typeof x.saved === "string" ? [] : x.saved[key]))
+				.map((f) => f.path);
+			const ahead = mount ? 0 : fs.git.commits.length;
+			return [
+				{
+					mount,
+					branch: mount ? "oryn" : "oryn/session-seq",
+					base: {
+						name: mount ? "oryn" : "main",
+						ref: `refs/remotes/origin/${mount ? "oryn" : "main"}`,
+						mergeBase: "0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e",
+						approximate: false,
+					},
+					ahead,
+					beyond: ahead,
+					unsure: false,
+					mixed: false,
+					files: saved[key].flatMap((f) =>
+						[f.path, ...(f.oldPath ? [f.oldPath] : [])].map((path) => {
+							const landed = fs.landed.has(`${mount ?? ""}\0${path}`);
+							return {
+								path,
+								state: landed ? ("landed" as const) : ("to_commit" as const),
+								earlier: !landed && before.includes(path),
+							};
+						}),
+					),
+				},
+			];
+		};
+		return json({
+			repos: [...repo(undefined, "main"), ...repo("oryn-core", "core")],
+		} satisfies S["GitTurnShip"]);
+	}
+	if (op === "turn-shipped")
+		return json(
+			fs.shipped.get(url.searchParams.get("turn") ?? "") ??
+				({ repos: [] } satisfies S["GitTurnShipped"]),
+		);
+	if (op === "turn-undo/preview")
+		return json(
+			preview(((await req.json()) as S["TurnUndoPreviewRequest"]).turns),
+		);
+	if (op === "turn-undo/diff") {
+		const q = url.searchParams;
+		const path = q.get("path") ?? "";
+		const files = all.flatMap(({ saved }) =>
+			typeof saved === "string" ? [] : [...saved.main, ...saved.core],
+		);
+		const file = files.findLast((f) => f.path === path || f.oldPath === path);
+		const back = q.get("to") === "target";
+		const { removed = [], added = [], ...rest } = file?.hunk ?? {};
+		return json({
+			path,
+			kind: "text",
+			patch: file
+				? patchOf(
+						{
+							...file,
+							hunk: {
+								before: [],
+								after: [],
+								...rest,
+								removed: back ? added : removed,
+								added: back ? removed : added,
+							},
+						},
+						Number(q.get("context") ?? 3),
+					)
+				: "",
+			truncated: false,
+		} satisfies S["GitFileDiff"]);
+	}
+	if (op === "turn-undo") {
+		const body = (await req.json()) as S["TurnUndoRequest"];
+		if (body.token !== token)
+			return fail(409, "turn_undo_stale", "the workspace changed");
+		const rec: S["TurnUndoRecord"] = {
+			id: `undo${fs.undos.length + 1}_${Date.now().toString(36)}`,
+			at: Date.now(),
+			turns: body.turns,
+			repos: preview(body.turns).repos.flatMap((r) => {
+				const paths = body.select.find((x) => x.mount === r.mount)?.paths ?? [];
+				const files = r.items
+					.map((x) => x.file)
+					.filter((f) => paths.includes(f.path));
+				return files.length > 0 ? [{ mount: r.mount, files }] : [];
+			}),
+		};
+		fs.undos.push(rec);
+		return json(rec);
+	}
+	const { id } = (await req.json()) as { id: string };
+	const rec = fs.undos.find((u) => u.id === id);
+	if (!rec) return fail(404, "not_found", "undo");
+	fs.undos = fs.undos.filter((u) => u !== rec);
+	return json({
+		restored: rec.repos.reduce((n, r) => n + r.files.length, 0),
+		kept: [],
+	} satisfies S["TurnUndoRestoreResult"]);
+}
+
+const ROUTE =
+	/^\/api\/v1\/orbs\/([^/]+)\/(fs|git)\/([a-z-]+|turn-undo\/[a-z]+)$/;
 
 /**
  * 线程决定的范围：runner 的 orb（M11b）给 `cwd`（家目录与工作目录都是它；缺 `thread` 等错误直接给 Response）；
@@ -1017,6 +1355,8 @@ export async function handleOrbFetch(
 							? boxDir
 							: fs.workdir,
 				};
+	if (area === "git" && (op === "turns" || op.startsWith("turn-")))
+		return handleTurnUndo(fs, op, req, url);
 	return area === "fs"
 		? handleFs(fs, scope, op, req, url)
 		: handleGit(fs, scope, op, req, url);

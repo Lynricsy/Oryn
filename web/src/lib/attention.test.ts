@@ -7,6 +7,7 @@ import {
 	type AttentionWaiting,
 	botCards,
 	formatUpcoming,
+	markUnclear,
 	waitingAnswerOf,
 	waitingHref,
 	waitingKey,
@@ -48,6 +49,99 @@ describe("attention 规则", () => {
 		);
 	});
 
+	it("同一对话里看上去一模一样的几件只给「去处理」，看得出差别、或不在同一对话的照常就地作答", () => {
+		const card = (id: string, duties: string, threadId = "A-1") =>
+			w({
+				kind: "confirm",
+				threadId,
+				confirmationId: id,
+				request: {
+					type: "extension_ui_request",
+					method: "confirm",
+					id,
+					title: "t",
+					message: `m（请在 ${id} 之前批准）`,
+					orynAt: Number(id),
+					oryn: {
+						card: {
+							kind: "update_profile",
+							deadline: Number(id),
+							facts: [{ key: "duties", value: duties }],
+							paramsTruncated: true,
+						},
+					},
+				},
+			});
+		const kinds = (...items: AttentionWaiting[]) =>
+			markUnclear(items).map((x) => waitingAnswerOf(x).kind);
+		expect(kinds(card("1", "甲"), card("2", "甲"), card("3", "乙"))).toEqual([
+			"link",
+			"link",
+			"confirm",
+		]);
+		expect(kinds(card("1", "甲"), card("2", "甲", "A-2"))).toEqual([
+			"confirm",
+			"confirm",
+		]);
+		// 只差收在详情里的请求地址（两条同名的线程）：看着一样
+		const target = (id: string, path: string) => {
+			const c = card(id, "甲");
+			const oryn = {
+				card: { kind: "api_call", facts: [{ key: "request", value: path }] },
+			};
+			return { ...c, request: { ...c.request, oryn } };
+		};
+		expect(kinds(target("1", "DELETE /a"), target("2", "DELETE /b"))).toEqual([
+			"link",
+			"link",
+		]);
+		const tool = (id: string, title: string) =>
+			w({
+				requestId: id,
+				request: {
+					type: "extension_ui_request",
+					method: "select",
+					id,
+					toolCallId: `call_${id}`,
+					orynAt: Number(id),
+					title,
+					options: ["Approve", "Deny"],
+				},
+			});
+		const cut = "Allow tool: edit\nFile: a.ts";
+		expect(kinds(tool("1", cut), tool("2", cut))).toEqual(["link", "link"]);
+		expect(kinds(tool("1", cut), tool("2", "Allow tool: bash"))).toEqual([
+			"select",
+			"select",
+		]);
+		const gate = (id: string) =>
+			w({
+				kind: "gate",
+				confirmationId: id,
+				request: {
+					type: "extension_ui_request",
+					method: "select",
+					id,
+					title: "发邮件",
+					options: ["Approve once", "Deny"],
+					oryn: {
+						action: "gate_review",
+						reviewId: id,
+						createdAt: Number(id),
+						args: "{}",
+					},
+				},
+			});
+		expect(kinds(gate("1"))).toEqual(["gate"]);
+		expect(kinds(gate("1"), gate("2"))).toEqual(["link", "link"]);
+		expect(
+			kinds(
+				w({ requestId: "1", notificationId: "n1", quickAnswer: quick }),
+				w({ requestId: "2", notificationId: "n2", quickAnswer: quick }),
+			),
+		).toEqual(["link", "link"]);
+	});
+
 	it("Bot 卡不含 worker", () => {
 		expect(
 			botCards([w({ kind: "confirm" }), w({ kind: "worker" })]).map(
@@ -56,13 +150,13 @@ describe("attention 规则", () => {
 		).toEqual(["confirm"]);
 	});
 
-	it("深链：电脑屏上的请求到电脑页、worker 到线程页、其余到对话（专职 Bot 的主线是它的落地页）", () => {
+	it("深链：电脑屏上的请求到它的电脑、worker 到线程页、其余到对话（专职 Bot 的主线是它的落地页）", () => {
 		expect(waitingHref(w({ kind: "desktop_ask" }), undefined)).toBe(
-			"/assistant/computer",
+			"/assistant/b/bot_primary?computer=1",
 		);
 		expect(
 			waitingHref(w({ kind: "desktop_ask", botId: "bot_r" }), undefined),
-		).toBe("/assistant/b/bot_r/computer");
+		).toBe("/assistant/b/bot_r?computer=1");
 		expect(waitingHref(w({ kind: "worker", threadId: "T-9" }), undefined)).toBe(
 			"/t/T-9",
 		);

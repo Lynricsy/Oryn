@@ -486,24 +486,30 @@ export async function recordDerivation(
 ): Promise<SourceMatch> {
 	await settleWithheld(threadId);
 	const seenRev = server.get(threadId)?.rev ?? 0;
-	const send = (parents: readonly string[]) =>
-		unwrap(
-			api.POST("/api/v1/threads/{id}/composer-draft/derivations", {
-				params: { path: { id: threadId } },
-				body: {
-					child: child.key,
-					name: child.name,
-					parents: [...parents],
-					image: origin.image,
-					near: origin.near ? [...origin.near] : undefined,
-					redacted: origin.redacted,
-					marks: origin.redacted ? [...(origin.marks ?? [])] : undefined,
-					seenRev,
-					device: composerDeviceId(),
-				},
-				signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-			}),
+	const send = (parents: readonly string[]) => {
+		const options = {
+			body: {
+				child: child.key,
+				name: child.name,
+				parents: [...parents],
+				image: origin.image,
+				near: origin.near ? [...origin.near] : undefined,
+				redacted: origin.redacted,
+				marks: origin.redacted ? [...(origin.marks ?? [])] : undefined,
+				seenRev,
+				device: composerDeviceId(),
+			},
+			signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+		};
+		return unwrap(
+			threadId === HOME_COMPOSER
+				? api.POST("/api/v1/composer/home-draft/derivations", options)
+				: api.POST("/api/v1/threads/{id}/composer-draft/derivations", {
+						...options,
+						params: { path: { id: threadId } },
+					}),
 		);
+	};
 	try {
 		const rec = (await withoutMissing(origin.refs, send)) ?? (await send([]));
 		applyWithheld(threadId, rec);

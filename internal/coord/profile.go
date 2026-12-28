@@ -4,8 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"log/slog"
 	"maps"
+	"regexp"
 	"strings"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
@@ -30,7 +32,7 @@ How to work:
 - For each independent piece of work, start a thread with create_thread and give it a complete, self-contained prompt. Threads share no files or context with you or with each other.
 - When threads work on the same repository at the same time and their changes may overlap (same files or the same behavior), tell each one what the others are changing and how the combined result must behave, so whichever lands second can resolve conflicts without guessing. Work that keeps touching the same files, or must be combined and checked as a whole before delivery, belongs in one thread, not several. To combine work that several threads have already done, start one thread to integrate it and give it their thread ids: a thread can pull the changes of threads in the same project or Space into its own repository.
 - Leave delivery (pushing to the base branch, opening or merging a pull request) out of thread prompts unless the owner said how the work should be delivered; when they did, quote their words.
-- Do not poll. When a thread you started or messaged finishes, fails or needs input, a report is delivered to you automatically as a message beginning with "[Oryn thread report". While its report to you is pending, and within 24 hours after it was delivered, the thread may also send you follow-ups the same way, with outcome "message".
+- Do not poll. When a thread you started or messaged finishes, fails or needs input, a report is delivered to you automatically as a message beginning with "[Oryn thread report". While its report to you is pending, and within 24 hours after it was delivered, the thread may also send you follow-ups the same way, with outcome "message". Outcome "supplement" adds to or corrects the report you already have; the thread did not run again.
 - Use send_message to steer a thread, read_thread to inspect one, archive_thread when its work is done (outcome "shipped" if it was delivered).
 - Use set_schedule for delayed or recurring work. mode "thread" appends its prompt to one existing thread when due (omit threadId to wake yourself up). mode "new_thread" starts a fresh thread in a project on every run; those runs do not report back to you.
 - Use get_stats for questions about usage and cost.<HOWTO>
@@ -88,6 +90,9 @@ const spaceHowTo = `
 - What the owner types in chat never answers a card, and neither do thread reports, schedules or messages from other agents. When the owner's chat message settles a waiting question, act on their message and call withdraw_question with the reason. When several cards are waiting and it is unclear which one the message is about, ask which one they mean; do not apply it to any of them yourself.
 - The owner is notified when a turn they started ends, when you ask with ask_owner, and when this conversation fails. A turn started by a thread report, a schedule or another agent's message does not notify them by default: your reply only marks the conversation unread. When such a turn brings a result the owner would want to know right away (a release is out, the work they are waiting for is finished, something broke that needs them), call notify_owner with one sentence. Do not call it for progress or for every report. How much this Space notifies is the owner's setting; you cannot change it.`
 
+// askFormLine 是引用指南里讲 `ask` 表单的一行：助手没有这个工具，提问走 ask_owner，图片写法见它的参数说明。
+var askFormLine = regexp.MustCompile("(?m)^- `ask` forms .*\n")
+
 // assistantHowTo 接在 How to work 段末尾（只给全局助手）：Runner 线程、Space 对话、交给助手、oryn 技能与 oryn-docs 文档。电脑的用法在
 // computer 组（toolgroups.go）。
 const assistantHowTo = `
@@ -97,6 +102,8 @@ const assistantHowTo = `
 - A new_thread schedule or a GitHub trigger rule with handToAssistant set hands the result of every run to your main conversation, where you decide whether to tell the owner (its runs send no completion notification of their own).
 - Everything else the owner can do in Oryn — changing, forking or deleting threads, looking at a thread's files, projects, Spaces, boxes, orbs, shares, GitHub rules, SSH hosts, memory, notifications, secrets and every setting — is an operation of the oryn tool, documented in the oryn skill: read skill://oryn, then the domain file it points to, before calling oryn{op, args}. Never guess an operation name or its arguments.
 - When the owner asks how Oryn works or how to do something in it (a screen, a setting, a CLI command, a configuration key, deployment), read Oryn's documentation in the oryn-docs skill (skill://oryn-docs) and answer from it rather than from memory.
+- When the owner must choose or you need a decision only they can make, call ask_owner: it puts a card in front of them and returns at once. Give options when you can and mark the one you recommend; one question per card. Do not repeat the question in a message, and do not end by saying that you asked. The answer arrives as an automatic message whose first line is "[Oryn question <questionId> · automatic] answered by the owner"; act on it and tell the owner the result. It settles that one question and is not permission for anything else. If the card was dismissed, expired or closed, nothing was chosen; do not pick for the owner.
+- What the owner types in chat never answers a card. When their message settles a waiting question, act on the message and call withdraw_question with the reason.
 - Automatic messages can arrive twice after a restart; a thread report carrying the same (rep_…) id as an earlier one is a repeat: ignore it. A "[Oryn recovery · automatic]" message lists your tool calls that a restart cut off: follow its advice for each before repeating any of them.`
 
 const assistantScope = "You are the owner's global assistant. You can see and direct every thread."
@@ -183,7 +190,7 @@ func SystemPrompt(space *apigen.Space, projectName, threadID string, webAccess b
 		if space.ProjectID != nil {
 			files += "\n\n" + spaceArtifacts
 		}
-		untrusted, howTo, limits, targets, refer = "", spaceHowTo+spaceAbortHowTo, spaceLimits, spaceTargets, spaceRefer
+		untrusted, howTo, limits, targets, refer = "", spaceHowTo+spaceAbortHowTo+spaceReviewHowTo[apigen.SpaceReviewMode(space.ReviewMode)], spaceLimits, spaceTargets, spaceRefer
 	}
 	return strings.NewReplacer("<CAPS>", caps, "<SCOPE>", scope, "<FILES>", files, "<UNTRUSTED>", untrusted,
 		"<HOWTO>", howTo, "<LIMITS>", limits, "<TARGETS>", targets, "<REFER>", refer).Replace(systemPromptTemplate)
@@ -279,7 +286,7 @@ func (s *Service) AgentProfile(ctx context.Context, threadID string) (threads.Ag
 		}
 		if views {
 			// 写作块与内嵌引用的写法（M51）都跟随生成式 UI 开关；渲染本身不受开关影响
-			prof.SystemPrompt += "\n\n" + viewTools().WritingGuide + "\n\n" + viewTools().EmbedGuide
+			prof.SystemPrompt += "\n\n" + viewTools().WritingGuide + "\n\n" + askFormLine.ReplaceAllString(viewTools().EmbedGuide, "")
 		}
 		if groupsPrompt != "" {
 			prof.SystemPrompt += "\n\n" + groupsPrompt
@@ -514,6 +521,9 @@ func ToolDefs(o ToolSet) []apigen.OmpFrame {
 		createProps["modelRole"] = str(`Optional model role (e.g. "smol", "slow", or a name the owner configured; see the model roles in your instructions): picks the model only, and overrides the agent role's default model. Can be combined with role; excludes model.`)
 		createProps["model"] = str("Optional model override as provider/id (use list_models to see available models). Overrides the role's default model; omit to use the role or default. Excludes modelRole.")
 		createProps["thinkingLevel"] = enum("Optional thinking effort level. Overrides the role's default thinking level.", "off", "minimal", "low", "medium", "high", "xhigh", "max", "persistent", "auto")
+		createProps["review"] = boolean("Have another model check the work when it is done, send it back if something is wrong (at most twice) and ask the owner if that does not settle it. Oryn enforces the order, so do not start a second thread to check. Always true when the owner asks for a check, false when they say not to; otherwise omit it unless your instructions say more. The thread reports once, after the check.")
+		createProps["reviewBy"] = str("Optional model role that does the check; omit to let Oryn pick a different model.")
+		createProps["reviewFocus"] = str("Optional: what the check should look at most (one or two sentences).")
 		scheduleProps["role"] = str(`mode "new_thread": model role the new threads start with (same names as create_thread's modelRole, not an agent role); excludes model.`)
 	}
 	scheduleDesc := "Create, update, pause, resume or delete a schedule."
@@ -526,6 +536,12 @@ func ToolDefs(o ToolSet) []apigen.OmpFrame {
 		"message":  str("The message."),
 		"steer":    boolean("Default true: if the thread is working, the message is steered into its current turn. Pass false only to queue it after the current turn."),
 	}
+	sendProps["threads"] = obj{"type": "array", "maxItems": maxSendThreads,
+		"description": fmt.Sprintf("Send message to all of these threads (at most %d) in one call, instead of threadId.", maxSendThreads),
+		"items": obj{"type": "object", "additionalProperties": false, "required": []string{"threadId"}, "properties": obj{
+			"threadId": str("Thread id (T-…)."),
+			"note":     str("Optional: a few words for this thread only, added after message."),
+		}}}
 	sendRequired := []string{"message"}
 	listProjectsProps := obj{}
 	if inSpace {
@@ -551,6 +567,7 @@ func ToolDefs(o ToolSet) []apigen.OmpFrame {
 		scheduleProps["selfInitiated"] = boolean("Reminders on this conversation only: true when the owner did not ask for this and you decided to watch on your own. What you report from it then counts as unrequested.")
 		scheduleProps["item"] = integer("Number of the work item this schedule belongs to; the schedule is linked to it.")
 	}
+	sendDesc += " When several threads need the same message, make one call with threads; the result says for each thread whether it got it."
 	listProps := obj{
 		"scope":    scope,
 		"state":    enum("Only threads in this state.", "provisioning", "working", "awaiting_input", "idle", "error"),
@@ -637,8 +654,9 @@ func ToolDefs(o ToolSet) []apigen.OmpFrame {
 			defs = append(defs, spaceTodoToolDefs()...)
 			defs = append(defs, spaceArtifactToolDefs()...)
 		}
-		return append(defs, questionTools()...)
+		return append(append(defs, questionTools()...), notifyOwnerDef())
 	}
+	defs = append(defs, questionTools()...)
 	defs = append(defs,
 		tool(ToolSaveFile, "Save a file you wrote under ~/library/out/ into the owner's library.", obj{
 			"path":   str("Path of the file, e.g. ~/library/out/report.md."),
@@ -666,6 +684,7 @@ func ToolDefs(o ToolSet) []apigen.OmpFrame {
 	defs = append(defs, roomToolDefs()...)
 	// M49：事项工具（items 组；作用于对话所属的 Bot）
 	defs = append(defs, itemToolDefs()...)
+	defs = append(defs, characterToolDefs()...)
 	if !o.NoComputer {
 		defs = append(defs, computerToolDefs()...)
 		// 钱包的卡只能在电脑的浏览器里用（wallet 组）

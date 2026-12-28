@@ -18,6 +18,8 @@ import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import type { ThreadState } from "../../api/client";
 import { assistantFileContentUrl } from "../../api/library-queries";
+import { turnAnswers } from "../../lib/answers";
+import { allPictured, optionParts, PICTURE_TILES } from "../../lib/ask-refs";
 import { useAssetUrls } from "../../lib/asset-urls";
 import { asyncFrameOf, withJobFrame } from "../../lib/async-jobs";
 import {
@@ -47,13 +49,16 @@ import {
 } from "../../lib/format";
 import { rasterMime } from "../../lib/image-src";
 import { localUrlPath } from "../../lib/local-url";
+import { modelErrorKind } from "../../lib/model-error";
 import {
 	describeOrynHeader,
 	type NoticeTopic,
 	type OrynAutomationItem,
+	type OrynGitHubEvent,
 	type OrynHeader,
 	type OrynMessage,
 	type OrynQuestion,
+	type OrynReportReview,
 	type OrynResearchFinding,
 	type OrynTone,
 	orynOpen,
@@ -62,12 +67,19 @@ import {
 	parseAutoMessage,
 	startedByOwner,
 } from "../../lib/oryn-message";
+import {
+	type AskedOption,
+	askedOptions,
+} from "../../lib/owner-question-source";
+import { conclusionText } from "../../lib/pull-detail";
 import { normalizeQuote, splitLeadingQuote } from "../../lib/quote";
 import { splitReaction } from "../../lib/reaction";
 import { readSpotlightText } from "../../lib/spotlight";
 import { imageRefOf, isSvg, useImageSources } from "../../lib/svg-image";
+import { isCoordinatorThread } from "../../lib/thread-kind";
 import { threadOrbFileUrl } from "../../lib/thread-orb";
 import { parseTitleCard } from "../../lib/title";
+import { shipText } from "../../lib/turn-ship";
 import { useExpand } from "../../lib/use-expand";
 import { userSource } from "../../lib/user-tokens";
 import { parseViewReceipt, type ViewAnswer } from "../../lib/view/answer";
@@ -84,7 +96,7 @@ import {
 	readThinkingDuration,
 	thinkingDurationKey,
 } from "../../state/thinking-duration";
-import { viewAwaitOf } from "../../state/thread-reducer";
+import { type ThreadViewState, viewAwaitOf } from "../../state/thread-reducer";
 import { showToast } from "../../state/toasts";
 import { uiStore } from "../../state/ui";
 import {
@@ -99,12 +111,27 @@ import {
 	ResultImages,
 } from "../../tool-render/parts";
 import { ToolView, type ToolViewProps } from "../../tool-render/ToolView";
-import type { ToolResultLike, ViewHost } from "../../tool-render/types";
+import { AskMark, askOptionClass } from "../../tool-render/tools/ask";
+import type {
+	ToolRenderHost,
+	ToolResultLike,
+	ViewHost,
+} from "../../tool-render/types";
 import { isRecord, resultTextOf, toolSubject } from "../../tool-render/util";
 import { useMarkdownEmbeds } from "../embeds";
 import { EMPTY_ATOMS } from "../embeds/atoms";
 import { FileRef } from "../embeds/FileRef";
 import { Markdown } from "../markdown/Markdown";
+import { ReportReview } from "../review/ReportReview";
+import { ReviewNow } from "../review/ReviewNow";
+import { AskRecord } from "../thread/AskRecord";
+import {
+	AskProse,
+	AskScope,
+	OptionMedia,
+	RichContent,
+	RichText,
+} from "../thread/AskRich";
 import { regenerateTurn, rewindTo, setComposerText } from "../thread/rewind";
 import { siblingBranchesFor } from "../thread/rewind-model";
 import { ChatImage } from "../ui/ChatImage";
@@ -114,12 +141,14 @@ import { FileTypeIcon } from "../ui/FileTypeIcon";
 import { AssistantAvatar } from "../ui/IdentityAvatar";
 import { ImageViewer, type LightboxImage } from "../ui/ImageViewer";
 import { Icon, type IconName } from "../ui/icons";
+import { PlainError } from "../ui/PlainError";
 import {
 	Button,
 	describeError,
 	Menu,
 	type MenuItem,
 	ThreadStateIcon,
+	threadStateLabel,
 } from "../ui/primitives";
 import { UserAvatar } from "../ui/UserAvatar";
 import { AgentAvatar } from "./AgentAvatar";
@@ -138,10 +167,10 @@ import { EnterArmedContext } from "./entrance";
 import { Foldable } from "./Foldable";
 import { useFleetMentions } from "./fleet";
 import { BackgroundToolView, JobEventMessage } from "./JobEvents";
-import { isMediaWork } from "./media-work";
+import { mediaWorkOf } from "./media-work";
 import { MD_SIZE } from "./NoticeLine";
 import { useOrynSender } from "./oryn-sender";
-import { type ModelRetry, modelErrorKind } from "./retry-errors";
+import type { ModelRetry } from "./retry-errors";
 import { SubagentModelContext } from "./SubagentModelContext";
 import { useSmoothText } from "./smooth-text";
 import {
@@ -150,6 +179,7 @@ import {
 	presentNarrationAsAnswer,
 } from "./thinking-presentation";
 import type { LatestTurn } from "./turn-fold";
+import { type TurnTail, TurnTailContext } from "./turn-tail";
 import { UserText } from "./UserText";
 import { DraftEditChips, WritingBlock } from "./WritingBlock";
 
@@ -587,7 +617,7 @@ function MessageMenu({
 				trigger={(p) => (
 					<button
 						type="button"
-						className={`inline-grid h-6 w-6 place-items-center rounded-md text-ghost opacity-0 transition-opacity duration-150 hover:bg-hover hover:text-fg group-focus-within/mm:opacity-100 group-hover/msg:opacity-100 ${touchVisible ? "pointer-coarse:opacity-100" : "group-focus-within/msg:opacity-100"} ${chrome}`}
+						className={`tap inline-grid h-6 w-6 place-items-center rounded-md text-ghost opacity-0 transition-opacity duration-150 hover:bg-hover hover:text-fg group-focus-within/mm:opacity-100 group-hover/msg:opacity-100 ${touchVisible ? "pointer-coarse:opacity-100" : "group-focus-within/msg:opacity-100"} ${chrome}`}
 						aria-label={t("transcript.messageActions")}
 						{...p}
 						onClick={() => {
@@ -641,6 +671,7 @@ const ORYN_ICON: Record<
 	recapPaused: "pause",
 	gateStop: "shield",
 	selfCheck: "checkSquare",
+	character: "sparkle",
 	recovery: "restart",
 	watchdog: "timer",
 	room: "chats",
@@ -732,6 +763,102 @@ function AutomationResults({ items }: { items: OrynAutomationItem[] }) {
 				);
 			})}
 		</ul>
+	);
+}
+
+/** GitHub 回流：标题链到 GitHub，逐条写明作者与位置；作者没有写权限的带「外部内容」标签，评论按 Markdown 排。 */
+function GitHubEvent({ event }: { event: OrynGitHubEvent }) {
+	const { t } = useTranslation();
+	return (
+		<div data-testid="github-event" className="flex min-w-0 flex-col gap-2">
+			{isWebUrl(event.url) ? (
+				<a
+					href={event.url}
+					target="_blank"
+					rel="noreferrer noopener"
+					className="min-w-0 self-start break-words font-medium text-accent-ink text-sm hover:underline"
+				>
+					{event.title || event.url}
+				</a>
+			) : (
+				<span className="min-w-0 break-words font-medium text-sm">
+					{event.title || event.url}
+				</span>
+			)}
+			<ul className="flex min-w-0 flex-col gap-2">
+				{event.items.map((it, i) => (
+					<li
+						// biome-ignore lint/suspicious/noArrayIndexKey: 回流的各条没有 id，按位置区分
+						key={i}
+						data-testid="github-event-item"
+						className="flex min-w-0 flex-col gap-1.5 rounded-md border border-border bg-panel/60 px-2.5 py-2"
+					>
+						<span className="flex min-w-0 flex-wrap items-center gap-1.5 text-xs">
+							{it.kind === "ci" ? (
+								<span className="font-medium text-fg">
+									{t("oryn.github.ciFailed", { sha: it.sha ?? "" })}
+								</span>
+							) : (
+								<span className="min-w-0 break-all font-medium text-fg">
+									@{it.author}
+								</span>
+							)}
+							{it.state === "approved" && (
+								<Badge tone="ok">{t("oryn.github.review.approved")}</Badge>
+							)}
+							{it.state === "changes_requested" && (
+								<Badge tone="warn">
+									{t("oryn.github.review.changes_requested")}
+								</Badge>
+							)}
+							{it.external && <Badge>{t("oryn.github.external")}</Badge>}
+							{it.path && (
+								<code className="min-w-0 break-all text-muted">
+									{it.line ? `${it.path}:${it.line}` : it.path}
+								</code>
+							)}
+						</span>
+						{it.checks.map((c, k) => (
+							<span
+								// biome-ignore lint/suspicious/noArrayIndexKey: 检查可能同名，按位置区分
+								key={k}
+								className="flex min-w-0 items-center gap-1.5 text-xs"
+							>
+								<Badge tone="err">{conclusionText(c.conclusion)}</Badge>
+								{isWebUrl(c.url) ? (
+									<a
+										href={c.url}
+										target="_blank"
+										rel="noreferrer noopener"
+										className="min-w-0 truncate text-accent-ink hover:underline"
+									>
+										{c.name}
+									</a>
+								) : (
+									<span className="min-w-0 truncate">{c.name}</span>
+								)}
+							</span>
+						))}
+						{it.more > 0 && (
+							<span className="text-muted text-xs">
+								{t("thread.pr.prompt.moreChecks", { count: it.more })}
+							</span>
+						)}
+						{it.body && (
+							<Foldable
+								lines={it.body.split("\n").length}
+								testId="oryn-body"
+								toggleClassName="-ml-1.5 pt-1"
+							>
+								<div className={`text-fg ${MD_SIZE}`}>
+									<Markdown text={it.body} html />
+								</div>
+							</Foldable>
+						)}
+					</li>
+				))}
+			</ul>
+		</div>
 	);
 }
 
@@ -833,12 +960,14 @@ function ThreadReport({
 	state,
 	content,
 	error,
+	review,
 }: {
 	threadId: string;
 	title: string;
 	state: string;
 	content: string;
 	error?: string;
+	review?: OrynReportReview;
 }) {
 	const { t } = useTranslation();
 	const thread = useIndex((s) => s.threads[threadId]);
@@ -849,7 +978,11 @@ function ThreadReport({
 	// 说的是这份回报本身（确认不了），不是线程现在怎样：照消息里的显示，不换成线程当前状态
 	const aboutReport = state === "unknown" || state === "report_unconfirmed";
 	const now = (aboutReport ? state : (thread?.state ?? state)) as ThreadState;
-	const stateText = t(`threadState.${now}`, { defaultValue: now });
+	const check = aboutReport ? undefined : thread?.review;
+	const stateText =
+		now in STATE_KNOWN
+			? threadStateLabel(t, now, thread?.error, check)
+			: t(`threadState.${now}`, { defaultValue: now });
 	return (
 		<div data-testid="thread-report" className="flex min-w-0 flex-col gap-2">
 			<Link
@@ -858,26 +991,29 @@ function ThreadReport({
 				className="inline-flex h-7 max-w-full items-center gap-1.5 self-start rounded-full border border-border bg-panel/70 pr-2.5 pl-2 font-medium text-fg text-xs transition-colors duration-150 hover:bg-hover"
 			>
 				{!aboutReport && (thread || now in STATE_KNOWN) ? (
-					<ThreadStateIcon state={now} size={13} />
+					<ThreadStateIcon state={now} size={13} review={check} />
 				) : null}
 				<span className="min-w-0 truncate">{name}</span>
 				<span aria-hidden className="shrink-0 font-normal text-faint">
 					{stateText}
 				</span>
 			</Link>
+			{review && <ReportReview review={review} />}
 			{content.trim() && (
 				<blockquote className="min-w-0 border-border-strong border-l-2 pl-3 text-muted">
 					<Markdown text={content} />
 				</blockquote>
 			)}
 			{error && (
-				<p
+				<div
 					data-testid="thread-report-error"
-					className="flex min-w-0 items-start gap-1.5 break-words text-err text-xs"
+					className="flex min-w-0 items-start gap-1.5 text-err text-xs"
 				>
 					<Icon name="alert" size={13} className="mt-px shrink-0" />
-					<span className="min-w-0 whitespace-pre-line">{error}</span>
-				</p>
+					<div className="min-w-0 flex-1">
+						<PlainError message={error} />
+					</div>
+				</div>
 			)}
 		</div>
 	);
@@ -920,16 +1056,19 @@ function UserMessage({
 	const auto = useMemo(() => parseAutoMessage(message, text), [message, text]);
 	// 视图作答的回执（M33，C4）：普通用户气泡加「来自视图」小标，正文去掉末尾给模型读的 JSON 围栏
 	const receipt = auto ? null : parseViewReceipt(text);
-	const started = auto || receipt ? null : startedByOwner(text);
+	// 交付一轮改动的消息：气泡里只写动作与去向，发给 agent 的步骤不展开
+	const ship = auto || receipt ? null : shipText(text, t);
+	const started = auto || receipt || ship ? null : startedByOwner(text);
 	const shown =
 		receipt?.display ??
+		ship ??
 		(auto?.header.kind === "agent"
 			? auto.body
 			: started
 				? started.body || started.title
 				: text);
 	// 用户自己写的消息才能「回到这里编辑」：自动消息与视图回执不算
-	const rewindable = !auto && !receipt && !started;
+	const rewindable = !auto && !receipt && !ship && !started;
 	const ctxRef = useContextTarget<HTMLDivElement>({
 		items: () => [
 			{
@@ -1131,6 +1270,7 @@ function AutoMessage({
 		report ||
 		msg.automation ||
 		msg.research ||
+		msg.github ||
 		msg.question ||
 		h.kind === "messageStatus" ||
 		body ||
@@ -1166,11 +1306,15 @@ function AutoMessage({
 							state={h.state}
 							content={report.content}
 							error={report.error}
+							review={report.review}
 						/>
 					)}
 					{msg.automation && <AutomationResults items={msg.automation} />}
 					{msg.research && <ResearchFindings items={msg.research} />}
-					{msg.question && <QuestionResult q={msg.question} />}
+					{msg.github && <GitHubEvent event={msg.github} />}
+					{msg.question && h.kind === "question" && (
+						<QuestionResult id={h.id} q={msg.question} />
+					)}
 					{h.kind === "messageStatus" && (
 						<p className={`text-muted ${MD_SIZE}`}>
 							{t(`oryn.messageStatusHint.${h.status}`)}
@@ -1225,18 +1369,70 @@ function ExchangeBadge({
 	);
 }
 
-/** 提问卡的原问题与主人的回答；问题与选项由协调者写，与提问卡一样只按纯文本显示。 */
-function QuestionResult({ q }: { q: OrynQuestion }): ReactNode {
+/** 提问卡的原问题、当时的全部选项与主人的回答；选项取自对话里的 `ask_owner` 调用，记录没加载到时只列选中的。 */
+function QuestionResult({ id, q }: { id: string; q: OrynQuestion }): ReactNode {
+	const ctx = useTranscriptContext();
+	const entries = useThread(ctx.threadId, (s) => s.entries);
+	const options = useMemo(
+		() => askedOptions(entries, id) ?? q.selected.map((label) => ({ label })),
+		[entries, id, q.selected],
+	);
+	const parts = options.map((o: AskedOption) =>
+		optionParts([{ kind: "text", text: o.label }]),
+	);
+	const tiled = allPictured(parts);
 	return (
-		<div className="flex min-w-0 flex-col gap-1 whitespace-pre-wrap break-words text-muted text-xs">
-			<span>{q.question}</span>
-			{q.selected.map((label) => (
-				<span key={label} className="font-medium text-fg">
-					{label}
-				</span>
-			))}
-			{q.text && <span className="font-medium text-fg">{q.text}</span>}
-		</div>
+		<AskScope
+			threadId={ctx.threadId}
+			text={JSON.stringify([q.question, options])}
+			libraryOnly
+			readOnly={ctx.readOnly}
+			openArtifact={ctx.openArtifact}
+		>
+			<div
+				data-testid="question-result"
+				className="flex min-w-0 flex-col gap-1.5 break-words text-sm"
+			>
+				<AskProse text={q.question} />
+				{options.length > 0 && (
+					<ul
+						data-ask-tiles={tiled ? "" : undefined}
+						className={`tv-vars ${tiled ? `m-0 list-none p-0 ${PICTURE_TILES}` : "tv-ask-opts"}`}
+					>
+						{options.map((o: AskedOption, i) => {
+							const on = q.selected.includes(o.label);
+							const { text, media } = parts[i] as (typeof parts)[number];
+							return (
+								<li
+									key={o.label}
+									data-selected={on || undefined}
+									className={askOptionClass(on)}
+								>
+									<AskMark
+										kind={q.selected.length > 1 ? "multi" : "single"}
+										on={on}
+									/>
+									<span className="tv-ask-opt-text">
+										<RichContent nodes={text} option />
+										{o.description && (
+											<span className="tv-ask-hint">
+												<RichText text={o.description} option />
+											</span>
+										)}
+										<OptionMedia media={media} className="py-1" />
+									</span>
+								</li>
+							);
+						})}
+					</ul>
+				)}
+				{q.text && (
+					<div className="whitespace-pre-wrap font-medium text-fg">
+						{q.text}
+					</div>
+				)}
+			</div>
+		</AskScope>
 	);
 }
 
@@ -1272,24 +1468,28 @@ const THINK_TAIL_H = 160;
 const ThinkingBlock = memo(function ThinkingBlock({
 	text,
 	streaming,
+	recordedMs,
 	durationKey,
 	span,
 }: {
 	text: string;
 	streaming: boolean;
+	/** agent 自己记在块上的思考时长（ms）；流式期间与旧 Core 没有。 */
+	recordedMs?: number;
 	/** 思考时长的记录键（见 thinking-duration.ts）；消息没有时间戳时没有。 */
 	durationKey?: string;
-	/** 在途消息里这一块的本机起止时刻。 */
+	/** 在途消息里这一块的起止时刻。 */
 	span?: ThinkingSpan;
 }) {
 	const { t } = useTranslation();
-	// 在途消息直接用本机起止时刻；入库的条目没有计时，按同一个键读回构建器记下的时长
+	// 块上记的最准，换设备也有；没有时在途消息用起止时刻，入库的条目按同一个键读回构建器记下的时长
 	const thoughtMs =
-		span?.end !== undefined
+		recordedMs ??
+		(span?.end !== undefined
 			? span.end - span.start
 			: durationKey
 				? readThinkingDuration(durationKey)
-				: undefined;
+				: undefined);
 	const expand = useToolsExpand();
 	const [userOpen, setUserOpen] = useState<boolean | null>(null);
 	const [prevEpoch, setPrevEpoch] = useState(expand.epoch);
@@ -1452,6 +1652,27 @@ function useViewHost(
 	}, [isView, live, known, awaiting, submit, openFrame, compose]);
 }
 
+/**
+ * 帧上没有开始时刻（Oryn 重启期间开始、恢复后才补来）时，退回对话里那条消息的时刻：消息写完就开始执行。
+ * 一条消息里有几个调用时后面的可能在排队，说不准从哪一刻算起，不给。
+ */
+function soleCallAt(
+	s: ThreadViewState,
+	toolCallId: string,
+): number | undefined {
+	for (let i = s.entries.length - 1; i >= 0; i--) {
+		const e = s.entries[i];
+		const message = e?.type === "message" ? e.payload.message : undefined;
+		if (!isRecord(message) || !Array.isArray(message.content)) continue;
+		const calls = message.content.filter(
+			(b) => isRecord(b) && b.type === "toolCall",
+		);
+		if (calls.some((b) => b.id === toolCallId))
+			return calls.length === 1 ? (e?.ts ?? undefined) : undefined;
+	}
+	return undefined;
+}
+
 /** 工具卡片：调用参数来自 toolCall 块（或实时帧），结果来自 toolResult 条目（或 tool_execution_end）。 */
 export const ToolCard = memo(function ToolCard({
 	toolCallId,
@@ -1469,6 +1690,9 @@ export const ToolCard = memo(function ToolCard({
 	const { t } = useTranslation();
 	const ctx = useTranscriptContext();
 	const cwd = useThread(ctx.threadId, (s) => s.thread?.cwd);
+	const inCoordinator = useThread(ctx.threadId, (s) =>
+		s.thread ? isCoordinatorThread(s.thread) : false,
+	);
 	const liveFromStore = useThread(ctx.threadId, (s) =>
 		ctx.readOnly || ctx.subSession ? undefined : s.liveTools[toolCallId],
 	);
@@ -1487,6 +1711,14 @@ export const ToolCard = memo(function ToolCard({
 	}, [entryResult, live?.ended, live?.result, live?.jobFrame, toolName]);
 	const running =
 		!result && (Boolean(live && !live.ended) || streamingArgs === true);
+	const startedAt = useThread(
+		ctx.threadId,
+		(s) =>
+			live?.startedAt ??
+			(live && running && !ctx.readOnly && !ctx.subSession
+				? soleCallAt(s, toolCallId)
+				: undefined),
+	);
 	const partialResult = useMemo(
 		() =>
 			live && !live.ended ? toolResultLike(live.partialResult) : undefined,
@@ -1531,7 +1763,8 @@ export const ToolCard = memo(function ToolCard({
 						: cwd
 							? joinPath(cwd, subject.text)
 							: null;
-			if (abs && req.askThreadId)
+			// 协调对话没有文件面板
+			if (abs && req.askThreadId && !inCoordinator)
 				items.push({
 					key: "openFile",
 					icon: "folderOpen",
@@ -1615,17 +1848,41 @@ export const ToolCard = memo(function ToolCard({
 			),
 		[ctx.threadId, traceInfo?.seq, file, result?.details, toolName],
 	);
+	const assets = useAssetUrls();
+	const embeds = ctx.toolEmbeds?.get(toolCallId);
+	const snapshotUrl = useCallback(
+		(path: string) => {
+			const e = embeds?.find((x) => x.target === path);
+			return e ? assets.blob(e.sha256) : null;
+		},
+		[embeds, assets],
+	);
+	const askRecord = useCallback<NonNullable<ToolRenderHost["askRecord"]>>(
+		(html, answered) => (
+			<AskRecord
+				threadId={ctx.threadId}
+				toolCallId={toolCallId}
+				html={html}
+				answered={answered}
+				openArtifact={ctx.openArtifact}
+			/>
+		),
+		[ctx.threadId, toolCallId, ctx.openArtifact],
+	);
 	const host = useMemo(
 		() =>
 			// 只读（分享页）不提供子 agent 转录查看；头像在分享页只用公开身份（见 AgentAvatar）
 			ctx.readOnly
-				? { AgentAvatar, view }
+				? { AgentAvatar, view, snapshotUrl }
 				: {
+						// 完整的提问会加载里面的图片；分享页仍只列题目与选项
+						askRecord,
+						snapshotUrl,
 						hasAgent: () => true,
 						openAgent: (id: string) => ctx.openSubagent(id),
 						// artifact 卡片（线程页开右面板，协调对话开整页）；只读的分享页不给，卡片不可点
 						openArtifact: ctx.openArtifact,
-						// desktop_record 的录像：线程 orb 上的文件；只读的分享页不给，卡片只显示路径
+						// desktop_record 没有存档的录像：线程 orb 上的文件；只读的分享页不给
 						orbFileUrl: (path: string) => threadOrbFileUrl(ctx.threadId, path),
 						readSpotlight,
 						// read 交给模型的音视频留在会话的 local:// 里：按这条结果所属的会话文件解析（在途结果用最新的主会话文件）
@@ -1653,9 +1910,24 @@ export const ToolCard = memo(function ToolCard({
 			ctx.threadId,
 			file,
 			readSpotlight,
+			snapshotUrl,
+			askRecord,
 			view,
 		],
 	);
+	const work = useMemo(
+		() => mediaWorkOf(toolName, toolArgs, mergedResult),
+		[toolName, toolArgs, mergedResult],
+	);
+	// 录好的录屏是回复的一部分：直接放录像卡片，不套工具卡
+	const recordings =
+		work?.kind === "recording"
+			? work.recordings.map(({ Result, ...props }, i) => (
+					// biome-ignore lint/suspicious/noArrayIndexKey: 结果定稿后脚本里的命令不增减、不换位
+					<Result key={i} {...props} host={host} />
+				))
+			: null;
+	if (work?.kind === "recording" && !work.script) return recordings;
 	const cardView: ToolViewProps = {
 		rootRef: setRootRef,
 		name: toolName,
@@ -1670,20 +1942,17 @@ export const ToolCard = memo(function ToolCard({
 		// 没有结果、也不在跑，后面已有 agent 崩溃提示：调用被崩溃打断（orbd 没补上结果时的兜底）
 		interrupted:
 			!result && !running && ctx.interruptedTools?.has(toolCallId) === true,
-		// 生成的图片与录屏是成果，回合结束后也直接显示
-		defaultOpen:
-			active ||
-			expand.expanded ||
-			isMediaWork(toolName, toolArgs, mergedResult),
+		// 生成的图片是成果，回合结束后也直接显示
+		defaultOpen: active || expand.expanded || work?.kind === "image",
 		expandEpoch: expand.epoch,
 		intent: intent ?? live?.intent,
 		partial,
 		partialResult,
-		startedAt: live?.startedAt,
+		startedAt,
 		host,
 	};
 	// 转入后台的调用：卡片跟着任务的实时状态走（头部标记、最近输出、任务入口）
-	const card =
+	const toolCard =
 		!ctx.subSession && asyncFrameOf(result?.details) ? (
 			<BackgroundToolView
 				threadId={ctx.threadId}
@@ -1694,6 +1963,15 @@ export const ToolCard = memo(function ToolCard({
 		) : (
 			<ToolView {...cardView} />
 		);
+	// 脚本里录的屏：脚本仍是收起的工具卡，录像卡片跟在后面
+	const card = recordings ? (
+		<>
+			{toolCard}
+			{recordings}
+		</>
+	) : (
+		toolCard
+	);
 	const record = !ctx.readOnly && result ? traceInfo : undefined;
 	const usage = record?.shape;
 	const find = record?.find;
@@ -1767,14 +2045,11 @@ export function summarizeTurn(messages: readonly JsonRecord[]): TurnUsage {
 	return sum;
 }
 
-/** 回合内全部助手正文（段间空一行），供回合脚注的「复制」。 */
-function turnText(turn: TurnUsage): string {
-	const texts: string[] = [];
-	for (const m of turn.messages) {
-		const text = textOfContent(m.content);
-		if (text) texts.push(text);
-	}
-	return texts.join("\n\n");
+/** 回合里每段说完的答复（段间空一行），供回合脚注的「复制」；途中的说明不带。 */
+function turnText({ messages }: TurnUsage): string {
+	return turnAnswers(messages)
+		.map(({ index }) => textOfContent(messages[index]?.content))
+		.join("\n\n");
 }
 
 /** 回合脚注里的单个读数胶囊。 */
@@ -1879,6 +2154,9 @@ function TurnMeta({
 						threadId={ctx.threadId}
 						userEntryId={latest.userEntryId}
 					/>
+				)}
+				{latest && !ctx.readOnly && (
+					<ReviewNow threadId={ctx.threadId} className={LATEST_ACTION} />
 				)}
 				{canRegenerate && (
 					<button
@@ -2103,6 +2381,7 @@ function AssistantMessage({
 	reacts,
 	latest,
 	retry,
+	tail,
 }: {
 	message: JsonRecord;
 	entryId?: string;
@@ -2115,6 +2394,7 @@ function AssistantMessage({
 	/** 回应一条用户消息的回复：第一个正文块开头的 Emoji 已挂到那条消息上，不进正文。 */
 	reacts?: boolean;
 	retry?: ModelRetry;
+	tail?: TurnTail;
 }) {
 	const { t } = useTranslation();
 	const ctx = useTranscriptContext();
@@ -2130,6 +2410,7 @@ function AssistantMessage({
 		typeof message.timestamp === "number" ? message.timestamp : undefined;
 	// 回合末尾的消息由脚注承载整回合菜单；其余已结束的消息各自带一个菜单
 	const ownMenu = !live && !turn;
+	const TailSlot = useContext(TurnTailContext);
 	const ctxRef = useContextTarget<HTMLDivElement>({
 		items: () => [
 			{
@@ -2184,6 +2465,7 @@ function AssistantMessage({
 					<ThinkingBlock
 						text={String(b.thinking)}
 						streaming={streaming}
+						recordedMs={typeof b.duration === "number" ? b.duration : undefined}
 						durationKey={thinkingDurationKey(message, i)}
 						span={thinkingClock?.[i]}
 					/>
@@ -2286,6 +2568,13 @@ function AssistantMessage({
 					)}
 				</div>
 			)}
+			{!live && tail && entryId && TailSlot && (
+				<TailSlot
+					entryId={entryId}
+					messages={tail.turn.messages}
+					state={tail.state}
+				/>
+			)}
 			{!live && turn && (
 				<TurnMeta turn={turn} entryId={entryId} latest={latest} />
 			)}
@@ -2380,7 +2669,7 @@ function AnswerVersions({
 	);
 }
 
-/** 没恢复的模型错误：认得出原因时先用一句话说明，原文跟在下面。 */
+/** 没恢复的模型错误。 */
 function ModelError({
 	message,
 	attempts,
@@ -2390,18 +2679,15 @@ function ModelError({
 	attempts: number;
 }): ReactNode {
 	const { t } = useTranslation();
-	const kind = modelErrorKind(message);
 	return (
 		<Callout tone="err" icon="alert">
-			{kind
-				? t("transcript.error", {
-						message: t(`transcript.modelError.${kind}`),
-					})
-				: t("transcript.error", { message })}
-			{attempts > 1 && t("transcript.modelError.attempts", { count: attempts })}
-			{kind && (
-				<div className="mt-0.5 break-words text-muted text-xs">{message}</div>
-			)}
+			<PlainError
+				message={message}
+				note={
+					attempts > 1 &&
+					t("transcript.modelError.attempts", { count: attempts })
+				}
+			/>
 		</Callout>
 	);
 }
@@ -2612,7 +2898,7 @@ function FileMentions({ files }: { files: unknown }): ReactNode {
 						>
 							<FileRef
 								env={env}
-								path={path}
+								paths={[path]}
 								text={path}
 								solo={false}
 								live={false}
@@ -2688,6 +2974,7 @@ export function MessageView({
 	reacts,
 	latest,
 	retry,
+	tail,
 }: {
 	message: JsonRecord;
 	entryId?: string;
@@ -2708,6 +2995,8 @@ export function MessageView({
 	reacts?: boolean;
 	/** 助手消息：挂在它上面的连续失败与是否已恢复（见 `retry-errors.ts`）。 */
 	retry?: ModelRetry;
+	/** 助手消息：它是某一轮的末尾（见 `turn-tail.ts`）。 */
+	tail?: TurnTail;
 }): ReactNode {
 	const { t } = useTranslation();
 	switch (message.role) {
@@ -2733,6 +3022,7 @@ export function MessageView({
 					reacts={reacts}
 					latest={latest}
 					retry={retry}
+					tail={tail}
 				/>
 			);
 		case "bashExecution":

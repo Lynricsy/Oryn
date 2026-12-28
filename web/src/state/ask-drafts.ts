@@ -11,6 +11,7 @@
 import { useCallback } from "react";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
+import { inert, ownWords } from "../lib/ask-secret";
 
 /** 提问里的一题（ask 的题目、表单的字段；input / editor 只有一题）。 */
 export interface AskField {
@@ -32,6 +33,8 @@ export interface AskAnswer {
 	selected: string[];
 	/** 表单单选组：当前选的是「其他」 */
 	otherActive?: boolean;
+	/** 主人用「插入密钥」放进来的密钥 id：和预填内容里 agent 写的引用区分开 */
+	secrets?: string[];
 }
 
 export type AskDraftAnswer = AskField & AskAnswer;
@@ -199,18 +202,26 @@ export function writtenText(
 		.join("\n\n");
 }
 
-/** 提交的回答：选中的与写下的，多题时各带题干（与标题相同的不重复）。`masked` 同 `writtenText`。 */
+/**
+ * 提交的回答：选中的与写下的，多题时各带题干（与标题相同的不重复）。`masked` 同 `writtenText`。
+ * 会作为主人的消息再发：题干、选项、预填内容是 agent 写的，其中的密钥引用改成普通文字（见 `lib/ask-secret.ts`）。
+ */
 export function answeredText(
 	draft: AskDraft,
 	{ masked = false }: { masked?: boolean } = {},
 ): string {
 	return draft.answers
 		.flatMap((a) => {
-			const text = masked && a.secret && a.text ? "••••••••" : a.text;
-			const answer = [...a.selected, text].filter((x) => x.trim()).join("\n");
+			const text =
+				masked && a.secret && a.text ? "••••••••" : ownWords(a, a.from);
+			const answer = [...a.selected.map(inert), text]
+				.filter((x) => x.trim())
+				.join("\n");
 			if (!answer) return [];
 			return [
-				a.label && a.label !== draft.title ? `${a.label}\n${answer}` : answer,
+				a.label && a.label !== draft.title
+					? `${inert(a.label)}\n${answer}`
+					: answer,
 			];
 		})
 		.join("\n\n");
@@ -231,6 +242,8 @@ export interface AskDraftControl {
 	step: number;
 	editing: boolean;
 	write: (field: AskField, answer: AskAnswer) => void;
+	/** 同 `write`，返回撤回：只放回这一题，而且之后没再改过它才放回 */
+	pick: (field: AskField, answer: AskAnswer) => () => void;
 	goTo: (step: number, editing: boolean) => void;
 }
 
@@ -267,6 +280,27 @@ export function useAskDraft(
 			})),
 		[update],
 	);
+	const pick = useCallback(
+		(field: AskField, answer: AskAnswer) => {
+			const find = () =>
+				store
+					.getState()
+					[threadId]?.find((d) => d.reqId === reqId)
+					?.answers.find((a) => a.id === field.id);
+			const before = find();
+			write(field, answer);
+			const written = find();
+			return () => {
+				if (!written || find() !== written) return;
+				update((d) => ({
+					answers: before
+						? put(d.answers, before)
+						: d.answers.filter((a) => a !== written),
+				}));
+			};
+		},
+		[threadId, reqId, write, update],
+	);
 	const goTo = useCallback(
 		(step: number, editing: boolean) => update(() => ({ step, editing })),
 		[update],
@@ -276,6 +310,7 @@ export function useAskDraft(
 		step: saved?.step ?? 0,
 		editing: saved?.editing ?? false,
 		write,
+		pick,
 		goTo,
 	};
 }

@@ -340,12 +340,12 @@ const lastDraft = new Map<string, string>();
 export function redactionScenarios(): Scenario[] {
 	const tool = (d: Device, name: string) =>
 		d.page
-			.getByRole("toolbar", { name: "标注工具" })
+			.getByRole("toolbar", { name: "编辑工具" })
 			.getByRole("button", { name })
 			.click();
 	const canvas = (d: Device) => d.page.getByTestId("annotator-canvas");
 	const open = async (d: Device, name: string) => {
-		await d.button(`标注 ${name}`).last().click();
+		await d.button(`编辑 ${name}`).last().click();
 		await canvas(d).waitFor();
 	};
 	const arrow = async (d: Device) => {
@@ -714,6 +714,30 @@ export function redactionScenarios(): Scenario[] {
 			},
 		},
 		{
+			name: "打码：首页里打码的图，新建线程后发出的就是遮好的那份",
+			async run(openDevice) {
+				const d = await openDevice();
+				await d.goto("/");
+				await attachSpots(d);
+				await open(d, NAME);
+				await cover("X")(d);
+				const drawn = await onScreen(d);
+				await finish(d);
+				await chip(d, COPY).waitFor();
+				await type(d, "home-masked");
+				await submit(d);
+				await d.page.waitForURL(/\/t\//);
+				await d.page.getByText("home-masked").first().waitFor();
+				const sent = d.page.locator("main img").last();
+				await sent.waitFor();
+				const src = await sent.evaluate((i) => (i as HTMLImageElement).src);
+				assert(
+					(await pixels(d.page, src)) === drawn,
+					"首条消息里的图和屏幕上画的不一样",
+				);
+			},
+		},
+		{
 			name: "打码：先不发送的图，新建线程后留在首页",
 			async run(openDevice) {
 				const url = "/api/v1/composer/home-draft";
@@ -738,7 +762,7 @@ export function redactionScenarios(): Scenario[] {
 					shot = items.find((i) => i.name === NAME)?.attachment?.id ?? "";
 					return shot !== "" && items.length === 2;
 				}, "首页草稿没有存上两张图");
-				// 首页的附件条没有标注入口，直接登记一次没画完的打码
+				// 直接登记一次没画完的打码
 				await a.api("POST", `${url}/withheld`, {
 					refs: [shot],
 					marks: [`w-probe-${shot}`],
@@ -856,7 +880,7 @@ export function redactionScenarios(): Scenario[] {
 				// B 又从原图的分支上遮了 Z
 				await b.page.reload();
 				// 两份依次准备好、才各有标注按钮：只有一份时就点，补的是另一份
-				await b.button(`标注 ${COPY}`).nth(1).waitFor();
+				await b.button(`编辑 ${COPY}`).nth(1).waitFor();
 				// 草稿先扣着不存：A 的输入框换成 B 的版本时确认框会随那一份一起关掉
 				const saves = await holdSaves(b, thread);
 				await annotate(b, COPY, cover("Z"));
@@ -1375,12 +1399,13 @@ export function redactionScenarios(): Scenario[] {
 				await delivered(a, thread, "first");
 				// 消息里的大图（不是下面的附件小图）
 				await a.button("打开图片 1").first().click();
-				await a.button("标注副本").click();
+				await a.button("编辑副本").click();
 				await canvas(a).waitFor();
+				await a.button("原图会怎样").click();
 				await a.page.getByTestId("annotator-no-redact").waitFor();
 				assert(
 					(await a.page
-						.getByRole("toolbar", { name: "标注工具" })
+						.getByRole("toolbar", { name: "编辑工具" })
 						.getByRole("button", { name: "打码" })
 						.count()) === 0,
 					"已经发出的图上还有「打码」",

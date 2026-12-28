@@ -47,6 +47,30 @@ func (q *Queries) FailTaggedInput(ctx context.Context, arg FailTaggedInputParams
 	return err
 }
 
+const getTaggedInputBySha = `-- name: GetTaggedInputBySha :one
+SELECT thread_id, tag, anchor, sha, written_at, failed FROM tagged_inputs WHERE thread_id = ?1 AND sha = ?2 ORDER BY written_at DESC, tag DESC LIMIT 1
+`
+
+type GetTaggedInputByShaParams struct {
+	ThreadID string `json:"threadId"`
+	Sha      string `json:"sha"`
+}
+
+// The delivery a transcript message came from; the latest one when several had the same text.
+func (q *Queries) GetTaggedInputBySha(ctx context.Context, arg GetTaggedInputByShaParams) (TaggedInput, error) {
+	row := q.db.QueryRowContext(ctx, getTaggedInputBySha, arg.ThreadID, arg.Sha)
+	var i TaggedInput
+	err := row.Scan(
+		&i.ThreadID,
+		&i.Tag,
+		&i.Anchor,
+		&i.Sha,
+		&i.WrittenAt,
+		&i.Failed,
+	)
+	return i, err
+}
+
 const insertTaggedInput = `-- name: InsertTaggedInput :exec
 
 INSERT INTO tagged_inputs (thread_id, tag, anchor, sha, written_at) VALUES (?1, ?2, ?3, ?4, ?5)

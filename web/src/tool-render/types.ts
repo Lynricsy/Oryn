@@ -11,7 +11,7 @@
  * runtime, node builtins) and must tolerate partial/malformed `args` and
  * `details` — these arrive as plain JSON over the wire.
  */
-import type { ComponentType } from "react";
+import type { ComponentType, ReactNode } from "react";
 import type { AgentVisualState } from "../components/ui/AgentStatusAvatar";
 import type { ViewAnswer } from "../lib/view/answer";
 
@@ -103,6 +103,12 @@ export interface ToolJobMark {
  * objects (passed via property assignment or the payload store) — they cannot
  * ride the JSON `payload` attribute.
  */
+/** 一道题的回答：选中的选项（在这道题里的位置），与接在选项下面的话。 */
+export interface AskReceipt {
+	picked: ReadonlySet<number>;
+	said: ReactNode;
+}
+
 export interface ToolRenderHost {
 	/** True when the host can show a transcript for this agent id. */
 	hasAgent?(id: string): boolean;
@@ -111,10 +117,12 @@ export interface ToolRenderHost {
 	/** 在当前线程的右面板里打开一个 artifact（转录里的 artifact 卡片）；只读的分享页不提供。 */
 	openArtifact?(id: string): void;
 	/**
-	 * 当前线程 orb 上某个文件的地址（`desktop_record` 卡片内嵌播放录像）。orb 已删除时返回 null；
-	 * 只读的分享页不提供，卡片只显示路径。
+	 * 当前线程 orb 上某个文件的地址（没有存档的录像从这里放）。orb 已删除时返回 null；
+	 * 只读的分享页不提供。
 	 */
 	orbFileUrl?(path: string): string | null;
+	/** 这次调用的结果里某个文件存在控制面上的快照地址（`Entry.embeds`，录屏的录像）；没有存档时 null。分享页也提供。 */
+	snapshotUrl?(path: string): string | null;
 	/**
 	 * 把这次调用所在会话的 `local://` 地址解析成 orb 上的路径（`~/…`，可交给 `orbFileUrl`）；不是 `local://`、
 	 * 不知道所属会话时 null。只读的分享页不提供。
@@ -128,6 +136,15 @@ export interface ToolRenderHost {
 	): Promise<{ text: string; truncated: boolean }>;
 	/** 在当前线程的文件面板里打开 orb 上的某个文件；只读的分享页不提供。 */
 	openOrbFile?(path: string): void;
+	/** 提问工具（`ask`）的完整内容：说明、表格、图片与引用（`components/thread/AskRecord`）。没有时只列题目与选项。 */
+	askRecord?(
+		html: string,
+		/** 答完后给：每道题（按字段名）的回答；`fallback` 是表单与回答对不上时改列的内容 */
+		answered?: {
+			receipts: ReadonlyMap<string, AskReceipt>;
+			fallback: ReactNode;
+		},
+	): ReactNode;
 	/** 把一段文字接到当前线程输入框的末尾（回答被打断的提问）；只读的分享页不提供。 */
 	draftReply?(text: string): void;
 	/** 助手文件库里某个文件的内容地址（`computer_record` 卡片内嵌播放存进文件库的录像）；只读的分享页不提供。 */
@@ -200,6 +217,10 @@ export interface ToolRenderProps {
 	startedAt?: number;
 	/** Host capabilities (sub-session drill-down, …). */
 	host?: ToolRenderHost;
+	/** 编辑的操作行写成人话（审批卡）；不给时照原样显示。 */
+	plainOps?: boolean;
+	/** 输入段显示全文，不先截成几行（收在底部的原文点开时）。 */
+	full?: boolean;
 }
 
 /**
@@ -234,6 +255,11 @@ export interface ToolRenderer {
 	 * 只展示模型给出的参数；结果派生的信息放进 `Result`。渲染 null 时整段不出现。
 	 */
 	Input?: ComponentType<ToolRenderProps>;
+	/**
+	 * 结果已经写清这次做了什么时（写成了的编辑），返回参数原文：输出段提到前面，输入段收成卡片底部一行，点开看全文、可复制。
+	 * 返回 null（没写成、还没有结果）或不提供时，照常先输入、后输出。
+	 */
+	foldedInput?(props: ToolRenderProps): string | null;
 	/**
 	 * 展开体「输出」段：执行结果（输出文本、diff、图片、错误、运行中的结构化进度）。
 	 * 渲染 null 时整段不出现。

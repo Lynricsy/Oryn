@@ -333,9 +333,24 @@ func (s *Service) ProbeAvailable(ctx context.Context) (bool, error) {
 }
 
 // destroy 把在用的沙箱置为 destroying 并删除它的 orb；行在 orb 到达 deleted 时由事件或对账置为 destroyed。
-// 已在销毁或已结束时什么也不做。orb 删除失败只记日志，对账会重试。
+// 已在销毁或已结束时什么也不做。因归档销毁的，在同一个事务里核对线程仍已归档、且没有一轮在跑：主人可能刚取消归档。
+// orb 删除失败只记日志，对账会重试。
 func (s *Service) destroy(ctx context.Context, sb db.Sandbox, reason string) error {
-	n, err := s.st.Q.MarkSandboxDestroying(ctx, db.MarkSandboxDestroyingParams{Reason: &reason, ID: sb.ID})
+	var n int64
+	err := s.st.Tx(ctx, func(q *db.Queries) error {
+		if reason == ReasonThreadArchived {
+			t, err := q.GetThread(ctx, sb.OwnerThreadID)
+			if errors.Is(err, sql.ErrNoRows) || err == nil && !store.ArchivedAndDone(t) { // 线程已删除的由对账按删除处理
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+		}
+		var err error
+		n, err = q.MarkSandboxDestroying(ctx, db.MarkSandboxDestroyingParams{Reason: &reason, ID: sb.ID})
+		return err
+	})
 	if err != nil || n == 0 {
 		return err
 	}
@@ -381,7 +396,7 @@ func (s *Service) isBusy(id string) bool {
 	return s.busy[id] > 0
 }
 
-// caller 校验调用方线程：存在、是工作线程、未归档、属于发起 link 的 orb，且该 orb 不是 runner 或沙箱。
+// caller 校验调用方线程：存在、见 store.OrbCallerDenied，且该 orb 不是 runner 或沙箱。
 // 自动化线程可以用（与 box 不同：沙箱零凭据，不扩大权限）。
 func (s *Service) caller(ctx context.Context, linkOrbID, threadID string) (db.Orb, error) {
 	t, err := s.st.Q.GetThread(ctx, threadID)
@@ -391,8 +406,8 @@ func (s *Service) caller(ctx context.Context, linkOrbID, threadID string) (db.Or
 	if err != nil {
 		return db.Orb{}, err
 	}
-	if t.Kind != "work" || t.ArchivedAt != nil || t.OrbID == nil || *t.OrbID != linkOrbID {
-		return db.Orb{}, errf(CodeForbidden, "calling thread does not belong to this orb")
+	if why := store.OrbCallerDenied(t, linkOrbID); why != "" {
+		return db.Orb{}, errf(CodeForbidden, "%s", why)
 	}
 	o, err := s.st.Q.GetOrb(ctx, linkOrbID)
 	if err != nil {

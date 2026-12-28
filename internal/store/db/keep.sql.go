@@ -43,6 +43,22 @@ func (q *Queries) AppendKeptRepoPack(ctx context.Context, arg AppendKeptRepoPack
 	return err
 }
 
+const carryGoneKeptRepos = `-- name: CarryGoneKeptRepos :exec
+UPDATE kept_repos SET orb_id = ?1 WHERE orb_id = ?2 AND gone_at IS NOT NULL AND restored_to IS NULL
+`
+
+type CarryGoneKeptReposParams struct {
+	ToOrb   string `json:"toOrb"`
+	FromOrb string `json:"fromOrb"`
+}
+
+// The threads moved to @to_orb with the disk of @from_orb. Repositories that were already gone from that disk exist only
+// as copies, which follow the threads; the old environment is deleted later.
+func (q *Queries) CarryGoneKeptRepos(ctx context.Context, arg CarryGoneKeptReposParams) error {
+	_, err := q.db.ExecContext(ctx, carryGoneKeptRepos, arg.ToOrb, arg.FromOrb)
+	return err
+}
+
 const clearKeptCodePending = `-- name: ClearKeptCodePending :exec
 DELETE FROM kept_code_pending WHERE orb_id = ?1
 `
@@ -765,6 +781,8 @@ DELETE FROM kept_repos WHERE id IN (
     WHERE (o.state = 'deleted' AND r.restored_to IS NOT NULL)
        OR ((o.state = 'deleted' OR EXISTS (SELECT 1 FROM swap_ops AS w WHERE w.from_orb_id = r.orb_id AND w.kind = 'renew' AND w.stage = 'done'))
            AND NOT EXISTS (SELECT 1 FROM threads AS u WHERE u.orb_id = r.orb_id AND o.state <> 'deleted')
+           AND NOT (r.gone_at IS NOT NULL AND EXISTS (
+               SELECT 1 FROM workspace_archives AS a JOIN threads AS v ON v.workspace_archive_id = a.id WHERE a.orb_id = r.orb_id))
            AND NOT EXISTS (
                SELECT 1 FROM swap_ops AS s JOIN swap_op_threads AS st ON st.op_id = s.id JOIN threads AS t ON t.id = st.thread_id
                WHERE s.from_orb_id = r.orb_id AND s.kind = 'renew' AND s.stage = 'done')))
@@ -772,7 +790,8 @@ DELETE FROM kept_repos WHERE id IN (
 
 // Rows nobody can reach any more. Code of an environment that was left behind stays until it is back in the new one,
 // even when the old environment is deleted first. An environment that was lost and left behind is not deleted with its
-// threads, but its copies go with them.
+// threads, but its copies go with them. A repository that was already gone from its environment is not in that
+// environment's archive either: its copy stays while threads wait on the archive.
 func (q *Queries) SweepKeptRepos(ctx context.Context) error {
 	_, err := q.db.ExecContext(ctx, sweepKeptRepos)
 	return err

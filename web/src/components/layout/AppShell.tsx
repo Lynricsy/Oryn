@@ -37,6 +37,7 @@ import { useRealtimeArtifactSync } from "../../api/artifact-queries";
 import { useRealtimeAttentionSync } from "../../api/attention-queries";
 import { useRealtimeBotsSync } from "../../api/bot-queries";
 import { useRealtimeBoxSync } from "../../api/box-queries";
+import { useRealtimeCharactersSync } from "../../api/character-queries";
 import { ApiError, UNAUTHORIZED_EVENT } from "../../api/client";
 import { useRealtimeComposerSync } from "../../api/composer-queries";
 import { useRealtimeGitHubSync } from "../../api/github-queries";
@@ -375,7 +376,7 @@ function useHandoff() {
  * 底部提示栏：服务端错误（靠右）与操作提示（居中）共用一个 fixed 列、上下排列。
  * 两组以前各自 fixed 在同一条底边上，窄屏（手机、窄窗口）时宽度都接近整屏，互相压住。
  * 手机上弹窗是贴底的抽屉、按钮在最下面：开着弹窗时提示栏改到屏幕顶端，不压住「保存」；桌面 App 的窄窗口里排在标题行下面，
- * 不盖住窗口按钮。
+ * 不盖住窗口按钮。图片编辑器上下都有按钮：提示栏排在它的顶栏下面。
  */
 function BottomDock(): ReactNode {
 	const { left, right } = useChromeSides();
@@ -386,7 +387,7 @@ function BottomDock(): ReactNode {
 	return (
 		<ToastLayer
 			id="toast-layer-actions"
-			className={`pointer-events-none fixed inset-x-0 bottom-3 z-[60] flex flex-col gap-2 px-3 pb-safe ${top} max-sm:in-data-modal-open:bottom-auto max-sm:in-data-modal-open:pt-safe max-sm:in-data-modal-open:pb-0`}
+			className={`pointer-events-none fixed inset-x-0 bottom-3 z-[60] flex flex-col gap-2 px-3 pb-safe ${top} max-sm:in-data-modal-open:bottom-auto max-sm:in-data-modal-open:pt-safe max-sm:in-data-modal-open:pb-0 in-[:root:has([data-image-editor])]:top-16! in-[:root:has([data-image-editor])]:bottom-auto!`}
 		>
 			<ServerErrors />
 			<Toasts />
@@ -454,6 +455,8 @@ function Shell(): ReactNode {
 	useRealtimeAssistantIdentitySync();
 	// Bot 列表（M44）：新建、归档、取消归档时推送 `bots.changed`，重连时也失效
 	useRealtimeBotsSync();
+	// 制作角色的进展与角色库
+	useRealtimeCharactersSync();
 	// 跨 Bot「等你的 / 接下来」（M48）：`attention.changed`、定时 / GitHub / Bot 变更、索引里相关字段变化与重连时失效
 	useRealtimeAttentionSync();
 	// 输入框常用语与习惯（M47）：常用语、输入设置变了或习惯被清空时推送 `composer.changed`，重连时也失效

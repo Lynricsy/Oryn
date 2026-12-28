@@ -18,7 +18,6 @@ import { type ReactNode, useCallback, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useContextTarget } from "../../lib/context-menu/registry";
 import { anchorOf } from "../../lib/context-menu/selection";
-import { formatShortDateTime } from "../../lib/format";
 import {
 	newFileDiff,
 	type RunChange,
@@ -54,9 +53,10 @@ import {
 	selectedRows,
 } from "./FileDiff";
 import { readChangesRoot } from "./git";
+import { reviewTitle } from "./review-title";
 
 /** 宽度够时左右分栏，否则先列文件、点开再看改动。 */
-export const RUN_REVIEW_SPLIT_WIDTH = 560;
+const RUN_REVIEW_SPLIT_WIDTH = 560;
 
 /** 有专门说明的操作；其余（`update` 等）不标。 */
 const RUN_OPS = ["create", "delete", "move", "overwrite"] as const;
@@ -73,13 +73,15 @@ export default function RunReview({
 	onClose,
 	headerExtra,
 	notice,
-	compare,
 	openFile,
 	title,
+	initialFile,
 }: {
 	threadId: string;
 	review: RunReviewSel;
-	/** 不是某一轮时的标题；缺省「本轮改动」加时间 */
+	/** 打开时先看哪个文件（路径同 `review.run.files`） */
+	initialFile?: string;
+	/** 不是某一轮时的标题；缺省「本轮改动」加时间，空串不写（外面已经写了） */
 	title?: string;
 	/** 关掉回看，回到相对基线的改动列表；不给时不显示返回钮（弹层自带关闭） */
 	onClose?(): void;
@@ -87,8 +89,6 @@ export default function RunReview({
 	headerExtra?: ReactNode;
 	/** 主体上方的提示 */
 	notice?: ReactNode;
-	/** 完整对比：换掉工具改动记录的说明、计数与主体 */
-	compare?: { summary: ReactNode; note: ReactNode; body: ReactNode };
 	/** 「打开当前文件」（绝对路径）；缺省在右栏 Files 里打开，null = 没有能打开文件的地方，不显示该按钮 */
 	openFile?: ((path: string) => void) | null;
 }): ReactNode {
@@ -104,7 +104,7 @@ export default function RunReview({
 		RUN_REVIEW_SPLIT_WIDTH,
 		RUN_REVIEW_SPLIT_WIDTH,
 	);
-	const [picked, setPicked] = useState<string | null>(null);
+	const [picked, setPicked] = useState<string | null>(initialFile ?? null);
 	// 分栏时默认第一个文件；窄屏只有一个文件时也直接显示，不必先点列表
 	const single = run.files.length === 1;
 	const file =
@@ -121,7 +121,7 @@ export default function RunReview({
 						<button
 							type="button"
 							aria-current={file?.path === f.path}
-							className={`flex h-8 w-full min-w-0 items-center gap-2 rounded-md px-2 text-left transition-colors duration-150 ${file?.path === f.path ? "bg-hover text-fg" : "hover:bg-hover/60"}`}
+							className={`flex h-8 pointer-coarse:h-10 w-full min-w-0 items-center gap-2 rounded-md px-2 text-left transition-colors duration-150 ${file?.path === f.path ? "bg-hover text-fg" : "hover:bg-hover/60"}`}
 							onClick={() => setPicked(f.path)}
 						>
 							<FileTypeIcon name={f.path} size={14} />
@@ -167,41 +167,22 @@ export default function RunReview({
 			data-run-review={review.key}
 		>
 			<div className="flex min-h-9 shrink-0 flex-wrap items-center gap-x-1.5 gap-y-1 border-border border-b px-2 py-1">
-				{onClose && (
-					<IconButton
-						icon="back"
-						label={t("runReview.back")}
-						onClick={onClose}
-					/>
-				)}
-				<Icon name="diff" size={14} className="shrink-0 text-faint" />
-				<span className="min-w-0 truncate font-medium text-sm">
-					{title ??
-						(review.startedAt !== undefined
-							? t("runReview.titleAt", {
-									time: formatShortDateTime(review.startedAt),
-								})
-							: t("runReview.title"))}
-				</span>
+				<ReviewTitle review={review} title={title} onClose={onClose} />
 				<span className="shrink-0 text-2xs text-muted tabular-nums">
-					{compare
-						? compare.summary
-						: t("runReview.summary", {
-								files: run.files.length,
-								count: run.edits,
-							})}
+					{t("runReview.summary", {
+						files: run.files.length,
+						count: run.edits,
+					})}
 				</span>
 				<span className="flex-1" />
 				{headerExtra}
 			</div>
 			<div className="flex shrink-0 items-center gap-1.5 border-border border-b px-3 py-1.5 text-2xs text-muted">
 				<Icon name="info" size={12} className="shrink-0" aria-hidden />
-				<span>{compare ? compare.note : t("runReview.note")}</span>
+				<span>{t("runReview.note")}</span>
 			</div>
 			{notice && <div className="shrink-0 px-3 py-2">{notice}</div>}
-			{compare ? (
-				compare.body
-			) : run.files.length === 0 ? (
+			{run.files.length === 0 ? (
 				<div className="flex min-h-0 flex-1 items-center justify-center p-6">
 					<EmptyState icon="checkCircle" title={t("runReview.empty")} />
 				</div>
@@ -218,6 +199,37 @@ export default function RunReview({
 				<div className="min-h-0 flex-1 overflow-y-auto">{list}</div>
 			)}
 		</div>
+	);
+}
+
+/** 回看的返回钮与标题。 */
+export function ReviewTitle({
+	review,
+	title,
+	compact,
+	onClose,
+}: {
+	review: Pick<RunReviewSel, "startedAt">;
+	title?: string;
+	/** 放不下：时间放到悬停提示里 */
+	compact?: boolean;
+	onClose?(): void;
+}): ReactNode {
+	const { t } = useTranslation();
+	return (
+		<>
+			{onClose && (
+				<IconButton icon="back" label={t("runReview.back")} onClick={onClose} />
+			)}
+			{title !== "" && (
+				<span
+					title={compact ? reviewTitle(review, t) : undefined}
+					className="min-w-0 truncate px-1 font-medium text-sm"
+				>
+					{title ?? (compact ? t("runReview.title") : reviewTitle(review, t))}
+				</span>
+			)}
+		</>
 	);
 }
 

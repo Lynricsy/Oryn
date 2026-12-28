@@ -1,9 +1,11 @@
 package api
 
 import (
+	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/bots"
 	"github.com/Lynricsy/Oryn/internal/bots/importer"
 	"github.com/Lynricsy/Oryn/internal/cfgkeep"
+	"github.com/Lynricsy/Oryn/internal/crosscheck"
 	"github.com/Lynricsy/Oryn/internal/keep"
 	"github.com/Lynricsy/Oryn/internal/portal"
 	"github.com/Lynricsy/Oryn/internal/providerlogin"
@@ -62,6 +64,8 @@ type area struct {
 	Sandboxes *SandboxesDeps
 	// Research 是 M26 全局助手的后台研究（research.go）；nil 时回 501。
 	Research *ResearchDeps
+	// Checks 是「做完换人查」（checks.go）；nil 时回 501。
+	Checks *crosscheck.Service
 	// BrowserRelay 是 M27 客户端浏览器中继（browser_relay.go）；nil 时回 501。
 	BrowserRelay *BrowserRelayDeps
 	// Todos 是项目待办（projecttodos.go）；nil 时回 501。
@@ -73,6 +77,8 @@ type area struct {
 	WorkspaceArchives *WorkspaceArchivesDeps
 	// Bots 是 M41 的 Bot（主 Bot 即全局助手）身份与技能；nil 时回 501。
 	Bots *BotsDeps
+	// Characters 是自己做的角色（characters.go）；nil 时回 501。
+	Characters *CharactersDeps
 	// Rooms 是 M46 的群聊房间（rooms.go）；nil 时回 501。
 	Rooms *RoomsDeps
 	// MCPOAuth 是 M43 控制面统一的 MCP OAuth（mcpoauth.go）；nil 时授权相关接口回 501。
@@ -83,6 +89,8 @@ type area struct {
 	Patrol *PatrolDeps
 	// Recap 是 M54 的每日回顾（recap.go）；nil 时回 501。
 	Recap *RecapDeps
+	// DiskLow 返回数据盘快满的提醒（attention.go），空间够时返回 nil。
+	DiskLow func() *apigen.DiskLow
 	// Antigravity 是 M50 的 Antigravity 订阅模型供应商（antigravity.go）；nil 时回 501。
 	Antigravity    *AntigravityDeps
 	ProviderLogins *providerlogin.Service

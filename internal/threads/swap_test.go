@@ -251,6 +251,25 @@ func errCodeOf(err error) string {
 
 // 正常路径：两个线程（一个已归档）一起改绑到新类型的 orb，CAS 改绑 2 行；新 orb 沿用 GitHub 身份、全自动与不可信标记
 // （跨计划契约 10）；未过期的公开分享复制过去；旧 orb 冻结保留，到期后被 DeleteUnused；改绑后在新 orb 上继续会话。
+// keptCopies 给 orb 记三份没推送代码的留存：仓库还在的、已经不见了的、不见了但放回过的。
+func keptCopies(t *testing.T, st *store.Store, orb string) {
+	t.Helper()
+	_, err := st.DB.ExecContext(t.Context(), `INSERT INTO kept_repos (id, orb_id, path, tag, meta, saved_at, gone_at, restored_to) VALUES
+		(?1 || '-live', ?1, 'live', '1', x'00', 1, NULL, NULL), (?1 || '-gone', ?1, 'gone', '1', x'00', 1, 2, NULL), (?1 || '-back', ?1, 'back', '1', x'00', 1, 2, ?1)`, orb)
+	require.NoError(t, err)
+}
+
+func keptOn(t *testing.T, st *store.Store, orb string) []string {
+	t.Helper()
+	rows, err := st.Q.ListKeptRepos(t.Context(), orb)
+	require.NoError(t, err)
+	out := []string{}
+	for _, r := range rows {
+		out = append(out, r.Path)
+	}
+	return out
+}
+
 func TestSwapHappyPath(t *testing.T) {
 	e := newSwapEnv(t, nil)
 	a := e.thread("")
@@ -263,6 +282,7 @@ func TestSwapHappyPath(t *testing.T) {
 	now := time.Now().UnixMilli()
 	require.NoError(t, e.st.Q.UpsertPortalShare(e.ctx, db.UpsertPortalShareParams{OrbID: x, Port: 3000, CreatedAt: now, ExpiresAt: now + time.Hour.Milliseconds()}))
 	require.NoError(t, e.st.Q.UpsertPortalShare(e.ctx, db.UpsertPortalShareParams{OrbID: x, Port: 3001, CreatedAt: now - 10, ExpiresAt: now - 1}))
+	keptCopies(t, e.st, x)
 	startsB := len(e.o.Starts(b))
 	sink := &orbPushes{}
 	e.s.SetSink(sink)
@@ -279,6 +299,7 @@ func TestSwapHappyPath(t *testing.T) {
 	y := *op.ToOrbID
 	assert.Equal(t, y, e.orbOf(a))
 	assert.Equal(t, y, e.orbOf(b), "已归档线程一起改绑")
+	assert.Equal(t, []string{"gone"}, keptOn(t, e.st, y), "早就不在盘上的仓库，留存跟着线程走")
 	n, err := e.st.Q.CountOtherThreadsByOrb(e.ctx, db.CountOtherThreadsByOrbParams{OrbID: x})
 	require.NoError(t, err)
 	assert.Zero(t, n, "旧 orb 上不再有线程")

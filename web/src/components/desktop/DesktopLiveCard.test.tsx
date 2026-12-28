@@ -1,5 +1,5 @@
 /**
- * 对话里的桌面实时预览卡：只在触屏、agent 操作中、orb ready、桌面就绪时出现；缩略图是只看、适应、低画质的连接，
+ * 对话里的桌面实时预览卡：只在 agent 操作中、orb ready、桌面就绪时出现；缩略图是只看、适应、低画质的连接，
  * 收起（paused）或页面在后台时断开，意外断开 3 秒后重连；点卡片打开桌面面板。
  */
 import { act, fireEvent, render, screen } from "@testing-library/react";
@@ -171,6 +171,31 @@ describe("DesktopLiveCard", () => {
 		);
 		expect(screen.queryByTestId("desktop-live-card")).toBeNull();
 		expect(dialed[1]?.close).toHaveBeenCalled();
+	});
+
+	it("没露在屏幕上时断开、不再重连，露出来再连", () => {
+		vi.useFakeTimers();
+		let report: ((shown: boolean) => void) | undefined;
+		vi.stubGlobal(
+			"IntersectionObserver",
+			class {
+				constructor(cb: (list: { isIntersecting: boolean }[]) => void) {
+					report = (isIntersecting) => cb([{ isIntersecting }]);
+				}
+				observe() {}
+				disconnect() {}
+			},
+		);
+		const { threadId } = setup(AGENT);
+		render(<DesktopLiveCard threadId={threadId} paused={false} />);
+		expect(dialed).toHaveLength(1);
+		act(() => dialed[0]?.h.onStatus("closed"));
+		act(() => report?.(false));
+		expect(dialed[0]?.close).toHaveBeenCalled();
+		act(() => vi.advanceTimersByTime(10_000));
+		expect(dialed).toHaveLength(1);
+		act(() => report?.(true));
+		expect(dialed).toHaveLength(2);
 	});
 
 	it("意外断开 3 秒后重连", () => {

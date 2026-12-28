@@ -3,6 +3,7 @@
 package procgroup
 
 import (
+	"os"
 	"os/exec"
 	"syscall"
 )
@@ -14,6 +15,18 @@ func Set(cmd *exec.Cmd) {
 	}
 	cmd.SysProcAttr.Setpgid = true
 }
+
+// Group 是一个已经启动的进程和它的后代，在 Unix 上就是以它为组长的进程组。
+type Group struct{ pid int }
+
+// Open 在进程启动之后立刻调用；用完要 Close。
+func Open(p *os.Process) *Group { return &Group{pid: p.Pid} }
+
+// Kill 向整个进程组发 SIGKILL；组长自己已经退出时结束组里留下的后代。
+func (g *Group) Kill() error { return Kill(g.pid) }
+
+// Close 在 Unix 上是空操作。
+func (g *Group) Close() {}
 
 // Kill 向以 pid 为组长的进程组发 SIGKILL。
 func Kill(pid int) error { return syscall.Kill(-pid, syscall.SIGKILL) }

@@ -21,7 +21,7 @@ Agent 记忆存放在一个单独部署的 [Hindsight](https://github.com/vector
 
 ## 生成 .env 并启动 Hindsight
 
-1. 打开「设置 → 记忆」，先选好模型和嵌入接口，再点「生成 .env」，把内容保存为 `deploy/hindsight/.env`。API key 和中转令牌只显示这一次；重新生成后旧值立即失效。
+1. 打开「设置 → 项目记忆」，先选好模型和嵌入接口，再点「生成 .env」，把内容保存为 `deploy/hindsight/.env`。API key 和中转令牌只显示这一次；重新生成后旧值立即失效。
 
 2. 启动服务。首次会构建带 pgvector 的 pgroonga 镜像：
 
@@ -151,7 +151,7 @@ dc run --rm --no-deps -v /var/backups/oryn:/backups:ro api hindsight-admin resto
 
 主人记忆是全局助手专用的第二个 bank `oryn-owner`，与 Agent 记忆共用同一个 Hindsight、同一把 key 和同一个模型中转，不需要额外部署。前提是 Agent 记忆已经启用并连上（状态「正常」）；否则「助手记忆」分区只显示提示。
 
-在「设置 → 记忆」的「助手记忆」里打开开关，填写你的名字与别名。它们写进 bank 的抽取说明，抽取时统一写成“主人”；别名填不全时，同一个人会被拆成两个实体。首次开启回填最近 30 天内有活动的对话与线程，进度显示在状态卡里。
+在「设置 → 助手记忆」里打开开关，填写你的名字与别名。它们写进 bank 的抽取说明，抽取时统一写成“主人”；别名填不全时，同一个人会被拆成两个实体。首次开启回填最近 30 天内有活动的对话与线程，进度显示在状态卡里。
 
 `recall_memory` 先在 Hindsight 召回前 50 条，再交给判断模型逐条打分。默认用 Google Gemini Decisions API 的 `gemini-decision-1`（地址 `https://generativelanguage.googleapis.com`），key 只写不读。也可以改用 TypeSafe Jev（地址 `https://api.typesafe.ai`，模型写固定版本如 `jev-1.14.0`，卡片里有两种预设）：模型名以 `jev` 开头时按 TypeSafe 协议调用。Jev 版另问每条候选「是不是会随时间变化的状态」、问题「是不是问当前状态」；问当前状态时，直接可用的易变状态里比最新一条早 3 天以上的降为「部分相关」（新旧按记忆的时间在服务端比较，不交给模型）。Jev 遇到 408、429、5xx 时按 TypeSafe 官方 SDK 的默认策略重试至多 2 次，总共不超过 8 秒。没有配置、超时或最终仍返回 429 时，退回 Hindsight 的原始排序并标注为未经重排，召回不会因此失败。
 

@@ -10,7 +10,9 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -188,9 +190,17 @@ func embedsByLine(es []apigen.LinkCtlEntryEmbed, lines int) map[int][]apigen.Ent
 		if out == nil {
 			out = map[int][]apigen.EntryEmbed{}
 		}
-		out[e.Line] = append(cur, apigen.EntryEmbed{Target: e.Target, Sha256: e.Sha256, Size: e.Size, Mime: e.Mime})
+		out[e.Line] = append(cur, apigen.EntryEmbed{Target: e.Target, Sha256: e.Sha256, Size: e.Size, Mime: e.Mime, Name: embedName(e)})
 	}
 	return out
+}
+
+// embedName 是 orbd 报的文件名；不是目标可能指的文件（embedref.Paths）的名字时不采信。
+func embedName(e apigen.LinkCtlEntryEmbed) *string {
+	if e.Name != nil && slices.ContainsFunc(embedref.Paths(e.Target), func(p string) bool { return path.Base(p) == *e.Name }) {
+		return e.Name
+	}
+	return nil
 }
 
 func hasTarget(es []apigen.EntryEmbed, target string) bool {
@@ -231,7 +241,7 @@ func EmbedsOf(ctx context.Context, q *db.Queries, threadID string, ids []string)
 	}
 	out := make(map[string][]apigen.EntryEmbed, len(rows))
 	for _, r := range rows {
-		out[r.EntryID] = append(out[r.EntryID], apigen.EntryEmbed{Target: r.Target, Sha256: r.Sha256, Size: r.Size, Mime: r.Mime})
+		out[r.EntryID] = append(out[r.EntryID], apigen.EntryEmbed{Target: r.Target, Sha256: r.Sha256, Size: r.Size, Mime: r.Mime, Name: r.Name})
 	}
 	return out, nil
 }

@@ -204,6 +204,11 @@ func (s *Service) syncFiles(ctx context.Context, threadID string) error {
 		return err
 	}
 	orbID := *th.OrbID
+	if o, err := s.st.Reader().GetOrb(ctx, orbID); err != nil {
+		return err
+	} else if o.CheckOnly {
+		return nil // 一次性的检查环境：查完就删，原文里还可能有密钥
+	}
 	hd := http.Header{}
 	s.tagMu.Lock()
 	if t := s.tags[threadID]; t.orbID == orbID {
@@ -727,3 +732,6 @@ func (*Service) InputResolved(string, string)      {}
 func (*Service) Seen(string)                       {}
 func (*Service) TurnEnded(threads.TurnEvent)       {}
 func (*Service) EntriesAppended(string)            {}
+
+// CodeChanged 在回合之外改了工作区（撤回、恢复一轮的文件改动）时触发留存：不等下一轮，否则换环境时放回来的还是改之前的。
+func (s *Service) CodeChanged(orbID string) { s.code.mark(orbID) }

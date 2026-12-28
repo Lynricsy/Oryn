@@ -4,12 +4,14 @@
  * - 在这里改过的键：说明后追加配置文件里的原值，行尾多一个「恢复」（发 null，回落 orynd.yaml）。
  * - 保留期变短（0 = 永久 / 跟随线程，按无穷大比较）先二次确认：清理会永久删除超出保留期的旧记录或备份。
  * - 同一时间只发一个请求，进行中禁用全部控件；服务端拒绝时错误显示在该分组下，输入框还原成生效值。
+ * - 服务器数据盘快满时（`diskLow`）最上面有一条提醒，空间恢复后自动消失。
  * - 「工作区回收」分组末尾是备份用量（M39 `GET workspace-archives/usage`）：已用 / 上限、份数与待释放的环境数、最近几次失败的原因。
  */
 import { useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
+import { useAttention } from "../../api/attention-queries";
 import {
 	type OpsSettings,
 	type OpsSettingsPatch,
@@ -19,7 +21,7 @@ import {
 	useWorkspaceArchiveUsage,
 } from "../../api/ops-settings-queries";
 import { useAsync } from "../../components/settings/useAsync";
-import { Meter, thresholdTone } from "../../components/ui/data";
+import { Callout, Meter, thresholdTone } from "../../components/ui/data";
 import type { IconName } from "../../components/ui/icons";
 import {
 	Button,
@@ -31,6 +33,7 @@ import {
 } from "../../components/ui/primitives";
 import { LoadError, Skeleton } from "../../components/ui/QueryState";
 import { Group, GroupList, GroupRow } from "../../components/ui/workbench";
+import { diskLowTitle } from "../../lib/attention";
 import { confirmAction } from "../../lib/confirm";
 import { formatBytes, formatDateTime, formatRelative } from "../../lib/format";
 import { archiveFailLabel, archiveFixLabel } from "../../lib/workspace-archive";
@@ -68,6 +71,8 @@ interface NumberSpec {
 	name: NumberName;
 	/** YAML 点路径，对应 `overridden` 里的元素 */
 	key: string;
+	/** 说明收进标题旁的小图标；缺省一直显示在标题下（会删数据的必须留在外面） */
+	hintAsTip?: true;
 	unit: Unit;
 	icon: IconName;
 	get: (s: OpsSettings) => number;
@@ -93,6 +98,7 @@ interface NumberSpec {
 const IDLE: readonly NumberSpec[] = [
 	{
 		name: "agentIdleMs",
+		hintAsTip: true,
 		key: "idle.agent_idle",
 		unit: "minutes",
 		icon: "robot",
@@ -171,6 +177,7 @@ const DISK: readonly NumberSpec[] = [
 	},
 	{
 		name: "maxLfsCacheGb",
+		hintAsTip: true,
 		zero: 2,
 		key: "repos.max_lfs_cache_gb",
 		unit: "gb",
@@ -201,6 +208,7 @@ const DISK: readonly NumberSpec[] = [
 const WORKSPACE: readonly NumberSpec[] = [
 	{
 		name: "reclaimAfterMs",
+		hintAsTip: true,
 		zero: "never",
 		key: "workspace.reclaim_after",
 		unit: "days",
@@ -229,6 +237,7 @@ const WORKSPACE: readonly NumberSpec[] = [
 	},
 	{
 		name: "archiveMaxTotalGb",
+		hintAsTip: true,
 		zero: "unlimited",
 		key: "workspace.archive_max_total_gb",
 		unit: "gb",
@@ -271,7 +280,14 @@ function NumberRow({
 	onSubmit: (spec: NumberSpec, v: number | null) => Promise<boolean>;
 }): ReactNode {
 	const { t } = useTranslation();
-	const title = t(`serverSettings.fields.${spec.name}.title`);
+	const { name } = spec;
+	const title = t(`serverSettings.fields.${name}.title`);
+	// 这两行看标题就懂，没有说明
+	const hint =
+		name === "userIdleMs" || name === "stopAfterFrozenMs"
+			? undefined
+			: t(`serverSettings.fields.${name}.hint`);
+	const note = spec.hintAsTip ? undefined : hint;
 	const unitLabel = t(`serverSettings.units.${spec.unit}`);
 	const current = spec.get(state.effective);
 	const display = fieldText(current, spec);
@@ -338,15 +354,19 @@ function NumberRow({
 		<GroupRow
 			icon={spec.icon}
 			title={title}
+			tip={spec.hintAsTip && hint}
 			meta={
 				<>
-					<span>{t(`serverSettings.fields.${spec.name}.hint`)}</span>
+					{note && <span>{note}</span>}
 					{current === 0 && typeof spec.zero === "number" && (
-						<span>· {t("serverSettings.isDefault")}</span>
+						<span>
+							{note && "· "}
+							{t("serverSettings.isDefault")}
+						</span>
 					)}
 					{overridden && (
 						<span>
-							·{" "}
+							{note && "· "}
 							{t("serverSettings.fromYaml", {
 								value: say(spec.get(state.yaml)),
 							})}
@@ -550,6 +570,7 @@ export default function ServerSettings(): ReactNode {
 	const { t } = useTranslation();
 	const qc = useQueryClient();
 	const ops = useOpsSettings();
+	const diskLow = useAttention().data?.diskLow;
 	const op = useAsync();
 	const [errAt, setErrAt] = useState<GroupId | null>(null);
 
@@ -604,6 +625,11 @@ export default function ServerSettings(): ReactNode {
 	return (
 		<>
 			<LoadError query={ops} />
+			{diskLow && (
+				<Callout tone="warn" role="status" title={diskLowTitle(diskLow, t)}>
+					{t("attention.disk.body")}
+				</Callout>
+			)}
 			<Group id="idle-reclaim" title={t("serverSettings.groups.idle")}>
 				<GroupList>
 					{rows("idle", IDLE)}
@@ -611,19 +637,15 @@ export default function ServerSettings(): ReactNode {
 						icon="bolt"
 						title={wakeTitle}
 						meta={
-							<>
-								<span>{t("serverSettings.fields.wakeOnFocus.hint")}</span>
-								{wakeOverridden && (
-									<span>
-										·{" "}
-										{t("serverSettings.fromYaml", {
-											value: state.yaml.idle.wakeOnFocus
-												? t("serverSettings.on")
-												: t("serverSettings.off"),
-										})}
-									</span>
-								)}
-							</>
+							wakeOverridden && (
+								<span>
+									{t("serverSettings.fromYaml", {
+										value: state.yaml.idle.wakeOnFocus
+											? t("serverSettings.on")
+											: t("serverSettings.off"),
+									})}
+								</span>
+							)
 						}
 						trailing={
 							<>
@@ -644,7 +666,7 @@ export default function ServerSettings(): ReactNode {
 								)}
 								<Toggle
 									checked={wake}
-									disabled={op.busy}
+									busy={op.busy}
 									label={wakeTitle}
 									hideLabel
 									onChange={(v) =>

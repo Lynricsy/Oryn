@@ -47,7 +47,7 @@ export function LostText({
 					<Button
 						size="sm"
 						onClick={() => {
-							insertIntoComposer(threadId, text);
+							insertIntoComposer(threadId, text, { own: true });
 							onDone();
 						}}
 					>

@@ -10,6 +10,7 @@ import { useTranslation } from "react-i18next";
 import { api, type Schemas, unwrap } from "../../api/client";
 import { imageSum } from "../../lib/chat-image-origin";
 import { readImageBlob } from "../../lib/image-blob";
+import { HOME_COMPOSER } from "../../state/composer-drafts";
 import {
 	isRedactedCopy,
 	useWithheld,
@@ -28,13 +29,15 @@ async function imageHistory(
 ): Promise<ImageHistory> {
 	const image =
 		src === undefined ? undefined : await imageSum(src).catch(() => undefined);
+	const query = { ref: [...refs], image, masked: src === undefined };
 	const got = await unwrap(
-		api.GET("/api/v1/threads/{id}/composer-draft/image-history", {
-			params: {
-				path: { id: threadId },
-				query: { ref: [...refs], image, masked: src === undefined },
-			},
-		}),
+		threadId === HOME_COMPOSER
+			? api.GET("/api/v1/composer/home-draft/image-history", {
+					params: { query },
+				})
+			: api.GET("/api/v1/threads/{id}/composer-draft/image-history", {
+					params: { path: { id: threadId }, query },
+				}),
 	);
 	// 算不出内容的摘要，字节相同的图发没发过就没查到
 	return src !== undefined && !image && got.history === "none"

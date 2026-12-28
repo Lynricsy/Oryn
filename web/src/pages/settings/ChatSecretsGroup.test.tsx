@@ -59,7 +59,6 @@ describe("设置 → 对话密钥", () => {
 		expect(row).toHaveTextContent("40 个字符");
 		expect(row.textContent).not.toContain("ghp_");
 		expect(screen.queryByText("staging-db")).toBeNull();
-		expect(screen.getByText(/在输入框粘贴密钥时可以起名保存/)).toBeVisible();
 	});
 
 	it("全局：删除先确认，确认后发 DELETE（scope=global）并从列表消失", async () => {

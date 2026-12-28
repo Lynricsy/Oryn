@@ -31,7 +31,8 @@ async function openMenu(page: Page, info: TestInfo) {
 		return page.getByTestId("title-menu");
 	}
 	await page.getByRole("button", { name: "空间操作" }).click();
-	return lastOverlay(page);
+	// 页面里常驻的「协调者的提问」也是 role=dialog，且排在菜单后面，不能取最后一个浮层
+	return page.getByRole("menu").filter({ visible: true });
 }
 
 surface({ id: "space.page", path: SPACE, ready: READY });
@@ -60,7 +61,7 @@ surface({
 		await menu
 			.getByText(isMobile(info) ? "编辑" : "编辑空间", { exact: true })
 			.dispatchEvent("click");
-		return page.getByRole("dialog");
+		return page.getByRole("dialog", { name: "编辑空间" });
 	},
 	noReopen: true,
 });
@@ -97,9 +98,10 @@ surface({
 			.first()
 			.click();
 		await page.getByRole("menuitem", { name: "编辑" }).click();
-		await page.getByRole("dialog").getByRole("textbox").first().waitFor();
+		const dialog = page.getByRole("dialog", { name: "编辑定时" });
+		await dialog.getByRole("textbox").first().waitFor();
 		await settle(page);
-		return page.getByRole("dialog");
+		return dialog;
 	},
 });
 surface({

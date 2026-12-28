@@ -161,7 +161,7 @@ func (s *Service) onTodoDone(ctx context.Context, orbID string, params json.RawM
 		s.audit(ctx, string(apigen.ActorKindAgent), c.ID, false, string(apigen.ActionDoneTodo), c.ID, "", strings.TrimSpace(p.TodoID+" "+commit), err)
 	}()
 	if !s.lim.allow(c.ID+"|todo_done", s.cfg.Now(), todoDoneRules) {
-		return nil, ctlErr(CodeRateLimited, "completing project todos is limited to 30 per 10 minutes and 100 per 24 hours per thread")
+		return nil, ctlErr(CodeRateLimited, "completing project todos is limited to 30 per 10 minutes per thread")
 	}
 	todo, derr := s.todos.Complete(ctx, *c.ProjectID, c.ID, p.TodoID, commit)
 	if derr != nil {

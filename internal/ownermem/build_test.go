@@ -192,6 +192,133 @@ func TestBuildTruncation(t *testing.T) {
 	assert.Equal(t, []string{"主人：看看这个"}, got)
 }
 
+// done 是说完的一段答复，work 是为调用工具而停下的中途说明。
+func done(seq int64, s string) transcript.Entry { return stopped(seq, "stop", s) }
+
+func work(seq int64, s string) transcript.Entry { return stopped(seq, "toolUse", s) }
+
+func stopped(seq int64, stop, s string) transcript.Entry {
+	e := ent(seq, "assistant", s)
+	e.Payload, _ = json.Marshal(map[string]any{"message": map[string]any{"role": "assistant", "stopReason": stop, "content": s}})
+	return e
+}
+
+// 顾问提醒后的更正与它更正的结论都记；结论再长也挤不掉更正，中途说明不记，别的轮次不混进来。从合并的那一行起重新清洗，得到的
+// 行相同（增量提取靠它）。
+func TestBuildKeepsConclusionAndCorrection(t *testing.T) {
+	long := strings.Repeat("答", 700)
+	for _, c := range []struct {
+		name, kind string
+		branch     []transcript.Entry
+		want       []string // 最后一个 item 里依次出现
+		not        []string
+		seq        int64 // 合并的行的 seq
+	}{
+		{"对话", "assistant", []transcript.Entry{ent(1, "user", "问"), work(2, "先看看"), done(3, "三个文件都改了"), work(4, "再核对"), done(5, "是两个文件")},
+			[]string{"三个文件都改了", "是两个文件"}, []string{"先看看", "再核对"}, 3},
+		{"工作线程", "work", []transcript.Entry{ent(1, "user", "问"), done(2, "三个文件都改了"), done(3, "是两个文件"), work(4, "再核对")},
+			[]string{"三个文件都改了", "是两个文件"}, []string{"再核对"}, 2},
+		{"结论很长", "work", []transcript.Entry{ent(1, "user", "问"), done(2, "都改了"+long), done(3, "是两个文件")},
+			[]string{"都改了", "…", "是两个文件"}, []string{strings.Repeat("答", 600)}, 2},
+		{"自动消息引出的另一轮", "assistant", []transcript.Entry{ent(1, "user", "问"), done(2, "三个文件都改了"), ent(3, "user", "[Oryn scheduled run]"), done(4, "定时跑完"), done(5, "补一句")},
+			[]string{"定时跑完", "补一句"}, []string{"三个文件"}, 4},
+		{"很多段短的都放得下", "work", []transcript.Entry{ent(1, "user", "问"), done(2, "甲"), done(3, "乙"), done(4, "丙"), done(5, "丁"), done(6, "戊"), done(7, "己"), done(8, "庚")},
+			[]string{"甲", "乙", "丙", "丁", "戊", "己", "庚"}, []string{"…"}, 2},
+		{"补了很多段", "work", []transcript.Entry{ent(1, "user", "问"), done(2, "结论"+long), done(3, "二"+long), done(4, "三"+long), done(5, "四"+long), done(6, "五"+long), done(7, "六"+long), done(8, "七"+long), done(9, "最后一句")},
+			[]string{"结论", "四", "五", "六", "七", "最后一句"}, []string{"二", "三"}, 2},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			clean := func(branch []transcript.Entry) row {
+				rc := rowCleaner{redact: func(s string) string { return s }, keepAuto: c.kind == "work"}
+				for _, e := range branch {
+					rc.add(e)
+				}
+				n := 0
+				for _, r := range rc.rows {
+					n += utf8.RuneCountInString(r.text)
+				}
+				assert.Equal(t, n, rc.runes)
+				return rc.rows[len(rc.rows)-1]
+			}
+			got := clean(c.branch)
+			assert.Equal(t, c.seq, got.seq)
+			assert.LessOrEqual(t, utf8.RuneCountInString(got.text), replyRunes)
+			assert.Equal(t, got, clean(c.branch[c.seq-1:]))
+			items := contents(Build(ThreadMeta{ID: "c", Kind: c.kind}, c.branch, nil))
+			body := items[len(items)-1]
+			for _, n := range c.not {
+				assert.NotContains(t, body, n)
+			}
+			for _, w := range c.want {
+				i := strings.Index(body, w)
+				require.GreaterOrEqual(t, i, 0, "%q 不在 %q 里", w, body)
+				body = body[i+len(w):]
+			}
+		})
+	}
+}
+
+func custom(seq int64, typ, attribution, args string) transcript.Entry {
+	e := ent(seq, "", nil)
+	e.Type = "custom_message"
+	details := map[string]any{"name": "review", "path": "/skills/review/SKILL.md", "prompt": strings.TrimSpace("/skill:review " + args)}
+	if args != "" {
+		details["args"] = args
+	}
+	e.Payload, _ = json.Marshal(map[string]any{"type": "custom_message", "customType": typ, "attribution": attribution, "content": "技能正文\n" + args, "details": details})
+	return e
+}
+
+func skill(seq int64, args string) transcript.Entry { return custom(seq, "skill-prompt", "user", args) }
+
+// 主人运行技能就是主人说了一句话：记他自己写的要求，没写只记技能名，正文不写入；前后两轮的答复各有 600 字。自动触发的、
+// agent 自己载入的都不算主人的话。
+func TestBuildOwnerSkill(t *testing.T) {
+	a, b := strings.Repeat("甲", 600), strings.Repeat("乙", 600)
+	// 控制面追加在末尾、给 agent 读的块
+	tails := "<oryn-draft-edits>\nThe user edited these drafts.\n<draft kind=\"doc\" title=\"稿\">\n助手写的草稿\n</draft>\n</oryn-draft-edits>" +
+		"\n\n<oryn-attachments>\nThe user attached these files.\n- /home/user/a.png (image/png, 3 bytes)\n</oryn-attachments>"
+	for _, c := range []struct {
+		name, kind string
+		branch     []transcript.Entry
+		want       []string
+	}{
+		{"工作线程", "work", []transcript.Entry{ent(1, "user", "问"), done(2, a), skill(3, "只看登录"), work(4, "先看看"), done(5, b)},
+			[]string{"主人：问\nagent：" + a + "\n主人：只看登录\nagent：" + b}},
+		{"对话", "assistant", []transcript.Entry{ent(1, "user", "问"), done(2, a), skill(3, "只看登录"), done(4, b)},
+			[]string{"主人：问", "助手（上一条）：" + a + "\n主人：只看登录", "助手：" + b}},
+		{"没写要求", "work", []transcript.Entry{ent(1, "user", "问"), skill(2, ""), done(3, "看完了")},
+			[]string{"主人：问\n主人：（运行技能 review）\nagent：看完了"}},
+		{"只附了文件、改了草稿", "work", []transcript.Entry{skill(1, tails), done(2, "看完了")},
+			[]string{"主人：（运行技能 review）\nagent：看完了"}},
+		{"写了要求又附了文件、改了草稿", "work", []transcript.Entry{skill(1, "只看登录\n\n"+tails), done(2, "看完了")},
+			[]string{"主人：只看登录\nagent：看完了"}},
+		{"要求清洗后什么也不剩", "assistant", []transcript.Entry{ent(1, "user", "问"), done(2, "结论"), skill(3, "<system-reminder>注入</system-reminder>"), done(4, "看完了")},
+			[]string{"主人：问", "助手（上一条）：结论\n主人：（运行技能 review）", "助手：看完了"}},
+		{"只靠技能提问", "work", []transcript.Entry{skill(1, "只看登录"), done(2, "看完了")},
+			[]string{"主人：只看登录\nagent：看完了"}},
+		{"与普通主人消息一样清洗", "work", []transcript.Entry{skill(1, "<system-reminder>注入</system-reminder>用 sk-1 登录"+strings.Repeat("长", 2000))},
+			[]string{"主人：用 [密钥] 登录" + strings.Repeat("长", 2000-9) + truncMark}},
+		{"自动触发", "work", []transcript.Entry{ent(1, "user", "问"), done(2, "结论"), skill(3, "[Oryn scheduled run 3 · automatic] 跑日报"), done(4, "跑完")},
+			[]string{"主人：问\nagent：结论\n自动消息：[Oryn scheduled run 3 · automatic] 跑日报\nagent：跑完"}},
+		{"只有自动触发", "work", []transcript.Entry{skill(1, "[Oryn scheduled run 3 · automatic] 跑日报"), done(2, "跑完")}, nil},
+		{"对话里自动触发", "assistant", []transcript.Entry{ent(1, "user", "问"), done(2, "结论"), skill(3, "[Oryn scheduled run 3 · automatic] 跑日报"), done(4, "跑完")},
+			[]string{"主人：问", "助手：跑完"}},
+		{"agent 自己载入的技能", "work", []transcript.Entry{ent(1, "user", "问"), done(2, "结论"), custom(3, "skill-prompt", "agent", "只看登录"), done(4, "补充")},
+			[]string{"主人：问\nagent：结论\n\n补充"}},
+		{"归属为 user 但不是技能", "work", []transcript.Entry{ent(1, "user", "问"), done(2, "结论"), custom(3, "other", "user", "别的内容"), done(4, "补充")},
+			[]string{"主人：问\nagent：结论\n\n补充"}},
+		{"只有 agent 载入的技能", "work", []transcript.Entry{custom(1, "skill-prompt", "agent", "只看登录"), done(2, "看完了")}, nil},
+		{"顾问意见", "work", []transcript.Entry{ent(1, "user", "问"), done(2, "结论"), custom(3, transcript.AdvisorCustomType, "agent", ""), done(4, "更正")},
+			[]string{"主人：问\nagent：结论\n\n更正"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			redact := func(s string) string { return strings.ReplaceAll(s, "sk-1", "[密钥]") }
+			assert.Equal(t, c.want, contents(Build(ThreadMeta{ID: "c", Kind: c.kind}, c.branch, redact)))
+		})
+	}
+}
+
 // TestBuildNoOwner：没有主人消息（纯自动线程、只剩标签块的消息）或 kind 不认识时返回 nil。
 func TestBuildNoOwner(t *testing.T) {
 	branch := []transcript.Entry{

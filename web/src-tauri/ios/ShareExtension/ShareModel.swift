@@ -1,7 +1,8 @@
 // 分享扩展的状态与网络（M52 S3）。三条出路（docs/protocol.md「iOS 分享扩展」）：
 // - 选了已有落点、写了话：上传到落点的池 → postThreadMessage（key = 分享 id；结果未知时用同一个 key 重试一次）→ 提示已发送并关闭；
 // - 选了「新线程」、写了话：上传到附件池 → createThread（new_orb，可带项目；结果未知时不重发）→ 关闭；
-// - 没写话、写的是斜杠命令、超过 50 MiB 或单文件超过池上限、上传 / 投递失败、结果未知、主人中途停止：存成待处理分享，提示打开 Oryn 继续。
+// - 没写话、写的是斜杠命令、超过 50 MiB 或单文件超过池上限、上传 / 投递失败、结果未知、主人中途停止：存成待处理分享，提示打开 Oryn 继续；
+//   投递过而结果未知的另在清单里记 maybeSentAt，提示可能已经收到。
 // 按下主按钮时先把清单写好、整个目录挪进 `intake/<id>/`，再上传：扩展中途被系统结束，下次打开 Oryn 仍能接着处理；发出去之后删掉它。
 // 401（没配对、令牌被吊销）只提示先打开 Oryn 完成连接，并丢弃这次分享（主 App 发现吊销后同样会清空组容器）。
 import Foundation
@@ -285,6 +286,9 @@ final class ShareModel: ObservableObject {
     progress = 1
     status = L10n.t("status.sending")
     let message = IntakeCompose.message(note: manifest.note ?? "", shared: manifest.text)
+    // 先记下再发：没等到应答、或扩展半途被系统结束时，主 App 都知道这份可能已经收到
+    manifest.maybeSentAt = Intake.nowMillis()
+    try? store.update(manifest)
 
     if let threadId {
       let request = api.postMessage(threadId: threadId, message: message, key: id, pool: pool, ids: ids)
@@ -292,31 +296,38 @@ final class ShareModel: ObservableObject {
       if outcome == .unknown && !stopped {
         (outcome, _) = await call(request)
       }
-      guard outcome == .ok else { return fail(outcome) }
+      guard outcome == .ok else { return fail(outcome, posted: manifest) }
       store.remove(id)
       finish(L10n.t("done.sent"))
     } else {
       let (outcome, _) = await call(api.createThread(prompt: message, projectId: projectId, attachments: ids))
-      guard outcome == .ok else { return fail(outcome) }
+      guard outcome == .ok else { return fail(outcome, posted: manifest) }
       store.remove(id)
       finish(L10n.t("done.created"))
     }
   }
 
-  /// 发不出去：401 提示重新连接并丢弃，其余保留为待处理分享。
-  private func fail(_ outcome: IntakeOutcome) {
+  /// 发不出去：401 提示重新连接并丢弃，其余保留为待处理分享。`posted` 是已经投递过的清单：结果未知时说明可能已经收到，
+  /// 确定没受理时去掉「可能已发出」的记号。
+  private func fail(_ outcome: IntakeOutcome, posted: IntakeManifest? = nil) {
     if outcome == .unauthorized {
       store?.remove(id)
       phase = .blocked(L10n.t("blocked.connect"))
       return
     }
+    if var posted {
+      // 这句长，又要主人据此决定要不要重发：多留几秒
+      if outcome == .unknown { return finish(L10n.t("done.savedUnsure"), seconds: 5) }
+      posted.maybeSentAt = nil
+      try? store?.update(posted)
+    }
     finish(L10n.t(stopped ? "done.savedStopped" : "done.savedFailed"))
   }
 
-  private func finish(_ message: String) {
+  private func finish(_ message: String, seconds: Double = 1.2) {
     phase = .done(message)
     Task {
-      try? await Task.sleep(nanoseconds: 1_200_000_000)
+      try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
       context?.completeRequest(returningItems: [], completionHandler: nil)
     }
   }

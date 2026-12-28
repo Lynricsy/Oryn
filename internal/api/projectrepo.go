@@ -84,7 +84,10 @@ func (s *Server) ListProjectRepoCommits(w http.ResponseWriter, r *http.Request, 
 	if !ok {
 		return
 	}
-	out, err := svc.Commits(r.Context(), id, deref(params.Ref), deref(params.Path), deref(params.Cursor), params.Limit)
+	out, err := svc.Commits(r.Context(), id, repos.CommitsQuery{
+		Ref: deref(params.Ref), Path: deref(params.Path), Cursor: deref(params.Cursor), Limit: params.Limit,
+		FirstParent: deref(params.FirstParent), Merge: deref(params.Merge), Q: deref(params.Q), Who: deref(params.Who), Stats: deref(params.Stats),
+	})
 	if err != nil {
 		writeRepoErr(w, r, err)
 		return
@@ -122,11 +125,149 @@ func (s *Server) GetProjectRepoCommitAvatars(w http.ResponseWriter, r *http.Requ
 
 // GetProjectRepoCommitDiff 返回提交里一个文件的 diff。
 func (s *Server) GetProjectRepoCommitDiff(w http.ResponseWriter, r *http.Request, id apigen.ProjectIDPath, sha apigen.RepoShaPath, params apigen.GetProjectRepoCommitDiffParams) {
+	if !validGitDiffContext(w, params.Context) {
+		return
+	}
 	svc, ok := s.reposSvc(w)
 	if !ok {
 		return
 	}
-	out, err := svc.CommitDiff(r.Context(), id, sha, params.Path, deref(params.OldPath))
+	lines := 3
+	if params.Context != nil {
+		lines = *params.Context
+	}
+	out, err := svc.CommitDiff(r.Context(), id, sha, params.Path, deref(params.OldPath), lines)
+	if err != nil {
+		writeRepoErr(w, r, err)
+		return
+	}
+	WriteJSON(w, http.StatusOK, out)
+}
+
+// GetProjectRepoActivity 按天汇总项目仓库主线上的合入。
+func (s *Server) GetProjectRepoActivity(w http.ResponseWriter, r *http.Request, id apigen.ProjectIDPath, params apigen.GetProjectRepoActivityParams) {
+	svc, ok := s.reposSvc(w)
+	if !ok {
+		return
+	}
+	loc, err := time.LoadLocation(params.Tz)
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "invalid_timezone", "时区无效")
+		return
+	}
+	out, err := svc.Activity(r.Context(), id, deref(params.Ref), deref(params.Who), loc)
+	if err != nil {
+		writeRepoErr(w, r, err)
+		return
+	}
+	WriteJSON(w, http.StatusOK, out)
+}
+
+// GetProjectRepoAnalysis 返回项目仓库主线上每次合入改了哪些文件。
+func (s *Server) GetProjectRepoAnalysis(w http.ResponseWriter, r *http.Request, id apigen.ProjectIDPath) {
+	svc, ok := s.reposSvc(w)
+	if !ok {
+		return
+	}
+	out, err := svc.Analysis(r.Context(), id)
+	if err != nil {
+		writeRepoErr(w, r, err)
+		return
+	}
+	WriteJSON(w, http.StatusOK, out)
+}
+
+// GetProjectRepoDelivery 返回项目仓库合入的 PR 各花了多久与检查的情况。
+func (s *Server) GetProjectRepoDelivery(w http.ResponseWriter, r *http.Request, id apigen.ProjectIDPath, params apigen.GetProjectRepoDeliveryParams) {
+	svc, ok := s.reposSvc(w)
+	if !ok {
+		return
+	}
+	out, err := svc.Delivery(r.Context(), id, deref(params.Retry))
+	if err != nil {
+		writeRepoErr(w, r, err)
+		return
+	}
+	WriteJSON(w, http.StatusOK, out)
+}
+
+// GetProjectRepoCounts 返回项目仓库的提交、分支与标签数。
+func (s *Server) GetProjectRepoCounts(w http.ResponseWriter, r *http.Request, id apigen.ProjectIDPath) {
+	svc, ok := s.reposSvc(w)
+	if !ok {
+		return
+	}
+	out, err := svc.Counts(r.Context(), id)
+	if err != nil {
+		writeRepoErr(w, r, err)
+		return
+	}
+	WriteJSON(w, http.StatusOK, out)
+}
+
+// ListProjectRepoBranches 列出项目仓库的分支与各自的状态。
+func (s *Server) ListProjectRepoBranches(w http.ResponseWriter, r *http.Request, id apigen.ProjectIDPath, params apigen.ListProjectRepoBranchesParams) {
+	svc, ok := s.reposSvc(w)
+	if !ok {
+		return
+	}
+	out, err := svc.Branches(r.Context(), id, deref(params.Retry))
+	if err != nil {
+		writeRepoErr(w, r, err)
+		return
+	}
+	WriteJSON(w, http.StatusOK, out)
+}
+
+// ListProjectRepoTags 列出项目仓库的版本。
+func (s *Server) ListProjectRepoTags(w http.ResponseWriter, r *http.Request, id apigen.ProjectIDPath) {
+	svc, ok := s.reposSvc(w)
+	if !ok {
+		return
+	}
+	out, err := svc.Tags(r.Context(), id)
+	if err != nil {
+		writeRepoErr(w, r, err)
+		return
+	}
+	WriteJSON(w, http.StatusOK, out)
+}
+
+// GetProjectRepoReleaseNotes 返回一个标签的发布说明。
+func (s *Server) GetProjectRepoReleaseNotes(w http.ResponseWriter, r *http.Request, id apigen.ProjectIDPath, params apigen.GetProjectRepoReleaseNotesParams) {
+	svc, ok := s.reposSvc(w)
+	if !ok {
+		return
+	}
+	out, err := svc.ReleaseNotes(r.Context(), id, params.Tag, deref(params.Retry))
+	if err != nil {
+		writeRepoErr(w, r, err)
+		return
+	}
+	WriteJSON(w, http.StatusOK, out)
+}
+
+// CompareProjectRepo 返回两个版本之间的合入与文件差异。
+func (s *Server) CompareProjectRepo(w http.ResponseWriter, r *http.Request, id apigen.ProjectIDPath, params apigen.CompareProjectRepoParams) {
+	svc, ok := s.reposSvc(w)
+	if !ok {
+		return
+	}
+	out, err := svc.Compare(r.Context(), id, deref(params.From), deref(params.To))
+	if err != nil {
+		writeRepoErr(w, r, err)
+		return
+	}
+	WriteJSON(w, http.StatusOK, out)
+}
+
+// ListProjectRepoPaths 列出项目仓库镜像在 ref 下全部文件的路径。
+func (s *Server) ListProjectRepoPaths(w http.ResponseWriter, r *http.Request, id apigen.ProjectIDPath, params apigen.ListProjectRepoPathsParams) {
+	svc, ok := s.reposSvc(w)
+	if !ok {
+		return
+	}
+	out, err := svc.Paths(r.Context(), id, deref(params.Ref))
 	if err != nil {
 		writeRepoErr(w, r, err)
 		return

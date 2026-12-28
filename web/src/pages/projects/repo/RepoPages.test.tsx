@@ -18,9 +18,10 @@ import { projects } from "../../../mock/fixtures";
 import { MockServer } from "../../../mock/server";
 import { Where } from "../projects-test-kit";
 import { BranchesPage } from "./BranchesPage";
+import { commitHeading, splitTrailers } from "./CommitLead";
 import { CommitsPage } from "./CommitsPage";
 import { FilesPage } from "./FilesPage";
-import { TagsPage } from "./TagsPage";
+import { barMax, TagsPage } from "./TagsPage";
 
 const download = vi.hoisted(() => vi.fn());
 vi.mock("../../../lib/artifacts/download", () => ({ downloadUrl: download }));
@@ -34,6 +35,8 @@ let urls: URL[];
 
 beforeEach(() => {
 	window.innerWidth = 1280;
+	// 连成一页的改动按可见高度挂行，jsdom 里没有高度
+	vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600);
 	server = new MockServer();
 	urls = [];
 	download.mockReset();
@@ -54,6 +57,7 @@ beforeEach(() => {
 
 afterEach(() => {
 	vi.unstubAllGlobals();
+	vi.restoreAllMocks();
 	window.innerWidth = 1024;
 });
 
@@ -96,6 +100,15 @@ async function mainCommits(): Promise<{ sha: string; subject: string }[]> {
 	return body.commits;
 }
 
+it("只拿走说明末尾的署名行，正文里的同样写法不动", () => {
+	const text = "格式：\n```\nCo-authored-by: 示例\n```\n改完了";
+	expect(
+		splitTrailers(
+			`${text}\n\nCo-authored-by: A <a@x>\nSigned-off-by: B <b@x>\n`,
+		),
+	).toEqual({ text, people: ["A <a@x>", "B <b@x>"] });
+});
+
 describe("提交子页", () => {
 	it("宽屏：列表与详情同时在，选中的行高亮", async () => {
 		const [head] = await mainCommits();
@@ -114,12 +127,27 @@ describe("提交子页", () => {
 		).not.toBeInTheDocument();
 	});
 
-	it("宽屏没选提交时右侧是提示；点行进详情，链接保留 ?ref=", async () => {
+	it("?path= 只列改过它的提交，去掉后回到全部", async () => {
+		mount(`/projects/${ORYN}/commits?ref=main&path=README.md`);
+		const some = await screen.findAllByTestId("repo-commit-row");
+		expect(some.length).toBeLessThan((await mainCommits()).length);
+		fireEvent.click(screen.getByRole("button", { name: "看全部提交" }));
+		await waitFor(() =>
+			expect(screen.getAllByTestId("repo-commit-row").length).toBeGreaterThan(
+				some.length,
+			),
+		);
+	});
+
+	it("宽屏没选提交时右侧是最新一条；点行进详情，链接保留 ?ref=", async () => {
 		mount(`/projects/${ORYN}/commits?ref=feature%2Frepo-browser`);
-		expect(await screen.findByText("选择一个提交查看改动")).toBeInTheDocument();
 		const rows = await screen.findAllByTestId("repo-commit-row");
 		expect(rows).toHaveLength(8);
-		const first = rows[0] as HTMLElement;
+		expect(
+			within(rows[0] as HTMLElement).getByRole("link", { current: "page" }),
+		).toBeInTheDocument();
+		expect(await screen.findByTestId("repo-commit-detail")).toBeInTheDocument();
+		const first = rows[1] as HTMLElement;
 		fireEvent.click(within(first).getAllByRole("link")[0] as HTMLElement);
 		await waitFor(() =>
 			expect(screen.getByTestId("where").textContent).toBe(
@@ -129,13 +157,47 @@ describe("提交子页", () => {
 		expect(await screen.findByTestId("repo-commit-detail")).toBeInTheDocument();
 	});
 
-	it("窄屏只有详情，返回钮回到列表", async () => {
+	it("有 role 的提交写 role 的名字并链到线程；只看这个 role 时列表与地址都跟着变", async () => {
+		mount(`/projects/${ORYN}/commits`);
+		const all = await screen.findAllByTestId("repo-commit-row");
+		const mine = all.filter((r) =>
+			within(r).queryByRole("link", { name: "思考" }),
+		);
+		expect(mine.length).toBeGreaterThan(0);
+		expect(mine.length).toBeLessThan(all.length);
+		expect(
+			within(mine[0] as HTMLElement)
+				.getByRole("link", { name: "思考" })
+				.getAttribute("href"),
+		).toMatch(/^\/t\/T-/);
+		fireEvent.click(await screen.findByRole("button", { name: "只看 思考" }));
+		await waitFor(() =>
+			expect(screen.getAllByTestId("repo-commit-row")).toHaveLength(
+				mine.length,
+			),
+		);
+		expect(screen.getByTestId("where").textContent).toBe(
+			`/projects/${ORYN}/commits?who=role%3Aslow`,
+		);
+	});
+
+	it("搜索：找不到时说没有找到", async () => {
+		mount(`/projects/${ORYN}/commits`);
+		await screen.findAllByTestId("repo-commit-row");
+		fireEvent.change(screen.getByTestId("repo-find"), {
+			target: { value: "zzz-nothing" },
+		});
+		expect(await screen.findByText("没有找到")).toBeInTheDocument();
+	});
+
+	it("窄屏只有详情，页头的「提交」回到列表", async () => {
 		window.innerWidth = 390;
 		const [head] = await mainCommits();
 		mount(`/projects/${ORYN}/commits/${head?.sha}`);
 		const detail = await screen.findByTestId("repo-commit-detail");
 		expect(screen.queryByTestId("repo-commit-list")).not.toBeInTheDocument();
-		fireEvent.click(within(detail).getByRole("button", { name: "返回" }));
+		expect(detail).toBeInTheDocument();
+		fireEvent.click(screen.getByRole("link", { name: "提交" }));
 		await waitFor(() =>
 			expect(screen.getByTestId("where").textContent).toBe(
 				`/projects/${ORYN}/commits`,
@@ -156,19 +218,54 @@ describe("提交子页", () => {
 		expect(
 			await within(detail).findByText(/顺手 trim 掉首尾空白/),
 		).toBeInTheDocument();
-		expect(within(detail).getByTestId("repo-commit-thread")).toHaveTextContent(
+		expect(within(detail).getByTestId("repo-commit-thread")).toHaveAttribute(
+			"title",
 			"由该线程推送",
 		);
 		const parent = commits[at + 1];
 		expect(
 			within(detail).getByRole("link", { name: parent?.sha.slice(0, 7) }),
 		).toHaveAttribute("href", `/projects/${ORYN}/commits/${parent?.sha}`);
-		expect(within(detail).getByText("1 个文件变更")).toBeInTheDocument();
-		expect(await within(detail).findByTestId("diff-rows")).toBeInTheDocument();
+		await waitFor(() =>
+			expect(detail.querySelector("[data-row]")).not.toBeNull(),
+		);
 		fireEvent.click(
 			within(detail).getByRole("button", { expanded: true }) as HTMLElement,
 		);
-		expect(within(detail).queryByTestId("diff-rows")).not.toBeInTheDocument();
+		expect(detail.querySelector("[data-row]")).toBeNull();
+	});
+
+	it("右边写的是谁做的，和左边列表选中的那行一致", async () => {
+		mount(`/projects/${ORYN}/commits`);
+		const rows = await screen.findAllByTestId("repo-commit-row");
+		const row = rows.find((x) =>
+			within(x).queryByRole("link", { name: "思考" }),
+		) as HTMLElement;
+		fireEvent.click(within(row).getAllByRole("link")[0] as HTMLElement);
+		await waitFor(() =>
+			expect(screen.getByTestId("repo-commit-who")).toHaveTextContent("思考"),
+		);
+	});
+
+	it("没有改动文件的提交：标题照常在，写明没有改动", async () => {
+		const [head] = await mainCommits();
+		const handle = server.handleFetch.bind(server);
+		vi.spyOn(server, "handleFetch").mockImplementation(async (req) => {
+			const res = await handle(req);
+			if (!res || !new URL(req.url).pathname.endsWith(`/commits/${head?.sha}`))
+				return res;
+			return Response.json({
+				...(await res.json()),
+				files: [],
+				additions: 0,
+				deletions: 0,
+			});
+		});
+		mount(`/projects/${ORYN}/commits/${head?.sha}`);
+		expect(await screen.findByText("没有改动文件")).toBeInTheDocument();
+		expect(
+			screen.getByRole("heading", { name: head?.subject }),
+		).toBeInTheDocument();
 	});
 
 	it("ref 选择写进 ?ref=", async () => {
@@ -187,10 +284,44 @@ describe("提交子页", () => {
 	});
 });
 
+describe("版本横条的满格", () => {
+	it.each([
+		["相差不到两倍时等比到最大", [200, 126, 2], 200],
+		["特别大的一版封顶，第二名占八成", [1148, 129, 3], 161.25],
+		["只有一版", [5], 5],
+		["都没有提交", [0, 0], 1],
+	])("%s", (_, counts, want) => {
+		expect(barMax(counts)).toBe(want);
+	});
+});
+
+describe("提交详情的标题", () => {
+	it.each([
+		[
+			"Merge pull request #604 from acme/switch",
+			"feat(web): 💄 开关换成宽滑块",
+			{ title: "开关换成宽滑块", pull: 604, body: "" },
+		],
+		[
+			"merge(web): 🔀 提问卡点得到 (#601)",
+			"fix(web): 🐛 提问卡点得到\n\n补一句",
+			{ title: "提问卡点得到", pull: 601, body: "补一句" },
+		],
+		[
+			"Merge pull request #9 from acme/x",
+			"",
+			{ title: "Merge pull request #9 from acme/x", pull: 9, body: "" },
+		],
+		["lib: greet", "顺手 trim", { title: "lib: greet", body: "顺手 trim" }],
+	])("%s", (subject, body, want) => {
+		expect(commitHeading(subject, body)).toEqual(want);
+	});
+});
+
 describe("分支与标签子页", () => {
 	it("分支：默认分支第一并带「默认」，文件入口带 ?ref=", async () => {
 		mount(`/projects/${ORYN}/branches`);
-		const rows = await screen.findAllByTestId("repo-ref-row");
+		const rows = await screen.findAllByTestId("repo-branch");
 		expect(rows.map((r) => r.dataset.ref)).toEqual([
 			"main",
 			"feature/repo-browser",
@@ -202,23 +333,73 @@ describe("分支与标签子页", () => {
 			within(rows[1] as HTMLElement).queryByText("默认"),
 		).not.toBeInTheDocument();
 		expect(
-			within(rows[1] as HTMLElement).getByRole("link", { name: "文件" }),
+			within(rows[1] as HTMLElement).getByRole("link", {
+				name: "feature/repo-browser 的文件",
+			}),
 		).toHaveAttribute(
 			"href",
 			`/projects/${ORYN}/files?ref=feature%2Frepo-browser`,
 		);
 		expect(
 			within(screen.getByTestId("repo-nav")).getByRole("link", {
-				name: "分支",
+				name: /^分支/,
 				current: "page",
 			}),
 		).toBeInTheDocument();
 	});
 
-	it("标签：列出 v0.1.0", async () => {
+	it("分支：卡上写检查、领先落后与 PR；?show= 只看一类", async () => {
+		mount(`/projects/${ORYN}/branches?show=open`);
+		const card = await screen.findByTestId("repo-branch");
+		expect(card.dataset.ref).toBe("feature/repo-browser");
+		expect(within(card).getByText("检查中 4/7")).toBeInTheDocument();
+		expect(
+			within(card).getByRole("img", { name: /^比 main 多 1 个、/ }),
+		).toBeInTheDocument();
+		expect(within(card).getByRole("link", { name: "#12" })).toHaveAttribute(
+			"target",
+			"_blank",
+		);
+		fireEvent.click(screen.getByRole("button", { name: "已结束" }));
+		expect(await screen.findByText("没有找到")).toBeInTheDocument();
+		expect(screen.queryByTestId("repo-branch")).not.toBeInTheDocument();
+	});
+
+	it("标签：默认打开最近一版，左边另有还没发布的", async () => {
 		mount(`/projects/${ORYN}/tags`);
-		const rows = await screen.findAllByTestId("repo-ref-row");
-		expect(rows.map((r) => r.dataset.ref)).toEqual(["v0.1.0"]);
+		const list = await screen.findByTestId("repo-versions");
+		expect(
+			within(list)
+				.getAllByRole("button")
+				.map((b) => b.dataset.version),
+		).toEqual(["HEAD", "v0.1.0"]);
+		const detail = await screen.findByTestId("repo-version");
+		expect(
+			within(detail).getByRole("heading", { name: "v0.1.0" }),
+		).toBeInTheDocument();
+		expect(
+			within(detail).getByRole("link", { name: "看文件" }),
+		).toHaveAttribute("href", `/projects/${ORYN}/files?ref=v0.1.0`);
+		fireEvent.click(
+			await within(detail).findByRole("button", { name: "发布说明" }),
+		);
+		expect(
+			await within(detail).findByText("能跟人打招呼了"),
+		).toBeInTheDocument();
+		fireEvent.click(within(list).getByRole("button", { name: /未发布/ }));
+		expect(await screen.findByText("v0.1.0 之后")).toBeInTheDocument();
+	});
+
+	it("标签：窄屏先是列表，点开是详情，返回回到列表", async () => {
+		window.innerWidth = 390;
+		mount(`/projects/${ORYN}/tags`);
+		const list = await screen.findByTestId("repo-versions");
+		expect(screen.queryByTestId("repo-version")).not.toBeInTheDocument();
+		fireEvent.click(within(list).getByRole("button", { name: /v0.1.0/ }));
+		const detail = await screen.findByTestId("repo-version");
+		expect(screen.queryByTestId("repo-versions")).not.toBeInTheDocument();
+		fireEvent.click(within(detail).getByRole("button", { name: "返回" }));
+		expect(await screen.findByTestId("repo-versions")).toBeInTheDocument();
 	});
 
 	it("镜像不可读时只有一条说明", async () => {
@@ -243,6 +424,69 @@ describe("文件子页", () => {
 		expect(
 			within(nav).getByRole("link", { name: "docs", current: "page" }),
 		).toBeInTheDocument();
+	});
+
+	it("根目录没有路径导航，表头是最近一次提交，下面接着 README", async () => {
+		mount(`/projects/${ORYN}/files`);
+		expect(await screen.findByTestId("repo-head-commit")).toBeInTheDocument();
+		expect(await screen.findByTestId("project-readme")).toBeInTheDocument();
+		expect(screen.queryByTestId("repo-path")).not.toBeInTheDocument();
+		expect(screen.queryByRole("tree")).not.toBeInTheDocument();
+	});
+
+	it("打开文件才出现文件树，各级目录已展开；在树里点别的文件就换过去", async () => {
+		mount(`/projects/${ORYN}/files/docs/guide.md?ref=main`);
+		const tree = await screen.findByRole("tree");
+		expect(
+			await within(tree).findByRole("treeitem", { name: /guide\.md/ }),
+		).toHaveAttribute("aria-selected", "true");
+		fireEvent.click(within(tree).getByRole("treeitem", { name: /README\.md/ }));
+		await waitFor(() =>
+			expect(screen.getByTestId("where").textContent).toBe(
+				`/projects/${ORYN}/files/README.md?ref=main`,
+			),
+		);
+	});
+
+	it("历史：列出改过这个文件的提交，行链接带着路径", async () => {
+		mount(`/projects/${ORYN}/files/README.md?ref=main`);
+		fireEvent.click(await screen.findByRole("button", { name: "历史" }));
+		const rows = await screen.findAllByTestId("repo-commit-row");
+		expect(screen.getByTestId("where").textContent).toContain("view=history");
+		expect(rows.length).toBeLessThan((await mainCommits()).length);
+		expect(
+			within(rows[0] as HTMLElement).getAllByRole("link")[0],
+		).toHaveAttribute(
+			"href",
+			`/projects/${ORYN}/commits/${rows[0]?.dataset.sha}?ref=main&path=README.md`,
+		);
+	});
+
+	it("找文件：按名字在整个仓库里找，回车打开第一个", async () => {
+		mount(`/projects/${ORYN}/files`);
+		const input = await screen.findByTestId("repo-find");
+		fireEvent.change(input, { target: { value: "guide" } });
+		const hits = await screen.findByTestId("repo-file-hits");
+		expect(within(hits).getAllByRole("link")[0]).toHaveAttribute(
+			"href",
+			`/projects/${ORYN}/files/docs/guide.md?ref=main`,
+		);
+		fireEvent.keyDown(input, { key: "Enter" });
+		await waitFor(() =>
+			expect(screen.getByTestId("where").textContent).toBe(
+				`/projects/${ORYN}/files/docs/guide.md?ref=main`,
+			),
+		);
+		expect(input).toHaveValue("");
+	});
+
+	it("这个版本里没有的路径：说明并能回到根目录", async () => {
+		mount(`/projects/${ORYN}/files/nope/gone.go?ref=main`);
+		expect(await screen.findByText("这个版本里没有它")).toBeInTheDocument();
+		expect(screen.getByRole("link", { name: "回到根目录" })).toHaveAttribute(
+			"href",
+			`/projects/${ORYN}/files?ref=main`,
+		);
 	});
 
 	it("文件：只读的 FileViewer，没有保存按钮；Markdown 的相对链接与图片按文件所在目录解析", async () => {

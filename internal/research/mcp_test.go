@@ -115,6 +115,30 @@ func TestMcpLongReportSettles(t *testing.T) {
 	assert.Equal(t, started.UnixMilli(), *cur, "成功后游标推进到运行开始时")
 }
 
+// 报告交过之后顾问又插话，补的那句里没有 json：照样按报告结算；补的那段另给了 json 时用新的。
+func TestReportSettlesWithTrailingNote(t *testing.T) {
+	for _, c := range []struct {
+		note   string
+		want   int
+		status string
+	}{
+		{"核对过了，不用改。", 1, "completed"},
+		{"```json\n{\"findings\":[],\"unavailable\":[]}\n```", 0, "completed"},
+		{"```json\n{\"findings\":[\n```", 0, "failed"},
+	} {
+		f := newFixture(t)
+		f.enable(mcpOnly(map[string][]string{"mail": {"list_messages"}}))
+		f.s.step(f.ctx)
+		d := f.host.lastDelivery(t)
+		report := "```json\n{\"findings\":[{\"title\":\"t\",\"summary\":\"s\",\"source\":\"mail\"}],\"unavailable\":[]}\n```"
+		f.s.TurnEnded(threads.TurnEvent{Tag: d.runID, Status: threads.TurnCompleted, HasText: true, Text: report + "\n\n" + c.note, Replies: []string{report, c.note}})
+		f.s.step(f.ctx)
+		status, _, errMsg := f.run(d.runID)
+		assert.Equal(t, c.status, status, errMsg)
+		assert.Len(t, f.host.findings, c.want)
+	}
+}
+
 // 所选服务器在研究员里没就绪：不投递提示词、运行失败、游标不动、停掉研究员，冷却一个周期后再试。
 func TestMcpNotReadySkipsDelivery(t *testing.T) {
 	f := newFixture(t)

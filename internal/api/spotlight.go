@@ -63,7 +63,7 @@ func spotlightLogRef(row db.ListEntriesRangeRow, params apigen.GetThreadSpotligh
 		o = call.Inner.Spotlight.Original
 	}
 	ref := o.URL
-	if params.Variant == apigen.Shaped {
+	if params.Variant == apigen.GetThreadSpotlightParamsVariantShaped {
 		ref = o.ShapedURL
 	}
 	if !spotlightURL.MatchString(ref) {

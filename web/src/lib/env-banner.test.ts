@@ -241,6 +241,19 @@ describe("修复提示词", () => {
 		expect(text).toContain(".oryn/resume");
 	});
 
+	it("日志与错误里的密钥引用不生效", () => {
+		const text = buildEnvPrompt(
+			{
+				kind: "run_failed",
+				key: "k",
+				run: run({ ok: false, error: "缺少 @s:one" }),
+			},
+			"echo @s:two",
+		);
+		expect(text).not.toContain("@s:");
+		expect(text).toContain("echo @ s:two");
+	});
+
 	it("过慢与缺少配置也点名技能", () => {
 		const slow = buildEnvPrompt(
 			{ kind: "slow_setup", key: "k", run: run({ durationMs: 300_000 }) },

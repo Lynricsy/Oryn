@@ -28,6 +28,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/artifacts/sample"
 	"github.com/Lynricsy/Oryn/internal/attachments"
 	"github.com/Lynricsy/Oryn/internal/auth"
+	"github.com/Lynricsy/Oryn/internal/billing"
 	"github.com/Lynricsy/Oryn/internal/bots"
 	"github.com/Lynricsy/Oryn/internal/bots/importer"
 	"github.com/Lynricsy/Oryn/internal/boxes"
@@ -35,11 +36,16 @@ import (
 	"github.com/Lynricsy/Oryn/internal/browserrelay"
 	"github.com/Lynricsy/Oryn/internal/cfgkeep"
 	"github.com/Lynricsy/Oryn/internal/cfgsync"
+	"github.com/Lynricsy/Oryn/internal/characters"
+	"github.com/Lynricsy/Oryn/internal/charmaker"
 	"github.com/Lynricsy/Oryn/internal/composer"
 	"github.com/Lynricsy/Oryn/internal/config"
 	"github.com/Lynricsy/Oryn/internal/coord"
 	"github.com/Lynricsy/Oryn/internal/coordhost"
+	"github.com/Lynricsy/Oryn/internal/crosscheck"
 	"github.com/Lynricsy/Oryn/internal/desktop"
+	"github.com/Lynricsy/Oryn/internal/diskwatch"
+	"github.com/Lynricsy/Oryn/internal/egress"
 	"github.com/Lynricsy/Oryn/internal/favicon"
 	"github.com/Lynricsy/Oryn/internal/gate"
 	"github.com/Lynricsy/Oryn/internal/geoip"
@@ -68,6 +74,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/providerlogin"
 	"github.com/Lynricsy/Oryn/internal/realtime"
 	"github.com/Lynricsy/Oryn/internal/recap"
+	"github.com/Lynricsy/Oryn/internal/redact"
 	"github.com/Lynricsy/Oryn/internal/refs"
 	"github.com/Lynricsy/Oryn/internal/repos"
 	"github.com/Lynricsy/Oryn/internal/research"
@@ -159,6 +166,10 @@ type Server struct {
 	Attachments *attachments.Service
 	// Library 是全局助手文件库（M13）。
 	Library *library.Service
+	// Characters 是自己做的角色（角色库）。
+	Characters *characters.Service
+	// CharMaker 做新角色、改做好的角色。
+	CharMaker *charmaker.Maker
 	// LibrarySync 把文件库同步进协调宿主，并从 orb 取回文件（M13）。
 	LibrarySync *library.Syncer
 	// Artifacts 是 M14 的 artifact 存储与版本（实时通知经 Hub）。
@@ -220,8 +231,12 @@ type Server struct {
 	// Patrol 是 M49 的巡视与建议（按规则，不调模型）。
 	Patrol *patrol.Service
 	Recap  *recap.Service
+	// Disk 看数据目录所在的盘，快满时在收件箱与设置里提醒
+	Disk   *diskwatch.Watcher
 	Hub    *realtime.Hub
 	Notify *notify.Service
+	// Checks 是「做完换人查」。
+	Checks *crosscheck.Service
 	// Research 是 M26 全局助手的后台研究。
 	Research *research.Service
 	Share    *share.Service
@@ -356,10 +371,11 @@ func (s *Server) init(ctx context.Context) error {
 		s.Orbs.SetProviderHandler(s.ProviderLogins.Handler)
 		s.ProviderLogins.Restore()
 	}
+	s.Orbs.SetBuiltinBilling(s.builtinBilling)
 	// 线程服务须在 orb 服务接受 link / 发出事件之前构造：它在构造时注册 entries.* / agent.* 处理器
 	s.Threads = threads.New(threads.Config{
 		DataDir: cfg.DataDir, WakeOnFocus: live.Idle.WakeOnFocus, PortalURLTemplate: threadPortalTemplate, Memory: lazyMemory{s},
-		Projects: s.ProjectHomes,
+		Projects: s.ProjectHomes, Billing: s.Orbs.ModelBilling,
 		BoxThreadsChanged: func() {
 			if s.Boxes != nil {
 				s.Boxes.Touch()
@@ -399,14 +415,22 @@ func (s *Server) init(ctx context.Context) error {
 	}}, s.Store)
 	s.Threads.SetLinks(s.Links)
 	// M41：Bot 的身份与技能；M44 加专职 Bot 的列表变化与归档连带（主线、卡片、定时）。s.Hub、s.Coord 在后面才构造，回调晚绑定
+	identityChanged := func(botID string) {
+		if s.Hub != nil {
+			s.Hub.AssistantIdentityChanged(botID)
+		}
+		if s.Coord != nil {
+			s.Coord.OnBotChanged(context.Background(), botID)
+		}
+	}
+	if s.Characters, err = characters.New(s.Store, cfg.DataDir, identityChanged); err != nil {
+		return fmt.Errorf("characters: %w", err)
+	}
 	s.Bots = bots.New(bots.Config{
-		IdentityChanged: func(botID string) {
-			if s.Hub != nil {
-				s.Hub.AssistantIdentityChanged(botID)
-			}
-			if s.Coord != nil {
-				s.Coord.OnBotChanged(context.Background(), botID)
-			}
+		IdentityChanged: identityChanged,
+		CharacterStill: func(ctx context.Context, id string) (string, bool) {
+			still, err := s.Characters.Still(ctx, id)
+			return still, err == nil
 		},
 		Changed: func() {
 			if s.Hub != nil {
@@ -702,6 +726,27 @@ func (s *Server) init(ctx context.Context) error {
 	})
 	s.Coord.SetResearch(s.Research, s.Research)
 	s.Threads.AddObserver(s.Research)
+	s.Checks = crosscheck.New(s.Store, s.Threads, s.Orbs, s.Notify, func() []agentcfg.KnownRole {
+		b, _, err := s.Home.Get(agentcfg.ConfigFile)
+		if err != nil {
+			return nil
+		}
+		known, _ := agentcfg.ParseKnownRoles(b)
+		return known
+	})
+	s.Notify.SetReviews(s.Checks.Holding)
+	s.Coord.SetReviews(s.Checks)
+	s.Checks.SetMoved(s.Coord.ReviewMoved)
+	s.Threads.SetReviewAnswered(s.Checks.Answered)
+	s.Threads.SetKnownSecrets(known)
+	s.Checks.SetSecrets(func(ctx context.Context) (*redact.Redactor, error) {
+		set, err := known.Load(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return set.Redactor, nil
+	})
+	s.Threads.AddObserver(s.Checks)
 	// M14：GitHub 集成（webhook、轮询、回流在 Run 里；线程按自动化身份给新 orb 取 GitHub 身份）
 	s.GitHub = github.New(github.Config{
 		PublicURL: cfg.PublicURL, APIURL: cfg.GitHub.APIURL, WebURL: cfg.GitHub.WebURL, Box: box, Changed: s.Hub.GitHubChanged,
@@ -773,6 +818,9 @@ func (s *Server) init(ctx context.Context) error {
 	s.Coord.SetRooms(s.Rooms, rooms.NewJudge(smolCaller))
 	// 主线回合标题（缺省开，开关在全局助手设置）：回合结束后用同一个 smol 入口在后台写标题与一句结果，生成后推 main.turn_title
 	s.Coord.SetTurnTitles(smolCaller, s.Hub.MainTurnTitle)
+	if err := s.setCharMaker(cfg.DataDir, memRoutes); err != nil {
+		return fmt.Errorf("character maker: %w", err)
+	}
 	// 通知摘要（缺省关闭，开关、超时、模型与思考档位在设置页）：独立于 smol，设置里没选模型时只用 config.yml 的 default 角色
 	s.Notify.SetSummaryModel(gate.NewCaller(gate.Config{
 		Upstream: memRoutes,
@@ -898,12 +946,16 @@ func (s *Server) init(ctx context.Context) error {
 	s.Coord.SetPatrol(s.Patrol)
 	// M54 每日回顾：到点汇总、交给 coord 投进主线；设置与运行变化 → attention.changed
 	s.Recap = recap.New(recap.Config{Now: scheduleNow, Poster: s.Coord, Changed: s.Hub.AttentionChanged}, s.Store)
+	s.Disk = diskwatch.New(cfg.DataDir, s.Hub.AttentionChanged)
 	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	go s.Disk.Run(runCtx)
 	go s.Jobs.Run(runCtx)
 	go s.Orbs.Run(runCtx)
 	go s.Auth.Run(runCtx)
 	go s.Attachments.Run(runCtx)
 	go s.Library.Run(runCtx)
+	go s.Characters.Run(runCtx)
+	go s.CharMaker.Run(runCtx)
 	go s.Artifacts.Run(runCtx)
 	// M32 Office 编辑：配置了引擎时接上；会话与占用的清扫总在跑（去掉引擎配置后也要释放遗留的占用）
 	if oc := cfg.Artifacts.Office; oc.Enabled() {
@@ -921,6 +973,7 @@ func (s *Server) init(ctx context.Context) error {
 	go s.Coord.Run(runCtx)
 	s.Threads.ResumeSends()
 	go s.Research.Run(runCtx)
+	go s.Checks.Run(runCtx)
 	go s.Stats.Run(runCtx)
 	go s.Work.Run(runCtx)
 	go s.GitHub.Run(runCtx)
@@ -944,6 +997,12 @@ func (s *Server) init(ctx context.Context) error {
 	go func() {
 		if err := threads.BackfillFacts(runCtx, s.Store, nil, false); err != nil && runCtx.Err() == nil {
 			slog.Warn("统计事实行回填失败", "err", err)
+		}
+	}()
+	// 升级前的线程在后台补上模型 role（可中断，下次启动从游标续作；补完后不再运行）
+	go func() {
+		if err := s.Threads.BackfillModelRoles(runCtx); err != nil && runCtx.Err() == nil {
+			slog.Warn("旧线程的模型 role 回填失败", "err", err)
 		}
 	}()
 	// 对话内容索引版本不符时在后台回填（可中断，下次启动从游标续作）；期间新条目照常由触发器入索引
@@ -1059,6 +1118,7 @@ func (s *Server) init(ctx context.Context) error {
 	s.API.Rooms = &api.RoomsDeps{Service: s.Rooms}
 	s.API.Attachments = &api.AttachmentsDeps{Service: s.Attachments}
 	s.API.Library = &api.LibraryDeps{Service: s.Library}
+	s.API.Characters = &api.CharactersDeps{Service: s.Characters, Maker: s.CharMaker}
 	s.API.Shares = &api.ShareDeps{Service: s.Share}
 	s.API.Notify = &api.NotifyDeps{Service: s.Notify}
 	s.API.Desktop = &api.DesktopDeps{Service: s.Desktop}
@@ -1066,6 +1126,7 @@ func (s *Server) init(ctx context.Context) error {
 	s.API.BrowserRelay = &api.BrowserRelayDeps{Service: s.BrowserRelay}
 	s.API.Coord = &api.CoordDeps{Service: s.Coord, Host: s.Host}
 	s.API.Research = &api.ResearchDeps{Service: s.Research}
+	s.API.Checks = s.Checks
 	s.API.Schedules = &api.ScheduleDeps{Service: s.Schedules}
 	s.API.Stats = &api.StatsDeps{Service: s.Stats}
 	s.API.Ops = &api.OpsDeps{Conf: s.Ops}
@@ -1077,6 +1138,7 @@ func (s *Server) init(ctx context.Context) error {
 	s.API.Composer = &api.ComposerDeps{Service: s.Composer}
 	s.API.Patrol = &api.PatrolDeps{Service: s.Patrol}
 	s.API.Recap = &api.RecapDeps{Service: s.Recap}
+	s.API.DiskLow = s.Disk.Low
 	s.API.SSH = &api.SSHDeps{Service: s.SSH}
 	s.API.Boxes = &api.BoxesDeps{Service: s.Boxes}
 	s.API.Sandboxes = &api.SandboxesDeps{Service: s.Sandboxes}
@@ -1126,6 +1188,17 @@ func (s *Server) Close() {
 		s.closers[i]()
 	}
 	s.closers = nil
+}
+
+// builtinBilling 是内置网关 key 此刻的计费方式。
+func (s *Server) builtinBilling(key string) billing.Mode {
+	switch {
+	case key == egress.BuiltinAntigravity:
+		return s.Antigravity.Billing()
+	case s.ProviderLogins != nil:
+		return s.ProviderLogins.Billing(key)
+	}
+	return billing.Unknown
 }
 
 // modelBuiltins 汇总控制面已启用的网关，不含实际凭据。

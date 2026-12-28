@@ -3,17 +3,19 @@
  * 因此即便图片数据可疑也不会成为同源的活动文档）。
  * 同时支持单图（`src` + `alt`）与多图画廊（`images` + `initialIndex`）。
  *
- * 「标注副本」（T28）：在线程页（路由带 `threadId`）里打开时，顶栏可把当前图片标注成一份副本，作为新附件放进这个线程的草稿
+ * 「标注副本」（T28）：在对话里打开时（路由带 `threadId`，或 Bot 主线、Space 对话给出的线程），顶栏可把当前图片标注成一份副本，作为新附件放进这个线程的草稿
  * （原图不动，也不随消息发送）。调用方可用 `onAnnotate` 接管（如输入区附件条：副本替换附件），传 `null` 关掉入口。
  */
 import {
 	type HTMLAttributeReferrerPolicy,
 	type ReactNode,
+	useContext,
 	useEffect,
 	useRef,
 	useState,
 } from "react";
 import { useParams } from "react-router";
+import { ConversationThreadContext } from "../../lib/conversation-thread";
 import { annotateImage } from "../../state/annotating";
 import type { QueuedRef } from "../../state/queued-image";
 import { ImageLightbox, type LightboxImage } from "./ImageLightbox";
@@ -54,7 +56,8 @@ export type ImageViewerProps = {
 );
 
 export function ImageViewer(props: ImageViewerProps): ReactNode {
-	const { threadId } = useParams();
+	const params = useParams();
+	const threadId = useContext(ConversationThreadContext) ?? params.threadId;
 	const images: readonly LightboxImage[] = props.images ?? [
 		{
 			src: props.src,
@@ -75,7 +78,11 @@ export function ImageViewer(props: ImageViewerProps): ReactNode {
 	const annotate = async (image: LightboxImage | undefined) => {
 		if (!threadId || !image) return;
 		setAnnotating(true);
-		const done = await annotateImage({ threadId, image, queued: props.queued });
+		const done = await annotateImage({
+			threadId,
+			image,
+			queued: props.queued,
+		});
 		// 标注器挂在 App 根上：打开它的地方可能已经不在了
 		if (!mounted.current) return;
 		// 取消回到查看器

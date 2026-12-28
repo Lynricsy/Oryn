@@ -119,15 +119,17 @@ func helloOf(t *testing.T, cp *fakeCP) apigen.LinkCtlHelloParams {
 func TestRunnerStartupTouchesNothingOrbSpecific(t *testing.T) {
 	f := newRunnerHome(t)
 	f.initRepo(t)
-	egress := freeAddr(t)
-	startRunnerRT(t, f, func(c *Config) { c.EgressAddr = egress })
+	startRunnerRT(t, f, nil)
 	h := helloOf(t, f.cp)
 
 	assert.Equal(t, testRunnerOrb, f.rt.cfg.OrbID, "orb id comes from whoami")
 	assert.Equal(t, fakeompBin, f.rt.cfg.AgentBin)
-	assert.Equal(t, egress, f.rt.EgressAddr())
-	_, err := net.Listen("tcp", egress)
-	require.Error(t, err, "the runner listens on the egress address from startup")
+	egressHost, _, err := net.SplitHostPort(f.rt.EgressAddr())
+	require.NoError(t, err)
+	assert.Equal(t, "127.0.0.1", egressHost)
+	conn, err := net.Dial("tcp", f.rt.EgressAddr())
+	require.NoError(t, err, "the runner listens on the egress address from startup")
+	_ = conn.Close()
 
 	for _, p := range []string{
 		filepath.Join(f.home, ".agents"),
@@ -149,9 +151,9 @@ func TestRunnerStartupTouchesNothingOrbSpecific(t *testing.T) {
 	assert.Contains(t, string(runnerLibrarySkill), "oryn_library_put")
 	assert.Equal(t, filepath.Join(f.home, ".oryn", "orbd", "view-tools.json"), runnerViewToolsPath(f.home))
 	assert.Equal(t, string(schema.ViewTools), readFile(t, runnerViewToolsPath(f.home)))
-	fi, err := os.Lstat(orbsock.RunnerPath(f.home))
-	require.NoError(t, err)
-	if runtime.GOOS != "windows" { // Windows 上是命名管道，访问控制靠 DACL 而不是权限位
+	if runtime.GOOS != "windows" { // Windows 上是命名管道：访问控制靠 DACL 而不是权限位，紧接着再查一次还可能报 busy
+		fi, err := os.Lstat(orbsock.RunnerPath(f.home))
+		require.NoError(t, err)
 		assert.Equal(t, os.FileMode(0o600), fi.Mode().Perm())
 	}
 	require.NotNil(t, h.Runner)
@@ -972,8 +974,8 @@ func TestRunnerOmpHomeApply(t *testing.T) {
 // 出站通道启动即常驻：模型中转与记忆的请求都经 link 的 egress 流原样转给控制面（放行由控制面决定）。
 func TestRunnerEgressAlwaysOn(t *testing.T) {
 	f := newRunnerHome(t)
-	egress := freeAddr(t)
-	startRunnerRT(t, f, func(c *Config) { c.EgressAddr = egress })
+	startRunnerRT(t, f, nil)
+	egress := f.rt.EgressAddr()
 	h := helloOf(t, f.cp)
 	for _, feat := range []string{"memory", "omphome-apply", "ssh"} {
 		assert.Contains(t, h.Features, feat)
@@ -1015,9 +1017,9 @@ func TestRunnerEgressPortBusy(t *testing.T) {
 // 其它文件不动，清单照常，重复下发结果相同），按改写后的 baseUrl 发出的请求经 link 的 egress 流转给控制面。
 func TestRunnerEgressAddrRewritesModels(t *testing.T) {
 	f := newRunnerHome(t)
-	egress := freeAddr(t)
+	startRunnerRTPending(t, f, nil) // 缺省监听 127.0.0.1:0，由系统分配端口
+	egress := f.rt.EgressAddr()
 	require.NotEqual(t, agentcfg.EgressAddr, egress)
-	startRunnerRTPending(t, f, func(c *Config) { c.EgressAddr = egress })
 	helloOf(t, f.cp)
 	def := "http://" + agentcfg.EgressAddr
 	models := "providers:\n  anth:\n    baseUrl: " + def + "/llm/anth/v1\n    apiKey: \"oryn-ph-sid1\"\n  other:\n    baseUrl: " + def + "/other\n"

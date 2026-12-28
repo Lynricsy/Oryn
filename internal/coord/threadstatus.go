@@ -2,7 +2,6 @@ package coord
 
 import (
 	"context"
-	"strings"
 	"unicode/utf8"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
@@ -28,8 +27,10 @@ type threadDetail struct {
 	LinkedRepos []linkedRepoItem `json:"linkedRepos,omitempty"`
 	Error       string           `json:"error,omitempty"`
 	LastReply   *lastReplyItem   `json:"lastReply,omitempty"`
-	CostUSD     float64          `json:"costUsd"`
-	ToolErrors  int64            `json:"toolErrors"`
+	// EarlierReplies 是同一轮里在 LastReply 之前说完的答复：LastReply 可能只是对它们的一句补充。
+	EarlierReplies []lastReplyItem `json:"earlierReplies,omitempty"`
+	CostUSD        float64         `json:"costUsd"`
+	ToolErrors     int64           `json:"toolErrors"`
 }
 
 type pullItem struct {
@@ -104,27 +105,30 @@ func (s *Service) threadDetail(ctx context.Context, t apigen.Thread, row db.Thre
 		return nil, err
 	}
 	d.CostUSD, d.ToolErrors = u.CostUsd, u.ToolErrors
-	d.LastReply, err = s.lastReply(ctx, row, red, replyRunes)
+	d.EarlierReplies, d.LastReply, err = s.lastReplies(ctx, row, red, replyRunes)
 	return d, err
 }
 
-// lastReply 取活动分支上最后一条有文本的 assistant 消息；没有时为 nil。
-func (s *Service) lastReply(ctx context.Context, t db.Thread, red *redact.Redactor, n int) (*lastReplyItem, error) {
+// maxEarlierReplies 是一轮里另外列出的较早答复的条数上限。
+const maxEarlierReplies = 3
+
+// lastReplies 取最近一轮说完的答复：最后一段，与它之前的几段；没有时为空。
+func (s *Service) lastReplies(ctx context.Context, t db.Thread, red *redact.Redactor, n int) (earlier []lastReplyItem, last *lastReplyItem, err error) {
 	branch, err := s.th.MessageBranch(ctx, t.ID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	var out *lastReplyItem
-	err = branch.Backward(ctx, func(e transcript.Entry) bool {
-		m, ok := transcript.ParseMessage(e)
-		if !ok || m.Role != "assistant" || strings.TrimSpace(m.Text) == "" {
-			return true
-		}
-		text := red.Text(m.Text)
-		out = &lastReplyItem{Seq: e.Seq, Text: truncRunes(text, n), Chars: utf8.RuneCountInString(text), Check: readCheck(text)}
-		return false
-	})
-	return out, err
+	answers, err := branch.LastAnswers(ctx, transcript.LastTurn{})
+	if err != nil || len(answers) == 0 {
+		return nil, nil, err
+	}
+	items := make([]lastReplyItem, 0, len(answers))
+	for _, a := range answers {
+		text := red.Text(a.Text)
+		items = append(items, lastReplyItem{Seq: a.Seq, Text: truncRunes(text, n), Chars: utf8.RuneCountInString(text), Check: readCheck(text)})
+	}
+	k := len(items) - 1
+	return items[max(0, k-maxEarlierReplies):k], &items[k], nil
 }
 
 type threadStatus struct {

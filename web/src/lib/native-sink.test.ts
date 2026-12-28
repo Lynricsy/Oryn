@@ -249,21 +249,38 @@ describe("createSinkScroll", () => {
 		expect(commit.mock.calls).toEqual([["open"]]);
 	});
 
-	it("T8b 兜底落位在宽限期内也没到：不重发，宽限到期后按实际位置提交", () => {
-		const { s, scrollTo, commit } = setup("closed");
+	it("T8b App 卡了 7 秒原生动画才到：期间不提交旧位置、兜底只发一次，到位后提交 open，不拉回", () => {
+		const { s, scrollTo, pull, commit, scroll } = setup("closed");
 		s.request("open", true);
-		vi.advanceTimersByTime(SINK_REQUEST_MS * 2 - 1);
+		vi.advanceTimersByTime(7000);
 		expect(commit).not.toHaveBeenCalled();
-		vi.advanceTimersByTime(1 + SINK_REST_MS);
-		expect(commit.mock.calls).toEqual([["closed"]]);
-		vi.advanceTimersByTime(SINK_REQUEST_MS * 3);
+		scroll(null);
+		scroll("open");
+		vi.advanceTimersByTime(SINK_REST_MS);
+		expect(commit.mock.calls).toEqual([["open"]]);
+		expect(pull).not.toHaveBeenCalled();
 		expect(scrollTo.mock.calls).toEqual([
 			["open", true],
 			["open", false],
 		]);
 	});
 
-	it("T8c 宽限耗尽仍在中途：不重发且不提交中途，根随后落到一端才提交", () => {
+	it("T8d App 卡住时点开又点关：以关为准，晚到的打开动画被拉回", () => {
+		const { s, scrollTo, pull, commit, scroll } = setup("closed");
+		s.request("open", true);
+		vi.advanceTimersByTime(SINK_REQUEST_MS * 3);
+		s.request("closed", true);
+		expect(scrollTo).toHaveBeenLastCalledWith("closed", true);
+		vi.advanceTimersByTime(SINK_REST_MS);
+		expect(commit.mock.calls).toEqual([["closed"]]);
+		scroll(null);
+		expect(pull.mock.calls).toEqual([["closed"]]);
+		scroll("closed");
+		vi.advanceTimersByTime(SINK_REQUEST_MS * 3);
+		expect(commit).not.toHaveBeenCalledWith("open");
+	});
+
+	it("T8c 兜底之后仍停在中途：不重发且不提交中途，到目的地才提交", () => {
 		const { s, scrollTo, commit, scroll } = setup("closed");
 		s.request("open", true);
 		scroll(null);
@@ -273,9 +290,9 @@ describe("createSinkScroll", () => {
 			["open", true],
 			["open", false],
 		]);
-		scroll("closed");
+		scroll("open");
 		vi.advanceTimersByTime(SINK_REST_MS);
-		expect(commit.mock.calls).toEqual([["closed"]]);
+		expect(commit.mock.calls).toEqual([["open"]]);
 	});
 
 	it("T9 request 动画途中 scroll 事件隔了超过 SINK_REST_MS：不提交、不改目的地，到位后照常提交", () => {

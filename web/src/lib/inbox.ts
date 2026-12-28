@@ -19,6 +19,43 @@ export function inputAnswered(n: Notification): boolean {
 	return n.resolvedAt !== undefined || n.localAnswerFor !== undefined;
 }
 
+/**
+ * 线程此刻挂着的选择、批准类请求能不能在对话以外就地答：收件箱、通知按钮用的同一个结论（服务端给不给 `quickAnswer`）。
+ * 通知不带请求 id，对不上是哪一个：挂着的每一个都要有通知、每条都给了才算能；通知还没到时算不能。
+ */
+export function answerableOutside(
+	items: readonly Notification[],
+	thread: Thread,
+	pending: number,
+): boolean {
+	const open = items.filter((n) => waitsOn(n, thread));
+	return (
+		open.length >= pending &&
+		open.every((n) => n.quickAnswer !== undefined && !unclear(items, n))
+	);
+}
+
+/**
+ * 同一线程里还有一件写得一模一样、又都没显示全（例如改同一个文件的两处）：分不清批的是哪一件，要打开对话处理。
+ * 内容全在、只是相同的不算：批哪一件都一样。服务端按同样的规则拒绝作答（`internal/notify` 的 `unclear`）。
+ */
+export function unclear(
+	items: readonly Notification[],
+	n: Notification,
+): boolean {
+	return (
+		n.quickAnswer?.partial === true &&
+		items.some(
+			(o) =>
+				o.id !== n.id &&
+				o.kind === "input" &&
+				o.threadId === n.threadId &&
+				!inputAnswered(o) &&
+				o.quickAnswer?.question === n.quickAnswer?.question,
+		)
+	);
+}
+
 export type InboxState = "you" | "ready" | "stopped" | "running";
 
 /**
@@ -172,12 +209,16 @@ export function waitingInputOf(
 	items: readonly Notification[],
 	thread: Thread,
 ): Notification | undefined {
-	return items.find(
-		(n) =>
-			n.kind === "input" &&
-			n.threadId === thread.id &&
-			!inputAnswered(n) &&
-			n.createdAt + INPUT_SLACK_MS >= thread.stateChangedAt,
+	return items.find((n) => waitsOn(n, thread));
+}
+
+/** 这条是不是线程这次等待里还没答的 input 通知。 */
+function waitsOn(n: Notification, thread: Thread): boolean {
+	return (
+		n.kind === "input" &&
+		n.threadId === thread.id &&
+		!inputAnswered(n) &&
+		n.createdAt + INPUT_SLACK_MS >= thread.stateChangedAt
 	);
 }
 
@@ -227,7 +268,10 @@ export function waitingQueue(
 			threadId: thread.id,
 			since: thread.stateChangedAt,
 			thread,
-			input: current,
+			input:
+				current && unclear(mine, current)
+					? { ...current, quickAnswer: undefined }
+					: current,
 		});
 	}
 	const resolved = new Set(

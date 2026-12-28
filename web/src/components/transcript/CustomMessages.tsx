@@ -15,6 +15,8 @@ import { useTranslation } from "react-i18next";
 import { useAgentFace } from "../../api/identity-queries";
 import {
 	type AdvisorRank,
+	BTW_INJECT_MESSAGE_TYPE,
+	customMessageText,
 	ENVIRONMENT_RENEWED_MESSAGE_TYPE,
 	ircMessageKey,
 	type ParsedAdvisorMessage,
@@ -38,6 +40,9 @@ import type { JsonRecord } from "../../state/message-builder";
 import { type ThreadStore, useThread } from "../../state/stores";
 import { isRecord } from "../../tool-render/util";
 import { Markdown } from "../markdown/Markdown";
+import { CHECK_ROW } from "../review/check-rows";
+import { ReviewCheckRow } from "../review/ReviewCheckRow";
+import { SharedCheck } from "../review/SharedCheck";
 import { AvatarTile } from "../ui/AvatarTile";
 import { CopyButton } from "../ui/CopyButton";
 import { Badge } from "../ui/data";
@@ -111,8 +116,8 @@ function advisorCopyText(parsed: ParsedAdvisorMessage, t: TFunction): string {
 		.join("\n\n");
 }
 
-/** 顾问头像（22px 圆形）：复用「子 agent → advisor」自定义头像，未设时回退默认字形；分享页不发请求。 */
-function AdvisorAvatar(): ReactNode {
+/** 顾问头像（圆形）：复用「子 agent → advisor」自定义头像，未设时回退默认字形；分享页不发请求。 */
+export function AdvisorAvatar({ size = 22 }: { size?: number }): ReactNode {
 	const ctx = useContext(TranscriptContext);
 	const share = ctx?.readOnly === true;
 	const site = useAgentFace("advisor", !share);
@@ -123,10 +128,12 @@ function AdvisorAvatar(): ReactNode {
 		<AvatarTile
 			of="agent"
 			identity={face}
-			size={22}
+			size={size}
 			tone="neutral"
 			shape="circle"
-			fallback={<span style={{ fontSize: 14 }}>{glyph}</span>}
+			fallback={
+				<span style={{ fontSize: Math.round(size * 0.64) }}>{glyph}</span>
+			}
 		/>
 	);
 }
@@ -866,6 +873,33 @@ export function CoordinatorStopLine({
 
 // ─── EnvironmentRenewedLine ───────────────────────────────────────────────────
 
+/** 旁问里要主任务照做的那一段（自动转来，或在旁路提问里点「注入」）。 */
+function InjectedLine({
+	message,
+	entryId,
+}: {
+	message: JsonRecord;
+	entryId: string | undefined;
+}): ReactNode {
+	const { t } = useTranslation();
+	const text = customMessageText(message.content).trim();
+	return (
+		<AutoCard
+			id={entryId}
+			testId="aside-injected"
+			kind="notice"
+			icon="chatText"
+			label={t("aside.injected")}
+			summary={text}
+			defaultOpen
+		>
+			<div className="whitespace-pre-wrap break-words text-muted text-xs">
+				{text}
+			</div>
+		</AutoCard>
+	);
+}
+
 /** 换到了新环境：从这里往后，以前的文件不一定还在。 */
 export function EnvironmentRenewedLine({
 	entryId,
@@ -900,12 +934,20 @@ export function renderKnownCustomMessage(
 	images?: ReactNode,
 	entryId?: string,
 ): ReactNode | null {
+	if (message.customType === CHECK_ROW && isRecord(message.details))
+		return typeof message.details.checkId === "string" ? (
+			<ReviewCheckRow checkId={message.details.checkId} />
+		) : (
+			<SharedCheck details={message.details} />
+		);
 	const crash = parseAgentCrash(message);
 	if (crash) return <AgentCrashCard parsed={crash} entryId={entryId} />;
 
 	const stop = parseCoordinatorStop(message);
 	if (stop) return <CoordinatorStopLine parsed={stop} entryId={entryId} />;
 
+	if (message.customType === BTW_INJECT_MESSAGE_TYPE)
+		return <InjectedLine message={message} entryId={entryId} />;
 	if (message.customType === ENVIRONMENT_RENEWED_MESSAGE_TYPE)
 		return <EnvironmentRenewedLine entryId={entryId} />;
 

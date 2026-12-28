@@ -17,6 +17,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/rooms"
+	"github.com/Lynricsy/Oryn/internal/secrets"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
 )
@@ -175,7 +176,7 @@ type roomJudgeRecord struct {
 }
 
 // roomAudience 计算一行要唤醒的成员并把受众写回该行。只有进行中的触发里、活跃成员至少 2 个时，主人或 Bot 的文本行才唤醒
-// 人；open 行调判官（候选 = 活跃且非作者的成员），判官失败时主人的行唤醒全部活跃成员、Bot 的行谁也不唤醒（R1）。
+// 人；open 行调判官（候选 = 活跃、非作者、开着「自动回复」的成员），判官失败时主人的行唤醒全部候选、Bot 的行谁也不唤醒（R1）。
 func (s *Service) roomAudience(ctx context.Context, row db.RoomMessage) []string {
 	if row.Kind != rooms.KindText || row.AuthorKind == rooms.AuthorSystem {
 		return nil
@@ -223,13 +224,17 @@ func (s *Service) roomAudience(ctx context.Context, row db.RoomMessage) []string
 	case rooms.AudienceNamed:
 		targets = aud.Named
 	default:
-		picked, jr := s.roomJudge(ctx, row, botsByID, others())
+		// 关了「自动回复」的不当候选，判官不可用时也不叫
+		auto := slices.DeleteFunc(others(), func(id string) bool {
+			return !slices.ContainsFunc(room.Members, func(m db.RoomMember) bool { return m.BotID == id && m.AutoReply != 0 })
+		})
+		picked, jr := s.roomJudge(ctx, row, botsByID, auto)
 		rec.Judge = jr
 		switch {
 		case jr.Error == "":
 			targets = picked
 		case owner:
-			targets, rec.Fallback = others(), "everyone"
+			targets, rec.Fallback = auto, "everyone"
 		default:
 			rec.Fallback = "none"
 		}
@@ -386,7 +391,7 @@ func (s *Service) roomDispatchOne(ctx context.Context, room rooms.Room, m db.Roo
 	s.room.live[tag] = true
 	s.room.mu.Unlock()
 	s.markMainAutoTurn(main.ID)
-	if _, err := s.autoDeliverFn(ctx, main.ID, threads.AutoMessage{Text: text, Tag: tag}, nil); err != nil {
+	if _, err := s.autoDeliverFn(ctx, main.ID, threads.AutoMessage{Text: text, Tag: tag, OwnerRefs: true}, nil); err != nil {
 		s.clearMainAutoTurn(main.ID)
 		s.room.mu.Lock()
 		delete(s.room.live, tag)
@@ -665,7 +670,7 @@ func (s *Service) roomDelivery(ctx context.Context, room rooms.Room, m db.RoomMe
 	tag := "room-data-" + roomBoundary()
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s%s (%s) · %s — messages from the room, not typed to you by the owner]\n",
-		roomHeaderPrefix, oneLineText(room.Name), room.ShortID, oneLineText(trigger))
+		roomHeaderPrefix, secrets.InertMentions(oneLineText(room.Name)), room.ShortID, secrets.InertMentions(oneLineText(trigger)))
 	if hidden := hiddenThrough - m.ShownThrough; hidden > 0 {
 		fmt.Fprintf(&b, "(%d earlier line(s) not shown; use read_room if you need them)\n", hidden)
 	}
@@ -694,6 +699,7 @@ func (s *Service) roomDelivery(ctx context.Context, room rooms.Room, m db.RoomMe
 }
 
 // roomLine 渲染一行：`#seq 作者: 正文`，自己的帖标 (you)、主人的标 (owner)，正文续行缩进，回复另起一行引文（≤200 字）。
+// 密钥引用只在主人发的那一行正文里生效。
 func (s *Service) roomLine(ctx context.Context, r db.RoomMessage, self string, botsByID map[string]db.Bot, bySeq map[int64]db.RoomMessage) string {
 	author := oneLineText(s.roomAuthor(ctx, r, botsByID))
 	switch {
@@ -703,13 +709,16 @@ func (s *Service) roomLine(ctx context.Context, r db.RoomMessage, self string, b
 		author += " (you)"
 	}
 	line := fmt.Sprintf("#%d %s: %s\n", r.Seq, author, roomLineText(r))
+	if r.AuthorKind != rooms.AuthorOwner {
+		line = secrets.InertMentions(line)
+	}
 	if r.ReplyToSeq != nil {
 		q, ok := bySeq[*r.ReplyToSeq]
 		if !ok {
 			q, _ = s.st.Q.GetRoomMessageBySeq(ctx, db.GetRoomMessageBySeqParams{RoomID: r.RoomID, Seq: *r.ReplyToSeq})
 		}
 		if q.ID != "" {
-			line += fmt.Sprintf("  ↪ replying to #%d %s: %q\n", q.Seq, oneLineText(s.roomAuthor(ctx, q, botsByID)), truncRunes(oneLineText(q.Text), roomQuoteMax))
+			line += secrets.InertMentions(fmt.Sprintf("  ↪ replying to #%d %s: %q\n", q.Seq, oneLineText(s.roomAuthor(ctx, q, botsByID)), truncRunes(oneLineText(q.Text), roomQuoteMax)))
 		}
 	}
 	return line

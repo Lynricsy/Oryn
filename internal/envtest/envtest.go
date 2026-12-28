@@ -107,8 +107,8 @@ func NoneContain(t T, env map[string]string, subs ...string) bool {
 	return ok
 }
 
-// hostVars 是 Isolate 保留的变量：找得到程序、临时目录与账号，以及覆盖率输出。
-var hostVars = []string{"PATH", "HOME", "TMPDIR", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "TZ", "GOCOVERDIR"}
+// hostVars 是 Isolate 保留的变量：找得到程序、临时目录与账号（含 Windows 的），以及覆盖率输出。
+var hostVars = []string{"PATH", "HOME", "TMPDIR", "TMP", "TEMP", "USERPROFILE", "SYSTEMROOT", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "TZ", "GOCOVERDIR"}
 
 // Isolate 在测试期间摘掉本进程里 hostVars 以外的全部环境变量，结束后恢复。被测代码会让子进程继承本进程环境时用它，
 // 结果就不随宿主（开发机、orb、CI）注入的变量而变，宿主的密钥也进不了测试起的进程。不能用于并行测试。

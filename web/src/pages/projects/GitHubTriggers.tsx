@@ -257,7 +257,7 @@ function TriggerRow({
 					<>
 						<Toggle
 							checked={enabled}
-							disabled={update.isPending}
+							busy={update.isPending}
 							onChange={(v) =>
 								update.mutate({ id: trigger.id, patch: { enabled: v } })
 							}

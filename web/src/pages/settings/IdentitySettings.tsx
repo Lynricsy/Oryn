@@ -10,10 +10,15 @@
 import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useNavigate } from "react-router";
+import { ensureBotMain } from "../../api/bot-queries";
 import type { Schemas } from "../../api/client";
 import {
-	fetchBot,
+	faceOf,
+	fetchBotIdentity,
 	fetchIdentity,
+	type IdentityPatch,
+	identityBody,
 	saveBotIdentity,
 	saveComposerPrefs,
 	saveIdentity,
@@ -22,14 +27,17 @@ import {
 	useComposerPrefs,
 	useIdentity,
 } from "../../api/identity-queries";
+import { useCharacterName } from "../../components/character/LibraryCharacter";
 import { AvatarEditor } from "../../components/settings/AvatarEditor";
 import { useAsync } from "../../components/settings/useAsync";
+import type { Avatar } from "../../components/ui/AvatarTile";
 import {
 	AssistantAvatar,
 	IdentityAvatar,
 } from "../../components/ui/IdentityAvatar";
 import {
 	Button,
+	describeError,
 	ErrorText,
 	Radio,
 	Spinner,
@@ -46,51 +54,23 @@ import {
 	GroupRow,
 } from "../../components/ui/workbench";
 import { runeCount } from "../../lib/artifacts/editable";
-import { PRIMARY_BOT_ID } from "../../lib/bots";
+import { botPath, PRIMARY_BOT_ID, PRIMARY_CHARACTER } from "../../lib/bots";
 import { clearSent, useMounted } from "../../lib/dialog-draft";
 import { isImeKeyEvent } from "../../lib/ime";
 import { holdsOnUnload, useUnsaved } from "../../lib/leave-page";
+import {
+	getComposerDraft,
+	insertIntoComposer,
+} from "../../state/composer-drafts";
 import { showToast } from "../../state/toasts";
 
 /** 身份的读写形状；Agent 身份只有名字与头像（缓存里没有的字段，PUT 体里也就不会带）。 */
 type Identity = Schemas["AssistantIdentity"];
-type AvatarIdentity = Schemas["AvatarIdentity"];
 type NewThreadTarget = Schemas["ComposerPrefs"]["defaultTarget"];
 
 /** Bot 头衔、工作内容与 persona 的长度上限（Unicode 字符，同服务端）。 */
 const TITLE_LIMIT = 80;
 export const PERSONA_LIMIT = 30000;
-
-/** 一次身份编辑只是局部意图：改名字、头衔、工作内容、persona 或头像之一。 */
-type IdentityPatch =
-	| { name: string }
-	| { title: string }
-	| { duties: string }
-	| { persona: string }
-	| { avatar: AvatarIdentity };
-
-/** PUT 体：当前身份合并本次改动；文字字段去首尾空白后为空则不带；头像图片与字形至多其一。 */
-function identityBody(
-	cur: Identity | undefined,
-	patch: IdentityPatch,
-): Identity {
-	const text = {
-		name: cur?.name,
-		title: cur?.title,
-		duties: cur?.duties,
-		persona: cur?.persona,
-		...("avatar" in patch ? {} : patch),
-	};
-	const out: Identity = {};
-	for (const k of ["name", "title", "duties", "persona"] as const) {
-		const v = text[k]?.trim();
-		if (v) out[k] = v;
-	}
-	const avatar = "avatar" in patch ? patch.avatar : cur;
-	if (avatar?.avatarImage) out.avatarImage = avatar.avatarImage;
-	else if (avatar?.avatarIcon) out.avatarIcon = avatar.avatarIcon;
-	return out;
-}
 
 /** 身份写到哪里：`load` 取服务端的当前值，`save` 整体替换并写回缓存。 */
 interface IdentityTarget {
@@ -105,8 +85,7 @@ const AGENT_TARGET: IdentityTarget = {
 
 function botTarget(botId: string): IdentityTarget {
 	return {
-		load: () =>
-			botId === PRIMARY_BOT_ID ? fetchIdentity("assistant") : fetchBot(botId),
+		load: () => fetchBotIdentity(botId),
 		save: (qc, body) => saveBotIdentity(qc, botId, body),
 	};
 }
@@ -120,11 +99,17 @@ function useIdentityWriter(target: IdentityTarget) {
 	const qc = useQueryClient();
 	const save = useAsync();
 	const queue = useRef<Promise<unknown>>(Promise.resolve());
-	const write = (patch: IdentityPatch): Promise<boolean> => {
+	/** `when` 在轮到时看最新身份：返回假就不写（仍算成功）。 */
+	const write = (
+		patch: IdentityPatch,
+		when?: (latest: Identity) => boolean,
+	): Promise<boolean> => {
 		const next = queue.current.then(() =>
-			save.run(async () =>
-				target.save(qc, identityBody(await target.load(), patch)),
-			),
+			save.run(async () => {
+				const latest = await target.load();
+				if (when && !when(latest)) return;
+				await target.save(qc, identityBody(latest, patch));
+			}),
 		);
 		queue.current = next;
 		return next;
@@ -137,18 +122,21 @@ function AvatarKind({
 	value,
 	unset,
 }: {
-	value: AvatarIdentity | undefined;
+	value: Avatar | undefined;
 	unset: string;
 }): ReactNode {
 	const { t } = useTranslation();
+	const character = useCharacterName(value?.avatarCharacter);
 	if (!value) return "—";
 	return (
 		<>
-			{value.avatarImage
-				? t("appearance.avatarKind.image")
-				: value.avatarIcon
-					? t("appearance.avatarKind.icon")
-					: unset}
+			{value.avatarCharacter
+				? (character ?? t("appearance.avatarKind.character"))
+				: value.avatarImage
+					? t("appearance.avatarKind.image")
+					: value.avatarIcon
+						? t("appearance.avatarKind.icon")
+						: unset}
 		</>
 	);
 }
@@ -246,7 +234,7 @@ function LineField({
 function MultilineField({
 	label,
 	placeholder,
-	hint,
+	tip,
 	countTestId,
 	value,
 	disabled,
@@ -255,7 +243,7 @@ function MultilineField({
 }: {
 	label: string;
 	placeholder: string;
-	hint: string;
+	tip?: string;
 	countTestId: string;
 	value: string | undefined;
 	disabled: boolean;
@@ -271,7 +259,7 @@ function MultilineField({
 	const dirty = draft !== null && draft.trim() !== saved;
 	useUnsaved(dirty);
 	return (
-		<FormField label={label}>
+		<FormField label={label} tip={tip}>
 			{(p) => (
 				<div className="flex flex-col gap-2">
 					<TextArea
@@ -279,16 +267,12 @@ function MultilineField({
 						mono={false}
 						rows={6}
 						aria-invalid={over || undefined}
-						aria-describedby={`${p.id}-hint`}
 						placeholder={placeholder}
 						disabled={disabled}
 						value={text}
 						data-draft-kept={dirty ? undefined : ""}
 						onChange={(e) => setDraft(e.target.value)}
 					/>
-					<p id={`${p.id}-hint`} className="text-xs text-muted leading-normal">
-						{hint}
-					</p>
 					<div className="flex flex-wrap items-center justify-between gap-3 text-xs">
 						<span role={over ? "alert" : undefined} className="text-err">
 							{over
@@ -335,25 +319,22 @@ function MultilineField({
 	);
 }
 
-/** 面板顶部：大头像 + 头像种类 + 一句说明（+ 右侧附加，如底栏预览）。 */
+/** 面板顶部：大头像 + 头像种类（+ 右侧附加，如底栏预览）。 */
 function AvatarHead({
 	avatar,
 	kind,
-	hint,
 	aside,
 }: {
 	avatar: ReactNode;
 	kind: ReactNode;
-	hint: string;
 	aside?: ReactNode;
 }): ReactNode {
 	return (
 		<div className="flex flex-wrap items-center gap-3">
 			{avatar}
-			<div className="flex min-w-40 flex-1 flex-col gap-0.5">
-				<p className="truncate font-[550] text-fg text-sm">{kind}</p>
-				<p className="text-xs text-muted leading-normal">{hint}</p>
-			</div>
+			<p className="min-w-40 flex-1 truncate font-[550] text-fg text-sm">
+				{kind}
+			</p>
 			{aside}
 		</div>
 	);
@@ -380,7 +361,6 @@ export function AgentIdentityCard(): ReactNode {
 								unset={t("appearance.avatarKind.default")}
 							/>
 						}
-						hint={t("identity.agentHint")}
 					/>
 					<LineField
 						label={t("identity.name")}
@@ -412,7 +392,19 @@ export function BotIdentityCard({ botId }: { botId: string }): ReactNode {
 	const own = useBotIdentityRaw(botId);
 	const effective = useBotIdentity(botId);
 	const save = useIdentityWriter(botTarget(botId));
+	const navigate = useNavigate();
 	const cur = own.data;
+	const make = async () => {
+		try {
+			const main = await ensureBotMain(botId);
+			const text = t("character.makePrompt");
+			if (!getComposerDraft(main.id).text.includes(text))
+				insertIntoComposer(main.id, text, { own: true });
+			navigate(botPath(botId));
+		} catch (e) {
+			showToast({ text: describeError(e, t), tone: "err" });
+		}
+	};
 	return (
 		<Group
 			title={t("bots.identityTitle")}
@@ -424,9 +416,6 @@ export function BotIdentityCard({ botId }: { botId: string }): ReactNode {
 						avatar={<AssistantAvatar size={40} botId={botId} />}
 						kind={
 							<AvatarKind value={cur} unset={t("identity.assistantDefault")} />
-						}
-						hint={
-							primary ? t("identity.assistantHint") : t("bots.identityHint")
 						}
 						aside={
 							primary && (
@@ -469,15 +458,53 @@ export function BotIdentityCard({ botId }: { botId: string }): ReactNode {
 						onCommit={(title) => save.write({ title })}
 					/>
 					<AvatarEditor
+						characters
+						onMakeCharacter={() => void make()}
+						defaultCharacter={primary ? PRIMARY_CHARACTER : undefined}
 						value={cur}
 						busy={save.busy || own.isPending}
 						resetLabel={t("appearance.avatarReset")}
-						onChange={(avatar) => save.write({ avatar })}
+						onChange={async (avatar) => {
+							const before = cur ?? {};
+							// 主 Bot 恢复默认后，读出来的是缺省角色
+							const face =
+								faceOf(avatar) ?? (primary ? PRIMARY_CHARACTER : undefined);
+							const ok = await save.write({ avatar });
+							if (ok)
+								showToast({
+									id: `bot-avatar-${botId}`,
+									text: t("appearance.avatarChanged"),
+									action: {
+										label: t("appearance.avatarUndo"),
+										run: () => {
+											let replaced = false;
+											void save
+												.write({ avatar: before }, (latest) => {
+													replaced = faceOf(latest) !== face;
+													return !replaced;
+												})
+												.then((done) => {
+													// 可能已经离开这一页，卡片上的错误看不到
+													if (!done)
+														showToast({
+															text: t("appearance.avatarUndoFailed"),
+															tone: "err",
+														});
+													else if (replaced)
+														showToast({
+															text: t("appearance.avatarUndoStale"),
+														});
+												});
+										},
+									},
+								});
+							return ok;
+						}}
 					/>
 					<MultilineField
 						label={t("identity.duties")}
 						placeholder={t("identity.dutiesPlaceholder")}
-						hint={t("identity.dutiesHint")}
+						tip={t("identity.dutiesHint")}
 						countTestId="assistant-duties-count"
 						value={cur?.duties}
 						disabled={!cur}
@@ -487,7 +514,6 @@ export function BotIdentityCard({ botId }: { botId: string }): ReactNode {
 					<MultilineField
 						label={t("identity.persona")}
 						placeholder={t("identity.personaPlaceholder")}
-						hint={t("identity.personaHint")}
 						countTestId="assistant-persona-count"
 						value={cur?.persona}
 						disabled={!cur}
@@ -530,7 +556,6 @@ export function NewThreadTargetCard(): ReactNode {
 									{t(`identity.newThreadTargets.${v}`)}
 								</label>
 							}
-							meta={t(`identity.newThreadTargets.${v}Hint`)}
 							trailing={
 								<Radio
 									id={`${base}-${v}`}
@@ -547,9 +572,6 @@ export function NewThreadTargetCard(): ReactNode {
 						/>
 					))}
 				</GroupList>
-				<p className="px-1.5 text-xs text-muted leading-normal">
-					{t("identity.newThreadHint")}
-				</p>
 				<LoadError query={q} />
 				<ErrorText error={save.error} />
 			</div>
@@ -578,7 +600,6 @@ export function UserAvatarCard(): ReactNode {
 								unset={t("appearance.userAvatarDefault")}
 							/>
 						}
-						hint={t("appearance.userAvatarHint")}
 					/>
 					<AvatarEditor
 						value={q.data}

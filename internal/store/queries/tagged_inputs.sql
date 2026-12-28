@@ -12,6 +12,10 @@ WHERE tagged_inputs.failed IS NOT NULL;
 SELECT i.* FROM tagged_inputs AS t JOIN tagged_inputs AS i ON i.thread_id = t.thread_id AND i.sha = t.sha
 WHERE t.thread_id = @thread_id AND t.tag = @tag AND (i.tag = t.tag OR i.failed IS NULL) ORDER BY i.anchor, i.tag;
 
+-- The delivery a transcript message came from; the latest one when several had the same text.
+-- name: GetTaggedInputBySha :one
+SELECT * FROM tagged_inputs WHERE thread_id = @thread_id AND sha = @sha ORDER BY written_at DESC, tag DESC LIMIT 1;
+
 -- It certainly never ran. sha guards against the auto-resume, whose text differs from the delivery it carries on.
 -- name: FailTaggedInput :exec
 UPDATE tagged_inputs SET failed = @failed WHERE thread_id = @thread_id AND tag = @tag AND sha = @sha;

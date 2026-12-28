@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -92,7 +93,7 @@ func TestReadCommitsPagingAndPath(t *testing.T) {
 			"add src\n\nbody\n\nCo-authored-by: Wine Fox <fox@ling.plus>\nco-authored-by: T <T@example.com>\nCo-authored-by: Wine Fox <fox@ling.plus>\nCo-authored-by: Solo")
 	})
 	ctx := context.Background()
-	page, err := e.svc.Commits(ctx, pid, "", "", "", new(2))
+	page, err := e.svc.Commits(ctx, pid, CommitsQuery{Limit: new(2)})
 	require.NoError(t, err)
 	assert.Equal(t, "main", page.Ref)
 	require.Len(t, page.Commits, 2)
@@ -110,19 +111,19 @@ func TestReadCommitsPagingAndPath(t *testing.T) {
 	// 上游 main 前进后，第二页仍落在原来的头提交上
 	commitTo(t, bare, "main", map[string]string{"c.txt": "c\n"}, "add c")
 	e.sync(t, pid)
-	next, err := e.svc.Commits(ctx, pid, "", "", *page.NextCursor, new(2))
+	next, err := e.svc.Commits(ctx, pid, CommitsQuery{Cursor: *page.NextCursor, Limit: new(2)})
 	require.NoError(t, err)
 	require.Len(t, next.Commits, 1)
 	assert.Equal(t, "initial commit", next.Commits[0].Subject)
 	assert.Empty(t, next.Commits[0].Parents)
 	assert.Nil(t, next.NextCursor)
 	assert.Nil(t, next.Total, "翻页不再统计")
-	fresh, err := e.svc.Commits(ctx, pid, "main", "", "", nil)
+	fresh, err := e.svc.Commits(ctx, pid, CommitsQuery{Ref: "main"})
 	require.NoError(t, err)
 	assert.Equal(t, "add c", fresh.Commits[0].Subject)
 
 	// 按路径过滤
-	docs, err := e.svc.Commits(ctx, pid, "", "docs", "", nil)
+	docs, err := e.svc.Commits(ctx, pid, CommitsQuery{Path: "docs"})
 	require.NoError(t, err)
 	require.Len(t, docs.Commits, 1)
 	assert.Equal(t, "add docs", docs.Commits[0].Subject)
@@ -158,16 +159,20 @@ func TestReadCommitDetailAndDiff(t *testing.T) {
 	assert.Equal(t, apigen.GitFileChangeStatusAdded, root.Files[0].Status)
 	assert.Equal(t, 1, root.Additions)
 
-	diff, err := e.svc.CommitDiff(ctx, pid, head, "README.md", "")
+	diff, err := e.svc.CommitDiff(ctx, pid, head, "README.md", "", 3)
 	require.NoError(t, err)
 	assert.Equal(t, apigen.Text, diff.Kind)
 	assert.Contains(t, diff.Patch, "+more\n")
-	diff, err = e.svc.CommitDiff(ctx, pid, head, "big.txt", "")
+	tight, err := e.svc.CommitDiff(ctx, pid, head, "README.md", "", 0)
+	require.NoError(t, err)
+	assert.NotContains(t, tight.Patch, "\n ", "0 行上下文只有改动行")
+	assert.Contains(t, diff.Patch, "\n ")
+	diff, err = e.svc.CommitDiff(ctx, pid, head, "big.txt", "", 3)
 	require.NoError(t, err)
 	assert.True(t, diff.Truncated)
 	assert.LessOrEqual(t, len(diff.Patch), patchMax)
 	assert.True(t, strings.HasSuffix(diff.Patch, "\n"))
-	diff, err = e.svc.CommitDiff(ctx, pid, head, "bin.dat", "")
+	diff, err = e.svc.CommitDiff(ctx, pid, head, "bin.dat", "", 3)
 	require.NoError(t, err)
 	assert.Equal(t, apigen.Binary, diff.Kind)
 	assert.Empty(t, diff.Patch)
@@ -232,13 +237,23 @@ func TestReadTree(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, *bin.Self.Text)
 
-	// 读提交数上限：找不全的子项省略 lastCommit
+	// 走到读提交数上限仍没找到的子项逐个再查，结果与走完整段历史一致
 	e.svc.treeWalkMax = 1
 	clear(e.svc.treeCache)
 	part, err := e.svc.Tree(ctx, pid, "", "", true)
 	require.NoError(t, err)
-	assert.False(t, part.LastCommitsComplete)
-	assert.Nil(t, part.Entries[len(part.Entries)-1].LastCommit)
+	assert.True(t, part.LastCommitsComplete)
+	assert.Equal(t, root.Entries, part.Entries)
+
+	list, err := e.svc.Paths(ctx, pid, "")
+	require.NoError(t, err)
+	assert.Equal(t, root.Commit, list.Commit)
+	assert.False(t, list.Truncated)
+	assert.Contains(t, list.Paths, "docs/guide.md")
+	assert.Contains(t, list.Paths, "link", "符号链接也能找到")
+	assert.NotContains(t, list.Paths, "docs", "只列文件")
+	_, err = e.svc.Paths(ctx, pid, "no-such-branch")
+	assert.Equal(t, "ref_not_found", errCode(err))
 
 	_, err = e.svc.Tree(ctx, pid, "", "nope", true)
 	assert.Equal(t, "path_not_found", errCode(err))
@@ -451,7 +466,7 @@ func TestReadBadInput(t *testing.T) {
 	}
 	_, err = e.svc.Commit(ctx, pid, "zz")
 	assert.Equal(t, "invalid_request", errCode(err))
-	_, err = e.svc.Commits(ctx, pid, "", "", "bogus", nil)
+	_, err = e.svc.Commits(ctx, pid, CommitsQuery{Cursor: "bogus"})
 	assert.Equal(t, "invalid_request", errCode(err))
 	_, err = e.svc.Tree(ctx, pid, "nope", "", false)
 	assert.Equal(t, "ref_not_found", errCode(err))
@@ -463,7 +478,7 @@ func TestReadBadInput(t *testing.T) {
 	assert.Equal(t, "no_repo", errCode(err))
 	arch := e.project(t, widgetsURL)
 	e.exec(t, `UPDATE projects SET archived_at = 1 WHERE id = ?`, arch)
-	_, err = e.svc.Commits(ctx, arch, "", "", "", nil)
+	_, err = e.svc.Commits(ctx, arch, CommitsQuery{})
 	assert.Equal(t, "repo_not_ready", errCode(err))
 }
 
@@ -486,7 +501,7 @@ func TestReadThreadLinks(t *testing.T) {
 	}
 	require.NoError(t, e.st.Q.LinkRepoCommitThread(ctx, db.LinkRepoCommitThreadParams{ProjectID: pid, Sha: three, ThreadID: &pushed, Source: "push", LinkedAt: 1}))
 
-	list, err := e.svc.Commits(ctx, pid, "", "", "", nil)
+	list, err := e.svc.Commits(ctx, pid, CommitsQuery{})
 	require.NoError(t, err)
 	got := map[string]*apigen.ProjectRepoThreadLink{}
 	for _, c := range list.Commits {
@@ -509,13 +524,22 @@ func TestReadThreadLinks(t *testing.T) {
 	// GitHub 项目：反查一次并缓存
 	e.exec(t, `UPDATE projects SET github_repo_id = 42 WHERE id = ?`, pid)
 	gh.pulls[one] = pulled
+	told := 0
+	e.svc.cfg.Changed = func(string) { told++ }
+	e.exec(t, `UPDATE threads SET agent_role = 'reviewer' WHERE id = ?`, pulled)
 	for range 2 {
 		d, err = e.svc.Commit(ctx, pid, one)
 		require.NoError(t, err)
 		require.NotNil(t, d.Thread)
 		assert.Equal(t, apigen.ProjectRepoThreadLink{ID: pulled, Title: "pulled thread", Source: apigen.RepoThreadPull}, *d.Thread)
+		assert.Equal(t, apigen.ProjectRepoRole{Role: "reviewer", Agent: new(true)}, *d.Role)
 	}
 	assert.Equal(t, int32(1), calls.Load())
+	assert.Equal(t, 1, told, "列表里那一条也要跟着换")
+	list, err = e.svc.Commits(ctx, pid, CommitsQuery{})
+	require.NoError(t, err)
+	at := slices.IndexFunc(list.Commits, func(c apigen.ProjectRepoCommit) bool { return c.Sha == one })
+	assert.Equal(t, d.Role, list.Commits[at].Role)
 
 	// 没有线程：24 小时内不再反查
 	root := strings.TrimSpace(gitCmd(t, bare, "--git-dir", bare, "rev-list", "--max-parents=0", "main"))

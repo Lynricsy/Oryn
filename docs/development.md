@@ -45,7 +45,9 @@ cd web && bun run check && bun run test && bun run build
 bun run export:oryn
 ```
 
-它会整目录重写 `userdocs/`，然后在本仓库提交结果。`go test ./internal/coord -run TestDocsSkillFiles` 校验页面之间的链接与目录完整。
+它会整目录重写 `userdocs/`，然后在本仓库提交结果。功能 PR 顺手改了 `userdocs/` 时，同样的改动也要提到文档站，否则下次导出会冲掉；导出后看一遍 `git diff`，应当只有这次的改动。文档站的 `main` 合并后自动上线，写了还没发布的功能时，等发版再合。
+
+`go test ./internal/coord -run TestDocsSkillFiles` 校验页面之间的链接与目录完整。
 
 ## 测试约定
 
@@ -164,7 +166,7 @@ root 下 `e2e/ui-audit/global-setup.ts` 每次运行自动把 Chromium 放进本
 
 ## iOS 自测：x86Sim
 
-开发期手动自测 iOS 包（M52 起），不进 CI。ZenithServerUS（Oryn 登记的 SSH 主机）上的 `x86sim` 用户装有 x86Sim，在 Linux 上运行苹果的 iOS 模拟器运行时，设备 `iphone18pm`（缺省）与 `iphoneduo`。
+开发期手动自测 iOS 包（M52 起），不进 CI。ZenithServerUS（Oryn 登记的 SSH 主机）上的 `x86sim` 用户装有 x86Sim，在 Linux 上运行苹果的 iOS 模拟器运行时，设备 `device-a64-iphone18pm`（缺省）与 `device-a64-iphoneduo`。
 
 - 服务器上不构建（没有 Rust 的 `aarch64-apple-ios-sim` 目标与 XcodeGen），沿用 `mobile.yml` 的 `ios-build` 产物 `ios-sim-build`（保留 3 天；过期了就 `gh workflow run mobile.yml --ref main` 重新跑一次）。
 - 脚本 `web/src-tauri/ci/x86sim.sh`：

@@ -381,7 +381,7 @@ describe("Provider 总览页", () => {
 		expect(screen.getAllByTestId("provider-node-card")).toHaveLength(2);
 		// 筛选仅离线节点
 		fireEvent.click(
-			screen.getByRole("tab", {
+			screen.getByRole("button", {
 				name: new RegExp(i18n.t("providers.overview.filterOffline")),
 			}),
 		);
@@ -391,7 +391,7 @@ describe("Provider 总览页", () => {
 
 		// 切回全部，按线程名搜索
 		fireEvent.click(
-			screen.getByRole("tab", {
+			screen.getByRole("button", {
 				name: new RegExp(i18n.t("providers.overview.filterAll")),
 			}),
 		);

@@ -56,6 +56,10 @@ func (e *ghError) Error() string {
 	return fmt.Sprintf("github: %s: HTTP %d: %s", e.Kind, e.Status, e.Msg)
 }
 
+// RateLimited 与 NotConnected 供别的包（不依赖本包的类型）分辨失败原因。
+func (e *ghError) RateLimited() bool  { return e.Kind == kindRateLimited }
+func (e *ghError) NotConnected() bool { return e.Kind == kindReauth }
+
 func (e *ghError) Unwrap() error { return &apiError{Status: e.Status, Message: e.Msg} }
 
 // rateLimitWait 是限流响应没给出恢复时刻时的等待（GitHub 对次级限流的建议是至少一分钟）。
@@ -397,15 +401,20 @@ func (s *Service) graphql(ctx context.Context, slot, query string, vars map[stri
 	var resp struct {
 		Data   json.RawMessage `json:"data"`
 		Errors []struct {
+			Type    string `json:"type"`
 			Message string `json:"message"`
 		} `json:"errors"`
 	}
-	if err := s.callAs(ctx, slot, http.MethodPost, "/graphql", map[string]any{"query": query, "variables": vars}, &resp); err != nil {
+	h, err := s.request(ctx, slot, http.MethodPost, "/graphql", map[string]any{"query": query, "variables": vars}, &resp)
+	if err != nil {
 		return err
 	}
 	if len(resp.Errors) > 0 {
 		msgs := make([]string, len(resp.Errors))
 		for i, e := range resp.Errors {
+			if e.Type == "RATE_LIMITED" { // GraphQL 额度用尽时 GitHub 仍回 200
+				return classify(s.now(), http.StatusTooManyRequests, h, e.Message)
+			}
 			msgs[i] = e.Message
 		}
 		return fmt.Errorf("github: graphql: %s", strings.Join(msgs, "; "))

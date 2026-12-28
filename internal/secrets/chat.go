@@ -105,6 +105,10 @@ func ChatMentions(text string) []string {
 	return out
 }
 
+// InertMentions 让文本里的 @s: 不再是密钥引用（写成 `@ s:`，读得出原意）。引用等于主人授权 agent 使用这把密钥，只有主人写的才算；
+// agent 或外部写的文字拼进要发给 agent 的消息之前先经过这里。同 web 的 inert。
+func InertMentions(text string) string { return strings.ReplaceAll(text, "@s:", "@ s:") }
+
 // ChatMentionPrefix 是 @s: 的字节形式：调用方可先用 bytes.Contains 筛掉不含提及的帧，免得解析整条消息。
 func ChatMentionPrefix() []byte { return chatMentionPfx }
 

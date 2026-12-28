@@ -73,12 +73,13 @@ function ConnectionForm({ settings }: { settings: MemorySettings }): ReactNode {
 				<GroupRow
 					icon="brain"
 					title={t("memoryPage.connection.enabled")}
+					tip={t("memoryPage.connection.enabledTip")}
 					meta={t("memoryPage.connection.enabledHint")}
 					trailing={
 						<Toggle
 							hideLabel
 							checked={settings.enabled}
-							disabled={put.isPending}
+							busy={put.isPending}
 							onChange={(enabled) =>
 								put.mutate({
 									enabled,

@@ -9,5 +9,6 @@
 !bashrc
 !oryn-monospace.conf
 !chromium-policy.json
+!keyring-daemon.sh
 !design-engine
 !design-engine/**

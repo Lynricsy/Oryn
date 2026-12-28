@@ -148,7 +148,7 @@ describe("设置 → MCP 授权", () => {
 		expect(jira).toHaveTextContent("需要重新授权");
 		expect(jira).toHaveTextContent("invalid_grant");
 		expect(jira).toHaveTextContent(
-			"mcp.json 里的 clientSecret 不会生效，请在这里登记",
+			"mcp.json 里的 clientSecret 不生效，请填在这里",
 		);
 		expect(
 			within(jira).getByRole("button", { name: "重新授权" }),
@@ -318,7 +318,9 @@ describe("设置 → MCP 授权", () => {
 		);
 		const form = await screen.findByTestId("mcp-oauth-client");
 		expect(within(form).getByLabelText("Client ID")).toHaveValue("oryn-jira");
-		expect(form).toHaveTextContent("已设置");
+		expect(
+			within(form).getByPlaceholderText("已设置（留空保留）"),
+		).toBeVisible();
 		expect(within(form).getByLabelText("Client Secret")).toHaveValue("");
 		fireEvent.click(screen.getByRole("button", { name: "保存" }));
 		await waitFor(() =>

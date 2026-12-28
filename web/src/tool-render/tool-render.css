@@ -7,7 +7,9 @@
  * 颜色一律经 `--tv-*` 桥接到全站令牌（index.css 的桥接块），
  * 圆角、字体、缓动只用原始变量 --r-* / --mono / --sans / --ease。 */
 
-.tv-card {
+/* 只取配色与字体，不要卡片外框的地方用 tv-vars（对话消息里的提问回看）。 */
+.tv-card,
+.tv-vars {
 	--tv-fg: var(--fg, var(--text, oklch(0.92 0.01 307)));
 	--tv-muted: var(--fg-muted, var(--muted, oklch(0.71 0.016 307)));
 	--tv-faint: var(--fg-faint, var(--dim, oklch(0.53 0.018 307)));
@@ -32,7 +34,9 @@
 		Consolas,
 		monospace
 	);
+}
 
+.tv-card {
 	margin: 0;
 	border: 1px solid var(--tv-border);
 	border-radius: var(--r-lg, 10px);
@@ -249,6 +253,19 @@
 	display: none;
 }
 
+/* 提问卡：答案最多占四成，长了截断，剩下的宽度留给问题 */
+.tv-meta:has(> .tv-ask-answer) {
+	flex: 0 1 auto;
+	min-width: 0;
+	max-width: 40%;
+}
+
+.tv-ask-answer {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
 .tv-meta-add,
 .tv-meta-del {
 	font-family: var(--tv-mono);
@@ -281,6 +298,25 @@
 @media (max-width: 480px) {
 	.tv-meta:has(> .tv-meta-err) > .tv-cells-bar {
 		display: none;
+	}
+}
+
+/* 手机上群发又有没确认又有没发出：摘要整个让出来，再不够缩工具名，条数不截断 */
+@media (max-width: 480px) {
+	.tv-head:has(.tv-send-both) {
+		gap: 6px;
+	}
+
+	.tv-head:has(.tv-send-both) > .tv-sum {
+		display: none;
+	}
+
+	.tv-head:has(.tv-send-both) > .tv-name {
+		flex: 1 1 0;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
 	}
 }
 
@@ -330,6 +366,64 @@
 /* 输入段为空时，输出井直接接在头部的发丝线下，不再叠一条线 */
 .tv-body > .tv-sec--in:first-child:has(> .tv-sec-body:empty) + .tv-sec--out {
 	border-top: 0;
+}
+
+/* 输出提到前面时（写成了的编辑）接在头部的发丝线下；参数原文收成底部一行 */
+.tv-body > .tv-sec--out:first-child {
+	border-top: 0;
+}
+
+.tv-sec--folded {
+	min-width: 0;
+	margin-top: auto;
+	border-top: 1px solid var(--tv-border);
+}
+
+.tv-folded-row {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	padding: 3px 6px 3px 8px;
+}
+
+.tv-folded {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	height: 24px;
+	padding: 0 6px 0 4px;
+	background: none;
+	border: 0;
+	border-radius: var(--r-sm, 6px);
+	font-family: var(--tv-sans);
+	font-size: 11.5px;
+	color: var(--tv-muted);
+	cursor: pointer;
+}
+
+.tv-folded:hover {
+	background: var(--tv-hover);
+	color: var(--tv-fg);
+}
+
+.tv-folded:focus-visible {
+	outline: 2px solid var(--tv-ring);
+	outline-offset: -1px;
+}
+
+.tv-folded-chev {
+	display: grid;
+	place-items: center;
+	color: var(--tv-ghost);
+	transition: rotate 150ms var(--ease, ease);
+}
+
+.tv-folded[aria-expanded="true"] .tv-folded-chev {
+	rotate: 90deg;
+}
+
+.tv-folded-body {
+	padding: 4px 12px 10px;
 }
 
 .tv-sec-body {
@@ -892,6 +986,88 @@
 
 .tv-diff-expand button:disabled {
 	color: inherit;
+}
+
+/* 连续审阅：几十个文件连成一页，滚动交给外层；`.tv-card` 只为配色变量 */
+.tv-card.tv-stack {
+	position: relative;
+	border: 0;
+	border-radius: 0;
+	padding: 0;
+	overflow: visible;
+	contain: none;
+	background: var(--tv-inset);
+	line-height: 1.6;
+}
+
+.tv-stack-row {
+	padding-right: 2ch;
+	background: var(--tv-inset);
+	white-space: pre;
+}
+
+/* 行号与增删号：在伪元素里不进选区，横向滚动时留在左边 */
+.tv-stack-row::before {
+	position: sticky;
+	z-index: 1;
+	left: 0;
+	display: inline-block;
+	width: var(--gutter);
+	background: inherit;
+	color: var(--tv-faint);
+	content: attr(data-gutter);
+	white-space: pre;
+}
+
+.tv-stack--add {
+	--stack-tone: var(--tv-ok);
+}
+
+.tv-stack--del {
+	--stack-tone: var(--tv-err);
+}
+
+/* 文件末尾没有换行 */
+.tv-stack--note {
+	color: var(--tv-faint);
+	font-style: italic;
+}
+
+/* 底色不透明：横向滚动时代码从行号下面过去 */
+.tv-stack--add,
+.tv-stack--del {
+	background: color-mix(in oklab, var(--stack-tone) 11%, var(--tv-inset));
+}
+
+.tv-stack--add::before,
+.tv-stack--del::before {
+	color: color-mix(in oklab, var(--stack-tone) 70%, var(--tv-faint));
+}
+
+.tv-stack .tv-diff-word {
+	border-radius: 0;
+	background: color-mix(in oklab, var(--stack-tone) 26%, transparent);
+}
+
+.tv-stack--add::before {
+	box-shadow: inset 2px 0 0 var(--tv-ok);
+}
+
+.tv-stack--del::before {
+	box-shadow: inset 2px 0 0 var(--tv-err);
+}
+
+/* 上一处 / 下一处停下的那一行 */
+@keyframes tv-here {
+	from {
+		background: color-mix(in oklab, var(--tv-accent) 32%, var(--tv-inset));
+	}
+}
+
+@media (prefers-reduced-motion: no-preference) {
+	.tv-stack [data-here] {
+		animation: tv-here 1.2s ease-out;
+	}
 }
 
 /* ---- bash 的 Pseudo 视图（omp 原生 ShellVisualization 的行：运行中由 Oryn Core、结束时由 orb 扩展写进 details.orynPseudo） ---- */
@@ -2235,6 +2411,14 @@ a.tv-ws-cite:hover .tv-ws-cite-title {
 	background: var(--tv-inset);
 }
 
+/* 很长的截图按最高 320px 缩小后只剩一条，认不出：定宽，从顶部裁切，点开看全图 */
+.tv-img[data-tall] {
+	width: 160px;
+	height: 320px;
+	object-fit: cover;
+	object-position: top;
+}
+
 /* 整轮折叠行下的小图：一行，多了横向滚动 */
 .tv-imgs--thumbs {
 	flex-wrap: nowrap;
@@ -3494,6 +3678,21 @@ button.tv-term-row:hover {
 	margin-left: 0;
 }
 
+/* 改动卡窄处不画行号，把宽度留给代码 */
+@container (max-width: 28rem) {
+	.change-card .tv-cl-no {
+		display: none;
+	}
+
+	.change-card .tv-cl-row {
+		padding-left: 12px;
+	}
+
+	.change-card .tv-cl-sign {
+		margin-left: 0;
+	}
+}
+
 .tv-cl-code {
 	flex: 1 0 auto;
 }
@@ -4134,12 +4333,6 @@ button.tv-term-row:hover {
 	overflow-wrap: anywhere;
 }
 
-.tv-ask-qtext--sheet {
-	font-size: 12px;
-	font-weight: 500;
-	color: var(--tv-muted);
-}
-
 .tv-ask-kind {
 	margin-left: 6px;
 	font-size: 11px;
@@ -4187,6 +4380,7 @@ button.tv-term-row:hover {
 }
 
 .tv-ask-rec {
+	flex: none;
 	padding: 0 5px;
 	border-radius: var(--r-xs, 4px);
 	background: var(--tv-inset);
@@ -4224,7 +4418,16 @@ button.tv-term-row:hover {
 	box-shadow: inset 0 0 0 3.5px var(--tv-fg);
 }
 
-/* 回执：选中的选项描边加深、字重加粗，未选的淡出 */
+/* 选项带图：图在文字下面，圆点与「推荐」跟着第一行 */
+.tv-ask-opt:has([data-ask-option-media]) {
+	align-items: flex-start;
+}
+
+.tv-ask-opt:has([data-ask-option-media]) > .tv-ask-mark {
+	margin-top: 3px;
+}
+
+/* 答完后：选中的选项描边加深、字重加粗，未选的文字减淡；里面的图不减淡，回看时还要看清 */
 .tv-ask-opt--on {
 	box-shadow: inset 0 0 0 1.5px
 		color-mix(in oklab, var(--tv-fg) 55%, transparent);
@@ -4247,7 +4450,7 @@ button.tv-term-row:hover {
 }
 
 .tv-ask-opt--off {
-	opacity: 0.5;
+	color: var(--tv-muted);
 }
 
 .tv-ask-free {
@@ -6175,6 +6378,8 @@ button.tv-term-row:hover {
 	margin: 0;
 	padding: 0;
 	list-style: none;
+	/* 线程卡片与侧栏的线程行同字体，不跟工具卡的等宽 */
+	font-family: var(--tv-sans);
 }
 
 /* ---- desktop_record / computer_record ---- */
@@ -6273,6 +6478,111 @@ button.tv-term-row:hover {
 
 .tv-rec-caption .tv-path {
 	color: var(--tv-muted);
+}
+
+/* 录像卡片：放在回复正文里（外面没有 .tv-card），颜色用全站令牌 */
+.rec-card {
+	width: min(100%, 42rem);
+	margin: 0.6em 0;
+	border: 1px solid var(--line);
+	border-radius: var(--r-lg);
+	background: var(--raised);
+	font-family: var(--sans);
+	overflow: hidden;
+}
+
+/* 按录像宽高比预留（行内 style）；竖屏录像限高，两侧留底色 */
+.rec-video {
+	display: block;
+	width: 100%;
+	max-height: 28rem;
+	background: var(--inset);
+	object-fit: contain;
+}
+
+.rec-poster {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: 8px;
+	min-height: 9rem;
+	padding: 16px;
+	background: var(--inset);
+	font-size: 12.5px;
+	line-height: 1.5;
+	color: var(--text-muted);
+	text-align: center;
+}
+
+.rec-caption {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	padding: 10px 14px 12px;
+	border-top: 1px solid var(--line);
+	overflow-wrap: anywhere;
+}
+
+.rec-head {
+	display: flex;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: 8px;
+}
+
+.rec-title {
+	min-width: 0;
+	font-size: 14.5px;
+	font-weight: 600;
+	line-height: 1.5;
+	color: var(--text);
+}
+
+.rec-download {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	justify-content: center;
+	width: 28px;
+	height: 28px;
+	margin: -3px -6px 0 0;
+	border-radius: var(--r-xs);
+	color: var(--text-muted);
+}
+
+.rec-download:hover {
+	background: var(--hover);
+	color: var(--text);
+}
+
+.rec-download:focus-visible {
+	outline: 2px solid var(--ring);
+	outline-offset: -2px;
+}
+
+.rec-summary {
+	margin: 0;
+	font-size: 13.5px;
+	line-height: 1.6;
+	color: var(--text-muted);
+	white-space: pre-line;
+}
+
+.rec-facts {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 2px 12px;
+	font-size: 12px;
+	font-variant-numeric: tabular-nums;
+	color: var(--text-faint);
+}
+
+.rec-note {
+	margin: 0;
+	font-size: 12px;
+	line-height: 1.5;
+	color: var(--warn);
 }
 
 :where(:root[data-motion="reduce"]) {

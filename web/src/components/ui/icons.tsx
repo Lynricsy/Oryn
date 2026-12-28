@@ -21,14 +21,17 @@ import { ArrowSquareOut } from "@phosphor-icons/react/dist/csr/ArrowSquareOut";
 import { ArrowsClockwise } from "@phosphor-icons/react/dist/csr/ArrowsClockwise";
 import { ArrowsHorizontal } from "@phosphor-icons/react/dist/csr/ArrowsHorizontal";
 import { ArrowsIn } from "@phosphor-icons/react/dist/csr/ArrowsIn";
+import { ArrowsInLineVertical } from "@phosphor-icons/react/dist/csr/ArrowsInLineVertical";
 import { ArrowsInSimple } from "@phosphor-icons/react/dist/csr/ArrowsInSimple";
 import { ArrowsLeftRight } from "@phosphor-icons/react/dist/csr/ArrowsLeftRight";
+import { ArrowsOutLineVertical } from "@phosphor-icons/react/dist/csr/ArrowsOutLineVertical";
 import { ArrowsOutSimple } from "@phosphor-icons/react/dist/csr/ArrowsOutSimple";
 import { ArrowsVertical } from "@phosphor-icons/react/dist/csr/ArrowsVertical";
 import { ArrowUp } from "@phosphor-icons/react/dist/csr/ArrowUp";
 import { ArrowUpRight } from "@phosphor-icons/react/dist/csr/ArrowUpRight";
 import { At } from "@phosphor-icons/react/dist/csr/At";
 import { Bell } from "@phosphor-icons/react/dist/csr/Bell";
+import { Bookmark } from "@phosphor-icons/react/dist/csr/Bookmark";
 import { BookOpenText } from "@phosphor-icons/react/dist/csr/BookOpenText";
 import { Brain } from "@phosphor-icons/react/dist/csr/Brain";
 import { Broadcast } from "@phosphor-icons/react/dist/csr/Broadcast";
@@ -64,6 +67,7 @@ import { Columns } from "@phosphor-icons/react/dist/csr/Columns";
 import { Compass } from "@phosphor-icons/react/dist/csr/Compass";
 import { Copy } from "@phosphor-icons/react/dist/csr/Copy";
 import { Cpu } from "@phosphor-icons/react/dist/csr/Cpu";
+import { Crop } from "@phosphor-icons/react/dist/csr/Crop";
 import { Crosshair } from "@phosphor-icons/react/dist/csr/Crosshair";
 import { Cube } from "@phosphor-icons/react/dist/csr/Cube";
 import { CurrencyDollar } from "@phosphor-icons/react/dist/csr/CurrencyDollar";
@@ -77,6 +81,7 @@ import { EnvelopeSimple } from "@phosphor-icons/react/dist/csr/EnvelopeSimple";
 import { Eraser } from "@phosphor-icons/react/dist/csr/Eraser";
 import { Export } from "@phosphor-icons/react/dist/csr/Export";
 import { Eye } from "@phosphor-icons/react/dist/csr/Eye";
+import { EyeSlash } from "@phosphor-icons/react/dist/csr/EyeSlash";
 import { FastForward } from "@phosphor-icons/react/dist/csr/FastForward";
 import { File } from "@phosphor-icons/react/dist/csr/File";
 import { FileCode } from "@phosphor-icons/react/dist/csr/FileCode";
@@ -143,6 +148,7 @@ import { Moon } from "@phosphor-icons/react/dist/csr/Moon";
 import { MusicNotes } from "@phosphor-icons/react/dist/csr/MusicNotes";
 import { Newspaper } from "@phosphor-icons/react/dist/csr/Newspaper";
 import { Note } from "@phosphor-icons/react/dist/csr/Note";
+import { NumberCircleOne } from "@phosphor-icons/react/dist/csr/NumberCircleOne";
 import { Package } from "@phosphor-icons/react/dist/csr/Package";
 import { Palette } from "@phosphor-icons/react/dist/csr/Palette";
 import { Paperclip } from "@phosphor-icons/react/dist/csr/Paperclip";
@@ -236,6 +242,9 @@ const ICONS = {
 	chevronLeft: CaretLeft,
 	chevronUp: CaretUp,
 	caretUpDown: CaretUpDown,
+	/** 一次收起、展开一串内容 */
+	fold: ArrowsInLineVertical,
+	unfold: ArrowsOutLineVertical,
 	close: X,
 	pin: PushPin,
 	archive: Archive,
@@ -297,6 +306,8 @@ const ICONS = {
 	tag: Tag,
 	readme: BookOpenText,
 	globe: Globe,
+	/** 右侧栏里主人要求记住的一条 */
+	bookmark: Bookmark,
 	/** 助手记忆（长期记忆）、思考强度；内存容量用 `memory` */
 	brain: Brain,
 	robot: Robot,
@@ -371,6 +382,10 @@ const ICONS = {
 	/** Desktop 面板（M8）：可控制（发送键鼠）/ 仅观看、剪贴板弹层、软键盘 */
 	cursor: Cursor,
 	eye: Eye,
+	/** 图片编辑器的打码、编号与裁剪 */
+	eyeSlash: EyeSlash,
+	numberCircle: NumberCircleOne,
+	crop: Crop,
 	clipboard: ClipboardText,
 	keyboard: Keyboard,
 	/** 自绘标题栏（无系统标题栏的桌面 App）：最小化 / 最大化 / 还原；关闭用 `close` */

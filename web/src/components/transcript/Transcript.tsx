@@ -6,26 +6,31 @@
  * 同时写成滚动容器的 scroll-padding，让键盘聚焦与 scrollIntoView 落在两块覆盖层之间。
  * 左缘只有一条锚线：agent 头像（回合起点内容上方单独一行）与其余一切左对齐的块共用；用户气泡靠右。
  */
-import { measureElement, useVirtualizer } from "@tanstack/react-virtual";
+import { useQuery } from "@tanstack/react-query";
+import {
+	elementScroll,
+	measureElement,
+	useVirtualizer,
+	type VirtualItem,
+	type Virtualizer,
+} from "@tanstack/react-virtual";
 import {
 	memo,
 	type ReactNode,
+	type RefObject,
 	useCallback,
 	useContext,
 	useEffect,
+	useImperativeHandle,
 	useLayoutEffect,
 	useMemo,
 	useRef,
 	useState,
 } from "react";
 import { useTranslation } from "react-i18next";
-import {
-	useBotIdentity,
-	useIdentity,
-	useRoleIdentities,
-} from "../../api/identity-queries";
+import { api, type Schemas, unwrap } from "../../api/client";
 import { useMainSpeech } from "../../api/main-messages-queries";
-import { PRIMARY_BOT_ID, threadBotId } from "../../lib/bots";
+import { asyncFrameOf } from "../../lib/async-jobs";
 import {
 	resolveAskThread,
 	useContextTarget,
@@ -37,7 +42,6 @@ import {
 	isGuidedGoalKickoff,
 	parseIrcCustomMessage,
 } from "../../lib/custom-messages";
-import { BUILTIN_ROLE_NAMES, type BuiltinRole } from "../../lib/model-roles";
 import { motionAllowed } from "../../lib/motion";
 import { RowRevealedContext } from "../../lib/reveal-open";
 import {
@@ -45,15 +49,17 @@ import {
 	type RoleFace,
 	resolveTurnRole,
 	type SourceTrail,
-	siteRoleFaces,
 	trailOf,
 } from "../../lib/turn-role";
+import { shipText } from "../../lib/turn-ship";
 import { parseViewReceipt } from "../../lib/view/answer";
 import { useBreakpoint, useCoarsePointer } from "../../lib/viewport";
 import { patchComposerDraft } from "../../state/composer-drafts";
 import type { JsonRecord } from "../../state/message-builder";
 import { getThreadStore, useIndex, useThread } from "../../state/stores";
 import { activeBranch, type TranscriptItem } from "../../state/transcript";
+import { toolFacts } from "../../tool-render/facts";
+import { askAnswered } from "../../tool-render/util";
 import { Markdown } from "../markdown/Markdown";
 import type { RewindTranscriptState } from "../thread/RewindMode";
 import { setComposerText } from "../thread/rewind";
@@ -61,7 +67,10 @@ import { Badge } from "../ui/data";
 import { IdentityAvatar } from "../ui/IdentityAvatar";
 import { Icon, type IconName } from "../ui/icons";
 import { ModelLogo } from "../ui/ModelLogo";
+import { Spinner } from "../ui/primitives";
 import { CornerLevel } from "../ui/ThinkingDial";
+import { AdvisorFollowUp } from "./AdvisorFollowUp";
+import { AsideCard } from "./AsideCard";
 import {
 	ActiveToolCallsContext,
 	activeToolCallIds,
@@ -93,6 +102,15 @@ import {
 	useTranscriptContext,
 } from "./context";
 import { ArrivalLog, EnterArmedContext, INTRO_MS } from "./entrance";
+import { FoldGapLine, FoldSegmentLine, FoldShutLine } from "./FoldSegmentLine";
+import {
+	type FoldSegment,
+	LIVE_SEGMENTS,
+	type SegmentLine,
+	SHORT_STEPS,
+	segmentLines,
+} from "./fold-segments";
+import { NO_FACES, speakerName, useThreadIdentities } from "./identities";
 import { LiveCard, LiveLatestContext } from "./LiveCard";
 import {
 	assistantEdges,
@@ -119,20 +137,43 @@ import {
 	usePendingPrompts,
 	waitingPendingPrompts,
 } from "./pending-prompt";
+import { QuestionList } from "./QuestionList";
 import { QuoteBar, QuoteChip, useQuoteSelection } from "./quote-selection";
 import { type ModelRetry, type RetryView, retryErrors } from "./retry-errors";
-import { findRevealHit, registerRevealer } from "./reveal";
+import { cancelPendingReveal, findRevealHit, registerRevealer } from "./reveal";
 import { transcriptSelection } from "./selection-context";
+import { TouchRail } from "./TouchRail";
 import { TurnFoldLine } from "./TurnFoldLine";
+import { type RailHandle, scrollbarWidth, TurnRail } from "./TurnRail";
 import { TokenEnvContext, useTokenEnv } from "./token-env";
 import {
+	customOf,
+	type FoldCall,
 	foldTurns,
 	isAgentRow,
 	isTurnBreak,
 	type LatestTurn,
 	latestTurnOf,
+	liveTailKey,
 	type TurnFold,
 } from "./turn-fold";
+import {
+	aheadTurn,
+	isQuestion,
+	type OutlineTurn,
+	RAIL_LEAD,
+	RAIL_MIN_SCREENS,
+	RAIL_MIN_TURNS,
+	type RailTurn,
+	railTurns,
+	withOutline,
+} from "./turn-rail";
+import {
+	HoldRowContext,
+	type TurnTail,
+	TurnTailContext,
+	turnTails,
+} from "./turn-tail";
 import { UserText } from "./UserText";
 
 /** 滚轮 / 键盘 / 触摸之后多久内的滚动算作用户在翻动（含平滑滚动的余程）。 */
@@ -163,8 +204,21 @@ const REVEAL_MS = 2400;
 const REVEAL_TRIES = 30;
 /** 跟随新内容的平滑滚动：指数逼近的时间常数（ms），约 3τ 追平；流式增长读起来是连续的滑动而不是逐行跳。 */
 const FOLLOW_TAU = 90;
+/** 隔得比这短的滚轮是同一次滑动 */
+const WHEEL_GAP_MS = 500;
+/** 主人刚往上翻，跟随先让这么多帧 */
+const YIELD_FRAMES = 10;
 /** 「回到底部」从很远处出发时先跳到离底 (1 + JUMP_LEAD) 屏处，再滑完最后一段。 */
 const JUMP_LEAD = 0.6;
+/** 跳到某一问：近处滑过去的时长；「回到刚才」留多久 */
+const JUMP_MS = 220;
+/** 按住一行时离哪里算：`question` 离页头底边，`view` 离视口顶边 */
+type RowEdge = "question" | "view";
+const NO_TURNS: readonly RailTurn[] = [];
+/** 离开各线程时看到哪一条（只在本次打开期间记着） */
+const leftAt = new Map<string, number>();
+const SEEN_SETTLE_MS = 600;
+const BACK_MS = 10_000;
 /** 越过滚动上限后，多久没有滚动事件才算回弹已停、可以把位置拉回上限（ms）。 */
 const OVERSCROLL_IDLE_MS = 150;
 /** 定位描边：警示色细线，不改变布局（outline 不占位）。 */
@@ -298,6 +352,9 @@ const NO_RETRIES: RetryView = {
 	recovered: new Set(),
 };
 
+/** 没有宿主要用回合末尾，或这里不放（主线气泡、Rewind 预览、只读页）。 */
+const NO_TAILS: ReadonlyMap<number, TurnTail> = new Map();
+
 const MERGED_ERROR: JsonRecord = { role: "assistant", content: [] };
 
 const EMPTY_LIVE_TOOLS: Record<
@@ -311,9 +368,12 @@ function ItemView({
 	turnStart,
 	latest,
 	retry,
+	tail,
 }: {
 	item: BubbleRow;
 	turn?: TurnUsage;
+	/** 这一行是某一轮的末尾（见 `turn-tail.ts`）。 */
+	tail?: TurnTail;
 	turnStart: boolean;
 	/** 线程里最新的已结束回合（只给它的脚注行）。 */
 	latest?: LatestTurn;
@@ -354,6 +414,7 @@ function ItemView({
 					reacts={item.reacts}
 					latest={latest}
 					retry={retry}
+					tail={tail}
 				/>
 			);
 		case "tool":
@@ -378,6 +439,8 @@ function ItemView({
 					detail={item.detail}
 				/>
 			);
+		case "aside":
+			return <AsideCard id={item.asideId} />;
 		case "notice": {
 			// omp 的 IRC 实时提示带着整条记录：解析出收发双方与正文，与落盘的 IRC 消息同一张卡片
 			const irc =
@@ -429,12 +492,16 @@ function rowKeyOf(row: BubbleRow): string {
 
 /** 主人亲手发的 user 消息：右侧气泡、让出头像列；自动消息（`isAutoMessage`）铺满正文列，不放用户头像。 */
 function isOwnerRow(item: BubbleRow): boolean {
-	return (
-		item.kind === "message" &&
-		item.message.role === "user" &&
-		!isAutoMessage(item)
-	);
+	if (item.kind !== "message" || item.message.role !== "user") return false;
+	// 历史条目的 message 对象引用不变，流式输出时不逐条重新拆正文
+	let owner = ownerMessages.get(item.message);
+	if (owner === undefined) {
+		owner = !isAutoMessage(item);
+		ownerMessages.set(item.message, owner);
+	}
+	return owner;
 }
+const ownerMessages = new WeakMap<object, boolean>();
 
 /** 模型 / 思考级别切换行：回合头的模型胶囊与思考角标、输入坞已经显示了它们，不单独成行（主线折叠展开时同样）。 */
 function isSwitchRow(item: BubbleRow): boolean {
@@ -591,6 +658,57 @@ function rowEdges(item: BubbleRow, hasFooter: boolean): [Edge, Edge] {
 	return ["turn", "turn"];
 }
 
+/** 段落行（或「中间还有 N 段」）和它所在的回合。 */
+interface FoldLineAt {
+	fold: TurnFold;
+	line: SegmentLine<FoldCall>;
+}
+
+function toggled(set: ReadonlySet<string>, key: string): ReadonlySet<string> {
+	const next = new Set(set);
+	if (!next.delete(key)) next.add(key);
+	return next;
+}
+
+/** 收起后没留下任何块的助手消息。 */
+function emptied(row: BubbleRow | undefined): boolean {
+	return (
+		row?.kind === "message" &&
+		row.message.role === "assistant" &&
+		Array.isArray(row.message.content) &&
+		row.message.content.length === 0
+	);
+}
+
+/** 一段从什么时候开始：它第一条消息的时间。 */
+function startOf(
+	rows: readonly BubbleRow[],
+	segment: FoldSegment<FoldCall>,
+): number | undefined {
+	for (const i of segment.rows) {
+		const row = rows[i];
+		const at = row?.kind === "message" ? row.message.timestamp : undefined;
+		if (typeof at === "number") return at;
+	}
+	return undefined;
+}
+
+/** 段落行一行挨一行；前面是展开的内容时才隔开。回合首行的上边距是整个回合的，不动。 */
+function lineGaps(
+	gaps: number[],
+	lines: ReadonlyMap<number, FoldLineAt>,
+	hidden: ReadonlySet<number>,
+	starts: ReadonlyMap<number, TurnFold>,
+): number[] {
+	for (const i of lines.keys()) {
+		if (starts.has(i)) continue;
+		let above = i - 1;
+		while (above >= 0 && hidden.has(above) && !lines.has(above)) above--;
+		gaps[i] = hidden.has(above) || starts.has(above) ? 0 : GAP_PROC;
+	}
+	return gaps;
+}
+
 /**
  * 每行的上边距：由上一行行尾与本行行首的类别决定（见 MessageView 的 `flowGap`），
  * 与消息内块之间的间距同一规则，虚拟行之间不再叠加各自的内边距。
@@ -732,7 +850,7 @@ function PendingPrompt({ text }: { text: string }) {
 			{receipt && <Badge icon="views">{t("view.receipt.badge")}</Badge>}
 			<span className="sr-only">{t("transcript.you")}</span>
 			<UserBubble avatar={!bubbles} dim>
-				<UserText text={receipt?.display ?? text} />
+				<UserText text={receipt?.display ?? shipText(text, t) ?? text} />
 			</UserBubble>
 			<span className="inline-flex items-center gap-1 text-2xs text-faint">
 				<Icon name="clock" size={11} aria-hidden />
@@ -742,7 +860,6 @@ function PendingPrompt({ text }: { text: string }) {
 	);
 }
 
-const NO_FACES: readonly RoleFace[] = [];
 /** 只读且没给身份（旧分享页、其它只读视图）：一律默认品牌标，不读任何设置。 */
 const DEFAULT_IDENTITIES: TurnIdentities = {
 	faces: NO_FACES,
@@ -755,42 +872,8 @@ const DEFAULT_IDENTITIES: TurnIdentities = {
  * - 普通对话（R5）：设了头像的 role、没设头像的内置 role（默认字形），回落为默认 Agent 身份。
  */
 function useTurnIdentities(): TurnIdentities {
-	const { t } = useTranslation();
 	const { threadId, readOnly, identities } = useTranscriptContext();
-	const own = !identities && !readOnly;
-	const assistantKind =
-		useIndex((s) => s.threads[threadId]?.kind) === "assistant";
-	// 助手对话按所属 Bot 取身份（M44；没有 botId 的旧对话归主 Bot）
-	const botId = useIndex((s) => {
-		const t = s.threads[threadId];
-		return t ? threadBotId(t) : PRIMARY_BOT_ID;
-	});
-	const roles = useRoleIdentities(own && !assistantKind).data?.roles;
-	const assistant = useBotIdentity(botId, own && assistantKind);
-	const agent = useIdentity("agent", own && !assistantKind).data;
-	const assistantName = t("tabBar.assistant");
-	const mine = useMemo<TurnIdentities>(() => {
-		if (assistantKind)
-			return {
-				faces: NO_FACES,
-				fallback: {
-					name: assistant.name || assistantName,
-					avatar: assistant.avatar,
-				},
-				fallbackKind: "assistant",
-			};
-		return {
-			faces: siteRoleFaces(roles),
-			fallback: {
-				name: agent?.name?.trim() || undefined,
-				avatar: {
-					avatarIcon: agent?.avatarIcon,
-					avatarImage: agent?.avatarImage,
-				},
-			},
-			fallbackKind: "agent",
-		};
-	}, [roles, assistantKind, assistant, assistantName, agent]);
+	const mine = useThreadIdentities(threadId, !identities && !readOnly);
 	return identities ?? (readOnly ? DEFAULT_IDENTITIES : mine);
 }
 
@@ -823,12 +906,7 @@ function TurnHead({
 		? modelLabel({ id: model.model, provider: model.provider }, known)
 		: null;
 	const kind = face ? "role" : identities.fallbackKind;
-	const name = face
-		? face.name ||
-			(Object.hasOwn(BUILTIN_ROLE_NAMES, face.role)
-				? t(`roles.names.${face.role as BuiltinRole}`)
-				: face.role)
-		: identities.fallback?.name;
+	const name = speakerName(face, identities, t);
 	return (
 		<div
 			className="flex h-7 min-w-0 items-center gap-2"
@@ -874,6 +952,62 @@ function TurnHead({
 }
 
 /**
+ * 这一下归谁滚。经过的块（代码、表格、长输出）自己还能往那边滚，就归它；
+ * 滚到头了才轮到对话 `talk`。对话不满一屏时翻不动，谁也不归
+ */
+function takesScroll(
+	talk: HTMLElement,
+	from: EventTarget | null,
+	dir: "up" | "down",
+): Element | null {
+	for (
+		let at = from instanceof Element ? from : null;
+		at && at !== talk;
+		at = at.parentElement
+	) {
+		const range = at.scrollHeight - at.clientHeight;
+		if (range <= 1) continue;
+		const { overflowY, overscrollBehaviorY } = getComputedStyle(at);
+		if (overflowY !== "auto" && overflowY !== "scroll") continue;
+		const room = dir === "up" ? at.scrollTop : range - at.scrollTop;
+		if (room >= 1 || overscrollBehaviorY !== "auto") return at;
+	}
+	return talk.scrollHeight - talk.clientHeight > 1 ? talk : null;
+}
+
+/** 离行首多远。按排版位置算，不受展开收起动画的位移影响 */
+function topIn(node: HTMLElement, row: Element): number {
+	let top = 0;
+	for (let at: Element | null = node; at !== row; ) {
+		if (!(at instanceof HTMLElement)) break;
+		top += at.offsetTop;
+		at = at.offsetParent;
+	}
+	return top;
+}
+
+/** 从一行往里找正在看的第一块：整块都在 `edge` 下面的最先那块；没有就取压着 `edge` 的最里层 */
+function firstBelow(row: HTMLElement, edge: number): HTMLElement {
+	let at = row;
+	for (;;) {
+		let next: HTMLElement | undefined;
+		for (const child of at.children) {
+			if (!(child instanceof HTMLElement)) continue;
+			const box = child.getBoundingClientRect();
+			if (box.height === 0 || box.bottom <= edge) continue;
+			// 头像、浮动按钮这类脱离排版的块不跟着内容走
+			const { position } = getComputedStyle(child);
+			if (position !== "static" && position !== "relative") continue;
+			if (box.top >= edge) return child;
+			next = child;
+			break;
+		}
+		if (!next) return at;
+		at = next;
+	}
+}
+
+/**
  * memo：线程页因页头 / 面板 / 侧栏开合等与转录无关的状态重渲染时（每次 260ms 开合的第一帧），不必重算整段虚拟列表；
  * 条目变化时 `items` 换引用照常更新。调用方须让 `footer`、回调保持稳定（useMemo / useCallback）。
  */
@@ -885,6 +1019,8 @@ export const Transcript = memo(function Transcript({
 	insetBottom = 0,
 	startAtTop = false,
 	onReadDirection,
+	onAtBottom,
+	latestRef,
 	trayTop: trayTopOverride,
 	windowStart = 0,
 	onLoadEarlier,
@@ -892,10 +1028,17 @@ export const Transcript = memo(function Transcript({
 	mainline = false,
 	rewind,
 	onHiddenReveal,
+	busy,
+	findHits,
+	questionsOpen = false,
+	onQuestions,
+	topCovered = false,
 }: {
 	items: TranscriptItem[];
 	/** 显式打开这条对话：同一线程每次打开也要重新贴底；普通路由、快照分享页不传。 */
 	intentKey?: string;
+	/** 这份转录自己是否在跑：子会话给自己的状态，不借主线程的；缺省按线程状态判断。 */
+	busy?: boolean;
 	footer?: ReactNode;
 	/** 顶部被玻璃页头覆盖的高度（px）。 */
 	insetTop?: number;
@@ -908,6 +1051,10 @@ export const Transcript = memo(function Transcript({
 	 * 只认用户的滚动（滚轮 / 触摸 / 按键 / 拖滚动条），测高补偿与跟随新内容的程序滚动不报告；回到底部除外。
 	 */
 	onReadDirection?: (dir: "back" | "forward") => void;
+	/** 停在底部与否；变化时报告 */
+	onAtBottom?: (at: boolean) => void;
+	/** 给外面用的「回到最新」 */
+	latestRef?: RefObject<(() => void) | null>;
 	/** 输入坞托盘顶边离底部的距离（px），「回到底部」悬在它上方；默认按 `insetBottom` 推算。输入坞收成胶囊时托盘比留白矮，由调用方给出。 */
 	trayTop?: number;
 	/**
@@ -923,6 +1070,13 @@ export const Transcript = memo(function Transcript({
 	mainline?: boolean;
 	/** 原位 Rewind 模式状态：框选当前目标、弱化后续条目、支持单击选中与自动滚动定位。 */
 	rewind?: RewindTranscriptState;
+	/** 查找条开着时的命中（条目序号）：滚动条上只标它们 */
+	findHits?: readonly number[] | null;
+	/** 「我的提问」开没开着；没有 `onQuestions` 时（分享页）不提供 */
+	questionsOpen?: boolean;
+	onQuestions?: (open: boolean) => void;
+	/** 顶上已有别的浮层（连接提示、「返回聊天」）：提问条让开 */
+	topCovered?: boolean;
 	/** 主线：要定位的条目在聊天里没有对应的消息（草稿、工具、自动来料）；线程页据此切到「查看过程」。 */
 	onHiddenReveal?: () => void;
 }): ReactNode {
@@ -1022,13 +1176,18 @@ export const Transcript = memo(function Transcript({
 	// 状态以线程索引为准；不在索引里的线程（分享页）取线程 store 自己的摘要
 	const indexState = useIndex((s) => s.threads[threadId]?.state);
 	const ownState = useThread(threadId, (s) => s.thread?.state);
-	const working = (indexState ?? ownState) === "working";
+	const working = busy ?? (indexState ?? ownState) === "working";
 	// 用户气泡药丸的渲染环境（当前仓库、模型显示名）；分享页不读项目列表与模型目录
 	const tokenEnv = useTokenEnv(
 		useIndex((s) => (readOnly ? undefined : s.threads[threadId]?.projectId)),
 		!readOnly,
 	);
 	const liveStart = working ? turns.openStart : undefined;
+	const [atBottom, setAtBottom] = useState(true);
+	const stick = useRef(!startAtTop);
+	// 按住正在看的内容：主人往上翻着看时为假。回到底部恢复跟随时 `atBottom` 会变，随那次渲染放开；
+	// 从顶部看的快照本来就不跟随，不按住
+	const pinned = stick.current || startAtTop;
 	// 当前一批工具调用默认展开：模型开始下一批调用或回合结束（不再 working）时收起，收起过的不再自动展开（见 active-tools.ts）。
 	// Rewind 模式下的行是预览（搜索过滤、不折叠主线、兄弟分支），只读不记账；线程不再 working 与预览无关，照常全部收起
 	const trackedTools = useRef<ReadonlySet<string>>(NO_ACTIVE_TOOL_CALLS);
@@ -1047,28 +1206,42 @@ export const Transcript = memo(function Transcript({
 		}
 		const next = trackActiveToolCalls(
 			trackedTools.current,
-			candidate,
+			// 主人往上翻着看时不收正在读的卡：新的一批照常展开，旧的等回到底部或回合结束再收
+			working && !pinned
+				? new Set([...trackedTools.current, ...candidate])
+				: candidate,
 			retiredTools,
 		);
 		trackedTools.current = next;
 		shownTools.current = next;
 		return next;
-	}, [working, rows, rewinding, retiredTools]);
+	}, [working, pinned, rows, rewinding, retiredTools]);
 	// 整轮折叠（T01）：过程收成回合头下的一行，点开看全部；主线气泡与 Rewind 预览不折。
 	// 停下等主人确认（awaiting_input）的回合仍在进行：只收最近几步之前的，折叠行带「等你确认」
-	const turnOpen = working || (indexState ?? ownState) === "awaiting_input";
+	const turnOpen =
+		working ||
+		(busy === undefined && (indexState ?? ownState) === "awaiting_input");
 	const openTurn = turnOpen ? turns.openStart : undefined;
 	const retries = useMemo(
 		() =>
 			mainline || rewinding ? NO_RETRIES : retryErrors(rows, turns.starts),
 		[mainline, rewinding, rows, turns.starts],
 	);
+	// 进行中的回合从哪一行起展开：贴底跟随时随新的一批往后走；主人往上翻着看时按住，正在看的卡不会突然收起
+	const liveHold = useRef<{ turn: string; tail?: string } | null>(null);
+	const openRow = openTurn === undefined ? undefined : rows[openTurn];
+	const heldTail =
+		!pinned && openRow && liveHold.current?.turn === rowKeyOf(openRow)
+			? liveHold.current.tail
+			: undefined;
 	const folds = useMemo(
 		() =>
 			mainline || rewinding
 				? NO_FOLDS
 				: foldTurns(rows, turns.starts, openTurn, rowKeyOf, {
+						tail: heldTail,
 						hasResult: (id) => toolResults.has(id),
+						answered: (id) => askAnswered(toolResultLike(toolResults.get(id))),
 						isWork: (call) =>
 							isMediaWork(
 								call.name,
@@ -1083,19 +1256,51 @@ export const Transcript = memo(function Transcript({
 			rows,
 			turns.starts,
 			openTurn,
+			heldTail,
 			toolResults,
 			retries.recovered,
 		],
 	);
+	useLayoutEffect(() => {
+		if (openTurn === undefined || !openRow) liveHold.current = null;
+		else if (pinned || liveHold.current?.turn !== rowKeyOf(openRow))
+			liveHold.current = {
+				turn: rowKeyOf(openRow),
+				tail: liveTailKey(rows, openTurn, rowKeyOf),
+			};
+	}, [rows, openTurn, openRow, pinned]);
 	const foldsRef = useRef(folds);
 	foldsRef.current = folds;
 	// 主人点开的回合（按回合首行的行键）；进行中的回合结束时自动收起
 	const [openFolds, setOpenFolds] = useState<ReadonlySet<string>>(
 		() => new Set(),
 	);
-	// 主人手动开合：暂停贴底跟随，以刚点的折叠行为阅读锚点（记下它在视口里的位置），测高与滚动补偿之后把它放回原处，
+	// 长回合点开后的样子：点开的段（`seg:…`）、铺开全部卡片的回合（`all:…`）、列出中间各段的回合（`gap:…`）
+	const [foldParts, setFoldParts] = useState<ReadonlySet<string>>(
+		() => new Set(),
+	);
+	// 主人手动开合：暂停贴底跟随，以刚点的折叠行（或更正前的顾问标记）为阅读锚点（记下它在视口里的位置），测高与滚动补偿之后把它放回原处，
 	// 展开的过程从它下面长出、不把它推出视口。主人自己滚动时放下锚点，滚回底部恢复跟随
-	const foldAnchor = useRef<{ key: string; top: number } | null>(null);
+	// 跳到某一问之后也用它：`row` 时按行号算，把那句提问按在页头下面，上下内容陆续测高时都不漂
+	const foldAnchor = useRef<{ key: string; top: number; row?: RowEdge } | null>(
+		null,
+	);
+	// 正在滑向某一问（`holdRow`）；滑的途中经过底部附近也不恢复跟随
+	const jumpTween = useRef(0);
+	/** 放下「正在翻到没加载的那一问」 */
+	const cancelSeek = useRef(() => {});
+	/** 别处要接管滚动位置时调用：停下还没滑完的跳转 */
+	const cancelJump = useCallback(() => {
+		cancelAnimationFrame(jumpTween.current);
+		jumpTween.current = 0;
+	}, []);
+	useEffect(() => cancelJump, [cancelJump]);
+	// 高级滚动条（`TurnRail`）
+	const rail = useRef<RailHandle | null>(null);
+	const passSeen = useRef(() => {});
+	const rowTarget = useRef(
+		(_key: string, _top: number, _edge: RowEdge): number | null => null,
+	);
 	const foldLineTop = useCallback((key: string) => {
 		for (const node of scrollRef.current?.querySelectorAll<HTMLElement>(
 			"[data-fold-key]",
@@ -1107,29 +1312,89 @@ export const Transcript = memo(function Transcript({
 		const anchor = foldAnchor.current;
 		const el = scrollRef.current;
 		if (!anchor || !el) return;
+		if (anchor.row) {
+			const to = rowTarget.current(anchor.key, anchor.top, anchor.row);
+			if (to !== null && Math.abs(el.scrollTop - to) > 0.5) el.scrollTop = to;
+			return;
+		}
 		const top = foldLineTop(anchor.key);
 		if (top !== null && Math.abs(top - anchor.top) > 0.5)
 			el.scrollTop += top - anchor.top;
 	}, [foldLineTop]);
-	const toggleFold = useCallback(
+	const holdFold = useCallback(
 		(key: string) => {
 			const top = foldLineTop(key);
-			if (top !== null) {
-				foldAnchor.current = { key, top };
-				stick.current = false;
-				// 点按本身不是滚动：空格激活折叠行时冒泡上来的「往下翻」不算主人接手
-				intentUntil.current = 0;
-				forwardUntil.current = 0;
-				cancelAnimationFrame(glide.current);
-				glide.current = 0;
-			}
-			setOpenFolds((prev) => {
+			cancelJump();
+			if (top === null) return;
+			foldAnchor.current = { key, top };
+			stick.current = false;
+			// 点按本身不是滚动：空格激活折叠行时冒泡上来的「往下翻」不算主人接手
+			intentUntil.current = 0;
+			pulling.current = false;
+			forwardUntil.current = 0;
+			cancelAnimationFrame(glide.current);
+			glide.current = 0;
+		},
+		[foldLineTop, cancelJump],
+	);
+	const toggleFold = useCallback(
+		(key: string) => {
+			holdFold(key);
+			const fold = foldsRef.current.find((f) => f.key === key);
+			// 每次点开都从按段看起；进行中的段已经全列在下面时，点开就是看卡片
+			setFoldParts((prev) => {
 				const next = new Set(prev);
-				if (!next.delete(key)) next.add(key);
+				next.delete(`all:${key}`);
+				next.delete(`gap:${key}`);
+				if (
+					fold?.live &&
+					fold.settledAt < 0 &&
+					fold.segments().length <= LIVE_SEGMENTS
+				)
+					next.add(`all:${key}`);
 				return next;
 			});
+			setOpenFolds((prev) => toggled(prev, key));
 		},
-		[foldLineTop],
+		[holdFold],
+	);
+	const toggleSegment = useCallback(
+		(key: string) => {
+			holdFold(key);
+			setFoldParts((prev) => toggled(prev, key));
+		},
+		[holdFold],
+	);
+	/** 列出中间收着的段：按住点的那一处，它的第一段就在原位 */
+	const openGaps = useCallback(
+		(key: string, at: string) => {
+			holdFold(at);
+			setFoldParts((prev) => new Set(prev).add(`gap:${key}`));
+		},
+		[holdFold],
+	);
+	const toggleAll = useCallback(
+		(key: string) => {
+			holdFold(key);
+			setFoldParts((prev) => toggled(prev, `all:${key}`));
+		},
+		[holdFold],
+	);
+	/** 在长过程末尾收起：按住下面那段答复，不跟着过程一起被拉走 */
+	const shutFold = useCallback(
+		(key: string, row: string) => {
+			const el = scrollRef.current;
+			const line = foldLineTop(`shut:${key}`);
+			holdFold(`shut:${key}`);
+			if (el && line !== null)
+				foldAnchor.current = {
+					key: row,
+					top: line - el.getBoundingClientRect().top,
+					row: "view",
+				};
+			setOpenFolds((prev) => toggled(prev, key));
+		},
+		[foldLineTop, holdFold],
 	);
 	const liveKey =
 		openTurn !== undefined && rows[openTurn]
@@ -1143,11 +1408,22 @@ export const Transcript = memo(function Transcript({
 			next.delete(seenLiveKey);
 			setOpenFolds(next);
 		}
+		// 点开过的段也一起收好：顾问或后台任务再让这一轮动起来时，不把旧过程重新铺开
+		const ended = folds.find((f) => f.key === seenLiveKey);
+		if (ended && foldParts.size > 0) {
+			const next = new Set(foldParts);
+			for (const s of ended.segments()) next.delete(s.key);
+			if (next.size < foldParts.size) setFoldParts(next);
+		}
 	}
 	// 收起的回合：整行不画的并入隐藏行，只留保留块的行换成裁过的消息，间距按显示的内容重算
 	const foldView = useMemo(() => {
 		const at = new Map<number, TurnFold>();
 		const hidden = new Set(turns.hidden);
+		const followUps = new Map<number, JsonRecord[]>();
+		const lines = new Map<number, FoldLineAt>();
+		const views = new Map<string, "segments" | "all">();
+		const shut = new Map<number, string>();
 		let shown: BubbleRow[] | null = null;
 		const show = (i: number, message: JsonRecord) => {
 			const row = rows[i];
@@ -1157,24 +1433,118 @@ export const Transcript = memo(function Transcript({
 		};
 		for (const fold of folds) {
 			at.set(fold.start, fold);
-			if (openFolds.has(fold.key)) continue;
-			for (const i of fold.hidden) hidden.add(i);
-			for (const [i, message] of fold.trimmed) show(i, message);
+			const open = openFolds.has(fold.key);
+			const all = foldParts.has(`all:${fold.key}`);
+			const segments = open || fold.live ? fold.segments() : [];
+			const long = fold.live
+				? segments.length > LIVE_SEGMENTS || fold.settledAt >= 0
+				: fold.calls.length > SHORT_STEPS && segments.length > 1;
+			if (open && long) views.set(fold.key, all ? "all" : "segments");
+			// 铺得长时在答复上面再给一个收起；只有几行段落时折叠行就在眼前
+			if (
+				open &&
+				long &&
+				!fold.live &&
+				fold.answered &&
+				(all ||
+					foldParts.has(`gap:${fold.key}`) ||
+					segments.some((s) => foldParts.has(s.key)))
+			)
+				shut.set(fold.end, fold.key);
+			// 短回合点开直接是原来的卡
+			if (open && (all || !(long || fold.live))) continue;
+			/** 收着的过程里照样整行显示的：点开的段；点开回合时还有不属于任何一段的行 */
+			const full = new Set<number>();
+			if (open || fold.live) {
+				const listed = open
+					? segments
+					: segments.filter((s) => s.start > fold.settledAt);
+				const at = segmentLines(listed, {
+					live: fold.live && !open,
+					gapsOpen: foldParts.has(`gap:${fold.key}`),
+					isOpen: (key) => foldParts.has(key),
+					marked: (call) => {
+						const result = toolResultLike(toolResults.get(call.id));
+						if (!result) return false;
+						if (result.isError || asyncFrameOf(result.details)) return true;
+						return (
+							(toolFacts({ name: call.name, args: call.args, result }).counts
+								.agentsFailed ?? 0) > 0
+						);
+					},
+				});
+				for (const [i, line] of at) {
+					lines.set(i, { fold, line });
+					if (line.kind === "segment" && line.open)
+						for (const r of line.segment.rows) full.add(r);
+				}
+				if (open) {
+					const inside = new Set(segments.flatMap((s) => s.rows));
+					for (const i of [...fold.hidden, ...fold.trimmed.keys()])
+						if (!inside.has(i)) full.add(i);
+				}
+			}
+			for (const i of fold.hidden) if (!full.has(i)) hidden.add(i);
+			for (const [i, message] of fold.trimmed)
+				if (!full.has(i)) show(i, message);
+			for (const [i, advisors] of fold.followUps) {
+				const away = advisors
+					.filter((a) => !full.has(a))
+					.map((a) => customOf(rows[a]))
+					.filter((m) => m !== undefined);
+				if (away.length > 0) followUps.set(i, away);
+			}
 		}
 		// 并进别的行的失败不画；回合首行还要承载回合头，只清空内容
 		for (const i of retries.merged)
 			if (turns.starts.has(i)) show(i, MERGED_ERROR);
 			else hidden.add(i);
 		if (!shown && hidden.size === turns.hidden.size)
-			return { at, rows, hidden: turns.hidden, gaps };
+			return {
+				at,
+				rows,
+				hidden: turns.hidden,
+				gaps,
+				followUps,
+				lines,
+				views,
+				shut,
+			};
 		const view = shown ?? rows;
 		return {
 			at,
 			rows: view,
 			hidden,
-			gaps: rowGaps(view, turns.footers, hidden),
+			gaps: lineGaps(rowGaps(view, turns.footers, hidden), lines, hidden, at),
+			followUps,
+			lines,
+			views,
+			shut,
 		};
-	}, [folds, openFolds, rows, turns, gaps, retries.merged]);
+	}, [
+		folds,
+		openFolds,
+		foldParts,
+		rows,
+		turns,
+		gaps,
+		retries.merged,
+		toolResults,
+	]);
+	const hasTail = useContext(TurnTailContext) !== null;
+	const tails = useMemo(
+		() =>
+			!hasTail || mainline || rewinding || readOnly
+				? NO_TAILS
+				: turnTails(
+						rows,
+						turns.footers,
+						openTurn,
+						(row) => isUserRow(row) || isTurnBreak(row),
+						cachedTurnUsage,
+					),
+		[hasTail, mainline, rewinding, readOnly, rows, turns.footers, openTurn],
+	);
 	const sessionModel = useThread(threadId, (s) => s.state?.model);
 	const sessionThinking = useThread(threadId, (s) => s.state?.thinkingLevel);
 	// 回合已开始、agent 还没有任何输出（最后一个回合边界之后没有 agent 行）：末尾先画回合头 + 跃动的三点，
@@ -1213,16 +1583,32 @@ export const Transcript = memo(function Transcript({
 		[awaiting, entries, leafEntryId, startTrail],
 	);
 	const scrollRef = useRef<HTMLDivElement>(null);
-	const [atBottom, setAtBottom] = useState(true);
-	const stick = useRef(!startAtTop);
-	// 用户向上阅读的意图：滚轮 / 键盘 / 触摸之后 INTENT_MS 内，或按住滚动条往上拖。
+	// 用户向上阅读的意图：滚轮 / 键盘 / 触摸之后 INTENT_MS 内，或手指往上翻着、滚动条按着时画面往上走。
 	// 只有它能让转录退出跟随；测高补偿、程序写 scrollTop 等非用户滚动不改变跟随状态
 	const intentUntil = useRef(0);
 	// 往下翻的意图（只用于报告阅读方向，不影响跟随）
 	const forwardUntil = useRef(0);
 	const dragging = useRef(false);
 	const touchY = useRef<number | null>(null);
+	// 手指在往上翻：按着时一直算，松手后再算 INTENT_MS。画面卡住时滚动事件晚到，intentUntil 可能早过了
+	const pullUntil = useRef(0);
+	// 最后一次操作是往上翻，之后程序还没动过位置：此时画面往上走就是主人翻的，隔多久都算。
+	// 机器忙时滚动事件会晚到，只看 intentUntil 会把它当成程序在滚，又拉回底部、卡片也不收
+	const pulling = useRef(false);
+	/** 跟随写到的位置，滚动事件还没报。主人这时往上翻，两段会并成一个事件，要从这里算起 */
+	const wrote = useRef(0);
+	/** 往上翻之后跟随已经让了几帧：等晚到的滚动事件，数画面不数时间，机器越慢等得越久 */
+	const yielded = useRef(0);
 	const lastTop = useRef(0);
+	/** 上次滚动或测高后的滚动上限 */
+	const lastMax = useRef(0);
+	/** 正在看的第一块内容：所在行与它离行首多远。上面的图片晚到、把它往下推时照这个补回来 */
+	const reading = useRef<{
+		row: HTMLElement;
+		node: HTMLElement;
+		index: number;
+		top: number;
+	} | null>(null);
 	// 同一方向连续翻过的距离（换方向清零），超过 READ_TRAVEL 报告一次
 	const travel = useRef({ dir: 0, px: 0 });
 	const onReadRef = useRef(onReadDirection);
@@ -1268,6 +1654,17 @@ export const Transcript = memo(function Transcript({
 		...(initialRect && { initialRect }),
 		getScrollElement: () => scrollRef.current,
 		estimateSize: () => ESTIMATED_ROW_HEIGHT,
+		// 替上方的行补位置不是主人在滚：不算进下一次滚动事件走的距离
+		scrollToFn: (offset, options, v) => {
+			const el = v.scrollElement;
+			const from = el?.scrollTop ?? 0;
+			elementScroll(offset, options, v);
+			// 补位置（含总高跟上后的补写）不带 behavior，跳到某一行的都带
+			if (el && options.behavior === undefined) {
+				lastTop.current += el.scrollTop - from;
+				wrote.current += el.scrollTop - from;
+			}
+		},
 		overscan: deferOverscan ? (initialRect ? 1 : 0) : OVERSCAN,
 		paddingStart: insetTop + (hasEarlier ? EARLIER_H : 0),
 		paddingEnd: insetBottom,
@@ -1275,6 +1672,24 @@ export const Transcript = memo(function Transcript({
 		directDomUpdates: true,
 		directDomUpdatesMode: "position",
 		measureElement: (el, entry, v) => {
+			// 正在看的那块和整行长得不一样多（图片在它上面、回复还在下面长）：先只按它挪动的距离补，剩下的不补
+			const at = reading.current;
+			const index = v.indexFromElement(el);
+			const was = v.itemSizeCache.get(v.options.getItemKey(index));
+			if (
+				was !== undefined &&
+				at?.index === index &&
+				at.node.isConnected &&
+				!stick.current &&
+				!foldAnchor.current &&
+				jumpTween.current === 0
+			) {
+				const size = measureElement(el, entry, v);
+				const moved = topIn(at.node, at.row) - at.top;
+				if (Math.abs(moved) > 1 && moved !== size - was)
+					v.resizeItem(index, was + moved);
+				return size;
+			}
 			if (
 				entry ||
 				v.itemSizeCache.has(v.options.getItemKey(v.indexFromElement(el)))
@@ -1292,15 +1707,49 @@ export const Transcript = memo(function Transcript({
 		},
 		onChange: (v) => {
 			const size = v.getTotalSize();
+			rail.current?.paint();
 			if (size === lastTotal.current) return;
 			lastTotal.current = size;
 			if (measuringRows.current) resizeQueued.current = true;
-			else onResize.current();
+			// 通知之后虚拟列表还会补写一次：上方行的补偿先前被旧总高截住时，总高一长它就按那个位置重写。
+			// 下方的行也长了时那里还不到底，所以等它写完（微任务，仍在这一帧绘制之前）再贴底或放回折叠行
+			else queueMicrotask(() => onResize.current());
 		},
 	});
 	// 本次提交随后会重写 scrollTop（贴底直接到底、并入更早一页后恢复阅读位置）：测高不必逐行补偿滚动位置，
 	// 逐行补偿还要读滚动上限，又是每行一次强制布局
 	const repositioning = useRef(false);
+	// 行变高时要不要补位置：正在看的那块被往下推了才补。写入由虚拟列表做：总高没跟上时它会补写，
+	// iPhone 上手指按着、惯性还在走时先挪行、停下再写，不打断滑动
+	const pushesReading = useCallback(
+		(
+			row: VirtualItem,
+			_delta: number,
+			v: Virtualizer<HTMLDivElement, Element>,
+		): boolean => {
+			const at = reading.current;
+			const offset = v.scrollOffset ?? 0;
+			const first = !v.itemSizeCache.has(row.key);
+			if (
+				!at?.node.isConnected ||
+				stick.current ||
+				foldAnchor.current ||
+				jumpTween.current !== 0 ||
+				(first && row.index >= at.index)
+			)
+				// 同虚拟列表自己的规则
+				return first
+					? row.start < offset
+					: row.end <= offset && v.scrollDirection !== "backward";
+			if (row.index !== at.index) return row.index < at.index;
+			const top = topIn(at.node, at.row);
+			const pushed = Math.abs(top - at.top) > 1;
+			at.top = top;
+			return pushed;
+		},
+		[],
+	);
+	virtualizer.shouldAdjustScrollPositionOnItemSizeChange = pushesReading;
 	const measureRow = useCallback(
 		(el: HTMLDivElement | null) => {
 			measuringRows.current = true;
@@ -1310,10 +1759,10 @@ export const Transcript = memo(function Transcript({
 				virtualizer.measureElement(el);
 			} finally {
 				measuringRows.current = false;
-				virtualizer.shouldAdjustScrollPositionOnItemSizeChange = undefined;
+				virtualizer.shouldAdjustScrollPositionOnItemSizeChange = pushesReading;
 			}
 		},
-		[virtualizer],
+		[virtualizer, pushesReading],
 	);
 
 	// 贴底跟随：snap 直接到底；follow 平滑追到底（逐帧指数逼近，每帧重读目标，内容边长边追）；
@@ -1361,6 +1810,19 @@ export const Transcript = memo(function Transcript({
 				pullBack();
 				return;
 			}
+			if (
+				mode === "follow" &&
+				pulling.current &&
+				yielded.current < YIELD_FRAMES
+			) {
+				if (glide.current) return;
+				glide.current = requestAnimationFrame(() => {
+					glide.current = 0;
+					yielded.current++;
+					if (stick.current && !hold.current) scrollToEnd("follow");
+				});
+				return;
+			}
 			const smooth =
 				mode !== "snap" &&
 				motionAllowed() &&
@@ -1369,24 +1831,41 @@ export const Transcript = memo(function Transcript({
 			if (!smooth) {
 				cancelAnimationFrame(glide.current);
 				glide.current = 0;
+				pulling.current = false;
 				el.scrollTop = el.scrollHeight;
+				wrote.current = el.scrollTop;
 				return;
 			}
-			if (left > view) el.scrollTop = el.scrollHeight - view * (1 + JUMP_LEAD);
+			if (left > view) {
+				el.scrollTop = el.scrollHeight - view * (1 + JUMP_LEAD);
+				wrote.current = el.scrollTop;
+			}
 			if (glide.current) return;
 			let last = performance.now();
+			let shown = last;
 			const tick = (now: number) => {
 				glide.current = 0;
+				const frame = now - shown;
+				shown = now;
 				const el = scrollRef.current;
 				if (
 					!el ||
 					!stick.current ||
 					hold.current ||
 					touching.current ||
-					dragging.current ||
-					now < intentUntil.current
+					dragging.current
 				)
 					return;
+				// 往上翻的操作没让对话动（在别处滚、已经到顶）：等它过去再接着跟
+				if (now < intentUntil.current) {
+					last = now;
+					glide.current = requestAnimationFrame(tick);
+					return;
+				}
+				if (pulling.current && yielded.current < YIELD_FRAMES) {
+					scrollToEnd("follow");
+					return;
+				}
 				// 高刷屏（120Hz/240Hz）下将贴底滑行节流至 ~60Hz：兼顾流畅度，并把页头纱与输入坞的模糊重算降到 1/4
 				const elapsed = now - last;
 				if (elapsed < 14) {
@@ -1398,12 +1877,15 @@ export const Transcript = memo(function Transcript({
 					if (rest < -1) pullBack();
 					return;
 				}
-				const dt = Math.min(48, Math.max(0, elapsed));
+				// 一帧卡久了按实际过去的时间走，一步就到底附近，不会越过去；平常的帧一步最多算 48ms
+				const dt = Math.max(0, frame > 48 ? elapsed : Math.min(48, elapsed));
 				last = now;
 				const step = rest * (1 - Math.exp(-dt / FOLLOW_TAU));
+				pulling.current = false;
 				// 每步至少 1px（小数滚动位置会被取整到设备像素，太小的步子走不动）
 				el.scrollTop =
 					rest - step < 1 ? el.scrollHeight : el.scrollTop + Math.max(1, step);
+				wrote.current = el.scrollTop;
 				glide.current = requestAnimationFrame(tick);
 			};
 			glide.current = requestAnimationFrame(tick);
@@ -1489,20 +1971,67 @@ export const Transcript = memo(function Transcript({
 	const quoteBar = selection.quote !== null && (bp === "compact" || coarse);
 	// 往上翻到离顶部不到一屏时自动加载更早的一页（与顶部按钮同一入口）；loadEarlier 在下面定义
 	const loadEarlierRef = useRef<() => void>(() => {});
+	const insetTopRef = useRef(insetTop);
+	insetTopRef.current = insetTop;
+	const markReading = useCallback(() => {
+		const el = scrollRef.current;
+		if (!el || stick.current) {
+			reading.current = null;
+			return;
+		}
+		const edge = el.scrollTop + insetTopRef.current;
+		const row = virtualizer.getVirtualItems().find((r) => r.end > edge);
+		if (!row) {
+			reading.current = null;
+			return;
+		}
+		const node = virtualizer.elementsCache.get(row.key);
+		if (!(node instanceof HTMLElement)) return;
+		// 已经变高、还没量到：这时记的是推下去之后的位置，留着上一次的
+		if (reading.current && Math.abs(node.offsetHeight - row.size) > 1) return;
+		const first = firstBelow(
+			node,
+			el.getBoundingClientRect().top + insetTopRef.current,
+		);
+		reading.current = {
+			row: node,
+			node: first,
+			index: row.index,
+			top: topIn(first, node),
+		};
+	}, [virtualizer]);
 	const onScroll = useCallback(() => {
 		const el = scrollRef.current;
 		if (!el) return;
 		syncVeilIdle(el);
+		rail.current?.paint();
 		const top = el.scrollTop;
 		const now = performance.now();
 		lastScrollAt.current = now;
-		const delta = top - lastTop.current;
+		const max = el.scrollHeight - el.clientHeight;
+		const delta =
+			top -
+			(pulling.current
+				? Math.max(lastTop.current, wrote.current)
+				: lastTop.current);
+		wrote.current = 0;
 		const movedUp = delta < -1;
 		lastTop.current = top;
-		const bottom = el.scrollHeight - top - el.clientHeight < 48;
+		lastMax.current = max;
+		if (movedUp) passSeen.current();
+		const bottom = max - top < 48;
+		// 主人在往上翻。内容变矮时浏览器把位置收到新的底，那不算
+		const leaving =
+			max - top > 1 &&
+			((delta < 0 &&
+				(pulling.current ||
+					(now < intentUntil.current &&
+						intentUntil.current > forwardUntil.current))) ||
+				((dragging.current || now < pullUntil.current) && movedUp));
 		// 折叠行锚点：主人自己滚动就放下；否则（测高补偿等非用户滚动）把折叠行放回原处，到底也不恢复跟随
 		if (foldAnchor.current) {
 			if (
+				leaving ||
 				now < intentUntil.current ||
 				now < forwardUntil.current ||
 				dragging.current ||
@@ -1511,23 +2040,47 @@ export const Transcript = memo(function Transcript({
 				foldAnchor.current = null;
 			else keepFoldAnchor();
 		}
-		if (bottom && !foldAnchor.current) stick.current = true;
-		else if (now < intentUntil.current || (dragging.current && movedUp))
-			stick.current = false;
+		if (
+			jumpTween.current !== 0 &&
+			(leaving ||
+				now < intentUntil.current ||
+				now < forwardUntil.current ||
+				dragging.current ||
+				touching.current)
+		)
+			cancelJump(); // 途中主人自己滚了：停在他滚到的地方
+		if (leaving || now < intentUntil.current || now < forwardUntil.current)
+			cancelSeek.current();
+		if (jumpTween.current !== 0) stick.current = false;
+		else if (bottom && !foldAnchor.current) {
+			// 离底不远也算翻开了：只有往下翻回来或真到了底才重新跟随，否则内容一长又被拉下去
+			if (max - top <= 1 || (delta > 1 && !leaving)) stick.current = true;
+			else if (leaving) stick.current = false;
+		} else if (leaving || now < intentUntil.current) stick.current = false;
 		else if (stick.current && !hold.current) scrollToEnd("follow");
 		setAtBottom(stick.current || bottom);
+		markReading();
 		if (
 			movedUp &&
 			top < el.clientHeight &&
 			!earlierFailedRef.current &&
-			(now < intentUntil.current || dragging.current)
+			// 拖着分段滚动条时不翻页：内容一长滑块就对不上指针，松手再补
+			!rail.current?.dragging &&
+			(leaving || now < intentUntil.current || dragging.current)
 		)
 			loadEarlierRef.current();
 
 		const report = onReadRef.current;
-		if (!report || Math.abs(delta) <= 1) return;
+		// 一像素一像素滚回来的，到底时也要报，否则恢复了跟随、卡片还收着
+		const landed = delta > 0 && max - top <= 1;
+		// 触控板慢慢翻，一次可能只走一像素，也算；离底头一像素还算贴底，先记进距离
+		const nudge = pulling.current && delta < 0 && delta >= -1 && max - top > 0;
+		if (!report || (Math.abs(delta) <= 1 && !landed && !leaving && !nudge))
+			return;
 		const dir = Math.sign(delta);
 		const user =
+			leaving ||
+			nudge ||
 			dragging.current ||
 			now < (dir < 0 ? intentUntil.current : forwardUntil.current);
 		if (bottom && dir > 0) {
@@ -1536,7 +2089,8 @@ export const Transcript = memo(function Transcript({
 			report("forward");
 			return;
 		}
-		if (!user || bottom) return;
+		// 离底不远也算翻开：PageUp 的动画被补位置打断时只走几十像素
+		if (!user || (stick.current && !nudge)) return;
 		const prev = travel.current;
 		travel.current =
 			prev.dir === dir
@@ -1546,7 +2100,7 @@ export const Transcript = memo(function Transcript({
 			travel.current = { dir, px: 0 };
 			report(dir < 0 ? "back" : "forward");
 		}
-	}, [scrollToEnd, syncVeilIdle, keepFoldAnchor]);
+	}, [scrollToEnd, syncVeilIdle, keepFoldAnchor, cancelJump, markReading]);
 
 	// 只观察、不拦截（被动监听）：哪些滚动出自用户往上 / 往下翻的动作
 	useEffect(() => {
@@ -1554,31 +2108,83 @@ export const Transcript = memo(function Transcript({
 		if (!el) return;
 		const markUp = () => {
 			intentUntil.current = performance.now() + INTENT_MS;
+			pulling.current = true;
+			yielded.current = 0;
 		};
 		const markDown = () => {
 			forwardUntil.current = performance.now() + INTENT_MS;
+			pulling.current = false;
 		};
+		/** 上一次滚轮归里面的哪一块、什么时刻 */
+		let block: Element | null = null;
+		let blockAt = Number.NEGATIVE_INFINITY;
 		const onWheel = (e: WheelEvent) => {
-			if (e.deltaY < 0) markUp();
-			else if (e.deltaY > 0) markDown();
+			if (e.deltaY === 0) return;
+			const dir = e.deltaY < 0 ? "up" : "down";
+			const taker = takesScroll(el, e.target, dir);
+			if (taker !== el) {
+				block = taker;
+				blockAt = e.timeStamp;
+				return;
+			}
+			if (dir === "up") markUp();
+			else markDown();
+			// 还在同一块里、惯性没走完：浏览器多半不会接着滚对话，跟随不必一帧帧地等
+			if (
+				e.timeStamp - blockAt < WHEEL_GAP_MS &&
+				e.target instanceof Node &&
+				block?.contains(e.target)
+			) {
+				blockAt = e.timeStamp;
+				yielded.current = YIELD_FRAMES;
+			}
 		};
 		const onKey = (e: KeyboardEvent) => {
-			if (UP_KEYS[e.key] || (e.key === " " && e.shiftKey)) markUp();
-			else if (DOWN_KEYS[e.key] || e.key === " ") markDown();
+			if (UP_KEYS[e.key] || (e.key === " " && e.shiftKey)) {
+				if (takesScroll(el, e.target, "up") === el) markUp();
+			} else if (DOWN_KEYS[e.key] || e.key === " ") {
+				if (takesScroll(el, e.target, "down") === el) markDown();
+			}
 		};
+		const onPageKey = (e: KeyboardEvent) => {
+			const at = e.target;
+			// 被面板盖住的对话不动
+			if (e.defaultPrevented || el.closest("[inert]")) return;
+			if (at === document.body || (at instanceof Node && el.contains(at)))
+				onKey(e);
+		};
+		// 一次手势归谁滚，浏览器在第一下就定了，中途滚到头也不换
+		let ours: boolean | null = null;
 		const onTouchStart = (e: TouchEvent) => {
 			touchY.current = e.touches[0]?.clientY ?? null;
 			touching.current = true;
+			ours = null;
+			pullUntil.current = 0;
+			// 跟随刚写的位置可能还没报滚动事件：从按下的地方算起，否则那一段会抵掉往上翻的距离
+			lastTop.current = el.scrollTop;
 		};
 		const onTouchEnd = () => {
 			touching.current = false;
+			if (pullUntil.current === Number.POSITIVE_INFINITY)
+				pullUntil.current = performance.now() + INTENT_MS;
+			// 按着时跟随停着。没翻对话的（只按着、在块里滚），把这期间长出来的补上
+			if (!ours && stick.current && !hold.current && !foldAnchor.current)
+				scrollToEnd("follow");
 		};
 		const onTouchMove = (e: TouchEvent) => {
 			const y = e.touches[0]?.clientY;
 			if (y === undefined) return;
 			// 手指往下拖 = 内容往上翻；手指往上推 = 往下翻
-			if (touchY.current !== null && y > touchY.current + 2) markUp();
-			else if (touchY.current !== null && y < touchY.current - 2) markDown();
+			const moved = touchY.current === null ? 0 : y - touchY.current;
+			if (Math.abs(moved) > 2)
+				ours ??= takesScroll(el, e.target, moved > 0 ? "up" : "down") === el;
+			if (ours && moved > 2) {
+				markUp();
+				pullUntil.current = Number.POSITIVE_INFINITY;
+			} else if (ours && moved < -2) {
+				markDown();
+				pullUntil.current = 0;
+			}
 			touchY.current = y;
 		};
 		const onPointerDown = (e: PointerEvent) => {
@@ -1590,7 +2196,8 @@ export const Transcript = memo(function Transcript({
 		};
 		const passive = { passive: true };
 		el.addEventListener("wheel", onWheel, passive);
-		el.addEventListener("keydown", onKey);
+		// 焦点不在任何控件上（点过空白处、刚打开）时，翻页键照样滚对话
+		window.addEventListener("keydown", onPageKey);
 		el.addEventListener("touchstart", onTouchStart, passive);
 		el.addEventListener("touchmove", onTouchMove, passive);
 		el.addEventListener("touchend", onTouchEnd, passive);
@@ -1600,7 +2207,7 @@ export const Transcript = memo(function Transcript({
 		window.addEventListener("pointercancel", onPointerUp);
 		return () => {
 			el.removeEventListener("wheel", onWheel);
-			el.removeEventListener("keydown", onKey);
+			window.removeEventListener("keydown", onPageKey);
 			el.removeEventListener("touchstart", onTouchStart);
 			el.removeEventListener("touchmove", onTouchMove);
 			el.removeEventListener("touchend", onTouchEnd);
@@ -1609,7 +2216,7 @@ export const Transcript = memo(function Transcript({
 			window.removeEventListener("pointerup", onPointerUp);
 			window.removeEventListener("pointercancel", onPointerUp);
 		};
-	}, []);
+	}, [scrollToEnd]);
 
 	// 内容增长（新条目 / 流式增量 / 输入坞变高）时，贴底则跟随；行高重测走上面的 onResize。
 	// 输入坞变高（多行输入、软键盘）直接贴底：滑动的那几帧里最新内容会被输入坞盖住
@@ -1620,6 +2227,11 @@ export const Transcript = memo(function Transcript({
 			// 位置没变就没有滚动事件：展开后离了底，由这里亮出「回到底部」
 			setAtBottom(el.scrollHeight - el.scrollTop - el.clientHeight < 48);
 		} else if (stick.current && !hold.current && !rewind) scrollToEnd("follow");
+		else if (!stick.current && el) {
+			lastMax.current = el.scrollHeight - el.clientHeight;
+			setAtBottom(lastMax.current - el.scrollTop < 48);
+			markReading();
+		}
 	};
 	// 提交末尾（行位置与总高已写好）：丢掉本次读好的行高，行测高攒下的总高变化在这里贴底一次
 	useLayoutEffect(() => {
@@ -1629,6 +2241,8 @@ export const Transcript = memo(function Transcript({
 		onResize.current();
 	});
 	const lastInset = useRef(insetBottom);
+	const insetRef = useRef(insetBottom);
+	insetRef.current = insetBottom;
 	// biome-ignore lint/correctness/useExhaustiveDependencies: items 与 insetBottom 变化即需要重新贴底
 	useLayoutEffect(() => {
 		const docked = lastInset.current !== insetBottom;
@@ -1692,14 +2306,340 @@ export const Transcript = memo(function Transcript({
 	} | null>(null);
 	const jumpToEnd = useCallback(
 		(mode: "jump" | "snap") => {
+			cancelJump();
+			cancelSeek.current();
 			stick.current = true;
 			foldAnchor.current = null;
 			intentUntil.current = 0;
+			pulling.current = false;
+			pullUntil.current = 0;
 			setAtBottom(true);
 			scrollToEnd(mode);
 		},
-		[scrollToEnd],
+		[scrollToEnd, cancelJump],
 	);
+	useImperativeHandle(latestRef, () => () => jumpToEnd("jump"), [jumpToEnd]);
+	useEffect(() => onAtBottom?.(atBottom), [onAtBottom, atBottom]);
+	rowTarget.current = (key, top, edge) => {
+		const row = rows.findIndex((r) => rowKeyOf(r) === key);
+		const start = virtualizer.measurementsCache[row]?.start;
+		if (start === undefined) return null;
+		// 提问停在页头下面：算上这一行自己的上间距，页头变高（打开查找条）也跟着走
+		return edge === "question"
+			? start + (foldView.gaps[row] ?? 0) - insetTop - top
+			: start - top;
+	};
+	// 页头变高变矮（打开、关掉查找条）：按住的那句提问跟着挪
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 只在页头高度变化时对齐一次
+	useLayoutEffect(() => {
+		if (foldAnchor.current?.row) keepFoldAnchor();
+	}, [insetTop]);
+	// 前面还没加载的提问：目录接口一次给全（只在开窗时取）
+	const transcriptRev = useThread(threadId, (s) => s.transcriptRev);
+	// 切到别的分支：已加载的开头换了一条，又不是翻进来一页（翻页时原来的开头还在）
+	const firstItem = items[0]?.key;
+	const branch = useRef({ id: 0, start: windowStart, first: firstItem });
+	if (branch.current.first !== firstItem) {
+		const { id, start, first } = branch.current;
+		const prepended =
+			first === undefined ||
+			(windowStart < start && items.some((x) => x.key === first));
+		branch.current = {
+			id: prepended ? id : id + 1,
+			start: windowStart,
+			first: firstItem,
+		};
+	}
+	const outline = useQuery({
+		// 往前翻页不重取：同一分支的目录一次就给全了；转录重放、切分支才换一份
+		queryKey: ["thread-outline", threadId, transcriptRev, branch.current.id],
+		queryFn: ({ signal }) =>
+			unwrap<Schemas["ThreadOutline"]>(
+				api.GET("/api/v1/threads/{id}/outline", {
+					params: { path: { id: threadId } },
+					signal,
+				}),
+			),
+		enabled: !readOnly && !rewind && windowStart > 0,
+		staleTime: Number.POSITIVE_INFINITY,
+		// 离开线程就丢：下次打开时可能已经换了分支、多了提问
+		gcTime: 0,
+	}).data?.turns;
+	const railMay = !rewind;
+	/** 触屏与手机不放细条，用把手和提问条（`TouchRail`） */
+	const touchRail = coarse || bp === "compact";
+	// 实时分享没有线程状态：末行是流式消息也算正在写
+	const writing = working || rows.at(-1)?.kind === "live";
+	const questions = useMemo(() => {
+		if (!railMay) return NO_TURNS;
+		const turns = railTurns(rows, rowKeyOf, isOwnerRow, writing, items);
+		return outline ? withOutline(turns, outline, windowStart) : turns;
+	}, [railMay, rows, items, writing, outline, windowStart]);
+	// 短对话不用：够 4 问、够 3 屏才换上；换上之后内容缩短也不换回去，免得滚动条变来变去
+	const railFits =
+		questions.length - (isQuestion(questions[0]) ? 0 : 1) >= RAIL_MIN_TURNS;
+	const [railLong, setRailLong] = useState(false);
+	useLayoutEffect(() => {
+		const view = virtualizer.scrollRect?.height;
+		if (!railFits || railLong || !view) return;
+		if (virtualizer.getTotalSize() >= view * RAIL_MIN_SCREENS)
+			setRailLong(true);
+	});
+	const guided = railFits && railLong;
+	const railOn = guided && !touchRail;
+	// 「上次看到这里」：离开（换线程、切走窗口）时看到哪一条；回来后底下多出超过一屏才标，翻过它或又发了消息就撤
+	const lastSeq = items.findLast((x) => x.kind === "message")?.seq ?? 0;
+	const [seen, setSeen] = useState<number | null>(null);
+	const seenOffset = useCallback(
+		(seq: number): number | null => {
+			const row = rowsRef.current.findIndex((r) => "seq" in r && r.seq > seq);
+			return virtualizer.measurementsCache[row]?.start ?? null;
+		},
+		[virtualizer],
+	);
+	useEffect(() => {
+		if (readOnly) return;
+		let settled = false;
+		const leave = () => {
+			if (!settled) return;
+			const view = virtualizer.scrollRect?.height ?? 0;
+			const at = virtualizer.getVirtualItemForOffset(
+				lastTop.current + view - insetRef.current,
+			);
+			const list = rowsRef.current;
+			for (
+				let i = stick.current ? list.length - 1 : (at?.index ?? -1);
+				i >= 0;
+				i--
+			) {
+				const row = list[i];
+				if (!row || !("seq" in row)) continue;
+				leftAt.set(threadId, Math.max(row.seq, leftAt.get(threadId) ?? 0));
+				return;
+			}
+		};
+		const arrive = () => {
+			settled = true;
+			const seq = leftAt.get(threadId);
+			const view = virtualizer.scrollRect?.height;
+			const start = seq === undefined || !view ? null : seenOffset(seq);
+			setSeen(
+				seq !== undefined &&
+					start !== null &&
+					view &&
+					virtualizer.getTotalSize() - insetRef.current - start > view
+					? seq
+					: null,
+			);
+		};
+		const onVisible = () => (document.hidden ? leave() : arrive());
+		// 打开线程时补发的条目稍后才到：到齐、测过高再看
+		const timer = setTimeout(arrive, SEEN_SETTLE_MS);
+		document.addEventListener("visibilitychange", onVisible);
+		return () => {
+			clearTimeout(timer);
+			document.removeEventListener("visibilitychange", onVisible);
+			leave();
+		};
+	}, [threadId, readOnly, virtualizer, seenOffset]);
+	const seenRow = useMemo(
+		() =>
+			seen === null ? -1 : rows.findIndex((r) => "seq" in r && r.seq > seen),
+		[rows, seen],
+	);
+	passSeen.current = () => {
+		if (seen === null) return;
+		const start = virtualizer.measurementsCache[seenRow]?.start;
+		if (start !== undefined && lastTop.current + insetTop <= start)
+			setSeen(null);
+	};
+	const lastAsk = questions.at(-1)?.key;
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 主人又发了一条就撤掉标记
+	useEffect(() => setSeen(null), [lastAsk]);
+	const waiting = (indexState ?? ownState) === "awaiting_input";
+	const railMarkSource = useMemo(
+		() => ({ waiting, seen, hits: findHits ?? null, lastSeq }),
+		[waiting, seen, findHits, lastSeq],
+	);
+	/** 跳转前停在哪里：起点行与它离视口顶边多远 */
+	const [back, setBack] = useState<{ key: string; top: number } | null>(null);
+	useEffect(() => {
+		if (!back) return;
+		const timer = setTimeout(() => setBack(null), rewinding ? 0 : BACK_MS);
+		return () => clearTimeout(timer);
+	}, [back, rewinding]);
+	/** 把某一行放到离视口顶边（提问：离页头）`top` 处并按住；近处滑过去，远处直接到位 */
+	const holdRow = useCallback(
+		(key: string, top: number, edge: RowEdge) => {
+			const el = scrollRef.current;
+			const goal = rowTarget.current(key, top, edge);
+			if (!el || goal === null) return;
+			stick.current = false;
+			intentUntil.current = 0;
+			pulling.current = false;
+			forwardUntil.current = 0;
+			cancelAnimationFrame(glide.current);
+			glide.current = 0;
+			cancelJump();
+			foldAnchor.current = null;
+			const land = () => {
+				jumpTween.current = 0;
+				const to = rowTarget.current(key, top, edge);
+				// 最后一两问短，够不到页头下面：就是到了最新，照常跟随
+				if (to !== null && to >= el.scrollHeight - el.clientHeight - 1) {
+					jumpToEnd("snap");
+					return;
+				}
+				foldAnchor.current = { key, top, row: edge };
+				keepFoldAnchor();
+				setAtBottom(el.scrollHeight - el.scrollTop - el.clientHeight < 48);
+			};
+			const from = el.scrollTop;
+			const far = Math.abs(goal - from) > el.clientHeight * 1.5;
+			if (far || !motionAllowed()) {
+				land();
+				return;
+			}
+			const began = performance.now();
+			const step = (now: number) => {
+				const p = Math.min(1, Math.max(0, (now - began) / JUMP_MS));
+				const to = rowTarget.current(key, top, edge);
+				if (p >= 1 || to === null) {
+					land();
+					return;
+				}
+				el.scrollTop = from + (to - from) * (1 - (1 - p) ** 3);
+				jumpTween.current = requestAnimationFrame(step);
+			};
+			jumpTween.current = requestAnimationFrame(step);
+		},
+		[keepFoldAnchor, jumpToEnd, cancelJump],
+	);
+	// 跳到还没加载的提问：画面停在原处，一页页翻到了再过去；途中主人自己滚了就算了
+	const [seek, setSeek] = useState<{ turn: RailTurn; failed?: true } | null>(
+		null,
+	);
+	const seeking = useRef(false);
+	seeking.current = seek !== null;
+	cancelSeek.current = () => {
+		if (seeking.current) setSeek(null);
+	};
+	useEffect(() => {
+		if (!seek || seek.failed) return;
+		if (rewinding) setSeek(null);
+		else if (seek.turn.seq > windowStart) {
+			setSeek(null);
+			holdRow(seek.turn.key, RAIL_LEAD, "question");
+		} else if (earlierFailed) setSeek({ ...seek, failed: true });
+		else if (!loadingEarlier) loadEarlier();
+	}, [
+		seek,
+		rewinding,
+		windowStart,
+		earlierFailed,
+		loadingEarlier,
+		loadEarlier,
+		holdRow,
+	]);
+	const seekTo = useCallback((turn: RailTurn) => {
+		// 点之前那一下滚动的余程不算「途中又滚了」
+		intentUntil.current = 0;
+		pulling.current = false;
+		forwardUntil.current = 0;
+		setFailedAt(undefined);
+		setSeek({ turn });
+	}, []);
+	const jumpToQuestion = useCallback(
+		(turn: RailTurn, keyboard: boolean) => {
+			const el = scrollRef.current;
+			if (!el) return;
+			cancelPendingReveal();
+			const at = el.scrollTop;
+			const top = virtualizer.getVirtualItemForOffset(at + insetTop);
+			const row = top && rowsRef.current[top.index];
+			setBack(
+				keyboard || !row || stick.current
+					? null
+					: { key: rowKeyOf(row), top: top.start - at },
+			);
+			if (turn.row < 0) {
+				seekTo(turn);
+				return;
+			}
+			setSeek(null);
+			holdRow(turn.key, RAIL_LEAD, "question");
+		},
+		[holdRow, insetTop, virtualizer, seekTo],
+	);
+	const dragTo = useCallback(
+		(top: number) => {
+			const el = scrollRef.current;
+			if (!el) return;
+			cancelJump();
+			cancelSeek.current();
+			cancelPendingReveal();
+			cancelAnimationFrame(glide.current);
+			glide.current = 0;
+			foldAnchor.current = null;
+			dragging.current = true;
+			pulling.current = false;
+			stick.current = top >= el.scrollHeight - el.clientHeight - 1;
+			el.scrollTop = top;
+		},
+		[cancelJump],
+	);
+	const dragEnd = useCallback((movedUp: boolean) => {
+		dragging.current = false;
+		// 另一根按在正文上的手指不算在滚：松手后的对齐不能被它打断
+		touching.current = false;
+		pullUntil.current = 0;
+		const el = scrollRef.current;
+		if (
+			movedUp &&
+			el &&
+			!stick.current &&
+			el.scrollTop < el.clientHeight &&
+			!earlierFailedRef.current
+		)
+			loadEarlierRef.current();
+	}, []);
+	const toNewest = useCallback(() => {
+		cancelPendingReveal();
+		jumpToEnd("snap");
+	}, [jumpToEnd]);
+	const openList = onQuestions && (() => onQuestions(true));
+	const pickQuestion = (o: OutlineTurn) => {
+		onQuestions?.(false);
+		const turn = questions.find((x) => x.seq === o.seq);
+		if (turn || o.seq <= windowStart) {
+			jumpToQuestion(turn ?? aheadTurn(o), false);
+			return;
+		}
+		// 主线气泡把连着的两句并成一段：目录里是两问，直接找那一行
+		const row = rows.findIndex((r) => "seq" in r && r.seq === o.seq);
+		const at = rows[row];
+		if (at) jumpToQuestion({ ...aheadTurn(o), key: rowKeyOf(at), row }, false);
+	};
+	// Alt+↑ / ↓：上一问、下一问。正在写的输入框、编辑器与终端里归它们自己
+	useEffect(() => {
+		if (!railOn) return;
+		const onKey = (e: KeyboardEvent) => {
+			if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+			if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+			const el = e.target instanceof Element ? e.target : null;
+			if (e.defaultPrevented || e.isComposing) return;
+			// 对话被面板盖住时不动它
+			if (scrollRef.current?.closest("[inert]")) return;
+			if (el?.closest(".xterm, .cm-editor, [contenteditable], select")) return;
+			const field = el?.closest<HTMLInputElement>("input, textarea");
+			if (field && field.value !== "") return;
+			if (document.querySelector("[role=dialog]")) return;
+			e.preventDefault();
+			rail.current?.step?.(e.key === "ArrowUp" ? -1 : 1);
+		};
+		window.addEventListener("keydown", onKey);
+		return () => window.removeEventListener("keydown", onKey);
+	}, [railOn]);
 	// 首次挂载已贴底。同一线程再次打开时，取消旧选区的暂停及定位工具卡的逐帧滚动。
 	const lastIntent = useRef(intentKey);
 	const resetSelection = selection.reset;
@@ -1710,6 +2650,15 @@ export const Transcript = memo(function Transcript({
 		resetSelection();
 		jumpToEnd("snap");
 	}, [intentKey, resetSelection, jumpToEnd]);
+	// 刚展开收起过、没再滚动就发了消息：不再按住那一行，跟到自己刚发的这条
+	const lastSent = useMemo(() => {
+		const row = rows.findLast(isOwnerRow);
+		return row && rowKeyOf(row);
+	}, [rows]);
+	useLayoutEffect(() => {
+		if (lastSent !== undefined && foldAnchor.current && !foldAnchor.current.row)
+			jumpToEnd("snap");
+	}, [lastSent, jumpToEnd]);
 	const itemsRef = useRef(items);
 	itemsRef.current = items;
 	const rowsRef = useRef(rows);
@@ -1721,6 +2670,7 @@ export const Transcript = memo(function Transcript({
 	useEffect(
 		() =>
 			registerRevealer(threadId, (target) => {
+				cancelSeek.current();
 				const state = getThreadStore(threadId).getState();
 				const list = itemsRef.current;
 				const hit = findRevealHit(list, state.entries, target);
@@ -1756,9 +2706,17 @@ export const Transcript = memo(function Transcript({
 					setOpenFolds((prev) =>
 						prev.has(fold.key) ? prev : new Set(prev).add(fold.key),
 					);
+				const segment = fold?.segments().find((s) => s.rows.includes(index));
+				if (segment)
+					setFoldParts((prev) =>
+						prev.has(segment.key) ? prev : new Set(prev).add(segment.key),
+					);
+				cancelJump();
+				cancelSeek.current();
 				stick.current = false;
 				foldAnchor.current = null;
 				setAtBottom(false);
+				pulling.current = false;
 				virtualizer.scrollToIndex(index, { align: "center" });
 				setRevealed(
 					bubbles
@@ -1767,7 +2725,7 @@ export const Transcript = memo(function Transcript({
 				);
 				return true;
 			}),
-		[threadId, virtualizer],
+		[threadId, virtualizer, cancelJump],
 	);
 	useEffect(() => {
 		if (!revealed) return;
@@ -1805,8 +2763,12 @@ export const Transcript = memo(function Transcript({
 		const scroll = () => {
 			const idx = rowsRef.current.findIndex((r) => r.key === rewindSelectedKey);
 			if (idx < 0) return;
+			// 跳到某一问时按住的那一行放开，否则这里的定位会被拉回去
+			cancelJump();
+			foldAnchor.current = null;
 			stick.current = false;
 			setAtBottom(false);
+			pulling.current = false;
 			virtualizer.scrollToIndex(idx, { align: "center" });
 		};
 		scroll();
@@ -1816,7 +2778,7 @@ export const Transcript = memo(function Transcript({
 			id = requestAnimationFrame(scroll);
 		});
 		return () => cancelAnimationFrame(id);
-	}, [rewindSelectedKey, rewindScrollNonce, virtualizer]);
+	}, [rewindSelectedKey, rewindScrollNonce, virtualizer, cancelJump]);
 
 	// 入场动画（entrance.ts）：挂载后 INTRO_MS 内不启用。助手消息由块级入场负责（MessageView 的 FlowBlock）；
 	// 待发气泡换成真实 user 行是交接，气泡早已在场，不再入场
@@ -1872,6 +2834,13 @@ export const Transcript = memo(function Transcript({
 			const turn = turns.footers.get(v.index);
 			const fold = foldView.at.get(v.index);
 			const foldOpen = fold !== undefined && openFolds.has(fold.key);
+			const followUp = foldView.followUps.get(v.index);
+			const segment = foldView.lines.get(v.index);
+			const gapKey = segment?.line.kind === "gap" ? segment.line.key : "";
+			const shut = foldView.shut.get(v.index);
+			/** 本行收着、没有留下的内容：段落行下面不留空 */
+			const bare =
+				foldView.hidden.has(v.index) || emptied(foldView.rows[v.index]);
 			// 会话分隔线、自动消息与 agent 各块都铺满正文列；主人的用户气泡右侧让出头像列（pr-10，气泡模式不放头像）
 			const userRow = item !== undefined && isOwnerRow(item);
 			const botRow = item?.kind === "say" || item?.kind === "card";
@@ -2006,20 +2975,52 @@ export const Transcript = memo(function Transcript({
 							<div
 								data-fold-key={fold.key}
 								style={{
-									marginBottom:
-										!foldOpen &&
-										!turn &&
-										(fold.trimmed.get(fold.start)?.content as unknown[])
-											?.length === 0
-											? 0
-											: GAP_PROC,
+									marginBottom: !turn && bare ? 0 : GAP_PROC,
 								}}
 							>
 								<TurnFoldLine
 									fold={fold}
 									open={foldOpen}
 									onToggle={toggleFold}
+									view={foldView.views.get(fold.key)}
+									onView={toggleAll}
 								/>
+							</div>
+						)}
+						{segment && (
+							// 段落行：挂在这一段的第一行上面，点开后原来的卡片从它下面长出来
+							<div
+								className="tx-enter @container/fold"
+								data-fold-key={
+									segment.line.kind === "segment"
+										? segment.line.segment.key
+										: segment.line.key
+								}
+								style={{ marginBottom: !turn && bare ? 0 : GAP_PROC }}
+							>
+								{segment.line.kind === "segment" ? (
+									<FoldSegmentLine
+										segment={segment.line.segment}
+										live={segment.fold.live}
+										open={segment.line.open}
+										onToggle={toggleSegment}
+										startedAt={startOf(rows, segment.line.segment)}
+									/>
+								) : (
+									<FoldGapLine
+										segments={segment.line.segments}
+										steps={segment.line.steps}
+										onOpen={() => openGaps(segment.fold.key, gapKey)}
+									/>
+								)}
+							</div>
+						)}
+						{shut !== undefined && item && (
+							<div
+								data-fold-key={`shut:${shut}`}
+								style={{ marginBottom: GAP_PROC }}
+							>
+								<FoldShutLine onShut={() => shutFold(shut, rowKeyOf(item))} />
 							</div>
 						)}
 						{item ? (
@@ -2032,6 +3033,13 @@ export const Transcript = memo(function Transcript({
 										item.key === revealed.key
 									}
 								>
+									{followUp && (
+										<AdvisorFollowUp
+											messages={followUp}
+											anchorKey={`note:${rowKeyOf(item)}`}
+											onToggle={holdFold}
+										/>
+									)}
 									<ItemView
 										item={foldView.rows[v.index] ?? item}
 										turn={turn}
@@ -2040,6 +3048,7 @@ export const Transcript = memo(function Transcript({
 										}
 										latest={latest?.index === v.index ? latest : undefined}
 										retry={retries.lines.get(v.index)}
+										tail={tails.get(v.index)}
 									/>
 								</RowRevealedContext.Provider>
 							)
@@ -2096,7 +3105,13 @@ export const Transcript = memo(function Transcript({
 		foldView,
 		openFolds,
 		toggleFold,
+		toggleSegment,
+		toggleAll,
+		openGaps,
+		shutFold,
+		holdFold,
 		latest,
+		tails,
 		retries.lines,
 		runs,
 		pendingPrompts,
@@ -2117,17 +3132,21 @@ export const Transcript = memo(function Transcript({
 	return (
 		<TokenEnvContext.Provider value={tokenEnv}>
 			<div className="relative min-h-0 flex-1">
-				{/* 只拦纵向的滚动链：横向要能传到根滚动（iOS 下沉侧栏的原生滚动模式靠它拖开卡片）。
+				{/* 关掉浏览器自带的滚动锚定：行变高时总高要晚一步，它在底部附近只能补到旧的底，内容就跳了；由 onResize 补。
+			    只拦纵向的滚动链：横向要能传到根滚动（iOS 下沉侧栏的原生滚动模式靠它拖开卡片）。
 			    精确指针（桌面触控板）连纵向回弹也关掉：macOS WebKit 回弹中写 scrollTop 会被丢弃并冻住回弹，贴底跟随会停进空白（见 pullBack）；触屏保留原生回弹 */}
 				<div
 					ref={setScrollEl}
 					onScroll={onScroll}
-					className={`h-full overflow-y-auto ${coarse ? "overscroll-y-contain" : "overscroll-y-none"}`}
+					className={`h-full overflow-y-auto [overflow-anchor:none] ${coarse ? "overscroll-y-contain" : "overscroll-y-none"} ${railOn ? "[scrollbar-width:none] [&::-webkit-scrollbar]:hidden" : ""}`}
 					style={{
+						// 换成分段滚动条后原来那条不占宽度了，用同样宽的内边距补上，正文不挪动
+						paddingRight: railOn ? scrollbarWidth() : undefined,
 						scrollPaddingTop: insetTop,
 						scrollPaddingBottom: insetBottom,
 					}}
 					data-testid="transcript"
+					data-ask-keys=""
 				>
 					{/* 纵向 overflow: clip：滚动范围只由虚拟列表写的总高决定。展开体收起的 FLIP（lib/use-expand.ts）会把仍是完整排版高度的卡片
 				    整张往下平移，平移出的部分会撑高 scrollHeight；贴底跟随追着它滚进最新内容下方的空白（长卡收起时整屏变空）。
@@ -2156,7 +3175,9 @@ export const Transcript = memo(function Transcript({
 							<EnterArmedContext.Provider value={armed}>
 								<BubbleModeContext.Provider value={mainline}>
 									<LiveLatestContext.Provider value={liveLatest}>
-										{rendered}
+										<HoldRowContext.Provider value={holdFold}>
+											{rendered}
+										</HoldRowContext.Provider>
 									</LiveLatestContext.Provider>
 								</BubbleModeContext.Provider>
 							</EnterArmedContext.Provider>
@@ -2179,6 +3200,50 @@ export const Transcript = memo(function Transcript({
 						)}
 					</div>
 				</div>
+				{guided && touchRail && (
+					<TouchRail
+						scrollRef={scrollRef}
+						virtualizer={virtualizer}
+						turns={questions}
+						partial={hasEarlier && !outline}
+						insetTop={insetTop}
+						insetBottom={insetBottom}
+						trayTop={trayTop}
+						onJump={jumpToQuestion}
+						onDrag={dragTo}
+						onDragEnd={dragEnd}
+						onEnd={toNewest}
+						onList={openList}
+						covered={topCovered}
+						handle={rail}
+					/>
+				)}
+				{questionsOpen && onQuestions && (
+					<QuestionList
+						threadId={threadId}
+						version={`${transcriptRev}:${branch.current.id}`}
+						current={rail.current?.seq() ?? null}
+						onPick={pickQuestion}
+						onClose={() => onQuestions(false)}
+					/>
+				)}
+				{railOn && (
+					<TurnRail
+						scrollRef={scrollRef}
+						virtualizer={virtualizer}
+						turns={questions}
+						partial={hasEarlier && !outline}
+						marks={railMarkSource}
+						insetTop={insetTop}
+						insetBottom={insetBottom}
+						onJump={jumpToQuestion}
+						onDrag={dragTo}
+						onDragEnd={dragEnd}
+						onEnd={toNewest}
+						onList={openList}
+						handle={rail}
+					/>
+				)}
 				{quoteBar && selection.quote && (
 					<QuoteBar
 						quote={selection.quote}
@@ -2188,6 +3253,44 @@ export const Transcript = memo(function Transcript({
 						onDismiss={selection.dismiss}
 					/>
 				)}
+				{seek && !quoteBar && (
+					<div
+						role="status"
+						data-testid="rail-seek"
+						className="glass pop-in absolute left-1/2 z-20 ml-6 inline-flex h-7 items-center gap-1.5 rounded-full px-3 text-muted text-xs"
+						style={{ bottom: trayTop + 8 }}
+					>
+						{seek.failed ? (
+							<button
+								type="button"
+								className="hover:text-fg"
+								onClick={() => seekTo(seek.turn)}
+							>
+								{t("transcript.rail.seekFailed")}
+							</button>
+						) : (
+							<>
+								<Spinner size={11} />
+								{t("transcript.rail.seeking")}
+							</>
+						)}
+					</div>
+				)}
+				{back && !seek && guided && !quoteBar && (
+					<button
+						type="button"
+						data-testid="rail-back"
+						className="glass pop-in absolute left-1/2 z-20 ml-6 inline-flex h-7 items-center gap-1 rounded-full px-3 text-muted text-xs hover:text-fg"
+						style={{ bottom: trayTop + 8 }}
+						onClick={() => {
+							holdRow(back.key, back.top, "view");
+							setBack(null);
+						}}
+					>
+						<Icon name="undo" size={12} />
+						{t("transcript.rail.back")}
+					</button>
+				)}
 				{!atBottom && !quoteBar && !rewind && (
 					<button
 						type="button"
@@ -2196,6 +3299,13 @@ export const Transcript = memo(function Transcript({
 						className="glass pop-in absolute left-1/2 z-20 inline-grid h-7 w-7 -translate-x-1/2 place-items-center rounded-full text-muted hover:text-fg"
 						style={{ bottom: trayTop + 8 }}
 						onClick={() => jumpToEnd("jump")}
+						// 按钮刚好冒在鼠标底下：滚轮照样滚对话
+						onWheel={(e) => {
+							const el = scrollRef.current;
+							if (!el || e.ctrlKey) return;
+							el.dispatchEvent(new WheelEvent("wheel", e.nativeEvent));
+							el.scrollTop += e.deltaY * (e.deltaMode === 1 ? 16 : 1);
+						}}
 					>
 						<Icon name="arrowDown" size={14} />
 					</button>

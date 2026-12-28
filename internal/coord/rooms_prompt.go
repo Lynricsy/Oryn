@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Lynricsy/Oryn/internal/rooms"
+	"github.com/Lynricsy/Oryn/internal/secrets"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
@@ -213,6 +214,7 @@ func (s *Service) roomBoardLines(ctx context.Context, room rooms.Room, self stri
 		return fmt.Sprintf("board v%d · cleared by %s\n", board.Version, author), true
 	}
 	text := fmt.Sprintf("board v%d · updated by %s (new since you last saw it):\n%s%s\n", board.Version, author, roomBodyIndent, roomBody(board.Text))
+	text = secrets.InertMentions(text) // Bot 与主人都能改，分不清是谁写的
 	if len(text) > roomBoardMax {
 		text = clipRoomText(text, roomBoardMax, roomBodyIndent+"[… board truncated; read_room shows the whole board]\n")
 	}

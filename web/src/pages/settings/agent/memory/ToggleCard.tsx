@@ -26,7 +26,11 @@ export function ToggleCard(): ReactNode {
 	const put = usePutMemoryProject();
 	const items = q.data?.items ?? [];
 	return (
-		<Group id="memory-projects" title={t("memoryPage.projects.title")}>
+		<Group
+			id="memory-projects"
+			title={t("memoryPage.projects.title")}
+			tip={t("memoryPage.scope")}
+		>
 			<MemoryError step="loadProjects" query={q} />
 			{q.isPending ? (
 				<Skeleton count={3} />
@@ -51,9 +55,7 @@ export function ToggleCard(): ReactNode {
 									<Toggle
 										hideLabel
 										checked={p.enabled}
-										disabled={
-											put.isPending && put.variables?.id === p.projectId
-										}
+										busy={put.isPending && put.variables?.id === p.projectId}
 										onChange={(enabled) =>
 											put.mutate({ id: p.projectId, enabled })
 										}
@@ -93,7 +95,7 @@ export function MemoryProjectRow({
 			</span>
 			<Toggle
 				checked={p.enabled}
-				disabled={busy}
+				busy={busy}
 				onChange={onChange}
 				label={
 					<span className="sr-only">

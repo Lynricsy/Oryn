@@ -27,7 +27,15 @@ export interface Toast {
 	tone: "neutral" | "err";
 	/** 进行中：显示转圈，不自动消失。 */
 	busy: boolean;
+	progress?: ToastProgress;
 	action?: ToastAction;
+}
+
+/** 进行中提示的第二行：数字说明与进度条。 */
+export interface ToastProgress {
+	detail: string;
+	/** 0–1；`null` = 不知道总量，不画进度条。 */
+	ratio: number | null;
 }
 
 export interface ToastInput {
@@ -36,6 +44,7 @@ export interface ToastInput {
 	text: string;
 	tone?: Toast["tone"];
 	busy?: boolean;
+	progress?: ToastProgress;
 	action?: ToastAction;
 }
 
@@ -65,6 +74,7 @@ export function showToast(input: ToastInput): string {
 		text: input.text,
 		tone: input.tone ?? "neutral",
 		busy: input.busy ?? false,
+		...(input.progress ? { progress: input.progress } : {}),
 		...(input.action ? { action: input.action } : {}),
 	};
 	toastsStore.setState((s) => {

@@ -34,7 +34,7 @@ describe("ProjectCreatePage", () => {
 		fireEvent.change(screen.getByLabelText("名称"), {
 			target: { value: "w" },
 		});
-		fireEvent.change(screen.getByLabelText(/^描述/), {
+		fireEvent.change(screen.getByLabelText(/^一句话简介/), {
 			target: { value: "一行说明" },
 		});
 		fireEvent.change(screen.getByLabelText("仓库地址"), {

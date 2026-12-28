@@ -520,6 +520,7 @@ describe("移动壳（M7）", () => {
 				rejected: [{ name: "big.mov", reason: "too_large" }],
 				target: { threadId: "T-1" },
 				note: "看看",
+				maybeSentAt: 1766707200000,
 			},
 		});
 		f.emit({
@@ -541,6 +542,7 @@ describe("移动壳（M7）", () => {
 					rejected: [{ name: "big.mov", reason: "too_large" }],
 					target: { threadId: "T-1" },
 					note: "看看",
+					maybeSentAt: 1766707200000,
 				},
 			],
 			[

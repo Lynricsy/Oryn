@@ -40,34 +40,69 @@ var (
 	errNotAnswerable = &Error{Status: http.StatusUnprocessableEntity, Code: "not_answerable", Message: "notification is not a question answerable with one tap"}
 	// errInputResolved 是 409 input_resolved：请求已在别处作答或已取消。
 	errInputResolved = &Error{Status: http.StatusConflict, Code: "input_resolved", Message: "request already answered elsewhere"}
+	// errInputExpired 是 409 input_expired：没有人作答，请求已过期或被撤回，什么都没执行。
+	errInputExpired = &Error{Status: http.StatusConflict, Code: "input_expired", Message: "request expired or was withdrawn; nothing was executed"}
 	// errInvalidOption 是 400 invalid_option：选项序号越界。
 	errInvalidOption = &Error{Status: http.StatusBadRequest, Code: "invalid_option", Message: "option out of range"}
 )
 
 // quickChoice 判断请求能否用通知按钮作答：uiprompt.SingleChoice 认可、2–3 个选项、每个选项是不超过
-// maxActionLabel 个字符的单行文字。桌面请求必须进线程操作，旧通知的按钮也不能直接作答。
+// maxActionLabel 个字符的单行文字（不止批这一次的选项不给，不算在内）。桌面请求必须进线程操作，旧通知的按钮也不能直接作答。
+// 审批不论轻重、长短都能在这里直接批（主人定的），高风险与没显示全的由界面标明。
 func quickChoice(frame json.RawMessage) (uiprompt.Choice, bool) {
 	c, ok := uiprompt.SingleChoice(frame, uiprompt.Labels{})
-	if !ok || c.Text == "" || len(c.Options) < minPushActions || len(c.Options) > maxPushActions || uiprompt.IsDesktopAsk(frame, c) {
+	if !ok || c.Text == "" || uiprompt.IsDesktopAsk(frame, c) {
 		return uiprompt.Choice{}, false
 	}
-	for _, o := range c.Options {
+	shown := 0
+	for i, o := range c.Options {
+		if c.Grants(i) {
+			continue
+		}
+		shown++
 		if strings.TrimSpace(o) == "" || utf8Len(o) > maxActionLabel || strings.ContainsAny(o, "\r\n") {
 			return uiprompt.Choice{}, false
 		}
 	}
-	return c, true
+	return c, shown >= minPushActions && shown <= maxPushActions
 }
 
-// pushActions 返回推送应带的按钮与随按钮一起显示的完整问题。只有未解决、属于线程、可一触作答，且完整问题
-// 不超过推送正文上限（maxPushBody）时才给按钮：通知正文必须完整说明要批准的内容（如工具审批的命令），
-// 会被截断时只发普通通知、点按打开线程。
+// approvalText 是按钮旁的审批正文，不超过 limit 个字符：高风险写在最前；放不下的截断，没显示全的在末尾写明。
+func approvalText(locale string, c uiprompt.Choice, limit int) string {
+	var head, tail string
+	if c.High {
+		head = text(locale, "highRisk") + "\n"
+	}
+	if c.Partial || utf8Len(head+c.Text) > limit {
+		tail = "\n" + text(locale, "partial")
+	}
+	// 先按原文截断再换语言：露出多少内容不随语言变，`unclear` 要靠它分辨两件是不是写得一样
+	body := gateText(locale, truncate(c.Text, max(limit-utf8Len(head+tail), 1)))
+	if tail != "" && c.Cut {
+		tail = "\n" + text(locale, "incomplete")
+	}
+	return head + body + tail
+}
+
+// pushActions 返回推送应带的按钮与随按钮一起显示的问题。只有未解决、属于线程、可一触作答时才给按钮。提问超过推送
+// 正文上限（maxPushBody）时只发普通通知、点按打开线程；审批截断并写明（见 approvalText），照样给，只有分不清是哪一件
+// （Unclear）时按钮为空、正文不变。
 func pushActions(m Message) ([]pushAction, string, bool) {
 	if m.Kind != KindInput || m.Resolved || m.ThreadID == "" || len(m.Request) == 0 {
 		return nil, "", false
 	}
 	c, ok := quickChoice(m.Request)
-	if !ok || utf8Len(c.Text) > maxPushBody {
+	if !ok {
+		return nil, "", false
+	}
+	if c.Approval() {
+		body := approvalText(m.Locale, c, maxPushBody)
+		if m.Unclear {
+			return nil, body, true
+		}
+		return choiceActions(c), body, true
+	}
+	if utf8Len(c.Text) > maxPushBody {
 		return nil, "", false
 	}
 	if c.Markdown {
@@ -78,17 +113,21 @@ func pushActions(m Message) ([]pushAction, string, bool) {
 	return choiceActions(c), c.Text, true
 }
 
-// choiceActions 把可一触作答的选项转成按钮：序号即作答时的 option；confirm 的两项带 yes / no 角色。
+// choiceActions 把可一触作答的选项转成按钮（不止批这一次的不给）：序号即作答时的 option；confirm 的两项带 yes / no 角色。
 func choiceActions(c uiprompt.Choice) []pushAction {
-	acts := make([]pushAction, len(c.Options))
+	acts := make([]pushAction, 0, len(c.Options))
 	for i, o := range c.Options {
-		acts[i] = pushAction{I: i, Label: o}
+		if c.Grants(i) {
+			continue
+		}
+		a := pushAction{I: i, Label: o}
 		if c.Confirm {
-			acts[i].Role = "yes"
+			a.Role = "yes"
 			if i == 1 {
-				acts[i].Role = "no"
+				a.Role = "no"
 			}
 		}
+		acts = append(acts, a)
 	}
 	return acts
 }
@@ -115,6 +154,15 @@ func QuickAnswer(n db.Notification) *apigen.NotificationQuickAnswer {
 	if c.Markdown {
 		q.Markdown = new(true)
 	}
+	if c.Ask {
+		q.Ask = new(true)
+	}
+	if c.High {
+		q.High = new(true)
+	}
+	if c.Partial {
+		q.Partial = new(true)
+	}
 	return q
 }
 
@@ -133,6 +181,55 @@ func applePush(endpoint string) bool {
 	h := strings.ToLower(u.Hostname())
 	return h == "push.apple.com" || strings.HasSuffix(h, ".push.apple.com")
 }
+
+// unclear 报告 n 是不是和同一线程里另一件待批的看上去一模一样、又都没显示全（例如改同一个文件的两处，或两条长命令只有末尾
+// 不同），或字面相同而原始请求不同（例如两条同名的线程），或原始请求很长、前 window 个字又都一样（见 sameHead）：分不清批的是哪一件，
+// 要打开对话处理。seen 给出一件在那里实际显示的文字。内容全在、只是相同的不算：批哪一件都一样。
+// 网页的 lib/inbox.ts 按同样的规则不列按钮。
+func (s *Service) unclear(ctx context.Context, n db.Notification, c uiprompt.Choice, window int, seen func(json.RawMessage, uiprompt.Choice) string) (bool, error) {
+	mine := seen(json.RawMessage(*n.Request), c)
+	partial := c.Partial || !strings.Contains(mine, strings.TrimPrefix(c.Text, uiprompt.GateTitle))
+	if !partial && c.Request == "" {
+		return false, nil
+	}
+	open, err := s.st.Q.ListOpenNotificationRequests(ctx, *n.ThreadID)
+	if err != nil {
+		return false, err
+	}
+	for _, o := range open {
+		other, ok := uiprompt.SingleChoice(json.RawMessage(o.Request), uiprompt.Labels{})
+		if !ok || o.ID == n.ID {
+			continue
+		}
+		if sameHead(c, other, window) || (partial || other.Request != c.Request) && seen(json.RawMessage(o.Request), other) == mine {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// requestWindow 是站内与 Telegram 比较两件原始请求时看的字数，pushWindow 是推送的：确认卡正文最多 2000 字、推送最多 maxPushBody 字，
+// 各减去标题、开头与末尾说明占的。
+const requestWindow = 2000 - 64
+
+func pushWindow(c uiprompt.Choice) int {
+	return maxPushBody - 128 - utf8Len(firstLine(c.Text))
+}
+
+func firstLine(s string) string {
+	line, _, _ := strings.Cut(s, "\n")
+	return line
+}
+
+// sameHead 报告两张标题相同的确认卡，原始请求是不是都超过 window 个字、而前 window 个字又一样：差别在很后面，不在对话以外批。
+func sameHead(a, b uiprompt.Choice, window int) bool {
+	window = max(window, 0)
+	ra, rb := []rune(a.Request), []rune(b.Request)
+	return len(ra) > window && len(rb) >= window && string(ra[:window]) == string(rb[:window]) && firstLine(a.Text) == firstLine(b.Text)
+}
+
+// wholeText：站内显示全文。
+func wholeText(_ json.RawMessage, c uiprompt.Choice) string { return c.Text }
 
 // Answer 以第 option 个选项（从 0 起）作答一条 input 通知对应的待答请求（推送通知上的操作按钮）。
 // 通知不存在 → 404 not_found；不是可一触作答的 input → 422 not_answerable；序号越界 → 400 invalid_option；
@@ -154,10 +251,18 @@ func (s *Service) Answer(ctx context.Context, id string, option int) (string, er
 		return "", errNotAnswerable
 	}
 	if n.ResolvedAt != nil {
+		if s.expired(ctx, n) {
+			return "", errInputExpired
+		}
 		return "", errInputResolved
 	}
-	if option < 0 || option >= len(c.Options) {
+	if option < 0 || option >= len(c.Options) || c.Grants(option) {
 		return "", errInvalidOption
+	}
+	if same, err := s.unclear(ctx, n, c, requestWindow, wholeText); err != nil {
+		return "", err
+	} else if same {
+		return "", errNotAnswerable
 	}
 	resp, err := uiprompt.AnswerOption(frame, option)
 	if err != nil {
@@ -168,9 +273,24 @@ func (s *Service) Answer(ctx context.Context, id string, option int) (string, er
 		return *n.ThreadID, nil
 	case errors.Is(err, threads.ErrUIResolved):
 		return "", errInputResolved
+	case errors.Is(err, threads.ErrUIExpired):
+		return "", errInputExpired
 	default:
 		return "", err
 	}
+}
+
+// expired 报告通知对应的请求是不是没有人作答就结束了。
+func (s *Service) expired(ctx context.Context, n db.Notification) bool {
+	return n.ThreadID != nil && n.RequestID != nil && s.th.UIExpired(ctx, *n.ThreadID, *n.RequestID)
+}
+
+// goneText 是已经结束的请求在渠道里的回话。
+func (s *Service) goneText(ctx context.Context, n db.Notification) string {
+	if s.expired(ctx, n) {
+		return "expired"
+	}
+	return "answeredElsewhere"
 }
 
 // withdraw 向已收到某条带按钮推送或提问卡推送的订阅发撤回消息（请求已作答 / 取消）。尽力而为、不重试：撤回没送到时，

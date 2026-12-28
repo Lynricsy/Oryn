@@ -142,12 +142,15 @@ function useHighlights(
 export function FindBar({
 	threadId,
 	paneRef,
+	onHits,
 	top,
 	onClose,
 }: {
 	threadId: string;
 	/** 转录所在的面板：在其中标亮、量当前位置 */
 	paneRef: RefObject<HTMLElement | null>;
+	/** 命中的条目序号：滚动条据此标出在哪几问；关掉时给 null */
+	onHits: (seqs: readonly number[] | null) => void;
 	/** 距面板顶边（px）：页头下方 */
 	top: number;
 	onClose: () => void;
@@ -179,6 +182,8 @@ export function FindBar({
 	const fresh = query === typed && query !== "";
 	const data = fresh ? find.data : undefined;
 	const hits = data?.hits ?? NO_HITS;
+	useEffect(() => onHits(hits.map((h) => h.seq)), [hits, onHits]);
+	useEffect(() => () => onHits(null), [onHits]);
 
 	const [seq, setSeq] = useState<number>();
 	const index = hits.findIndex((h) => h.seq === seq);

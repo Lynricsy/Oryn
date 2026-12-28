@@ -26,7 +26,6 @@ import {
 	targetKey,
 } from "../../components/model-picker/ModelPicker";
 import { ModelPickerPopover } from "../../components/model-picker/ModelPickerPopover";
-import { GroupNote } from "../../components/settings/agent-config-ui";
 import { ModelLogo } from "../../components/ui/ModelLogo";
 import {
 	Button,
@@ -160,11 +159,12 @@ function ResearchBody({
 				<GroupRow
 					icon="search"
 					title={t("settings.research.enabled")}
+					tip={t("settings.research.hint")}
 					trailing={
 						<Toggle
 							hideLabel
 							checked={current.enabled}
-							disabled={busy}
+							busy={busy}
 							label={t("settings.research.enabled")}
 							onChange={(enabled) => save({ enabled })}
 						/>
@@ -182,7 +182,7 @@ function ResearchBody({
 							<Toggle
 								hideLabel
 								checked={current[key]}
-								disabled={busy}
+								busy={busy}
 								label={t(`settings.research.pipeline.${key}`)}
 								onChange={(on) => save({ [key]: on })}
 							/>
@@ -190,7 +190,6 @@ function ResearchBody({
 					/>
 				))}
 			</GroupList>
-			<GroupNote>{t("settings.research.hint")}</GroupNote>
 			<GroupList>
 				<GroupRow
 					icon="cpu"
@@ -261,6 +260,7 @@ function ResearchBody({
 				<GroupRow
 					icon="coin"
 					title={t("settings.research.dailyUsd")}
+					tip={t("settings.research.dailyHint")}
 					meta={
 						<>
 							<span data-testid="research-spent" className="tabular-nums">
@@ -274,7 +274,6 @@ function ResearchBody({
 									{t("settings.research.capped")}
 								</span>
 							)}
-							<span>{t("settings.research.dailyHint")}</span>
 						</>
 					}
 					trailing={
@@ -308,15 +307,13 @@ function ResearchBody({
 				</GroupRow>
 			</GroupList>
 			<GroupPanel>
-				<FormField
-					label={t("settings.research.preferences")}
-					aside={t("settings.research.preferencesHint")}
-				>
+				<FormField label={t("settings.research.preferences")}>
 					{(p) => (
 						<TextArea
 							{...p}
 							mono={false}
 							rows={4}
+							placeholder={t("settings.research.preferencesPlaceholder")}
 							aria-invalid={prefsOver || undefined}
 							data-draft-kept=""
 							value={prefsText}

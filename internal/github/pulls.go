@@ -157,30 +157,43 @@ func (s *Service) onPullRequest(ctx context.Context, action string, body []byte)
 	if !ok {
 		return "ignored:unbound_repo", nil
 	}
-	if err := s.upsertPull(ctx, repoID, ev.Repository.FullName, pr); err != nil {
+	if err := s.applyPull(ctx, repoID, ev.Repository.FullName, pr, action); err != nil {
 		return "", err
+	}
+	// pull_request_opened 规则（M15 R12）：在入库与关联之后匹配，已关联到线程的 PR 不再触发
+	if out, err := s.onPullTrigger(ctx, action, body); err != nil || out != "" {
+		return out, err
+	}
+	return "handled", nil
+}
+
+// applyPull 把 PR 的一次变化落到库、关联的线程与任务上（事件与定时核对共用）：入库、按头提交关联线程，action 为 closed 时
+// 按是否合并标记交付、结束任务。
+func (s *Service) applyPull(ctx context.Context, repoID int64, fullName string, pr pullPayload, action string) error {
+	if err := s.upsertPull(ctx, repoID, fullName, pr); err != nil {
+		return err
 	}
 	key := db.CountLivePullLinksParams{RepoID: repoID, Number: pr.Number}
 	if sameRepoPull(repoID, pr) && pullState(pr) == "open" && pr.Head.SHA != "" {
 		n, err := s.st.Q.CountLivePullLinks(ctx, key)
 		if err != nil {
-			return "", err
+			return err
 		}
 		if n == 0 {
 			if err := s.linkByHead(ctx, repoID, pr); err != nil {
-				return "", err
+				return err
 			}
 		}
 	}
 	live, err := s.st.Q.ListLivePullThreads(ctx, db.ListLivePullThreadsParams(key))
 	if err != nil {
-		return "", err
+		return err
 	}
 	var merged *db.GithubPull
 	if action == "closed" && pr.merged() {
 		p, err := s.st.Q.GetGithubPull(ctx, db.GetGithubPullParams(key))
 		if err != nil {
-			return "", err
+			return err
 		}
 		merged = &p
 	}
@@ -188,12 +201,12 @@ func (s *Service) onPullRequest(ctx context.Context, action string, body []byte)
 		switch {
 		case merged != nil:
 			if err := s.onMerged(ctx, l.ThreadID, *merged); err != nil {
-				return "", err
+				return err
 			}
 		case action == "closed":
 			// 关闭未合并：这个 PR 不再挡着线程的其它交付（M53）
 			if err := s.ShipIfComplete(ctx, l.ThreadID, s.nowMs()); err != nil && !errors.Is(err, threads.ErrNotFound) {
-				return "", err
+				return err
 			}
 		}
 		s.th.Publish(ctx, l.ThreadID)
@@ -205,14 +218,10 @@ func (s *Service) onPullRequest(ctx context.Context, action string, body []byte)
 			state = taskMerged
 		}
 		if _, err := s.finishTask(ctx, repoID, pr.Number, state); err != nil {
-			return "", err
+			return err
 		}
 	}
-	// pull_request_opened 规则（M15 R12）：在入库与关联之后匹配，已关联到线程的 PR 不再触发
-	if out, err := s.onPullTrigger(ctx, action, body); err != nil || out != "" {
-		return out, err
-	}
-	return "handled", nil
+	return nil
 }
 
 // linkByHead 把 PR 关联到采到其头提交的线程；没有线程采到时，要求近期活跃的候选线程立即采样，

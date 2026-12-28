@@ -41,6 +41,7 @@ import {
 	applyMessageUpdate,
 	applyMessageUpdateBatch,
 	endLiveMessage,
+	frameAt,
 	type JsonRecord,
 	type LiveMessage,
 	startLiveMessage,
@@ -130,7 +131,8 @@ export interface LiveTool {
 	result?: unknown;
 	isError?: boolean;
 	ended: boolean;
-	startedAt: number;
+	/** 开始执行的时刻（服务端时钟，见 `frameAt`）；不知道时缺失，不拿打开页面的时刻顶替。 */
+	startedAt?: number;
 }
 
 export interface SubagentLive {
@@ -199,6 +201,15 @@ export interface QueueSnapshot {
 
 export type QueueLane = "steering" | "followUp";
 
+export interface AsideRow {
+	id: string;
+	afterSeq: number;
+}
+
+function asideRowOf(a: Schemas["ThreadAside"]): AsideRow {
+	return { id: a.id, afterSeq: a.afterSeq };
+}
+
 /** 本地乐观排队项：用户在忙时发出 steer / follow_up 后立刻在输入坞上方展示，待权威 `queue_update` 接管。 */
 export interface OptimisticQueuedMessage {
 	id: string;
@@ -238,7 +249,6 @@ export interface RetryStatus {
 	maxAttempts: number;
 	delayMs: number;
 	errorMessage: string;
-	startedAt: number;
 }
 
 export interface DebugFrame {
@@ -253,6 +263,8 @@ export interface ThreadViewState {
 	thread?: Thread;
 	orb?: Orb;
 	agentStatus: AgentStatus;
+	/** agent 还没就绪就退出过，控制面那边会接着重试（磁盘停顿时可能要好几分钟）；就绪后清除。 */
+	startSlow: boolean;
 	/** 当前回合（停止据此绑定，见 `running-turn.ts`） */
 	turn: TurnView;
 	entries: Entry[];
@@ -324,6 +336,10 @@ export interface ThreadViewState {
 	waiting: readonly Schemas["WaitingMessage"][];
 	subagents: Record<string, SubagentLive>;
 	notices: Notice[];
+	/** 旁问的内容，按 id；回答按增量变化，卡片各自订阅。 */
+	asides: Record<string, Schemas["ThreadAside"]>;
+	/** 旁问在转录里的位置：只在多出一条时换引用，回答变化不重算历史行。 */
+	asideRows: readonly AsideRow[];
 	compaction: CompactionStatus | null;
 	retry: RetryStatus | null;
 	/** 最近一次 orb 从非 ready 恢复到 ready 的递增代数（供缓存的只读 RPC 在解冻后刷新）。 */
@@ -351,6 +367,9 @@ export interface ThreadViewState {
 
 const MAX_NOTICES = 200;
 const MAX_DEBUG = 200;
+/** Core 换下一种压缩方法时，结束帧说明的固定结尾（Smolscan 用短的那句）；帧里没有单独的字段，认不出来就仍按失败显示。 */
+const TRYING_NEXT_COMPACTION =
+	/; trying the next (?:preferred compaction )?method\.$/;
 
 /** 需要弹出对话框并等待应答的 UI 请求方法。 */
 export const DIALOG_UI_METHODS: Record<string, true> = {
@@ -367,6 +386,7 @@ export function initialThreadState(threadId: string): ThreadViewState {
 	return {
 		threadId,
 		agentStatus: "none",
+		startSlow: false,
 		turn: UNKNOWN_TURN,
 		entries: [],
 		lastSeq: 0,
@@ -395,6 +415,8 @@ export function initialThreadState(threadId: string): ThreadViewState {
 		waiting: [],
 		subagents: {},
 		notices: [],
+		asides: {},
+		asideRows: [],
 		compaction: null,
 		retry: null,
 		orbResumeRev: 0,
@@ -478,7 +500,7 @@ function btwOrderOf(btw: Record<string, RpcBtwHistoryRecord>): string[] {
 }
 
 /**
- * 叠加层的工具只由 `tool_execution_start`（带 `startedAt`）开。没见过 start 的帧里，只收后台任务在调用结束后按原 toolCallId
+ * 叠加层的工具只由 `tool_execution_start`（`ended: false`）开。没见过 start 的帧里，只收后台任务在调用结束后按原 toolCallId
  * 继续推的进度（`details.async`，Core `onDetachedToolUpdate`）：记进 `liveTools` 给任务视图（`mergeJobs`）取输出尾巴与终态，
  * 但不进 `liveToolOrder`，调用不在已加载的条目里时也不会在转录末尾开一张运行中的卡。其余的（`live.reset` 丢掉 start 的调用
  * 等）一律丢弃：开出来的卡等不到结果，会一直显示运行中（与服务端 `Live` 的槽位同一规则）。
@@ -491,14 +513,13 @@ function setTool(
 	const prev = s.liveTools[id];
 	const detached =
 		!prev &&
-		patch.startedAt === undefined &&
+		patch.ended !== false &&
 		isRecord(patch.partialResult) &&
 		asyncFrameOf(patch.partialResult.details) !== null;
-	if (!prev && patch.startedAt === undefined && !detached) return s;
+	if (!prev && patch.ended !== false && !detached) return s;
 	const tool: LiveTool = {
 		toolCallId: id,
 		toolName: patch.toolName ?? prev?.toolName ?? "tool",
-		startedAt: prev?.startedAt ?? patch.startedAt ?? Date.now(),
 		ended: false,
 		...prev,
 		...patch,
@@ -536,7 +557,7 @@ function removeTools(s: ThreadViewState, ids: Set<string>): ThreadViewState {
 	};
 }
 
-function messageOf(entry: Entry): JsonRecord | null {
+export function messageOf(entry: Entry): JsonRecord | null {
 	const p = entry.payload;
 	if (entry.type !== "message" || !isRecord(p) || !isRecord(p.message))
 		return null;
@@ -1067,7 +1088,7 @@ export function applyFrame(
 				toolName: str(f.toolName),
 				args: f.args,
 				intent: str(f.intent),
-				startedAt: Date.now(),
+				startedAt: frameAt(f),
 				ended: false,
 			});
 		}
@@ -1139,13 +1160,18 @@ export function applyFrame(
 				// 只认这次压缩开始之后到的压缩通知：更早的同文通知说的是上一次，不能顶替这次的失败
 				const last = s.notices.at(-1);
 				const startedAt = s.compaction?.noticeSeq;
-				return startedAt !== undefined &&
+				if (
+					startedAt !== undefined &&
 					s.noticeSeq > startedAt &&
 					last?.kind === "notice" &&
 					last.text === error &&
 					isRecord(last.detail) &&
 					last.detail.source === "compaction"
-					? next
+				)
+					return next;
+				// 有的路径不发通知、只发结束帧；还会换下一种方法，这次压缩就还没有失败
+				return TRYING_NEXT_COMPACTION.test(error)
+					? pushNotice(next, "notice", "warning", error, f)
 					: pushNotice(next, "compaction", "error", error, f);
 			}
 			// 没有可压的内容或前提不满足：上下文没变，不说「已压缩」
@@ -1191,7 +1217,6 @@ export function applyFrame(
 					maxAttempts: num(f.maxAttempts) ?? 1,
 					delayMs: num(f.delayMs) ?? 0,
 					errorMessage: str(f.errorMessage) ?? "",
-					startedAt: Date.now(),
 				},
 			};
 		case "auto_retry_end": {
@@ -1273,6 +1298,26 @@ export function applyFrame(
 						: "";
 			return pushNotice(s, "irc_message", "info", text, f);
 		}
+		case "oryn_aside": {
+			const aside = f.aside as Schemas["ThreadAside"] | undefined;
+			if (!aside?.id) return s;
+			return {
+				...s,
+				asides: { ...s.asides, [aside.id]: aside },
+				asideRows: s.asides[aside.id]
+					? s.asideRows
+					: [...s.asideRows, asideRowOf(aside)],
+			};
+		}
+		case "oryn_aside_delta": {
+			const aside = s.asides[str(f.id) ?? ""];
+			if (!aside) return s;
+			const answer = aside.answer + (str(f.delta) ?? "");
+			return {
+				...s,
+				asides: { ...s.asides, [aside.id]: { ...aside, answer } },
+			};
+		}
 		case "notice": {
 			// omp 的工具挂载变动提示（旧版 `xdev` / 新版 `toolCommands`）只是罗列工具名，对人没有信息量；
 			// 模型照样会随下一条 prompt 得知变动，这里不进转录
@@ -1340,7 +1385,12 @@ export function applyFrame(
 		// ---- 非会话帧 ----
 		case "prompt_result": {
 			const r = f as unknown as RpcPromptResultFrame;
-			const next = { ...s, lastPromptResult: r };
+			// 开始之前就被停下的一轮没有 agent_end，也没有 session_settled：靠这里收起「运行中」
+			const next = {
+				...s,
+				lastPromptResult: r,
+				running: s.running && !r.sessionSettled,
+			};
 			if (r.status === "error")
 				return pushNotice(
 					next,
@@ -1500,6 +1550,7 @@ export function applyAgentStatus(
 		return {
 			...s,
 			agentStatus: status,
+			startSlow: false,
 			activityRev:
 				status === "ready" && s.agentStatus !== "ready"
 					? s.activityRev + 1
@@ -1508,6 +1559,11 @@ export function applyAgentStatus(
 	return {
 		...s,
 		agentStatus: status,
+		startSlow:
+			s.startSlow ||
+			(status === "exited" &&
+				s.agentStatus === "starting" &&
+				s.waiting.length > 0),
 		queue: null,
 		queueItems: null,
 		optimisticQueue: s.optimisticQueue.filter((o) => !o.settled),
@@ -1663,6 +1719,8 @@ export function applySnapshot(
 		debug: s.debug,
 		commands: s.commands,
 		btw: s.btw,
+		asides: Object.fromEntries((snap.asides ?? []).map((a) => [a.id, a])),
+		asideRows: (snap.asides ?? []).map(asideRowOf),
 		btwOrder: s.btwOrder,
 		loopMode: s.loopMode,
 		vibeEnabled: s.vibeEnabled,
@@ -1671,6 +1729,9 @@ export function applySnapshot(
 		thread: snap.thread,
 		orb: snap.orb,
 		agentStatus: snap.agent.status,
+		startSlow:
+			s.startSlow &&
+			(snap.agent.status === "exited" || snap.agent.status === "starting"),
 		turn: trackTurn(s.turn, snap.agent.turn, Date.now(), true),
 		leafEntryId: snap.leafEntryId ?? s.leafEntryId,
 		state: isRecord(snap.agent.state)

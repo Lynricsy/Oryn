@@ -23,6 +23,7 @@ import {
 	MCP_TOOL_NAME_MAX,
 	useAssistantMcpServerTools,
 } from "../../api/research-queries";
+import { useSettle } from "../../lib/dialog-draft";
 import { isImeKeyEvent } from "../../lib/ime";
 import { Callout } from "../ui/data";
 import { Icon } from "../ui/icons";
@@ -227,6 +228,8 @@ export function McpAccessDialog({
 	const manualName = manual.trim();
 	const manualTooLong = [...manualName].length > MCP_TOOL_NAME_MAX;
 	const tooMany = curRules.length > MAX_TOOL_RULES;
+	const draft = { workers, mode, picked, rules, manual };
+	const settle = useSettle(draft, onClose);
 
 	const setRule = (tool: string, ids: string[] | null) => {
 		const has = curRules.some((r) => r.tool === tool);
@@ -260,7 +263,7 @@ export function McpAccessDialog({
 					tools: rules ?? latest.tools,
 				}),
 			},
-			{ onSuccess: onClose },
+			{ onSuccess: () => settle(draft) },
 		);
 	const managed = put.error instanceof ApiError && put.error.code === "managed";
 
@@ -344,7 +347,11 @@ export function McpAccessDialog({
 												label: t("assistantSettings.mcpAccess.botsSomeOption"),
 											},
 										]}
-										onChange={setMode}
+										onChange={(next) => {
+											// 名单记到本地：存过一次之后，已保存的那份不再是眼前这份
+											if (picked === null) setPicked(curPicked);
+											setMode(next);
+										}}
 									/>
 									{curMode === "some" &&
 										(botList.isPending ? (

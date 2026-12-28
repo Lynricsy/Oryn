@@ -288,3 +288,26 @@ func TestLiveComposerPrediction(t *testing.T) {
 	l.Reset()
 	assert.Empty(t, l.ComposerPrediction)
 }
+
+// 只有和正在执行的 ask 调用逐字一致的表单才算 agent 的提问：扩展与审批弹的表单、提问已结束、参数对不上都不算。
+func TestLiveFromAsk(t *testing.T) {
+	l := NewLive()
+	const html = `<form><p>放哪里？</p></form>`
+	form := func(body string) json.RawMessage {
+		b, _ := json.Marshal(map[string]any{"type": "extension_ui_request", "id": "u", "method": "form", "html": body})
+		return b
+	}
+	start := func(id, tool string) json.RawMessage {
+		b, _ := json.Marshal(map[string]any{"type": "tool_execution_start", "toolCallId": id, "toolName": tool, "args": map[string]any{"html": html}})
+		return b
+	}
+	assert.False(t, l.fromAsk(form(html)))
+	l.ApplyFrame(start("c0", "ratchet"))
+	assert.False(t, l.fromAsk(form(html)))
+	l.ApplyFrame(start("c1", "ask"))
+	assert.True(t, l.fromAsk(form(html)))
+	assert.False(t, l.fromAsk(form(`<form><p>批准？</p></form>`)))
+	assert.False(t, l.fromAsk(json.RawMessage(`{"type":"extension_ui_request","id":"u","method":"ask","questions":[]}`)))
+	l.ApplyFrame(json.RawMessage(`{"type":"tool_execution_end","toolCallId":"c1","toolName":"ask","result":{}}`))
+	assert.False(t, l.fromAsk(form(html)))
+}

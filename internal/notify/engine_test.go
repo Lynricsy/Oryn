@@ -99,14 +99,15 @@ func TestErrorBodyAndDoneBody(t *testing.T) {
 	tid := g.thread("数数")
 	for i, line := range []string{
 		`{"type":"message","id":"a1","message":{"role":"user","content":"数到 3"}}`,
-		`{"type":"message","id":"a2","message":{"role":"assistant","content":[{"type":"text","text":"# 结果\n1\n2\n3"}]}}`,
-		`{"type":"message","id":"a3","message":{"role":"assistant","content":[{"type":"toolCall","id":"c","name":"bash","arguments":{}}]}}`,
+		`{"type":"message","id":"a2","parentId":"a1","message":{"role":"assistant","content":[{"type":"text","text":"# 结果\n1\n2\n3"}]}}`,
+		`{"type":"message","id":"a3","parentId":"a2","message":{"role":"assistant","content":[{"type":"toolCall","id":"c","name":"bash","arguments":{}}]}}`,
 	} {
 		var e struct {
-			ID string `json:"id"`
+			ID       string  `json:"id"`
+			ParentID *string `json:"parentId"`
 		}
 		require.NoError(t, json.Unmarshal([]byte(line), &e))
-		_, err := g.st.Q.UpsertEntry(g.ctx, db.UpsertEntryParams{ThreadID: tid, File: "s.jsonl", EntryID: e.ID, Type: "message", Ts: new(int64(i)), Payload: []byte(line)})
+		_, err := g.st.Q.UpsertEntry(g.ctx, db.UpsertEntryParams{ThreadID: tid, File: "s.jsonl", EntryID: e.ID, ParentID: e.ParentID, Type: "message", Ts: new(int64(i)), Payload: []byte(line)})
 		require.NoError(t, err)
 	}
 	g.done(tid)

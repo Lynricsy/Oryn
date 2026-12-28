@@ -17,6 +17,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/headtail"
 	"github.com/Lynricsy/Oryn/internal/link"
+	"github.com/Lynricsy/Oryn/internal/store"
 )
 
 // ssh_exec_many 的限额（docs/plan-m18.md 步骤 8.1）。
@@ -71,7 +72,7 @@ func (s *Service) OnCall(ctx context.Context, orbID string, params json.RawMessa
 	return s.execMany(ctx, v, p.ThreadID, args, timeout), nil
 }
 
-// caller 校验调用方线程：存在、是工作线程、未归档、属于发起 link 的 orb（同 github.call）；返回其可见性主体
+// caller 校验调用方线程：存在、见 store.OrbCallerDenied（同 github.call）；返回其可见性主体
 // （runner 按线程的项目，M21）。
 func (s *Service) caller(ctx context.Context, orbID, threadID string) (viewer, error) {
 	forbidden := &link.CtlError{Code: "forbidden", Message: "调用方线程不存在、已归档，或不属于这台 orb。"}
@@ -85,8 +86,8 @@ func (s *Service) caller(ctx context.Context, orbID, threadID string) (viewer, e
 	if err != nil {
 		return viewer{}, err
 	}
-	if t.Kind != threadKindWork || t.ArchivedAt != nil || t.OrbID == nil || *t.OrbID != orbID {
-		return viewer{}, forbidden
+	if why := store.OrbCallerDenied(t, orbID); why != "" {
+		return viewer{}, &link.CtlError{Code: "forbidden", Message: why}
 	}
 	orb, err := s.orbs.Get(ctx, orbID)
 	if errors.Is(err, sql.ErrNoRows) {

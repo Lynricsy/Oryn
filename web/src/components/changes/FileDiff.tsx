@@ -186,7 +186,7 @@ export interface PatchModel {
 	lines: readonly PatchLine[];
 }
 
-function patchModel(patch: string): PatchModel {
+export function patchModel(patch: string): PatchModel {
 	const raw = patchRawLines(patch);
 	return { raw, lines: patchLines(raw) };
 }
@@ -807,6 +807,11 @@ export function FileDiff({
 /** 文件路径（目录淡色、文件名加粗、重命名带旧路径）与 +x −y；放在 flex 行里，路径占满剩余宽度 */
 export function FileChangeLabel({ file }: { file: GitFileChange }): ReactNode {
 	const slash = file.path.lastIndexOf("/");
+	const dir = file.path.slice(0, slash + 1);
+	// 在同一个目录里改名：目录只写一次，窄屏也看得到新名字
+	const inPlace =
+		file.oldPath?.startsWith(dir) &&
+		!file.oldPath.slice(dir.length).includes("/");
 	return (
 		<>
 			<span
@@ -816,7 +821,7 @@ export function FileChangeLabel({ file }: { file: GitFileChange }): ReactNode {
 				{file.oldPath && (
 					<span className="text-faint">{`${file.oldPath} → `}</span>
 				)}
-				<span className="text-faint">{file.path.slice(0, slash + 1)}</span>
+				{!inPlace && <span className="text-faint">{dir}</span>}
 				<span className="font-medium text-fg">
 					{file.path.slice(slash + 1)}
 				</span>
@@ -950,8 +955,11 @@ const OVERSCAN = 40;
 /** 估最长行时每行最多看这么多字；更长的行挂载时自己把滚动范围撑开。 */
 const WIDEST_SCAN_CHARS = 4000;
 
-/** 显示出来最宽的一行：等宽字体的字宽约 0.6em，全角字由后备字体显示、宽 1em，按 1.67 个字宽估。 */
-function widestLine(lines: readonly string[]): string {
+/** 显示出来最宽的一行与它占多少个字宽：等宽字体的字宽约 0.6em，全角字由后备字体显示、宽 1em，按 1.67 个字宽估。 */
+export function widestLine(lines: readonly string[]): {
+	text: string;
+	columns: number;
+} {
 	let widest = "";
 	let most = 0;
 	for (const line of lines) {
@@ -964,11 +972,11 @@ function widestLine(lines: readonly string[]): string {
 		most = columns;
 		widest = line;
 	}
-	return widest.slice(0, WIDEST_SCAN_CHARS);
+	return { text: widest.slice(0, WIDEST_SCAN_CHARS), columns: most };
 }
 
 /** 量 `1.5em` 的探针得到行高；字号变化时跟着变。没有布局（jsdom）时用缺省值。 */
-function useRowPx(probe: RefObject<HTMLElement | null>): number {
+export function useRowPx(probe: RefObject<HTMLElement | null>): number {
 	const [px, setPx] = useState(DIFF_ROW_PX);
 	useLayoutEffect(() => {
 		const el = probe.current;
@@ -1094,7 +1102,7 @@ function VirtualPatch({
 	}, [parsed, split, context, truncated, rowPx]);
 	const { rows } = layout;
 	const widest = useMemo(
-		() => (split ? undefined : widestLine(lines)),
+		() => (split ? undefined : widestLine(lines).text),
 		[lines, split],
 	);
 

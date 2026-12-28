@@ -7,7 +7,7 @@
 
 import type { TFunction } from "i18next";
 import type { ExtensionUiRequest } from "../omp/types";
-import { describeRepeat } from "./schedule";
+import { browserZone, describeRepeat } from "./schedule";
 
 export interface ConfirmCardFact {
 	key: string;
@@ -41,6 +41,8 @@ export interface ConfirmCard {
 	reason?: string;
 	facts: ConfirmCardFact[];
 	params?: string;
+	/** 参数太长，`params` 不是全文 */
+	paramsTruncated: boolean;
 	/** 批准截止（UTC 毫秒）：到点仍未批准的卡过期、不执行 */
 	deadline?: number;
 	diff?: ConfirmCardDiff;
@@ -112,9 +114,17 @@ export function parseConfirmCard(req: ExtensionUiRequest): ConfirmCard | null {
 		reason: str(c.reason),
 		facts,
 		params: str(c.params),
+		paramsTruncated: c.paramsTruncated === true,
 		deadline: ms(c.deadline),
 		diff: parseDiff(c.diff),
 	};
+}
+
+/** 接口操作打码后的全部参数（JSON，「详情」里地址后面那段）；没有参数、旧控制面的卡为 undefined。 */
+export function requestArgs(card: ConfirmCard): string | undefined {
+	const raw = card.facts.find((f) => f.key === "request")?.value;
+	const at = raw?.indexOf("\n\n") ?? -1;
+	return at < 0 ? undefined : raw?.slice(at + 2);
 }
 
 /** 键值的值要按语言包翻译的键：值是枚举（事项状态、定时模式、建立者）。 */
@@ -159,7 +169,7 @@ export function cardTitle(
 
 /**
  * 卡面的一句中文说明：`assistant.card.kind.<kind>`（参数 object），带时刻时接「<时间> 运行一次」、带重复规则时接
- * 「按 <规则> 重复」。认不出的种类返回 null（卡片用帧的 message）。`when` 把毫秒格式化成本地时间。
+ * 「<规则> 运行」。认不出的种类返回 null（卡片用帧的 message）。`when` 把毫秒格式化成本地时间。
  */
 export function describeCard(
 	card: ConfirmCard,
@@ -173,14 +183,46 @@ export function describeCard(
 	let line = t(key as "assistant.card.kind.api_call", { object });
 	if (card.at !== undefined)
 		line += t("assistant.card.when.once", { time: when(card.at) });
-	else if (card.repeat)
-		line += card.tz
-			? t("assistant.card.when.repeatTz", {
-					repeat: describeRepeat(card.repeat, t),
-					tz: card.tz,
-				})
-			: t("assistant.card.when.repeat", {
-					repeat: describeRepeat(card.repeat, t),
-				});
+	else if (card.repeat) {
+		const rule = describeRepeat(card.repeat, t);
+		// 接在句子中间，英文短语的首字母小写；翻不了的规则照抄原文
+		const repeat =
+			rule === card.repeat
+				? t("assistant.card.when.rule", { rule })
+				: rule.charAt(0).toLowerCase() + rule.slice(1);
+		line +=
+			card.tz && card.tz !== browserZone()
+				? t("assistant.card.when.repeatTz", { repeat, tz: card.tz })
+				: t("assistant.card.when.repeat", { repeat });
+	}
 	return line;
+}
+
+/** 出卡原因里要格外当心的（`internal/coord/confirm_card.go` 的 `reason*`）：删除、付款、对外公开与凭据、全局 Agent 配置。 */
+const HIGH_REASONS: ReadonlySet<string> = new Set([
+	"deletion",
+	"api_condition",
+	"payment",
+	"api_sensitive",
+	"agent_config",
+]);
+
+/** 动作本身就是删除的；出卡原因可能是别的（如「不是你发起的」）。 */
+const DELETES: ReadonlySet<string> = new Set([
+	"schedule_delete",
+	"config_delete",
+	"delete_skill",
+]);
+
+export function confirmLevel(card: ConfirmCard): "high" | "mid" {
+	return DELETES.has(card.kind) ||
+		(card.reason !== undefined && HIGH_REASONS.has(card.reason))
+		? "high"
+		: "mid";
+}
+
+/** 按钮上的动词；说不准做什么的写「允许」。 */
+export function confirmVerb(card: ConfirmCard): "delete" | "pay" | "allow" {
+	if (card.reason === "deletion" || DELETES.has(card.kind)) return "delete";
+	return card.reason === "payment" ? "pay" : "allow";
 }

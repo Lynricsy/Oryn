@@ -4,8 +4,9 @@
  * M41 之后（回合时间 ≥ `MainlineSpeech.since`）：
  * - 每次送达的 `tell_owner` 是一条 Bot 文字气泡（正文取调用参数，流式中随参数增长）；兜底送达的那条助手消息
  *   同样是一条气泡。
- * - 视图（`render_ui` / `render_html`）、健康卡片（`health_card`）与每日回顾（`post_recap`）各是一条卡片消息；出错或被打断的没有送达，不出行。
+ * - 视图（`render_ui` / `render_html`）、健康卡片（`health_card`）、制作角色的卡片与每日回顾（`post_recap`）各是一条卡片消息；出错或被打断的没有送达，不出行。
  * - 派出的线程与 Bot 直接建成的定时汇成一张实况卡，排在其后的第一条消息之前（或回合末）。
+ * - 主人在提问卡上的回答留一张收起的卡，点开是当时的全部选项与选中的那项。
  * - 主人亲发的消息、主人发起的自定义消息与出错提示原样出行；回合以出错结束时多一行「出错了」。
  * - 其余（草稿正文、思考、工具卡、自动来料、沉默回合）一律不出行，到「查看过程」里看。
  *
@@ -14,7 +15,9 @@
  * 相隔 ≥ 10 分钟或跨天的消息之间插一条时间分隔。纯函数，只改显示，不动条目。
  */
 import { dayStart } from "../../lib/attention";
+import { CHARACTER_CARD_TOOLS } from "../../lib/character-tools";
 import { HEALTH_CARD_TOOL } from "../../lib/health-card";
+import { parseAutoMessage } from "../../lib/oryn-message";
 import { POST_RECAP_TOOL } from "../../lib/recap";
 import { type SoloMedia, soloMediaOf } from "../../lib/solo-media";
 import { VIEW_TOOL_HTML, VIEW_TOOL_UI } from "../../lib/view/spec";
@@ -29,6 +32,7 @@ import {
 	isBoundary,
 	type MainlineSpeech,
 	type MainlineTools,
+	recapNote,
 	resultRecord,
 	type SayMeta,
 	SET_SCHEDULE_TOOL,
@@ -140,6 +144,19 @@ function isOwnerCustom(it: TranscriptItem): boolean {
 	);
 }
 
+/** 主人答了或点了「不用答了」的提问卡送回来的结果。 */
+function isQuestionReply(it: TranscriptItem): boolean {
+	if (it.kind !== "message") return false;
+	const h = parseAutoMessage(
+		it.message,
+		textOfContent(it.message.content),
+	)?.header;
+	return (
+		h?.kind === "question" &&
+		(h.outcome === "answered" || h.outcome === "dismissed")
+	);
+}
+
 /** 主人行：主人亲发的 user 消息与主人发起的自定义消息。 */
 function isOwnerRow(row: BubbleRow): boolean {
 	if (
@@ -151,7 +168,9 @@ function isOwnerRow(row: BubbleRow): boolean {
 	)
 		return false;
 	return (
-		(row.kind === "message" && row.message.role === "user") ||
+		(row.kind === "message" &&
+			row.message.role === "user" &&
+			!isAutoMessage(row)) ||
 		isOwnerCustom(row)
 	);
 }
@@ -383,6 +402,7 @@ function bubbleSpeech(
 						b.name === VIEW_TOOL_UI ||
 						b.name === VIEW_TOOL_HTML ||
 						b.name === HEALTH_CARD_TOOL ||
+						CHARACTER_CARD_TOOLS.some((name) => name === b.name) ||
 						b.name === POST_RECAP_TOOL
 					) {
 						if (undelivered(id, tools)) return;
@@ -409,6 +429,27 @@ function bubbleSpeech(
 		}
 		if (j === lastAssistant && it.message.stopReason === "error") {
 			flushLive();
+			const note = recapNote(seg[0] as TranscriptItem, sp);
+			if (note !== undefined) {
+				pushTimed(
+					e,
+					{
+						kind: "say",
+						key: `${rk}:say`,
+						seq: it.seq,
+						src: it.key,
+						text: note,
+						...(at !== undefined ? { at } : {}),
+						live: false,
+						streaming: false,
+						entryId: it.entryId,
+						snapshotOnly: true,
+						media: null,
+					},
+					at,
+				);
+				continue;
+			}
 			e.out.push({
 				kind: "failed",
 				key: `${rk}:failed`,
@@ -474,7 +515,7 @@ function bubbleTurn(
 		start = 1;
 		if (head.kind === "message") {
 			auto = isAutoMessage(head);
-			if (!auto) pushTimed(e, head, timeOf(head));
+			if (!auto || isQuestionReply(head)) pushTimed(e, head, timeOf(head));
 		}
 	}
 	const at = segmentTime(seg);
@@ -576,7 +617,9 @@ function gapClass(row: BubbleRow): GapClass {
 	if (row.kind === "time") return "time";
 	if (row.kind === "card" || row.kind === "live") return "block";
 	if (row.kind === "say") return row.media === null ? "bot" : "block";
-	return isOwnerRow(row) ? "owner" : "other";
+	if (isOwnerRow(row)) return "owner";
+	// 提问卡的回答：自带外框
+	return row.kind === "message" ? "block" : "other";
 }
 
 /** 同一方连发的气泡之间（px）。 */

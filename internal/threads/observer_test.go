@@ -23,6 +23,7 @@ type recObserver struct {
 	seen     []string
 	turns    []TurnEvent
 	appended []string
+	late     []TurnEvent
 	// order 按到达顺序记录 state:<prev>→<state> / turn:<tag>:<status> / entries:<thread>。
 	order []string
 }
@@ -32,6 +33,18 @@ func (r *recObserver) StateChanged(ev StateEvent) {
 	defer r.mu.Unlock()
 	r.states = append(r.states, ev)
 	r.order = append(r.order, "state:"+ev.Prev+"→"+ev.State)
+}
+
+func (r *recObserver) TurnSupplemented(ev TurnEvent) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.late = append(r.late, ev)
+}
+
+func (r *recObserver) supplements() []TurnEvent {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.late
 }
 
 func (r *recObserver) InputRequested(ev InputEvent) {
@@ -87,6 +100,25 @@ func readyThread(f *fixture) (*thread, *agentConn, *recObserver) {
 	o := &recObserver{}
 	f.s.AddObserver(o)
 	return th, a, o
+}
+
+type readyRecorder struct {
+	recObserver
+	ready []string
+}
+
+func (o *readyRecorder) AgentReady(threadID string) { o.ready = append(o.ready, threadID) }
+
+// agent 就绪时通知 ReadyObserver：被拒收过的投递据此马上再投。
+func TestObserverAgentReady(t *testing.T) {
+	f := newFixture(t, Config{})
+	th, _, _ := readyThread(f)
+	o := &readyRecorder{}
+	f.s.AddObserver(o)
+	th.mu.Lock()
+	f.s.onReadyLocked(f.ctx, th)
+	th.mu.Unlock()
+	assert.Equal(t, []string{th.id}, o.ready)
 }
 
 func TestObserverStateChanged(t *testing.T) {
@@ -162,7 +194,13 @@ func TestObserverInputRequestedAndResolved(t *testing.T) {
 	assert.Equal(t, "u1", in[0].RequestID)
 	assert.Equal(t, "u2", in[1].RequestID)
 	assert.False(t, in[0].Plan)
-	assert.JSONEq(t, ask("u1"), string(in[0].Frame))
+	var got map[string]any
+	require.NoError(t, json.Unmarshal(in[0].Frame, &got))
+	assert.Contains(t, got, "orynAt", "带提问的时刻")
+	delete(got, "orynAt")
+	rest, err := json.Marshal(got)
+	require.NoError(t, err)
+	assert.JSONEq(t, ask("u1"), string(rest))
 
 	// 作答
 	require.NoError(t, f.s.UIResponse(f.ctx, th.id, json.RawMessage(`{"type":"extension_ui_response","id":"u1","value":"a"}`)))

@@ -24,6 +24,8 @@ import {
 import { useTranslation } from "react-i18next";
 import { Navigate, useLocation, useNavigate, useParams } from "react-router";
 import type { Schemas } from "../api/client";
+import { useOwnerQuestions } from "../api/owner-question-queries";
+import { useThreadChecks } from "../api/review-queries";
 import { useSpaces } from "../api/space-queries";
 import { BrowserRelayApprovalBanner } from "../components/BrowserRelayControl";
 import {
@@ -31,20 +33,26 @@ import {
 	runChangesSlot,
 } from "../components/changes/RunChangesChip";
 import { RunReviewDialog } from "../components/changes/RunReviewDialog";
+import { TurnChangesCard } from "../components/changes/TurnChangesCard";
 import { useTurnReviewMenu } from "../components/changes/turn-snapshot";
+import { useRefreshSnapshots } from "../components/changes/turn-undo";
 import { Composer } from "../components/composer/Composer";
-import { DockPill } from "../components/composer/DockPill";
+import { DockAside } from "../components/composer/DockAside";
 import {
 	dockArrived,
 	takeArrival,
 	useDockMorph,
 } from "../components/composer/DockTray";
 import { FileDropOverlay, useFileDrop } from "../components/composer/FileDrop";
+import { FoldedLead } from "../components/composer/LineDockParts";
 import { ThinkingAura } from "../components/composer/ThinkingAura";
-import { useCollapsingDock } from "../components/composer/useCollapsingDock";
+import { useLineDock } from "../components/composer/useLineDock";
 import { DesktopLiveCard } from "../components/desktop/DesktopLiveCard";
 import { NotFoundPage } from "../components/layout/NotFoundPage";
 import { useNativePage } from "../components/layout/PageHeader";
+import { withChecks } from "../components/review/check-rows";
+import { ReviewBroke } from "../components/review/ReviewBroke";
+import { ReviewLines } from "../components/review/ReviewLines";
 import { ThreadFileCommands } from "../components/search/ThreadFileCommands";
 import { OwnerQuestions } from "../components/space/OwnerQuestions";
 import { useArchiveThread } from "../components/thread/ArchiveDialog";
@@ -63,13 +71,19 @@ import {
 	AboveEditorWidgets,
 	BelowEditorWidgets,
 } from "../components/thread/ModeBar";
-import { OrbResizeCard } from "../components/thread/OrbResize";
+import {
+	OrbResizeCard,
+	usePendingResizeCount,
+} from "../components/thread/OrbResize";
 import { QueueBar } from "../components/thread/QueueBar";
+import { useQueueCount } from "../components/thread/queue-lanes";
+import { RequestQueue } from "../components/thread/RequestQueue";
 import {
 	RewindDockBar,
 	RewindTopPill,
 	useRewindMode,
 } from "../components/thread/RewindMode";
+import { RewindNotice } from "../components/thread/RewindNotice";
 import {
 	RightPanel,
 	ThreadTabStrip,
@@ -79,6 +93,7 @@ import {
 import { RunnerOfflineNotice } from "../components/thread/RunnerOfflineNotice";
 import { rewindWithToast } from "../components/thread/rewind";
 import { SideAskHost } from "../components/thread/SideAskCard";
+import { StatusLine, useStatusView } from "../components/thread/StatusLine";
 import {
 	COMPACT_HEADER_VEIL,
 	HEADER_VEIL,
@@ -96,6 +111,11 @@ import { FleetContext } from "../components/transcript/fleet";
 import { cancelPendingReveal } from "../components/transcript/reveal";
 import { Transcript } from "../components/transcript/Transcript";
 import { TurnFoldSlotContext } from "../components/transcript/TurnFoldLine";
+import {
+	TokenEnvContext,
+	useTokenEnv,
+} from "../components/transcript/token-env";
+import { TurnTailContext } from "../components/transcript/turn-tail";
 import { WorkingFooter } from "../components/transcript/WorkingFooter";
 import { Sheet } from "../components/ui/data";
 import { Icon } from "../components/ui/icons";
@@ -108,7 +128,7 @@ import { useContextTarget } from "../lib/context-menu/registry";
 import { anchorOf } from "../lib/context-menu/selection";
 import { confirmDiscard } from "../lib/dialog-draft";
 import { startFailed } from "../lib/env-banner";
-import { useIntentKey } from "../lib/intent";
+import { useChatKey, useIntentKey } from "../lib/intent";
 import { hasRegisteredUnsaved } from "../lib/leave-page";
 import { NativeHeaderContext } from "../lib/native-header";
 import { usePresence } from "../lib/presence";
@@ -289,6 +309,21 @@ export interface ScreenHeaderLayout {
 	safeTop?: number;
 }
 
+/** 输入坞里各张卡的引用环境：本项目仓库的 PR / issue 短号要知道是哪个仓库才点得开（转录与队列各有自己的一份）。 */
+function DockTokenEnv({
+	threadId,
+	children,
+}: {
+	threadId: string;
+	children: ReactNode;
+}): ReactNode {
+	const env = useTokenEnv(
+		useIndex((s) => s.threads[threadId]?.projectId),
+		false,
+	);
+	return <TokenEnvContext value={env}>{children}</TokenEnvContext>;
+}
+
 export function ThreadPage(): ReactNode {
 	const { threadId = "" } = useParams();
 	const kind = useIndex((s) => s.threads[threadId]?.kind);
@@ -381,10 +416,8 @@ function UnarchivedToast({ threadId }: { threadId: string }): null {
 /** 命令面板与快捷键共用页头和输入坞的操作入口。按线程挂载，切线程时归档确认也随之卸载。 */
 const ThreadCommands = memo(function ThreadCommands({
 	threadId,
-	setMini,
 }: {
 	threadId: string;
-	setMini: (mini: boolean) => void;
 }) {
 	const { t } = useTranslation();
 	const thread = useThread(threadId, (s) => s.thread);
@@ -404,7 +437,6 @@ const ThreadCommands = memo(function ThreadCommands({
 			? {
 					switchModel: thread.orbId
 						? () => {
-								setMini(false);
 								uiStore.getState().open({ kind: "model" });
 							}
 						: undefined,
@@ -489,6 +521,7 @@ export function ThreadScreen({
 }): ReactNode {
 	const coordinator = variant === "coordinator";
 	const intentKey = useIntentKey();
+	const chatKey = useChatKey();
 	const { t } = useTranslation();
 	const bp = useBreakpoint();
 	const safeTop = useSafeTop();
@@ -546,6 +579,7 @@ export function ThreadScreen({
 	const liveTools = useThread(threadId, (s) => s.liveTools);
 	const liveToolOrder = useThread(threadId, (s) => s.liveToolOrder);
 	const notices = useThread(threadId, (s) => s.notices);
+	const asideRows = useThread(threadId, (s) => s.asideRows);
 	// 正文里提到的后台任务 / 子 agent 渲染成带状态的芯片（transcript/fleet.tsx）
 	const fleet = useThreadFleet(threadId);
 	// 视图的阻塞请求（M33）不进输入坞，由转录里对应的视图作答
@@ -600,13 +634,17 @@ export function ThreadScreen({
 		// 先挂终端跟踪再订阅：快照到达时 terminalHub 已就位
 		const detach = terminalHub.attach(threadId);
 		const unsub = realtime.subscribe(threadId, { tail: TAIL_ENTRIES });
-		realtime.focus(threadId);
 		return () => {
 			detach();
 			unsub();
-			realtime.focus(null);
 		};
 	}, [threadId, deferSubscribe]);
+	// 被外层标签切走时（手机上停在 Space 的「线程」）不算正在看：放开焦点、留着订阅，期间的回复照常通知
+	useEffect(() => {
+		if (!threadId || deferSubscribe || hidden) return;
+		realtime.focus(threadId);
+		return () => realtime.focus(null);
+	}, [threadId, deferSubscribe, hidden]);
 
 	// 切换线程（或从别处进入线程）时关闭上一线程的对话框，窄屏回到对话标签。布局跨断点（如手机 ↔ 平板）时外壳换了
 	// 一套结构，线程页会在同一次提交里卸载再挂载：同一线程不算进入，打开的对话框与当前标签保持不变
@@ -644,16 +682,18 @@ export function ThreadScreen({
 	});
 	// 通知可以指向已挂载的同一线程。只消费一次，不因用户后来重开面板或跨断点重挂而再切回。
 	useLayoutEffect(() => {
-		if (!intentKey || shownIntent === intentKey) return;
-		shownIntent = intentKey;
-		cancelPendingReveal();
+		if (!chatKey || shownIntent === chatKey) return;
+		shownIntent = chatKey;
+		// 打开的就是其中一条消息时，定位还要继续
+		if (intentKey) cancelPendingReveal();
 		const ui = uiStore.getState();
 		if (!coordinator) {
 			ui.setThreadTab("agent");
 			if (ui.panelOpen && ui.panelMax) ui.togglePanelMax();
+			if (ui.takeEnterReview(threadId)) ui.openPanel("check");
 		}
 		if (ui.dialog?.kind === "rewind") rewind.cancel();
-	}, [intentKey, coordinator, rewind.cancel]);
+	}, [threadId, chatKey, intentKey, coordinator, rewind.cancel]);
 	const leafEntryId = rewind.active ? rewind.previewLeafId : leaf;
 	// 历史段只随条目、叶子、行键、提示与轨迹初值变化；流式批次只换在途消息 / 运行中工具，只重算叠加层
 	const history = useMemo(
@@ -664,8 +704,18 @@ export function ThreadScreen({
 				rowKeys,
 				notices,
 				startTrail,
+				asideRows,
+				windowStart,
 			}),
-		[entries, leafEntryId, rowKeys, notices, startTrail],
+		[
+			entries,
+			leafEntryId,
+			rowKeys,
+			notices,
+			startTrail,
+			asideRows,
+			windowStart,
+		],
 	);
 	const model = useMemo(
 		() =>
@@ -694,15 +744,23 @@ export function ThreadScreen({
 			notices,
 		],
 	);
+	const reviewed = useThread(
+		threadId,
+		(s) => (s.thread?.review?.state ?? "idle") !== "idle",
+	);
+	const checks = useThreadChecks(threadId, reviewed && !coordinator);
 	const transcriptItems = useMemo(() => {
 		const keys = rewind.visibleRowKeys;
-		if (!keys) return model.items;
+		if (!keys)
+			return reviewed
+				? withChecks(model.items, checks, windowStart > 0)
+				: model.items;
 		return model.items.filter((it) => keys.has(it.key));
-	}, [model.items, rewind.visibleRowKeys]);
+	}, [model.items, rewind.visibleRowKeys, reviewed, checks, windowStart]);
 	// 转录是 memo 的：footer 每次新建元素会让它跟着页面的每次重渲染重算
 	const transcriptFooter = useMemo(
-		() => <WorkingFooter threadId={threadId} />,
-		[threadId],
+		() => <WorkingFooter threadId={threadId} brief={!mainline} />,
+		[threadId, mainline],
 	);
 	// HTML 视图帧（M33）：按 toolCallId 缓存，离开线程时统一关帧
 	const viewFrames = useMemo(
@@ -725,11 +783,13 @@ export function ThreadScreen({
 	);
 	const navigate = useNavigate();
 	const turnMenu = useTurnReviewMenu(threadId, !coordinator);
+	useRefreshSnapshots(threadId);
 	// 不把易变的 liveTools / subagents 放进 TranscriptContext：ToolCard 各自按 toolCallId 原子订阅，避免单条工具更新穿透全屏转录行
 	const ctx: TranscriptContextValue = useMemo(
 		() => ({
 			threadId,
 			toolResults: model.toolResults,
+			toolEmbeds: model.toolEmbeds,
 			interruptedTools: model.interruptedTools,
 			sessionFiles: model.sessionFiles,
 			openSubagent: (id) => uiStore.getState().open({ kind: "subagent", id }),
@@ -750,6 +810,7 @@ export function ThreadScreen({
 		[
 			threadId,
 			model.toolResults,
+			model.toolEmbeds,
 			model.interruptedTools,
 			model.sessionFiles,
 			coordinator,
@@ -792,6 +853,7 @@ export function ThreadScreen({
 	const reanswer = rewind.active && rewind.busy ? firstUi : undefined;
 	// 在对话中查找：开着时不再登记动作，再按一次 Ctrl/⌘+F 就是浏览器自己的查找
 	const finding = useUi((s) => s.findFor === threadId) && !coordinator;
+	const [findHits, setFindHits] = useState<readonly number[] | null>(null);
 	const closeFind = useCallback(() => uiStore.getState().setFind(null), []);
 	useRegisterActions({
 		findInThread:
@@ -799,6 +861,17 @@ export function ThreadScreen({
 				? undefined
 				: () => uiStore.getState().setFind(threadId),
 	});
+	const listing = useUi((s) => s.questionsFor === threadId);
+	const setQuestions = useCallback(
+		(open: boolean) => uiStore.getState().setQuestions(open ? threadId : null),
+		[threadId],
+	);
+	useEffect(() => () => setQuestions(false), [setQuestions]);
+	// 回退有自己的一套键盘与选择，不看对话时也没有地方跳
+	const questionsOpen = listing && !rewind.active && !away;
+	useEffect(() => {
+		if (listing && !questionsOpen) setQuestions(false);
+	}, [listing, questionsOpen, setQuestions]);
 	// 进入回退（另有一套键盘与行选择）、离开线程时收起
 	useEffect(() => {
 		if (rewind.active) closeFind();
@@ -808,33 +881,56 @@ export function ThreadScreen({
 
 	// 输入坞高度 → 转录底部留白，最后一条消息不被玻璃托盘遮住；手机上往上翻历史时收成一条胶囊
 	const collapsible = bp === "compact" && !dual;
+	const queued = useQueueCount(threadId);
+	const resizing = usePendingResizeCount(threadId);
+	const asked =
+		useOwnerQuestions().some((q) => q.threadId === threadId) && coordinator;
+	const bodyRef = useRef<HTMLDivElement>(null);
+	const latestRef = useRef<(() => void) | null>(null);
+	const [atBottom, setAtBottom] = useState(true);
+	/** 有要主人决定的卡片 */
+	const deciding =
+		pendingUi.length > 0 || Boolean(plan) || resizing > 0 || asked;
 	const {
 		dockRef,
 		trayRef,
-		bodyRef,
-		pillRef,
 		dockH,
-		miniH,
-		mini,
-		setMini,
-		draft,
+		foldedH,
+		line,
+		folded,
+		unfold,
 		onReadDirection,
-		onExpand,
-	} = useCollapsingDock({
+	} = useLineDock({
 		resetKey: threadId,
 		collapsible,
+		deciding,
 		hold: rewind.active,
 	});
+	/** 手机往上翻：输入框之上的各节都收着（电脑上只收等着回答的卡片） */
+	const asideFolded = folded && collapsible;
+	const status = useStatusView(threadId, {
+		watching: atBottom && !away && !rewind.active,
+		cardsFolded: folded && deciding,
+		desktopFolded: asideFolded && !coordinator && !desktopShown && !away,
+	});
+	// 主线平时没有状态行，只在卡片收起时用它写在等什么、点了放回来
+	const statusShown =
+		(!mainline || (folded && deciding)) && !rewind.active && status.shown;
 	// omp 带回草稿（会话树跳转、set_editor_text）时展开，免得字填进了看不见的输入框
 	const editorText = useThread(threadId, (s) => s.editorText);
 	useEffect(() => {
-		if (editorText) setMini(false);
-	}, [editorText, setMini]);
+		if (editorText) unfold(true);
+	}, [editorText, unfold]);
 	// 引用回复带进输入区时同样展开：引用条与光标都在托盘里
 	const quote = useComposerDraft(threadId, (d) => d.quote);
 	useEffect(() => {
-		if (quote) setMini(false);
-	}, [quote, setMini]);
+		if (quote) unfold(true);
+	}, [quote, unfold]);
+	// 模型选择器开在展开的输入框里（主线的在页头）
+	const pickingModel = useUi((s) => s.dialog?.kind === "model") && !mainline;
+	useEffect(() => {
+		if (pickingModel && collapsible) unfold(true);
+	}, [pickingModel, collapsible, unfold]);
 	// 首条消息过渡（DockTray）：挂载即告诉过渡新状态已就绪；变形期间托盘挂 view-transition-name，
 	// 结束后在有键盘鼠标的设备上把焦点交给输入框（触屏不抢焦点，免得软键盘收起又弹出）
 	const morph = useDockMorph();
@@ -847,7 +943,10 @@ export function ThreadScreen({
 		if (!arrival.current || morph !== "idle") return;
 		arrival.current = false;
 		if (!window.matchMedia?.("(pointer: fine)").matches) return;
-		dockRef.current?.querySelector("textarea")?.focus({ preventScroll: true });
+		const el = dockRef.current?.querySelector("textarea");
+		if (!el || document.activeElement === el) return;
+		el.focus({ preventScroll: true });
+		el.setSelectionRange(el.value.length, el.value.length);
 	}, [morph, dockRef]);
 
 	// 退出原位 Rewind 后，在精细指针设备上把焦点还给输入区（方便直接编辑回退回来的草稿或继续输入）
@@ -922,10 +1021,10 @@ export function ThreadScreen({
 		return () => window.removeEventListener("keydown", onKeyDown);
 	}, [threadId, away, composerDisabled, running, dialog, plan, firstUi]);
 
-	// 线程页里 AI 动作（旁路提问）归这个线程；协调对话服务端拒绝 btw，所以没有。
+	// 线程页里 AI 动作（旁路提问）归这个线程；协调对话里服务端只放行 Space 的，全局助手没有。
 	// 转录、文件等子区域各自认领选区；落在别处的选区只给最基本的上下文
 	const ctxRef = useContextTarget<HTMLDivElement>({
-		askThreadId: coordinator ? null : threadId,
+		askThreadId: coordinator && !spaceReply ? null : threadId,
 		selection: (sel, req) => ({
 			threadId: req.askThreadId,
 			text: sel.text,
@@ -938,7 +1037,7 @@ export function ThreadScreen({
 	const fileDrop = useFileDrop({
 		enabled: canAttach && !rewind.active,
 		onFiles: (files) => {
-			setMini(false);
+			unfold();
 			enqueueComposerFiles(threadId, files);
 		},
 	});
@@ -1001,30 +1100,43 @@ export function ThreadScreen({
 										>
 											{/* 回合「⋯」菜单里的完整对比（T02）：没有工具改动、不出芯片的回合也能打开 */}
 											<TurnMenuContext.Provider value={turnMenu}>
-												<Transcript
-													// 每个线程一份虚拟列表：行键（e<seq>、live-<n>）只在线程内唯一，切到已缓存的线程时
-													// 不能沿用上一线程的测高缓存、入场记录与贴底状态；聊天与「查看过程」切换即重挂、回到底部
-													key={`${threadId}:${process ? "process" : "chat"}`}
-													intentKey={intentKey}
-													items={transcriptItems}
-													footer={rewind.active ? undefined : transcriptFooter}
-													insetTop={
-														topInset +
-														bleedTop +
-														(rewind.active ? 32 : finding ? FIND_BAR_H : 0)
-													}
-													insetBottom={dockH + 16}
-													onReadDirection={
-														collapsible ? onReadDirection : undefined
-													}
-													trayTop={mini && miniH > 0 ? miniH : undefined}
-													mainline={mainline && !process && !rewind.active}
-													onHiddenReveal={mainline ? showProcess : undefined}
-													rewind={rewind.transcript}
-													windowStart={windowStart}
-													onLoadEarlier={loadEarlier}
-													fillingEarlier={filling}
-												/>
+												{/* 回答末尾的本轮改动卡；协调对话没有工作区，不放 */}
+												<TurnTailContext.Provider
+													value={coordinator ? null : TurnChangesCard}
+												>
+													<Transcript
+														// 每个线程一份虚拟列表：行键（e<seq>、live-<n>）只在线程内唯一，切到已缓存的线程时
+														// 不能沿用上一线程的测高缓存、入场记录与贴底状态；聊天与「查看过程」切换即重挂、回到底部
+														key={`${threadId}:${process ? "process" : "chat"}`}
+														intentKey={intentKey}
+														findHits={findHits}
+														questionsOpen={questionsOpen}
+														onQuestions={setQuestions}
+														topCovered={conn !== "open" || process}
+														items={transcriptItems}
+														footer={
+															rewind.active ? undefined : transcriptFooter
+														}
+														insetTop={
+															topInset +
+															bleedTop +
+															(rewind.active ? 32 : finding ? FIND_BAR_H : 0)
+														}
+														insetBottom={dockH + 16}
+														onReadDirection={onReadDirection}
+														onAtBottom={setAtBottom}
+														latestRef={latestRef}
+														trayTop={
+															folded && foldedH > 0 ? foldedH : undefined
+														}
+														mainline={mainline && !process && !rewind.active}
+														onHiddenReveal={mainline ? showProcess : undefined}
+														rewind={rewind.transcript}
+														windowStart={windowStart}
+														onLoadEarlier={loadEarlier}
+														fillingEarlier={filling}
+													/>
+												</TurnTailContext.Provider>
 											</TurnMenuContext.Provider>
 										</TurnFoldSlotContext.Provider>
 									</ToolsExpandContext.Provider>
@@ -1098,6 +1210,7 @@ export function ThreadScreen({
 							key={threadId}
 							threadId={threadId}
 							paneRef={paneRef}
+							onHits={setFindHits}
 							top={topInset + bleedTop - 8}
 							onClose={closeFind}
 						/>
@@ -1128,12 +1241,15 @@ export function ThreadScreen({
 							{/*
 							 * 一整块玻璃托盘：各节透明无边框，节间只有发丝线；不裁剪，命令菜单要伸出去。
 							 * compact 下托盘离屏幕左右 12px（px-3）、底部按安全区或键盘留白，底部两角跟屏幕圆角同心；
-							 * 往上翻历史时收成胶囊（data-dock="mini"，见 DockPill），托盘两侧空出来的地方不拦触摸
+							 * 输入框平时一行、点进去展开；往上翻历史时各节收成一行（data-dock="folded"），见 useLineDock
 							 */}
 							<div
 								ref={trayRef}
 								data-testid="dock-tray"
-								data-dock={collapsible ? (mini ? "mini" : "open") : undefined}
+								data-dock={
+									collapsible ? (folded ? "folded" : "open") : undefined
+								}
+								data-cards={folded && !collapsible ? "folded" : undefined}
 								className={`glass glass-dock pointer-events-auto mx-auto rounded-xl ${collapsible ? DC_DOCK_BOTTOM : ""} ${morph === "dock" ? "dock-morphing" : ""}`}
 							>
 								{rewind.active && <RewindDockBar ctrl={rewind} />}
@@ -1144,17 +1260,26 @@ export function ThreadScreen({
 										data-rewind-ui=""
 										className="border-[var(--glass-line)] border-t"
 									>
-										<UiRequestCard
-											key={reanswer.id}
-											threadId={threadId}
-											req={reanswer}
-											queued={pendingUi.length - 1}
-										/>
+										<DockTokenEnv threadId={threadId}>
+											<UiRequestCard
+												key={reanswer.id}
+												threadId={threadId}
+												req={reanswer}
+												queued={pendingUi.length - 1}
+											/>
+										</DockTokenEnv>
 									</div>
+								)}
+								{folded && collapsible && !rewind.active && !statusShown && (
+									<FoldedLead
+										threadId={threadId}
+										bodyRef={bodyRef}
+										onUnfold={() => unfold()}
+									/>
 								)}
 								<div
 									ref={bodyRef}
-									inert={mini || rewind.active}
+									inert={rewind.active}
 									className={
 										rewind.active
 											? "hidden"
@@ -1162,49 +1287,40 @@ export function ThreadScreen({
 									}
 								>
 									{plan && (
-										<PlanProposalDialog
-											key={`plan:${threadId}`}
-											threadId={threadId}
-											proposal={plan}
-										/>
+										<div data-dock-decision="">
+											<PlanProposalDialog
+												key={`plan:${threadId}`}
+												threadId={threadId}
+												proposal={plan}
+											/>
+										</div>
 									)}
 									{firstUi && !reanswer && (
-										<UiRequestCard
-											key={firstUi.id}
-											threadId={threadId}
-											req={firstUi}
-											queued={pendingUi.length - 1}
-										/>
+										<div data-dock-decision="">
+											<DockTokenEnv threadId={threadId}>
+												<RequestQueue
+													key={`ui:${threadId}`}
+													threadId={threadId}
+													reqs={pendingUi}
+												/>
+											</DockTokenEnv>
+										</div>
 									)}
-									<LostAnswers threadId={threadId} />
-									{!coordinator && !desktopShown && (
-										<DesktopLiveCard
-											key={`live:${threadId}`}
-											threadId={threadId}
-											paused={mini || away}
-										/>
-									)}
-									{!coordinator && (
-										<OrbResizeCard
-											threadId={threadId}
-											held={firstUi !== undefined || Boolean(plan)}
-										/>
-									)}
-									{/* 协调对话没有自己的环境可管，但启动失败时同样要给出原因与「重试」 */}
-									{(!coordinator || failedToStart) && (
-										<EnvBanner key={`env:${threadId}`} threadId={threadId} />
+									{coordinator && (
+										// 作废的提问还有写过的字可取回，没有待答的也要画
+										<div data-dock-decision="" className="empty:hidden">
+											<DockTokenEnv threadId={threadId}>
+												<OwnerQuestions threadId={threadId} />
+											</DockTokenEnv>
+										</div>
 									)}
 									{!coordinator && (
-										<KeptCodeBanner
-											key={`kept-code:${threadId}`}
-											threadId={threadId}
-										/>
-									)}
-									{!coordinator && (
-										<ConfigCopiesBanner
-											key={`cfg:${threadId}`}
-											threadId={threadId}
-										/>
+										<div data-dock-decision="" className="empty:hidden">
+											<OrbResizeCard
+												threadId={threadId}
+												held={firstUi !== undefined || Boolean(plan)}
+											/>
+										</div>
 									)}
 									{!coordinator && (
 										<BrowserRelayApprovalBanner
@@ -1212,14 +1328,78 @@ export function ThreadScreen({
 											threadId={threadId}
 										/>
 									)}
-									{!coordinator && <RunnerOfflineNotice threadId={threadId} />}
-									{coordinator && space && (
-										<OwnerQuestions threadId={threadId} />
-									)}
-									{dockNotice}
-									{/* 排队消息的 id 只在线程内唯一，编辑到一半的正文不能带到另一个线程 */}
-									<QueueBar key={`queue:${threadId}`} threadId={threadId} />
-									<AboveEditorWidgets threadId={threadId} />
+									{!firstUi && <ReviewBroke threadId={threadId} />}
+									<DockAside
+										key={`aside:${threadId}`}
+										crowded={deciding || (collapsible && !line)}
+										queued={queued}
+										notices={
+											<>
+												<LostAnswers threadId={threadId} />
+												{/* 协调对话没有自己的环境可管，但启动失败时同样要给出原因与「重试」 */}
+												{(!coordinator || failedToStart) && (
+													<EnvBanner
+														key={`env:${threadId}`}
+														threadId={threadId}
+													/>
+												)}
+												{dockNotice}
+												{!coordinator && (
+													<>
+														<RunnerOfflineNotice threadId={threadId} />
+														<KeptCodeBanner
+															key={`kept-code:${threadId}`}
+															threadId={threadId}
+														/>
+														<ConfigCopiesBanner
+															key={`cfg:${threadId}`}
+															threadId={threadId}
+														/>
+														<RewindNotice
+															key={`rewound:${threadId}`}
+															threadId={threadId}
+														/>
+													</>
+												)}
+											</>
+										}
+										// 排队消息的 id 只在线程内唯一，编辑到一半的正文不能带到另一个线程
+										queue={
+											<QueueBar key={`queue:${threadId}`} threadId={threadId} />
+										}
+									>
+										{!coordinator && !desktopShown && (
+											<DesktopLiveCard
+												key={`live:${threadId}`}
+												threadId={threadId}
+												paused={asideFolded || away}
+											/>
+										)}
+										<ReviewLines
+											threadId={threadId}
+											bodyRef={bodyRef}
+											phone={collapsible}
+											folded={folded}
+											off={coordinator}
+											working={statusShown && status.status !== null}
+										>
+											{(lead) =>
+												statusShown && (
+													<StatusLine
+														key={`status:${threadId}`}
+														threadId={threadId}
+														view={status}
+														bodyRef={bodyRef}
+														folded={asideFolded}
+														lead={lead}
+														onLatest={() => latestRef.current?.()}
+														onUnfold={() => unfold()}
+													/>
+												)
+											}
+										</ReviewLines>
+										<AboveEditorWidgets threadId={threadId} />
+									</DockAside>
 									<Composer
 										key={`composer:${threadId}`}
 										threadId={threadId}
@@ -1228,20 +1408,14 @@ export function ThreadScreen({
 										space={space}
 										dropHandledByParent
 										mainline={mainline}
+										onSent={() => latestRef.current?.()}
+										line={line}
+										folded={folded}
+										status={mainline ? undefined : statusShown}
+										onOpen={() => unfold(true)}
 									/>
 									<BelowEditorWidgets threadId={threadId} />
 								</div>
-								{collapsible && (
-									<DockPill
-										threadId={threadId}
-										bodyRef={bodyRef}
-										measureRef={pillRef}
-										draft={draft}
-										plain={mainline}
-										shown={mini}
-										onExpand={onExpand}
-									/>
-								)}
 								{/* 选中 max / persistent 时沿托盘放一次光（叠在最上层，不接点击） */}
 								<ThinkingAura key={`aura:${threadId}`} threadId={threadId} />
 							</div>
@@ -1284,13 +1458,7 @@ export function ThreadScreen({
 				!away &&
 				snapshotReceived &&
 				!composerDisabled &&
-				!dialog && (
-					<ThreadCommands
-						key={threadId}
-						threadId={threadId}
-						setMini={setMini}
-					/>
-				)}
+				!dialog && <ThreadCommands key={threadId} threadId={threadId} />}
 			{!hidden && (
 				<UnarchivedToast key={`back:${threadId}`} threadId={threadId} />
 			)}

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -27,6 +28,7 @@ const (
 	chunkRunes    = 2500 // 一块累计超过这么多字符就开新块（不拆开回合单元）
 	replyRunes    = 600  // 助手 / agent 回复的截断长度
 	ownerRunes    = 2000 // 主人消息的截断长度
+	maxSaid       = 6    // 合成一行的答复至多几段，再多每段就只剩几十个字
 	autoRunes     = 300  // 自动消息的截断长度（只在工作线程里出现）
 	maxCodeLines  = 8    // 代码块超过这么多行就省略
 	truncMark     = "……（截断）"
@@ -62,6 +64,8 @@ type Chunk struct {
 	SeqTo      int64
 	Hash       string
 	Items      []RetainItem
+
+	units int // 装了几个单元（见 firstOpen）
 }
 
 // ThreadMeta 是构造块头与标签用的线程信息。
@@ -113,8 +117,9 @@ type unit struct {
 // （db.ListEntriesAfter），以 threads.leaf_entry_id 为 leaf 求活动分支，做法同 coord.(*Service).activeBranch。
 // redact 对每段文本做密钥脱敏（通常包一层 share.(*Service).RedactText），为 nil 时不脱敏。
 //
-// 只取 message 条目：user 消息里 transcript.IsAutomatedUserText 为真的是自动消息，其余是主人消息；assistant 只取 text 块；
-// 其余角色（toolResult 等）、thinking 与工具调用一律丢弃。kind 不认识或线程里没有任何主人消息时返回 nil。
+// 只取 message 条目与主人运行的技能：user 消息里 transcript.IsAutomatedUserText 为真的是自动消息，其余是主人消息；技能取主人
+// 自己写的要求，同样这样分，没写要求时只记技能名，技能正文不写入；assistant 只取 text 块；其余角色（toolResult 等）、thinking
+// 与工具调用一律丢弃。kind 不认识或线程里没有任何主人消息时返回 nil。
 func Build(meta ThreadMeta, branch []transcript.Entry, redact func(string) string) []Chunk {
 	src := SourceKindOf(meta.Kind)
 	if src == "" {
@@ -173,15 +178,20 @@ func headContext(meta ThreadMeta, redact func(string) string) string {
 }
 
 // rowCleaner 逐条把活动分支清洗成行：去标签块、脱敏、省略长代码块、截断；空文本丢弃；keepAuto 为假时丢弃自动消息。
-// 相邻的多条助手消息（中间只隔着被丢弃的工具结果、空文本或自动消息）只保留最后一条；主线切换之后（speech）助手的
-// 草稿丢弃，相邻的已发送消息依次合并（保留第一条的 seq，从它起重新清洗得到同样的行）。逐条喂入，调用方读完一页条目
-// 即可丢掉原始载荷，内存只随清洗后的行增长。
+// 同一轮里说完的几段答复（顾问提醒后的更正、后台任务结束后的补充）合成一行，合起来仍不超过 replyRunes；保留第一段的 seq，从
+// 它起重新清洗得到同样的行。一轮里没有说完的答复时留最后一条中途说明。中间隔着被丢弃的自动消息或空消息时是另一轮，只留后一轮
+// 的。主线切换之后（speech）助手的草稿丢弃，相邻的已发送消息依次合并。逐条喂入，调用方读完一页条目即可丢掉
+// 原始载荷，内存只随清洗后的行增长。
 type rowCleaner struct {
 	redact   func(string) string
 	keepAuto bool
 	speech   *transcript.Speech
 	rows     []row
 	runes    int // rows 的正文字符总数（重建预算）
+	// said 是最后一行（助手）合并前的各段说完的答复；空 = 那一行只是中途说明。
+	said []string
+	// newTurn：最后一行之后来过一条没有留成行的 user 消息。
+	newTurn bool
 }
 
 func (c *rowCleaner) add(e transcript.Entry) {
@@ -189,12 +199,20 @@ func (c *rowCleaner) add(e transcript.Entry) {
 		return
 	}
 	m, ok := transcript.ParseMessage(e)
+	if name, request, skill := transcript.OwnerSkill(e); skill {
+		if strings.TrimSpace(stripTags(request)) == "" {
+			request = "（运行技能 " + name + "）"
+		}
+		m, ok = transcript.Message{Role: "user", Text: request}, true
+	}
 	if !ok {
 		return
 	}
 	var r row
+	done := false
 	switch m.Role {
 	case "user":
+		c.newTurn = c.newTurn || !m.Synthetic
 		text := stripTags(m.Text)
 		if transcript.IsAutomatedUserText(text) {
 			if !c.keepAuto {
@@ -206,6 +224,7 @@ func (c *rowCleaner) add(e transcript.Entry) {
 		}
 	case "assistant":
 		r = row{role: roleAssistant, text: cleanText(stripTags(c.speech.Spoken(e, m)), c.redact, replyRunes)}
+		done = c.speech.After(e) || transcript.IsAnswer(m)
 	default:
 		return
 	}
@@ -213,19 +232,38 @@ func (c *rowCleaner) add(e transcript.Entry) {
 		return
 	}
 	r.seq, r.ts = e.Seq, e.TS
-	n := utf8.RuneCountInString(r.text)
-	if r.role == roleAssistant && len(c.rows) > 0 && c.rows[len(c.rows)-1].role == roleAssistant {
-		last := &c.rows[len(c.rows)-1]
-		if c.speech.After(e) {
-			r.seq, r.text = last.seq, truncRunes(last.text+"\n\n"+r.text, replyRunes)
-			n = utf8.RuneCountInString(r.text)
+	if n := len(c.rows); r.role == roleAssistant && n > 0 && c.rows[n-1].role == roleAssistant {
+		last := &c.rows[n-1]
+		// 主线的已发送消息不分轮
+		if same := !c.newTurn || c.speech.After(e); same && len(c.said) > 0 {
+			if !done {
+				return // 说完之后又开始干活的中途说明
+			}
+			c.said = append(c.said, r.text)
+			if whole := strings.Join(c.said, "\n\n"); len(c.said) > maxSaid && utf8.RuneCountInString(whole) > replyRunes {
+				c.said = slices.Delete(c.said, 1, 2) // 放不下才舍：留第一段结论与最近几段
+			}
+			r.seq, r.text = last.seq, transcript.JoinTexts(c.said, replyRunes)
+		} else {
+			c.said = said(done, r.text)
 		}
-		c.runes += n - utf8.RuneCountInString(last.text)
-		*last = r
+		c.runes += utf8.RuneCountInString(r.text) - utf8.RuneCountInString(last.text)
+		*last, c.newTurn = r, false
 		return
 	}
+	c.said, c.newTurn = nil, false
+	if r.role == roleAssistant {
+		c.said = said(done, r.text)
+	}
 	c.rows = append(c.rows, r)
-	c.runes += n
+	c.runes += utf8.RuneCountInString(r.text)
+}
+
+func said(done bool, text string) []string {
+	if !done {
+		return nil
+	}
+	return []string{text}
 }
 
 // tagBlocks 是要整段去掉的注入标签块（omp 的系统提醒、子任务结果、技能正文等）。
@@ -439,9 +477,19 @@ func finish(src, threadID string, start int, groups [][]unit, render func(us []u
 			panic(err) // 只含字符串与切片，不会失败
 		}
 		sum := sha256.Sum256(b)
-		out = append(out, Chunk{Idx: idx, DocumentID: docID, SeqFrom: from, SeqTo: to, Hash: hex.EncodeToString(sum[:]), Items: items})
+		out = append(out, Chunk{Idx: idx, DocumentID: docID, SeqFrom: from, SeqTo: to, Hash: hex.EncodeToString(sum[:]), Items: items, units: len(g)})
 	}
 	return out
+}
+
+// firstOpen 返回以后还可能变的第一块的下标，它之前的块已定稿。再来消息时只有最后一个单元会变：它与别的单元同块时，这一块从哪里
+// 开始已经定了；独占一块时，它可能变短到放得进前一块，所以前一块也不算定稿。
+func firstOpen(chunks []Chunk) int {
+	n := len(chunks) - 1
+	if n > 0 && chunks[n].units == 1 {
+		n--
+	}
+	return n
 }
 
 // newItem 构造一个 item（DocumentID 由 finish 填写）：timestamp 取首条带时间的消息，实体固定为「主人」。

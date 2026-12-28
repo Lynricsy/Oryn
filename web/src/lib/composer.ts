@@ -5,11 +5,11 @@
  * |---|---|---|
  * | 空闲：发送（prompt） | Enter（带 ⌘/Ctrl/Alt 也发送） | ⌘/Ctrl+Enter（带 Shift/Alt 也发送） |
  * | 换行 | Shift+Enter | Enter、Shift+Enter、Alt+Enter |
- * | 忙碌：引导（steer） | Enter | ⌘/Ctrl+Enter |
+ * | 忙碌：按选中的方式发（`BusySend`，默认旁问；动作仍叫 steer） | Enter | ⌘/Ctrl+Enter |
  * | 忙碌：排队（follow_up） | ⌘/Ctrl+Enter | ⇧⌘/Ctrl+Shift+Enter |
  * | 忙碌：中断并发送（abort_and_prompt） | Alt+Enter | ⌥⌘/Ctrl+Alt+Enter |
  *
- * 即「发送手势」S = Enter 或 ⌘/Ctrl+Enter：空闲时 S 发送；忙碌时 S = 引导，S 加 Alt = 中断并发送，
+ * 即「发送手势」S = Enter 或 ⌘/Ctrl+Enter：空闲时 S 发送；忙碌时 S = 按选中的方式发，S 加 Alt = 中断并发送，
  * 排队是 S 再加一个修饰键（Enter 模式加 ⌘/Ctrl，⌘Enter 模式加 Shift，因为 ⌘ 已被 S 占用）。
  * - 连按两次 Esc（间隔 ≤ 500ms）：忙碌时 = 中断（abort）；空闲且输入框为空时 = 回退（rewind，同 omp 的 Esc Esc）。
  *   空闲时输入框里有字，Esc 不计入连按（不让一次误触 Esc 毁掉草稿）。
@@ -25,53 +25,76 @@ export type SendKey = "enter" | "mod";
 /** localStorage 键：发送键（本机偏好，不随账户同步）。 */
 export const SEND_KEY_STORAGE = "oryn.composer.sendKey";
 
-function readSendKey(): SendKey {
-	try {
-		return globalThis.localStorage?.getItem(SEND_KEY_STORAGE) === "mod"
-			? "mod"
-			: "enter";
-	} catch {
-		return "enter";
-	}
-}
+/** agent 工作时「发送」怎样发：旁问（先在旁边回答）、引导（插进这一轮）、排队（这一轮结束后）。 */
+export type BusySend = "aside" | "steer" | "follow_up";
 
-/** 内存副本：每次 Enter 都要读，不反复访问 localStorage；别的标签页改了经 storage 事件跟上。 */
-let sendKey: SendKey | null = null;
-const listeners = new Set<() => void>();
+/** localStorage 键：agent 工作时的发送方式（本机偏好）。 */
+export const BUSY_SEND_STORAGE = "oryn.composer.busySend";
 
-export function getSendKey(): SendKey {
-	sendKey ??= readSendKey();
-	return sendKey;
-}
-
-export function setSendKey(next: SendKey): void {
-	sendKey = next;
-	try {
-		globalThis.localStorage?.setItem(SEND_KEY_STORAGE, next);
-	} catch {
-		// 隐私模式下 localStorage 不可用：只在本次会话生效
-	}
-	for (const l of listeners) l();
-}
-
-function subscribeSendKey(l: () => void): () => void {
-	const onStorage = (e: StorageEvent) => {
-		if (e.key !== SEND_KEY_STORAGE) return;
-		sendKey = readSendKey();
-		l();
+/**
+ * 存在 localStorage 的单选偏好，第一项是默认值。内存里留一份：每次 Enter 都要读，不反复访问 localStorage；
+ * 别的标签页改了经 storage 事件跟上。
+ */
+function localChoice<T extends string>(
+	storage: string,
+	values: readonly [T, ...T[]],
+) {
+	const read = (): T => {
+		try {
+			const saved = globalThis.localStorage?.getItem(storage);
+			return values.find((v) => v === saved) ?? values[0];
+		} catch {
+			return values[0];
+		}
 	};
-	listeners.add(l);
-	window.addEventListener("storage", onStorage);
-	return () => {
-		listeners.delete(l);
-		window.removeEventListener("storage", onStorage);
+	let value: T | null = null;
+	const listeners = new Set<() => void>();
+	const get = (): T => {
+		value ??= read();
+		return value;
+	};
+	const subscribe = (l: () => void): (() => void) => {
+		const onStorage = (e: StorageEvent) => {
+			if (e.key !== storage) return;
+			value = read();
+			l();
+		};
+		listeners.add(l);
+		window.addEventListener("storage", onStorage);
+		return () => {
+			listeners.delete(l);
+			window.removeEventListener("storage", onStorage);
+		};
+	};
+	return {
+		get,
+		set: (next: T): void => {
+			value = next;
+			try {
+				globalThis.localStorage?.setItem(storage, next);
+			} catch {
+				// 隐私模式下 localStorage 不可用：只在本次会话生效
+			}
+			for (const l of listeners) l();
+		},
+		use: (): T => useSyncExternalStore(subscribe, get, () => values[0]),
 	};
 }
 
+const sendKeyChoice = localChoice<SendKey>(SEND_KEY_STORAGE, ["enter", "mod"]);
+export const getSendKey = sendKeyChoice.get;
+export const setSendKey = sendKeyChoice.set;
 /** 当前发送键（设置页与快捷键一览用，随设置变化重渲染）。 */
-export function useSendKey(): SendKey {
-	return useSyncExternalStore(subscribeSendKey, getSendKey, () => "enter");
-}
+export const useSendKey = sendKeyChoice.use;
+
+/** 默认旁问是 Oryn 自己定的，不看 Core 的 `steeringTarget`。 */
+const busySendChoice = localChoice<BusySend>(BUSY_SEND_STORAGE, [
+	"aside",
+	"steer",
+	"follow_up",
+]);
+export const setBusySend = busySendChoice.set;
+export const useBusySend = busySendChoice.use;
 
 export type ComposerAction =
 	| "prompt"

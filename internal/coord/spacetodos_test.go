@@ -170,29 +170,39 @@ func TestSpaceTodosConflict(t *testing.T) {
 	assert.True(t, strings.HasPrefix(s.do(ToolUpdateTodo, map[string]any{"todoId": v.ID, "baseRevision": 1, "text": "x"}).Text, CodeConflict+":"))
 }
 
-// 单个回合最多完成 5 条；失败的不占名额；回合结束后重新计数，中途等作答再继续的不算新回合。
+// 单个回合最多完成 50 条；失败的不占名额；回合结束后重新计数，中途等作答再继续的不算新回合。换了回合仍限 50 次 / 10 分钟，
+// 一天里不另设总量。
 func TestSpaceTodosPerTurnLimit(t *testing.T) {
 	s := newTodoSpace(t)
 	var ids []string
-	for range 7 {
+	for range 151 {
 		ids = append(ids, s.owner(s.project, "x").ID)
 	}
 	done := func(id string) string {
 		return s.do(ToolCompleteTodo, map[string]any{"todoId": id, "baseRevision": 0}).Text
 	}
 	assert.Contains(t, s.do(ToolCompleteTodo, map[string]any{"todoId": ids[0], "baseRevision": 0, "commit": "nope"}).Text, CodeInvalid+":")
-	for _, id := range ids[:5] {
-		assert.Contains(t, done(id), `"ok":true`)
+	s.clk.Add(11 * time.Minute)
+	for _, id := range ids[:50] {
+		require.Contains(t, done(id), `"ok":true`)
 	}
-	assert.True(t, strings.HasPrefix(done(ids[5]), CodeRateLimited+":"))
+	s.clk.Add(11 * time.Minute)
+	assert.Contains(t, done(ids[50]), "per turn")
 	change := func(prev, state string) {
 		s.c.StateChanged(threads.StateEvent{ThreadID: s.chat.ID, Prev: prev, State: state})
 	}
 	change(threads.StateWorking, threads.StateAwaitingInput)
 	change(threads.StateAwaitingInput, threads.StateWorking)
-	assert.True(t, strings.HasPrefix(done(ids[5]), CodeRateLimited+":"), "同一回合")
+	assert.Contains(t, done(ids[50]), "per turn", "同一回合")
 	change(threads.StateWorking, threads.StateIdle)
-	assert.Contains(t, done(ids[5]), `"ok":true`)
+	for i := range 2 {
+		s.clk.Add(11 * time.Minute)
+		for _, id := range ids[50*(i+1) : 50*(i+2)] {
+			require.Contains(t, done(id), `"ok":true`, "一天里不另设总量")
+		}
+		change(threads.StateWorking, threads.StateIdle)
+		assert.Contains(t, done(ids[150]), "per 10 minutes", "换了回合仍限 10 分钟 50 条")
+	}
 }
 
 // 待办文字里的伪指令只作为数据返回；含凭据的待办可以完成，但不许改写（协调者看不到那部分，改写会丢掉它）。

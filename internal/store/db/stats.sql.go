@@ -50,15 +50,17 @@ WHERE u.ts >= ?1 AND u.ts < ?2
   AND (CAST(?5 AS TEXT) IS NULL
        OR COALESCE(t.space_id, u.space_id, '') = CAST(?5 AS TEXT))
   AND (CAST(?6 AS TEXT) IS NULL OR u.provider || '/' || u.model = CAST(?6 AS TEXT))
+  AND (CAST(?7 AS TEXT) IS NULL OR u.provider = CAST(?7 AS TEXT))
 `
 
 type CountUsageRecordsParams struct {
-	FromTs  int64   `json:"fromTs"`
-	ToTs    int64   `json:"toTs"`
-	Thread  *string `json:"thread"`
-	Project *string `json:"project"`
-	Space   *string `json:"space"`
-	Model   *string `json:"model"`
+	FromTs   int64   `json:"fromTs"`
+	ToTs     int64   `json:"toTs"`
+	Thread   *string `json:"thread"`
+	Project  *string `json:"project"`
+	Space    *string `json:"space"`
+	Model    *string `json:"model"`
+	Provider *string `json:"provider"`
 }
 
 func (q *Queries) CountUsageRecords(ctx context.Context, arg CountUsageRecordsParams) (int64, error) {
@@ -69,6 +71,7 @@ func (q *Queries) CountUsageRecords(ctx context.Context, arg CountUsageRecordsPa
 		arg.Project,
 		arg.Space,
 		arg.Model,
+		arg.Provider,
 	)
 	var n int64
 	err := row.Scan(&n)
@@ -209,7 +212,7 @@ func (q *Queries) DeleteLiveTurns(ctx context.Context) error {
 }
 
 const deleteLiveUsage = `-- name: DeleteLiveUsage :exec
-DELETE FROM usage_records WHERE thread_id IS NOT NULL
+DELETE FROM usage_records WHERE thread_id IS NOT NULL AND entry_seq >= 0
 `
 
 // All live threads (manual full rebuild only); rows of deleted threads stay.
@@ -245,7 +248,7 @@ func (q *Queries) DeleteOrphanTurns(ctx context.Context, threadID string) (int64
 }
 
 const deleteOrphanUsage = `-- name: DeleteOrphanUsage :execrows
-DELETE FROM usage_records WHERE thread_id = CAST(?1 AS TEXT)
+DELETE FROM usage_records WHERE thread_id = CAST(?1 AS TEXT) AND entry_seq >= 0
   AND NOT EXISTS (SELECT 1 FROM entries e WHERE e.thread_id = usage_records.thread_id AND e.seq = usage_records.entry_seq)
 `
 
@@ -295,7 +298,7 @@ func (q *Queries) DeleteThreadTurns(ctx context.Context, threadID string) error 
 }
 
 const deleteThreadUsage = `-- name: DeleteThreadUsage :exec
-DELETE FROM usage_records WHERE thread_id = CAST(?1 AS TEXT)
+DELETE FROM usage_records WHERE thread_id = CAST(?1 AS TEXT) AND entry_seq >= 0
 `
 
 func (q *Queries) DeleteThreadUsage(ctx context.Context, threadID string) error {
@@ -441,6 +444,25 @@ func (q *Queries) DeleteUsageBeforeBatch(ctx context.Context, arg DeleteUsageBef
 	return result.RowsAffected()
 }
 
+const deleteUsageBillingBeforeBatch = `-- name: DeleteUsageBillingBeforeBatch :execrows
+DELETE FROM usage_billing WHERE ukey IN (
+    SELECT b.ukey FROM usage_billing AS b WHERE b.ts < ?1 ORDER BY b.ts LIMIT ?2
+)
+`
+
+type DeleteUsageBillingBeforeBatchParams struct {
+	Before int64 `json:"before"`
+	Lim    int64 `json:"lim"`
+}
+
+func (q *Queries) DeleteUsageBillingBeforeBatch(ctx context.Context, arg DeleteUsageBillingBeforeBatchParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteUsageBillingBeforeBatch, arg.Before, arg.Lim)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const factKeyTaken = `-- name: FactKeyTaken :one
 SELECT CAST(CASE CAST(?1 AS INTEGER)
     WHEN 1 THEN EXISTS (SELECT 1 FROM usage_records WHERE ukey = CAST(?2 AS TEXT))
@@ -569,6 +591,48 @@ func (q *Queries) InsertBudgetAlert(ctx context.Context, arg InsertBudgetAlertPa
 	return result.RowsAffected()
 }
 
+const insertDirectUsage = `-- name: InsertDirectUsage :execrows
+INSERT OR IGNORE INTO usage_records (thread_id, entry_seq, ts, provider, model, purpose, stop_reason, ukey, input_tokens, output_tokens, cost_usd, duration_ms)
+VALUES (?1, (SELECT MIN(COALESCE(MIN(u.entry_seq), 0), 0) - 1 FROM usage_records AS u WHERE u.thread_id = ?1),
+    ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+`
+
+type InsertDirectUsageParams struct {
+	ThreadID     *string `json:"threadId"`
+	Ts           int64   `json:"ts"`
+	Provider     string  `json:"provider"`
+	Model        string  `json:"model"`
+	Purpose      string  `json:"purpose"`
+	StopReason   string  `json:"stopReason"`
+	Ukey         *string `json:"ukey"`
+	InputTokens  int64   `json:"inputTokens"`
+	OutputTokens int64   `json:"outputTokens"`
+	CostUsd      float64 `json:"costUsd"`
+	DurationMs   *int64  `json:"durationMs"`
+}
+
+// A request the control plane made by itself, not through a conversation entry. Its entry_seq is negative (unique within the
+// thread), so the rebuilds below, which only replace rows that come from entries, leave it alone.
+func (q *Queries) InsertDirectUsage(ctx context.Context, arg InsertDirectUsageParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, insertDirectUsage,
+		arg.ThreadID,
+		arg.Ts,
+		arg.Provider,
+		arg.Model,
+		arg.Purpose,
+		arg.StopReason,
+		arg.Ukey,
+		arg.InputTokens,
+		arg.OutputTokens,
+		arg.CostUsd,
+		arg.DurationMs,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const insertThreadCommit = `-- name: InsertThreadCommit :exec
 INSERT OR IGNORE INTO thread_commits (thread_id, sha, ts) VALUES (?1, ?2, ?3)
 `
@@ -639,13 +703,28 @@ func (q *Queries) InsertTurn(ctx context.Context, arg InsertTurnParams) (int64, 
 	return result.RowsAffected()
 }
 
+const insertUsageBilling = `-- name: InsertUsageBilling :exec
+INSERT OR IGNORE INTO usage_billing (ukey, ts, billing) VALUES (?1, ?2, ?3)
+`
+
+type InsertUsageBillingParams struct {
+	Ukey    string `json:"ukey"`
+	Ts      int64  `json:"ts"`
+	Billing string `json:"billing"`
+}
+
+func (q *Queries) InsertUsageBilling(ctx context.Context, arg InsertUsageBillingParams) error {
+	_, err := q.db.ExecContext(ctx, insertUsageBilling, arg.Ukey, arg.Ts, arg.Billing)
+	return err
+}
+
 const insertUsageRecord = `-- name: InsertUsageRecord :execrows
 
 
 INSERT OR IGNORE INTO usage_records (thread_id, entry_seq, ts, provider, model, purpose, stop_reason, ukey,
-    input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd, duration_ms, ttft_ms, is_subagent)
+    input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd, duration_ms, ttft_ms, is_subagent, unknown_cost_error)
 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8,
-    ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
+    ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
 `
 
 type InsertUsageRecordParams struct {
@@ -665,6 +744,7 @@ type InsertUsageRecordParams struct {
 	DurationMs       *int64  `json:"durationMs"`
 	TtftMs           *int64  `json:"ttftMs"`
 	IsSubagent       bool    `json:"isSubagent"`
+	UnknownCostError bool    `json:"unknownCostError"`
 }
 
 // M10 analytics: narrow fact rows (usage_records / tool_calls / turns), thread commits, stats state, budget,
@@ -694,6 +774,7 @@ func (q *Queries) InsertUsageRecord(ctx context.Context, arg InsertUsageRecordPa
 		arg.DurationMs,
 		arg.TtftMs,
 		arg.IsSubagent,
+		arg.UnknownCostError,
 	)
 	if err != nil {
 		return 0, err
@@ -1437,20 +1518,22 @@ WHERE u.ts >= max(CAST(?1 AS INTEGER), CAST(?2 AS INTEGER)) AND u.ts < ?3
   AND (CAST(?6 AS TEXT) IS NULL OR COALESCE(t.project_id, u.project_id, '') = CAST(?6 AS TEXT))
   AND (CAST(?7 AS TEXT) IS NULL OR COALESCE(t.space_id, u.space_id, '') = CAST(?7 AS TEXT))
   AND (CAST(?8 AS TEXT) IS NULL OR u.provider || '/' || u.model = CAST(?8 AS TEXT))
+  AND (CAST(?9 AS TEXT) IS NULL OR u.provider = CAST(?9 AS TEXT))
 ORDER BY u.ts, u.id
-LIMIT ?9
+LIMIT ?10
 `
 
 type ListUsageRecordsPageParams struct {
-	FromTs  int64   `json:"fromTs"`
-	AfterTs int64   `json:"afterTs"`
-	ToTs    int64   `json:"toTs"`
-	AfterID int64   `json:"afterId"`
-	Thread  *string `json:"thread"`
-	Project *string `json:"project"`
-	Space   *string `json:"space"`
-	Model   *string `json:"model"`
-	Limit   int64   `json:"limit"`
+	FromTs   int64   `json:"fromTs"`
+	AfterTs  int64   `json:"afterTs"`
+	ToTs     int64   `json:"toTs"`
+	AfterID  int64   `json:"afterId"`
+	Thread   *string `json:"thread"`
+	Project  *string `json:"project"`
+	Space    *string `json:"space"`
+	Model    *string `json:"model"`
+	Provider *string `json:"provider"`
+	Limit    int64   `json:"limit"`
 }
 
 type ListUsageRecordsPageRow struct {
@@ -1485,6 +1568,7 @@ func (q *Queries) ListUsageRecordsPage(ctx context.Context, arg ListUsageRecords
 		arg.Project,
 		arg.Space,
 		arg.Model,
+		arg.Provider,
 		arg.Limit,
 	)
 	if err != nil {
@@ -1949,10 +2033,13 @@ SELECT
          WHEN 2 THEN COALESCE(t.project_id, u.project_id, '')
          WHEN 3 THEN COALESCE(t.space_id, u.space_id, '')
          WHEN 4 THEN u.provider || '/' || u.model
+         WHEN 7 THEN u.provider
+         WHEN 8 THEN COALESCE(u.thread_id, '') || char(31) || u.provider || '/' || u.model
          WHEN 5 THEN u.purpose
          ELSE '' END AS TEXT) AS "key",
     CAST(COUNT(*) AS INTEGER) AS requests,
     CAST(TOTAL(u.stop_reason = 'error') AS INTEGER) AS request_errors,
+    CAST(TOTAL(u.unknown_cost_error) AS INTEGER) AS unknown_cost_errors,
     CAST(TOTAL(u.input_tokens) AS INTEGER) AS input_tokens,
     CAST(TOTAL(u.output_tokens) AS INTEGER) AS output_tokens,
     CAST(TOTAL(u.cache_read_tokens) AS INTEGER) AS cache_read_tokens,
@@ -1972,6 +2059,7 @@ WHERE u.ts >= ?5 AND u.ts < ?6
   AND (CAST(?9 AS TEXT) IS NULL
        OR COALESCE(t.space_id, u.space_id, '') = CAST(?9 AS TEXT))
   AND (CAST(?10 AS TEXT) IS NULL OR u.provider || '/' || u.model = CAST(?10 AS TEXT))
+  AND (CAST(?11 AS TEXT) IS NULL OR u.provider = CAST(?11 AS TEXT))
 GROUP BY 1, 2
 `
 
@@ -1986,6 +2074,7 @@ type StatsUsageAggParams struct {
 	Project  *string `json:"project"`
 	Space    *string `json:"space"`
 	Model    *string `json:"model"`
+	Provider *string `json:"provider"`
 }
 
 type StatsUsageAggRow struct {
@@ -1993,6 +2082,7 @@ type StatsUsageAggRow struct {
 	Key               string  `json:"key"`
 	Requests          int64   `json:"requests"`
 	RequestErrors     int64   `json:"requestErrors"`
+	UnknownCostErrors int64   `json:"unknownCostErrors"`
 	InputTokens       int64   `json:"inputTokens"`
 	OutputTokens      int64   `json:"outputTokens"`
 	CacheReadTokens   int64   `json:"cacheReadTokens"`
@@ -2032,6 +2122,7 @@ func (q *Queries) StatsUsageAgg(ctx context.Context, arg StatsUsageAggParams) ([
 		arg.Project,
 		arg.Space,
 		arg.Model,
+		arg.Provider,
 	)
 	if err != nil {
 		return nil, err
@@ -2045,6 +2136,7 @@ func (q *Queries) StatsUsageAgg(ctx context.Context, arg StatsUsageAggParams) ([
 			&i.Key,
 			&i.Requests,
 			&i.RequestErrors,
+			&i.UnknownCostErrors,
 			&i.InputTokens,
 			&i.OutputTokens,
 			&i.CacheReadTokens,
@@ -2078,10 +2170,13 @@ SELECT
          WHEN 2 THEN COALESCE(t.project_id, NULLIF(x.project_id, ''), '')
          WHEN 3 THEN COALESCE(t.space_id, NULLIF(x.space_id, ''), '')
          WHEN 4 THEN x.provider || '/' || x.model
+         WHEN 7 THEN x.provider
+         WHEN 8 THEN x.thread_id || char(31) || x.provider || '/' || x.model
          WHEN 5 THEN x.purpose
          ELSE '' END AS TEXT) AS "key",
     CAST(TOTAL(x.requests) AS INTEGER) AS requests,
     CAST(TOTAL(x.request_errors) AS INTEGER) AS request_errors,
+    CAST(TOTAL(x.unknown_cost_errors) AS INTEGER) AS unknown_cost_errors,
     CAST(TOTAL(x.input_tokens) AS INTEGER) AS input_tokens,
     CAST(TOTAL(x.output_tokens) AS INTEGER) AS output_tokens,
     CAST(TOTAL(x.cache_read_tokens) AS INTEGER) AS cache_read_tokens,
@@ -2093,9 +2188,17 @@ SELECT
     CAST(TOTAL(x.timed_output_tokens) AS INTEGER) AS timed_output_tokens,
     CAST(TOTAL(x.duration_ms) AS INTEGER) AS duration_ms
 FROM (
-    SELECT u.q, u.thread_id, u.project_id, u.space_id, u.provider, u.model, u.purpose, u.requests, u.request_errors, u.input_tokens, u.output_tokens, u.cache_read_tokens, u.cache_write_tokens, u.cost_usd, u.subagent_cost_usd, u.ttft_sum_ms, u.ttft_n, u.timed_output_tokens, u.duration_ms FROM usage_q u WHERE CAST(?5 AS TEXT) IS NULL AND u.q >= ?6 AND u.q < ?7
+    SELECT u.q, u.thread_id, u.project_id, u.space_id, u.provider, u.model, u.purpose, u.requests, u.request_errors, u.input_tokens, u.output_tokens, u.cache_read_tokens, u.cache_write_tokens, u.cost_usd, u.subagent_cost_usd, u.ttft_sum_ms, u.ttft_n, u.timed_output_tokens, u.duration_ms, 0 AS unknown_cost_errors FROM usage_q u WHERE CAST(?5 AS TEXT) IS NULL AND u.q >= ?6 AND u.q < ?7
     UNION ALL
-    SELECT v.q, v.thread_id, v.project_id, v.space_id, v.provider, v.model, v.purpose, v.requests, v.request_errors, v.input_tokens, v.output_tokens, v.cache_read_tokens, v.cache_write_tokens, v.cost_usd, v.subagent_cost_usd, v.ttft_sum_ms, v.ttft_n, v.timed_output_tokens, v.duration_ms FROM usage_q v WHERE v.thread_id = CAST(?5 AS TEXT) AND v.thread_id <> '' AND v.q >= ?6 AND v.q < ?7
+    SELECT v.q, v.thread_id, v.project_id, v.space_id, v.provider, v.model, v.purpose, v.requests, v.request_errors, v.input_tokens, v.output_tokens, v.cache_read_tokens, v.cache_write_tokens, v.cost_usd, v.subagent_cost_usd, v.ttft_sum_ms, v.ttft_n, v.timed_output_tokens, v.duration_ms, 0 FROM usage_q v WHERE v.thread_id = CAST(?5 AS TEXT) AND v.thread_id <> '' AND v.q >= ?6 AND v.q < ?7
+    UNION ALL
+    -- Only supplement the missing count via the sparse index. usage_q already includes these requests and errors.
+    SELECT e.ts / 900000, COALESCE(e.thread_id, ''), COALESCE(e.project_id, ''), COALESCE(e.space_id, ''), e.provider, e.model, e.purpose,
+        0 AS requests, 0 AS request_errors, 0 AS input_tokens, 0 AS output_tokens, 0 AS cache_read_tokens, 0 AS cache_write_tokens,
+        0 AS cost_usd, 0 AS subagent_cost_usd, 0 AS ttft_sum_ms, 0 AS ttft_n, 0 AS timed_output_tokens, 0 AS duration_ms, 1 AS unknown_cost_errors
+    FROM usage_records e
+    WHERE e.unknown_cost_error = 1 AND e.ts >= ?6 * 900000 AND e.ts < ?7 * 900000
+      AND (CAST(?5 AS TEXT) IS NULL OR e.thread_id = CAST(?5 AS TEXT))
 ) x
 LEFT JOIN threads t ON t.id = CASE WHEN x.thread_id <> '' AND
     (CAST(?4 AS INTEGER) BETWEEN 2 AND 3 OR CAST(?8 AS TEXT) IS NOT NULL OR CAST(?9 AS TEXT) IS NOT NULL) THEN x.thread_id END
@@ -2104,6 +2207,7 @@ WHERE (CAST(?8 AS TEXT) IS NULL
   AND (CAST(?9 AS TEXT) IS NULL
        OR COALESCE(t.space_id, NULLIF(x.space_id, ''), '') = CAST(?9 AS TEXT))
   AND (CAST(?10 AS TEXT) IS NULL OR x.provider || '/' || x.model = CAST(?10 AS TEXT))
+  AND (CAST(?11 AS TEXT) IS NULL OR x.provider = CAST(?11 AS TEXT))
 GROUP BY 1, 2
 `
 
@@ -2118,6 +2222,7 @@ type StatsUsageAggQParams struct {
 	Project  *string `json:"project"`
 	Space    *string `json:"space"`
 	Model    *string `json:"model"`
+	Provider *string `json:"provider"`
 }
 
 type StatsUsageAggQRow struct {
@@ -2125,6 +2230,7 @@ type StatsUsageAggQRow struct {
 	Key               string  `json:"key"`
 	Requests          int64   `json:"requests"`
 	RequestErrors     int64   `json:"requestErrors"`
+	UnknownCostErrors int64   `json:"unknownCostErrors"`
 	InputTokens       int64   `json:"inputTokens"`
 	OutputTokens      int64   `json:"outputTokens"`
 	CacheReadTokens   int64   `json:"cacheReadTokens"`
@@ -2153,6 +2259,7 @@ func (q *Queries) StatsUsageAggQ(ctx context.Context, arg StatsUsageAggQParams) 
 		arg.Project,
 		arg.Space,
 		arg.Model,
+		arg.Provider,
 	)
 	if err != nil {
 		return nil, err
@@ -2166,6 +2273,7 @@ func (q *Queries) StatsUsageAggQ(ctx context.Context, arg StatsUsageAggQParams) 
 			&i.Key,
 			&i.Requests,
 			&i.RequestErrors,
+			&i.UnknownCostErrors,
 			&i.InputTokens,
 			&i.OutputTokens,
 			&i.CacheReadTokens,

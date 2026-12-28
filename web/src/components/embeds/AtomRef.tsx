@@ -61,7 +61,7 @@ export function AtomRef({
 					<EmbedMedia
 						env={env}
 						target={entry.link}
-						source={{ kind: "local", path: entry.link }}
+						source={{ kind: "local", paths: [entry.link] }}
 						media={media}
 						alt=""
 						solo
@@ -163,7 +163,7 @@ function ImageAtom({
 			<EmbedMedia
 				env={env}
 				target={entry.link}
-				source={{ kind: "local", path: entry.link }}
+				source={{ kind: "local", paths: [entry.link] }}
 				media={media}
 				alt={alt}
 				solo

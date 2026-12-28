@@ -24,5 +24,6 @@
 "done.savedLarge" = "The files are large, so they'll upload from Oryn. Saved; open Oryn to continue.";
 "done.savedFailed" = "Couldn't send right now. Saved; open Oryn to continue.";
 "done.savedStopped" = "Stopped. Saved; open Oryn to continue.";
+"done.savedUnsure" = "This may have arrived and just isn't showing yet. It's saved; open Oryn and check first. Sending it again now could run it twice.";
 "blocked.connect" = "Open Oryn and connect to your server first.";
 "blocked.unavailable" = "Couldn't save the shared content.";

@@ -21,7 +21,7 @@
 import type { Entry, Orb, Project, Schemas, Thread } from "../api/client";
 import { runeCount } from "../lib/artifacts/editable";
 import { AGENT_DEFAULT_GLYPHS } from "../lib/avatar-defaults";
-import { PRIMARY_BOT_ID } from "../lib/bots";
+import { PRIMARY_BOT_ID, PRIMARY_CHARACTER } from "../lib/bots";
 import {
 	DESKTOP_ASK_DONE,
 	DESKTOP_ASK_SKIP,
@@ -32,6 +32,7 @@ import { buildDraftEditsBlock } from "../lib/draft-edits";
 import { readConfigDoc } from "../lib/omp-config";
 import { parseSideQuestion } from "../lib/side-ask";
 import { parseModelSource } from "../lib/turn-role";
+import { parseTurnShip, type TurnShip } from "../lib/turn-ship";
 import type {
 	PromptCacheStatus,
 	RpcBtwHistoryRecord,
@@ -42,6 +43,7 @@ import { activeBranch, isMainFile } from "../state/transcript";
 import { isRecord, normalizeWs, truncate } from "../tool-render/util";
 import { MockAccessTokens } from "./access-tokens";
 import { MockAntigravity } from "./antigravity";
+import { mockApprovals } from "./approvals";
 import { MockArtifacts } from "./artifacts";
 import { MOCK_MCP_SERVERS, MockAssistant, xdevMountNotice } from "./assistant";
 import { MockAttention } from "./attention";
@@ -50,11 +52,17 @@ import { MockBotImport } from "./bot-import";
 import { MockBotMemory } from "./bot-memory";
 import { MockBots, type ReachGlobals } from "./bots";
 import { MockBoxes } from "./boxes";
+import { MockCharacters } from "./characters";
 import { MockChatSecrets } from "./chat-secrets";
 import { MockComposer } from "./composer";
 import { MockConfigCopies } from "./config-copies";
 import { MockDesktop } from "./desktop";
-import { embedBlobResponse, embedDemoEntries, resolveMockRefs } from "./embeds";
+import {
+	CHART_SHA,
+	embedBlobResponse,
+	embedDemoEntries,
+	resolveMockRefs,
+} from "./embeds";
 import {
 	ARTIFACT_IDS,
 	assistant,
@@ -69,6 +77,7 @@ import {
 	threads as fixtureThreads,
 	GATE_CARD_THREAD,
 	gateCardRequest,
+	M9_IDS,
 	M39_IDS,
 	M96_IDS,
 	M96_ROLE_THREAD_MODEL,
@@ -116,9 +125,11 @@ import { MockOnePassword } from "./onepassword";
 import {
 	handleOrbFetch,
 	seedBashSnapshot,
+	seedLargeSnapshot,
 	seedLinkedRepo,
 	seedOrbFiles,
 	seedReviewSnapshot,
+	seedShipped,
 } from "./orbfs";
 import { MockOwnerMemory } from "./owner-memory";
 import { MockOwnerQuestions } from "./owner-questions";
@@ -132,6 +143,7 @@ import { MockProviderLogins } from "./provider-logins";
 import { buildMockProvidersOverview } from "./providers-overview";
 import { MockRecap } from "./recap";
 import { MockRepo } from "./repo";
+import { MockReviews } from "./reviews";
 import { MockRooms } from "./rooms";
 import { MockSandboxes } from "./sandboxes";
 import { handleSearchFetch } from "./search";
@@ -140,6 +152,7 @@ import { redact, SHARE_RULES, scanFiles } from "./share-scan";
 import { MockSsh } from "./ssh";
 import { handleStatsFetch } from "./stats";
 import { MockSubagents } from "./subagents";
+import { MockUsage } from "./usage";
 import { WithheldModel } from "./withheld-model";
 import { MockWorkItems } from "./workitems";
 
@@ -147,6 +160,8 @@ type Json = Record<string, unknown>;
 
 /** 多步工具调用示例里的一步（`runToolSteps`）。 */
 interface MockToolStep {
+	/** 动手之前说的一句话 */
+	say?: string;
 	thinking: string;
 	/** 预先定好的调用 id（返回后还要按它推帧时）；缺省自动生成。 */
 	toolCallId?: string;
@@ -156,6 +171,8 @@ interface MockToolStep {
 	isError?: boolean;
 	/** 执行到它时才定的结果（提问要等作答）。 */
 	run?: () => Promise<{ result: Json; isError: boolean }>;
+	/** 这条助手消息带的图片存档（提问里的图片） */
+	embeds?: Entry["embeds"];
 }
 
 export interface MockSocket {
@@ -267,6 +284,7 @@ const MOCK_CATALOG_MODELS: Schemas["CatalogModel"][] = [
 			["low", "medium", "high", "xhigh"],
 		),
 		contextWindow: 200_000,
+		cost: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 },
 	},
 	mockCatalogModel("anthropic", "claude-opus-5-5", "Claude Opus 5.5", "chat", [
 		"low",
@@ -559,10 +577,21 @@ function botIdentity(
 		};
 	const bot = botProfile(b);
 	if ("error" in bot) return bot;
-	const av = avatarFields(b);
+	const av = avatarFields(b.avatarCharacter ? { avatarIcon: b.avatarIcon } : b);
 	if ("error" in av) return av;
+	if (b.avatarCharacter && av.avatar.avatarIcon)
+		return {
+			error: json(
+				{
+					code: "invalid_request",
+					message: "avatarIcon 与 avatarCharacter 至多给一个",
+				},
+				400,
+			),
+		};
 	return {
 		identity: {
+			...(b.avatarCharacter ? { avatarCharacter: b.avatarCharacter } : {}),
 			...(name.name ? { name: name.name } : {}),
 			...bot.profile,
 			...av.avatar,
@@ -1005,6 +1034,7 @@ export class MockServer {
 	/** setup / resume 运行记录（按 orb，新的在前）与日志。 */
 	readonly setupRuns = new Map<string, Schemas["OrbSetupRun"][]>();
 	private readonly keptCode = new MockKeptCode();
+	private readonly usage = new MockUsage();
 	private readonly configCopies = new MockConfigCopies(MAIN_THREAD);
 	readonly setupLogs = new Map<string, string>(Object.entries(setupLogs));
 	/** 受管服务日志（服务名 → 文本）。 */
@@ -1119,16 +1149,29 @@ export class MockServer {
 		broadcast: (msg) => this.broadcast(msg),
 	});
 	/** 多 Bot（M44）：主 Bot 的身份、备忘与技能就是全局助手那一份。 */
-	readonly bots = new MockBots({
+	readonly bots: MockBots = new MockBots({
 		threads: this.threads,
 		addThread: (t) => this.addThread(t),
 		upsertThread: (t) => this.upsertThread(t),
 		broadcast: (msg) => this.broadcast(msg),
-		primaryIdentity: () => this.assistantIdentity,
+		primaryIdentity: () => this.shownAssistant(),
 		setPrimaryIdentity: (v) => {
 			this.assistantIdentity = v;
 		},
-		validIdentity: botIdentity,
+		validIdentity: (b) => {
+			const v = botIdentity(b);
+			const id = "error" in v ? undefined : v.identity.avatarCharacter;
+			if ("error" in v || !id?.startsWith("chr_")) return v;
+			const look = this.characters.wearable(id);
+			return look
+				? { identity: { ...v.identity, ...look } }
+				: {
+						error: json(
+							{ code: "character_gone", message: "没有这个角色，或已删除" },
+							400,
+						),
+					};
+		},
 		primaryNotes: () => this.assistant.notes,
 		setPrimaryNotes: (v) => {
 			this.assistant.notes = v;
@@ -1189,7 +1232,9 @@ export class MockServer {
 			save: (threadId, name, size) =>
 				this.library.putDemo(threadId, name, size),
 		},
-	});
+	}); /** 角色库：自己做的会动的角色。 */
+	readonly characters: MockCharacters = new MockCharacters(this.bots);
+
 	/** Bot 模板与导入导出（M47）：Bot 的增改经 `MockBots`，例程经定时的 `POST schedules`。 */
 	readonly botImport = new MockBotImport({
 		activeBots: () => this.bots.activeBots(),
@@ -1345,6 +1390,13 @@ export class MockServer {
 	agentIdentity: Schemas["AgentIdentity"] = {};
 	/** 全局助手（主 Bot）身份（原始值；缺省时客户端显示「全局助手」与 sparkle，不跟随 agent）；另有头衔、工作内容与 persona。 */
 	assistantIdentity: Schemas["AssistantIdentity"] = {};
+	/** 读出来的主 Bot 身份：没设过头像时补上缺省角色（同 orynd）。 */
+	private shownAssistant(): Schemas["AssistantIdentity"] {
+		const v = this.assistantIdentity;
+		return v.avatarIcon || v.avatarImage || v.avatarCharacter
+			? v
+			: { ...v, avatarCharacter: PRIMARY_CHARACTER };
+	}
 	/** 用户头像（内存态）；默认给一个 emoji，截图里能看到效果。 */
 	userIdentity: Schemas["AvatarIdentity"] = { avatarIcon: "🦊" };
 	/** 模型目录的读取时间；`?refresh=true` 时更新。 */
@@ -1422,6 +1474,30 @@ export class MockServer {
 	/** loop 开场的线程 → `/loop` 参数原文（同 Core 受理 set_loop_mode{enabled:true, args}；mock 不解析次数 / 条件） */
 	readonly loopStarts = new Map<string, string>();
 	/** 每线程至多一个在答的 btw：逐段推送回答的计时器 */
+	private readonly asides = new Map<string, Schemas["ThreadAside"][]>();
+	private readonly reviews = new MockReviews({
+		thread: (id) => this.threads.get(id),
+		upsert: (t) => this.upsertThread(t),
+		send: (id, text) => void this.runPrompt(id, text),
+		ask: async (id, req) => {
+			this.pendingUi.set(id, [...(this.pendingUi.get(id) ?? []), req]);
+			this.frame(id, req);
+			this.refreshThreadState(id);
+			return this.waitFor(req.id);
+		},
+		withdraw: (id, reqId) => {
+			this.pendingUi.set(
+				id,
+				(this.pendingUi.get(id) ?? []).filter((r) => r.id !== reqId),
+			);
+			this.broadcast(
+				{ type: "ui.resolved", threadId: id, requestId: reqId },
+				id,
+			);
+			this.waiters.delete(reqId);
+			this.refreshThreadState(id);
+		},
+	});
 	private readonly btwTimers = new Map<
 		string,
 		{ recordId: string; timer: ReturnType<typeof setInterval> }
@@ -2173,7 +2249,7 @@ export class MockServer {
 		const strip = ({ leafEntryId: _, ...s }: MockShare) => s;
 		const newest = <T extends { createdAt: number }>(a: T, b: T) =>
 			b.createdAt - a.createdAt;
-		if (m === "GET" && /^\/api\/v1\/threads\/[^/]+\/session-files$/.test(p))
+		if (m === "GET" && /^threads\/[^/]+\/session-files$/.test(p))
 			return json(mockSessionFiles());
 		const keptCode = await this.keptCode.handle(m, p, body);
 		if (keptCode) return keptCode;
@@ -2458,7 +2534,7 @@ export class MockServer {
 		);
 		if (shareRes) return shareRes;
 		const readyRead =
-			/^\/api\/v1\/orbs\/([^/]+)\/(fs\/search|proc\/top|git\/snapshot-diff)$/.exec(
+			/^\/api\/v1\/orbs\/([^/]+)\/(fs\/search|proc\/top|git\/snapshot-diff|git\/turns)$/.exec(
 				path,
 			);
 		if (readyRead && req.method === "GET") {
@@ -2546,6 +2622,8 @@ export class MockServer {
 		if (botMemoryRes) return botMemoryRes;
 		const botsRes = await this.bots.handle(req, p, m);
 		if (botsRes) return botsRes;
+		const charactersRes = this.characters.handle(p, m, url.searchParams);
+		if (charactersRes) return charactersRes;
 		const composerRes = await this.composer.handle(req, p, m);
 		if (composerRes) return composerRes;
 		const roomsRes = await this.rooms.handle(req, p, m);
@@ -2924,7 +3002,7 @@ export class MockServer {
 						botId: "bot_primary",
 					});
 			}
-			return json(this[key]);
+			return json(assistant ? this.shownAssistant() : this[key]);
 		}
 		if (p === "models/catalog") {
 			if (url.searchParams.get("refresh") === "true")
@@ -3717,7 +3795,9 @@ export class MockServer {
 				p,
 			);
 		const historyMatch =
-			/^threads\/([^/]+)\/composer-draft\/image-history$/.exec(p);
+			/^(?:threads\/([^/]+)\/composer-draft|composer\/home-draft)\/image-history$/.exec(
+				p,
+			);
 		if (historyMatch && m === "GET") {
 			// 不翻转录：只看附件块里有没有列着它
 			const refs = url.searchParams.getAll("ref");
@@ -3893,6 +3973,29 @@ export class MockServer {
 			const t = this.threads.get(linkedMatch[1] ?? "");
 			if (!t) return json({ code: "not_found", message: "thread" }, 404);
 			return this.mountLinkedRepo(t, await body());
+		}
+		const reviewMatch =
+			/^threads\/([^/]+)\/(checks|review|review\/action)$/.exec(p);
+		if (reviewMatch) {
+			const t = this.threads.get(reviewMatch[1] ?? "");
+			if (!t) return json({ code: "not_found", message: "thread" }, 404);
+			if (reviewMatch[2] === "checks")
+				return json({ checks: this.reviews.checks(t.id) });
+			if (m === "GET") return json(this.reviews.detail(t.id));
+			if (m === "PUT") {
+				const r = this.reviews.settings(
+					t.id,
+					(await body()) as Schemas["ThreadReviewSettings"],
+				);
+				return r ? json(r) : json({ code: "invalid", message: "role" }, 400);
+			}
+			const r = this.reviews.act(
+				t.id,
+				(await body()) as Schemas["ThreadReviewActionRequest"],
+			);
+			return r
+				? json(r)
+				: json({ code: "review_step", message: "not now" }, 409);
 		}
 		const restoreMatch = /^threads\/([^/]+)\/workspace\/restore$/.exec(p);
 		if (restoreMatch && m === "POST") {
@@ -4627,8 +4730,16 @@ export class MockServer {
 	}
 
 	private upsertThread(input: Thread) {
-		// 同 orynd：离开 working 即清空活动
-		const t = settleActivity(input);
+		const was = this.threads.get(input.id);
+		// 同 orynd：离开 working 即清空活动，状态一变就记下时刻
+		const t = settleActivity(
+			was &&
+				was.state !== input.state &&
+				was.stateChangedAt === input.stateChangedAt
+				? { ...input, stateChangedAt: Date.now() }
+				: input,
+		);
+		const prev = was?.state;
 		this.threads.set(t.id, t);
 		this.broadcast({
 			type: "index.patch",
@@ -4644,6 +4755,7 @@ export class MockServer {
 			sub.title = t.title;
 			s.deliver({ type: "share.state", state: t.state, title: t.title });
 		}
+		this.reviews.changed(prev, t);
 	}
 
 	// ------------------------------------------------------------ 附件
@@ -4891,6 +5003,9 @@ export class MockServer {
 	}
 
 	/** 这批附件里不可发送的，点名给出错误；没有时返回 null。 */
+	/** 收到过的 cmd 幂等键，供 `check: true` 核对 */
+	private readonly commandKeys = new Set<string>();
+
 	private withheldError(ids: unknown): Schemas["AttachmentRefsError"] | null {
 		const hit = Array.isArray(ids)
 			? ids.filter((id) => this.withheld.has(id))
@@ -5012,6 +5127,8 @@ export class MockServer {
 		const orb = makeOrb(orbId, [id], "spawning");
 		this.orbs.set(orbId, orb);
 		this.upsertThread(t);
+		if (b.review)
+			this.reviews.settings(id, b.review as Schemas["ThreadReviewSettings"]);
 		// 新 orb 都带桌面；Profile 在线程登记之后再定（持有者要带线程标题）
 		if (desktop) orb.desktop = desktop(orb);
 		void (async () => {
@@ -5022,7 +5139,7 @@ export class MockServer {
 				this.broadcast({ type: "orb", orb: next });
 			}
 			this.upsertThread({
-				...t,
+				...(this.threads.get(id) ?? t),
 				state: "idle",
 				...(t.linkedRepos
 					? {
@@ -5747,7 +5864,15 @@ export class MockServer {
 		this.attention?.observe(msg);
 	}
 
-	private frame(threadId: string, frame: Json) {
+	private frame(threadId: string, raw: Json) {
+		// 同 orynd：要走表的帧带上发生的时刻
+		const ev = (raw.assistantMessageEvent as Json | undefined)?.type;
+		const timed =
+			raw.type === "tool_execution_start" ||
+			raw.type === "extension_ui_request" ||
+			ev === "thinking_start" ||
+			ev === "thinking_end";
+		const frame = timed ? { ...raw, orynAt: Date.now() } : raw;
 		this.broadcast({ type: "frame", threadId, frame }, threadId);
 		// 同 orynd：working 时最近一次工具调用的意图即线程活动，变化时推 index.patch
 		const activity = frameActivity(frame);
@@ -5762,6 +5887,7 @@ export class MockServer {
 		type: string,
 		body: Json,
 		ts = Date.now(),
+		embeds?: Entry["embeds"],
 	): string {
 		const list = this.entries.get(threadId) ?? [];
 		const leaf = this.leafOf(threadId, list);
@@ -5780,6 +5906,7 @@ export class MockServer {
 				timestamp: new Date(ts).toISOString(),
 				...body,
 			},
+			...(embeds ? { embeds } : {}),
 		};
 		list.push(e);
 		this.entries.set(threadId, list);
@@ -5810,12 +5937,17 @@ export class MockServer {
 			?.entryId;
 	}
 
-	private appendEntry(threadId: string, message: Json): string {
+	private appendEntry(
+		threadId: string,
+		message: Json,
+		embeds?: Entry["embeds"],
+	): string {
 		return this.appendRaw(
 			threadId,
 			"message",
 			{ message },
 			typeof message.timestamp === "number" ? message.timestamp : Date.now(),
+			embeds,
 		);
 	}
 
@@ -5914,6 +6046,7 @@ export class MockServer {
 					},
 					leafEntryId,
 					lastSeq: last?.seq ?? 0,
+					asides: this.asides.get(threadId),
 					transcriptRev: 0,
 					fullReplay,
 					...(windowStart > 0 ? { windowStart } : {}),
@@ -6092,6 +6225,29 @@ export class MockServer {
 				return;
 			}
 			case "cmd": {
+				const key = typeof msg.key === "string" ? msg.key : "";
+				if (msg.check) {
+					// 只核对这个键收到过没有，不下发
+					socket.deliver(
+						this.commandKeys.has(key)
+							? {
+									type: "res",
+									threadId,
+									id: msg.id,
+									response: { type: "response", success: true },
+								}
+							: {
+									type: "error",
+									code: "send_not_received",
+									message:
+										"this message was never received; it can be sent again",
+									threadId,
+									id: msg.id,
+								},
+					);
+					return;
+				}
+				this.commandKeys.add(key);
 				const t = this.threads.get(threadId);
 				const frame = msg.frame as Json;
 				const withheld = this.withheldError(frame?.orynAttachments);
@@ -6170,7 +6326,14 @@ export class MockServer {
 		if (waiting && t.state !== "awaiting_input")
 			this.upsertThread({ ...t, state: "awaiting_input" });
 		if (!waiting && t.state === "awaiting_input")
-			this.upsertThread({ ...t, state: "working" });
+			this.upsertThread({
+				...t,
+				// 换人查的提问卡挂着时 agent 是停着的
+				state:
+					t.review?.state === "asking" && !this.turns.has(threadId)
+						? "idle"
+						: "working",
+			});
 	}
 
 	/** 线程正在跑的回合；夹具里一开始就在工作的线程第一次被问到时补一个。 */
@@ -6388,6 +6551,63 @@ export class MockServer {
 		this.commit(TOOL_ZOO_THREAD, messageId, entryId);
 	}
 
+	private setAside(
+		threadId: string,
+		id: string,
+		change: Partial<Schemas["ThreadAside"]>,
+	): void {
+		const next = (this.asides.get(threadId) ?? []).map((a) =>
+			a.id === id ? { ...a, ...change } : a,
+		);
+		this.asides.set(threadId, next);
+		const aside = next.find((a) => a.id === id);
+		if (aside) this.frame(threadId, { type: "oryn_aside", aside });
+	}
+
+	/** 旁问（同 orynd `internal/threads/asides.go`）：逐段回答；以「改」开头的当成要求，答完转给主任务。 */
+	private askAside(threadId: string, question: string): void {
+		const id = `asd_${Math.random().toString(36).slice(2)}`;
+		const aside: Schemas["ThreadAside"] = {
+			id,
+			afterSeq: this.entries.get(threadId)?.at(-1)?.seq ?? 0,
+			question,
+			answer: "",
+			request: "",
+			status: "running",
+			handling: "none",
+			createdAt: Date.now(),
+		};
+		this.asides.set(threadId, [...(this.asides.get(threadId) ?? []), aside]);
+		this.frame(threadId, { type: "oryn_aside", aside });
+		const request = question.startsWith("改");
+		const parts = request
+			? ["好，", "我让主任务", "照这个改。"]
+			: [
+					"主任务正在改 `threads` 的列表查询。",
+					"\n\n用游标分页是因为",
+					"新线程随时插入，按页码翻会重复或漏掉几条。",
+				];
+		let i = 0;
+		const timer = setInterval(() => {
+			const delta = parts[i++];
+			if (delta === undefined) {
+				clearInterval(timer);
+				this.setAside(threadId, id, {
+					status: "done",
+					...(request ? { handling: "sent", request: question } : {}),
+				});
+				return;
+			}
+			this.asides.set(
+				threadId,
+				(this.asides.get(threadId) ?? []).map((a) =>
+					a.id === id ? { ...a, answer: a.answer + delta } : a,
+				),
+			);
+			this.frame(threadId, { type: "oryn_aside_delta", id, delta });
+		}, 500);
+	}
+
 	private btwCancel(socket: MockSocket, threadId: string, id: string) {
 		const running = this.btwTimers.get(threadId);
 		if (running) {
@@ -6490,6 +6710,10 @@ export class MockServer {
 			}
 			case "steer":
 			case "follow_up": {
+				if (frame.orynAside === true) {
+					this.askAside(threadId, String(frame.message ?? ""));
+					return this.respond(socket, threadId, id, type);
+				}
 				if (
 					type === "steer" &&
 					this.interruptAsk(threadId, String(frame.message ?? ""))
@@ -6602,6 +6826,8 @@ export class MockServer {
 					sent: false,
 					reason: "mock",
 				});
+			case "btw_steer":
+				return this.respond(socket, threadId, id, type, { sent: true });
 			// 角色模型（Ctrl+P 轮换、模型对话框的角色列表）：照主人的真实配置，default 用 @ 引用 Cyrene，writer 是裸 id（无 selected）
 			case "get_settings":
 				return this.respond(socket, threadId, id, type, {
@@ -6895,6 +7121,12 @@ export class MockServer {
 						messagesTokens: 27_700,
 					},
 				});
+			case "get_usage":
+				return this.respond(socket, threadId, id, type, this.usage.report());
+			case "list_reset_credits":
+				return this.respond(socket, threadId, id, type, this.usage.credits());
+			case "redeem_reset_credit":
+				return this.respond(socket, threadId, id, type, this.usage.redeem());
 			case "get_session_stats":
 				return this.respond(socket, threadId, id, type, {
 					sessionId: "s1",
@@ -7025,6 +7257,10 @@ export class MockServer {
 				});
 			case "prompt":
 			case "abort_and_prompt": {
+				if (frame.orynAsideSteer !== undefined)
+					this.setAside(threadId, String(frame.orynAsideSteer), {
+						handling: "steered",
+					});
 				const files = this.library.deliver(threadId, frame.orynFiles);
 				const message =
 					files &&
@@ -7249,6 +7485,7 @@ export class MockServer {
 		const d = this.delay;
 		const t = this.threads.get(threadId);
 		if (!t) return;
+		if (parseTurnShip(text)) this.reviews.delivering.add(threadId);
 		this.upsertThread({ ...t, state: "working", lastMessageAt: Date.now() });
 		this.setTurn(threadId, text);
 		this.frame(threadId, { type: "agent_start" });
@@ -7320,6 +7557,11 @@ export class MockServer {
 			await this.runLongTurn(threadId, text);
 			return;
 		}
+		// 提示词含「审批」：工具审批卡（mock/approvals.ts）
+		if (/审批/.test(text)) {
+			await this.runApprovals(threadId, text);
+			return;
+		}
 		// 提示词含「停在一半」：回复写到一半就被中断，手测「继续」
 		if (/停在一半|cut short/i.test(text)) {
 			await this.runTextReply(
@@ -7329,9 +7571,19 @@ export class MockServer {
 			);
 			return;
 		}
-		// 提示词含「选一个」：agent 用 ask 提问；再含「打断」时没等回答就被另一条自动消息打断
+		// 提示词含「选一个」：agent 用 ask 提问；再含「打断」时没等回答就被另一条自动消息打断，再含「很多」时给 8 个长选项，含「看图」时选项带图
 		if (/选一个|pick one/i.test(text)) {
-			await this.runAskTurn(threadId, /打断|cut off/i.test(text));
+			await this.runAskTurn(
+				threadId,
+				/打断|cut off/i.test(text),
+				/很多|long/i.test(text),
+				/看图|picture/i.test(text),
+			);
+			return;
+		}
+		const ship = parseTurnShip(text);
+		if (ship) {
+			await this.runShipTurn(threadId, ship);
 			return;
 		}
 		// 提示词含「子代理」：一次派出四个后台子 agent（一个失败、一个窗口未知），手测行上的工具、计时与占用条（T41）
@@ -7342,6 +7594,11 @@ export class MockServer {
 		// 提示词含「回看」：本轮改动回看（T02）的两轮场景——第一轮改 a.ts 两次、新建一个文件、一次改两个文件；
 		// bash 新文件只见于完整对比；之后每轮再改一次 a.ts。加「超时」演示快照不可用；
 		// 加「命令」演示只用 bash 改文件的一轮（没有改动芯片，从回合菜单打开完整对比）。
+		// 加「很多」演示一次改几十个文件
+		if (/回看很多/.test(text)) {
+			await this.runLargeTurn(threadId);
+			return;
+		}
 		if (/回看命令/.test(text)) {
 			await this.runBashOnlyTurn(threadId);
 			return;
@@ -7689,6 +7946,89 @@ export class MockServer {
 		this.frame(threadId, { type: "oryn_composer_prediction", choices });
 	}
 
+	/**
+	 * 交付一轮的改动。补充说明里带「多带」时带的文件和选的不一样，「推不上」时推送失败，「有冲突」时和基线冲突，「合并过」时查不出带了哪些。
+	 */
+	private async runShipTurn(threadId: string, ship: TurnShip) {
+		const thread = this.threads.get(threadId);
+		const orbId = thread?.orbId;
+		const turn = this.leafOf(threadId, this.entries.get(threadId) ?? []);
+		const note = ship.note ?? "";
+		const conflict = note.includes("有冲突");
+		const fails = note.includes("推不上");
+		const run = (command: string, i: string): MockToolStep => ({
+			thinking: i,
+			name: "bash",
+			args: { command, i },
+			result: {
+				content: [{ type: "text", text: "" }],
+				details: { exitCode: 0 },
+			},
+		});
+		await this.runToolSteps(
+			threadId,
+			[
+				run("git add -- … && git commit -m '…'", "提交选中的文件"),
+				run("git push origin HEAD", "推送"),
+			],
+			false,
+		);
+		if (orbId && turn)
+			seedShipped(
+				orbId,
+				turn,
+				ship.repos.map((r, i) => {
+					const odd = i === 0 && note.includes("多带");
+					return {
+						mount: r.mount,
+						known: true,
+						moved: true,
+						pushed:
+							r.mode !== "commit" &&
+							!fails &&
+							!(conflict && r.mode === "direct"),
+						landed: r.mode === "direct" && !fails && !conflict,
+						...(conflict && i === 0 ? { conflicts: r.paths.slice(0, 1) } : {}),
+						left: odd ? r.paths.slice(-1) : [],
+						...(note.includes("合并过")
+							? {}
+							: {
+									committed: odd
+										? [...r.paths.slice(0, -1), "web/src/lib/online.ts"]
+										: r.paths,
+								}),
+					};
+				}),
+			);
+		const opens = ship.repos.some((r) => r.mode === "pr") && !fails;
+		if (thread && opens)
+			this.upsertThread({
+				...(this.threads.get(threadId) ?? thread),
+				pulls: [
+					...(thread.pulls ?? []),
+					{
+						repo: "oryn-demo/webapp",
+						number: 585,
+						title: "交付这一轮的改动",
+						state: "open",
+						draft: false,
+						url: "https://github.com/oryn-demo/webapp/pull/585",
+						listening: true,
+					},
+				],
+			});
+		await this.runTextReply(
+			threadId,
+			fails
+				? "已经提交，推送被拒绝了。"
+				: conflict
+					? "和基线有冲突，要怎么合请你定。"
+					: opens
+						? "PR #585 开好了。"
+						: "推上去了。",
+		);
+	}
+
 	/** 「回看」场景已跑的轮数（按线程）。 */
 	private reviewRounds = new Map<string, number>();
 
@@ -7821,6 +8161,54 @@ export class MockServer {
 		);
 	}
 
+	/** 改了几十个文件的一轮：两个用编辑工具，其余由命令批量替换。 */
+	private async runLargeTurn(threadId: string) {
+		const orbId = this.threads.get(threadId)?.orbId;
+		const turn = this.leafOf(threadId, this.entries.get(threadId) ?? []);
+		const ok = (details: Json): Json => ({
+			content: [{ type: "text", text: "ok" }],
+			details,
+		});
+		await this.runToolSteps(
+			threadId,
+			[
+				{
+					thinking: "先把圆角改成分档。",
+					name: "edit",
+					args: { input: "[web/src/theme/tokens.ts]", i: "圆角分三档" },
+					result: ok({
+						path: "web/src/theme/tokens.ts",
+						diff: "-1|export const radius = 8;\n+1|export const radius = { sm: 9, md: 12, lg: 18 };",
+						firstChangedLine: 1,
+					}),
+				},
+				{
+					thinking: "加一个取圆角的 hook。",
+					name: "write",
+					args: {
+						path: "web/src/theme/useRadius.ts",
+						content:
+							'import { radius, type Radius } from "./tokens";\n\nexport function useRadius(size: Radius): number {\n\treturn radius[size];\n}\n',
+						i: "新建 useRadius",
+					},
+					result: { content: [{ type: "text", text: "ok" }] },
+				},
+				{
+					thinking: "其余组件用脚本替换。",
+					name: "bash",
+					args: { command: "bun scripts/codemod-radius.ts", i: "批量替换" },
+					result: ok({ exitCode: 0 }),
+				},
+			],
+			false,
+		);
+		if (orbId && turn) seedLargeSnapshot(orbId, turn);
+		await this.runTextReply(
+			threadId,
+			"圆角改成三档，28 个组件都换成了 `useRadius`，检查和测试都过了。",
+		);
+	}
+
 	/** 只用 bash 改文件的一轮。 */
 	private async runBashOnlyTurn(threadId: string) {
 		const orbId = this.threads.get(threadId)?.orbId;
@@ -7912,7 +8300,27 @@ export class MockServer {
 				},
 			},
 		];
-		await this.runToolSteps(threadId, steps, /确认|confirm/i.test(text));
+		// 「长回合 18 步」：照这几步反复做到那么多，带几句说明，手测按段看（丙）；步数多时放快
+		const total = Number(/(\d+)\s*(?:步|steps)/i.exec(text)?.[1] ?? 0);
+		if (total > steps.length) {
+			const says = [
+				"先把重连这一块读清楚。",
+				"退避写反了，**先改这里**再补测试。",
+				"换一条路：把补拉挪到握手之后。",
+				"检查一遍协议文档和手机端。",
+			];
+			const base = steps.length;
+			for (let i = base; i < total; i++)
+				steps.push({ ...(steps[i % base] as MockToolStep) });
+			for (let k = 0; k * 7 < total; k++)
+				(steps[k * 7] as MockToolStep).say = says[k % says.length];
+		}
+		await this.runToolSteps(
+			threadId,
+			steps,
+			/确认|confirm/i.test(text),
+			total > 30 ? this.delay / 10 : undefined,
+		);
 		await this.runTextReply(
 			threadId,
 			"改好了：退避与补拉两处都已调整，补了测试断言，检查通过。",
@@ -7921,11 +8329,21 @@ export class MockServer {
 
 	/**
 	 * agent 用 ask 提问（同真实 Core 的 html 表单）：选了、不回答、直接发消息三种结局都接得上；`cut` 时没等主人回答，另一条
-	 * 自动消息先到。
+	 * 自动消息先到；`long` 时选项又多又长。
 	 */
-	private async runAskTurn(threadId: string, cut: boolean) {
+	private async runAskTurn(
+		threadId: string,
+		cut: boolean,
+		long: boolean,
+		pictures: boolean,
+	) {
+		const longOptions = Array.from(
+			{ length: 6 },
+			(_, i) =>
+				`<label><input type="radio" name="store" value="more${i}"> 备选 ${i + 1}：沿用现在的存法，只在登录过期前十分钟换一次，换的时候旧的还能用三十秒，免得正在发的请求被拒</label>`,
+		).join("");
 		const question = "登录态存在哪里？";
-		const html = `<form><fieldset><legend>${question}</legend><label><input type="radio" name="store" value="sqlite" checked> SQLite：一个文件，不用另起服务</label><label><input type="radio" name="store" value="redis"> Redis：多个实例能共用</label></fieldset></form>`;
+		const html = `<form><p>两种都在 <a href="oryn://thread/${M9_IDS.spaceNeedsYou}">折叠运行线程</a> 里试过，对比写在 <code>web/src/realtime/socket.ts:42</code> 和 pr://oryn-demo/webapp/12。</p><p><a href="oryn://artifact/art_01JDNAVARIANTS000000000000">导航的几个方案</a></p><p><img src="docs/chart.png" alt="两种存法的读写耗时"></p><fieldset><legend>${question}</legend><label><input type="radio" name="store" value="sqlite" checked> SQLite：一个文件，不用另起服务${pictures ? ' <img src="docs/chart.png" alt="单机读写">' : ""}</label><label><input type="radio" name="store" value="redis"> Redis：多个实例能共用${pictures ? ' <img src="docs/chart.png" alt="多实例读写">' : ""}</label>${long ? longOptions : ""}</fieldset></form>`;
 		let after: string | undefined;
 		const run = async () => {
 			const id = `ui-${this.idSeq++}`;
@@ -7962,7 +8380,9 @@ export class MockServer {
 			const answer =
 				value === "redis"
 					? "Redis：多个实例能共用"
-					: "SQLite：一个文件，不用另起服务";
+					: value === "sqlite"
+						? "SQLite：一个文件，不用另起服务"
+						: `Other: ${value}`;
 			return {
 				result: {
 					content: [{ type: "text", text: JSON.stringify({ store: value }) }],
@@ -7983,6 +8403,14 @@ export class MockServer {
 					args: { html },
 					result: {},
 					run,
+					embeds: [
+						{
+							target: "docs/chart.png",
+							sha256: CHART_SHA,
+							size: 1257,
+							mime: "image/png",
+						},
+					],
 				},
 			],
 			false,
@@ -8039,8 +8467,8 @@ export class MockServer {
 		threadId: string,
 		steps: MockToolStep[],
 		confirmLast: boolean,
+		d = this.delay,
 	) {
-		const d = this.delay;
 		for (const [k, step] of steps.entries()) {
 			if (k === steps.length - 1 && confirmLast) {
 				const reqId = `ui-${this.idSeq++}`;
@@ -8096,7 +8524,11 @@ export class MockServer {
 			upd({ type: "toolcall_start", contentIndex: 1, block: { ...call } });
 			upd({ type: "toolcall_end", contentIndex: 1, toolCall: call });
 			const msg = assistant(
-				[{ type: "thinking", thinking: step.thinking }, call],
+				[
+					{ type: "thinking", thinking: step.thinking },
+					...(step.say ? [{ type: "text", text: step.say }] : []),
+					call,
+				],
 				ts,
 				{ stopReason: "toolUse", ...this.turnModel(threadId) },
 			);
@@ -8105,7 +8537,7 @@ export class MockServer {
 				messageId: mid,
 				message: msg,
 			});
-			this.commit(threadId, mid, this.appendEntry(threadId, msg));
+			this.commit(threadId, mid, this.appendEntry(threadId, msg, step.embeds));
 			this.frame(threadId, {
 				type: "tool_execution_start",
 				toolCallId,
@@ -8134,6 +8566,88 @@ export class MockServer {
 			});
 			await sleep(d * 4);
 		}
+	}
+
+	/** 工具审批：一条助手消息里并行几次调用，同时挂出几张卡，各等各的答复。 */
+	private async runApprovals(threadId: string, text: string) {
+		const asks = mockApprovals(text);
+		const ids = asks.map(() => `toolu_${this.idSeq++}`);
+		const shown = asks.flatMap((a, i) =>
+			a.detached
+				? []
+				: [{ type: "toolCall", id: ids[i], name: a.name, arguments: a.args }],
+		);
+		const msg = assistant(
+			[{ type: "text", text: "先看重连逻辑，再动手。" }, ...shown],
+			Date.now(),
+			{ stopReason: "toolUse", ...this.turnModel(threadId) },
+		);
+		const mid = `m${this.idSeq++}`;
+		this.frame(threadId, {
+			type: "message_start",
+			messageId: mid,
+			message: assistant([], Date.now(), {
+				stopReason: undefined,
+				...this.turnModel(threadId),
+			}),
+		});
+		this.frame(threadId, { type: "message_end", messageId: mid, message: msg });
+		this.commit(threadId, mid, this.appendEntry(threadId, msg));
+		await Promise.all(
+			asks.map(async (a, i) => {
+				const toolCallId = ids[i];
+				if (!a.detached)
+					this.frame(threadId, {
+						type: "tool_execution_start",
+						toolCallId,
+						toolName: a.name,
+						args: a.args,
+					});
+				const id = `ui-${this.idSeq++}`;
+				const req = {
+					type: "extension_ui_request",
+					id,
+					method: "select",
+					title: a.title,
+					options: a.options,
+					approval: true,
+					toolCallId,
+				};
+				this.pendingUi.set(threadId, [
+					...(this.pendingUi.get(threadId) ?? []),
+					req,
+				]);
+				this.frame(threadId, req);
+				this.refreshThreadState(threadId);
+				const res = await this.waitFor(id);
+				const ok = typeof res.value === "string" && res.value !== "Deny";
+				if (a.detached) return;
+				const result = {
+					content: [
+						{
+							type: "text",
+							text: ok ? "完成" : `Tool call denied by user: ${a.name}`,
+						},
+					],
+				};
+				this.frame(threadId, {
+					type: "tool_execution_end",
+					toolCallId,
+					toolName: a.name,
+					result,
+					isError: !ok,
+				});
+				this.appendEntry(threadId, {
+					role: "toolResult",
+					toolCallId,
+					toolName: a.name,
+					...result,
+					isError: !ok,
+					timestamp: Date.now(),
+				});
+			}),
+		);
+		await this.runTextReply(threadId, "知道了，按你的决定继续。");
 	}
 
 	/** 写作块示例。 */

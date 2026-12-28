@@ -24,6 +24,7 @@ import type * as RightPanelModule from "../components/thread/RightPanel";
 import type * as ThreadHeaderModule from "../components/thread/ThreadHeader";
 import { revealWhenReady } from "../components/transcript/reveal";
 import i18n from "../i18n";
+import { REVEAL_STATE } from "../lib/intent";
 import { getThreadStore, resetThreadStores } from "../state/stores";
 import type * as TranscriptModule from "../state/transcript";
 import type { TranscriptItem } from "../state/transcript";
@@ -326,6 +327,9 @@ beforeEach(() => {
 					打开通知
 				</Link>
 				<Link to={`/t/${ID}?item=3`}>普通跳转</Link>
+				<Link to={`/t/${ID}?item=3`} state={REVEAL_STATE}>
+					定位消息
+				</Link>
 				<Routes>
 					<Route
 						path="/t/:threadId"
@@ -428,6 +432,27 @@ describe("窄屏切标签保留阅读位置", () => {
 		settle();
 		expect(screen.getByTestId("transcript-pane")).toHaveAttribute("inert");
 		expect(anchor()).toEqual(before);
+	});
+
+	it("停在终端标签时搜到这条线程里的消息：切回对话，不回到底部，也不取消定位", async () => {
+		const el = scroller();
+		fireEvent.wheel(el, { deltaY: -120 });
+		el.scrollTop = maxTop(el) - 500;
+		settle();
+		switchTab("terminal");
+		const before = anchor();
+		const pending = revealWhenReady(ID, { entryId: "none", seq: 9999 }, 300);
+		let done = false;
+		void pending.then(() => {
+			done = true;
+		});
+		fireEvent.click(screen.getByText("定位消息"));
+		settle();
+		expect(screen.getByTestId("transcript-pane")).not.toHaveAttribute("inert");
+		expect(anchor()).toEqual(before);
+		await act(async () => {});
+		expect(done).toBe(false);
+		await pending;
 	});
 
 	it("点通知取代尚未完成的历史定位，迟到的旧条目不抢回阅读位置", async () => {

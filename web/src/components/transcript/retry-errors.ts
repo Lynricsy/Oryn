@@ -144,29 +144,3 @@ export function retryErrors(
 	flush(false);
 	return { lines, merged, recovered };
 }
-
-/** 失败原因的大类，用来在英文原文之外给一句说明；认不出时返回 undefined。 */
-export type ModelErrorKind = "rateLimit" | "auth" | "network" | "server";
-
-const KINDS: readonly [ModelErrorKind, RegExp][] = [
-	[
-		"rateLimit",
-		/^\D{0,20}(?:429|529)\b|rate.?limit|too many requests|overloaded/i,
-	],
-	[
-		"auth",
-		/^\D{0,20}40[13]\b|unauthori[sz]ed|invalid.{0,10}api.?key|authentication/i,
-	],
-	[
-		"network",
-		/\bE(?:CONN|TIMEDOUT|NOTFOUND|PIPE|AI_AGAIN)|socket|network|fetch failed|timed? ?out|connection (?:closed|reset|error)/i,
-	],
-	[
-		"server",
-		/^\D{0,20}5\d\d\b|internal server error|bad gateway|service unavailable/i,
-	],
-];
-
-export function modelErrorKind(message: string): ModelErrorKind | undefined {
-	return KINDS.find(([, re]) => re.test(message))?.[0];
-}

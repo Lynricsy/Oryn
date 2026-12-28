@@ -65,7 +65,7 @@ describe("computer_record 渲染器", () => {
 		expect(libraryFileUrl).not.toHaveBeenCalled();
 	});
 
-	it("存进文件库：内嵌 video 的 src 取 host.libraryFileUrl(id)，preload 为 none", () => {
+	it("存进文件库：内嵌 video 的 src 取 host.libraryFileUrl(id)，先取元数据显示首帧", () => {
 		const url = `/api/v1/assistant/files/${FILE_ID}/content`;
 		const libraryFileUrl = vi.fn(() => url);
 		render(
@@ -81,7 +81,7 @@ describe("computer_record 渲染器", () => {
 		const video = screen.getByTestId("record-video");
 		expect(video.tagName).toBe("VIDEO");
 		expect(video).toHaveAttribute("src", url);
-		expect(video).toHaveAttribute("preload", "none");
+		expect(video).toHaveAttribute("preload", "metadata");
 		expect(video).toHaveAttribute("controls");
 		expect(document.body).toHaveTextContent("1:23");
 		expect(document.body).toHaveTextContent("3.0 MB");

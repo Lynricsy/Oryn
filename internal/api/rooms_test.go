@@ -118,6 +118,24 @@ func TestRoomsAPI(t *testing.T) {
 	assert.Nil(t, got.Topic)
 
 	// 成员：换掉 Bob、加入 Cy；有人正在跑本房间的回合 → working
+	// 「自动回复」：缺省开着，关掉后留在列表里；缺字段、不在房间里的成员报错
+	member := "/api/v1/rooms/" + room.ID + "/members/"
+	r = e.do("PATCH", member+bob, c, map[string]any{"autoReply": false})
+	require.Equal(t, 200, r.status, string(r.body))
+	var auto struct {
+		Members []struct {
+			BotID     string `json:"botId"`
+			AutoReply bool   `json:"autoReply"`
+		} `json:"members"`
+	}
+	r.json(t, &auto)
+	require.Len(t, auto.Members, 2)
+	for _, m := range auto.Members {
+		assert.Equal(t, m.BotID != bob, m.AutoReply)
+	}
+	assert.Equal(t, 400, e.do("PATCH", member+bob, c, map[string]any{}).status)
+	assert.Equal(t, 404, e.do("PATCH", member+cy, c, map[string]any{"autoReply": false}).status)
+
 	r = e.do("PUT", "/api/v1/rooms/"+room.ID+"/members", c, map[string]any{"botIds": []string{ada, cy}})
 	require.Equal(t, 200, r.status, string(r.body))
 	got = roomJSON{}
@@ -211,6 +229,7 @@ func TestRoomsAPI(t *testing.T) {
 	assert.Equal(t, 409, r.status, string(r.body))
 	assert.Equal(t, "room_archived", r.code(t))
 	assert.Equal(t, 409, e.do("PUT", "/api/v1/rooms/"+room.ID+"/members", c, map[string]any{"botIds": []string{ada, bob}}).status)
+	assert.Equal(t, 409, e.do("PATCH", "/api/v1/rooms/"+room.ID+"/members/"+ada, c, map[string]any{"autoReply": false}).status)
 	listIDs := func(q string) []string {
 		r := e.do("GET", "/api/v1/rooms"+q, c, nil)
 		require.Equal(t, 200, r.status, string(r.body))

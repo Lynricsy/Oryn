@@ -28,10 +28,10 @@ import {
 	useAgentAvatars,
 	useRoleIdentities,
 } from "../../../api/identity-queries";
+import { ApplyStatusBanner } from "../../../components/settings/ApplyStatusBanner";
 import { AvatarEditor } from "../../../components/settings/AvatarEditor";
 import {
 	AgentErrorText,
-	AgentPageHead,
 	AvatarRow,
 	CodeField,
 	ConfirmDeleteDialog,
@@ -418,7 +418,7 @@ export default function SubagentsPage(): ReactNode {
 
 	return (
 		<>
-			<AgentPageHead />
+			<ApplyStatusBanner />
 			<LoadError query={configFile} />
 			<Group
 				id="subagents-bundled"
@@ -435,7 +435,6 @@ export default function SubagentsPage(): ReactNode {
 						)}
 					</GroupList>
 				)}
-				<GroupNote>{t("agentPages.subagents.bundledHint")}</GroupNote>
 			</Group>
 			<Group
 				id="subagents-custom"
@@ -501,7 +500,6 @@ export default function SubagentsPage(): ReactNode {
 						})}
 					</GroupList>
 				)}
-				<GroupNote>{t("agentPages.subagents.customHint")}</GroupNote>
 			</Group>
 			{orphans.length > 0 && (
 				<Group title={t("agentPages.subagents.orphansTitle")}>

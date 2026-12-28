@@ -94,9 +94,13 @@ describe("设置：常用语与习惯", () => {
 		});
 		await waitFor(() => expect(learning).not.toBeDisabled());
 		expect(learning).toBeChecked();
-		expect(
-			screen.getByText(t("composerSettings.learningHint")),
-		).toHaveTextContent(/不会发给模型.*90 天/);
+		const tip = screen.getByRole("button", {
+			name: t("ui.tipOf", { name: t("composerSettings.learning") }),
+		});
+		fireEvent.click(tip);
+		expect(await screen.findByRole("tooltip")).toHaveTextContent("不发给模型");
+		expect(screen.getByText("90 天没再用就删")).toBeVisible();
+		fireEvent.click(tip);
 		fireEvent.click(learning);
 		await waitFor(() =>
 			expect(

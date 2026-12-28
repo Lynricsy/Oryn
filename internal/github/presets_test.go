@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/secrets"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
@@ -121,13 +122,13 @@ func TestPresetTemplateVariablesRendered(t *testing.T) {
 			assert.Contains(t, out, "v1.2.3")
 			assert.Contains(t, out, "https://github.com/acme/widgets/actions/runs/1")
 		default:
-			out = triggerPrompt(trig, ev)
+			out = triggerPrompt(trig, ev, triggerAuthors{author: relWriter, sender: relWriter})
 			assert.Contains(t, out, "#7")
 		}
 		assert.Contains(t, out, "acme/widgets")
 		assert.Empty(t, leftover.FindAllString(out, -1), "%s：有渲染器不替换的模板变量", p.ID)
 	}
-	assert.Contains(t, triggerPrompt(db.GithubTrigger{Prompt: triagePrompt(), AutocloseHours: &hours}, ev), "auto-close in 9 hours",
+	assert.Contains(t, triggerPrompt(db.GithubTrigger{Prompt: triagePrompt(), AutocloseHours: &hours}, ev, triggerAuthors{author: relWriter, sender: relWriter}), "auto-close in 9 hours",
 		"自动关闭说明里的小时数取规则配置")
 	assert.NotContains(t, finalizedReply(), "{{", "终态回帖原样发出，不能有模板变量")
 }
@@ -220,4 +221,12 @@ func TestStripLeadingComment(t *testing.T) {
 	assert.Equal(t, "body", stripLeadingComment("  <!--\nx\n-->\n\nbody"))
 	assert.Equal(t, "no comment", stripLeadingComment("no comment"))
 	assert.Equal(t, "<!-- unterminated", stripLeadingComment("<!-- unterminated"))
+}
+
+// 触发规则的提示词是主人写的，其中的密钥引用照常生效；议题与评论是别人写的，不算主人授权。
+func TestTriggerPromptSecretMentions(t *testing.T) {
+	ev := triggerEvent{repo: "acme/widgets", issue: hookIssue{Number: 7, Title: "@s:from-title"}}
+	out := triggerPrompt(db.GithubTrigger{Prompt: "use @s:mine"}, ev, triggerAuthors{author: relWriter, sender: relWriter})
+	assert.Equal(t, []string{"mine"}, secrets.ChatMentions(out))
+	assert.Contains(t, out, "@ s:from-title")
 }

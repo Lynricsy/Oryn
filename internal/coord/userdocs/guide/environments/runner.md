@@ -43,7 +43,7 @@ Runner 令牌（`ort_…`）在控制面只存哈希。令牌与信任关系的�
 
 ## 建立并启动 Runner
 
-1. 在「设置 → Runner」里新建一个 Runner，或在你的电脑上运行：
+1. 在「设置 → 运行节点」里新建一个 Runner，或在你的电脑上运行：
 
    ```bash
    oryn runner create laptop
@@ -188,7 +188,7 @@ Runner 线程与其它环境一样使用中央配置（模型、角色、技能�
 
 ## 删除 Runner
 
-在「设置 → Runner」里删除 Runner 即吊销令牌，已连着的连接会被断开。等价命令：
+在「设置 → 运行节点」里删除 Runner 即吊销令牌，已连着的连接会被断开。等价命令：
 
 ```bash
 oryn runner rm <名称或 id>

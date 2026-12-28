@@ -31,8 +31,10 @@ func (s *Service) ImageHistory(ctx context.Context, threadID string, in ImageHis
 		return out, errf(CodeInvalidComposerDraft, "image must be a hex sha256")
 	}
 	q := s.st.Reader()
-	if _, err := q.GetThread(ctx, threadID); err != nil {
-		return out, err
+	if threadID != HomeComposerID { // 首页还没有对话：自己没发过，只看别处
+		if _, err := q.GetThread(ctx, threadID); err != nil {
+			return out, err
+		}
 	}
 	w := withheldWriter{q: q, scope: threadID}
 	// 删掉的、别的对话的附件一样对待：不说明是哪一种
@@ -130,7 +132,7 @@ func (s *Service) ImageHistory(ctx context.Context, threadID string, in ImageHis
 
 // sentContent 报告转录里有没有这张图：字节相同的，或家族里从聊天取来的那张。
 func (s *Service) sentContent(ctx context.Context, threadID string, contents map[string]bool, in ImageHistoryInput) (bool, error) {
-	if len(contents) == 0 && (in.Image == "" || in.Masked) {
+	if threadID == HomeComposerID || len(contents) == 0 && (in.Image == "" || in.Masked) {
 		return false, nil
 	}
 	sums, err := s.st.Reader().ListThreadBlobs(ctx, threadID)

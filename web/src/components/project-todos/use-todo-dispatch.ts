@@ -12,11 +12,24 @@ import {
 	type ProjectTodo,
 	projectTodoKeys,
 } from "../../api/project-todos-queries";
+import { inert } from "../../lib/ask-secret";
 import { createThread } from "../../state/actions";
 import { showToast } from "../../state/toasts";
 import { uiStore } from "../../state/ui";
 import { addPendingPrompt } from "../transcript/pending-prompt";
 import { describeError } from "../ui/primitives";
+
+/**
+ * 待办作为主人的消息发出时的文字。不是主人登记的、协调者改过文字的、助手最后动过的，其中的密钥引用不算主人授权
+ * （主人后来改过也一样：分不清哪几个字是谁写的）。线程里的 agent 改不了别人登记的，只能勾选。
+ */
+export function todoPrompt(todo: ProjectTodo): string {
+	const own =
+		todo.origin === "owner" &&
+		todo.spaceEditedAt === undefined &&
+		todo.lastEdit?.by !== "assistant";
+	return own ? todo.text : inert(todo.text);
+}
 
 export function useTodoDispatch(projectId: string): {
 	prefill(todo: ProjectTodo): void;
@@ -32,7 +45,7 @@ export function useTodoDispatch(projectId: string): {
 		prefill: (todo) => {
 			uiStore
 				.getState()
-				.seedHome({ text: todo.text, projectId, todoId: todo.id });
+				.seedHome({ text: todoPrompt(todo), projectId, todoId: todo.id });
 			navigate("/");
 		},
 		startThread: async (todo) => {
@@ -41,11 +54,11 @@ export function useTodoDispatch(projectId: string): {
 			try {
 				const thread = await createThread({
 					projectId,
-					prompt: todo.text,
+					prompt: todoPrompt(todo),
 					executor: { kind: "new_orb" },
 					todoId: todo.id,
 				});
-				addPendingPrompt(thread.id, todo.text);
+				addPendingPrompt(thread.id, todoPrompt(todo));
 				void qc.invalidateQueries({
 					queryKey: projectTodoKeys.list(projectId),
 				});

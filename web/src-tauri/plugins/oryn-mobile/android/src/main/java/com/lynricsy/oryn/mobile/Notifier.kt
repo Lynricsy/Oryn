@@ -35,10 +35,10 @@ object Notifier {
   const val EXTRA_OPTION = "com.lynricsy.oryn.mobile.OPTION"
 
   /**
-   * 点了作答按钮之后通知的状态：提交中（去掉按钮防连点）、已作答（4 秒后消失）、已在别处作答、
+   * 点了作答按钮之后通知的状态：提交中（去掉按钮防连点）、已作答（4 秒后消失）、已在别处作答、已过期、
    * 可重试的失败（保留原文与按钮）、不可重试的失败（保留原文、去掉按钮）。各状态点通知本身都仍打开线程。
    */
-  enum class State { SENDING, ANSWERED, ELSEWHERE, RETRY, FAILED }
+  enum class State { SENDING, ANSWERED, ELSEWHERE, EXPIRED, RETRY, FAILED }
 
   /** 渠道名跟随 `lang`（壳传入的界面语言），缺省按系统语言。线程与系统通知（预算、定时）共用这一个渠道。 */
   fun channelName(lang: String?): String = if (isZh(lang)) "通知" else "Notifications"
@@ -65,7 +65,8 @@ object Notifier {
     return when (state) {
       State.SENDING -> if (zh) "正在提交…" else "Sending…"
       State.ANSWERED -> if (zh) "已作答" else "Answered"
-      State.ELSEWHERE -> if (zh) "已在别处作答" else "Already answered elsewhere"
+      State.ELSEWHERE -> if (zh) "已处理过或已过期" else "Already answered or expired"
+      State.EXPIRED -> if (zh) "已过期，没有执行" else "Expired. Nothing was run."
       State.RETRY, State.FAILED -> if (zh) "作答失败，点按打开 Oryn" else "Couldn't answer. Tap to open Oryn."
     }
   }
@@ -77,10 +78,10 @@ object Notifier {
     else -> action.label
   }
 
-  /** 某状态下的正文：已作答 / 已在别处作答只显示状态；提交中与失败在原文后加一行状态。 */
+  /** 某状态下的正文：已作答 / 已在别处作答 / 已过期只显示状态；提交中与失败在原文后加一行状态。 */
   fun stateBody(body: String, state: State?, lang: String?): String = when (state) {
     null -> body
-    State.ANSWERED, State.ELSEWHERE -> stateText(state, lang)
+    State.ANSWERED, State.ELSEWHERE, State.EXPIRED -> stateText(state, lang)
     else -> listOf(body, stateText(state, lang)).filter { it.isNotEmpty() }.joinToString("\n")
   }
 

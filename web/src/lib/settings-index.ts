@@ -3,11 +3,16 @@
  * `id` 同时是那一行的 DOM id（workbench 的 `GroupRow` / `Group` 的 `id`，类型取自这里，写错编译不过）；
  * 名称取界面文案 `labelKey`，`keywords` 是不翻译的中英文叫法，空格分隔。只收固定存在的行，逐条数据不进表。
  */
-import type { SettingsSection } from "../pages/settings/registry";
+import {
+	SETTINGS_ENTRIES,
+	type SettingsEntry,
+	type SettingsEntryId,
+	settingsPath,
+} from "../pages/settings/registry";
 
 interface RowSpec {
 	id: string;
-	page: SettingsSection;
+	page: SettingsEntryId;
 	/** 行在分区的某个标签或子页里：接在 `/settings/<page>` 后面的地址 */
 	at?: string;
 	labelKey: string;
@@ -135,7 +140,7 @@ export const SETTINGS_ROWS = [
 		id: "new-thread-target",
 		page: "input",
 		labelKey: "identity.newThreadTitle",
-		keywords: "新对话 默认 bot 助手 new thread default",
+		keywords: "新对话默认对象 bot 助手 new thread default target",
 	},
 	{
 		id: "shortcuts",
@@ -336,7 +341,7 @@ export const SETTINGS_ROWS = [
 		id: "agent-identity",
 		page: "agent-models",
 		labelKey: "identity.agentTitle",
-		keywords: "身份 头像 名字 identity avatar name",
+		keywords: "默认 agent 身份 头像 名字 default agent identity avatar name",
 	},
 	{
 		id: "default-thinking",
@@ -354,7 +359,7 @@ export const SETTINGS_ROWS = [
 		id: "other-roles",
 		page: "agent-models",
 		labelKey: "agentPages.roles.othersTitle",
-		keywords: "角色 模型 role model",
+		keywords: "其他角色 模型 other roles model",
 	},
 	{
 		id: "provider-models",
@@ -372,7 +377,8 @@ export const SETTINGS_ROWS = [
 		id: "spotlight-enabled",
 		page: "agent-extensions",
 		labelKey: "spotlightSettings.enabled",
-		keywords: "实验 启用 开关 enable experiment",
+		keywords:
+			"精简工具输出 实验功能 启用 开关 trim tool output experimental enable experiment",
 	},
 	{
 		id: "spotlight-options",
@@ -473,12 +479,14 @@ export const SETTINGS_ROWS = [
 	{
 		id: "system-jobs",
 		page: "automations",
+		at: "?view=system",
 		labelKey: "automation.jobs.title",
 		keywords: "后台 作业 jobs background",
 	},
 	{
 		id: "action-log",
 		page: "automations",
+		at: "?view=system",
 		labelKey: "automation.log",
 		keywords: "操作 记录 日志 log history",
 	},
@@ -498,7 +506,7 @@ export const SETTINGS_ROWS = [
 		id: "idle-reclaim",
 		page: "server",
 		labelKey: "serverSettings.groups.idle",
-		keywords: "空闲 冻结 停机 回收 idle freeze stop",
+		keywords: "空闲 离开时长 冻结 停机 回收 idle away after freeze stop",
 	},
 	{
 		id: "data-retention",
@@ -559,6 +567,18 @@ export const SETTINGS_ROWS = [
 		page: "git",
 		labelKey: "github.identity.title",
 		keywords: "github 账号 授权 account authorize",
+	},
+	{
+		id: "github-user",
+		page: "git",
+		labelKey: "github.identity.user",
+		keywords: "github 我的账号 连接 授权 connect account",
+	},
+	{
+		id: "github-agent",
+		page: "git",
+		labelKey: "github.identity.agent",
+		keywords: "github agent 账号 连接 授权 connect account",
 	},
 	{
 		id: "github-oauth",
@@ -823,7 +843,8 @@ export function searchTerms(query: string): string[] {
 /** 行所在的地址，带锚点。 */
 export function settingsRowPath(row: SettingsRow): string {
 	const at = "at" in row ? row.at : "";
-	return `/settings/${row.page}${at}#${row.id}`;
+	const entry = SETTINGS_ENTRIES.find((e) => e.id === row.page);
+	return `${settingsPath(entry as SettingsEntry)}${at}#${row.id}`;
 }
 
 /**

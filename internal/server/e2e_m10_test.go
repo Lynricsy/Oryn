@@ -226,7 +226,7 @@ func TestE2EM10Stats(t *testing.T) {
 	assert.False(t, e.hasThread, "体里没有 thread")
 	assert.Empty(t, e.Thread.ID)
 	assert.Equal(t, "今日预算已超出", e.Title)
-	assert.Equal(t, "http://localhost/stats/usage", e.URL)
+	assert.Equal(t, "http://localhost/stats/quota", e.URL)
 	assert.True(t, e.sigOK, "签名与 X-Oryn-Event 正确")
 
 	type notification struct {
@@ -253,7 +253,7 @@ func TestE2EM10Stats(t *testing.T) {
 	rows := budgetRows()
 	require.Len(t, rows, 1)
 	assert.Nil(t, rows[0].ThreadID)
-	assert.Equal(t, "/stats/usage", rows[0].URL)
+	assert.Equal(t, "/stats/quota", rows[0].URL)
 	nid, unread := rows[0].ID, list.Unread
 
 	a := s.dial()

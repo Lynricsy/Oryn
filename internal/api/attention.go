@@ -21,5 +21,8 @@ func (s *Server) GetAssistantAttention(w http.ResponseWriter, r *http.Request, p
 		writeCoordErr(w, r, err)
 		return
 	}
+	if botID == "" && s.DiskLow != nil {
+		out.DiskLow = s.DiskLow()
+	}
 	WriteJSON(w, http.StatusOK, out)
 }

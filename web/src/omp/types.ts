@@ -55,6 +55,10 @@ export interface OrynPromptExtras {
 		edited: boolean;
 		kept?: string;
 	};
+	/** 先旁问：在旁边回答、不打断主任务；不能旁问时控制面按引导发（见 docs/protocol.md「旁问」）。 */
+	orynAside?: boolean;
+	/** 「改成引导」对应的那条旁问：正文以控制面存的问题为准，一条只能改一次。 */
+	orynAsideSteer?: string;
 }
 
 /** rpc-types 的 `RpcResponse` 联合里缺失的应答类型（以 `Rpc*Result` 为准补齐）。 */

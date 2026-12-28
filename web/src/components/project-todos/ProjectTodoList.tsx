@@ -31,7 +31,7 @@ import {
 	useUpdateProjectTodo,
 } from "../../api/project-todos-queries";
 import { confirmAction } from "../../lib/confirm";
-import { clearSent } from "../../lib/dialog-draft";
+import { clearSent, useSettle } from "../../lib/dialog-draft";
 import { useImeComposition } from "../../lib/ime";
 import { parseTitleCard } from "../../lib/title";
 import { useProjectThreads } from "../../pages/projects/project-threads";
@@ -50,7 +50,7 @@ import {
 } from "../ui/primitives";
 import { EmptyLine, LoadError, Skeleton } from "../ui/QueryState";
 import { TodoSpaceEditsDialog } from "./TodoSpaceEdits";
-import { useTodoDispatch } from "./use-todo-dispatch";
+import { todoPrompt, useTodoDispatch } from "./use-todo-dispatch";
 
 const MAX_TEXT = 2000;
 
@@ -108,7 +108,7 @@ export function ProjectTodoList({
 	/** 把待办原文发到当前线程（agent 忙时排队），再把待办挂到这个线程：之后它交付时自动勾选。 */
 	const sendHere = async (todo: ProjectTodo, to: string) => {
 		try {
-			await sendGeneratedPrompt(to, todo.text);
+			await sendGeneratedPrompt(to, todoPrompt(todo));
 		} catch (e) {
 			showToast({ text: describeError(e, t), tone: "err" });
 			return;
@@ -223,7 +223,9 @@ export function ProjectTodoList({
 							onDone={() =>
 								update.mutate({ id: todo.id, patch: { done: true } })
 							}
-							onEdit={(text) => update.mutate({ id: todo.id, patch: { text } })}
+							onEdit={(text) =>
+								update.mutateAsync({ id: todo.id, patch: { text } })
+							}
 						/>
 					))}
 				</ul>
@@ -359,7 +361,8 @@ function OpenRow({
 	/** 菜单里「编辑」之后的各项（「编辑」由行自己处理） */
 	menu: MenuItem[];
 	onDone(): void;
-	onEdit(text: string): void;
+	/** 没存成时抛错（原因已提示） */
+	onEdit(text: string): Promise<unknown>;
 	/** 菜单之前的行尾按钮 */
 	actions?: ReactNode;
 }): ReactNode {
@@ -423,10 +426,8 @@ function OpenRow({
 					<TodoEditor
 						initial={todo.text}
 						label={t("common.edit")}
-						onDone={(text) => {
-							setEditing(false);
-							if (text && text !== todo.text) onEdit(text);
-						}}
+						onSave={onEdit}
+						onClose={() => setEditing(false)}
 					/>
 				) : expandable ? (
 					<button
@@ -613,28 +614,58 @@ function useTodoKeys(onEnter: () => void, onEscape: () => void) {
 	};
 }
 
-/** 编辑态：初值为全文；Enter 或失焦时交回去空白后的文字（调用方决定是否保存），Esc 交回原文（不保存）。 */
+/**
+ * 编辑态：初值为全文。Enter 或失焦时保存，存好了才关；没存成时字留着，再按 Enter 重试；保存途中又改过的也留着。
+ * Esc 放弃。
+ */
 function TodoEditor({
 	initial,
 	label,
-	onDone,
+	onSave,
+	onClose,
 }: {
 	initial: string;
 	label: string;
-	onDone(text: string): void;
+	onSave(text: string): Promise<unknown>;
+	onClose(): void;
 }): ReactNode {
 	const [text, setText] = useState(initial);
-	// Enter / Esc 之后输入框随即卸载，可能再来一次失焦：只结算一次
-	const settled = useRef(false);
-	const settle = (value: string) => {
-		if (settled.current) return;
-		settled.current = true;
-		onDone(value);
+	const latest = useRef(text);
+	latest.current = text;
+	const saved = useRef(initial.trim());
+	// 关了之后输入框卸载，可能再来一次失焦
+	const closed = useRef(false);
+	const busy = useRef(false);
+	/** 等保存时又按了回车或失焦：存完接着存后改的 */
+	const again = useRef(false);
+	const close = () => {
+		closed.current = true;
+		onClose();
 	};
-	const { imeBlur, ...keys } = useTodoKeys(
-		() => settle(text.trim()),
-		() => settle(initial),
-	);
+	const settle = useSettle(text.trim(), close);
+	const save = async (): Promise<void> => {
+		if (closed.current) return;
+		if (busy.current) {
+			again.current = true;
+			return;
+		}
+		const sent = latest.current.trim();
+		if (!sent || sent === saved.current) return close();
+		busy.current = true;
+		again.current = false;
+		try {
+			await onSave(sent);
+		} catch {
+			return;
+		} finally {
+			busy.current = false;
+		}
+		saved.current = sent;
+		if (closed.current) return;
+		if (again.current && latest.current.trim() !== sent) return save();
+		settle(sent);
+	};
+	const { imeBlur, ...keys } = useTodoKeys(() => void save(), close);
 	return (
 		<textarea
 			// biome-ignore lint/a11y/noAutofocus: 用户刚点了「编辑」，焦点应落在输入框
@@ -647,7 +678,7 @@ function TodoEditor({
 			onChange={(e) => setText(e.target.value)}
 			onBlur={() => {
 				imeBlur();
-				settle(text.trim());
+				void save();
 			}}
 			{...keys}
 		/>
@@ -676,7 +707,11 @@ function AddRow({
 		() => {
 			const text = draft.trim();
 			if (!text || create.isPending) return;
-			create.mutate(text, { onSuccess: () => setDraft(clearSent(draft, "")) });
+			// 用 mutateAsync：换页后 `mutate` 的回调不再执行，发出去的草稿会留下来
+			create.mutateAsync(text).then(
+				() => setDraft(clearSent(draft, "")),
+				() => undefined, // 已提示，草稿留着
+			);
 		},
 		() => {
 			setDraft("");

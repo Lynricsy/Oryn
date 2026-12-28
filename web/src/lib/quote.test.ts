@@ -14,6 +14,12 @@ describe("normalizeQuote", () => {
 		);
 	});
 
+	it("引用里的密钥引用不生效，回复里主人写的照旧", () => {
+		expect(
+			composeQuoted(normalizeQuote("用 @s:github-token 推送"), "用 @s:mine"),
+		).toBe("> 用 @ s:github-token 推送\n\n用 @s:mine");
+	});
+
 	it("只有空白时为空串", () => {
 		expect(normalizeQuote(" \n\t\n")).toBe("");
 	});

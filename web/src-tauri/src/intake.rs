@@ -98,6 +98,9 @@ pub fn meta_event(s: &ShareIntake) -> Value {
     if let Some(note) = &s.note {
         share["note"] = json!(note);
     }
+    if let Some(at) = s.maybe_sent_at {
+        share["maybeSentAt"] = json!(at);
+    }
     json!({"type": "share", "share": share})
 }
 
@@ -665,6 +668,7 @@ pub fn from_paths(
         rejected,
         target: None,
         note: None,
+        maybe_sent_at: None,
     }
 }
 
@@ -869,6 +873,7 @@ mod tests {
             }],
             target: None,
             note: None,
+            maybe_sent_at: None,
         }
     }
 
@@ -1199,6 +1204,7 @@ mod tests {
             let mut s = intake(dir.path(), id, &["a.txt"]);
             s.source = ShareSource::Extension;
             s.note = Some("记一下".into());
+            s.maybe_sent_at = Some(1_766_707_200_000);
             s
         };
         assert!(r.intake.is_idle());
@@ -1206,6 +1212,7 @@ mod tests {
         let first = r.intake.process(None, Lang::En).await.unwrap();
         assert_eq!(first["share"]["source"], "extension");
         assert_eq!(first["share"]["note"], "记一下");
+        assert_eq!(first["share"]["maybeSentAt"], 1_766_707_200_000_i64);
         // 扫描又发来同一个：不作废、不重发
         r.intake.received(ext(S1));
         assert!(!r.intake.has_incoming());

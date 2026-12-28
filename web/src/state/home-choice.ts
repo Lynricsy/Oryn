@@ -9,6 +9,7 @@ import type { Schemas } from "../api/client";
 import type { BoxPick } from "../components/boxes/box-model";
 import type { Target } from "../components/composer/RoleCapsule";
 import type { RunnerPick } from "../components/runner/RunnerPicker";
+import type { ReviewChoice } from "../lib/review-pick";
 
 export const HOME_CHOICE_KEY = "oryn.home.choice";
 
@@ -26,6 +27,8 @@ export interface HomeChoice {
 	linked: { projectId: string; ids: string[] } | null;
 	/** 选的对象；没选时跟随设置里的默认对象 */
 	target: Target | null;
+	/** 做完换人查 */
+	review: ReviewChoice;
 }
 
 const DEFAULTS: HomeChoice = {
@@ -36,6 +39,7 @@ const DEFAULTS: HomeChoice = {
 	profile: null,
 	linked: null,
 	target: null,
+	review: { on: false },
 };
 
 function load(): HomeChoice {

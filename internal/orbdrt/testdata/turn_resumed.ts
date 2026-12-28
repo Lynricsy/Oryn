@@ -1,0 +1,67 @@
+// 加载实际扩展，按给定的步骤驱动本地 orbd.sock：收尾之后没有新的用户消息又接着干。
+// 用法：bun testdata/turn_resumed.ts <oryn-orb.ts> <仓库> <步骤…>
+//   user:<id> 用户消息 · say 助手回复 · write:<文件> 用 bash 写文件 · read 只读工具 · skill 技能开启的一轮
+//   pause 等后台任务（agent_end 带 willContinue）· end 收尾 · restart 换一个 agent 进程
+import { writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+
+const [extension = "", repo = "", ...steps] = process.argv.slice(2);
+type Handler = (event: unknown, ctx: unknown) => unknown;
+let handlers = new Map<string, Handler[]>();
+const zod: unknown = new Proxy(() => {}, { get: () => zod, apply: () => zod });
+const mod = await import(resolve(extension));
+function start() {
+	handlers = new Map();
+	mod.default({
+		zod,
+		registerTool() {},
+		on: (type: string, h: Handler) => handlers.set(type, [...(handlers.get(type) ?? []), h]),
+	});
+}
+
+type Entry = { id: string; parentId?: string; type: string; customType?: string; message?: { role: string } };
+const entries = new Map<string, Entry>();
+let leaf: Entry | undefined;
+const ctx = {
+	agent: { kind: "main" },
+	sessionManager: {
+		getLeafEntry: () => leaf,
+		getLeafId: () => leaf?.id,
+		getEntry: (id: string) => entries.get(id),
+	},
+};
+let n = 0;
+function append(e: Omit<Entry, "id" | "parentId">, id = `e${++n}`) {
+	leaf = { ...e, id, parentId: leaf?.id };
+	entries.set(id, leaf);
+	return e.message;
+}
+const reply = (role: string) => append({ type: "message", message: { role } });
+async function emit(type: string, data = {}) {
+	for (const h of handlers.get(type) ?? []) await h({ type, ...data }, ctx);
+}
+async function tool(toolName: string, run: () => void) {
+	const call = { toolName, toolCallId: `c${++n}`, input: {} };
+	reply("assistant");
+	await emit("tool_call", call);
+	void emit("tool_execution_start", call);
+	run();
+	reply("toolResult");
+}
+
+start();
+for (const step of steps) {
+	const [op, arg = ""] = step.split(":");
+	if (op === "user") await emit("message_end", { message: append({ type: "message", message: { role: "user" } }, arg) });
+	else if (op === "skill") append({ type: "custom_message", customType: "skill-prompt" });
+	else if (op === "say") reply("assistant");
+	else if (op === "read") await tool("read", () => {});
+	else if (op === "write") await tool("bash", () => writeFileSync(join(repo, arg), `${step} ${n}\n`));
+	else if (op === "pause") await emit("agent_end", { willContinue: true });
+	else if (op === "end") await emit("agent_end");
+	else if (op === "restart") {
+		await emit("session_shutdown");
+		start();
+	} else throw new Error(`未知步骤 ${step}`);
+}
+await emit("session_shutdown");

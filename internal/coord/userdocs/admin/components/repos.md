@@ -27,7 +27,7 @@
 
 ## 设置镜像上限与磁盘保护
 
-`orynd.yaml` 的 `repos` 段控制镜像占用的磁盘：`max_mirror_gb`（单个镜像，缺省 5）、`max_lfs_cache_gb`（LFS 缓存合计，缺省 2）、`min_free_gb`（数据盘至少保留的可用空间，缺省 2）。三个上限都可以在「设置 → 控制面」里覆盖，改完不用重启。各键的完整说明见[配置控制面](skill://oryn-docs/admin/install/control-plane.md)。
+`orynd.yaml` 的 `repos` 段控制镜像占用的磁盘：`max_mirror_gb`（单个镜像，缺省 5）、`max_lfs_cache_gb`（LFS 缓存合计，缺省 2）、`min_free_gb`（数据盘至少保留的可用空间，缺省 2）。三个上限都可以在「设置 → 回收与存储」里覆盖，改完不用重启。各键的完整说明见[配置控制面](skill://oryn-docs/admin/install/control-plane.md)。
 
 磁盘保护的做法：
 

@@ -217,6 +217,17 @@ func (s *Server) setWithheld(w http.ResponseWriter, r *http.Request, id string, 
 
 // RecordComposerDerivation 对应 `POST /api/v1/threads/{id}/composer-draft/derivations`。
 func (s *Server) RecordComposerDerivation(w http.ResponseWriter, r *http.Request, id apigen.ThreadIDPath) {
+	if validDraftThread(w, id) {
+		s.recordDerivation(w, r, id)
+	}
+}
+
+// RecordHomeComposerDerivation 是首页输入框的来源登记。
+func (s *Server) RecordHomeComposerDerivation(w http.ResponseWriter, r *http.Request) {
+	s.recordDerivation(w, r, threads.HomeComposerID)
+}
+
+func (s *Server) recordDerivation(w http.ResponseWriter, r *http.Request, id string) {
 	svc, ok := s.threadsSvc(w)
 	if !ok {
 		return
@@ -242,6 +253,17 @@ func (s *Server) RecordComposerDerivation(w http.ResponseWriter, r *http.Request
 
 // GetComposerImageHistory 对应 `GET /api/v1/threads/{id}/composer-draft/image-history`。
 func (s *Server) GetComposerImageHistory(w http.ResponseWriter, r *http.Request, id apigen.ThreadIDPath, params apigen.GetComposerImageHistoryParams) {
+	if validDraftThread(w, id) {
+		s.imageHistory(w, r, id, params)
+	}
+}
+
+// GetHomeComposerImageHistory 是首页输入框里的图。
+func (s *Server) GetHomeComposerImageHistory(w http.ResponseWriter, r *http.Request, params apigen.GetHomeComposerImageHistoryParams) {
+	s.imageHistory(w, r, threads.HomeComposerID, apigen.GetComposerImageHistoryParams(params))
+}
+
+func (s *Server) imageHistory(w http.ResponseWriter, r *http.Request, id string, params apigen.GetComposerImageHistoryParams) {
 	svc, ok := s.threadsSvc(w)
 	if !ok {
 		return

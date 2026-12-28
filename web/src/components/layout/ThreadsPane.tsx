@@ -51,10 +51,13 @@ import { openShellDialog } from "../../state/shell-dialog";
 import { TAIL_ENTRIES, useIndex } from "../../state/stores";
 import { uiStore, useUi } from "../../state/ui";
 import { Waited } from "../attention/Waited";
+import { useThreadFace } from "../rail/thread-face";
+import { approvalLine } from "../thread/approval-title";
 import { threadRowGroups } from "../thread/thread-row-menu";
 import { AgentAvatar, agentStateLabel } from "../transcript/AgentAvatar";
 import type { AgentVisualState } from "../ui/AgentStatusAvatar";
 import { Badge, ProjectBadge, ProjectMark } from "../ui/data";
+import { IdentityAvatar } from "../ui/IdentityAvatar";
 import { Icon } from "../ui/icons";
 import { IconButton, ThreadStateIcon } from "../ui/primitives";
 import { EmptyLine } from "../ui/QueryState";
@@ -76,6 +79,7 @@ import {
 	useNow,
 	usePaneLink,
 } from "./pane-parts";
+import { ReviewBranch, ReviewMark } from "./ReviewBranch";
 
 type Project = Schemas["Project"];
 type ThreadSubagent = Schemas["ThreadSubagent"];
@@ -351,6 +355,26 @@ function ThreadLink({
 	);
 }
 
+/** 标题没带图标时，图标的位置放在做这件事的 role 的头像；没有记录就是默认 Agent 的。和图标同样大。 */
+function RowFace({ thread }: { thread: Thread }): ReactNode {
+	const face = useThreadFace(thread);
+	return (
+		<span
+			aria-hidden
+			data-row-face={face.of}
+			title={face.name}
+			className="inline-flex h-4 w-4 shrink-0 overflow-hidden rounded-xs"
+		>
+			<IdentityAvatar
+				identity={face.identity}
+				of={face.of}
+				size={16}
+				{...(face.glyph ? { glyph: face.glyph } : {})}
+			/>
+		</span>
+	);
+}
+
 export const ThreadRow = memo(function ThreadRow({
 	thread,
 	childMap,
@@ -359,7 +383,10 @@ export const ThreadRow = memo(function ThreadRow({
 	now,
 	time,
 	project,
+	inbox,
 }: {
+	/** 在「需要你」里：只写问题，不挂审查行 */
+	inbox?: boolean;
 	thread: Thread;
 	/** 父线程 id → 子线程；每一层都从这里取，fork 再 fork 的后代逐级缩进 */
 	childMap?: ReadonlyMap<string, Thread[]>;
@@ -387,7 +414,10 @@ export const ThreadRow = memo(function ThreadRow({
 	const input = useNotifications((s) =>
 		waiting ? waitingInputOf(s.items, thread) : undefined,
 	);
-	const question = input ? input.body || input.quickAnswer?.question : "";
+	const question =
+		input &&
+		(approvalLine(input.quickAnswer?.question, input.body, t) ??
+			(input.body || input.quickAnswer?.question));
 	const rawKids = childMap?.get(thread.id);
 	let seen: Set<string> | undefined;
 	let kids: Thread[] | undefined;
@@ -418,13 +448,20 @@ export const ThreadRow = memo(function ThreadRow({
 						// 上卷到子孙的出错时不是自身的原因；只有自身出错才看自身的 error（崩溃 → 「上一轮异常结束」）
 						error={thread.state === "error" ? thread.error : undefined}
 					/>
-					{card.icon && <CardGlyph icon={card.icon} />}
+					{card.icon ? (
+						<CardGlyph icon={card.icon} />
+					) : (
+						<RowFace thread={thread} />
+					)}
 					<span
 						className={`min-w-0 flex-1 truncate ${thread.unread ? "font-medium text-fg" : ""}`}
 					>
 						{title}
 					</span>
 					{project && <ProjectMark name={project.name} icon={project.icon} />}
+					{thread.review?.state === "passed" && (
+						<ReviewMark review={thread.review} />
+					)}
 					{thread.schedule?.enabled && (
 						// 线程内定时：只是一个无文字的时钟图标（不进链接的 textContent）
 						<span
@@ -511,6 +548,13 @@ export const ThreadRow = memo(function ThreadRow({
 					</span>
 				)}
 			</ThreadLink>
+			{!inbox && (
+				<ReviewBranch
+					thread={thread}
+					depth={depth}
+					more={Boolean(thread.subagents?.length || kids?.length)}
+				/>
+			)}
 			{thread.subagents?.map((sub, i, subs) => (
 				<TreeBranch
 					key={`sa:${sub.id}`}
@@ -771,7 +815,7 @@ function ScheduleStack({
 						projectOf={projectOf}
 					/>
 					<NavLink
-						to={`/settings/automations?schedule=${stack.scheduleId}`}
+						to={`/automations?schedule=${stack.scheduleId}`}
 						onClick={closeOnCompact}
 						className="flex h-7 items-center gap-1.5 rounded-lg pr-2 text-muted text-xs transition-colors duration-150 hover:bg-[var(--sb-hover)] hover:text-fg"
 						style={{ paddingLeft: `calc(${1.5 + depth}rem + 22px)` }}
@@ -1191,7 +1235,7 @@ const ThreadList = memo(function ThreadList({
 					>
 						{() =>
 							groups.needsYou.map((th) => (
-								<ThreadRow key={th.id} thread={th} now={now} />
+								<ThreadRow key={th.id} thread={th} now={now} inbox />
 							))
 						}
 					</Group>

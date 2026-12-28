@@ -12,6 +12,7 @@ import {
 	useUpdateBrowserProfile,
 } from "../../api/queries";
 import { confirmAction } from "../../lib/confirm";
+import { useSettle } from "../../lib/dialog-draft";
 import {
 	Button,
 	Dialog,
@@ -69,6 +70,8 @@ export function ProfileManageDialog({
 	const held = profile.holder;
 	// 列表过期（持有者是刚出现的）时删除回 409：给出持有方
 	const heldNow = profileConflictOf(del.error)?.holder;
+	const draft = { name, color, agent, proxyId };
+	const settle = useSettle(draft, onClose);
 
 	const submit = () => {
 		if (!valid || busy) return;
@@ -82,7 +85,10 @@ export function ProfileManageDialog({
 			onClose();
 			return;
 		}
-		update.mutate({ id: profile.id, patch }, { onSuccess: onClose });
+		update.mutate(
+			{ id: profile.id, patch },
+			{ onSuccess: () => settle(draft) },
+		);
 	};
 
 	const remove = async () => {

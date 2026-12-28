@@ -114,8 +114,8 @@ describe("斜杠命令拦截映射", () => {
 			frame: null,
 			prompt: "修登录",
 		});
-		expect(coordinatorAllows(resolve("/precise on", off))).toBe(false);
-		expect(coordinatorAllows(resolve("/precise 修登录", on))).toBe(false);
+		expect(coordinatorAllows(resolve("/precise on", off), true)).toBe(false);
+		expect(coordinatorAllows(resolve("/precise 修登录", on), true)).toBe(false);
 	});
 
 	it("/tree 打开会话树", () => {
@@ -206,13 +206,19 @@ describe("斜杠命令拦截映射", () => {
 		});
 	});
 
-	it("/btw 带问题发起旁路提问（并由输入区打开对话框），不带问题只打开对话框；协调对话不放行", () => {
+	it("/btw 带问题发起旁路提问（并由输入区打开对话框），不带问题只打开对话框；协调对话里只有 Space 放行", () => {
 		expect(resolve("/btw 这是什么")).toEqual({
 			kind: "ask_btw",
 			question: "这是什么",
 		});
 		expect(resolve("/btw")).toEqual({ kind: "open_btw" });
-		expect(coordinatorAllows({ kind: "ask_btw", question: "x" })).toBe(false);
+		for (const action of [
+			{ kind: "ask_btw", question: "x" },
+			{ kind: "open_btw" },
+		] as const) {
+			expect(coordinatorAllows(action, true)).toBe(true);
+			expect(coordinatorAllows(action, false)).toBe(false);
+		}
 	});
 
 	it("tan / omfg / loop / guided-goal / pause 走对应 RPC", () => {
@@ -478,10 +484,10 @@ describe("斜杠命令拦截映射", () => {
 	});
 
 	it("协调对话：进模式发 prompt 与打开工作区入口不放行，排队与切模型放行", () => {
-		expect(coordinatorAllows(resolve("/plan 做 X"))).toBe(false);
-		expect(coordinatorAllows(resolve("/git"))).toBe(false);
-		expect(coordinatorAllows(resolve("/queue x"))).toBe(true);
-		expect(coordinatorAllows(resolve("/model opus"))).toBe(true);
+		expect(coordinatorAllows(resolve("/plan 做 X"), true)).toBe(false);
+		expect(coordinatorAllows(resolve("/git"), true)).toBe(false);
+		expect(coordinatorAllows(resolve("/queue x"), false)).toBe(true);
+		expect(coordinatorAllows(resolve("/model opus"), false)).toBe(true);
 	});
 
 	it("路径不是命令", () => {

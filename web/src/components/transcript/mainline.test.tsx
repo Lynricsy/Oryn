@@ -464,6 +464,11 @@ describe("Transcript：主线气泡", () => {
 							{ kind: "item", ref: "12" },
 							{ kind: "thread", ref: "T-dep" },
 							{ kind: "url", ref: "https://www.example.com/a/b?c=1" },
+							{
+								kind: "url",
+								ref: "https://wiki.example.org/x",
+								title: "海盘兽打法",
+							},
 						],
 					}),
 				],
@@ -494,16 +499,34 @@ describe("Transcript：主线气泡", () => {
 		expect(note).toHaveTextContent("过去 24 小时的主动推送已达上限");
 		expect(note).toHaveTextContent("由提醒「补货」触发");
 		expect(within(note).queryByRole("menuitem")).toBeNull();
-		// 依据各行归在「依据」组里
+		// 网页归在「来源」组：有标题的显示标题与域名，没有的（旧消息）以域名为题、路径作副行；点了在新窗口打开原地址
+		const sources = within(
+			screen.getByRole("group", { name: "来源" }),
+		).getAllByRole("menuitem");
+		expect(sources).toHaveLength(2);
+		expect(sources[0]).toHaveTextContent("example.coma › b");
+		expect(sources[0]).toHaveAttribute(
+			"title",
+			"https://www.example.com/a/b?c=1",
+		);
+		expect(sources[1]).toHaveTextContent("海盘兽打法wiki.example.org");
+		const open = vi.spyOn(window, "open").mockReturnValue(null);
+		fireEvent.click(sources[1] as HTMLElement);
+		expect(open).toHaveBeenCalledWith(
+			"https://wiki.example.org/x",
+			"_blank",
+			"noreferrer",
+		);
+		open.mockRestore();
+		fireEvent.click(botMenu());
+		fireEvent.click(screen.getByRole("menuitem", { name: /消息来源/ }));
+		// 其余依据归在「依据」组里
 		expect(
 			within(screen.getByRole("group", { name: "依据" })).getAllByRole(
 				"menuitem",
 			),
-		).toHaveLength(3);
+		).toHaveLength(2);
 		expect(screen.queryByText("T-dep")).toBeNull();
-		expect(
-			screen.getByRole("menuitem", { name: "example.com" }),
-		).toHaveAttribute("title", "https://www.example.com/a/b?c=1");
 		fireEvent.click(screen.getByRole("menuitem", { name: "盘点库存" }));
 		expect(screen.getByTestId("where")).toHaveTextContent("/t/T-dep");
 		fireEvent.click(botMenu());

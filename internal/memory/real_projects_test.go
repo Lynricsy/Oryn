@@ -18,7 +18,8 @@ import (
 func write(t *testing.T, gw *httptest.Server, project, doc, content string) {
 	t.Helper()
 	ask(t, gw, "/memories", map[string]any{"async": true, "items": []any{
-		map[string]any{"content": content, "document_id": doc, "tags": []string{memory.ProjectTag(project)}},
+		// Core 总是带会话编号；中转靠它核对来源
+		map[string]any{"content": content, "document_id": doc, "tags": []string{memory.ProjectTag(project)}, "metadata": map[string]any{"session_id": doc}},
 	}})
 }
 
@@ -220,9 +221,10 @@ func TestRealProjectDelete(t *testing.T) {
 	r.waitIdle(time.Minute)
 	e.projectModel("m-gone", "prj_gone")
 	r.waitIdle(time.Minute)
-	r.failWith(map[string]int{"retain": 429})
+	r.failWith(map[string]int{"retain": 500}) // 限流只会推迟，出错才会放弃
 	write(t, gone, "prj_gone", "g-failed", "GONETEXT 已放弃")
 	require.Eventually(t, func() bool { return r.ops("oryn", "failed") != "0" }, time.Minute, 300*time.Millisecond)
+	r.failWith(map[string]int{"retain": 429})
 	write(t, gone, "prj_gone", "g-queued", "GONETEXT 排队")
 	write(t, on, "prj_on", "on1", "ONTEXT 排队")
 	time.Sleep(500 * time.Millisecond)

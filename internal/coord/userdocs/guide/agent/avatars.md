@@ -10,8 +10,8 @@
 
 | 对象 | 在哪里设置 |
 |---|---|
-| 默认 Agent 身份 | 「设置 → 助手与 Agent → 模型与角色」顶部的「默认 Agent 身份」 |
-| 全局助手 | 「设置 → 助手与 Agent → 全局助手」 |
+| 默认 Agent 身份 | 「设置 → 模型与角色」顶部的「默认 Agent 身份」 |
+| 全局助手 | 「设置 → Bot」 |
 | 每个角色（含内置角色与不在轮换里的角色） | 「模型与角色」里角色行的「设置」对话框，见[模型角色与思考档位](skill://oryn-docs/guide/agent/roles.md) |
 | 每个子 Agent | 「子 agent」里子 Agent 行的「设置」对话框，见[子 Agent](skill://oryn-docs/guide/agent/subagents.md) |
 | 项目图标 | 项目设置的「概览」分组 |

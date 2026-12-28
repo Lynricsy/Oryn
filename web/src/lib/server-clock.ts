@@ -30,6 +30,11 @@ export function serverToLocal(at: number): number | undefined {
 	return offset === undefined ? undefined : at - offset;
 }
 
+/** 从服务端时刻 `at` 到本机时刻 `now` 过了多久（毫秒，不出负数）；还没有取样时按两边时钟一致算。 */
+export function elapsedSince(at: number, now: number): number {
+	return Math.max(0, now + (offset ?? 0) - at);
+}
+
 /** 测试用：回到没有取样的状态。 */
 export function resetServerClock(): void {
 	offset = undefined;

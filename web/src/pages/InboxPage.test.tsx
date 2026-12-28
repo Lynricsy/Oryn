@@ -117,7 +117,7 @@ describe("收件箱页", () => {
 			within(row)
 				.getAllByRole("link")
 				.map((a) => a.getAttribute("href")),
-		).toContain(`/space/${q.spaceId}`);
+		).toContain(`/space/${q.spaceId}?question=${q.id}`);
 	});
 
 	it("agent 申请换配置：线程静音、没停下也列出理由并带到线程，计进等你的数；归档或已处理的不列", async () => {
@@ -230,7 +230,7 @@ describe("收件箱页", () => {
 		indexStore.getState().setAll([], 1);
 		mount();
 		expect(await screen.findByRole("alert")).toHaveTextContent(
-			"没能读取这部分内容",
+			"没能读取，请重试",
 		);
 		expect(screen.queryByTestId("inbox-empty")).toBeNull();
 		down = false;
@@ -306,7 +306,7 @@ describe("收件箱页", () => {
 		// 认不出原因（没有 cause）：原文；认得出：一句人话 + 抽出的镜像名，原文仍在
 		expect(preview("err")).toHaveTextContent("omp exited with status 1");
 		expect(preview("pull")).toHaveTextContent(
-			"拉取环境镜像被拒绝：镜像不存在或没有权限x:1docker run",
+			"环境镜像拉不下来，请检查镜像名和权限x:1docker run",
 		);
 
 		fireEvent.click(
@@ -379,6 +379,22 @@ describe("收件箱页", () => {
 		);
 	});
 
+	it("服务器磁盘快满：单独一节，空间恢复后消失", async () => {
+		attention = {
+			...EMPTY,
+			diskLow: { freeBytes: 21_474_836_480, totalBytes: 536_870_912_000 },
+		};
+		const { unmount } = mount();
+		expect(
+			await screen.findByRole("link", { name: /服务器磁盘只剩 20.0 GB/ }),
+		).toHaveAttribute("href", "/settings/server");
+		expect(screen.queryByTestId("inbox-empty")).toBeNull();
+		unmount();
+		attention = EMPTY;
+		mount();
+		expect(await screen.findByTestId("inbox-empty")).toBeVisible();
+	});
+
 	it.each(["desktop_ask", "ask"])(
 		"Bot 桌面请求（%s）即使附有快答也只给跳转入口",
 		async (kind) => {
@@ -403,7 +419,9 @@ describe("收件箱页", () => {
 			expect(within(card).queryByRole("button")).toBeNull();
 			expect(within(card).getByRole("link")).toHaveAttribute(
 				"href",
-				kind === "desktop_ask" ? "/assistant/computer" : "/assistant/bt",
+				kind === "desktop_ask"
+					? "/assistant/b/bot_primary?computer=1"
+					: "/assistant/bt",
 			);
 		},
 	);
@@ -558,7 +576,7 @@ describe("收件箱页", () => {
 		const desk = cards.find((c) => c.dataset.attentionKind === "desktop_ask");
 		expect(
 			desk?.querySelector("[data-attention-link]")?.getAttribute("href"),
-		).toBe("/assistant/computer");
+		).toBe("/assistant/b/bot_primary?computer=1");
 		// 确认卡就地作答：送达后先行离场
 		const send = vi.spyOn(realtime, "answerUi").mockResolvedValue();
 		const confirms = () =>
@@ -567,7 +585,16 @@ describe("收件箱页", () => {
 		const confirm = cards.find(
 			(c) => c.dataset.attentionKind === "confirm",
 		) as HTMLElement;
-		fireEvent.click(within(confirm).getByRole("button", { name: "是" }));
+		const clock = vi
+			.spyOn(performance, "now")
+			.mockReturnValue(performance.now() + 10_000);
+		fireEvent.click(
+			confirm.querySelector('[data-approval="approve"]') as HTMLElement,
+		);
+		const sure = confirm.querySelector<HTMLElement>('[data-approval="sure"]');
+		clock.mockReturnValue(performance.now() + 10_000);
+		if (sure) fireEvent.click(sure);
+		clock.mockRestore();
 		expect(send).toHaveBeenCalledWith(
 			expect.any(String),
 			expect.objectContaining({ confirmed: true }),

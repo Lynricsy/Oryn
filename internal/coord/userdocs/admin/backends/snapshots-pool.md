@@ -38,7 +38,7 @@ pool:      { max_total: 2, max_age: "12h", active_window: "72h" }
 | `pool.max_age` | 预热环境的换新周期 |
 | `pool.active_window` | 判定项目是否活跃的时间窗口 |
 
-`snapshots.max_total_gb` 与 `snapshots.max_snapshot_gb` 也可以在「设置 → 控制面」里覆盖，覆盖优先于 `orynd.yaml`，存在 `oryn.db` 里，改完不用重启；点「恢复」删除覆盖后回落到文件里的值。每个键的类型、取值范围见 [`orynd.yaml` 配置参考](skill://oryn-docs/reference/config/orynd-yaml.md#snapshots)。
+`snapshots.max_total_gb` 与 `snapshots.max_snapshot_gb` 也可以在「设置 → 回收与存储」里覆盖，覆盖优先于 `orynd.yaml`，存在 `oryn.db` 里，改完不用重启；点「恢复」删除覆盖后回落到文件里的值。每个键的类型、取值范围见 [`orynd.yaml` 配置参考](skill://oryn-docs/reference/config/orynd-yaml.md#snapshots)。
 
 ## 判断快照何时生成
 

@@ -5,6 +5,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
 	act,
+	cleanup,
 	fireEvent,
 	render,
 	screen,
@@ -16,6 +17,7 @@ import { Link, MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Schemas, Thread } from "../../api/client";
 import i18n from "../../i18n";
+import { formatDateTime } from "../../lib/format";
 import { installEditTracking, leaveThen } from "../../lib/leave-page";
 import type { ExtensionUiRequestOf } from "../../omp/types";
 import { realtime } from "../../realtime/socket";
@@ -378,6 +380,22 @@ describe("快答浮层", () => {
 		},
 	);
 
+	it("触屏没有数字键与 Esc：不写按键提示", () => {
+		mount();
+		act(() => openQuickAnswer());
+		expect(dialog()).toHaveTextContent("Esc 关闭");
+		cleanup();
+		vi.stubGlobal("matchMedia", (q: string) => ({
+			matches: q.includes("coarse"),
+			addEventListener: () => undefined,
+			removeEventListener: () => undefined,
+		}));
+		mount();
+		act(() => openQuickAnswer());
+		expect(dialog()).not.toHaveTextContent("Esc 关闭");
+		expect(card()).not.toBeNull();
+	});
+
 	it("数字键作答，答完显示下一条；上一张卡按着的键不落到新卡，松开后才接受", async () => {
 		mount();
 		act(() => openQuickAnswer());
@@ -475,6 +493,95 @@ describe("快答浮层", () => {
 		expect(card()?.getAttribute("data-quick-card")).toBe("ask:req-plain");
 		fireEvent.keyDown(dialog(), { key: "1", code: "Digit1" });
 		await waitFor(() => expect(answers).toEqual(["n-plain"]));
+	});
+
+	it("助手的确认卡：标题和首页同一句；批准前看得到时间、请求、提示词全文；卡面没写全的附原文，认不出的照原文", async () => {
+		indexStore.getState().setAll([], 1);
+		notificationsStore.setState({ items: [], unread: 0 });
+		const long = Array.from({ length: 60 }, (_, i) => `第 ${i} 行`).join("\n");
+		const confirm = (id: string, min: number, card?: object) =>
+			({
+				kind: "confirm",
+				botId: "bot_primary",
+				threadId: `bt-${id}`,
+				confirmationId: `cfm_${id}`,
+				requestId: `cfm_${id}`,
+				notificationId: `n-${id}`,
+				title: `Do ${id}?`,
+				summary: `The assistant wants to ${id}.`,
+				createdAt: NOW - min * 60_000,
+				quickAnswer: {
+					question: `Do ${id}?\nThe assistant wants to ${id}.`,
+					partial: true,
+					options: [
+						{ i: 0, label: "Yes", role: "yes" },
+						{ i: 1, label: "No", role: "no" },
+					],
+				},
+				request: {
+					type: "extension_ui_request",
+					id: `cfm_${id}`,
+					method: "confirm",
+					title: `Do ${id}?`,
+					message: `The assistant wants to ${id}.`,
+					...(card ? { oryn: { action: id, card } } : {}),
+				},
+			}) as unknown as Schemas["AttentionWaiting"];
+		const at = Date.parse("2027-01-02T09:30:00Z");
+		waiting = [
+			confirm("create", 30, {
+				kind: "schedule_create",
+				object: "检查备份",
+				at,
+				params: long,
+			}),
+			confirm("delete", 20, {
+				kind: "api_call",
+				object: "删除线程 · 旧清单 (T-0193a1b2-0000)",
+				facts: [
+					{ key: "request", value: "DELETE /api/v1/threads/T-0193a1b2-0000" },
+				],
+				paramsTruncated: true,
+			}),
+			confirm("other", 10),
+			// 卡面没有编号，只在原文里：同名的两条靠它分辨
+			confirm("drop (sch_A)", 9, {
+				kind: "schedule_delete",
+				object: "检查备份",
+				repeat: "0 9 * * *",
+			}),
+			// 以后新增、这版还不认识的种类
+			confirm("future (id_9)", 8, { kind: "brand_new", object: "东西" }),
+		];
+		mount();
+		await waitFor(() => expect(document.title).toBe("(5) Oryn"));
+		act(() => openQuickAnswer());
+		const partial = () => document.querySelector("[data-quick-partial]");
+		expect(screen.getByRole("heading")).toHaveTextContent(
+			"新建定时「检查备份」",
+		);
+		// 弹窗标题已写要建哪个定时，正文只留时间
+		expect(
+			screen.getByText(`${formatDateTime(at)} 运行一次`),
+		).toBeInTheDocument();
+		expect(card()).toHaveTextContent("第 59 行");
+		expect(card()).not.toHaveTextContent(/The assistant wants|Do create/);
+		expect(partial()).toBeNull();
+		fireEvent.click(screen.getByRole("button", { name: "跳过" }));
+		expect(screen.getByRole("heading").textContent).toBe("删除线程 · 旧清单");
+		expect(card()).toHaveTextContent("DELETE /api/v1/threads/T-0193a1b2-0000");
+		expect(partial()).not.toBeNull();
+		fireEvent.click(screen.getByRole("button", { name: "跳过" }));
+		expect(card()).toHaveTextContent("The assistant wants to other.");
+		expect(partial()).not.toBeNull();
+		fireEvent.click(screen.getByRole("button", { name: "跳过" }));
+		expect(screen.getByRole("heading")).toHaveTextContent(
+			"删除定时「检查备份」",
+		);
+		expect(card()).toHaveTextContent("The assistant wants to drop (sch_A).");
+		expect(card()).not.toHaveTextContent("Do drop");
+		fireEvent.click(screen.getByRole("button", { name: "跳过" }));
+		expect(card()).toHaveTextContent("The assistant wants to future (id_9).");
 	});
 
 	it("同一线程两个待答请求，另一端答掉新的那个：线程不出列，点「下一条」后作答旧的那个", async () => {

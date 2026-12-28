@@ -65,6 +65,7 @@ func ThreadToAPI(t db.Thread, labels []string) apigen.Thread {
 		LastMessageAt: t.LastMessageAt, LastPromptAt: t.LastPromptAt, SpaceID: t.SpaceID, ShippedAt: t.ShippedAt,
 		Kind: t.Kind, Main: t.Main, BotID: t.BotID, OriginBotID: t.OriginBotID, BotOnly: t.BotOnly, Muted: t.Muted, ScheduleID: t.ScheduleID, ScheduleRun: t.ScheduleRun,
 		Cwd: t.Cwd, Worktree: t.Worktree,
+		AgentRole: t.AgentRole, ModelRole: t.ModelRole, ModelRoleAlias: t.ModelRoleAlias,
 	}, labels)
 }
 
@@ -97,6 +98,9 @@ func threadSummary(t *db.ListThreadSummariesRow, labels []string) apigen.Thread 
 		LastPromptAt:      t.LastPromptAt,
 		SpaceID:           t.SpaceID,
 		ShippedAt:         t.ShippedAt,
+		AgentRole:         t.AgentRole,
+		ModelRole:         t.ModelRole,
+		ModelRoleAlias:    t.ModelRoleAlias,
 	}
 	if t.ChildCount > 0 {
 		out.ChildCount, out.ChildDoneCount = new(int(t.ChildCount)), new(int(t.ChildDone))
@@ -231,6 +235,11 @@ func (s *Service) threadAPI(ctx context.Context, t *db.GetThreadIndexRow) (apige
 	}
 	for _, p := range pulls {
 		out.Pulls = append(out.Pulls, threadPullAPI(p))
+	}
+	if r, err := q.GetThreadReview(ctx, t.ID); err == nil {
+		out.Review = s.reviewAPI(r)
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return apigen.Thread{}, err
 	}
 	task, err := s.threadTask(ctx, t.ID)
 	if err != nil {

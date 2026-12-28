@@ -10,15 +10,30 @@
  * 卡片 body（`SelectBody`、`ConfirmBody`、`McpAuthorizationBody`）与标题工具（`requestHeading`、`TitleDetail`）导出给
  * 「Bot 等你的」紧凑卡（`components/attention/WaitingCard.tsx`）复用，行为与输入坞里一致。
  */
-import type { ParseKeys } from "i18next";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import type { ParseKeys, TFunction } from "i18next";
+import {
+	createContext,
+	type ReactNode,
+	type RefObject,
+	useContext,
+	useEffect,
+	useRef,
+	useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 import {
 	openAuthorizeUrl,
 	useAuthorizeMcpOAuthServer,
 } from "../../api/mcp-oauth-queries";
 import i18n from "../../i18n";
-import { cardTitle, parseConfirmCard } from "../../lib/confirm-card";
+import { levelOf } from "../../lib/approval-level";
+import {
+	cardTitle,
+	confirmLevel,
+	confirmVerb,
+	parseConfirmCard,
+	requestArgs,
+} from "../../lib/confirm-card";
 import { coreLabelKey, OMFG_SAVE_TITLE } from "../../lib/core-labels";
 import {
 	DESKTOP_ASK_DONE,
@@ -26,8 +41,9 @@ import {
 	parseDesktopAsk,
 } from "../../lib/desktop-ask";
 import { useFocusUnlessTyping } from "../../lib/focus";
-import { parseGateCard } from "../../lib/gate-card";
+import { gateHeading, parseGateCard } from "../../lib/gate-card";
 import { splitConfirmRule } from "../../lib/omfg-rule";
+import { elapsedSince } from "../../lib/server-clock";
 import type {
 	ExtensionUiRequest,
 	ExtensionUiRequestOf,
@@ -39,37 +55,72 @@ import {
 } from "../../pages/settings/McpOAuthSettings";
 import { useAskDraft } from "../../state/ask-drafts";
 import { sendAskAnswer, useAskSend } from "../../state/ask-send";
+import { frameAt } from "../../state/message-builder";
 import { uiStore } from "../../state/ui";
 import { Markdown } from "../markdown/Markdown";
 import { noticeBodyFormat } from "../transcript/NoticeLine";
+import { CardScroll } from "../ui/CardScroll";
 import { Badge } from "../ui/data";
+import { IdentityAvatar } from "../ui/IdentityAvatar";
 import { Icon, type IconName } from "../ui/icons";
 import { Button, TextArea, TextInput } from "../ui/primitives";
+import { ApprovalFooter, LevelBadge } from "./ApprovalFooter";
+import { Incomplete, useParams } from "./ApprovalParams";
 import { AskBody, AskStepper, OPTION, OPTION_IDLE } from "./AskBody";
 import { AskFormBody } from "./AskFormView";
+import { AskScope, artifactOpener } from "./AskRich";
 import { AskSendStatus } from "./AskSendStatus";
+import { approvalTitle } from "./approval-title";
+import { type Asker, useAsker } from "./asker";
 import { ConfirmCardView, useCardExpired } from "./ConfirmCardView";
 import { GateReviewBody } from "./GateReviewCard";
 import { usePendingResizeCount } from "./OrbResize";
 import { RuleCard } from "./RuleCard";
+import {
+	approvalIcon,
+	callIdOf,
+	ToolApprovalBody,
+	useToolApproval,
+} from "./ToolApprovalCard";
+import { useDockRoom } from "./useDockRoom";
 
 /** `message`：回答里带了密钥引用，改作为这条消息发出（`lib/ask-secret.ts`） */
-export type Answer = (response: ExtensionUiResponse, message?: string) => void;
+export type Answer = (
+	response: ExtensionUiResponse,
+	message?: string,
+	/** 拒绝时附的说明，先于拒绝送到（`state/ask-send.ts`） */
+	note?: string,
+) => void;
 
+/**
+ * 离超时还有几秒；没有时限、不知道是什么时候问的，或已经过点为 null。过了点还挂着的（环境冻结过）由 Core 决定收不收回，
+ * 不能一打开就替主人答掉。
+ */
+function secondsLeft(
+	timeoutMs: number | undefined,
+	askedAt: number | undefined,
+): number | null {
+	if (!timeoutMs || askedAt === undefined) return null;
+	const left = timeoutMs - elapsedSince(askedAt, Date.now());
+	return left > 0 ? Math.ceil(left / 1000) : null;
+}
+
+/**
+ * 提问的倒计时：从请求发出的时刻 `askedAt`（服务端时钟）算起，切走再回来、换设备看都一样。不知道是什么时候问的
+ * （Oryn 重启后重放）就不倒数也不代答，由 Core 按它自己的时限收回。
+ */
 function useCountdown(
 	timeoutMs: number | undefined,
+	askedAt: number | undefined,
 	onExpire: () => void,
 ): number | null {
-	const [left, setLeft] = useState<number | null>(
-		timeoutMs ? Math.ceil(timeoutMs / 1000) : null,
-	);
+	const [left, setLeft] = useState(() => secondsLeft(timeoutMs, askedAt));
 	const expire = useRef(onExpire);
 	expire.current = onExpire;
 	useEffect(() => {
-		if (!timeoutMs) return;
-		const deadline = Date.now() + timeoutMs;
+		if (secondsLeft(timeoutMs, askedAt) === null) return;
 		const timer = setInterval(() => {
-			const s = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
+			const s = secondsLeft(timeoutMs, askedAt) ?? 0;
 			setLeft(s);
 			if (s === 0) {
 				clearInterval(timer);
@@ -77,15 +128,17 @@ function useCountdown(
 			}
 		}, 500);
 		return () => clearInterval(timer);
-	}, [timeoutMs]);
+	}, [timeoutMs, askedAt]);
 	return left;
 }
 
 export function SelectBody({
 	req,
+	lead,
 	answer,
 }: {
 	req: ExtensionUiRequestOf<"select">;
+	lead?: ReactNode;
 	answer: Answer;
 }) {
 	const { t } = useTranslation();
@@ -95,25 +148,28 @@ export function SelectBody({
 		return key ? t(key) : opt;
 	};
 	return (
-		<div className="flex flex-col gap-1.5">
-			{req.options.map((opt, i) => (
-				<button
-					key={opt}
-					type="button"
-					className={`${OPTION} ${OPTION_IDLE}`}
-					onClick={() =>
-						answer({ type: "extension_ui_response", id: req.id, value: opt })
-					}
-				>
-					<div>{labelOf(opt)}</div>
-					{req.optionDetails?.[i]?.description && (
-						<div className="mt-0.5 text-muted text-xs">
-							{req.optionDetails[i]?.description}
-						</div>
-					)}
-				</button>
-			))}
-		</div>
+		<CardScroll inset>
+			{lead}
+			<div className="flex flex-col gap-1.5">
+				{req.options.map((opt, i) => (
+					<button
+						key={opt}
+						type="button"
+						className={`${OPTION} ${OPTION_IDLE}`}
+						onClick={() =>
+							answer({ type: "extension_ui_response", id: req.id, value: opt })
+						}
+					>
+						<div>{labelOf(opt)}</div>
+						{req.optionDetails?.[i]?.description && (
+							<div className="mt-0.5 text-muted text-xs">
+								{req.optionDetails[i]?.description}
+							</div>
+						)}
+					</button>
+				))}
+			</div>
+		</CardScroll>
 	);
 }
 
@@ -131,10 +187,12 @@ function DesktopAskBody({
 	const reply = (value: string) =>
 		answer({ type: "extension_ui_response", id: req.id, value });
 	return (
-		<div data-testid="desktop-ask-card" className="flex flex-col gap-2">
-			<p className="whitespace-pre-wrap break-words text-sm">{reason}</p>
-			<p className="text-muted text-xs">{t("deskPanel.control.askHint")}</p>
-			<div className="flex flex-wrap gap-1.5">
+		<div data-testid="desktop-ask-card" className="flex min-h-0 flex-col gap-2">
+			<CardScroll inset className="flex flex-col gap-2">
+				<p className="whitespace-pre-wrap break-words text-sm">{reason}</p>
+				<p className="text-muted text-xs">{t("deskPanel.control.askHint")}</p>
+			</CardScroll>
+			<div className="flex shrink-0 flex-wrap gap-1.5">
 				<Button
 					size="sm"
 					variant="primary"
@@ -161,57 +219,65 @@ function DesktopAskBody({
 
 export function ConfirmBody({
 	req,
+	lead,
 	answer,
 }: {
 	req: ExtensionUiRequestOf<"confirm">;
+	lead?: ReactNode;
 	answer: Answer;
 }) {
 	const { t } = useTranslation();
 	// 全局助手确认卡的结构化卡面；没有时按帧的 message 显示
 	const card = parseConfirmCard(req);
 	const expired = useCardExpired(card);
+	// 接口操作的参数列成了键值：要不要先看全文，仍按原始参数的长短算
+	const params = useParams(
+		card ? (requestArgs(card) ?? card.params) : undefined,
+	);
+	const incomplete =
+		card?.paramsTruncated === true || card?.diff?.omitted === true;
 	// /omfg 的 confirm 在 message 尾部拼着候选规则全文：拆出来用规则卡展示
 	const ruled = card ? null : splitConfirmRule(req.message);
+	const level = card ? confirmLevel(card) : "mid";
+	const verb = card && confirmVerb(card);
+	const reply = (confirmed: boolean) =>
+		answer({ type: "extension_ui_response", id: req.id, confirmed });
 	return (
-		<div className="flex flex-col gap-3">
-			{card ? (
-				<ConfirmCardView card={card} message={req.message} expired={expired} />
-			) : (
-				<p className="whitespace-pre-wrap text-sm">
-					{ruled ? ruled.message : req.message}
-				</p>
-			)}
-			{ruled && (
-				<div className="max-h-48 overflow-y-auto rounded-md border border-border bg-panel/60 px-3 py-2.5">
-					<RuleCard rule={ruled.rule} />
+		<div className="flex min-h-0 flex-col gap-3">
+			<CardScroll inset>
+				{lead}
+				<div className="flex flex-col gap-3">
+					{card ? (
+						<ConfirmCardView
+							card={card}
+							message={req.message}
+							expired={expired}
+							params={params}
+						/>
+					) : (
+						<p className="whitespace-pre-wrap text-sm">
+							{ruled ? ruled.message : req.message}
+						</p>
+					)}
+					{incomplete && <Incomplete />}
+					{ruled && (
+						<div className="max-h-48 overflow-y-auto rounded-md border border-border bg-panel/60 px-3 py-2.5">
+							<RuleCard rule={ruled.rule} />
+						</div>
+					)}
 				</div>
-			)}
-			<div className="flex justify-end gap-2">
-				<Button
-					onClick={() =>
-						answer({
-							type: "extension_ui_response",
-							id: req.id,
-							confirmed: false,
-						})
-					}
-				>
-					{t("common.no")}
-				</Button>
-				<Button
-					variant="accent"
-					disabled={expired}
-					onClick={() =>
-						answer({
-							type: "extension_ui_response",
-							id: req.id,
-							confirmed: true,
-						})
-					}
-				>
-					{t("common.yes")}
-				</Button>
-			</div>
+			</CardScroll>
+			<ApprovalFooter
+				armKey={params.unread ? `${req.id}:unread` : req.id}
+				onReadAll={params.unread ? () => params.setOpen(true) : undefined}
+				level={level}
+				deny={card ? undefined : t("common.no")}
+				approve={verb ? t(`ui.approval.verb.${verb}.ask`) : t("common.yes")}
+				sure={t(`ui.approval.verb.${verb ?? "allow"}.sure`)}
+				disabled={expired}
+				onDeny={() => reply(false)}
+				onApprove={() => reply(true)}
+			/>
 		</div>
 	);
 }
@@ -236,11 +302,13 @@ export function McpAuthorizationBody({
 	req,
 	mcpKey,
 	serverUrl,
+	lead,
 	answer,
 }: {
 	req: ExtensionUiRequestOf<"confirm">;
 	mcpKey: string;
 	serverUrl: string;
+	lead?: ReactNode;
 	answer: Answer;
 }) {
 	const { t } = useTranslation();
@@ -259,13 +327,18 @@ export function McpAuthorizationBody({
 			},
 		});
 	return (
-		<div data-testid="mcp-auth-card" className="flex flex-col gap-2">
-			{serverUrl && (
-				<p className="break-all font-mono text-fg text-xs">{serverUrl}</p>
-			)}
-			<p className="text-muted text-xs">{t("mcpOAuth.card.hint")}</p>
-			<McpAuthorizeError error={authorize.error} />
-			<div className="flex flex-wrap gap-1.5">
+		<div data-testid="mcp-auth-card" className="flex min-h-0 flex-col gap-2">
+			<CardScroll inset>
+				{lead}
+				<div className="flex flex-col gap-2">
+					{serverUrl && (
+						<p className="break-all font-mono text-fg text-xs">{serverUrl}</p>
+					)}
+					<p className="text-muted text-xs">{t("mcpOAuth.card.hint")}</p>
+					<McpAuthorizeError error={authorize.error} />
+				</div>
+			</CardScroll>
+			<div className="flex shrink-0 flex-wrap gap-1.5">
 				<Button
 					size="sm"
 					variant="primary"
@@ -310,6 +383,7 @@ export function McpAuthorizationBody({
 interface TextBodyProps<M extends "input" | "editor"> {
 	threadId: string;
 	req: ExtensionUiRequestOf<M>;
+	lead: ReactNode;
 	answer: Answer;
 }
 
@@ -332,7 +406,7 @@ function useTextDraft(
 	];
 }
 
-function InputBody({ threadId, req, answer }: TextBodyProps<"input">) {
+function InputBody({ threadId, req, lead, answer }: TextBodyProps<"input">) {
 	const { t } = useTranslation();
 	const [value, onChange] = useTextDraft(threadId, req, {
 		secret: req.secret,
@@ -343,48 +417,54 @@ function InputBody({ threadId, req, answer }: TextBodyProps<"input">) {
 		answer({ type: "extension_ui_response", id: req.id, value });
 	};
 	return (
-		<form
-			className="flex gap-2"
-			onSubmit={(e) => {
-				e.preventDefault();
-				submit();
-			}}
-		>
-			<TextInput
-				ref={field}
-				aria-label={req.title}
-				type={req.secret ? "password" : "text"}
-				placeholder={req.placeholder}
-				data-draft-kept=""
-				value={value}
-				onChange={(e) => onChange(e.target.value)}
-			/>
-			<Button
-				type="submit"
-				variant="accent"
-				disabled={!value && !req.allowEmpty}
+		<>
+			{lead && <CardScroll inset>{lead}</CardScroll>}
+			<form
+				className="flex shrink-0 gap-2"
+				onSubmit={(e) => {
+					e.preventDefault();
+					submit();
+				}}
 			>
-				{t("common.submit")}
-			</Button>
-		</form>
+				<TextInput
+					ref={field}
+					aria-label={req.title}
+					type={req.secret ? "password" : "text"}
+					placeholder={req.placeholder}
+					data-draft-kept=""
+					value={value}
+					onChange={(e) => onChange(e.target.value)}
+				/>
+				<Button
+					type="submit"
+					variant="accent"
+					disabled={!value && !req.allowEmpty}
+				>
+					{t("common.submit")}
+				</Button>
+			</form>
+		</>
 	);
 }
 
-function EditorBody({ threadId, req, answer }: TextBodyProps<"editor">) {
+function EditorBody({ threadId, req, lead, answer }: TextBodyProps<"editor">) {
 	const { t } = useTranslation();
 	const [value, setValue] = useTextDraft(threadId, req, { from: req.prefill });
 	const field = useFocusUnlessTyping<HTMLTextAreaElement>();
 	return (
-		<div className="flex flex-col gap-2">
-			<TextArea
-				rows={8}
-				aria-label={req.title}
-				ref={field}
-				data-draft-kept=""
-				value={value}
-				onChange={(e) => setValue(e.target.value)}
-			/>
-			<div className="flex justify-end">
+		<div className="flex min-h-0 flex-col gap-2">
+			<CardScroll inset>
+				{lead}
+				<TextArea
+					rows={8}
+					aria-label={req.title}
+					ref={field}
+					data-draft-kept=""
+					value={value}
+					onChange={(e) => setValue(e.target.value)}
+				/>
+			</CardScroll>
+			<div className="flex shrink-0 justify-end">
 				<Button
 					variant="accent"
 					onClick={() =>
@@ -398,7 +478,10 @@ function EditorBody({ threadId, req, answer }: TextBodyProps<"editor">) {
 	);
 }
 
-function titleOf(req: ExtensionUiRequest, t: (k: ParseKeys) => string): string {
+export function titleOf(
+	req: ExtensionUiRequest,
+	t: (k: ParseKeys) => string,
+): string {
 	if ("title" in req && typeof req.title === "string") {
 		const key = coreLabelKey(req.title);
 		return key ? t(key) : req.title;
@@ -437,8 +520,10 @@ function orynConfirmTitle(req: ExtensionUiRequest): string | null {
  */
 export function requestHeading(
 	req: ExtensionUiRequest,
-	t: (k: ParseKeys) => string,
+	t: TFunction,
 ): { head: string; detail: string } {
+	const gate = parseGateCard(req);
+	if (gate) return { head: gateHeading(gate, t), detail: "" };
 	return splitHeading(orynConfirmTitle(req) ?? titleOf(req, t));
 }
 
@@ -451,51 +536,8 @@ function splitHeading(text: string): { head: string; detail: string } {
 	return { head, detail };
 }
 
-/** Core `approvalHeader`（tools/approval.ts）在工具名之后的固定行。 */
-const APPROVAL_ROW_RE = /^(Origin|Reason): (.+)$/;
-
-/**
- * 多行标题首行以外的部分。工具审批（首行 `Allow tool: <名>`）的 `Origin:` / `Reason:` 是固定行，拆成键值；
- * 之后是各工具自己拼的参数（命令、路径、JSON），等宽原样。其余对话框的多行标题按命令输出同一套判定。
- */
-export function TitleDetail({ head, text }: { head: string; text: string }) {
-	const { t } = useTranslation();
-	const pre = (body: string) => (
-		<pre className="m-0 max-h-48 overflow-auto whitespace-pre-wrap rounded-md bg-inset px-2.5 py-2 font-mono text-2xs text-fg leading-relaxed [overflow-wrap:anywhere]">
-			{body}
-		</pre>
-	);
-	if (head.startsWith("Allow tool: ")) {
-		const lines = text.split("\n");
-		const rows: { key: string; value: string }[] = [];
-		while (rows.length < lines.length) {
-			const m = APPROVAL_ROW_RE.exec(lines[rows.length] ?? "");
-			if (!m) break;
-			rows.push({ key: m[1] ?? "", value: m[2] ?? "" });
-		}
-		const rest = lines.slice(rows.length).join("\n").trim();
-		return (
-			<div className="mb-2.5 flex flex-col gap-2">
-				{rows.length > 0 && (
-					<dl className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs">
-						{rows.map((r) => (
-							<div key={r.key} className="contents">
-								<dt className="text-faint">
-									{r.key === "Origin"
-										? t("ui.approvalOrigin")
-										: t("ui.approvalReason")}
-								</dt>
-								<dd className="m-0 min-w-0 whitespace-pre-wrap text-fg">
-									{r.value}
-								</dd>
-							</div>
-						))}
-					</dl>
-				)}
-				{rest && pre(rest)}
-			</div>
-		);
-	}
+/** 多行标题首行以外的部分，按命令输出同一套判定排成 Markdown 或等宽原文。 */
+export function TitleDetail({ text }: { text: string }) {
 	return (
 		<div className="mb-2.5">
 			{noticeBodyFormat(text) === "markdown" ? (
@@ -503,49 +545,78 @@ export function TitleDetail({ head, text }: { head: string; text: string }) {
 					<Markdown text={text} />
 				</div>
 			) : (
-				pre(text)
+				<pre className="m-0 max-h-48 overflow-auto whitespace-pre-wrap rounded-md bg-inset px-2.5 py-2 font-mono text-2xs text-fg leading-relaxed [overflow-wrap:anywhere]">
+					{text}
+				</pre>
 			)}
 		</div>
 	);
 }
 
+/** 卡片在 `RequestQueue` 里：限高与 `data-dock-card` 由外面那层管。 */
+export const InQueueContext = createContext(false);
+const NO_CARD: RefObject<HTMLElement | null> = { current: null };
+
 /** 输入坞里待答卡片的外框：图标 + 标题 + 右侧操作的标题栏，下面是正文。Space 协调者的提问卡也用它。 */
 export function RequestFrame({
 	head,
+	sub,
 	icon = "message",
+	mark,
 	prominent = false,
 	actions,
+	wrap = false,
 	children,
 	...rest
 }: {
 	head: string;
+	/** 标题下的一行，如 agent 写的这一步要做什么 */
+	sub?: string;
 	icon?: IconName;
-	/** 需要格外留意的守门人卡 */
+	/** 取代图标的头像：是谁在问 */
+	mark?: ReactNode;
+	/** 高风险的审批 */
 	prominent?: boolean;
+	/** 标题写全、放不下就折行：审批的标题里有要动的是哪一个 */
+	wrap?: boolean;
 	actions: ReactNode;
 	children: ReactNode;
 	"data-testid"?: string;
 }): ReactNode {
+	const root = useRef<HTMLDivElement>(null);
+	const nested = useContext(InQueueContext);
+	useDockRoom(nested ? NO_CARD : root);
 	return (
 		<div
 			{...rest}
+			ref={root}
+			data-dock-card={nested ? undefined : ""}
 			role="dialog"
 			aria-label={head}
 			data-gate-prominent={prominent ? "" : undefined}
-			className="flex max-h-[58dvh] flex-col overflow-hidden"
+			className={`flex flex-col overflow-hidden ${nested ? "min-h-0 min-w-0 flex-1" : "max-h-dock-card"}`}
 		>
 			<div className="flex shrink-0 items-center gap-2 border-[var(--glass-line)] border-b px-4 py-2.5">
-				<span
-					className={`grid h-5 w-5 shrink-0 place-items-center rounded-md ${prominent ? "bg-warn/15 text-warn-ink" : "bg-accent-soft text-accent"}`}
-				>
-					<Icon name={icon} size={12} weight="fill" />
-				</span>
-				<h3
-					className="min-w-0 flex-1 truncate font-medium text-fg text-sm"
-					title={head}
-				>
-					{head}
-				</h3>
+				{mark ?? (
+					<span
+						className={`grid h-5 w-5 shrink-0 place-items-center rounded-md ${prominent ? "bg-err/10 text-err" : "bg-accent-soft text-accent"}`}
+					>
+						<Icon name={icon} size={12} weight="fill" />
+					</span>
+				)}
+				<div className="min-w-0 flex-1">
+					<h3
+						className={`m-0 font-medium text-fg text-sm ${wrap ? "[overflow-wrap:anywhere]" : "truncate"}`}
+						title={head}
+					>
+						{head}
+					</h3>
+					{sub && (
+						<p className="m-0 truncate text-muted text-xs" title={sub}>
+							{sub}
+						</p>
+					)}
+				</div>
 				{actions}
 			</div>
 			{children}
@@ -563,10 +634,13 @@ export function UiRequestCard({
 	queued: number;
 }): ReactNode {
 	const { t } = useTranslation();
-	const answer: Answer = (response, message) =>
-		void (message === undefined
+	const answer: Answer = (response, message, note) =>
+		void (message === undefined && note === undefined
 			? sendAskAnswer(threadId, response)
-			: sendAskAnswer(threadId, response, { message }));
+			: sendAskAnswer(threadId, response, {
+					message,
+					note: note === undefined ? undefined : { text: note },
+				}));
 	const send = useAskSend(threadId, req.id);
 	const sending = send !== undefined && send.error === undefined;
 	const timeout =
@@ -575,7 +649,7 @@ export function UiRequestCard({
 			: undefined;
 	// orb 换配置的确认卡要等提问答完才展开，先计入排队数
 	const waiting = queued + usePendingResizeCount(threadId);
-	const left = useCountdown(timeout, () =>
+	const left = useCountdown(timeout, frameAt({ ...req }), () =>
 		answer({
 			type: "extension_ui_response",
 			id: req.id,
@@ -585,6 +659,9 @@ export function UiRequestCard({
 	);
 	// 守门人卡（M42）：select 帧带 `oryn.action = "gate_review"`；不认识的 action 照常走 select 卡
 	const gate = req.method === "select" ? parseGateCard(req) : null;
+	const approval = useToolApproval(threadId, req);
+	const confirm = parseConfirmCard(req);
+	const level = levelOf(req, approval);
 	const desk =
 		req.method === "select" && !gate
 			? parseDesktopAsk(req.title, req.options)
@@ -595,6 +672,19 @@ export function UiRequestCard({
 	const stepped =
 		(req.method === "ask" || req.method === "askDialog") &&
 		req.questions.length > 1;
+	// 标题首行进标题栏、其余作正文（见 requestHeading）
+	const { head, detail } = gate
+		? splitHeading(t("ui.gate.head"))
+		: approval
+			? { head: approvalTitle(approval, t), detail: "" }
+			: desk
+				? splitHeading(
+						t("deskPanel.control.askTitle", {
+							kind: t(`deskPanel.control.kind.${desk.kind}`),
+						}),
+					)
+				: requestHeading(req, t);
+	const lead = detail && <TitleDetail text={detail} />;
 	let body: ReactNode = null;
 	switch (req.method) {
 		case "select":
@@ -606,10 +696,23 @@ export function UiRequestCard({
 						answer({ type: "extension_ui_response", id: req.id, value })
 					}
 				/>
+			) : approval ? (
+				<ToolApprovalBody
+					id={req.id}
+					approval={approval}
+					said={send?.note?.text}
+					answer={(value, note) =>
+						answer(
+							{ type: "extension_ui_response", id: req.id, value },
+							undefined,
+							note,
+						)
+					}
+				/>
 			) : desk ? (
 				<DesktopAskBody req={req} reason={desk.reason} answer={answer} />
 			) : (
-				<SelectBody req={req} answer={answer} />
+				<SelectBody req={req} lead={lead} answer={answer} />
 			);
 			break;
 		case "confirm": {
@@ -619,25 +722,38 @@ export function UiRequestCard({
 					req={req}
 					mcpKey={mcp.mcpKey}
 					serverUrl={mcp.serverUrl}
+					lead={lead}
 					answer={answer}
 				/>
 			) : (
-				<ConfirmBody req={req} answer={answer} />
+				<ConfirmBody req={req} lead={lead} answer={answer} />
 			);
 			break;
 		}
 		case "input":
-			body = <InputBody threadId={threadId} req={req} answer={answer} />;
+			body = (
+				<InputBody threadId={threadId} req={req} lead={lead} answer={answer} />
+			);
 			break;
 		case "editor":
-			body = <EditorBody threadId={threadId} req={req} answer={answer} />;
+			body = (
+				<EditorBody threadId={threadId} req={req} lead={lead} answer={answer} />
+			);
 			break;
 		case "ask":
 		case "askDialog":
-			body = stepped ? (
-				<AskStepper threadId={threadId} req={req} answer={answer} />
-			) : (
-				<AskBody threadId={threadId} req={req} answer={answer} />
+			body = (
+				<AskScope
+					threadId={threadId}
+					text={JSON.stringify(req.questions)}
+					openArtifact={artifactOpener(threadId)}
+				>
+					{stepped ? (
+						<AskStepper threadId={threadId} req={req} answer={answer} />
+					) : (
+						<AskBody threadId={threadId} req={req} answer={answer} />
+					)}
+				</AskScope>
 			);
 			break;
 		case "form":
@@ -646,31 +762,38 @@ export function UiRequestCard({
 		default:
 			return null;
 	}
-	// 标题首行进标题栏、其余作正文（见 requestHeading）
-	const { head, detail } = gate
-		? splitHeading(t("ui.gate.head"))
-		: desk
-			? splitHeading(
-					t("deskPanel.control.askTitle", {
-						kind: t(`deskPanel.control.kind.${desk.kind}`),
-					}),
-				)
-			: requestHeading(req, t);
-	return (
+	const frame = (title: string, asker?: Asker | null) => (
 		<RequestFrame
-			head={head}
-			prominent={gate?.prominent}
+			head={title}
+			sub={approval?.intent}
+			mark={
+				asker && (
+					<IdentityAvatar
+						identity={asker.identity}
+						of={asker.of}
+						size={28}
+						glyph={asker.glyph}
+					/>
+				)
+			}
+			prominent={level === "high"}
+			wrap={level !== null}
 			icon={
-				gate
-					? gate.prominent
-						? "octagonAlert"
-						: "shield"
-					: desk
-						? "monitor"
-						: "message"
+				level === "high"
+					? "octagonAlert"
+					: approval
+						? approvalIcon(approval)
+						: gate || confirm
+							? "shield"
+							: desk
+								? "monitor"
+								: "message"
 			}
 			actions={
 				<>
+					{level && (
+						<LevelBadge level={level} command={approval?.kind === "command"} />
+					)}
 					{waiting > 0 && (
 						<span className="text-faint text-xs tabular-nums">
 							{t("ui.moreQueued", { count: waiting })}
@@ -681,8 +804,8 @@ export function UiRequestCard({
 							{t("ui.timeLeft", { s: left })}
 						</Badge>
 					)}
-					{/* 守门人卡的「拒绝」就是取消的效果，不再另给「忽略」 */}
-					{!ownLayout && (
+					{/* 审批的「拒绝」就是取消的效果，不再另给「忽略」 */}
+					{!ownLayout && !level && (
 						<Button
 							size="sm"
 							variant="ghost"
@@ -701,17 +824,39 @@ export function UiRequestCard({
 				</>
 			}
 		>
-			<AskSendStatus threadId={threadId} reqId={req.id} />
+			<AskSendStatus
+				threadId={threadId}
+				reqId={req.id}
+				approval={level !== null}
+			/>
 			{/* 等服务端确认期间不能再改：改了的内容不会跟着这次提交走 */}
 			<div
 				inert={sending}
-				className={`min-h-0 flex-1 ${sending ? "opacity-60" : ""} ${ownLayout || stepped ? "flex flex-col" : "overflow-y-auto px-4 py-3"}`}
+				// 平时只有正文滚；连底栏都放不下时（键盘弹出、窗口极矮）整块滚，按钮仍够得到
+				className={`flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden ${sending ? "opacity-60" : ""} ${ownLayout || stepped ? "" : "px-4 py-3"}`}
 			>
-				{!ownLayout && !stepped && detail && (
-					<TitleDetail head={head} text={detail} />
-				)}
 				{body}
 			</div>
 		</RequestFrame>
 	);
+	return approval ? (
+		<AskerOf threadId={threadId} toolCallId={callIdOf(req)}>
+			{(asker) => frame(approvalTitle(approval, t, asker?.name), asker)}
+		</AskerOf>
+	) : (
+		frame(head)
+	);
+}
+
+/** 审批写明是谁在问：读身份设置，只有工具审批用得到。 */
+function AskerOf({
+	threadId,
+	toolCallId,
+	children,
+}: {
+	threadId: string;
+	toolCallId: string | undefined;
+	children: (asker: Asker | null) => ReactNode;
+}): ReactNode {
+	return children(useAsker(threadId, toolCallId));
 }

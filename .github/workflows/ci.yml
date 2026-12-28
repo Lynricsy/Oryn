@@ -58,11 +58,12 @@ jobs:
         run: make check-gen
       - run: go vet ./...
 
-  # go test 分成五片各占一台 runner：单台 4 核跑全部包要 14 分钟以上，且包之间争 CPU 会放大测试里的时序问题。
+  # go test 分成七片各占一台 runner：单台 4 核跑全部包要 14 分钟以上，且包之间争 CPU 会放大测试里的时序问题。
   # 分片按 2026-12 的单包耗时手工配平：internal/server 单包约 10 分钟，撞上 go test 默认的 10 分钟时限（2026-12-24 一天内
-  # 几个 PR 随机超时），按用例拆成 server-1 / server-2 两片（go-test-shard.sh 核对两片合起来等于全部）；internal/threads
+  # 几个 PR 随机超时），按用例拆成 server-1 / server-2 两片（go-test-shard.sh 核对两片合起来等于全部）；internal/api 平时 5～8 分钟，runner 慢时
+  # 也会撞上（2026-12-26 run 51952650690），311 条用例各约 1 秒、没有特别慢的，同样拆成 api-1 / api-2；internal/threads
   # 与别的慢包同片时争 CPU 也会撞上这个时限（2026-12-21 run 50719502674 两轮都是整包 600s 超时，单独跑约 4 分钟），
-  # 独占一片；core 是其余最慢的五个包；rest 是除此以外的所有包（由 go list 算出，新增的包自动落进来，不会漏测）。
+  # 独占一片；core 是其余最慢的四个包；rest 是除此以外的所有包（由 go list 算出，新增的包自动落进来，不会漏测）。
   go-test:
     needs: changes
     if: needs.changes.outputs.go == 'true'
@@ -73,7 +74,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [server-1, server-2, threads, core, rest]
+        shard: [server-1, server-2, api-1, api-2, threads, core, rest]
     env:
       # M9：协调宿主的沙箱测试在条件不满足时不得跳过（Landlock ABI < 2 即失败）
       ORYN_REQUIRE_SANDBOX: "1"
@@ -82,8 +83,9 @@ jobs:
       ORYN_REQUIRE_GIT_LFS: "1"
       SHARD: ${{ matrix.shard }}
       SHARD_SERVER: ./internal/server
+      SHARD_API: ./internal/api
       SHARD_THREADS: ./internal/threads
-      SHARD_CORE: ./internal/api ./internal/coord ./internal/orbs ./internal/artifacts ./internal/github
+      SHARD_CORE: ./internal/coord ./internal/orbs ./internal/artifacts ./internal/github
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -108,13 +110,15 @@ jobs:
         run: |
           set -euo pipefail
           read -ra server <<<"$SHARD_SERVER"
+          read -ra api <<<"$SHARD_API"
           read -ra threads <<<"$SHARD_THREADS"
           read -ra core <<<"$SHARD_CORE"
           case $SHARD in
             server-*) exec .github/scripts/go-test-shard.sh "$SHARD_SERVER" "${SHARD#server-}" 2 ;;
+            api-*) exec .github/scripts/go-test-shard.sh "$SHARD_API" "${SHARD#api-}" 2 ;;
             threads) list=$(go list "${threads[@]}") ;;
             core) list=$(go list "${core[@]}") ;;
-            rest) list=$(go list ./... | grep -vxF -f <(go list "${server[@]}" "${threads[@]}" "${core[@]}")) ;;
+            rest) list=$(go list ./... | grep -vxF -f <(go list "${server[@]}" "${api[@]}" "${threads[@]}" "${core[@]}")) ;;
           esac
           mapfile -t pkgs <<<"$list"
           echo "本片 ${#pkgs[@]} 个包"
@@ -145,6 +149,9 @@ jobs:
     needs: changes
     if: needs.changes.outputs.go == 'true'
     runs-on: windows-latest
+    # 平时约 1 分半。2026-12-22 卡住过 40 多分钟（run 51032916679，取消后取不到日志）：到时限就结束，-v 的日志里最后一个
+    # RUN 就是卡住的用例；go test 自己的 5 分钟时限先到时还会打印全部 goroutine 的栈。
+    timeout-minutes: 15
     permissions:
       contents: read
     defaults:
@@ -159,8 +166,8 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
-      - run: go test ./internal/procgroup ./internal/runnerpath ./internal/orbsock ./cmd/orbd
-      - run: go test ./internal/orbdrt -run "TestRunner|TestCoreFetch"
+      - run: go test -v -timeout 5m ./internal/procgroup ./internal/runnerpath ./internal/orbsock ./cmd/orbd
+      - run: go test -v -timeout 5m ./internal/orbdrt -run "TestRunner|TestCoreFetch"
 
   # Artifact 帧与发布页运行在不透明源里：CSP 的自身源在 WebKit 与 Chromium 里行为不同，服务端单测看不出来。
   # 用真浏览器打开 Go 测试起的帧服务，断言查看器读到入口文件、页面 fetch 与同帧图片都成功（Safari / macOS / iOS App 同 WebKit）。
@@ -183,6 +190,8 @@ jobs:
           bun-version-file: web/package.json
       - name: 构建嵌入的 Web 产物（查看器与页面运行时）
         run: make web
+        env:
+          NODE_OPTIONS: --max-old-space-size=6144
       - name: 安装 Playwright 浏览器（WebKit、Chromium）
         working-directory: web
         run: bunx playwright install --with-deps webkit chromium
@@ -196,10 +205,19 @@ jobs:
       - name: 网页真实 CSP 探针
         working-directory: web
         run: bun run probe:web-csp
-      # 焦点、输入法、滚动、沙箱帧重载这些 jsdom 测不出来的行为（dev:mock，只用 Chromium，不重试）
+      # 焦点、输入法、滚动、沙箱帧重载这些 jsdom 测不出来的行为（dev:mock，不重试）；限高布局的用例另跑 WebKit
       - name: 网页浏览器回归用例
         working-directory: web
         run: bun run test:browser
+      # 不重试，偶发失败要能事后看：失败用例的 trace（操作、网络、页面快照）留 14 天，用 `npx playwright show-trace` 打开
+      - name: 上传失败用例的 trace
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: browser-traces-${{ github.run_attempt }}
+          path: web/test-results/
+          if-no-files-found: ignore
+          retention-days: 14
 
   web:
     needs: changes
@@ -219,8 +237,13 @@ jobs:
           bun-version-file: web/package.json
       - run: bun install --frozen-lockfile
       - run: bun run check
+        env:
+          # `tsc` 实测用到 3.6–3.8 GB，接近 Node 默认约 4 GB 的堆上限（同 mobile.yml、desktop.yml）
+          NODE_OPTIONS: --max-old-space-size=6144
       - run: bun run test
       - run: bun run build
+        env:
+          NODE_OPTIONS: --max-old-space-size=6144
 
   desktop:
     needs: changes
@@ -249,6 +272,8 @@ jobs:
       - name: 构建连接页（generate_context! 编译期需要 dist-launcher）
         working-directory: web
         run: bun install --frozen-lockfile && bun run build:launcher
+        env:
+          NODE_OPTIONS: --max-old-space-size=6144
       - working-directory: web/src-tauri
         run: cargo fmt --check
       - working-directory: web/src-tauri

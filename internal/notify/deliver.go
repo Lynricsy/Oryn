@@ -17,6 +17,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/uiprompt"
 )
 
 // Message 是交给发送方的一条消息。
@@ -32,12 +33,14 @@ type Message struct {
 	Title, Body, URL string
 	// Request 是 input 时的请求帧（extension_ui_request 或 plan_proposal）。
 	Request json.RawMessage
-	// Locale 是渠道语言（推送订阅为空）。
+	// Locale 是渠道语言（推送订阅为主人的界面语言）。
 	Locale string
 	// CreatedAt 是通知创建时间（毫秒）。
 	CreatedAt int64
 	// Resolved 表示 input 的请求已作答 / 取消：推送不再带操作按钮。
 	Resolved bool
+	// Unclear 表示推送上看不出它和同一线程里另一件待批的有什么不同：不带操作按钮。
+	Unclear bool
 	// Question 表示这是 Space 提问卡的通知：没有按钮，解决后同样撤回。
 	Question bool
 	// Withdraw 表示这是撤回消息（推送订阅专用，见 withdrawPayload）：只撤掉设备上仍显示的该条通知。
@@ -321,6 +324,13 @@ func (s *Service) deliverOne(ctx context.Context, now int64, d db.NotificationDe
 			slog.Warn("notify: 读取推送订阅失败", "subscription", *d.SubscriptionID, "err", err)
 			return false, err
 		}
+		m.Locale = s.st.OwnerText(ctx, "zh-CN", "en")
+		if c, ok := quickChoice(m.Request); ok && c.Approval() && n.ThreadID != nil {
+			same, err := s.unclear(ctx, n, c, pushWindow(c), func(_ json.RawMessage, c uiprompt.Choice) string {
+				return approvalText(m.Locale, c, maxPushBody)
+			})
+			m.Unclear = same || err != nil
+		}
 		mk := s.pushSenders[sub.Kind]
 		if mk == nil {
 			return s.settle(d, func() error { return s.finish(ctx, d, statusFailed, d.Attempts, "unsupported subscription", "") })
@@ -357,6 +367,14 @@ func (s *Service) settle(d db.NotificationDelivery, write func() error) (bool, e
 	return true, nil
 }
 
+// pathOnly 去掉站内地址的参数与片段。
+func pathOnly(link string) string {
+	if i := strings.IndexAny(link, "?#"); i >= 0 {
+		return link[:i]
+	}
+	return link
+}
+
 func (s *Service) message(ctx context.Context, n db.Notification, d db.NotificationDelivery) Message {
 	m := Message{NotificationID: n.ID, DeliveryID: d.ID, Kind: n.Kind, Title: n.Title, Body: n.Body, CreatedAt: n.CreatedAt, Resolved: n.ResolvedAt != nil, Question: questionIDs(n) != nil}
 	avatars := s.newAvatarResolver()
@@ -368,6 +386,9 @@ func (s *Service) message(ctx context.Context, n db.Notification, d db.Notificat
 	if m.ThreadID != "" || m.Link != "" {
 		m.Path = avatars.path(ctx, n.ThreadID, n.Link)
 		m.URL = strings.TrimRight(s.cfg.PublicURL, "/") + m.Path
+	}
+	if m.ThreadID == "" { // 手机客户端只认不带参数的站内路径，否则点开只到首页
+		m.Link, m.Path = pathOnly(m.Link), pathOnly(m.Path)
 	}
 	if n.Request != nil {
 		m.Request = json.RawMessage(*n.Request)

@@ -234,6 +234,7 @@ fn build(app: &AppHandle, server: &str) -> Result<WebviewWindow, String> {
     let loader = app.clone();
     let home = url.clone();
     let opener = app.clone();
+    let downloads = crate::download::Downloads::default();
     let builder = WebviewWindowBuilder::new(app, QUICK, WebviewUrl::External(url))
         // 不能叫 Oryn：验收脚本按 `^Oryn$` 找主窗口
         .title("Oryn Quick")
@@ -241,7 +242,7 @@ fn build(app: &AppHandle, server: &str) -> Result<WebviewWindow, String> {
         .enable_clipboard_access()
         .disable_drag_drop_handler()
         .background_throttling(BackgroundThrottlingPolicy::Disabled)
-        .on_download(crate::download::handler(app.clone()))
+        .on_download(downloads.handler(app.clone()))
         .on_new_window(move |url, _features| {
             if let Some(ext) = crate::mobile_logic::external_url(url.as_str()) {
                 let _ = opener.opener().open_url(&ext, None::<&str>);
@@ -272,6 +273,7 @@ fn build(app: &AppHandle, server: &str) -> Result<WebviewWindow, String> {
     let w = floating::decorate(builder, surface)
         .build()
         .map_err(|e| e.to_string())?;
+    downloads.watch(&w);
     floating::finish(&w, Level::Floating, surface, on_dismiss);
     Ok(w)
 }

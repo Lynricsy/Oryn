@@ -168,7 +168,8 @@ func Output(ctx context.Context, q *db.Queries, oq OutputQuery) (apigen.OutputSt
 			s.Key, s.Start = b.Key, new(b.Start)
 			out.Groups = append(out.Groups, s)
 		}
-		return out, nil
+		out.Recent, err = recentShipped(ctx, q, shipped)
+		return out, err
 	}
 	labels, err := usageLabels(ctx, q, dim, nil)
 	if err != nil {
@@ -192,4 +193,25 @@ func deref(p *string) string {
 		return ""
 	}
 	return *p
+}
+
+// maxRecentShipped 是产出页「最近交付」的条数。
+const maxRecentShipped = 5
+
+// recentShipped 取最近交付的几条（rows 按交付时间升序）。
+func recentShipped(ctx context.Context, q *db.Queries, rows []db.ListShippedThreadCostsRow) ([]apigen.ShippedThread, error) {
+	rows = rows[max(0, len(rows)-maxRecentShipped):]
+	ids := make([]string, len(rows))
+	for i, r := range rows {
+		ids[i] = r.ID
+	}
+	titles, err := threadTitles(ctx, q, ids)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]apigen.ShippedThread, 0, len(rows))
+	for _, r := range slices.Backward(rows) {
+		out = append(out, apigen.ShippedThread{ID: r.ID, Title: titles[r.ID], ProjectID: r.ProjectID, ShippedAt: r.ShippedAt, CostUsd: finite(r.CostUsd)})
+	}
+	return out, nil
 }

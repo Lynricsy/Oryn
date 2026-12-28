@@ -16,6 +16,7 @@ import type { AssistantFile, Attachment } from "../../lib/attachments";
 import { formatBytes } from "../../lib/format";
 import type { IntakeImport, IntakeSource } from "../../lib/intake";
 import { useIntentNavigation } from "../../lib/intent";
+import { realtime } from "../../realtime/socket";
 import {
 	getComposerDraft,
 	resetComposerDrafts,
@@ -116,6 +117,7 @@ beforeEach(() => {
 
 afterEach(() => {
 	vi.unstubAllGlobals();
+	vi.restoreAllMocks();
 	shareIntakeStore.setState({ pending: null });
 	uiStore.getState().takeHomeSeed();
 	resetComposerDrafts();
@@ -205,6 +207,59 @@ describe("IntakePicker", () => {
 		]);
 		expect(s.discard).toHaveBeenCalledTimes(1);
 		expect(shareIntakeStore.getState().pending).toBeNull();
+	});
+
+	describe("扩展投递过、没等到结果的（maybeSentAt）", () => {
+		const posted = (target?: string) =>
+			source({
+				source: "extension",
+				note: "帮我看看",
+				maybeSentAt: 1766707200000,
+				...(target ? { target: { threadId: target } } : {}),
+			});
+		const toasts = () => toastsStore.getState().toasts.map((x) => x.text);
+
+		it("核对到已经收到：不再预填，进那个对话并说明，随后 discard", async () => {
+			const check = vi.spyOn(realtime, "wasReceived").mockResolvedValue(true);
+			const s = posted("T-1");
+			mount(s);
+			await waitFor(() => expect(where()).toBe("/t/T-1"));
+			expect(check).toHaveBeenCalledWith("T-1", "share-01", 1766707200000);
+			expect(s.import).not.toHaveBeenCalled();
+			expect(getComposerDraft("T-1").insert).toBeNull();
+			expect(toasts()).toEqual([i18n.t("intake.alreadySent")]);
+			expect(s.discard).toHaveBeenCalledTimes(1);
+		});
+
+		it("核对不出结果：照常预填，并说明可能已经收到", async () => {
+			vi.spyOn(realtime, "wasReceived").mockRejectedValue(new Error("timeout"));
+			mount(posted("T-1"));
+			await waitFor(() => expect(where()).toBe("/t/T-1"));
+			expect(getComposerDraft("T-1").insert?.text).toContain("帮我看看");
+			expect(toasts()).toEqual([i18n.t("intake.maybeSent")]);
+		});
+
+		it("核对到确实没收到：照常预填，不提示", async () => {
+			vi.spyOn(realtime, "wasReceived").mockResolvedValue(false);
+			mount(posted("T-1"));
+			await waitFor(() => expect(where()).toBe("/t/T-1"));
+			expect(getComposerDraft("T-1").insert?.text).toContain("帮我看看");
+			expect(toasts()).toEqual([]);
+		});
+
+		it("新线程没有键可查：选择页上直接说明；没投递过的不说", async () => {
+			const check = vi.spyOn(realtime, "wasReceived");
+			const view = mount(posted());
+			expect(await screen.findByTestId("intake-picker")).toHaveTextContent(
+				i18n.t("intake.maybeSent"),
+			);
+			expect(check).not.toHaveBeenCalled();
+			view.unmount();
+			mount(source({ id: "share-02" }));
+			expect(await screen.findByTestId("intake-picker")).not.toHaveTextContent(
+				i18n.t("intake.maybeSent"),
+			);
+		});
 	});
 
 	it("带 target 但列表里没有那个线程：照常出选择页", async () => {

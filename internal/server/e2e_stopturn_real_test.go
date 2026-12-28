@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -37,8 +38,12 @@ type holdLLM struct {
 	gates map[string]chan struct{}
 	seen  map[string]int // 名字 → 带着它的请求数
 	last  []byte         // 最近一次主会话请求的正文
-	// calls 是带着某个名字的请求依次要发起的工具调用（{"name", "arguments"}），发完才回「done」。
+	// calls 是带着某个名字的请求依次要发起的工具调用（{"name", "arguments"}），发完才回「done」；{"batch": […]} 一次并行发起几个。
 	calls map[string][]map[string]any
+	// say 是带着某个名字的请求的回答，没有时回「done」。
+	say map[string]string
+	// side 是正文带 SIDE-HOLD 的长旁路请求（没有工具：压缩上下文；起标题的只带开头几千字，不算）收到的次数；它们一直停着，直到 Core 取消。
+	side int
 }
 
 var holdRe = regexp.MustCompile(`HOLD-([a-z0-9]+)`)
@@ -87,6 +92,13 @@ func (l *holdLLM) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.(http.Flusher).Flush()
 	}
 	chunk(map[string]any{"role": "assistant", "content": "partial "}, nil)
+	if len(body.Tools) == 0 && len(raw) > 10_000 && bytes.Contains(raw, []byte("SIDE-HOLD")) {
+		l.mu.Lock()
+		l.side++
+		l.mu.Unlock()
+		<-r.Context().Done()
+		return
+	}
 	if name != "" && len(body.Tools) > 0 { // 没有工具的是起标题等旁路请求
 		l.mu.Lock()
 		l.last = raw
@@ -105,13 +117,22 @@ func (l *holdLLM) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		n := l.seen[name]
 		l.mu.Unlock()
 		if call != nil {
-			chunk(map[string]any{"tool_calls": []any{map[string]any{"index": 0, "id": fmt.Sprintf("call_%s_%d", name, n), "type": "function", "function": call}}}, nil)
+			batch, ok := call["batch"].([]map[string]any)
+			if !ok {
+				batch = []map[string]any{call}
+			}
+			for i, c := range batch {
+				chunk(map[string]any{"tool_calls": []any{map[string]any{"index": i, "id": fmt.Sprintf("call_%s_%d_%d", name, n, i), "type": "function", "function": c}}}, nil)
+			}
 			chunk(map[string]any{}, "tool_calls")
 			_, _ = io.WriteString(w, "data: [DONE]\n\n")
 			return
 		}
 	}
-	chunk(map[string]any{"content": "done"}, "stop")
+	l.mu.Lock()
+	say := cmp.Or(l.say[name], "done")
+	l.mu.Unlock()
+	chunk(map[string]any{"content": say}, "stop")
 	_, _ = io.WriteString(w, "data: [DONE]\n\n")
 }
 
@@ -123,7 +144,10 @@ type stopRig struct {
 	n   int
 }
 
-func newStopRig(t *testing.T) *stopRig {
+func newStopRig(t *testing.T) *stopRig { return newStopRigWindow(t, 1000000) }
+
+// newStopRigWindow 指定假模型的上下文窗口：小的几条消息就会先压缩。
+func newStopRigWindow(t *testing.T, window int) *stopRig {
 	omp := coretest.PinnedOmp(t, "../..")
 	s := newStack(t, config.Idle{AgentIdle: config.Duration(time.Hour), UserIdle: config.Duration(time.Hour), StopAfterFrozen: config.Duration(24 * time.Hour)})
 	r := &stopRig{stack: s, omp: omp, llm: &holdLLM{gates: map[string]chan struct{}{}, seen: map[string]int{}}}
@@ -139,7 +163,7 @@ func newStopRig(t *testing.T) *stopRig {
 	e := &m16Env{stack: s}
 	// apiKey 写环境变量名：不带 Oryn 密钥的本机上游不改写到出站代理（agentcfg.renderModels），omp 从一开始就直连假模型端
 	e.raw(t, "PUT", "/api/v1/agent-config/files/models.yml", "providers:\n  fake:\n    baseUrl: "+srv.URL+
-		"/v1\n    apiKey: FAKE_MODEL_KEY\n    api: openai-completions\n    models:\n      - {id: fake-model, name: Fake, input: [text, image], contextWindow: 1000000, maxTokens: 1000}\n", 200)
+		"/v1\n    apiKey: FAKE_MODEL_KEY\n    api: openai-completions\n    models:\n      - {id: fake-model, name: Fake, input: [text, image], contextWindow: "+strconv.Itoa(window)+", maxTokens: 1000}\n", 200)
 	e.raw(t, "PUT", "/api/v1/agent-config/files/config.yml", "modelRoles:\n  default: fake/fake-model\n", 200)
 	var created struct {
 		Thread threadView `json:"thread"`

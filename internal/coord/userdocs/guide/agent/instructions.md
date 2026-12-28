@@ -4,7 +4,7 @@
 
 在线版（带截图）：https://docs.oryn.best/guide/agent/instructions/
 
-技能、规则、命令和提示词决定 Agent 在每台执行环境（orb）里怎样工作。它们是全局 omp 配置里的文件，「设置 → 助手与 Agent → 技能与指令」把这些文件做成表单：每类一组，可以新建、编辑、删除和启停。这一页的改动下发到环境，不作用于全局助手。
+技能、规则、命令和提示词决定 Agent 在每台执行环境（orb）里怎样工作。它们是全局 omp 配置里的文件，「设置 → 技能与指令」把这些文件做成表单：每类一组，可以新建、编辑、删除和启停。这一页的改动下发到环境，不作用于全局助手。
 
 只对某个项目生效的同类内容放在项目级配置里，见[项目级 Agent 配置](skill://oryn-docs/guide/agent/project-config.md)。
 
@@ -70,7 +70,7 @@ Agent 做错时，在线程里执行 `/omfg` 吐槽它的错误做法，它会�
 
 ## 编辑原始文件
 
-表单之外，「设置 → 助手与 Agent → 配置文件」是全局 omp 配置的文件浏览器，可以直接编辑任何文件。在本机维护配置目录时，用 `oryn config push` 整体上传，见[模型与密钥](skill://oryn-docs/guide/agent/models-and-keys.md)。
+表单之外，「设置 → 配置文件」是全局 omp 配置的文件浏览器，可以直接编辑任何文件。在本机维护配置目录时，用 `oryn config push` 整体上传，见[模型与密钥](skill://oryn-docs/guide/agent/models-and-keys.md)。
 
 ## 限制
 

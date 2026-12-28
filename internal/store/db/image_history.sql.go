@@ -12,7 +12,7 @@ import (
 const hasLibraryOriginal = `-- name: HasLibraryOriginal :one
 SELECT EXISTS (
     SELECT 1 FROM assistant_files AS f, json_each(CAST(?1 AS TEXT)) AS r
-    WHERE f.id = r.value AND (f.bound = 1 OR f.scope = 'shared' OR f.source <> 'upload' OR f.thread_id IS NOT CAST(?2 AS TEXT))
+    WHERE f.id = r.value AND (f.bound = 1 OR f.scope = 'shared' OR f.source <> 'upload' OR f.thread_id IS NOT NULLIF(CAST(?2 AS TEXT), 'home'))
 ) AS kept
 `
 

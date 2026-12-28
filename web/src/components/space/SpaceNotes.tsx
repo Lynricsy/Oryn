@@ -17,6 +17,7 @@ import {
 	useSpaceNotes,
 } from "../../api/space-queries";
 import { confirmAction } from "../../lib/confirm";
+import { useMounted } from "../../lib/dialog-draft";
 import { formatRelative } from "../../lib/format";
 import { useKeptDraft } from "../../state/kept-drafts";
 import { Callout } from "../ui/data";
@@ -89,7 +90,7 @@ function OwnerNotesDialog({
 	spaceId: string;
 	notes: SpaceNotesData;
 	draft: Draft | null;
-	onDraft: (draft: Draft | null) => void;
+	onDraft: (next: Draft | null | ((now: Draft | null) => Draft | null)) => void;
 	onClose: () => void;
 }): ReactNode {
 	const { t } = useTranslation();
@@ -101,20 +102,22 @@ function OwnerNotesDialog({
 	const over = count > SPACE_NOTES_LIMIT;
 	const stale =
 		draft !== null && draft.base !== notes.ownerRevision && !put.isPending;
+	const mounted = useMounted();
+	// 用 mutateAsync：换页后 `mutate` 的回调不再执行，存成的草稿会留下来
 	const save = (baseRevision: number) =>
-		put.mutate(
-			{ text, baseRevision },
-			{
-				onSuccess: (saved) => {
-					// 保存途中又改过：留着，从刚存下的这一版接着编辑
-					if (latest.current !== text) {
-						onDraft({ text: latest.current, base: saved.ownerRevision });
-						return;
-					}
-					onDraft(null);
-					onClose();
-				},
+		put.mutateAsync({ text, baseRevision }).then(
+			(saved) => {
+				const base = saved.ownerRevision;
+				// 保存途中又改过：留着，从刚存下的这一版接着编辑
+				if (mounted.current && latest.current !== text) {
+					onDraft({ text: latest.current, base });
+					return;
+				}
+				// 关掉对话框后又打开改过的，同样留着
+				onDraft((now) => (now && now.text !== text ? { ...now, base } : null));
+				if (mounted.current) onClose();
 			},
+			() => undefined, // 错误显示在下方，草稿留着
 		);
 	return (
 		<Dialog
@@ -138,7 +141,7 @@ function OwnerNotesDialog({
 						disabled={
 							draft === null || draft.text === notes.ownerNotes || over || stale
 						}
-						onClick={() => draft && save(draft.base)}
+						onClick={() => draft && void save(draft.base)}
 					>
 						{t("common.save")}
 					</Button>
@@ -169,7 +172,7 @@ function OwnerNotesDialog({
 							<Button
 								size="sm"
 								disabled={over}
-								onClick={() => save(notes.ownerRevision)}
+								onClick={() => void save(notes.ownerRevision)}
 							>
 								{t("space.notes.overwrite")}
 							</Button>

@@ -224,6 +224,19 @@ func freePort(t *testing.T) int {
 	return p
 }
 
+// deadPort 返回一个连不上的本机端口，测试期间一直占着：套接字只绑定、不监听，连接被拒，别的进程也拿不到这个端口。
+func deadPort(t *testing.T) int {
+	t.Helper()
+	fd, err := syscall.Socket(syscall.AF_INET, syscall.SOCK_STREAM, 0)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = syscall.Close(fd) })
+	syscall.CloseOnExec(fd)
+	require.NoError(t, syscall.Bind(fd, &syscall.SockaddrInet4{Addr: [4]byte{127, 0, 0, 1}}))
+	sa, err := syscall.Getsockname(fd)
+	require.NoError(t, err)
+	return sa.(*syscall.SockaddrInet4).Port
+}
+
 // groupLive 返回进程组 pgid 里还活着（非僵尸）的成员。kill(-pgid, 0) 不能用来判断：组长退出后组里的后代已收到
 // SIGKILL，但要等它们的新父进程（init / 子收割者）异步回收，期间仍算组成员——例如服务刚拉起、bash -l 还在跑
 // /etc/profile 的命令替换子进程时就被停止。
@@ -941,28 +954,30 @@ func TestPortalStream(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, payload, got, "1MiB 原样往返")
 
+	refused := func(port int, code string) {
+		t.Helper()
+		_, rep := openPortal(t, e.cp, port)
+		require.False(t, rep.Ok, "%+v", rep)
+		require.NotNil(t, rep.Code)
+		assert.Equal(t, code, *rep.Code)
+	}
 	// 未声明的端口。
-	_, rep = openPortal(t, e.cp, freePort(t))
-	assert.False(t, rep.Ok)
-	assert.Equal(t, "not_exposed", *rep.Code)
+	refused(freePort(t), "not_exposed")
 	// 声明了但没有 portal 的服务端口同样不暴露。
 	plain, _ := echoListener(t, "tcp", "127.0.0.1:0")
 	e.start(orbsock.ServiceStartParams{Name: "noportal", Command: new(sleepCmd), Port: plain})
-	_, rep = openPortal(t, e.cp, plain)
-	assert.Equal(t, "not_exposed", *rep.Code)
+	refused(plain, "not_exposed")
 
 	// egress 端口。
 	_, egress, err := net.SplitHostPort(e.rt.EgressAddr())
 	require.NoError(t, err)
 	ep, _ := strconv.Atoi(egress)
-	_, rep = openPortal(t, e.cp, ep)
-	assert.Equal(t, "forbidden_port", *rep.Code)
+	refused(ep, "forbidden_port")
 
 	// 已声明但无人监听。
-	dead := freePort(t)
+	dead := deadPort(t)
 	e.start(orbsock.ServiceStartParams{Name: "dead", Command: new(sleepCmd), Port: dead, Portal: true})
-	_, rep = openPortal(t, e.cp, dead)
-	assert.Equal(t, "connection_refused", *rep.Code)
+	refused(dead, "connection_refused")
 
 	// 只听 [::1] 的监听经回退可达。
 	v6, ok := v6OnlyEchoListener(t)

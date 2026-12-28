@@ -411,7 +411,8 @@ describe("密码 + 验证器", () => {
 		expect(await screen.findByText("NEW-A")).toBeInTheDocument();
 		const asksBeforeUnload = () =>
 			!window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
-		expect(asksBeforeUnload()).toBe(true);
+		// 登记在 effect 里，比恢复码出现晚一步
+		await waitFor(() => expect(asksBeforeUnload()).toBe(true));
 		fireEvent.click(
 			screen.getByRole("button", { name: t("auth.savedContinue") }),
 		);

@@ -34,17 +34,22 @@ export interface LiveMessage {
 	 */
 	endedBlocks?: readonly number[];
 	/**
-	 * 思考块的本机起止时刻（按 contentIndex，epoch ms）：收到 `thinking_start` 记起点、`thinking_end` 记终点。
-	 * Core 不给思考时长，「思考了 N 秒」据此推算；中途加入（没看到 `thinking_start`）的块没有记录。
+	 * 思考块的起止时刻（按 contentIndex，epoch ms），取自 `thinking_start` / `thinking_end` 帧上的 `orynAt`，重放时不变。
+	 * 思考块入库前没有时长，「思考了 N 秒」据此推算；没看到两端、或帧上没有时刻的块没有记录。
 	 */
 	thinkingClock?: Readonly<Record<number, ThinkingSpan>>;
 	ended: boolean;
 }
 
-/** 一个思考块的本机起止时刻（epoch ms）；`end` 未到时还在思考。 */
+/** 一个思考块的起止时刻（服务端时钟，epoch ms）；`end` 未到时还在思考。 */
 export interface ThinkingSpan {
 	start: number;
 	end?: number;
+}
+
+/** 控制面记在帧上的时刻（`orynAt`，服务端时钟）；没有时为 undefined。 */
+export function frameAt(frame: JsonRecord): number | undefined {
+	return typeof frame.orynAt === "number" ? frame.orynAt : undefined;
 }
 
 /**
@@ -54,16 +59,16 @@ function tickThinkingClock(
 	clock: LiveMessage["thinkingClock"],
 	type: unknown,
 	idx: number,
-	now: number,
+	at: number | undefined,
 	message: JsonRecord,
 ): LiveMessage["thinkingClock"] {
-	if (idx < 0) return clock;
-	if (type === "thinking_start") return { ...clock, [idx]: { start: now } };
+	if (idx < 0 || at === undefined) return clock;
+	if (type === "thinking_start") return { ...clock, [idx]: { start: at } };
 	const span = clock?.[idx];
 	if (type !== "thinking_end" || !span || span.end !== undefined) return clock;
 	const key = thinkingDurationKey(message, idx);
-	if (key) recordThinkingDuration(key, now - span.start);
-	return { ...clock, [idx]: { start: span.start, end: now } };
+	if (key) recordThinkingDuration(key, at - span.start);
+	return { ...clock, [idx]: { start: span.start, end: at } };
 }
 
 function cloneMessage(m: unknown): JsonRecord {
@@ -249,7 +254,7 @@ export function applyMessageUpdateBatch(
 			thinkingClock,
 			ev.type,
 			idx,
-			Date.now(),
+			frameAt(frame),
 			cur.message,
 		);
 		if (marksEnd) {
@@ -381,7 +386,7 @@ export function applyMessageUpdate(
 		live.thinkingClock,
 		ev?.type,
 		idx,
-		Date.now(),
+		frameAt(frame),
 		live.message,
 	);
 	// 完整形态：帧里直接带了整条消息

@@ -35,22 +35,25 @@ export const identityKeys = {
 	composer: ["settings", "composer"],
 	/** 一个 Bot（`GET bots/{id}`）：专职 Bot 的身份从这里读 */
 	bot: (id: string) => ["bots", "bot", id] as const,
+	/** 角色库（`character-queries.ts`）：换版、删除、恢复都会让用着它的 Bot 的身份变 */
+	characters: ["characters"] as const,
 } as const;
 
 const SETTINGS_STALE_MS = 5 * 60_000;
 
 /** 身份的读写形状：主 Bot 身份（名字、头衔、工作内容、persona、头像）；Agent 身份只有名字与头像，用户身份只有头像。 */
 type Identity = Schemas["AssistantIdentity"];
-type AvatarIdentity = Schemas["AvatarIdentity"];
+type AvatarIdentity = Schemas["AvatarIdentity"] & { avatarCharacter?: string };
 type RoleIdentityList = Schemas["RoleIdentityList"];
 type AgentAvatarList = Schemas["AgentAvatarList"];
 type ComposerPrefs = Schemas["ComposerPrefs"];
 
-/** 只取头像两个字段（空串视为未设置）。 */
+/** 只取头像几个字段（空串视为未设置）。 */
 function avatarOf(v: AvatarIdentity | undefined): AvatarIdentity {
 	const out: AvatarIdentity = {};
 	if (v?.avatarIcon) out.avatarIcon = v.avatarIcon;
 	if (v?.avatarImage) out.avatarImage = v.avatarImage;
+	if (v?.avatarCharacter) out.avatarCharacter = v.avatarCharacter;
 	return out;
 }
 
@@ -138,15 +141,54 @@ export function botIdentityKey(botId: string): readonly unknown[] {
 		: identityKeys.bot(botId);
 }
 
+/** 一次身份编辑只是局部意图：改名字、头衔、工作内容、persona 或头像之一。 */
+export type IdentityPatch =
+	| { name: string }
+	| { title: string }
+	| { duties: string }
+	| { persona: string }
+	| { avatar: AvatarIdentity };
+
+/** PUT 体：当前身份合并本次改动；文字字段去首尾空白后为空则不带；头像的角色、图片、字形至多其一。 */
+export function identityBody(
+	cur: Identity | undefined,
+	patch: IdentityPatch,
+): Identity {
+	const text = {
+		name: cur?.name,
+		title: cur?.title,
+		duties: cur?.duties,
+		persona: cur?.persona,
+		...("avatar" in patch ? {} : patch),
+	};
+	const out: Identity = {};
+	for (const k of ["name", "title", "duties", "persona"] as const) {
+		const v = text[k]?.trim();
+		if (v) out[k] = v;
+	}
+	const avatar = "avatar" in patch ? patch.avatar : cur;
+	if (avatar?.avatarCharacter) out.avatarCharacter = avatar.avatarCharacter;
+	else if (avatar?.avatarImage) out.avatarImage = avatar.avatarImage;
+	else if (avatar?.avatarIcon) out.avatarIcon = avatar.avatarIcon;
+	return out;
+}
+
+/** 两个头像是不是同一个：有角色时图片只是它的静态小头像，只比角色。 */
+export const faceOf = (v: AvatarIdentity) =>
+	v.avatarCharacter ?? v.avatarImage ?? v.avatarIcon;
+
+/** 某个 Bot 此刻的身份（原始值，直接向服务端取）。 */
+export const fetchBotIdentity = (botId: string): Promise<Identity> =>
+	botId === PRIMARY_BOT_ID ? fetchIdentity("assistant") : fetchBot(botId);
+
 /** 某个 Bot 的身份（原始值；主 Bot 读 `settings/assistant-identity`，专职 Bot 读 `bots/{id}`）。 */
 export function useBotIdentityRaw(
 	botId: string,
 	enabled = true,
 ): UseQueryResult<Identity> {
-	const primary = botId === PRIMARY_BOT_ID;
 	return useQuery<Identity>({
 		queryKey: botIdentityKey(botId),
-		queryFn: () => (primary ? fetchIdentity("assistant") : fetchBot(botId)),
+		queryFn: () => fetchBotIdentity(botId),
 		staleTime: SETTINGS_STALE_MS,
 		enabled,
 	});
@@ -162,6 +204,7 @@ function identityOf(bot: Schemas["Bot"]): Identity {
 		"persona",
 		"avatarIcon",
 		"avatarImage",
+		"avatarCharacter",
 	] as const) {
 		const v = bot[k];
 		if (v) out[k] = v;
@@ -219,6 +262,7 @@ export function useRealtimeAssistantIdentitySync(
 							? ["bots", "bot"]
 							: identityKeys.bot(botId ?? PRIMARY_BOT_ID),
 				});
+				invalidateRealtime(qc, client, { queryKey: identityKeys.characters });
 			}),
 		[client, qc],
 	);

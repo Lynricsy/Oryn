@@ -139,7 +139,7 @@ func newComputerREST(t *testing.T) (*threadsEnv, *coord.Service, *computerMachin
 		svc.Close()
 		_ = st.Close()
 	})
-	return &threadsEnv{t: t, st: st, svc: svc, srv: srv, dir: dir}, c, m
+	return &threadsEnv{t: t, st: st, svc: svc, srv: srv, dir: dir, apiSrv: s}, c, m
 }
 
 // computerCall 发一次电脑 REST 请求并解出 AssistantComputer。

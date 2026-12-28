@@ -65,7 +65,7 @@ export function BotAdvisorCard({ botId }: { botId: string }): ReactNode {
 										checked={on ?? false}
 										hideLabel
 										label={t("botAdvisor.switch")}
-										disabled={put.isPending}
+										busy={put.isPending}
 										onChange={(v) => put.mutate(v)}
 									/>
 								</>

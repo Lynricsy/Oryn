@@ -109,6 +109,7 @@ async function draw() {
 		</MemoryRouter>,
 		{ wrapper: queryWrapper() },
 	);
+	fireEvent.click(screen.getByRole("button", { name: /排队中/ }));
 	fireEvent.click(screen.getByRole("button", { name: /打开图片 1/ }));
 	fireEvent.click(
 		screen.getByRole("button", { name: i18n.t("imageAnnotator.copy") }),

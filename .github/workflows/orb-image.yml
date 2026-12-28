@@ -185,7 +185,17 @@ jobs:
         run: |
           set -euo pipefail
           printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          docker push "$IMAGE"
+          # ghcr 偶尔报 unknown blob（约 28 次里 3 次）：重推同一个已构建、已冒烟的镜像，内容不变，至多推 3 次
+          for attempt in 1 2 3; do
+            if docker push "$IMAGE"; then
+              echo "镜像已推送（第 $attempt 次，至多 3 次）"
+              exit 0
+            fi
+            echo "::warning::推送 $IMAGE 第 $attempt 次失败（至多 3 次）"
+            if ((attempt < 3)); then sleep $((attempt * 15)); fi
+          done
+          echo "::error::推送 $IMAGE 连续 3 次失败" >&2
+          exit 1
 
   manifest:
     needs: [resolve, build]

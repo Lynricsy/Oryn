@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/omprpc"
+	"github.com/Lynricsy/Oryn/internal/secrets"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
@@ -61,6 +63,9 @@ type AutoMessage struct {
 	Kept string
 	// OwnerReply 为真表示正文是主人在卡片上的答复：带起的回合在通知上按主人发起（StateEvent.Auto 为假），其余仍按自动消息处理。
 	OwnerReply bool
+	// OwnerRefs 为真表示正文里有主人写的字，其中的密钥引用（@s:<id>）照常生效，别人写的部分由发起方先经 secrets.InertMentions。
+	// 自动消息的正文多半是 agent 写的，缺省（OwnerReply 也为假时）引用一律失效。
+	OwnerRefs bool
 }
 
 // autoInfo 是自动投递随命令记下的事（AutoMessage 的 Tag、Peer 与 OwnerReply）；主人的命令为零值。
@@ -128,11 +133,20 @@ type AgentProfile struct {
 	Advisor *bool
 }
 
+// RecoveryTagPrefix 是恢复提示的投递标签前缀：它自己就让 agent 接着做被重启打断的一轮，不再另投续跑。
+const RecoveryTagPrefix = "rcv_"
+
+// RecoveryHead 是恢复提示的开头。
+const RecoveryHead = "[Oryn recovery · automatic]"
+
 // Coordinator 由 internal/coord 实现。
 type Coordinator interface {
 	// MayResume 报告控制面重启前投递、还没写给 agent 的消息现在还能不能投给 threadID（一方可能已不在另一方的范围内）。peer 见 AutoMessage.Peer，
 	// 空的是升级之前受理的，只有 tag。
 	MayResume(ctx context.Context, threadID, peer, tag string) bool
+	// ResumesTurn 报告被控制面重启打断的一轮能不能由线程服务让 agent 接着做；tag 是开启它的投递的标签。受限的一段与房间回合由 coord
+	// 自己重来。
+	ResumesTurn(tag string) bool
 	// EnsureOrb 返回（必要时创建）协调 orb。
 	EnsureOrb(ctx context.Context) (orbID string, err error)
 	AgentProfile(ctx context.Context, threadID string) (AgentProfile, error)
@@ -710,9 +724,27 @@ func (s *Service) stopForRefreshLocked(t *thread) {
 	})
 }
 
+// stopStartRetryLocked 在主人停止之后不让 orbd 继续重试启动：启动被慢磁盘拖住时它会一直试下去（orbdrt 的 startStalled）。还有消息
+// 等着送的不停。线程回到空闲，再发一条消息才重新启动。调用方持有 t.mu。
+func (s *Service) stopStartRetryLocked(t *thread) {
+	if !t.startIdleLocked() || t.stopping || !t.unsynced {
+		return
+	}
+	t.live.AgentReady() // 一直没就绪过的线程也算空闲，不停在准备中
+	s.stopForRefreshLocked(t)
+}
+
+// startIdleLocked 报告 agent 没能起来、主人停止了，之后也没有再发消息：不再自动启动它（首批的模型、标题等命令留到下一条消息）。
+// 调用方持有 t.mu。
+func (t *thread) startIdleLocked() bool {
+	return t.startStopped && t.agentStatus == apigen.AgentStatusExited && !queuedMessage(t.queue) && !slices.ContainsFunc(t.msgOrder, func(sl *msgSlot) bool {
+		return sl.p != nil && !t.takenBackLocked(sl.p)
+	})
+}
+
 // wakeAfterRefreshLocked 接续停止后仍排队的消息；调用方持有 t.mu。
 func (s *Service) wakeAfterRefreshLocked(t *thread) {
-	if t.stopping || t.orbID == "" {
+	if t.stopping || t.orbID == "" || t.startIdleLocked() {
 		return
 	}
 	if t.starting {
@@ -759,6 +791,9 @@ func (s *Service) Deliver(ctx context.Context, threadID string, m AutoMessage, a
 		} else if o.LostAt != nil {
 			return nil, errf(CodeOrbLost, orbLostMessage)
 		}
+	}
+	if !m.OwnerRefs && !m.OwnerReply {
+		m.Text = secrets.InertMentions(m.Text)
 	}
 	t.mu.Lock()
 	working := t.state == StateWorking
@@ -851,11 +886,18 @@ func (s *Service) cancelQueued(t *thread, p *pendingCmd) bool {
 
 // coordinatorCommands 是协调线程允许客户端下发的命令（`get_*` 另行判定）。
 var coordinatorCommands = map[string]bool{
-	"prompt": true, "steer": true, "follow_up": true, "abort": true, "abort_and_prompt": true, "abort_and_deliver_queue": true, "abort_and_restore_queue": true, "resume": true,
+	"prompt": true, "steer": true, "follow_up": true, "abort": true, "abort_and_prompt": true, "abort_and_deliver_queue": true, "abort_and_restore_queue": true, "abort_retry": true, "resume": true,
 	"queue_edit": true, "queue_remove": true, "queue_move": true, "queue_clear": true, "promote_queued_message": true,
 	"set_model": true, "oryn_select_model": true, "set_thinking_level": true, "set_fast_mode": true, "set_ultrafast_mode": true, "set_slow_mode": true,
 	"switch_leaf": true, "navigate_tree": true, "abort_branch_summary": true, "set_label": true, "set_entry_label": true,
 	"compact": true, "cancel_pending_cold_compaction": true, "clear_context": true, "retry": true, "set_session_name": true,
+}
+
+// spaceCommands 是只有 Space 协调者另外放行的旁路提问。Core 的旁路提问自带读文件的工具，靠会话限定的工具名单收掉
+// （Oryn Core #21，见 docs/plan-m56.md「协调宿主上的文件」）；全局助手与研究员没有核对过，不放行。
+// btw_aside 会让模型自己把话送进主对话，也不放行。
+var spaceCommands = map[string]bool{
+	"btw": true, "btw_cancel": true, "btw_inject": true, "btw_steer": true,
 }
 
 // coordinatorDeniedQueries 是协调线程不放行的只读查询（会读宿主上的 git / ssh 状态）。
@@ -863,12 +905,12 @@ var coordinatorDeniedQueries = map[string]bool{
 	"get_git_changes": true, "get_git_diff": true, "get_git_status": true, "get_ssh_hosts": true,
 }
 
-// coordinatorAllowed 报告协调线程是否接受客户端的 cmd。
-func coordinatorAllowed(cmdType string) bool {
+// coordinatorAllowed 报告 kind 这种协调线程是否接受客户端的 cmd。
+func coordinatorAllowed(kind, cmdType string) bool {
 	if strings.HasPrefix(cmdType, "get_") {
 		return !coordinatorDeniedQueries[cmdType]
 	}
-	return coordinatorCommands[cmdType]
+	return coordinatorCommands[cmdType] || kind == KindSpace && spaceCommands[cmdType]
 }
 
 // ensureCoordOrb 让没有 orb 的协调线程（协调 orb 被删除后）挂到协调 orb 上：转录保留，模型上下文从新会话开始。

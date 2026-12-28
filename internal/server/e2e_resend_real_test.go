@@ -118,14 +118,28 @@ type resendRig struct {
 
 func newResendRig(t *testing.T) *resendRig {
 	t.Helper()
+	llm := &runLLM{file: filepath.Join(t.TempDir(), "ran"), gates: map[string]chan struct{}{}, ran: map[string]bool{}}
+	r := newRealRig(t, llm)
+	r.llm = llm
+	return r
+}
+
+// newRealRig 起一套控制面与钉住的真实 omp，模型端由 llm 扮演。
+func newRealRig(t *testing.T, llm http.Handler) *resendRig {
+	t.Helper()
+	coretest.PinnedOmp(t, "../..") // 没有时先跳过，不必起控制面
+	return newRealRigOn(t, newStack(t, config.Idle{AgentIdle: config.Duration(time.Hour), UserIdle: config.Duration(time.Hour), StopAfterFrozen: config.Duration(24 * time.Hour)}), llm)
+}
+
+// newRealRigOn 同 newRealRig，用给定的控制面。
+func newRealRigOn(t *testing.T, s *stack, llm http.Handler) *resendRig {
+	t.Helper()
 	omp := coretest.SharedNatives(t, coretest.PinnedOmp(t, "../.."))
-	s := newStack(t, config.Idle{AgentIdle: config.Duration(time.Hour), UserIdle: config.Duration(time.Hour), StopAfterFrozen: config.Duration(24 * time.Hour)})
 	dir := t.TempDir()
-	r := &resendRig{stack: s, pid: filepath.Join(dir, "pid"), hld: filepath.Join(dir, "hold"),
-		llm: &runLLM{file: filepath.Join(dir, "ran"), gates: map[string]chan struct{}{}, ran: map[string]bool{}}}
+	r := &resendRig{stack: s, pid: filepath.Join(dir, "pid"), hld: filepath.Join(dir, "hold")}
 	sc := &scene{}
 	keepScene(t, s, sc, func() string { return r.id })
-	srv := httptest.NewServer(sc.watch(r.llm))
+	srv := httptest.NewServer(sc.watch(llm))
 	t.Cleanup(func() { srv.CloseClientConnections(); srv.Close() })
 	wrap := filepath.Join(dir, "omp")
 	require.NoError(t, os.WriteFile(wrap, []byte("#!/bin/sh\nwhile [ -f '"+r.hld+"' ]; do sleep 0.02; done\necho $$ > '"+r.pid+"'\n"+
@@ -134,7 +148,8 @@ func newResendRig(t *testing.T) *resendRig {
 	e := &m16Env{stack: s}
 	// apiKey 写环境变量名：不带 Oryn 密钥的本机上游不改写到出站代理（agentcfg.renderModels），omp 从一开始就直连假模型端
 	e.raw(t, "PUT", "/api/v1/agent-config/files/models.yml", "providers:\n  fake:\n    baseUrl: "+srv.URL+
-		"/v1\n    apiKey: FAKE_MODEL_KEY\n    api: openai-completions\n    models:\n      - {id: fake-model, name: Fake, input: [text], contextWindow: 1000000, maxTokens: 1000}\n", 200)
+		"/v1\n    apiKey: FAKE_MODEL_KEY\n    api: openai-completions\n    models:\n      - {id: fake-model, name: Fake, input: [text], contextWindow: 1000000, maxTokens: 1000}\n"+
+		"      - {id: fake-advisor, name: Advisor, input: [text], contextWindow: 1000000, maxTokens: 1000}\n", 200)
 	e.raw(t, "PUT", "/api/v1/agent-config/files/config.yml", "modelRoles:\n  default: fake/fake-model\n", 200)
 	return r
 }

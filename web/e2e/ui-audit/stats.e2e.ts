@@ -1,6 +1,6 @@
 /** 统计分区：用量 / orb / 产出三个标签与范围菜单、导出菜单、自定义范围与预算对话框、orb 抽屉、图表浮层。 */
 import type { Page } from "@playwright/test";
-import { isMobile, lastOverlay, settle, surface } from "./audit";
+import { lastOverlay, settle, surface } from "./audit";
 
 /** 把页内某个元素滚到统计页滚动区顶部（只滚滚动区；scrollIntoView 会连带推走 overflow:hidden 的外壳）。 */
 async function scrollTo(page: Page, selector: string) {
@@ -33,8 +33,8 @@ surface({ id: "stats.usage", path: "/stats/usage" });
 surface({
 	id: "stats.usage.tables",
 	path: "/stats/usage",
-	ready: "[data-testid=table-model]",
-	open: (page) => scrollTo(page, "[data-testid=table-model]"),
+	ready: "[data-testid=stats-breakdown]",
+	open: (page) => scrollTo(page, "[data-testid=stats-breakdown]"),
 });
 surface({
 	id: "stats.usage.tables-bottom",
@@ -49,28 +49,27 @@ surface({
 	},
 });
 surface({
-	id: "stats.usage.range-menu",
+	id: "stats.usage.filter-menu",
 	path: "/stats/usage",
 	only: "mobile",
 	open: async (page) => {
-		await page.getByRole("button", { name: /近 30 天/ }).click();
+		await page.getByTestId("stats-filters").click();
 		return lastOverlay(page);
 	},
 });
 surface({
 	id: "stats.usage.custom-range",
 	path: "/stats/usage",
-	open: async (page, info) => {
-		if (isMobile(info)) {
-			await page.getByRole("button", { name: /近 30 天/ }).click();
-			await page.getByRole("menuitemradio", { name: /自定义/ }).click();
-		} else await page.locator("[data-range=custom]").click();
+	open: async (page) => {
+		await page.getByTestId("stats-calendar").click();
+		await page.locator("[data-range=custom]").click();
 		return page.getByRole("dialog");
 	},
 });
 surface({
 	id: "stats.usage.export",
 	path: "/stats/usage",
+	only: "desktop",
 	open: async (page) => {
 		await page.getByTestId("stats-export").click();
 		return lastOverlay(page);
@@ -88,7 +87,11 @@ surface({
 	id: "stats.usage.tooltip",
 	path: "/stats/usage?range=7d&by=project",
 	ready: "[data-testid=stats-chart]",
-	open: chartTip,
+	// 点一下会打开那一天，所以用键盘选中
+	open: async (page) => {
+		await page.getByTestId("stats-chart").press("ArrowRight");
+		return undefined;
+	},
 	noReopen: true,
 });
 surface({ id: "stats.orbs", path: "/stats/orbs" });

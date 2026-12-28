@@ -164,6 +164,8 @@ type fakeCoord struct {
 
 func (*fakeCoord) MayResume(context.Context, string, string, string) bool { return true }
 
+func (*fakeCoord) ResumesTurn(tag string) bool { return !strings.HasPrefix(tag, "own_") }
+
 type uiAnswer struct {
 	threadID, id string
 	frame        json.RawMessage
@@ -292,6 +294,32 @@ func TestCoordinatorAgentStart(t *testing.T) {
 	o.mu.Lock()
 	assert.Len(t, o.calls, 1, "没有第二次 agent.start")
 	o.mu.Unlock()
+}
+
+// 旁路提问只对 Space 协调者放行；全局助手（研究员也是这一种）照旧拒绝，会自动插话的 btw_aside 两边都拒绝。
+func TestSideQuestionsOnlyInSpaces(t *testing.T) {
+	f := newFixture(t, Config{})
+	orb := f.orb("ready")
+	space := f.coordThread(orb, KindSpace, StateIdle)
+	attach(space, fakeAgent(16), apigen.AgentStatusReady)
+	assistant := f.coordThread(orb, KindAssistant, StateIdle)
+	attach(assistant, fakeAgent(16), apigen.AgentStatusReady)
+	restricted := func(id, frame string) {
+		t.Helper()
+		var te *Error
+		require.ErrorAs(t, f.s.Command(f.ctx, id, json.RawMessage(frame), noReply), &te, frame)
+		assert.Equal(t, CodeCoordinatorRestricted, te.Code, frame)
+	}
+	for _, frame := range []string{
+		`{"type":"btw","question":"q"}`, `{"type":"btw_cancel"}`,
+		`{"type":"btw_inject","recordId":"r"}`, `{"type":"btw_steer","recordId":"r"}`,
+	} {
+		assert.NoError(t, f.s.Command(f.ctx, space.id, json.RawMessage(frame), noReply), frame)
+		restricted(assistant.id, frame)
+	}
+	aside := `{"type":"btw_aside","question":"q"}`
+	restricted(space.id, aside)
+	restricted(assistant.id, aside)
 }
 
 func TestCoordinatorCommandWhitelist(t *testing.T) {

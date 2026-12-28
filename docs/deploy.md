@@ -82,10 +82,12 @@ docker0 地址因机器而异，用 `ip -4 addr show docker0` 查看（例如有
 
 `data_dir/kept/` 不是缓存：它存着对话引用的较大文件（`local://`、大输出全文等，加密），环境没了之后只剩这一份。小的内容在 `oryn.db` 里，两处合起来才完整：
 
-- **备份**：`oryn.db`、`data_dir/kept/` 与 `master.key` 要是同一时刻的：停下 `orynd` 再一起复制，或给数据盘做一次包含三者的快照。运行中先在线备份数据库、再复制 `kept/` 不保证完整：其间被改写或删除的留存，文件会被清理掉，而数据库副本里还登记着。
-- **恢复**：停下 `orynd`，把同一次备份的三样一起放回再启动。运行中的清理会删掉当前数据库没有登记的文件（一小时之内写的除外，按写入时间算，所以较早的文件会马上删掉）。不要先只放回旧的数据库启动、过后再换回新的；要这样做，先把 `kept/` 另存一份。
+- **备份**：`oryn.db`、`data_dir/kept/`、`data_dir/characters/` 与 `master.key` 要是同一时刻的：停下 `orynd` 再一起复制，或给数据盘做一次包含这几样的快照。运行中先在线备份数据库、再复制 `kept/` 不保证完整：其间被改写或删除的留存，文件会被清理掉，而数据库副本里还登记着。
+- **恢复**：停下 `orynd`，把同一次备份的这几样一起放回再启动。运行中的清理会删掉当前数据库没有登记的文件（一小时之内写的除外，按写入时间算，所以较早的文件会马上删掉）。不要先只放回旧的数据库启动、过后再换回新的；要这样做，先把 `kept/` 另存一份。
 - **只恢复了数据库**：有的文件登记还在、内容不在。信息面板会列出哪些读不出来，打开时报 `kept_content_missing`，不会打开成别的内容；环境还在的，连上后自动重新保存。之后补回 `kept/`，页面上又能打开；已经换到新环境的，这些文件不会再自动写进环境，agent 读不到，需要时把内容贴给它。
 - **占多少磁盘**：全部留存合计至多占数据盘总容量的十分之一，磁盘剩余低于 `repos.min_free_gb`（缺省 2 GB）时也停下；放不下的在页面上写明，腾出空间后自动接着存。线程删除时一并删掉，`kept/` 里的文件随后一小时左右清理。
+
+`data_dir/characters/` 也不是缓存：主人让 Bot 做的角色，图片只有这一份，角色和每一版记在 `oryn.db` 里。备份和恢复时和上面几样放在一起，规则相同：只恢复数据库的，这些角色画不出来，用着它的 Bot 退回静态小头像（小头像存在数据库里）；运行中的清理会删掉数据库里没有登记的角色目录（一小时之内写的除外）。一个角色约 6 MB（大半是原图层，留着以后改一处时用），改一处只多存变了的图，约 1 MB；删掉的角色 30 天后连图片一起清掉。
 
 `data_dir/workspace-archives/` 同样不是缓存：闲置回收删掉 orb 磁盘之后，这些线程的工作区只存在于这里的备份文件里（见下文「工作区回收（M39）」），文件由 `master.key` 加密。备份时把它与 `oryn.db`、`master.key` 放在同一个一致的时间点。
 
@@ -685,7 +687,7 @@ orynd 以 root 运行时，沙箱降权到一个只属于这个 Oryn 实例的�
 | 启动开关 | omp 以 `--no-tools --tools <内置工具> --no-skills --no-extensions --no-rules --no-context-files --no-lsp` 启动。Space 协调者的内置工具只有 `todo`；全局助手的是 `read,write,web_search,generate_image`（`read` 也能读 URL）。两者各带一份覆盖层：强制关闭 autolearn、memory、checkpoint、goal、plan、lsp、项目 MCP、marketplace 自动更新、启动检查更新、direnv；`generate_image` 只在全局助手的覆盖层（`overlay-web.yml`）里打开，生成的图片写进 `~/tmp/`。环境变量从零构造，只有 `HOME PATH LANG TMPDIR PI_RPC_EMIT_TITLE PI_NOTIFICATIONS OTEL_SDK_DISABLED PI_INTENT_TRACING ORYN_NERD_GLYPHS ORYN_THREAD_ID`（`PI_INTENT_TRACING=1`：Core 19 起 RPC 默认不要求工具调用带 intent，Web 的工具卡要显示它；`ORYN_NERD_GLYPHS=1`：Core `oryn-v19.0.1-4` 起标题卡片用 Nerd 字形而非 emoji）；全局助手另有 `PI_PROXY` 与 `ORYN_MCP_BASE`（都是 `http://127.0.0.1:<egress_port>`），以及 MCP 路由凭据 `ORYN_MCP_TOKEN` |
 | 文件 | 下发 `models.yml` 与 `config.yml`（`models.yml` 里只有占位密钥），有助手可用的 MCP 服务器时再加一份 `mcp.json`（只有类型、代理地址与引用 `${ORYN_MCP_TOKEN}` 的凭据头模板，不含上游的任何请求头）；每次协调 agent 启动前重写一遍（助手用 `write` 改过的会被还原）。全局助手文件库同步到 `~/library/{shared,threads}/`（只读）。`write` 能写 HOME 里任何地方，系统提示要求助手只写 `~/library/out/`；能存进文件库的只有 `~/library/out/` 与 `~/tmp/` 下的文件；cwd 是空目录 |
 | 控制面 | 协调线程的 RPC 命令走白名单；`bash`、`eval`、终端、设置写入等命令到不了 omp |
-| Landlock | 只有本 orb 的 `<dir>/homes/<orb id>` 可写（不可执行）；可执行的只有 omp 本体与它的 ELF 解释器；只读可见 `/usr/lib`、`/lib*`、`/usr/share/zoneinfo`、`/proc`、`/sys/devices/system/cpu`、`/sys/fs/cgroup` 与少量 `/etc` 文件（清单见 `docs/protocol.md`「M9」）；ABI ≥ 4 时 TCP 只能 connect `egress_port`、不能 bind 任何端口（代理端口由子进程在施加沙箱之前监听好再交给 orbd）；ABI ≥ 6 时信号不出沙箱 |
+| Landlock | 只有本 orb 的 `<dir>/homes/<orb id>` 可写（不可执行）；可执行的只有 omp 本体与它的 ELF 解释器；只读可见 `/usr/lib`、`/lib*`、`/usr/share/zoneinfo`、`/usr/share/fonts`（中文对话要用 snapcompact 压缩，主机需装 CJK 字体，如 `noto-fonts-cjk`）、`/proc`、`/sys/devices/system/cpu`、`/sys/fs/cgroup` 与少量 `/etc` 文件（清单见 `docs/protocol.md`「M9」）；ABI ≥ 4 时 TCP 只能 connect `egress_port`、不能 bind 任何端口（代理端口由子进程在施加沙箱之前监听好再交给 orbd）；ABI ≥ 6 时信号不出沙箱 |
 | seccomp | 非本机架构与 x32 调用直接杀进程；`clone3` 回 `ENOSYS`；`socket` 只放行 TCP（`AF_INET` / `AF_INET6` 的 `SOCK_STREAM`），`AF_UNIX` 一律拒绝，netlink、UDP、MPTCP 等也拒绝；`socketpair` 只放行 `AF_UNIX` + `SOCK_STREAM`（Bun 启动时要建一对，拒绝会直接 abort；这对 socket 生来已连接，connect / sendto 别处都失败），datagram 与 seqpacket 拒绝；`prlimit64`、`sched_setaffinity`、`sched_setscheduler`、`sched_setparam`、`sched_setattr` 只能作用于自身（pid 为 0），`setpriority` 只能 `PRIO_PROCESS` + 自身，`ioprio_set` 只能 `IOPRIO_WHO_PROCESS` + 自身（同一用户时改不了 orynd 等进程的资源上限与调度）；带 `CLONE_NEW*` 的 `clone`、`unshare` / `setns` / 挂载族、`ptrace` 与跨进程内存访问、按路径的 `truncate`、`bpf`、`io_uring`、`keyctl`、内核模块、SysV IPC 等一律拒绝 |
 | 权限 | `no_new_privs`；能力集与边界集清空；root 部署时降权到本实例的专用账号（见上） |
 | 命令行 | 系统提示词写在 HOME 里的文件中（0600），omp 的命令行只带它的路径：`/proc/<pid>/cmdline` 里看不到提示词正文 |
@@ -1233,7 +1235,7 @@ Oryn 按 403 响应区分这两种情况：
 |状态|判定|出现的位置|界面给出的操作|
 |---|---|---|---|
 |`org_restricted`|403，message 含 `OAuth App access restrictions`|项目的未绑定原因（`bindStatus`）、仓库 webhook 状态|「申请组织批准」：`<web_url>/settings/connections/applications/<client_id>`|
-|`sso_required`|403，且带 `X-GitHub-SSO` 响应头|同上|「完成 SSO 授权」：响应头 `X-GitHub-SSO: required; url=…` 里的地址，记在该 hook 的 `error` 中|
+|`sso_required`|403，且带 `X-GitHub-SSO` 响应头|同上|「去授权」：响应头 `X-GitHub-SSO: required; url=…` 里的地址，记在该 hook 的 `error` 中|
 
 项目未绑定的第三种原因是 `not_found`，表示仓库不存在，或我的账号读不到它。组织批准或完成 SSO 授权之后，下一轮同步（每 10 分钟，依次重新绑定项目、校正仓库 webhook）会自动恢复。也可以重新连接我的账号，连接完成后会立即重新绑定全部项目。
 
@@ -1261,7 +1263,7 @@ runner 线程与协调宿主不下发任何 GitHub 凭据。我的账号未连�
 
 全自动线程的身份按以下规则决定（Q6）：
 
-- **不可信入口**：「任何人」档（`drivers=anyone`）的规则，以及外部 PR 评审规则（`pull_request_opened`），只用 Agent 账号。Agent 账号未连接或需要重新授权时**不回退**：不建线程，事件记为 `ignored:agent_required`，同时给你发一条通知（「已跳过 GitHub 触发」）。
+- **不可信入口**：「任何人」档（`drivers=anyone`）的规则，外部 PR 评审规则（`pull_request_opened`），以及 issue / PR 的作者或触发的人没有写权限、又不是规则维护者或评审机器人时（如陌生人开的 issue，由主人自己打标签触发的也算；「我的账号」查不了权限、重试后仍查询出错的同样算没有），只用 Agent 账号，线程按不可信建，默认拿不到主人的密钥。要用密钥的活，由自己人另开一条 issue 或线程。逐格的结果见[规则表](github-trust.md)。Agent 账号未连接或需要重新授权时**不回退**：不建线程，事件记为 `ignored:agent_required`，同时给你发一条通知（「没有开线程：需要先连接 Agent 账号」），同一件事一天内只发一次。
 - **其余全自动线程**：设置为 `agent` 且 Agent 账号可用时用它，否则回退到我的账号，并在首条提示词末尾追加一行 `[Oryn: the Agent GitHub account is unavailable, so this automated thread uses the owner's GitHub account instead.]`。设置为 `user` 时一律用我的账号。
 - **定时的入站 Webhook（M31）**：Webhook 触发的运行同样只用 Agent 账号。Agent 账号不可用时这次运行失败（`error = github_agent_required`），不回退到我的账号；同一定时按时与手动触发的运行仍按上一条的规则。
 - 断开 Agent 账号**不会**把设置改回 `user`，Agent 账号未连接时也可以选 `agent`。`mention` 规则只能在 Agent 账号已连接时创建（否则 409 `github_agent_required`）。
@@ -1274,7 +1276,7 @@ runner 线程与协调宿主不下发任何 GitHub 凭据。我的账号未连�
 |`writers_and_author`（默认）|在上一档之外，再加 issue 或 PR 的作者|
 |`anyone`|任何人，但按发送者限流：上一档的人不限，CONTRIBUTOR 每小时 10 次，其余每小时 3 次，超限记为 `ignored:sender_rate_limited`|
 
-Bot 一律不驱动，除非它在规则的「评审机器人」列表里，这时它的发言视为维护者指令，不需要 @。`issues.labeled` 只看打标签的人，与档位无关：我的账号、仓库 owner、规则维护者，或查到写权限的人。每条规则每小时至多建 10 个线程，`issue_opened` 与 `issue_reopened` 共用同一份额度。不论档位，issue 与评论的内容都只放进首条提示词末尾的 `<untrusted-github-content>` 数据块，不作为指令。
+Bot 一律不驱动，除非它在规则的「评审机器人」列表里，这时它的发言视为维护者指令，不需要 @。这个列表只认 GitHub 标为 Bot 的账号，用普通账号跑的机器人加进「维护者」。`issues.labeled` 只看打标签的人，与档位无关：我的账号、仓库 owner、规则维护者，或查到写权限的人。每条规则每小时至多建 10 个线程，`issue_opened` 与 `issue_reopened` 共用同一份额度。不论档位，issue 与评论的内容都只放进 `<untrusted-github-content>` 数据块，并写明作者与仓库的关系；没有确认到写权限的人写的标为外部内容。
 
 ### 事件来源与额度
 
@@ -1285,6 +1287,8 @@ Bot 一律不驱动，除非它在规则的「评审机器人」列表里，这�
 |`webhook`|已绑定的仓库，且我的账号是该仓库 admin|Oryn 建一个仓库 webhook（`name=web`、`content_type=json`、每个 hook 独立的 secret），订阅 `issues`、`issue_comment`、`pull_request`、`pull_request_review`、`pull_request_review_comment`、`check_suite`、`status`、`workflow_run`、`repository`、`push`（M24：触发项目仓库镜像拉取；升级前建的 hook 在下一次全量校正时补上）。入口按 `X-GitHub-Hook-ID` 找到这个 hook 的 secret，用它校验 `X-Hub-Signature-256`，并要求 `X-GitHub-Hook-Installation-Target-ID` 等于仓库 id，任一项不符都回 401。请求体上限 25 MiB，超过回 413。每 10 分钟全量校正一次，同 URL 的已有 hook 会被接管|不占 API 额度|
 |`poll`|有 `active` webhook 的仓库|每 30 秒读一次 `GET /repos/{o}/{r}/hooks/{id}/deliveries`；最近 10 分钟收到过实时投递时放宽到 5 分钟。第一次只建立基线，之后为游标之后的新投递补取详情。GitHub 访问不到 webhook 地址时，投递照样记进日志，靠这条路补齐|单独计额：资源 `webhook_deliveries`，500 次/小时，列表与详情各计 1 次。带 `If-None-Match` 返回 304 时不计数。剩余低于 50 时暂停到 `X-RateLimit-Reset`|
 |`rest`|没有 `active` webhook 的情况（`no_admin`、`org_restricted` 等）|**仓库级**：已绑定、有启用规则的仓库，每 60 秒用我的账号读 `issues?since=`（新 PR 也从这里发现）、`issues/comments?since=`、`actions/runs?event=push&status=completed`。**对象级**：线程关联的 issue 与 PR（包括向上游开的 PR），每 60 秒用线程 orb 的槽位读本体、评论、评审、行内评论、head 的 `check-runs` 与 `status`。请求都带 ETag，304 不产生事件。对象进入终态满 24 小时后不再轮询|按槽位记核心额度：`X-RateLimit-Remaining` 低于 500（`rateLimitFloor`）时该槽位的轮询间隔加倍，耗尽时暂停到 `X-RateLimit-Reset`|
+
+此外每 10 分钟用 GraphQL 核对一次关联 PR 的状态与检查结果（每个 PR 1 次请求，一轮至多 100 个）：范围是未归档线程的打开的 PR，以及最近 14 天内有变化、还没合并或检查没跑完就合并的 PR。GitHub 上的状态与库里不同且已过 5 分钟时按 GitHub 的更正，漏收或乱序的事件由此补上。
 
 设置页「仓库 webhook」卡片按仓库列出状态（`active` / `no_admin` / `org_restricted` / `sso_required` / `error`）和最近一次投递，来源显示为「实时」或「轮询」。GitHub 拒绝创建或改写 webhook 时，状态为 `error`，GitHub 的报错显示在列表里，下一轮同步会重试。如果是 GitHub 不接受 webhook 地址，就在「Webhook 基址」里改填一个语法合法的公网地址：投递即使失败也会进日志，轮询照常取回。
 
@@ -1439,7 +1443,7 @@ docker compose -f deploy/hindsight/compose.yaml up -d
   - **0.3.4 上忘掉过的线程没有记录**，升级后再聊会把旧对话写回来：请在线程菜单里再忘一次。
   - 找不到的副本：A → B → C → D 逐级复制，先删掉 C、再忘掉 B 时，D 不会一起停，要单独忘掉；忘掉最早的 A 时都找得到。
 - **怎么认出一次写入**：有项目关着、有删除没做完或还有旧的多条写入时，中转按 Hindsight 1.3.2 抽取请求的固定格式核对来源（项目写入对会话编号、上下文与原文，全局记忆对一次性记号 `oryn_write`），对不上一律推迟。换 Hindsight 版本会让 `TestExtractFormatOfPinnedHindsight` 失败，先核对新版格式再升级；自己换了镜像、格式又变了时，新内容会一直排队、全局记忆保存时报错。`oryn_write` 是写完就失效的随机编号，页面与召回文字里不显示，但会留在 Hindsight 的 metadata 与导出包里。
-- **0.3.4 留下的多条写入**：旧版会把几份内容放进同一个后台任务，这一版不执行它们，记忆页「升级前扣住的批量写入」是还有多少个。内容留在 Hindsight 的 `async_operations.task_payload` 里，不会丢，也不会发出；删除或忘掉的内容如果和要留的在同一个任务里，会留在「删除待重试」里并写明还没删除。
+- **0.3.4 留下的多条写入**：旧版会把几份内容放进同一个后台任务。这些任务不再执行，里面的内容放弃，不会写进记忆，也不会发出；orynd 启动后自动清掉它们，没清掉时每分钟再试，日志只写条数。清完之前，记忆页显示「旧版本留下的批量写入」还有多少个；和它们在同一个任务里的删除，会等清掉之后接着做完。
 - **只关「助手记忆」**：中转按请求里的 bank 标记只停 `oryn-owner` 的后台任务，工程记忆照常。标记由 `compose.yaml` 的 `HINDSIGHT_API_LLM_SEND_BANK_AS_USER` 与 `HINDSIGHT_API_RERANKER_SEND_BANK_AS_HEADER` 打开，中转转发前去掉。自己维护 compose 文件的，升级后把这两行加进 `api` 的环境变量并重启 `api`；没加时，助手记忆关着而它又有任务在跑的那一刻，工程记忆的任务会一起推迟；有项目关着、或有删除还没做完时，助手记忆的写入也会一直推迟。
 - **已放弃的任务**：模型供应商连续出错约 4 分钟，Hindsight 就把写入任务记为失败，之后不自动重试，也不删除；状态页显示条数。模型或嵌入接口明确回限流（429）时不会这样：任务推迟，稍后自动再试。**忘掉或删除过记忆的不要重试**：失败的任务里还留着原文，重试会把那些内容重新写回去。确定没有的，在 orynd 所在机器上执行（`KEY` 是 `.env` 里的 `HINDSIGHT_API_TENANT_API_KEY`，`BANK` 为 `oryn`、`oryn-owner` 或 `oryn-bot-<短 id>`；一次最多 100 条，重复执行直到没有输出）：
 

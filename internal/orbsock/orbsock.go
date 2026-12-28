@@ -146,6 +146,10 @@ const (
 	MethodSnapshotCapture = "snapshot.capture"
 	MethodSnapshotConfirm = "snapshot.confirm"
 
+	// 主人撤回、恢复过哪些文件改动是当前对话分支还不知道的（UndoNoticeParams → UndoNoticeResult）；扩展在一轮开始前问。
+	// 只在 orbd.sock 上，runner.sock 不提供。
+	MethodUndoNotice = "undo.notice"
+
 	// Agent 沙箱（M30，docs/plan-m30.md C5）：sandbox.call（SandboxCallParams）由 orbd 在 link 上打开一条 `sandbox` 流转给
 	// 控制面，op 与 params 原样放进请求行；exec 的输出作为 stdout / stderr 日志流回，结果是控制面回的 result 原文，
 	// 控制面的错误码原样透传。threadId 恒为调用方线程。只在 orbd.sock 上，runner.sock 与沙箱自身不提供。
@@ -265,6 +269,24 @@ func (e *Error) Error() string { return e.Code + ": " + e.Message }
 // Errorf 构造一个控制口错误。
 func Errorf(code, format string, args ...any) *Error {
 	return &Error{Code: code, Message: fmt.Sprintf(format, args...)}
+}
+
+// UndoNoticeParams 是 undo.notice 的参数。Turns 是当前分支上的用户消息（旧到新），Told 是这条分支上已经说过的事。
+type UndoNoticeParams struct {
+	Turns []UndoNoticeTurn `json:"turns"`
+	Told  []string         `json:"told"`
+}
+
+// UndoNoticeTurn 是一条用户消息：entryId 与开头几个字。
+type UndoNoticeTurn struct {
+	ID   string `json:"id"`
+	Text string `json:"text"`
+}
+
+// UndoNoticeResult 是要告诉 agent 的话（没有时为空）与说完之后该记下的事。
+type UndoNoticeResult struct {
+	Text string   `json:"text"`
+	Told []string `json:"told"`
 }
 
 // RerunParams 是 setup.rerun 的参数。

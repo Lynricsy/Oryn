@@ -98,5 +98,6 @@ func (s *Service) agentUpLocked(ctx context.Context, t *thread) {
 	s.setAgentStatusLocked(t, apigen.AgentStatusReady)
 	t.procReady, t.wasBusy = true, false
 	s.clearFailedLocked(t)
+	t.startStopped = false
 	s.onReadyLocked(ctx, t)
 }

@@ -320,6 +320,7 @@ func (r *Runtime) handleFsTarPut(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	body := http.MaxBytesReader(w, req.Body, r.maxTarBytes)
+	defer r.turns.saving(real)()
 	var res apigen.OrbFsTarResult
 	if kind == tarKindFile {
 		res, err = r.putTarFile(body, abs, real)

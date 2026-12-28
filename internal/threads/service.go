@@ -24,9 +24,12 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/agentcfg"
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/billing"
 	"github.com/Lynricsy/Oryn/internal/orbs"
+	"github.com/Lynricsy/Oryn/internal/redact"
 	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/transcript"
 )
 
 // Sink 接收线程服务产生的实时事件（由 internal/realtime 的 hub 实现）。
@@ -90,6 +93,8 @@ type Config struct {
 	SpaceMoved func(ctx context.Context)
 	// ProjectTodosChanged 在线程交付使关联的项目待办自动完成之后调用，参数是待办所属项目；nil = 不通知。
 	ProjectTodosChanged func(projectID string)
+	// Billing 取一台 orb 在 at 时刻（毫秒）发出的一次模型请求的计费方式；nil = 都判断不了。
+	Billing func(orbID, provider, model string, at int64) billing.Mode
 	// Swap 是 orb 热换的安全边界（M37，orynd.yaml swap 段）。
 	Swap SwapConfig
 }
@@ -155,6 +160,8 @@ type Service struct {
 	sessionFiles SessionFiles
 	// links 解析建线程时的关联仓库挂载（M53，SetLinks；nil = 新线程不挂关联仓库）。
 	links LinkResolver
+	// veil 遮检查对话里的密钥，见 veil.go。
+	veil veil
 	// profiles 是浏览器 Profile 服务（M8；nil = 不支持）。
 	profiles Profiles
 	// handOver 在热换改绑时移交 Profile 与桌面出口（M37，SetHandOver；nil = 改绑只执行线程事务）。
@@ -204,6 +211,10 @@ type Service struct {
 	blobBudget *byteBudget
 	// activity 是 working 线程的当前活动（最近一次工具调用的意图，见 activity.go）；只在内存中，不落库。
 	activity map[string]string
+	// checkedBy 是正在查某条线程的隐藏对话（被查的线程 id → 它），见 review.go。
+	checkedBy map[string]string
+	// reviewAnswered 收主人对审查提问的应答（见 hostui.go）。
+	reviewAnswered func(ctx context.Context, threadID string, resp json.RawMessage)
 	// subagents 是各线程尚未结束的子 agent（Thread.subagents，见 subagents.go）；只在内存中，不落库。
 	subagents map[string][]rosterEntry
 	// agentFail 是 failed 线程（agent 没能启动）的失败原因（Thread.error 的 agent_failed）；只在内存中，与 thread.failed 同生同灭。
@@ -318,6 +329,7 @@ func New(cfg Config, st *store.Store, orbs Orbs) *Service {
 		userTouch:   map[string]time.Time{},
 		blobs:       map[string]*blobFetch{},
 		activity:    map[string]string{},
+		checkedBy:   map[string]string{},
 		subagents:   map[string][]rosterEntry{},
 		agentFail:   map[string]string{},
 		agentCrash:  map[string]*apigen.ThreadError{},
@@ -459,6 +471,8 @@ type thread struct {
 	agentRole          string
 	appendSystemPrompt string
 	allowedTools       []string
+	// veiled 是检查对话遮密钥用的实时流状态（veil.go，创建后不变）；普通线程为 nil。
+	veiled *redact.Frames
 
 	mu sync.Mutex
 	// hidden 为真表示尚未被认领的备用助手对话或隐藏研究员对话（threads.hidden；ClaimSpare 认领后置假）。
@@ -493,6 +507,9 @@ type thread struct {
 	starting bool
 	// wakeAfterStart 表示刷新停止已完成，但须等在途的旧 start 结束后再检查队列、唤醒新一代。
 	wakeAfterStart bool
+	// startStopped 表示 agent 还没就绪时主人停止了（取回了排着的消息）：这次再没能就绪就不让 orbd 接着重试（stopStartRetryLocked）。
+	// 就绪即清除；其后又发了消息的照常重试。
+	startStopped bool
 	// deleting 由 t.mu 保护：deleteThread 发 agent.stop 之前置位（删除失败时清掉）。在途的 startAgent 见它置位就不再发
 	// agent.start；应答晚于置位时补发 agent.stop、不登记 SSH 公钥，失败应答也不标记 failed。
 	deleting bool
@@ -526,6 +543,8 @@ type thread struct {
 	// began 为真表示 live.working 对应的回合真的开始了（见到 agent_start），而不只是消息刚写给 agent：没开始的由发送那一边处理，
 	// 不当作被打断的回合续跑。
 	began bool
+	// check 见 statecheck.go。
+	check stateCheck
 	// wasBusy 为真表示控制面重启前线程正忙，还没见到它的 agent 进程是原来那个（ready）还是重新起的（见 turnCutLocked）。
 	wasBusy bool
 	// resettle 为真表示 settled 是被一条没有开始回合的 prompt 清掉的：下一次 get_state 说静止就恢复（见 resettleLocked）。
@@ -568,6 +587,8 @@ type thread struct {
 	// waitingSends 为真表示有重启前没写出过的消息还没开始续投（见 startWaitingSendsLocked）。
 	waitingSends  bool
 	watchingSends bool
+	// asideCheck 是在等 Core 应答的那次旁问核对（checkAsidesLocked），没有时为 nil。
+	asideCheck *pendingCmd
 	// answered 是最近作答过的 UI 请求与作答所带的键（见 uianswers.go）；answering 是还没有结论的作答，voided 是核对时没收到、不再
 	// 受理的键（见 uideliver.go）。
 	answered  uiAnswers
@@ -645,6 +666,12 @@ type thread struct {
 	turns     []turnRef
 	steers    []string
 	lastYield *yieldInfo
+	// said 逐次运行累计当前这一轮说完的答复；ended 是最近结算过的那一轮（supplementLocked）。
+	said    transcript.AnswerTracker
+	saidSum [32]byte // 最近算进 said 的那次运行（messagesSum）
+	ended   endedTurn
+	// spoke：离开 working 之前的这段活动里，说过不是 [SILENT] 的答复。
+	spoke bool
 	// cfgSyncs 是 omfg 应答已移交后台、仍在回写中央配置的条数（M12.2，omfgSaveLocked 登记、finishOmfg 撤销）：
 	// 应答已离开 pending，靠它挡住冻结闸门，免得回写读 orb 时 orb 被冻结。
 	cfgSyncs int
@@ -656,6 +683,8 @@ type thread struct {
 	// 最近签发、还没用掉的强制停止票。
 	turn     activeTurn
 	turnCore bool
+	// draftsWait 为真表示切到的叶子还没入库，改稿的送达标记等它入库后再核对（见 draftsFollowLeafLocked）。
+	draftsWait bool
 	// queueSeen 是最近一次 queue_update 里排着的消息（id → 哪一路），queueRev 是收到过几次，queueLeft 是有改动在途时离开的（见 outbox.go）。
 	queueSeen map[string]string
 	queueRev  int
@@ -752,8 +781,15 @@ func (s *Service) get(ctx context.Context, id string) (*thread, error) {
 	if err != nil {
 		return nil, err
 	}
+	check, err := s.isCheck(ctx, row)
+	if err != nil {
+		return nil, err
+	}
 	startup, held := s.pendingStartup(ctx, row)
 	t = newThread(row)
+	if check {
+		t.veiled = &redact.Frames{NeedStart: true}
+	}
 	// 登记之前先排好已受理的命令，保证它们先于任何其它命令下发
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -1052,7 +1088,13 @@ func (s *Service) status(t *thread) string {
 	}
 	orbReady := s.orbState(t.orbID) == orbStateReady && t.agentReady()
 	// 排定了崩溃续跑：重启的间隙里回合仍算在跑（不在中途闪成 idle、也不发完成通知）
-	return t.live.Status(orbReady, t.deliveries > 0 || t.crashResume != nil, t.hostUI)
+	st := t.live.Status(orbReady, t.deliveries > 0 || t.crashResume != nil, t.hostUI)
+	// 断线、控制面重启之后补来的可能是上一个回合的结束，缺掉的又可能是这个回合的开始：等 get_state 说清楚之前不离开 working，
+	// 否则在跑的回合会当作完成报出去
+	if t.unsynced && t.state == StateWorking && t.agentStatus != apigen.AgentStatusExited && !t.live.crashed && (st == StateIdle || st == StateError) {
+		return StateWorking
+	}
+	return st
 }
 
 // cardsOnlyLocked 报告线程处于 awaiting_input 只因控制面确认卡（agent 不在回合里）。调用方持有 t.mu。
@@ -1077,6 +1119,9 @@ func (s *Service) recompute(ctx context.Context, t *thread) bool {
 	// 未读由 MarkSpoke 置，离开 working 本身不算有话要说
 	silent := (t.quiet || t.main) && st != StateError
 	markUnread := prev == StateWorking && st != StateWorking && st != StateProvisioning && !t.unread && !focused && !silent
+	if st != StateWorking {
+		t.spoke = false
+	}
 	now := s.now()
 	if markUnread {
 		t.unread = true
@@ -1312,7 +1357,8 @@ func (s *Service) noteMaintenanceHoldLocked(orbID string, t *thread) {
 
 // quiescentLocked 报告线程是否静止（冻结 / 停机的前提）。调用方持有 t.mu。
 func (t *thread) quiescentLocked() bool {
-	return t.settled && !t.unsynced && !t.starting && t.deliveries == 0 && len(t.msgOrder) == 0 && t.liveQuiescentLocked() && len(t.queue) == 0 && len(t.pending) == 0 && t.cfgSyncs == 0
+	return t.settled && !t.unsynced && !t.starting && t.deliveries == 0 && len(t.msgOrder) == 0 && t.liveQuiescentLocked() &&
+		(len(t.queue) == 0 && len(t.pending) == 0 || t.startIdleLocked()) && t.cfgSyncs == 0
 }
 
 // liveQuiescentLocked 同 Live.Quiescent，但不把控制面发起的待答请求（hostUI）算作阻塞：它们的应答不经 agent，

@@ -62,6 +62,7 @@ export function sectionOf(pathname: string): SectionId {
 		under(p, "/stats") ||
 		under(p, "/artifacts") ||
 		under(p, "/boxes") ||
+		under(p, "/automations") ||
 		under(p, "/providers")
 	)
 		return "more";

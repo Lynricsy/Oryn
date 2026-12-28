@@ -33,6 +33,7 @@ import { MockServer } from "../../mock/server";
 import { connectionStore, indexStore } from "../../state/stores";
 import { toastsStore } from "../../state/toasts";
 import { uiStore } from "../../state/ui";
+import { queryWrapper } from "../../test/query";
 import { ContextMenuHost } from "../ui/ContextMenu";
 import { groupThreads, ThreadRow, ThreadsPane } from "./ThreadsPane";
 
@@ -64,6 +65,36 @@ function Back() {
 	);
 }
 describe("侧边栏线程树", () => {
+	it("标题没带图标：图标的位置放在做的 role 的头像，没有记录放默认 Agent 的；有图标的照旧", () => {
+		const face = (over: Partial<Thread>) => {
+			const { container, unmount } = render(
+				<MemoryRouter>
+					<ThreadRow thread={th("a", over)} />
+				</MemoryRouter>,
+				{ wrapper: queryWrapper() },
+			);
+			const el = container.querySelector("[data-row-face]");
+			const got = [
+				el?.getAttribute("data-row-face"),
+				el?.getAttribute("title"),
+				container.querySelector("[data-glyph]")?.getAttribute("data-glyph"),
+			];
+			unmount();
+			return got;
+		};
+		expect(face({ title: "补全脚本", modelRole: "smol" })).toEqual([
+			"role",
+			"快速",
+			undefined,
+		]);
+		expect(face({ title: "补全脚本" })).toEqual(["agent", "Agent", undefined]);
+		expect(face({ title: "🔌 WS: 重连", modelRole: "smol" })).toEqual([
+			undefined,
+			undefined,
+			"🔌",
+		]);
+	});
+
 	it("子行导航保留原生辅助操作；选中按路径段判定，重复点当前页不会多占一条历史", () => {
 		const child = th("ab", { parentThreadId: "a" });
 		render(
@@ -71,6 +102,7 @@ describe("侧边栏线程树", () => {
 				<ThreadRow thread={th("a")} childMap={new Map([["a", [child]]])} />
 				<Back />
 			</MemoryRouter>,
+			{ wrapper: queryWrapper() },
 		);
 		const parent = screen.getByRole("link", { current: "page" });
 		const next = screen.getByText("ab").closest("a") as HTMLAnchorElement;
@@ -112,6 +144,7 @@ describe("侧边栏线程树", () => {
 			<MemoryRouter>
 				<ThreadRow thread={root} childMap={g.children} />
 			</MemoryRouter>,
+			{ wrapper: queryWrapper() },
 		);
 		const links = screen.getAllByRole("link");
 		// 契约：链接 textContent 只等于标题卡解析后的标题文字
@@ -200,6 +233,7 @@ describe("侧边栏线程树", () => {
 			<MemoryRouter>
 				<ThreadRow thread={root} childMap={g.children} now={NOW} />
 			</MemoryRouter>,
+			{ wrapper: queryWrapper() },
 		);
 		const links = screen.getAllByRole("link");
 		expect(links.map((a) => a.textContent)).toEqual([
@@ -229,6 +263,7 @@ describe("侧边栏线程树", () => {
 			<MemoryRouter>
 				<ThreadRow thread={th("w", { workState: work })} now={NOW} />
 			</MemoryRouter>,
+			{ wrapper: queryWrapper() },
 		);
 		const mark = screen.getByRole("img", { name: /3 个提交未推送/ });
 		expect(mark.getAttribute("data-work")).toBe("push");
@@ -243,6 +278,7 @@ describe("侧边栏线程树", () => {
 					now={NOW}
 				/>
 			</MemoryRouter>,
+			{ wrapper: queryWrapper() },
 		);
 		expect(screen.queryByRole("img", { name: /未推送/ })).toBeNull();
 	});
@@ -260,6 +296,7 @@ describe("侧边栏线程树", () => {
 					<ThreadRow thread={root} childMap={g.children} now={NOW} />
 					<ContextMenuHost />
 				</MemoryRouter>,
+				{ wrapper: queryWrapper() },
 			);
 			const links = screen.getAllByRole("link");
 			expect(links[0]?.hasAttribute("data-ctx-touch")).toBe(true);
@@ -596,7 +633,7 @@ describe("线程分区（M9 / M9.6）", () => {
 		expect(links.map((a) => a.getAttribute("href"))).toEqual([
 			`/t/${M9_IDS.run3}`,
 			`/t/${M9_IDS.run2}`,
-			`/settings/automations?schedule=${M9_IDS.projectSchedule}`,
+			`/automations?schedule=${M9_IDS.projectSchedule}`,
 		]);
 		expect(links[2]).toHaveTextContent("全部运行");
 		fireEvent.click(head);
@@ -653,13 +690,14 @@ describe("线程分区（M9 / M9.6）", () => {
 				<MemoryRouter>
 					<ThreadRow thread={th("e", { state: "error", error })} now={NOW} />
 				</MemoryRouter>,
+				{ wrapper: queryWrapper() },
 			);
 			const text = container.querySelector("[data-failure]")?.textContent;
 			unmount();
 			return text;
 		};
 		expect(row({ reason: "docker: denied", cause: "image_pull_denied" })).toBe(
-			"拉取环境镜像被拒绝：镜像不存在或没有权限",
+			"环境镜像拉不下来，请检查镜像名和权限",
 		);
 		expect(row({ reason: "boom", kind: "agent_crashed" })).toBe(
 			"上一轮异常结束",

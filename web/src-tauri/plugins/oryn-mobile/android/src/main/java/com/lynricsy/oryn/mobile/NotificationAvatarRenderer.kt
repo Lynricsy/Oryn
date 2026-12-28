@@ -60,7 +60,7 @@ object NotificationAvatarRenderer {
     val image: String?,
   )
 
-  /** 前台收到全局助手头像信息时更新本地缓存，供后续后台推送零网络请求复用。 */
+  /** 主 App 同步主 Bot 的头像时更新本地缓存，供后续后台推送零网络请求复用；通知带的可能是别的 Bot 的头像，不写进来。 */
   fun updateAssistantCache(context: Context, avatar: PushPayload.Avatar?) {
     if (avatar == null || avatar.kind != PushPayload.AVATAR_ASSISTANT) return
     val icon = avatar.icon?.takeIf { it.isNotEmpty() }
@@ -128,13 +128,10 @@ object NotificationAvatarRenderer {
     // 服务端有 hash 且没有 icon → 自定义图片头像（或旧缓存），比对缓存并按需后台拉取
     val wantedHash = av.hash?.takeIf { it.isNotEmpty() }
     if (wantedHash != null) {
-      var cached = readCache(context)
-      if (cached == null || cached.hash != wantedHash) {
-        if (allowNetwork) {
-          fetchAssistantIdentity(context)?.let { fetched ->
-            cached = fetched
-          }
-        }
+      // 对不上的是主 Bot 的头像，这条通知属于别的 Bot：不借用
+      var cached = readCache(context)?.takeIf { it.hash == wantedHash }
+      if (cached == null && allowNetwork) {
+        cached = fetchAssistantIdentity(context)?.takeIf { it.hash == wantedHash }
       }
       cached?.image?.let { img ->
         decodeCircularBitmap(img)?.let { return it }
@@ -142,10 +139,8 @@ object NotificationAvatarRenderer {
       cached?.icon?.takeIf { it.isNotEmpty() }?.let { icon ->
         return renderGlyph(context, icon, ASSISTANT_PALETTE)
       }
-    } else if (av.hash == null) {
-      // 明确无自定义头像时显示默认 sparkle，不误用过期的本地缓存
-      clearAssistantCache(context)
     }
+    // 没有字形也没有 hash：这个 Bot 没设头像
     return renderSparkle(ASSISTANT_PALETTE)
   }
 

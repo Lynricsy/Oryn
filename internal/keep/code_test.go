@@ -319,6 +319,29 @@ func TestCodeSweptWithThread(t *testing.T) {
 	}
 }
 
+// 闲置回收：环境里早就不见了的仓库不在备份里，线程等着从备份恢复时它的留存不清；还在环境里的那份随备份走，照旧清掉。
+func TestCodeGoneOutlivesReclaim(t *testing.T) {
+	e := newEnv(t)
+	require.NoError(t, e.syncRepos(repo("work", "1", "aaa"), repo("side", "2", "bbb")))
+	require.NoError(t, e.syncRepos(repo("side", "2", "bbb")))
+	left := func() []string {
+		require.NoError(t, e.sweepCode(t.Context()))
+		rows, err := e.st.Q.ListKeptRepos(t.Context(), "orb-1")
+		require.NoError(t, err)
+		out := []string{}
+		for _, r := range rows {
+			out = append(out, r.Path)
+		}
+		return out
+	}
+	e.exec(`INSERT INTO workspace_archives (id, orb_id, provider_id, type, purpose, state, started_at) VALUES ('wsa-1', 'orb-1', 'local', 'small', 'reclaim', 'ready', 1)`)
+	e.exec(`UPDATE threads SET orb_id = NULL, workspace_archive_id = 'wsa-1'`)
+	e.exec(`UPDATE orbs SET state = 'deleted' WHERE id = 'orb-1'`)
+	assert.Equal(t, []string{"work"}, left())
+	e.exec(`DELETE FROM threads`)
+	assert.Empty(t, left(), "线程都删掉了")
+}
+
 // 只恢复了数据库：内容文件不在，放回时如实报缺失，不发半份给 orb；原环境还在的下一轮重新存完整的一份。
 func TestCodeContentMissing(t *testing.T) {
 	e := newEnv(t)

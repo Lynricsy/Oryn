@@ -145,6 +145,59 @@ describe("bubbleRows", () => {
 		});
 	});
 
+	it("主人在提问卡上的回答留一行；过期的不出行", () => {
+		const card = (outcome: string) =>
+			`[Oryn question oqs_01ABC · automatic] ${outcome}\nnote\n{"question":"挑哪张？","selected":["甲"]}`;
+		const rows = (outcome: string) =>
+			bubbleRows(
+				[
+					user(1, T0, card(outcome)),
+					reply(2, T0 + 1000, "", [say("按甲接着做。")]),
+				],
+				SPEECH,
+				toolsOf(),
+			);
+		const answered = rows("answered by the owner");
+		expect(kinds(answered)).toEqual(["time", "message", "say"]);
+		expect(kinds(rows("expired without an answer"))).toEqual(["time", "say"]);
+	});
+
+	it("每日回顾重试后仍没写成：控制面的告知代替出错行；没有告知的照常显示出错", () => {
+		const items = [
+			user(
+				1,
+				T0,
+				"[Oryn daily recap brr_1 · automatic] 2026-12-24T09:00:00+08:00–2026-12-25T09:00:00+08:00 (Asia/Shanghai)\n素材",
+			),
+			{
+				...(reply(2, T0, "") as Extract<TranscriptItem, { kind: "message" }>),
+				message: {
+					role: "assistant",
+					content: [],
+					timestamp: T0,
+					stopReason: "error",
+					errorMessage: "502",
+				},
+			} as TranscriptItem,
+		];
+		const rows = bubbleRows(
+			items,
+			{ ...SPEECH, recapNotes: new Map([["brr_1", "今天的回顾没写成"]]) },
+			toolsOf(),
+		);
+		expect(kinds(rows)).toEqual(["time", "say"]);
+		expect(sayRows(rows)[0]?.text).toBe("今天的回顾没写成");
+		expect(
+			kinds(
+				bubbleRows(
+					items,
+					{ ...SPEECH, recapNotes: new Map([["brr_2", "x"]]) },
+					toolsOf(),
+				),
+			),
+		).toEqual(["failed"]);
+	});
+
 	it("没送达的发言、视图与回顾不出行：结果出错，或结果未到而调用已被打断", () => {
 		const items = [
 			user(1, T0, "汇总一下"),

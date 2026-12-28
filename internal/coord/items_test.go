@@ -15,6 +15,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/glyph"
 	"github.com/Lynricsy/Oryn/internal/research"
+	"github.com/Lynricsy/Oryn/internal/secrets"
 	"github.com/Lynricsy/Oryn/internal/threads"
 	"github.com/Lynricsy/Oryn/internal/workitems"
 )
@@ -98,7 +99,7 @@ func TestItemTools(t *testing.T) {
 	assert.Equal(t, "CI on main", m["waitNote"])
 	assert.Nil(t, m["tip"])
 	m = resultMap(t, e.call(a, ToolItemUpdate, `{"number":1,"comment":"Two ways: A) merge now, B) wait for review. Which one?"}`, true))
-	assert.Contains(t, m["tip"], "ask tool", "评论在提问、选项写在正文里")
+	assert.Contains(t, m["tip"], "ask_owner", "评论在提问、选项写在正文里")
 	r = e.call(a, ToolItemUpdate, `{"number":9,"comment":"x"}`, true)
 	assert.True(t, strings.HasPrefix(r.Text, CodeNotFound+":"), r.Text)
 
@@ -368,4 +369,23 @@ func TestItemRestrictedTellAndBrief(t *testing.T) {
 	assert.Contains(t, m["tip"], "Posted. Tip:")
 	m = resultMap(t, call(ToolTellOwner, `{"text":"Merged and deployed."}`, ""))
 	assert.Nil(t, m["tip"])
+}
+
+// 事项通知里主人评论中的密钥引用照常生效；标题与完成标准 Bot 也能写，其中的不算主人授权。
+func TestItemMailSecretMentions(t *testing.T) {
+	e := newEnv(t, true)
+	a := e.assistant()
+	resultMap(t, e.call(a, ToolItemAdd, `{"icon":"nf-md-bug","title":"ship @s:title","doneMeans":"with @s:done"}`, true))
+	sink := &itemMailSink{}
+	e.c.autoDeliver = sink.deliver
+	it, err := e.c.items.Get(e.ctx, "1")
+	require.NoError(t, err)
+	_, _, err = e.c.items.Comment(e.ctx, it.ID, "deploy with @s:mine", workitems.Actor{Kind: workitems.ActorOwner})
+	require.NoError(t, err)
+	e.c.flushItemMail(e.ctx)
+	msgs := sink.messages()
+	require.Len(t, msgs, 1)
+	assert.True(t, msgs[0].OwnerRefs)
+	assert.Equal(t, []string{"mine"}, secrets.ChatMentions(msgs[0].Text))
+	assert.Contains(t, msgs[0].Text, "ship @ s:title")
 }

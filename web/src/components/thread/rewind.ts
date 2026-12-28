@@ -3,6 +3,11 @@
  * 原来的路径保留为分支，会话树里仍可切回），再把那条消息的原文与附件放回输入区。提示条带「撤销」：叶子回到回退前的
  * 位置，输入区回到回退前的草稿。会话树跳转带回的草稿也经这里放回输入区。
  */
+import type { Entry } from "../../api/client";
+import {
+	type AssistantFile,
+	listAssistantFiles,
+} from "../../api/library-queries";
 import i18n from "../../i18n";
 import {
 	type Attachment,
@@ -22,6 +27,10 @@ import {
 } from "../../state/composer-drafts";
 import { getThreadStore } from "../../state/stores";
 import { showToast } from "../../state/toasts";
+import { activeBranch } from "../../state/transcript";
+import { uiStore } from "../../state/ui";
+import { isRecord } from "../../tool-render/util";
+import { turnsOf } from "../changes/turns";
 import { describeError } from "../ui/primitives";
 
 /** `switch_leaf` 应答里带回的草稿（目标是用户消息时才有）。 */
@@ -49,16 +58,32 @@ const IMAGE_EXT: Record<string, string> = {
 export function draftFromLeafSwitch(
 	draft: LeafSwitchDraft,
 	threadAttachments: readonly Attachment[],
+	libraryFiles: readonly AssistantFile[] = [],
 ): { text: string; items: RestoredAttachment[] } {
 	const parsed = parseAttachmentBlock(draft.editorText ?? "");
 	const { attachments } = parsed;
 	const { text } = parseDraftEditsBlock(parsed.text);
 	const images = draft.editorImages ?? [];
 	const byId = new Map(threadAttachments.map((a) => [a.id, a]));
+	const libraryById = new Map(libraryFiles.map((f) => [f.id, f]));
 	// 正文里的写法见 `attachmentRefs`：随图片发出的按图片编号，其余按附件块里的顺序编号
 	const files = attachments.flatMap((m, i) => {
 		const a = m.id ? byId.get(m.id) : undefined;
 		return a ? [{ a, ref: `[Attachment #${i + 1}: ${m.name}]` }] : [];
+	});
+	// 助手与 Space 对话的附件在文件库里；图片另随 `images` 发送，不与它们配对
+	const library = attachments.flatMap((m, i): RestoredAttachment[] => {
+		const f = m.fileId ? libraryById.get(m.fileId) : undefined;
+		return f
+			? [
+					{
+						name: f.name,
+						size: f.size,
+						libraryFile: f,
+						ref: `[Attachment #${i + 1}: ${m.name}]`,
+					},
+				]
+			: [];
 	});
 	const imageFiles = files.filter(({ a }) =>
 		a.mime.startsWith("image/"),
@@ -86,7 +111,7 @@ export function draftFromLeafSwitch(
 				near: from.id ? [from.id] : from.near,
 			});
 		});
-	return { text, items };
+	return { text, items: [...items, ...library] };
 }
 
 /** 把输入框换成 `text`（Composer 未挂载时挂载后再应用）。 */
@@ -103,19 +128,25 @@ export function setComposerText(threadId: string, text: string): void {
 
 /**
  * 把若干条带回的草稿（回退带回的消息、撤回的排队消息）各自按 {@link draftFromLeafSwitch} 拆成正文与附件。
- * 正文里带附件 id 时取一次线程附件列表；取不到时只拆出正文与内联图片，并提示附件没能放回。
+ * 正文里带附件 id 时取一次线程附件列表（文件库附件取文件库列表）；取不到时只拆出正文与内联图片，并提示附件没能放回。
  */
 export async function splitRestoredDrafts(
 	threadId: string,
 	drafts: readonly LeafSwitchDraft[],
 ): Promise<{ texts: string[]; items: RestoredAttachment[] }> {
-	const hasIds = drafts.some((d) =>
-		parseAttachmentBlock(d.editorText ?? "").attachments.some((a) => a.id),
+	const refs = drafts.flatMap(
+		(d) => parseAttachmentBlock(d.editorText ?? "").attachments,
 	);
+	const hasIds = refs.some((a) => a.id);
+	const hasFiles = refs.some((a) => a.fileId);
 	let threadAttachments: Attachment[] = [];
-	if (hasIds)
+	let libraryFiles: AssistantFile[] = [];
+	if (hasIds || hasFiles)
 		try {
-			threadAttachments = await listThreadAttachments(threadId);
+			[threadAttachments, libraryFiles] = await Promise.all([
+				hasIds ? listThreadAttachments(threadId) : [],
+				hasFiles ? listAssistantFiles(threadId) : [],
+			]);
 		} catch (e) {
 			showToast({
 				tone: "err",
@@ -127,7 +158,7 @@ export async function splitRestoredDrafts(
 	const texts: string[] = [];
 	const items: RestoredAttachment[] = [];
 	for (const d of drafts) {
-		const r = draftFromLeafSwitch(d, threadAttachments);
+		const r = draftFromLeafSwitch(d, threadAttachments, libraryFiles);
 		texts.push(r.text);
 		items.push(...r.items);
 	}
@@ -178,6 +209,7 @@ export async function rewindTo(
 		return "noop";
 	}
 	const prevText = getComposerDraft(threadId).text;
+	const { entries, lastSeq } = getThreadStore(threadId).getState();
 	// 目标是已答的 ask 工具结果时，Core 会重开表单等用户作答，超时与会话树跳转对齐。
 	const res = await realtime.cmd(
 		threadId,
@@ -185,6 +217,7 @@ export async function rewindTo(
 		600_000,
 	);
 	if (res.cancelled || res.aborted) return "cancelled";
+	noteLeftTurns(threadId, entries, prevLeaf, entryId, rewindsBefore, lastSeq);
 	const hasDraft = Boolean(res.editorText || res.editorImages?.length);
 	const tag = hasDraft ? await applyLeafSwitchDraft(threadId, res) : null;
 	// Core 接受了 ask 重答时不会自己继续该回合，按协议由调用方发恢复命令。
@@ -208,6 +241,44 @@ export async function rewindTo(
 			: {}),
 	});
 	return "rewound";
+}
+
+/**
+ * 回退只动对话：记下离开了哪几轮，输入框上方据此说明文件还在并给出去处（`RewindNotice`）。
+ * 接连回退时合在一起说；切到别的分支（目标不在原来的路径上）不算。
+ */
+function noteLeftTurns(
+	threadId: string,
+	entries: readonly Entry[],
+	leaf: string | undefined,
+	to: string,
+	before: boolean,
+	seq: number,
+): void {
+	const path = activeBranch(entries, leaf)
+		.flat()
+		.map((e) => e.entryId);
+	const at = path.indexOf(to);
+	const kept = new Set(path.slice(0, before ? at : at + 1));
+	const all = turnsOf(entries, leaf);
+	const { rewound, setRewound } = uiStore.getState();
+	const last = rewound[threadId];
+	// 撤销过回退的，那几轮又回到当前对话里了
+	const earlier =
+		last && !spokeSince(entries, last.seq)
+			? last.turns.filter((id) => all.some((x) => x.id === id && !x.current))
+			: [];
+	const left = at < 0 ? [] : all.filter((x) => x.current && !kept.has(x.id));
+	const turns = [...earlier, ...left.map((x) => x.id)];
+	setRewound(threadId, turns.length > 0 ? { turns, seq } : null);
+}
+
+/** 主人（或自动消息）在 `seq` 之后又发过消息。 */
+export function spokeSince(entries: readonly Entry[], seq: number): boolean {
+	return entries.some((e) => {
+		const m = e.seq > seq && e.type === "message" && e.payload.message;
+		return isRecord(m) && m.role === "user";
+	});
 }
 
 /** 撤销一次回退：叶子回到 `leaf`（回退时那条路径留成了分支）；回退时改过输入区草稿的才还原草稿与附件。 */

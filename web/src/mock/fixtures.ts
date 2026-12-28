@@ -10,7 +10,7 @@ import type {
 import { buildViewReceipt, formatFormAnswer } from "../lib/view/answer";
 import { normalizeUiSpec } from "../lib/view/spec";
 import type { SessionState } from "../omp/types";
-import { CHART_SHA } from "./embeds";
+import { CHART_SHA, DEMO_SHA } from "./embeds";
 
 export const NOW = Date.now();
 const MIN = 60_000;
@@ -994,7 +994,7 @@ export const projectSecrets: Record<string, Schemas["ProjectSecret"][]> = {
 	],
 };
 
-/** Space 协调者挂出、还没回答的提问卡：一张单选（带推荐），一张填空，文字里带着不该被渲染的 Markdown 与链接。 */
+/** Space 协调者挂出、还没回答的提问卡：一张单选（带推荐），一张填空，问题里带着线程、PR、artifact、文件与网页的引用。 */
 export const ownerQuestions: Schemas["OwnerQuestion"][] = [
 	{
 		id: "oqs_01JD0000000000000000QST001",
@@ -1015,8 +1015,7 @@ export const ownerQuestions: Schemas["OwnerQuestion"][] = [
 		id: "oqs_01JD0000000000000000QST002",
 		threadId: M9_IDS.spaceChat,
 		spaceId: M9_IDS.space,
-		question:
-			"线程回报里提到 [发布说明](https://example.com/notes)，要用什么标题？",
+		question: `[折叠运行线程](oryn://thread/${M9_IDS.spaceNeedsYou}) 的改动在 [定时折叠](pr://oryn-demo/webapp/12)，[发布说明](https://example.com/notes) 已经写好，要用什么标题？\n\n[导航的几个方案](oryn://artifact/art_01JDNAVARIANTS000000000000)`,
 		options: [],
 		multi: false,
 		createdAt: NOW - 5 * MIN,
@@ -1258,6 +1257,7 @@ function m9Threads(): Thread[] {
 		}),
 		thread({
 			id: M9_IDS.run3,
+			modelRole: "smol",
 			originBotId: M44_IDS.primary,
 			title: "nightly · 11-14 09:00",
 			projectId: oryn,
@@ -1393,6 +1393,7 @@ export const threads: Thread[] = [
 	thread({
 		id: "T-0193a1b2-0000-7000-8000-00000000a004",
 		originBotId: M44_IDS.primary,
+		modelRole: "slow",
 		title: "🐳 DOCKER: Docker provider 冻结后 orbd 重连",
 		projectId: projects[0]?.id,
 		pinned: true,
@@ -1403,6 +1404,8 @@ export const threads: Thread[] = [
 	thread({
 		id: "T-0193a1b2-0000-7000-8000-00000000a005",
 		originBotId: M44_IDS.primary,
+		agentRole: "task",
+		modelRole: "task",
 		title: "同步上游 can1357/oh-my-pi",
 		projectId: projects[1]?.id,
 		state: "error",
@@ -1575,6 +1578,7 @@ export const spaces: Schemas["Space"][] = [
 		icon: "🚢",
 		projectId: projects[0]?.id,
 		notifyLevel: "important",
+		reviewMode: "off",
 		threadId: M9_IDS.spaceChat,
 		createdAt: NOW - 3 * 24 * HOUR,
 		updatedAt: NOW - 2 * HOUR,
@@ -1962,7 +1966,7 @@ export const automationActions: Schemas["AutomationAction"][] = [
 		origin: "auto",
 		action: "archive_thread",
 		targetThreadId: M9_IDS.run1,
-		summary: "shipped",
+		summary: "outcome: shipped",
 		ok: true,
 	},
 	{
@@ -2002,7 +2006,7 @@ export const automationActions: Schemas["AutomationAction"][] = [
 	},
 ];
 
-/** 主线 mock 里一条 `tell_owner` 的结果：主动消息、过去 24 小时已达上限没推送、由提醒触发、带几条依据。 */
+/** 主线 mock 里一条 `tell_owner` 的结果：主动消息、过去 24 小时已达上限没推送、由提醒触发、带网页来源（一条没有标题，同旧消息）与几条依据。 */
 const MOCK_SAY_RESULT = {
 	ok: true,
 	messageId: "mmsg_mock1",
@@ -2014,7 +2018,19 @@ const MOCK_SAY_RESULT = {
 	},
 	basis: [
 		{ kind: "item", ref: "21" },
-		{ kind: "url", ref: "https://www.keepachangelog.com/zh-CN/1.1.0/" },
+		{ kind: "thread", ref: M9_IDS.spaceIdle },
+		{
+			kind: "url",
+			ref: "https://www.keepachangelog.com/zh-CN/1.1.0/",
+			title: "如何维护更新日志",
+		},
+		{
+			kind: "url",
+			ref: "https://docs.github.com/en/repositories/releasing-projects-on-github/automatically-generated-release-notes",
+			title:
+				"Automatically generated release notes: configuring categories, labels and excluded authors - GitHub Docs",
+		},
+		{ kind: "url", ref: "https://semver.org/lang/zh-CN/" },
 	],
 };
 
@@ -2533,6 +2549,8 @@ interface ZooCall {
 	/** 追加在文本之后的内容块（音频、视频引用）。 */
 	blocks?: unknown[];
 	providerMetadata?: unknown;
+	/** 结果条目带的文件快照（录屏的录像） */
+	embeds?: Schemas["EntryEmbed"][];
 }
 
 /** 演示用的短提示音（8 kHz、8 位单声道、0.6 秒 440 Hz，逐渐减弱）WAV 的 base64。 */
@@ -4081,7 +4099,7 @@ const ZOO_GROUPS: { text: string; calls: ZooCall[] }[] = [
 		],
 	},
 	{
-		// 录屏（M25 3.3 / 3.4）：desktop_record 的 start 一行、stop 的 details 是 DesktopRecording，卡片内嵌播放 orb 上的录像；
+		// 录屏（M25 3.3 / 3.4）：desktop_record 的 start 一行；stop 的录像存在控制面上（embeds），与标题、说明拼成录像卡片；
 		// computer_record（助手的电脑）为人工操作提前结束、没存进文件库，只给电脑上的路径
 		text: "把复现过程录下来：",
 		calls: [
@@ -4092,7 +4110,12 @@ const ZOO_GROUPS: { text: string; calls: ZooCall[] }[] = [
 			},
 			{
 				name: "desktop_record",
-				args: { action: "stop" },
+				args: {
+					action: "stop",
+					title: "断线后自动重连",
+					summary:
+						"先断开网络，页面顶部出现「正在重连」；恢复网络后 2 秒内连上，未发出的消息自动补发。",
+				},
 				text: "录制已结束：/home/user/recordings/20261122-101500.mp4（1:23，3.0 MB）",
 				details: {
 					path: "/home/user/recordings/20261122-101500.mp4",
@@ -4103,6 +4126,14 @@ const ZOO_GROUPS: { text: string; calls: ZooCall[] }[] = [
 					truncated: false,
 					stoppedBy: "agent",
 				},
+				embeds: [
+					{
+						target: "/home/user/recordings/20261122-101500.mp4",
+						sha256: DEMO_SHA,
+						size: 6021,
+						mime: "video/mp4",
+					},
+				],
 			},
 			{
 				name: "computer_record",
@@ -6415,6 +6446,19 @@ const ZOO_VIEW_CALLS: (ZooCall & { id: string })[] = [
 		text: VIEW_RENDERED,
 		details: viewRendered(VIEW_OVERVIEW),
 	},
+	...(
+		[
+			["青瓷茶壶", "1"],
+			["夜班管理员", "2"],
+			["围巾换成红的，耳朵大一点", "3"],
+		] as const
+	).map(([title, n]) => ({
+		id: `toolu_zoo_character_${n}`,
+		name: n === "3" ? "change_character" : "make_character",
+		args: n === "3" ? { title } : { name: title },
+		text: "Started.",
+		details: { characterJob: `chj_01HZX3J9Q4W8E5R6T7Y8U9ABC${n}` },
+	})),
 	...HEALTH_CARDS.map((args) => ({
 		id: `toolu_zoo_health_${args.kind}`,
 		name: "health_card",
@@ -6533,6 +6577,7 @@ export function buildToolZooTranscript(): Entry[] {
 					timestamp: ts + 4000,
 				},
 			});
+			if (c.embeds) (out[out.length - 1] as Entry).embeds = c.embeds;
 		}
 		if (gi === 0) {
 			push("message", {
@@ -6693,6 +6738,7 @@ export function toolZooLiveFrames(): Record<string, unknown>[] {
 		zooJobFrame(ZOO_JOB_OUTPUT),
 		{
 			type: "tool_execution_start",
+			orynAt: Date.now() - 95_000,
 			toolCallId: ZOO_LIVE_CALL,
 			toolName: "bash",
 			args: ZOO_LIVE_ARGS,
@@ -6713,6 +6759,7 @@ export function toolZooLiveFrames(): Record<string, unknown>[] {
 		},
 		{
 			type: "tool_execution_start",
+			orynAt: Date.now() - 95_000,
 			toolCallId: ZOO_LIVE_WAIT,
 			toolName: "wait",
 			args: {},
@@ -6728,6 +6775,7 @@ export function toolZooLiveFrames(): Record<string, unknown>[] {
 		},
 		{
 			type: "tool_execution_start",
+			orynAt: Date.now() - 95_000,
 			toolCallId: ZOO_LIVE_CI,
 			toolName: "github_ci_wait",
 			args: ZOO_LIVE_CI_ARGS,
@@ -7183,6 +7231,59 @@ export function buildM9Transcripts(): Record<string, Entry[]> {
 			assistant:
 				"折叠线程在问：折叠行的计数要不要包含已归档的运行。它倾向于不包含（数量本来就受保留数限制），我也建议不包含——你点开它确认一下就行。",
 		},
+		{
+			user: "跟手上几条线程都说一声：文案简短自然一些。定时对话框那条把几个标签也改了，重连那条只动对话页。",
+		},
+		{
+			// 一次发给多条线程：有一条已归档，没发出
+			assistant: "这就转告。",
+			calls: [
+				{
+					name: "send_message",
+					args: {
+						message:
+							"主人补充：文案简短自然一些。按钮写动作，标题写名词，状态写结果；沿用产品现有的叫法，英文也不要逐字直译。",
+						threads: [
+							{ threadId: M9_IDS.spaceNeedsYou },
+							{
+								threadId: M9_IDS.spaceWorking,
+								note: "汇总状态那几个标签也一起改，改完重拍截图。",
+							},
+							{ threadId: M9_IDS.spaceIdle },
+							{ threadId: M9_IDS.scheduledThread },
+							{ threadId: M9_IDS.run1 },
+							{ threadId: M9_IDS.run2 },
+							{ threadId: M9_IDS.run3 },
+							{
+								threadId: MAIN_THREAD,
+								note: "只改对话页，设置页不动。",
+							},
+						],
+					},
+					text: "{}",
+					details: {
+						results: [
+							{ threadId: M9_IDS.spaceNeedsYou, status: "sent" },
+							{ threadId: M9_IDS.spaceWorking, status: "sent" },
+							{ threadId: M9_IDS.spaceIdle, status: "waiting" },
+							{ threadId: M9_IDS.scheduledThread, status: "sent" },
+							{
+								threadId: M9_IDS.run1,
+								status: "archived",
+								error: "thread is archived",
+							},
+							{ threadId: M9_IDS.run2, status: "sent" },
+							{ threadId: M9_IDS.run3, status: "sent" },
+							{ threadId: MAIN_THREAD, status: "sent" },
+						],
+					},
+				},
+			],
+		},
+		{
+			assistant:
+				"6 条已送达，截图矩阵那条在排队。「nightly」第 1 次运行已归档，没发。",
+		},
 		{ user: "把手上这几件事的入口给我。" },
 		{
 			// 协调者的引用写法（系统提示词 References 段列出的几种，外加一条已经不在的线程）
@@ -7200,6 +7301,28 @@ export function buildM9Transcripts(): Record<string, Entry[]> {
 				"更早的 [截图对比](oryn://thread/T-0193a1b2-0000-7000-8000-0000000000ff) 已经删掉了。",
 			].join("\n"),
 		},
+		{
+			assistant: "这件事要你定，我放在提问卡里了。",
+			calls: [
+				{
+					name: "ask_owner",
+					args: {
+						question: `[定时对话框两种模式](oryn://thread/${M9_IDS.spaceWorking}) 先做哪种？改动在 [定时折叠](pr://oryn-demo/webapp/12)。`,
+						options: [
+							{ label: "每天几点", description: "覆盖现有 9 个定时里的 7 个" },
+							{ label: "写 cron", description: "什么都能写，手机上不好填" },
+							{ label: "两种一起", description: "多花两天" },
+						],
+						recommended: 0,
+					},
+					text: '{"status":"awaiting_owner","questionId":"oqs_01JD0000000000000000QST000"}',
+				},
+			],
+		},
+		{
+			user: `[Oryn question oqs_01JD0000000000000000QST000 · automatic] answered by the owner\nThe owner answered the question card you put up.\n${JSON.stringify({ question: `[定时对话框两种模式](oryn://thread/${M9_IDS.spaceWorking}) 先做哪种？改动在 [定时折叠](pr://oryn-demo/webapp/12)。`, selected: ["每天几点"], text: "cron 留到下一版" })}`,
+		},
+		{ assistant: "好，先做「每天几点」。" },
 		{ user: "折叠线程的截图给我看看，再把我传的说明发一遍。" },
 		{
 			// 协调者发文件库里的文件（写法取自 list_files 的 link；截图取自工作线程，标出来源）：图片内嵌、普通文件给卡片，删掉的写明原因
@@ -7988,7 +8111,20 @@ export function buildM96Transcripts(): Record<string, Entry[]> {
 	): Entry[] => {
 		seq = 0;
 		lastId = null;
-		const out: Entry[] = [];
+		const out: Entry[] = [
+			{
+				seq: ++seq,
+				file: SESSION_FILE,
+				entryId: "__session__",
+				type: "session",
+				payload: {
+					type: "session",
+					version: 3,
+					id: tag,
+					cwd: "/home/user/workspace/repo",
+				},
+			},
+		];
 		let ts = t0;
 		let n = 0;
 		const push = (type: string, body: Record<string, unknown>) => {

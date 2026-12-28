@@ -2,8 +2,8 @@
 
 -- First report wins: resends and reset resends never overwrite (affected rows = 0).
 -- name: InsertEntryEmbed :execrows
-INSERT INTO entry_embeds (thread_id, entry_id, target, sha256, size, mime, created_at)
-VALUES (@thread_id, @entry_id, @target, @sha256, @size, @mime, @created_at)
+INSERT INTO entry_embeds (thread_id, entry_id, target, sha256, size, mime, name, created_at)
+VALUES (@thread_id, @entry_id, @target, @sha256, @size, @mime, @name, @created_at)
 ON CONFLICT DO NOTHING;
 
 -- Skip binding a page of message IDs when the thread has no snapshots.
@@ -13,7 +13,7 @@ SELECT EXISTS(SELECT 1 FROM entry_embeds WHERE thread_id = @thread_id);
 -- Embeds of a batch of entries of one thread (Entry.embeds on REST pages and WS pushes).
 -- Bind one JSON array so every batch size uses the same prepared statement.
 -- name: ListEntryEmbeds :many
-SELECT entry_id, target, sha256, size, mime FROM entry_embeds
+SELECT entry_id, target, sha256, size, mime, name FROM entry_embeds
 WHERE thread_id = @thread_id AND entry_id IN (SELECT value FROM json_each(CAST(@entry_ids AS TEXT)))
 ORDER BY entry_id, target;
 

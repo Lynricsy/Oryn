@@ -58,16 +58,9 @@ func (r *Runtime) sampleProcesses(ctx context.Context, byRSS bool, limit int) ([
 		return nil, err
 	}
 	// 与采样间隔并行查询，只消费窗口内已到达的应答，绝不等忙碌的 Core。
-	var queries []terminalQuery
-	for _, t := range r.threadList() {
-		t.mu.Lock()
-		p := t.proc
-		t.mu.Unlock()
-		if p != nil && p.isReady() {
-			query := startTerminalQuery(p, t.id)
-			defer query.close()
-			queries = append(queries, query)
-		}
+	queries := r.queryTerminals()
+	for _, query := range queries {
+		defer query.close()
 	}
 	select {
 	case <-ctx.Done():
@@ -253,6 +246,20 @@ func startTerminalQuery(p *proc, threadID string) terminalQuery {
 	return q
 }
 
+// queryTerminals 向每个就绪的 omp 发一条 terminal_list；调用方负责 close。
+func (r *Runtime) queryTerminals() []terminalQuery {
+	var queries []terminalQuery
+	for _, t := range r.threadList() {
+		t.mu.Lock()
+		p := t.proc
+		t.mu.Unlock()
+		if p != nil && p.isReady() {
+			queries = append(queries, startTerminalQuery(p, t.id))
+		}
+	}
+	return queries
+}
+
 func (q terminalQuery) close() {
 	q.p.mu.Lock()
 	delete(q.p.waiters, q.id)
@@ -262,22 +269,7 @@ func (q terminalQuery) close() {
 func (q terminalQuery) collect(owners map[int]apigen.OrbProcessOwner) {
 	select {
 	case env := <-q.ch:
-		var reply struct {
-			Data struct {
-				Terminals []struct {
-					Pid              int
-					Kind, TerminalID string
-					Running          bool
-				}
-			}
-		}
-		if !env.OK() || json.Unmarshal(env.Raw, &reply) != nil {
-			return
-		}
-		for _, term := range reply.Data.Terminals {
-			if !term.Running || term.Pid <= 0 {
-				continue
-			}
+		for _, term := range runningTerminals(env) {
 			kind := apigen.OrbProcTerminal
 			if term.Kind == "background" {
 				kind = apigen.OrbProcBackground
@@ -286,4 +278,23 @@ func (q terminalQuery) collect(owners map[int]apigen.OrbProcessOwner) {
 		}
 	default:
 	}
+}
+
+// terminalInfo 是 terminal_list 应答里用得到的字段。State 只有 agent 用终端工具开的会话才有：starting / idle（停在提示符上）/
+// busy / input（等人答密码、主机密钥）。
+type terminalInfo struct {
+	Pid                     int
+	Kind, TerminalID, State string
+	Running                 bool
+}
+
+// runningTerminals 取应答里还开着的终端；失败的应答当作没有。
+func runningTerminals(env omprpc.Envelope) []terminalInfo {
+	var reply struct {
+		Data struct{ Terminals []terminalInfo }
+	}
+	if !env.OK() || json.Unmarshal(env.Raw, &reply) != nil {
+		return nil
+	}
+	return slices.DeleteFunc(reply.Data.Terminals, func(t terminalInfo) bool { return !t.Running || t.Pid <= 0 })
 }

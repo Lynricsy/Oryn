@@ -307,6 +307,11 @@ func TestEgressThreadGates(t *testing.T) {
 	assert.Equal(t, egress.ThreadGates{CommentOnlyReviews: true, ImplAuth: true}, tg(), "规则取自 trigger_id")
 	require.NoError(t, st.Q.SetThreadIssueTask(ctx, db.SetThreadIssueTaskParams{RuleID: &rule, ReviewOnly: true, RepoID: 42, Number: 5}))
 	assert.Equal(t, egress.ThreadGates{ReviewOnly: true, CommentOnlyReviews: true, ImplAuth: true}, tg())
+	_, err = st.DB.ExecContext(ctx, `UPDATE threads SET archived_at = 5, state = 'working' WHERE id = ?`, thr)
+	require.NoError(t, err)
+	assert.True(t, tg().ReviewOnly, "归档不解除还在跑的那一轮的限制")
+	_, err = st.DB.ExecContext(ctx, `UPDATE threads SET archived_at = NULL, state = 'idle' WHERE id = ?`, thr)
+	require.NoError(t, err)
 
 	newThread()
 	assert.Zero(t, tg(), "不止一个未归档工作线程：无法确定任务")

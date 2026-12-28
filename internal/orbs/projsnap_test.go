@@ -443,6 +443,15 @@ func TestProjectSnapshotImageMissing(t *testing.T) {
 	e.drv.mu.Lock()
 	e.drv.missing[s1.ID] = true
 	e.drv.mu.Unlock()
+	// 旧快照在 spawn 结果提交之后才退役。真实的 setup 远比这一步慢，假的瞬间就完：等旧快照退役再让 setup 应答，
+	// 免得新快照先发布、把它记成 superseded
+	e.beforeSetup.Store(func(string, string) {
+		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+			if snap, err := e.st.Q.GetProjectSnapshot(context.Background(), s1.ID); err != nil || snap.State != SnapshotReady {
+				return
+			}
+		}
+	})
 	b := e.createReady(CreateParams{ProjectID: prj})
 	assert.Equal(t, s1.ID, *e.createSpawn(b.ID).SnapshotID)
 	assert.Nil(t, b.SnapshotOf, "provider 退回了基础镜像：orb 不再算来自快照")

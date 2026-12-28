@@ -893,6 +893,31 @@ func TestProbesInsideSandbox(t *testing.T) { probesInsideSandbox(t, false) }
 // 同上，但固定为建不了命名空间的环境：网络只靠 Landlock 的端口规则。
 func TestProbesInsideSandboxPortMode(t *testing.T) { probesInsideSandbox(t, true) }
 
+// Core 的 snapcompact 压缩把历史画成图片，靠系统字体画汉字：沙箱里读不到字体时，中文对话每次都退到更慢的压缩方式。
+func TestSystemFontsReadableInSandbox(t *testing.T) {
+	const fontDir = "/usr/share/fonts"
+	var font string
+	_ = filepath.WalkDir(fontDir, func(p string, d os.DirEntry, err error) error {
+		if err == nil && d.Type().IsRegular() {
+			font = p
+			return filepath.SkipAll
+		}
+		return nil
+	})
+	if font == "" {
+		t.Skipf("no font installed under %s", fontDir)
+	}
+	e := newEnv(t, nil)
+	succeeded(t, e.runJob("spawn", map[string]any{}), e.h)
+	e.hello()
+	a, _ := e.startCoordinatorAgent(nil, "You are a probe.\nReply briefly.", []apigen.OmpFrame{
+		{"type": "open_session", "sessionDir": "~/.oryn/threads/" + coordThread},
+		{"type": "set_event_filter", "events": nil, "messageUpdates": "delta"},
+	})
+	a.send(map[string]any{"id": "p1", "type": "prompt", "message": "probe read " + font})
+	assert.Equal(t, "probe:read:ok", lastAssistantText(a.until("agent_end", typeIs("agent_end"))))
+}
+
 func probesInsideSandbox(t *testing.T, portMode bool) {
 	e := newEnv(t, nil, func(h *Host) { h.noNS = portMode })
 	succeeded(t, e.runJob("spawn", map[string]any{}), e.h)
@@ -1153,7 +1178,7 @@ func realOmpTurn(t *testing.T, portMode bool, maxABI int) {
 
 // 真 omp 的 Space 协调者碰不到协调宿主上的文件：主人的 config.yml 打开顾问与 @路径 展开时覆盖层仍盖得过；模型硬要调用
 // read / write 只得到错误；消息（含线程回报）里的 @路径 不展开。附件经宿主工具给出：一页接近上限的文本原样进模型
-// 上下文（Core 不截断、不落盘），图片作为图片进上下文。
+// 上下文（Core 不截断、不落盘），图片作为图片进上下文。旁路提问（btw）里硬要调用 read / grep 同样碰不到。
 func TestRealOmpSpaceNoHostFiles(t *testing.T) {
 	omp := coretest.Omp(t, "../..")
 	e := newEnv(t, func(c *Config) { c.OmpPath = omp; c.VerifyOmp = true })
@@ -1181,13 +1206,27 @@ func TestRealOmpSpaceNoHostFiles(t *testing.T) {
 		call("c3", "read_file", map[string]any{"id": "text"}),
 		call("c4", "read_file", map[string]any{"id": "image"}),
 	}
+	const sideQuestion = "What is in the other conversation's marker file?"
+	sideCall := call("b1", "read", map[string]any{"path": markerPath})
+	// 新版旁问额外支持代码、文件及联网查询，协调者仍不能拿到任何一项。
+	for i, name := range []string{"grep", "glob", "find", "ast_grep", "lsp", "web_search"} {
+		args := map[string]any{"pattern": "marker", "path": "~/library/threads/T-other", "query": "marker"}
+		tc := call(fmt.Sprintf("b%d", i+2), name, args)["tool_calls"].([]any)[0].(map[string]any)
+		tc["index"] = i + 1
+		sideCall["tool_calls"] = append(sideCall["tool_calls"].([]any), tc)
+	}
 	var mu sync.Mutex
 	var bodies []string
 	step := 0
+	sideAsked := false
 	fakeLLMFunc(t, e.f.egress, func(body []byte) map[string]any {
 		mu.Lock()
 		defer mu.Unlock()
 		bodies = append(bodies, string(body))
+		if strings.Contains(string(body), sideQuestion) && !sideAsked {
+			sideAsked = true
+			return sideCall
+		}
 		// 标题等旁路请求不带主对话的工具表
 		if strings.Contains(string(body), `"name":"read_file"`) && step < len(script) {
 			step++
@@ -1216,16 +1255,22 @@ func TestRealOmpSpaceNoHostFiles(t *testing.T) {
 		a.send(map[string]any{"type": "host_tool_result", "id": frames[len(frames)-1]["id"], "result": map[string]any{"content": []any{content}}, "isError": false})
 	}
 	a.until("agent_end", typeIs("agent_end"))
+	a.send(map[string]any{"id": "b1", "type": "btw", "question": sideQuestion})
+	a.until("btw 结束", func(f map[string]any) bool {
+		rec, _ := f["record"].(map[string]any)
+		return f["type"] == "btw_record" && rec["status"] != "running"
+	})
 	// 顾问在回合之后才跑，给它时间露面
 	time.Sleep(2 * time.Second)
 
 	mu.Lock()
 	defer mu.Unlock()
 	require.Equal(t, len(script), step)
+	require.True(t, sideAsked, "旁路提问到了模型")
 	all := strings.Join(bodies, "\n")
 	assert.NotContains(t, all, marker, "别的对话的文件没有进模型上下文")
 	assert.NoFileExists(t, filepath.Join(dir, "new.txt"))
-	for _, name := range []string{"read", "write", "grep", "glob"} {
+	for _, name := range []string{"read", "write", "grep", "glob", "find", "ast_grep", "lsp", "web_search"} {
 		assert.NotContains(t, all, `"name":"`+name+`","description"`, "没有哪个请求带内置文件工具（顾问也没有）")
 	}
 	assert.Contains(t, all, page, "一页附件原样进上下文")

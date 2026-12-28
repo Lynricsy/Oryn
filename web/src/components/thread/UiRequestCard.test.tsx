@@ -7,7 +7,7 @@ import {
 	within,
 } from "@testing-library/react";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
-import { formatDateTime } from "../../lib/format";
+import { formatDateTime, formatShortDateTime } from "../../lib/format";
 import type { ExtensionUiRequest } from "../../omp/types";
 import { sendAskAnswer } from "../../state/ask-send";
 import { getThreadStore, resetThreadStores } from "../../state/stores";
@@ -31,7 +31,11 @@ const RULE = [
 ].join("\n");
 
 function card(req: ExtensionUiRequest) {
-	return render(<UiRequestCard threadId="T-ui" req={req} queued={0} />);
+	return render(
+		<QueryClientProvider client={new QueryClient()}>
+			<UiRequestCard threadId="T-ui" req={req} queued={0} />
+		</QueryClientProvider>,
+	);
 }
 
 describe("UiRequestCard", () => {
@@ -128,24 +132,6 @@ describe("UiRequestCard", () => {
 		expect(
 			screen.getByText("a.md already exists. Overwrite it?"),
 		).toBeVisible();
-	});
-
-	it("工具审批 select：标题栏只放首行，Reason 成键值，参数等宽原样可见", () => {
-		const { container } = card({
-			type: "extension_ui_request",
-			id: "s1",
-			method: "select",
-			title:
-				"Allow tool: bash\nReason: writes outside cwd\nCommand: rm -rf /tmp/x",
-			options: ["Approve", "Deny"],
-		});
-		expect(container.querySelector("h3")?.textContent).toBe("Allow tool: bash");
-		expect(container.querySelector("dd")?.textContent).toBe(
-			"writes outside cwd",
-		);
-		expect(container.querySelector("pre")?.textContent).toBe(
-			"Command: rm -rf /tmp/x",
-		);
 	});
 });
 
@@ -278,10 +264,37 @@ describe("UiRequestCard：助手的确认卡（M19）", () => {
 		expect(container.querySelector("h3")?.textContent).toBe(
 			"删除定时「Daily report」？",
 		);
+		vi.spyOn(performance, "now").mockReturnValue(1e9);
 		fireEvent.click(screen.getByRole("button", { name: "是" }));
+		vi.restoreAllMocks();
 		expect(sendAskAnswer).toHaveBeenCalledWith("T-ui", {
 			type: "extension_ui_response",
 			id: "cfm_1",
+			confirmed: true,
+		});
+	});
+
+	it.each([
+		["参数被截断", { kind: "write_skill", params: "x", paramsTruncated: true }],
+		[
+			"改动太大只有字节数",
+			{ kind: "config_put", diff: { path: "config.yml", omitted: true } },
+		],
+	])("%s：写明内容不完整，仍可以批准或拒绝", (_, c) => {
+		const req = {
+			...base,
+			id: "cfm_cut",
+			oryn: { action: "write_skill", card: c },
+		};
+		card(req);
+		expect(screen.getByText("内容不完整。")).toBeVisible();
+		expect(screen.getByRole("button", { name: "拒绝" })).toBeVisible();
+		vi.spyOn(performance, "now").mockReturnValue(1e9);
+		fireEvent.click(screen.getByRole("button", { name: /允许|修改/ }));
+		vi.restoreAllMocks();
+		expect(sendAskAnswer).toHaveBeenCalledWith("T-ui", {
+			type: "extension_ui_response",
+			id: "cfm_cut",
 			confirmed: true,
 		});
 	});
@@ -294,6 +307,25 @@ describe("UiRequestCard：助手的确认卡（M19）", () => {
 		};
 		const { container } = card(req);
 		expect(container.querySelector("h3")?.textContent).toBe(base.title);
+	});
+
+	it("标题里没有对象名、说明只是复述标题时不再写一遍", () => {
+		const req = {
+			...base,
+			id: "cfm_same",
+			oryn: {
+				action: "update_profile",
+				targetLabel: "研究员",
+				card: {
+					kind: "update_profile",
+					object: "研究员",
+					facts: [{ key: "duties", value: "看告警" }],
+				},
+			},
+		};
+		card(req);
+		expect(screen.getByText("看告警")).toBeInTheDocument();
+		expect(screen.queryByTestId("confirm-card-line")).toBeNull();
 	});
 
 	it("结构化卡面：一句中文说明（时刻按本地时区）、原因、截止、键值与可折叠的详情", () => {
@@ -322,31 +354,31 @@ describe("UiRequestCard：助手的确认卡（M19）", () => {
 			`新建定时「检查备份」，${formatDateTime(at)} 运行一次`,
 		);
 		expect(screen.getByTestId("confirm-card-reason")).toHaveTextContent(
-			"这一轮不是你发起的",
+			"这一轮是自动发起的",
 		);
 		expect(screen.getByTestId("confirm-card-deadline")).toHaveTextContent(
-			`${formatDateTime(at)} 前批准才有效`,
+			`${formatShortDateTime(at)} 前批准有效`,
 		);
 		expect(container.querySelector("dd")).toHaveTextContent("在这个对话里运行");
 		const details = screen.getByTestId("confirm-card-details");
 		expect(details.tagName).toBe("DETAILS");
 		expect(details).toHaveTextContent("look at the backup");
-		expect(screen.getByRole("button", { name: "是" })).toBeEnabled();
+		expect(screen.getByRole("button", { name: "允许" })).toBeEnabled();
 	});
 
 	it("api_call 卡：标题与说明都是中文（操作名来自控制面的中文名），带代码的说明显示译文，没有英文正文", () => {
 		const req = {
 			...base,
 			id: "cfm_api",
-			title: "Allow the assistant to run deleteProject on 官网 (prj_1)?",
+			title: "Delete the project · 官网?",
 			message:
-				"deleteProject — DELETE /api/v1/projects/prj_1\nIf the project has an Oryn-hosted repository, that repository is the only copy and is deleted permanently.",
+				"If the project has an Oryn-hosted repository, that repository is the only copy and is deleted permanently.",
 			oryn: {
 				action: "api_call",
-				targetLabel: "删除项目 · 官网 (prj_1)",
+				targetLabel: "删除项目 · 官网",
 				card: {
 					kind: "api_call",
-					object: "删除项目 · 官网 (prj_1)",
+					object: "删除项目 · 官网",
 					reason: "api_sensitive",
 					facts: [
 						{ key: "request", value: "DELETE /api/v1/projects/prj_1" },
@@ -362,16 +394,99 @@ describe("UiRequestCard：助手的确认卡（M19）", () => {
 		};
 		const { container } = card(req);
 		expect(container.querySelector("h3")?.textContent).toBe(
-			"允许 Bot 执行「删除项目 · 官网 (prj_1)」？",
+			"允许 Bot 执行「删除项目 · 官网」？",
 		);
 		const dialog = screen.getByRole("dialog");
 		expect(dialog).toHaveTextContent("会被永久删除");
-		expect(dialog).not.toHaveTextContent("deleteProject —");
 		expect(dialog).not.toHaveTextContent("Oryn-hosted");
-		expect(screen.queryByTestId("confirm-card-details")).toBeNull();
+		// 请求地址只在详情里，先收着，不看也能批
+		const details = screen.getByTestId("confirm-card-request");
+		expect(details).not.toHaveAttribute("open");
+		expect(details).toHaveTextContent("DELETE /api/v1/projects/prj_1");
+		expect(container.querySelector("dl")).not.toHaveTextContent("DELETE");
+		expect(screen.getByRole("button", { name: /^允许/ })).toBeEnabled();
 	});
 
-	it("过了批准截止：写明作废，「是」不可点", () => {
+	/** 接口操作的卡：`args` 是打码后的全部参数，`rows` 是列出来的键值，`params` 是放进「内容」的长参数。 */
+	const apiCard = (
+		id: string,
+		args: unknown,
+		rows: { key: string; value: string }[],
+		params?: string,
+	) => ({
+		...base,
+		id,
+		title: "修改项目设置 · 官网？",
+		message: "说明",
+		oryn: {
+			action: "api_call",
+			card: {
+				kind: "api_call",
+				object: "修改项目设置 · 官网",
+				reason: "api_condition",
+				params,
+				facts: [
+					{
+						key: "request",
+						value: `PATCH /api/v1/projects/prj_1\n\n${JSON.stringify(args, null, 2)}`,
+					},
+					...rows,
+				],
+			},
+		},
+	});
+	const button = (name: RegExp) => screen.queryByRole("button", { name });
+
+	it("api_call 卡带参数：只列键值，JSON 与地址收在详情里；参数少的不用看也能批", () => {
+		const { container } = card(
+			apiCard("cfm_short", { body: { shallowClone: true } }, [
+				{ key: "浅克隆", value: "是" },
+			]),
+		);
+		expect(container.querySelector("dl")?.textContent).toBe("浅克隆是");
+		expect(screen.queryByTestId("confirm-card-details")).toBeNull();
+		const raw = screen.getByTestId("confirm-card-request");
+		expect(raw).not.toHaveAttribute("open");
+		expect(raw).toHaveTextContent("shallowClone");
+		expect(button(/^允许/)).toBeEnabled();
+	});
+
+	it("原始参数长的要先看全文才能批，不管列成键值后还剩多长", () => {
+		const args = Object.fromEntries(
+			Array.from({ length: 12 }, (_, i) => [`k${i}`, i]),
+		);
+		card(apiCard("cfm_rows", args, [{ key: "名字", value: "x" }]));
+		expect(button(/^允许/)).toBeNull();
+		fireEvent.click(button(/看全文/) as HTMLElement);
+		expect(screen.getByTestId("confirm-card-request")).toHaveAttribute("open");
+		expect(button(/^允许/)).toBeInTheDocument();
+	});
+
+	it("长参数在「内容」里：看全文打开它，里面不再折一段", () => {
+		const script = Array.from({ length: 200 }, (_, i) => `第 ${i} 行`).join(
+			"\n",
+		);
+		card(
+			apiCard(
+				"cfm_script",
+				{ setupScript: script },
+				[],
+				`初始化脚本：\n${script}`,
+			),
+		);
+		const content = screen.getByTestId("confirm-card-details");
+		expect(content.querySelector("summary")).toHaveTextContent("内容");
+		expect(content).not.toHaveAttribute("open");
+		expect(content).not.toHaveTextContent("PATCH");
+		expect(content.querySelector(".md-code")).not.toBeNull();
+		expect(content.querySelector("[data-folded]")).toBeNull();
+		expect(button(/^允许/)).toBeNull();
+		fireEvent.click(button(/看全文/) as HTMLElement);
+		expect(content).toHaveAttribute("open");
+		expect(button(/^允许/)).toBeInTheDocument();
+	});
+
+	it("过了批准截止：写明作废，不能再批", () => {
 		const past = Date.now() - 60_000;
 		const req = {
 			...base,
@@ -391,7 +506,7 @@ describe("UiRequestCard：助手的确认卡（M19）", () => {
 		expect(screen.getByTestId("confirm-card-deadline")).toHaveTextContent(
 			"这张卡作废了",
 		);
-		expect(screen.getByRole("button", { name: "是" })).toBeDisabled();
+		expect(screen.getByRole("button", { name: "允许" })).toBeDisabled();
 	});
 
 	it("改配置文件：显示打码后的前后对比，改过的密钥标「已更改」", () => {
@@ -416,11 +531,13 @@ describe("UiRequestCard：助手的确认卡（M19）", () => {
 			},
 		};
 		card(req);
-		expect(screen.getByTestId("confirm-card-line")).toHaveTextContent(
-			"修改 Agent 配置文件 mcp.json",
-		);
+		// 要做什么卡头已经写了，不再说第二遍
+		expect(screen.getByRole("heading")).toHaveTextContent("mcp.json");
+		expect(screen.queryByTestId("confirm-card-line")).toBeNull();
 		const diff = screen.getByTestId("confirm-card-diff");
-		expect(diff).toHaveTextContent("密钥类的值已打码");
+		expect(
+			within(diff).getByRole("button", { name: "「mcp.json」的说明" }),
+		).toBeInTheDocument();
 		expect(diff).toHaveTextContent('"token": "*** （已更改）"');
 	});
 });

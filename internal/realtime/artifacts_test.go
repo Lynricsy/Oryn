@@ -38,6 +38,12 @@ func TestArtifactWatch(t *testing.T) {
 		defer mu.Unlock()
 		return len(changes)
 	}
+	// 观看者先变，回调在锁外随后才到
+	changed := func(n int) {
+		t.Helper()
+		require.Eventually(t, func() bool { return changeCount() >= n }, 5*time.Second, 5*time.Millisecond)
+		assert.Equal(t, n, changeCount())
+	}
 
 	a := e.dial("dev_a")
 	b := e.dial("dev_b")
@@ -46,12 +52,12 @@ func TestArtifactWatch(t *testing.T) {
 	w := e.hub.Watchers(art.ID)[0]
 	assert.Equal(t, "c1", w.Page)
 	assert.NotEmpty(t, w.Conn)
-	assert.Equal(t, 1, changeCount())
+	changed(1)
 
 	// 重复 watch 更新 page
 	a.send(map[string]any{"type": "artifact.watch", "id": art.ID, "page": "c2"})
 	require.Eventually(t, func() bool { return e.hub.Watchers(art.ID)[0].Page == "c2" }, 5*time.Second, 10*time.Millisecond)
-	assert.Equal(t, 2, changeCount())
+	changed(2)
 
 	_, err = svc.Write(ctx, artifacts.WriteParams{ID: art.ID, BaseVersion: 1, Files: []artifacts.FileChange{{Path: "index.html", Data: strings.NewReader("<p>2</p>")}}})
 	require.NoError(t, err)
@@ -77,14 +83,14 @@ func TestArtifactWatch(t *testing.T) {
 	// unwatch 清掉观看
 	a.send(map[string]any{"type": "artifact.unwatch", "id": art.ID})
 	require.Eventually(t, func() bool { return len(e.hub.Watchers(art.ID)) == 0 }, 5*time.Second, 10*time.Millisecond)
-	assert.Equal(t, 3, changeCount())
+	changed(3)
 
 	// 断开等于全部 unwatch
 	b.send(map[string]any{"type": "artifact.watch", "id": art.ID})
 	require.Eventually(t, func() bool { return len(e.hub.Watchers(art.ID)) == 1 }, 5*time.Second, 10*time.Millisecond)
 	require.NoError(t, b.ws.CloseNow())
 	require.Eventually(t, func() bool { return len(e.hub.Watchers(art.ID)) == 0 }, 5*time.Second, 10*time.Millisecond)
-	require.Eventually(t, func() bool { return changeCount() == 5 }, 5*time.Second, 10*time.Millisecond)
+	changed(5)
 
 	// ToWatchers 只发给观看者
 	a.send(map[string]any{"type": "artifact.watch", "id": art.ID})

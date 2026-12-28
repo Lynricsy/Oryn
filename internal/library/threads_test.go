@@ -81,6 +81,7 @@ func TestReplySource(t *testing.T) {
 	}{
 		{"~/library/threads/" + tid + "/" + own.ID + "/图 #1.png", own},
 		{"~/library/shared/" + shared.ID + "/logo.png", shared},
+		{"~/library/threads/" + tid + "/" + own.ID + "/%E5%9B%BE%20%231.png", own},
 		{"~/library/threads/" + other + "/" + shared.ID + "/logo.png", shared},
 		{"~/library/shared/" + loose.ID + "/loose.png", loose},
 	} {
@@ -104,7 +105,8 @@ func TestReplySource(t *testing.T) {
 		"file:///home/oryn/library/shared/" + shared.ID + "/logo.png",
 		"~/library/SHARED/" + shared.ID + "/logo.png",
 		"~/library/shared/" + strings.ToUpper(shared.ID) + "/logo.png",
-		"~/library/shared/" + shared.ID + "/%6Cogo.png",
+		"~/library/shared/" + shared.ID + "/%256Cogo.png",
+		"~/library/shared/" + shared.ID + "/%2E%2E/" + shared.ID + "/logo.png",
 		"~/library%2Fshared/" + shared.ID + "/logo.png",
 		"~/library/shared/" + ids.New("afl") + "/none.png",
 		"", ".", "/",

@@ -238,6 +238,35 @@ describe("开关", () => {
 		back.mockRestore();
 	});
 
+	it("经侧栏换线程后：后退跳过标记，再前进也跳过标记到换过去的那条", async () => {
+		window.history.replaceState({ idx: 0 }, "", "/t/a");
+		mount();
+		act(() => uiStore.getState().setSidebar(true));
+		// 侧栏里点线程：新的一条盖住标记，侧栏随后收起
+		window.history.pushState({ idx: 1 }, "", "/t/b");
+		act(() => uiStore.getState().setSidebar(false));
+		const settle = () =>
+			act(async () => {
+				await new Promise((r) => setTimeout(r, 60));
+			});
+		window.history.back();
+		await settle();
+		expect(window.history.state).toEqual({ idx: 0 });
+		expect(location.pathname).toBe("/t/a");
+		window.history.forward();
+		await settle();
+		expect(location.pathname).toBe("/t/b");
+
+		// 只是打开又收起侧栏：之后再前进没有地方可跳，不能停在标记上
+		act(() => uiStore.getState().setSidebar(true));
+		act(() => uiStore.getState().setSidebar(false));
+		await settle();
+		window.history.forward();
+		await settle();
+		expect(window.history.state).toEqual({ idx: 1 });
+		window.history.replaceState(null, "", "/");
+	});
+
 	it("减少动效：卡片带 data-instant（不做过渡）", () => {
 		vi.stubGlobal("matchMedia", (q: string) => ({
 			matches: q === "(prefers-reduced-motion: reduce)",

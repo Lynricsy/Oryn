@@ -9,6 +9,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/egress"
 	"github.com/Lynricsy/Oryn/internal/link"
+	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
@@ -101,7 +102,7 @@ func (s *Service) onGithubPrepareReport(ctx context.Context, orbID string, param
 	return apigen.LinkCtlOkResult{Ok: true}, nil
 }
 
-// githubCaller 校验 github.* 的调用方线程：集成已启用；线程存在、是工作线程、未归档、属于发起 link 的 orb
+// githubCaller 校验 github.* 的调用方线程：集成已启用；线程存在、见 store.OrbCallerDenied
 // （同 artifact.call；否则 forbidden）。
 func (s *Service) githubCaller(ctx context.Context, orbID, threadID string) error {
 	if s.github == nil {
@@ -118,8 +119,8 @@ func (s *Service) githubCaller(ctx context.Context, orbID, threadID string) erro
 	if err != nil {
 		return err
 	}
-	if t.Kind != threadKindWork || t.ArchivedAt != nil || t.OrbID == nil || *t.OrbID != orbID {
-		return forbidden
+	if why := store.OrbCallerDenied(t, orbID); why != "" {
+		return &link.CtlError{Code: "forbidden", Message: why}
 	}
 	return nil
 }

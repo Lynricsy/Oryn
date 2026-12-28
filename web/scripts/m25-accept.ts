@@ -611,26 +611,16 @@ const runningDot = (page: Page, key: string) =>
 	dock(page, key).locator("[data-testid=dock-running-dot]");
 
 /**
- * 展开 transcript 里名为 toolName 的工具卡，找到其中的录像 `<video>`：静音播放到 currentTime > 0（`preload="none"`，
- * 元数据在 play 之后才取）；再等元数据就绪（duration 有限且 > 0），拖到 duration × 0.75，等 `seeked`，断言落点与目标
+ * 找到转录里 toolName 的录像卡片（不套工具卡，回合结束后直接显示）中的 `<video>`：静音播放到 currentTime > 0；再等元数据就绪（duration 有限且 > 0），拖到 duration × 0.75，等 `seeked`，断言落点与目标
  * 相差 < 0.5s（目标不在 seekable 范围内时取范围里最近的值）。同时用 page.on('response') 记下这个视频地址的每个响应状态。
  */
 async function playCardVideo(page: Page, toolName: string) {
-	const cards = page.locator(".tv-card").filter({
-		// 助手经设备调用的宿主工具，卡片名写成 `xd://<工具>`（读文档的卡片同名，展开后没有视频，不影响）
-		has: page.locator(".tv-name", {
-			hasText: new RegExp(`^(xd://)?${toolName}$`),
-		}),
-	});
-	await cards.first().waitFor({ timeout: 60_000 });
-	const n = await cards.count();
-	for (let i = 0; i < n; i++) {
-		const head = cards.nth(i).locator(".tv-head");
-		if ((await head.getAttribute("aria-expanded")) !== "true")
-			await head.click();
-	}
-	const video = cards.locator("[data-testid=record-video]");
-	check((await video.count()) === 1, `${toolName} 卡片里恰有 1 个 <video>`);
+	const video = page.getByTestId("recording-card").getByTestId("record-video");
+	await video.first().waitFor({ timeout: 60_000 });
+	check(
+		(await video.count()) === 1,
+		`${toolName} 的录像卡片里恰有 1 个 <video>`,
+	);
 	await video.scrollIntoViewIfNeeded();
 	const src = (await video.getAttribute("src")) ?? "";
 	const url = new URL(src, BASE).href;
@@ -1084,7 +1074,7 @@ async function C6() {
 	const { page, th } = await deskPage();
 	const before = await send(
 		th.tid,
-		"请严格按顺序做三件事：1）调用 desktop_record 工具，action 为 start；2）用 bash 执行 `sleep 3`；3）调用 desktop_record 工具，action 为 stop。完成后只回复 done，不要做别的事。",
+		"请严格按顺序做三件事：1）调用 desktop_record 工具，action 为 start；2）用 bash 执行 `sleep 3`；3）调用 desktop_record 工具，action 为 stop，title 填「录屏测试」，summary 填「桌面静置 3 秒」。完成后只回复 done，不要做别的事。",
 	);
 	await waitTurn(th.tid, before);
 	const rs = toolResults(th.tid, before, "desktop_record");

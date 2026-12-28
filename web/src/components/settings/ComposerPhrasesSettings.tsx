@@ -86,7 +86,6 @@ function LearningGroup(): ReactNode {
 				<GroupRow
 					icon="quote"
 					title={t("composerSettings.phrases")}
-					meta={t("composerSettings.phrasesHint")}
 					trailing={
 						<Toggle
 							hideLabel
@@ -100,6 +99,7 @@ function LearningGroup(): ReactNode {
 				<GroupRow
 					icon="brain"
 					title={t("composerSettings.learning")}
+					tip={t("composerSettings.learningTip")}
 					meta={t("composerSettings.learningHint")}
 					trailing={
 						<Toggle
@@ -287,9 +287,6 @@ function PhrasesGroup(): ReactNode {
 					))}
 				</GroupList>
 			)}
-			<p className="px-1.5 text-faint text-xs">
-				{t("composerSettings.phraseListHint")}
-			</p>
 			<ErrorText error={del.error ?? reorder.error} />
 			{draft && <PhraseDialog initial={draft} onClose={() => setDraft(null)} />}
 		</Group>

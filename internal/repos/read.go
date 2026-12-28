@@ -27,6 +27,9 @@ import (
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
+// errNotMerge 只在内部用：提交没有第二个父提交。
+var errNotMerge = errors.New("不是合并提交")
+
 const (
 	emptyTree       = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 	refsMax         = 10000    // 分支 / 标签至多列出的个数
@@ -42,8 +45,11 @@ const (
 	patchMax        = 1 << 20  // 单文件 patch 上限（同 orbd）
 	treeEntriesMax  = 5000
 	treeOutMax      = 16 << 20 // ls-tree 的输出上限
-	treeWalkMax     = 2000     // 找子项最后提交时至多读的提交数
+	treeWalkMax     = 200000   // 找子项最后提交时至多读的提交数
 	treeWalkTime    = 3 * time.Second
+	treeFillTime    = 3 * time.Second // 走完一遍仍没找到的子项逐个再查的总时长
+	pathsMax        = 50000           // 按文件名找时至多返回的路径数
+	pathsOutMax     = 16 << 20
 	treeCacheMax    = 256
 	blobMax         = 64 << 20 // 同 web 的 MAX_PREVIEW_BLOB_BYTES
 	blobTimeout     = 30 * time.Minute
@@ -315,17 +321,17 @@ func (s *Service) Refs(ctx context.Context, projectID string, kind apigen.Projec
 
 // logFormat 每条提交一个 \x1e 结尾的记录：字段以 \x1f 分隔，最后一个字段是 `Co-authored-by:` trailer 的值（git 解析
 // trailer 块、折行展开，多个之间以 \x1d 分隔）。
-const logFormat = "%H%x1f%h%x1f%P%x1f%an%x1f%ae%x1f%at%x1f%s%x1f%(trailers:key=Co-authored-by,valueonly,unfold,separator=%x1d)%x1e"
+const logFormat = "%H%x1f%h%x1f%P%x1f%an%x1f%ae%x1f%at%x1f%ct%x1f%s%x1f%(trailers:key=Co-authored-by,valueonly,unfold,separator=%x1d)%x1e"
 
 func parseCommit(rec string) (apigen.ProjectRepoCommit, bool) {
-	f := strings.SplitN(rec, "\x1f", 8)
-	if len(f) != 8 {
+	f := strings.SplitN(rec, "\x1f", 9)
+	if len(f) != 9 {
 		return apigen.ProjectRepoCommit{}, false
 	}
 	return apigen.ProjectRepoCommit{
 		Sha: f[0], ShortSha: f[1], Parents: append([]string{}, strings.Fields(f[2])...),
-		AuthorName: f[3], AuthorEmail: f[4], TS: unixMs(f[5]), Subject: f[6],
-		CoAuthors: parseCoAuthors(f[7], f[4]),
+		AuthorName: f[3], AuthorEmail: f[4], TS: unixMs(f[5]), CommittedAt: unixMs(f[6]), Subject: f[7],
+		CoAuthors: parseCoAuthors(f[8], f[4]),
 	}, true
 }
 
@@ -358,25 +364,30 @@ func parseCoAuthors(raw, authorEmail string) []apigen.ProjectRepoPerson {
 	return out
 }
 
-// Commits 列出 ref（空 = 基线分支）上的提交，新到旧，可按路径过滤。cursor = <头提交>:<offset>：翻页沿用第一页的头提交，
-// 分支移动后后续页仍然稳定。
-func (s *Service) Commits(ctx context.Context, projectID, ref, pathArg, cursor string, limit *int) (apigen.ProjectRepoCommitList, error) {
+// Commits 列出 q.Ref（空 = 基线分支）上的提交，新到旧。cursor = <头提交>:<offset>：翻页沿用第一页的头提交，分支移动后
+// 后续页仍然稳定。带 Q 或 Who 时在至多 scanMax 个提交里筛，此时 Total 是筛出来的条数。
+func (s *Service) Commits(ctx context.Context, projectID string, q CommitsQuery) (apigen.ProjectRepoCommitList, error) {
 	ctx = browsing(ctx)
 	var out apigen.ProjectRepoCommitList
-	n, err := pageLimit(limit, commitsLimitDef, commitsLimitMax)
+	n, err := pageLimit(q.Limit, commitsLimitDef, commitsLimitMax)
 	if err != nil {
 		return out, err
 	}
-	if err := validRepoPath(pathArg, true); err != nil {
+	if q.Merge != "" {
+		if err := validShaArg(q.Merge); err != nil {
+			return out, err
+		}
+		q.Ref, q.Path, q.Q, q.Who = q.Merge+"^{commit}", "", "", ""
+	} else if err := validRefArg(q.Ref); err != nil {
 		return out, err
 	}
-	if err := validRefArg(ref); err != nil {
+	if err := validRepoPath(q.Path, true); err != nil {
 		return out, err
 	}
 	var tip string
 	off := 0
-	if cursor != "" {
-		m := cursorRe.FindStringSubmatch(cursor)
+	if q.Cursor != "" {
+		m := cursorRe.FindStringSubmatch(q.Cursor)
 		if m == nil {
 			return out, invalid("cursor 不合法")
 		}
@@ -387,58 +398,103 @@ func (s *Service) Commits(ctx context.Context, projectID, ref, pathArg, cursor s
 	if err != nil {
 		return out, err
 	}
-	name := ref
-	if tip == "" {
-		if name, tip, err = s.resolveRef(ctx, r, ref); err != nil {
+	switch {
+	case q.Merge != "":
+		res, err := s.gitRead(ctx, r.dir, 256, errCommitNotFound, "rev-parse", "--verify", "--end-of-options", q.Ref)
+		if err != nil {
 			return out, err
 		}
-	} else if name == "" {
-		name = s.baseBranch(ctx, r.prj, r.row, r.dir)
-	}
-	args := []string{"log", "--format=" + logFormat, fmt.Sprintf("--skip=%d", off), fmt.Sprintf("--max-count=%d", n+1),
-		"--end-of-options", tip, "--"}
-	if pathArg != "" {
-		args = append(args, literal(pathArg))
-	}
-	res, err := s.gitRead(ctx, r.dir, logOutMax, errCommitNotFound, args...)
-	if err != nil {
-		return out, err
-	}
-	out.Ref, out.Commit, out.Commits = name, tip, []apigen.ProjectRepoCommit{}
-	for _, rec := range records(res.out) {
-		if c, ok := parseCommit(rec); ok {
-			out.Commits = append(out.Commits, c)
+		tip = strings.TrimSpace(string(res.out))
+		out.Ref = tip
+	case tip == "":
+		if out.Ref, tip, err = s.resolveRef(ctx, r, q.Ref); err != nil {
+			return out, err
+		}
+	default:
+		if out.Ref = q.Ref; out.Ref == "" {
+			out.Ref = s.baseBranch(ctx, r.prj, r.row, r.dir)
 		}
 	}
-	if len(out.Commits) > n {
-		out.Commits = out.Commits[:n]
+	out.Commit, out.Commits = tip, []apigen.ProjectRepoCommit{}
+	more := false
+	if q.Q != "" || q.Who != "" {
+		all, err := s.scanLog(ctx, r.dir, tip, q.FirstParent)
+		if err != nil {
+			return out, err
+		}
+		s.attribute(ctx, r.prj, all)
+		terms := strings.Fields(strings.ToLower(q.Q))
+		all = slices.DeleteFunc(all, func(c apigen.ProjectRepoCommit) bool {
+			return q.Who != "" && personKey(&c) != q.Who || !matchCommit(&c, terms)
+		})
+		out.Commits = append(out.Commits, all[min(off, len(all)):min(off+n, len(all))]...)
+		more = off+n < len(all)
+		if q.Cursor == "" {
+			out.Total = new(int64(len(all)))
+		}
+	} else {
+		revs := []string{tip}
+		skip := off
+		if q.Merge != "" {
+			// 合并提交自己总在第一个，跳过它；不是合并的提交没有带进来的提交
+			revs, skip = []string{tip, "^" + tip + "^1"}, off+1
+			if _, err := s.gitRead(ctx, r.dir, 256, errNotMerge, "rev-parse", "--verify", "--end-of-options", tip+"^2"); errors.Is(err, errNotMerge) {
+				out.Total = new(int64(0))
+				return out, nil
+			} else if err != nil {
+				return out, err
+			}
+		}
+		args := []string{"log", "--format=" + logFormat, fmt.Sprintf("--skip=%d", skip), fmt.Sprintf("--max-count=%d", n+1)}
+		if q.FirstParent {
+			args = append(args, "--first-parent")
+		}
+		args = append(append(args, "--end-of-options"), append(revs, "--")...)
+		if q.Path != "" {
+			args = append(args, literal(q.Path))
+		}
+		res, err := s.gitRead(ctx, r.dir, logOutMax, errCommitNotFound, args...)
+		if err != nil {
+			return out, err
+		}
+		out.Commits = append(out.Commits, parseLog(res.out)...)
+		if more = len(out.Commits) > n; more {
+			out.Commits = out.Commits[:n]
+		}
+		if q.Cursor == "" {
+			out.Total = s.commitCount(ctx, r.dir, revs, q, skip-off, len(out.Commits), !more)
+		}
+		s.attribute(ctx, r.prj, out.Commits)
+	}
+	if more {
 		out.NextCursor = new(fmt.Sprintf("%s:%d", tip, off+n))
 	}
-	if cursor == "" {
-		out.Total = s.commitCount(ctx, r.dir, tip, pathArg, len(out.Commits), out.NextCursor == nil)
-	}
-	shas := make([]string, len(out.Commits))
-	for i, c := range out.Commits {
-		shas[i] = c.Sha
-	}
-	links, _ := s.threadsFor(ctx, r.prj, shas)
-	for i := range out.Commits {
-		if l, ok := links[out.Commits[i].Sha]; ok {
-			out.Commits[i].Thread = &l
+	s.mergeTitles(ctx, r.dir, out.Commits)
+	if q.Stats {
+		// 算不出来时列表照常返回，只是不带改动大小
+		stats, err := s.commitStats(ctx, r.dir, out.Commits, true)
+		if err != nil && ctx.Err() == nil {
+			slog.Warn("计算提交的改动大小", "project", projectID, "err", err)
 		}
+		applyStats(out.Commits, stats)
 	}
 	return out, nil
 }
 
 // commitCount 统计 tip 可达（带 path 时只计改动过它）的提交数；第一页已到底时就是本页条数，不再跑 git。
 // 统计失败（超时等）返回 nil，列表照常返回。
-func (s *Service) commitCount(ctx context.Context, dir, tip, pathArg string, got int, complete bool) *int64 {
+// skipped 是列表开头固定跳过、不该计入的条数。
+func (s *Service) commitCount(ctx context.Context, dir string, revs []string, q CommitsQuery, skipped, got int, complete bool) *int64 {
 	if complete {
 		return new(int64(got))
 	}
-	args := []string{"rev-list", "--count", "--end-of-options", tip, "--"}
-	if pathArg != "" {
-		args = append(args, literal(pathArg))
+	args := []string{"rev-list", "--count"}
+	if q.FirstParent {
+		args = append(args, "--first-parent")
+	}
+	args = append(append(args, "--end-of-options"), append(revs, "--")...)
+	if q.Path != "" {
+		args = append(args, literal(q.Path))
 	}
 	res, err := s.gitRead(ctx, dir, 64, nil, args...)
 	if err != nil {
@@ -448,6 +504,7 @@ func (s *Service) commitCount(ctx context.Context, dir, tip, pathArg string, got
 	if err != nil {
 		return nil
 	}
+	n -= int64(skipped)
 	return &n
 }
 
@@ -507,14 +564,27 @@ func (s *Service) Commit(ctx context.Context, projectID, sha string) (apigen.Pro
 	if len(out.Files) > commitFilesMax {
 		out.Files, out.Truncated = out.Files[:commitFilesMax], true
 	}
-	if l, ok := s.commitThread(ctx, r.prj, out.Sha); ok {
-		out.Thread = &l
+	// 与列表同一套归属；列表从不请求 GitHub，这里都查不到时再按提交所属的 PR 反查
+	one := []apigen.ProjectRepoCommit{{Sha: out.Sha, Subject: out.Subject, Parents: out.Parents, CommittedAt: out.CommittedAt}}
+	s.attribute(ctx, r.prj, one)
+	if one[0].Thread == nil {
+		if l, ok := s.commitThread(ctx, r.prj, out.Sha); ok {
+			one[0].Thread = &l
+			s.credit(ctx, one)
+		}
 	}
+	s.mergeTitles(ctx, r.dir, one)
+	if stats, err := s.commitStats(ctx, r.dir, one, true); err != nil {
+		slog.Debug("算提交的改动大小", "sha", out.Sha, "err", err)
+	} else {
+		applyStats(one, stats)
+	}
+	out.Thread, out.Role, out.Title, out.Stat = one[0].Thread, one[0].Role, one[0].Title, one[0].Stat
 	return out, nil
 }
 
-// CommitDiff 返回提交里一个文件的 unified diff（-U3，≤1MiB，规则同 orbd 的 handleGitDiff）。
-func (s *Service) CommitDiff(ctx context.Context, projectID, sha, filePath, oldPath string) (apigen.GitFileDiff, error) {
+// CommitDiff 返回提交里一个文件的 unified diff（上下文 lines 行，≤1MiB，规则同 orbd 的 handleGitDiff）。
+func (s *Service) CommitDiff(ctx context.Context, projectID, sha, filePath, oldPath string, lines int) (apigen.GitFileDiff, error) {
 	ctx = browsing(ctx)
 	out := apigen.GitFileDiff{Path: filePath, Kind: apigen.Text}
 	if err := validShaArg(sha); err != nil {
@@ -542,7 +612,7 @@ func (s *Service) CommitDiff(ctx context.Context, projectID, sha, filePath, oldP
 	if ps := strings.Fields(parents); len(ps) > 0 {
 		base = ps[0]
 	}
-	args := []string{"diff", "--no-ext-diff", "-M", "-U3", base, full, "--", literal(filePath)}
+	args := []string{"diff", "--no-ext-diff", "-M", "-U" + strconv.Itoa(lines), base, full, "--", literal(filePath)}
 	if oldPath != "" && oldPath != filePath {
 		args = append(args, literal(oldPath))
 	}
@@ -649,7 +719,7 @@ func (s *Service) catBlobs(ctx context.Context, dir string, oids []string, total
 }
 
 // Tree 返回 ref（空 = 基线分支）下 p 的条目；目录时列出直接子项（目录在前、按名不分大小写排序，至多 5000 个），
-// lastCommits 时给子项找最后一次改动它的提交（至多读 treeWalkMax 个提交、treeWalkTime 时长）。
+// lastCommits 时给子项找最后一次改动它的提交（至多读 treeWalkMax 个提交、treeWalkTime 时长；没找到的再逐个查，至多 treeFillTime）。
 func (s *Service) Tree(ctx context.Context, projectID, ref, p string, lastCommits bool) (apigen.ProjectRepoTree, error) {
 	ctx = browsing(ctx)
 	var out apigen.ProjectRepoTree
@@ -863,8 +933,12 @@ func (s *Service) lastCommits(ctx context.Context, dir, commit, p string, entrie
 			for _, e := range entries {
 				want[e.Name] = true
 			}
-			// 用 WithoutCancel 避免单个并发调用方取消牵连同目录的其他等待者（walkLastCommits 自身有 treeWalkTime 限时）。
-			res, cacheable := s.walkLastCommits(context.WithoutCancel(ctx), dir, commit, p, want)
+			// 用 WithoutCancel 避免单个并发调用方取消牵连同目录的其他等待者（两步各自限时）。
+			wctx := context.WithoutCancel(ctx)
+			res, cacheable := s.walkLastCommits(wctx, dir, commit, p, want)
+			if !cacheable {
+				cacheable = s.fillLastCommits(wctx, dir, commit, p, want, res)
+			}
 			if cacheable {
 				s.treeMu.Lock()
 				if len(s.treeCache) >= treeCacheMax {
@@ -895,15 +969,49 @@ func (s *Service) lastCommits(ctx context.Context, dir, commit, p string, entrie
 	return complete
 }
 
+// lastCommitFormat 是 parseLastCommit 解析的提交摘要格式（不含记录开头的 \x1e）。
+const lastCommitFormat = "%H%x1f%h%x1f%an%x1f%ae%x1f%at%x1f%s"
+
+func parseLastCommit(rec string) (apigen.ProjectRepoCommitSummary, bool) {
+	f := strings.SplitN(rec, "\x1f", 6)
+	if len(f) != 6 {
+		return apigen.ProjectRepoCommitSummary{}, false
+	}
+	return apigen.ProjectRepoCommitSummary{Sha: f[0], ShortSha: f[1], AuthorName: f[2], AuthorEmail: f[3], TS: unixMs(f[4]), Subject: f[5]}, true
+}
+
+// fillLastCommits 给 walkLastCommits 没来得及找到的子项逐个查最后一次改动（限定单个路径时 git 只比较沿途的树，很久
+// 没动的子项也很快），结果写进 found。总时长不超过 treeFillTime；全部查完时返回 true。
+func (s *Service) fillLastCommits(ctx context.Context, dir, commit, p string, want map[string]bool, found map[string]apigen.ProjectRepoCommitSummary) bool {
+	ctx, cancel := context.WithTimeout(ctx, treeFillTime)
+	defer cancel()
+	for name := range want {
+		if _, ok := found[name]; ok {
+			continue
+		}
+		res, err := s.gitRead(ctx, dir, 64<<10, nil, "log", "-1", "--format="+lastCommitFormat, "--end-of-options", commit, "--", literal(path.Join(p, name)))
+		if err != nil {
+			if ctx.Err() == nil {
+				slog.Warn("读取子项的最后提交", "dir", dir, "path", path.Join(p, name), "err", err)
+			}
+			return false
+		}
+		if c, ok := parseLastCommit(strings.TrimSuffix(string(res.out), "\n")); ok {
+			found[name] = c
+		}
+	}
+	return true
+}
+
 // walkLastCommits 流式读 `log --name-only`，把改动路径映射到 p 的直接子项名，首次见到就记下该提交。子项全部找到、
-// 读满 treeWalkMax 个提交或耗时 treeWalkTime 时停止。cacheable = 结果是确定的（没有因超时或出错而提前结束）。
+// 读满 treeWalkMax 个提交或耗时 treeWalkTime 时停止。complete = 子项全部找到，或历史已经读到头。
 // 合并提交按 dense-combined 列出与所有父提交都不同的路径（冲突解决、两边都改过的文件），与 `git log -1 -- <path>`
 // 一致；不选 diff 模式时合并提交不输出路径，这些文件会被归到更早的父分支提交。
-func (s *Service) walkLastCommits(ctx context.Context, dir, commit, p string, want map[string]bool) (map[string]apigen.ProjectRepoCommitSummary, bool) {
+func (s *Service) walkLastCommits(ctx context.Context, dir, commit, p string, want map[string]bool) (_ map[string]apigen.ProjectRepoCommitSummary, complete bool) {
 	found := map[string]apigen.ProjectRepoCommitSummary{}
 	wctx, cancel := context.WithTimeout(ctx, treeWalkTime)
 	defer cancel()
-	args := []string{"log", "--no-renames", "--diff-merges=dense-combined", "--name-only", "--format=%x1e%H%x1f%h%x1f%an%x1f%ae%x1f%at%x1f%s", "--end-of-options", commit, "--"}
+	args := []string{"log", "--no-renames", "--diff-merges=dense-combined", "--name-only", "--format=%x1e" + lastCommitFormat, "--end-of-options", commit, "--"}
 	prefix := ""
 	if p != "" {
 		args = append(args, literal(p))
@@ -930,11 +1038,8 @@ func (s *Service) walkLastCommits(ctx context.Context, dir, commit, p string, wa
 				stopped = true
 				break
 			}
-			f := strings.SplitN(line[1:], "\x1f", 6)
-			have = len(f) == 6
-			if have {
+			if cur, have = parseLastCommit(line[1:]); have {
 				seen++
-				cur = apigen.ProjectRepoCommitSummary{Sha: f[0], ShortSha: f[1], AuthorName: f[2], AuthorEmail: f[3], TS: unixMs(f[4]), Subject: f[5]}
 			}
 		} else if have && line != "" {
 			if strings.HasPrefix(line, `"`) {
@@ -964,7 +1069,40 @@ func (s *Service) walkLastCommits(ctx context.Context, dir, commit, p string, wa
 		proc.stop()
 	}
 	_, err = proc.finish(stopped, rerr)
-	return found, err == nil && wctx.Err() == nil
+	return found, len(found) == len(want) || !stopped && err == nil && wctx.Err() == nil
+}
+
+// Paths 列出 ref（空 = 基线分支）下全部文件的路径（含符号链接，不含子模块），供按文件名找；至多 pathsMax 个。
+func (s *Service) Paths(ctx context.Context, projectID, ref string) (apigen.ProjectRepoPaths, error) {
+	ctx = browsing(ctx)
+	out := apigen.ProjectRepoPaths{Paths: []string{}}
+	r, err := s.openRead(ctx, projectID)
+	if err != nil {
+		return out, err
+	}
+	if out.Ref, out.Commit, err = s.resolveRef(ctx, r, ref); err != nil {
+		return out, err
+	}
+	res, err := s.gitRead(ctx, r.dir, pathsOutMax, nil, "ls-tree", "-r", "-z", out.Commit)
+	if err != nil {
+		return out, err
+	}
+	recs := gitdiff.NULFields(res.out)
+	if res.truncated && len(recs) > 0 {
+		recs, out.Truncated = recs[:len(recs)-1], true
+	}
+	for _, rec := range recs {
+		meta, p, ok := strings.Cut(rec, "\t")
+		if !ok || strings.HasPrefix(meta, "160000 ") {
+			continue
+		}
+		if len(out.Paths) == pathsMax {
+			out.Truncated = true
+			break
+		}
+		out.Paths = append(out.Paths, p)
+	}
+	return out, nil
 }
 
 // contentType 先按扩展名、再按前 512 字节判断媒体类型。
@@ -1222,6 +1360,8 @@ func (s *Service) commitThread(ctx context.Context, prj db.Project, sha string) 
 		ProjectID: prj.ID, Sha: sha, ThreadID: &tid, Source: "pull", LinkedAt: now,
 	}); err != nil {
 		slog.Warn("记录提交关联的线程", "project", prj.ID, "err", err)
+	} else {
+		s.changed(prj.ID) // 列表里这一条也要换成做它的 agent / role
 	}
 	t, err := s.st.Q.GetThread(ctx, tid)
 	if err != nil {

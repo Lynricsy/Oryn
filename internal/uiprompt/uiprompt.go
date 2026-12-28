@@ -61,6 +61,10 @@ type request struct {
 	Questions      []question `json:"questions"`
 	Sections       []section  `json:"sections"`
 	HTML           string     `json:"html"`
+	// AskTool 由控制面在存下的帧上标记（MarkAskTool）：核对过是 agent 的 ask 工具发出的。
+	AskTool bool `json:"askTool"`
+	// Oryn 是控制面发的卡面；没有时为零值。
+	Oryn orynCard `json:"oryn"`
 }
 
 type question struct {
@@ -103,6 +107,8 @@ type formField struct {
 		Value string `json:"value"`
 		Label []span `json:"label"`
 	} `json:"options"`
+	// Checked 是 HTML 里预选（推荐）的单选项序号。
+	Checked []int `json:"-"`
 }
 
 func spansText(ss []span) string {
@@ -425,6 +431,9 @@ func parseHTMLForm(raw string) ([]formBlock, bool) {
 					unsupported = true
 					return
 				}
+				if hasAttr(n, "checked") {
+					f.Checked = append(f.Checked, len(f.Options))
+				}
 				f.Options = append(f.Options, struct {
 					Value string `json:"value"`
 					Label []span `json:"label"`
@@ -639,6 +648,15 @@ type Choice struct {
 	Confirm bool
 	// Markdown 同 Prompt.Markdown。
 	Markdown bool
+	// Ask 为真时确定是 agent 的 ask 工具提的问，答案只交给 agent；为假时（工具审批、确认、扩展的对话框）作答可能直接放行动作。
+	Ask bool
+	// High 为真时是高风险的审批，Partial 为真时 Text 里看不到要批的全部内容：都照样能一触作答，界面要标明。
+	High, Partial bool
+	// Cut 为真时卡面本身就不全（内容超长被截、改动太大没附上），打开对话也看不到全文。
+	Cut bool
+	// Request 是确认卡「详情」里的请求地址；不写在 Text 里，只用来分辨两张字面相同的卡是不是同一件事。
+	Request string
+	gate    bool // 见 orynCard
 }
 
 // desktop_ask_user 实际发普通 select；格式与 orbdrt.parseDesktopAsk、Web 的 parseDesktopAsk 同步。
@@ -656,8 +674,113 @@ func IsDesktopAsk(frame json.RawMessage, c Choice) bool {
 	return slices.Equal(c.Options, []string{"完成", "跳过"}) && desktopAskTitle.MatchString(c.Text)
 }
 
+// Core 工具审批里的高风险与内容不全（格式同 oryn-core 的 buildApprovalPrompt，Web 的 lib/tool-approval.ts 按同样的规则标高风险）。
+var (
+	riskyReason   = regexp.MustCompile(`^Allow tool: [^\n]*\n(?:Origin: [^\n]*\n)?Reason: (?:Critical pattern detected\n|Restricted folder: )`)
+	riskyClause   = regexp.MustCompile(`(?m)^ {2}\? .*\(critical pattern\)$`)
+	promptElision = regexp.MustCompile(`\[…\d+ch elided…\]`)
+)
+
+func riskyApproval(text string) bool {
+	return strings.HasPrefix(text, toolApproval) && (riskyReason.MatchString(text) || riskyClause.MatchString(text))
+}
+
+// partialApproval 报告工具审批的提示里看不到全部内容：被 Core 截断过，或是编辑（提示里只有文件名）。
+func partialApproval(text string) bool {
+	if !strings.HasPrefix(text, toolApproval) {
+		return false
+	}
+	tool, _, _ := strings.Cut(strings.TrimPrefix(text, toolApproval), "\n")
+	return tool == "edit" || tool == "apply_patch" || promptElision.MatchString(text)
+}
+
+const toolApproval = "Allow tool: "
+
+// Approval 报告请求是要主人点头的（工具审批、确认、守门人卡），不是选择题。
+func (c Choice) Approval() bool {
+	return c.gate || c.Confirm || strings.HasPrefix(c.Text, toolApproval)
+}
+
+// Grants 报告第 i 个选项是不是不止批这一次（本会话都允许、批准并记住）：对话里要写明范围再确认一次，一触作答不给。
+func (c Choice) Grants(i int) bool {
+	if i < 0 || i >= len(c.Options) || c.Options[i] == "Deny" {
+		return false
+	}
+	switch {
+	case c.gate:
+		return c.Options[i] != "Approve once"
+	case strings.HasPrefix(c.Text, toolApproval):
+		// 有「Approve Once」时，「Approve」是把对象记住
+		once := "Approve"
+		if slices.Contains(c.Options, "Approve Once") {
+			once = "Approve Once"
+		}
+		return c.Options[i] != once
+	}
+	return false
+}
+
+// orynCard 是控制面给守门人卡（`action = gate_review`）与确认卡（`card`）附的卡面里判断轻重要用的字段。
+type orynCard struct {
+	Action    string   `json:"action"`
+	Prominent bool     `json:"prominent"`
+	Floor     string   `json:"floor"`
+	Warnings  []string `json:"warnings"`
+	Args      string   `json:"args"`
+	Card      struct {
+		Kind   string `json:"kind"`
+		Reason string `json:"reason"`
+		Params string `json:"params"`
+		// ParamsTruncated 为真时卡面本身就不是全文；SummaryTruncated 为真时帧的 message 不是
+		ParamsTruncated  bool `json:"paramsTruncated"`
+		SummaryTruncated bool `json:"summaryTruncated"`
+		Facts            []struct {
+			Key   string `json:"key"`
+			Value string `json:"value"`
+		} `json:"facts"`
+		Diff struct {
+			Path    string `json:"path"`
+			Omitted bool   `json:"omitted"`
+		} `json:"diff"`
+	} `json:"card"`
+}
+
+// GateTitle 是守门人卡标题的开头，后面接要做的事；渠道通知认出它后按语言改写。
+const GateTitle = "The bot wants to act outside Oryn: "
+
+func (o orynCard) gate() bool { return o.Action == "gate_review" }
+
+func (o orynCard) high() bool {
+	if o.gate() {
+		return o.Prominent ||
+			slices.Contains([]string{"financial", "account_security", "deletion"}, o.Floor) ||
+			slices.ContainsFunc(o.Warnings, func(w string) bool {
+				return slices.Contains([]string{"irreversible", "account_security", "shares_outside"}, w)
+			})
+	}
+	return slices.Contains([]string{"deletion", "payment", "api_sensitive", "api_condition", "agent_config"}, o.Card.Reason) ||
+		slices.Contains([]string{"schedule_delete", "config_delete", "delete_skill"}, o.Card.Kind)
+}
+
+func (o orynCard) request() string {
+	for _, f := range o.Card.Facts {
+		if f.Key == "request" {
+			return f.Value
+		}
+	}
+	return ""
+}
+
+// partial 报告卡面上的参数或改动没有全写在 text 里（两边的 JSON 缩进可能不同，不看空白）。
+func (o orynCard) partial(text string) bool {
+	flat := func(s string) string { return strings.Join(strings.Fields(s), "") }
+	in := func(s string) bool { return s == "" || strings.Contains(flat(text), flat(s)) }
+	return !in(o.Args) || !in(o.Card.Params) || o.Card.ParamsTruncated || o.Card.SummaryTruncated || o.Card.Diff.Path != ""
+}
+
 // SingleChoice 判断请求能否一触作答，能则返回其完整问题与选项。只认 select、confirm 与单个单选题的
-// ask / askDialog；文字输入、密钥、多选、多题、表单与 plan_proposal 一律为 false。
+// ask / askDialog，以及 agent 用 HTML 表单提的单个单选题（见 formChoice）；文字输入、密钥、多选、多题、其余表单与
+// plan_proposal 一律为 false。
 func SingleChoice(frame json.RawMessage, l Labels) (Choice, bool) {
 	pl := parse(frame, l)
 	if !pl.prompt.Supported || pl.answer == nil || len(pl.prompt.Options) == 0 {
@@ -671,10 +794,126 @@ func SingleChoice(frame json.RawMessage, l Labels) (Choice, bool) {
 		text = strings.TrimSpace(trimLines(pl.req.Title) + "\n" + trimLines(pl.req.Message))
 	case "ask", "askDialog":
 		text = trimLines(pl.req.Questions[0].Question)
+	case "form":
+		return formChoice(pl)
 	default:
 		return Choice{}, false
 	}
-	return Choice{Text: text, Options: pl.prompt.Options, Confirm: pl.confirm, Markdown: pl.prompt.Markdown}, true
+	o := pl.req.Oryn
+	return Choice{Text: text, Options: pl.prompt.Options, Confirm: pl.confirm, Markdown: pl.prompt.Markdown,
+		High: o.high() || riskyApproval(text), Partial: o.partial(text) || partialApproval(text), Cut: o.Card.ParamsTruncated || o.Card.Diff.Omitted, Request: o.request(), gate: o.gate()}, true
+}
+
+// formChoice 把 agent 用 ask 工具提的 HTML 表单（恰好一组单选）当作一触作答的提问。只认控制面标过 AskTool 的帧：
+// 扩展自己弹的表单与审批（如 Ratchet）走同样的方法，光看帧分不出来。按钮旁的问题必须完整（wholeForm），
+// 每个选项要能对回唯一的值。
+func formChoice(pl plan) (Choice, bool) {
+	if !pl.req.AskTool || pl.req.HTML == "" || len(pl.req.Sections) > 0 {
+		return Choice{}, false
+	}
+	blocks, ok := parseHTMLForm(pl.req.HTML)
+	if !ok || !wholeForm(pl.req.HTML, blocks) {
+		return Choice{}, false
+	}
+	options := slices.Clone(pl.prompt.Options)
+	for _, b := range blocks {
+		if b.Kind != "field" {
+			continue
+		}
+		seen := map[string]bool{}
+		for i, o := range b.Field.Options {
+			if slices.Contains(b.Field.Checked, i) {
+				options[i] += RecommendedMark
+			}
+			value, label := "v:"+o.Value, "l:"+options[i]
+			if o.Value == "" || seen[value] || seen[label] {
+				return Choice{}, false
+			}
+			seen[value], seen[label] = true, true
+		}
+		if len(b.Field.Checked) > 1 {
+			return Choice{}, false
+		}
+	}
+	text := strings.TrimSpace(pl.prompt.Title + "\n" + pl.prompt.Body)
+	return Choice{Text: text, Options: options, Ask: true}, true
+}
+
+// wholeForm 判断表单里的每个字都进了 blocks：先只认标题、段落、列表、代码块与单选项（图、链接、表格、折叠块、换行标签
+// 都会丢内容），再按次序逐字对照（不计空白），漏掉任何一段文字就不算完整。
+func wholeForm(raw string, blocks []formBlock) bool {
+	doc, err := html.Parse(strings.NewReader(raw))
+	if err != nil {
+		return false
+	}
+	var all strings.Builder
+	var walk func(n *html.Node, listed bool) bool
+	walk = func(n *html.Node, listed bool) bool {
+		switch n.Type {
+		case html.TextNode:
+			all.WriteString(n.Data)
+		case html.ElementNode:
+			switch n.Data {
+			case "html", "head", "body", "form", "fieldset", "legend", "label", "div", "section",
+				"p", "h1", "h2", "h3", "h4", "h5", "h6", "pre", "li",
+				"span", "b", "strong", "i", "em", "code":
+			case "ul", "ol":
+				// 嵌套列表会被压成一行，读不出层次
+				if listed {
+					return false
+				}
+				listed = true
+			case "input":
+				name := getAttr(n, "name")
+				if !strings.EqualFold(getAttr(n, "type"), "radio") || hasAttr(n, "disabled") || name != strings.TrimSpace(name) {
+					return false
+				}
+			default:
+				return false
+			}
+		}
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			if !walk(c, listed) {
+				return false
+			}
+		}
+		return true
+	}
+	if !walk(doc, false) {
+		return false
+	}
+	var kept strings.Builder
+	for _, b := range blocks {
+		for _, s := range b.Spans {
+			kept.WriteString(s.Text)
+		}
+		for _, it := range b.Items {
+			kept.WriteString(spansText(it))
+		}
+		kept.WriteString(b.Text)
+		if b.Field != nil {
+			kept.WriteString(spansText(b.Field.Label))
+			for _, o := range b.Field.Options {
+				kept.WriteString(spansText(o.Label))
+			}
+		}
+	}
+	squash := func(s string) string { return strings.Join(strings.Fields(s), "") }
+	return squash(all.String()) == squash(kept.String())
+}
+
+// MarkAskTool 在请求帧上记下它来自 agent 的 ask 工具（见 formChoice）；帧不是 JSON 对象时原样返回。
+func MarkAskTool(frame json.RawMessage) json.RawMessage {
+	var m map[string]json.RawMessage
+	if json.Unmarshal(frame, &m) != nil || m == nil {
+		return frame
+	}
+	m["askTool"] = json.RawMessage("true")
+	out, err := json.Marshal(m)
+	if err != nil {
+		return frame
+	}
+	return out
 }
 
 // trimLines 去掉每行行尾空白与首尾空行，保留行内与行首缩进（命令、路径等参数原样）。
@@ -696,6 +935,15 @@ func AnswerOption(frame json.RawMessage, i int) (json.RawMessage, error) {
 		return nil, ErrNeedOption
 	}
 	return respond(pl.req.ID, pl.answer(i, ""))
+}
+
+// AnswerGrants 报告应答帧选的是不是不止批这一次的选项（见 Choice.Grants）。
+func AnswerGrants(req, answer json.RawMessage) bool {
+	c, ok := SingleChoice(req, Labels{})
+	var a struct {
+		Value string `json:"value"`
+	}
+	return ok && json.Unmarshal(answer, &a) == nil && c.Grants(slices.Index(c.Options, a.Value))
 }
 
 // AnswerText 以一段文字作答：全为数字且在 1..len(Options) 内 = 该序号的选项；与某选项文字相等

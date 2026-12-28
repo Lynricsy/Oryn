@@ -19,7 +19,7 @@ func newConvPrompt(t *testing.T, e *env, threadID string, web bool) string {
 	row, err := e.st.Q.GetThread(e.ctx, threadID)
 	require.NoError(t, err)
 	_, avail := splitTools(ToolDefs(e.c.assistantToolSet(e.ctx, row, false)), nil)
-	return SystemPrompt(nil, "", threadID, web) + "\n\n" + viewTools().WritingGuide + "\n\n" + viewTools().EmbedGuide + "\n\n" + toolGroupsPrompt(avail, nil)
+	return SystemPrompt(nil, "", threadID, web) + "\n\n" + viewTools().WritingGuide + "\n\n" + askFormLine.ReplaceAllString(viewTools().EmbedGuide, "") + "\n\n" + toolGroupsPrompt(avail, nil)
 }
 
 // agentTools 返回对话在跑的 agent 当前的宿主工具名（get_active_tools）。

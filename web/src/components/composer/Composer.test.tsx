@@ -22,6 +22,7 @@ import { qk } from "../../api/queries";
 import i18n from "../../i18n";
 import type * as AttachmentsLib from "../../lib/attachments";
 import type { Attachment } from "../../lib/attachments";
+import { BUSY_SEND_STORAGE, setBusySend } from "../../lib/composer";
 import { fileGlyph, GLYPH } from "../../lib/composer-glyphs";
 import type * as ImagesLib from "../../lib/images";
 import { learnFromDemoMessage } from "../../lib/learn-from-demo";
@@ -1231,30 +1232,93 @@ describe("继续快捷键 '.'（resume）与忙时空 Enter", () => {
 		expect(pendingPromptStore.getState().prompts[A]).toBeUndefined();
 	});
 
-	it("忙时发送钮旁的菜单：只用鼠标也能排到这轮之后；空闲时没有，没写内容或写的是命令时点不了", async () => {
-		cmd.mockResolvedValue({});
-		wrap(<Composer threadId={A} />);
+	describe("忙时怎样发", () => {
 		const menu = () =>
 			screen.queryByRole("button", { name: i18n.t("composer.sendAs") });
-		type("先跑测试");
-		expect(menu()).toBeNull();
-		act(() => getThreadStore(A).setState({ running: true }));
-		// 命令立即执行，不按这里选的发
-		type("!ls");
-		expect(menu()).toBeDisabled();
-		type("先跑测试");
-		fireEvent.click(menu() as HTMLElement);
-		await act(async () => {
+		const choose = (label: string, role = "menuitemradio") => {
+			fireEvent.click(menu() as HTMLElement);
 			fireEvent.click(
-				screen.getByRole("menuitem", {
-					name: new RegExp(i18n.t("composer.sendQueue").slice(0, 2)),
+				screen.getByRole(role, {
+					name: new RegExp(`^${label.slice(0, 2)}`),
 				}),
 			);
+		};
+		const sendNow = async (text: string) => {
+			type(text);
+			await act(async () => {
+				enter();
+			});
+		};
+		beforeEach(() => {
+			cmd.mockResolvedValue({});
+			setBusySend("aside");
 		});
-		expect(framesOf("follow_up")).toMatchObject([{ message: "先跑测试" }]);
-		expect(framesOf("steer")).toHaveLength(0);
-		// 发出后仍占着位置：停止钮不会挪到发送钮原来的地方
-		expect(menu()).toBeDisabled();
+
+		it("默认旁问；改选后记住，空闲时照常发送", async () => {
+			wrap(<Composer threadId={A} />);
+			expect(menu()).toBeNull();
+			await sendNow("开始");
+			expect(framesOf("prompt")).toMatchObject([{ message: "开始" }]);
+			act(() => getThreadStore(A).setState({ running: true }));
+
+			await sendNow("为什么用 A");
+			expect(framesOf("steer")).toMatchObject([
+				{ message: "为什么用 A", orynAside: true },
+			]);
+			expect(box().value).toBe("");
+			// 旁问不进排队条
+			expect(getThreadStore(A).getState().optimisticQueue).toEqual([]);
+
+			choose(i18n.t("composer.sendQueue"));
+			expect(framesOf("follow_up")).toHaveLength(0);
+			await sendNow("再跑测试");
+			expect(framesOf("follow_up")).toMatchObject([{ message: "再跑测试" }]);
+			expect(localStorage.getItem(BUSY_SEND_STORAGE)).toBe("follow_up");
+
+			// 单独的 `.` 仍是继续，不按选的方式排队
+			await sendNow(".");
+			expect(framesOf("resume")).toHaveLength(1);
+			expect(framesOf("follow_up")).toHaveLength(1);
+
+			choose(i18n.t("composer.sendSteer"));
+			await sendNow("改用 B");
+			expect(framesOf("steer")[1]).toMatchObject({ message: "改用 B" });
+			expect(framesOf("steer")[1]).not.toHaveProperty("orynAside");
+		});
+
+		it("不能旁问的按引导发，按钮上写的跟着变：命令、引用密钥、在回答提问", async () => {
+			wrap(<Composer threadId={A} />);
+			act(() => getThreadStore(A).setState({ running: true }));
+			expect(menu()).toHaveTextContent(i18n.t("composer.aside"));
+			type("用 @s:sec_1 看看");
+			expect(menu()).toHaveTextContent(i18n.t("composer.steer"));
+			await act(async () => {
+				enter();
+			});
+			expect(framesOf("steer")).toHaveLength(1);
+			expect(framesOf("steer")[0]).not.toHaveProperty("orynAside");
+			act(() =>
+				getThreadStore(A).setState({
+					pendingUi: [
+						{ type: "extension_ui_request", id: "q", method: "form" },
+					],
+				} as never),
+			);
+			await sendNow("选第一个");
+			expect(framesOf("steer")[1]).not.toHaveProperty("orynAside");
+		});
+
+		it("协调对话没有旁问：照旧引导，菜单点一项就按它发一次", async () => {
+			wrap(<Composer threadId={A} coordinator />);
+			act(() => getThreadStore(A).setState({ running: true }));
+			await sendNow("先别合并");
+			expect(framesOf("steer")).toHaveLength(1);
+			expect(framesOf("steer")[0]).not.toHaveProperty("orynAside");
+			type("先跑测试");
+			choose(i18n.t("composer.sendQueue"), "menuitem");
+			await act(async () => undefined);
+			expect(framesOf("follow_up")).toMatchObject([{ message: "先跑测试" }]);
+		});
 	});
 
 	it("忙时输入 '.'：Enter 发 resume；Ctrl+Enter 排队原文 '.'（follow_up）", async () => {

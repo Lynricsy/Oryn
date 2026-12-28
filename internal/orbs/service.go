@@ -22,6 +22,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/aiconsent"
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/billing"
 	"github.com/Lynricsy/Oryn/internal/config"
 	"github.com/Lynricsy/Oryn/internal/egress"
 	"github.com/Lynricsy/Oryn/internal/ids"
@@ -179,6 +180,8 @@ type CreateParams struct {
 	// Untrusted 为真时新 orb 不可信（M38 第 3a 节）：setup 与出站代理只给项目显式允许的主人凭据；不认领预热池、不选用
 	// 也不发布项目快照，不能是池 orb 或构建 orb。SnapshotOf 的来源 orb 不可信时一律置真（快照派生沿用来源的标记）。
 	Untrusted bool
+	// CheckOnly 为真时建「换人查」的检查环境：只放主人改动的一份副本，连不到主人的其他东西（见 check.go）。不进预热池。
+	CheckOnly bool
 	// EgressOverride 非 nil 时与 orb 同一事务写入 orb_desktops.proxy_override（M36 桌面出口临时覆盖；'' = 直连，
 	// bpx_… = 该代理）。M39 恢复工作区时原样还原来源 orb 的覆盖（跨计划契约 8），其余路径不置位。
 	EgressOverride *string
@@ -237,6 +240,10 @@ type Service struct {
 	antigravity Antigravity
 	// providerHandler 按托管登录 provider 选择网关，启动时设置。
 	providerHandler egress.ProviderHandlerFunc
+	// billing 记住每台 orb 的模型请求走的是哪种凭据，入库时由线程服务取回（ModelBilling）；builtinBilling 是内置网关的
+	// 计费方式（SetBuiltinBilling 在服务对外可用之前设置；nil = 判断不了）。
+	billing        billing.Tracker
+	builtinBilling func(key string) billing.Mode
 	// mcpTools 是 MCP 服务器的工具清单与注解缓存（M42，mcptools.go）。
 	mcpTools *MCPToolCache
 	// mcpGate 是 MCP 守门人（M42，SetMCPGate 在服务对外可用之前设置；nil = 助手的 tools/call 一律不执行）。
@@ -273,6 +280,8 @@ type Service struct {
 	linkGrace   time.Duration
 	revives     map[string]*time.Timer
 	prepRevived map[string]bool
+	// respawning 是因断线重新拉起、新机器还没连上过的 orb（见 respawn），连上时清掉。
+	respawning map[string]bool
 	// draining 是已退役、还在等在途出站请求结束的 link（见 retireLink；按需创建）：Kick 一并关闭它们。
 	draining map[*orbLink]struct{}
 	timers   map[string]*time.Timer
@@ -399,7 +408,7 @@ func New(cfg Config, st *store.Store, q *jobs.Queue, setup SetupSource, secrets 
 		userTouched: map[string]*userTouch{},
 		poolKick:    make(chan struct{}, 1), poolBackoff: map[string]time.Time{},
 		prebuildKick: make(chan struct{}, 1), prebuildSynced: map[string]time.Time{}, unlinkedSince: map[string]unlinked{},
-		linkDown: map[string]time.Time{}, startedAt: time.Now(), linkGrace: defaultLinkGrace, revives: map[string]*time.Timer{}, prepRevived: map[string]bool{},
+		linkDown: map[string]time.Time{}, startedAt: time.Now(), linkGrace: defaultLinkGrace, revives: map[string]*time.Timer{}, prepRevived: map[string]bool{}, respawning: map[string]bool{},
 		runnerOffline: map[string]*runnerTimer{}, runnerWithheld: map[string]string{},
 	}
 	s.reqs[string(apigen.MethodProjectScriptsGet)] = s.onProjectScriptsGet
@@ -856,6 +865,7 @@ func (s *Service) armConnectTimer(orbID, state string, seq int64) {
 		delete(s.linkUps, orbID)
 		delete(s.linkDown, orbID)
 		delete(s.prepRevived, orbID)
+		delete(s.respawning, orbID)
 	}
 	if state != StateConnecting {
 		return
@@ -1138,6 +1148,9 @@ func (s *Service) insertOrb(ctx context.Context, p CreateParams, t target, pick 
 	}
 	if p.Untrusted {
 		base.Untrusted = new(true)
+	}
+	if p.CheckOnly {
+		base.CheckOnly = new(true)
 	}
 	if p.Computer {
 		base.Computer = new(int64(1))

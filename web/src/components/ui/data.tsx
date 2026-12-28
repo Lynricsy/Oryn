@@ -412,7 +412,7 @@ export function Callout({
 	return (
 		<div
 			role={role}
-			className={`flex items-start gap-2 rounded-md border px-3 py-2 text-xs ${CALLOUT_TONE[tone]}`}
+			className={`flex gap-2 rounded-md border px-3 py-2 text-xs ${title && actions && !children ? "items-center" : "items-start"} ${CALLOUT_TONE[tone]}`}
 		>
 			<Icon
 				name={icon ?? CALLOUT_ICON[tone]}
@@ -420,7 +420,7 @@ export function Callout({
 				aria-hidden
 				className="mt-px shrink-0"
 			/>
-			<div className="min-w-0 flex-1">
+			<div className="min-w-0 flex-1 break-words">
 				{title && <div className="font-medium">{title}</div>}
 				{children && <div className={title ? "mt-0.5" : ""}>{children}</div>}
 			</div>

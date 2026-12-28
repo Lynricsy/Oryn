@@ -166,6 +166,9 @@ pub struct ShareIntake {
     /// 仅 `extension`：扩展里已选落点但没发出时写下的话。
     #[serde(default)]
     pub note: Option<String>,
+    /// 仅 `extension`：扩展投递过、没等到结果，这是开始投递的时刻（Unix 毫秒）；服务端可能已经收到。
+    #[serde(default)]
+    pub maybe_sent_at: Option<i64>,
 }
 
 /// 发布为系统直达分享目标的一个落点（`intakeTargetsSet` 的一项；Rust 已校验线程 id 与标题）。

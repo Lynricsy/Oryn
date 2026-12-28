@@ -90,6 +90,21 @@ describe("deriveTimeline", () => {
 		});
 	});
 
+	it("没写成的每日回顾：写控制面的告知，不写「没有打扰你」", () => {
+		const [e] = deriveTimeline(
+			[
+				user(
+					"[Oryn daily recap brr_1 · automatic] 2026-12-24T09:00:00+08:00–2026-12-25T09:00:00+08:00 (Asia/Shanghai)\n素材",
+					NOON,
+				),
+				reply(""),
+			],
+			{ ...SPEECH, recapNotes: new Map([["brr_1", "今天的回顾没写成。"]]) },
+			NO_TOOLS,
+		);
+		expect(e?.said).toBe("今天的回顾没写成。");
+	});
+
 	it("自动回合：说了话写那句话；一句没说是淡色「看过，没有打扰你」；标题是定时名 / 线程回报", () => {
 		const items = [
 			user(SCHEDULED("查询出口补货情况"), NOON),

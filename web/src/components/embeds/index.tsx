@@ -39,7 +39,7 @@ export function markdownEmbeds(env: EmbedEnv): MarkdownEmbeds {
 							<EmbedMedia
 								env={env}
 								target={target}
-								source={{ kind: "local", path: t.path }}
+								source={{ kind: "local", paths: t.paths }}
 								media={t.media}
 								alt={text}
 								solo
@@ -49,7 +49,8 @@ export function markdownEmbeds(env: EmbedEnv): MarkdownEmbeds {
 					return (
 						<FileRef
 							env={env}
-							path={t.path}
+							target={target}
+							paths={t.paths}
 							text={text}
 							solo={solo}
 							live={live}
@@ -79,7 +80,7 @@ export function markdownEmbeds(env: EmbedEnv): MarkdownEmbeds {
 						<EmbedMedia
 							env={env}
 							target={target}
-							source={{ kind: "local", path: t.path }}
+							source={{ kind: "local", paths: t.paths }}
 							media={t.media}
 							alt={alt}
 							title={title}
@@ -88,7 +89,14 @@ export function markdownEmbeds(env: EmbedEnv): MarkdownEmbeds {
 						/>
 					);
 				return (
-					<FileRef env={env} path={t.path} text={alt} solo={solo} live={live} />
+					<FileRef
+						env={env}
+						target={target}
+						paths={t.paths}
+						text={alt}
+						solo={solo}
+						live={live}
+					/>
 				);
 			}
 			if (t.kind === "http" && t.media && t.media.kind !== "image")
@@ -150,6 +158,8 @@ export function useMarkdownEmbeds({
 	entryId,
 	snapshotOnly,
 	libraryOnly,
+	libraryUrl,
+	compact,
 	text,
 	threadId,
 	threadCwd,
@@ -161,6 +171,9 @@ export function useMarkdownEmbeds({
 	snapshotOnly: boolean;
 	/** Space 协调者的回复（见 `EmbedEnv.libraryOnly`） */
 	libraryOnly: boolean;
+	/** 见 `EmbedEnv.libraryUrl`；要求引用稳定 */
+	libraryUrl?(target: string): string | undefined;
+	compact?: boolean;
 	text: string;
 	threadId: string;
 	threadCwd?: string;
@@ -190,6 +203,8 @@ export function useMarkdownEmbeds({
 				snapshots,
 				snapshotOnly,
 				libraryOnly,
+				libraryUrl,
+				compact,
 				atoms,
 				openArtifact,
 			}),
@@ -200,6 +215,8 @@ export function useMarkdownEmbeds({
 			snapshots,
 			snapshotOnly,
 			libraryOnly,
+			libraryUrl,
+			compact,
 			atoms,
 			openArtifact,
 		],

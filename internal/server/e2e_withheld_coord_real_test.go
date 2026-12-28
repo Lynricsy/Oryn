@@ -126,6 +126,10 @@ func newCoordRig(t *testing.T, omp, kind string) *steerRig {
 		var env apigen.ThreadEnvelope
 		s.rest("POST", "/api/v1/assistant/conversations", nil, &env, 201)
 		r.id = env.Thread.ID
+	} else if kind == "主线" {
+		var main struct{ Thread threadView }
+		s.rest("GET", "/api/v1/assistant/main", nil, &main, 200)
+		r.id = main.Thread.ID
 	} else {
 		var sp apigen.Space
 		s.rest("POST", "/api/v1/spaces", map[string]any{"name": "Probe", "goal": "x"}, &sp, 201)

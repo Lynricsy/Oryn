@@ -454,6 +454,7 @@ function MentionMenu({
 	return (
 		<div
 			data-testid="mention-menu"
+			data-dock-menu=""
 			className="glass pop-in absolute right-0 bottom-full left-0 z-30 mb-2 overflow-hidden rounded-xl"
 		>
 			{/* 作用域栏按自身宽度（容器查询）收放：窄时只留字形（选中的仍带名字），再宽才显示快捷键提示；从不出现滚动条 */}

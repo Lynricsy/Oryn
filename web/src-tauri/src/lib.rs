@@ -41,7 +41,7 @@ mod share_sheet;
 mod share_win;
 mod webview;
 
-#[cfg(desktop)]
+#[cfg(any(desktop, target_os = "ios"))]
 mod download;
 #[cfg(desktop)]
 mod shortcut;
@@ -601,6 +601,10 @@ fn setup(app: &mut App, args: &Args, raw: &[String]) -> Result<(), Box<dyn std::
         #[cfg(all(debug_assertions, target_os = "ios"))]
         mobile::header_demo(&demo).await;
     });
+    #[cfg(target_os = "ios")]
+    if let Ok(dir) = download::ios_dir(&handle) {
+        let _ = std::fs::remove_dir_all(dir);
+    }
     // 分享出去的暂存区（Android 上 app_cache_dir 就是 `context.cacheDir`，与 FileProvider 的 cache-path 一致）
     if let Ok(cache) = handle.path().app_cache_dir() {
         d.share_out.init(&cache);

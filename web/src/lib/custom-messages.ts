@@ -7,6 +7,8 @@ import { isRecord } from "../tool-render/util";
 
 export const ADVISOR_MESSAGE_TYPE = "advisor";
 export const SKILL_PROMPT_MESSAGE_TYPE = "skill-prompt";
+/** 旁问里要主任务照做的那一段：Core 以主人的名义放进主会话。 */
+export const BTW_INJECT_MESSAGE_TYPE = "btw-inject";
 export const LSP_LATE_DIAGNOSTIC_MESSAGE_TYPE = "lsp-late-diagnostic";
 export const HANDOFF_MESSAGE_TYPE = "handoff";
 export const BACKGROUND_TAN_DISPATCH_MESSAGE_TYPE = "background-tan-dispatch";

@@ -228,7 +228,12 @@ function ThreadRefCard({
 			to={r.href ?? `/t/${id}`}
 			aside={
 				state ? (
-					<ThreadStateIcon state={state} size={14} error={thread?.error} />
+					<ThreadStateIcon
+						state={state}
+						size={14}
+						error={thread?.error}
+						review={thread?.review}
+					/>
 				) : undefined
 			}
 		/>
@@ -260,7 +265,7 @@ function ArtifactRefCard({
 					...artifact,
 					version: detail.data?.version ?? artifact.version,
 				}}
-				form="tile"
+				form={env.compact ? "row" : "tile"}
 				onOpen={(aid) =>
 					env.openArtifact
 						? env.openArtifact(aid)

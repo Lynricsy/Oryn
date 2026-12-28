@@ -1,8 +1,10 @@
 package threads
 
 import (
+	"bytes"
 	"encoding/json"
 	"sort"
+	"strconv"
 	"time"
 )
 
@@ -41,6 +43,33 @@ type toolSlot struct {
 	update json.RawMessage
 	stream json.RawMessage
 	end    json.RawMessage
+}
+
+// fromAsk 判断表单请求是不是正在执行的 ask 工具发出的：Core 把调用参数里的 html 原样放进请求帧。
+func (l *Live) fromAsk(frame json.RawMessage) bool {
+	var req struct {
+		Method string `json:"method"`
+		HTML   string `json:"html"`
+		// 只有扩展自己的表单可以取消
+		Declinable bool `json:"declinable"`
+	}
+	if json.Unmarshal(frame, &req) != nil || req.Method != "form" || req.HTML == "" || req.Declinable {
+		return false
+	}
+	for _, slot := range l.tools {
+		if slot.name != askTool || slot.end != nil {
+			continue
+		}
+		var start struct {
+			Args struct {
+				HTML string `json:"html"`
+			} `json:"args"`
+		}
+		if json.Unmarshal(slot.start, &start) == nil && start.Args.HTML == req.HTML {
+			return true
+		}
+	}
+	return false
 }
 
 type uiSlot struct {
@@ -215,6 +244,37 @@ type Effect struct {
 	AgentActivity bool
 	// Settled 为真表示收到 session_settled。
 	Settled bool
+}
+
+// orynAtKey 是控制面加在帧顶层的时刻（毫秒）：只加在页面要据此走表的帧上，随实时缓冲一起重放，因此刷新、重连、
+// 换设备看到的是同一个起点。
+const orynAtKey = "orynAt"
+
+// stampFrame 给要走表的帧记上收到的时刻：工具开始、待答请求、思考块的开始与结束。其余帧原样返回。
+func stampFrame(frame json.RawMessage, h *frameHead, now int64) json.RawMessage {
+	if h == nil {
+		return frame
+	}
+	switch h.Type {
+	case "tool_execution_start":
+	case "extension_ui_request":
+		if !pendingMethods[h.Method] {
+			return frame
+		}
+	case "message_update":
+		// 增量帧很密，不为它们再解码一次
+		if !bytes.Contains(frame, []byte(`"thinking_start"`)) && !bytes.Contains(frame, []byte(`"thinking_end"`)) {
+			return frame
+		}
+	default:
+		return frame
+	}
+	end := bytes.LastIndexByte(frame, '}')
+	out := make([]byte, 0, len(frame)+len(`,"":`)+len(orynAtKey)+20)
+	out = append(out, frame[:end]...)
+	out = append(out, `,"`+orynAtKey+`":`...)
+	out = strconv.AppendInt(out, now, 10)
+	return append(out, frame[end:]...)
 }
 
 func decodeLiveFrame(frame json.RawMessage) *frameHead {

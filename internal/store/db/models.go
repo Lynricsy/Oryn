@@ -329,6 +329,7 @@ type Bot struct {
 	RecapNextAt        *int64  `json:"recapNextAt"`
 	Advisor            *int64  `json:"advisor"`
 	Model              *string `json:"model"`
+	AvatarCharacter    *string `json:"avatarCharacter"`
 }
 
 type BotImport struct {
@@ -551,6 +552,39 @@ type BudgetAlert struct {
 	CreatedAt int64   `json:"createdAt"`
 }
 
+type Character struct {
+	ID        string `json:"id"`
+	Current   int64  `json:"current"`
+	WornBy    string `json:"wornBy"`
+	CreatedAt int64  `json:"createdAt"`
+	UpdatedAt int64  `json:"updatedAt"`
+	DeletedAt *int64 `json:"deletedAt"`
+}
+
+type CharacterJob struct {
+	ID          string  `json:"id"`
+	BotID       string  `json:"botId"`
+	ThreadID    string  `json:"threadId"`
+	State       string  `json:"state"`
+	Body        string  `json:"body"`
+	CharacterID *string `json:"characterId"`
+	Version     *int64  `json:"version"`
+	CostUsd     float64 `json:"costUsd"`
+	Images      int64   `json:"images"`
+	Unpriced    int64   `json:"unpriced"`
+	Unknown     int64   `json:"unknown"`
+	CreatedAt   int64   `json:"createdAt"`
+	UpdatedAt   int64   `json:"updatedAt"`
+}
+
+type CharacterVersion struct {
+	CharacterID string  `json:"characterId"`
+	Version     int64   `json:"version"`
+	Pack        string  `json:"pack"`
+	CreatedAt   int64   `json:"createdAt"`
+	Source      *string `json:"source"`
+}
+
 type ChatSecret struct {
 	ID        string  `json:"id"`
 	Scope     string  `json:"scope"`
@@ -680,13 +714,14 @@ type EntryCursor struct {
 }
 
 type EntryEmbed struct {
-	ThreadID  string `json:"threadId"`
-	EntryID   string `json:"entryId"`
-	Target    string `json:"target"`
-	Sha256    string `json:"sha256"`
-	Size      int64  `json:"size"`
-	Mime      string `json:"mime"`
-	CreatedAt int64  `json:"createdAt"`
+	ThreadID  string  `json:"threadId"`
+	EntryID   string  `json:"entryId"`
+	Target    string  `json:"target"`
+	Sha256    string  `json:"sha256"`
+	Size      int64   `json:"size"`
+	Mime      string  `json:"mime"`
+	CreatedAt int64   `json:"createdAt"`
+	Name      *string `json:"name"`
 }
 
 type GateRecipient struct {
@@ -1356,6 +1391,7 @@ type Orb struct {
 	LostAt                      *int64  `json:"lostAt"`
 	LostReason                  *string `json:"lostReason"`
 	Rescue                      *string `json:"rescue"`
+	CheckOnly                   bool    `json:"checkOnly"`
 }
 
 type OrbAttachmentCopy struct {
@@ -2023,6 +2059,7 @@ type RoomMember struct {
 	RunningSince      *int64  `json:"runningSince"`
 	SeenThrough       int64   `json:"seenThrough"`
 	BoardShown        int64   `json:"boardShown"`
+	AutoReply         int64   `json:"autoReply"`
 }
 
 type RoomMessage struct {
@@ -2233,6 +2270,7 @@ type Space struct {
 	ArchivedAt  *int64  `json:"archivedAt"`
 	Icon        *string `json:"icon"`
 	NotifyLevel string  `json:"notifyLevel"`
+	ReviewMode  string  `json:"reviewMode"`
 }
 
 type SpaceMessage struct {
@@ -2424,6 +2462,22 @@ type Thread struct {
 	BotOnly            int64   `json:"botOnly"`
 	Muted              int64   `json:"muted"`
 	ImageScope         *string `json:"imageScope"`
+	ModelRole          *string `json:"modelRole"`
+	ModelRoleAlias     *string `json:"modelRoleAlias"`
+}
+
+type ThreadAside struct {
+	ID        string `json:"id"`
+	ThreadID  string `json:"threadId"`
+	SendKey   string `json:"sendKey"`
+	CoreID    string `json:"coreId"`
+	AfterSeq  int64  `json:"afterSeq"`
+	Question  string `json:"question"`
+	Answer    string `json:"answer"`
+	Request   string `json:"request"`
+	Status    string `json:"status"`
+	Handling  string `json:"handling"`
+	CreatedAt int64  `json:"createdAt"`
 }
 
 type ThreadBrowserRelayBinding struct {
@@ -2437,6 +2491,30 @@ type ThreadChatSecretRef struct {
 	ThreadID  string `json:"threadId"`
 	SecretID  string `json:"secretId"`
 	CreatedAt int64  `json:"createdAt"`
+}
+
+type ThreadCheck struct {
+	ID            string  `json:"id"`
+	ThreadID      string  `json:"threadId"`
+	State         string  `json:"state"`
+	Reason        string  `json:"reason"`
+	Detail        string  `json:"detail"`
+	Role          string  `json:"role"`
+	Model         string  `json:"model"`
+	ThinkingLevel string  `json:"thinkingLevel"`
+	Focus         string  `json:"focus"`
+	Head          string  `json:"head"`
+	Snapshot      string  `json:"snapshot"`
+	OrbID         *string `json:"orbId"`
+	CheckThreadID *string `json:"checkThreadId"`
+	Attempts      int64   `json:"attempts"`
+	Asked         int64   `json:"asked"`
+	Verdict       string  `json:"verdict"`
+	CreatedAt     int64   `json:"createdAt"`
+	ReadyAt       *int64  `json:"readyAt"`
+	FinishedAt    *int64  `json:"finishedAt"`
+	Cycle         int64   `json:"cycle"`
+	RoleAlias     string  `json:"roleAlias"`
 }
 
 type ThreadCommit struct {
@@ -2527,6 +2605,26 @@ type ThreadReport struct {
 	Unconfirmed int64  `json:"unconfirmed"`
 	NoteKey     string `json:"noteKey"`
 	ReportedAt  *int64 `json:"reportedAt"`
+}
+
+type ThreadReview struct {
+	ThreadID      string `json:"threadId"`
+	Enabled       bool   `json:"enabled"`
+	Role          string `json:"role"`
+	RoleAlias     string `json:"roleAlias"`
+	Model         string `json:"model"`
+	ThinkingLevel string `json:"thinkingLevel"`
+	Focus         string `json:"focus"`
+	State         string `json:"state"`
+	Reason        string `json:"reason"`
+	Detail        string `json:"detail"`
+	Cycle         int64  `json:"cycle"`
+	Backs         int64  `json:"backs"`
+	Allowed       int64  `json:"allowed"`
+	Items         int64  `json:"items"`
+	Mark          int64  `json:"mark"`
+	Works         string `json:"works"`
+	ChangedAt     int64  `json:"changedAt"`
 }
 
 type ThreadSend struct {
@@ -2644,6 +2742,12 @@ type TurnQ struct {
 	Turns     int64  `json:"turns"`
 }
 
+type UsageBilling struct {
+	Ukey    string `json:"ukey"`
+	Ts      int64  `json:"ts"`
+	Billing string `json:"billing"`
+}
+
 type UsageQ struct {
 	Q                 int64   `json:"q"`
 	ThreadID          string  `json:"threadId"`
@@ -2686,6 +2790,7 @@ type UsageRecord struct {
 	Ukey             *string `json:"ukey"`
 	ProjectID        *string `json:"projectId"`
 	SpaceID          *string `json:"spaceId"`
+	UnknownCostError bool    `json:"unknownCostError"`
 }
 
 type WebSession struct {

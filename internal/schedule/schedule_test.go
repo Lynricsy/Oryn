@@ -100,11 +100,12 @@ func (ft *fakeTimers) Active() []time.Duration {
 // ---- 假线程服务、orb 服务与通知 ----
 
 type deliverCall struct {
-	threadID string
-	text     string
-	tag      string
-	ack      func(error)
-	canceled bool
+	threadID  string
+	text      string
+	tag       string
+	ownerRefs bool
+	ack       func(error)
+	canceled  bool
 }
 
 type recoverCall struct {
@@ -226,7 +227,7 @@ func (f *fakeThreads) Deliver(_ context.Context, threadID string, m threads.Auto
 	if f.deliverErr != nil {
 		return nil, f.deliverErr
 	}
-	c := &deliverCall{threadID: threadID, text: m.Text, tag: m.Tag, ack: ack}
+	c := &deliverCall{threadID: threadID, text: m.Text, tag: m.Tag, ownerRefs: m.OwnerRefs, ack: ack}
 	f.delivers = append(f.delivers, c)
 	var ts int64
 	if f.now != nil {

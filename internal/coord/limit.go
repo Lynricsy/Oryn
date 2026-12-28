@@ -1,6 +1,7 @@
 package coord
 
 import (
+	"math"
 	"sync"
 	"time"
 )
@@ -42,8 +43,9 @@ var (
 	todoAddRules = []rule{{10, 10 * time.Minute}, {40, 24 * time.Hour}}
 	// todoFixRules 覆盖 orb 内的 todo.edit 与 todo.remove（键 `<线程>|todo_fix`，合计计数）。
 	todoFixRules = []rule{{10, 10 * time.Minute}, {40, 24 * time.Hour}}
-	// todoDoneRules 覆盖 orb 内的 todo.done（键 `<线程>|todo_done`）：清理一批过时待办时要连着勾，额度比增改宽。
-	todoDoneRules = []rule{{30, 10 * time.Minute}, {100, 24 * time.Hour}}
+	// todoDoneRules 覆盖 orb 内的 todo.done（键 `<线程>|todo_done`）：清理一批过时待办时要连着勾，额度比增改宽，不设每天的总量。
+	// 协调者的 complete_todo 另有 spaceTodoDoneRules。
+	todoDoneRules = []rule{{30, 10 * time.Minute}}
 	// repoAddRules 覆盖 orb 内的 repo.add（键 `<线程>|repo_add`，M53）。
 	repoAddRules = []rule{{6, time.Hour}}
 	// orbResizeRules 覆盖 orb 内的 orb.resize（键 `<线程>|orb_resize`）：每条都要主人处理。
@@ -70,6 +72,12 @@ func (l *limiter) allow(key string, now time.Time, rules []rule) bool {
 
 // take 同 allow；超限时另返回最早能再记一次的时间。
 func (l *limiter) take(key string, now time.Time, rules []rule) (bool, time.Time) {
+	ok, _, retry := l.takeN(key, now, 1, rules)
+	return ok, retry
+}
+
+// takeN 一次记 count 次（不超过各规则的上限）：放得下才记，放不下时一次也不记，返回还剩几次、最早何时放得下。
+func (l *limiter) takeN(key string, now time.Time, count int, rules []rule) (ok bool, left int, retry time.Time) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	var longest time.Duration
@@ -84,7 +92,7 @@ func (l *limiter) take(key string, now time.Time, rules []rule) (bool, time.Time
 		}
 	}
 	hs = keep
-	var retry time.Time
+	left = math.MaxInt
 	for _, r := range rules {
 		n := 0
 		for _, h := range hs {
@@ -92,17 +100,21 @@ func (l *limiter) take(key string, now time.Time, rules []rule) (bool, time.Time
 				n++
 			}
 		}
-		if n >= r.n {
-			// hs 按时间递增：倒数第 r.n 次滑出窗口后才有空位
-			if at := hs[len(hs)-r.n].Add(r.window); at.After(retry) {
+		left = min(left, max(r.n-n, 0))
+		if n+count > r.n {
+			// hs 按时间递增：窗口内只剩 r.n-count 次时才放得下
+			if at := hs[len(hs)-r.n+count-1].Add(r.window); at.After(retry) {
 				retry = at
 			}
 		}
 	}
 	if !retry.IsZero() {
 		l.hits[key] = hs
-		return false, retry
+		return false, left, retry
 	}
-	l.hits[key] = append(hs, now)
-	return true, time.Time{}
+	for range count {
+		hs = append(hs, now)
+	}
+	l.hits[key] = hs
+	return true, left - count, time.Time{}
 }

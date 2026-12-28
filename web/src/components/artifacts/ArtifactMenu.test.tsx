@@ -16,8 +16,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Schemas } from "../../api/client";
 import i18n from "../../i18n";
 import { EIGHT_LAYOUT_DECK } from "../../lib/artifacts/slides-fixture";
+import { realtime } from "../../realtime/socket";
 import { dismissToast, toastsStore } from "../../state/toasts";
-import { ArtifactMenu, type ArtifactMenuPlace } from "./ArtifactMenu";
+import {
+	ArtifactMenu,
+	type ArtifactMenuPlace,
+	deployToBox,
+} from "./ArtifactMenu";
 
 const ID = "art_01JDNAWEB0000000000000000A";
 
@@ -401,4 +406,16 @@ describe("ArtifactMenu", () => {
 		).toBeNull();
 		expect(screen.queryByTestId("artifact-upload-input")).toBeNull();
 	});
+});
+
+it("部署到 box：标题里的密钥引用不生效", async () => {
+	const send = vi.spyOn(realtime, "cmd").mockResolvedValue(undefined);
+	await deployToBox(
+		{ ...ARTIFACT, title: "落地页 @s:prod" },
+		i18n.t.bind(i18n),
+	);
+	const sent = JSON.stringify(send.mock.calls[0]);
+	expect(sent).toContain("落地页 @ s:prod");
+	expect(sent).not.toContain("@s:");
+	send.mockRestore();
 });

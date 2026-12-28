@@ -35,9 +35,19 @@ import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import { useAttention } from "../../api/attention-queries";
 import { useRegisterActions } from "../../lib/actions";
-import type { AttentionQuickAnswer } from "../../lib/attention";
+import {
+	type AttentionQuickAnswer,
+	waitingAnswerOf,
+} from "../../lib/attention";
 import { useSharedClock } from "../../lib/clock";
+import {
+	type ConfirmCard,
+	describeCard,
+	parseConfirmCard,
+} from "../../lib/confirm-card";
 import { isDesktopAsk } from "../../lib/desktop-ask";
+import { formatDateTime } from "../../lib/format";
+import { gateTitleLine } from "../../lib/gate-card";
 import { isImeKeyEvent } from "../../lib/ime";
 import {
 	inputAnswered,
@@ -49,14 +59,18 @@ import {
 import { leaveThen } from "../../lib/leave-page";
 import { overlayRoot, pushModal, trapTab } from "../../lib/modal";
 import { parseTitleCard } from "../../lib/title";
+import { isApprovalText } from "../../lib/tool-approval";
+import { useCoarsePointer } from "../../lib/viewport";
 import { useNotifications } from "../../state/notifications";
 import { indexStore, useIndex } from "../../state/stores";
 import { closeOnCompact } from "../layout/pane-parts";
+import { approvalLine } from "../thread/approval-title";
+import { ConfirmCardView, useCardExpired } from "../thread/ConfirmCardView";
 import { Icon } from "../ui/icons";
 import { Button, IconButton } from "../ui/primitives";
 import { QuickAnswerBody, useAnswering, useQuickAnswer } from "./QuickAnswer";
 import { Waited } from "./Waited";
-import { waitingActionKey } from "./WaitingCard";
+import { waitingActionKey, waitingObject } from "./WaitingCard";
 
 interface OverlayState {
 	open: boolean;
@@ -154,21 +168,62 @@ export function QuickAnswerHost(): ReactNode {
 
 /** 铃铛旁的「快速作答」：点开快答浮层，件数写在收件箱入口；没有等你的项时不显示。 */
 export function WaitingPill(): ReactNode {
-	const { t } = useTranslation();
 	const n = useWaitingQueue().length;
-	if (n === 0) return null;
+	return n > 0 ? <Pill count={n} /> : null;
+}
+
+/**
+ * 一行里最先让位的就是它：外层按整颗胶囊的宽度参与排版，被压窄时只留图标（macOS 红绿灯旁、窄侧栏）。
+ * 整宽由看不见的 `full` 撑着，收成图标后量到的仍是整宽，不会来回跳。
+ */
+function Pill({ count }: { count: number }): ReactNode {
+	const { t } = useTranslation();
+	const box = useRef<HTMLSpanElement>(null);
+	const full = useRef<HTMLSpanElement>(null);
+	const [fits, setFits] = useState(true);
+	useLayoutEffect(() => {
+		const b = box.current;
+		const f = full.current;
+		if (!b || !f) return;
+		const check = () =>
+			setFits(
+				f.getBoundingClientRect().width <=
+					b.getBoundingClientRect().width + 0.5,
+			);
+		check();
+		if (typeof ResizeObserver === "undefined") return;
+		const ro = new ResizeObserver(check);
+		ro.observe(b);
+		ro.observe(f);
+		return () => ro.disconnect();
+	}, []);
+	const label = t("attention.quick.open");
 	return (
-		<button
-			type="button"
-			data-waiting-pill=""
-			title={t("attention.quick.pill", { count: n })}
-			aria-haspopup="dialog"
-			onClick={openQuickAnswer}
-			className="inline-flex h-6 shrink-0 items-center gap-1 rounded-full bg-accent-soft px-2 font-medium text-accent-ink text-xs tabular-nums transition-colors duration-150 hover:bg-accent/20"
+		<span
+			ref={box}
+			className="flex min-w-6 shrink-[9999] flex-col items-end font-medium text-xs"
 		>
-			<Icon name="bolt" size={12} aria-hidden />
-			{t("attention.quick.open")}
-		</button>
+			<span
+				ref={full}
+				aria-hidden
+				className="invisible flex h-0 shrink-0 gap-1 whitespace-nowrap px-2"
+			>
+				<Icon name="bolt" size={12} />
+				{label}
+			</span>
+			<button
+				type="button"
+				data-waiting-pill=""
+				aria-label={label}
+				title={t("attention.quick.pill", { count })}
+				aria-haspopup="dialog"
+				onClick={openQuickAnswer}
+				className={`relative inline-flex h-6 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-full bg-accent-soft text-accent-ink tabular-nums transition-colors duration-150 after:absolute after:-inset-0.5 after:rounded-full hover:bg-accent/20 ${fits ? "px-2" : "w-6"}`}
+			>
+				<Icon name="bolt" size={12} aria-hidden />
+				{fits && label}
+			</button>
+		</span>
 	);
 }
 
@@ -181,19 +236,20 @@ function requestOf(e: WaitingEntry): string | undefined {
  * 一张卡的身份：同一线程换了一个待答请求（通知 id 变了：几个请求并存时答掉一个、新一轮的提问）算新卡；没有请求 id 时
  * 按等待起点，再次进入等待算新卡。
  */
-function cardId(e: WaitingEntry): string {
+export function cardId(e: WaitingEntry): string {
 	const req = requestOf(e);
 	return req ? `${e.key}#${req}` : `${e.key}@${e.since}`;
 }
 
 /** 可一触作答时的通知与问题；复杂审批、守门人与没有快答的线程为 null（只给「去处理」）。 */
-function quickOf(
+export function quickOf(
 	e: WaitingEntry,
 ): { id: string; quick: AttentionQuickAnswer } | null {
 	const c = e.card;
 	if (c)
 		return c.notificationId &&
 			c.quickAnswer &&
+			!c.unclear &&
 			c.kind !== "gate" &&
 			c.kind !== "gate_queued"
 			? { id: c.notificationId, quick: c.quickAnswer }
@@ -422,12 +478,15 @@ export function QuickAnswerOverlay({
 		}
 		if (/^[1-9]$/.test(e.key) && quick) {
 			e.preventDefault();
-			if (!ready) return;
+			// 数字键不批准工具：点按钮
+			if (!ready || isApprovalText(quick.quick.question)) return;
 			const option = quick.quick.options[Number(e.key) - 1];
 			if (option && pick.current?.id === quick.id) pick.current.run(option.i);
 		}
 	};
 
+	// 触屏没有这些键，不写按键提示
+	const coarse = useCoarsePointer();
 	const index = current
 		? visible.findIndex((e) => e.key === current.key) + 1
 		: 0;
@@ -436,7 +495,7 @@ export function QuickAnswerOverlay({
 			ref={hostRef}
 			// 含遮罩：换成矮一截的说明后，松开的位置可能已在遮罩上，不能把浮层关掉
 			onClickCapture={onClickCapture}
-			className="fixed inset-0 z-50 flex items-start justify-center px-3 pt-[max(12vh,calc(var(--safe-top)+1rem))] pb-[max(1rem,var(--safe-bottom))]"
+			className="fixed inset-0 z-50 flex items-end justify-center sm:items-start sm:px-3 sm:pt-[max(12vh,calc(var(--safe-top)+1rem))] sm:pb-[max(1rem,var(--safe-bottom))]"
 		>
 			<button
 				type="button"
@@ -456,7 +515,8 @@ export function QuickAnswerOverlay({
 				data-quick-overlay=""
 				data-leave-free=""
 				onKeyDown={onKeyDown}
-				className="relative flex max-h-full w-full max-w-md flex-col overflow-hidden rounded-xl border border-border bg-panel shadow-lg outline-none"
+				// 手机上与公共弹窗（`Dialog`）一样贴屏幕底边
+				className="pop-in dc-bl dc-br relative flex max-h-[85dvh] w-full flex-col overflow-hidden rounded-t-xl bg-panel pb-safe shadow-lg outline-none ring-1 ring-[var(--glass-line)] [--dc-gap:0px] [--dc-r:0px] sm:max-h-full sm:max-w-md sm:rounded-xl sm:pb-0 sm:[--dc-gap:100vmax] sm:[--dc-r:var(--r-xl)]"
 			>
 				<header className="flex shrink-0 items-center gap-2 border-border border-b px-4 py-2.5 text-xs">
 					<Icon name="bolt" size={13} aria-hidden className="text-accent-ink" />
@@ -512,7 +572,7 @@ export function QuickAnswerOverlay({
 				{!current && following && (
 					<footer className="flex shrink-0 items-center gap-2 border-border border-t px-4 py-2.5">
 						<span className="min-w-0 flex-1 truncate text-2xs text-faint">
-							{t("attention.quick.hintGone")}
+							{!coarse && t("attention.quick.hintGone")}
 						</span>
 						<Button key={id} data-quick-next="" onClick={advance}>
 							{t("attention.quick.next")}
@@ -523,7 +583,12 @@ export function QuickAnswerOverlay({
 				{current && (
 					<footer className="flex shrink-0 items-center gap-2 border-border border-t px-4 py-2.5">
 						<span className="min-w-0 flex-1 truncate text-2xs text-faint">
-							{t(quick ? "attention.quick.hintQuick" : "attention.quick.hint")}
+							{!coarse &&
+								t(
+									quick && !isApprovalText(quick.quick.question)
+										? "attention.quick.hintQuick"
+										: "attention.quick.hint",
+								)}
 						</span>
 						{following && (
 							<Button variant="ghost" data-quick-skip="" onClick={advance}>
@@ -548,10 +613,92 @@ export function QuickAnswerOverlay({
 	);
 }
 
-function titleOf(e: WaitingEntry, t: TFunction): string {
-	return e.card
-		? e.card.title
-		: parseTitleCard(e.thread?.title ?? "").text || t("thread.untitled");
+export function titleOf(e: WaitingEntry, t: TFunction): string {
+	if (!e.card)
+		return parseTitleCard(e.thread?.title ?? "").text || t("thread.untitled");
+	// 确认卡写要动的对象，和首页、右侧栏同一句，不用帧里的标题
+	const mode = waitingAnswerOf(e.card);
+	return mode.kind === "confirm"
+		? waitingObject(e.card, mode, t)
+		: (gateTitleLine(e.card.title, t) ?? e.card.title);
+}
+
+/** 卡面认得出的确认卡；其余为 null，照问题原文显示。 */
+function confirmCardOf(
+	e: WaitingEntry,
+): { card: ConfirmCard; message: string } | null {
+	const mode = e.card ? waitingAnswerOf(e.card) : null;
+	if (mode?.kind !== "confirm") return null;
+	const card = parseConfirmCard(mode.req);
+	return card && { card, message: mode.req.message };
+}
+
+/**
+ * 卡面已写全原文里每一项的种类（对照 `internal/coord` 各处的 `confirmReq` 核对过）。不在这里的（如删除定时，编号只在
+ * 原文里）和以后新增的，卡面下面照样附原文。
+ */
+const COVERED: ReadonlySet<string> = new Set([
+	"schedule_create",
+	"api_call",
+	"config_put",
+	"config_delete",
+	"update_profile",
+	"write_skill",
+	"delete_skill",
+	"create_bot",
+	"archive_bot",
+]);
+
+/** 弹窗里直接批准的确认卡：和对话里那张同一套卡面，参数全文默认展开；原文有而卡面没有的不能丢。 */
+function ConfirmDetail({
+	card,
+	message,
+	question,
+}: {
+	card: ConfirmCard;
+	/** 帧的说明原文，不含标题 */
+	message: string;
+	/** 通知里的整段问题（标题加说明） */
+	question: string;
+}): ReactNode {
+	const { t, i18n } = useTranslation();
+	const expired = useCardExpired(card);
+	const [open, setOpen] = useState(true);
+	// 弹窗标题已写「新建定时「…」」：时间单独一行，卡面不带时间就不再重复标题
+	const untimed = { ...card, at: undefined, repeat: undefined };
+	const line = (c: ConfirmCard) =>
+		describeCard(c, t, formatDateTime, (k) => i18n.exists(k)) ?? "";
+	const when = line(card)
+		.slice(line(untimed).length)
+		.replace(/^[，,]\s*/, "");
+	return (
+		<div className="flex flex-col gap-2.5">
+			{when && (
+				<p
+					data-quick-when=""
+					className="m-0 font-medium text-fg text-sm leading-5 first-letter:uppercase"
+				>
+					{when}
+				</p>
+			)}
+			<ConfirmCardView
+				card={when ? untimed : card}
+				// 认不出的种类由卡面直接显示原文
+				message={question}
+				expired={expired}
+				params={{ open, setOpen, long: false, unread: false }}
+			/>
+			{!COVERED.has(card.kind) &&
+				i18n.exists(`assistant.card.kind.${card.kind}`) && (
+					<p
+						data-quick-original=""
+						className="m-0 whitespace-pre-wrap break-words text-muted text-xs"
+					>
+						{message}
+					</p>
+				)}
+		</div>
+	);
 }
 
 /** 当前卡的键盘作答入口，带着它所属的通知 id。 */
@@ -577,14 +724,22 @@ function EntryBody({
 }): ReactNode {
 	const { t } = useTranslation();
 	const title = titleOf(entry, t);
-	const preview = entry.card ? entry.card.summary : (entry.input?.body ?? "");
+	const body = entry.card ? entry.card.summary : (entry.input?.body ?? "");
+	const preview = approvalLine(undefined, body, t) ?? body;
+	const confirm = useMemo(
+		() => (quick ? confirmCardOf(entry) : null),
+		[quick, entry],
+	);
 	return (
 		<div
 			data-quick-card={entry.key}
 			className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 px-4 pt-3 pb-3.5"
 		>
 			<div className="flex min-w-0 shrink-0 items-baseline gap-2">
-				<h3 className="m-0 min-w-0 flex-1 truncate font-medium text-fg text-sm">
+				<h3
+					// 能直接批准的卡要看全是对什么做：不截断
+					className={`m-0 min-w-0 flex-1 font-medium text-fg text-sm ${confirm ? "break-words" : "truncate"}`}
+				>
 					{title}
 				</h3>
 				<Waited since={entry.since} now={now} className="shrink-0 text-2xs" />
@@ -601,7 +756,22 @@ function EntryBody({
 			{quick ? (
 				<QuickBody
 					id={quick.id}
-					quick={quick.quick}
+					threadId={entry.threadId}
+					quick={
+						confirm
+							? {
+									...quick.quick,
+									partial:
+										confirm.card.paramsTruncated ||
+										confirm.card.diff?.omitted === true,
+								}
+							: quick.quick
+					}
+					detail={
+						confirm && (
+							<ConfirmDetail {...confirm} question={quick.quick.question} />
+						)
+					}
 					pick={pick}
 					onDone={(elsewhere) => onDone(entry, elsewhere)}
 				/>
@@ -618,12 +788,16 @@ function EntryBody({
 
 function QuickBody({
 	id,
+	threadId,
 	quick,
+	detail,
 	pick,
 	onDone,
 }: {
 	id: string;
+	threadId: string;
 	quick: AttentionQuickAnswer;
+	detail?: ReactNode;
 	pick: PickRef;
 	onDone: (elsewhere: boolean) => void;
 }): ReactNode {
@@ -641,10 +815,12 @@ function QuickBody({
 	});
 	return (
 		<QuickAnswerBody
+			threadId={threadId}
 			quick={quick}
 			state={state}
 			className="flex-1"
 			hotkeys
+			detail={detail}
 			scrollable
 		/>
 	);

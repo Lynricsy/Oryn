@@ -20,6 +20,7 @@ import { FieldConflicts } from "../../../../components/settings/FieldConflicts";
 import { ConfirmButton } from "../../../../components/share/ConfirmButton";
 import { CopyButton } from "../../../../components/ui/CopyButton";
 import { Badge, Callout } from "../../../../components/ui/data";
+import { InfoTip } from "../../../../components/ui/InfoTip";
 import {
 	Button,
 	Checkbox,
@@ -27,7 +28,11 @@ import {
 	TextInput,
 } from "../../../../components/ui/primitives";
 import { Skeleton } from "../../../../components/ui/QueryState";
-import { Group, GroupPanel } from "../../../../components/ui/workbench";
+import {
+	FormField,
+	Group,
+	GroupPanel,
+} from "../../../../components/ui/workbench";
 import { clearSent } from "../../../../lib/dialog-draft";
 import { useFieldEdits } from "../../../../lib/field-edits";
 import { useUnsaved } from "../../../../lib/leave-page";
@@ -197,15 +202,22 @@ function EndpointForm({
 				{kind === "rerank" && (
 					<Badge>{t("memoryPage.endpoints.rerank.optional")}</Badge>
 				)}
+				{kind === "rerank" && endpoint && (
+					<InfoTip
+						label={t("ui.tipOf", {
+							name: t("memoryPage.endpoints.rerank.title"),
+						})}
+					>
+						{t("memoryPage.endpoints.rerank.configuredHint")}
+					</InfoTip>
+				)}
 				{locked && (
 					<Badge icon="lock">{t("memoryPage.endpoints.lockedBadge")}</Badge>
 				)}
 			</div>
-			{kind === "rerank" && (
+			{kind === "rerank" && !endpoint && (
 				<p className="text-faint text-xs">
-					{endpoint
-						? t("memoryPage.endpoints.rerank.configuredHint")
-						: t("memoryPage.endpoints.rerank.unsetHint")}
+					{t("memoryPage.endpoints.rerank.unsetHint")}
 				</p>
 			)}
 			{locked && (
@@ -279,28 +291,34 @@ function EndpointForm({
 					</Field>
 				)}
 			</div>
-			<Field
+			<FormField
 				label={t("memoryPage.endpoints.apiKey")}
-				hint={
-					endpoint?.hasKey
-						? t("memoryPage.endpoints.keySet")
-						: t("memoryPage.endpoints.keyUnset")
+				tip={t("memoryPage.endpoints.keyTip")}
+				aside={
+					endpoint?.hasKey ? undefined : t("memoryPage.endpoints.keyUnset")
 				}
 			>
-				<TextInput
-					type="password"
-					value={apiKey}
-					onChange={(e) => {
-						setApiKey(e.target.value);
-						if (e.target.value) setClearKey(false);
-					}}
-					disabled={clearKey}
-					autoComplete="new-password"
-					placeholder={
-						endpoint?.hasKey ? "••••••••" : t("memoryPage.endpoints.keyEmpty")
-					}
-				/>
-			</Field>
+				{(p) => (
+					<TextInput
+						{...p}
+						type="password"
+						value={apiKey}
+						onChange={(e) => {
+							setApiKey(e.target.value);
+							if (e.target.value) setClearKey(false);
+						}}
+						disabled={clearKey}
+						autoComplete="new-password"
+						placeholder={
+							!endpoint?.hasKey
+								? t("memoryPage.endpoints.keyEmpty")
+								: clearKey
+									? undefined
+									: t("memoryPage.endpoints.keyKeep")
+						}
+					/>
+				)}
+			</FormField>
 			{endpoint?.hasKey && (
 				// biome-ignore lint/a11y/noLabelWithoutControl: 控件为 Checkbox 组件（内含原生 input）
 				<label className="inline-flex items-center gap-2 text-sm">

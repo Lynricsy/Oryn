@@ -24,5 +24,6 @@
 "done.savedLarge" = "文件较大，改由 Oryn 上传。已存入，打开 Oryn 继续";
 "done.savedFailed" = "暂时发不出去。已存入，打开 Oryn 继续";
 "done.savedStopped" = "已停止。已存入，打开 Oryn 继续";
+"done.savedUnsure" = "可能已经收到，只是还没显示。内容已存入，请先打开 Oryn 看看；现在重发，可能会执行两遍";
 "blocked.connect" = "请先打开 Oryn 完成连接";
 "blocked.unavailable" = "没能存下要分享的内容";

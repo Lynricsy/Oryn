@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,6 +11,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -54,6 +56,8 @@ type attachOpts struct {
 	tty     bool
 	dial    func(ctx context.Context) (*wsConn, error)
 	backoff func(attempt int) time.Duration
+	// send 是 agent 工作时普通输入怎样发：aside 旁问、steer 引导（空 = 引导）、queue 排队。
+	send string
 }
 
 const desktopAskHint = "需要在电脑上完成操作，请在 Oryn 中打开当前线程的「桌面」面板。"
@@ -105,6 +109,8 @@ type attacher struct {
 	unconfirmed map[string]bool
 	answered    string
 	settleAt    time.Time
+	// asides 是打印过的旁问与当时的去向。
+	asides map[string]apigen.ThreadAsideHandling
 	// queued 是本连接收到快照之前读到的输入行：待答请求 / 计划状态要等快照才建立，提前处理会把审批词当成普通消息发出。
 	queued []string
 }
@@ -273,11 +279,12 @@ func (a *attacher) drainQueued(ctx context.Context, conn *wsConn) (bool, error) 
 // ---- 服务端消息 ----
 
 type snapshotMsg struct {
-	Thread        apigen.Thread `json:"thread"`
-	LastSeq       int64         `json:"lastSeq"`
-	LeafEntryID   *string       `json:"leafEntryId"`
-	TranscriptRev int64         `json:"transcriptRev"`
-	FullReplay    bool          `json:"fullReplay"`
+	Thread        apigen.Thread        `json:"thread"`
+	LastSeq       int64                `json:"lastSeq"`
+	LeafEntryID   *string              `json:"leafEntryId"`
+	TranscriptRev int64                `json:"transcriptRev"`
+	FullReplay    bool                 `json:"fullReplay"`
+	Asides        []apigen.ThreadAside `json:"asides"`
 	Agent         struct {
 		PendingUI    []json.RawMessage       `json:"pendingUi"`
 		PlanProposal json.RawMessage         `json:"planProposal"`
@@ -348,6 +355,17 @@ func (a *attacher) handle(ctx context.Context, conn *wsConn, m wsEnvelope) (int,
 				fmt.Fprintln(a.o.errw, "无法确认断线前的回答有没有送到，提问已经不在了，请看对话")
 			}
 			a.answered = ""
+		}
+		first := a.asides == nil
+		if first {
+			a.asides = map[string]apigen.ThreadAsideHandling{}
+		}
+		for _, v := range s.Asides {
+			if first && v.Status != apigen.ThreadAsideStatusRunning {
+				a.asides[v.ID] = v.Handling // 挂上之前的不打印
+			} else if !a.o.json { // 断线期间答完的
+				a.showAside(v)
+			}
 		}
 		a.setPlan(s.Agent.PlanProposal)
 		a.turn.set(s.Agent.Turn, time.Now())
@@ -606,14 +624,15 @@ func argSummary(args json.RawMessage) string {
 
 func (a *attacher) frame(raw json.RawMessage) {
 	var f struct {
-		Type      string   `json:"type"`
-		ID        string   `json:"id"`
-		Method    string   `json:"method"`
-		Target    string   `json:"targetId"`
-		Steering  []string `json:"steering"`
-		FollowUp  []string `json:"followUp"`
-		MessageID string   `json:"messageId"`
-		EntryID   string   `json:"entryId"`
+		Type      string             `json:"type"`
+		ID        string             `json:"id"`
+		Method    string             `json:"method"`
+		Target    string             `json:"targetId"`
+		Steering  []string           `json:"steering"`
+		FollowUp  []string           `json:"followUp"`
+		MessageID string             `json:"messageId"`
+		EntryID   string             `json:"entryId"`
+		Aside     apigen.ThreadAside `json:"aside"`
 		Message   *struct {
 			Role string `json:"role"`
 		} `json:"message"`
@@ -633,6 +652,10 @@ func (a *attacher) frame(raw json.RawMessage) {
 		a.queuedCount = 0
 		// 回合内会落盘的消息都已报过提交帧：其余的不会落盘，不再等
 		clear(a.ended)
+	case "oryn_aside":
+		if a.backfilled && !a.o.json {
+			a.showAside(f.Aside)
+		}
 	case "queue_update":
 		a.queuedCount = len(f.Steering) + len(f.FollowUp)
 	case "message_start":
@@ -929,7 +952,49 @@ func (a *attacher) input(ctx context.Context, conn *wsConn, line string) (bool, 
 		}
 		return false, nil
 	}
-	return false, a.cmd(ctx, conn, map[string]any{"type": "prompt", "message": line, "streamingBehavior": "steer"})
+	send := a.o.send
+	for _, mode := range attachSends {
+		if body, ok := strings.CutPrefix(line, "/"+mode+" "); ok && strings.TrimSpace(body) != "" {
+			send, line = mode, strings.TrimSpace(body)
+			break
+		}
+	}
+	// 斜杠命令只有 prompt 才执行，不能旁问
+	if send == "aside" && !strings.HasPrefix(line, "/") {
+		// 主任务没在跑、或在等回答时，控制面按普通消息发
+		return false, a.cmd(ctx, conn, map[string]any{"type": "steer", "message": line, "orynAside": true})
+	}
+	behavior := "steer"
+	if send == "queue" {
+		behavior = "followUp"
+	}
+	return false, a.cmd(ctx, conn, map[string]any{"type": "prompt", "message": line, "streamingBehavior": behavior})
+}
+
+// attachSends 是 --send 的取值，也是单条消息的前缀（/aside、/steer、/queue）。
+var attachSends = []string{"aside", "steer", "queue"}
+
+// showAside 打印一条旁问的结果：答完或没答完时一次，之后去向变了再写一行。
+func (a *attacher) showAside(v apigen.ThreadAside) {
+	if v.ID == "" || v.Status == apigen.ThreadAsideStatusRunning || a.asides[v.ID] == v.Handling {
+		return
+	}
+	first := a.asides[v.ID] == ""
+	a.asides[v.ID] = v.Handling
+	a.endLine()
+	if first && v.Answer != "" {
+		fmt.Fprintf(a.o.out, "[旁问] %s\n", v.Answer)
+	}
+	fmt.Fprintf(a.o.out, "[旁问] %s\n", asideNotes[v.Handling])
+}
+
+var asideNotes = map[apigen.ThreadAsideHandling]string{
+	apigen.ThreadAsideHandlingNone:     "没有转给主任务；要它照做，用 /steer <内容> 再发",
+	apigen.ThreadAsideHandlingSending:  "正在转给主任务",
+	apigen.ThreadAsideHandlingSent:     "已转给主任务",
+	apigen.ThreadAsideHandlingOriginal: "没答完，原话已转给主任务",
+	apigen.ThreadAsideHandlingReturned: "没答完，也没有转给主任务；原话在网页的输入框上方",
+	apigen.ThreadAsideHandlingSteered:  "已改成引导，转给主任务",
 }
 
 // attachPythonPrefixLen 识别 `$ ` / `$$ ` Python 前缀（必须紧跟空白，避免误判 `$HOME`）。
@@ -954,7 +1019,7 @@ func (a *attacher) cmd(ctx context.Context, conn *wsConn, frame map[string]any) 
 	a.cmdSeq++
 	id := "attach-" + strconv.Itoa(a.cmdSeq)
 	switch frame["type"] {
-	case "prompt", "follow_up", "bash", "eval", "btw":
+	case "prompt", "steer", "follow_up", "bash", "eval", "btw":
 		a.unconfirmed[id] = true
 	}
 	return conn.send(ctx, map[string]any{"type": "cmd", "threadId": a.o.threadID, "id": id, "frame": frame})
@@ -1011,14 +1076,17 @@ func (a *attacher) checkExit() (int, bool, error) {
 var threadAttachOpts struct {
 	tail                           int
 	all, noInput, json, exitOnIdle bool
+	send                           string
 }
 
 var threadAttachCmd = &cobra.Command{
 	Use:   "attach <id>",
-	Short: "挂到线程上：流式打印转录，可输入消息（steer）、作答待答请求或审批计划；挂着即算正在查看该线程",
+	Short: "挂到线程上：流式打印转录，可输入消息、作答待答请求或审批计划；挂着即算正在查看该线程",
 	Long: "退出码（--exit-on-idle）：见到一个回合结束后，线程 idle → 0、awaiting_input → 3、error → 4。\n" +
 		"输入：每行一条；有待答请求时作为作答（编号或文字）；有待审批的计划时输入编号或选项名批准，\n" +
-		"\"save <路径>\" 保存计划（相对路径按 agent 工作目录解析），其它文字作为修改意见发回；否则 steer 当前回合。/abort 中断，/quit 退出；\n" +
+		"\"save <路径>\" 保存计划（相对路径按 agent 工作目录解析），其它文字作为修改意见发回；否则是消息。/abort 中断，/quit 退出；\n" +
+		"agent 工作时，终端里输入的消息默认旁问：马上得到回答，不打断主任务，每条多一次模型请求；是要求的话会转给主任务。\n" +
+		"--send 可以改成引导或排队，单条用 /aside、/steer、/queue 开头；管道输入默认仍是引导。\n" +
 		"终端上 EOF 或 Ctrl-C 退出（agent 继续），管道输入结束后继续查看。",
 	Args: cobra.ExactArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
@@ -1032,8 +1100,12 @@ var threadAttachCmd = &cobra.Command{
 			os.Exit(1)
 		}
 		o := threadAttachOpts
+		if o.send != "" && !slices.Contains(attachSends, o.send) {
+			fmt.Fprintln(os.Stderr, "oryn: --send 只能是 "+strings.Join(attachSends, "、"))
+			os.Exit(2)
+		}
 		opts := attachOpts{
-			threadID: args[0], tail: o.tail, json: o.json, exitOnIdle: o.exitOnIdle,
+			threadID: args[0], tail: o.tail, json: o.json, exitOnIdle: o.exitOnIdle, send: o.send,
 			out: os.Stdout, errw: os.Stderr, tty: isTerminal(os.Stdout),
 			dial: func(ctx context.Context) (*wsConn, error) { return dialWS(ctx, c) },
 		}
@@ -1044,6 +1116,7 @@ var threadAttachCmd = &cobra.Command{
 			switch {
 			case isTerminal(os.Stdin):
 				opts.in = os.Stdin
+				opts.send = cmp.Or(opts.send, "aside")
 			case isPipe(os.Stdin):
 				opts.in, opts.pipeIn = os.Stdin, true
 			}
@@ -1078,6 +1151,7 @@ func init() {
 	f.IntVar(&threadAttachOpts.tail, "tail", 10, "先打印活动分支上最近 N 条消息（0 = 不打印）")
 	f.BoolVar(&threadAttachOpts.all, "all", false, "先打印全部消息")
 	f.BoolVar(&threadAttachOpts.noInput, "no-input", false, "不读取输入")
+	f.StringVar(&threadAttachOpts.send, "send", "", "agent 工作时消息怎样发：aside 旁问（终端里的默认值）、steer 引导（管道输入的默认值）、queue 排队")
 	f.BoolVar(&threadAttachOpts.json, "json", false, "把该线程的 thread.snapshot / entries / frame / ui.resolved / plan.resolved 原样逐行输出（NDJSON）")
 	f.BoolVar(&threadAttachOpts.exitOnIdle, "exit-on-idle", false, "回合结束后退出（idle 0 / awaiting_input 3 / error 4）")
 	threadCmd.AddCommand(threadAttachCmd)

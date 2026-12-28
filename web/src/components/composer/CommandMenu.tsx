@@ -56,10 +56,14 @@ export interface CommandMenuModel {
 const ORYN_SOURCE = "Oryn";
 
 /**
- * 菜单用在哪里：`thread` 线程输入坞；`coordinator` 协调对话，只列它能执行的客户端命令；
+ * 菜单用在哪里：`thread` 线程输入坞；`coordinator` 协调对话，只列它能执行的客户端命令；`space` 是 Space 的协调对话，另有 `/btw`；
  * `new_thread` 新建线程输入框，只列开场模式和服务端提供的命令，没有线程、不查动态参数候选。
  */
-export type CommandMenuScope = "thread" | "coordinator" | "new_thread";
+export type CommandMenuScope =
+	| "thread"
+	| "coordinator"
+	| "space"
+	| "new_thread";
 
 /** 计算菜单内容；输入不是斜杠命令（或参数阶段的命令不认识）时返回 null。 */
 export function useCommandMenu(
@@ -75,6 +79,7 @@ export function useCommandMenu(
 	const inArgs = m?.[2] !== undefined;
 	const argPrefix = m?.[3] ?? "";
 	const server = commands ?? [];
+	const coordinator = scope === "coordinator" || scope === "space";
 	// 旧 Core 也可能公布同名的 TUI 命令，不用它推断 RPC 能力，也不能回退到它的参数补全。
 	const showPrecise =
 		scope === "new_thread" || (scope === "thread" && preciseSupported);
@@ -105,10 +110,11 @@ export function useCommandMenu(
 		(c !== "precise" || showPrecise) &&
 		(CLIENT_COMMANDS as readonly string[]).includes(c) &&
 		(scope === "thread" ||
-			(scope === "coordinator" &&
+			(coordinator &&
 				COORDINATOR_CLIENT_COMMANDS[
 					c as keyof typeof COORDINATOR_CLIENT_COMMANDS
 				]) ||
+			(scope === "space" && c === "btw") ||
 			(scope === "new_thread" &&
 				(START_MODES as readonly string[]).includes(c)));
 
@@ -136,7 +142,7 @@ export function useCommandMenu(
 			});
 		}
 		// 协调对话只列白名单里的客户端命令：Core 公布的命令（/ssh、/browser、/commit…）在协调宿主上用不了
-		for (const c of scope === "coordinator" ? [] : server) {
+		for (const c of coordinator ? [] : server) {
 			if (seen.has(c.name) || hiddenFromMenu(c)) continue;
 			seen.add(c.name);
 			const takesArgs = Boolean(c.allowArgs || c.subcommands?.length);
@@ -167,9 +173,7 @@ export function useCommandMenu(
 	const client = clientShown(name);
 	const known =
 		client ||
-		(scope !== "coordinator" &&
-			serverCmd !== undefined &&
-			!hiddenFromMenu(serverCmd));
+		(!coordinator && serverCmd !== undefined && !hiddenFromMenu(serverCmd));
 	const entries: MenuEntry[] = [];
 	if (known) {
 		for (const sub of serverCmd?.subcommands ?? []) {
@@ -238,7 +242,10 @@ export function CommandMenu({
 	return (
 		// 玻璃放在外层、滚动放在内层：玻璃的模糊底是伪元素，放进滚动容器会随内容滚走。
 		// 用法放在滚动区外；滚动区高度是 9 个单行项（h-7）加上下内边距，高亮项展开后底部露出的半行正好提示还能往下滚
-		<div className="glass pop-in absolute right-0 bottom-full left-0 z-30 mb-2 overflow-hidden rounded-xl">
+		<div
+			data-dock-menu=""
+			className="glass pop-in absolute right-0 bottom-full left-0 z-30 mb-2 overflow-hidden rounded-xl"
+		>
 			{showList && (
 				<div
 					ref={listRef}

@@ -299,7 +299,11 @@ func nullable(v string) any {
 }
 
 func userJSON(login string) map[string]any {
-	return map[string]any{"login": login, "type": "User"}
+	typ := "User"
+	if strings.HasSuffix(login, "[bot]") {
+		typ = "Bot"
+	}
+	return map[string]any{"login": login, "type": typ}
 }
 
 // IssueID / PullID 是假服务里 issue 与 PR 的数值 id（REST 的 id 字段，M15 REST 轮询的 guid 用）。
@@ -684,6 +688,14 @@ func (s *Server) graphql(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusUnauthorized, "Bad credentials")
 		return
 	}
+	if strings.Contains(in.Query, `refPrefix:"refs/heads/"`) {
+		s.branchPulls(w, tok, anyVars)
+		return
+	}
+	if strings.Contains(in.Query, "pullRequests(states:MERGED") {
+		s.mergedPulls(w, anyVars)
+		return
+	}
 	if strings.Contains(in.Query, "authors(first") {
 		s.commitAuthors(w, tok, anyVars)
 		return
@@ -744,8 +756,8 @@ func (s *Server) graphql(w http.ResponseWriter, r *http.Request) {
 		rollup = map[string]any{"state": st}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"data": map[string]any{"repository": map[string]any{"pullRequest": map[string]any{
-		"headRefOid": pr.HeadSHA,
-		"commits":    map[string]any{"nodes": []map[string]any{{"commit": map[string]any{"statusCheckRollup": rollup}}}},
+		"state": pullStateGQL(pr), "isDraft": pr.Draft, "updatedAt": pr.UpdatedAt.UTC().Format(time.RFC3339), "headRefOid": pr.HeadSHA,
+		"commits": map[string]any{"nodes": []map[string]any{{"commit": map[string]any{"statusCheckRollup": rollup}}}},
 	}}}})
 }
 
@@ -786,6 +798,28 @@ func (s *Server) pullOverview(pr *Pull, after string) map[string]any {
 			"pageInfo": map[string]any{"hasNextPage": hi < len(pr.ReviewThreads), "endCursor": strconv.Itoa(hi)}, "nodes": threads,
 		},
 	}
+}
+
+// branchPulls 按 BranchPullPages 逐页回答 `repository{refs{nodes{name associatedPullRequests}}}`，游标是页号。调用方持锁。
+func (s *Server) branchPulls(w http.ResponseWriter, tok string, vars map[string]any) {
+	owner, _ := vars["owner"].(string)
+	name, _ := vars["name"].(string)
+	rp, _ := s.lookupRepo(owner, name)
+	if rp == nil || !s.canRead(tok, rp) {
+		writeJSON(w, http.StatusOK, map[string]any{"data": map[string]any{"repository": nil},
+			"errors": []map[string]any{{"message": "Could not resolve to a Repository"}}})
+		return
+	}
+	after, _ := vars["after"].(string)
+	page, _ := strconv.Atoi(after)
+	nodes := json.RawMessage("[]")
+	if page < len(s.BranchPullPages) {
+		nodes = json.RawMessage(s.BranchPullPages[page])
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"data": map[string]any{"repository": map[string]any{"refs": map[string]any{
+		"pageInfo": map[string]any{"hasNextPage": page+1 < len(s.BranchPullPages), "endCursor": strconv.Itoa(page + 1)},
+		"nodes":    nodes,
+	}}}})
 }
 
 // commitAuthors 回答 `repository(owner,name){object(oid){... on Commit{authors{nodes{email name user{login avatarUrl}}}}}}`。
@@ -964,14 +998,19 @@ func reviewState(event string) string {
 	return "PENDING"
 }
 
-func (s *Server) pullGQL(r *http.Request, rp *Repo, pr *Pull) map[string]any {
-	state := "OPEN"
+// pullStateGQL 是 PR 在 GraphQL 里的 state。
+func pullStateGQL(pr *Pull) string {
 	switch {
 	case !pr.MergedAt.IsZero():
-		state = "MERGED"
+		return "MERGED"
 	case pr.State == "closed":
-		state = "CLOSED"
+		return "CLOSED"
 	}
+	return "OPEN"
+}
+
+func (s *Server) pullGQL(r *http.Request, rp *Repo, pr *Pull) map[string]any {
+	state := pullStateGQL(pr)
 	return map[string]any{
 		"id": PullNodeID(rp.ID, pr.Number), "number": pr.Number, "state": state, "merged": !pr.MergedAt.IsZero(),
 		"url": fmt.Sprintf("%s/%s/pull/%d", s.baseURL(r), rp.FullName, pr.Number),

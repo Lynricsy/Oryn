@@ -8,6 +8,9 @@ export type GitFileDiff = Schemas["GitFileDiff"];
 export type GitSnapshotDiff = Schemas["GitSnapshotDiff"];
 export type GitSnapshotReason = Schemas["GitSnapshotReason"];
 export type GitCommit = Schemas["GitCommit"];
+export type GitTurnShip = Schemas["GitTurnShip"];
+export type GitTurnShipRepo = Schemas["GitTurnShipRepo"];
+export type GitTurnShipped = Schemas["GitTurnShipped"];
 export type GitScope = Schemas["GitScope"];
 
 /** 状态字母（改动列表与文件树共用）。 */
@@ -245,5 +248,160 @@ export async function setStaged(
 		staged
 			? api.POST("/api/v1/orbs/{id}/git/stage", { params, body })
 			: api.POST("/api/v1/orbs/{id}/git/unstage", { params, body }),
+	);
+}
+
+export type GitTurnList = Schemas["GitTurnList"];
+export type GitTurn = Schemas["GitTurn"];
+export type TurnUndoItem = Schemas["TurnUndoItem"];
+export type TurnUndoPreview = Schemas["TurnUndoPreview"];
+export type TurnUndoRepo = Schemas["TurnUndoRepo"];
+export type TurnUndoReason = Schemas["TurnUndoReason"];
+export type TurnUndoRecord = Schemas["TurnUndoRecord"];
+
+/** 撤回相关请求的上限：要逐个核对文件，大仓库比普通请求久（服务端 5 分钟）。 */
+const UNDO_REQUEST_TIMEOUT_MS = 300_000;
+
+type UndoTarget = Pick<GitRepo, "orbId" | "threadId">;
+
+function undoParams({ orbId, threadId }: UndoTarget) {
+	return { path: { id: orbId }, query: { thread: threadId } };
+}
+
+function undoSignal(signal?: AbortSignal): AbortSignal {
+	const timeout = AbortSignal.timeout(UNDO_REQUEST_TIMEOUT_MS);
+	return signal ? AbortSignal.any([signal, timeout]) : timeout;
+}
+
+/** 有快照的各轮与还没恢复的撤回；`undos` 为真时只要后者。不唤醒 orb。 */
+export function listTurns(
+	{ orbId, threadId }: UndoTarget,
+	undos: boolean,
+	signal?: AbortSignal,
+): Promise<GitTurnList> {
+	return unwrap(
+		api.GET("/api/v1/orbs/{id}/git/turns", {
+			params: {
+				path: { id: orbId },
+				query: { thread: threadId, undos: undos || undefined },
+			},
+			signal: requestSignal(signal),
+		}),
+	);
+}
+
+/** 主仓库的基线走 `base`，关联仓库的走 `bases`（`挂载名:分支`）。 */
+export interface ShipBase {
+	mount?: string;
+	base: string;
+}
+
+function baseQuery(list: readonly ShipBase[]) {
+	return {
+		base: list.find((x) => !x.mount)?.base,
+		bases: list.filter((x) => x.mount).map((x) => `${x.mount}:${x.base}`),
+	};
+}
+
+/** 交付这一轮会带上什么；会唤醒 orb。 */
+export function getTurnShip(
+	{ orbId, threadId }: UndoTarget,
+	turn: string,
+	bases: readonly ShipBase[],
+	signal?: AbortSignal,
+): Promise<GitTurnShip> {
+	return unwrap(
+		api.GET("/api/v1/orbs/{id}/git/turn-ship", {
+			params: {
+				path: { id: orbId },
+				query: { thread: threadId, turn, ...baseQuery(bases) },
+			},
+			signal: undoSignal(signal),
+		}),
+	);
+}
+
+/** 这一轮里实际提交了哪些文件；不唤醒 orb。 */
+export function getTurnShipped(
+	{ orbId, threadId }: UndoTarget,
+	turn: string,
+	bases: readonly ShipBase[],
+	signal?: AbortSignal,
+): Promise<GitTurnShipped> {
+	return unwrap(
+		api.GET("/api/v1/orbs/{id}/git/turn-shipped", {
+			params: {
+				path: { id: orbId },
+				query: { thread: threadId, turn, ...baseQuery(bases) },
+			},
+			signal: requestSignal(signal),
+		}),
+	);
+}
+
+/** 看撤回这几轮会做什么；不改工作区，会唤醒 orb。 */
+export function previewTurnUndo(
+	target: UndoTarget,
+	turns: string[],
+	signal?: AbortSignal,
+): Promise<TurnUndoPreview> {
+	return unwrap(
+		api.POST("/api/v1/orbs/{id}/git/turn-undo/preview", {
+			params: undoParams(target),
+			body: { turns },
+			signal: undoSignal(signal),
+		}),
+	);
+}
+
+/** 预览里一个文件在两棵树之间的差异。 */
+export function getTurnUndoDiff(
+	{ orbId, threadId, mount }: GitRepo,
+	trees: { from: string; to: string },
+	file: Pick<GitFileChange, "path" | "oldPath">,
+	signal?: AbortSignal,
+	context?: number,
+): Promise<GitFileDiff> {
+	return unwrap(
+		api.GET("/api/v1/orbs/{id}/git/turn-undo/diff", {
+			params: {
+				path: { id: orbId },
+				query: {
+					thread: threadId,
+					mount,
+					...trees,
+					path: file.path,
+					oldPath: file.oldPath,
+					context,
+				},
+			},
+			signal: requestSignal(signal),
+		}),
+	);
+}
+
+export function undoTurns(
+	target: UndoTarget,
+	body: Schemas["TurnUndoRequest"],
+): Promise<TurnUndoRecord> {
+	return unwrap(
+		api.POST("/api/v1/orbs/{id}/git/turn-undo", {
+			params: undoParams(target),
+			body,
+			signal: undoSignal(),
+		}),
+	);
+}
+
+export function restoreTurnUndo(
+	target: UndoTarget,
+	id: string,
+): Promise<Schemas["TurnUndoRestoreResult"]> {
+	return unwrap(
+		api.POST("/api/v1/orbs/{id}/git/turn-undo/restore", {
+			params: undoParams(target),
+			body: { id },
+			signal: undoSignal(),
+		}),
 	);
 }

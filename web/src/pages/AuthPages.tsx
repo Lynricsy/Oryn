@@ -719,7 +719,6 @@ export function PairPage(): ReactNode {
 	}
 	return (
 		<AuthCard title={t("pair.title")} blink>
-			<p className="mb-3 text-muted text-sm">{t("pair.hint")}</p>
 			<PairApproval />
 		</AuthCard>
 	);

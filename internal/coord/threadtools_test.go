@@ -248,7 +248,7 @@ func TestMutateRateLimit(t *testing.T) {
 	assert.False(t, l.allow("k", now, mutateRules), "24 小时内第 201 次")
 }
 
-// 顶层工具表：Space 协调者为基础 9 个 + list_models、list_spaces、abort_thread、两个看线程活动的工具、三个看线程产出的工具、笔记两个、读附件两个与提问卡；全局助手恰为 37 个（其余能力都是 oryn 技能的操作），oryn 与房间发言、
+// 顶层工具表：Space 协调者为基础 9 个 + list_models、list_spaces、abort_thread、两个看线程活动的工具、三个看线程产出的工具、笔记两个、读附件两个与提问卡；全局助手恰为 39 个（其余能力都是 oryn 技能的操作），oryn 与房间发言、
 // 读房间以顶层工具出现；
 // 生成式 UI 开启时助手另有 render_ui / render_html（M33，Space 协调者不受 Views 影响）。
 func TestAssistantToolDefs(t *testing.T) {
@@ -271,7 +271,8 @@ func TestAssistantToolDefs(t *testing.T) {
 		ToolCreateArtifact, ToolReadArtifact, ToolUpdateArtifact, ToolListArtifacts, ToolReadArtifactGuide, ToolScreenshotArtifact,
 		ToolOryn, ToolComputerStatus, ToolComputerUpload, ToolComputerDownload, ToolComputerRecord, ToolWalletCard,
 		ToolUpdateProfile, ToolSetEffort, ToolWriteSkill, ToolCreateBot, ToolArchiveBot,
-		ToolSayInRoom, ToolReadRoom, ToolUpdateRoomBoard, ToolCreateRoom, ToolSetRoomMembers, ToolItemList, ToolItemAdd, ToolItemUpdate)
+		ToolSayInRoom, ToolReadRoom, ToolUpdateRoomBoard, ToolCreateRoom, ToolSetRoomMembers, ToolItemList, ToolItemAdd, ToolItemUpdate, ToolAskOwner, ToolWithdrawQuestion,
+		ToolDraftCharacter, ToolMakeCharacter, ToolChangeCharacter, ToolCharacterJob, ToolListMadeCharacters)
 	assert.ElementsMatch(t, want, slices.Collect(maps.Keys(asst)))
 	assert.Equal(t, "essential", asst[ToolOryn]["loadMode"])
 	assert.Equal(t, "essential", asst[ToolSayInRoom]["loadMode"])
@@ -314,14 +315,14 @@ func TestSpaceAgentProfileTools(t *testing.T) {
 	}
 	spaceOnly := []string{
 		ToolReadThreadActivity, ToolGetThreadStatus, // #243
-		ToolListModels, ToolListSpaces, ToolAskOwner, ToolWithdrawQuestion, ToolNotifyOwner, ToolReadSpaceNotes, ToolUpdateSpaceNotes,
+		ToolListModels, ToolListSpaces, ToolNotifyOwner, ToolReadSpaceNotes, ToolUpdateSpaceNotes,
 		ToolAbortThread, // #280
 	}
 	unbound := append([]string{
 		ToolListThreads, ToolReadThread, ToolCreateThread, ToolSendMessage, ToolArchiveThread, ToolSetSchedule,
 		ToolListSchedules, ToolListProjects, ToolGetStats, ToolListFiles, ToolReadFile, ToolShareThreadFile,
 		ToolListThreadFiles, ToolReadThreadFile, ToolGetThreadChanges, // #258
-		ToolSearchHistory,
+		ToolSearchHistory, ToolAskOwner, ToolWithdrawQuestion,
 	}, spaceOnly...)
 	assert.ElementsMatch(t, unbound, names(e.spaceChat(e.space("Alone", "")).ID))
 	todoTools := []string{ToolListTodos, ToolAddTodo, ToolUpdateTodo, ToolCompleteTodo}                                                         // #269

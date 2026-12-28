@@ -538,7 +538,8 @@ function PublishPanel({ artifact }: { artifact: ShareArtifact }): ReactNode {
 			</p>
 			<Toggle
 				checked={pub.follow}
-				disabled={busy || held !== null}
+				disabled={held !== null}
+				busy={busy}
 				label={t("artifacts.share.follow")}
 				onChange={(follow) => void send({ access: pub.access, follow })}
 			/>

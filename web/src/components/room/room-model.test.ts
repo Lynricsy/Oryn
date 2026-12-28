@@ -4,8 +4,11 @@ import type { RoomMessage } from "../../api/room-queries";
 import {
 	autoRoomName,
 	isCardState,
+	mentionedBots,
 	mentionName,
 	mentionToken,
+	openTodos,
+	roomLinks,
 	snippet,
 	timelineRows,
 } from "./room-model";
@@ -23,25 +26,37 @@ const msg = (
 });
 
 describe("timelineRows", () => {
-	it("作者切换才出头行；同作者 6px、换作者 12px，首行 0", () => {
+	it("同一个人连着说的归成一串：头像只画一次、角按位置收；卡片与单个媒体把一串断开", () => {
 		const rows = timelineRows([
 			msg(1, { authorKind: "system", kind: "system" }),
 			msg(2, { authorKind: "owner" }),
 			msg(3, { authorKind: "bot", botId: "bot_a" }),
-			msg(4, { authorKind: "bot", botId: "bot_a", kind: "card" }),
-			msg(5, { authorKind: "bot", botId: "bot_b" }),
-			msg(6, { authorKind: "owner" }),
-			msg(7, { authorKind: "owner" }),
+			msg(4, { authorKind: "bot", botId: "bot_a" }),
+			msg(5, { authorKind: "bot", botId: "bot_a" }),
+			msg(6, { authorKind: "bot", botId: "bot_a", kind: "card" }),
+			msg(7, {
+				authorKind: "bot",
+				botId: "bot_a",
+				text: "![走势](<~/library/a.png>)",
+			}),
+			msg(8, { authorKind: "bot", botId: "bot_b" }),
+			msg(9, { authorKind: "owner" }),
+			msg(10, { authorKind: "owner" }),
 		]);
-		expect(rows.map((r) => [r.msg.seq, r.head, r.gap])).toEqual([
-			[1, true, 0],
-			[2, true, 12],
-			[3, true, 12],
-			[4, false, 6],
-			[5, true, 12],
-			[6, true, 12],
-			[7, false, 6],
-		]);
+		expect(rows.map((r) => [r.msg.seq, r.head, r.gap, r.run, r.media])).toEqual(
+			[
+				[1, true, 0, undefined, null],
+				[2, true, 18, "single", null],
+				[3, true, 18, "first", null],
+				[4, false, 3, "middle", null],
+				[5, false, 3, "last", null],
+				[6, false, 10, "single", null],
+				[7, false, 10, "single", "image"],
+				[8, true, 18, "single", null],
+				[9, true, 18, "first", null],
+				[10, false, 3, "last", null],
+			],
+		);
 	});
 });
 
@@ -81,4 +96,53 @@ describe("其它", () => {
 		expect(isCardState("rejected")).toBe(true);
 		expect(isCardState("denied")).toBe(false);
 	});
+});
+
+describe("mentionedBots（规则同服务端 rooms.Parse）", () => {
+	const members = [
+		{ botId: "a", name: "Ada Lovelace" },
+		{ botId: "b", name: "Bob Bot" },
+		{ botId: "c", name: "写手" },
+		{ botId: "d", name: "写手二号" },
+	];
+	const at = (text: string) => [...mentionedBots(text, members)].sort();
+	it.each([
+		["@写手改一下", ["c"]],
+		["@写手二号 改一下", ["d"]],
+		["@AdaLovelace 和 @bob", ["a", "b"]],
+		["@Ada Lovelace", ["a"]],
+		["@bobby 不是他", []],
+		["写信给 x@bob.com", []],
+		["`@写手` 是写法\n```\n@bob\n```", []],
+		["`半个反引号 @写手", ["c"]],
+		["@bot 太泛", []],
+		["@All 收尾", ["a", "b", "c", "d"]],
+	])("%s", (text, want) => {
+		expect(at(text)).toEqual(want);
+	});
+});
+
+it("openTodos：只取没勾掉的，代码块里的不算", () => {
+	expect(
+		openTodos(
+			"## 待办\n- [x] 做完了\n- [ ] 补链接\n  * [ ] 子项\n1. [ ] 编号\n```\n- [ ] 例子\n```\n- 普通",
+		),
+	).toEqual(["补链接", "子项", "编号"]);
+});
+
+it("roomLinks：最近提到的在前、同一个只留一条；普通网址、代码里的与卡片帖不算", () => {
+	const pr = "https://github.com/o/r/pull/7";
+	const links = roomLinks([
+		msg(1, {
+			authorKind: "bot",
+			text: `见 [发布](${pr}/files) 和 oryn://thread/T-1`,
+		}),
+		msg(2, { authorKind: "bot", kind: "card", text: "oryn://thread/T-2" }),
+		msg(3, {
+			authorKind: "owner",
+			text: `${pr}，https://example.com，\`oryn://thread/T-3\``,
+		}),
+	]);
+	expect(links.map((l) => l.key)).toEqual([pr, "oryn://thread/T-1"]);
+	expect(links[0]).toMatchObject({ repo: "o/r", n: 7 });
 });

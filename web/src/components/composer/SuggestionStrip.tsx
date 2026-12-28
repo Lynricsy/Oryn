@@ -33,7 +33,7 @@ export function SuggestionStrip({
 			[next]?.focus({ preventScroll: false });
 	};
 	return (
-		<div className={className}>
+		<div className={className} data-composer-aside="">
 			<div
 				ref={listRef}
 				role="toolbar"

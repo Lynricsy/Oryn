@@ -101,6 +101,7 @@ MIUI / HyperOS、ColorOS、OriginOS、EMUI / HarmonyOS 等会在后台杀掉分�
 - **分享出去**：线程链接、图片、文件等的「分享…」调起系统分享面板（Android 是系统选择器，iOS 是 `UIActivityViewController`，iPad 上锚在点的按钮上），选择器里不会出现 Oryn 自己。Android 不回报选择器里的取消，弹出即算分享过。要分享的文件先暂存在应用缓存目录的 `share-out/` 下（一次至多 10 个、合计 64 MiB），下一次分享开始和 App 启动时清空。iOS 尚未真机验收。
 - **附件**：输入区的加号键展开附件菜单：「添加附件」选文件，「拍照」直接拉起系统相机。
 - **下载**：附件与文件面板的下载交给系统下载管理器，保存到「下载」目录。同名文件已存在时另存为「名字 (1).扩展名」，从不覆盖或删除已有文件。
+- **下载（iOS）**：点下载后先存进应用缓存目录的 `downloads/`，期间提示百分比与速度；下完弹出系统分享面板，由你选「存储到“文件”」、存进相册或发给别的 App，大小不受「分享…」的 64 MiB 限制。面板关掉后缓存里的文件就删掉，没选去处等于没有保存。需要 App 的宿主桥 23 起。
 - **分享接收的边界**：只收其它应用 provider 给的 `content://`，按 provider 的归属 uid 判断（`content://0@<本包>…` 这类带用户前缀的地址也认得出是本应用自己的）；本应用的 FileProvider 只开放拍照目录 `Android/data/<包>/files/Pictures/` 与分享出去的暂存目录 `cache/share-out/`（只读授给选择器选中的应用）。
 - **配置变更**：旋转、改窗口大小、折叠、深色模式、显示大小都在 `configChanges` 里，不重建页面。改字体大小等其它变更会让系统重建 Activity：插件改绑到新的 WebView（下载、inset、系统栏照常），连接页发现会话还在就重新换取并回到原来的页面。
 - **Activity 被销毁、进程保留**（开发者选项「不保留活动」，或系统为省内存只回收 Activity）：Tauri 会删掉唯一的窗口并请求退出，壳把这次退出拦下（`ExitRequested{code: None}` → `prevent_exit`），进程留在后台、会话状态不丢。若放行，tao 走 `std::process::exit`，在部分设备 / 模拟器上会死在 EGL 的静态析构里（`FORTIFY: pthread_mutex_lock called on a destroyed mutex`）。切回来时 Android 在同一进程里新建 Activity，插件报 `activity` 事件，壳为它重建主窗口，之后与改字体大小一样：插件改绑、连接页按设备令牌换取会话并回到销毁前的页面，不重新配对。没有 Activity 的这段时间里壳不调用原生插件（推送令牌变化改由后台任务登记）。
@@ -217,7 +218,7 @@ Team ID（`XDPWT9ABRD`）写在 `tauri.conf.json` 的 `bundle.iOS.developmentTea
 
 提交 App Store 审核所需的审核备注模板、「App 隐私」问卷答案、出口合规作答依据、隐私政策与支持地址，以及提交前检查见 [app-store.md](app-store.md)。
 
-iOS 专用的 Info.plist 键写在 `web/src-tauri/Info.ios.plist`，`tauri ios build` 会合并进生成的 Info.plist。目前含 `NSCameraUsageDescription`（连接页扫配对二维码、输入区拍照附件；缺了它 App Store Connect 会以 ITMS-90683 退回构建）与 `NSUserActivityTypes`（`INSendMessageIntent`，配合 `ci/ios-entitlements.sh` 合并的 `com.apple.developer.usernotifications.communication = true` 启用通信通知）。`ios-build` 与 `ios-release` 都会断言这些 Info.plist 键在、且 `CFBundleShortVersionString` 等于 Cargo.toml 的版本；`ios-release` 另用 `codesign -d --entitlements - --xml` 断言通信通知权限已签入 IPA。以后用到其它受保护能力（麦克风、定位、相册写入等）时，同样把用途说明加在这个文件里。
+iOS 专用的 Info.plist 键写在 `web/src-tauri/Info.ios.plist`，`tauri ios build` 会合并进生成的 Info.plist。目前含 `NSCameraUsageDescription`（连接页扫配对二维码、输入区拍照附件；缺了它 App Store Connect 会以 ITMS-90683 退回构建）、`NSPhotoLibraryAddUsageDescription`（分享面板里的「存储图像」；缺了它一点 App 就被系统终止）与 `NSUserActivityTypes`（`INSendMessageIntent`，配合 `ci/ios-entitlements.sh` 合并的 `com.apple.developer.usernotifications.communication = true` 启用通信通知）。`ios-build` 与 `ios-release` 都会断言这些 Info.plist 键在、且 `CFBundleShortVersionString` 等于 Cargo.toml 的版本；`ios-release` 另用 `codesign -d --entitlements - --xml` 断言通信通知权限已签入 IPA。以后用到其它受保护能力（麦克风、定位、相册写入等）时，同样把用途说明加在这个文件里。
 
 iOS 26+ 的手机布局（下沉侧栏）用原生的底栏与页头（线程页三件；新建线程页只有左上角的侧栏钮，spec 的 `title`、`trail` 为 null、key 为 `home`），协议是壳 bridge 8（`web/src/lib/host.ts` 与 `web/src-tauri/src/host.rs` 的 `BRIDGE`；设计与探针结论见 `docs/plan-m20.md`）：
 
@@ -225,7 +226,7 @@ iOS 26+ 的手机布局（下沉侧栏）用原生的底栏与页头（线程页
 - **程序化开合**（按钮、卡片条、Esc、返回键、再点已选分区、减少动效）一律经 `host_sink_show {open, animated}` 交给原生：`animated` 时 `SinkFollow` 用 CADisplayLink 逐帧做不带动画的 `setContentOffset`（260ms 三次缓出，终点按当前尺寸计算），否则一步落位。原生跟手拖动时不执行该命令。1 秒内没到目的地且没有正在进行的触摸，则再发一次一步落位并宽限 1 秒；若仍没到，或超时时手指仍按着，就放弃过期目的地，按实际静止位提交。
 - **底栏**是系统 `UITabBar`（`TabBarOverlay.swift`，点选、按住冒出的大液珠与横滑换项都是系统行为），浮在 WKWebView 之上，玻璃折射下面真实的侧栏列表（列表一直画到屏幕底边）。底栏属于侧栏层，装在一个裁切视图里，右缘裁到卡片左缘：卡片左缘来自 `SinkFollow`（`contentOffset`），在同一次 KVO 回调里改裁切宽度，与卡片同进程同帧，不需要对时；卡片完全露出底栏胶囊时底栏才接触摸。菜单、弹层、提示或软键盘盖到底栏位置时网页经 `host_tab_bar_cover` 告诉原生，原生隐藏、网页胶囊顶上，让开后原生 120ms 淡回、网页胶囊同时长后再撤。下沉侧栏宽 `min(87vw, 24rem)`（440pt 的大屏也是 87%，卡片露出的关闭条至少 44px），底栏左右各让 12px，四项撑满（`itemPositioning = .fill`）；iOS 26 的 `UITabBar` 把玻璃胶囊画在自己边界内左右各缩进约 21pt，所以原生底栏左右各放出 21pt，看得见的胶囊与网页胶囊同宽，起手触摸只认网页胶囊的矩形。
 - **页头**（侧栏钮 / 标题胶囊 / 视图钮）在 `SinkFollow` 的同一次 KVO 回调里随 `contentOffset` 平移，与卡片同进程同帧，不需要对时；卡片离开关闭位时只显示不接触摸。网页的 `host_header_show` 只剩透明度（`{alpha, ms}`）：只有网页内容（对话框、弹层）盖住静止关闭的页头时原生才让位（`alpha 0`），侧栏被要求打开的过程中不做遮挡判定。**视图菜单**是系统菜单（`HeaderSystemMenu.swift`）：视图钮是 UIKit 玻璃钮（`UIButton.Configuration.glass`），点开的 `UIMenu` 本身就是 Liquid Glass，形变、行距、按压、长按滑选都由系统负责，提醒点画进图标（静态）；开合经 `UIContextMenuInteraction` 的回调上报网页。系统菜单没有公开的程序化打开，`host_header_menu` 对它只能收起。**标题菜单**是自绘面板（`HeaderMenuView.swift`），与胶囊同在一个 `GlassEffectContainer`，出现时从胶囊里形变长出来（`glassEffectID` + `matchedGeometry`）；玻璃上只铺一层薄底色（`HEADER_TUNE.tint` = 0.1），背后不压暗。面板高度贴合内容，上限 `min(480, 屏高 − 128)` pt，超出上限才在面板内滚动；限高用 `CapHeight` 布局（只封顶不撑开），不能用 `.frame(maxHeight:)`，否则父级提议整屏高度时面板会撑到上限、内容居中留白。
-- **Bot 主线页头**（bridge 20）：侧栏钮、名字胶囊（spec 的 `title.pill`：一行名字 + 细竖线 + 带呼吸圆点的状态，菜单面板 300pt 宽居中挂在胶囊下方）与右上的工具胶囊（spec 的 `tools`：「现场」「文件库」两枚钮，点按经 `header` 事件 `op: "tool"` 回到网页）都是原生 Liquid Glass；头像仍由网页画，玻璃胶囊压住头像下沿、折射它，点头像由网页转成 `host_header_menu {open: "title"}`。窄屏聊天与「现场」各挂一份页头，只有当前标签那份登记。bridge ≤ 19 的壳会默默丢掉这两项新字段，网页在那些壳上继续用网页页头。
+- **Bot 主线页头**（bridge 20）：侧栏钮、名字胶囊（spec 的 `title.pill`：一行名字 + 细竖线 + 带呼吸圆点的状态，菜单面板 300pt 宽居中挂在胶囊下方）与右上的工具胶囊（spec 的 `tools`：右侧栏开关一枚钮，有事等你时带点，点按经 `header` 事件 `op: "tool"` 回到网页）都是原生 Liquid Glass；头像仍由网页画，玻璃胶囊压住头像下沿、折射它，点头像由网页打开右侧栏。右侧栏是整页，它的返回与菜单由网页画，打开时原生页头撤下。bridge ≤ 19 的壳会默默丢掉这两项新字段，网页在那些壳上继续用网页页头。
 - **Bot 旁支对话页头**（bridge 21）：与线程页同一套三件，侧栏钮与两行标题胶囊（第二行「⑂ Bot 名 · 状态」）照旧；右上是只有一枚钮的工具胶囊，钮里由原生画 Bot 的圆形头像（`tools.items[].avatar`：`image` 是网页裁好的 108px 见方 PNG，壳核对 PNG 签名与 IHDR 宽高；或 `glyph` / `mask` / `symbol`，画在品牌色浅底上）、右下角标（`badge`）与提醒点，点按回到 Bot 主线。bridge 20 的壳丢掉 `avatar` / `badge`，网页这时不把头像钮交给原生、自己画，侧栏钮与标题胶囊仍是原生。
 - `host_sink_set` 生效前，非空的 `host_tab_bar_set` / `host_header_set` 一律返回 `unsupported`。bridge ≤ 7 的壳（页头靠跨进程对时跟随卡片）网页一律用网页页头与网页底栏，卡片用网页手势。
 
@@ -243,7 +244,7 @@ iPhone Duo 竖栏（iOS 27.1+）：合上时的外屏与展开后横放的内屏
 
 按住拖动期间不能出现 `sink.show`（网页发起的程序化开合）。程序化开合到位后的观测窗口内，从别处重新发起原生 `jump` / `start`，或从终点位置离开超过 1pt 的 `move`，均判为回弹；后者覆盖网页直接 `scrollTo` 拉回、未再次调用原生的情况。`sink.trace` 是 debug 包记下的根滚动轨迹：程序化开合的 `start` / `jump` / `noop` / `busy` / `done` / `cancel`，以及外来位移 `move`（带调用栈，不含手指拖动与惯性）。
 
-验收以 `ios-sim (e2e)` 成功和下载后产物 `ios-screenshot-e2e` 里的 `e2e/.complete` 为准：该标记只在底栏、页头与图标检查全部跑完且通过后写入。产物还包含 `e2e/summary.md`（与 Actions 步骤摘要相同）与 `e2e/e2e-h-drag.png`；图标检查要求先切到品牌色、再切回默认。
+验收以 `ios-sim (e2e)` 成功和下载后产物 `ios-screenshot-e2e` 里的 `e2e/.complete` 为准：该标记只在底栏、页头、图标与下载检查全部跑完且通过后写入。产物还包含 `e2e/summary.md`（与 Actions 步骤摘要相同）与 `e2e/e2e-h-drag.png`；图标检查要求先切到品牌色、再切回默认。
 
 CI 不覆盖运动途中的逐帧对齐：按住拖动只在卡片停住后取样比对页头与卡片的位置，开合只看到位后的截图，拖动、甩动、开合动画过程中页头 / 底栏与卡片是否每一帧都对齐，留给真机验收（`docs/plan-m20.md` 步骤 4.3）。
 

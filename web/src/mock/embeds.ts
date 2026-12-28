@@ -138,8 +138,12 @@ const SHOT_PNG =
 
 export const CHART_SHA =
 	"08ccdf9adc940333a1c5878714abcf1f2032668ef1b4a49460d7de200fc4a675";
-const DEMO_SHA =
+export const DEMO_SHA =
 	"9569ce3921b1216d4150c4098012f7deabfd8e3763675839bc348b7495347d5d";
+
+/** 同一张图放在 orb 工作区里的那份（提问卡读它）。 */
+export const chartBytes = (): Uint8Array =>
+	Uint8Array.from(atob(CHART_PNG), (c) => c.charCodeAt(0));
 
 /** 演示快照：sha → MIME 与内容（base64）。 */
 const BLOBS: Readonly<Record<string, { mime: string; b64: string }>> = {

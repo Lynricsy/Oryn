@@ -246,7 +246,12 @@ export function reduceThread(
 		case "transcript.reset":
 			return applyTranscriptReset(s, m.transcriptRev);
 		case "agent.waiting":
-			return { ...s, waiting: m.waiting };
+			// 取回了全部消息就不再重试；再发一条从头算
+			return {
+				...s,
+				waiting: m.waiting,
+				startSlow: s.startSlow && m.waiting.length > 0,
+			};
 		case "plan.resolved":
 			return applyPlanResolved(s);
 		case "agent.turn":

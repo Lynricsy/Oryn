@@ -8,6 +8,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "../../i18n";
 import type { ChatImageOrigin } from "../../lib/chat-image-origin";
 import { settleConfirm } from "../../lib/confirm";
+import { ConversationThreadContext } from "../../lib/conversation-thread";
 import {
 	resetComposerDrafts,
 	takeComposerFiles,
@@ -50,6 +51,19 @@ function mount(path: string, onClose = vi.fn()) {
 							filename="chart.webp"
 							onClose={onClose}
 						/>
+					}
+				/>
+				<Route
+					path="space/:spaceId"
+					element={
+						<ConversationThreadContext.Provider value={A}>
+							<ImageViewer
+								src="/api/v1/threads/x/attachments/y/content"
+								alt="chart"
+								filename="chart.webp"
+								onClose={onClose}
+							/>
+						</ConversationThreadContext.Provider>
 					}
 				/>
 				<Route
@@ -119,6 +133,20 @@ describe("聊天图片查看器的标注副本（T28）", () => {
 		expect(screen.queryByTestId("annotator-canvas")).toBeNull();
 		expect(onClose).not.toHaveBeenCalled();
 		expect(takeComposerFiles(A)).toEqual([]);
+	});
+
+	it("Bot 主线、Space 对话：地址里没有线程 id，副本进给出的那条对话的草稿", async () => {
+		const onClose = mount("/space/S-1");
+		fireEvent.click(annotateBtn() as HTMLElement);
+		await screen.findByTestId("annotator-canvas");
+		fireEvent.click(
+			screen.getByRole("button", { name: i18n.t("imageAnnotator.done") }),
+		);
+		await waitFor(() => {
+			settleConfirm(true);
+			expect(onClose).toHaveBeenCalledTimes(1);
+		});
+		expect(takeComposerFiles(A)).toHaveLength(1);
 	});
 
 	it("不在线程页：没有标注入口", () => {

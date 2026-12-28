@@ -41,6 +41,7 @@ afterEach(() => {
 	vi.unstubAllGlobals();
 });
 
+const onHits = vi.fn();
 function open(onClose = () => {}) {
 	const paneRef = { current: document.createElement("div") };
 	render(
@@ -49,7 +50,13 @@ function open(onClose = () => {}) {
 				new QueryClient({ defaultOptions: { queries: { retry: false } } })
 			}
 		>
-			<FindBar threadId={ID} paneRef={paneRef} top={0} onClose={onClose} />
+			<FindBar
+				threadId={ID}
+				paneRef={paneRef}
+				onHits={onHits}
+				top={0}
+				onClose={onClose}
+			/>
 		</QueryClientProvider>,
 	);
 	return screen.getByRole("textbox", { name: i18n.t("findBar.placeholder") });

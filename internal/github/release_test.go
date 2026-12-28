@@ -226,6 +226,7 @@ func TestReleaseBlockingStartsThread(t *testing.T) {
 
 	created := e.ct.created()
 	require.Len(t, created, 1)
+	assert.True(t, created[0].AutoPrompt, "没送达退回时不算主人写的")
 	p := created[0]
 	assert.True(t, p.Automation, "身份按 ResolveAutomationSlot(untrusted=false)")
 	assert.False(t, p.Untrusted)

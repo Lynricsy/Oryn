@@ -576,7 +576,7 @@ function m9Screens(): Screen[] {
 			prepare: async ({ page }) => {
 				await open(
 					page,
-					`/settings/automations?schedule=${M9_IDS.projectSchedule}`,
+					`/automations?schedule=${M9_IDS.projectSchedule}`,
 					"main",
 				);
 				await scheduleDialog(page);
@@ -587,7 +587,7 @@ function m9Screens(): Screen[] {
 		{
 			name: "m9-schedule-new",
 			prepare: async ({ page }) => {
-				await open(page, "/settings/automations", "main");
+				await open(page, "/automations", "main");
 				await page
 					.getByRole("button", { name: "创建", exact: true })
 					.first()
@@ -1004,7 +1004,6 @@ const SETTINGS_SECTIONS = [
 	"notifications",
 	"sharing",
 	"appearance",
-	"automations",
 	"about",
 ];
 
@@ -2399,7 +2398,7 @@ async function openDesktop(page: Page, threadId: string) {
 	await settle(page, 600);
 }
 
-/** 任务栏挂上后把它滚进视口中部（助手的电脑页整页滚动，桌面在状态卡下面）。 */
+/** 任务栏挂上后把它滚进视口中部。 */
 async function showDock(page: Page) {
 	await page.locator("[data-testid=desktop-dock]").waitFor({ timeout: 10_000 });
 	await scrollWithin(page, "[data-testid=desktop-dock]", "center");
@@ -2423,7 +2422,7 @@ async function launchApp(page: Page, app: string) {
 	await settle(page, 400);
 }
 
-/** 助手的电脑页：还没有电脑就点「启动」，再切到「桌面」页签等桌面连上。 */
+/** 助手的电脑：还没有电脑就点「启动」，再切到「桌面」页签等桌面连上。 */
 async function openComputerDesktop(page: Page) {
 	await open(
 		page,
@@ -2439,19 +2438,14 @@ async function openComputerDesktop(page: Page) {
 	await settle(page, 600);
 }
 
-/** 转录滚到底，展开最后一张 `tool` 的「停止录制」卡，把它滚到转录顶部（页头下方），指针移开免得停在播放器上。 */
+/** 转录滚到底，把最后一张录像卡片滚到转录顶部（页头下方），指针移开免得停在播放器上。 */
 async function showRecordCard(page: Page, tool: string) {
 	await scrollTranscript(page, 1);
 	const card = page
-		.locator(".tv-card")
-		.filter({
-			has: page.locator(".tv-head", { hasText: "停止录制" }),
-		})
-		.filter({ hasText: tool })
+		.locator(`[data-tool-name="${tool}"]`)
+		.getByTestId("recording-card")
 		.last();
 	await card.waitFor({ timeout: 10_000 });
-	const head = card.locator(".tv-head");
-	if ((await head.getAttribute("aria-expanded")) !== "true") await head.click();
 	await card.evaluate((el) => el.setAttribute("data-shot-target", ""));
 	await page.mouse.move(0, 0);
 	await scrollWithin(page, "[data-shot-target]", "start");

@@ -37,19 +37,20 @@ func (q *Queries) HasEntryEmbeds(ctx context.Context, threadID string) (bool, er
 
 const insertEntryEmbed = `-- name: InsertEntryEmbed :execrows
 
-INSERT INTO entry_embeds (thread_id, entry_id, target, sha256, size, mime, created_at)
-VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+INSERT INTO entry_embeds (thread_id, entry_id, target, sha256, size, mime, name, created_at)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
 ON CONFLICT DO NOTHING
 `
 
 type InsertEntryEmbedParams struct {
-	ThreadID  string `json:"threadId"`
-	EntryID   string `json:"entryId"`
-	Target    string `json:"target"`
-	Sha256    string `json:"sha256"`
-	Size      int64  `json:"size"`
-	Mime      string `json:"mime"`
-	CreatedAt int64  `json:"createdAt"`
+	ThreadID  string  `json:"threadId"`
+	EntryID   string  `json:"entryId"`
+	Target    string  `json:"target"`
+	Sha256    string  `json:"sha256"`
+	Size      int64   `json:"size"`
+	Mime      string  `json:"mime"`
+	Name      *string `json:"name"`
+	CreatedAt int64   `json:"createdAt"`
 }
 
 // M51 entry snapshots of embedded local media (migration 0119).
@@ -62,6 +63,7 @@ func (q *Queries) InsertEntryEmbed(ctx context.Context, arg InsertEntryEmbedPara
 		arg.Sha256,
 		arg.Size,
 		arg.Mime,
+		arg.Name,
 		arg.CreatedAt,
 	)
 	if err != nil {
@@ -113,7 +115,7 @@ func (q *Queries) ListEntryEmbedSeqsBySha(ctx context.Context, arg ListEntryEmbe
 }
 
 const listEntryEmbeds = `-- name: ListEntryEmbeds :many
-SELECT entry_id, target, sha256, size, mime FROM entry_embeds
+SELECT entry_id, target, sha256, size, mime, name FROM entry_embeds
 WHERE thread_id = ?1 AND entry_id IN (SELECT value FROM json_each(CAST(?2 AS TEXT)))
 ORDER BY entry_id, target
 `
@@ -124,11 +126,12 @@ type ListEntryEmbedsParams struct {
 }
 
 type ListEntryEmbedsRow struct {
-	EntryID string `json:"entryId"`
-	Target  string `json:"target"`
-	Sha256  string `json:"sha256"`
-	Size    int64  `json:"size"`
-	Mime    string `json:"mime"`
+	EntryID string  `json:"entryId"`
+	Target  string  `json:"target"`
+	Sha256  string  `json:"sha256"`
+	Size    int64   `json:"size"`
+	Mime    string  `json:"mime"`
+	Name    *string `json:"name"`
 }
 
 // Embeds of a batch of entries of one thread (Entry.embeds on REST pages and WS pushes).
@@ -148,6 +151,7 @@ func (q *Queries) ListEntryEmbeds(ctx context.Context, arg ListEntryEmbedsParams
 			&i.Sha256,
 			&i.Size,
 			&i.Mime,
+			&i.Name,
 		); err != nil {
 			return nil, err
 		}

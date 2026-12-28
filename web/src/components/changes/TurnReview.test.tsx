@@ -42,6 +42,11 @@ import {
 	useTurnReviewMenu,
 } from "./turn-snapshot";
 
+/** 只替换快照接口的应答，轮次列表照常。 */
+const snapshotReply = (reason: string) => (u: URL) =>
+	u.pathname.endsWith("/git/snapshot-diff")
+		? reply({ available: false, reason })
+		: null;
 const t = (k: string, o: Record<string, unknown> = {}) =>
 	i18n.t(k as "common.save", o);
 const ORB = "orb-turn00000000000000000001";
@@ -241,8 +246,20 @@ function openTurnMenu(answerId: string) {
 		within(row).getByRole("button", { name: t("transcript.messageActions") }),
 	);
 }
+/** 编辑记录抬头上的开关；完整对比里换成「更多」菜单的一项。 */
 const toggle = () =>
 	screen.findByRole("switch", { name: t("runReview.compare.toggle") });
+/** 完整对比的文件列表里的一个文件。 */
+const listed = async (name: RegExp, repo?: string, timeout?: number) => {
+	const nav = await screen.findByRole(
+		"navigation",
+		{ name: t("diffStack.files") },
+		{ timeout },
+	);
+	return within(
+		repo ? await within(nav).findByRole("region", { name: repo }) : nav,
+	).findByRole("button", { name });
+};
 
 describe("回合菜单里的完整对比", () => {
 	it("只用 bash 改文件的一轮：没有改动芯片，仍能从菜单打开并看到该改动；打开前不请求快照", async () => {
@@ -255,9 +272,8 @@ describe("回合菜单里的完整对比", () => {
 
 		const rows = await screen.findByTestId("diff-rows");
 		await waitFor(() => expect(rows).toHaveTextContent("limit: 5"));
-		expect(await toggle()).toBeChecked();
-		expect(document.querySelector("[data-snapshot-file]")).toHaveAttribute(
-			"data-snapshot-file",
+		expect(document.querySelector("[data-stack-file]")).toHaveAttribute(
+			"data-stack-file",
 			OPTIONS,
 		);
 		// 连续的用户消息取第一条；全程不读当前工作区的 diff
@@ -269,9 +285,7 @@ describe("回合菜单里的完整对比", () => {
 
 		// 完整对比同样能展开上下文
 		fireEvent.click(
-			screen.getAllByRole("button", {
-				name: t("changes.diff.expand", { n: 20 }),
-			})[0] as HTMLElement,
+			document.querySelector("[data-diff-expand]") as HTMLElement,
 		);
 		await waitFor(() =>
 			expect(snapshotUrls().at(-1)?.searchParams.get("context")).toBe("23"),
@@ -310,20 +324,19 @@ describe("回合菜单里的完整对比", () => {
 		seedReviewSnapshot(ORB, "U2", 1);
 		openTurnMenu("A2z");
 		fireEvent.click(entryItem() as HTMLElement);
-		const core = await screen.findByRole("region", { name: "oryn-core" });
-		fireEvent.click(
-			await within(core).findByRole("button", { name: /session\.ts/ }),
-		);
+		fireEvent.click(await listed(/session\.ts/, "oryn-core"));
 		await waitFor(() =>
 			expect(screen.getByTestId("diff-rows")).toHaveTextContent("seq = 1"),
 		);
-		const last = snapshotUrls().at(-1)?.searchParams;
-		expect(last?.get("mount")).toBe("oryn-core");
-		expect(last?.get("path")).toBe("src/session.ts");
 		expect(
-			within(
-				screen.getByRole("region", { name: t("review.repoMain") }),
-			).getByRole("button", { name: /build\.txt/ }),
+			snapshotUrls().some(
+				(u) =>
+					u.searchParams.get("mount") === "oryn-core" &&
+					u.searchParams.get("path") === "src/session.ts",
+			),
+		).toBe(true);
+		expect(
+			await listed(/build\.txt/, t("review.repoMain")),
 		).toBeInTheDocument();
 	});
 
@@ -338,18 +351,19 @@ describe("回合菜单里的完整对比", () => {
 		fireEvent.click(entryItem() as HTMLElement);
 		const core = await screen.findByRole("region", { name: "oryn-core" });
 		await within(core).findByText(
-			t("runReview.compare.unavailable", {
+			t("diffStack.missing", {
+				repo: "oryn-core",
 				reason: t("runReview.compare.reason.incomplete"),
 			}),
 		);
-		expect(await toggle()).toBeEnabled();
+		expect(await listed(/build\.txt/)).toBeInTheDocument();
 		override = null;
 		fireEvent.click(
 			within(core).getByRole("button", {
 				name: t("runReview.compare.refresh"),
 			}),
 		);
-		await within(core).findByRole("button", { name: /session\.ts/ });
+		expect(await listed(/session\.ts/, "oryn-core")).toBeInTheDocument();
 	});
 });
 
@@ -378,7 +392,7 @@ describe("快照不可用", () => {
 		"%s：开关禁用并写明原因，退回工具改动记录",
 		async (reason) => {
 			mount(editTurn());
-			override = () => reply({ available: false, reason });
+			override = snapshotReply(reason);
 			await open();
 			expect(await toggle()).not.toBeChecked();
 			expect(notice(reason)).toBeInTheDocument();
@@ -400,15 +414,12 @@ describe("快照不可用", () => {
 		fireEvent.click(
 			screen.getByRole("button", { name: t("runReview.compare.refresh") }),
 		);
-		await waitFor(async () => expect(await toggle()).toBeChecked());
-		expect(
-			await screen.findByRole("button", { name: /build\.txt/ }),
-		).toBeInTheDocument();
+		expect(await listed(/build\.txt/)).toBeInTheDocument();
 	});
 
 	it("超时是这一轮的定局，不给刷新", async () => {
 		mount(editTurn());
-		override = () => reply({ available: false, reason: "timeout" });
+		override = snapshotReply("timeout");
 		await open();
 		expect(
 			screen.queryByRole("button", { name: t("runReview.compare.refresh") }),
@@ -423,19 +434,20 @@ describe("改动芯片打开的回看", () => {
 		fireEvent.click(
 			document.querySelector("[data-run-changes]") as HTMLElement,
 		);
-		await screen.findByRole("button", { name: /build\.txt/ });
-		expect(await toggle()).toBeChecked();
+		await listed(/build\.txt/);
 		expect(document.querySelector("[data-run-file]")).toBeNull();
-		expect(screen.getByText(t("runReview.compare.note"))).toBeInTheDocument();
-		fireEvent.click(await toggle());
+		fireEvent.click(screen.getByRole("button", { name: t("diffStack.more") }));
+		fireEvent.click(
+			screen.getByRole("menuitem", { name: t("runReview.compare.off") }),
+		);
 		expect(document.querySelector('[data-run-file="a.ts"]')).not.toBeNull();
 		fireEvent.click(await toggle());
-		await screen.findByRole("button", { name: /build\.txt/ });
+		await listed(/build\.txt/);
 	});
 
 	it("刚跑完、结束快照还没拍好：先看工具改动记录，好了自己换上，不用点刷新", async () => {
 		mount(editTurn());
-		override = () => reply({ available: false, reason: "incomplete" });
+		override = snapshotReply("incomplete");
 		fireEvent.click(
 			document.querySelector("[data-run-changes]") as HTMLElement,
 		);
@@ -444,11 +456,7 @@ describe("改动芯片打开的回看", () => {
 		seedReviewSnapshot(ORB, "U2", 1);
 		override = null;
 		expect(
-			await screen.findByRole(
-				"button",
-				{ name: /build\.txt/ },
-				{ timeout: SNAPSHOT_POLL_MS + 1500 },
-			),
+			await listed(/build\.txt/, undefined, SNAPSHOT_POLL_MS + 1500),
 		).toBeInTheDocument();
 	});
 
@@ -456,7 +464,7 @@ describe("改动芯片打开的回看", () => {
 		vi.useFakeTimers({ shouldAdvanceTime: true });
 		try {
 			mount(editTurn());
-			override = () => reply({ available: false, reason: "incomplete" });
+			override = snapshotReply("incomplete");
 			fireEvent.click(
 				document.querySelector("[data-run-changes]") as HTMLElement,
 			);

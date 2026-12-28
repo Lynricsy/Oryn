@@ -13,6 +13,7 @@ import {
 	type QueryClient,
 	useInfiniteQuery,
 	useMutation,
+	useMutationState,
 	useQuery,
 	useQueryClient,
 } from "@tanstack/react-query";
@@ -180,6 +181,8 @@ export function useRoomMessages(id: string) {
 		hasOlder: q.hasNextPage,
 		loadingOlder: q.isFetchingNextPage,
 		fetchOlder: q.fetchNextPage,
+		isFetching: q.isFetching,
+		refetch: q.refetch,
 		olderFailed: q.isFetchNextPageError,
 	};
 }
@@ -308,6 +311,49 @@ export function useSetRoomArchived(id: string) {
 			void qc.invalidateQueries({ queryKey: roomKeys.messages(id) });
 		},
 	});
+}
+
+/**
+ * 改一个在场成员的「自动回复」。`saving` 是还在存的值：在途状态按房间与成员记在 mutation 缓存里，成员行和详情里的开关一致，
+ * 换页、返回也不丢；`onFailed` 离开后照样调用。成功只并入这一个成员，几个成员先后应答乱序也不会互相盖掉。
+ */
+export function useSetRoomMemberAutoReply(
+	id: string,
+	botId: string,
+	onFailed: (e: unknown) => void,
+) {
+	const qc = useQueryClient();
+	const mutationKey = ["room-auto-reply", id, botId];
+	const { mutate } = useMutation({
+		mutationKey,
+		mutationFn: (autoReply: boolean) =>
+			unwrap(
+				api.PATCH("/api/v1/rooms/{id}/members/{botId}", {
+					params: { path: { id, botId } },
+					body: { autoReply },
+				}),
+			),
+		onSuccess: (_, autoReply) => {
+			qc.setQueryData<Room>(roomKeys.room(id), (room) =>
+				room
+					? {
+							...room,
+							members: room.members.map((m) =>
+								m.botId === botId ? { ...m, autoReply } : m,
+							),
+						}
+					: room,
+			);
+			void qc.invalidateQueries({ queryKey: roomKeys.room(id) });
+			void qc.invalidateQueries({ queryKey: roomKeys.lists });
+		},
+		onError: onFailed,
+	});
+	const saving = useMutationState({
+		filters: { mutationKey, status: "pending" },
+		select: (m) => m.state.variables as boolean,
+	}).at(-1);
+	return { saving, mutate };
 }
 
 /** 整体替换成员（2–6 个未归档的 Bot）。 */

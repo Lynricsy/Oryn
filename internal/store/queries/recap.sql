@@ -20,6 +20,20 @@ FROM bots
 WHERE recap_enabled = 1 AND archived_at IS NULL AND recap_next_at IS NOT NULL AND recap_next_at <= @now
 ORDER BY recap_next_at, id;
 
+-- Bots whose latest scheduled recap failed on a model error between since and before and was not retried yet. Any newer
+-- run (a retry, a manual recap) cancels the retry, except a manual press that was skipped because the failing one was
+-- still being written.
+-- name: ListRecapRetryBots :many
+SELECT b.id, b.is_primary, b.archived_at, b.recap_enabled, b.recap_minute, b.recap_days, b.recap_tz, b.recap_next_at
+FROM bots b JOIN bot_recap_runs r ON r.bot_id = b.id
+WHERE b.recap_enabled = 1 AND b.archived_at IS NULL
+  AND r.trigger = 'schedule' AND r.status = 'failed' AND r.reason = 'turn_error'
+  AND r.finished_at > @since AND r.finished_at <= @before
+  AND NOT EXISTS (
+    SELECT 1 FROM bot_recap_runs n
+    WHERE n.bot_id = r.bot_id AND n.created_at > r.created_at AND NOT (n.trigger = 'manual' AND n.status = 'skipped'))
+ORDER BY b.id;
+
 -- name: InsertRecapRun :exec
 INSERT INTO bot_recap_runs (id, bot_id, trigger, window_start, window_end, status, reason, facts_bytes, refs, created_at,
                             finished_at)
@@ -36,6 +50,10 @@ SELECT * FROM bot_recap_runs WHERE bot_id = @bot_id ORDER BY created_at DESC, id
 -- name: LastDeliveredRecapEnd :one
 SELECT window_end FROM bot_recap_runs WHERE bot_id = @bot_id AND status = 'delivered'
 ORDER BY window_end DESC LIMIT 1;
+
+-- Where the bot's earliest failed recap started (0 = none).
+-- name: FirstFailedRecapStart :one
+SELECT CAST(COALESCE(MIN(window_start), 0) AS INTEGER) AS at FROM bot_recap_runs WHERE bot_id = @bot_id AND status = 'failed';
 
 -- name: CountQueuedRecapRuns :one
 SELECT COUNT(*) FROM bot_recap_runs WHERE bot_id = @bot_id AND status = 'queued';
@@ -88,12 +106,13 @@ WHERE t.bot_id = @bot_id AND t.status = 'ok' AND t.turn_at >= @since AND t.turn_
 ORDER BY t.turn_at, t.turn_entry_id
 LIMIT @lim;
 
--- What the bot told the owner in the window (used when no turn has a title), without earlier recaps.
+-- What the bot told the owner in the window (used when no turn has a title), without earlier recaps and
+-- the notes that one could not be written.
 -- name: ListRecapSaid :many
 SELECT m.text, m.created_at
 FROM main_messages m
 WHERE m.bot_id = @bot_id AND m.created_at >= @since AND m.created_at < @until
-  AND NOT EXISTS (SELECT 1 FROM bot_recap_runs r WHERE r.main_message_id = m.id)
+  AND NOT EXISTS (SELECT 1 FROM bot_recap_runs r WHERE r.main_message_id = m.id OR r.id = m.anchor_entry_id)
 ORDER BY m.created_at, m.id
 LIMIT @lim;
 

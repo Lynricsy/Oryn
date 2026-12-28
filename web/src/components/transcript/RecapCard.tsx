@@ -56,7 +56,7 @@ import { useIndex } from "../../state/stores";
 import type { ToolInlineProps } from "../../tool-render/types";
 import { detailsRecord } from "../../tool-render/util";
 import { useSuggestionResolve } from "../attention/SuggestionList";
-import { ProjectBadge } from "../ui/data";
+import { Badge, ProjectBadge, type Tone } from "../ui/data";
 import { Icon, type IconName } from "../ui/icons";
 import { Button } from "../ui/primitives";
 import { useWorkItemLink } from "../workitems/item-link";
@@ -73,12 +73,12 @@ const REF_CHIP =
 	"inline-flex h-6 max-w-[15rem] items-center gap-1.5 rounded-full bg-fg/[0.045] px-2 text-muted text-xs transition-colors duration-150 hover:bg-fg/[0.08] hover:text-fg";
 
 /** 带状态的行（「还在路上」与两段线程）行首的状态标签：同色系的淡底加文字，颜色不是唯一的信号。 */
-const STATE_TAG: Record<RecapThreadState, string> = {
-	done: "bg-ok/12 text-ok-ink",
-	running: "bg-fg/[0.06] text-muted",
-	waiting_owner: "bg-accent/12 text-accent-ink",
-	blocked: "bg-warn/15 text-warn-ink",
-	error: "bg-err/10 text-err",
+const STATE_TONE: Record<RecapThreadState, Tone> = {
+	done: "ok",
+	running: "neutral",
+	waiting_owner: "accent",
+	blocked: "warn",
+	error: "err",
 };
 
 /** 状态标签里的小图标。 */
@@ -432,12 +432,14 @@ function StateLines({
 					className={fade}
 				>
 					<p className="m-0 min-w-0 break-words text-fg text-sm leading-7">
-						<span
-							className={`mr-2 inline-flex h-5 items-center gap-1 rounded-full px-1.5 align-[1px] font-medium text-[11px] ${STATE_TAG[line.state]}`}
-						>
-							<Icon name={STATE_ICON[line.state]} size={11} aria-hidden />
-							{t(`proactive.recap.state.${line.state}`)}
-							<span className="sr-only">：</span>
+						<span className="mr-2 inline-flex align-[-1px]">
+							<Badge
+								tone={STATE_TONE[line.state]}
+								icon={STATE_ICON[line.state]}
+							>
+								{t(`proactive.recap.state.${line.state}`)}
+								<span className="sr-only">：</span>
+							</Badge>
 						</span>
 						{line.text}
 						<InlineRefs refs={line.refs} items={items} />

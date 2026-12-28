@@ -65,7 +65,9 @@ func (s *server) runTurn(base context.Context, p promptReq) {
 			return
 		}
 		t.runScript(p, lines)
-		t.finish("completed")
+		if !t.settled { // 中途被中断的已经按 aborted 收尾
+			t.finish("completed")
+		}
 		return
 	}
 	// 提示词里有 `hosttool …` / `probe …` 行（M9）：按行执行宿主工具调用与沙箱探测（`as <线程 id>` 开头的只给那个线程，M46）。

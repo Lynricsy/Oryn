@@ -75,7 +75,7 @@ type CreateParams struct {
 	// Automation 为真表示由全自动入口创建——GitHub 触发、项目级定时、发布哨兵（M14 / M15）：新 orb 的 GitHub 身份由
 	// GitHub.ResolveAutomationSlot 决定（R6），回退到我的账号时把回退提示追加到首条提示词末尾（Q6）。
 	Automation bool
-	// Untrusted 与 Automation 同用：入口由不可信输入驱动（「任何人」档规则、外部 PR 评审，M15 Q6）。身份只用 Agent 账号，
+	// Untrusted 与 Automation 同用：入口由不可信输入驱动（「任何人」档规则、外部 PR 评审、没有写权限的人触发，M15 Q6）。身份只用 Agent 账号，
 	// Agent 槽位不可用时 Create 原样返回 GitHub.ResolveAutomationSlot 的错误，不回退、不建线程。
 	Untrusted bool
 	// InitTx 非 nil 时在写线程行与首批命令的同一事务里执行（SetThreadStartupFrames 之后），threadID 是新线程的 id：
@@ -94,11 +94,16 @@ type CreateParams struct {
 	// OriginBotID 是派出这条线程的 Bot（M48，写 threads.origin_bot_id；主 Bot 为 bots.PrimaryID）；空 = 没有 Bot 来源
 	// （主人手动建的、Space 协调者派出的、不交给助手的自动来料）。注意与 bot_id 的 NULL = 主 Bot 相反。
 	OriginBotID string
+	// AutoPrompt 为真表示首条提示词不是主人写的，又不带 Tag（别的线程派出的、发版哨兵的）：没送达退回时只能复制或丢弃，不能以主人
+	// 身份再发。不改消息的来源（它还决定完成时通不通知主人）。
+	AutoPrompt bool
 	// BotOnly 为真时新线程是 Bot 线程（threads.bot_only）：只在 OriginBotID 那个 Bot 的界面出现、不进线程侧栏，其余与普通
 	// 工作线程相同。只能用于有 Bot 来源、无项目、无 Space 的线程（项目与 Space 里的线程一律显示）。
 	BotOnly bool
 	// Muted 为真时新线程静音（threads.muted）：不发通知。主人之后可以用 Patch 开关。
 	Muted bool
+	// Hidden 为真时新线程不进线程列表、搜索与推送（threads.hidden）：换人查的检查对话。
+	Hidden bool
 	// LinkedProjects / LinkedNames 是新 orb 上要挂载的关联仓库（M53；至多一个非 nil）：前者按项目 id（REST），后者按
 	// 挂载名（orb 内派线程）。nil = 取项目里 autoMount 的关联；指向空切片 = 不挂。只对新开 orb 的工作线程有效：
 	// Runner、box、挂到已有 orb 时给非空列表 → invalid；不可信线程给非空列表 → invalid，省略时不挂。
@@ -134,8 +139,8 @@ func (s *Service) githubIdentity(ctx context.Context, p CreateParams) (slot, not
 // CodeGithubAgentRequired 是不可信线程要求 Agent GitHub 账号、而它不可用时的错误码（M38，HTTP 409；与 github 包同名码一致）。
 const CodeGithubAgentRequired = "github_agent_required"
 
-// restrictUntrusted 落实不可信线程的规则（M38 第 3 节，全部在建 orb 之前）：父线程不可信时子线程继承（Untrusted 且
-// Automation）；不可信线程必须全自动、只能新建 orb、不用浏览器 Profile（nil 改成空串，不走项目默认，D6），GitHub
+// restrictUntrusted 落实不可信线程的规则（M38 第 3 节，全部在建 orb 之前）：父线程或它的 orb 不可信时子线程继承（Untrusted 且
+// Automation；旧的 fork 只有 orb 带着标记）；不可信线程必须全自动、只能新建 orb、不用浏览器 Profile（nil 改成空串，不走项目默认，D6），GitHub
 // 未接入时失败关闭（不回落到我的账号）。
 func (s *Service) restrictUntrusted(ctx context.Context, p *CreateParams) error {
 	if p.ParentThreadID != "" && !p.Untrusted {
@@ -143,7 +148,15 @@ func (s *Service) restrictUntrusted(ctx context.Context, p *CreateParams) error 
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
-		if err == nil && parent.Untrusted {
+		tainted := err == nil && parent.Untrusted
+		if err == nil && !tainted && parent.OrbID != nil {
+			o, err := s.st.Q.GetOrb(ctx, *parent.OrbID)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+			tainted = err == nil && o.Untrusted
+		}
+		if tainted {
 			p.Untrusted, p.Automation = true, true
 		}
 	}
@@ -400,6 +413,9 @@ func (s *Service) Create(ctx context.Context, p CreateParams) (apigen.Thread, er
 	if p.Muted {
 		row.Muted = new(int64(1))
 	}
+	if p.Hidden {
+		row.Hidden = new(int64(1))
+	}
 	if p.ProjectID != "" {
 		row.ProjectID = &p.ProjectID
 	}
@@ -516,7 +532,9 @@ func (s *Service) Create(ctx context.Context, p CreateParams) (apigen.Thread, er
 	if err != nil {
 		return apigen.Thread{}, err
 	}
-	s.out().IndexUpsert(out)
+	if !p.Hidden {
+		s.out().IndexUpsert(out)
+	}
 	s.publishParent(ctx, p.ParentThreadID)
 	if orb.Box == 1 {
 		s.boxThreadsChanged()
@@ -550,6 +568,9 @@ func (p *CreateParams) startupPrompt(key string) []byte {
 	if p.Tag != "" {
 		// 投递标签随首批命令持久化，下发前由 queueStartupFrameLocked 取出（契约 C1 规则 1）
 		prompt[orynTagKey] = p.Tag
+	}
+	if p.AutoPrompt {
+		prompt[orynKeptKey] = keptCopy{Auto: true}
 	}
 	frame, _ := json.Marshal(prompt)
 	return frame
@@ -850,6 +871,14 @@ func (s *Service) list(ctx context.Context, f ListFilter, includeBothArchived bo
 	for _, w := range workRows {
 		works[workKey{w.ThreadID, w.ProjectID}] = w
 	}
+	reviewRows, err := rq.ListThreadReviews(ctx)
+	if err != nil {
+		return nil, err
+	}
+	reviews := make(map[string]*apigen.ThreadReview, len(reviewRows))
+	for _, r := range reviewRows {
+		reviews[r.ThreadID] = s.reviewAPI(r)
+	}
 	// 批量查询成功时也缓存未失败的 orb；查询失败仍由 orbError 按需读。
 	reasons := map[string]*apigen.ThreadError{}
 	for i := range all {
@@ -887,6 +916,7 @@ func (s *Service) list(ctx context.Context, f ListFilter, includeBothArchived bo
 			api.Schedule = schedules[t.ID]
 		}
 		api.Pulls = pulls[t.ID]
+		api.Review = reviews[t.ID]
 		api.GithubTask = tasks[t.ID]
 		if w, ok := works[workKey{t.ID, deref(t.ProjectID)}]; ok {
 			api.WorkState = workStateAPI(w)
@@ -1425,6 +1455,28 @@ func (s *Service) ActiveBranch(ctx context.Context, id string) ([]transcript.Ent
 	return out, nil
 }
 
+// TurnAhead 报告此刻投递的自动消息是否会排在别的回合后面：agent 正在跑一轮，或前面的消息正等它启动。与线程状态
+// working / awaiting_input 不同：只剩后台任务或确认卡时新消息立即开始一轮，不算；agent 不会自己起来时也不算，要靠
+// 新消息唤醒（控制面重启后 link 还没连回来的不在此列：agent 可能仍在跑）。线程不存在 → ErrNotFound。
+func (s *Service) TurnAhead(ctx context.Context, id string) (bool, error) {
+	t, err := s.get(ctx, id)
+	if err != nil {
+		return false, err
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.deliveries > 0 || t.crashResume != nil {
+		return true, nil
+	}
+	if st := s.orbState(t.orbID); s.agentWontStart(t, st) {
+		if _, up := s.orbs.Ctl(t.orbID); up || st != orbStateReady || t.agentStatus == apigen.AgentStatusExited {
+			return false, nil
+		}
+	}
+	first := t.state == StateProvisioning && !t.startIdleLocked()
+	return t.live.working || t.unsynced && t.state == StateWorking || first || len(t.msgOrder) > 0 || queuedMessage(t.queue), nil
+}
+
 // TurnSettled 报告线程的回合是否已静止，且没有已受理、尚未下发或尚未应答的消息（M38 对外状态）：补上「消息已排队、
 // orb 还在唤醒、状态仍是 idle」的窗口。线程不存在 → ErrNotFound。
 func (s *Service) TurnSettled(ctx context.Context, id string) (bool, error) {
@@ -1524,6 +1576,8 @@ type Snapshot struct {
 	WindowStart int64 `json:"windowStart,omitempty"`
 	// WindowTrail 是开窗时窗口之前活动分支上的来源轨迹条目；没有开窗或没有这类条目时省略。
 	WindowTrail []Entry `json:"windowTrail,omitempty"`
+	// Asides 是这个线程的旁问（asides.go）；没有时省略。
+	Asides []apigen.ThreadAside `json:"asides,omitempty"`
 }
 
 // AgentSnapshot 对应规格 AgentLiveState（帧保持原始字节）。
@@ -1626,6 +1680,10 @@ func (s *Service) subscribe(ctx context.Context, id string, fn func(Snapshot, *t
 
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	asides, err := rq.ListThreadAsides(ctx, id)
+	if err != nil {
+		return err
+	}
 	if t.orbID != loadedOrbID {
 		orbSnap = nil
 		if t.orbID != "" {
@@ -1643,6 +1701,7 @@ func (s *Service) subscribe(ctx context.Context, id string, fn func(Snapshot, *t
 		// 缓存的 state 已知过时、刷新应答又不推送：省略 state，客户端见快照不带 state 即自行补拉 get_state
 		state = nil
 	}
+	snap.Asides = t.asidesLocked(asides)
 	snap.Agent = AgentSnapshot{
 		Status: t.agentStatus, Turn: t.runningTurn(), Waiting: t.waitingLocked(), Working: l.working, State: state, Queue: l.Queue, PlanProposal: l.PlanProposal,
 		ComposerPrediction: l.ComposerPrediction,
@@ -1706,6 +1765,8 @@ func (s *Service) Fork(ctx context.Context, srcID string, entryID *string, env s
 		AgentRole: row.AgentRole, AppendSystemPrompt: row.AppendSystemPrompt, AllowedTools: row.AllowedTools,
 		// M48：fork 继承源线程的 Bot 来源；Bot 线程的 fork 仍是 Bot 线程。静音不继承：fork 是主人开的，没有派出方收回报
 		OriginBotID: row.OriginBotID,
+		// 不可信的副本仍不可信：否则它派生的子线程会按可信建
+		Untrusted: row.Untrusted,
 	}
 	if row.BotOnly == 1 {
 		child.BotOnly = new(int64(1))

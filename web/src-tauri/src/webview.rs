@@ -292,6 +292,11 @@ pub fn create_main(
             }
         })
         .enable_clipboard_access();
+    #[cfg(any(desktop, target_os = "ios"))]
+    let downloads = crate::download::Downloads::default();
+    // 没有下载回调时 wry 直接取消下载，点了没有任何反应
+    #[cfg(target_os = "ios")]
+    let builder = builder.on_download(downloads.handler(app.clone()));
     #[cfg(desktop)]
     let builder = {
         let opener = app.clone();
@@ -309,7 +314,7 @@ pub fn create_main(
             })
             .disable_drag_drop_handler()
             .background_throttling(BackgroundThrottlingPolicy::Disabled)
-            .on_download(crate::download::handler(app.clone()))
+            .on_download(downloads.handler(app.clone()))
     };
     // 无系统标题栏（chrome.rs）：macOS 保留原生红绿灯、内容铺到标题栏下；Windows / Linux 去掉装饰，页面自绘按钮
     #[cfg(target_os = "macos")]
@@ -335,6 +340,8 @@ pub fn create_main(
         })
     };
     let window = builder.build()?;
+    #[cfg(desktop)]
+    downloads.watch(&window);
     // Tauri 没有工具栏的 builder 选项：建好后（仍在主线程）再挂，换上与 `chrome.radius` 对应的大圆角外框
     #[cfg(target_os = "macos")]
     crate::chrome::attach_toolbar(&window);

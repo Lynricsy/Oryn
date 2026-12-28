@@ -361,6 +361,7 @@ func TestRestoreMessage(t *testing.T) {
 	require.NoError(t, w.s.Archive(w.ctx, b))
 	_, err := w.st.DB.ExecContext(w.ctx, `UPDATE orbs SET automation = 1, github_identity = 'agent' WHERE id = ?`, x)
 	require.NoError(t, err)
+	keptCopies(t, w.st, x)
 	arc := w.reclaim(x)
 
 	th := w.view(a)
@@ -391,6 +392,7 @@ func TestRestoreMessage(t *testing.T) {
 	require.Equal(t, threads.SwapStageDone, done.Stage, "error: %v", done.Error)
 	assert.Equal(t, y, w.orbOf(a))
 	assert.Equal(t, y, w.orbOf(b), "同一 orb 的另一个线程挂到同一台新 orb")
+	assert.Equal(t, []string{"gone"}, keptOn(t, w.st, y), "早就不在盘上的仓库不在备份里，留存跟着线程走")
 	w.deliveredOnce(a, "after restore")
 	assert.False(t, w.held(a))
 	th = w.view(a)

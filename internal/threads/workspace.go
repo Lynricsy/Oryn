@@ -646,7 +646,7 @@ func (s *Service) restoreRebind(ctx context.Context, op db.SwapOp) error {
 		if err != nil {
 			return err
 		}
-		if err := q.CarryOrbCopies(ctx, db.CarryOrbCopiesParams{ToOrb: to, FromOrb: arc.OrbID}); err != nil {
+		if err := carryCopiesTx(ctx, q, arc.OrbID, to); err != nil {
 			return err
 		}
 		if _, err := q.SetWorkspaceArchiveDeleted(ctx, db.SetWorkspaceArchiveDeletedParams{Now: now, ID: archive}); err != nil {
@@ -681,6 +681,14 @@ func (s *Service) restoreRebind(ctx context.Context, op db.SwapOp) error {
 	s.rebound(ctx, to, moved)
 	s.publishOrbs(ctx, to)
 	return errSwapStop
+}
+
+// carryCopiesTx 在线程带着 from 的盘换到 to 时，把只按环境登记的东西一起带过去：附件副本，以及早就不在盘上、只剩留存的仓库。
+func carryCopiesTx(ctx context.Context, q *db.Queries, from, to string) error {
+	if err := q.CarryOrbCopies(ctx, db.CarryOrbCopiesParams{ToOrb: to, FromOrb: from}); err != nil {
+		return err
+	}
+	return q.CarryGoneKeptRepos(ctx, db.CarryGoneKeptReposParams{ToOrb: to, FromOrb: from})
 }
 
 // failRestore 以 failed 结束恢复：删掉建出的目标 orb，归档保留（可重试）；每个线程进 error（reason 为

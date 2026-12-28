@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/Lynricsy/Oryn/internal/research"
+	"github.com/Lynricsy/Oryn/internal/secrets"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
 	"github.com/Lynricsy/Oryn/internal/workitems"
@@ -80,11 +80,8 @@ func (s *Service) sendItemMail(ctx context.Context, rows []db.ListDueWorkItemMai
 		slog.Info("coord: 主线暂不可用，事项通知稍后重试", "bot", botID, "err", err)
 		return
 	}
-	if s.mainRestricted(main.ID) {
-		return // 受限的一段在跑：等它结束（每分钟重查）
-	}
-	if v, known := s.th.AgentVariant(ctx, main.ID); known && v == research.VariantMainRestricted {
-		return
+	if s.mainBusyRestricted(ctx, main.ID) {
+		return // 等它结束（每分钟重查）
 	}
 	it, err := s.st.Q.GetWorkItem(ctx, rows[0].ItemID)
 	if err != nil {
@@ -103,7 +100,7 @@ func (s *Service) sendItemMail(ctx context.Context, rows []db.ListDueWorkItemMai
 		// ack 在线程锁下调用：库操作放到别的 goroutine
 		go s.itemMailAcked(context.Background(), main.ID, action, attempts, text, handedOver(err))
 	}
-	if _, err := s.autoDeliverFn(ctx, main.ID, threads.AutoMessage{Text: text, Tag: tag, Key: "item_" + tag, Kept: s.itemMailCopy(it, s.st.OwnerEnglish(ctx))}, ack); err != nil {
+	if _, err := s.autoDeliverFn(ctx, main.ID, threads.AutoMessage{Text: text, Tag: tag, Key: "item_" + tag, Kept: s.itemMailCopy(it, s.st.OwnerEnglish(ctx)), OwnerRefs: true}, ack); err != nil {
 		s.clearMainAutoTurn(main.ID)
 		delete(s.itemMail.sending, action)
 		slog.Info("coord: 事项通知投递失败，稍后重试", "bot", botID, "action", action, "err", err)
@@ -163,24 +160,31 @@ type itemMailChange map[string]any
 
 // itemMailText 是通知正文：首行只有事项编号与代号（at-least-once 投递时识别重复），事项与改动在 JSON 代码块里——
 // JSON 转义了换行与尖括号，评论伪造不出 Oryn 的首行或别的指令。主人的评论是主人的话；标题可能引用了外部文字。
+// 密钥引用也只在主人的评论与刚新建的事项里生效：其余字段 Bot 也能写。
 func itemMailText(it db.WorkItem, action int64, rows []db.ListDueWorkItemMailRow) string {
 	changes := make([]itemMailChange, 0, len(rows))
 	for _, r := range rows {
+		data := r.Data
+		if r.Kind != workitems.EventCommented {
+			data = secrets.InertMentions(data)
+		}
 		c := itemMailChange{}
-		_ = json.Unmarshal([]byte(r.Data), &c)
+		_ = json.Unmarshal([]byte(data), &c)
 		c["kind"] = r.Kind
 		changes = append(changes, c)
+	}
+	verb := "changed"
+	if len(rows) > 0 && rows[0].Kind == workitems.EventMade {
+		verb = "created"
+	} else {
+		it.Title, it.DoneMeans = secrets.InertMentions(it.Title), secrets.InertMentions(it.DoneMeans)
 	}
 	item := map[string]any{"number": it.Number, "title": it.Title, "status": it.Status, "version": it.Version, "url": itemURL(it.Number)}
 	if it.DoneMeans != "" {
 		item["doneMeans"] = truncRunes(it.DoneMeans, 2000)
 	}
 	if it.WaitNote != nil {
-		item["waitNote"] = *it.WaitNote
-	}
-	verb := "changed"
-	if len(rows) > 0 && rows[0].Kind == workitems.EventMade {
-		verb = "created"
+		item["waitNote"] = secrets.InertMentions(*it.WaitNote)
 	}
 	body, err := json.MarshalIndent(map[string]any{"item": item, "changes": changes}, "", "  ")
 	if err != nil {

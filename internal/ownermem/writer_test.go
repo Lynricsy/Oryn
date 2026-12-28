@@ -15,6 +15,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/ownermem"
 	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/transcript"
 )
 
 // thread 建一个线程：n 个主人回合（每个回合一条主人消息 + 一条回复），最后一条消息在 lastAgo 之前。
@@ -510,6 +511,178 @@ func TestWriterSplitsRetainRequests(t *testing.T) {
 	for i := range e.retainCount() {
 		assert.Len(t, e.hs.retainedDocs(i), 1)
 	}
+}
+
+// chain 往线程 x 末尾接条目。
+type chain struct {
+	e    *env
+	leaf *string
+	n    int
+}
+
+func (c *chain) add(t *testing.T, typ string, payload map[string]any) {
+	t.Helper()
+	c.n++
+	id, ts := fmt.Sprintf("s%d", c.n), c.e.now.UnixMilli()
+	payload["type"] = typ
+	b, err := json.Marshal(payload)
+	require.NoError(t, err)
+	_, err = c.e.st.Q.UpsertEntry(context.Background(), db.UpsertEntryParams{
+		ThreadID: "x", File: "s.jsonl", EntryID: id, ParentID: c.leaf, Type: typ, Ts: &ts, Payload: b,
+	})
+	require.NoError(t, err)
+	c.leaf = &id
+}
+
+func (c *chain) say(t *testing.T, role, text string) {
+	t.Helper()
+	c.add(t, "message", map[string]any{"message": map[string]any{"role": role, "stopReason": "stop", "content": text}})
+}
+
+func (c *chain) skill(t *testing.T, content, args string) {
+	t.Helper()
+	c.add(t, "custom_message", map[string]any{"customType": "skill-prompt", "attribution": "user", "content": content,
+		"details": map[string]any{"name": "review", "args": args}})
+}
+
+// scan 过两小时再扫描一次，返回写完的来源数。
+func (c *chain) scan(t *testing.T) int {
+	t.Helper()
+	c.e.now = c.e.now.Add(2 * time.Hour)
+	c.e.touch(t, "x", time.Hour)
+	return c.e.scan(t)
+}
+
+// requireBuilt 确认已写入的块与直接整条重建的逐块相同，返回全部正文。
+func (c *chain) requireBuilt(t *testing.T, kind string) string {
+	t.Helper()
+	ctx := context.Background()
+	rows, err := c.e.st.Q.ListEntriesAfter(ctx, db.ListEntriesAfterParams{ThreadID: "x", Limit: 1000})
+	require.NoError(t, err)
+	var branch []transcript.Entry
+	for _, r := range rows {
+		branch = append(branch, transcript.Entry{Seq: r.Seq, File: r.File, EntryID: r.EntryID, ParentID: r.ParentID, Type: r.Type, TS: r.Ts, Payload: r.Payload})
+	}
+	want := ownermem.Build(ownermem.ThreadMeta{ID: "x", Kind: kind, Title: "标题x", State: "idle"}, branch, nil)
+	chunks, err := c.e.st.Q.ListOwnerMemoryChunks(ctx, "x")
+	require.NoError(t, err)
+	require.Len(t, chunks, len(want))
+	body := ""
+	for i, w := range want {
+		assert.Equal(t, w.Hash, chunks[i].Hash, "第 %d 块与整条重建一致", i)
+		for _, it := range w.Items {
+			body += it.Content + "\n"
+		}
+	}
+	return body
+}
+
+// 主人用技能提问的几轮边写边存：他写的要求与每轮的答复各自留全，写进去的与直接整条重建的相同；整个线程只靠技能提问也一样。
+func TestWriterOwnerSkillTurns(t *testing.T) {
+	for _, c := range []struct {
+		name, kind string
+		before     int // 之前的普通回合数
+	}{{"工作线程", "work", 16}, {"对话", "assistant", 16}, {"只靠技能的工作线程", "work", 0}, {"只靠技能的对话", "assistant", 0}} {
+		t.Run(c.name, func(t *testing.T) {
+			e := newEnv(t, true)
+			e.enable(t)
+			e.thread(t, "x", c.kind, "idle", c.before, time.Hour)
+			ch := &chain{e: e}
+			if c.before > 0 {
+				require.Equal(t, 1, e.scan(t))
+				leaf := fmt.Sprintf("e%d", 2*c.before-1)
+				ch.leaf = &leaf
+			}
+			var want []string
+			for i := range 8 {
+				ask, answer := fmt.Sprintf("第 %d 次要求", i), fmt.Sprintf("第 %d 次技能", i)+strings.Repeat("答", 590)
+				want = append(want, "主人："+ask, answer)
+				ch.skill(t, "技能正文", ask)
+				ch.say(t, "assistant", answer)
+				require.Equal(t, 1, ch.scan(t))
+			}
+			body := ch.requireBuilt(t, c.kind)
+			for _, s := range want {
+				assert.Contains(t, body, s)
+			}
+			assert.NotContains(t, body, "技能正文")
+		})
+	}
+}
+
+// 排除的项目里，用技能说的话同样不写入。
+func TestWriterOwnerSkillExcludedProject(t *testing.T) {
+	e := newEnv(t, true)
+	e.enable(t)
+	e.exec(t, `INSERT INTO projects (id, name, created_at, updated_at) VALUES ('p', '项目', 1, 1)`)
+	e.thread(t, "x", "work", "idle", 0, time.Hour)
+	e.exec(t, `UPDATE threads SET project_id = 'p' WHERE id = 'x'`)
+	_, err := e.svc.PutExclusion(context.Background(), apigen.OwnerMemoryExclusionProject, "p")
+	require.NoError(t, err)
+	c := &chain{e: e}
+	c.skill(t, "技能正文", "只看登录")
+	c.say(t, "assistant", "看完了")
+	require.Equal(t, 0, c.scan(t))
+	require.Zero(t, e.retainCount())
+}
+
+// 最后一条答复自成一块，之后被更短的一条顶替、放得进前一块：不论停在读完时还是读到预算时，都与整条重建相同。
+func TestWriterLastUnitShrinks(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		before int // 前面主人消息的条数；196 条让一页载荷正好停在那条答复上
+		budget int
+		first  int // 顶替之前的一次扫描写完几个来源
+	}{
+		{"读完之后又来", 0, 32 << 20, 1},
+		{"停在预算处", 196, 1, 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			defer ownermem.SetBudgets(c.budget, 1<<20, 1<<20)()
+			e := newEnv(t, true)
+			e.enable(t)
+			e.thread(t, "x", "assistant", "idle", 0, time.Hour)
+			ch := &chain{e: e}
+			for range c.before {
+				ch.say(t, "user", strings.Repeat("前", 1000))
+			}
+			ch.say(t, "user", strings.Repeat("问", 1800))
+			ch.say(t, "assistant", strings.Repeat("甲", 600))
+			ch.skill(t, "技能正文", "")
+			ch.say(t, "assistant", strings.Repeat("乙", 600))
+			tail := func() {
+				ch.say(t, "user", "[Oryn scheduled run]")
+				ch.say(t, "assistant", "收到")
+			}
+			if c.first == 0 {
+				tail() // 已经在转录里，只是这一轮读不到
+			}
+			require.Equal(t, c.first, ch.scan(t))
+			if c.first == 1 {
+				tail()
+			}
+			for i := 0; ch.scan(t) == 0; i++ {
+				require.Less(t, i, 10)
+			}
+			assert.Contains(t, ch.requireBuilt(t, "assistant"), "助手：收到")
+		})
+	}
+}
+
+// 技能正文不写入，再大也不占读取预算：否则一直没有新主人消息的线程会因为定稿不了一块而写不进去。
+func TestWriterSkillBodyOutsideBudget(t *testing.T) {
+	defer ownermem.SetBudgets(4000, 1<<20, 1<<20)()
+	e := newEnv(t, true)
+	e.enable(t)
+	e.thread(t, "x", "work", "idle", 0, time.Hour)
+	c := &chain{e: e}
+	c.say(t, "user", "问")
+	for range 101 { // 超过一页载荷
+		c.skill(t, strings.Repeat("s", 1000), "")
+		c.say(t, "assistant", "好")
+	}
+	require.Equal(t, 1, c.scan(t))
+	c.requireBuilt(t, "work")
 }
 
 // 增量写入（从最后一块重建）与整条重建结果一致：工作线程与助手对话两种分块都验证。

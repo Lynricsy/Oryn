@@ -47,7 +47,7 @@ var restrictedMainTools = map[string]bool{
 // mainRestrictedNote 接在受限主线的系统提示词末尾。
 const mainRestrictedNote = `## Limited turn
 
-This episode handles content that came from outside: findings from web pages, mail or calendar, or results of runs started by an inbound webhook. Only read tools and tell_owner are available: you cannot start threads, send messages, use the computer, browse or change anything. Tell the owner what you found with tell_owner, or say nothing if it is not worth their attention. If they want action they will reply, and the full tools return with their next message.`
+This episode handles content that came from outside: findings from web pages, mail or calendar, or results of runs started by an inbound webhook or by a GitHub event from someone without write access. Only read tools and tell_owner are available: you cannot start threads, send messages, use the computer, browse or change anything. Tell the owner what you found with tell_owner, or say nothing if it is not worth their attention. If they want action they will reply, and the full tools return with their next message.`
 
 // mainRestrict 是一条主线受限一段的状态（s.mu 保护）：want 为真时主线下一次启动取受限的 Profile；inflight 是已投出、回合
 // 还没结束的受限投递（键 = 标签去掉前缀）。每个 Bot 一份（M44）。
@@ -75,6 +75,15 @@ func (s *Service) mainRestricted(threadID string) bool {
 	defer s.mu.Unlock()
 	bm := s.mainOfLocked(threadID)
 	return bm != nil && (bm.restrict.want || len(bm.restrict.inflight) > 0)
+}
+
+// mainBusyRestricted 报告主线 threadID 是否要跑或正在跑受限的一段（不是主线时为假）。
+func (s *Service) mainBusyRestricted(ctx context.Context, threadID string) bool {
+	if s.mainRestricted(threadID) {
+		return true
+	}
+	v, known := s.th.AgentVariant(ctx, threadID)
+	return known && v == research.VariantMainRestricted
 }
 
 // restrictProfile 把主线的完整 Profile 收窄成受限的一段：只留放行表里的工具，不联网、没有 MCP 凭据。withRecap 为真（有
@@ -306,7 +315,7 @@ func (s *Service) restrictedTurnEnded(ev threads.TurnEvent) {
 	}
 	delete(bm.restrict.inflight, key)
 	if p.recapRun != "" {
-		go s.finishRecapTurn(context.Background(), p.recapRun, ev.Status)
+		go s.finishRecapTurn(context.Background(), p.recapRun, ev)
 	}
 	ended := len(bm.restrict.inflight) == 0
 	if ended {

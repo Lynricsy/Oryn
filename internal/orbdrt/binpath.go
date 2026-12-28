@@ -89,7 +89,7 @@ func (b binResolver) command(ctx context.Context, name string, args ...string) *
 func (b binResolver) groupCommand(ctx context.Context, waitDelay time.Duration, name string, args ...string) *exec.Cmd {
 	cmd := b.command(ctx, name, args...)
 	procgroup.Set(cmd)
-	cmd.Cancel = func() error { return procgroup.Kill(cmd.Process.Pid) }
+	cmd.Cancel = func() error { return procgroup.KillProcess(cmd.Process) }
 	cmd.WaitDelay = waitDelay
 	return cmd
 }
@@ -97,6 +97,6 @@ func (b binResolver) groupCommand(ctx context.Context, waitDelay time.Duration, 
 // killCmdGroup SIGKILL groupCommand 启动的整个进程组（未启动时什么也不做）。
 func killCmdGroup(cmd *exec.Cmd) {
 	if cmd.Process != nil {
-		_ = procgroup.Kill(cmd.Process.Pid)
+		_ = procgroup.KillProcess(cmd.Process)
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -417,21 +418,63 @@ func (o turnObserver) TurnEnded(ev threads.TurnEvent) {
 	if ev.Status == threads.TurnCompleted {
 		o.s.OnTurnEnded(ev.ThreadID)
 	}
-	// 安静结束（agent 回复 [SILENT]）的回合没有值得交给助手的内容
-	if !ev.Local && !ev.Quiet && o.s.cfg.HandOff != nil {
-		if !o.s.enqueue(func(ctx context.Context) { o.s.handOff(ctx, ev) }) {
-			slog.Warn("github: 任务队列已满，跳过交给助手", "thread", ev.ThreadID)
-		}
+	o.queueHandOff(ev, false)
+}
+
+// TurnSupplemented 实现 threads.SupplementObserver：结果交给助手之后又有补充，再交一条。完成提醒不重做。
+func (o turnObserver) TurnSupplemented(ev threads.TurnEvent) {
+	if strings.HasPrefix(ev.Tag, turnTagPrefix) {
+		o.queueHandOff(ev, true)
 	}
 }
 
-// handOff 把开着“交给助手”的触发规则线程的一个回合结果交给 Config.HandOff（M19 步骤 3.3）。
-func (s *Service) handOff(ctx context.Context, ev threads.TurnEvent) {
+func (o turnObserver) queueHandOff(ev threads.TurnEvent, supplement bool) {
+	// 安静结束（agent 回复 [SILENT]）的回合没有值得交给助手的内容
+	if ev.Local || ev.Quiet || o.s.cfg.HandOff == nil {
+		return
+	}
+	if !o.s.enqueue(func(ctx context.Context) { o.s.handOff(ctx, ev, supplement) }) {
+		slog.Warn("github: 任务队列已满，跳过交给助手", "thread", ev.ThreadID)
+	}
+}
+
+// restrictedHandOff 报告线程的结果是不是只能交给受限的主线一轮（同入站 Webhook）：不可信的线程，以及升级前由外人触发的
+// 线程。读库出错、判断不了时也受限。
+func (s *Service) restrictedHandOff(ctx context.Context, th db.Thread, rule driveRule) bool {
+	if th.Untrusted {
+		return true
+	}
+	ti, err := s.st.Q.GetThreadIssueByThread(ctx, th.ID)
+	if isNoRows(err) {
+		return false
+	}
+	old := false
+	if err == nil {
+		old, err = s.openedByOutsider(ctx, th, ti.RepoID, rule)
+	}
+	if err != nil {
+		slog.Warn("github: 判断不了线程由谁触发，结果只交给受限的主线", "thread", th.ID, "err", err)
+	}
+	return old || err != nil
+}
+
+// handOff 把开着“交给助手”的触发规则线程的一个回合结果交给 Config.HandOff（M19 步骤 3.3）；supplement 为真时 ev 是交过之后的补充。
+func (s *Service) handOff(ctx context.Context, ev threads.TurnEvent, supplement bool) {
 	trig, ok, err := s.threadRule(ctx, ev.ThreadID)
 	if err != nil || !ok || trig.HandToAssistant == 0 {
 		return
 	}
-	h := schedule.HandOff{Kind: "trigger", SourceID: trig.ID, SourceName: trig.Name, ThreadID: ev.ThreadID, BotID: deref(trig.BotID)}
+	th, err := s.st.Q.GetThread(ctx, ev.ThreadID)
+	if err != nil {
+		if !isNoRows(err) {
+			slog.Warn("github: 读取线程失败，结果没有交给助手", "thread", ev.ThreadID, "err", err)
+		}
+		return
+	}
+	h := schedule.HandOff{
+		Kind: "trigger", SourceID: trig.ID, SourceName: trig.Name, ThreadID: ev.ThreadID, BotID: deref(trig.BotID),
+		Restricted: s.restrictedHandOff(ctx, th, ruleOf(trig)),
+	}
 	switch ev.Status {
 	case threads.TurnCompleted:
 		h.Outcome = "completed"
@@ -446,7 +489,10 @@ func (s *Service) handOff(ctx context.Context, ev threads.TurnEvent) {
 		h.Outcome, h.Error = "failed", "outcome_unknown"
 	}
 	if ev.HasText {
-		h.Text = ev.Text
+		h.Text = ev.TextWithin(schedule.HandOffTextRunes)
+	}
+	if supplement {
+		h.Outcome = schedule.OutcomeSupplement
 	}
 	s.cfg.HandOff(ctx, h)
 }
@@ -455,7 +501,14 @@ func (s *Service) handOff(ctx context.Context, ev threads.TurnEvent) {
 func (o turnObserver) StateChanged(ev threads.StateEvent) {
 	if ev.Prev == threads.StateWorking && ev.State != threads.StateWorking {
 		o.s.onThreadLeftWorking(ev.ThreadID)
+		o.AgentReady(ev.ThreadID) // 等这一轮结束的回流马上投
 	}
+}
+
+// AgentReady 实现 threads.ReadyObserver：agent 能收消息了，先前拒收的回流马上再投；队列满时由下一次定时投递补上。
+func (o turnObserver) AgentReady(threadID string) {
+	o.s.retryRejected(func(k outboxKey) bool { return k.threadID == threadID })
+	o.s.enqueue(o.s.flush)
 }
 
 func (turnObserver) InputRequested(threads.InputEvent) {}
@@ -487,6 +540,12 @@ func (s *Service) remind(ctx context.Context, threadID string) {
 		return
 	}
 	if !remindStates[ti.State] || ti.Classification != nil && !remindClasses[*ti.Classification] || ti.Reminders >= maxCompletionReminders {
+		return
+	}
+	// 有评论等着投（含还在合并窗口里的）：先让它开始下一轮，那一轮结束后会再检查
+	if rows, err := s.st.Q.ListDueGithubOutbox(ctx, s.now().Add(s.cfg.Debounce).UnixMilli()); err != nil || slices.ContainsFunc(rows, func(r db.GithubOutbox) bool {
+		return r.ThreadID == threadID && r.Kind != "ci"
+	}) {
 		return
 	}
 	trig, ok, err := s.threadRule(ctx, threadID)
