@@ -135,6 +135,15 @@
 		padding-bottom: 14px;
 	}
 }
+/* 从面板里点开的菜单、冒出的提示用实底：压在变暗模糊的背景上，半透明会发灰 */
+.float-sheet .glass[data-floating]::before {
+	background: var(--panel);
+	-webkit-backdrop-filter: none;
+	backdrop-filter: none;
+}
+[data-theme="dark"] .float-sheet .glass[data-floating]::before {
+	background: oklch(0.3 0.015 230);
+}
 .fs-inner {
 	animation: fs-inner 0.22s cubic-bezier(0.22, 0.9, 0.3, 1);
 }

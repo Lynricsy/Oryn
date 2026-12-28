@@ -74,6 +74,8 @@ export function ClipboardBody({
 				<TextArea
 					rows={3}
 					aria-label={t("deskPanel.clip.toDesktop")}
+					// 已经发到桌面的不算没保存：关掉时不用再问
+					data-draft-kept={sent ? "" : undefined}
 					value={draft}
 					onChange={(e) => {
 						setDraft(e.target.value);

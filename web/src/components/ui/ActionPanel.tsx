@@ -16,6 +16,8 @@ import {
 	useState,
 } from "react";
 import { useTranslation } from "react-i18next";
+import { confirmDiscard } from "../../lib/dialog-draft";
+import { holdsLongEdit } from "../../lib/leave-page";
 import { motionAllowed } from "../../lib/motion";
 import { CardScroll } from "./CardScroll";
 import { Floating } from "./Floating";
@@ -371,6 +373,18 @@ export function ActionSheet({
 			: "bottom";
 		return () => slideAway(host);
 	}, [open]);
+	/** 往下拖和返回也会丢掉写了一半的内容：和关闭钮一样先问 */
+	const leave = (then: () => void) => {
+		const panel = head.current?.closest<HTMLElement>("[role=dialog]");
+		if (!panel || !holdsLongEdit(panel)) {
+			then();
+			return;
+		}
+		panel.style.transform = "";
+		void confirmDiscard(t).then((ok) => {
+			if (ok) then();
+		});
+	};
 	const panelOf = (e: ReactPointerEvent) =>
 		e.currentTarget.closest<HTMLElement>("[role=dialog]");
 	const drop = (e: ReactPointerEvent, cancelled = false) => {
@@ -379,7 +393,7 @@ export function ActionSheet({
 		const far = e.clientY - from.current > 70;
 		from.current = null;
 		panel.style.transition = "";
-		if (far && !cancelled) onClose();
+		if (far && !cancelled) leave(onClose);
 		else panel.style.transform = "";
 	};
 	return (
@@ -417,7 +431,7 @@ export function ActionSheet({
 							type="button"
 							aria-label={t("common.back")}
 							className="fs-round"
-							onClick={onBack}
+							onClick={() => leave(onBack)}
 						>
 							<i>
 								<Icon name="chevronLeft" size={15} />

@@ -109,3 +109,37 @@ test("英文大字号：格子排成行，字不断在词中间", async ({ page 
 	expect(new Set(boxes.map((b) => b.x)).size).toBe(1);
 	expect(boxes.every((b) => b.over <= 0)).toBe(true);
 });
+
+test("剪贴板里写了没发：返回和往下拖都先问，取消后字还在；发过的直接收起", async ({
+	page,
+}) => {
+	await openMore(page);
+	await page.getByTestId("desktop-sheet-clipboard").click();
+	const box = page.getByTestId("desktop-clipboard").getByRole("textbox");
+	await box.pressSequentially("一段要发到桌面的字");
+	const ask = page.getByRole("dialog", { name: /放弃没保存/ });
+	const sheet = page.getByTestId("desktop-sheet");
+	await page.getByRole("dialog").getByRole("button", { name: "返回" }).click();
+	await ask.getByRole("button", { name: "取消" }).click();
+	await expect(box).toHaveValue("一段要发到桌面的字");
+	const pull = async () => {
+		const head = await page.locator(".fs-head").boundingBox();
+		if (!head) throw new Error("没有标题");
+		const x = head.x + head.width / 2;
+		await page.mouse.move(x, head.y + 10);
+		await page.mouse.down();
+		await page.mouse.move(x, head.y + 130, { steps: 6 });
+		await page.mouse.up();
+	};
+	await pull();
+	await ask.getByRole("button", { name: "取消" }).click();
+	await expect(box).toHaveValue("一段要发到桌面的字");
+	await page
+		.getByTestId("desktop-clipboard")
+		.getByRole("button", { name: "发送到桌面" })
+		.click();
+	await expect(page.getByRole("status").getByText("已发送")).toBeVisible();
+	await pull();
+	await expect(ask).toHaveCount(0);
+	await expect(sheet).toHaveCount(0);
+});
