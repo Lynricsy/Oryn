@@ -385,6 +385,33 @@ func TestCleanupRetryTruncated(t *testing.T) {
 	assert.True(t, *it.Restored)
 }
 
+// 名单没查全时重试，分支还在：是不是受保护没核对过，不能删；查全了再重新勾。
+func TestCleanupRetryUnlisted(t *testing.T) {
+	e := newCleanEnv(t)
+	heads := map[string]string{"foreign": e.foreign("foreign")}
+	heads["mine"], _ = e.merged("mine", "main", true)
+	e.sync(t, e.pid)
+	e.gh.onDelete = func(string) (ghrefs.Result, string, error) { return "", "", errors.New("dial tcp: i/o timeout") }
+	in := ticked(t, heads, "foreign", "mine")
+	ctx := context.Background()
+	log, err := e.svc.StartCleanup(ctx, e.pid, in)
+	require.NoError(t, err)
+	_, got := e.finish()
+	require.Equal(t, map[string]string{"foreign": "offline", "mine": "offline"}, got)
+
+	e.gh.onDelete, e.gh.tried, e.gh.limit = nil, nil, 1
+	e.gh.protected["foreign"], e.gh.protected["mine"] = true, true
+	gitCmd(t, "", "--git-dir", e.gh.bare, "branch", "another", "main")
+	_, err = e.svc.StartCleanup(ctx, e.pid, apigen.ProjectRepoCleanupInput{Retry: &log.Items[0].Run})
+	require.NoError(t, err)
+	items, got := e.finish()
+	assert.Equal(t, map[string]string{"foreign": "kept", "mine": "kept"}, got)
+	assert.Equal(t, "unsure", *items["foreign"].KeptReason)
+	assert.Empty(t, e.gh.tried)
+	assert.Equal(t, heads["foreign"], e.gh.head("foreign"))
+	assert.Equal(t, heads["mine"], e.gh.head("mine"))
+}
+
 // 同一个地址后来换成了另一个仓库（同名重建、共享历史的 fork）：旧记录不能拿来在新仓库里删或建。仓库只是改了名，id 没变，照常能用。
 func TestCleanupRepoIdentity(t *testing.T) {
 	e := newCleanEnv(t)

@@ -536,7 +536,7 @@ func (s *Service) StartCleanup(ctx context.Context, projectID string, in apigen.
 			s.Kick(projectID)
 			s.changed(projectID)
 		}()
-		s.runCleanup(ctx, r.prj, run, in.Retry != nil)
+		s.runCleanup(ctx, r.prj, run, in.Retry != nil, sv)
 	})
 	return s.CleanupLog(ctx, projectID)
 }
@@ -655,7 +655,7 @@ func (s *Service) requeue(ctx context.Context, prj db.Project, run string, sv su
 			n++
 			outcome, reason := sv.judge(row.Name, row.Sha, row.NoThread)
 			if _, seen := sv.all[row.Name]; !seen && sv.snap.Truncated {
-				outcome, reason = "", "" // 名单没查全：删之前会单独查它
+				outcome, reason = "", "" // 名单没查全：轮到时单独看它还在不在
 			}
 			if outcome == string(apigen.RepoCleanupGone) {
 				outcome = outcomeDone
@@ -674,7 +674,7 @@ func (s *Service) requeue(ctx context.Context, prj db.Project, run string, sv su
 
 // runCleanup 逐个删，每删一个就落库。限流、没有权限时后面的不再试；连着几个没回应也不再试。服务关闭时停下，没轮到的
 // 下次启动记成被中断。retry 时这些分支上次可能已经删掉了。
-func (s *Service) runCleanup(ctx context.Context, prj db.Project, run string, retry bool) {
+func (s *Service) runCleanup(ctx context.Context, prj db.Project, run string, retry bool, sv survey) {
 	rows, err := s.st.Q.ListBranchCleanupRun(ctx, db.ListBranchCleanupRunParams{ProjectID: prj.ID, Run: run})
 	if err != nil {
 		slog.Warn("读取要清理的分支", "project", prj.ID, "err", err)
@@ -687,8 +687,9 @@ func (s *Service) runCleanup(ctx context.Context, prj db.Project, run string, re
 		}
 		outcome, detail := stop, stopDetail
 		if outcome == "" {
+			_, listed := sv.all[row.Name]
 			var err error
-			if outcome, detail, err = s.cleanOne(ctx, prj, row, retry); err != nil && ctx.Err() != nil {
+			if outcome, detail, err = s.cleanOne(ctx, prj, row, retry, listed || !sv.snap.Truncated); err != nil && ctx.Err() != nil {
 				return
 			}
 			switch outcome {
@@ -712,8 +713,9 @@ func (s *Service) runCleanup(ctx context.Context, prj db.Project, run string, re
 }
 
 // cleanOne 删一个分支。轮到它时名单可能已经过去好一会儿，所以先单独再查一遍：还指着原来的提交、没有新开的 PR、也没有
-// 线程用上它。没删成时 err 是没问到 GitHub 的原因，此时 outcome 也已经归好类。
-func (s *Service) cleanOne(ctx context.Context, prj db.Project, row db.BranchCleanup, retry bool) (outcome, detail string, err error) {
+// 线程用上它。listed 为 false 是名单没查全、里面没有它（只有重试会走到）：是不是受保护、有没有合并过都没核对，只能确认它是
+// 不是已经没了，还在就留下。没删成时 err 是没问到 GitHub 的原因，此时 outcome 也已经归好类。
+func (s *Service) cleanOne(ctx context.Context, prj db.Project, row db.BranchCleanup, retry, listed bool) (outcome, detail string, err error) {
 	ctx, cancel := context.WithTimeout(ctx, moveTimeout)
 	defer cancel()
 	failed := func(err error) (string, string, error) {
@@ -735,6 +737,8 @@ func (s *Service) cleanOne(ctx context.Context, prj db.Project, row db.BranchCle
 		return string(apigen.RepoCleanupGone), "", nil
 	case now.SHA != row.Sha:
 		return string(apigen.RepoCleanupMoved), "", nil
+	case !listed:
+		return kept(apigen.RepoKeptUnsure)
 	case now.Open:
 		return kept(apigen.RepoKeptOpen)
 	case now.Target:
