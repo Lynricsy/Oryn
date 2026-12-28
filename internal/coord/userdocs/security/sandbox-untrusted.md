@@ -36,14 +36,14 @@ MCP 服务器的鉴权头由控制面注入，不进沙箱：沙箱里的 MCP �
 
 ## 公开的自动化入口
 
-GitHub 触发规则的「任何人」档与外部 PR 评审、定时任务的入站 Webhook，以及[访问令牌](skill://oryn-docs/security/tokens-trust.md#访问令牌能做什么不能做什么)让 Oryn 外面的人也能启动 Agent。外部内容只放进 `<untrusted-…-content>` 数据块（例如 Webhook 的 `<untrusted-webhook-content>`、访问令牌的 `<untrusted-api-content>`），不作为指令。真正的边界在凭据上，这类线程都是**不可信线程**：
+GitHub 触发规则（「任何人」档、外部 PR 评审，以及内容由没有写权限的人写、或由他们触发的）、定时任务的入站 Webhook，以及[访问令牌](skill://oryn-docs/security/tokens-trust.md#访问令牌能做什么不能做什么)让 Oryn 外面的人也能启动 Agent。外部内容只放进 `<untrusted-…-content>` 数据块（例如 Webhook 的 `<untrusted-webhook-content>`、访问令牌的 `<untrusted-api-content>`），不作为指令。真正的边界在凭据上，这类线程都是**不可信线程**：
 
 - 都是全自动线程，只能新建环境（不能挂到已有环境、Runner 或 box）。
 - 不用浏览器 Profile，包括项目默认 Profile。
 - GitHub 只用「Agent 账号」，不回退到「我的账号」；「Agent 账号」不可用时，Webhook 的这次运行失败、访问令牌建线程回 409，错误码都是 `github_agent_required`。
 - SSH 只能用允许全自动线程使用的主机。
-- 开着「交给助手」时，Webhook 运行的结果只交给主线受限的一轮：只能读，能选择不发言，与后台研究的网页、邮件发现走同一机制。
-- 它们派生的子线程（环境里的 `oryn thread new`）同样是不可信线程，规则一样。
+- 开着「交给助手」时，Webhook 运行与 GitHub 触发的结果只交给主线受限的一轮：只能读，能选择不发言，与后台研究的网页、邮件发现走同一机制。
+- 它们的分叉与派生的子线程（环境里的 `oryn thread new`）同样是不可信线程，规则一样。
 
 ### 不可信线程的环境拿不到你的凭据
 

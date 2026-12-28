@@ -1263,7 +1263,7 @@ runner 线程与协调宿主不下发任何 GitHub 凭据。我的账号未连�
 
 全自动线程的身份按以下规则决定（Q6）：
 
-- **不可信入口**：「任何人」档（`drivers=anyone`）的规则，以及外部 PR 评审规则（`pull_request_opened`），只用 Agent 账号。Agent 账号未连接或需要重新授权时**不回退**：不建线程，事件记为 `ignored:agent_required`，同时给你发一条通知（「已跳过 GitHub 触发」）。
+- **不可信入口**：「任何人」档（`drivers=anyone`）的规则，外部 PR 评审规则（`pull_request_opened`），以及 issue / PR 的作者或触发的人没有写权限、又不是规则维护者或评审机器人时（如陌生人开的 issue，由主人自己打标签触发的也算；「我的账号」查不了权限、重试后仍查询出错的同样算没有），只用 Agent 账号，线程按不可信建，默认拿不到主人的密钥。要用密钥的活，由自己人另开一条 issue 或线程。逐格的结果见[规则表](github-trust.md)。Agent 账号未连接或需要重新授权时**不回退**：不建线程，事件记为 `ignored:agent_required`，同时给你发一条通知（「没有开线程：需要先连接 Agent 账号」），同一件事一天内只发一次。
 - **其余全自动线程**：设置为 `agent` 且 Agent 账号可用时用它，否则回退到我的账号，并在首条提示词末尾追加一行 `[Oryn: the Agent GitHub account is unavailable, so this automated thread uses the owner's GitHub account instead.]`。设置为 `user` 时一律用我的账号。
 - **定时的入站 Webhook（M31）**：Webhook 触发的运行同样只用 Agent 账号。Agent 账号不可用时这次运行失败（`error = github_agent_required`），不回退到我的账号；同一定时按时与手动触发的运行仍按上一条的规则。
 - 断开 Agent 账号**不会**把设置改回 `user`，Agent 账号未连接时也可以选 `agent`。`mention` 规则只能在 Agent 账号已连接时创建（否则 409 `github_agent_required`）。
@@ -1276,7 +1276,7 @@ runner 线程与协调宿主不下发任何 GitHub 凭据。我的账号未连�
 |`writers_and_author`（默认）|在上一档之外，再加 issue 或 PR 的作者|
 |`anyone`|任何人，但按发送者限流：上一档的人不限，CONTRIBUTOR 每小时 10 次，其余每小时 3 次，超限记为 `ignored:sender_rate_limited`|
 
-Bot 一律不驱动，除非它在规则的「评审机器人」列表里，这时它的发言视为维护者指令，不需要 @。`issues.labeled` 只看打标签的人，与档位无关：我的账号、仓库 owner、规则维护者，或查到写权限的人。每条规则每小时至多建 10 个线程，`issue_opened` 与 `issue_reopened` 共用同一份额度。不论档位，issue 与评论的内容都只放进首条提示词末尾的 `<untrusted-github-content>` 数据块，不作为指令。
+Bot 一律不驱动，除非它在规则的「评审机器人」列表里，这时它的发言视为维护者指令，不需要 @。这个列表只认 GitHub 标为 Bot 的账号，用普通账号跑的机器人加进「维护者」。`issues.labeled` 只看打标签的人，与档位无关：我的账号、仓库 owner、规则维护者，或查到写权限的人。每条规则每小时至多建 10 个线程，`issue_opened` 与 `issue_reopened` 共用同一份额度。不论档位，issue 与评论的内容都只放进 `<untrusted-github-content>` 数据块，并写明作者与仓库的关系；没有确认到写权限的人写的标为外部内容。
 
 ### 事件来源与额度
 

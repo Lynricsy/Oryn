@@ -511,16 +511,31 @@ func (s *Service) writeFiles(id string, files map[string][]byte) error {
 		return err
 	}
 	for sha, data := range files {
-		// 先写临时文件再改名：中途断电不会留下半张同名的图
-		tmp := filepath.Join(dir, sha+".tmp")
-		if err := os.WriteFile(tmp, data, 0o600); err != nil {
-			return err
-		}
-		if err := os.Rename(tmp, filepath.Join(dir, sha)); err != nil {
+		if err := WriteFile(filepath.Join(dir, sha), data); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// WriteFile 先写同目录的临时文件再改名（0600）：中途退出不会留下半张同名的图。
+// 临时文件每次各用各的：文件名是内容哈希，两张一样的图可能同时写同一个 path。
+func WriteFile(path string, data []byte) error {
+	f, err := os.CreateTemp(filepath.Dir(path), ".tmp-*")
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(data)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(f.Name(), path)
+	}
+	if err != nil {
+		_ = os.Remove(f.Name())
+	}
+	return err
 }
 
 // Run 定时永久删除过期的角色，直到 ctx 取消。

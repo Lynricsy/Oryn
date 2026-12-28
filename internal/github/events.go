@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"math"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -230,6 +231,7 @@ func (s *Service) recoverPending(ctx context.Context) {
 	for guid, at := range s.retryAt {
 		if !now.Before(at.Add(deliveryRetention)) {
 			delete(s.retryAt, guid) // 行早已被保留期清理删掉
+			s.leaveLocked(guid)
 		}
 	}
 	s.qmu.Unlock()
@@ -289,11 +291,21 @@ func (s *Service) process(ctx context.Context, guid, event string) {
 		return
 	}
 	var head struct {
-		Action string `json:"action"`
+		Action      string      `json:"action"`
+		Repository  repoPayload `json:"repository"`
+		Issue       struct{ Number int64 }
+		PullRequest struct{ Number int64 } `json:"pull_request"`
 	}
 	if err := json.Unmarshal(body, &head); err != nil {
 		s.finish(ctx, guid, "error:"+clip("invalid payload: "+err.Error(), 200))
 		return
+	}
+	subject := subjectKey{head.Repository.ID, max(head.Issue.Number, head.PullRequest.Number)}
+	if !orderedEvents[event] {
+		subject = subjectKey{}
+	}
+	if s.behind(subject, guid, event) {
+		return // 保持 pending，前面的处理完再来
 	}
 	outcome, err := h(ctx, head.Action, body)
 	if err == nil {
@@ -303,7 +315,7 @@ func (s *Service) process(ctx context.Context, guid, event string) {
 	if ctx.Err() != nil {
 		return // 停机中：保持 pending，重启后恢复
 	}
-	if retryable(err) {
+	if retryable(err) || errors.Is(err, errUnverified) {
 		n, berr := s.st.Q.BumpGithubDeliveryAttempts(ctx, guid)
 		if berr != nil {
 			slog.Warn("github: 记录投递重试次数失败", "guid", guid, "err", berr)
@@ -313,9 +325,24 @@ func (s *Service) process(ctx context.Context, guid, event string) {
 			wait := deliveryRetryBase << min(n-1, 10)
 			s.qmu.Lock()
 			s.retryAt[guid] = s.now().Add(wait)
+			if subject.number != 0 && len(s.waiting[subject]) == 0 {
+				if s.waiting == nil {
+					s.waiting = map[subjectKey][]waitingDelivery{}
+				}
+				s.waiting[subject] = []waitingDelivery{{guid, event}}
+			}
 			s.qmu.Unlock()
 			slog.Info("github: 投递处理失败，稍后重试", "guid", guid, "event", event, "attempts", n, "wait", wait, "err", err)
 			return
+		}
+		if errors.Is(err, errUnverified) { // 一直查不到作者的权限：按外部处理，不丢掉事件
+			if outcome, err = h(withLastTry(ctx), head.Action, body); err == nil {
+				s.finish(ctx, guid, outcome)
+				return
+			}
+			if ctx.Err() != nil {
+				return
+			}
 		}
 	}
 	slog.Warn("github: 投递处理失败", "guid", guid, "event", event, "err", err)
@@ -323,12 +350,57 @@ func (s *Service) process(ctx context.Context, guid, event string) {
 }
 
 func (s *Service) finish(ctx context.Context, guid, outcome string) {
-	s.qmu.Lock()
-	delete(s.retryAt, guid)
-	s.qmu.Unlock()
 	if err := s.st.Q.FinishGithubDelivery(ctx, db.FinishGithubDeliveryParams{Outcome: outcome, Guid: guid}); err != nil && ctx.Err() == nil {
 		slog.Warn("github: 写回投递结果失败", "guid", guid, "err", err)
 	}
+	s.qmu.Lock()
+	delete(s.retryAt, guid)
+	next, ok := s.leaveLocked(guid)
+	s.qmu.Unlock()
+	if ok {
+		s.enqueueDelivery(next.guid, next.event)
+	}
+}
+
+// orderedEvents 是同一个 issue / PR 上必须按先后处理的事件：前一条还在重试时，后一条（如「刚才那条不做了」）不能先生效。
+var orderedEvents = map[string]bool{"issues": true, "issue_comment": true, "pull_request_review": true, "pull_request_review_comment": true}
+
+// subjectKey 是事件所在的 issue / PR；number 为 0 表示不排队。
+type subjectKey struct{ repoID, number int64 }
+
+type waitingDelivery struct{ guid, event string }
+
+// behind 报告同一个 issue / PR 前面还有没处理完的事件；有时把这条排到它后面。
+func (s *Service) behind(k subjectKey, guid, event string) bool {
+	s.qmu.Lock()
+	defer s.qmu.Unlock()
+	line := s.waiting[k]
+	if k.number == 0 || len(line) == 0 || line[0].guid == guid {
+		return false
+	}
+	if !slices.ContainsFunc(line, func(w waitingDelivery) bool { return w.guid == guid }) {
+		s.waiting[k] = append(line, waitingDelivery{guid, event})
+	}
+	s.retryAt[guid] = s.retryAt[line[0].guid]
+	return true
+}
+
+// leaveLocked 把处理完的（或行已被清理的）事件移出排队；它原来排在最前时返回接着处理的一条。调用方持有 s.qmu。
+func (s *Service) leaveLocked(guid string) (next waitingDelivery, ok bool) {
+	for k, line := range s.waiting {
+		i := slices.IndexFunc(line, func(w waitingDelivery) bool { return w.guid == guid })
+		if i < 0 {
+			continue
+		}
+		if line = slices.Delete(line, i, i+1); len(line) == 0 {
+			delete(s.waiting, k)
+			return next, false
+		}
+		s.waiting[k] = line
+		delete(s.retryAt, line[0].guid)
+		return line[0], i == 0
+	}
+	return next, false
 }
 
 // clip 把字符串截到至多 n 个字符。
@@ -361,6 +433,7 @@ func (s *Service) Run(ctx context.Context) {
 			}
 		}
 	}
+	s.recoverPending(ctx) // 上次没处理完的先入队，排在启动后新来的前面
 	go func() {
 		defer func() { done <- struct{}{} }()
 		for {
@@ -384,12 +457,16 @@ func (s *Service) Run(ctx context.Context) {
 	})
 	go loop(restPollInterval, false, s.pollWatches)
 	go loop(pullRecheckInterval, false, s.recheckPulls) // 不在启动时跑：停机期间的事件先由 pollHooks 补上
-	go loop(s.cfg.FlushInterval, false, s.flush)
+	go loop(s.cfg.FlushInterval, false, func(ctx context.Context) {
+		s.flush(ctx)
+		s.tellHeldOver(ctx, false)
+	})
 	go loop(time.Hour, true, s.cleanup)
 	go loop(scanInterval, false, s.scan)
 	for range loops {
 		<-done
 	}
+	s.tellHeldOver(context.WithoutCancel(ctx), true) // 还没说的总数只在内存里
 }
 
 // cleanup 是每小时的清理：过期的一次性 state、超过保留期的投递记录、已投递的回流行、自身写入记录与审计、按人限流记录、

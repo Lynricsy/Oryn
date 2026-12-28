@@ -652,10 +652,13 @@ export const Composer = memo(function Composer({
 	}, [insert, threadId]);
 
 	// 重新挂载后尽力恢复卸载时的光标与焦点；卸载时（DOM 还在）记下它们
+	const lateSelection = useRef<{ start: number; end: number } | null>(null);
 	useLayoutEffect(() => {
 		const el = ref.current;
 		if (!el) return;
-		const sel = getComposerDraft(threadId).selection;
+		const { selection: sel, text: now } = getComposerDraft(threadId);
+		// 首页交接的字在同一次提交里才写进草稿，等它显示出来再放光标
+		lateSelection.current = sel && el.value !== now ? sel : null;
 		if (sel) {
 			const idle =
 				document.activeElement === null ||
@@ -666,13 +669,21 @@ export const Composer = memo(function Composer({
 		return () => {
 			patchComposerDraft(threadId, {
 				selection: {
-					start: el.selectionStart,
-					end: el.selectionEnd,
+					start: lateSelection.current?.start ?? el.selectionStart,
+					end: lateSelection.current?.end ?? el.selectionEnd,
 					focused: document.activeElement === el,
 				},
 			});
 		};
 	}, [threadId]);
+
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 正文显示出来那一刻
+	useLayoutEffect(() => {
+		const sel = lateSelection.current;
+		if (!sel || ref.current?.value !== getComposerDraft(threadId).text) return;
+		lateSelection.current = null;
+		ref.current.setSelectionRange(sel.start, sel.end);
+	}, [text]);
 
 	const sentAt = useRef(Number.NEGATIVE_INFINITY);
 	useGrowingInput(

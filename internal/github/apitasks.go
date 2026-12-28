@@ -182,6 +182,7 @@ func (s *Service) Triage(ctx context.Context, repo string, number int64, ruleID 
 	}
 	ev := triggerEvent{
 		event: evIssueOpened, repoID: repoID, repo: full, issue: issue, sender: sender{Login: user.Login, Type: "User"},
+		manual: true,
 	}
 	// 同 onIssues：作者关系只在发送者就是作者时可用
 	if strings.EqualFold(user.Login, issue.User.Login) {
@@ -199,7 +200,7 @@ func (s *Service) Triage(ctx context.Context, repo string, number int64, ruleID 
 		}
 		return row.ThreadID, nil
 	case "ignored:agent_required":
-		return "", errf("github_agent_required", "this trigger needs the Agent GitHub account, which is not connected or needs re-authorization")
+		return "", errf("github_agent_required", "the issue was written by someone without confirmed write access (or the trigger accepts anyone), so its thread needs the Agent GitHub account, which is not connected or needs re-authorization")
 	}
 	return "", &Error{Status: http.StatusConflict, Code: "conflict", Message: "triage skipped: " + strings.TrimPrefix(outcome, "ignored:")}
 }
