@@ -13370,15 +13370,15 @@ export interface components {
         };
         ProjectRepoKeptBranches: {
             /**
-             * @description `used` = 有线程在用；`unsure` = 查不清有没有线程在用；`open` = 开着 PR；`target` = 别的 PR 要合进它；`ahead` = 合并后又有新提交；`elsewhere` = 合进了别的分支；`closed` = PR 关了没合并；`unmerged` = 没合并；`unrelated` = 和基线没有共同历史；`syncing` = 刚有变动，Oryn 还没同步下来
+             * @description `used` = 有线程在用；`unsure` = 没查出来有没有线程在用，可以重新查；`archived` = 做它的线程归档了，不知道还有没有没推送的；`open` = 开着 PR；`target` = 别的 PR 要合进它；`ahead` = 合并后又有新提交；`elsewhere` = 合进了别的分支；`closed` = PR 关了没合并；`unmerged` = 没合并；`unrelated` = 和基线没有共同历史；`syncing` = 刚有变动，Oryn 还没同步下来
              * @enum {string}
              */
-            reason: "used" | "unsure" | "open" | "target" | "ahead" | "elsewhere" | "closed" | "unmerged" | "unrelated" | "syncing";
+            reason: "used" | "unsure" | "archived" | "open" | "target" | "ahead" | "elsewhere" | "closed" | "unmerged" | "unrelated" | "syncing";
             branches: components["schemas"]["ProjectRepoKeptBranch"][];
         };
         ProjectRepoKeptBranch: {
             name: string;
-            /** @description 在用它的线程；只有 `used` 与 `unsure` 可能带 */
+            /** @description 在用它的线程；只有 `used` 与 `archived` 带 */
             thread?: components["schemas"]["ProjectRepoThreadRef"];
         };
         ProjectRepoThreadRef: {

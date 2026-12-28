@@ -254,7 +254,7 @@ func TestCleanupSurvey(t *testing.T) {
 	assert.True(t, out.Supported && out.CanDelete)
 	assert.Equal(t, []string{"away", "newer", "ok"}, can, "最近合并的在前")
 	assert.Equal(t, []string{"orphan"}, untracked(out), "线程删了就没有记录，单独列")
-	assert.Equal(t, map[string]string{"used": "used", "dirty": "used", "unpushed": "used", "borrowed": "used", "reused": "used", "lent": "used", "stale": "unsure",
+	assert.Equal(t, map[string]string{"used": "used", "dirty": "used", "unpushed": "used", "borrowed": "used", "reused": "used", "lent": "used", "stale": "archived",
 		"reopened": "open", "base-of": "target", "nested": "elsewhere", "ahead": "ahead", "wip": "unmerged", "closed": "closed",
 		"heavy/base": "unrelated", "late": "syncing"}, kept, "默认分支与受保护的分支两边都不出现")
 	for _, k := range out.Kept {
@@ -685,6 +685,60 @@ func TestCleanupNoThreadUnknown(t *testing.T) {
 		assert.Equal(t, map[string]string{"mine": "unsure", "away": "unsure", "elsewhere": "unsure", "pushed": "unsure", "credited": "unsure", "unnamed": "unsure"}, kept, table)
 		e.exec(t, `ALTER TABLE hidden RENAME TO `+table)
 	}
+}
+
+// 归档的线程不知道推没推完：单独的原因，带上那条线程。同时又没查全的归「没查出来」，那才值得重新查。
+func TestCleanupArchivedOrUnsure(t *testing.T) {
+	e := newCleanEnv(t)
+	head, stale := e.merged("stale", "main", true)
+	e.work(stale, "stale", 0, "pushed", 5) // 采样之后没再核对过
+	_, never := e.merged("never", "main", true)
+	e.exec(t, `DELETE FROM thread_work_states WHERE thread_id = ?`, never)
+	e.merged("done", "main", true)
+	e.foreign("old")
+	e.sync(t, e.pid)
+	threads := func(out apigen.ProjectRepoCleanup) map[string]string {
+		m := map[string]string{}
+		for _, k := range out.Kept {
+			for _, b := range k.Branches {
+				if b.Thread != nil {
+					m[b.Name] = b.Thread.ID
+				}
+			}
+		}
+		return m
+	}
+	out, can, kept := e.list()
+	assert.Equal(t, []string{"done"}, can)
+	assert.Equal(t, map[string]string{"stale": "archived", "never": "archived"}, kept)
+	assert.Equal(t, map[string]string{"stale": stale, "never": never}, threads(out))
+
+	_, err := e.svc.StartCleanup(context.Background(), e.pid, ticked(t, map[string]string{"stale": head}, "stale"))
+	require.NoError(t, err)
+	items, got := e.finish()
+	assert.Equal(t, map[string]string{"stale": "kept"}, got, "绕过界面也不删")
+	assert.Equal(t, "archived", *items["stale"].KeptReason)
+	assert.Empty(t, e.gh.tried)
+
+	e.exec(t, `UPDATE projects SET github_repo_id = NULL WHERE id = ?`, e.pid)
+	_, _, kept = e.list()
+	assert.Equal(t, "unsure", kept["stale"], "PR 与线程的关联也没查全")
+	e.exec(t, `UPDATE projects SET github_repo_id = ? WHERE id = ?`, int64(widgetsRepoID), e.pid)
+	e.exec(t, `ALTER TABLE thread_commits RENAME TO hidden`)
+	_, can, kept = e.list()
+	assert.Empty(t, can)
+	assert.Equal(t, map[string]string{"stale": "unsure", "never": "unsure", "done": "unsure", "old": "unsure"}, kept, "查询出错")
+	e.exec(t, `ALTER TABLE hidden RENAME TO thread_commits`)
+
+	// 旧采样没有分支名、提交又没记全：它可能停在没有记录的那个上
+	e.exec(t, `UPDATE thread_work_states SET branch = NULL, commits_truncated = 1 WHERE thread_id = ?`, stale)
+	out, _, kept = e.list()
+	assert.Empty(t, untracked(out))
+	assert.Equal(t, "archived", kept["old"])
+	assert.Equal(t, stale, threads(out)["old"])
+	e.exec(t, `UPDATE threads SET archived_at = NULL WHERE id = ?`, stale)
+	_, _, kept = e.list()
+	assert.Equal(t, "unsure", kept["old"], "没归档的下次采样就清楚了")
 }
 
 // 没有线程记录的要逐个写明才删；写明了也只放开这一条，别的原因照样拦。删掉的能恢复，恢复后还在这一组。

@@ -440,6 +440,33 @@ describe("清理分支", () => {
 		expect(screen.getByLabelText(first)).not.toBeChecked();
 	});
 
+	it("归档的线程不知道推没推完：不当成没查出来，不给重试，能点到那条线程", async () => {
+		patch = (v) => ({
+			...v,
+			branches: [],
+			kept: [
+				{
+					reason: "archived",
+					branches: [
+						{ name: "feat/old", thread: { id: "T-old", title: "旧线程" } },
+					],
+				},
+			],
+		});
+		mount("branches?clean=1");
+		await screen.findByText("没有可以清理的分支");
+		expect(screen.queryByText("没查到哪些分支还在用")).toBeNull();
+		expect(screen.queryByRole("button", { name: "重试" })).toBeNull();
+		fireEvent.click(
+			screen.getByRole("button", { name: "归档的线程可能还有没推的" }),
+		);
+		expect(screen.queryByRole("checkbox")).toBeNull();
+		expect(screen.getByRole("link", { name: "旧线程" })).toHaveAttribute(
+			"href",
+			"/t/T-old",
+		);
+	});
+
 	it("真的没有可清的：才写没有可以清理的分支，不给重试", async () => {
 		patch = (v) => ({ ...v, branches: [] });
 		mount("branches?clean=1");

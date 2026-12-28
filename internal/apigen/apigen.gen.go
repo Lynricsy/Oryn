@@ -5687,6 +5687,7 @@ func (e ProjectRepoErrorCode) Valid() bool {
 // Defines values for ProjectRepoKeptBranchesReason.
 const (
 	RepoKeptAhead     ProjectRepoKeptBranchesReason = "ahead"
+	RepoKeptArchived  ProjectRepoKeptBranchesReason = "archived"
 	RepoKeptClosed    ProjectRepoKeptBranchesReason = "closed"
 	RepoKeptElsewhere ProjectRepoKeptBranchesReason = "elsewhere"
 	RepoKeptOpen      ProjectRepoKeptBranchesReason = "open"
@@ -5702,6 +5703,8 @@ const (
 func (e ProjectRepoKeptBranchesReason) Valid() bool {
 	switch e {
 	case RepoKeptAhead:
+		return true
+	case RepoKeptArchived:
 		return true
 	case RepoKeptClosed:
 		return true
@@ -21971,7 +21974,7 @@ type ProjectRepoErrorCode string
 type ProjectRepoKeptBranch struct {
 	Name string `json:"name"`
 
-	// Thread 在用它的线程；只有 `used` 与 `unsure` 可能带
+	// Thread 在用它的线程；只有 `used` 与 `archived` 带
 	Thread *ProjectRepoThreadRef `json:"thread,omitempty"`
 }
 
@@ -21979,11 +21982,11 @@ type ProjectRepoKeptBranch struct {
 type ProjectRepoKeptBranches struct {
 	Branches []ProjectRepoKeptBranch `json:"branches"`
 
-	// Reason `used` = 有线程在用；`unsure` = 查不清有没有线程在用；`open` = 开着 PR；`target` = 别的 PR 要合进它；`ahead` = 合并后又有新提交；`elsewhere` = 合进了别的分支；`closed` = PR 关了没合并；`unmerged` = 没合并；`unrelated` = 和基线没有共同历史；`syncing` = 刚有变动，Oryn 还没同步下来
+	// Reason `used` = 有线程在用；`unsure` = 没查出来有没有线程在用，可以重新查；`archived` = 做它的线程归档了，不知道还有没有没推送的；`open` = 开着 PR；`target` = 别的 PR 要合进它；`ahead` = 合并后又有新提交；`elsewhere` = 合进了别的分支；`closed` = PR 关了没合并；`unmerged` = 没合并；`unrelated` = 和基线没有共同历史；`syncing` = 刚有变动，Oryn 还没同步下来
 	Reason ProjectRepoKeptBranchesReason `json:"reason"`
 }
 
-// ProjectRepoKeptBranchesReason `used` = 有线程在用；`unsure` = 查不清有没有线程在用；`open` = 开着 PR；`target` = 别的 PR 要合进它；`ahead` = 合并后又有新提交；`elsewhere` = 合进了别的分支；`closed` = PR 关了没合并；`unmerged` = 没合并；`unrelated` = 和基线没有共同历史；`syncing` = 刚有变动，Oryn 还没同步下来
+// ProjectRepoKeptBranchesReason `used` = 有线程在用；`unsure` = 没查出来有没有线程在用，可以重新查；`archived` = 做它的线程归档了，不知道还有没有没推送的；`open` = 开着 PR；`target` = 别的 PR 要合进它；`ahead` = 合并后又有新提交；`elsewhere` = 合进了别的分支；`closed` = PR 关了没合并；`unmerged` = 没合并；`unrelated` = 和基线没有共同历史；`syncing` = 刚有变动，Oryn 还没同步下来
 type ProjectRepoKeptBranchesReason string
 
 // ProjectRepoLfs 文件是 Git LFS 指针（M24）；此时条目的 size 是对象的真实大小，oid 仍是指针 blob 的 sha

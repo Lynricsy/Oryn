@@ -313,7 +313,7 @@ export function CleanPage({
 			truncated={data.truncated}
 		/>
 	);
-	// 查不清有没有线程在用的：能重试，也不能说成「没有可以清理的」
+	// 没查出来有没有线程在用的：能重试，也不能说成「没有可以清理的」。归档线程说不清的（archived）再查也一样，不算
 	const unsure = data.kept.some((k) => k.reason === "unsure");
 	if (can.length + loose.length === 0)
 		return (
