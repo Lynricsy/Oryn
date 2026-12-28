@@ -73,7 +73,7 @@ export function ApprovalParams({
 				{label}
 			</summary>
 			<div className="[&_.md-code]:mb-0 [&_pre]:whitespace-pre-wrap [&_pre]:[overflow-wrap:anywhere]">
-				<CodeBlock code={text} lang={lang} />
+				<CodeBlock code={text} lang={lang} whole />
 			</div>
 		</details>
 	);

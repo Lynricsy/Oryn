@@ -727,36 +727,72 @@ type apiConfirmArgs struct {
 }
 
 func (s *Service) apiConfirmReq(ctx context.Context, op string, rt apiRoute, pol opPolicy, req apiRequest, args json.RawMessage, auditThread string) confirmReq {
-	label := s.apiTargetLabel(ctx, rt, req)
-	targetLabel, title := apiOpLabel(rt), "Allow the assistant to run "+op+"?"
-	if label != "" {
-		targetLabel += " · " + label
-		title = "Allow the assistant to run " + op + " on " + label + "?"
+	en, key := s.st.OwnerEnglish(ctx), apiOpKey(op, req)
+	label := apiOpName(key, rt, en)
+	if target := s.apiTargetLabel(ctx, rt, req, en); target != "" {
+		label += " · " + target
 	}
-	// 中文正文不写内部操作名：标题已是操作的中文名
-	en := s.st.OwnerEnglish(ctx)
-	lines := []string{rt.Method + " " + req.path}
-	if en {
-		lines[0] = op + " — " + lines[0]
+	// 正文不写接口名与请求地址：地址在卡面的「详情」里
+	note := policyNoteEN[key]
+	if !en {
+		note = policyNoteZH[key]
 	}
-	if req.redacted != "" && req.redacted != "{}" {
-		lines = append(lines, req.redacted)
+	shown := shownArgs(rt, pol, req.redacted)
+	card := s.apiCard(op, key, rt, pol, req, label, shown)
+	skip := map[string]bool{}
+	if op == opPublishArtifact { // publishFacts 已经写了
+		skip = map[string]bool{"access": true, "version": true, "follow": true}
 	}
-	if note := pol.Note; note != "" {
-		if !en {
-			note = cmp.Or(policyNoteZH[op], note)
-		}
-		lines = append(lines, note)
+	var rows []confirmFact
+	if card.Diff == nil { // 改配置文件的有前后对比
+		rows = apiArgWriter{s, ctx, en}.rows(shown, skip)
+	}
+	short, long := splitArgs(rows, en)
+	card.Facts = append(card.Facts, short...)
+	card.withParams(long)
+	var lines []string
+	if l := cmp.Or(note, pol.Note); l != "" {
+		lines = append(lines, l)
+	}
+	for _, f := range short {
+		lines = append(lines, argLine(f, en, " "))
+	}
+	if long != "" {
+		lines = append(lines, long)
 	}
 	return confirmReq{
-		Action: actionAPICall, Target: op + " " + req.path, TargetLabel: targetLabel, Title: title,
-		Summary: strings.Join(lines, "\n"), AuditThread: auditThread, Args: apiConfirmArgs{Op: op, Args: args},
-		Card: s.apiCard(op, rt, pol, req, targetLabel),
+		Action: actionAPICall, Target: op + " " + req.path, TargetLabel: label, Title: label + "?",
+		Summary: strings.Join(lines, "\n"), AuditThread: auditThread, AuditSummary: req.summary(op), Args: apiConfirmArgs{Op: op, Args: args},
+		Card: card,
 	}
 }
 
-// apiOpLabel 是确认卡上操作的中文名：OpenAPI 的 summary 去掉括注与补充说明（第一个「（」「(」「：」「；」「。」「，」之前）
-// 和反引号；剩不下时按方法给一个中文动词加路径。
+// shownArgs 是打码后的参数 JSON，卡面按它列键值，原文在「详情」里：路径参数与 NeedQuery 已写进标题与说明，不再列；只剩请求体时去掉外面那层。
+// 没有别的参数时为空串。
+func shownArgs(rt apiRoute, pol opPolicy, redacted string) string {
+	var args map[string]json.RawMessage
+	if json.Unmarshal([]byte(redacted), &args) != nil {
+		return ""
+	}
+	for _, p := range rt.PathParams {
+		delete(args, p.Name)
+	}
+	delete(args, pol.NeedQuery)
+	body, ok := args["body"]
+	switch {
+	case len(args) == 0:
+		return ""
+	case ok && len(args) == 1:
+		if s := string(body); s != "{}" {
+			return s
+		}
+		return ""
+	}
+	return jsonText(args)
+}
+
+// apiOpLabel 是 apiOpNames 漏写时的中文名：OpenAPI 的 summary 去掉括注与补充说明（第一个「（」「(」「：」「；」「。」「，」之前）
+// 和反引号；剩不下时只说是一项操作。
 func apiOpLabel(rt apiRoute) string {
 	s := rt.Summary
 	if i := strings.IndexAny(s, "（(：；。，;"); i >= 0 {
@@ -765,8 +801,7 @@ func apiOpLabel(rt apiRoute) string {
 	if s = strings.TrimSpace(strings.ReplaceAll(s, "`", "")); s != "" {
 		return s
 	}
-	verb := map[string]string{http.MethodGet: "读取", http.MethodPost: "执行", http.MethodPut: "修改", http.MethodPatch: "修改", http.MethodDelete: "删除"}[rt.Method]
-	return cmp.Or(verb, "执行") + " " + rt.Path
+	return "一项 Oryn 操作"
 }
 
 // 改全局 Agent 配置单个文件的两个操作：卡面给出改动前后的对比。
@@ -775,24 +810,18 @@ const (
 	opDeleteAgentConfigFile = "deleteAgentConfigFile"
 )
 
-// apiCard 是 api_call 确认卡的卡面：操作、请求行、策略说明与打码后的参数；改全局 Agent 配置文件时另附前后对比
+// apiCard 是 api_call 确认卡的卡面：操作、策略说明与原始请求（客户端收在「详情」里）；参数的键值由调用方加；改全局 Agent 配置文件时另附前后对比
 // （当前内容读自全局配置，密钥类值打码）。
-func (s *Service) apiCard(op string, rt apiRoute, pol opPolicy, req apiRequest, targetLabel string) *confirmCard {
-	card := &confirmCard{Kind: cardAPICall, Object: targetLabel, Reason: reasonAPISensitive}
+func (s *Service) apiCard(op, key string, rt apiRoute, pol opPolicy, req apiRequest, label, shown string) *confirmCard {
+	card := &confirmCard{Kind: cardAPICall, Object: label, Reason: reasonAPISensitive}
 	note := pol.Note
 	if pol.Class == opWrite { // ConfirmWhen 命中才走到确认卡
 		card.Reason, note = reasonAPICondition, cmp.Or(pol.ConfirmNote, note)
 	}
-	card.Facts = fact("request", rt.Method+" "+req.path)
+	card.Facts = fact("request", rawRequest(rt.Method, req.path, shown))
 	if note != "" {
 		// 策略说明是英文：以操作名作代码，客户端有译文时显示译文
-		card.Facts = append(card.Facts, confirmFact{Key: "note", Value: note, Code: op})
-	}
-	if req.redacted != "" && req.redacted != "{}" {
-		var buf bytes.Buffer
-		if json.Indent(&buf, []byte(req.redacted), "", "  ") == nil {
-			card.withParams(buf.String())
-		}
+		card.Facts = append(card.Facts, confirmFact{Key: "note", Value: note, Code: key})
 	}
 	if op != opPutAgentConfigFile && op != opDeleteAgentConfigFile {
 		return card
@@ -820,46 +849,138 @@ func (s *Service) apiCard(op string, rt apiRoute, pol opPolicy, req apiRequest, 
 	return card
 }
 
-// apiTargetLabel 是确认卡上的目标标签：线程、项目、Space 的 id 换成「名字 (id)」（查不到就用 id），其余 path 参数用原值，
-// 多个用 " / " 连接。
-func (s *Service) apiTargetLabel(ctx context.Context, rt apiRoute, req apiRequest) string {
-	segs := strings.Split(strings.TrimPrefix(rt.Path, "/"), "/")
-	kind := ""
-	if len(segs) > 2 {
-		kind = segs[2] // api / v1 / <kind>
-	}
+// apiValueNames 是取值固定的 path 参数的叫法（中文、英文）。
+var apiValueNames = map[string][2]string{
+	"endpoints/embed": {"嵌入", "Embedding"}, "endpoints/rerank": {"重排", "Rerank"},
+	"identities/user": {"我的账号", "My account"}, "identities/agent": {"Agent 账号", "Agent account"},
+}
+
+// apiTargetLabel 是确认卡上的目标：能查到名字的只写名字（编号在「详情」的请求地址里），查不到的用原值，多个用 " / " 连接。
+func (s *Service) apiTargetLabel(ctx context.Context, rt apiRoute, req apiRequest, en bool) string {
+	segs := strings.Split(strings.TrimPrefix(rt.Path, "/api/v1/"), "/")
 	parts := make([]string, 0, len(rt.PathParams))
-	for _, p := range rt.PathParams {
-		v := req.pathVals[p.Name]
-		if p.Name == "kind" { // exclusions/{kind}/{targetId}
-			kind = v + "s"
+	kind := ""
+	for i, seg := range segs {
+		name, ok := strings.CutPrefix(seg, "{")
+		if !ok {
+			kind = seg
+			continue
 		}
-		if p.Name == "id" || p.Name == "targetId" {
-			if name := s.apiObjectName(ctx, kind, v); name != "" {
-				v = name + " (" + v + ")"
+		v := req.pathVals[strings.TrimSuffix(name, "}")]
+		if kind == "exclusions" { // exclusions/{kind}/{targetId}
+			kind = v + "s"
+			continue
+		}
+		if n, ok := apiValueNames[segs[i-1]+"/"+v]; ok {
+			v = n[0]
+			if en {
+				v = n[1]
 			}
 		}
-		parts = append(parts, v)
+		parts = append(parts, cmp.Or(s.apiObjectName(ctx, kind, v, req.pathVals["id"]), v))
 	}
 	return strings.Join(parts, " / ")
 }
 
-func (s *Service) apiObjectName(ctx context.Context, kind, id string) string {
+// apiObjectName 查 path 里 kind 段后面那个 id 的名字，查不到为空串；parent 是路径上的 {id}。
+func (s *Service) apiObjectName(ctx context.Context, kind, id, parent string) string {
+	name, err := "", error(nil)
 	switch kind {
 	case "threads":
-		if t, err := s.st.Q.GetThread(ctx, id); err == nil {
-			return store.DisplayTitle(t.Title)
-		}
-	case "projects":
-		if p, err := s.st.Q.GetProject(ctx, id); err == nil {
-			return p.Name
-		}
+		var t db.Thread
+		t, err = s.st.Q.GetThread(ctx, id)
+		name = store.DisplayTitle(t.Title)
+	case "sources": // owner-memory/sources/{id}：来源就是线程或对话
+		return s.apiObjectName(ctx, "threads", id, parent)
+	case "projects", "links":
+		var p db.Project
+		p, err = s.st.Q.GetProject(ctx, id)
+		name = p.Name
 	case "spaces":
-		if sp, err := s.st.Q.GetSpace(ctx, id); err == nil {
-			return sp.Name
+		var sp db.Space
+		sp, err = s.st.Q.GetSpace(ctx, id)
+		name = sp.Name
+	case "todos":
+		var td db.ProjectTodo
+		td, err = s.st.Q.GetProjectTodo(ctx, db.GetProjectTodoParams{ID: id, ProjectID: parent})
+		name = td.Text
+	case "schedules":
+		var sc db.Schedule
+		sc, err = s.st.Q.GetSchedule(ctx, id)
+		name = sc.Name
+	case "artifacts":
+		var a db.Artifact
+		a, err = s.st.Q.GetArtifact(ctx, id)
+		name = a.Title
+	case "attachments":
+		var a db.Attachment
+		a, err = s.st.Q.GetAttachment(ctx, id)
+		name = a.Name
+	case "files":
+		var f db.AssistantFile
+		f, err = s.st.Q.GetAssistantFile(ctx, id)
+		name = f.Name
+	case "hosts":
+		var h db.SshHost
+		h, err = s.st.Q.GetSshHost(ctx, id)
+		name = h.Name
+	case "keys":
+		var k db.SshKey
+		k, err = s.st.Q.GetSshKey(ctx, id)
+		name = k.Name
+	case "notification-channels":
+		var c db.NotificationChannel
+		c, err = s.st.Q.GetNotificationChannel(ctx, id)
+		name = c.Name
+	case "browser-profiles":
+		var p db.BrowserProfile
+		p, err = s.st.Q.GetBrowserProfile(ctx, id)
+		name = p.Name
+	case "triggers":
+		var t db.GithubTrigger
+		t, err = s.st.Q.GetGithubTrigger(ctx, id)
+		name = t.Name
+	case "bots":
+		var b db.Bot
+		b, err = s.st.Q.GetBot(ctx, id)
+		name = botName(b)
+	case "topics":
+		var tp db.OwnerMemoryTopic
+		tp, err = s.st.Q.GetOwnerMemoryTopic(ctx, id)
+		name = tp.Name
+	case "boxes":
+		var b db.Box
+		b, err = s.st.Q.GetBox(ctx, id)
+		name = b.Name
+	case "providers", "runners": // runner 的编号就是它的节点编号
+		var p db.Provider
+		p, err = s.st.Q.GetProvider(ctx, id)
+		name = p.Name
+	case "devices":
+		var d db.Device
+		d, err = s.st.Q.GetDevice(ctx, id)
+		name = d.Name
+	case "access-tokens":
+		var t db.AccessToken
+		t, err = s.st.Q.GetAccessToken(ctx, id)
+		name = t.Name
+	case "explicit":
+		var m db.OwnerMemoryExplicit
+		m, err = s.st.Q.GetOwnerMemoryExplicit(ctx, id)
+		name = m.Content
+	case "orbs": // orb 没有名字：写用它的线程
+		var ts []db.Thread
+		if ts, err = s.st.Q.ListThreadsByOrb(ctx, &id); len(ts) > 0 {
+			name = store.DisplayTitle(ts[0].Title)
+			if len(ts) > 1 {
+				name += fmt.Sprintf(" +%d", len(ts)-1)
+			}
 		}
 	}
-	return ""
+	if err != nil {
+		return ""
+	}
+	return truncRunes(oneLineText(name), 80)
 }
 
 // confirmAPICall 执行主人已批准的 api_call 确认卡。

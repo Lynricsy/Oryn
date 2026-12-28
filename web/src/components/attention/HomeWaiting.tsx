@@ -23,6 +23,7 @@ import {
 import { useSharedClock } from "../../lib/clock";
 import { isDesktopAsk } from "../../lib/desktop-ask";
 import { formatRelative } from "../../lib/format";
+import { gateTitleLine } from "../../lib/gate-card";
 import {
 	inboxStateOf,
 	type WaitingEntry,
@@ -144,7 +145,7 @@ export function HomeWaiting(): ReactNode {
 					to="/inbox"
 					className="tap self-center rounded-sm px-2 py-1 text-accent-ink text-sm"
 				>
-					{t("attention.home.all", { count: total })}
+					{t("attention.home.all")}
 				</Link>
 			)}
 		</section>
@@ -192,7 +193,11 @@ function Entry({
 		approvalLine(quick?.question, entry.input?.body, t) ||
 		quick?.question ||
 		entry.input?.body ||
-		(card ? [card.title, card.summary].filter(Boolean).join("\n") : "");
+		(card
+			? [gateTitleLine(card.title, t) ?? card.title, card.summary]
+					.filter(Boolean)
+					.join("\n")
+			: "");
 	// 审批的命令逐字显示；提问去掉排版符号
 	const text = quick?.markdown ? plainSnippet(raw).text : raw;
 	return (

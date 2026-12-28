@@ -13,6 +13,7 @@ import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import { ApiError, api, unwrap } from "../../api/client";
 import type { AttentionQuickAnswer } from "../../lib/attention";
+import { gateLine } from "../../lib/gate-card";
 import {
 	isApprovalText,
 	parseToolApproval,
@@ -270,7 +271,7 @@ export function QuickAnswerBody({
 						data-inbox-question=""
 						className="min-w-0 whitespace-pre-wrap break-words"
 					>
-						{quick.question}
+						{gateLine(quick.question, t) ?? quick.question}
 					</span>
 				)}
 			</div>
