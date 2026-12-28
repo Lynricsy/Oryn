@@ -212,10 +212,17 @@ function applyContent(
 	clearDraftHistory(threadId);
 }
 
+/** 别的设备同时改了这份草稿：记在正要发出的那份上。 */
+function markReplaced(threadId: string) {
+	const { inFlight } = getComposerDraft(threadId);
+	if (inFlight) inFlight.replaced = true;
+}
+
 function applyRemote(threadId: string, r: Rec, d: ServerComposerDraft) {
 	rebase(r, d);
 	r.conflict = null;
 	if (localKey(threadId) === r.baseKey) return;
+	markReplaced(threadId);
 	const s = decodeSyncState(d.state);
 	// 同一设备上带着内联副本的附件：保留本机内存里的副本（远端 state 不带图片数据）
 	const mine = new Map(
@@ -250,6 +257,7 @@ function reconcile(threadId: string) {
 		} else if (d.rev > r.rev) {
 			if (local === rk || isOwnSave(r, d)) rebase(r, d);
 			else if (local === r.baseKey) applyRemote(threadId, r, d);
+			else if (rk !== EMPTY_CONTENT_KEY) markReplaced(threadId);
 		}
 	}
 	if (r.rev !== null && !isSaved(r, localKey(threadId))) schedule(threadId);
@@ -258,6 +266,8 @@ function reconcile(threadId: string) {
 function schedule(threadId: string) {
 	const r = recs.get(threadId);
 	if (!r || r.timer) return;
+	// 首页正在发送：接着打的字等发完再存，否则一直打字就一直有保存要等
+	if (threadId === HOME_COMPOSER && getComposerDraft(threadId).inFlight) return;
 	r.timer = setTimeout(() => {
 		r.timer = null;
 		void save(threadId);
@@ -349,6 +359,7 @@ function save(threadId: string, keepalive = false): Promise<void> {
 					void dropConflict(threadId, old);
 			} else {
 				r.conflict = res.conflictId ?? null;
+				markReplaced(threadId);
 				if (localKey(threadId) !== key) return;
 				// 被拒且输入框还是那份：换成主草稿，被拒的内容在冲突副本里等主人处理
 				applyRemote(threadId, r, res.draft);
@@ -719,26 +730,57 @@ export function referencedElsewhere(threadId: string, key: string): boolean {
 	);
 }
 
-/** 创建和重试都绑定点击时的内容，避免把随后收到的另一版当成已发送。 */
-export function homeDraftKey(): string {
-	return localKey(HOME_COMPOSER);
+/** 点发送那一刻的首页草稿：之后接着打的字不算在内。 */
+export interface HomeSend {
+	content: { text: string; state: string };
+	marker: InFlightDraft;
+	/** 上一次没建成时输入框的内容：从冲突对话框重发时要还是它 */
+	rest?: string;
+}
+
+export function holdHomeSend(): HomeSend {
+	const { text, attachments } = getComposerDraft(HOME_COMPOSER);
+	const marker: InFlightDraft = {
+		text,
+		body: text,
+		keys: attachments.map((a) => a.key),
+		end: text.length,
+	};
+	patchComposerDraft(HOME_COMPOSER, { inFlight: marker });
+	return { content: localContent(HOME_COMPOSER), marker };
+}
+
+/** 这次发送结束了（建成、没建成，或还没发就停下）。 */
+export function releaseHomeSend({ marker }: HomeSend): void {
+	if (getComposerDraft(HOME_COMPOSER).inFlight === marker)
+		patchComposerDraft(HOME_COMPOSER, { inFlight: null });
+	reconcile(HOME_COMPOSER);
 }
 
 /**
- * 首页创建由 HTTP 应答确认。创建期间只记录推送，提交成功才去掉发出的那份，留下没有随它发出的附件 `kept` 与等待期间接着写的
+ * 首页创建由 HTTP 应答确认，发出的是 `send` 那一刻的内容。先等在途的保存落地，期间别的设备改了草稿就不发。
+ * 创建期间只记录推送，提交成功才去掉发出的那份，留下没有随它发出的附件 `kept` 与等待期间接着写的
  * （同线程输入框，见 `composer-drafts.ts` 的 `withoutSent`）；失败时沿用原基准，等待期间有新输入则保留并继续同步。
  */
 export async function createFromHomeDraft<T>(
-	key: string,
+	send: HomeSend,
 	create: (claim?: ComposerDraftClaim) => Promise<T>,
 	kept: readonly SyncedAttachment[],
 ): Promise<T> {
 	const r = recs.get(HOME_COMPOSER);
 	if (!r) throw new Error(i18n.t("composer.sync.changed"));
+	const { content, marker } = send;
+	const key = contentKey(content.text, content.state);
+	if (getComposerDraft(HOME_COMPOSER).inFlight !== marker) {
+		if (localKey(HOME_COMPOSER) !== send.rest)
+			throw new Error(i18n.t("composer.sync.changed"));
+		patchComposerDraft(HOME_COMPOSER, { inFlight: marker });
+	}
 	if (r.rev === null && r.loading) await r.loading;
 	const saving = settleComposerSave(HOME_COMPOSER);
 	if (saving) await saving;
-	if (r.sending.length > 0 || homeDraftKey() !== key) {
+	if (r.sending.length > 0 || marker.replaced) {
+		releaseHomeSend(send);
 		reconcile(HOME_COMPOSER);
 		throw new Error(i18n.t("composer.sync.changed"));
 	}
@@ -755,19 +797,9 @@ export async function createFromHomeDraft<T>(
 	r.sending = [
 		{
 			key,
-			...(claim
-				? { entry: { rev: claim.rev, ...localContent(HOME_COMPOSER) } }
-				: {}),
+			...(claim ? { entry: { rev: claim.rev, ...content } } : {}),
 		},
 	];
-	const start = getComposerDraft(HOME_COMPOSER);
-	const marker: InFlightDraft = {
-		text: start.text,
-		body: start.text,
-		keys: start.attachments.map((a) => a.key),
-		end: start.text.length,
-	};
-	patchComposerDraft(HOME_COMPOSER, { inFlight: marker });
 	record(HOME_COMPOSER);
 	let sent = false;
 	try {
@@ -796,8 +828,8 @@ export async function createFromHomeDraft<T>(
 				if (edited) showToast({ text: i18n.t("composer.sentStillHere") });
 			}
 		}
-		if (getComposerDraft(HOME_COMPOSER).inFlight === marker)
-			patchComposerDraft(HOME_COMPOSER, { inFlight: null });
+		releaseHomeSend(send);
+		send.rest = localKey(HOME_COMPOSER);
 		r.sending = [];
 		reconcile(HOME_COMPOSER);
 		record(HOME_COMPOSER);

@@ -77,6 +77,11 @@ let postGate: Promise<void> = Promise.resolve();
 /** 为 true 时下一个写请求以 500 失败（之后复位）。 */
 let failNextPost = false;
 let remoteDraft: ServerComposerDraft | undefined;
+/** 首页草稿的保存：挂起到它完成，或直接失败；`saves` 是收到几次。 */
+let saveGate: Promise<void> = Promise.resolve();
+let saveDown = false;
+let saves = 0;
+let deletes: string[] = [];
 /** `GET providers` / `GET projects` 的响应。 */
 let providerList: Record<string, unknown> = {};
 /** 有一个能新建环境的节点、没有机型：执行位置不显示具体落点。 */
@@ -127,12 +132,16 @@ const fetchMock = vi.fn(
 			if (req.method === "GET") return Response.json(remoteDraft);
 			if (req.method === "PUT") {
 				const { text, state, baseRev } = await req.json();
+				saves++;
+				await saveGate;
+				if (saveDown) return new Response(null, { status: 500 });
 				if (baseRev !== remoteDraft.rev)
 					return Response.json({ saved: false, draft: remoteDraft });
 				remoteDraft = { ...remoteDraft, text, state, rev: baseRev + 1 };
 				return Response.json({ saved: true, draft: remoteDraft });
 			}
 		}
+		if (req.method === "DELETE") deletes.push(url.pathname);
 		if (req.method === "POST") {
 			const text = await req.text();
 			posts.push({
@@ -247,6 +256,10 @@ beforeEach(() => {
 	posts = [];
 	postGate = Promise.resolve();
 	failNextPost = false;
+	saveGate = Promise.resolve();
+	saveDown = false;
+	saves = 0;
+	deletes = [];
 	identityRoles = IDENTITY_ROLES;
 	providerList = ONE_PROVIDER;
 	runnerList = null;
@@ -1105,6 +1118,123 @@ describe("首页创建请求在途时不重复发起（WP1-01）", () => {
 		);
 		expect(prompt()).toHaveValue("");
 		expect(getComposerDraft("T-new").text).toBe("，另外加个用例");
+	});
+
+	describe("草稿正在保存时点发送", () => {
+		const image = {
+			key: "k1",
+			name: "shot.png",
+			size: 3,
+			attachment: {
+				id: "att_SHOT",
+				name: "shot.png",
+				mime: "image/png",
+				size: 3,
+				sha256: "0",
+				createdAt: 1,
+			},
+		};
+		const threads = () => posts.filter((p) => p.path === "/api/v1/threads");
+		/** 改成「修登录」、等它开始保存（应答挂着）再点发送；返回放行函数。 */
+		const sendWhileSaving = async (state = "") => {
+			remoteDraft = {
+				rev: 1,
+				text: "旧稿",
+				state,
+				updatedAt: 1,
+				conflicts: [],
+				withheld: { rev: 0, items: [], redactions: [], recalls: [] },
+			};
+			let release = () => {};
+			saveGate = new Promise<void>((r) => {
+				release = r;
+			});
+			renderHome();
+			await waitFor(() => expect(prompt()).toHaveValue("旧稿"));
+			fireEvent.change(prompt(), { target: { value: "修登录" } });
+			await waitFor(() => expect(saves).toBe(1));
+			fireEvent.keyDown(prompt(), { key: "Enter" });
+			return release;
+		};
+		const type = (value: string) =>
+			fireEvent.change(prompt(), { target: { value } });
+
+		it("接着打字：点的那一刻的内容照发，后写的带进新线程；连点只建一条", async () => {
+			const release = await sendWhileSaving();
+			type("修登录，再");
+			fireEvent.keyDown(prompt(), { key: "Enter" });
+			// 等保存的时候一直在打字，不再排新的保存，发送不会一直等下去
+			await act(() => new Promise((r) => setTimeout(r, 600)));
+			type("修登录，再改首页");
+			release();
+			await waitFor(() =>
+				expect(screen.getByTestId("where")).toHaveTextContent("/t/T-new"),
+			);
+			expect(threads()).toHaveLength(1);
+			expect(threads()[0]?.body).toMatchObject({
+				prompt: "修登录",
+				homeDraft: { rev: 2, edited: false },
+			});
+			expect(saves).toBe(1);
+			expect(prompt()).toHaveValue("");
+			expect(getComposerDraft("T-new").text).toBe("，再改首页");
+		});
+
+		it("等的时候删掉附件：发出的那条照样带着，不删已上传的文件", async () => {
+			const release = await sendWhileSaving(encodeSyncState([], [image]));
+			fireEvent.click(
+				screen.getByRole("button", {
+					name: i18n.t("attachments.remove", { name: "shot.png" }),
+				}),
+			);
+			release();
+			await waitFor(() => expect(threads()).toHaveLength(1));
+			expect(threads()[0]?.body).toMatchObject({ attachments: ["att_SHOT"] });
+			expect(deletes).toEqual([]);
+		});
+
+		it("保存失败：照常发出", async () => {
+			const release = await sendWhileSaving();
+			saveDown = true;
+			type("修登录，再改首页");
+			release();
+			await waitFor(() => expect(threads()).toHaveLength(1));
+			expect(threads()[0]?.body).toMatchObject({ prompt: "修登录" });
+		});
+
+		it.each(["修登录", "修登录，再改首页"])(
+			"别的设备同时改了：不发、不覆盖那一版，提示接着打字也在（框里是「%s」）",
+			async (now) => {
+				const release = await sendWhileSaving();
+				if (now !== "修登录") type(now);
+				if (remoteDraft)
+					remoteDraft = { ...remoteDraft, rev: 7, text: "手机定稿" };
+				release();
+				const alert = await screen.findByText(i18n.t("composer.sync.changed"));
+				expect(threads()).toHaveLength(0);
+				expect(remoteDraft?.text).toBe("手机定稿");
+				expect(prompt()).toHaveValue(now === "修登录" ? "手机定稿" : now);
+				type("又打了几个字");
+				expect(alert).toBeInTheDocument();
+			},
+		);
+
+		it("没建成：字都留在框里，提示接着打字也在，再发一次就好", async () => {
+			const release = await sendWhileSaving();
+			type("修登录，再改首页");
+			failNextPost = true;
+			release();
+			const alert = await screen.findByRole("alert");
+			expect(prompt()).toHaveValue("修登录，再改首页");
+			type("修登录，再改首页吧");
+			expect(alert).toBeInTheDocument();
+			fireEvent.keyDown(prompt(), { key: "Enter" });
+			await waitFor(() => expect(threads()).toHaveLength(2));
+			expect(threads()[1]?.body).toMatchObject({
+				prompt: "修登录，再改首页吧",
+			});
+			expect(screen.queryByRole("alert")).toBeNull();
+		});
 	});
 
 	it("断网时按发送：连上后才新建，只建一条；取消后不发，内容还在", async () => {

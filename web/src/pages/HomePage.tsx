@@ -216,7 +216,12 @@ import {
 	useComposerDraft,
 	useSentEdits,
 } from "../state/composer-drafts";
-import { createFromHomeDraft, homeDraftKey } from "../state/composer-sync";
+import {
+	createFromHomeDraft,
+	type HomeSend,
+	holdHomeSend,
+	releaseHomeSend,
+} from "../state/composer-sync";
 import { clearDraftHistory } from "../state/draft-history";
 import {
 	getHomeChoice,
@@ -235,9 +240,9 @@ import {
 } from "../state/ui";
 import { settleWithheld } from "../state/withheld";
 
-/** 点发送那一刻的首页草稿：内容的键，与没有随消息发出的附件。 */
+/** 点发送那一刻的首页草稿，与没有随消息发出的附件。 */
 interface HomeDraft {
-	key: string;
+	sent: HomeSend;
 	left: readonly AttachmentItem[];
 }
 
@@ -454,6 +459,12 @@ export function HomePage(): ReactNode {
 	});
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string | null>(null);
+	/** 没发出去的原因和内容无关，接着打字时不收起 */
+	const keepError = useRef(false);
+	const fail = (text: string) => {
+		keepError.current = true;
+		setError(text);
+	};
 	const [conflict, setConflict] = useState<ProfileConflict | null>(null);
 	const [conflictBusy, setConflictBusy] = useState<ConflictChoice | null>(null);
 	const [conflictError, setConflictError] = useState<unknown>(null);
@@ -472,9 +483,15 @@ export function HomePage(): ReactNode {
 	const [expanded, toggleExpanded] = useExpandedInput(ref, setCaret);
 	useGrowingInput(ref, prompt, expanded);
 	useSentEdits(ref, () => getComposerDraft(HOME_COMPOSER).inFlight);
+	/** 正在发送的附件可能已交付：移除只摘出草稿、不删除上传。 */
+	const discardAttachment = (key: string) => {
+		if (getComposerDraft(HOME_COMPOSER).inFlight?.keys.includes(key))
+			att.detach([key]);
+		else att.remove(key);
+	};
 	useDraftUndo(HOME_COMPOSER, ref, {
 		restore: att.restore,
-		remove: att.remove,
+		remove: discardAttachment,
 		onCaret: setCaret,
 	});
 	const tok = useComposerTokens({
@@ -487,12 +504,12 @@ export function HomePage(): ReactNode {
 		projectId: assistantTarget ? undefined : projectId,
 		addFiles: (files) => void att.addFiles(files),
 		removeAttachments: (keys) => {
-			for (const k of keys) att.remove(k);
+			for (const k of keys) discardAttachment(k);
 		},
 	});
 	const removeAttachment = (key: string) => {
 		tok.dropAttachmentTokens([key]);
-		att.remove(key);
+		discardAttachment(key);
 	};
 	const annotation = useImageAnnotation(HOME_COMPOSER, att, removeAttachment);
 	// 附件条上的粘贴 / 密钥卡片：输入框里出现的占位
@@ -970,7 +987,7 @@ export function HomePage(): ReactNode {
 					await saving;
 					saved = true;
 				} catch (e) {
-					setError(describeError(e, t));
+					fail(describeError(e, t));
 				}
 				return false;
 			});
@@ -983,8 +1000,10 @@ export function HomePage(): ReactNode {
 			if (guided || prompt.trim() || att.hasFiles) setWaitingOnline(true);
 			return;
 		}
+		let held: HomeSend | undefined;
 		return exclusive(async () => {
 			setBlocked(false);
+			keepError.current = false;
 			// 占位展开成发给 agent 的文本（附件按这一批编号）
 			const text = expandTokens(
 				started ? started.prompt : prompt.trim(),
@@ -1022,12 +1041,13 @@ export function HomePage(): ReactNode {
 				setError(t("newThread.threadOnlyCommand", { name: slash.name }));
 				return false;
 			}
+			held = holdHomeSend();
 			const draft: HomeDraft = {
-				key: homeDraftKey(),
+				sent: held,
 				left: att.items.filter((i) => i.withheld),
 			};
 			if (!modelGate.known() && (await modelGate.stillLacks())) {
-				setError(t("setup.needModel"));
+				fail(t("setup.needModel"));
 				return false;
 			}
 			if (target.kind === "assistant") {
@@ -1050,7 +1070,7 @@ export function HomePage(): ReactNode {
 					const none =
 						machines.data !== undefined && !hasRunner(machines.data.runners);
 					if (!none) setPill("executor");
-					setError(t(none ? "setup.needMachine" : "setup.pickMachine"));
+					fail(t(none ? "setup.needMachine" : "setup.pickMachine"));
 					return false;
 				}
 			}
@@ -1059,7 +1079,7 @@ export function HomePage(): ReactNode {
 				const list = boxes.data?.boxes ?? (await boxes.refetch()).data?.boxes;
 				if (boxLabel(boxPick, list, t).state !== "ok") {
 					setPill("executor");
-					setError(t("boxes.picker.gone"));
+					fail(t("boxes.picker.gone"));
 					return false;
 				}
 			}
@@ -1119,7 +1139,7 @@ export function HomePage(): ReactNode {
 				text,
 				draft,
 			);
-		});
+		}).finally(() => held && releaseHomeSend(held));
 	};
 
 	const submitRef = useRef(submit);
@@ -1155,11 +1175,11 @@ export function HomePage(): ReactNode {
 
 	/** 用这一版首页草稿新建；没有随它发出的附件留在首页，并说明是哪几张。 */
 	const createFromDraft = async <T extends { id: string }>(
-		{ key, left }: HomeDraft,
+		{ sent, left }: HomeDraft,
 		create: Parameters<typeof createFromHomeDraft<T>>[1],
 	): Promise<T> => {
 		const made = await createFromHomeDraft(
-			key,
+			sent,
 			create,
 			syncedAttachments(left),
 		);
@@ -1200,7 +1220,7 @@ export function HomePage(): ReactNode {
 			keepHomePlace();
 			navigate(`/assistant/${thread.id}`);
 		} catch (e) {
-			setError(describeError(e, t));
+			fail(describeError(e, t));
 		} finally {
 			setBusy(false);
 		}
@@ -1317,7 +1337,7 @@ export function HomePage(): ReactNode {
 			} else if (d) {
 				conflictReq.current = { body, text, draft };
 				setDirConflict(d);
-			} else setError(describeError(e, t));
+			} else fail(describeError(e, t));
 			return false;
 		} finally {
 			setBusy(false);
@@ -1375,7 +1395,7 @@ export function HomePage(): ReactNode {
 				onChange={(e) => {
 					const next = e.target.value;
 					// 红字说的是改之前的内容，改了就不再成立
-					setError(null);
+					if (!keepError.current) setError(null);
 					// 编辑让某附件的最后一个占位消失时一并移除附件
 					tok.onEdit(next, (e.nativeEvent as InputEvent).isComposing);
 					// 开始输入首字符时预取目标对话页分块，提交创建线程时零分块等待

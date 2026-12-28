@@ -22,6 +22,8 @@ interface Probe {
 	release(): void;
 	/** 写进本机、再不应答的草稿保存 */
 	draftDown: boolean;
+	/** 拦下了几个请求 */
+	held: number;
 }
 
 /** 在页内 mock 外面包一层：断网、拦住应答、记下发给 agent 的命令。 */
@@ -36,6 +38,7 @@ async function open(page: Page, path: string) {
 		const probe: Probe = {
 			frames,
 			draftDown: false,
+			held: 0,
 			offline(on) {
 				down = on;
 				if (on) mock?.dropConnections();
@@ -102,7 +105,10 @@ async function open(page: Page, path: string) {
 			if (down) throw new TypeError("Failed to fetch");
 			if (probe.draftDown && req.method === "PUT" && /draft$/.test(path))
 				throw new TypeError("Failed to fetch");
-			if (held === `${req.method} ${path}`) await gate;
+			if (held === `${req.method} ${path}`) {
+				probe.held++;
+				await gate;
+			}
 			const res = await send(req);
 			if (path !== "me") return res;
 			// 本机底稿只属于一次登录：给出会话标识，刷新后才放得回来
@@ -237,6 +243,27 @@ test("附件没传完就刷新：说明要重新添加，不会当作发出去�
 	await expect
 		.poll(async () => (await messages(page)).map((f) => f.message))
 		.toEqual(["总结"]);
+});
+
+test("首页草稿正在保存时点发送、接着写：照样新建，后写的带进新线程", async ({
+	page,
+}) => {
+	await open(page, "/");
+	const prompt = page.getByRole("textbox", { name: "提示词" });
+	await prompt.waitFor();
+	await probe(page, "hold", "PUT composer/home-draft");
+	await prompt.fill("修登录");
+	await page.waitForFunction(
+		() => Reflect.get(globalThis, "__probe").held === 1,
+	);
+	await send(page).click();
+	await prompt.press("End");
+	await prompt.pressSequentially("，再改首页");
+	await probe(page, "release");
+	await expect(box(page)).toHaveValue("，再改首页");
+	await expect(page.getByText("修登录", { exact: true })).toBeVisible();
+	await goTo(page, "/");
+	await expect(prompt).toHaveValue("");
 });
 
 test("首页新建途中接着写：带进新线程，首页不留下", async ({ page }) => {

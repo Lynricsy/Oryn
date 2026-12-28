@@ -15,7 +15,10 @@ import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Schemas } from "../api/client";
 import i18n from "../i18n";
-import { resetComposerDrafts } from "../state/composer-drafts";
+import {
+	getComposerDraft,
+	resetComposerDrafts,
+} from "../state/composer-drafts";
 import { resetComposerSync } from "../state/composer-sync";
 import { resetThreadStores } from "../state/stores";
 import { HomePage } from "./HomePage";
@@ -221,6 +224,28 @@ describe("首页 Profile 胶囊", () => {
 		fireEvent.click(screen.getByRole("button", { name: /^工作账号/ }));
 		await send();
 		expect(posts[0]?.browserProfileId).toBe(WORK);
+	});
+
+	it("撞上占用之前又打了字：选「接管」照样发点的那一刻的内容，后写的带进新线程", async () => {
+		conflictOnce = true;
+		renderHome();
+		await pick(/^GitHub 测试号/);
+		fireEvent.change(prompt(), { target: { value: "打开 GitHub" } });
+		fireEvent.click(
+			screen.getByRole("button", { name: i18n.t("composer.send") }),
+		);
+		fireEvent.change(prompt(), { target: { value: "打开 GitHub，再看通知" } });
+		await screen.findByTestId("profile-conflict");
+		await act(async () => {
+			fireEvent.click(screen.getByTestId("profile-conflict-takeover"));
+		});
+		expect(posts).toHaveLength(2);
+		expect(posts[1]).toMatchObject({
+			prompt: "打开 GitHub",
+			profileMode: "takeover",
+		});
+		expect(getComposerDraft("T-new-2").text).toBe("，再看通知");
+		expect(prompt()).toHaveValue("");
 	});
 
 	it("409 profile_in_use：弹对话框（持有者线程），选「接管」后以 profileMode=takeover 重发", async () => {
