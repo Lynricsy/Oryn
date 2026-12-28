@@ -39,7 +39,8 @@ func TestMain(m *testing.M) {
 	}
 	binDir = dir
 	for _, c := range []string{"orbd", "fakeomp", "fakedesk", "orynd", "fakeapp", "oryn", "fakeagy"} {
-		out, err := exec.Command("go", "build", "-o", filepath.Join(dir, c), "../../cmd/"+c).CombinedOutput()
+		// 用正式发布的编译参数：换成普通 go build，只在正式产物里才出的错测不出来
+		out, err := exec.Command("../../scripts/go-build.sh", "dev", filepath.Join(dir, c), "../../cmd/"+c).CombinedOutput()
 		if err != nil {
 			panic(fmt.Sprintf("构建 %s 失败: %v\n%s", c, err, out))
 		}
