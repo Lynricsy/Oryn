@@ -6,9 +6,11 @@ import { type ReactNode, useLayoutEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { formatRelative } from "../../../lib/format";
 import { reducedMotion } from "../../../lib/motion";
+import { getThreadStore } from "../../../state/stores";
+import { lastCredential } from "../../../state/transcript";
 import { amountText, quotaPercent, statusText } from "./AccountCard";
 import { barTitle, LEVEL_BAR, type Level } from "./quota";
-import type { Readout } from "./readout";
+import { type Readout, readoutOf } from "./readout";
 import { type QuotaView, useQuota } from "./useQuota";
 
 export const INK: Record<Level, string> = {
@@ -39,30 +41,63 @@ export function clip(name: string, max: number): string {
 	return name;
 }
 
-export interface ModelAccounts {
-	now: number;
-	/** 按供应商和模型找管得到它的账号 */
-	accountsOf: (provider: string, id: string) => QuotaView[];
+/** 底部那行现在写的是哪个窗口（按账号和模型）。平时两个差不多时不来回换，别处写同一个模型时也跟着它。 */
+const shown = new Map<string, string>();
+const shownKey = (account: string, model: string) => `${account}\n${model}`;
+export const noteShown = (account: string, model: string, window: string) =>
+	shown.set(shownKey(account, model), window);
+
+export interface ModelReadout {
+	/** 管得到它的账号 */
+	accounts: QuotaView[];
+	/** 这条对话上一条回复用的账号 */
+	lastKey?: string;
+	readout?: Readout;
 }
 
-export function useModelAccounts(): ModelAccounts {
+export interface ModelQuota {
+	now: number;
+	of: (provider: string, id: string) => ModelReadout;
+}
+
+/** 一个模型该写哪份额度、哪个窗口：底部那行、选模型都从这里取。`threadId` 是所在的对话，新对话没有。 */
+export function useModelQuota(threadId?: string): ModelQuota {
 	const { every, now, logins, relays } = useQuota();
 	return {
 		now,
-		accountsOf: (provider, id) => {
+		of: (provider, id) => {
 			// models.yml 里写了同名的供应商时，请求走的是主人写的地址，不是登录的账号
 			const shadowed =
 				relays.data?.providers.some((p) => p.provider === provider) ||
 				logins.data?.providers.find((p) => p.provider === provider)?.shadowed;
-			const accounts = (every ?? []).filter((a) =>
+			const found = (every ?? []).filter((a) =>
 				a.relay
 					? a.relay.provider === provider && a.relay.models.includes(id)
 					: !shadowed && a.provider === provider,
 			);
 			// 有一个读得到，其余没读到的也要算上：下一条可能就是它。从来没读到过的不写
-			return accounts.some((a) => a.windows.length > 0 || a.disabled)
-				? accounts
+			const accounts = found.some((a) => a.windows.length > 0 || a.disabled)
+				? found
 				: [];
+			const last =
+				threadId === undefined || accounts.length === 0
+					? undefined
+					: lastCredential(
+							getThreadStore(threadId).getState().entries,
+							provider,
+						);
+			const lastKey = last === undefined ? undefined : `${provider}:${last}`;
+			const known = accounts.length === 1 ? accounts[0]?.key : lastKey;
+			return {
+				accounts,
+				lastKey,
+				readout: readoutOf(
+					accounts,
+					id,
+					lastKey,
+					known === undefined ? undefined : shown.get(shownKey(known, id)),
+				),
+			};
 		},
 	};
 }
