@@ -1,5 +1,5 @@
 // 请系统把屏幕横过来、竖回去（手机上放大桌面时用）。只请求界面方向，不自己转画面：系统键盘跟着界面方向走。
-// tao 的根视图控制器自己存着允许的方向，有 setSupportedInterfaceOrientations: 可以改；
+// tao 的根视图控制器自己存着允许的方向和状态栏显隐，各有一个 setter 可以改；
 // 只请求不改允许的方向，手机一动系统就会按重力转回去。
 import UIKit
 
@@ -14,12 +14,16 @@ final class ScreenTurn {
     guard let controller, let scene = controller.view.window?.windowScene else { return }
     switch to {
     case "landscape":
+      // 状态栏的时钟会压在画面上
+      hideStatusBar(true, on: controller)
       apply(.landscape, controller, scene)
     case "portrait":
+      hideStatusBar(false, on: controller)
       apply(.portrait, controller, scene)
     default:
       guard let allowed else { return }
       self.allowed = nil
+      hideStatusBar(false, on: controller)
       // 手机还横着拿就留在横屏，否则竖回来（锁着竖屏时系统不会自己转）
       let held = UIDevice.current.orientation.isLandscape
       set(allowed, on: controller)
@@ -41,6 +45,14 @@ final class ScreenTurn {
     typealias Setter = @convention(c) (AnyObject, Selector, UInt) -> Void
     unsafeBitCast(method_getImplementation(method), to: Setter.self)(
       controller, selector, mask.rawValue)
+  }
+
+  private func hideStatusBar(_ hidden: Bool, on controller: UIViewController) {
+    let selector = NSSelectorFromString("setPrefersStatusBarHidden:")
+    guard let method = class_getInstanceMethod(type(of: controller), selector) else { return }
+    typealias Setter = @convention(c) (AnyObject, Selector, ObjCBool) -> Void
+    unsafeBitCast(method_getImplementation(method), to: Setter.self)(
+      controller, selector, ObjCBool(hidden))
   }
 
   private func request(

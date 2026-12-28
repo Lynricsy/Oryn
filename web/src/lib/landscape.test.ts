@@ -7,11 +7,27 @@ const shell = vi.hoisted(() => ({
 		mobile: { setOrientation: ((to: string | null) => void) | null } | null;
 	},
 }));
+const sink = vi.hoisted(() => ({
+	available: true,
+	engaged: false,
+	rest: "open" as string | null,
+}));
 vi.mock("./host", () => shell);
+vi.mock("./native-sink", () => ({
+	nativeSink: {
+		available: () => sink.available,
+		engaged: () => sink.engaged,
+	},
+	sinkRest: () => sink.rest,
+}));
 
-import { canTurn, turnBack, turnTo } from "./landscape";
+import { canTurn, turnBack, turnBackThen, turnTo } from "./landscape";
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+	vi.restoreAllMocks();
+	vi.useRealTimers();
+	Reflect.deleteProperty(screen, "orientation");
+});
 
 describe("横屏", () => {
 	it("App：横过来、竖回去、还给系统都交给壳", async () => {
@@ -22,6 +38,45 @@ describe("横屏", () => {
 		await turnTo("portrait");
 		turnBack();
 		expect(set.mock.calls).toEqual([["landscape"], ["portrait"], [null]]);
+	});
+
+	it("收回：转回竖屏、手机侧栏回到关闭位之后才撤下画面；一直转不回来也不会卡住", () => {
+		vi.useFakeTimers({
+			toFake: ["setTimeout", "clearTimeout", "performance"],
+		});
+		let type = "landscape-primary";
+		Object.defineProperty(screen, "orientation", {
+			configurable: true,
+			get: () => ({ type }),
+		});
+		const set = vi.fn();
+		shell.host = { kind: "tauri", mobile: { setOrientation: set } };
+		const done = vi.fn();
+		turnBackThen(done);
+		expect(set).toHaveBeenCalledWith(null);
+		vi.advanceTimersByTime(300);
+		expect(done).not.toHaveBeenCalled();
+		type = "portrait-primary";
+		vi.advanceTimersByTime(300);
+		// 侧栏还露着
+		expect(done).not.toHaveBeenCalled();
+		sink.engaged = true;
+		sink.rest = "closed";
+		vi.advanceTimersByTime(50);
+		expect(done).toHaveBeenCalledTimes(1);
+
+		// 手机还横着拿：系统不转，等一小会就撤
+		type = "landscape-primary";
+		const held = vi.fn();
+		turnBackThen(held);
+		vi.advanceTimersByTime(600);
+		expect(held).toHaveBeenCalledTimes(1);
+
+		// 本来就竖着：马上撤
+		type = "portrait-primary";
+		const now = vi.fn();
+		turnBackThen(now);
+		expect(now).toHaveBeenCalledTimes(1);
 	});
 
 	it("旧壳、桌面 App、iPhone 浏览器：没有横屏按钮，点放大也不报错", async () => {

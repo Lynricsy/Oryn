@@ -77,6 +77,7 @@ import {
 	canTurn,
 	isPhone,
 	turnBack,
+	turnBackThen,
 	turnTo,
 	useLandscape,
 } from "../../lib/landscape";
@@ -1970,7 +1971,7 @@ export default function DesktopPanel({
 					value,
 				})
 			}
-			onBack={big ? () => setBig(false) : undefined}
+			onBack={big ? () => turnBackThen(() => setBig(false)) : undefined}
 			onImmersive={onImmersive}
 			rail={{ fill: big, onBig: setBig }}
 		/>

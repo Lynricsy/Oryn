@@ -24,7 +24,7 @@ import { copyToClipboard } from "../../lib/clipboard";
 import { confirmAction } from "../../lib/confirm";
 import { MAIN_SCREEN, type OrbScreen } from "../../lib/desktop-screens";
 import { orbFileSource } from "../../lib/file-source";
-import { isPhone, turnTo } from "../../lib/landscape";
+import { isPhone, turnBackThen, turnTo } from "../../lib/landscape";
 import { focusKeys } from "../../lib/roving";
 import { answerUi } from "../../state/actions";
 import { showToast } from "../../state/toasts";
@@ -164,7 +164,8 @@ export default function ComputerLayer({
 		onView({ ...view, big: next });
 	};
 	const onBack = useCallback(
-		() => onView(big ? { ...view, big: false } : null),
+		() =>
+			big ? turnBackThen(() => onView({ ...view, big: false })) : onView(null),
 		[onView, view, big],
 	);
 	const reset = async () => {
@@ -296,7 +297,9 @@ export default function ComputerLayer({
 								value,
 							})
 						}
-						onBack={big && phone ? () => setBig(false) : undefined}
+						onBack={
+							big && phone ? () => turnBackThen(() => setBig(false)) : undefined
+						}
 						rail={{
 							computer: true,
 							fill: big,

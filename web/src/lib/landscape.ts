@@ -5,6 +5,7 @@
  */
 import { useSyncExternalStore } from "react";
 import { host } from "./host";
+import { nativeSink, sinkRest } from "./native-sink";
 
 type Orientation = "landscape" | "portrait";
 /** `lock` 不在 TS 的 DOM 类型里（iOS 没有） */
@@ -61,6 +62,32 @@ export function turnBack() {
 	orientation()?.unlock();
 	if (document.fullscreenElement === document.documentElement)
 		void document.exitFullscreen().catch(() => {});
+}
+
+/** 等系统开始转、等布局归位的最长时间：手机还横着拿时不会转，不能一直等 */
+const TURN_MS = 500;
+const SETTLE_MS = 1200;
+
+/**
+ * 还给系统，等转回竖屏、手机侧栏回到关闭位再调用 `done` 撤下铺满的画面：
+ * 先撤的话，转屏途中会看到横屏的整页和一闪而过的侧栏。不是由这里转过去的（或已经竖着）就马上调用。
+ */
+export function turnBackThen(done: () => void) {
+	const wait = canTurn() && isLandscape();
+	turnBack();
+	if (!wait) return done();
+	const start = performance.now();
+	const check = () => {
+		const spent = performance.now() - start;
+		const upright = !isLandscape();
+		const settled =
+			upright &&
+			(!nativeSink.available() ||
+				(nativeSink.engaged() && sinkRest(window) === "closed"));
+		if (settled || spent >= SETTLE_MS || (!upright && spent >= TURN_MS)) done();
+		else setTimeout(check, 50);
+	};
+	setTimeout(check, 50);
 }
 
 const isLandscape = (): boolean => {

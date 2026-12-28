@@ -83,6 +83,8 @@ export function sinkRest(win: Window): SinkRest | null {
 }
 
 export interface NativeSink {
+	/** 本页会由原生接管（还没接管也算）；没有原生能力或被拒后为假。 */
+	available(): boolean;
 	/** 原生已在跟随根滚动：页面应进入原生滚动模式，原生底栏 / 页头可以接管。 */
 	engaged(): boolean;
 	subscribe(cb: () => void): () => void;
@@ -125,6 +127,7 @@ export function createNativeSink(api: NativeSinkHost | null): NativeSink {
 		"native sink",
 	);
 	return {
+		available: () => !disabled,
 		engaged: () => engaged,
 		subscribe(cb) {
 			subs.add(cb);
