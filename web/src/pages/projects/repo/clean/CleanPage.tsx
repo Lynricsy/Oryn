@@ -21,11 +21,13 @@ import { Icon } from "../../../../components/ui/icons";
 import {
 	Button,
 	Checkbox,
+	describeError,
 	EmptyState,
 	IconButton,
 } from "../../../../components/ui/primitives";
 import { LoadError, Skeleton } from "../../../../components/ui/QueryState";
 import { formatDateTime, formatRelative } from "../../../../lib/format";
+import { showToast } from "../../../../state/toasts";
 import { branchCommit, commitTitle } from "../CommitLead";
 import { RepoFind } from "../RepoFind";
 import { type Asked, CleanConfirm } from "./CleanConfirm";
@@ -152,6 +154,14 @@ export function CleanPage({
 	const [viewing, setViewing] = useState(false);
 	/** 主人点过「没有线程记录」的展开或收起 */
 	const [open, setOpen] = useState<boolean>();
+	/** 主人点了「重试」，正在重新查 */
+	const [checking, setChecking] = useState(false);
+	const recheck = async () => {
+		setChecking(true);
+		const { error } = await q.refetch();
+		setChecking(false);
+		if (error) showToast({ text: describeError(error, t), tone: "err" });
+	};
 	const target = useRef<HTMLLIElement>(null);
 
 	const data = q.data;
@@ -303,12 +313,31 @@ export function CleanPage({
 			truncated={data.truncated}
 		/>
 	);
+	// 查不清有没有线程在用的：能重试，也不能说成「没有可以清理的」
+	const unsure = data.kept.some((k) => k.reason === "unsure");
 	if (can.length + loose.length === 0)
 		return (
 			<Frame title={title} tools={history} onClose={onClose}>
 				{note}
-				<EmptyState icon="check" title={t("projectRepo.clean.none")}>
+				<EmptyState
+					icon={unsure ? "alert" : "check"}
+					title={t(
+						unsure ? "projectRepo.clean.unknown" : "projectRepo.clean.none",
+					)}
+				>
 					{data.truncated && <p>{t("projectRepo.clean.truncated")}</p>}
+					{unsure && (
+						<Button
+							variant="primary"
+							size="sm"
+							icon="refresh"
+							className="mt-2"
+							pending={checking}
+							onClick={() => void recheck()}
+						>
+							{t("projectRepo.clean.retry")}
+						</Button>
+					)}
 				</EmptyState>
 				<Kept groups={data.kept} base={data.base} open />
 			</Frame>
@@ -518,7 +547,14 @@ export function CleanPage({
 					{t("projectRepo.clean.noMatch")}
 				</p>
 			) : (
-				!term && <Kept groups={data.kept} base={data.base} />
+				!term && (
+					<Kept
+						groups={data.kept}
+						base={data.base}
+						open={unsure}
+						retry={{ pending: checking, onRetry: () => void recheck() }}
+					/>
+				)
 			)}
 			<CleanConfirm
 				open={asking}

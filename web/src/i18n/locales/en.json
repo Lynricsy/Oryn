@@ -10458,6 +10458,7 @@
 			"issueBody": "{{reason}}. Nothing is cleaned up until this works",
 			"retry": "Retry",
 			"unsupported": "This repository isn't on GitHub",
+			"unknown": "Couldn't tell which branches are still in use",
 			"none": "No branches to clean up",
 			"keptTotal_one": "{{count}} other branch stays",
 			"keptTotal_other": "{{count}} other branches stay",

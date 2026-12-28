@@ -26,12 +26,15 @@ let sent: unknown[];
 let alone: boolean;
 /** 名单里带上没有线程记录的那一组 */
 let withLoose: boolean;
+/** 取名单时先等它 */
+let gate: Promise<void> | undefined;
 
 beforeEach(() => {
 	patch = (v) => v;
 	sent = [];
 	alone = false;
 	withLoose = false;
+	gate = undefined;
 	const mock = new MockServer();
 	vi.stubGlobal(
 		"fetch",
@@ -51,6 +54,7 @@ beforeEach(() => {
 				return Response.json({ ...all, branches: all.branches.slice(0, 1) });
 			}
 			if (!own || req.method !== "GET") return res;
+			await gate;
 			const list = (await res.json()) as List;
 			return Response.json(patch(withLoose ? list : { ...list, noThread: [] }));
 		},
@@ -378,6 +382,69 @@ describe("清理分支", () => {
 		});
 		mount("branches?clean=1");
 		expect(await rows()).toHaveLength(9);
+	});
+
+	/** 点「重试」，看到在查之后再放行 */
+	const retryWith = async (next: (v: List) => List) => {
+		let resolve = () => {};
+		gate = new Promise((r) => {
+			resolve = r;
+		});
+		patch = next;
+		const button = screen.getByRole("button", { name: "重试" });
+		fireEvent.click(button);
+		await waitFor(() => expect(button).toHaveAttribute("aria-busy", "true"));
+		await act(async () => resolve());
+		gate = undefined;
+	};
+	const unsure = (v: List, ...more: string[]): List => ({
+		...v,
+		kept: [
+			{ reason: "unsure", branches: more.map((name) => ({ name })) },
+			...v.kept,
+		],
+	});
+
+	it("查不出线程、一个都不能清：写没查出来，不写「没有可以清理的」；重试还是失败就留在原处，查出来就列名单", async () => {
+		const failed = (v: List) => unsure({ ...v, branches: [] }, "feat/a");
+		patch = failed;
+		mount("branches?clean=1");
+		await screen.findByText("没查到哪些分支还在用");
+		expect(screen.queryByText("没有可以清理的分支")).toBeNull();
+		await retryWith(failed);
+		await waitFor(() =>
+			expect(screen.getByRole("button", { name: "重试" })).not.toHaveAttribute(
+				"aria-busy",
+				"true",
+			),
+		);
+		expect(screen.getByText("没查到哪些分支还在用")).toBeVisible();
+		await retryWith((v) => v);
+		expect((await rows()).length).toBeGreaterThan(0);
+		expect(screen.queryByText("没查到哪些分支还在用")).toBeNull();
+	});
+
+	it("只有一部分没查出来：能清的照常列，「说不准」旁边能重试，勾选不丢", async () => {
+		patch = (v) => unsure(v, "feat/a", "feat/b");
+		mount("branches?clean=1");
+		const [first = ""] = names(await rows());
+		fireEvent.click(screen.getByLabelText(first));
+		const kept = within(screen.getByTestId("clean-kept"));
+		expect(kept.getByText("说不准有没有线程在用")).toBeVisible();
+		expect(kept.getAllByRole("button", { name: "重试" })).toHaveLength(1);
+		await retryWith((v) => v);
+		await waitFor(() =>
+			expect(screen.queryByText("说不准有没有线程在用")).toBeNull(),
+		);
+		expect(screen.queryByRole("button", { name: "重试" })).toBeNull();
+		expect(screen.getByLabelText(first)).not.toBeChecked();
+	});
+
+	it("真的没有可清的：才写没有可以清理的分支，不给重试", async () => {
+		patch = (v) => ({ ...v, branches: [] });
+		mount("branches?clean=1");
+		await screen.findByText("没有可以清理的分支");
+		expect(screen.queryByRole("button", { name: "重试" })).toBeNull();
 	});
 
 	it("只剩默认分支：清理过的仍能进去恢复，没清理过的不出现入口", async () => {

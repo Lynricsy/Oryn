@@ -10458,6 +10458,7 @@
 			"issueBody": "{{reason}}，这时不清理",
 			"retry": "重试",
 			"unsupported": "这个仓库不在 GitHub 上",
+			"unknown": "没查到哪些分支还在用",
 			"none": "没有可以清理的分支",
 			"keptTotal_one": "其余 {{count}} 个留下",
 			"keptTotal_other": "其余 {{count}} 个留下",

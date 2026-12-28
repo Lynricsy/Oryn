@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import type { Schemas } from "../../../../api/client";
 import { Icon } from "../../../../components/ui/icons";
+import { Button } from "../../../../components/ui/primitives";
 
 export type KeptGroup = Schemas["ProjectRepoKeptBranches"];
 
@@ -27,21 +28,52 @@ export function Caret({ open }: { open: boolean }): ReactNode {
 	);
 }
 
-function Group({ group, base }: { group: KeptGroup; base: string }): ReactNode {
+/** 重新查一遍；放在「说不准有没有线程在用」旁边 */
+interface Retry {
+	pending: boolean;
+	onRetry: () => void;
+}
+
+function Group({
+	group,
+	base,
+	retry,
+}: {
+	group: KeptGroup;
+	base: string;
+	retry?: Retry;
+}): ReactNode {
+	const { t } = useTranslation();
 	const [open, setOpen] = useState(false);
 	const text = useKeptText(base);
 	return (
 		<li>
-			<button
-				type="button"
-				aria-expanded={open}
-				onClick={() => setOpen(!open)}
-				className={`${TOGGLE} w-full text-left`}
-			>
-				<Caret open={open} />
-				<span className="flex-1">{text(group.reason)}</span>
-				<span className="text-faint tabular-nums">{group.branches.length}</span>
-			</button>
+			<div className="relative flex items-center gap-2">
+				<button
+					type="button"
+					aria-expanded={open}
+					onClick={() => setOpen(!open)}
+					className={`${TOGGLE} min-w-0 text-left after:absolute after:inset-0`}
+				>
+					<Caret open={open} />
+					{text(group.reason)}
+				</button>
+				{retry && (
+					<Button
+						size="sm"
+						variant="ghost"
+						icon="refresh"
+						className="z-10 shrink-0"
+						pending={retry.pending}
+						onClick={retry.onRetry}
+					>
+						{t("projectRepo.clean.retry")}
+					</Button>
+				)}
+				<span className="ml-auto text-faint text-xs tabular-nums">
+					{group.branches.length}
+				</span>
+			</div>
 			{open && (
 				<ul className="clean-in mb-1.5 ml-[5px] border-border border-l pl-3.5">
 					{group.branches.map((b) => (
@@ -79,10 +111,12 @@ export function Kept({
 	groups,
 	base,
 	open: first = false,
+	retry,
 }: {
 	groups: readonly KeptGroup[];
 	base: string;
 	open?: boolean;
+	retry?: Retry;
 }): ReactNode {
 	const { t } = useTranslation();
 	const [open, setOpen] = useState(first);
@@ -105,7 +139,12 @@ export function Kept({
 			{open && (
 				<ul className="clean-in pl-4">
 					{groups.map((g) => (
-						<Group key={g.reason} group={g} base={base} />
+						<Group
+							key={g.reason}
+							group={g}
+							base={base}
+							retry={g.reason === "unsure" ? retry : undefined}
+						/>
 					))}
 				</ul>
 			)}
