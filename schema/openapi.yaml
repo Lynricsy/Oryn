@@ -20795,8 +20795,8 @@ components:
           type: array
           items:
             type: string
-            enum: [text, image]
-            x-enum-varnames: [AntigravityInputText, AntigravityInputImage]
+            enum: [text, image, audio, video]
+            x-enum-varnames: [AntigravityInputText, AntigravityInputImage, AntigravityInputAudio, AntigravityInputVideo]
     AntigravityQuotaBucket:
       type: object
       required: [id, name, remainingFraction, disabled]

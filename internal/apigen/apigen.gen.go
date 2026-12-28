@@ -256,16 +256,22 @@ func (e AntigravityInstallJobState) Valid() bool {
 
 // Defines values for AntigravityModelInput.
 const (
+	AntigravityInputAudio AntigravityModelInput = "audio"
 	AntigravityInputImage AntigravityModelInput = "image"
 	AntigravityInputText  AntigravityModelInput = "text"
+	AntigravityInputVideo AntigravityModelInput = "video"
 )
 
 // Valid indicates whether the value is a known member of the AntigravityModelInput enum.
 func (e AntigravityModelInput) Valid() bool {
 	switch e {
+	case AntigravityInputAudio:
+		return true
 	case AntigravityInputImage:
 		return true
 	case AntigravityInputText:
+		return true
+	case AntigravityInputVideo:
 		return true
 	default:
 		return false

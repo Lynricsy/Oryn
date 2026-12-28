@@ -5,8 +5,10 @@ package conv
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -59,9 +61,30 @@ type Content struct {
 
 // ContentPart 是数组形正文的一段。
 type ContentPart struct {
-	Type     string    `json:"type"` // text / image_url；其它类型原样保留但不送进 agy
-	Text     string    `json:"text,omitempty"`
-	ImageURL *ImageURL `json:"image_url,omitempty"`
+	Type       string      `json:"type"` // text / image_url / input_audio / video_url / file；其它类型由上层拒绝
+	Text       string      `json:"text,omitempty"`
+	ImageURL   *ImageURL   `json:"image_url,omitempty"`
+	InputAudio *InputAudio `json:"input_audio,omitempty"`
+	VideoURL   *VideoURL   `json:"video_url,omitempty"`
+	File       *FileData   `json:"file,omitempty"`
+}
+
+// InputAudio 是内嵌音频：Data 是裸 base64，Format 是 wav 或 mp3。
+type InputAudio struct {
+	Data   string `json:"data"`
+	Format string `json:"format"`
+}
+
+// VideoURL 是视频地址；只接受 data URL（omp 对 Chat Completions 的扩展）。
+type VideoURL struct {
+	URL string `json:"url"`
+}
+
+// FileData 是内嵌文件；只接受 PDF 的 data URL。FileID 指向 OpenAI 的文件存储，网关取不到。
+type FileData struct {
+	FileData string `json:"file_data,omitempty"`
+	FileID   string `json:"file_id,omitempty"`
+	Filename string `json:"filename,omitempty"`
 }
 
 // ImageURL 是图片地址；omp 发的是 data URL。
@@ -119,7 +142,11 @@ func (c Content) PlainText() string {
 	return b.String()
 }
 
-// Blocks 把正文转成 prompt 内容块：文本段一块一段，data URL 图片转成图片块，其它地址的图片以文字引用。
+// maxImageRef 是以文字引用图片地址时的长度上限：更长的多半是没认出来的内嵌数据，不能写进正文。
+const maxImageRef = 4 << 10
+
+// Blocks 把正文转成 prompt 内容块：文本段一块一段，data URL 图片转成图片块，其它地址的图片以文字引用；音频、视频与 PDF 转成
+// 媒体块，送不了的换成说明文字（不带原始数据）。
 func (c Content) Blocks() []Block {
 	if !c.IsParts {
 		if c.Text == "" {
@@ -138,31 +165,167 @@ func (c Content) Blocks() []Block {
 			if p.ImageURL == nil {
 				continue
 			}
-			if b, ok := imageBlock(p.ImageURL.URL); ok {
+			url := p.ImageURL.URL
+			if b, ok := imageBlock(url); ok {
 				out = append(out, b)
+			} else if len(url) > maxImageRef || hasPrefixFold(url, "data:") {
+				out = append(out, TextBlock("[image omitted: invalid embedded data]"))
 			} else {
-				out = append(out, TextBlock("[image: "+p.ImageURL.URL+"]"))
+				out = append(out, TextBlock("[image: "+url+"]"))
 			}
+		case PartAudio, PartVideo, PartFile:
+			b, err := p.MediaBlock()
+			if err != nil {
+				b = TextBlock("[attachment omitted: invalid embedded data]")
+			}
+			out = append(out, b)
 		}
 	}
 	return out
 }
 
-// imageBlock 解析 base64 的 data URL（data:<mime>;base64,<数据>）。
+// imageBlock 解析图片的 data URL。
 func imageBlock(url string) (Block, bool) {
-	rest, ok := strings.CutPrefix(url, "data:")
-	if !ok {
-		return Block{}, false
-	}
-	meta, data, ok := strings.Cut(rest, ",")
-	if !ok {
-		return Block{}, false
-	}
-	mime, ok := strings.CutSuffix(meta, ";base64")
-	if !ok || mime == "" {
+	mime, data, ok := cutDataURL(url)
+	if !ok || !hasPrefixFold(mime, "image/") {
 		return Block{}, false
 	}
 	return Block{Type: BlockImage, MimeType: mime, Data: data}, true
+}
+
+// cutDataURL 拆开 base64 的 data URL（data:<mime>;base64,<数据>）；不检查数据。
+func cutDataURL(url string) (mime, data string, ok bool) {
+	rest, ok := strings.CutPrefix(url, "data:")
+	if !ok {
+		return "", "", false
+	}
+	meta, data, ok := strings.Cut(rest, ",")
+	if !ok {
+		return "", "", false
+	}
+	mime, ok = strings.CutSuffix(meta, ";base64")
+	return mime, data, ok && mime != ""
+}
+
+func hasPrefixFold(s, prefix string) bool {
+	return len(s) >= len(prefix) && strings.EqualFold(s[:len(prefix)], prefix)
+}
+
+// 媒体段的类型。
+const (
+	PartAudio = "input_audio"
+	PartVideo = "video_url"
+	PartFile  = "file"
+)
+
+// 媒体段不合协议时的错误。文案会回给客户端，不带请求里的任何内容。
+var (
+	ErrMediaMissing   = errors.New("缺少内嵌的媒体数据")
+	ErrMediaRemote    = errors.New("只接受内嵌的 base64 data URL，不拉取远端地址或 file_id")
+	ErrMediaFormat    = errors.New("不支持的媒体格式：音频只接受 wav / mp3，视频只接受 data URL 形式的 MP4 / WebM，文件只接受 PDF")
+	ErrMediaMalformed = errors.New("媒体数据不是合法的 base64")
+)
+
+// MediaBlock 解析一个媒体段。不合协议时返回上面的错误之一；合乎协议但 agy 读不了的（视频是别的封装、内容与声明的格式不符）
+// 返回说明文字块：omp 每轮都重发历史，为一个坏附件拒绝整个请求会让会话再也走不下去。
+// base64 只检查开头（认封装用），完整检查由上层在收到请求时做一次。
+func (p ContentPart) MediaBlock() (Block, error) {
+	var b Block
+	var kind string
+	switch p.Type {
+	case PartAudio:
+		if p.InputAudio == nil {
+			return Block{}, ErrMediaMissing
+		}
+		kind = "audio"
+		b = Block{Type: BlockAudio, Data: p.InputAudio.Data}
+		switch p.InputAudio.Format {
+		case "wav":
+			b.MimeType = "audio/wav"
+		case "mp3":
+			b.MimeType = "audio/mpeg"
+		default:
+			return Block{}, ErrMediaFormat
+		}
+	case PartVideo:
+		if p.VideoURL == nil || p.VideoURL.URL == "" {
+			return Block{}, ErrMediaMissing
+		}
+		kind = "video"
+		mime, data, err := embeddedMedia(p.VideoURL.URL)
+		if err != nil {
+			return Block{}, err
+		}
+		if !strings.HasPrefix(mime, "video/") {
+			return Block{}, ErrMediaFormat
+		}
+		if mime != "video/mp4" && mime != "video/webm" { // omp 会原样发 video/quicktime
+			return TextBlock("[video attachment omitted: only MP4 and WebM are supported]"), nil
+		}
+		b = Block{Type: BlockVideo, MimeType: mime, Data: data}
+	case PartFile:
+		if p.File == nil || p.File.FileData == "" {
+			if p.File != nil && p.File.FileID != "" {
+				return Block{}, ErrMediaRemote
+			}
+			return Block{}, ErrMediaMissing
+		}
+		kind = "PDF"
+		mime, data, err := embeddedMedia(p.File.FileData)
+		if err != nil {
+			return Block{}, err
+		}
+		if mime != "application/pdf" {
+			return Block{}, ErrMediaFormat
+		}
+		b = Block{Type: BlockFile, MimeType: mime, Data: data}
+	default:
+		return Block{}, ErrMediaFormat
+	}
+	if b.Data == "" {
+		return Block{}, ErrMediaMissing
+	}
+	head, err := base64.StdEncoding.DecodeString(b.Data[:min(len(b.Data), mediaHeadChars)])
+	if err != nil {
+		return Block{}, ErrMediaMalformed
+	}
+	if !matchesContainer(b.MimeType, head) {
+		return TextBlock("[" + kind + " attachment omitted: its content does not match the declared format]"), nil
+	}
+	return b, nil
+}
+
+// embeddedMedia 拆开媒体的 data URL：MIME 归一成小写、去掉参数。
+func embeddedMedia(url string) (mime, data string, err error) {
+	mime, data, ok := cutDataURL(url)
+	if !ok {
+		if hasPrefixFold(url, "data:") {
+			return "", "", ErrMediaMalformed
+		}
+		return "", "", ErrMediaRemote
+	}
+	mime, _, _ = strings.Cut(mime, ";")
+	return strings.ToLower(strings.TrimSpace(mime)), data, nil
+}
+
+// mediaHeadChars 是认封装时解码的 base64 字符数（4 的倍数）：PDF 的文件头允许出现在前 1024 字节内。
+const mediaHeadChars = 1376
+
+// matchesContainer 按文件头核对封装。
+func matchesContainer(mime string, head []byte) bool {
+	switch mime {
+	case "audio/wav":
+		return len(head) >= 12 && string(head[:4]) == "RIFF" && string(head[8:12]) == "WAVE"
+	case "audio/mpeg":
+		return bytes.HasPrefix(head, []byte("ID3")) || len(head) >= 2 && head[0] == 0xFF && head[1]&0xE0 == 0xE0
+	case "video/mp4":
+		return len(head) >= 8 && string(head[4:8]) == "ftyp"
+	case "video/webm":
+		return bytes.HasPrefix(head, []byte{0x1A, 0x45, 0xDF, 0xA3})
+	case "application/pdf":
+		return bytes.Contains(head, []byte("%PDF-"))
+	}
+	return false
 }
 
 // ToolCall 是 assistant 消息里的一个工具调用。
@@ -229,14 +392,34 @@ func ParseToolChoice(raw json.RawMessage) (mode, name string) {
 const (
 	BlockText  = "text"
 	BlockImage = "image"
+	BlockAudio = "audio"
+	BlockVideo = "video"
+	BlockFile  = "file" // PDF
 )
 
 // Block 是送进 agy 的 prompt 内容块的中性表示（上层转成 ACP 的 ContentBlock）。
 type Block struct {
-	Type     string // BlockText / BlockImage
+	Type     string // Block* 之一
 	Text     string
 	MimeType string
-	Data     string // 图片的 base64
+	Data     string // 图片与媒体的 base64
+}
+
+// IsMedia 报告 b 是不是音频、视频或 PDF（图片不算：它一直原样送，不受模型与握手能力限制）。
+func (b Block) IsMedia() bool {
+	return b.Type == BlockAudio || b.Type == BlockVideo || b.Type == BlockFile
+}
+
+// MediaDigest 是媒体块 base64 文本的 SHA-256。分段喂给哈希，不为几十 MB 的数据另做一份拷贝。
+func (b Block) MediaDigest() [sha256.Size]byte {
+	h := sha256.New()
+	buf := make([]byte, 32<<10)
+	for rest := b.Data; rest != ""; {
+		n := copy(buf, rest)
+		h.Write(buf[:n])
+		rest = rest[n:]
+	}
+	return [sha256.Size]byte(h.Sum(nil))
 }
 
 // TextBlock 返回一个文本块。

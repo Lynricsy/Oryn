@@ -16766,7 +16766,7 @@ export interface components {
             defaultEffort?: string;
             contextWindow: number;
             maxTokens: number;
-            input: ("text" | "image")[];
+            input: ("text" | "image" | "audio" | "video")[];
         };
         AntigravityQuotaBucket: {
             id: string;

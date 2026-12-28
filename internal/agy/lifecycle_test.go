@@ -470,11 +470,12 @@ func TestReleaseWithModelChangeReplays(t *testing.T) {
 	news := len(e.frames("session/new"))
 	req := chatReq(append(first, asstMsg("", r1.calls...), toolMsg(r1.calls[0].ID, "x"))...)
 	req["model"] = "gemini-4-hydrogen"
+	sets := len(e.frames("session/set_config_option")) // 登录时发现名单也会逐个选模型
 	r2 := e.chat(req)
 	require.Equal(t, http.StatusOK, r2.status)
 	require.Len(t, e.frames("session/new"), news+1, "回合中途换不了模型，应按新模型重放")
 	found := false
-	for _, f := range e.frames("session/set_config_option") {
+	for _, f := range e.frames("session/set_config_option")[sets:] {
 		var p struct{ ConfigID, Value string }
 		require.NoError(t, json.Unmarshal(f, &p))
 		found = found || (p.ConfigID == "model" && p.Value == "gemini-4-hydrogen")
