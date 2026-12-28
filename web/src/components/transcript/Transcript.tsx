@@ -2073,7 +2073,8 @@ export const Transcript = memo(function Transcript({
 		const report = onReadRef.current;
 		// 一像素一像素滚回来的，到底时也要报，否则恢复了跟随、卡片还收着
 		const landed = delta > 0 && max - top <= 1;
-		if (!report || (Math.abs(delta) <= 1 && !landed)) return;
+		// 触控板慢慢翻，一次可能只走一像素，也算
+		if (!report || (Math.abs(delta) <= 1 && !landed && !leaving)) return;
 		const dir = Math.sign(delta);
 		const user =
 			leaving ||
