@@ -34,7 +34,7 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import { useTranslation } from "react-i18next";
-import { useNavigate } from "react-router";
+import { useLocation, useNavigate } from "react-router";
 import { useBoxes } from "../api/box-queries";
 import type { Schemas } from "../api/client";
 import { useComposerSuggestions } from "../api/composer-queries";
@@ -934,8 +934,20 @@ export function HomePage(): ReactNode {
 	 * 期间再按 Enter、点发送、冲突对话框重发都不再发起。`run` 返回 true 表示已交给导航，由导航那一刻放开。
 	 */
 	const sending = useRef(false);
+	/** 已经建好、正在跳过去：离开首页那一刻才带走接着写的，跳转途中打的字也不落下。 */
+	const handOver = useRef<(() => void) | null>(null);
+	const here = useRef(false);
+	const { pathname } = useLocation();
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 换了页面就算离开
+	useLayoutEffect(() => {
+		here.current = true;
+		return () => {
+			here.current = false;
+			handOver.current?.();
+		};
+	}, [pathname]);
 	const exclusive = async (run: () => Promise<boolean>) => {
-		if (sending.current) return;
+		if (sending.current || handOver.current) return;
 		sending.current = true;
 		let handedOff = false;
 		try {
@@ -1164,6 +1176,11 @@ export function HomePage(): ReactNode {
 		const { text, tokens, attachments } = getComposerDraft(HOME_COMPOSER);
 		const stay = new Set(left.map((i) => i.key));
 		const added = attachments.filter((a) => !stay.has(a.key));
+		// 焦点也交过去，跳转动画期间打的字直接进新线程的输入框
+		if (ref.current && document.activeElement === ref.current)
+			patchComposerDraft(threadId, {
+				selection: { start: text.length, end: text.length, focused: true },
+			});
 		if (!text.trim() && added.length === 0) return;
 		if (added.some((a) => !a.attachment && !a.libraryFile && !a.image)) return;
 		patchComposerDraft(threadId, { text, tokens, attachments: added });
@@ -1182,7 +1199,11 @@ export function HomePage(): ReactNode {
 			create,
 			syncedAttachments(left),
 		);
-		carryOver(made.id, left);
+		handOver.current = () => {
+			handOver.current = null;
+			carryOver(made.id, left);
+		};
+		if (!here.current) handOver.current();
 		if (left.length > 0)
 			showToast({
 				text: t("attachments.notSentHome", {

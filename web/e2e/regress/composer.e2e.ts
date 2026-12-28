@@ -260,7 +260,11 @@ test("首页草稿正在保存时点发送、接着写：照样新建，后写�
 	await prompt.press("End");
 	await prompt.pressSequentially("，再改首页");
 	await probe(page, "release");
-	await expect(box(page)).toHaveValue("，再改首页");
+	// 跳转途中手不停：落进新线程，顺序不乱
+	await page.keyboard.type("和设置页，最后把用例补上再跑一遍", { delay: 60 });
+	await expect(box(page)).toHaveValue(
+		"，再改首页和设置页，最后把用例补上再跑一遍",
+	);
 	await expect(
 		page.getByTestId("transcript").getByText("修登录", { exact: true }),
 	).toBeVisible();
