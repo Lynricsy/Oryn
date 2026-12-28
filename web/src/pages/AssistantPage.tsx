@@ -397,9 +397,22 @@ function RailLayout({
 		closeBeside();
 		setPicked({ threadId, tab: next });
 	};
-	const column = sideOpen || besideId !== null;
+	const tabbed = !segments && bp !== "expanded";
+	const [computer, setComputer] = useComputerView({
+		botId,
+		beside: !tabbed,
+		onOpen: () => {
+			if (tabbed) setTab("side");
+			else if (!segments) setColumn(true);
+			else closeBeside();
+		},
+	});
+	// 窄屏上开着电脑时变宽（手机横过来）：右列跟着露出来。先收起再露会断开重连，放大也没了
+	const column =
+		sideOpen || besideId !== null || (computer !== null && tab === "side");
 	const setColumn = (open: boolean) => {
-		closeBeside();
+		if (open) closeBeside();
+		else setTab("chat");
 		uiStore.getState().setBotSide(open);
 	};
 	const showChat = () => {
@@ -426,21 +439,11 @@ function RailLayout({
 				};
 	// 三种布局共用一棵树：旋转屏幕、折叠展开、调整窗口宽度时，输入框（光标、上传中的附件）与右侧栏里写到一半的内容不重建。
 	// 双段：左段聊天，右段隔着铰链常驻右侧栏；expanded：右侧栏是右列，收起时聊天成为最右侧纸面；窄屏：右侧栏是盖住聊天的一页
-	const tabbed = !segments && bp !== "expanded";
 	const away = tabbed && tab === "side";
 	const sideShown = segments !== null || (tabbed ? away : column);
 	useRailFocus(sideShown, chatRef, sideRef);
 	// 能拖宽的右列（expanded 单段）
 	const wide = !segments && !tabbed;
-	const [computer, setComputer] = useComputerView({
-		botId,
-		beside: !tabbed,
-		onOpen: () => {
-			if (tabbed) setTab("side");
-			else if (wide) setColumn(true);
-			else closeBeside();
-		},
-	});
 	// 收起右侧栏时电脑一起关掉，不在看不见的地方连着
 	const wasShown = useRef(sideShown);
 	useLayoutEffect(() => {

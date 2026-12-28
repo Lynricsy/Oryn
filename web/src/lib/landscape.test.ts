@@ -1,9 +1,11 @@
 /** 请系统横屏：App 里走壳，不碰网页全屏；旧壳和别的浏览器没有按钮、什么都不做。 */
+import { act, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const shell = vi.hoisted(() => ({
 	host: { kind: "tauri", mobile: { setOrientation: null } } as {
 		kind: string;
+		platform?: string;
 		mobile: { setOrientation: ((to: string | null) => void) | null } | null;
 	},
 }));
@@ -21,7 +23,13 @@ vi.mock("./native-sink", () => ({
 	sinkRest: () => sink.rest,
 }));
 
-import { canTurn, turnBack, turnBackThen, turnTo } from "./landscape";
+import {
+	canTurn,
+	turnBack,
+	turnBackThen,
+	turnTo,
+	useLandscape,
+} from "./landscape";
 
 afterEach(() => {
 	vi.restoreAllMocks();
@@ -77,6 +85,25 @@ describe("横屏", () => {
 		const now = vi.fn();
 		turnBackThen(now);
 		expect(now).toHaveBeenCalledTimes(1);
+	});
+
+	it("iPhone：系统转过来了、screen.orientation 还停在竖屏时，按视口算横屏", () => {
+		Object.defineProperty(screen, "orientation", {
+			configurable: true,
+			value: { type: "portrait-primary" },
+		});
+		shell.host = { kind: "tauri", platform: "ios", mobile: null };
+		vi.stubGlobal("innerWidth", 402);
+		vi.stubGlobal("innerHeight", 874);
+		const { result } = renderHook(useLandscape);
+		expect(result.current).toBe(false);
+		vi.stubGlobal("innerWidth", 874);
+		vi.stubGlobal("innerHeight", 402);
+		act(() => {
+			window.dispatchEvent(new Event("resize"));
+		});
+		expect(result.current).toBe(true);
+		vi.unstubAllGlobals();
 	});
 
 	it("旧壳、桌面 App、iPhone 浏览器：没有横屏按钮，点放大也不报错", async () => {

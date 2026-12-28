@@ -91,6 +91,8 @@ export function turnBackThen(done: () => void) {
 }
 
 const isLandscape = (): boolean => {
+	// iOS 按请求转屏之后 screen.orientation 有时停在旧值；键盘不改 innerHeight，直接看视口
+	if (host.platform === "ios") return window.innerWidth > window.innerHeight;
 	// 键盘弹出会让竖屏的视口变得比高还宽：优先问屏幕方向
 	const type = orientation()?.type;
 	if (type) return type.startsWith("landscape");
