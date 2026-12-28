@@ -15,6 +15,7 @@ import { MemoryRouter, useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type * as AnnotateLib from "../components/composer/image-annotate";
 import i18n from "../i18n";
+import type * as AttachmentsLib from "../lib/attachments";
 import type { Attachment } from "../lib/attachments";
 import { setSendKey } from "../lib/composer";
 import { GLYPH } from "../lib/composer-glyphs";
@@ -44,6 +45,13 @@ import { FakeWithheld } from "../test/withheld";
 import { HomePage } from "./HomePage";
 
 const { loadImage } = vi.hoisted(() => ({ loadImage: vi.fn() }));
+const upload = vi.hoisted(() => vi.fn());
+vi.mock("../lib/attachments", async (orig) => {
+	const lib = await orig<typeof AttachmentsLib>();
+	upload.mockImplementation(lib.uploadAttachment);
+	return { ...lib, uploadAttachment: upload };
+});
+
 vi.mock("../components/composer/image-annotate", async (orig) => ({
 	...(await orig<typeof AnnotateLib>()),
 	loadAnnotatorImage: loadImage,
@@ -1121,26 +1129,13 @@ describe("首页创建请求在途时不重复发起（WP1-01）", () => {
 	});
 
 	describe("草稿正在保存时点发送", () => {
-		const image = {
-			key: "k1",
-			name: "shot.png",
-			size: 3,
-			attachment: {
-				id: "att_SHOT",
-				name: "shot.png",
-				mime: "image/png",
-				size: 3,
-				sha256: "0",
-				createdAt: 1,
-			},
-		};
 		const threads = () => posts.filter((p) => p.path === "/api/v1/threads");
 		/** 改成「修登录」、等它开始保存（应答挂着）再点发送；返回放行函数。 */
-		const sendWhileSaving = async (state = "") => {
+		const sendWhileSaving = async (file?: string) => {
 			remoteDraft = {
 				rev: 1,
 				text: "旧稿",
-				state,
+				state: "",
 				updatedAt: 1,
 				conflicts: [],
 				withheld: { rev: 0, items: [], redactions: [], recalls: [] },
@@ -1149,12 +1144,32 @@ describe("首页创建请求在途时不重复发起（WP1-01）", () => {
 			saveGate = new Promise<void>((r) => {
 				release = r;
 			});
-			renderHome();
+			const view = renderHome();
 			await waitFor(() => expect(prompt()).toHaveValue("旧稿"));
-			fireEvent.change(prompt(), { target: { value: "修登录" } });
+			if (file) {
+				upload.mockResolvedValueOnce({
+					id: "att_NOTES",
+					name: file,
+					mime: "text/plain",
+					size: 3,
+					sha256: "0",
+					createdAt: 1,
+				});
+				fireEvent.change(screen.getByTestId("attach-file-input"), {
+					target: { files: [new File(["abc"], file, { type: "text/plain" })] },
+				});
+				await waitFor(() =>
+					expect(getComposerDraft("home").attachments).toHaveLength(1),
+				);
+			}
+			// 附件在正文里有占位，删掉占位就是移除它
+			const el = prompt() as HTMLTextAreaElement;
+			fireEvent.change(el, {
+				target: { value: el.value.replace("旧稿", "修登录") },
+			});
 			await waitFor(() => expect(saves).toBe(1));
 			fireEvent.keyDown(prompt(), { key: "Enter" });
-			return release;
+			return Object.assign(release, { view });
 		};
 		const type = (value: string) =>
 			fireEvent.change(prompt(), { target: { value } });
@@ -1180,17 +1195,48 @@ describe("首页创建请求在途时不重复发起（WP1-01）", () => {
 			expect(getComposerDraft("T-new").text).toBe("，再改首页");
 		});
 
-		it("等的时候删掉附件：发出的那条照样带着，不删已上传的文件", async () => {
-			const release = await sendWhileSaving(encodeSyncState([], [image]));
-			fireEvent.click(
-				screen.getByRole("button", {
-					name: i18n.t("attachments.remove", { name: "shot.png" }),
-				}),
-			);
+		it.each([
+			[
+				"删掉附件",
+				() =>
+					fireEvent.click(
+						screen.getByRole("button", {
+							name: i18n.t("attachments.remove", { name: "notes.txt" }),
+						}),
+					),
+			],
+			[
+				"改发给全局助手",
+				() => patchHomeChoice({ target: { kind: "assistant" } }),
+			],
+		])(
+			"等的时候%s：发出的那条照样带着，不删已上传的文件",
+			async (_, change) => {
+				const release = await sendWhileSaving("notes.txt");
+				act(() => void change());
+				release();
+				await waitFor(() => expect(threads()).toHaveLength(1));
+				expect(threads()[0]?.body).toMatchObject({
+					attachments: ["att_NOTES"],
+				});
+				expect(deletes).toEqual([]);
+			},
+		);
+
+		it("切走再回来又点一次：不发第二条，已发的不留下、也不带进新线程", async () => {
+			const release = await sendWhileSaving();
+			const answer = holdPosts();
 			release();
 			await waitFor(() => expect(threads()).toHaveLength(1));
-			expect(threads()[0]?.body).toMatchObject({ attachments: ["att_SHOT"] });
-			expect(deletes).toEqual([]);
+			release.view.unmount();
+			renderHome();
+			type("修登录，再改首页");
+			fireEvent.keyDown(prompt(), { key: "Enter" });
+			await screen.findByText(i18n.t("composer.sync.changed"));
+			answer();
+			await waitFor(() => expect(prompt()).toHaveValue(""));
+			expect(threads()).toHaveLength(1);
+			expect(getComposerDraft("T-new").text).toBe("，再改首页");
 		});
 
 		it("保存失败：照常发出", async () => {

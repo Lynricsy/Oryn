@@ -261,7 +261,9 @@ test("首页草稿正在保存时点发送、接着写：照样新建，后写�
 	await prompt.pressSequentially("，再改首页");
 	await probe(page, "release");
 	await expect(box(page)).toHaveValue("，再改首页");
-	await expect(page.getByText("修登录", { exact: true })).toBeVisible();
+	await expect(
+		page.getByTestId("transcript").getByText("修登录", { exact: true }),
+	).toBeVisible();
 	await goTo(page, "/");
 	await expect(prompt).toHaveValue("");
 });

@@ -52,9 +52,10 @@ import { keptInlineImage } from "../../lib/inline-image-cache";
 import { LEARN_DEMO_ACCEPT } from "../../lib/learn-from-demo";
 import { useCoarsePointer } from "../../lib/viewport";
 import type { ImageContent } from "../../omp/types";
-import type {
-	ComposerRestoreOp,
-	RestoredAttachment,
+import {
+	type ComposerRestoreOp,
+	getComposerDraft,
+	type RestoredAttachment,
 } from "../../state/composer-drafts";
 import {
 	liveAttachments,
@@ -326,6 +327,15 @@ export function useAttachments({
 	// 所有修改都经 commit 基于同步可读的列表计算，连续加入与并发上传回调不会互相覆盖
 	const items = useStore(live.items);
 	const { aborts } = live;
+	/** 正在发送的那份可能已经交付、或马上要用到：不删它的上传。 */
+	const discardUnsent = useCallback(
+		(item: AttachmentItem) => {
+			const sending =
+				withheldScope && getComposerDraft(withheldScope).inFlight?.keys;
+			if (!sending?.includes(item.key)) discard(item);
+		},
+		[withheldScope],
+	);
 	// 最新的回调（不进各个 useCallback 的依赖）
 	const onAddRef = useRef(onAdd);
 	onAddRef.current = onAdd;
@@ -571,11 +581,11 @@ export function useAttachments({
 			}
 			aborts.get(it.key)?.abort();
 			aborts.delete(it.key);
-			discard(it);
+			discardUnsent(it);
 			update(it.key, { attachment: undefined, libraryFile: undefined });
 			upload(it.key, it.source, !!it.image);
 		}
-	}, [library, t, update, upload, live, aborts]);
+	}, [library, t, update, upload, live, aborts, discardUnsent]);
 
 	const addFiles = useCallback(
 		async (files: Iterable<File>) => {
@@ -659,7 +669,7 @@ export function useAttachments({
 			aborts.get(oldKey)?.abort();
 			aborts.delete(oldKey);
 			revokePreview(old);
-			if (old && !keepUpload) discard(old);
+			if (old && !keepUpload) discardUnsent(old);
 			if (maxBytes !== null && file.size > maxBytes) {
 				const error = t("attachments.tooLarge", { max: formatBytes(maxBytes) });
 				const failed: AttachmentItem = {
@@ -693,7 +703,7 @@ export function useAttachments({
 			void prepareAndUpload(newKey, file, true, ctl);
 			return old ? {} : { appended: true };
 		},
-		[commit, t, prepareAndUpload, live, aborts],
+		[commit, t, prepareAndUpload, live, aborts, discardUnsent],
 	);
 
 	/**
@@ -994,9 +1004,9 @@ export function useAttachments({
 			aborts.delete(key);
 			commit((prev) => prev.filter((i) => i.key !== key));
 			revokePreview(item);
-			if (item) discard(item);
+			if (item) discardUnsent(item);
 		},
-		[commit, live, aborts],
+		[commit, live, aborts, discardUnsent],
 	);
 
 	/** 只把条目摘出草稿、不删除上传：它们已随（或正随）消息发出，历史消息仍引用；中止对应在途句柄（WC1-08）。 */

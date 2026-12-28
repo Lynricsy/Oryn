@@ -36,12 +36,15 @@ const HOLDER: Schemas["BrowserProfileHolder"] = {
 let profiles: Schemas["BrowserProfile"][];
 let posts: Schemas["CreateThreadRequest"][];
 let conflictOnce: boolean;
+/** 接管重发时，别的设备已经把同一份发出去了 */
+let alreadySent = false;
 /** 服务端此刻的项目默认 Profile（可被「另一台设备」改掉） */
 let projectDefault: string;
 
 beforeEach(() => {
 	posts = [];
 	conflictOnce = false;
+	alreadySent = false;
 	projectDefault = WORK;
 	profiles = [
 		{
@@ -103,6 +106,11 @@ beforeEach(() => {
 				// 与服务端一致：缺省 browserProfileId 时按当时的项目默认解析
 				const resolved =
 					body.browserProfileId ?? (body.projectId ? projectDefault : GH);
+				if (alreadySent && body.profileMode)
+					return Response.json(
+						{ code: "draft_already_sent", message: "sent" },
+						{ status: 409 },
+					);
 				if (conflictOnce && !body.profileMode)
 					return Response.json(
 						{
@@ -246,6 +254,20 @@ describe("首页 Profile 胶囊", () => {
 		});
 		expect(getComposerDraft("T-new-2").text).toBe("，再看通知");
 		expect(prompt()).toHaveValue("");
+	});
+
+	it("选「接管」时得知别的设备已经发过：再点也不发第二条", async () => {
+		conflictOnce = true;
+		alreadySent = true;
+		renderHome();
+		await pick(/^GitHub 测试号/);
+		await send();
+		await screen.findByTestId("profile-conflict");
+		for (let i = 0; i < 2; i++)
+			await act(async () => {
+				fireEvent.click(screen.getByTestId("profile-conflict-takeover"));
+			});
+		expect(posts).toHaveLength(2);
 	});
 
 	it("409 profile_in_use：弹对话框（持有者线程），选「接管」后以 profileMode=takeover 重发", async () => {

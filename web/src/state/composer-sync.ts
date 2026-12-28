@@ -734,12 +734,14 @@ export function referencedElsewhere(threadId: string, key: string): boolean {
 export interface HomeSend {
 	content: { text: string; state: string };
 	marker: InFlightDraft;
-	/** 上一次没建成时输入框的内容：从冲突对话框重发时要还是它 */
+	/** 上一次没建成时输入框的内容：从冲突对话框重发时要还是它。已经发出过的没有，不能再发 */
 	rest?: string;
 }
 
-export function holdHomeSend(): HomeSend {
-	const { text, attachments } = getComposerDraft(HOME_COMPOSER);
+/** 上一次发送还没有结果时返回 undefined。 */
+export function holdHomeSend(): HomeSend | undefined {
+	const { text, attachments, inFlight } = getComposerDraft(HOME_COMPOSER);
+	if (inFlight) return undefined;
 	const marker: InFlightDraft = {
 		text,
 		body: text,
@@ -771,8 +773,9 @@ export async function createFromHomeDraft<T>(
 	if (!r) throw new Error(i18n.t("composer.sync.changed"));
 	const { content, marker } = send;
 	const key = contentKey(content.text, content.state);
-	if (getComposerDraft(HOME_COMPOSER).inFlight !== marker) {
-		if (localKey(HOME_COMPOSER) !== send.rest)
+	const { inFlight } = getComposerDraft(HOME_COMPOSER);
+	if (inFlight !== marker) {
+		if (inFlight || localKey(HOME_COMPOSER) !== send.rest)
 			throw new Error(i18n.t("composer.sync.changed"));
 		patchComposerDraft(HOME_COMPOSER, { inFlight: marker });
 	}
@@ -829,7 +832,7 @@ export async function createFromHomeDraft<T>(
 			}
 		}
 		releaseHomeSend(send);
-		send.rest = localKey(HOME_COMPOSER);
+		send.rest = sent ? undefined : localKey(HOME_COMPOSER);
 		r.sending = [];
 		reconcile(HOME_COMPOSER);
 		record(HOME_COMPOSER);

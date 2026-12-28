@@ -483,15 +483,9 @@ export function HomePage(): ReactNode {
 	const [expanded, toggleExpanded] = useExpandedInput(ref, setCaret);
 	useGrowingInput(ref, prompt, expanded);
 	useSentEdits(ref, () => getComposerDraft(HOME_COMPOSER).inFlight);
-	/** 正在发送的附件可能已交付：移除只摘出草稿、不删除上传。 */
-	const discardAttachment = (key: string) => {
-		if (getComposerDraft(HOME_COMPOSER).inFlight?.keys.includes(key))
-			att.detach([key]);
-		else att.remove(key);
-	};
 	useDraftUndo(HOME_COMPOSER, ref, {
 		restore: att.restore,
-		remove: discardAttachment,
+		remove: att.remove,
 		onCaret: setCaret,
 	});
 	const tok = useComposerTokens({
@@ -504,12 +498,12 @@ export function HomePage(): ReactNode {
 		projectId: assistantTarget ? undefined : projectId,
 		addFiles: (files) => void att.addFiles(files),
 		removeAttachments: (keys) => {
-			for (const k of keys) discardAttachment(k);
+			for (const k of keys) att.remove(k);
 		},
 	});
 	const removeAttachment = (key: string) => {
 		tok.dropAttachmentTokens([key]);
-		discardAttachment(key);
+		att.remove(key);
 	};
 	const annotation = useImageAnnotation(HOME_COMPOSER, att, removeAttachment);
 	// 附件条上的粘贴 / 密钥卡片：输入框里出现的占位
@@ -1042,6 +1036,11 @@ export function HomePage(): ReactNode {
 				return false;
 			}
 			held = holdHomeSend();
+			// 切走再回来时上一次可能还没有结果：同一份不发第二遍
+			if (!held) {
+				fail(t("composer.sync.changed"));
+				return false;
+			}
 			const draft: HomeDraft = {
 				sent: held,
 				left: att.items.filter((i) => i.withheld),
