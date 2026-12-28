@@ -42,7 +42,7 @@ export function PullRef({ branch: b }: { branch: RepoBranch }): ReactNode {
 			rel="noreferrer"
 			title={t("projectRepo.clean.openPull")}
 			onClick={(e) => e.stopPropagation()}
-			className="relative z-10 inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-1.5 text-[var(--violet)] text-xs tabular-nums transition-colors duration-150 hover:bg-hover active:bg-active pointer-coarse:h-9"
+			className="relative z-10 inline-flex h-7 shrink-0 items-center justify-end gap-1 sm:min-w-16 rounded-md px-1.5 text-[var(--violet)] text-xs tabular-nums transition-colors duration-150 hover:bg-hover active:bg-active pointer-coarse:h-9"
 		>
 			<Icon name="merge" size={13} aria-hidden />#{b.pull.number}
 		</a>
