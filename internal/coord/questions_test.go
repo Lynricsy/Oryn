@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -32,6 +33,8 @@ func (e *env) question(id string) db.OwnerQuestion {
 	return q
 }
 
+// delivered 等到 id 的结果记为已送达。作答与结卡会叫醒后台的 Run，它可能抢在用例自己的 questionTick 之前认领了这条、还没
+// 交出去；那时 questionTick 什么也不做就返回。所以看投递结果之前先等这里；记为送达之后不会再被认领。
 func (e *env) delivered(id string) {
 	e.t.Helper()
 	require.Eventually(e.t, func() bool { return e.question(id).DeliveredAt != nil }, 20*time.Second, 10*time.Millisecond, "结果没有送达")
@@ -108,11 +111,13 @@ func TestBotQuestions(t *testing.T) {
 	e.c.mu.Unlock()
 	require.NoError(t, e.c.AnswerQuestion(e.ctx, main.ID, id, []int{1}, ""))
 	e.c.questionTick(e.ctx)
+	assert.Nil(t, e.question(id).SentAt, "受限期间连认领都不该有：只看 sink 会漏掉 Run 认领了、还没交出的那一刻")
 	assert.Empty(t, sink.to(main.ID))
 	e.c.mu.Lock()
 	e.c.mainOfLocked(main.ID).restrict.want = false
 	e.c.mu.Unlock()
 	e.c.questionTick(e.ctx)
+	e.delivered(id)
 	msgs := sink.to(main.ID)
 	require.Len(t, msgs, 1)
 	assert.True(t, msgs[0].OwnerReply)
@@ -215,6 +220,7 @@ func TestQuestionExpiresAndCloses(t *testing.T) {
 	_, err = e.st.DB.ExecContext(e.ctx, "UPDATE threads SET archived_at = NULL WHERE id = ?", chat.ID)
 	require.NoError(t, err)
 	e.c.questionTick(e.ctx)
+	e.delivered(id)
 	msgs = sink.to(chat.ID)
 	require.Len(t, msgs, 2)
 	assert.Contains(t, msgs[1].Text, "] closed without an answer\n")
@@ -288,6 +294,12 @@ func (r *recNotices) add(s string) {
 	r.calls = append(r.calls, s)
 }
 
+func (r *recNotices) has(s string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Contains(r.calls, s)
+}
+
 // take 取走至今的调用。
 func (r *recNotices) take() []string {
 	r.mu.Lock()
@@ -330,6 +342,8 @@ func TestQuestionNotices(t *testing.T) {
 		id := e.ask(chat, yesNo)
 		assert.Equal(t, []string{"asked " + id + " true"}, rec.take(), tc.name)
 		require.NoError(t, tc.do(id), tc.name)
+		// 过期的卡可能由后台的 Run 结掉，通知在写下终态之后才发出
+		require.Eventually(t, func() bool { return rec.has("settled " + id) }, 10*time.Second, time.Millisecond, tc.name)
 		assert.Equal(t, []string{"settled " + id}, rec.take(), tc.name)
 		if tc.owner != nil {
 			e.delivered(id)
