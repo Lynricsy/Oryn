@@ -61,6 +61,7 @@ import { OwnerQuestions } from "../components/space/OwnerQuestions";
 import { useArchiveThread } from "../components/thread/ArchiveDialog";
 import { CompactThreadHeader } from "../components/thread/CompactThreadHeader";
 import { ConfigCopiesBanner } from "../components/thread/ConfigCopies";
+import { DeskBesideContext } from "../components/thread/DeskAskLine";
 import {
 	PlanProposalDialog,
 	ThreadDialogs,
@@ -875,6 +876,7 @@ export function ThreadScreen({
 		besideId === null;
 	// 并排看桌面时不放预览卡；同级面板盖住输入坞时只暂停连接，卡片仍占位，转录底部留白不变。
 	const desktopShown = panelTab === "desktop";
+	const deskBeside = desktopShown && !panelFull && besideId === null;
 	/** 转录被面板标签、最大化面板或外层相邻标签挡住（保持挂载、仍参与布局，见下面纸面的注释）。 */
 	const away = hidden || panelFull || covered;
 	const nativePage = useNativePage();
@@ -1344,11 +1346,13 @@ export function ThreadScreen({
 									{firstUi && !reanswer && (
 										<div data-dock-decision="">
 											<DockTokenEnv threadId={threadId}>
-												<RequestQueue
-													key={`ui:${threadId}`}
-													threadId={threadId}
-													reqs={pendingUi}
-												/>
+												<DeskBesideContext.Provider value={deskBeside}>
+													<RequestQueue
+														key={`ui:${threadId}`}
+														threadId={threadId}
+														reqs={pendingUi}
+													/>
+												</DeskBesideContext.Provider>
 											</DockTokenEnv>
 										</div>
 									)}
