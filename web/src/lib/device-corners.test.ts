@@ -72,6 +72,18 @@ describe("applyDeviceCorners / installDeviceCorners", () => {
 		// WebView 不认 corner-shape：圆弧代替
 		applyFloatCorners(el, { bl: 47, br: 47 }, "continuous", false);
 		expect(read()).toEqual(["39.4px", "round", "39.4px", "round"]);
+		// 圆弧不再乘全站的降级系数；同一个弹窗里缺省圆角的一侧自己乘上
+		expect(el.style.getPropertyValue("--sheet-sq")).toBe("1");
+		applyFloatCorners(el, { bl: 8, br: 59 }, "continuous", false);
+		expect(read()).toEqual([
+			"calc(var(--r-xl) * 0.6979)",
+			"round",
+			"51.5px",
+			"round",
+		]);
+		applyFloatCorners(el, { bl: 0, br: 0 }, "continuous", false);
+		expect(read()).toEqual(["", "", "", ""]);
+		expect(el.style.getPropertyValue("--sheet-sq")).toBe("");
 		// Android 圆弧屏是同心圆
 		applyFloatCorners(el, { bl: 40, br: 40 }, "round");
 		expect(read()).toEqual(["32px", "round", "32px", "round"]);

@@ -15,6 +15,7 @@ import {
 	type Host,
 	parseGeometry,
 } from "./host";
+import { ROUND_SCALE } from "./squircle-geometry";
 import { notifySafeAreaChange } from "./viewport";
 
 export const DEVICE_CORNER_VARS = {
@@ -69,7 +70,7 @@ const FLOAT_MIN = 20;
  * - 圆弧屏（Android）：同心圆，半径减去缝宽。
  * - 连续曲线的屏（iPhone）：曲线的等距线不是缩小一圈的同一条曲线，按屏幕圆角 39 到 62 拟合出 1.26 倍、superellipse(1.41)，
  *   沿整个拐角和 8 最多差 0.2；WebView 不认 `corner-shape` 时用圆弧代替，1.01 倍，最多差 0.5。
- * 没有圆角可跟的一侧（直角屏、iPhone Duo 合上时靠铰链那侧、按键栏把底边顶上来）去掉变量，用弹窗自己的缺省圆角。
+ * 没有圆角可跟的一侧（直角屏、iPhone Duo 合上时靠铰链那侧、按键栏把底边顶上来）用弹窗自己的缺省圆角。
  */
 export function applyFloatCorners(
 	root: HTMLElement,
@@ -83,18 +84,29 @@ export function applyFloatCorners(
 			: shapes
 				? [1.26, "superellipse(1.41)"]
 				: [1.01, "round"];
-	for (const [side, radius] of [
+	const set = (name: string, value: string | null) =>
+		value === null
+			? root.style.removeProperty(name)
+			: root.style.setProperty(name, value);
+	const sides = [
 		["l", r.bl],
 		["r", r.br],
-	] as const) {
-		const names = [`--sheet-r-${side}`, `--sheet-shape-${side}`] as const;
-		if (radius >= FLOAT_MIN) {
-			root.style.setProperty(
-				names[0],
-				`${Math.round((radius - FLOAT_GAP) * k * 10) / 10}px`,
-			);
-			root.style.setProperty(names[1], shape);
-		} else for (const n of names) root.style.removeProperty(n);
+	] as const;
+	// 不认 corner-shape 的引擎会把所有圆角乘一个系数（squircle-fallback.ts），已经是圆弧的要关掉它；
+	// 那时缺省圆角的一侧自己乘上
+	const arc = shape === "round" && sides.some(([, v]) => v >= FLOAT_MIN);
+	set("--sheet-sq", arc ? "1" : null);
+	for (const [side, radius] of sides) {
+		const follow = radius >= FLOAT_MIN;
+		set(
+			`--sheet-r-${side}`,
+			follow
+				? `${Math.round((radius - FLOAT_GAP) * k * 10) / 10}px`
+				: arc
+					? `calc(var(--r-xl) * ${ROUND_SCALE.toFixed(4)})`
+					: null,
+		);
+		set(`--sheet-shape-${side}`, follow || arc ? shape : null);
 	}
 	// 屏幕越圆，里面的内容离两边越远，角上的缝才不变窄
 	root.style.setProperty(

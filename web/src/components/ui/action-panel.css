@@ -35,6 +35,7 @@
 	--rr: var(--sheet-r-r, var(--r-xl));
 	--sl: var(--sheet-shape-l, superellipse(1.6));
 	--sr: var(--sheet-shape-r, superellipse(1.6));
+	--sq-s: var(--sheet-sq, initial);
 	border-radius: var(--rl) var(--rr) var(--rr) var(--rl);
 	corner-shape: var(--sl) var(--sr) var(--sr) var(--sl);
 	transition:
@@ -56,6 +57,7 @@
 	--rr: var(--r-xl);
 	--sl: superellipse(1.6);
 	--sr: superellipse(1.6);
+	--sq-s: initial;
 }
 @media (min-width: 640px) {
 	.float-sheet {
@@ -63,6 +65,7 @@
 		--side: 14px;
 		margin-bottom: 0;
 		max-height: calc(100% - 16px - var(--kb-inset, 0px));
+		--sq-s: initial;
 		border-radius: var(--r-xl);
 		corner-shape: superellipse(1.6);
 		@starting-style {

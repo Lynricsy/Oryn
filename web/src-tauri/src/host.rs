@@ -1026,20 +1026,9 @@ pub async fn launcher_state(app: AppHandle, d: State<'_, Arc<Desktop>>) -> Res<L
             app.exit(0);
         }
     }
-    // 连接页无 host_mobile_info 权限，这里把当前已记录的安全区与圆角补推一次（防止错过冷启动首条 insets 事件）
-    #[cfg(target_os = "android")]
-    if let Some(m) = app.try_state::<Arc<crate::mobile::MobileRt>>() {
-        let (radii, insets, safe_area) = m.core.geometry();
-        if radii != Default::default()
-            || insets != Default::default()
-            || safe_area != Default::default()
-        {
-            emit(
-                &app,
-                crate::mobile_logic::insets_event(radii, insets, safe_area),
-            );
-        }
-    }
+    // 连接页无 host_mobile_info 权限
+    #[cfg(mobile)]
+    push_geometry(&app);
     // 已进入过应用却又回到连接页 = WebView 被重建（Activity 重建）：重新换取会话回到应用
     #[cfg(mobile)]
     if matches!(info.state, LauncherState::Connected { .. }) || d.nav().interrupted {
@@ -1110,6 +1099,25 @@ pub async fn launcher_change_server(
 
 // ---------------------------------------------------------------- 宿主命令（远程能力）
 
+/// 把已记下的屏幕圆角与安全区推给刚就绪的页面：几何事件多半早于页面加载；`host_mobile_info` 里也有，
+/// 但它要先等到推送状态，首次冷启动时可能几十秒都不回。
+#[cfg(mobile)]
+fn push_geometry(app: &AppHandle) {
+    let Some(m) = app.try_state::<Arc<crate::mobile::MobileRt>>() else {
+        return;
+    };
+    let (radii, insets, safe_area) = m.core.geometry();
+    if radii != Default::default()
+        || insets != Default::default()
+        || safe_area != Default::default()
+    {
+        emit(
+            app,
+            crate::mobile_logic::insets_event(radii, insets, safe_area),
+        );
+    }
+}
+
 #[tauri::command]
 pub async fn host_ready(
     app: AppHandle,
@@ -1134,6 +1142,8 @@ pub async fn host_ready(
             .await
             .host_ready(&origin, bridge, &lang, navigation_ack.unwrap_or(false));
     d.set_prefs(|p| p.lang = Lang::from_tag(&lang));
+    #[cfg(mobile)]
+    push_geometry(&app);
     #[cfg(desktop)]
     let visible = {
         refresh_tray(&app, &d);
