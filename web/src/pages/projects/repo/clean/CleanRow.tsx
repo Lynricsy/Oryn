@@ -128,7 +128,10 @@ export function BranchLine({
 					</span>
 				</span>
 				{who && (
-					<span className="hidden w-28 shrink-0 truncate text-muted text-xs lg:block">
+					<span
+						data-testid="clean-who"
+						className="hidden w-28 shrink-0 truncate text-muted text-xs lg:block"
+					>
 						{b.commit.role ? face(b.commit.role).name : b.commit.authorName}
 					</span>
 				)}

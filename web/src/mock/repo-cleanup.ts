@@ -90,11 +90,11 @@ export class MockRepoCleanup {
 							default: false,
 							commit: c,
 							pull: {
-								number: 30 - i,
+								number: 12 - i,
 								title: c.subject,
 								state: "merged" as const,
 								draft: false,
-								url: `https://github.com/can1357/oryn/pull/${30 - i}`,
+								url: `https://github.com/can1357/oryn/pull/${12 - i}`,
 							},
 						},
 						mergedAt: c.ts + i * DAY,
