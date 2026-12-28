@@ -18,7 +18,7 @@ cat > "$RUNNER_TEMP/observe.swift" <<'SWIFT'
     _ = try checkpoint("before-dismiss-query")
 SWIFT
 awk '/^    let dismiss = / {while ((getline s < probe)>0) print s} /^    dismiss.tap/ {print "    try stamp(\"tap\")"} {print}' probe="$RUNNER_TEMP/observe.swift" "verified/$suite" > "$suite"
-awk '/^start_runner e2e / {omit=1; print "failed=0"} /^# ---+ 下载（/ {omit=0} !omit {print} /^ok download-sheet$/ {print "source \"$RUNNER_TEMP/slow.sh\""} /^finish_runner$/ {print "wait \"$slow_pid\""}' "$ci/ios-e2e-check.sh" > "$ci/download-only.sh"
+awk '/^start_runner e2e / {omit=1; print "failed=0"} /^# ---+ 下载（/ {omit=0} omit {next} {print} /^ok download-sheet$/ {print "source \"$RUNNER_TEMP/slow.sh\""} /^finish_runner$/ {print "wait \"$slow_pid\""}' "$ci/ios-e2e-check.sh" > "$ci/download-only.sh"
 cat > "$RUNNER_TEMP/slow.sh" <<'SH'
 wait_req before-dismiss-query 300
 two_downloads() { [[ $(count download) -eq 2 ]]; }
