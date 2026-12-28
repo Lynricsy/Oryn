@@ -154,7 +154,7 @@ export function Figures({
 								// 放不下时先收它，没有标价的那句要看得全
 								<span
 									className={
-										unpriced && !compact ? "@4xl:@max-[70rem]:hidden" : ""
+										unpriced && !compact ? "@4xl:@max-[66rem]:hidden" : ""
 									}
 								>
 									{t("stats.fig.perRequest", {
