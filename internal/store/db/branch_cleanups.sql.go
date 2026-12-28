@@ -20,7 +20,7 @@ func (q *Queries) ClearRestoreConflict(ctx context.Context, id int64) error {
 }
 
 const getBranchCleanup = `-- name: GetBranchCleanup :one
-SELECT id, project_id, repo_id, run, name, sha, branch, outcome, detail, restored, restore_detail, created_at, done_at FROM branch_cleanups WHERE id = ?1 AND project_id = ?2
+SELECT id, project_id, repo_id, run, name, sha, branch, no_thread, outcome, detail, restored, restore_detail, created_at, done_at FROM branch_cleanups WHERE id = ?1 AND project_id = ?2
 `
 
 type GetBranchCleanupParams struct {
@@ -39,6 +39,7 @@ func (q *Queries) GetBranchCleanup(ctx context.Context, arg GetBranchCleanupPara
 		&i.Name,
 		&i.Sha,
 		&i.Branch,
+		&i.NoThread,
 		&i.Outcome,
 		&i.Detail,
 		&i.Restored,
@@ -62,8 +63,8 @@ func (q *Queries) HasBranchCleanups(ctx context.Context, projectID string) (int6
 
 const insertBranchCleanup = `-- name: InsertBranchCleanup :exec
 
-INSERT INTO branch_cleanups (project_id, repo_id, run, name, sha, branch, outcome, detail, created_at, done_at)
-VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+INSERT INTO branch_cleanups (project_id, repo_id, run, name, sha, branch, no_thread, outcome, detail, created_at, done_at)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
 `
 
 type InsertBranchCleanupParams struct {
@@ -73,6 +74,7 @@ type InsertBranchCleanupParams struct {
 	Name      string  `json:"name"`
 	Sha       string  `json:"sha"`
 	Branch    string  `json:"branch"`
+	NoThread  bool    `json:"noThread"`
 	Outcome   *string `json:"outcome"`
 	Detail    *string `json:"detail"`
 	CreatedAt int64   `json:"createdAt"`
@@ -88,6 +90,7 @@ func (q *Queries) InsertBranchCleanup(ctx context.Context, arg InsertBranchClean
 		arg.Name,
 		arg.Sha,
 		arg.Branch,
+		arg.NoThread,
 		arg.Outcome,
 		arg.Detail,
 		arg.CreatedAt,
@@ -107,7 +110,7 @@ func (q *Queries) InterruptBranchCleanups(ctx context.Context, now int64) error 
 }
 
 const listBranchCleanupRun = `-- name: ListBranchCleanupRun :many
-SELECT id, project_id, repo_id, run, name, sha, branch, outcome, detail, restored, restore_detail, created_at, done_at FROM branch_cleanups WHERE project_id = ?1 AND run = ?2 ORDER BY id
+SELECT id, project_id, repo_id, run, name, sha, branch, no_thread, outcome, detail, restored, restore_detail, created_at, done_at FROM branch_cleanups WHERE project_id = ?1 AND run = ?2 ORDER BY id
 `
 
 type ListBranchCleanupRunParams struct {
@@ -132,6 +135,7 @@ func (q *Queries) ListBranchCleanupRun(ctx context.Context, arg ListBranchCleanu
 			&i.Name,
 			&i.Sha,
 			&i.Branch,
+			&i.NoThread,
 			&i.Outcome,
 			&i.Detail,
 			&i.Restored,
@@ -153,8 +157,8 @@ func (q *Queries) ListBranchCleanupRun(ctx context.Context, arg ListBranchCleanu
 }
 
 const listBranchCleanups = `-- name: ListBranchCleanups :many
-SELECT id, project_id, repo_id, run, name, sha, branch, outcome, detail, restored, restore_detail, created_at, done_at FROM (
-    SELECT id, project_id, repo_id, run, name, sha, branch, outcome, detail, restored, restore_detail, created_at, done_at FROM branch_cleanups WHERE project_id = ?1 ORDER BY id DESC LIMIT ?2
+SELECT id, project_id, repo_id, run, name, sha, branch, no_thread, outcome, detail, restored, restore_detail, created_at, done_at FROM (
+    SELECT id, project_id, repo_id, run, name, sha, branch, no_thread, outcome, detail, restored, restore_detail, created_at, done_at FROM branch_cleanups WHERE project_id = ?1 ORDER BY id DESC LIMIT ?2
 ) ORDER BY id
 `
 
@@ -181,6 +185,7 @@ func (q *Queries) ListBranchCleanups(ctx context.Context, arg ListBranchCleanups
 			&i.Name,
 			&i.Sha,
 			&i.Branch,
+			&i.NoThread,
 			&i.Outcome,
 			&i.Detail,
 			&i.Restored,
@@ -214,6 +219,7 @@ type ListHeadRefThreadsRow struct {
 }
 
 // ---------- which threads are on a branch ----------
+// Projects bound to the same GitHub repository count too: their threads work on the same branches.
 // Threads linked to pull requests opened from a branch of the repo itself, by branch: GitHub lists only the latest few.
 func (q *Queries) ListHeadRefThreads(ctx context.Context, repoID int64) ([]ListHeadRefThreadsRow, error) {
 	rows, err := q.db.QueryContext(ctx, listHeadRefThreads, repoID)
@@ -240,8 +246,14 @@ func (q *Queries) ListHeadRefThreads(ctx context.Context, repoID int64) ([]ListH
 
 const listProjectWorktreeBranches = `-- name: ListProjectWorktreeBranches :many
 SELECT id, CAST(json_extract(worktree, '$.branch') AS TEXT) AS branch FROM threads
-WHERE project_id = CAST(?1 AS TEXT) AND worktree IS NOT NULL AND json_extract(worktree, '$.branch') IS NOT NULL
+WHERE (project_id = CAST(?1 AS TEXT) OR project_id IN (SELECT id FROM projects WHERE github_repo_id = ?2))
+  AND worktree IS NOT NULL AND json_extract(worktree, '$.branch') IS NOT NULL
 `
+
+type ListProjectWorktreeBranchesParams struct {
+	ProjectID string `json:"projectId"`
+	RepoID    *int64 `json:"repoId"`
+}
 
 type ListProjectWorktreeBranchesRow struct {
 	ID     string `json:"id"`
@@ -249,8 +261,8 @@ type ListProjectWorktreeBranchesRow struct {
 }
 
 // Worktrees Oryn made for runner threads of the project.
-func (q *Queries) ListProjectWorktreeBranches(ctx context.Context, projectID string) ([]ListProjectWorktreeBranchesRow, error) {
-	rows, err := q.db.QueryContext(ctx, listProjectWorktreeBranches, projectID)
+func (q *Queries) ListProjectWorktreeBranches(ctx context.Context, arg ListProjectWorktreeBranchesParams) ([]ListProjectWorktreeBranchesRow, error) {
+	rows, err := q.db.QueryContext(ctx, listProjectWorktreeBranches, arg.ProjectID, arg.RepoID)
 	if err != nil {
 		return nil, err
 	}
@@ -273,16 +285,22 @@ func (q *Queries) ListProjectWorktreeBranches(ctx context.Context, projectID str
 }
 
 const listRepoPushThreads = `-- name: ListRepoPushThreads :many
-SELECT DISTINCT ref, thread_id FROM repo_pushes WHERE project_id = ?1
+SELECT DISTINCT ref, thread_id FROM repo_pushes
+WHERE project_id = ?1 OR project_id IN (SELECT id FROM projects WHERE github_repo_id = ?2)
 `
+
+type ListRepoPushThreadsParams struct {
+	ProjectID string `json:"projectId"`
+	RepoID    *int64 `json:"repoId"`
+}
 
 type ListRepoPushThreadsRow struct {
 	Ref      string `json:"ref"`
 	ThreadID string `json:"threadId"`
 }
 
-func (q *Queries) ListRepoPushThreads(ctx context.Context, projectID string) ([]ListRepoPushThreadsRow, error) {
-	rows, err := q.db.QueryContext(ctx, listRepoPushThreads, projectID)
+func (q *Queries) ListRepoPushThreads(ctx context.Context, arg ListRepoPushThreadsParams) ([]ListRepoPushThreadsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listRepoPushThreads, arg.ProjectID, arg.RepoID)
 	if err != nil {
 		return nil, err
 	}
@@ -423,11 +441,13 @@ func (q *Queries) ListThreadTitles(ctx context.Context, ids []string) ([]ListThr
 
 const listThreadsHoldingCommits = `-- name: ListThreadsHoldingCommits :many
 SELECT DISTINCT tc.sha, tc.thread_id FROM thread_commits tc JOIN threads t ON t.id = tc.thread_id
-WHERE t.project_id = CAST(?1 AS TEXT) AND tc.sha IN (/*SLICE:shas*/?)
+WHERE (t.project_id = CAST(?1 AS TEXT) OR t.project_id IN (SELECT id FROM projects WHERE github_repo_id = ?2))
+  AND tc.sha IN (/*SLICE:shas*/?)
 `
 
 type ListThreadsHoldingCommitsParams struct {
 	ProjectID string   `json:"projectId"`
+	RepoID    *int64   `json:"repoId"`
 	Shas      []string `json:"shas"`
 }
 
@@ -441,6 +461,7 @@ func (q *Queries) ListThreadsHoldingCommits(ctx context.Context, arg ListThreads
 	query := listThreadsHoldingCommits
 	var queryParams []interface{}
 	queryParams = append(queryParams, arg.ProjectID)
+	queryParams = append(queryParams, arg.RepoID)
 	if len(arg.Shas) > 0 {
 		for _, v := range arg.Shas {
 			queryParams = append(queryParams, v)
@@ -472,8 +493,14 @@ func (q *Queries) ListThreadsHoldingCommits(ctx context.Context, arg ListThreads
 }
 
 const listThreadsOnBranches = `-- name: ListThreadsOnBranches :many
-SELECT thread_id, head, branch, uncommitted, CAST(CASE WHEN checked_at >= sampled_at THEN state ELSE 'unknown' END AS TEXT) AS state FROM thread_work_states WHERE project_id = ?1
+SELECT thread_id, head, branch, uncommitted, CAST(CASE WHEN checked_at >= sampled_at THEN state ELSE 'unknown' END AS TEXT) AS state FROM thread_work_states
+WHERE project_id = ?1 OR project_id IN (SELECT id FROM projects WHERE github_repo_id = ?2)
 `
+
+type ListThreadsOnBranchesParams struct {
+	ProjectID string `json:"projectId"`
+	RepoID    *int64 `json:"repoId"`
+}
 
 type ListThreadsOnBranchesRow struct {
 	ThreadID    string  `json:"threadId"`
@@ -484,8 +511,8 @@ type ListThreadsOnBranchesRow struct {
 }
 
 // A verdict older than the sample does not describe it.
-func (q *Queries) ListThreadsOnBranches(ctx context.Context, projectID string) ([]ListThreadsOnBranchesRow, error) {
-	rows, err := q.db.QueryContext(ctx, listThreadsOnBranches, projectID)
+func (q *Queries) ListThreadsOnBranches(ctx context.Context, arg ListThreadsOnBranchesParams) ([]ListThreadsOnBranchesRow, error) {
+	rows, err := q.db.QueryContext(ctx, listThreadsOnBranches, arg.ProjectID, arg.RepoID)
 	if err != nil {
 		return nil, err
 	}

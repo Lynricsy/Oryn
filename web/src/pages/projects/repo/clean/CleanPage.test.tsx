@@ -1,4 +1,4 @@
-/** 清理分支：对 mock 后端走完勾选、确认、逐个删、部分没删成、重试、恢复；从别处跳来只勾那一个；没权限与没问到 GitHub。 */
+/** 清理分支：对 mock 后端走完勾选、确认、逐个删、部分没删成、重试、恢复；从别处跳来只勾那一个；没有线程记录的单独一组；没权限与没问到 GitHub。 */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
 	act,
@@ -24,11 +24,14 @@ let patch: (v: List) => List;
 let sent: unknown[];
 /** 仓库只剩默认分支 */
 let alone: boolean;
+/** 名单里带上没有线程记录的那一组 */
+let withLoose: boolean;
 
 beforeEach(() => {
 	patch = (v) => v;
 	sent = [];
 	alone = false;
+	withLoose = false;
 	const mock = new MockServer();
 	vi.stubGlobal(
 		"fetch",
@@ -47,9 +50,9 @@ beforeEach(() => {
 				const all = (await res.json()) as Schemas["ProjectRepoBranchList"];
 				return Response.json({ ...all, branches: all.branches.slice(0, 1) });
 			}
-			return own && req.method === "GET"
-				? Response.json(patch((await res.json()) as List))
-				: res;
+			if (!own || req.method !== "GET") return res;
+			const list = (await res.json()) as List;
+			return Response.json(patch(withLoose ? list : { ...list, noThread: [] }));
 		},
 	);
 });
@@ -206,6 +209,142 @@ describe("清理分支", () => {
 		expect(
 			(sent[0] as { branches: { name: string }[] }).branches.map((b) => b.name),
 		).toEqual(seen);
+	});
+
+	const loose = async () => within(await screen.findByTestId("clean-loose"));
+	const isOn = (row: HTMLElement) =>
+		(within(row).getByRole("checkbox") as HTMLInputElement).checked;
+
+	it("没有线程记录的：默认不勾，两个全选互不影响，删时逐个写明，恢复后仍不勾", async () => {
+		withLoose = true;
+		mount("branches?clean=1");
+		const group = await loose();
+		const mine = () =>
+			screen
+				.getAllByTestId("clean-row")
+				.filter((x) => !screen.getByTestId("clean-loose").contains(x));
+		const theirs = () => group.getAllByTestId("clean-row");
+		const total = mine().length;
+		const [one = ""] = names(theirs());
+		expect(theirs()).toHaveLength(3);
+		expect(mine().every(isOn)).toBe(true);
+		expect(theirs().some(isOn)).toBe(false);
+		expect(screen.getByTestId("clean-delete")).toHaveTextContent(
+			`删除 ${total} 个分支`,
+		);
+
+		const [all, own] = screen.getAllByLabelText("全选");
+		if (!all || !own) throw new Error("应有两个全选");
+		fireEvent.click(all);
+		expect([...mine(), ...theirs()].some(isOn)).toBe(false);
+		expect(screen.getByTestId("clean-delete")).toBeDisabled();
+		fireEvent.click(own);
+		expect(theirs().every(isOn)).toBe(true);
+		expect(mine().some(isOn)).toBe(false);
+		fireEvent.click(own);
+		fireEvent.click(all);
+		expect(mine().every(isOn)).toBe(true);
+		expect(theirs().some(isOn)).toBe(false);
+
+		fireEvent.click(all);
+		for (const row of [mine()[0], theirs()[0]])
+			if (row) fireEvent.click(within(row).getByRole("checkbox"));
+		const first = names(mine())[0];
+		fireEvent.click(screen.getByTestId("clean-delete"));
+		const list = await screen.findByTestId("clean-confirm-list");
+		expect(list).toHaveTextContent("没有线程记录 1");
+		fireEvent.click(screen.getByTestId("clean-confirm"));
+		await waitFor(() => expect(sent).toHaveLength(1));
+		expect(sent[0]).toEqual({
+			branches: [
+				{ name: first, sha: expect.any(String) },
+				{ name: one, sha: expect.any(String), noThread: true },
+			],
+		});
+	});
+
+	it("没有线程记录的删掉后能恢复，回到原来那组、不勾", async () => {
+		withLoose = true;
+		mount("branches?clean=1");
+		fireEvent.click(await screen.findByLabelText(/^legacy\//));
+		const [all] = screen.getAllByLabelText("全选");
+		if (all) fireEvent.click(all);
+		fireEvent.click(screen.getByTestId("clean-delete"));
+		fireEvent.click(await screen.findByTestId("clean-confirm"));
+		const deleted = within(
+			await screen.findByRole("region", { name: "已删除" }, { timeout: 5000 }),
+		);
+		const [name = ""] = names(deleted.getAllByTestId("clean-row"));
+		expect(name).toMatch(/^legacy\//);
+		fireEvent.click(deleted.getByRole("button", { name: "恢复" }));
+		await deleted.findByText("已恢复");
+		fireEvent.click(screen.getByRole("button", { name: "返回分支" }));
+		expect(
+			await (await loose()).findByLabelText(name, undefined, { timeout: 3000 }),
+		).not.toBeChecked();
+	});
+
+	it("没有线程记录的很多时先收着；勾着又收起来的算没显示；搜索能搜到，也能按提交人搜", async () => {
+		withLoose = true;
+		patch = (v) => {
+			const [b] = v.noThread;
+			if (!b) return v;
+			const many = Array.from({ length: 40 }, (_, i) => ({
+				...b,
+				branch: {
+					...b.branch,
+					name: `legacy/${i}`,
+					commit: {
+						...b.branch.commit,
+						authorName: i === 7 ? "小满" : "Lynricsy",
+					},
+				},
+			}));
+			return { ...v, noThread: many };
+		};
+		mount("branches?clean=1");
+		const group = await loose();
+		const toggle = group.getByRole("button", { name: /没有线程记录 ?40/ });
+		expect(toggle).toHaveAttribute("aria-expanded", "false");
+		expect(group.queryByTestId("clean-row")).toBeNull();
+		fireEvent.click(toggle);
+		fireEvent.click(group.getByLabelText("legacy/3"));
+		expect(screen.queryByText(/没显示的/)).toBeNull();
+		fireEvent.click(toggle);
+		expect(screen.getByText(/没显示的 1 个/)).toBeVisible();
+
+		const search = (value: string) =>
+			fireEvent.change(screen.getByTestId("repo-find"), { target: { value } });
+		search("legacy/31");
+		expect(names(await rows())).toEqual(["legacy/31"]);
+		search("小满");
+		expect(names(await rows())).toEqual(["legacy/7"]);
+	});
+
+	it("从别处跳到没有线程记录的那个：定位到它，但不替主人勾；只有这一组时直接摊开", async () => {
+		withLoose = true;
+		mount("branches?clean=1");
+		const name =
+			names((await loose()).getAllByTestId("clean-row"))[1] ?? "没有";
+		cleanup();
+		mount(`branches?clean=1&branch=${encodeURIComponent(name)}`);
+		expect(await (await loose()).findByLabelText(name)).not.toBeChecked();
+		expect(screen.queryByText(/还不能清理|没找到/)).toBeNull();
+		expect(screen.getByTestId("clean-delete")).toBeDisabled();
+		cleanup();
+		patch = (v) => ({
+			...v,
+			branches: [],
+			noThread: Array.from({ length: 9 }, (_, i) => ({
+				...(v.noThread[0] as List["noThread"][number]),
+				branch: {
+					...(v.noThread[0] as List["noThread"][number]).branch,
+					name: `legacy/${i}`,
+				},
+			})),
+		});
+		mount("branches?clean=1");
+		expect(await rows()).toHaveLength(9);
 	});
 
 	it("只剩默认分支：清理过的仍能进去恢复，没清理过的不出现入口", async () => {

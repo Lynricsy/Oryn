@@ -10461,6 +10461,12 @@
 			"none": "没有可以清理的分支",
 			"keptTotal_one": "其余 {{count}} 个留下",
 			"keptTotal_other": "其余 {{count}} 个留下",
+			"noThread": {
+				"title": "没有线程记录",
+				"tipLabel": "什么是没有线程记录",
+				"tip": "这些也已经合并，但不是在 Oryn 里做的，或者线程已经删了，所以不知道还有没有人在用。确认没人用再勾。",
+				"lastAt": "{{time}} 最后提交"
+			},
 			"kept": {
 				"used": "有线程在用",
 				"unsure": "说不准有没有线程在用",
@@ -10472,6 +10478,7 @@
 				"unmerged": "没合并",
 				"unrelated": "和 {{base}} 没有共同历史",
 				"syncing": "刚有变动，正在同步",
+				"no_thread": "没有线程记录，也没单独勾它",
 				"protected": "受保护"
 			},
 			"focus": {

@@ -11,9 +11,15 @@ import {
 } from "../../../../components/ui/primitives";
 import { BranchLine, type Faces } from "./CleanRow";
 
+/** 确认要删的；`noThread` 是主人单独勾的、没有线程记录的 */
+export interface Asked {
+	branch: RepoBranch;
+	noThread?: boolean;
+}
+
 export function CleanConfirm({
 	open,
-	branches,
+	asked,
 	base,
 	faces,
 	pending,
@@ -22,7 +28,7 @@ export function CleanConfirm({
 	onConfirm,
 }: {
 	open: boolean;
-	branches: readonly RepoBranch[];
+	asked: readonly Asked[];
 	base: string;
 	faces: Faces;
 	pending: boolean;
@@ -31,7 +37,23 @@ export function CleanConfirm({
 	onConfirm: () => void;
 }): ReactNode {
 	const { t } = useTranslation();
-	const count = branches.length;
+	const count = asked.length;
+	const loose = asked.filter((x) => x.noThread);
+	const row = ({ branch: b }: Asked) => (
+		<BranchLine
+			key={b.name}
+			branch={b}
+			faces={faces}
+			compact
+			end={
+				b.pull && (
+					<span className="shrink-0 text-faint text-xs tabular-nums">
+						#{b.pull.number}
+					</span>
+				)
+			}
+		/>
+	);
 	return (
 		<Dialog
 			open={open}
@@ -68,21 +90,14 @@ export function CleanConfirm({
 					data-testid="clean-confirm-list"
 					className="max-h-[17.25rem] overflow-y-auto overscroll-contain rounded-lg bg-inset p-1"
 				>
-					{branches.map((b) => (
-						<BranchLine
-							key={b.name}
-							branch={b}
-							faces={faces}
-							compact
-							end={
-								b.pull && (
-									<span className="shrink-0 text-faint text-xs tabular-nums">
-										#{b.pull.number}
-									</span>
-								)
-							}
-						/>
-					))}
+					{asked.filter((x) => !x.noThread).map(row)}
+					{loose.length > 0 && (
+						<li className="px-2.5 pt-2 pb-1 text-muted text-xs">
+							{t("projectRepo.clean.noThread.title")}{" "}
+							<span className="text-faint tabular-nums">{loose.length}</span>
+						</li>
+					)}
+					{loose.map(row)}
 				</ul>
 				<p className="flex items-center gap-1.5 text-muted text-sm">
 					{t("projectRepo.clean.confirm.body", { base })}

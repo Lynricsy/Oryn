@@ -60,6 +60,7 @@ export function BranchLine({
 	to,
 	sha = false,
 	who = false,
+	by,
 	note,
 	compact = false,
 	ref,
@@ -77,6 +78,8 @@ export function BranchLine({
 	to?: string;
 	/** 窄屏把提交号写在分支名后面 */
 	sha?: boolean;
+	/** 没有「谁做的」那一列的宽度时，写在分支名下面 */
+	by?: ReactNode;
 	/** 提醒：宽屏跟在分支名后面，窄屏自己一行 */
 	note?: ReactNode;
 	/** 宽屏写出是谁做的 */
@@ -126,6 +129,11 @@ export function BranchLine({
 						</span>
 						{note && <span className="shrink-0 text-warn">{note}</span>}
 					</span>
+					{by && (
+						<span className="block truncate text-faint text-xs tabular-nums lg:hidden">
+							{by}
+						</span>
+					)}
 				</span>
 				{who && (
 					<span

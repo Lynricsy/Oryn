@@ -498,6 +498,7 @@ type BranchCleanup struct {
 	Name          string  `json:"name"`
 	Sha           string  `json:"sha"`
 	Branch        string  `json:"branch"`
+	NoThread      bool    `json:"noThread"`
 	Outcome       *string `json:"outcome"`
 	Detail        *string `json:"detail"`
 	Restored      *string `json:"restored"`

@@ -1138,7 +1138,7 @@ export interface paths {
         };
         /**
          * 能清理的分支：已经合并、没有线程在用、也没有开着的 PR
-         * @description 每次都现查 GitHub。只列 PR 已经合进基线分支、分支仍指着合并时那个提交的；拿不准的不列。默认分支与受保护的
+         * @description 每次都现查 GitHub。只列 PR 已经合进基线分支、分支仍指着合并时那个提交的；拿不准的不列，确实没有线程记录的单独在 `noThread`。默认分支与受保护的
          *     分支两边都不出现。没问到 GitHub 时 `issue` 写原因，`branches` 与 `kept` 为空。
          */
         get: operations["getProjectRepoCleanup"];
@@ -13351,6 +13351,8 @@ export interface components {
             canDelete: boolean;
             /** @description 能清理的，最近合并的在前 */
             branches: components["schemas"]["ProjectRepoCleanupBranch"][];
+            /** @description 同样已经合并，但 Oryn 里没有线程记录（不是在这里做的，或线程已经删了），最近提交的在前。默认不勾；删它们要在请求里逐个写明 `noThread`。没查全时不列在这里，归 `kept` 的 `unsure` */
+            noThread: components["schemas"]["ProjectRepoCleanupBranch"][];
             /** @description 留下的分支，按原因分组 */
             kept: components["schemas"]["ProjectRepoKeptBranches"][];
             /** @description 分支超过 500 个，只看了最近的 */
@@ -13389,6 +13391,8 @@ export interface components {
                 name: string;
                 /** @description 主人看到名单时的头提交 */
                 sha: string;
+                /** @description 主人单独勾了它，没有线程记录也删。只放开这一条；不带时这样的分支记成 `kept`（`no_thread`） */
+                noThread?: boolean;
             }[];
             /** @description 那次清理的 `run`：把其中没问到 GitHub、被中断的再删一遍 */
             retry?: string;
@@ -13410,7 +13414,7 @@ export interface components {
              * @enum {string}
              */
             outcome?: "done" | "moved" | "gone" | "kept" | "ruled" | "denied" | "offline" | "limited" | "interrupted";
-            /** @description 同 `ProjectRepoKeptBranches.reason`；受保护的是 `protected` */
+            /** @description 同 `ProjectRepoKeptBranches.reason`；受保护的是 `protected`；没有线程记录、请求里又没写明的是 `no_thread` */
             keptReason?: string;
             /** @description GitHub 拒绝时的原话 */
             detail?: string;

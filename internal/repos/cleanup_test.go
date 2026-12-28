@@ -253,7 +253,8 @@ func TestCleanupSurvey(t *testing.T) {
 	out, can, kept := e.list()
 	assert.True(t, out.Supported && out.CanDelete)
 	assert.Equal(t, []string{"away", "newer", "ok"}, can, "最近合并的在前")
-	assert.Equal(t, map[string]string{"used": "used", "dirty": "used", "unpushed": "used", "borrowed": "used", "reused": "used", "lent": "used", "stale": "unsure", "orphan": "unsure",
+	assert.Equal(t, []string{"orphan"}, untracked(out), "线程删了就没有记录，单独列")
+	assert.Equal(t, map[string]string{"used": "used", "dirty": "used", "unpushed": "used", "borrowed": "used", "reused": "used", "lent": "used", "stale": "unsure",
 		"reopened": "open", "base-of": "target", "nested": "elsewhere", "ahead": "ahead", "wip": "unmerged", "closed": "closed",
 		"heavy/base": "unrelated", "late": "syncing"}, kept, "默认分支与受保护的分支两边都不出现")
 	for _, k := range out.Kept {
@@ -584,4 +585,155 @@ func TestCleanupInterrupted(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, log.Items, 1)
 	assert.Equal(t, apigen.RepoCleanupInterrupted, *log.Items[0].Outcome)
+}
+
+// foreign 建一个不是在 Oryn 里做的分支：已经合并，没有任何线程记录。返回头提交。
+func (e *cleanEnv) foreign(name string) string {
+	e.t.Helper()
+	sha, tid := e.merged(name, "main", true)
+	e.exec(e.t, `DELETE FROM threads WHERE id = ?`, tid)
+	return sha
+}
+
+func untracked(out apigen.ProjectRepoCleanup) (names []string) {
+	for _, b := range out.NoThread {
+		names = append(names, b.Branch.Name)
+	}
+	return names
+}
+
+// ticked 是主人单独勾了 names 这几个的请求。
+func ticked(t *testing.T, heads map[string]string, names ...string) apigen.ProjectRepoCleanupInput {
+	in := input(t, heads, names...)
+	for i := range in.Branches {
+		in.Branches[i].NoThread = new(true)
+	}
+	return in
+}
+
+// 没有记录与没查到是两回事：查询出错、PR 与线程的关联查不了时，一个也不能当成没有线程记录；同一个仓库挂在别的项目里，
+// 那边的线程也算。
+func TestCleanupNoThreadUnknown(t *testing.T) {
+	e := newCleanEnv(t)
+	e.merged("mine", "main", true)
+	for _, n := range []string{"away", "elsewhere", "pushed"} {
+		e.foreign(n)
+	}
+	e.sync(t, e.pid)
+	out, can, _ := e.list()
+	assert.Equal(t, []string{"mine"}, can)
+	assert.ElementsMatch(t, []string{"away", "elsewhere", "pushed"}, untracked(out))
+
+	twin := e.project(t, widgetsURL)
+	e.exec(t, `UPDATE projects SET github_repo_id = ? WHERE id = ?`, int64(widgetsRepoID), twin)
+	there, pusher := e.thread(t, twin), e.thread(t, twin)
+	e.exec(t, `INSERT INTO thread_work_states (thread_id, project_id, head, branch, uncommitted, uncommitted_truncated, commits, commits_truncated, sampled_at, state, unpushed, checked_at)
+		VALUES (?, ?, 'h', 'elsewhere', 0, 0, '[]', 0, 10, 'pushed', 0, 20)`, there, twin)
+	e.exec(t, `INSERT INTO repo_pushes (project_id, thread_id, orb_id, ref, old_sha, new_sha, pushed_at) VALUES (?, ?, 'o', 'refs/heads/pushed', 'a', 'b', 1)`, twin, pusher)
+	out, _, kept := e.list()
+	assert.Equal(t, []string{"away"}, untracked(out))
+	assert.Equal(t, map[string]string{"elsewhere": "used", "pushed": "used"}, kept)
+
+	e.exec(t, `UPDATE projects SET github_repo_id = NULL WHERE id = ?`, e.pid)
+	out, _, kept = e.list()
+	assert.Empty(t, untracked(out))
+	assert.Equal(t, "unsure", kept["away"])
+	e.exec(t, `UPDATE projects SET github_repo_id = ? WHERE id = ?`, int64(widgetsRepoID), e.pid)
+
+	for _, table := range []string{"thread_work_states", "thread_commits", "repo_commit_threads"} {
+		e.exec(t, `ALTER TABLE `+table+` RENAME TO hidden`)
+		out, can, kept = e.list()
+		assert.Empty(t, append(untracked(out), can...), table)
+		assert.Equal(t, map[string]string{"mine": "unsure", "away": "unsure", "elsewhere": "unsure", "pushed": "unsure"}, kept, table)
+		e.exec(t, `ALTER TABLE hidden RENAME TO `+table)
+	}
+}
+
+// 没有线程记录的要逐个写明才删；写明了也只放开这一条，别的原因照样拦。删掉的能恢复，恢复后还在这一组。
+func TestCleanupNoThreadDelete(t *testing.T) {
+	e := newCleanEnv(t)
+	heads := map[string]string{}
+	for _, n := range []string{"old", "silent", "opened", "locked", "ahead"} {
+		heads[n] = e.foreign(n)
+	}
+	heads["busy"], _ = e.merged("busy", "main", false)
+	commitTo(t, e.gh.bare, "ahead", map[string]string{"more": "x"}, "feat: 又写了一点")
+	heads["ahead"] = e.gh.head("ahead")
+	commitTo(t, e.gh.bare, "wip", map[string]string{"wip": "x"}, "wip")
+	heads["wip"], heads["main"] = e.gh.head("wip"), e.gh.head("main")
+	e.gh.open["opened"], e.gh.protected["locked"] = true, true
+	e.sync(t, e.pid)
+
+	ctx := context.Background()
+	_, err := e.svc.StartCleanup(ctx, e.pid, input(t, heads, "silent"))
+	require.NoError(t, err)
+	items, got := e.finish()
+	assert.Equal(t, map[string]string{"silent": "kept"}, got)
+	assert.Equal(t, "no_thread", *items["silent"].KeptReason)
+	assert.Empty(t, e.gh.tried)
+
+	_, err = e.svc.StartCleanup(ctx, e.pid, ticked(t, heads, "old", "opened", "locked", "ahead", "busy", "wip", "main"))
+	require.NoError(t, err)
+	items, got = e.finish()
+	assert.Equal(t, []string{"old"}, e.gh.tried)
+	assert.Equal(t, "done", got["old"])
+	why := map[string]string{}
+	for _, n := range []string{"opened", "locked", "ahead", "busy", "wip", "main"} {
+		require.Equal(t, "kept", got[n], n)
+		why[n] = *items[n].KeptReason
+	}
+	assert.Equal(t, map[string]string{"opened": "open", "locked": "protected", "ahead": "ahead", "busy": "used", "wip": "unmerged", "main": "protected"}, why)
+
+	_, err = e.svc.RestoreBranch(ctx, e.pid, items["old"].ID)
+	require.NoError(t, err)
+	assert.Equal(t, heads["old"], e.gh.head("old"))
+	e.waitIdle(t, e.pid)
+	out, can, _ := e.list()
+	assert.Empty(t, can)
+	assert.ElementsMatch(t, []string{"old", "silent"}, untracked(out))
+}
+
+// 勾上之后、轮到它之前才变的：有线程用上了、查不到了、又有新提交、新开了 PR，都跳过；没回应的重试时仍记得是主人单独勾的。
+func TestCleanupNoThreadMidRun(t *testing.T) {
+	e := newCleanEnv(t)
+	heads := map[string]string{}
+	names := []string{"a", "taken", "moved", "opened", "offline", "blind"}
+	for _, n := range names {
+		heads[n] = e.foreign(n)
+	}
+	e.sync(t, e.pid)
+	worker := e.thread(t, e.pid)
+	e.gh.onLook = func(name string) {
+		switch name {
+		case "taken":
+			e.work(worker, "taken", 0, "pushed", 20)
+		case "moved":
+			commitTo(t, e.gh.bare, "moved", map[string]string{"m2": "x"}, "feat: 又写了一点")
+		case "opened":
+			e.gh.open[name] = true
+		case "blind":
+			e.exec(t, `ALTER TABLE thread_work_states RENAME TO hidden`)
+		}
+	}
+	e.gh.onDelete = func(name string) (ghrefs.Result, string, error) {
+		if name == "offline" {
+			return "", "", errors.New("dial tcp: connection refused")
+		}
+		return "", "", nil
+	}
+	ctx := context.Background()
+	_, err := e.svc.StartCleanup(ctx, e.pid, ticked(t, heads, names...))
+	require.NoError(t, err)
+	items, got := e.finish()
+	e.exec(t, `ALTER TABLE hidden RENAME TO thread_work_states`)
+	assert.Equal(t, map[string]string{"a": "done", "taken": "kept", "moved": "moved", "opened": "kept", "offline": "offline", "blind": "kept"}, got)
+	assert.Equal(t, []string{"used", "open", "unsure"}, []string{*items["taken"].KeptReason, *items["opened"].KeptReason, *items["blind"].KeptReason})
+	assert.Equal(t, []string{"a", "offline"}, e.gh.tried)
+
+	e.gh.onLook, e.gh.onDelete = nil, nil
+	run := items["offline"].Run
+	_, err = e.svc.StartCleanup(ctx, e.pid, apigen.ProjectRepoCleanupInput{Retry: &run})
+	require.NoError(t, err)
+	_, got = e.finish()
+	assert.Equal(t, "done", got["offline"])
 }

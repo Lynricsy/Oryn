@@ -9,6 +9,7 @@ CREATE TABLE branch_cleanups (
     name          TEXT    NOT NULL,             -- 不含 refs/heads/
     sha           TEXT    NOT NULL,             -- 主人看到名单时的头提交，也是恢复用的
     branch        TEXT    NOT NULL,             -- 当时的 ProjectRepoBranch（JSON）
+    no_thread     BOOLEAN NOT NULL DEFAULT 0,   -- 主人单独勾的：没有线程记录也删
     outcome       TEXT,                         -- NULL = 还没轮到
     detail        TEXT,                         -- GitHub 拒绝时的原话
     restored      TEXT,                         -- done，或没恢复成的原因；NULL = 没恢复过

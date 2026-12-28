@@ -25,6 +25,7 @@ const (
 	nudgeEvery     = time.Minute
 	cleanupLogMax  = 500
 	keptProtected  = "protected" // 名单里不出现，只用来说明为什么没删
+	keptNoThread   = "no_thread" // 没有线程记录，请求里也没写明是主人单独勾的；同上
 	offlineInARow  = 2           // 连着几个没回应就不再往下试
 	workPushed     = "pushed"    // thread_work_states.state（internal/workstate 引用本包，不能反过来引用它的常量）
 	workUnpushed   = "unpushed"
@@ -50,7 +51,8 @@ type survey struct {
 	all  map[string]ghrefs.Branch
 	tips map[string]string // 镜像里各分支的头提交
 	can  []apigen.ProjectRepoCleanupBranch
-	kept map[string]keptBranch // 分支名 → 留下的原因
+	none []apigen.ProjectRepoCleanupBranch // 同样已经合并，但确实没有线程记录：主人单独勾了才删
+	kept map[string]keptBranch             // 分支名 → 留下的原因
 }
 
 type keptBranch struct {
@@ -87,11 +89,15 @@ func (s *Service) survey(ctx context.Context, r repoRead) (survey, error) {
 	}
 	use, err := s.loadBranchUse(ctx, r.prj, heads)
 	if err != nil {
-		return sv, err
+		if ctx.Err() != nil {
+			return sv, err
+		}
+		slog.Warn("查分支有没有线程在用", "project", r.prj.ID, "err", err)
+		use = nil
 	}
 
 	var names, tips, loose, looseTips []string
-	pulls, merged := map[string]apigen.ProjectRepoPull{}, map[string]int64{}
+	pulls, merged, untracked := map[string]apigen.ProjectRepoPull{}, map[string]int64{}, map[string]bool{}
 	for _, b := range sv.snap.Branches {
 		sv.all[b.Name] = b
 		keep := func(reason apigen.ProjectRepoKeptBranchesReason) {
@@ -124,7 +130,8 @@ func (s *Service) survey(ctx context.Context, r repoRead) (survey, error) {
 		case hit != nil && sv.tips[b.Name] != b.SHA:
 			keep(apigen.RepoKeptSyncing)
 		case hit != nil:
-			if k, free := use.of(b); !free {
+			k, free := use.of(b)
+			if untracked[b.Name] = k.reason == keptNoThread; !free && !untracked[b.Name] {
 				sv.kept[b.Name] = k
 				continue
 			}
@@ -168,10 +175,17 @@ func (s *Service) survey(ctx context.Context, r repoRead) (survey, error) {
 			b.MergedAt = &at
 		}
 		b.Restored = slices.Contains(rows, db.ListRestoredBranchesRow{Name: name, Sha: tips[i]})
-		sv.can = append(sv.can, b)
+		if untracked[name] {
+			sv.none = append(sv.none, b)
+		} else {
+			sv.can = append(sv.can, b)
+		}
 	}
 	slices.SortStableFunc(sv.can, func(a, b apigen.ProjectRepoCleanupBranch) int {
 		return cmp.Compare(deref(b.MergedAt), deref(a.MergedAt))
+	})
+	slices.SortStableFunc(sv.none, func(a, b apigen.ProjectRepoCleanupBranch) int {
+		return cmp.Compare(b.Branch.Commit.TS, a.Branch.Commit.TS)
 	})
 	return sv, nil
 }
@@ -186,13 +200,14 @@ type branchUse struct {
 	byName    map[string][]string // 分支名 → 推过它、停在它上面的线程
 	byHead    map[string][]string // 提交 → HEAD 停在它上面、或推送过它的线程
 	threads   map[string]db.ListThreadTitlesRow
-	workstate map[string]db.ListThreadsOnBranchesRow
+	workstate map[string][]db.ListThreadsOnBranchesRow
+	partial   bool // PR 与线程的关联查不了：没找到不等于没有
 }
 
 func (s *Service) loadBranchUse(ctx context.Context, prj db.Project, tips []string) (*branchUse, error) {
 	q := s.st.Reader()
 	u := &branchUse{byPull: map[int64][]string{}, byName: map[string][]string{}, byHead: map[string][]string{},
-		threads: map[string]db.ListThreadTitlesRow{}, workstate: map[string]db.ListThreadsOnBranchesRow{}}
+		threads: map[string]db.ListThreadTitlesRow{}, workstate: map[string][]db.ListThreadsOnBranchesRow{}, partial: prj.GithubRepoID == nil}
 	ids := map[string]bool{}
 	if prj.GithubRepoID != nil {
 		rows, err := q.ListRepoPullThreads(ctx, *prj.GithubRepoID)
@@ -210,7 +225,7 @@ func (s *Service) loadBranchUse(ctx context.Context, prj db.Project, tips []stri
 			u.byName[r.HeadRef], ids[r.ThreadID] = append(u.byName[r.HeadRef], r.ThreadID), true
 		}
 	}
-	pushes, err := q.ListRepoPushThreads(ctx, prj.ID)
+	pushes, err := q.ListRepoPushThreads(ctx, db.ListRepoPushThreadsParams{ProjectID: prj.ID, RepoID: prj.GithubRepoID})
 	if err != nil {
 		return nil, err
 	}
@@ -218,12 +233,12 @@ func (s *Service) loadBranchUse(ctx context.Context, prj db.Project, tips []stri
 		name := strings.TrimPrefix(r.Ref, "refs/heads/")
 		u.byName[name], ids[r.ThreadID] = append(u.byName[name], r.ThreadID), true
 	}
-	states, err := q.ListThreadsOnBranches(ctx, prj.ID)
+	states, err := q.ListThreadsOnBranches(ctx, db.ListThreadsOnBranchesParams{ProjectID: prj.ID, RepoID: prj.GithubRepoID})
 	if err != nil {
 		return nil, err
 	}
 	for _, r := range states {
-		u.workstate[r.ThreadID], ids[r.ThreadID] = r, true
+		u.workstate[r.ThreadID], ids[r.ThreadID] = append(u.workstate[r.ThreadID], r), true
 		if r.Branch != nil {
 			u.byName[*r.Branch] = append(u.byName[*r.Branch], r.ThreadID)
 		}
@@ -231,21 +246,24 @@ func (s *Service) loadBranchUse(ctx context.Context, prj db.Project, tips []stri
 			u.byHead[*r.Head] = append(u.byHead[*r.Head], r.ThreadID)
 		}
 	}
-	trees, err := q.ListProjectWorktreeBranches(ctx, prj.ID)
+	trees, err := q.ListProjectWorktreeBranches(ctx, db.ListProjectWorktreeBranchesParams{ProjectID: prj.ID, RepoID: prj.GithubRepoID})
 	if err != nil {
 		return nil, err
 	}
 	for _, r := range trees {
 		u.byName[r.Branch], ids[r.ID] = append(u.byName[r.Branch], r.ID), true
 	}
-	holders, err := q.ListThreadsHoldingCommits(ctx, db.ListThreadsHoldingCommitsParams{ProjectID: prj.ID, Shas: tips})
+	holders, err := q.ListThreadsHoldingCommits(ctx, db.ListThreadsHoldingCommitsParams{ProjectID: prj.ID, RepoID: prj.GithubRepoID, Shas: tips})
 	if err != nil {
 		return nil, err
 	}
 	for _, r := range holders {
 		u.byHead[r.Sha], ids[r.ThreadID] = append(u.byHead[r.Sha], r.ThreadID), true
 	}
-	links, _ := s.threadsFor(ctx, prj, tips)
+	links, _, err := s.lookupThreads(ctx, prj, tips)
+	if err != nil {
+		return nil, err
+	}
 	for sha, l := range links {
 		u.byHead[sha], ids[l.ID] = append(u.byHead[sha], l.ID), true
 	}
@@ -266,14 +284,20 @@ func (s *Service) loadBranchUse(ctx context.Context, prj db.Project, tips []stri
 	return u, nil
 }
 
-// of 判断一个分支有没有线程在用。没归档的线程一律算在用；归档的只在上面还有没推送的提交或没提交的改动时算。一条线程
-// 也找不到、或归档的线程没采到过状态，都说不准，不算能清理。
+// of 判断一个分支有没有线程在用。没归档的线程一律算在用；归档的只在上面还有没推送的提交或没提交的改动时算，没采到过状态
+// 的说不准。查全了、确实一条记录也没有的是 keptNoThread；没查全（u 为 nil 是查询出错）时只能算说不准。
 func (u *branchUse) of(b ghrefs.Branch) (keptBranch, bool) {
+	unsure := keptBranch{reason: string(apigen.RepoKeptUnsure)}
+	if u == nil {
+		return unsure, false
+	}
 	ids := slices.Concat(u.byName[b.Name], u.byHead[b.SHA])
 	for _, p := range b.Pulls {
 		ids = append(ids, u.byPull[int64(p.Number)]...)
 	}
-	unsure := keptBranch{reason: string(apigen.RepoKeptUnsure)}
+	if len(ids) == 0 && !u.partial {
+		return keptBranch{reason: keptNoThread}, false
+	}
 	found, free := false, true
 	for _, id := range ids {
 		t, ok := u.threads[id]
@@ -286,13 +310,18 @@ func (u *branchUse) of(b ghrefs.Branch) (keptBranch, bool) {
 		if t.ArchivedAt == nil {
 			return used, false
 		}
-		w, ok := u.workstate[id]
-		switch {
-		case ok && w.Branch != nil && *w.Branch != b.Name: // 剩下的东西在别的分支上
-		case ok && (w.Uncommitted > 0 || w.State == workUnpushed):
-			return used, false
-		case !ok || w.State != workPushed:
+		states := u.workstate[id]
+		if len(states) == 0 {
 			unsure.thread, free = ref, false
+		}
+		for _, w := range states {
+			switch {
+			case w.Branch != nil && *w.Branch != b.Name: // 剩下的东西在别的分支上
+			case w.Uncommitted > 0 || w.State == workUnpushed:
+				return used, false
+			case w.State != workPushed:
+				unsure.thread, free = ref, false
+			}
 		}
 	}
 	return unsure, found && free
@@ -302,7 +331,7 @@ func (u *branchUse) of(b ghrefs.Branch) (keptBranch, bool) {
 func (s *Service) Cleanup(ctx context.Context, projectID string) (apigen.ProjectRepoCleanup, error) {
 	ctx, cancel := context.WithTimeout(browsing(ctx), surveyTimeout)
 	defer cancel()
-	out := apigen.ProjectRepoCleanup{Branches: []apigen.ProjectRepoCleanupBranch{}, Kept: []apigen.ProjectRepoKeptBranches{}, Running: s.isCleaning(projectID)}
+	out := apigen.ProjectRepoCleanup{Branches: []apigen.ProjectRepoCleanupBranch{}, NoThread: []apigen.ProjectRepoCleanupBranch{}, Kept: []apigen.ProjectRepoKeptBranches{}, Running: s.isCleaning(projectID)}
 	r, err := s.openRead(ctx, projectID)
 	if err != nil {
 		return out, err
@@ -335,6 +364,9 @@ func (s *Service) Cleanup(ctx context.Context, projectID string) (apigen.Project
 	}
 	if sv.can != nil {
 		out.Branches = sv.can
+	}
+	if sv.none != nil {
+		out.NoThread = sv.none
 	}
 	groups := map[string]*apigen.ProjectRepoKeptBranches{}
 	for _, reason := range []apigen.ProjectRepoKeptBranchesReason{apigen.RepoKeptUsed, apigen.RepoKeptUnsure, apigen.RepoKeptSyncing, apigen.RepoKeptAhead,
@@ -471,12 +503,20 @@ func (s *Service) StartCleanup(ctx context.Context, projectID string, in apigen.
 	return s.CleanupLog(ctx, projectID)
 }
 
-// judge 说明一个分支现在还能不能删：能删时返回空串。
-func (sv survey) judge(name, sha string) (outcome, reason string) {
-	if slices.ContainsFunc(sv.can, func(b apigen.ProjectRepoCleanupBranch) bool {
+// judge 说明一个分支现在还能不能删：能删时返回空串。noThread 是主人单独勾了它、没有线程记录也删；只放开这一种，别的
+// 原因照样拦。
+func (sv survey) judge(name, sha string, noThread bool) (outcome, reason string) {
+	same := func(b apigen.ProjectRepoCleanupBranch) bool {
 		return b.Branch.Name == name && b.Branch.Commit.Sha == sha
-	}) {
+	}
+	switch {
+	case slices.ContainsFunc(sv.can, same):
 		return "", ""
+	case !slices.ContainsFunc(sv.none, same):
+	case noThread:
+		return "", ""
+	default:
+		return outcomeKept, keptNoThread
 	}
 	b, ok := sv.all[name]
 	switch {
@@ -492,14 +532,15 @@ func (sv survey) judge(name, sha string) (outcome, reason string) {
 
 // enqueue 给要删的分支各写一行；已经不能删的直接带着结果。
 func (s *Service) enqueue(ctx context.Context, r repoRead, run string, want []struct {
-	Name string `json:"name"`
-	Sha  string `json:"sha"`
+	Name     string `json:"name"`
+	NoThread *bool  `json:"noThread,omitempty"`
+	Sha      string `json:"sha"`
 }, sv survey, now int64) error {
 	if len(want) == 0 {
 		return errNothingToClean
 	}
 	can := map[string]apigen.ProjectRepoBranch{}
-	for _, b := range sv.can {
+	for _, b := range slices.Concat(sv.can, sv.none) {
 		can[b.Branch.Name] = b.Branch
 	}
 	rows := make([]db.InsertBranchCleanupParams, 0, len(want))
@@ -512,7 +553,7 @@ func (s *Service) enqueue(ctx context.Context, r repoRead, run string, want []st
 		if !objectIDRe.MatchString(w.Sha) {
 			return &Error{Status: http.StatusBadRequest, Code: "invalid_request", Message: "提交号无效"}
 		}
-		outcome, reason := sv.judge(w.Name, w.Sha)
+		outcome, reason := sv.judge(w.Name, w.Sha, deref(w.NoThread))
 		b, ok := can[w.Name]
 		if !ok || b.Commit.Sha != w.Sha {
 			var err error
@@ -524,7 +565,7 @@ func (s *Service) enqueue(ctx context.Context, r repoRead, run string, want []st
 		if err != nil {
 			return err
 		}
-		p := db.InsertBranchCleanupParams{ProjectID: r.prj.ID, RepoID: sv.snap.RepoID, Run: run, Name: w.Name, Sha: w.Sha, Branch: string(raw), Detail: optional(reason), CreatedAt: now}
+		p := db.InsertBranchCleanupParams{ProjectID: r.prj.ID, RepoID: sv.snap.RepoID, Run: run, Name: w.Name, Sha: w.Sha, Branch: string(raw), NoThread: deref(w.NoThread), Detail: optional(reason), CreatedAt: now}
 		if outcome != "" {
 			p.Outcome, p.DoneAt = &outcome, &now
 		}
@@ -574,7 +615,7 @@ func (s *Service) requeue(ctx context.Context, prj db.Project, run string, sv su
 				continue
 			}
 			n++
-			outcome, reason := sv.judge(row.Name, row.Sha)
+			outcome, reason := sv.judge(row.Name, row.Sha, row.NoThread)
 			if _, seen := sv.all[row.Name]; !seen && sv.snap.Truncated {
 				outcome, reason = "", "" // 名单没查全：删之前会单独查它
 			}
@@ -671,9 +712,13 @@ func (s *Service) cleanOne(ctx context.Context, prj db.Project, row db.BranchCle
 	}
 	use, err := s.loadBranchUse(ctx, prj, []string{row.Sha})
 	if err != nil {
-		return failed(err)
+		if ctx.Err() != nil {
+			return failed(err)
+		}
+		slog.Warn("删之前查有没有线程在用", "project", prj.ID, "branch", row.Name, "err", err)
+		use = nil
 	}
-	if k, free := use.of(head); !free {
+	if k, free := use.of(head); !free && !(row.NoThread && k.reason == keptNoThread) {
 		return outcomeKept, k.reason, nil
 	}
 	res, msg, err := s.gh.DeleteBranch(ctx, prj.ID, row.RepoID, row.Name, row.Sha)

@@ -1316,7 +1316,7 @@ paths:
       operationId: getProjectRepoCleanup
       summary: 能清理的分支：已经合并、没有线程在用、也没有开着的 PR
       description: |
-        每次都现查 GitHub。只列 PR 已经合进基线分支、分支仍指着合并时那个提交的；拿不准的不列。默认分支与受保护的
+        每次都现查 GitHub。只列 PR 已经合进基线分支、分支仍指着合并时那个提交的；拿不准的不列，确实没有线程记录的单独在 `noThread`。默认分支与受保护的
         分支两边都不出现。没问到 GitHub 时 `issue` 写原因，`branches` 与 `kept` 为空。
       responses:
         '200':
@@ -16256,7 +16256,7 @@ components:
         pull: { $ref: '#/components/schemas/ProjectRepoPull' }
     ProjectRepoCleanup:
       type: object
-      required: [supported, base, canDelete, branches, kept, truncated, running, history]
+      required: [supported, base, canDelete, branches, noThread, kept, truncated, running, history]
       properties:
         supported: { type: boolean, description: 仓库在 GitHub 上；为 false 时没有清理分支 }
         base: { type: string, description: 基线分支名 }
@@ -16269,6 +16269,10 @@ components:
         branches:
           type: array
           description: 能清理的，最近合并的在前
+          items: { $ref: '#/components/schemas/ProjectRepoCleanupBranch' }
+        noThread:
+          type: array
+          description: 同样已经合并，但 Oryn 里没有线程记录（不是在这里做的，或线程已经删了），最近提交的在前。默认不勾；删它们要在请求里逐个写明 `noThread`。没查全时不列在这里，归 `kept` 的 `unsure`
           items: { $ref: '#/components/schemas/ProjectRepoCleanupBranch' }
         kept:
           type: array
@@ -16324,6 +16328,7 @@ components:
             properties:
               name: { type: string, minLength: 1, maxLength: 255 }
               sha: { type: string, pattern: '^[0-9a-f]{40}$', description: 主人看到名单时的头提交 }
+              noThread: { type: boolean, description: 主人单独勾了它，没有线程记录也删。只放开这一条；不带时这样的分支记成 `kept`（`no_thread`） }
         retry: { type: string, description: 那次清理的 `run`：把其中没问到 GitHub、被中断的再删一遍 }
     ProjectRepoCleanupLog:
       type: object
@@ -16349,7 +16354,7 @@ components:
           enum: [done, moved, gone, kept, ruled, denied, offline, limited, interrupted]
           x-enum-varnames: [RepoCleanupDone, RepoCleanupMoved, RepoCleanupGone, RepoCleanupKept, RepoCleanupRuled, RepoCleanupDenied, RepoCleanupOffline, RepoCleanupLimited, RepoCleanupInterrupted]
           description: '还没轮到时省略。`done` = 删掉了；`moved` = 刚有了新提交；`gone` = 已经被别人删了；`kept` = 不再符合清理的条件，`keptReason` 写哪一条；`ruled` = GitHub 的规则不让删；`denied` = 账号没有权限；`offline` = GitHub 没有回应；`limited` = 被 GitHub 限流；`interrupted` = Oryn 中途重启'
-        keptReason: { type: string, description: 同 `ProjectRepoKeptBranches.reason`；受保护的是 `protected` }
+        keptReason: { type: string, description: 同 `ProjectRepoKeptBranches.reason`；受保护的是 `protected`；没有线程记录、请求里又没写明的是 `no_thread` }
         detail: { type: string, description: GitHub 拒绝时的原话 }
         restored: { type: boolean, description: 已经恢复 }
         restoreIssue:

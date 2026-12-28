@@ -1,7 +1,8 @@
 /**
  * 清理分支（`/projects/<id>/branches?clean=1`）：在分支页原来的位置展开。名单里逐个去掉不想删的 → 再确认一次 → 逐个删 →
  * 结果，删掉的每一个都能用原来的提交号恢复。正在删时关掉页面不影响，再打开接着看进度。
- * `&branch=<名字>` 从别处跳来：直接定位到它、只勾它；还不能清理时写明为什么。
+ * 没有线程记录的单独一组，默认不勾，有自己的全选；删它们要在请求里逐个写明。
+ * `&branch=<名字>` 从别处跳来：直接定位到它、只勾它（没有线程记录的只定位、不勾）；还不能清理时写明为什么。
  */
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -15,6 +16,7 @@ import {
 	useStartRepoCleanup,
 } from "../../../../api/repo-queries";
 import { useNow } from "../../../../components/layout/pane-parts";
+import { InfoTip } from "../../../../components/ui/InfoTip";
 import { Icon } from "../../../../components/ui/icons";
 import {
 	Button,
@@ -26,10 +28,13 @@ import { LoadError, Skeleton } from "../../../../components/ui/QueryState";
 import { formatDateTime, formatRelative } from "../../../../lib/format";
 import { branchCommit, commitTitle } from "../CommitLead";
 import { RepoFind } from "../RepoFind";
-import { CleanConfirm } from "./CleanConfirm";
+import { type Asked, CleanConfirm } from "./CleanConfirm";
 import { Bar, BranchLine, PullRef, useFaces } from "./CleanRow";
 import { Progress, Results } from "./CleanRun";
-import { Kept, type KeptGroup, useKeptText } from "./Kept";
+import { Caret, Kept, type KeptGroup, useKeptText } from "./Kept";
+
+/** 没有线程记录的不超过这么多个时直接摊开；再多会把下面的顶出一屏。 */
+const SPREAD_MAX = 5;
 
 const titleOf = (b: RepoBranch): string => commitTitle(branchCommit(b)).title;
 
@@ -138,22 +143,37 @@ export function CleanPage({
 	const [ticks, setTicks] = useState<ReadonlyMap<string, boolean>>(new Map());
 	const [find, setFind] = useState("");
 	/** 点「删除」那一刻勾着的：确认框开着时名单再变，也只删看过的这些 */
-	const [asked, setAsked] = useState<readonly RepoBranch[]>([]);
+	const [asked, setAsked] = useState<readonly Asked[]>([]);
 	const [asking, setAsking] = useState(false);
 	const [viewing, setViewing] = useState(false);
+	/** 主人点过「没有线程记录」的展开或收起 */
+	const [open, setOpen] = useState<boolean>();
 	const target = useRef<HTMLLIElement>(null);
 
 	const data = q.data;
 	const can = data?.branches ?? [];
+	const loose = data?.noThread ?? [];
 	const picks = (b: RepoCleanupBranch): boolean =>
 		ticks.get(b.branch.name) ??
 		(focus === undefined ? !b.restored : b.branch.name === focus);
+	const looseOn = (b: RepoCleanupBranch): boolean =>
+		ticks.get(b.branch.name) ?? false;
 	const picked = can.filter(picks);
+	const loosePicked = loose.filter(looseOn);
 	const term = find.trim().toLowerCase();
-	const shown = can.filter(({ branch: b }) =>
-		`${b.name} ${titleOf(b)} #${b.pull?.number}`.toLowerCase().includes(term),
-	);
-	const hidden = picked.filter((b) => !shown.includes(b)).length;
+	const found = ({ branch: b }: RepoCleanupBranch) =>
+		`${b.name} ${titleOf(b)} #${b.pull?.number} ${b.commit.authorName}`
+			.toLowerCase()
+			.includes(term);
+	const shown = can.filter(found);
+	const looseShown = loose.filter(found);
+	const looseLocated = loose.some((b) => b.branch.name === focus);
+	const spread =
+		term !== "" ||
+		(open ?? (looseLocated || can.length === 0 || loose.length <= SPREAD_MAX));
+	const hidden =
+		picked.filter((b) => !shown.includes(b)).length +
+		loosePicked.filter((b) => !spread || !looseShown.includes(b)).length;
 
 	const runs = useMemo(() => {
 		const by = new Map<string, RepoCleanupItem[]>();
@@ -164,10 +184,11 @@ export function CleanPage({
 	const running = log.data?.running === true && runs.length > 0;
 	const faces = useFaces(projectId, [
 		...can.map((b) => b.branch),
+		...loose.map((b) => b.branch),
 		...(running || viewing ? runs.flat().map((x) => x.branch) : []),
 	]);
 
-	const located = can.some((b) => b.branch.name === focus);
+	const located = looseLocated || can.some((b) => b.branch.name === focus);
 	useEffect(() => {
 		if (located) target.current?.scrollIntoView?.({ block: "center" });
 	}, [located]);
@@ -278,7 +299,7 @@ export function CleanPage({
 			truncated={data.truncated}
 		/>
 	);
-	if (can.length === 0)
+	if (can.length + loose.length === 0)
 		return (
 			<Frame title={title} tools={history} onClose={onClose}>
 				{note}
@@ -290,9 +311,85 @@ export function CleanPage({
 		);
 
 	const locked = !data.canDelete;
-	const every = shown.every(picks);
+	const total = picked.length + loosePicked.length;
 	const tick = (names: string[], on: boolean) =>
 		setTicks((m) => new Map([...m, ...names.map((n) => [n, on] as const)]));
+	const isOn = (b: RepoCleanupBranch) =>
+		loose.includes(b) ? looseOn(b) : picks(b);
+	/** 一组自己的全选，不管别的组 */
+	const all = (group: readonly RepoCleanupBranch[]) => {
+		const every = group.every(isOn);
+		return (
+			// biome-ignore lint/a11y/noLabelWithoutControl: 控件为 Checkbox 组件（内含原生 input）
+			<label className="flex h-9 cursor-pointer items-center gap-3 rounded-md px-2.5 text-muted text-xs transition-colors duration-150 hover:bg-hover active:bg-active pointer-coarse:h-11">
+				<Checkbox
+					checked={every}
+					indeterminate={!every && group.some(isOn)}
+					onChange={() =>
+						tick(
+							group.map((b) => b.branch.name),
+							!every,
+						)
+					}
+				/>
+				{term
+					? t("projectRepo.clean.found", { count: group.length })
+					: t("projectRepo.clean.all")}
+			</label>
+		);
+	};
+	/** 没有线程记录的写最后提交是谁、多久以前：能拿来判断的只有这些 */
+	const row = (c: RepoCleanupBranch, last = false) => {
+		const { branch: b } = c;
+		const on = isOn(c);
+		const at = last ? b.commit.ts : (c.mergedAt ?? b.commit.ts);
+		return (
+			<BranchLine
+				key={b.name}
+				ref={b.name === focus ? target : undefined}
+				branch={b}
+				faces={faces}
+				who
+				by={
+					last
+						? `${b.commit.authorName} · ${formatRelative(at, now)}`
+						: undefined
+				}
+				label={!locked}
+				dim={!locked && !on && !last}
+				mark={b.name === focus}
+				lead={
+					!locked && (
+						<Checkbox
+							aria-label={b.name}
+							checked={on}
+							onChange={() => tick([b.name], !on)}
+						/>
+					)
+				}
+				end={
+					<>
+						<PullRef branch={b} />
+						<time
+							title={
+								last || c.mergedAt
+									? t(
+											last
+												? "projectRepo.clean.noThread.lastAt"
+												: "projectRepo.clean.mergedAt",
+											{ time: formatDateTime(at) },
+										)
+									: undefined
+							}
+							className={`hidden w-18 shrink-0 text-right text-faint text-xs tabular-nums ${last ? "lg:block" : "sm:block"}`}
+						>
+							{formatRelative(at, now)}
+						</time>
+					</>
+				}
+			/>
+		);
+	};
 	return (
 		<Frame
 			title={title}
@@ -300,7 +397,9 @@ export function CleanPage({
 				<span
 					title={data.truncated ? t("projectRepo.clean.truncated") : undefined}
 				>
-					{t("projectRepo.clean.merged", { count: can.length })}
+					{t("projectRepo.clean.merged", {
+						count: can.length + loose.length,
+					})}
 					{data.truncated && "*"}
 				</span>
 			}
@@ -343,16 +442,22 @@ export function CleanPage({
 						</span>
 						<Button
 							variant="danger"
-							disabled={picked.length === 0}
+							disabled={total === 0}
 							data-testid="clean-delete"
 							onClick={() => {
 								start.reset();
-								setAsked(picked.map((b) => b.branch));
+								setAsked([
+									...picked.map(({ branch }) => ({ branch })),
+									...loosePicked.map(({ branch }) => ({
+										branch,
+										noThread: true,
+									})),
+								]);
 								setAsking(true);
 							}}
 						>
-							{picked.length > 0
-								? t("projectRepo.clean.deleteN", { count: picked.length })
+							{total > 0
+								? t("projectRepo.clean.deleteN", { count: total })
 								: t("projectRepo.clean.delete")}
 						</Button>
 					</Bar>
@@ -361,71 +466,49 @@ export function CleanPage({
 			onClose={onClose}
 		>
 			{note}
-			<ul className="px-1.5 pb-1.5">
-				{!locked && shown.length > 1 && (
-					<li className="sticky top-0 z-20 -mx-1.5 bg-panel px-1.5">
-						{/* biome-ignore lint/a11y/noLabelWithoutControl: 控件为 Checkbox 组件（内含原生 input） */}
-						<label className="flex h-9 cursor-pointer items-center gap-3 rounded-md px-2.5 text-muted text-xs transition-colors duration-150 hover:bg-hover active:bg-active pointer-coarse:h-11">
-							<Checkbox
-								checked={every}
-								indeterminate={!every && shown.some(picks)}
-								onChange={() =>
-									tick(
-										shown.map((b) => b.branch.name),
-										!every,
-									)
-								}
-							/>
-							{term
-								? t("projectRepo.clean.found", { count: shown.length })
-								: t("projectRepo.clean.all")}
-						</label>
-					</li>
-				)}
-				{shown.map((c) => {
-					const { branch: b } = c;
-					const on = picks(c);
-					return (
-						<BranchLine
-							key={b.name}
-							ref={b.name === focus ? target : undefined}
-							branch={b}
-							faces={faces}
-							who
-							label={!locked}
-							dim={!locked && !on}
-							mark={b.name === focus}
-							lead={
-								!locked && (
-									<Checkbox
-										aria-label={b.name}
-										checked={on}
-										onChange={() => tick([b.name], !on)}
-									/>
-								)
-							}
-							end={
-								<>
-									<PullRef branch={b} />
-									<time
-										title={
-											c.mergedAt
-												? t("projectRepo.clean.mergedAt", {
-														time: formatDateTime(c.mergedAt),
-													})
-												: undefined
-										}
-										className="hidden w-18 shrink-0 text-right text-faint text-xs tabular-nums sm:block"
-									>
-										{formatRelative(c.mergedAt ?? b.commit.ts, now)}
-									</time>
-								</>
-							}
-						/>
-					);
-				})}
-			</ul>
-			{shown.length === 0 ? (
+			{shown.length > 0 && (
+				<ul className="px-1.5 pb-1.5">
+					{!locked && shown.length > 1 && (
+						<li className="sticky top-0 z-20 -mx-1.5 bg-panel px-1.5">
+							{all(shown)}
+						</li>
+					)}
+					{shown.map((c) => row(c))}
+				</ul>
+			)}
+			{looseShown.length > 0 && (
+				<section
+					data-testid="clean-loose"
+					aria-label={t("projectRepo.clean.noThread.title")}
+					className={shown.length > 0 ? "border-border border-t" : ""}
+				>
+					<div className="sticky top-0 z-20 flex min-h-11 items-center gap-1 bg-panel px-2.5 pointer-coarse:min-h-12">
+						<button
+							type="button"
+							aria-expanded={spread}
+							disabled={term !== ""}
+							onClick={() => setOpen(!spread)}
+							className="flex min-h-8 items-center gap-1.5 rounded-md px-1.5 font-medium text-sm transition-colors duration-150 enabled:hover:bg-hover enabled:active:bg-active pointer-coarse:min-h-11"
+						>
+							{term === "" && <Caret open={spread} />}
+							{t("projectRepo.clean.noThread.title")}
+							<span className="font-normal text-faint text-xs tabular-nums">
+								{looseShown.length}
+							</span>
+						</button>
+						<InfoTip label={t("projectRepo.clean.noThread.tipLabel")}>
+							{t("projectRepo.clean.noThread.tip")}
+						</InfoTip>
+					</div>
+					{spread && (
+						<ul className={`px-1.5 pb-1.5 ${term ? "" : "clean-in"}`}>
+							{!locked && looseShown.length > 1 && <li>{all(looseShown)}</li>}
+							{looseShown.map((c) => row(c, true))}
+						</ul>
+					)}
+				</section>
+			)}
+			{shown.length + looseShown.length === 0 ? (
 				<p className="py-10 text-center text-muted text-sm">
 					{t("projectRepo.clean.noMatch")}
 				</p>
@@ -434,7 +517,7 @@ export function CleanPage({
 			)}
 			<CleanConfirm
 				open={asking}
-				branches={asked}
+				asked={asked}
 				base={data.base}
 				faces={faces}
 				pending={start.isPending}
@@ -443,9 +526,10 @@ export function CleanPage({
 				onConfirm={() =>
 					start.mutate(
 						{
-							branches: asked.map((b) => ({
+							branches: asked.map(({ branch: b, noThread }) => ({
 								name: b.name,
 								sha: b.commit.sha,
+								...(noThread && { noThread }),
 							})),
 						},
 						{

@@ -10461,6 +10461,12 @@
 			"none": "No branches to clean up",
 			"keptTotal_one": "{{count}} other branch stays",
 			"keptTotal_other": "{{count}} other branches stay",
+			"noThread": {
+				"title": "No thread on record",
+				"tipLabel": "What does no thread on record mean",
+				"tip": "These are merged too, but they were not made in Oryn or their threads were deleted, so Oryn cannot tell whether anyone still uses them. Tick the ones you know are free.",
+				"lastAt": "Last commit {{time}}"
+			},
 			"kept": {
 				"used": "Used by a thread",
 				"unsure": "May be used by a thread",
@@ -10472,6 +10478,7 @@
 				"unmerged": "Not merged",
 				"unrelated": "No shared history with {{base}}",
 				"syncing": "Just changed, still syncing",
+				"no_thread": "No thread on record and not ticked on its own",
 				"protected": "Protected"
 			},
 			"focus": {

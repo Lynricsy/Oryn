@@ -21668,6 +21668,9 @@ type ProjectRepoCleanup struct {
 	// Login 用来删分支的 GitHub 账号
 	Login *string `json:"login,omitempty"`
 
+	// NoThread 同样已经合并，但 Oryn 里没有线程记录（不是在这里做的，或线程已经删了），最近提交的在前。默认不勾；删它们要在请求里逐个写明 `noThread`。没查全时不列在这里，归 `kept` 的 `unsure`
+	NoThread []ProjectRepoCleanupBranch `json:"noThread"`
+
 	// Running 正在清理
 	Running bool `json:"running"`
 
@@ -21694,6 +21697,9 @@ type ProjectRepoCleanupInput struct {
 	Branches []struct {
 		Name string `json:"name"`
 
+		// NoThread 主人单独勾了它，没有线程记录也删。只放开这一条；不带时这样的分支记成 `kept`（`no_thread`）
+		NoThread *bool `json:"noThread,omitempty"`
+
 		// Sha 主人看到名单时的头提交
 		Sha string `json:"sha"`
 	} `json:"branches,omitempty"`
@@ -21714,7 +21720,7 @@ type ProjectRepoCleanupItem struct {
 	Detail *string `json:"detail,omitempty"`
 	ID     int64   `json:"id"`
 
-	// KeptReason 同 `ProjectRepoKeptBranches.reason`；受保护的是 `protected`
+	// KeptReason 同 `ProjectRepoKeptBranches.reason`；受保护的是 `protected`；没有线程记录、请求里又没写明的是 `no_thread`
 	KeptReason *string `json:"keptReason,omitempty"`
 
 	// Outcome 还没轮到时省略。`done` = 删掉了；`moved` = 刚有了新提交；`gone` = 已经被别人删了；`kept` = 不再符合清理的条件，`keptReason` 写哪一条；`ruled` = GitHub 的规则不让删；`denied` = 账号没有权限；`offline` = GitHub 没有回应；`limited` = 被 GitHub 限流；`interrupted` = Oryn 中途重启
