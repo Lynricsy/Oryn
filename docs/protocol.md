@@ -7795,6 +7795,7 @@ agent 工作时主人发的消息，默认先在旁边回答、不打断主任�
 - **检查过程里的密钥**：检查对话在进实时缓冲、入库之前按已知密钥与凭据格式遮掉（`internal/threads/veil.go`，与公开分享同一套遮盖），实时推送、重连补发、历史、搜索读到的都是遮过的；增量文本跨帧拼着看，没见到 `message_start` 的增量不发。不登记文件快照、不留存附属文件，`/orbs/{id}/…` 直读检查环境回 403 `check_restricted`。读不到已知密钥时过程不显示、会话行不入库，等 orbd 重发。遮不到的：编码（base64 除外）、拆开或只打印一部分的值，图片里的字，短于 8 个字符的值，没标「保密」又不像凭据的环境变量。
 - **公开分享里**：退回去的那句话不发原文，由服务端换成 `custom_message`（`customType: "oryn-check"`，`details: {role?, alias?, model?, items}`，`role` / `alias` 是本分享的不透明键），条目分页、实时推送与 `.md` 都是这个样子：没有检查编号、第几轮和给模型的指令，意见照公开分享的规则遮密钥。退回过意见的检查角色也在 `identity` 里。检查的过程不分享。
 - **线程状态**：`Thread.state` 不受换人查影响；线程空闲而检查没走完时，网页按 `review` 显示：在查、退回还没开始改算在跑，断了算出错，等主人定算等你，不打勾。
+- **交付**：改动卡发出的交付消息（首行以 `Deliver the file changes from turn ` 开头）不算新的要求，交付完不再查一遍。没查过、还在查、意见没改完时，网页在发出前多确认一次；确认后先调 `review/action`：在查或没查成用 `skip`，没谈拢用 `accept`。等主人定检查结果时线程是 `awaiting_input`，仍可交付。
 - **控制面重启**：进度在 `thread_checks` 表里，`preparing` 的换一台重来，`running` 的从会话记录里找回结论，不重查一遍。
 - **花费**：`costUsd` 是检查的对话的花费，记在它自己名下，不算进被查的线程。
 - **协调者派线程**（`internal/coord/review.go`）：Space 的 `reviewMode` 只有主人能改（`PATCH spaces/{id} {reviewMode}`，缺省 `off`）：`off` 主人开口才查，`auto` 协调者看着办（很小的改动、调研倾向不查），`all` 每次都查。`create_thread` 的 `review` 优先于它，`reviewBy` 是由哪个模型角色查，`reviewFocus` 是重点查什么；不给 `reviewBy` 时挑一个用别的模型的角色（先挑别家的），没有就报错；`all` 之下没有可用的角色则照常派出、不查。

@@ -890,9 +890,12 @@ func (s *Service) since(ctx context.Context, threadID string, mark int64) (progr
 	return p, err
 }
 
-// ownNotice 认出 Oryn 自己在对话里插的提示与续跑：不是新的要求。
+// shipHead 是改动卡交付消息的开头，与 web 的 lib/turn-ship.ts 一致。
+const shipHead = "Deliver the file changes from turn "
+
+// ownNotice 认出不算新要求的消息：Oryn 自己在对话里插的提示与续跑，以及交付（只提交已有的改动，交付完不用再查一遍）。
 func ownNotice(text string) bool {
-	for _, head := range []string{"[Oryn] ", "[Oryn auto-resume", threads.RecoveryHead} {
+	for _, head := range []string{"[Oryn] ", "[Oryn auto-resume", threads.RecoveryHead, shipHead} {
 		if strings.HasPrefix(text, head) {
 			return true
 		}

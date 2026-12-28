@@ -14343,6 +14343,15 @@
 		"retry": "Retry"
 	},
 	"crosscheck": {
+		"ship": {
+			"running": "Still checking, no result yet",
+			"runningGo": "Don’t wait: {{action}}",
+			"left_one": "{{count}} point is still open",
+			"left_other": "{{count}} points are still open",
+			"leftGo": "Accept: {{action}}",
+			"none": "These changes haven’t been checked",
+			"noneGo": "{{action}}"
+		},
 		"work": "Do",
 		"fix": "Fix {{n}}",
 		"check": "Check",
