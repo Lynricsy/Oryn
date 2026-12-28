@@ -465,6 +465,25 @@ for (const where of ["卡片里", "自己能滚的代码块里", "已经在最�
 		await unfolded(page);
 	});
 
+test("往上翻 24px 被拆成 1 和 23 两次报：卡片照样收起", async ({
+	page,
+	isMobile,
+}) => {
+	test.skip(isMobile, "滚轮只在电脑上");
+	await open(page, SPACE, true);
+	await scroller(page).evaluate(async (el) => {
+		el.scrollTop = el.scrollHeight;
+		await new Promise((done) => requestAnimationFrame(done));
+		el.dispatchEvent(new WheelEvent("wheel", { deltaY: -24 }));
+		for (const px of [1, 23]) {
+			el.scrollTop -= px;
+			for (let i = 0; i < 2; i++)
+				await new Promise((done) => requestAnimationFrame(done));
+		}
+	});
+	await staysFolded(page);
+});
+
 test("一像素一像素翻开，再一像素一像素滚回来：卡片收起，到底时放回来", async ({
 	page,
 	isMobile,

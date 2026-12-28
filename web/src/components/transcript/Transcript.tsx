@@ -2073,11 +2073,14 @@ export const Transcript = memo(function Transcript({
 		const report = onReadRef.current;
 		// 一像素一像素滚回来的，到底时也要报，否则恢复了跟随、卡片还收着
 		const landed = delta > 0 && max - top <= 1;
-		// 触控板慢慢翻，一次可能只走一像素，也算
-		if (!report || (Math.abs(delta) <= 1 && !landed && !leaving)) return;
+		// 触控板慢慢翻，一次可能只走一像素，也算；离底头一像素还算贴底，先记进距离
+		const nudge = pulling.current && delta < 0 && delta >= -1;
+		if (!report || (Math.abs(delta) <= 1 && !landed && !leaving && !nudge))
+			return;
 		const dir = Math.sign(delta);
 		const user =
 			leaving ||
+			nudge ||
 			dragging.current ||
 			now < (dir < 0 ? intentUntil.current : forwardUntil.current);
 		if (bottom && dir > 0) {
@@ -2087,7 +2090,7 @@ export const Transcript = memo(function Transcript({
 			return;
 		}
 		// 离底不远也算翻开：PageUp 的动画被补位置打断时只走几十像素
-		if (!user || stick.current) return;
+		if (!user || (stick.current && !nudge)) return;
 		const prev = travel.current;
 		travel.current =
 			prev.dir === dir
