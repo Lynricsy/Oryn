@@ -35,7 +35,7 @@ func pngOf(t *testing.T, side int, shade uint8) []byte {
 func TestSharedImage(t *testing.T) {
 	f := newFixture(t)
 	im := pngOf(t, 8, 1)
-	_, err := f.svc.Create(context.Background(), packOf(t, nil), map[string][]byte{"layer": im, "head": im})
+	_, err := f.svc.Create(context.Background(), packOf(t, nil), map[string][]byte{"layer": im, "head": im}, nil)
 	require.NoError(t, err)
 }
 
@@ -122,7 +122,7 @@ func TestVersions(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)
 	layer, head := pngOf(t, 8, 1), pngOf(t, 8, 2)
-	c, err := f.svc.Create(ctx, packOf(t, nil), map[string][]byte{"layer": layer, "head": head})
+	c, err := f.svc.Create(ctx, packOf(t, nil), map[string][]byte{"layer": layer, "head": head}, nil)
 	require.NoError(t, err)
 	b := f.bot(t, "小獭", c.ID)
 	first := b.AvatarImage
@@ -131,20 +131,32 @@ func TestVersions(t *testing.T) {
 	// 只换头像：没变的图层用已有的 sha256 引用，不用再传
 	red := pngOf(t, 8, 9)
 	body := c.Pack.Parts["body"].Img
-	c, err = f.svc.Update(ctx, c.ID, packOf(t, func(m map[string]any) {
+	v, err := f.svc.Add(ctx, c.ID, packOf(t, func(m map[string]any) {
 		for _, p := range m["parts"].(map[string]any) {
 			if q := p.(map[string]any); q["img"] != nil {
 				q["img"] = body
 			}
 		}
-	}), map[string][]byte{"head": red})
+	}), map[string][]byte{"head": red, "raw": []byte("原图")}, &Source{Spec: []byte(`{"name":"水獭"}`), Layers: map[string]string{"face": "raw"}})
+	require.NoError(t, err)
+	assert.EqualValues(t, 2, v)
+	assert.Equal(t, *first, *f.get(t, b.ID).AvatarImage, "有 Bot 正用着：主人点头之前不换")
+	src, err := f.svc.Source(ctx, c.ID, 2)
+	require.NoError(t, err)
+	raw, err := f.svc.File(c.ID, src.Layers["face"])
+	require.NoError(t, err)
+	assert.Equal(t, "原图", string(raw))
+	src, err = f.svc.Source(ctx, c.ID, 1)
+	require.NoError(t, err)
+	assert.Nil(t, src, "手工放进来的没有来历")
+	c, err = f.svc.Use(ctx, c.ID, 2)
 	require.NoError(t, err)
 	assert.EqualValues(t, 2, c.Current)
 	assert.Equal(t, []string{b.ID}, c.Wearers)
 	assert.NotEqual(t, *first, *f.get(t, b.ID).AvatarImage, "用着它的 Bot 跟着换")
 	files, err := os.ReadDir(filepath.Join(f.dir, "characters", c.ID))
 	require.NoError(t, err)
-	assert.Len(t, files, 3, "没变的图层不重复存")
+	assert.Len(t, files, 4, "没变的图层不重复存")
 
 	c, err = f.svc.Use(ctx, c.ID, 1)
 	require.NoError(t, err)
@@ -153,9 +165,9 @@ func TestVersions(t *testing.T) {
 	assert.Equal(t, []string{b.ID, b.ID}, f.worn, "每换一次通知一次")
 
 	// 从旧版接着改，版本号往后排，不覆盖第 2 版
-	c, err = f.svc.Update(ctx, c.ID, packOf(t, nil), map[string][]byte{"layer": layer, "head": head})
+	v, err = f.svc.Add(ctx, c.ID, packOf(t, nil), map[string][]byte{"layer": layer, "head": head}, nil)
 	require.NoError(t, err)
-	assert.EqualValues(t, 3, c.Current)
+	assert.EqualValues(t, 3, v)
 	all, err := f.svc.Versions(ctx, c.ID)
 	require.NoError(t, err)
 	assert.Len(t, all, 3)
@@ -167,7 +179,7 @@ func TestDeleteAndRestore(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)
 	files := map[string][]byte{"layer": pngOf(t, 8, 1), "head": pngOf(t, 8, 2)}
-	c, err := f.svc.Create(ctx, packOf(t, nil), files)
+	c, err := f.svc.Create(ctx, packOf(t, nil), files, nil)
 	require.NoError(t, err)
 	kept, changed, reset := f.bot(t, "一号", c.ID), f.bot(t, "二号", c.ID), f.bot(t, "三号", c.ID)
 
@@ -185,7 +197,7 @@ func TestDeleteAndRestore(t *testing.T) {
 	assert.ErrorIs(t, err, ErrNotFound, "删掉的不能换上")
 	_, err = f.svc.Use(ctx, c.ID, 1)
 	assert.ErrorIs(t, err, ErrNotFound)
-	_, err = f.svc.Update(ctx, c.ID, packOf(t, nil), files)
+	_, err = f.svc.Add(ctx, c.ID, packOf(t, nil), files, nil)
 	assert.ErrorIs(t, err, ErrNotFound)
 
 	icon, name := "🦊", "二号"
@@ -208,7 +220,7 @@ func TestDeleteAndRestore(t *testing.T) {
 	assert.Nil(t, f.get(t, reset.ID).AvatarImage)
 
 	// 到期后行和图片一起没了；没删的不受影响
-	gone, err := f.svc.Create(ctx, packOf(t, nil), files)
+	gone, err := f.svc.Create(ctx, packOf(t, nil), files, nil)
 	require.NoError(t, err)
 	_, err = f.svc.Delete(ctx, gone.ID)
 	require.NoError(t, err)
@@ -268,7 +280,7 @@ func TestRejects(t *testing.T) {
 			if files == nil {
 				files = good
 			}
-			_, err := f.svc.Create(ctx, packOf(t, c.edit), files)
+			_, err := f.svc.Create(ctx, packOf(t, c.edit), files, nil)
 			var bad *Error
 			require.ErrorAs(t, err, &bad)
 			assert.Contains(t, bad.Message, c.want)

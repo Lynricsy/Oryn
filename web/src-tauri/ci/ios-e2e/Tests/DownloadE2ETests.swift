@@ -50,15 +50,26 @@ final class DownloadE2ETests: E2ECase {
     confirm.tap()
     try until("download.share（shared）", timeout: 60) { logHas(log, result: "shared") }
 
-    try until("分享面板收起", timeout: 30) { link.isHittable }
+    try until("分享面板收起", timeout: 30) { !sheet.exists && link.isHittable }
     link.tap()
-    guard save.waitForExistence(timeout: 60 * waitScale) else {
-      throw E2EFailure("第二次下完没有弹出分享面板：\(app.debugDescription)")
+    // 「存储到文件」出现在分享服务的树里，不代表宿主的关闭区域已能接收触摸。
+    let dismiss = app.otherElements["PopoverDismissRegion"].firstMatch
+    guard poll(timeout: 60, { sheet.exists && save.exists && dismiss.exists && dismiss.isHittable }) else {
+      guard sheet.exists && save.exists else {
+        throw E2EFailure("第二次下完没有弹出分享面板：\(app.debugDescription)")
+      }
+      guard dismiss.exists else {
+        throw E2EFailure("找不到关闭区域 PopoverDismissRegion：\(app.debugDescription)")
+      }
+      throw E2EFailure("分享面板的关闭区域不可点：\(app.debugDescription)")
     }
-    Thread.sleep(forTimeInterval: 2)
-    // 点面板外的空白处关掉
-    point(app, app.frame.midX, 100).tap()
-    try until("download.share（dismissed）", timeout: 60) { logHas(log, result: "dismissed") }
+    dismiss.tap()
+    // 同一等待预算内，既要有取消回执，也要确认面板和透明宿主不再挡住网页。
+    guard poll(timeout: 60, { logHas(log, result: "dismissed") && !sheet.exists && link.isHittable }) else {
+      if sheet.exists { throw E2EFailure("点关闭区域后分享面板仍在：\(app.debugDescription)") }
+      if !logHas(log, result: "dismissed") { throw E2EFailure("分享面板已收起，但没有 download.share（dismissed）") }
+      throw E2EFailure("分享面板已收起，但下载链接仍不可点：\(app.debugDescription)")
+    }
     // 留时间让页面收起提示并上报
     Thread.sleep(forTimeInterval: 2)
   }

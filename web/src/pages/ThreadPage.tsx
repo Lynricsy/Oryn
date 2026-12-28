@@ -903,8 +903,7 @@ export function ThreadScreen({
 	} = useLineDock({
 		resetKey: threadId,
 		collapsible,
-		// 主线没有状态行：收起后没有地方放回来
-		deciding: deciding && !mainline,
+		deciding,
 		hold: rewind.active,
 	});
 	/** 手机往上翻：输入框之上的各节都收着（电脑上只收等着回答的卡片） */
@@ -914,7 +913,9 @@ export function ThreadScreen({
 		cardsFolded: folded && deciding,
 		desktopFolded: asideFolded && !coordinator && !desktopShown && !away,
 	});
-	const statusShown = !mainline && !rewind.active && status.shown;
+	// 主线平时没有状态行，只在卡片收起时用它写在等什么、点了放回来
+	const statusShown =
+		(!mainline || (folded && deciding)) && !rewind.active && status.shown;
 	// omp 带回草稿（会话树跳转、set_editor_text）时展开，免得字填进了看不见的输入框
 	const editorText = useThread(threadId, (s) => s.editorText);
 	useEffect(() => {
@@ -1404,6 +1405,7 @@ export function ThreadScreen({
 										space={space}
 										dropHandledByParent
 										mainline={mainline}
+										onSent={() => latestRef.current?.()}
 										line={line}
 										folded={folded}
 										status={mainline ? undefined : statusShown}

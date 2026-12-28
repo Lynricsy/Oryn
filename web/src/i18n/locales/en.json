@@ -15,7 +15,38 @@
 		"restore": "Restore",
 		"changeFailed": "That didn’t go through. Try again.",
 		"daysLeft_one": "{{count}} day left",
-		"daysLeft_other": "{{count}} days left"
+		"daysLeft_other": "{{count}} days left",
+		"card": {
+			"draft": "The draft being made",
+			"waiting": "Waiting for other pictures",
+			"making": "Painting {{done}} / {{total}}",
+			"checking": "Painted, checking",
+			"failed": "Could not finish",
+			"cancelled": "Stopped",
+			"stop": "Stop",
+			"cost": "About {{usd}}",
+			"night": "Try the other background",
+			"states": "Looks",
+			"deleted": "Deleted",
+			"worn": "In use",
+			"changed": "New look is on",
+			"wear": "Use it",
+			"state": {
+				"idle": "Idle",
+				"run": "Working",
+				"wait": "Needs you",
+				"err": "Error",
+				"done": "Done"
+			},
+			"stuck_one": "{{count}} picture came out wrong",
+			"stuck_other": "{{count}} pictures came out wrong",
+			"unpriced_one": "{{count}} picture without a price",
+			"unpriced_other": "{{count}} pictures without a price",
+			"unknown_one": "cost of {{count}} request unknown",
+			"unknown_other": "cost of {{count}} requests unknown"
+		},
+		"make": "Make a new one",
+		"makePrompt": "Make yourself a character: "
 	},
 	"glyphPicker": {
 		"icons": "Icons",
@@ -934,6 +965,8 @@
 	},
 	"statusLine": {
 		"waiting": "Waiting for you",
+		"waitingCount_one": "{{count}} waiting for you",
+		"waitingCount_other": "{{count}} waiting for you",
 		"answer": "Answer",
 		"retryIn": "Request failed. Retry {{n}} in {{s}}s",
 		"retrying": "Retry {{n}} in progress",
@@ -9978,6 +10011,13 @@
 			"unshown": "The confirmation card could not be shown, not run: {{what}}"
 		},
 		"gateStop": "The gate stopped this turn",
+		"character": {
+			"check": "“{{name}}” is painted; the bot is checking it",
+			"stuck": "“{{name}}” has parts that need your decision",
+			"failed": "“{{name}}” could not be made",
+			"done": "“{{name}}” is ready",
+			"news": "News about “{{name}}”"
+		},
 		"selfCheck": "Automatic check",
 		"recovery": "Recovery after an Oryn restart",
 		"watchdog": "No progress for a while, the last turn was stopped",
@@ -10293,11 +10333,7 @@
 		},
 		"commit": {
 			"copySha": "Copy SHA",
-			"author": "Author",
-			"date": "Date",
 			"parents": "Parents",
-			"filesChanged_one": "{{count}} file changed",
-			"filesChanged_other": "{{count}} files changed",
 			"truncated": "More than 2,000 files changed; showing the first 2,000",
 			"thread": "Linked thread",
 			"source": {
@@ -10305,7 +10341,10 @@
 				"sampled": "Seen in this thread",
 				"pull": "Merged via PR"
 			},
-			"noFiles": "No files changed"
+			"noFiles": "No files changed",
+			"label": "Commit",
+			"more": "Show all",
+			"less": "Show less"
 		},
 		"refs": {
 			"default": "Default",
@@ -13751,11 +13790,10 @@
 			"other": "No diff recorded"
 		},
 		"compare": {
+			"off": "Show recorded edits",
 			"toggle": "Full comparison (includes bash changes)",
-			"note": "May include changes from elsewhere",
 			"summary_one": "{{count}} file",
 			"summary_other": "{{count}} files",
-			"pick": "Pick a file to see its net change in this turn",
 			"repoEmpty": "No net change",
 			"truncated": "Too many files; only the first 5000 are shown.",
 			"unavailable": "Full comparison unavailable: {{reason}}",
@@ -13806,6 +13844,18 @@
 		"cannot": "Can’t undo: {{reason}}",
 		"repoCannot": "Can’t undo {{repo}}: {{reason}}",
 		"mainRepo": "main repo"
+	},
+	"diffStack": {
+		"toolbar": "Review changes",
+		"missing": "Can’t show changes in {{repo}}: {{reason}}",
+		"files": "File list",
+		"at_one": "{{n}} of {{count}} file",
+		"at_other": "{{n}} of {{count}} files",
+		"more": "More",
+		"foldAll": "Collapse all",
+		"unfoldAll": "Expand all",
+		"prev": "Previous change",
+		"next": "Next change"
 	},
 	"turnShip": {
 		"open": "Ship…",
@@ -13891,7 +13941,7 @@
 		"group": {
 			"kept": "Can't undo",
 			"edited": "Edited by the agent",
-			"other": "No edit record",
+			"other": "No record",
 			"mixed": "Not sure who changed these"
 		},
 		"missingTitle": "Some changes can't be undone",
@@ -13978,7 +14028,7 @@
 		"bound": "Undone together: {{files}}",
 		"showFiles": "Show files",
 		"unsure": "Might not be from the agent",
-		"unsureHint": "Not changed with an edit tool. Could be a command the agent ran, you, or another program",
+		"unsureHint": "No record of the agent writing it. It may not have been logged, or you or another program changed it",
 		"mixedHint": "You saved files or another thread was running during this turn, so these start unchecked",
 		"partial": "Undoing only some files may break the code",
 		"scope": "Only changes files in the workspace, not the conversation, commits, staging area or databases",

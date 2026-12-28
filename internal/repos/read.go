@@ -564,14 +564,27 @@ func (s *Service) Commit(ctx context.Context, projectID, sha string) (apigen.Pro
 	if len(out.Files) > commitFilesMax {
 		out.Files, out.Truncated = out.Files[:commitFilesMax], true
 	}
-	if l, ok := s.commitThread(ctx, r.prj, out.Sha); ok {
-		out.Thread = &l
+	// 与列表同一套归属；列表从不请求 GitHub，这里都查不到时再按提交所属的 PR 反查
+	one := []apigen.ProjectRepoCommit{{Sha: out.Sha, Subject: out.Subject, Parents: out.Parents, CommittedAt: out.CommittedAt}}
+	s.attribute(ctx, r.prj, one)
+	if one[0].Thread == nil {
+		if l, ok := s.commitThread(ctx, r.prj, out.Sha); ok {
+			one[0].Thread = &l
+			s.credit(ctx, one)
+		}
 	}
+	s.mergeTitles(ctx, r.dir, one)
+	if stats, err := s.commitStats(ctx, r.dir, one, true); err != nil {
+		slog.Debug("算提交的改动大小", "sha", out.Sha, "err", err)
+	} else {
+		applyStats(one, stats)
+	}
+	out.Thread, out.Role, out.Title, out.Stat = one[0].Thread, one[0].Role, one[0].Title, one[0].Stat
 	return out, nil
 }
 
-// CommitDiff 返回提交里一个文件的 unified diff（-U3，≤1MiB，规则同 orbd 的 handleGitDiff）。
-func (s *Service) CommitDiff(ctx context.Context, projectID, sha, filePath, oldPath string) (apigen.GitFileDiff, error) {
+// CommitDiff 返回提交里一个文件的 unified diff（上下文 lines 行，≤1MiB，规则同 orbd 的 handleGitDiff）。
+func (s *Service) CommitDiff(ctx context.Context, projectID, sha, filePath, oldPath string, lines int) (apigen.GitFileDiff, error) {
 	ctx = browsing(ctx)
 	out := apigen.GitFileDiff{Path: filePath, Kind: apigen.Text}
 	if err := validShaArg(sha); err != nil {
@@ -599,7 +612,7 @@ func (s *Service) CommitDiff(ctx context.Context, projectID, sha, filePath, oldP
 	if ps := strings.Fields(parents); len(ps) > 0 {
 		base = ps[0]
 	}
-	args := []string{"diff", "--no-ext-diff", "-M", "-U3", base, full, "--", literal(filePath)}
+	args := []string{"diff", "--no-ext-diff", "-M", "-U" + strconv.Itoa(lines), base, full, "--", literal(filePath)}
 	if oldPath != "" && oldPath != filePath {
 		args = append(args, literal(oldPath))
 	}
@@ -1347,6 +1360,8 @@ func (s *Service) commitThread(ctx context.Context, prj db.Project, sha string) 
 		ProjectID: prj.ID, Sha: sha, ThreadID: &tid, Source: "pull", LinkedAt: now,
 	}); err != nil {
 		slog.Warn("记录提交关联的线程", "project", prj.ID, "err", err)
+	} else {
+		s.changed(prj.ID) // 列表里这一条也要换成做它的 agent / role
 	}
 	t, err := s.st.Q.GetThread(ctx, tid)
 	if err != nil {

@@ -15,7 +15,38 @@
 		"restore": "恢复",
 		"changeFailed": "没有改成，请再试一次",
 		"daysLeft_one": "剩 {{count}} 天",
-		"daysLeft_other": "剩 {{count}} 天"
+		"daysLeft_other": "剩 {{count}} 天",
+		"card": {
+			"draft": "选中的草稿",
+			"waiting": "前面还有图在画",
+			"making": "在画 {{done}} / {{total}}",
+			"checking": "画好了，在检查",
+			"failed": "没有做成",
+			"cancelled": "停下了",
+			"stop": "停下",
+			"cost": "约 {{usd}}",
+			"night": "换个底色看",
+			"states": "样子",
+			"deleted": "已删除",
+			"worn": "在用",
+			"changed": "换上了",
+			"wear": "换上",
+			"state": {
+				"idle": "空闲",
+				"run": "在做",
+				"wait": "等你",
+				"err": "出错",
+				"done": "做完"
+			},
+			"stuck_one": "{{count}} 张没画好",
+			"stuck_other": "{{count}} 张没画好",
+			"unpriced_one": "{{count}} 张没有标价",
+			"unpriced_other": "{{count}} 张没有标价",
+			"unknown_one": "{{count}} 次花费未知",
+			"unknown_other": "{{count}} 次花费未知"
+		},
+		"make": "做一个新的",
+		"makePrompt": "给你自己做个形象，"
 	},
 	"glyphPicker": {
 		"icons": "图标",
@@ -934,6 +965,8 @@
 	},
 	"statusLine": {
 		"waiting": "等你回答",
+		"waitingCount_one": "{{count}} 件等你",
+		"waitingCount_other": "{{count}} 件等你",
 		"answer": "去回答",
 		"retryIn": "请求失败，{{s}} 秒后第 {{n}} 次重试",
 		"retrying": "正在第 {{n}} 次重试",
@@ -9978,6 +10011,13 @@
 			"unshown": "确认卡没能显示，未执行：{{what}}"
 		},
 		"gateStop": "守门人中止了这一轮",
+		"character": {
+			"check": "「{{name}}」画好了，Bot 在检查",
+			"stuck": "「{{name}}」有几处没画好，等你决定",
+			"failed": "「{{name}}」没做成",
+			"done": "「{{name}}」做好了",
+			"news": "「{{name}}」有进展"
+		},
 		"selfCheck": "自动核查",
 		"recovery": "Oryn 重启后恢复",
 		"watchdog": "长时间没有进展，已中止上一轮",
@@ -10293,11 +10333,7 @@
 		},
 		"commit": {
 			"copySha": "复制 SHA",
-			"author": "作者",
-			"date": "时间",
 			"parents": "父提交",
-			"filesChanged_one": "{{count}} 个文件变更",
-			"filesChanged_other": "{{count}} 个文件变更",
 			"truncated": "改动文件超过 2000 个，只列出前 2000 个",
 			"thread": "关联线程",
 			"source": {
@@ -10305,7 +10341,10 @@
 				"sampled": "线程里出现过该提交",
 				"pull": "经 PR 合并"
 			},
-			"noFiles": "没有改动文件"
+			"noFiles": "没有改动文件",
+			"label": "提交详情",
+			"more": "展开全文",
+			"less": "收起"
 		},
 		"refs": {
 			"default": "默认",
@@ -13751,11 +13790,10 @@
 			"other": "没有 diff 记录"
 		},
 		"compare": {
+			"off": "只看编辑记录",
 			"toggle": "完整对比（含 bash 改动）",
-			"note": "可能包含别处的改动",
 			"summary_one": "{{count}} 个文件",
 			"summary_other": "{{count}} 个文件",
-			"pick": "选择一个文件查看这一轮的净变化",
 			"repoEmpty": "没有净变化",
 			"truncated": "文件过多，仅显示前 5000 个。",
 			"unavailable": "完整对比不可用：{{reason}}",
@@ -13806,6 +13844,18 @@
 		"cannot": "{{reason}}，不能撤",
 		"repoCannot": "{{repo}} 不能撤：{{reason}}",
 		"mainRepo": "主仓库"
+	},
+	"diffStack": {
+		"toolbar": "查看改动",
+		"missing": "看不到 {{repo}} 的改动：{{reason}}",
+		"files": "文件列表",
+		"at_one": "{{n}} / {{count}} 个文件",
+		"at_other": "{{n}} / {{count}} 个文件",
+		"more": "更多",
+		"foldAll": "全部收起",
+		"unfoldAll": "全部展开",
+		"prev": "上一处改动",
+		"next": "下一处改动"
 	},
 	"turnShip": {
 		"open": "交付…",
@@ -13891,7 +13941,7 @@
 		"group": {
 			"kept": "撤不了",
 			"edited": "agent 改的",
-			"other": "没有编辑记录",
+			"other": "没有改动记录",
 			"mixed": "不确定是谁改的"
 		},
 		"missingTitle": "部分改动撤不了",
@@ -13978,7 +14028,7 @@
 		"bound": "只能一起撤：{{files}}",
 		"showFiles": "查看文件",
 		"unsure": "可能不是 agent 改的",
-		"unsureHint": "不是用编辑工具改的。可能是 agent 跑的命令，也可能是你或别的程序",
+		"unsureHint": "没有 agent 写它的记录。可能是没记下来，也可能是你或别的程序改的",
 		"mixedHint": "这一轮里你存过文件，或者有别的线程在跑，所以默认不勾",
 		"partial": "只撤一部分，代码可能跑不起来",
 		"scope": "只改工作区的文件，不动对话、提交、暂存区和数据库",

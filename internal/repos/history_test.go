@@ -107,6 +107,16 @@ func TestCommitHistory(t *testing.T) {
 	assert.Equal(t, apigen.ProjectRepoRole{Role: "Mare", Alias: new("slow")}, *m1.Role, "取合入那一刻的 role")
 	assert.Equal(t, apigen.ProjectRepoCommitStat{Files: 1, Additions: 3, Merged: 2, FirstSubject: new("feat: f1")}, *m1.Stat)
 
+	// 详情与列表是同一套归属
+	for _, c := range list.Commits {
+		d, err := e.svc.Commit(ctx, pid, c.Sha)
+		require.NoError(t, err)
+		assert.Equal(t, c.Thread, d.Thread, c.Subject)
+		assert.Equal(t, c.Role, d.Role, c.Subject)
+		assert.Equal(t, c.Title, d.Title, c.Subject)
+		assert.Equal(t, c.Stat, d.Stat, c.Subject)
+	}
+
 	inner, err := e.svc.Commits(ctx, pid, CommitsQuery{Merge: sha["M1"]})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"feat: f2", "feat: f1"}, subjects(inner))
