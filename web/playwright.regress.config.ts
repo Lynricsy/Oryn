@@ -14,7 +14,12 @@ const PORT = 5296;
 const chromium = process.env.CHROMIUM ?? "/usr/bin/chromium";
 
 /** 两种内核布局不同、都要跑的用例 */
-const WEBKIT = ["ask-footer.e2e.ts", "follow-end.e2e.ts", "touch-stall.e2e.ts"];
+const WEBKIT = [
+	"ask-footer.e2e.ts",
+	"brand-row.e2e.ts",
+	"follow-end.e2e.ts",
+	"touch-stall.e2e.ts",
+];
 const touch = {
 	viewport: { width: 390, height: 844 },
 	isMobile: true,
