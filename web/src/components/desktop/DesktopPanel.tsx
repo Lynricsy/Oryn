@@ -1689,7 +1689,7 @@ function DesktopView({
 								)}
 								<span
 									data-testid="desktop-actions"
-									className="flex min-w-0 max-w-full shrink-0 items-center gap-1"
+									className={`flex min-w-0 max-w-full shrink-0 items-center gap-1 ${asking ? "ml-auto" : ""}`}
 								>
 									{!coarse && profileMenu}
 									{!asking && actButton}

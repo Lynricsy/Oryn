@@ -69,6 +69,7 @@ function useScrollEdges(count: number): RefObject<HTMLDivElement | null> {
 			el.toggleAttribute("data-more-end", rest > 1);
 		};
 		mark();
+		if (typeof ResizeObserver === "undefined") return;
 		const ro = new ResizeObserver(mark);
 		ro.observe(el);
 		// 字号变了，这一排自己的宽度不一定变
