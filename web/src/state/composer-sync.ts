@@ -131,6 +131,21 @@ function localContent(threadId: string): { text: string; state: string } {
 	return { text: d.text, state: encodeSyncState(d.tokens, d.attachments) };
 }
 
+/** 同上；首页刚发出、还没从输入框里去掉的那份不算，刷新后不会再放回来。 */
+function unsentContent(threadId: string): { text: string; state: string } {
+	if (
+		threadId !== HOME_COMPOSER ||
+		!handingOver ||
+		getComposerDraft(threadId).inFlight !== handingOver.marker
+	)
+		return localContent(threadId);
+	const rest = homeRest(handingOver.marker, handingOver.kept);
+	return {
+		text: rest.text,
+		state: encodeSyncState(rest.tokens, rest.attachments),
+	};
+}
+
 function localKey(threadId: string): string {
 	const c = localContent(threadId);
 	return contentKey(c.text, c.state);
@@ -161,7 +176,7 @@ function rebase(r: Rec, d: ServerComposerDraft) {
 function record(threadId: string): boolean {
 	const r = recs.get(threadId);
 	if (!r) return true;
-	const { text, state } = localContent(threadId);
+	const { text, state } = unsentContent(threadId);
 	const key = contentKey(text, state);
 	const saved = isSaved(r, key) || isSending(r, key);
 	const sending = r.sending.flatMap((s) => s.entry ?? []);
@@ -735,11 +750,14 @@ export function referencedElsewhere(threadId: string, key: string): boolean {
 }
 
 /** 新建成了、首页还没离开：输入框里剩下的都要带进新线程，这期间不换成别的设备的版本。 */
-let handingOver = false;
+let handingOver: {
+	marker: InFlightDraft;
+	kept: readonly SyncedAttachment[];
+} | null = null;
 
 /** 剩下的已经带走，首页恢复对账。 */
 export function endHomeHandOver(): void {
-	handingOver = false;
+	handingOver = null;
 	reconcile(HOME_COMPOSER);
 }
 
@@ -775,23 +793,28 @@ export function releaseHomeSend({ marker }: HomeSend): void {
 	reconcile(HOME_COMPOSER);
 }
 
+/** 首页输入框里除了已经发出的那份，还剩什么：`kept` 与接着写的。 */
+function homeRest(marker: InFlightDraft, kept: readonly SyncedAttachment[]) {
+	const now = getComposerDraft(HOME_COMPOSER);
+	const text = withoutSent(marker, now.text);
+	return {
+		text,
+		tokens: pruneTokens(text, now.tokens),
+		attachments: now.attachments.filter(
+			(a) => !marker.keys.includes(a.key) || kept.some((k) => k.key === a.key),
+		),
+	};
+}
+
 /** 从首页输入框去掉已经发出的那份，留下 `kept` 与接着写的。去过了就什么都不做。 */
 export function dropHomeSent(
 	{ marker }: HomeSend,
 	kept: readonly SyncedAttachment[],
 ): void {
-	const now = getComposerDraft(HOME_COMPOSER);
-	if (now.inFlight !== marker) return;
-	const text = withoutSent(marker, now.text);
+	if (getComposerDraft(HOME_COMPOSER).inFlight !== marker) return;
+	const { text, tokens, attachments } = homeRest(marker, kept);
 	const { edited } = marker;
-	applyContent(
-		HOME_COMPOSER,
-		text,
-		pruneTokens(text, now.tokens),
-		now.attachments.filter(
-			(a) => !marker.keys.includes(a.key) || kept.some((k) => k.key === a.key),
-		),
-	);
+	applyContent(HOME_COMPOSER, text, tokens, attachments);
 	patchComposerDraft(HOME_COMPOSER, { inFlight: null });
 	if (edited) showToast({ text: i18n.t("composer.sentStillHere") });
 }
@@ -845,7 +868,7 @@ export async function createFromHomeDraft<T>(
 	try {
 		const result = await create(claim);
 		sent = true;
-		handingOver = true;
+		handingOver = { marker, kept };
 		return result;
 	} catch (error) {
 		sent = error instanceof ApiError && error.code === "draft_already_sent";
@@ -938,7 +961,7 @@ export function dismissComposerConflict(
 
 /** 仅测试用：清空同步状态，相当于重新打开页面（本机的底稿还在）。 */
 export function resetComposerSync(): void {
-	handingOver = false;
+	handingOver = null;
 	for (const r of recs.values()) {
 		clearTimeout(r.timer ?? undefined);
 		clearTimeout(r.reloadTimer ?? undefined);

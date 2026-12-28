@@ -24,6 +24,7 @@ import {
 	getComposerDraft,
 	resetComposerDrafts,
 } from "../state/composer-drafts";
+import { setJournalSession } from "../state/composer-journal";
 import {
 	onComposerDraftEvent,
 	resetComposerSync,
@@ -1262,11 +1263,49 @@ describe("首页创建请求在途时不重复发起（WP1-01）", () => {
 			});
 			const arrive = async () => {
 				const release = await sendWhileSaving();
+				act(() => prompt().focus());
 				type("修登录，再改首页");
 				release();
 				await waitFor(() => expect(threads()).toHaveLength(1));
 				await settle();
+				return release.view;
 			};
+
+			it("这时刷新：本机底稿里只有接着写的，发出的那份不会再放回来", async () => {
+				setJournalSession("s1");
+				await arrive();
+				const kept = JSON.stringify({ ...localStorage });
+				expect(kept).toContain("，再改首页");
+				expect(kept).not.toContain("修登录");
+			});
+
+			it("这时加的附件只跟着进新线程，回到首页没有", async () => {
+				const view = await arrive();
+				upload.mockResolvedValueOnce({
+					id: "att_LATER",
+					name: "later.txt",
+					mime: "text/plain",
+					size: 3,
+					sha256: "0",
+					createdAt: 1,
+				});
+				fireEvent.change(screen.getByTestId("attach-file-input"), {
+					target: {
+						files: [new File(["abc"], "later.txt", { type: "text/plain" })],
+					},
+				});
+				await waitFor(() =>
+					expect(getComposerDraft("home").attachments[0]?.attachment?.id).toBe(
+						"att_LATER",
+					),
+				);
+				view.unmount();
+				renderHome();
+				await settle();
+				expect(getComposerDraft("T-new").attachments).toHaveLength(1);
+				expect(getComposerDraft("home").attachments).toHaveLength(0);
+				expect(screen.queryByText(/later\.txt/)).toBeNull();
+			});
 
 			it("接着打的字、别的设备这时写的首页草稿：各归各的", async () => {
 				await arrive();

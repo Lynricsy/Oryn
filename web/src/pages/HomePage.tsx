@@ -210,6 +210,7 @@ import { preloadRouteForPath, preloadThreadPage } from "../routes/preload";
 import { createThread } from "../state/actions";
 import {
 	claimComposer,
+	enqueueComposerRestore,
 	getComposerDraft,
 	HOME_COMPOSER,
 	patchComposerDraft,
@@ -1237,6 +1238,11 @@ export function HomePage(): ReactNode {
 			// 发出的那份在最前面，去掉多少光标就往前挪多少
 			caret = Math.max(0, caret - (before - typed().length));
 			carryOver(made.id, left, caret);
+			// 附件也带走了：下次打开首页按剩下的对齐
+			enqueueComposerRestore(HOME_COMPOSER, {
+				kind: "sync",
+				items: getComposerDraft(HOME_COMPOSER).attachments,
+			});
 			endHomeHandOver();
 		};
 		handOver.current = finish;
