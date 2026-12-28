@@ -943,7 +943,10 @@ export function ThreadScreen({
 		if (!arrival.current || morph !== "idle") return;
 		arrival.current = false;
 		if (!window.matchMedia?.("(pointer: fine)").matches) return;
-		dockRef.current?.querySelector("textarea")?.focus({ preventScroll: true });
+		const el = dockRef.current?.querySelector("textarea");
+		if (!el || document.activeElement === el) return;
+		el.focus({ preventScroll: true });
+		el.setSelectionRange(el.value.length, el.value.length);
 	}, [morph, dockRef]);
 
 	// 退出原位 Rewind 后，在精细指针设备上把焦点还给输入区（方便直接编辑回退回来的草稿或继续输入）

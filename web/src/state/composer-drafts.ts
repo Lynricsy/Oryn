@@ -80,6 +80,8 @@ export interface InFlightDraft extends SentSpan {
 	/** 发送时输入框里的原文（`text` 还含引用等） */
 	body: string;
 	keys: readonly string[];
+	/** 等待期间别的设备改了这份草稿（与自己接着打字分开）：首页据此不发 */
+	replaced?: boolean;
 }
 
 /** 正文是 `text` 时，已发的那份看着还在输入区里：现在就发会把它再发一遍。 */

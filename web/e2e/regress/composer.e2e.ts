@@ -2,158 +2,20 @@
  * 输入框里的内容不丢、不重发：断网时发送与操作排队消息、附件没传完就切走或刷新、发送途中接着写、撤销与重做、很多附件。
  * 真的按键、撤销、刷新与布局，jsdom 测不出来。
  */
-import { expect, type Page, test } from "@playwright/test";
-
-const T1 = "T-0193a1b2-0000-7000-8000-00000000a001";
-/** 正忙的线程 */
-const T2 = "T-0193a1b2-0000-7000-8000-00000000a002";
-const ROOM = "room_01JDROOMEMPTY0000000000001";
-
-interface Frame {
-	type: string;
-	message?: string;
-	orynAttachments?: string[];
-}
-interface Probe {
-	frames: Frame[];
-	offline(on: boolean): void;
-	/** 拦住这类请求：`POST 路径` 或命令类型 */
-	hold(what: string): void;
-	release(): void;
-	/** 写进本机、再不应答的草稿保存 */
-	draftDown: boolean;
-}
-
-/** 在页内 mock 外面包一层：断网、拦住应答、记下发给 agent 的命令。 */
-async function open(page: Page, path: string) {
-	await page.addInitScript(() => {
-		localStorage.setItem("oryn.debug", "1");
-		const frames: Frame[] = [];
-		let down = false;
-		let held = "";
-		let gate = Promise.resolve();
-		let open = () => {};
-		const probe: Probe = {
-			frames,
-			draftDown: false,
-			offline(on) {
-				down = on;
-				if (on) mock?.dropConnections();
-				else dispatchEvent(new Event("online"));
-			},
-			hold(what) {
-				held = what;
-				gate = new Promise((r) => {
-					open = () => r();
-				});
-			},
-			release() {
-				held = "";
-				open();
-			},
-		};
-		Reflect.set(globalThis, "__probe", probe);
-		type Mock = {
-			dropConnections(): void;
-			onClient(s: unknown, m: { type: string; frame?: Frame }): void;
-		};
-		let mock: Mock | undefined;
-		Object.defineProperty(globalThis, "__orynMock", {
-			configurable: true,
-			get: () => mock,
-			set: (m: Mock) => {
-				mock = m;
-				const onClient = m.onClient.bind(m);
-				m.onClient = (s, msg) => {
-					if (msg.type === "cmd" && msg.frame) frames.push(msg.frame);
-					if (held && msg.frame?.type === held)
-						void gate.then(() => onClient(s, msg));
-					else onClient(s, msg);
-				};
-			},
-		});
-		let Socket = globalThis.WebSocket;
-		Object.defineProperty(globalThis, "WebSocket", {
-			configurable: true,
-			set: (v: typeof WebSocket) => {
-				Socket = v;
-			},
-			get: () =>
-				down
-					? class {
-							static OPEN = 1;
-							readyState = 0;
-							onclose: ((e: CloseEvent) => void) | null = null;
-							constructor() {
-								setTimeout(() => {
-									this.readyState = 3;
-									this.onclose?.(new CloseEvent("close"));
-								}, 20);
-							}
-							send() {}
-							close() {}
-						}
-					: Socket,
-		});
-		let send = globalThis.fetch;
-		const wrapped: typeof fetch = async (input, init) => {
-			const req = input instanceof Request ? input : new Request(input, init);
-			const path = new URL(req.url).pathname.replace("/api/v1/", "");
-			if (down) throw new TypeError("Failed to fetch");
-			if (probe.draftDown && req.method === "PUT" && /draft$/.test(path))
-				throw new TypeError("Failed to fetch");
-			if (held === `${req.method} ${path}`) await gate;
-			const res = await send(req);
-			if (path !== "me") return res;
-			// 本机底稿只属于一次登录：给出会话标识，刷新后才放得回来
-			const me = await res.json();
-			return Response.json({ ...me, auth: { ...me.auth, sessionTag: "s1" } });
-		};
-		Object.defineProperty(globalThis, "fetch", {
-			configurable: true,
-			get: () => wrapped,
-			set: (v: typeof fetch) => {
-				send = v;
-			},
-		});
-	});
-	await page.goto(path);
-}
-
-type ProbeCall = "offline" | "hold" | "release";
-const probe = (page: Page, name: ProbeCall, arg?: string | boolean) =>
-	page.evaluate(
-		([n, a]) => {
-			const p = Reflect.get(globalThis, "__probe");
-			p[n as string](a);
-		},
-		[name, arg] as const,
-	);
-const messages = (page: Page) =>
-	page.evaluate(() =>
-		(Reflect.get(globalThis, "__probe").frames as Frame[]).filter((f) =>
-			["prompt", "steer", "follow_up", "steer_subagent"].includes(f.type),
-		),
-	);
-const goTo = (page: Page, path: string) =>
-	page.evaluate((to) => {
-		history.pushState({ idx: (history.state?.idx ?? 0) + 1 }, "", to);
-		dispatchEvent(new PopStateEvent("popstate", { state: history.state }));
-	}, path);
-
-const box = (page: Page) =>
-	page.getByRole("textbox", { name: "消息", exact: true });
-const send = (page: Page) =>
-	page.getByRole("button", { name: /^(发送|引导)$/ }).last();
-const attach = (page: Page, names: string[]) =>
-	page.getByTestId("attach-file-input").setInputFiles(
-		names.map((name) => ({
-			name,
-			mimeType: "text/plain",
-			buffer: Buffer.from("abc"),
-		})),
-	);
-const strip = (page: Page) => page.getByTestId("attachment-strip");
+import { expect, test } from "@playwright/test";
+import {
+	attach,
+	box,
+	goTo,
+	messages,
+	open,
+	probe,
+	ROOM,
+	send,
+	strip,
+	T1,
+	T2,
+} from "./composer-probe";
 
 test("断网时发两条：按先后等着，取消的回到输入框，连上后只发一次", async ({
 	page,
@@ -237,21 +99,6 @@ test("附件没传完就刷新：说明要重新添加，不会当作发出去�
 	await expect
 		.poll(async () => (await messages(page)).map((f) => f.message))
 		.toEqual(["总结"]);
-});
-
-test("首页新建途中接着写：带进新线程，首页不留下", async ({ page }) => {
-	await open(page, "/");
-	const prompt = page.getByRole("textbox", { name: "提示词" });
-	await prompt.waitFor();
-	await probe(page, "hold", "POST threads");
-	await prompt.fill("修登录");
-	await send(page).click();
-	await prompt.press("End");
-	await prompt.pressSequentially("，再改首页");
-	await probe(page, "release");
-	await expect(box(page)).toHaveValue("，再改首页");
-	await goTo(page, "/");
-	await expect(prompt).toHaveValue("");
 });
 
 test("首页断网时发送：连上后新建一条", async ({ page }) => {
