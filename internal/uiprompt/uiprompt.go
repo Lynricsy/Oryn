@@ -652,6 +652,8 @@ type Choice struct {
 	Ask bool
 	// High 为真时是高风险的审批，Partial 为真时 Text 里看不到要批的全部内容：都照样能一触作答，界面要标明。
 	High, Partial bool
+	// Cut 为真时卡面本身就不全（内容超长被截、改动太大没附上），打开对话也看不到全文。
+	Cut bool
 	// Request 是确认卡「详情」里的请求地址；不写在 Text 里，只用来分辨两张字面相同的卡是不是同一件事。
 	Request string
 	gate    bool // 见 orynCard
@@ -737,7 +739,8 @@ type orynCard struct {
 			Value string `json:"value"`
 		} `json:"facts"`
 		Diff struct {
-			Path string `json:"path"`
+			Path    string `json:"path"`
+			Omitted bool   `json:"omitted"`
 		} `json:"diff"`
 	} `json:"card"`
 }
@@ -798,7 +801,7 @@ func SingleChoice(frame json.RawMessage, l Labels) (Choice, bool) {
 	}
 	o := pl.req.Oryn
 	return Choice{Text: text, Options: pl.prompt.Options, Confirm: pl.confirm, Markdown: pl.prompt.Markdown,
-		High: o.high() || riskyApproval(text), Partial: o.partial(text) || partialApproval(text), Request: o.request(), gate: o.gate()}, true
+		High: o.high() || riskyApproval(text), Partial: o.partial(text) || partialApproval(text), Cut: o.Card.ParamsTruncated || o.Card.Diff.Omitted, Request: o.request(), gate: o.gate()}, true
 }
 
 // formChoice 把 agent 用 ask 工具提的 HTML 表单（恰好一组单选）当作一触作答的提问。只认控制面标过 AskTool 的帧：

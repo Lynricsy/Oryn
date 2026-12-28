@@ -1979,7 +1979,6 @@
 			"hidden_other": "还有 {{count}} 行没显示",
 			"truncated": "内容不完整，只能拒绝。",
 			"incomplete": "内容不完整。",
-			"partial": "没显示全。",
 			"openThread": "打开对话看全文",
 			"session": "本会话都允许",
 			"sessionScope": "本会话里 {{name}} 都不再问。",
@@ -9258,8 +9257,9 @@
 			},
 			"when": {
 				"once": "，{{time}} 运行一次",
-				"repeat": "，按 {{repeat}} 重复",
-				"repeatTz": "，按 {{repeat}} 重复（{{tz}}）"
+				"repeat": "，{{repeat}} 运行",
+				"repeatTz": "，{{repeat}} 运行（{{tz}}）",
+				"rule": "按 {{rule}}"
 			},
 			"reason": {
 				"unattended": "这一轮是自动发起的，所以先问你",

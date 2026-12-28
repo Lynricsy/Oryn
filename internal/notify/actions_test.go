@@ -534,3 +534,24 @@ func TestUnclearSameNameDifferentTarget(t *testing.T) {
 	card("r3", "DELETE /threads/T-2")
 	assert.True(t, unclear(a), "同名的另一条")
 }
+
+// 没显示全的审批都写明「内容不完整」；「打开对话看全文」只在对话里真有全文时写：卡面本身就不全的，打开了也看不到。
+func TestApprovalIncomplete(t *testing.T) {
+	for name, tc := range map[string]struct {
+		card map[string]any
+		want string
+	}{
+		"正文放不下，卡面是全的": {map[string]any{"kind": "write_skill", "params": "全文", "summaryTruncated": true}, "内容不完整，打开对话看全文。"},
+		"卡面的内容被截断":    {map[string]any{"kind": "write_skill", "params": "x", "paramsTruncated": true}, "内容不完整。"},
+		"改动太大没附上":     {map[string]any{"kind": "config_put", "diff": map[string]any{"path": "config.yml", "omitted": true}}, "内容不完整。"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			req := frame(map[string]any{"method": "confirm", "title": "改配置？", "message": "说明", "oryn": map[string]any{"card": tc.card}})
+			acts, body, ok := pushActions(Message{Kind: KindInput, ThreadID: "T-1", Locale: "zh-CN", Request: req})
+			require.True(t, ok)
+			assert.Len(t, acts, 2, "照样能批")
+			lines := strings.Split(body, "\n")
+			assert.Equal(t, tc.want, lines[len(lines)-1])
+		})
+	}
+}

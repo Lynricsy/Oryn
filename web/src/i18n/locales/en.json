@@ -1979,7 +1979,6 @@
 			"hidden_other": "{{count}} more lines",
 			"truncated": "The content is incomplete, so you can only deny.",
 			"incomplete": "This isn’t the full content.",
-			"partial": "Not shown in full.",
 			"openThread": "Open the thread to read it all",
 			"session": "Allow for this session",
 			"sessionScope": "{{name}} won’t ask again in this session.",
@@ -9258,8 +9257,9 @@
 			},
 			"when": {
 				"once": ", running once at {{time}}",
-				"repeat": ", repeating {{repeat}}",
-				"repeatTz": ", repeating {{repeat}} ({{tz}})"
+				"repeat": ", running {{repeat}}",
+				"repeatTz": ", running {{repeat}} ({{tz}})",
+				"rule": "on {{rule}}"
 			},
 			"reason": {
 				"unattended": "This turn started on its own, so it asks first",

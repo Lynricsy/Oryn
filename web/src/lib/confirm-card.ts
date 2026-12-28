@@ -7,7 +7,7 @@
 
 import type { TFunction } from "i18next";
 import type { ExtensionUiRequest } from "../omp/types";
-import { describeRepeat } from "./schedule";
+import { browserZone, describeRepeat } from "./schedule";
 
 export interface ConfirmCardFact {
 	key: string;
@@ -162,7 +162,7 @@ export function cardTitle(
 
 /**
  * 卡面的一句中文说明：`assistant.card.kind.<kind>`（参数 object），带时刻时接「<时间> 运行一次」、带重复规则时接
- * 「按 <规则> 重复」。认不出的种类返回 null（卡片用帧的 message）。`when` 把毫秒格式化成本地时间。
+ * 「<规则> 运行」。认不出的种类返回 null（卡片用帧的 message）。`when` 把毫秒格式化成本地时间。
  */
 export function describeCard(
 	card: ConfirmCard,
@@ -176,15 +176,18 @@ export function describeCard(
 	let line = t(key as "assistant.card.kind.api_call", { object });
 	if (card.at !== undefined)
 		line += t("assistant.card.when.once", { time: when(card.at) });
-	else if (card.repeat)
-		line += card.tz
-			? t("assistant.card.when.repeatTz", {
-					repeat: describeRepeat(card.repeat, t),
-					tz: card.tz,
-				})
-			: t("assistant.card.when.repeat", {
-					repeat: describeRepeat(card.repeat, t),
-				});
+	else if (card.repeat) {
+		const rule = describeRepeat(card.repeat, t);
+		// 接在句子中间，英文短语的首字母小写；翻不了的规则照抄原文
+		const repeat =
+			rule === card.repeat
+				? t("assistant.card.when.rule", { rule })
+				: rule.charAt(0).toLowerCase() + rule.slice(1);
+		line +=
+			card.tz && card.tz !== browserZone()
+				? t("assistant.card.when.repeatTz", { repeat, tz: card.tz })
+				: t("assistant.card.when.repeat", { repeat });
+	}
 	return line;
 }
 

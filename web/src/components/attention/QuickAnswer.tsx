@@ -282,7 +282,7 @@ export function QuickAnswerBody({
 				>
 					<Icon name="alert" size={13} aria-hidden className="mt-px shrink-0" />
 					<span>
-						{t("ui.approval.partial")}
+						{t("ui.approval.incomplete")}
 						{href && (
 							<Link
 								to={href}

@@ -76,6 +76,9 @@ func approvalText(locale string, c uiprompt.Choice, limit int) string {
 	}
 	if c.Partial || utf8Len(head+body) > limit {
 		tail = "\n" + text(locale, "partial")
+		if c.Cut {
+			tail = "\n" + text(locale, "incomplete")
+		}
 	}
 	return head + truncate(body, max(limit-utf8Len(head+tail), 1)) + tail
 }
