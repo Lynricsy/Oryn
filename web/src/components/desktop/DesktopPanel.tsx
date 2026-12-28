@@ -56,6 +56,7 @@ import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import type { Orb, Schemas } from "../../api/client";
 import {
+	useBrowserProfiles,
 	useOrbBrowser,
 	useOrbDesktopControl,
 	useSaveOrbDesktopProfile,
@@ -106,6 +107,7 @@ import { AskFace, DeskAskCard } from "./DeskAskCard";
 import { DesktopDock } from "./DesktopDock";
 import { KEYSYM, keysymOf } from "./keysym";
 import { ProfileMenu, useOrbProfileChoice } from "./ProfileMenu";
+import { ProfileHero, ProfilePage } from "./ProfilePages";
 import { AWAY_MS, usePageAway } from "./page-away";
 import { profileErrorText, profileStatusText } from "./profile-status";
 import { RemotePad, type RemotePadHandle } from "./RemotePad";
@@ -534,7 +536,9 @@ function DesktopView({
 	const [dockError, setDockError] = useState<unknown>(null);
 	// 全屏页：浮出的任务栏、「更多」与剪贴板弹层
 	const [appsOpen, setAppsOpen] = useState(false);
-	const [sheet, setSheet] = useState<"more" | "moreClip" | "clip" | null>(null);
+	const [sheet, setSheet] = useState<
+		"more" | "moreClip" | "profile" | "egress" | "clip" | null
+	>(null);
 
 	const browser = useOrbBrowser(orb.id, screen);
 	const save = useSaveOrbDesktopProfile(orb.id, screen);
@@ -543,6 +547,13 @@ function DesktopView({
 		profile?.mode === "readonly" ? profile.id : undefined,
 		screen,
 	);
+
+	const profiles = useBrowserProfiles().data?.profiles;
+	const listedProfile = profiles?.find((p) => p.id === profile?.id);
+	// 没换成时原因写在画面旁边，别让面板盖着
+	useEffect(() => {
+		if (choice.error) setSheet(null);
+	}, [choice.error]);
 
 	// 会话里读最新偏好（会话只在连接条件变化时重建）
 	// 侧栏里的画面很小：跟着它改分辨率，桌面就小得没法用，只缩放
@@ -1064,19 +1075,16 @@ function DesktopView({
 		/>
 	);
 
-	const profileMenu = (card = false) => (
-		<ProfileMenu
-			card={card}
-			orbId={orb.id}
-			current={profile}
-			proxy={desktop.proxy}
-			browserRunning={running}
-			choice={choice}
-			onSave={() => void runSave()}
-			saving={save.isPending}
-			iconOnly={!inThread}
-		/>
-	);
+	const profileProps = {
+		orbId: orb.id,
+		current: profile,
+		proxy: desktop.proxy,
+		browserRunning: running,
+		choice,
+		onSave: () => void runSave(),
+		saving: save.isPending,
+	};
+	const profileMenu = <ProfileMenu {...profileProps} iconOnly={!inThread} />;
 
 	const stage = (
 		<div
@@ -1275,10 +1283,16 @@ function DesktopView({
 		<ActionSheet
 			open={sheet !== null}
 			onClose={closeSheet}
+			page={sheet ?? ""}
+			depth={sheet === "egress" ? 2 : sheet === "more" ? 0 : 1}
 			title={
 				sheet === "moreClip"
 					? t("deskPanel.clip.title")
-					: rail.title || t("rightPanel.tabs.desktop")
+					: sheet === "profile"
+						? t("deskPanel.profile.title")
+						: sheet === "egress"
+							? t("deskPanel.egress.title")
+							: rail.title || t("rightPanel.tabs.desktop")
 			}
 			sub={
 				sheet === "more" &&
@@ -1289,11 +1303,22 @@ function DesktopView({
 					</>
 				)
 			}
-			onBack={sheet === "moreClip" ? () => setSheet("more") : undefined}
+			onBack={
+				sheet === "more"
+					? undefined
+					: () => setSheet(sheet === "egress" ? "profile" : "more")
+			}
 			testId="desktop-sheet"
 		>
 			{sheet === "moreClip" ? (
 				clipboard
+			) : sheet === "profile" || sheet === "egress" ? (
+				<ProfilePage
+					{...profileProps}
+					page={sheet}
+					onEgress={() => setSheet("egress")}
+					close={closeSheet}
+				/>
 			) : (
 				<ActionPanel
 					testId="desktop-sheet"
@@ -1334,7 +1359,15 @@ function DesktopView({
 							</DeskAskCard>
 						)
 					}
-					hero={profileMenu(true)}
+					hero={
+						<ProfileHero
+							current={profile}
+							listed={listedProfile}
+							proxy={desktop.proxy}
+							busy={choice.pending}
+							onOpen={() => setSheet("profile")}
+						/>
+					}
 					tiles={[watchItem, clipItem, reconnectItem]}
 					tail={browserItem}
 				/>
@@ -1647,7 +1680,7 @@ function DesktopView({
 							<span className="min-w-0 px-1.5">{whoLine}</span>
 							{ready && actButton}
 							{ready && skip}
-							{profileMenu()}
+							{profileMenu}
 							{more}
 						</div>
 						{ready && hasDock && (
@@ -1679,7 +1712,7 @@ function DesktopView({
 									data-testid="desktop-actions"
 									className={`flex min-w-0 max-w-full shrink-0 items-center gap-1 ${asking ? "ml-auto" : ""}`}
 								>
-									{!coarse && profileMenu()}
+									{!coarse && profileMenu}
 									{!asking && actButton}
 									{coarse && (
 										<Button
@@ -1767,7 +1800,7 @@ function DesktopView({
 				>
 					{/* 换屏会重建这一块，全屏随之退出：全屏里不给 */}
 					{(!fs && rail.screens) || <span className="flex-1" />}
-					{profileMenu()}
+					{profileMenu}
 					<ClipboardPopover
 						remoteText={remoteClip}
 						disabled={clipDisabled}

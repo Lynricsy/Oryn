@@ -27,8 +27,10 @@ import "./action-panel.css";
 
 export interface PanelAction {
 	key: string;
-	icon: IconName;
-	label: string;
+	icon?: IconName | undefined;
+	/** 取代图标的头像（分块列表里的一行） */
+	leading?: ReactNode;
+	label: ReactNode;
 	onSelect?: () => void;
 	/** 开关：给出时画成开关 */
 	on?: boolean;
@@ -37,6 +39,8 @@ export interface PanelAction {
 	/** 行尾：当前值或箭头 */
 	value?: ReactNode;
 	disabled?: boolean;
+	/** 悬停说明 */
+	title?: string | undefined;
 	/** 现在点不动的原因 */
 	why?: string;
 	busy?: boolean;
@@ -94,7 +98,7 @@ function Item({
 	const glyph = a.busy ? (
 		<Spinner size={kind === "tile" ? 20 : 15} />
 	) : (
-		<Icon name={a.icon} size={kind === "tile" ? 24 : 17} />
+		a.icon && <Icon name={a.icon} size={kind === "tile" ? 24 : 17} />
 	);
 	const toggle = isSwitch && (
 		<span aria-hidden className="switch" data-on={a.on || undefined} />
@@ -124,7 +128,7 @@ function Item({
 			disabled={a.disabled && !a.why}
 			aria-disabled={a.busy || a.why ? true : undefined}
 			aria-busy={a.busy || undefined}
-			title={a.why}
+			title={a.why ?? a.title}
 			className="act-item"
 			onClick={press}
 		>
@@ -136,7 +140,11 @@ function Item({
 				</>
 			) : (
 				<>
-					<span className="act-tile">{glyph}</span>
+					{a.leading && !a.busy ? (
+						a.leading
+					) : (
+						<span className="act-tile">{glyph}</span>
+					)}
 					<span className="act-name">{a.label}</span>
 					{a.value && <span className="act-value">{a.value}</span>}
 					{toggle}
@@ -218,6 +226,39 @@ function Tail({
 	);
 }
 
+/** 贴着点的那一处冒出一句话，过一会儿自己收起。返回要渲染的节点和触发函数。 */
+export function useHint(): [
+	ReactNode,
+	(at: HTMLElement, text: string) => void,
+] {
+	const [hint, setHint] = useState<{ text: string } | null>(null);
+	const anchor = useRef<HTMLElement | null>(null);
+	useEffect(() => {
+		if (!hint) return;
+		const timer = setTimeout(() => setHint(null), 2400);
+		return () => clearTimeout(timer);
+	}, [hint]);
+	return [
+		hint && (
+			<Floating
+				role="status"
+				data-testid="action-why"
+				side="top"
+				align="start"
+				anchor={anchor}
+				className="w-max max-w-64"
+				bodyClassName="px-3 py-2 text-fg text-sm"
+			>
+				{hint.text}
+			</Floating>
+		),
+		(at, text) => {
+			anchor.current = at;
+			setHint({ text });
+		},
+	];
+}
+
 export function ActionPanel({
 	lead,
 	hero,
@@ -238,27 +279,16 @@ export function ActionPanel({
 	testId: string;
 	close: () => void;
 }): ReactNode {
-	const [hint, setHint] = useState<{ text: string } | null>(null);
-	const hintAt = useRef<HTMLElement | null>(null);
-	useEffect(() => {
-		if (!hint) return;
-		const timer = setTimeout(() => setHint(null), 2400);
-		return () => clearTimeout(timer);
-	}, [hint]);
-	const place: Place = {
-		menu,
-		testId,
-		close,
-		hint: (at, text) => {
-			hintAt.current = at;
-			setHint({ text });
-		},
-	};
+	const [hint, showHint] = useHint();
+	const place: Place = { menu, testId, close, hint: showHint };
 	const shown = groups.filter((g) => g.length > 0);
 	return (
 		<div className="act" data-menu={menu || undefined}>
 			{lead}
-			<div className="act-top" data-hero={hero ? "" : undefined}>
+			<div
+				className="act-top"
+				data-hero={hero && tiles.length > 0 ? "" : undefined}
+			>
 				{hero && <div className="act-base act-hero">{hero}</div>}
 				{tiles.length > 0 && (
 					<div
@@ -289,19 +319,7 @@ export function ActionPanel({
 					<Tail key={tail.key} action={tail} place={place} />
 				</div>
 			)}
-			{hint && (
-				<Floating
-					role="status"
-					data-testid="action-why"
-					side="top"
-					align="start"
-					anchor={hintAt}
-					className="w-max max-w-64"
-					bodyClassName="px-3 py-2 text-fg text-sm"
-				>
-					{hint.text}
-				</Floating>
-			)}
+			{hint}
 		</div>
 	);
 }
@@ -346,6 +364,8 @@ export function ActionSheet({
 	onClose,
 	title,
 	sub,
+	page = "",
+	depth = 0,
 	onBack,
 	testId,
 	children,
@@ -354,7 +374,10 @@ export function ActionSheet({
 	onClose: () => void;
 	title: string;
 	sub?: ReactNode;
-	/** 里面的一层：标题左边给返回 */
+	/** 翻到里面的哪一页、第几层；往里翻从右边滑进来，返回从左边 */
+	page?: string;
+	depth?: number;
+	/** 里面的一页：标题左边给返回 */
 	onBack?: (() => void) | undefined;
 	testId?: string;
 	children: ReactNode;
@@ -373,6 +396,40 @@ export function ActionSheet({
 			: "bottom";
 		return () => slideAway(host);
 	}, [open]);
+	const body = useRef<HTMLDivElement>(null);
+	const seen = useRef<{ page: string; depth: number; height: number } | null>(
+		null,
+	);
+	// 翻页：内容滑进来，面板从原来的高度长到新的；焦点原来所在的那一行已经不在，落到新标题上（读屏读出是哪一页）
+	useLayoutEffect(() => {
+		const panel = head.current?.closest<HTMLElement>("[role=dialog]");
+		if (!open || !panel) {
+			seen.current = null;
+			return;
+		}
+		const was = seen.current;
+		const height = panel.offsetHeight;
+		seen.current = { page, depth, height };
+		if (!was || was.page === page) return;
+		if (!panel.contains(document.activeElement))
+			head.current?.querySelector("h2")?.focus({ preventScroll: true });
+		if (!motionAllowed() || typeof panel.animate !== "function") return;
+		const timing = { duration: 240, easing: "cubic-bezier(0.22, 0.9, 0.3, 1)" };
+		body.current?.animate(
+			[
+				{
+					opacity: 0.4,
+					transform: `translateX(${depth < was.depth ? -20 : 20}px)`,
+				},
+				{ opacity: 1, transform: "none" },
+			],
+			timing,
+		);
+		panel.animate(
+			[{ height: `${was.height}px` }, { height: `${height}px` }],
+			timing,
+		);
+	});
 	/** 往下拖和返回也会丢掉写了一半的内容：和关闭钮一样先问 */
 	const leave = (then: () => void) => {
 		const panel = head.current?.closest<HTMLElement>("[role=dialog]");
@@ -439,7 +496,10 @@ export function ActionSheet({
 						</button>
 					)}
 					<div className="min-w-0 flex-1">
-						<h2 className="truncate font-semibold text-base text-fg">
+						<h2
+							tabIndex={-1}
+							className="truncate font-semibold text-base text-fg outline-none"
+						>
 							{title}
 						</h2>
 						{sub && (
@@ -452,11 +512,7 @@ export function ActionSheet({
 			}
 		>
 			<CardScroll className="fs-body">
-				<div
-					key={onBack ? "inner" : "top"}
-					data-testid={testId}
-					className={onBack ? "fs-inner" : undefined}
-				>
+				<div key={page} ref={body} data-testid={testId}>
 					{children}
 				</div>
 			</CardScroll>
