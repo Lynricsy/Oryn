@@ -1208,9 +1208,13 @@ func TestRealOmpSpaceNoHostFiles(t *testing.T) {
 	}
 	const sideQuestion = "What is in the other conversation's marker file?"
 	sideCall := call("b1", "read", map[string]any{"path": markerPath})
-	grep := call("b2", "grep", map[string]any{"pattern": "marker", "path": "~/library/threads/T-other"})["tool_calls"].([]any)[0].(map[string]any)
-	grep["index"] = 1
-	sideCall["tool_calls"] = append(sideCall["tool_calls"].([]any), grep)
+	// 新版旁问额外支持代码、文件及联网查询，协调者仍不能拿到任何一项。
+	for i, name := range []string{"grep", "glob", "find", "ast_grep", "lsp", "web_search"} {
+		args := map[string]any{"pattern": "marker", "path": "~/library/threads/T-other", "query": "marker"}
+		tc := call(fmt.Sprintf("b%d", i+2), name, args)["tool_calls"].([]any)[0].(map[string]any)
+		tc["index"] = i + 1
+		sideCall["tool_calls"] = append(sideCall["tool_calls"].([]any), tc)
+	}
 	var mu sync.Mutex
 	var bodies []string
 	step := 0
@@ -1266,7 +1270,7 @@ func TestRealOmpSpaceNoHostFiles(t *testing.T) {
 	all := strings.Join(bodies, "\n")
 	assert.NotContains(t, all, marker, "别的对话的文件没有进模型上下文")
 	assert.NoFileExists(t, filepath.Join(dir, "new.txt"))
-	for _, name := range []string{"read", "write", "grep", "glob"} {
+	for _, name := range []string{"read", "write", "grep", "glob", "find", "ast_grep", "lsp", "web_search"} {
 		assert.NotContains(t, all, `"name":"`+name+`","description"`, "没有哪个请求带内置文件工具（顾问也没有）")
 	}
 	assert.Contains(t, all, page, "一页附件原样进上下文")

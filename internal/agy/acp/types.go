@@ -365,6 +365,16 @@ func ImageBlock(mimeType, data string) ContentBlock {
 	return ContentBlock{Type: "image", MimeType: mimeType, Data: data}
 }
 
+// AudioBlock 构造音频块（data 是 base64）；要求 promptCapabilities.audio。
+func AudioBlock(mimeType, data string) ContentBlock {
+	return ContentBlock{Type: "audio", MimeType: mimeType, Data: data}
+}
+
+// BlobBlock 构造内嵌二进制资源块（blob 是 base64）；要求 promptCapabilities.embeddedContext。
+func BlobBlock(uri, mimeType, blob string) ContentBlock {
+	return ContentBlock{Type: "resource", Resource: &EmbeddedResource{URI: uri, MimeType: mimeType, Blob: blob}}
+}
+
 // MarshalJSON 按块类型输出必填字段（例如空文本也要有 "text": ""）。
 func (b ContentBlock) MarshalJSON() ([]byte, error) {
 	m := map[string]any{"type": b.Type}

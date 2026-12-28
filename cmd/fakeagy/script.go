@@ -15,6 +15,7 @@ type Script struct {
 	Version          string          `json:"version"`
 	Models           []ModelOpt      `json:"models"`
 	GroupedModels    bool            `json:"groupedModels"`
+	Audio            bool            `json:"audio"`
 	ThoughtLevels    *[]string       `json:"thoughtLevels"`
 	DefaultLevel     string          `json:"defaultLevel"`
 	Commands         []string        `json:"commands"`
@@ -34,9 +35,12 @@ type Script struct {
 
 // ModelOpt 是 model 配置项的一个可选值。
 type ModelOpt struct {
-	Value       string `json:"value"`
-	Name        string `json:"name"`
-	Description string `json:"description,omitempty"`
+	Value         string    `json:"value"`
+	Name          string    `json:"name"`
+	Description   string    `json:"description,omitempty"`
+	ThoughtLevels *[]string `json:"thoughtLevels,omitempty"`
+	DefaultLevel  string    `json:"defaultLevel,omitempty"`
+	ContextSize   int64     `json:"contextSize,omitempty"`
 }
 
 // RPCErr 是脚本里写的 JSON-RPC 错误。
@@ -139,6 +143,28 @@ func (s *Script) models() []ModelOpt {
 		return s.Models
 	}
 	return []ModelOpt{{Value: "gemini-4-carbon", Name: "Gemini 4 Carbon"}, {Value: "gemini-4-hydrogen", Name: "Gemini 4 Hydrogen"}}
+}
+
+// 每个模型可单独声明能力；没有覆盖的模型沿用全局脚本。
+func (s *Script) modelConfig(id string) (levels []string, level string, size int64) {
+	levels, level = s.levels(), s.defaultLevel()
+	for _, m := range s.Models {
+		if m.Value != id {
+			continue
+		}
+		if m.ThoughtLevels != nil {
+			levels, level = *m.ThoughtLevels, ""
+			if len(levels) != 0 {
+				level = levels[0]
+			}
+		}
+		if m.DefaultLevel != "" {
+			level = m.DefaultLevel
+		}
+		size = m.ContextSize
+		break
+	}
+	return
 }
 
 func (s *Script) levels() []string {

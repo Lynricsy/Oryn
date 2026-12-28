@@ -6730,7 +6730,7 @@ orb 内 omp ──openai-completions──▶ 127.0.0.1:7811/llm/antigravity/v1
         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
   ```
 
-- **名单**：取 `session/new` 返回的 `configOptions` 里 `model` 与 `thought_level` 的可选值。agy 只广播带档位后缀的值（`<id>-<档位>`）时按后缀并成一个模型，档位取各后缀；以 `-disabled` 结尾的值不收。元数据（显示名、档位、默认档、窗口、输出上限）照 Core 的 `antigravity-cli.kdl`；表外的模型窗口 200,000、只收文本、输出上限 32,768。声明的窗口取 min(模型窗口, 440,000)，agy 的 `settings.json` 预置 `contextWindow: "512K"`，让 omp 的压缩先于 agy 自己的压缩触发。名单在登录成功与父进程每次重启后的第一次 `session/new` 时更新。
+- **名单**：登录、手动刷新额度和父进程重启后有空闲名额时，在不发送提示的独立会话里逐个选择模型，读取各自的 `thought_level` 与 `usage_update.size`。只广播 `<id>-<档位>` 时合并各后缀；以 `-disabled` 结尾的值不收。没有测量时用已有元数据；未知模型默认窗口 200,000、只收文本、输出上限 32,768。声明窗口不超过 440,000，让 Core 先于 agy 压缩。已知可接收音视频的 Gemini 还需当前握手支持 `audio` 才列出音频，同时支持 `embeddedContext` 才列出视频。
 - **传播**：启用、停用、登录、登出、名单变化时调 `ScheduleOmpApply("")`（全局层）：新的 `models.yml` 发到就绪的 orb 并刷新出站路由；`models.yml` 变化属于「需要重启 agent」。
 - **出站代理**：`/llm/antigravity/…` 命中 `Route.Builtin`。出站代理去掉 `/llm/antigravity` 前缀，删掉 `Authorization` 与 `Cookie`，把 `egress.LLMCaller{OrbID, Untrusted}` 放进 ctx，交给 Resolver 的可选接口 `AntigravityLookup.Antigravity()`；Resolver 没实现或返回 nil 时回 404（模型目录的 Resolver 就没实现，`omp models` 的探测 GET 得到 404）。没有密钥，不做占位符替换与响应脱敏。不可信 orb 与其它模型一样可用，同意照判。
 - **同意接收方**：`deriveAIRecipients` 在网关启用且账号可用时列出 `model:antigravity@antigravity.google`（用途 chat）；`providerLabels` 与 Web 的 `PROVIDER_LABELS` 显示为「Antigravity」。没启用时模型目录缓存里残留的 `antigravity` 键不产生接收方。
@@ -6752,6 +6752,8 @@ orb 内 omp ──openai-completions──▶ 127.0.0.1:7811/llm/antigravity/v1
 - 进会话之前先过闸门：本机不能运行 agy、没启用或没确认风险、账号不是 `ok`、名单为空时直接回错误映射里账号对应的一行（停用 403 `antigravity_suspended`，要求验证 403 `antigravity_verification_required`，其余 401 `antigravity_login_required`，消息说明原因），不改账号状态。名单非空而 `model` 不在名单里 → 404 `model_not_found`。
 - `stream: true`（omp）回 SSE；`stream: false`（记忆中转等非 omp 客户端）缓冲到回合结束或挂起，回一个 `chat.completion`（`message{role, content, reasoning_content?, tool_calls?}`、`finish_reason`、`usage`；有工具调用而没有正文时 `content` 为 null）。出错时回错误映射的 HTTP 状态与正文。
 - `reasoning_effort` → `thought_level`：在模型档位里就用它；`minimal` 取最低档，`xhigh` / `max` 取最高档；其余（包括 `persistent`，它不是推理深度）或空取默认档；模型不支持档位时不发。agy 只广播带档位后缀的模型值时用 `<id>-<档位>`。模型或档位与会话当前的不同时发 `session/set_config_option`，不重建会话。agy 对参数回 `-32602` 时 400 `invalid_request`。
+- 切换后以本次返回的候选为准，服务端明确未采用目标模型或档位时返回 400 `model_config_mismatch`。等待模型连续 10 分钟没有任何进展时只取消该会话，不计挂起等待工具结果的时间。
+- `user` / `tool` 可带 `input_audio`（WAV / MP3）、内嵌 `video_url.url`（MP4 / WebM）及 `file.file_data`（PDF），后两种为 base64 data URL。不代取远端文件。非法请求回 400 `invalid_media`；合计超过 20 MiB base64 回 413 `media_too_large`。能力不足时给模型省略说明；若 agy 在输出前以参数错误拒绝附件，只移除媒体重送一次。Core 的 `read` 传音视频原件，普通 PDF 仍按页面或文本读取，不把 `pdf` 声明成模型模态。
 - `tool_choice`：`"none"` 时模型若仍调工具，MCP 桥直接回一条错误结果（`Tool calls are not allowed for this request. …`），回合继续；`"required"` 与指定函数只在输入末尾追加一句要求，尽力而为。
 
 **SSE**：
@@ -6759,7 +6761,7 @@ orb 内 omp ──openai-completions──▶ 127.0.0.1:7811/llm/antigravity/v1
 - 响应头延迟到首个事件（文本、思考、工具调用或错误）：在此之前的错误以真正的 HTTP 状态返回（见下文错误映射），omp 的重试与回退链照常工作；开始流式之后的错误用一个 `data: {"error": {"message", "type", "code"}}` 块结束响应（没有 `[DONE]`）。
 - 首块的 `delta` 带 `role: "assistant"`。思考走 `delta.reasoning_content`，文本走 `delta.content`，工具调用每个一块（`index`、`id` 形如 `call_<ULID>`、`type: "function"`、`function.name`、完整的 `arguments`）；然后是 `delta` 为空、带 `finish_reason` 的块，`choices` 为空、只含 `usage` 的块（不看 `stream_options.include_usage`，总是发），最后 `data: [DONE]`。
 - `finish_reason`：发出挂起的工具调用 → `tool_calls`（agy 的回合保持挂起）；`session/prompt` 以 `end_turn` 结束 → `stop`，`max_tokens` / `max_turn_requests` → `length`，`refusal` → `content_filter`；`cancelled`（不是网关自己取消的）→ 502 `upstream_unavailable`。
-- `usage` 每次响应一块（一个 agy 回合被工具调用切成几次响应，就报几次）：`prompt_tokens` = 未缓存输入 + 缓存读 + 缓存写，`completion_tokens` = 输出 + 思考，`total_tokens`，`prompt_tokens_details{cached_tokens, cache_write_tokens}`，`completion_tokens_details.reasoning_tokens`。来源优先是 agy 会话库的 `gen_metadata`（只读；表或数据有一处不合预期就在本进程内永久不再读）；没有新行时，挂起那次以最近的 `usage_update.used` 作输入，回合结束那次用 `session/prompt` 的 `usage` 补齐（输入减去本回合已报过的）。费用一律 0（目录里 `cost` 全 0）。
+- `usage`：`prompt_tokens` = 未缓存输入 + 缓存读 + 缓存写，`completion_tokens` = 输出 + 思考，`total_tokens`，`prompt_tokens_details{cached_tokens, cache_write_tokens}`，`completion_tokens_details.reasoning_tokens`。优先只读会话库 `gen_metadata` 的新行；没有新行时挂起那步不报，回合结束用 `session/prompt` 的 `usage` 减去已报各项。`usage_update.used` 是上下文占用，不累计为输入。订阅费用记 0。
 - agy 的通知行不进正文：`⚠ API error (attempt N): …`（agy < 1.5.14 每次重试一行）整行丢弃；行尾可能是通知的部分先扣住，被思考或工具调用打断时放出；回合只以一行 `⚠ …` 结束（下面可跟 `Submit Appeal:`、`Error ID:` 行）且能归类时，转成错误映射表的一行。
 
 ### 会话
@@ -6791,9 +6793,9 @@ orb 内 omp ──openai-completions──▶ 127.0.0.1:7811/llm/antigravity/v1
 |`detached`|同上|worker 不在时先 `session/resume`；然后迟到结果文案（照 Core 的 `late-tool-result.md`）+ 结果 + 尾部输入，另起一轮|
 |`none`、`running`，或以上不满足|—|重建：作废旧会话（见下），新会话重放|
 
-- `session/resume` 失败不重试，直接重建。resume 时只重新公布会话已知的工具与 `call_tool`。
+- 恢复按握手优先选 `session/resume`，仅支持 `session/load` 或方法不存在时用 load；只公布未变的已知工具与 `call_tool`，原生工具仍关闭。因账号、限流、容量问题无法恢复时直接报错，保留账本；会话不存在时才需要重建。
 - **挂起**：第一个工具调用到达后再等 250 ms，其间到达的并入同一条响应；之后才到的留给下一次响应。挂起上限 `hold_limit`（缺省 150 s；agy 自己的 MCP 调用上限是 180 s），从发出 `tool_calls` 响应时开始计，下一次请求到达即停：超时发 `session/cancel`，回合结束后会话转 `detached`（worker 留着）。挂起期间回合若因别的原因结束（出错、绊线、agy 自己结束），会话作废。
-- **作废**（`drop`）：取消回合、`session/close`、删 agy 的会话库、账本与工作目录，下一次请求重放。以下情形都作废：回合出错（含绊线与以通知行结束的错误）、客户端断开（不去猜 omp 把半截回答存成了什么样）、续接出错。例外：续接路径上排队等名额超时（429 `concurrent_limit`）时会话还没动过，留着它。
+- **作废**（`drop`）：取消回合、`session/close`、删 agy 的会话库、账本与工作目录，下一次请求重放。触发绊线、发出 prompt 后失败或客户端断开时作废；排队超时或因账号、限流等未发出 prompt 时保留会话。工具等待超时正常取消后未报的用量只在同一会话、同一模型下一次响应补报一次。
 - **一次性请求**：没有工具、消息不超过两条的请求（标题之类）用独立的临时会话，答完即作废，不写账本。
 - **名额**：
   - 活着的会话（有 worker 的）上限 `max_sessions`（缺省 6）。新建或 resume 时满了，先回收最久没用的、没有回合的会话的 worker（账本留着），全忙就排队，60 s 仍没有名额回 429 `concurrent_limit`（`Retry-After: 5`）。
@@ -6806,7 +6808,7 @@ orb 内 omp ──openai-completions──▶ 127.0.0.1:7811/llm/antigravity/v1
 ### 送进 agy 的内容
 
 - **首条 prompt**：`<external_system_instructions>`（桥接前言三句 + 改写后的系统提示词 + `<tool_contracts>`）→ 历史重放（`<conversation-checkpoint>` 里用 `<user>`、`<assistant>`、`<tool_call id name>`、`<tool_result id name error>`，照 Core 的 `transcript.md`，不带思考）→ 本次输入。桥接前言：宿主拥有对话与工具；说明里叫 `X` 的工具就是 `mcp_oryn_X`，不在直接声明里的经 `mcp_oryn_call_tool` 调用；看到历史重放块就从最新输入接着做，不重复已完成的调用。`system_placement: append` 时系统提示词改走 `_meta.antigravity.systemPrompt.append`。
-- **重放预算**：单条 prompt 112 KiB；更长的分块发，除最后一块外每块在 agy 接受后立即取消；总量不超过声明的上下文窗口，放不下的最早历史丢弃并明确告诉模型。本次输入本身放不下 → 400 `context_length_exceeded`。
+- **重放预算**：单条 prompt 的文字不超过 112 KiB；更长的分块发，音视频与 PDF 只发在最后一块。总量不超过声明窗口的预算，放不下的最早历史丢弃并明确告诉模型。旧历史还超过 672 KiB 估算预算，或本次输入本身放不下 → 400 `context_length_exceeded`，先压缩再试。
 - **改写**（`cloak`，缺省开）：句子级规则 `{id, pattern, replacement, scope}`，`pattern` 是 Go 正则，匹配时忽略大小写、词间空白宽松。系统块应用全部规则，用户轮次、历史与工具结果只应用 `scope: all` 的。内置规则只收有出处的句子（出处逐条写在 `internal/agy/conv/cloak.go`），主人可在设置页追加。不做零宽字符混淆。
 - **斜杠命令消解**：提示词里空白分隔的 `/<命令名>`（命令名取 agy 的 `available_commands_update` 加内置表）在 `/` 后插 U+2060；模型写出的工具参数里还原。
 - **工具**：经 HTTP MCP 服务器 `oryn` 公布，模型看到的是 `mcp_oryn_<原名>`，另有分发工具 `mcp_oryn_call_tool {name, arguments}`。每个工具带 `_meta: {"antigravity/alwaysLoad": true}`；单个声明超过 1,350 字节时先裁嵌套说明、再裁工具说明，完整说明放进 `<tool_contracts>`；声明总预算 18,000 token，放不下的只经 `call_tool` 可达。会话中途工具集变化不重建：新增的工具在下一条输入前插一段 `<host_tool_update>`，经 `call_tool` 调用；移除的工具通知后拒绝。
