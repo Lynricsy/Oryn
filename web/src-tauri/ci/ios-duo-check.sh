@@ -255,6 +255,10 @@ rail_top() {
     | ([.probe.occlusions[] | select(.x < $w - $s.right and .x + .width > $s.left) | .y + .height] | max // 0) as $t
     | $s.top >= $t - 0.5 and $s.top <= $t + 0.5'
 }
+# corners <jq 条件>：壳最后一次上报的屏幕圆角（CornerProbe）。合上时外侧两角很圆、靠铰链的两角接近直角；展开后四角都圆
+corners() { ev insets | tail -1 | jq -e ".cornerRadii | $1"; }
+corners_folded='([.tl, .tr, .bl, .br] | max >= 40 and min < 20)'
+corners_open='([.tl, .tr, .bl, .br] | min >= 40)'
 # rail_note <姿态>：最后一条 rail 原文进 Step Summary
 rail_note() {
   echo "- ${1} rail：\`$(ev rail | tail -1 | jq -c '{side, frame, safeArea, probe}')\`" | tee -a "$summary"
@@ -320,6 +324,7 @@ until_ok folded 30 "原生跟随根滚动：最后一条 sink.set 是 on" last_s
 until_ok folded 30 "外屏竖栏：最后一条 rail 带 side 与矩形" rail_side
 until_ok folded 30 "外屏竖栏：内容区顶边只让开内容区里的遮挡区" rail_top
 until_ok folded 30 "原生竖栏：视图钮在竖栏里、网页只留占位、页头侧栏开关已隐藏" native_rail 1
+until_ok folded 30 "外屏圆角：外侧两角 ≥ 40、铰链侧 < 20" corners "$corners_folded"
 until_ok folded 30 "竖栏下原生页头接管外屏标题：header.set 没有侧栏钮、有标题胶囊" header_titled
 rail_note folded
 rail_tap folded true
@@ -328,6 +333,7 @@ shot folded
 
 pose open open
 until_ok open 60 "展开后 layout sink = false、宽 ≥ 600" last_layout false
+until_ok open 30 "内屏圆角：四角都 ≥ 40" corners "$corners_open"
 until_ok open 30 "原生撤掉根滚动跟随：最后一条 sink.set 是 off" last_sink false
 rail_note open
 shot open
@@ -353,6 +359,7 @@ if ! oriented portrait >/dev/null; then
 fi
 until_ok refolded 60 "合上后 layout 回到 sink = true" last_layout true
 until_ok refolded 30 "原生重新跟随根滚动：最后一条 sink.set 是 on" last_sink true
+until_ok refolded 30 "合上后圆角回到外屏的" corners "$corners_folded"
 until_ok refolded 30 "合上后竖栏回来：最后一条 rail 带 side 与矩形" rail_side
 until_ok refolded 30 "合上后竖栏：内容区顶边只让开内容区里的遮挡区" rail_top
 until_ok refolded 30 "合上后原生竖栏回来（视图钮在竖栏里）" native_rail 1

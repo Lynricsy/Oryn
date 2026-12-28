@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
 	applyDeviceCorners,
 	applyDeviceGeometry,
+	applyFloatCorners,
 	concentricRadius,
 	installDeviceCorners,
 	viewportCornerRadii,
@@ -51,6 +52,30 @@ describe("applyDeviceCorners / installDeviceCorners", () => {
 		["tl", "tr", "bl", "br"].map((k) =>
 			el.style.getPropertyValue(`--device-r-${k}`),
 		);
+
+	it("浮着的弹窗：iPhone 按连续曲线换算，左右各算各的，没圆角的一侧去掉变量", () => {
+		const el = document.createElement("div");
+		const read = () =>
+			["r-l", "shape-l", "r-r", "shape-r"].map((k) =>
+				el.style.getPropertyValue(`--sheet-${k}`),
+			);
+		applyFloatCorners(el, { bl: 62, br: 62 }, "continuous", true);
+		expect(read()).toEqual([
+			"68px",
+			"superellipse(1.41)",
+			"68px",
+			"superellipse(1.41)",
+		]);
+		// iPhone Duo 合上：靠铰链的一侧几乎是直角
+		applyFloatCorners(el, { bl: 8, br: 59 }, "continuous", true);
+		expect(read()).toEqual(["", "", "64.3px", "superellipse(1.41)"]);
+		// WebView 不认 corner-shape：圆弧代替
+		applyFloatCorners(el, { bl: 47, br: 47 }, "continuous", false);
+		expect(read()).toEqual(["39.4px", "round", "39.4px", "round"]);
+		// Android 圆弧屏是同心圆
+		applyFloatCorners(el, { bl: 40, br: 40 }, "round");
+		expect(read()).toEqual(["32px", "round", "32px", "round"]);
+	});
 
 	it("写入四个 CSS 变量（整数 px）", () => {
 		const el = document.createElement("div");

@@ -56,16 +56,51 @@ export function applyDeviceCorners(root: HTMLElement, g: DeviceGeometry): void {
 	const r = viewportCornerRadii(g);
 	for (const k of Object.keys(DEVICE_CORNER_VARS) as (keyof CornerRadii)[])
 		root.style.setProperty(DEVICE_CORNER_VARS[k], `${Math.round(r[k])}px`);
-	// 离屏幕边 8 浮着的弹窗（ui/action-panel.css 的 `.float-sheet`）：半径减去缝宽，拐角处的缝才和直边一样宽。
-	// 直角屏、键盘或按键栏把底边顶上来时没有圆角可跟，用弹窗自己的。
-	const bottom = Math.min(r.bl, r.br);
-	if (bottom >= 20) {
-		root.style.setProperty("--float-r", `${Math.round(bottom - 8)}px`);
-		root.style.setProperty("--float-shape", "round");
-	} else {
-		root.style.removeProperty("--float-r");
-		root.style.removeProperty("--float-shape");
+	applyFloatCorners(root, r, "round");
+}
+
+/** 浮着的弹窗离屏幕边的缝 */
+const FLOAT_GAP = 8;
+/** 比它小的按直角屏算：没有圆角可跟 */
+const FLOAT_MIN = 20;
+
+/**
+ * 离屏幕边 8 浮着的弹窗（ui/action-panel.css 的 `.float-sheet`）左右两侧的圆角：拐角处的缝要和直边一样宽。
+ * - 圆弧屏（Android）：同心圆，半径减去缝宽。
+ * - 连续曲线的屏（iPhone）：曲线的等距线不是缩小一圈的同一条曲线，按屏幕圆角 39 到 62 拟合出 1.26 倍、superellipse(1.41)，
+ *   沿整个拐角和 8 最多差 0.2；WebView 不认 `corner-shape` 时用圆弧代替，1.01 倍，最多差 0.5。
+ * 没有圆角可跟的一侧（直角屏、iPhone Duo 合上时靠铰链那侧、按键栏把底边顶上来）去掉变量，用弹窗自己的缺省圆角。
+ */
+export function applyFloatCorners(
+	root: HTMLElement,
+	r: Pick<CornerRadii, "bl" | "br">,
+	curve: "round" | "continuous",
+	shapes: boolean = CSS.supports("corner-shape", "superellipse(1.41)"),
+): void {
+	const [k, shape] =
+		curve === "round"
+			? [1, "round"]
+			: shapes
+				? [1.26, "superellipse(1.41)"]
+				: [1.01, "round"];
+	for (const [side, radius] of [
+		["l", r.bl],
+		["r", r.br],
+	] as const) {
+		const names = [`--sheet-r-${side}`, `--sheet-shape-${side}`] as const;
+		if (radius >= FLOAT_MIN) {
+			root.style.setProperty(
+				names[0],
+				`${Math.round((radius - FLOAT_GAP) * k * 10) / 10}px`,
+			);
+			root.style.setProperty(names[1], shape);
+		} else for (const n of names) root.style.removeProperty(n);
 	}
+	// 屏幕越圆，里面的内容离两边越远，角上的缝才不变窄
+	root.style.setProperty(
+		"--sheet-inner",
+		`${Math.max(0, Math.round(Math.max(r.bl, r.br) - FLOAT_GAP))}px`,
+	);
 }
 
 /** 把移动壳上报的系统安全区写到根元素 CSS 变量，并通知 `useSafeTop()` 刷新。 */
@@ -101,16 +136,21 @@ export function installDeviceCorners(h: Host, root: HTMLElement): () => void {
 	if (!mobile) return () => {};
 	let live = true;
 	let gotEvent = false;
+	// iPhone 的屏幕是连续曲线，`.dc-*` 的「减去间距」只对圆弧成立：先只让浮着的弹窗跟，贴边的浮层保持原样
+	const apply = (g: DeviceGeometry) =>
+		h.platform === "ios"
+			? applyFloatCorners(root, viewportCornerRadii(g), "continuous")
+			: applyDeviceGeometry(root, g);
 	const off = h.onInsets((g) => {
 		gotEvent = true;
-		applyDeviceGeometry(root, g);
+		apply(g);
 	});
 	void mobile.info().then(
 		(info) => {
 			// 事件比初值新：已收到事件就不再用初值覆盖
 			if (!live || gotEvent) return;
 			const g = parseGeometry(info);
-			if (g) applyDeviceGeometry(root, g);
+			if (g) apply(g);
 		},
 		() => undefined,
 	);

@@ -20,6 +20,7 @@
 // 事件：{type: "push", state}（回到前台复查后权限有变、或系统给了新令牌）、{type: "resume"}（每次回到前台，Rust 补登暂时失败后
 // 没登记上的订阅）与 {type: "pushchallenge", challengeId, nonce}（收到官方推送网关的 challenge，见 NotificationManager）。
 // AppDelegate 的注册回调钩子见 PushRegistrar。
+// 屏幕圆角（iOS 26+，CornerProbe）：{type: "insets", cornerRadii, insets, safeArea}，与 Android 同形；圆角变了就发，没有命令。
 // iPhone Duo 竖栏（iOS 27.1+，RailProbe）：{type: "rail", side?, frame?, safeArea, probe}，几何变了就发，没有命令。
 // 健康数据（M57，HealthReader）：healthState 应答 {available, server?, backfilled}；healthEnable {server}（弹系统授权页）、
 // healthDisable；healthRead {days} 应答每日汇总的上传载荷，读不了以 unsupported / locked / not_determined / failed 拒绝；
@@ -82,6 +83,8 @@ class OrynMobilePlugin: Plugin {
   private var sink: AnyObject?
   /// `RailProbe`（iOS 27.1+，iPhone Duo 竖栏）；同上按 AnyObject 存，只在主线程读写。
   private var rail: AnyObject?
+  /// `CornerProbe`（iOS 26+）；同上。
+  private var corners: AnyObject?
   /// `RailOverlay`（原生竖栏）；同上。
   private var railOverlay: AnyObject?
   /// RailProbe 最近一次给的竖栏矩形（WebView 坐标）；新建的原生竖栏立刻用上。只在主线程读写。
@@ -118,10 +121,19 @@ class OrynMobilePlugin: Plugin {
         self?.trigger("event", data: ["type": "notificationtap", "id": id, "path": path])
       }
       self?.startPush()
+      self?.attachCorners()
       HealthReader.shared.start { [weak self] in
         DispatchQueue.main.async { self?.trigger("event", data: ["type": "health"]) }
       }
       self?.attachRail(attempt: 0)
+    }
+  }
+
+  /// 屏幕圆角探针（iOS 26+）。和点击回调一样等监听登记好再装：第一次布局就上报，早了没人收。
+  private func attachCorners() {
+    guard #available(iOS 26.0, *), corners == nil, let webview else { return }
+    corners = CornerProbe(over: webview) { [weak self] data in
+      self?.trigger("event", data: data)
     }
   }
 

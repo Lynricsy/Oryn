@@ -14,6 +14,8 @@
 	--act-press: color-mix(in oklab, var(--text) 10%, transparent);
 }
 .float-sheet {
+	/* 里面离两边：定稿的 max(16, 屏幕圆角 − 40)，不圆的屏照旧 14 */
+	--side: max(14px, var(--sheet-inner, 0px) - 32px);
 	/* 底部横条（安全区不超过 40）：弹窗照样离屏幕底 8，里面让开；安卓三个键更高，整个弹窗抬到按键栏上面 */
 	--lift: clamp(0px, (var(--safe-bottom) - 40px) * 999, var(--safe-bottom));
 	width: calc(100% - 16px);
@@ -29,9 +31,15 @@
 	color: var(--text);
 	background: color-mix(in oklab, var(--bg) 82%, var(--panel));
 	/* 屏幕圆角由 lib/device-corners.ts 换算；拿不到时和电脑弹窗一样 */
-	border-radius: var(--float-r, var(--r-xl));
-	corner-shape: var(--float-shape, superellipse(1.6));
+	--rl: var(--sheet-r-l, var(--r-xl));
+	--rr: var(--sheet-r-r, var(--r-xl));
+	--sl: var(--sheet-shape-l, superellipse(1.6));
+	--sr: var(--sheet-shape-r, superellipse(1.6));
+	border-radius: var(--rl) var(--rr) var(--rr) var(--rl);
+	corner-shape: var(--sl) var(--sr) var(--sr) var(--sl);
 	transition:
+		margin-bottom 0.25s cubic-bezier(0.22, 0.9, 0.3, 1),
+		border-radius 0.25s cubic-bezier(0.22, 0.9, 0.3, 1),
 		transform 0.3s cubic-bezier(0.22, 0.9, 0.3, 1),
 		opacity 0.12s;
 	@starting-style {
@@ -42,9 +50,17 @@
 [data-theme="dark"] .float-sheet {
 	background: oklch(0.205 0.012 230);
 }
+/* 离开了屏幕的拐角（键盘顶上来）：没有圆角可跟 */
+:root[data-kb] .float-sheet {
+	--rl: var(--r-xl);
+	--rr: var(--r-xl);
+	--sl: superellipse(1.6);
+	--sr: superellipse(1.6);
+}
 @media (min-width: 640px) {
 	.float-sheet {
 		width: min(600px, 100% - 130px);
+		--side: 14px;
 		margin-bottom: 0;
 		max-height: calc(100% - 16px - var(--kb-inset, 0px));
 		border-radius: var(--r-xl);
@@ -64,7 +80,7 @@
 	flex: none;
 	align-items: flex-start;
 	gap: 8px;
-	padding: 20px 14px 12px 18px;
+	padding: 20px var(--side) 12px calc(var(--side) + 4px);
 }
 @media (min-width: 640px) {
 	.fs-bar {
@@ -127,7 +143,7 @@
 	background: color-mix(in oklab, var(--text) 14%, transparent);
 }
 .float-sheet [data-card-scroll] {
-	padding: 1px 14px max(14px, min(var(--safe-bottom), 40px) - 8px);
+	padding: 1px var(--side) max(14px, min(var(--safe-bottom), 40px) - 8px);
 	scrollbar-width: none;
 }
 @media (min-width: 640px) {
