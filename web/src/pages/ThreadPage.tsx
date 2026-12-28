@@ -1405,6 +1405,7 @@ export function ThreadScreen({
 										space={space}
 										dropHandledByParent
 										mainline={mainline}
+										onSent={() => latestRef.current?.()}
 										line={line}
 										folded={folded}
 										status={mainline ? undefined : statusShown}
