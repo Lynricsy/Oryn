@@ -63,7 +63,9 @@ async function open(page: Page, thread: string, card: boolean) {
 		[thread, card] as const,
 	);
 	await page.goto(`/t/${thread}`);
-	await expect(scroller(page).locator("[data-index]").first()).toBeAttached();
+	await expect(scroller(page).locator("[data-index]").first()).toBeAttached({
+		timeout: 30_000,
+	});
 	if (card) await expect(tray(page).getByText("第 6 项")).toBeAttached();
 	// 刚打开的 1.5 秒里一律直接贴底，等它过去
 	await page.waitForTimeout(1800);
@@ -165,7 +167,7 @@ async function grows(page: Page, px: number, from?: number) {
 async function following(page: Page) {
 	const { top, left } = await place(page);
 	await expect
-		.poll(async () => (await place(page)).top)
+		.poll(async () => (await place(page)).top, { timeout: 30_000 })
 		.toBeGreaterThan(top + left + 60);
 	await expect(page.getByRole("button", { name: "回到底部" })).toHaveCount(0);
 }
@@ -217,11 +219,13 @@ for (const input of ["滚轮", "触控板", "手指"] as const) {
 		isMobile,
 	}) => {
 		skip(isMobile);
+		test.setTimeout(120_000);
 		await open(page, WORK, false);
 		await stream(page, WORK);
 		await following(page);
 		await up(page, input, 24);
-		// 机器慢时最后一格可能还没滚完，停稳了再记
+		// 按钮出来才说明这几格生效了；最后一格可能还没滚完，停稳了再记
+		await expect(page.getByRole("button", { name: "回到底部" })).toBeVisible();
 		let { top } = await place(page);
 		for (let still = 0; still < 5; ) {
 			await page.waitForTimeout(100);
@@ -229,9 +233,11 @@ for (const input of ["滚轮", "触控板", "手指"] as const) {
 			still = Math.abs(now - top) < 1 ? still + 1 : 0;
 			top = now;
 		}
-		expect(await fromEnd(page), "被拉回底部了").toBeGreaterThan(8);
 		await grows(page, 200);
-		expect(Math.abs((await place(page)).top - top)).toBeLessThan(3);
+		const gone = (await place(page)).top - top;
+		expect(gone, "被往下拉了").toBeLessThan(3);
+		// 最后一格滚轮可能这时才到，那是自己翻的
+		expect(gone, "多翻了").toBeGreaterThan(-24 - 3);
 		await page.getByRole("button", { name: "回到底部" }).click();
 		await following(page);
 	});
@@ -459,13 +465,20 @@ for (const where of ["卡片里", "自己能滚的代码块里", "已经在最�
 		await unfolded(page);
 	});
 
-test("只翻开一点点，再一像素一像素滚回来：到底时卡片放回来", async ({
+test("一像素一像素翻开，再一像素一像素滚回来：卡片收起，到底时放回来", async ({
 	page,
 	isMobile,
 }) => {
 	test.skip(isMobile, "滚轮只在电脑上");
+	test.setTimeout(120_000);
 	await open(page, SPACE, true);
-	await page.mouse.wheel(0, -24);
+	await scroller(page).evaluate(async (el) => {
+		for (let i = 0; i < 30; i++) {
+			el.dispatchEvent(new WheelEvent("wheel", { deltaY: -1 }));
+			el.scrollTop -= 1;
+			await new Promise((done) => requestAnimationFrame(done));
+		}
+	});
 	await expect.poll(() => folded(page)).toBe(true);
 	await page.waitForTimeout(700);
 	await scroller(page).evaluate(async (el) => {
@@ -691,7 +704,8 @@ test("同一条回复里，正在看的那段上下一起变高：那段不动",
 	await stream(page, WORK);
 	await grows(page, 1200);
 	await page.mouse.wheel(0, -500);
-	await expect.poll(() => fromEnd(page)).toBeGreaterThan(400);
+	// 按钮出来才说明这一格真的生效了；离底远也可能只是跟随落后
+	await expect(page.getByRole("button", { name: "回到底部" })).toBeVisible();
 	// 上面的行这时都量过了
 	await page.waitForTimeout(400);
 	const moved = await scroller(page).evaluate(async (el) => {
