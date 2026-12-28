@@ -86,7 +86,7 @@ func TestStreamTextThoughtAndEffort(t *testing.T) {
 	require.Equal(t, "Oryn", init.ClientInfo.Title)
 	require.Equal(t, "test", init.ClientInfo.Version)
 
-	news := e.frames("session/new")
+	news := e.opened()
 	var sn struct {
 		McpServers []struct {
 			Type, Name, URL string
@@ -129,7 +129,7 @@ func TestToolCallParksAndReleases(t *testing.T) {
 	require.Equal(t, "read", r1.calls[0].Function.Name)
 	require.JSONEq(t, `{"path":"/a"}`, r1.calls[0].Function.Arguments)
 	require.True(t, strings.HasPrefix(r1.calls[0].ID, "call_"))
-	newBefore := len(e.frames("session/new"))
+	newBefore := len(e.opened())
 
 	second := append(first, asstMsg("", r1.calls...), toolMsg(r1.calls[0].ID, "file content"))
 	r2 := e.chat(chatReq(second...))
@@ -141,7 +141,7 @@ func TestToolCallParksAndReleases(t *testing.T) {
 	r3 := e.chat(chatReq(third...))
 	require.Equal(t, http.StatusOK, r3.status)
 	require.Equal(t, "prompt:next\n", r3.content)
-	require.Len(t, e.frames("session/new"), newBefore, "续接不应新建会话")
+	require.Len(t, e.opened(), newBefore, "续接不应新建会话")
 	_, err := os.Stat(filepath.Join(e.cfg.Dir, "ledgers"))
 	require.NoError(t, err)
 }
@@ -275,11 +275,11 @@ func TestHistoryChangeReplays(t *testing.T) {
 	e := newEnv(t, "")
 	r1 := e.chat(chatReq(sysMsg(), userMsg("first")))
 	require.Equal(t, "stop", r1.finish)
-	before := len(e.frames("session/new"))
+	before := len(e.opened())
 	// 压缩之后历史变了
 	r2 := e.chat(chatReq(sysMsg(), userMsg("SUMMARY of earlier work"), asstMsg("ok"), userMsg("continue")))
 	require.Equal(t, http.StatusOK, r2.status)
-	require.Len(t, e.frames("session/new"), before+1, "历史变了应新建会话重放")
+	require.Len(t, e.opened(), before+1, "历史变了应新建会话重放")
 	prompts := e.promptTexts()
 	last := prompts[len(prompts)-1]
 	require.Contains(t, last, "<conversation-checkpoint>")
@@ -301,10 +301,10 @@ func TestDisconnectReplaysNextTime(t *testing.T) {
 	cancel()
 	_ = resp.Body.Close()
 	eventually(t, func() bool { return len(e.frames("session/cancel")) > 0 && len(e.frames("session/close")) > closes }, "断开后应取消并关会话")
-	before := len(e.frames("session/new"))
+	before := len(e.opened())
 	r := e.chat(chatReq(msgs...))
 	require.Equal(t, http.StatusOK, r.status)
-	require.Len(t, e.frames("session/new"), before+1)
+	require.Len(t, e.opened(), before+1)
 }
 
 func TestUsageFromGenMetadata(t *testing.T) {
@@ -432,13 +432,13 @@ func TestRestartResumesFromLedger(t *testing.T) {
 	first := []msg{sysMsg(), userMsg("first")}
 	r1 := e.chat(chatReq(first...))
 	require.Equal(t, "stop", r1.finish)
-	news := len(e.frames("session/new"))
+	news := len(e.opened())
 	e.restart()
 	r2 := e.chat(chatReq(append(first, asstMsg(r1.content), userMsg("second"))...))
 	require.Equal(t, http.StatusOK, r2.status)
 	require.Equal(t, "prompt:second\n", r2.content)
 	require.Len(t, e.frames("session/resume"), 1)
-	require.Len(t, e.frames("session/new"), news, "重启后应 resume 而不是重放")
+	require.Len(t, e.opened(), news, "重启后应 resume 而不是重放")
 }
 
 func TestRestartWhileParkedResumesAsLate(t *testing.T) {
