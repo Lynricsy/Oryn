@@ -652,7 +652,11 @@ type Choice struct {
 	Ask bool
 	// High 为真时是高风险的审批，Partial 为真时 Text 里看不到要批的全部内容：都照样能一触作答，界面要标明。
 	High, Partial bool
-	gate          bool // 见 orynCard
+	// Cut 为真时卡面本身就不全（内容超长被截、改动太大没附上），打开对话也看不到全文。
+	Cut bool
+	// Request 是确认卡「详情」里的请求地址；不写在 Text 里，只用来分辨两张字面相同的卡是不是同一件事。
+	Request string
+	gate    bool // 见 orynCard
 }
 
 // desktop_ask_user 实际发普通 select；格式与 orbdrt.parseDesktopAsk、Web 的 parseDesktopAsk 同步。
@@ -730,11 +734,19 @@ type orynCard struct {
 		// ParamsTruncated 为真时卡面本身就不是全文；SummaryTruncated 为真时帧的 message 不是
 		ParamsTruncated  bool `json:"paramsTruncated"`
 		SummaryTruncated bool `json:"summaryTruncated"`
-		Diff             struct {
-			Path string `json:"path"`
+		Facts            []struct {
+			Key   string `json:"key"`
+			Value string `json:"value"`
+		} `json:"facts"`
+		Diff struct {
+			Path    string `json:"path"`
+			Omitted bool   `json:"omitted"`
 		} `json:"diff"`
 	} `json:"card"`
 }
+
+// GateTitle 是守门人卡标题的开头，后面接要做的事；渠道通知认出它后按语言改写。
+const GateTitle = "The bot wants to act outside Oryn: "
 
 func (o orynCard) gate() bool { return o.Action == "gate_review" }
 
@@ -748,6 +760,15 @@ func (o orynCard) high() bool {
 	}
 	return slices.Contains([]string{"deletion", "payment", "api_sensitive", "api_condition", "agent_config"}, o.Card.Reason) ||
 		slices.Contains([]string{"schedule_delete", "config_delete", "delete_skill"}, o.Card.Kind)
+}
+
+func (o orynCard) request() string {
+	for _, f := range o.Card.Facts {
+		if f.Key == "request" {
+			return f.Value
+		}
+	}
+	return ""
 }
 
 // partial 报告卡面上的参数或改动没有全写在 text 里（两边的 JSON 缩进可能不同，不看空白）。
@@ -780,7 +801,7 @@ func SingleChoice(frame json.RawMessage, l Labels) (Choice, bool) {
 	}
 	o := pl.req.Oryn
 	return Choice{Text: text, Options: pl.prompt.Options, Confirm: pl.confirm, Markdown: pl.prompt.Markdown,
-		High: o.high() || riskyApproval(text), Partial: o.partial(text) || partialApproval(text), gate: o.gate()}, true
+		High: o.high() || riskyApproval(text), Partial: o.partial(text) || partialApproval(text), Cut: o.Card.ParamsTruncated || o.Card.Diff.Omitted, Request: o.request(), gate: o.gate()}, true
 }
 
 // formChoice 把 agent 用 ask 工具提的 HTML 表单（恰好一组单选）当作一触作答的提问。只认控制面标过 AskTool 的帧：

@@ -224,10 +224,10 @@ func TestOrynConfirmFlow(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, actionAPICall, row.Action)
 	assert.Equal(t, "putSecret /api/v1/secrets/A/B", row.Target)
-	assert.Contains(t, row.Summary, "***")
+	assert.Contains(t, row.Summary, "已隐藏")
 	assert.NotContains(t, row.Summary, "s3cret")
 	// 通知与推送只有标题和正文：中文界面不露出内部操作名
-	assert.Contains(t, row.Params, `"title":"允许 Bot 执行「写入密钥 · A/B」？"`)
+	assert.Contains(t, row.Params, `"title":"允许 Bot 执行「保存密钥 · A/B」？"`)
 	assert.NotContains(t, row.Summary, "putSecret")
 
 	ce.c.UIAnswered(ce.ctx, conv.ID, id, json.RawMessage(`{"confirmed":true}`))
@@ -279,7 +279,11 @@ func TestOrynAgentConfigBatchDigest(t *testing.T) {
 	require.Equal(t, "awaiting_owner", v["status"])
 	row, err := ce.st.Q.GetAssistantConfirmation(ce.ctx, v["confirmationId"].(string))
 	require.NoError(t, err)
-	check(t, row.Summary)
+	assert.NotContains(t, row.Summary, secretText)
+	assert.NotContains(t, row.Summary, bin)
+	assert.Contains(t, row.Summary, "删除：skills/s")
+	assert.Contains(t, row.Summary, "路径 skills/s/SKILL.md，内容 21 字节")
+	assert.Contains(t, row.Summary, "路径 skills/s/a.bin，方式 755，内容 5 字节，编码 base64")
 	ce.c.UIAnswered(ce.ctx, conv.ID, v["confirmationId"].(string), json.RawMessage(`{"confirmed":true}`))
 	assert.Contains(t, string(fake.last(t).body), secretText, "实际请求体不打码")
 	acts := ce.actions()
@@ -328,8 +332,14 @@ func TestOrynExclusionNeedsType(t *testing.T) {
 		row, err := ce.st.Q.GetAssistantConfirmation(ce.ctx, id)
 		require.NoError(t, err)
 		assert.Contains(t, row.Target, "forgotten="+want)
-		assert.Contains(t, row.Params, "sent to the model providers")
-		assert.Contains(t, row.Params, "忘掉的线程 ("+conv.ID+")", "写明是哪条线程")
+		assert.Contains(t, row.Params, "忘掉的线程」", "写明是哪条线程")
+		if want == "true" {
+			assert.Contains(t, row.Params, "取消「从记忆里忘掉」")
+			assert.Contains(t, row.Summary, "发给记忆用的模型供应商")
+		} else {
+			assert.Contains(t, row.Params, "重新记进助手记忆")
+			assert.NotContains(t, row.Summary, "模型供应商")
+		}
 		if want == "false" {
 			ce.c.UIAnswered(ce.ctx, conv.ID, id, json.RawMessage(`{"confirmed":false}`))
 			assert.Equal(t, n, fake.count(), "主人不同意就不执行")
@@ -355,6 +365,6 @@ func TestOrynConfirmEnglishOwner(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(res.Text), &v))
 	row, err := ce.st.Q.GetAssistantConfirmation(ce.ctx, v["confirmationId"].(string))
 	require.NoError(t, err)
-	assert.Contains(t, row.Params, "Allow the assistant to run putSecret on A/B?")
-	assert.Contains(t, row.Summary, "putSecret — PUT /api/v1/secrets/A/B")
+	assert.Contains(t, row.Params, "Save the secret · A/B?")
+	assert.Equal(t, "Value: Hidden\nMode: Environment variable", row.Summary)
 }

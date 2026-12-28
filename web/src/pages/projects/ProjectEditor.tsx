@@ -246,10 +246,7 @@ function GeneralFields({
 				</Field>
 			</div>
 			<div className="sm:col-span-2">
-				<Field
-					label={t("projects.description")}
-					hint={t("projects.descriptionHint")}
-				>
+				<Field label={t("projects.description")}>
 					<TextInput
 						maxLength={200}
 						value={f.description ?? ""}

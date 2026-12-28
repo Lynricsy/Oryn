@@ -697,7 +697,7 @@ describe("线程分区（M9 / M9.6）", () => {
 			return text;
 		};
 		expect(row({ reason: "docker: denied", cause: "image_pull_denied" })).toBe(
-			"拉取环境镜像被拒绝：镜像不存在或没有权限",
+			"环境镜像拉不下来，请检查镜像名和权限",
 		);
 		expect(row({ reason: "boom", kind: "agent_crashed" })).toBe(
 			"上一轮异常结束",

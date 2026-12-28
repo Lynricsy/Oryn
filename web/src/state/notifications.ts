@@ -17,6 +17,7 @@ import { createStore } from "zustand/vanilla";
 import { api, type Schemas, unwrap } from "../api/client";
 import i18n from "../i18n";
 import { assistantThreadPath, roomRoute, workThreadPath } from "../lib/bots";
+import { gateLine } from "../lib/gate-card";
 import { host } from "../lib/host";
 import {
 	prepareNotificationAvatar,
@@ -94,14 +95,16 @@ export function agentAccountAction(
 	return null;
 }
 
-/** 标题与正文；正文为空时用该 kind 的缺省文案（按界面语言；不认识的 kind 为空串）。 */
+/** 标题与正文；守门人请求的英文开头换成界面语言，正文为空时用该 kind 的缺省文案（按界面语言；不认识的 kind 为空串）。 */
 export function notificationText(
 	n: Pick<AppNotification, "kind" | "title" | "body">,
 	t: TFunction,
 ): { title: string; body: string } {
 	return {
 		title: n.title || t("notify.untitled"),
-		body: n.body || t(`notify.kindBody.${n.kind}`, { defaultValue: "" }),
+		body:
+			gateLine(n.body, t) ??
+			(n.body || t(`notify.kindBody.${n.kind}`, { defaultValue: "" })),
 	};
 }
 

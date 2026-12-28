@@ -76,7 +76,12 @@ func approvalText(locale string, c uiprompt.Choice, limit int) string {
 	if c.Partial || utf8Len(head+c.Text) > limit {
 		tail = "\n" + text(locale, "partial")
 	}
-	return head + truncate(c.Text, max(limit-utf8Len(head+tail), 1)) + tail
+	// 先按原文截断再换语言：露出多少内容不随语言变，`unclear` 要靠它分辨两件是不是写得一样
+	body := gateText(locale, truncate(c.Text, max(limit-utf8Len(head+tail), 1)))
+	if tail != "" && c.Cut {
+		tail = "\n" + text(locale, "incomplete")
+	}
+	return head + body + tail
 }
 
 // pushActions 返回推送应带的按钮与随按钮一起显示的问题。只有未解决、属于线程、可一触作答时才给按钮。提问超过推送
@@ -178,11 +183,13 @@ func applePush(endpoint string) bool {
 }
 
 // unclear 报告 n 是不是和同一线程里另一件待批的看上去一模一样、又都没显示全（例如改同一个文件的两处，或两条长命令只有末尾
-// 不同）：分不清批的是哪一件，要打开对话处理。seen 给出一件在那里实际显示的文字。内容全在、只是相同的不算：批哪一件都一样。
+// 不同），或字面相同而原始请求不同（例如两条同名的线程），或原始请求很长、前 window 个字又都一样（见 sameHead）：分不清批的是哪一件，
+// 要打开对话处理。seen 给出一件在那里实际显示的文字。内容全在、只是相同的不算：批哪一件都一样。
 // 网页的 lib/inbox.ts 按同样的规则不列按钮。
-func (s *Service) unclear(ctx context.Context, n db.Notification, c uiprompt.Choice, seen func(json.RawMessage, uiprompt.Choice) string) (bool, error) {
+func (s *Service) unclear(ctx context.Context, n db.Notification, c uiprompt.Choice, window int, seen func(json.RawMessage, uiprompt.Choice) string) (bool, error) {
 	mine := seen(json.RawMessage(*n.Request), c)
-	if !c.Partial && strings.Contains(mine, c.Text) {
+	partial := c.Partial || !strings.Contains(mine, strings.TrimPrefix(c.Text, uiprompt.GateTitle))
+	if !partial && c.Request == "" {
 		return false, nil
 	}
 	open, err := s.st.Q.ListOpenNotificationRequests(ctx, *n.ThreadID)
@@ -191,11 +198,34 @@ func (s *Service) unclear(ctx context.Context, n db.Notification, c uiprompt.Cho
 	}
 	for _, o := range open {
 		other, ok := uiprompt.SingleChoice(json.RawMessage(o.Request), uiprompt.Labels{})
-		if ok && o.ID != n.ID && seen(json.RawMessage(o.Request), other) == mine {
+		if !ok || o.ID == n.ID {
+			continue
+		}
+		if sameHead(c, other, window) || (partial || other.Request != c.Request) && seen(json.RawMessage(o.Request), other) == mine {
 			return true, nil
 		}
 	}
 	return false, nil
+}
+
+// requestWindow 是站内与 Telegram 比较两件原始请求时看的字数，pushWindow 是推送的：确认卡正文最多 2000 字、推送最多 maxPushBody 字，
+// 各减去标题、开头与末尾说明占的。
+const requestWindow = 2000 - 64
+
+func pushWindow(c uiprompt.Choice) int {
+	return maxPushBody - 128 - utf8Len(firstLine(c.Text))
+}
+
+func firstLine(s string) string {
+	line, _, _ := strings.Cut(s, "\n")
+	return line
+}
+
+// sameHead 报告两张标题相同的确认卡，原始请求是不是都超过 window 个字、而前 window 个字又一样：差别在很后面，不在对话以外批。
+func sameHead(a, b uiprompt.Choice, window int) bool {
+	window = max(window, 0)
+	ra, rb := []rune(a.Request), []rune(b.Request)
+	return len(ra) > window && len(rb) >= window && string(ra[:window]) == string(rb[:window]) && firstLine(a.Text) == firstLine(b.Text)
 }
 
 // wholeText：站内显示全文。
@@ -229,7 +259,7 @@ func (s *Service) Answer(ctx context.Context, id string, option int) (string, er
 	if option < 0 || option >= len(c.Options) || c.Grants(option) {
 		return "", errInvalidOption
 	}
-	if same, err := s.unclear(ctx, n, c, wholeText); err != nil {
+	if same, err := s.unclear(ctx, n, c, requestWindow, wholeText); err != nil {
 		return "", err
 	} else if same {
 		return "", errNotAnswerable

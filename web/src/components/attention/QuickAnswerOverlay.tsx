@@ -35,9 +35,19 @@ import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import { useAttention } from "../../api/attention-queries";
 import { useRegisterActions } from "../../lib/actions";
-import type { AttentionQuickAnswer } from "../../lib/attention";
+import {
+	type AttentionQuickAnswer,
+	waitingAnswerOf,
+} from "../../lib/attention";
 import { useSharedClock } from "../../lib/clock";
+import {
+	type ConfirmCard,
+	describeCard,
+	parseConfirmCard,
+} from "../../lib/confirm-card";
 import { isDesktopAsk } from "../../lib/desktop-ask";
+import { formatDateTime } from "../../lib/format";
+import { gateTitleLine } from "../../lib/gate-card";
 import { isImeKeyEvent } from "../../lib/ime";
 import {
 	inputAnswered,
@@ -55,11 +65,12 @@ import { useNotifications } from "../../state/notifications";
 import { indexStore, useIndex } from "../../state/stores";
 import { closeOnCompact } from "../layout/pane-parts";
 import { approvalLine } from "../thread/approval-title";
+import { ConfirmCardView, useCardExpired } from "../thread/ConfirmCardView";
 import { Icon } from "../ui/icons";
 import { Button, IconButton } from "../ui/primitives";
 import { QuickAnswerBody, useAnswering, useQuickAnswer } from "./QuickAnswer";
 import { Waited } from "./Waited";
-import { waitingActionKey } from "./WaitingCard";
+import { waitingActionKey, waitingObject } from "./WaitingCard";
 
 interface OverlayState {
 	open: boolean;
@@ -603,9 +614,91 @@ export function QuickAnswerOverlay({
 }
 
 export function titleOf(e: WaitingEntry, t: TFunction): string {
-	return e.card
-		? e.card.title
-		: parseTitleCard(e.thread?.title ?? "").text || t("thread.untitled");
+	if (!e.card)
+		return parseTitleCard(e.thread?.title ?? "").text || t("thread.untitled");
+	// 确认卡写要动的对象，和首页、右侧栏同一句，不用帧里的标题
+	const mode = waitingAnswerOf(e.card);
+	return mode.kind === "confirm"
+		? waitingObject(e.card, mode, t)
+		: (gateTitleLine(e.card.title, t) ?? e.card.title);
+}
+
+/** 卡面认得出的确认卡；其余为 null，照问题原文显示。 */
+function confirmCardOf(
+	e: WaitingEntry,
+): { card: ConfirmCard; message: string } | null {
+	const mode = e.card ? waitingAnswerOf(e.card) : null;
+	if (mode?.kind !== "confirm") return null;
+	const card = parseConfirmCard(mode.req);
+	return card && { card, message: mode.req.message };
+}
+
+/**
+ * 卡面已写全原文里每一项的种类（对照 `internal/coord` 各处的 `confirmReq` 核对过）。不在这里的（如删除定时，编号只在
+ * 原文里）和以后新增的，卡面下面照样附原文。
+ */
+const COVERED: ReadonlySet<string> = new Set([
+	"schedule_create",
+	"api_call",
+	"config_put",
+	"config_delete",
+	"update_profile",
+	"write_skill",
+	"delete_skill",
+	"create_bot",
+	"archive_bot",
+]);
+
+/** 弹窗里直接批准的确认卡：和对话里那张同一套卡面，参数全文默认展开；原文有而卡面没有的不能丢。 */
+function ConfirmDetail({
+	card,
+	message,
+	question,
+}: {
+	card: ConfirmCard;
+	/** 帧的说明原文，不含标题 */
+	message: string;
+	/** 通知里的整段问题（标题加说明） */
+	question: string;
+}): ReactNode {
+	const { t, i18n } = useTranslation();
+	const expired = useCardExpired(card);
+	const [open, setOpen] = useState(true);
+	// 弹窗标题已写「新建定时「…」」：时间单独一行，卡面不带时间就不再重复标题
+	const untimed = { ...card, at: undefined, repeat: undefined };
+	const line = (c: ConfirmCard) =>
+		describeCard(c, t, formatDateTime, (k) => i18n.exists(k)) ?? "";
+	const when = line(card)
+		.slice(line(untimed).length)
+		.replace(/^[，,]\s*/, "");
+	return (
+		<div className="flex flex-col gap-2.5">
+			{when && (
+				<p
+					data-quick-when=""
+					className="m-0 font-medium text-fg text-sm leading-5 first-letter:uppercase"
+				>
+					{when}
+				</p>
+			)}
+			<ConfirmCardView
+				card={when ? untimed : card}
+				// 认不出的种类由卡面直接显示原文
+				message={question}
+				expired={expired}
+				params={{ open, setOpen, long: false, unread: false }}
+			/>
+			{!COVERED.has(card.kind) &&
+				i18n.exists(`assistant.card.kind.${card.kind}`) && (
+					<p
+						data-quick-original=""
+						className="m-0 whitespace-pre-wrap break-words text-muted text-xs"
+					>
+						{message}
+					</p>
+				)}
+		</div>
+	);
 }
 
 /** 当前卡的键盘作答入口，带着它所属的通知 id。 */
@@ -633,13 +726,20 @@ function EntryBody({
 	const title = titleOf(entry, t);
 	const body = entry.card ? entry.card.summary : (entry.input?.body ?? "");
 	const preview = approvalLine(undefined, body, t) ?? body;
+	const confirm = useMemo(
+		() => (quick ? confirmCardOf(entry) : null),
+		[quick, entry],
+	);
 	return (
 		<div
 			data-quick-card={entry.key}
 			className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 px-4 pt-3 pb-3.5"
 		>
 			<div className="flex min-w-0 shrink-0 items-baseline gap-2">
-				<h3 className="m-0 min-w-0 flex-1 truncate font-medium text-fg text-sm">
+				<h3
+					// 能直接批准的卡要看全是对什么做：不截断
+					className={`m-0 min-w-0 flex-1 font-medium text-fg text-sm ${confirm ? "break-words" : "truncate"}`}
+				>
 					{title}
 				</h3>
 				<Waited since={entry.since} now={now} className="shrink-0 text-2xs" />
@@ -657,7 +757,21 @@ function EntryBody({
 				<QuickBody
 					id={quick.id}
 					threadId={entry.threadId}
-					quick={quick.quick}
+					quick={
+						confirm
+							? {
+									...quick.quick,
+									partial:
+										confirm.card.paramsTruncated ||
+										confirm.card.diff?.omitted === true,
+								}
+							: quick.quick
+					}
+					detail={
+						confirm && (
+							<ConfirmDetail {...confirm} question={quick.quick.question} />
+						)
+					}
 					pick={pick}
 					onDone={(elsewhere) => onDone(entry, elsewhere)}
 				/>
@@ -676,12 +790,14 @@ function QuickBody({
 	id,
 	threadId,
 	quick,
+	detail,
 	pick,
 	onDone,
 }: {
 	id: string;
 	threadId: string;
 	quick: AttentionQuickAnswer;
+	detail?: ReactNode;
 	pick: PickRef;
 	onDone: (elsewhere: boolean) => void;
 }): ReactNode {
@@ -704,6 +820,7 @@ function QuickBody({
 			state={state}
 			className="flex-1"
 			hotkeys
+			detail={detail}
 			scrollable
 		/>
 	);

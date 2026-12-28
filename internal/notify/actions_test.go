@@ -241,7 +241,7 @@ func TestPushUnclear(t *testing.T) {
 		same := func(a db.Notification, seen func(json.RawMessage, uiprompt.Choice) string) bool {
 			c, ok := quickChoice(json.RawMessage(*a.Request))
 			require.True(t, ok)
-			got, err := f.s.unclear(f.ctx, a, c, seen)
+			got, err := f.s.unclear(f.ctx, a, c, requestWindow, seen)
 			require.NoError(t, err)
 			return got
 		}
@@ -486,4 +486,123 @@ func TestWithdrawAfterRacingSend(t *testing.T) {
 	_, p = rec.next(t, c)
 	assert.Equal(t, "withdraw", p["kind"])
 	assert.Equal(t, n.ID, p["id"])
+}
+
+// 守门人卡的标题在推送、Telegram、ntfy 等处按渠道语言写，别的提问原样。
+func TestGateTitleLocale(t *testing.T) {
+	frame := json.RawMessage(`{"type":"extension_ui_request","id":"1","method":"select","title":"The bot wants to act outside Oryn: Email the report\nNew address.","options":["Approve once","Deny"],"oryn":{"action":"gate_review"}}`)
+	m := Message{Kind: KindInput, ThreadID: "T-1", Locale: "zh-CN", Request: frame, Body: "The bot wants to act outside Oryn: Email the report New address."}
+	if _, body, ok := pushActions(m); !ok || body != "想在 Oryn 外操作：Email the report\nNew address." {
+		t.Fatalf("推送正文 = %q, %v", body, ok)
+	}
+	if body := displayBody(m); body != "想在 Oryn 外操作：Email the report New address." {
+		t.Fatalf("渠道正文 = %q", body)
+	}
+	if text, _ := telegramText(m); !strings.Contains(text, "想在 Oryn 外操作：Email the report") || strings.Contains(text, "The bot wants") {
+		t.Fatalf("Telegram = %q", text)
+	}
+	m.Locale = "en"
+	if body := displayBody(m); body != "Wants to act outside Oryn: Email the report New address." {
+		t.Fatalf("英文正文 = %q", body)
+	}
+	m.Body = "选哪个？"
+	if body := displayBody(m); body != "选哪个？" {
+		t.Fatalf("普通提问 = %q", body)
+	}
+}
+
+// 两条同名线程的删除确认卡：标题一样、编号只在卡面详情里，推送上分不清，要打开对话；同一条线程的两张卡批哪张都一样。
+func TestUnclearSameNameDifferentTarget(t *testing.T) {
+	f := newFixture(t)
+	id := f.thread("t")
+	card := func(rid, path string) db.Notification {
+		return f.inputNotification(id, rid, frame(map[string]any{"method": "confirm", "title": "删除线程 · 旧清单", "message": "",
+			"oryn": map[string]any{"card": map[string]any{"kind": "api_call", "facts": []map[string]string{{"key": "request", "value": path}}}}}))
+	}
+	unclear := func(n db.Notification) bool {
+		c, ok := quickChoice(json.RawMessage(*n.Request))
+		require.True(t, ok)
+		assert.NotContains(t, c.Text, "DELETE")
+		got, err := f.s.unclear(f.ctx, n, c, requestWindow, wholeText)
+		require.NoError(t, err)
+		return got
+	}
+	a := card("r1", "DELETE /threads/T-1")
+	assert.False(t, unclear(a), "只有一件")
+	card("r2", "DELETE /threads/T-1")
+	assert.False(t, unclear(a), "同一件事")
+	card("r3", "DELETE /threads/T-2")
+	assert.True(t, unclear(a), "同名的另一条")
+}
+
+// 没显示全的审批都写明「内容不完整」；「打开对话看全文」只在对话里真有全文时写：卡面本身就不全的，打开了也看不到。
+func TestApprovalIncomplete(t *testing.T) {
+	for name, tc := range map[string]struct {
+		card map[string]any
+		want string
+	}{
+		"正文放不下，卡面是全的": {map[string]any{"kind": "write_skill", "params": "全文", "summaryTruncated": true}, "内容不完整，请打开对话看全文。"},
+		"卡面的内容被截断":    {map[string]any{"kind": "write_skill", "params": "x", "paramsTruncated": true}, "内容不完整。"},
+		"改动太大没附上":     {map[string]any{"kind": "config_put", "diff": map[string]any{"path": "config.yml", "omitted": true}}, "内容不完整。"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			req := frame(map[string]any{"method": "confirm", "title": "改配置？", "message": "说明", "oryn": map[string]any{"card": tc.card}})
+			acts, body, ok := pushActions(Message{Kind: KindInput, ThreadID: "T-1", Locale: "zh-CN", Request: req})
+			require.True(t, ok)
+			assert.Len(t, acts, 2, "照样能批")
+			lines := strings.Split(body, "\n")
+			assert.Equal(t, tc.want, lines[len(lines)-1])
+		})
+	}
+}
+
+// 参数改写成逐行、守门人标题换成中文后正文变短，不能因此把原来分不清的两件放出来直接批：原始请求很长、前面都一样的，
+// 或守门人请求按原文截断后一样的，仍要打开对话。
+func TestUnclearSurvivesShorterText(t *testing.T) {
+	f := newFixture(t)
+	n := 0
+	unclear := func(th string, req json.RawMessage, window func(uiprompt.Choice) int, seen func(json.RawMessage, uiprompt.Choice) string) bool {
+		n++
+		row := f.inputNotification(th, fmt.Sprint("req", n), req)
+		c, ok := quickChoice(req)
+		require.True(t, ok)
+		got, err := f.s.unclear(f.ctx, row, c, window(c), seen)
+		require.NoError(t, err)
+		return got
+	}
+	site := func(uiprompt.Choice) int { return requestWindow }
+	push := func(_ json.RawMessage, c uiprompt.Choice) string { return approvalText("zh-CN", c, maxPushBody) }
+	card := func(at int, end string) json.RawMessage {
+		value := strings.Repeat("a", at) + end
+		return frame(map[string]any{"method": "confirm", "title": "保存密钥 · T", "message": "名字：" + end,
+			"oryn": map[string]any{"card": map[string]any{"kind": "api_call", "facts": []map[string]string{{"key": "request", "value": "PUT /s\n\n" + value}}}}})
+	}
+	for _, tc := range []struct {
+		name   string
+		at     int
+		window func(uiprompt.Choice) int
+		seen   func(json.RawMessage, uiprompt.Choice) string
+		want   bool
+	}{
+		{"站内，差别在 2000 字以后", 2100, site, wholeText, true},
+		{"站内，差别靠前", 500, site, wholeText, false},
+		{"推送，差别在 300 字以后", 400, pushWindow, push, true},
+		{"推送，差别靠前", 20, pushWindow, push, false},
+	} {
+		th := f.thread(tc.name)
+		assert.False(t, unclear(th, card(tc.at, "A"+strings.Repeat("z", 200)), tc.window, tc.seen), tc.name+"：只有一件")
+		assert.Equal(t, tc.want, unclear(th, card(tc.at, "B"+strings.Repeat("z", 200)), tc.window, tc.seen), tc.name)
+	}
+
+	gate := func(at int, end string) json.RawMessage {
+		return frame(map[string]any{"method": "select", "title": uiprompt.GateTitle + strings.Repeat("a", at) + end + strings.Repeat("z", 300),
+			"options": []string{"Approve once", "Deny"}, "oryn": map[string]any{"action": "gate_review"}})
+	}
+	// 按原文截断时留得下的字数；中文标题更短，也不多露
+	keep := maxPushBody - utf8Len("\n"+text("zh-CN", "partial")) - 1 - utf8Len(uiprompt.GateTitle)
+	for at, want := range map[int]bool{keep: true, keep - 1: false} {
+		th := f.thread(fmt.Sprint("gate", at))
+		unclear(th, gate(at, "A"), pushWindow, push)
+		assert.Equal(t, want, unclear(th, gate(at, "B"), pushWindow, push), at)
+	}
 }
