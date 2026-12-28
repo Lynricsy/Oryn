@@ -510,3 +510,27 @@ func TestGateTitleLocale(t *testing.T) {
 		t.Fatalf("普通提问 = %q", body)
 	}
 }
+
+// 两条同名线程的删除确认卡：标题一样、编号只在卡面详情里，推送上分不清，要打开对话；同一条线程的两张卡批哪张都一样。
+func TestUnclearSameNameDifferentTarget(t *testing.T) {
+	f := newFixture(t)
+	id := f.thread("t")
+	card := func(rid, path string) db.Notification {
+		return f.inputNotification(id, rid, frame(map[string]any{"method": "confirm", "title": "删除线程 · 旧清单", "message": "",
+			"oryn": map[string]any{"card": map[string]any{"kind": "api_call", "facts": []map[string]string{{"key": "request", "value": path}}}}}))
+	}
+	unclear := func(n db.Notification) bool {
+		c, ok := quickChoice(json.RawMessage(*n.Request))
+		require.True(t, ok)
+		assert.NotContains(t, c.Text, "DELETE")
+		got, err := f.s.unclear(f.ctx, n, c, wholeText)
+		require.NoError(t, err)
+		return got
+	}
+	a := card("r1", "DELETE /threads/T-1")
+	assert.False(t, unclear(a), "只有一件")
+	card("r2", "DELETE /threads/T-1")
+	assert.False(t, unclear(a), "同一件事")
+	card("r3", "DELETE /threads/T-2")
+	assert.True(t, unclear(a), "同名的另一条")
+}

@@ -64,6 +64,8 @@ type confirmReq struct {
 	SummaryMax int
 	// AuditThread / AuditSchedule 是审计记录的目标线程与定时（可空）。
 	AuditThread, AuditSchedule string
+	// AuditSummary 是批准执行后写进操作记录的摘要；空 = Summary。
+	AuditSummary string
 	// Args 是执行函数需要的参数（编成 JSON 存库）。
 	Args any
 	// Extra 是并进卡片帧 `oryn` 对象的额外字段（专用卡片的客户端渲染用，如 MCP 授权卡的 mcpKey、serverUrl）。
@@ -80,6 +82,7 @@ type confirmParams struct {
 	TargetLabel   string            `json:"targetLabel"`
 	AuditThread   string            `json:"auditThread,omitempty"`
 	AuditSchedule string            `json:"auditSchedule,omitempty"`
+	AuditSummary  string            `json:"auditSummary,omitempty"`
 	Args          json.RawMessage   `json:"args,omitempty"`
 	Extra         map[string]string `json:"extra,omitempty"`
 	Card          *confirmCard      `json:"card,omitempty"`
@@ -130,7 +133,7 @@ func (s *Service) requestConfirm(ctx context.Context, c toolCtx, r confirmReq) (
 			r.Card.Deadline = r.Deadline
 		}
 	}
-	params, err := json.Marshal(confirmParams{Title: r.Title, TargetLabel: r.TargetLabel, AuditThread: r.AuditThread, AuditSchedule: r.AuditSchedule,
+	params, err := json.Marshal(confirmParams{Title: r.Title, TargetLabel: r.TargetLabel, AuditThread: r.AuditThread, AuditSchedule: r.AuditSchedule, AuditSummary: r.AuditSummary,
 		Args: args, Extra: r.Extra, Card: r.Card, Deadline: r.Deadline})
 	if err != nil {
 		return nil, err
@@ -253,7 +256,7 @@ func (s *Service) UIAnswered(ctx context.Context, threadID, requestID string, re
 			slog.Warn("coord: 记录确认卡结果失败", "confirmation", row.ID, "err", e)
 		}
 	}
-	s.audit(ctx, threads.KindAssistant, row.ThreadID, true, row.Action, p.AuditThread, p.AuditSchedule, row.Summary, err)
+	s.audit(ctx, threads.KindAssistant, row.ThreadID, true, row.Action, p.AuditThread, p.AuditSchedule, cmp.Or(p.AuditSummary, row.Summary), err)
 	if err != nil {
 		if detail == "" {
 			detail = errMessage(err)

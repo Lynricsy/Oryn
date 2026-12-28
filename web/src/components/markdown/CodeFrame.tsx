@@ -123,6 +123,8 @@ export interface CodeFrameProps {
 	/** 外框元素（应用挂右键菜单）。 */
 	frameRef?: Ref<HTMLDivElement>;
 	className?: string;
+	/** 不折起长代码：审批卡自己管「看全文」，里面不能再藏一段。 */
+	whole?: boolean;
 }
 
 export const CodeFrame = memo(function CodeFrame({
@@ -133,6 +135,7 @@ export const CodeFrame = memo(function CodeFrame({
 	tools,
 	frameRef,
 	className = "md-code",
+	whole = false,
 }: CodeFrameProps): ReactNode {
 	const text = useMarkdownText();
 	const diff = lang === "diff" || lang === "patch";
@@ -142,7 +145,7 @@ export const CodeFrame = memo(function CodeFrame({
 	const showHtml = html !== null && hlCode === code;
 	const lineCount = useMemo(() => countLines(code), [code]);
 	// 长代码默认收起到 FOLD_LINES 行（流式中不收，免得正在写的内容被折走）
-	const foldable = !streaming && lineCount > FOLD_LINES;
+	const foldable = !whole && !streaming && lineCount > FOLD_LINES;
 	// 在眼前写完的代码不自动收起，免得正在读的位置跳走；重新打开对话时才收起
 	const [open, setOpen] = useState(streaming);
 	useRevealOpen(() => setOpen(true));

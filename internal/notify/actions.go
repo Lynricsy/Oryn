@@ -179,11 +179,12 @@ func applePush(endpoint string) bool {
 }
 
 // unclear 报告 n 是不是和同一线程里另一件待批的看上去一模一样、又都没显示全（例如改同一个文件的两处，或两条长命令只有末尾
-// 不同）：分不清批的是哪一件，要打开对话处理。seen 给出一件在那里实际显示的文字。内容全在、只是相同的不算：批哪一件都一样。
+// 不同），或字面相同而请求地址不同（例如两条同名的线程）：分不清批的是哪一件，要打开对话处理。seen 给出一件在那里实际显示的文字。内容全在、只是相同的不算：批哪一件都一样。
 // 网页的 lib/inbox.ts 按同样的规则不列按钮。
 func (s *Service) unclear(ctx context.Context, n db.Notification, c uiprompt.Choice, seen func(json.RawMessage, uiprompt.Choice) string) (bool, error) {
 	mine := seen(json.RawMessage(*n.Request), c)
-	if !c.Partial && strings.Contains(mine, c.Text) {
+	partial := c.Partial || !strings.Contains(mine, c.Text)
+	if !partial && c.Request == "" {
 		return false, nil
 	}
 	open, err := s.st.Q.ListOpenNotificationRequests(ctx, *n.ThreadID)
@@ -192,7 +193,7 @@ func (s *Service) unclear(ctx context.Context, n db.Notification, c uiprompt.Cho
 	}
 	for _, o := range open {
 		other, ok := uiprompt.SingleChoice(json.RawMessage(o.Request), uiprompt.Labels{})
-		if ok && o.ID != n.ID && seen(json.RawMessage(o.Request), other) == mine {
+		if ok && o.ID != n.ID && (partial || other.Request != c.Request) && seen(json.RawMessage(o.Request), other) == mine {
 			return true, nil
 		}
 	}

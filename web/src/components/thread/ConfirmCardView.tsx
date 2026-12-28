@@ -3,7 +3,7 @@
  * 批准截止（过了截止时显示「已作废」）、键值、改配置文件的前后对比（密钥已打码），以及可折叠的「详情」（参数 /
  * 提示词全文；控制面没给时用帧的英文正文）。作答按钮仍是 confirm 的「否 / 是」，由调用方放在下面。
  */
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 import i18n from "../../i18n";
 import {
@@ -56,8 +56,10 @@ export function ConfirmCardView({
 		title !== null &&
 		((card.object !== undefined && title.includes(card.object)) ||
 			(line !== null && title.toLowerCase().includes(line.toLowerCase())));
-	// 认得出的卡面不再显示帧的英文正文：详情只放参数 / 提示词全文
-	const details = card.params;
+	// 认得出的卡面不再显示帧的英文正文。接口操作的参数列成键值，太长的在「内容」；原始请求只在「详情」里，先收着
+	const request = card.facts.find((f) => f.key === "request")?.value;
+	const facts = card.facts.filter((f) => f.key !== "request");
+	const [raw, setRaw] = useState(false);
 	const diff = card.diff;
 	return (
 		<div data-testid="confirm-card" className="flex flex-col gap-2.5">
@@ -105,9 +107,9 @@ export function ConfirmCardView({
 					</span>
 				</p>
 			)}
-			{card.facts.length > 0 && (
+			{facts.length > 0 && (
 				<dl className="m-0 grid grid-cols-[max-content_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs">
-					{card.facts.map((f) => {
+					{facts.map((f) => {
 						const { label, value } = describeFact(f, t);
 						return (
 							<div key={f.key} className="contents">
@@ -160,12 +162,22 @@ export function ConfirmCardView({
 					)}
 				</div>
 			)}
-			{details && (
+			{card.params && (
 				<ApprovalParams
 					testId="confirm-card-details"
-					text={details}
-					label={t("assistant.card.details")}
+					text={card.params}
+					label={t(
+						request ? "assistant.card.content" : "assistant.card.details",
+					)}
 					params={params}
+				/>
+			)}
+			{request && (
+				<ApprovalParams
+					testId="confirm-card-request"
+					text={request}
+					label={t("assistant.card.details")}
+					params={{ open: raw, setOpen: setRaw, unread: false }}
 				/>
 			)}
 		</div>

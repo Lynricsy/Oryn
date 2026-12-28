@@ -1,6 +1,7 @@
 package coord
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -969,9 +970,12 @@ func (s *Service) showGateCard(ctx context.Context, row db.AssistantConfirmation
 	if len(card.Options) == 0 {
 		card.Options = []string{gateOptDeny}
 	}
+	if rt, ok := apiRoutes()[rv.Target]; ok && card.Surface == gate.SurfaceOryn {
+		card.Target = apiOpName(rv.Target, rt, s.st.OwnerEnglish(ctx))
+	}
 	title := card.Title
 	if title == "" {
-		title = "The bot wants to run " + rv.Target
+		title = "The bot wants to run " + cmp.Or(card.Target, rv.Target)
 	}
 	frame, err := json.Marshal(map[string]any{
 		"type": "extension_ui_request", "id": row.ID, "method": "select", "title": title, "options": card.Options,
