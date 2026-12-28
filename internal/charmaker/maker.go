@@ -149,11 +149,7 @@ func (m *Maker) put(job string, data []byte) (string, error) {
 	if err := os.MkdirAll(filepath.Join(m.dir, job), 0o700); err != nil {
 		return "", err
 	}
-	tmp := m.path(job, name+".tmp")
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
-		return "", err
-	}
-	return name, os.Rename(tmp, m.path(job, name))
+	return name, characters.WriteFile(m.path(job, name), data)
 }
 
 func (m *Maker) read(job, name string) ([]byte, error) {
