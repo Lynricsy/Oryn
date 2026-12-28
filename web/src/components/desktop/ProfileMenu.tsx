@@ -265,7 +265,7 @@ function ProfileCard({
 			</div>
 			{profile && (
 				<Button size="sm" variant="secondary" onClick={onManage}>
-					{t("deskPanel.card.manage")}
+					{t("deskPanel.card.edit")}
 				</Button>
 			)}
 		</div>

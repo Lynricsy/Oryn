@@ -58,7 +58,7 @@ interface Place {
 	/** 点了会离开的一项：先关面板再执行 */
 	close: () => void;
 	/** 贴着那一项说一句为什么点不动 */
-	hint: (at: HTMLElement, text: string) => void;
+	hint: (at: HTMLElement, key: string) => void;
 }
 
 function Item({
@@ -85,7 +85,7 @@ function Item({
 		if (a.busy) return;
 		if (!menu) navigator.vibrate?.(8);
 		if (a.why) {
-			if (ref.current) place.hint(ref.current, a.why);
+			if (ref.current) place.hint(ref.current, a.key);
 			return;
 		}
 		if (a.confirm) {
@@ -226,37 +226,42 @@ function Tail({
 	);
 }
 
-/** 贴着点的那一处冒出一句话，过一会儿自己收起。返回要渲染的节点和触发函数。 */
-export function useHint(): [
-	ReactNode,
-	(at: HTMLElement, text: string) => void,
-] {
-	const [hint, setHint] = useState<{ text: string } | null>(null);
-	const anchor = useRef<HTMLElement | null>(null);
+/** 贴着点的那一项说它为什么点不动；过一会儿、点了别处或原因没了就收。 */
+function Why({
+	at,
+	text,
+	onDone,
+}: {
+	at: HTMLElement;
+	text: string;
+	onDone: () => void;
+}): ReactNode {
+	const anchor = useRef(at);
+	anchor.current = at;
+	const done = useRef(onDone);
+	done.current = onDone;
 	useEffect(() => {
-		if (!hint) return;
-		const timer = setTimeout(() => setHint(null), 2400);
-		return () => clearTimeout(timer);
-	}, [hint]);
-	return [
-		hint && (
-			<Floating
-				role="status"
-				data-testid="action-why"
-				side="top"
-				align="start"
-				anchor={anchor}
-				className="w-max max-w-64"
-				bodyClassName="px-3 py-2 text-fg text-sm"
-			>
-				{hint.text}
-			</Floating>
-		),
-		(at, text) => {
-			anchor.current = at;
-			setHint({ text });
-		},
-	];
+		const stop = () => done.current();
+		const timer = setTimeout(stop, 2400);
+		document.addEventListener("pointerdown", stop, true);
+		return () => {
+			clearTimeout(timer);
+			document.removeEventListener("pointerdown", stop, true);
+		};
+	}, []);
+	return (
+		<Floating
+			role="status"
+			data-testid="action-why"
+			side="top"
+			align="start"
+			anchor={anchor}
+			className="w-max max-w-[min(16rem,calc(100vw-36px))]"
+			bodyClassName="px-3 py-2 text-fg text-sm"
+		>
+			{text}
+		</Floating>
+	);
 }
 
 export function ActionPanel({
@@ -279,8 +284,20 @@ export function ActionPanel({
 	testId: string;
 	close: () => void;
 }): ReactNode {
-	const [hint, showHint] = useHint();
-	const place: Place = { menu, testId, close, hint: showHint };
+	const [asked, setAsked] = useState<{ at: HTMLElement; key: string } | null>(
+		null,
+	);
+	const place: Place = {
+		menu,
+		testId,
+		close,
+		hint: (at, key) => setAsked({ at, key }),
+	};
+	const why =
+		asked &&
+		[...tiles, ...groups.flat(), ...(tail ? [tail] : [])].find(
+			(a) => a.key === asked.key,
+		)?.why;
 	const shown = groups.filter((g) => g.length > 0);
 	return (
 		<div className="act" data-menu={menu || undefined}>
@@ -319,7 +336,14 @@ export function ActionPanel({
 					<Tail key={tail.key} action={tail} place={place} />
 				</div>
 			)}
-			{hint}
+			{asked && why && (
+				<Why
+					key={asked.key}
+					at={asked.at}
+					text={why}
+					onDone={() => setAsked(null)}
+				/>
+			)}
 		</div>
 	);
 }
