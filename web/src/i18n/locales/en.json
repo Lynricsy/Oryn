@@ -942,7 +942,12 @@
 		"favorite": "Favorite {{model}}",
 		"unfavorite": "Unfavorite {{model}}",
 		"capThinking": "Thinking",
-		"capImage": "Image input",
+		"capInput": "{{kind}} input",
+		"inputKind": {
+			"image": "Image",
+			"audio": "Audio",
+			"video": "Video"
+		},
 		"capContext": "{{n}} context",
 		"preset": "Preset",
 		"levelsUnknown": "Not in the catalog; thinking levels unknown",
@@ -5840,7 +5845,10 @@
 			"truncated": "Truncated",
 			"suffix": "{{from}} not found; matched {{to}} by suffix",
 			"emptyFile": "The file is empty",
-			"emptyDir": "Empty directory"
+			"emptyDir": "Empty directory",
+			"transcript": "Transcript",
+			"transcribedBy": "Transcribed by {{model}}",
+			"noSpeech": "No speech"
 		},
 		"write": {
 			"emptyContent": "Writes empty content",
@@ -11828,6 +11836,7 @@
 			"image-gen": "Image generation",
 			"image-describe": "Image descriptions",
 			"image-question": "Image questions",
+			"media-transcript": "Media transcripts",
 			"character": "Character creation",
 			"speech-rewrite": "Speech text",
 			"skill-description": "Skill descriptions",
@@ -12917,6 +12926,7 @@
 			"empty": "Sign in to see the models Antigravity offers this account.",
 			"context": "{{n}} context",
 			"efforts": "Thinking {{list}}",
+			"inputs": "Input {{list}}",
 			"hint": "These models appear under the antigravity provider in the model picker and work in any role and fallback chain; cost is recorded as 0."
 		},
 		"options": {

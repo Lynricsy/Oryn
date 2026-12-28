@@ -331,6 +331,7 @@ const MOCK_CATALOG_MODELS: Schemas["CatalogModel"][] = [
 			["low", "medium", "high"],
 		),
 		contextWindow: 1_000_000,
+		input: ["text", "image", "audio", "video"],
 	},
 	mockCatalogModel("deepseek", "deepseek-flash", "DeepSeek Flash", "chat", [
 		"low",

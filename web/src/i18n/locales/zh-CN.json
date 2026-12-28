@@ -942,7 +942,12 @@
 		"favorite": "收藏 {{model}}",
 		"unfavorite": "取消收藏 {{model}}",
 		"capThinking": "思考",
-		"capImage": "图像输入",
+		"capInput": "{{kind}}输入",
+		"inputKind": {
+			"image": "图像",
+			"audio": "音频",
+			"video": "视频"
+		},
 		"capContext": "{{n}} 上下文",
 		"preset": "预设",
 		"levelsUnknown": "目录里没有这个模型，思考级别未知",
@@ -5840,7 +5845,10 @@
 			"truncated": "已截断",
 			"suffix": "{{from}} 不存在，按后缀匹配到 {{to}}",
 			"emptyFile": "文件为空",
-			"emptyDir": "空目录"
+			"emptyDir": "空目录",
+			"transcript": "转写",
+			"transcribedBy": "由 {{model}} 转写",
+			"noSpeech": "没有人声"
 		},
 		"write": {
 			"emptyContent": "写入空内容",
@@ -11828,6 +11836,7 @@
 			"image-gen": "出图",
 			"image-describe": "描述图片",
 			"image-question": "看图提问",
+			"media-transcript": "音视频转写",
 			"character": "制作角色",
 			"speech-rewrite": "朗读文本",
 			"skill-description": "技能说明",
@@ -12917,6 +12926,7 @@
 			"empty": "登录后显示 Antigravity 提供给这个账号的模型。",
 			"context": "上下文 {{n}}",
 			"efforts": "思考档位 {{list}}",
+			"inputs": "可输入 {{list}}",
 			"hint": "这些模型以 antigravity 供应商出现在模型选择器里，可用于任意角色与回退链；费用记为 0。"
 		},
 		"options": {
