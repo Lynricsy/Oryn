@@ -69,7 +69,7 @@ const FLOAT_MIN = 20;
  * 离屏幕边 8 浮着的弹窗（ui/action-panel.css 的 `.float-sheet`）左右两侧的圆角：拐角处的缝要和直边一样宽。
  * - 圆弧屏（Android）：同心圆，半径减去缝宽。
  * - 连续曲线的屏（iPhone）：曲线的等距线不是缩小一圈的同一条曲线，按屏幕圆角 39 到 62 拟合出 1.26 倍、superellipse(1.41)，
- *   沿整个拐角和 8 最多差 0.2；WebView 不认 `corner-shape` 时用圆弧代替，1.01 倍，最多差 0.5。
+ *   沿整个拐角和 8 最多差 0.2；WebView 不认 `corner-shape` 时用圆弧代替，1.01 倍，iOS 27.2 上量到最多差 0.8。
  * 没有圆角可跟的一侧（直角屏、iPhone Duo 合上时靠铰链那侧、按键栏把底边顶上来）用弹窗自己的缺省圆角。
  */
 export function applyFloatCorners(

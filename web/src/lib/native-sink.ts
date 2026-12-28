@@ -236,6 +236,11 @@ export function createSinkScroll(
 		// 请求还没到位：等动画或截止定时器；没有请求时停在中途等原生落到一端。
 		if (target !== null && rest !== target) return;
 		if (rest === null) return;
+		// 没人碰过却换了一端：转屏时 WebKit 会把根滚动短暂归零，scroll 事件还没到
+		if (!free && rest !== committed) {
+			env.pull(committed);
+			return;
+		}
 		committed = rest;
 		free = false;
 		drop();
