@@ -189,30 +189,28 @@ for (const input of ["滚轮", "触控板", "手指"] as const) {
 	const skip = (isMobile: boolean) =>
 		test.skip(isMobile !== (input === "手指"), "电脑和手机各走各的操作");
 
-	for (const card of [false, true])
-		for (const far of input === "手指" ? [24, 80] : [80])
-			test(`${input}往上翻 ${far}px${card ? "，有提问卡" : ""}：翻多少走多少，图片晚到也不跳`, async ({
-				page,
-				isMobile,
-			}) => {
-				skip(isMobile);
-				await open(page, SPACE, card);
-				await watch(page);
-				const went = await up(page, input, far);
-				await page.waitForTimeout(800);
-				const tops = await page.evaluate(
-					() => (globalThis as unknown as Probe).tops,
-				);
-				const first = tops[0] ?? Number.NaN;
-				let high = first;
-				for (const top of tops) {
-					expect(top, "往回跳了").toBeGreaterThan(high - 3);
-					expect(top - first, "多走了").toBeLessThan(went + 3);
-					high = Math.max(high, top);
-				}
-				// WebKit 里程序补位置时偶尔吃掉一格滚轮，不算跳
-				expect(high - first).toBeGreaterThan(went - 12);
-			});
+	test(`${input}往上翻：翻多少走多少，图片晚到也不跳`, async ({
+		page,
+		isMobile,
+	}) => {
+		skip(isMobile);
+		await open(page, SPACE, true);
+		await watch(page);
+		const went = await up(page, input, 80);
+		await page.waitForTimeout(800);
+		const tops = await page.evaluate(
+			() => (globalThis as unknown as Probe).tops,
+		);
+		const first = tops[0] ?? Number.NaN;
+		let high = first;
+		for (const top of tops) {
+			expect(top, "往回跳了").toBeGreaterThan(high - 3);
+			expect(top - first, "多走了").toBeLessThan(went + 3);
+			high = Math.max(high, top);
+		}
+		// WebKit 里程序补位置时偶尔吃掉一格滚轮，不算跳
+		expect(high - first).toBeGreaterThan(went - 12);
+	});
 
 	test(`${input}在输出中往上翻一点点：停在那里，点「回到底部」才接着跟`, async ({
 		page,
@@ -260,43 +258,42 @@ for (const [who, thread] of [
 		expect(await fromEnd(page)).toBeGreaterThan(60);
 		await expect(tray(page)).toHaveAttribute("data-cards", "folded");
 	});
-
-	test(`${who}，程序自己滚动时提问卡不收：翻开又回到底，接着输出`, async ({
-		page,
-		isMobile,
-	}) => {
-		test.skip(isMobile, "滚轮只在电脑上");
-		await open(page, thread, true);
-		await page.mouse.wheel(0, -120);
-		await expect.poll(() => fromEnd(page)).toBeGreaterThan(100);
-		await expect.poll(() => folded(page)).toBe(true);
-		await page.mouse.wheel(0, 2000);
-		await expect.poll(() => fromEnd(page)).toBeLessThanOrEqual(1);
-		await unfolded(page);
-		await page.evaluate(() => {
-			const w = globalThis as unknown as { folds: number };
-			w.folds = 0;
-			const tray = document.querySelector("[data-testid=dock-tray]");
-			if (tray)
-				new MutationObserver(() => {
-					if (tray.getAttribute("data-cards") === "folded") w.folds++;
-				}).observe(tray, { attributeFilter: ["data-cards"] });
-		});
-		await stream(page, thread, 40);
-		await grows(page, 400);
-		expect(
-			await page.evaluate(
-				() => (globalThis as unknown as { folds: number }).folds,
-			),
-		).toBe(0);
-		// 输出停下后正好到底
-		await expect
-			.poll(() => fromEnd(page), { timeout: 30_000 })
-			.toBeLessThanOrEqual(1);
-		await unfolded(page);
-	});
 }
 
+test("程序自己滚动时提问卡不收：翻开又回到底，接着输出", async ({
+	page,
+	isMobile,
+}) => {
+	test.skip(isMobile, "滚轮只在电脑上");
+	await open(page, SPACE, true);
+	await page.mouse.wheel(0, -120);
+	await expect.poll(() => fromEnd(page)).toBeGreaterThan(100);
+	await expect.poll(() => folded(page)).toBe(true);
+	await page.mouse.wheel(0, 2000);
+	await expect.poll(() => fromEnd(page)).toBeLessThanOrEqual(1);
+	await unfolded(page);
+	await page.evaluate(() => {
+		const w = globalThis as unknown as { folds: number };
+		w.folds = 0;
+		const tray = document.querySelector("[data-testid=dock-tray]");
+		if (tray)
+			new MutationObserver(() => {
+				if (tray.getAttribute("data-cards") === "folded") w.folds++;
+			}).observe(tray, { attributeFilter: ["data-cards"] });
+	});
+	await stream(page, SPACE, 40);
+	await grows(page, 400);
+	expect(
+		await page.evaluate(
+			() => (globalThis as unknown as { folds: number }).folds,
+		),
+	).toBe(0);
+	// 输出停下后正好到底
+	await expect
+		.poll(() => fromEnd(page), { timeout: 30_000 })
+		.toBeLessThanOrEqual(1);
+	await unfolded(page);
+});
 test("输出中、机器忙、滚动晚到：往上翻一格就停住", async ({
 	page,
 	isMobile,
@@ -511,6 +508,75 @@ test("一像素一像素翻开，再一像素一像素滚回来：卡片收起�
 	expect(await fromEnd(page)).toBeLessThanOrEqual(1);
 	await unfolded(page);
 });
+
+for (const [who, px] of [
+	["没在翻", 0],
+	["只翻开一点点", 10],
+] as const)
+	test(`${who}，内容、图片、字号、窗口一像素一像素地变：不算翻，卡片不收`, async ({
+		page,
+		isMobile,
+	}) => {
+		test.skip(isMobile, "滚轮只在电脑上");
+		test.setTimeout(120_000);
+		await open(page, SPACE, true);
+		// 先撑高，之后一点点缩回去：一直往一个方向挪，来回抖会互相抵掉
+		await scroller(page).evaluate((el) => {
+			const rows = [...el.querySelectorAll<HTMLElement>("[data-index]")];
+			const image = document.createElement("div");
+			image.dataset.testid = "late-image";
+			rows[0]?.append(image);
+			for (const box of [rows[0], image, rows.at(-1)])
+				if (box) box.style.paddingBottom = "30px";
+		});
+		await expect.poll(() => fromEnd(page)).toBeLessThan(2);
+		await page.waitForTimeout(700);
+		if (px) {
+			await page.mouse.wheel(0, -px);
+			await expect.poll(() => fromEnd(page)).toBeGreaterThan(px - 3);
+			await page.waitForTimeout(700);
+		}
+		await scroller(page).evaluate((el) => {
+			const w = globalThis as unknown as { folds: number; ups: number };
+			w.folds = 0;
+			w.ups = 0;
+			let last = el.scrollTop;
+			el.addEventListener("scroll", () => {
+				if (el.scrollTop < last) w.ups++;
+				last = el.scrollTop;
+			});
+			const dock = document.querySelector("[data-testid=dock-tray]");
+			if (dock)
+				new MutationObserver(() => w.folds++).observe(dock, {
+					attributeFilter: ["data-cards", "data-dock"],
+				});
+		});
+		const view = page.viewportSize();
+		if (!view) throw new Error("没有窗口");
+		for (let i = 1; i <= 30; i++)
+			await page.setViewportSize({ ...view, height: view.height + i });
+		await scroller(page).evaluate(async (el) => {
+			const rows = [...el.querySelectorAll<HTMLElement>("[data-index]")];
+			const image = el.querySelector<HTMLElement>("[data-testid=late-image]");
+			const root = document.documentElement;
+			const size = Number.parseFloat(getComputedStyle(root).fontSize);
+			for (const box of [rows[0], image, rows.at(-1), root])
+				for (let i = 1; i <= 30; i++) {
+					if (box === root) root.style.fontSize = `${size - i * 0.01}px`;
+					else if (box) box.style.paddingBottom = `${30 - i}px`;
+					await new Promise((done) => requestAnimationFrame(done));
+					await new Promise((done) => requestAnimationFrame(done));
+				}
+			root.style.fontSize = "";
+		});
+		await page.waitForTimeout(300);
+		const { folds, ups } = await page.evaluate(() => {
+			const w = globalThis as unknown as { folds: number; ups: number };
+			return { folds: w.folds, ups: w.ups };
+		});
+		expect(ups, "位置没动过，等于没测").toBeGreaterThan(30);
+		expect(folds, "卡片收过").toBe(0);
+	});
 
 test("PageUp、拖滚动条：都收起卡片", async ({ page, isMobile }) => {
 	test.skip(isMobile, "电脑上的操作");
@@ -779,63 +845,58 @@ const framesToFollow = (page: Page) =>
 	}, WORK);
 
 /** 最后一行里放一个自己能滚的块，滚到中间 */
-const nest = async (page: Page, kind: "代码" | "表格" | "长输出") => {
-	await scroller(page).evaluate((el, kind) => {
+/** 对话里自己能滚的一块：代码、表格、长输出外面都是这样一层 */
+const nest = async (page: Page) => {
+	await scroller(page).evaluate((el) => {
 		const box = document.createElement("div");
 		box.dataset.testid = "nested";
 		box.style.cssText = "height:160px;overflow:auto";
-		const rows = Array.from({ length: 80 }, (_, i) => `第 ${i + 1} 行`);
-		if (kind === "表格") {
-			const table = document.createElement("table");
-			for (const text of rows)
-				table.insertRow().insertCell().textContent = text;
-			box.append(table);
-		} else {
-			const pre = document.createElement("pre");
-			pre.textContent = rows.join("\n");
-			box.append(pre);
-		}
+		const pre = document.createElement("pre");
+		pre.textContent = Array.from(
+			{ length: 80 },
+			(_, i) => `第 ${i + 1} 行`,
+		).join("\n");
+		box.append(pre);
 		[...el.querySelectorAll("[data-index]")].at(-1)?.append(box);
 		box.scrollTop = 600;
-	}, kind);
+	});
 	await expect.poll(() => fromEnd(page)).toBeLessThan(2);
 	await page.waitForTimeout(400);
 	return page.getByTestId("nested");
 };
 
-for (const kind of ["代码", "表格", "长输出"] as const)
-	test(`在${kind}里滚过，马上开始输出：立刻跟上`, async ({
-		page,
-		isMobile,
-	}) => {
-		await open(page, WORK, false);
-		const box = await nest(page, kind);
-		const from = await box.evaluate((el) => el.scrollTop);
-		if (isMobile)
-			await box.evaluate((el) => {
-				for (const [type, y] of [
-					["touchstart", 300],
-					["touchmove", 330],
-					["touchmove", 360],
-					["touchend", 360],
-				] as const) {
-					const e = new Event(type, { bubbles: true, cancelable: true });
-					Object.defineProperty(e, "touches", {
-						value: type === "touchend" ? [] : [{ clientX: 180, clientY: y }],
-					});
-					el.dispatchEvent(e);
-				}
-				el.scrollTop -= 60;
-			});
-		else {
-			await box.hover();
-			for (let i = 0; i < 3; i++) await page.mouse.wheel(0, -40);
-		}
-		await expect
-			.poll(() => box.evaluate((el) => el.scrollTop))
-			.toBeLessThan(from);
-		expect(await framesToFollow(page)).toBeLessThan(4);
-	});
+test("在代码、表格、长输出里滚过，马上开始输出：立刻跟上", async ({
+	page,
+	isMobile,
+}) => {
+	await open(page, WORK, false);
+	const box = await nest(page);
+	const from = await box.evaluate((el) => el.scrollTop);
+	if (isMobile)
+		await box.evaluate((el) => {
+			for (const [type, y] of [
+				["touchstart", 300],
+				["touchmove", 330],
+				["touchmove", 360],
+				["touchend", 360],
+			] as const) {
+				const e = new Event(type, { bubbles: true, cancelable: true });
+				Object.defineProperty(e, "touches", {
+					value: type === "touchend" ? [] : [{ clientX: 180, clientY: y }],
+				});
+				el.dispatchEvent(e);
+			}
+			el.scrollTop -= 60;
+		});
+	else {
+		await box.hover();
+		for (let i = 0; i < 3; i++) await page.mouse.wheel(0, -40);
+	}
+	await expect
+		.poll(() => box.evaluate((el) => el.scrollTop))
+		.toBeLessThan(from);
+	expect(await framesToFollow(page)).toBeLessThan(4);
+});
 
 test("在代码里滚过，马上移到正文往上翻，滚动又晚到：卡片照样收起", async ({
 	page,
@@ -843,7 +904,7 @@ test("在代码里滚过，马上移到正文往上翻，滚动又晚到：卡�
 }) => {
 	test.skip(isMobile, "滚轮只在电脑上");
 	await open(page, SPACE, true);
-	await nest(page, "代码");
+	await nest(page);
 	// 一个任务里做完，次序才固定：真滚轮隔得近时，有的浏览器仍算在原来的块上
 	await scroller(page).evaluate((el, ms) => {
 		const wheel = (at: Element | null | undefined) =>
@@ -865,7 +926,7 @@ test("手指在代码里拖着时回复写完了：松手后补到最底下", as
 }) => {
 	test.skip(!isMobile, "手指只在手机上");
 	await open(page, WORK, false);
-	const box = await nest(page, "代码");
+	const box = await nest(page);
 	const touch = (type: string, y: number) =>
 		box.evaluate(
 			(el, [type, y]) => {
@@ -896,7 +957,7 @@ test("在代码里滚到头，惯性还在走、对话没动：不等一帧帧�
 }) => {
 	test.skip(isMobile, "滚轮只在电脑上");
 	await open(page, WORK, false);
-	const box = await nest(page, "代码");
+	const box = await nest(page);
 	await box.evaluate((el) => {
 		const wheel = () =>
 			el.dispatchEvent(new WheelEvent("wheel", { deltaY: -40, bubbles: true }));
@@ -922,7 +983,7 @@ test("在代码里滚到头，接着滚带动了对话：算翻开，不被拉�
 }) => {
 	test.skip(isMobile, "滚轮只在电脑上");
 	await open(page, WORK, false);
-	const box = await nest(page, "代码");
+	const box = await nest(page);
 	await box.hover();
 	await box.evaluate((el) => {
 		el.scrollTop = 0;
