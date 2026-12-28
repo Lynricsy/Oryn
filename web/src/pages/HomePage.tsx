@@ -218,6 +218,7 @@ import {
 } from "../state/composer-drafts";
 import {
 	createFromHomeDraft,
+	dropHomeSent,
 	endHomeHandOver,
 	type HomeSend,
 	holdHomeSend,
@@ -929,6 +930,25 @@ export function HomePage(): ReactNode {
 			: "";
 
 	const ime = useImeComposition();
+	/** 正在选词的那一段（还没上屏的拼音）在正文里的位置 */
+	const spelling = useRef({ start: 0, length: 0 });
+	/** 去掉还没上屏的拼音，返回它原来的位置；没在选词就什么都不做。`end` 会让浏览器把拼音上屏的，在它之后去掉。 */
+	const cutSpelling = (end?: () => void): number | undefined => {
+		const composing = ime.isComposing();
+		const { start, length } = spelling.current;
+		end?.();
+		if (!composing) return undefined;
+		const { text } = getComposerDraft(HOME_COMPOSER);
+		patchComposerDraft(HOME_COMPOSER, {
+			text: text.slice(0, start) + text.slice(start + length),
+		});
+		return start;
+	};
+	/** 触屏：发送即收起软键盘 */
+	const hideKeyboard = () => {
+		if (window.matchMedia?.("(pointer: coarse)").matches)
+			cutSpelling(() => ref.current?.blur());
+	};
 
 	/**
 	 * 同步在途标志（不等 `busy` 重渲染）：一次创建从进入到结束——含等 Box 列表、成功后到导航前的变形动画——
@@ -1049,6 +1069,9 @@ export function HomePage(): ReactNode {
 				return false;
 			}
 			held = holdHomeSend();
+			if (held)
+				held.typing = () =>
+					ref.current !== null && document.activeElement === ref.current;
 			// 切走再回来时上一次可能还没有结果：同一份不发第二遍
 			if (!held) {
 				fail(t("composer.sync.changed"));
@@ -1173,14 +1196,18 @@ export function HomePage(): ReactNode {
 	};
 
 	/** 等新建的结果时接着写的，带进新线程的输入框；还有附件在传的留在首页，传完仍能发。 */
-	const carryOver = (threadId: string, left: readonly AttachmentItem[]) => {
+	const carryOver = (
+		threadId: string,
+		left: readonly AttachmentItem[],
+		caret: number,
+	) => {
 		const { text, tokens, attachments } = getComposerDraft(HOME_COMPOSER);
 		const stay = new Set(left.map((i) => i.key));
 		const added = attachments.filter((a) => !stay.has(a.key));
-		// 焦点也交过去，跳转动画期间打的字直接进新线程的输入框
+		// 焦点和光标也交过去，跳转动画期间打的字直接进新线程的输入框
 		if (ref.current && document.activeElement === ref.current)
 			patchComposerDraft(threadId, {
-				selection: { start: text.length, end: text.length, focused: true },
+				selection: { start: caret, end: caret, focused: true },
 			});
 		if (!text.trim() && added.length === 0) return;
 		if (added.some((a) => !a.attachment && !a.libraryFile && !a.image)) return;
@@ -1203,7 +1230,13 @@ export function HomePage(): ReactNode {
 		const finish = () => {
 			handOver.current = null;
 			window.removeEventListener("popstate", finish);
-			carryOver(made.id, left);
+			const typed = () => getComposerDraft(HOME_COMPOSER).text;
+			let caret = cutSpelling() ?? ref.current?.selectionStart ?? 0;
+			const before = typed().length;
+			dropHomeSent(sent, syncedAttachments(left));
+			// 发出的那份在最前面，去掉多少光标就往前挪多少
+			caret = Math.max(0, caret - (before - typed().length));
+			carryOver(made.id, left, caret);
 			endHomeHandOver();
 		};
 		handOver.current = finish;
@@ -1242,7 +1275,7 @@ export function HomePage(): ReactNode {
 			);
 			// 助手的 agent 可能还在启动：转录先以「发送中」气泡显示首条消息，第一条 user 条目入库即清除
 			addPendingPrompt(thread.id, text);
-			if (window.matchMedia?.("(pointer: coarse)").matches) ref.current?.blur();
+			hideKeyboard();
 			keepHomePlace();
 			navigate(`/assistant/${thread.id}`);
 		} catch (e) {
@@ -1332,7 +1365,7 @@ export function HomePage(): ReactNode {
 				body.startMode === "guided-goal" ? "guided-goal" : undefined,
 			);
 			// 触屏：发送即收起软键盘，线程页也不再抢焦点（否则键盘会先收后弹闪一下）
-			if (window.matchMedia?.("(pointer: coarse)").matches) ref.current?.blur();
+			hideKeyboard();
 			morphToThread(trayRef.current, () => {
 				setSeedTodo(null);
 				setSeedSpace(null);
@@ -1444,7 +1477,16 @@ export function HomePage(): ReactNode {
 					}
 					tok.onPaste(e);
 				}}
-				onCompositionStart={ime.onCompositionStart}
+				onCompositionStart={(e) => {
+					spelling.current = {
+						start: e.currentTarget.selectionStart,
+						length: 0,
+					};
+					ime.onCompositionStart();
+				}}
+				onCompositionUpdate={(e) => {
+					spelling.current.length = e.data.length;
+				}}
 				onCompositionEnd={ime.onCompositionEnd}
 				onBlur={ime.onBlur}
 				onKeyDown={(e) => {

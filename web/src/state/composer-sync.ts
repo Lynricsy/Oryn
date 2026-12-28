@@ -749,6 +749,8 @@ export interface HomeSend {
 	marker: InFlightDraft;
 	/** 上一次没建成时输入框的内容：从冲突对话框重发时要还是它。已经发出过的没有，不能再发 */
 	rest?: string;
+	/** 还在框里打字：这时改写输入框会挪动光标，选到一半的拼音也会变成正文。发出的那份等交接时再去掉 */
+	typing?: () => boolean;
 }
 
 /** 上一次发送还没有结果时返回 undefined。 */
@@ -767,9 +769,31 @@ export function holdHomeSend(): HomeSend | undefined {
 
 /** 这次发送结束了（建成、没建成，或还没发就停下）。 */
 export function releaseHomeSend({ marker }: HomeSend): void {
+	if (handingOver) return;
 	if (getComposerDraft(HOME_COMPOSER).inFlight === marker)
 		patchComposerDraft(HOME_COMPOSER, { inFlight: null });
 	reconcile(HOME_COMPOSER);
+}
+
+/** 从首页输入框去掉已经发出的那份，留下 `kept` 与接着写的。去过了就什么都不做。 */
+export function dropHomeSent(
+	{ marker }: HomeSend,
+	kept: readonly SyncedAttachment[],
+): void {
+	const now = getComposerDraft(HOME_COMPOSER);
+	if (now.inFlight !== marker) return;
+	const text = withoutSent(marker, now.text);
+	const { edited } = marker;
+	applyContent(
+		HOME_COMPOSER,
+		text,
+		pruneTokens(text, now.tokens),
+		now.attachments.filter(
+			(a) => !marker.keys.includes(a.key) || kept.some((k) => k.key === a.key),
+		),
+	);
+	patchComposerDraft(HOME_COMPOSER, { inFlight: null });
+	if (edited) showToast({ text: i18n.t("composer.sentStillHere") });
 }
 
 /**
@@ -829,21 +853,7 @@ export async function createFromHomeDraft<T>(
 	} finally {
 		if (sent) {
 			r.baseKey = EMPTY_CONTENT_KEY;
-			const now = getComposerDraft(HOME_COMPOSER);
-			if (now.inFlight === marker) {
-				const text = withoutSent(marker, now.text);
-				const { edited } = marker;
-				applyContent(
-					HOME_COMPOSER,
-					text,
-					pruneTokens(text, now.tokens),
-					now.attachments.filter(
-						(a) =>
-							!marker.keys.includes(a.key) || kept.some((k) => k.key === a.key),
-					),
-				);
-				if (edited) showToast({ text: i18n.t("composer.sentStillHere") });
-			}
+			if (!handingOver || !send.typing?.()) dropHomeSent(send, kept);
 		}
 		releaseHomeSend(send);
 		send.rest = sent ? undefined : localKey(HOME_COMPOSER);

@@ -1264,7 +1264,8 @@ describe("首页创建请求在途时不重复发起（WP1-01）", () => {
 				const release = await sendWhileSaving();
 				type("修登录，再改首页");
 				release();
-				await waitFor(() => expect(prompt()).toHaveValue("，再改首页"));
+				await waitFor(() => expect(threads()).toHaveLength(1));
+				await settle();
 			};
 
 			it("接着打的字、别的设备这时写的首页草稿：各归各的", async () => {
