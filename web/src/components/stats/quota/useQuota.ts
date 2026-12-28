@@ -31,6 +31,18 @@ export interface QuotaView extends Omit<QuotaAccount, "windows"> {
 	nextReset: number;
 }
 
+const mostUrgent = (windows: QuotaRow[]) =>
+	Math.max(0, ...windows.map((w) => urgency(w.outlook, w.used)));
+
+/** 快用完的在前，和额度页默认的排序一样；给 `model` 时只看管得到它的窗口。一样急的保持原来的顺序。 */
+export function byRisk(accounts: QuotaView[], model?: string): QuotaView[] {
+	const of = (a: QuotaView) =>
+		model === undefined
+			? a.urgency
+			: mostUrgent(a.windows.filter((w) => covers(w, model)));
+	return accounts.toSorted((a, b) => of(b) - of(a));
+}
+
 /** 加上推算；`lastUsed` 给出某个窗口管的模型最近一次用量，拿不准时不给。 */
 export function viewQuota(
 	a: QuotaAccount,
@@ -45,7 +57,7 @@ export function viewQuota(
 	return {
 		...a,
 		windows,
-		urgency: Math.max(0, ...windows.map((w) => urgency(w.outlook, w.used))),
+		urgency: mostUrgent(windows),
 		nextReset: Math.min(
 			...windows.map((w) =>
 				w.resetsAt && w.resetsAt > now ? w.resetsAt : Infinity,

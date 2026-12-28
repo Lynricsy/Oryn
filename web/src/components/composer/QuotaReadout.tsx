@@ -27,7 +27,7 @@ import {
 	useModelQuota,
 } from "../stats/quota/ReadoutFace";
 import { leadWindow, type Readout } from "../stats/quota/readout";
-import type { QuotaRow, QuotaView } from "../stats/quota/useQuota";
+import { byRisk, type QuotaRow, type QuotaView } from "../stats/quota/useQuota";
 import { CardScroll } from "../ui/CardScroll";
 import { Badge } from "../ui/data";
 import { useModelName } from "./ComposerMeta";
@@ -112,6 +112,9 @@ function Panel({
 }): ReactNode {
 	const { t } = useTranslation();
 	const many = accounts.length > 1;
+	// 知道在用哪个的，那个排第一
+	const using = r.kind === "window" ? r.account : undefined;
+	const list = byRisk(accounts, model);
 	return (
 		<div className="stats-viz flex min-h-0 flex-col text-xs">
 			{r.kind === "accounts" && (
@@ -119,43 +122,45 @@ function Panel({
 			)}
 			{/* 账号多时只滚这一段 */}
 			<CardScroll inset className="divide-y divide-border">
-				{accounts.map((a) => (
-					<section key={a.key} className="py-3 first:pt-0">
-						<div className="flex min-w-0 items-center gap-1.5">
-							<QuotaLogo logo={a.logo} size={14} />
-							{/* 对方自己起的名字可能很长 */}
-							<span
-								className={`font-medium text-fg ${a.logo ? "shrink-0" : "min-w-0 truncate"}`}
-							>
-								{a.name}
-							</span>
-							{a.plan && !a.stale && !a.disabled && <Badge>{a.plan}</Badge>}
-							{many && a.key === last && <Badge>{t("quotaBar.last")}</Badge>}
-							<StateBadge a={a} />
-							<span className="ml-auto shrink-0 pl-1 text-2xs text-faint">
-								<ReadAt a={a} now={now} />
-							</span>
-						</div>
-						{many && a.who && (
-							<p className="mt-0.5 truncate pl-5 text-2xs text-faint">
-								{a.who}
-							</p>
-						)}
-						{!a.disabled && (
-							<Windows
-								a={a}
-								model={model}
-								now={now}
-								lead={
-									r.kind === "window" && r.account.key === a.key
-										? r.window
-										: leadWindow(a, model)
-								}
-								big={!many}
-							/>
-						)}
-					</section>
-				))}
+				{(using ? [using, ...list.filter((a) => a !== using)] : list).map(
+					(a) => (
+						<section key={a.key} className="py-3 first:pt-0">
+							<div className="flex min-w-0 items-center gap-1.5">
+								<QuotaLogo logo={a.logo} size={14} />
+								{/* 对方自己起的名字可能很长 */}
+								<span
+									className={`font-medium text-fg ${a.logo ? "shrink-0" : "min-w-0 truncate"}`}
+								>
+									{a.name}
+								</span>
+								{a.plan && !a.stale && !a.disabled && <Badge>{a.plan}</Badge>}
+								{many && a.key === last && <Badge>{t("quotaBar.last")}</Badge>}
+								<StateBadge a={a} />
+								<span className="ml-auto shrink-0 pl-1 text-2xs text-faint">
+									<ReadAt a={a} now={now} />
+								</span>
+							</div>
+							{many && a.who && (
+								<p className="mt-0.5 truncate pl-5 text-2xs text-faint">
+									{a.who}
+								</p>
+							)}
+							{!a.disabled && (
+								<Windows
+									a={a}
+									model={model}
+									now={now}
+									lead={
+										r.kind === "window" && r.account.key === a.key
+											? r.window
+											: leadWindow(a, model)
+									}
+									big={!many}
+								/>
+							)}
+						</section>
+					),
+				)}
 			</CardScroll>
 			<Link
 				to="/stats/quota"
