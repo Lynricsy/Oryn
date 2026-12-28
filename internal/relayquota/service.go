@@ -298,7 +298,7 @@ func (s *Service) list(ctx context.Context, ps map[string]provider, refresh bool
 // due 判断要不要现在去取。没认出来源的只在配置变了、主人点了刷新（asked）、或上次只是暂时没连上时再认，不反复打扰对方。
 func (s *Service) due(p provider, r db.RelayQuota, age time.Duration, asked bool) bool {
 	mode := modeOf(r)
-	if silent(p, mode) {
+	if silent(p, mode) || revoked(r) {
 		return false
 	}
 	if r.Probed != p.stamp {
@@ -403,6 +403,12 @@ func (s *Service) read(ctx context.Context, p provider) (edited bool, err error)
 		delete(s.observed, p.Key)
 		s.mu.Unlock()
 	}
+	if modeOf(cur) == apigen.RelayQuotaSub2API && got.Error != nil && got.Error.Code == apigen.RelayErrFullAccess {
+		// 存的时候是受限的，后来被改成全权：不留着，等主人换一把
+		if _, err := s.cfg.Vault.Delete(ctx, tokenName(p.Key)); err != nil {
+			return false, err
+		}
+	}
 	old := readingOf(cur)
 	if got.Error != nil && len(old.Accounts) > 0 && (cur.Probed == p.stamp || cur.Probed == "") && keepOld(got.Error.Code) {
 		// 留着上次的数和时刻，只记下这次没读到
@@ -417,6 +423,12 @@ func (s *Service) read(ctx context.Context, p provider) (edited bool, err error)
 // manual 报告地址和令牌是不是主人单独填的。
 func manual(mode apigen.RelayQuotaMode) bool {
 	return mode == apigen.RelayQuotaURL || mode == apigen.RelayQuotaSub2API
+}
+
+// revoked 报告 sub2api 的密钥是不是因为成了全权的已经删掉：没有可问的，留着原因给主人看。
+func revoked(r db.RelayQuota) bool {
+	got := readingOf(r)
+	return modeOf(r) == apigen.RelayQuotaSub2API && got.Error != nil && got.Error.Code == apigen.RelayErrFullAccess
 }
 
 // silent 报告这个供应商是不是不该去问：主人关了，或地址不是主人自己写的。

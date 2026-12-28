@@ -188,6 +188,23 @@ func TestSub2apiConfirmsEveryTime(t *testing.T) {
 			assert.Empty(t, q.Reading.Accounts)
 		}
 	}
+
+	// 全权的不留着：密钥删掉，原因还写着，主人点刷新也不再去问
+	assert.False(t, e.settled("p").HasToken)
+	metas, err := e.vault.List(ctx)
+	require.NoError(t, err)
+	assert.Len(t, metas, 1, "只剩供应商自己的密钥")
+	s.set(func() { s.hits = nil })
+	e.skip(10 * time.Minute)
+	_, err = e.s.List(ctx, true)
+	require.NoError(t, err)
+	q := e.settled("p")
+	assert.Equal(t, apigen.RelayErrFullAccess, q.Reading.Error.Code)
+	assert.Empty(t, s.seen())
+	// 换一把受限的就好了
+	s.set(func() { s.full = false })
+	require.NoError(t, put())
+	assert.Nil(t, e.settled("p").Reading.Error)
 }
 
 func TestSub2apiErrors(t *testing.T) {
