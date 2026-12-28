@@ -54,7 +54,7 @@ export function StateBadge({ a }: { a: QuotaView }): ReactNode {
 export function ReadAt({ a, now }: { a: QuotaView; now: number }): ReactNode {
 	const { t } = useTranslation();
 	if (a.disabled)
-		return (
+		return a.settings === "" ? null : (
 			<Link
 				to={a.settings}
 				className="tap font-medium text-accent text-xs hover:underline"

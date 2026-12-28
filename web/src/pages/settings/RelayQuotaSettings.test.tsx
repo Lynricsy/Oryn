@@ -119,6 +119,44 @@ it("单独地址：先试一下，令牌不留在页面的缓存里，保存带�
 	await waitFor(() => expect(client.getMutationCache().getAll()).toEqual([]));
 });
 
+it("sub2api：地址先填供应商自己的，没有密钥不能存；换来源不带走密钥", async () => {
+	const dialog = await open("relay");
+	fireEvent.click(dialog.getByRole("button", { name: "sub2api" }));
+	expect(dialog.getByLabelText("地址")).toHaveValue(
+		"https://relay.example.com",
+	);
+	expect(dialog.getByRole("button", { name: "保存" })).toBeDisabled();
+	const key = () =>
+		dialog.getByLabelText("限定账号的受限管理密钥", { selector: "input" });
+	const attempt = (v: string) => {
+		fireEvent.change(key(), { target: { value: v } });
+		fireEvent.click(dialog.getByRole("button", { name: "试一下" }));
+	};
+	attempt("admin-0123");
+	expect(await dialog.findByText("不是受限密钥")).toBeVisible();
+	attempt("adm_sc_few");
+	expect(await dialog.findByText("权限不够")).toBeVisible();
+	attempt("adm_sc_401");
+	expect(await dialog.findByText("密钥不对")).toBeVisible();
+	attempt("adm_sc_ok");
+	expect(await dialog.findByText("max-main")).toBeVisible();
+	expect(dialog.queryByText("看设置")).toBeNull();
+	fireEvent.click(dialog.getByRole("button", { name: "单独地址" }));
+	expect(dialog.getByLabelText("令牌")).toHaveValue("");
+	fireEvent.click(dialog.getByRole("button", { name: "sub2api" }));
+	expect(key()).toHaveValue("");
+	attempt("adm_sc_ok");
+	await dialog.findByText("max-main");
+	fireEvent.click(dialog.getByRole("button", { name: "保存" }));
+	await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+	expect(sent.at(-1)?.body).toMatchObject({
+		mode: "sub2api",
+		url: "https://relay.example.com",
+		token: "adm_sc_ok",
+		bindings: { "claude:max-main": ["brand:anthropic"] },
+	});
+});
+
 it("试到一半改了地址：先前那次的结果不算", async () => {
 	const dialog = await open("gemini-home");
 	const real = globalThis.fetch;

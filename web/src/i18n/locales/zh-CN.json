@@ -14484,7 +14484,8 @@
 			"headers": "自动认出",
 			"url": "单独地址",
 			"none": "没有额度",
-			"off": "不显示"
+			"off": "不显示",
+			"sub2api": "sub2api"
 		},
 		"how": {
 			"contract": "/v1/quotas",
@@ -14499,7 +14500,8 @@
 		"mode": {
 			"auto": "自动",
 			"url": "单独地址",
-			"off": "不显示"
+			"off": "不显示",
+			"sub2api": "sub2api"
 		},
 		"try": "试一下",
 		"keySent": "用这个供应商的密钥查，只发给 {{host}}",
@@ -14543,7 +14545,11 @@
 			"blocked_address": "这个地址不能连",
 			"busy": "对方在忙",
 			"status": "对方出错了",
-			"no_key": "读不到供应商的密钥"
+			"no_key": "读不到供应商的密钥",
+			"not_scoped": "不是受限密钥",
+			"full_access": "密钥权限太大",
+			"missing_permission": "权限不够",
+			"no_accounts": "没有订阅账号"
 		},
 		"errorDetail": {
 			"status": "对方返回 {{status}}",
@@ -14551,7 +14557,11 @@
 			"timeout": "等了 10 秒",
 			"too_large": "超过 256 KB",
 			"insecure_url": "公网地址不能用 http",
-			"no_key": "密钥写成了环境变量或命令，只在 orb 里有值"
+			"no_key": "密钥写成了环境变量或命令，只在 orb 里有值",
+			"not_scoped": "要以 adm_sc_ 开头，这把没有发出去",
+			"full_access": "它能管整个 sub2api，换一把限定账号的",
+			"missing_permission": "给密钥勾上「查看账户」和「读取额度」",
+			"no_accounts": "给密钥选上订阅账号所在的分组和账户类型"
 		},
 		"bind": {
 			"for": "用于",
@@ -14571,6 +14581,24 @@
 			"odd": "看不出厂家",
 			"noMatch": "没有找到",
 			"done": "完成"
+		},
+		"sub2api": {
+			"urlHint": "https://sub2api.example.com",
+			"key": "限定账号的受限管理密钥",
+			"keyHint": "adm_sc_…",
+			"make": "在 sub2api 的「管理员访问密钥」里新建。分组和账户类型只选要显示的账号，操作只勾「查看账户」和「读取额度」。",
+			"sent": "密钥只发给 {{host}}。它除了看额度，还能看账号信息、让 sub2api 刷新额度",
+			"scope": "密钥除了看额度，还能看账号信息、让 sub2api 刷新额度",
+			"error": {
+				"unauthorized": "密钥不对",
+				"not_found": "没找到 sub2api",
+				"no_key": "没有密钥"
+			},
+			"errorDetail": {
+				"unauthorized": "填错了，或已停用、过期、限制了 IP",
+				"not_found": "检查地址，或升级 sub2api",
+				"no_key": "重新填一次"
+			}
 		}
 	}
 }
