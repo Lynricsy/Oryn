@@ -4,13 +4,17 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { MockServer } from "../../mock/server";
+import type { SessionState } from "../../omp/types";
+import { getThreadStore, resetThreadStores } from "../../state/stores";
+import { QuotaReadout } from "../composer/QuotaReadout";
 import { ModelPicker } from "./ModelPicker";
 
 const HOUR = 3_600_000;
 let client: QueryClient;
+let server: MockServer;
 
 beforeEach(() => {
-	const server = new MockServer();
+	server = new MockServer();
 	client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	vi.stubGlobal(
 		"fetch",
@@ -45,6 +49,7 @@ beforeEach(() => {
 
 afterEach(() => {
 	client.clear();
+	resetThreadStores();
 	vi.unstubAllGlobals();
 });
 
@@ -70,4 +75,52 @@ it("用完的只写在它管的模型行上；其余的高亮时在详情里看�
 	);
 	fireEvent.mouseMove(row("house-long"));
 	await waitFor(() => expect(screen.queryByTestId("picker-quota")).toBeNull());
+});
+
+it("底部那行和选模型写同一个窗口：两个差不多时都不换", async () => {
+	const T = "T-same-window";
+	getThreadStore(T)
+		.getState()
+		.patchLocal({
+			state: {
+				model: { provider: "relay", id: "claude-sonnet-5", name: "Sonnet" },
+			} as unknown as SessionState,
+		});
+	const account = server.relayQuotas.providers.find(
+		(p) => p.provider === "relay",
+	)?.reading.accounts[0];
+	if (!account) throw new Error("mock 里没有账号");
+	const windows = (five: number, week: number) => [
+		{ windowMs: 5 * HOUR, usedFraction: five, resetsAt: Date.now() + HOUR },
+		{
+			windowMs: 168 * HOUR,
+			usedFraction: week,
+			resetsAt: Date.now() + 2 * HOUR,
+		},
+	];
+	account.windows = windows(0.4, 0.3);
+	render(
+		<QueryClientProvider client={client}>
+			<MemoryRouter>
+				<QuotaReadout threadId={T} />
+				<ModelPicker threadId={T} onPick={() => undefined} />
+			</MemoryRouter>
+		</QueryClientProvider>,
+	);
+	const bottom = await screen.findByTestId("quota-readout");
+	await waitFor(() => expect(row("claude-sonnet-5")).toBeInTheDocument());
+	fireEvent.mouseMove(row("claude-sonnet-5"));
+	const side = await screen.findByTestId("picker-quota");
+	expect(bottom).toHaveTextContent("5小时40%");
+	expect(side).toHaveTextContent("5小时40%");
+	// 7 天多用了一点，还没多到要换
+	account.windows = windows(0.4, 0.45);
+	await client.invalidateQueries({ queryKey: ["relay-quotas"] });
+	await waitFor(() => expect(bottom).toHaveTextContent("5小时40%"));
+	expect(screen.getByTestId("picker-quota")).toHaveTextContent("5小时40%");
+	// 多出一截：一起换
+	account.windows = windows(0.4, 0.6);
+	await client.invalidateQueries({ queryKey: ["relay-quotas"] });
+	await waitFor(() => expect(bottom).toHaveTextContent("7天60%"));
+	expect(screen.getByTestId("picker-quota")).toHaveTextContent("7天60%");
 });

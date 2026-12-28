@@ -55,11 +55,11 @@ import { useBreakpoint } from "../../lib/viewport";
 import { statusText } from "../stats/quota/AccountCard";
 import {
 	Face,
-	type ModelAccounts,
+	type ModelQuota,
 	readoutLabel,
-	useModelAccounts,
+	useModelQuota,
 } from "../stats/quota/ReadoutFace";
-import { type Readout, readoutOf } from "../stats/quota/readout";
+import type { Readout } from "../stats/quota/readout";
 import { Icon } from "../ui/icons";
 import { ModelCatalogFooter } from "../ui/ModelCatalogFooter";
 import { ModelLogo } from "../ui/ModelLogo";
@@ -187,7 +187,10 @@ export function ModelPicker({
 	blocked,
 	foot,
 	aside,
+	threadId,
 }: {
+	/** 在哪条对话里选：额度按它上次用的账号写 */
+	threadId?: string;
 	entries?: readonly PickerEntry[];
 	/** 对象区的标题；缺省「对象」 */
 	entriesLabel?: string;
@@ -238,7 +241,7 @@ export function ModelPicker({
 	const sectionRefs = useRef(new Map<string, HTMLElement>());
 	const query = q.trim();
 
-	const quota = useModelAccounts();
+	const quota = useModelQuota(threadId);
 	const bySelector = useMemo(
 		() => new Map(models.map((m) => [m.selector, m])),
 		[models],
@@ -453,7 +456,7 @@ export function ModelPicker({
 	};
 
 	const readout = (ref: Pick<ModelRef, "provider" | "id"> | undefined) =>
-		ref && readoutOf(quota.accountsOf(ref.provider, ref.id), ref.id);
+		ref && quota.of(ref.provider, ref.id).readout;
 
 	let index = 0;
 	const renderRow = (row: Row) => {
@@ -912,7 +915,7 @@ function Inspector({
 }: {
 	target: PickTarget;
 	model: PickerModel | undefined;
-	quota: ModelAccounts;
+	quota: ModelQuota;
 }): ReactNode {
 	const { t, i18n } = useTranslation();
 	const ref: ModelRef | undefined =
@@ -921,7 +924,7 @@ function Inspector({
 			: target.kind === "entry"
 				? target.entry.model
 				: parseModelInput(target.value);
-	const left = ref && readoutOf(quota.accountsOf(ref.provider, ref.id), ref.id);
+	const left = ref && quota.of(ref.provider, ref.id).readout;
 	const said = left ? readoutLabel(left, quota.now, i18n.language, t) : [];
 	const caps: string[] = [];
 	if (model?.reasoning || (model?.thinking?.length ?? 0) > 0)

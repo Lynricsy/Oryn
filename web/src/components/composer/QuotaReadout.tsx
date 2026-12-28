@@ -1,4 +1,4 @@
-import { memo, type ReactNode, useLayoutEffect, useRef } from "react";
+import { memo, type ReactNode, useLayoutEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import { useRelayQuotaAfterReply } from "../../api/relay-quota-queries";
@@ -22,33 +22,16 @@ import {
 import {
 	Face,
 	INK,
+	noteShown,
 	readoutLabel,
-	useModelAccounts,
+	useModelQuota,
 } from "../stats/quota/ReadoutFace";
-import { leadWindow, type Readout, readoutOf } from "../stats/quota/readout";
+import { leadWindow, type Readout } from "../stats/quota/readout";
 import type { QuotaRow, QuotaView } from "../stats/quota/useQuota";
+import { CardScroll } from "../ui/CardScroll";
 import { Badge } from "../ui/data";
 import { useModelName } from "./ComposerMeta";
 import { HoverReadout } from "./HoverReadout";
-
-/** 管得到当前模型的账号，和上一条回复用的是哪个。 */
-function useModelQuota(threadId: string) {
-	const { model } = useModelName(threadId);
-	const provider = model?.provider ?? "";
-	const id = model?.id ?? "";
-	const { now, accountsOf } = useModelAccounts();
-	const last = useThread(threadId, (s) => lastCredential(s.entries, provider));
-	useRelayQuotaAfterReply(
-		provider,
-		useThread(threadId, (s) => lastReply(s.entries)?.entryId),
-	);
-	return {
-		now,
-		model: id,
-		accounts: accountsOf(provider, id),
-		lastKey: last === undefined ? undefined : `${provider}:${last}`,
-	};
-}
 
 export const QuotaReadout = memo(function QuotaReadout({
 	threadId,
@@ -59,22 +42,19 @@ export const QuotaReadout = memo(function QuotaReadout({
 	onOpen?: () => void;
 }): ReactNode {
 	const { t, i18n } = useTranslation();
-	const { accounts, model, now, lastKey } = useModelQuota(threadId);
-	// 正在写的是哪个窗口：平时两个差不多时不来回换。只影响显示，渲染时读写同一个值也收敛
-	const shown = useRef<{ account: string; window: string } | null>(null);
-	const single = accounts.length === 1 ? accounts[0]?.key : lastKey;
-	const r = readoutOf(
-		accounts,
-		model,
-		lastKey,
-		shown.current?.account === single ? shown.current?.window : undefined,
+	const { model: ref } = useModelName(threadId);
+	const provider = ref?.provider ?? "";
+	const model = ref?.id ?? "";
+	// 换了账号要跟着变
+	useThread(threadId, (s) => lastCredential(s.entries, provider));
+	useRelayQuotaAfterReply(
+		provider,
+		useThread(threadId, (s) => lastReply(s.entries)?.entryId),
 	);
-	const next =
-		r?.kind === "window"
-			? { account: r.account.key, window: r.window.key }
-			: null;
+	const { now, of } = useModelQuota(threadId);
+	const { accounts, lastKey, readout: r } = of(provider, model);
 	useLayoutEffect(() => {
-		shown.current = next;
+		if (r?.kind === "window") noteShown(r.account.key, model, r.window.key);
 	});
 	if (!r) return null;
 	const level = "level" in r ? r.level : "ok";
@@ -138,10 +118,7 @@ function Panel({
 				<p className="mb-2.5 font-medium text-fg">{t("quotaBar.unknown")}</p>
 			)}
 			{/* 账号多时只滚这一段 */}
-			<div
-				data-testid="quota-accounts"
-				className="-mr-3 min-h-0 divide-y divide-border overflow-y-auto overscroll-contain pr-3"
-			>
+			<CardScroll inset className="divide-y divide-border">
 				{accounts.map((a) => (
 					<section key={a.key} className="py-3 first:pt-0">
 						<div className="flex min-w-0 items-center gap-1.5">
@@ -179,7 +156,7 @@ function Panel({
 						)}
 					</section>
 				))}
-			</div>
+			</CardScroll>
 			<Link
 				to="/stats/quota"
 				className="tap block shrink-0 pt-2 text-center font-medium text-muted hover:text-fg"
