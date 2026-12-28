@@ -8319,7 +8319,9 @@
 			"input": "等待你的回答",
 			"error": "线程出错了",
 			"budget": "预算告警"
-		}
+		},
+		"connectAgent": "连接 Agent 账号",
+		"reauthAgent": "重新授权 Agent 账号"
 	},
 	"notifySettings": {
 		"summary": {
@@ -9985,7 +9987,13 @@
 		"reportThread": "打开线程「{{name}}」（{{state}}）",
 		"github": {
 			"event": "GitHub 事件 · {{repo}}#{{number}}",
-			"trigger": "GitHub 触发「{{name}}」· {{repo}}#{{number}}"
+			"trigger": "GitHub 触发「{{name}}」· {{repo}}#{{number}}",
+			"external": "外部内容",
+			"ciFailed": "CI 失败 · {{sha}}",
+			"review": {
+				"approved": "已批准",
+				"changes_requested": "要求修改"
+			}
 		},
 		"confirmation": {
 			"approved": "你批准了：{{what}} · 已完成",
@@ -12086,9 +12094,9 @@
 			"drivers": {
 				"label": "驱动者",
 				"writers": "仅有写权限的人",
-				"writersHint": "仓库 OWNER、MEMBER、COLLABORATOR，或在仓库有 write / admin 权限的人。",
+				"writersHint": "仓库 OWNER、MEMBER、COLLABORATOR，或在仓库有 write / admin 权限的人。issue 或 PR 的作者没有写权限时，线程默认拿不到你的密钥，并需要 Agent 账号。",
 				"writers_and_author": "有写权限的人和作者",
-				"writers_and_authorHint": "在上一档之外，再加上 issue 或 PR 的作者本人。",
+				"writers_and_authorHint": "在上一档之外，再加上 issue 或 PR 的作者本人。作者没有写权限时，线程默认拿不到你的密钥，并需要 Agent 账号。",
 				"anyone": "任何人",
 				"anyoneHint": "任何人都能驱动，按人限流：CONTRIBUTOR 每小时 10 次，其他人每小时 3 次。需要 Agent 账号。"
 			},

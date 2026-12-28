@@ -8319,7 +8319,9 @@
 			"input": "Waiting for your answer",
 			"error": "The thread hit an error",
 			"budget": "Budget alert"
-		}
+		},
+		"connectAgent": "Connect the Agent account",
+		"reauthAgent": "Re-authorize the Agent account"
 	},
 	"notifySettings": {
 		"summary": {
@@ -9985,7 +9987,13 @@
 		"reportThread": "Open thread “{{name}}” ({{state}})",
 		"github": {
 			"event": "GitHub event · {{repo}}#{{number}}",
-			"trigger": "GitHub trigger “{{name}}” · {{repo}}#{{number}}"
+			"trigger": "GitHub trigger “{{name}}” · {{repo}}#{{number}}",
+			"external": "External",
+			"ciFailed": "CI failed · {{sha}}",
+			"review": {
+				"approved": "Approved",
+				"changes_requested": "Changes requested"
+			}
 		},
 		"confirmation": {
 			"approved": "You approved: {{what}} · done",
@@ -12086,9 +12094,9 @@
 			"drivers": {
 				"label": "Drivers",
 				"writers": "People with write access",
-				"writersHint": "OWNER, MEMBER or COLLABORATOR of the repository, or anyone with write or admin permission on it.",
+				"writersHint": "OWNER, MEMBER or COLLABORATOR of the repository, or anyone with write or admin permission on it. If the author of the issue or pull request has no write access, the thread gets none of your secrets by default and needs the Agent account.",
 				"writers_and_author": "Write access and the author",
-				"writers_and_authorHint": "Everyone above, plus the author of the issue or pull request.",
+				"writers_and_authorHint": "Everyone above, plus the author of the issue or pull request. If the author has no write access, the thread gets none of your secrets by default and needs the Agent account.",
 				"anyone": "Anyone",
 				"anyoneHint": "Anyone can drive it, rate limited per person: CONTRIBUTOR 10 times an hour, everyone else 3. Needs the agent account."
 			},
