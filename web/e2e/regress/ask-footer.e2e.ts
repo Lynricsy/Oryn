@@ -729,18 +729,39 @@ for (const [who, { thread, multi, gate }] of Object.entries(TALKS))
 			if (!top) throw new Error("没有输入坞");
 			await page.mouse.click(top.x + 4, top.y - 14);
 			await page.mouse.move(top.x + top.width / 2, top.y - 14);
-			const before = await talk.evaluate((el) => el.scrollTop);
+			// 看画面本身走了多少：上面的图片这时才加载，scrollTop 会跟着补，数字不一定变小
+			const look = () =>
+				talk.evaluate((el) => {
+					const rows = [...el.querySelectorAll<HTMLElement>("[data-index]")];
+					const last = rows.reduce((a, b) =>
+						Number(b.dataset.index) > Number(a.dataset.index) ? b : a,
+					);
+					return {
+						last: last.getBoundingClientRect().top,
+						atTop: el.scrollTop <= 1,
+					};
+				});
+			const before = (await look()).last;
+			let turned = 0;
 			// 像人一样接着拨，收起为止：机器忙时单独一格可能迟到，不算在翻
 			await expect
 				.poll(async () => {
 					await page.mouse.wheel(0, -80);
+					turned += 80;
 					return tray.getAttribute("data-cards");
 				})
 				.toBe("folded");
 			await expect(card).toBeHidden();
+			// 翻多少走多少；对话短，翻到最顶上就没得走了
 			await expect
-				.poll(() => talk.evaluate((el) => el.scrollTop))
-				.toBeLessThan(before);
+				.poll(async () => {
+					const { last, atTop } = await look();
+					const moved = last - before;
+					if (moved > turned + 2) return `多走了 ${moved - turned}`;
+					if (moved >= turned - 2 || (atTop && moved > 0)) return "";
+					return `拨了 ${turned}，只走了 ${moved}`;
+				})
+				.toBe("");
 			await expect.poll(() => talkShown(page)).toBeGreaterThan(height * 0.4);
 			await tray.getByRole("button", { name: "去回答" }).click();
 			await expect(card).toBeVisible();

@@ -278,6 +278,7 @@ export const Composer = memo(function Composer({
 	coordinator = false,
 	space,
 	dropHandledByParent = false,
+	onSent,
 	mainline = false,
 	line: lineMode = false,
 	folded = false,
@@ -291,6 +292,8 @@ export const Composer = memo(function Composer({
 	space?: Schemas["Space"];
 	/** Bot 主线：模型与思考档位在页头的 Bot 菜单里，输入坞不放模型胶囊与页脚读数 */
 	mainline?: boolean;
+	/** 发出一条新消息（不含引导、排队与旁问）：对话回到最底下 */
+	onSent?: () => void;
 	/** 手机上没在写时收成一行：附件、输入框、模型标、发送；其余展开后才有 */
 	line?: boolean;
 	/** 往上翻历史时：连主线的常用语也收起 */
@@ -1494,10 +1497,18 @@ export const Composer = memo(function Composer({
 					: undefined;
 			// 在 reset 清空附件之前定下时限。agent 没就绪时消息已由服务端落库、就绪后照样下发，唤醒再慢也不当成失败放回来
 			const timeout = sendTimeout(bubble && SWAP_HOLD_TIMEOUT_MS);
+			// 等保存、等应答的这会儿可能已经换了线程
+			const toEnd = () => {
+				if (composerMounted(threadId)) onSent?.();
+			};
 			if (bubble === undefined) {
-				if (await deliver(frame, timeout)) takeSent(sent, marker);
+				if (await deliver(frame, timeout)) {
+					takeSent(sent, marker);
+					toEnd();
+				}
 				return;
 			}
+			toEnd();
 			// 草稿离开输入区后，在途标记不再拦重复提交（再输入同样的文字是新的一条）
 			takeSent(sent, marker);
 			try {

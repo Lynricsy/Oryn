@@ -2450,7 +2450,8 @@ describe("行测高不逐行强制布局", () => {
 		await act(() => new Promise((res) => setTimeout(res, 200)));
 		const before = rowsInDom(el);
 		expect(before).toContain("E501");
-		fireEvent.click(screen.getByRole("button", { name: "加载更早的消息" }));
+		// 翻到顶就自动加载
+		expect(onLoadEarlier).toHaveBeenCalledTimes(1);
 		model.forced = 0;
 		r.rerender(tree([...range(1, 500), ...later], { onLoadEarlier }));
 		const after = rowsInDom(el);
