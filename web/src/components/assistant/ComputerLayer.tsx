@@ -302,6 +302,7 @@ export default function ComputerLayer({
 						}
 						rail={{
 							computer: true,
+							title: name,
 							fill: big,
 							onBig: setBig,
 							screens: screens && (

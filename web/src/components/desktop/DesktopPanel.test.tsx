@@ -461,13 +461,19 @@ describe("DesktopPanel 工具条与浏览器", () => {
 		const { threadId } = setup(READY);
 		mount(threadId);
 		act(() => last().h.onStatus("connected"));
-		pick(i18n.t("deskPanel.toWatch"));
+		pick(i18n.t("deskPanel.watching"));
 		expect(last().setViewOnly).toHaveBeenLastCalledWith(true);
 		expect(localStorage.getItem("oryn.desktop.control")).toBe("0");
 		expect(screen.getByTestId("desktop-watching")).toHaveTextContent(
 			i18n.t("deskPanel.watching"),
 		);
-		pick(i18n.t("deskPanel.toControl"));
+		// 拨开关不关菜单：就地看得到结果
+		const row = screen.getByRole("menuitemcheckbox", {
+			name: i18n.t("deskPanel.watching"),
+		});
+		expect(row).toHaveAttribute("aria-checked", "true");
+		fireEvent.click(row);
+		expect(row).toHaveAttribute("aria-checked", "false");
 		expect(last().setViewOnly).toHaveBeenLastCalledWith(false);
 	});
 
@@ -1353,7 +1359,13 @@ describe("DesktopPanel 控制状态", () => {
 		mount(threadId);
 		act(() => last().h.onStatus("connected"));
 		expect(last().setViewOnly).toHaveBeenLastCalledWith(true);
-		pick(i18n.t("deskPanel.toControl"));
+		pick(i18n.t("deskPanel.watching"));
+		// 点得到，也说得出为什么改不了
+		expect(screen.getByTestId("action-why")).toHaveTextContent(
+			i18n.t("deskPanel.watchLocked", {
+				action: i18n.t("deskPanel.control.take"),
+			}),
+		);
 		expect(last().setViewOnly).toHaveBeenLastCalledWith(true);
 		expect(screen.getByTestId("desktop-who")).toHaveTextContent(
 			i18n.t("deskPanel.control.agentPill"),
@@ -1866,10 +1878,12 @@ describe("手机上放大", () => {
 		fireEvent.click(screen.getByTestId("desktop-more"));
 		const sheet = screen.getByTestId("desktop-sheet");
 		expect(sheet).toHaveTextContent(i18n.t("deskPanel.profile.title"));
-		fireEvent.click(within(sheet).getByTestId("desktop-sheet-control"));
+		const watch = within(sheet).getByRole("switch", {
+			name: i18n.t("deskPanel.watching"),
+		});
+		fireEvent.click(watch);
 		expect(uiStore.getState().desktopControl).toBe(false);
-		expect(screen.queryByTestId("desktop-sheet")).toBeNull();
-		fireEvent.click(screen.getByTestId("desktop-more"));
+		expect(watch).toHaveAttribute("aria-checked", "true");
 		fireEvent.click(screen.getByTestId("desktop-sheet-clipboard"));
 		expect(
 			screen.getByRole("dialog", { name: i18n.t("deskPanel.clip.title") }),

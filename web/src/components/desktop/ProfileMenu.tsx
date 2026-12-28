@@ -278,6 +278,7 @@ export function ProfileMenu({
 	onSave,
 	saving,
 	iconOnly = false,
+	card = false,
 }: {
 	orbId: string;
 	current: OrbDesktopProfile | undefined;
@@ -289,6 +290,8 @@ export function ProfileMenu({
 	saving: boolean;
 	/** 触发钮只有头像，名字在悬停提示里 */
 	iconOnly?: boolean;
+	/** 触发钮是一整张卡（手机「更多」面板里） */
+	card?: boolean;
 }): ReactNode {
 	const { t } = useTranslation();
 	const navigate = useNavigate();
@@ -477,8 +480,8 @@ export function ProfileMenu({
 	return (
 		<>
 			<Menu
-				align="left"
-				className="min-w-0 shrink"
+				align={card ? "right" : "left"}
+				className={card ? "h-full" : "min-w-0 shrink"}
 				items={items}
 				header={
 					<>
@@ -490,43 +493,84 @@ export function ProfileMenu({
 						{proxy && <EgressLine proxy={proxy} />}
 					</>
 				}
-				trigger={(p) => (
-					<button
-						type="button"
-						data-testid="desktop-profile-menu"
-						aria-label={t("deskPanel.menu.label", { name: label })}
-						title={t("deskPanel.menu.label", { name: label })}
-						disabled={choice.pending}
-						className={`inline-flex h-7 min-w-0 max-w-full items-center rounded-md text-xs ${iconOnly ? "relative w-7 shrink-0 justify-center" : "gap-1.5 px-2"} transition-colors duration-150 hover:bg-hover hover:text-fg disabled:opacity-50 ${p["aria-expanded"] ? "bg-active text-fg" : "text-muted"}`}
-						{...p}
-					>
-						{current ? (
-							<ProfileAvatar profile={listed ?? current} size={16} />
-						) : (
-							<Icon name="browser" size={14} className="shrink-0" />
-						)}
-						{!iconOnly && <span className="min-w-0 truncate">{label}</span>}
-						{proxy?.supported && proxy.error && (
-							<span
-								data-testid="desktop-egress-error"
-								title={t("deskPanel.egress.failed", {
-									reason: egressErrorText(proxy.error, t),
-								})}
-								className={`h-1.5 w-1.5 shrink-0 rounded-full bg-err ${iconOnly ? "absolute top-1 right-1" : ""}`}
-							/>
-						)}
-						{current?.mode === "readonly" && !iconOnly && (
-							<Badge>{t("deskPanel.profile.readonlyShort")}</Badge>
-						)}
-						{!iconOnly && (
-							<Icon
-								name="chevronDown"
-								size={11}
-								className="shrink-0 text-faint"
-							/>
-						)}
-					</button>
-				)}
+				trigger={(p) =>
+					card ? (
+						<button
+							type="button"
+							data-testid="desktop-sheet-profile"
+							disabled={choice.pending}
+							className="act-hero-btn disabled:opacity-50"
+							{...p}
+						>
+							{current ? (
+								<ProfileAvatar profile={listed ?? current} size={40} />
+							) : (
+								<span className="grid size-10 shrink-0 place-items-center rounded-full bg-[var(--act-tile)] text-muted">
+									<Icon name="browser" size={20} aria-hidden />
+								</span>
+							)}
+							<span className="min-w-0 flex-1">
+								<span className="flex min-w-0 items-center gap-1.5 text-muted text-xs">
+									{t("deskPanel.profile.title")}
+									{proxy?.supported && proxy.error && (
+										<span
+											data-testid="desktop-egress-error"
+											title={t("deskPanel.egress.failed", {
+												reason: egressErrorText(proxy.error, t),
+											})}
+											className="h-1.5 w-1.5 shrink-0 rounded-full bg-err"
+										/>
+									)}
+								</span>
+								<span className="flex min-w-0 items-center gap-1.5 font-semibold text-fg text-sm">
+									<span className="truncate">{label}</span>
+									{current?.mode === "readonly" && (
+										<Badge>{t("deskPanel.profile.readonlyShort")}</Badge>
+									)}
+								</span>
+							</span>
+							<span className="grid size-7 shrink-0 place-items-center rounded-full bg-[var(--act-tile)] text-muted">
+								<Icon name="chevronDown" size={13} aria-hidden />
+							</span>
+						</button>
+					) : (
+						<button
+							type="button"
+							data-testid="desktop-profile-menu"
+							aria-label={t("deskPanel.menu.label", { name: label })}
+							title={t("deskPanel.menu.label", { name: label })}
+							disabled={choice.pending}
+							className={`inline-flex h-7 min-w-0 max-w-full items-center rounded-md text-xs ${iconOnly ? "relative w-7 shrink-0 justify-center" : "gap-1.5 px-2"} transition-colors duration-150 hover:bg-hover hover:text-fg disabled:opacity-50 ${p["aria-expanded"] ? "bg-active text-fg" : "text-muted"}`}
+							{...p}
+						>
+							{current ? (
+								<ProfileAvatar profile={listed ?? current} size={16} />
+							) : (
+								<Icon name="browser" size={14} className="shrink-0" />
+							)}
+							{!iconOnly && <span className="min-w-0 truncate">{label}</span>}
+							{proxy?.supported && proxy.error && (
+								<span
+									data-testid="desktop-egress-error"
+									title={t("deskPanel.egress.failed", {
+										reason: egressErrorText(proxy.error, t),
+									})}
+									className={`h-1.5 w-1.5 shrink-0 rounded-full bg-err ${iconOnly ? "absolute top-1 right-1" : ""}`}
+								/>
+							)}
+							{current?.mode === "readonly" && !iconOnly && (
+								<Badge>{t("deskPanel.profile.readonlyShort")}</Badge>
+							)}
+							{!iconOnly && (
+								<Icon
+									name="chevronDown"
+									size={11}
+									className="shrink-0 text-faint"
+								/>
+							)}
+						</button>
+					)
+				}
 			/>
 			{dialog === "create" && (
 				<ProfileCreateDialog
