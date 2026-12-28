@@ -221,8 +221,15 @@ for (const input of ["滚轮", "触控板", "手指"] as const) {
 		await stream(page, WORK);
 		await following(page);
 		await up(page, input, 24);
-		await page.waitForTimeout(150);
-		const { top } = await place(page);
+		// 机器慢时最后一格可能还没滚完，停稳了再记
+		let { top } = await place(page);
+		for (let still = 0; still < 5; ) {
+			await page.waitForTimeout(100);
+			const now = (await place(page)).top;
+			still = Math.abs(now - top) < 1 ? still + 1 : 0;
+			top = now;
+		}
+		expect(await fromEnd(page), "被拉回底部了").toBeGreaterThan(8);
 		await grows(page, 200);
 		expect(Math.abs((await place(page)).top - top)).toBeLessThan(3);
 		await page.getByRole("button", { name: "回到底部" }).click();
@@ -351,6 +358,32 @@ test("只拨一格就停手，图片这时才撑高：卡片收起后不弹回�
 	await open(page, SPACE, true);
 	await page.mouse.wheel(0, -80);
 	await staysFolded(page);
+});
+
+test("跟随刚往下补了一截就往上翻，两段并成一次滚动：卡片照样收起，不拉回底部", async ({
+	page,
+	isMobile,
+}) => {
+	test.skip(isMobile, "滚轮只在电脑上");
+	await open(page, SPACE, true);
+	const net = await scroller(page).evaluate(async (el) => {
+		const from = el.scrollTop;
+		const more = document.createElement("div");
+		more.style.height = "400px";
+		[...el.querySelectorAll("[data-index]")].at(-1)?.append(more);
+		// 出完一帧再看：跟随这一帧写的位置，滚动事件要到下一帧才报
+		for (let i = 0; i < 200 && el.scrollTop < from + 45; i++)
+			await new Promise((ok) => requestAnimationFrame(() => setTimeout(ok, 0)));
+		const top = el.scrollTop;
+		el.querySelector("[data-index]")?.dispatchEvent(
+			new WheelEvent("wheel", { deltaY: -40, bubbles: true }),
+		);
+		el.scrollTop -= 40;
+		return top - 40 - from;
+	});
+	expect(net, "两段合起来应当仍是往下").toBeGreaterThan(0);
+	await staysFolded(page);
+	expect(await fromEnd(page)).toBeGreaterThan(30);
 });
 
 test("翻开停手，agent 接着输出：卡片不弹回来，画面不动", async ({

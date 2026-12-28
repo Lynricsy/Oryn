@@ -1595,6 +1595,8 @@ export const Transcript = memo(function Transcript({
 	// 最后一次操作是往上翻，之后程序还没动过位置：此时画面往上走就是主人翻的，隔多久都算。
 	// 机器忙时滚动事件会晚到，只看 intentUntil 会把它当成程序在滚，又拉回底部、卡片也不收
 	const pulling = useRef(false);
+	/** 跟随写到的位置，滚动事件还没报。主人这时往上翻，两段会并成一个事件，要从这里算起 */
+	const wrote = useRef(0);
 	/** 往上翻之后跟随已经让了几帧：等晚到的滚动事件，数画面不数时间，机器越慢等得越久 */
 	const yielded = useRef(0);
 	const lastTop = useRef(0);
@@ -1658,8 +1660,10 @@ export const Transcript = memo(function Transcript({
 			const from = el?.scrollTop ?? 0;
 			elementScroll(offset, options, v);
 			// 补位置（含总高跟上后的补写）不带 behavior，跳到某一行的都带
-			if (el && options.behavior === undefined)
+			if (el && options.behavior === undefined) {
 				lastTop.current += el.scrollTop - from;
+				wrote.current += el.scrollTop - from;
+			}
 		},
 		overscan: deferOverscan ? (initialRect ? 1 : 0) : OVERSCAN,
 		paddingStart: insetTop + (hasEarlier ? EARLIER_H : 0),
@@ -1829,9 +1833,13 @@ export const Transcript = memo(function Transcript({
 				glide.current = 0;
 				pulling.current = false;
 				el.scrollTop = el.scrollHeight;
+				wrote.current = el.scrollTop;
 				return;
 			}
-			if (left > view) el.scrollTop = el.scrollHeight - view * (1 + JUMP_LEAD);
+			if (left > view) {
+				el.scrollTop = el.scrollHeight - view * (1 + JUMP_LEAD);
+				wrote.current = el.scrollTop;
+			}
 			if (glide.current) return;
 			let last = performance.now();
 			let shown = last;
@@ -1877,6 +1885,7 @@ export const Transcript = memo(function Transcript({
 				// 每步至少 1px（小数滚动位置会被取整到设备像素，太小的步子走不动）
 				el.scrollTop =
 					rest - step < 1 ? el.scrollHeight : el.scrollTop + Math.max(1, step);
+				wrote.current = el.scrollTop;
 				glide.current = requestAnimationFrame(tick);
 			};
 			glide.current = requestAnimationFrame(tick);
@@ -2000,7 +2009,12 @@ export const Transcript = memo(function Transcript({
 		const now = performance.now();
 		lastScrollAt.current = now;
 		const max = el.scrollHeight - el.clientHeight;
-		const delta = top - lastTop.current;
+		const delta =
+			top -
+			(pulling.current
+				? Math.max(lastTop.current, wrote.current)
+				: lastTop.current);
+		wrote.current = 0;
 		const movedUp = delta < -1;
 		lastTop.current = top;
 		lastMax.current = max;
