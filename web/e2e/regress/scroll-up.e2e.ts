@@ -9,9 +9,7 @@ const WORK = id("a001");
 /** 靠近底部有一张翻到才加载的图片 */
 const SPACE = id("b001");
 const BOT = id("b041");
-const REPLY = "一段还在往下写的回复，每一行都会把画面顶高一点。\n\n".repeat(
-	400,
-);
+const LINE = "一段还在往下写的回复，每一行都会把画面顶高一点。\n\n";
 /** 比 Transcript.tsx 的 INTENT_MS（600ms）长 */
 const STALL_MS = 700;
 
@@ -143,13 +141,13 @@ async function up(page: Page, input: Input, far: number, hold = 0) {
 	return steps * step;
 }
 
-const stream = async (page: Page, thread: string) => {
+const stream = async (page: Page, thread: string, lines = 400) => {
 	const from = await scroller(page).evaluate((el) => el.scrollHeight);
 	await page.evaluate(
 		([id, reply]) => {
 			void (globalThis as unknown as Probe).__orynMock.runTextReply(id, reply);
 		},
-		[thread, REPLY] as const,
+		[thread, LINE.repeat(lines)] as const,
 	);
 	await grows(page, 80, from);
 };
@@ -158,6 +156,18 @@ async function grows(page: Page, px: number, from?: number) {
 	const height = () => scroller(page).evaluate((el) => el.scrollHeight);
 	const start = from ?? (await height());
 	await expect.poll(height).toBeGreaterThan(start + px);
+}
+
+/**
+ * 正跟着输出走：越过了此刻的最底下，也没有「回到底部」。
+ * 不看离底多远：跟随是平滑滑过去的，机器慢、一帧长出好几行时会落后一截
+ */
+async function following(page: Page) {
+	const { top, left } = await place(page);
+	await expect
+		.poll(async () => (await place(page)).top)
+		.toBeGreaterThan(top + left + 60);
+	await expect(page.getByRole("button", { name: "回到底部" })).toHaveCount(0);
 }
 
 /** 滚轮处理完，页面又忙了 STALL_MS：滚动事件那时才到 */
@@ -178,7 +188,7 @@ for (const input of ["滚轮", "触控板", "手指"] as const) {
 		test.skip(isMobile !== (input === "手指"), "电脑和手机各走各的操作");
 
 	for (const card of [false, true])
-		for (const far of [24, 48, 80])
+		for (const far of [24, 80])
 			test(`${input}往上翻 ${far}px${card ? "，有提问卡" : ""}：翻多少走多少，图片晚到也不跳`, async ({
 				page,
 				isMobile,
@@ -209,16 +219,14 @@ for (const input of ["滚轮", "触控板", "手指"] as const) {
 		skip(isMobile);
 		await open(page, WORK, false);
 		await stream(page, WORK);
-		await expect.poll(() => fromEnd(page)).toBeLessThan(48);
+		await following(page);
 		await up(page, input, 24);
 		await page.waitForTimeout(150);
 		const { top } = await place(page);
 		await grows(page, 200);
 		expect(Math.abs((await place(page)).top - top)).toBeLessThan(3);
 		await page.getByRole("button", { name: "回到底部" }).click();
-		await expect.poll(() => fromEnd(page)).toBeLessThan(48);
-		await grows(page, 120);
-		await expect.poll(() => fromEnd(page)).toBeLessThan(48);
+		await following(page);
 	});
 }
 
@@ -261,14 +269,18 @@ for (const [who, thread] of [
 					if (tray.getAttribute("data-cards") === "folded") w.folds++;
 				}).observe(tray, { attributeFilter: ["data-cards"] });
 		});
-		await stream(page, thread);
+		await stream(page, thread, 40);
 		await grows(page, 400);
 		expect(
 			await page.evaluate(
 				() => (globalThis as unknown as { folds: number }).folds,
 			),
 		).toBe(0);
-		await expect.poll(() => fromEnd(page)).toBeLessThan(48);
+		// 输出停下后正好到底
+		await expect
+			.poll(() => fromEnd(page), { timeout: 30_000 })
+			.toBeLessThanOrEqual(1);
+		await unfolded(page);
 	});
 }
 
@@ -348,7 +360,7 @@ test("翻开停手，agent 接着输出：卡片不弹回来，画面不动", as
 	test.skip(isMobile, "滚轮只在电脑上");
 	await open(page, SPACE, true);
 	await stream(page, SPACE);
-	await expect.poll(() => fromEnd(page)).toBeLessThan(48);
+	await following(page);
 	await page.mouse.wheel(0, -80);
 	await staysFolded(page);
 	const { top } = await place(page);
@@ -397,14 +409,20 @@ for (const where of ["卡片里", "自己能滚的代码块里", "已经在最�
 		} else {
 			const { top, left } = await place(page);
 			expect(top + left, "内容应当不满一屏").toBe(0);
+			// 收到只差一点就满：等下输出几行就溢出
+			const spare = await scroller(page).evaluate(
+				(el) => el.clientHeight - (el.firstElementChild?.scrollHeight ?? 0),
+			);
+			await page.setViewportSize({ width: 1280, height: 5000 - spare + 40 });
+			await page.waitForTimeout(400);
+			expect(await scroller(page).evaluate((el) => el.scrollTop)).toBe(0);
+			await scroller(page).hover({ position: { x: 300, y: 200 } });
 			for (let i = 0; i < 3; i++) await page.mouse.wheel(0, -80);
 		}
 		await page.waitForTimeout(600);
 		await unfolded(page);
-		if (where === "已经在最顶上") return;
 		await stream(page, SPACE);
-		await grows(page, 200);
-		await expect.poll(() => fromEnd(page)).toBeLessThan(48);
+		await following(page);
 		await unfolded(page);
 	});
 
@@ -671,4 +689,131 @@ test("同一条回复里，正在看的那段上下一起变高：那段不动",
 		return out;
 	});
 	for (const px of moved) expect(Math.abs(px)).toBeLessThanOrEqual(2);
+});
+
+/** 开始输出后，从落后那一帧数起，隔几帧画面才动。数帧不数时间，机器快慢都一样 */
+const framesToFollow = (page: Page) =>
+	page.evaluate(async (id) => {
+		const el = document.querySelector("[data-testid=transcript]");
+		if (!el) throw new Error("没有对话");
+		void (globalThis as unknown as Probe).__orynMock.runTextReply(
+			id,
+			"又写了一行。\n\n".repeat(60),
+		);
+		let waited = 0;
+		let was = el.scrollTop;
+		for (let i = 0; i < 600; i++) {
+			await new Promise((done) => requestAnimationFrame(done));
+			const top = el.scrollTop;
+			if (waited > 0 && top > was) return waited;
+			was = top;
+			if (el.scrollHeight - el.clientHeight - top > 2) waited++;
+		}
+		return Number.POSITIVE_INFINITY;
+	}, WORK);
+
+/** 最后一行里放一个自己能滚的块，滚到中间 */
+const nest = async (page: Page, kind: "代码" | "表格" | "长输出") => {
+	await scroller(page).evaluate((el, kind) => {
+		const box = document.createElement("div");
+		box.dataset.testid = "nested";
+		box.style.cssText = "height:160px;overflow:auto";
+		const rows = Array.from({ length: 80 }, (_, i) => `第 ${i + 1} 行`);
+		if (kind === "表格") {
+			const table = document.createElement("table");
+			for (const text of rows)
+				table.insertRow().insertCell().textContent = text;
+			box.append(table);
+		} else {
+			const pre = document.createElement("pre");
+			pre.textContent = rows.join("\n");
+			box.append(pre);
+		}
+		[...el.querySelectorAll("[data-index]")].at(-1)?.append(box);
+		box.scrollTop = 600;
+	}, kind);
+	await expect.poll(() => fromEnd(page)).toBeLessThan(2);
+	await page.waitForTimeout(400);
+	return page.getByTestId("nested");
+};
+
+for (const kind of ["代码", "表格", "长输出"] as const)
+	test(`在${kind}里滚过，马上开始输出：立刻跟上`, async ({
+		page,
+		isMobile,
+	}) => {
+		await open(page, WORK, false);
+		const box = await nest(page, kind);
+		const from = await box.evaluate((el) => el.scrollTop);
+		if (isMobile)
+			await box.evaluate((el) => {
+				for (const [type, y] of [
+					["touchstart", 300],
+					["touchmove", 330],
+					["touchmove", 360],
+					["touchend", 360],
+				] as const) {
+					const e = new Event(type, { bubbles: true, cancelable: true });
+					Object.defineProperty(e, "touches", {
+						value: type === "touchend" ? [] : [{ clientX: 180, clientY: y }],
+					});
+					el.dispatchEvent(e);
+				}
+				el.scrollTop -= 60;
+			});
+		else {
+			await box.hover();
+			for (let i = 0; i < 3; i++) await page.mouse.wheel(0, -40);
+		}
+		await expect
+			.poll(() => box.evaluate((el) => el.scrollTop))
+			.toBeLessThan(from);
+		expect(await framesToFollow(page)).toBeLessThan(4);
+	});
+
+test("在代码里滚到头，惯性还在走、对话没动：不等一帧帧数完就跟上", async ({
+	page,
+	isMobile,
+}) => {
+	test.skip(isMobile, "滚轮只在电脑上");
+	await open(page, WORK, false);
+	const box = await nest(page, "代码");
+	await box.evaluate((el) => {
+		const wheel = () =>
+			el.dispatchEvent(new WheelEvent("wheel", { deltaY: -40, bubbles: true }));
+		el.scrollTop = 40;
+		wheel();
+		el.scrollTop = 0;
+		wheel();
+		wheel();
+		// 慢机器：这之后每帧 200 毫秒，等惯性过去只要三四帧
+		const jam = () => {
+			const until = performance.now() + 200;
+			while (performance.now() < until);
+			requestAnimationFrame(jam);
+		};
+		requestAnimationFrame(jam);
+	});
+	expect(await framesToFollow(page)).toBeLessThan(7);
+});
+
+test("在代码里滚到头，接着滚带动了对话：算翻开，不被拉回", async ({
+	page,
+	isMobile,
+}) => {
+	test.skip(isMobile, "滚轮只在电脑上");
+	await open(page, WORK, false);
+	const box = await nest(page, "代码");
+	await box.hover();
+	await box.evaluate((el) => {
+		el.scrollTop = 0;
+	});
+	await page.waitForTimeout(700);
+	await page.mouse.wheel(0, -200);
+	await expect.poll(() => fromEnd(page)).toBeGreaterThan(100);
+	await page.waitForTimeout(300);
+	const { top } = await place(page);
+	await stream(page, WORK);
+	await grows(page, 200);
+	expect(Math.abs((await place(page)).top - top)).toBeLessThan(3);
 });

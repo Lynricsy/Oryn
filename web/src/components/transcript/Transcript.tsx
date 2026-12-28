@@ -204,6 +204,8 @@ const REVEAL_MS = 2400;
 const REVEAL_TRIES = 30;
 /** 跟随新内容的平滑滚动：指数逼近的时间常数（ms），约 3τ 追平；流式增长读起来是连续的滑动而不是逐行跳。 */
 const FOLLOW_TAU = 90;
+/** 隔得比这短的滚轮是同一次滑动 */
+const WHEEL_GAP_MS = 500;
 /** 主人刚往上翻，跟随先让这么多帧 */
 const YIELD_FRAMES = 10;
 /** 「回到底部」从很远处出发时先跳到离底 (1 + JUMP_LEAD) 屏处，再滑完最后一段。 */
@@ -947,6 +949,30 @@ function TurnHead({
 			)}
 		</div>
 	);
+}
+
+/**
+ * 这一下会不会翻动对话 `talk`。经过的块（代码、表格、长输出）自己还能往那边滚，就归它；
+ * 滚到头了才轮到外面。对话不满一屏时翻不动
+ */
+function movesTalk(
+	talk: HTMLElement,
+	from: EventTarget | null,
+	dir: "up" | "down",
+): boolean {
+	for (
+		let at = from instanceof Element ? from : null;
+		at && at !== talk;
+		at = at.parentElement
+	) {
+		const range = at.scrollHeight - at.clientHeight;
+		if (range <= 1) continue;
+		const { overflowY, overscrollBehaviorY } = getComputedStyle(at);
+		if (overflowY !== "auto" && overflowY !== "scroll") continue;
+		const room = dir === "up" ? at.scrollTop : range - at.scrollTop;
+		if (room >= 1 || overscrollBehaviorY !== "auto") return false;
+	}
+	return talk.scrollHeight - talk.clientHeight > 1;
 }
 
 /** 离行首多远。按排版位置算，不受展开收起动画的位移影响 */
@@ -2067,13 +2093,30 @@ export const Transcript = memo(function Transcript({
 			forwardUntil.current = performance.now() + INTENT_MS;
 			pulling.current = false;
 		};
+		/** 上一次滚轮归里面的块的时刻 */
+		let blockAt = Number.NEGATIVE_INFINITY;
 		const onWheel = (e: WheelEvent) => {
-			if (e.deltaY < 0) markUp();
-			else if (e.deltaY > 0) markDown();
+			if (e.deltaY === 0) return;
+			const dir = e.deltaY < 0 ? "up" : "down";
+			if (!movesTalk(el, e.target, dir)) {
+				blockAt = e.timeStamp;
+				return;
+			}
+			if (dir === "up") markUp();
+			else markDown();
+			// 在块里滚到头，惯性还在走：浏览器多半不会接着滚对话，不让跟随一帧帧地等。
+			// 真带动了对话，滚动事件在 INTENT_MS 内到，照样算翻开
+			if (e.timeStamp - blockAt < WHEEL_GAP_MS) {
+				blockAt = e.timeStamp;
+				pulling.current = false;
+			}
 		};
 		const onKey = (e: KeyboardEvent) => {
-			if (UP_KEYS[e.key] || (e.key === " " && e.shiftKey)) markUp();
-			else if (DOWN_KEYS[e.key] || e.key === " ") markDown();
+			if (UP_KEYS[e.key] || (e.key === " " && e.shiftKey)) {
+				if (movesTalk(el, e.target, "up")) markUp();
+			} else if (DOWN_KEYS[e.key] || e.key === " ") {
+				if (movesTalk(el, e.target, "down")) markDown();
+			}
 		};
 		const onPageKey = (e: KeyboardEvent) => {
 			const at = e.target;
@@ -2082,9 +2125,12 @@ export const Transcript = memo(function Transcript({
 			if (at === document.body || (at instanceof Node && el.contains(at)))
 				onKey(e);
 		};
+		// 一次手势归谁滚，浏览器在第一下就定了，中途滚到头也不换
+		let ours: boolean | null = null;
 		const onTouchStart = (e: TouchEvent) => {
 			touchY.current = e.touches[0]?.clientY ?? null;
 			touching.current = true;
+			ours = null;
 			pullUntil.current = 0;
 			// 跟随刚写的位置可能还没报滚动事件：从按下的地方算起，否则那一段会抵掉往上翻的距离
 			lastTop.current = el.scrollTop;
@@ -2098,10 +2144,13 @@ export const Transcript = memo(function Transcript({
 			const y = e.touches[0]?.clientY;
 			if (y === undefined) return;
 			// 手指往下拖 = 内容往上翻；手指往上推 = 往下翻
-			if (touchY.current !== null && y > touchY.current + 2) {
+			const moved = touchY.current === null ? 0 : y - touchY.current;
+			if (Math.abs(moved) > 2)
+				ours ??= movesTalk(el, e.target, moved > 0 ? "up" : "down");
+			if (ours && moved > 2) {
 				markUp();
 				pullUntil.current = Number.POSITIVE_INFINITY;
-			} else if (touchY.current !== null && y < touchY.current - 2) {
+			} else if (ours && moved < -2) {
 				markDown();
 				pullUntil.current = 0;
 			}
