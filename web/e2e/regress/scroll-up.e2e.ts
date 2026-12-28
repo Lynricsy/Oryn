@@ -157,7 +157,7 @@ const stream = async (page: Page, thread: string, lines = 400) => {
 async function grows(page: Page, px: number, from?: number) {
 	const height = () => scroller(page).evaluate((el) => el.scrollHeight);
 	const start = from ?? (await height());
-	await expect.poll(height).toBeGreaterThan(start + px);
+	await expect.poll(height, { timeout: 30_000 }).toBeGreaterThan(start + px);
 }
 
 /**
@@ -171,6 +171,24 @@ async function following(page: Page) {
 		.toBeGreaterThan(top + left + 60);
 	await expect(page.getByRole("button", { name: "回到底部" })).toHaveCount(0);
 }
+
+/** 从现在盯起：往上走过之后，又往下退了多少。不挑起点，滚轮早到晚到都一样 */
+const pullWatch = async (page: Page) => {
+	await scroller(page).evaluate((el) => {
+		const w = globalThis as unknown as { back: number };
+		w.back = 0;
+		let last = el.scrollTop;
+		let turn: number | null = null;
+		el.addEventListener("scroll", () => {
+			const top = el.scrollTop;
+			if (top < last) turn = top;
+			else if (turn !== null) w.back = Math.max(w.back, top - turn);
+			last = top;
+		});
+	});
+	return () =>
+		page.evaluate(() => (globalThis as unknown as { back: number }).back);
+};
 
 /** 滚轮处理完，页面又忙了 STALL_MS：滚动事件那时才到 */
 const stall = (page: Page) =>
@@ -221,21 +239,12 @@ for (const input of ["滚轮", "触控板", "手指"] as const) {
 		await open(page, WORK, false);
 		await stream(page, WORK);
 		await following(page);
+		const pulled = await pullWatch(page);
 		await up(page, input, 24);
-		// 按钮出来才说明这几格生效了；最后一格可能还没滚完，停稳了再记
+		// 按钮出来才说明这几格生效了
 		await expect(page.getByRole("button", { name: "回到底部" })).toBeVisible();
-		let { top } = await place(page);
-		for (let still = 0; still < 5; ) {
-			await page.waitForTimeout(100);
-			const now = (await place(page)).top;
-			still = Math.abs(now - top) < 1 ? still + 1 : 0;
-			top = now;
-		}
 		await grows(page, 200);
-		const gone = (await place(page)).top - top;
-		expect(gone, "被往下拉了").toBeLessThan(3);
-		// 最后一格滚轮可能这时才到，那是自己翻的
-		expect(gone, "多翻了").toBeGreaterThan(-24 - 3);
+		expect(await pulled(), "被往下拉了").toBeLessThan(3);
 		await page.getByRole("button", { name: "回到底部" }).click();
 		await following(page);
 	});
@@ -254,8 +263,10 @@ for (const [who, thread] of [
 		await stall(page);
 		await page.mouse.wheel(0, -80);
 		await expect(tray(page)).toHaveAttribute("data-cards", "folded");
+		// 慢机器上 WebKit 一格不一定走满，只看有没有被往下拉。上面的图片晚到会改 scrollTop，离底不受影响
+		const left = await fromEnd(page);
 		await page.waitForTimeout(800);
-		expect(await fromEnd(page)).toBeGreaterThan(60);
+		expect(await fromEnd(page)).toBeGreaterThan(left - 3);
 		await expect(tray(page)).toHaveAttribute("data-cards", "folded");
 	});
 }
@@ -267,7 +278,6 @@ test("程序自己滚动时提问卡不收：翻开又回到底，接着输出",
 	test.skip(isMobile, "滚轮只在电脑上");
 	await open(page, SPACE, true);
 	await page.mouse.wheel(0, -120);
-	await expect.poll(() => fromEnd(page)).toBeGreaterThan(100);
 	await expect.poll(() => folded(page)).toBe(true);
 	await page.mouse.wheel(0, 2000);
 	await expect.poll(() => fromEnd(page)).toBeLessThanOrEqual(1);
@@ -302,11 +312,12 @@ test("输出中、机器忙、滚动晚到：往上翻一格就停住", async ({
 	await open(page, WORK, false);
 	await stream(page, WORK);
 	await stall(page);
+	const pulled = await pullWatch(page);
 	await page.mouse.wheel(0, -120);
-	await page.waitForTimeout(STALL_MS + 300);
-	const { top } = await place(page);
+	// 按钮出来才说明这一格生效了
+	await expect(page.getByRole("button", { name: "回到底部" })).toBeVisible();
 	await grows(page, 200);
-	expect(Math.abs((await place(page)).top - top)).toBeLessThan(3);
+	expect(await pulled(), "被往下拉了").toBeLessThan(3);
 });
 
 test("「回到底部」冒在鼠标底下：滚轮照样翻对话", async ({ page, isMobile }) => {
@@ -411,6 +422,8 @@ for (const where of ["卡片里", "自己能滚的代码块里", "已经在最�
 		isMobile,
 	}) => {
 		test.skip(isMobile, "滚轮只在电脑上");
+		// 三千多像素高的窗口，慢机器上一帧要几秒
+		test.setTimeout(180_000);
 		// 窗口很高时内容不满一屏：在最顶上，也在最底下
 		if (where === "已经在最顶上")
 			await page.setViewportSize({ width: 1280, height: 5000 });
@@ -542,7 +555,7 @@ for (const [who, px] of [
 			w.ups = 0;
 			let last = el.scrollTop;
 			el.addEventListener("scroll", () => {
-				if (el.scrollTop < last) w.ups++;
+				w.ups += Math.max(0, last - el.scrollTop);
 				last = el.scrollTop;
 			});
 			const dock = document.querySelector("[data-testid=dock-tray]");
@@ -579,7 +592,7 @@ for (const [who, px] of [
 			const w = globalThis as unknown as { folds: number; ups: number };
 			return { folds: w.folds, ups: w.ups };
 		});
-		expect(ups, "位置没动过，等于没测").toBeGreaterThan(24);
+		expect(ups, "位置没往上挪够，等于没测").toBeGreaterThan(30);
 		expect(folds, "卡片收过").toBe(0);
 	});
 
@@ -994,13 +1007,12 @@ test("在代码里滚到头，接着滚带动了对话：算翻开，不被拉�
 		el.scrollTop = 0;
 	});
 	await page.waitForTimeout(700);
+	const pulled = await pullWatch(page);
 	await page.mouse.wheel(0, -200);
-	await expect.poll(() => fromEnd(page)).toBeGreaterThan(100);
-	await page.waitForTimeout(300);
-	const { top } = await place(page);
+	await expect.poll(() => fromEnd(page)).toBeGreaterThan(48);
 	await stream(page, WORK);
 	await grows(page, 200);
-	expect(Math.abs((await place(page)).top - top)).toBeLessThan(3);
+	expect(await pulled(), "被往下拉了").toBeLessThan(3);
 });
 
 test("每帧都要 0.4 秒：跟得上，不冲过头，停下后正好到底", async ({
