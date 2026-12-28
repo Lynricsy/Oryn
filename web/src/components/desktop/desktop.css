@@ -242,3 +242,22 @@ button.desk-cell:disabled {
 		animation: none;
 	}
 }
+
+/* 任务栏放不下时，还能往哪边滑就在哪边渐隐 */
+.desk-dock {
+	--from: 0px;
+	--to: 0px;
+	mask-image: linear-gradient(
+		to right,
+		transparent,
+		#000 var(--from),
+		#000 calc(100% - var(--to)),
+		transparent
+	);
+}
+.desk-dock[data-more-start] {
+	--from: 2.75rem;
+}
+.desk-dock[data-more-end] {
+	--to: 2.75rem;
+}

@@ -1594,6 +1594,7 @@ function DesktopView({
 				{asking && !over && !fs && (
 					<div
 						data-testid="desktop-ask"
+						data-desk-ask={asking.requestId}
 						className="rail-drop mx-3 mt-3 mb-3 flex shrink-0 flex-col gap-3 rounded-lg border border-accent/35 p-3"
 					>
 						<div className="flex min-w-0 items-center gap-3">
@@ -1678,36 +1679,44 @@ function DesktopView({
 							<div
 								role="toolbar"
 								aria-label={t("deskPanel.toolbar")}
-								className="flex shrink-0 flex-wrap items-center gap-1 py-2 pr-2 pl-4"
+								className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 py-2 pr-2 pl-4"
 							>
-								{/* 大字号、窄栏时换行，不把谁在操作挤没 */}
-								{!asking && <span className="mr-2 shrink-0">{whoLine}</span>}
-								<span className="flex-1" />
-								{!coarse && profileMenu}
-								{!asking && actButton}
-								{coarse && (
-									<Button
-										size="md"
-										variant="soft"
-										icon="maximize"
-										data-testid="desktop-enlarge-button"
-										className="shrink-0 pointer-coarse:h-10"
-										onClick={() => rail.onBig?.(true)}
-									>
-										{t("assistantComputer.enlarge")}
-									</Button>
+								{/* 一行放不下（大字号、窄栏）时按钮整组换到下一行，和状态左边对齐 */}
+								{!asking && (
+									<span className="min-w-0 max-w-full shrink-0 grow">
+										{whoLine}
+									</span>
 								)}
-								{coarse ? (
-									<IconButton
-										data-testid="desktop-more"
-										icon="more"
-										label={t("deskPanel.more")}
-										aria-haspopup="dialog"
-										onClick={() => setSheet("more")}
-									/>
-								) : (
-									more
-								)}
+								<span
+									data-testid="desktop-actions"
+									className="flex min-w-0 max-w-full shrink-0 items-center gap-1"
+								>
+									{!coarse && profileMenu}
+									{!asking && actButton}
+									{coarse && (
+										<Button
+											size="md"
+											variant="soft"
+											icon="maximize"
+											data-testid="desktop-enlarge-button"
+											className="shrink-0 pointer-coarse:h-10"
+											onClick={() => rail.onBig?.(true)}
+										>
+											{t("assistantComputer.enlarge")}
+										</Button>
+									)}
+									{coarse ? (
+										<IconButton
+											data-testid="desktop-more"
+											icon="more"
+											label={t("deskPanel.more")}
+											aria-haspopup="dialog"
+											onClick={() => setSheet("more")}
+										/>
+									) : (
+										more
+									)}
+								</span>
 							</div>
 						)}
 						{ready && dock}

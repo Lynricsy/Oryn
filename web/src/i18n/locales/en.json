@@ -8991,6 +8991,7 @@
 			"release": "Hand back",
 			"askTitle": "Needed on the desktop: {{kind}}",
 			"askHint": "Type it on the desktop. Don't send passwords or codes in chat.",
+			"askHintShort": "Don't send passwords or codes in chat",
 			"done": "Done",
 			"skip": "Skip",
 			"openDesktop": "Open desktop",

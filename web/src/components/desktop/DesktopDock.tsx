@@ -20,6 +20,7 @@ import {
 	Fragment,
 	type KeyboardEvent,
 	type ReactNode,
+	type RefObject,
 	useEffect,
 	useRef,
 	useState,
@@ -53,6 +54,32 @@ function appIconUrl(orbId: string, screen: string, appId: string): string {
 	return screen === MAIN_SCREEN
 		? base
 		: `${base}?screen=${encodeURIComponent(screen)}`;
+}
+
+/** 横向滚动的一排：哪边还有没露出来的就标上 `data-more-start` / `data-more-end`，样式据此在那一边渐隐。 */
+function useScrollEdges(count: number): RefObject<HTMLDivElement | null> {
+	const ref = useRef<HTMLDivElement>(null);
+	useEffect(() => {
+		const el = ref.current;
+		if (!el || count === 0) return;
+		const mark = () => {
+			const left = el.scrollLeft;
+			const rest = el.scrollWidth - el.clientWidth - left;
+			el.toggleAttribute("data-more-start", left > 1);
+			el.toggleAttribute("data-more-end", rest > 1);
+		};
+		mark();
+		const ro = new ResizeObserver(mark);
+		ro.observe(el);
+		// 字号变了，这一排自己的宽度不一定变
+		for (const child of el.children) ro.observe(child);
+		el.addEventListener("scroll", mark, { passive: true });
+		return () => {
+			ro.disconnect();
+			el.removeEventListener("scroll", mark);
+		};
+	}, [count]);
+	return ref;
 }
 
 function slotsOf(desktop: Orb["desktop"]): Slot[] {
@@ -274,6 +301,8 @@ export function DesktopDock({
 		return () => document.removeEventListener("mousedown", onDown);
 	}, [menu]);
 
+	const row = useScrollEdges(slots.length);
+
 	if (slots.length === 0) return null;
 
 	const closeMenu = (refocus: boolean) => {
@@ -353,37 +382,40 @@ export function DesktopDock({
 			data-testid="desktop-dock"
 			className="flex shrink-0 justify-center px-2 pb-2"
 		>
-			<div
-				role="toolbar"
-				aria-label={t("deskPanel.dock.label")}
-				aria-orientation="horizontal"
-				onKeyDown={onToolbarKey}
-				className="focus-inset flex h-11 max-w-full items-center gap-1 overflow-x-auto rounded-full border border-border bg-panel px-1 shadow-xs [scrollbar-width:none]"
-			>
-				{slots.map((slot, i) => (
-					<Fragment key={slot.key}>
-						{slot.kind === "other" && (
-							<span
-								aria-hidden
-								className="mx-0.5 h-5 w-px shrink-0 bg-border"
+			<div className="flex h-11 max-w-full overflow-hidden rounded-full border border-border bg-panel shadow-xs">
+				<div
+					ref={row}
+					role="toolbar"
+					aria-label={t("deskPanel.dock.label")}
+					aria-orientation="horizontal"
+					onKeyDown={onToolbarKey}
+					className="desk-dock focus-inset flex min-w-0 items-center gap-1 overflow-x-auto px-1 [scrollbar-width:none]"
+				>
+					{slots.map((slot, i) => (
+						<Fragment key={slot.key}>
+							{slot.kind === "other" && (
+								<span
+									aria-hidden
+									className="mx-0.5 h-5 w-px shrink-0 bg-border"
+								/>
+							)}
+							<DockButton
+								slot={slot}
+								iconUrl={(appId) => appIconUrl(orbId, screen, appId)}
+								size={iconSize}
+								focusable={i === current}
+								expanded={menu === slot.key}
+								onPress={() => press(slot)}
+								onMenu={() => openMenu(slot.key)}
+								onFocus={() => setFocusIdx(i)}
+								buttonRef={(el) => {
+									if (el) buttons.current.set(slot.key, el);
+									else buttons.current.delete(slot.key);
+								}}
 							/>
-						)}
-						<DockButton
-							slot={slot}
-							iconUrl={(appId) => appIconUrl(orbId, screen, appId)}
-							size={iconSize}
-							focusable={i === current}
-							expanded={menu === slot.key}
-							onPress={() => press(slot)}
-							onMenu={() => openMenu(slot.key)}
-							onFocus={() => setFocusIdx(i)}
-							buttonRef={(el) => {
-								if (el) buttons.current.set(slot.key, el);
-								else buttons.current.delete(slot.key);
-							}}
-						/>
-					</Fragment>
-				))}
+						</Fragment>
+					))}
+				</div>
 			</div>
 			{open && (
 				<Floating
