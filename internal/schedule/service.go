@@ -68,7 +68,7 @@ type HandOff struct {
 	Kind, SourceID, SourceName string
 	// ThreadID 是运行线程；Outcome 是 completed / failed / aborted，或 OutcomeSupplement；Text 是该回合的最终回复（可空，收件时补取）。
 	ThreadID, Outcome, Text, Error string
-	// Restricted 为真表示运行由不可信的外部输入驱动（入站 Webhook，M31）：结果只交给受限的主线一轮。
+	// Restricted 为真表示运行由不可信的外部输入驱动（入站 Webhook，M31；不可信的 GitHub 触发线程）：结果只交给受限的主线一轮。
 	Restricted bool
 	// BotID 是结果交给哪个 Bot 的主线（M44：定时 / 触发规则的 bot_id；入站 Webhook 的运行跟随它所属的定时）；"" = 主 Bot。
 	BotID string

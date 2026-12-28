@@ -94,11 +94,15 @@ function isProcessRow(row: BubbleRow): boolean {
 	return PROCESS_MESSAGES.has(customOf(row)?.customType);
 }
 
+/** 换人查的一遍检查。 */
+export function isCheckRow(row: BubbleRow | undefined): boolean {
+	return customOf(row)?.customType === CHECK_ROW;
+}
+
 /** 会话分隔、换人查与技能开场：其后的 agent 行另起一个回合（用户消息之外的回合边界）。 */
 export function isTurnBreak(row: BubbleRow | undefined): boolean {
-	if (row?.kind === "session_divider") return true;
+	if (row?.kind === "session_divider" || isCheckRow(row)) return true;
 	const custom = customOf(row);
-	if (custom?.customType === CHECK_ROW) return true;
 	return custom !== undefined && isSkillPromptCustomMessage(custom);
 }
 
