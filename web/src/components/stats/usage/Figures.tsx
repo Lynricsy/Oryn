@@ -105,7 +105,7 @@ export function Figures({
 			? t("stats.fig.unpricedTimes", { n: statCount(models.unpricedRequests) })
 			: "";
 	const free = (models?.groups ?? []).filter(
-		(g) => g.key !== OTHER_KEY && unpricedKey([g]),
+		(g) => g.key !== OTHER_KEY && (g.unknownCostErrors || unpricedKey([g])),
 	);
 	const prompt = cur.cacheReadTokens + cur.cacheWriteTokens + cur.inputTokens;
 	const saved = cacheSavings(
