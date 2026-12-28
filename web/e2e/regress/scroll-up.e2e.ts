@@ -771,6 +771,59 @@ for (const kind of ["代码", "表格", "长输出"] as const)
 		expect(await framesToFollow(page)).toBeLessThan(4);
 	});
 
+test("在代码里滚过，马上移到正文往上翻，滚动又晚到：卡片照样收起", async ({
+	page,
+	isMobile,
+}) => {
+	test.skip(isMobile, "滚轮只在电脑上");
+	await open(page, SPACE, true);
+	await nest(page, "代码");
+	// 一个任务里做完，次序才固定：真滚轮隔得近时，有的浏览器仍算在原来的块上
+	await scroller(page).evaluate((el, ms) => {
+		const wheel = (at: Element | null | undefined) =>
+			at?.dispatchEvent(
+				new WheelEvent("wheel", { deltaY: -80, bubbles: true }),
+			);
+		wheel(el.querySelector("[data-testid=nested]"));
+		wheel(el.querySelector("[data-index]"));
+		const until = performance.now() + ms;
+		while (performance.now() < until);
+		el.scrollTop -= 80;
+	}, STALL_MS);
+	await staysFolded(page);
+});
+
+test("手指在代码里拖着时回复写完了：松手后补到最底下", async ({
+	page,
+	isMobile,
+}) => {
+	test.skip(!isMobile, "手指只在手机上");
+	await open(page, WORK, false);
+	const box = await nest(page, "代码");
+	const touch = (type: string, y: number) =>
+		box.evaluate(
+			(el, [type, y]) => {
+				const e = new Event(type, { bubbles: true, cancelable: true });
+				Object.defineProperty(e, "touches", {
+					value: type === "touchend" ? [] : [{ clientX: 180, clientY: y }],
+				});
+				el.dispatchEvent(e);
+			},
+			[type, y] as const,
+		);
+	await touch("touchstart", 300);
+	await touch("touchmove", 330);
+	await scroller(page).evaluate((el) => {
+		const more = document.createElement("div");
+		more.style.height = "120px";
+		[...el.querySelectorAll("[data-index]")].at(-1)?.append(more);
+	});
+	await expect.poll(() => fromEnd(page)).toBeGreaterThan(100);
+	await page.waitForTimeout(300);
+	await touch("touchend", 330);
+	await expect.poll(() => fromEnd(page)).toBeLessThan(2);
+});
+
 test("在代码里滚到头，惯性还在走、对话没动：不等一帧帧数完就跟上", async ({
 	page,
 	isMobile,

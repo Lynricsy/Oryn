@@ -952,14 +952,14 @@ function TurnHead({
 }
 
 /**
- * 这一下会不会翻动对话 `talk`。经过的块（代码、表格、长输出）自己还能往那边滚，就归它；
- * 滚到头了才轮到外面。对话不满一屏时翻不动
+ * 这一下归谁滚。经过的块（代码、表格、长输出）自己还能往那边滚，就归它；
+ * 滚到头了才轮到对话 `talk`。对话不满一屏时翻不动，谁也不归
  */
-function movesTalk(
+function takesScroll(
 	talk: HTMLElement,
 	from: EventTarget | null,
 	dir: "up" | "down",
-): boolean {
+): Element | null {
 	for (
 		let at = from instanceof Element ? from : null;
 		at && at !== talk;
@@ -970,9 +970,9 @@ function movesTalk(
 		const { overflowY, overscrollBehaviorY } = getComputedStyle(at);
 		if (overflowY !== "auto" && overflowY !== "scroll") continue;
 		const room = dir === "up" ? at.scrollTop : range - at.scrollTop;
-		if (room >= 1 || overscrollBehaviorY !== "auto") return false;
+		if (room >= 1 || overscrollBehaviorY !== "auto") return at;
 	}
-	return talk.scrollHeight - talk.clientHeight > 1;
+	return talk.scrollHeight - talk.clientHeight > 1 ? talk : null;
 }
 
 /** 离行首多远。按排版位置算，不受展开收起动画的位移影响 */
@@ -2097,29 +2097,35 @@ export const Transcript = memo(function Transcript({
 			forwardUntil.current = performance.now() + INTENT_MS;
 			pulling.current = false;
 		};
-		/** 上一次滚轮归里面的块的时刻 */
+		/** 上一次滚轮归里面的哪一块、什么时刻 */
+		let block: Element | null = null;
 		let blockAt = Number.NEGATIVE_INFINITY;
 		const onWheel = (e: WheelEvent) => {
 			if (e.deltaY === 0) return;
 			const dir = e.deltaY < 0 ? "up" : "down";
-			if (!movesTalk(el, e.target, dir)) {
+			const taker = takesScroll(el, e.target, dir);
+			if (taker !== el) {
+				block = taker;
 				blockAt = e.timeStamp;
 				return;
 			}
 			if (dir === "up") markUp();
 			else markDown();
-			// 在块里滚到头，惯性还在走：浏览器多半不会接着滚对话，不让跟随一帧帧地等。
-			// 真带动了对话，滚动事件在 INTENT_MS 内到，照样算翻开
-			if (e.timeStamp - blockAt < WHEEL_GAP_MS) {
+			// 还在同一块里、惯性没走完：浏览器多半不会接着滚对话，跟随不必一帧帧地等
+			if (
+				e.timeStamp - blockAt < WHEEL_GAP_MS &&
+				e.target instanceof Node &&
+				block?.contains(e.target)
+			) {
 				blockAt = e.timeStamp;
-				pulling.current = false;
+				yielded.current = YIELD_FRAMES;
 			}
 		};
 		const onKey = (e: KeyboardEvent) => {
 			if (UP_KEYS[e.key] || (e.key === " " && e.shiftKey)) {
-				if (movesTalk(el, e.target, "up")) markUp();
+				if (takesScroll(el, e.target, "up") === el) markUp();
 			} else if (DOWN_KEYS[e.key] || e.key === " ") {
-				if (movesTalk(el, e.target, "down")) markDown();
+				if (takesScroll(el, e.target, "down") === el) markDown();
 			}
 		};
 		const onPageKey = (e: KeyboardEvent) => {
@@ -2143,6 +2149,9 @@ export const Transcript = memo(function Transcript({
 			touching.current = false;
 			if (pullUntil.current === Number.POSITIVE_INFINITY)
 				pullUntil.current = performance.now() + INTENT_MS;
+			// 按着时跟随停着。没翻对话的（只按着、在块里滚），把这期间长出来的补上
+			if (!ours && stick.current && !hold.current && !foldAnchor.current)
+				scrollToEnd("follow");
 		};
 		const onTouchMove = (e: TouchEvent) => {
 			const y = e.touches[0]?.clientY;
@@ -2150,7 +2159,7 @@ export const Transcript = memo(function Transcript({
 			// 手指往下拖 = 内容往上翻；手指往上推 = 往下翻
 			const moved = touchY.current === null ? 0 : y - touchY.current;
 			if (Math.abs(moved) > 2)
-				ours ??= movesTalk(el, e.target, moved > 0 ? "up" : "down");
+				ours ??= takesScroll(el, e.target, moved > 0 ? "up" : "down") === el;
 			if (ours && moved > 2) {
 				markUp();
 				pullUntil.current = Number.POSITIVE_INFINITY;
@@ -2189,7 +2198,7 @@ export const Transcript = memo(function Transcript({
 			window.removeEventListener("pointerup", onPointerUp);
 			window.removeEventListener("pointercancel", onPointerUp);
 		};
-	}, []);
+	}, [scrollToEnd]);
 
 	// 内容增长（新条目 / 流式增量 / 输入坞变高）时，贴底则跟随；行高重测走上面的 onResize。
 	// 输入坞变高（多行输入、软键盘）直接贴底：滑动的那几帧里最新内容会被输入坞盖住
