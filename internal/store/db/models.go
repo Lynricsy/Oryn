@@ -2790,6 +2790,7 @@ type UsageRecord struct {
 	Ukey             *string `json:"ukey"`
 	ProjectID        *string `json:"projectId"`
 	SpaceID          *string `json:"spaceId"`
+	UnknownCostError bool    `json:"unknownCostError"`
 }
 
 type WebSession struct {

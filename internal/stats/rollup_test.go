@@ -14,9 +14,53 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
 )
+
+func TestImageFailureCost(t *testing.T) {
+	f := newFixture(t)
+	const tid = "T-image"
+	f.thread(tid, "prj_a", "", "work")
+	add := func(id string, ts int64, stop, usage string) {
+		t.Helper()
+		line := fmt.Sprintf(`{"type":"model_usage","id":%q,"timestamp":%d,"purpose":"image-gen","provider":"p","model":"image","stopReason":%q,"usage":%s}`, id, ts, stop, usage)
+		_, err := f.st.Q.UpsertEntry(f.ctx, db.UpsertEntryParams{
+			ThreadID: tid, File: "main.jsonl", EntryID: id, Type: "model_usage", Ts: &ts, Payload: []byte(line),
+		})
+		require.NoError(t, err)
+	}
+	add("4xx", dayD+1, "error", `{"input":0,"output":0}`)
+	add("5xx", dayD+2, "error", `{"input":0,"output":0,"tokensMissing":true}`)
+	add("aborted", dayD+quarterMs, "aborted", `{"tokensMissing":true}`)
+	add("charged", dayD+quarterMs+1, "error", `{"cost":{"total":0.25}}`)
+	require.NoError(t, threads.RebuildThreadFacts(f.ctx, f.st, tid, func() int64 { return dayD + dayMs }))
+
+	// 同一组走不足一刻钟的原始行和整刻钟的汇总，两次失败中只有一次可能收费。
+	for _, to := range []int64{dayD + 3, dayD + quarterMs} {
+		u := usageQ(t, f, UsageQuery{GroupBy: GroupModel, Series: "day", From: dayD, To: to, Filter: Filter{Thread: new(tid)}})
+		assert.EqualValues(t, 1, *u.UnpricedRequests)
+		require.Len(t, u.Series, 1)
+		for _, s := range []apigen.UsageStat{u.Total, group(t, u.Groups, "p/image"), u.Series[0].Total} {
+			assert.EqualValues(t, 2, s.Requests)
+			assert.EqualValues(t, 2, s.RequestErrors)
+			assert.Equal(t, new(int64(1)), s.UnknownCostErrors)
+		}
+	}
+	u := usageQ(t, f, UsageQuery{GroupBy: GroupModel, From: dayD, To: dayD + 2})
+	assert.Zero(t, *u.UnpricedRequests)
+	assert.Nil(t, u.Total.UnknownCostErrors)
+
+	// 线程删除后，已知金额和费用未知的失败都按原项目保留，中止不算失败。
+	f.deleteThread(tid)
+	u = usageQ(t, f, UsageQuery{GroupBy: GroupModel, Filter: Filter{Project: new("prj_a")}})
+	assert.EqualValues(t, 4, u.Total.Requests)
+	assert.EqualValues(t, 3, u.Total.RequestErrors)
+	assert.Equal(t, 0.25, u.Total.CostUsd)
+	assert.EqualValues(t, 1, *u.UnpricedRequests)
+	assert.Equal(t, new(int64(1)), u.Total.UnknownCostErrors)
+}
 
 // rollupChecks 是「汇总表 ↔ 对原始行现算的 15 分钟 GROUP BY」的成对查询（列序相同、按主键排序）。
 var rollupChecks = []struct{ name, got, want string }{

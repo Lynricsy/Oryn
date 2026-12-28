@@ -21100,6 +21100,11 @@ export interface components {
              * @description `stopReason = error` 的请求数（`aborted` 不算）
              */
             requestErrors: number;
+            /**
+             * Format: int64
+             * @description `requestErrors` 中可能收费但没有返回用量和金额的出图请求数，为 0 时省略
+             */
+            unknownCostErrors?: number;
             /** Format: int64 */
             inputTokens: number;
             /** Format: int64 */
@@ -21165,7 +21170,7 @@ export interface components {
             unpricedTokens?: number;
             /**
              * Format: int64
-             * @description 仅 `groupBy=model`：窗口内花费与 token 都为 0 的模型里没有报错的请求数（如按张收费、接口又不返回价格的出图）
+             * @description 仅 `groupBy=model`：花费与 token 都为 0 的模型中未报错的请求数，加上所有模型的 `unknownCostErrors`
              */
             unpricedRequests?: number;
         };

@@ -328,6 +328,17 @@ describe("StatsPage 用量", () => {
 		).not.toBeNull();
 	});
 
+	it("出图都失败但可能收费：花费写未知，保留失败次数", async () => {
+		const model = "openai/gpt-image-1";
+		mount(`/stats/usage?model=${encodeURIComponent(model)}`);
+		const cost = await screen.findByTestId("kpi-cost");
+		expect(cost).toHaveTextContent("未知");
+		expect(cost).not.toHaveTextContent("$");
+		const stats = await ask({ groupBy: "model", model });
+		expect(stats.total.requestErrors).toBe(2);
+		expect(stats.unpricedRequests).toBe(1);
+	});
+
 	it("只用了没有标价的模型：花费写「没有标价」，整页改按 token 看", async () => {
 		mount("/stats/usage?model=local%2Fgpt-oss-120b");
 		const cost = await screen.findByTestId("kpi-cost");

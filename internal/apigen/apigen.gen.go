@@ -26332,6 +26332,9 @@ type UsageStat struct {
 
 	// Turns 回合数（主会话里的 user 消息）
 	Turns int64 `json:"turns"`
+
+	// UnknownCostErrors `requestErrors` 中可能收费但没有返回用量和金额的出图请求数，为 0 时省略
+	UnknownCostErrors *int64 `json:"unknownCostErrors,omitempty"`
 }
 
 // UsageStats defines model for UsageStats.
@@ -26358,7 +26361,7 @@ type UsageStats struct {
 	// Tz 实际使用的 IANA 时区
 	Tz string `json:"tz"`
 
-	// UnpricedRequests 仅 `groupBy=model`：窗口内花费与 token 都为 0 的模型里没有报错的请求数（如按张收费、接口又不返回价格的出图）
+	// UnpricedRequests 仅 `groupBy=model`：花费与 token 都为 0 的模型中未报错的请求数，加上所有模型的 `unknownCostErrors`
 	UnpricedRequests *int64 `json:"unpricedRequests,omitempty"`
 
 	// UnpricedTokens 仅 `groupBy=model`：窗口内花费为 0 的模型的 token 数（目录里没有标价，或标价就是 0）

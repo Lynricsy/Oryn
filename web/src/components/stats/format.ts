@@ -129,14 +129,16 @@ export function shortModelLabels(keys: readonly string[]): string[] {
 
 /**
  * 用过却算不出花费的写法：有 token 的是模型没有标价；连 token 也没有的是花费未知（按张收费又没返回价格的
- * 出图、没等到结果的请求）。有花费、没用过或全都报错时为 undefined。
+ * 出图、没等到结果的请求）。明确未收费的失败不算，已有金额时优先显示金额。
  */
 export function unpricedKey(
 	list: readonly UsageStat[],
 ): "noPrice" | "unknown" | undefined {
 	if (list.some((s) => s.costUsd > 0)) return undefined;
 	if (list.some((s) => tokensOf(s) > 0)) return "noPrice";
-	return list.some((s) => s.requests > s.requestErrors) ? "unknown" : undefined;
+	return list.some((s) => s.requests > s.requestErrors || s.unknownCostErrors)
+		? "unknown"
+		: undefined;
 }
 
 /** 四类 token 之和。 */
