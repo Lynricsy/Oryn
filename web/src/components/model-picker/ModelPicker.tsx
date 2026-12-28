@@ -52,6 +52,14 @@ import type { ModelRef } from "../../lib/model-roles";
 import { focusKeys } from "../../lib/roving";
 import { formatCombo, isApplePlatform } from "../../lib/shortcuts";
 import { useBreakpoint } from "../../lib/viewport";
+import { statusText } from "../stats/quota/AccountCard";
+import {
+	Face,
+	type ModelAccounts,
+	readoutLabel,
+	useModelAccounts,
+} from "../stats/quota/ReadoutFace";
+import { type Readout, readoutOf } from "../stats/quota/readout";
 import { Icon } from "../ui/icons";
 import { ModelCatalogFooter } from "../ui/ModelCatalogFooter";
 import { ModelLogo } from "../ui/ModelLogo";
@@ -230,6 +238,7 @@ export function ModelPicker({
 	const sectionRefs = useRef(new Map<string, HTMLElement>());
 	const query = q.trim();
 
+	const quota = useModelAccounts();
 	const bySelector = useMemo(
 		() => new Map(models.map((m) => [m.selector, m])),
 		[models],
@@ -443,6 +452,9 @@ export function ModelPicker({
 		return { levels: list, known: true };
 	};
 
+	const readout = (ref: Pick<ModelRef, "provider" | "id"> | undefined) =>
+		ref && readoutOf(quota.accountsOf(ref.provider, ref.id), ref.id);
+
 	let index = 0;
 	const renderRow = (row: Row) => {
 		const i = index++;
@@ -539,6 +551,7 @@ export function ModelPicker({
 								</span>
 							)
 						)}
+						<RowQuota r={readout(e.model)} now={quota.now} />
 						{/* 思考级别只画图标（读屏名在图标上）；没有级别的行也占位，各行的列对齐 */}
 						<span className="inline-flex w-3.5 shrink-0 justify-center text-muted">
 							{e.level && <LevelGlyph level={e.level} size={13} />}
@@ -589,6 +602,7 @@ export function ModelPicker({
 							{m.unavailable ?? m.note}
 						</span>
 					)}
+					{!m.unavailable && <RowQuota r={readout(m)} now={quota.now} />}
 					{kbd}
 					<Icon
 						name="check"
@@ -836,6 +850,7 @@ export function ModelPicker({
 							<Inspector
 								target={current.target}
 								model={resolveModel(current.target)}
+								quota={quota}
 							/>
 						)}
 						{levels && (
@@ -893,17 +908,21 @@ export function ModelPicker({
 function Inspector({
 	target,
 	model,
+	quota,
 }: {
 	target: PickTarget;
 	model: PickerModel | undefined;
+	quota: ModelAccounts;
 }): ReactNode {
-	const { t } = useTranslation();
+	const { t, i18n } = useTranslation();
 	const ref: ModelRef | undefined =
 		target.kind === "model"
 			? target.model
 			: target.kind === "entry"
 				? target.entry.model
 				: parseModelInput(target.value);
+	const left = ref && readoutOf(quota.accountsOf(ref.provider, ref.id), ref.id);
+	const said = left ? readoutLabel(left, quota.now, i18n.language, t) : [];
 	const caps: string[] = [];
 	if (model?.reasoning || (model?.thinking?.length ?? 0) > 0)
 		caps.push(t("modelPicker.capThinking"));
@@ -978,6 +997,54 @@ function Inspector({
 					))}
 				</ul>
 			)}
+			{left && (
+				<div
+					data-testid="picker-quota"
+					className="mt-1.5 flex flex-col gap-0.5 text-xs tabular-nums"
+				>
+					<span className="sr-only">{said.join("，")}</span>
+					<span
+						aria-hidden
+						className="flex min-w-0 items-center gap-1.5 text-muted"
+					>
+						{left.kind === "window" && left.window.outlook.kind !== "reset" && (
+							<span className="mr-auto text-faint">{t("quotaBar.name")}</span>
+						)}
+						<Face r={left} />
+					</span>
+					{left.kind === "window" && left.window.outlook.kind !== "reset" && (
+						<span aria-hidden className="self-end text-2xs text-faint">
+							{statusText(left.window, quota.now, i18n.language, t)}
+						</span>
+					)}
+				</div>
+			)}
 		</div>
+	);
+}
+
+/** 行尾的额度：快用完、用完、登录失效才写，平时不占地方。 */
+function RowQuota({
+	r,
+	now,
+}: {
+	r: Readout | undefined;
+	now: number;
+}): ReactNode {
+	const { t, i18n } = useTranslation();
+	if (!r || (r.kind !== "expired" && (!("level" in r) || r.level === "ok")))
+		return null;
+	return (
+		<span
+			data-testid="row-quota"
+			className="inline-flex shrink-0 items-center gap-1.5 font-normal text-2xs text-muted tabular-nums"
+		>
+			<span className="sr-only">
+				{readoutLabel(r, now, i18n.language, t).join("，")}
+			</span>
+			<span aria-hidden className="contents">
+				<Face r={r} short />
+			</span>
+		</span>
 	);
 }

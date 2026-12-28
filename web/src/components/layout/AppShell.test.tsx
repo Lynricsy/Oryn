@@ -123,6 +123,11 @@ beforeEach(() => {
 				input instanceof Request ? input.url : String(input),
 				"http://x",
 			);
+			// 选择器会读各账号的额度
+			if (/\/(relay-quotas|provider-logins)$/.test(url.pathname))
+				return Response.json({ providers: [] });
+			if (url.pathname.endsWith("/antigravity"))
+				return new Response(null, { status: 404 });
 			if (url.pathname === "/api/v1/projects")
 				return Response.json({ projects: [] });
 			if (url.pathname === "/api/v1/threads")

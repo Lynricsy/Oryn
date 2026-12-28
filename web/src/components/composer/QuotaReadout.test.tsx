@@ -15,7 +15,8 @@ import {
 	resetThreadStores,
 	type ThreadMessage,
 } from "../../state/stores";
-import { clip, QuotaReadout } from "./QuotaReadout";
+import { clip } from "../stats/quota/ReadoutFace";
+import { QuotaReadout } from "./QuotaReadout";
 
 const TID = "T-quota-test";
 const HOUR = 3_600_000;
