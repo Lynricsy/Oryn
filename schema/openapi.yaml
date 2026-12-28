@@ -20555,14 +20555,14 @@ components:
           items: { $ref: '#/components/schemas/AssistantGateStatDay' }
     RelayQuotaMode:
       type: string
-      description: '`auto` 自动认；`url` 主人填的单独地址；`off` 不显示'
-      enum: [auto, url, off]
-      x-enum-varnames: [RelayQuotaAuto, RelayQuotaURL, RelayQuotaOff]
+      description: '`auto` 自动认；`url` 主人填的单独地址；`sub2api` 主人填的 sub2api 地址和受限管理密钥；`off` 不显示'
+      enum: [auto, url, sub2api, off]
+      x-enum-varnames: [RelayQuotaAuto, RelayQuotaURL, RelayQuotaSub2API, RelayQuotaOff]
     RelayQuotaSource:
       type: string
-      description: '读数从哪来：`contract` 约定接口（含单独地址）；`codex_lb` codex-lb 自带的接口；`headers` 模型请求的响应头；`none` 没有'
-      enum: [none, contract, codex_lb, headers]
-      x-enum-varnames: [RelayQuotaNone, RelayQuotaContract, RelayQuotaCodexLB, RelayQuotaHeaders]
+      description: '读数从哪来：`contract` 约定接口（含单独地址）；`codex_lb` codex-lb 自带的接口；`headers` 模型请求的响应头；`sub2api` 它的管理接口；`none` 没有'
+      enum: [none, contract, codex_lb, headers, sub2api]
+      x-enum-varnames: [RelayQuotaNone, RelayQuotaContract, RelayQuotaCodexLB, RelayQuotaHeaders, RelayQuotaFromSub2API]
     RelayQuotaList:
       type: object
       required: [providers]
@@ -20597,13 +20597,14 @@ components:
         scope: { type: string, description: 只算某些模型时它们的名字 }
     RelayQuota:
       type: object
-      required: [provider, host, mode, url, hasToken, checking, bindings, reading]
+      required: [provider, host, origin, mode, url, hasToken, checking, bindings, reading]
       properties:
         provider: { type: string }
         host: { type: string, description: 供应商自己的地址（主机与端口） }
+        origin: { type: string, description: 供应商自己的地址（协议、主机与端口），sub2api 的地址先填它 }
         mode: { $ref: '#/components/schemas/RelayQuotaMode' }
-        url: { type: string, description: 单独地址；没填过为空 }
-        hasToken: { type: boolean, description: 单独地址存着令牌 }
+        url: { type: string, description: 单独地址或 sub2api 的地址；没填过为空 }
+        hasToken: { type: boolean, description: 单独地址或 sub2api 存着令牌 }
         checking: { type: boolean, description: 正在取，稍后再查 }
         bindings: { $ref: '#/components/schemas/RelayQuotaBindings' }
         reading: { $ref: '#/components/schemas/RelayQuotaReading' }
@@ -20662,9 +20663,10 @@ components:
           description: |
             `unauthorized` 401/403；`not_found` 没有这个接口；`redirect` 对方要跳转，没有跟；`unreachable` 连不上；`timeout` 10 秒没回应；
             `not_json` 返回的不是 JSON；`too_large` 超过 256 KB；`insecure_url` 公网地址要用 https；`blocked_address` 云主机元数据等不能连的地址；
-            `busy` 429/503；`status` 其他状态码；`no_key` 供应商的密钥读不到
-          enum: [unauthorized, not_found, redirect, unreachable, timeout, not_json, too_large, insecure_url, blocked_address, busy, status, no_key]
-          x-enum-varnames: [RelayErrUnauthorized, RelayErrNotFound, RelayErrRedirect, RelayErrUnreachable, RelayErrTimeout, RelayErrNotJSON, RelayErrTooLarge, RelayErrInsecureURL, RelayErrBlockedAddress, RelayErrBusy, RelayErrStatus, RelayErrNoKey]
+            `busy` 429/503；`status` 其他状态码；`no_key` 供应商的密钥读不到，或 sub2api 的密钥还没填。只有 sub2api 才有的：
+            `not_scoped` 不是受限管理密钥，没有发出去；`full_access` 密钥能管所有东西，没有去读账号；`missing_permission` 权限不够；`no_accounts` 看不到订阅账号
+          enum: [unauthorized, not_found, redirect, unreachable, timeout, not_json, too_large, insecure_url, blocked_address, busy, status, no_key, not_scoped, full_access, missing_permission, no_accounts]
+          x-enum-varnames: [RelayErrUnauthorized, RelayErrNotFound, RelayErrRedirect, RelayErrUnreachable, RelayErrTimeout, RelayErrNotJSON, RelayErrTooLarge, RelayErrInsecureURL, RelayErrBlockedAddress, RelayErrBusy, RelayErrStatus, RelayErrNoKey, RelayErrNotScoped, RelayErrFullAccess, RelayErrMissingPermission, RelayErrNoAccounts]
         status: { type: integer }
         host: { type: string, description: 跳转要去的主机 }
     RelayQuotaBindings:

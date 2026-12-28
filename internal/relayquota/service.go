@@ -359,18 +359,18 @@ func (s *Service) read(ctx context.Context, p provider) (edited bool, err error)
 		return false, err
 	}
 	token := ""
-	if modeOf(r) == apigen.RelayQuotaURL {
-		if token, err = s.token(ctx, p.Key, r.Url); err != nil {
+	if manual(modeOf(r)) {
+		if token, err = s.token(ctx, p.Key, modeOf(r), r.Url); err != nil {
 			return false, err
 		}
 	}
 	known := apigen.RelayQuotaSource("")
-	if src := readingOf(r).Source; r.Probed == p.stamp && src != apigen.RelayQuotaNone && src != apigen.RelayQuotaHeaders {
-		known = src
+	if got := readingOf(r); r.Probed == p.stamp && got.Source != apigen.RelayQuotaNone && got.Source != apigen.RelayQuotaHeaders && (got.Error == nil || keepOld(got.Error.Code)) {
+		known = got.Source
 	}
 	got, wait := s.ask(ctx, p, modeOf(r), r.Url, token, known)
 	now := s.cfg.Now()
-	if got.Error != nil && modeOf(r) == apigen.RelayQuotaURL || got.Error != nil && got.Error.Code != apigen.RelayErrNotFound {
+	if got.Error != nil && manual(modeOf(r)) || got.Error != nil && got.Error.Code != apigen.RelayErrNotFound {
 		slog.Info("没读到反代额度", "provider", p.Key, "code", got.Error.Code, "status", val(got.Error.Status))
 	}
 
@@ -401,8 +401,15 @@ func (s *Service) read(ctx context.Context, p provider) (edited bool, err error)
 		// 留着上次的数和时刻，只记下这次没读到
 		old.Error = got.Error
 		got = old
+	} else if got.Error == nil && cur.Probed == p.stamp {
+		keepAccounts(got.Accounts, old.Accounts)
 	}
 	return false, s.save(ctx, p, got, now.UnixMilli())
+}
+
+// manual 报告地址和令牌是不是主人单独填的。
+func manual(mode apigen.RelayQuotaMode) bool {
+	return mode == apigen.RelayQuotaURL || mode == apigen.RelayQuotaSub2API
 }
 
 // silent 报告这个供应商是不是不该去问：主人关了，或地址不是主人自己写的。
@@ -416,9 +423,33 @@ func passing(e *apigen.RelayQuotaError) bool {
 		e.Code == apigen.RelayErrStatus && val(e.Status) >= 500)
 }
 
+// keepAccounts 给这次没读到的账号留着上次的数和时刻；同名的分不清是哪个，不留。
+func keepAccounts(list, old []apigen.RelayQuotaAccount) {
+	for i := range list {
+		a := &list[i]
+		if val(a.Error) != apigen.RelayQuotaUnavailable || len(a.Windows) > 0 {
+			continue
+		}
+		var last []apigen.RelayQuotaAccount
+		for _, o := range old {
+			if o.Key == a.Key {
+				last = append(last, o)
+			}
+		}
+		if len(last) == 1 && len(last[0].Windows) > 0 {
+			a.Windows, a.SeenAt = last[0].Windows, last[0].SeenAt
+		}
+	}
+}
+
 // keepOld：暂时没读到才留着上次的数；接口没了、令牌不对时上次的数不再说明什么。
 func keepOld(code apigen.RelayQuotaErrorCode) bool {
-	return code != apigen.RelayErrNotFound && code != apigen.RelayErrUnauthorized && code != apigen.RelayErrNoKey
+	switch code {
+	case apigen.RelayErrNotFound, apigen.RelayErrUnauthorized, apigen.RelayErrNoKey, apigen.RelayErrNotScoped,
+		apigen.RelayErrFullAccess, apigen.RelayErrMissingPermission, apigen.RelayErrNoAccounts:
+		return false
+	}
+	return true
 }
 
 func (s *Service) save(ctx context.Context, p provider, r apigen.RelayQuotaReading, tried int64) error {
@@ -445,8 +476,16 @@ func (s *Service) ask(ctx context.Context, p provider, mode apigen.RelayQuotaMod
 		out.Accounts, out.Issues = append(out.Accounts, list...), append(out.Issues, issues...)
 		return out
 	}
+	if mode == apigen.RelayQuotaSub2API {
+		list, ans, err := s.sub2api(ctx, raw, token, known == apigen.RelayQuotaFromSub2API)
+		if err != nil {
+			out.Source, out.Error = apigen.RelayQuotaFromSub2API, err
+			return out, ans.wait
+		}
+		return accept(apigen.RelayQuotaFromSub2API, list, nil), ans.wait
+	}
 	if mode == apigen.RelayQuotaURL {
-		ans, err := s.get(ctx, raw, token)
+		ans, err := s.get(ctx, raw, bearer(token))
 		if err != nil {
 			out.Source, out.Error = apigen.RelayQuotaContract, err
 			return out, ans.wait
@@ -470,7 +509,7 @@ func (s *Service) ask(ctx context.Context, p provider, mode apigen.RelayQuotaMod
 	var first answer
 	err := fail(apigen.RelayErrNotFound)
 	if known != apigen.RelayQuotaCodexLB {
-		if first, err = s.get(ctx, contractURL, key); err == nil {
+		if first, err = s.get(ctx, contractURL, bearer(key)); err == nil {
 			if list, issues, ok := contract(first.body); ok {
 				return accept(apigen.RelayQuotaContract, list, issues), 0
 			}
@@ -481,7 +520,7 @@ func (s *Service) ask(ctx context.Context, p provider, mode apigen.RelayQuotaMod
 			return out, first.wait
 		}
 	}
-	second, err2 := s.get(ctx, codexURL, key)
+	second, err2 := s.get(ctx, codexURL, bearer(key))
 	if err2 == nil {
 		if list, ok := codexLB(second.body, p.Key); ok {
 			return accept(apigen.RelayQuotaCodexLB, list, nil), 0
@@ -507,17 +546,17 @@ func answered(e *apigen.RelayQuotaError) bool {
 }
 
 // get 取一个地址；同一个地址与令牌 30 秒内直接给上次的结果，「试一下」之后保存不会再打扰对方。
-func (s *Service) get(ctx context.Context, raw, token string) (answer, *apigen.RelayQuotaError) {
-	id := raw + "\x00" + token
+func (s *Service) get(ctx context.Context, raw string, c credential) (answer, *apigen.RelayQuotaError) {
+	id := raw + "\x00" + c.header + "\x00" + c.value
 	now := s.cfg.Now()
 	s.mu.Lock()
 	maps.DeleteFunc(s.cached, func(_ string, c cachedAnswer) bool { return now.Sub(c.at) >= atLeast })
-	c, ok := s.cached[id]
+	old, ok := s.cached[id]
 	s.mu.Unlock()
 	if ok {
-		return c.ans, c.err
+		return old.ans, old.err
 	}
-	ans, err := fetch(ctx, raw, token)
+	ans, err := fetch(ctx, raw, c)
 	if ctx.Err() == nil {
 		s.mu.Lock()
 		s.cached[id] = cachedAnswer{at: now, ans: ans, err: err}
@@ -542,10 +581,10 @@ func (s *Service) key(ctx context.Context, p provider) (string, *apigen.RelayQuo
 	return v, nil
 }
 
-// token 取单独地址的令牌；只发给填写时的那个地址（协议、主机、端口都一样）。
-func (s *Service) token(ctx context.Context, key, raw string) (string, error) {
+// token 取主人单独填的令牌；只给填写时的那种来源、发给那个地址（协议、主机、端口都一样）。
+func (s *Service) token(ctx context.Context, key string, mode apigen.RelayQuotaMode, raw string) (string, error) {
 	r, err := s.row(ctx, key)
-	if err != nil || origin(raw) != origin(r.Url) {
+	if err != nil || mode != modeOf(r) || origin(raw) != origin(r.Url) {
 		return "", err
 	}
 	v, m, ok, err := s.cfg.Vault.Get(ctx, tokenName(key))
@@ -587,7 +626,7 @@ func readingOf(r db.RelayQuota) apigen.RelayQuotaReading {
 }
 
 func (s *Service) view(ctx context.Context, p provider, r db.RelayQuota) (apigen.RelayQuota, error) {
-	q := apigen.RelayQuota{Provider: p.Key, Host: hostOf(p.BaseURL), Mode: modeOf(r), URL: r.Url, Bindings: apigen.RelayQuotaBindings{}, Reading: readingOf(r)}
+	q := apigen.RelayQuota{Provider: p.Key, Host: hostOf(p.BaseURL), Origin: origin(p.BaseURL), Mode: modeOf(r), URL: r.Url, Bindings: apigen.RelayQuotaBindings{}, Reading: readingOf(r)}
 	if _ = json.Unmarshal([]byte(r.Bindings), &q.Bindings); q.Bindings == nil {
 		q.Bindings = apigen.RelayQuotaBindings{}
 	}
@@ -626,13 +665,13 @@ func (s *Service) Try(ctx context.Context, key string, in apigen.RelayQuotaTry) 
 	}
 	raw, token := "", ""
 	switch in.Mode {
-	case apigen.RelayQuotaURL:
-		if raw, err = checkURL(val(in.URL)); err != nil {
+	case apigen.RelayQuotaURL, apigen.RelayQuotaSub2API:
+		if raw, err = address(in.Mode, val(in.URL)); err != nil {
 			return apigen.RelayQuotaReading{}, err
 		}
 		if in.Token != nil {
 			token = strings.TrimSpace(*in.Token)
-		} else if token, err = s.token(ctx, key, raw); err != nil {
+		} else if token, err = s.token(ctx, key, in.Mode, raw); err != nil {
 			return apigen.RelayQuotaReading{}, err
 		}
 	case apigen.RelayQuotaAuto:
@@ -671,8 +710,8 @@ func (s *Service) Put(ctx context.Context, key string, in apigen.RelayQuotaUpdat
 	}
 	raw := strings.TrimSpace(val(in.URL))
 	switch in.Mode {
-	case apigen.RelayQuotaURL:
-		if raw, err = checkURL(raw); err != nil {
+	case apigen.RelayQuotaURL, apigen.RelayQuotaSub2API:
+		if raw, err = address(in.Mode, raw); err != nil {
 			return apigen.RelayQuota{}, err
 		}
 	case apigen.RelayQuotaAuto, apigen.RelayQuotaOff:
@@ -695,11 +734,14 @@ func (s *Service) Put(ctx context.Context, key string, in apigen.RelayQuotaUpdat
 		if len(v) > 8192 {
 			return apigen.RelayQuota{}, invalid("令牌太长")
 		}
+		if in.Mode == apigen.RelayQuotaSub2API && !strings.HasPrefix(v, scopedKeyPrefix) {
+			return apigen.RelayQuota{}, invalid("要填受限管理密钥，以 " + scopedKeyPrefix + " 开头")
+		}
 		u, _ := url.Parse(raw)
 		if _, err := s.cfg.Vault.Put(ctx, tokenName(key), secrets.ModeProxy, v, []string{u.Hostname()}); err != nil {
 			return apigen.RelayQuota{}, err
 		}
-	case raw == "" || in.Token != nil || origin(raw) != origin(old.Url):
+	case raw == "" || in.Token != nil || in.Mode != modeOf(old) || origin(raw) != origin(old.Url):
 		if _, err := s.cfg.Vault.Delete(ctx, tokenName(key)); err != nil {
 			return apigen.RelayQuota{}, err
 		}
@@ -728,6 +770,14 @@ func (s *Service) Put(ctx context.Context, key string, in apigen.RelayQuotaUpdat
 		s.start(p)
 	}
 	return s.view(ctx, p, r)
+}
+
+// address 校验主人填的地址；sub2api 的收成根地址。
+func address(mode apigen.RelayQuotaMode, raw string) (string, error) {
+	if mode == apigen.RelayQuotaSub2API {
+		return sub2apiBase(raw)
+	}
+	return checkURL(raw)
 }
 
 func checkBindings(b apigen.RelayQuotaBindings) error {

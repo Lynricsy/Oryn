@@ -7776,9 +7776,9 @@ agent 工作时主人发的消息，默认先在旁边回答、不打断主任�
 
 |接口|说明|
 |---|---|
-|`GET /api/v1/relay-quotas`|`{providers[]{provider, host, mode, url, hasToken, checking, bindings, reading}}`。立即返回手上的读数；到时间的在后台重读，`checking` 为真时稍后再问。不含密钥|
+|`GET /api/v1/relay-quotas`|`{providers[]{provider, host, origin, mode, url, hasToken, checking, bindings, reading}}`。立即返回手上的读数；到时间的在后台重读，`checking` 为真时稍后再问。不含密钥|
 |`POST /api/v1/relay-quotas/refresh`|先重读再返回，没认出来源的也重新认；30 秒内读过的不再读|
-|`PUT /api/v1/relay-quotas/{provider}`|`{mode, url?, token?, bindings}`，`mode` ∈ `auto`、`url`、`off`。`token` 省略 = 不动，空串 = 删掉；地址换了协议、主机或端口又没给令牌时，存着的一并删掉|
+|`PUT /api/v1/relay-quotas/{provider}`|`{mode, url?, token?, bindings}`，`mode` ∈ `auto`、`url`、`sub2api`、`off`；`sub2api` 的 `token` 必须以 `adm_sc_` 开头，否则 400。`token` 省略 = 不动，空串 = 删掉；地址换了协议、主机或端口、或换了 `mode`，又没给令牌时，存着的一并删掉|
 |`POST /api/v1/relay-quotas/{provider}/try`|按没保存的设置读一次，不落库|
 |`GET /api/v1/quota-status?provider=&model=`|这个模型的订阅额度用完没有：`{state, resumeAt?, checkAt?, reason?, signedOut?, window?}`，`state` ∈ `available`、`exhausted`、`unknown`。直接登录的和反代的都管。规则与「到点接着做」的用法见 `relay-quota.md`|
 

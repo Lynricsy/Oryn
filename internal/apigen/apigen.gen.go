@@ -6151,18 +6151,22 @@ func (e RelayQuotaAccountError) Valid() bool {
 
 // Defines values for RelayQuotaErrorCode.
 const (
-	RelayErrBlockedAddress RelayQuotaErrorCode = "blocked_address"
-	RelayErrBusy           RelayQuotaErrorCode = "busy"
-	RelayErrInsecureURL    RelayQuotaErrorCode = "insecure_url"
-	RelayErrNoKey          RelayQuotaErrorCode = "no_key"
-	RelayErrNotFound       RelayQuotaErrorCode = "not_found"
-	RelayErrNotJSON        RelayQuotaErrorCode = "not_json"
-	RelayErrRedirect       RelayQuotaErrorCode = "redirect"
-	RelayErrStatus         RelayQuotaErrorCode = "status"
-	RelayErrTimeout        RelayQuotaErrorCode = "timeout"
-	RelayErrTooLarge       RelayQuotaErrorCode = "too_large"
-	RelayErrUnauthorized   RelayQuotaErrorCode = "unauthorized"
-	RelayErrUnreachable    RelayQuotaErrorCode = "unreachable"
+	RelayErrBlockedAddress    RelayQuotaErrorCode = "blocked_address"
+	RelayErrBusy              RelayQuotaErrorCode = "busy"
+	RelayErrFullAccess        RelayQuotaErrorCode = "full_access"
+	RelayErrInsecureURL       RelayQuotaErrorCode = "insecure_url"
+	RelayErrMissingPermission RelayQuotaErrorCode = "missing_permission"
+	RelayErrNoAccounts        RelayQuotaErrorCode = "no_accounts"
+	RelayErrNoKey             RelayQuotaErrorCode = "no_key"
+	RelayErrNotFound          RelayQuotaErrorCode = "not_found"
+	RelayErrNotJSON           RelayQuotaErrorCode = "not_json"
+	RelayErrNotScoped         RelayQuotaErrorCode = "not_scoped"
+	RelayErrRedirect          RelayQuotaErrorCode = "redirect"
+	RelayErrStatus            RelayQuotaErrorCode = "status"
+	RelayErrTimeout           RelayQuotaErrorCode = "timeout"
+	RelayErrTooLarge          RelayQuotaErrorCode = "too_large"
+	RelayErrUnauthorized      RelayQuotaErrorCode = "unauthorized"
+	RelayErrUnreachable       RelayQuotaErrorCode = "unreachable"
 )
 
 // Valid indicates whether the value is a known member of the RelayQuotaErrorCode enum.
@@ -6172,13 +6176,21 @@ func (e RelayQuotaErrorCode) Valid() bool {
 		return true
 	case RelayErrBusy:
 		return true
+	case RelayErrFullAccess:
+		return true
 	case RelayErrInsecureURL:
+		return true
+	case RelayErrMissingPermission:
+		return true
+	case RelayErrNoAccounts:
 		return true
 	case RelayErrNoKey:
 		return true
 	case RelayErrNotFound:
 		return true
 	case RelayErrNotJSON:
+		return true
+	case RelayErrNotScoped:
 		return true
 	case RelayErrRedirect:
 		return true
@@ -6244,9 +6256,10 @@ func (e RelayQuotaIssueCode) Valid() bool {
 
 // Defines values for RelayQuotaMode.
 const (
-	RelayQuotaAuto RelayQuotaMode = "auto"
-	RelayQuotaOff  RelayQuotaMode = "off"
-	RelayQuotaURL  RelayQuotaMode = "url"
+	RelayQuotaAuto    RelayQuotaMode = "auto"
+	RelayQuotaOff     RelayQuotaMode = "off"
+	RelayQuotaSub2API RelayQuotaMode = "sub2api"
+	RelayQuotaURL     RelayQuotaMode = "url"
 )
 
 // Valid indicates whether the value is a known member of the RelayQuotaMode enum.
@@ -6255,6 +6268,8 @@ func (e RelayQuotaMode) Valid() bool {
 	case RelayQuotaAuto:
 		return true
 	case RelayQuotaOff:
+		return true
+	case RelayQuotaSub2API:
 		return true
 	case RelayQuotaURL:
 		return true
@@ -6265,10 +6280,11 @@ func (e RelayQuotaMode) Valid() bool {
 
 // Defines values for RelayQuotaSource.
 const (
-	RelayQuotaCodexLB  RelayQuotaSource = "codex_lb"
-	RelayQuotaContract RelayQuotaSource = "contract"
-	RelayQuotaHeaders  RelayQuotaSource = "headers"
-	RelayQuotaNone     RelayQuotaSource = "none"
+	RelayQuotaCodexLB     RelayQuotaSource = "codex_lb"
+	RelayQuotaContract    RelayQuotaSource = "contract"
+	RelayQuotaFromSub2API RelayQuotaSource = "sub2api"
+	RelayQuotaHeaders     RelayQuotaSource = "headers"
+	RelayQuotaNone        RelayQuotaSource = "none"
 )
 
 // Valid indicates whether the value is a known member of the RelayQuotaSource enum.
@@ -6277,6 +6293,8 @@ func (e RelayQuotaSource) Valid() bool {
 	case RelayQuotaCodexLB:
 		return true
 	case RelayQuotaContract:
+		return true
+	case RelayQuotaFromSub2API:
 		return true
 	case RelayQuotaHeaders:
 		return true
@@ -23421,18 +23439,21 @@ type RelayQuota struct {
 	// Checking 正在取，稍后再查
 	Checking bool `json:"checking"`
 
-	// HasToken 单独地址存着令牌
+	// HasToken 单独地址或 sub2api 存着令牌
 	HasToken bool `json:"hasToken"`
 
 	// Host 供应商自己的地址（主机与端口）
 	Host string `json:"host"`
 
-	// Mode `auto` 自动认；`url` 主人填的单独地址；`off` 不显示
-	Mode     RelayQuotaMode    `json:"mode"`
+	// Mode `auto` 自动认；`url` 主人填的单独地址；`sub2api` 主人填的 sub2api 地址和受限管理密钥；`off` 不显示
+	Mode RelayQuotaMode `json:"mode"`
+
+	// Origin 供应商自己的地址（协议、主机与端口），sub2api 的地址先填它
+	Origin   string            `json:"origin"`
 	Provider string            `json:"provider"`
 	Reading  RelayQuotaReading `json:"reading"`
 
-	// URL 单独地址；没填过为空
+	// URL 单独地址或 sub2api 的地址；没填过为空
 	URL string `json:"url"`
 }
 
@@ -23468,7 +23489,8 @@ type RelayQuotaBindings map[string][]string
 type RelayQuotaError struct {
 	// Code `unauthorized` 401/403；`not_found` 没有这个接口；`redirect` 对方要跳转，没有跟；`unreachable` 连不上；`timeout` 10 秒没回应；
 	// `not_json` 返回的不是 JSON；`too_large` 超过 256 KB；`insecure_url` 公网地址要用 https；`blocked_address` 云主机元数据等不能连的地址；
-	// `busy` 429/503；`status` 其他状态码；`no_key` 供应商的密钥读不到
+	// `busy` 429/503；`status` 其他状态码；`no_key` 供应商的密钥读不到，或 sub2api 的密钥还没填。只有 sub2api 才有的：
+	// `not_scoped` 不是受限管理密钥，没有发出去；`full_access` 密钥能管所有东西，没有去读账号；`missing_permission` 权限不够；`no_accounts` 看不到订阅账号
 	Code RelayQuotaErrorCode `json:"code"`
 
 	// Host 跳转要去的主机
@@ -23478,7 +23500,8 @@ type RelayQuotaError struct {
 
 // RelayQuotaErrorCode `unauthorized` 401/403；`not_found` 没有这个接口；`redirect` 对方要跳转，没有跟；`unreachable` 连不上；`timeout` 10 秒没回应；
 // `not_json` 返回的不是 JSON；`too_large` 超过 256 KB；`insecure_url` 公网地址要用 https；`blocked_address` 云主机元数据等不能连的地址；
-// `busy` 429/503；`status` 其他状态码；`no_key` 供应商的密钥读不到
+// `busy` 429/503；`status` 其他状态码；`no_key` 供应商的密钥读不到，或 sub2api 的密钥还没填。只有 sub2api 才有的：
+// `not_scoped` 不是受限管理密钥，没有发出去；`full_access` 密钥能管所有东西，没有去读账号；`missing_permission` 权限不够；`no_accounts` 看不到订阅账号
 type RelayQuotaErrorCode string
 
 // RelayQuotaIssue defines model for RelayQuotaIssue.
@@ -23501,7 +23524,7 @@ type RelayQuotaList struct {
 	Providers []RelayQuota `json:"providers"`
 }
 
-// RelayQuotaMode `auto` 自动认；`url` 主人填的单独地址；`off` 不显示
+// RelayQuotaMode `auto` 自动认；`url` 主人填的单独地址；`sub2api` 主人填的 sub2api 地址和受限管理密钥；`off` 不显示
 type RelayQuotaMode string
 
 // RelayQuotaReading defines model for RelayQuotaReading.
@@ -23513,16 +23536,16 @@ type RelayQuotaReading struct {
 	// ReadAt UTC 毫秒时间戳
 	ReadAt *TimestampMs `json:"readAt,omitempty"`
 
-	// Source 读数从哪来：`contract` 约定接口（含单独地址）；`codex_lb` codex-lb 自带的接口；`headers` 模型请求的响应头；`none` 没有
+	// Source 读数从哪来：`contract` 约定接口（含单独地址）；`codex_lb` codex-lb 自带的接口；`headers` 模型请求的响应头；`sub2api` 它的管理接口；`none` 没有
 	Source RelayQuotaSource `json:"source"`
 }
 
-// RelayQuotaSource 读数从哪来：`contract` 约定接口（含单独地址）；`codex_lb` codex-lb 自带的接口；`headers` 模型请求的响应头；`none` 没有
+// RelayQuotaSource 读数从哪来：`contract` 约定接口（含单独地址）；`codex_lb` codex-lb 自带的接口；`headers` 模型请求的响应头；`sub2api` 它的管理接口；`none` 没有
 type RelayQuotaSource string
 
 // RelayQuotaTry defines model for RelayQuotaTry.
 type RelayQuotaTry struct {
-	// Mode `auto` 自动认；`url` 主人填的单独地址；`off` 不显示
+	// Mode `auto` 自动认；`url` 主人填的单独地址；`sub2api` 主人填的 sub2api 地址和受限管理密钥；`off` 不显示
 	Mode RelayQuotaMode `json:"mode"`
 
 	// Token 省略 = 用存着的
@@ -23535,7 +23558,7 @@ type RelayQuotaUpdate struct {
 	// Bindings 主人选过的「给哪些模型用」：账号的键 → 选项。选项是 `*`（全部）、`brand:<厂家>` 或 `model:<模型 id>`。没选过的账号不在里面，由页面自动对
 	Bindings RelayQuotaBindings `json:"bindings"`
 
-	// Mode `auto` 自动认；`url` 主人填的单独地址；`off` 不显示
+	// Mode `auto` 自动认；`url` 主人填的单独地址；`sub2api` 主人填的 sub2api 地址和受限管理密钥；`off` 不显示
 	Mode RelayQuotaMode `json:"mode"`
 
 	// Token 省略 = 不动；空串 = 删掉
