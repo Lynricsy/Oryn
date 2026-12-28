@@ -1261,10 +1261,10 @@ describe("首页创建请求在途时不重复发起（WP1-01）", () => {
 			afterEach(() => {
 				Reflect.deleteProperty(document, "startViewTransition");
 			});
-			const arrive = async () => {
-				const release = await sendWhileSaving();
+			const arrive = async (file?: string) => {
+				const release = await sendWhileSaving(file);
 				act(() => prompt().focus());
-				type("修登录，再改首页");
+				type(`${(prompt() as HTMLTextAreaElement).value}，再改首页`);
 				release();
 				await waitFor(() => expect(threads()).toHaveLength(1));
 				await settle();
@@ -1279,8 +1279,7 @@ describe("首页创建请求在途时不重复发起（WP1-01）", () => {
 				expect(kept).not.toContain("修登录");
 			});
 
-			it("这时加的附件只跟着进新线程，回到首页没有", async () => {
-				const view = await arrive();
+			const addLater = async () => {
 				upload.mockResolvedValueOnce({
 					id: "att_LATER",
 					name: "later.txt",
@@ -1295,16 +1294,61 @@ describe("首页创建请求在途时不重复发起（WP1-01）", () => {
 					},
 				});
 				await waitFor(() =>
-					expect(getComposerDraft("home").attachments[0]?.attachment?.id).toBe(
-						"att_LATER",
-					),
+					expect(
+						getComposerDraft("home").attachments.map((a) => a.attachment?.id),
+					).toContain("att_LATER"),
 				);
-				view.unmount();
+			};
+			const ids = (id: string) =>
+				getComposerDraft(id).attachments.map((a) => a.attachment?.id);
+
+			it.each([undefined, "notes.txt"])(
+				"这时加的附件只进新线程，回到首页一个都没有（首条带着 %s）",
+				async (first) => {
+					const view = await arrive(first);
+					await addLater();
+					view.unmount();
+					expect(ids("T-new")).toEqual(["att_LATER"]);
+					renderHome();
+					await settle();
+					expect(ids("home")).toEqual([]);
+					expect(screen.queryByText(/later\.txt|notes\.txt/)).toBeNull();
+				},
+			);
+
+			it("离开以后别的设备加的附件，回到首页还在", async () => {
+				(await arrive()).unmount();
+				const phone = {
+					key: "p1",
+					name: "phone.png",
+					size: 3,
+					attachment: {
+						id: "att_PHONE",
+						name: "phone.png",
+						mime: "image/png",
+						size: 3,
+						sha256: "0",
+						createdAt: 1,
+					},
+				};
+				if (remoteDraft)
+					remoteDraft = {
+						...remoteDraft,
+						rev: 9,
+						text: "看图",
+						state: encodeSyncState([], [phone]),
+					};
+				onComposerDraftEvent({
+					type: "composer.draft",
+					threadId: "home",
+					cause: "saved",
+					rev: 9,
+					device: "b",
+				});
+				await waitFor(() => expect(ids("home")).toEqual(["att_PHONE"]));
 				renderHome();
 				await settle();
-				expect(getComposerDraft("T-new").attachments).toHaveLength(1);
-				expect(getComposerDraft("home").attachments).toHaveLength(0);
-				expect(screen.queryByText(/later\.txt/)).toBeNull();
+				expect(ids("home")).toEqual(["att_PHONE"]);
 			});
 
 			it("接着打的字、别的设备这时写的首页草稿：各归各的", async () => {

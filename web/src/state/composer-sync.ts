@@ -810,11 +810,21 @@ function homeRest(marker: InFlightDraft, kept: readonly SyncedAttachment[]) {
 export function dropHomeSent(
 	{ marker }: HomeSend,
 	kept: readonly SyncedAttachment[],
+	/** 附件条已经由调用方对齐 */
+	aligned = false,
 ): void {
 	if (getComposerDraft(HOME_COMPOSER).inFlight !== marker) return;
 	const { text, tokens, attachments } = homeRest(marker, kept);
 	const { edited } = marker;
-	applyContent(HOME_COMPOSER, text, tokens, attachments);
+	if (aligned)
+		patchComposerDraft(
+			HOME_COMPOSER,
+			{ text, tokens, attachments },
+			true,
+			false,
+		);
+	else applyContent(HOME_COMPOSER, text, tokens, attachments);
+	clearDraftHistory(HOME_COMPOSER);
 	patchComposerDraft(HOME_COMPOSER, { inFlight: null });
 	if (edited) showToast({ text: i18n.t("composer.sentStillHere") });
 }

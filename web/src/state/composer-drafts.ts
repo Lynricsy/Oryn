@@ -329,10 +329,7 @@ export function enqueueComposerRestore(
 	threadId: string,
 	op: ComposerRestoreOp,
 ): void {
-	const all = pendingRestores.getState()[threadId] ?? [];
-	// 对齐到整份列表，接连几次只有最后一次算数
-	const prev =
-		op.kind === "sync" && all.at(-1)?.kind === "sync" ? all.slice(0, -1) : all;
+	const prev = pendingRestores.getState()[threadId] ?? [];
 	pendingRestores.setState({ [threadId]: [...prev, op] });
 }
 
