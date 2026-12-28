@@ -67,6 +67,7 @@ const PURPOSES = [
 	"image-gen",
 	"image-describe",
 	"image-question",
+	"media-transcript",
 	"character",
 	"speech-rewrite",
 	"skill-description",

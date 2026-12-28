@@ -193,6 +193,24 @@ describe("主人按了中断", () => {
 	});
 });
 
+it("切到新会话后仍从文件提及所在会话查找视频副本", () => {
+	const mention = entry("old.jsonl", "message", {
+		message: { role: "fileMention", files: [{ path: "clip.mp4" }] },
+	});
+	const { sessionFiles } = buildTranscriptHistory({
+		entries: [
+			mention,
+			entry("new.jsonl", "message", {
+				message: { role: "user", content: "继续" },
+			}),
+		],
+		leafEntryId: undefined,
+		notices: [],
+	});
+	expect(sessionFiles.main).toBe("new.jsonl");
+	expect(sessionFiles.byMention?.get(mention.entryId)).toBe("old.jsonl");
+});
+
 it.each(["主会话先到", "子 agent 先到"])(
 	"主会话与子 agent 会话的调用编号相同（%s）：卡片只用主会话的结果",
 	(order) => {

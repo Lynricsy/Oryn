@@ -1,10 +1,10 @@
 /**
  * `read` — 读文件 / 目录 / 图片 / 网址。整个展开体就是「这个文件」：文件头条（图标、路径、所读范围，
  * 右侧语言与大小）下接带行号栏的代码；所选范围外 read 自动补的上下文行弱化。目录是带大小、时间列的树，
- * 图片是缩略图，网址正文按 Markdown 渲染。头部读数是读到的行数（只读了一段时写 `12 / 340 行`）、
+ * 图片是缩略图，网址正文按 Markdown 渲染，录音的转写是带时间的逐句文字。头部读数是读到的行数（只读了一段时写 `12 / 340 行`）、
  * 冲突数与截断。结果形状见 oryn-core `tui/src/tools/read.ts`（`ReadToolDetails`）。
  */
-import type { ReactNode } from "react";
+import { type ReactNode, useContext, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { FileTypeIcon } from "../../components/ui/FileTypeIcon";
 import { formatBytes } from "../../lib/format";
@@ -14,18 +14,21 @@ import {
 	type CodeRow,
 	EmptyNote,
 	ErrorBlock,
+	ExpandToggle,
 	FileHead,
 	FootNotes,
 	MarkdownBlock,
 	Output,
 	PathText,
 	ResultImages,
+	ShowAllLines,
 	SiteMark,
 } from "../parts";
 import type { ToolRenderer, ToolRenderProps, ToolResultLike } from "../types";
 import {
 	detailsRecord,
 	hostOf,
+	isMediaPath,
 	isRecord,
 	languageFromPath,
 	num,
@@ -56,7 +59,11 @@ function readArgs(args: Record<string, unknown>): ReadArgs {
 	const sel = str(args.sel) ?? split.sel;
 	let from: number | null = null;
 	let to: number | null = null;
-	const range = sel ? RANGE_SEL_RE.exec(sel.replace(/:raw$/i, "")) : null;
+	// 音视频的 `:412`、`:90-150` 是帧号与秒数，不是行号
+	const range =
+		sel && !isMediaPath(split.path)
+			? RANGE_SEL_RE.exec(sel.replace(/:raw$/i, ""))
+			: null;
 	if (range) {
 		from = Number(range[1]);
 		if (range[2]) to = Number(range[2]);
@@ -75,6 +82,7 @@ function readArgs(args: Record<string, unknown>): ReadArgs {
 
 /** `ReadToolDetails` 里卡片用得上的字段（线路上的 JSON，逐项收窄）。 */
 interface ReadInfo {
+	multiple: boolean;
 	kind: string | null;
 	isDirectory: boolean;
 	resolvedPath: string | null;
@@ -101,6 +109,8 @@ function readInfo(result: ToolResultLike | undefined): ReadInfo {
 	const dc = d && isRecord(d.displayContent) ? d.displayContent : null;
 	const dcText = dc ? str(dc.text) : null;
 	return {
+		multiple:
+			Array.isArray(d?.displayReadTargets) && d.displayReadTargets.length > 1,
 		kind: d ? str(d.kind) : null,
 		isDirectory: d?.isDirectory === true,
 		resolvedPath: d ? str(d.resolvedPath) : null,
@@ -175,6 +185,92 @@ function splitReadText(text: string): {
 		} else break;
 	}
 	return { body: lines, notes: [...notes, ...tail], conflicts };
+}
+
+interface Transcript {
+	/** 转写用的模型 `provider/id`；没有声音、没有转写时为 null。 */
+	model: string | null;
+	lines: { time: string | null; text: string }[];
+	/** 没标时间、写到上限等说明。 */
+	notes: string[];
+}
+
+const TRANSCRIPT_HEAD_RE =
+	/^Transcript of .+ by (\S+)\. Times are from the start of the file/;
+const SILENT_RE =
+	/^The audio of .+ is silent, so there is nothing to transcribe\.$/;
+/** 一句的开始时间，格式见 Core `formatMediaTimestamp`（`mm:ss.s`，满一小时 `h:mm:ss.s`）。 */
+const TRANSCRIPT_LINE_RE = /^\[((?:\d+:)?\d{2}:\d{2})\.\d\] (.*)$/;
+
+/** `read <录音>:transcript` 的结果（格式见 Core `ReadTool.#readTranscript`）；不是转写时 null。 */
+function parseTranscript(sel: string | null, text: string): Transcript | null {
+	if (!sel || !/(?:^|:)transcript$/i.test(sel)) return null;
+	const rows = text.split("\n");
+	const head = rows.findIndex(
+		(l) => TRANSCRIPT_HEAD_RE.test(l) || SILENT_RE.test(l),
+	);
+	if (head < 0) return null;
+	const model = TRANSCRIPT_HEAD_RE.exec(rows[head] ?? "")?.[1] ?? null;
+	const body = rows.slice(head + 1).filter((l) => l.trim() !== "");
+	const notes: string[] = [];
+	while (body.length > 0) {
+		const last = body.at(-1) ?? "";
+		const note = BRACKET_NOTE_RE.exec(last);
+		if (!note || TRANSCRIPT_LINE_RE.test(last)) break;
+		notes.unshift(note[1] ?? "");
+		body.pop();
+	}
+	const lines = body
+		.map((l) => {
+			const m = TRANSCRIPT_LINE_RE.exec(l);
+			return { time: m?.[1] ?? null, text: m?.[2] ?? l };
+		})
+		.filter((l) => l.text.trim() !== "(no speech)");
+	return { model, lines, notes };
+}
+
+/** 收起时显示的句数。 */
+const TRANSCRIPT_LINES = 12;
+
+function TranscriptBody({ transcript }: { transcript: Transcript }): ReactNode {
+	const { t } = useTranslation();
+	const [expanded, setExpanded] = useState(false);
+	const all = useContext(ShowAllLines);
+	const { model, lines, notes } = transcript;
+	const collapsible = !all && lines.length > TRANSCRIPT_LINES + 1;
+	const shown =
+		collapsible && !expanded ? lines.slice(0, TRANSCRIPT_LINES) : lines;
+	return (
+		<>
+			{lines.length === 0 ? (
+				<EmptyNote>{t("toolRender.read.noSpeech")}</EmptyNote>
+			) : (
+				<div className="tv-out">
+					<div className="tv-transcript">
+						{shown.map((l, i) => (
+							<div key={i} className="tv-transcript-row">
+								{l.time && <span className="tv-transcript-time">{l.time}</span>}
+								<span className="tv-transcript-text">{l.text}</span>
+							</div>
+						))}
+					</div>
+					{collapsible && (
+						<ExpandToggle
+							expanded={expanded}
+							hidden={lines.length - TRANSCRIPT_LINES}
+							onToggle={() => setExpanded((v) => !v)}
+						/>
+					)}
+				</div>
+			)}
+			{model && (
+				<div className="tv-read-caption">
+					{t("toolRender.read.transcribedBy", { model })}
+				</div>
+			)}
+			<FootNotes notes={notes} tone="warn" />
+		</>
+	);
 }
 
 /** 正文行转成代码行：认得行号前缀时用它的行号，否则从 `start` 起顺序编号。 */
@@ -348,7 +444,9 @@ function Meta({ args, result }: ToolRenderProps): ReactNode {
 	const info = readInfo(result);
 	const text = resultTextOf(result);
 	let main: ReactNode = null;
-	if (resultVideosOf(result).length > 0) main = t("toolRender.read.video");
+	if (!info.multiple && parseTranscript(readArgs(args).sel, text))
+		main = t("toolRender.read.transcript");
+	else if (resultVideosOf(result).length > 0) main = t("toolRender.read.video");
 	else if (resultAudiosOf(result).length > 0) main = t("toolRender.read.audio");
 	else if (resultImagesOf(result).length > 0) main = t("toolRender.read.image");
 	else if (info.isDirectory) {
@@ -438,7 +536,9 @@ function Result({ args, result, running, host }: ToolRenderProps): ReactNode {
 				<ErrorBlock text={text} />
 			</>
 		);
-	const split = splitReadText(text);
+	const transcript = info.multiple ? null : parseTranscript(sel, text);
+	// 转写里的 `[…]` 不是续读提示
+	const split = splitReadText(transcript ? "" : text);
 	const suffixNote =
 		info.suffixFrom && info.suffixTo
 			? t("toolRender.read.suffix", {
@@ -454,13 +554,15 @@ function Result({ args, result, running, host }: ToolRenderProps): ReactNode {
 	const infoNotes = notes.filter((n) => !truncNotes.includes(n));
 
 	let body: ReactNode;
-	if (resultImagesOf(result).length > 0 || hasResultMedia(result)) {
+	if (transcript) {
+		body = <TranscriptBody transcript={transcript} />;
+	} else if (resultImagesOf(result).length > 0 || hasResultMedia(result)) {
 		// `Read image file [image/png]` 只留类型，其后的尺寸等说明照录；音视频的说明行（`Video: …`、
-		// `Attached for native video_read …`）照录成一行
+		// `Attached for native video_read …`）照录成一行，写给模型的转写用法不显示
 		const caption = text
 			.split("\n")
 			.map((l) => l.trim().replace(/^Read (?:image|SVG) file \[(.+?)\]/, "$1"))
-			.filter(Boolean)
+			.filter((l) => l && !l.startsWith("For timestamped speech only, "))
 			.join(" · ");
 		body = (
 			<>

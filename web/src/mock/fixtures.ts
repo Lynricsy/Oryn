@@ -5117,6 +5117,16 @@ const ZOO_GROUPS: { text: string; calls: ZooCall[] }[] = [
 			},
 			{
 				name: "read",
+				args: { path: "docs/standup.wav:transcript" },
+				text: "Transcript of docs/standup.wav by google/gemini-4-flash. Times are from the start of the file.\n\n[00:01.0] 昨天把断线重连改完了，还剩一个补拉的边界情况。\n[00:08.5] 今天先看服务端日志，确认重复的那条消息是谁发的。\n[00:15.0] 下午再录一段演示。",
+				details: {
+					resolvedPath: `${REPO_DIR}/docs/standup.wav`,
+					contentType: "audio/wav",
+					fileSize: 9_644,
+				},
+			},
+			{
+				name: "read",
 				args: { path: "docs/demo-reconnect.mp4" },
 				text: "Video: docs/demo-reconnect.mp4 (video/mp4, 2.1 MB, 1:05, 1280×720, h264, 30 fps, aac)\nAttached for native video_read inspection (video_id: vid_r_3k9x2m).",
 				details: {

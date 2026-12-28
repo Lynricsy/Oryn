@@ -161,11 +161,45 @@ type rawMessage struct {
 	ToolName   string          `json:"toolName"`
 	ToolCallID string          `json:"toolCallId"`
 	Content    json.RawMessage `json:"content"`
+	Files      []fileMention   `json:"files"`
 	IsError    bool            `json:"isError"`
 	Display    *bool           `json:"display"`
 	Steering   bool            `json:"steering"`
 	Synthetic  bool            `json:"synthetic"`
 	StopReason string          `json:"stopReason"`
+}
+
+// fileMention 只辨认 @文件 的类型，不读文件正文、路径或媒体数据。
+type fileMention struct {
+	Audio *struct{} `json:"audio"`
+	Video *struct{} `json:"video"`
+	Image *struct{} `json:"image"`
+}
+
+func (f fileMention) kind() string {
+	switch {
+	case f.Video != nil: // 视频还可能带一张预览图，只算一次
+		return "video"
+	case f.Audio != nil:
+		return "audio"
+	case f.Image != nil:
+		return "image"
+	default:
+		return "file"
+	}
+}
+
+func (r rawMessage) mentionText(open, close string) string {
+	var b strings.Builder
+	for i, f := range r.Files {
+		if i != 0 {
+			b.WriteByte('\n')
+		}
+		b.WriteString(open)
+		b.WriteString(f.kind())
+		b.WriteString(close)
+	}
+	return b.String()
 }
 
 // block 是消息 content 数组的一个元素。
@@ -261,7 +295,7 @@ func IsAutomatedUserText(text string) bool {
 }
 
 // LineText 返回消息条目的角色与单段文本（`oryn thread show --entries` 的输出）：
-// text 块原样、toolCall 写成 `<tool 名 参数>`、image 写成 `<image>`，按 "\n" 连接；
+// text 块原样、toolCall 写成 `<tool 名 参数>`、媒体和文件只写类型（如 `<image>`），按 "\n" 连接；
 // toolResult 的角色带工具名（`toolResult:bash`）。非消息条目返回空角色。
 func LineText(e Entry) (role, text string) {
 	r, ok := parseRaw(e)
@@ -269,7 +303,9 @@ func LineText(e Entry) (role, text string) {
 		return "", ""
 	}
 	var s string
-	if json.Unmarshal(r.Content, &s) == nil {
+	if r.Role == "fileMention" {
+		text = r.mentionText("<", ">")
+	} else if json.Unmarshal(r.Content, &s) == nil {
 		text = s
 	} else {
 		var bs []block
@@ -281,8 +317,8 @@ func LineText(e Entry) (role, text string) {
 				parts = append(parts, b.Text)
 			case "toolCall":
 				parts = append(parts, "<tool "+b.Name+" "+string(b.Arguments)+">")
-			case "image":
-				parts = append(parts, "<image>")
+			case "image", "audio", "video", "file":
+				parts = append(parts, "<"+b.Type+">")
 			}
 		}
 		text = strings.Join(parts, "\n")

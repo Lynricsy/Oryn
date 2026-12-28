@@ -18,6 +18,7 @@ import {
 	unwrap,
 } from "../api/client";
 import { repoBlobUrl } from "../api/repo-queries";
+import { mediaOf } from "./embed-target";
 import {
 	type SQLiteColumn,
 	type SQLiteRows,
@@ -167,10 +168,6 @@ const BINARY_EXT: Record<string, true> = {
 	ttf: true,
 	otf: true,
 	ico: true,
-	mp3: true,
-	mp4: true,
-	mov: true,
-	webm: true,
 	wasm: true,
 	so: true,
 	bin: true,
@@ -187,6 +184,8 @@ export function guessType(path: string): { mime: string; text: boolean } {
 	const ext = extOf(path);
 	const image = IMAGE_MIME[ext];
 	if (image) return { mime: image, text: ext === "svg" };
+	const media = mediaOf(path);
+	if (media) return { mime: media.mime, text: false };
 	if (BINARY_EXT[ext]) return { mime: "application/octet-stream", text: false };
 	if (ext === "db" || ext === "sqlite" || ext === "sqlite3")
 		return { mime: "application/vnd.sqlite3", text: false };

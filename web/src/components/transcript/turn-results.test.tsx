@@ -290,6 +290,45 @@ describe("引用的文件与发给助手的附件", () => {
 		expect(box.querySelectorAll("img")).toHaveLength(1);
 	});
 
+	it("引用的录音能播放", () => {
+		mount([
+			row(1, {
+				role: "fileMention",
+				files: [
+					{
+						path: "/repo/talk.mp3",
+						content: "Audio: talk.mp3",
+						audio: { type: "audio", data: "AAAA", mimeType: "audio/mpeg" },
+					},
+				],
+			}),
+		]);
+		expect(screen.getByTestId("tts-audio")).toBeInTheDocument();
+	});
+
+	it("发出去的视频点开在预览框里播放，不直接下载", async () => {
+		const id = `att_${"B".repeat(26)}`;
+		render(
+			<AttachmentChips
+				attachments={[
+					{
+						id,
+						name: "demo.mp4",
+						path: `/files/${id}/demo.mp4`,
+						mime: "video/mp4",
+						size: 2048,
+					},
+				]}
+			/>,
+		);
+		fireEvent.click(screen.getByRole("button", { name: /demo\.mp4/ }));
+		const dialog = await screen.findByRole("dialog");
+		await waitFor(() =>
+			expect(dialog.querySelector("video")?.getAttribute("src")).toContain(id),
+		);
+		expect(dialog.querySelector("a[download]")).not.toBeNull();
+	});
+
 	it("上传的 SVG（类型被认成文本）取回清洗后显示缩略图", async () => {
 		vi.spyOn(globalThis, "fetch").mockResolvedValue(
 			new Response(
