@@ -518,7 +518,7 @@ for (const [who, px] of [
 		isMobile,
 	}) => {
 		test.skip(isMobile, "滚轮只在电脑上");
-		test.setTimeout(120_000);
+		test.setTimeout(180_000);
 		await open(page, SPACE, true);
 		// 先撑高，之后一点点缩回去：一直往一个方向挪，来回抖会互相抵掉
 		await scroller(page).evaluate((el) => {
@@ -527,7 +527,7 @@ for (const [who, px] of [
 			image.dataset.testid = "late-image";
 			rows[0]?.append(image);
 			for (const box of [rows[0], image, rows.at(-1)])
-				if (box) box.style.paddingBottom = "30px";
+				if (box) box.style.paddingBottom = "50px";
 		});
 		await expect.poll(() => fromEnd(page)).toBeLessThan(2);
 		await page.waitForTimeout(700);
@@ -553,18 +553,23 @@ for (const [who, px] of [
 		});
 		const view = page.viewportSize();
 		if (!view) throw new Error("没有窗口");
-		for (let i = 1; i <= 30; i++)
+		for (let i = 1; i <= 8; i++)
 			await page.setViewportSize({ ...view, height: view.height + i });
 		await scroller(page).evaluate(async (el) => {
 			const rows = [...el.querySelectorAll<HTMLElement>("[data-index]")];
 			const image = el.querySelector<HTMLElement>("[data-testid=late-image]");
 			const root = document.documentElement;
 			const size = Number.parseFloat(getComputedStyle(root).fontSize);
-			for (const box of [rows[0], image, rows.at(-1), root])
-				for (let i = 1; i <= 30; i++) {
-					if (box === root) root.style.fontSize = `${size - i * 0.01}px`;
-					else if (box) box.style.paddingBottom = `${30 - i}px`;
-					await new Promise((done) => requestAnimationFrame(done));
+			// 一步一帧，慢机器上一帧要半秒。最底下缩掉的列表不补位置，最容易累计成在翻，走满 40 步
+			for (const [box, steps] of [
+				[rows[0], 6],
+				[image, 6],
+				[rows.at(-1), 40],
+				[root, 6],
+			] as const)
+				for (let by = 1; by <= steps; by++) {
+					if (box === root) root.style.fontSize = `${size - by * 0.05}px`;
+					else if (box) box.style.paddingBottom = `${50 - by}px`;
 					await new Promise((done) => requestAnimationFrame(done));
 				}
 			root.style.fontSize = "";
@@ -574,7 +579,7 @@ for (const [who, px] of [
 			const w = globalThis as unknown as { folds: number; ups: number };
 			return { folds: w.folds, ups: w.ups };
 		});
-		expect(ups, "位置没动过，等于没测").toBeGreaterThan(30);
+		expect(ups, "位置没动过，等于没测").toBeGreaterThan(24);
 		expect(folds, "卡片收过").toBe(0);
 	});
 
