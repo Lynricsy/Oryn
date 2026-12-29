@@ -1433,6 +1433,11 @@ P2 的视图即协调宿主（H4）的只读路径清单，`ReadOnlyDirs` / `Rea
 
 **受理与送达**。`send_message` 返回 `ok` 表示已受理。那条线程里还有没写给 agent 的消息时（环境在唤醒、agent 在启动），结果另带 `waiting`（条数，含这一条）与说明；没确认送达时带 `status: "unconfirmed"` 与说明（单发不去重，先读那条线程再决定要不要重发）；投出后马上被退回是出错 `not_delivered`。都没有就是已经交给 agent。
 
+**一次归档多条线程**。`archive_thread` 用 `threadId` 归档一条，成功仍返回 `{ok: true, threadIds: [id]}`；或用 `{"threadIds":["T-a","T-b"],"outcome":"archived"}` 归档多条。`outcome` 对整批生效，默认 `archived`，`shipped` 同时标为已交付。两种参数混用、缺少目标、空数组、超过 20 项或 `outcome` 无效时整批拒绝。
+
+- 去掉编号两端的空白，按首次出现的顺序逐条校验范围、线程类型与 runner 权限，逐条记自动化记录；一条失败不影响其余线程。归档不需要确认，不扣发消息的额度。
+- 批量返回 `{results: [{threadId, status, error?, note?}]}`。成功的 `status` 是 `archived` 或 `shipped`，还在运行或等主人回答时另带 `note`。失败的 `status` 是单条的错误码，`error` 写明原因。全部失败时返回 `not_archived`，首行之后仍附 `results`。
+
 **一次发给多条线程**。`send_message` 的 `threads: [{threadId, note?}]` 与 `threadId`、`space`、`replyTo`、`needsReply` 二选一：`message` 发给每一条，`note` 接在它后面、只给那条线程（空一行）。例：`{"message": "文案简短自然一些", "threads": [{"threadId": "T-a"}, {"threadId": "T-b", "note": "截图也重拍"}]}`。实现在 `internal/coord/sendmany.go`。
 
 - 目标校验、投递（`steer` 相同）、回报登记与操作记录逐条做，走单发的同一段代码；一条没发出去不影响别的。
