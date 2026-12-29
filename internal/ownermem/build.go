@@ -183,11 +183,12 @@ func headContext(meta ThreadMeta, redact func(string) string) string {
 // 的。主线切换之后（speech）助手的草稿丢弃，相邻的已发送消息依次合并。逐条喂入，调用方读完一页条目即可丢掉
 // 原始载荷，内存只随清洗后的行增长。
 type rowCleaner struct {
-	redact   func(string) string
-	keepAuto bool
-	speech   *transcript.Speech
-	rows     []row
-	runes    int // rows 的正文字符总数（重建预算）
+	redact    func(string) string
+	keepAuto  bool
+	speech    *transcript.Speech
+	rows      []row
+	runes     int   // rows 的正文字符总数（重建预算）
+	cleanFrom int64 // 旧来源在此序号之前保留原来的普通消息，避免改变已经写入的块
 	// said 是最后一行（助手）合并前的各段说完的答复；空 = 那一行只是中途说明。
 	said []string
 	// newTurn：最后一行之后来过一条没有留成行的 user 消息。
@@ -199,6 +200,14 @@ func (c *rowCleaner) add(e transcript.Entry) {
 		return
 	}
 	m, ok := transcript.ParseMessage(e)
+	if ok && m.Role == "user" && e.Seq >= c.cleanFrom {
+		text := transcript.OwnerMessageText(m.Text)
+		if len(text) < len(m.Text) && strings.TrimSpace(stripTags(text)) == "" {
+			// 留下回合边界，否则这次答复会顶掉上一次的答复。
+			text = "（仅附件或改稿）"
+		}
+		m.Text = text
+	}
 	if name, request, skill := transcript.OwnerSkill(e); skill {
 		if strings.TrimSpace(stripTags(request)) == "" {
 			request = "（运行技能 " + name + "）"

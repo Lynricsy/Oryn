@@ -115,14 +115,17 @@ func (s *Service) ownerQuoted(ctx context.Context, t db.Thread, quote string) (b
 	if err != nil && !errors.Is(err, errNoRows) {
 		return false, err
 	}
-	forgot := forgotSeq(src.Progress)
+	p, err := readProgress(src.Progress)
+	if err != nil {
+		return false, err
+	}
 	branch, err := s.branchHeads(ctx, t)
 	if err != nil {
 		return false, err
 	}
 	var seqs []int64
 	for _, e := range branch {
-		if e.Seq >= forgot && (e.Type == "message" || e.Type == "custom_message") {
+		if e.Seq >= p.Forgot && (e.Type == "message" || e.Type == "custom_message") {
 			seqs = append(seqs, e.Seq)
 		}
 	}
@@ -143,7 +146,7 @@ func (s *Service) ownerQuoted(ctx context.Context, t db.Thread, quote string) (b
 				if !ok || m.Role != "user" || m.Synthetic {
 					continue
 				}
-				text = m.Text
+				text = transcript.OwnerMessageText(m.Text)
 			}
 			// 不在注入段里找原话，也不把标签两侧拼成一句主人没写过的话。
 			if strings.Contains(text, quote) && !transcript.IsAutomatedUserText(stripTags(text)) &&

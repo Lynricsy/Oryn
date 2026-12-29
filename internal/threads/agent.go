@@ -2829,8 +2829,7 @@ func checkIDList(key string, ids []string) error {
 }
 
 // attachmentBlockHead 是附件块的固定开头（前端据此识别并渲染为附件芯片）。
-const attachmentBlockHead = "<oryn-attachments>\nThe user attached these files. They are stored outside the repository; " +
-	"read them when relevant and do not copy them into the repository unless asked.\n"
+const attachmentBlockHead = transcript.AttachmentBlockHead
 
 // attachmentBlock 构造追加到消息末尾的附件块。
 func attachmentBlock(d []DeliveredAttachment) string {
