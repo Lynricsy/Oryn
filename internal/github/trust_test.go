@@ -999,7 +999,7 @@ func TestCIWaitsWhenHeldCommentsAndTurnStarts(t *testing.T) {
 // 通知里写明是谁、说了什么。
 func TestCannotCheckIsNotLost(t *testing.T) {
 	advice := map[string]string{
-		"授权失效":       "GitHub 授权失效，查不了写权限，之后也不送。请重新授权 GitHub。",
+		"授权失效":       "查不了写权限，之后也不送。请重新连接「我的账号」，或把信任的人加进规则的「维护者」。",
 		"没有 push 权限": "查不了写权限，之后也不送。是自己人就加进规则的「维护者」。",
 		"权限接口回 404":  "查不了写权限，之后也不送。是自己人就加进规则的「维护者」。",
 	}
@@ -1179,7 +1179,7 @@ func TestHeldNoticesDoNotFlood(t *testing.T) {
 			e.clock.Add(permTTL + time.Second)
 			say(e, flood)
 			require.Len(t, e.n.posts, i+1)
-			assert.Contains(t, e.n.posts[i], "。GitHub 授权失效，查不了写权限，之后也不送。请重新授权 GitHub。")
+			assert.Contains(t, e.n.posts[i], "重新连接「我的账号」")
 			require.NoError(t, e.connect("user", "again"+itoa(int64(i)), "owner"))
 		}
 	})

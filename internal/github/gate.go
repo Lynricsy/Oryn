@@ -183,15 +183,15 @@ func (s *Service) isUserLogin(ctx context.Context, login string) (bool, error) {
 	return false, err
 }
 
-// reasonUnverified 是重试到上限仍没查到权限：不放行，但要告诉主人，不能悄悄丢掉维护者的话。
+// reasonUnverified 是账号查不了权限或重试到上限仍没查到：不放行，但要告诉主人。
 const reasonUnverified = "unverified"
 
 // writerDrive 经 isWriter 判定；没有写权限时拒绝为 no_write_access，一直查不到时为 reasonUnverified。
 func (s *Service) writerDrive(ctx context.Context, repoID int64, login string) (drive, error) {
 	allowed, err := s.isWriter(ctx, repoID, login, false)
 	switch {
-	case errors.Is(err, errNoAnswer): // 一直都答不了：不逐条打扰主人
-		return drive{reason: "no_write_access"}, nil
+	case errors.Is(err, errNoAnswer):
+		return drive{reason: reasonUnverified, doubt: doubtOf(err)}, nil
 	case err != nil && intakeReadFailed(err):
 		return drive{}, err
 	case err != nil && retryable(err) && (ctx.Value(lastTryKey{}) == nil || errKind(err) == kindRateLimited):
@@ -232,6 +232,7 @@ func (s *Service) isWriter(ctx context.Context, repoID int64, login string, fres
 		err := s.callAs(ctx, slotUser, http.MethodGet, repoIDPath(repoID)+"/collaborators/"+url.PathEscape(login)+"/permission", nil, &out)
 		switch {
 		case err == nil:
+			s.accessRestored(repoID, doubtPerson)
 			return out.Permission == "admin" || out.Permission == "write", nil
 		case errKind(err) == kindRateLimited:
 			return false, err
@@ -258,7 +259,7 @@ func (s *Service) canPush(ctx context.Context, repoID int64) (bool, error) {
 		switch kind := errKind(err); {
 		case err == nil:
 			if r.Permissions.Push {
-				s.accessRestored(repoID)
+				s.accessRestored(repoID, doubtNoAccess)
 			}
 			return r.Permissions.Push, nil
 		case kind == kindRateLimited: // 限流也回 403，不说明有没有权限

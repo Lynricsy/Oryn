@@ -64,10 +64,10 @@ func TestCanDrive(t *testing.T) {
 	}
 	assert.Empty(t, e.fake.CallsTo("GET", "/repos/*"))
 
-	// 未知用户（上游 404）也算没有写权限
+	// 上游 404 不放行，也不算确认没有写权限。
 	d, _ = can("ghost", "User", "", "", tier(driversWriters))
 	assert.False(t, d.ok)
-	assert.Equal(t, "no_write_access", d.reason)
+	assert.Equal(t, reasonUnverified, d.reason)
 
 	d, _ = can("dependabot[bot]", "Bot", "", "OWNER", tier(driversWriters))
 	assert.False(t, d.ok)
@@ -184,7 +184,7 @@ func TestCanDriveWithoutPush(t *testing.T) {
 	d, err := e.s.canDrive(e.ctx, 42, sender{Login: "writer", Type: "User"}, "", "", tier(driversWriters))
 	require.NoError(t, err)
 	assert.False(t, d.ok)
-	assert.Equal(t, "no_write_access", d.reason)
+	assert.Equal(t, reasonUnverified, d.reason)
 	assert.Len(t, e.fake.CallsTo("GET", "/repositories/42"), 1)
 	assert.Empty(t, e.fake.CallsTo("GET", "/repositories/42/collaborators/*"))
 
