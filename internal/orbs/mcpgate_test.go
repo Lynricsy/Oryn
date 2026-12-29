@@ -17,8 +17,8 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/egress"
 	"github.com/Lynricsy/Oryn/internal/ids"
-	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/store/storetest"
 )
 
 // fakeGateHook 是测试用的 MCPGate：记下调用，按 verdict 回结论；Done 被调时计数。
@@ -193,8 +193,7 @@ func TestEgressMCPGate(t *testing.T) {
 // ErrMCPServerGone；工具自报失败时同时返回文本与错误。
 func TestReplayMCP(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(ctx, t.TempDir())
-	require.NoError(t, err)
+	st := storetest.Open(t, ctx, t.TempDir())
 	t.Cleanup(func() { _ = st.Close() })
 	s := &Service{st: st, policies: map[string]egress.Policy{}}
 	req := func(server, tool string) json.RawMessage {
@@ -203,7 +202,7 @@ func TestReplayMCP(t *testing.T) {
 		return b
 	}
 
-	_, err = s.ReplayMCP(ctx, req("mail", "send_mail"))
+	_, err := s.ReplayMCP(ctx, req("mail", "send_mail"))
 	assert.ErrorIs(t, err, ErrMCPServerGone, "没有协调宿主")
 
 	require.NoError(t, st.Q.CreateProvider(ctx, db.CreateProviderParams{ID: "prov_1", Name: "local", TokenHash: "h", CreatedAt: 1}))

@@ -15,8 +15,8 @@ import (
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/egress"
 	"github.com/Lynricsy/Oryn/internal/ids"
-	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/store/storetest"
 )
 
 func decodeOmpFiles(t *testing.T, files []apigen.LinkCtlOmpHomeFile) map[string]string {
@@ -41,8 +41,7 @@ func oauthRouteKey(t *testing.T, raw string) string {
 // 一条路由；client secret 与令牌不出现在下发的任何文件与环境变量里（R4）；非 OAuth 服务器逐字节不变。
 func TestPlanMCPOAuth(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(ctx, t.TempDir())
-	require.NoError(t, err)
+	st := storetest.Open(t, ctx, t.TempDir())
 	t.Cleanup(func() { _ = st.Close() })
 	prj := ids.New("prj")
 	require.NoError(t, st.Q.CreateProject(ctx, db.CreateProjectParams{ID: prj, Name: "p", CreatedAt: 1, UpdatedAt: 1}))
@@ -100,8 +99,7 @@ func TestPlanMCPOAuth(t *testing.T) {
 // R10：没有 OAuth 服务器时 mcp.json 逐字节不变，没有 MCP 路由，/mcp/ 不对 orb 开放。
 func TestPlanMCPOAuthNoServers(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(ctx, t.TempDir())
-	require.NoError(t, err)
+	st := storetest.Open(t, ctx, t.TempDir())
 	t.Cleanup(func() { _ = st.Close() })
 	raw := "{\n  \"mcpServers\": {\"plain\": {\"url\": \"https://plain.example.com/mcp\"}, \"local\": {\"command\": \"npx\"}}\n}\n"
 	d := &DefaultSetup{Store: st, Vault: coordVault{}, Home: coordHome{"mcp.json": []byte(raw)}}
@@ -121,8 +119,7 @@ func TestPlanMCPOAuthNoServers(t *testing.T) {
 // 协调宿主：OAuth 服务器以路由键为键（与普通 orb 同一条凭据），其余仍是 m<i>；仍要求助手凭据（MCPOrbOpen 为假）。
 func TestCoordinatorMCPOAuthRouteKey(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(ctx, t.TempDir())
-	require.NoError(t, err)
+	st := storetest.Open(t, ctx, t.TempDir())
 	t.Cleanup(func() { _ = st.Close() })
 	mcp := `{"mcpServers": {
 		"linear": {"url": "https://mcp.example.com/v1", "oauth": {}},
