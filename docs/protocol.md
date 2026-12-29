@@ -7764,7 +7764,7 @@ Space 协调者的 `abort_thread {threadId, reason}`（M56；全局助手的同�
 
 ## 旁问
 
-agent 工作时主人发的消息，默认先在旁边回答、不打断主任务，说的是要主任务照做的事才由 Core 转过去。默认值由客户端定，不看 Core 的 `steeringTarget`。实现在 `internal/threads/asides.go`。
+agent 工作时主人发的消息可以先在旁边回答、不打断主任务，说的是要主任务照做的事才由 Core 转过去。网页工作时发的消息一律是引导，不带这个标记；现在只有 `oryn thread attach --send aside` 会发旁问，0.5.0 的网页发出的照常处理完。与 `/btw`（`btw` 命令）是两套。实现在 `internal/threads/asides.go`。
 
 - **发送**：WS `cmd` 的 `steer` 帧带 `orynAside: true`。能旁问时控制面改写成 Core 的 `btw_aside`；不能时去掉标记，按 `prompt` + `streamingBehavior: steer` 发给主任务：不是主人发的、带附件或图片、引用了对话密钥（`@s:`）、有写作块改稿要一起交、主任务没在跑、在等主人回答提问或审批计划、前面还有没写出的消息、协调对话。Core 回 `accepted: false` 时同样改按普通消息发，键不变。
 - **自动消息、协调者派的消息、`POST threads/{id}/messages`（iPhone 分享、脚本）** 不带这个标记，不会变成旁问。
