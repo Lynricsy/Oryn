@@ -319,11 +319,58 @@ func resize(im *image.NRGBA, w, h int) *image.NRGBA {
 func decode(data []byte) (*image.NRGBA, error) {
 	im, err := xwebp.Decode(bytes.NewReader(data))
 	if err != nil {
-		if im, _, err = image.Decode(bytes.NewReader(data)); err != nil {
+		var format string
+		if im, format, err = image.Decode(bytes.NewReader(data)); err != nil {
 			return nil, err
 		}
+		if format != "webp" {
+			return toNRGBA(im), nil // JPEG 也会解成 YCbCr，但用的是全范围
+		}
 	}
-	return toNRGBA(im), nil
+	switch src := im.(type) {
+	case *image.YCbCr:
+		return vp8Pixels(src, nil, 0), nil
+	case *image.NYCbCrA:
+		return vp8Pixels(&src.YCbCr, src.A, src.AStride), nil
+	default:
+		return toNRGBA(im), nil
+	}
+}
+
+// vp8Pixels 把有损 WebP 的 BT.601 有限范围转成 RGB。直接用 image/draw 会把
+// 16–235 当成 0–255，黑变灰、白变暗。定点系数及舍入与 libwebp 的 src/dsp/yuv.h 一致。
+func vp8Pixels(src *image.YCbCr, alpha []byte, alphaStride int) *image.NRGBA {
+	w, h := src.Rect.Dx(), src.Rect.Dy()
+	out := image.NewNRGBA(image.Rect(0, 0, w, h))
+	clip := func(v int) byte { return byte(min(255, max(0, v>>6))) }
+	// 4:2:0 色度样本位于每个 2×2 块的中心。两个方向分别按近 3 远 1 插值，
+	// 画面边缘重复最近的样本，不读解码器补齐到宏块大小的边。
+	neighbour := func(i, size int) int {
+		if i%2 == 0 {
+			return max(0, i/2-1)
+		}
+		return min((size-1)/2, i/2+1)
+	}
+	for y := range h {
+		row, next := y/2*src.CStride, neighbour(y, h)*src.CStride
+		for x := range w {
+			col, other := x/2, neighbour(x, w)
+			chroma := func(p []byte) int {
+				return (9*int(p[row+col]) + 3*int(p[row+other]) + 3*int(p[next+col]) + int(p[next+other]) + 8) >> 4
+			}
+			u, v := chroma(src.Cb), chroma(src.Cr)
+			l := int(src.Y[y*src.YStride+x]) * 19077 >> 8
+			dst := out.Pix[y*out.Stride+x*4:][:4]
+			dst[0] = clip(l + (26149 * v >> 8) - 14234)
+			dst[1] = clip(l - (6419 * u >> 8) - (13320 * v >> 8) + 8708)
+			dst[2] = clip(l + (33050 * u >> 8) - 17685)
+			dst[3] = 255
+			if alpha != nil {
+				dst[3] = alpha[y*alphaStride+x]
+			}
+		}
+	}
+	return out
 }
 
 // lossless 是存原图用的无损 WebP；看不见的点清成零，压得更小。
