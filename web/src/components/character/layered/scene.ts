@@ -232,7 +232,10 @@ export function paintScene(puppet: Puppet, paint: Paint): void {
 			const at = body(x, y, resting ? 1 - along * 0.92 : 1);
 			// 平时袖口在桌下是沿边缘延展的像素。换手期间连同跳跃一起约束，
 			// 让桌沿上下两个网格点插值后，原来在桌下的部分仍在桌下。
-			return resting && swap !== undefined && at[1] < y0 ? [at[0], y0] : at;
+			if (!resting || at[1] >= y0) return at;
+			if (swap !== undefined) return [at[0], y0];
+			const { landing } = puppet.arms[side];
+			return landing ? [at[0], at[1] + (y0 - at[1]) * landing] : at;
 		};
 	};
 	const arms = (front: boolean) => {
