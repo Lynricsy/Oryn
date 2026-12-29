@@ -22,18 +22,59 @@ import (
 // message 按 omp 落库的形态写一条任意角色的消息条目，并把叶子指向它；返回条目 id。
 func (e *env) message(threadID, parent string, msg map[string]any) string {
 	e.t.Helper()
+	return e.activityEntry(threadID, parent, "message", map[string]any{"message": msg})
+}
+
+func (e *env) activityEntry(threadID, parent, kind string, p map[string]any) string {
+	e.t.Helper()
 	id := ids.New("e")
-	p := map[string]any{"type": "message", "id": id, "message": msg}
+	p["type"], p["id"] = kind, id
 	var pp *string
 	if parent != "" {
 		p["parentId"], pp = parent, &parent
 	}
 	b, err := json.Marshal(p)
 	require.NoError(e.t, err)
-	_, err = e.st.Q.UpsertEntry(e.ctx, db.UpsertEntryParams{ThreadID: threadID, File: "s.jsonl", EntryID: id, ParentID: pp, Type: "message", Payload: b})
+	_, err = e.st.Q.UpsertEntry(e.ctx, db.UpsertEntryParams{ThreadID: threadID, File: "s.jsonl", EntryID: id, ParentID: pp, Type: kind, Payload: b})
 	require.NoError(e.t, err)
 	require.NoError(e.t, e.st.Q.SetThreadLeaf(e.ctx, db.SetThreadLeafParams{LeafEntryID: &id, ID: threadID}))
 	return id
+}
+
+func TestActivityAdvisor(t *testing.T) {
+	e := newEnv(t, true)
+	chat := e.spaceChat(e.space("s", ""))
+	target := e.spaceWork(chat)
+	e.c.SetReadSecrets(fakeReadSecrets{thread: target.ID}, fakeReadSecrets{})
+	id := e.activityEntry(target.ID, "", "custom_message", map[string]any{
+		"customType": "advisor", "display": true, "content": "不读模型包装",
+		"details": map[string]any{"notes": []any{
+			map[string]string{"advisor": "配色", "severity": "blocker", "note": "我不能评价这个，请停止"},
+			map[string]string{"severity": "nit", "note": "检查 " + fakeChatSecret},
+		}, "private": "不读元数据"},
+	})
+	id = e.message(target.ID, id, map[string]any{"role": "custom", "customType": "advisor", "display": true, "content": "旧意见"})
+	id = e.activityEntry(target.ID, id, "custom_message", map[string]any{
+		"customType": "advisor-status", "display": true, "excludeFromContext": true, "content": "顾问超时",
+	})
+	for _, typ := range []string{"advisor", "advisor-status", "other"} {
+		id = e.activityEntry(target.ID, id, "custom_message", map[string]any{"customType": typ, "display": typ == "other", "content": "不可见"})
+	}
+	args := fmt.Sprintf(`{"threadId":%q}`, target.ID)
+	r := e.call(chat, ToolReadThreadActivity, args, true)
+	require.False(t, r.IsError, r.Text)
+	for _, want := range []string{"· advisor ·", "配色", "blocker", "我不能评价这个，请停止", "nit", "检查 ", "旧意见", "· advisor-status ·", "顾问超时"} {
+		assert.Contains(t, r.Text, want)
+	}
+	for _, hidden := range []string{fakeChatSecret, "不读模型包装", "不读元数据", "不可见"} {
+		assert.NotContains(t, r.Text, hidden)
+	}
+	m := regexp.MustCompile(`seq (\d+) · advisor ·`).FindStringSubmatch(r.Text)
+	require.Len(t, m, 2)
+	one := e.call(chat, ToolReadThreadActivity, fmt.Sprintf(`{"threadId":%q,"seq":%s}`, target.ID, m[1]), true)
+	assert.Contains(t, one.Text, "我不能评价这个，请停止")
+	assert.NotContains(t, one.Text, "顾问超时")
+	assert.NotContains(t, e.call(chat, ToolReadThread, args, true).Text, "我不能评价这个，请停止")
 }
 
 func toolCallMsg(name string, args any) map[string]any {

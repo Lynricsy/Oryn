@@ -583,11 +583,18 @@ func (s *Service) readTool(ctx context.Context, c toolCtx, tool string, tail int
 	if err != nil {
 		return failResult(err)
 	}
+	branch, err := s.th.MessageBranch(ctx, t.ID)
+	if err != nil {
+		return failResult(err)
+	}
+	if tool == ToolReadThreadActivity {
+		branch = branch.WithCustomMessages()
+	}
 	var page readPage
 	if a.Seq != nil {
-		page, err = s.readSegment(ctx, t, *a.Seq, a.Offset, a.Check, what, visible)
+		page, err = readSegmentOn(ctx, branch, *a.Seq, a.Offset, a.Check, what, visible)
 	} else {
-		page, err = s.readMessages(ctx, t, n, a.AroundSeq, a.BeforeSeq, visible)
+		page, err = readMessagesOn(ctx, branch, n, a.AroundSeq, a.BeforeSeq, visible)
 	}
 	if err != nil {
 		return failResult(err)
