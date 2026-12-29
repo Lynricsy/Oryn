@@ -506,13 +506,13 @@ func moved(im *image.NRGBA, t shift) *image.NRGBA {
 }
 
 // checkBuilt 查装好以后才看得出来的毛病：图层之间的缝、够不到脸的手、和身体脱开的手臂。
-func checkBuilt(b *built, base *image.NRGBA, f frame) ([]problem, error) {
+func checkBuilt(b *built, base *image.NRGBA) ([]problem, error) {
 	var out []problem
 	im, err := b.draw(stillPose{})
 	if err != nil {
 		return nil, err
 	}
-	if at, ok := hole(im, base, f); ok {
+	if at, ok := hole(im, base, b.frame); ok {
 		layer, why, hint := "body", "the picture shows through between the head and the body",
 			"The previous attempt left a gap below the chin. Paint the whole neck and chest, all the way up behind the chin, with no hole."
 		if box := b.parts["face"]["box"].([]float64); at[1] < box[1]+box[3]*.85 {
@@ -543,6 +543,26 @@ func checkBuilt(b *built, base *image.NRGBA, f frame) ([]problem, error) {
 	return out, nil
 }
 
+// 耳尖、发饰等外轮廓略有内缩时，沿透明像素走几步就能到定稿外面。
+// 不能只加大定稿的收缩量：靠边但仍被实心像素隔开的内缝也要查。
+func openToEdge(im, base *image.NRGBA, f frame, x, y int) bool {
+	const reach = 4 * scale
+	for _, d := range [4]image.Point{{Y: -1}, {Y: 1}, {X: -1}, {X: 1}} {
+		px, py := x+d.X*reach, y+d.Y*reach
+		bx, by := int(f.px((float64(px)+.5)/scale)), int(f.py((float64(py)+.5)/scale-headroom))
+		if base.NRGBAAt(bx, by).A > 128 {
+			continue
+		}
+		for im.NRGBAAt(px, py).A <= 128 {
+			px, py = px-d.X, py-d.Y
+			if px == x && py == y {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // hole 找定稿里是实心、叠好后却透出背景的地方。
 func hole(im, base *image.NRGBA, f frame) ([2]float64, bool) {
 	w, h := im.Rect.Dx(), im.Rect.Dy()
@@ -554,7 +574,8 @@ func hole(im, base *image.NRGBA, f frame) ([2]float64, bool) {
 				continue
 			}
 			bx, by := int(f.px((float64(x)+.5)/scale)), int(f.py((float64(y)+.5)/scale-headroom))
-			gap.v[y*w+x] = bx >= 0 && by >= 0 && bx < src.w && by < src.h && src.v[by*src.w+bx]
+			gap.v[y*w+x] = bx >= 0 && by >= 0 && bx < src.w && by < src.h && src.v[by*src.w+bx] &&
+				!openToEdge(im, base, f, x, y)
 		}
 	}
 	var worst blob
