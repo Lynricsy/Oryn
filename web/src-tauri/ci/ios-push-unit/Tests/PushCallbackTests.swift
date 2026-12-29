@@ -42,8 +42,9 @@ final class PushCallbackTests: XCTestCase {
   private func register(deliver: @escaping (UIApplicationDelegate, UIApplication) -> Void) async throws
     -> PushRegistrar.Outcome
   {
+    // Swift 也把已废弃的带参数版本导入为同名方法，按无参 Objective-C 选择器取。
     let method = try XCTUnwrap(
-      class_getInstanceMethod(UIApplication.self, #selector(UIApplication.registerForRemoteNotifications)))
+      class_getInstanceMethod(UIApplication.self, NSSelectorFromString("registerForRemoteNotifications")))
     let delivered = expectation(description: "宿主代理收到注册回调")
     let intercept: @convention(block) (UIApplication) -> Void = { app in
       if let delegate = app.delegate { deliver(delegate, app) }
