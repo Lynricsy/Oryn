@@ -1478,7 +1478,7 @@ Core 会把超过 `tools.artifactSpillThreshold`（缺省 50 KiB）的工具结�
 
 |工具|参数|结果|
 |---|---|---|
-|`read_thread_activity`|`threadId`，`tail`（缺省 10，至多 30）/ `aroundSeq` / `beforeSeq`，或 `seq` + `offset` + `check`|每条有活动的消息一块，形态、上限、续读与省略标记同 `read_thread`。标签是 `toolCall`（每个调用一行：工具名与参数 JSON；最后一批调用还没有全部出结果时标 `仍在进行`，回合已停下的标 `已中断`）、`toolResult <工具名>`、`bashExecution` / `pythonExecution`（正文是命令与输出，标签带 `exit <n>`、`cancelled`）；失败的标 `isError`。`advisor` 是顾问意见（有名字、级别时一并列出），`advisor-status` 是顾问未提交意见的原因。只读可见卡片，不含思考与普通正文|
+|`read_thread_activity`|`threadId`，`tail`（缺省 10，至多 30）/ `aroundSeq` / `beforeSeq`，或 `seq` + `offset` + `check`|每条有活动的消息一块，形态、上限、续读与省略标记同 `read_thread`。标签是 `toolCall`（每个调用一行：工具名与参数 JSON；最后一批调用还没有全部出结果时标 `仍在进行`，回合已停下的标 `已中断`）、`toolResult <工具名>`、`bashExecution` / `pythonExecution`（正文是命令与输出，标签带 `exit <n>`、`cancelled`）；失败的标 `isError`。`advisor` 只读可见的顾问意见（有名字、级别时一并列出）。`advisor-status` 是顾问未提交意见的原因，即使对话中不显示，列表和按 `seq` 读取也会返回。其他隐藏消息、思考与普通正文不返回|
 |`list_threads`|另有 `detail`（缺省 false；为真时至多 30 条）|每条线程多一个 `detail`：`pulls[{repo, number, title, state, draft, checks?, url}]`、`workState{state, pushed, uncommittedFiles, unpushedCommits?, sampledAt}`、`linkedRepos[{name, workState?}]`、`error?`、`lastReply{seq, text, chars, check}`（`text` 至多 200 字，`chars` 是全文字数）、`costUsd`、`toolErrors`|
 |`get_thread_status`|`threadId`|同上的单条完整版：另有 `kind`、`model`、`labels`、`createdAt`、`url`，PR 带 `headRef` 与 `baseRef`，`lastReply.text` 至多 4000 字|
 

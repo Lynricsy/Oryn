@@ -5,11 +5,11 @@
  * |---|---|---|
  * | 空闲：发送（prompt） | Enter（带 ⌘/Ctrl/Alt 也发送） | ⌘/Ctrl+Enter（带 Shift/Alt 也发送） |
  * | 换行 | Shift+Enter | Enter、Shift+Enter、Alt+Enter |
- * | 忙碌：按选中的方式发（`BusySend`，默认旁问；动作仍叫 steer） | Enter | ⌘/Ctrl+Enter |
+ * | 忙碌：旁问，不能旁问时引导（动作仍叫 steer） | Enter | ⌘/Ctrl+Enter |
  * | 忙碌：排队（follow_up） | ⌘/Ctrl+Enter | ⇧⌘/Ctrl+Shift+Enter |
  * | 忙碌：中断并发送（abort_and_prompt） | Alt+Enter | ⌥⌘/Ctrl+Alt+Enter |
  *
- * 即「发送手势」S = Enter 或 ⌘/Ctrl+Enter：空闲时 S 发送；忙碌时 S = 按选中的方式发，S 加 Alt = 中断并发送，
+ * 即「发送手势」S = Enter 或 ⌘/Ctrl+Enter：空闲时 S 发送；忙碌时 S = 旁问或引导，S 加 Alt = 中断并发送，
  * 排队是 S 再加一个修饰键（Enter 模式加 ⌘/Ctrl，⌘Enter 模式加 Shift，因为 ⌘ 已被 S 占用）。
  * - 连按两次 Esc（间隔 ≤ 500ms）：忙碌时 = 中断（abort）；空闲且输入框为空时 = 回退（rewind，同 omp 的 Esc Esc）。
  *   空闲时输入框里有字，Esc 不计入连按（不让一次误触 Esc 毁掉草稿）。
@@ -25,11 +25,12 @@ export type SendKey = "enter" | "mod";
 /** localStorage 键：发送键（本机偏好，不随账户同步）。 */
 export const SEND_KEY_STORAGE = "oryn.composer.sendKey";
 
-/** agent 工作时「发送」怎样发：旁问（先在旁边回答）、引导（插进这一轮）、排队（这一轮结束后）。 */
-export type BusySend = "aside" | "steer" | "follow_up";
-
-/** localStorage 键：agent 工作时的发送方式（本机偏好）。 */
-export const BUSY_SEND_STORAGE = "oryn.composer.busySend";
+// 0.5.0 把「工作时怎样发」记在本机；现在不能选了（普通文字一律旁问），清掉留下的值
+try {
+	globalThis.localStorage?.removeItem("oryn.composer.busySend");
+} catch {
+	// localStorage 不可用时也就没有要清的
+}
 
 /**
  * 存在 localStorage 的单选偏好，第一项是默认值。内存里留一份：每次 Enter 都要读，不反复访问 localStorage；
@@ -86,15 +87,6 @@ export const getSendKey = sendKeyChoice.get;
 export const setSendKey = sendKeyChoice.set;
 /** 当前发送键（设置页与快捷键一览用，随设置变化重渲染）。 */
 export const useSendKey = sendKeyChoice.use;
-
-/** 默认旁问是 Oryn 自己定的，不看 Core 的 `steeringTarget`。 */
-const busySendChoice = localChoice<BusySend>(BUSY_SEND_STORAGE, [
-	"aside",
-	"steer",
-	"follow_up",
-]);
-export const setBusySend = busySendChoice.set;
-export const useBusySend = busySendChoice.use;
 
 export type ComposerAction =
 	| "prompt"
