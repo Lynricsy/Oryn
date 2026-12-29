@@ -705,7 +705,18 @@ func (s *Service) prepareCoordinator(ctx context.Context, ctl *link.Ctl, t *thre
 		}
 	}
 	if s.lib != nil {
-		s.waitForLibrary(ctx, t.id, orbID)
+		// 新建对话时首条消息随线程落库，不经过 withLibraryFiles。
+		limit := time.Second
+		t.mu.Lock()
+		var first json.RawMessage
+		if t.first != nil {
+			first = t.first.frame
+		}
+		t.mu.Unlock()
+		if len(first) > 0 && slices.ContainsFunc(blockRefs(frameText(first)), isLibraryRef) {
+			limit = attachmentSyncWait
+		}
+		s.waitForLibrary(ctx, t.id, orbID, limit)
 	}
 	return true
 }

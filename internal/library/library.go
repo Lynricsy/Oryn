@@ -114,6 +114,15 @@ type Service struct {
 	onRevoke func()
 }
 
+// revoked 在旧清单不再有效时中止推送。
+func (s *Service) revoked() {
+	if s.onRevoke != nil {
+		s.onRevoke()
+	} else {
+		s.changed()
+	}
+}
+
 // changed 通知文件库有变化。
 func (s *Service) changed() {
 	if s.onChange != nil {
@@ -382,8 +391,8 @@ func (s *Service) SetScope(ctx context.Context, id, scope string) error {
 	if n == 0 {
 		return ErrNotFound
 	}
-	if scope == ScopeConversation && s.onRevoke != nil {
-		s.onRevoke()
+	if scope == ScopeConversation {
+		s.revoked()
 	} else {
 		s.changed()
 	}
@@ -470,8 +479,8 @@ func (s *Service) Delete(ctx context.Context, id string) error {
 	if n == 0 {
 		return ErrNotFound
 	}
+	s.revoked()
 	s.removeFile(id)
-	s.changed()
 	return nil
 }
 

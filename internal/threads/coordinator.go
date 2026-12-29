@@ -427,7 +427,7 @@ func (s *Service) ClaimSpare(ctx context.Context, id string, p CoordinatorParams
 	}
 	s.notifyHomeDraft(mark)
 	if len(p.Files) > 0 {
-		s.waitForLibrary(ctx, id, orbID)
+		s.waitForLibrary(ctx, id, orbID, attachmentSyncWait)
 	}
 	raw := make([]json.RawMessage, len(frames))
 	for i, f := range frames {

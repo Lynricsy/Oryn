@@ -54,6 +54,8 @@ func (l *fakeLibrary) BindTx(_ context.Context, q *db.Queries, threadID string, 
 	return out, nil
 }
 
+func (l *fakeLibrary) RevokeHost() {}
+
 func (l *fakeLibrary) SyncHost(_ context.Context, orbID string) error {
 	l.mu.Lock() // 几处打码同时登记时会并发同步
 	defer l.mu.Unlock()
@@ -82,13 +84,42 @@ func TestLibrarySlowSyncDeliversMessage(t *testing.T) {
 	th := f.coordThread(f.orb("ready"), KindAssistant, StateIdle)
 	a := fakeAgent(16)
 	attach(th, a, apigen.AgentStatusReady)
-	ctx, cancel := context.WithTimeout(f.ctx, 4*time.Second)
+	ctx, cancel := context.WithTimeout(f.ctx, 8*time.Second)
 	defer cancel()
 	start := time.Now()
 	require.NoError(t, f.s.Command(ctx, th.id, json.RawMessage(`{"type":"prompt","message":"请看","orynFiles":["afl_1"]}`), noReply))
 	m := frameMessage(t, recvFrame(t, a))
-	assert.Less(t, time.Since(start), 3*time.Second)
+	assert.InDelta(t, 5, time.Since(start).Seconds(), 1)
 	assert.Equal(t, "请看\n\n"+attachmentBlockHead+"- ~/library/threads/"+th.id+"/afl_1/a.txt (text/plain, 3 bytes)\n</oryn-attachments>", m["message"])
+}
+
+type timedLibrary struct {
+	fakeLibrary
+	budget time.Duration
+}
+
+func (l *timedLibrary) SyncHost(ctx context.Context, orbID string) error {
+	deadline, _ := ctx.Deadline()
+	l.budget = time.Until(deadline)
+	return l.fakeLibrary.SyncHost(ctx, orbID)
+}
+
+func TestCoordinatorLibraryDeadline(t *testing.T) {
+	f := newFixture(t, Config{})
+	lib := &timedLibrary{}
+	f.s.SetLibrary(lib)
+	orb := f.orb("ready")
+	th := f.coordThread(orb, KindAssistant, StateProvisioning)
+	require.True(t, f.s.prepareCoordinator(f.ctx, nil, th, orb, &AgentProfile{}))
+	assert.InDelta(t, 1, lib.budget.Seconds(), 0.5, "无附件不延长冷启动")
+	out, err := f.s.CreateCoordinator(f.ctx, CoordinatorParams{
+		Kind: KindAssistant, OrbID: orb, Prompt: "第一条", Files: []string{aflShot},
+	})
+	require.NoError(t, err)
+	first, err := f.s.get(f.ctx, out.ID)
+	require.NoError(t, err)
+	require.True(t, f.s.prepareCoordinator(f.ctx, nil, first, orb, &AgentProfile{}))
+	assert.InDelta(t, 5, lib.budget.Seconds(), 0.5, "首条消息已带附件")
 }
 
 // 助手对话的 prompt 带 orynFiles：绑定到本对话，下发的消息末尾是沙箱路径的附件块，帧上不再有 orynFiles。

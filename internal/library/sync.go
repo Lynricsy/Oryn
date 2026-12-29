@@ -56,9 +56,10 @@ type Syncer struct {
 	kick  chan struct{}
 	retry chan struct{}
 
-	// smu 保护 hosts：每个宿主一条同步，见 Sync。
-	smu   sync.Mutex
-	hosts map[string]*hostSync
+	// smu 保护 hosts 和 failures：每个宿主一条同步，见 Sync。
+	smu      sync.Mutex
+	hosts    map[string]*hostSync
+	failures map[string]string // 上次告警，跨轮次保留，恢复时删除；空键表示查询协调宿主失败
 	// runSync 执行一轮同步（默认 syncOnce，测试可注入）。
 	runSync func(ctx context.Context, orbID string) error
 	// afterManifest 是用例的暂停点：取了清单、还没发给宿主。
@@ -84,6 +85,7 @@ type fetched struct {
 func NewSyncer(lib *Service, links HostLinks) *Syncer {
 	y := &Syncer{lib: lib, links: links, kick: make(chan struct{}, 1), retry: make(chan struct{}, 1), fetches: map[string]*fetchWait{}, hosts: map[string]*hostSync{}}
 	y.runSync = y.syncOnce
+	y.failures = make(map[string]string)
 	links.HandleStream(link.StreamLibrary, y.onStream)
 	lib.onChange = y.Trigger
 	lib.onRevoke = y.revoke
@@ -98,7 +100,7 @@ func (y *Syncer) Trigger() {
 	}
 }
 
-// 缩小共享范围时中止旧清单，不等长文件传输结束。协调宿主一次只有一台。
+// 收回文件时中止旧清单，不等长文件传输结束。协调宿主一次只有一台。
 func (y *Syncer) revoke() {
 	y.smu.Lock()
 	for _, h := range y.hosts {
@@ -115,6 +117,31 @@ func (y *Syncer) retryLater() {
 	select {
 	case y.retry <- struct{}{}:
 	default:
+	}
+}
+
+// 每轮只在结果变化时记录，调用方超时退出不影响失败告警和恢复通知。
+func (y *Syncer) report(orbID string, err error) {
+	var msg string
+	if err != nil {
+		msg = err.Error()
+	}
+	y.smu.Lock()
+	prev, failed := y.failures[orbID]
+	if failed == (err != nil) && prev == msg {
+		y.smu.Unlock()
+		return
+	}
+	if err == nil {
+		delete(y.failures, orbID)
+	} else {
+		y.failures[orbID] = msg
+	}
+	y.smu.Unlock()
+	if err == nil {
+		slog.Info("library: 文件库同步恢复", "orb", orbID)
+	} else {
+		slog.Warn("library: 同步文件库到协调宿主失败，将重试", "orb", orbID, "err", msg)
 	}
 }
 
@@ -143,22 +170,20 @@ func (y *Syncer) Run(ctx context.Context) {
 			}
 		}
 		orb, err := y.lib.st.Q.GetCoordinatorOrb(ctx)
-		switch {
-		case errors.Is(err, sql.ErrNoRows):
+		if ctx.Err() != nil {
+			return
+		}
+		if errors.Is(err, sql.ErrNoRows) {
 			// 尚未创建协调宿主，首次启动 agent 时一定会同步。
 			continue
-		case err != nil:
-			y.retryLater()
-		case !y.links.HasFeature(orb.ID, orbs.FeatureLibrary):
+		}
+		y.report("", err)
+		if err != nil || !y.links.HasFeature(orb.ID, orbs.FeatureLibrary) {
 			y.retryLater()
 			continue
-		default:
-			err = y.Sync(ctx, orb.ID)
 		}
-		if err == nil {
+		if y.Sync(ctx, orb.ID) == nil {
 			delay = first
-		} else if ctx.Err() == nil {
-			slog.Warn("library: 同步文件库到协调宿主失败，将重试", "orb", orb.ID, "err", err)
 		}
 	}
 }
@@ -251,6 +276,10 @@ func (y *Syncer) runHost(orbID string, h *hostSync) {
 		h.cancel = cancel
 		y.smu.Unlock()
 		err := y.runSync(ctx, orbID)
+		// 主动收回文件取消旧轮次，不算故障，也不能据此宣告上次故障恢复。
+		if ctx.Err() != context.Canceled {
+			y.report(orbID, err)
+		}
 		cancel()
 		if err != nil {
 			y.retryLater()
@@ -284,7 +313,7 @@ func (y *Syncer) syncOnce(ctx context.Context, orbID string) error {
 			return err
 		}
 		if err != nil {
-			slog.Warn("library: 同步途中有文件变成不可发送，重新同步", "orb", orbID, "err", err)
+			slog.Debug("library: 同步途中有文件变成不可发送，重新同步", "orb", orbID, "err", err)
 			if _, ok := y.links.Ctl(orbID); !ok {
 				return err
 			}
@@ -345,10 +374,6 @@ func (y *Syncer) syncFiles(ctx context.Context, ctl *link.Ctl, orbID string, fil
 			continue
 		}
 		if err := y.push(ctx, orbID, f); err != nil {
-			if errors.Is(err, ErrNotFound) {
-				// 清单之后被删除：下次同步会清理
-				continue
-			}
 			errs = append(errs, fmt.Errorf("%s: %w", f.ID, err))
 		}
 	}
@@ -357,7 +382,11 @@ func (y *Syncer) syncFiles(ctx context.Context, ctl *link.Ctl, orbID string, fil
 
 // push 经一条 library 流把 f 的字节推给宿主，并等它的应答行。
 func (y *Syncer) push(ctx context.Context, orbID string, f File) error {
-	rc, _, err := y.lib.Open(ctx, f.ID)
+	rc, row, err := y.lib.Open(ctx, f.ID)
+	if errors.Is(err, ErrNotFound) && row.ID == "" {
+		// 清单之后记录已删除。记录仍在但磁盘文件丢失时必须报错并重试。
+		return nil
+	}
 	if err != nil {
 		return err
 	}

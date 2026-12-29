@@ -299,7 +299,8 @@ func (r *Runtime) serveLibraryPush(st *link.Stream) {
 	rep := apigen.LinkLibraryReply{Ok: code == ""}
 	if code != "" {
 		rep.Code, rep.Message = &code, &msg
-		r.log.Warn("library push rejected", "path", st.Header.Path, "code", code, "err", msg)
+		// 错误随应答交给控制面统一告警，重试时不重复刷宿主日志。
+		r.log.Debug("library push rejected", "path", st.Header.Path, "code", code, "err", msg)
 	}
 	b, _ := json.Marshal(rep)
 	_, _ = st.Write(append(b, '\n'))
