@@ -22,7 +22,6 @@ import { qk } from "../../api/queries";
 import i18n from "../../i18n";
 import type * as AttachmentsLib from "../../lib/attachments";
 import type { Attachment } from "../../lib/attachments";
-import { BUSY_SEND_STORAGE, setBusySend } from "../../lib/composer";
 import { fileGlyph, GLYPH } from "../../lib/composer-glyphs";
 import type * as ImagesLib from "../../lib/images";
 import { learnFromDemoMessage } from "../../lib/learn-from-demo";
@@ -1233,91 +1232,72 @@ describe("继续快捷键 '.'（resume）与忙时空 Enter", () => {
 	});
 
 	describe("忙时怎样发", () => {
-		const menu = () =>
-			screen.queryByRole("button", { name: i18n.t("composer.sendAs") });
-		const choose = (label: string, role = "menuitemradio") => {
-			fireEvent.click(menu() as HTMLElement);
-			fireEvent.click(
-				screen.getByRole(role, {
-					name: new RegExp(`^${label.slice(0, 2)}`),
-				}),
-			);
-		};
-		const sendNow = async (text: string) => {
+		const sendNow = async (text: string, key: object = {}) => {
 			type(text);
 			await act(async () => {
-				enter();
+				fireEvent.keyDown(box(), { key: "Enter", ...key });
 			});
 		};
 		beforeEach(() => {
 			cmd.mockResolvedValue({});
-			setBusySend("aside");
 		});
+		afterEach(() => localStorage.clear());
 
-		it("默认旁问；改选后记住，空闲时照常发送", async () => {
+		it.each([null, "aside", "follow_up"])(
+			"回车和点发送都是引导；0.5.0 记住的发法（%s）不再生效",
+			async (saved) => {
+				if (saved) localStorage.setItem("oryn.composer.busySend", saved);
+				wrap(<Composer threadId={A} />);
+				act(() => getThreadStore(A).setState({ running: true }));
+				await sendNow("改用 B");
+				type("再跑测试");
+				await act(async () => {
+					fireEvent.click(
+						screen.getByRole("button", { name: i18n.t("composer.steer") }),
+					);
+				});
+				expect(framesOf("follow_up")).toHaveLength(0);
+				expect(framesOf("steer").map((f) => f.message)).toEqual([
+					"改用 B",
+					"再跑测试",
+				]);
+				for (const f of framesOf("steer"))
+					expect(f).not.toHaveProperty("orynAside");
+				expect(box().value).toBe("");
+			},
+		);
+
+		it("`/btw` 与 `?` 仍是旁路提问，`->` 与快捷键仍能排队、中断；按钮上不把它们写成引导", async () => {
+			getThreadStore(A).setState({ running: true, turn: RUNNING_TURN });
 			wrap(<Composer threadId={A} />);
-			expect(menu()).toBeNull();
-			await sendNow("开始");
-			expect(framesOf("prompt")).toMatchObject([{ message: "开始" }]);
-			act(() => getThreadStore(A).setState({ running: true }));
-
-			await sendNow("为什么用 A");
-			expect(framesOf("steer")).toMatchObject([
-				{ message: "为什么用 A", orynAside: true },
+			type("/btw 为什么用 A");
+			expect(
+				screen.getByRole("button", { name: i18n.t("composer.send") }),
+			).toBeEnabled();
+			await sendNow("/btw 为什么用 A");
+			await sendNow("? 为什么不用 B");
+			expect(framesOf("btw").map((f) => f.question)).toEqual([
+				"为什么用 A",
+				"为什么不用 B",
 			]);
-			expect(box().value).toBe("");
-			// 旁问不进排队条
-			expect(getThreadStore(A).getState().optimisticQueue).toEqual([]);
-
-			choose(i18n.t("composer.sendQueue"));
-			expect(framesOf("follow_up")).toHaveLength(0);
-			await sendNow("再跑测试");
-			expect(framesOf("follow_up")).toMatchObject([{ message: "再跑测试" }]);
-			expect(localStorage.getItem(BUSY_SEND_STORAGE)).toBe("follow_up");
-
-			// 单独的 `.` 仍是继续，不按选的方式排队
-			await sendNow(".");
-			expect(framesOf("resume")).toHaveLength(1);
-			expect(framesOf("follow_up")).toHaveLength(1);
-
-			choose(i18n.t("composer.sendSteer"));
-			await sendNow("改用 B");
-			expect(framesOf("steer")[1]).toMatchObject({ message: "改用 B" });
-			expect(framesOf("steer")[1]).not.toHaveProperty("orynAside");
+			await sendNow("-> 再跑测试");
+			await sendNow("再写文档", { ctrlKey: true });
+			expect(framesOf("follow_up").map((f) => f.message)).toEqual([
+				"再跑测试",
+				"再写文档",
+			]);
+			await sendNow("先别做了", { altKey: true });
+			expect(framesOf("abort_and_prompt")).toMatchObject([
+				{ message: "先别做了" },
+			]);
+			expect(framesOf("steer")).toHaveLength(0);
 		});
 
-		it("不能旁问的按引导发，按钮上写的跟着变：命令、引用密钥、在回答提问", async () => {
-			wrap(<Composer threadId={A} />);
-			act(() => getThreadStore(A).setState({ running: true }));
-			expect(menu()).toHaveTextContent(i18n.t("composer.aside"));
-			type("用 @s:sec_1 看看");
-			expect(menu()).toHaveTextContent(i18n.t("composer.steer"));
-			await act(async () => {
-				enter();
-			});
-			expect(framesOf("steer")).toHaveLength(1);
-			expect(framesOf("steer")[0]).not.toHaveProperty("orynAside");
-			act(() =>
-				getThreadStore(A).setState({
-					pendingUi: [
-						{ type: "extension_ui_request", id: "q", method: "form" },
-					],
-				} as never),
-			);
-			await sendNow("选第一个");
-			expect(framesOf("steer")[1]).not.toHaveProperty("orynAside");
-		});
-
-		it("协调对话没有旁问：照旧引导，菜单点一项就按它发一次", async () => {
+		it("协调对话工作时发的也是引导", async () => {
 			wrap(<Composer threadId={A} coordinator />);
 			act(() => getThreadStore(A).setState({ running: true }));
 			await sendNow("先别合并");
-			expect(framesOf("steer")).toHaveLength(1);
-			expect(framesOf("steer")[0]).not.toHaveProperty("orynAside");
-			type("先跑测试");
-			choose(i18n.t("composer.sendQueue"), "menuitem");
-			await act(async () => undefined);
-			expect(framesOf("follow_up")).toMatchObject([{ message: "先跑测试" }]);
+			expect(framesOf("steer")).toMatchObject([{ message: "先别合并" }]);
 		});
 	});
 

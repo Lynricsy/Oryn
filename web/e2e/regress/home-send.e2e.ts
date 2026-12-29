@@ -2,8 +2,8 @@
  * 首页点了发送就一定发出去，之后接着打的字（含拼音选到一半）进新线程，不丢、不乱序。
  * 真的保存、跳转、焦点与输入法，jsdom 测不出来。
  */
-import { expect, type Page, test } from "@playwright/test";
-import { box, goTo, open, probe, send } from "./composer-probe";
+import { expect, test } from "@playwright/test";
+import { box, goTo, open, pinyin, probe, send } from "./composer-probe";
 
 test("首页草稿正在保存时点发送、接着写：照样新建，后写的带进新线程", async ({
 	page,
@@ -31,31 +31,6 @@ test("首页草稿正在保存时点发送、接着写：照样新建，后写�
 	await goTo(page, "/");
 	await expect(prompt).toHaveValue("");
 });
-
-/** 模拟拼音输入法：`spell` 逐个字母选词，`pick` 上屏。只有 Chromium 能模拟。 */
-async function pinyin(page: Page) {
-	const cdp = await page.context().newCDPSession(page);
-	const key = async (name: string) => {
-		const event = { windowsVirtualKeyCode: 229, key: name };
-		await cdp.send("Input.dispatchKeyEvent", { type: "rawKeyDown", ...event });
-		await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", ...event });
-	};
-	const spell = async (letters: string) => {
-		for (let n = 1; n <= letters.length; n++) {
-			await key("Process");
-			await cdp.send("Input.imeSetComposition", {
-				text: letters.slice(0, n),
-				selectionStart: n,
-				selectionEnd: n,
-			});
-		}
-	};
-	const pick = async (word: string, by = "Process") => {
-		await key(by);
-		await cdp.send("Input.insertText", { text: word });
-	};
-	return { spell, pick };
-}
 
 for (const [where, typed, left, rest] of [
 	["句首", "", 0, "改用新的login"],

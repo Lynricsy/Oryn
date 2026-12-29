@@ -9,6 +9,7 @@ import {
 	goTo,
 	messages,
 	open,
+	pinyin,
 	probe,
 	ROOM,
 	send,
@@ -290,4 +291,30 @@ test("手机：输入框平时一行，点一下就能打字，点到别处收�
 	await expect.poll(height).toBe(folded);
 	await expect(box(page)).toHaveValue("写到一半");
 	await expect.poll(fromEnd).toBeLessThan(2);
+});
+
+test("工作时用拼音发一条：选词途中按回车不发，发出去是完整的一条引导", async ({
+	page,
+	isMobile,
+	browserName,
+}) => {
+	test.skip(browserName !== "chromium", "只有 Chromium 能模拟输入法");
+	await open(page, `/t/${T2}`);
+	await box(page).click();
+	const ime = await pinyin(page);
+	await ime.spell("xian");
+	await ime.pick("先");
+	await ime.spell("gaiyongxinde");
+	await ime.pick("改用新的");
+	await ime.spell("login");
+	await ime.pick("login", "Enter");
+	await expect(box(page)).toHaveValue("先改用新的login");
+	expect(await messages(page)).toEqual([]);
+	if (isMobile) await send(page).click();
+	else await box(page).press("Enter");
+	await expect(box(page)).toHaveValue("");
+	await expect
+		.poll(async () => messages(page))
+		.toMatchObject([{ type: "steer", message: "先改用新的login" }]);
+	expect((await messages(page))[0]).not.toHaveProperty("orynAside");
 });

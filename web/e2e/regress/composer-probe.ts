@@ -157,3 +157,28 @@ export const attach = (page: Page, names: string[]) =>
 		})),
 	);
 export const strip = (page: Page) => page.getByTestId("attachment-strip");
+
+/** 模拟拼音输入法：`spell` 逐个字母选词，`pick` 上屏。只有 Chromium 能模拟。 */
+export async function pinyin(page: Page) {
+	const cdp = await page.context().newCDPSession(page);
+	const key = async (name: string) => {
+		const event = { windowsVirtualKeyCode: 229, key: name };
+		await cdp.send("Input.dispatchKeyEvent", { type: "rawKeyDown", ...event });
+		await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", ...event });
+	};
+	const spell = async (letters: string) => {
+		for (let n = 1; n <= letters.length; n++) {
+			await key("Process");
+			await cdp.send("Input.imeSetComposition", {
+				text: letters.slice(0, n),
+				selectionStart: n,
+				selectionEnd: n,
+			});
+		}
+	};
+	const pick = async (word: string, by = "Process") => {
+		await key(by);
+		await cdp.send("Input.insertText", { text: word });
+	};
+	return { spell, pick };
+}
