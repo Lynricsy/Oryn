@@ -2685,10 +2685,11 @@ func (s *Saver) SaveRule(ctx context.Context, p threads.ConfigSaveParams) thread
 
 ### `library.sync`（orynd→协调宿主）与推送
 
-- 参数 `LinkCtlLibrarySyncParams{files: [{path, size, sha256}]}`，结果 `LinkCtlLibrarySyncResult{missing}`。清单是全部共享文件与属于某个对话的文件（含已上传、尚未随消息发送的）；还不属于任何对话的上传不同步。路径形态不对（不是上面两种、`fileId` 不是 `afl_…`、`name` 不是单个路径段）→ 整个请求 `invalid_params`。
+- 参数 `LinkCtlLibrarySyncParams{files: [{path, size, sha256}]}`，结果 `LinkCtlLibrarySyncResult{missing}`。清单只含已绑定的本对话文件和共享文件；未随消息发送的上传和打码后不可发送的文件不同步。路径形态不对（不是上面两种、`fileId` 不是 `afl_…`、`name` 不是单个路径段）→ 整个请求 `invalid_params`。
 - 协调宿主删除 `~/library/shared/` 与 `~/library/threads/` 下不在清单里或内容不符的一切（含符号链接、特殊文件与空目录；本进程记下写入或校验过的文件的大小、修改时间与摘要，二者未变时不重算摘要），回报缺失的路径（内容不符的文件已删除，也在其中）；`~/library/out/` 不受影响。
 - 对每个缺失路径，控制面开一条 `library` 流 `{t: "library", path, size, sha256}`，流头之后是 `size` 字节；协调宿主只接受最近一次清单里、大小与摘要都对得上的路径（否则 `invalid_path`），字节数或摘要不符 → `mismatch`，原子落盘后回一行 `LinkLibraryReply{ok, code?, message?}` 并关闭。同步串行进行。
-- 触发：文件库增删、改 scope、回收之后（防抖 200ms；协调宿主未连上则跳过）；每次协调线程 `agent.start` 之前（上限 2 分钟，失败只记日志、照常启动）；助手消息带 `orynFiles` 绑定之后、送达 agent 之前。
+- 启动和文件库变化后合并 200 ms 再同步。撤销共享会中断旧清单，下一轮先清掉过期副本，再推送缺失文件。控制面按当前归属判断；本地副本要等核对成功才消失。失败或宿主离线时按 1、2、4、8、16、30 秒退避，之后每 30 秒重试，每次重新查库；新变化可以提前唤醒。控制面重启会重新核对。30 秒是两次尝试之间的最长退避，不是撤销完成时限；宿主不可用或持续失败时没有清理时限。
+- 带 `orynFiles` 的消息绑定后、备用对话认领时、协调线程 `agent.start` 前按需同步，每处最多等 1 秒。消息遇到冷启动最多经历绑定和启动两次等待，超时照常投递，附件块格式不变。停止等待不会取消后台同步。
 
 ### `library.fetch`（orynd→orbd）
 

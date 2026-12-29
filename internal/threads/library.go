@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"time"
 
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
@@ -73,12 +74,18 @@ func (s *Service) withLibraryFiles(ctx context.Context, t *thread, frame json.Ra
 	if err != nil {
 		return nil, asThreadErr(err)
 	}
-	// 消息送达 agent 之前把刚绑定的文件同步进协调宿主（失败不阻止消息：agent 下次启动前还会同步）
 	t.mu.Lock()
 	orbID := t.orbID
 	t.mu.Unlock()
-	if err := s.lib.SyncHost(ctx, orbID); err != nil {
-		slog.Warn("threads: 同步文件库到协调宿主失败", "thread", t.id, "orb", orbID, "err", err)
-	}
+	s.waitForLibrary(ctx, t.id, orbID)
 	return out, nil
+}
+
+// 消息绑定和冷启动各最多等一秒；到点只结束等待，文件库继续同步和重试。
+func (s *Service) waitForLibrary(ctx context.Context, threadID, orbID string) {
+	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	if err := s.lib.SyncHost(ctx, orbID); err != nil {
+		slog.Warn("threads: 文件库尚未同步完成，继续投递", "thread", threadID, "orb", orbID, "err", err)
+	}
 }

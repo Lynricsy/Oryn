@@ -2,6 +2,7 @@ package library
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -53,6 +54,7 @@ type Syncer struct {
 	lib   *Service
 	links HostLinks
 	kick  chan struct{}
+	retry chan struct{}
 
 	// smu 保护 hosts：每个宿主一条同步，见 Sync。
 	smu   sync.Mutex
@@ -80,10 +82,11 @@ type fetched struct {
 
 // NewSyncer 创建同步器：向 links 注册 library 流的处理器，并让 lib 在文件变化时请求同步。须在 orb 接受 link 之前调用。
 func NewSyncer(lib *Service, links HostLinks) *Syncer {
-	y := &Syncer{lib: lib, links: links, kick: make(chan struct{}, 1), fetches: map[string]*fetchWait{}, hosts: map[string]*hostSync{}}
+	y := &Syncer{lib: lib, links: links, kick: make(chan struct{}, 1), retry: make(chan struct{}, 1), fetches: map[string]*fetchWait{}, hosts: map[string]*hostSync{}}
 	y.runSync = y.syncOnce
 	links.HandleStream(link.StreamLibrary, y.onStream)
 	lib.onChange = y.Trigger
+	lib.onRevoke = y.revoke
 	return y
 }
 
@@ -95,33 +98,74 @@ func (y *Syncer) Trigger() {
 	}
 }
 
-// Run 在文件库变化后把它同步进协调宿主，直到 ctx 结束。宿主未连上时跳过：每次助手 agent 启动之前还会再同步。
+// 缩小共享范围时中止旧清单，不等长文件传输结束。协调宿主一次只有一台。
+func (y *Syncer) revoke() {
+	y.smu.Lock()
+	for _, h := range y.hosts {
+		if h.cancel != nil {
+			h.cancel()
+		}
+	}
+	y.smu.Unlock()
+	y.Trigger()
+}
+
+// 后台和同步调用共用一个重试信号。即使发消息的一方已经超时，后台仍会收到最终失败。
+func (y *Syncer) retryLater() {
+	select {
+	case y.retry <- struct{}{}:
+	default:
+	}
+}
+
+// Run 启动时按库中当前状态补一轮。新变化不等退避；重试总是重新查归属，不重放旧清单。
 func (y *Syncer) Run(ctx context.Context) {
-	for {
+	y.Trigger()
+	const first = time.Second
+	delay := first
+	for ctx.Err() == nil {
 		select {
 		case <-ctx.Done():
 			return
 		case <-y.kick:
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(syncDebounce):
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(syncDebounce):
+			}
+		case <-y.retry:
+			select {
+			case <-ctx.Done():
+				return
+			case <-y.kick:
+			case <-time.After(delay):
+				delay = min(2*delay, 30*time.Second)
+			}
 		}
 		orb, err := y.lib.st.Q.GetCoordinatorOrb(ctx)
-		if err != nil {
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			// 尚未创建协调宿主，首次启动 agent 时一定会同步。
 			continue
+		case err != nil:
+			y.retryLater()
+		case !y.links.HasFeature(orb.ID, orbs.FeatureLibrary):
+			y.retryLater()
+			continue
+		default:
+			err = y.Sync(ctx, orb.ID)
 		}
-		if err := y.Sync(ctx, orb.ID); err != nil && ctx.Err() == nil {
-			slog.Warn("library: 同步文件库到协调宿主失败", "orb", orb.ID, "err", err)
+		if err == nil {
+			delay = first
+		} else if ctx.Err() == nil {
+			slog.Warn("library: 同步文件库到协调宿主失败，将重试", "orb", orb.ID, "err", err)
 		}
 	}
 }
 
-// manifest 返回助手可读的全部文件：共享文件，以及属于某个对话的文件（含已上传、尚未随消息发送的）；不可发送的（T28）除外，
-// 宿主上已有的副本随这次同步删掉。
+// 与 list_files 一样，只同步已发送或已入库的文件。打码后不可发送的副本随这次同步删掉。
 func (y *Syncer) manifest(ctx context.Context) (files []File, withheld []string, err error) {
-	all, err := y.lib.List(ctx, Filter{IncludeUnbound: true})
+	all, err := y.lib.List(ctx, Filter{})
 	if err != nil {
 		return nil, nil, err
 	}
@@ -141,6 +185,7 @@ func (y *Syncer) manifest(ctx context.Context) (files []File, withheld []string,
 // hostSync 是一个宿主的同步状态（Syncer.smu 保护）：请求按编号合并，同一时刻只有一轮在跑。
 type hostSync struct {
 	running bool
+	cancel  context.CancelFunc
 	// reqGen 是最新请求的编号，doneGen 是最近一轮完成时覆盖到的请求编号；err 是那一轮的结果。
 	reqGen, doneGen uint64
 	err             error
@@ -155,7 +200,11 @@ type hostSync struct {
 // （下一轮读取最新清单，覆盖它们全部），调用方 ctx 结束只撤销自己的等待。以前每个调用方各自持锁跑一轮、超时即放锁，
 // 而宿主那边的全树核对并没有停，下一轮的清单再叠上去。
 func (y *Syncer) Sync(ctx context.Context, orbID string) error {
-	if orbID == "" || !y.links.HasFeature(orbID, orbs.FeatureLibrary) {
+	if orbID == "" {
+		return nil
+	}
+	if !y.links.HasFeature(orbID, orbs.FeatureLibrary) {
+		y.retryLater()
 		return nil
 	}
 	y.smu.Lock()
@@ -198,11 +247,16 @@ func (y *Syncer) runHost(orbID string, h *hostSync) {
 			return
 		}
 		gen := h.reqGen
-		y.smu.Unlock()
 		ctx, cancel := context.WithTimeout(context.Background(), syncRunTimeout)
+		h.cancel = cancel
+		y.smu.Unlock()
 		err := y.runSync(ctx, orbID)
 		cancel()
+		if err != nil {
+			y.retryLater()
+		}
 		y.smu.Lock()
+		h.cancel = nil
 		h.doneGen, h.err = gen, err
 		close(h.done)
 		h.done = make(chan struct{})
@@ -214,7 +268,7 @@ func (y *Syncer) runHost(orbID string, h *hostSync) {
 func (y *Syncer) syncOnce(ctx context.Context, orbID string) error {
 	ctl, ok := y.links.Ctl(orbID)
 	if !ok {
-		return nil
+		return ErrHostUnavailable
 	}
 	for {
 		files, withheld, err := y.manifest(ctx)
@@ -279,6 +333,9 @@ func (y *Syncer) syncFiles(ctx context.Context, ctl *link.Ctl, orbID string, fil
 	}
 	var errs []error
 	for _, p := range res.Missing {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		f, ok := byPath[p]
 		if !ok {
 			continue

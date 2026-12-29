@@ -193,6 +193,80 @@ func hostFiles(t *testing.T, home string) map[string]string {
 	return out
 }
 
+// 撤销共享不能排在大文件传输后面；中止旧清单后，下一轮按最新范围清理。
+func TestRevokeInterruptsOldSync(t *testing.T) {
+	s, st, _, _ := newSvc(t)
+	mkThread(t, st, "T-1")
+	host, home := startHost(t)
+	y := NewSyncer(s, host)
+	f, err := s.Put(t.Context(), PutParams{Name: "a", ThreadID: "T-1", Scope: ScopeShared, Source: SourceAssistant, R: strings.NewReader("a")})
+	require.NoError(t, err)
+	require.NoError(t, y.Sync(t.Context(), hostOrb))
+	started := make(chan struct{})
+	syncOnce := y.runSync
+	y.runSync = func(ctx context.Context, orb string) error {
+		select {
+		case <-started:
+			return syncOnce(ctx, orb)
+		default:
+			close(started)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(3 * time.Second):
+			return errors.New("旧清单没有中止")
+		}
+	}
+	done := make(chan error, 1)
+	go func() { done <- y.Sync(t.Context(), hostOrb) }()
+	<-started
+	require.NoError(t, s.SetScope(t.Context(), f.ID, ScopeConversation))
+	require.ErrorIs(t, <-done, context.Canceled)
+	require.NoError(t, y.Sync(t.Context(), hostOrb))
+	assert.NotContains(t, hostFiles(t, home), SandboxPath(f))
+}
+
+// 控制面重启时没有新文件事件。首轮推送失败后仍须补齐；撤销共享时清理失败也应自动重试。
+func TestSyncRestartsAndRetries(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	s, st, _, _ := newSvc(t)
+	mkThread(t, st, "T-1")
+	_, err := st.DB.Exec(`INSERT INTO providers (id, name, token_hash, created_at) VALUES ('local', 'local', 'h', 1)`)
+	require.NoError(t, err)
+	require.NoError(t, st.Q.CreateOrb(ctx, db.CreateOrbParams{ID: hostOrb, Coordinator: true, Type: "host", State: "ready", CreatedAt: 1, ProviderID: "local"}))
+	f, err := s.Put(ctx, PutParams{Name: "notes.txt", ThreadID: "T-1", Scope: ScopeShared, Source: SourceAssistant, R: strings.NewReader("saved")})
+	require.NoError(t, err)
+	host, home := startHost(t)
+	y := NewSyncer(s, host)
+	shared := SandboxPath(f)
+	local := func(p string) string { return filepath.Join(home, strings.TrimPrefix(p, "~/")) }
+	host.failOpen = shared
+	var failScan atomic.Bool
+	syncOnce := y.runSync
+	y.runSync = func(ctx context.Context, orb string) error {
+		if failScan.Swap(false) {
+			return errors.New("failed before pruning")
+		}
+		return syncOnce(ctx, orb)
+	}
+	done := make(chan struct{})
+	go func() { defer close(done); y.Run(ctx) }()
+	t.Cleanup(func() { cancel(); <-done })
+	ready := func(p string) bool {
+		data, err := os.ReadFile(local(p))
+		return err == nil && string(data) == "saved"
+	}
+	require.Eventually(t, func() bool { return ready(shared) }, 5*time.Second, 10*time.Millisecond, "没有新事件也要重试")
+	failScan.Store(true)
+	require.NoError(t, s.SetScope(ctx, f.ID, ScopeConversation))
+	f.Scope = ScopeConversation
+	require.Eventually(t, func() bool {
+		_, err := os.Stat(local(shared))
+		return errors.Is(err, fs.ErrNotExist) && ready(SandboxPath(f))
+	}, 5*time.Second, 10*time.Millisecond, "改回私有后清掉旧共享副本")
+}
+
 // M13 4.3：同步之后协调宿主 ~/library 与清单（共享文件 + 属于某个对话的文件）一致；删掉库文件、改 scope 之后再同步，
 // 宿主上随之清理 / 换位置。
 func TestSyncIntoCoordinatorHost(t *testing.T) {
@@ -214,11 +288,12 @@ func TestSyncIntoCoordinatorHost(t *testing.T) {
 
 	require.NoError(t, y.Sync(ctx, hostOrb))
 	assert.Equal(t, map[string]string{
-		SandboxPath(conv):    "# notes\n",
-		SandboxPath(shared):  "a,b\n1,2\n",
-		SandboxPath(pending): "draft",
-	}, hostFiles(t, home), "与清单一致；还不属于任何对话的上传不同步")
-	require.NoError(t, y.Sync(ctx, hostOrb), "再次同步：没有缺失")
+		SandboxPath(conv):   "# notes\n",
+		SandboxPath(shared): "a,b\n1,2\n",
+	}, hostFiles(t, home), "有对话归属但尚未发送的上传也不同步")
+	require.NoError(t, s.Bind(ctx, "T-2", []string{pending.ID}))
+	require.NoError(t, y.Sync(ctx, hostOrb))
+	assert.Equal(t, "draft", hostFiles(t, home)[SandboxPath(pending)], "随消息发出后同步")
 
 	require.NoError(t, s.Delete(ctx, conv.ID))
 	require.NoError(t, s.SetScope(ctx, pending.ID, ScopeShared))

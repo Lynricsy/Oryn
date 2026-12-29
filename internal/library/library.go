@@ -111,6 +111,7 @@ type Service struct {
 	now func() time.Time
 	// onChange 在文件增删或改 scope 之后调用（Syncer 借它把文件库同步进协调宿主）；nil = 不通知。
 	onChange func()
+	onRevoke func()
 }
 
 // changed 通知文件库有变化。
@@ -381,7 +382,11 @@ func (s *Service) SetScope(ctx context.Context, id, scope string) error {
 	if n == 0 {
 		return ErrNotFound
 	}
-	s.changed()
+	if scope == ScopeConversation && s.onRevoke != nil {
+		s.onRevoke()
+	} else {
+		s.changed()
+	}
 	return nil
 }
 

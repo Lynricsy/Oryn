@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -65,6 +66,29 @@ func frameMessage(t *testing.T, frame string) map[string]any {
 	var m map[string]any
 	require.NoError(t, json.Unmarshal([]byte(frame), &m))
 	return m
+}
+
+type stalledLibrary struct{ fakeLibrary }
+
+func (l *stalledLibrary) SyncHost(ctx context.Context, _ string) error {
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+// 同步一直卡住时，主人仍能及时发出消息，附件块保持原格式。
+func TestLibrarySlowSyncDeliversMessage(t *testing.T) {
+	f := newFixture(t, Config{})
+	f.s.SetLibrary(&stalledLibrary{})
+	th := f.coordThread(f.orb("ready"), KindAssistant, StateIdle)
+	a := fakeAgent(16)
+	attach(th, a, apigen.AgentStatusReady)
+	ctx, cancel := context.WithTimeout(f.ctx, 4*time.Second)
+	defer cancel()
+	start := time.Now()
+	require.NoError(t, f.s.Command(ctx, th.id, json.RawMessage(`{"type":"prompt","message":"请看","orynFiles":["afl_1"]}`), noReply))
+	m := frameMessage(t, recvFrame(t, a))
+	assert.Less(t, time.Since(start), 3*time.Second)
+	assert.Equal(t, "请看\n\n"+attachmentBlockHead+"- ~/library/threads/"+th.id+"/afl_1/a.txt (text/plain, 3 bytes)\n</oryn-attachments>", m["message"])
 }
 
 // 助手对话的 prompt 带 orynFiles：绑定到本对话，下发的消息末尾是沙箱路径的附件块，帧上不再有 orynFiles。
