@@ -28,15 +28,14 @@ import (
 
 var m9Idle = config.Idle{AgentIdle: config.Duration(time.Hour), UserIdle: config.Duration(time.Hour), StopAfterFrozen: config.Duration(24 * time.Hour)}
 
-// coordScratch 等协调 orb 的 HOME 出现，在它的 tmp 下建一个测试与 agent 都能读写的目录。HOME 由协调宿主建（属主可能是
-// 降权账号），抢先建会留下 root 的父目录；agent 碰不到 HOME 里没放行的位置（orbdrt 的 confineCoordinator），所以放在 tmp 下。
+// 测试标记和转储需要跨对话读写，放在共用的 .omp 下，不再依赖各对话私有的 tmp。
 func coordScratch(t *testing.T, home, name string) string {
 	t.Helper()
 	require.Eventually(t, func() bool {
 		fi, err := os.Stat(home)
 		return err == nil && fi.IsDir()
 	}, 60*time.Second, 50*time.Millisecond, "协调 orb 的 HOME 出现")
-	tmp := filepath.Join(home, "tmp")
+	tmp := filepath.Join(home, ".omp")
 	if err := os.Mkdir(tmp, 0o777); err == nil {
 		require.NoError(t, os.Chmod(tmp, 0o777))
 	} else {
@@ -384,7 +383,7 @@ func TestE2EM9Coordinator(t *testing.T) {
 		"probe exec /bin/sh",
 		"probe tcp " + ctlAddr,
 		"probe unix " + sockPath,
-		"probe write " + filepath.Join(coordDir, "homes", chat.OrbID, "library", "out", "probe.txt"),
+		"probe write " + filepath.Join(coordDir, "homes", chat.OrbID, ".oryn", "coordinator", "homes", sp.ThreadID, "library", "out", "probe.txt"),
 	}, "\n"))
 	lines := strings.Split(lastAssistant(t, s, sp.ThreadID), "\n")
 	require.Len(t, lines, 5, lines)

@@ -146,11 +146,13 @@ func TestCoordinatorLibrarySync(t *testing.T) {
 func TestCoordinatorLibraryFetch(t *testing.T) {
 	rt, cp, _, _ := startCoordinator(t)
 	cp.waitNotif(t, 0, "hello", nil)
-	root := filepath.Join(rt.home, "library")
+	thread := libThread
+	home := filepath.Join(rt.home, ".oryn", "coordinator", "homes", thread)
+	root := filepath.Join(home, "library")
 	out := filepath.Join(root, "out")
 	require.NoError(t, os.MkdirAll(filepath.Join(out, "sub"), 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(out, "report.md"), []byte("hello"), 0o644))
-	tmp := filepath.Join(rt.home, "tmp")
+	tmp := filepath.Join(home, "tmp")
 	require.NoError(t, os.MkdirAll(tmp, 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(tmp, "x.png"), []byte("hello"), 0o644))
 	agentDir := filepath.Join(rt.home, ".omp", "agent")
@@ -164,10 +166,19 @@ func TestCoordinatorLibraryFetch(t *testing.T) {
 	outside := filepath.Join(rt.home, "outside.txt")
 	require.NoError(t, os.WriteFile(outside, []byte("nope"), 0o644))
 
+	other := filepath.Join(filepath.Dir(home), "T-other", "tmp", "x.png")
+	require.NoError(t, os.MkdirAll(filepath.Dir(other), 0o700))
+	require.NoError(t, os.WriteFile(other, []byte("other"), 0o600))
+	require.NoError(t, os.Symlink(other, filepath.Join(out, "foreign")))
+	legacy := filepath.Join(rt.home, "tmp", "x.png")
+	require.NoError(t, os.MkdirAll(filepath.Dir(legacy), 0o700))
+	require.NoError(t, os.WriteFile(legacy, []byte("old"), 0o600))
+	missing := cp.call(t, string(apigen.MethodLibraryFetch), apigen.LinkCtlLibraryFetchParams{ID: "no-thread", Path: "~/tmp/x.png"}, nil)
+	require.Equal(t, link.CodeInvalidParams, ctlCode(missing), "未指定对话时不能回到旧目录")
 	for i, p := range []string{"~/library/out/report.md", "report.md", filepath.Join(out, "report.md"), "~/tmp/x.png"} {
 		id := "f" + string(rune('0'+i))
 		var res apigen.LinkCtlLibraryFetchResult
-		require.NoError(t, cp.call(t, string(apigen.MethodLibraryFetch), apigen.LinkCtlLibraryFetchParams{ID: id, Path: p}, &res), p)
+		require.NoError(t, cp.call(t, string(apigen.MethodLibraryFetch), apigen.LinkCtlLibraryFetchParams{ID: id, ThreadID: &thread, Path: p}, &res), p)
 		assert.Equal(t, int64(5), res.Size)
 		select {
 		case st := <-cp.libs:
@@ -186,6 +197,9 @@ func TestCoordinatorLibraryFetch(t *testing.T) {
 		{"~/library/out/../shared/a.txt", link.CodeInvalidParams},
 		{"~/library/shared/" + filepath.Base(filepath.Dir(shared)) + "/a.txt", link.CodeInvalidParams},
 		{outside, link.CodeInvalidParams},
+		{other, link.CodeInvalidParams},
+		{legacy, link.CodeInvalidParams},
+		{"foreign", link.CodeInvalidParams},
 		{"evil.txt", link.CodeInvalidParams},
 		{"~/library/out/missing.md", "not_found"},
 		{"~/library/out/sub", "not_found"},
@@ -194,7 +208,7 @@ func TestCoordinatorLibraryFetch(t *testing.T) {
 		{"~/tmp/models.yml", link.CodeInvalidParams},
 		{"~/.omp/agent/models.yml", link.CodeInvalidParams},
 	} {
-		err := cp.call(t, string(apigen.MethodLibraryFetch), apigen.LinkCtlLibraryFetchParams{ID: "fx", Path: tc.path}, nil)
+		err := cp.call(t, string(apigen.MethodLibraryFetch), apigen.LinkCtlLibraryFetchParams{ID: "fx", ThreadID: &thread, Path: tc.path}, nil)
 		assert.Equal(t, tc.code, ctlCode(err), "%q: %v", tc.path, err)
 	}
 	select {
@@ -341,7 +355,18 @@ func TestCoordinatorConfinesConversation(t *testing.T) {
 		*list = append(*list, put(".oryn/threads/"+id+"/session.jsonl"), put(".oryn/coordinator/prompts/"+id+".md"))
 	}
 	others = append(others, put("library/threads/"+other+"/afl_00000000000000000000000001/a.txt"), put(".oryn/orb-token"))
-	own = append(own, put("library/shared/afl_00000000000000000000000002/b.txt"), put("library/out/c.txt"), put("tmp/d.png"), put(".omp/agent/config.yml"))
+	own = append(own, put("library/shared/afl_00000000000000000000000002/b.txt"), put(".omp/agent/config.yml"))
+	var privateDirs, foreignDirs []string
+	for _, sub := range []string{"library/out", "tmp"} {
+		local := put(".oryn/coordinator/homes/" + mine + "/" + sub + "/same")
+		foreign := put(".oryn/coordinator/homes/" + other + "/" + sub + "/same")
+		shortcut := filepath.Join(filepath.Dir(local), "shortcut")
+		require.NoError(t, os.Symlink(foreign, shortcut))
+		privateDirs = append(privateDirs, filepath.Dir(local))
+		foreignDirs = append(foreignDirs, filepath.Dir(foreign))
+		own = append(own, local)
+		others = append(others, foreign, shortcut, put(sub+"/legacy"))
+	}
 	stale := put("library/threads/" + mine + "/afl_00000000000000000000000003/old.txt")
 
 	ready, synced, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
@@ -355,6 +380,15 @@ func TestCoordinatorConfinesConversation(t *testing.T) {
 			return
 		}
 		<-synced
+		_, err = os.Stat(filepath.Join(rt.home, "library/out/legacy"))
+		assert.NoError(t, err, "旧文件保留在原位")
+		for i, dir := range privateDirs {
+			assert.NoError(t, os.WriteFile(filepath.Join(dir, "new"), []byte("new"), 0o600))
+			_, err := os.ReadDir(dir)
+			assert.NoError(t, err)
+			_, err = os.ReadDir(foreignDirs[i])
+			assert.ErrorIs(t, err, os.ErrPermission)
+		}
 		for _, p := range append(own, later) {
 			_, err := os.ReadFile(p)
 			assert.NoError(t, err)

@@ -40,7 +40,7 @@ func (h *fakeLibHost) Sync(_ context.Context, orbID string) error {
 }
 
 func (h *fakeLibHost) PutFrom(ctx context.Context, orbID, path string, p library.PutParams) (library.File, error) {
-	rc, _, err := h.Fetch(ctx, orbID, path)
+	rc, _, err := h.Fetch(ctx, orbID, p.ThreadID, path)
 	if err != nil {
 		return library.File{}, err
 	}
@@ -48,8 +48,11 @@ func (h *fakeLibHost) PutFrom(ctx context.Context, orbID, path string, p library
 	return h.lib.Put(ctx, p)
 }
 
-func (h *fakeLibHost) Fetch(_ context.Context, orbID, path string) (io.ReadCloser, int64, error) {
+func (h *fakeLibHost) Fetch(_ context.Context, orbID, threadID, path string) (io.ReadCloser, int64, error) {
 	h.mu.Lock()
+	if threadID != "" {
+		orbID += "/" + threadID
+	}
 	h.calls = append(h.calls, orbID+" "+path)
 	b, ok := h.files[path]
 	h.mu.Unlock()
@@ -92,7 +95,7 @@ func TestLibraryTools(t *testing.T) {
 	other := e.assistant()
 	host.files["~/library/out/report.md"] = []byte("# Q3\n")
 
-	r := e.call(asst, ToolSaveFile, `{"path":"~/library/out/report.md"}`, true)
+	r := e.call(asst, ToolSaveFile, `{"path":"~/library/out/report.md","threadId":"`+other.ID+`"}`, true)
 	saved := details(t, r)
 	id := saved["id"].(string)
 	assert.Equal(t, library.ScopeConversation, saved["scope"])
@@ -102,7 +105,7 @@ func TestLibraryTools(t *testing.T) {
 	assert.Equal(t, library.SourceAssistant, f.Source)
 	assert.Equal(t, asst.ID, f.ThreadID)
 	assert.Equal(t, int64(5), f.Size)
-	assert.Equal(t, []string{e.coordOrb + " ~/library/out/report.md"}, host.calls, "从对话所在的协调 orb 取回")
+	assert.Equal(t, []string{e.coordOrb + "/" + asst.ID + " ~/library/out/report.md"}, host.calls, "来源取自当前会话，不由模型指定")
 
 	r = e.call(asst, ToolSaveFile, `{"path":"~/library/out/report.md","name":"q3.md","shared":true}`, true)
 	shared := details(t, r)

@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net"
 	"os"
@@ -722,6 +723,24 @@ func (h *Host) leaseLoop(ctx context.Context, pid string) {
 	}
 }
 
+// 旧产物没有归属记录。只统计普通文件，不跟随链接，也不把文件名或带文件名的错误写进日志。
+func (h *Host) logLegacyOutputs(home string) {
+	out, tmp := filepath.Join(home, "library/out"), filepath.Join(home, "tmp")
+	count := func(dir string) int {
+		n := 0
+		_ = filepath.WalkDir(dir, func(_ string, entry fs.DirEntry, err error) error {
+			if err == nil && entry.Type().IsRegular() {
+				n++
+			}
+			return nil
+		})
+		return n
+	}
+	if outputs, temps := count(out), count(tmp); outputs+temps > 0 {
+		h.log.Warn("协调宿主旧产物已保留，请管理员核对后重新上传", "out", out, "outCount", outputs, "tmp", tmp, "tmpCount", temps)
+	}
+}
+
 // recover 处理 orynd 启动时的协调 orb：ready → 停机（子进程已随上一个 orynd 消失；之后由 coord 的常驻检查经 resume
 // 拉回来，见 Recovered）；
 // connecting / setting_up / resuming → 直接拉起子进程。其余状态交给 orbs 补发的任务。
@@ -729,6 +748,9 @@ func (h *Host) recover(ctx context.Context) {
 	o, err := h.st.Q.GetCoordinatorOrb(ctx)
 	if err != nil {
 		return
+	}
+	if validOrbID(o.ID) {
+		h.logLegacyOutputs(h.homeDir(o.ID))
 	}
 	switch o.State {
 	case "ready":

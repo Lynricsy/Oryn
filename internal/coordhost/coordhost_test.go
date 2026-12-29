@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -399,7 +400,7 @@ func TestSpawnPauseDelete(t *testing.T) {
 	e := newEnv(t, nil)
 	succeeded(t, e.runJob("spawn", map[string]any{}), e.h)
 	h := e.hello()
-	assert.Equal(t, []string{"coordinator", "omphome-apply", "library", "entries-flush"}, h.Features)
+	assert.Equal(t, []string{"coordinator", "omphome-apply", "library", "entries-flush", "conversation-output"}, h.Features)
 	assert.Equal(t, "omp/0.0.0-fakeomp", h.AgentVersion)
 	c := e.child()
 	require.NotNil(t, c)
@@ -949,7 +950,7 @@ func probesInsideSandbox(t *testing.T, portMode bool) {
 		"probe tcp " + tln.Addr().String(),
 		"probe unix " + sockPath,
 		"probe write " + filepath.Join(secretDir, "escape"),
-		"probe write " + filepath.Join(e.h.homeDir(e.orbID), "library", "out", "inside"),
+		"probe write " + filepath.Join(e.h.homeDir(e.orbID), ".oryn", "coordinator", "homes", coordThread, "library", "out", "inside"),
 		"probe args",
 	}, "\n")})
 	frames := a.until("agent_end", typeIs("agent_end"))
@@ -1352,7 +1353,8 @@ func TestRealOmpBotOwnFilesOnly(t *testing.T) {
 	assert.NoFileExists(t, filepath.Join(home, "library/threads/T-other/new.txt"))
 	assert.Contains(t, all, "marker-of-mine")
 	assert.Contains(t, all, "marker-of-shared")
-	assert.FileExists(t, filepath.Join(home, "library/out/mine.txt"))
+	assert.FileExists(t, filepath.Join(home, ".oryn/coordinator/homes", coordThread, "library/out/mine.txt"))
+	assert.NoFileExists(t, filepath.Join(home, "library/out/mine.txt"))
 }
 
 // 真 omp 的 Space 协调者：内置工具只有 todo；留着未完成的待办停下来时 Core 不再催它继续；agent 重启后
@@ -1517,6 +1519,28 @@ func TestSelfTestEgressPortBusy(t *testing.T) {
 	assert.Contains(t, out.String(), `"available":false`)
 	assert.Contains(t, out.String(), want)
 	assert.NotContains(t, out.String(), `"sandbox"`, "没有起沙箱子进程")
+}
+
+func TestLegacyOutputsLog(t *testing.T) {
+	home := t.TempDir()
+	var log bytes.Buffer
+	h := &Host{log: slog.New(slog.NewJSONHandler(&log, nil))}
+	h.logLegacyOutputs(home)
+	require.Empty(t, log.String())
+	for _, p := range []string{"library/out/private.txt", "tmp/private.png", "tmp/sub/private.jpg"} {
+		file := filepath.Join(home, p)
+		require.NoError(t, os.MkdirAll(filepath.Dir(file), 0o700))
+		require.NoError(t, os.WriteFile(file, []byte("private"), 0o600))
+	}
+	require.NoError(t, os.Symlink(filepath.Join(home, "tmp"), filepath.Join(home, "library/out/link")))
+	h.logLegacyOutputs(home)
+	assert.Equal(t, 1, strings.Count(log.String(), "\n"))
+	assert.NotContains(t, log.String(), "private")
+	assert.Contains(t, log.String(), `"outCount":1`)
+	assert.Contains(t, log.String(), `"tmpCount":2`)
+	assert.Contains(t, log.String(), filepath.Join(home, "library/out"))
+	assert.Contains(t, log.String(), filepath.Join(home, "tmp"))
+	assert.FileExists(t, filepath.Join(home, "library/out/private.txt"))
 }
 
 // HOME 不见了就先按记录写回会话再拉起；写不成时不带着空会话启动，也不留半份；HOME 还在时不碰它。

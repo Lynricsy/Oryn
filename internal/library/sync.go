@@ -340,14 +340,21 @@ func (y *Syncer) push(ctx context.Context, orbID string, f File) error {
 	return nil
 }
 
-// Fetch 让 orbID 经 library.fetch 回传 path 的字节，上限是文件库的单文件上限（MaxBytes），见 FetchLimit。
-func (y *Syncer) Fetch(ctx context.Context, orbID, path string) (io.ReadCloser, int64, error) {
-	return y.FetchLimit(ctx, orbID, path, MaxBytes)
+// Fetch 按发起调用的对话取回产物，不把模型提供的路径当成归属证明。
+func (y *Syncer) Fetch(ctx context.Context, orbID, threadID, path string) (io.ReadCloser, int64, error) {
+	if threadID == "" || !y.links.HasFeature(orbID, "conversation-output") {
+		return nil, 0, ErrHostUnavailable
+	}
+	return y.fetch(ctx, orbID, apigen.LinkCtlLibraryFetchParams{ThreadID: &threadID, Path: path}, MaxBytes)
 }
 
 // FetchLimit 让 orbID 经 library.fetch 回传 path 的字节；大于 max 字节时报 ErrTooLarge。返回的读取器恰好给出 size 字节
 // （流提前结束时报 io.ErrUnexpectedEOF），调用方必须关闭。orbd 拒绝时返回其 *link.CtlError（invalid_params、not_found…）。
 func (y *Syncer) FetchLimit(ctx context.Context, orbID, path string, max int64) (io.ReadCloser, int64, error) {
+	return y.fetch(ctx, orbID, apigen.LinkCtlLibraryFetchParams{Path: path}, max)
+}
+
+func (y *Syncer) fetch(ctx context.Context, orbID string, params apigen.LinkCtlLibraryFetchParams, max int64) (io.ReadCloser, int64, error) {
 	ctl, ok := y.links.Ctl(orbID)
 	if !ok {
 		return nil, 0, ErrHostUnavailable
@@ -370,7 +377,8 @@ func (y *Syncer) FetchLimit(ctx context.Context, orbID, path string, max int64) 
 		}
 	}()
 	var res apigen.LinkCtlLibraryFetchResult
-	if err := ctl.Call(ctx, string(apigen.MethodLibraryFetch), apigen.LinkCtlLibraryFetchParams{ID: id, Path: path}, &res); err != nil {
+	params.ID = id
+	if err := ctl.Call(ctx, string(apigen.MethodLibraryFetch), params, &res); err != nil {
 		return nil, 0, err
 	}
 	timer := time.NewTimer(fetchStreamWait)
@@ -395,7 +403,14 @@ func (y *Syncer) FetchLimit(ctx context.Context, orbID, path string, max int64) 
 
 // PutFrom 从 orbID 取回 path（Fetch）并以 p 存入文件库（p.R 被忽略）；字节不足时不留记录。
 func (y *Syncer) PutFrom(ctx context.Context, orbID, path string, p PutParams) (File, error) {
-	rc, size, err := y.Fetch(ctx, orbID, path)
+	var rc io.ReadCloser
+	var size int64
+	var err error
+	if p.Source == SourceOrb {
+		rc, size, err = y.FetchLimit(ctx, orbID, path, MaxBytes)
+	} else {
+		rc, size, err = y.Fetch(ctx, orbID, p.ThreadID, path)
+	}
 	if err != nil {
 		return File{}, err
 	}

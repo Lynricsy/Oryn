@@ -209,7 +209,7 @@ func (s *Service) toolImportArtifact(ctx context.Context, c toolCtx) (any, error
 	if err != nil {
 		return nil, err
 	}
-	rc, size, err := s.fetchOut(ctx, t.OrbID, src)
+	rc, size, err := s.fetchOut(ctx, t.OrbID, t.ID, src)
 	if err != nil {
 		return nil, err
 	}
@@ -334,14 +334,14 @@ func (s *Service) artifactCaller(ctx context.Context, threadID string) (artifact
 	c := artifacts.Caller{ThreadID: t.ID, Label: label, Scope: artifacts.ScopeAll}
 	if s.libHost != nil {
 		c.Fetch = func(ctx context.Context, p string) (io.ReadCloser, int64, error) {
-			return s.fetchOut(ctx, t.OrbID, p)
+			return s.fetchOut(ctx, t.OrbID, t.ID, p)
 		}
 	}
 	return c, nil
 }
 
 // fetchOut 从协调 orb 取回 ~/library/out/ 或 ~/tmp/ 下的文件；路径不合规与取不到时回给 agent 看的 *artifacts.OpError。
-func (s *Service) fetchOut(ctx context.Context, orbID *string, p string) (io.ReadCloser, int64, error) {
+func (s *Service) fetchOut(ctx context.Context, orbID *string, threadID, p string) (io.ReadCloser, int64, error) {
 	if _, err := outPath(p); err != nil || !inFetchRoot(strings.TrimSpace(p)) {
 		return nil, 0, &artifacts.OpError{Code: artifacts.CodeInvalid,
 			Message: "source " + p + " 不在 ~/library/out/ 或 ~/tmp/ 下。先用 write 把文件写到 ~/library/out/（生图结果在 ~/tmp/），再把那个路径作为 source。"}
@@ -349,7 +349,7 @@ func (s *Service) fetchOut(ctx context.Context, orbID *string, p string) (io.Rea
 	if orbID == nil {
 		return nil, 0, errf(CodeCoordinatorUnavailable, "the conversation has no coordinator orb")
 	}
-	rc, size, err := s.libHost.Fetch(ctx, *orbID, strings.TrimSpace(p))
+	rc, size, err := s.libHost.Fetch(ctx, *orbID, threadID, strings.TrimSpace(p))
 	var ce *link.CtlError
 	switch {
 	case errors.Is(err, library.ErrTooLarge):

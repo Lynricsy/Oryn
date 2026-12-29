@@ -1226,7 +1226,7 @@ func (r *Runtime) hello() apigen.LinkCtlHelloParams {
 		features = append(features, "ssh") // M18：本机 SSH 网关端口，认识 setup.run / omphome.apply 的 ssh
 	}
 	if r.cfg.Coordinator {
-		features = []string{"coordinator", "omphome-apply", "library", "entries-flush"}
+		features = []string{"coordinator", "omphome-apply", "library", "entries-flush", "conversation-output"}
 	}
 	if r.cfg.Sandbox {
 		// M30：精简模式只有本机 API 的 /fs/* 与 /sandbox/*、指标，监督着 dockerd 时另有 docker。
