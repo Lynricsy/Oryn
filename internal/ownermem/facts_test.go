@@ -230,7 +230,9 @@ func TestOwnerMemoryExclusions(t *testing.T) {
 
 	require.NoError(t, e.svc.DeleteExclusion(ctx, apigen.OwnerMemoryExclusionThread, "a", nil))
 	assert.Equal(t, 404, memErr(t, e.svc.DeleteExclusion(ctx, apigen.OwnerMemoryExclusionThread, "a", nil)).Status)
+	before := e.retainCount()
 	assert.Equal(t, 1, e.scan(t), "取消排除后重新写入")
+	assert.Contains(t, e.retainedText(before), "第 0 个问题", "只排除、没有按来源遗忘，旧对话也会重写")
 }
 
 func TestRememberSkillOwnerQuote(t *testing.T) {
@@ -243,6 +245,7 @@ func TestRememberSkillOwnerQuote(t *testing.T) {
 	c.skill(t, "", " [Oryn GitHub comment]\n记住评论")
 	c.skill(t, "", "[Oryn webhook]\n记住通知")
 	c.skill(t, "", "<system-reminder>记住提醒</system-reminder>[Oryn email]\n记住邮件")
+	c.skill(t, "", "<system-reminder>提醒</system-reminder>记住前半<advisory>记住建议</advisory>后半")
 	c.add(t, "custom_message", map[string]any{"customType": "skill-prompt", "attribution": "agent",
 		"details": map[string]any{"args": "记住代理"}})
 	c.say(t, "user", "请看\n\n<oryn-attachments>\nThe user attached these files. They are stored outside the repository; read them when relevant and do not copy them into the repository unless asked.\n- /home/user/记住路径 (image/png, 3 bytes)\n</oryn-attachments>")
@@ -258,6 +261,8 @@ func TestRememberSkillOwnerQuote(t *testing.T) {
 		check(q, apigen.OwnerMemoryExplicitPending)
 	}
 	check("记住路径", apigen.OwnerMemoryExplicitPending)
+	check("记住建议", apigen.OwnerMemoryExplicitPending)
+	check("记住前半后半", apigen.OwnerMemoryExplicitPending)
 	check("记住茶不加糖", apigen.OwnerMemoryExplicitActive)
 	assert.Equal(t, 1, e.retainCount())
 
@@ -382,6 +387,7 @@ func TestForgetWorkSourceCoversForks(t *testing.T) {
 		_, err := e.st.DB.Exec(`UPDATE threads SET parent_thread_id = 'src', forked_from_entry_id = 'x', image_scope = 'src' WHERE id = ?`, id)
 		require.NoError(t, err)
 		require.NoError(t, e.st.Q.CopyThreadExclusion(ctx, db.CopyThreadExclusionParams{Source: "src", Fork: id}))
+		require.NoError(t, e.st.Q.InheritOwnerMemoryBoundary(ctx, db.InheritOwnerMemoryBoundaryParams{Source: "src", Fork: id, Now: 1}))
 	}
 	e.thread(t, "src", "work", "idle", 2, time.Hour)
 	require.Equal(t, 1, e.scan(t))
@@ -398,6 +404,23 @@ func TestForgetWorkSourceCoversForks(t *testing.T) {
 	off, err := e.st.Q.IsThreadForgotten(ctx, "src")
 	require.NoError(t, err)
 	assert.False(t, off, "工程记忆照常")
+
+	// 副本重排了序号，取消自己的两种标记也不能解除继承的遗忘；副本独有的消息要留下。
+	e.exec(t, `DELETE FROM entries WHERE thread_id = 'after'`)
+	e.turns(t, "after", 0, 3)
+	_, err = e.mem.ForgetThread(ctx, "after")
+	require.NoError(t, err)
+	require.NoError(t, e.svc.DeleteExclusion(ctx, apigen.OwnerMemoryExclusionThread, "after", new(true)))
+	for _, id := range []string{"src", "before", "after"} {
+		require.NoError(t, e.svc.DeleteExclusion(ctx, apigen.OwnerMemoryExclusionThread, id, new(false)))
+	}
+	n = e.retainCount()
+	e.scan(t)
+	assert.ElementsMatch(t, []string{"thread:src:0", "thread:after:0"}, e.docsSince(n))
+	body := e.retainedText(n)
+	assert.NotContains(t, body, "第 0 个问题")
+	assert.NotContains(t, body, "第 1 个问题")
+	assert.Equal(t, 2, strings.Count(body, "第 2 个问题"))
 }
 
 // 忘掉的线程也不进助手记忆：已写入的随之清掉，不占扫描名额，不计入回填，近况里也不列；排除项里两种各列一条、都带标题。

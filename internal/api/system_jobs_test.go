@@ -55,7 +55,7 @@ func TestListSystemJobs(t *testing.T) {
 	s.Research = &api.ResearchDeps{Service: research.New(research.Config{Store: st})}
 	s.Patrol = &api.PatrolDeps{Service: patrol.New(patrol.Config{}, st)}
 	s.Recap = &api.RecapDeps{Service: recap.New(recap.Config{}, st)}
-	s.OwnerMemory = &api.OwnerMemoryDeps{Service: ownermem.New(ownermem.Config{Q: st.Q})}
+	s.OwnerMemory = &api.OwnerMemoryDeps{Service: ownermem.New(ownermem.Config{Store: st})}
 	list := getSystemJobs(t, s)
 	prefixes := []string{"research.web", "research.mine", "research.internal", "research.mcp", "patrol:", "recap:", "memory.", "memory."}
 	require.Len(t, list.Jobs, len(prefixes))

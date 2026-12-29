@@ -117,13 +117,28 @@ func (s *Service) ownerQuoted(ctx context.Context, t db.Thread, quote string) (b
 	if err != nil {
 		return false, err
 	}
-	branch, err := s.branchHeads(ctx, t)
+	if p.needsIDs() {
+		// 只有旧来源需要等门，拿到门后重读，不能覆盖并发遗忘或恢复。
+		if p, err = s.backfillOne(ctx, t.ID); err != nil {
+			return false, err
+		}
+	}
+	if p.Restore {
+		allowed, err := s.sourceAllowed(ctx, t)
+		if err != nil {
+			return false, err
+		}
+		if allowed {
+			p.applyRestore()
+		}
+	}
+	branch, err := s.branchHeads(ctx, t, p)
 	if err != nil {
 		return false, err
 	}
 	var seqs []int64
 	for _, e := range branch {
-		if e.Seq >= p.Forgot && (e.Type == "message" || e.Type == "custom_message") {
+		if e.Type == "message" || e.Type == "custom_message" {
 			seqs = append(seqs, e.Seq)
 		}
 	}
@@ -146,9 +161,7 @@ func (s *Service) ownerQuoted(ctx context.Context, t db.Thread, quote string) (b
 				}
 				text = transcript.OwnerMessageText(m.Text)
 			}
-			// 不在注入段里找原话，也不把标签两侧拼成一句主人没写过的话。
-			if strings.Contains(text, quote) && !transcript.IsAutomatedUserText(stripTags(text)) &&
-				strings.Contains(tagBlocks.ReplaceAllString(text, "\x00"), quote) {
+			if transcript.ContainsOwnerQuote(text, quote) {
 				return true, nil
 			}
 		}
