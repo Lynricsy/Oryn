@@ -1475,7 +1475,7 @@ export interface paths {
          */
         post: operations["createProjectTodo"];
         /**
-         * 清除全部已完成的待办（未完成的不受影响）
+         * 清除已完成的待办（未完成的不受影响）
          * @description 项目不存在 → 404 `not_found`；项目已归档 → 409 `project_archived`。
          */
         delete: operations["clearDoneProjectTodos"];
@@ -17913,6 +17913,8 @@ export interface components {
             requestId?: string;
             /** @description `confirm` / `gate`：确认卡 id（`cfm_…`） */
             confirmationId?: string;
+            /** @description 清除已完成待办的确认卡中，目前仍已完成的条数；不含出卡后新完成的其他待办 */
+            remaining?: number;
             /** @description `gate` / `gate_queued`：守门人审查记录 id（`grv_…`） */
             reviewId?: string;
             notificationId?: components["schemas"]["NotificationId"];
@@ -22334,8 +22336,10 @@ export interface components {
             ask?: boolean;
             /** @description 高风险的审批（危险命令、删除、付款、对外公开等）；照样能作答，界面要标明 */
             high?: boolean;
-            /** @description question 里看不到要批的全部内容（编辑只有文件名、参数没写全或被截断）；照样能作答，界面要写明并能打开对话看全文 */
+            /** @description question 里看不到要批的全部内容；仍能作答。fullTextUnavailable 为真时不要提示打开对话看全文 */
             partial?: boolean;
+            /** @description 助手确认卡在对话中也没有全文（参数截断或配置改动省略）；不改变作答权限 */
+            fullTextUnavailable?: boolean;
             options: components["schemas"]["NotificationQuickOption"][];
         };
         NotificationQuickOption: {
@@ -23450,6 +23454,11 @@ export interface components {
              * @enum {string}
              */
             type: "notifications.resolved";
+            /**
+             * @description 已作答、过期、已无可清除的待办；其他原因省略
+             * @enum {string}
+             */
+            reason?: "answered" | "expired" | "nothing_left";
             ids: components["schemas"]["NotificationId"][];
             at: components["schemas"]["TimestampMs"];
         };
@@ -28212,7 +28221,10 @@ export interface operations {
     };
     clearDoneProjectTodos: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description 只清除这些编号中仍已完成的待办。重复传 ids；空集合传 ids=，不传该参数则清除全部已完成的。 */
+                ids?: string[];
+            };
             header?: never;
             path: {
                 id: components["parameters"]["ProjectIdPath"];

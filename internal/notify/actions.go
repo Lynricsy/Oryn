@@ -163,6 +163,9 @@ func QuickAnswer(n db.Notification) *apigen.NotificationQuickAnswer {
 	if c.Partial {
 		q.Partial = new(true)
 	}
+	if c.Cut {
+		q.FullTextUnavailable = new(true)
+	}
 	return q
 }
 

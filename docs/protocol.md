@@ -3385,11 +3385,18 @@ omp 的空闲压缩（`compaction.idleEnabled`，Core 19.5 起缺省开；上下
 |---|---|
 |`kind`|动作种类，语言包 `assistant.card.kind.<kind>`：`schedule_create` / `schedule_update` / `schedule_delete` / `item_update` / `alipay_pay` / `api_call` / `config_put` / `config_delete` / `update_profile` / `write_skill` / `delete_skill` / `create_bot` / `archive_bot` / `create_room` / `set_room_members`|
 |`object`|对象的显示名（定时名、`#8 标题`、付款意图、接口操作、配置文件路径……）|
+|`op`|接口的 `operationId`，非接口操作省略；老卡没有时沿用 `object`|
+|`target`|`{kind, name?, id?}`。类别如 `project`、`thread`、`space`、`todo`、`box`、`artifact`、`ssh_host`、`trigger`、`secret`。查不到名字不猜，密钥只给名字，不给值|
+|`effect`|出卡时的 `{count, unit, samples?}`。清已完成待办或删除项目数待办（`todo`，删项目不计线程）；删 Box 数应用（`app`）。样例最多 4 个，各最多 80 字，按纯文本显示。没有统计时省略，不能当成 0|
+|`recover`|`none` 删后不能恢复；`30d` 移到最近删除，30 天内可恢复（Artifact 未永久删除）；`restore` 可从设置恢复（归档 Bot）。未知时省略|
+|`amount`|`alipay_pay` 可选参数 `amount` 是人民币字符串，1–9 位整数、可带 1–2 位小数。合规时卡面给 `{value: "128.00", currency: "CNY"}`，否则省略。必须标明金额由 Bot 填写，实际扣款以支付宝为准；按钮只写「付款」|
 |`at`|动作涉及的时刻（UTC 毫秒），如一次性定时的触发时间；客户端按本机时区显示|
 |`repeat`、`tz`|重复定时的规则（cron 或间隔）与时区|
 |`reason`|出卡原因码，语言包 `assistant.card.reason.<reason>`：`unattended`（不是主人发起的回合）、`deletion`、`force_close`、`cancel_owner_item`、`reopen_owner_canceled`、`payment`、`api_sensitive`（策略表定为 confirm）、`api_condition`（请求体命中 ConfirmWhen）、`agent_config`、`room`、`demonstration`|
 |`facts`|`[{key, value, code?, nums?}]`（`nums` 是译文里要填的数），键名语言包 `assistant.card.fact.<key>`；带 `code` 时值取 `assistant.card.value.<key>.<code>`（策略表的英文说明以 operationId 作代码，归档 Bot 的说明是 `archive_bot`，头像是 `image` / `cleared` 或角色 id），没有译文时显示 `value`；`status` / `newStatus` / `mode` / `createdBy` 的值是枚举，按语言包翻译|
-|`params`|参数、提示词或技能全文（打码后；≤8000 字，演示学来的技能不截断）；空时没有「详情」|
+|`params`|参数、提示词或技能全文（打码后，最多 65536 字）；空时没有「详情」|
+|`summaryTruncated`、`paramsTruncated`|前者表示通知摘要不全；后者表示对话里的参数或键值也不全|
+|`fullTextUnavailable`|参数被截断或配置改动 `diff.omitted`，对话里也没有全文。`NotificationQuickAnswer` 同名字段与 `partial` 区分：只在 `partial` 且对话有全文时提示去看全文。交互约定：收件箱、通知和 Telegram 仍能批，注明「内容不完整」；对话里取不到全文时只允许拒绝。当前服务端只加标记，不改变批准权限，界面限制另行接入|
 |`deadline`|批准截止（UTC 毫秒），见下|
 |`diff`|改全局 Agent 配置单个文件（`putAgentConfigFile` / `deleteAgentConfigFile`）时的前后对比：`{path, unified, created?, deleted?, omitted?, beforeBytes, afterBytes}`。`unified` 是带 `@@` 分段头、3 行上下文的统一 diff；JSON 文件逐键、其余文本按「键: 值」行把键名含 token / secret / password / authorization / cookie / credential / 以 key 结尾的值换成 `***`，改动前后同一位置的值变了时写 `*** (changed)`，变量引用（`${NAME}`）原样；行内 `Bearer` / `Basic` 凭据抹掉。单个文件超过 256 KiB 或不是 UTF-8 时 `omitted`，只给字节数|
 
@@ -4412,7 +4419,7 @@ form-action 'none'; base-uri 'none'; webrtc 'block'; frame-ancestors <ancestors>
 |`listProjectTodos`|`GET /api/v1/projects/{id}/todos`|全部待办|
 |`createProjectTodo`|`POST /api/v1/projects/{id}/todos`|新增，排在未完成末尾 → 201；全局助手调用记 `origin = assistant`，其它记 `owner`|
 |`reorderProjectTodos`|`PUT /api/v1/projects/{id}/todos`|`ids` 中存在且未完成的（去重）在前，其余未完成项按原相对顺序在后；未知或已完成的 id 忽略|
-|`clearDoneProjectTodos`|`DELETE /api/v1/projects/{id}/todos`|删除全部已完成的，返回剩下的|
+|`clearDoneProjectTodos`|`DELETE /api/v1/projects/{id}/todos`|不传 `ids` 清除全部已完成的；重复传 `?ids=a&ids=b` 只删所列且仍已完成的，最多 500 个；空集合传 `?ids=`，不删。返回剩下的|
 |`updateProjectTodo`|`PATCH /api/v1/projects/{id}/todos/{todoId}`|`done:false` 重新打开时排到未完成末尾并清掉 `doneThreadId`、`doneCommit`；`threadId` 须是本项目的工作线程|
 |`deleteProjectTodo`|`DELETE /api/v1/projects/{id}/todos/{todoId}`|→ 204|
 |`listProjectTodoSpaceEdits`|`GET /api/v1/projects/{id}/todos/{todoId}/space-edits`|`ProjectTodoSpaceEditList{edits: [{threadId, at, action: text\|done\|reopen, beforeText?, afterText?, basis?}]}`，旧的在前|
@@ -4420,6 +4427,10 @@ form-action 'none'; base-uri 'none'; webrtc 'block'; frame-ancestors <ancestors>
 错误：`invalid_request` 400（文本为空或超过 2000 字符、PATCH 三个字段都没给、`threadId` 不是本项目的工作线程）；`not_found` 404（项目或待办不存在）；`project_archived` 409（已归档项目的写操作，读照常）；`todo_limit` 409（项目已有 500 条）。
 
 全局助手的 API 策略：`listProjectTodos` 只读；`createProjectTodo`、`updateProjectTodo`、`reorderProjectTodos` 直接执行；`deleteProjectTodo`、`clearDoneProjectTodos` 要确认卡；`listProjectTodoSpaceEdits` 不开放。
+
+助手或 Bot 请求清除时，服务端按完成时间从新到旧取样，把当时已完成的编号固定在执行参数里，不放进卡面或审计。没有可清的就直接返回 `nothing_to_clear`。批准只删除这批中仍已完成的条目，同一条重新打开又完成仍属原范围。没有固定编号的旧卡不执行，须重新申请。
+
+等待期间 `AttentionWaiting.remaining` 是原范围内仍已完成的条数，缺省时看 `effect.count`，不改原卡。清完自动撤卡，记为 `expired`，只告知发起方一次。`notifications.resolved` 的可选 `reason`：`nothing_left` 已在别处清完、`expired` 已过期、`answered` 已作答；缺省只表示不用再答。
 
 ### Space 协调者的工具
 

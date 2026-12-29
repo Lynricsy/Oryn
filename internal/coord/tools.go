@@ -1419,7 +1419,7 @@ func (s *Service) requestDeleteSchedule(ctx context.Context, c toolCtx, sc apige
 		return nil, err
 	}
 	name := label(sc.Name)
-	card := &confirmCard{Kind: cardScheduleDelete, Object: name, Reason: reasonDeletion, Facts: fact("mode", string(sc.Mode))}
+	card := &confirmCard{Kind: cardScheduleDelete, Recover: "none", Object: name, Reason: reasonDeletion, Facts: fact("mode", string(sc.Mode))}
 	switch {
 	case sc.At != nil:
 		card.At = *sc.At
