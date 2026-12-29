@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
@@ -118,11 +119,11 @@ func auditView(r db.GithubAudit) apigen.GitHubAuditEntry {
 	return e
 }
 
-// ReplayDelivery 把一条已结束的投递重新置为 pending 并立即入队（`POST /api/v1/github/deliveries/{guid}/replay`，R24）。
+// ReplayDelivery 把一条已结束的投递重新入队（`POST /api/v1/github/deliveries/{guid}/replay`，R24）。
 // 只接受 replayWindow 内收到、结果已定（不是 pending）且载荷仍在的投递：不存在 → 404；仍在处理、过旧或载荷已清 → 409。
 func (s *Service) ReplayDelivery(ctx context.Context, guid string) error {
 	n, err := s.st.Q.ReplayGithubDelivery(ctx, db.ReplayGithubDeliveryParams{
-		Guid: guid, Since: s.now().Add(-replayWindow).UnixMilli(),
+		Guid: guid, Since: s.now().Add(-replayWindow).UnixMilli(), Replay: replayPrefix + ids.New("replay"),
 	})
 	if err != nil {
 		return err
@@ -135,7 +136,7 @@ func (s *Service) ReplayDelivery(ctx context.Context, guid string) error {
 		return err
 	}
 	if n == 0 {
-		if row.Outcome == "pending" || strings.HasPrefix(row.Outcome, quotaPrefix) {
+		if row.Outcome == "pending" || strings.HasPrefix(row.Outcome, quotaPrefix) || strings.HasPrefix(row.Outcome, replayPrefix) {
 			return &Error{Status: http.StatusConflict, Code: "conflict", Message: "delivery is still being processed"}
 		}
 		return &Error{Status: http.StatusConflict, Code: "conflict", Message: "only deliveries received within the last 7 days can be replayed"}

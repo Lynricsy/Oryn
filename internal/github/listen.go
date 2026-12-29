@@ -268,12 +268,19 @@ func (s *Service) listen(ctx context.Context, ev hookEvent, tgt listenTarget, ki
 		id = ev.Review.ID
 	}
 	var outboxID string
-	if id != 0 {
+	replayID, replay := ctx.Value(replayKey{}).(string)
+	if id != 0 || replay {
 		outboxID = fmt.Sprintf("gho_%d_%s_%d", ev.Repository.ID, kind, id)
-		if exists, err := s.st.Q.GithubOutboxExists(ctx, outboxID); err != nil || exists {
+		// 自动投递也要认出首次成功来自手动重放的对象。手动重放只和同一次请求去重，仍过下面全部准入检查。
+		copies := outboxID + "_replay_*"
+		if replay {
+			outboxID += "_" + replayID
+			copies = ""
+		}
+		if exists, err := s.st.Q.GithubOutboxExists(ctx, db.GithubOutboxExistsParams{ID: outboxID, Copies: copies}); err != nil || exists {
 			return "ignored:duplicate", err
 		}
-		if kind == "comment" {
+		if !replay && kind == "comment" {
 			known, err := s.st.Q.ListGithubSeenKeys(ctx, db.ListGithubSeenKeysParams{
 				ThreadID: tgt.threadID, RepoID: ev.Repository.ID, Number: subject.Number, Keys: []string{commentKey(id)},
 			})

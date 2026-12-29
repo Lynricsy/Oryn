@@ -270,7 +270,7 @@ func (q *Queries) DeleteGithubAutoclosesBefore(ctx context.Context, before int64
 }
 
 const deleteGithubDeliveriesBefore = `-- name: DeleteGithubDeliveriesBefore :exec
-DELETE FROM github_deliveries WHERE received_at < ?1 AND outcome NOT GLOB 'quota:*'
+DELETE FROM github_deliveries WHERE received_at < ?1 AND outcome NOT GLOB 'quota:*' AND outcome NOT GLOB 'replay:*'
 `
 
 func (q *Queries) DeleteGithubDeliveriesBefore(ctx context.Context, before int64) error {
@@ -1043,11 +1043,16 @@ func (q *Queries) GithubDeliveryExists(ctx context.Context, guid string) (bool, 
 }
 
 const githubOutboxExists = `-- name: GithubOutboxExists :one
-SELECT EXISTS (SELECT 1 FROM github_outbox WHERE id = ?1)
+SELECT EXISTS (SELECT 1 FROM github_outbox WHERE id = ?1 OR id GLOB ?2)
 `
 
-func (q *Queries) GithubOutboxExists(ctx context.Context, id string) (bool, error) {
-	row := q.db.QueryRowContext(ctx, githubOutboxExists, id)
+type GithubOutboxExistsParams struct {
+	ID     string `json:"id"`
+	Copies string `json:"copies"`
+}
+
+func (q *Queries) GithubOutboxExists(ctx context.Context, arg GithubOutboxExistsParams) (bool, error) {
+	row := q.db.QueryRowContext(ctx, githubOutboxExists, arg.ID, arg.Copies)
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err
@@ -2326,7 +2331,7 @@ func (q *Queries) ListLivePullThreads(ctx context.Context, arg ListLivePullThrea
 
 const listPendingGithubDeliveryRefs = `-- name: ListPendingGithubDeliveryRefs :many
 SELECT guid, event, received_at, CAST(rowid AS INTEGER) AS seq FROM github_deliveries
-WHERE (outcome = 'pending' OR outcome GLOB 'quota:*')
+WHERE (outcome = 'pending' OR outcome GLOB 'quota:*' OR outcome GLOB 'replay:*')
   AND (received_at, rowid) > (CAST(?1 AS INTEGER), CAST(?2 AS INTEGER))
 ORDER BY received_at, rowid
 LIMIT ?3
@@ -3103,19 +3108,21 @@ func (q *Queries) PullsForThreadCommits(ctx context.Context, threadID string) ([
 }
 
 const replayGithubDelivery = `-- name: ReplayGithubDelivery :execrows
-UPDATE github_deliveries SET outcome = 'pending', attempts = 0
-WHERE guid = ?1 AND outcome <> 'pending' AND outcome NOT GLOB 'quota:*'
-  AND received_at >= ?2 AND payload IS NOT NULL
+UPDATE github_deliveries SET attempts = 0, outcome = CASE
+    WHEN event IN ('issue_comment', 'pull_request_review', 'pull_request_review_comment') THEN CAST(?1 AS TEXT)
+    ELSE 'pending' END
+WHERE guid = ?2 AND outcome <> 'pending' AND outcome NOT GLOB 'quota:*' AND outcome NOT GLOB 'replay:*'
+  AND received_at >= ?3 AND payload IS NOT NULL
 `
 
 type ReplayGithubDeliveryParams struct {
-	Guid  string `json:"guid"`
-	Since int64  `json:"since"`
+	Replay string `json:"replay"`
+	Guid   string `json:"guid"`
+	Since  int64  `json:"since"`
 }
 
-// Replay: only finished deliveries received since @since whose payload is still kept go back to pending.
 func (q *Queries) ReplayGithubDelivery(ctx context.Context, arg ReplayGithubDeliveryParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, replayGithubDelivery, arg.Guid, arg.Since)
+	result, err := q.db.ExecContext(ctx, replayGithubDelivery, arg.Replay, arg.Guid, arg.Since)
 	if err != nil {
 		return 0, err
 	}

@@ -285,8 +285,14 @@ func (s *Service) process(ctx context.Context, guid, event string) {
 		}
 		return // 保持 pending，下个恢复周期再来
 	}
-	reset, quota := strings.CutPrefix(row.Outcome, quotaPrefix)
-	if !quota && row.Outcome != "pending" {
+	state := row.Outcome
+	reset, quota := strings.CutPrefix(state, quotaPrefix)
+	if quota {
+		reset, state, _ = strings.Cut(reset, ":")
+	}
+	if id, replay := strings.CutPrefix(state, replayPrefix); replay {
+		ctx = context.WithValue(ctx, replayKey{}, id)
+	} else if !quota && state != "pending" {
 		return
 	}
 	body := row.Payload
@@ -391,8 +397,13 @@ type waitingDelivery struct {
 	quota       bool
 }
 
-// 只把限流恢复时刻记进投递状态；正文、收到时间和普通重试次数不变。重启时先恢复队首，再按收到顺序排后续事件。
-const quotaPrefix = "quota:"
+// 未完成状态：pending、replay:<重放编号>、quota:<毫秒>[:replay:<重放编号>]。
+const (
+	quotaPrefix  = "quota:"
+	replayPrefix = "replay:"
+)
+
+type replayKey struct{}
 
 func (s *Service) deferQuota(ctx context.Context, row db.GithubDelivery, k subjectKey, err error) bool {
 	at, ok := s.quotaReset(err)
@@ -408,6 +419,9 @@ func (s *Service) deferQuota(ctx context.Context, row db.GithubDelivery, k subje
 		at = deadline
 	}
 	state := quotaPrefix + strconv.FormatInt(at.UnixMilli(), 10)
+	if id, replay := ctx.Value(replayKey{}).(string); replay {
+		state += ":" + replayPrefix + id
+	}
 	if err := s.st.Q.FinishGithubDelivery(ctx, db.FinishGithubDeliveryParams{Guid: row.Guid, Outcome: state}); err != nil {
 		slog.Warn("github: 记录额度恢复时间失败", "guid", row.Guid, "err", err)
 	}
