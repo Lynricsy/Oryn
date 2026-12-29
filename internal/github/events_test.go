@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -235,6 +236,51 @@ func TestDeliveryRetry(t *testing.T) {
 	e.s.handlers["broken"] = func(context.Context, string, []byte) (string, error) { return "", errf("not_found", "x") }
 	g = e.deliver("broken", map[string]any{})
 	assert.Equal(t, "error:github: not_found: x", e.delivery(g).Outcome)
+}
+
+func TestConcurrentIntakeAndRecovery(t *testing.T) {
+	e := newListenEnv(t)
+	e.linkPull(e.workThread(e.prj), 13)
+	e.exhaustFor(40 * time.Minute)
+	e.deliver("issue_comment", issueCommentEvent(12, true, "alice", "head"))
+	e.s.cfg.FlushInterval = time.Hour
+	ctx, cancel := context.WithCancel(e.ctx)
+	done := make(chan struct{})
+	go func() { e.s.Run(ctx); close(done) }()
+	defer func() { cancel(); <-done }()
+
+	// 只并发生产者与恢复扫描，和真实服务一样由 Run 的一个 worker 消费。
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	for i := range maxPerLinkPerHour + 8 {
+		number := int64(12)
+		if i%4 == 0 {
+			number = 13
+		}
+		body, err := json.Marshal(issueCommentEvent(number, true, "owner", itoa(int64(i))))
+		require.NoError(t, err)
+		wg.Go(func() {
+			<-start
+			e.s.ingest(ctx, fmt.Sprintf("parallel-%d", i), "issue_comment", body, "webhook", 0)
+		})
+	}
+	wg.Go(func() {
+		<-start
+		for range 8 {
+			e.s.recoverPending(ctx)
+		}
+	})
+	close(start)
+	wg.Wait()
+	ran := make(chan struct{})
+	require.True(t, e.s.enqueue(func(context.Context) { close(ran) }))
+	select {
+	case <-ran:
+	case <-time.After(10 * time.Second):
+		t.Fatal("投递队列没有处理完")
+	}
+	assert.Len(t, e.n.kinds(), 1, "排满只提醒一次")
+	assert.Equal(t, 7, e.pendingReplies(), "另一条 PR 的评论全部入队")
 }
 
 func TestEnqueueFullQueue(t *testing.T) {

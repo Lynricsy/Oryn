@@ -53,7 +53,7 @@ type heldItem struct {
 type standingKey struct {
 	threadID string
 	doubt    doubt
-	about    string // doubtNone、doubtPerson：登录名；doubtReauth：授权的时刻（重新授权后再失效算新的一次）；doubtNoAccess：仓库
+	about    string // 确认没有写权限按登录名；授权失效按授权时刻；无 push 或权限接口拒答按仓库
 }
 
 // noticeBudget 是一个线程「暂时出错」的通知在这一小时里的用量；over 是超出后还没说的，按 owner/repo#n。
@@ -76,8 +76,8 @@ const (
 )
 
 // withheld 告诉主人哪些内容没送进线程：
-//   - 确认没有写权限、或 GitHub 答不了的人：每个人在一个线程里说一次，并说明之后的也不送；
-//   - 我的账号一直查不了（授权失效、没有 push 权限）：每个线程说一次，写明怎么办，恢复后再失效再说；
+//   - 确认没有写权限：每个人在一个线程里说一次，并说明之后的也不送；
+//   - 我的账号一直查不了（授权失效、没有 push 权限、权限接口拒答）：每个线程说一次，恢复后再失效再说；
 //   - 暂时出错：可能是自己人的话，逐条说；每个线程每小时至多 maxHeldNoticesPerHour 条通知，其余由 tellHeldOver 合成一条。
 //
 // 用量与说过没有只在内存里，重启后重新计。
@@ -99,7 +99,7 @@ func (s *Service) withheld(ctx context.Context, threadID string, repoID int64, r
 			if id, err := s.st.Q.GetGithubIdentity(ctx, slotUser); err == nil {
 				k.about = fmt.Sprint(id.ConnectedAt)
 			}
-		case doubtNoAccess:
+		case doubtNoAccess, doubtPerson:
 			k.about = strconv.FormatInt(repoID, 10)
 		default:
 			k.about = strings.ToLower(h.Actor)
@@ -124,8 +124,8 @@ func (s *Service) withheld(ctx context.Context, threadID string, repoID int64, r
 			"The author has no write access and this thread can use your credentials, so later ones are held too. Tell the thread directly, or archive it and trigger again."
 		switch k.doubt {
 		case doubtReauth:
-			zh, en = "GitHub 授权失效，查不了写权限，之后也不送。请重新授权 GitHub。",
-				"The GitHub authorization has expired, so write access cannot be checked and later ones are held too. Re-authorize GitHub in Settings."
+			zh, en = "查不了写权限，之后也不送。请重新连接「我的账号」，或把信任的人加进规则的「维护者」。",
+				"Write access cannot be checked, so later ones are held too. Reconnect your GitHub account or add trusted authors to the trigger's maintainers."
 		case doubtNoAccess, doubtPerson:
 			zh, en = "查不了写权限，之后也不送。是自己人就加进规则的「维护者」。",
 				"Write access cannot be checked, so later ones are held too. If you trust the author, add them to the trigger's maintainers."
@@ -221,14 +221,55 @@ func (s *Service) tellHeldOver(ctx context.Context, all bool) {
 	}
 }
 
-// accessRestored 在又查得到仓库 repoID 的权限时调用：之后再查不了，要再告诉主人。
-func (s *Service) accessRestored(repoID int64) {
+// 仓库可读不代表权限接口可读；只有对应接口恢复，才允许下次故障再提醒。
+func (s *Service) accessRestored(repoID int64, cause doubt) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for k := range s.standingTold {
-		if k.doubt == doubtNoAccess && k.about == strconv.FormatInt(repoID, 10) {
+		if k.doubt == doubtReauth || k.doubt == cause && k.about == strconv.FormatInt(repoID, 10) {
 			delete(s.standingTold, k)
 		}
+	}
+}
+
+// tellDelayed 同一线程可能关联多个 PR；仍在等读库恢复的键共用一次提醒。发通知时不持有 outboxMu。
+func (s *Service) tellDelayed(ctx context.Context, k outboxKey, repo string, rows []db.GithubOutbox) {
+	if s.n == nil {
+		return
+	}
+	s.outboxMu.Lock()
+	b := s.outboxRetry[k]
+	if b.readNotified {
+		s.outboxMu.Unlock()
+		return
+	}
+	told := false
+	for key, other := range s.outboxRetry {
+		if key.threadID == k.threadID && other.readNotified {
+			told = true
+			break
+		}
+	}
+	b.readNotified = true
+	s.outboxRetry[k] = b
+	s.outboxMu.Unlock()
+	if told {
+		return
+	}
+	items := make([]outboxItem, min(len(rows), quotedPerNotice))
+	for i := range items {
+		_ = json.Unmarshal([]byte(rows[i].Item), &items[i])
+	}
+	zh, en := quoteItems(items)
+	body := s.st.OwnerText(ctx,
+		fmt.Sprintf("%s#%d 有 %d 条还没送到：%s。暂时读不到本地数据，会继续重试。急事请到 GitHub 查看。", repo, k.number, len(rows), zh),
+		fmt.Sprintf("%d item(s) on %s#%d delayed: %s. Local data is unavailable. We'll keep retrying. Check GitHub for urgent updates.", len(rows), repo, k.number, en))
+	if err := s.n.PostThread(ctx, k.threadID, "error", body); err != nil {
+		slog.Warn("github: 发送回流延迟通知失败", "thread", k.threadID, "err", err)
+		s.outboxMu.Lock()
+		b.readNotified = false
+		s.outboxRetry[k] = b
+		s.outboxMu.Unlock()
 	}
 }
 

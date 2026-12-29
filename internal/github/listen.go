@@ -239,6 +239,8 @@ func (s *Service) onIssueComment(ctx context.Context, action string, body []byte
 	return s.listen(ctx, ev, tgt, "comment", ev.Issue, ev.Issue.isPull(), outboxItem{Body: ev.Comment.Body})
 }
 
+func commentKey(id int64) string { return fmt.Sprintf("comment:%d", id) }
+
 // listen 对一条评审 / 评论做准入，通过后写进回流队列。subject 是载荷里的 PR 或 issue。
 func (s *Service) listen(ctx context.Context, ev hookEvent, tgt listenTarget, kind string, subject *hookIssue, isPull bool, it outboxItem) (string, error) {
 	th, err := s.st.Q.GetThread(ctx, tgt.threadID)
@@ -260,8 +262,39 @@ func (s *Service) listen(ctx context.Context, ev hookEvent, tgt listenTarget, ki
 		}
 		listenComments, listenReviews = prj.GithubListenComments, prj.GithubListenReviews
 	}
+	// webhook 与 REST 轮询的 guid 不同。用 GitHub 的对象编号认同一条，重启后也能识别已入队或已投递的副本。
+	id := ev.Comment.ID
+	if kind == "review" {
+		id = ev.Review.ID
+	}
+	var outboxID string
+	replayID, replay := ctx.Value(replayKey{}).(string)
+	if id != 0 || replay {
+		outboxID = fmt.Sprintf("gho_%d_%s_%d", ev.Repository.ID, kind, id)
+		// 自动投递也要认出首次成功来自手动重放的对象。手动重放只和同一次请求去重，仍过下面全部准入检查。
+		copies := outboxID + "_replay_*"
+		if replay {
+			outboxID += "_" + replayID
+			copies = ""
+		}
+		if exists, err := s.st.Q.GithubOutboxExists(ctx, db.GithubOutboxExistsParams{ID: outboxID, Copies: copies}); err != nil || exists {
+			return "ignored:duplicate", err
+		}
+		if !replay && kind == "comment" {
+			known, err := s.st.Q.ListGithubSeenKeys(ctx, db.ListGithubSeenKeysParams{
+				ThreadID: tgt.threadID, RepoID: ev.Repository.ID, Number: subject.Number, Keys: []string{commentKey(id)},
+			})
+			if err != nil || len(known) != 0 {
+				return "ignored:duplicate", err
+			}
+		}
+	} else {
+		outboxID = ids.New("gho")
+	}
 	who := senderOf(ev.Sender)
-	if s.isSelfEvent(ctx, listenProbe(ev, kind)) {
+	if self, err := s.isSelfEvent(ctx, listenProbe(ev, kind)); err != nil {
+		return "", err
+	} else if self {
 		return "ignored:self", nil
 	}
 	if kind == "comment" {
@@ -338,12 +371,13 @@ func (s *Service) listen(ctx context.Context, ev hookEvent, tgt listenTarget, ki
 		return "", err
 	}
 	if err := s.st.Q.InsertGithubOutbox(ctx, db.InsertGithubOutboxParams{
-		ID: ids.New("gho"), ThreadID: tgt.threadID, RepoID: repoID, Number: number, IsPull: isPull,
+		ID: outboxID, ThreadID: tgt.threadID, RepoID: repoID, Number: number, IsPull: isPull,
 		Title: subject.Title, Url: subject.HTMLURL, Kind: kind, Item: string(raw),
 		CreatedAt: now.UnixMilli(), DeliverAfter: now.Add(s.cfg.Debounce).UnixMilli(),
 	}); err != nil {
 		return "", err
 	}
+	delete(s.intakeTold, tgt.threadID)
 	s.retryRejected(func(k outboxKey) bool { return k == outboxKey{tgt.threadID, repoID, number} })
 	s.applyPragmas(ctx, tgt.threadID, text, ev.Sender.Login, assoc, rule, pool)
 	return "handled", nil
@@ -601,6 +635,13 @@ func (s *Service) flushKey(ctx context.Context, k outboxKey, now time.Time) {
 			slog.Info("github: 没查到评论作者的权限，稍后重试", "thread", k.threadID, "err", err)
 			if at, ok := s.quotaReset(err); ok {
 				s.waitQuota(k, retry, at)
+			} else if len(rows) != 0 && intakeReadFailed(err) {
+				// 本地读库失败不消耗 GitHub 权限查询的次数，也不能把整批降为外部。
+				retry.readFailures++
+				s.retryOutbox(k, retry, retry.readFailures)
+				if retry.readFailures >= maxDeliveryAttempts {
+					s.tellDelayed(ctx, k, repo, rows)
+				}
 			} else {
 				retry.unverified++
 				s.retryOutbox(k, retry, retry.unverified)
@@ -608,6 +649,12 @@ func (s *Service) flushKey(ctx context.Context, k outboxKey, now time.Time) {
 		}
 		s.releaseOutbox(sent)
 		return
+	}
+	if retry.readFailures != 0 {
+		retry.readFailures, retry.readNotified = 0, false
+		s.outboxMu.Lock()
+		delete(s.outboxRetry, k)
+		s.outboxMu.Unlock()
 	}
 	retry.unverified = 0
 	if len(held) > 0 {
@@ -694,6 +741,8 @@ func (s *Service) undelivered(k outboxKey, repo string, rows []db.GithubOutbox, 
 type outboxBackoff struct {
 	at                   time.Time
 	unverified, rejected int  // 没查到作者权限、线程拒收
+	readFailures         int  // 复核前本地读库失败
+	readNotified         bool // 本次读库故障已经提醒过
 	quota                bool // 在等 GitHub 额度恢复
 }
 
@@ -731,7 +780,9 @@ func (s *Service) setBackoff(k outboxKey, b outboxBackoff) {
 func (s *Service) retryRejected(match func(outboxKey) bool) {
 	s.outboxMu.Lock()
 	defer s.outboxMu.Unlock()
-	maps.DeleteFunc(s.outboxRetry, func(k outboxKey, b outboxBackoff) bool { return b.unverified == 0 && !b.quota && match(k) })
+	maps.DeleteFunc(s.outboxRetry, func(k outboxKey, b outboxBackoff) bool {
+		return b.unverified == 0 && b.readFailures == 0 && !b.quota && match(k)
+	})
 }
 
 // ciVerdict 是 CI 回流行在投递前的对账结论。

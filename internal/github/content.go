@@ -55,7 +55,7 @@ func withLastTry(ctx context.Context) context.Context {
 // author_association 的 MEMBER / COLLABORATOR 可能只有读权限，不作依据。
 //
 // 关系是外部时，why 为 doubtNone 表示 GitHub 明确答了没有写权限（或是不在名单里的机器人）；没查到的，why 写明原因（暂时出错、
-// 授权失效、没有 push 权限……），不能当成没有。err 只有 errUnverified：暂时出错，值得稍后重试，此时关系是外部。
+// 授权失效、没有 push 权限……），不能当成没有。上游暂时出错返回 errUnverified；本地读库失败原样交回，不按外部继续。
 func (s *Service) relationOf(ctx context.Context, repoID int64, who sender, author string, r driveRule, fresh bool) (rel relation, why doubt, err error) {
 	external := relExternal
 	if who.Login != "" && strings.EqualFold(who.Login, author) {
@@ -72,11 +72,8 @@ func (s *Service) relationOf(ctx context.Context, repoID int64, who sender, auth
 	}
 	mine, err := s.isUserLogin(ctx, who.Login)
 	switch {
-	case err != nil && !last:
-		return external, doubtTemporary, fmt.Errorf("%w: %w", errUnverified, err)
 	case err != nil:
-		slog.Warn("github: 读不出我的账号，按外部内容处理", "repo", repoID, "login", who.Login, "err", err)
-		return external, doubtTemporary, nil
+		return external, doubtTemporary, err
 	case mine:
 		return relOwner, doubtNone, nil
 	case r.isMaintainer(who.Login):
@@ -89,7 +86,9 @@ func (s *Service) relationOf(ctx context.Context, repoID int64, who sender, auth
 		return relWriter, doubtNone, nil
 	case err == nil:
 		return external, doubtNone, nil
-	case retryable(err) && !last:
+	case intakeReadFailed(err):
+		return external, doubtTemporary, err
+	case retryable(err) && (!last || errKind(err) == kindRateLimited):
 		return external, doubtTemporary, fmt.Errorf("%w: %w", errUnverified, err)
 	case !errors.Is(err, errNoAnswer):
 		slog.Warn("github: 查询作者权限失败，按外部内容处理", "repo", repoID, "login", who.Login, "err", err)

@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -156,10 +157,13 @@ func reviewEvent(number int64, login, state, body string) map[string]any {
 	}
 }
 
+// 每次构造都是一条新评论；模拟重复投递时复用同一份载荷。
+var testCommentID atomic.Int64
+
 func reviewCommentEvent(number int64, login, path string, line any, body string) map[string]any {
 	return map[string]any{
 		"action": "created", "repository": repoJSON(), "sender": who(login), "pull_request": pullJSON(number),
-		"comment": map[string]any{"id": 1, "path": path, "line": line, "original_line": 7, "body": body, "user": who(login)},
+		"comment": map[string]any{"id": testCommentID.Add(1), "path": path, "line": line, "original_line": 7, "body": body, "user": who(login)},
 	}
 }
 
@@ -172,7 +176,7 @@ func issueCommentEvent(number int64, pull bool, login, body string) map[string]a
 	}
 	return map[string]any{
 		"action": "created", "repository": repoJSON(), "sender": who(login), "issue": issue,
-		"comment": map[string]any{"id": 77, "body": body, "user": who(login)},
+		"comment": map[string]any{"id": testCommentID.Add(1), "body": body, "user": who(login)},
 	}
 }
 

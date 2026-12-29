@@ -726,7 +726,9 @@ func (s *Service) fire(ctx context.Context, ev triggerEvent, cands []db.GithubTr
 	// opened 看建 issue 的人，labeled 看打标签的人，mention 看评论者；探针的发送者恒取事件发送者（合成事件没有探针时仍按 Agent 登录名判）
 	probe := ev.self
 	probe.sender = ev.sender
-	if s.isSelfEvent(ctx, probe) {
+	if self, err := s.isSelfEvent(ctx, probe); err != nil {
+		return "", err
+	} else if self {
 		return "ignored:self", nil
 	}
 	trig := cands[0]
@@ -837,6 +839,14 @@ func (s *Service) fire(ctx context.Context, ev triggerEvent, cands []db.GithubTr
 				RepoID: ev.repoID, Number: number, ThreadID: threadID, TriggerID: &trig.ID, CreatedAt: at,
 			}); err != nil {
 				return err
+			}
+			// 首条提及已经在开场消息里。和关联同一事务记入已知集合，另一来源迟到或重启重投时不再回流。
+			if ev.isMention() && ev.commentID != 0 {
+				if err := q.InsertGithubSeen(ctx, db.InsertGithubSeenParams{
+					ThreadID: threadID, RepoID: ev.repoID, Number: number, Key: commentKey(ev.commentID), Source: seenDelivered, SeenAt: at,
+				}); err != nil {
+					return err
+				}
 			}
 			return q.SetThreadIssueTask(ctx, db.SetThreadIssueTaskParams{
 				RuleID: &trig.ID, ReviewOnly: trig.Event == evPullOpened, DeadlineAt: deadline, RepoID: ev.repoID, Number: number,
