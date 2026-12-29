@@ -1257,8 +1257,8 @@ func (s *Service) deleteThread(ctx context.Context, t *thread, inTx func(q *db.Q
 		}
 		delN, err := s.st.Q.DeleteThreadEntriesBatch(ctx, db.DeleteThreadEntriesBatchParams{ThreadID: id, Lim: deleteEntriesBatch})
 		if err != nil {
-			slog.Warn("threads: 分批删除线程条目失败，交由级联删除", "thread", id, "err", err)
-			break
+			slog.Warn("threads: 分批删除线程条目失败，保留线程等待下次重试", "thread", id, "err", err)
+			return err
 		}
 		if delN < deleteEntriesBatch {
 			break
