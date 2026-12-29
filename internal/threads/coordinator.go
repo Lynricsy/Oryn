@@ -707,10 +707,20 @@ func (s *Service) stopForRefreshLocked(t *thread) {
 		t.stopping = false
 		if ok && err == nil {
 			// exited 在监督器完成清理前发送。直到同一条 ctl 回复 stop，新的 start 才不会命中旧监督器。
+			if t.staleMainBrief {
+				t.staleMainBrief, t.resumeMainLeaf = false, true
+			}
 			t.agent = nil
 			t.sessionStartPending = false
 			s.setAgentStatusLocked(t, apigen.AgentStatusExited)
 			s.dropPassiveLocked(t, "agent stopped")
+		} else if t.staleMainBrief {
+			// 不能把消息交回含旧分支的进程。保留队列，下次唤醒时先重试停止。
+			if err == nil {
+				err = errors.New("coordinator unavailable during branch switch")
+			}
+			s.markFailedLocked(ctx, t, err)
+			return
 		} else if t.agentReady() && !orbSuspended(s.orbState(orbID)) {
 			// 停止失败且旧流仍可用：恢复发送，不能让停止期间排队的命令等一个不会来的 ready。
 			if len(t.queue) > 0 {

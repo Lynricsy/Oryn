@@ -298,10 +298,11 @@ type pendingCmd struct {
 	refreshesState bool
 	// check 为真表示它是自动核对发的（statecheck.go）：应答不算 agent 有进展，否则看门狗永远等不到卡死的回合。
 	check bool
-	// leafBefore / revBefore 是 switch_leaf / navigate_tree 受理时的叶子与转录版本：
+	// leafBefore / revBefore 是 switch_leaf / navigate_tree 受理时的叶子与转录版本（主线串行跳转，以下发时为准）：
 	// 之后得到的新叶子与 leafBefore 不同即视为切换了分支；若在此期间 oryn-leaf 入库已将叶子切到位并推进过版本，则不重复推进。
 	leafBefore *string
 	revBefore  int64
+	leafQuery  bool // navigate_tree 成功后用于确认新叶子的内部 get_tree
 	// id 是注入的命令 id；origin 区分客户端命令与自动化投递（Deliver）。
 	id     string
 	origin cmdOrigin
@@ -360,7 +361,7 @@ type responseHead struct {
 // 协调线程（prof 非 nil）只有 open_session、set_event_filter、set_host_tools 与可选的思考级别：不开 ask 对话框、
 // 子 agent 订阅与终端。主线（M19）与研究员对话（M26）在 open_session 之后无条件先 clear_context：orbd 崩溃自重启会
 // 原样复用这份 initFrames，若按首次启动时的空库状态省略它，进程跑完一轮后崩溃自重启就会把旧上下文带进新进程。
-// 每次启动都是新的一段（接着做被重启打断的一轮时除外，见 startAgent），模型只看到 reset_boundary 之后的内容（转录保留）；主线跨段要记的事在系统提示词的「主线近况」里；
+// 每次启动都是新的一段（续跑中断回合或接手刚切换的分支除外，见 startAgent），模型只看到 reset_boundary 之后的内容（转录保留）；主线跨段要记的事在系统提示词的「主线近况」里；
 // 研究员的每次运行互不相干。
 func initFrames(t *thread, prof *AgentProfile, terminal bool) []apigen.OmpFrame {
 	// 线程常驻的模型与思考级别随 open_session 一起交给 Core：会话处于计划模式（续接的计划会话，或 plan.defaultOnStartup
@@ -443,6 +444,11 @@ func (s *Service) startAgent(ctx context.Context, threadID string) {
 		t.mu.Unlock()
 		return
 	}
+	if t.staleMainBrief {
+		s.stopForRefreshLocked(t)
+		t.mu.Unlock()
+		return
+	}
 	t.starting, t.startAgain = true, false
 	t.variantKnown, t.startVariantSet, t.streamSeen = false, false, false
 	orbID, copyFrom := t.orbID, t.copyFrom
@@ -497,8 +503,8 @@ func (s *Service) startAgent(ctx context.Context, threadID string) {
 	t.mu.Lock()
 	params := apigen.LinkCtlAgentStartParams{ThreadID: t.id, SessionDir: t.sessionDir, Env: map[string]string{}, InitFrames: initFrames(t, prof, terminal)}
 	cut := s.turnCutLocked(ctx, t)
-	if cut && t.main {
-		// 接着做被重启打断的一轮：要看得到那一段的内容
+	if t.main && (cut || t.resumeMainLeaf) {
+		// 续跑或切换分支时保留 Core 已持久化的活动上下文，包括选中的工具结果和主动要求的摘要。
 		params.InitFrames = slices.DeleteFunc(params.InitFrames, func(f apigen.OmpFrame) bool { return f["type"] == "clear_context" })
 	}
 	// runner 线程（M11b）：agent 在线程的工作目录里启动
@@ -619,6 +625,9 @@ func (s *Service) startAgent(ctx context.Context, threadID string) {
 		}
 		scancel()
 		return
+	}
+	if !t.wakeAfterStart {
+		t.resumeMainLeaf = false // 启动失败或旧进程的迟到应答都不消耗下一代的恢复标记
 	}
 	// M26：协调宿主报回在跑的 agent 实际使用的变体（幂等应答时是已有监督器的那个）
 	t.variant, t.variantKnown = "", true
@@ -1852,6 +1861,18 @@ func (s *Service) onResponse(ctx context.Context, t *thread, env omprpc.Envelope
 	if p.after != nil {
 		p.after(t, env, r.Data)
 	}
+	if t.main && p.navigates() && !t.navigationPendingLocked() {
+		// 版本同时覆盖 RPC 先到和 oryn-leaf 先入库两种顺序。Core 已完成跳转，在回信前封住旧进程，
+		// 不等其他在途查询排空，否则下一条消息可能继续使用旧分支的「主线近况」。
+		if t.transcriptRev != p.revBefore {
+			t.staleMainBrief = true
+			if !t.stopping {
+				s.stopForRefreshLocked(t)
+			}
+		} else if len(t.queue) > 0 {
+			s.onReadyLocked(ctx, t)
+		}
+	}
 	if undelivered(env) && s.driftSendLocked(t, p) {
 		s.recompute(ctx, t)
 		return
@@ -1881,6 +1902,24 @@ func (s *Service) onResponse(ctx context.Context, t *thread, env omprpc.Envelope
 // agentStreamBusy 是命令没能写进 agent 流时合成失败应答的错误文本。
 const agentStreamBusy = "agent stream busy"
 
+func (p *pendingCmd) navigates() bool {
+	return p.cmdType == "switch_leaf" || p.cmdType == "navigate_tree" || p.leafQuery
+}
+
+func (t *thread) navigationPendingLocked() bool {
+	for _, p := range t.pending {
+		if p.sent && p.navigates() {
+			return true
+		}
+	}
+	return false
+}
+
+// 主线的下一次推理和下一次跳转都要等当前跳转落定。查询、取消摘要等命令仍可通过。
+func (t *thread) waitsForLeafLocked(typ string) bool {
+	return t.main && (messageCommands[typ] || ownerTurnCommands[typ] || typ == "switch_leaf" || typ == "navigate_tree") && t.navigationPendingLocked()
+}
+
 // dispatchLocked 把已注入 id 的命令写到 agent 流。调用方持有 t.mu 且 agent 就绪。
 func (s *Service) dispatchLocked(t *thread, frame []byte) {
 	var h struct {
@@ -1889,6 +1928,16 @@ func (s *Service) dispatchLocked(t *thread, frame []byte) {
 		StreamingBehavior string `json:"streamingBehavior"`
 	}
 	_ = json.Unmarshal(frame, &h)
+	// 冷启动后同一批排队命令也可能先跳转再发消息。
+	if t.waitsForLeafLocked(h.Type) {
+		t.queue = append(t.queue, frame)
+		return
+	}
+	if t.main && (h.Type == "switch_leaf" || h.Type == "navigate_tree") {
+		if p := t.pending[h.ID]; p != nil {
+			p.leafBefore, p.revBefore = copyStr(t.leaf), t.transcriptRev
+		}
+	}
 	denies := deniesOf(frame)
 	if p := t.pending[h.ID]; denies == "" && p != nil {
 		denies = p.denies
@@ -2146,7 +2195,8 @@ func (s *Service) enqueueLocked(t *thread, frame []byte, p *pendingCmd) error {
 	}
 	// 刷新停止期间旧 agent 不再接新命令；orb 冻结 / 停机 / 唤醒途中，旧流也可能失效。先排队，
 	// 等待可用的流，由 onReadyLocked 下发。fork copy 的 fork 还没成功时同样排队（见 sendForkLocked）。
-	if !t.stopping && t.agentReady() && !orbSuspended(s.orbState(t.orbID)) && !t.forkPending && t.forkEntry == "" && (!t.recalling || p != nil && p.recall) {
+	if !t.stopping && t.agentReady() && !orbSuspended(s.orbState(t.orbID)) && !t.forkPending && t.forkEntry == "" &&
+		(!t.recalling || p != nil && p.recall) && (p == nil || !t.waitsForLeafLocked(p.cmdType)) {
 		if p != nil {
 			t.pending[h.ID] = p
 		}
@@ -2347,7 +2397,7 @@ func (t *thread) stateRefreshPendingLocked() bool {
 // 查询失败（未送达、agent 退出）时不改叶子，之后入库的新条目照常推进它。调用方持有 t.mu。
 func (s *Service) queryLeafLocked(t *thread, leafBefore *string, revBefore int64) {
 	frame := []byte(`{"type":"get_tree"}`)
-	_ = s.enqueueLocked(t, frame, &pendingCmd{cmdType: "get_tree", revBefore: revBefore, after: func(t *thread, env omprpc.Envelope, data json.RawMessage) {
+	_ = s.enqueueLocked(t, frame, &pendingCmd{cmdType: "get_tree", leafQuery: true, revBefore: revBefore, after: func(t *thread, env omprpc.Envelope, data json.RawMessage) {
 		defer t.pruneIngestedLeafJumpsLocked()
 		var d struct {
 			LeafID json.RawMessage `json:"leafId"`
@@ -2710,7 +2760,7 @@ func (s *Service) command(ctx context.Context, threadID string, frame json.RawMe
 	}
 	s.startWaitingSendsLocked(ctx, t) // 重启前排着的先于这一条
 	p.id = id
-	if cmdType == "switch_leaf" || cmdType == "navigate_tree" {
+	if !t.main && (cmdType == "switch_leaf" || cmdType == "navigate_tree") {
 		p.leafBefore, p.revBefore = copyStr(t.leaf), t.transcriptRev
 	}
 	if cmdType == "omfg" {
