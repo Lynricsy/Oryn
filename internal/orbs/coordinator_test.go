@@ -20,6 +20,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/secrets"
 	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/store/storetest"
 )
 
 // registerHost 写入内置的 @host provider（同 coordhost.register）。
@@ -126,8 +127,7 @@ func (coordVault) ProjectGitHosts(string) ([]string, error) { return nil, nil }
 // 没有 env 模式密钥 / 环境变量降级的密钥 / git 主机，egress 拒绝 git。
 func TestPlanCoordinator(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(ctx, t.TempDir())
-	require.NoError(t, err)
+	st := storetest.Open(t, ctx, t.TempDir())
 	t.Cleanup(func() { _ = st.Close() })
 	repo := "https://github.com/owner/repo"
 	prj := ids.New("prj")
@@ -203,8 +203,7 @@ func TestPlanCoordinator(t *testing.T) {
 // 助手设置关掉的服务器不下发；关闭联网后 Egress.Web 为 nil；放行表来自 coordinator.web_allow_hosts。
 func TestPlanCoordinatorMCPAndWeb(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(ctx, t.TempDir())
-	require.NoError(t, err)
+	st := storetest.Open(t, ctx, t.TempDir())
 	t.Cleanup(func() { _ = st.Close() })
 	mcp := `{"mcpServers": {
 		"search": {"type": "http", "url": "https://mcp.example.com/v1", "headers": {"Authorization": "Bearer ${NPM_TOKEN}"}},
@@ -266,8 +265,7 @@ func TestPlanCoordinatorMCPAndWeb(t *testing.T) {
 // （研究凭据 403）；研究凭据进 Policy，不进沙箱里的 mcp.json；任一开关关掉后所有路由都不开放给研究。
 func TestCoordinatorResearchTools(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(ctx, t.TempDir())
-	require.NoError(t, err)
+	st := storetest.Open(t, ctx, t.TempDir())
 	t.Cleanup(func() { _ = st.Close() })
 	mcp := `{"mcpServers": {
 		"events": {"type": "sse", "url": "http://10.0.0.2:8080/sse"},

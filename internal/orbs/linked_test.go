@@ -20,6 +20,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/secrets"
 	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/store/storetest"
 )
 
 // linkedOKResults 是假 orbd 对关联仓库清单的应答：每一项都克隆成功。
@@ -48,8 +49,7 @@ type linkedStore struct {
 func newLinkedStore(t *testing.T) *linkedStore {
 	t.Helper()
 	ctx := context.Background()
-	st, err := store.Open(ctx, t.TempDir())
-	require.NoError(t, err)
+	st := storetest.Open(t, ctx, t.TempDir())
 	t.Cleanup(func() { _ = st.Close() })
 	require.NoError(t, st.Q.CreateProvider(ctx, db.CreateProviderParams{ID: "prov_1", Name: "local", TokenHash: "h", CreatedAt: 1}))
 	return &linkedStore{t: t, st: st}
@@ -444,7 +444,8 @@ func TestRunPhaseSeedsClaimedDuringSetup(t *testing.T) {
 		mount bool
 	}{{"一个都没挂", false}, {"只挂了别的", true}} {
 		t.Run(tc.name, func(t *testing.T) {
-			e := newM11Env(t, []string{FeatureRepoUpdate, FeatureLinkedRepos}, true, noSnapshots)
+			// 手工建的池环境在 setup.run 时才认领，不能让目标为零的自动对账提前收走。
+			e := newM11Env(t, []string{FeatureRepoUpdate, FeatureLinkedRepos}, false, noSnapshots)
 			ctx := context.Background()
 			prj, core, lib := e.project("app", nil), e.project("core", nil), e.project("lib", nil)
 			require.NoError(t, e.st.Q.UpsertProjectLink(ctx, db.UpsertProjectLinkParams{ProjectID: prj, LinkedProjectID: core, MountName: "core", AutoMount: true, Now: 1}))

@@ -487,11 +487,16 @@ func TestServiceSupervision(t *testing.T) {
 	require.NotNil(t, f.Error)
 	assert.Contains(t, *f.Error, "5 times")
 
-	logb, err := os.ReadFile(filepath.Join(e.home, ".cache", "oryn", "logs", "services", "plain.log"))
-	require.NoError(t, err)
-	assert.Contains(t, string(logb), "[orbd] starting plain (port")
-	assert.Contains(t, string(logb), "[orbd] exited code=-1 (signal: killed)")
-	assert.Contains(t, string(logb), "serving on 127.0.0.1:", "服务输出写进日志")
+	// plain 不做就绪探测，重启后进入 running 时服务可能还没监听端口、写出首行日志。
+	path := filepath.Join(e.home, ".cache", "oryn", "logs", "services", "plain.log")
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		b, err := os.ReadFile(path)
+		require.NoError(c, err)
+		log := string(b)
+		assert.Contains(c, log, "[orbd] starting plain (port")
+		assert.Contains(c, log, "[orbd] exited code=-1 (signal: killed)")
+		assert.Contains(c, log, "serving on 127.0.0.1:", "服务输出写进日志")
+	}, 5*time.Second, 5*time.Millisecond)
 }
 
 func TestServiceStopAndShutdown(t *testing.T) {
