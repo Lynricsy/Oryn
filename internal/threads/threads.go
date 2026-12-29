@@ -1247,17 +1247,21 @@ func (s *Service) deleteThread(ctx context.Context, t *thread, inTx func(q *db.Q
 	}
 	// F13-03：t.deleting 已置位（不再摄入新条目），分批删除长线程的历史 entries，
 	// 避免单个 DeleteThread 级联删除数万行 BLOB 独占写连接数秒。
+	resetDeleting := func() {
+		t.mu.Lock()
+		t.deleting = false
+		t.mu.Unlock()
+	}
 	const deleteEntriesBatch int64 = 500
 	for {
 		if err := ctx.Err(); err != nil {
-			t.mu.Lock()
-			t.deleting = false
-			t.mu.Unlock()
+			resetDeleting()
 			return err
 		}
 		delN, err := s.st.Q.DeleteThreadEntriesBatch(ctx, db.DeleteThreadEntriesBatchParams{ThreadID: id, Lim: deleteEntriesBatch})
 		if err != nil {
 			slog.Warn("threads: 分批删除线程条目失败，保留线程等待下次重试", "thread", id, "err", err)
+			resetDeleting()
 			return err
 		}
 		if delN < deleteEntriesBatch {
@@ -1300,9 +1304,7 @@ func (s *Service) deleteThread(ctx context.Context, t *thread, inTx func(q *db.Q
 		return err
 	})
 	if err != nil {
-		t.mu.Lock()
-		t.deleting = false
-		t.mu.Unlock()
+		resetDeleting()
 		return err
 	}
 	s.forget(id)
