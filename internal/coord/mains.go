@@ -28,6 +28,8 @@ type botMain struct {
 	proactive map[string]*proactiveSend
 	sendMu    sync.Mutex
 	ensureMu  sync.Mutex
+	// ownerHandoffs 是正在交给发送队列的提问结果和事项通知数（sendMu 保护），交接期间不能开始受限切换。
+	ownerHandoffs int
 }
 
 // proactiveSend 是一笔不受限的主动收件投递（M55）：投递关口据此把这一回合说的话算作主动。

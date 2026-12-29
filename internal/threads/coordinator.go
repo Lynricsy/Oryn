@@ -947,6 +947,18 @@ func (s *Service) ensureCoordOrb(ctx context.Context, t *thread) error {
 	return nil
 }
 
+// HasPendingKept 报告还有没有由发送队列负责到底的自动消息。主线的这类投递只能由完整 agent 接手；
+// 已写出但还没读到的也算，进程退出时它们可能重新排队。
+func (s *Service) HasPendingKept(ctx context.Context, threadID string) bool {
+	t, err := s.get(ctx, threadID)
+	if err != nil {
+		return true // 读不到队列时先不切换
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return slices.ContainsFunc(t.sends, (*outSend).kept)
+}
+
 // hasQueued 报告线程是否有排队（尚未下发）的命令或消息。
 func (s *Service) hasQueued(ctx context.Context, threadID string) bool {
 	t, err := s.get(ctx, threadID)

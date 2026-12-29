@@ -308,23 +308,6 @@ func (q *Queries) MarkOwnerQuestionDelivered(ctx context.Context, arg MarkOwnerQ
 	return err
 }
 
-const ownerQuestionMessageSeen = `-- name: OwnerQuestionMessageSeen :one
-SELECT EXISTS(SELECT 1 FROM entries WHERE thread_id = ?1 AND type = 'message' AND instr(payload, CAST(?2 AS BLOB)) > 0)
-`
-
-type OwnerQuestionMessageSeenParams struct {
-	ThreadID string `json:"threadId"`
-	Header   []byte `json:"header"`
-}
-
-// Whether the conversation's transcript already holds a message starting with this header (redelivery after a crash).
-func (q *Queries) OwnerQuestionMessageSeen(ctx context.Context, arg OwnerQuestionMessageSeenParams) (bool, error) {
-	row := q.db.QueryRowContext(ctx, ownerQuestionMessageSeen, arg.ThreadID, arg.Header)
-	var exists bool
-	err := row.Scan(&exists)
-	return exists, err
-}
-
 const settleOwnerQuestion = `-- name: SettleOwnerQuestion :execrows
 UPDATE owner_questions SET state = ?1, selected = ?2, answer = ?3, reason = ?4,
   settled_at = ?5, message = ?6

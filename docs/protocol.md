@@ -7400,7 +7400,7 @@ Space 协调者、全局助手与专职 Bot 向主人提问的方式。没有用
 {"question":"…","selected":["…"],"descriptions":["…"],"text":"…"}
 ```
 
-`descriptions` 与 `selected` 逐项对应，选中的都没有说明时省略。Bot 主线处在受限的一段时不投，等那一段结束。主线里主人答过或忽略的卡留一行，过期与归档关闭的不留。首行的结局另有 `dismissed by the owner`、`expired without an answer`、`closed without an answer`。投递失败按 10 秒起、至多 5 分钟的间隔重投，不设次数上限；orynd 重启后，投出而没等到应答的先查转录，已经在里面的不再投。极少数情况下仍可能重复，靠同一个 id 识别。问题与选项里的 `@s:` 写成 `\u0040s:`，不会绑定密钥。
+`descriptions` 与 `selected` 逐项对应，选中的都没有说明时省略。Bot 主线处在受限的一段时不投，等那一段结束。主线里主人答过或忽略的卡留一行，过期与归档关闭的不留。首行的结局另有 `dismissed by the owner`、`expired without an answer`、`closed without an answer`。投递失败按 10 秒起、至多 5 分钟的间隔重投，不设次数上限。orynd 重启后仍按原对话和卡号向发送队列核对，已送达的不再投。引用卡号或照抄回答不算送达，清空对话也不会让已送达的回答再执行一次。问题与选项里的 `@s:` 写成 `\u0040s:`，不会绑定密钥。
 
 WS `owner_questions.changed{threadId}` 发给全部私有连接，客户端据此重取清单。问题与选项可能转述不可信内容：Space 页的卡片与收件箱按 Markdown 显示问题（链接要点才打开，网页图片只留成链接、不自动加载），卡片里另认助手回复的引用写法（线程、artifact、本对话的附件与共享文件等），选项只认引用，每项各带一张图时并排放；回答之后，对话里那条结果列出当时的全部选项（取自对话里的 `ask_owner` 调用），通知与推送去掉排版符号。操作记录：`ask_owner`、`withdraw_question`，以及主人的 `answer_question`、`dismiss_question`（`origin = owner`，不含答案）。
 
