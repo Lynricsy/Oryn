@@ -93,6 +93,24 @@ func TestImport(t *testing.T) {
 	assert.Equal(t, 2, changed)
 }
 
+func TestImportBlush(t *testing.T) {
+	f := newFixture(t)
+	const cheeks = `<ellipse cx="140" cy="112" rx="7" ry="4" fill="#fa8888"/>`
+	data := bearZip(t, "", func(p map[string]any) {
+		p["parts"].(map[string]any)["fx:blush"] = map[string]any{
+			"box": []int{130, 105, 80, 14}, "on": "head", "svg": cheeks,
+		}
+		p["order"] = append(p["order"].([]any), "fx:blush")
+	})
+	c, err := f.m.Import(t.Context(), data)
+	require.NoError(t, err)
+	p, err := f.chars.PackOf(t.Context(), c.ID, c.Current)
+	require.NoError(t, err)
+	assert.Contains(t, p.Order, "fx:blush")
+	assert.Equal(t, cheeks, p.Parts["fx:blush"].SVG)
+	assert.Equal(t, "head", p.Parts["fx:blush"].On)
+}
+
 func TestImportRejects(t *testing.T) {
 	f := newFixture(t)
 	set := func(key string, v any) func(map[string]any) { return func(p map[string]any) { p[key] = v } }

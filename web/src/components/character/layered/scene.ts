@@ -113,6 +113,8 @@ export function paintScene(puppet: Puppet, paint: Paint): void {
 		const reach = part.box[2] / 2;
 		const bent = flex(id);
 		const { reach: grip, pivot } = part;
+		// 手掌能独立抬起的角色换双手姿势时，只收手，不把肩膀一起拉下去。
+		const pinned = parts["handL:free"] && parts["handR:free"] && pivot;
 		if (grip && pivot) {
 			// 抬到嘴边时杯沿对准嘴的实际位置，头歪着也贴得上；倾杯时杯口压扁
 			const near = clamp((v("LY") + v("RY")) / -44, 0, 1.1);
@@ -128,19 +130,26 @@ export function paintScene(puppet: Puppet, paint: Paint): void {
 				const [x, y] = bent(x0, y0);
 				const off = Math.abs(x - pivot[0]);
 				const aside = ease((off - grip.near) / (grip.far - grip.near));
-				const share =
-					ease(((pivot[1] - y) / tall) * 1.15) * (1 + (grip.side - 1) * aside);
+				const lift = ease(((pivot[1] - y) / tall) * 1.15);
+				const share = lift * (1 + (grip.side - 1) * aside);
 				const flat =
 					y < rimY
 						? (rimY - y) * squash * tilt * (1 - ease((off - half) / 5))
 						: 0;
-				return body(x + dx * share, y + flat + dy * share + gone * 34);
+				const drop = gone * 34 * (pinned ? lift : 1);
+				return body(x + dx * share, y + flat + dy * share + drop);
 			});
 			return;
 		}
 		const lift = ((v("LY") + v("RY")) / 2) * (part.rise ?? 1);
+		const tall = pivot ? pivot[1] - part.tip[1] : 0;
 		paint(id, (x0, y0) => {
 			const [x, y] = bent(x0, y0);
+			if (pinned && tall > 0)
+				return body(
+					x,
+					y + (gone * 34 + lift) * ease(((pinned[1] - y) / tall) * 1.15),
+				);
 			const out = Math.abs(x0 - middle) / reach;
 			return body(x, y + gone * 34 + lift * (1 - ease((out - 0.42) / 0.58)));
 		});
@@ -171,7 +180,12 @@ export function paintScene(puppet: Puppet, paint: Paint): void {
 		return { shown, away, swing, id };
 	};
 	/** 单只手臂绕肩转、带着手走。 */
-	const armWarp = (side: "L" | "R", id: string, swing: number): Warp | null => {
+	const armWarp = (
+		side: "L" | "R",
+		id: string,
+		swing: number,
+		free = false,
+	): Warp | null => {
 		const part = parts[id];
 		if (!part?.pivot) return null;
 		const resting = id.endsWith(":rest");
@@ -199,7 +213,7 @@ export function paintScene(puppet: Puppet, paint: Paint): void {
 				(angle * (0.35 + 0.65 * along) + swing) * RAD,
 			);
 			// 平时袖口搁在台面上：贴着台面的地方少动
-			const loose = resting ? clamp((DESK - y) / 20) : 1;
+			const loose = resting && !free ? clamp((DESK - y) / 20) : 1;
 			x += slideX * along * (resting ? 0.4 + 0.6 * loose : 1);
 			y += slideY * along * loose;
 			return body(x, y, resting ? 1 - along * 0.92 : 1);
@@ -220,11 +234,20 @@ export function paintScene(puppet: Puppet, paint: Paint): void {
 			const ahead = resting
 				? puppet.held.size > 0 || (forward && v("laptop") < 0.3)
 				: forward;
-			const hand = `hand${side}:rest`;
+			const palm = `hand${side}:free`;
+			const independent = !!parts[palm];
+			const hand = independent ? palm : `hand${side}:rest`;
+			const { was, now } = puppet.arms[side];
+			const fading =
+				independent && away && (parts[`arms:${was}`] || parts[`arms:${now}`]);
+			const opacity = fading ? { alpha: 1 - away } : undefined;
 			if (resting && parts[hand]) {
-				if (!front) paint(id, move);
-				if (front === ahead) paint(hand, move, { free: true });
-			} else if (front === ahead) paint(id, move);
+				if (!front) paint(id, move, opacity);
+				if (front === ahead) {
+					const lift = independent ? armWarp(side, id, swing, true) : move;
+					if (lift) paint(hand, lift, { free: true, ...opacity });
+				}
+			} else if (front === ahead) paint(id, move, opacity);
 		}
 	};
 
@@ -303,7 +326,7 @@ export function paintScene(puppet: Puppet, paint: Paint): void {
 			return k > 0.01 ? up : null;
 		};
 		const laptop = rising("laptop");
-		if (laptop) paint("laptop", laptop);
+		if (laptop && !parts["fx:laptop"]) paint("laptop", laptop);
 
 		const book = rising("book");
 		if (book) {
@@ -422,18 +445,30 @@ export function paintScene(puppet: Puppet, paint: Paint): void {
 		else {
 			const part = parts[id];
 			if (!part) continue;
+			const alpha =
+				id === "fx:blush" ? v("blush") : id === "fx:laptop" ? v("laptop") : 1;
+			if (alpha < 0.01) continue;
+			const opacity = alpha < 1 ? { alpha } : undefined;
 			const bent = flex(id);
-			if (part.on === "stage") paint(id, bent, { free: true });
+			if (part.on === "stage") paint(id, bent, { free: true, ...opacity });
 			else if (part.on === "head")
-				paint(id, (x, y) => {
-					const at = bent(x, y);
-					return head(at[0], at[1], part.depth ?? 0);
-				});
+				paint(
+					id,
+					(x, y) => {
+						const at = bent(x, y);
+						return head(at[0], at[1], part.depth ?? 0);
+					},
+					opacity,
+				);
 			else
-				paint(id, (x, y) => {
-					const at = bent(x, y);
-					return body(at[0], at[1]);
-				});
+				paint(
+					id,
+					(x, y) => {
+						const at = bent(x, y);
+						return body(at[0], at[1]);
+					},
+					opacity,
+				);
 		}
 	}
 

@@ -42,6 +42,7 @@ const STIFF: Partial<Record<keyof Numbers, number>> = {
 	earL: 320,
 	earR: 320,
 	laptop: 150,
+	blush: 40,
 	book: 150,
 	terminal: 150,
 	globe: 150,
@@ -62,6 +63,7 @@ const DAMP: Partial<Record<keyof Numbers, number>> = {
 	LR: 0.55,
 	RR: 0.55,
 	laptop: 0.75,
+	blush: 1,
 	book: 0.75,
 	terminal: 0.75,
 	globe: 0.75,
@@ -196,6 +198,7 @@ export class Puppet {
 			this.time * 1000,
 			this.seed,
 			this.chin,
+			this.pack.parts,
 		);
 	}
 
@@ -203,7 +206,7 @@ export class Puppet {
 		this.time += STEP;
 		const to = this.want();
 		this.lips?.pull(
-			speak(to, this.action, this.elapsed),
+			speak(to, this.action, this.elapsed, this.pack.parts),
 			lipStiffness(this.elapsed),
 			STEP,
 		);
@@ -222,7 +225,9 @@ export class Puppet {
 		const slideWas = s.headX.x + s.yaw.x * 3;
 		for (const name of Object.keys(s) as (keyof Numbers)[]) {
 			const stiff = STIFF[name];
-			if (stiff) s[name].pull(to[name], stiff, DAMP[name] ?? 0.72);
+			if (name === "laptop" && this.pack.parts["fx:laptop"])
+				s.laptop.pull(to.laptop, 120, 0.8);
+			else if (stiff) s[name].pull(to[name], stiff, DAMP[name] ?? 0.72);
 			else s[name].x = to[name];
 		}
 		this.follow(

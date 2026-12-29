@@ -1,6 +1,6 @@
 /** 图层角色的动作：某个动作在某一刻想要的姿势。真正的位置由 `puppet.ts` 里的弹簧追上去。 */
 import type { CharacterAction } from "../format";
-import type { LipName } from "./format";
+import type { LayeredPack, LipName } from "./format";
 
 const { PI, sin } = Math;
 const clamp = (v: number) => Math.min(1, Math.max(0, v));
@@ -30,7 +30,7 @@ function beatOf(seed: number, t: number, base: number, spread: number) {
 	return { i, at: t - start(i) };
 }
 
-export type EyeArt = "open" | "closed" | "happy" | "sad";
+export type EyeArt = "open" | "closed" | "happy" | "sad" | "wince";
 export type MouthArt = "rest" | "open" | "sad" | "o";
 export type Held = "book" | "globe" | "terminal";
 export type ArmArt = "rest" | "wave" | "think" | "hold" | "cover";
@@ -49,6 +49,7 @@ export interface Numbers {
 	squash: number;
 	/** 睁多大，1 是平时。 */
 	lids: number;
+	blush: number;
 	lookX: number;
 	lookY: number;
 	browY: number;
@@ -99,6 +100,7 @@ const REST: Wish = {
 	jump: 0,
 	squash: 0,
 	lids: 1,
+	blush: 0,
 	lookX: 0,
 	lookY: 0,
 	browY: 0,
@@ -166,7 +168,14 @@ const span = (t: number, a: number, b: number, c: number, d: number) =>
 export const lipStiffness = (t: number) => mix(420, 1500, ease(t / 320));
 
 /** 有唇线的角色这一刻嘴要什么样。要和嘴对上的眼睛、杯子也在这里改 `p`；没有唇线的角色不经过这里。 */
-export function speak(p: Wish, action: CharacterAction, t: number): LipMix {
+export function speak(
+	p: Wish,
+	action: CharacterAction,
+	t: number,
+	parts?: LayeredPack["parts"],
+): LipMix {
+	if (action === "run" && parts?.["fx:laptop"])
+		return { o: span(t % 5200, 4320, 4480, 5000, 5180) };
 	const s = t / 1000;
 	switch (action) {
 		case "wait": {
@@ -273,6 +282,7 @@ export function wish(
 	alive: number,
 	seed: number,
 	chin = true,
+	parts?: LayeredPack["parts"],
 ): Wish {
 	const { shut, ...small } = life(seed, alive);
 	const p: Wish = { ...REST, ...small };
@@ -364,6 +374,7 @@ export function wish(
 				eye: e > 0.35 ? "happy" : "open",
 				mouth: e > 0.2 ? "open" : "rest",
 				confetti: t,
+				blush: 0.8 * e,
 				tail: sin(s * 11) * 12 * e,
 				tailLift: 9 * e,
 				earL: -9 * hop,
@@ -435,6 +446,7 @@ export function wish(
 				lookY: 0.8 * up * (1 - drink),
 				eye: drink > 0.55 || sigh ? "happy" : "open",
 				mouth: sigh ? "open" : "rest",
+				blush: ease((t - 3300) / 500) * up,
 				tail: sin(s * 2) * (5 + sigh * 7),
 			} satisfies Partial<Wish>);
 			break;
@@ -449,6 +461,7 @@ export function wish(
 				breath: b * 0.9 + 0.9,
 				eye: "closed",
 				sleepy: 1,
+				blush: 0.25,
 				earL: 12,
 				earR: 12 + (twitch < 380 ? sin((twitch / 380) * PI * 2) * -11 : 0),
 				tail: b * 2.5,
@@ -464,11 +477,14 @@ export function wish(
 			const q = clamp(t / 1100);
 			const boing = sin(q * PI * 3.4) * (1 - q);
 			const ouch = q < 0.62;
+			const wince = parts?.["eye0:wince"] || parts?.["eye1:wince"];
+			if (!ouch && wince) lids *= 1.056;
 			Object.assign(p, {
 				squash: -0.065 * boing,
 				headY: 4 * boing,
 				headR: sin(q * 17) * 5 * (1 - q),
-				eye: ouch ? "closed" : "open",
+				eye: ouch ? (wince ? "wince" : "closed") : "open",
+				blush: 1 - q * 0.6,
 				mouth: ouch ? "sad" : "open",
 				earL: -16 * (1 - q),
 				earR: -16 * (1 - q),
@@ -580,10 +596,11 @@ export function wish(
 		default: {
 			// 改东西敲得又快又重；泛泛地在做时慢一些，隔一阵抬头看一眼
 			const busy = action === "edit";
-			const key = s * (busy ? 15 : 9);
+			const quick = action === "run" && parts?.["fx:laptop"];
+			const key = s * (busy ? 15 : quick ? 11 : 9);
 			const up = !busy && t % 5200 > 4300 ? 1 : 0;
 			const down = 1 - up;
-			const press = busy ? 6 : 4;
+			const press = busy ? 6 : quick ? 4.5 : 4;
 			Object.assign(p, {
 				laptop: 1,
 				LX: 15,

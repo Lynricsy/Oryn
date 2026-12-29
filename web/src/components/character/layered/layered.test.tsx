@@ -193,6 +193,92 @@ describe("图层角色的画面", () => {
 	});
 });
 
+describe("可选的表情和道具", () => {
+	const cheeks = { ...at(130, 108, 80, 16), on: "head" } as const;
+	const base = pack({ "fx:blush": cheeks, blush: cheeks });
+	const face = { ...base, order: [...base.order, "blush", "fx:blush"] };
+	function opacity(p: Puppet, name: string) {
+		let alpha = 0;
+		paintScene(p, (id, _, quad) => {
+			if (id === name) alpha = quad?.alpha ?? 1;
+		});
+		return alpha;
+	}
+
+	it("喝完才脸红，被打断后渐退；普通腮红不变", () => {
+		const p = new Puppet(face, 1);
+		p.go("sip");
+		p.run(3200);
+		expect(opacity(p, "fx:blush")).toBe(0);
+		expect(opacity(p, "blush")).toBe(1);
+		p.run(1300);
+		expect(opacity(p, "fx:blush")).toBeGreaterThan(0.95);
+		p.go("idle");
+		p.run(200);
+		expect(opacity(p, "fx:blush")).toBeGreaterThan(0.4);
+		expect(opacity(p, "fx:blush")).toBeLessThan(0.8);
+		p.run(1300);
+		expect(opacity(p, "fx:blush")).toBeLessThan(0.01);
+	});
+
+	it("静止时睡着比庆祝淡，被点时也会脸红", () => {
+		const atRest = (action: CharacterAction) =>
+			opacity(Puppet.still(face, action), "fx:blush");
+		expect(atRest("idle")).toBe(0);
+		expect(atRest("sleep")).toBeCloseTo(0.25);
+		expect(atRest("done")).toBeGreaterThan(0.6);
+		expect(atRest("poke")).toBeGreaterThan(0.3);
+	});
+
+	it("自带渐显电脑时不叠画台面的电脑，分开的手掌能离开桌沿", () => {
+		const p = pack({
+			"fx:laptop": at(135, 166, 70, 50),
+			"handL:free": at(120, 190, 20, 20),
+		});
+		const puppet = new Puppet({ ...p, order: [...p.order, "fx:laptop"] }, 1);
+		puppet.go("run");
+		puppet.run(100);
+		expect(opacity(puppet, "fx:laptop")).toBeGreaterThan(0);
+		expect(opacity(puppet, "fx:laptop")).toBeLessThan(1);
+		expect(opacity(puppet, "laptop")).toBe(0);
+		puppet.run(900);
+		let hand = 0;
+		paintScene(puppet, (id, warp) => {
+			if (id === "handL:free") hand = 206 - warp(130, 206)[1];
+		});
+		expect(hand).toBeGreaterThan(8);
+	});
+
+	it("双手捂脸时手掌下移，肩膀不跟着掉下去", () => {
+		const p = pack({
+			"handL:free": at(120, 190, 20, 20),
+			"handR:free": at(200, 190, 20, 20),
+			"arms:cover": arm(170, { pivot: [170, 206], tip: [170, 120] }),
+		});
+		const puppet = Puppet.still(p, "err");
+		const movement: number[] = [];
+		paintScene(puppet, (id, warp) => {
+			if (id === "arms:cover")
+				movement.push(warp(170, 206)[1], warp(170, 120)[1]);
+		});
+		expect(movement[0]).toBeCloseTo(206);
+		expect(movement[1]).toBeGreaterThan(124);
+	});
+
+	it("被点时先挤眼再睁大，不替换平时的闭眼", () => {
+		const p = new Puppet(pack({ "eye0:wince": at(135, 104, 24, 8) }), 1);
+		p.go("poke");
+		p.run(300);
+		expect(sceneOf(p).has("eye0:wince")).toBe(true);
+		expect(sceneOf(p).has("eye1:closed")).toBe(true);
+		p.run(600);
+		expect(p.value("lids")).toBeGreaterThan(1);
+		p.go("sleep");
+		p.run(300);
+		expect(sceneOf(p).has("eye0:closed")).toBe(true);
+	});
+});
+
 describe("捧着杯子喝茶", () => {
 	it("没写网格也抬得起来：手和杯子不被拉长，肩膀留在原处", () => {
 		const hold = {
@@ -386,6 +472,13 @@ describe("唇线", () => {
 		}
 	});
 
+	it("带渐显电脑的角色抬头时渐渐张嘴，原有角色仍沿用原来的节奏", () => {
+		const parts = { "fx:laptop": at(135, 166, 70, 50) };
+		const p = wish("run", 4400, 4400, 1);
+		expect(speak(p, "run", 4400, parts).o).toBeCloseTo(0.5);
+		expect(speak(p, "run", 4400).o).toBe(1);
+	});
+
 	it("伸懒腰时嘴收好了才睁眼", () => {
 		for (let t = 1000; t < 3600; t += 20) {
 			const p = wish("stretch", t, t, 1);
@@ -521,6 +614,25 @@ describe("图层角色的组件", () => {
 		rerender(<CharacterStage character={p} state="err" fallback="退" />);
 		expect(drawImage.mock.calls.length).toBeGreaterThan(idle);
 		expect(document.body.textContent).toBe("");
+	});
+
+	it("普通画布按睡姿的深浅叠加腮红", () => {
+		const base = pack({ "fx:blush": { ...at(125, 105, 90, 20), on: "head" } });
+		const p = { ...base, order: [...base.order, "fx:blush"] };
+		const target = document.createElement("canvas").getContext("2d");
+		if (!target) throw new Error("画布不可用");
+		Object.defineProperty(target, "canvas", {
+			value: { width: 340, height: 246 },
+		});
+		const image = new Image();
+		const opacity: number[] = [];
+		drawImage.mockImplementationOnce(() => opacity.push(target.globalAlpha));
+		const asleep = Puppet.still(p, "sleep");
+		drawFlat(target, p, new Map([["fx:blush", image]]), (paint) =>
+			paintScene(asleep, paint),
+		);
+		expect(opacity).toHaveLength(1);
+		expect(opacity[0]).toBeCloseTo(0.25);
 	});
 
 	it("分格画的部件，相邻两格在屏幕上重叠一个像素以上，不露出网格线", () => {
