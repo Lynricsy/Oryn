@@ -110,38 +110,47 @@ func headMoved(from, to *headMark) bool {
 	if from.Size == 0 && to.Size == 0 {
 		return from.Head != to.Head
 	}
+	return !walkHead(from, to, func(old, next, why string) bool {
+		// omp 的提交工具只写「commit」，没有标题
+		return old == next || why == "commit" || strings.HasPrefix(why, "commit:") || strings.HasPrefix(why, "commit (initial):") || strings.HasPrefix(why, "commit (amend):")
+	})
+}
+
+// walkHead 只读两次拍摄之间的完整记录，核对两端和每一步的连续性。返回 false 时不能采用部分结果。
+func walkHead(from, to *headMark, visit func(old, next, why string) bool) bool {
+	if from.Size < 0 || to.Size < from.Size || to.Size-from.Size > 4<<20 {
+		return false
+	}
 	f, err := os.Open(to.log)
-	if err != nil || to.Size < from.Size {
-		return true
+	if err != nil {
+		return false
 	}
 	defer f.Close()
-	if sum, err := tailSum(f, from.Size); err != nil || (from.Size > 0 && sum != from.Tail) {
-		return true
+	for _, mark := range []*headMark{from, to} {
+		if sum, err := tailSum(f, mark.Size); err != nil || (mark.Size > 0 && sum != mark.Tail) {
+			return false
+		}
 	}
-	b, err := io.ReadAll(io.LimitReader(io.NewSectionReader(f, from.Size, to.Size-from.Size), 4<<20))
+	b, err := io.ReadAll(io.NewSectionReader(f, from.Size, to.Size-from.Size))
 	if err != nil || int64(len(b)) != to.Size-from.Size {
-		return true
+		return false
 	}
 	at := from.Head
 	for line := range bytes.Lines(b) {
 		ids, why, _ := strings.Cut(strings.TrimSuffix(string(line), "\n"), "\t")
 		f := strings.SplitN(ids, " ", 3)
-		if len(f) != 3 {
-			return true
+		if len(f) != 3 || !commitHashRe.MatchString(f[1]) {
+			return false
 		}
 		if strings.Trim(f[0], "0") == "" { // 第一个提交之前
 			f[0] = ""
 		}
-		if f[0] != at {
-			return true
-		}
-		// omp 的提交工具只写「commit」，没有标题
-		if f[0] != f[1] && why != "commit" && !strings.HasPrefix(why, "commit:") && !strings.HasPrefix(why, "commit (initial):") && !strings.HasPrefix(why, "commit (amend):") {
-			return true
+		if f[0] != at || !visit(at, f[1], why) {
+			return false
 		}
 		at = f[1]
 	}
-	return at != to.Head
+	return at == to.Head
 }
 
 const (
