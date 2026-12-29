@@ -439,12 +439,28 @@ func (b *builder) eyes(white, iris *image.NRGBA) (sockets, error) {
 	return s, nil
 }
 
+// mouthOf 圈出嘴：脸正中一条里、伸到眼睛以下的整块都是。张大的嘴常常高过下眼睑，按一条横线切会把上沿留在眼睛那张图里。
+// 嘴和眼睛画得连在一起时分不开，只能按线切；切剩的由 checkBuilt 查出来。
+func (b *builder) mouthOf(im *image.NRGBA, s sockets) func(x, y int) bool {
+	low := s.bottom + s.height()*.06
+	middle := func(x int) bool { return math.Abs(b.u(float64(x)+.5)-centerX) < 20 }
+	ink := solid(im, 24)
+	whole := newBits(ink.w, ink.h)
+	for _, q := range ink.blobs() {
+		if float64(q.bounds.y1) > low && middle(q.bounds.x0) && middle(q.bounds.x1-1) {
+			for _, i := range q.pts {
+				whole.v[i] = true
+			}
+		}
+	}
+	// 边上淡得没算进去的几个像素也跟着嘴走
+	whole = whole.grow(2)
+	return func(x, y int) bool { return whole.v[y*whole.w+x] || middle(x) && float64(y) > low }
+}
+
 // expression 把一张五官切成眉、眼、嘴。
 func (b *builder) expression(im, face *image.NRGBA, s sockets, eye, mouth string) {
-	low := s.bottom + s.height()*.06
-	inMouth := func(x, y int) bool {
-		return math.Abs(b.u(float64(x)+.5)-centerX) < 20 && float64(y) > low
-	}
+	inMouth := b.mouthOf(im, s)
 	for i := range 2 {
 		side := func(x, y int) bool { return b.left(x) == (i == 0) && !inMouth(x, y) }
 		brow, line := browOf(im, side, s), s.top-s.height()*.1
