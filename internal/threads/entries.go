@@ -410,7 +410,7 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 			ownerSkill := false
 			if isNew && !synthetic && !pe.OffBranch && pe.Type == "custom_message" {
 				_, args, ok := transcript.OwnerSkill(transcript.Entry{Type: pe.Type, Payload: pe.Payload})
-				ownerSkill = ok && !transcript.IsAutomatedUserText(args)
+				ownerSkill = ok && !transcript.IsAutomatedPrompt(args)
 			}
 			if isNew && (pe.Type == "message" || ownerSkill) {
 				ts := now

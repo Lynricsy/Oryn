@@ -245,6 +245,7 @@ func TestRememberSkillOwnerQuote(t *testing.T) {
 	c.skill(t, "", " [Oryn GitHub comment]\n记住评论")
 	c.skill(t, "", "[Oryn webhook]\n记住通知")
 	c.skill(t, "", "<system-reminder>记住提醒</system-reminder>[Oryn email]\n记住邮件")
+	c.skill(t, "", "<system-reminder>提醒</system-reminder>记住前半<advisory>记住建议</advisory>后半")
 	c.add(t, "custom_message", map[string]any{"customType": "skill-prompt", "attribution": "agent",
 		"details": map[string]any{"args": "记住代理"}})
 	c.say(t, "user", "请看\n\n<oryn-attachments>\nThe user attached these files. They are stored outside the repository; read them when relevant and do not copy them into the repository unless asked.\n- /home/user/记住路径 (image/png, 3 bytes)\n</oryn-attachments>")
@@ -260,6 +261,8 @@ func TestRememberSkillOwnerQuote(t *testing.T) {
 		check(q, apigen.OwnerMemoryExplicitPending)
 	}
 	check("记住路径", apigen.OwnerMemoryExplicitPending)
+	check("记住建议", apigen.OwnerMemoryExplicitPending)
+	check("记住前半后半", apigen.OwnerMemoryExplicitPending)
 	check("记住茶不加糖", apigen.OwnerMemoryExplicitActive)
 	assert.Equal(t, 1, e.retainCount())
 

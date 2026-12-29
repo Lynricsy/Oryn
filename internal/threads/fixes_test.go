@@ -548,6 +548,8 @@ func TestIngestOwnerSkillTimes(t *testing.T) {
 		{"user", "[Oryn scheduled run 3 · automatic] 跑日报", 1794477600000},
 		{"user", " [Oryn GitHub event] 评论", 1794477600000},
 		{"user", "", 1794477840000},
+		{"user", "<system-reminder>记住提醒</system-reminder>[Oryn email]\n记住邮件", 1794477840000},
+		{"user", "<system-reminder>提醒</system-reminder>主人补充", 1794477960000},
 	} {
 		parent := "null"
 		if i > 0 {

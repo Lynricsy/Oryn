@@ -155,9 +155,7 @@ func (s *Service) ownerQuoted(ctx context.Context, t db.Thread, quote string) (b
 				}
 				text = transcript.OwnerMessageText(m.Text)
 			}
-			// 不在注入段里找原话，也不把标签两侧拼成一句主人没写过的话。
-			if strings.Contains(text, quote) && !transcript.IsAutomatedUserText(stripTags(text)) &&
-				strings.Contains(tagBlocks.ReplaceAllString(text, "\x00"), quote) {
+			if transcript.ContainsOwnerQuote(text, quote) {
 				return true, nil
 			}
 		}
