@@ -270,7 +270,7 @@ func (q *Queries) DeleteGithubAutoclosesBefore(ctx context.Context, before int64
 }
 
 const deleteGithubDeliveriesBefore = `-- name: DeleteGithubDeliveriesBefore :exec
-DELETE FROM github_deliveries WHERE received_at < ?1
+DELETE FROM github_deliveries WHERE received_at < ?1 AND outcome NOT GLOB 'quota:*'
 `
 
 func (q *Queries) DeleteGithubDeliveriesBefore(ctx context.Context, before int64) error {
@@ -901,17 +901,6 @@ func (q *Queries) GetOwnerGithubAutomation(ctx context.Context) (string, error) 
 	return github_automation_identity, err
 }
 
-const getPendingGithubDeliveryPayload = `-- name: GetPendingGithubDeliveryPayload :one
-SELECT payload FROM github_deliveries WHERE guid = ?1 AND outcome = 'pending'
-`
-
-func (q *Queries) GetPendingGithubDeliveryPayload(ctx context.Context, guid string) ([]byte, error) {
-	row := q.db.QueryRowContext(ctx, getPendingGithubDeliveryPayload, guid)
-	var payload []byte
-	err := row.Scan(&payload)
-	return payload, err
-}
-
 const getThreadIssue = `-- name: GetThreadIssue :one
 
 SELECT ti.repo_id, ti.number, ti.thread_id, ti.trigger_id, ti.created_at, ti.state, ti.classification, ti.impl_authorized,
@@ -1048,6 +1037,17 @@ SELECT EXISTS (SELECT 1 FROM github_deliveries WHERE guid = ?1)
 
 func (q *Queries) GithubDeliveryExists(ctx context.Context, guid string) (bool, error) {
 	row := q.db.QueryRowContext(ctx, githubDeliveryExists, guid)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
+const githubOutboxExists = `-- name: GithubOutboxExists :one
+SELECT EXISTS (SELECT 1 FROM github_outbox WHERE id = ?1)
+`
+
+func (q *Queries) GithubOutboxExists(ctx context.Context, id string) (bool, error) {
+	row := q.db.QueryRowContext(ctx, githubOutboxExists, id)
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err
@@ -2325,28 +2325,29 @@ func (q *Queries) ListLivePullThreads(ctx context.Context, arg ListLivePullThrea
 }
 
 const listPendingGithubDeliveryRefs = `-- name: ListPendingGithubDeliveryRefs :many
-SELECT guid, event, received_at FROM github_deliveries
-WHERE outcome = 'pending'
-  AND (received_at > CAST(?1 AS INTEGER) OR (received_at = CAST(?1 AS INTEGER) AND guid > CAST(?2 AS TEXT)))
-ORDER BY received_at, guid
+SELECT guid, event, received_at, CAST(rowid AS INTEGER) AS seq FROM github_deliveries
+WHERE (outcome = 'pending' OR outcome GLOB 'quota:*')
+  AND (received_at, rowid) > (CAST(?1 AS INTEGER), CAST(?2 AS INTEGER))
+ORDER BY received_at, rowid
 LIMIT ?3
 `
 
 type ListPendingGithubDeliveryRefsParams struct {
-	AfterAt   int64  `json:"afterAt"`
-	AfterGuid string `json:"afterGuid"`
-	Lim       int64  `json:"lim"`
+	AfterAt  int64 `json:"afterAt"`
+	AfterSeq int64 `json:"afterSeq"`
+	Lim      int64 `json:"lim"`
 }
 
 type ListPendingGithubDeliveryRefsRow struct {
 	Guid       string `json:"guid"`
 	Event      string `json:"event"`
 	ReceivedAt int64  `json:"receivedAt"`
+	Seq        int64  `json:"seq"`
 }
 
 // Pending delivery ids after the keyset cursor, oldest first (no payload: workers load it one by one).
 func (q *Queries) ListPendingGithubDeliveryRefs(ctx context.Context, arg ListPendingGithubDeliveryRefsParams) ([]ListPendingGithubDeliveryRefsRow, error) {
-	rows, err := q.db.QueryContext(ctx, listPendingGithubDeliveryRefs, arg.AfterAt, arg.AfterGuid, arg.Lim)
+	rows, err := q.db.QueryContext(ctx, listPendingGithubDeliveryRefs, arg.AfterAt, arg.AfterSeq, arg.Lim)
 	if err != nil {
 		return nil, err
 	}
@@ -2354,7 +2355,12 @@ func (q *Queries) ListPendingGithubDeliveryRefs(ctx context.Context, arg ListPen
 	items := []ListPendingGithubDeliveryRefsRow{}
 	for rows.Next() {
 		var i ListPendingGithubDeliveryRefsRow
-		if err := rows.Scan(&i.Guid, &i.Event, &i.ReceivedAt); err != nil {
+		if err := rows.Scan(
+			&i.Guid,
+			&i.Event,
+			&i.ReceivedAt,
+			&i.Seq,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -2371,7 +2377,7 @@ func (q *Queries) ListPendingGithubDeliveryRefs(ctx context.Context, arg ListPen
 const listPendingGithubOutboxByKey = `-- name: ListPendingGithubOutboxByKey :many
 SELECT id, thread_id, repo_id, number, is_pull, title, url, kind, item, created_at, deliver_after, delivered_at FROM github_outbox
 WHERE delivered_at IS NULL AND thread_id = ?1 AND repo_id = ?2 AND number = ?3
-ORDER BY created_at, id
+ORDER BY created_at, rowid
 `
 
 type ListPendingGithubOutboxByKeyParams struct {
@@ -3098,7 +3104,8 @@ func (q *Queries) PullsForThreadCommits(ctx context.Context, threadID string) ([
 
 const replayGithubDelivery = `-- name: ReplayGithubDelivery :execrows
 UPDATE github_deliveries SET outcome = 'pending', attempts = 0
-WHERE guid = ?1 AND outcome <> 'pending' AND received_at >= ?2 AND payload IS NOT NULL
+WHERE guid = ?1 AND outcome <> 'pending' AND outcome NOT GLOB 'quota:*'
+  AND received_at >= ?2 AND payload IS NOT NULL
 `
 
 type ReplayGithubDeliveryParams struct {

@@ -142,21 +142,19 @@ UPDATE github_deliveries SET outcome = @outcome WHERE guid = @guid;
 -- Replay: only finished deliveries received since @since whose payload is still kept go back to pending.
 -- name: ReplayGithubDelivery :execrows
 UPDATE github_deliveries SET outcome = 'pending', attempts = 0
-WHERE guid = @guid AND outcome <> 'pending' AND received_at >= @since AND payload IS NOT NULL;
+WHERE guid = @guid AND outcome <> 'pending' AND outcome NOT GLOB 'quota:*'
+  AND received_at >= @since AND payload IS NOT NULL;
 
 -- name: BumpGithubDeliveryAttempts :one
 UPDATE github_deliveries SET attempts = attempts + 1 WHERE guid = @guid RETURNING attempts;
 
 -- Pending delivery ids after the keyset cursor, oldest first (no payload: workers load it one by one).
 -- name: ListPendingGithubDeliveryRefs :many
-SELECT guid, event, received_at FROM github_deliveries
-WHERE outcome = 'pending'
-  AND (received_at > CAST(@after_at AS INTEGER) OR (received_at = CAST(@after_at AS INTEGER) AND guid > CAST(@after_guid AS TEXT)))
-ORDER BY received_at, guid
+SELECT guid, event, received_at, CAST(rowid AS INTEGER) AS seq FROM github_deliveries
+WHERE (outcome = 'pending' OR outcome GLOB 'quota:*')
+  AND (received_at, rowid) > (CAST(@after_at AS INTEGER), CAST(@after_seq AS INTEGER))
+ORDER BY received_at, rowid
 LIMIT @lim;
-
--- name: GetPendingGithubDeliveryPayload :one
-SELECT payload FROM github_deliveries WHERE guid = @guid AND outcome = 'pending';
 
 -- name: GetGithubDelivery :one
 SELECT * FROM github_deliveries WHERE guid = @guid;
@@ -165,7 +163,7 @@ SELECT * FROM github_deliveries WHERE guid = @guid;
 SELECT EXISTS (SELECT 1 FROM github_deliveries WHERE guid = @guid);
 
 -- name: DeleteGithubDeliveriesBefore :exec
-DELETE FROM github_deliveries WHERE received_at < @before;
+DELETE FROM github_deliveries WHERE received_at < @before AND outcome NOT GLOB 'quota:*';
 
 -- ---------- repository hooks ----------
 
@@ -700,6 +698,9 @@ ORDER BY deadline_at;
 INSERT INTO github_outbox (id, thread_id, repo_id, number, is_pull, title, url, kind, item, created_at, deliver_after)
 VALUES (@id, @thread_id, @repo_id, @number, @is_pull, @title, @url, @kind, @item, @created_at, @deliver_after);
 
+-- name: GithubOutboxExists :one
+SELECT EXISTS (SELECT 1 FROM github_outbox WHERE id = @id);
+
 -- name: ListDueGithubOutbox :many
 SELECT * FROM github_outbox
 WHERE delivered_at IS NULL AND deliver_after <= @now
@@ -708,7 +709,7 @@ ORDER BY thread_id, repo_id, number, created_at;
 -- name: ListPendingGithubOutboxByKey :many
 SELECT * FROM github_outbox
 WHERE delivered_at IS NULL AND thread_id = @thread_id AND repo_id = @repo_id AND number = @number
-ORDER BY created_at, id;
+ORDER BY created_at, rowid;
 
 -- name: MarkGithubOutboxDelivered :exec
 UPDATE github_outbox SET delivered_at = @delivered_at WHERE id IN (sqlc.slice('ids'));

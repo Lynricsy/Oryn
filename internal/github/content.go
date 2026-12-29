@@ -89,7 +89,7 @@ func (s *Service) relationOf(ctx context.Context, repoID int64, who sender, auth
 		return relWriter, doubtNone, nil
 	case err == nil:
 		return external, doubtNone, nil
-	case retryable(err) && !last:
+	case retryable(err) && (!last || errKind(err) == kindRateLimited):
 		return external, doubtTemporary, fmt.Errorf("%w: %w", errUnverified, err)
 	case !errors.Is(err, errNoAnswer):
 		slog.Warn("github: 查询作者权限失败，按外部内容处理", "repo", repoID, "login", who.Login, "err", err)

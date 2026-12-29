@@ -135,7 +135,7 @@ func (s *Service) ReplayDelivery(ctx context.Context, guid string) error {
 		return err
 	}
 	if n == 0 {
-		if row.Outcome == "pending" {
+		if row.Outcome == "pending" || strings.HasPrefix(row.Outcome, quotaPrefix) {
 			return &Error{Status: http.StatusConflict, Code: "conflict", Message: "delivery is still being processed"}
 		}
 		return &Error{Status: http.StatusConflict, Code: "conflict", Message: "only deliveries received within the last 7 days can be replayed"}

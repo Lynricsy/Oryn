@@ -222,7 +222,7 @@ func (s *Service) enqueueDelivery(guid, event string) bool {
 	return true
 }
 
-// recoverPending 把库里仍为 pending、不在队列中、也不在重试退避期的投递重新入队：按 (received_at, guid) 游标分页
+// recoverPending 把库里未结清、不在队列中、也不在重试退避期的投递重新入队：按 (received_at, rowid) 游标分页
 // 只读 id，领满可用空位即停；正文不在这里读，内存与占用 SQLite 连接的时间都与空位数成正比，而不是与积压量成正比。
 func (s *Service) recoverPending(ctx context.Context) {
 	now := s.now()
@@ -235,10 +235,10 @@ func (s *Service) recoverPending(ctx context.Context) {
 		}
 	}
 	s.qmu.Unlock()
-	afterAt, afterGUID := int64(math.MinInt64), ""
+	afterAt, afterSeq := int64(math.MinInt64), int64(0)
 	for free > 0 {
 		rows, err := s.st.Q.ListPendingGithubDeliveryRefs(ctx, db.ListPendingGithubDeliveryRefsParams{
-			AfterAt: afterAt, AfterGuid: afterGUID, Lim: recoverPage,
+			AfterAt: afterAt, AfterSeq: afterSeq, Lim: recoverPage,
 		})
 		if err != nil {
 			if ctx.Err() == nil {
@@ -247,7 +247,7 @@ func (s *Service) recoverPending(ctx context.Context) {
 			return
 		}
 		for _, r := range rows {
-			afterAt, afterGUID = r.ReceivedAt, r.Guid
+			afterAt, afterSeq = r.ReceivedAt, r.Seq
 			s.qmu.Lock()
 			at, waiting := s.retryAt[r.Guid]
 			busy := s.inflight[r.Guid]
@@ -275,7 +275,7 @@ func (s *Service) process(ctx context.Context, guid, event string) {
 		delete(s.inflight, guid)
 		s.qmu.Unlock()
 	}()
-	body, err := s.st.Q.GetPendingGithubDeliveryPayload(ctx, guid)
+	row, err := s.st.Q.GetGithubDelivery(ctx, guid)
 	if isNoRows(err) {
 		return
 	}
@@ -285,6 +285,11 @@ func (s *Service) process(ctx context.Context, guid, event string) {
 		}
 		return // 保持 pending，下个恢复周期再来
 	}
+	reset, quota := strings.CutPrefix(row.Outcome, quotaPrefix)
+	if !quota && row.Outcome != "pending" {
+		return
+	}
+	body := row.Payload
 	h, ok := s.handlers[event]
 	if !ok {
 		s.finish(ctx, guid, "ignored:event")
@@ -304,8 +309,22 @@ func (s *Service) process(ctx context.Context, guid, event string) {
 	if !orderedEvents[event] {
 		subject = subjectKey{}
 	}
-	if s.behind(subject, guid, event) {
-		return // 保持 pending，前面的处理完再来
+	if behind, full := s.behind(subject, guid, event); behind {
+		if full {
+			s.dropIntake(ctx, row, subject, intakeFull)
+		}
+		return
+	}
+	if quota {
+		ms, _ := strconv.ParseInt(reset, 10, 64)
+		if s.now().Before(time.UnixMilli(ms)) {
+			s.deferDelivery(subject, guid, event, time.UnixMilli(ms), true)
+			return
+		}
+		if s.now().Sub(time.UnixMilli(row.ReceivedAt)) >= outboxMaxAge {
+			s.dropIntake(ctx, row, subject, intakeExpired)
+			return
+		}
 	}
 	outcome, err := h(ctx, head.Action, body)
 	if err == nil {
@@ -315,6 +334,9 @@ func (s *Service) process(ctx context.Context, guid, event string) {
 	if ctx.Err() != nil {
 		return // 停机中：保持 pending，重启后恢复
 	}
+	if s.deferQuota(ctx, row, subject, err) {
+		return
+	}
 	if retryable(err) || errors.Is(err, errUnverified) {
 		n, berr := s.st.Q.BumpGithubDeliveryAttempts(ctx, guid)
 		if berr != nil {
@@ -323,15 +345,7 @@ func (s *Service) process(ctx context.Context, guid, event string) {
 		}
 		if n < maxDeliveryAttempts {
 			wait := deliveryRetryBase << min(n-1, 10)
-			s.qmu.Lock()
-			s.retryAt[guid] = s.now().Add(wait)
-			if subject.number != 0 && len(s.waiting[subject]) == 0 {
-				if s.waiting == nil {
-					s.waiting = map[subjectKey][]waitingDelivery{}
-				}
-				s.waiting[subject] = []waitingDelivery{{guid, event}}
-			}
-			s.qmu.Unlock()
+			s.deferDelivery(subject, guid, event, s.now().Add(wait), false)
 			slog.Info("github: 投递处理失败，稍后重试", "guid", guid, "event", event, "attempts", n, "wait", wait, "err", err)
 			return
 		}
@@ -340,7 +354,7 @@ func (s *Service) process(ctx context.Context, guid, event string) {
 				s.finish(ctx, guid, outcome)
 				return
 			}
-			if ctx.Err() != nil {
+			if ctx.Err() != nil || s.deferQuota(ctx, row, subject, err) {
 				return
 			}
 		}
@@ -368,21 +382,67 @@ var orderedEvents = map[string]bool{"issues": true, "issue_comment": true, "pull
 // subjectKey 是事件所在的 issue / PR；number 为 0 表示不排队。
 type subjectKey struct{ repoID, number int64 }
 
-type waitingDelivery struct{ guid, event string }
+type waitingDelivery struct {
+	guid, event string
+	quota       bool
+}
+
+// 只把限流恢复时刻记进投递状态；正文、收到时间和普通重试次数不变。重启时先恢复队首，再按收到顺序排后续事件。
+const quotaPrefix = "quota:"
+
+func (s *Service) deferQuota(ctx context.Context, row db.GithubDelivery, k subjectKey, err error) bool {
+	at, ok := s.quotaReset(err)
+	if !ok {
+		return false
+	}
+	deadline := time.UnixMilli(row.ReceivedAt).Add(outboxMaxAge)
+	if !s.now().Before(deadline) {
+		s.dropIntake(ctx, row, k, intakeExpired)
+		return true
+	}
+	if at.After(deadline) {
+		at = deadline
+	}
+	state := quotaPrefix + strconv.FormatInt(at.UnixMilli(), 10)
+	if err := s.st.Q.FinishGithubDelivery(ctx, db.FinishGithubDeliveryParams{Guid: row.Guid, Outcome: state}); err != nil {
+		slog.Warn("github: 记录额度恢复时间失败", "guid", row.Guid, "err", err)
+	}
+	s.deferDelivery(k, row.Guid, row.Event, at, true)
+	return true
+}
+
+func (s *Service) deferDelivery(k subjectKey, guid, event string, at time.Time, quota bool) {
+	s.qmu.Lock()
+	defer s.qmu.Unlock()
+	s.retryAt[guid] = at
+	if k.number == 0 {
+		return
+	}
+	if s.waiting == nil {
+		s.waiting = map[subjectKey][]waitingDelivery{}
+	}
+	if len(s.waiting[k]) == 0 {
+		s.waiting[k] = []waitingDelivery{{guid: guid, event: event}}
+	}
+	s.waiting[k][0].quota = quota
+}
 
 // behind 报告同一个 issue / PR 前面还有没处理完的事件；有时把这条排到它后面。
-func (s *Service) behind(k subjectKey, guid, event string) bool {
+func (s *Service) behind(k subjectKey, guid, event string) (behind, full bool) {
 	s.qmu.Lock()
 	defer s.qmu.Unlock()
 	line := s.waiting[k]
 	if k.number == 0 || len(line) == 0 || line[0].guid == guid {
-		return false
+		return false, false
 	}
 	if !slices.ContainsFunc(line, func(w waitingDelivery) bool { return w.guid == guid }) {
-		s.waiting[k] = append(line, waitingDelivery{guid, event})
+		if line[0].quota && len(line) >= maxPerLinkPerHour {
+			return true, true
+		}
+		s.waiting[k] = append(line, waitingDelivery{guid: guid, event: event})
 	}
 	s.retryAt[guid] = s.retryAt[line[0].guid]
-	return true
+	return true, false
 }
 
 // leaveLocked 把处理完的（或行已被清理的）事件移出排队；它原来排在最前时返回接着处理的一条。调用方持有 s.qmu。

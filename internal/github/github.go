@@ -206,6 +206,8 @@ type Service struct {
 	// waiting 是各 issue / PR 上按先后等着处理的事件，第一条在重试（受 qmu 保护，惰性初始化，见 behind）。只在内存里：重启后
 	// 没处理完的按收到的先后重新入队，第一条再出错时重新排起来。
 	waiting map[subjectKey][]waitingDelivery
+	// 仅由串行的投递 worker 读写。错误持续期间同一线程、同一原因只说一次。
+	intakeTold map[string]map[intakeFailure]bool
 
 	// outboxSending 是已交给线程服务、还没等到 agent 应答的回流行 id（受 outboxMu 保护，惰性初始化）：它们在库里仍未
 	// 投递（重启后由 flush 重投），本进程内不再重复投递。outboxMu 只保护「列出待投 + 过滤」与「标记已投递 + 移出」，

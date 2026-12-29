@@ -248,7 +248,9 @@ func (e *testEnv) userAuth() string {
 func TestTriggerMention(t *testing.T) {
 	e := newTriggerEnv(t)
 	e.trigger(apigen.GitHubTriggerInput{Name: "Mention", Event: "mention", Prompt: "You were mentioned on {{kind}} {{repo}}#{{number}}."})
-	g := e.deliver("issue_comment", issueCommentEvent(9, false, "alice", "ping @Oryn-Bot please"))
+	mention := issueCommentEvent(9, false, "alice", "ping @Oryn-Bot please")
+	mention["comment"].(map[string]any)["id"] = 77
+	g := e.deliver("issue_comment", mention)
 	require.Equal(t, "handled", e.delivery(g).Outcome)
 	created := e.ct.created()
 	require.Len(t, created, 1)

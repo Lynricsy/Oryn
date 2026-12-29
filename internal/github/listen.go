@@ -260,6 +260,20 @@ func (s *Service) listen(ctx context.Context, ev hookEvent, tgt listenTarget, ki
 		}
 		listenComments, listenReviews = prj.GithubListenComments, prj.GithubListenReviews
 	}
+	// webhook 与 REST 轮询的 guid 不同。用 GitHub 的对象编号认同一条，重启后也能识别已入队或已投递的副本。
+	id := ev.Comment.ID
+	if kind == "review" {
+		id = ev.Review.ID
+	}
+	var outboxID string
+	if id != 0 {
+		outboxID = fmt.Sprintf("gho_%d_%s_%d", ev.Repository.ID, kind, id)
+		if exists, err := s.st.Q.GithubOutboxExists(ctx, outboxID); err != nil || exists {
+			return "ignored:duplicate", err
+		}
+	} else {
+		outboxID = ids.New("gho")
+	}
 	who := senderOf(ev.Sender)
 	if s.isSelfEvent(ctx, listenProbe(ev, kind)) {
 		return "ignored:self", nil
@@ -338,12 +352,13 @@ func (s *Service) listen(ctx context.Context, ev hookEvent, tgt listenTarget, ki
 		return "", err
 	}
 	if err := s.st.Q.InsertGithubOutbox(ctx, db.InsertGithubOutboxParams{
-		ID: ids.New("gho"), ThreadID: tgt.threadID, RepoID: repoID, Number: number, IsPull: isPull,
+		ID: outboxID, ThreadID: tgt.threadID, RepoID: repoID, Number: number, IsPull: isPull,
 		Title: subject.Title, Url: subject.HTMLURL, Kind: kind, Item: string(raw),
 		CreatedAt: now.UnixMilli(), DeliverAfter: now.Add(s.cfg.Debounce).UnixMilli(),
 	}); err != nil {
 		return "", err
 	}
+	delete(s.intakeTold, tgt.threadID)
 	s.retryRejected(func(k outboxKey) bool { return k == outboxKey{tgt.threadID, repoID, number} })
 	s.applyPragmas(ctx, tgt.threadID, text, ev.Sender.Login, assoc, rule, pool)
 	return "handled", nil
