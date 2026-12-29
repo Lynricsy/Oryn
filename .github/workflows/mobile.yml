@@ -8,8 +8,7 @@ name: mobile
 #   原生底栏的裁切要和真实网页的卡片一起看，只在这里检查），ios-duo-check.sh 是 iPhone Duo 折叠往返，
 #   ios-push-check.sh 是推送探针（AppDelegate 的 APNs 注册回调钩子、网关 challenge 的前台处理、Notification Service Extension 解密），
 #   ios-push-unit.sh 是推送共享代码单测。不签名、拿不到签名 secret。
-#   PR 只跑与改动相关的部分（prepare 调 .github/scripts/ci-scope.sh，规则与各组路径见脚本）：原生改动全跑；只改了模拟器检查会加载的网页时，
-#   只跑加载网页的 Android foss 构建与冒烟、iOS 构建与 ios-sim (e2e / duo)；只属于另一端的原生改动不跑这一端。发版与手动触发总是全跑。
+#   PR 按 .github/scripts/ci-scope.sh 选择平台；只改远程网页不跑 iOS，分享落点页与 mock 改动跑 Android foss 冒烟。
 # - 被 release.yml 调用（workflow_call，tag `v*`）：`android-release` 额外以发布密钥构建签名的分架构 release APK（arm64-v8a / armeabi-v7a / x86_64）
 #   与 Play 商店多 ABI AAB（foss 与 gms 各一套）并上传到调用方建好的草稿 Release，`ios-release` 签名导出 IPA（与模拟器检查并行），`ios-testflight` 等 `ios-sim` 全部通过后上传 TestFlight；`android-smoke`、`ios-build` 与 `ios-sim` 照跑。
 #   发布 Release 在 release.yml 的 `publish` 里，等服务端与桌面端也成功后才做。
@@ -246,8 +245,9 @@ jobs:
           out=web/src-tauri/gen/android/app/build/outputs/apk
           cp "$out/arm64/debug/app-arm64-debug.apk" "dist/Oryn_${LABEL}_android-${DIST}-arm64-v8a-debug.apk"
           cp "$out/x86_64/debug/app-x86_64-debug.apk" "dist/Oryn_${LABEL}_android-${DIST}-x86_64-debug.apk"
+      # 插件不是按发行版构建的，两个应用共用同一套单测。
       - name: 插件 JVM 单测
-        if: steps.plan.outputs.build == 'true'
+        if: steps.plan.outputs.build == 'true' && matrix.dist == 'foss'
         working-directory: web/src-tauri/gen/android
         run: ./gradlew --no-daemon :tauri-plugin-oryn-mobile:testDebugUnitTest
 
@@ -619,7 +619,6 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # PR 只改了网页时只有加载网页的 e2e 与 duo；原生改动、发版与手动触发是全部五项
         check: ${{ fromJSON(needs.prepare.outputs.ios_checks) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
