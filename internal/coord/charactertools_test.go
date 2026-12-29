@@ -12,6 +12,7 @@ import (
 	"image/png"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -127,19 +128,36 @@ func TestImportCharacter(t *testing.T) {
 // 图片服务拒绝画时，告诉 Bot 先跟主人说，不许换个说法绕过去。
 func TestCharacterTools(t *testing.T) {
 	e := newEnv(t, true)
-	e.withLibrary()
+	files, _, _ := e.withLibrary()
 	sink := &captureDeliver{}
 	e.c.autoDeliver = sink.deliver
 	var pic bytes.Buffer
 	im := image.NewNRGBA(image.Rect(0, 0, 30, 20))
 	im.Set(3, 3, color.NRGBA{R: 9, A: 255})
 	require.NoError(t, png.Encode(&pic, im))
-	refuse := false
-	service := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		if refuse {
+	var refuse atomic.Bool
+	var references atomic.Int32
+	service := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if refuse.Load() {
 			w.WriteHeader(400)
 			_, _ = w.Write([]byte(`{"error":{"code":"moderation_blocked","message":"no"}}`))
 			return
+		}
+		if err := r.ParseMultipartForm(8 << 20); err == nil {
+			defer r.MultipartForm.RemoveAll()
+			if images := r.MultipartForm.File["image[]"]; len(images) == 2 {
+				f, err := images[1].Open()
+				if !assert.NoError(t, err) {
+					return
+				}
+				defer f.Close()
+				ref, err := png.Decode(f)
+				if assert.NoError(t, err) {
+					if assert.Equal(t, im.At(3, 3), color.NRGBAModel.Convert(ref.At(3, 3))) {
+						references.Add(1)
+					}
+				}
+			}
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"data": []any{map[string]any{"b64_json": base64.StdEncoding.EncodeToString(pic.Bytes())}}, "usage": map[string]any{"input_tokens": 10, "output_tokens": 10}})
 	})
@@ -187,7 +205,28 @@ func TestCharacterTools(t *testing.T) {
 	res = e.call(main, ToolDraftCharacter, `{"named":"某某","agreed":true,"briefs":[{"label":"原创","look":"an original fox"}]}`, true)
 	require.False(t, res.IsError, res.Text)
 
-	refuse = true
+	// 上传绑定之前不可用，绑定后本对话与已共享的参考图都可以画。
+	draft := func(f library.File) threads.HostToolResult {
+		return e.call(main, ToolDraftCharacter, `{"briefs":[{"label":"单车","look":"a violet bicycle"}],"reference":"`+library.SandboxPath(f)+`"}`, true)
+	}
+	own, err := files.Upload(e.ctx, "my.png", main.ID, bytes.NewReader(pic.Bytes()))
+	require.NoError(t, err)
+	assert.Equal(t, CodeNotFound, errCodeOf(t, draft(own)))
+	require.NoError(t, files.Bind(e.ctx, main.ID, []string{own.ID}))
+	foreign, err := files.Put(e.ctx, library.PutParams{Name: "other.png", ThreadID: other.ID, Source: library.SourceAssistant, R: bytes.NewReader(pic.Bytes())})
+	require.NoError(t, err)
+	assert.Equal(t, CodeNotFound, errCodeOf(t, draft(foreign)))
+	require.NoError(t, files.SetScope(e.ctx, foreign.ID, library.ScopeShared))
+	foreign.Scope = library.ScopeShared
+	for _, f := range []library.File{own, foreign} {
+		before := references.Load()
+		got := draft(f)
+		require.False(t, got.IsError, got.Text)
+		assert.Len(t, got.Images, 1)
+		assert.Equal(t, before+1, references.Load(), "绘图请求带上了参考图")
+	}
+
+	refuse.Store(true)
 	res = e.call(main, ToolDraftCharacter, `{"briefs":[{"label":"某某","look":"that famous character"}]}`, true)
 	assert.Equal(t, charmaker.CodeRefused, errCodeOf(t, res))
 	assert.Contains(t, res.Text, "offer an original character instead")
