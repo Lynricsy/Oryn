@@ -127,6 +127,43 @@ func TestAttachMultilineHistory(t *testing.T) {
 	assert.Equal(t, "[assistant] build:\n\tgo build [2J \n", r.out.String())
 }
 
+func TestAttachAdjacentTextBlocks(t *testing.T) {
+	out := newSyncBuf()
+	a := newAttacher(attachOpts{tty: true, out: out})
+	a.backfilled = true
+	for _, f := range []string{
+		`{"type":"message_start","message":{"role":"assistant"}}`,
+		`{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"示例："}}`,
+		`{"type":"message_update","assistantMessageEvent":{"type":"text_end"}}`,
+		`{"type":"message_update","assistantMessageEvent":{"type":"text_start"}}`,
+		"{\"type\":\"message_update\",\"assistantMessageEvent\":{\"type\":\"text_delta\",\"delta\":\"\\n```go\\n\\tprintln(42)\\n```\"}}",
+		`{"type":"message_update","assistantMessageEvent":{"type":"text_end"}}`,
+		`{"type":"message_end","messageId":"m"}`,
+	} {
+		a.frame(json.RawMessage(f))
+	}
+	assert.Equal(t, "[assistant] 示例：\n```go\n\tprintln(42)\n```\n", out.String())
+}
+
+func TestAttachBtwArrivesAfterTextEnd(t *testing.T) {
+	out := newSyncBuf()
+	a := newAttacher(attachOpts{tty: true, out: out})
+	a.backfilled = true
+	a.frame(json.RawMessage(`{"type":"message_start","message":{"role":"assistant"}}`))
+	a.frame(json.RawMessage(`{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"检查中"}}`))
+	a.frame(json.RawMessage(`{"type":"message_update","assistantMessageEvent":{"type":"text_end"}}`))
+	assert.Equal(t, "[assistant] 检查中", out.String())
+	a.frame(json.RawMessage(`{"type":"btw_record","record":{"id":"a","question":"进度？","status":"running"}}`))
+	a.frame(json.RawMessage(`{"type":"btw_delta","recordId":"a","delta":"过半"}`))
+	want := "[assistant] 检查中\n[旁问 1] 问：进度？\n[旁问 1] 过半"
+	assert.Equal(t, want, out.String())
+	a.frame(json.RawMessage(`{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"下一步"}}`))
+	a.frame(json.RawMessage(`{"type":"btw_delta","recordId":"a","delta":"了"}`))
+	assert.Equal(t, want+"\n[assistant] 下一步", out.String(), "下一块正文未结束，旁问继续等待")
+	a.frame(json.RawMessage(`{"type":"message_update","assistantMessageEvent":{"type":"text_end"}}`))
+	assert.Equal(t, want+"\n[assistant] 下一步\n[旁问 1] 了", out.String())
+}
+
 func TestAttachBtwFlushAtTextEndBeforeTool(t *testing.T) {
 	out := newSyncBuf()
 	a := newAttacher(attachOpts{tty: true, out: out})

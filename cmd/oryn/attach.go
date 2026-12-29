@@ -90,7 +90,7 @@ type attacher struct {
 	line       string // 当前未换行的输出前缀
 	lastPrefix string // 连续输出的来源，正文里的换行不打断它
 	pendingCR  bool   // 增量末尾的回车可能与下一段的换行组成 CRLF
-	mainEndsLF bool   // 正文自带末尾换行时，仍保留原来的消息分隔换行
+	textEnded  bool   // 主任务文本块已结束，工具阶段到来的旁问不用等下一次换行
 	btw        map[string]*btwAnswer
 	btwQueue   []*btwAnswer // 主任务行中暂存，按首次待打印的顺序刷出
 	btwSeq     int
@@ -706,13 +706,14 @@ func (a *attacher) frame(raw json.RawMessage) {
 		switch f.Event.Type {
 		case "text_delta":
 			if f.Event.Delta != "" {
+				a.textEnded = false
 				a.writeDelta(assistantPrefix, f.Event.Delta)
-				a.mainEndsLF = strings.HasSuffix(f.Event.Delta, "\n")
 				a.streamed = true
 			}
 		case "text_end":
-			// 工具参数可能还要流很久，不能等到 message_end 才放行旁问。
-			if a.line == assistantPrefix {
+			// 块边界不是换行；只有实际插入旁问时才结束主行。
+			a.textEnded = true
+			if a.line == assistantPrefix && len(a.btwQueue) > 0 {
 				a.finishLine()
 				a.flushBtw()
 			}
@@ -722,7 +723,7 @@ func (a *attacher) frame(raw json.RawMessage) {
 			a.ended[f.MessageID] = a.streaming && a.streamed
 		}
 		if a.lastPrefix == assistantPrefix {
-			if a.mainEndsLF {
+			if a.line == "" { // 正文自带末尾换行，仍保留原来的消息分隔换行
 				fmt.Fprintln(a.o.out)
 			}
 			a.endLine()

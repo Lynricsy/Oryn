@@ -97,7 +97,7 @@ func (a *attacher) btwFrame(raw json.RawMessage) {
 
 // 主任务优先。每条旁问只入队一次，后续增量和结束状态直接累积在同一条记录上。
 func (a *attacher) showBtw(b *btwAnswer) {
-	if a.line == assistantPrefix {
+	if a.line == assistantPrefix && !a.textEnded {
 		if !b.queued {
 			b.queued = true
 			a.btwQueue = append(a.btwQueue, b)
