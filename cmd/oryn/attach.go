@@ -85,13 +85,16 @@ type attacher struct {
 	ended    map[string]bool // messageId → 文本是否已流式打印：见过 message_end、还没收到提交帧
 	awaiting map[string]bool // entryId → 同上：提交帧已到、条目还没入库
 
-	streaming bool   // 本次附着后见过 message_start 的在途 assistant 消息
-	streamed  bool   // 这条主消息已经打印过文本，换行或切换到旁问不影响去重
-	line      string // 当前未换行的输出前缀
-	btw       map[string]*btwAnswer
-	btwQueue  []*btwAnswer // 主任务行中暂存，按首次待打印的顺序刷出
-	btwSeq    int
-	questions map[string]string // 尚未收到应答的 ? 命令 id → 问题
+	streaming  bool   // 本次附着后见过 message_start 的在途 assistant 消息
+	streamed   bool   // 这条主消息已经打印过文本，换行或切换到旁问不影响去重
+	line       string // 当前未换行的输出前缀
+	lastPrefix string // 连续输出的来源，正文里的换行不打断它
+	pendingCR  bool   // 增量末尾的回车可能与下一段的换行组成 CRLF
+	mainEndsLF bool   // 正文自带末尾换行时，仍保留原来的消息分隔换行
+	btw        map[string]*btwAnswer
+	btwQueue   []*btwAnswer // 主任务行中暂存，按首次待打印的顺序刷出
+	btwSeq     int
+	questions  map[string]string // 尚未收到应答的 ? 命令 id → 问题
 
 	pending    map[string]attachAsk // 未决的待答请求
 	pendOrder  []string
@@ -584,6 +587,9 @@ func (a *attacher) printEntry(e transcript.Entry, streamed bool) {
 	if streamed && len(lines) > 0 && strings.HasPrefix(lines[0], "[assistant] ") {
 		lines = lines[1:]
 	}
+	if len(lines) == 0 {
+		return
+	}
 	a.endLine()
 	for _, l := range lines {
 		fmt.Fprintln(a.o.out, attachText(l))
@@ -694,15 +700,31 @@ func (a *attacher) frame(raw json.RawMessage) {
 		a.streaming = assistant && a.backfilled && a.o.tty && !a.o.json
 		a.streamed = false
 	case "message_update":
-		if a.streaming && f.Event != nil && f.Event.Type == "text_delta" && f.Event.Delta != "" {
-			a.writeDelta(assistantPrefix, f.Event.Delta)
-			a.streamed = true
+		if !a.streaming || f.Event == nil {
+			return
+		}
+		switch f.Event.Type {
+		case "text_delta":
+			if f.Event.Delta != "" {
+				a.writeDelta(assistantPrefix, f.Event.Delta)
+				a.mainEndsLF = strings.HasSuffix(f.Event.Delta, "\n")
+				a.streamed = true
+			}
+		case "text_end":
+			// 工具参数可能还要流很久，不能等到 message_end 才放行旁问。
+			if a.line == assistantPrefix {
+				a.finishLine()
+				a.flushBtw()
+			}
 		}
 	case "message_end":
 		if f.MessageID != "" {
 			a.ended[f.MessageID] = a.streaming && a.streamed
 		}
-		if a.line == assistantPrefix {
+		if a.lastPrefix == assistantPrefix {
+			if a.mainEndsLF {
+				fmt.Fprintln(a.o.out)
+			}
 			a.endLine()
 		}
 		a.streaming = false
@@ -888,8 +910,9 @@ func planAnswer(p planProposal, line string) (frame map[string]any, hint string)
 }
 
 func attachText(s string) string {
+	s = strings.ReplaceAll(s, "\r\n", "\n")
 	return strings.Map(func(r rune) rune {
-		if r != '\n' && isTermControl(r) {
+		if r != '\n' && r != '\t' && isTermControl(r) {
 			return ' '
 		}
 		return r
@@ -899,15 +922,21 @@ func attachText(s string) string {
 const assistantPrefix = "[assistant] "
 
 func (a *attacher) writeDelta(prefix, text string) {
-	if a.line != prefix {
+	if a.lastPrefix != prefix {
 		a.endLine()
 	}
+	if a.pendingCR && !strings.HasPrefix(text, "\n") {
+		fmt.Fprint(a.o.out, " ")
+	}
+	text, cr := strings.CutSuffix(text, "\r")
 	for part := range strings.Lines(attachText(text)) {
-		if a.line == "" {
+		if a.lastPrefix != prefix {
+			a.finishLine()
 			fmt.Fprint(a.o.out, prefix)
-			a.line = prefix
+			a.lastPrefix = prefix
 		}
 		fmt.Fprint(a.o.out, part)
+		a.line = prefix
 		if strings.HasSuffix(part, "\n") {
 			a.line = ""
 			if prefix == assistantPrefix {
@@ -915,17 +944,26 @@ func (a *attacher) writeDelta(prefix, text string) {
 			}
 		}
 	}
+	a.pendingCR = cr
 }
 
-func (a *attacher) endLine() {
+// finishLine 结束当前行。没有别的输出插入时，同一消息的下一段沿用原来的前缀。
+func (a *attacher) finishLine() {
+	a.pendingCR = false
 	if a.line != "" {
 		fmt.Fprintln(a.o.out)
-		main := a.line == assistantPrefix
 		a.line = ""
-		if main {
-			a.flushBtw()
-		}
 	}
+}
+
+// endLine 切换到其他输出，恢复流式文本时重新标注来源。
+func (a *attacher) endLine() {
+	if a.line == assistantPrefix {
+		a.finishLine()
+		a.flushBtw()
+	}
+	a.finishLine()
+	a.lastPrefix = ""
 }
 
 // ---- 输入 ----

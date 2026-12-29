@@ -129,12 +129,11 @@ func (a *attacher) showBtw(b *btwAnswer) {
 	}
 }
 
-// 只在主任务已换行或结束时调用；返回时不留半行，下一段主任务可直接写。
+// 只在主任务已换行或结束时调用。最后一条旁问若仍在流式输出，留在原行继续写。
 func (a *attacher) flushBtw() {
 	for _, b := range a.btwQueue {
 		b.queued = false
 		a.showBtw(b)
-		a.endLine()
 	}
 	clear(a.btwQueue)
 	a.btwQueue = a.btwQueue[:0]

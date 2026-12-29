@@ -51,6 +51,100 @@ func TestAttachBtwStreamsBetweenMainDeltas(t *testing.T) {
 	assert.Equal(t, want+"[旁问 1] ，还\n[assistant] 继续核对\n[旁问 1] 差一点。\n", out.String())
 }
 
+func TestAttachMultilineCode(t *testing.T) {
+	const code = "示例：\n\n```go\nfunc f() {\n\tprintln(42)\n}\n```"
+	for _, tc := range []struct {
+		name  string
+		parts []string
+	}{
+		{"段内", []string{code}},
+		{"正文末尾换行", []string{code, "\n"}},
+		{"末尾", []string{"示例：\n", "\n```go\n", "func f() {\n", "\tprintln(42)\n}\n```"}},
+		{"开头", []string{"示例：", "\n\n```go", "\nfunc f() {", "\n\tprintln(42)", "\n}\n```"}},
+		{"跨增量回车换行", []string{"示例：\r", "\n\r\n```go\r", "\nfunc f() {\r\n\tprintln(42)\r", "\n}\r\n```"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out := newSyncBuf()
+			a := newAttacher(attachOpts{tty: true, out: out})
+			a.backfilled = true
+			a.frame(json.RawMessage(`{"type":"message_start","message":{"role":"assistant"}}`))
+			for _, part := range tc.parts {
+				raw, err := json.Marshal(map[string]any{"type": "message_update", "assistantMessageEvent": map[string]any{"type": "text_delta", "delta": part}})
+				require.NoError(t, err)
+				a.frame(raw)
+			}
+			a.frame(json.RawMessage(`{"type":"message_update","assistantMessageEvent":{"type":"text_end"}}`))
+			a.frame(json.RawMessage(`{"type":"message_end","messageId":"m"}`))
+			want := "[assistant] " + code + "\n"
+			if tc.name == "正文末尾换行" {
+				want += "\n"
+			}
+			assert.Equal(t, want, out.String())
+		})
+	}
+}
+
+func TestAttachMultilineAfterBtw(t *testing.T) {
+	out := newSyncBuf()
+	a := newAttacher(attachOpts{tty: true, out: out})
+	a.backfilled = true
+	for _, f := range []string{
+		`{"type":"message_start","message":{"role":"assistant"}}`,
+		`{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"第一行\n第二"}}`,
+		`{"type":"btw_record","record":{"id":"a","question":"例子？","status":"running"}}`,
+		`{"type":"btw_delta","recordId":"a","delta":"示例：\r"}`,
+		`{"type":"btw_delta","recordId":"a","delta":"\n\tmake\n"}`,
+		`{"type":"btw_record","record":{"id":"a","status":"complete","answer":"示例：\r\n\tmake\n\tgo test"}}`,
+		`{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"行\n第三行\n\n第四"}}`,
+		`{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"行\n第五行"}}`,
+		`{"type":"message_end","messageId":"m"}`,
+	} {
+		a.frame(json.RawMessage(f))
+	}
+	assert.Equal(t, "[assistant] 第一行\n第二行\n[旁问 1] 问：例子？\n[旁问 1] 示例：\n\tmake\n\tgo test\n[assistant] 第三行\n\n第四行\n第五行\n", out.String())
+}
+
+func TestAttachMultilineBtwAcrossDeltas(t *testing.T) {
+	out := newSyncBuf()
+	a := newAttacher(attachOpts{out: out})
+	a.frame(json.RawMessage(`{"type":"btw_record","record":{"id":"a","question":"命令？","status":"running"}}`))
+	a.frame(json.RawMessage(`{"type":"btw_delta","recordId":"a","delta":"build:\r"}`))
+	a.frame(json.RawMessage(`{"type":"btw_delta","recordId":"a","delta":"\n\tgo build\n"}`))
+	a.frame(json.RawMessage(`{"type":"btw_delta","recordId":"a","delta":"\tgo test"}`))
+	assert.Equal(t, "[旁问 1] 问：命令？\n[旁问 1] build:\n\tgo build\n\tgo test", out.String())
+}
+
+func TestAttachMultilineHistory(t *testing.T) {
+	ws := newFakeWS(t)
+	r := startAttach(t, ws, attachOpts{tail: 1, exitOnIdle: true}, false)
+	c := ws.accept()
+	c.expectSub()
+	c.send(snapshot("working", 1, nil))
+	c.send(entries(1, msgEntry(1, "a1", "", "assistant", "build:\r\n\tgo build\x1b[2J\u009b", 1, nil)))
+	c.send(patch("idle"))
+	_, err := r.wait(t)
+	require.NoError(t, err)
+	assert.Equal(t, "[assistant] build:\n\tgo build [2J \n", r.out.String())
+}
+
+func TestAttachBtwFlushAtTextEndBeforeTool(t *testing.T) {
+	out := newSyncBuf()
+	a := newAttacher(attachOpts{tty: true, out: out})
+	a.backfilled = true
+	a.frame(json.RawMessage(`{"type":"message_start","message":{"role":"assistant"}}`))
+	a.frame(json.RawMessage(`{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"开始检查。"}}`))
+	a.frame(json.RawMessage(`{"type":"btw_record","record":{"id":"a","status":"running","question":"进度？"}}`))
+	a.frame(json.RawMessage(`{"type":"btw_delta","recordId":"a","delta":"已过半"}`))
+	assert.Equal(t, "[assistant] 开始检查。", out.String())
+
+	a.frame(json.RawMessage(`{"type":"message_update","assistantMessageEvent":{"type":"text_end","content":"开始检查。"}}`))
+	want := "[assistant] 开始检查。\n[旁问 1] 问：进度？\n[旁问 1] 已过半"
+	assert.Equal(t, want, out.String(), "文本段结束就显示已攒的回答，不等 message_end")
+	a.frame(json.RawMessage(`{"type":"message_update","assistantMessageEvent":{"type":"toolcall_start"}}`))
+	a.frame(json.RawMessage(`{"type":"btw_delta","recordId":"a","delta":"还剩两项"}`))
+	assert.Equal(t, want+"还剩两项", out.String(), "工具阶段的增量立即显示，连续旁问不重复标号")
+}
+
 func TestAttachBtwFlushOnExit(t *testing.T) {
 	for _, stop := range []string{"退出", "断线", "回合结束"} {
 		t.Run(stop, func(t *testing.T) {
@@ -127,7 +221,7 @@ func TestAttachBtwPipeAndStatus(t *testing.T) {
 	assert.NotContains(t, s, "不要重复")
 	assert.NotContains(t, s, "\x1b")
 	assert.Equal(t, -1, strings.IndexFunc(strings.ReplaceAll(s, "\n", ""), isTermControl))
-	assert.Contains(t, s, "[旁问 1] 首 行\n[旁问 1] 次 行\n[旁问 1] 已取消")
+	assert.Contains(t, s, "[旁问 1] 首 行\n次 行\n[旁问 1] 已取消")
 	assert.Contains(t, s, "[旁问 2] 失败：超时")
 	assert.Contains(t, s, "[旁问 3] 已中断")
 	assert.Equal(t, 1, strings.Count(s, "[旁问 4] 仅终帧"))
