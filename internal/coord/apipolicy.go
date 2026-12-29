@@ -189,6 +189,7 @@ func buildAPIPolicy() map[string]opPolicy {
 		"putProjectLink")
 	set("projects", opWrite, opPolicy{BodyDigest: digestAgentConfigBatch}, "applyProjectAgentConfigBatch")
 	set("projects", opWrite, opPolicy{
+		OwnerOnly: []string{"confirmRepoId"},
 		// M38：untrustedCredentials 放宽不可信线程（访问令牌、webhook）的凭据边界，同门禁一样要主人在场；
 		// agentAutoResume（issue #9）决定有副作用的工具会不会在崩溃后被自动重来，同全局开关一样要确认
 		ConfirmWhen: func(body map[string]any, _ url.Values) bool {

@@ -10,6 +10,7 @@ var apiArgNames = []apiArgName{
 	{"description", "简介", "Description"},
 	{"enabled", "启用", "Enabled"},
 	{"repoUrl", "仓库地址", "Repository URL"},
+	{"confirmRepoId", "确认选择的仓库编号", "Selected repository ID"},
 	{"baseBranch", "基线分支", "Base branch"},
 	{"defaultProvider", "默认节点", "Default node"},
 	{"defaultOrbType", "默认 orb 类型", "Default orb type"},
