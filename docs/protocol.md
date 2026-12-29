@@ -4985,7 +4985,7 @@ Bot 主线右栏时间线的每条是一个回合（以 user 消息或会话分�
 |`POST /api/v1/character-jobs/{jobId}/cancel`|`cancelCharacterJob`|deny（用 `character_job`）|停下，已经花的照记；已经做完或停了 → 409 `wrong_state`|
 
 - 宿主工具（只给全局助手与 Bot）：`draft_character` 出一到三张草稿；`make_character` 把选中的一张拆成图层、检查、装成角色；`change_character` 只重画点名的图层，存成新的一版；`character_job` 看成品、重画、收下或停下；`list_made_characters` 列出做过的；`import_character` 从 Bot 读得到的资料库文件导入一个现成的角色包，只新增、不覆盖，换上仍走 `update_profile` 的 `avatarCharacter`，所以只能换自己的。`make_character` 与 `change_character` 的调用本身是一张卡片，结果 `details.characterJob` 是任务 id，投递规则同视图。
-- `draft_character.named` 是主人点名的现成角色或真人。填了而没有 `agreed` → `ask_owner_first`，不出图：先说明做不了，由主人选了原创的再画。图片服务拒绝时 → `refused`。
+- 图片服务拒绝时 → `refused`。
 - 出图直接调 `modelRoles.image` 指的图片接口（`openai-images`），全站同时最多 8 张，先来先画。每层最多画 3 次，还不行就停在 `stuck`，由 Bot 问主人。
 - 装好后停在 `checking`，给 Bot 送一条自动消息让它自己看一眼；10 分钟没有回话就照现在的样子收进角色库。重启后从停下的地方接着做，画好的不重画。
 - 每次出图记一行用量（`purpose = "character"`，`entry_seq` 为负，重建用量时保留）；没有标价的金额记 0，没拿到结果的 `stop_reason` 是 `unknown`。
