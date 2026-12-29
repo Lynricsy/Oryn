@@ -127,7 +127,7 @@ func (s *Service) sendToMany(ctx context.Context, c toolCtx, a sendMessageArgs) 
 	bodies := make([]string, len(a.Threads))
 	fail := func(i int, err error) {
 		audit(a.Threads[i].ThreadID, bodies[i], err)
-		results[i] = s.sendFailure(ctx, c, a.Threads[i].ThreadID, err)
+		results[i].Status, results[i].Error = s.threadFailure(ctx, c, a.Threads[i].ThreadID, err)
 	}
 	for i, t := range a.Threads {
 		results[i].ThreadID, bodies[i] = t.ThreadID, a.Message
@@ -217,13 +217,13 @@ func withResults(err error, results []sendResult) error {
 	return errf(errCode(err), "%s\n%s", errMessage(err), jsonText(resultsBody(results)))
 }
 
-// sendFailure 是一条没发出去的结果；给 Space 协调者的原因同单发一样先脱敏。
-func (s *Service) sendFailure(ctx context.Context, c toolCtx, threadID string, err error) sendResult {
+// threadFailure 返回批量操作中一条线程的错误码和原因；给 Space 协调者的原因同单条一样先脱敏。
+func (s *Service) threadFailure(ctx context.Context, c toolCtx, threadID string, err error) (string, string) {
 	r := failResult(err)
 	if c.inSpace() {
 		c.Args, _ = json.Marshal(sendTarget{ThreadID: threadID})
 		r = s.redactToolError(ctx, c, r)
 	}
 	code, msg, _ := strings.Cut(r.Text, ": ")
-	return sendResult{ThreadID: threadID, Status: code, Error: msg}
+	return code, msg
 }
