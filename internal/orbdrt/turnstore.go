@@ -166,6 +166,8 @@ type snapshotTurn struct {
 	From string `json:"from,omitempty"`
 	// Resumed 只见于旧记录：收尾之后又动过手而没有重开，End 之后的改动没有记下来，首尾两棵树说不全这一轮
 	Resumed bool `json:"resumed,omitempty"`
+	// Segment 与扩展在放行工具前写在仓库外的段号配对。上一段即使留下了完整的引用，也不能撤。
+	Segment string `json:"segment,omitempty"`
 }
 
 type snapshotIndex struct {
@@ -274,18 +276,25 @@ func (r *Runtime) saveSnapshot(ctx context.Context, top, turn, phase, tree, reas
 		s.Reason = "misaligned"
 	case phase == "start":
 		s.Start, s.Mark = tree, note.head
+		s.Thread, s.Segment = note.thread, note.segment
 		if note.head != nil {
 			s.Base = note.head.Head
 		}
 		refs += "create " + prefix + "start " + tree + "\n"
 	case s.Start == "", phase == "end" && s.Prev != "" && s.From == "":
 		s.Reason = "incomplete"
-	case phase == "resume" && s.End != "": // 没有先重开
+	case phase == "resume" && (s.End != "" || s.Segment != note.previous || (s.Segment != "" && s.Thread != note.thread)):
+		// 上一次重开或确认可能根本没写进 Git。不能让下一次成功的重开跳过那一段。
 		s.Reason = "misaligned"
 	case phase == "resume":
+		if s.Segment != "" {
+			s.Segment = note.segment
+		}
 		if s.Prev != "" && s.From == "" {
 			s.From, s.Mark = tree, note.head
 		}
+	case s.Segment != "" && (s.Segment != note.segment || s.Thread != note.thread):
+		s.Reason = "misaligned"
 	case s.End != "":
 		if s.End == tree {
 			return nil
@@ -458,6 +467,18 @@ func joinSaved(a, b []string) []string {
 	return out
 }
 
+func (r *Runtime) segmentPath(thread, turn string) string {
+	return filepath.Join(r.home, ".oryn", "threads", thread, "turn-segments", turn)
+}
+
+func (r *Runtime) currentSegment(s *snapshotTurn) bool {
+	if !validSnapshotTurn(s.Thread) || !validSnapshotTurn(s.Segment) {
+		return false
+	}
+	data, err := os.ReadFile(r.segmentPath(s.Thread, s.Turn))
+	return err == nil && string(data) == s.Segment
+}
+
 func (r *Runtime) snapshotRange(ctx context.Context, top, turn string) (gitRange, string) {
 	if top == "" || !validSnapshotTurn(turn) {
 		return gitRange{}, "missing"
@@ -474,6 +495,8 @@ func (r *Runtime) snapshotRange(ctx context.Context, top, turn string) (gitRange
 		return gitRange{}, s.Reason
 	case s.End == "":
 		return gitRange{}, "incomplete"
+	case s.Segment != "" && !r.currentSegment(s):
+		return gitRange{}, "misaligned"
 	}
 	// 不从孤立引用重组一轮。一次读取两端，确认它们都是直接指向记录中对应树的引用。
 	prefix := snapshotPrefix + turn + "/"
