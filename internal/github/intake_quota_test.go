@@ -84,6 +84,17 @@ func TestIntakeQuota(t *testing.T) {
 }
 
 func TestIntakeDuplicate(t *testing.T) {
+	t.Run("首条提及不会再回流", func(t *testing.T) {
+		e := newTrustEnv(t)
+		e.trustRule(apigen.Mention)
+		ev := issueCommentEvent(7, false, "alice", "@oryn-bot go")
+		e.mustHandle("issue_comment", ev)
+		require.Len(t, e.ct.created(), 1)
+		e.restart()
+		e.s.emitRest(e.ctx, restGUID("issue_comment", "created", "acme/widgets", ev["comment"].(map[string]any)["id"], "2026-12-29T00:00:00Z"), "issue_comment", ev)
+		e.drain()
+		assert.Zero(t, e.pendingReplies())
+	})
 	for _, restFirst := range []bool{false, true} {
 		t.Run(map[bool]string{true: "轮询先到", false: "webhook先到"}[restFirst], func(t *testing.T) {
 			e := newListenEnv(t)
@@ -105,6 +116,25 @@ func TestIntakeDuplicate(t *testing.T) {
 			assert.Len(t, e.delivered(), 1)
 		})
 	}
+}
+
+func TestIntakeQuotaRestartBeforeReset(t *testing.T) {
+	e := newListenEnv(t)
+	e.exhaustFor(40 * time.Minute)
+	g := e.deliver("issue_comment", issueCommentEvent(12, true, "alice", "one"))
+	require.Error(t, e.s.ReplayDelivery(e.ctx, g))
+	e.permBroken("")
+	e.restart()
+	e.deliver("issue_comment", issueCommentEvent(12, true, "owner", "two"))
+	e.restart()
+	assert.Zero(t, e.outboxCount())
+	e.clock.Add(40 * time.Minute)
+	e.s.recoverPending(e.ctx)
+	e.drain()
+	items := eventOf(t, e.flushed()).Items
+	require.Len(t, items, 2)
+	assert.Equal(t, "one", items[0].Body)
+	assert.Equal(t, "two", items[1].Body)
 }
 
 func TestIntakeQuotaBounds(t *testing.T) {

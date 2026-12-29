@@ -840,6 +840,14 @@ func (s *Service) fire(ctx context.Context, ev triggerEvent, cands []db.GithubTr
 			}); err != nil {
 				return err
 			}
+			// 首条提及已经在开场消息里。和关联同一事务记入已知集合，另一来源迟到或重启重投时不再回流。
+			if ev.isMention() && ev.commentID != 0 {
+				if err := q.InsertGithubSeen(ctx, db.InsertGithubSeenParams{
+					ThreadID: threadID, RepoID: ev.repoID, Number: number, Key: commentKey(ev.commentID), Source: seenDelivered, SeenAt: at,
+				}); err != nil {
+					return err
+				}
+			}
 			return q.SetThreadIssueTask(ctx, db.SetThreadIssueTaskParams{
 				RuleID: &trig.ID, ReviewOnly: trig.Event == evPullOpened, DeadlineAt: deadline, RepoID: ev.repoID, Number: number,
 			})

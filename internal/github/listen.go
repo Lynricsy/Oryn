@@ -239,6 +239,8 @@ func (s *Service) onIssueComment(ctx context.Context, action string, body []byte
 	return s.listen(ctx, ev, tgt, "comment", ev.Issue, ev.Issue.isPull(), outboxItem{Body: ev.Comment.Body})
 }
 
+func commentKey(id int64) string { return fmt.Sprintf("comment:%d", id) }
+
 // listen 对一条评审 / 评论做准入，通过后写进回流队列。subject 是载荷里的 PR 或 issue。
 func (s *Service) listen(ctx context.Context, ev hookEvent, tgt listenTarget, kind string, subject *hookIssue, isPull bool, it outboxItem) (string, error) {
 	th, err := s.st.Q.GetThread(ctx, tgt.threadID)
@@ -270,6 +272,14 @@ func (s *Service) listen(ctx context.Context, ev hookEvent, tgt listenTarget, ki
 		outboxID = fmt.Sprintf("gho_%d_%s_%d", ev.Repository.ID, kind, id)
 		if exists, err := s.st.Q.GithubOutboxExists(ctx, outboxID); err != nil || exists {
 			return "ignored:duplicate", err
+		}
+		if kind == "comment" {
+			known, err := s.st.Q.ListGithubSeenKeys(ctx, db.ListGithubSeenKeysParams{
+				ThreadID: tgt.threadID, RepoID: ev.Repository.ID, Number: subject.Number, Keys: []string{commentKey(id)},
+			})
+			if err != nil || len(known) != 0 {
+				return "ignored:duplicate", err
+			}
 		}
 	} else {
 		outboxID = ids.New("gho")
