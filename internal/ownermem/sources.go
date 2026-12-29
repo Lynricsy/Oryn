@@ -50,65 +50,48 @@ func (s *Service) Sources(ctx context.Context, p apigen.ListOwnerMemorySourcesPa
 func (s *Service) ForgetSource(ctx context.Context, threadID string) (apigen.MemoryForgetResult, error) {
 	_, release := s.lockSource(threadID, true)
 	defer release()
-	src, err := s.cfg.Q.GetOwnerMemorySource(ctx, threadID)
-	if errors.Is(err, errNoRows) {
-		return apigen.MemoryForgetResult{}, errNotFound("这个对话或线程没有写入助手记忆")
-	}
-	if err != nil {
-		return apigen.MemoryForgetResult{}, err
-	}
 	b, err := s.bank(ctx)
 	if err != nil {
 		return apigen.MemoryForgetResult{}, err
 	}
 	var out apigen.MemoryForgetResult
-	t, err := s.cfg.Q.GetThread(ctx, threadID)
-	if errors.Is(err, errNoRows) {
-		out, err = s.deleteChunksLocked(ctx, b, threadID)
-		if err == nil {
-			err = s.cfg.Q.DeleteOwnerMemorySource(ctx, threadID)
-		}
-		return out, err
-	}
-	if err != nil {
-		return out, err
-	}
-	p, err := readProgress(src.Progress)
-	if err != nil {
-		return out, err
-	}
-	p.Forgot, p.CleanFrom, p.Restore = t.LastSeq+1, 1, false
-	if err := s.collectForgottenIDs(ctx, threadID, &p); err != nil {
-		return out, err
-	}
-	// 先保存界限再删块，清理和重新登记之间也不能让旧话重新通过核对。
-	if err := s.storeProgress(ctx, threadID, p.advance(0, "", nil, nil)); err != nil {
-		return out, err
-	}
+	var t db.Thread
+	var src db.OwnerMemorySource
 	now := s.cfg.Now().UnixMilli()
-	if src.Kind == string(apigen.OwnerMemorySourceThread) {
-		if _, err := s.cfg.Memory.ExcludeThread(ctx, threadID); err != nil {
-			return out, err
+	err = s.cfg.Tx(ctx, func(q *db.Queries) error {
+		var err error
+		src, err = q.GetOwnerMemorySource(ctx, threadID)
+		if errors.Is(err, errNoRows) {
+			return errNotFound("这个对话或线程没有写入助手记忆")
 		}
-		forks, err := s.cfg.Q.ListMemoryForks(ctx, db.ListMemoryForksParams{ThreadID: threadID, IncludeMarked: 1})
 		if err != nil {
-			return out, err
+			return err
 		}
-		for _, id := range forks {
-			if id == threadID {
-				continue
-			}
-			_, unlock := s.lockSource(id, true)
-			err := s.cfg.Q.InheritOwnerMemoryBoundary(ctx, db.InheritOwnerMemoryBoundaryParams{Source: threadID, Fork: id, Now: now})
-			unlock()
-			if err != nil {
-				return out, err
-			}
+		t, err = q.GetThread(ctx, threadID)
+		if errors.Is(err, errNoRows) {
+			return nil // 已删线程只清理残留文档
 		}
+		if err != nil {
+			return err
+		}
+		p, err := readProgress(src.Progress)
+		if err != nil {
+			return err
+		}
+		src.UpdatedAt = now
+		p = p.advance(0, "", nil, nil)
+		p.Forgot, p.CleanFrom, p.Restore = t.LastSeq+1, 1, false
+		return saveBoundaryTx(ctx, q, &src, &p, true)
+	})
+	if err != nil {
+		return out, err
 	}
 	out, err = s.deleteChunksLocked(ctx, b, threadID)
 	if err != nil {
 		return out, err
+	}
+	if t.ID == "" {
+		return out, s.cfg.Q.DeleteOwnerMemorySource(ctx, threadID)
 	}
 	s.record(ctx, actorOf(ctx, ByOwner), s.forgetChange(ctx, threadID, out))
 	if err := s.cfg.Q.MarkOwnerMemorySourceRetained(ctx, db.MarkOwnerMemorySourceRetainedParams{

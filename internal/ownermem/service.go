@@ -15,6 +15,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/memory"
 	"github.com/Lynricsy/Oryn/internal/secrets"
+	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
@@ -23,7 +24,7 @@ const BankID = "oryn-owner"
 
 // Config 是主人记忆服务的依赖。
 type Config struct {
-	Q      *db.Queries
+	*store.Store
 	Box    *secrets.Box
 	Memory *memory.Service
 	// Redact 对写入与工具输出的文本做密钥脱敏（share.(*Service).RedactText）；nil 时不脱敏。

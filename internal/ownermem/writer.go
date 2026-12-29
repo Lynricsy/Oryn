@@ -58,6 +58,8 @@ var (
 // errSourceForgotten 表示写入开始前或进行中，同一来源被排除或遗忘：写入放弃，不算失败。
 var errSourceForgotten = errors.New("来源已被排除或遗忘")
 
+var errInheritanceChanged = fmt.Errorf("副本继承的遗忘界限已变: %w", errSourceForgotten)
+
 // errMoreWork 表示这一轮因预算只写入了一部分（进度已记下）：来源仍到期，下一轮接着写，不算失败。
 var errMoreWork = errors.New("超出单次预算，下一轮继续")
 
@@ -200,7 +202,7 @@ func (s *Service) markFailed(ctx context.Context, threadID, kind string, cause e
 
 // retainThread 写入一个来源：构造块、只 retain 哈希变了的块、删除多出的块，最后记下已写入时的线程版本。
 // 持有来源的门；等门期间来源可能已被排除或遗忘，拿到门后重新确认仍需写入。
-func (s *Service) retainThread(ctx context.Context, b *memory.Bank, threadID string) error {
+func (s *Service) retainThread(ctx context.Context, b *memory.Bank, threadID string) (result error) {
 	g, release := s.lockSource(threadID, false)
 	defer release()
 	t, err := s.cfg.Q.GetThread(ctx, threadID)
@@ -240,10 +242,18 @@ func (s *Service) retainThread(ctx context.Context, b *memory.Bank, threadID str
 	}
 	redact := s.redact(ctx)
 	head := headContext(meta, redact)
-	p, err := s.progressWithIDs(ctx, src)
+	p, err := s.progressWithIDs(ctx, &src)
 	if err != nil {
 		return err
 	}
+	// 祖先可以在本次写入途中更新副本。已发出的请求不能撤回，丢弃旧进度并清掉已登记的块。
+	defer func() {
+		if errors.Is(result, errInheritanceChanged) {
+			if _, err := s.deleteChunksLocked(ctx, b, threadID); err != nil {
+				result = err
+			}
+		}
+	}()
 	// 能进写入循环说明所有排除均已解除。确认恢复只解除本线程的水位。
 	p.applyRestore()
 	branch, err := s.branchHeads(ctx, t, p)
@@ -256,7 +266,7 @@ func (s *Service) retainThread(ctx context.Context, b *memory.Bank, threadID str
 		for _, o := range old {
 			p.CleanFrom = max(p.CleanFrom, o.SeqTo+1)
 		}
-		if err := s.storeProgress(ctx, threadID, p); err != nil {
+		if err := s.commitProgress(ctx, &src, p, nil); err != nil {
 			return err
 		}
 	}
@@ -290,7 +300,13 @@ func (s *Service) retainThread(ctx context.Context, b *memory.Bank, threadID str
 			return err
 		}
 	}
-	if err := s.retain(ctx, b, g, changed, func(done []Chunk) error {
+	before := func() error {
+		if g.forgets.Load() > 0 {
+			return errSourceForgotten
+		}
+		return checkInheritance(ctx, s.cfg.Q, &src)
+	}
+	if err := s.retain(ctx, b, before, changed, func(done []Chunk) error {
 		nowMs := s.cfg.Now().UnixMilli()
 		for _, c := range done {
 			if err := s.putChunk(ctx, threadID, c, c.Hash, nowMs); err != nil {
@@ -303,7 +319,7 @@ func (s *Service) retainThread(ctx context.Context, b *memory.Bank, threadID str
 	}
 	if next != nil {
 		// 只写了已定稿的块：记下进度，来源仍到期（不记已写入的线程版本），下一轮从 next 接着做
-		if err := s.storeProgress(ctx, threadID, p.advance(t.TranscriptRev, head, branch, next)); err != nil {
+		if err := s.commitProgress(ctx, &src, p.advance(t.TranscriptRev, head, branch, next), nil); err != nil {
 			return err
 		}
 		return errMoreWork
@@ -336,11 +352,8 @@ func (s *Service) retainThread(ctx context.Context, b *memory.Bank, threadID str
 	if len(chunks) > 0 {
 		open = &chunks[firstOpen(chunks)]
 	}
-	if err := s.storeProgress(ctx, threadID, p.advance(t.TranscriptRev, head, branch, open)); err != nil {
-		return err
-	}
 	// 记下读转录之前的线程版本：读的过程中有新消息时，下一轮仍会到期
-	return s.cfg.Q.MarkOwnerMemorySourceRetained(ctx, db.MarkOwnerMemorySourceRetainedParams{
+	return s.commitProgress(ctx, &src, p.advance(t.TranscriptRev, head, branch, open), &db.MarkOwnerMemorySourceRetainedParams{
 		ThreadID: threadID, Kind: kind, LastMessageAt: t.LastMessageAt, TranscriptRev: t.TranscriptRev,
 		Chunks: int64(total), Now: &nowMs,
 	})
@@ -426,19 +439,51 @@ func (p progress) advance(rev int64, head string, branch []transcript.Entry, nex
 	return p
 }
 
-func (s *Service) storeProgress(ctx context.Context, threadID string, p progress) error {
-	return s.storeProgressAt(ctx, threadID, p, s.cfg.Now().UnixMilli())
+// 持门期间只有工作线程可能被祖先更新进度。比较整份进度，不依赖时间戳的精度。
+func checkInheritance(ctx context.Context, q *db.Queries, src *db.OwnerMemorySource) error {
+	if src.Kind != SourceThread {
+		return nil
+	}
+	current, err := q.GetOwnerMemorySource(ctx, src.ThreadID)
+	if err != nil {
+		return err
+	}
+	if !sameProgress(current.Progress, src.Progress) {
+		return errInheritanceChanged
+	}
+	return nil
+}
+
+func sameProgress(a, b *string) bool {
+	return a == b || a != nil && b != nil && *a == *b
+}
+
+// 核对继承界限与提交进度、线程版本必须在同一事务里。远端请求始终在事务之外。
+func (s *Service) commitProgress(ctx context.Context, src *db.OwnerMemorySource, p progress, final *db.MarkOwnerMemorySourceRetainedParams) error {
+	return s.cfg.Tx(ctx, func(q *db.Queries) error {
+		if err := checkInheritance(ctx, q, src); err != nil {
+			return err
+		}
+		src.UpdatedAt = s.cfg.Now().UnixMilli()
+		if err := saveProgressTx(ctx, q, src, p); err != nil {
+			return err
+		}
+		if final != nil {
+			return q.MarkOwnerMemorySourceRetained(ctx, *final)
+		}
+		return nil
+	})
 }
 
 // 升级仅补标识，沿用原时间，避免把旧来源排到列表前面。
-func (s *Service) storeProgressAt(ctx context.Context, threadID string, p progress, updatedAt int64) error {
+func saveProgressTx(ctx context.Context, q *db.Queries, src *db.OwnerMemorySource, p progress) error {
 	b, err := json.Marshal(p)
 	if err != nil {
 		return err
 	}
-	raw := string(b)
-	return s.cfg.Q.SetOwnerMemorySourceProgress(ctx, db.SetOwnerMemorySourceProgressParams{
-		ThreadID: threadID, Progress: &raw, Now: updatedAt,
+	src.Progress = new(string(b))
+	return q.SetOwnerMemorySourceProgress(ctx, db.SetOwnerMemorySourceProgressParams{
+		ThreadID: src.ThreadID, Progress: src.Progress, Now: src.UpdatedAt,
 	})
 }
 
@@ -535,7 +580,7 @@ type retainItem struct {
 // 每块一个 item 的（工作线程）合成一次异步请求；一块多个 item 的（助手对话：一个单元一个 item，各自带 seq 出处）
 // 逐块同步写入——Hindsight 只在同步路径把同一 document_id 的多个 item 合成一个 document，异步批次里 document_id
 // 重复直接 400（memory_engine.py retain_batch_async）。
-func (s *Service) retain(ctx context.Context, b *memory.Bank, g *sourceGate, chunks []Chunk, done func([]Chunk) error) error {
+func (s *Service) retain(ctx context.Context, b *memory.Bank, before func() error, chunks []Chunk, done func([]Chunk) error) error {
 	var batch []retainItem
 	var batched []Chunk
 	for _, c := range chunks {
@@ -544,8 +589,8 @@ func (s *Service) retain(ctx context.Context, b *memory.Bank, g *sourceGate, chu
 			items = append(items, retainItem{RetainItem: it, UpdateMode: "replace"})
 		}
 		if len(items) > 1 {
-			if g.forgets.Load() > 0 {
-				return errSourceForgotten
+			if err := before(); err != nil {
+				return err
 			}
 			if err := postRetain(ctx, b, items, false); err != nil {
 				return err
@@ -572,8 +617,8 @@ func (s *Service) retain(ctx context.Context, b *memory.Bank, g *sourceGate, chu
 			size += len(b)
 			n++
 		}
-		if g.forgets.Load() > 0 {
-			return errSourceForgotten
+		if err := before(); err != nil {
+			return err
 		}
 		if err := postRetain(ctx, b, batch[:n], true); err != nil {
 			return err
@@ -679,34 +724,35 @@ func (s *Service) forgetSource(ctx context.Context, b *memory.Bank, threadID str
 	if err != nil {
 		return out, err
 	}
-	_, err = s.cfg.Q.GetThread(ctx, threadID)
-	if errors.Is(err, errNoRows) {
-		return out, s.cfg.Q.DeleteOwnerMemorySource(ctx, threadID)
-	}
-	if err != nil {
-		return out, err
-	}
-	src, err := s.cfg.Q.GetOwnerMemorySource(ctx, threadID)
-	if errors.Is(err, errNoRows) {
-		return out, nil
-	}
-	if err != nil {
-		return out, err
-	}
-	p, err := s.progressWithIDs(ctx, src)
-	if err != nil {
-		return out, err
-	}
-	if p.Forgot == 0 && len(p.Inherited) == 0 {
-		return out, s.cfg.Q.DeleteOwnerMemorySource(ctx, threadID)
-	}
-	// 排除只清写入状态，不能撤销此前的按来源遗忘。保留记录不占清理批次，取消后从水位重建。
-	raw, err := json.Marshal(p.advance(0, "", nil, nil))
-	if err != nil {
-		return out, err
-	}
-	return out, s.cfg.Q.ResetOwnerMemorySource(ctx, db.ResetOwnerMemorySourceParams{
-		ThreadID: threadID, Progress: new(string(raw)), Now: s.cfg.Now().UnixMilli(),
+	// 清理与父线程传播互斥，不能删掉刚继承的界限。
+	return out, s.cfg.Tx(ctx, func(q *db.Queries) error {
+		if _, err := q.GetThread(ctx, threadID); errors.Is(err, errNoRows) {
+			return q.DeleteOwnerMemorySource(ctx, threadID)
+		} else if err != nil {
+			return err
+		}
+		src, err := q.GetOwnerMemorySource(ctx, threadID)
+		if errors.Is(err, errNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		p, err := progressWithIDsTx(ctx, q, &src)
+		if err != nil {
+			return err
+		}
+		if p.Forgot == 0 && len(p.Inherited) == 0 {
+			return q.DeleteOwnerMemorySource(ctx, threadID)
+		}
+		// 排除只清写入状态，不能撤销此前的按来源遗忘。
+		raw, err := json.Marshal(p.advance(0, "", nil, nil))
+		if err != nil {
+			return err
+		}
+		return q.ResetOwnerMemorySource(ctx, db.ResetOwnerMemorySourceParams{
+			ThreadID: threadID, Progress: new(string(raw)), Now: s.cfg.Now().UnixMilli(),
+		})
 	})
 }
 
