@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# iOS 模拟器 CI 脚本的公共部分：ios-header-check.sh（原生页头演示）、ios-e2e-check.sh（真实网页 + 真实触摸）、
+# iOS 模拟器 CI 脚本的公共部分：ios-e2e-check.sh（真实网页 + 真实触摸）、
 # ios-duo-check.sh（iPhone Duo 折叠往返）与 ios-readme-shots.sh（README 截图）都 source 它。
 # 下面函数设置的全局变量（app / out / bundle / summary / work / udid / data / log）由 source 它的脚本使用。
 # shellcheck disable=SC2034
@@ -45,7 +45,7 @@ sim_prepare() {
   echo "### $3" >>"$summary"
 }
 
-# sim_setup <Oryn.app> <输出目录> <Step Summary 小标题>：原生演示检查的准备（同一台模拟器已启动、App 已安装时幂等）。
+# sim_setup <Oryn.app> <输出目录> <Step Summary 小标题>：README 截图的准备（同一台模拟器已启动、App 已安装时幂等）。
 # sim_prepare 之后选模拟器并写进 Step Summary、启动并安装 App，算出事件日志路径 ${log}（App 数据容器里的 tmp/events.jsonl）。
 sim_setup() {
   sim_prepare "$@"
@@ -224,32 +224,6 @@ main_idle() {
     main && match($0, /[0-9]+ __CFRunLoopServiceMachPort/) { split(substr($0, RSTART), f, " "); idle += f[1] }
     END { exit !(total > 0 && idle * 2 >= total) }
   ' "$1"
-}
-
-# run <名字> <等待的事件> [要传给 App 的 SIMCTL_CHILD_* 赋值…]
-# 冷启动 App，等事件日志里出现该事件后截图到 <输出目录>/<名字>.png，日志存为 <名字>.jsonl。
-run() {
-  local name=$1 event=$2
-  shift 2
-  app_stop || return 1
-  rm -f "$log"
-  env SIMCTL_CHILD_ORYN_DESKTOP_EVENT_LOG="$log" "$@" xcrun simctl launch "$udid" "$bundle"
-  for _ in $(seq 1 90); do
-    if grep -qF "\"event\":\"$event\"" "$log" 2>/dev/null; then
-      # 让页面与原生叠层画完再截：冷启动在卡顿的 CI 机器上 2 秒可能还没画完壁纸（曾截到全白的基线）
-      sleep 2
-      shot_settled "$out/$name.png" || return 1
-      cp "$log" "$out/$name.jsonl"
-      return 0
-    fi
-    sleep 1
-  done
-  echo "::error::90 秒内没有 ${event}（${name}）"
-  cat "$log" 2>/dev/null || true
-  pg_timeout 60 xcrun simctl spawn "$udid" log show --last 3m --style compact \
-    --predicate 'processImagePath CONTAINS "Oryn"' 2>/dev/null | tail -200 || true
-  app_sample "$out/$name-sample.txt"
-  return 1
 }
 
 # sim_shot <文件> <秒> [标注]：限时截一次。CI 机器卡顿时 simctl 截图曾阻塞 3 分钟以上；超时就按进程组终止（pg_timeout）、
