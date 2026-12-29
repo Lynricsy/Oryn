@@ -558,8 +558,8 @@ type remote struct {
 // 令牌只进环境变量（GIT_CONFIG_*），不进 argv、不进磁盘配置。非 github.com 主机的令牌先取项目的 git/<host>/token、
 // 再取全局的（M24 阶段 ④）；读项目令牌出错时拒绝（auth_failed），不回落到可能更宽的全局令牌。
 func (s *Service) remote(ctx context.Context, prj db.Project) (remote, error) {
-	if orbs.RepoPaused(prj.GithubRepoID, prj.GithubBindStatus) {
-		return remote{}, &syncError{code: "auth_failed", msg: orbs.RepoUnavailableMessage}
+	if _, msg := orbs.RepoPause(prj.GithubRepoID, prj.GithubBindStatus); msg != "" {
+		return remote{}, &syncError{code: "auth_failed", msg: msg}
 	}
 	host, path, ok := orbs.HTTPSRepo(deref(prj.RepoUrl))
 	if !ok {

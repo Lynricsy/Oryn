@@ -1622,6 +1622,8 @@ const FRIENDLY_CODES = [
 	"bot_memory_unavailable",
 	"question_answered",
 	"github_repo_unavailable",
+	"github_org_restricted",
+	"github_sso_required",
 	"question_dismissed",
 	"question_withdrawn",
 	"question_expired",

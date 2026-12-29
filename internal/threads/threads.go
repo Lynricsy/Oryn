@@ -245,8 +245,8 @@ func (s *Service) Create(ctx context.Context, p CreateParams) (apigen.Thread, er
 			}
 			return apigen.Thread{}, err
 		}
-		if orbs.RepoPaused(prj.GithubRepoID, prj.GithubBindStatus) {
-			return apigen.Thread{}, errf("github_repo_unavailable", orbs.RepoUnavailableMessage)
+		if code, msg := orbs.RepoPause(prj.GithubRepoID, prj.GithubBindStatus); code != "" {
+			return apigen.Thread{}, errf(code, msg)
 		}
 	}
 	if p.Provider == orbs.HostProviderName {

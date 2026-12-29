@@ -24,6 +24,7 @@
 |---|---|---|
 | 首次绑定后改名、转走，旧名字被别人占用，或改名通知迟到 | 按原编号查现在的地址，项目、hook 和新线程跟随原仓库，不接受同名仓库的事件 | `TestBindProjectFollowsRename`、`TestBindRetakenName`、`TestWatchRetakenName` |
 | 原仓库删除、无权查看 | 保留原编号和 hook 记录，重启仍暂停；两个仓库的事件都不能为这个项目开线程，也不能新建线程克隆它或把它作为关联仓库挂载 | `TestBindDeleted`、`TestBindUnavailable`、`TestCreatePausedRepository` |
+| 组织限制或需 SSO 授权 | 按原因提示联系管理员或去 GitHub 授权。恢复访问后下一轮同步自动解除暂停，不必重新选仓库 | `TestBindProject`、`TestCreatePausedRepository` |
 | 限流或上游暂时出错 | 保留上次状态，下轮仍按原编号重试，不提示换绑 | `TestBindRetryByID` |
 | 主人修改地址、恢复权限或确认换仓 | 能读到原编号就自动恢复；在项目设置「概览」改地址可换仓，同名换仓要从 GitHub 重新选择并保存。只保存别的设置不算确认 | `TestBindProject`、`TestGitHubProjectRebind` |
 

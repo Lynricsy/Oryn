@@ -232,7 +232,7 @@ function GeneralFields({
 }: {
 	f: ProjectForm;
 	set: SetField;
-	paused?: boolean;
+	paused?: Schemas["ProjectGitHub"]["bindStatus"];
 	/** 只有新建页给：仓库来源；缺省按项目是否托管判断 */
 	source?: RepoSource;
 	onSource?: (s: RepoSource) => void;
@@ -274,7 +274,15 @@ function GeneralFields({
 				<div className="sm:col-span-2">
 					<Field
 						label={t("projects.repoUrl")}
-						hint={paused ? t("errors.github_repo_unavailable") : undefined}
+						hint={
+							paused && (
+								<span className="text-warn">
+									{paused === "not_found"
+										? t("github.project.moved")
+										: t(`errors.github_${paused}`)}
+								</span>
+							)
+						}
 					>
 						<div className="relative flex items-center gap-2">
 							<TextInput
@@ -575,7 +583,11 @@ export function ProjectEditor({
 					<GeneralFields
 						f={f}
 						set={set}
-						paused={!!project?.github?.repoId && !project.github.bound}
+						paused={
+							project?.github?.repoId && !project.github.bound
+								? project.github.bindStatus
+								: undefined
+						}
 						{...(section === "create" ? { source, onSource: pickSource } : {})}
 					/>
 				)}

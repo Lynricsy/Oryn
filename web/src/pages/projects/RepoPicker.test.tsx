@@ -101,8 +101,8 @@ afterEach(() => {
 });
 
 describe("RepoPicker", () => {
-	it("暂停时明确选择同名仓库才会提交新编号，手动改地址不沿用选择", async () => {
-		const repoUrl = "https://github.com/acme/widgets";
+	const repoUrl = "https://github.com/acme/widgets";
+	function paused(bindStatus: NonNullable<Project["github"]>["bindStatus"]) {
 		renderEditor(STATUS, {
 			id: "prj_1",
 			name: "widgets",
@@ -118,10 +118,24 @@ describe("RepoPicker", () => {
 				repoId: 7,
 				fullName: "acme/widgets",
 				bound: false,
-				bindStatus: "not_found",
+				bindStatus,
 				listen: { comments: true, reviews: true, ci: true },
 			},
 		});
+	}
+
+	it.each(["org_restricted", "sso_required"] as const)(
+		"概览按暂停原因引导恢复访问：%s",
+		(reason) => {
+			paused(reason);
+			expect(screen.getByText(T(`errors.github_${reason}`))).toBeVisible();
+			expect(screen.queryByText(T("github.project.moved"))).toBeNull();
+		},
+	);
+
+	it("暂停时明确选择同名仓库才会提交新编号，手动改地址不沿用选择", async () => {
+		paused("not_found");
+		expect(screen.getByText(T("github.project.moved"))).toBeVisible();
 		const save = screen.getByRole("button", { name: T("common.save") });
 		const pick = async () => {
 			fireEvent.click(

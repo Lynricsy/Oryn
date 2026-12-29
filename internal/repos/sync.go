@@ -110,8 +110,8 @@ func (s *Service) stopFlight(projectID string) {
 // ensure 核对仓库地址（指向别的仓库时删除镜像），auto 时按需在后台克隆或拉取；返回核对后的镜像行。
 // 托管项目（阶段 ③）不克隆、不拉取、不比较地址，原样返回 project_repos 行。
 func (s *Service) ensure(ctx context.Context, prj db.Project, auto bool) (*db.ProjectRepo, error) {
-	if orbs.RepoPaused(prj.GithubRepoID, prj.GithubBindStatus) {
-		return nil, &Error{Status: 409, Code: "github_repo_unavailable", Message: orbs.RepoUnavailableMessage}
+	if code, msg := orbs.RepoPause(prj.GithubRepoID, prj.GithubBindStatus); code != "" {
+		return nil, &Error{Status: 409, Code: code, Message: msg}
 	}
 	row, err := s.repoRow(ctx, prj.ID)
 	if err != nil || prj.Hosted {
@@ -205,7 +205,7 @@ func (s *Service) syncOnce(ctx context.Context, projectID string) {
 		}
 		return
 	}
-	if !hasRepo(prj) || prj.Hosted || orbs.RepoPaused(prj.GithubRepoID, prj.GithubBindStatus) {
+	if code, _ := orbs.RepoPause(prj.GithubRepoID, prj.GithubBindStatus); code != "" || !hasRepo(prj) || prj.Hosted {
 		return
 	}
 	select {

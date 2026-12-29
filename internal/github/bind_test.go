@@ -102,14 +102,25 @@ func TestBindProject(t *testing.T) {
 		bound, err = e.st.Q.ListProjectsByGithubRepo(e.ctx, &repoID)
 		require.NoError(t, err)
 		assert.Empty(t, bound, kind)
+		plan := &orbs.DefaultSetup{Store: e.st}
+		_, err = plan.Plan(e.ctx, db.Orb{ProjectID: &p})
+		require.ErrorContains(t, err, map[string]string{"org_restricted": "组织管理员", "sso_required": "SSO"}[kind])
+		e.fake.Lock()
+		e.fake.Repos[0].Restricted = ""
+		e.fake.Unlock()
+		require.NoError(t, e.s.BindProjects(e.ctx))
+		row = e.getProject(p)
+		assert.Equal(t, &repoID, row.GithubRepoID)
+		assert.Nil(t, row.GithubBindStatus)
+		bound, err = e.st.Q.ListProjectsByGithubRepo(e.ctx, &repoID)
+		require.NoError(t, err)
+		require.Len(t, bound, 1)
+		assert.Equal(t, p, bound[0].ID)
+		ready, err := plan.Plan(e.ctx, db.Orb{ProjectID: &p})
+		require.NoError(t, err)
+		require.NotNil(t, ready.Params.Repo)
+		assert.Equal(t, *row.RepoUrl, ready.Params.Repo.URL)
 	}
-	e.fake.Lock()
-	e.fake.Repos[0].Restricted = ""
-	e.fake.Unlock()
-	require.NoError(t, e.s.BindProject(e.ctx, p))
-	row = e.getProject(p)
-	require.NotNil(t, row.GithubRepoID)
-	assert.Nil(t, row.GithubBindStatus)
 
 	// 仓库地址改成非 GitHub：清空绑定
 	require.NoError(t, e.st.Q.SetProjectRepoURL(e.ctx, db.SetProjectRepoURLParams{RepoUrl: new("https://gitlab.com/x/y"), GithubPrevUrls: "[]", UpdatedAt: 2, ID: p}))

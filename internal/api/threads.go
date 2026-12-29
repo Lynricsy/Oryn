@@ -23,6 +23,8 @@ var threadErrStatus = map[string]int{
 	"invalid_frame":           http.StatusBadRequest,
 	"orb_create_failed":       http.StatusBadRequest,
 	"github_repo_unavailable": http.StatusConflict,
+	"github_org_restricted":   http.StatusConflict,
+	"github_sso_required":     http.StatusConflict,
 	"no_orb":                  http.StatusConflict,
 	"orb_unavailable":         http.StatusConflict,
 	"profile_not_found":       http.StatusNotFound,

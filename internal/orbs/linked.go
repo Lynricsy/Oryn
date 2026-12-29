@@ -280,8 +280,8 @@ func (d *DefaultSetup) planLinked(ctx context.Context, projectID, orbID string, 
 			if r.ArchivedAt != nil {
 				continue
 			}
-			if RepoPaused(r.GithubRepoID, r.GithubBindStatus) {
-				return out, fmt.Errorf("%s：%s", r.Name, RepoUnavailableMessage)
+			if _, msg := RepoPause(r.GithubRepoID, r.GithubBindStatus); msg != "" {
+				return out, fmt.Errorf("%s：%s", r.Name, msg)
 			}
 			src := linkedSource{
 				projectID: r.ProjectID, mount: r.MountName, note: notes[r.ProjectID], name: r.Name, repoURL: r.RepoUrl,
@@ -296,8 +296,8 @@ func (d *DefaultSetup) planLinked(ctx context.Context, projectID, orbID string, 
 		if mounted[r.ProjectID] {
 			continue
 		}
-		if RepoPaused(r.GithubRepoID, r.GithubBindStatus) {
-			return out, fmt.Errorf("%s：%s", r.Name, RepoUnavailableMessage)
+		if _, msg := RepoPause(r.GithubRepoID, r.GithubBindStatus); msg != "" {
+			return out, fmt.Errorf("%s：%s", r.Name, msg)
 		}
 		src := linkedSource{
 			projectID: r.ProjectID, mount: r.MountName, note: r.Note, name: r.Name, repoURL: r.RepoUrl,

@@ -3305,6 +3305,8 @@
 		"secret_unreadable": "密钥库里有一条密钥解不开，没法遮住内容。请重新填写或删除那条密钥。",
 		"project_changed": "项目刚在别处改过，请再保存一次",
 		"github_repo_unavailable": "原仓库可能已转走，请在项目设置的「概览」里改地址或从 GitHub 重新选择并保存。",
+		"github_org_restricted": "组织限制了访问，请联系组织管理员批准 Oryn 访问仓库。",
+		"github_sso_required": "仓库需要 SSO 授权，请在 GitHub 上为 Oryn 完成授权。",
 		"rate_limited": "请求过于频繁，请稍后再试",
 		"rate_limited_after": "请求过于频繁，请 {{s}} 秒后再试",
 		"unauthorized": "登录已失效，请重新登录",
@@ -12046,6 +12048,7 @@
 		"project": {
 			"bound": "已绑定",
 			"unbound": "还没有配置 GitHub OAuth App。",
+			"moved": "原仓库可能已转走。改地址，或从 GitHub 重新选择。",
 			"connect": "先连接 GitHub",
 			"listen": {
 				"reviews": "评审意见回流",
