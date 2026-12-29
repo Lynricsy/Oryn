@@ -588,9 +588,11 @@ func (s *Service) sendQuestionResult(ctx context.Context, id string) {
 	if err != nil || row.Message == nil {
 		return
 	}
-	if s.mainBusyRestricted(ctx, row.ThreadID) {
+	bm, ok := s.beginOwnerDelivery(ctx, row.ThreadID)
+	if !ok {
 		return // 受限的一段办不了主人选的事：等它结束，下一轮再投
 	}
+	defer bm.endOwnerDelivery()
 	now := s.nowMs()
 	n, err := s.st.Q.ClaimOwnerQuestionMessage(ctx, db.ClaimOwnerQuestionMessageParams{ID: id, Now: &now, BootedAt: &s.bootedAt})
 	if err != nil || n == 0 {

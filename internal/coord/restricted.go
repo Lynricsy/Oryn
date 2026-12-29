@@ -77,13 +77,36 @@ func (s *Service) mainRestricted(threadID string) bool {
 	return bm != nil && (bm.restrict.want || len(bm.restrict.inflight) > 0)
 }
 
-// mainBusyRestricted 报告主线 threadID 是否要跑或正在跑受限的一段（不是主线时为假）。
-func (s *Service) mainBusyRestricted(ctx context.Context, threadID string) bool {
-	if s.mainRestricted(threadID) {
-		return true
+// beginOwnerDelivery 与 sendRestricted 在同一把锁下争取下一次启动的模式。只登记，不持锁读库、投递或等应答。
+// 交接结束后，发送队列里还没读到的消息接替占位。非主线不切换变体。
+func (s *Service) beginOwnerDelivery(ctx context.Context, threadID string) (*botMain, bool) {
+	s.mu.Lock()
+	bm := s.mainOfLocked(threadID)
+	s.mu.Unlock()
+	if bm == nil {
+		return nil, true
 	}
-	v, known := s.th.AgentVariant(ctx, threadID)
-	return known && v == research.VariantMainRestricted
+	bm.sendMu.Lock()
+	bm.ownerHandoffs++
+	bm.sendMu.Unlock()
+	if !s.mainRestricted(threadID) {
+		v, known := s.th.AgentVariant(ctx, threadID)
+		if known && v != research.VariantMainRestricted || !known && s.th.AgentCold(ctx, threadID) {
+			return bm, true
+		}
+		// 受限回合已结束，但原进程还在或启动还在路上；等它停下再交接。
+		s.th.RefreshAgentTo(ctx, threadID, "")
+	}
+	bm.endOwnerDelivery()
+	return nil, false
+}
+
+func (bm *botMain) endOwnerDelivery() {
+	if bm != nil {
+		bm.sendMu.Lock()
+		bm.ownerHandoffs--
+		bm.sendMu.Unlock()
+	}
 }
 
 // restrictProfile 把主线的完整 Profile 收窄成受限的一段：只留放行表里的工具，不联网、没有 MCP 凭据。withRecap 为真（有
@@ -225,6 +248,11 @@ func (s *Service) markInbox(ctx context.Context, rows []db.AssistantInbox) {
 // 启动取到的都是受限 Profile），再看 orbd 报回的变体：不是 main_restricted 就让主线在静止后重启、排一次重查，本次不投。
 // 调用方持 bm.sendMu、不持 s.mu。
 func (s *Service) sendRestricted(ctx context.Context, bm *botMain, mainID string, rows []db.AssistantInbox, text string) bool {
+	// Deliver 返回时可能只是排队，甚至上一次 orynd 退出前就已排好。不能让尚未写出的消息跟着冷启动切到受限变体。
+	if bm.ownerHandoffs > 0 || s.th.HasPendingKept(ctx, mainID) {
+		s.retryModeLater(bm)
+		return false
+	}
 	key := ids.New("inr")
 	rowIDs := make([]string, len(rows))
 	for i, r := range rows {

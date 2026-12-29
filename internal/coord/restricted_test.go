@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/orbs"
 	"github.com/Lynricsy/Oryn/internal/research"
 	"github.com/Lynricsy/Oryn/internal/schedule"
 	"github.com/Lynricsy/Oryn/internal/threads"
@@ -315,6 +316,33 @@ func TestRestrictedValveCancelsQueued(t *testing.T) {
 	assert.Equal(t, research.VariantMainRestricted, prof.Variant, "又有待投的受限收件：仍取受限 Profile")
 }
 
+// warmMain 等测试宿主就绪后才创建主线，否则创建自带的唤醒可能另起一个 fake orbd（同 newConfirmEnv）。
+func warmMain(t *testing.T, e *env) apigen.Thread {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		orb, err := e.st.Q.GetOrb(e.ctx, e.coordOrb)
+		return err == nil && orb.State == orbs.StateReady
+	}, 5*time.Second, 10*time.Millisecond)
+	main, err := e.c.EnsureMain(e.ctx, "")
+	require.NoError(t, err)
+	require.Eventually(t, func() bool {
+		v, known := e.th.AgentVariant(e.ctx, main.ID)
+		return known && v == "" && e.row(main.ID).State == threads.StateIdle
+	}, 10*time.Second, 5*time.Millisecond)
+	return main
+}
+
+// coldMain 模拟分段休息，不能假设 EnsureMain 返回时还没开始唤醒。
+func coldMain(t *testing.T, e *env) apigen.Thread {
+	t.Helper()
+	main := warmMain(t, e)
+	e.th.RefreshAgent(e.ctx, main.ID)
+	require.Eventually(t, func() bool {
+		return e.th.AgentCold(e.ctx, main.ID)
+	}, 10*time.Second, 5*time.Millisecond, "主线处于分段休息后的冷状态")
+	return main
+}
+
 // CO2-02：主线冷（分段休息后没有 agent）时，同一合并窗口先有受限研究发现、后有普通定时结果。受限切换开始后（此后主线的
 // 任何一次启动都取受限 Profile），普通结果不得排进队列交给受限的 agent：受限发现先由受限 agent 收下，普通结果在受限的
 // 一段结束后由完整工具表的 agent 收下。
@@ -332,9 +360,7 @@ func TestRestrictedSwitchHoldsAutomation(t *testing.T) {
 		v, known := e.th.AgentVariant(e.ctx, mainID)
 		sent <- accepted{text, v, known}
 	}
-	main, err := e.c.EnsureMain(e.ctx, "")
-	require.NoError(t, err)
-	require.True(t, e.th.AgentCold(e.ctx, main.ID), "主线处于分段休息后的冷状态")
+	coldMain(t, e)
 
 	id := e.workRow()
 	e.c.PostFinding(e.ctx, restrictedFinding("T1"))

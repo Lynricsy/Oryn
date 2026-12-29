@@ -80,15 +80,17 @@ func (s *Service) sendItemMail(ctx context.Context, rows []db.ListDueWorkItemMai
 		slog.Info("coord: 主线暂不可用，事项通知稍后重试", "bot", botID, "err", err)
 		return
 	}
-	if s.mainBusyRestricted(ctx, main.ID) {
-		return // 等它结束（每分钟重查）
-	}
 	it, err := s.st.Q.GetWorkItem(ctx, rows[0].ItemID)
 	if err != nil {
 		slog.Warn("coord: 读取事项失败，通知稍后重试", "item", rows[0].ItemID, "err", err)
 		return
 	}
 	text := itemMailText(it, action, rows)
+	bm, ok := s.beginOwnerDelivery(ctx, main.ID)
+	if !ok {
+		return // 等受限的一段结束（每分钟重查）
+	}
+	defer bm.endOwnerDelivery()
 	if s.itemMail.sending == nil {
 		s.itemMail.sending = map[int64]bool{}
 	}
