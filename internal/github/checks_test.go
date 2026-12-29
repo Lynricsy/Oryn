@@ -65,7 +65,10 @@ func rollupEnv(t *testing.T) (*testEnv, *fakeAfter, string) {
 	p := e.boundProject()
 	th := e.thread(p, 0)
 	e.threadCommit(th, shaA)
-	e.fake.AddPull(githubtest.Pull{Issue: githubtest.Issue{RepoID: 42, Number: 12, Title: "Fix login"}, HeadRef: "fix-login", HeadSHA: shaA})
+	e.fake.AddPull(githubtest.Pull{
+		Issue:   githubtest.Issue{RepoID: 42, Number: 12, Title: "Fix login", UpdatedAt: e.clock.Now()},
+		HeadRef: "fix-login", HeadSHA: shaA,
+	})
 	return e, ft, th
 }
 
