@@ -267,6 +267,7 @@ func buildAPIPolicy() map[string]opPolicy {
 	set("assistant", opRead, none, "listCharacters", "getCharacter", "listCharacterVersions", "getCharacterJob")
 	set("assistant", opDeny, deny("only the owner changes or deletes characters, in the avatar picker"),
 		"useCharacterVersion", "deleteCharacter", "restoreCharacter")
+	set("assistant", opDeny, deny("use import_character (tool group character)"), "importCharacter")
 	set("assistant", opDeny, deny("use character_job (tool group character)"), "cancelCharacterJob")
 	// M44：Bot 资源。助手只能读；建、归档、改身份、改备忘、删技能走它自己的工具（只作用于自己或自己建的 Bot），
 	// 取消归档只有主人能做

@@ -4287,6 +4287,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/characters/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 导入一个现成的图层角色包，存成新角色（请求体是 zip，格式见 docs/design/character.md）
+         * @description 整包检查，不合格什么都不留 → 400 `bad_character`，`message` 说明缺什么或哪里不对；超出大小 → 413 `too_large`。
+         *     没有头部特写时从图层里取一张，标出了圆的小图标自动缩小。不会覆盖已有的角色。只有主人能用；Bot 用 `import_character`。
+         */
+        post: operations["importCharacter"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/characters/{id}": {
         parameters: {
             query?: never;
@@ -32016,6 +32037,31 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CharacterList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    importCharacter: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/octet-stream": string;
+            };
+        };
+        responses: {
+            /** @description 存好的角色 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CharacterInfo"];
                 };
             };
             default: components["responses"]["Error"];

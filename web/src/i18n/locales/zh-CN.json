@@ -46,7 +46,11 @@
 			"unknown_other": "{{count}} 次花费未知"
 		},
 		"make": "做一个新的",
-		"makePrompt": "给你自己做个形象，"
+		"makePrompt": "给你自己做个形象，",
+		"import": "导入",
+		"imported": "已导入「{{name}}」",
+		"importRejected": "没有导入：{{why}}",
+		"importFailed": "没有导入，请再试一次"
 	},
 	"glyphPicker": {
 		"icons": "图标",

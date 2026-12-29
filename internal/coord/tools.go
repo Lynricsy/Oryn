@@ -206,7 +206,7 @@ func (s *Service) runHostTool(ctx context.Context, tc toolCtx) threads.HostToolR
 	case ToolRenderUI, ToolRenderHTML:
 		// M33：视图（只给全局助手）
 		return s.toolView(ctx, tc)
-	case ToolDraftCharacter, ToolMakeCharacter, ToolChangeCharacter, ToolCharacterJob, ToolListMadeCharacters:
+	case ToolDraftCharacter, ToolMakeCharacter, ToolChangeCharacter, ToolCharacterJob, ToolListMadeCharacters, ToolImportCharacter:
 		return s.characterTool(ctx, tc)
 	case ToolGetHealthData, ToolHealthCard:
 		// M57：健康数据与健康卡片（只给全局助手，toolHealth 自己核对种类与同意）

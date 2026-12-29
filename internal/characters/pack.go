@@ -245,6 +245,14 @@ func invalid(format string, a ...any) error { return &Error{Message: fmt.Sprintf
 
 // parsePack 读出并检查角色包的结构；不认识的字段一律拒绝。图片内容另由 checkImages 查。
 func parsePack(raw []byte) (*Pack, error) {
+	p, err := decodePack(raw)
+	if err != nil {
+		return nil, err
+	}
+	return p, p.check()
+}
+
+func decodePack(raw []byte) (*Pack, error) {
 	if len(raw) > maxJSONBytes {
 		return nil, invalid("the pack JSON exceeds %d bytes", maxJSONBytes)
 	}
@@ -257,7 +265,7 @@ func parsePack(raw []byte) (*Pack, error) {
 	if dec.More() {
 		return nil, invalid("the pack has trailing data")
 	}
-	return &p, p.check()
+	return &p, nil
 }
 
 func (p *Pack) check() error {
@@ -492,8 +500,8 @@ func checkImage(name string, data []byte) (image.Image, error) {
 	return im, nil
 }
 
-// checkPortrait 检查小头像：正方形，头完整地落在圆里（多数地方裁成圆形）。只看上面七成，肩膀和围巾本来就从下边出去。
-func checkPortrait(name string, im image.Image) error {
+// CheckPortrait 检查小头像：正方形，头完整地落在圆里（多数地方裁成圆形）。只看上面七成，肩膀和围巾本来就从下边出去。
+func CheckPortrait(name string, im image.Image) error {
 	b := im.Bounds()
 	side := b.Dx()
 	if side != b.Dy() {

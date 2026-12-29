@@ -96,6 +96,50 @@ func (s *Service) visibleFile(ctx context.Context, threadID, id string) (library
 	return f, nil
 }
 
+// openReadable 打开对话 threadID 里 Bot 读得到的一个文件，调用方负责关闭。文件库里的（~/library/shared、~/library/threads）
+// 按路径里的 id 核对可见范围后直接从库里读；library.fetch 只服务输出目录，取不到它们。
+func (s *Service) openReadable(ctx context.Context, threadID, p string) (io.ReadCloser, error) {
+	seg := strings.Split(p, "/")
+	var id string
+	switch {
+	case strings.HasPrefix(p, "~/library/shared/") && len(seg) == 5:
+		id = seg[3]
+	case strings.HasPrefix(p, "~/library/threads/") && len(seg) == 6:
+		id = seg[4]
+	default:
+		out, err := outPath(p)
+		if err != nil {
+			return nil, err
+		}
+		orb, err := s.conversationOrb(ctx, threadID)
+		if err != nil {
+			return nil, err
+		}
+		rc, _, err := s.libHost.Fetch(ctx, orb, out)
+		if err != nil {
+			return nil, libErr(err)
+		}
+		return rc, nil
+	}
+	missing := errf(CodeNotFound, "%s not found; list_files shows the files you can read", p)
+	if !library.ValidID(id) {
+		return nil, missing
+	}
+	f, err := s.visibleFile(ctx, threadID, id)
+	if err != nil {
+		return nil, err
+	}
+	// 上传了还没随消息发出的、路径和这个 id 对不上的，都当没有
+	if !f.Bound || library.SandboxPath(f) != p {
+		return nil, missing
+	}
+	rc, _, err := s.lib.Open(ctx, id)
+	if err != nil {
+		return nil, libErr(err)
+	}
+	return rc, nil
+}
+
 // outPath 预检 save_file 等取回沙箱文件的路径：不许 `..` 段；`~/` 开头时必须在 ~/library/out/ 或 ~/tmp/（M19：
 // generate_image 的结果）之下。绝对路径与符号链接由协调宿主判定（library.fetch 只服务这两处的普通文件）。
 func outPath(p string) (string, error) {

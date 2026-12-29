@@ -53,6 +53,10 @@ func (h *fakeLibHost) Fetch(_ context.Context, orbID, path string) (io.ReadClose
 	h.calls = append(h.calls, orbID+" "+path)
 	b, ok := h.files[path]
 	h.mu.Unlock()
+	// 与 orbd 的 libraryFetchPath 一致：只给输出目录和 ~/tmp
+	if rest, home := strings.CutPrefix(path, "~/"); home && !strings.HasPrefix(rest, "library/out/") && !strings.HasPrefix(rest, "tmp/") {
+		return nil, 0, &link.CtlError{Code: "invalid_params", Message: "only files under ~/library/out/ or ~/tmp/ can be saved"}
+	}
 	if !ok {
 		return nil, 0, &link.CtlError{Code: "not_found", Message: path + " does not exist"}
 	}

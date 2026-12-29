@@ -485,11 +485,11 @@ func (s *Service) collect(id string, p *Pack, files map[string][]byte) (still st
 	if total > MaxPackBytes {
 		return "", nil, invalid("the images add up to %d bytes; at most %d", total, MaxPackBytes)
 	}
-	if err := checkPortrait("avatar.head", portraits[p.Avatar.Head]); err != nil {
+	if err := CheckPortrait("avatar.head", portraits[p.Avatar.Head]); err != nil {
 		return "", nil, err
 	}
 	if p.Avatar.Small != "" {
-		if err := checkPortrait("avatar.small", portraits[p.Avatar.Small]); err != nil {
+		if err := CheckPortrait("avatar.small", portraits[p.Avatar.Small]); err != nil {
 			return "", nil, err
 		}
 	}

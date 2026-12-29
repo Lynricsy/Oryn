@@ -1,16 +1,19 @@
 package coord
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"image"
 	"image/color"
 	"image/png"
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -18,7 +21,107 @@ import (
 	"github.com/Lynricsy/Oryn/internal/bots"
 	"github.com/Lynricsy/Oryn/internal/characters"
 	"github.com/Lynricsy/Oryn/internal/charmaker"
+	"github.com/Lynricsy/Oryn/internal/library"
+	"github.com/Lynricsy/Oryn/internal/threads"
 )
+
+// importable 是一个最简单的能导入的角色包：每个部件都是同一张小图；body 为空时少一个必需的部件。
+func importable(t *testing.T, body bool) []byte {
+	t.Helper()
+	im := image.NewNRGBA(image.Rect(0, 0, 16, 16))
+	for y := 4; y < 12; y++ {
+		for x := 4; x < 12; x++ {
+			im.SetNRGBA(x, y, color.NRGBA{R: 200, G: 160, B: 120, A: 255})
+		}
+	}
+	var pic bytes.Buffer
+	require.NoError(t, png.Encode(&pic, im))
+	parts := map[string]any{}
+	for _, id := range strings.Fields("face eye0:white eye0:iris eye0:lash eye0:closed eye1:white eye1:iris eye1:lash eye1:closed brow0 brow1 mouth:rest armL:rest armR:rest") {
+		parts[id] = map[string]any{"box": []int{120, 60, 100, 100}, "img": "p.png", "on": "head", "pivot": []int{170, 160}, "tip": []int{170, 200}}
+	}
+	if body {
+		parts["body"] = map[string]any{"box": []int{120, 140, 100, 80}, "img": "p.png"}
+	}
+	raw, err := json.Marshal(map[string]any{
+		"v": 2, "name": "方块", "parts": parts,
+		"order": []string{"body", "@armsBack", "face", "@mouth", "@eyes", "@brows", "@desk", "@armsFront"},
+		"rig":   map[string]any{"neck": []int{170, 140}, "face": []int{170, 100}, "mouth": []int{170, 120}, "eyes": [][]int{{150, 110}, {190, 110}}, "brows": [][]int{{150, 80}, {190, 80}}},
+	})
+	require.NoError(t, err)
+	var buf bytes.Buffer
+	w := zip.NewWriter(&buf)
+	for name, data := range map[string][]byte{"pack.json": raw, "p.png": pic.Bytes()} {
+		f, err := w.Create(name)
+		require.NoError(t, err)
+		_, err = f.Write(data)
+		require.NoError(t, err)
+	}
+	require.NoError(t, w.Close())
+	return buf.Bytes()
+}
+
+// Bot 从资料库导入角色包、给自己换上；别的 Bot 的形象不变，也没有办法指定别人；坏包整个不收。
+func TestImportCharacter(t *testing.T) {
+	e := newEnv(t, true)
+	files, _, host := e.withLibrary()
+	lib, err := characters.New(e.st, t.TempDir(), nil)
+	require.NoError(t, err)
+	maker, err := charmaker.New(charmaker.Config{Store: e.st, Characters: lib, DataDir: t.TempDir(), Now: time.Now, Model: func(context.Context) (charmaker.Model, error) {
+		return charmaker.Model{}, errors.New("导入不出图")
+	}})
+	require.NoError(t, err)
+	e.c.SetCharacters(maker, lib)
+	e.c.SetBots(bots.New(bots.Config{Now: e.clk.Now, CharacterStill: func(ctx context.Context, id string) (string, bool) {
+		still, err := lib.Still(ctx, id)
+		return still, err == nil
+	}}, e.st))
+	me, mine := e.specialBot("自己", bots.CreatedByOwner)
+	other, theirs := e.specialBot("别人", bots.CreatedByOwner)
+	good := importable(t, true)
+	put := func(thread, scope, name string, data []byte) string {
+		f, err := files.Put(e.ctx, library.PutParams{Name: name, ThreadID: thread, Scope: scope, Source: library.SourceAssistant, R: bytes.NewReader(data)})
+		require.NoError(t, err)
+		return library.SandboxPath(f)
+	}
+	load := func(path string) threads.HostToolResult {
+		return e.call(mine, ToolImportCharacter, `{"path":"`+path+`"}`, true)
+	}
+	own := put(mine.ID, library.ScopeConversation, "good.zip", good)
+
+	res := load(put(mine.ID, library.ScopeConversation, "bad.zip", importable(t, false)))
+	assert.Equal(t, CodeInvalid, errCodeOf(t, res))
+	assert.Contains(t, res.Text, `"body" is missing`)
+	// 别的对话的文件、名字或目录对不上的路径，都当没有；输出目录以外的不去 Bot 的电脑上取
+	foreign := put(theirs.ID, library.ScopeConversation, "good.zip", good)
+	for _, p := range []string{foreign, strings.Replace(foreign, theirs.ID, mine.ID, 1), strings.Replace(own, "good.zip", "other.zip", 1), "~/library/shared/" + strings.Split(own, "/")[4] + "/good.zip", "~/library/shared/x/good.zip"} {
+		assert.Equal(t, CodeNotFound, errCodeOf(t, load(p)), p)
+	}
+	for _, p := range []string{"~/secret.zip", "~/library/out/../../secret.zip"} {
+		assert.Equal(t, CodeInvalid, errCodeOf(t, load(p)), p)
+	}
+	assert.Empty(t, host.calls)
+	list, err := lib.List(e.ctx, false)
+	require.NoError(t, err)
+	assert.Empty(t, list)
+
+	host.files["~/library/out/good.zip"] = good
+	for _, p := range []string{put(theirs.ID, library.ScopeShared, "good.zip", good), "~/library/out/good.zip"} {
+		res = load(p)
+		require.False(t, res.IsError, p+" "+res.Text)
+	}
+	assert.Len(t, host.calls, 1, "只有输出目录的去电脑上取")
+	d := details(t, load(own))
+	id := d["characterId"].(string)
+	assert.Equal(t, "方块", d["name"])
+	// 写了别人的 botId 也只改自己；经 oryn 直接改别人的身份被拒
+	res = e.call(mine, ToolUpdateProfile, `{"botId":"`+other.ID+`","avatarCharacter":"`+id+`"}`, true)
+	require.False(t, res.IsError, res.Text)
+	wearing, err := e.st.Q.ListBotsWearing(e.ctx, id)
+	require.NoError(t, err)
+	assert.Equal(t, []string{me.ID}, wearing)
+	assert.Equal(t, opDeny, apiPolicy["putBotIdentity"].Class)
+}
 
 // 草稿存进这个对话的文件库、随结果给 Bot 看，附上大约要多少钱；开工的调用本身是一条给主人看的消息；别的 Bot 动不了这次活；
 // 图片服务拒绝画时，告诉 Bot 先跟主人说，不许换个说法绕过去。

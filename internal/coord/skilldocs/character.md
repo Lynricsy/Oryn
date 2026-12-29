@@ -11,6 +11,8 @@ A character is an animated avatar: it sits on the stage at the top of a bot's si
 
 Changing a character ("bigger ears", "a red scarf"): list_made_characters gives its layers; change_character changes only the layers you name. Name every layer the change shows on: a new sleeve colour is `arms` (the other poses follow by themselves), a new hair colour is both `front` and `back`. The icon follows by itself. The new version is kept beside the old one; the owner switches with the button on the card, and can go back in the avatar picker.
 
+Importing a finished character: when the owner gives you a zip that already holds a layered character, call import_character with its ~/library/ path; nothing is drawn and it costs nothing. The zip must hold pack.json (layered format, version 2) and the png or webp images it names. If it is rejected, nothing was kept: tell the owner what the error says is missing or wrong. It becomes a new character that everyone here can use. Wear it yourself only when the owner wants that: update_profile with avatarCharacter set to the returned characterId. You can only change your own look; for another bot, the owner picks it in that bot's avatar picker. change_character does not work on imported characters: they have no layers to paint again.
+
 Describing layers (English, for the image model):
 - arm: surface, colour, sleeve and cuff, and the kind of hand: "bare short chestnut-brown furry arm without any sleeve, ending in a small furry paw with four toes".
 - torso: clothes without sleeves, arms, cape or scarf.

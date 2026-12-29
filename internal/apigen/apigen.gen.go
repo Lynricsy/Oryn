@@ -34818,6 +34818,9 @@ type ServerInterface interface {
 	// ListCharacters 自己做的角色（不含自带的 6 个），按创建顺序；`deleted=true` 只列「最近删除」里的
 	// (GET /api/v1/characters)
 	ListCharacters(w http.ResponseWriter, r *http.Request, params ListCharactersParams)
+	// ImportCharacter 导入一个现成的图层角色包，存成新角色（请求体是 zip，格式见 docs/design/character.md）
+	// (POST /api/v1/characters/import)
+	ImportCharacter(w http.ResponseWriter, r *http.Request)
 	// DeleteCharacter 移到「最近删除」（保留 30 天）；正在用它的 Bot 换成默认头像
 	// (DELETE /api/v1/characters/{id})
 	DeleteCharacter(w http.ResponseWriter, r *http.Request, id CharacterIDPath)
@@ -37554,6 +37557,12 @@ func (_ Unimplemented) GetCharacterJobPicture(w http.ResponseWriter, r *http.Req
 // ListCharacters 自己做的角色（不含自带的 6 个），按创建顺序；`deleted=true` 只列「最近删除」里的
 // (GET /api/v1/characters)
 func (_ Unimplemented) ListCharacters(w http.ResponseWriter, r *http.Request, params ListCharactersParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ImportCharacter 导入一个现成的图层角色包，存成新角色（请求体是 zip，格式见 docs/design/character.md）
+// (POST /api/v1/characters/import)
+func (_ Unimplemented) ImportCharacter(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -46075,6 +46084,20 @@ func (siw *ServerInterfaceWrapper) ListCharacters(w http.ResponseWriter, r *http
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ListCharacters(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ImportCharacter operation middleware
+func (siw *ServerInterfaceWrapper) ImportCharacter(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ImportCharacter(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -62899,6 +62922,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/characters", wrapper.ListCharacters)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/characters/import", wrapper.ImportCharacter)
 	})
 	r.Group(func(r chi.Router) {
 		r.Delete(options.BaseURL+"/api/v1/characters/{id}", wrapper.DeleteCharacter)

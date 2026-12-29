@@ -1,5 +1,5 @@
 /**
- * mock 的角色库（与控制面同形）：`GET characters`、`GET | DELETE characters/{id}`、`POST characters/{id}/restore`、
+ * mock 的角色库（与控制面同形）：`GET characters`、`POST characters/import`、`GET | DELETE characters/{id}`、`POST characters/{id}/restore`、
  * `GET character-jobs/{id}`、`POST character-jobs/{id}/cancel`、
  * `GET characters/{id}/versions`、`POST characters/{id}/versions/{version}/use`。换版、删除、恢复时用着它的 Bot 跟着变。
  */
@@ -213,6 +213,8 @@ export class MockCharacters {
 		},
 	];
 
+	private imports = 0;
+
 	handle(p: string, m: string, query: URLSearchParams): Response | null {
 		const making = /^character-jobs\/([^/]+)(\/cancel)?$/.exec(p);
 		if (making) {
@@ -230,6 +232,31 @@ export class MockCharacters {
 					)
 					.map((e) => this.info(e)),
 			});
+		if (p === "characters/import" && m === "POST") {
+			// 单数次成功、双数次报不合格，两种样子都看得到
+			if (++this.imports % 2 === 0)
+				return json(
+					{
+						code: "bad_character",
+						message: 'image "face.webp" is not in the zip',
+					},
+					400,
+				);
+			const now = Date.now();
+			const e: Entry = {
+				id: `chr_01HZX3J9Q4W8E5R6T7Y8U9AD${String(this.imports).padStart(2, "0")}`,
+				name: "导入的水獭",
+				current: 1,
+				createdAt: now,
+				updatedAt: now,
+				wornBy: [],
+				versions: [
+					{ version: 1, createdAt: now, scarf: "#4f7f7a", head: OTTER_1 },
+				],
+			};
+			this.entries.push(e);
+			return json(this.info(e));
+		}
 		const hit = /^characters\/([^/]+)(?:\/(.+))?$/.exec(p);
 		if (!hit) return null;
 		const e = this.entries.find((x) => x.id === hit[1]);
