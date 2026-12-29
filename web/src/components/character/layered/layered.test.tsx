@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { applyReduce } from "../../../lib/motion";
 import { CharacterAvatar } from "../CharacterAvatar";
 import { CharacterStage } from "../CharacterStage";
-import type { CharacterAction } from "../format";
+import { type CharacterAction, STAGE } from "../format";
 import { drawFlat } from "./flat";
 import type { LayeredPack, LayerPart, LipShape, Point } from "./format";
 import { GlSurface } from "./gl";
@@ -190,6 +190,40 @@ describe("图层角色的画面", () => {
 		});
 		expect(times).toBe(1);
 		expect(ids).not.toContain("armL:rest");
+	});
+
+	it("举着的手放回桌上时，手臂在台面以下的部分不翻上来", () => {
+		const puppet = new Puppet(
+			pack({
+				"armL:wave": { ...arm(130), tip: [96, 100], angle: 225 },
+				"armR:wave": { ...arm(210), tip: [244, 100], angle: -45 },
+			}),
+			2.4,
+		);
+		let highest = Number.POSITIVE_INFINITY;
+		let swaps = 0;
+		for (const [action, ms] of [
+			["stretch", 3600],
+			["idle", 600],
+			["done", 1500],
+			["idle", 600],
+			["wait", 1500],
+			["idle", 600],
+		] as const) {
+			puppet.go(action);
+			for (let t = 0; t < ms; t += 1000 / 60) {
+				puppet.run(1000 / 60);
+				if (puppet.arms.L.was === "wave" && puppet.arms.L.k < 1) swaps++;
+				paintScene(puppet, (id, warp) => {
+					if (id !== "armL:rest" && id !== "armR:rest") return;
+					const { box } = puppet.pack.parts[id] as LayerPart;
+					for (const x of [box[0], box[0] + box[2]])
+						highest = Math.min(highest, warp(x, box[1] + box[3])[1]);
+				});
+			}
+		}
+		expect(swaps).toBeGreaterThan(0);
+		expect(highest).toBeGreaterThan(STAGE.table);
 	});
 });
 

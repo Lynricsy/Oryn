@@ -30,6 +30,8 @@ const RAD = Math.PI / 180;
 const CX = STAGE.width / 2;
 const DESK = STAGE.table;
 const PETALS = 30;
+/** 换手时平时那只手臂最多转多少度。 */
+const REST_TURN = 8;
 const { cos, sin } = Math;
 const clamp = (v: number, a = 0, b = 1) => Math.min(b, Math.max(a, v));
 function spin(x: number, y: number, [px, py]: Point, angle: number): Point {
@@ -167,7 +169,7 @@ export function paintScene(puppet: Puppet, paint: Paint): void {
 			parts[`arm${side}:${pose}`]?.angle ??
 			parts[`arm${side}:rest`]?.angle ??
 			0;
-		const swing =
+		const full =
 			!changing || parts[`arms:${was}`] || parts[`arms:${now}`]
 				? 0
 				: (angleOf(now) - angleOf(was)) *
@@ -177,6 +179,10 @@ export function paintScene(puppet: Puppet, paint: Paint): void {
 		const id = parts[`arm${side}:${shown}`]
 			? `arm${side}:${shown}`
 			: `arm${side}:rest`;
+		// 平时那只伸到台面以下，转多了会把下面不给看的部分翻上来
+		const swing = id.endsWith(":rest")
+			? clamp(full, -REST_TURN, REST_TURN)
+			: full;
 		return { shown, away, swing, id };
 	};
 	/** 单只手臂绕肩转、带着手走。 */
