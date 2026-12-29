@@ -145,6 +145,50 @@ func TestAttachAdjacentTextBlocks(t *testing.T) {
 	assert.Equal(t, "[assistant] 示例：\n```go\n\tprintln(42)\n```\n", out.String())
 }
 
+// 同一消息的文本块之间，只有真正打印出来的旁问会打断正文。工具和思考增量不是正文。
+func TestAttachBetweenTextBlocks(t *testing.T) {
+	const uninterrupted = "[assistant] 检查完成。\n"
+	for _, tc := range []struct {
+		name    string
+		between []string
+		want    string
+	}{
+		{"工具调用", []string{
+			`{"type":"message_update","assistantMessageEvent":{"type":"toolcall_start","contentIndex":1}}`,
+			`{"type":"message_update","assistantMessageEvent":{"type":"toolcall_delta","contentIndex":1,"delta":"{}"}}`,
+			`{"type":"message_update","assistantMessageEvent":{"type":"toolcall_end","contentIndex":1,"toolCall":{"type":"toolCall","id":"c","name":"read","arguments":{}}}}`,
+		}, uninterrupted},
+		{"思考", []string{
+			`{"type":"message_update","assistantMessageEvent":{"type":"thinking_start","contentIndex":1}}`,
+			`{"type":"message_update","assistantMessageEvent":{"type":"thinking_delta","contentIndex":1,"delta":"内部过程"}}`,
+			`{"type":"message_update","assistantMessageEvent":{"type":"thinking_end","contentIndex":1,"content":"内部过程"}}`,
+		}, uninterrupted},
+		{"旁问", []string{
+			`{"type":"btw_record","record":{"id":"q","question":"进度？","status":"running"}}`,
+			`{"type":"btw_delta","recordId":"q","delta":"过半"}`,
+			`{"type":"btw_record","record":{"id":"q","question":"进度？","status":"complete","answer":"过半"}}`,
+		}, "[assistant] 检查\n[旁问 1] 问：进度？\n[旁问 1] 过半\n[assistant] 完成。\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out := newSyncBuf()
+			a := newAttacher(attachOpts{tty: true, out: out})
+			a.backfilled = true
+			a.frame(json.RawMessage(`{"type":"message_start","message":{"role":"assistant"}}`))
+			a.frame(json.RawMessage(`{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"检查"}}`))
+			a.frame(json.RawMessage(`{"type":"message_update","assistantMessageEvent":{"type":"text_end"}}`))
+			assert.Equal(t, "[assistant] 检查", out.String(), "块结束时还没有别的输出，不应换行")
+			for _, f := range tc.between {
+				a.frame(json.RawMessage(f))
+			}
+			a.frame(json.RawMessage(`{"type":"message_update","assistantMessageEvent":{"type":"text_start"}}`))
+			a.frame(json.RawMessage(`{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"完成。"}}`))
+			a.frame(json.RawMessage(`{"type":"message_update","assistantMessageEvent":{"type":"text_end"}}`))
+			a.frame(json.RawMessage(`{"type":"message_end","messageId":"m"}`))
+			assert.Equal(t, tc.want, out.String())
+		})
+	}
+}
+
 func TestAttachBtwArrivesAfterTextEnd(t *testing.T) {
 	out := newSyncBuf()
 	a := newAttacher(attachOpts{tty: true, out: out})
