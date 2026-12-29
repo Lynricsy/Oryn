@@ -21,6 +21,8 @@ import (
 	"github.com/Lynricsy/Oryn/internal/bots"
 	"github.com/Lynricsy/Oryn/internal/characters"
 	"github.com/Lynricsy/Oryn/internal/charmaker"
+	"github.com/Lynricsy/Oryn/internal/library"
+	"github.com/Lynricsy/Oryn/internal/threads"
 )
 
 // importable 是一个最简单的能导入的角色包：每个部件都是同一张小图；body 为空时少一个必需的部件。
@@ -62,7 +64,7 @@ func importable(t *testing.T, body bool) []byte {
 // Bot 从资料库导入角色包、给自己换上；别的 Bot 的形象不变，也没有办法指定别人；坏包整个不收。
 func TestImportCharacter(t *testing.T) {
 	e := newEnv(t, true)
-	_, _, host := e.withLibrary()
+	files, _, host := e.withLibrary()
 	lib, err := characters.New(e.st, t.TempDir(), nil)
 	require.NoError(t, err)
 	maker, err := charmaker.New(charmaker.Config{Store: e.st, Characters: lib, DataDir: t.TempDir(), Now: time.Now, Model: func(context.Context) (charmaker.Model, error) {
@@ -75,18 +77,41 @@ func TestImportCharacter(t *testing.T) {
 		return still, err == nil
 	}}, e.st))
 	me, mine := e.specialBot("自己", bots.CreatedByOwner)
-	other, _ := e.specialBot("别人", bots.CreatedByOwner)
-	host.files["~/library/shared/good.zip"] = importable(t, true)
-	host.files["~/library/shared/bad.zip"] = importable(t, false)
+	other, theirs := e.specialBot("别人", bots.CreatedByOwner)
+	good := importable(t, true)
+	put := func(thread, scope, name string, data []byte) string {
+		f, err := files.Put(e.ctx, library.PutParams{Name: name, ThreadID: thread, Scope: scope, Source: library.SourceAssistant, R: bytes.NewReader(data)})
+		require.NoError(t, err)
+		return library.SandboxPath(f)
+	}
+	load := func(path string) threads.HostToolResult {
+		return e.call(mine, ToolImportCharacter, `{"path":"`+path+`"}`, true)
+	}
+	own := put(mine.ID, library.ScopeConversation, "good.zip", good)
 
-	res := e.call(mine, ToolImportCharacter, `{"path":"~/library/shared/bad.zip"}`, true)
+	res := load(put(mine.ID, library.ScopeConversation, "bad.zip", importable(t, false)))
 	assert.Equal(t, CodeInvalid, errCodeOf(t, res))
 	assert.Contains(t, res.Text, `"body" is missing`)
+	// 别的对话的文件、名字或目录对不上的路径，都当没有；输出目录以外的不去 Bot 的电脑上取
+	foreign := put(theirs.ID, library.ScopeConversation, "good.zip", good)
+	for _, p := range []string{foreign, strings.Replace(foreign, theirs.ID, mine.ID, 1), strings.Replace(own, "good.zip", "other.zip", 1), "~/library/shared/" + strings.Split(own, "/")[4] + "/good.zip", "~/library/shared/x/good.zip"} {
+		assert.Equal(t, CodeNotFound, errCodeOf(t, load(p)), p)
+	}
+	for _, p := range []string{"~/secret.zip", "~/library/out/../../secret.zip"} {
+		assert.Equal(t, CodeInvalid, errCodeOf(t, load(p)), p)
+	}
+	assert.Empty(t, host.calls)
 	list, err := lib.List(e.ctx, false)
 	require.NoError(t, err)
 	assert.Empty(t, list)
 
-	d := details(t, e.call(mine, ToolImportCharacter, `{"path":"~/library/shared/good.zip"}`, true))
+	host.files["~/library/out/good.zip"] = good
+	for _, p := range []string{put(theirs.ID, library.ScopeShared, "good.zip", good), "~/library/out/good.zip"} {
+		res = load(p)
+		require.False(t, res.IsError, p+" "+res.Text)
+	}
+	assert.Len(t, host.calls, 1, "只有输出目录的去电脑上取")
+	d := details(t, load(own))
 	id := d["characterId"].(string)
 	assert.Equal(t, "方块", d["name"])
 	// 写了别人的 botId 也只改自己；经 oryn 直接改别人的身份被拒

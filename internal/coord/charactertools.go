@@ -106,7 +106,7 @@ func characterToolDefs() []apigen.OmpFrame {
 		}, "jobId", "action"),
 		tool(ToolListMadeCharacters, "List the characters made here, with the layers change_character can change and what each has cost.", obj{}),
 		tool(ToolImportCharacter, "Add a finished layered character from a zip to the characters here. Always a new character, never a new version of an existing one; it costs nothing. The zip holds pack.json (layered format, version 2) and the png or webp images it names. A missing head portrait is made from the layers and an icon that sticks out of its circle is shrunk; anything else wrong rejects the whole zip and the error says what. To wear it, pass the returned characterId to "+ToolUpdateProfile+" as avatarCharacter.", obj{
-			"path": str("The zip, a file you can read: ~/library/…"),
+			"path": str("The zip: a library file at the path list_files shows (~/library/shared/… or ~/library/threads/…), or one you wrote under ~/library/out/."),
 		}, "path"),
 	}
 }
@@ -297,10 +297,6 @@ func (s *Service) importCharacter(ctx context.Context, c toolCtx) (threads.HostT
 	orb, err := s.conversationOrb(ctx, c.ThreadID)
 	if err != nil {
 		return none, err
-	}
-	rc, _, err := s.libHost.Fetch(ctx, orb, strings.TrimSpace(a.Path))
-	if err != nil {
-		return none, libErr(err)
 	}
 	data, err := io.ReadAll(io.LimitReader(rc, characters.MaxZipBytes+1))
 	_ = rc.Close()
