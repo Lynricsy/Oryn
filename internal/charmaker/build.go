@@ -25,6 +25,7 @@ type obj = map[string]any
 
 // built 是装好的角色包和它用到的图片。
 type built struct {
+	frame frame // 合成时的坐标，检查和还原到定稿时也用这一份
 	pack  []byte
 	files map[string][]byte
 	parts map[string]obj
@@ -697,7 +698,7 @@ func (b *builder) finish(spec Spec, s sockets, top, chin float64, small *image.N
 			return nil, fmt.Errorf("no %s could be cut out of the expression layers", id)
 		}
 	}
-	out := &built{files: b.files, parts: b.parts, order: b.order}
+	out := &built{frame: b.frame, files: b.files, parts: b.parts, order: b.order}
 	head, err := out.portrait()
 	if err != nil {
 		return nil, err

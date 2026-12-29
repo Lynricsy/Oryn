@@ -353,6 +353,51 @@ func TestMakeAndEdit(t *testing.T) {
 	assert.Contains(t, f.studio.sent["iris"][1], "Make them green.")
 }
 
+// 横向画偏的脸对齐后，不能再按原来的脸中心对照定稿，否则整只角色一侧都会被当成漏底。
+func TestAlignedFaceNeedsNoRedraw(t *testing.T) {
+	f := newFixture(t)
+	f.studio.spoil = func(n string, _ int) *image.NRGBA {
+		if n == "face" {
+			return moved(bearLayer(n, mint), shift{30, 0, 1})
+		}
+		return nil
+	}
+	j := f.draft(t)
+	_, err := f.m.Make(t.Context(), j.ID, 1, bearSpec())
+	require.NoError(t, err)
+	j = f.wait(t)
+	require.Equal(t, Checking, j.State, j.Problems)
+	assert.Equal(t, 1, f.studio.calls["face"])
+}
+
+// 耳尖比定稿略低不是漏底；同样薄的内缝和贯穿脖子的缺口仍要拦住。
+func TestHoleDistinguishesOutlineFromGap(t *testing.T) {
+	// 定稿和合成图一像素对一像素，顶边在 y=10。
+	f := frame{k: 1.0 / scale, cx: centerX * scale, desk: (deskY + headroom) * scale}
+	base := image.NewNRGBA(image.Rect(0, 0, 340*scale, (deskY+headroom)*scale))
+	for y := (10 + headroom) * scale; y < base.Rect.Dy(); y++ {
+		for x := 120 * scale; x < 220*scale; x++ {
+			base.SetNRGBA(x, y, fur)
+		}
+	}
+	im := clone(base)
+	erase := func(x0, x1, top, bottom int) {
+		for y := (top + headroom) * scale; y < (bottom+headroom)*scale; y++ {
+			clear(im.Pix[y*im.Stride+x0*scale*4 : y*im.Stride+x1*scale*4])
+		}
+	}
+	erase(120, 155, 10, 13)
+	_, ok := hole(im, base, f)
+	require.False(t, ok, "轮廓内缩")
+	erase(170, 200, 12, 13)
+	_, ok = hole(im, base, f)
+	require.True(t, ok, "与外沿隔着实心像素的细缝")
+	erase(120, 220, 130, 136)
+	at, ok := hole(im, base, f)
+	require.True(t, ok)
+	assert.InDelta(t, 133, at[1], 1, "头身断开")
+}
+
 // 重画两次还不行就停下来问主人：说就这样，没画好的姿势不要、别的照样做完；身体脱开、手够不到脸这些装好后才看得出的也算。
 func TestStuckThenAccept(t *testing.T) {
 	ctx := context.Background()
