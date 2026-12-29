@@ -967,7 +967,7 @@ func TestUnconfirmedMessage(t *testing.T) {
 	assert.Contains(t, err.Error(), "没有自动重发")
 }
 
-// 人在终端里输入时默认旁问，可以改；斜杠命令照旧，管道输入（没给 --send）仍是引导，见 TestAttachInputShortcuts。
+// --send aside 时先旁问，单条可以改；斜杠命令照旧。没给 --send 时是引导，见 TestAttachInputShortcuts。
 func TestAttachAsides(t *testing.T) {
 	ws := newFakeWS(t)
 	r := startAttach(t, ws, attachOpts{tail: 0, send: "aside"}, true)
