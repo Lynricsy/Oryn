@@ -150,8 +150,10 @@ type snapshotTurn struct {
 	Noted bool      `json:"noted,omitempty"`
 	Moved bool      `json:"moved,omitempty"`
 	// Base、Tip 是起拍与收拍时的 HEAD：交付时靠它们看出更早的改动、提交了哪些文件
-	Base string `json:"base,omitempty"`
-	Tip  string `json:"tip,omitempty"`
+	Base string   `json:"base,omitempty"`
+	Tip  string   `json:"tip,omitempty"`
+	Log  *shipLog `json:"shipLog,omitempty"`
+	Gap  bool     `json:"shipGap,omitempty"` // 段间切换不影响撤回，但不能把它算成提交
 	// Rules 是整轮没变过的树外忽略规则（见 outsideRules）；变过时为空。Started 是起拍的时刻（unix 纳秒）
 	Rules   string `json:"rules,omitempty"`
 	Started int64  `json:"started,omitempty"`
@@ -331,6 +333,14 @@ func (r *Runtime) saveSnapshot(ctx context.Context, top, turn, phase, tree, reas
 				}
 				s.Noted, s.Rules = true, rules
 				s.Moved = s.Moved || headMoved(s.Mark, note.head)
+				if !first && s.Tip != s.Mark.Head {
+					s.Gap = true
+				}
+				if first && s.Moved {
+					s.Log = &shipLog{Start: s.Mark.Size, End: note.head.Size, First: s.Mark.Tail, Last: note.head.Tail}
+				} else {
+					s.Log = nil
+				}
 				s.Saved = joinSaved(s.Saved, note.others.under(top))
 				s.Mixed = s.Mixed || note.others.shared || len(s.Saved) > 0
 			} else {

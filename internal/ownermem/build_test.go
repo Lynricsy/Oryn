@@ -319,6 +319,28 @@ func TestBuildOwnerSkill(t *testing.T) {
 	}
 }
 
+func TestBuildOwnerMessageTails(t *testing.T) {
+	const draft = "<oryn-draft-edits>\nThe user edited these drafts from your earlier replies in place. The text below is the current version of each; build on it rather than on your original wording.\n<draft kind=\"doc\" title=\"稿\">\n原稿\n</draft>\n</oryn-draft-edits>"
+	const files = "<oryn-attachments>\nThe user attached these files. They are stored outside the repository; read them when relevant and do not copy them into the repository unless asked.\n- /home/user/a.png (image/png, 3 bytes)\n</oryn-attachments>"
+	const literal = "示例：\n\n<oryn-attachments>\n文件\n</oryn-attachments>\n\n<oryn-draft-edits>\n原文\n</oryn-draft-edits>"
+	for _, tc := range []struct{ name, text, want string }{
+		{"只附文件", files, "（仅附件或改稿）"},
+		{"只改稿", draft, "（仅附件或改稿）"},
+		{"两块", "请看\n\n" + draft + "\n\n" + files, "请看"},
+		{"主人写的标签", literal, literal},
+		{"原文后另附文件", literal + "\n\n" + files, literal},
+		{"原文后另改稿", literal + "\n\n" + draft, literal},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := contents(Build(ThreadMeta{ID: "x", Kind: "work"}, []transcript.Entry{ent(1, "user", tc.text)}, nil))
+			assert.Equal(t, []string{"主人：" + tc.want}, got)
+		})
+	}
+	branch := []transcript.Entry{ent(1, "user", "问"), done(2, "旧答复"), ent(3, "user", files), done(4, "新答复")}
+	assert.Equal(t, []string{"主人：问", "助手（上一条）：旧答复\n主人：（仅附件或改稿）", "助手：新答复"},
+		contents(Build(ThreadMeta{ID: "x", Kind: "assistant"}, branch, nil)))
+}
+
 // TestBuildNoOwner：没有主人消息（纯自动线程、只剩标签块的消息）或 kind 不认识时返回 nil。
 func TestBuildNoOwner(t *testing.T) {
 	branch := []transcript.Entry{

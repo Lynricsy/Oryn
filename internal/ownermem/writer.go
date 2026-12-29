@@ -243,16 +243,29 @@ func (s *Service) retainThread(ctx context.Context, b *memory.Bank, threadID str
 	}
 	redact := s.redact(ctx)
 	head := headContext(meta, redact)
-	forgot := forgotSeq(src.Progress)
-	start, from := resumeAt(src.Progress, t.TranscriptRev, head, branch, old)
-	chunks, next, err := s.buildTail(ctx, t, meta, branch, start, from, redact)
+	p, err := readProgress(src.Progress)
+	if err != nil {
+		return err
+	}
+	if p.CleanFrom == 0 {
+		// 旧块的清洗口径不能变。先固定分界，再登记待写块；否则失败重试会把新块也当成旧块。
+		p.CleanFrom = 1
+		for _, o := range old {
+			p.CleanFrom = max(p.CleanFrom, o.SeqTo+1)
+		}
+		if err := s.storeProgress(ctx, threadID, p); err != nil {
+			return err
+		}
+	}
+	start, from := p.resumeAt(t.TranscriptRev, head, branch, old)
+	chunks, next, err := s.buildTail(ctx, t, meta, branch, start, from, p.CleanFrom, redact)
 	if err != nil {
 		return err
 	}
 	if start > 0 && next == nil && len(chunks) == 0 {
 		// 尾部没有任何行（不应发生：尾部至少含上次的最后一块）：退回整条重建（遗忘水位之前的不算）
-		start, from = 0, forgot
-		if chunks, next, err = s.buildTail(ctx, t, meta, branch, 0, forgot, redact); err != nil {
+		start = 0
+		if chunks, next, err = s.buildTail(ctx, t, meta, branch, 0, p.Forgot, p.CleanFrom, redact); err != nil {
 			return err
 		}
 	}
@@ -287,7 +300,7 @@ func (s *Service) retainThread(ctx context.Context, b *memory.Bank, threadID str
 	}
 	if next != nil {
 		// 只写了已定稿的块：记下进度，来源仍到期（不记已写入的线程版本），下一轮从 next 接着做
-		if err := s.saveProgress(ctx, threadID, t.TranscriptRev, head, branch, next, forgot); err != nil {
+		if err := s.storeProgress(ctx, threadID, p.advance(t.TranscriptRev, head, branch, next)); err != nil {
 			return err
 		}
 		return errMoreWork
@@ -320,7 +333,7 @@ func (s *Service) retainThread(ctx context.Context, b *memory.Bank, threadID str
 	if len(chunks) > 0 {
 		open = &chunks[firstOpen(chunks)]
 	}
-	if err := s.saveProgress(ctx, threadID, t.TranscriptRev, head, branch, open, forgot); err != nil {
+	if err := s.storeProgress(ctx, threadID, p.advance(t.TranscriptRev, head, branch, open)); err != nil {
 		return err
 	}
 	// 记下读转录之前的线程版本：读的过程中有新消息时，下一轮仍会到期
@@ -334,10 +347,11 @@ func (s *Service) retainThread(ctx context.Context, b *memory.Bank, threadID str
 // 重建从第 Frozen 块的第一行（seq = From）开始；Sig 是记下时转录版本、块头与活动分支上 From 之前条目序列的签名。
 // Forgot 是按来源遗忘的水位：seq < Forgot 的条目已被遗忘，任何重建都不再写入它们（ForgetSource 记下，之后的进度沿用）。
 type progress struct {
-	Frozen int    `json:"frozen"`
-	From   int64  `json:"from"`
-	Sig    string `json:"sig"`
-	Forgot int64  `json:"forgot,omitempty"`
+	Frozen    int    `json:"frozen"`
+	From      int64  `json:"from"`
+	Sig       string `json:"sig"`
+	Forgot    int64  `json:"forgot,omitempty"`
+	CleanFrom int64  `json:"clean_from"` // 从这个 seq 起去掉普通消息末尾的附件与改稿块
 }
 
 // progressSig 计算进度签名：转录被重写（版本变）、分支切换（From 之前的活动条目变）、标题或项目变（块头变）都会让它变。
@@ -363,14 +377,7 @@ func progressSig(rev int64, head string, frozen int, from int64, branch []transc
 
 // resumeAt 按已存进度决定从第几块、哪个 seq 起重建；进度缺失、签名不符或定稿的块没有全部写入时从头（第 0 块、
 // 遗忘水位起）。
-func resumeAt(raw *string, rev int64, head string, branch []transcript.Entry, old []db.OwnerMemoryChunk) (int, int64) {
-	if raw == nil || *raw == "" {
-		return 0, 0
-	}
-	var p progress
-	if json.Unmarshal([]byte(*raw), &p) != nil {
-		return 0, 0
-	}
+func (p progress) resumeAt(rev int64, head string, branch []transcript.Entry, old []db.OwnerMemoryChunk) (int, int64) {
 	if p.Frozen <= 0 || progressSig(rev, head, p.Frozen, p.From, branch) != p.Sig {
 		return 0, p.Forgot
 	}
@@ -386,32 +393,33 @@ func resumeAt(raw *string, rev int64, head string, branch []transcript.Entry, ol
 	return p.Frozen, p.From
 }
 
-// forgotSeq 读出进度里的遗忘水位（没有为 0）。
-func forgotSeq(raw *string) int64 {
+func readProgress(raw *string) (progress, error) {
 	var p progress
-	if raw == nil || json.Unmarshal([]byte(*raw), &p) != nil {
-		return 0
+	if raw != nil && *raw != "" {
+		if err := json.Unmarshal([]byte(*raw), &p); err != nil {
+			return progress{}, fmt.Errorf("读取记忆进度: %w", err)
+		}
 	}
-	return p.Forgot
+	return p, nil
 }
 
-// saveProgress 记下进度：next 是下一轮从它重建的块（之前的块已定稿）；nil 表示没有可复用的进度。forgot 是沿用的遗忘水位。
-func (s *Service) saveProgress(ctx context.Context, threadID string, rev int64, head string, branch []transcript.Entry, next *Chunk, forgot int64) error {
-	p := progress{Forgot: forgot}
+// advance 只更新定稿位置，整条重建也沿用遗忘水位与清洗分界。
+func (p progress) advance(rev int64, head string, branch []transcript.Entry, next *Chunk) progress {
+	p.Frozen, p.From, p.Sig = 0, 0, ""
 	if next != nil && next.Idx > 0 {
 		p.Frozen, p.From, p.Sig = next.Idx, next.SeqFrom, progressSig(rev, head, next.Idx, next.SeqFrom, branch)
 	}
-	var raw *string
-	if p.Frozen > 0 || p.Forgot > 0 {
-		b, err := json.Marshal(p)
-		if err != nil {
-			return err
-		}
-		v := string(b)
-		raw = &v
+	return p
+}
+
+func (s *Service) storeProgress(ctx context.Context, threadID string, p progress) error {
+	b, err := json.Marshal(p)
+	if err != nil {
+		return err
 	}
+	raw := string(b)
 	return s.cfg.Q.SetOwnerMemorySourceProgress(ctx, db.SetOwnerMemorySourceProgressParams{
-		ThreadID: threadID, Progress: raw, Now: s.cfg.Now().UnixMilli(),
+		ThreadID: threadID, Progress: &raw, Now: s.cfg.Now().UnixMilli(),
 	})
 }
 
@@ -419,7 +427,7 @@ func (s *Service) saveProgress(ctx context.Context, threadID string, rev int64, 
 // 不累积）并从第 start 块起装块。
 // 读完时 next 为 nil，chunks 是从第 start 块到最后一块。超出读取或重建预算且已能定稿时提前停下：chunks 只含已定稿的块，
 // next 是下一轮从它重建的那一块；读到 4 倍读取预算仍定稿不了一块时报错（按写入失败退避）。
-func (s *Service) buildTail(ctx context.Context, t db.Thread, meta ThreadMeta, branch []transcript.Entry, start int, from int64,
+func (s *Service) buildTail(ctx context.Context, t db.Thread, meta ThreadMeta, branch []transcript.Entry, start int, from, cleanFrom int64,
 	redact func(string) string) (chunks []Chunk, next *Chunk, err error) {
 	var seqs []int64
 	for _, e := range branch {
@@ -427,7 +435,7 @@ func (s *Service) buildTail(ctx context.Context, t db.Thread, meta ThreadMeta, b
 			seqs = append(seqs, e.Seq)
 		}
 	}
-	c := rowCleaner{redact: redact, keepAuto: SourceKindOf(meta.Kind) == SourceThread, speech: meta.Speech}
+	c := rowCleaner{redact: redact, keepAuto: SourceKindOf(meta.Kind) == SourceThread, speech: meta.Speech, cleanFrom: cleanFrom}
 	read := 0
 	for i := 0; i < len(seqs); i += payloadPage {
 		if err := ctx.Err(); err != nil {

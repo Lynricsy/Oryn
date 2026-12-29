@@ -23,8 +23,7 @@ import (
 // <oryn-draft-edits> 块追加到消息正文之后（附件块之前），agent 据此修订。
 
 // draftEditsHead 是改稿块的固定开头（web 的 DRAFT_EDITS_HEAD 与之逐字相同）。
-const draftEditsHead = "<oryn-draft-edits>\nThe user edited these drafts from your earlier replies in place. " +
-	"The text below is the current version of each; build on it rather than on your original wording.\n"
+const draftEditsHead = transcript.DraftEditsBlockHead
 
 const (
 	// maxDraftTitle 是改稿标题的字符数上限。

@@ -225,6 +225,47 @@ describe("图层角色的画面", () => {
 		expect(swaps).toBeGreaterThan(0);
 		expect(highest).toBeGreaterThan(STAGE.table);
 	});
+
+	it("换手时袖口延展不露出，举起的手先往桌边收，落下后继续移动", () => {
+		const puppet = new Puppet(
+			pack({
+				"armR:wave": { ...arm(210), tip: [235, 100], angle: -45 },
+				"handR:free": at(200, 193, 20, 16),
+			}),
+			1,
+		);
+		const palm = () => {
+			let point: Point | undefined;
+			paintScene(puppet, (id, warp) => {
+				if (id === "armR:wave") point = warp(235, 100);
+				if (id === "handR:free") point = warp(210, 201);
+				if (id === "armR:rest" && puppet.arms.R.k < 1) {
+					// 网格横跨桌沿的两行之间是线性插值，不能只检查图的底边。
+					for (const x of [190, 230]) {
+						const top = warp(x, 202.5)[1];
+						const bottom = warp(x, 211.25)[1];
+						expect(top + (bottom - top) * 0.4).toBeGreaterThanOrEqual(
+							STAGE.table,
+						);
+					}
+				}
+			});
+			if (!point) throw new Error("缺手");
+			return point;
+		};
+		for (const action of ["done", "idle"] as const) {
+			puppet.go(action);
+			let last = palm();
+			for (let i = 0; i < 30; i++) {
+				puppet.run(1000 / 60);
+				const next = palm();
+				const travel = Math.hypot(next[0] - last[0], next[1] - last[1]);
+				expect(travel).toBeLessThan(65);
+				if (puppet.arms.R.k < 0.9) expect(travel).toBeGreaterThan(0.01);
+				last = next;
+			}
+		}
+	});
 });
 
 describe("可选的表情和道具", () => {
