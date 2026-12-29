@@ -238,11 +238,15 @@ func (s *Service) Create(ctx context.Context, p CreateParams) (apigen.Thread, er
 		return apigen.Thread{}, errf("invalid", "a bot-only thread needs an origin bot and no project or space")
 	}
 	if p.ProjectID != "" {
-		if _, err := s.st.Q.GetProject(ctx, p.ProjectID); err != nil {
+		prj, err := s.st.Q.GetProject(ctx, p.ProjectID)
+		if err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				return apigen.Thread{}, errf("not_found", "project not found")
 			}
 			return apigen.Thread{}, err
+		}
+		if orbs.RepoPaused(prj.GithubRepoID, prj.GithubBindStatus) {
+			return apigen.Thread{}, errf("github_repo_unavailable", orbs.RepoUnavailableMessage)
 		}
 	}
 	if p.Provider == orbs.HostProviderName {

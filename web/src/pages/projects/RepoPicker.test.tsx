@@ -8,6 +8,7 @@ import {
 	waitFor,
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Project } from "../../api/client";
 import type { GitHubIdentity, GitHubStatus } from "../../api/github-queries";
 import i18n from "../../i18n";
 import { ProjectEditor } from "./ProjectEditor";
@@ -45,12 +46,19 @@ const REPOS: GitHubRepo[] = [
 
 let repoQueries: string[];
 
-function renderEditor(status: GitHubStatus) {
+const patch = vi.fn();
+
+function renderEditor(status: GitHubStatus, project?: Project) {
+	patch.mockClear();
 	repoQueries = [];
 	vi.stubGlobal(
 		"fetch",
 		vi.fn(async (input: Request) => {
 			const u = new URL(input.url);
+			if (input.method === "PATCH") {
+				patch(await input.json());
+				return Response.json(project);
+			}
 			if (u.pathname === "/api/v1/github") return Response.json(status);
 			if (u.pathname === "/api/v1/github/repos") {
 				const q = u.searchParams.get("q") ?? "";
@@ -73,7 +81,8 @@ function renderEditor(status: GitHubStatus) {
 			}
 		>
 			<ProjectEditor
-				section="create"
+				section={project ? "overview" : "create"}
+				project={project}
 				onSaved={() => undefined}
 				onCancel={() => undefined}
 			/>
@@ -92,6 +101,52 @@ afterEach(() => {
 });
 
 describe("RepoPicker", () => {
+	it("暂停时明确选择同名仓库才会提交新编号，手动改地址不沿用选择", async () => {
+		const repoUrl = "https://github.com/acme/widgets";
+		renderEditor(STATUS, {
+			id: "prj_1",
+			name: "widgets",
+			repoUrl,
+			shallowClone: false,
+			keepUnpushed: true,
+			snapshots: true,
+			warmOrbs: 0,
+			untrustedCredentials: [],
+			createdAt: 1,
+			updatedAt: 1,
+			github: {
+				repoId: 7,
+				fullName: "acme/widgets",
+				bound: false,
+				bindStatus: "not_found",
+				listen: { comments: true, reviews: true, ci: true },
+			},
+		});
+		const save = screen.getByRole("button", { name: T("common.save") });
+		const pick = async () => {
+			fireEvent.click(
+				await screen.findByRole("button", {
+					name: T("github.repoPicker.button"),
+				}),
+			);
+			fireEvent.click(
+				await screen.findByRole("button", { name: /acme\/widgets/ }),
+			);
+		};
+		await pick();
+		fireEvent.click(save);
+		await waitFor(() =>
+			expect(patch).toHaveBeenCalledWith(
+				expect.objectContaining({ repoUrl, confirmRepoId: 42 }),
+			),
+		);
+		await pick();
+		fireEvent.change(repoInput(), { target: { value: `${repoUrl}-new` } });
+		fireEvent.click(save);
+		await waitFor(() => expect(patch).toHaveBeenCalledTimes(2));
+		expect(patch.mock.calls[1]?.[0]).not.toHaveProperty("confirmRepoId");
+	});
+
 	it("选中仓库：填入仓库地址与默认分支", async () => {
 		renderEditor(STATUS);
 		fireEvent.click(

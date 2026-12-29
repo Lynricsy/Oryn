@@ -336,7 +336,7 @@ func (s *Service) ResyncHooks(ctx context.Context) error {
 	want := map[int64]string{}
 	var order []int64
 	for _, p := range prjs {
-		if p.GithubRepoID == nil {
+		if p.GithubRepoID == nil || p.GithubBindStatus != nil {
 			continue
 		}
 		full, ok := githubRepoPath(p.RepoUrl)

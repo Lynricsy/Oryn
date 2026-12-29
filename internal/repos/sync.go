@@ -110,6 +110,9 @@ func (s *Service) stopFlight(projectID string) {
 // ensure 核对仓库地址（指向别的仓库时删除镜像），auto 时按需在后台克隆或拉取；返回核对后的镜像行。
 // 托管项目（阶段 ③）不克隆、不拉取、不比较地址，原样返回 project_repos 行。
 func (s *Service) ensure(ctx context.Context, prj db.Project, auto bool) (*db.ProjectRepo, error) {
+	if orbs.RepoPaused(prj.GithubRepoID, prj.GithubBindStatus) {
+		return nil, &Error{Status: 409, Code: "github_repo_unavailable", Message: orbs.RepoUnavailableMessage}
+	}
 	row, err := s.repoRow(ctx, prj.ID)
 	if err != nil || prj.Hosted {
 		return row, err
@@ -142,6 +145,10 @@ func (s *Service) reconcile(ctx context.Context, prj db.Project, row *db.Project
 			return nil, s.dropMirror(ctx, prj.ID)
 		}
 		return nil, nil
+	}
+	// 同一地址可能已换仓库，主人确认换绑后不能复用旧镜像。
+	if row != nil && row.GithubRepoID != nil && prj.GithubRepoID != nil && *row.GithubRepoID != *prj.GithubRepoID {
+		return nil, s.dropMirror(ctx, prj.ID)
 	}
 	if row == nil || row.RemoteUrl == nil || repoKey(*row.RemoteUrl) == repoKey(*prj.RepoUrl) {
 		return row, nil
@@ -189,7 +196,7 @@ func (s *Service) syncOnce(ctx context.Context, projectID string) {
 		}
 		return
 	}
-	if !hasRepo(prj) || prj.Hosted {
+	if !hasRepo(prj) || prj.Hosted || orbs.RepoPaused(prj.GithubRepoID, prj.GithubBindStatus) {
 		return
 	}
 	select {

@@ -112,7 +112,7 @@ UPDATE projects SET github_gates = sqlc.narg(github_gates), updated_at = @update
 -- Bound, unarchived projects.
 -- name: ListProjectsByGithubRepo :many
 SELECT * FROM projects
-WHERE github_repo_id = @repo_id AND archived_at IS NULL
+WHERE github_repo_id = @repo_id AND github_bind_status IS NULL AND archived_at IS NULL
 ORDER BY created_at;
 
 -- Every project that ever recorded this repo id (rename following).
@@ -582,7 +582,7 @@ SELECT * FROM github_triggers WHERE project_id = @project_id ORDER BY created_at
 
 -- name: ListEnabledGithubTriggersByRepo :many
 SELECT gt.* FROM github_triggers gt JOIN projects p ON p.id = gt.project_id
-WHERE p.github_repo_id = @repo_id AND p.archived_at IS NULL
+WHERE p.github_repo_id = @repo_id AND p.github_bind_status IS NULL AND p.archived_at IS NULL
   AND gt.enabled = 1 AND gt.event = @event
 ORDER BY gt.created_at, gt.id;
 

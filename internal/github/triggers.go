@@ -114,7 +114,7 @@ func (s *Service) triggerProject(ctx context.Context, projectID string) (db.Proj
 		}
 		return prj, err
 	}
-	if prj.GithubRepoID == nil {
+	if prj.GithubRepoID == nil || prj.GithubBindStatus != nil {
 		return prj, errf("github_not_bound", "project is not bound to a GitHub repository")
 	}
 	return prj, nil
@@ -734,6 +734,9 @@ func (s *Service) fire(ctx context.Context, ev triggerEvent, cands []db.GithubTr
 	prj, err := s.st.Q.GetProject(ctx, trig.ProjectID)
 	if err != nil {
 		return "", err
+	}
+	if prj.GithubRepoID == nil || *prj.GithubRepoID != ev.repoID || prj.GithubBindStatus != nil {
+		return "ignored:unbound_repo", nil
 	}
 	var d drive
 	if ev.event == evIssueLabeled {

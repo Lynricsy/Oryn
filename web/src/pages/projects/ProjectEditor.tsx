@@ -36,7 +36,7 @@ import { RepoPicker } from "./RepoPicker";
 import { saveProject } from "./save-project";
 
 export type ProjectForm = Schemas["ProjectCreate"] &
-	Pick<Schemas["ProjectPatch"], "keepUnpushed">;
+	Pick<Schemas["ProjectPatch"], "keepUnpushed" | "confirmRepoId">;
 
 /** 表单分组：新建页、设置「概览」、设置「环境」。 */
 export type ProjectSection = "create" | "overview" | "environment";
@@ -96,7 +96,9 @@ function sectionBody(
 			name: f.name,
 			description: f.description ?? "",
 			// 托管项目不能改用外部仓库地址：不发 repoUrl
-			...(f.hosted ? {} : { repoUrl: f.repoUrl ?? "" }),
+			...(f.hosted
+				? {}
+				: { repoUrl: f.repoUrl ?? "", confirmRepoId: f.confirmRepoId }),
 			baseBranch: f.baseBranch ?? "",
 			// 空串 = 清除，回到自动采用
 			icon: f.icon ?? "",
@@ -130,6 +132,7 @@ function patchBody(
 
 /** 联动的字段：规格属于 provider；提交者名字与邮箱须一起给。 */
 const FIELD_GROUPS = [
+	["repoUrl", "confirmRepoId"],
 	["defaultProvider", "defaultOrbType"],
 	["gitAuthorName", "gitAuthorEmail"],
 ] as const;
@@ -225,9 +228,11 @@ function GeneralFields({
 	set,
 	source,
 	onSource,
+	paused,
 }: {
 	f: ProjectForm;
 	set: SetField;
+	paused?: boolean;
 	/** 只有新建页给：仓库来源；缺省按项目是否托管判断 */
 	source?: RepoSource;
 	onSource?: (s: RepoSource) => void;
@@ -267,7 +272,10 @@ function GeneralFields({
 			)}
 			{src === "existing" && (
 				<div className="sm:col-span-2">
-					<Field label={t("projects.repoUrl")}>
+					<Field
+						label={t("projects.repoUrl")}
+						hint={paused ? t("errors.github_repo_unavailable") : undefined}
+					>
 						<div className="relative flex items-center gap-2">
 							<TextInput
 								className="min-w-0 flex-1"
@@ -275,11 +283,15 @@ function GeneralFields({
 								aria-label={t("projects.repoUrl")}
 								placeholder="https://github.com/…"
 								value={f.repoUrl ?? ""}
-								onChange={(e) => set("repoUrl", e.target.value || undefined)}
+								onChange={(e) => {
+									set("repoUrl", e.target.value || undefined);
+									if (f.confirmRepoId) set("confirmRepoId", undefined);
+								}}
 							/>
 							<RepoPicker
 								onPick={(r) => {
 									set("repoUrl", `https://github.com/${r.fullName}`);
+									if (paused) set("confirmRepoId", r.id);
 									if (!f.baseBranch) set("baseBranch", r.defaultBranch);
 								}}
 							/>
@@ -563,6 +575,7 @@ export function ProjectEditor({
 					<GeneralFields
 						f={f}
 						set={set}
+						paused={!!project?.github?.repoId && !project.github.bound}
 						{...(section === "create" ? { source, onSource: pickSource } : {})}
 					/>
 				)}

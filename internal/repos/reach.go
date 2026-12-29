@@ -117,6 +117,9 @@ func (s *Service) repoReadAt(prj db.Project, row *db.ProjectRepo) (int64, bool, 
 	if row == nil || row.SyncedAt == nil || !exists(s.dir(prj.ID)) {
 		return 0, false, nil
 	}
+	if row.GithubRepoID != nil && prj.GithubRepoID != nil && *row.GithubRepoID != *prj.GithubRepoID {
+		return 0, false, nil
+	}
 	return *row.SyncedAt, true, nil
 }
 

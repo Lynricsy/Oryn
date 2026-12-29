@@ -77,6 +77,21 @@ func (lf *linkedFixture) orbOf(threadID string) string {
 	return *row.OrbID
 }
 
+func TestCreatePausedRepository(t *testing.T) {
+	lf := newLinkedFixture(t)
+	require.NoError(t, lf.st.Q.SetProjectGithub(lf.ctx, db.SetProjectGithubParams{ID: lf.core, GithubRepoID: new(int64(42))}))
+	require.NoError(t, lf.st.Q.SetProjectGithubBindStatus(lf.ctx, db.SetProjectGithubBindStatusParams{ID: lf.core, GithubBindStatus: new("not_found")}))
+	for _, p := range []CreateParams{
+		{Prompt: "x", ProjectID: lf.core},
+		{Prompt: "x", ProjectID: lf.main},
+		{Prompt: "x", ProjectID: lf.main, LinkedNames: &[]string{"core"}},
+	} {
+		_, err := lf.s.Create(lf.ctx, p)
+		assert.Equal(t, "github_repo_unavailable", threadErrCode(t, err))
+	}
+	assert.Empty(t, lf.orbs.createCalls())
+}
+
 // M53 S3：关联仓库只能挂在新开的 orb 上；不可信线程不能显式挂载；两种选择方式互斥。全部在建 orb 之前拒绝。
 func TestCreateLinkedRejections(t *testing.T) {
 	lf := newLinkedFixture(t)

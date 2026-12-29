@@ -18,6 +18,15 @@
 
 外部内容标成 `no_confirmed_write_access`；写的人就是 issue / PR 的作者时标成 `author_without_confirmed_write_access`。规则维护者与「有写权限」的结果相同，下面不另列。
 
+## 仓库改名或转走
+
+| 情况 | Oryn 怎么做 | 用例 |
+|---|---|---|
+| 首次绑定后改名、转走，旧名字被别人占用，或改名通知迟到 | 按原编号查现在的地址，项目、hook 和新线程跟随原仓库，不接受同名仓库的事件 | `TestBindProjectFollowsRename`、`TestBindRetakenName`、`TestWatchRetakenName` |
+| 原仓库删除、无权查看 | 保留原编号和 hook 记录，重启仍暂停；两个仓库的事件都不能为这个项目开线程，也不能新建线程克隆它或把它作为关联仓库挂载 | `TestBindDeleted`、`TestBindUnavailable`、`TestCreatePausedRepository` |
+| 限流或上游暂时出错 | 保留上次状态，下轮仍按原编号重试，不提示换绑 | `TestBindRetryByID` |
+| 主人修改地址、恢复权限或确认换仓 | 能读到原编号就自动恢复；在项目设置「概览」改地址可换仓，同名换仓要从 GitHub 重新选择并保存。只保存别的设置不算确认 | `TestBindProject`、`TestGitHubProjectRebind` |
+
 ## 开线程
 
 **信**＝可信，能用密钥。**不信**＝不可信，拿不到密钥，只用 Agent 的 GitHub 账号。**—**＝不开线程。首条消息里标题正文标作者，触发的评论标触发的人，各按上表。
@@ -113,7 +122,7 @@
 - 升级前入队、没有作者关系的行按外部算：旧的外人线程不送，其余标成外部送。
 - 排队期间仓库改名或转给别人：权限一律按仓库 id 查，不看名字，旧 owner 不再算有权限；旧名字被别人拿去另建仓库也不会查到那一个。没收到改名通知、没有项目记着这个仓库时同样：`TestRepoMovedWhileQueued`。读不出现在的名字时先不送：`TestRepoNameUnreadableBeforeDelivery`。
 - 迟到的事件带着旧名字、旧名字又被占用：按事件里的仓库 id 查，不算有写权限，线程不可信：`TestLateEventAfterTransferIsUntrusted`。
-- 还凭仓库名认 owner 的只有两处，都不决定给不给密钥：`canLabel`（打标签能不能触发，线程可不可信仍现查）和 `implAuthorizer`（能不能授权实现）。不改成现查，是因为「我的账号」没有 push 权限时查不了，owner 打的标签会失效。
+- 打标签触发规则、用 accepted 标签或 go ahead 评论授权实现：仓库主人身份按仓库编号现查，不凭迟到事件里的旧名字或 `OWNER` 标记。我的账号和规则维护者仍可授权；线程是否可信仍单独判断：`TestLateOwnerActions`、`TestCanLabel`、`TestTaskImplAuth`。
 - 入队时就确认没有写权限的，后来被拦时通知照样写「没有写权限」，只说一次；升级前入队的行没有这一项，算没查到：`TestHeldNoticeKeepsQueuedVerdict`。
 - 旧线程由谁触发暂时查不到时先不送，稍后再查；一直查不到按外人触发算：`TestOldThreadOpenerUnverifiedBeforeDelivery`。
 

@@ -217,7 +217,9 @@ export function OverviewTab({ project }: { project: Project }): ReactNode {
 				/>
 			</Card>
 			{project.repoUrl ? (
-				<RepoMirrorCard project={project} />
+				!project.github?.repoId || project.github.bound ? (
+					<RepoMirrorCard project={project} />
+				) : null
 			) : (
 				<HostedRepoCard project={project} />
 			)}

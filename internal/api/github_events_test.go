@@ -116,6 +116,71 @@ func TestGitHubProjectHookLifecycle(t *testing.T) {
 	assert.Equal(t, 0, hooks())
 }
 
+func TestGitHubProjectRebind(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		url  string
+		want int64
+	}{
+		{"主动改地址", "https://github.com/acme/other", 100},
+		{"改回原仓库", "https://github.com/neworg/widgets", 42},
+		{"确认同名新仓库", "https://github.com/acme/widgets", 99},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e, fake, gh := newGitHubEnv(t)
+			c := web(e.webSession())
+			connectGitHubUser(t, e, fake, gh, "owner")
+			add := func(id int64, name string) {
+				fake.AddRepo(githubtest.Repo{ID: id, FullName: name, Permissions: map[string]string{"owner": "admin"}})
+			}
+			add(42, "Acme/Widgets")
+			add(100, "acme/other")
+			id := createRepoProject(t, e, c, "w", "https://github.com/acme/widgets")
+			path := "/api/v1/projects/" + id
+			ctx := t.Context()
+			body := map[string]any{"repoUrl": tc.url}
+			if tc.want != 100 {
+				fake.Rename("Acme/Widgets", "neworg/widgets")
+				fake.Lock()
+				delete(fake.Renamed, "acme/widgets")
+				fake.Fail = map[string]int{"GET /repositories/42": 404}
+				fake.Unlock()
+				add(99, "acme/widgets")
+				require.NoError(t, gh.BindProject(ctx, id))
+				r := e.do("PATCH", path, c, map[string]any{"repoUrl": "https://github.com/acme/widgets", "description": "x"})
+				require.Equal(t, 200, r.status, string(r.body))
+				p, err := e.st.Q.GetProject(ctx, id)
+				require.NoError(t, err)
+				assert.Equal(t, new(int64(42)), p.GithubRepoID)
+				assert.NotNil(t, p.GithubBindStatus)
+				fake.Lock()
+				fake.Fail = nil
+				fake.Unlock()
+				if tc.want == 99 {
+					body["confirmRepoId"] = 100
+					assert.Equal(t, 409, e.do("PATCH", path, c, body).status, "选择后名字又变了")
+					body["confirmRepoId"] = 99
+					assert.Equal(t, 403, e.do("PATCH", path, h2DeviceToken(t, e), body).status)
+					p, err = e.st.Q.GetProject(ctx, id)
+					require.NoError(t, err)
+					assert.Equal(t, new(int64(42)), p.GithubRepoID)
+					assert.NotNil(t, p.GithubBindStatus)
+				}
+			}
+			r := e.do("PATCH", path, c, body)
+			require.Equal(t, 200, r.status, string(r.body))
+			p, err := e.st.Q.GetProject(ctx, id)
+			require.NoError(t, err)
+			assert.Equal(t, &tc.want, p.GithubRepoID)
+			assert.Nil(t, p.GithubBindStatus)
+			assert.Equal(t, &tc.url, p.RepoUrl)
+			h, err := e.st.Q.GetGithubHook(ctx, tc.want)
+			require.NoError(t, err)
+			assert.Equal(t, "active", h.Status)
+		})
+	}
+}
+
 func TestGitHubTriggersAPI(t *testing.T) {
 	e, fake, gh := newGitHubEnv(t)
 	dev := h2DeviceToken(t, e)

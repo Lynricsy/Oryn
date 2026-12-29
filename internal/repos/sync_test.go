@@ -103,6 +103,28 @@ func TestNoRepoAndSyncErrors(t *testing.T) {
 	}
 }
 
+func TestMirrorRebindSameURL(t *testing.T) {
+	e := newTestEnv(t, nil, nil, nil)
+	id := e.project(t, widgetsURL)
+	e.exec(t, `UPDATE projects SET github_repo_id = 42, github_bind_status = 'not_found' WHERE id = ?`, id)
+	if _, err := e.svc.Sync(t.Context(), id); err == nil {
+		t.Fatal("暂停期间不应启动同步")
+	}
+	e.waitIdle(t, id)
+	if e.infoRefs() != 0 {
+		t.Fatal("暂停期间访问了旧地址")
+	}
+	e.exec(t, `UPDATE projects SET github_bind_status = NULL WHERE id = ?`, id)
+	if st := e.settle(t, id); st.State != StateReady {
+		t.Fatalf("恢复后未克隆原仓库：%+v", st)
+	}
+	e.exec(t, `UPDATE projects SET github_repo_id = 99 WHERE id = ?`, id)
+	e.svc.ProjectChanged(t.Context(), id)
+	if exists(e.svc.dir(id)) || e.row(t, id) != nil {
+		t.Fatal("确认换绑后仍在用同名旧镜像")
+	}
+}
+
 func TestAddressChange(t *testing.T) {
 	e := newTestEnv(t, nil, nil, nil)
 	id := e.project(t, widgetsURL)

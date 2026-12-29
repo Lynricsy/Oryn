@@ -7,8 +7,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/github/githubtest"
 	"github.com/Lynricsy/Oryn/internal/ids"
+	"github.com/Lynricsy/Oryn/internal/orbs"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
@@ -87,14 +89,14 @@ func TestBindProject(t *testing.T) {
 	require.NotNil(t, api.BindStatus)
 	assert.EqualValues(t, "not_found", *api.BindStatus)
 
-	// 组织限制 / SSO：清空仓库 id 并记原因（R8）；恢复后重新绑定并清空原因
+	// 组织限制 / SSO：保留仓库 id，暂停接收事件；恢复后清空原因
 	for _, kind := range []string{"org_restricted", "sso_required"} {
 		e.fake.Lock()
 		e.fake.Repos[0].Restricted = kind
 		e.fake.Unlock()
 		require.NoError(t, e.s.BindProject(e.ctx, p))
 		row = e.getProject(p)
-		assert.Nil(t, row.GithubRepoID, kind)
+		assert.Equal(t, &repoID, row.GithubRepoID, kind)
 		require.NotNil(t, row.GithubBindStatus, kind)
 		assert.Equal(t, kind, *row.GithubBindStatus)
 		bound, err = e.st.Q.ListProjectsByGithubRepo(e.ctx, &repoID)
@@ -113,6 +115,116 @@ func TestBindProject(t *testing.T) {
 	require.NoError(t, e.st.Q.SetProjectRepoURL(e.ctx, db.SetProjectRepoURLParams{RepoUrl: new("https://gitlab.com/x/y"), GithubPrevUrls: "[]", UpdatedAt: 2, ID: p}))
 	require.NoError(t, e.s.BindProject(e.ctx, p))
 	assert.Nil(t, ProjectGitHubAPI(e.getProject(p), nil))
+}
+
+func TestBindRetakenName(t *testing.T) {
+	e := newTriggerEnv(t)
+	e.trustRule(apigen.IssueOpened)
+	e.nameRetaken()
+	require.NoError(t, e.s.BindProject(e.ctx, e.prj))
+	row := e.getProject(e.prj)
+	assert.Equal(t, new(int64(42)), row.GithubRepoID)
+	assert.Equal(t, new("https://github.com/neworg/widgets"), row.RepoUrl)
+	plan, err := (&orbs.DefaultSetup{Store: e.st}).Plan(e.ctx, db.Orb{ProjectID: &e.prj})
+	require.NoError(t, err)
+	require.NotNil(t, plan.Params.Repo)
+	assert.Equal(t, "https://github.com/neworg/widgets", plan.Params.Repo.URL)
+	other := issuesEvent("opened", assocIssue(9, "acme", "OWNER", "b"), "acme", "")
+	other["repository"] = map[string]any{"id": 99, "full_name": "acme/widgets"}
+	e.deliver("issues", other)
+	assert.Empty(t, e.ct.created())
+
+	// 迟到的改名通知不能把地址倒回旧仓库。
+	e.deliver("repository", map[string]any{"action": "renamed", "repository": repoJSON()})
+	assert.Equal(t, row.RepoUrl, e.getProject(e.prj).RepoUrl)
+	assert.Equal(t, "neworg/widgets", e.hookRow(42).FullName)
+}
+
+func TestBindUnavailable(t *testing.T) {
+	for _, code := range []int{403, 404} {
+		t.Run(itoa(int64(code)), func(t *testing.T) {
+			e := newTriggerEnv(t)
+			e.trustRule(apigen.IssueOpened)
+			e.nameRetaken()
+			e.fake.Lock()
+			e.fake.Fail = map[string]int{"GET /repositories/42": code}
+			e.fake.Unlock()
+			require.NoError(t, e.s.BindProject(e.ctx, e.prj))
+			e.restart()
+			require.NoError(t, e.s.BindProjects(e.ctx))
+			require.NoError(t, e.s.ResyncHooks(e.ctx))
+			p := e.getProject(e.prj)
+			assert.Equal(t, new(int64(42)), p.GithubRepoID)
+			assert.NotNil(t, p.GithubBindStatus)
+			api := ProjectGitHubAPI(p, nil)
+			require.NotNil(t, api)
+			assert.False(t, api.Bound)
+			assert.EqualValues(t, 42, api.RepoID)
+			assert.NotNil(t, api.BindStatus)
+			plan, err := (&orbs.DefaultSetup{Store: e.st}).Plan(e.ctx, db.Orb{ProjectID: &e.prj})
+			assert.Error(t, err)
+			assert.Nil(t, plan.Params.Repo)
+			for id, full := range map[int64]string{42: "neworg/widgets", 99: "acme/widgets"} {
+				ev := issuesEvent("opened", assocIssue(id, "owner", "OWNER", "b"), "owner", "")
+				ev["repository"] = map[string]any{"id": id, "full_name": full}
+				g := e.deliver("issues", ev)
+				assert.Equal(t, "ignored:no_trigger", e.delivery(g).Outcome, full)
+			}
+			assert.Empty(t, e.ct.created())
+			assert.EqualValues(t, 42, e.hookRow(42).RepoID)
+		})
+	}
+}
+
+func TestBindDeleted(t *testing.T) {
+	e := newEnv(t)
+	e.hookEnv()
+	id := e.bindWidgets()
+	h := e.hookRow(42)
+	e.fake.Lock()
+	e.fake.Repos = nil
+	e.fake.Unlock()
+	require.NoError(t, e.s.BindProject(e.ctx, id))
+	e.restart()
+	p := e.getProject(id)
+	assert.Equal(t, new(int64(42)), p.GithubRepoID)
+	assert.Equal(t, new("not_found"), p.GithubBindStatus)
+	assert.Equal(t, h.HookID, e.hookRow(42).HookID)
+}
+
+func TestBindRetryByID(t *testing.T) {
+	for _, code := range []int{429, 503} {
+		t.Run(itoa(int64(code)), func(t *testing.T) {
+			e := newTriggerEnv(t)
+			e.nameRetaken()
+			e.fake.Lock()
+			e.fake.Fail = map[string]int{"GET /repositories/42": code}
+			e.fake.Unlock()
+			assert.Error(t, e.s.BindProject(e.ctx, e.prj))
+			p := e.getProject(e.prj)
+			assert.Equal(t, new(int64(42)), p.GithubRepoID)
+			assert.Nil(t, p.GithubBindStatus)
+			e.fake.Lock()
+			e.fake.Fail = nil
+			e.fake.Unlock()
+			require.NoError(t, e.s.BindProjects(e.ctx))
+			assert.Equal(t, new("https://github.com/neworg/widgets"), e.getProject(e.prj).RepoUrl)
+		})
+	}
+}
+
+func TestLateOwnerActions(t *testing.T) {
+	e := newTaskEnv(t, apigen.GitHubTriggerInput{})
+	e.nameRetaken()
+	e.deliver("issues", issuesEvent("labeled", assocIssue(7, "alice", "MEMBER", "b"), "acme", "accepted"))
+	assert.False(t, e.threadIssue(7).ImplAuthorized)
+	comment := issueCommentEvent(7, false, "acme", "go ahead")
+	comment["comment"].(map[string]any)["author_association"] = "OWNER"
+	e.deliver("issue_comment", comment)
+	assert.False(t, e.threadIssue(7).ImplAuthorized)
+	e.trigger(apigen.GitHubTriggerInput{Name: "label", Event: apigen.IssueLabeled, Label: new("triage"), Prompt: "p"})
+	e.deliver("issues", issuesEvent("labeled", assocIssue(8, "alice", "MEMBER", "b"), "acme", "triage"))
+	assert.Len(t, e.ct.created(), 1, "只建了最初的任务")
 }
 
 func TestProjectGitHubAPIHookStatus(t *testing.T) {
@@ -179,11 +291,15 @@ func TestBindProjectFollowsRename(t *testing.T) {
 
 func TestFollowRenameKeepsFivePrevURLs(t *testing.T) {
 	e := newEnv(t)
+	e.userEnv()
+	e.fake.AddRepo(githubtest.Repo{ID: 42, FullName: "acme/n0"})
 	p := e.project("https://github.com/acme/n0")
-	repoID := int64(42)
-	require.NoError(t, e.st.Q.SetProjectGithub(e.ctx, db.SetProjectGithubParams{GithubRepoID: &repoID, ID: p}))
+	require.NoError(t, e.s.BindProject(e.ctx, p))
+	from := "acme/n0"
 	for _, n := range []string{"n1", "n2", "n3", "n4", "n5", "n6", "n1"} {
-		require.NoError(t, e.s.followRename(e.ctx, 42, "acme/"+n))
+		e.fake.Rename(from, "acme/"+n)
+		from = "acme/" + n
+		require.NoError(t, e.s.BindProject(e.ctx, p))
 	}
 	var prev []string
 	require.NoError(t, json.Unmarshal([]byte(e.getProject(p).GithubPrevUrls), &prev))

@@ -21206,7 +21206,7 @@ type ProjectGitHub struct {
 	// BindStatus 未绑定的原因（M15）；已绑定时省略
 	BindStatus *ProjectGitHubBindStatus `json:"bindStatus,omitempty"`
 
-	// Bound 我的账号能读到该仓库（已记录 `github_repo_id`）
+	// Bound 我的账号能读到该仓库。为 false 且 repoId 不为 0 表示暂停，保留原编号，不能按名字换绑。
 	Bound bool `json:"bound"`
 
 	// FullName `owner/repo`（取自仓库地址）
@@ -21276,6 +21276,9 @@ type ProjectPatch struct {
 	Archived        *bool   `json:"archived,omitempty"`
 	BaseBranch      *string `json:"baseBranch,omitempty"`
 	Color           *string `json:"color,omitempty"`
+
+	// ConfirmRepoID 原 GitHub 仓库不可访问时，主人从列表重新选择的仓库编号。须同时给出匹配的 repoUrl；不匹配返回 409 github_repo_unavailable。
+	ConfirmRepoID *int64 `json:"confirmRepoId,omitempty"`
 
 	// DefaultBrowserProfileID 默认浏览器 Profile（`bpf_…`）；空串表示清除。不存在 → 404 `profile_not_found`
 	DefaultBrowserProfileID *string `json:"defaultBrowserProfileId,omitempty"`

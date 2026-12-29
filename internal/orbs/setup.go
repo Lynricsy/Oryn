@@ -354,6 +354,14 @@ func coordOAuthRouteKey(oauthKey, name string) string {
 	return "a" + hex.EncodeToString(sum[:])[:16]
 }
 
+// RepoUnavailableMessage 用于新建线程、关联挂载和后台克隆失败时提示主人。
+const RepoUnavailableMessage = "原仓库可能已转走，请在项目设置的「概览」里改地址或从 GitHub 重新选择仓库"
+
+// RepoPaused 区分读不到已绑定的仓库和从未成功绑定的地址。
+func RepoPaused(repoID *int64, status *string) bool {
+	return repoID != nil && status != nil
+}
+
 // planStampRetries 是 Plan 读密钥值前后修改时间不一致时的重读次数上限。
 const planStampRetries = 3
 
@@ -373,6 +381,9 @@ func (d *DefaultSetup) Plan(ctx context.Context, orb db.Orb) (SetupPlan, error) 
 		case err != nil:
 			return SetupPlan{}, fmt.Errorf("读取项目: %w", err)
 		default:
+			if RepoPaused(v.GithubRepoID, v.GithubBindStatus) {
+				return SetupPlan{}, errors.New(RepoUnavailableMessage)
+			}
 			prj = &v
 		}
 	}
