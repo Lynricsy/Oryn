@@ -46,9 +46,10 @@ func (s *Service) Sources(ctx context.Context, p apigen.ListOwnerMemorySourcesPa
 // ForgetSource 按来源遗忘：删除它写入的全部 document。之后有新内容时仍会再写入（除非设了排除），
 // 所以记下当前线程版本、块数 0，而不是删掉来源记录（否则下一轮扫描会把旧内容原样写回）。删除与记下版本都在
 // 来源的门内完成：等门的写入拿到门后看到版本已是当前的，就不会把旧内容写回。进度里另记遗忘水位（线程已分配的
-// 最大 seq 之后）：之后有新消息时只写水位之后的条目，遗忘前的原文不会随新消息整条写回。工作线程可以复制，副本带着遗忘前的原文、
-// 却没有这个水位，所以工作线程连同副本一起设为排除。
+// 最大 seq 之后）。工作线程连同副本一起排除；副本的序号不同，另按条目 id 继承遗忘范围。
 func (s *Service) ForgetSource(ctx context.Context, threadID string) (apigen.MemoryForgetResult, error) {
+	_, release := s.lockSource(threadID, true)
+	defer release()
 	src, err := s.cfg.Q.GetOwnerMemorySource(ctx, threadID)
 	if errors.Is(err, errNoRows) {
 		return apigen.MemoryForgetResult{}, errNotFound("这个对话或线程没有写入助手记忆")
@@ -60,32 +61,69 @@ func (s *Service) ForgetSource(ctx context.Context, threadID string) (apigen.Mem
 	if err != nil {
 		return apigen.MemoryForgetResult{}, err
 	}
+	var out apigen.MemoryForgetResult
+	t, err := s.cfg.Q.GetThread(ctx, threadID)
+	if errors.Is(err, errNoRows) {
+		out, err = s.deleteChunksLocked(ctx, b, threadID)
+		if err == nil {
+			err = s.cfg.Q.DeleteOwnerMemorySource(ctx, threadID)
+		}
+		return out, err
+	}
+	if err != nil {
+		return out, err
+	}
+	p, err := readProgress(src.Progress)
+	if err != nil {
+		return out, err
+	}
+	ids, err := s.cfg.Q.ListOwnerMemoryForgetIDs(ctx, db.ListOwnerMemoryForgetIDsParams{ThreadID: threadID, LastSeq: t.LastSeq})
+	if err != nil {
+		return out, err
+	}
+	if p.ForgotIDs == nil {
+		p.ForgotIDs = make(map[string]bool, len(ids))
+	}
+	for _, id := range ids {
+		p.ForgotIDs[id] = true
+	}
+	p.Forgot, p.CleanFrom, p.Restore = t.LastSeq+1, 1, false
+	// 先保存界限再删块，清理和重新登记之间也不能让旧话重新通过核对。
+	if err := s.storeProgress(ctx, threadID, p.advance(0, "", nil, nil)); err != nil {
+		return out, err
+	}
+	now := s.cfg.Now().UnixMilli()
 	if src.Kind == string(apigen.OwnerMemorySourceThread) {
 		if _, err := s.cfg.Memory.ExcludeThread(ctx, threadID); err != nil {
-			return apigen.MemoryForgetResult{}, err
+			return out, err
+		}
+		forks, err := s.cfg.Q.ListMemoryForks(ctx, db.ListMemoryForksParams{ThreadID: threadID, IncludeMarked: 1})
+		if err != nil {
+			return out, err
+		}
+		for _, id := range forks {
+			if id == threadID {
+				continue
+			}
+			_, unlock := s.lockSource(id, true)
+			err := s.cfg.Q.InheritOwnerMemoryBoundary(ctx, db.InheritOwnerMemoryBoundaryParams{Source: threadID, Fork: id, Now: now})
+			unlock()
+			if err != nil {
+				return out, err
+			}
 		}
 	}
-	_, release := s.lockSource(threadID, true)
-	defer release()
-	out, err := s.forgetLocked(ctx, b, threadID)
+	out, err = s.deleteChunksLocked(ctx, b, threadID)
 	if err != nil {
 		return out, err
 	}
 	s.record(ctx, actorOf(ctx, ByOwner), s.forgetChange(ctx, threadID, out))
-	t, err := s.cfg.Q.GetThread(ctx, threadID)
-	if errors.Is(err, errNoRows) {
-		return out, nil // 线程已删除：来源记录随之清掉
-	}
-	if err != nil {
-		return out, err
-	}
-	now := s.cfg.Now().UnixMilli()
 	if err := s.cfg.Q.MarkOwnerMemorySourceRetained(ctx, db.MarkOwnerMemorySourceRetainedParams{
 		ThreadID: threadID, Kind: src.Kind, LastMessageAt: t.LastMessageAt, TranscriptRev: t.TranscriptRev, Now: &now,
 	}); err != nil {
 		return out, err
 	}
-	return out, s.storeProgress(ctx, threadID, progress{Forgot: t.LastSeq + 1, CleanFrom: 1})
+	return out, nil
 }
 
 // Exclusions 列出排除项（带对话标题或项目名）。
@@ -134,7 +172,7 @@ func (s *Service) PutExclusion(ctx context.Context, kind apigen.OwnerMemoryExclu
 	}); err != nil {
 		return out, err
 	}
-	// M49：排除记一条不可撤的改动（已删的原文回不来；取消排除只让之后的新内容重新写入）
+	// 排除记一条不可撤的改动。取消排除后会重写旧对话，但此前按来源遗忘的部分除外。
 	defer func() {
 		c := change{kind: apigen.OwnerMemoryChangeSourceForgotten, subject: name, after: map[string]any{
 			"exclusion": string(kind), "targetId": id, "deleted": out.Deleted, "pending": out.Pending,
@@ -178,7 +216,7 @@ func (s *Service) forgetChange(ctx context.Context, threadID string, out apigen.
 	return c
 }
 
-// DeleteExclusion 取消排除；之后有新内容时重新写入。forgotten 写明取消哪一种（真为「忘掉」），只删那一种，已经没有也算成功，重复一遍不会
+// DeleteExclusion 取消排除；所有排除解除后重写未遗忘的内容。forgotten 写明取消哪一种（真为「忘掉」），只删那一种，已经没有也算成功，重复一遍不会
 // 多删。没写明的是旧网页：它分不出两种，也没有确认框，所以有「忘掉」时一律请主人刷新，不替他猜；它只认已有的错误码，
 // not_found 在它那里显示「刷新页面后再试」。
 func (s *Service) DeleteExclusion(ctx context.Context, kind apigen.OwnerMemoryExclusionKind, id string, forgotten *bool) error {
@@ -195,6 +233,14 @@ func (s *Service) DeleteExclusion(ctx context.Context, kind apigen.OwnerMemoryEx
 	target := id
 	if forgotten != nil && *forgotten {
 		target = memory.ForgottenMark + id
+		if kind == apigen.OwnerMemoryExclusionThread {
+			// 恢复确认只针对这条线程。若还有普通排除，等它也解除了再应用。
+			_, release := s.lockSource(id, false)
+			defer release()
+			if err := s.cfg.Q.ConfirmOwnerMemoryRestore(ctx, id); err != nil {
+				return err
+			}
+		}
 	}
 	n, err := s.cfg.Q.DeleteOwnerMemoryExclusion(ctx, db.DeleteOwnerMemoryExclusionParams{Kind: string(kind), TargetID: target})
 	if err == nil && n == 0 && forgotten == nil {

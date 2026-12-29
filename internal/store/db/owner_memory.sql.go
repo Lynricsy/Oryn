@@ -10,6 +10,17 @@ import (
 	"strings"
 )
 
+const confirmOwnerMemoryRestore = `-- name: ConfirmOwnerMemoryRestore :exec
+UPDATE owner_memory_sources SET last_message_at = NULL, progress = json_set(progress, '$.restore', json('true'))
+WHERE thread_id = ?1 AND json_extract(progress, '$.forgot') > 0
+    AND EXISTS (SELECT 1 FROM owner_memory_exclusions WHERE kind = 'thread' AND target_id = 'forgotten:' || CAST(?1 AS TEXT))
+`
+
+func (q *Queries) ConfirmOwnerMemoryRestore(ctx context.Context, threadID string) error {
+	_, err := q.db.ExecContext(ctx, confirmOwnerMemoryRestore, threadID)
+	return err
+}
+
 const copyThreadExclusion = `-- name: CopyThreadExclusion :exec
 INSERT INTO owner_memory_exclusions (kind, target_id, created_at)
 SELECT 'thread', replace(e.target_id, CAST(?1 AS TEXT), CAST(?2 AS TEXT)), e.created_at FROM owner_memory_exclusions AS e
@@ -301,6 +312,32 @@ func (q *Queries) GetOwnerMemoryTopic(ctx context.Context, modelID string) (Owne
 	return i, err
 }
 
+const inheritOwnerMemoryBoundary = `-- name: InheritOwnerMemoryBoundary :exec
+INSERT INTO owner_memory_sources (thread_id, kind, created_at, updated_at, progress)
+SELECT t.id, 'thread', ?1, ?1,
+    json_object('inherited', json_patch(COALESCE(json_extract(s.progress, '$.inherited'), '{}'),
+        COALESCE(json_extract(s.progress, '$.forgot_ids'),
+            (SELECT json_group_object(e.entry_id, json('true')) FROM entries e
+             WHERE e.thread_id = s.thread_id AND e.seq < json_extract(s.progress, '$.forgot')
+                 AND instr(e.file, '/') = 0 AND e.type IN ('message', 'custom_message')))), 'frozen', 0)
+FROM owner_memory_sources s JOIN threads t ON t.id = CAST(?2 AS TEXT)
+WHERE s.thread_id = CAST(?3 AS TEXT) AND (json_extract(s.progress, '$.inherited') IS NOT NULL
+    OR json_extract(s.progress, '$.forgot') > 0)
+ON CONFLICT (thread_id) DO UPDATE SET last_message_at = NULL,
+    progress = json_patch(COALESCE(owner_memory_sources.progress, '{}'), excluded.progress)
+`
+
+type InheritOwnerMemoryBoundaryParams struct {
+	Now    int64  `json:"now"`
+	Fork   string `json:"fork"`
+	Source string `json:"source"`
+}
+
+func (q *Queries) InheritOwnerMemoryBoundary(ctx context.Context, arg InheritOwnerMemoryBoundaryParams) error {
+	_, err := q.db.ExecContext(ctx, inheritOwnerMemoryBoundary, arg.Now, arg.Fork, arg.Source)
+	return err
+}
+
 const insertOwnerMemoryExclusion = `-- name: InsertOwnerMemoryExclusion :exec
 INSERT INTO owner_memory_exclusions (kind, target_id, created_at) VALUES (?1, ?2, ?3)
 ON CONFLICT (kind, target_id) DO NOTHING
@@ -449,8 +486,10 @@ func (q *Queries) ListDueOwnerMemoryThreads(ctx context.Context, arg ListDueOwne
 
 const listExcludedOwnerMemorySources = `-- name: ListExcludedOwnerMemorySources :many
 SELECT s.thread_id FROM owner_memory_sources s JOIN threads t ON t.id = s.thread_id
-WHERE EXISTS (SELECT 1 FROM owner_memory_exclusions e WHERE e.kind = 'thread' AND e.target_id IN (t.id, 'forgotten:' || t.id))
-    OR EXISTS (SELECT 1 FROM owner_memory_exclusions e WHERE e.kind = 'project' AND e.target_id = t.project_id)
+WHERE (EXISTS (SELECT 1 FROM owner_memory_exclusions e WHERE e.kind = 'thread' AND e.target_id IN (t.id, 'forgotten:' || t.id))
+    OR EXISTS (SELECT 1 FROM owner_memory_exclusions e WHERE e.kind = 'project' AND e.target_id = t.project_id))
+    AND (s.retained_at IS NOT NULL OR s.attempts > 0 OR s.progress IS NULL
+        OR EXISTS (SELECT 1 FROM owner_memory_chunks c WHERE c.thread_id = s.thread_id))
 LIMIT ?1
 `
 
@@ -468,6 +507,50 @@ func (q *Queries) ListExcludedOwnerMemorySources(ctx context.Context, lim int64)
 			return nil, err
 		}
 		items = append(items, thread_id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listMemoryForks = `-- name: ListMemoryForks :many
+
+WITH RECURSIVE forks (id) AS (
+    SELECT t.id FROM threads AS t WHERE t.id = CAST(?3 AS TEXT) OR t.image_scope = CAST(?3 AS TEXT)
+    UNION
+    SELECT t.id FROM forks AS f JOIN threads AS t ON t.parent_thread_id = f.id AND t.forked_from_entry_id IS NOT NULL
+)
+SELECT f.id FROM forks AS f
+WHERE CAST(?1 AS INTEGER) OR NOT EXISTS (SELECT 1 FROM owner_memory_exclusions AS e WHERE e.kind = 'thread' AND e.target_id = CAST(?2 AS TEXT) || f.id)
+`
+
+type ListMemoryForksParams struct {
+	IncludeMarked int64  `json:"includeMarked"`
+	Mark          string `json:"mark"`
+	ThreadID      string `json:"threadId"`
+}
+
+// A forgotten thread has a row of its own, 'forgotten:<id>': it keeps the thread out of both project and assistant memory, while the plain
+// row only keeps it out of assistant memory. Either one is set and removed without touching the other.
+// The thread and its forks, optionally including already marked ones.
+// image_scope is the first thread of a chain of forks: forks behind an already deleted one are still found from there.
+func (q *Queries) ListMemoryForks(ctx context.Context, arg ListMemoryForksParams) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listMemoryForks, arg.IncludeMarked, arg.Mark, arg.ThreadID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
@@ -724,6 +807,39 @@ func (q *Queries) ListOwnerMemoryExplicit(ctx context.Context) ([]OwnerMemoryExp
 	return items, nil
 }
 
+const listOwnerMemoryForgetIDs = `-- name: ListOwnerMemoryForgetIDs :many
+SELECT entry_id FROM entries
+WHERE thread_id = ?1 AND seq <= ?2 AND instr(file, '/') = 0 AND type IN ('message', 'custom_message')
+`
+
+type ListOwnerMemoryForgetIDsParams struct {
+	ThreadID string `json:"threadId"`
+	LastSeq  int64  `json:"lastSeq"`
+}
+
+func (q *Queries) ListOwnerMemoryForgetIDs(ctx context.Context, arg ListOwnerMemoryForgetIDsParams) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listOwnerMemoryForgetIDs, arg.ThreadID, arg.LastSeq)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var entry_id string
+		if err := rows.Scan(&entry_id); err != nil {
+			return nil, err
+		}
+		items = append(items, entry_id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listOwnerMemoryRecentThreads = `-- name: ListOwnerMemoryRecentThreads :many
 
 SELECT t.id, t.kind, t.title, t.state, t.project_id, p.name AS project_name, t.archived_at, t.shipped_at,
@@ -797,6 +913,8 @@ func (q *Queries) ListOwnerMemoryRecentThreads(ctx context.Context, arg ListOwne
 const listOwnerMemorySources = `-- name: ListOwnerMemorySources :many
 SELECT s.thread_id, s.kind, s.last_message_at, s.transcript_rev, s.chunks, s.retained_at, s.next_attempt_at, s.attempts, s.last_error, s.created_at, s.updated_at, s.progress, t.title AS thread_title, t.kind AS thread_kind, t.project_id AS thread_project_id
 FROM owner_memory_sources s LEFT JOIN threads t ON t.id = s.thread_id
+WHERE s.retained_at IS NOT NULL OR s.attempts > 0
+    OR EXISTS (SELECT 1 FROM owner_memory_chunks c WHERE c.thread_id = s.thread_id)
 ORDER BY s.updated_at DESC, s.thread_id
 LIMIT ?2 OFFSET ?1
 `
@@ -931,49 +1049,6 @@ func (q *Queries) ListOwnerMemoryTopics(ctx context.Context) ([]OwnerMemoryTopic
 	return items, nil
 }
 
-const listUnmarkedForks = `-- name: ListUnmarkedForks :many
-
-WITH RECURSIVE forks (id) AS (
-    SELECT t.id FROM threads AS t WHERE t.id = CAST(?2 AS TEXT) OR t.image_scope = CAST(?2 AS TEXT)
-    UNION
-    SELECT t.id FROM forks AS f JOIN threads AS t ON t.parent_thread_id = f.id AND t.forked_from_entry_id IS NOT NULL
-)
-SELECT f.id FROM forks AS f
-WHERE NOT EXISTS (SELECT 1 FROM owner_memory_exclusions AS e WHERE e.kind = 'thread' AND e.target_id = CAST(?1 AS TEXT) || f.id)
-`
-
-type ListUnmarkedForksParams struct {
-	Mark     string `json:"mark"`
-	ThreadID string `json:"threadId"`
-}
-
-// A forgotten thread has a row of its own, 'forgotten:<id>': it keeps the thread out of both project and assistant memory, while the plain
-// row only keeps it out of assistant memory. Either one is set and removed without touching the other.
-// The thread and its forks without the mark (@mark is ” or 'forgotten:'). Forks carry the conversation, so they are covered too.
-// image_scope is the first thread of a chain of forks: forks behind an already deleted one are still found from there.
-func (q *Queries) ListUnmarkedForks(ctx context.Context, arg ListUnmarkedForksParams) ([]string, error) {
-	rows, err := q.db.QueryContext(ctx, listUnmarkedForks, arg.Mark, arg.ThreadID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []string{}
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		items = append(items, id)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const markOwnerMemorySourceFailed = `-- name: MarkOwnerMemorySourceFailed :exec
 INSERT INTO owner_memory_sources (thread_id, kind, next_attempt_at, attempts, last_error, created_at, updated_at)
 VALUES (?1, ?2, ?3, 1, ?4, ?5, ?5)
@@ -1029,6 +1104,23 @@ func (q *Queries) MarkOwnerMemorySourceRetained(ctx context.Context, arg MarkOwn
 		arg.Chunks,
 		arg.Now,
 	)
+	return err
+}
+
+const resetOwnerMemorySource = `-- name: ResetOwnerMemorySource :exec
+UPDATE owner_memory_sources SET last_message_at = NULL, transcript_rev = 0, chunks = 0, retained_at = NULL,
+    next_attempt_at = NULL, attempts = 0, last_error = NULL, progress = ?1, updated_at = ?2
+WHERE thread_id = ?3
+`
+
+type ResetOwnerMemorySourceParams struct {
+	Progress *string `json:"progress"`
+	Now      int64   `json:"now"`
+	ThreadID string  `json:"threadId"`
+}
+
+func (q *Queries) ResetOwnerMemorySource(ctx context.Context, arg ResetOwnerMemorySourceParams) error {
+	_, err := q.db.ExecContext(ctx, resetOwnerMemorySource, arg.Progress, arg.Now, arg.ThreadID)
 	return err
 }
 

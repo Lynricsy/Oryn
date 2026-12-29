@@ -229,10 +229,6 @@ func (s *Service) retainThread(ctx context.Context, b *memory.Bank, threadID str
 	if err != nil {
 		return err
 	}
-	branch, err := s.branchHeads(ctx, t)
-	if err != nil {
-		return err
-	}
 	old, err := s.cfg.Q.ListOwnerMemoryChunks(ctx, threadID)
 	if err != nil {
 		return err
@@ -244,6 +240,12 @@ func (s *Service) retainThread(ctx context.Context, b *memory.Bank, threadID str
 	redact := s.redact(ctx)
 	head := headContext(meta, redact)
 	p, err := readProgress(src.Progress)
+	if err != nil {
+		return err
+	}
+	// 能进写入循环说明所有排除均已解除。确认恢复只解除本线程的水位。
+	p.applyRestore()
+	branch, err := s.branchHeads(ctx, t, p)
 	if err != nil {
 		return err
 	}
@@ -352,6 +354,17 @@ type progress struct {
 	Sig       string `json:"sig"`
 	Forgot    int64  `json:"forgot,omitempty"`
 	CleanFrom int64  `json:"clean_from"` // 从这个 seq 起去掉普通消息末尾的附件与改稿块
+	// 重发时 seq 可能重排；副本只沿用条目 id，不沿用 seq。继承来的遗忘不能由副本解除。
+	ForgotIDs map[string]bool `json:"forgot_ids,omitempty"`
+	Inherited map[string]bool `json:"inherited,omitempty"`
+	Restore   bool            `json:"restore,omitempty"`
+}
+
+func (p *progress) applyRestore() {
+	if p.Restore {
+		p.Forgot, p.ForgotIDs, p.Restore = 0, nil, false
+		p.Frozen, p.From, p.Sig = 0, 0, ""
+	}
 }
 
 // progressSig 计算进度签名：转录被重写（版本变）、分支切换（From 之前的活动条目变）、标题或项目变（块头变）都会让它变。
@@ -467,9 +480,7 @@ func (s *Service) buildTail(ctx context.Context, t db.Thread, meta ThreadMeta, b
 	return buildChunks(meta, c.rows, redact, start), nil, nil
 }
 
-// stillDue 在持有来源的门之后重新确认来源仍需写入：没被排除（对话本身或所在项目），且没有被遗忘成当前版本
-// （ForgetSource 在门内把来源记成当前线程版本）。
-func (s *Service) stillDue(ctx context.Context, t db.Thread) (bool, error) {
+func (s *Service) sourceAllowed(ctx context.Context, t db.Thread) (bool, error) {
 	excl, err := s.cfg.Q.ListOwnerMemoryExclusions(ctx)
 	if err != nil {
 		return false, err
@@ -479,6 +490,14 @@ func (s *Service) stillDue(ctx context.Context, t db.Thread) (bool, error) {
 			(e.Kind == string(apigen.OwnerMemoryExclusionProject) && t.ProjectID != nil && e.TargetID == *t.ProjectID) {
 			return false, nil
 		}
+	}
+	return true, nil
+}
+
+// stillDue 在持有来源的门之后重新确认排除项与线程版本。
+func (s *Service) stillDue(ctx context.Context, t db.Thread) (bool, error) {
+	if allowed, err := s.sourceAllowed(ctx, t); err != nil || !allowed {
+		return false, err
 	}
 	src, err := s.cfg.Q.GetOwnerMemorySource(ctx, t.ID)
 	if errors.Is(err, errNoRows) {
@@ -595,8 +614,8 @@ func (s *Service) threadMeta(ctx context.Context, t db.Thread) (ThreadMeta, erro
 	return meta, err
 }
 
-// branchHeads 只读主会话条目的结构（不含载荷）求活动分支（按 seq 升序）；条目超过 maxBranchEntries 时报错。
-func (s *Service) branchHeads(ctx context.Context, t db.Thread) ([]transcript.Entry, error) {
+// branchHeads 只读主会话条目的结构。先求活动分支，再过滤，避免删掉父链中的旧条目使新消息断链。
+func (s *Service) branchHeads(ctx context.Context, t db.Thread, p progress) ([]transcript.Entry, error) {
 	var all []transcript.Entry
 	after := int64(0)
 	for {
@@ -615,7 +634,17 @@ func (s *Service) branchHeads(ctx context.Context, t db.Thread) ([]transcript.En
 			break
 		}
 	}
-	return transcript.ActiveBranch(all, t.LeafEntryID), nil
+	branch := transcript.ActiveBranch(all, t.LeafEntryID)
+	if p.Forgot == 0 && len(p.Inherited) == 0 {
+		return branch, nil
+	}
+	kept := branch[:0]
+	for _, e := range branch {
+		if e.Seq >= p.Forgot && !p.ForgotIDs[e.EntryID] && !p.Inherited[e.EntryID] {
+			kept = append(kept, e)
+		}
+	}
+	return kept, nil
 }
 
 // forgetStale 遗忘线程已删除或已被排除的来源（R6）。
@@ -640,12 +669,43 @@ func (s *Service) forgetStale(ctx context.Context, b *memory.Bank) error {
 func (s *Service) forgetSource(ctx context.Context, b *memory.Bank, threadID string) (apigen.MemoryForgetResult, error) {
 	_, release := s.lockSource(threadID, true)
 	defer release()
-	return s.forgetLocked(ctx, b, threadID)
+	out, err := s.deleteChunksLocked(ctx, b, threadID)
+	if err != nil {
+		return out, err
+	}
+	_, err = s.cfg.Q.GetThread(ctx, threadID)
+	if errors.Is(err, errNoRows) {
+		return out, s.cfg.Q.DeleteOwnerMemorySource(ctx, threadID)
+	}
+	if err != nil {
+		return out, err
+	}
+	src, err := s.cfg.Q.GetOwnerMemorySource(ctx, threadID)
+	if errors.Is(err, errNoRows) {
+		return out, nil
+	}
+	if err != nil {
+		return out, err
+	}
+	p, err := readProgress(src.Progress)
+	if err != nil {
+		return out, err
+	}
+	if p.Forgot == 0 && len(p.Inherited) == 0 {
+		return out, s.cfg.Q.DeleteOwnerMemorySource(ctx, threadID)
+	}
+	// 排除只清写入状态，不能撤销此前的按来源遗忘。保留记录不占清理批次，取消后从水位重建。
+	raw, err := json.Marshal(p.advance(0, "", nil, nil))
+	if err != nil {
+		return out, err
+	}
+	return out, s.cfg.Q.ResetOwnerMemorySource(ctx, db.ResetOwnerMemorySourceParams{
+		ThreadID: threadID, Progress: new(string(raw)), Now: s.cfg.Now().UnixMilli(),
+	})
 }
 
-// forgetLocked 删除一个来源在 bank 里的全部 document（遗忘保护：刷新完成前相关主题不再给出），
-// 并清掉本地的块与进度。删除失败的 document 进入 M16 的重试队列（计入 Pending）。调用方持有来源的门。
-func (s *Service) forgetLocked(ctx context.Context, b *memory.Bank, threadID string) (apigen.MemoryForgetResult, error) {
+// deleteChunksLocked 删除来源的全部 document 与块登记，不删除进度。调用方持有来源的门。
+func (s *Service) deleteChunksLocked(ctx context.Context, b *memory.Bank, threadID string) (apigen.MemoryForgetResult, error) {
 	var out apigen.MemoryForgetResult
 	chunks, err := s.cfg.Q.ListOwnerMemoryChunks(ctx, threadID)
 	if err != nil {
@@ -662,10 +722,7 @@ func (s *Service) forgetLocked(ctx context.Context, b *memory.Bank, threadID str
 			return out, err
 		}
 	}
-	if err := s.cfg.Q.DeleteOwnerMemoryChunks(ctx, threadID); err != nil {
-		return out, err
-	}
-	return out, s.cfg.Q.DeleteOwnerMemorySource(ctx, threadID)
+	return out, s.cfg.Q.DeleteOwnerMemoryChunks(ctx, threadID)
 }
 
 // truncate 按字符截断。

@@ -36,7 +36,7 @@ func (s *Service) markThread(ctx context.Context, threadID, mark string) ([]stri
 	ctx = context.WithoutCancel(ctx)
 	var added []string
 	for {
-		ids, err := s.cfg.Q.ListUnmarkedForks(ctx, db.ListUnmarkedForksParams{ThreadID: threadID, Mark: mark})
+		ids, err := s.cfg.Q.ListMemoryForks(ctx, db.ListMemoryForksParams{ThreadID: threadID, Mark: mark})
 		if err != nil || len(ids) == 0 {
 			return added, err
 		}

@@ -117,13 +117,22 @@ func (s *Service) ownerQuoted(ctx context.Context, t db.Thread, quote string) (b
 	if err != nil {
 		return false, err
 	}
-	branch, err := s.branchHeads(ctx, t)
+	if p.Restore {
+		allowed, err := s.sourceAllowed(ctx, t)
+		if err != nil {
+			return false, err
+		}
+		if allowed {
+			p.applyRestore()
+		}
+	}
+	branch, err := s.branchHeads(ctx, t, p)
 	if err != nil {
 		return false, err
 	}
 	var seqs []int64
 	for _, e := range branch {
-		if e.Seq >= p.Forgot && (e.Type == "message" || e.Type == "custom_message") {
+		if e.Type == "message" || e.Type == "custom_message" {
 			seqs = append(seqs, e.Seq)
 		}
 	}
