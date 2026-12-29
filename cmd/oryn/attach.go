@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -55,7 +56,7 @@ type attachOpts struct {
 	tty     bool
 	dial    func(ctx context.Context) (*wsConn, error)
 	backoff func(attempt int) time.Duration
-	// send 是 agent 工作时普通输入怎样发：steer 引导（空 = 引导）、queue 排队、aside 旁问。
+	// send 是 agent 工作时普通输入怎样发：aside 旁问、steer 引导（空 = 引导）、queue 排队。
 	send string
 }
 
@@ -1089,8 +1090,8 @@ var threadAttachCmd = &cobra.Command{
 	Long: "退出码（--exit-on-idle）：见到一个回合结束后，线程 idle → 0、awaiting_input → 3、error → 4。\n" +
 		"输入：每行一条；有待答请求时作为作答（编号或文字）；有待审批的计划时输入编号或选项名批准，\n" +
 		"\"save <路径>\" 保存计划（相对路径按 agent 工作目录解析），其它文字作为修改意见发回；否则是消息。/abort 中断，/quit 退出；\n" +
-		"agent 工作时，输入的消息默认引导，它这一轮就能看到；只想问一句、不打断它，用 /aside 开头。\n" +
-		"--send 可以改成排队或旁问，单条用 /aside、/steer、/queue 开头。\n" +
+		"agent 工作时，终端里输入的消息默认旁问：马上得到回答，不打断主任务，每条多一次模型请求；是要求的话会转给主任务。\n" +
+		"--send 可以改成引导或排队，单条用 /aside、/steer、/queue 开头；管道输入默认仍是引导。\n" +
 		"终端上 EOF 或 Ctrl-C 退出（agent 继续），管道输入结束后继续查看。",
 	Args: cobra.ExactArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
@@ -1120,6 +1121,7 @@ var threadAttachCmd = &cobra.Command{
 			switch {
 			case isTerminal(os.Stdin):
 				opts.in = os.Stdin
+				opts.send = cmp.Or(opts.send, "aside")
 			case isPipe(os.Stdin):
 				opts.in, opts.pipeIn = os.Stdin, true
 			}
@@ -1154,7 +1156,7 @@ func init() {
 	f.IntVar(&threadAttachOpts.tail, "tail", 10, "先打印活动分支上最近 N 条消息（0 = 不打印）")
 	f.BoolVar(&threadAttachOpts.all, "all", false, "先打印全部消息")
 	f.BoolVar(&threadAttachOpts.noInput, "no-input", false, "不读取输入")
-	f.StringVar(&threadAttachOpts.send, "send", "", "agent 工作时消息怎样发：steer 引导（默认）、queue 排队、aside 旁问（在旁边回答，是要求才转给主任务）")
+	f.StringVar(&threadAttachOpts.send, "send", "", "agent 工作时消息怎样发：aside 旁问（终端里的默认值）、steer 引导（管道输入的默认值）、queue 排队")
 	f.BoolVar(&threadAttachOpts.json, "json", false, "把该线程的 thread.snapshot / entries / frame / ui.resolved / plan.resolved 原样逐行输出（NDJSON）")
 	f.BoolVar(&threadAttachOpts.exitOnIdle, "exit-on-idle", false, "回合结束后退出（idle 0 / awaiting_input 3 / error 4）")
 	threadCmd.AddCommand(threadAttachCmd)
