@@ -32,6 +32,7 @@ jobs:
           persist-credentials: false
       - id: scope
         run: bash .github/scripts/ci-scope.sh ci
+      - run: bash .github/scripts/ci-scope-test.sh
 
   go:
     needs: changes
@@ -282,7 +283,7 @@ jobs:
   # 回归只依赖 dev:mock，不等构建。WebKit 的触屏组较短，和桌面一起跑。
   browser-regress:
     needs: changes
-    if: needs.changes.outputs.probe == 'true'
+    if: needs.changes.outputs.web == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     permissions:
@@ -330,7 +331,8 @@ jobs:
           PASSED: >-
             ${{ needs.changes.result == 'success' && needs.changes.outputs.probe == 'true' &&
                 needs.web-build.result == 'success' && needs.browser-probe.result == 'success' &&
-                needs.browser-regress.result == 'success' }}
+                ((needs.changes.outputs.web == 'true' && needs.browser-regress.result == 'success') ||
+                 (needs.changes.outputs.web == 'false' && needs.browser-regress.result == 'skipped')) }}
         run: test "$PASSED" = true
 
   web:
@@ -350,10 +352,8 @@ jobs:
         with:
           bun-version-file: web/package.json
       - run: bun install --frozen-lockfile
-      - run: bun run check
-        env:
-          # `tsc` 实测用到 3.6–3.8 GB，接近 Node 默认约 4 GB 的堆上限（同 mobile.yml、desktop.yml）
-          NODE_OPTIONS: --max-old-space-size=6144
+      # web 开启时 web-build 一定运行，bun run build 的第一步已对同一个 tsconfig 跑 tsc -b。
+      - run: bunx biome check .
       - run: bun run test
 
   desktop:

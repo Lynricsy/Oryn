@@ -1317,6 +1317,7 @@ func TestRealOmpBotOwnFilesOnly(t *testing.T) {
 	}
 	script = append(script,
 		call{"write", map[string]any{"path": "~/library/threads/T-other/new.txt", "content": "x", "i": "x"}},
+		call{"write", map[string]any{"path": ".omp/config.yml", "content": "x", "i": "x"}},
 		call{"write", map[string]any{"path": "~/library/out/mine.txt", "content": "ok", "i": "x"}})
 	var mu sync.Mutex
 	var bodies []string
@@ -1351,6 +1352,7 @@ func TestRealOmpBotOwnFilesOnly(t *testing.T) {
 	assert.NotContains(t, all, secret, "别的对话的内容没有进模型上下文")
 	assert.NotContains(t, all, "afl_1/\\n", "列不出别的对话有哪些文件")
 	assert.NoFileExists(t, filepath.Join(home, "library/threads/T-other/new.txt"))
+	assert.NoFileExists(t, filepath.Join(home, ".oryn/coordinator/cwd/.omp/config.yml"), "写不进全部对话共用的项目配置")
 	assert.Contains(t, all, "marker-of-mine")
 	assert.Contains(t, all, "marker-of-shared")
 	assert.FileExists(t, filepath.Join(home, ".oryn/coordinator/homes", coordThread, "library/out/mine.txt"))

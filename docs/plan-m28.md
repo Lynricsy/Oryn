@@ -148,27 +148,9 @@ Rollback point:
   - `gateway_rejected`：网关其它 4xx。
   - orynd 与原生的原有错误码原样透传。
 
-## Step 0 — iOS 探针（与 Step 1 并行；S-D 的第一段）
-Depends on: 无；只动 iOS 文件，日志走 `os_log`，不依赖任何契约。
-Files: 用 Step 5 的同一批文件，在分支 `m28-ios-probe` 上只做最小实现；分支上可临时给 `ios-check` 的页头与端到端两步加 `if: false`，合并前还原。
-Consumes: 无。
-Produces: 对 P1–P3 的书面结论，决定 Step 5 走主路径还是预案。
-Do:
-- 模板加 NSE target。
-- Swift 里实现 AppDelegate 钩子与只在 debug 生效的探针：环境变量 `ORYN_PUSH_PROBE=1` 时请求通知授权、调 `registerForRemoteNotifications()`，并把 RFC 8291 附录 A 的接收端私钥与 auth 写进 `PushKeyStore`。附录 A 的密钥取自 `plugins/oryn-mobile/android/src/test/java/com/lynricsy/oryn/mobile/FcmKeysTest.kt`。
-- NSE 实现解密。全部用子系统 `com.lynricsy.oryn.push` 打 `os_log`。
-- 脚本 `ci/ios-push-check.sh` 依次做四件事：
-  1. 断言 `Oryn.app/PlugIns/NotificationService.appex` 存在。
-  2. 跑 `PushE2ETests`：带探针环境变量启动，点掉系统的授权框。
-  3. App 在前台时 `xcrun simctl push` 发 `challenge.apns`。
-  4. `simctl terminate` 后发 `notify.apns`。
-- 最后用 `xcrun simctl spawn "$udid" log show --last 10m --predicate 'subsystem == "com.lynricsy.oryn.push"'` 取日志。
-Accept: `gh workflow run mobile.yml --ref m28-ios-probe`，`gh run watch` 到结束。日志里按下面三项判定：
-- **P1 钩子**：出现 `apns.registered` 或 `apns.register_failed` 之一即通过（未签名包缺 `aps-environment`，失败回调同样证明钩子生效）。都没有 → 在模板的 App target 里加一个 ObjC 文件，用 `+load` 交换 `-[UIApplication setDelegate:]`；仍没有 → 停下重规划。
-- **P2 模板**：appex 在包里即通过。init 报 `failed to read custom Xcode project template` → 把 `tauri.conf.json` 里的路径改成 init 实际工作目录能解析的写法。两轮内解决不了 → 去掉 `bundle.iOS.template`，由 `ci/ios-nse.sh` 在 init 之后往生成的 `gen/apple/project.yml` 追加 target，再跑 `xcodegen generate --spec`。
-- **P3 NSE**：出现 `nse.decrypted ok=true` 即通过，并在 Step 5 设为硬门禁。
-  - 没有 `nse.received` → 模拟器不调 NSE：解密正确性改由单元测试 target 把关（编 `Shared` 源码，跑附录 A 向量），NSE 留给 Step 7 真机。**已落地**：独立工程 `ci/ios-push-unit/`（`ci/ios-push-unit.sh`，ios-check 硬门禁；不放进 `ci/ios-e2e`，因为那是 UI 测试包、没有宿主进程的钥匙串）。除附录 A 外还跑 `notify.apns` 解密 → `PushContent.parse` → `build`、篡改与错 auth 失败、`PushKeyStore` 读写。
-  - 有 `nse.received` 但 `nse.keys found=false` → 模拟器包去掉 `--no-sign` 改临时签名再试；仍不行同上。
+## Step 0 — iOS 验证结论
+
+模拟器的本地推送不能验证系统调起 NSE。共享逻辑、注册回调和通知委托由 `ci/ios-push-unit.sh` 验证，扩展随主包检查，实际投递由 TestFlight 真机验收。
 
 ## Step 1 — 冻结契约与共享前置（主 agent 顺序完成）
 Depends on: 无。
@@ -412,7 +394,7 @@ Files:
 - modify `web/src-tauri/tauri.conf.json`、`web/src-tauri/Info.ios.plist`
 - modify `web/package.json`、`web/bun.lock`
 - modify `web/src-tauri/ci/ios-entitlements.sh`
-- create `web/src-tauri/ci/{ios-nse.sh, ios-push-check.sh}`、`web/src-tauri/ci/ios-push/{challenge.apns, notify.apns}`、`web/src-tauri/ci/ios-e2e/Tests/PushE2ETests.swift`
+- create `web/src-tauri/ci/ios-nse.sh`、`web/src-tauri/ci/ios-push/notify.apns`、`web/src-tauri/ci/ios-push-unit/`
 - modify `.github/workflows/mobile.yml`
 Consumes: K5；K2 里 APNs 载荷的形状；Web Push 明文载荷 `{v, id, kind, title, body, url, tag, ts?, avatar?}`。
 Produces: Swift 侧的 K5；CI secret 名 `IOS_NSE_MOBILE_PROVISION`。
@@ -462,7 +444,7 @@ Do:
     - 把 `Signing.xcconfig` 写成 Manual 签名、身份 `Apple Distribution`、团队 `XDPWT9ABRD`、该描述文件的 UUID。
     - 在 `gen/apple/ExportOptions.plist` 的 `provisioningProfiles` 下加 `com.lynricsy.oryn.NotificationService` → UUID。tauri 2.12.6 会合并而不是覆盖这张表。
 - `mobile.yml`：
-  - `ios-check`：init 之后加跑 `ios-nse.sh`；断言 appex 在包里；新增「模拟器：推送探针」步骤跑 `ios-push-check.sh`，门禁范围按 Step 0 的结论。
+  - `ios-build`：init 后运行 `ios-nse.sh`，校验通知扩展并运行 Swift 单测。
   - `ios-release`：
     - `HAS_SIGN` 增加 `IOS_NSE_MOBILE_PROVISION`。
     - entitlements 步骤带 `ORYN_APS_ENVIRONMENT=production`。

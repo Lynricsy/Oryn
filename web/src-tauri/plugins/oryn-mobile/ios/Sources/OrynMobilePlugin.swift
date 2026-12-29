@@ -6,7 +6,7 @@
 // tabBarCover 载荷 {covered}（网页内容压在底栏上：隐藏且不接触摸）；
 // 用户点击经 trigger("event", {type: "tabbar", id}) 回到 Rust，再转成页面事件。
 // 原生页头：headerSet 载荷 {"spec": <spec|null>}（挂到窗口上之后才应答）、headerShow 载荷 {alpha, ms}、
-// headerMenu 载荷 {open, page?}、headerProbe（调试）；交互经 trigger("event", {type: "header", op, key, menu?, id?}) 回到 Rust。
+// headerMenu 载荷 {open, page?}；交互经 trigger("event", {type: "header", op, key, menu?, id?}) 回到 Rust。
 // 可替换图标：appIconGet 应答 {supported, current}（current = 资源名或 null 表示默认），appIconSet 载荷 {name: <资源名|null>}。
 // 系统分享面板（M52）：share 载荷 {title?, text?, url?, files, anchor?}，面板关闭后应答 {result: "shared" | "dismissed"}（见 ShareSheet.swift）。
 // 分享进来（M52 S3，见 IntakeHost.swift）：intakePrefsSet {server, lang}、intakeTargetsSet {targets} 应答 {published}、
@@ -342,17 +342,6 @@ class OrynMobilePlugin: Plugin {
     invoke.resolve()
   }
 
-  /// 调试（CI 演示）：各采样点的触摸是否被原生层截住；在主线程上取样后应答。
-  @objc public func headerProbe(_ invoke: Invoke) {
-    DispatchQueue.main.async {
-      if #available(iOS 26.0, *), let bar = self.header as? HeaderOverlay {
-        invoke.resolve(bar.probe())
-      } else {
-        invoke.resolve(HeaderProbeOut(center: false, lead: false, title: false, trail: false))
-      }
-    }
-  }
-
   /// 可替换图标的当前状态；UIApplication 只能在主线程读。
   @objc public func appIconGet(_ invoke: Invoke) {
     DispatchQueue.main.async {
@@ -626,9 +615,6 @@ class OrynMobilePlugin: Plugin {
       self, selector: #selector(willEnterForeground), name: UIApplication.willEnterForegroundNotification,
       object: nil)
     refreshPush(reregister: true)
-    #if DEBUG
-      if ProcessInfo.processInfo.environment["ORYN_PUSH_PROBE"] == "1" { PushRegistrar.probe() }
-    #endif
   }
 
   /// 回到前台：先发 resume（权限与令牌都没变时不会有 push 事件，Rust 据此重试暂时失败的登记），再复查推送权限。
