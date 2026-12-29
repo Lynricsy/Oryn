@@ -265,10 +265,48 @@ func TestRememberSkillOwnerQuote(t *testing.T) {
 	_, err := e.svc.ForgetSource(ctx, "x")
 	require.NoError(t, err)
 	check("记住茶不加糖", apigen.OwnerMemoryExplicitPending)
-	c.skill(t, "", "记住新的要求")
-	_, err = e.svc.PutExclusion(ctx, apigen.OwnerMemoryExclusionThread, "x")
+	gone, err := e.st.Q.IsThreadForgotten(ctx, "x")
 	require.NoError(t, err)
-	check("记住新的要求", apigen.OwnerMemoryExplicitPending)
+	assert.False(t, gone, "按来源遗忘助手对话只记水位")
+	c.say(t, "user", "记住新的要求")
+	c.skill(t, "", "记住新的技能参数")
+	check("记住新的要求", apigen.OwnerMemoryExplicitActive)
+	check("记住新的技能参数", apigen.OwnerMemoryExplicitActive)
+}
+
+// 排除的是自动提取的对话来源，不是主人另行要求保存的明确记忆。
+func TestRememberExcludedSource(t *testing.T) {
+	for _, kind := range []string{"thread", "project", "forgotten"} {
+		t.Run(kind, func(t *testing.T) {
+			ctx := context.Background()
+			e := newEnv(t, true)
+			e.enable(t)
+			e.thread(t, "x", "assistant", "idle", 0, time.Hour)
+			switch kind {
+			case "thread":
+				_, err := e.svc.PutExclusion(ctx, apigen.OwnerMemoryExclusionThread, "x")
+				require.NoError(t, err)
+			case "project":
+				e.exec(t, `INSERT INTO projects (id, name, created_at, updated_at) VALUES ('p', '项目', 1, 1)`)
+				e.exec(t, `UPDATE threads SET project_id = 'p' WHERE id = 'x'`)
+				_, err := e.svc.PutExclusion(ctx, apigen.OwnerMemoryExclusionProject, "p")
+				require.NoError(t, err)
+			case "forgotten":
+				e.exec(t, `INSERT INTO owner_memory_exclusions(kind, target_id, created_at) VALUES ('thread', 'forgotten:x', 1)`)
+			}
+			c := &chain{e: e}
+			c.say(t, "user", "记住普通消息")
+			c.skill(t, "", "记住技能参数")
+			require.Zero(t, c.scan(t))
+			require.Zero(t, e.retainCount(), "排除后不自动写入")
+			for _, quote := range []string{"记住普通消息", "记住技能参数"} {
+				got, err := e.svc.Remember(ctx, "x", quote, &quote)
+				require.NoError(t, err)
+				assert.Equal(t, apigen.OwnerMemoryExplicitActive, got.Status, quote)
+			}
+			assert.Equal(t, 2, e.retainCount())
+		})
+	}
 }
 
 // TestOwnerMemoryExplicit:管理页新建直接写入 explicit: document；remember 的原话出现在主人消息里才直接生效，

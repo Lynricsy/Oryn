@@ -108,9 +108,7 @@ func (s *Service) Remember(ctx context.Context, threadID, content string, ownerQ
 // ownerQuoted 报告活动分支上主人亲手输入的消息里是否逐字出现 quote。只读结构求活动分支，再从最新的消息往前
 // 逐页读载荷，找到即停；最多读 readBudget 字节（更早的消息不再查，按未引用处理，进入待确认）。
 func (s *Service) ownerQuoted(ctx context.Context, t db.Thread, quote string) (bool, error) {
-	if allowed, err := s.sourceAllowed(ctx, t); err != nil || !allowed {
-		return false, err
-	}
+	// 排除只阻止按来源自动写入。主人可以另行要求记住，但遗忘水位之前的原话不能再作为依据。
 	src, err := s.cfg.Q.GetOwnerMemorySource(ctx, t.ID)
 	if err != nil && !errors.Is(err, errNoRows) {
 		return false, err

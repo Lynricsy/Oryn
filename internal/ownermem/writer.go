@@ -467,8 +467,9 @@ func (s *Service) buildTail(ctx context.Context, t db.Thread, meta ThreadMeta, b
 	return buildChunks(meta, c.rows, redact, start), nil, nil
 }
 
-// sourceAllowed 对写入和原话核对使用相同的对话、项目排除规则。
-func (s *Service) sourceAllowed(ctx context.Context, t db.Thread) (bool, error) {
+// stillDue 在持有来源的门之后重新确认来源仍需写入：没被排除（对话本身或所在项目），且没有被遗忘成当前版本
+// （ForgetSource 在门内把来源记成当前线程版本）。
+func (s *Service) stillDue(ctx context.Context, t db.Thread) (bool, error) {
 	excl, err := s.cfg.Q.ListOwnerMemoryExclusions(ctx)
 	if err != nil {
 		return false, err
@@ -478,14 +479,6 @@ func (s *Service) sourceAllowed(ctx context.Context, t db.Thread) (bool, error) 
 			(e.Kind == string(apigen.OwnerMemoryExclusionProject) && t.ProjectID != nil && e.TargetID == *t.ProjectID) {
 			return false, nil
 		}
-	}
-	return true, nil
-}
-
-// stillDue 在持有来源的门之后重新确认来源没被排除，也没有被遗忘成当前版本。
-func (s *Service) stillDue(ctx context.Context, t db.Thread) (bool, error) {
-	if allowed, err := s.sourceAllowed(ctx, t); err != nil || !allowed {
-		return false, err
 	}
 	src, err := s.cfg.Q.GetOwnerMemorySource(ctx, t.ID)
 	if errors.Is(err, errNoRows) {
