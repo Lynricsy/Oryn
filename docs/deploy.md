@@ -687,7 +687,7 @@ orynd 以 root 运行时，沙箱降权到一个只属于这个 Oryn 实例的�
 | 启动开关 | omp 以 `--no-tools --tools <内置工具> --no-skills --no-extensions --no-rules --no-context-files --no-lsp` 启动。Space 协调者的内置工具只有 `todo`；全局助手的是 `read,write,web_search,generate_image`（`read` 也能读 URL）。两者各带一份覆盖层：强制关闭 autolearn、memory、checkpoint、goal、plan、lsp、项目 MCP、marketplace 自动更新、启动检查更新、direnv；`generate_image` 只在全局助手的覆盖层（`overlay-web.yml`）里打开，生成的图片写进 `~/tmp/`。环境变量从零构造，只有 `HOME PATH LANG TMPDIR PI_RPC_EMIT_TITLE PI_NOTIFICATIONS OTEL_SDK_DISABLED PI_INTENT_TRACING ORYN_NERD_GLYPHS ORYN_THREAD_ID`（`PI_INTENT_TRACING=1`：Core 19 起 RPC 默认不要求工具调用带 intent，Web 的工具卡要显示它；`ORYN_NERD_GLYPHS=1`：Core `oryn-v19.0.1-4` 起标题卡片用 Nerd 字形而非 emoji）；全局助手另有 `PI_PROXY` 与 `ORYN_MCP_BASE`（都是 `http://127.0.0.1:<egress_port>`），以及 MCP 路由凭据 `ORYN_MCP_TOKEN` |
 | 文件 | 下发 `models.yml` 与 `config.yml`（`models.yml` 里只有占位密钥），有助手可用的 MCP 服务器时再加一份 `mcp.json`（只有类型、代理地址与引用 `${ORYN_MCP_TOKEN}` 的凭据头模板，不含上游的任何请求头）；每次协调 agent 启动前重写一遍（助手用 `write` 改过的会被还原）。全局助手文件库同步到 `~/library/{shared,threads}/`（只读）。`write` 能写 HOME 里任何地方，系统提示要求助手只写 `~/library/out/`；能存进文件库的只有 `~/library/out/` 与 `~/tmp/` 下的文件；cwd 是空目录 |
 | 控制面 | 协调线程的 RPC 命令走白名单；`bash`、`eval`、终端、设置写入等命令到不了 omp |
-| Landlock | 只有本 orb 的 `<dir>/homes/<orb id>` 可写（不可执行）；可执行的只有 omp 本体与它的 ELF 解释器；只读可见 `/usr/lib`、`/lib*`、`/usr/share/zoneinfo`、`/usr/share/fonts`（中文对话要用 snapcompact 压缩，主机需装 CJK 字体，如 `noto-fonts-cjk`）、`/proc`、`/sys/devices/system/cpu`、`/sys/fs/cgroup` 与少量 `/etc` 文件（清单见 `docs/protocol.md`「M9」）；ABI ≥ 4 时 TCP 只能 connect `egress_port`、不能 bind 任何端口（代理端口由子进程在施加沙箱之前监听好再交给 orbd）；ABI ≥ 6 时信号不出沙箱 |
+| Landlock | 只有本 orb 的 `<dir>/homes/<orb id>` 可写（不可执行），每个对话的 omp 再叠一层，只碰得到自己的与共享的文件；可执行的只有 omp 本体与它的 ELF 解释器；只读可见 `/usr/lib`、`/lib*`、`/usr/share/zoneinfo`、`/usr/share/fonts`（中文对话要用 snapcompact 压缩，主机需装 CJK 字体，如 `noto-fonts-cjk`）、`/proc`、`/sys/devices/system/cpu`、`/sys/fs/cgroup` 与少量 `/etc` 文件（清单见 `docs/protocol.md`「M9」）；ABI ≥ 4 时 TCP 只能 connect `egress_port`、不能 bind 任何端口（代理端口由子进程在施加沙箱之前监听好再交给 orbd）；ABI ≥ 6 时信号不出沙箱 |
 | seccomp | 非本机架构与 x32 调用直接杀进程；`clone3` 回 `ENOSYS`；`socket` 只放行 TCP（`AF_INET` / `AF_INET6` 的 `SOCK_STREAM`），`AF_UNIX` 一律拒绝，netlink、UDP、MPTCP 等也拒绝；`socketpair` 只放行 `AF_UNIX` + `SOCK_STREAM`（Bun 启动时要建一对，拒绝会直接 abort；这对 socket 生来已连接，connect / sendto 别处都失败），datagram 与 seqpacket 拒绝；`prlimit64`、`sched_setaffinity`、`sched_setscheduler`、`sched_setparam`、`sched_setattr` 只能作用于自身（pid 为 0），`setpriority` 只能 `PRIO_PROCESS` + 自身，`ioprio_set` 只能 `IOPRIO_WHO_PROCESS` + 自身（同一用户时改不了 orynd 等进程的资源上限与调度）；带 `CLONE_NEW*` 的 `clone`、`unshare` / `setns` / 挂载族、`ptrace` 与跨进程内存访问、按路径的 `truncate`、`bpf`、`io_uring`、`keyctl`、内核模块、SysV IPC 等一律拒绝 |
 | 权限 | `no_new_privs`；能力集与边界集清空；root 部署时降权到本实例的专用账号（见上） |
 | 命令行 | 系统提示词写在 HOME 里的文件中（0600），omp 的命令行只带它的路径：`/proc/<pid>/cmdline` 里看不到提示词正文 |
@@ -788,7 +788,7 @@ root 或 Docker 部署：`coordinator.dir` 放在降权账号进得去的地方�
 - 私有研究员与受限的主线不联网，靠的是它们的 omp 没有 `PI_PROXY` 和相应的内置工具，与 Space 协调者相同，而不是出站代理按调用方拒绝。
 - Oryn Core 的 `read` 跟随重定向时不检查目标主机：公网页面可以把公网研究员的 `read` 重定向到 `http://127.0.0.1:<egress_port>/…`。那里它只能发 GET，`/mcp/` 要它没有的凭据，它手里也没有私有数据，所以不另做处理。
 - `/mcp/` 的过滤假定沙箱里没有哪个研究员能自己构造任意 HTTP 请求：公网研究员只有 `web_search` 与只读网址的 `read`，私有研究员没有内置工具。以后给研究员加任何能发任意请求的工具之前，必须先重看这层过滤。
-- 研究凭据同样以环境变量出现在私有研究员的进程里，同宿主的 agent 能从 `/proc` 读到（见下文「残余风险」）；它能做的事是助手凭据的子集。
+- 研究凭据同样以环境变量出现在私有研究员的进程里，同宿主的别的 agent 读不到（见下文「残余风险」）；它能做的事是助手凭据的子集。
 
 ### 助手的电脑（M19）
 
@@ -799,10 +799,10 @@ root 或 Docker 部署：`coordinator.dir` 放在降权账号进得去的地方�
 ### 残余风险
 
 - 联网（CONNECT 与代理形式的转发）按协调宿主（一台协调 orb）只有一份策略，不按 agent 区分：Space 协调者与全局助手的 omp 连的是同一个代理端口。Space 协调者不联网，靠的是它的 omp 没有 `PI_PROXY`、内置工具里没有 `web_search` 与生图，而不是代理按调用方拒绝。MCP 不同：出站代理对 `/mcp/` 的每个请求核对只有全局助手持有的凭据（见上文「MCP 路由凭据」）。
-- 协调宿主里的各个 agent（全局助手与 Space 协调者）运行在同一个沙箱里：同一个 uid、共享 HOME，`/proc` 可读。同宿主的 agent 能读到别的 agent 进程的环境变量（含 `ORYN_MCP_TOKEN`）和 HOME 里的文件，这是协调宿主既有隔离边界的限制：沙箱隔开的是协调宿主与宿主机其它部分，不是同一宿主里的各个协调 agent。
+- 协调宿主里的各个 agent（全局助手与 Space 协调者）运行在同一个沙箱里：同一个 uid、共享 HOME。每个 omp 启动时再叠一层 Landlock，只放行自己的会话目录、系统提示词、本对话与共享的文件；别的对话的转录、提示词、文件和别的 agent 进程的环境变量（含 `ORYN_MCP_TOKEN`）都读不到。仍然共用的是 `~/.omp`（omp 配置与图片缓存）、`~/library/out/` 与 `~/tmp/`：写在那里的内容，同宿主的 agent 都读得到，也改得了。
 - 全局助手会读网页、搜索结果、MCP 返回与工作线程的输出。这些内容都以不可信数据交给它，但注入的指令仍可能诱导它做事：给工作线程或 Runner 线程发消息、读写线程文件、在自己的电脑上执行命令、经联网把读到的内容发出去。删除与对外公开要主人点确认卡；新建、修改、归档、发消息等写类宿主工具直接执行并写审计，可在自动化操作记录里查看；联网、MCP、`computer_*` 以及 artifact 的创建与修改不写审计，只在对话转录里留下工具卡。
 - 没有网络命名空间时，沙箱内进程能向**任意地址**的 `egress_port` 端口发起 TCP 连接（Landlock 只按端口管）。
-- `/proc` 只读可见，沙箱外其它进程的命令行可读（环境与内存读不到；同一沙箱里的协调 agent 之间见本节第二条）。
+- `/proc` 只读可见，沙箱外其它进程的命令行可读（环境与内存读不到，同一沙箱里的协调 agent 之间也一样）。
 - 不防资源耗尽（内存、磁盘、CPU）。
 - root 部署、没有 PID 命名空间且 ABI < 6 时，沙箱能给同为降权账号的其它协调宿主进程发信号（同一所有者，不出信任域）。
 - 没有网络命名空间时，放行的 stream `socketpair` 的一端可以 `bind` 到宿主上一个尚未被占用的 abstract unix 名字（seccomp 看不到地址）：只能抢占名字，不能借它连接或收发任何东西（这对 socket 已互相连接，不能 `listen`）。

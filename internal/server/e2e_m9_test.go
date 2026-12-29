@@ -28,6 +28,26 @@ import (
 
 var m9Idle = config.Idle{AgentIdle: config.Duration(time.Hour), UserIdle: config.Duration(time.Hour), StopAfterFrozen: config.Duration(24 * time.Hour)}
 
+// coordScratch 等协调 orb 的 HOME 出现，在它的 tmp 下建一个测试与 agent 都能读写的目录。HOME 由协调宿主建（属主可能是
+// 降权账号），抢先建会留下 root 的父目录；agent 碰不到 HOME 里没放行的位置（orbdrt 的 confineCoordinator），所以放在 tmp 下。
+func coordScratch(t *testing.T, home, name string) string {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		fi, err := os.Stat(home)
+		return err == nil && fi.IsDir()
+	}, 60*time.Second, 50*time.Millisecond, "协调 orb 的 HOME 出现")
+	tmp := filepath.Join(home, "tmp")
+	if err := os.Mkdir(tmp, 0o777); err == nil {
+		require.NoError(t, os.Chmod(tmp, 0o777))
+	} else {
+		require.ErrorIs(t, err, os.ErrExist)
+	}
+	dir := filepath.Join(tmp, name)
+	require.NoError(t, os.Mkdir(dir, 0o777))
+	require.NoError(t, os.Chmod(dir, 0o777))
+	return dir
+}
+
 // newM9Stack 起一套带真实协调宿主的栈：协调宿主是 orynd coordinator-host 子进程（沙箱内），omp 换成 fakeomp。
 // 沙箱条件不满足时跳过，除非设了 ORYN_REQUIRE_SANDBOX=1（CI）。返回栈与协调宿主目录。
 func newM9Stack(t *testing.T, opts ...func(*config.Orynd)) (*stack, string) {
@@ -364,7 +384,7 @@ func TestE2EM9Coordinator(t *testing.T) {
 		"probe exec /bin/sh",
 		"probe tcp " + ctlAddr,
 		"probe unix " + sockPath,
-		"probe write " + filepath.Join(coordDir, "homes", chat.OrbID, "probe.txt"),
+		"probe write " + filepath.Join(coordDir, "homes", chat.OrbID, "library", "out", "probe.txt"),
 	}, "\n"))
 	lines := strings.Split(lastAssistant(t, s, sp.ThreadID), "\n")
 	require.Len(t, lines, 5, lines)

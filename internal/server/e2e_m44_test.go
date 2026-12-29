@@ -31,7 +31,7 @@ import (
 //
 // fakeomp 的 `hosttool <工具> <json>` 行发起一次宿主工具调用，回合最后的 assistant 文本是
 // `host:<工具>:<ok|error>:<结果前 200 字符>`。协调宿主里 agent 的转储写在协调 orb 的 HOME 下的
-// .fakeomp-dump/<线程 id>.json（每次启动覆盖）。
+// tmp/.fakeomp-dump/<线程 id>.json（每次启动覆盖）。
 
 // m44Env 是一套 M44 栈。
 type m44Env struct {
@@ -90,14 +90,7 @@ func (e *m44Env) setup(t *testing.T, coordDir string) {
 	row := e.threadRow(e.mainA)
 	require.NotNil(t, row.OrbID)
 	e.home = filepath.Join(coordDir, "homes", *row.OrbID)
-	// HOME 由协调宿主建（属主可能是降权账号）：等它出现再在里面建转储目录
-	require.Eventually(t, func() bool {
-		fi, err := os.Stat(e.home)
-		return err == nil && fi.IsDir()
-	}, 60*time.Second, 50*time.Millisecond, "协调 orb 的 HOME 出现")
-	e.dumps = filepath.Join(e.home, ".fakeomp-dump")
-	require.NoError(t, os.Mkdir(e.dumps, 0o777))
-	require.NoError(t, os.Chmod(e.dumps, 0o777))
+	e.dumps = coordScratch(t, e.home, ".fakeomp-dump")
 }
 
 // ---------------------------------------------------------------- 步骤

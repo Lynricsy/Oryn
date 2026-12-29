@@ -45,7 +45,7 @@ func resolvePromptInput(v string) string {
 
 // dumpInvocation 把启动参数与环境写成 JSON：环境变量 FAKEOMP_DUMP_DIR 非空时写到
 // `<dir>/<ORYN_THREAD_ID 或 pid>.json`；--system-prompt 的首行为 `#dump <路径>` 时写到该路径
-// （协调档的环境从零构造、带不进 FAKEOMP_DUMP_DIR；路径必须在 HOME 之内）；`$HOME/.fakeomp-dump/` 是已有目录时
+// （协调档的环境从零构造、带不进 FAKEOMP_DUMP_DIR；路径必须在 HOME 之内）；`$HOME/tmp/.fakeomp-dump/` 是已有目录时
 // 同样写到其中的 `<ORYN_THREAD_ID 或 pid>.json`（协调宿主里系统提示词由控制面拼装、首行带不进 #dump 时用；同一线程
 // 每次启动覆盖，留下的是最近一次）。失败只记 stderr。
 func dumpInvocation(o options, getenv func(string) string, stderr io.Writer) {
@@ -66,8 +66,9 @@ func dumpInvocation(o options, getenv func(string) string, stderr io.Writer) {
 		targets = append(targets, filepath.Join(dir, name+".json"))
 	}
 	if home := getenv("HOME"); home != "" {
-		if fi, err := os.Stat(filepath.Join(home, ".fakeomp-dump")); err == nil && fi.IsDir() {
-			targets = append(targets, filepath.Join(home, ".fakeomp-dump", name+".json"))
+		dir := filepath.Join(home, "tmp", ".fakeomp-dump")
+		if fi, err := os.Stat(dir); err == nil && fi.IsDir() {
+			targets = append(targets, filepath.Join(dir, name+".json"))
 		}
 	}
 	first, _, _ := strings.Cut(prompt, "\n")

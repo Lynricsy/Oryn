@@ -119,7 +119,7 @@ sudo -u oryn orynd --config /etc/oryn/orynd.yaml coordinator check   # root 部�
 | 启动开关 | omp 以 `--no-tools --tools <内置工具> --no-skills --no-extensions --no-rules --no-context-files --no-lsp` 启动。Space 协调者的内置工具只有 `todo`；全局助手的是 `read,write,web_search,generate_image`。环境变量从零构造 |
 | 文件 | 每次协调 Agent 启动前重写下发的 `models.yml`、`config.yml`（只有占位密钥）与 `mcp.json`；全局助手文件库同步到 `~/library/{shared,threads}/`（只读）；cwd 是空目录 |
 | 控制面 | 协调线程的 RPC 命令走白名单；`bash`、`eval`、终端、设置写入等命令到不了 omp |
-| Landlock | 只有本环境的 `<dir>/homes/<orb id>` 可写（不可执行）；可执行的只有 omp 本体与它的 ELF 解释器；少量系统目录只读可见；ABI ≥ 4 时 TCP 只能 connect `egress_port`、不能 bind 任何端口；ABI ≥ 6 时信号不出沙箱 |
+| Landlock | 只有本环境的 `<dir>/homes/<orb id>` 可写（不可执行），每个对话的 Agent 再叠一层，只碰得到自己的与共享的文件；可执行的只有 omp 本体与它的 ELF 解释器；少量系统目录只读可见；ABI ≥ 4 时 TCP 只能 connect `egress_port`、不能 bind 任何端口；ABI ≥ 6 时信号不出沙箱 |
 | seccomp | 非本机架构与 x32 调用直接杀进程；`socket` 只放行 TCP；`AF_UNIX` 套接字一律拒绝，只放行 stream 的 `socketpair`；改资源上限与调度的调用只能作用于自身；带 `CLONE_NEW*` 的 `clone`、`unshare` 等被拒绝 |
 | 权限 | `no_new_privs`；能力集与边界集清空；root 部署时降权到本实例的专用账号 |
 | 命令行 | 系统提示词写在 HOME 里的文件中（0600），`/proc/<pid>/cmdline` 里看不到提示词正文 |

@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -18,6 +19,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/link"
 	"github.com/Lynricsy/Oryn/internal/orbsock"
+	"github.com/Lynricsy/Oryn/internal/sandbox"
 )
 
 const libThread = "T-01932f6e-8d1a-7c3b-9f2e-0123456789ab"
@@ -318,4 +320,60 @@ func TestLibrarySyncCancelAndHashBudget(t *testing.T) {
 	assert.Equal(t, 2, stamps(), "下一次同步接着校验")
 	assert.Empty(t, librarySync(t, cp, files...))
 	assert.Equal(t, 3, stamps())
+}
+
+// 协调对话共用一个 HOME：一个对话的 omp 只碰得到自己的与共享的，别的对话的文件、转录与提示词都读不到。文件库同步删掉
+// 清单外的文件之后，再来的文件照样读得到。
+func TestCoordinatorConfinesConversation(t *testing.T) {
+	if abi, err := sandbox.Probe(); err != nil || abi < sandbox.MinABI {
+		t.Skip("需要 Landlock")
+	}
+	rt, cp, _, _ := startCoordinator(t)
+	const mine, other = "T-mine", "T-other"
+	put := func(rel string) string {
+		p := filepath.Join(rt.home, rel)
+		require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o700))
+		require.NoError(t, os.WriteFile(p, []byte("x"), 0o600))
+		return p
+	}
+	var own, others []string
+	for id, list := range map[string]*[]string{mine: &own, other: &others} {
+		*list = append(*list, put(".oryn/threads/"+id+"/session.jsonl"), put(".oryn/coordinator/prompts/"+id+".md"))
+	}
+	others = append(others, put("library/threads/"+other+"/afl_00000000000000000000000001/a.txt"), put(".oryn/orb-token"))
+	own = append(own, put("library/shared/afl_00000000000000000000000002/b.txt"), put("library/out/c.txt"), put("tmp/d.png"), put(".omp/agent/config.yml"))
+	stale := put("library/threads/" + mine + "/afl_00000000000000000000000003/old.txt")
+
+	ready, synced, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	later := filepath.Join(rt.home, "library/threads", mine, "afl_00000000000000000000000004/new.txt")
+	go func() {
+		defer close(done)
+		runtime.LockOSThread() // 不解锁：线程随 goroutine 结束
+		err := rt.confineCoordinator(mine, filepath.Join(rt.home, ".oryn/threads", mine))
+		close(ready)
+		if !assert.NoError(t, err) {
+			return
+		}
+		<-synced
+		for _, p := range append(own, later) {
+			_, err := os.ReadFile(p)
+			assert.NoError(t, err)
+		}
+		for _, p := range others {
+			_, err := os.ReadFile(p)
+			assert.ErrorIs(t, err, os.ErrPermission, p)
+			assert.ErrorIs(t, os.WriteFile(p, nil, 0o600), os.ErrPermission, p)
+		}
+		for _, d := range []string{"library/threads", ".oryn/threads", ".oryn/coordinator/prompts"} {
+			_, err := os.ReadDir(filepath.Join(rt.home, d))
+			assert.ErrorIs(t, err, os.ErrPermission, "列不出有哪些对话")
+		}
+		assert.ErrorIs(t, os.WriteFile(later, nil, 0o600), os.ErrPermission, "文件库只读")
+	}()
+	<-ready
+	librarySync(t, cp, libEntry("~/library/shared/afl_00000000000000000000000002/b.txt", []byte("x")), libEntry("~/library/threads/"+other+"/afl_00000000000000000000000001/a.txt", []byte("x")))
+	assert.NoFileExists(t, stale)
+	put("library/threads/" + mine + "/afl_00000000000000000000000004/new.txt")
+	close(synced)
+	<-done
 }

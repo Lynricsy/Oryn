@@ -104,8 +104,9 @@ func TestSwapProbe(t *testing.T) {
 
 	before := snapshotTree(t, threadsDir)
 	regBefore := rt.reg.list()
-	// fakeomp 把启动参数与环境转储到 $HOME/.fakeomp-dump/<ORYN_THREAD_ID>.json。
-	require.NoError(t, os.MkdirAll(filepath.Join(rt.home, ".fakeomp-dump"), 0o755))
+	// fakeomp 把启动参数与环境转储到 $HOME/tmp/.fakeomp-dump/<ORYN_THREAD_ID>.json。
+	dumps := filepath.Join(rt.home, "tmp", ".fakeomp-dump")
+	require.NoError(t, os.MkdirAll(dumps, 0o755))
 
 	var res apigen.LinkCtlSwapProbeResult
 	require.NoError(t, cp.call(t, string(apigen.MethodSwapProbe), params, &res))
@@ -150,7 +151,7 @@ func TestSwapProbe(t *testing.T) {
 	}
 
 	// 探测进程用的是 agent.start 的 orb 形态参数，会话目录换成副本。
-	b, err := os.ReadFile(filepath.Join(rt.home, ".fakeomp-dump", "T-ok.json"))
+	b, err := os.ReadFile(filepath.Join(dumps, "T-ok.json"))
 	require.NoError(t, err)
 	var dump struct {
 		Args []string          `json:"args"`

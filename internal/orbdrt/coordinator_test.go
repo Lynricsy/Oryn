@@ -183,7 +183,7 @@ func TestCoordinatorAgentStart(t *testing.T) {
 	const thread = "T-01932f6e-8d1a-7c3b-9f2e-0123456789ab"
 	coord := apigen.AgentProfileCoordinator
 	oneLine := "You are the coordinator."
-	dump := filepath.Join(rt.home, "dump.json")
+	dump := filepath.Join(rt.home, "tmp", "dump.json")
 	prompt := "#dump " + dump + "\nYou are the Oryn coordinator.\nKeep replies short."
 	base := apigen.LinkCtlAgentStartParams{ThreadID: thread, SessionDir: "~/.oryn/threads/" + thread}
 
@@ -226,7 +226,7 @@ func TestCoordinatorAgentStart(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, json.Unmarshal(b, &rec))
 	cwd := filepath.Join(rt.home, ".oryn", "coordinator", "cwd")
-	overlay := filepath.Join(rt.home, ".oryn", "coordinator", "overlay-space.yml")
+	overlay := filepath.Join(rt.home, ".oryn", "coordinator", "overlays", "overlay-space.yml")
 	promptFile := filepath.Join(rt.home, ".oryn", "coordinator", "prompts", thread+".md")
 	// 不带 web（Space 协调者，D10）：内置工具只有 read / write / todo，没有 PI_PROXY 与 MCP 地址前缀，生图关闭
 	assert.Equal(t, []string{
@@ -261,7 +261,7 @@ func TestCoordinatorAgentStart(t *testing.T) {
 
 	// web（全局助手，M19 第一层）：多 web_search / generate_image、PI_PROXY 与 ORYN_MCP_BASE，覆盖层另写一份且生图打开
 	const thread2 = "T-01932f6e-8d1a-7c3b-9f2e-0123456789ac"
-	dump2 := filepath.Join(rt.home, "dump2.json")
+	dump2 := filepath.Join(rt.home, "tmp", "dump2.json")
 	prompt2 := "#dump " + dump2 + "\nYou are the Oryn assistant.\nKeep replies short."
 	web, mcpTok := true, "mcp-secret-token"
 	p2 := apigen.LinkCtlAgentStartParams{ThreadID: thread2, SessionDir: "~/.oryn/threads/" + thread2, Profile: &coord, SystemPrompt: &prompt2, Web: &web, McpToken: &mcpTok}
@@ -271,7 +271,7 @@ func TestCoordinatorAgentStart(t *testing.T) {
 	b, err = os.ReadFile(dump2)
 	require.NoError(t, err)
 	require.NoError(t, json.Unmarshal(b, &rec))
-	webOverlay := filepath.Join(rt.home, ".oryn", "coordinator", "overlay-web.yml")
+	webOverlay := filepath.Join(rt.home, ".oryn", "coordinator", "overlays", "overlay-web.yml")
 	assert.Equal(t, []string{
 		"--mode", "rpc-ui", "--cwd", cwd, "--session-dir", filepath.Join(rt.home, ".oryn", "threads", thread2),
 		"--no-tools", "--tools", "read,write,web_search,generate_image", "--skills", "oryn,oryn-docs,learn-from-demonstration,bot-*", "--no-extensions", "--no-rules", "--no-context-files", "--no-lsp",
@@ -326,7 +326,7 @@ func TestCoordinatorAgentSpecVariants(t *testing.T) {
 		a = append(a, tools...)
 		a = append(a, skills...)
 		return append(a, "--no-extensions", "--no-rules", "--no-context-files", "--no-lsp",
-			"--config", filepath.Join(cbase, overlay), "--system-prompt", promptFile)
+			"--config", filepath.Join(cbase, "overlays", overlay), "--system-prompt", promptFile)
 	}
 	cases := []struct {
 		name        string
@@ -394,7 +394,7 @@ func TestCoordinatorAgentSpecVariants(t *testing.T) {
 			for _, a := range args {
 				assert.NotContains(t, a, tok, "凭据不进 argv")
 			}
-			ov, err := os.ReadFile(filepath.Join(cbase, tc.overlay))
+			ov, err := os.ReadFile(filepath.Join(cbase, "overlays", tc.overlay))
 			require.NoError(t, err)
 			assert.Equal(t, tc.overlayBody, string(ov))
 			if tc.variant != "" {
@@ -403,7 +403,7 @@ func TestCoordinatorAgentSpecVariants(t *testing.T) {
 			}
 		})
 	}
-	ov, err := os.ReadFile(filepath.Join(cbase, "overlay-research-web.yml"))
+	ov, err := os.ReadFile(filepath.Join(cbase, "overlays", "overlay-research-web.yml"))
 	require.NoError(t, err)
 	assert.Contains(t, string(ov), "remoteOnly: true")
 	assert.Contains(t, string(ov), "fileMentions: false")
