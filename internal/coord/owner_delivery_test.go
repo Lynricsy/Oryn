@@ -17,6 +17,53 @@ import (
 	"github.com/Lynricsy/Oryn/internal/workitems"
 )
 
+// 完整主线的 fake orbd 与旧宿主一样，每次 agent.start 都只回 pid，不带 variant。
+// 启动应答和接流分别卡住时不能停它；就绪后两种消息都不能等下一次分钟巡检。
+func TestOwnerDeliveryWithoutVariant(t *testing.T) {
+	e, _, _ := inboxEnv(t)
+	main := coldMain(t, e)
+	id := e.ask(main, yesNo)
+	resultMap(t, e.call(main, ToolItemAdd, `{"icon":"nf-md-bug","title":"Ship it"}`, true))
+	it, err := e.c.items.Get(e.ctx, "1")
+	require.NoError(t, err)
+	starting, start := e.orbs.GateStart("")
+	ready, attach := e.orbs.GateStream()
+	stops := countCalls(e.orbs.Calls(), "agent.stop")
+	require.NoError(t, e.th.KeepWarm(e.ctx, main.ID))
+	select {
+	case <-starting:
+	case <-time.After(5 * time.Second):
+		t.Fatal("主线未开始启动")
+	}
+	require.NoError(t, e.c.AnswerQuestion(e.ctx, main.ID, id, []int{1}, ""))
+	_, evs, err := e.c.items.Comment(e.ctx, it.ID, "补文档", workitems.Actor{Kind: workitems.ActorOwner})
+	require.NoError(t, err)
+	checkWaiting := func() {
+		t.Helper()
+		e.c.questionTick(e.ctx)
+		e.c.flushItemMail(e.ctx)
+		assert.Nil(t, e.question(id).SentAt)
+		assert.Equal(t, "owed", e.itemMail(evs[0].Action))
+		assert.Equal(t, stops, countCalls(e.orbs.Calls(), "agent.stop"))
+	}
+	checkWaiting()
+	start()
+	select {
+	case <-ready:
+	case <-time.After(5 * time.Second):
+		t.Fatal("主线未就绪")
+	}
+	checkWaiting()
+	attach()
+	require.Eventually(t, func() bool {
+		return e.question(id).DeliveredAt != nil && e.itemMail(evs[0].Action) == "sent"
+	}, 5*time.Second, 10*time.Millisecond, "应答一直不带 variant，仍须及时交接回答和事项通知")
+	v, known := e.th.AgentVariant(e.ctx, main.ID)
+	assert.True(t, known)
+	assert.Empty(t, v)
+	assert.Equal(t, stops, countCalls(e.orbs.Calls(), "agent.stop"), "不能重启正在启动的完整主线")
+}
+
 // 主线还是冷的。检查已经通过，在线程服务接手之前让受限收件尝试切换；不能让随后启动的受限 agent 收到主人的消息。
 func TestRestrictedSwitchDuringOwnerDelivery(t *testing.T) {
 	for _, kind := range []string{"question", "item"} {
@@ -112,9 +159,8 @@ func TestBotQuestionsDuringRestrictedSwitch(t *testing.T) {
 	release()
 	require.Contains(t, waitSent(t, e, fa, sent), "外部来信")
 	require.Eventually(t, func() bool {
-		e.c.questionTick(e.ctx)
 		return e.question(first).DeliveredAt != nil && e.question(second).DeliveredAt != nil
-	}, 10*time.Second, 10*time.Millisecond)
+	}, 5*time.Second, 10*time.Millisecond, "受限一段结束后不靠手动巡检也要及时交接")
 	starts := e.orbs.Starts(main.ID)
 	require.GreaterOrEqual(t, len(starts), 3)
 	require.True(t, slices.ContainsFunc(starts, func(p apigen.LinkCtlAgentStartParams) bool {

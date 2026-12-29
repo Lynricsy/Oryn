@@ -327,7 +327,8 @@ func warmMain(t *testing.T, e *env) apigen.Thread {
 	require.NoError(t, err)
 	require.Eventually(t, func() bool {
 		v, known := e.th.AgentVariant(e.ctx, main.ID)
-		return known && v == "" && e.row(main.ID).State == threads.StateIdle
+		settled, err := e.th.TurnSettled(e.ctx, main.ID)
+		return known && v == "" && err == nil && settled && e.row(main.ID).State == threads.StateIdle
 	}, 10*time.Second, 5*time.Millisecond)
 	return main
 }

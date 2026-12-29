@@ -88,7 +88,7 @@ func (s *Service) sendItemMail(ctx context.Context, rows []db.ListDueWorkItemMai
 	text := itemMailText(it, action, rows)
 	bm, ok := s.beginOwnerDelivery(ctx, main.ID)
 	if !ok {
-		return // 等受限的一段结束（每分钟重查）
+		return // beginOwnerDelivery 已安排短重查
 	}
 	defer bm.endOwnerDelivery()
 	if s.itemMail.sending == nil {

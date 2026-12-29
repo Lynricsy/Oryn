@@ -94,10 +94,17 @@ func (s *Service) beginOwnerDelivery(ctx context.Context, threadID string) (*bot
 		if known && v != research.VariantMainRestricted || !known && s.th.AgentCold(ctx, threadID) {
 			return bm, true
 		}
-		// 受限回合已结束，但原进程还在或启动还在路上；等它停下再交接。
-		s.th.RefreshAgentTo(ctx, threadID, "")
+		// agent.start 应答省略 variant 代表完整主线（known=true）。启动、接流和停止途中则先等，
+		// 只在确认受限进程仍在跑时才请它退出，不打断新一代的启动。
+		if known {
+			s.th.RefreshAgentTo(ctx, threadID, "")
+		}
 	}
 	bm.endOwnerDelivery()
+	select {
+	case s.ownerBlocked <- struct{}{}:
+	default:
+	}
 	return nil, false
 }
 
