@@ -600,6 +600,8 @@ type thread struct {
 	// 对应的 switch_leaf / navigate_tree 应答若晚于文件入库到达（哪怕期间已有新消息越过该叶子），
 	// 按此记录去重，避免把已前进的 t.leaf 回退覆盖或重复递增 transcript_rev。
 	ingestedLeafJumps []ingestedLeafJump
+	// navigate_tree 已成功，但主线还没拿到落点。查询失败不是「没有移动」。
+	mainLeafCheck *leafCheck
 	// 主线切换分支后，旧进程的启动提示词仍有原分支近况。确认停掉它之前不能再投递；
 	// 接手的新进程只换提示词，不清空刚选中的会话上下文。
 	staleMainBrief bool

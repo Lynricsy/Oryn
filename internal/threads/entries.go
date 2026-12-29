@@ -488,6 +488,10 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 		published := roleChanged || !eqPtr(leaf, t.leaf)
 		s.announceTranscriptLocked(ctx, t, leaf, rev, roleChanged)
 		t.recordIngestedLeafJumpsLocked(jumped, rev)
+		if t.mainLeafCheck != nil {
+			// 主线已收到 navigate_tree 成功应答，落盘标记足以确认移动，不必等 get_tree。
+			s.refreshMainBranchLocked(t)
+		}
 		if !published && (titled || lastMsg != nil) {
 			s.publish(ctx, t.id)
 		}

@@ -793,12 +793,15 @@ func TestMainRewindRefreshesBriefBeforeNextPrompt(t *testing.T) {
 	for _, tc := range []struct {
 		name, cmd, target, result, want string
 		markerFirst, stopFails          bool
+		lookupFails, missingLeaf        bool
 	}{
-		{"回到助手回复", "switch_leaf", "B", `{"activeLeafId":"B"}`, "\nA\nB", false, false},
-		{"编辑首条用户消息", "switch_leaf", "A", `{}`, "", false, false},
-		{"落盘先到", "switch_leaf", "C", `{"activeLeafId":"B"}`, "\nA\nB", true, false},
-		{"会话树跳转", "navigate_tree", "B", `{"leafId":"B"}`, "\nA\nB", false, false},
-		{"停止失败后重试", "switch_leaf", "B", `{"activeLeafId":"B"}`, "\nA\nB", false, true},
+		{name: "回到助手回复", cmd: "switch_leaf", target: "B", result: `{"activeLeafId":"B"}`, want: "\nA\nB"},
+		{name: "编辑首条用户消息", cmd: "switch_leaf", target: "A", result: `{}`},
+		{name: "落盘先到", cmd: "switch_leaf", target: "C", result: `{"activeLeafId":"B"}`, want: "\nA\nB", markerFirst: true},
+		{name: "会话树跳转", cmd: "navigate_tree", target: "B", result: `{"leafId":"B"}`, want: "\nA\nB"},
+		{name: "查询失败后标记迟到", cmd: "navigate_tree", target: "B", want: "\nA\nB", lookupFails: true},
+		{name: "缺叶子后补查", cmd: "navigate_tree", target: "B", result: `{"leafId":"B"}`, want: "\nA\nB", missingLeaf: true},
+		{name: "停止失败后重试", cmd: "switch_leaf", target: "B", result: `{"activeLeafId":"B"}`, want: "\nA\nB", stopFails: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -836,8 +839,11 @@ func TestMainRewindRefreshesBriefBeforeNextPrompt(t *testing.T) {
 				}
 				require.NoError(t, f.s.Command(f.ctx, th.id, json.RawMessage(fmt.Sprintf(`{"type":%q,"entryId":%q}`, tc.cmd, tc.target)), noReply))
 				frame := recvFrame(t, old)
-				if tc.markerFirst {
+				marker := func() {
 					f.appendLines(th, orb, "main.jsonl", end, `{"type":"custom","customType":"oryn-leaf","id":"jump","parentId":"B","activeLeafId":"B"}`)
+				}
+				if tc.markerFirst {
+					marker()
 				}
 				if tc.cmd == "navigate_tree" {
 					f.respond(th, frame, true, `{}`)
@@ -851,7 +857,22 @@ func TestMainRewindRefreshesBriefBeforeNextPrompt(t *testing.T) {
 				if early {
 					send()
 				}
-				f.respond(th, frame, true, tc.result)
+				if tc.lookupFails || tc.missingLeaf {
+					f.respond(th, frame, tc.missingLeaf, `{}`)
+					require.Empty(t, sent(old), "叶子未知时不能释放已排队的消息")
+					require.NoError(t, f.s.Command(f.ctx, th.id, json.RawMessage(`{"type":"prompt","message":"再补充"}`), noReply))
+					require.Empty(t, sent(old), "等待确认期间新消息也不能交给旧进程")
+					if tc.lookupFails {
+						marker()
+					} else {
+						f.s.checkStates()
+						frame = recvFrame(t, old)
+						require.Contains(t, frame, `"get_tree"`)
+						f.respond(th, frame, true, tc.result)
+					}
+				} else {
+					f.respond(th, frame, true, tc.result)
+				}
 				if !early {
 					send()
 				}
@@ -870,7 +891,11 @@ func TestMainRewindRefreshesBriefBeforeNextPrompt(t *testing.T) {
 				next := fakeAgent(16)
 				attach(th, next, apigen.AgentStatusReady)
 				f.s.onAgentStatus(f.ctx, orb, json.RawMessage(`{"threadId":"`+th.id+`","status":"ready"}`))
-				require.Contains(t, strings.Join(sent(next), "\n"), "继续")
+				delivered := strings.Join(sent(next), "\n")
+				require.Contains(t, delivered, "继续")
+				if tc.lookupFails || tc.missingLeaf {
+					require.Contains(t, delivered, "再补充")
+				}
 			})
 		})
 	}
@@ -878,12 +903,13 @@ func TestMainRewindRefreshesBriefBeforeNextPrompt(t *testing.T) {
 
 func TestMainUnmovedRewindReleasesPrompt(t *testing.T) {
 	for _, tc := range []struct {
-		name, result string
-		success      bool
+		name, cmd, result string
+		success           bool
 	}{
-		{"取消", `{"cancelled":true}`, true},
-		{"未移动", `{"activeLeafId":"B"}`, true},
-		{"失败", "", false},
+		{"取消", "switch_leaf", `{"cancelled":true}`, true},
+		{"未移动", "switch_leaf", `{"activeLeafId":"B"}`, true},
+		{"补查确认未移动", "navigate_tree", `{"leafId":"B"}`, true},
+		{"失败", "switch_leaf", "", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t, Config{})
@@ -892,8 +918,15 @@ func TestMainUnmovedRewindReleasesPrompt(t *testing.T) {
 			f.appendLines(th, th.orbID, "main.jsonl", 0, msgLine("A", "", "user", 1), msgLine("B", "A", "assistant", 2))
 			a := fakeAgent(16)
 			attach(th, a, apigen.AgentStatusReady)
-			require.NoError(t, f.s.Command(f.ctx, th.id, json.RawMessage(`{"type":"switch_leaf","entryId":"B"}`), noReply))
+			require.NoError(t, f.s.Command(f.ctx, th.id, json.RawMessage(fmt.Sprintf(`{"type":%q,"entryId":"B"}`, tc.cmd)), noReply))
 			frame := recvFrame(t, a)
+			if tc.cmd == "navigate_tree" {
+				f.respond(th, frame, true, `{}`)
+				f.respond(th, recvFrame(t, a), false, "")
+				f.s.checkStates()
+				frame = recvFrame(t, a)
+				require.Contains(t, frame, `"get_tree"`)
+			}
 			require.NoError(t, f.s.Command(f.ctx, th.id, json.RawMessage(`{"type":"prompt","message":"仍在原分支"}`), noReply))
 			require.Empty(t, sent(a))
 			f.respond(th, frame, tc.success, tc.result)

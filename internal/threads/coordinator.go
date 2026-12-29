@@ -678,7 +678,7 @@ func (s *Service) refreshLocked(t *thread, reason string) bool {
 // stopIfQuiescentLocked 在会话静止、已同步且没有排队或在途命令时停掉 agent（refreshLocked 与在途命令的最后一条
 // 应答都会调用）。调用方持有 t.mu。
 func (s *Service) stopIfQuiescentLocked(t *thread) {
-	if t.settled && !t.unsynced && len(t.queue) == 0 && len(t.pending) == 0 {
+	if t.settled && !t.unsynced && len(t.queue) == 0 && len(t.pending) == 0 && t.mainLeafCheck == nil {
 		s.stopForRefreshLocked(t)
 	}
 }

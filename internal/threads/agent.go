@@ -302,7 +302,7 @@ type pendingCmd struct {
 	// 之后得到的新叶子与 leafBefore 不同即视为切换了分支；若在此期间 oryn-leaf 入库已将叶子切到位并推进过版本，则不重复推进。
 	leafBefore *string
 	revBefore  int64
-	leafQuery  bool // navigate_tree 成功后用于确认新叶子的内部 get_tree
+	leafQuery  *leafCheck // navigate_tree 成功后用于确认新叶子的内部 get_tree
 	// id 是注入的命令 id；origin 区分客户端命令与自动化投递（Deliver）。
 	id     string
 	origin cmdOrigin
@@ -1681,7 +1681,7 @@ func (s *Service) settledLocked(ctx context.Context, t *thread) {
 	restSourceLocked(t)
 	resetTurnTagLocked(t, true)
 	t.crashResumed = false
-	if t.refresh {
+	if t.refresh && t.mainLeafCheck == nil {
 		s.stopForRefreshLocked(t)
 	}
 	s.reloadPluginsLocked(t) // M13 6.3：补发会话忙时挂起的 reload_plugins
@@ -1760,6 +1760,11 @@ func (s *Service) onResponse(ctx context.Context, t *thread, env omprpc.Envelope
 		return
 	}
 	delete(t.pending, env.ID)
+	if t.main && p.leafQuery != nil && p.leafQuery != t.mainLeafCheck {
+		// 离分支标记已先确认跳转，不让旧查询覆盖之后的叶子。
+		t.pruneIngestedLeafJumpsLocked()
+		return
+	}
 	var r responseHead
 	_ = json.Unmarshal(frame, &r)
 	if messageCommands[p.cmdType] && !r.Success {
@@ -1807,7 +1812,15 @@ func (s *Service) onResponse(ctx context.Context, t *thread, env omprpc.Envelope
 			Aborted   bool `json:"aborted"`
 		}
 		if r.Success && json.Unmarshal(r.Data, &d) == nil && !d.Cancelled && !d.Aborted {
-			s.queryLeafLocked(t, p.leafBefore, p.revBefore)
+			check := &leafCheck{before: p.leafBefore, rev: p.revBefore}
+			if t.main {
+				t.mainLeafCheck = check
+			}
+			if !t.main || t.transcriptRev == check.rev {
+				s.queryLeafLocked(t, check)
+			} else {
+				t.pruneIngestedLeafJumpsLocked()
+			}
 		} else {
 			t.pruneIngestedLeafJumpsLocked()
 		}
@@ -1865,11 +1878,8 @@ func (s *Service) onResponse(ctx context.Context, t *thread, env omprpc.Envelope
 		// 版本同时覆盖 RPC 先到和 oryn-leaf 先入库两种顺序。Core 已完成跳转，在回信前封住旧进程，
 		// 不等其他在途查询排空，否则下一条消息可能继续使用旧分支的「主线近况」。
 		if t.transcriptRev != p.revBefore {
-			t.staleMainBrief = true
-			if !t.stopping {
-				s.stopForRefreshLocked(t)
-			}
-		} else if len(t.queue) > 0 {
+			s.refreshMainBranchLocked(t)
+		} else if t.mainLeafCheck == nil && len(t.queue) > 0 {
 			s.onReadyLocked(ctx, t)
 		}
 	}
@@ -1903,7 +1913,7 @@ func (s *Service) onResponse(ctx context.Context, t *thread, env omprpc.Envelope
 const agentStreamBusy = "agent stream busy"
 
 func (p *pendingCmd) navigates() bool {
-	return p.cmdType == "switch_leaf" || p.cmdType == "navigate_tree" || p.leafQuery
+	return p.cmdType == "switch_leaf" || p.cmdType == "navigate_tree" || p.leafQuery != nil
 }
 
 func (t *thread) navigationPendingLocked() bool {
@@ -1917,7 +1927,8 @@ func (t *thread) navigationPendingLocked() bool {
 
 // 主线的下一次推理和下一次跳转都要等当前跳转落定。查询、取消摘要等命令仍可通过。
 func (t *thread) waitsForLeafLocked(typ string) bool {
-	return t.main && (messageCommands[typ] || ownerTurnCommands[typ] || typ == "switch_leaf" || typ == "navigate_tree") && t.navigationPendingLocked()
+	return t.main && (messageCommands[typ] || ownerTurnCommands[typ] || typ == "switch_leaf" || typ == "navigate_tree") &&
+		(t.mainLeafCheck != nil || t.navigationPendingLocked())
 }
 
 // dispatchLocked 把已注入 id 的命令写到 agent 流。调用方持有 t.mu 且 agent 就绪。
@@ -2388,16 +2399,31 @@ func (t *thread) stateRefreshPendingLocked() bool {
 	return false
 }
 
+// 同一次跳转的补查沿用原来的比较基准。没有标记也没有有效应答时，由状态核对循环补查。
+type leafCheck struct {
+	before *string
+	rev    int64
+}
+
+func (s *Service) refreshMainBranchLocked(t *thread) {
+	t.mainLeafCheck = nil
+	t.staleMainBrief = true
+	if !t.stopping {
+		s.stopForRefreshLocked(t)
+	}
+}
+
 // queryLeafLocked 在 navigate_tree 成功后向 agent 发内部 get_tree，以应答的 leafId（即 sessionManager.getLeafId()，
 // 与 switch_leaf 应答的 activeLeafId 同源）按受理时的叶子 leafBefore 走 switchLeafLocked。
 // 选 get_tree 而非 get_messages_page：后者的应答（pageRpcMessages）只有 {messages, nextCursor?, totalMessages}，
 // 叶子只编码在不透明的游标里，分支消息不超过 limit 时连游标都没有；且流式中回 session_busy。get_tree 直接给出
-// leafId、不做忙碌检查，代价是整棵树随应答回传——它只在用户手动跳转时发一次。
+// leafId、不做忙碌检查，代价是整棵树随应答回传——只在手动跳转后查询，主线未确认落点时才补查。
 // 内部命令：没有 reply，应答不交给任何 WS 客户端；发起方的 navigate_tree 应答已照常送达，不等这次查询。
-// 查询失败（未送达、agent 退出）时不改叶子，之后入库的新条目照常推进它。调用方持有 t.mu。
-func (s *Service) queryLeafLocked(t *thread, leafBefore *string, revBefore int64) {
+// 查询失败不改叶子；主线继续等迟到的标记或补查的应答。调用方持有 t.mu。
+func (s *Service) queryLeafLocked(t *thread, check *leafCheck) {
+	leafBefore, revBefore := check.before, check.rev
 	frame := []byte(`{"type":"get_tree"}`)
-	_ = s.enqueueLocked(t, frame, &pendingCmd{cmdType: "get_tree", leafQuery: true, revBefore: revBefore, after: func(t *thread, env omprpc.Envelope, data json.RawMessage) {
+	_ = s.enqueueLocked(t, frame, &pendingCmd{cmdType: "get_tree", leafQuery: check, revBefore: revBefore, after: func(t *thread, env omprpc.Envelope, data json.RawMessage) {
 		defer t.pruneIngestedLeafJumpsLocked()
 		var d struct {
 			LeafID json.RawMessage `json:"leafId"`
@@ -2410,6 +2436,7 @@ func (s *Service) queryLeafLocked(t *thread, leafBefore *string, revBefore int64
 		if json.Unmarshal(d.LeafID, &leaf) != nil {
 			return
 		}
+		t.mainLeafCheck = nil
 		// leafId 为 null：导航退到了根之前，空分支
 		leaf = orEmptyLeaf(leaf)
 		if t.consumeIngestedLeafJumpLocked(leaf, revBefore) || (eqPtr(leaf, t.leaf) && t.transcriptRev > revBefore) || eqPtr(leaf, leafBefore) {
