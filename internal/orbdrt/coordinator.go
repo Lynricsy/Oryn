@@ -131,19 +131,20 @@ func (r *Runtime) coordinatorOverlays() string { return filepath.Join(r.coordina
 
 // confineCoordinator 在启动 omp 的线程上收紧文件访问：HOME 是全部协调对话共用的，这个 omp 只碰得到自己的会话目录 dir、
 // 自己的系统提示词、本对话与共享的文件，以及全部对话共用的 omp 配置、~/library/out/ 与 ~/tmp/。别的对话的转录、提示词与
-// 文件都不放行，不论经哪个工具或内部地址去读。HOME 以外沿用协调宿主沙箱的限制（sandbox.Apply），两层都放行才算放行。
+// 文件都不放行，不论经哪个工具或内部地址去读。工作目录也是共用的，omp 从那里读项目配置（.omp/config.yml、mcp.json 等），
+// 所以只读：一个对话写不进会影响别的对话的配置。HOME 以外沿用协调宿主沙箱的限制（sandbox.Apply），两层都放行才算放行。
 func (r *Runtime) confineCoordinator(threadID, dir string) error {
 	base, lib := r.coordinatorDir(), r.libraryRoot()
-	readWrite := []string{dir, filepath.Join(r.home, ".omp"), filepath.Join(base, "cwd"), filepath.Join(r.home, "tmp"), filepath.Join(lib, "out")}
-	library := []string{filepath.Join(lib, "shared"), filepath.Join(lib, "threads", threadID)}
-	for _, d := range slices.Concat(readWrite, library) {
+	readWrite := []string{dir, filepath.Join(r.home, ".omp"), filepath.Join(r.home, "tmp"), filepath.Join(lib, "out")}
+	readOnly := []string{filepath.Join(base, "cwd"), filepath.Join(lib, "shared"), filepath.Join(lib, "threads", threadID)}
+	for _, d := range slices.Concat(readWrite, readOnly) {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			return err
 		}
 	}
 	return sandbox.RestrictThread(
 		append(readWrite, "/dev/null"),
-		append(library, r.coordinatorOverlays(), filepath.Join(base, "prompts", threadID+".md"), "/etc", "/proc", "/sys", "/dev"),
+		append(readOnly, r.coordinatorOverlays(), filepath.Join(base, "prompts", threadID+".md"), "/etc", "/proc", "/sys", "/dev"),
 		[]string{"/usr", "/lib", "/lib64", r.cfg.AgentBin},
 	)
 }

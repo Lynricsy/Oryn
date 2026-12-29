@@ -342,6 +342,8 @@ func TestCoordinatorConfinesConversation(t *testing.T) {
 	}
 	others = append(others, put("library/threads/"+other+"/afl_00000000000000000000000001/a.txt"), put(".oryn/orb-token"))
 	own = append(own, put("library/shared/afl_00000000000000000000000002/b.txt"), put("library/out/c.txt"), put("tmp/d.png"), put(".omp/agent/config.yml"))
+	cwdFile := put(".oryn/coordinator/cwd/seen.txt")
+	own = append(own, cwdFile)
 	stale := put("library/threads/" + mine + "/afl_00000000000000000000000003/old.txt")
 
 	ready, synced, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
@@ -369,6 +371,8 @@ func TestCoordinatorConfinesConversation(t *testing.T) {
 			assert.ErrorIs(t, err, os.ErrPermission, "列不出有哪些对话")
 		}
 		assert.ErrorIs(t, os.WriteFile(later, nil, 0o600), os.ErrPermission, "文件库只读")
+		assert.ErrorIs(t, os.WriteFile(cwdFile, nil, 0o600), os.ErrPermission, "共用的工作目录只读")
+		assert.ErrorIs(t, os.Mkdir(filepath.Join(filepath.Dir(cwdFile), ".omp"), 0o700), os.ErrPermission, "放不进项目配置")
 	}()
 	<-ready
 	librarySync(t, cp, libEntry("~/library/shared/afl_00000000000000000000000002/b.txt", []byte("x")), libEntry("~/library/threads/"+other+"/afl_00000000000000000000000001/a.txt", []byte("x")))
