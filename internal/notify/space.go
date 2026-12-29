@@ -158,7 +158,7 @@ func (s *Service) resolveQuestion(ctx context.Context, threadID, questionID stri
 	for _, n := range sent {
 		batch := strings.Split(n.RequestID, ",")
 		if n.ResolvedAt == nil && !slices.ContainsFunc(pending, func(q db.OwnerQuestion) bool { return slices.Contains(batch, q.ID) }) {
-			s.resolve(ctx, threadID, n.RequestID)
+			s.resolve(ctx, threadID, n.RequestID, "")
 		}
 	}
 }

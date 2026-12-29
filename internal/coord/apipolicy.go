@@ -7,6 +7,15 @@ import (
 	"github.com/Lynricsy/Oryn/internal/agentcfg"
 )
 
+// apiRecovery 只列已核对的操作；不清楚能否找回的省略。Artifact 按实际请求区分。
+var apiRecovery = map[string]string{
+	opClearTodos: "none", "deleteProjectTodo": "none", "deleteProject": "none",
+	"deleteThread": "none", "deleteSpace": "none", "deleteOrb": "none", "deleteBox": "none",
+	"deleteSecret": "none", "deleteProjectSecret": "none", "deleteBoxSecret": "none",
+	"deleteSshHost": "none", "deleteGitHubTrigger": "none", "deleteMemoryDocument": "none",
+	"deleteArtifact": "none", "deleteArtifact_trash": "30d",
+}
+
 // opClass 是全局助手对一个 REST 操作的权限级别。
 type opClass uint8
 
@@ -405,7 +414,7 @@ func buildAPIPolicy() map[string]opPolicy {
 		},
 		ConfirmNote: "access code or public needs confirmation",
 	}, "publishArtifact")
-	set("artifacts", opConfirm, opPolicy{Note: "Use delete_artifact to move an artifact to the trash; this operation is for permanent=true."}, "deleteArtifact")
+	set("artifacts", opConfirm, opPolicy{Note: "Only permanent=true deletes the artifact for good."}, "deleteArtifact")
 	set("artifacts", opDeny, deny(denyNative("restore_artifact_version")), "restoreArtifactVersion")
 	set("artifacts", opDeny, deny(denyNative("reply_artifact_comment")), "replyArtifactComment")
 	set("artifacts", opDeny, deny(denyNative("resolve_artifact_comment")), "patchArtifactComment")
@@ -602,6 +611,7 @@ var policyNoteZH = map[string]string{
 	"rollbackOrbSwap":                      "把线程搬回保留的旧 orb：热换之后这台 orb 磁盘上的改动会丢失，之后删除这台 orb。热换后有线程在这台 orb 上跑过新回合时会被拒绝。",
 	"createThreadShare":                    "里面已知的密钥会遮住。要公开原文，只能由你在分享对话框里选。",
 	"deleteArtifact":                       "删了找不回来。",
+	"deleteArtifact_trash":                 "移到最近删除，30 天内可以恢复。",
 	"deleteOwnerMemoryExclusion":           "以后有新内容时再写入。",
 	"deleteOwnerMemoryExclusion_forgotten": "整段旧对话会重新写进记忆，并发给记忆用的模型供应商。",
 }
@@ -609,6 +619,7 @@ var policyNoteZH = map[string]string{
 // policyNoteEN 改写 opPolicy.Note 里写给模型看的英文；没列的直接用 Note。
 var policyNoteEN = map[string]string{
 	"deleteArtifact":                       "It can't be recovered.",
+	"deleteArtifact_trash":                 "Move to trash. You can restore it within 30 days.",
 	"deleteOwnerMemoryExclusion":           "New content will be written from now on.",
 	"deleteOwnerMemoryExclusion_forgotten": "The whole earlier conversation is written to memory again and sent to the model providers used for memory.",
 }

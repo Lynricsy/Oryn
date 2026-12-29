@@ -1762,7 +1762,17 @@ paths:
     delete:
       tags: [projects]
       operationId: clearDoneProjectTodos
-      summary: 清除全部已完成的待办（未完成的不受影响）
+      summary: 清除已完成的待办（未完成的不受影响）
+      parameters:
+        - in: query
+          name: ids
+          description: 只清除这些编号中仍已完成的待办。重复传 ids；空集合传 ids=，不传该参数则清除全部已完成的。
+          style: form
+          explode: true
+          schema:
+            type: array
+            maxItems: 500
+            items: { type: string }
       description: 项目不存在 → 404 `not_found`；项目已归档 → 409 `project_archived`。
       security:
         - cookieAuth: []
@@ -22328,6 +22338,10 @@ components:
         confirmationId:
           type: string
           description: '`confirm` / `gate`：确认卡 id（`cfm_…`）'
+        remaining:
+          type: integer
+          minimum: 0
+          description: 清除已完成待办的确认卡中，目前仍已完成的条数；不含出卡后新完成的其他待办
         reviewId:
           type: string
           description: '`gate` / `gate_queued`：守门人审查记录 id（`grv_…`）'
@@ -28264,7 +28278,10 @@ components:
           description: 高风险的审批（危险命令、删除、付款、对外公开等）；照样能作答，界面要标明
         partial:
           type: boolean
-          description: question 里看不到要批的全部内容（编辑只有文件名、参数没写全或被截断）；照样能作答，界面要写明并能打开对话看全文
+          description: question 里看不到要批的全部内容；仍能作答。fullTextUnavailable 为真时不要提示打开对话看全文
+        fullTextUnavailable:
+          type: boolean
+          description: 助手确认卡在对话中也没有全文（参数截断或配置改动省略）；不改变作答权限
         options:
           type: array
           minItems: 2
@@ -29601,6 +29618,11 @@ components:
       required: [type, ids, at]
       properties:
         type: { type: string, enum: [notifications.resolved], x-enum-varnames: [WsServerNotificationsResolvedTypeNotificationsResolved] }
+        reason:
+          type: string
+          description: 已作答、过期、已无可清除的待办；其他原因省略
+          enum: [answered, expired, nothing_left]
+          x-enum-varnames: [ResolutionAnswered, ResolutionExpired, ResolutionNothingLeft]
         ids:
           type: array
           items: { $ref: '#/components/schemas/NotificationId' }

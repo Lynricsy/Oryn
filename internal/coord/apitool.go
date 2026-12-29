@@ -193,6 +193,20 @@ func (s *Service) apiOp(ctx context.Context, c toolCtx, op string, args json.Raw
 	}
 	if class == opConfirm {
 		var facts []confirmFact
+		var effect *cardEffect
+		if op == opClearTodos {
+			// 私有执行参数与展示请求分开，卡面和审计都不列编号。
+			args, effect, err = s.pinClearTodos(ctx, args)
+			if err != nil {
+				return failResult(err)
+			}
+			if effect != nil && effect.Count == 0 {
+				return threads.HostToolResult{Text: `{"status":"nothing_to_clear","note":"No completed to-dos to clear."}`}
+			}
+			if req.query.Has("ids") {
+				req.redacted = jsonText(req.pathVals)
+			}
+		}
 		if op == opPublishArtifact {
 			if args, facts, err = s.pinPublish(ctx, req, args); err == nil {
 				req, err = buildAPIRequest(rt, pol, args)
@@ -202,6 +216,9 @@ func (s *Service) apiOp(ctx context.Context, c toolCtx, op string, args json.Raw
 		if err == nil {
 			cr := s.apiConfirmReq(ctx, op, rt, pol, req, args, auditThread)
 			cr.addFacts(facts)
+			if op == opClearTodos {
+				cr.Card.Effect = effect
+			}
 			if op == opPublishArtifact {
 				s.supersedePublish(ctx, c.ThreadID, cr.Target)
 			}
@@ -729,8 +746,9 @@ type apiConfirmArgs struct {
 func (s *Service) apiConfirmReq(ctx context.Context, op string, rt apiRoute, pol opPolicy, req apiRequest, args json.RawMessage, auditThread string) confirmReq {
 	en, key := s.st.OwnerEnglish(ctx), apiOpKey(op, req)
 	label := apiOpName(key, rt, en)
-	if target := s.apiTargetLabel(ctx, rt, req, en); target != "" {
-		label += " · " + target
+	targetLabel, target := s.apiTargetLabel(ctx, rt, req, en)
+	if targetLabel != "" {
+		label += " · " + targetLabel
 	}
 	// 正文不写接口名与请求地址：地址在卡面的「详情」里
 	note := policyNoteEN[key]
@@ -739,6 +757,8 @@ func (s *Service) apiConfirmReq(ctx context.Context, op string, rt apiRoute, pol
 	}
 	shown := shownArgs(rt, pol, req.redacted)
 	card := s.apiCard(op, key, rt, pol, req, label)
+	card.Target = target
+	card.Effect = s.apiEffect(ctx, op, target)
 	skip := map[string]bool{}
 	if op == opPublishArtifact { // publishFacts 已经写了
 		skip = map[string]bool{"access": true, "version": true, "follow": true}
@@ -828,8 +848,8 @@ const (
 // apiCard 是 api_call 确认卡的卡面：操作、策略说明与原始请求（客户端收在「详情」里）；参数的键值由调用方加；改全局 Agent 配置文件时另附前后对比
 // （当前内容读自全局配置，密钥类值打码）。
 func (s *Service) apiCard(op, key string, rt apiRoute, pol opPolicy, req apiRequest, label string) *confirmCard {
-	card := &confirmCard{Kind: cardAPICall, Object: label, Reason: reasonAPISensitive}
-	note := pol.Note
+	card := &confirmCard{Kind: cardAPICall, Op: op, Recover: apiRecovery[key], Object: label, Reason: reasonAPISensitive}
+	note := cmp.Or(policyNoteEN[key], pol.Note)
 	if pol.Class == opWrite { // ConfirmWhen 命中才走到确认卡
 		card.Reason, note = reasonAPICondition, cmp.Or(pol.ConfirmNote, note)
 	}
@@ -870,8 +890,46 @@ var apiValueNames = map[string][2]string{
 	"identities/user": {"我的账号", "My account"}, "identities/agent": {"Agent 账号", "Agent account"},
 }
 
+// 路由里紧邻参数的资源段，同 apiObjectName；嵌套对象取最后一个参数。
+var targetKinds = map[string]string{
+	"projects": "project", "links": "project", "threads": "thread", "spaces": "space",
+	"todos": "todo", "artifacts": "artifact", "hosts": "ssh_host", "triggers": "trigger",
+	"orbs": "orb", "documents": "memory_document",
+}
+
+func (s *Service) apiEffect(ctx context.Context, op string, target *cardTarget) *cardEffect {
+	if target == nil || target.ID == "" {
+		return nil
+	}
+	switch op {
+	case "deleteProject":
+		rows, err := s.st.Q.ListProjectTodos(ctx, target.ID)
+		if err == nil {
+			e := &cardEffect{Unit: "todo"}
+			for _, row := range rows {
+				e.add(row.Text)
+			}
+			return e
+		}
+	case "deleteBox":
+		if target.Name == "" {
+			return nil
+		}
+		apps, err := s.st.Q.ListBoxApps(ctx, target.ID)
+		if err == nil {
+			e := &cardEffect{Unit: "app"}
+			for _, app := range apps {
+				e.add(app.Name)
+			}
+			return e
+		}
+	}
+	return nil
+}
+
 // apiTargetLabel 是确认卡上的目标：能查到名字的只写名字（编号在「详情」的请求地址里），查不到的用原值，多个用 " / " 连接。
-func (s *Service) apiTargetLabel(ctx context.Context, rt apiRoute, req apiRequest, en bool) string {
+func (s *Service) apiTargetLabel(ctx context.Context, rt apiRoute, req apiRequest, en bool) (string, *cardTarget) {
+	var target *cardTarget
 	segs := strings.Split(strings.TrimPrefix(rt.Path, "/api/v1/"), "/")
 	parts := make([]string, 0, len(rt.PathParams))
 	kind := ""
@@ -892,9 +950,34 @@ func (s *Service) apiTargetLabel(ctx context.Context, rt apiRoute, req apiReques
 				v = n[1]
 			}
 		}
-		parts = append(parts, cmp.Or(s.apiObjectName(ctx, kind, v, req.pathVals["id"]), v))
+		var display string
+		if kind == "boxes" {
+			var b db.Box
+			var err error
+			if strings.HasPrefix(v, "box_") {
+				b, err = s.st.Q.GetBox(ctx, v)
+			} else {
+				b, err = s.st.Q.GetBoxByName(ctx, v)
+			}
+			target = &cardTarget{Kind: "box"}
+			if err == nil {
+				display, target.Name, target.ID = b.Name, b.Name, b.ID
+			} else if strings.HasPrefix(v, "box_") {
+				target.ID = v
+			}
+		} else {
+			display = s.apiObjectName(ctx, kind, v, req.pathVals["id"])
+			if k := targetKinds[kind]; k != "" {
+				target = &cardTarget{Kind: k, ID: v, Name: display}
+			} else if kind == "secrets" {
+				target = &cardTarget{Kind: "secret", Name: v}
+			} else {
+				target = nil
+			}
+		}
+		parts = append(parts, cmp.Or(display, v))
 	}
-	return strings.Join(parts, " / ")
+	return strings.Join(parts, " / "), target
 }
 
 // apiObjectName 查 path 里 kind 段后面那个 id 的名字，查不到为空串；parent 是路径上的 {id}。
@@ -1021,6 +1104,9 @@ func (s *Service) replayAPICall(ctx context.Context, threadID string, raw json.R
 	req, err := buildAPIRequest(rt, pol, a.Args)
 	if err != nil {
 		return "", err
+	}
+	if a.Op == opClearTodos && !req.query.Has("ids") {
+		return "", errf(CodeInvalid, "no saved to-do IDs; request a new confirmation before clearing completed to-dos")
 	}
 	if a.Op == opPublishArtifact && pol.ConfirmWhen(req.bodyObj, req.query) && !publishPinned(req) {
 		return "", errf(artifacts.CodePublicationChanged, "%s", publishCardStale)

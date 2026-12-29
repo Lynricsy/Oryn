@@ -394,17 +394,16 @@ func (s *Server) init(ctx context.Context) error {
 				s.Schedules.ScopeChanged(ctx)
 			}
 		},
-		ProjectTodosChanged: func(id string) {
-			if s.Hub != nil {
-				s.Hub.ProjectTodosChanged(id)
-			}
-		},
-		Swap: threads.SwapConfig{RetainOld: cfg.Swap.RetainOld.D(), QuiesceTimeout: cfg.Swap.QuiesceTimeout.D(), ProbeTimeout: cfg.Swap.ProbeTimeout.D()},
+		ProjectTodosChanged: func(id string) { s.Todos.Notify(id) },
+		Swap:                threads.SwapConfig{RetainOld: cfg.Swap.RetainOld.D(), QuiesceTimeout: cfg.Swap.QuiesceTimeout.D(), ProbeTimeout: cfg.Swap.ProbeTimeout.D()},
 	}, s.Store, orbsAdapter{s.Orbs})
 	// 项目待办：s.Hub 在后面才构造，回调晚绑定
 	s.Todos = todos.New(todos.Config{Changed: func(id string) {
 		if s.Hub != nil {
 			s.Hub.ProjectTodosChanged(id)
+		}
+		if s.Coord != nil {
+			s.Coord.ProjectTodosChanged(id)
 		}
 	}}, s.Store)
 	// M53 项目关联：同样晚绑定 s.Hub；关联两端的项目各推一条

@@ -1,6 +1,9 @@
 package coord
 
-import "cmp"
+import (
+	"cmp"
+	"strconv"
+)
 
 // apiOpNames 是确认卡、守门人卡与通知里接口操作的叫法（中文、英文），说清要做什么，不露接口名。
 // 会出卡的操作都要有（TestAPIOpNames 核对）；同一操作带不同参数意思相反的分开写（见 apiOpKey）。
@@ -15,6 +18,7 @@ var apiOpNames = map[string]struct{ zh, en string }{
 	"createThreadShare":                    {"公开分享线程", "Share the thread publicly"},
 	"deleteAgentConfigFile":                {"删除 Agent 配置文件", "Delete the agent config file"},
 	"deleteArtifact":                       {"永久删除 Artifact", "Delete the artifact for good"},
+	"deleteArtifact_trash":                 {"把 Artifact 移到最近删除", "Move the artifact to trash"},
 	"deleteAssistantFile":                  {"删除文件库里的文件", "Delete the library file"},
 	"deleteAttachment":                     {"删除附件", "Delete the attachment"},
 	"deleteBox":                            {"删除 Box，数据一起删", "Delete the box and its data"},
@@ -103,6 +107,12 @@ var apiOpNames = map[string]struct{ zh, en string }{
 
 // apiOpKey 是 apiOpNames、policyNoteZH 与语言包 assistant.card.value.note 里的键。
 func apiOpKey(op string, req apiRequest) string {
+	if op == "deleteArtifact" {
+		permanent, _ := strconv.ParseBool(req.query.Get("permanent"))
+		if !permanent {
+			return op + "_trash"
+		}
+	}
 	if op == "deleteOwnerMemoryExclusion" && req.query.Get("forgotten") == "true" {
 		return op + "_forgotten"
 	}

@@ -7,6 +7,7 @@ type apiArgName struct{ key, zh, en string }
 // TestAPIArgNames 按接口规格核对没有漏的。
 var apiArgNames = []apiArgName{
 	{"name", "名字", "Name"},
+	{"ids", "待办编号", "To-do IDs"},
 	{"description", "简介", "Description"},
 	{"enabled", "启用", "Enabled"},
 	{"repoUrl", "仓库地址", "Repository URL"},

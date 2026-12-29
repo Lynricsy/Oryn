@@ -20,6 +20,17 @@
     "answers": [{ "index": 1, "supplement": false }, { "index": 3, "supplement": true }]
   },
   {
+    "name": "一位顾问提醒后另一位顾问失败，不影响原意见的补充归组",
+    "messages": [
+      { "role": "user", "content": "选颜色" },
+      { "role": "assistant", "stopReason": "stop", "content": [{ "type": "text", "text": "蓝色" }] },
+      { "role": "custom", "customType": "advisor", "content": "检查对比度" },
+      { "role": "custom", "customType": "advisor-status", "content": "顾问请求超时", "excludeFromContext": true },
+      { "role": "assistant", "stopReason": "stop", "content": [{ "type": "text", "text": "建议深蓝" }] }
+    ],
+    "answers": [{ "index": 1, "supplement": false }, { "index": 4, "supplement": true }]
+  },
+  {
     "name": "顾问提醒后先干活再补充，中途说明不算",
     "messages": [
       { "role": "user", "content": "修一下" },

@@ -232,6 +232,8 @@ type wsMsg struct {
 	RequestID string            `json:"requestId"`
 	Upsert    []json.RawMessage `json:"upsert"`
 	Orb       json.RawMessage   `json:"orb"`
+	IDs       []string          `json:"ids"`
+	Reason    string            `json:"reason"`
 	// ID 是 notifications.read 的通知 id（M10）。
 	ID string `json:"id"`
 	// Response 是 res 消息里 agent 的应答。
