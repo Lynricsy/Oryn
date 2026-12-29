@@ -540,7 +540,47 @@ func checkBuilt(b *built, base *image.NRGBA) ([]problem, error) {
 			out = append(out, problem{Layer: p.layer, Why: "the arm is not attached to the body", Hint: "The arm must start at the shoulder in image 2 and stay connected to the body."})
 		}
 	}
+	for _, p := range []struct{ layer, eye, mouth string }{{"expr-happy", "happy", "open"}, {"expr-sad", "sad", "sad"}} {
+		left, err := mouthLeft(b, p.eye, p.mouth)
+		if err != nil {
+			return nil, err
+		}
+		if left {
+			out = append(out, problem{Layer: p.layer, Why: "part of the mouth was cut off with the eyes", Hint: "The mouth touched the eyes. Leave clear empty space between the mouth and both eyes."})
+		}
+	}
 	return out, nil
+}
+
+// mouthLeft 报告一种表情的眼睛图里有没有切剩的嘴：和嘴那张图贴着的就是。留着的话，换成别的嘴型时脸上会有两张嘴。
+func mouthLeft(b *built, eye, mouth string) (bool, error) {
+	if !b.has("mouth:" + mouth) {
+		return false, nil
+	}
+	im, err := b.placed("mouth:" + mouth)
+	if err != nil || im == nil {
+		return false, err
+	}
+	near, touch := solid(im, 90).grow(2), 0
+	for _, side := range []string{"eye0:", "eye1:"} {
+		if !b.has(side + eye) {
+			continue
+		}
+		im, err := b.placed(side + eye)
+		if err != nil {
+			return false, err
+		}
+		if im == nil {
+			continue
+		}
+		for i, on := range solid(im, 90).v {
+			if on && near.v[i] {
+				touch++
+			}
+		}
+	}
+	// 不到一个画布单位见方的看不出来
+	return touch >= scale*scale, nil
 }
 
 // 耳尖、发饰等外轮廓略有内缩时，沿透明像素走几步就能到定稿外面。

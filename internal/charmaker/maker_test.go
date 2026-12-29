@@ -540,6 +540,42 @@ func TestBrowsAndLashes(t *testing.T) {
 	assert.True(t, marked.has("brow1:sad"))
 }
 
+// 张大的嘴高过下眼睑时整块归嘴，不留一截在笑眼里；和眼睛画得连在一起、分不开的要报出来。
+func TestTallMouthStaysWhole(t *testing.T) {
+	build := func(extra func(im *image.NRGBA)) *built {
+		layers, spec := map[string]*image.NRGBA{}, bearSpec()
+		for _, l := range spec.Layers() {
+			layers[l] = bearLayer(l, mint)
+		}
+		extra(layers["expr-happy"])
+		b, err := assemble(spec, bearBase(), layers)
+		require.NoError(t, err)
+		return b
+	}
+	complaints := func(b *built) []string {
+		found, err := checkBuilt(b, bearBase())
+		require.NoError(t, err)
+		var names []string
+		for _, p := range found {
+			names = append(names, p.Layer)
+		}
+		return names
+	}
+	size := func(b *built, id string) []float64 { return b.parts[id]["box"].([]float64)[2:] }
+	plain := build(func(*image.NRGBA) {})
+	assert.NotContains(t, complaints(plain), "expr-happy")
+
+	tall := build(func(im *image.NRGBA) { oval(im, 768, 560, 50, 80, ink) })
+	assert.Equal(t, size(plain, "eye0:happy"), size(tall, "eye0:happy"))
+	assert.Equal(t, size(plain, "eye1:happy"), size(tall, "eye1:happy"))
+	// 画布是坐标的一半大；部件上下各多留 6 像素
+	assert.InDelta(t, (160/2+12)*tall.frame.k, size(tall, "mouth:open")[1], 1.5, "嘴的上沿没有切掉")
+	assert.NotContains(t, complaints(tall), "expr-happy")
+
+	joined := build(func(im *image.NRGBA) { oval(im, 768, 560, 50, 80, ink); oval(im, 710, 480, 40, 12, ink) })
+	assert.Contains(t, complaints(joined), "expr-happy")
+}
+
 // Bot 自己要求重画也算次数：一层画满三次就停下等主人决定，不再出图；主人说再试才重新计数。
 func TestRedoStopsAtLimit(t *testing.T) {
 	ctx := context.Background()
