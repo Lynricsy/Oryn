@@ -23,6 +23,10 @@
 - 路径参数中的 `/` 编码为 `%2F`：`/api/v1/agent-config/files/{path}`、`/api/v1/projects/{id}/agent-config/files/{path}`、`/api/v1/secrets/{name}`、`/api/v1/projects/{id}/secrets/{name}`（chi 按 RawPath 路由，生成代码自动解码，见 `internal/apigen/apigen_test.go`）。
 - omp RPC 命令与帧对控制面不透明：`OmpFrame`（任意对象），权威类型在 agent 仓库。
 
+供应端的 `instanceId` 标识一次进程运行。断线重连沿用原编号；发出 `bye` 后即使收到错误也结束运行，下次启动换新编号。控制面收到 `bye` 或确认前任已退出后，中止该实例的任务与文件长轮询，对它迟到的 `hello` 和两种认领返回 409 `provider_already_connected`。清租约写库失败时 `bye` 返回 500，原租约等到期或新进程申报前任再收回。
+
+退出记录只保存在控制面内存中，保留 3 小时，所有供应端合计最多 4096 条，超出先淘汰最早的。控制面重启后不拦正常重连。若反代此时才转来旧请求，或记录已经淘汰，旧实例可能重新占用 45 秒租约，误领的任务可能要等 6 分钟认领租约过期后再重排。
+
 ## 分区
 
 |分区|规格位置|说明|
