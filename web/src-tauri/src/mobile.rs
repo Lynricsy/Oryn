@@ -974,68 +974,7 @@ mod ios {
             let _ = p.sink_set(false, false);
         });
     }
-
-    /// CI 用（仅 debug 构建）：环境变量 `ORYN_HEADER_DEMO` = `hidden` / `bar` / `title` / `title:<子页 id>` 时，
-    /// 在连接页上按夹具摆出页头（`hidden` 之外都显示），按模式打开菜单，再取触摸探测结果，记到事件日志 `header.demo`。
-    /// 视图菜单是系统菜单、没有程序化打开，由端到端测试（ios-e2e-check.sh）真实点开。
-    /// 经与页面相同的 Rust → Swift 路径。
-    #[cfg(debug_assertions)]
-    pub async fn header_demo(app: &AppHandle) {
-        use tauri_plugin_oryn_mobile::{HeaderMenuCmd, HeaderMenuKind, HeaderShow};
-        let Ok(mode) = std::env::var("ORYN_HEADER_DEMO") else {
-            return;
-        };
-        // 等连接页的 PageLoadEvent::Started 那次撤除先跑完
-        tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
-        let fail =
-            |error: String| eventlog::log("header.demo", json!({"ok": false, "error": error}));
-        let (Some(plugin), Some(w)) = (plugin(app), app.get_webview_window(host::MAIN)) else {
-            return fail("no plugin or window".into());
-        };
-        // tao 在 iOS 上：outer = 屏幕框，inner = 安全区
-        let scale = w.scale_factor().unwrap_or(1.0);
-        let (Ok(outer), Ok(inner_pos), Ok(outer_pos)) =
-            (w.outer_size(), w.inner_position(), w.outer_position())
-        else {
-            return fail("no window size".into());
-        };
-        let (width, height) = (outer.width as f64 / scale, outer.height as f64 / scale);
-        let safe_top = ((inner_pos.y - outer_pos.y) as f64 / scale).max(0.0);
-        let spec = mobile_logic::demo_header(width, safe_top);
-        let (open, page) = match mode.split_once(':') {
-            Some(("title", page)) => (Some(HeaderMenuKind::Title), Some(page.to_string())),
-            None if mode == "title" => (Some(HeaderMenuKind::Title), None),
-            None if mode == "bar" || mode == "hidden" => (None, None),
-            _ => return fail(format!("unknown mode {mode}")),
-        };
-        let show = HeaderShow {
-            alpha: if mode == "hidden" { 0.0 } else { 1.0 },
-            ms: 0,
-        };
-        let res = async {
-            plugin.header_set(Some(&spec)).await?;
-            plugin.header_show(&show)?;
-            plugin.header_menu(&HeaderMenuCmd { open, page })?;
-            // 菜单的出现动画走完再探测
-            tokio::time::sleep(std::time::Duration::from_millis(400)).await;
-            plugin.header_probe().await
-        }
-        .await;
-        match res {
-            Ok(probe) => eventlog::log(
-                "header.demo",
-                json!({"ok": true, "mode": mode, "lead": spec.lead.as_ref().map(|l| l.frame),
-                       "title": spec.title.as_ref().map(|t| t.frame),
-                       "trail": spec.trail.as_ref().map(|t| t.frame), "width": width, "height": height,
-                       "scale": scale, "probe": probe}),
-            ),
-            Err(e) => fail(e.to_string()),
-        }
-    }
 }
-
-#[cfg(all(debug_assertions, target_os = "ios"))]
-pub use ios::header_demo;
 #[cfg(target_os = "ios")]
 pub use ios::{header_reset, listen as listen_ios, rail_reset, sink_reset, tab_bar_reset};
 
