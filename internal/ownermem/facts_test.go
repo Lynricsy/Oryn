@@ -233,6 +233,42 @@ func TestOwnerMemoryExclusions(t *testing.T) {
 	assert.Equal(t, 1, e.scan(t), "取消排除后重新写入")
 }
 
+func TestRememberSkillOwnerQuote(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t, true)
+	e.enable(t)
+	e.thread(t, "x", "assistant", "idle", 0, time.Hour)
+	c := &chain{e: e}
+	c.skill(t, "记住技能正文", "记住茶不加糖\n\n<oryn-draft-edits>\nThe user edited these drafts from your earlier replies in place.\n<draft kind=\"doc\" title=\"稿\">\n记住原稿\n</draft>\n</oryn-draft-edits>")
+	c.skill(t, "", " [Oryn GitHub comment]\n记住评论")
+	c.skill(t, "", "[Oryn webhook]\n记住通知")
+	c.skill(t, "", "<system-reminder>记住提醒</system-reminder>[Oryn email]\n记住邮件")
+	c.add(t, "custom_message", map[string]any{"customType": "skill-prompt", "attribution": "agent",
+		"details": map[string]any{"args": "记住代理"}})
+	c.say(t, "toolResult", "记住网页")
+	c.say(t, "assistant", "记住答复")
+	check := func(quote string, want apigen.OwnerMemoryExplicitStatus) {
+		t.Helper()
+		got, err := e.svc.Remember(ctx, "x", "偏好", &quote)
+		require.NoError(t, err)
+		assert.Equal(t, want, got.Status, quote)
+	}
+	for _, q := range []string{"记住技能正文", "记住原稿", "记住评论", "记住通知", "记住提醒", "记住邮件", "记住代理", "记住网页", "记住答复"} {
+		check(q, apigen.OwnerMemoryExplicitPending)
+	}
+	check("记住茶不加糖", apigen.OwnerMemoryExplicitActive)
+	assert.Equal(t, 1, e.retainCount())
+
+	require.Equal(t, 1, e.scan(t))
+	_, err := e.svc.ForgetSource(ctx, "x")
+	require.NoError(t, err)
+	check("记住茶不加糖", apigen.OwnerMemoryExplicitPending)
+	c.skill(t, "", "记住新的要求")
+	_, err = e.svc.PutExclusion(ctx, apigen.OwnerMemoryExclusionThread, "x")
+	require.NoError(t, err)
+	check("记住新的要求", apigen.OwnerMemoryExplicitPending)
+}
+
 // TestOwnerMemoryExplicit:管理页新建直接写入 explicit: document；remember 的原话出现在主人消息里才直接生效，
 // 否则待确认，批准（可改写）后写入；修改已生效的重写 document；删除已生效的删除 document。
 func TestOwnerMemoryExplicit(t *testing.T) {

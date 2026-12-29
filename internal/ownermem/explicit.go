@@ -108,13 +108,21 @@ func (s *Service) Remember(ctx context.Context, threadID, content string, ownerQ
 // ownerQuoted 报告活动分支上主人亲手输入的消息里是否逐字出现 quote。只读结构求活动分支，再从最新的消息往前
 // 逐页读载荷，找到即停；最多读 readBudget 字节（更早的消息不再查，按未引用处理，进入待确认）。
 func (s *Service) ownerQuoted(ctx context.Context, t db.Thread, quote string) (bool, error) {
+	if allowed, err := s.sourceAllowed(ctx, t); err != nil || !allowed {
+		return false, err
+	}
+	src, err := s.cfg.Q.GetOwnerMemorySource(ctx, t.ID)
+	if err != nil && !errors.Is(err, errNoRows) {
+		return false, err
+	}
+	forgot := forgotSeq(src.Progress)
 	branch, err := s.branchHeads(ctx, t)
 	if err != nil {
 		return false, err
 	}
 	var seqs []int64
 	for _, e := range branch {
-		if e.Type == "message" {
+		if e.Seq >= forgot && (e.Type == "message" || e.Type == "custom_message") {
 			seqs = append(seqs, e.Seq)
 		}
 	}
@@ -128,8 +136,18 @@ func (s *Service) ownerQuoted(ctx context.Context, t db.Thread, quote string) (b
 		}
 		for _, e := range rows {
 			read += len(e.Payload)
-			m, ok := transcript.ParseMessage(transcript.Entry{Seq: e.Seq, File: e.File, EntryID: e.EntryID, Type: e.Type, Payload: e.Payload})
-			if ok && m.Role == "user" && !transcript.IsAutomatedUserText(m.Text) && strings.Contains(m.Text, quote) {
+			entry := transcript.Entry{Type: e.Type, Payload: e.Payload}
+			_, text, skill := transcript.OwnerSkill(entry)
+			if !skill {
+				m, ok := transcript.ParseMessage(entry)
+				if !ok || m.Role != "user" || m.Synthetic {
+					continue
+				}
+				text = m.Text
+			}
+			// 不在注入段里找原话，也不把标签两侧拼成一句主人没写过的话。
+			if strings.Contains(text, quote) && !transcript.IsAutomatedUserText(stripTags(text)) &&
+				strings.Contains(tagBlocks.ReplaceAllString(text, "\x00"), quote) {
 				return true, nil
 			}
 		}
