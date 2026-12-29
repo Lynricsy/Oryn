@@ -6,15 +6,22 @@ import (
 	"fmt"
 	"log/slog"
 
+	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
 type intakeFailure string
 
 const (
+	intakeStore   intakeFailure = "store_unavailable"
 	intakeFull    intakeFailure = "quota_full"
 	intakeExpired intakeFailure = "quota_expired"
 )
+
+// HTTP 客户端的超时也可能包着 DeadlineExceeded，仍按上游故障处理。
+func intakeReadFailed(err error) bool {
+	return store.ReadFailed(err) && !IsUpstream(err)
+}
 
 // dropIntake 只在确定不再处理时通知。项目表读不出时仍可按仓库编号从线程关联表找回目标。
 func (s *Service) dropIntake(ctx context.Context, row db.GithubDelivery, k subjectKey, reason intakeFailure) {
@@ -61,11 +68,14 @@ func (s *Service) tellIntake(ctx context.Context, k subjectKey, event string, ev
 	zh, en := quoteItems([]outboxItem{{Actor: ev.Sender.Login, Body: text}})
 	at := fmt.Sprintf("%s#%d", ev.Repository.FullName, k.number)
 	whyZH, whyEN := "GitHub 限流，等待队列已满", "GitHub rate limit: the queue is full"
-	if reason == intakeExpired {
+	switch reason {
+	case intakeStore:
+		whyZH, whyEN = "重试后仍读不到本地数据", "Local data is still unavailable after retries"
+	case intakeExpired:
 		whyZH, whyEN = "等了 24 小时仍受 GitHub 限流", "GitHub was still rate limiting requests after 24 hours"
 	}
 	body := s.st.OwnerText(ctx,
-		fmt.Sprintf("%s 的%s没送到：%s。%s，请到 GitHub 查看后续消息。", at, kindZH, zh, whyZH),
+		fmt.Sprintf("%s 的%s没送到：%s。%s，请到 GitHub 查看这条和后续消息。", at, kindZH, zh, whyZH),
 		fmt.Sprintf("Undelivered %s on %s: %s. %s. Check GitHub for this and later updates.", kindEN, at, en, whyEN))
 	if tgt.threadID != "" {
 		err = s.n.PostThread(ctx, tgt.threadID, "error", body)

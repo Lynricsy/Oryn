@@ -726,7 +726,9 @@ func (s *Service) fire(ctx context.Context, ev triggerEvent, cands []db.GithubTr
 	// opened 看建 issue 的人，labeled 看打标签的人，mention 看评论者；探针的发送者恒取事件发送者（合成事件没有探针时仍按 Agent 登录名判）
 	probe := ev.self
 	probe.sender = ev.sender
-	if s.isSelfEvent(ctx, probe) {
+	if self, err := s.isSelfEvent(ctx, probe); err != nil {
+		return "", err
+	} else if self {
 		return "ignored:self", nil
 	}
 	trig := cands[0]

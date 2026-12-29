@@ -275,7 +275,9 @@ func (s *Service) listen(ctx context.Context, ev hookEvent, tgt listenTarget, ki
 		outboxID = ids.New("gho")
 	}
 	who := senderOf(ev.Sender)
-	if s.isSelfEvent(ctx, listenProbe(ev, kind)) {
+	if self, err := s.isSelfEvent(ctx, listenProbe(ev, kind)); err != nil {
+		return "", err
+	} else if self {
 		return "ignored:self", nil
 	}
 	if kind == "comment" {

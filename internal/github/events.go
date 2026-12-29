@@ -337,7 +337,7 @@ func (s *Service) process(ctx context.Context, guid, event string) {
 	if s.deferQuota(ctx, row, subject, err) {
 		return
 	}
-	if retryable(err) || errors.Is(err, errUnverified) {
+	if retryable(err) || errors.Is(err, errUnverified) || subject.number != 0 && intakeReadFailed(err) {
 		n, berr := s.st.Q.BumpGithubDeliveryAttempts(ctx, guid)
 		if berr != nil {
 			slog.Warn("github: 记录投递重试次数失败", "guid", guid, "err", berr)
@@ -360,6 +360,10 @@ func (s *Service) process(ctx context.Context, guid, event string) {
 		}
 	}
 	slog.Warn("github: 投递处理失败", "guid", guid, "event", event, "err", err)
+	if subject.number != 0 && intakeReadFailed(err) {
+		s.dropIntake(ctx, row, subject, intakeStore)
+		return
+	}
 	s.finish(ctx, guid, "error:"+clip(err.Error(), 200))
 }
 

@@ -192,6 +192,8 @@ func (s *Service) writerDrive(ctx context.Context, repoID int64, login string) (
 	switch {
 	case errors.Is(err, errNoAnswer): // 一直都答不了：不逐条打扰主人
 		return drive{reason: "no_write_access"}, nil
+	case err != nil && intakeReadFailed(err):
+		return drive{}, err
 	case err != nil && retryable(err) && (ctx.Value(lastTryKey{}) == nil || errKind(err) == kindRateLimited):
 		return drive{}, fmt.Errorf("%w: %w", errUnverified, err)
 	case err != nil:
