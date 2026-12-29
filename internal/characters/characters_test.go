@@ -247,6 +247,50 @@ func TestDeleteAndRestore(t *testing.T) {
 	assert.NoError(t, err)
 }
 
+func lipOf() map[string]any {
+	return map[string]any{
+		"up": []float64{6, 0, 4, 0, 2, 0, 0}, "lo": []float64{4, 1, 2, 1, 1}, "mid": []float64{0, 0, 0}, "tongue": []float64{0, 0, 0},
+		"w": .8, "line": "#402020", "deep": "#802020", "red": "#c04040", "pink": "#f08080",
+	}
+}
+
+func reachOf() map[string]any {
+	return map[string]any{"near": 24, "far": 52, "side": .3, "rim": []float64{15.5, 147, .5}, "cup": []float64{170, 138, 1.2}}
+}
+
+func holdOf(reach map[string]any) map[string]any {
+	return map[string]any{"box": []float64{110, 140, 120, 66}, "img": "layer", "pivot": []float64{170, 196}, "tip": []float64{170, 160}, "reach": reach}
+}
+
+// 唇线和捧杯的位置存进去、取出来一个数都不变；没写的角色取出来也不多出这两个字段。
+func TestLipsAndReach(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	files := map[string][]byte{"layer": pngOf(t, 8, 1), "head": pngOf(t, 8, 2)}
+	c, err := f.svc.Create(ctx, packOf(t, func(m map[string]any) {
+		m["mouth"] = map[string]any{"rest": lipOf(), "purse": lipOf()}
+		m["parts"].(map[string]any)["arms:hold"] = holdOf(reachOf())
+	}), files, nil)
+	require.NoError(t, err)
+	got, err := json.Marshal(c.Pack.Mouth["purse"])
+	require.NoError(t, err)
+	want, err := json.Marshal(lipOf())
+	require.NoError(t, err)
+	assert.JSONEq(t, string(want), string(got))
+	got, err = json.Marshal(c.Pack.Parts["arms:hold"].Reach)
+	require.NoError(t, err)
+	want, err = json.Marshal(reachOf())
+	require.NoError(t, err)
+	assert.JSONEq(t, string(want), string(got))
+
+	c, err = f.svc.Create(ctx, packOf(t, nil), files, nil)
+	require.NoError(t, err)
+	raw, err := json.Marshal(c.Pack)
+	require.NoError(t, err)
+	assert.NotContains(t, string(raw), `"reach"`)
+	assert.NotContains(t, string(raw), `"up"`)
+}
+
 func TestRejects(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)
@@ -257,11 +301,33 @@ func TestRejects(t *testing.T) {
 	svg := func(s string) func(map[string]any) {
 		return part(func(p map[string]any) { p["svg"] = s })
 	}
+	lips := func(edit func(rest map[string]any)) func(map[string]any) {
+		return func(m map[string]any) {
+			rest := lipOf()
+			edit(rest)
+			m["mouth"] = map[string]any{"rest": rest}
+		}
+	}
+	hold := func(edit func(reach map[string]any)) func(map[string]any) {
+		return func(m map[string]any) {
+			reach := reachOf()
+			edit(reach)
+			m["parts"].(map[string]any)["arms:hold"] = holdOf(reach)
+		}
+	}
 	for name, c := range map[string]struct {
 		edit  func(map[string]any)
 		files map[string][]byte
 		want  string
 	}{
+		"唇线少一个数":   {edit: lips(func(r map[string]any) { r["lo"] = []float64{1, 1, 1, 1} }), want: "lo needs exactly 5"},
+		"唇线画出界":    {edit: lips(func(r map[string]any) { r["up"] = []float64{40, 0, 0, 0, 0, 0, 0} }), want: "out of range"},
+		"唇线颜色带别的":  {edit: lips(func(r map[string]any) { r["line"] = "url(#a)" }), want: "#rrggbb"},
+		"没有平时的嘴":   {edit: func(m map[string]any) { m["mouth"] = map[string]any{"open": lipOf()} }, want: "mouth.rest is missing"},
+		"不认识的嘴型":   {edit: func(m map[string]any) { m["mouth"] = map[string]any{"rest": lipOf(), "grin": lipOf()} }, want: "unknown shape"},
+		"杯口少一个数":   {edit: hold(func(r map[string]any) { r["rim"] = []float64{15, 147} }), want: "exactly three numbers"},
+		"杯子远近写反":   {edit: hold(func(r map[string]any) { r["far"] = 10 }), want: "far must be greater"},
+		"别的部件跟着嘴":  {edit: part(func(p map[string]any) { p["reach"] = reachOf() }), want: "only arms:hold"},
 		"脚本":       {edit: svg(`<script>alert(1)</script>`), want: "<script>"},
 		"事件属性":     {edit: svg(`<path d="M0 0" onload="x()"/>`), want: "onload"},
 		"外链图片":     {edit: svg(`<image href="https://a.b/c.png"/>`), want: "<image>"},

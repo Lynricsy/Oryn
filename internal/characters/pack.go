@@ -37,6 +37,8 @@ const (
 	// maxCoord 是画布坐标的绝对值上限（画布 340 × 216）。
 	maxCoord = 2000
 	maxMesh  = 24
+	// maxLip 是唇线坐标的绝对值上限：再远就画到嘴的那块画布外面了。
+	maxLip = 13
 )
 
 type point [2]float64
@@ -77,6 +79,77 @@ type sheet struct {
 	spring
 }
 
+// reach 让双手捧着的杯子跟着嘴走。
+type reach struct {
+	Near float64 `json:"near"`
+	Far  float64 `json:"far"`
+	Side float64 `json:"side"`
+	Rim  triple  `json:"rim"`
+	Cup  triple  `json:"cup"`
+}
+
+type triple [3]float64
+
+// UnmarshalJSON 要求正好三个数，理由同 point。
+func (p *triple) UnmarshalJSON(raw []byte) error {
+	var v []float64
+	if err := json.Unmarshal(raw, &v); err != nil {
+		return err
+	}
+	if len(v) != len(p) {
+		return errors.New("exactly three numbers are needed")
+	}
+	copy(p[:], v)
+	return nil
+}
+
+func (r *reach) check() error {
+	switch {
+	case r.Near < 0 || r.Far <= r.Near:
+		return errors.New("reach: far must be greater than near, and near at least 0")
+	case r.Side < 0 || r.Side > 1 || r.Rim[2] < 0 || r.Rim[2] > 1:
+		return errors.New("reach: side and the third number of rim go from 0 to 1")
+	}
+	return within(maxCoord, []float64{r.Far}, r.Rim[:], r.Cup[:])
+}
+
+// lip 是一种嘴型的唇线，每个数的含义见 format.ts 的 LipShape。
+type lip struct {
+	Up     []float64 `json:"up"`
+	Lo     []float64 `json:"lo"`
+	Mid    []float64 `json:"mid"`
+	Tongue []float64 `json:"tongue"`
+	W      float64   `json:"w"`
+	Line   string    `json:"line"`
+	Deep   string    `json:"deep"`
+	Red    string    `json:"red"`
+	Pink   string    `json:"pink"`
+}
+
+func (l lip) check() error {
+	for _, f := range []struct {
+		name string
+		v    []float64
+		n    int
+	}{{"up", l.Up, 7}, {"lo", l.Lo, 5}, {"mid", l.Mid, 3}, {"tongue", l.Tongue, 3}} {
+		if len(f.v) != f.n {
+			return fmt.Errorf("%s needs exactly %d numbers", f.name, f.n)
+		}
+		if err := within(maxLip, f.v); err != nil {
+			return fmt.Errorf("%s: %w", f.name, err)
+		}
+	}
+	if l.W <= 0 || l.W > 4 {
+		return errors.New("w must be above 0 and at most 4")
+	}
+	for _, c := range []string{l.Line, l.Deep, l.Red, l.Pink} {
+		if !hexColor.MatchString(c) {
+			return fmt.Errorf("%q is not a #rrggbb colour", c)
+		}
+	}
+	return nil
+}
+
 type part struct {
 	Box   [4]float64 `json:"box"`
 	Img   string     `json:"img,omitempty"`
@@ -91,6 +164,7 @@ type part struct {
 	Angle *float64   `json:"angle,omitempty"`
 	Front bool       `json:"front,omitempty"`
 	Rise  *float64   `json:"rise,omitempty"`
+	Reach *reach     `json:"reach,omitempty"`
 }
 
 type rig struct {
@@ -116,6 +190,7 @@ type Pack struct {
 	Rig    rig             `json:"rig"`
 	Order  []string        `json:"order"`
 	Parts  map[string]part `json:"parts"`
+	Mouth  map[string]lip  `json:"mouth,omitempty"`
 	Avatar avatar          `json:"avatar"`
 }
 
@@ -158,9 +233,12 @@ var (
 		"brow0", "brow1", "mouth:rest", "armL:rest", "armR:rest",
 	}
 	// slots 是播放器按动作放东西的位置，每个都要在 order 里出现一次。
-	slots  = []string{"@armsBack", "@armsFront", "@eyes", "@brows", "@mouth", "@desk"}
-	drives = map[string]bool{"": true, "earL": true, "earR": true, "tail": true, "LR": true, "RR": true}
-	hosts  = map[string]bool{"": true, "body": true, "head": true, "stage": true}
+	slots = []string{"@armsBack", "@armsFront", "@eyes", "@brows", "@mouth", "@desk"}
+	// lipNames 是唇线认得的嘴型；写了 mouth 就必须有 rest。
+	lipNames = set("rest open sad o yawn purse press")
+	hexColor = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
+	drives   = map[string]bool{"": true, "earL": true, "earR": true, "tail": true, "LR": true, "RR": true}
+	hosts    = map[string]bool{"": true, "body": true, "head": true, "stage": true}
 )
 
 func invalid(format string, a ...any) error { return &Error{Message: fmt.Sprintf(format, a...)} }
@@ -218,6 +296,19 @@ func (p *Pack) check() error {
 			return invalid("part %q: %v", id, err)
 		}
 	}
+	if p.Mouth != nil {
+		if _, ok := p.Mouth["rest"]; !ok {
+			return invalid("mouth.rest is missing")
+		}
+	}
+	for name, l := range p.Mouth {
+		if !lipNames[name] {
+			return invalid("mouth: unknown shape %q", name)
+		}
+		if err := l.check(); err != nil {
+			return invalid("mouth.%s: %v", name, err)
+		}
+	}
 	seen := map[string]bool{}
 	for _, id := range p.Order {
 		_, isPart := p.Parts[id]
@@ -261,6 +352,14 @@ func (q *part) check(id string) error {
 			if v != math.Trunc(v) || v < 1 || v > maxMesh {
 				return fmt.Errorf("the mesh must be 1 to %d cells", maxMesh)
 			}
+		}
+	}
+	if q.Reach != nil {
+		if id != "arms:hold" {
+			return errors.New("only arms:hold can have reach")
+		}
+		if err := q.Reach.check(); err != nil {
+			return err
 		}
 	}
 	nums := [][]float64{q.Box[:], q.Pivot.slice(), q.Tip.slice(), opt(q.Depth, q.Angle, q.Rise)}

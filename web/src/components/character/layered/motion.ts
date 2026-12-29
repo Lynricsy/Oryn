@@ -1,5 +1,6 @@
 /** 图层角色的动作：某个动作在某一刻想要的姿势。真正的位置由 `puppet.ts` 里的弹簧追上去。 */
 import type { CharacterAction } from "../format";
+import type { LipName } from "./format";
 
 const { PI, sin } = Math;
 const clamp = (v: number) => Math.min(1, Math.max(0, v));
@@ -153,6 +154,72 @@ export const HOLD: Partial<Record<CharacterAction, number>> = {
 	sleep: 4000,
 	poke: 260,
 };
+
+/** 各嘴型占多少，剩下的归平时的嘴。 */
+export type LipMix = Partial<Record<Exclude<LipName, "rest">, number>>;
+
+/** `a` 到 `b` 起来，`c` 到 `d` 收完。 */
+const span = (t: number, a: number, b: number, c: number, d: number) =>
+	ease((t - a) / (b - a)) * (1 - ease((t - c) / (d - c)));
+
+/** 嘴追得多紧：刚换动作时软一点，被打断也不会一下跳过去。 */
+export const lipStiffness = (t: number) => mix(420, 1500, ease(t / 320));
+
+/** 有唇线的角色这一刻嘴要什么样。要和嘴对上的眼睛、杯子也在这里改 `p`；没有唇线的角色不经过这里。 */
+export function speak(p: Wish, action: CharacterAction, t: number): LipMix {
+	const s = t / 1000;
+	switch (action) {
+		case "wait": {
+			// 一声短，一声长
+			const at = t % 4400;
+			const call = (from: number, to: number) =>
+				ease((at - from) / 190) *
+				(1 - 0.38 * ease((at - from - 260) / 420)) *
+				(1 - ease((at - to + 260) / 260));
+			const long = call(1060, 2480) * (0.95 + 0.1 * sin((at - 1060) / 130));
+			return { open: Math.max(call(60, 990), long) };
+		}
+		case "err":
+			return { sad: 0.93 + 0.07 * sin(s * 7.3) * sin(s * 0.9) };
+		case "done":
+			return { open: span(t, 40, 180, 2540, 2800) * (0.9 - p.jump * 0.011) };
+		case "think": {
+			const press = span(t % 4600, 2700, 2900, 3600, 3820);
+			return { o: (1 - press) * (0.92 + 0.13 * sin(s * 1.7)), press };
+		}
+		case "stretch":
+			// 哈欠由小到大再收回，嘴收好了才睁眼
+			return {
+				o: Math.max(
+					span(t, 220, 440, 560, 1300),
+					span(t, 2150, 2700, 2760, 2960),
+				),
+				yawn: span(t, 520, 1400, 2100, 2760) * (1 + 0.035 * sin(s * 27)),
+			};
+		case "sip": {
+			// 抿着杯沿喝两小口，放下杯子抿一下，再舒一口气
+			const gulp = t > 2080 && t < 3240 ? sin(((t - 2080) / 580) * PI) ** 2 : 0;
+			p.LY -= 0.5 * gulp;
+			p.RY -= 0.5 * gulp;
+			if (t >= 3300 && t < 4900) p.eye = "happy";
+			return {
+				purse: span(t, 1500, 1860, 3330, 3540) * (1 - 0.12 * gulp),
+				press: span(t, 3360, 3560, 3760, 3920),
+				open:
+					ease((t - 3880) / 220) *
+					(1 - 0.4 * ease((t - 4180) / 380)) *
+					(1 - ease((t - 4570) / 290)),
+			};
+		}
+		case "poke":
+			return {
+				sad: 1 - ease((t - 600) / 120),
+				open: 0.9 * span(t, 640, 790, 950, 1130),
+			};
+		default:
+			return p.mouth === "rest" ? {} : { [p.mouth]: 1 };
+	}
+}
 
 /** 一直都在的轻微动作：呼吸、起伏、眨眼、耳朵、视线，各走各的节奏。 */
 function life(seed: number, t: number): Partial<Wish> & { shut: number } {
