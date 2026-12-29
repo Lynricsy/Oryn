@@ -74,7 +74,7 @@ func (s *Service) findOpenCalls(ctx context.Context, t db.Thread) (openCalls, er
 	return open, err
 }
 
-// advisorActivity 只取顾问卡片的可见正文，不转发其他扩展消息、模型包装或任意 details。
+// advisorActivity 只取可见的顾问意见和顾问状态。状态为避免重复显示通知而隐藏，仍可供协调者查阅。
 func advisorActivity(e transcript.Entry) (string, string, bool) {
 	raw := e.Payload
 	if e.Type == "message" {
@@ -99,11 +99,14 @@ func advisorActivity(e transcript.Entry) (string, string, bool) {
 			} `json:"notes"`
 		} `json:"details"`
 	}
-	if json.Unmarshal(raw, &m) != nil || !m.Display || e.Type == "message" && m.Role != "custom" {
+	if json.Unmarshal(raw, &m) != nil || e.Type == "message" && m.Role != "custom" {
 		return "", "", false
 	}
 	switch m.CustomType {
 	case transcript.AdvisorCustomType:
+		if !m.Display {
+			return "", "", false
+		}
 		var notes []string
 		for _, n := range m.Details.Notes {
 			if strings.TrimSpace(n.Note) != "" {
@@ -196,7 +199,7 @@ func argsText(raw json.RawMessage) string {
 }
 
 func (s *Service) toolReadThreadActivity(ctx context.Context, c toolCtx) threads.HostToolResult {
-	return s.readTool(ctx, c, ToolReadThreadActivity, defaultActivityTail, "a message with tool activity or a visible advisor record",
+	return s.readTool(ctx, c, ToolReadThreadActivity, defaultActivityTail, "a message with tool activity, a visible advisor opinion or an advisor status",
 		func(ctx context.Context, t db.Thread, red *redact.Redactor) (visibleText, error) {
 			open, err := s.findOpenCalls(ctx, t)
 			return activityText(red, open), err

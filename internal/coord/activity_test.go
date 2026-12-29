@@ -57,9 +57,7 @@ func TestActivityAdvisor(t *testing.T) {
 	id = e.activityEntry(target.ID, id, "custom_message", map[string]any{
 		"customType": "advisor-status", "display": true, "excludeFromContext": true, "content": "顾问超时",
 	})
-	for _, typ := range []string{"advisor", "advisor-status", "other"} {
-		id = e.activityEntry(target.ID, id, "custom_message", map[string]any{"customType": typ, "display": typ == "other", "content": "不可见"})
-	}
+	e.activityEntry(target.ID, id, "custom_message", map[string]any{"customType": "other", "display": true, "content": "不可见"})
 	args := fmt.Sprintf(`{"threadId":%q}`, target.ID)
 	r := e.call(chat, ToolReadThreadActivity, args, true)
 	require.False(t, r.IsError, r.Text)
@@ -75,6 +73,42 @@ func TestActivityAdvisor(t *testing.T) {
 	assert.Contains(t, one.Text, "我不能评价这个，请停止")
 	assert.NotContains(t, one.Text, "顾问超时")
 	assert.NotContains(t, e.call(chat, ToolReadThread, args, true).Text, "我不能评价这个，请停止")
+}
+
+func TestActivityHiddenAdvisorStatus(t *testing.T) {
+	e := newEnv(t, true)
+	chat := e.spaceChat(e.space("s", ""))
+	target := e.spaceWork(chat)
+	e.c.SetReadSecrets(fakeReadSecrets{thread: target.ID}, fakeReadSecrets{})
+	hidden := func(parent, typ, text string) string {
+		return e.activityEntry(target.ID, parent, "custom_message", map[string]any{
+			"customType": typ, "display": false, "excludeFromContext": true, "content": text,
+		})
+	}
+	read := func(id string) threads.HostToolResult {
+		t.Helper()
+		entry, err := e.st.Q.GetEntry(e.ctx, db.GetEntryParams{ThreadID: target.ID, File: "s.jsonl", EntryID: id})
+		require.NoError(t, err)
+		return e.call(chat, ToolReadThreadActivity, fmt.Sprintf(`{"threadId":%q,"seq":%d}`, target.ID, entry.Seq), true)
+	}
+
+	opinion := hidden("", "advisor", "隐藏意见")
+	other := hidden(opinion, "other", "其他隐藏消息")
+	old := hidden(other, "advisor-status", "旧分支状态")
+	status := hidden(other, "advisor-status", "顾问被拦 "+fakeChatSecret)
+	args := fmt.Sprintf(`{"threadId":%q}`, target.ID)
+	for _, r := range []threads.HostToolResult{e.call(chat, ToolReadThreadActivity, args, true), read(status)} {
+		require.False(t, r.IsError, r.Text)
+		assert.Contains(t, r.Text, "· advisor-status ·")
+		assert.Contains(t, r.Text, "顾问被拦 [REDACTED:deploy]")
+		for _, excluded := range []string{fakeChatSecret, "隐藏意见", "其他隐藏消息", "旧分支状态"} {
+			assert.NotContains(t, r.Text, excluded)
+		}
+	}
+	for _, id := range []string{opinion, other, old} {
+		assert.Equal(t, CodeNotFound, errCodeOf(t, read(id)))
+	}
+	assert.NotContains(t, e.call(chat, ToolReadThread, args, true).Text, "顾问被拦")
 }
 
 func toolCallMsg(name string, args any) map[string]any {
@@ -136,6 +170,7 @@ func TestActivityRedactsAcrossPages(t *testing.T) {
 				"工具结果":      {"role": "toolResult", "toolName": "bash", "content": textBlocks(text)},
 				"bash 输出":   {"role": "bashExecution", "command": "echo " + secret, "output": text, "exitCode": 0},
 				"python 代码": {"role": "pythonExecution", "code": text, "output": secret, "exitCode": 0},
+				"隐藏顾问状态":    {"role": "custom", "customType": "advisor-status", "display": false, "content": text},
 			} {
 				t.Run(fmt.Sprintf("%s/%s/%d", name, secret[:3], shift), func(t *testing.T) {
 					target := e.spaceWork(chat)
