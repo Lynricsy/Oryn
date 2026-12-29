@@ -3,7 +3,7 @@
 -- Links of a project with the linked project's fields the API and orb plan need.
 -- name: ListProjectLinks :many
 SELECT l.project_id, l.linked_project_id, l.mount_name, l.auto_mount, l.note, l.created_at, l.updated_at,
-    p.name, p.repo_url, p.hosted, p.base_branch, p.archived_at
+    p.name, p.repo_url, p.hosted, p.base_branch, p.archived_at, p.github_repo_id, p.github_bind_status
 FROM project_links l JOIN projects p ON p.id = l.linked_project_id
 WHERE l.project_id = @project_id
 ORDER BY l.mount_name;
@@ -19,7 +19,8 @@ ORDER BY p.name, l.project_id;
 -- snapshots and warm-pool orbs carry ahead of any thread (seeds).
 -- name: ListProjectLinkSeeds :many
 SELECT l.linked_project_id AS project_id, l.mount_name, l.note,
-    p.name, p.repo_url, p.hosted, p.base_branch, p.shallow_clone, p.github_prev_urls, p.github_gates, p.archived_at
+    p.name, p.repo_url, p.hosted, p.base_branch, p.shallow_clone, p.github_prev_urls, p.github_gates, p.archived_at,
+    p.github_repo_id, p.github_bind_status
 FROM project_links l JOIN projects p ON p.id = l.linked_project_id
 WHERE l.project_id = @project_id AND l.auto_mount
 ORDER BY l.mount_name;
@@ -56,7 +57,8 @@ ON CONFLICT DO NOTHING;
 
 -- name: ListOrbRepos :many
 SELECT r.orb_id, r.project_id, r.mount_name, r.state, r.error, r.created_at,
-    p.name, p.repo_url, p.hosted, p.base_branch, p.shallow_clone, p.github_prev_urls, p.github_gates, p.archived_at
+    p.name, p.repo_url, p.hosted, p.base_branch, p.shallow_clone, p.github_prev_urls, p.github_gates, p.archived_at,
+    p.github_repo_id, p.github_bind_status
 FROM orb_repos r JOIN projects p ON p.id = r.project_id
 WHERE r.orb_id = @orb_id
 ORDER BY r.mount_name;

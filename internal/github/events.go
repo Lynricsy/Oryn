@@ -510,18 +510,14 @@ func (s *Service) onRepository(ctx context.Context, action string, body []byte) 
 	if p.Repository.ID == 0 || p.Repository.FullName == "" {
 		return "ignored:payload", nil
 	}
-	if err := s.followRename(ctx, p.Repository.ID, p.Repository.FullName); err != nil {
+	// 通知可能迟到或乱序，只用编号触发刷新，不把载荷里的旧名字写回项目。
+	prjs, err := s.st.Q.ListProjectsByGithubRepoAny(ctx, &p.Repository.ID)
+	if err != nil {
 		return "", err
 	}
-	if action == "transferred" {
-		prjs, err := s.st.Q.ListProjectsByGithubRepoAny(ctx, &p.Repository.ID)
-		if err != nil {
+	for _, prj := range prjs {
+		if err := s.BindProject(ctx, prj.ID); err != nil {
 			return "", err
-		}
-		for _, prj := range prjs {
-			if err := s.BindProject(ctx, prj.ID); err != nil {
-				return "", err
-			}
 		}
 	}
 	return "handled", nil

@@ -354,6 +354,24 @@ func coordOAuthRouteKey(oauthKey, name string) string {
 	return "a" + hex.EncodeToString(sum[:])[:16]
 }
 
+// RepoUnavailableMessage 用于新建线程、关联挂载和后台克隆失败时提示主人。
+const RepoUnavailableMessage = "原仓库可能已转走，请在项目设置的「概览」里改地址或从 GitHub 重新选择仓库"
+
+// RepoPause 返回已绑定仓库的暂停原因和下一步；从未绑定或可正常读取时返回空串。
+func RepoPause(repoID *int64, status *string) (code, message string) {
+	if repoID == nil || status == nil {
+		return "", ""
+	}
+	switch apigen.ProjectGitHubBindStatus(*status) {
+	case apigen.GitHubBindOrgRestricted:
+		return "github_org_restricted", "组织限制了访问，请联系组织管理员批准 Oryn 访问仓库"
+	case apigen.GitHubBindSsoRequired:
+		return "github_sso_required", "仓库需要 SSO 授权，请在 GitHub 上为 Oryn 完成 SSO 授权"
+	default:
+		return "github_repo_unavailable", RepoUnavailableMessage
+	}
+}
+
 // planStampRetries 是 Plan 读密钥值前后修改时间不一致时的重读次数上限。
 const planStampRetries = 3
 
@@ -373,6 +391,9 @@ func (d *DefaultSetup) Plan(ctx context.Context, orb db.Orb) (SetupPlan, error) 
 		case err != nil:
 			return SetupPlan{}, fmt.Errorf("读取项目: %w", err)
 		default:
+			if _, msg := RepoPause(v.GithubRepoID, v.GithubBindStatus); msg != "" {
+				return SetupPlan{}, errors.New(msg)
+			}
 			prj = &v
 		}
 	}

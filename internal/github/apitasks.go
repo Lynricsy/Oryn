@@ -156,7 +156,7 @@ func (s *Service) Triage(ctx context.Context, repo string, number int64, ruleID 
 		if err != nil {
 			return "", err
 		}
-		if owner.ArchivedAt != nil || owner.GithubRepoID == nil || *owner.GithubRepoID != repoID {
+		if owner.ArchivedAt != nil || owner.GithubRepoID == nil || owner.GithubBindStatus != nil || *owner.GithubRepoID != repoID {
 			return "", errf("invalid_request", "trigger does not belong to a project bound to "+full)
 		}
 		cands = []db.GithubTrigger{t}
@@ -212,7 +212,7 @@ func (s *Service) boundProjectByName(ctx context.Context, repo string) (db.Proje
 		return db.Project{}, err
 	}
 	for _, p := range prjs {
-		if full, ok := githubRepoPath(p.RepoUrl); ok && p.GithubRepoID != nil && strings.EqualFold(full, repo) {
+		if full, ok := githubRepoPath(p.RepoUrl); ok && p.GithubRepoID != nil && p.GithubBindStatus == nil && strings.EqualFold(full, repo) {
 			return p, nil
 		}
 	}

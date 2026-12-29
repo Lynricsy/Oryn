@@ -841,7 +841,10 @@ func (e *triggerEnv) nameRetaken() {
 
 // 排队期间仓库转给别人或改名：投递前按现在的仓库查权限，旧 owner 不因为名字和旧地址对得上就算有权限。
 func TestRepoMovedWhileQueued(t *testing.T) {
-	follow := func(e *triggerEnv, to string) { require.NoError(e.t, e.s.followRename(e.ctx, 42, to)) }
+	follow := func(e *triggerEnv, to string) {
+		require.NoError(e.t, e.s.BindProject(e.ctx, e.prj))
+		require.Equal(e.t, new("https://github.com/"+to), e.getProject(e.prj).RepoUrl)
+	}
 	lost := func(e *triggerEnv) { e.setPerm("acme", "read") }
 	forget := func(e *triggerEnv) {
 		_, err := e.st.DB.ExecContext(e.ctx, `UPDATE projects SET github_repo_id = NULL`)

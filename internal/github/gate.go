@@ -136,9 +136,20 @@ func (s *Service) canDrive(ctx context.Context, repoID int64, who sender, author
 	return s.writerDrive(ctx, repoID, who.Login)
 }
 
-// canLabel 是 issues.labeled 事件的发送者判定（R13，与档位无关：打标签本身需要仓库的分诊权限）：Bot 拒绝；我的账号、
-// 仓库 owner、规则维护者放行；其余经 isWriter 查权限接口。owner 按事件里的仓库名 repo 认，只决定触不触发；线程可不可信由
-// relationOf 现查。
+// repoOwner 按编号取现在的仓库主人；读不到时不授予主人特权，临时故障交给投递重试。
+func (s *Service) repoOwner(ctx context.Context, repoID int64, login string) (bool, error) {
+	repo, err := s.repoByID(ctx, repoID)
+	if err != nil {
+		if retryable(err) {
+			return false, err
+		}
+		return false, nil
+	}
+	owner, _, _ := strings.Cut(repo.FullName, "/")
+	return login != "" && strings.EqualFold(owner, login), nil
+}
+
+// canLabel 只决定能否触发。事件名只能提示谁可能是仓库主人，不能证明身份。
 func (s *Service) canLabel(ctx context.Context, repoID int64, repo string, who sender, r driveRule) (drive, error) {
 	if who.Type == "Bot" {
 		return drive{reason: "bot"}, nil
@@ -149,8 +160,13 @@ func (s *Service) canLabel(ctx context.Context, repoID int64, repo string, who s
 	if mine, err := s.isUserLogin(ctx, who.Login); err != nil || mine {
 		return drive{ok: mine}, err
 	}
-	if owner, _, _ := strings.Cut(repo, "/"); strings.EqualFold(owner, who.Login) || r.isMaintainer(who.Login) {
+	if r.isMaintainer(who.Login) {
 		return drive{ok: true}, nil
+	}
+	if owner, _, _ := strings.Cut(repo, "/"); strings.EqualFold(owner, who.Login) {
+		if ok, err := s.repoOwner(ctx, repoID, who.Login); err != nil || ok {
+			return drive{ok: ok}, err
+		}
 	}
 	return s.writerDrive(ctx, repoID, who.Login)
 }

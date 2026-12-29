@@ -107,6 +107,27 @@ func TestOrynWriteAudited(t *testing.T) {
 	assert.Len(t, e.actions(), 1)
 }
 
+func TestOrynProjectRebindBeforeConfirm(t *testing.T) {
+	ce := newConfirmEnv(t)
+	fake := &fakeAPI{}
+	ce.c.SetAPI(fake)
+	conv := ce.assistant()
+	body := map[string]any{
+		"repoUrl": "https://github.com/acme/widgets", "confirmRepoId": 99,
+		"githubGates": map[string]bool{"push": true, "pr": true},
+	}
+	args := map[string]any{"id": ce.project("Widgets"), "body": body}
+	r := ce.call(conv, ToolOryn, orynArgs("updateProject", args), true)
+	assert.True(t, r.IsError, r.Text)
+	assert.Empty(t, pending(t, ce.th, conv.ID))
+	delete(body, "confirmRepoId")
+	r = ce.call(conv, ToolOryn, orynArgs("updateProject", args), true)
+	require.False(t, r.IsError, r.Text)
+	assert.Contains(t, r.Text, "awaiting_owner")
+	assert.Len(t, pending(t, ce.th, conv.ID), 1)
+	assert.Zero(t, fake.count())
+}
+
 func TestOrynConditionalConfirm(t *testing.T) {
 	e := newEnv(t, true)
 	fake := &fakeAPI{}

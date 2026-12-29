@@ -196,6 +196,37 @@ func TestPlanLinkedSeeds(t *testing.T) {
 	assert.NotEqual(t, tp.ConfigHash, tp2.ConfigHash)
 }
 
+func TestPlanReboundRepo(t *testing.T) {
+	l := newLinkedStore(t)
+	main := l.project("main", repoURL("https://github.com/acme/main"))
+	core := l.project("core", repoURL("https://github.com/acme/core"))
+	require.NoError(t, l.st.Q.UpsertProjectLink(t.Context(), db.UpsertProjectLinkParams{
+		ProjectID: main, LinkedProjectID: core, MountName: "core", AutoMount: true, Now: 1,
+	}))
+	d := &DefaultSetup{Store: l.st}
+	pool := db.Orb{ID: l.orb(main), ProjectID: &main, PoolState: new(PoolWarming)}
+	work := db.Orb{ID: l.orb(main), ProjectID: &main}
+	l.mount(work.ID, core, "core")
+	l.exec(`UPDATE projects SET github_repo_id = 42 WHERE id = ?`, core)
+	before, err := d.Plan(t.Context(), pool)
+	require.NoError(t, err)
+	l.exec(`UPDATE projects SET github_bind_status = 'not_found' WHERE id = ?`, core)
+	for _, o := range []db.Orb{pool, work} {
+		p, err := d.Plan(t.Context(), o)
+		assert.Error(t, err)
+		assert.Empty(t, p.Params.LinkedRepos)
+		assert.Empty(t, p.Params.LinkedSeeds)
+	}
+	l.exec(`UPDATE projects SET github_repo_id = 99, github_bind_status = NULL WHERE id = ?`, core)
+	after, err := d.Plan(t.Context(), pool)
+	require.NoError(t, err)
+	assert.NotEqual(t, before.ConfigHash, after.ConfigHash, "关联仓库换绑后不能认领旧环境")
+	l.exec(`UPDATE projects SET github_repo_id = 100 WHERE id = ?`, main)
+	changed, err := d.Plan(t.Context(), pool)
+	require.NoError(t, err)
+	assert.NotEqual(t, after.ConfigHash, changed.ConfigHash, "主仓库换绑后不能认领旧环境")
+}
+
 func TestGitInsteadOfRepos(t *testing.T) {
 	repos := []gitRepo{{"gitlab.com", "b/c"}, {"gitlab.com", "a/b"}, {"github.com", "x/y"}, {"gitlab.com", "a/b"}}
 	assert.Equal(t, []string{"gitlab.com/a/b", "gitlab.com/b/c"}, gitInsteadOf(repos, []string{"GitLab.com"}))

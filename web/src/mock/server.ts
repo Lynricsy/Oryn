@@ -2921,7 +2921,7 @@ export class MockServer {
 			const cur = this.projects[i];
 			if (!cur) return json({ code: "not_found", message: "project" }, 404);
 			if (m === "PATCH") {
-				const { archived, githubListen, ifUpdatedAt, ...b } =
+				const { archived, githubListen, ifUpdatedAt, confirmRepoId, ...b } =
 					(await body()) as Schemas["ProjectPatch"];
 				if (ifUpdatedAt !== undefined && ifUpdatedAt !== cur.updatedAt)
 					return json(
@@ -2962,8 +2962,23 @@ export class MockServer {
 				if (archived !== undefined)
 					next.archivedAt = archived ? Date.now() : undefined;
 				// M14：仓库地址变了就重新绑定；回流开关合并进绑定
-				if (b.repoUrl !== undefined && b.repoUrl !== cur.repoUrl) {
+				if (
+					confirmRepoId !== undefined ||
+					(b.repoUrl !== undefined && b.repoUrl !== cur.repoUrl)
+				) {
 					const gh = this.github.projectGitHub(next.repoUrl);
+					if (
+						confirmRepoId !== undefined &&
+						(!cur.github?.repoId ||
+							cur.github.bound ||
+							!b.repoUrl ||
+							!gh?.bound ||
+							gh.repoId !== confirmRepoId)
+					)
+						return json(
+							{ code: "github_repo_unavailable", message: "请重新选择仓库" },
+							409,
+						);
 					if (gh) next.github = gh;
 					else delete next.github;
 				}

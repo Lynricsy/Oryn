@@ -113,9 +113,11 @@ function UnboundText({
 				data-testid="project-github-unbound"
 				data-reason={gh.bindStatus}
 			>
-				{t(`github.project.bindStatus.${gh.bindStatus}`, {
-					repo: gh.fullName,
-				})}{" "}
+				{gh.repoId && gh.bindStatus === "not_found"
+					? t("errors.github_repo_unavailable")
+					: t(`github.project.bindStatus.${gh.bindStatus}`, {
+							repo: gh.fullName,
+						})}{" "}
 				{gh.bindStatus === "org_restricted" && approvalUrl && (
 					<ExternalLink href={approvalUrl}>
 						{t("github.hooks.requestApproval")}

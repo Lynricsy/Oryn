@@ -13024,6 +13024,11 @@ export interface components {
             /** @description 一行描述（M24，≤200 字符）；空串表示清除 */
             description?: string;
             repoUrl?: string;
+            /**
+             * Format: int64
+             * @description 原 GitHub 仓库不可访问时，主人从列表重新选择的仓库编号。须同时给出匹配的 repoUrl；不匹配返回 409 github_repo_unavailable。
+             */
+            confirmRepoId?: number;
             baseBranch?: string;
             defaultProvider?: string;
             defaultOrbType?: string;
@@ -13684,7 +13689,7 @@ export interface components {
             repoId: number;
             /** @description `owner/repo`（取自仓库地址） */
             fullName: string;
-            /** @description 我的账号能读到该仓库（已记录 `github_repo_id`） */
+            /** @description 我的账号能读到该仓库。为 false 且 repoId 不为 0 表示暂停，保留原编号，不能按名字换绑。 */
             bound: boolean;
             listen: components["schemas"]["GitHubListen"];
             /**

@@ -656,7 +656,7 @@ export class MockGitHub {
 		const bindStatus = UNBOUND[repo.id];
 		if (bindStatus)
 			return {
-				repoId: repo.id,
+				repoId: 0,
 				fullName: repo.fullName,
 				bound: false,
 				listen,

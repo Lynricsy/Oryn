@@ -2855,7 +2855,8 @@ Web 的命令面板（Ctrl/⌘+K）里「对话内容」一组的数据源。规
 
 模型字段：
 
-- `Project.github{repoId, fullName, bound, listen{reviews,comments,ci}, bindStatus?, hookStatus?}`：「已绑定」= `projects.github_repo_id IS NOT NULL`；`bindStatus` ∈ `not_found`、`org_restricted`、`sso_required`，已绑定时省略。
+- `Project.github{repoId, fullName, bound, listen{reviews,comments,ci}, bindStatus?, hookStatus?}`：可用时 `bound=true`，省略 `bindStatus`；不可用时 `bindStatus` ∈ `not_found`、`org_restricted`、`sso_required`。`bound=false` 且 `repoId` 非零表示原仓库暂停，仍记住原编号，重新可读后自动恢复。限流和临时故障不改变绑定。
+- 暂停期间新建线程、挂载关联仓库或同步镜像返回 409：`github_org_restricted` 请组织管理员批准、`github_sso_required` 去 GitHub 完成 SSO 授权，其他情况为 `github_repo_unavailable`。恢复访问后下一轮同步自动解除暂停。改地址照常用 `PATCH /api/v1/projects/{id}`；同址换仓由完整网页会话同时提交 `repoUrl` 和从 GitHub 选择的 `confirmRepoId`，编号与当前地址不符返回 409 `github_repo_unavailable`。普通保存、仅改大小写或 `.git` 后缀都不算同址换仓确认。
 - `Project.githubGates` / `ProjectPatch.githubGates`：`GitHubGates{push, pr, fixCmd?, checkCmd?, testCmd?, prHeadings[]?, requireClosingRef?}`；`ProjectPatch.githubListen`。
 - `Thread.pulls[]{repo, number, title, state, draft, url, checks?, listening}`；`Thread.githubTask?{kind: issue \| release, repo, number? \| version?, state}`。
 - `Orb.githubLogin`：runner 与协调 orb 不给。

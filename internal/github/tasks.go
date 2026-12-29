@@ -279,13 +279,15 @@ func (s *Service) maintainer(ctx context.Context, login, assoc string, rule driv
 	return s.isUserLogin(ctx, login)
 }
 
-// implAuthorizer 报告 login 能否授权实现（R16）：OWNER（author_association，或仓库 owner 本人、我的账号）或规则维护者。
-func (s *Service) implAuthorizer(ctx context.Context, repo, login, assoc string, rule driveRule) (bool, error) {
-	owner, _, _ := strings.Cut(repo, "/")
-	if strings.EqualFold(assoc, "OWNER") || login != "" && strings.EqualFold(owner, login) || rule.isMaintainer(login) {
+// implAuthorizer 不采信旧事件的 OWNER 标记：只有我的账号、规则维护者或当前仓库主人能授权实现。
+func (s *Service) implAuthorizer(ctx context.Context, repoID int64, login string, rule driveRule) (bool, error) {
+	if rule.isMaintainer(login) {
 		return true, nil
 	}
-	return s.isUserLogin(ctx, login)
+	if mine, err := s.isUserLogin(ctx, login); err != nil || mine {
+		return mine, err
+	}
+	return s.repoOwner(ctx, repoID, login)
 }
 
 // authorizeImpl 记下 (repoID, number) 的任务已获实现授权（出站代理按任务现查，不需通知）。
@@ -312,7 +314,7 @@ func (s *Service) labelAuthorize(ctx context.Context, ev hookEvent) (bool, error
 	} else if ok {
 		rule = ruleOf(trig)
 	}
-	ok, err := s.implAuthorizer(ctx, ev.Repository.FullName, ev.Sender.Login, "", rule)
+	ok, err := s.implAuthorizer(ctx, ev.Repository.ID, ev.Sender.Login, rule)
 	if err != nil || !ok {
 		return false, err
 	}
@@ -333,7 +335,7 @@ func (s *Service) taskComment(ctx context.Context, ev hookEvent, threadID, kind 
 	}
 	login := ev.Sender.Login
 	if !ti.ImplAuthorized && goAhead.MatchString(text) {
-		ok, err := s.implAuthorizer(ctx, ev.Repository.FullName, login, assoc, rule)
+		ok, err := s.implAuthorizer(ctx, ti.RepoID, login, rule)
 		if err != nil {
 			return "", err
 		}

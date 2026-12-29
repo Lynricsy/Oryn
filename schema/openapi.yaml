@@ -15891,6 +15891,11 @@ components:
           maxLength: 200
           description: 一行描述（M24，≤200 字符）；空串表示清除
         repoUrl: { type: string }
+        confirmRepoId:
+          type: integer
+          format: int64
+          minimum: 1
+          description: 原 GitHub 仓库不可访问时，主人从列表重新选择的仓库编号。须同时给出匹配的 repoUrl；不匹配返回 409 github_repo_unavailable。
         baseBranch: { type: string }
         defaultProvider: { type: string }
         defaultOrbType: { type: string }
@@ -16674,7 +16679,7 @@ components:
           description: '`owner/repo`（取自仓库地址）'
         bound:
           type: boolean
-          description: 我的账号能读到该仓库（已记录 `github_repo_id`）
+          description: 我的账号能读到该仓库。为 false 且 repoId 不为 0 表示暂停，保留原编号，不能按名字换绑。
         listen: { $ref: '#/components/schemas/GitHubListen' }
         bindStatus:
           type: string

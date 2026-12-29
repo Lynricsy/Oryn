@@ -1510,7 +1510,7 @@ func (q *Queries) ListDueThreadIssueDeadlines(ctx context.Context, now *int64) (
 
 const listEnabledGithubTriggersByRepo = `-- name: ListEnabledGithubTriggersByRepo :many
 SELECT gt.id, gt.project_id, gt.name, gt.event, gt.label, gt.prompt, gt.enabled, gt.announce, gt.run_count, gt.last_run_at, gt.created_at, gt.updated_at, gt.drivers, gt.maintainers, gt.reviewer_bots, gt.models, gt.thinking, gt.impl_auth, gt.comment_only_reviews, gt.autoclose_hours, gt.max_duration_sec, gt.completion_reminders, gt.release_prefix, gt.hand_to_assistant, gt.bot_id FROM github_triggers gt JOIN projects p ON p.id = gt.project_id
-WHERE p.github_repo_id = ?1 AND p.archived_at IS NULL
+WHERE p.github_repo_id = ?1 AND p.github_bind_status IS NULL AND p.archived_at IS NULL
   AND gt.enabled = 1 AND gt.event = ?2
 ORDER BY gt.created_at, gt.id
 `
@@ -2418,7 +2418,7 @@ func (q *Queries) ListPendingGithubOutboxByKey(ctx context.Context, arg ListPend
 
 const listProjectsByGithubRepo = `-- name: ListProjectsByGithubRepo :many
 SELECT id, name, repo_url, base_branch, default_provider, default_orb_type, setup_script, resume_script, shallow_clone, color, created_at, updated_at, archived_at, git_author_name, git_author_email, icon, default_browser_profile_id, snapshots, warm_orbs, github_repo_id, github_prev_urls, github_listen_reviews, github_listen_comments, github_listen_ci, github_bind_status, github_gates, description, hosted, untrusted_credentials, agent_auto_resume, keep_unpushed FROM projects
-WHERE github_repo_id = ?1 AND archived_at IS NULL
+WHERE github_repo_id = ?1 AND github_bind_status IS NULL AND archived_at IS NULL
 ORDER BY created_at
 `
 
