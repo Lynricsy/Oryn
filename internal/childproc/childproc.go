@@ -18,6 +18,12 @@ import (
 //
 // onStart 在启动成功之后、开始 Wait 之前调用：要在进程可能被回收之前取得的东西（procgroup.Open）在这里取。
 func Start(cmd *exec.Cmd, onStart ...func(*os.Process)) (<-chan error, error) {
+	return StartRestricted(cmd, nil, onStart...)
+}
+
+// StartRestricted 同 Start，但先在创建子进程的那个 OS 线程上调用 restrict（nil = 不调用）：它对线程加的限制只传给这个
+// 子进程，线程不再给别的 goroutine 用。restrict 失败时不启动。
+func StartRestricted(cmd *exec.Cmd, restrict func() error, onStart ...func(*os.Process)) (<-chan error, error) {
 	if cmd.SysProcAttr == nil {
 		cmd.SysProcAttr = &syscall.SysProcAttr{}
 	}
@@ -26,6 +32,12 @@ func Start(cmd *exec.Cmd, onStart ...func(*os.Process)) (<-chan error, error) {
 	waited := make(chan error, 1)
 	go func() {
 		runtime.LockOSThread()
+		if restrict != nil {
+			if err := restrict(); err != nil {
+				started <- err
+				return
+			}
+		}
 		if err := cmd.Start(); err != nil {
 			started <- err
 			return

@@ -922,6 +922,10 @@ func (r *Runtime) agentStart(p apigen.LinkCtlAgentStartParams) (apigen.LinkCtlAg
 			}
 		}
 	}
+	var confine func() error
+	if r.cfg.Coordinator {
+		confine = func() error { return r.confineCoordinator(p.ThreadID, dir) }
+	}
 	pid, sshPub, running, err := t.start(resv, startSpec{
 		args:        args,
 		cwd:         cwd,
@@ -931,6 +935,7 @@ func (r *Runtime) agentStart(p apigen.LinkCtlAgentStartParams) (apigen.LinkCtlAg
 		sshDir:      sshDir,
 		variant:     variant,
 		interrupted: p.Interrupted != nil && *p.Interrupted,
+		confine:     confine,
 	})
 	if projID != "" {
 		// 同一项目没有运行中 agent 引用的旧版本（本次的目录仍在启动名单里，不会被删）。
@@ -1077,6 +1082,8 @@ type startSpec struct {
 	variant string
 	// interrupted：上一个进程死在回合中途、没人收尾（见 LinkCtlAgentStartParams.interrupted）。
 	interrupted bool
+	// confine 非 nil 时在启动 omp 的线程上调用，只收紧这一个 omp（协调宿主，见 confineCoordinator）；失败就不启动。
+	confine func() error
 }
 
 // errStartCancelled：agent.start 准备期间线程被停止（agent.stop）或 agent 全部停止（停机），不再拉起进程。
@@ -1374,7 +1381,7 @@ func (s *supervisor) spawn() (*proc, error) {
 	// Pdeathsig：orbd 意外死亡时 omp 随之退出，不留下拿着断管的孤儿（新 orbd 会自己拉起新的 agent）。
 	procgroup.Set(cmd)
 	var group *procgroup.Group
-	waited, err := childproc.Start(cmd, func(p *os.Process) { group = procgroup.Open(p) })
+	waited, err := childproc.StartRestricted(cmd, s.spec.confine, func(p *os.Process) { group = procgroup.Open(p) })
 	inR.Close()
 	outW.Close()
 	errW.Close()

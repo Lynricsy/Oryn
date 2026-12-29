@@ -167,13 +167,20 @@ type libScan struct {
 	deferred int
 }
 
+// hasSession 报告这台机器上有没有线程 threadID 的会话目录。
+func (r *Runtime) hasSession(threadID string) bool {
+	_, err := os.Lstat(filepath.Join(r.home, ".oryn", "threads", threadID))
+	return err == nil
+}
+
 // pruneLibrary 分批遍历 root/top：清单里且内容一致的文件记入 present，其余文件、符号链接与特殊文件删除，最后删掉空目录。
 func (r *Runtime) pruneLibrary(ctx context.Context, root, top string, scan *libScan) error {
 	base := filepath.Join(root, top)
 	var dirs []string
 	err := walkBatched(ctx, base, func(path string, d fs.DirEntry) error {
 		if d.IsDir() {
-			if path != base {
+			// 对话的目录留着：在跑的 omp 按目录本身放行（confineCoordinator），删掉重建它就读不到新文件了
+			if path != base && !(top == "threads" && filepath.Dir(path) == base && r.hasSession(d.Name())) {
 				dirs = append(dirs, path)
 			}
 			return nil

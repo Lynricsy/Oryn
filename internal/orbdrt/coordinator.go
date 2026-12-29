@@ -5,12 +5,14 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/Lynricsy/Oryn/internal/agentcfg"
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/link"
+	"github.com/Lynricsy/Oryn/internal/sandbox"
 )
 
 // M9 协调宿主模式（协调宿主分册 H3）：`orynd coordinator-host` 在沙箱里以 Config.Coordinator 运行本包。
@@ -59,7 +61,7 @@ const coordinatorSkills = "oryn,oryn-docs,learn-from-demonstration,bot-*"
 var skillGlob = regexp.MustCompile(`^[a-z0-9*-]{1,64}$`)
 
 // 协调档 omp 开的内置工具（--tools）。Space 协调者只有 todo（只写会话）：协调宿主是全部协调对话共用的沙箱、同一个账号，
-// 给它 read / write 就能碰到别的对话的转录与文件，附件与线程内容改由控制面的宿主工具按范围提供（docs/plan-m56.md）。
+// 附件与线程内容由控制面的宿主工具按范围提供，不给它 read / write（docs/plan-m56.md）。每个 omp 能碰的文件见 confineCoordinator。
 // 全局助手（web）有 read / write（M13）、web_search 与 generate_image。
 const (
 	coordinatorSpaceTools = "todo"
@@ -124,6 +126,28 @@ var coordinatorMethods = map[string]bool{
 
 func (r *Runtime) coordinatorDir() string { return filepath.Join(r.home, ".oryn", "coordinator") }
 
+// coordinatorOverlays 是覆盖层文件的目录：文件每次启动都原子替换，confineCoordinator 按目录放行才不会认不出新的那份。
+func (r *Runtime) coordinatorOverlays() string { return filepath.Join(r.coordinatorDir(), "overlays") }
+
+// confineCoordinator 在启动 omp 的线程上收紧文件访问：HOME 是全部协调对话共用的，这个 omp 只碰得到自己的会话目录 dir、
+// 自己的系统提示词、本对话与共享的文件，以及全部对话共用的 omp 配置、~/library/out/ 与 ~/tmp/。别的对话的转录、提示词与
+// 文件都不放行，不论经哪个工具或内部地址去读。HOME 以外沿用协调宿主沙箱的限制（sandbox.Apply），两层都放行才算放行。
+func (r *Runtime) confineCoordinator(threadID, dir string) error {
+	base, lib := r.coordinatorDir(), r.libraryRoot()
+	readWrite := []string{dir, filepath.Join(r.home, ".omp"), filepath.Join(base, "cwd"), filepath.Join(r.home, "tmp"), filepath.Join(lib, "out")}
+	library := []string{filepath.Join(lib, "shared"), filepath.Join(lib, "threads", threadID)}
+	for _, d := range slices.Concat(readWrite, library) {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			return err
+		}
+	}
+	return sandbox.RestrictThread(
+		append(readWrite, "/dev/null"),
+		append(library, r.coordinatorOverlays(), filepath.Join(base, "prompts", threadID+".md"), "/etc", "/proc", "/sys", "/dev"),
+		[]string{"/usr", "/lib", "/lib64", r.cfg.AgentBin},
+	)
+}
+
 // coordinatorSetup 是协调宿主的 setup.run / resume.run：只写 omp 文本配置（含清理已移除的文件），
 // 不 clone、不跑脚本、不配 git、不 spawn 任何子进程，也不发 setup.result。
 func (r *Runtime) coordinatorSetup(p apigen.LinkCtlSetupRunParams) (apigen.LinkCtlSetupRunResult, error) {
@@ -170,12 +194,12 @@ func (r *Runtime) coordinatorAgentSpec(p apigen.LinkCtlAgentStartParams, dir str
 	cwd = filepath.Join(base, "cwd")
 	tmp := filepath.Join(r.home, "tmp")
 	prompts := filepath.Join(base, "prompts")
-	for _, d := range []string{cwd, tmp, prompts} {
+	for _, d := range []string{cwd, tmp, prompts, r.coordinatorOverlays()} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			return nil, "", nil, "", ctlErr("failed", "%v", err)
 		}
 	}
-	overlay := filepath.Join(base, mode.overlayName)
+	overlay := filepath.Join(r.coordinatorOverlays(), mode.overlayName)
 	if err := writeFileAtomic(overlay, []byte(coordinatorOverlay(mode.web, mode.mcpExtra)+mode.overlayExtra), 0o600); err != nil {
 		return nil, "", nil, "", ctlErr("failed", "write overlay: %v", err)
 	}

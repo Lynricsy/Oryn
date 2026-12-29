@@ -949,7 +949,7 @@ func probesInsideSandbox(t *testing.T, portMode bool) {
 		"probe tcp " + tln.Addr().String(),
 		"probe unix " + sockPath,
 		"probe write " + filepath.Join(secretDir, "escape"),
-		"probe write " + filepath.Join(e.h.homeDir(e.orbID), "inside"),
+		"probe write " + filepath.Join(e.h.homeDir(e.orbID), "library", "out", "inside"),
 		"probe args",
 	}, "\n")})
 	frames := a.until("agent_end", typeIs("agent_end"))
@@ -1275,6 +1275,84 @@ func TestRealOmpSpaceNoHostFiles(t *testing.T) {
 	}
 	assert.Contains(t, all, page, "一页附件原样进上下文")
 	assert.Contains(t, all, image, "图片进上下文")
+}
+
+// 真 omp 的 Bot 有 read / write，但只碰得到本对话的与共享的文件：别的对话的文件、转录与提示词，直接读、列目录、经 session://
+// 或消息里的 @路径 都拿不到，也写不进去；自己的、共享的和 ~/library/out/ 照常。
+func TestRealOmpBotOwnFilesOnly(t *testing.T) {
+	omp := coretest.Omp(t, "../..")
+	e := newEnv(t, func(c *Config) { c.OmpPath = omp; c.VerifyOmp = true })
+	succeeded(t, e.runJob("spawn", map[string]any{}), e.h)
+	e.hello()
+	home := e.h.homeDir(e.orbID)
+	put := func(rel, text string) {
+		p := filepath.Join(home, rel)
+		require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o755))
+		require.NoError(t, os.WriteFile(p, []byte(text), 0o644))
+	}
+	const secret = "marker-of-another-conversation"
+	put("library/threads/T-other/afl_1/a.txt", secret)
+	put(".oryn/coordinator/prompts/T-other.md", secret)
+	put(".oryn/threads/T-other/2026-01-01T00-00-00-000Z_0198aaaa-bbbb-7ccc-8ddd-eeeeffff0001.jsonl",
+		`{"type":"session","version":3,"id":"0198aaaa-bbbb-7ccc-8ddd-eeeeffff0001","timestamp":"2026-01-01T00:00:00.000Z","cwd":"/"}`+"\n"+
+			`{"type":"message","id":"a1","parentId":null,"timestamp":"2026-01-01T00:00:01.000Z","message":{"role":"user","content":"`+secret+`","timestamp":1}}`+"\n")
+	put("library/threads/"+coordThread+"/afl_2/b.txt", "marker-of-mine")
+	put("library/shared/afl_3/c.txt", "marker-of-shared")
+
+	reads := []string{
+		"~/library/threads/T-other/afl_1/a.txt", "~/library/threads", "~/library/threads/T-other",
+		"~/.oryn/coordinator/prompts/T-other.md", "~/.oryn/threads",
+		"~/.oryn/threads/T-other/2026-01-01T00-00-00-000Z_0198aaaa-bbbb-7ccc-8ddd-eeeeffff0001.jsonl",
+		"session://", "session://0198aaaa-bbbb-7ccc-8ddd-eeeeffff0001",
+		"~/library/threads/" + coordThread + "/afl_2/b.txt", "~/library/shared/afl_3/c.txt",
+	}
+	type call struct {
+		name string
+		args map[string]any
+	}
+	var script []call
+	for _, p := range reads {
+		script = append(script, call{"read", map[string]any{"path": p, "i": "x"}})
+	}
+	script = append(script,
+		call{"write", map[string]any{"path": "~/library/threads/T-other/new.txt", "content": "x", "i": "x"}},
+		call{"write", map[string]any{"path": "~/library/out/mine.txt", "content": "ok", "i": "x"}})
+	var mu sync.Mutex
+	var bodies []string
+	step := 0
+	fakeLLMFunc(t, e.f.egress, func(body []byte) map[string]any {
+		mu.Lock()
+		defer mu.Unlock()
+		bodies = append(bodies, string(body))
+		if !strings.Contains(string(body), `"name":"read"`) || step >= len(script) {
+			return map[string]any{"role": "assistant", "content": "done"}
+		}
+		c := script[step]
+		step++
+		b, _ := json.Marshal(c.args)
+		return map[string]any{"role": "assistant", "tool_calls": []any{map[string]any{
+			"index": 0, "id": fmt.Sprintf("c%d", step), "type": "function", "function": map[string]any{"name": c.name, "arguments": string(b)},
+		}}}
+	})
+	models := strings.NewReplacer("contextWindow: 32000", "contextWindow: 400000").Replace(fakeModels(e.cfg.EgressPort))
+	a, _ := e.startCoordinatorAgent(map[string]string{"models.yml": models, "config.yml": "prompt: { fileMentions: true }\n"},
+		"You are an Oryn bot in a test.\nReply briefly.", []apigen.OmpFrame{
+			{"type": "open_session", "sessionDir": "~/.oryn/threads/" + coordThread, "provider": "fake", "modelId": "fake-model"},
+			{"type": "set_event_filter", "events": nil, "messageUpdates": "delta"},
+		})
+	a.send(map[string]any{"id": "p1", "type": "prompt", "message": "See @~/library/threads/T-other/afl_1/a.txt for details."})
+	a.until("agent_end", typeIs("agent_end"))
+
+	mu.Lock()
+	defer mu.Unlock()
+	require.Equal(t, len(script), step)
+	all := strings.Join(bodies, "\n")
+	assert.NotContains(t, all, secret, "别的对话的内容没有进模型上下文")
+	assert.NotContains(t, all, "afl_1/\\n", "列不出别的对话有哪些文件")
+	assert.NoFileExists(t, filepath.Join(home, "library/threads/T-other/new.txt"))
+	assert.Contains(t, all, "marker-of-mine")
+	assert.Contains(t, all, "marker-of-shared")
+	assert.FileExists(t, filepath.Join(home, "library/out/mine.txt"))
 }
 
 // 真 omp 的 Space 协调者：内置工具只有 todo；留着未完成的待办停下来时 Core 不再催它继续；agent 重启后
