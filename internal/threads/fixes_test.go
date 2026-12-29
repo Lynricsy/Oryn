@@ -534,6 +534,34 @@ func TestIngestLastPromptOnlyOnUserMessage(t *testing.T) {
 	assert.Equal(t, int64(1794477720000), *after.LastMessageAt)
 }
 
+func TestIngestOwnerSkillTimes(t *testing.T) {
+	f := newFixture(t, Config{})
+	orb := f.orb("ready")
+	th := f.thread(orb, StateIdle)
+	var end int64
+	for i, tc := range []struct {
+		attribution, args string
+		want              int64
+	}{
+		{"user", "记住茶不加糖", 1794477600000},
+		{"agent", "后台加载", 1794477600000},
+		{"user", "[Oryn scheduled run 3 · automatic] 跑日报", 1794477600000},
+		{"user", " [Oryn GitHub event] 评论", 1794477600000},
+		{"user", "", 1794477840000},
+	} {
+		parent := "null"
+		if i > 0 {
+			parent = fmt.Sprintf(`"s%d"`, i-1)
+		}
+		line := fmt.Sprintf(`{"type":"custom_message","customType":"skill-prompt","attribution":%q,"details":{"name":"review","args":%q},"id":"s%d","parentId":%s,"timestamp":"2026-11-12T10:0%d:00.000Z"}`, tc.attribution, tc.args, i, parent, i)
+		_, end = f.appendLines(th, orb, "main.jsonl", end, line)
+		r, err := f.st.Q.GetThread(f.ctx, th.id)
+		require.NoError(t, err)
+		assert.Equal(t, &tc.want, r.LastMessageAt, "第 %d 条：不等回复就能扫描", i)
+		assert.Equal(t, &tc.want, r.LastPromptAt, "第 %d 条：只有主人运行技能才重排", i)
+	}
+}
+
 // ---- CP2（实时入库路径） ----
 
 // 一次入库超过一批时，每批的 lastSeq 只到该批覆盖的 seq。

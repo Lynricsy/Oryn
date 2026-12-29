@@ -392,13 +392,19 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 					leaf = &id
 				}
 			}
-			if isNew && pe.Type == "message" {
+			// 主人运行技能没有配套的 user 消息。只推进时间，不把技能正文交给消息观察者。
+			ownerSkill := false
+			if isNew && !synthetic && !pe.OffBranch && pe.Type == "custom_message" {
+				_, args, ok := transcript.OwnerSkill(transcript.Entry{Type: pe.Type, Payload: pe.Payload})
+				ownerSkill = ok && !transcript.IsAutomatedUserText(args)
+			}
+			if isNew && (pe.Type == "message" || ownerSkill) {
 				ts := now
 				if pe.TS != nil {
 					ts = *pe.TS
 				}
 				lastMsg = &ts
-				if pe.TurnTS != nil {
+				if pe.TurnTS != nil || ownerSkill {
 					// 用户消息（提示）另记 last_prompt_at：侧栏按它排序，agent 的回复与工具调用不让线程重排
 					lastPrompt = &ts
 				}
