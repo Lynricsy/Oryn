@@ -11,11 +11,83 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/orbs"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
 	"github.com/Lynricsy/Oryn/internal/transcript"
 	"github.com/Lynricsy/Oryn/internal/workitems"
 )
+
+// 主人作答是最后一次操作。不能等下一条聊天消息、常驻检查或人工点重试才让主线收到回答。
+func TestOwnerDeliveryWakesMain(t *testing.T) {
+	for _, scenario := range []string{"frozen", "relinked", "restart", "startFailed"} {
+		t.Run(scenario, func(t *testing.T) {
+			e, _, _ := inboxEnv(t)
+			main := warmMain(t, e)
+			id := e.ask(main, yesNo)
+			th, c := e.th, e.c
+			switch scenario {
+			case "frozen":
+				// 冻结关闭进程和流，却不发 agent.exited，线程仍记着 ready。
+				require.NoError(t, e.orbs.Pause(e.ctx, e.coordOrb, orbs.PauseFreeze))
+			case "relinked":
+				// 宿主重新接上，旧流已断，新的 orbd 还没收到这条主线的 agent.start。
+				require.NoError(t, e.orbs.Relink(e.coordOrb))
+			case "restart":
+				// 重启前还有排队的消息。新控制面已经有 link，但恢复扫描还没轮到这条主线。
+				require.NoError(t, e.orbs.Pause(e.ctx, e.coordOrb, orbs.PauseFreeze))
+				e.orbs.HoldWake(e.coordOrb)
+				_, err := th.Deliver(e.ctx, main.ID, threads.AutoMessage{Text: "上一条排队消息"}, nil)
+				require.NoError(t, err)
+				th.Close()
+				e.orbs.Rebind()
+				require.NoError(t, e.orbs.Relink(e.coordOrb))
+				e.orbs.SetState(e.coordOrb, orbs.StateReady)
+				th = threads.New(threads.Config{DataDir: t.TempDir()}, e.st, e.orbs)
+				t.Cleanup(th.Close)
+				c = New(Config{Now: e.clk.Now}, e.st, th, nil, hostStub{}, e.sched)
+				th.SetCoordinator(c)
+				th.AddObserver(c)
+				ctx, cancel := context.WithCancel(e.ctx)
+				done := make(chan struct{})
+				go func() { c.Run(ctx); close(done) }()
+				t.Cleanup(func() { cancel(); <-done })
+			case "startFailed":
+				th.RefreshAgent(e.ctx, main.ID)
+				require.Eventually(t, func() bool { return th.AgentCold(e.ctx, main.ID) }, 5*time.Second, 5*time.Millisecond)
+				e.orbs.SetFeature("coordinator", false)
+				require.NoError(t, th.KeepWarm(e.ctx, main.ID))
+				require.Eventually(t, func() bool { return e.row(main.ID).State == threads.StateError }, 5*time.Second, 5*time.Millisecond)
+				e.orbs.SetFeature("coordinator", true)
+			}
+			require.Eventually(t, func() bool {
+				_, known := th.AgentVariant(e.ctx, main.ID)
+				return !known && !th.AgentCold(e.ctx, main.ID)
+			}, 5*time.Second, 5*time.Millisecond, "必须进入变体未知且不冷的窗口")
+			require.NoError(t, c.AnswerQuestion(e.ctx, main.ID, id, []int{1}, "周一再说"))
+			want := *e.question(id).Message
+			require.EventuallyWithT(t, func(check *assert.CollectT) {
+				v, known := th.AgentVariant(e.ctx, main.ID)
+				assert.True(check, known)
+				assert.Empty(check, v)
+				rows, err := e.st.Q.ListEntriesAfter(e.ctx, db.ListEntriesAfterParams{ThreadID: main.ID, Limit: 100})
+				require.NoError(check, err)
+				var got []string
+				for _, r := range rows {
+					m, ok := transcript.ParseMessage(transcript.Entry{Type: r.Type, Payload: r.Payload})
+					if ok && m.Role == "user" {
+						got = append(got, m.Text)
+					}
+				}
+				if scenario == "restart" {
+					assert.Equal(check, []string{"上一条排队消息", want}, got)
+				} else {
+					assert.Equal(check, []string{want}, got)
+				}
+			}, 5*time.Second, 10*time.Millisecond, "回答未自动送到完整主线")
+		})
+	}
+}
 
 // 完整主线的 fake orbd 与旧宿主一样，每次 agent.start 都只回 pid，不带 variant。
 // 启动应答和接流分别卡住时不能停它；就绪后两种消息都不能等下一次分钟巡检。

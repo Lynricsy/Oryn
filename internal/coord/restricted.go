@@ -89,16 +89,18 @@ func (s *Service) beginOwnerDelivery(ctx context.Context, threadID string) (*bot
 	bm.sendMu.Lock()
 	bm.ownerHandoffs++
 	bm.sendMu.Unlock()
-	if !s.mainRestricted(threadID) {
-		v, known := s.th.AgentVariant(ctx, threadID)
-		if known && v != research.VariantMainRestricted || !known && s.th.AgentCold(ctx, threadID) {
-			return bm, true
-		}
-		// agent.start 应答省略 variant 代表完整主线（known=true）。启动、接流和停止途中则先等，
-		// 只在确认受限进程仍在跑时才请它退出，不打断新一代的启动。
-		if known {
-			s.th.RefreshAgentTo(ctx, threadID, "")
-		}
+	restricted := s.mainRestricted(threadID)
+	v, known := s.th.AgentVariant(ctx, threadID)
+	switch {
+	case !known && !s.th.AgentCold(ctx, threadID):
+		// 消息还没交给 Deliver，启动守护看不见它。断流或启动失败后不能只靠轮询等下一条消息。
+		s.th.WakeForDelivery(ctx, threadID)
+	case restricted:
+		// 正在切换或处理受限收件，不能抢在它前面投递。
+	case known && v == research.VariantMainRestricted:
+		s.th.RefreshAgentTo(ctx, threadID, "")
+	default:
+		return bm, true
 	}
 	bm.endOwnerDelivery()
 	select {
