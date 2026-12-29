@@ -46,7 +46,11 @@
 			"unknown_other": "cost of {{count}} requests unknown"
 		},
 		"make": "Make a new one",
-		"makePrompt": "Make yourself a character: "
+		"makePrompt": "Make yourself a character: ",
+		"import": "Import",
+		"imported": "Imported “{{name}}”",
+		"importRejected": "Not imported: {{why}}",
+		"importFailed": "Not imported. Try again."
 	},
 	"glyphPicker": {
 		"icons": "Icons",

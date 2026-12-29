@@ -29,6 +29,7 @@ const (
 	ToolChangeCharacter    = transcript.ToolChangeCharacter
 	ToolCharacterJob       = "character_job"
 	ToolListMadeCharacters = "list_made_characters"
+	ToolImportCharacter    = "import_character"
 )
 
 // referenceMax 是参考图的上限。
@@ -36,7 +37,7 @@ const referenceMax = 20 << 20
 
 func isCharacterTool(n string) bool {
 	switch n {
-	case ToolDraftCharacter, ToolMakeCharacter, ToolChangeCharacter, ToolCharacterJob, ToolListMadeCharacters:
+	case ToolDraftCharacter, ToolMakeCharacter, ToolChangeCharacter, ToolCharacterJob, ToolListMadeCharacters, ToolImportCharacter:
 		return true
 	}
 	return false
@@ -104,6 +105,9 @@ func characterToolDefs() []apigen.OmpFrame {
 			}, "layer", "note"), "For redo. Without it, the layers that failed are tried again."),
 		}, "jobId", "action"),
 		tool(ToolListMadeCharacters, "List the characters made here, with the layers change_character can change and what each has cost.", obj{}),
+		tool(ToolImportCharacter, "Add a finished layered character from a zip to the characters here. Always a new character, never a new version of an existing one; it costs nothing. The zip holds pack.json (layered format, version 2) and the png or webp images it names. A missing head portrait is made from the layers and an icon that sticks out of its circle is shrunk; anything else wrong rejects the whole zip and the error says what. To wear it, pass the returned characterId to "+ToolUpdateProfile+" as avatarCharacter.", obj{
+			"path": str("The zip, a file you can read: ~/library/…"),
+		}, "path"),
 	}
 }
 
@@ -124,6 +128,10 @@ func (s *Service) characterTool(ctx context.Context, c toolCtx) threads.HostTool
 	if errors.As(err, &e) {
 		err = errf(e.Code, "%s%s", e.Message, characterHint[e.Code])
 	}
+	var bad *characters.Error
+	if errors.As(err, &bad) {
+		err = errf(CodeInvalid, "%s", bad.Message)
+	}
 	if err != nil {
 		return failResult(err)
 	}
@@ -142,6 +150,8 @@ func (s *Service) runCharacterTool(ctx context.Context, c toolCtx) (threads.Host
 	switch c.Name {
 	case ToolDraftCharacter:
 		return s.draftCharacter(ctx, c, bot)
+	case ToolImportCharacter:
+		return s.importCharacter(ctx, c)
 	case ToolMakeCharacter:
 		var a struct {
 			JobID string `json:"jobId"`
@@ -270,6 +280,43 @@ func (s *Service) draftCharacter(ctx context.Context, c toolCtx, bot string) (th
 	}
 	res.Text, res.Details = jsonText(out), out
 	return res, nil
+}
+
+// importCharacter 把资料库里一个现成的角色包存成新角色；换上走 Bot 改自己头像的工具。
+func (s *Service) importCharacter(ctx context.Context, c toolCtx) (threads.HostToolResult, error) {
+	var none threads.HostToolResult
+	var a struct {
+		Path string `json:"path"`
+	}
+	if err := decodeArgs(c.Args, &a); err != nil {
+		return none, err
+	}
+	if err := s.libraryReady(); err != nil {
+		return none, err
+	}
+	orb, err := s.conversationOrb(ctx, c.ThreadID)
+	if err != nil {
+		return none, err
+	}
+	rc, _, err := s.libHost.Fetch(ctx, orb, strings.TrimSpace(a.Path))
+	if err != nil {
+		return none, libErr(err)
+	}
+	data, err := io.ReadAll(io.LimitReader(rc, characters.MaxZipBytes+1))
+	_ = rc.Close()
+	if err != nil {
+		return none, err
+	}
+	made, err := s.maker.Import(ctx, data)
+	if err != nil {
+		return none, err
+	}
+	out := struct {
+		CharacterID string `json:"characterId"`
+		Name        string `json:"name"`
+		Version     int64  `json:"version"`
+	}{made.ID, made.Pack.Name, made.Current}
+	return threads.HostToolResult{Text: jsonText(out), Details: out}, nil
 }
 
 // characterCard 把开工的这次调用变成一张卡片。

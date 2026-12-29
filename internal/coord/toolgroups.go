@@ -111,7 +111,7 @@ var toolGroups = []toolGroup{
 	},
 	{
 		name:    "character",
-		summary: "make an animated character for the owner, or for yourself as your avatar, and change one made before. Load it whenever they want a new look, mascot or avatar drawn.",
+		summary: "make an animated character for the owner, or for yourself as your avatar, change one made before, or import a finished one from a zip. Load it whenever they want a new look, mascot or avatar.",
 		guide:   characterGuide,
 		has:     isCharacterTool,
 	},

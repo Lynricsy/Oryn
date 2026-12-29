@@ -4741,6 +4741,30 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/CharacterList' }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/characters/import:
+    post:
+      tags: [spaces]
+      operationId: importCharacter
+      summary: 导入一个现成的图层角色包，存成新角色（请求体是 zip，格式见 docs/design/character.md）
+      description: |
+        整包检查，不合格什么都不留 → 400 `bad_character`，`message` 说明缺什么或哪里不对；超出大小 → 413 `too_large`。
+        没有头部特写时从图层里取一张，标出了圆的小图标自动缩小。不会覆盖已有的角色。只有主人能用；Bot 用 `import_character`。
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: { type: string, format: binary }
+      responses:
+        '200':
+          description: 存好的角色
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CharacterInfo' }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/characters/{id}:
     parameters:
       - { $ref: '#/components/parameters/CharacterIdPath' }
