@@ -1,10 +1,10 @@
 # 输入框：发送、引导与排队
 
-发送键的两种模式，回合进行中如何引导、排队、中断或旁问，输入前缀、引用、附件、消息预测与提示缓存读数。
+发送键的两种模式，回合进行中如何旁问、引导、排队或中断，输入前缀、引用、附件、消息预测与提示缓存读数。
 
 在线版（带截图）：https://docs.oryn.best/guide/threads/composer/
 
-线程页底部的输入框不只是发消息：Agent 正在工作时，你可以插话引导当前回合、排队等它做完、中断后改发新消息，或者只在旁边问一句；以特定前缀开头的输入会直接执行命令。本页按要做的事说明这些操作，完整的按键表见[键盘快捷键](skill://oryn-docs/reference/ui/shortcuts.md)，斜杠命令见[斜杠命令与输入前缀](skill://oryn-docs/reference/ui/slash-commands.md)。
+线程页底部的输入框不只是发消息：Agent 正在工作时，你可以在旁边问一句、引导当前回合、排队等它做完，或者中断后改发新消息；以特定前缀开头的输入会直接执行命令。本页按要做的事说明这些操作，完整的按键表见[键盘快捷键](skill://oryn-docs/reference/ui/shortcuts.md)，斜杠命令见[斜杠命令与输入前缀](skill://oryn-docs/reference/ui/slash-commands.md)。
 
 ## 手机上的输入框
 
@@ -24,21 +24,23 @@
 | <kbd>Enter</kbd> 发送（默认） | <kbd>Enter</kbd> | <kbd>Shift</kbd>+<kbd>Enter</kbd> |
 | <kbd>Ctrl/⌘</kbd>+<kbd>Enter</kbd> 发送 | <kbd>Ctrl/⌘</kbd>+<kbd>Enter</kbd> | <kbd>Enter</kbd>、<kbd>Shift</kbd>+<kbd>Enter</kbd>、<kbd>Alt</kbd>+<kbd>Enter</kbd> |
 
-## 在回合进行中引导、排队或中断
+## 在回合进行中旁问、引导、排队或中断
 
-Agent 正在工作时，直接发送就是引导：消息插入当前回合，它这一轮就能看到。另外两种用按键：
+Agent 正在工作时，直接发送就是旁问：先在旁边回答，不打断主任务，会多一次模型请求。问问题、提要求都可以，要不要转给主任务由模型判断。
+
+旁问的回答显示在对话里的「旁问」卡片上。如果你说的是要主任务照做的事，Agent 会把它转给主任务，卡片写「已转给主任务」；没有转的写「没有转给主任务」，点「改成引导」就把原话发给主任务。没答完主任务就结束的，原话会作为普通消息发给主任务；你停止了 Agent 或环境中断的，文字放回输入框。旁问的回答不进主任务的上下文，也不出现在分享和导出里。
+
+只想问、肯定不要转给主任务的，用 `/btw 问题` 或以 `?` 开头：同样在旁边回答，但不会转给主任务。
+
+带附件、引用了密钥、在回答 Agent 提问时，消息按引导发：直接插入当前回合，主任务这一轮就看到。改过写作块草稿后发的第一条也按引导发，好让主任务看到改稿。全局助手、Bot 和 Space 的协调对话没有这种旁问，工作时发消息仍是引导。
 
 | 动作 | 含义 | <kbd>Enter</kbd> 发送模式 | <kbd>Ctrl/⌘</kbd>+<kbd>Enter</kbd> 发送模式 |
 |---|---|---|---|
-| 引导 | 把消息插入当前回合 | <kbd>Enter</kbd> | <kbd>Ctrl/⌘</kbd>+<kbd>Enter</kbd> |
+| 旁问 | 先在旁边回答，是要求才转给主任务 | <kbd>Enter</kbd> | <kbd>Ctrl/⌘</kbd>+<kbd>Enter</kbd> |
 | 排队 | 回合结束后再发送 | <kbd>Ctrl/⌘</kbd>+<kbd>Enter</kbd> | <kbd>Ctrl/⌘</kbd>+<kbd>Shift</kbd>+<kbd>Enter</kbd> |
 | 中断并发送 | 中止当前回合，立即发这条消息 | <kbd>Alt</kbd>+<kbd>Enter</kbd> | <kbd>Ctrl/⌘</kbd>+<kbd>Alt</kbd>+<kbd>Enter</kbd> |
 
-手机上排队，用 `/queue 消息` 或 `-> 消息`。手机上要中断并马上处理，先点停止，再点发送。
-
-只想问一句、不打断它，用 `/btw 问题` 或以 `?` 开头：在旁边回答，不进主线上下文。
-
-0.5.0 里工作时直接发的消息默认是旁问，留下的「旁问」卡片照常显示。写着「没有转给主任务」的，点「改成引导」就把原话发给主任务。
+手机上排队，用 `/queue 消息` 或 `-> 消息`。手机上要中断并马上处理，先点停止，等它停下再点发送。
 
 只想停下 Agent、不发新消息时，连按两次 <kbd>Esc</kbd>（间隔不超过 500 毫秒）中断回合。空闲时连按两次 <kbd>Esc</kbd> 是回退，见[回退、分叉与会话树](skill://oryn-docs/guide/threads/rewind-fork.md)。
 
@@ -63,7 +65,7 @@ Agent 正在工作时，直接发送就是引导：消息插入当前回合，�
 
 ## 引用回复
 
-在 Agent 的回复里选中一段文字，选「引用回复」，这段文字以 Markdown 引用块随你的下一条消息发出；回合进行中会自动作为引导发出。有选区时转录暂停自动贴底，流式输出不会把选区冲走。更多选区动作见[选区动作与右键菜单](skill://oryn-docs/guide/threads/selection-actions.md)。
+在 Agent 的回复里选中一段文字，选「引用回复」，这段文字以 Markdown 引用块随你的下一条消息发出。有选区时转录暂停自动贴底，流式输出不会把选区冲走。更多选区动作见[选区动作与右键菜单](skill://oryn-docs/guide/threads/selection-actions.md)。
 
 ## 引用 GitHub issue 与 PR
 
