@@ -1,7 +1,7 @@
 /**
  * 真实浏览器回归用例（e2e/regress）：焦点、输入法、滚动、沙箱帧重载这些 jsdom 测不出来的行为。
  * dev:mock 的 vite + Chromium，桌面与 390×844 触屏各跑一遍；布局用例（`WEBKIT`）另在 WebKit 里跑（桌面 App、Safari 的内核）。
- * CI 在 `artifact-probe` 作业里跑。
+ * CI 在 `browser-regress` 按项目分组跑。
  *
  *   bun run test:browser                          # 全部
  *   bun run test:browser editor-jump --repeat-each=5
@@ -48,6 +48,7 @@ export default defineConfig({
 		locale: "zh-CN",
 		timezoneId: "Asia/Shanghai",
 		trace: "retain-on-failure",
+		screenshot: process.env.CI ? "only-on-failure" : "off",
 		// 没有系统 Chromium 时用 Playwright 自带的
 		launchOptions: existsSync(chromium) ? { executablePath: chromium } : {},
 	},
