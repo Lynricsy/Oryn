@@ -22,7 +22,7 @@ import type {
 	ToolDefinition,
 } from "@oh-my-pi/pi-coding-agent";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { closeSync, constants, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { type FileHandle, mkdtemp, open, rename, rm, writeFile } from "node:fs/promises";
 import { createConnection } from "node:net";
 import { homedir, tmpdir } from "node:os";
@@ -3684,12 +3684,48 @@ function registerTurnSnapshots(pi: ExtensionAPI) {
 	let pendingUser: Promise<void> | undefined;
 	let missedStart = false;
 	let tail = Promise.resolve();
+	// 每段只在放行第一个工具前换一次段号。即使 socket 没接通，前一段的收尾也不能再代表整轮。
+	let segment = "";
+	const advance = (turn: string, next: string) => {
+		segment = "";
+		if (process.env.ORYN_RUNNER === "1" || !/^[\w-]{1,128}$/.test(threadId) || !/^[\w-]{1,128}$/.test(turn)) return "";
+		const dir = join(process.env.HOME || homedir(), ".oryn", "threads", threadId, "turn-segments");
+		const file = join(dir, turn);
+		let previous = "";
+		try {
+			mkdirSync(dir, { recursive: true, mode: 0o700 });
+			try {
+				previous = readFileSync(file, "utf8");
+				unlinkSync(file);
+			} catch (err) {
+				if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+			}
+			const fd = openSync(file, "wx", 0o600);
+			try {
+				writeFileSync(fd, next);
+				fsyncSync(fd);
+			} finally { closeSync(fd); }
+			const parent = openSync(dir, "r");
+			try { fsyncSync(parent); } finally { closeSync(parent); }
+			segment = next;
+			return /^[\w-]{1,128}$/.test(previous) ? previous : "";
+		} catch {
+			// 目录只读时仍可能截短已有文件。证据写不成不拦工具，通知 orbd 另在 Git 里作废。
+			try {
+				const fd = openSync(file, constants.O_WRONLY | constants.O_TRUNC | constants.O_NOFOLLOW);
+				try { fsyncSync(fd); } finally { closeSync(fd); }
+			} catch { /* 文件不存在也不能撤 */ }
+			return "";
+		}
+	};
 	const enqueue = (turn: string, phase: "start" | "resume" | "end", missed = false) => {
-		const params = { threadId, turn, phase, token: crypto.randomUUID() };
+		const token = crypto.randomUUID();
 		const before = executions;
 		// 从入队开始计时，不能把卡在上一轮收拍后面的等待另算。
 		const deadline = AbortSignal.timeout(10_000);
 		tail = tail.then(async () => {
+			const previous = phase === "end" ? "" : advance(turn, token);
+			const params = { threadId, turn, phase, token, segment, previous };
 			let reason = "";
 			if (!missed && !deadline.aborted) {
 				try {
