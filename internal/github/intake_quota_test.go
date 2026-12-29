@@ -137,6 +137,21 @@ func TestIntakeQuotaRestartBeforeReset(t *testing.T) {
 	assert.Equal(t, "two", items[1].Body)
 }
 
+func TestIntakeOnlyQuotaHeadExpires(t *testing.T) {
+	e := newListenEnv(t)
+	e.exhaustFor(48 * time.Hour)
+	e.deliver("issue_comment", issueCommentEvent(12, true, "alice", "head"))
+	e.deliver("issue_comment", issueCommentEvent(12, true, "owner", "next"))
+	e.clock.Add(25 * time.Hour)
+	e.permBroken("")
+	e.retryDeliveries()
+	require.Len(t, e.n.posts, 1)
+	assert.Contains(t, e.n.posts[0], "@alice「head」")
+	items := eventOf(t, e.flushed()).Items
+	require.Len(t, items, 1)
+	assert.Equal(t, "next", items[0].Body)
+}
+
 func TestIntakeQuotaBounds(t *testing.T) {
 	e := newListenEnv(t)
 	e.exhaustFor(48 * time.Hour)
