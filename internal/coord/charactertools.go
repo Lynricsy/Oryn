@@ -294,7 +294,7 @@ func (s *Service) importCharacter(ctx context.Context, c toolCtx) (threads.HostT
 	if err := s.libraryReady(); err != nil {
 		return none, err
 	}
-	orb, err := s.conversationOrb(ctx, c.ThreadID)
+	rc, err := s.openReadable(ctx, c.ThreadID, strings.TrimSpace(a.Path))
 	if err != nil {
 		return none, err
 	}
