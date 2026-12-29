@@ -592,10 +592,12 @@ func ToolDefs(o ToolSet) []apigen.OmpFrame {
 		}, "threadId"),
 		tool(ToolCreateThread, "Start a new work thread with a complete, self-contained prompt. You get a report when it finishes, fails or needs input.", createProps, "prompt"),
 		tool(ToolSendMessage, sendDesc, sendProps, sendRequired...),
-		tool(ToolArchiveThread, "Archive a work thread whose work is done.", obj{
-			"threadId": str("Thread id (T-…)."),
-			"outcome":  enum(`"shipped" if the work was delivered, else "archived" (default).`, "shipped", "archived"),
-		}, "threadId"),
+		tool(ToolArchiveThread, "Archive finished work threads. Pass either threadId or threadIds. Archiving does not stop a running turn or answer a pending question.", obj{
+			"threadId": str("One work thread (T-…)."),
+			"threadIds": obj{"type": "array", "items": obj{"type": "string"}, "minItems": 1, "maxItems": maxSendThreads,
+				"description": fmt.Sprintf("Up to %d thread ids. Check each result: archived, shipped or an error with its reason. Duplicates count once.", maxSendThreads)},
+			"outcome": enum(`For all targets: "shipped" if the work was delivered, else "archived" (default).`, "shipped", "archived"),
+		}),
 		tool(ToolSetSchedule, scheduleDesc, scheduleProps, "action"),
 		tool(ToolListSchedules, "List schedules.", obj{"scope": scope}),
 		tool(ToolListProjects, "List projects.", listProjectsProps),

@@ -275,22 +275,11 @@ func said(done bool, text string) []string {
 	return []string{text}
 }
 
-// tagBlocks 是要整段去掉的注入标签块（omp 的系统提醒、子任务结果、技能正文等）。
-var tagBlocks = func() *regexp.Regexp {
-	names := []string{"system-reminder", "system-notice", "system-interrupt", "advisory", "task-result", "skill", "system"}
-	alts := make([]string, len(names))
-	for i, n := range names {
-		alts[i] = `<` + n + `(?:\s[^>]*)?>.*?</` + n + `\s*>`
-	}
-	return regexp.MustCompile(`(?s)` + strings.Join(alts, "|"))
-}()
-
 var blankRuns = regexp.MustCompile(`\n[ \t]*\n(?:[ \t]*\n)+`)
 
 // stripTags 去掉注入标签块，并把因此留下的连续空行压成一行空行。
 func stripTags(s string) string {
-	s = tagBlocks.ReplaceAllString(s, "")
-	return blankRuns.ReplaceAllString(s, "\n\n")
+	return blankRuns.ReplaceAllString(transcript.WithoutInjections(s), "\n\n")
 }
 
 // cleanText 依次脱敏、省略长代码块、去首尾空白，再截断到 limit 个字符。

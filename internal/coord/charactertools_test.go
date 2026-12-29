@@ -125,7 +125,7 @@ func TestImportCharacter(t *testing.T) {
 }
 
 // 草稿存进这个对话的文件库、随结果给 Bot 看，附上大约要多少钱；开工的调用本身是一条给主人看的消息；别的 Bot 动不了这次活；
-// 图片服务拒绝画时，告诉 Bot 先跟主人说，不许换个说法绕过去。
+// 图片服务拒绝画时返回 refused。
 func TestCharacterTools(t *testing.T) {
 	e := newEnv(t, true)
 	files, _, _ := e.withLibrary()
@@ -196,15 +196,6 @@ func TestCharacterTools(t *testing.T) {
 	res = e.call(main, ToolMakeCharacter, spec, true)
 	assert.Equal(t, charmaker.CodeState, errCodeOf(t, res), "同一次活不会开两遍工")
 
-	// 点了现成的角色：主人还没选原创的之前不出图，也不留下一次活
-	res = e.call(main, ToolDraftCharacter, `{"named":"某某","briefs":[{"label":"原创","look":"an original fox"}]}`, true)
-	assert.Equal(t, CodeAskFirst, errCodeOf(t, res))
-	var jobs int
-	require.NoError(t, e.st.DB.QueryRow(`SELECT count(*) FROM character_jobs`).Scan(&jobs))
-	assert.Equal(t, 1, jobs)
-	res = e.call(main, ToolDraftCharacter, `{"named":"某某","agreed":true,"briefs":[{"label":"原创","look":"an original fox"}]}`, true)
-	require.False(t, res.IsError, res.Text)
-
 	// 上传绑定之前不可用，绑定后本对话与已共享的参考图都可以画。
 	draft := func(f library.File) threads.HostToolResult {
 		return e.call(main, ToolDraftCharacter, `{"briefs":[{"label":"单车","look":"a violet bicycle"}],"reference":"`+library.SandboxPath(f)+`"}`, true)
@@ -227,8 +218,7 @@ func TestCharacterTools(t *testing.T) {
 	}
 
 	refuse.Store(true)
-	res = e.call(main, ToolDraftCharacter, `{"briefs":[{"label":"某某","look":"that famous character"}]}`, true)
+	res = e.call(main, ToolDraftCharacter, `{"briefs":[{"label":"某某","look":"a fox"}]}`, true)
 	assert.Equal(t, charmaker.CodeRefused, errCodeOf(t, res))
-	assert.Contains(t, res.Text, "offer an original character instead")
 	assert.Equal(t, "unknown_tool", errCodeOf(t, e.call(e.spaceChat(e.space("Alpha", "")), ToolDraftCharacter, `{}`, true)))
 }

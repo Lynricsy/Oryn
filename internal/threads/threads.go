@@ -673,6 +673,11 @@ func (s *Service) insertThread(ctx context.Context, row db.CreateThreadParams, l
 			if err := q.CopyThreadExclusion(ctx, db.CopyThreadExclusionParams{Source: *row.ParentThreadID, Fork: row.ID}); err != nil {
 				return err
 			}
+			if err := q.InheritOwnerMemoryBoundary(ctx, db.InheritOwnerMemoryBoundaryParams{
+				Source: *row.ParentThreadID, Fork: row.ID, Now: row.CreatedAt,
+			}); err != nil {
+				return err
+			}
 		}
 		if extra != nil {
 			if err := extra(q); err != nil {
