@@ -232,6 +232,47 @@ func (s *Service) accessRestored(repoID int64, cause doubt) {
 	}
 }
 
+// tellDelayed 同一线程可能关联多个 PR；仍在等读库恢复的键共用一次提醒。发通知时不持有 outboxMu。
+func (s *Service) tellDelayed(ctx context.Context, k outboxKey, repo string, rows []db.GithubOutbox) {
+	if s.n == nil {
+		return
+	}
+	s.outboxMu.Lock()
+	b := s.outboxRetry[k]
+	if b.readNotified {
+		s.outboxMu.Unlock()
+		return
+	}
+	told := false
+	for key, other := range s.outboxRetry {
+		if key.threadID == k.threadID && other.readNotified {
+			told = true
+			break
+		}
+	}
+	b.readNotified = true
+	s.outboxRetry[k] = b
+	s.outboxMu.Unlock()
+	if told {
+		return
+	}
+	items := make([]outboxItem, min(len(rows), quotedPerNotice))
+	for i := range items {
+		_ = json.Unmarshal([]byte(rows[i].Item), &items[i])
+	}
+	zh, en := quoteItems(items)
+	body := s.st.OwnerText(ctx,
+		fmt.Sprintf("%s#%d 有 %d 条还没送到：%s。暂时读不到本地数据，会继续重试。急事请到 GitHub 查看。", repo, k.number, len(rows), zh),
+		fmt.Sprintf("%d item(s) on %s#%d delayed: %s. Local data is unavailable. We'll keep retrying. Check GitHub for urgent updates.", len(rows), repo, k.number, en))
+	if err := s.n.PostThread(ctx, k.threadID, "error", body); err != nil {
+		slog.Warn("github: 发送回流延迟通知失败", "thread", k.threadID, "err", err)
+		s.outboxMu.Lock()
+		b.readNotified = false
+		s.outboxRetry[k] = b
+		s.outboxMu.Unlock()
+	}
+}
+
 // tellExpired 告诉主人哪些评论一直没送进线程、不再重试；每条都写出来，多的分几条通知。
 func (s *Service) tellExpired(ctx context.Context, k outboxKey, repo string, rows []db.GithubOutbox) {
 	items := make([]outboxItem, len(rows))

@@ -635,6 +635,13 @@ func (s *Service) flushKey(ctx context.Context, k outboxKey, now time.Time) {
 			slog.Info("github: 没查到评论作者的权限，稍后重试", "thread", k.threadID, "err", err)
 			if at, ok := s.quotaReset(err); ok {
 				s.waitQuota(k, retry, at)
+			} else if len(rows) != 0 && intakeReadFailed(err) {
+				// 本地读库失败不消耗 GitHub 权限查询的次数，也不能把整批降为外部。
+				retry.readFailures++
+				s.retryOutbox(k, retry, retry.readFailures)
+				if retry.readFailures >= maxDeliveryAttempts {
+					s.tellDelayed(ctx, k, repo, rows)
+				}
 			} else {
 				retry.unverified++
 				s.retryOutbox(k, retry, retry.unverified)
@@ -642,6 +649,12 @@ func (s *Service) flushKey(ctx context.Context, k outboxKey, now time.Time) {
 		}
 		s.releaseOutbox(sent)
 		return
+	}
+	if retry.readFailures != 0 {
+		retry.readFailures, retry.readNotified = 0, false
+		s.outboxMu.Lock()
+		delete(s.outboxRetry, k)
+		s.outboxMu.Unlock()
 	}
 	retry.unverified = 0
 	if len(held) > 0 {
@@ -728,6 +741,8 @@ func (s *Service) undelivered(k outboxKey, repo string, rows []db.GithubOutbox, 
 type outboxBackoff struct {
 	at                   time.Time
 	unverified, rejected int  // 没查到作者权限、线程拒收
+	readFailures         int  // 复核前本地读库失败
+	readNotified         bool // 本次读库故障已经提醒过
 	quota                bool // 在等 GitHub 额度恢复
 }
 
@@ -765,7 +780,9 @@ func (s *Service) setBackoff(k outboxKey, b outboxBackoff) {
 func (s *Service) retryRejected(match func(outboxKey) bool) {
 	s.outboxMu.Lock()
 	defer s.outboxMu.Unlock()
-	maps.DeleteFunc(s.outboxRetry, func(k outboxKey, b outboxBackoff) bool { return b.unverified == 0 && !b.quota && match(k) })
+	maps.DeleteFunc(s.outboxRetry, func(k outboxKey, b outboxBackoff) bool {
+		return b.unverified == 0 && b.readFailures == 0 && !b.quota && match(k)
+	})
 }
 
 // ciVerdict 是 CI 回流行在投递前的对账结论。
