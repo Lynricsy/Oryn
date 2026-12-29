@@ -169,55 +169,169 @@ jobs:
       - run: go test -v -timeout 5m ./internal/procgroup ./internal/runnerpath ./internal/orbsock ./cmd/orbd
       - run: go test -v -timeout 5m ./internal/orbdrt -run "TestRunner|TestCoreFetch"
 
-  # Artifact 帧与发布页运行在不透明源里：CSP 的自身源在 WebKit 与 Chromium 里行为不同，服务端单测看不出来。
-  # 用真浏览器打开 Go 测试起的帧服务，断言查看器读到入口文件、页面 fetch 与同帧图片都成功（Safari / macOS / iOS App 同 WebKit）。
-  # 与 go job 并行：它只用到 internal/artifacts 的探针服务与 make web 的产物
-  artifact-probe:
+  # probe = go 或 web。把原 web 作业的构建单独跑一次，两个 Go 探针都嵌入同一份 dist。
+  web-build:
     needs: changes
     if: needs.changes.outputs.probe == 'true'
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     permissions:
       contents: read
+    outputs:
+      artifact: ${{ steps.dist.outputs.artifact-id }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - &setup-bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: web/package.json
+      - &install-web
+        working-directory: web
+        run: bun install --frozen-lockfile
+      - working-directory: web
+        run: bun run build
+        env:
+          NODE_OPTIONS: --max-old-space-size=6144
+      # 单独重跑探针时仍取构建那次的产物，不按当前 run_attempt 猜名字。
+      - id: dist
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: probe-web-${{ github.run_attempt }}
+          path: web/dist/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 30
+
+  browser-probe:
+    needs: web-build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 70
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suite: artifact
+            browsers: webkit chromium
+          - suite: web-csp
+            browsers: chromium
+    name: browser-probe (${{ matrix.suite }})
+    steps:
+      - *checkout
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - *setup-bun
+      - *install-web
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          bun-version-file: web/package.json
-      - name: 构建嵌入的 Web 产物（查看器与页面运行时）
-        run: make web
-        env:
-          NODE_OPTIONS: --max-old-space-size=6144
-      - name: 安装 Playwright 浏览器（WebKit、Chromium）
+          artifact-ids: ${{ needs.web-build.outputs.artifact }}
+          path: internal/webui/dist
+          merge-multiple: true
+      - &playwright-version
+        id: playwright
         working-directory: web
-        run: bunx playwright install --with-deps webkit chromium
+        run: bun -p '"version=" + require("playwright-core/package.json").version' >> "$GITHUB_OUTPUT"
+      - &install-deps
+        name: 安装 Playwright 系统依赖
+        timeout-minutes: 15
+        working-directory: web
+        run: bunx playwright install-deps ${{ matrix.browsers }}
+      - &browser-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}-${{ matrix.browsers }}
+      # 命中也让 Playwright 核对版本，缺失的浏览器按需补齐。
+      - &install-browsers
+        name: 安装 Playwright 浏览器
+        timeout-minutes: 15
+        working-directory: web
+        run: bunx playwright install ${{ matrix.browsers }}
+      # 不透明源里的帧与发布页：WebKit 和 Chromium 对 CSP 'self' 的处理不同。
       - name: Artifact 真浏览器探针
+        if: matrix.suite == 'artifact'
         working-directory: web
         run: bun run probe:artifact-browser
-      # 内容搜索在 orb 里调 rg（orb 镜像自带）
       - name: 安装 ripgrep
+        if: matrix.suite == 'web-csp'
+        timeout-minutes: 15
         run: rg --version || (sudo apt-get update && sudo apt-get install -y ripgrep)
-      # 网页跑在真实 orynd 上（真实 CSP、假 agent）：标注等功能可用，且全程没有 CSP 违规。dev:mock 与 jsdom 测不出这类问题
       - name: 网页真实 CSP 探针
+        if: matrix.suite == 'web-csp'
         working-directory: web
+        env:
+          WEB_CSP_PROBE_SHOTS: test-results/web-csp
         run: bun run probe:web-csp
-      # 焦点、输入法、滚动、沙箱帧重载这些 jsdom 测不出来的行为（dev:mock，不重试）；限高布局的用例另跑 WebKit
-      - name: 网页浏览器回归用例
-        working-directory: web
-        run: bun run test:browser
-      # 不重试，偶发失败要能事后看：失败用例的 trace（操作、网络、页面快照）留 14 天，用 `npx playwright show-trace` 打开
-      - name: 上传失败用例的 trace
+      - name: 上传探针失败截图
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: browser-traces-${{ github.run_attempt }}
+          name: probe-shots-${{ matrix.suite }}-${{ github.run_attempt }}
+          path: |
+            .dev/m31-office/probe/*.png
+            web/test-results/web-csp/*.png
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # 回归只依赖 dev:mock，不等构建。WebKit 的触屏组较短，和桌面一起跑。
+  browser-regress:
+    needs: changes
+    if: needs.changes.outputs.probe == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    name: browser-regress (${{ matrix.projects }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - projects: desktop
+            browsers: chromium
+          - projects: touch
+            browsers: chromium
+          - projects: webkit-desktop webkit-touch
+            browsers: webkit
+    steps:
+      - *checkout
+      - *setup-bun
+      - *install-web
+      - *playwright-version
+      - *install-deps
+      - *browser-cache
+      - *install-browsers
+      - working-directory: web
+        run: bun run test:browser --project ${{ matrix.projects }}
+      - name: 上传失败用例的 trace 和截图
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: browser-traces-${{ matrix.projects }}-${{ github.run_attempt }}
           path: web/test-results/
           if-no-files-found: ignore
           retention-days: 14
+
+  # 只有路径明确不相关才跳过。上游失败、取消、超时或意外跳过都不能算通过。
+  artifact-probe:
+    needs: [changes, web-build, browser-probe, browser-regress]
+    if: always() && needs.changes.outputs.probe != 'false'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: 核对构建、探针和回归结果
+        if: always()
+        env:
+          PASSED: >-
+            ${{ needs.changes.result == 'success' && needs.changes.outputs.probe == 'true' &&
+                needs.web-build.result == 'success' && needs.browser-probe.result == 'success' &&
+                needs.browser-regress.result == 'success' }}
+        run: test "$PASSED" = true
 
   web:
     needs: changes
@@ -241,9 +355,6 @@ jobs:
           # `tsc` 实测用到 3.6–3.8 GB，接近 Node 默认约 4 GB 的堆上限（同 mobile.yml、desktop.yml）
           NODE_OPTIONS: --max-old-space-size=6144
       - run: bun run test
-      - run: bun run build
-        env:
-          NODE_OPTIONS: --max-old-space-size=6144
 
   desktop:
     needs: changes
