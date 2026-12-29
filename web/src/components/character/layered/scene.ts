@@ -30,7 +30,7 @@ const RAD = Math.PI / 180;
 const CX = STAGE.width / 2;
 const DESK = STAGE.table;
 const PETALS = 30;
-/** 换手时平时那只手臂最多转多少度。 */
+/** 换手时把角度分给两张图，桌面那张只轻摆，不在半路撞上限幅停住。 */
 const REST_TURN = 8;
 const { cos, sin } = Math;
 const clamp = (v: number, a = 0, b = 1) => Math.min(b, Math.max(a, v));
@@ -169,27 +169,26 @@ export function paintScene(puppet: Puppet, paint: Paint): void {
 			parts[`arm${side}:${pose}`]?.angle ??
 			parts[`arm${side}:rest`]?.angle ??
 			0;
-		const full =
-			!changing || parts[`arms:${was}`] || parts[`arms:${now}`]
-				? 0
-				: (angleOf(now) - angleOf(was)) *
-					0.5 *
-					(shown === was ? done : done - 1);
+		const paired = parts[`arms:${was}`] || parts[`arms:${now}`];
+		const turn = changing && !paired ? (angleOf(now) - angleOf(was)) * 0.5 : 0;
 		// 没画过的姿势退回平时那只
 		const id = parts[`arm${side}:${shown}`]
 			? `arm${side}:${shown}`
 			: `arm${side}:rest`;
-		// 平时那只伸到台面以下，转多了会把下面不给看的部分翻上来
-		const swing = id.endsWith(":rest")
-			? clamp(full, -REST_TURN, REST_TURN)
-			: full;
-		return { shown, away, swing, id };
+		const arc = id.endsWith(":rest")
+			? clamp(turn, -REST_TURN, REST_TURN)
+			: turn;
+		const swing = arc * (shown === was ? away : -away);
+		const swap =
+			changing && (was === "rest" || now === "rest") ? away : undefined;
+		return { shown, away, swing, id, swap };
 	};
 	/** 单只手臂绕肩转、带着手走。 */
 	const armWarp = (
 		side: "L" | "R",
 		id: string,
 		swing: number,
+		swap: number | undefined,
 		free = false,
 	): Warp | null => {
 		const part = parts[id];
@@ -197,6 +196,8 @@ export function paintScene(puppet: Puppet, paint: Paint): void {
 		const resting = id.endsWith(":rest");
 		const shoulder = part.pivot;
 		const wrist = part.tip ?? shoulder;
+		const deskHand =
+			!resting && swap ? parts[`arm${side}:rest`]?.tip : undefined;
 		const dx = wrist[0] - shoulder[0];
 		const dy = wrist[1] - shoulder[1];
 		const length2 = dx * dx + dy * dy || 1;
@@ -222,17 +223,26 @@ export function paintScene(puppet: Puppet, paint: Paint): void {
 			const loose = resting && !free ? clamp((DESK - y) / 20) : 1;
 			x += slideX * along * (resting ? 0.4 + 0.6 * loose : 1);
 			y += slideY * along * loose;
-			return body(x, y, resting ? 1 - along * 0.92 : 1);
+			// 换图前后把举起的手往桌边带，大半行程平移，余下的等比收拢。
+			// 不能按沿手臂的距离拉扯，托腮时网格会翻折。
+			if (deskHand && swap) {
+				x += ((deskHand[0] - wrist[0]) * 0.65 + (deskHand[0] - x) * 0.3) * swap;
+				y += ((deskHand[1] - wrist[1]) * 0.65 + (deskHand[1] - y) * 0.3) * swap;
+			}
+			const at = body(x, y, resting ? 1 - along * 0.92 : 1);
+			// 平时袖口在桌下是沿边缘延展的像素。换手期间连同跳跃一起约束，
+			// 让桌沿上下两个网格点插值后，原来在桌下的部分仍在桌下。
+			return resting && swap !== undefined && at[1] < y0 ? [at[0], y0] : at;
 		};
 	};
 	const arms = (front: boolean) => {
 		for (const side of ["L", "R"] as const) {
-			const { shown, away, swing, id } = posture(side);
+			const { shown, away, swing, id, swap } = posture(side);
 			if (parts[`arms:${shown}`]) {
 				if (side === "L") bothArms(shown, front, away);
 				continue;
 			}
-			const move = armWarp(side, id, swing);
+			const move = armWarp(side, id, swing, swap);
 			if (!move) continue;
 			const resting = id.endsWith(":rest");
 			const forward = !!parts[id]?.front;
@@ -250,7 +260,9 @@ export function paintScene(puppet: Puppet, paint: Paint): void {
 			if (resting && parts[hand]) {
 				if (!front) paint(id, move, opacity);
 				if (front === ahead) {
-					const lift = independent ? armWarp(side, id, swing, true) : move;
+					const lift = independent
+						? armWarp(side, id, swing, swap, true)
+						: move;
 					if (lift) paint(hand, lift, { free: true, ...opacity });
 				}
 			} else if (front === ahead) paint(id, move, opacity);
@@ -387,11 +399,11 @@ export function paintScene(puppet: Puppet, paint: Paint): void {
 	/** 纸飞机：先捏在举起的手里，扔出去越飞越远。 */
 	const plane = () => {
 		const fly = v("plane");
-		const { shown, swing, id } = posture("R");
+		const { shown, swing, id, swap } = posture("R");
 		// 手举起来了才有飞机；没画过举手的，从平时那只手里飞出去
 		if (fly < 0 || fly >= 1 || shown !== "wave") return;
 		const tip = parts[id]?.tip ?? parts[id]?.pivot;
-		const move = armWarp("R", id, swing);
+		const move = armWarp("R", id, swing, swap);
 		if (!tip || !move) return;
 		const out = 1 - (1 - fly) ** 2;
 		const [hx, hy] = move(tip[0], tip[1]);
