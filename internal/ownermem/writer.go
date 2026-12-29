@@ -130,10 +130,11 @@ func (s *Service) Run(ctx context.Context) {
 }
 
 // Scan 执行一轮：先遗忘已删除或已排除来源的 document，再写入到期的来源。返回本轮写入成功的来源数。
-// 助手记忆未运行时什么也不做。
+// 未开启助手记忆时只补本地遗忘界限，不访问记忆服务。
 func (s *Service) Scan(ctx context.Context) (int, error) {
+	backfillErr := s.BackfillForgottenIDs(ctx)
 	if !s.Enabled(ctx) {
-		return 0, nil
+		return 0, backfillErr
 	}
 	st, err := s.loadSettings(ctx)
 	if err != nil {
@@ -178,7 +179,7 @@ func (s *Service) Scan(ctx context.Context) (int, error) {
 		}
 		slog.Warn("助手记忆写入来源失败", "thread", row.ID, "err", err)
 	}
-	return done, nil
+	return done, backfillErr
 }
 
 // markFailed 记录失败并按次数退避。
@@ -239,7 +240,7 @@ func (s *Service) retainThread(ctx context.Context, b *memory.Bank, threadID str
 	}
 	redact := s.redact(ctx)
 	head := headContext(meta, redact)
-	p, err := readProgress(src.Progress)
+	p, err := s.progressWithIDs(ctx, src)
 	if err != nil {
 		return err
 	}
@@ -355,7 +356,7 @@ type progress struct {
 	Forgot    int64  `json:"forgot,omitempty"`
 	CleanFrom int64  `json:"clean_from"` // 从这个 seq 起去掉普通消息末尾的附件与改稿块
 	// 重发时 seq 可能重排；副本只沿用条目 id，不沿用 seq。继承来的遗忘不能由副本解除。
-	ForgotIDs map[string]bool `json:"forgot_ids,omitempty"`
+	ForgotIDs map[string]bool `json:"forgot_ids,omitzero"` // nil 才需要补；空对象表示已查过、没有条目
 	Inherited map[string]bool `json:"inherited,omitempty"`
 	Restore   bool            `json:"restore,omitempty"`
 }
@@ -426,13 +427,18 @@ func (p progress) advance(rev int64, head string, branch []transcript.Entry, nex
 }
 
 func (s *Service) storeProgress(ctx context.Context, threadID string, p progress) error {
+	return s.storeProgressAt(ctx, threadID, p, s.cfg.Now().UnixMilli())
+}
+
+// 升级仅补标识，沿用原时间，避免把旧来源排到列表前面。
+func (s *Service) storeProgressAt(ctx context.Context, threadID string, p progress, updatedAt int64) error {
 	b, err := json.Marshal(p)
 	if err != nil {
 		return err
 	}
 	raw := string(b)
 	return s.cfg.Q.SetOwnerMemorySourceProgress(ctx, db.SetOwnerMemorySourceProgressParams{
-		ThreadID: threadID, Progress: &raw, Now: s.cfg.Now().UnixMilli(),
+		ThreadID: threadID, Progress: &raw, Now: updatedAt,
 	})
 }
 
@@ -687,7 +693,7 @@ func (s *Service) forgetSource(ctx context.Context, b *memory.Bank, threadID str
 	if err != nil {
 		return out, err
 	}
-	p, err := readProgress(src.Progress)
+	p, err := s.progressWithIDs(ctx, src)
 	if err != nil {
 		return out, err
 	}

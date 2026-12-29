@@ -3,6 +3,7 @@ package ownermem_test
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -122,6 +123,110 @@ func TestForgottenEntryRenumbered(t *testing.T) {
 	got, err := e.svc.Remember(ctx, "x", q, &q)
 	require.NoError(t, err)
 	assert.Equal(t, apigen.OwnerMemoryExplicitPending, got.Status)
+}
+
+func TestLegacyForgottenEntryRenumberedDuringExclusion(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t, true)
+	e.enable(t)
+	e.thread(t, "x", "assistant", "idle", 0, time.Hour)
+	c := chain{e: e}
+	quote := "记住旧话"
+	c.say(t, "user", quote)
+	c.say(t, "assistant", "旧答复")
+	c.say(t, "user", "水位后的新话")
+	e.exec(t, `INSERT INTO owner_memory_sources(thread_id,kind,created_at,updated_at,progress) VALUES ('x','conv',1,1,'{"forgot":3}')`)
+	_, err := e.svc.PutExclusion(ctx, apigen.OwnerMemoryExclusionThread, "x")
+	require.NoError(t, err)
+
+	// 模拟重发：条目 id 沿用，重新分配的 seq 已全部超过旧水位。
+	e.exec(t, `DELETE FROM entries WHERE thread_id = 'x'`)
+	c = chain{e: e}
+	c.say(t, "user", quote)
+	c.say(t, "assistant", "旧答复")
+	c.say(t, "user", "水位后的新话")
+	require.NoError(t, e.svc.DeleteExclusion(ctx, apigen.OwnerMemoryExclusionThread, "x", new(false)))
+	require.Equal(t, 1, c.scan(t))
+	assert.Equal(t, "主人：水位后的新话", e.retainedText(0))
+	got, err := e.svc.Remember(ctx, "x", quote, &quote)
+	require.NoError(t, err)
+	assert.Equal(t, apigen.OwnerMemoryExplicitPending, got.Status)
+}
+
+func TestLegacyForgottenBeforeReplay(t *testing.T) {
+	ctx := context.Background()
+	for _, stage := range []string{"启动", "关闭时启动", "写入", "核对原话"} {
+		t.Run(stage, func(t *testing.T) {
+			e := newEnv(t, true)
+			if stage != "关闭时启动" {
+				e.enable(t)
+			}
+			if stage == "写入" || stage == "核对原话" {
+				require.Zero(t, e.scan(t)) // 首次扫描结束后才遇到旧进度
+			}
+			e.thread(t, "x", "assistant", "idle", 0, time.Hour)
+			c := chain{e: e}
+			q := "记住旧要求"
+			c.skill(t, "技能正文", q)
+			e.exec(t, `INSERT INTO owner_memory_sources(thread_id,kind,created_at,updated_at,progress) VALUES ('x','conv',1,1,'{"forgot":2}')`)
+			checkQuote := func() {
+				t.Helper()
+				got, err := e.svc.Remember(ctx, "x", q, &q)
+				require.NoError(t, err)
+				assert.Equal(t, apigen.OwnerMemoryExplicitPending, got.Status)
+			}
+			switch stage {
+			case "核对原话":
+				checkQuote()
+			case "写入":
+				require.Equal(t, 1, e.scan(t))
+			default:
+				e.exec(t, `UPDATE owner_memory_sources SET last_message_at = (SELECT last_message_at FROM threads WHERE id = 'x')`)
+				require.Zero(t, e.scan(t)) // 还没到期的来源也要补
+			}
+			require.Zero(t, e.retainCount())
+			e.exec(t, `DELETE FROM entries WHERE thread_id = 'x'`)
+			c = chain{e: e}
+			c.skill(t, "技能正文", q)
+			if stage == "关闭时启动" {
+				e.enable(t)
+			}
+			c.say(t, "user", "升级后新话")
+			require.Equal(t, 1, c.scan(t))
+			assert.Equal(t, "主人：升级后新话", e.retainedText(0))
+			checkQuote()
+		})
+	}
+}
+
+func TestLegacyForgottenResumeAfterFailure(t *testing.T) {
+	var cfg ownermem.Config
+	e := newEnv(t, true, func(c *ownermem.Config) { cfg = *c })
+	// 跨过一页，在第二页模拟写失败；第一批不能回滚，失败的来源下次仍要补。
+	for i := range 22 {
+		id := fmt.Sprintf("t%02d", i)
+		e.thread(t, id, "assistant", "idle", 1, time.Hour)
+		e.exec(t, `INSERT INTO owner_memory_sources(thread_id,kind,created_at,updated_at,progress) VALUES (?,'conv',1,1,'{"forgot":3}')`, id)
+	}
+	e.exec(t, `CREATE TRIGGER fail_once BEFORE UPDATE OF progress ON owner_memory_sources
+		WHEN NEW.thread_id = 't20' BEGIN SELECT RAISE(FAIL, '中断补齐'); END`)
+	_, err := e.svc.Scan(context.Background())
+	require.ErrorContains(t, err, "中断补齐")
+	e.exec(t, `DROP TRIGGER fail_once`)
+	// 成功的来源已经重排。重启后即使旧序号下什么都没有，也不能把补好的界限覆盖成空。
+	e.exec(t, `DELETE FROM entries WHERE thread_id = 't00'`)
+	e.turns(t, "t00", 0, 1)
+	e.svc = ownermem.New(cfg)
+	require.Zero(t, e.scan(t))
+	for _, id := range []string{"t00", "t20", "t21"} {
+		e.exec(t, `DELETE FROM entries WHERE thread_id = ?`, id)
+		e.turns(t, id, 0, 2)
+	}
+	e.enable(t)
+	require.Equal(t, 22, e.scan(t)+e.scan(t))
+	body := e.retainedText(0)
+	assert.NotContains(t, body, "第 0 个问题")
+	assert.Equal(t, 3, strings.Count(body, "第 1 个问题"))
 }
 
 func TestForgottenSourceSurvivesExclusion(t *testing.T) {

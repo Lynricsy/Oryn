@@ -517,6 +517,43 @@ func (q *Queries) ListExcludedOwnerMemorySources(ctx context.Context, lim int64)
 	return items, nil
 }
 
+const listLegacyOwnerMemoryWatermarks = `-- name: ListLegacyOwnerMemoryWatermarks :many
+SELECT s.thread_id FROM owner_memory_sources s
+WHERE s.thread_id > CAST(?1 AS TEXT)
+  AND CASE WHEN json_valid(s.progress) THEN
+      json_extract(s.progress, '$.forgot') > 0 AND json_extract(s.progress, '$.forgot_ids') IS NULL END
+  AND EXISTS (SELECT 1 FROM threads t WHERE t.id = s.thread_id)
+ORDER BY s.thread_id LIMIT ?2
+`
+
+type ListLegacyOwnerMemoryWatermarksParams struct {
+	AfterID string `json:"afterId"`
+	Lim     int64  `json:"lim"`
+}
+
+func (q *Queries) ListLegacyOwnerMemoryWatermarks(ctx context.Context, arg ListLegacyOwnerMemoryWatermarksParams) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listLegacyOwnerMemoryWatermarks, arg.AfterID, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var thread_id string
+		if err := rows.Scan(&thread_id); err != nil {
+			return nil, err
+		}
+		items = append(items, thread_id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listMemoryForks = `-- name: ListMemoryForks :many
 
 WITH RECURSIVE forks (id) AS (

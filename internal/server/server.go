@@ -934,6 +934,10 @@ func (s *Server) init(ctx context.Context) error {
 	s.Artifacts.SetActivityVisitors(frames.ArtifactVisitors)
 	// M17：主人记忆。写入与工具输出先用分享的密钥扫描规则与密钥库值脱敏
 	s.OwnerMemory = ownermem.New(ownermem.Config{Q: s.Store.Q, Box: box, Memory: s.Memory, Redact: s.Share.RedactText})
+	// 在宿主恢复和 orb 接受连接前，趁转录还没重发、条目还没换序号，先补旧版遗忘界限。
+	if err := s.OwnerMemory.BackfillForgottenIDs(ctx); err != nil {
+		slog.Warn("补齐助手记忆遗忘界限失败，写入循环将重试", "err", err)
+	}
 	s.Coord.SetOwnerMemory(s.OwnerMemory, s.Memory)
 	// M40：助手宿主工具意图日志的参数摘要同样先脱敏
 	s.Coord.SetRedact(s.Share.RedactText)

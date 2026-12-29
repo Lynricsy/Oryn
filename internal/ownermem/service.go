@@ -36,6 +36,8 @@ type Config struct {
 // Service 是全局助手的主人记忆。
 type Service struct {
 	cfg Config
+	// 本进程已扫完旧版遗忘水位。中断时以每个来源已落盘的条目标识为准。
+	watermarksReady atomic.Bool
 	// bankMu 串行化 bank 配置的检查与写入（配置哈希一致时只读一次库）。
 	bankMu sync.Mutex
 	// gatesMu 保护 gates：每个来源一把门，串行化同一来源的写入与遗忘（见 lockSource）

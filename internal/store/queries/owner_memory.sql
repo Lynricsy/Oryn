@@ -271,6 +271,14 @@ WHERE t.kind IN ('assistant','work') AND t.main = 0 AND t.hidden = 0 AND t.last_
 ORDER BY t.last_message_at DESC
 LIMIT @lim;
 
+-- name: ListLegacyOwnerMemoryWatermarks :many
+SELECT s.thread_id FROM owner_memory_sources s
+WHERE s.thread_id > CAST(@after_id AS TEXT)
+  AND CASE WHEN json_valid(s.progress) THEN
+      json_extract(s.progress, '$.forgot') > 0 AND json_extract(s.progress, '$.forgot_ids') IS NULL END
+  AND EXISTS (SELECT 1 FROM threads t WHERE t.id = s.thread_id)
+ORDER BY s.thread_id LIMIT @lim;
+
 -- name: ListOwnerMemoryForgetIDs :many
 SELECT entry_id FROM entries
 WHERE thread_id = @thread_id AND seq <= @last_seq AND instr(file, '/') = 0 AND type IN ('message', 'custom_message');

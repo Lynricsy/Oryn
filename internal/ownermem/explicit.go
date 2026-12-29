@@ -117,6 +117,12 @@ func (s *Service) ownerQuoted(ctx context.Context, t db.Thread, quote string) (b
 	if err != nil {
 		return false, err
 	}
+	if p.needsIDs() {
+		// 只有旧来源需要等门，拿到门后重读，不能覆盖并发遗忘或恢复。
+		if p, err = s.backfillOne(ctx, t.ID); err != nil {
+			return false, err
+		}
+	}
 	if p.Restore {
 		allowed, err := s.sourceAllowed(ctx, t)
 		if err != nil {

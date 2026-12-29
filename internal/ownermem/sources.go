@@ -77,17 +77,10 @@ func (s *Service) ForgetSource(ctx context.Context, threadID string) (apigen.Mem
 	if err != nil {
 		return out, err
 	}
-	ids, err := s.cfg.Q.ListOwnerMemoryForgetIDs(ctx, db.ListOwnerMemoryForgetIDsParams{ThreadID: threadID, LastSeq: t.LastSeq})
-	if err != nil {
+	p.Forgot, p.CleanFrom, p.Restore = t.LastSeq+1, 1, false
+	if err := s.collectForgottenIDs(ctx, threadID, &p); err != nil {
 		return out, err
 	}
-	if p.ForgotIDs == nil {
-		p.ForgotIDs = make(map[string]bool, len(ids))
-	}
-	for _, id := range ids {
-		p.ForgotIDs[id] = true
-	}
-	p.Forgot, p.CleanFrom, p.Restore = t.LastSeq+1, 1, false
 	// 先保存界限再删块，清理和重新登记之间也不能让旧话重新通过核对。
 	if err := s.storeProgress(ctx, threadID, p.advance(0, "", nil, nil)); err != nil {
 		return out, err
