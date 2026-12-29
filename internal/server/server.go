@@ -382,6 +382,9 @@ func (s *Server) init(ctx context.Context) error {
 			}
 		},
 		ThreadRetired: func(threadID string, deleted bool) {
+			if deleted && s.Host != nil {
+				s.Host.ConversationDeleted(threadID)
+			}
 			if s.Sandboxes != nil {
 				s.Sandboxes.ThreadRetired(threadID, deleted)
 			}

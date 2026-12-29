@@ -751,6 +751,7 @@ func (h *Host) recover(ctx context.Context) {
 	}
 	if validOrbID(o.ID) {
 		h.logLegacyOutputs(h.homeDir(o.ID))
+		h.pruneConversations(ctx, o.ID, "")
 	}
 	switch o.State {
 	case "ready":
@@ -838,6 +839,7 @@ func (h *Host) spawn(ctx context.Context, orbID string) error {
 	if err := prepareHome(h.homeDir(orbID), a.uid, a.gid); err != nil {
 		return err
 	}
+	h.pruneConversations(ctx, orbID, "")
 	return h.start(orbID, a)
 }
 

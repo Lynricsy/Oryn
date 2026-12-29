@@ -831,6 +831,8 @@ sudo -u oryn orynd --config /etc/oryn/orynd.yaml coordinator check   # root 部�
 
 协调宿主是 `orynd coordinator-host` 子进程，内置 orbd 运行时，不用供应端的二进制。正常重启两端同版。若混用版本，新控制面不向缺少 `conversation-output` 的旧宿主取回产物；新宿主拒绝旧控制面未指定来源对话的取回请求。
 
+**空间回收**：只有永久删除对话才清理它的 `.oryn/coordinator/homes/<对话 id>/`，包括还没入库的输出和临时文件。归档、停机、重启均不按大小或时间清理，草稿会随使用积累。删除时宿主离线或清理失败，下次控制面启动或协调宿主重新拉起时核对补删。读库失败或清单不完整时整轮保留，链接指向的配置、会话和文件库原件不随私有目录删除。
+
 ### 开发
 
 `dev/orynd.yaml` 已带 `coordinator: { omp_path: "build/core/x64/omp", dir: "/var/tmp/oryn-dev-coordinator" }`，没写 `user`：开发机以 root 运行，用的是自动的专用账号 `oryn-coord-<fnv32a("/var/tmp/oryn-dev-coordinator")>`（首次拉起协调宿主或跑 `coordinator check` 时创建）；仓库在 `/root` 下，降权账号进不去，所以目录放在外面。测试用各自的临时协调目录（后缀与 dev 不同），在 root 下真实创建专用账号并在测试结束时 `userdel`。CI 设了 `ORYN_REQUIRE_SANDBOX=1`，沙箱相关的测试在条件不满足时直接失败而不是跳过；若 GitHub runner 不满足条件，去掉这个变量（测试改为跳过），本机验收不受影响。
