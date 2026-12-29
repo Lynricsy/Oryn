@@ -89,6 +89,7 @@ type attacher struct {
 	streamed  bool   // 这条主消息已经打印过文本，换行或切换到旁问不影响去重
 	line      string // 当前未换行的输出前缀
 	btw       map[string]*btwAnswer
+	btwQueue  []*btwAnswer // 主任务行中暂存，按首次待打印的顺序刷出
 	btwSeq    int
 	questions map[string]string // 尚未收到应答的 ? 命令 id → 问题
 
@@ -190,6 +191,7 @@ func (a *attacher) run(ctx context.Context) (int, error) {
 
 // session 处理一条连接直到断开（done=false）或 attach 结束（done=true）。
 func (a *attacher) session(ctx context.Context, conn *wsConn, lines chan string) (int, bool, error) {
+	defer a.endLine()
 	a.subscribed, a.backfilled, a.streaming = false, false, false
 	sub := map[string]any{"type": "sub", "threadId": a.o.threadID, "afterSeq": a.lastSeq}
 	if a.rev != nil {
@@ -672,6 +674,9 @@ func (a *attacher) frame(raw json.RawMessage) {
 	case "agent_start":
 		a.turnSeen = true
 	case "agent_end":
+		if a.line == assistantPrefix {
+			a.endLine()
+		}
 		a.queuedCount = 0
 		// 回合内会落盘的消息都已报过提交帧：其余的不会落盘，不再等
 		clear(a.ended)
@@ -690,14 +695,14 @@ func (a *attacher) frame(raw json.RawMessage) {
 		a.streamed = false
 	case "message_update":
 		if a.streaming && f.Event != nil && f.Event.Type == "text_delta" && f.Event.Delta != "" {
-			a.writeDelta("[assistant] ", f.Event.Delta)
+			a.writeDelta(assistantPrefix, f.Event.Delta)
 			a.streamed = true
 		}
 	case "message_end":
 		if f.MessageID != "" {
 			a.ended[f.MessageID] = a.streaming && a.streamed
 		}
-		if a.line == "[assistant] " {
+		if a.line == assistantPrefix {
 			a.endLine()
 		}
 		a.streaming = false
@@ -891,6 +896,8 @@ func attachText(s string) string {
 	}, s)
 }
 
+const assistantPrefix = "[assistant] "
+
 func (a *attacher) writeDelta(prefix, text string) {
 	if a.line != prefix {
 		a.endLine()
@@ -903,6 +910,9 @@ func (a *attacher) writeDelta(prefix, text string) {
 		fmt.Fprint(a.o.out, part)
 		if strings.HasSuffix(part, "\n") {
 			a.line = ""
+			if prefix == assistantPrefix {
+				a.flushBtw()
+			}
 		}
 	}
 }
@@ -910,7 +920,11 @@ func (a *attacher) writeDelta(prefix, text string) {
 func (a *attacher) endLine() {
 	if a.line != "" {
 		fmt.Fprintln(a.o.out)
+		main := a.line == assistantPrefix
 		a.line = ""
+		if main {
+			a.flushBtw()
+		}
 	}
 }
 
@@ -1072,6 +1086,10 @@ func (a *attacher) cmd(ctx context.Context, conn *wsConn, frame map[string]any) 
 	id := "attach-" + strconv.Itoa(a.cmdSeq)
 	switch frame["type"] {
 	case "btw":
+		if a.o.json {
+			a.unconfirmed[id] = true
+			break
+		}
 		if a.questions == nil {
 			a.questions = make(map[string]string)
 		}
@@ -1142,7 +1160,7 @@ var threadAttachCmd = &cobra.Command{
 	Long: "退出码（--exit-on-idle）：见到一个回合结束后，线程 idle → 0、awaiting_input → 3、error → 4。\n" +
 		"输入：每行一条；有待答请求时作为作答（编号或文字）；有待审批的计划时输入编号或选项名批准，\n" +
 		"\"save <路径>\" 保存计划（相对路径按 agent 工作目录解析），其它文字作为修改意见发回；否则是消息。/abort 中断，/quit 退出；\n" +
-		"用 ? 问题 单独提问，回答按编号实时显示，不转给主任务。\n" +
+		"输入「? 问题」单独提问，不转给主任务。回答按编号显示，主任务正在写的行会先写完。\n" +
 		"agent 工作时，终端里输入的消息默认旁问：马上得到回答，不打断主任务，每条多一次模型请求；是要求的话会转给主任务。\n" +
 		"--send 可以改成引导或排队，单条用 /aside、/steer、/queue 开头；管道输入默认仍是引导。\n" +
 		"终端上 EOF 或 Ctrl-C 退出（agent 继续），管道输入结束后继续查看。",

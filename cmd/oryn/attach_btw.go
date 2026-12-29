@@ -15,11 +15,15 @@ type btwTurn struct {
 }
 
 type btwAnswer struct {
-	turn   int
-	prefix string
-	text   strings.Builder
-	done   bool
-	gap    bool // 断线后不拼接不连续的增量；若收到完整记录，仍可补齐
+	turn     int
+	prefix   string
+	text     strings.Builder
+	printed  int
+	question string
+	note     string
+	queued   bool
+	done     bool
+	gap      bool // 断线后不拼接不连续的增量；若收到完整记录，仍可补齐
 }
 
 func (a *attacher) btwFrame(raw json.RawMessage) {
@@ -38,8 +42,8 @@ func (a *attacher) btwFrame(raw json.RawMessage) {
 	}
 	if f.RecordID != "" {
 		if b := a.btw[f.RecordID]; b != nil && !b.done && !b.gap && f.Delta != "" {
-			a.writeDelta(b.prefix, f.Delta)
 			b.text.WriteString(f.Delta)
+			a.showBtw(b)
 		}
 		return
 	}
@@ -59,20 +63,19 @@ func (a *attacher) btwFrame(raw json.RawMessage) {
 		a.btwSeq++
 		b = &btwAnswer{turn: n, prefix: fmt.Sprintf("[旁问 %d] ", a.btwSeq)}
 		a.btw[r.ID] = b
-		a.endLine()
-		fmt.Fprintf(a.o.out, "%s问：%s\n", b.prefix, termText(turn.Question))
+		b.question = termText(turn.Question)
 	}
 	if b.done || b.turn != n {
 		return
 	}
 	// 完整记录可能补上遗漏的增量；不把已流式显示的部分再打一遍。
 	if rest, ok := strings.CutPrefix(turn.Answer, b.text.String()); ok && rest != "" {
-		a.writeDelta(b.prefix, rest)
 		b.text.WriteString(rest)
 	}
 	var note string
 	switch turn.Status {
 	case "running":
+		a.showBtw(b)
 		return
 	case "complete":
 		if b.text.Len() == 0 {
@@ -88,19 +91,57 @@ func (a *attacher) btwFrame(raw json.RawMessage) {
 	default:
 		note = "已中断"
 	}
-	b.done = true
-	b.text.Reset()
-	if a.line == b.prefix || note != "" {
-		a.endLine()
+	b.done, b.note = true, note
+	a.showBtw(b)
+}
+
+// 主任务优先。每条旁问只入队一次，后续增量和结束状态直接累积在同一条记录上。
+func (a *attacher) showBtw(b *btwAnswer) {
+	if a.line == assistantPrefix {
+		if !b.queued {
+			b.queued = true
+			a.btwQueue = append(a.btwQueue, b)
+		}
+		return
 	}
-	if note != "" {
-		fmt.Fprintln(a.o.out, b.prefix+note)
+	if b.prefix == "" { // 命令被拒绝，没有记录编号
+		a.endLine()
+		fmt.Fprintln(a.o.errw, b.note)
+		return
+	}
+	if b.question != "" {
+		a.endLine()
+		fmt.Fprintf(a.o.out, "%s问：%s\n", b.prefix, b.question)
+		b.question = ""
+	}
+	if rest := b.text.String()[b.printed:]; rest != "" {
+		a.writeDelta(b.prefix, rest)
+		b.printed = b.text.Len()
+	}
+	if b.done {
+		b.text.Reset()
+		if a.line == b.prefix || b.note != "" {
+			a.endLine()
+		}
+		if b.note != "" {
+			fmt.Fprintln(a.o.out, b.prefix+b.note)
+		}
 	}
 }
 
+// 只在主任务已换行或结束时调用；返回时不留半行，下一段主任务可直接写。
+func (a *attacher) flushBtw() {
+	for _, b := range a.btwQueue {
+		b.queued = false
+		a.showBtw(b)
+		a.endLine()
+	}
+	clear(a.btwQueue)
+	a.btwQueue = a.btwQueue[:0]
+}
+
 func (a *attacher) btwFailed(question, reason string) {
-	a.endLine()
-	fmt.Fprintf(a.o.errw, "旁问「%s」失败：%s\n", termText(question), termText(reason))
+	a.showBtw(&btwAnswer{note: fmt.Sprintf("旁问「%s」失败：%s", termText(question), termText(reason))})
 }
 
 func (a *attacher) interruptBtw(reason string) {

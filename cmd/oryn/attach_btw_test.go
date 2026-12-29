@@ -9,29 +9,102 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// 主任务和两条旁问逐字交替：主行不断，换行时按问题一次写完，已结束的旁问也不能提前插队。
 func TestAttachBtwStreamsBetweenMainDeltas(t *testing.T) {
 	out := newSyncBuf()
 	a := newAttacher(attachOpts{tty: true, out: out})
 	a.backfilled = true
+	emit := func(f any) { raw, err := json.Marshal(f); require.NoError(t, err); a.frame(raw) }
+	main := func(s string) {
+		emit(map[string]any{"type": "message_update", "assistantMessageEvent": map[string]any{"type": "text_delta", "delta": s}})
+	}
+	side := func(id, s string) { emit(map[string]any{"type": "btw_delta", "recordId": id, "delta": s}) }
 	a.frame(json.RawMessage(`{"type":"message_start","message":{"role":"assistant"}}`))
-	a.frame(json.RawMessage(`{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"第一步"}}`))
+	main("正")
 	a.frame(json.RawMessage(`{"type":"btw_record","record":{"id":"a","question":"进度？","status":"running"}}`))
-	a.frame(json.RawMessage(`{"type":"btw_delta","recordId":"a","delta":"一半"}`))
-	assert.Equal(t, "[assistant] 第一步\n[旁问 1] 问：进度？\n[旁问 1] 一半", out.String(), "回答没结束就能看到")
-	a.frame(json.RawMessage(`{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"第二步"}}`))
 	a.frame(json.RawMessage(`{"type":"btw_record","record":{"id":"b","question":"耗时？","status":"running"}}`))
-	a.frame(json.RawMessage(`{"type":"btw_delta","recordId":"b","delta":"十秒"}`))
-	a.frame(json.RawMessage(`{"type":"btw_delta","recordId":"a","delta":"了"}`))
-	a.frame(json.RawMessage(`{"type":"btw_record","record":{"id":"a","status":"complete","answer":"一半了。"}}`))
+	for i, ch := range []rune("在检查") {
+		side("a", string([]rune("过半了")[i]))
+		side("b", string([]rune("十秒钟")[i]))
+		main(string(ch))
+	}
+	a.frame(json.RawMessage(`{"type":"btw_record","record":{"id":"b","status":"complete","answer":"十秒钟"}}`))
+	assert.Equal(t, "[assistant] 正在检查", out.String())
+	main("。\n")
+	want := "[assistant] 正在检查。\n[旁问 1] 问：进度？\n[旁问 1] 过半了\n[旁问 2] 问：耗时？\n[旁问 2] 十秒钟\n"
+	assert.Equal(t, want, out.String())
+	side("a", "，还")
+	assert.Equal(t, want+"[旁问 1] ，还", out.String(), "主任务没在写时旁问立即显示")
+	main("继续")
+	side("a", "差")
+	main("核对")
+	side("a", "一点")
+	a.frame(json.RawMessage(`{"type":"btw_record","record":{"id":"a","status":"complete","answer":"过半了，还差一点。"}}`))
+	assert.Equal(t, want+"[旁问 1] ，还\n[assistant] 继续核对", out.String())
 	a.frame(json.RawMessage(`{"type":"message_end","messageId":"m"}`))
 	a.frame(json.RawMessage(`{"type":"oryn_entry_committed","messageId":"m","entryId":"e"}`))
 	var e entriesMsg
-	raw, err := json.Marshal(entries(1, msgEntry(1, "e", "", "assistant", "第一步第二步", 1, nil)))
+	raw, err := json.Marshal(entries(1, msgEntry(1, "e", "", "assistant", "正在检查。\n继续核对", 1, nil)))
 	require.NoError(t, err)
 	require.NoError(t, json.Unmarshal(raw, &e))
 	a.addEntries(e)
-	a.frame(json.RawMessage(`{"type":"btw_record","record":{"id":"b","status":"complete","answer":"十秒"}}`))
-	assert.Equal(t, "[assistant] 第一步\n[旁问 1] 问：进度？\n[旁问 1] 一半\n[assistant] 第二步\n[旁问 2] 问：耗时？\n[旁问 2] 十秒\n[旁问 1] 了。\n", out.String())
+	assert.Equal(t, want+"[旁问 1] ，还\n[assistant] 继续核对\n[旁问 1] 差一点。\n", out.String())
+}
+
+func TestAttachBtwFlushOnExit(t *testing.T) {
+	for _, stop := range []string{"退出", "断线", "回合结束"} {
+		t.Run(stop, func(t *testing.T) {
+			ws := newFakeWS(t)
+			r := startAttach(t, ws, attachOpts{tty: true}, true)
+			c := ws.accept()
+			c.expectSub()
+			c.send(snapshot("working", 0, nil))
+			c.send(frame(map[string]any{"type": "message_start", "message": map[string]any{"role": "assistant"}}))
+			c.send(frame(map[string]any{"type": "message_update", "assistantMessageEvent": map[string]any{"type": "text_delta", "delta": "正文"}}))
+			c.send(frame(map[string]any{"type": "btw_record", "record": map[string]any{"id": "a", "status": "running", "question": "进度"}}))
+			c.send(frame(map[string]any{"type": "btw_delta", "recordId": "a", "delta": "已过半"}))
+			c.send(frame(map[string]any{"type": "message_update", "assistantMessageEvent": map[string]any{"type": "text_delta", "delta": "继续"}}))
+			r.out.waitFor(t, "继续")
+			assert.Equal(t, "[assistant] 正文继续", r.out.String())
+			switch stop {
+			case "断线":
+				c.close()
+				ws.accept().expectSub()
+			case "回合结束":
+				c.send(frame(map[string]any{"type": "agent_end"}))
+				r.out.waitFor(t, "已过半\n")
+			case "退出":
+				r.line(t, "/quit")
+				_, err := r.wait(t)
+				require.NoError(t, err)
+			}
+			assert.Equal(t, "[assistant] 正文继续\n[旁问 1] 问：进度\n[旁问 1] 已过半\n", r.out.String())
+		})
+	}
+}
+
+func TestAttachBtwJSONIsRaw(t *testing.T) {
+	ws := newFakeWS(t)
+	r := startAttach(t, ws, attachOpts{json: true, tty: true, exitOnIdle: true}, false)
+	c := ws.accept()
+	c.expectSub()
+	var want strings.Builder
+	for _, m := range []map[string]any{
+		snapshot("working", 0, nil),
+		frame(map[string]any{"type": "btw_record", "record": map[string]any{"id": "a", "status": "running", "question": "问题"}}),
+		frame(map[string]any{"type": "btw_delta", "recordId": "a", "delta": "一\n二"}),
+		frame(map[string]any{"type": "btw_record", "record": map[string]any{"id": "a", "status": "complete", "answer": "一\n二"}}),
+	} {
+		c.send(m)
+		raw, err := json.Marshal(m)
+		require.NoError(t, err)
+		want.Write(raw)
+		want.WriteByte('\n')
+	}
+	c.send(patch("idle"))
+	_, err := r.wait(t)
+	require.NoError(t, err)
+	assert.Equal(t, want.String(), r.out.String())
 }
 
 func TestAttachBtwPipeAndStatus(t *testing.T) {
