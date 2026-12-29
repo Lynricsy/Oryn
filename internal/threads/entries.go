@@ -256,6 +256,20 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 			slog.Warn("threads: 跳过无法解析的会话行", "thread", t.id, "file", p.File, "err", err)
 			continue
 		}
+		if pe.Assistant && t.drainingCheck.Load() {
+			// 中止可能留下半条回复。仍走原来的条目去重和用量重算，不让正文或工具出现在检查过程里。
+			var entry, msg map[string]json.RawMessage
+			if err := json.Unmarshal(pe.Payload, &entry); err != nil {
+				return apigen.LinkCtlEntriesAppendResult{}, err
+			}
+			if err := json.Unmarshal(entry["message"], &msg); err != nil {
+				return apigen.LinkCtlEntriesAppendResult{}, err
+			}
+			msg["content"] = json.RawMessage(`[]`)
+			entry["message"], _ = json.Marshal(msg)
+			pe.Payload, _ = json.Marshal(entry)
+			pe.BlobRefs = nil
+		}
 		parsed = append(parsed, pe)
 		es := byLine[i]
 		switch {

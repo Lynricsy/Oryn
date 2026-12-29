@@ -188,6 +188,24 @@ func TestCheckLiveWithoutKnownSecrets(t *testing.T) {
 	assert.NotContains(t, e.shown(), veilKey)
 }
 
+// 只有检查环境不等人打字。启动和重启都只覆盖本次会话，不能写进主人的配置。
+func TestCheckPredictionScope(t *testing.T) {
+	for _, check := range []bool{true, false} {
+		e := newVeilEnv(t, check)
+		var settings []map[string]any
+		for _, f := range initFrames(e.th, nil, false) {
+			if f["type"] == "set_setting" && f["path"] == "composer.predictions" {
+				settings = append(settings, f)
+			}
+		}
+		if check {
+			require.Equal(t, []map[string]any{{"type": "set_setting", "path": "composer.predictions", "value": false, "scope": "runtime"}}, settings)
+		} else {
+			assert.Empty(t, settings)
+		}
+	}
+}
+
 // 普通线程照原样显示。
 func TestOrdinaryThreadNotVeiled(t *testing.T) {
 	e := newVeilEnv(t, false)

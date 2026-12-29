@@ -403,6 +403,10 @@ func initFrames(t *thread, prof *AgentProfile, terminal bool) []apigen.OmpFrame 
 		if terminal {
 			frames = append(frames, apigen.OmpFrame{"type": "terminal_configure", "interactiveCommands": true, "agentTools": true})
 		}
+		if t.veiled != nil {
+			// 检查环境没有人打字，不让 Core 在交出结论后再预测下一句。重启也只覆盖当前会话。
+			frames = append(frames, apigen.OmpFrame{"type": "set_setting", "path": "composer.predictions", "value": false, "scope": "runtime"})
+		}
 	}
 	// thread:// 由控制面应答（threaduri.go）。runner 线程不登记：runner 跑的 Core 随那台机器的 orbd 版本而定，
 	// 不保证认这条命令，初始化帧失败会让 agent 启动失败

@@ -766,6 +766,21 @@ func (s *Service) dropCheck(ctx context.Context, threadID string) error {
 	return nil
 }
 
+// refreshCost 让已经打开的审查面板重读停止后的花费。不能动下一件事或又开始的检查。
+func (s *Service) refreshCost(ctx context.Context, c db.ThreadCheck) {
+	s.reviewMu.Lock()
+	defer s.reviewMu.Unlock()
+	r, err := s.st.Q.GetThreadReview(ctx, c.ThreadID)
+	if err != nil || r.Cycle != c.Cycle || (r.State != ReviewStopped && r.State != ReviewSkipped) {
+		return
+	}
+	was := r
+	r.ChangedAt = max(r.ChangedAt+1, s.now().UnixMilli())
+	if err := s.save(ctx, was, r); err != nil {
+		slog.Warn("刷新检查花费失败", "check", c.ID, "err", err)
+	}
+}
+
 func (s *Service) latest(ctx context.Context, threadID string) (db.ThreadCheck, error) {
 	rows, err := s.st.Q.ListThreadChecks(ctx, threadID)
 	if err != nil {

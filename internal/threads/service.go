@@ -473,6 +473,8 @@ type thread struct {
 	allowedTools       []string
 	// veiled 是检查对话遮密钥用的实时流状态（veil.go，创建后不变）；普通线程为 nil。
 	veiled *redact.Frames
+	// 检查已取消，只收用量，不再显示流式回复或保存迟到的结论。
+	drainingCheck atomic.Bool
 
 	mu sync.Mutex
 	// hidden 为真表示尚未被认领的备用助手对话或隐藏研究员对话（threads.hidden；ClaimSpare 认领后置假）。

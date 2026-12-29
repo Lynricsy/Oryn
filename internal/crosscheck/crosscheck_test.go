@@ -157,6 +157,8 @@ func (f *fakeThreads) MessageBranch(ctx context.Context, id string) (threads.Mes
 	return threads.ReadBranch(ctx, f.st, id)
 }
 
+func (f *fakeThreads) DrainCheck(context.Context, string) error { return nil }
+
 func (f *fakeThreads) Publish(context.Context, string) {}
 func (f *fakeThreads) SetCheckedBy(string, string)     {}
 

@@ -3823,6 +3823,56 @@ function registerStopTurn(pi: ExtensionAPI) {
 	});
 }
 
+// 检查专用。普通 abort 会保留流中已经收到的用量；还没收到时只等第一笔，不等模型写完。
+// 停止信号对这台一次性环境永久有效。工具、下一次尝试都不能越过它，控制面掉线也会自行中止。
+function registerCheckStop(pi: ExtensionAPI) {
+	let stopping = false;
+	let streaming = false;
+	let reported = false;
+	let timer: Timer | undefined;
+	const stop = (ctx: ExtensionContext) => {
+		clearTimeout(timer);
+		ctx.abort();
+	};
+	pi.on("before_provider_request", (_event, ctx) => {
+		if (stopping) return stop(ctx);
+		streaming = reported = false;
+	});
+	pi.on("message_update", ({ message, assistantMessageEvent }, ctx) => {
+		if (message.role !== "assistant" || reported) return;
+		// start 可能早于 HTTP 请求。见到实际输出才等，否则失败时底层可能绕过请求钩子重试。
+		if (assistantMessageEvent.type.endsWith("_delta")) streaming = true;
+		const u = message.usage;
+		reported = !!(u.input || u.output || u.cacheRead || u.cacheWrite || u.totalTokens || u.cost.total);
+		if (stopping && reported) stop(ctx);
+	});
+	pi.on("assistant_message", (_event, ctx) => {
+		// 只在末包报用量的协议没有相应的 message_update。此时消息已定稿，但工具还没有执行。
+		streaming = false;
+		if (stopping) stop(ctx);
+	});
+	pi.on("tool_call", (_event, ctx) => {
+		if (!stopping) return;
+		stop(ctx);
+		return { block: true, reason: "检查已停止" };
+	});
+	pi.registerTool({
+		name: "oryn_stop_check",
+		label: "停止检查",
+		description: "Oryn 控制面专用：停止检查，只接收在途用量。",
+		parameters: pi.zod.object({}),
+		hidden: true,
+		defaultInactive: true,
+		approval: "read",
+		async execute(_id, _params, _signal, _update, ctx) {
+			stopping = true;
+			if (!streaming || reported) stop(ctx);
+			else timer = setTimeout(() => stop(ctx), 1000);
+			return textResult("stopped");
+		},
+	});
+}
+
 export default function orynOrbExtension(pi: ExtensionAPI) {
 	// bash 卡片的 pseudo 视图：orb 与 Runner 都注册（Runner 上的 omp 版本不定，原生模块缺失时自动跳过）
 	registerRoleTools(pi);
@@ -3881,6 +3931,7 @@ export default function orynOrbExtension(pi: ExtensionAPI) {
 		registerBrowserLogin(pi);
 	}
 	if (process.env.ORYN_BARE === "1") {
+		registerCheckStop(pi);
 		// 换人查的检查对话：操作说明里的事它都做不了，只留环境异常（依赖没装上会影响检查）
 		pi.on("before_agent_start", (event: BeforeAgentStartEvent): BeforeAgentStartEventResult => {
 			const lines = [linkedReposGuide(), ...statusLines()].filter((l) => l);
