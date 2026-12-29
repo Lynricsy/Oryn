@@ -2,13 +2,16 @@
 import { type CharacterAction, STAGE } from "../format";
 import type { Look } from "../pose";
 import type { LayeredPack } from "./format";
+import { Lips } from "./lips";
 import {
 	type ArmArt,
 	type EyeArt,
 	type Held,
 	HOLD,
+	lipStiffness,
 	type MouthArt,
 	type Numbers,
+	speak,
 	type Wish,
 	wish,
 } from "./motion";
@@ -97,6 +100,8 @@ export class Puppet {
 	};
 	eye: EyeArt = "open";
 	mouth: MouthArt = "rest";
+	/** 角色带唇线时用它画嘴，不换图。 */
+	readonly lips: Lips | undefined;
 	/** 手扶着哪些还立着的东西：这时平时的手画在前面。 */
 	readonly held = new Set<Held>();
 	/** 换嘴形走了多少，0 到 1。 */
@@ -118,6 +123,7 @@ export class Puppet {
 	constructor(pack: LayeredPack, seed: number) {
 		this.pack = pack;
 		this.seed = seed;
+		this.lips = pack.mouth && new Lips(pack.mouth);
 		const [, top, , height] = pack.parts.body?.box ?? [0, 0, 0, 0];
 		this.hem = Math.max(0, top + height - STAGE.table - 1);
 		const [hand, mouth] = [pack.parts["armR:think"]?.tip, pack.rig.mouth];
@@ -177,6 +183,7 @@ export class Puppet {
 			Math.abs(earL.v) + Math.abs(earR.v) > 8 ||
 			Math.abs(headR.v) > 12 ||
 			Math.abs(lookX.v) > 1.5 ||
+			!!this.lips?.moving ||
 			this.arms.L.k < 1 ||
 			this.arms.R.k < 1
 		);
@@ -195,6 +202,11 @@ export class Puppet {
 	private step(look?: Look): void {
 		this.time += STEP;
 		const to = this.want();
+		this.lips?.pull(
+			speak(to, this.action, this.elapsed),
+			lipStiffness(this.elapsed),
+			STEP,
+		);
 		if (look && look.on > 0) {
 			const toward = (from: number, aim: number) =>
 				from + (aim - from) * look.on;

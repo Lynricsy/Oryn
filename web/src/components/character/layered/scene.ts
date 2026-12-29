@@ -1,6 +1,7 @@
 /** 把姿势变成一张张要画的部件：从后到前，每张给出「原来的点现在在哪」。怎么画由后端定（`gl.ts`、`flat.ts`）。 */
 import { STAGE } from "../format";
 import type { LayeredPack, LayerPart, Point } from "./format";
+import type { Lips } from "./lips";
 import { type ArmArt, ease, noise, overshoot, SHELL_MS } from "./motion";
 import { PROPS } from "./props";
 import type { Puppet } from "./puppet";
@@ -10,6 +11,8 @@ export interface Quad {
 	alpha?: number;
 	/** 不被台面裁掉。 */
 	free?: boolean;
+	/** 画的是唇线，不是包里的部件。 */
+	lips?: Lips;
 	/** 只画在另一个部件盖住的地方（瞳孔不出眼白）：那个部件怎么动，以及这里的点落在它的哪里（0 到 1）。 */
 	within?: { part: string; warp: Warp; uv: Warp };
 }
@@ -109,6 +112,32 @@ export function paintScene(puppet: Puppet, paint: Paint): void {
 		const [middle] = part.tip;
 		const reach = part.box[2] / 2;
 		const bent = flex(id);
+		const { reach: grip, pivot } = part;
+		if (grip && pivot) {
+			// 抬到嘴边时杯沿对准嘴的实际位置，头歪着也贴得上；倾杯时杯口压扁
+			const near = clamp((v("LY") + v("RY")) / -44, 0, 1.1);
+			const tilt = ease(near);
+			const [half, rimY, squash] = grip.rim;
+			const [cupX, cupY, below] = grip.cup;
+			const lip = onFace(rig.mouth[0], rig.mouth[1] + below);
+			const cup = body(cupX, cupY + (rimY - cupY) * squash * tilt);
+			const dx = (lip[0] - cup[0]) * near;
+			const dy = (lip[1] - cup[1]) * near;
+			const tall = pivot[1] - part.tip[1];
+			paint(id, (x0, y0) => {
+				const [x, y] = bent(x0, y0);
+				const off = Math.abs(x - pivot[0]);
+				const aside = ease((off - grip.near) / (grip.far - grip.near));
+				const share =
+					ease(((pivot[1] - y) / tall) * 1.15) * (1 + (grip.side - 1) * aside);
+				const flat =
+					y < rimY
+						? (rimY - y) * squash * tilt * (1 - ease((off - half) / 5))
+						: 0;
+				return body(x + dx * share, y + flat + dy * share + gone * 34);
+			});
+			return;
+		}
 		const lift = ((v("LY") + v("RY")) / 2) * (part.rise ?? 1);
 		paint(id, (x0, y0) => {
 			const [x, y] = bent(x0, y0);
@@ -243,6 +272,11 @@ export function paintScene(puppet: Puppet, paint: Paint): void {
 		});
 	};
 	const mouth = () => {
+		if (puppet.lips) {
+			const [mx, my] = rig.mouth;
+			paint("@mouth", (x, y) => onFace(mx + x, my + y), { lips: puppet.lips });
+			return;
+		}
 		const drawn = `mouth:${puppet.mouth}`;
 		const id = partOf(pack, drawn) ? drawn : "mouth:rest";
 		const box = partOf(pack, id)?.box;

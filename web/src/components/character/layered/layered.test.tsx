@@ -5,8 +5,9 @@ import { CharacterAvatar } from "../CharacterAvatar";
 import { CharacterStage } from "../CharacterStage";
 import type { CharacterAction } from "../format";
 import { drawFlat } from "./flat";
-import type { LayeredPack, LayerPart } from "./format";
+import type { LayeredPack, LayerPart, LipShape, Point } from "./format";
 import { GlSurface } from "./gl";
+import { speak, wish } from "./motion";
 import { Puppet } from "./puppet";
 import { meshOf, paintScene } from "./scene";
 import { Strain } from "./strain";
@@ -350,6 +351,77 @@ describe("正在做的事分得开", () => {
 		const [x, y] = pack().rig.mouth;
 		expect(armOf([x + 10, y + 10])).toBe("think");
 		expect(armOf([x + 24, y + 23])).toBe("rest");
+	});
+});
+
+describe("唇线", () => {
+	const lip = (corner: number, low: number): LipShape => ({
+		up: [corner, 0, 4, 0, 2, 0, 0],
+		lo: [4, low, 2, low, low],
+		mid: [0, 0, 0],
+		tongue: [0, 0, 0],
+		w: 0.8,
+		line: "#402020",
+		deep: "#802020",
+		red: "#c04040",
+		pink: "#f08080",
+	});
+	const talking = (parts: Record<string, LayerPart> = {}): LayeredPack => ({
+		...pack({ "mouth:open": at(160, 112, 20, 16), ...parts }),
+		mouth: { rest: lip(6, 0), open: lip(7, 6), yawn: lip(4, 8) },
+	});
+
+	it("有唇线时只画一张嘴，不再换嘴的图", () => {
+		const puppet = new Puppet(talking(), 1);
+		for (const action of ["done", "err", "sip", "idle"] as const) {
+			puppet.go(action);
+			for (let t = 0; t < 900; t += 100) {
+				puppet.run(100);
+				const drawn: string[] = [];
+				paintScene(puppet, (id) => {
+					if (id.includes("mouth")) drawn.push(id);
+				});
+				expect(drawn).toEqual(["@mouth"]);
+			}
+		}
+	});
+
+	it("伸懒腰时嘴收好了才睁眼", () => {
+		for (let t = 1000; t < 3600; t += 20) {
+			const p = wish("stretch", t, t, 1);
+			const mix = speak(p, "stretch", t);
+			if (p.eye === "open")
+				expect(Math.max(mix.o ?? 0, mix.yawn ?? 0)).toBeLessThan(0.1);
+		}
+	});
+
+	it("喝茶时杯沿贴到嘴上，头歪着也一样", () => {
+		const rimTop = 150;
+		const hold: LayerPart = {
+			...at(110, 140, 120, 66),
+			pivot: [170, 200],
+			tip: [170, 165],
+			front: true,
+			reach: {
+				near: 24,
+				far: 52,
+				side: 0.3,
+				rim: [15, 158, 0],
+				cup: [170, rimTop, 1],
+			},
+		};
+		for (const seed of [1, 2, 3, 4]) {
+			const puppet = new Puppet(talking({ "arms:hold": hold }), seed);
+			puppet.go("sip");
+			puppet.run(2600);
+			let cup: Point = [0, 0];
+			let mouth: Point = [0, 0];
+			paintScene(puppet, (id, warp) => {
+				if (id === "arms:hold") cup = warp(170, rimTop);
+				if (id === "@mouth") mouth = warp(0, 1);
+			});
+			expect(Math.hypot(cup[0] - mouth[0], cup[1] - mouth[1])).toBeLessThan(2);
+		}
 	});
 });
 
