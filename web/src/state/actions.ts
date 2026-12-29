@@ -52,10 +52,13 @@ export function isThreadBusy(s: ThreadStore): boolean {
 	return s.running || s.thread?.state === "working";
 }
 
-export type SendMode = Extract<
-	ComposerAction,
-	"prompt" | "steer" | "follow_up" | "abort_and_prompt"
->;
+/** `aside` = 旁问：在旁边回答、不打断主任务，是要求时才由 Core 转给主任务（见 docs/protocol.md「旁问」）。 */
+export type SendMode =
+	| Extract<
+			ComposerAction,
+			"prompt" | "steer" | "follow_up" | "abort_and_prompt"
+	  >
+	| "aside";
 
 /**
  * 消息帧的附件字段：内联图片 `images`，已上传附件的 id 写入 Oryn 扩展字段 `orynAttachments`，
@@ -102,6 +105,8 @@ export function promptFrame(
 			return { type: "prompt", message, ...extra };
 		case "steer":
 			return { type: "steer", message, ...extra };
+		case "aside":
+			return { type: "steer", message, orynAside: true, ...extra };
 		case "follow_up":
 			return { type: "follow_up", message, ...extra };
 		case "abort_and_prompt":

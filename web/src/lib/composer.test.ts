@@ -264,7 +264,7 @@ describe("输入解析", () => {
 });
 
 it("0.5.0 记在本机的「工作时怎样发」在启动时清掉，发送键的偏好留着", async () => {
-	localStorage.setItem("oryn.composer.busySend", "aside");
+	localStorage.setItem("oryn.composer.busySend", "steer");
 	localStorage.setItem("oryn.composer.sendKey", "mod");
 	vi.resetModules();
 	const fresh = await import("./composer");

@@ -276,7 +276,7 @@ export const Composer = memo(function Composer({
 	space?: Schemas["Space"];
 	/** Bot 主线：模型与思考档位在页头的 Bot 菜单里，输入坞不放模型胶囊与页脚读数 */
 	mainline?: boolean;
-	/** 发出一条新消息（不含引导与排队）：对话回到最底下 */
+	/** 发出一条新消息（不含引导、排队与旁问）：对话回到最底下 */
 	onSent?: () => void;
 	/** 手机上没在写时收成一行：附件、输入框、模型标、发送；其余展开后才有 */
 	line?: boolean;
@@ -442,9 +442,21 @@ export const Composer = memo(function Composer({
 	// 前缀在协调对话里不起作用时输入中就写明，不悄悄按普通文本发出
 	const inputKind = parseComposerInput(text).kind;
 	const prefixAsText = coordinator && coordinatorPlainText(inputKind, inSpace);
-	// 忙碌时普通文字是引导；`/btw`、`->` 排队等按自己的方式执行，按钮上不写成引导
+	const plainText = inputKind === "empty" || inputKind === "text";
+	/** 这一条能不能旁问：带附件、引用了密钥、是命令、在回答提问时都按引导发（控制面也这样核对）。 */
+	const asideFits =
+		!coordinator &&
+		!asking &&
+		!att.hasFiles &&
+		!artifactSelection &&
+		!text.includes("@s:") &&
+		!tokensInText(text, tokens).some((x) => x.kind === "secret") &&
+		plainText;
+	/** 忙碌时按发送键、点发送钮实际怎样发 */
+	const busyMode: SendMode = asideFits ? "aside" : "steer";
+	// 只在按引导发时写成引导；`/btw`、`->` 排队等按自己的方式执行，与旁问一样写「发送」
 	const sendLabel = t(
-		busy && (prefixAsText || inputKind === "empty" || inputKind === "text")
+		busy && !asideFits && (prefixAsText || plainText)
 			? "composer.steer"
 			: "composer.send",
 	);
@@ -1083,7 +1095,8 @@ export const Composer = memo(function Composer({
 	const recording = useRef(false);
 	/** 这次提交刚重新核对过模型清单，不再核对。 */
 	const modelChecked = useRef(false);
-	const submit = async (mode: SendMode): Promise<void> => {
+	const submit = async (chosen: SendMode): Promise<void> => {
+		const mode = chosen === "aside" && !asideFits ? "steer" : chosen;
 		if (annotation.editor || recording.current) return;
 		// 打过码的原图还没在服务端登记好（或恢复还没存上）：不发送、不清草稿；存好后按那时的附件重新提交
 		const saving = settleWithheld(threadId);
@@ -1166,7 +1179,7 @@ export const Composer = memo(function Composer({
 			getThreadStore(threadId).getState().thread?.workspace !== undefined;
 		// 「中断并发送」只在有回合可中断时才中断；搬迁、恢复期间与空闲时按普通消息发
 		const sendMode: SendMode =
-			(restoring && mode === "steer") ||
+			(restoring && (mode === "steer" || mode === "aside")) ||
 			(mode === "abort_and_prompt" &&
 				(restoring ||
 					swapping ||
@@ -1228,6 +1241,8 @@ export const Composer = memo(function Composer({
 							}
 						: undefined,
 				);
+				// 旁问受理后有自己的卡片，不进 agent 的排队
+				if (mode === "aside") return removeOptimisticQueue(threadId, optId);
 				settleOptimisticQueue(threadId, optId);
 				// 若发送瞬间 agent 恰好变为空闲并直接消费、不再推送 `queue_update`，兜底清理避免残留
 				setTimeout(() => removeOptimisticQueue(threadId, optId), 1500);
@@ -1448,12 +1463,19 @@ export const Composer = memo(function Composer({
 					? "offline"
 					: restoring
 						? "restore"
-						: swapping && effectiveMode !== "steer"
+						: swapping && effectiveMode !== "steer" && effectiveMode !== "aside"
 							? "swap"
 							: undefined;
-			if (effectiveMode === "steer" || effectiveMode === "follow_up" || held) {
+			if (
+				effectiveMode === "steer" ||
+				effectiveMode === "aside" ||
+				effectiveMode === "follow_up" ||
+				held
+			) {
 				await sendQueued(
-					effectiveMode === "steer" ? "steering" : "followUp",
+					effectiveMode === "steer" || effectiveMode === "aside"
+						? "steering"
+						: "followUp",
 					outText,
 					frame,
 					held,
@@ -1713,7 +1735,7 @@ export const Composer = memo(function Composer({
 			case "follow_up":
 			case "abort_and_prompt":
 				e.preventDefault();
-				void submit(decision.action);
+				void submit(decision.action === "steer" ? busyMode : decision.action);
 				// 从放大编辑层发出：发出后回到输入坞
 				if (expanded) toggleExpanded(false);
 				return;
@@ -1818,7 +1840,7 @@ export const Composer = memo(function Composer({
 					waiting={waiting}
 					onClick={() => {
 						sentAt.current = performance.now();
-						void submit(busy ? "steer" : "prompt");
+						void submit(busy ? busyMode : "prompt");
 						if (expanded) toggleExpanded(false);
 					}}
 				/>

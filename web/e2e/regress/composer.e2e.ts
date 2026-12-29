@@ -293,7 +293,7 @@ test("手机：输入框平时一行，点一下就能打字，点到别处收�
 	await expect.poll(fromEnd).toBeLessThan(2);
 });
 
-test("工作时用拼音发一条：选词途中按回车不发，发出去是完整的一条引导", async ({
+test("工作时用拼音发一条：选词途中按回车不发，发出去是完整的一条旁问", async ({
 	page,
 	isMobile,
 	browserName,
@@ -315,6 +315,7 @@ test("工作时用拼音发一条：选词途中按回车不发，发出去是�
 	await expect(box(page)).toHaveValue("");
 	await expect
 		.poll(async () => messages(page))
-		.toMatchObject([{ type: "steer", message: "先改用新的login" }]);
-	expect((await messages(page))[0]).not.toHaveProperty("orynAside");
+		.toMatchObject([
+			{ type: "steer", message: "先改用新的login", orynAside: true },
+		]);
 });

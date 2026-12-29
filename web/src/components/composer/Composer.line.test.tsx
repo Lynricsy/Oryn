@@ -58,7 +58,7 @@ function mount() {
 
 const box = () =>
 	screen.getByRole("textbox", { name: i18n.t("composer.label") });
-const button = (key: "composer.abort" | "composer.steer" | "composer.send") =>
+const button = (key: "composer.abort" | "composer.send") =>
 	screen.queryByRole("button", { name: i18n.t(key) });
 const frame = (type: string) =>
 	act(() =>
@@ -77,15 +77,15 @@ describe("手机：没在写时的一行", () => {
 		getThreadStore(A).setState({ agentStatus: "ready" });
 	});
 
-	it("工作中没有要发的：发送的位置是停止；写了字，停止与发送都在", () => {
+	it("工作中没有要发的：发送的位置是停止；写了字，停止与发送都在，没有别的按钮", () => {
 		mount();
 		expect(button("composer.send")).toBeInTheDocument();
 		frame("agent_start");
 		expect(button("composer.abort")).toBeInTheDocument();
-		expect(button("composer.steer")).toBeNull();
+		expect(button("composer.send")).toBeNull();
 		fireEvent.change(box(), { target: { value: "补一句" } });
 		expect(button("composer.abort")).toBeInTheDocument();
-		expect(button("composer.steer")).toBeInTheDocument();
+		expect(button("composer.send")).toBeInTheDocument();
 	});
 
 	it("发出去后停止换到了发送的位置：连点的第二下不停掉这一轮，过一会儿照常能停", async () => {
@@ -95,7 +95,7 @@ describe("手机：没在写时的一行", () => {
 		frame("agent_start");
 		fireEvent.change(box(), { target: { value: "补一句" } });
 		await act(async () => {
-			fireEvent.click(button("composer.steer") as HTMLElement);
+			fireEvent.click(button("composer.send") as HTMLElement);
 		});
 		now.mockReturnValue(10_200);
 		fireEvent.click(button("composer.abort") as HTMLElement);
@@ -119,9 +119,9 @@ describe("手机：没在写时的一行", () => {
 		frame("agent_start");
 		act(() => patchComposerDraft(A, { quote: { text: "引用的话" } }));
 		expect(button("composer.abort")).toBeInTheDocument();
-		expect(button("composer.steer")).toBeInTheDocument();
+		expect(button("composer.send")).toBeInTheDocument();
 		await act(async () => {
-			fireEvent.click(button("composer.steer") as HTMLElement);
+			fireEvent.click(button("composer.send") as HTMLElement);
 			fireEvent.click(button("composer.abort") as HTMLElement);
 		});
 		expect(stopRun).toHaveBeenCalledOnce();
