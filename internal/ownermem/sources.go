@@ -85,7 +85,7 @@ func (s *Service) ForgetSource(ctx context.Context, threadID string) (apigen.Mem
 	}); err != nil {
 		return out, err
 	}
-	return out, s.saveProgress(ctx, threadID, t.TranscriptRev, "", nil, nil, t.LastSeq+1)
+	return out, s.storeProgress(ctx, threadID, progress{Forgot: t.LastSeq + 1, CleanFrom: 1})
 }
 
 // Exclusions 列出排除项（带对话标题或项目名）。
