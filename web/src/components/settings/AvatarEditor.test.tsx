@@ -64,7 +64,9 @@ function mount() {
 }
 
 function pick(name: string) {
-	const input = document.querySelector<HTMLInputElement>('input[type="file"]');
+	const input = document.querySelector<HTMLInputElement>(
+		'input[type="file"][accept^="image/"]',
+	);
 	if (!input) throw new Error("没有上传入口");
 	fireEvent.change(input, {
 		target: { files: [new File(["x"], name, { type: "image/png" })] },
