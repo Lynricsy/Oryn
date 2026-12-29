@@ -102,13 +102,7 @@ func (e *m49Env) setup(t *testing.T, coordDir string) {
 	row := e.threadRow(e.mainA)
 	require.NotNil(t, row.OrbID)
 	home := filepath.Join(coordDir, "homes", *row.OrbID)
-	require.Eventually(t, func() bool {
-		fi, err := os.Stat(home)
-		return err == nil && fi.IsDir()
-	}, 60*time.Second, 50*time.Millisecond, "协调 orb 的 HOME 出现")
-	e.dumps = filepath.Join(home, ".fakeomp-dump")
-	require.NoError(t, os.Mkdir(e.dumps, 0o777))
-	require.NoError(t, os.Chmod(e.dumps, 0o777))
+	e.dumps = coordScratch(t, home, ".fakeomp-dump")
 }
 
 // ---------------------------------------------------------------- 步骤

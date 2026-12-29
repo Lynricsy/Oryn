@@ -75,14 +75,7 @@ func newM26Stack(t *testing.T) *m26Coord {
 	row := s.threadRow(main.Thread.ID)
 	require.NotNil(t, row.OrbID)
 	home := filepath.Join(coordDir, "homes", *row.OrbID)
-	// HOME 由协调宿主建（属主是降权账号）：等它出现再在里面建转储目录，免得抢先建出 root 的父目录
-	require.Eventually(t, func() bool {
-		fi, err := os.Stat(home)
-		return err == nil && fi.IsDir()
-	}, 60*time.Second, 50*time.Millisecond, "协调 orb 的 HOME 出现")
-	dumps := filepath.Join(home, ".fakeomp-dump")
-	require.NoError(t, os.Mkdir(dumps, 0o777))
-	require.NoError(t, os.Chmod(dumps, 0o777))
+	dumps := coordScratch(t, home, ".fakeomp-dump")
 	s.answerResearcherAsks()
 	return &m26Coord{s: s, mainID: main.Thread.ID, dumps: dumps}
 }
