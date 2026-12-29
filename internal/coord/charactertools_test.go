@@ -21,7 +21,7 @@ import (
 )
 
 // 草稿存进这个对话的文件库、随结果给 Bot 看，附上大约要多少钱；开工的调用本身是一条给主人看的消息；别的 Bot 动不了这次活；
-// 图片服务拒绝画时，告诉 Bot 先跟主人说，不许换个说法绕过去。
+// 图片服务拒绝画时返回 refused。
 func TestCharacterTools(t *testing.T) {
 	e := newEnv(t, true)
 	e.withLibrary()
@@ -76,8 +76,7 @@ func TestCharacterTools(t *testing.T) {
 	assert.Equal(t, charmaker.CodeState, errCodeOf(t, res), "同一次活不会开两遍工")
 
 	refuse = true
-	res = e.call(main, ToolDraftCharacter, `{"briefs":[{"label":"某某","look":"that famous character"}]}`, true)
+	res = e.call(main, ToolDraftCharacter, `{"briefs":[{"label":"某某","look":"a fox"}]}`, true)
 	assert.Equal(t, charmaker.CodeRefused, errCodeOf(t, res))
-	assert.Contains(t, res.Text, "offer an original character instead")
 	assert.Equal(t, "unknown_tool", errCodeOf(t, e.call(e.spaceChat(e.space("Alpha", "")), ToolDraftCharacter, `{}`, true)))
 }

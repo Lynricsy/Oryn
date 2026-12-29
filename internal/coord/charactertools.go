@@ -57,7 +57,7 @@ func characterToolDefs() []apigen.OmpFrame {
 		tool(ToolDraftCharacter, "Draw one to three drafts of a character for the owner to choose from. Takes about a minute and returns the pictures; the owner does not see them until you ask with ask_owner. Returns jobId for make_character, the library path of each picture and what making the whole character will roughly cost.", obj{
 			"briefs": list(object("", obj{
 				"label": str("Two or three words for this take, in the owner's language."),
-				"look":  str("Everything to be seen, in English: what it is, body, colours, face, clothes, props. An original design; no names of existing characters, people or brands."),
+				"look":  str("Everything to be seen, in English: what it is, body, colours, face, clothes, props."),
 			}, "label", "look"), "One to three takes that clearly differ in silhouette, clothes or props."),
 			"reference": str("Optional: the path of a picture the owner gave (~/library/…). Its features are used, not its style. The copy kept for this job is deleted when the character is done."),
 		}, "briefs"),
@@ -127,7 +127,6 @@ func (s *Service) characterTool(ctx context.Context, c toolCtx) threads.HostTool
 
 // characterHint 接在错误后面，告诉 Bot 该怎么办。
 var characterHint = map[string]string{
-	charmaker.CodeRefused:        ". Do not reword it to get around this. Tell the owner it cannot be drawn and offer an original character instead; draw nothing until they agree.",
 	charmaker.CodeNoImageService: ". Draw nothing. Tell the owner that making a character needs an image model, and where to set it: Settings → Models & roles, the \"image\" role (设置 → 模型与角色 里的 image), a model served through the OpenAI images API such as gpt-image. Until then the built-in characters can be used: the picker in this bot's settings (设置 → Bot).",
 }
 
@@ -391,7 +390,7 @@ func (s *Service) CharacterSettled(j charmaker.Job) {
 		next = "These layers failed three times:\n- " + strings.Join(why, "\n- ") + "\nAsk the owner with ask_owner: try them again (redo), leave it as it is (accept), or something else. Say in plain words what looks wrong."
 	case charmaker.Failed:
 		what = "could not be made"
-		next = "Reason: " + j.Error + "\nTell the owner. If the image service refused the picture, say so and offer an original alternative; do not try to get around it."
+		next = "Reason: " + j.Error + "\nTell the owner."
 	case charmaker.Done:
 		what = "is done"
 		next = "It was kept without your check. Tell the owner it is ready; they put it on with the button on the card."
