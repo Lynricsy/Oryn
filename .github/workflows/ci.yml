@@ -235,7 +235,7 @@ jobs:
       - &playwright-version
         id: playwright
         working-directory: web
-        run: echo "version=$(bun -p 'require(\"playwright-core/package.json\").version')" >> "$GITHUB_OUTPUT"
+        run: bun -p '"version=" + require("playwright-core/package.json").version' >> "$GITHUB_OUTPUT"
       - &install-deps
         name: 安装 Playwright 系统依赖
         timeout-minutes: 15
@@ -326,12 +326,12 @@ jobs:
     steps:
       - name: 核对构建、探针和回归结果
         if: always()
-        run: |
-          test "${{ needs.changes.result }}" = success
-          test "${{ needs.changes.outputs.probe }}" = true
-          test "${{ needs.web-build.result }}" = success
-          test "${{ needs.browser-probe.result }}" = success
-          test "${{ needs.browser-regress.result }}" = success
+        env:
+          PASSED: >-
+            ${{ needs.changes.result == 'success' && needs.changes.outputs.probe == 'true' &&
+                needs.web-build.result == 'success' && needs.browser-probe.result == 'success' &&
+                needs.browser-regress.result == 'success' }}
+        run: test "$PASSED" = true
 
   web:
     needs: changes
