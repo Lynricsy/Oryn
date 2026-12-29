@@ -31,7 +31,7 @@ import (
 //
 // fakeomp 的 `hosttool <工具> <json>` 行发起一次宿主工具调用，回合最后的 assistant 文本是
 // `host:<工具>:<ok|error>:<结果前 200 字符>`。协调宿主里 agent 的转储写在协调 orb 的 HOME 下的
-// .fakeomp-dump/<线程 id>.json（每次启动覆盖）。
+// tmp/.fakeomp-dump/<线程 id>.json（每次启动覆盖）。
 
 // m44Env 是一套 M44 栈。
 type m44Env struct {
