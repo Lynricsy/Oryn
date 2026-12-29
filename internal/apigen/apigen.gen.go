@@ -9122,6 +9122,27 @@ func (e WsServerNotificationsReadType) Valid() bool {
 	}
 }
 
+// Defines values for WsServerNotificationsResolvedReason.
+const (
+	ResolutionAnswered    WsServerNotificationsResolvedReason = "answered"
+	ResolutionExpired     WsServerNotificationsResolvedReason = "expired"
+	ResolutionNothingLeft WsServerNotificationsResolvedReason = "nothing_left"
+)
+
+// Valid indicates whether the value is a known member of the WsServerNotificationsResolvedReason enum.
+func (e WsServerNotificationsResolvedReason) Valid() bool {
+	switch e {
+	case ResolutionAnswered:
+		return true
+	case ResolutionExpired:
+		return true
+	case ResolutionNothingLeft:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for WsServerNotificationsResolvedType.
 const (
 	WsServerNotificationsResolvedTypeNotificationsResolved WsServerNotificationsResolvedType = "notifications.resolved"
@@ -11671,6 +11692,9 @@ type AttentionWaiting struct {
 	// NotificationID `ntf_<ulid>`
 	NotificationID *NotificationID          `json:"notificationId,omitempty"`
 	QuickAnswer    *NotificationQuickAnswer `json:"quickAnswer,omitempty"`
+
+	// Remaining 清除已完成待办的确认卡中，目前仍已完成的条数；不含出卡后新完成的其他待办
+	Remaining *int `json:"remaining,omitempty"`
 
 	// Request omp RPC 的命令、应答或帧，控制面不解释其内容。权威类型见 agent 仓库 `rpc-types.ts`。
 	Request *OmpFrame `json:"request,omitempty"`
@@ -18778,6 +18802,9 @@ type NotificationQuickAnswer struct {
 	// Ask 确定是 agent 用 ask 工具提的问，答案只交给 agent；缺省 = 工具审批、确认、扩展的对话框等，作答可能直接放行动作
 	Ask *bool `json:"ask,omitempty"`
 
+	// FullTextUnavailable 助手确认卡在对话中也没有全文（参数截断或配置改动省略）；不改变作答权限
+	FullTextUnavailable *bool `json:"fullTextUnavailable,omitempty"`
+
 	// High 高风险的审批（危险命令、删除、付款、对外公开等）；照样能作答，界面要标明
 	High *bool `json:"high,omitempty"`
 
@@ -18785,7 +18812,7 @@ type NotificationQuickAnswer struct {
 	Markdown *bool                     `json:"markdown,omitempty"`
 	Options  []NotificationQuickOption `json:"options"`
 
-	// Partial question 里看不到要批的全部内容（编辑只有文件名、参数没写全或被截断）；照样能作答，界面要写明并能打开对话看全文
+	// Partial question 里看不到要批的全部内容；仍能作答。fullTextUnavailable 为真时不要提示打开对话看全文
 	Partial *bool `json:"partial,omitempty"`
 
 	// Question 完整问题（保留多行；confirm 附上说明）
@@ -27633,10 +27660,16 @@ type WsServerNotificationsReadType string
 // 不弹提示；已加载的列表靠它与线程当前待答的请求对齐。
 type WsServerNotificationsResolved struct {
 	// At UTC 毫秒时间戳
-	At   TimestampMs                       `json:"at"`
-	Ids  []NotificationID                  `json:"ids"`
-	Type WsServerNotificationsResolvedType `json:"type"`
+	At  TimestampMs      `json:"at"`
+	Ids []NotificationID `json:"ids"`
+
+	// Reason 已作答、过期、已无可清除的待办；其他原因省略
+	Reason *WsServerNotificationsResolvedReason `json:"reason,omitempty"`
+	Type   WsServerNotificationsResolvedType    `json:"type"`
 }
+
+// WsServerNotificationsResolvedReason 已作答、过期、已无可清除的待办；其他原因省略
+type WsServerNotificationsResolvedReason string
 
 // WsServerNotificationsResolvedType defines model for WsServerNotificationsResolved.Type.
 type WsServerNotificationsResolvedType string
@@ -29410,6 +29443,12 @@ type SearchProjectFilesParams struct {
 type DeleteProjectSnapshotsParams struct {
 	// Type 只退役该 orb 类型的快照；缺省 = 全部类型
 	Type *string `form:"type,omitempty" json:"type,omitempty"`
+}
+
+// ClearDoneProjectTodosParams defines parameters for ClearDoneProjectTodos.
+type ClearDoneProjectTodosParams struct {
+	// Ids 只清除这些编号中仍已完成的待办。重复传 ids；空集合传 ids=，不传该参数则清除全部已完成的。
+	Ids []string `form:"ids,omitempty" json:"ids,omitempty"`
 }
 
 // BeginProviderLoginJSONBody defines parameters for BeginProviderLogin.
@@ -35520,9 +35559,9 @@ type ServerInterface interface {
 	// ListProjectSnapshots 项目快照列表（M11a；按 createdAt 倒序，含 building / ready / retired）
 	// (GET /api/v1/projects/{id}/snapshots)
 	ListProjectSnapshots(w http.ResponseWriter, r *http.Request, id ProjectIDPath)
-	// ClearDoneProjectTodos 清除全部已完成的待办（未完成的不受影响）
+	// ClearDoneProjectTodos 清除已完成的待办（未完成的不受影响）
 	// (DELETE /api/v1/projects/{id}/todos)
-	ClearDoneProjectTodos(w http.ResponseWriter, r *http.Request, id ProjectIDPath)
+	ClearDoneProjectTodos(w http.ResponseWriter, r *http.Request, id ProjectIDPath, params ClearDoneProjectTodosParams)
 	// ListProjectTodos 项目待办清单
 	// (GET /api/v1/projects/{id}/todos)
 	ListProjectTodos(w http.ResponseWriter, r *http.Request, id ProjectIDPath)
@@ -39003,9 +39042,9 @@ func (_ Unimplemented) ListProjectSnapshots(w http.ResponseWriter, r *http.Reque
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// ClearDoneProjectTodos 清除全部已完成的待办（未完成的不受影响）
+// ClearDoneProjectTodos 清除已完成的待办（未完成的不受影响）
 // (DELETE /api/v1/projects/{id}/todos)
-func (_ Unimplemented) ClearDoneProjectTodos(w http.ResponseWriter, r *http.Request, id ProjectIDPath) {
+func (_ Unimplemented) ClearDoneProjectTodos(w http.ResponseWriter, r *http.Request, id ProjectIDPath, params ClearDoneProjectTodosParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -54611,8 +54650,24 @@ func (siw *ServerInterfaceWrapper) ClearDoneProjectTodos(w http.ResponseWriter, 
 		return
 	}
 
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ClearDoneProjectTodosParams
+
+	// ------------- Optional query parameter "ids" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "ids", r.URL.Query(), &params.Ids, runtime.BindQueryParameterOptions{Type: "array", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "ids"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "ids", Err: err})
+		}
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.ClearDoneProjectTodos(w, r, id)
+		siw.Handler.ClearDoneProjectTodos(w, r, id, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {

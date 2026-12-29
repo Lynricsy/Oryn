@@ -7,6 +7,7 @@ import (
 	"maps"
 	"slices"
 
+	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/orbs"
 	"github.com/Lynricsy/Oryn/internal/transcript"
 )
@@ -121,8 +122,18 @@ func (l observerList) InputRequested(ev InputEvent) {
 }
 
 func (l observerList) InputResolved(threadID, requestID string) {
+	l.inputResolved(threadID, requestID, "")
+}
+
+func (l observerList) inputResolved(threadID, requestID string, reason apigen.WsServerNotificationsResolvedReason) {
 	for _, o := range l {
-		o.InputResolved(threadID, requestID)
+		if r, ok := o.(interface {
+			InputResolvedWithReason(string, string, apigen.WsServerNotificationsResolvedReason)
+		}); ok {
+			r.InputResolvedWithReason(threadID, requestID, reason)
+		} else {
+			o.InputResolved(threadID, requestID)
+		}
 	}
 }
 

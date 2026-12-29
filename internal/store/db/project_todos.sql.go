@@ -7,6 +7,7 @@ package db
 
 import (
 	"context"
+	"strings"
 )
 
 const completeProjectTodosByThread = `-- name: CompleteProjectTodosByThread :many
@@ -44,6 +45,34 @@ func (q *Queries) CompleteProjectTodosByThread(ctx context.Context, arg Complete
 	return items, nil
 }
 
+const countDoneProjectTodosByIDs = `-- name: CountDoneProjectTodosByIDs :one
+SELECT COUNT(*) FROM project_todos
+WHERE project_id = ?1 AND done_at IS NOT NULL AND id IN (/*SLICE:ids*/?)
+`
+
+type CountDoneProjectTodosByIDsParams struct {
+	ProjectID string   `json:"projectId"`
+	Ids       []string `json:"ids"`
+}
+
+func (q *Queries) CountDoneProjectTodosByIDs(ctx context.Context, arg CountDoneProjectTodosByIDsParams) (int64, error) {
+	query := countDoneProjectTodosByIDs
+	var queryParams []interface{}
+	queryParams = append(queryParams, arg.ProjectID)
+	if len(arg.Ids) > 0 {
+		for _, v := range arg.Ids {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:ids*/?", strings.Repeat(",?", len(arg.Ids))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:ids*/?", "NULL", 1)
+	}
+	row := q.db.QueryRowContext(ctx, query, queryParams...)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countProjectTodos = `-- name: CountProjectTodos :one
 SELECT COUNT(*) FROM project_todos WHERE project_id = ?1
 `
@@ -61,6 +90,35 @@ DELETE FROM project_todos WHERE project_id = ?1 AND done_at IS NOT NULL
 
 func (q *Queries) DeleteDoneProjectTodos(ctx context.Context, projectID string) (int64, error) {
 	result, err := q.db.ExecContext(ctx, deleteDoneProjectTodos, projectID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const deleteDoneProjectTodosByIDs = `-- name: DeleteDoneProjectTodosByIDs :execrows
+DELETE FROM project_todos
+WHERE project_id = ?1 AND done_at IS NOT NULL AND id IN (/*SLICE:ids*/?)
+`
+
+type DeleteDoneProjectTodosByIDsParams struct {
+	ProjectID string   `json:"projectId"`
+	Ids       []string `json:"ids"`
+}
+
+func (q *Queries) DeleteDoneProjectTodosByIDs(ctx context.Context, arg DeleteDoneProjectTodosByIDsParams) (int64, error) {
+	query := deleteDoneProjectTodosByIDs
+	var queryParams []interface{}
+	queryParams = append(queryParams, arg.ProjectID)
+	if len(arg.Ids) > 0 {
+		for _, v := range arg.Ids {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:ids*/?", strings.Repeat(",?", len(arg.Ids))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:ids*/?", "NULL", 1)
+	}
+	result, err := q.db.ExecContext(ctx, query, queryParams...)
 	if err != nil {
 		return 0, err
 	}

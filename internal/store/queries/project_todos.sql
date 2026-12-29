@@ -33,6 +33,14 @@ DELETE FROM project_todos WHERE id = @id AND project_id = @project_id;
 -- name: DeleteDoneProjectTodos :execrows
 DELETE FROM project_todos WHERE project_id = @project_id AND done_at IS NOT NULL;
 
+-- name: DeleteDoneProjectTodosByIDs :execrows
+DELETE FROM project_todos
+WHERE project_id = @project_id AND done_at IS NOT NULL AND id IN (sqlc.slice('ids'));
+
+-- name: CountDoneProjectTodosByIDs :one
+SELECT COUNT(*) FROM project_todos
+WHERE project_id = @project_id AND done_at IS NOT NULL AND id IN (sqlc.slice('ids'));
+
 -- Links an open todo to the thread that works on it.
 -- name: LinkProjectTodoThread :execrows
 UPDATE project_todos SET thread_id = @thread_id, revision = revision + 1, updated_at = @updated_at

@@ -122,6 +122,7 @@ func TestAPIConfirmAudit(t *testing.T) {
 	ce := newConfirmEnv(t)
 	ce.c.SetAPI(&fakeAPI{})
 	id := ce.project("Oryn")
+	ce.doneTodo(id, "ptd_1", "完成", 1)
 	conv := ce.assistant()
 	want := map[string]string{
 		"clearDoneProjectTodos": "DELETE /api/v1/projects/" + id + "/todos\n" + `{"id":"` + id + `"}`,

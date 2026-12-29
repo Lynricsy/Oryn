@@ -98,12 +98,16 @@ func (s *Server) ReorderProjectTodos(w http.ResponseWriter, r *http.Request, id 
 }
 
 // ClearDoneProjectTodos 对应 `DELETE projects/{id}/todos`：只删已完成的。
-func (s *Server) ClearDoneProjectTodos(w http.ResponseWriter, r *http.Request, id apigen.ProjectIDPath) {
+func (s *Server) ClearDoneProjectTodos(w http.ResponseWriter, r *http.Request, id apigen.ProjectIDPath, params apigen.ClearDoneProjectTodosParams) {
 	svc, ok := s.todosSvc(w)
 	if !ok {
 		return
 	}
-	list, err := svc.ClearDone(r.Context(), id)
+	ids := params.Ids
+	if len(ids) == 0 && r.URL.Query().Has("ids") {
+		ids = []string{}
+	}
+	list, err := svc.ClearDone(r.Context(), id, ids)
 	if err != nil {
 		writeTodoErr(w, r, err)
 		return

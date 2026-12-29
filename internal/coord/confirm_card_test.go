@@ -3,6 +3,7 @@ package coord
 import (
 	"cmp"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -71,11 +72,22 @@ func TestAPIOpNames(t *testing.T) {
 	assert.Equal(t, "Change something in Oryn", apiOpName("missing", apiRoute{Path: "/api/v1/x"}, true))
 }
 
+func (ce *confirmEnv) doneTodo(projectID, id, text string, at int64) {
+	ce.t.Helper()
+	_, err := ce.st.DB.ExecContext(ce.ctx, `INSERT INTO project_todos
+		(id, project_id, text, position, origin, created_at, updated_at, done_at)
+		VALUES (?, ?, ?, 1, 'owner', 1, 1, ?)`, id, projectID, text, at)
+	require.NoError(ce.t, err)
+}
+
 // 清除已完成的待办：标题说清做什么、对哪个项目，正文不带接口名、地址与 JSON；地址只在卡面的键值里。
 func TestAPICardClearDoneTodos(t *testing.T) {
 	ce := newConfirmEnv(t)
 	ce.c.SetAPI(&fakeAPI{})
 	id := ce.project("Oryn")
+	for i := range 440 {
+		ce.doneTodo(id, fmt.Sprintf("ptd_%03d", i), fmt.Sprintf("%03d", i)+strings.Repeat("字", 80), int64(i+1))
+	}
 	for _, en := range []bool{false, true} {
 		if en {
 			require.NoError(t, ce.st.Q.CreateOwner(ce.ctx, db.CreateOwnerParams{DisplayName: "o", UserHandle: []byte("h"), CreatedAt: 1}))
@@ -97,8 +109,85 @@ func TestAPICardClearDoneTodos(t *testing.T) {
 		assert.Equal(t, want, params.Title)
 		assert.Empty(t, row.Summary)
 		assert.Empty(t, params.Card.Params)
+		assert.Equal(t, "clearDoneProjectTodos", params.Card.Op)
+		assert.Equal(t, &cardTarget{Kind: "project", ID: id, Name: "Oryn"}, params.Card.Target)
+		assert.Equal(t, "none", params.Card.Recover)
+		require.NotNil(t, params.Card.Effect)
+		assert.Equal(t, 440, params.Card.Effect.Count)
+		assert.Equal(t, "todo", params.Card.Effect.Unit)
+		require.Len(t, params.Card.Effect.Samples, 4)
+		assert.Equal(t, "439"+strings.Repeat("字", 77), params.Card.Effect.Samples[0])
+		assert.NotContains(t, jsonText(params.Card), "ptd_")
 		assert.Equal(t, fact("request", "DELETE /api/v1/projects/"+id+"/todos\n\n{\n  \"id\": \""+id+"\"\n}"), params.Card.Facts, "编号只在收着的详情里")
 	}
+}
+
+func TestArtifactRecoveryWithoutName(t *testing.T) {
+	ce := newConfirmEnv(t)
+	ce.c.SetAPI(&fakeAPI{})
+	conv := ce.assistant()
+	for _, tc := range []struct{ args, recover string }{
+		{`{"id":"art_missing"}`, "30d"}, {`{"id":"art_missing","permanent":false}`, "30d"},
+		{`{"id":"art_missing","permanent":true}`, "none"},
+	} {
+		r := ce.call(conv, ToolOryn, `{"op":"deleteArtifact","args":`+tc.args+`}`, true)
+		require.False(t, r.IsError, r.Text)
+		var v struct{ ConfirmationID string }
+		require.NoError(t, json.Unmarshal([]byte(r.Text), &v))
+		row, err := ce.st.Q.GetAssistantConfirmation(ce.ctx, v.ConfirmationID)
+		require.NoError(t, err)
+		var p confirmParams
+		require.NoError(t, json.Unmarshal([]byte(row.Params), &p))
+		assert.Equal(t, &cardTarget{Kind: "artifact", ID: "art_missing"}, p.Card.Target)
+		assert.Equal(t, tc.recover, p.Card.Recover)
+		assert.Equal(t, tc.recover == "none", strings.Contains(p.Title, "永久"))
+		assert.Equal(t, tc.recover == "none", strings.Contains(row.Summary, "找不回来"))
+	}
+}
+
+func TestConfirmProjectAndTodoTargets(t *testing.T) {
+	ce := newConfirmEnv(t)
+	id := ce.project("示例项目")
+	ce.doneTodo(id, "ptd_1", "多行\n内容", 3)
+	ce.doneTodo(id, "ptd_2", "较早完成", 2)
+	_, err := ce.st.DB.ExecContext(ce.ctx, `UPDATE project_todos SET done_at=NULL WHERE id='ptd_2'`)
+	require.NoError(t, err)
+	card := func(op, args string) *confirmCard {
+		rt, pol := apiRoutes()[op], apiPolicy[op]
+		req, err := buildAPIRequest(rt, pol, json.RawMessage(args))
+		require.NoError(t, err)
+		return ce.c.apiConfirmReq(ce.ctx, op, rt, pol, req, json.RawMessage(args), "").Card
+	}
+	project := card("deleteProject", `{"id":"`+id+`"}`)
+	require.NotNil(t, project.Effect)
+	assert.Equal(t, 2, project.Effect.Count)
+	assert.Equal(t, "todo", project.Effect.Unit)
+	td := card("deleteProjectTodo", `{"id":"`+id+`","todoId":"ptd_1"}`)
+	assert.Equal(t, &cardTarget{Kind: "todo", ID: "ptd_1", Name: "多行 内容"}, td.Target)
+	assert.Nil(t, td.Effect)
+	assert.Equal(t, &cardTarget{Kind: "secret", Name: "DB"}, card("deleteBoxSecret", `{"box":"any","app":"web","name":"DB"}`).Target)
+	assert.Equal(t, &cardTarget{Kind: "ssh_host", ID: "missing"}, card("deleteSshHost", `{"id":"missing"}`).Target)
+	assert.Equal(t, &cardTarget{Kind: "trigger", ID: "missing"}, card("deleteGitHubTrigger", `{"id":"missing"}`).Target)
+}
+
+func TestClearTodosEmptyAndLegacy(t *testing.T) {
+	ce := newConfirmEnv(t)
+	api := &fakeAPI{}
+	ce.c.SetAPI(api)
+	conv, id := ce.assistant(), ce.project("测试")
+	args := json.RawMessage(`{"id":"` + id + `"}`)
+	r := ce.call(conv, ToolOryn, `{"op":"clearDoneProjectTodos","args":`+string(args)+`}`, true)
+	require.False(t, r.IsError, r.Text)
+	assert.Contains(t, r.Text, "nothing_to_clear")
+	assert.Empty(t, pending(t, ce.th, conv.ID))
+	ce.doneTodo(id, "ptd_new", "新完成", 1)
+	for _, old := range []json.RawMessage{args, json.RawMessage(`{"id":"` + id + `","ids":[]}`)} {
+		raw, err := json.Marshal(apiConfirmArgs{Op: "clearDoneProjectTodos", Args: old})
+		require.NoError(t, err)
+		_, err = ce.c.replayAPICall(ce.ctx, conv.ID, raw)
+		require.ErrorContains(t, err, "new confirmation")
+	}
+	assert.Zero(t, api.count())
 }
 
 // 主人看的参数只留要改的内容：路径上的编号不重复，只有请求体时不套外层。
