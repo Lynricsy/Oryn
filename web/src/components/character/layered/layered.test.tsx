@@ -268,6 +268,47 @@ describe("图层角色的画面", () => {
 	});
 });
 
+describe("伸懒腰后独立手掌落桌", () => {
+	it.each([null, "idle", "think"] as const)(
+		"换图结束不回抬，打断动作：%s",
+		(next) => {
+			const p = new Puppet(
+				pack({
+					"armL:rest": arm(130, { tip: [121, 201] }),
+					"armL:wave": arm(130, { tip: [105, 103], angle: 225 }),
+					"handL:free": at(111, 193, 20, 16),
+				}),
+				1,
+			);
+			p.go("stretch");
+			p.run(next === "think" ? 1700 : next === "idle" ? 3200 : 3000);
+			if (next) p.go(next);
+			let seen = 0;
+			let last = 201;
+			for (let i = 0; i < 60; i++) {
+				p.run(1000 / 60);
+				paintScene(p, (id, warp) => {
+					if (id !== "handL:free") return;
+					const y = warp(121, 201)[1];
+					expect(y).toBeGreaterThan(200.9);
+					expect(Math.abs(y - last)).toBeLessThan(0.5);
+					last = y;
+					seen++;
+				});
+			}
+			expect(seen).toBeGreaterThan(50);
+			// 落稳后不能把下一次主动抬手也锁在桌上。
+			p.go("run");
+			p.run(600);
+			let height = 0;
+			paintScene(p, (id, warp) => {
+				if (id === "handL:free") height = 201 - warp(121, 201)[1];
+			});
+			expect(height).toBeGreaterThan(8);
+		},
+	);
+});
+
 describe("可选的表情和道具", () => {
 	const cheeks = { ...at(130, 108, 80, 16), on: "head" } as const;
 	const base = pack({ "fx:blush": cheeks, blush: cheeks });

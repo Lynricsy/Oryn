@@ -6,6 +6,7 @@ import { Lips } from "./lips";
 import {
 	type ArmArt,
 	type EyeArt,
+	ease,
 	type Held,
 	HOLD,
 	lipStiffness,
@@ -91,14 +92,16 @@ export interface ArmSwap {
 	was: ArmArt | null;
 	now: ArmArt;
 	k: number;
+	/** 伸懒腰举起的独立手掌，换图后还要等弹簧落稳。 */
+	landing: number;
 }
 type Side = "L" | "R";
 
 export class Puppet {
 	readonly pack: LayeredPack;
 	readonly arms: Record<Side, ArmSwap> = {
-		L: { was: null, now: "rest", k: 1 },
-		R: { was: null, now: "rest", k: 1 },
+		L: { was: null, now: "rest", k: 1, landing: 0 },
+		R: { was: null, now: "rest", k: 1, landing: 0 },
 	};
 	eye: EyeArt = "open";
 	mouth: MouthArt = "rest";
@@ -242,6 +245,29 @@ export class Puppet {
 				arm.k = 0;
 			}
 			arm.k = Math.min(1, arm.k + STEP / 0.2);
+			// 庆祝、招手也用 wave，但收手走的是另一条曲线。记住举手的来源，
+			// 被打断时只约束仍要回桌的那一侧，不挡住敲键等主动抬手。
+			if (arm.now !== "rest") {
+				arm.landing =
+					this.action === "stretch" && this.pack.parts[`hand${side}:free`]
+						? 1
+						: 0;
+			} else if (arm.landing && arm.k === 1) {
+				const y = s[`${side}Y`];
+				const r = s[`${side}R`];
+				// 只看位置会在经过零点时提前解锁。把 50ms 内的位移也计入，
+				// 剩不到 0.2 个画布单位或度时渐渐放开，不能在下一次回弹时重新锁住。
+				const motion = Math.max(
+					Math.abs(y.x),
+					Math.abs(r.x),
+					Math.abs(y.v) / 20,
+					Math.abs(r.v) / 20,
+				);
+				arm.landing =
+					this.action !== "stretch" && to[`${side}Y`] !== 0
+						? 0
+						: Math.min(arm.landing, ease((motion - 0.05) / 0.15));
+			}
 		}
 		this.eye = to.eye;
 		// 手里的东西还立着就不松手，不然手会一下跑到后面去
