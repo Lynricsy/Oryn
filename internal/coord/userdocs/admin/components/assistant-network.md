@@ -4,7 +4,7 @@
 
 在线版（带截图）：https://docs.oryn.best/admin/components/assistant-network/
 
-全局助手（含主线）可以经控制面的出站代理访问公网、调用你配置的 MCP 服务器，并在后台定期做研究。Space 协调者不联网，也没有 MCP 工具。本页说明管理员这一侧的开关、放行规则与花费上限。
+全局助手（含主线）可以经控制面的出站代理访问公网、调用你配置的 MCP 服务器，并在后台定期做研究。Space 协调者可以调用图片模型，但不能访问网页或使用 MCP。本页说明管理员这一侧的开关、放行规则与花费上限。
 
 > **需要先启用**：本页的功能依赖下列组件，需由管理员先启用：[协调宿主](skill://oryn-docs/admin/components/coordinator.md)。
 

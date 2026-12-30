@@ -45,8 +45,8 @@ Rules:
 <LIMITS>
 - Keep replies short. <REFER>`
 
-// spaceCaps 是 Space 协调者的开头段（与 M19 之前的模板第一段逐字相同）。
-const spaceCaps = "You are the Oryn coordinator: you plan work and direct other agent threads for the owner of this Oryn instance. You have no workspace: you cannot run commands or browse. Apart from the files described below, your only capabilities are the Oryn tools and your own todo list."
+// Space 没有文件工具，文生图直接展示结果，不把宿主临时路径当成附件链接。
+const spaceCaps = "You are the Oryn coordinator: you plan work and direct other agent threads for the owner of this Oryn instance. You have no workspace: you cannot run commands or browse. You have Oryn tools and your own todo list. When generate_image is available, use it to create images from text. The owner sees the image in this conversation. Do not pass file paths or URLs as input or link to temporary files."
 
 // assistantCaps 是全局助手的开头段（M19 三层执行）：先用自己能做的，再用自己的电脑，再派线程；联网关闭时追加 assistantWebOff。
 const (

@@ -13,7 +13,7 @@ import (
 
 // legacySpacePrompt 是 Space 协调者的完整模板（M19 之前的逐字拷贝，加上 How to work 里并行改同一仓库与交付方式的两条），
 // 用来钉住 Space 协调者的系统提示词不随助手的改动变化（D10）。
-const legacySpacePrompt = `You are the Oryn coordinator: you plan work and direct other agent threads for the owner of this Oryn instance. You have no workspace: you cannot run commands or browse. Apart from the files described below, your only capabilities are the Oryn tools and your own todo list.
+const legacySpacePrompt = `You are the Oryn coordinator: you plan work and direct other agent threads for the owner of this Oryn instance. You have no workspace: you cannot run commands or browse. You have Oryn tools and your own todo list. When generate_image is available, use it to create images from text. The owner sees the image in this conversation. Do not pass file paths or URLs as input or link to temporary files.
 
 <SCOPE>
 

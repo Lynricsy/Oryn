@@ -1357,7 +1357,68 @@ func TestRealOmpBotOwnFilesOnly(t *testing.T) {
 	assert.FileExists(t, filepath.Join(home, "library/out/mine.txt"))
 }
 
-// 真 omp 的 Space 协调者：内置工具只有 todo；留着未完成的待办停下来时 Core 不再催它继续；agent 重启后
+// 在真实协调沙箱里调用文生图：模型走已配置的代理，图片随结果返回，不需要宿主文件工具。
+func TestRealOmpSpaceImage(t *testing.T) {
+	omp := coretest.Omp(t, "../..")
+	e := newEnv(t, func(c *Config) { c.OmpPath = omp; c.VerifyOmp = true })
+	succeeded(t, e.runJob("spawn", map[string]any{}), e.h)
+	e.hello()
+	const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+	var generated atomic.Int32
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "POST" || r.URL.Path != "/llm/fake/v1/images/generations" {
+			http.NotFound(w, r)
+			return
+		}
+		generated.Add(1)
+		body, _ := io.ReadAll(r.Body)
+		assert.Contains(t, string(body), "blue fox")
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintf(w, `{"data":[{"b64_json":%q,"media_type":"image/png"}]}`, png)
+	})}
+	go func() { _ = srv.Serve(e.f.egress) }()
+	t.Cleanup(func() { _ = srv.Close() })
+	files := map[string]string{
+		"models.yml": fakeModels(e.cfg.EgressPort) + "      - {id: fake-image, name: Image, api: openai-images, kind: image, input: [text], contextWindow: 32000, maxTokens: 1000}\n",
+		"config.yml": "modelRoles: { image: fake/fake-image }\nmedia: { enabled: false }\ngenerate_image: { enabled: true }\n",
+	}
+	a, _ := e.startCoordinator(e.ctl(), files, "You are the Oryn coordinator in a test.\nGenerate a picture.", []apigen.OmpFrame{
+		{"type": "open_session", "sessionDir": "~/.oryn/threads/" + coordThread, "provider": "fake", "modelId": "fake-model"},
+	}, false, nil)
+	call := func(id string, args map[string]any) map[string]any {
+		t.Helper()
+		a.send(map[string]any{"type": "oryn_tool_call", "id": id, "callId": id, "toolName": "generate_image", "arguments": args})
+		frames := a.until(id, responseTo(id))
+		return frames[len(frames)-1]
+	}
+	blocked := call("path", map[string]any{"subject": "blue fox", "input": []any{map[string]any{"path": "/etc/hosts"}}})
+	assert.NotContains(t, fmt.Sprint(blocked), png)
+	require.Zero(t, generated.Load())
+	if !spaceImageEnabled(t, a) {
+		// 旧 Core 不能限制参考图读取，必须连出图入口也关闭。
+		require.Equal(t, false, call("old", map[string]any{"subject": "blue fox"})["success"])
+		return
+	}
+	result := call("image", map[string]any{"subject": "blue fox"})
+	require.Equal(t, true, result["success"], result)
+	require.Equal(t, int32(1), generated.Load(), result)
+	require.Contains(t, fmt.Sprint(result["data"].(map[string]any)["result"].(map[string]any)["content"]), png)
+}
+
+func spaceImageEnabled(t *testing.T, a *agentConn) bool {
+	t.Helper()
+	a.send(map[string]any{"id": "media-setting", "type": "get_settings", "paths": []string{"media.enabled", "generate_image.enabled"}})
+	frames := a.until("media-setting", responseTo("media-setting"))
+	values := frames[len(frames)-1]["data"].(map[string]any)["values"].(map[string]any)
+	if enabled, ok := values["media.enabled"]; ok {
+		require.Equal(t, true, enabled)
+		return true
+	}
+	require.Equal(t, false, values["generate_image.enabled"])
+	return false
+}
+
+// 真 omp 的 Space 协调者：内置工具只有待办和文生图；留着未完成的待办停下来时 Core 不再催它继续；agent 重启后
 // 从会话恢复待办；/clear（clear_context）之后的样子也在这里固定下来，提示词与文档据此说明。
 func TestRealOmpSpaceTodo(t *testing.T) {
 	omp := coretest.Omp(t, "../..")
@@ -1413,7 +1474,11 @@ func TestRealOmpSpaceTodo(t *testing.T) {
 	for _, tl := range ask(a, "t1", map[string]any{"type": "get_active_tools"})["tools"].([]any) {
 		names = append(names, tl.(map[string]any)["name"].(string))
 	}
-	assert.ElementsMatch(t, []string{"todo"}, names)
+	wantTools := []string{"todo"}
+	if spaceImageEnabled(t, a) {
+		wantTools = append(wantTools, "generate_image")
+	}
+	assert.ElementsMatch(t, wantTools, names)
 
 	a.send(map[string]any{"id": "p1", "type": "prompt", "message": "Fix the login bug."})
 	a.until("agent_end", typeIs("agent_end"))
