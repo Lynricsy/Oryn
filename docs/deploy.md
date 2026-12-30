@@ -653,7 +653,16 @@ coordinator:
   web_allow_hosts: []                   # M19：全局助手联网时额外允许连接的非公网目标（小写 host 或 host:port），见下文
 ```
 
-`dir` 下的内容：`bin/omp`（`omp_path` 的 0555 副本，源文件大小或 mtime 变了才重拷）、`homes/`（0755，属于 orynd）与其下每个协调 orb 一个的 `homes/<orb id>/`（0700，属于降权账号，协调 agent 唯一可写的目录：会话文件、`.omp/agent/` 里下发的 `models.yml` 与 `config.yml`（有助手可用的 MCP 服务器时还有 `mcp.json`）、natives 缓存、`.oryn/coordinator/prompts/<线程 id>.md` 系统提示词、`.oryn/coordinator/overlays/` 下的覆盖层（`overlay-space.yml`、`overlay-web.yml`、受限主线的 `overlay.yml`，以及 M26 研究员的 `overlay-research-web.yml` 与 `overlay-research-private.yml`）、各对话的 `.oryn/coordinator/homes/<对话 id>/`（含生图用的 `tmp/`））、`host.log`（子进程的 stderr，超过 5 MiB 轮转为 `host.log.1`）。`dir` 必须属于 orynd 的运行用户，且不能被组或其他人写。
+`dir` 必须属于 orynd 的运行用户，且不能被组或其他人写。`bin/omp` 是 `omp_path` 的 0555 副本（源文件大小或 mtime 变了才重拷）。`host.log` 收集子进程的 stderr，超过 5 MiB 轮转为 `host.log.1`。`homes/` 属于 orynd（0755），其下每个 `homes/<orb id>/` 属于降权账号（0700）。下表路径相对这个协调宿主的 HOME：
+
+| 路径 | 谁能写 |
+|---|---|
+| `.omp/agent/models.yml`、`config.yml`、可选的 `mcp.json`、`skills/` | 控制面下发，orbd 写入，omp 只读。Bot 用 `write_skill` 保存的技能在当前段结束、该 Bot 的 agent 重启后生效。 |
+| `.oryn/coordinator/natives/` | orbd 在启动 agent 前准备，所有协调 omp 只读。 |
+| `.omp/state/omp/` | 同宿主 omp 共用，存 `agent.db`、`models.db`、`history.db` 和 `blobs/` 图片。 |
+| `.omp/logs/`、`.omp/debug/`、`.omp/run/daemon/`、`.omp/agent/custom-session-files/` | 同宿主 omp 共用，存日志、调试标记、后台服务状态（含 MCP 缓存）和会话登记。 |
+| `.oryn/coordinator/prompts/<对话 id>.md`、`.oryn/coordinator/overlays/` | orbd 写入系统提示词和各启动档的设置覆盖层。每个 omp 只能读自己的提示词。 |
+| `.oryn/threads/<对话 id>/`、`.oryn/coordinator/homes/<对话 id>/{tmp,library/out}/` | 只有对应对话的 omp 可以写自己的会话、临时文件和输出。 |
 
 每个协调 orb 有自己的 HOME（不见了时，下次拉起会先按数据库里的记录写回各对话的会话与图片，写不成就不启动、稍后重试；HOME 里的其它文件写不回来）：删除一个协调 orb 只删它自己的 `homes/<orb id>/`；拉起新一代协调 orb 之前先停掉旧一代的子进程，所以同一时刻至多一个协调宿主子进程。旧版本的 `<dir>/home`（所有协调 orb 共用）在 orynd 启动时迁到 `homes/<当前协调 orb>/`，没有协调 orb 时删除。
 
@@ -686,8 +695,8 @@ orynd 以 root 运行时，沙箱降权到一个只属于这个 Oryn 实例的�
 
 | 层 | 内容 |
 |---|---|
-| 启动开关 | omp 以 `--no-tools --tools <内置工具> --no-skills --no-extensions --no-rules --no-context-files --no-lsp` 启动。Space 协调者的内置工具只有 `todo`；全局助手的是 `read,write,web_search,generate_image`（`read` 也能读 URL）。两者各带一份覆盖层：强制关闭 autolearn、memory、checkpoint、goal、plan、lsp、项目 MCP、marketplace 自动更新、启动检查更新、direnv；`generate_image` 只在全局助手的覆盖层（`overlay-web.yml`）里打开，生成的图片写进 `~/tmp/`。环境变量从零构造，只有 `HOME PATH LANG TMPDIR PI_RPC_EMIT_TITLE PI_NOTIFICATIONS OTEL_SDK_DISABLED PI_INTENT_TRACING ORYN_NERD_GLYPHS ORYN_THREAD_ID`（`PI_INTENT_TRACING=1`：Core 19 起 RPC 默认不要求工具调用带 intent，Web 的工具卡要显示它；`ORYN_NERD_GLYPHS=1`：Core `oryn-v19.0.1-4` 起标题卡片用 Nerd 字形而非 emoji）；全局助手另有 `PI_PROXY` 与 `ORYN_MCP_BASE`（都是 `http://127.0.0.1:<egress_port>`），以及 MCP 路由凭据 `ORYN_MCP_TOKEN` |
-| 文件 | 下发 `models.yml` 与 `config.yml`（`models.yml` 里只有占位密钥），有助手可用的 MCP 服务器时再加一份 `mcp.json`（只有类型、代理地址与引用 `${ORYN_MCP_TOKEN}` 的凭据头模板，不含上游的任何请求头）；每次协调 agent 启动前重写一遍（助手用 `write` 改过的会被还原）。全局助手文件库同步到 `~/library/{shared,threads}/`（只读）。每个对话的 `~/library/out/` 与 `~/tmp/` 可读写，只有该对话能把里面的文件存入文件库；共用工作目录只读 |
+| 启动开关 | omp 以 `--no-tools --tools <内置工具> --no-skills --no-extensions --no-rules --no-context-files --no-lsp` 启动。Space 协调者的内置工具只有 `todo`；全局助手的是 `read,write,web_search,generate_image`（`read` 也能读 URL）。两者各带一份覆盖层：强制关闭 autolearn、memory、checkpoint、goal、plan、lsp、项目 MCP、marketplace 自动更新、启动检查更新、direnv；`generate_image` 只在全局助手的覆盖层（`overlay-web.yml`）里打开，生成的图片写进 `~/tmp/`。环境变量从零构造，只有 `HOME PATH LANG TMPDIR PI_NATIVES_DIR XDG_DATA_HOME PI_RPC_EMIT_TITLE PI_NOTIFICATIONS OTEL_SDK_DISABLED PI_INTENT_TRACING ORYN_NERD_GLYPHS ORYN_THREAD_ID`（`PI_INTENT_TRACING=1`：Core 19 起 RPC 默认不要求工具调用带 intent，Web 的工具卡要显示它；`ORYN_NERD_GLYPHS=1`：Core `oryn-v19.0.1-4` 起标题卡片用 Nerd 字形而非 emoji）；全局助手另有 `PI_PROXY` 与 `ORYN_MCP_BASE`（都是 `http://127.0.0.1:<egress_port>`），以及 MCP 路由凭据 `ORYN_MCP_TOKEN` |
+| 文件 | 下发 `models.yml` 与 `config.yml`（`models.yml` 里只有占位密钥），有助手可用的 MCP 服务器时再加一份 `mcp.json`（只有类型、代理地址与引用 `${ORYN_MCP_TOKEN}` 的凭据头模板，不含上游的任何请求头）；配置和技能由 orbd 更新，助手的 `write` 无权修改。全局助手文件库同步到 `~/library/{shared,threads}/`（只读）。每个对话的 `~/library/out/` 与 `~/tmp/` 可读写，只有该对话能把里面的文件存入文件库；共用工作目录只读 |
 | 控制面 | 协调线程的 RPC 命令走白名单；`bash`、`eval`、终端、设置写入等命令到不了 omp |
 | Landlock | 只有本 orb 的 `<dir>/homes/<orb id>` 可写（不可执行），每个对话的 omp 再叠一层，只碰得到自己的与共享的文件；可执行的只有 omp 本体与它的 ELF 解释器；只读可见 `/usr/lib`、`/lib*`、`/usr/share/zoneinfo`、`/usr/share/fonts`（中文对话要用 snapcompact 压缩，主机需装 CJK 字体，如 `noto-fonts-cjk`）、`/proc`、`/sys/devices/system/cpu`、`/sys/fs/cgroup` 与少量 `/etc` 文件（清单见 `docs/protocol.md`「M9」）；ABI ≥ 4 时 TCP 只能 connect `egress_port`、不能 bind 任何端口（代理端口由子进程在施加沙箱之前监听好再交给 orbd）；ABI ≥ 6 时信号不出沙箱 |
 | seccomp | 非本机架构与 x32 调用直接杀进程；`clone3` 回 `ENOSYS`；`socket` 只放行 TCP（`AF_INET` / `AF_INET6` 的 `SOCK_STREAM`），`AF_UNIX` 一律拒绝，netlink、UDP、MPTCP 等也拒绝；`socketpair` 只放行 `AF_UNIX` + `SOCK_STREAM`（Bun 启动时要建一对，拒绝会直接 abort；这对 socket 生来已连接，connect / sendto 别处都失败），datagram 与 seqpacket 拒绝；`prlimit64`、`sched_setaffinity`、`sched_setscheduler`、`sched_setparam`、`sched_setattr` 只能作用于自身（pid 为 0），`setpriority` 只能 `PRIO_PROCESS` + 自身，`ioprio_set` 只能 `IOPRIO_WHO_PROCESS` + 自身（同一用户时改不了 orynd 等进程的资源上限与调度）；带 `CLONE_NEW*` 的 `clone`、`unshare` / `setns` / 挂载族、`ptrace` 与跨进程内存访问、按路径的 `truncate`、`bpf`、`io_uring`、`keyctl`、内核模块、SysV IPC 等一律拒绝 |
@@ -801,7 +810,7 @@ root 或 Docker 部署：`coordinator.dir` 放在降权账号进得去的地方�
 ### 残余风险
 
 - 联网（CONNECT 与代理形式的转发）按协调宿主（一台协调 orb）只有一份策略，不按 agent 区分：Space 协调者与全局助手的 omp 连的是同一个代理端口。Space 协调者不联网，靠的是它的 omp 没有 `PI_PROXY`、内置工具里没有 `web_search` 与生图，而不是代理按调用方拒绝。MCP 不同：出站代理对 `/mcp/` 的每个请求核对只有全局助手持有的凭据（见上文「MCP 路由凭据」）。
-- 协调宿主里的 agent 共用系统账号。每个 omp 有自己的 HOME，Landlock 隔开各自的会话、提示词、文件、临时产物和进程环境变量。`~/.omp` 仍指向同一份配置、技能、原生模块和图片缓存，里面的内容同宿主 agent 都能读写。共用工作目录 `~/.oryn/coordinator/cwd` 只读，避免一个对话修改其它对话加载的项目配置。
+- 协调宿主里的 agent 共用系统账号。每个 omp 有自己的 HOME，Landlock 隔开各自的会话、提示词、文件、临时产物和进程环境变量。共用工作目录、配置、技能和原生模块只读。**数据库、图片、日志和后台服务状态仍可跨对话读写**，不能把这些目录用于存放对某个 Bot 保密的内容。
 - 全局助手会读网页、搜索结果、MCP 返回与工作线程的输出。这些内容都以不可信数据交给它，但注入的指令仍可能诱导它做事：给工作线程或 Runner 线程发消息、读写线程文件、在自己的电脑上执行命令、经联网把读到的内容发出去。删除与对外公开要主人点确认卡；新建、修改、归档、发消息等写类宿主工具直接执行并写审计，可在自动化操作记录里查看；联网、MCP、`computer_*` 以及 artifact 的创建与修改不写审计，只在对话转录里留下工具卡。
 - 没有网络命名空间时，沙箱内进程能向**任意地址**的 `egress_port` 端口发起 TCP 连接（Landlock 只按端口管）。
 - `/proc` 只读可见，沙箱外其它进程的命令行可读（环境与内存读不到，同一沙箱里的协调 agent 之间也一样）。
@@ -824,7 +833,18 @@ sudo -u oryn orynd --config /etc/oryn/orynd.yaml coordinator check   # root 部�
 
 ### 升级
 
-同时替换 `orynd` 与 `/usr/local/lib/oryn/omp`，然后重启 orynd。旧的子进程随旧 orynd 退出（socketpair 断开、父进程死亡信号、PID 命名空间三重保证）；新进程拉起前发现源文件变了会重拷 `<dir>/bin/omp`，natives 由 omp 首次运行时解压到 `<dir>/homes/<orb id>/.omp/natives/<版本>` 并清理旧版本。
+同时替换 `orynd` 与 `/usr/local/lib/oryn/omp`，然后重启 orynd。不要同时运行两个版本。旧 omp 随 orbd 退出；启用了 PID 命名空间时，空间内的进程也会一起退出。
+
+**启动顺序**：协调宿主先连接并发送 `hello`，再在第一次 `setup.run` 或 `resume.run` 中准备数据和原生模块。看到已连接不代表能接收任务。准备期间消息继续排队，使用数据目录的请求会提示稍后重试。宿主断链后结束本次准备，下次启动重新检查；普通工作线程的时限不变。
+
+**原生模块**：第一次计算 omp 副本和解压文件的 SHA-256。下次启动时，只有受管目录里设备号、inode、大小、修改时间和状态变更时间都没变的文件才能复用校验结果。版本变更或模块校验不符时，在空目录中用本机 omp 的离线 `grep` 重新解压（单次最多 5 分钟），不使用旧 `~/.omp/natives/` 作为来源。新文件替换旧文件，不原地覆盖。同一代宿主启动多个 Bot 不重复解压或算哈希。更新时为新旧模块同时留出空间（Linux x64 每份约 160 MiB）。这不替代控制面在进程启动时对安装包的独立校验。
+
+**数据和回退**：只给协调 omp 设置 `PI_NATIVES_DIR` 和 `XDG_DATA_HOME`。子程序会继承这些变量；协调档不提供 Bash、脚本或 stdio MCP，HTTP/SSE MCP 服务端不继承本机环境。普通工作线程不变。首次准备会把三库及 WAL 等伴随文件、图片移至 `.omp/state/omp/`，在 `.omp/agent/` 原位置留下回退用的链接。链接本身不可由 agent 替换，指向的数据仍可写。备份时应包含整个协调宿主 HOME，不能只复制旧目录。
+
+- 如果迁移中断，重启会从还未切换的旧入口继续。`.oryn/coordinator/xdg-v1` 是完成标记。回退后若旧版自动修复数据库，把链接换成了普通文件，再升级时会接管这份最新使用的库。
+- 入口异常时查看 `host.log`。orbd 在 `.oryn/coordinator/db-backups/` 按库保留最近三组备份；没有明确来源时优先采用完整性检查通过、修改时间较新的一份，都不可用时由 omp 重建。备份可能含私有数据，应按宿主数据保护。
+- 只在要搬迁或接管时，才检查对应库两侧的文件和伴随文件。只读备份不阻塞；有写入者时等待，在 `host.log` 记录可见的进程号和程序名。文件系统不支持租约时，改查同用户的 `/proc/<pid>/fd` 和 `fdinfo`；仍查不到时会警告，依靠协调宿主串行启动和旧进程退出的保证继续。若内核明确报告占用而进程不可见，仍会等待。
+- 磁盘满、模块准备失败或文件被占用时，打开的助手、Bot 和 Space 对话会收到启动警告。先查看 `<dir>/host.log`，清出空间、修复安装包或释放占用。宿主在原连接上自动重试，间隔从 1 秒逐次翻倍至 30 秒，不必重启服务。相同原因的实时警告最多每分钟一次，不是永久保存的错误记录。
 
 **从共用输出目录的版本升级**：先让 Bot 把要保留的成果存进文件库。已入库文件、会话和图片不用搬。升级时做了一半、还没入库的草稿需要重做。旧目录没有可靠的对话归属，升级不删、不分配，Bot 也不能再访问。启动时若有旧文件，控制面只记录两个目录及文件数，不列文件名。管理员可按日志找回，核对后重新上传到目标对话：
 

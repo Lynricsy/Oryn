@@ -729,8 +729,14 @@ func (s *Service) runPhase(l *orbLink) {
 		plan.Params.DeferResume = new(true)
 	}
 	s.setPolicy(l.orbID, plan.Egress, gen)
-	cctx, cancel := context.WithTimeout(ctx, s.cfg.SetupTimeout)
-	defer cancel()
+	// 本地协调宿主只做受管准备，不跑用户脚本。慢盘或文件占用时保持在本阶段，
+	// ctl 断开仍会立即解除 Call 并走 linkLost；普通 orb 保留原有脚本上限。
+	cctx := ctx
+	if !orb.Coordinator {
+		var cancel context.CancelFunc
+		cctx, cancel = context.WithTimeout(ctx, s.cfg.SetupTimeout)
+		defer cancel()
+	}
 	var res apigen.LinkCtlSetupRunResult
 	err = l.ctl.Call(cctx, string(method), plan.Params, &res)
 	if err != nil {

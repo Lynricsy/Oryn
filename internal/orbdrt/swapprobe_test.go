@@ -104,8 +104,8 @@ func TestSwapProbe(t *testing.T) {
 
 	before := snapshotTree(t, threadsDir)
 	regBefore := rt.reg.list()
-	// fakeomp 把启动参数与环境转储到 $HOME/.omp/.fakeomp-dump/<ORYN_THREAD_ID>.json。
-	dumps := filepath.Join(rt.home, ".omp", ".fakeomp-dump")
+	// fakeomp 把启动参数与环境转储到 $HOME/.omp/logs/.fakeomp-dump/<ORYN_THREAD_ID>.json。
+	dumps := filepath.Join(rt.home, ".omp", "logs", ".fakeomp-dump")
 	require.NoError(t, os.MkdirAll(dumps, 0o755))
 
 	var res apigen.LinkCtlSwapProbeResult

@@ -28,19 +28,14 @@ import (
 
 var m9Idle = config.Idle{AgentIdle: config.Duration(time.Hour), UserIdle: config.Duration(time.Hour), StopAfterFrozen: config.Duration(24 * time.Hour)}
 
-// 测试标记和转储需要跨对话读写，放在共用的 .omp 下，不再依赖各对话私有的 tmp。
+// 测试标记和转储需要跨对话读写，放在仍然共用的日志目录里。
 func coordScratch(t *testing.T, home, name string) string {
 	t.Helper()
 	require.Eventually(t, func() bool {
-		fi, err := os.Stat(home)
+		fi, err := os.Stat(filepath.Join(home, ".omp", "logs"))
 		return err == nil && fi.IsDir()
-	}, 60*time.Second, 50*time.Millisecond, "协调 orb 的 HOME 出现")
-	tmp := filepath.Join(home, ".omp")
-	if err := os.Mkdir(tmp, 0o777); err == nil {
-		require.NoError(t, os.Chmod(tmp, 0o777))
-	} else {
-		require.ErrorIs(t, err, os.ErrExist)
-	}
+	}, 60*time.Second, 50*time.Millisecond, "协调宿主完成目录准备")
+	tmp := filepath.Join(home, ".omp", "logs")
 	dir := filepath.Join(tmp, name)
 	require.NoError(t, os.Mkdir(dir, 0o777))
 	require.NoError(t, os.Chmod(dir, 0o777))
@@ -354,7 +349,7 @@ func TestE2EM9Coordinator(t *testing.T) {
 	assert.Contains(t, probe.Args, "--system-prompt")
 	assert.Contains(t, probe.Args, "--config")
 	// 缺省允许联网：Space 有公网代理，但没有助手的 MCP 地址和凭据。
-	allowed := []string{"HOME", "PATH", "LANG", "TMPDIR", "PI_RPC_EMIT_TITLE", "PI_NOTIFICATIONS", "OTEL_SDK_DISABLED", "PI_INTENT_TRACING", "ORYN_NERD_GLYPHS", "ORYN_LANGUAGE", "ORYN_THREAD_ID", "PI_PROXY"}
+	allowed := []string{"HOME", "PATH", "LANG", "TMPDIR", "PI_NATIVES_DIR", "XDG_DATA_HOME", "PI_RPC_EMIT_TITLE", "PI_NOTIFICATIONS", "OTEL_SDK_DISABLED", "PI_INTENT_TRACING", "ORYN_NERD_GLYPHS", "ORYN_LANGUAGE", "ORYN_THREAD_ID", "PI_PROXY"}
 	assert.ElementsMatch(t, allowed, probe.EnvKeys, "Space 协调 agent 的环境变量必须与白名单一致")
 	i := slices.Index(probe.Args, "--tools")
 	require.GreaterOrEqual(t, i, 0)

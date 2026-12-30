@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"golang.org/x/mod/semver"
 
@@ -122,7 +123,7 @@ var (
 const researchPrivateMCP = "shared: false, startupTimeoutMs: 0"
 
 // coordinatorMethods 是协调宿主接受的 ctl 方法；其余一律 method_not_found。
-// 包含 blob.fetch：全局助手 / Space 协调者会话里的用户上传图片、生图与工具截图存在 ~/.omp/agent/blobs/<sha256>。
+// 包含 blob.fetch：协调档的用户上传图片、生图与工具截图存在 ~/.omp/state/omp/blobs/<sha256>。
 var coordinatorMethods = map[string]bool{
 	"setup.run": true, "resume.run": true, "agent.start": true, "agent.stop": true, "shutdown": true,
 	string(apigen.MethodOmpHomeApply): true, string(apigen.MethodEntriesFlush): true,
@@ -168,8 +169,11 @@ func (r *Runtime) prepareConversationHome(home string) error {
 // Landlock 按目标目录授权，而非按链接名。共用工作目录只读，防止一个对话改动其它对话的项目配置。
 func (r *Runtime) confineCoordinator(threadID, dir string) error {
 	base, lib, home := r.coordinatorDir(), r.libraryRoot(), r.conversationHome(threadID)
-	readWrite := []string{dir, filepath.Join(r.home, ".omp"), filepath.Join(home, "tmp"), filepath.Join(home, "library", "out")}
-	readOnly := []string{filepath.Join(base, "cwd"), filepath.Join(lib, "shared"), filepath.Join(lib, "threads", threadID)}
+	root := r.ompConfigRoot()
+	readWrite := []string{dir, filepath.Join(home, "tmp"), filepath.Join(home, "library", "out"),
+		r.coordState(), filepath.Join(root, "logs"), filepath.Join(root, "debug"), filepath.Join(root, "run", "daemon"),
+		filepath.Join(r.ompAgentDir(), "custom-session-files")}
+	readOnly := []string{root, r.coordNatives(), filepath.Join(base, "cwd"), filepath.Join(lib, "shared"), filepath.Join(lib, "threads", threadID)}
 	for _, d := range slices.Concat(readWrite, readOnly) {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			return err
@@ -183,7 +187,7 @@ func (r *Runtime) confineCoordinator(threadID, dir string) error {
 }
 
 // coordinatorSetup 是协调宿主的 setup.run / resume.run：只写 omp 文本配置（含清理已移除的文件），
-// 不 clone、不跑脚本、不配 git、不 spawn 任何子进程，也不发 setup.result。
+// 首次先离线预热、迁移数据。此后的每个 agent 仍按原语义还原配置，不重复准备。
 func (r *Runtime) coordinatorSetup(p apigen.LinkCtlSetupRunParams) (apigen.LinkCtlSetupRunResult, error) {
 	switch {
 	case p.Repo != nil, nonEmpty(p.Scripts.Setup), nonEmpty(p.Scripts.Resume), len(p.GitHosts) > 0,
@@ -191,9 +195,38 @@ func (r *Runtime) coordinatorSetup(p apigen.LinkCtlSetupRunParams) (apigen.LinkC
 		return apigen.LinkCtlSetupRunResult{}, ctlErr(link.CodeInvalidParams,
 			"the coordinator host accepts only ompHome (no repo, scripts, git hosts, git identity or env)")
 	}
-	if _, _, err := r.writeOmpConfigAt(r.nextOmpSeq(), p.OmpHome, nil, false, nil); err != nil {
+	seq := r.nextOmpSeq()
+	r.coordMu.Lock()
+	defer r.coordMu.Unlock()
+	if err := r.ctx.Err(); err != nil {
+		return apigen.LinkCtlSetupRunResult{}, err
+	}
+	writeConfig := func() error {
+		_, _, err := r.writeOmpConfigAt(seq, p.OmpHome, nil, false, nil)
+		return err
+	}
+	if !r.coordReady.Load() {
+		if err := r.retryCoordinator(r.ctx, func() error { return r.prepareCoordinatorHome(r.ctx) }); err != nil {
+			return apigen.LinkCtlSetupRunResult{}, err
+		}
+		// 预热成功后也可能恰好写满磁盘。只重试配置落盘，不重跑迁移，也不吞掉无效配置。
+		var writeErr error
+		if err := r.retryCoordinator(r.ctx, func() error {
+			writeErr = writeConfig()
+			if errors.Is(writeErr, syscall.ENOSPC) {
+				return writeErr
+			}
+			return nil
+		}); err != nil {
+			return apigen.LinkCtlSetupRunResult{}, err
+		}
+		if writeErr != nil {
+			return apigen.LinkCtlSetupRunResult{}, ctlErr("failed", "%v", writeErr)
+		}
+	} else if err := writeConfig(); err != nil {
 		return apigen.LinkCtlSetupRunResult{}, ctlErr("failed", "%v", err)
 	}
+	r.coordReady.Store(true)
 	return apigen.LinkCtlSetupRunResult{Ok: true, SetupRan: false}, nil
 }
 
@@ -284,6 +317,8 @@ func (r *Runtime) coordinatorAgentSpec(p apigen.LinkCtlAgentStartParams, dir str
 		"--config", overlay, "--system-prompt", promptFile)
 	env = map[string]string{
 		"HOME":              home,
+		"PI_NATIVES_DIR":    r.coordNatives(),
+		"XDG_DATA_HOME":     filepath.Dir(r.coordState()),
 		"PATH":              "/usr/bin:/bin",
 		"LANG":              "C.UTF-8",
 		"TMPDIR":            filepath.Join(home, "tmp"),

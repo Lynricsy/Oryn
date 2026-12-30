@@ -167,6 +167,27 @@ type Coordinator interface {
 // SetCoordinator 设置协调服务；须在服务对外可用之前调用。
 func (s *Service) SetCoordinator(c Coordinator) { s.coord = c }
 
+// 只把本机协调宿主的系统提示送进对话。普通 orb 的安装日志可能有密钥，不转发。
+func (s *Service) onCoordPrepareLog(ctx context.Context, orbID string, raw json.RawMessage) {
+	var log apigen.LinkCtlSetupLogParams
+	if json.Unmarshal(raw, &log) != nil || log.Phase != apigen.OmpHome || log.Stream != apigen.LinkCtlSetupLogParamsStreamSystem || log.Data == "" {
+		return
+	}
+	o, err := s.st.Reader().GetOrb(ctx, orbID)
+	if err != nil || !o.Coordinator {
+		return
+	}
+	rows, err := s.st.Reader().ListThreadsByOrb(ctx, &orbID)
+	if err != nil {
+		return
+	}
+	for _, th := range rows {
+		if (th.Kind == KindAssistant || th.Kind == KindSpace) && th.ArchivedAt == nil && th.Hidden == 0 {
+			s.notice(log.Data, th.ID)
+		}
+	}
+}
+
 // CoordinatorParams 是新建协调对话的参数。Model 为 "provider/id"（空 = omp 配置的默认模型）。
 // Extra 非空时在插入线程的同一事务里执行（Space 用它写 spaces 行：agent 启动时读系统提示词必须已能读到 Space）。
 type CoordinatorParams struct {

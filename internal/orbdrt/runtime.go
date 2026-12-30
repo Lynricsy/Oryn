@@ -269,6 +269,10 @@ type Runtime struct {
 	// unauthorized 在托管 runner（--managed）的令牌被控制面拒绝后为真：linkLoop 停止重连，Run 返回 link.ErrUnauthorized。
 	unauthorized atomic.Bool
 
+	// 协调宿主先报 hello；首次 setup/resume 准备数据期间不接受使用这些数据的请求。
+	coordMu    sync.Mutex
+	coordReady atomic.Bool
+
 	threadsMu sync.Mutex
 	threads   map[string]*thread
 	reg       *registry
@@ -884,6 +888,12 @@ func (r *Runtime) Run(ctx context.Context) error {
 		})
 	}
 	r.linkLoop(ctx)
+	if r.cfg.Coordinator {
+		// socketpair 断开即退出。取消预热并等准备者收尾，再允许下一代接管。
+		r.cancel()
+		r.coordMu.Lock()
+		r.coordMu.Unlock()
+	}
 	if r.unauthorized.Load() {
 		// 托管 runner 的令牌被拒：没有调用方会取消 ctx，在这里结束后台 goroutine。
 		r.cancel()
@@ -1309,6 +1319,12 @@ func (r *Runtime) onRequest(reqCtx context.Context, c *conn, method string, para
 	}
 	if r.cfg.Coordinator && !coordinatorMethods[method] {
 		return nil, link.ErrMethodNotFound
+	}
+	if r.cfg.Coordinator && !r.coordReady.Load() {
+		switch method {
+		case "agent.start", string(apigen.MethodOmpHomeApply), string(apigen.MethodBlobFetch), string(apigen.MethodEntriesFlush):
+			return nil, ctlErr("busy", "协调宿主正在准备，请稍后重试")
+		}
 	}
 	if r.runner != nil && runnerUnsupported[method] {
 		return nil, ctlErr(CodeNotSupported, "%s is not available on a runner", method)

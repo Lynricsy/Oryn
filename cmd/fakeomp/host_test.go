@@ -235,10 +235,10 @@ func TestDumpInvocation(t *testing.T) {
 	assert.ErrorIs(t, err, os.ErrNotExist)
 }
 
-// `$HOME/.omp/.fakeomp-dump/` 已存在时（不设 FAKEOMP_DUMP_DIR、系统提示词不带 #dump）同样写出转储；目录不存在时不建。
+// `$HOME/.omp/logs/.fakeomp-dump/` 已存在时（不设 FAKEOMP_DUMP_DIR、系统提示词不带 #dump）同样写出转储；目录不存在时不建。
 func TestDumpInvocationHomeDir(t *testing.T) {
 	home := t.TempDir()
-	dumps := filepath.Join(home, ".omp", ".fakeomp-dump")
+	dumps := filepath.Join(home, ".omp", "logs", ".fakeomp-dump")
 	env := map[string]string{"HOME": home, "ORYN_THREAD_ID": "T-home"}
 	args := []string{"--session-dir", t.TempDir(), "--no-tools", "--system-prompt", "You are a probe.\nShort."}
 	h := start(t, args, env)

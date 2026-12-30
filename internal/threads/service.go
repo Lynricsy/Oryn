@@ -350,6 +350,7 @@ func New(cfg Config, st *store.Store, orbs Orbs) *Service {
 	orbs.HandleNotify("entries.reset", s.onReset)
 	orbs.HandleNotify("entries.reset_done", s.onResetDone)
 	orbs.HandleNotify("agent.status", s.onAgentStatus)
+	orbs.HandleNotify(string(apigen.MethodSetupLog), s.onCoordPrepareLog)
 	orbs.HandleNotify(string(apigen.MethodTerminalGap), s.onTerminalGap)
 	orbs.HandleStream("agent", s.onAgentStream)
 	orbs.HandleStream("blob", s.onBlobStream)
