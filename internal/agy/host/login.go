@@ -47,10 +47,9 @@ type Login struct {
 	h      *Host
 	stdin  *os.File
 	out    *loginOutput
-	pid    int
+	cancel context.CancelFunc
 	done   chan struct{}
 	err    error
-	expiry *time.Timer
 
 	mu        sync.Mutex
 	submitted bool
@@ -117,9 +116,13 @@ func (h *Host) BeginLogin(ctx context.Context) (*Login, error) {
 		h.loginMu.Unlock()
 		return nil, agyapi.ErrLoginBusy
 	}
+	// 登录先对外可见，再启动命令。取消与调用方等待授权地址的 ctx 相互独立。
+	processCtx, cancel := context.WithCancel(context.Background())
+	l.cancel = cancel
 	h.login = l
 	h.loginMu.Unlock()
-	if err := l.start(ctx); err != nil {
+	if err := l.start(ctx, processCtx); err != nil {
+		cancel()
 		h.releaseLogin(l)
 		return nil, err
 	}
@@ -134,7 +137,7 @@ func (h *Host) releaseLogin(l *Login) {
 	h.loginMu.Unlock()
 }
 
-func (l *Login) start(ctx context.Context) error {
+func (l *Login) start(ctx, processCtx context.Context) error {
 	h := l.h
 	b, err := h.Binary()
 	if err != nil {
@@ -146,7 +149,7 @@ func (l *Login) start(ctx context.Context) error {
 	id := make([]byte, 16)
 	_, _ = rand.Read(id)
 	l.ID = hex.EncodeToString(id)
-	cmd, err := h.command(context.Background(), b.Path, "acp", "--login", "--gemini-dir", h.GeminiDir())
+	cmd, err := h.command(processCtx, b.Path, "acp", "--login", "--gemini-dir", h.GeminiDir())
 	if err != nil {
 		return err
 	}
@@ -155,16 +158,19 @@ func (l *Login) start(ctx context.Context) error {
 		return fmt.Errorf("antigravity: %w", err)
 	}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = inR, l.out, l.out
-	waited, err := childproc.Start(cmd)
+	group, waited, err := childproc.StartGroup(cmd, nil)
 	_ = inR.Close()
 	if err != nil {
 		_ = inW.Close()
 		return fmt.Errorf("antigravity: 启动 agy 登录：%w", err)
 	}
-	l.stdin, l.pid = inW, cmd.Process.Pid
+	l.stdin = inW
 	go func() {
 		l.err = <-waited
-		_ = killGroup(l.pid)
+		if l.err == nil {
+			l.err = group.DrainError()
+		}
+		l.cancel()
 		_ = inW.Close()
 		close(l.done)
 		h.releaseLogin(l)
@@ -180,14 +186,15 @@ func (l *Login) start(ctx context.Context) error {
 		}
 		return agyapi.Errorf(http.StatusBadGateway, "login_failed", "agy 没打印授权地址就退出了：%s", said)
 	case <-t.C:
-		l.kill()
+		l.cancel()
 		return agyapi.Errorf(http.StatusGatewayTimeout, "login_failed", "agy 在 %s 内没打印授权地址", loginStartTimeout)
 	case <-ctx.Done():
-		l.kill()
+		l.cancel()
 		return ctx.Err()
 	}
 	l.ExpiresAt = h.now().Add(loginTTL)
-	l.expiry = time.AfterFunc(loginTTL, l.kill)
+	expiry := time.AfterFunc(loginTTL, l.cancel)
+	context.AfterFunc(processCtx, func() { expiry.Stop() })
 	return nil
 }
 
@@ -233,14 +240,11 @@ func (l *Login) Submit(ctx context.Context, code string) error {
 	select {
 	case <-l.done:
 	case <-t.C:
-		l.kill()
+		l.cancel()
 		return agyapi.Errorf(http.StatusGatewayTimeout, "login_failed", "agy 在 %s 内没完成登录", loginFinishTimeout)
 	case <-ctx.Done():
-		l.kill()
+		l.cancel()
 		return ctx.Err()
-	}
-	if l.expiry != nil {
-		l.expiry.Stop()
 	}
 	if l.err == nil {
 		return nil
@@ -261,19 +265,6 @@ func (l *Login) Submit(ctx context.Context, code string) error {
 
 // Cancel 结束这次登录。
 func (l *Login) Cancel() {
-	l.kill()
+	l.cancel()
 	l.h.releaseLogin(l)
-}
-
-func (l *Login) kill() {
-	if l.expiry != nil {
-		l.expiry.Stop()
-	}
-	if l.pid > 0 {
-		select {
-		case <-l.done:
-		default:
-			_ = killGroup(l.pid)
-		}
-	}
 }
