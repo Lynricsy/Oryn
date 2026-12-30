@@ -342,22 +342,32 @@ export function resultTextOf(result: ToolResultLike | undefined): string {
 	return parts.join("\n");
 }
 
+export function isResultImage(block: unknown): block is ToolResultImage {
+	return (
+		isRecord(block) &&
+		block.type === "image" &&
+		typeof block.data === "string" &&
+		typeof block.mimeType === "string"
+	);
+}
+
 export function resultImagesOf(
 	result: ToolResultLike | undefined,
 ): ToolResultImage[] {
-	if (!result) return [];
-	const images: ToolResultImage[] = [];
-	for (const block of result.content) {
-		const img = block as Partial<ToolResultImage>;
-		if (
-			block.type === "image" &&
-			typeof img.data === "string" &&
-			typeof img.mimeType === "string"
-		) {
-			images.push(img as ToolResultImage);
-		}
-	}
-	return images;
+	return result?.content.filter(isResultImage) ?? [];
+}
+
+/** eval 的 media 回调只报告已保存的本地文件。预览地址由宿主生成，不接受外链。 */
+export function isEvalMediaPath(path: unknown): path is string {
+	return typeof path === "string" && /^\/[^/]/.test(path);
+}
+
+export function hasEvalMediaPaths(details: unknown): boolean {
+	return (
+		isRecord(details) &&
+		Array.isArray(details.mediaPaths) &&
+		details.mediaPaths.some(isEvalMediaPath)
+	);
 }
 
 /** 结果里的音频块（`data`、`mimeType` 为字符串的）。 */

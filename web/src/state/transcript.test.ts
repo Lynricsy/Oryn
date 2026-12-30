@@ -139,6 +139,45 @@ it("后台 task 调用：job_result 条目里的最后一帧替换派发快照�
 	});
 });
 
+it("后台 eval：转入后台后才保存的音视频从 job_result 恢复，普通 eval 保留转入快照", () => {
+	const result = (id: string, state: string, mediaPaths?: string[]) => ({
+		content: [{ type: "text", text: state }],
+		details: { async: { state, jobId: id, type: "eval" }, mediaPaths },
+	});
+	const message = (toolCallId: string) => ({
+		message: {
+			role: "toolResult",
+			toolCallId,
+			toolName: "eval",
+			...result(toolCallId, "running"),
+		},
+	});
+	const settled = (toolCallId: string, paths?: string[]) => ({
+		customType: "job_result",
+		data: {
+			toolCallId,
+			toolName: "eval",
+			result: result(toolCallId, "completed", paths),
+		},
+	});
+	const { toolResults } = buildTranscriptHistory({
+		entries: chain("s.jsonl", [
+			["message", message("video")],
+			["message", message("plain")],
+			["custom", settled("video", ["/tmp/a.mp4"])],
+			["custom", settled("plain")],
+		]),
+		leafEntryId: undefined,
+		notices: [],
+	});
+	expect(toolResults.get("video")?.details).toMatchObject({
+		mediaPaths: ["/tmp/a.mp4"],
+	});
+	expect(toolResults.get("plain")?.content).toEqual([
+		{ type: "text", text: "running" },
+	]);
+});
+
 describe("主人按了中断", () => {
 	const result = (
 		toolCallId: string,

@@ -242,7 +242,10 @@ export function MediaVideo({
 	path,
 	host,
 }: {
-	video: ToolResultVideo;
+	/** eval 生成的视频只有保存路径，没有 read 的 videoId 与探测信息。 */
+	video: Pick<ToolResultVideo, "sourcePath" | "metadata" | "preview"> & {
+		videoId?: string;
+	};
 	/** 原文件的绝对路径（`read` 的 `resolvedPath`）：持久副本放不了时再试它，也是事实行里显示的路径。 */
 	path?: string | null;
 	host?: ToolRenderHost;
@@ -304,7 +307,7 @@ export function MediaVideo({
 				) : (
 					<span>{video.sourcePath}</span>
 				)}
-				<Badge>{video.videoId}</Badge>
+				{video.videoId && <Badge>{video.videoId}</Badge>}
 				{facts.length > 0 && (
 					<span className="tv-faint">{facts.join(" · ")}</span>
 				)}

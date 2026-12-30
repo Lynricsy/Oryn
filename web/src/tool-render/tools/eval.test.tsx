@@ -221,6 +221,52 @@ describe("eval 卡片", () => {
 		expect(cells[1]?.className).toBe("tv-nb-num");
 	});
 
+	it("运行中显示 details.images 与已保存的文件；只读页不把路径当成地址", () => {
+		const image = { type: "image", data: "YWJj", mimeType: "image/png" };
+		const partial = cellsResult(
+			[{ index: 0, status: "running", output: "" }],
+			{},
+			{
+				images: [image],
+				mediaPaths: [
+					"/tmp/a.wav",
+					"/tmp/b.mp4",
+					"/tmp/c.png",
+					"/tmp/model.glb",
+					"https://other/a.wav",
+					null,
+				],
+			},
+		);
+		const props = {
+			name: "eval",
+			args: { code: "await render()" },
+			defaultOpen: true,
+		};
+		const { container, rerender } = render(
+			<ToolView
+				{...props}
+				running
+				partialResult={partial}
+				host={{ orbFileUrl: (path) => `/files${path}` }}
+			/>,
+		);
+		expect(q(container, "audio")).toHaveAttribute("src", "/files/tmp/a.wav");
+		expect(q(container, "video")).toHaveAttribute("src", "/files/tmp/b.mp4");
+		expect(q(container, "video")).toHaveAttribute("preload", "none");
+		expect(container.querySelectorAll("audio")).toHaveLength(1);
+		expect(
+			q(container, 'img[src="data:image/png;base64,YWJj"]'),
+		).toBeInTheDocument();
+		expect(q(container, 'img[src="/files/tmp/c.png"]')).toBeInTheDocument();
+		expect(container).toHaveTextContent("model.glb");
+		rerender(<ToolView {...props} result={{ ...partial, content: [image] }} />);
+		expect(q(container, "audio, video")).toBeNull();
+		expect(container.querySelectorAll("img.tv-img")).toHaveLength(1);
+		expect(container).toHaveTextContent("a.wav");
+		expect(container).toHaveTextContent("b.mp4");
+	});
+
 	it("旧结果（没有 details.cells）退回结果原文", () => {
 		const { container } = render(
 			<ToolView
