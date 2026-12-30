@@ -2725,6 +2725,12 @@
 			"editRejections": "Rejected edits"
 		},
 		"ctx": {
+			"prepare": "Prepare summary at {{pct}}%",
+			"autoCompact": "Auto-compact at {{pct}}%",
+			"reserve": "Compaction reserve",
+			"builtinTools": "Built-in tools",
+			"customTools": "Custom tools",
+			"allocation": "Category shares estimated by Core",
 			"instructions": "Instruction files",
 			"messages": "Messages",
 			"skills": "Skills",

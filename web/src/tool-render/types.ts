@@ -14,6 +14,7 @@
 import type { ComponentType, ReactNode } from "react";
 import type { AgentVisualState } from "../components/ui/AgentStatusAvatar";
 import type { ViewAnswer } from "../lib/view/answer";
+import type { SubagentProgress } from "../state/subagent-tree";
 
 export interface ToolResultText {
 	type: "text";
@@ -188,6 +189,10 @@ export interface AgentAvatarProps {
 
 /** `ToolRenderHost.AgentContext` 的参数。 */
 export interface AgentContextProps {
+	/** task 卡片用这两个标识匹配同一次派工的实时进度。 */
+	id?: string;
+	toolCallId?: string;
+	compactionBoundaries?: SubagentProgress["compactionBoundaries"];
 	/** 当前占用的上下文 token 数。 */
 	tokens: number;
 	/** 实际所用的模型（`provider/id`，可带 `:级别`）。 */

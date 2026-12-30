@@ -2725,6 +2725,12 @@
 			"editRejections": "被拒绝的编辑"
 		},
 		"ctx": {
+			"prepare": "{{pct}}% 开始准备摘要",
+			"autoCompact": "{{pct}}% 自动压缩",
+			"reserve": "压缩预留",
+			"builtinTools": "内置工具",
+			"customTools": "自定义工具",
+			"allocation": "分类用量按 Core 估算分摊",
 			"instructions": "指令文件",
 			"messages": "消息",
 			"skills": "技能",

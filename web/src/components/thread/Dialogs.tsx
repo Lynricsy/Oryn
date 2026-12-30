@@ -19,7 +19,9 @@ import {
 	deleteAttachment,
 	listThreadAttachments,
 } from "../../lib/attachments";
+import { compactionHint } from "../../lib/compaction-boundaries";
 import { confirmAction } from "../../lib/confirm";
+import { categoryParts } from "../../lib/context-segments";
 import { isHiddenMessage } from "../../lib/custom-messages";
 import { useDialogDraft, useMounted, useSettle } from "../../lib/dialog-draft";
 import {
@@ -105,7 +107,12 @@ import {
 import { EmptyLine, LoadError, Skeleton } from "../ui/QueryState";
 import { StructuredView } from "../ui/StructuredView";
 import { BtwDialog } from "./BtwDialog";
-import { ContextBar, ContextTable, useContextParts } from "./ContextBreakdown";
+import {
+	ContextBar,
+	ContextGauge,
+	ContextTable,
+	useContextParts,
+} from "./ContextBreakdown";
 import { SetupLogDialog } from "./EnvBanner";
 import { JobDialog } from "./JobDialog";
 import { KeptOrbFilesDialog } from "./KeptOrbs";
@@ -487,17 +494,26 @@ export function ForkDialog({
 
 // ---------------------------------------------------------------- 报告
 
+type ContextReportData =
+	| ResponseData<"get_context_report">
+	| ResponseData<"get_context_breakdown">;
+
 function ContextReport({
 	threadId,
 	data,
 }: {
 	threadId: string;
-	data: ResponseData<"get_context_report">;
+	data: ContextReportData;
 }) {
 	const { t } = useTranslation();
-	const b = data.breakdown;
-	// 与信息面板的上下文卡同一套分段（ContextBreakdown.tsx）
-	const parts = useContextParts(threadId, b);
+	const bounds = useThread(threadId, (s) => s.state?.compactionBoundaries);
+	const activeModel = useThread(threadId, (s) => s.state?.model?.id);
+	const detailed = "categories" in data ? data : undefined;
+	const legacy = "breakdown" in data ? data.breakdown : undefined;
+	const model = "model" in data ? data.model : activeModel;
+	const b = detailed ?? legacy;
+	const legacyParts = useContextParts(threadId, legacy);
+	const parts = detailed ? categoryParts(detailed) : legacyParts;
 	if (!b || !parts) return <StructuredView value={data} />;
 	const percent = (b.usedTokens / Math.max(1, b.contextWindow)) * 100;
 	const tone = thresholdTone(percent);
@@ -506,9 +522,9 @@ function ContextReport({
 			{/* 总览：模型 + 已用 / 窗口 + 彩色分段量表 */}
 			<div className="rounded-md border border-border bg-raised p-3">
 				<div className="flex flex-wrap items-center gap-2">
-					{data.model && (
-						<Badge icon="sparkle" title={data.model}>
-							{data.model}
+					{model && (
+						<Badge icon="sparkle" title={model}>
+							{model}
 						</Badge>
 					)}
 					<span className="flex-1" />
@@ -521,15 +537,31 @@ function ContextReport({
 						{formatCount(b.usedTokens)} / {formatCount(b.contextWindow)}
 					</span>
 				</div>
-				<ContextBar
-					className="mt-2.5"
-					parts={parts}
-					contextWindow={b.contextWindow}
-					tone={tone}
-					label={t("panel.context")}
-				/>
+				<div className="mt-2.5">
+					<ContextGauge bounds={bounds}>
+						<ContextBar
+							parts={parts}
+							contextWindow={b.contextWindow}
+							tone={tone}
+							label={t("panel.context")}
+						/>
+					</ContextGauge>
+				</div>
+				{bounds && (
+					<div className="mt-2 text-right text-faint text-xs tabular-nums">
+						{compactionHint(t, bounds)}
+					</div>
+				)}
 			</div>
-			<ContextTable parts={parts} contextWindow={b.contextWindow} />
+			<ContextTable
+				parts={parts}
+				contextWindow={b.contextWindow}
+				reserve={detailed?.autoCompactBufferTokens}
+				free={detailed?.freeTokens}
+			/>
+			{detailed && (
+				<div className="text-faint text-xs">{t("report.ctx.allocation")}</div>
+			)}
 		</div>
 	);
 }
@@ -549,15 +581,24 @@ function ReportDialog({
 }) {
 	const { t } = useTranslation();
 	// 与 useRpc 同一个 key（信息面板的上下文卡共用缓存）；多了后台任务的轮询
+	// 19.9 即使关闭自动压缩也返回 null；旧 Core 不带字段。只在打开报告时计算分词归因。
+	const hasCategories = useThread(
+		threadId,
+		(s) => s.state?.compactionBoundaries !== undefined && !!s.state.model,
+	);
+	const command =
+		report === "get_context_report" && hasCategories
+			? "get_context_breakdown"
+			: report;
 	const q = useQuery({
-		queryKey: ["rpc", threadId, { type: report }],
+		queryKey: ["rpc", threadId, { type: command }],
 		retry: false,
 		refetchInterval: (query) =>
 			report === "get_jobs" &&
 			jobsRunning(query.state.data as ResponseData<"get_jobs"> | undefined)
 				? JOBS_POLL_MS
 				: false,
-		queryFn: () => realtime.cmd(threadId, { type: report }),
+		queryFn: () => realtime.cmd(threadId, { type: command }),
 	});
 	const refetch = () => void q.refetch();
 	const data = q.data;
@@ -578,10 +619,7 @@ function ReportDialog({
 		);
 	else if (report === "get_context_report")
 		body = (
-			<ContextReport
-				threadId={threadId}
-				data={data as ResponseData<"get_context_report">}
-			/>
+			<ContextReport threadId={threadId} data={data as ContextReportData} />
 		);
 	else if (report === "get_usage")
 		body = (
