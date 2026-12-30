@@ -102,9 +102,10 @@ const ACTIONS: CharacterAction[] = [
 	"sleep",
 	"poke",
 ];
-/** 这一刻画了哪些部件，每个的四角在哪。 */
-function sceneOf(puppet: Puppet): Map<string, number[]> {
-	const drawn = new Map<string, number[]>();
+type DrawnPart = [...Point, ...Point, ...number[]];
+/** 这一刻画了哪些部件，每个的对角在哪。 */
+function sceneOf(puppet: Puppet): Map<string, DrawnPart> {
+	const drawn = new Map<string, DrawnPart>();
 	paintScene(puppet, (id, warp, quad) => {
 		const [x, y, w, h] = puppet.pack.parts[id]?.box ?? [0, 0, 10, 10];
 		drawn.set(id, [
@@ -675,6 +676,81 @@ describe("唇线", () => {
 			});
 			expect(Math.hypot(cup[0] - mouth[0], cup[1] - mouth[1])).toBeLessThan(2);
 		}
+	});
+});
+
+describe("打盹和闭眼", () => {
+	it("睡着时下巴仍在领口附近，整段呼吸都不遮住上身", () => {
+		const p = new Puppet(pack(), 1);
+		p.go("sleep");
+		let lowest = 0;
+		let highest = Infinity;
+		let calmFrames = 0;
+		for (let i = 0; i < 420; i++) {
+			p.run(1000 / 60);
+			if (!p.lively) calmFrames++;
+			paintScene(p, (id, warp) => {
+				if (id !== "face") return;
+				const chin = warp(170, 140);
+				const forehead = warp(170, 40);
+				const height = Math.hypot(chin[0] - forehead[0], chin[1] - forehead[1]);
+				expect(Math.abs(height - 100)).toBeLessThan(1);
+				if (i >= 60) highest = Math.min(highest, chin[1]);
+				lowest = Math.max(lowest, chin[1]);
+			});
+		}
+		expect(lowest).toBeLessThan(150);
+		expect(highest).toBeGreaterThan(140);
+		expect(lowest).toBeGreaterThan(highest);
+		// 偶尔动耳朵可以加帧，闭着眼本身不能一直触发高帧率。
+		expect(calmFrames).toBeGreaterThan(300);
+	});
+
+	it.each(["sleep", "stretch"] as const)(
+		"%s 从睁眼到闭眼再醒来，眼白逐渐收起和展开",
+		(action) => {
+			const p = new Puppet(pack(), 1);
+			p.go(action);
+			let closing = false;
+			let opening = false;
+			for (let i = 0; i < 90; i++) {
+				if (i === 65) p.go("idle");
+				p.run(1000 / 60);
+				const frame = sceneOf(p);
+				const white = frame.get("eye0:white");
+				if (white && white[3] - white[1] < 17) {
+					if (i < 65) closing = true;
+					else opening = true;
+				}
+				if (i === 64) {
+					expect(frame.has("eye0:closed")).toBe(true);
+					expect(frame.has("eye0:iris")).toBe(false);
+				}
+			}
+			expect(closing).toBe(true);
+			expect(opening).toBe(true);
+			expect(sceneOf(p).has("eye0:white")).toBe(true);
+		},
+	);
+
+	it("眨眼时眼白在闭眼线附近合拢，闭眼前后不跳向下眼睑", () => {
+		const p = new Puppet(pack({ "eye0:closed": at(136, 97, 24, 10) }), 1);
+		let blended = false;
+		for (let i = 0; i < 420 && !blended; i++) {
+			p.run(1000 / 60);
+			const frame = sceneOf(p);
+			const white = frame.get("eye0:white");
+			const shut = frame.get("eye0:closed");
+			if (white && shut) {
+				blended = true;
+				expect(
+					Math.abs((white[1] + white[3] - shut[1] - shut[3]) / 2),
+				).toBeLessThan(3);
+				expect(shut.at(-1)).toBeGreaterThan(0);
+				expect(shut.at(-1)).toBeLessThan(1);
+			}
+		}
+		expect(blended).toBe(true);
 	});
 });
 

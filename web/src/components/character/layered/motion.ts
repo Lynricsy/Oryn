@@ -468,10 +468,12 @@ export function wish(
 			const b = sin(s * 1.02);
 			const twitch = t % 6900;
 			Object.assign(p, {
-				headX: -4,
-				headY: 25 + b * 1.5,
-				headR: -10,
-				breath: b * 0.9 + 0.9,
+				// 轻轻低头，给下巴和领口留出空间，不靠把头埋进肩膀表现困意。
+				headX: -1.5,
+				headY: 5 + b * 0.65,
+				headR: -5,
+				pitch: 0.2,
+				breath: b * 0.45 + 0.6,
 				eye: "closed",
 				sleepy: 1,
 				blush: 0.25,

@@ -277,35 +277,55 @@ export function paintScene(puppet: Puppet, paint: Paint): void {
 		const lids = Math.max(0.05, v("lids"));
 		const name = `eye${i}`;
 		const look = puppet.eye;
-		const art = look === "open" || (look === "sad" && !parts[`${name}:sad`]);
-		if (!art || lids < 0.2) {
-			const drawn = art ? `${name}:closed` : `${name}:${look}`;
-			paint(parts[drawn] ? drawn : `${name}:closed`, onFace);
+		const closed = `${name}:closed`;
+		const art =
+			look === "open" ||
+			look === "closed" ||
+			(look === "sad" && !parts[`${name}:sad`]);
+		if (!art || lids <= 0.18) {
+			const drawn = `${name}:${look}`;
+			paint(!art && parts[drawn] ? drawn : closed, onFace);
 			return;
 		}
-		// 眨眼：眼白和睫毛往下眼睑压，瞳孔不压，只被裁掉
-		const white: Warp = (x, y) => onFace(x, base + (y - base) * lids);
-		paint(`${name}:white`, white);
+		// 眼白向闭眼线收拢，瞳孔不压，只被裁掉。合眼前把睫毛平滑交给闭眼图。
+		const boxClosed = parts[closed]?.box;
+		const center = boxClosed ? boxClosed[1] + boxClosed[3] / 2 : base;
+		const closing = ease((0.9 - lids) / 0.72);
+		const shift = (center - base) * closing;
+		const shut = ease((0.36 - lids) / 0.18);
+		const opening = Math.max(0.01, lids * (1 - shut));
+		const opacity = shut > 0 ? { alpha: 1 - shut } : undefined;
+		const white: Warp = (x, y) =>
+			onFace(x, base + shift + (y - base) * opening);
+		paint(`${name}:white`, white, opacity);
 		const box = parts[`${name}:white`]?.box;
 		if (box) {
 			const dx = v("lookX") * (rig.look?.[0] ?? 2.3);
 			const dy = v("lookY") * (rig.look?.[1] ?? 1.7);
 			paint(`${name}:iris`, (x, y) => onFace(x + dx, y + dy), {
+				alpha: 1 - shut,
 				within: {
 					part: `${name}:white`,
 					warp: white,
 					uv: (x, y) => [
 						(x + dx - box[0]) / box[2],
-						(base + (y + dy - base) / lids - box[1]) / box[3],
+						(base + (y + dy - base - shift) / opening - box[1]) / box[3],
 					],
 				},
 			});
 		}
 		const slant = v("browR") * (i ? 1 : -1) * 6 * RAD;
-		paint(`${name}:lash`, (x0, y0) => {
-			const [x, y] = spin(x0, y0, [ex, base - 9], slant);
-			return onFace(x, base + (y - base) * (0.25 + 0.75 * lids));
-		});
+		// 有些角色把下眼线也画在睫毛图里，闭合时两端都要贴着眼白。
+		paint(
+			`${name}:lash`,
+			(x0, y0) => {
+				const [x, y] = spin(x0, y0, [ex, base - 9], slant);
+				const thickness = (y - base) * 0.25 * (1 - opening) * (1 - closing);
+				return onFace(x, base + shift + (y - base) * opening + thickness);
+			},
+			opacity,
+		);
+		if (shut > 0) paint(closed, onFace, { alpha: shut });
 	};
 	const brow = (i: 0 | 1) => {
 		const slant = v("browR") * (i ? 1 : -1) * 11 * RAD;
