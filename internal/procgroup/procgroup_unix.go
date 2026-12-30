@@ -5,6 +5,7 @@ package procgroup
 import (
 	"os"
 	"os/exec"
+	"sync"
 	"syscall"
 )
 
@@ -17,16 +18,36 @@ func Set(cmd *exec.Cmd) {
 }
 
 // Group 是一个已经启动的进程和它的后代，在 Unix 上就是以它为组长的进程组。
-type Group struct{ pid int }
+type Group struct {
+	pid    int
+	mu     sync.Mutex
+	closed bool
+}
 
 // Open 在进程启动之后立刻调用；用完要 Close。
 func Open(p *os.Process) *Group { return &Group{pid: p.Pid} }
 
-// Kill 向整个进程组发 SIGKILL；组长自己已经退出时结束组里留下的后代。
-func (g *Group) Kill() error { return Kill(g.pid) }
+// Kill 强制结束整个进程组。
+func (g *Group) Kill() error { return g.signal(syscall.SIGKILL) }
 
-// Close 在 Unix 上是空操作。
-func (g *Group) Close() {}
+// Terminate 请求整个进程组正常退出。
+func (g *Group) Terminate() error { return g.signal(syscall.SIGTERM) }
+
+func (g *Group) signal(sig syscall.Signal) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.closed {
+		return os.ErrProcessDone
+	}
+	return syscall.Kill(-g.pid, sig)
+}
+
+// Close 等在途信号发完，并禁止后续信号。不能持锁调用 cmd.Wait，它会等待 Cancel。
+func (g *Group) Close() {
+	g.mu.Lock()
+	g.closed = true
+	g.mu.Unlock()
+}
 
 // Kill 向以 pid 为组长的进程组发 SIGKILL。
 func Kill(pid int) error { return syscall.Kill(-pid, syscall.SIGKILL) }

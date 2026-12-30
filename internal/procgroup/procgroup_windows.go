@@ -59,6 +59,9 @@ func (g *Group) Kill() error {
 	return killTree(g.h)
 }
 
+// Terminate 在 Windows 上没有可投递的 SIGTERM，同 Kill。
+func (g *Group) Terminate() error { return g.Kill() }
+
 // Close 放开句柄，此后 pid 可能被别的进程使用。
 func (g *Group) Close() {
 	g.mu.Lock()
