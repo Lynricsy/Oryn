@@ -269,6 +269,114 @@ describe("图层角色的画面", () => {
 	});
 });
 
+describe("桌面与抬手的交接", () => {
+	const actor = pack({
+		"handL:free": at(119, 193, 22, 16),
+		"handR:free": at(199, 193, 22, 16),
+		"armL:wave": arm(130, {
+			...at(90, 95, 50, 78),
+			front: true,
+			tip: [110, 115],
+			angle: -600,
+		}),
+		"armR:wave": arm(210, {
+			...at(200, 95, 50, 78),
+			front: true,
+			tip: [230, 115],
+			angle: 780,
+		}),
+		"arms:hold": {
+			...at(115, 112, 110, 64),
+			front: true,
+			pivot: [170, 167],
+			tip: [170, 136],
+			reach: {
+				near: 24,
+				far: 44,
+				side: 0.1,
+				rim: [15, 118, 0.5],
+				cup: [170, 112, 1],
+			},
+		},
+	});
+
+	it("单手挥动与双手捧杯互相打断，不漏手或多画一只手", () => {
+		const p = new Puppet(actor, 1);
+		for (const action of ["wait", "sip", "wait", "idle", "sip"] as const) {
+			p.go(action);
+			for (let i = 0; i < 90; i++) {
+				p.run(1000 / 120);
+				const frame = sceneOf(p);
+				const hands =
+					Number(frame.has("handL:free")) +
+					Number(frame.has("handR:free")) +
+					Number(frame.has("armR:wave")) +
+					2 * Number(frame.has("arms:hold"));
+				expect(hands, `${action} 第 ${i} 帧`).toBe(2);
+			}
+		}
+	});
+
+	it.each([
+		["sip", true],
+		["sip", false],
+		["stretch", true],
+		["stretch", false],
+		["wait", true],
+		["wait", false],
+		["done", true],
+		["done", false],
+	] as const)(
+		"%s 起落时手臂不透明，双手不交叉也不跳回桌面（长袖：%s）",
+		(action, long) => {
+			const p = new Puppet(
+				long
+					? actor
+					: pack({
+							...actor.parts,
+							"armL:rest": arm(130, at(110, 150, 40, 58)),
+							"armR:rest": arm(210, at(190, 150, 40, 58)),
+						}),
+				1,
+			);
+			p.go(action);
+			let previous: Point[] = [];
+			let largest = 0;
+			let lowestAlpha = 1;
+			let gap = Infinity;
+			let raised = false;
+			for (let i = 0; i < 186; i++) {
+				if (i === 170) p.go("idle");
+				p.run(1000 / 30);
+				const hands: Point[] = [];
+				paintScene(p, (id, warp, quad) => {
+					if (!id.startsWith("arm") && !id.startsWith("hand")) return;
+					lowestAlpha = Math.min(lowestAlpha, quad?.alpha ?? 1);
+					if (id === "arms:hold") hands.push(warp(152, 136), warp(188, 136));
+					if (id === "handL:free") hands[0] = warp(130, 201);
+					if (id === "handR:free") hands[1] = warp(210, 201);
+					if (id === "armL:wave") hands[0] = warp(110, 115);
+					if (id === "armR:wave") hands[1] = warp(230, 115);
+				});
+				const [l, r] = hands;
+				if (!l || !r) throw new Error(`第 ${i} 帧缺手`);
+				gap = Math.min(gap, r[0] - l[0]);
+				raised ||= r[1] < 145;
+				for (const [side, [x, y]] of hands.entries()) {
+					const last = previous[side];
+					if (last)
+						largest = Math.max(largest, Math.hypot(x - last[0], y - last[1]));
+				}
+				previous = hands;
+			}
+			expect(raised).toBe(true);
+			expect(lowestAlpha).toBe(1);
+			expect(gap).toBeGreaterThan(action === "sip" ? 24 : 48);
+			expect(largest).toBeLessThan(24);
+		},
+	);
+});
+
 describe("伸懒腰后独立手掌落桌", () => {
 	it.each([null, "idle", "think"] as const)(
 		"换图结束不回抬，打断动作：%s",
