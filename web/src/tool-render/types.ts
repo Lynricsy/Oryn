@@ -122,6 +122,8 @@ export interface ToolRenderHost {
 	 * 只读的分享页不提供。
 	 */
 	orbFileUrl?(path: string): string | null;
+	/** orbFileUrl 的后台取帧地址，不唤醒环境；冻结时返回 null。 */
+	orbVideoPreviewUrl?(url: string): string | null;
 	/** 这次调用的结果里某个文件存在控制面上的快照地址（`Entry.embeds`，录屏的录像）；没有存档时 null。分享页也提供。 */
 	snapshotUrl?(path: string): string | null;
 	/**

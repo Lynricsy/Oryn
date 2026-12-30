@@ -447,7 +447,7 @@ func (s *Server) ReadOrbFile(w http.ResponseWriter, r *http.Request, id apigen.O
 	if offlineFlag(params.Offline) && s.offlineOrKept(w, r, id, apigen.Read, params.Path) {
 		return
 	}
-	s.proxyOrb(w, r, id, "/fs/file", orbProxyOpt{raw: true, filename: path.Base(params.Path)})
+	s.proxyOrb(w, r, id, "/fs/file", orbProxyOpt{raw: true, filename: path.Base(params.Path), bg: bgFlag(params.Bg)})
 }
 
 // WriteOrbFile 实现 PUT /api/v1/orbs/{id}/fs/file（流式上传，≤512MiB）。

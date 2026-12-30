@@ -4270,6 +4270,25 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/blobs/{sha256}/poster": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                sha256: components["schemas"]["Sha256"];
+            };
+            cookie?: never;
+        };
+        /** 视频快照封面，历史视频首次请求时生成；非视频或无法生成时返回 404 */
+        get: operations["getBlobPoster"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/characters": {
         parameters: {
             query?: never;
@@ -8736,6 +8755,25 @@ export interface paths {
         patch: operations["patchAssistantFile"];
         trace?: never;
     };
+    "/api/v1/assistant/files/{id}/poster": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["AssistantFileIdPath"];
+            };
+            cookie?: never;
+        };
+        /** 文件库视频封面，非视频或无法生成时返回 404 */
+        get: operations["getAssistantFilePoster"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/assistant/files/{id}/content": {
         parameters: {
             query?: never;
@@ -11981,6 +12019,26 @@ export interface paths {
          *     头同 `getBlob`（类型白名单、`nosniff` + `Content-Security-Policy: sandbox`），但 `Cache-Control: no-store`。
          */
         get: operations["getPublicShareBlob"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/public/shares/{slug}/blobs/{sha256}/poster": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: components["parameters"]["ShareSlugPath"];
+                sha256: components["schemas"]["Sha256"];
+            };
+            cookie?: never;
+        };
+        /** 分享页视频封面，授权范围同 getPublicShareBlob，不可用时返回 404 */
+        get: operations["getPublicShareBlobPoster"];
         put?: never;
         post?: never;
         delete?: never;
@@ -30399,6 +30457,8 @@ export interface operations {
                  *     接受 `1` / `true`
                  */
                 offline?: components["parameters"]["OrbOfflineQuery"];
+                /** @description 后台请求（轮询用）：orb 不可用时直接 409 `orb_not_ready`，不唤醒、不计用户交互。接受 `1` / `true` */
+                bg?: components["parameters"]["OrbBackgroundQuery"];
             };
             header?: {
                 /** @description 标准 HTTP Range（单区间） */
@@ -32018,6 +32078,29 @@ export interface operations {
                 };
                 content: {
                     "*/*": string;
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getBlobPoster: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                sha256: components["schemas"]["Sha256"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description JPEG 封面 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/jpeg": string;
                 };
             };
             default: components["responses"]["Error"];
@@ -38669,6 +38752,29 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    getAssistantFilePoster: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["AssistantFileIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description JPEG 封面 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/jpeg": string;
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     getAssistantFileContent: {
         parameters: {
             query?: {
@@ -43727,6 +43833,30 @@ export interface operations {
                 };
                 content: {
                     "*/*": string;
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getPublicShareBlobPoster: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: components["parameters"]["ShareSlugPath"];
+                sha256: components["schemas"]["Sha256"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description JPEG 封面，不缓存 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/jpeg": string;
                 };
             };
             default: components["responses"]["Error"];

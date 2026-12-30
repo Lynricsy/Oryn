@@ -24,10 +24,12 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/attachments"
+	"github.com/Lynricsy/Oryn/internal/embedref"
 	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
+	"github.com/Lynricsy/Oryn/internal/videoposter"
 )
 
 // 可见范围。
@@ -282,6 +284,9 @@ func (s *Service) create(ctx context.Context, row db.InsertAssistantFileParams, 
 	}); err != nil {
 		s.removeFile(row.ID)
 		return File{}, err
+	}
+	if mime, kind, _ := embedref.MediaOfName(row.Name); kind == embedref.Video {
+		videoposter.Warm(s.path(row.ID), mime, nil)
 	}
 	s.changed()
 	return fromRow(db.AssistantFile(row)), nil
@@ -551,6 +556,13 @@ func (s *Service) GC(ctx context.Context, now time.Time) {
 			s.sweepTmp(cutoff)
 			continue
 		}
+		if strings.HasPrefix(name, videoposter.TempPrefix) {
+			if fi, err := e.Info(); err == nil && fi.ModTime().Before(cutoff) {
+				_ = os.Remove(filepath.Join(s.dir, name))
+			}
+			continue
+		}
+		name = strings.TrimSuffix(name, videoposter.Suffix)
 		if !ValidID(name) {
 			continue
 		}
@@ -580,4 +592,5 @@ func (s *Service) removeFile(id string) {
 	if err := os.Remove(s.path(id)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		slog.Warn("library: 删除文件失败", "id", id, "err", err)
 	}
+	videoposter.Remove(s.path(id))
 }

@@ -502,6 +502,9 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 	if len(blobs) > 0 {
 		s.fetchBlobs(orbID, blobs)
 	}
+	if err == nil {
+		s.warmVideoPosters(by)
+	}
 	if len(entries) > 0 && main && leafJumped {
 		// 离分支标记把叶子移到别的分支或空分支：同 switchLeafLocked，以新版本发 transcript.reset，
 		// 避免先经 Entries 触发匿名连接以旧版本重建；私有与匿名端收到 reset 后均按新版本整段重拉。

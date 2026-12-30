@@ -87,7 +87,7 @@ M3 只新增两条通道：终端走现有 agent 流（WS `cmd` / `frame` 透传
 |`GET /api/v1/orbs/{id}/fs/roots`|`getOrbFsRoots`|`bg?`|`FsRoots`|
 |`GET /api/v1/orbs/{id}/fs/list`|`listOrbFs`|`path`, `bg?`|`FsListing`|
 |`GET /api/v1/orbs/{id}/fs/stat`|`statOrbFs`|`path`, `bg?`|`FsEntry`|
-|`GET /api/v1/orbs/{id}/fs/file`|`readOrbFile`|`path`；头 `Range?`|`200` / `206` 字节（强制附件形式）|
+|`GET /api/v1/orbs/{id}/fs/file`|`readOrbFile`|`path`、`offline?`、`bg?`；头 `Range?`|`200` / `206` 字节（强制附件形式）；后台预览带 `bg=1`，不唤醒、不计用户交互|
 |`PUT /api/v1/orbs/{id}/fs/file`|`writeOrbFile`|`path`, `overwrite?`(默认 true)；头 `If-Match?`；体 `application/octet-stream`|`FsEntry`|
 |`POST /api/v1/orbs/{id}/fs/mkdir`|`mkdirOrbFs`|`FsPathRequest{path}`|`FsEntry`|
 |`POST /api/v1/orbs/{id}/fs/rename`|`renameOrbFs`|`FsRenameRequest{from, to, overwrite?}`|`FsEntry`（目标）|
@@ -530,6 +530,7 @@ Sec-Fetch-Site 不存在：
 |`GET /api/v1/public/shares/{slug}`|`getPublicShare`|—|`PublicShare{mode, title, state?, sharedAt, threadCreatedAt, lastSeq, leafEntryId?, transcriptRev, attachments: PublicAttachment[]}`（`state` 仅实时；`title` 快照为创建时的标题；`attachments` 只列已发布的附件与被范围内公开条目引用（按附件 id）的附件，快照只考虑创建时已存在的）|
 |`GET /api/v1/public/shares/{slug}/entries`|`listPublicShareEntries`|`after?`、`limit?`（默认 200，≤500）|`PublicEntryPage{entries, hasMore, lastSeq, leafEntryId?}`（`lastSeq` = 范围上界）|
 |`GET /api/v1/public/shares/{slug}/blobs/{sha256}`|`getPublicShareBlob`|—|字节；只放行被范围内公开条目（过滤之后的内容；快照只认未被改写的固化行）引用的 sha。类型白名单同 `/f`：`image/png\|jpeg\|gif\|webp` 内联，其余 `application/octet-stream` + `attachment`；`nosniff`、`sandbox`、`no-store`（私有 `getBlob` 同一白名单，可长期缓存）|
+|`GET /api/v1/public/shares/{slug}/blobs/{sha256}/poster`|`getPublicShareBlobPoster`|—|视频快照的 JPEG 封面；授权同原视频，`no-store`。私有 `GET /api/v1/blobs/{sha256}/poster`（`getBlobPoster`）允许长期缓存。历史视频按需生成；不可用返回 404|
 |`GET /api/v1/public/shares/{slug}/ws`|`connectPublicShareWs`|`after?`、`rev?`|`101`（仅 `mode=live`；快照 → 404）|
 |`GET /s/<slug>`|—（SPA）|—|存在 → `index.html`（200，带 noindex 头）；否则 404 极简 HTML（含 `<meta name="robots" content="noindex">`）。只接受 GET / HEAD|
 |`GET /s/<slug>.md`|—|—|`text/markdown; charset=utf-8`，`Content-Disposition: inline; filename*=UTF-8''<标题>.md`；内容 = `transcript.Markdown`|
@@ -1316,6 +1317,7 @@ Space 是「名称 + 目标 + 可选项目 + 一个协调聊天」；全局助�
 |`PATCH /api/v1/assistant/files/{id}`|`patchAssistantFile`|`AssistantFilePatch{scope}`|`AssistantFile`|
 |`DELETE /api/v1/assistant/files/{id}`|`deleteAssistantFile`|—|`204`（已复制成附件的不受影响）|
 |`GET /api/v1/assistant/files/{id}/content?inline=`|`getAssistantFileContent`|支持 `Range`|响应头同 `getAttachmentContent`|
+|`GET /api/v1/assistant/files/{id}/poster`|`getAssistantFilePoster`|—|文件库视频的 JPEG 封面，包括 `computer_record` 录像，`no-store`，不可用返回 404|
 
 全局助手对话与 Space 的协调对话（M52 起）的 WS `cmd` 消息命令（`prompt` / `steer` / `follow_up` / `abort_and_prompt`）可带 Oryn 扩展字段 `orynFiles: string[]`（≤20 个互不相同的 `afl_…`）：控制面从帧里删除该字段，在一个事务里把文件绑定到本对话（标记为已发送，未归属的文件归入本对话；不存在 → `not_found`，属于别的对话且未共享 → `invalid`，任一失败全部不绑定），再在 `message` 末尾追加 `<oryn-attachments>` 块（格式同附件块），列出协调宿主沙箱里的路径：对话文件 `~/library/threads/<threadId>/<id>/<name>`，共享文件 `~/library/shared/<id>/<name>`（`library.SandboxPath`）。工作线程带 `orynFiles` → `invalid`；`orynAttachments` 在所有协调对话上仍然 `coordinator_restricted`。`uploadAssistantFile` 的 `threadId` 可以是助手对话或 Space 的协调对话。`createAssistantConversation` 的 `files` 走同一规则，且与线程行同一事务绑定，首条消息（`prompt` + 附件块 + `images`）随线程行落库为首批命令。
 
