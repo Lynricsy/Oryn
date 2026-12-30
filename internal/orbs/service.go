@@ -322,7 +322,7 @@ type Service struct {
 	// deskProxyResolver 计算 orb 桌面 Chromium 的有效出口（M36，SetDesktopProxyResolver，见 desktopproxy.go）；nil = 直连。
 	deskProxyResolver DesktopProxyResolver
 
-	bg sync.WaitGroup
+	bg sync.WaitGroup // 在 mu 下确认未关闭并登记，Close 置 closed 后才等
 
 	// 测试钩子（生产为 nil）：hookWakeDeferred 在 Wake 读到 freezing / stopping 之后、登记延迟唤醒之前调用；
 	// hookLinkDown 见 HookLinkDown。
@@ -663,9 +663,12 @@ func (s *Service) settle(ctx context.Context, orbID, from, to string, detail map
 // goAdvance 在后台跑一条推进 orbID 的流程，启动之前先登记进 advancing。
 func (s *Service) goAdvance(orbID string, fn func()) {
 	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return
+	}
 	s.advancing[orbID]++
-	s.mu.Unlock()
-	s.goBG(func() {
+	s.bg.Go(func() {
 		defer s.endAdvance(orbID)
 		fn()
 	})
@@ -1480,17 +1483,16 @@ func (s *Service) shutdownThenPauseStop(orbID string, wait time.Duration) bool {
 
 // shutdownThenEnqueue 在后台向 orbd 发 shutdown（无 link 时至多等待 wait），再在 orb 仍处于 state 时入队 op。同一台 orb 的
 // 同一操作不并发；本状态期间已入队过的不再重来——迟到的 shutdown 会落到之后又被唤醒的机器上。读写库失败只记日志，由周期对账
-// 重来。返回是否启动（false = 已经在跑）。
+// 重来。返回是否启动（false = 已经在跑或服务已关闭）。
 func (s *Service) shutdownThenEnqueue(orbID string, wait time.Duration, state, op string, mode *string, params any) bool {
 	key := orbID + "/" + op
 	s.mu.Lock()
-	running := s.pausing[key]
-	s.pausing[key] = true
-	s.mu.Unlock()
-	if running {
+	defer s.mu.Unlock()
+	if s.closed || s.pausing[key] {
 		return false
 	}
-	s.goBG(func() {
+	s.pausing[key] = true
+	s.bg.Go(func() {
 		defer func() {
 			s.mu.Lock()
 			delete(s.pausing, key)
@@ -2423,14 +2425,6 @@ func (s *Service) Close() {
 	case <-done:
 	case <-time.After(time.Duration(s.cfg.ShutdownGrace+15) * time.Second):
 	}
-}
-
-func (s *Service) goBG(fn func()) {
-	s.bg.Add(1)
-	go func() {
-		defer s.bg.Done()
-		fn()
-	}()
 }
 
 func deref64(p *int64) int64 {
