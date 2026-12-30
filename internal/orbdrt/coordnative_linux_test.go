@@ -45,6 +45,24 @@ func TestCoordinatorWarmRetry(t *testing.T) {
 	require.DirExists(t, r.coordNatives())
 }
 
+func TestCoordinatorNativeWarmReadBudget(t *testing.T) {
+	h:=t.TempDir()
+	runCoordHome(t,h)
+	files,err:=filepath.Glob(filepath.Join(h,".oryn/coordinator/natives/*/*/*.node"));require.NoError(t,err);require.Len(t,files,1)
+	path:=files[0]
+	fd,err:=unix.InotifyInit1(unix.IN_NONBLOCK|unix.IN_CLOEXEC);require.NoError(t,err);defer unix.Close(fd)
+	_,err=unix.InotifyAddWatch(fd,path,unix.IN_ACCESS);require.NoError(t,err)
+	runCoordHome(t,h)
+	var ev [4096]byte
+	_,err=unix.Read(fd,ev[:]);require.ErrorIs(t,err,unix.EAGAIN,"热启动不应重读整份模块")
+	info,err:=os.Stat(path);require.NoError(t,err)
+	before,err:=os.ReadFile(path);require.NoError(t,err)
+	changed:=append([]byte(nil),before...);changed[0]^=1;require.NoError(t,os.WriteFile(path,changed,0600))
+	require.NoError(t,os.Chtimes(path,info.ModTime(),info.ModTime()))
+	runCoordHome(t,h)
+	restored,err:=os.ReadFile(path);require.NoError(t,err);require.Equal(t,before,restored)
+}
+
 func TestCoordinatorNativeRepair(t *testing.T) {
 	h := t.TempDir()
 	runCoordHome(t, h)

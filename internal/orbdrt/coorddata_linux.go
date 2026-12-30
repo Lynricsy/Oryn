@@ -16,6 +16,11 @@ import (
 
 func coordMultiLink(fi fs.FileInfo) bool { return fi.Sys().(*syscall.Stat_t).Nlink != 1 }
 
+func coordStamp(fi fs.FileInfo) coordFileStamp {
+	st := fi.Sys().(*syscall.Stat_t)
+	return coordFileStamp{Dev: uint64(st.Dev), Ino: st.Ino, Size: fi.Size(), Mtime: fi.ModTime().UnixNano(), Ctime: st.Ctim.Nano()}
+}
+
 func coordLease(fd int, kind int) error {
 	_, err := unix.FcntlInt(uintptr(fd), unix.F_SETLEASE, kind)
 	return err

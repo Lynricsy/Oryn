@@ -7,5 +7,6 @@ import (
 	"io/fs"
 )
 
-func coordMultiLink(fs.FileInfo) bool  { return true }
-func coordFileIdle(string, bool) error { return sandbox.ErrUnsupported }
+func coordStamp(fs.FileInfo) coordFileStamp { return coordFileStamp{} }
+func coordMultiLink(fs.FileInfo) bool       { return true }
+func coordFileIdle(string, bool) error      { return sandbox.ErrUnsupported }
