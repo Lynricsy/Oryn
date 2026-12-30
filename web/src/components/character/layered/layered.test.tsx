@@ -602,6 +602,33 @@ describe("唇线", () => {
 		expect(p.mouth).toBe("rest");
 	});
 
+	it("点按进出笑眼都有半闭帧，只画一套眼线", () => {
+		const p = new Puppet(
+			pack({
+				"eye0:poke": at(136, 94, 24, 14),
+				"eye1:poke": at(180, 94, 24, 14),
+			}),
+			1,
+		);
+		p.go("poke");
+		let smiled = false;
+		const half = new Set<string>();
+		for (let i = 0; i < 30; i++) {
+			p.run(1000 / 30);
+			const frame = sceneOf(p);
+			const smile = frame.has("eye0:poke");
+			const white = frame.get("eye0:white");
+			expect(frame.has("eye0:closed")).toBe(false);
+			expect(frame.has("eye0:lash")).toBe(!smile);
+			expect(!!white).toBe(!smile);
+			if (smile) smiled = true;
+			if (white && white[3] - white[1] < 16) half.add(smiled ? "睁开" : "合上");
+		}
+		expect(half).toEqual(new Set(["合上", "睁开"]));
+		const open = sceneOf(p).get("eye0:white");
+		expect(open && open[3] - open[1]).toBeGreaterThan(20);
+	});
+
 	it("被点的唇线不借用出错的撇嘴，只有一侧笑眼仍沿用原反应", () => {
 		const parts = {
 			"eye0:poke": at(136, 94, 24, 14),

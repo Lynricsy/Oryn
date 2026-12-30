@@ -2,7 +2,14 @@
 import { STAGE } from "../format";
 import type { LayeredPack, LayerPart, Point } from "./format";
 import type { Lips } from "./lips";
-import { type ArmArt, ease, noise, overshoot, SHELL_MS } from "./motion";
+import {
+	type ArmArt,
+	ease,
+	noise,
+	overshoot,
+	SHELL_MS,
+	smilesOnPoke,
+} from "./motion";
 import { PROPS } from "./props";
 import type { Puppet } from "./puppet";
 
@@ -293,17 +300,20 @@ export function paintScene(puppet: Puppet, paint: Paint): void {
 			return;
 		}
 		// 眼白向闭眼线收拢，瞳孔不压，只被裁掉。合眼前把睫毛平滑交给闭眼图。
-		const boxClosed = parts[closed]?.box;
-		const center = boxClosed ? boxClosed[1] + boxClosed[3] / 2 : base;
+		// 笑眼前后只收拢当前眼睑，不能叠上睡着的下弯眼线。
+		const smiling = puppet.action === "poke" && smilesOnPoke(parts);
+		// 笑眼贴图可能还包含嘴和腮红，不能拿它的图盒中心定位眼睛。
+		const box = parts[`${name}:white`]?.box;
+		const target = smiling ? box : parts[closed]?.box;
+		const center = target ? target[1] + target[3] / 2 : base;
 		const closing = ease((0.9 - lids) / 0.72);
-		const shift = (center - base) * closing;
-		const shut = ease((0.36 - lids) / 0.18);
+		const shift = (center - base) * (smiling ? Math.max(0, 1 - lids) : closing);
+		const shut = smiling ? 0 : ease((0.36 - lids) / 0.18);
 		const opening = Math.max(0.01, lids * (1 - shut));
 		const opacity = shut > 0 ? { alpha: 1 - shut } : undefined;
 		const white: Warp = (x, y) =>
 			onFace(x, base + shift + (y - base) * opening);
 		paint(`${name}:white`, white, opacity);
-		const box = parts[`${name}:white`]?.box;
 		if (box) {
 			const dx = v("lookX") * (rig.look?.[0] ?? 2.3);
 			const dy = v("lookY") * (rig.look?.[1] ?? 1.7);

@@ -503,7 +503,7 @@ export function wish(
 			if (smilesOnPoke(parts)) {
 				// 抬头和耳朵回弹，不挤压脸。笑眼前后用几帧收放眼睑。
 				const start = span(t, 0, 110, 170, 290);
-				lids = 1.056 + start * 0.055 - 0.14 * span(t, 165, 230, 682, 750);
+				lids = mix(1.056 + start * 0.055, 0.23, span(t, 135, 230, 682, 805));
 				p.headY = -3.2 * boing;
 				p.headR = tilt * 0.5;
 				p.browY = start * 2;
