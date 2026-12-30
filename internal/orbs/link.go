@@ -890,11 +890,17 @@ func (s *Service) onLinkDown(l *orbLink) {
 		delete(s.links, l.orbID)
 		s.linkDown[l.orbID] = s.now()
 	}
+	// 退出时只摘掉连接。已经开始的断链检查会借用读连接，须在关库前收尾。
+	handle := current && !s.closed
+	if handle {
+		s.bg.Add(1)
+	}
 	s.mu.Unlock()
 	slog.Info("orb link 断开", "orb", l.orbID, "current", current)
-	if !current {
+	if !handle {
 		return
 	}
+	defer s.bg.Done()
 	ctx := context.Background()
 	orb, err := s.Get(ctx, l.orbID)
 	if err != nil {
