@@ -17,6 +17,29 @@ type coordNative struct{ Binary, File, SHA256 string }
 
 func (r *Runtime) coordNatives() string { return filepath.Join(r.coordinatorDir(), "natives") }
 
+// 旧版解压目录只回收已无人打开的原生库；不遍历符号链接，也不清理无关文件。
+func (r *Runtime) retireCoordNatives() {
+	legacy := filepath.Join(r.ompConfigRoot(), "natives")
+	err := filepath.WalkDir(legacy, func(path string, entry fs.DirEntry, err error) error {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if entry.Type().IsRegular() && strings.HasPrefix(entry.Name(), "pi_natives.") && strings.HasSuffix(entry.Name(), ".node") {
+			if err := coordFileIdle(path); err != nil {
+				return err
+			}
+			return os.Remove(path)
+		}
+		return nil
+	})
+	if err != nil {
+		r.log.Warn("旧原生模块保留到下次启动再清理", "err", err)
+	}
+}
+
 func inspectNative(ctx context.Context, dir string) (coordNative, error) {
 	var m coordNative
 	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {

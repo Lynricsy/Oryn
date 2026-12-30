@@ -69,6 +69,29 @@ func (r *Runtime) prepareCoordinatorHome(ctx context.Context) error {
 			return err
 		}
 	}
+	// 旧版允许写整个 .omp。不能让原来的别名继续把受管配置指向可写区。
+	for _, name := range []string{"models.yml", "config.yml", "mcp.json", "skills"} {
+		err := filepath.WalkDir(filepath.Join(agent, name), func(path string, entry fs.DirEntry, err error) error {
+			if errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
+			if err != nil || entry.IsDir() {
+				return err
+			}
+			info, err := entry.Info()
+			if err != nil {
+				return err
+			}
+			if !info.Mode().IsRegular() || coordMultiLink(info) {
+				// 控制面会重新下发原件；仅移除这个目录项，不访问链接目标。
+				return os.Remove(path)
+			}
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+	}
 	// 先检查全部库和伴随文件。即便是没有正在执行 SQL 的空闲连接也要等它关闭。
 	for _, dir := range []string{agent, state} {
 		for _, name := range coordDBs {
@@ -96,6 +119,7 @@ func (r *Runtime) prepareCoordinatorHome(ctx context.Context) error {
 	if err := r.prepareCoordNatives(ctx); err != nil {
 		return fmt.Errorf("准备协调宿主原生模块: %w", err)
 	}
+	r.retireCoordNatives()
 	if !done {
 		if err := writeFileAtomic(marker, []byte("1\n"), 0600); err != nil {
 			return err
@@ -346,6 +370,14 @@ func cleanOldParts(old string) error {
 
 func (r *Runtime) adoptCoordBlobs() error {
 	old, dst := filepath.Join(r.ompAgentDir(), "blobs"), filepath.Join(r.coordState(), "blobs")
+	if fi, err := coordStat(dst); err != nil {
+		return err
+	} else if fi != nil && !fi.IsDir() {
+		// blobs 的父目录由 omp 共享；若条目被换成链接，只移除错误的目录项。
+		if err := os.Remove(dst); err != nil {
+			return err
+		}
+	}
 	if err := coordDir(dst); err != nil {
 		return err
 	}

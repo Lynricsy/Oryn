@@ -13,6 +13,8 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/link"
 	"github.com/stretchr/testify/require"
+
+	"github.com/Lynricsy/Oryn/internal/apigen"
 )
 
 func runCoordHome(t *testing.T, home string) {
@@ -102,6 +104,40 @@ func TestCoordinatorUnexpectedDB(t *testing.T) {
 	require.NoError(t, r.prepareCoordinatorHome(t.Context()))
 	require.NoFileExists(t, dst)
 }
+func TestCoordinatorOldAliases(t *testing.T) {
+	h := t.TempDir()
+	a := filepath.Join(h, ".omp/agent")
+	state := filepath.Join(h, ".omp/state/omp")
+	legacy := filepath.Join(h, ".omp/natives/previous/embedded-test/pi_natives.linux-x64.node")
+	for _, dir := range []string{a, state, filepath.Dir(legacy)} {
+		require.NoError(t, os.MkdirAll(dir, 0700))
+	}
+	outside := filepath.Join(state, "shared")
+	require.NoError(t, os.WriteFile(outside, []byte("old"), 0600))
+	require.NoError(t, os.Link(outside, filepath.Join(a, "models.yml")))
+	require.NoError(t, os.Symlink(state, filepath.Join(a, "skills")))
+	require.NoError(t, os.Symlink(a, filepath.Join(state, "blobs")))
+	require.NoError(t, os.WriteFile(legacy, []byte("fixture"), 0600))
+	held, err := os.Open(legacy)
+	require.NoError(t, err)
+	defer held.Close()
+	r := &Runtime{home: h, cfg: Config{Coordinator: true, AgentBin: fakeompBin}, log: slog.Default()}
+	require.NoError(t, r.prepareCoordinatorHome(t.Context()))
+	require.FileExists(t, legacy)
+	require.NoError(t, held.Close())
+	require.NoError(t, r.prepareCoordinatorHome(t.Context()))
+	require.NoFileExists(t, legacy)
+	require.NoError(t, r.writeOmpHome([]apigen.LinkCtlOmpHomeFile{ompFile("models.yml", "old"), ompFile("skills/checked/SKILL.md", "trusted")}))
+	require.NoError(t, os.WriteFile(outside, []byte("changed"), 0600))
+	b, err := os.ReadFile(filepath.Join(a, "models.yml"))
+	require.NoError(t, err)
+	require.Equal(t, "old", string(b))
+	require.NoDirExists(t, filepath.Join(state, "checked"))
+	fi, err := os.Lstat(filepath.Join(state, "blobs"))
+	require.NoError(t, err)
+	require.True(t, fi.IsDir())
+}
+
 func TestCoordinatorDataUpgrade(t *testing.T) {
 	h := t.TempDir()
 	a := filepath.Join(h, ".omp/agent")
