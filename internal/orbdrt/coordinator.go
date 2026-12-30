@@ -122,7 +122,7 @@ var (
 const researchPrivateMCP = "shared: false, startupTimeoutMs: 0"
 
 // coordinatorMethods 是协调宿主接受的 ctl 方法；其余一律 method_not_found。
-// 包含 blob.fetch：全局助手 / Space 协调者会话里的用户上传图片、生图与工具截图存在 ~/.omp/agent/blobs/<sha256>。
+// 包含 blob.fetch：协调档的用户上传图片、生图与工具截图存在 ~/.omp/state/omp/blobs/<sha256>。
 var coordinatorMethods = map[string]bool{
 	"setup.run": true, "resume.run": true, "agent.start": true, "agent.stop": true, "shutdown": true,
 	string(apigen.MethodOmpHomeApply): true, string(apigen.MethodEntriesFlush): true,

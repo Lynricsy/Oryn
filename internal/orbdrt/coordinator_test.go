@@ -99,13 +99,34 @@ func TestCoordinatorHelloAndRejectedMethods(t *testing.T) {
 	assert.ErrorIs(t, err, os.ErrNotExist, "no local control socket on the coordinator host")
 }
 
-// 协调宿主同样服务 blob.fetch：全局助手 / Space 协调者会话里的用户上传图片与生图/工具截图存在 ~/.omp/agent/blobs/<sha256>。
+// 图片目录与单个图片都不能用指向受管配置的链接替代。
+func TestCoordinatorBlobLinks(t *testing.T) {
+	rt, cp, _, _ := startCoordinator(t)
+	cp.waitNotif(t, 0, "hello", nil)
+	dir := filepath.Join(rt.home, ".omp/state/omp/blobs")
+	config := filepath.Join(rt.home, ".omp/agent/models.yml")
+	require.NoError(t, os.WriteFile(config, []byte("settings"), 0600))
+	name := strings.Repeat("a", 64)
+	require.NoError(t, os.Symlink(config, filepath.Join(dir, name)))
+	var res apigen.LinkCtlBlobFetchResult
+	err := cp.call(t, "blob.fetch", apigen.LinkCtlBlobFetchParams{Sha256: name}, &res)
+	require.True(t, err != nil || !res.Found, "不能把链接指向的配置当作图片发送")
+	require.NoError(t, os.Remove(filepath.Join(dir, name)))
+	require.NoError(t, os.Remove(dir))
+	require.NoError(t, os.Symlink(filepath.Dir(config), dir))
+	input := filepath.Join(rt.home, "sample.png")
+	require.NoError(t, os.WriteFile(input, []byte("image"), 0600))
+	tl := tailer{t: &thread{r: rt}}
+	_, _, err = tl.snapshotFile(t.Context(), input, "")
+	require.Error(t, err)
+	require.NoFileExists(t, filepath.Join(filepath.Dir(config), shaHex([]byte("image"))))
+}
+
 func TestCoordinatorBlobFetch(t *testing.T) {
 	rt, cp, _, _ := startCoordinator(t)
 	cp.waitNotif(t, 0, "hello", nil)
 	sha := strings.Repeat("ab", 32)
-	require.NoError(t, os.MkdirAll(filepath.Join(rt.home, ".omp", "agent", "blobs"), 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(rt.home, ".omp", "agent", "blobs", sha), []byte("PNGDATA"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(rt.home, ".omp", "state", "omp", "blobs", sha), []byte("PNGDATA"), 0o644))
 
 	var res apigen.LinkCtlBlobFetchResult
 	require.NoError(t, cp.call(t, "blob.fetch", apigen.LinkCtlBlobFetchParams{Sha256: strings.Repeat("cd", 32)}, &res))

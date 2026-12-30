@@ -1,12 +1,13 @@
 package orbdrt
 
 // M51 快照（docs/plan-m51.md 契约 2）：tailer 复制助手消息与录屏结果时，把正文里 `![…](本地媒体路径)` 指向的文件、录好的录像按内容哈希存进
-// <ompAgentDir>/blobs/<sha256>（blobFetch 从这里发），并在 entries.append 里以 embeds 上报。控制面以第一次上报为准，
+// omp 数据目录的 blobs/<sha256>（blobFetch 从这里发），并在 entries.append 里以 embeds 上报。控制面以第一次上报为准，
 // 之后文件被改写、删除或 orb 被释放，转录里的图片、视频、音频仍按当时的样子显示，分享页也能取到。
 // 快照是尽力而为：解析不了、不是普通文件、超限、越界、读写失败的目标只记 debug 日志并跳过，绝不阻塞行的复制。
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -156,9 +157,13 @@ func (tl *tailer) snapshotFile(ctx context.Context, abs, root string) (string, i
 		return "", 0, err
 	}
 	key := embedKey{path: real, size: fi.Size(), mtime: fi.ModTime().UnixNano(), ino: fileID(real, fi)}
-	dir := filepath.Join(r.ompAgentDir(), "blobs")
+	dir, err := r.openBlobDir()
+	if err != nil {
+		return "", 0, err
+	}
+	defer dir.Close()
 	if sha, ok := tl.embedSHA[key]; ok {
-		if _, err := os.Stat(filepath.Join(dir, sha)); err == nil {
+		if info, err := dir.Lstat(sha); err == nil && info.Mode().IsRegular() {
 			return sha, fi.Size(), nil
 		}
 	}
@@ -187,15 +192,13 @@ func checkEmbedFile(fi os.FileInfo, err error) error {
 
 // storeEmbedBlob 把 src 边算 sha256 边写进 dir 下的临时文件，完成后改名为 dir/<sha256>；同名 blob 已存在时丢弃临时文件。
 // 读入超过 embedref.MaxBytes（文件在检查之后被追加）时失败。每 copyChunk 字节检查一次 ctx。
-func storeEmbedBlob(ctx context.Context, dir string, src io.Reader) (string, int64, error) {
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return "", 0, err
-	}
-	tmp, err := os.CreateTemp(dir, ".embed-*")
+func storeEmbedBlob(ctx context.Context, dir *os.Root, src io.Reader) (string, int64, error) {
+	name := ".embed-" + rand.Text()
+	tmp, err := dir.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
 		return "", 0, err
 	}
-	defer os.Remove(tmp.Name()) // 改名成功后它已不存在
+	defer dir.Remove(name)
 	h := sha256.New()
 	w := io.MultiWriter(tmp, h)
 	lr := io.LimitReader(src, embedref.MaxBytes+1)
@@ -223,14 +226,13 @@ func storeEmbedBlob(ctx context.Context, dir string, src io.Reader) (string, int
 		return "", 0, err
 	}
 	sha := hex.EncodeToString(h.Sum(nil))
-	dst := filepath.Join(dir, sha)
-	if fi, err := os.Stat(dst); err == nil {
+	if fi, err := dir.Lstat(sha); err == nil {
 		if fi.Mode().IsRegular() && fi.Size() == n {
 			return sha, n, nil
 		}
 		return "", 0, fmt.Errorf("blob %s exists but is not the expected regular file", sha)
 	}
-	if err := os.Rename(tmp.Name(), dst); err != nil {
+	if err := dir.Rename(name, sha); err != nil {
 		return "", 0, err
 	}
 	return sha, n, nil
