@@ -42,9 +42,11 @@ type firstInput struct {
 	typ   string // 命令类型：prompt，或直接带着任务的开场命令
 	frame json.RawMessage
 	// gate 是它前面的开场命令（计划模式等），p 是它自己在途的命令；还没排入时为 nil。
-	gate, p  *pendingCmd
-	written  bool
-	retiring bool // 归档后已决定退回，落库失败时在下次就绪前重试，不能再写给 agent
+	gate, p     *pendingCmd
+	setup       []*pendingCmd // 随首条排队的角色、标题，未启动就退回时不能留着阻止静止
+	startFailed bool          // 上一轮启动已失败；控制面重启后到收到新进程状态前也保留
+	written     bool
+	retiring    bool // 归档后已决定退回，落库失败时在下次就绪前重试，不能再写给 agent
 	// slot 是开场命令有结果之前，它在消息顺序队列里占的位置。
 	slot *msgSlot
 }
@@ -76,7 +78,7 @@ func (s *Service) trackFirstLocked(t *thread, frames []json.RawMessage) ([]json.
 		if !ok || typ != "prompt" && !opensWithTask(typ) {
 			continue
 		}
-		t.first = &firstInput{typ: typ, frame: f}
+		t.first = &firstInput{typ: typ, frame: f, startFailed: t.state == StateError}
 		rows, err := s.st.Q.ListThreadSends(context.Background(), db.ListThreadSendsParams{ThreadID: t.id, Key: firstSendKey, Rev: -1})
 		if err != nil {
 			if t.archivedAt != nil && t.kind == KindWork {
@@ -387,7 +389,16 @@ func (s *Service) returnArchivedFirstLocked(t *thread) error {
 }
 
 func (s *Service) finishArchivedFirstLocked(t *thread, back *archivedFirstReturn) {
+	for _, p := range back.item.first.setup {
+		if !p.sent {
+			t.withdrawCmdLocked(p)
+		}
+	}
 	s.forgetWaitingLocked(t, back.item, returnArchived)
+	if t.agentStatus == apigen.AgentStatusNone && !t.starting {
+		t.live.AgentReady() // 与停止启动重试相同：没有进程也能离开准备中
+		s.dropPassiveLocked(t, "thread archived")
+	}
 	s.composerSink(t.id, back.rev, "", ComposerDraftConflict)
 	// 撤回附件可能反查同一线程，不能在加载锁或线程锁内同步调用。
 	if len(back.w.touched) != 0 || back.w.library || back.w.revokeLibrary {

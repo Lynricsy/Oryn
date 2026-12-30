@@ -133,6 +133,103 @@ func TestArchivedFirstOwnerResend(t *testing.T) {
 	assert.Equal(t, 1, countText(sent(a), "自己写的"))
 }
 
+// 环境事件读到的行可能已经过时：归档和撤销都以拿到线程锁时的状态为准。
+func TestArchivedFirstReadyDecision(t *testing.T) {
+	for _, restore := range []bool{false, true} {
+		t.Run(map[bool]string{false: "就绪时已归档", true: "就绪时已恢复"}[restore], func(t *testing.T) {
+			f := newFixture(t, Config{})
+			out, err := f.s.Create(f.ctx, CreateParams{Prompt: "未启动", Title: "标题", Role: "default"})
+			require.NoError(t, err)
+			th, err := f.s.get(f.ctx, out.ID)
+			require.NoError(t, err)
+			row, err := f.st.Q.GetThread(f.ctx, out.ID)
+			require.NoError(t, err)
+			require.NoError(t, f.s.Archive(f.ctx, out.ID))
+			if restore {
+				row, err = f.st.Q.GetThread(f.ctx, out.ID)
+				require.NoError(t, err)
+				_, err = f.s.Patch(f.ctx, out.ID, apigen.ThreadPatch{Archived: new(false)})
+				require.NoError(t, err)
+			}
+			f.s.startOrbThreads(f.ctx, []db.Thread{row})
+			if restore {
+				th.mu.Lock()
+				status := th.agentStatus
+				th.mu.Unlock()
+				assert.Equal(t, apigen.AgentStatusStarting, status)
+				assert.Equal(t, 1, countText(sent(onProc(th, "bootA.1", f.s)), "未启动"))
+				assert.Empty(t, f.copies(out.ID))
+				return
+			}
+			assert.Equal(t, []string{"未启动"}, f.copies(out.ID))
+			settled, err := f.s.TurnSettled(f.ctx, out.ID)
+			require.NoError(t, err)
+			assert.True(t, settled, "首批角色与标题也不能再占住队列")
+			assert.True(t, f.s.AgentCold(f.ctx, out.ID))
+			row, err = f.st.Q.GetThread(f.ctx, out.ID)
+			require.NoError(t, err)
+			assert.Equal(t, StateIdle, row.State)
+		})
+	}
+}
+
+// 恢复到 error 时旧失败仍有效；已经开始新的启动尝试，则不能按旧状态退回。
+func TestArchivedFirstRecoveredFailure(t *testing.T) {
+	for _, retry := range []bool{false, true} {
+		t.Run(map[bool]string{false: "仍离线", true: "已经重试"}[retry], func(t *testing.T) {
+			f := newFixture(t, Config{})
+			out, err := f.s.Create(f.ctx, CreateParams{Prompt: "旧失败"})
+			require.NoError(t, err)
+			th, err := f.s.get(f.ctx, out.ID)
+			require.NoError(t, err)
+			f.s.markFailed(f.ctx, th, assert.AnError)
+			f = f.restart()
+			th, err = f.s.get(f.ctx, out.ID)
+			require.NoError(t, err)
+			if retry {
+				f.s.onAgentStatus(f.ctx, th.orbID, []byte(`{"threadId":"`+th.id+`","status":"starting"}`))
+			}
+			require.NoError(t, f.s.Archive(f.ctx, out.ID))
+			if retry {
+				assert.Empty(t, f.copies(out.ID))
+				assert.Equal(t, 1, countText(sent(onProc(th, "bootA.1", f.s)), "旧失败"))
+			} else {
+				assert.Equal(t, []string{"旧失败"}, f.copies(out.ID))
+				assert.Zero(t, countText(sent(onProc(th, "bootA.1", f.s)), "旧失败"))
+			}
+		})
+	}
+}
+
+// 没有进程会来唤醒附件投递，退回后也不能让它占着队列。
+func TestArchivedFirstBeforeAttachmentDelivery(t *testing.T) {
+	f := newFixture(t, Config{})
+	f.s.SetAttachments(&stubAttachments{deliver: func(context.Context, []string) ([]DeliveredAttachment, error) {
+		t.Error("未启动就退回的任务不应投递附件")
+		return nil, assert.AnError
+	}})
+	out, err := f.s.Create(f.ctx, CreateParams{Prompt: "带附件", Attachments: []string{attPlain},
+		InitTx: func(ctx context.Context, q *db.Queries, id string) error {
+			return q.InsertAttachment(ctx, db.InsertAttachmentParams{ID: attPlain, ThreadID: &id, Name: "a.txt", Mime: "text/plain", Size: 1, Sha256: "x", CreatedAt: 1})
+		}})
+	require.NoError(t, err)
+	require.NoError(t, f.s.Archive(f.ctx, out.ID))
+	row, err := f.st.Q.GetThread(f.ctx, out.ID)
+	require.NoError(t, err)
+	f.s.startOrbThreads(f.ctx, []db.Thread{row})
+	require.Eventually(t, func() bool {
+		settled, err := f.s.TurnSettled(f.ctx, out.ID)
+		return err == nil && settled
+	}, 3*time.Second, 10*time.Millisecond)
+	d, err := f.s.GetComposerDraft(f.ctx, out.ID)
+	require.NoError(t, err)
+	require.Len(t, d.Conflicts, 1)
+	assert.Contains(t, d.Conflicts[0].State, attPlain)
+	row, err = f.st.Q.GetThread(f.ctx, out.ID)
+	require.NoError(t, err)
+	assert.Equal(t, StateIdle, row.State)
+}
+
 func TestArchivedFirstReadyRace(t *testing.T) {
 	f := newFixture(t, Config{})
 	for range 12 {

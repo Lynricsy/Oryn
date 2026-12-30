@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -17,7 +18,7 @@ import (
 
 // 进程启动次数独立于 agent.status：重连时收到上次的 exited 不等于又启动了一次。
 func TestE2EArchivedFirst(t *testing.T) {
-	for _, stage := range []string{"重试耗尽后显式唤醒", "重试耗尽后取消归档", "仍在重试"} {
+	for _, stage := range []string{"重试耗尽后显式唤醒", "重试耗尽后取消归档", "仍在重试", "耗尽后未归档重启再离线归档"} {
 		t.Run(stage, func(t *testing.T) {
 			s := newStack(t, m9Idle)
 			dir := t.TempDir()
@@ -47,25 +48,55 @@ exec '%[2]s' "$@"
 				return starts() >= 2 // 发生过初始化失败，监督器仍在重试
 			})
 			require.Empty(t, s.userTexts(id))
-			s.rest("PATCH", path, map[string]bool{"archived": true}, nil, 200)
-			reconnect := func() {
+			offline := stage == "耗尽后未归档重启再离线归档"
+			var pid int
+			if offline {
+				pid = procOf(t, s, v.OrbID, filepath.Join(binDir, "orbd"))
+				require.NoError(t, syscall.Kill(pid, syscall.SIGSTOP))
+				defer func() {
+					if pid != 0 {
+						_ = syscall.Kill(pid, syscall.SIGCONT)
+					}
+				}()
+				waitStopped(t, pid)
 				s.restart()
+				_, up := s.srv.Orbs.Ctl(v.OrbID)
+				require.False(t, up)
+			}
+			s.rest("PATCH", path, map[string]bool{"archived": true}, nil, 200)
+			waitLink := func() {
 				require.Eventually(t, func() bool { _, ok := s.srv.Orbs.Ctl(v.OrbID); return ok }, 30*time.Second, 20*time.Millisecond)
 				s.waitOrbState(v.OrbID, "ready", 30*time.Second)
 			}
-			reconnect()
-			if exhausted {
-				assert.Equal(t, 4, starts())
+			reconnect := func() {
+				s.restart()
+				waitLink()
+			}
+			if offline {
+				d, err := s.srv.Threads.GetComposerDraft(ctx, id)
+				require.NoError(t, err)
+				assert.Len(t, d.Conflicts, 1, "还没重连就该退回，不能靠重报 exited")
+			} else {
+				reconnect()
+				if exhausted {
+					assert.Equal(t, 4, starts())
+				}
 			}
 			require.NoError(t, os.WriteFile(filepath.Join(dir, "available"), nil, 0o600))
-			reconnect()
+			if offline {
+				require.NoError(t, syscall.Kill(pid, syscall.SIGCONT))
+				pid = 0
+				waitLink()
+			} else {
+				reconnect()
+			}
 			if exhausted {
 				assert.Equal(t, 4, starts())
 			}
 			if stage == "重试耗尽后显式唤醒" {
 				s.rest("POST", path+"/wake", nil, nil, 202)
 			}
-			if stage != "重试耗尽后取消归档" {
+			if !offline && stage != "重试耗尽后取消归档" {
 				require.Eventually(t, func() bool {
 					var ready bool
 					err := s.srv.Threads.Subscribe(ctx, id, func(snap threads.Snapshot) {
@@ -89,4 +120,41 @@ exec '%[2]s' "$@"
 			assert.Equal(t, "obsolete-job", d.Conflicts[0].Text)
 		})
 	}
+}
+
+// fakeomp 正在读取启动脚本，尚未发 ready。只换 link，不重启控制面或 agent。
+func TestE2EArchivedFirstStartingRelink(t *testing.T) {
+	s := newStack(t, m9Idle)
+	fifo := filepath.Join(t.TempDir(), "start-script")
+	require.NoError(t, syscall.Mkfifo(fifo, 0o600))
+	t.Setenv("FAKEOMP_SCRIPT", fifo)
+	ctx := t.Context()
+	th, err := s.srv.Threads.Create(ctx, threads.CreateParams{Provider: "local", Prompt: "continue-job"})
+	require.NoError(t, err)
+	var gate *os.File
+	require.Eventually(t, func() bool {
+		var err error
+		gate, err = os.OpenFile(fifo, os.O_WRONLY|syscall.O_NONBLOCK, 0)
+		return err == nil
+	}, 20*time.Second, 10*time.Millisecond)
+	defer gate.Close()
+	require.Eventually(t, func() bool {
+		var status apigen.AgentStatus
+		err := s.srv.Threads.Subscribe(ctx, th.ID, func(snap threads.Snapshot) { status = snap.Agent.Status })
+		return err == nil && status == apigen.AgentStatusStarting
+	}, 5*time.Second, 10*time.Millisecond)
+	orb := *th.OrbID
+	gen := s.srv.Orbs.LinkGen(orb)
+	require.NoError(t, s.srv.Threads.Archive(ctx, th.ID))
+	s.srv.Orbs.Kick(orb, "test")
+	require.Eventually(t, func() bool {
+		_, up := s.srv.Orbs.Ctl(orb)
+		return up && s.srv.Orbs.LinkGen(orb) > gen
+	}, 20*time.Second, 20*time.Millisecond)
+	require.NoError(t, gate.Close())
+	require.Contains(t, s.settledReply(th.ID), "continue-job")
+	assert.Equal(t, []string{"continue-job"}, s.userTexts(th.ID))
+	d, err := s.srv.Threads.GetComposerDraft(ctx, th.ID)
+	require.NoError(t, err)
+	assert.Empty(t, d.Conflicts)
 }

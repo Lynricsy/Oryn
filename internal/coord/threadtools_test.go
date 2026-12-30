@@ -379,34 +379,64 @@ func TestArchivedFirstReportAge(t *testing.T) {
 	}
 }
 
-// 收起仍在准备环境的线程不等于撤回：不重启控制面时，首条任务执行并向原协调者回报一次。
+// 归档与撤销都发生在环境就绪之前：直到轮到启动工作线程，才决定退回还是执行。
 func TestArchiveWhilePreparingReportsOnce(t *testing.T) {
-	e := newEnv(t, false)
-	e.c.SetReadSecrets(fakeReadSecrets{}, fakeReadSecrets{})
-	chat := e.spaceChat(e.space("Alpha", ""))
-	e.orbs.Hold(true)
-	id := details(t, e.call(chat, ToolCreateThread, `{"prompt":"run-once"}`, true))["threadId"].(string)
-	require.NoError(t, e.th.Archive(e.ctx, id))
-	e.orbs.Hold(false)
-	e.orbs.Release(*e.row(id).OrbID)
-	select {
-	case text := <-e.texts:
-		assert.Contains(t, text, `"outcome":"completed"`)
-		assert.Contains(t, text, "run-once")
-	case <-time.After(15 * time.Second):
-		t.Fatal("没有等到归档后完成的回报")
+	for _, restore := range []bool{false, true} {
+		t.Run(map[bool]string{false: "保持归档", true: "就绪前取消归档"}[restore], func(t *testing.T) {
+			e := newEnv(t, false)
+			e.c.SetReadSecrets(fakeReadSecrets{}, fakeReadSecrets{})
+			chat := e.spaceChat(e.space("Alpha", ""))
+			e.orbs.Hold(true)
+			id := details(t, e.call(chat, ToolCreateThread, `{"prompt":"run-once"}`, true))["threadId"].(string)
+			require.NoError(t, e.th.Archive(e.ctx, id))
+			n, err := e.th.WaitingCount(e.ctx, id)
+			require.NoError(t, err)
+			require.Equal(t, 1, n)
+			require.True(t, e.hasReport(id))
+			if restore {
+				_, err = e.th.Patch(e.ctx, id, apigen.ThreadPatch{Archived: new(false)})
+				require.NoError(t, err)
+			}
+			e.orbs.Hold(false)
+			e.orbs.Release(*e.row(id).OrbID)
+			select {
+			case text := <-e.texts:
+				if restore {
+					assert.Contains(t, text, `"outcome":"completed"`)
+					assert.Contains(t, text, "run-once")
+				} else {
+					assert.Contains(t, text, `"outcome":"error"`)
+					assert.Contains(t, text, "归档时还没送出，没有执行")
+				}
+			case <-time.After(15 * time.Second):
+				t.Fatal("没有等到回报")
+			}
+			require.Eventually(t, func() bool {
+				return !e.hasReport(id) && e.row(id).State == threads.StateIdle
+			}, 10*time.Second, 10*time.Millisecond)
+			assert.Empty(t, e.sent())
+			n, err = e.th.WaitingCount(e.ctx, id)
+			require.NoError(t, err)
+			assert.Zero(t, n)
+			d, err := e.th.GetComposerDraft(e.ctx, id)
+			require.NoError(t, err)
+			if restore {
+				assert.Empty(t, d.Conflicts)
+				n := 0
+				for _, cmd := range e.orbs.Commands(id) {
+					if strings.Contains(cmd, `"type":"prompt"`) && strings.Contains(cmd, "run-once") {
+						n++
+					}
+				}
+				assert.Equal(t, 1, n)
+			} else {
+				assert.Empty(t, e.orbs.Starts(id))
+				require.Len(t, d.Conflicts, 1)
+				assert.True(t, d.Conflicts[0].Auto())
+				assert.Contains(t, d.Conflicts[0].Text, "run-once")
+			}
+		})
 	}
-	require.Eventually(t, func() bool { return !e.hasReport(id) }, 10*time.Second, 10*time.Millisecond)
-	assert.Empty(t, e.sent())
-	rows, err := e.st.Q.ListEntriesAfter(e.ctx, db.ListEntriesAfterParams{ThreadID: id, Limit: 100})
-	require.NoError(t, err)
-	n := 0
-	for _, row := range rows {
-		if strings.Contains(string(row.Payload), `"role":"user"`) && strings.Contains(string(row.Payload), "run-once") {
-			n++
-		}
-	}
-	assert.Equal(t, 1, n)
 }
 
 // 线程还没启动、只有消息排着时，助手与协调者的停止什么也不停，如实说明有几条在等、只有主人能取回；消息照常送达。

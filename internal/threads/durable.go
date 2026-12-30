@@ -362,6 +362,9 @@ func (s *Service) queueStartupFrameLocked(t *thread, f json.RawMessage, hold, cl
 	tag, frame := takeTag(f)
 	// 没有发起方等着应答：里面的图之后又打了码时只去掉那张，不能整条不发
 	p := &pendingCmd{cmdType: typ, tag: tag, unattended: true}
+	if typ != "prompt" && t.firstUnsent() {
+		t.first.setup = append(t.first.setup, p)
+	}
 	if typ == "prompt" {
 		if t.firstReturned { // 开场模式确认之前主人取回了它
 			return

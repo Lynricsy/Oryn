@@ -732,6 +732,9 @@ func (s *Service) markFailed(ctx context.Context, t *thread, cause error) {
 func (s *Service) markFailedLocked(ctx context.Context, t *thread, cause error) {
 	reason := failReason(cause)
 	t.failed = true
+	if t.firstUnsent() {
+		t.first.startFailed = true
+	}
 	s.mu.Lock()
 	prev, had := s.agentFail[t.id]
 	s.agentFail[t.id] = reason
@@ -2245,6 +2248,9 @@ func (s *Service) newCmdID() string { return s.cmdIDPrefix + strconv.FormatUint(
 // 客户端（新线程、orb 冻结或控制面重启后唤醒）靠 ready 去拉 state 与命令表，否则模型一直显示未知，要等下一个回合。
 // 调用方持有 t.mu。
 func (s *Service) setAgentStatusLocked(t *thread, st apigen.AgentStatus) {
+	if (st == apigen.AgentStatusStarting || st == apigen.AgentStatusReady) && t.firstUnsent() {
+		t.first.startFailed = false
+	}
 	if t.agentStatus == st {
 		return
 	}
@@ -3423,16 +3429,40 @@ func (s *Service) boxStoppedLocked(ctx context.Context, orbID string) error {
 func (s *Service) scheduleStart(threadID string) {
 	if t, err := s.get(s.ctx, threadID); err == nil {
 		t.mu.Lock()
-		if t.startIdleLocked() {
-			t.mu.Unlock()
-			return // 主人停止之后没有再发消息
-		}
-		if !t.stopping && t.orbID != "" && t.agentStatus != apigen.AgentStatusReady {
-			s.setAgentStatusLocked(t, apigen.AgentStatusStarting)
-		}
+		s.scheduleStartLocked(t)
 		t.mu.Unlock()
 	}
-	s.go_(func(ctx context.Context) { s.startAgent(ctx, threadID) })
+}
+
+func (s *Service) scheduleStartLocked(t *thread) {
+	if t.startIdleLocked() {
+		return // 主人停止之后没有再发消息
+	}
+	if !t.stopping && t.orbID != "" && t.agentStatus != apigen.AgentStatusReady {
+		s.setAgentStatusLocked(t, apigen.AgentStatusStarting)
+	}
+	s.go_(func(ctx context.Context) { s.startAgent(ctx, t.id) })
+}
+
+// scheduleWorkStart 是环境就绪、建线程补查两条自动启动路径的共同决策点。
+// 和归档、撤销、写出共用线程锁。重连不能取消已在启动或由 orbd 退避重试的进程。
+func (s *Service) scheduleWorkStart(t *thread, busy bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.archivedAt != nil && !busy {
+		if t.firstUnsent() && !t.starting && t.agentStatus == apigen.AgentStatusNone {
+			if err := s.returnArchivedFirstLocked(t); err != nil {
+				slog.Error("threads: 环境就绪时归档任务未能退回", "thread", t.id, "err", err)
+				return
+			}
+			// 只在本次明确放弃启动时结束附件等待。重启加载时无法断定旧监督器已退出。
+			t.startStopped = true
+			s.notifyReadyWaiters(t, apigen.AgentStatusNone)
+			s.recompute(s.ctx, t)
+		}
+		return
+	}
+	s.scheduleStartLocked(t)
 }
 
 // Wake 对应 `POST threads/{id}/wake`。

@@ -555,7 +555,7 @@ func (s *Service) Create(ctx context.Context, p CreateParams) (apigen.Thread, er
 	if p.OrbID != "" || rt != nil {
 		s.wake(id, orb.ID)
 	} else if s.orbState(orb.ID) == orbStateReady {
-		s.scheduleStart(id)
+		s.scheduleWorkStart(t, false)
 	}
 	return out, nil
 }
@@ -1070,7 +1070,7 @@ func (s *Service) patch(ctx context.Context, id string, p apigen.ThreadPatch, ma
 	if t.firstUnsent() {
 		if t.first.retiring {
 			retireAt = t.archivedAt
-		} else if t.failed || s.orbErrored(t.orbID) {
+		} else if t.first.startFailed || s.orbErrored(t.orbID) {
 			retireAt = m.ArchivedAt
 		}
 	}
