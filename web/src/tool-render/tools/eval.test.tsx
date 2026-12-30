@@ -267,6 +267,49 @@ describe("eval 卡片", () => {
 		expect(container).toHaveTextContent("b.mp4");
 	});
 
+	it("本机媒体保留盘符和分隔符，外链、网络路径和盘符相对路径不交给宿主", () => {
+		const audio = "d:/Temp/voice.wav";
+		const video = String.raw`C:\Users\Me\AppData\Local\Temp\clip.mp4`;
+		const mediaPaths = [
+			audio,
+			video,
+			"https://other/file.wav",
+			"file:///C:/file.wav",
+			"//server/share/file.wav",
+			String.raw`\\server\share\file.wav`,
+			String.raw`/\server\share\file.wav`,
+			"C:relative.wav",
+			"C://other/file.wav",
+		];
+		const requested = new Set<string>();
+		const result = cellsResult([], {}, { mediaPaths });
+		const props = { name: "eval", args: {}, result, defaultOpen: true };
+		const { container, rerender } = render(
+			<ToolView
+				{...props}
+				host={{
+					orbFileUrl: (path) => {
+						requested.add(path);
+						return `/file?path=${encodeURIComponent(path)}`;
+					},
+				}}
+			/>,
+		);
+		expect(requested).toEqual(new Set([audio, video]));
+		expect(q(container, "audio")).toHaveAttribute(
+			"src",
+			`/file?path=${encodeURIComponent(audio)}`,
+		);
+		expect(q(container, "video")).toHaveAttribute(
+			"src",
+			`/file?path=${encodeURIComponent(video)}`,
+		);
+		rerender(<ToolView {...props} />);
+		expect(container).toHaveTextContent("voice.wav");
+		expect(container).toHaveTextContent("clip.mp4");
+		expect(container).not.toHaveTextContent("file.wav");
+	});
+
 	it("旧结果（没有 details.cells）退回结果原文", () => {
 		const { container } = render(
 			<ToolView

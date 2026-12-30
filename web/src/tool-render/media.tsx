@@ -21,7 +21,7 @@ import type {
 	ToolResultLike,
 	ToolResultVideo,
 } from "./types";
-import { resultAudiosOf, resultVideosOf } from "./util";
+import { isLocalMediaPath, resultAudiosOf, resultVideosOf } from "./util";
 
 const BLOB_REF = /^blob:sha256:([0-9a-f]{64})$/;
 const DATA_URL = /^data:([^;,]+)(?:;[^,]*)?;base64,(.*)$/s;
@@ -108,8 +108,8 @@ function orbSrc(
 	path: string | null | undefined,
 	host: ToolRenderHost | undefined,
 ): string | null {
-	if (!(path?.startsWith("/") || path?.startsWith("~/")) || !host?.orbFileUrl)
-		return null;
+	if (!host?.orbFileUrl || !path) return null;
+	if (!path.startsWith("~/") && !isLocalMediaPath(path)) return null;
 	return host.orbFileUrl(path);
 }
 
@@ -122,7 +122,7 @@ function sourceOnOrb(
 	host: ToolRenderHost | undefined,
 ): string | null {
 	if (!sourcePath) return null;
-	if (sourcePath.startsWith("/")) return sourcePath;
+	if (isLocalMediaPath(sourcePath)) return sourcePath;
 	return host?.localPath?.(sourcePath) ?? null;
 }
 

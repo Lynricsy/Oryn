@@ -163,8 +163,12 @@ it("后台 eval：转入后台后才保存的音视频从 job_result 恢复，�
 	const { toolResults } = buildTranscriptHistory({
 		entries: chain("s.jsonl", [
 			["message", message("video")],
+			["message", message("windows")],
+			["message", message("remote")],
 			["message", message("plain")],
 			["custom", settled("video", ["/tmp/a.mp4"])],
+			["custom", settled("windows", [String.raw`C:\Temp\clip.mp4`])],
+			["custom", settled("remote", [String.raw`\\server\share\clip.mp4`])],
 			["custom", settled("plain")],
 		]),
 		leafEntryId: undefined,
@@ -173,6 +177,12 @@ it("后台 eval：转入后台后才保存的音视频从 job_result 恢复，�
 	expect(toolResults.get("video")?.details).toMatchObject({
 		mediaPaths: ["/tmp/a.mp4"],
 	});
+	expect(toolResults.get("windows")?.details).toMatchObject({
+		mediaPaths: [String.raw`C:\Temp\clip.mp4`],
+	});
+	expect(toolResults.get("remote")?.content).toEqual([
+		{ type: "text", text: "running" },
+	]);
 	expect(toolResults.get("plain")?.content).toEqual([
 		{ type: "text", text: "running" },
 	]);

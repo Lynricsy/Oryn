@@ -34,7 +34,7 @@ import type { ToolRenderer, ToolRenderHost, ToolRenderProps } from "../types";
 import {
 	argsDigest,
 	detailsRecord,
-	isEvalMediaPath,
+	isLocalMediaPath,
 	isRecord,
 	isResultImage,
 	normalizeWs,
@@ -1046,7 +1046,7 @@ function Result({
 	if (!images.length && !result && Array.isArray(details?.images))
 		images = details.images.filter(isResultImage);
 	const paths = Array.isArray(details?.mediaPaths)
-		? details.mediaPaths.filter(isEvalMediaPath)
+		? details.mediaPaths.filter(isLocalMediaPath)
 		: [];
 	const media = (images.length > 0 || paths.length > 0) && (
 		<>

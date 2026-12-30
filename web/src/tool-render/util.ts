@@ -357,16 +357,16 @@ export function resultImagesOf(
 	return result?.content.filter(isResultImage) ?? [];
 }
 
-/** eval 的 media 回调只报告已保存的本地文件。预览地址由宿主生成，不接受外链。 */
-export function isEvalMediaPath(path: unknown): path is string {
-	return typeof path === "string" && /^\/[^/]/.test(path);
+/** 只接受 POSIX 或 Windows 盘符绝对路径，排除外链、UNC 和混合双分隔符。 */
+export function isLocalMediaPath(path: unknown): path is string {
+	return typeof path === "string" && /^(?:\/|[A-Za-z]:[\\/])[^\\/]/.test(path);
 }
 
 export function hasEvalMediaPaths(details: unknown): boolean {
 	return (
 		isRecord(details) &&
 		Array.isArray(details.mediaPaths) &&
-		details.mediaPaths.some(isEvalMediaPath)
+		details.mediaPaths.some(isLocalMediaPath)
 	);
 }
 
