@@ -685,9 +685,6 @@ func (s *Service) ownerGenerativeUI(ctx context.Context) bool {
 	return err != nil || v == 1
 }
 
-// coordinatorSyncTimeout 是协调线程启动前同步文件库的上限（首次同步可能要推送较多文件）。
-const coordinatorSyncTimeout = 2 * time.Minute
-
 // forkCopyTimeout 是 fork 复制源线程会话目录（fs.copyTree）的等待上限；orbd 自己另有复制总时限。
 const forkCopyTimeout = 10 * time.Minute
 
@@ -708,12 +705,18 @@ func (s *Service) prepareCoordinator(ctx context.Context, ctl *link.Ctl, t *thre
 		}
 	}
 	if s.lib != nil {
-		sctx, cancel := context.WithTimeout(ctx, coordinatorSyncTimeout)
-		err := s.lib.SyncHost(sctx, orbID)
-		cancel()
-		if err != nil {
-			slog.Warn("threads: 同步文件库到协调宿主失败", "thread", t.id, "orb", orbID, "err", err)
+		// 新建对话时首条消息随线程落库，不经过 withLibraryFiles。
+		limit := time.Second
+		t.mu.Lock()
+		var first json.RawMessage
+		if t.first != nil {
+			first = t.first.frame
 		}
+		t.mu.Unlock()
+		if len(first) > 0 && slices.ContainsFunc(blockRefs(frameText(first)), isLibraryRef) {
+			limit = attachmentSyncWait
+		}
+		s.waitForLibrary(ctx, t.id, orbID, limit)
 	}
 	return true
 }

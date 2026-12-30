@@ -2690,10 +2690,11 @@ func (s *Saver) SaveRule(ctx context.Context, p threads.ConfigSaveParams) thread
 
 ### `library.sync`（orynd→协调宿主）与推送
 
-- 参数 `LinkCtlLibrarySyncParams{files: [{path, size, sha256}]}`，结果 `LinkCtlLibrarySyncResult{missing}`。清单是全部共享文件与属于某个对话的文件（含已上传、尚未随消息发送的）；还不属于任何对话的上传不同步。路径形态不对（不是上面两种、`fileId` 不是 `afl_…`、`name` 不是单个路径段）→ 整个请求 `invalid_params`。
+- 参数 `LinkCtlLibrarySyncParams{files: [{path, size, sha256}]}`，结果 `LinkCtlLibrarySyncResult{missing}`。清单只含已绑定的本对话文件和共享文件；未随消息发送的上传和打码后不可发送的文件不同步。路径形态不对（不是上面两种、`fileId` 不是 `afl_…`、`name` 不是单个路径段）→ 整个请求 `invalid_params`。
 - 协调宿主删除 `~/library/shared/` 与 `~/library/threads/` 下不在清单里或内容不符的一切（含符号链接、特殊文件与空目录；本进程记下写入或校验过的文件的大小、修改时间与摘要，二者未变时不重算摘要），回报缺失的路径（内容不符的文件已删除，也在其中）；`~/library/out/` 不受影响。
 - 对每个缺失路径，控制面开一条 `library` 流 `{t: "library", path, size, sha256}`，流头之后是 `size` 字节；协调宿主只接受最近一次清单里、大小与摘要都对得上的路径（否则 `invalid_path`），字节数或摘要不符 → `mismatch`，原子落盘后回一行 `LinkLibraryReply{ok, code?, message?}` 并关闭。同步串行进行。
-- 触发：文件库增删、改 scope、回收之后（防抖 200ms；协调宿主未连上则跳过）；每次协调线程 `agent.start` 之前（上限 2 分钟，失败只记日志、照常启动）；助手消息带 `orynFiles` 绑定之后、送达 agent 之前。
+- 启动和文件库变化后合并 200 ms 再同步。撤销共享、删除文件、登记打码使文件不可发送时会中断旧清单，下一轮先清掉过期副本，再推送缺失文件。控制面按当前归属判断；本地副本要等核对成功才消失。失败或宿主离线时按 1、2、4、8、16、30 秒退避，之后每 30 秒重试，每次重新查库；新变化可以提前唤醒。同一宿主连续出现相同错误只告警一次，错误变化再告警，恢复时记一次。控制面重启会重新核对。30 秒是两次尝试之间的最长退避，不是撤销完成时限；宿主不可用或持续失败时没有清理时限。
+- 带 `orynFiles` 的消息绑定后、带文件认领备用对话时最多等 5 秒。协调线程 `agent.start` 前若新对话首条消息已带文件库附件，最多等 5 秒，否则最多等 1 秒。消息遇到冷启动可能经历绑定和启动两次等待。同步完成立即继续，超时照常投递，附件块格式不变。停止等待不会取消后台同步。
 
 ### `library.fetch`（orynd→orbd）
 
@@ -2978,6 +2979,7 @@ agent 的发言**不追加任何标记**，出站代理也不改写请求正文�
   - `poll`：每个 `active` hook 每 30 秒 `GET /repos/{o}/{r}/hooks/{id}/deliveries?per_page=100`（带 `If-None-Match`），最近 10 分钟收到过 webhook 时放宽到 5 分钟；第一次只建立游标基线，只为游标之后、guid 未见过的投递取详情；`X-RateLimit-Remaining` 低于 50 时暂停到 `X-RateLimit-Reset`。
   - `rest`：仓库级与对象级 watch，每 60 秒；合成规则、guid、游标与续跑见 `docs/plan-m15.md` 附录 C；槽位核心额度低于 500 时该槽位间隔加倍。
   - hook 每 10 分钟随 `BindProjects` → `ResyncHooks` → `backfillWatches` 全量校正。
+- **恢复扫描**：启动时与之后每 30 秒，把未完成的投递（`outcome` 为 `pending`、`quota:*`、`replay:*`）按收到时间重新入队。扫描不读正文；处理前重读这一行，已结清的跳过。它靠部分索引 `github_deliveries_unfinished`（`0202`），查询条件要和索引条件写成一样，否则 SQLite 会把保留 7 天的投递连同正文全读一遍。
 - **准入**：见 deploy.md 第 13 节的驱动者档位；`issues.labeled` 的发送者另行判定；评审机器人列表里的 Bot 视为维护者，其余 Bot 不驱动。规则遇到不可信入口（`anyone` 档、`pull_request_opened`，或触发者的关系是外部，见「内容标注」）而 Agent 不可用时记 `ignored:agent_required`，并发一条无线程通知。`anyone` 档按 `(预算键, 发送者)` 记 `github_sender_runs`，预算键为规则 id；`issue_opened` / `issue_reopened` 共用 `issues:<项目 id>`。
 - **PR 关联**：`pull_request` 事件按 `(仓库 id, head sha)` 找最近活跃的、采到该提交的线程（同仓库、打开的 PR），找不到时立即对 24 小时内活跃的候选线程采样提交再关联；采样落库后也会按线程的提交反查 PR。跨仓库的 PR 只有两种情况会关联：出站代理观察到本 orb 成功创建它（`thread_pulls.created_via_egress=1`，随即登记对象级 watch）；或反查到的 PR 作者是已连接身份之一。一个 PR 只关联一个线程。CI 汇总用 GraphQL `statusCheckRollup`（5 秒防抖）。合并 → `shippedAt = merged_at`（不归档），并发一条线程通知（kind `done`，正文 `PR #<n> merged: <PR 标题>`）；关联线程的任务置为 `merged`。
 - **回流**：评审、行内评审评论、会话评论写进 `github_outbox`，同一 `(线程, 仓库, 编号)` 在 15 秒窗口内合成一条自动消息（首行 `[Oryn GitHub event on <owner>/<repo>#<n> — delivered automatically, not typed by the owner]`）。CI 回流按**已知集合**（`github_seen(thread_id, repo_id, number, key)`，`key` 为 `check_run:<id>` 或 `status:<id>`，即一次检查运行或一条提交状态；重跑是新的一次运行，换 id；保留 30 天）只列线程还不知道的失败项：CI 转为失败时取头提交上的失败检查（check run 取每项最近一次运行），去掉已知的，剩下的入队（`item.headSha` 记完整头提交，`checks[].ID` 记键）；CI 一直失败、且该关联没有待投 CI 行时，每次汇总同样取一次，出现新的失败运行（另一项检查失败、或重跑后再次失败）才再入队。每个关联最多 5 轮，第 5 轮后再有新失败时发一条 kind `error` 的通知（正文以「CI 仍然失败：」开头）并停止。CI 行投递前对账（`reconcileCI`）：PR 不是 open、头提交已不是 `headSha`（旧行按 7 位 `sha` 前缀比对）、库里汇总为 `success` 或超过 24 小时的行直接结清；目标线程库里状态为 `working` 时留待下一轮（不交给 omp 的 followUp 队列）；否则现查失败检查并去掉已知的，没有剩下的就结清；现查的列表不完整（取到的少于 `total_count`）、列出的检查里一项失败都没有而汇总仍是失败时，失败在没列出的部分，照实投递一条不列检查的消息（`item.truncated`，不记入已知集合；`onRollup` 只在关联刚建立或转为失败时为这种情况入队）。否则按剩下的（至多 10 项，更多时消息注明没列出的个数，`item.more`）改写后投递，agent 接受后把列出的运行记入已知集合（`source = delivered`）；读库、取槽位或现查出错时留待下一轮。回流受项目的三个开关（无项目线程都取开启）与单个关联的 `listening` 控制；单个关联每小时最多 20 条，超限暂停并发 kind `error` 的通知（正文以 `GitHub events paused: ` 开头）。PR 上的会话评论找不到 PR 关联时，再查 `thread_issues`。

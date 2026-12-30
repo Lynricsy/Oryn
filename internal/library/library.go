@@ -111,6 +111,16 @@ type Service struct {
 	now func() time.Time
 	// onChange 在文件增删或改 scope 之后调用（Syncer 借它把文件库同步进协调宿主）；nil = 不通知。
 	onChange func()
+	onRevoke func()
+}
+
+// revoked 在旧清单不再有效时中止推送。
+func (s *Service) revoked() {
+	if s.onRevoke != nil {
+		s.onRevoke()
+	} else {
+		s.changed()
+	}
 }
 
 // changed 通知文件库有变化。
@@ -381,7 +391,11 @@ func (s *Service) SetScope(ctx context.Context, id, scope string) error {
 	if n == 0 {
 		return ErrNotFound
 	}
-	s.changed()
+	if scope == ScopeConversation {
+		s.revoked()
+	} else {
+		s.changed()
+	}
 	return nil
 }
 
@@ -465,8 +479,8 @@ func (s *Service) Delete(ctx context.Context, id string) error {
 	if n == 0 {
 		return ErrNotFound
 	}
+	s.revoked()
 	s.removeFile(id)
-	s.changed()
 	return nil
 }
 

@@ -2,9 +2,11 @@ package github
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -281,6 +283,84 @@ func TestConcurrentIntakeAndRecovery(t *testing.T) {
 	}
 	assert.Len(t, e.n.kinds(), 1, "排满只提醒一次")
 	assert.Equal(t, 7, e.pendingReplies(), "另一条 PR 的评论全部入队")
+}
+
+// 三种未完成状态都找得到、各处理一次，按收到的先后；已结清的不碰。
+func TestRecoverFindsEveryUnfinishedState(t *testing.T) {
+	e := newEnv(t)
+	var got []string
+	e.s.handlers["ok"] = func(_ context.Context, _ string, body []byte) (string, error) {
+		got = append(got, string(body))
+		return "handled", nil
+	}
+	for _, r := range [][2]string{{"r-quota", quotaPrefix + "1"}, {"r-done", "ignored:event"}, {"r-pending", "pending"}, {"r-replay", replayPrefix + "x"}} {
+		e.storeDelivery(r[0], r[1])
+	}
+	e.s.recoverPending(e.ctx)
+	e.s.recoverPending(e.ctx) // 还在队列里的不重复入队
+	e.drain()
+	assert.Equal(t, []string{`{"id":"r-quota"}`, `{"id":"r-pending"}`, `{"id":"r-replay"}`}, got)
+	assert.Equal(t, "ignored:event", e.delivery("r-done").Outcome)
+}
+
+// planDB 包装连接：记下 QueryContext 收到的 SQL 与参数，供测试对真实语句做 EXPLAIN QUERY PLAN。
+type planDB struct {
+	*sql.DB
+	query string
+	args  []any
+}
+
+func (p *planDB) QueryContext(ctx context.Context, q string, args ...any) (*sql.Rows, error) {
+	p.query, p.args = q, args
+	return p.DB.QueryContext(ctx, q, args...)
+}
+
+// 恢复扫描每 30 秒一次。查询条件和索引条件对不上时，SQLite 会改为把保留 7 天的投递连同正文全读一遍，登录和收发随之停几秒。
+func TestRecoverScanUsesIndex(t *testing.T) {
+	e := newEnv(t)
+	pd := &planDB{DB: e.st.DB}
+	_, err := db.New(pd).ListPendingGithubDeliveryRefs(e.ctx, db.ListPendingGithubDeliveryRefsParams{AfterAt: math.MinInt64, Lim: recoverPage})
+	require.NoError(t, err)
+	rows, err := e.st.DB.QueryContext(e.ctx, "EXPLAIN QUERY PLAN "+pd.query, pd.args...)
+	require.NoError(t, err)
+	defer rows.Close()
+	var plan []string
+	for rows.Next() {
+		var id, parent, notused int
+		var detail string
+		require.NoError(t, rows.Scan(&id, &parent, &notused, &detail))
+		plan = append(plan, detail)
+	}
+	require.NoError(t, rows.Err())
+	assert.Equal(t, []string{"SEARCH github_deliveries USING INDEX github_deliveries_unfinished (received_at>?)"}, plan)
+}
+
+// 入队之后、处理之前别处已经结清的，不再处理，结果也不改；还没结清的不因此漏掉。
+func TestRecoverRechecksBeforeProcessing(t *testing.T) {
+	e := newEnv(t)
+	var got []string
+	e.s.handlers["ok"] = func(_ context.Context, _ string, body []byte) (string, error) {
+		got = append(got, string(body))
+		return "handled", nil
+	}
+	e.storeDelivery("s-done", "pending")
+	e.storeDelivery("s-left", replayPrefix+"x")
+	e.s.recoverPending(e.ctx)
+	require.NoError(t, e.st.Q.FinishGithubDelivery(e.ctx, db.FinishGithubDeliveryParams{Guid: "s-done", Outcome: "ignored:elsewhere"}))
+	e.drain()
+	assert.Equal(t, []string{`{"id":"s-left"}`}, got)
+	assert.Equal(t, "ignored:elsewhere", e.delivery("s-done").Outcome)
+	assert.Equal(t, "handled", e.delivery("s-left").Outcome)
+}
+
+// storeDelivery 只把一条投递写进库，不入队，像上次停机时留下的。
+func (e *testEnv) storeDelivery(guid, state string) {
+	e.t.Helper()
+	_, err := e.st.Q.InsertGithubDelivery(e.ctx, db.InsertGithubDeliveryParams{
+		Guid: guid, Event: "ok", Source: "webhook", Payload: []byte(`{"id":"` + guid + `"}`), ReceivedAt: e.clock.Now().UnixMilli(),
+	})
+	require.NoError(e.t, err)
+	require.NoError(e.t, e.st.Q.FinishGithubDelivery(e.ctx, db.FinishGithubDeliveryParams{Guid: guid, Outcome: state}))
 }
 
 func TestEnqueueFullQueue(t *testing.T) {

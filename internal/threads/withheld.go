@@ -235,6 +235,9 @@ func (s *Service) updateWithheld(ctx context.Context, threadID, device string, f
 
 // notifyWithheld 在提交之后通知记录有变化的输入框重取：标记会传到别的输入框（首页上传、后来归了某个线程的附件）。
 func (s *Service) notifyWithheld(ctx context.Context, w *withheldWriter, device string) {
+	if w.revokeLibrary && s.lib != nil {
+		s.lib.RevokeHost()
+	}
 	scopes := map[string]bool{}
 	for n, scope := range w.touched {
 		scopes[scope] = true
@@ -309,7 +312,8 @@ type withheldWriter struct {
 	// touched 是能不能发送有变化的版本，值是记录所在的输入框。
 	touched map[lineageNode]string
 	// library 为真表示动过文件库文件：协调宿主上的副本要随之撤掉或放回。
-	library bool
+	library       bool
+	revokeLibrary bool // 新增了生效的标记，不包括确认放行和撤销标记
 }
 
 func (w *withheldWriter) nextRev(ctx context.Context) error {
@@ -349,6 +353,7 @@ func (w *withheldWriter) add(ctx context.Context, scope, ref, mark string, st ma
 	w.added += int(n)
 	if n > 0 && !st.released {
 		w.touch(scope, ref)
+		w.revokeLibrary = w.revokeLibrary || isLibraryRef(ref)
 	}
 	return nil
 }
