@@ -508,9 +508,17 @@ func prepareHome(dir string, uid, gid int) error {
 	if uid < 0 {
 		return nil
 	}
-	return filepath.WalkDir(dir, func(p string, _ os.DirEntry, err error) error {
+	return filepath.WalkDir(dir, func(p string, entry os.DirEntry, err error) error {
 		if err != nil {
 			return err
+		}
+		// 同属主再 lchown 也会刷新 ctime，令已验证的原生模块缓存失效。
+		fi, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		if st, ok := fi.Sys().(*syscall.Stat_t); ok && int(st.Uid) == uid && int(st.Gid) == gid {
+			return nil
 		}
 		return os.Lchown(p, uid, gid)
 	})

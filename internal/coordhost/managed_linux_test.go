@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -19,6 +20,20 @@ import (
 	"github.com/Lynricsy/Oryn/core/coretest"
 	"github.com/Lynricsy/Oryn/internal/apigen"
 )
+
+// 即使 uid/gid 相同，lchown 仍会刷新 ctime，导致以专属账号运行的宿主每次重启都重读模块。
+func TestPrepareHomePreservesNativeStamp(t *testing.T) {
+	h := t.TempDir()
+	path := filepath.Join(h, "module")
+	require.NoError(t, os.WriteFile(path, []byte("fixture"), 0600))
+	info, err := os.Stat(path)
+	require.NoError(t, err)
+	before := info.Sys().(*syscall.Stat_t)
+	require.NoError(t, prepareHome(h, int(before.Uid), int(before.Gid)))
+	after, err := os.Stat(path)
+	require.NoError(t, err)
+	require.Equal(t, before.Ctim, after.Sys().(*syscall.Stat_t).Ctim)
+}
 
 // 小于外置阈值的图片会内联到 JSONL，不能验证图片目录。
 func managedImage(t *testing.T) []byte {
@@ -49,6 +64,8 @@ func TestRealOmpManagedHome(t *testing.T) {
 	for i := range 2 {
 		succeeded(t, e.runJob("spawn", map[string]any{}), e.h)
 		e.hello()
+		ctl := e.ctl()
+		require.NoError(t, ctl.Call(t.Context(), "setup.run", apigen.LinkCtlSetupRunParams{}, nil))
 		native := filepath.Join(home, ".oryn/coordinator/natives")
 		files, err := filepath.Glob(filepath.Join(native, "*/*/*.node"))
 		require.NoError(t, err)
@@ -65,7 +82,7 @@ func TestRealOmpManagedHome(t *testing.T) {
 		}
 		version := fmt.Sprintf("trusted-%d", i)
 		config := map[string]string{"models.yml": strings.Replace(fakeModels(e.cfg.EgressPort), "input: [text]", "input: [text, image]", 1), "config.yml": "tools: {artifactSpillThreshold: 237}\n", "mcp.json": `{"mcpServers":{"managed":{"type":"http","url":"${ORYN_MCP_BASE}/mcp/m0"}}}`, skill: skillBody(version)}
-		a, _ := e.startCoordinatorAgent(config, "You are an Oryn assistant.\nDescribe the sample.", []apigen.OmpFrame{{"type": "open_session", "sessionDir": "~/.oryn/threads/" + coordThread, "provider": "fake", "modelId": "fake-model"}})
+		a, _ := e.startCoordinator(ctl, config, "You are an Oryn assistant.\nDescribe the sample.", []apigen.OmpFrame{{"type": "open_session", "sessionDir": "~/.oryn/threads/" + coordThread, "provider": "fake", "modelId": "fake-model"}}, true, new("mcp-test-token"), nil)
 		query := func(kind string, args map[string]any) string {
 			t.Helper()
 			args["type"] = kind
