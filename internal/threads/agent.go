@@ -3217,6 +3217,11 @@ func (s *Service) waitAgentReady(ctx context.Context, t *thread, timeout time.Du
 			ch = nil
 		case <-tick.C:
 		case <-deadline.C:
+			// 协调宿主在 setup/resume 内部重试，尚不能启动 agent。普通环境仍按投递总时限处理。
+			if t.kind != KindWork && (st == "setting_up" || st == "resuming") {
+				deadline.Reset(timeout)
+				continue
+			}
 			return fmt.Errorf("agent not ready within %s", timeout)
 		case <-ctx.Done():
 			return ctx.Err()
