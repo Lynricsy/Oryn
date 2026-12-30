@@ -26,7 +26,7 @@ func TestCoordinatorPreparationNotice(t *testing.T) {
 	bot := f.coordThread(orb, KindAssistant, StateProvisioning)
 	space := f.coordThread(orb, KindSpace, StateProvisioning)
 	work := f.thread(f.orb("setting_up"), StateProvisioning)
-	log := apigen.LinkCtlSetupLogParams{Phase: apigen.OmpHome, Stream: apigen.LinkCtlSetupLogParamsStreamSystem, Data: "磁盘空间不足"}
+	log := apigen.LinkCtlSetupLogParams{Phase: apigen.OmpHome, Stream: apigen.LinkCtlSetupLogParamsStreamSystem, Data: "请在运行 Oryn 的机器上清出空间"}
 	raw, err := json.Marshal(log)
 	require.NoError(t, err)
 	f.s.onCoordPrepareLog(f.ctx, orb, raw)

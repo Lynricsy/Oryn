@@ -30,13 +30,13 @@ var errCoordNative = errors.New("准备协调宿主原生模块")
 func coordFailure(err error) string {
 	switch {
 	case errors.Is(err, syscall.ENOSPC):
-		return "磁盘空间不足，请清理协调宿主磁盘"
+		return "还没启动好：磁盘满了，请在运行 Oryn 的机器上清出空间。消息都留着，好了会自动继续。"
 	case errors.Is(err, errCoordBusy):
-		return "协调宿主文件仍被占用，请检查旧进程"
+		return "还没启动好：有别的程序占着 Oryn 的数据文件，正在等它关闭。消息都留着，好了会自动继续。"
 	case errors.Is(err, errCoordNative):
-		return "无法校验或解压 omp 原生模块，请检查安装包和磁盘权限"
+		return "还没启动好：omp 没能准备好，可能是安装文件损坏或磁盘写不进去。消息都留着，会自动重试。"
 	default:
-		return "无法准备协调宿主的数据目录，请检查磁盘和目录权限"
+		return "还没启动好：数据文件夹没能准备好，请检查磁盘和文件夹权限。消息都留着，会自动重试。"
 	}
 }
 
@@ -54,7 +54,7 @@ func (r *Runtime) retryCoordinator(ctx context.Context, prepare func() error) er
 		}
 		r.log.Warn("协调宿主准备失败，将自动重试", "err", err, "delay", delay)
 		if reason := coordFailure(err); reason != last || time.Now().After(nextNotice) {
-			r.notify("setup.log", apigen.LinkCtlSetupLogParams{Phase: apigen.OmpHome, Stream: apigen.LinkCtlSetupLogParamsStreamSystem, Data: "启动暂未完成：" + reason + "。消息仍在排队，将自动重试。"})
+			r.notify("setup.log", apigen.LinkCtlSetupLogParams{Phase: apigen.OmpHome, Stream: apigen.LinkCtlSetupLogParamsStreamSystem, Data: reason})
 			last, nextNotice = reason, time.Now().Add(time.Minute)
 		}
 		select {

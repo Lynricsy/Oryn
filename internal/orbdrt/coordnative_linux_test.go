@@ -41,13 +41,15 @@ func TestCoordinatorPreparationErrors(t *testing.T) {
 		err   error
 		cause string
 	}{
-		{errors.Join(errCoordNative, unix.ENOSPC), "空间不足"},
-		{errors.Join(errCoordNative, errors.New("sensitive command output")), "解压"},
-		{errors.Join(errCoordBusy, errors.New("sensitive process details")), "占用"},
+		{errors.Join(errCoordNative, unix.ENOSPC), "清出空间"},
+		{errors.Join(errCoordNative, errors.New("sensitive command output")), "安装文件"},
+		{errors.Join(errCoordBusy, errors.New("sensitive process details")), "等它关闭"},
+		{errors.New("sensitive path"), "文件夹权限"},
 	} {
 		text := coordFailure(tc.err)
 		require.Contains(t, text, tc.cause)
 		require.NotContains(t, text, "sensitive")
+		require.Contains(t, text, "消息都留着")
 	}
 }
 

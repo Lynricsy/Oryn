@@ -57,7 +57,7 @@ func TestCoordinatorHelloBeforePrepare(t *testing.T) {
 	finished := make(chan error, 1)
 	go func() { finished <- cp.call(t, "setup.run", apigen.LinkCtlSetupRunParams{}, nil) }()
 	_, raw := cp.waitNotif(t, 0, "setup.log", nil)
-	require.Contains(t, string(raw), "占用")
+	require.Contains(t, string(raw), "正在等它关闭")
 	for _, method := range []string{"agent.start", "omphome.apply", "blob.fetch", "entries.flush"} {
 		err := cp.call(t, method, map[string]any{}, nil)
 		require.Equal(t, "busy", ctlCode(err), "%s: %v", method, err)
