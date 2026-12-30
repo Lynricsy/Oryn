@@ -223,12 +223,10 @@ func (s *Sampler) runOmp(ctx context.Context, home string, stdin io.Reader, stdo
 	cmd := exec.CommandContext(ctx, s.cfg.OmpPath, ompArgs...)
 	cmd.Dir = home
 	cmd.Env = []string{"HOME=" + home, "PI_CODING_AGENT_DIR=" + AgentDir(home), "PATH=/usr/bin:/bin"}
-	procgroup.Set(cmd)
-	cmd.Cancel = func() error { return procgroup.Kill(cmd.Process.Pid) }
 	cmd.WaitDelay = waitDelay
 	stderr := &tailBuffer{max: maxErrDetail}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, stderr
-	if err := cmd.Run(); err != nil {
+	if err := procgroup.Run(cmd); err != nil {
 		if tail := strings.TrimSpace(stderr.String()); tail != "" {
 			return fmt.Errorf("%w: %s", err, tail)
 		}

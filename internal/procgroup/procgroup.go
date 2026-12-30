@@ -11,6 +11,15 @@ import (
 	"sync"
 )
 
+// Run 在独立进程组中运行命令，取消和收尾使用同一个组。
+func Run(cmd *exec.Cmd) error {
+	g, err := Start(cmd)
+	if err != nil {
+		return err
+	}
+	return g.Wait(cmd)
+}
+
 // Start 启动独立进程组。成功后只用返回的 Group.Wait 等待命令。
 // 非文件输出由组接管；调用方自建管道时传入读端和完成通知，启动失败仍由调用方关闭。
 func Start(cmd *exec.Cmd, pipes ...*Pipe) (*Group, error) {

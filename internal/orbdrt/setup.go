@@ -1077,10 +1077,8 @@ func (l *setupLogger) run(ctx context.Context, phase apigen.LinkCtlSetupLogParam
 	cmd.Stdin = nil
 	cmd.Stdout = logWriter{l, phase, apigen.LinkCtlSetupLogParamsStreamStdout}
 	cmd.Stderr = logWriter{l, phase, apigen.LinkCtlSetupLogParamsStreamStderr}
-	procgroup.Set(cmd)
-	cmd.Cancel = func() error { return procgroup.Kill(cmd.Process.Pid) }
 	cmd.WaitDelay = 5 * time.Second
-	err := cmd.Run()
+	err := procgroup.Run(cmd)
 	if err != nil && ctx.Err() != nil {
 		return fmt.Errorf("%w (%v)", ctx.Err(), err)
 	}

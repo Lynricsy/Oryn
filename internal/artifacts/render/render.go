@@ -24,6 +24,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/Lynricsy/Oryn/internal/childproc"
 )
 
 // ErrUnavailable 表示渲染不可用（自检没通过或还没完成）；错误文本带原因。
@@ -276,18 +278,15 @@ func (r *Renderer) exec(ctx context.Context, cj chromiumJob, timeout time.Durati
 	cmd := exec.CommandContext(ctx, r.cfg.Exe, args.Args()...)
 	cmd.Env = chromiumEnv(cj.Dir)
 	cmd.Dir = cj.Dir
-	cmd.SysProcAttr = procAttr()
 	var stderr tailBuffer
 	cmd.Stderr = &stderr
 	if stdout != nil {
 		cmd.Stdout = stdout
 	}
-	cmd.Cancel = func() error { return killGroup(cmd.Process.Pid) }
 	cmd.WaitDelay = waitDelay
-	err := cmd.Run()
-	if cmd.Process != nil {
-		// Chromium 的子进程（zygote、渲染进程）可能比主进程活得久：整组清掉
-		_ = killGroup(cmd.Process.Pid)
+	_, waited, err := childproc.StartGroup(cmd, nil)
+	if err == nil {
+		err = <-waited
 	}
 	if err == nil {
 		return nil

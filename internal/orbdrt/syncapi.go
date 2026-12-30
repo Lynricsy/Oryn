@@ -21,6 +21,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/gitdiff"
 	"github.com/Lynricsy/Oryn/internal/gitindex"
+	"github.com/Lynricsy/Oryn/internal/procgroup"
 )
 
 // sync 接口（M5 计划 4.3，docs/protocol.md「orbd 本机 API（sync 特性）」）：把工作区（含未跟踪、遵守 .gitignore）
@@ -71,7 +72,8 @@ var syncCommitEnv = map[string]string{
 func (r *Runtime) gitLongCmd(ctx context.Context, dir string, env map[string]string, args ...string) *exec.Cmd {
 	full := append([]string{"-C", dir, "-c", "core.quotepath=off", "-c", "color.ui=false",
 		"-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "core.splitIndex=false"}, args...)
-	cmd := r.bins.groupCommand(ctx, gitWaitDelay, "git", full...)
+	cmd := r.bins.command(ctx, "git", full...)
+	cmd.WaitDelay = gitWaitDelay
 	e := r.baseEnv()
 	e["GIT_OPTIONAL_LOCKS"] = "0"
 	e["GIT_TERMINAL_PROMPT"] = "0"
@@ -97,17 +99,18 @@ func (r *Runtime) gitLong(ctx context.Context, dir string, env map[string]string
 	if err != nil {
 		return gitResult{}, err
 	}
-	if err := cmd.Start(); err != nil {
+	group, err := procgroup.Start(cmd)
+	if err != nil {
 		return gitResult{}, err
 	}
 	out, rerr := io.ReadAll(io.LimitReader(pipe, maxGitOutput+1))
 	res := gitResult{out: out}
 	if len(out) > maxGitOutput {
 		res.out, res.truncated = out[:maxGitOutput], true
-		killCmdGroup(cmd)
+		_ = group.Kill()
 		_, _ = io.Copy(io.Discard, pipe)
 	}
-	werr := cmd.Wait()
+	werr := group.Wait(cmd)
 	res.stderr = stderr.String()
 	if ctx.Err() != nil {
 		return res, errf(http.StatusInternalServerError, "git_failed", "git %s timed out", args[0])
@@ -554,16 +557,17 @@ func (r *Runtime) gitBundleTo(ctx context.Context, top string, f io.Writer, limi
 	if err != nil {
 		return 0, err
 	}
-	if err := cmd.Start(); err != nil {
+	group, err := procgroup.Start(cmd)
+	if err != nil {
 		return 0, err
 	}
 	n, cerr := io.Copy(f, io.LimitReader(pipe, limit+1))
 	over := n > limit
 	if over || cerr != nil {
-		killCmdGroup(cmd)
+		_ = group.Kill()
 		_, _ = io.Copy(io.Discard, pipe)
 	}
-	werr := cmd.Wait()
+	werr := group.Wait(cmd)
 	res := gitResult{stderr: stderr.String()}
 	switch {
 	case ctx.Err() != nil:
