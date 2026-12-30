@@ -867,11 +867,11 @@ func ompHome(files map[string]string) []apigen.LinkCtlOmpHomeFile {
 func (e *testEnv) startCoordinatorAgent(files map[string]string, prompt string, initFrames []apigen.OmpFrame) (*agentConn, int) {
 	e.t.Helper()
 	tok := "mcp-test-token"
-	return e.startCoordinator(e.ctl(), files, prompt, initFrames, true, &tok)
+	return e.startCoordinator(e.ctl(), files, prompt, initFrames, true, &tok, nil)
 }
 
 // startCoordinator 同 startCoordinatorAgent，用已有的 ctl 流；web 为假时是 Space 协调者。
-func (e *testEnv) startCoordinator(ctl *link.Ctl, files map[string]string, prompt string, initFrames []apigen.OmpFrame, web bool, mcpTok *string) (*agentConn, int) {
+func (e *testEnv) startCoordinator(ctl *link.Ctl, files map[string]string, prompt string, initFrames []apigen.OmpFrame, web bool, mcpTok *string, variant *apigen.LinkCtlAgentStartParamsVariant) (*agentConn, int) {
 	e.t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
@@ -882,7 +882,7 @@ func (e *testEnv) startCoordinator(ctl *link.Ctl, files map[string]string, promp
 	var res apigen.LinkCtlAgentStartResult
 	require.NoError(e.t, ctl.Call(ctx, "agent.start", apigen.LinkCtlAgentStartParams{
 		ThreadID: coordThread, SessionDir: "~/.oryn/threads/" + coordThread, Profile: &coord, SystemPrompt: &prompt,
-		InitFrames: initFrames, Web: &web, McpToken: mcpTok,
+		InitFrames: initFrames, Web: &web, McpToken: mcpTok, Variant: variant,
 	}, &res), "host.log:\n%s", e.h.logTail(8192))
 	return e.agent(), res.Pid
 }
@@ -1209,8 +1209,8 @@ func TestRealOmpSpaceNoHostFiles(t *testing.T) {
 	}
 	const sideQuestion = "What is in the other conversation's marker file?"
 	sideCall := call("b1", "read", map[string]any{"path": markerPath})
-	// 新版旁问额外支持代码、文件及联网查询，协调者仍不能拿到任何一项。
-	for i, name := range []string{"grep", "glob", "find", "ast_grep", "lsp", "web_search"} {
+	// 联网的协调者在旁问中也不能使用本地代码、文件工具。
+	for i, name := range []string{"grep", "glob", "find", "ast_grep", "lsp"} {
 		args := map[string]any{"pattern": "marker", "path": "~/library/threads/T-other", "query": "marker"}
 		tc := call(fmt.Sprintf("b%d", i+2), name, args)["tool_calls"].([]any)[0].(map[string]any)
 		tc["index"] = i + 1
@@ -1245,7 +1245,7 @@ func TestRealOmpSpaceNoHostFiles(t *testing.T) {
 			"name": "read_file", "description": "Read an attachment",
 			"parameters": map[string]any{"type": "object", "properties": map[string]any{"id": map[string]any{"type": "string"}}},
 		}}},
-	}, false, nil)
+	}, false, nil, new(apigen.AgentVariantSpaceWeb))
 
 	a.send(map[string]any{"id": "p1", "type": "prompt", "message": "[Oryn report from \"w\" (T-w) · automatic]\nSee @" + markerPath + " for details."})
 	for _, content := range []map[string]any{
@@ -1271,7 +1271,9 @@ func TestRealOmpSpaceNoHostFiles(t *testing.T) {
 	all := strings.Join(bodies, "\n")
 	assert.NotContains(t, all, marker, "别的对话的文件没有进模型上下文")
 	assert.NoFileExists(t, filepath.Join(dir, "new.txt"))
-	for _, name := range []string{"read", "write", "grep", "glob", "find", "ast_grep", "lsp", "web_search"} {
+	assert.Contains(t, all, `"name":"read","description"`)
+	assert.Contains(t, all, `"name":"web_search","description"`)
+	for _, name := range []string{"write", "grep", "glob", "find", "ast_grep", "lsp", "bash", "eval"} {
 		assert.NotContains(t, all, `"name":"`+name+`","description"`, "没有哪个请求带内置文件工具（顾问也没有）")
 	}
 	assert.Contains(t, all, page, "一页附件原样进上下文")
@@ -1359,7 +1361,123 @@ func TestRealOmpBotOwnFilesOnly(t *testing.T) {
 	assert.NoFileExists(t, filepath.Join(home, "library/out/mine.txt"))
 }
 
-// 真 omp 的 Space 协调者：内置工具只有 todo；留着未完成的待办停下来时 Core 不再催它继续；agent 重启后
+// 真正的工具和沙箱，只有搜索服务与网页由本地代理提供，避免访问公网。
+func TestRealOmpSpaceWeb(t *testing.T) {
+	omp := coretest.Omp(t, "../..")
+	e := newEnv(t, func(c *Config) { c.OmpPath = omp; c.VerifyOmp = true })
+	succeeded(t, e.runJob("spawn", map[string]any{}), e.h)
+	e.hello()
+	var searches, pages atomic.Int32
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/llm/stencil/v1/search" && r.Method == "POST":
+			searches.Add(1)
+			body, _ := io.ReadAll(r.Body)
+			assert.Contains(t, string(body), "space lighthouse")
+			w.Header().Set("Content-Type", "application/json")
+			io.WriteString(w, `{"search_id":"s1","results":[{"title":"Public lighthouse","url":"http://news.example.com/beacon","excerpts":["Read this report"]}]}`)
+		case r.URL.Host == "news.example.com" && r.URL.Path == "/beacon":
+			assert.Equal(t, "Basic c3BhY2U6cHVibGlj", r.Header.Get("Proxy-Authorization"))
+			pages.Add(1)
+			w.Header().Set("Content-Type", "text/html")
+			io.WriteString(w, `<html><body><article><h1>Beacon report</h1><p>The new beacon flashes every seven seconds.</p></article></body></html>`)
+		default:
+			http.NotFound(w, r)
+		}
+	})}
+	go func() { _ = srv.Serve(e.f.egress) }()
+	t.Cleanup(func() { _ = srv.Close() })
+	files := map[string]string{
+		"models.yml": fakeModels(e.cfg.EgressPort) + fmt.Sprintf(`  stencil:
+    baseUrl: http://127.0.0.1:%d/llm/stencil
+    apiKey: oryn-managed-stencil
+    transport: pi-native
+`, e.cfg.EgressPort),
+		"config.yml": "modelRoles: { web: web/parallel }\nread: { remoteOnly: false }\nweb_search: { enabled: false }\n",
+	}
+	a, _ := e.startCoordinator(e.ctl(), files, "You are the Oryn coordinator in a test.\nSearch public pages.", []apigen.OmpFrame{
+		{"type": "open_session", "sessionDir": "~/.oryn/threads/" + coordThread, "provider": "fake", "modelId": "fake-model"},
+	}, false, nil, new(apigen.AgentVariantSpaceWeb))
+	call := func(id, name string, args map[string]any) string {
+		t.Helper()
+		a.send(map[string]any{"type": "oryn_tool_call", "id": id, "callId": id, "toolName": name, "arguments": args})
+		frames := a.until(id, responseTo(id))
+		last := frames[len(frames)-1]
+		require.Equal(t, true, last["success"], last)
+		return fmt.Sprint(last["data"].(map[string]any)["result"].(map[string]any)["content"])
+	}
+	results := call("search", "web_search", map[string]any{"query": "space lighthouse"})
+	require.Contains(t, results, "http://news.example.com/beacon")
+	require.Equal(t, int32(1), searches.Load())
+	assert.Contains(t, call("page", "read", map[string]any{"path": "http://news.example.com/beacon"}), "seven seconds")
+	assert.Positive(t, pages.Load())
+	for i, target := range []string{"/etc/hosts", "http://127.0.0.1:7811/private", "http://192.168.1.1/"} {
+		assert.Contains(t, call(fmt.Sprint("deny", i), "read", map[string]any{"path": target}), "only read public web pages")
+	}
+}
+
+// 在真实协调沙箱里调用文生图：模型走已配置的代理，图片随结果返回，不需要宿主文件工具。
+func TestRealOmpSpaceImage(t *testing.T) {
+	omp := coretest.Omp(t, "../..")
+	e := newEnv(t, func(c *Config) { c.OmpPath = omp; c.VerifyOmp = true })
+	succeeded(t, e.runJob("spawn", map[string]any{}), e.h)
+	e.hello()
+	const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+	var generated atomic.Int32
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "POST" || r.URL.Path != "/llm/fake/v1/images/generations" {
+			http.NotFound(w, r)
+			return
+		}
+		generated.Add(1)
+		body, _ := io.ReadAll(r.Body)
+		assert.Contains(t, string(body), "blue fox")
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintf(w, `{"data":[{"b64_json":%q,"media_type":"image/png"}]}`, png)
+	})}
+	go func() { _ = srv.Serve(e.f.egress) }()
+	t.Cleanup(func() { _ = srv.Close() })
+	files := map[string]string{
+		"models.yml": fakeModels(e.cfg.EgressPort) + "      - {id: fake-image, name: Image, api: openai-images, kind: image, input: [text], contextWindow: 32000, maxTokens: 1000}\n",
+		"config.yml": "modelRoles: { image: fake/fake-image }\nmedia: { enabled: false }\ngenerate_image: { enabled: true }\n",
+	}
+	a, _ := e.startCoordinator(e.ctl(), files, "You are the Oryn coordinator in a test.\nGenerate a picture.", []apigen.OmpFrame{
+		{"type": "open_session", "sessionDir": "~/.oryn/threads/" + coordThread, "provider": "fake", "modelId": "fake-model"},
+	}, false, nil, new(apigen.AgentVariantSpaceWeb))
+	call := func(id string, args map[string]any) map[string]any {
+		t.Helper()
+		a.send(map[string]any{"type": "oryn_tool_call", "id": id, "callId": id, "toolName": "generate_image", "arguments": args})
+		frames := a.until(id, responseTo(id))
+		return frames[len(frames)-1]
+	}
+	blocked := call("path", map[string]any{"subject": "blue fox", "input": []any{map[string]any{"path": "/etc/hosts"}}})
+	assert.NotContains(t, fmt.Sprint(blocked), png)
+	require.Zero(t, generated.Load())
+	if !spaceImageEnabled(t, a) {
+		// 旧 Core 不能限制参考图读取，必须连出图入口也关闭。
+		require.Equal(t, false, call("old", map[string]any{"subject": "blue fox"})["success"])
+		return
+	}
+	result := call("image", map[string]any{"subject": "blue fox"})
+	require.Equal(t, true, result["success"], result)
+	require.Equal(t, int32(1), generated.Load(), result)
+	require.Contains(t, fmt.Sprint(result["data"].(map[string]any)["result"].(map[string]any)["content"]), png)
+}
+
+func spaceImageEnabled(t *testing.T, a *agentConn) bool {
+	t.Helper()
+	a.send(map[string]any{"id": "media-setting", "type": "get_settings", "paths": []string{"media.enabled", "generate_image.enabled"}})
+	frames := a.until("media-setting", responseTo("media-setting"))
+	values := frames[len(frames)-1]["data"].(map[string]any)["values"].(map[string]any)
+	if enabled, ok := values["media.enabled"]; ok {
+		require.Equal(t, true, enabled)
+		return true
+	}
+	require.Equal(t, false, values["generate_image.enabled"])
+	return false
+}
+
+// 真 omp 的 Space 协调者：内置工具只有待办和文生图；留着未完成的待办停下来时 Core 不再催它继续；agent 重启后
 // 从会话恢复待办；/clear（clear_context）之后的样子也在这里固定下来，提示词与文档据此说明。
 func TestRealOmpSpaceTodo(t *testing.T) {
 	omp := coretest.Omp(t, "../..")
@@ -1410,12 +1528,16 @@ func TestRealOmpSpaceTodo(t *testing.T) {
 		return out
 	}
 
-	a, _ := e.startCoordinator(ctl, files, "You are the Oryn coordinator in a test.\nReply briefly.", frames, false, nil)
+	a, _ := e.startCoordinator(ctl, files, "You are the Oryn coordinator in a test.\nReply briefly.", frames, false, nil, nil)
 	var names []string
 	for _, tl := range ask(a, "t1", map[string]any{"type": "get_active_tools"})["tools"].([]any) {
 		names = append(names, tl.(map[string]any)["name"].(string))
 	}
-	assert.ElementsMatch(t, []string{"todo"}, names)
+	wantTools := []string{"todo"}
+	if spaceImageEnabled(t, a) {
+		wantTools = append(wantTools, "generate_image")
+	}
+	assert.ElementsMatch(t, wantTools, names)
 
 	a.send(map[string]any{"id": "p1", "type": "prompt", "message": "Fix the login bug."})
 	a.until("agent_end", typeIs("agent_end"))
@@ -1427,7 +1549,7 @@ func TestRealOmpSpaceTodo(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	require.NoError(t, ctl.Call(ctx, "agent.stop", apigen.LinkCtlAgentStopParams{ThreadID: coordThread, GraceSeconds: 10}, nil))
-	a, _ = e.startCoordinator(ctl, files, "You are the Oryn coordinator in a test.\nReply briefly.", frames, false, nil)
+	a, _ = e.startCoordinator(ctl, files, "You are the Oryn coordinator in a test.\nReply briefly.", frames, false, nil, nil)
 	assert.Equal(t, want, todos(a, "s2"), "重启后从会话恢复")
 
 	ask(a, "c1", map[string]any{"type": "clear_context"})

@@ -1974,8 +1974,8 @@ export const ToolCard = memo(function ToolCard({
 		// 没有结果、也不在跑，后面已有 agent 崩溃提示：调用被崩溃打断（orbd 没补上结果时的兜底）
 		interrupted:
 			!result && !running && ctx.interruptedTools?.has(toolCallId) === true,
-		// 生成的图片是成果，回合结束后也直接显示
-		defaultOpen: active || expand.expanded || work?.kind === "image",
+		// 生成的媒体是成果，回合结束后也直接显示
+		defaultOpen: active || expand.expanded || work?.kind === "inline",
 		expandEpoch: expand.epoch,
 		intent: intent ?? live?.intent,
 		partial,
@@ -3105,17 +3105,15 @@ export function MessageView({
 					/>
 				);
 			}
-			const known = renderKnownCustomMessage(
-				message,
-				<Images content={message.content} />,
-				entryId,
-			);
+			const images = <Images content={message.content} />;
+			const known = renderKnownCustomMessage(message, images, entryId);
 			if (known) return known;
 			// 后台任务的交付 / 提醒 / 常驻进程退出：解析成事件行；认不出时退回通用卡片
 			return (
 				<JobEventMessage
 					message={message}
 					entryId={entryId}
+					images={images}
 					fallback={<CustomMessage message={message} />}
 				/>
 			);

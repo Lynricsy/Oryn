@@ -122,7 +122,7 @@ type AgentProfile struct {
 	// 凭据）；只给全局助手，Space 协调者两者都没有（D10）。
 	Web      bool
 	MCPToken string
-	// Variant 非空时 agent.start 带 variant（M26：research_web / research_private / main_restricted，与 Web 互斥）；
+	// Variant 非空时 agent.start 带 variant（space_web / research_web / research_private / main_restricted，与 Web 互斥）；
 	// MCPToken 在 Variant 为 research_private 时同样生效。
 	Variant string
 	// Skills 是全局助手对话加载的技能白名单（M44：agent.start 的 skills，按对话所属的 Bot 算出；只在 Web 时下发）；

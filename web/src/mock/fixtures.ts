@@ -2473,7 +2473,13 @@ export function mockSpeedCaps(
 }
 
 export function mainState(): SessionState {
+	// 19.9 的 get_state 总会带上这两项，旧 Core 没有。
+	const sessionExtras = {
+		modelPresets: { names: [], active: null },
+		compactionBoundaries: { thresholdPercent: 90, speculationPercent: 80 },
+	};
 	return {
+		...sessionExtras,
 		model: {
 			id: "claude-sonnet-5",
 			name: "Claude Sonnet 5",

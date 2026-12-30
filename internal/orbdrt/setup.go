@@ -881,7 +881,7 @@ func (r *Runtime) hasManagedStencil(data []byte) bool {
 		(p.BaseURL == "http://"+r.EgressAddr()+"/llm/stencil" || p.BaseURL == "http://"+agentcfg.EgressAddr+"/llm/stencil")
 }
 
-// applyManagedStencil 让不读 models.yml 的搜索和 Spotlight 同样走本机代理。专用 URL 在 Core 里优先于云地址。
+// applyManagedStencil 让不读 models.yml 的搜索、Spotlight 和媒体任务同样走本机代理。专用 URL 在 Core 里优先于云地址。
 func (r *Runtime) applyManagedStencil(env map[string]string) {
 	r.ompMu.Lock()
 	managed := r.managedStencil

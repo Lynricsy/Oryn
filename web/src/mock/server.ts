@@ -1778,6 +1778,10 @@ export class MockServer {
 			this.states.set(DESKTOP_THREADS.takenOver, {
 				...coldState,
 				contextUsage: { tokens: 236_000, contextWindow: 400_000, percent: 59 },
+				compactionBoundaries: {
+					thresholdPercent: 50,
+					speculationPercent: null,
+				},
 				pendingColdCompaction: {
 					method: "spotlight",
 					methods: ["spotlight", "shake"],
@@ -7119,6 +7123,50 @@ export class MockServer {
 					...(user && m ? { editorText: mockMessageText(m) } : {}),
 					...(images.length > 0 ? { editorImages: images } : {}),
 					...(leaf ? { activeLeafId: leaf } : {}),
+				});
+			}
+			case "get_context_breakdown": {
+				const state = this.states.get(threadId);
+				const { tokens: usedTokens, contextWindow } = state?.contextUsage ?? {
+					tokens: 0,
+					contextWindow: 200_000,
+				};
+				const threshold = state?.compactionBoundaries?.thresholdPercent;
+				const thresholdTokens =
+					threshold === undefined
+						? contextWindow
+						: Math.round((contextWindow * threshold) / 100);
+				const freeTokens = Math.max(0, thresholdTokens - usedTokens);
+				const categories = [
+					["system-prompt", 8400],
+					["instruction-files", 1400],
+					["skills", 900],
+					["built-in-tools", 6100],
+					["custom-tools", 3700],
+					["user-messages", 3400],
+					["assistant-messages", 5500],
+					["assistant-thinking", 4200],
+					["tool-calls", 2500],
+					["tool-output", 12100],
+				] as const;
+				let allocated = 0;
+				return this.respond(socket, threadId, id, type, {
+					contextWindow,
+					usedTokens,
+					thresholdTokens,
+					freeTokens,
+					autoCompactBufferTokens: Math.max(
+						0,
+						contextWindow - usedTokens - freeTokens,
+					),
+					categories: categories.map(([id, weight], i) => {
+						const tokens =
+							i === categories.length - 1
+								? usedTokens - allocated
+								: Math.floor((usedTokens * weight) / 48_200);
+						allocated += tokens;
+						return { id, label: id, tokens };
+					}),
 				});
 			}
 			case "get_context_report":

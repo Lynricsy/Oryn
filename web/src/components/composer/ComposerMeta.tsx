@@ -8,6 +8,7 @@ import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import { useShallow } from "zustand/react/shallow";
 import { useThreadUsage } from "../../api/queries";
+import { compactionHint } from "../../lib/compaction-boundaries";
 import { formatCost, formatCount } from "../../lib/format";
 import { modelBrand, shortModelName } from "../../lib/model-brand";
 import {
@@ -235,14 +236,17 @@ const ContextRing = memo(function ContextRing({
 }): ReactNode {
 	const { t } = useTranslation();
 	const ctx = useThread(threadId, (s) => s.state?.contextUsage);
+	const bounds = useThread(threadId, (s) => s.state?.compactionBoundaries);
 	if (!ctx) return null;
+	const hint = compactionHint(t, bounds);
 	const pct = Math.round(ctx.percent);
 	const label = t("status.context", { pct });
 	return (
 		<button
 			type="button"
 			aria-label={label}
-			title={`${formatCount(ctx.tokens)} / ${formatCount(ctx.contextWindow)}`}
+			aria-description={hint || undefined}
+			title={`${formatCount(ctx.tokens)} / ${formatCount(ctx.contextWindow)}${hint ? ` · ${hint}` : ""}`}
 			className="-mx-1 inline-flex h-5 shrink-0 items-center gap-1 rounded-sm px-1 tabular-nums transition-colors duration-150 hover:bg-hover hover:text-fg"
 			onClick={() =>
 				uiStore

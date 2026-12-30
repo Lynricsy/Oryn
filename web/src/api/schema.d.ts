@@ -25312,7 +25312,7 @@ export interface components {
             skills?: string[];
             /**
              * @description M19：协调档是否打开第一层（内置 `web_search` 与 `generate_image`、`read` 读 URL、环境带 `PI_PROXY` 走 orynd 的正向代理）。
-             *     只给全局助手的对话；Space 协调者省略（= false），工具与环境同 M19 之前（D10）。只有协调宿主接受。
+             *     只给全局助手的对话；Space 协调者省略，联网时另用 `variant: space_web`。只有协调宿主接受。
              */
             web?: boolean;
             /**
@@ -25323,10 +25323,11 @@ export interface components {
             mcpToken?: string;
             /**
              * @description M26：协调档的启动变体。`research_web` 公网研究员（`web_search` 与只读公网网址的 `read`）；`research_private` 私有研究员
-             *     （没有内置工具、没有 `PI_PROXY`）；`main_restricted` 受限的主线（只有 `read`）。与 `web` 互斥。只有协调宿主接受；省略 = 改动前的行为。
+             *     （没有内置工具、没有 `PI_PROXY`）；`main_restricted` 受限的主线（只有 `read`）；`space_web` 为 Space 增加搜索与只读公网网页。
+             *     与 `web` 互斥。只有协调宿主接受；两者都省略时为不联网的 Space。
              * @enum {string}
              */
-            variant?: "research_web" | "research_private" | "main_restricted";
+            variant?: "research_web" | "research_private" | "main_restricted" | "space_web";
             memory?: components["schemas"]["LinkCtlAgentMemory"];
             projectId?: components["schemas"]["ProjectId"];
             projectConfig?: components["schemas"]["LinkCtlProjectConfig"];

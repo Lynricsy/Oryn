@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 
+	"golang.org/x/mod/semver"
+
 	"github.com/Lynricsy/Oryn/internal/agentcfg"
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/link"
@@ -18,20 +20,19 @@ import (
 
 // M9 协调宿主模式（协调宿主分册 H3）：`orynd coordinator-host` 在沙箱里以 Config.Coordinator 运行本包。
 // 与普通 orb 的区别全部集中在这里的判定与专用实现：link 走继承来的 socketpair（不重连）、
-// 只服务白名单里的 ctl 方法、setup 只落 omp 文本配置、agent 以协调档启动（内置工具只有 read / write，M13）且环境从零构造。
+// 只服务白名单里的 ctl 方法、setup 只落 omp 文本配置、agent 以协调档启动且环境从零构造。
 // M13 起另接受文件库的 library.sync / library.fetch 与同步用的 library 流（见 library.go）。
 
 // ErrNoRedial 由 Config.Connect 返回，表示 link 不能重建：linkLoop 随即返回，Run 结束。
 var ErrNoRedial = errors.New("orbdrt: link cannot be redialed")
 
 // coordinatorOverlay 是协调档 omp 的设置覆盖层（--config）：强制关闭会读写工作区文件或执行代码的功能。
-// web（M19 第一层，只给全局助手）时生图开着：结果写进 TMPDIR（~/tmp/），出站与搜索一样经 orynd 的代理；
-// Space 协调者（D10）生图保持关闭。web 时另强制开启技能：主人的 config.yml 也会下发到协调宿主，不能让它关掉内置技能。
-// mcpExtra 追加在 mcp 映射里（YAML 不能出现两个 mcp 键）。
-func coordinatorOverlay(web bool, mcpExtra string) string {
+// 19.9 的受限出图工具按 read 权限决定是否允许输入路径。旧版没有这个限制，
+// 所以旧开关 generate_image 仍只给全局助手；Space 仅打开新版 media，不开放 eval。
+func coordinatorOverlay(mode coordinatorMode) string {
 	mcp := "enableProjectConfig: false"
-	if mcpExtra != "" {
-		mcp += ", " + mcpExtra
+	if mode.mcpExtra != "" {
+		mcp += ", " + mode.mcpExtra
 	}
 	overlay := `autolearn: { enabled: false }
 memory: { backend: "off" }
@@ -39,14 +40,15 @@ checkpoint: { enabled: false }
 compaction: { experimentalContextManagement: false }
 goal: { enabled: false }
 plan: { enabled: false }
-generate_image: { enabled: ` + strconv.FormatBool(web) + ` }
+generate_image: { enabled: ` + strconv.FormatBool(mode.web) + ` }
+media: { enabled: ` + strconv.FormatBool(mode.media) + ` }
 lsp: { enabled: false }
 mcp: { ` + mcp + ` }
 marketplace: { autoUpdate: "off" }
 startup: { checkUpdate: false }
 bash: { direnv: "off" }
 `
-	if web {
+	if mode.web {
 		overlay += "skills: { enabled: true, enablePiUser: true, ignoredSkills: [], customDirectories: [] }\n"
 	}
 	return overlay
@@ -61,11 +63,11 @@ const coordinatorSkills = "oryn,oryn-docs,learn-from-demonstration,bot-*"
 // skillGlob 是 agent.start skills 里一项的格式：技能名字符与 *（不能带逗号，否则会拆出额外的项）。
 var skillGlob = regexp.MustCompile(`^[a-z0-9*-]{1,64}$`)
 
-// 协调档 omp 开的内置工具（--tools）。Space 协调者只有 todo（只写会话）：协调宿主是全部协调对话共用的沙箱、同一个账号，
-// 附件与线程内容由控制面的宿主工具按范围提供，不给它 read / write（docs/plan-m56.md）。每个 omp 能碰的文件见 confineCoordinator。
+// Space 协调者用待办与文生图。联网时只能额外搜索和读取网页；
+// 附件与线程内容仍由控制面的宿主工具按范围提供，不给本地文件权限。
 // 全局助手（web）有 read / write（M13）、web_search 与 generate_image。
 const (
-	coordinatorSpaceTools = "todo"
+	coordinatorSpaceTools = "todo,generate_image"
 	coordinatorWebTools   = "read,write,web_search,generate_image"
 )
 
@@ -79,22 +81,25 @@ const coordinatorSpaceOverlay = "todo: { enabled: true, reminders: false, eager:
 	"advisor: { enabled: false }\nprompt: { fileMentions: false }\n" +
 	"tools: { artifactSpillThreshold: 256 }\n"
 
+const spaceWebOverlay = "read: { remoteOnly: true }\nweb_search: { enabled: true }\n"
+
 // coordinatorMode 是协调档一种启动方式的工具、覆盖层与出站环境。
 type coordinatorMode struct {
 	tools        string // --tools 的值；空 = 不带 --tools（只有 --no-tools）
 	overlayName  string // 覆盖层文件名（在协调目录下）；内容不同的覆盖层分文件写，并发启动的 agent 互不覆盖
-	overlayExtra string // 追加在 coordinatorOverlay(web) 之后的覆盖层行
+	overlayExtra string // 追加在基础覆盖层之后的设置
 	mcpExtra     string // 追加在覆盖层 mcp 映射里的设置
-	web          bool   // 全局助手的第一层（M19）：生图与技能打开、加载内置技能 oryn
+	web          bool   // 全局助手的第一层（M19）：加载内置技能 oryn
+	media        bool   // 启用受限生图工具
 	proxy        bool   // 设 PI_PROXY（出站经 orynd 的正向代理）
 	mcp          bool   // 设 ORYN_MCP_BASE / ORYN_MCP_TOKEN
 }
 
 var (
 	// 省略 variant 时的两种：Space 协调者与全局助手。
-	coordinatorSpaceMode = coordinatorMode{tools: coordinatorSpaceTools, overlayName: "overlay-space.yml", overlayExtra: coordinatorSpaceOverlay}
-	coordinatorWebMode   = coordinatorMode{tools: coordinatorWebTools, overlayName: "overlay-web.yml", web: true, proxy: true, mcp: true}
-	// coordinatorVariants 是 M26 的三种启动变体，都不加载技能：
+	coordinatorSpaceMode = coordinatorMode{tools: coordinatorSpaceTools, overlayName: "overlay-space.yml", overlayExtra: coordinatorSpaceOverlay, media: true}
+	coordinatorWebMode   = coordinatorMode{tools: coordinatorWebTools, overlayName: "overlay-web.yml", web: true, media: true, proxy: true, mcp: true}
+	// 研究员和受限主线都不加载技能：
 	// 公网研究员只能搜索与读公网网址（read.remoteOnly），没有 MCP 凭据；私有研究员没有任何内置工具、连不到公网，
 	// 只在控制面给了凭据时能用 MCP；受限的主线只有 read，没有出站与 MCP。两个研究员都关掉提示词里 @路径 的自动读取。
 	coordinatorVariants = map[apigen.LinkCtlAgentStartParamsVariant]coordinatorMode{
@@ -208,16 +213,27 @@ func (r *Runtime) coordinatorAgentSpec(p apigen.LinkCtlAgentStartParams, dir str
 	mode := coordinatorSpaceMode
 	if web {
 		mode = coordinatorWebMode
+	} else if semver.Compare("v"+stripOmpVersionPrefix(r.agentVersion), "v19.9.0") < 0 {
+		// 旧 Core 禁用出图后不接受 --tools generate_image，探测不到版本也按旧版启动。
+		mode.tools = "todo"
+		mode.media = false
 	}
 	if p.Variant != nil && *p.Variant != "" {
-		v, ok := coordinatorVariants[*p.Variant]
-		if !ok {
-			return nil, "", nil, "", ctlErr(link.CodeInvalidParams, "unknown variant %q", *p.Variant)
-		}
 		if web {
 			return nil, "", nil, "", ctlErr(link.CodeInvalidParams, "variant and web are mutually exclusive")
 		}
-		mode, variant = v, string(*p.Variant)
+		variant = string(*p.Variant)
+		if *p.Variant == apigen.AgentVariantSpaceWeb {
+			// 保留 Space 原有的版本和文件限制，避免与关闭联网的对话共写一份配置。
+			mode.tools += ",web_search,read"
+			mode.overlayName = "overlay-space-web.yml"
+			mode.overlayExtra += spaceWebOverlay
+			mode.proxy = true
+		} else if v, ok := coordinatorVariants[*p.Variant]; ok {
+			mode = v
+		} else {
+			return nil, "", nil, "", ctlErr(link.CodeInvalidParams, "unknown variant %q", *p.Variant)
+		}
 	}
 	base := r.coordinatorDir()
 	cwd = filepath.Join(base, "cwd")
@@ -232,7 +248,7 @@ func (r *Runtime) coordinatorAgentSpec(p apigen.LinkCtlAgentStartParams, dir str
 		}
 	}
 	overlay := filepath.Join(r.coordinatorOverlays(), mode.overlayName)
-	if err := writeFileAtomic(overlay, []byte(coordinatorOverlay(mode.web, mode.mcpExtra)+mode.overlayExtra), 0o600); err != nil {
+	if err := writeFileAtomic(overlay, []byte(coordinatorOverlay(mode)+mode.overlayExtra), 0o600); err != nil {
 		return nil, "", nil, "", ctlErr("failed", "write overlay: %v", err)
 	}
 	// 系统提示词写成文件、argv 只带路径（M9 L4）：同 uid 的进程与 /proc/<pid>/cmdline 看不到正文。omp 对不含换行的
@@ -242,7 +258,7 @@ func (r *Runtime) coordinatorAgentSpec(p apigen.LinkCtlAgentStartParams, dir str
 		return nil, "", nil, "", ctlErr("failed", "write system prompt: %v", err)
 	}
 	// 内置工具（全局助手 M13 起 read / write：读文件库、写 ~/library/out/；M19 第一层加 web_search 与 generate_image，
-	// read 也能读 URL；Space 协调者只有 todo）：--no-tools 先关掉全部，--tools 再精确列出（私有研究员不带 --tools，一个内置工具都没有）。
+	// Space 的联网档仅额外开放搜索与读网页）：--no-tools 先关掉全部，--tools 再精确列出（私有研究员不带 --tools，一个内置工具都没有）。
 	// MCP 与宿主工具不受 --tools 限制。
 	// 技能：全局助手加载控制面按对话所属 Bot 下发的白名单（M44：oryn、oryn-docs、learn-from-demonstration 与这个 Bot 自己的
 	// 技能前缀），没收到时退回内置缺省 coordinatorSkills（旧控制面）；Space 协调者与 M26 的变体一个都不加载。
@@ -289,7 +305,7 @@ func (r *Runtime) coordinatorAgentSpec(p apigen.LinkCtlAgentStartParams, dir str
 	}
 	// 由 omp 直连（沙箱里只有回环 7811 连得通）；是否放行、放行哪些目标由控制面的出站策略决定。MCP 的地址前缀与凭据
 	// 也只给全局助手（mcp.json 里是 ${ORYN_MCP_BASE}/mcp/m<i> 与 X-Oryn-MCP-Token: ${ORYN_MCP_TOKEN}，出站代理核对凭据）。
-	// Space 协调者都没有：连不到公网、用不了 MCP（D10）。M26：公网研究员只有 PI_PROXY；私有研究员只在带了凭据时
+	// 联网的 Space 与公网研究员只有 PI_PROXY；私有研究员只在带了凭据时
 	// 两个 MCP 变量一起设；受限的主线都没有。
 	if r.egressLn != nil {
 		addr := "http://" + r.egressLn.Addr().String()
@@ -299,6 +315,10 @@ func (r *Runtime) coordinatorAgentSpec(p apigen.LinkCtlAgentStartParams, dir str
 		}
 		if mode.proxy {
 			env["PI_PROXY"] = addr
+			if variant == string(apigen.AgentVariantSpaceWeb) {
+				// 代理标记只收窄策略，不是凭据。Space 不使用全局助手的内网例外。
+				env["PI_PROXY"] = "http://space:public@" + r.egressLn.Addr().String()
+			}
 		}
 		if mode.mcp && (mode.web || token != "") {
 			env[agentcfg.MCPBaseEnv] = addr

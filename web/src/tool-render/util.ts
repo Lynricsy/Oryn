@@ -342,22 +342,32 @@ export function resultTextOf(result: ToolResultLike | undefined): string {
 	return parts.join("\n");
 }
 
+export function isResultImage(block: unknown): block is ToolResultImage {
+	return (
+		isRecord(block) &&
+		block.type === "image" &&
+		typeof block.data === "string" &&
+		typeof block.mimeType === "string"
+	);
+}
+
 export function resultImagesOf(
 	result: ToolResultLike | undefined,
 ): ToolResultImage[] {
-	if (!result) return [];
-	const images: ToolResultImage[] = [];
-	for (const block of result.content) {
-		const img = block as Partial<ToolResultImage>;
-		if (
-			block.type === "image" &&
-			typeof img.data === "string" &&
-			typeof img.mimeType === "string"
-		) {
-			images.push(img as ToolResultImage);
-		}
-	}
-	return images;
+	return result?.content.filter(isResultImage) ?? [];
+}
+
+/** 只接受 POSIX 或 Windows 盘符绝对路径，排除外链、UNC 和混合双分隔符。 */
+export function isLocalMediaPath(path: unknown): path is string {
+	return typeof path === "string" && /^(?:\/|[A-Za-z]:[\\/])[^\\/]/.test(path);
+}
+
+export function hasEvalMediaPaths(details: unknown): boolean {
+	return (
+		isRecord(details) &&
+		Array.isArray(details.mediaPaths) &&
+		details.mediaPaths.some(isLocalMediaPath)
+	);
 }
 
 /** 结果里的音频块（`data`、`mimeType` 为字符串的）。 */

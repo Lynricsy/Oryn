@@ -113,6 +113,57 @@ func webDialTo(t *testing.T, up *httptest.Server) *atomic.Int32 {
 	return &dials
 }
 
+func TestSpaceWebDoesNotInheritAssistantAllowHosts(t *testing.T) {
+	up, hits := countingServer(t)
+	allow := &WebPolicy{AllowHosts: []string{"localhost"}}
+	srv := httptest.NewServer(NewHandler("coord", fakeR{pol: Policy{NoGit: true, Web: allow}, consent: newConsent(true)}))
+	defer srv.Close()
+	_, port, err := net.SplitHostPort(up.Listener.Addr().String())
+	require.NoError(t, err)
+	addr := "localhost:" + port
+	for _, request := range []string{"GET http://" + addr + "/", "CONNECT " + addr} {
+		code, _, conn := rawProxy(t, srv.URL, request+" HTTP/1.1\r\nHost: "+addr+"\r\nProxy-Authorization: Basic c3BhY2U6cHVibGlj\r\nConnection: close\r\n\r\n")
+		conn.Close()
+		assert.Equal(t, http.StatusForbidden, code)
+	}
+	assert.Zero(t, hits.Load())
+	code, _, conn := rawProxy(t, srv.URL, "GET http://"+addr+"/ HTTP/1.1\r\nHost: "+addr+"\r\nConnection: close\r\n\r\n")
+	conn.Close()
+	assert.Equal(t, http.StatusOK, code)
+	assert.Equal(t, int32(1), hits.Load())
+}
+
+func TestManagedSearchRequiresWebConsent(t *testing.T) {
+	consent := newConsent(false)
+	var calls int
+	handler := func(web *WebPolicy) http.Handler {
+		return NewHandler("coord", providerFakeR{
+			fakeR: fakeR{pol: Policy{NoGit: true, Web: web, Routes: map[string]Route{"stencil": {Builtin: "stencil"}}}, consent: consent},
+			lookup: func(string) http.Handler {
+				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					calls++
+					w.WriteHeader(http.StatusNoContent)
+				})
+			},
+		})
+	}
+	post := func(h http.Handler, path string) int {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("POST", "/llm/stencil/v1/"+path, nil))
+		return w.Code
+	}
+	h := handler(&WebPolicy{})
+	assert.Equal(t, 403, post(h, "search"))
+	consent.ok.Store(true)
+	assert.Equal(t, 403, post(handler(nil), "search"))
+	assert.Zero(t, calls)
+	assert.Equal(t, 204, post(h, "search"))
+	consent.ok.Store(false)
+	assert.Equal(t, 403, post(h, "search"))
+	assert.Equal(t, 204, post(h, "pi/stream"))
+	assert.Equal(t, 2, calls)
+}
+
 // 正向代理读不到同意记录：http 转发与 CONNECT 都回 503，不拨号。
 func TestWebProxyConsentUnavailable(t *testing.T) {
 	up, upCount := countingServer(t)

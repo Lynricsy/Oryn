@@ -21,7 +21,7 @@ import type {
 	ToolResultLike,
 	ToolResultVideo,
 } from "./types";
-import { resultAudiosOf, resultVideosOf } from "./util";
+import { isLocalMediaPath, resultAudiosOf, resultVideosOf } from "./util";
 
 const BLOB_REF = /^blob:sha256:([0-9a-f]{64})$/;
 const DATA_URL = /^data:([^;,]+)(?:;[^,]*)?;base64,(.*)$/s;
@@ -108,8 +108,8 @@ function orbSrc(
 	path: string | null | undefined,
 	host: ToolRenderHost | undefined,
 ): string | null {
-	if (!(path?.startsWith("/") || path?.startsWith("~/")) || !host?.orbFileUrl)
-		return null;
+	if (!host?.orbFileUrl || !path) return null;
+	if (!path.startsWith("~/") && !isLocalMediaPath(path)) return null;
 	return host.orbFileUrl(path);
 }
 
@@ -122,7 +122,7 @@ function sourceOnOrb(
 	host: ToolRenderHost | undefined,
 ): string | null {
 	if (!sourcePath) return null;
-	if (sourcePath.startsWith("/")) return sourcePath;
+	if (isLocalMediaPath(sourcePath)) return sourcePath;
 	return host?.localPath?.(sourcePath) ?? null;
 }
 
@@ -242,7 +242,10 @@ export function MediaVideo({
 	path,
 	host,
 }: {
-	video: ToolResultVideo;
+	/** eval 生成的视频只有保存路径，没有 read 的 videoId 与探测信息。 */
+	video: Pick<ToolResultVideo, "sourcePath" | "metadata" | "preview"> & {
+		videoId?: string;
+	};
 	/** 原文件的绝对路径（`read` 的 `resolvedPath`）：持久副本放不了时再试它，也是事实行里显示的路径。 */
 	path?: string | null;
 	host?: ToolRenderHost;
@@ -304,7 +307,7 @@ export function MediaVideo({
 				) : (
 					<span>{video.sourcePath}</span>
 				)}
-				<Badge>{video.videoId}</Badge>
+				{video.videoId && <Badge>{video.videoId}</Badge>}
 				{facts.length > 0 && (
 					<span className="tv-faint">{facts.join(" · ")}</span>
 				)}
