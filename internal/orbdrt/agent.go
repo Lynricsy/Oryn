@@ -1379,9 +1379,7 @@ func (s *supervisor) spawn() (*proc, error) {
 	cmd.Env = s.spec.env
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = inR, outW, errW
 	// Pdeathsig：orbd 意外死亡时 omp 随之退出，不留下拿着断管的孤儿（新 orbd 会自己拉起新的 agent）。
-	procgroup.Set(cmd)
-	var group *procgroup.Group
-	waited, err := childproc.StartRestricted(cmd, s.spec.confine, func(p *os.Process) { group = procgroup.Open(p) })
+	group, waited, err := childproc.StartGroup(cmd, s.spec.confine)
 	inR.Close()
 	outW.Close()
 	errW.Close()
@@ -1427,8 +1425,6 @@ func (s *supervisor) spawn() (*proc, error) {
 		// 子进程（omp 的工具进程）可能继承了管道：主进程退出后给 2s 读完，再强行关闭。
 		waitOrClose(p.stdoutDone, outR)
 		waitOrClose(stderrDone, errR)
-		_ = p.group.Kill()
-		p.group.Close()
 		p.exitCode = exitCodeOf(cmd.ProcessState)
 		_ = inW.Close()
 		t.mu.Lock()

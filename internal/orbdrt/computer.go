@@ -122,6 +122,7 @@ func (c *computer) execLocked(screen string) *screenExec {
 // computerProc 是一代执行器进程。
 type computerProc struct {
 	pid    int
+	group  *procgroup.Group
 	stdin  *os.File
 	w      *omprpc.Writer
 	stderr *lineRing
@@ -284,9 +285,7 @@ func (c *computer) spawn(screen string, d *desktop) (*computerProc, error) {
 	cmd.Dir = r.home
 	cmd.Env = envList(env)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = inR, outW, errW
-	procgroup.Set(cmd)
-	cmd.Cancel = func() error { return procgroup.Kill(cmd.Process.Pid) }
-	err = cmd.Start()
+	group, err := procgroup.Start(cmd)
 	inR.Close()
 	outW.Close()
 	errW.Close()
@@ -298,6 +297,7 @@ func (c *computer) spawn(screen string, d *desktop) (*computerProc, error) {
 	}
 	p := &computerProc{
 		pid:      cmd.Process.Pid,
+		group:    group,
 		stdin:    inW,
 		w:        omprpc.NewWriter(inW, 0),
 		stderr:   &lineRing{max: stderrTailLines},
@@ -317,11 +317,10 @@ func (c *computer) spawn(screen string, d *desktop) (*computerProc, error) {
 		p.stderr.consume(errR)
 	}()
 	go func() {
-		_ = cmd.Wait()
+		_ = group.Wait(cmd)
 		// 工具起的子进程可能继承了管道：主进程退出后给 2s 读完，再强行关闭。
 		waitOrClose(stdoutDone, outR)
 		waitOrClose(stderrDone, errR)
-		_ = procgroup.Kill(p.pid)
 		_ = inW.Close()
 		if c.r.ctx.Err() == nil {
 			c.r.log.Info("tool executor exited", "pid", p.pid, "code", exitCodeOf(cmd.ProcessState), "stderr", p.stderr.String())
@@ -451,7 +450,7 @@ func (p *computerProc) isExited() bool {
 	}
 }
 
-func (p *computerProc) kill() { _ = procgroup.Kill(p.pid) }
+func (p *computerProc) kill() { _ = p.group.Kill() }
 
 // stop 关闭 stdin 让 omp 自行退出，grace 内没退出就杀进程组；返回时进程已退出。
 func (p *computerProc) stop(grace time.Duration) {
