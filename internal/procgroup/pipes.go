@@ -18,8 +18,9 @@ type Pipe struct {
 }
 
 type output struct {
-	pipes []*Pipe
-	stop  chan struct{}
+	pipes    []*Pipe
+	stop     chan struct{}
+	drainErr error
 }
 
 // 持 Group.mu 调用。强停只缩短一次排空期限，不直接关闭读端。
@@ -65,8 +66,9 @@ func capture(cmd *exec.Cmd) (pipes []*Pipe, err error) {
 // 250 ms，且不超过原来的期限。两路共用期限，收到 EOF 就立即返回。
 const killDrainLimit = 250 * time.Millisecond
 
-func (g *Group) drain(delay time.Duration) {
-	if delay <= 0 {
+func (g *Group) drain(delay time.Duration, cleanup bool) {
+	// 主动收尾的组沿用零宽限；保留后代时与 Cmd.Wait 一致，零值等到 EOF。
+	if delay <= 0 && cleanup {
 		return
 	}
 	stop := g.stop
@@ -78,7 +80,7 @@ pipes:
 			continue
 		default:
 		}
-		if deadline == nil {
+		if deadline == nil && delay > 0 {
 			deadline = time.After(delay)
 		}
 		for {
@@ -86,6 +88,7 @@ pipes:
 			case <-p.Done:
 				continue pipes
 			case <-deadline:
+				g.drainErr = exec.ErrWaitDelay
 				return
 			case <-stop:
 				stop = nil

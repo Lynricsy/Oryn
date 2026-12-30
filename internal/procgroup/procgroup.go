@@ -11,7 +11,29 @@ import (
 	"sync"
 )
 
-// Start 启动独立进程组。成功后只用返回的 Group.Wait 等待命令。
+// RunKeepDescendants 启动并等待命令。取消时强停整组，命令自行退出则保留后台进程。
+func RunKeepDescendants(cmd *exec.Cmd) error {
+	g, err := Start(cmd)
+	if err != nil {
+		return err
+	}
+	return g.WaitKeepDescendants(cmd)
+}
+
+// WaitKeepDescendants 与 Wait 一样在排空期间允许取消整个组，但组长自行退出
+// （包括非零退出）不清理后代。超过 WaitDelay 还没读完输出时按 os/exec 语义报错。
+func (g *Group) WaitKeepDescendants(cmd *exec.Cmd) error {
+	if err := g.waitCommand(cmd, false); err != nil {
+		return err
+	}
+	return g.DrainError()
+}
+
+// DrainError 在等待结束后报告输出是否因 WaitDelay 到期而被截断。
+// 默认 Wait 只报告进程和复制错误；需要完整结果的调用方应另外检查此错误。
+func (g *Group) DrainError() error { return g.drainErr }
+
+// Start 启动独立进程组。成功后只用返回的 Group.Wait 或 WaitKeepDescendants 等待命令。
 // 非文件输出由组接管；调用方自建管道时传入读端和完成通知，启动失败仍由调用方关闭。
 func Start(cmd *exec.Cmd, pipes ...*Pipe) (*Group, error) {
 	Set(cmd)
