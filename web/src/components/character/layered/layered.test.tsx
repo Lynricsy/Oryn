@@ -573,6 +573,50 @@ describe("唇线", () => {
 		mouth: { rest: lip(6, 0), open: lip(7, 6), yawn: lip(4, 8) },
 	});
 
+	it("配了被点笑眼时先睁眼轻惊再笑，连点不会重置笑眼或挤扁脸", () => {
+		const face = talking({
+			"eye0:poke": at(136, 94, 24, 14),
+			"eye1:poke": at(180, 94, 24, 14),
+		});
+		const p = new Puppet(face, 1);
+		p.go("poke");
+		p.run(150);
+		expect(sceneOf(p).has("eye0:iris")).toBe(true);
+		expect(p.value("lids")).toBeGreaterThan(1);
+		expect(Math.abs(p.value("squash"))).toBeLessThan(0.02);
+		p.go("poke");
+		p.run(110);
+		expect(sceneOf(p).has("eye0:poke")).toBe(true);
+		p.run(120);
+		expect(sceneOf(p).has("eye1:poke")).toBe(true);
+		expect(p.mouth).toBe("open");
+		p.go("poke");
+		p.run(50);
+		expect(sceneOf(p).has("eye0:poke")).toBe(true);
+		p.run(540);
+		expect(sceneOf(p).has("eye0:iris")).toBe(true);
+		expect(p.mouth).toBe("open");
+		p.go("idle");
+		p.run(500);
+		expect(p.mouth).toBe("rest");
+	});
+
+	it("被点的唇线不借用出错的撇嘴，只有一侧笑眼仍沿用原反应", () => {
+		const parts = {
+			"eye0:poke": at(136, 94, 24, 14),
+			"eye1:poke": at(180, 94, 24, 14),
+		};
+		const p = wish("poke", 140, 140, 1, true, parts);
+		expect(speak(p, "poke", 140, parts).o).toBeGreaterThan(0);
+		expect(speak(p, "poke", 140, parts).sad).toBeUndefined();
+		expect(speak(p, "poke", 380, parts).open).toBeGreaterThan(0.5);
+		expect(speak(p, "poke", 830, parts).open).toBeGreaterThan(0.8);
+		expect(speak(p, "err", 140, parts).sad).toBeGreaterThan(0.8);
+		expect(speak(p, "poke", 140, { "eye0:poke": parts["eye0:poke"] }).sad).toBe(
+			1,
+		);
+	});
+
 	it("有唇线时只画一张嘴，不再换嘴的图", () => {
 		const puppet = new Puppet(talking(), 1);
 		for (const action of ["done", "err", "sip", "idle"] as const) {
