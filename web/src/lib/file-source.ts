@@ -442,13 +442,13 @@ function orbSqlite(
 export function orbFileSource(
 	orbId: string,
 	threadId?: string,
-	opts: { offline?: boolean } = {},
+	opts: { offline?: boolean; bg?: boolean } = {},
 ): FileSource {
 	const offline = opts.offline === true;
 	const id = { id: orbId };
 	const thread: { thread?: string } = threadId ? { thread: threadId } : {};
 	// 只读请求的查询参数：停机预览多带 `offline`（服务端按布尔解析，`1` / `true` 等价）
-	const readQuery = offline ? { ...thread, offline: true } : thread;
+	const readQuery = { ...thread, offline: offline || undefined, bg: opts.bg };
 	const fileUrl = (path: string) =>
 		`/api/v1/orbs/${encodeURIComponent(orbId)}/fs/file?${threadId ? `thread=${encodeURIComponent(threadId)}&` : ""}${offline ? "offline=1&" : ""}path=${encodeURIComponent(path)}`;
 	const source: FileSource = {

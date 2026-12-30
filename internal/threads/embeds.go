@@ -20,6 +20,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/embedref"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/transcript"
+	"github.com/Lynricsy/Oryn/internal/videoposter"
 )
 
 // speechEmbeds 从主线发言中提取库文件。协调宿主不开放文件浏览，直接在控制面存快照，
@@ -137,6 +138,24 @@ func (s *Service) visibleEmbeds(ctx context.Context, threadID string, libraryOnl
 		}
 	}
 	return out, nil
+}
+
+// 只预热最终可见的快照，文件库硬链接与已经存在的 blob 无需等下载。
+func (s *Service) warmVideoPosters(by map[string][]apigen.EntryEmbed) {
+	for _, entries := range by {
+		for _, e := range entries {
+			if !strings.HasPrefix(e.Mime, "video/") || !validSha256(e.Sha256) {
+				continue
+			}
+			var ready <-chan struct{}
+			s.mu.Lock()
+			if f := s.blobs[e.Sha256]; f != nil {
+				ready = f.done
+			}
+			s.mu.Unlock()
+			videoposter.Warm(s.BlobPath(e.Sha256), e.Mime, ready)
+		}
+	}
 }
 
 // storeLibraryBlob 文件库与转录都按不可变文件管理。优先硬链接，跨文件系统时走常规的流式校验和存储。
