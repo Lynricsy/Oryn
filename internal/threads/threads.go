@@ -555,7 +555,7 @@ func (s *Service) Create(ctx context.Context, p CreateParams) (apigen.Thread, er
 	if p.OrbID != "" || rt != nil {
 		s.wake(id, orb.ID)
 	} else if s.orbState(orb.ID) == orbStateReady {
-		s.scheduleStart(id)
+		s.scheduleWorkStart(t, false)
 	}
 	return out, nil
 }
@@ -1065,9 +1065,23 @@ func (s *Service) patch(ctx context.Context, id string, p apigen.ThreadPatch, ma
 		m.Unread = *p.Unread
 	}
 	var todoProjects []string // 交付使其待办自动完成的项目
+	var back archivedFirstReturn
+	var retireAt *int64
+	if t.firstUnsent() {
+		if t.first.retiring {
+			retireAt = t.archivedAt
+		} else if t.first.startFailed || s.orbErrored(t.orbID) {
+			retireAt = m.ArchivedAt
+		}
+	}
 	err = s.st.Tx(ctx, func(q *db.Queries) error {
 		if _, err := q.UpdateThreadMeta(ctx, m); err != nil {
 			return err
+		}
+		if retireAt != nil {
+			if err := s.archiveFirstTx(ctx, q, t, *retireAt, &back); err != nil {
+				return err
+			}
 		}
 		if p.SpaceID != nil {
 			if newSpace != nil {
@@ -1114,6 +1128,11 @@ func (s *Service) patch(ctx context.Context, id string, p apigen.ThreadPatch, ma
 	orbID := t.orbID
 	if err == nil {
 		t.unread = m.Unread
+		t.archivedAt = m.ArchivedAt
+		if back.item.first != nil {
+			s.finishArchivedFirstLocked(t, &back)
+			s.syncWaitingLocked(t)
+		}
 		if p.SpaceID != nil {
 			t.spaceID = ""
 			if newSpace != nil {
