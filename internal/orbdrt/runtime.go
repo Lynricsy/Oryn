@@ -817,6 +817,14 @@ func (r *Runtime) Run(ctx context.Context) error {
 		defer rs.unlock()
 	}
 	ctx = r.ctx
+	if r.cfg.Coordinator {
+		if err := r.waitCoordinatorHome(ctx); err != nil {
+			if r.egressLn != nil {
+				_ = r.egressLn.Close()
+			}
+			return err
+		}
+	}
 	// 上次运行遗留的同步 bundle（含打包半成品）一律作废
 	r.sweepSyncBundles(true)
 	// 上次撤回文件改动时被杀：在 agent 起来之前退回原样

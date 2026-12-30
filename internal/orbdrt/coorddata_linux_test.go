@@ -1,0 +1,138 @@
+//go:build linux
+
+package orbdrt
+
+import (
+	"context"
+	"database/sql"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/Lynricsy/Oryn/internal/link"
+	"github.com/stretchr/testify/require"
+)
+
+func runCoordHome(t *testing.T, home string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	connected := false
+	r, err := New(Config{Coordinator: true, OrbID: "test", Home: home, AgentBin: fakeompBin, EgressAddr: "127.0.0.1:0", Version: "test", Connect: func(context.Context) (*link.Session, error) { connected = true; return nil, ErrNoRedial }})
+	require.NoError(t, err)
+	require.NoError(t, r.Run(ctx))
+	require.True(t, connected)
+}
+
+func fixtureDB(t *testing.T, path, marker string) {
+	t.Helper()
+	db, err := sql.Open("sqlite", path)
+	require.NoError(t, err)
+	defer db.Close()
+	_, err = db.Exec("CREATE TABLE marker(value TEXT); INSERT INTO marker VALUES(?)", marker)
+	require.NoError(t, err)
+}
+
+func expectDB(t *testing.T, path, want string) {
+	t.Helper()
+	db, err := sql.Open("sqlite", path)
+	require.NoError(t, err)
+	defer db.Close()
+	var v string
+	require.NoError(t, db.QueryRow("SELECT value FROM marker").Scan(&v))
+	require.Equal(t, want, v)
+}
+
+func TestCoordinatorWaitsForClosedDB(t *testing.T) {
+	h := t.TempDir()
+	r := &Runtime{home: h, cfg: Config{Coordinator: true}, log: slog.Default()}
+	a := r.ompAgentDir()
+	require.NoError(t, os.MkdirAll(a, 0700))
+	path := filepath.Join(a, "agent.db")
+	fixtureDB(t, path, "kept")
+	db, err := sql.Open("sqlite", path)
+	require.NoError(t, err)
+	defer db.Close()
+	_, err = db.Exec("PRAGMA journal_mode=WAL; UPDATE marker SET value='committed'")
+	require.NoError(t, err)
+	require.Error(t, r.prepareCoordinatorHome(t.Context()))
+	require.NoFileExists(t, filepath.Join(r.coordState(), "agent.db"))
+	// 把含有已提交变更的 WAL 和对应主库作为断电夹具，验证不能只搬主文件。
+	for _, part := range []string{"", "-wal"} {
+		b, err := os.ReadFile(path + part)
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(filepath.Join(a, "models.db")+part, b, 0600))
+	}
+	require.NoError(t, db.Close())
+	require.NoError(t, r.prepareCoordinatorHome(t.Context()))
+	for _, name := range []string{"models.db", "agent.db"} {
+		expectDB(t, filepath.Join(r.coordState(), name), "committed")
+	}
+}
+
+func TestCoordinatorUnexpectedDB(t *testing.T) {
+	h := t.TempDir()
+	r := &Runtime{home: h, cfg: Config{Coordinator: true}, log: slog.Default()}
+	require.NoError(t, r.prepareCoordinatorHome(t.Context()))
+	old := filepath.Join(r.ompAgentDir(), "agent.db")
+	dst := filepath.Join(r.coordState(), "agent.db")
+	other := filepath.Join(h, "other")
+	fixtureDB(t, other, "outside")
+	fixtureDB(t, dst, "inside")
+	for range 5 {
+		require.NoError(t, os.Remove(old))
+		require.NoError(t, os.Symlink(other, old))
+		require.NoError(t, r.prepareCoordinatorHome(t.Context()))
+		expectDB(t, old, "inside")
+	}
+	backups, err := os.ReadDir(filepath.Join(r.coordinatorDir(), "db-backups"))
+	require.NoError(t, err)
+	require.Len(t, backups, 3)
+	require.NoError(t, os.Remove(old))
+	require.NoError(t, os.Link(other, old))
+	require.NoError(t, r.prepareCoordinatorHome(t.Context()))
+	x, _ := os.Stat(other)
+	y, _ := os.Stat(dst)
+	require.False(t, os.SameFile(x, y))
+	expectDB(t, old, "outside")
+	require.NoError(t, os.Remove(old))
+	require.NoError(t, os.WriteFile(dst, []byte("bad"), 0600))
+	require.NoError(t, r.prepareCoordinatorHome(t.Context()))
+	require.NoFileExists(t, dst)
+}
+func TestCoordinatorDataUpgrade(t *testing.T) {
+	h := t.TempDir()
+	a := filepath.Join(h, ".omp/agent")
+	d := filepath.Join(h, ".omp/state/omp")
+	require.NoError(t, os.MkdirAll(filepath.Join(a, "blobs"), 0700))
+	require.NoError(t, os.MkdirAll(d, 0700))
+	require.NoError(t, os.WriteFile(filepath.Join(a, "blobs/image"), []byte("image"), 0600))
+	for _, n := range []string{"agent.db", "models.db", "history.db"} {
+		fixtureDB(t, filepath.Join(a, n), "old")
+	}
+	// 模拟装好新库，但还没切换入口就中断；没有完成标志时原件胜出。
+	fixtureDB(t, filepath.Join(d, "agent.db"), "partial")
+	runCoordHome(t, h)
+	for _, n := range []string{"agent.db", "models.db", "history.db", "blobs"} {
+		target, err := os.Readlink(filepath.Join(a, n))
+		require.NoError(t, err)
+		require.Equal(t, "../state/omp/"+n, target)
+	}
+	expectDB(t, filepath.Join(d, "agent.db"), "old")
+	b, err := os.ReadFile(filepath.Join(d, "blobs/image"))
+	require.NoError(t, err)
+	require.Equal(t, "image", string(b))
+	// 旧版损坏恢复会移除链接并建立普通库。即使新位置时间戳较新也不该丢掉回退期间的记录。
+	prior := filepath.Join(a, "history.db")
+	require.NoError(t, os.Remove(prior))
+	fixtureDB(t, prior, "rollback")
+	later := time.Now().Add(time.Hour)
+	require.NoError(t, os.Chtimes(filepath.Join(d, "history.db"), later, later))
+	runCoordHome(t, h)
+	runCoordHome(t, h)
+	expectDB(t, filepath.Join(d, "history.db"), "rollback")
+	require.NoError(t, os.WriteFile(filepath.Join(a, "blobs/second"), []byte("2"), 0600))
+	require.FileExists(t, filepath.Join(d, "blobs/second"))
+}
