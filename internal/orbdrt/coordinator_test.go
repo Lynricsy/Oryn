@@ -26,6 +26,13 @@ import (
 // startCoordinator 以协调宿主模式起一个运行时：link 走 net.Pipe（第一次 Connect 给出会话，之后 ErrNoRedial），
 // 对端由 fakeCP.serve 服务。返回运行时、假控制面与 Run 结束的信号。
 func startCoordinator(t *testing.T) (*Runtime, *fakeCP, <-chan struct{}, *atomic.Int32) {
+	rt, cp, done, dials := startUnpreparedCoordinator(t)
+	cp.waitNotif(t, 0, "hello", nil)
+	require.NoError(t, cp.call(t, "setup.run", apigen.LinkCtlSetupRunParams{}, nil))
+	return rt, cp, done, dials
+}
+
+func startUnpreparedCoordinator(t *testing.T) (*Runtime, *fakeCP, <-chan struct{}, *atomic.Int32) {
 	t.Helper()
 	cp := newFakeCP(t)
 	a, b := net.Pipe()

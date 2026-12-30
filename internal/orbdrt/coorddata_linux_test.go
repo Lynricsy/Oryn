@@ -13,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Lynricsy/Oryn/internal/link"
 	"github.com/stretchr/testify/require"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
@@ -23,11 +22,8 @@ func runCoordHome(t *testing.T, home string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	connected := false
-	r, err := New(Config{Coordinator: true, OrbID: "test", Home: home, AgentBin: fakeompBin, EgressAddr: "127.0.0.1:0", Version: "test", Connect: func(context.Context) (*link.Session, error) { connected = true; return nil, ErrNoRedial }})
-	require.NoError(t, err)
-	require.NoError(t, r.Run(ctx))
-	require.True(t, connected)
+	r := &Runtime{home: home, cfg: Config{Coordinator: true, AgentBin: fakeompBin}, log: slog.Default()}
+	require.NoError(t, r.prepareCoordinatorHome(ctx))
 }
 
 func fixtureDB(t *testing.T, path, marker string) {
@@ -49,6 +45,56 @@ func expectDB(t *testing.T, path, want string) {
 	require.Equal(t, want, v)
 }
 
+func TestCoordinatorHelloBeforePrepare(t *testing.T) {
+	rt, cp, done, _ := startUnpreparedCoordinator(t)
+	cp.waitNotif(t, 0, "hello", nil)
+	require.NoFileExists(t, filepath.Join(rt.coordinatorDir(), "xdg-v1"))
+	require.NoError(t, os.MkdirAll(rt.ompAgentDir(), 0700))
+	path := filepath.Join(rt.ompAgentDir(), "agent.db")
+	f, err := os.Create(path)
+	require.NoError(t, err)
+	defer f.Close()
+	finished := make(chan error, 1)
+	go func() { finished <- cp.call(t, "setup.run", apigen.LinkCtlSetupRunParams{}, nil) }()
+	_, raw := cp.waitNotif(t, 0, "setup.log", nil)
+	require.Contains(t, string(raw), "占用")
+	for _, method := range []string{"agent.start", "omphome.apply", "blob.fetch", "entries.flush"} {
+		err := cp.call(t, method, map[string]any{}, nil)
+		require.Equal(t, "busy", ctlCode(err), "%s: %v", method, err)
+	}
+	require.NoError(t, f.Close())
+	require.NoError(t, <-finished)
+	require.FileExists(t, filepath.Join(rt.coordinatorDir(), "xdg-v1"))
+	cp.killLink()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("断链后仍未结束")
+	}
+}
+
+func TestCoordinatorCancelPreparation(t *testing.T) {
+	rt, cp, done, _ := startUnpreparedCoordinator(t)
+	cp.waitNotif(t, 0, "hello", nil)
+	require.NoError(t, os.MkdirAll(rt.ompAgentDir(), 0700))
+	path := filepath.Join(rt.ompAgentDir(), "agent.db")
+	f, err := os.Create(path)
+	require.NoError(t, err)
+	defer f.Close()
+	finished := make(chan error, 1)
+	go func() { finished <- cp.call(t, "resume.run", apigen.LinkCtlSetupRunParams{}, nil) }()
+	cp.waitNotif(t, 0, "setup.log", nil)
+	cp.killLink()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("断链后仍未结束")
+	}
+	require.Error(t, <-finished)
+	require.NoError(t, f.Close())
+	runCoordHome(t, rt.home)
+	require.FileExists(t, filepath.Join(rt.coordinatorDir(), "xdg-v1"))
+}
 func TestCoordinatorWaitsForClosedDB(t *testing.T) {
 	h := t.TempDir()
 	r := &Runtime{home: h, cfg: Config{Coordinator: true, AgentBin: fakeompBin}, log: slog.Default()}

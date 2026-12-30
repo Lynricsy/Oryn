@@ -12,7 +12,10 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
+
+	"github.com/Lynricsy/Oryn/internal/apigen"
 )
 
 var errCoordBusy = errors.New("协调宿主文件仍被占用")
@@ -21,13 +24,38 @@ var storeParts = []string{"-wal", "-shm", "-journal", ""}
 
 func (r *Runtime) coordState() string { return filepath.Join(r.home, ".omp", "state", "omp") }
 
-// 连接控制面之前只有一个准备者；没有准备好时绝不接收 agent.start，也不回退到可写的配置目录。
-func (r *Runtime) waitCoordinatorHome(ctx context.Context) error {
+var errCoordNative = errors.New("准备协调宿主原生模块")
+
+// 对话里只展示可处理的原因，不转发外部命令的输出、路径和进程信息。
+func coordFailure(err error) string {
+	switch {
+	case errors.Is(err, syscall.ENOSPC):
+		return "磁盘空间不足，请清理协调宿主磁盘"
+	case errors.Is(err, errCoordBusy):
+		return "协调宿主文件仍被占用，请检查旧进程"
+	case errors.Is(err, errCoordNative):
+		return "无法校验或解压 omp 原生模块，请检查安装包和磁盘权限"
+	default:
+		return "无法准备协调宿主的数据目录，请检查磁盘和目录权限"
+	}
+}
+
+// 首次 setup/resume 共用一个准备者，失败时保留排队消息，不让未准备好的宿主进入 ready。
+func (r *Runtime) retryCoordinator(ctx context.Context, prepare func() error) error {
+	var last string
+	var nextNotice time.Time
 	for delay := time.Second; ; delay = min(30*time.Second, delay*2) {
-		if err := r.prepareCoordinatorHome(ctx); err == nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		err := prepare()
+		if err == nil {
 			return nil
-		} else {
-			r.log.Warn("协调宿主准备失败，将自动重试", "err", err, "delay", delay)
+		}
+		r.log.Warn("协调宿主准备失败，将自动重试", "err", err, "delay", delay)
+		if reason := coordFailure(err); reason != last || time.Now().After(nextNotice) {
+			r.notify("setup.log", apigen.LinkCtlSetupLogParams{Phase: apigen.OmpHome, Stream: apigen.LinkCtlSetupLogParamsStreamSystem, Data: "启动暂未完成：" + reason + "。消息仍在排队，将自动重试。"})
+			last, nextNotice = reason, time.Now().Add(time.Minute)
 		}
 		select {
 		case <-ctx.Done():
@@ -108,7 +136,7 @@ func (r *Runtime) prepareCoordinatorHome(ctx context.Context) error {
 		return err
 	}
 	if err := r.prepareCoordNatives(ctx); err != nil {
-		return fmt.Errorf("准备协调宿主原生模块: %w", err)
+		return fmt.Errorf("%w: %w", errCoordNative, err)
 	}
 	r.retireCoordNatives()
 	if !done {

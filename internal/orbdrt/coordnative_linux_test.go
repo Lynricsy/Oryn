@@ -10,12 +10,46 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/Lynricsy/Oryn/internal/sandbox"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/unix"
 )
+
+// 用虚拟时钟验证持续出错不会忙等，故障解除后当前 setup 自己完成。
+func TestCoordinatorPreparationBackoff(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var attempts []time.Duration
+		start := time.Now()
+		r := &Runtime{log: slog.Default()}
+		err := r.retryCoordinator(t.Context(), func() error {
+			attempts = append(attempts, time.Since(start)/time.Second)
+			if len(attempts) == 9 {
+				return nil
+			}
+			return unix.ENOSPC
+		})
+		require.NoError(t, err)
+		require.Equal(t, []time.Duration{0, 1, 3, 7, 15, 31, 61, 91, 121}, attempts)
+	})
+}
+
+func TestCoordinatorPreparationErrors(t *testing.T) {
+	for _, tc := range []struct {
+		err   error
+		cause string
+	}{
+		{errors.Join(errCoordNative, unix.ENOSPC), "空间不足"},
+		{errors.Join(errCoordNative, errors.New("sensitive command output")), "解压"},
+		{errors.Join(errCoordBusy, errors.New("sensitive process details")), "占用"},
+	} {
+		text := coordFailure(tc.err)
+		require.Contains(t, text, tc.cause)
+		require.NotContains(t, text, "sensitive")
+	}
+}
 
 func TestCoordinatorWarmRetry(t *testing.T) {
 	h := t.TempDir()
@@ -28,7 +62,7 @@ func TestCoordinatorWarmRetry(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	done := make(chan error, 1)
-	go func() { done <- r.waitCoordinatorHome(ctx) }()
+	go func() { done <- r.retryCoordinator(ctx, func() error { return r.prepareCoordinatorHome(ctx) }) }()
 	line, err := bufio.NewReader(rd).ReadString('\n')
 	require.NoError(t, err)
 	require.Contains(t, line, "原生模块")
@@ -46,21 +80,33 @@ func TestCoordinatorWarmRetry(t *testing.T) {
 }
 
 func TestCoordinatorNativeWarmReadBudget(t *testing.T) {
-	h:=t.TempDir()
-	runCoordHome(t,h)
-	files,err:=filepath.Glob(filepath.Join(h,".oryn/coordinator/natives/*/*/*.node"));require.NoError(t,err);require.Len(t,files,1)
-	path:=files[0]
-	fd,err:=unix.InotifyInit1(unix.IN_NONBLOCK|unix.IN_CLOEXEC);require.NoError(t,err);defer unix.Close(fd)
-	_,err=unix.InotifyAddWatch(fd,path,unix.IN_ACCESS);require.NoError(t,err)
-	runCoordHome(t,h)
+	h := t.TempDir()
+	runCoordHome(t, h)
+	files, err := filepath.Glob(filepath.Join(h, ".oryn/coordinator/natives/*/*/*.node"))
+	require.NoError(t, err)
+	require.Len(t, files, 1)
+	path := files[0]
+	fd, err := unix.InotifyInit1(unix.IN_NONBLOCK | unix.IN_CLOEXEC)
+	require.NoError(t, err)
+	defer unix.Close(fd)
+	_, err = unix.InotifyAddWatch(fd, path, unix.IN_ACCESS)
+	require.NoError(t, err)
+	runCoordHome(t, h)
 	var ev [4096]byte
-	_,err=unix.Read(fd,ev[:]);require.ErrorIs(t,err,unix.EAGAIN,"热启动不应重读整份模块")
-	info,err:=os.Stat(path);require.NoError(t,err)
-	before,err:=os.ReadFile(path);require.NoError(t,err)
-	changed:=append([]byte(nil),before...);changed[0]^=1;require.NoError(t,os.WriteFile(path,changed,0600))
-	require.NoError(t,os.Chtimes(path,info.ModTime(),info.ModTime()))
-	runCoordHome(t,h)
-	restored,err:=os.ReadFile(path);require.NoError(t,err);require.Equal(t,before,restored)
+	_, err = unix.Read(fd, ev[:])
+	require.ErrorIs(t, err, unix.EAGAIN, "热启动不应重读整份模块")
+	info, err := os.Stat(path)
+	require.NoError(t, err)
+	before, err := os.ReadFile(path)
+	require.NoError(t, err)
+	changed := append([]byte(nil), before...)
+	changed[0] ^= 1
+	require.NoError(t, os.WriteFile(path, changed, 0600))
+	require.NoError(t, os.Chtimes(path, info.ModTime(), info.ModTime()))
+	runCoordHome(t, h)
+	restored, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.Equal(t, before, restored)
 }
 
 func TestCoordinatorNativeRepair(t *testing.T) {

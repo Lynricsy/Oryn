@@ -23,6 +23,54 @@ import (
 	"github.com/Lynricsy/Oryn/internal/store/storetest"
 )
 
+// 建连和脚本时限均短于本地准备。对账不能把活着的准备退回 connecting 或重发。
+func TestCoordinatorWaitsForLocalPreparation(t *testing.T) {
+	ctx := t.Context()
+	b := newBare(t, func(c *Config) { c.SetupTimeout = time.Millisecond; c.ConnectTimeout = 20 * time.Millisecond })
+	orb := b.orb(StateConnecting, time.Now().UnixMilli())
+	_, err := b.st.DB.ExecContext(ctx, `UPDATE orbs SET coordinator=1 WHERE id=?`, orb.ID)
+	require.NoError(t, err)
+	a, other := net.Pipe()
+	go b.svc.ServeConn(ctx, orb.ID, a)
+	session, err := link.NewConnSession(other, true)
+	require.NoError(t, err)
+	defer session.Close()
+	stream, err := session.Open(ctx, link.StreamHeader{T: link.StreamCtl})
+	require.NoError(t, err)
+	release := make(chan struct{})
+	defer func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	}()
+	started := make(chan string, 4)
+	ctl := link.NewCtl(stream, link.CtlHandlers{OnRequest: func(ctx context.Context, method string, _ json.RawMessage) (any, error) {
+		started <- method
+		select {
+		case <-release:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		return apigen.LinkCtlSetupRunResult{Ok: true}, nil
+	}})
+	require.NoError(t, ctl.Notify("hello", apigen.LinkCtlHelloParams{Features: []string{"coordinator"}}))
+	select {
+	case method := <-started:
+		require.Equal(t, "setup.run", method)
+	case <-time.After(3 * time.Second):
+		t.Fatal("未启动准备")
+	}
+	require.Never(t, func() bool { return b.state(orb.ID) != StateSettingUp }, 50*time.Millisecond, 5*time.Millisecond)
+	current, err := b.svc.Get(ctx, orb.ID)
+	require.NoError(t, err)
+	require.NoError(t, b.svc.reconcile(ctx, current, "test"))
+	close(release)
+	require.Eventually(t, func() bool { return b.state(orb.ID) == StateReady }, 3*time.Second, 10*time.Millisecond)
+	require.Empty(t, started)
+}
+
 // registerHost 写入内置的 @host provider（同 coordhost.register）。
 func registerHost(t *testing.T, st *store.Store) db.Provider {
 	t.Helper()
