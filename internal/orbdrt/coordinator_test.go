@@ -257,6 +257,7 @@ func TestCoordinatorAgentStart(t *testing.T) {
 	assert.Equal(t, coordinatorOverlay(false, "")+coordinatorSpaceOverlay, string(ov))
 	assert.Contains(t, string(ov), `autoUpdate: "off"`)
 	assert.Contains(t, string(ov), "generate_image: { enabled: false }")
+	assert.Contains(t, string(ov), "media: { enabled: false }")
 	assert.NotContains(t, string(ov), "skills:", "Space 协调者不加载技能")
 
 	// web（全局助手，M19 第一层）：多 web_search / generate_image、PI_PROXY 与 ORYN_MCP_BASE，覆盖层另写一份且生图打开
@@ -289,6 +290,7 @@ func TestCoordinatorAgentStart(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, coordinatorOverlay(true, ""), string(ov))
 	assert.Contains(t, string(ov), "generate_image: { enabled: true }")
+	assert.Contains(t, string(ov), "media: { enabled: true }")
 	assert.Contains(t, string(ov), "skills: { enabled: true")
 	ov, err = os.ReadFile(overlay)
 	require.NoError(t, err)

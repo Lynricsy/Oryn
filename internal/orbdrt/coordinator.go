@@ -26,6 +26,7 @@ var ErrNoRedial = errors.New("orbdrt: link cannot be redialed")
 // coordinatorOverlay 是协调档 omp 的设置覆盖层（--config）：强制关闭会读写工作区文件或执行代码的功能。
 // web（M19 第一层，只给全局助手）时生图开着：结果写进 TMPDIR（~/tmp/），出站与搜索一样经 orynd 的代理；
 // Space 协调者（D10）生图保持关闭。web 时另强制开启技能：主人的 config.yml 也会下发到协调宿主，不能让它关掉内置技能。
+// 19.9 起出图开关改为 media；旧 Core 仍读 generate_image。助手沿用专用工具，不授予 eval。
 // mcpExtra 追加在 mcp 映射里（YAML 不能出现两个 mcp 键）。
 func coordinatorOverlay(web bool, mcpExtra string) string {
 	mcp := "enableProjectConfig: false"
@@ -39,6 +40,7 @@ compaction: { experimentalContextManagement: false }
 goal: { enabled: false }
 plan: { enabled: false }
 generate_image: { enabled: ` + strconv.FormatBool(web) + ` }
+media: { enabled: ` + strconv.FormatBool(web) + ` }
 lsp: { enabled: false }
 mcp: { ` + mcp + ` }
 marketplace: { autoUpdate: "off" }
