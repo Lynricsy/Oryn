@@ -81,7 +81,7 @@ import { splitReaction } from "../../lib/reaction";
 import { readSpotlightText } from "../../lib/spotlight";
 import { imageRefOf, isSvg, useImageSources } from "../../lib/svg-image";
 import { isCoordinatorThread } from "../../lib/thread-kind";
-import { threadOrbFileUrl } from "../../lib/thread-orb";
+import { threadOrbFileUrl, threadVideoPreviewUrl } from "../../lib/thread-orb";
 import { parseTitleCard } from "../../lib/title";
 import { shipText } from "../../lib/turn-ship";
 import { useExpand } from "../../lib/use-expand";
@@ -1916,6 +1916,8 @@ export const ToolCard = memo(function ToolCard({
 						openArtifact: ctx.openArtifact,
 						// desktop_record 没有存档的录像：线程 orb 上的文件；只读的分享页不给
 						orbFileUrl: (path: string) => threadOrbFileUrl(ctx.threadId, path),
+						orbVideoPreviewUrl: (url: string) =>
+							threadVideoPreviewUrl(ctx.threadId, url),
 						readSpotlight,
 						// read 交给模型的音视频留在会话的 local:// 里：按这条结果所属的会话文件解析（在途结果用最新的主会话文件）
 						localPath: (url: string) => localUrlPath(ctx.threadId, file, url),
@@ -2927,6 +2929,7 @@ function FileMentions({
 		? undefined
 		: {
 				orbFileUrl: (path) => threadOrbFileUrl(ctx.threadId, path),
+				orbVideoPreviewUrl: (url) => threadVideoPreviewUrl(ctx.threadId, url),
 				localPath: (url) => localUrlPath(ctx.threadId, session, url),
 			};
 	return (
