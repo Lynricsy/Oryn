@@ -170,10 +170,10 @@ func (s *Service) toolExportArtifact(ctx context.Context, c toolCtx) (any, error
 	return toFileItem(f), nil
 }
 
-// syncLibrary 把文件库同步进协调宿主（新存的文件立刻在沙箱里可读）；失败只记日志，下次 agent 启动前还会同步。
+// syncLibrary 把新存的文件同步进协调宿主。失败由同步器统一告警并重试。
 func (s *Service) syncLibrary(ctx context.Context, orbID string) {
 	if err := s.libHost.Sync(ctx, orbID); err != nil {
-		slog.Warn("coord: 同步文件库到协调宿主失败", "orb", orbID, "err", err)
+		slog.Debug("coord: 同步文件库到协调宿主失败", "orb", orbID, "err", err)
 	}
 }
 

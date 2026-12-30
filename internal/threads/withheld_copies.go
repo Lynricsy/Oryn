@@ -122,7 +122,7 @@ func (s *Service) clearHost(ctx context.Context, orbID string, fresh bool) (left
 		return false
 	}
 	if err := s.lib.SyncHost(ctx, orbID); err != nil {
-		slog.Warn("threads: 同步文件库到协调宿主失败", "orb", orbID, "err", err)
+		slog.Debug("threads: 同步文件库到协调宿主失败", "orb", orbID, "err", err)
 	}
 	refs, err := s.st.Q.ListWithheldOnHost(ctx, orbID) // 宿主没连上时同步什么也不做，不报错
 	if err != nil {

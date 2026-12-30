@@ -267,6 +267,9 @@ func TestCreateThreadWithFiles(t *testing.T) {
 	lib, att, _ := e.withLibrary()
 	asst := e.assistant()
 	other := e.assistant()
+	pending, err := lib.Upload(e.ctx, "unsent.pdf", asst.ID, strings.NewReader("draft"))
+	require.NoError(t, err)
+	errText(t, e.call(asst, ToolCreateThread, `{"prompt":"read","files":["`+pending.ID+`"]}`, true), CodeNotFound)
 	f, err := lib.Put(e.ctx, library.PutParams{Name: "brief.pdf", ThreadID: asst.ID, Source: library.SourceUpload, R: strings.NewReader("%PDF-1.4 brief")})
 	require.NoError(t, err)
 

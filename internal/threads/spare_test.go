@@ -86,7 +86,7 @@ func (f *fixture) readySpare(orb string, a *agentConn) *thread {
 // set_model → set_thinking_level → 首条消息；prompt 的应答之后才清除记录。
 func TestClaimedSparePromptSurvivesRestart(t *testing.T) {
 	f := newFixture(t, Config{})
-	lib := &fakeLibrary{}
+	lib := &timedLibrary{}
 	f.s.SetLibrary(lib)
 	th := f.readySpare(f.orb("ready"), fakeAgent(16))
 
@@ -98,6 +98,7 @@ func TestClaimedSparePromptSurvivesRestart(t *testing.T) {
 	require.NotEmpty(t, row.StartupFrames, "应答之前首批命令已落库")
 	require.Len(t, lib.binds, 1)
 	assert.True(t, lib.binds[0].inTx, "文件与认领同一事务绑定")
+	assert.InDelta(t, 5, lib.budget.Seconds(), 0.5, "认领时等附件同步")
 
 	// 模拟控制面重启：同一数据库上的新服务
 	f.s.Close()

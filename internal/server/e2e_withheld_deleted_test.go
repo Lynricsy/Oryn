@@ -174,6 +174,15 @@ func TestE2EWithheldCopiedIntoThread(t *testing.T) {
 	}
 	orig := s.uploadLibraryItem(id, "shot.png", "o", png("original"))
 	cat := s.uploadLibraryItem(id, "shot.png", "cat", png("cat"))
+	ws := s.dialRaw()
+	ws.send(map[string]any{"type": "sub", "threadId": id, "afterSeq": 0})
+	handOff := func(key string, files ...string) {
+		t.Helper()
+		s.rest("POST", "/api/v1/threads/"+id+"/messages", map[string]any{"message": "hand off", "key": key, "files": files}, nil, 202)
+		ws.answerAsk(id)
+		s.idle(id)
+	}
+	handOff("key-give-originals", orig, cat)
 	s.prompt(id, `hosttool create_thread {"prompt":"go","files":["`+orig+`","`+cat+`"]}`)
 	copies := map[string]string{} // 库文件 -> 线程附件
 	var thread string
@@ -197,6 +206,7 @@ func TestE2EWithheldCopiedIntoThread(t *testing.T) {
 	send("orig", copies[orig], 409)
 	send("cat", copies[cat], 202)
 	// 打过码的那份复制过去照样发得出；又打一次码就缺了
+	handOff("key-give-covered", covered)
 	s.prompt(id, `hosttool create_thread {"prompt":"go","files":["`+covered+`"]}`)
 	assert.Equal(t, "attachment_withheld", s.restErr("POST", "/api/v1/threads/"+id+"/messages", map[string]any{"message": "x", "key": "key-copied-lib", "files": []string{orig}}, 409))
 	first := thread
