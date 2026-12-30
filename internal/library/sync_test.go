@@ -395,13 +395,14 @@ func TestFetchFromCoordinatorHost(t *testing.T) {
 	require.NoError(t, y.Sync(ctx, hostOrb))
 
 	for _, p := range []string{"../shared/" + shared.ID + "/data.csv", "~/library/out/../shared/" + shared.ID + "/data.csv", SandboxPath(shared)} {
-		_, _, err := y.Fetch(ctx, hostOrb, p)
+		_, _, err := y.Fetch(ctx, hostOrb, "T-1", p)
 		var ce *link.CtlError
 		require.ErrorAs(t, err, &ce, p)
 		assert.Equal(t, link.CodeInvalidParams, ce.Code, p)
 	}
 
-	out := filepath.Join(home, "library", "out", "report.md")
+	out := filepath.Join(home, ".oryn", "coordinator", "homes", "T-1", "library", "out", "report.md")
+	require.NoError(t, os.MkdirAll(filepath.Dir(out), 0o700))
 	content := "# Q3 report\n"
 	require.NoError(t, os.WriteFile(out, []byte(content), 0o644))
 	f, err := y.PutFrom(ctx, hostOrb, "~/library/out/report.md", PutParams{Name: "report.md", ThreadID: "T-1", Source: SourceAssistant})
@@ -410,6 +411,13 @@ func TestFetchFromCoordinatorHost(t *testing.T) {
 	assert.Equal(t, "T-1", f.ThreadID)
 	assert.Equal(t, sum([]byte(content)), f.Sha256)
 	assert.Equal(t, content, string(readAll(t, s, f.ID)))
+	_, _, err = y.Fetch(ctx, hostOrb, "T-2", "~/library/out/report.md")
+	require.Error(t, err, "同名路径不代表同一份文件")
+	host.mu.Lock()
+	host.feats = []string{"coordinator", "library"}
+	host.mu.Unlock()
+	_, _, err = y.Fetch(ctx, hostOrb, "T-1", "~/library/out/report.md")
+	require.ErrorIs(t, err, ErrHostUnavailable, "旧宿主不认 threadId，不能请求它从共用目录取回")
 }
 
 // 宿主没有 library 特性（旧版 orbd）时同步什么也不做。

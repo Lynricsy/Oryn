@@ -491,7 +491,7 @@ func TestProjectConfigNotOnCoordinator(t *testing.T) {
 	assert.FileExists(t, filepath.Join(base, "config.yml"), "协调宿主不镜像")
 
 	coord := apigen.AgentProfileCoordinator
-	dump := filepath.Join(rt.home, "tmp", "dump.json")
+	dump := filepath.Join(rt.conversationHome(thread1), "tmp", "dump.json")
 	prompt := "#dump " + dump + "\nYou are the Oryn coordinator."
 	require.NoError(t, cp.call(t, "agent.start", apigen.LinkCtlAgentStartParams{
 		ThreadID: thread1, SessionDir: "~/.oryn/threads/" + thread1, Profile: &coord, SystemPrompt: &prompt,

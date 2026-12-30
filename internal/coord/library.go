@@ -23,7 +23,7 @@ import (
 // Sync 把文件库同步进协调宿主（M19：导出、取回的新文件立刻在沙箱里可读）。
 type LibraryHost interface {
 	PutFrom(ctx context.Context, orbID, path string, p library.PutParams) (library.File, error)
-	Fetch(ctx context.Context, orbID, path string) (io.ReadCloser, int64, error)
+	Fetch(ctx context.Context, orbID, threadID, path string) (io.ReadCloser, int64, error)
 	Sync(ctx context.Context, orbID string) error
 }
 
@@ -115,7 +115,7 @@ func (s *Service) openReadable(ctx context.Context, threadID, p string) (io.Read
 		if err != nil {
 			return nil, err
 		}
-		rc, _, err := s.libHost.Fetch(ctx, orb, out)
+		rc, _, err := s.libHost.Fetch(ctx, orb, threadID, out)
 		if err != nil {
 			return nil, libErr(err)
 		}
