@@ -85,17 +85,14 @@ func Kill(pid int) error {
 	return killTree(h)
 }
 
-// Terminate 在 Windows 上没有可投递的 SIGTERM，同 Kill。
-func Terminate(pid int) error { return Kill(pid) }
-
-// TerminateOne 只结束 pid 本身。
-func TerminateOne(pid int) error { return terminate(uint32(pid)) }
+// TerminateOne 只通过原进程句柄结束组长。
+func (g *Group) TerminateOne() error { return g.p.Kill() }
 
 // Suspend 在 Windows 上不支持。
-func Suspend(int) error { return errors.ErrUnsupported }
+func (g *Group) Suspend() error { return errors.ErrUnsupported }
 
 // Resume 在 Windows 上不支持。
-func Resume(int) error { return errors.ErrUnsupported }
+func (g *Group) Resume() error { return errors.ErrUnsupported }
 
 // Alive 报告 pid 是否仍在运行。
 func Alive(pid int) bool {
@@ -133,15 +130,6 @@ func KillChildrenOnExit() error {
 		return fmt.Errorf("procgroup: assign to job: %w", err)
 	}
 	return nil
-}
-
-func terminate(pid uint32) error {
-	h, err := windows.OpenProcess(windows.PROCESS_TERMINATE, false, pid)
-	if err != nil {
-		return err
-	}
-	defer windows.CloseHandle(h)
-	return windows.TerminateProcess(h, 1)
 }
 
 // memberAccess 是核对并结束一个进程要的权限。
