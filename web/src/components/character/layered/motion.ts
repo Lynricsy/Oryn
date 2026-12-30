@@ -30,7 +30,7 @@ function beatOf(seed: number, t: number, base: number, spread: number) {
 	return { i, at: t - start(i) };
 }
 
-export type EyeArt = "open" | "closed" | "happy" | "sad" | "wince";
+export type EyeArt = "open" | "closed" | "happy" | "sad" | "wince" | "poke";
 export type MouthArt = "rest" | "open" | "sad" | "o";
 export type Held = "book" | "globe" | "terminal";
 export type ArmArt = "rest" | "wave" | "think" | "hold" | "cover";
@@ -167,6 +167,10 @@ const span = (t: number, a: number, b: number, c: number, d: number) =>
 /** 嘴追得多紧：刚换动作时软一点，被打断也不会一下跳过去。 */
 export const lipStiffness = (t: number) => mix(420, 1500, ease(t / 320));
 
+/** 两只笑眼成对提供才切换反应，旧包继续用挤眼动作。 */
+export const smilesOnPoke = (parts?: LayeredPack["parts"]) =>
+	!!(parts?.["eye0:poke"] && parts["eye1:poke"]);
+
 /** 有唇线的角色这一刻嘴要什么样。要和嘴对上的眼睛、杯子也在这里改 `p`；没有唇线的角色不经过这里。 */
 export function speak(
 	p: Wish,
@@ -221,6 +225,15 @@ export function speak(
 			};
 		}
 		case "poke":
+			if (smilesOnPoke(parts)) {
+				// 轻轻吸气，笑起来，再接回原来的睁眼笑。
+				return {
+					o: 0.85 * span(t, 0, 100, 160, 285),
+					open:
+						span(t, 180, 320, 950, 1130) *
+						mix(0.64, 0.9, ease((t - 640) / 150)),
+				};
+			}
 			return {
 				sad: 1 - ease((t - 600) / 120),
 				open: 0.9 * span(t, 640, 790, 950, 1130),
@@ -476,21 +489,33 @@ export function wish(
 		case "poke": {
 			const q = clamp(t / 1100);
 			const boing = sin(q * PI * 3.4) * (1 - q);
-			const ouch = q < 0.62;
-			const wince = parts?.["eye0:wince"] || parts?.["eye1:wince"];
-			if (!ouch && wince) lids *= 1.056;
+			const tilt = sin(q * 17) * 5 * (1 - q);
+			const first = q < 0.62;
 			Object.assign(p, {
-				squash: -0.065 * boing,
-				headY: 4 * boing,
-				headR: sin(q * 17) * 5 * (1 - q),
-				eye: ouch ? (wince ? "wince" : "closed") : "open",
 				blush: 1 - q * 0.6,
-				mouth: ouch ? "sad" : "open",
 				earL: -16 * (1 - q),
 				earR: -16 * (1 - q),
 				tail: sin(q * 30) * 9 * (1 - q),
 				tailLift: 16 * (1 - q),
 			} satisfies Partial<Wish>);
+			if (smilesOnPoke(parts)) {
+				// 抬头和耳朵回弹，不挤压脸。笑眼前后用几帧收放眼睑。
+				const start = span(t, 0, 110, 170, 290);
+				lids = 1.056 + start * 0.055 - 0.14 * span(t, 165, 230, 682, 750);
+				p.headY = -3.2 * boing;
+				p.headR = tilt * 0.5;
+				p.browY = start * 2;
+				p.eye = t >= 230 && first ? "poke" : "open";
+				p.mouth = t < 200 ? "o" : "open";
+			} else {
+				const wince = parts?.["eye0:wince"] || parts?.["eye1:wince"];
+				if (!first && wince) lids *= 1.056;
+				p.squash = -0.065 * boing;
+				p.headY = 4 * boing;
+				p.headR = tilt;
+				p.eye = first ? (wince ? "wince" : "closed") : "open";
+				p.mouth = first ? "sad" : "open";
+			}
 			break;
 		}
 		case "read": {

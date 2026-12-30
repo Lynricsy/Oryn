@@ -12,6 +12,7 @@ import {
 	lipStiffness,
 	type MouthArt,
 	type Numbers,
+	smilesOnPoke,
 	speak,
 	type Wish,
 	wish,
@@ -162,6 +163,18 @@ export class Puppet {
 	}
 
 	go(action: CharacterAction): void {
+		if (
+			action === "poke" &&
+			this.action === "poke" &&
+			smilesOnPoke(this.pack.parts)
+		) {
+			// 快速连点也要播完起手，已经笑起来就从笑眼接着播。
+			if (this.elapsed < 230) return;
+			if (this.eye === "poke") {
+				this.since = this.time - 0.26;
+				return;
+			}
+		}
 		this.action = action;
 		this.since = this.time;
 	}
