@@ -1208,10 +1208,10 @@ func (s *serviceSupervisor) runOnce(sv *svc, run *svcRun) (code int, lived time.
 	cmd.Env = envList(env)
 	cmd.Stdin = nil
 	cmd.Stdout, cmd.Stderr = lg, lg
-	procgroup.Set(cmd)
 	cmd.WaitDelay = 2 * time.Second
 	start := time.Now()
-	if err := cmd.Start(); err != nil {
+	group, err := procgroup.Start(cmd)
+	if err != nil {
 		s.sysLine(name, "start failed: "+err.Error())
 		s.update(sv, run, func(sv *svc) bool { sv.exitCode, sv.errMsg = new(-1), err.Error(); return true })
 		select {
@@ -1234,7 +1234,7 @@ func (s *serviceSupervisor) runOnce(sv *svc, run *svcRun) (code int, lived time.
 	})
 
 	exited := make(chan error, 1)
-	go func() { exited <- cmd.Wait() }()
+	go func() { exited <- group.Wait(cmd) }()
 	pctx, pcancel := context.WithCancel(context.Background())
 	if needProbe {
 		go s.probe(pctx, sv, run, pid, spec)
@@ -1243,11 +1243,9 @@ func (s *serviceSupervisor) runOnce(sv *svc, run *svcRun) (code int, lived time.
 	case <-exited:
 	case <-run.stop:
 		stopped = true
-		killGroup(pid, run.grace, exited)
+		killGroup(group, run.grace, exited)
 	}
 	pcancel()
-	// 进程组即服务：组长退出后，组里残留的后代一并结束（否则会占着端口让下一次启动失败）。
-	_ = procgroup.Kill(pid)
 	code, how := -1, ""
 	if ps := cmd.ProcessState; ps != nil {
 		code = ps.ExitCode()
@@ -1263,9 +1261,9 @@ func (s *serviceSupervisor) runOnce(sv *svc, run *svcRun) (code int, lived time.
 }
 
 // killGroup 结束进程组：grace > 0 先 SIGTERM，超时再 SIGKILL；返回时组长已被回收。
-func killGroup(pid int, grace time.Duration, exited <-chan error) {
+func killGroup(group *procgroup.Group, grace time.Duration, exited <-chan error) {
 	if grace > 0 {
-		_ = procgroup.Terminate(pid)
+		_ = group.Terminate()
 		t := time.NewTimer(grace)
 		defer t.Stop()
 		select {
@@ -1274,7 +1272,7 @@ func killGroup(pid int, grace time.Duration, exited <-chan error) {
 		case <-t.C:
 		}
 	}
-	_ = procgroup.Kill(pid)
+	_ = group.Kill()
 	<-exited
 }
 
