@@ -144,6 +144,9 @@ export function paintScene(puppet: Puppet, paint: Paint): void {
 			const cupPass = puppet.arms.L.pass;
 			const descent = cupPass ? (cupPass.at[1] - part.tip[1]) * gone : 0;
 			const span = Math.max(1, grip.far - half);
+			// 长袖落下时整只杯子下移，袖根只跟少许；按整张合图的宽度
+			// 分摊落差，不能把剪切都挤在杯子和肩之间的一小段白褶上。
+			const outer = Math.max(1, reach - half);
 			paint(id, (x0, y0) => {
 				const [x, y] = bent(x0, y0);
 				const off = Math.abs(x - pivot[0]);
@@ -155,7 +158,10 @@ export function paintScene(puppet: Puppet, paint: Paint): void {
 						? (rimY - y) * squash * tilt * (1 - ease((off - half) / 5))
 						: 0;
 				const drop = cupPass
-					? descent * (1 - ease((off - half) / span)) * (0.45 + 0.55 * lift)
+					? descent *
+						(cupPass.draped
+							? 1 - 0.72 * clamp((off - half) / outer)
+							: (1 - ease((off - half) / span)) * (0.45 + 0.55 * lift))
 					: gone * 34 * (pinned ? lift : 1);
 				return body(x + dx * share, y + flat + dy * share + drop);
 			});
@@ -177,9 +183,12 @@ export function paintScene(puppet: Puppet, paint: Paint): void {
 	/** 现在显示哪张手臂，换手时带着转多少度。 */
 	const posture = (side: "L" | "R") => {
 		const { was, now, k, pass } = puppet.arms[side];
-		const shown = was && k < (pass ? 0.5 : 0.45) ? was : now;
+		// 长袖在桌沿交接，把主要行程留给抬手图。收手时沿相同的路径倒放。
+		const deskShare = pass?.draped ? (pass.pose === "wave" ? 0.24 : 0.38) : 0.5;
+		const split = !pass ? 0.45 : was === "rest" ? deskShare : 1 - deskShare;
+		const shown = was && k < split ? was : now;
 		if (pass) {
-			const weight = ease(1 - Math.abs(2 * k - 1));
+			const weight = ease(k < split ? k / split : (1 - k) / (1 - split));
 			return {
 				shown,
 				id: `arm${side}:${shown}`,
@@ -238,7 +247,15 @@ export function paintScene(puppet: Puppet, paint: Paint): void {
 		];
 		const transfer =
 			pass && swap ? passingArm(pass, swap, part, resting, free) : undefined;
-		if (transfer && resting) return (x, y) => body(...transfer(x, y));
+		if (transfer && resting) {
+			if (pass?.draped)
+				return (x, y) => {
+					const [tx, ty] = transfer(x, y);
+					const [bx, by] = body(tx, ty);
+					return [bx, Math.max(ty, by)];
+				};
+			return (x, y) => body(...transfer(x, y));
+		}
 		return (x0, y0) => {
 			let [x, y] = bent(x0, y0);
 			const along = ease(

@@ -300,6 +300,42 @@ describe("桌面与抬手的交接", () => {
 		},
 	});
 
+	it.each(["wait", "done", "stretch", "sip"] as const)(
+		"%s 起落时，平放长袖在桌沿处的纹理不能被抬到桌面上",
+		(action) => {
+			const p = new Puppet(actor, 1);
+			p.go(action);
+			let raised = false;
+			let returning = false;
+			let highest = Infinity;
+			for (let i = 0; i < 195; i++) {
+				if (i === 170) p.go("idle");
+				p.run(1000 / 30);
+				paintScene(p, (id, warp) => {
+					if (id === "armR:wave" || id === "arms:hold") raised = true;
+					if (id !== "armR:rest" || p.arms.R.k === 1) return;
+					if (raised) returning = true;
+					const part = actor.parts[id];
+					if (!part) throw new Error("缺少平放袖");
+					// 实际绘制在两行网格间插值。只检查最底一行会漏掉拉长的袖里。
+					const [x, y, w, h] = part.box;
+					const [cols, rows] = meshOf(part);
+					const step = h / rows;
+					const row = (STAGE.table - y) / step;
+					const top = y + Math.floor(row) * step;
+					for (let col = 0; col <= cols; col++) {
+						const u = x + (w * col) / cols;
+						const a = warp(u, top)[1];
+						const b = warp(u, top + step)[1];
+						highest = Math.min(highest, a + (b - a) * (row % 1));
+					}
+				});
+			}
+			expect(returning).toBe(true);
+			expect(highest).toBeGreaterThanOrEqual(STAGE.table);
+		},
+	);
+
 	it("单手挥动与双手捧杯互相打断，不漏手或多画一只手", () => {
 		const p = new Puppet(actor, 1);
 		for (const action of ["wait", "sip", "wait", "idle", "sip"] as const) {

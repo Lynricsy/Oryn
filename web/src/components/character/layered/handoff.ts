@@ -24,8 +24,11 @@ export function handoff(
 	if (!arm?.pivot || !arm.tip || !box) return;
 	const dir = side === "L" ? -1 : 1;
 	// 桌面以下还有一段布料的长袖不能随手绕肘转，否则会把裁边翻上来。
-	const draped = arm.box[1] + arm.box[3] > STAGE.table + 6;
+	const hangs = (part: LayerPart) =>
+		part.box[1] + part.box[3] > STAGE.table + 6;
 	const palm: Point = [box[0] + box[2] / 2, box[1] + box[3] / 2];
+	// 平放的长袖在桌沿以下只有延展纹理，交接时只让手掌离桌少许。
+	const low = palm[1] - box[3] / 3;
 	if (pose === "hold") {
 		const cup = parts["arms:hold"];
 		if (
@@ -42,14 +45,19 @@ export function handoff(
 			return;
 		// 手指落在杯沿两侧，杯子在桌面与平捧位置之间接手。
 		const x = cup.pivot[0] + dir * (cup.reach.rim[0] + 3);
-		const y = cup.tip[1] + (STAGE.table - cup.tip[1]) * 0.42;
+		// 合图的切换时刻和杯高两侧必须相同，即使左右袖子的长度不一。
+		const draped = hangs(parts["armL:rest"]) || hangs(parts["armR:rest"]);
+		const y = draped
+			? STAGE.table - 12
+			: cup.tip[1] + (STAGE.table - cup.tip[1]) * 0.42;
 		return { at: [x, y], dir, draped, pose, palm };
 	}
 	const wave = parts[`arm${side}:wave`];
 	if (pose !== "wave" || !wave?.front || !wave.tip || !wave.pivot) return;
 	const [x, y] = arm.pivot;
+	const draped = hangs(arm);
 	const at: Point = draped
-		? [x + dir * 22, (y + arm.tip[1]) / 2]
+		? [x + dir * 18, low]
 		: [x + dir * 25, (y + wave.pivot[1]) / 2 - 4];
 	return { at, dir, draped, pose, palm };
 }
@@ -63,7 +71,7 @@ export function passingArm(
 	free: boolean,
 ): Warp | undefined {
 	if (!part.pivot || !part.tip) return;
-	const [, top, width, height] = part.box;
+	const [, top, , height] = part.box;
 	const px = resting ? palm[0] : part.tip[0];
 	// 有的举手图把 tip 放在指尖，向掌心退一小段再对齐。
 	const py = resting
@@ -75,22 +83,24 @@ export function passingArm(
 		if (free) return (x, y) => [x + mx, y + my];
 		if (resting) {
 			const above = Math.max(1, py - top);
-			const below = Math.max(1, top + height - py);
-			return (x, y) => {
-				const near = Math.min(1, Math.max(0, (y - top) / above));
-				const over = ease((y - py) / below);
-				// 袖里随提腕向身侧轻收，避免下摆变成一截竖直的布管。
-				return [
-					x + mx * near - dir * weight * 10 * over,
-					y + my * near * (1 - over),
-				];
-			};
+			// 袖面只横向跟手。不能抬高桌沿相邻的网格行，否则插值后会露出袖里。
+			return (x, y) => [x + mx * ease((y - top) / above), y];
 		}
-		const span = Math.max(1, width * 0.46);
-		return (x, y) => [
-			x + mx,
-			y + my * (1 - 0.68 * ease((dir * (px - x)) / span)),
-		];
+		// 掌心落向桌沿时前臂外转，靠身体一侧的袖根少动。
+		// 限制转角，长袖下摆不能横扫到另一侧。
+		const turn = (dir * weight * Math.PI) / 6;
+		const span = Math.max(1, Math.abs(px - part.pivot[0]));
+		const c = Math.cos(turn),
+			s = Math.sin(turn);
+		return (x, y) => {
+			const dx = x - px,
+				dy = y - py;
+			const inner = ease((-dir * dx - span * 0.44) / span);
+			const down = dy - my * 0.42 * inner;
+			const u = dx * c - down * s;
+			const v = dx * s + down * c;
+			return [px + mx + u, py + my + v];
+		};
 	}
 
 	// 用两条臂向量的叉积与点积求最短转角，避免角度跨圈导致手指倒翻。
@@ -110,6 +120,19 @@ export function passingArm(
 			: sx + dx * c - dy * s + dir * 4 * Math.sin(weight * Math.PI);
 	const ty = pose === "hold" ? py + my : sy + dx * s + dy * c;
 	if (free) return (x, y) => [tx + x - px, ty + y - py];
+	if (!resting && scale < 1) {
+		// 折臂不等于缩手。沿臂轴过渡，掌心路径和肘点不动，手指只缩一小部分。
+		const length2 = dx * dx + dy * dy || 1;
+		const restore = 0.7 * (1 / scale - 1);
+		return (x, y) => {
+			const along = ((x - sx) * dx + (y - sy) * dy) / length2;
+			const k = 1 + restore * ease((along - 0.35) / 0.65);
+			return [
+				tx + k * ((x - px) * c - (y - py) * s),
+				ty + k * ((x - px) * s + (y - py) * c),
+			];
+		};
+	}
 	return (x, y) => [
 		tx + (x - px) * c - (y - py) * s,
 		ty + (x - px) * s + (y - py) * c,
