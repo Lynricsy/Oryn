@@ -353,18 +353,15 @@ func TestE2EM9Coordinator(t *testing.T) {
 	assert.NotContains(t, probe.Args, "-e")
 	assert.Contains(t, probe.Args, "--system-prompt")
 	assert.Contains(t, probe.Args, "--config")
-	// D10：Space 协调者没有 M19 第一层——环境里没有 PI_PROXY 与 ORYN_MCP_BASE，内置工具只有 todo
-	allowed := []string{"HOME", "PATH", "LANG", "TMPDIR", "PI_RPC_EMIT_TITLE", "PI_NOTIFICATIONS", "OTEL_SDK_DISABLED", "PI_INTENT_TRACING", "ORYN_NERD_GLYPHS", "ORYN_LANGUAGE", "ORYN_THREAD_ID"}
-	for _, k := range probe.EnvKeys {
-		assert.Contains(t, allowed, k, "Space 协调 agent 的环境变量只有白名单")
-	}
+	// 缺省允许联网：Space 有公网代理，但没有助手的 MCP 地址和凭据。
+	allowed := []string{"HOME", "PATH", "LANG", "TMPDIR", "PI_RPC_EMIT_TITLE", "PI_NOTIFICATIONS", "OTEL_SDK_DISABLED", "PI_INTENT_TRACING", "ORYN_NERD_GLYPHS", "ORYN_LANGUAGE", "ORYN_THREAD_ID", "PI_PROXY"}
+	assert.ElementsMatch(t, allowed, probe.EnvKeys, "Space 协调 agent 的环境变量必须与白名单一致")
 	i := slices.Index(probe.Args, "--tools")
 	require.GreaterOrEqual(t, i, 0)
-	assert.Equal(t, "todo", probe.Args[i+1])
-	assert.Contains(t, probe.EnvKeys, "ORYN_THREAD_ID")
-	assert.Contains(t, probe.EnvKeys, "PI_INTENT_TRACING", "Web 的工具卡显示 intent（Core 19 起 RPC 默认关闭）")
-	assert.Contains(t, probe.EnvKeys, "ORYN_NERD_GLYPHS", "标题卡片改用 Nerd 字形（Core oryn-v19.0.1-4 起）")
-	assert.Contains(t, probe.EnvKeys, "ORYN_LANGUAGE", "全局语言设置传给协调 agent")
+	require.Less(t, i+1, len(probe.Args))
+	// fakeomp 没有 19.9 文生图能力；read 只能读网页。
+	assert.ElementsMatch(t, []string{"todo", "web_search", "read"}, strings.Split(probe.Args[i+1], ","))
+	assert.Contains(t, probe.Args, filepath.Join(coordDir, "homes", chat.OrbID, ".oryn", "coordinator", "overlays", "overlay-space-web.yml"))
 	if os.Getuid() == 0 {
 		// C10.1′：root 部署时协调宿主降权到本实例的专用账号（不再与 nobody 共用身份）
 		acct, err := user.Lookup(coordhost.AutoUserName(coordDir))
