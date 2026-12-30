@@ -29,6 +29,9 @@ func TestClosedGroupSparesLiveProcess(t *testing.T) {
 	g := Open(cmd.Process)
 	g.Close()
 	assert.ErrorIs(t, g.Kill(), os.ErrProcessDone)
+	assert.ErrorIs(t, g.TerminateOne(), os.ErrProcessDone)
+	assert.ErrorIs(t, g.Suspend(), os.ErrProcessDone)
+	assert.ErrorIs(t, g.Resume(), os.ErrProcessDone)
 	_ = in.Close()
 	assert.NoError(t, cmd.Wait())
 }

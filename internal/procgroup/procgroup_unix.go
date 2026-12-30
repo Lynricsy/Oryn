@@ -57,17 +57,21 @@ func (g *Group) Close() {
 // Kill 向以 pid 为组长的进程组发 SIGKILL。
 func Kill(pid int) error { return syscall.Kill(-pid, syscall.SIGKILL) }
 
-// Terminate 向以 pid 为组长的进程组发 SIGTERM。
-func Terminate(pid int) error { return syscall.Kill(-pid, syscall.SIGTERM) }
+// TerminateOne 只通知组长，让它自己收尾子进程。
+func (g *Group) TerminateOne() error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.closed {
+		return os.ErrProcessDone
+	}
+	return syscall.Kill(g.pid, syscall.SIGTERM)
+}
 
-// TerminateOne 只向 pid 本身发 SIGTERM（让它自己收尾子进程）。
-func TerminateOne(pid int) error { return syscall.Kill(pid, syscall.SIGTERM) }
+// Suspend 暂停整个进程组。
+func (g *Group) Suspend() error { return g.signal(syscall.SIGSTOP) }
 
-// Suspend 暂停整个进程组（SIGSTOP）。
-func Suspend(pid int) error { return syscall.Kill(-pid, syscall.SIGSTOP) }
-
-// Resume 恢复被 Suspend 暂停的进程组（SIGCONT）。
-func Resume(pid int) error { return syscall.Kill(-pid, syscall.SIGCONT) }
+// Resume 恢复被 Suspend 暂停的进程组。
+func (g *Group) Resume() error { return g.signal(syscall.SIGCONT) }
 
 // Alive 报告 pid 是否仍存在（kill(pid, 0)）。
 func Alive(pid int) bool { return syscall.Kill(pid, 0) == nil }
