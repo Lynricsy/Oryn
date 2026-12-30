@@ -28,7 +28,7 @@ func (r *Runtime) retireCoordNatives() {
 			return err
 		}
 		if entry.Type().IsRegular() && strings.HasPrefix(entry.Name(), "pi_natives.") && strings.HasSuffix(entry.Name(), ".node") {
-			if err := coordFileIdle(path); err != nil {
+			if err := coordFileIdle(path, true); err != nil {
 				return err
 			}
 			return os.Remove(path)
@@ -111,7 +111,7 @@ func (r *Runtime) prepareCoordNatives(ctx context.Context) error {
 		return err
 	}
 	got.Binary = hash
-	// 上一代进程已被回收。若仍有人映射旧文件，保留原状并稍后再试。
+	// 更新不覆盖原 inode，允许备份进程继续读取旧模块。
 	err = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil
@@ -119,7 +119,7 @@ func (r *Runtime) prepareCoordNatives(ctx context.Context) error {
 		if err != nil || d.IsDir() {
 			return err
 		}
-		return coordFileIdle(path)
+		return coordFileIdle(path, false)
 	})
 	if err != nil {
 		return err

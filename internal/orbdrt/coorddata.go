@@ -15,6 +15,7 @@ import (
 	"time"
 )
 
+var errCoordBusy = errors.New("协调宿主文件仍被占用")
 var coordDBs = []string{"agent.db", "models.db", "history.db"}
 var storeParts = []string{"-wal", "-shm", "-journal", ""}
 
@@ -90,16 +91,6 @@ func (r *Runtime) prepareCoordinatorHome(ctx context.Context) error {
 		})
 		if err != nil {
 			return err
-		}
-	}
-	// 先检查全部库和伴随文件。即便是没有正在执行 SQL 的空闲连接也要等它关闭。
-	for _, dir := range []string{agent, state} {
-		for _, name := range coordDBs {
-			for _, suffix := range storeParts {
-				if err := coordFileIdle(filepath.Join(dir, name+suffix)); err != nil {
-					return err
-				}
-			}
 		}
 	}
 	marker := filepath.Join(base, "xdg-v1")
@@ -233,6 +224,21 @@ func (r *Runtime) backupCoordStores(old, dst string) (string, error) {
 			return "", err
 		}
 	}
+	// 不能用普通文件覆盖非空目录，也不遍历未知内容。先完成两侧副本，再把占位目录整体隔离。
+	for i, src := range []string{old, dst} {
+		for _, suffix := range storeParts {
+			info, err := coordStat(src + suffix)
+			if err != nil {
+				return "", err
+			}
+			if info != nil && info.IsDir() {
+				if err := os.Rename(src+suffix, filepath.Join(dir, []string{"legacy", "xdg"}[i]+suffix+".dir")); err != nil {
+					return "", err
+				}
+				r.log.Warn("已隔离占据协调库位置的目录", "path", src+suffix, "backup", dir)
+			}
+		}
+	}
 	if err := syncCoordDir(dir); err != nil {
 		return "", err
 	}
@@ -270,34 +276,51 @@ func (r *Runtime) adoptCoordDB(ctx context.Context, name string, done bool) erro
 		return err
 	}
 	linked := linkedCoordFile(old)
-	safe := true
+	safe, hasDirs, oldParts := true, false, false
 	for _, s := range storeParts {
+		prev, err := coordStat(old + s)
+		if err != nil {
+			return err
+		}
+		hasDirs = hasDirs || prev != nil && prev.IsDir()
+		oldParts = oldParts || s != "" && prev != nil
 		fi, err := coordStat(dst + s)
 		if err != nil {
 			return err
 		}
 		if fi != nil && (!fi.Mode().IsRegular() || coordMultiLink(fi)) {
 			safe = false
+			hasDirs = hasDirs || fi.IsDir()
 		}
 	}
-	if linked && safe {
-		return cleanOldParts(old)
+	if linked && safe && !oldParts {
+		return nil
 	}
-	if legacy == nil && current == nil && safe {
+	if legacy == nil && current == nil && safe && !oldParts {
 		return publishCoordLink(old)
+	}
+	for _, path := range []string{old, dst} {
+		for _, s := range storeParts {
+			if err := coordFileIdle(path+s, false); err != nil {
+				return err
+			}
+		}
+	}
+	if linked && safe && !hasDirs {
+		return cleanOldParts(old)
 	}
 	src := old
 	switch {
 	case legacy != nil && legacy.Mode().IsRegular():
 		// 初次/中断：旧入口还没切；已完成：回退的 Core 恢复损坏库时换掉了链接。
-		if done || current != nil {
+		if done || current != nil || hasDirs {
 			dir, err := r.backupCoordStores(old, dst)
 			if err != nil {
 				return err
 			}
 			r.log.Warn("协调库按旧版最后写入的文件接管", "db", name, "completed", done, "backup", dir)
 		}
-	case linked && current != nil && current.Mode().IsRegular():
+	case linked && current != nil && current.Mode().IsRegular() && !hasDirs:
 		src = dst
 	default:
 		dir, err := r.backupCoordStores(old, dst)

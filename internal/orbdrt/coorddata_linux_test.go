@@ -5,9 +5,11 @@ package orbdrt
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 	"time"
 
@@ -74,6 +76,59 @@ func TestCoordinatorWaitsForClosedDB(t *testing.T) {
 	}
 }
 
+func TestCoordLeaseFallback(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "store")
+	require.NoError(t, os.WriteFile(path, []byte("test"), 0600))
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	require.NoError(t, err)
+	defer f.Close()
+	for _, code := range []error{syscall.EAGAIN, syscall.EBUSY, syscall.EINVAL, syscall.EOPNOTSUPP, syscall.ENOLCK, syscall.EACCES, syscall.EPERM} {
+		probe := func(int, int) error { return code }
+		err := checkCoordIdle(path, false, probe, "/proc")
+		require.ErrorContains(t, err, fmt.Sprintf("pid=%d", os.Getpid()))
+		require.ErrorContains(t, err, "orbdrt.test")
+		err = checkCoordIdle(path, false, probe, t.TempDir()+"/missing")
+		if code == syscall.EAGAIN || code == syscall.EBUSY {
+			require.Error(t, err)
+		} else {
+			require.NoError(t, err)
+		}
+	}
+}
+
+func TestCoordinatorReadersAndStableDB(t *testing.T) {
+	r := &Runtime{home: t.TempDir(), cfg: Config{Coordinator: true, AgentBin: fakeompBin}, log: slog.Default()}
+	a := r.ompAgentDir()
+	require.NoError(t, os.MkdirAll(a, 0700))
+	path := filepath.Join(a, "models.db")
+	fixtureDB(t, path, "original")
+	reader, err := os.Open(path)
+	require.NoError(t, err)
+	defer reader.Close()
+	require.NoError(t, r.prepareCoordinatorHome(t.Context()), "只读备份不妨碍迁移")
+	writer, err := os.OpenFile(path, os.O_RDWR, 0)
+	require.NoError(t, err)
+	defer writer.Close()
+	require.NoError(t, r.prepareCoordinatorHome(t.Context()), "稳定库不应检查占用")
+	require.NoError(t, os.Remove(path))
+	fixtureDB(t, path, "replacement")
+	require.ErrorContains(t, r.prepareCoordinatorHome(t.Context()), "pid=")
+	expectDB(t, path, "replacement")
+}
+
+func TestCoordinatorDirectoryInDBSlot(t *testing.T) {
+	r := &Runtime{home: t.TempDir(), cfg: Config{Coordinator: true, AgentBin: fakeompBin}, log: slog.Default()}
+	for _, path := range []string{filepath.Join(r.ompAgentDir(), "agent.db"), filepath.Join(r.coordState(), "models.db"), filepath.Join(r.coordState(), "history.db-shm"), filepath.Join(r.ompAgentDir(), "history.db-wal")} {
+		require.NoError(t, os.MkdirAll(path, 0700))
+		require.NoError(t, os.WriteFile(filepath.Join(path, "keep"), []byte("data"), 0600))
+	}
+	fixtureDB(t, filepath.Join(r.ompAgentDir(), "models.db"), "old")
+	require.NoError(t, r.prepareCoordinatorHome(t.Context()))
+	expectDB(t, filepath.Join(r.coordState(), "models.db"), "old")
+	files, err := filepath.Glob(filepath.Join(r.coordinatorDir(), "db-backups", "*", "*", "keep"))
+	require.NoError(t, err)
+	require.Len(t, files, 4)
+}
 func TestCoordinatorUnexpectedDB(t *testing.T) {
 	h := t.TempDir()
 	r := &Runtime{home: h, cfg: Config{Coordinator: true, AgentBin: fakeompBin}, log: slog.Default()}
