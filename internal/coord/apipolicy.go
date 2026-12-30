@@ -580,6 +580,7 @@ func buildAPIPolicy() map[string]opPolicy {
 	// 内部接口：不是用户操作，不进文档
 	set("", opDeny, none, "getBlob", "getCharacterFile", "getCharacterJobPicture", "getFavicon", "createWsTicket", "connectWs", "orbDesktopSocket", "browserRelaySocket", "sshHostTerminal", "connectPublicShareWs",
 		"getPublicShare", "getPublicShareIdentity", "listPublicShareEntries", "getPublicShareBlob", "openPublicShareViewFrame",
+		"getBlobPoster", "getPublicShareBlobPoster", "getAssistantFilePoster",
 		"receiveGitHubWebhook", "receiveScheduleWebhook",
 		"finishGitHubOAuth", "finishMcpOAuth", "providerHello", "providerClaimJob", "providerCompleteJob", "providerBye", "providerClaimFs",
 		"providerReplyFs", "orbLink", "orbWhoami", "prepareOrbSync", "getOrbSyncBundle")

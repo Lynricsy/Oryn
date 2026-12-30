@@ -10,7 +10,7 @@ import { orbFileSource } from "./file-source";
 /** 线程当前的 orb；线程没有 orb 或 orb 已删除时为 null。`offline`：orb 已停机，读文件走停机预览（不唤醒）。 */
 export function threadOrb(
 	threadId: string,
-): { orbId: string; offline: boolean } | null {
+): { orbId: string; offline: boolean; canPreview: boolean } | null {
 	const s = peekThreadStore(threadId)?.getState();
 	const orbId = s?.thread?.orbId ?? s?.orb?.id;
 	if (!orbId) return null;
@@ -23,7 +23,17 @@ export function threadOrb(
 				: fromThread
 			: (fromIndex ?? fromThread);
 	if (!orb || orb.state === "deleted") return null;
-	return { orbId, offline: orb.state === "stopped" };
+	const offline = orb.state === "stopped";
+	return { orbId, offline, canPreview: offline || orb.state === "ready" };
+}
+
+/** 只接收 threadOrbFileUrl 返回的地址。会话留存件不依赖环境；环境文件即使状态随后改变也不能唤醒它。 */
+export function threadVideoPreviewUrl(
+	threadId: string,
+	url: string,
+): string | null {
+	if (url.startsWith("/api/v1/threads/")) return url;
+	return threadOrb(threadId)?.canPreview ? `${url}&bg=1` : null;
 }
 
 /**

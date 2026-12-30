@@ -12,6 +12,10 @@
  */
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
+import {
+	VideoPlayer,
+	type VideoSource,
+} from "../../components/embeds/VideoPlayer";
 import { Icon } from "../../components/ui/icons";
 import { formatBytes } from "../../lib/format";
 import { ArgsTree } from "../generic";
@@ -116,12 +120,6 @@ export function RecordMeta({
 	);
 }
 
-/** 录像的一个来源。`none`：只在用户点播放时才发请求（取环境里的文件会唤醒冻结的 orb）。 */
-export interface RecordingSource {
-	url: string;
-	preload: "metadata" | "none";
-}
-
 /**
  * 录像卡片：播放器在上，下面是 agent 停止录制时填的标题与说明（参数 `title`、`summary`；旧的录像没有，标题写「桌面录像」）、
  * 时长 / 分辨率 / 大小、下载，以及录像不完整的原因。放在回复里时外面没有工具卡（见 `MessageView` 的 `ToolCard`）。
@@ -138,7 +136,7 @@ export function RecordingCard({
 }: {
 	rec: DesktopRecordingCard;
 	args: Record<string, unknown>;
-	sources: readonly RecordingSource[];
+	sources: readonly VideoSource[];
 	missing: string;
 	failed: string;
 	/** 都放不了时的出路：在文件面板打开 */
@@ -149,8 +147,7 @@ export function RecordingCard({
 	const source = sources.find((s) => !broken.includes(s.url));
 	const title = str(args.title)?.trim() || t("toolRender.desktopRecord.video");
 	const summary = str(args.summary)?.trim();
-	const ratio =
-		rec.width && rec.height ? `${rec.width} / ${rec.height}` : "16 / 9";
+	const ratio = rec.width && rec.height ? rec.width / rec.height : undefined;
 	const notes = [
 		rec.stoppedBy === "limit" && t("toolRender.desktopRecord.stoppedByLimit"),
 		rec.stoppedBy === "error" && t("toolRender.desktopRecord.stoppedByError"),
@@ -161,17 +158,13 @@ export function RecordingCard({
 	return (
 		<figure className="rec-card" data-testid="recording-card">
 			{source ? (
-				// biome-ignore lint/a11y/useMediaCaption: 桌面录像没有声音，也没有字幕可配
-				<video
+				<VideoPlayer
 					key={source.url}
-					data-testid="record-video"
+					testId="record-video"
 					className="rec-video"
-					style={{ aspectRatio: ratio }}
-					src={source.url}
-					controls
-					playsInline
-					preload={source.preload}
-					aria-label={title}
+					initialRatio={ratio}
+					source={source}
+					label={title}
 					onError={() => setBroken((b) => [...b, source.url])}
 				/>
 			) : (
@@ -269,9 +262,14 @@ export function DesktopRecordResult({
 		) : null;
 	const saved = host?.snapshotUrl?.(rec.path);
 	const live = host?.orbFileUrl?.(rec.path);
-	const sources: RecordingSource[] = [];
-	if (saved) sources.push({ url: saved, preload: "metadata" });
-	if (live) sources.push({ url: live, preload: "none" });
+	const sources: VideoSource[] = [];
+	if (saved) sources.push({ url: saved, kind: "snapshot" });
+	if (live)
+		sources.push({
+			url: live,
+			kind: "orb",
+			frameUrl: host?.orbVideoPreviewUrl?.(live),
+		});
 	const open = host?.openOrbFile;
 	return (
 		<RecordingCard

@@ -3505,6 +3505,7 @@ paths:
       description: "一律以附件形式返回（`Content-Disposition: attachment`、`X-Content-Type-Options: nosniff`、`Content-Security-Policy: sandbox`、`Cache-Control: no-store`）；目录 → 409 `is_a_directory`。"
       parameters:
         - { $ref: '#/components/parameters/OrbOfflineQuery' }
+        - { $ref: '#/components/parameters/OrbBackgroundQuery' }
         - name: Range
           in: header
           description: 标准 HTTP Range（单区间）
@@ -4721,6 +4722,24 @@ paths:
               schema: { type: string }
           content:
             '*/*':
+              schema: { type: string, format: binary }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/blobs/{sha256}/poster:
+    parameters:
+      - name: sha256
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/Sha256' }
+    get:
+      tags: [blobs]
+      operationId: getBlobPoster
+      summary: 视频快照封面，历史视频首次请求时生成；非视频或无法生成时返回 404
+      responses:
+        '200':
+          description: JPEG 封面
+          content:
+            image/jpeg:
               schema: { type: string, format: binary }
         default: { $ref: '#/components/responses/Error' }
 
@@ -10059,6 +10078,20 @@ paths:
       responses:
         '204': { description: 已删除 }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/assistant/files/{id}/poster:
+    parameters:
+      - { $ref: '#/components/parameters/AssistantFileIdPath' }
+    get:
+      tags: [spaces]
+      operationId: getAssistantFilePoster
+      summary: 文件库视频封面，非视频或无法生成时返回 404
+      responses:
+        '200':
+          description: JPEG 封面
+          content:
+            image/jpeg:
+              schema: { type: string, format: binary }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/assistant/files/{id}/content:
     parameters:
       - { $ref: '#/components/parameters/AssistantFileIdPath' }
@@ -13917,6 +13950,25 @@ paths:
               schema: { type: string, example: no-store }
           content:
             '*/*':
+              schema: { type: string, format: binary }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/public/shares/{slug}/blobs/{sha256}/poster:
+    parameters:
+      - { $ref: '#/components/parameters/ShareSlugPath' }
+      - name: sha256
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/Sha256' }
+    get:
+      tags: [public]
+      operationId: getPublicShareBlobPoster
+      summary: 分享页视频封面，授权范围同 getPublicShareBlob，不可用时返回 404
+      security: [{}]
+      responses:
+        '200':
+          description: JPEG 封面，不缓存
+          content:
+            image/jpeg:
               schema: { type: string, format: binary }
         default: { $ref: '#/components/responses/Error' }
   /api/v1/public/shares/{slug}/view-frames:

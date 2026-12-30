@@ -159,6 +159,7 @@ describe("read 的音视频结果", () => {
 			"/orb/~/.oryn/threads/T-1/s/local/attached-video-1.mp4",
 		);
 		expect(video()).toHaveAttribute("preload", "none");
+		expect(video()).toHaveAttribute("poster", `/api/v1/blobs/${PNG_SHA}`);
 		expect(container.querySelector(".tv-meta")).toHaveTextContent("视频");
 		expect(document.body).toHaveTextContent("1:05 · 640×360 · 有声音");
 		fireEvent.error(video() as HTMLVideoElement);

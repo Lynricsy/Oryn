@@ -973,7 +973,7 @@ func (s *Server) init(ctx context.Context) error {
 	go s.Artifacts.RecoverFollow(runCtx)
 	go s.LibrarySync.Run(runCtx)
 	go s.Notify.Run(runCtx)
-	go s.Share.Run(runCtx)
+	s.startShare(runCtx)
 	go s.Host.Run(runCtx)
 	go s.Schedules.Run(runCtx)
 	go s.Coord.Run(runCtx)
@@ -1186,6 +1186,23 @@ func (s *Server) AnnounceSetup(ctx context.Context) error {
 		fmt.Println("Oryn 初始化链接：" + u)
 	}
 	return nil
+}
+
+// startShare 在启动时就登记等待，初始化中途失败也能在关库前收尾。
+// runCtx 由原有退出路径取消；除最后一次写入的 2 秒，另留 1 秒退出在途检查。
+func (s *Server) startShare(runCtx context.Context) {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		s.Share.Run(runCtx)
+	}()
+	s.closers = append(s.closers, func() {
+		select {
+		case <-done:
+		case <-time.After(3 * time.Second):
+			slog.Warn("分享：等待退出超时，最后的访问次数可能未写入")
+		}
+	})
 }
 
 // Close 按逆序释放资源。

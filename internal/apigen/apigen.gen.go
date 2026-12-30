@@ -28774,6 +28774,9 @@ type ReadOrbFileParams struct {
 	// 接受 `1` / `true`
 	Offline *OrbOfflineQuery `form:"offline,omitempty" json:"offline,omitempty"`
 
+	// Bg 后台请求（轮询用）：orb 不可用时直接 409 `orb_not_ready`，不唤醒、不计用户交互。接受 `1` / `true`
+	Bg *OrbBackgroundQuery `form:"bg,omitempty" json:"bg,omitempty"`
+
 	// Thread 发起请求的线程（M11b）：须是该 orb 上的线程（否则 400 `invalid_request`）；该线程有工作目录（`Thread.cwd`）时，
 	// 控制面以请求头 `X-Oryn-Workdir` 把它转给 orbd，文件与改动的范围、`root` 的缺省值随之改为该目录。
 	// runner 的 orb 必须带（否则 400 `thread_required`）；普通 orb 可省略，行为与 M3 相同。
@@ -34407,6 +34410,9 @@ type ServerInterface interface {
 	// GetAssistantFileContent 下载文件库里的文件（支持 `Range`；响应头规则同 `getAttachmentContent`）
 	// (GET /api/v1/assistant/files/{id}/content)
 	GetAssistantFileContent(w http.ResponseWriter, r *http.Request, id AssistantFileIDPath, params GetAssistantFileContentParams)
+	// GetAssistantFilePoster 文件库视频封面，非视频或无法生成时返回 404
+	// (GET /api/v1/assistant/files/{id}/poster)
+	GetAssistantFilePoster(w http.ResponseWriter, r *http.Request, id AssistantFileIDPath)
 	// GetAssistantGate 守门人设置（M42；含生效中的缺省值与守门人模型的解析结果）
 	// (GET /api/v1/assistant/gate)
 	GetAssistantGate(w http.ResponseWriter, r *http.Request)
@@ -34593,6 +34599,9 @@ type ServerInterface interface {
 	// GetBlob 下载 blob（转录中 `blob:sha256:<hex>` 引用的图片等）
 	// (GET /api/v1/blobs/{sha256})
 	GetBlob(w http.ResponseWriter, r *http.Request, sha256 Sha256)
+	// GetBlobPoster 视频快照封面，历史视频首次请求时生成；非视频或无法生成时返回 404
+	// (GET /api/v1/blobs/{sha256}/poster)
+	GetBlobPoster(w http.ResponseWriter, r *http.Request, sha256 Sha256)
 	// ListBots Bot 列表（M44：主 Bot 在前，专职 Bot 按创建先后；缺省不含已归档的）
 	// (GET /api/v1/bots)
 	ListBots(w http.ResponseWriter, r *http.Request, params ListBotsParams)
@@ -35655,6 +35664,9 @@ type ServerInterface interface {
 	// GetPublicShareBlob 分享范围内公开条目引用的 blob（范围外 / 别的线程 / 只被隐藏条目引用 / 不存在 → 404）
 	// (GET /api/v1/public/shares/{slug}/blobs/{sha256})
 	GetPublicShareBlob(w http.ResponseWriter, r *http.Request, slug ShareSlugPath, sha256 Sha256)
+	// GetPublicShareBlobPoster 分享页视频封面，授权范围同 getPublicShareBlob，不可用时返回 404
+	// (GET /api/v1/public/shares/{slug}/blobs/{sha256}/poster)
+	GetPublicShareBlobPoster(w http.ResponseWriter, r *http.Request, slug ShareSlugPath, sha256 Sha256)
 	// ListPublicShareEntries 分享范围内的条目（活动分支上的主会话条目，按 `seq` 升序；隐藏类型的条目保留链、清空 payload）
 	// (GET /api/v1/public/shares/{slug}/entries)
 	ListPublicShareEntries(w http.ResponseWriter, r *http.Request, slug ShareSlugPath, params ListPublicShareEntriesParams)
@@ -36729,6 +36741,12 @@ func (_ Unimplemented) GetAssistantFileContent(w http.ResponseWriter, r *http.Re
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// GetAssistantFilePoster 文件库视频封面，非视频或无法生成时返回 404
+// (GET /api/v1/assistant/files/{id}/poster)
+func (_ Unimplemented) GetAssistantFilePoster(w http.ResponseWriter, r *http.Request, id AssistantFileIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // GetAssistantGate 守门人设置（M42；含生效中的缺省值与守门人模型的解析结果）
 // (GET /api/v1/assistant/gate)
 func (_ Unimplemented) GetAssistantGate(w http.ResponseWriter, r *http.Request) {
@@ -37098,6 +37116,12 @@ func (_ Unimplemented) ListSystemJobs(w http.ResponseWriter, r *http.Request) {
 // GetBlob 下载 blob（转录中 `blob:sha256:<hex>` 引用的图片等）
 // (GET /api/v1/blobs/{sha256})
 func (_ Unimplemented) GetBlob(w http.ResponseWriter, r *http.Request, sha256 Sha256) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetBlobPoster 视频快照封面，历史视频首次请求时生成；非视频或无法生成时返回 404
+// (GET /api/v1/blobs/{sha256}/poster)
+func (_ Unimplemented) GetBlobPoster(w http.ResponseWriter, r *http.Request, sha256 Sha256) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -39222,6 +39246,12 @@ func (_ Unimplemented) GetPublicShare(w http.ResponseWriter, r *http.Request, sl
 // GetPublicShareBlob 分享范围内公开条目引用的 blob（范围外 / 别的线程 / 只被隐藏条目引用 / 不存在 → 404）
 // (GET /api/v1/public/shares/{slug}/blobs/{sha256})
 func (_ Unimplemented) GetPublicShareBlob(w http.ResponseWriter, r *http.Request, slug ShareSlugPath, sha256 Sha256) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetPublicShareBlobPoster 分享页视频封面，授权范围同 getPublicShareBlob，不可用时返回 404
+// (GET /api/v1/public/shares/{slug}/blobs/{sha256}/poster)
+func (_ Unimplemented) GetPublicShareBlobPoster(w http.ResponseWriter, r *http.Request, slug ShareSlugPath, sha256 Sha256) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -42659,6 +42689,32 @@ func (siw *ServerInterfaceWrapper) GetAssistantFileContent(w http.ResponseWriter
 	handler.ServeHTTP(w, r)
 }
 
+// GetAssistantFilePoster operation middleware
+func (siw *ServerInterfaceWrapper) GetAssistantFilePoster(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id AssistantFileIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetAssistantFilePoster(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetAssistantGate operation middleware
 func (siw *ServerInterfaceWrapper) GetAssistantGate(w http.ResponseWriter, r *http.Request) {
 
@@ -43916,6 +43972,32 @@ func (siw *ServerInterfaceWrapper) GetBlob(w http.ResponseWriter, r *http.Reques
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetBlob(w, r, sha256)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetBlobPoster operation middleware
+func (siw *ServerInterfaceWrapper) GetBlobPoster(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "sha256" -------------
+	var sha256 Sha256
+
+	err = runtime.BindStyledParameterWithOptions("simple", "sha256", chi.URLParam(r, "sha256"), &sha256, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "sha256", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetBlobPoster(w, r, sha256)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -49131,6 +49213,19 @@ func (siw *ServerInterfaceWrapper) ReadOrbFile(w http.ResponseWriter, r *http.Re
 			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "offline"})
 		} else {
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "offline", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "bg" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "bg", r.URL.Query(), &params.Bg, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "bg"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "bg", Err: err})
 		}
 		return
 	}
@@ -55407,6 +55502,41 @@ func (siw *ServerInterfaceWrapper) GetPublicShareBlob(w http.ResponseWriter, r *
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetPublicShareBlob(w, r, slug, sha256)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetPublicShareBlobPoster operation middleware
+func (siw *ServerInterfaceWrapper) GetPublicShareBlobPoster(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "slug" -------------
+	var slug ShareSlugPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "slug", chi.URLParam(r, "slug"), &slug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "slug", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "sha256" -------------
+	var sha256 Sha256
+
+	err = runtime.BindStyledParameterWithOptions("simple", "sha256", chi.URLParam(r, "sha256"), &sha256, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "sha256", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetPublicShareBlobPoster(w, r, slug, sha256)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -62930,6 +63060,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Get(options.BaseURL+"/api/v1/blobs/{sha256}", wrapper.GetBlob)
 	})
 	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/blobs/{sha256}/poster", wrapper.GetBlobPoster)
+	})
+	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/characters", wrapper.ListCharacters)
 	})
 	r.Group(func(r chi.Router) {
@@ -63746,6 +63879,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Patch(options.BaseURL+"/api/v1/assistant/files/{id}", wrapper.PatchAssistantFile)
 	})
 	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/assistant/files/{id}/poster", wrapper.GetAssistantFilePoster)
+	})
+	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/assistant/files/{id}/content", wrapper.GetAssistantFileContent)
 	})
 	r.Group(func(r chi.Router) {
@@ -64347,6 +64483,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/public/shares/{slug}/blobs/{sha256}", wrapper.GetPublicShareBlob)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/public/shares/{slug}/blobs/{sha256}/poster", wrapper.GetPublicShareBlobPoster)
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/public/shares/{slug}/view-frames", wrapper.OpenPublicShareViewFrame)
