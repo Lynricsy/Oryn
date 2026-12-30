@@ -285,7 +285,10 @@ func (c *computer) spawn(screen string, d *desktop) (*computerProc, error) {
 	cmd.Dir = r.home
 	cmd.Env = envList(env)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = inR, outW, errW
-	group, err := procgroup.Start(cmd)
+	cmd.WaitDelay = 2 * time.Second
+	stdout := &procgroup.Pipe{Reader: outR, Done: make(chan struct{})}
+	stderr := &procgroup.Pipe{Reader: errR, Done: make(chan struct{})}
+	group, err := procgroup.Start(cmd, stdout, stderr)
 	inR.Close()
 	outW.Close()
 	errW.Close()
@@ -306,21 +309,16 @@ func (c *computer) spawn(screen string, d *desktop) (*computerProc, error) {
 		exited:   make(chan struct{}),
 		waiters:  map[string]chan omprpc.Envelope{},
 	}
-	stdoutDone := make(chan struct{})
-	stderrDone := make(chan struct{})
 	go func() {
-		defer close(stdoutDone)
+		defer close(stdout.Done)
 		c.readStdout(p, outR)
 	}()
 	go func() {
-		defer close(stderrDone)
+		defer close(stderr.Done)
 		p.stderr.consume(errR)
 	}()
 	go func() {
 		_ = group.Wait(cmd)
-		// 工具起的子进程可能继承了管道：主进程退出后给 2s 读完，再强行关闭。
-		waitOrClose(stdoutDone, outR)
-		waitOrClose(stderrDone, errR)
 		_ = inW.Close()
 		if c.r.ctx.Err() == nil {
 			c.r.log.Info("tool executor exited", "pid", p.pid, "code", exitCodeOf(cmd.ProcessState), "stderr", p.stderr.String())

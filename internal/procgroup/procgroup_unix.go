@@ -19,6 +19,7 @@ func Set(cmd *exec.Cmd) {
 
 // Group 是一个已经启动的进程和它的后代，在 Unix 上就是以它为组长的进程组。
 type Group struct {
+	output
 	pid    int
 	mu     sync.Mutex
 	closed bool
@@ -39,6 +40,7 @@ func (g *Group) signal(sig syscall.Signal) error {
 	if g.closed {
 		return os.ErrProcessDone
 	}
+	g.interruptDrain()
 	return syscall.Kill(-g.pid, sig)
 }
 

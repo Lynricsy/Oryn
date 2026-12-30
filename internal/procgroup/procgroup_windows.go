@@ -28,6 +28,7 @@ func Set(cmd *exec.Cmd) {
 // Group 是一个已经启动的进程和它的后代。它一直开着这个进程的句柄：句柄关闭之前系统不会把 pid 分给别的进程，
 // 进程退出、被 Wait 之后 Kill 也不会认错。
 type Group struct {
+	output
 	p  *os.Process
 	mu sync.Mutex
 	h  windows.Handle // 0：已关闭，或没能取得
@@ -49,6 +50,7 @@ func Open(p *os.Process) *Group {
 func (g *Group) Kill() error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	g.interruptDrain()
 	if g.h == 0 {
 		err := g.p.Kill()
 		if errors.Is(err, syscall.EINVAL) { // 已经被 Wait；os/exec 只认 ErrProcessDone，别的错误会让成功的命令变成失败

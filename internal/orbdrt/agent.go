@@ -1378,8 +1378,11 @@ func (s *supervisor) spawn() (*proc, error) {
 	cmd.Dir = s.spec.cwd
 	cmd.Env = s.spec.env
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = inR, outW, errW
+	cmd.WaitDelay = 2 * time.Second
+	stdout := &procgroup.Pipe{Reader: outR, Done: make(chan struct{})}
+	stderr := &procgroup.Pipe{Reader: errR, Done: make(chan struct{})}
 	// Pdeathsig：orbd 意外死亡时 omp 随之退出，不留下拿着断管的孤儿（新 orbd 会自己拉起新的 agent）。
-	group, waited, err := childproc.StartGroup(cmd, s.spec.confine)
+	group, waited, err := childproc.StartGroup(cmd, s.spec.confine, stdout, stderr)
 	inR.Close()
 	outW.Close()
 	errW.Close()
@@ -1401,7 +1404,7 @@ func (s *supervisor) spawn() (*proc, error) {
 		readyCh:    make(chan struct{}),
 		sawReady:   make(chan struct{}),
 		exited:     make(chan struct{}),
-		stdoutDone: make(chan struct{}),
+		stdoutDone: stdout.Done,
 		waiters:    map[string]chan omprpc.Envelope{},
 		stderr:     &lineRing{max: stderrTailLines},
 		cmds:       newCmdQueue(),
@@ -1414,17 +1417,13 @@ func (s *supervisor) spawn() (*proc, error) {
 	t.setStatus(apigen.LinkCtlAgentStatusParams{Status: apigen.LinkCtlAgentStatusParamsStatusStarting})
 	t.wake()
 
-	stderrDone := make(chan struct{})
 	go p.readStdout(t, outR)
 	go func() {
-		defer close(stderrDone)
+		defer close(stderr.Done)
 		p.stderr.consume(errR)
 	}()
 	go func() {
 		<-waited
-		// 子进程（omp 的工具进程）可能继承了管道：主进程退出后给 2s 读完，再强行关闭。
-		waitOrClose(p.stdoutDone, outR)
-		waitOrClose(stderrDone, errR)
 		p.exitCode = exitCodeOf(cmd.ProcessState)
 		_ = inW.Close()
 		t.mu.Lock()

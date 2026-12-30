@@ -22,15 +22,22 @@ func (g *Group) wait(cmd *exec.Cmd, observe func(int) error) error {
 	for err == syscall.EINTR {
 		err = observe(g.pid)
 	}
+	if err == nil {
+		g.drain(cmd.WaitDelay)
+	}
 	// ECHILD 表示已经不拥有该子进程，不能再按组号操作。其余监听失败
 	// 在仍拥有组长时终止任务并报告错误，避免无人收尾或取消后一直挂住。
 	if err != syscall.ECHILD {
 		_ = g.Kill()
 	}
 	g.Close()
+	pipeErr := g.finishPipes()
 	werr := cmd.Wait()
 	if err != nil {
 		return os.NewSyscallError("observe group leader", err)
 	}
-	return werr
+	if werr != nil {
+		return werr
+	}
+	return pipeErr
 }
