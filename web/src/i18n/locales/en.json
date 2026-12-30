@@ -5314,12 +5314,12 @@
 	},
 	"webConsent": {
 		"title": "Let the assistant use the web?",
-		"intro": "Web access is on for the assistant. If you allow it, your Oryn server sends search queries and the URLs to open to public websites. \"Not now\" turns web access off and you won't be asked again; chats and agent tasks keep working. To use it later, turn on \"Let the assistant use the web\" in Settings → Bots → Shared settings.",
+		"intro": "The assistant and Space coordinators share the web access setting. If you allow it, your Oryn server sends search queries and URLs to public services. “Not now” turns web access off without affecting chats or agent tasks. You can turn it back on in Settings → Bots → Shared settings.",
 		"allow": "Allow web access",
 		"later": "Not now",
 		"row": "Assistant web access",
 		"revokeTitle": "Revoke consent to assistant web access?",
-		"revokeBody": "The assistant can no longer search or open web pages, and you'll be asked again. Chats and agent tasks are not affected."
+		"revokeBody": "The assistant and Space coordinators can no longer search or open web pages, and you'll be asked again. Chats and agent tasks are not affected."
 	},
 	"healthData": {
 		"title": "Health data",
@@ -12519,7 +12519,7 @@
 		"turnTitlesTitle": "Main timeline",
 		"turnTitles": "Turn titles",
 		"turnTitlesHint": "Makes extra model calls, for up to 200 turns per bot in 24 hours",
-		"webHint": "Private addresses are blocked by default. Takes effect once conversations are idle.",
+		"webHint": "Also lets Space coordinators search and read public pages. Tools update when conversations are idle.",
 		"mcpTitle": "MCP servers",
 		"mcpHint": "The switches cover bots and background research only, not regular threads. Auth headers and tokens stay out of the assistant sandbox. HTTP and SSE only.",
 		"mcpEntry": "MCP servers",

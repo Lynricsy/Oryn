@@ -371,6 +371,12 @@ func TestCoordinatorAgentSpecVariants(t *testing.T) {
 			overlayBody: coordinatorOverlay(coordinatorWebMode), env: map[string]string{"PI_PROXY": egress, "ORYN_MCP_BASE": egress, "ORYN_ALLOW_RESTRICTED_MCP": "1"},
 		},
 		{
+			name: "space_web", p: params(apigen.AgentVariantSpaceWeb, false, &tok), variant: "space_web",
+			args: argv([]string{"--tools", "todo,generate_image,web_search,read"}, []string{"--no-skills"}, "overlay-space-web.yml"), overlay: "overlay-space-web.yml",
+			overlayBody: coordinatorOverlay(coordinatorSpaceMode) + coordinatorSpaceOverlay + spaceWebOverlay,
+			env:         map[string]string{"PI_PROXY": "http://space:public@" + rt.egressLn.Addr().String()},
+		},
+		{
 			name: "research_web", p: params(apigen.AgentVariantResearchWeb, false, &tok), variant: "research_web",
 			args: argv([]string{"--tools", "web_search,read"}, []string{"--no-skills"}, "overlay-research-web.yml"), overlay: "overlay-research-web.yml",
 			overlayBody: coordinatorOverlay(coordinatorMode{}) + "read: { remoteOnly: true }\nprompt: { fileMentions: false }\n",
@@ -418,7 +424,13 @@ func TestCoordinatorAgentSpecVariants(t *testing.T) {
 			if tc.variant != "" {
 				assert.NotContains(t, string(ov), "skills:", "变体不加载技能")
 				assert.Contains(t, string(ov), "generate_image: { enabled: false }")
-				assert.Contains(t, string(ov), "media: { enabled: false }")
+				if tc.variant == "space_web" {
+					assert.Contains(t, string(ov), "media: { enabled: true }")
+					assert.Contains(t, string(ov), "read: { remoteOnly: true }")
+					assert.Contains(t, string(ov), "fileMentions: false")
+				} else {
+					assert.Contains(t, string(ov), "media: { enabled: false }")
+				}
 			}
 		})
 	}

@@ -3196,6 +3196,7 @@ const (
 	AgentVariantMainRestricted  LinkCtlAgentStartParamsVariant = "main_restricted"
 	AgentVariantResearchPrivate LinkCtlAgentStartParamsVariant = "research_private"
 	AgentVariantResearchWeb     LinkCtlAgentStartParamsVariant = "research_web"
+	AgentVariantSpaceWeb        LinkCtlAgentStartParamsVariant = "space_web"
 )
 
 // Valid indicates whether the value is a known member of the LinkCtlAgentStartParamsVariant enum.
@@ -3206,6 +3207,8 @@ func (e LinkCtlAgentStartParamsVariant) Valid() bool {
 	case AgentVariantResearchPrivate:
 		return true
 	case AgentVariantResearchWeb:
+		return true
+	case AgentVariantSpaceWeb:
 		return true
 	default:
 		return false
@@ -15899,7 +15902,8 @@ type LinkCtlAgentStartParams struct {
 	Tools *[]string `json:"tools,omitempty"`
 
 	// Variant M26：协调档的启动变体。`research_web` 公网研究员（`web_search` 与只读公网网址的 `read`）；`research_private` 私有研究员
-	// （没有内置工具、没有 `PI_PROXY`）；`main_restricted` 受限的主线（只有 `read`）。与 `web` 互斥。只有协调宿主接受；省略 = 改动前的行为。
+	// （没有内置工具、没有 `PI_PROXY`）；`main_restricted` 受限的主线（只有 `read`）；`space_web` 为 Space 增加搜索与只读公网网页。
+	// 与 `web` 互斥。只有协调宿主接受；两者都省略时为不联网的 Space。
 	Variant *LinkCtlAgentStartParamsVariant `json:"variant,omitempty"`
 
 	// ViewTools M33：是否给工作线程主 agent 视图工具（render_ui / render_html）。为真时 orbd 设 `ORYN_VIEW_TOOLS` 指向受管的
@@ -15907,7 +15911,7 @@ type LinkCtlAgentStartParams struct {
 	ViewTools *bool `json:"viewTools,omitempty"`
 
 	// Web M19：协调档是否打开第一层（内置 `web_search` 与 `generate_image`、`read` 读 URL、环境带 `PI_PROXY` 走 orynd 的正向代理）。
-	// 只给全局助手的对话；Space 协调者省略（= false），工具与环境同 M19 之前（D10）。只有协调宿主接受。
+	// 只给全局助手的对话；Space 协调者省略，联网时另用 `variant: space_web`。只有协调宿主接受。
 	Web *bool `json:"web,omitempty"`
 }
 
@@ -15916,7 +15920,8 @@ type LinkCtlAgentStartParams struct {
 type LinkCtlAgentStartParamsProfile string
 
 // LinkCtlAgentStartParamsVariant M26：协调档的启动变体。`research_web` 公网研究员（`web_search` 与只读公网网址的 `read`）；`research_private` 私有研究员
-// （没有内置工具、没有 `PI_PROXY`）；`main_restricted` 受限的主线（只有 `read`）。与 `web` 互斥。只有协调宿主接受；省略 = 改动前的行为。
+// （没有内置工具、没有 `PI_PROXY`）；`main_restricted` 受限的主线（只有 `read`）；`space_web` 为 Space 增加搜索与只读公网网页。
+// 与 `web` 互斥。只有协调宿主接受；两者都省略时为不联网的 Space。
 type LinkCtlAgentStartParamsVariant string
 
 // LinkCtlAgentStartResult defines model for LinkCtlAgentStartResult.

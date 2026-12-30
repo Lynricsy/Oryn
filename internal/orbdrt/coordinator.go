@@ -62,8 +62,8 @@ const coordinatorSkills = "oryn,oryn-docs,learn-from-demonstration,bot-*"
 // skillGlob 是 agent.start skills 里一项的格式：技能名字符与 *（不能带逗号，否则会拆出额外的项）。
 var skillGlob = regexp.MustCompile(`^[a-z0-9*-]{1,64}$`)
 
-// Space 协调者只用待办和文生图。协调宿主是全部协调对话共用的沙箱、同一个账号，
-// 附件与线程内容由控制面的宿主工具按范围提供，不给它 read / write（docs/plan-m56.md）。每个 omp 能碰的文件见 confineCoordinator。
+// Space 协调者用待办与文生图。联网时只能额外搜索和读取网页；
+// 附件与线程内容仍由控制面的宿主工具按范围提供，不给本地文件权限。
 // 全局助手（web）有 read / write（M13）、web_search 与 generate_image。
 const (
 	coordinatorSpaceTools = "todo,generate_image"
@@ -79,6 +79,8 @@ const (
 const coordinatorSpaceOverlay = "todo: { enabled: true, reminders: false, eager: \"default\", backend: \"native\" }\n" +
 	"advisor: { enabled: false }\nprompt: { fileMentions: false }\n" +
 	"tools: { artifactSpillThreshold: 256 }\n"
+
+const spaceWebOverlay = "read: { remoteOnly: true }\nweb_search: { enabled: true }\n"
 
 // coordinatorMode 是协调档一种启动方式的工具、覆盖层与出站环境。
 type coordinatorMode struct {
@@ -96,7 +98,7 @@ var (
 	// 省略 variant 时的两种：Space 协调者与全局助手。
 	coordinatorSpaceMode = coordinatorMode{tools: coordinatorSpaceTools, overlayName: "overlay-space.yml", overlayExtra: coordinatorSpaceOverlay, media: true}
 	coordinatorWebMode   = coordinatorMode{tools: coordinatorWebTools, overlayName: "overlay-web.yml", web: true, media: true, proxy: true, mcp: true}
-	// coordinatorVariants 是 M26 的三种启动变体，都不加载技能：
+	// 研究员和受限主线都不加载技能：
 	// 公网研究员只能搜索与读公网网址（read.remoteOnly），没有 MCP 凭据；私有研究员没有任何内置工具、连不到公网，
 	// 只在控制面给了凭据时能用 MCP；受限的主线只有 read，没有出站与 MCP。两个研究员都关掉提示词里 @路径 的自动读取。
 	coordinatorVariants = map[apigen.LinkCtlAgentStartParamsVariant]coordinatorMode{
@@ -189,14 +191,21 @@ func (r *Runtime) coordinatorAgentSpec(p apigen.LinkCtlAgentStartParams, dir str
 		mode.media = false
 	}
 	if p.Variant != nil && *p.Variant != "" {
-		v, ok := coordinatorVariants[*p.Variant]
-		if !ok {
-			return nil, "", nil, "", ctlErr(link.CodeInvalidParams, "unknown variant %q", *p.Variant)
-		}
 		if web {
 			return nil, "", nil, "", ctlErr(link.CodeInvalidParams, "variant and web are mutually exclusive")
 		}
-		mode, variant = v, string(*p.Variant)
+		variant = string(*p.Variant)
+		if *p.Variant == apigen.AgentVariantSpaceWeb {
+			// 保留 Space 原有的版本和文件限制，避免与关闭联网的对话共写一份配置。
+			mode.tools += ",web_search,read"
+			mode.overlayName = "overlay-space-web.yml"
+			mode.overlayExtra += spaceWebOverlay
+			mode.proxy = true
+		} else if v, ok := coordinatorVariants[*p.Variant]; ok {
+			mode = v
+		} else {
+			return nil, "", nil, "", ctlErr(link.CodeInvalidParams, "unknown variant %q", *p.Variant)
+		}
 	}
 	base := r.coordinatorDir()
 	cwd = filepath.Join(base, "cwd")
@@ -218,7 +227,7 @@ func (r *Runtime) coordinatorAgentSpec(p apigen.LinkCtlAgentStartParams, dir str
 		return nil, "", nil, "", ctlErr("failed", "write system prompt: %v", err)
 	}
 	// 内置工具（全局助手 M13 起 read / write：读文件库、写 ~/library/out/；M19 第一层加 web_search 与 generate_image，
-	// read 也能读 URL；Space 只用 todo 与文生图）：--no-tools 先关掉全部，--tools 再精确列出（私有研究员不带 --tools，一个内置工具都没有）。
+	// Space 的联网档仅额外开放搜索与读网页）：--no-tools 先关掉全部，--tools 再精确列出（私有研究员不带 --tools，一个内置工具都没有）。
 	// MCP 与宿主工具不受 --tools 限制。
 	// 技能：全局助手加载控制面按对话所属 Bot 下发的白名单（M44：oryn、oryn-docs、learn-from-demonstration 与这个 Bot 自己的
 	// 技能前缀），没收到时退回内置缺省 coordinatorSkills（旧控制面）；Space 协调者与 M26 的变体一个都不加载。
@@ -265,7 +274,7 @@ func (r *Runtime) coordinatorAgentSpec(p apigen.LinkCtlAgentStartParams, dir str
 	}
 	// 由 omp 直连（沙箱里只有回环 7811 连得通）；是否放行、放行哪些目标由控制面的出站策略决定。MCP 的地址前缀与凭据
 	// 也只给全局助手（mcp.json 里是 ${ORYN_MCP_BASE}/mcp/m<i> 与 X-Oryn-MCP-Token: ${ORYN_MCP_TOKEN}，出站代理核对凭据）。
-	// Space 协调者都没有：连不到公网、用不了 MCP（D10）。M26：公网研究员只有 PI_PROXY；私有研究员只在带了凭据时
+	// 联网的 Space 与公网研究员只有 PI_PROXY；私有研究员只在带了凭据时
 	// 两个 MCP 变量一起设；受限的主线都没有。
 	if r.egressLn != nil {
 		addr := "http://" + r.egressLn.Addr().String()
@@ -275,6 +284,10 @@ func (r *Runtime) coordinatorAgentSpec(p apigen.LinkCtlAgentStartParams, dir str
 		}
 		if mode.proxy {
 			env["PI_PROXY"] = addr
+			if variant == string(apigen.AgentVariantSpaceWeb) {
+				// 代理标记只收窄策略，不是凭据。Space 不使用全局助手的内网例外。
+				env["PI_PROXY"] = "http://space:public@" + r.egressLn.Addr().String()
+			}
 		}
 		if mode.mcp && (mode.web || token != "") {
 			env[agentcfg.MCPBaseEnv] = addr
