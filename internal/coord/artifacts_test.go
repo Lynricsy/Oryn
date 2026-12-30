@@ -69,7 +69,7 @@ func TestArtifactAssistantTools(t *testing.T) {
 	r = e.call(asst, ToolCreateArtifact, `{"title":"页面","files":[{"path":"index.html","source":"~/library/out/page.html"}]}`, true)
 	srcID := details(t, r)["id"].(string)
 	assert.Equal(t, "<p>from out</p>", artifactBody(t, e, arts, srcID, "index.html"))
-	assert.Equal(t, []string{e.coordOrb + " ~/library/out/page.html"}, host.calls)
+	assert.Equal(t, []string{e.coordOrb + "/" + asst.ID + " ~/library/out/page.html"}, host.calls)
 
 	// ~/library/out/ 之外的 source 在取回之前就被拒
 	for _, src := range []string{"~/library/shared/x.html", "~/library/out/../shared/x.html", "/etc/passwd", "page.html", "~/.omp/agent/config.yml"} {

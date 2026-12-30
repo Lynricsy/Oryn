@@ -215,13 +215,9 @@ func (s *Service) draftCharacter(ctx context.Context, c toolCtx, bot string) (th
 	}
 	p := charmaker.DraftParams{BotID: bot, ThreadID: c.ThreadID, Briefs: a.Briefs}
 	if a.Reference != "" {
-		orb, err := s.conversationOrb(ctx, c.ThreadID)
+		rc, err := s.openReadable(ctx, c.ThreadID, strings.TrimSpace(a.Reference))
 		if err != nil {
 			return none, err
-		}
-		rc, _, err := s.libHost.Fetch(ctx, orb, strings.TrimSpace(a.Reference))
-		if err != nil {
-			return none, libErr(err)
 		}
 		p.Reference, err = io.ReadAll(io.LimitReader(rc, referenceMax+1))
 		_ = rc.Close()

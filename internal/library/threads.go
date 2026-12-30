@@ -85,6 +85,13 @@ func (a ThreadFiles) BindTx(ctx context.Context, q *db.Queries, threadID string,
 	return out, nil
 }
 
+// RevokeHost 中止旧清单，让打码后的文件不再继续推送。
+func (a ThreadFiles) RevokeHost() {
+	if a.Sync != nil {
+		a.Sync.revoke()
+	}
+}
+
 // SyncHost 把文件库同步进协调宿主 orbID（宿主不支持文件库时什么也不做）。
 func (a ThreadFiles) SyncHost(ctx context.Context, orbID string) error {
 	if a.Sync == nil {

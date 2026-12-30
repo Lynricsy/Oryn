@@ -427,10 +427,7 @@ func (s *Service) ClaimSpare(ctx context.Context, id string, p CoordinatorParams
 	}
 	s.notifyHomeDraft(mark)
 	if len(p.Files) > 0 {
-		// agent 已在跑：消息送达前把刚绑定的文件同步进协调宿主（失败不阻止消息：agent 下次启动前还会同步）
-		if err := s.lib.SyncHost(ctx, orbID); err != nil {
-			slog.Warn("threads: 同步文件库到协调宿主失败", "thread", id, "orb", orbID, "err", err)
-		}
+		s.waitForLibrary(ctx, id, orbID, attachmentSyncWait)
 	}
 	raw := make([]json.RawMessage, len(frames))
 	for i, f := range frames {

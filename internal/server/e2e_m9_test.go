@@ -28,15 +28,14 @@ import (
 
 var m9Idle = config.Idle{AgentIdle: config.Duration(time.Hour), UserIdle: config.Duration(time.Hour), StopAfterFrozen: config.Duration(24 * time.Hour)}
 
-// coordScratch 等协调 orb 的 HOME 出现，在它的 tmp 下建一个测试与 agent 都能读写的目录。HOME 由协调宿主建（属主可能是
-// 降权账号），抢先建会留下 root 的父目录；agent 碰不到 HOME 里没放行的位置（orbdrt 的 confineCoordinator），所以放在 tmp 下。
+// 测试标记和转储需要跨对话读写，放在共用的 .omp 下，不再依赖各对话私有的 tmp。
 func coordScratch(t *testing.T, home, name string) string {
 	t.Helper()
 	require.Eventually(t, func() bool {
 		fi, err := os.Stat(home)
 		return err == nil && fi.IsDir()
 	}, 60*time.Second, 50*time.Millisecond, "协调 orb 的 HOME 出现")
-	tmp := filepath.Join(home, "tmp")
+	tmp := filepath.Join(home, ".omp")
 	if err := os.Mkdir(tmp, 0o777); err == nil {
 		require.NoError(t, os.Chmod(tmp, 0o777))
 	} else {
@@ -290,6 +289,25 @@ func (s *stack) orbEvents(orbID string) []string {
 	return out
 }
 
+func TestConversationHomeRetirement(t *testing.T) {
+	s, coordDir := newM9Stack(t)
+	var asst apigen.ThreadEnvelope
+	s.rest("POST", "/api/v1/assistant/conversations", map[string]any{"prompt": "hello"}, &asst, 201)
+	id := asst.Thread.ID
+	chat := s.idle(id)
+	home := filepath.Join(coordDir, "homes", chat.OrbID)
+	view := filepath.Join(home, ".oryn/coordinator/homes", id)
+	// 模拟尚未入库的产物。归档可以恢复，只有真删除才回收。
+	file := filepath.Join(view, "library/out/draft")
+	require.NoError(t, os.WriteFile(file, []byte("draft"), 0o600))
+	s.rest("PATCH", "/api/v1/threads/"+id, map[string]any{"archived": true}, nil, 200)
+	require.FileExists(t, file)
+	s.rest("DELETE", "/api/v1/threads/"+id, nil, nil, 204)
+	assert.NoDirExists(t, view)
+	assert.DirExists(t, filepath.Join(home, ".omp"))
+	assert.DirExists(t, filepath.Join(home, "library/shared"))
+}
+
 // M9 全链路：建 Space → 协调 orb（@host）ready、聊天线程 idle；协调档参数含 --no-tools、不含 -e、环境只有白名单；
 // 沙箱里读密钥文件、执行 shell、连控制面、连 unix socket 全部失败；hosttool create_thread → 新线程进 Space、
 // 父线程正确 → 静止后 Space 聊天收到回报；协调者对同项目、不在 Space 的线程 send_message 放行（无闸门），对协调对话
@@ -384,7 +402,7 @@ func TestE2EM9Coordinator(t *testing.T) {
 		"probe exec /bin/sh",
 		"probe tcp " + ctlAddr,
 		"probe unix " + sockPath,
-		"probe write " + filepath.Join(coordDir, "homes", chat.OrbID, "library", "out", "probe.txt"),
+		"probe write " + filepath.Join(coordDir, "homes", chat.OrbID, ".oryn", "coordinator", "homes", sp.ThreadID, "library", "out", "probe.txt"),
 	}, "\n"))
 	lines := strings.Split(lastAssistant(t, s, sp.ThreadID), "\n")
 	require.Len(t, lines, 5, lines)
@@ -484,6 +502,7 @@ func TestE2EM9Coordinator(t *testing.T) {
 	assert.Equal(t, 2, prog.Days[6].Open, "两个子线程（成功的与失败的）都未归档")
 	s.rest("DELETE", "/api/v1/threads/"+sp.ThreadID, nil, nil, 409)
 	s.rest("DELETE", "/api/v1/spaces/"+sp.ID, nil, nil, 204)
+	assert.NoDirExists(t, filepath.Join(coordDir, "homes", chat.OrbID, ".oryn/coordinator/homes", sp.ThreadID))
 	s.rest("GET", "/api/v1/threads/"+child.ID, nil, &got, 200)
 	assert.Nil(t, got.SpaceID)
 }

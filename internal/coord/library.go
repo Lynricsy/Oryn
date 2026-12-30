@@ -23,7 +23,7 @@ import (
 // Sync 把文件库同步进协调宿主（M19：导出、取回的新文件立刻在沙箱里可读）。
 type LibraryHost interface {
 	PutFrom(ctx context.Context, orbID, path string, p library.PutParams) (library.File, error)
-	Fetch(ctx context.Context, orbID, path string) (io.ReadCloser, int64, error)
+	Fetch(ctx context.Context, orbID, threadID, path string) (io.ReadCloser, int64, error)
 	Sync(ctx context.Context, orbID string) error
 }
 
@@ -83,7 +83,7 @@ func toFileItem(f library.File) fileItem {
 // visibleFile 取 id 对应的文件：必须属于对话 threadID 或已共享，否则按不存在处理（不暴露别的对话的文件）。
 func (s *Service) visibleFile(ctx context.Context, threadID, id string) (library.File, error) {
 	f, err := s.lib.Visible(ctx, threadID, id)
-	if errors.Is(err, library.ErrNotFound) {
+	if errors.Is(err, library.ErrNotFound) || err == nil && !f.Bound {
 		return library.File{}, errf(CodeNotFound, "file %s not found", id)
 	}
 	if err != nil {
@@ -115,7 +115,7 @@ func (s *Service) openReadable(ctx context.Context, threadID, p string) (io.Read
 		if err != nil {
 			return nil, err
 		}
-		rc, _, err := s.libHost.Fetch(ctx, orb, out)
+		rc, _, err := s.libHost.Fetch(ctx, orb, threadID, out)
 		if err != nil {
 			return nil, libErr(err)
 		}
@@ -129,8 +129,7 @@ func (s *Service) openReadable(ctx context.Context, threadID, p string) (io.Read
 	if err != nil {
 		return nil, err
 	}
-	// 上传了还没随消息发出的、路径和这个 id 对不上的，都当没有
-	if !f.Bound || library.SandboxPath(f) != p {
+	if library.SandboxPath(f) != p {
 		return nil, missing
 	}
 	rc, _, err := s.lib.Open(ctx, id)
