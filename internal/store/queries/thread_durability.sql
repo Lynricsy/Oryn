@@ -1,5 +1,8 @@
 -- Thread durability: startup input, fork continuations, transcript revision (migration 0006).
 
+-- name: ListArchivedStartupThreads :many
+SELECT id FROM threads WHERE archived_at IS NOT NULL AND kind = 'work' AND length(startup_frames) > 0;
+
 -- name: SetThreadStartupFrames :exec
 UPDATE threads SET startup_frames = @startup_frames WHERE id = @id;
 

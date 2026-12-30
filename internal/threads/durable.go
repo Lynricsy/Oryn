@@ -222,10 +222,18 @@ var startModeOf = func() map[string]string {
 // 应答后清除持久化记录。应答是「未送达」时（进程在命令到达前退出）重新排队，等重启后的进程就绪再发。
 // 开场模式（Create 的 StartMode）：开启命令之后的命令先不排，等 Core 确认开启再排（见 queueStartGateLocked）。
 // 调用方持有 t.mu。
-func (s *Service) queueStartupLocked(t *thread, frames []json.RawMessage) {
-	if frames = s.trackFirstLocked(t, frames); len(frames) == 0 {
+func (s *Service) queueStartupLocked(t *thread, frames []json.RawMessage) error {
+	frames, err := s.trackFirstLocked(t, frames)
+	if err != nil {
+		return err
+	}
+	if len(frames) == 0 {
 		s.clearStartupBatchLocked(t)
-		return
+		return nil
+	}
+	// 在排开场命令、投递附件之前处理，不能等 agent 就绪之后再从队列里找。
+	if t.archivedAt != nil && t.firstUnsent() {
+		return s.returnArchivedFirstLocked(t)
 	}
 	for i, f := range frames {
 		if typ, _, ok := frameHeader(f); ok && startModeOf[typ] != "" {
@@ -233,7 +241,7 @@ func (s *Service) queueStartupLocked(t *thread, frames []json.RawMessage) {
 				s.queueStartupFrameLocked(t, g, false, false, "")
 			}
 			s.queueStartGateLocked(t, f, frames[i+1:], false)
-			return
+			return nil
 		}
 	}
 	last := len(frames) - 1
@@ -245,6 +253,7 @@ func (s *Service) queueStartupLocked(t *thread, frames []json.RawMessage) {
 	for i, f := range frames {
 		s.queueStartupFrameLocked(t, f, false, i == last, "")
 	}
+	return nil
 }
 
 // startRefusedNotice 是开场模式被 Core 拒绝时广播的 notice 的 code：客户端据此收回「发送中」的首条任务、放回输入框。

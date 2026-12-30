@@ -149,6 +149,35 @@ func (q *Queries) LastMainEntryID(ctx context.Context, threadID string) (string,
 	return entry_id, err
 }
 
+const listArchivedStartupThreads = `-- name: ListArchivedStartupThreads :many
+
+SELECT id FROM threads WHERE archived_at IS NOT NULL AND kind = 'work' AND length(startup_frames) > 0
+`
+
+// Thread durability: startup input, fork continuations, transcript revision (migration 0006).
+func (q *Queries) ListArchivedStartupThreads(ctx context.Context) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listArchivedStartupThreads)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listThreadsWithForkOp = `-- name: ListThreadsWithForkOp :many
 SELECT id, project_id, orb_id, title, title_source, state, state_changed_at, parent_thread_id, forked_from_entry_id, session_dir, leaf_entry_id, model, thinking_level, color, pinned, snoozed_until, archived_at, unread, last_seq, created_at, updated_at, last_message_at, startup_frames, fork_op, transcript_rev, short_code, kind, space_id, shipped_at, schedule_id, schedule_run, cwd, worktree, main, hidden, research, agent_role, append_system_prompt, allowed_tools, tool_groups, last_prompt_at, startup_after, untrusted, workspace_archive_id, bot_id, origin_bot_id, bot_only, muted, image_scope, model_role, model_role_alias FROM threads WHERE length(fork_op) > 0 ORDER BY created_at
 `
@@ -269,7 +298,6 @@ func (q *Queries) SetThreadOrbAndForkOp(ctx context.Context, arg SetThreadOrbAnd
 }
 
 const setThreadStartupFrames = `-- name: SetThreadStartupFrames :exec
-
 UPDATE threads SET startup_frames = ?1 WHERE id = ?2
 `
 
@@ -278,7 +306,6 @@ type SetThreadStartupFramesParams struct {
 	ID            string `json:"id"`
 }
 
-// Thread durability: startup input, fork continuations, transcript revision (migration 0006).
 func (q *Queries) SetThreadStartupFrames(ctx context.Context, arg SetThreadStartupFramesParams) error {
 	_, err := q.db.ExecContext(ctx, setThreadStartupFrames, arg.StartupFrames, arg.ID)
 	return err

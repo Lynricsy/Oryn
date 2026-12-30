@@ -435,7 +435,10 @@ func (s *Service) ClaimSpare(ctx context.Context, id string, p CoordinatorParams
 	}
 	t.mu.Lock()
 	t.hidden = false
-	s.queueStartupLocked(t, raw)
+	if err := s.queueStartupLocked(t, raw); err != nil {
+		t.mu.Unlock()
+		return apigen.Thread{}, err
+	}
 	s.recompute(ctx, t)
 	s.publish(ctx, id)
 	needWake := len(raw) > 0 && !t.agentReady()

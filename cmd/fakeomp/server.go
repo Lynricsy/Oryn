@@ -39,6 +39,8 @@ type options struct {
 	// ready 之前先发一条 extension_ui_request(select)，等到应答才发 ready（与 omp 一样，启动期间只即时处理
 	// 侧通道应答与 set_ask_dialog，其余命令排到启动完成之后）。
 	startupDialog string
+	// 模拟会话初始化时找不到指定模型，发生在首条提示词送达之前。
+	missingModel string
 	// systemPrompt 是 --system-prompt（协调档）；首行 `#dump <路径>` 时把参数与环境写到该路径（须在 HOME 内）。
 	systemPrompt string
 	// args 是原始命令行参数（转储与 `probe args` 用）。
@@ -69,6 +71,7 @@ func parseOptions(args []string, getenv func(string) string, stderr io.Writer) (
 	fs.StringVar(&o.sessionDir, "session-dir", "", "会话目录")
 	fs.StringVar(&o.script, "script", getenv("FAKEOMP_SCRIPT"), "替换默认 prompt 帧序列的脚本文件")
 	o.startupDialog = getenv("FAKEOMP_STARTUP_DIALOG")
+	o.missingModel = getenv("FAKEOMP_MISSING_MODEL")
 	o.legacyCore = getenv("FAKEOMP_LEGACY_CORE") == "1"
 	o.modelUsage = getenv("FAKEOMP_MODEL_USAGE") == "1"
 	o.userFrames = getenv("FAKEOMP_USER_FRAMES") == "1"
@@ -572,6 +575,10 @@ func (s *server) handle(line []byte) {
 		}
 		if err := json.Unmarshal(line, &c); err != nil || c.SessionDir == "" {
 			s.fail(id, env.Type, "open_session requires sessionDir")
+			return
+		}
+		if c.ModelID != "" && c.ModelID == s.opts.missingModel {
+			s.fail(id, env.Type, "Model not found: "+c.Provider+"/"+c.ModelID)
 			return
 		}
 		s.mu.Lock()

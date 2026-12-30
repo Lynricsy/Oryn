@@ -995,6 +995,12 @@ func (s *Service) onReadyLocked(ctx context.Context, t *thread) {
 	if t.stopping || !t.agentReady() {
 		return
 	}
+	if t.first != nil && t.first.retiring {
+		if err := s.returnArchivedFirstLocked(t); err != nil {
+			slog.Error("threads: 首条任务退回失败，暂不下发", "thread", t.id, "err", err)
+			return
+		}
+	}
 	// 状态与流都到位才算就绪（二者经不同的 yamux 流到达，先后不定）
 	t.live.AgentReady()
 	t.deliveryWakeAfter = time.Time{}

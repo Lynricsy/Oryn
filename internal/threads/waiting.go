@@ -42,8 +42,9 @@ type firstInput struct {
 	typ   string // 命令类型：prompt，或直接带着任务的开场命令
 	frame json.RawMessage
 	// gate 是它前面的开场命令（计划模式等），p 是它自己在途的命令；还没排入时为 nil。
-	gate, p *pendingCmd
-	written bool
+	gate, p  *pendingCmd
+	written  bool
+	retiring bool // 归档后已决定退回，落库失败时在下次就绪前重试，不能再写给 agent
 	// slot 是开场命令有结果之前，它在消息顺序队列里占的位置。
 	slot *msgSlot
 }
@@ -69,7 +70,7 @@ func opensWithTask(typ string) bool {
 
 // trackFirstLocked 记下首批命令里的首条消息，返回还要排入的命令。控制面重启前写出过、还没有结局的照样用同一个键重放；写出之后又停止过
 // 的可能已随停止作废，不能重放，由它在 thread_sends 里的记录下结论（见 outbox.go）。调用方持有 t.mu。
-func (s *Service) trackFirstLocked(t *thread, frames []json.RawMessage) []json.RawMessage {
+func (s *Service) trackFirstLocked(t *thread, frames []json.RawMessage) ([]json.RawMessage, error) {
 	for i, f := range frames {
 		typ, _, ok := frameHeader(f)
 		if !ok || typ != "prompt" && !opensWithTask(typ) {
@@ -78,26 +79,32 @@ func (s *Service) trackFirstLocked(t *thread, frames []json.RawMessage) []json.R
 		t.first = &firstInput{typ: typ, frame: f}
 		rows, err := s.st.Q.ListThreadSends(context.Background(), db.ListThreadSendsParams{ThreadID: t.id, Key: firstSendKey, Rev: -1})
 		if err != nil {
+			if t.archivedAt != nil && t.kind == KindWork {
+				return nil, err
+			}
 			slog.Warn("threads: 读取首条消息的记录失败", "thread", t.id, "err", err)
 		}
 		t.first.written = err != nil || len(rows) > 0
 		if err != nil || len(rows) == 0 || typ != "prompt" || rows[0].State == sendDone && rows[0].Sha == "" { // 旧版只记下写出过，没有正文
-			return frames
+			return frames, nil
 		}
 		if rows[0].State == sendQueued { // 记下之后、写出之前控制面就退出了
 			s.unwriteFirstLocked(t)
-			return frames
+			if t.first.written && t.archivedAt != nil && t.kind == KindWork {
+				return nil, fmt.Errorf("could not clear queued first message of archived thread %s", t.id)
+			}
+			return frames, nil
 		}
 		if rows[0].Stopped == 0 && rows[0].Frame != nil {
-			return frames
+			return frames, nil
 		}
 		t.first = nil
 		return slices.DeleteFunc(slices.Delete(slices.Clone(frames), i, i+1), func(f json.RawMessage) bool {
 			typ, _, _ := frameHeader(f)
 			return startModeOf[typ] != "" // 提示词写出过，开场模式已经确认开启
-		})
+		}), nil
 	}
-	return frames
+	return frames, nil
 }
 
 // markFirstLocked 在首条消息写给 agent 之前记下来：控制面重启后不能再当它没送出过。调用方持有 t.mu。
@@ -287,7 +294,7 @@ func (s *Service) ReturnWaiting(ctx context.Context, threadID string, keys []str
 	err = s.st.Tx(ctx, func(q *db.Queries) error {
 		w.q = q
 		var err error
-		if asides, err = s.returnWaitingTx(ctx, &w, t, picked, &rev); err != nil {
+		if asides, err = s.returnWaitingTx(ctx, &w, t, picked, &rev, returnStopped); err != nil {
 			return err
 		}
 		out = out[:0]
@@ -310,7 +317,7 @@ func (s *Service) ReturnWaiting(ctx context.Context, threadID string, keys []str
 		return nil, errf("internal", "nothing was taken back: saving the messages failed; try again")
 	}
 	for _, it := range picked {
-		s.forgetWaitingLocked(t, it)
+		s.forgetWaitingLocked(t, it, returnStopped)
 	}
 	for _, id := range asides {
 		s.pushAside(ctx, threadID, id)
@@ -328,9 +335,69 @@ func (s *Service) ReturnWaiting(ctx context.Context, threadID string, keys []str
 	return out, nil
 }
 
-// returnWaitingTx 把 items 一并结清为已还给主人，正文与附件放到输入框上方；别的 agent 派来的只结清，由派发方得知没有送达。
+func (t *thread) firstUnsent() bool {
+	return t.kind == KindWork && t.first != nil && !t.first.written
+}
+
+const archivedFirstReason = "归档时还没送出，没有执行"
+
+// 归档和退回在同一事务里提交；事务外的通知与队列变更只在成功后执行。
+type archivedFirstReturn struct {
+	item waitItem
+	w    withheldWriter
+	rev  int64
+}
+
+func (s *Service) archiveFirstTx(ctx context.Context, q *db.Queries, t *thread, archivedAt int64, back *archivedFirstReturn) error {
+	back.w = withheldWriter{scope: t.id, now: s.now(), q: q}
+	back.item = waitItem{WaitingMessage: apigen.WaitingMessage{Key: firstSendKey}, first: t.first}
+	if _, err := s.returnWaitingTx(ctx, &back.w, t, []waitItem{back.item}, &back.rev, returnArchived); err != nil {
+		return err
+	}
+	tag, _ := takeTag(t.first.frame)
+	if tag == "" {
+		return nil
+	}
+	// 确切的未执行结论随副本落库。提交后、通知协调者前退出，重启也能按原标签查到。
+	sha := textSha(strings.TrimSpace(frameText(t.first.frame)))
+	if err := q.InsertTaggedInput(ctx, db.InsertTaggedInputParams{ThreadID: t.id, Tag: tag, Anchor: t.lastSeq, Sha: sha, WrittenAt: back.w.now}); err != nil {
+		return err
+	}
+	if err := q.FailTaggedInput(ctx, db.FailTaggedInputParams{ThreadID: t.id, Tag: tag, Sha: sha, Failed: new(archivedFirstReason)}); err != nil {
+		return err
+	}
+	// 沿用普通队列的一小时窗口。旧派发只留结论，不因升级唤醒协调者；已开始投递的回报不动。
+	if back.w.now-archivedAt > resumeAge.Milliseconds() {
+		return q.DropWaitingThreadReport(ctx, db.DropWaitingThreadReportParams{ThreadID: t.id, Gen: tag})
+	}
+	return nil
+}
+
+func (s *Service) returnArchivedFirstLocked(t *thread) error {
+	t.first.retiring = true
+	var back archivedFirstReturn
+	ctx := context.Background()
+	if err := s.st.Tx(ctx, func(q *db.Queries) error {
+		return s.archiveFirstTx(ctx, q, t, *t.archivedAt, &back)
+	}); err != nil {
+		return err
+	}
+	s.finishArchivedFirstLocked(t, &back)
+	return nil
+}
+
+func (s *Service) finishArchivedFirstLocked(t *thread, back *archivedFirstReturn) {
+	s.forgetWaitingLocked(t, back.item, returnArchived)
+	s.composerSink(t.id, back.rev, "", ComposerDraftConflict)
+	// 撤回附件可能反查同一线程，不能在加载锁或线程锁内同步调用。
+	if len(back.w.touched) != 0 || back.w.library || back.w.revokeLibrary {
+		s.go_(func(ctx context.Context) { s.notifyWithheld(ctx, &back.w, "") })
+	}
+}
+
+// returnWaitingTx 把 items 一并结清为已还给主人，正文与附件放到输入框上方；主人手动停止的派发只结清，归档退回的留自动副本。
 // 有正文放回时 rev 写成草稿的版本；asides 是跟着改成「已退回」的旁问卡片。
-func (s *Service) returnWaitingTx(ctx context.Context, w *withheldWriter, t *thread, items []waitItem, rev *int64) (asides []string, err error) {
+func (s *Service) returnWaitingTx(ctx context.Context, w *withheldWriter, t *thread, items []waitItem, rev *int64, why returnReason) (asides []string, err error) {
 	var startup, held []json.RawMessage
 	for _, it := range items {
 		switch {
@@ -344,7 +411,11 @@ func (s *Service) returnWaitingTx(ctx context.Context, w *withheldWriter, t *thr
 			if it.first.typ != "prompt" {
 				frame, _ = json.Marshal(map[string]string{"type": "prompt", "message": taskText(it.first.typ, frame)})
 			}
-			if err := s.recordSendTx(ctx, w.q, t.id, newSend{key: firstSendKey, frame: frame, attachments: ids, tag: tag}, 0); err != nil {
+			m := newSend{key: firstSendKey, frame: frame, attachments: ids, tag: tag}
+			if tag != "" {
+				m.origin = originAuto
+			}
+			if err := s.recordSendTx(ctx, w.q, t.id, m, 0); err != nil {
 				return nil, err
 			}
 		case it.held != nil:
@@ -363,8 +434,8 @@ func (s *Service) returnWaitingTx(ctx context.Context, w *withheldWriter, t *thr
 			}
 			asides = append(asides, id)
 		}
-		if !it.Dispatched {
-			if *rev, err = s.putBackTx(ctx, w, t.id, unsentMessage(row, returnStopped)); err != nil {
+		if !it.Dispatched || why == returnArchived {
+			if *rev, err = s.putBackTx(ctx, w, t.id, unsentMessage(row, why)); err != nil {
 				return nil, err
 			}
 		}
@@ -387,7 +458,7 @@ func (s *Service) returnWaitingTx(ctx context.Context, w *withheldWriter, t *thr
 }
 
 // forgetWaitingLocked 在取回落库之后把消息撤出内存里的队列，答复发送它的一方。调用方持有 t.mu。
-func (s *Service) forgetWaitingLocked(t *thread, it waitItem) {
+func (s *Service) forgetWaitingLocked(t *thread, it waitItem, why returnReason) {
 	var tag string
 	var ps []*pendingCmd
 	switch {
@@ -400,8 +471,15 @@ func (s *Service) forgetWaitingLocked(t *thread, it waitItem) {
 		}()
 		t.firstReturned = true
 		text := "首条消息已取回，没有发送；内容在输入框上方。"
-		if s.ownerLanguage(context.Background()) == apigen.En {
+		english := s.ownerLanguage(context.Background()) == apigen.En
+		if english {
 			text = "The first message was taken back and not sent; it is above the message box."
+		}
+		if why == returnArchived {
+			text = archivedFirstReason + "。"
+			if english {
+				text = "The first message was still unsent when archived and did not run."
+			}
 		}
 		notice, _ := json.Marshal(map[string]string{"type": "notice", "level": "info", "message": text, "source": "oryn", "code": startReturnedNotice})
 		s.out().Frame(t.id, notice)
@@ -421,13 +499,17 @@ func (s *Service) forgetWaitingLocked(t *thread, it waitItem) {
 		}
 	}
 	if tag != "" {
-		s.endTurn(t.id, TurnEvent{Tag: tag, Status: TurnError, Error: returnError[returnStopped]})
+		ev := TurnEvent{Tag: tag, Status: TurnError, Error: returnError[why]}
+		if why == returnArchived {
+			ev.Error, ev.HasText, ev.NotRun = archivedFirstReason, true, true
+		}
+		s.endTurn(t.id, ev)
 	}
 	typ := "prompt"
 	if it.send != nil {
 		typ = it.send.cmdType
 	}
-	t.keys.finish(it.Key, returnedResponse(typ, returnStopped), true)
+	t.keys.finish(it.Key, returnedResponse(typ, why), true)
 	// 发起方自己会重投的（GitHub 回流）到此为止。放在最后：定时先按没有开始记一次失败，同一个键先记下已取回
 	for _, p := range ps {
 		if p != nil && !p.sent && p.origin == originAuto && p.reply != nil {
