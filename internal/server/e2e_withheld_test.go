@@ -322,7 +322,7 @@ func TestE2EWithheldCreateThread(t *testing.T) {
 }
 
 // 助手对话用文件库：WS 的 orynFiles、REST 发消息、新建助手对话的首条消息（快速提问小窗）、协调者派线程时带的文件；
-// 上传后还没发出的文件已经同步进协调宿主，登记后从宿主撤掉。
+// 上传后先不落到宿主，随消息发出后才同步，打码登记后仍须从宿主撤掉。
 func TestE2EWithheldLibraryEntrances(t *testing.T) {
 	s, _ := newM9Stack(t)
 	var asst apigen.ThreadEnvelope
@@ -340,7 +340,12 @@ func TestE2EWithheldLibraryEntrances(t *testing.T) {
 		})
 		return found
 	}
-	require.Eventually(t, onHost, 30*time.Second, 50*time.Millisecond, "上传后同步进宿主")
+	require.NoError(t, s.srv.LibrarySync.Sync(t.Context(), s.idle(conv).OrbID))
+	assert.False(t, onHost(), "没有随消息发出的上传不同步")
+	s.rest("POST", "/api/v1/threads/"+conv+"/messages", map[string]any{"message": "before", "key": "key-before-redact", "files": []string{file}}, nil, 202)
+	require.Eventually(t, onHost, 30*time.Second, 50*time.Millisecond, "发出后同步进宿主")
+	ws.answerAsk(conv)
+	s.idle(conv)
 	s.withhold(conv, []string{file}, []string{"m1"})
 	require.Eventually(t, func() bool { return !onHost() }, 30*time.Second, 50*time.Millisecond, "登记后从宿主撤掉")
 
@@ -528,7 +533,8 @@ func TestE2EWithheldLineage(t *testing.T) {
 		})
 		return found
 	}
-	require.Eventually(t, onHost, 30*time.Second, 50*time.Millisecond, "上传后同步进宿主")
+	s.rest("POST", "/api/v1/threads/"+conv+"/messages", map[string]any{"message": "before", "key": "key-before-lineage", "files": []string{copied}}, nil, 202)
+	require.Eventually(t, onHost, 30*time.Second, 50*time.Millisecond, "发出后同步进宿主")
 	derive(conv, "lcopy", true, "lo", file)
 	assert.Equal(t, "attachment_withheld", send(conv, "files", "lineage-lib", copied))
 	require.Eventually(t, func() bool { return !onHost() }, 30*time.Second, 50*time.Millisecond, "同源的文件从宿主撤掉")

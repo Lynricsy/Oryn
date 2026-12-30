@@ -24,7 +24,7 @@ import (
 // M13 全局助手文件库（计划 4.3 / 4.6）。
 //
 // 协调宿主：library.sync 按清单整理 ~/library/{shared,threads}（删掉清单外与内容不符的一切），回报缺失的文件，
-// 控制面再经 library 流逐个推送；library.fetch 只服务 ~/library/out/ 下的普通文件（助手唯一可写的目录）。
+// 控制面再经 library 流逐个推送；library.fetch 只服务发起对话的输出和临时目录。
 // 普通 orbd：orb 内 `oryn library put` 经 orbd.sock 转成 ctl library.put，控制面随即对同一 orb 发 library.fetch
 // 取回该路径——orbd 只服务正在经 library.put 存入的路径，控制面借不到 orb 内的其它文件。
 
@@ -109,7 +109,7 @@ func (r *Runtime) librarySync(ctx context.Context, p apigen.LinkCtlLibrarySyncPa
 		wanted[rel] = f
 	}
 	root := r.libraryRoot()
-	if err := os.MkdirAll(filepath.Join(root, "out"), 0o700); err != nil {
+	if err := os.MkdirAll(root, 0o700); err != nil {
 		return apigen.LinkCtlLibrarySyncResult{}, ctlErr("failed", "%v", err)
 	}
 	sctx, cancel := context.WithTimeout(ctx, librarySyncMaxDuration)
@@ -299,7 +299,8 @@ func (r *Runtime) serveLibraryPush(st *link.Stream) {
 	rep := apigen.LinkLibraryReply{Ok: code == ""}
 	if code != "" {
 		rep.Code, rep.Message = &code, &msg
-		r.log.Warn("library push rejected", "path", st.Header.Path, "code", code, "err", msg)
+		// 错误随应答交给控制面统一告警，重试时不重复刷宿主日志。
+		r.log.Debug("library push rejected", "path", st.Header.Path, "code", code, "err", msg)
 	}
 	b, _ := json.Marshal(rep)
 	_, _ = st.Write(append(b, '\n'))
@@ -385,59 +386,53 @@ func (r *Runtime) libraryMkdir(root, dir string) error {
 	return nil
 }
 
-// libraryFetchPath 解析协调宿主上 library.fetch 的路径：`~/…`、绝对路径或相对 ~/library/out/ 的路径；
-// 含 `..` 段、解析符号链接后既不在 ~/library/out/ 也不在 ~/tmp/（协调档 omp 的 TMPDIR，M19：generate_image
-// 的结果在这里）之下、或不是普通文件一律拒绝。返回解析后的真实路径。
-func (r *Runtime) libraryFetchPath(p string) (string, error) {
-	if strings.TrimSpace(p) == "" {
-		return "", ctlErr(link.CodeInvalidParams, "path is required")
+// openConversationOutput 以控制面指定的来源对话为准。限定根目录后再打开文件，
+// 不把符号链接解析和打开拆成两步，避免中途换掉链接。
+func (r *Runtime) openConversationOutput(p apigen.LinkCtlLibraryFetchParams) (*os.File, error) {
+	if p.ThreadID == nil || !validThreadID(*p.ThreadID) {
+		return nil, ctlErr(link.CodeInvalidParams, "source threadId is required")
 	}
-	if slices.Contains(strings.Split(filepath.ToSlash(p), "/"), "..") {
-		return "", ctlErr(link.CodeInvalidParams, "path must not contain ..")
+	if strings.TrimSpace(p.Path) == "" || slices.Contains(strings.Split(wirePath(p.Path), "/"), "..") {
+		return nil, ctlErr(link.CodeInvalidParams, "invalid output path")
 	}
-	out := filepath.Join(r.libraryRoot(), "out")
-	tmp := filepath.Join(r.home, "tmp")
-	for _, d := range []string{out, tmp} {
-		if err := os.MkdirAll(d, 0o700); err != nil {
-			return "", ctlErr("failed", "%v", err)
-		}
-	}
-	var abs string
+	home := r.conversationHome(*p.ThreadID)
+	out := filepath.Join(home, "library", "out")
+	path := p.Path
 	switch {
-	case p == "~" || strings.HasPrefix(p, "~/"), filepath.IsAbs(p):
-		abs = r.resolvePath(p)
+	case strings.HasPrefix(path, "~/"):
+		path = filepath.Join(home, path[2:])
+	case filepath.IsAbs(path):
+		path = filepath.Clean(path)
 	default:
-		abs = filepath.Join(out, p)
+		path = filepath.Join(out, path)
 	}
-	real, err := filepath.EvalSymlinks(abs)
-	if err != nil {
+	for _, root := range []string{out, filepath.Join(home, "tmp")} {
+		rel, ok := strings.CutPrefix(path, root+string(filepath.Separator))
+		if !ok {
+			continue
+		}
+		f, err := os.OpenInRoot(root, rel)
 		if errors.Is(err, fs.ErrNotExist) {
-			return "", ctlErr("not_found", "%s does not exist", p)
+			return nil, ctlErr("not_found", "%s does not exist", p.Path)
 		}
-		return "", ctlErr(link.CodeInvalidParams, "%v", err)
-	}
-	for _, root := range []string{out, tmp} {
-		realRoot, err := filepath.EvalSymlinks(root)
 		if err != nil {
-			return "", ctlErr("failed", "%v", err)
+			return nil, ctlErr(link.CodeInvalidParams, "cannot open file in this conversation: %v", err)
 		}
-		if strings.HasPrefix(real, realRoot+string(filepath.Separator)) {
-			return real, nil
-		}
+		return f, nil
 	}
-	return "", ctlErr(link.CodeInvalidParams, "only files under ~/library/out/ or ~/tmp/ can be saved")
+	return nil, ctlErr(link.CodeInvalidParams, "only files under this conversation's ~/library/out/ or ~/tmp/ can be saved")
 }
 
-// libraryFetch 是 library.fetch：校验路径后在同一 link 上另开 library 流发送原始字节（流头带请求的 id）。
+// libraryFetch 校验路径后在同一 link 上另开 library 流发送原始字节（流头带请求的 id）。
 func (r *Runtime) libraryFetch(ctx context.Context, c *conn, p apigen.LinkCtlLibraryFetchParams) (apigen.LinkCtlLibraryFetchResult, error) {
 	if p.ID == "" || len(p.ID) > 128 || strings.ContainsAny(p.ID, "\n\x00") {
 		return apigen.LinkCtlLibraryFetchResult{}, ctlErr(link.CodeInvalidParams, "invalid id")
 	}
-	var path string
+	var f *os.File
+	var err error
 	max := int64(libraryMaxBytes)
 	if r.cfg.Coordinator {
-		var err error
-		if path, err = r.libraryFetchPath(p.Path); err != nil {
+		if f, err = r.openConversationOutput(p); err != nil {
 			return apigen.LinkCtlLibraryFetchResult{}, err
 		}
 	} else {
@@ -447,11 +442,11 @@ func (r *Runtime) libraryFetch(ctx context.Context, c *conn, p apigen.LinkCtlLib
 		if len(limits) == 0 {
 			return apigen.LinkCtlLibraryFetchResult{}, ctlErr("not_found", "%s is not being saved to the library", p.Path)
 		}
-		path, max = p.Path, slices.Max(limits)
-	}
-	f, err := os.Open(path)
-	if err != nil {
-		return apigen.LinkCtlLibraryFetchResult{}, ctlErr("not_found", "%v", err)
+		max = slices.Max(limits)
+		f, err = os.Open(p.Path)
+		if err != nil {
+			return apigen.LinkCtlLibraryFetchResult{}, ctlErr("not_found", "%v", err)
+		}
 	}
 	fi, err := f.Stat()
 	if err != nil || !fi.Mode().IsRegular() {

@@ -2,6 +2,7 @@ package orbdrt
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -134,13 +135,40 @@ func (r *Runtime) coordinatorDir() string { return filepath.Join(r.home, ".oryn"
 // coordinatorOverlays 是覆盖层文件的目录：文件每次启动都原子替换，confineCoordinator 按目录放行才不会认不出新的那份。
 func (r *Runtime) coordinatorOverlays() string { return filepath.Join(r.coordinatorDir(), "overlays") }
 
-// confineCoordinator 在启动 omp 的线程上收紧文件访问：HOME 是全部协调对话共用的，这个 omp 只碰得到自己的会话目录 dir、
-// 自己的系统提示词、本对话与共享的文件，以及全部对话共用的 omp 配置、~/library/out/ 与 ~/tmp/。别的对话的转录、提示词与
-// 文件都不放行，不论经哪个工具或内部地址去读。工作目录也是共用的，omp 从那里读项目配置（.omp/config.yml、mcp.json 等），
-// 所以只读：一个对话写不进会影响别的对话的配置。HOME 以外沿用协调宿主沙箱的限制（sandbox.Apply），两层都放行才算放行。
+// conversationHome 只接收已经校验的对话 ID。旧 HOME 的 out 和 tmp 不知道归属，不迁移、不再放行。
+func (r *Runtime) conversationHome(threadID string) string {
+	return filepath.Join(r.coordinatorDir(), "homes", threadID)
+}
+
+// 已有会话、库和缓存仍用原件，不依赖挂载命名空间。链接及其父目录不对 omp 开放写权限。
+func (r *Runtime) prepareConversationHome(home string) error {
+	for _, d := range []string{"tmp", "library/out", ".oryn"} {
+		if err := os.MkdirAll(filepath.Join(home, d), 0o700); err != nil {
+			return err
+		}
+	}
+	for _, name := range []string{".omp", ".oryn/threads", "library/shared", "library/threads"} {
+		link := filepath.Join(home, name)
+		target, err := filepath.Rel(filepath.Dir(link), filepath.Join(r.home, name))
+		if err != nil {
+			return err
+		}
+		if err := os.Symlink(target, link); err != nil {
+			if !errors.Is(err, os.ErrExist) {
+				return err
+			}
+			if got, err := os.Readlink(link); err != nil || got != target {
+				return fmt.Errorf("unexpected coordinator home link: %s", link)
+			}
+		}
+	}
+	return nil
+}
+
+// Landlock 按目标目录授权，而非按链接名。共用工作目录只读，防止一个对话改动其它对话的项目配置。
 func (r *Runtime) confineCoordinator(threadID, dir string) error {
-	base, lib := r.coordinatorDir(), r.libraryRoot()
-	readWrite := []string{dir, filepath.Join(r.home, ".omp"), filepath.Join(r.home, "tmp"), filepath.Join(lib, "out")}
+	base, lib, home := r.coordinatorDir(), r.libraryRoot(), r.conversationHome(threadID)
+	readWrite := []string{dir, filepath.Join(r.home, ".omp"), filepath.Join(home, "tmp"), filepath.Join(home, "library", "out")}
 	readOnly := []string{filepath.Join(base, "cwd"), filepath.Join(lib, "shared"), filepath.Join(lib, "threads", threadID)}
 	for _, d := range slices.Concat(readWrite, readOnly) {
 		if err := os.MkdirAll(d, 0o700); err != nil {
@@ -209,9 +237,12 @@ func (r *Runtime) coordinatorAgentSpec(p apigen.LinkCtlAgentStartParams, dir str
 	}
 	base := r.coordinatorDir()
 	cwd = filepath.Join(base, "cwd")
-	tmp := filepath.Join(r.home, "tmp")
+	home := r.conversationHome(p.ThreadID)
+	if err := r.prepareConversationHome(home); err != nil {
+		return nil, "", nil, "", ctlErr("failed", "prepare conversation home: %v", err)
+	}
 	prompts := filepath.Join(base, "prompts")
-	for _, d := range []string{cwd, tmp, prompts, r.coordinatorOverlays()} {
+	for _, d := range []string{cwd, prompts, r.coordinatorOverlays()} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			return nil, "", nil, "", ctlErr("failed", "%v", err)
 		}
@@ -252,10 +283,10 @@ func (r *Runtime) coordinatorAgentSpec(p apigen.LinkCtlAgentStartParams, dir str
 	args = append(args, "--no-extensions", "--no-rules", "--no-context-files", "--no-lsp",
 		"--config", overlay, "--system-prompt", promptFile)
 	env = map[string]string{
-		"HOME":              r.home,
+		"HOME":              home,
 		"PATH":              "/usr/bin:/bin",
 		"LANG":              "C.UTF-8",
-		"TMPDIR":            tmp,
+		"TMPDIR":            filepath.Join(home, "tmp"),
 		"PI_RPC_EMIT_TITLE": "1",
 		"PI_NOTIFICATIONS":  "off",
 		"OTEL_SDK_DISABLED": "true",

@@ -79,13 +79,13 @@ func ctlCode(err error) string {
 	return ""
 }
 
-// H3：hello 的特性恰为 ["coordinator", "omphome-apply", "library", "entries-flush"]；不在白名单里的 ctl 方法回 method_not_found；不写 orb 扩展与技能。
+// H3：hello 的特性恰为 ["coordinator", "omphome-apply", "library", "entries-flush", "conversation-output"]；不在白名单里的 ctl 方法回 method_not_found；不写 orb 扩展与技能。
 func TestCoordinatorHelloAndRejectedMethods(t *testing.T) {
 	rt, cp, _, _ := startCoordinator(t)
 	_, raw := cp.waitNotif(t, 0, "hello", nil)
 	var hello apigen.LinkCtlHelloParams
 	require.NoError(t, json.Unmarshal(raw, &hello))
-	assert.Equal(t, []string{"coordinator", "omphome-apply", "library", "entries-flush"}, hello.Features)
+	assert.Equal(t, []string{"coordinator", "omphome-apply", "library", "entries-flush", "conversation-output"}, hello.Features)
 	assert.Nil(t, hello.Configured, "协调宿主不上报 configured")
 	assert.Equal(t, "test-coord", hello.OrbdVersion)
 
@@ -184,7 +184,8 @@ func TestCoordinatorAgentStart(t *testing.T) {
 	const thread = "T-01932f6e-8d1a-7c3b-9f2e-0123456789ab"
 	coord := apigen.AgentProfileCoordinator
 	oneLine := "You are the coordinator."
-	dump := filepath.Join(rt.home, "tmp", "dump.json")
+	home := rt.conversationHome(thread)
+	dump := filepath.Join(home, "tmp", "dump.json")
 	prompt := "#dump " + dump + "\nYou are the Oryn coordinator.\nKeep replies short."
 	base := apigen.LinkCtlAgentStartParams{ThreadID: thread, SessionDir: "~/.oryn/threads/" + thread}
 
@@ -249,7 +250,7 @@ func TestCoordinatorAgentStart(t *testing.T) {
 	assert.NotContains(t, rec.Args, "-e")
 	assert.Equal(t, cwd, rec.Cwd)
 	envtest.EqualAll(t, map[string]string{
-		"HOME": rt.home, "PATH": "/usr/bin:/bin", "LANG": "C.UTF-8", "TMPDIR": filepath.Join(rt.home, "tmp"),
+		"HOME": home, "PATH": "/usr/bin:/bin", "LANG": "C.UTF-8", "TMPDIR": filepath.Join(home, "tmp"),
 		"PI_RPC_EMIT_TITLE": "1", "PI_NOTIFICATIONS": "off", "OTEL_SDK_DISABLED": "true", "PI_INTENT_TRACING": "1",
 		"ORYN_NERD_GLYPHS": "1", "ORYN_THREAD_ID": thread,
 	}, rec.Env)
@@ -263,7 +264,7 @@ func TestCoordinatorAgentStart(t *testing.T) {
 
 	// web（全局助手，M19 第一层）：多 web_search / generate_image、PI_PROXY 与 ORYN_MCP_BASE，覆盖层另写一份且生图打开
 	const thread2 = "T-01932f6e-8d1a-7c3b-9f2e-0123456789ac"
-	dump2 := filepath.Join(rt.home, "tmp", "dump2.json")
+	dump2 := filepath.Join(rt.conversationHome(thread2), "tmp", "dump2.json")
 	prompt2 := "#dump " + dump2 + "\nYou are the Oryn assistant.\nKeep replies short."
 	web, mcpTok := true, "mcp-secret-token"
 	p2 := apigen.LinkCtlAgentStartParams{ThreadID: thread2, SessionDir: "~/.oryn/threads/" + thread2, Profile: &coord, SystemPrompt: &prompt2, Web: &web, McpToken: &mcpTok}
@@ -280,6 +281,13 @@ func TestCoordinatorAgentStart(t *testing.T) {
 		"--config", webOverlay, "--system-prompt", filepath.Join(rt.home, ".oryn", "coordinator", "prompts", thread2+".md"),
 	}, rec.Args)
 	egress := "http://" + rt.egressLn.Addr().String()
+	assert.Equal(t, filepath.Dir(dump2), rec.Env["TMPDIR"])
+	assert.NotEqual(t, home, rec.Env["HOME"])
+	for _, view := range []string{home, rec.Env["HOME"]} {
+		cache, err := filepath.EvalSymlinks(filepath.Join(view, ".omp"))
+		require.NoError(t, err)
+		assert.Equal(t, filepath.Join(rt.home, ".omp"), cache)
+	}
 	assert.Equal(t, egress, rec.Env["PI_PROXY"])
 	assert.Equal(t, egress, rec.Env["ORYN_MCP_BASE"])
 	envtest.Equal(t, rec.Env, "ORYN_MCP_TOKEN", mcpTok)

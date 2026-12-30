@@ -43,7 +43,7 @@ coordinator:
 |---|---|
 | `bin/omp` | `omp_path` 的 0555 副本，源文件大小或 mtime 变了才重拷 |
 | `homes/` | 0755，属于 `orynd` |
-| `homes/<orb id>/` | 每个协调环境一个，0700，属于降权账号，是协调 Agent 唯一可写的目录：会话文件、下发的 `models.yml` 与 `config.yml`（有助手可用的 MCP 服务器时还有 `mcp.json`）、系统提示词、覆盖层、生图结果所在的 `tmp/` |
+| `homes/<orb id>/` | 每个协调环境一个，0700，属于降权账号，是协调 Agent 唯一可写的目录：会话文件、下发的 `models.yml` 与 `config.yml`（有助手可用的 MCP 服务器时还有 `mcp.json`）、系统提示词、覆盖层、各对话分别使用的 `.oryn/coordinator/homes/<对话 id>/`（含输出和生图结果） |
 | `host.log` | 子进程的 stderr，超过 5 MiB 轮转为 `host.log.1` |
 
 删除一个协调环境只删它自己的 `homes/<orb id>/`。拉起新一代协调环境之前先停掉旧一代的子进程，所以同一时刻至多一个协调宿主子进程。
@@ -117,7 +117,7 @@ sudo -u oryn orynd --config /etc/oryn/orynd.yaml coordinator check   # root 部�
 | 层 | 内容 |
 |---|---|
 | 启动开关 | omp 以 `--no-tools --tools <内置工具> --no-skills --no-extensions --no-rules --no-context-files --no-lsp` 启动。Space 协调者有 `todo` 和只接受文字的 `generate_image`，允许联网后还有 `web_search` 和只读公网网页的 `read`；全局助手的是 `read,write,web_search,generate_image`。环境变量从零构造 |
-| 文件 | 每次协调 Agent 启动前重写下发的 `models.yml`、`config.yml`（只有占位密钥）与 `mcp.json`；全局助手文件库同步到 `~/library/{shared,threads}/`（只读）；cwd 是空目录 |
+| 文件 | 每次协调 Agent 启动前重写下发的 `models.yml`、`config.yml`（只有占位密钥）与 `mcp.json`；全局助手文件库同步到 `~/library/{shared,threads}/`（只读）；工作目录只读，`~/library/out/` 和 `~/tmp/` 只供当前对话读写 |
 | 控制面 | 协调线程的 RPC 命令走白名单；`bash`、`eval`、终端、设置写入等命令到不了 omp |
 | Landlock | 只有本环境的 `<dir>/homes/<orb id>` 可写（不可执行），每个对话的 Agent 再叠一层，只碰得到自己的与共享的文件；可执行的只有 omp 本体与它的 ELF 解释器；少量系统目录只读可见；ABI ≥ 4 时 TCP 只能 connect `egress_port`、不能 bind 任何端口；ABI ≥ 6 时信号不出沙箱 |
 | seccomp | 非本机架构与 x32 调用直接杀进程；`socket` 只放行 TCP；`AF_UNIX` 套接字一律拒绝，只放行 stream 的 `socketpair`；改资源上限与调度的调用只能作用于自身；带 `CLONE_NEW*` 的 `clone`、`unshare` 等被拒绝 |

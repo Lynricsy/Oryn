@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"log/slog"
 	"net"
 	"os"
 	"path/filepath"
@@ -22,7 +23,10 @@ import (
 	"github.com/Lynricsy/Oryn/internal/link"
 	"github.com/Lynricsy/Oryn/internal/orbdrt"
 	"github.com/Lynricsy/Oryn/internal/orbs"
+	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/threads"
+	"github.com/Lynricsy/Oryn/internal/threads/threadstest"
 )
 
 const hostOrb = "orb-coord"
@@ -193,6 +197,154 @@ func hostFiles(t *testing.T, home string) map[string]string {
 	return out
 }
 
+func registerCoordinator(t *testing.T, st *store.Store) {
+	t.Helper()
+	_, err := st.DB.Exec(`INSERT INTO providers (id, name, token_hash, created_at) VALUES ('local', 'local', 'h', 1)`)
+	require.NoError(t, err)
+	require.NoError(t, st.Q.CreateOrb(t.Context(), db.CreateOrbParams{ID: hostOrb, Coordinator: true, Type: "host", State: "ready", CreatedAt: 1, ProviderID: "local"}))
+}
+
+// 收回文件不能排在大文件传输后面；中止旧清单后，下一轮按最新范围清理。
+func TestRevokeInterruptsOldSync(t *testing.T) {
+	for _, action := range []string{"撤销共享", "删除", "打码"} {
+		t.Run(action, func(t *testing.T) {
+			s, st, _, _ := newSvc(t)
+			registerCoordinator(t, st)
+			mkThread(t, st, "T-1")
+			host, home := startHost(t)
+			y := NewSyncer(s, host)
+			f, err := s.Put(t.Context(), PutParams{Name: "a", ThreadID: "T-1", Scope: ScopeShared, Source: SourceAssistant, R: strings.NewReader("a")})
+			require.NoError(t, err)
+			require.NoError(t, y.Sync(t.Context(), hostOrb))
+			started := make(chan struct{})
+			var interrupted atomic.Bool
+			syncOnce := y.runSync
+			y.runSync = func(ctx context.Context, orb string) error {
+				select {
+				case <-started:
+					return syncOnce(ctx, orb)
+				default:
+					close(started)
+				}
+				select {
+				case <-ctx.Done():
+					interrupted.Store(true)
+					return ctx.Err()
+				case <-time.After(3 * time.Second):
+					return errors.New("旧清单没有中止")
+				}
+			}
+			done := make(chan error, 1)
+			go func() { done <- y.Sync(t.Context(), hostOrb) }()
+			<-started
+			switch action {
+			case "撤销共享":
+				require.NoError(t, s.SetScope(t.Context(), f.ID, ScopeConversation))
+			case "删除":
+				require.NoError(t, s.Delete(t.Context(), f.ID))
+			case "打码":
+				o, err := threadstest.NewOrbs(st, "", t.TempDir())
+				require.NoError(t, err)
+				t.Cleanup(o.Close)
+				th := threads.New(threads.Config{}, st, o)
+				t.Cleanup(th.Close)
+				th.SetLibrary(ThreadFiles{S: s, Sync: y})
+				_, err = th.SetWithheld(t.Context(), "T-1", threads.WithheldInput{
+					Device: "test", Refs: []string{f.ID}, Marks: []string{"m1"},
+				})
+				require.NoError(t, err)
+			}
+			// 打码会主动再同步一轮，等待方也可能已拿到下一轮的成功结果。
+			if err := <-done; err != nil {
+				require.ErrorIs(t, err, context.Canceled)
+			}
+			require.True(t, interrupted.Load(), "旧清单没有中止")
+			require.NoError(t, y.Sync(t.Context(), hostOrb))
+			assert.NotContains(t, hostFiles(t, home), SandboxPath(f))
+		})
+	}
+}
+
+// 文件行仍在但磁盘字节丢失不能算同步成功。相同错误的多轮尝试只报一次，恢复后再失败要重新报。
+func TestSyncFailureTransitions(t *testing.T) {
+	ctx := t.Context()
+	s, st, _, _ := newSvc(t)
+	mkThread(t, st, "T-1")
+	host, home := startHost(t)
+	y := NewSyncer(s, host)
+	f, err := s.Put(ctx, PutParams{Name: "a", ThreadID: "T-1", Source: SourceAssistant, R: strings.NewReader("a")})
+	require.NoError(t, err)
+	logs, err := os.CreateTemp(t.TempDir(), "log")
+	require.NoError(t, err)
+	t.Cleanup(func() { logs.Close() })
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(old) })
+
+	require.NoError(t, os.Remove(s.path(f.ID)))
+	for _, orb := range []string{hostOrb, hostOrb, "other", hostOrb} {
+		require.ErrorIs(t, y.Sync(ctx, orb), ErrNotFound)
+	}
+	require.NoError(t, os.WriteFile(s.path(f.ID), []byte("a"), 0600))
+	host.failOpen = SandboxPath(f)
+	require.ErrorContains(t, y.Sync(ctx, hostOrb), "host refused")
+	require.NoError(t, y.Sync(ctx, hostOrb))
+	require.NoError(t, y.Sync(ctx, hostOrb))
+	require.Equal(t, "a", hostFiles(t, home)[SandboxPath(f)])
+	require.NoError(t, os.Remove(filepath.Join(home, strings.TrimPrefix(SandboxPath(f), "~/"))))
+	require.NoError(t, os.Remove(s.path(f.ID)))
+	require.ErrorIs(t, y.Sync(ctx, hostOrb), ErrNotFound)
+
+	b, err := os.ReadFile(logs.Name())
+	require.NoError(t, err)
+	events := map[string][]string{}
+	for line := range strings.Lines(string(b)) {
+		var record struct{ Orb, Level string }
+		require.NoError(t, json.Unmarshal([]byte(line), &record))
+		events[record.Orb] = append(events[record.Orb], record.Level)
+	}
+	assert.Equal(t, []string{"WARN", "WARN", "INFO", "WARN"}, events[hostOrb], "%s", b)
+	assert.Equal(t, []string{"WARN"}, events["other"])
+}
+
+// 控制面重启时没有新文件事件。首轮推送失败后仍须补齐；撤销共享时清理失败也应自动重试。
+func TestSyncRestartsAndRetries(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	s, st, _, _ := newSvc(t)
+	mkThread(t, st, "T-1")
+	registerCoordinator(t, st)
+	f, err := s.Put(ctx, PutParams{Name: "notes.txt", ThreadID: "T-1", Scope: ScopeShared, Source: SourceAssistant, R: strings.NewReader("saved")})
+	require.NoError(t, err)
+	host, home := startHost(t)
+	y := NewSyncer(s, host)
+	shared := SandboxPath(f)
+	local := func(p string) string { return filepath.Join(home, strings.TrimPrefix(p, "~/")) }
+	host.failOpen = shared
+	var failScan atomic.Bool
+	syncOnce := y.runSync
+	y.runSync = func(ctx context.Context, orb string) error {
+		if failScan.Swap(false) {
+			return errors.New("failed before pruning")
+		}
+		return syncOnce(ctx, orb)
+	}
+	done := make(chan struct{})
+	go func() { defer close(done); y.Run(ctx) }()
+	t.Cleanup(func() { cancel(); <-done })
+	ready := func(p string) bool {
+		data, err := os.ReadFile(local(p))
+		return err == nil && string(data) == "saved"
+	}
+	require.Eventually(t, func() bool { return ready(shared) }, 5*time.Second, 10*time.Millisecond, "没有新事件也要重试")
+	failScan.Store(true)
+	require.NoError(t, s.SetScope(ctx, f.ID, ScopeConversation))
+	f.Scope = ScopeConversation
+	require.Eventually(t, func() bool {
+		_, err := os.Stat(local(shared))
+		return errors.Is(err, fs.ErrNotExist) && ready(SandboxPath(f))
+	}, 5*time.Second, 10*time.Millisecond, "改回私有后清掉旧共享副本")
+}
+
 // M13 4.3：同步之后协调宿主 ~/library 与清单（共享文件 + 属于某个对话的文件）一致；删掉库文件、改 scope 之后再同步，
 // 宿主上随之清理 / 换位置。
 func TestSyncIntoCoordinatorHost(t *testing.T) {
@@ -214,11 +366,12 @@ func TestSyncIntoCoordinatorHost(t *testing.T) {
 
 	require.NoError(t, y.Sync(ctx, hostOrb))
 	assert.Equal(t, map[string]string{
-		SandboxPath(conv):    "# notes\n",
-		SandboxPath(shared):  "a,b\n1,2\n",
-		SandboxPath(pending): "draft",
-	}, hostFiles(t, home), "与清单一致；还不属于任何对话的上传不同步")
-	require.NoError(t, y.Sync(ctx, hostOrb), "再次同步：没有缺失")
+		SandboxPath(conv):   "# notes\n",
+		SandboxPath(shared): "a,b\n1,2\n",
+	}, hostFiles(t, home), "有对话归属但尚未发送的上传也不同步")
+	require.NoError(t, s.Bind(ctx, "T-2", []string{pending.ID}))
+	require.NoError(t, y.Sync(ctx, hostOrb))
+	assert.Equal(t, "draft", hostFiles(t, home)[SandboxPath(pending)], "随消息发出后同步")
 
 	require.NoError(t, s.Delete(ctx, conv.ID))
 	require.NoError(t, s.SetScope(ctx, pending.ID, ScopeShared))
@@ -242,13 +395,14 @@ func TestFetchFromCoordinatorHost(t *testing.T) {
 	require.NoError(t, y.Sync(ctx, hostOrb))
 
 	for _, p := range []string{"../shared/" + shared.ID + "/data.csv", "~/library/out/../shared/" + shared.ID + "/data.csv", SandboxPath(shared)} {
-		_, _, err := y.Fetch(ctx, hostOrb, p)
+		_, _, err := y.Fetch(ctx, hostOrb, "T-1", p)
 		var ce *link.CtlError
 		require.ErrorAs(t, err, &ce, p)
 		assert.Equal(t, link.CodeInvalidParams, ce.Code, p)
 	}
 
-	out := filepath.Join(home, "library", "out", "report.md")
+	out := filepath.Join(home, ".oryn", "coordinator", "homes", "T-1", "library", "out", "report.md")
+	require.NoError(t, os.MkdirAll(filepath.Dir(out), 0o700))
 	content := "# Q3 report\n"
 	require.NoError(t, os.WriteFile(out, []byte(content), 0o644))
 	f, err := y.PutFrom(ctx, hostOrb, "~/library/out/report.md", PutParams{Name: "report.md", ThreadID: "T-1", Source: SourceAssistant})
@@ -257,6 +411,13 @@ func TestFetchFromCoordinatorHost(t *testing.T) {
 	assert.Equal(t, "T-1", f.ThreadID)
 	assert.Equal(t, sum([]byte(content)), f.Sha256)
 	assert.Equal(t, content, string(readAll(t, s, f.ID)))
+	_, _, err = y.Fetch(ctx, hostOrb, "T-2", "~/library/out/report.md")
+	require.Error(t, err, "同名路径不代表同一份文件")
+	host.mu.Lock()
+	host.feats = []string{"coordinator", "library"}
+	host.mu.Unlock()
+	_, _, err = y.Fetch(ctx, hostOrb, "T-1", "~/library/out/report.md")
+	require.ErrorIs(t, err, ErrHostUnavailable, "旧宿主不认 threadId，不能请求它从共用目录取回")
 }
 
 // 宿主没有 library 特性（旧版 orbd）时同步什么也不做。

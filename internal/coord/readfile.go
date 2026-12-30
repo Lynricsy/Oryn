@@ -81,10 +81,6 @@ func (s *Service) readFile(ctx context.Context, c toolCtx) (threads.HostToolResu
 	if err != nil {
 		return none, err
 	}
-	if !f.Bound {
-		// 上传了还没随消息发出的文件
-		return none, errf(CodeNotFound, "file %s not found", a.ID)
-	}
 	// 文件名也是不可信文本；来源线程与所属对话自己引用的密钥一并遮住
 	red, err := s.readRedactor(ctx, c.reader(), slices.DeleteFunc([]string{f.SourceThreadID, f.ThreadID}, func(id string) bool { return id == "" })...)
 	if err != nil {
