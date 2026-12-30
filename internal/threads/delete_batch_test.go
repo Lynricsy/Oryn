@@ -2,6 +2,7 @@ package threads
 
 import (
 	"context"
+	"database/sql"
 	"database/sql/driver"
 	"encoding/json"
 	"sync"
@@ -32,6 +33,42 @@ func installDeleteBatchFailure(t *testing.T) {
 		})
 		require.NoError(t, err)
 	})
+}
+
+func TestThreadRetiredOnlyAfterDeleteCommit(t *testing.T) {
+	f := newFixture(t, Config{})
+	short := f.coordThread("", KindAssistant, StateIdle)
+	long := f.coordThread("", KindAssistant, StateIdle)
+	// 跨过每批 500 条的边界，不能每提交一批就回收一次宿主目录。
+	_, err := f.st.DB.ExecContext(f.ctx, `WITH RECURSIVE seq(n) AS (
+		VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n < 501
+	) INSERT INTO entries(thread_id, seq, file, entry_id, type, payload)
+	SELECT ?, n, 'session.jsonl', 'entry-' || n, 'message', x'7B7D' FROM seq`, long.id)
+	require.NoError(t, err)
+
+	var retired []string
+	f.s.cfg.ThreadRetired = func(id string, deleted bool) {
+		assert.True(t, deleted)
+		// 与宿主回收目录时一样，独立读连接必须已经看不到线程。
+		_, err := f.st.Reader().GetThread(f.ctx, id)
+		assert.ErrorIs(t, err, sql.ErrNoRows)
+		retired = append(retired, id)
+	}
+
+	_, err = f.st.DB.ExecContext(f.ctx, `CREATE TRIGGER fail_thread_delete AFTER DELETE ON threads
+		BEGIN SELECT RAISE(ABORT, 'rollback thread delete'); END`)
+	require.NoError(t, err)
+	require.ErrorContains(t, f.s.Delete(f.ctx, short.id), "rollback thread delete")
+	_, err = f.st.Reader().GetThread(f.ctx, short.id)
+	require.NoError(t, err)
+	require.Empty(t, retired, "最终事务回滚不能回收宿主目录")
+
+	_, err = f.st.DB.ExecContext(f.ctx, `DROP TRIGGER fail_thread_delete`)
+	require.NoError(t, err)
+	require.NoError(t, f.s.Delete(f.ctx, short.id))
+	require.Equal(t, []string{short.id}, retired)
+	require.NoError(t, f.s.Delete(f.ctx, long.id))
+	require.Equal(t, []string{short.id, long.id}, retired)
 }
 
 func TestDeleteThreadBatchFailureDoesNotCascade(t *testing.T) {
