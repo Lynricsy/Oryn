@@ -93,6 +93,9 @@ func (r *Runtime) prepareCoordinatorHome(ctx context.Context) error {
 	if err := r.adoptCoordBlobs(); err != nil {
 		return err
 	}
+	if err := r.prepareCoordNatives(ctx); err != nil {
+		return fmt.Errorf("准备协调宿主原生模块: %w", err)
+	}
 	if !done {
 		if err := writeFileAtomic(marker, []byte("1\n"), 0600); err != nil {
 			return err

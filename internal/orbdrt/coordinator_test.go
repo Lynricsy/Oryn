@@ -253,6 +253,7 @@ func TestCoordinatorAgentStart(t *testing.T) {
 		"HOME": home, "PATH": "/usr/bin:/bin", "LANG": "C.UTF-8", "TMPDIR": filepath.Join(home, "tmp"),
 		"PI_RPC_EMIT_TITLE": "1", "PI_NOTIFICATIONS": "off", "OTEL_SDK_DISABLED": "true", "PI_INTENT_TRACING": "1",
 		"ORYN_NERD_GLYPHS": "1", "ORYN_THREAD_ID": thread,
+		"PI_NATIVES_DIR": filepath.Join(rt.home, ".oryn/coordinator/natives"), "XDG_DATA_HOME": filepath.Join(rt.home, ".omp/state"),
 	}, rec.Env)
 	ov, err := os.ReadFile(overlay)
 	require.NoError(t, err)

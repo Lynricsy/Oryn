@@ -168,8 +168,11 @@ func (r *Runtime) prepareConversationHome(home string) error {
 // Landlock 按目标目录授权，而非按链接名。共用工作目录只读，防止一个对话改动其它对话的项目配置。
 func (r *Runtime) confineCoordinator(threadID, dir string) error {
 	base, lib, home := r.coordinatorDir(), r.libraryRoot(), r.conversationHome(threadID)
-	readWrite := []string{dir, filepath.Join(r.home, ".omp"), filepath.Join(home, "tmp"), filepath.Join(home, "library", "out")}
-	readOnly := []string{filepath.Join(base, "cwd"), filepath.Join(lib, "shared"), filepath.Join(lib, "threads", threadID)}
+	root := r.ompConfigRoot()
+	readWrite := []string{dir, filepath.Join(home, "tmp"), filepath.Join(home, "library", "out"),
+		r.coordState(), filepath.Join(root, "logs"), filepath.Join(root, "debug"), filepath.Join(root, "run", "daemon"),
+		filepath.Join(r.ompAgentDir(), "custom-session-files")}
+	readOnly := []string{root, r.coordNatives(), filepath.Join(base, "cwd"), filepath.Join(lib, "shared"), filepath.Join(lib, "threads", threadID)}
 	for _, d := range slices.Concat(readWrite, readOnly) {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			return err
@@ -284,6 +287,8 @@ func (r *Runtime) coordinatorAgentSpec(p apigen.LinkCtlAgentStartParams, dir str
 		"--config", overlay, "--system-prompt", promptFile)
 	env = map[string]string{
 		"HOME":              home,
+		"PI_NATIVES_DIR":    r.coordNatives(),
+		"XDG_DATA_HOME":     filepath.Dir(r.coordState()),
 		"PATH":              "/usr/bin:/bin",
 		"LANG":              "C.UTF-8",
 		"TMPDIR":            filepath.Join(home, "tmp"),

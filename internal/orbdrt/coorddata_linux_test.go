@@ -47,7 +47,7 @@ func expectDB(t *testing.T, path, want string) {
 
 func TestCoordinatorWaitsForClosedDB(t *testing.T) {
 	h := t.TempDir()
-	r := &Runtime{home: h, cfg: Config{Coordinator: true}, log: slog.Default()}
+	r := &Runtime{home: h, cfg: Config{Coordinator: true, AgentBin: fakeompBin}, log: slog.Default()}
 	a := r.ompAgentDir()
 	require.NoError(t, os.MkdirAll(a, 0700))
 	path := filepath.Join(a, "agent.db")
@@ -74,7 +74,7 @@ func TestCoordinatorWaitsForClosedDB(t *testing.T) {
 
 func TestCoordinatorUnexpectedDB(t *testing.T) {
 	h := t.TempDir()
-	r := &Runtime{home: h, cfg: Config{Coordinator: true}, log: slog.Default()}
+	r := &Runtime{home: h, cfg: Config{Coordinator: true, AgentBin: fakeompBin}, log: slog.Default()}
 	require.NoError(t, r.prepareCoordinatorHome(t.Context()))
 	old := filepath.Join(r.ompAgentDir(), "agent.db")
 	dst := filepath.Join(r.coordState(), "agent.db")

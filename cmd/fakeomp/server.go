@@ -12,6 +12,7 @@ import (
 	"io"
 	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -131,6 +132,19 @@ func (m *multiFlag) String() string     { return strings.Join(*m, ",") }
 func (m *multiFlag) Set(v string) error { *m = append(*m, v); return nil }
 
 func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer, getenv func(string) string) int {
+	// 协调宿主用离线 grep 预热。用普通文本模拟解压结果，供宿主校验和迁移测试使用。
+	if len(args) == 3 && args[0] == "grep" && getenv("PI_NATIVES_DIR") != "" {
+		dir := filepath.Join(getenv("PI_NATIVES_DIR"), "fake", "embedded")
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		if err := os.WriteFile(filepath.Join(dir, "marker.node"), []byte(fakeVersion), 0o600); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		return 0
+	}
 	if len(args) == 2 && args[0] == "auth-gateway" && args[1] == "stdio" {
 		return authGateway(ctx, stdin, stdout, stderr, getenv)
 	}

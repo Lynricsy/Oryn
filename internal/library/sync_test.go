@@ -136,8 +136,10 @@ func startHost(t *testing.T) (*testHost, string) {
 		}
 	}()
 	dialed := false
+	bin, err := threadstest.BuildFakeOmp(t.TempDir())
+	require.NoError(t, err)
 	rt, err := orbdrt.New(orbdrt.Config{
-		Coordinator: true, OrbID: hostOrb, Home: home, AgentBin: "/bin/false", EgressAddr: "127.0.0.1:0", Version: "test",
+		Coordinator: true, OrbID: hostOrb, Home: home, AgentBin: bin, EgressAddr: "127.0.0.1:0", Version: "test",
 		Connect: func(context.Context) (*link.Session, error) {
 			if dialed {
 				return nil, orbdrt.ErrNoRedial
