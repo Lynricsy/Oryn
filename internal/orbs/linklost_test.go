@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -25,6 +26,57 @@ func (h *harness) addThread(orbID, state string) {
 	id := ids.Thread()
 	require.NoError(h.t, h.st.Q.CreateThread(context.Background(), db.CreateThreadParams{Kind: "work", ID: id, OrbID: &orbID, TitleSource: "auto",
 		State: state, SessionDir: "~/" + id, CreatedAt: 1, UpdatedAt: 1}))
+}
+
+// 退出触发的断链只摘掉连接，不再查库、通知订阅方或尝试唤醒。
+func TestLinkDownDuringClose(t *testing.T) {
+	b := newBare(t, nil)
+	orb := b.orb(StateReady, 1)
+	l := &orbLink{orbID: orb.ID}
+	b.svc.links[orb.ID] = l
+	b.svc.closed = true // Close 已标记关闭，正在逐个关会话
+	b.svc.onLinkDown(l)
+	_, linked := b.svc.Ctl(orb.ID)
+	assert.False(t, linked)
+	assert.Empty(t, b.events)
+}
+
+// 已经摘掉连接、还在处理断链的回调不会被 Close 遍历到，关库前仍须等它用完连接。
+func TestCloseWaitsForLinkDown(t *testing.T) {
+	b := newBare(t, nil)
+	orb := b.orb(StateReady, 1)
+	l := &orbLink{orbID: orb.ID}
+	b.svc.links[orb.ID] = l
+	synctest.Test(t, func(t *testing.T) {
+		held, release := make(chan struct{}), make(chan struct{})
+		b.svc.HookLinkDown(func(string) { close(held); <-release })
+		go b.svc.onLinkDown(l)
+		<-held
+		done := make(chan struct{})
+		go func() { b.svc.Close(); close(done) }()
+		synctest.Wait()
+		select {
+		case <-done:
+			t.Error("断链回调还要查库，Close 已经返回")
+		default:
+		}
+		close(release)
+		<-done
+	})
+}
+
+func TestLateOrbTasksAfterClose(t *testing.T) {
+	b := newBare(t, nil)
+	ready, stopping := b.orb(StateReady, 1), b.orb(StateStopping, 1)
+	b.svc.Close()
+
+	// 收到迟到的 hello，或对账循环此时才准备补发停机任务。
+	l := &orbLink{orbID: ready.ID, prepared: make(chan struct{})}
+	b.svc.goAdvance(ready.ID, func() { b.svc.onHello(l) })
+	b.svc.shutdownThenPauseStop(stopping.ID, 0)
+	b.waitBG()
+	assert.Empty(t, b.events)
+	assert.Empty(t, b.pending(stopping.ID))
 }
 
 // 机器没了、orb 仍记作 ready：有人发消息（Wake）就在 linkGrace 后重新拉起，不等 ConnectTimeout；没人用的不提前拉起。
