@@ -40,7 +40,10 @@ func (g *Group) signal(sig syscall.Signal) error {
 	if g.closed {
 		return os.ErrProcessDone
 	}
-	g.interruptDrain()
+	// TERM 给后代机会写完尾行；宽限期用尽后由调用方升级为 KILL。
+	if sig == syscall.SIGKILL {
+		g.interruptDrain()
+	}
 	return syscall.Kill(-g.pid, sig)
 }
 

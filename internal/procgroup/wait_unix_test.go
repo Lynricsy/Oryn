@@ -74,7 +74,7 @@ func TestGroupDrainsAfterLeaderExit(t *testing.T) {
 }
 
 // 模拟脱离进程组的写端一直开着，连 SIGKILL 也不会产生 EOF。
-func TestStopInterruptsDrain(t *testing.T) {
+func TestStopBoundsDrain(t *testing.T) {
 	for _, mode := range []string{"cancel", "kill", "terminate"} {
 		t.Run(mode, func(t *testing.T) {
 			r, w, err := os.Pipe()
@@ -84,7 +84,7 @@ func TestStopInterruptsDrain(t *testing.T) {
 			defer cancel()
 			cmd := exec.CommandContext(ctx, "true")
 			cmd.Stdout = w
-			cmd.WaitDelay = 10 * time.Second
+			cmd.WaitDelay = 600 * time.Millisecond
 			p := &Pipe{Reader: r, Done: make(chan struct{})}
 			g, err := Start(cmd, p)
 			require.NoError(t, err)
@@ -105,6 +105,7 @@ func TestStopInterruptsDrain(t *testing.T) {
 				})
 			}()
 			<-exited
+			start := time.Now()
 			switch mode {
 			case "cancel":
 				cancel()
@@ -115,12 +116,19 @@ func TestStopInterruptsDrain(t *testing.T) {
 			}
 			select {
 			case <-done:
+				elapsed := time.Since(start)
+				if mode == "terminate" {
+					assert.GreaterOrEqual(t, elapsed, 500*time.Millisecond, "软停不能提前截断排空")
+				} else {
+					assert.GreaterOrEqual(t, elapsed, 200*time.Millisecond, "强停要留出读取尾部的时间")
+					assert.Less(t, elapsed, 500*time.Millisecond, "强停不能等满原始超时")
+				}
 				assert.True(t, cmd.ProcessState.Success())
 				assert.ErrorIs(t, g.Kill(), os.ErrProcessDone)
 			case <-time.After(time.Second):
 				_ = w.Close()
 				<-done
-				t.Fatal("停止请求仍在等输出超时")
+				t.Fatal("组外写端让停止超过了排空期限")
 			}
 		})
 	}

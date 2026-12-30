@@ -22,7 +22,7 @@ type output struct {
 	stop  chan struct{}
 }
 
-// 持 Group.mu 调用。不把后续 SIGKILL 挡在第一次 SIGTERM 之后。
+// 持 Group.mu 调用。强停只缩短一次排空期限，不直接关闭读端。
 func (g *Group) interruptDrain() {
 	if g.stop != nil {
 		select {
@@ -61,29 +61,38 @@ func capture(cmd *exec.Cmd) (pipes []*Pipe, err error) {
 	return pipes, nil
 }
 
-// 两路并行读，共用一个期限；两路都已结束时无需定时器。主动停止时跳过等待。
+// 强停后仍要读完管道里已写入的字节。若组外写端一直不关，最多再给读者
+// 250 ms，且不超过原来的期限。两路共用期限，收到 EOF 就立即返回。
+const killDrainLimit = 250 * time.Millisecond
+
 func (g *Group) drain(delay time.Duration) {
-	var deadline <-chan time.Time
+	if delay <= 0 {
+		return
+	}
+	stop := g.stop
+	var deadline, tail <-chan time.Time
+pipes:
 	for _, p := range g.pipes {
 		select {
 		case <-p.Done:
 			continue
 		default:
 		}
-		if delay <= 0 {
-			return
-		}
 		if deadline == nil {
-			timer := time.NewTimer(delay)
-			defer timer.Stop()
-			deadline = timer.C
+			deadline = time.After(delay)
 		}
-		select {
-		case <-p.Done:
-		case <-deadline:
-			return
-		case <-g.stop:
-			return
+		for {
+			select {
+			case <-p.Done:
+				continue pipes
+			case <-deadline:
+				return
+			case <-stop:
+				stop = nil
+				tail = time.After(killDrainLimit)
+			case <-tail:
+				return
+			}
 		}
 	}
 }
