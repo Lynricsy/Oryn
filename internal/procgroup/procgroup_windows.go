@@ -64,6 +64,34 @@ func (g *Group) Kill() error {
 // Terminate 在 Windows 上没有可投递的 SIGTERM，同 Kill。
 func (g *Group) Terminate() error { return g.Kill() }
 
+// Wait 在 Windows 上通过保留的进程句柄清理后代。
+func (g *Group) Wait(cmd *exec.Cmd) error {
+	return g.waitCommand(cmd, true)
+}
+
+func (g *Group) waitCommand(cmd *exec.Cmd, cleanup bool) error {
+	if !cleanup {
+		// 排空期间仍须让 os/exec 的取消回调生效，不能提前调用 cmd.Wait。
+		// 等待失败时仍由 cmd.Wait 回收并报告错误。
+		_ = cmd.Process.WithHandle(func(h uintptr) {
+			if _, err := windows.WaitForSingleObject(windows.Handle(h), windows.INFINITE); err == nil {
+				g.drain(cmd.WaitDelay, false)
+			}
+		})
+	}
+	err := cmd.Wait()
+	if cleanup {
+		g.drain(cmd.WaitDelay, true)
+		_ = g.Kill()
+	}
+	g.Close()
+	pipeErr := g.finishPipes()
+	if err != nil {
+		return err
+	}
+	return pipeErr
+}
+
 // Close 放开句柄，此后 pid 可能被别的进程使用。
 func (g *Group) Close() {
 	g.mu.Lock()

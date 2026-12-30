@@ -135,7 +135,7 @@ func (r *Runtime) searchFiles(ctx context.Context, dir *os.File, opt contentsear
 	if result.Truncated || readErr != nil {
 		_ = group.Kill()
 	}
-	err = group.Wait(cmd)
+	err = group.WaitKeepDescendants(cmd)
 	if readErr != nil || result.Truncated {
 		return result, readErr
 	}

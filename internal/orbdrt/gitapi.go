@@ -107,7 +107,7 @@ func (r *Runtime) gitWithEnv(ctx context.Context, dir string, extra map[string]s
 		_ = group.Kill()
 		_, _ = io.Copy(io.Discard, pipe)
 	}
-	werr := group.Wait(cmd)
+	werr := group.WaitKeepDescendants(cmd)
 	res.stderr = stderr.String()
 	if ctx.Err() != nil && !res.truncated {
 		return res, errf(http.StatusInternalServerError, "git_failed", "git %s timed out", args[0])

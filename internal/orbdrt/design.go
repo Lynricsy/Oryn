@@ -1313,7 +1313,7 @@ func (r *Runtime) designRunChromium(ctx context.Context, bin, tmp string, w, h i
 	stderr := &tailBuffer{}
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	cmd.WaitDelay = 2 * time.Second
-	if err := procgroup.Run(cmd); err != nil {
+	if err := procgroup.RunKeepDescendants(cmd); err != nil {
 		if ctx.Err() != nil {
 			return nil, fmt.Errorf("chromium 没有在时限内完成（%v）", ctx.Err())
 		}
@@ -1435,7 +1435,7 @@ func (r *Runtime) designExec(ctx context.Context, dir string, extra map[string]s
 	cmd.Stdout = sockLogWriter{out: out, stream: orbsock.StreamStdout}
 	cmd.Stderr = io.MultiWriter(tail, sockLogWriter{out: out, stream: orbsock.StreamStderr})
 	cmd.WaitDelay = 2 * time.Second
-	err := procgroup.Run(cmd)
+	err := procgroup.RunKeepDescendants(cmd)
 	if err != nil && ctx.Err() != nil {
 		err = fmt.Errorf("%w (%v)", err, ctx.Err())
 	}

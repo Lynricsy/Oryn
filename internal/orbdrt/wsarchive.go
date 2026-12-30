@@ -235,7 +235,7 @@ func (r *Runtime) wsGitRun(ctx context.Context, dir string, env map[string]strin
 	cmd.Stdout = w
 	var stderr tailBuffer
 	cmd.Stderr = &stderr
-	werr := procgroup.Run(cmd)
+	werr := procgroup.RunKeepDescendants(cmd)
 	res := gitResult{stderr: stderr.String()}
 	if ctx.Err() != nil {
 		return res, errf(http.StatusInternalServerError, "git_failed", "git %s timed out or was cancelled", args[0])

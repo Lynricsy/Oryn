@@ -110,7 +110,7 @@ func (r *Runtime) gitLong(ctx context.Context, dir string, env map[string]string
 		_ = group.Kill()
 		_, _ = io.Copy(io.Discard, pipe)
 	}
-	werr := group.Wait(cmd)
+	werr := group.WaitKeepDescendants(cmd)
 	res.stderr = stderr.String()
 	if ctx.Err() != nil {
 		return res, errf(http.StatusInternalServerError, "git_failed", "git %s timed out", args[0])
@@ -567,7 +567,7 @@ func (r *Runtime) gitBundleTo(ctx context.Context, top string, f io.Writer, limi
 		_ = group.Kill()
 		_, _ = io.Copy(io.Discard, pipe)
 	}
-	werr := group.Wait(cmd)
+	werr := group.WaitKeepDescendants(cmd)
 	res := gitResult{stderr: stderr.String()}
 	switch {
 	case ctx.Err() != nil:

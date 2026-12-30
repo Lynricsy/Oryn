@@ -226,7 +226,7 @@ func (s *Sampler) runOmp(ctx context.Context, home string, stdin io.Reader, stdo
 	cmd.WaitDelay = waitDelay
 	stderr := &tailBuffer{max: maxErrDetail}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, stderr
-	if err := procgroup.Run(cmd); err != nil {
+	if err := procgroup.RunKeepDescendants(cmd); err != nil {
 		if tail := strings.TrimSpace(stderr.String()); tail != "" {
 			return fmt.Errorf("%w: %s", err, tail)
 		}

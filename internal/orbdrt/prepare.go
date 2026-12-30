@@ -424,7 +424,7 @@ func (p *prepareRun) shell(script string, timeout time.Duration) (string, error)
 	out := &prepareTail{}
 	cmd.Stdout, cmd.Stderr = out, out
 	cmd.WaitDelay = 5 * time.Second
-	err := procgroup.Run(cmd)
+	err := procgroup.RunKeepDescendants(cmd)
 	if err != nil && ctx.Err() != nil && p.ctx.Err() == nil {
 		err = fmt.Errorf("timed out after %s", timeout)
 	}

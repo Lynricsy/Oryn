@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -14,6 +15,15 @@ import (
 
 	"github.com/stretchr/testify/require"
 )
+
+func TestRenderWaitDelayIsNotSuccess(t *testing.T) {
+	dir := t.TempDir()
+	exe := filepath.Join(dir, "render")
+	require.NoError(t, os.WriteFile(exe, []byte("#!/bin/sh\nsleep 10 & echo partial\n"), 0o755))
+	r := &Renderer{cfg: Config{Exe: exe}}
+	err := r.exec(t.Context(), chromiumJob{Dir: dir, DumpDOM: true}, 2*waitDelay, &capBuffer{limit: maxDOM})
+	require.ErrorContains(t, err, exec.ErrWaitDelay.Error())
+}
 
 // 主进程先退，子进程保留输出管道。排空期间必须仍持有组号；取消不能等满 WaitDelay。
 func TestRenderGroupLifetime(t *testing.T) {

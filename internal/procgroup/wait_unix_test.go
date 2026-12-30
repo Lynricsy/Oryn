@@ -55,7 +55,7 @@ func TestGroupDrainsAfterLeaderExit(t *testing.T) {
 			g, err := Start(cmd)
 			require.NoError(t, err)
 			_ = r.Close()
-			err = g.wait(cmd, func(pid int) error {
+			err = g.wait(cmd, true, func(pid int) error {
 				if err := waitForExit(pid); err != nil {
 					return err
 				}
@@ -99,7 +99,7 @@ func TestStopBoundsDrain(t *testing.T) {
 			done := make(chan struct{})
 			go func() {
 				defer close(done)
-				_ = g.wait(cmd, func(pid int) error {
+				_ = g.wait(cmd, true, func(pid int) error {
 					err := waitForExit(pid)
 					if err != syscall.EINTR {
 						close(exited)
@@ -154,10 +154,61 @@ func TestGroupWaitBeforePipeDrain(t *testing.T) {
 	assert.ErrorIs(t, g.Terminate(), os.ErrProcessDone)
 }
 
+func TestKeepBackgroundAfterNonzeroExit(t *testing.T) {
+	gate, release, err := os.Pipe()
+	require.NoError(t, err)
+	defer gate.Close()
+	defer release.Close()
+	reply, writer, err := os.Pipe()
+	require.NoError(t, err)
+	defer reply.Close()
+	defer writer.Close()
+	cmd := exec.CommandContext(t.Context(), "sh", "-c", `cat <&3 >&4 & exit 17`)
+	cmd.ExtraFiles = []*os.File{gate, writer}
+	var exit *exec.ExitError
+	require.ErrorAs(t, RunKeepDescendants(cmd), &exit)
+	require.Equal(t, 17, exit.ExitCode())
+	_ = writer.Close()
+	_, err = release.WriteString("hello")
+	require.NoError(t, err)
+	_ = release.Close()
+	require.NoError(t, reply.SetReadDeadline(time.Now().Add(time.Second)))
+	b, err := io.ReadAll(reply)
+	require.NoError(t, err)
+	require.Equal(t, "hello", string(b))
+}
+
+// 独立的写端模拟仍在后台运行的后代。等到上限必须报告输出被截断，非零退出码优先。
+func TestRunKeepDescendantsWaitDelay(t *testing.T) {
+	for _, code := range []int{0, 17} {
+		t.Run(strconv.Itoa(code), func(t *testing.T) {
+			gate, release, err := os.Pipe()
+			require.NoError(t, err)
+			defer gate.Close()
+			defer release.Close()
+			cmd := exec.CommandContext(t.Context(), "sh", "-c", `cat <&3 & echo tail; exit "$1"`, "sh", strconv.Itoa(code))
+			cmd.ExtraFiles = []*os.File{gate}
+			var out bytes.Buffer
+			cmd.Stdout = &out
+			cmd.WaitDelay = 100 * time.Millisecond
+			err = RunKeepDescendants(cmd)
+			require.Equal(t, "tail\n", out.String())
+			if code == 0 {
+				require.ErrorIs(t, err, exec.ErrWaitDelay)
+			} else {
+				var exit *exec.ExitError
+				require.ErrorAs(t, err, &exit)
+				require.Equal(t, code, exit.ExitCode())
+			}
+			require.ErrorIs(t, cmd.Cancel(), os.ErrProcessDone)
+		})
+	}
+}
+
 func TestGroupWaitInterrupted(t *testing.T) {
 	cmd, g, grandchild := startHelper(t, "parent")
 	interrupted := false
-	err := g.wait(cmd, func(int) error {
+	err := g.wait(cmd, true, func(int) error {
 		if !interrupted {
 			interrupted = true
 			return syscall.EINTR

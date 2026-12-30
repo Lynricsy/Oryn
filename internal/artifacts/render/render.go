@@ -284,9 +284,12 @@ func (r *Renderer) exec(ctx context.Context, cj chromiumJob, timeout time.Durati
 		cmd.Stdout = stdout
 	}
 	cmd.WaitDelay = waitDelay
-	_, waited, err := childproc.StartGroup(cmd, nil)
+	group, waited, err := childproc.StartGroup(cmd, nil)
 	if err == nil {
 		err = <-waited
+		if err == nil {
+			err = group.DrainError()
+		}
 	}
 	if err == nil {
 		return nil

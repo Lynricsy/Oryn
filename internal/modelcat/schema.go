@@ -245,7 +245,7 @@ func stopRPC(cmd *exec.Cmd, group *procgroup.Group, stdin io.Closer, stdout io.R
 	exited := make(chan struct{})
 	go func() {
 		_, _ = io.Copy(io.Discard, stdout)
-		_ = group.Wait(cmd)
+		_ = group.WaitKeepDescendants(cmd)
 		close(exited)
 	}()
 	select {
