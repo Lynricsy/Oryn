@@ -82,7 +82,11 @@ export function paintScene(puppet: Puppet, paint: Paint): void {
 		const root = springs[0].x;
 		const extra = springs[1].x - root;
 		if (part.bend) {
-			const { from, to, pow = 0.8 } = part.bend;
+			const { from, to, pow = 0.8, drive, gain = 1 } = part.bend;
+			const hold = drive === "earL" || drive === "earR" ? puppet.earHold : 0;
+			// 笑起来时整只耳朵绕根部转同一个角度，不把三角形拉成弯钩。
+			const turn = 2 * gain * hold;
+			if (hold === 1) return (x, y) => spin(x, y, from, turn * RAD);
 			const dx = to[0] - from[0];
 			const dy = to[1] - from[1];
 			const length2 = dx * dx + dy * dy || 1;
@@ -92,7 +96,8 @@ export function paintScene(puppet: Puppet, paint: Paint): void {
 					0,
 					1.25,
 				);
-				return spin(x, y, from, (root * u ** pow + extra * u * u * 1.3) * RAD);
+				const bend = root * u ** pow + extra * u * u * 1.3;
+				return spin(x, y, from, (bend * (1 - hold) + turn) * RAD);
 			};
 		}
 		const [top, bottom] = part.sheet?.y ?? [0, 1];

@@ -679,6 +679,144 @@ describe("唇线", () => {
 	});
 });
 
+describe("点按时的耳形", () => {
+	const ear = (right: boolean): LayerPart => ({
+		...at(right ? 180 : 100, 0, 60, 75),
+		on: "head",
+		bend: {
+			from: [right ? 190 : 150, 65],
+			to: [right ? 230 : 110, 3],
+			drive: right ? "earR" : "earL",
+			gain: right ? 0.8 : -0.8,
+			k: 190,
+			z: 0.26,
+		},
+	});
+	const base = pack({
+		left: ear(false),
+		right: ear(true),
+		"eye0:poke": at(136, 94, 24, 14),
+		"eye1:poke": at(180, 94, 24, 14),
+	});
+	const face = { ...base, order: ["left", "right", ...base.order] };
+
+	// 以耳根、耳尖连线为基准，量中点偏离直线多远；整只耳朵转动不算弯曲。
+	function ears(p: Puppet) {
+		const tips: Point[] = [];
+		let bend = 0;
+		paintScene(p, (id, warp) => {
+			if (id !== "left" && id !== "right") return;
+			const axis = p.pack.parts[id]?.bend;
+			if (!axis) throw new Error(id);
+			const { from, to } = axis;
+			const a = warp(...from);
+			const b = warp(...to);
+			const m = warp((from[0] + to[0]) / 2, (from[1] + to[1]) / 2);
+			tips.push(b);
+			bend = Math.max(
+				bend,
+				Math.hypot(m[0] - (a[0] + b[0]) / 2, m[1] - (a[1] + b[1]) / 2),
+			);
+		});
+		expect(tips).toHaveLength(2);
+		return { tips, bend };
+	}
+
+	const frame = 1000 / 60;
+	function clickFrom(action: CharacterAction) {
+		const p = new Puppet(face, 1);
+		p.go(action);
+		p.run(4000);
+		p.go("poke");
+		return p;
+	}
+	function switchFrame(p: Puppet, next: CharacterAction) {
+		const before = ears(p).tips;
+		p.go(next);
+		p.run(frame);
+		for (const [i, [x, y]] of ears(p).tips.entries()) {
+			const prev = before[i];
+			if (!prev) throw new Error("缺少切换前的耳尖");
+			const [x0, y0] = prev;
+			expect(Math.hypot(x - x0, y - y0)).toBeLessThan(3);
+		}
+	}
+
+	it.each(["run", "done", "sleep", "err"] as const)(
+		"笑到一半被 %s 打断时，耳尖不跳回摆动中的位置",
+		(next) => {
+			const p = clickFrom("sleep");
+			p.run(450);
+			expect(p.eye).toBe("poke");
+			switchFrame(p, next);
+			p.run(900);
+			if (next === "err") expect(ears(p).bend).toBeGreaterThan(2);
+		},
+	);
+
+	it.each(["idle", "run", "sleep"] as const)(
+		"从 %s 被点到笑完，耳朵保持三角形，交还时不跳帧",
+		(action) => {
+			const p = clickFrom(action);
+			let smiles = 0;
+			for (let i = 0; i < 66; i++) {
+				p.run(frame);
+				if (p.eye !== "poke") continue;
+				smiles++;
+				const { tips, bend } = ears(p);
+				expect(bend).toBeLessThan(1);
+				const [left, right] = tips;
+				if (!left || !right) throw new Error("缺少耳尖");
+				expect(right[0] - left[0]).toBeGreaterThan(110);
+			}
+			expect(smiles).toBeGreaterThan(20);
+			switchFrame(p, action === "sleep" ? "idle" : action);
+		},
+	);
+
+	it("六连点和收尾时再点，耳尖不跳，笑眼重新出现时仍不弯", () => {
+		const p = clickFrom("sleep");
+		// 轻惊时头和耳朵正在一起抬起。第二次点击应被忽略，相邻两帧都要和单击完全相同。
+		const single = clickFrom("sleep");
+		p.run(100);
+		single.run(100);
+		expect(ears(p)).toEqual(ears(single));
+		p.go("poke");
+		p.run(frame);
+		single.run(frame);
+		expect(ears(p)).toEqual(ears(single));
+		for (const elapsed of [150, 125, 200, 300, 625]) {
+			p.run(elapsed);
+			switchFrame(p, "poke");
+			if (p.eye === "poke") expect(ears(p).bend).toBeLessThan(1);
+		}
+		p.run(400);
+		expect(p.eye).toBe("poke");
+		expect(ears(p).bend).toBeLessThan(1);
+	});
+
+	it("减少动态效果仍停在笑眼姿势，耳朵沿用原来的静态收耳", () => {
+		const still = Puppet.still(face, "poke");
+		expect(still.eye).toBe("poke");
+		expect(still.value("earL")).toBeLessThan(-10);
+		expect(still.value("earR")).toBeLessThan(-10);
+		expect(ears(still).bend).toBeGreaterThan(1);
+	});
+
+	it("旧挤眼仍收耳，其他动作不因配了笑眼而改变耳朵", () => {
+		const old = pack({ "eye0:poke": at(136, 94, 24, 14) });
+		const wince = wish("poke", 100, 100, 1, true, old.parts);
+		expect(wince.earL).toBeLessThan(-10);
+		expect(wince.earR).toBeLessThan(-10);
+		for (const action of ACTIONS) {
+			if (action === "poke") continue;
+			const a = wish(action, 500, 500, 1, true, face.parts);
+			const b = wish(action, 500, 500, 1, true, old.parts);
+			expect([a.earL, a.earR], action).toEqual([b.earL, b.earR]);
+		}
+	});
+});
+
 describe("打盹和闭眼", () => {
 	it("睡着时下巴仍在领口附近，整段呼吸都不遮住上身", () => {
 		const p = new Puppet(pack(), 1);

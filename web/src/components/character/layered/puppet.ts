@@ -127,6 +127,12 @@ export class Puppet {
 	private since = 0;
 	/** 主动闭眼的进度，和自然眨眼分开，动作中途被打断也能从原处睁开。 */
 	private closure = 0;
+	/** 只在动态笑眼反应中整耳外转；被打断时仍从当前进度渐退。 */
+	private turnEars = false;
+	private earProgress = 0;
+	get earHold(): number {
+		return ease(this.earProgress);
+	}
 
 	constructor(pack: LayeredPack, seed: number) {
 		this.pack = pack;
@@ -156,7 +162,7 @@ export class Puppet {
 	/** 某个动作停住不动的样子。 */
 	static still(pack: LayeredPack, action: CharacterAction, seed = 1): Puppet {
 		const made = new Puppet(pack, seed);
-		made.go(action);
+		made.go(action, true);
 		made.run(HOLD[action] ?? HOLD.run ?? 0);
 		// 不停在眨眼的半道上；闲着时看前方
 		made.springs.lids.x = made.eye === "closed" ? 0 : 1;
@@ -164,12 +170,9 @@ export class Puppet {
 		return made;
 	}
 
-	go(action: CharacterAction): void {
-		if (
-			action === "poke" &&
-			this.action === "poke" &&
-			smilesOnPoke(this.pack.parts)
-		) {
+	go(action: CharacterAction, still = false): void {
+		const smile = action === "poke" && smilesOnPoke(this.pack.parts);
+		if (smile && this.action === "poke") {
 			// 快速连点也要播完起手，已经笑起来就从笑眼接着播。
 			if (this.elapsed < 230) return;
 			if (this.eye === "poke") {
@@ -177,6 +180,7 @@ export class Puppet {
 				return;
 			}
 		}
+		this.turnEars = smile && !still;
 		this.action = action;
 		this.since = this.time;
 	}
@@ -243,6 +247,15 @@ export class Puppet {
 			this.closure = Math.max(0, this.closure - STEP / 0.14);
 		}
 		if (this.closure) to.lids = Math.min(to.lids, 1 - ease(this.closure));
+
+		// 弹簧在背后继续跟随轻微外张的目标，松开时不会弹回原来的大幅收耳。
+		if (this.turnEars)
+			to.earL = to.earR = 2.5 * (1 - ease(this.elapsed / 1100));
+		if (this.turnEars && this.elapsed < 690) {
+			this.earProgress = Math.min(1, this.earProgress + STEP / 0.225);
+		} else if (this.earProgress) {
+			this.earProgress = Math.max(0, this.earProgress - STEP / 0.41);
+		}
 
 		const s = this.springs;
 		const turnWas = s.headR.x + s.lean.x;
