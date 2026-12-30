@@ -125,6 +125,8 @@ export class Puppet {
 	/** 正在做什么。 */
 	action: CharacterAction = "idle";
 	private since = 0;
+	/** 主动闭眼的进度，和自然眨眼分开，动作中途被打断也能从原处睁开。 */
+	private closure = 0;
 
 	constructor(pack: LayeredPack, seed: number) {
 		this.pack = pack;
@@ -157,7 +159,7 @@ export class Puppet {
 		made.go(action);
 		made.run(HOLD[action] ?? HOLD.run ?? 0);
 		// 不停在眨眼的半道上；闲着时看前方
-		made.springs.lids.x = 1;
+		made.springs.lids.x = made.eye === "closed" ? 0 : 1;
 		if (action === "idle") made.springs.lookX.x = made.springs.lookY.x = 0;
 		return made;
 	}
@@ -197,7 +199,7 @@ export class Puppet {
 		const { lids, earL, earR, headR, lookX } = this.springs;
 		return (
 			(this.action !== "idle" && this.action !== "sleep") ||
-			lids.x < 0.98 ||
+			(lids.x < 0.98 && this.closure < 1) ||
 			Math.abs(earL.v) + Math.abs(earR.v) > 8 ||
 			Math.abs(headR.v) > 12 ||
 			Math.abs(lookX.v) > 1.5 ||
@@ -235,6 +237,12 @@ export class Puppet {
 			to.pitch = toward(to.pitch, look.y * 0.8);
 		}
 		to.jump = Math.max(to.jump, -this.hem);
+		if (to.eye === "closed") {
+			this.closure = Math.min(1, this.closure + STEP / 0.15);
+		} else if (this.closure) {
+			this.closure = Math.max(0, this.closure - STEP / 0.14);
+		}
+		if (this.closure) to.lids = Math.min(to.lids, 1 - ease(this.closure));
 
 		const s = this.springs;
 		const turnWas = s.headR.x + s.lean.x;
