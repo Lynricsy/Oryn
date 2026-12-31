@@ -81,7 +81,7 @@ import {
 	RailTile,
 	railStateOf,
 } from "../rail/parts";
-import { RailLayer } from "../rail/Rail";
+import { RailLayer } from "../rail/RailLayer";
 import { ThreadFace, useThreadFace } from "../rail/thread-face";
 import { usePendingResizeCount } from "../thread/OrbResize";
 import { Foldable } from "../transcript/Foldable";

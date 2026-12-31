@@ -241,8 +241,8 @@ interface Screen {
 
 /** 关掉宽屏线程页默认展开的右面板。 */
 async function closePanel(page: Page) {
-	const toggle = page.getByRole("button", { name: "信息面板", exact: true });
-	if ((await toggle.getAttribute("aria-pressed")) === "true") {
+	const toggle = page.getByTestId("rail-collapse");
+	if (await toggle.isVisible()) {
 		await toggle.click();
 		await settle(page, 500);
 	}
@@ -1113,7 +1113,7 @@ async function openPanel(
 	}
 	const btn = page.locator(`[data-panel-tab=${tab}]`);
 	if (!(await btn.isVisible().catch(() => false)))
-		await page.getByRole("button", { name: "信息面板", exact: true }).click();
+		await page.getByTestId("rail-toggle").click();
 	await btn.waitFor({ timeout: 10_000 });
 	if ((await btn.getAttribute("aria-selected")) !== "true") await btn.click();
 	await page.waitForTimeout(400);

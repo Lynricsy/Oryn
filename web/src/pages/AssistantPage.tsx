@@ -48,7 +48,7 @@ import { useComputerView } from "../components/assistant/computer-view";
 import { useConversationActions } from "../components/assistant/conversation-actions";
 import { NotFoundPage } from "../components/layout/NotFoundPage";
 import { PageHeader } from "../components/layout/PageHeader";
-import { RailToggle } from "../components/rail/RailToggle";
+import { RailToggle, TOGGLE_FLAT } from "../components/rail/RailToggle";
 import { useRailFocus } from "../components/rail/use-rail-focus";
 import { CoordinatorHeader } from "../components/thread/CoordinatorHeader";
 import { COMPACT_HEADER_VEIL } from "../components/thread/ThreadHeader";
@@ -257,14 +257,13 @@ function AssistantHeader({
 						)}
 					/>
 					{side && !(side.open && wide) && (
-						<div className="glass ml-1 flex h-10 items-center rounded-full px-0.5">
-							<RailToggle
-								open={side.open}
-								waiting={side.waiting}
-								onToggle={() => side.toggle()}
-								className="relative inline-grid h-9 w-11 place-items-center rounded-full text-fg transition-colors duration-150 hover:bg-hover"
-							/>
-						</div>
+						<RailToggle
+							open={side.open}
+							waiting={side.waiting}
+							onToggle={() => side.toggle()}
+							className={TOGGLE_FLAT}
+							size={16}
+						/>
 					)}
 					{/* 对话框经 portal 渲染到 body，放在动作槽里只为就近持有状态 */}
 					{actions.dialogs}

@@ -18,7 +18,7 @@ import {
 	useSlotFrame,
 } from "../../lib/native-header";
 import type { ScreenHeaderLayout } from "../../pages/ThreadPage";
-import { RailToggle } from "../rail/RailToggle";
+import { RailToggle, TOGGLE_FLAT } from "../rail/RailToggle";
 import { CompactHeader } from "../thread/CompactHeader";
 import { CoordinatorHeader } from "../thread/CoordinatorHeader";
 import { Badge } from "../ui/data";
@@ -243,14 +243,13 @@ export function RoomHeader({
 							)}
 							items={[...actions.edit, actions.archive]}
 						/>
-						<div className="glass ml-1 flex h-10 items-center rounded-full px-0.5">
-							<RailToggle
-								open={false}
-								waiting={side.waiting}
-								onToggle={side.toggle}
-								className="relative inline-grid h-9 w-11 place-items-center rounded-full text-fg transition-colors duration-150 hover:bg-hover"
-							/>
-						</div>
+						<RailToggle
+							open={false}
+							waiting={side.waiting}
+							onToggle={side.toggle}
+							className={TOGGLE_FLAT}
+							size={16}
+						/>
 					</div>
 				)
 			}

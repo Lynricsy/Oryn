@@ -26,7 +26,7 @@ import { useIndex } from "../../state/stores";
 import { uiStore, useUi } from "../../state/ui";
 import { ThreadModelPicker } from "../composer/ThreadModelPicker";
 import { ChromeLead, ChromeTail } from "../layout/WindowControls";
-import { RailToggle } from "../rail/RailToggle";
+import { RailToggle, TOGGLE_FLOAT } from "../rail/RailToggle";
 import {
 	GLASS_PILL,
 	GLASS_PILL_BTN,
@@ -131,7 +131,8 @@ export function BotHeroHeader({
 }): ReactNode {
 	const { t } = useTranslation();
 	const bp = useBreakpoint();
-	const hero = HERO[bp === "expanded" ? "wide" : "compact"];
+	const wide = bp === "expanded";
+	const hero = HERO[wide ? "wide" : "compact"];
 	const safeTop = layout.safeTop ?? 0;
 	const sidebarCollapsed = useUi((s) => s.sidebarCollapsed);
 	const side = useContext(HeroSideContext);
@@ -139,7 +140,7 @@ export function BotHeroHeader({
 	const thread = useIndex((s) => s.threads[threadId]);
 	const { items, error } = useHeroMenu({ threadId, botId, available });
 	// 宽屏右侧栏开着时头像和名字都在那边，这里不再画一遍
-	const showHero = !(side?.open && bp === "expanded");
+	const showHero = !(side?.open && wide);
 	// 原生页头：只有本份在显示、壳收名字胶囊与工具胶囊时才登记（lib/native-header.ts）
 	const heroAvailable = useNativeHeroAvailable();
 	const heroOn = useContext(NativeHeaderContext) && heroAvailable;
@@ -402,7 +403,7 @@ export function BotHeroHeader({
 				</div>
 			)}
 			<div
-				className="absolute right-3 flex items-center"
+				className={`absolute flex items-center ${wide ? "right-2 gap-1" : "right-3"}`}
 				style={{ top: safeTop + 8 }}
 			>
 				{side && showHero && (
@@ -410,14 +411,17 @@ export function BotHeroHeader({
 						ref={toolsRef}
 						data-native-slot={heroOn ? "tools" : undefined}
 						aria-hidden={native || undefined}
-						className={`${native ? "opacity-0" : "glass"} ${GLASS_PILL}`}
+						className={
+							wide ? "flex" : `${native ? "opacity-0" : "glass"} ${GLASS_PILL}`
+						}
 					>
 						<RailToggle
 							open={side.open}
 							waiting={side.waiting}
 							onToggle={() => side.toggle()}
 							tabIndex={native ? -1 : undefined}
-							className={GLASS_PILL_BTN}
+							className={wide ? TOGGLE_FLOAT : GLASS_PILL_BTN}
+							size={wide ? 16 : 20}
 						/>
 					</div>
 				)}
