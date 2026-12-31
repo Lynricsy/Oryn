@@ -2148,9 +2148,10 @@ function InfoDetails({
 						onClick={() => uiStore.getState().open({ kind: "report", report })}
 					/>
 				))}
-				<LinkedReposSection threadId={threadId} />
 				<CapabilitiesRow threadId={threadId} />
 				{orb && <ConfigCopiesRow threadId={threadId} />}
+				{/* 只有一个仓库时占满一行，放最后才不把两列隔断 */}
+				<LinkedReposSection threadId={threadId} />
 			</InfoCells>
 		</>
 	);
