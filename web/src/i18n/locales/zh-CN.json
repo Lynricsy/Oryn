@@ -3071,7 +3071,6 @@
 		"warnings": "配置警告",
 		"authRequired": "需要授权",
 		"refresh": "刷新",
-		"empty": "没有可显示的扩展",
 		"summary": "技能 {{skills}} · MCP {{connected}}/{{total}}",
 		"warningCount_one": "{{count}} 条警告",
 		"warningCount_other": "{{count}} 条警告"

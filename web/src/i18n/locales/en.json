@@ -3071,7 +3071,6 @@
 		"warnings": "Config warnings",
 		"authRequired": "Auth required",
 		"refresh": "Refresh",
-		"empty": "Nothing to show",
 		"summary": "Skills {{skills}} · MCP {{connected}}/{{total}}",
 		"warningCount_one": "{{count}} warning",
 		"warningCount_other": "{{count}} warnings"
