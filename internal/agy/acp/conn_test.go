@@ -75,6 +75,25 @@ func pipeConn(t *testing.T, h Handler, maxFrame int) (*Conn, *peer) {
 	return c, &peer{t: t, in: bufio.NewReader(agentR), out: agentW}
 }
 
+func TestCapabilitiesFromHandshake(t *testing.T) {
+	t.Parallel()
+	c, p := pipeConn(t, &recorder{}, MaxFrame)
+	require.Zero(t, c.Capabilities(), "握手前什么都不支持")
+	handshake := func(reply string) error {
+		errc := make(chan error, 1)
+		go func() {
+			_, err := c.Initialize(context.Background(), InitializeRequest{})
+			errc <- err
+		}()
+		p.send(`{"jsonrpc":"2.0","id":` + string(p.read().ID) + `,` + reply + `}`)
+		return <-errc
+	}
+	require.Error(t, handshake(`"error":{"code":-32603,"message":"boom"}`))
+	require.Zero(t, c.Capabilities(), "握手失败不记能力")
+	require.NoError(t, handshake(`"result":{"protocolVersion":1,"agentCapabilities":{"promptCapabilities":{"image":true,"audio":true,"embeddedContext":true}}}`))
+	require.Equal(t, PromptCapabilities{Image: true, Audio: true, EmbeddedContext: true}, c.Capabilities().PromptCapabilities)
+}
+
 func TestOutOfOrderResponses(t *testing.T) {
 	t.Parallel()
 	c, p := pipeConn(t, &recorder{}, MaxFrame)

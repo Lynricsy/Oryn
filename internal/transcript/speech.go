@@ -10,9 +10,19 @@ const (
 	ToolHealthCard = "health_card"
 )
 
-// IsViewTool 报告 name 是否为视图工具（含健康卡片）。
+// 制作角色的两张卡片：开工、改一处。
+const (
+	ToolMakeCharacter   = "make_character"
+	ToolChangeCharacter = "change_character"
+)
+
+// IsViewTool 报告 name 是否为视图工具（含健康卡片与制作角色的卡片）。
 func IsViewTool(name string) bool {
-	return name == ToolRenderUI || name == ToolRenderHTML || name == ToolHealthCard
+	switch name {
+	case ToolRenderUI, ToolRenderHTML, ToolHealthCard, ToolMakeCharacter, ToolChangeCharacter:
+		return true
+	}
+	return false
 }
 
 // IsSpeechTool 报告 name 的调用在主线上是否是一次对主人的投递（tell_owner 或视图）。

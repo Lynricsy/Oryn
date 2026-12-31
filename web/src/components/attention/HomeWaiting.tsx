@@ -16,17 +16,21 @@ import {
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import type { Thread } from "../../api/client";
-import type { AttentionQuickAnswer } from "../../lib/attention";
+import {
+	type AttentionQuickAnswer,
+	waitingAnswerOf,
+} from "../../lib/attention";
 import { useSharedClock } from "../../lib/clock";
 import { isDesktopAsk } from "../../lib/desktop-ask";
 import { formatRelative } from "../../lib/format";
+import { gateTitleLine } from "../../lib/gate-card";
 import {
 	inboxStateOf,
 	type WaitingEntry,
 	waitingEntryHref,
 } from "../../lib/inbox";
 import { plainSnippet } from "../../lib/plain-snippet";
-import { threadFailureText } from "../../lib/thread-failure";
+import { threadFailure } from "../../lib/thread-failure";
 import { parseTitleCard } from "../../lib/title";
 import { useIndex } from "../../state/stores";
 import { useBotName } from "../assistant/bot-name";
@@ -43,7 +47,7 @@ import {
 	useWaitingQueue,
 } from "./QuickAnswerOverlay";
 import { Waited } from "./Waited";
-import { waitingActionKey } from "./WaitingCard";
+import { waitingActionKey, waitingObject } from "./WaitingCard";
 
 const MAX = 3;
 const SETTLE_MS = 450;
@@ -141,7 +145,7 @@ export function HomeWaiting(): ReactNode {
 					to="/inbox"
 					className="tap self-center rounded-sm px-2 py-1 text-accent-ink text-sm"
 				>
-					{t("attention.home.all", { count: total })}
+					{t("attention.home.all")}
 				</Link>
 			)}
 		</section>
@@ -182,11 +186,18 @@ function Entry({
 	const quick = quickOf(entry)?.quick;
 	const { card } = entry;
 	const botName = useBotName(card?.botId ?? "", card !== undefined);
+	const mode = card && waitingAnswerOf(card);
 	const raw =
+		// 确认卡按卡面写，和右侧栏同一句，不用帧里的英文标题与说明
+		(card && mode?.kind === "confirm" && waitingObject(card, mode, t)) ||
 		approvalLine(quick?.question, entry.input?.body, t) ||
 		quick?.question ||
 		entry.input?.body ||
-		(card ? [card.title, card.summary].filter(Boolean).join("\n") : "");
+		(card
+			? [gateTitleLine(card.title, t) ?? card.title, card.summary]
+					.filter(Boolean)
+					.join("\n")
+			: "");
 	// 审批的命令逐字显示；提问去掉排版符号
 	const text = quick?.markdown ? plainSnippet(raw).text : raw;
 	return (
@@ -241,7 +252,7 @@ function Failed({ thread, now }: { thread: Thread; now: number }): ReactNode {
 			}
 		>
 			<p className="m-0 line-clamp-2 break-words text-err text-sm leading-snug">
-				{threadFailureText(t, thread.error) || t("inbox.sections.stopped")}
+				{threadFailure(t, thread) || t("inbox.sections.stopped")}
 			</p>
 			<Link to={`/t/${thread.id}`} className={GO}>
 				{t("attention.handle")}

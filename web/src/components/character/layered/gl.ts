@@ -4,6 +4,7 @@
  */
 import { STAGE } from "../format";
 import { type LayeredPack, VIEW } from "./format";
+import { LIP_PART, type Lips } from "./lips";
 import type { Images } from "./load";
 import { meshOf, type Paint, partOf } from "./scene";
 
@@ -43,6 +44,8 @@ export class GlSurface {
 		HTMLImageElement,
 		{ texture: WebGLTexture; users: number }
 	>();
+	/** 唇线的贴图：谁要画就换成谁的。 */
+	private mouth: { texture: WebGLTexture; of: Lips; drawn: number } | undefined;
 	private readonly meshes = new Map<
 		string,
 		{ index: WebGLBuffer; count: number; data: Float32Array }
@@ -100,33 +103,35 @@ export class GlSurface {
 	/** 把图片送上显卡；同一张只送一次，都不用了才删。 */
 	keep(images: Images): void {
 		if (this.lost) return;
-		const { gl } = this;
 		for (const image of images.values()) {
 			const known = this.textures.get(image);
 			if (known) {
 				known.users++;
 				continue;
 			}
-			const texture = gl.createTexture();
-			gl.bindTexture(gl.TEXTURE_2D, texture);
-			gl.texImage2D(
-				gl.TEXTURE_2D,
-				0,
-				gl.RGBA,
-				gl.RGBA,
-				gl.UNSIGNED_BYTE,
-				image,
-			);
-			gl.generateMipmap(gl.TEXTURE_2D);
-			gl.texParameteri(
-				gl.TEXTURE_2D,
-				gl.TEXTURE_MIN_FILTER,
-				gl.LINEAR_MIPMAP_LINEAR,
-			);
-			gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-			gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+			const texture = this.newTexture();
+			this.fill(image);
 			this.textures.set(image, { texture, users: 1 });
 		}
+	}
+	private newTexture(): WebGLTexture {
+		const { gl } = this;
+		const texture = gl.createTexture();
+		gl.bindTexture(gl.TEXTURE_2D, texture);
+		gl.texParameteri(
+			gl.TEXTURE_2D,
+			gl.TEXTURE_MIN_FILTER,
+			gl.LINEAR_MIPMAP_LINEAR,
+		);
+		gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+		gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+		return texture;
+	}
+	/** 把图片放进现在绑着的贴图。 */
+	private fill(image: HTMLImageElement | HTMLCanvasElement): void {
+		const { gl } = this;
+		gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
+		gl.generateMipmap(gl.TEXTURE_2D);
 	}
 	drop(images: Images): void {
 		for (const image of images.values()) {
@@ -151,9 +156,9 @@ export class GlSurface {
 		gl.viewport(0, canvas.height - height, width, height);
 		gl.clearColor(0, 0, 0, 0);
 		gl.clear(gl.COLOR_BUFFER_BIT);
-		scene((id, warp, { alpha = 1, free = false, within } = {}) => {
-			const part = partOf(pack, id);
-			const texture = this.textureOf(images, id);
+		scene((id, warp, { alpha = 1, free = false, within, lips } = {}) => {
+			const part = lips ? LIP_PART : partOf(pack, id);
+			const texture = lips ? this.lipsOf(lips) : this.textureOf(images, id);
 			if (!part || !texture || alpha < 0.01) return;
 			const [cols, rows] = meshOf(part);
 			const { index, count, data } = this.mesh(cols, rows);
@@ -187,6 +192,17 @@ export class GlSurface {
 		});
 		target.clearRect(0, 0, width, height);
 		target.drawImage(canvas, 0, 0, width, height, 0, 0, width, height);
+	}
+
+	private lipsOf(lips: Lips): WebGLTexture {
+		const drawn = lips.refresh();
+		const { mouth } = this;
+		if (mouth?.of === lips && mouth.drawn === drawn) return mouth.texture;
+		const texture = mouth?.texture ?? this.newTexture();
+		this.gl.bindTexture(this.gl.TEXTURE_2D, texture);
+		this.fill(lips.canvas);
+		this.mouth = { texture, of: lips, drawn };
+		return texture;
 	}
 
 	private textureOf(images: Images, id: string): WebGLTexture | null {

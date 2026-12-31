@@ -48,15 +48,17 @@ type UsageQuery struct {
 
 // uacc 是一个分组的累加量（和 + 计数，折叠精确）。
 type uacc struct {
-	requests, requestErrors, in, out, cacheR, cacheW int64
-	cost, subCost                                    float64
-	ttftSum, ttftN, timedOut, durMs                  int64
-	toolCalls, toolErrors, turns                     int64
+	requests, requestErrors, unknownCostErrors int64
+	in, out, cacheR, cacheW                    int64
+	cost, subCost                              float64
+	ttftSum, ttftN, timedOut, durMs            int64
+	toolCalls, toolErrors, turns               int64
 }
 
 func (a *uacc) add(b *uacc) {
 	a.requests = satAdd(a.requests, b.requests)
 	a.requestErrors = satAdd(a.requestErrors, b.requestErrors)
+	a.unknownCostErrors = satAdd(a.unknownCostErrors, b.unknownCostErrors)
 	a.in = satAdd(a.in, b.in)
 	a.out = satAdd(a.out, b.out)
 	a.cacheR = satAdd(a.cacheR, b.cacheR)
@@ -94,8 +96,9 @@ func finite(v float64) float64 {
 
 func (a *uacc) addRow(r db.StatsUsageAggRow) {
 	a.add(&uacc{
-		requests: r.Requests, requestErrors: r.RequestErrors, in: r.InputTokens, out: r.OutputTokens,
-		cacheR: r.CacheReadTokens, cacheW: r.CacheWriteTokens, cost: r.CostUsd, subCost: r.SubagentCostUsd,
+		requests: r.Requests, requestErrors: r.RequestErrors, unknownCostErrors: r.UnknownCostErrors,
+		in: r.InputTokens, out: r.OutputTokens, cacheR: r.CacheReadTokens, cacheW: r.CacheWriteTokens,
+		cost: r.CostUsd, subCost: r.SubagentCostUsd,
 		ttftSum: r.TtftSumMs, ttftN: r.TtftN, timedOut: r.TimedOutputTokens, durMs: r.DurationMs,
 	})
 }
@@ -116,6 +119,9 @@ func (a *uacc) stat(key string) apigen.UsageStat {
 		Key: key, Requests: a.requests, RequestErrors: a.requestErrors, InputTokens: a.in, OutputTokens: a.out,
 		CacheReadTokens: a.cacheR, CacheWriteTokens: a.cacheW, CostUsd: finite(a.cost),
 		ToolCalls: a.toolCalls, ToolErrors: a.toolErrors, Turns: a.turns,
+	}
+	if a.unknownCostErrors > 0 {
+		s.UnknownCostErrors = new(a.unknownCostErrors)
 	}
 	sub := finite(a.subCost)
 	s.SubagentCostUsd = &sub
@@ -372,7 +378,8 @@ func Usage(ctx context.Context, q *db.Queries, uq UsageQuery) (apigen.UsageStats
 		out.Groups = append(out.Groups, out.Total)
 	}
 	if dim == GroupModel {
-		var tokens, requests int64
+		var tokens int64
+		requests := total.unknownCostErrors
 		for _, g := range ranked {
 			if g.total.cost != 0 {
 				continue

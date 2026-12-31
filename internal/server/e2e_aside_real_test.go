@@ -129,6 +129,22 @@ func TestE2EAsideRealOmp(t *testing.T) {
 		assert.Equal(t, 1, r.seen(name))
 	})
 
+	t.Run("自闭合块只转交一次原话，卡片不露出标记", func(t *testing.T) {
+		main := r.owner()
+		r.running(main)
+		text, name := r.aside("<inject/>已转告")
+		r.running(name)
+		close(r.llm.gate(name))
+		a := r.asideOf(text, "sent")
+		assert.Equal(t, text, a.Request)
+		assert.NotContains(t, a.Answer, "inject")
+		close(r.llm.gate(main))
+		require.Eventually(t, func() bool { return r.seen(name) == 2 }, 30*time.Second, 10*time.Millisecond)
+		r.idle()
+		assert.Equal(t, 2, r.seen(name), "一次旁问、一次原话引导")
+		assert.NotContains(t, r.returned(), text)
+	})
+
 	t.Run("没答完主任务就结束：原话交给主任务", func(t *testing.T) {
 		main := r.owner()
 		r.running(main)
@@ -242,24 +258,23 @@ func TestE2EAsideRealOmp(t *testing.T) {
 		assert.Len(t, r.asides(), before)
 	})
 
-	t.Run("Core 不收（正在答旁路提问）：改成引导，主任务读到，只有一次", func(t *testing.T) {
+	t.Run("普通旁路提问未结束：工作旁问独立答完，不再引导主任务", func(t *testing.T) {
 		main := r.owner()
 		r.running(main)
 		question, busy := r.hold()
 		assert.Contains(t, r.keyed(map[string]any{"type": "btw", "question": question}), `"success":true`)
 		r.running(busy)
-		text, name := r.aside("行")
-		for _, a := range r.asides() {
-			assert.NotEqual(t, text, a.Question, "没有旁问过，不留卡片")
-		}
-		assert.Zero(t, r.seen(name))
-		time.Sleep(200 * time.Millisecond)
-		close(r.llm.gate(main))
+		text, name := r.aside("单独答复")
 		r.running(name)
 		close(r.llm.gate(name))
+		assert.Contains(t, r.asideOf(text, "none").Answer, "单独答复")
 		close(r.llm.gate(busy))
+		close(r.llm.gate(main))
 		r.idle()
 		assert.Equal(t, 1, r.seen(name))
+		assert.Equal(t, 1, r.seen(busy))
+		assert.Equal(t, 1, r.seen(main))
+		assert.NotContains(t, r.returned(), text)
 	})
 
 	// 主任务正好在这一刻结束：不论旁边答完还是转给主任务，都不退回、不丢

@@ -84,13 +84,7 @@ func (e *m48Env) setup(t *testing.T, coordDir string) {
 	row := e.threadRow(e.mainA)
 	require.NotNil(t, row.OrbID)
 	home := filepath.Join(coordDir, "homes", *row.OrbID)
-	require.Eventually(t, func() bool {
-		fi, err := os.Stat(home)
-		return err == nil && fi.IsDir()
-	}, 60*time.Second, 50*time.Millisecond, "协调 orb 的 HOME 出现")
-	e.marks = filepath.Join(home, ".m48-marks")
-	require.NoError(t, os.Mkdir(e.marks, 0o777))
-	require.NoError(t, os.Chmod(e.marks, 0o777))
+	e.marks = coordScratch(t, home, ".m48-marks")
 
 	e.botB, e.mainB = e.createBot(t, "侦察兵")
 	var b apigen.Bot

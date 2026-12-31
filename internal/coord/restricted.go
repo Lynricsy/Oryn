@@ -47,7 +47,7 @@ var restrictedMainTools = map[string]bool{
 // mainRestrictedNote 接在受限主线的系统提示词末尾。
 const mainRestrictedNote = `## Limited turn
 
-This episode handles content that came from outside: findings from web pages, mail or calendar, or results of runs started by an inbound webhook. Only read tools and tell_owner are available: you cannot start threads, send messages, use the computer, browse or change anything. Tell the owner what you found with tell_owner, or say nothing if it is not worth their attention. If they want action they will reply, and the full tools return with their next message.`
+This episode handles content that came from outside: findings from web pages, mail or calendar, or results of runs started by an inbound webhook or by a GitHub event from someone without write access. Only read tools and tell_owner are available: you cannot start threads, send messages, use the computer, browse or change anything. Tell the owner what you found with tell_owner, or say nothing if it is not worth their attention. If they want action they will reply, and the full tools return with their next message.`
 
 // mainRestrict 是一条主线受限一段的状态（s.mu 保护）：want 为真时主线下一次启动取受限的 Profile；inflight 是已投出、回合
 // 还没结束的受限投递（键 = 标签去掉前缀）。每个 Bot 一份（M44）。
@@ -77,13 +77,45 @@ func (s *Service) mainRestricted(threadID string) bool {
 	return bm != nil && (bm.restrict.want || len(bm.restrict.inflight) > 0)
 }
 
-// mainBusyRestricted 报告主线 threadID 是否要跑或正在跑受限的一段（不是主线时为假）。
-func (s *Service) mainBusyRestricted(ctx context.Context, threadID string) bool {
-	if s.mainRestricted(threadID) {
-		return true
+// beginOwnerDelivery 与 sendRestricted 在同一把锁下争取下一次启动的模式。只登记，不持锁读库、投递或等应答。
+// 交接结束后，发送队列里还没读到的消息接替占位。非主线不切换变体。
+func (s *Service) beginOwnerDelivery(ctx context.Context, threadID string) (*botMain, bool) {
+	s.mu.Lock()
+	bm := s.mainOfLocked(threadID)
+	s.mu.Unlock()
+	if bm == nil {
+		return nil, true
 	}
+	bm.sendMu.Lock()
+	bm.ownerHandoffs++
+	bm.sendMu.Unlock()
+	restricted := s.mainRestricted(threadID)
 	v, known := s.th.AgentVariant(ctx, threadID)
-	return known && v == research.VariantMainRestricted
+	switch {
+	case !known && !s.th.AgentCold(ctx, threadID):
+		// 消息还没交给 Deliver，启动守护看不见它。断流或启动失败后不能只靠轮询等下一条消息。
+		s.th.WakeForDelivery(ctx, threadID)
+	case restricted:
+		// 正在切换或处理受限收件，不能抢在它前面投递。
+	case known && v == research.VariantMainRestricted:
+		s.th.RefreshAgentTo(ctx, threadID, "")
+	default:
+		return bm, true
+	}
+	bm.endOwnerDelivery()
+	select {
+	case s.ownerBlocked <- struct{}{}:
+	default:
+	}
+	return nil, false
+}
+
+func (bm *botMain) endOwnerDelivery() {
+	if bm != nil {
+		bm.sendMu.Lock()
+		bm.ownerHandoffs--
+		bm.sendMu.Unlock()
+	}
 }
 
 // restrictProfile 把主线的完整 Profile 收窄成受限的一段：只留放行表里的工具，不联网、没有 MCP 凭据。withRecap 为真（有
@@ -225,6 +257,11 @@ func (s *Service) markInbox(ctx context.Context, rows []db.AssistantInbox) {
 // 启动取到的都是受限 Profile），再看 orbd 报回的变体：不是 main_restricted 就让主线在静止后重启、排一次重查，本次不投。
 // 调用方持 bm.sendMu、不持 s.mu。
 func (s *Service) sendRestricted(ctx context.Context, bm *botMain, mainID string, rows []db.AssistantInbox, text string) bool {
+	// Deliver 返回时可能只是排队，甚至上一次 orynd 退出前就已排好。不能让尚未写出的消息跟着冷启动切到受限变体。
+	if bm.ownerHandoffs > 0 || s.th.HasPendingKept(ctx, mainID) {
+		s.retryModeLater(bm)
+		return false
+	}
 	key := ids.New("inr")
 	rowIDs := make([]string, len(rows))
 	for i, r := range rows {

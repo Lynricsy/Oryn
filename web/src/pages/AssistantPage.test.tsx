@@ -39,6 +39,10 @@ import {
 	resetComposerDrafts,
 } from "../state/composer-drafts";
 import { clearKeptDrafts } from "../state/kept-drafts";
+import {
+	type AppNotification,
+	notificationsStore,
+} from "../state/notifications";
 import { getThreadStore, indexStore, type ThreadStore } from "../state/stores";
 import { loadSideColumns, uiStore } from "../state/ui";
 import { answerConfirm } from "../test/confirm";
@@ -653,6 +657,71 @@ describe("AssistantPage：主线（M19）", () => {
 			expect(within(dialog).queryByText(second.title)).toBeNull(),
 		);
 		expect(within(dialog).getByText(first.title)).toBeVisible();
+	});
+});
+
+/** 这条线程来提问，返回这一下有没有弹提示。 */
+function asks(threadId: string): boolean {
+	const s = notificationsStore.getState;
+	const id = `ntf_${s().items.length}_${threadId}`;
+	act(() =>
+		s().onNotification({
+			id,
+			kind: "input",
+			threadId,
+			title: "要不要继续？",
+			body: "",
+			url: `/t/${threadId}`,
+			createdAt: Date.now(),
+			deliveries: [],
+		} as AppNotification),
+	);
+	const shown = s().toasts.some((n) => n.id === id);
+	act(() => s().dismissToast(id));
+	return shown;
+}
+
+describe("AssistantPage：侧栏里点开的线程来提问", () => {
+	const open = async () => {
+		const row = await waitFor(() => {
+			const el = document.querySelector<HTMLElement>("button[data-worker]");
+			if (!el) throw new Error("派出的线程还没到");
+			return el;
+		});
+		fireEvent.click(row);
+		await screen.findByTestId("worker-layer");
+		return row.dataset.worker as string;
+	};
+	const width = window.innerWidth;
+	afterEach(() => {
+		window.innerWidth = width;
+		notificationsStore.setState({ items: [], toasts: [], unread: 0 });
+	});
+
+	it("看得见时不弹提示，收起侧栏后要弹，再展开又不弹", async () => {
+		window.innerWidth = 1440;
+		mount("/assistant/b/bot_primary");
+		const id = await open();
+		expect(asks(id)).toBe(false);
+		act(() => uiStore.getState().setBotSide(false));
+		expect(screen.getByTestId("worker-layer")).not.toBeVisible();
+		expect(asks(id)).toBe(true);
+		act(() => uiStore.getState().setBotSide(true));
+		expect(screen.getByTestId("worker-layer")).toBeVisible();
+		expect(asks(id)).toBe(false);
+	});
+
+	it("手机上回到对话后要弹", async () => {
+		window.innerWidth = 390;
+		mount("/assistant/b/bot_primary");
+		await screen.findByTestId("screen");
+		fireEvent.click(await screen.findByTestId("rail-toggle"));
+		const id = await open();
+		expect(asks(id)).toBe(false);
+		fireEvent.click(screen.getByTestId("rail-back"));
+		fireEvent.click(await screen.findByTestId("rail-to-chat"));
+		expect(screen.getByTestId("assistant-chat")).not.toHaveAttribute("inert");
+		expect(asks(id)).toBe(true);
 	});
 });
 

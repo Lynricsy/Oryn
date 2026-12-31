@@ -29,7 +29,7 @@ import (
 // fakeomp 的回复以 `You said: <提示词原文>` 结尾，所以把想要的报告 ```json 块放进话题的 question 或对话消息里，它就是
 // 回复里最后一个围栏块。研究任务的提示词头行 `[Oryn research task · …]` 含 "ask"（task），fakeomp 会先发一个 select
 // 并等作答：answerResearcherAsks 替主人答掉。协调宿主里 agent 的环境从零构造、带不进 FAKEOMP_DUMP_DIR：转储写在
-// 协调 orb 的 HOME 下的 .fakeomp-dump/<线程 id>.json（每次启动覆盖，留下的是最近一次）。
+// 协调 orb 的 HOME 下的 .omp/logs/.fakeomp-dump/<线程 id>.json（每次启动覆盖，留下的是最近一次）。
 
 // m26MainModeRetry 与 coord 的 mainModeRetry 相同：等主线换成目标变体时的重查间隔。
 const m26MainModeRetry = 5 * time.Second
@@ -75,14 +75,7 @@ func newM26Stack(t *testing.T) *m26Coord {
 	row := s.threadRow(main.Thread.ID)
 	require.NotNil(t, row.OrbID)
 	home := filepath.Join(coordDir, "homes", *row.OrbID)
-	// HOME 由协调宿主建（属主是降权账号）：等它出现再在里面建转储目录，免得抢先建出 root 的父目录
-	require.Eventually(t, func() bool {
-		fi, err := os.Stat(home)
-		return err == nil && fi.IsDir()
-	}, 60*time.Second, 50*time.Millisecond, "协调 orb 的 HOME 出现")
-	dumps := filepath.Join(home, ".fakeomp-dump")
-	require.NoError(t, os.Mkdir(dumps, 0o777))
-	require.NoError(t, os.Chmod(dumps, 0o777))
+	dumps := coordScratch(t, home, ".fakeomp-dump")
 	s.answerResearcherAsks()
 	return &m26Coord{s: s, mainID: main.Thread.ID, dumps: dumps}
 }

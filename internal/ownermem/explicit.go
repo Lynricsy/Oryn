@@ -108,13 +108,37 @@ func (s *Service) Remember(ctx context.Context, threadID, content string, ownerQ
 // ownerQuoted 报告活动分支上主人亲手输入的消息里是否逐字出现 quote。只读结构求活动分支，再从最新的消息往前
 // 逐页读载荷，找到即停；最多读 readBudget 字节（更早的消息不再查，按未引用处理，进入待确认）。
 func (s *Service) ownerQuoted(ctx context.Context, t db.Thread, quote string) (bool, error) {
-	branch, err := s.branchHeads(ctx, t)
+	// 排除只阻止按来源自动写入。主人可以另行要求记住，但遗忘水位之前的原话不能再作为依据。
+	src, err := s.cfg.Q.GetOwnerMemorySource(ctx, t.ID)
+	if err != nil && !errors.Is(err, errNoRows) {
+		return false, err
+	}
+	p, err := readProgress(src.Progress)
+	if err != nil {
+		return false, err
+	}
+	if p.needsIDs() {
+		// 只有旧来源需要等门，拿到门后重读，不能覆盖并发遗忘或恢复。
+		if p, err = s.backfillOne(ctx, t.ID); err != nil {
+			return false, err
+		}
+	}
+	if p.Restore {
+		allowed, err := s.sourceAllowed(ctx, t)
+		if err != nil {
+			return false, err
+		}
+		if allowed {
+			p.applyRestore()
+		}
+	}
+	branch, err := s.branchHeads(ctx, t, p)
 	if err != nil {
 		return false, err
 	}
 	var seqs []int64
 	for _, e := range branch {
-		if e.Type == "message" {
+		if e.Type == "message" || e.Type == "custom_message" {
 			seqs = append(seqs, e.Seq)
 		}
 	}
@@ -128,8 +152,16 @@ func (s *Service) ownerQuoted(ctx context.Context, t db.Thread, quote string) (b
 		}
 		for _, e := range rows {
 			read += len(e.Payload)
-			m, ok := transcript.ParseMessage(transcript.Entry{Seq: e.Seq, File: e.File, EntryID: e.EntryID, Type: e.Type, Payload: e.Payload})
-			if ok && m.Role == "user" && !transcript.IsAutomatedUserText(m.Text) && strings.Contains(m.Text, quote) {
+			entry := transcript.Entry{Type: e.Type, Payload: e.Payload}
+			_, text, skill := transcript.OwnerSkill(entry)
+			if !skill {
+				m, ok := transcript.ParseMessage(entry)
+				if !ok || m.Role != "user" || m.Synthetic {
+					continue
+				}
+				text = transcript.OwnerMessageText(m.Text)
+			}
+			if transcript.ContainsOwnerQuote(text, quote) {
 				return true, nil
 			}
 		}

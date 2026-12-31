@@ -116,6 +116,33 @@ func TestAsideForwarded(t *testing.T) {
 	}
 }
 
+// 自闭合和空块转发原话，但走的是 btw-inject，不能认成同文的普通引导。
+func TestAsideVerbatim(t *testing.T) {
+	f, th, _ := asked(t)
+	f.aside(th, `"status":"running","answer":"","delivery":"sending","verbatim":true`)
+	f.frame(th, string(userStart(t, "为什么用 A")))
+	assert.Equal(t, "为什么用 A", f.wantAside(th, asideRunning, asideSending).Request)
+	f.aside(th, `"status":"complete","answer":"之前举例 <inject>换一个</inject>。<inject />已转告","delivery":"sent","verbatim":true,"injectedText":"为什么用 A"`)
+	got := f.wantAside(th, asideDone, asideSent)
+	assert.Equal(t, "之前举例 <inject>换一个</inject>。已转告", got.Answer)
+	assert.Equal(t, "为什么用 A", got.Request)
+	assert.Equal(t, sendAccepted+"+正文", f.sendState(th.id, asideKey))
+	f.frame(th, `{"type":"message_start","message":{"role":"custom","customType":"btw-inject","content":[{"type":"text","text":"为什么用 A"}]}}`)
+	assert.Equal(t, sendDone, f.sendState(th.id, asideKey))
+}
+
+// 主任务拒收的要求不能显示为已经转交；主人可以另行改为引导。
+func TestAsideInjectFailed(t *testing.T) {
+	f, th, _ := asked(t)
+	f.aside(th, `"status":"running","answer":"","delivery":"sending","injectedText":"为什么用 A","verbatim":true`)
+	f.aside(th, `"status":"complete","answer":"<inject/>已收到","delivery":"failed","injectedText":"为什么用 A","verbatim":true`)
+	got := f.wantAside(th, asideDone, asideNone)
+	assert.Equal(t, "已收到", got.Answer)
+	assert.Empty(t, got.Request)
+	assert.Equal(t, sendDone, f.sendState(th.id, asideKey))
+	assert.Empty(t, f.copies(th.id))
+}
+
 // Core 没法旁问（accepted:false、旧版不认识）：同一条改按引导发一次，换一个去重键；应答等引导的那次。
 func TestAsideRefusedSteers(t *testing.T) {
 	for _, known := range []bool{true, false} {
@@ -429,7 +456,8 @@ func (f *fixture) history(th *thread, a *agentConn, ok bool, records string, don
 }
 
 func turn(question, answer, status string, at int64) string {
-	return fmt.Sprintf(`{"id":"r","question":%q,"answer":%q,"status":%q,"createdAt":%d}`, question, answer, status, at)
+	b, _ := json.Marshal(map[string]any{"id": "r", "question": question, "answer": answer, "status": status, "createdAt": at})
+	return string(b)
 }
 
 func records(turns ...string) string { return `{"records":[` + strings.Join(turns, ",") + `]}` }
@@ -459,6 +487,10 @@ func TestAsideEndLost(t *testing.T) {
 		"答完，主任务还在跑": {records: complete, status: asideDone, handling: asideNone},
 		"整理后转了":     {records: forwarded, entry: inject, settled: true, status: asideDone, handling: asideSent},
 		"整理后没进主任务":  {records: forwarded, settled: true, status: asideDone, handling: asideReturned, returned: true},
+		"自闭合转原话":    {records: records(turn(q, "<inject/>好", "complete", now)), entry: `{"customType":"btw-inject","content":"为什么用 A"}`, settled: true, status: asideDone, handling: asideSent},
+		"旧版空块未转交":   {records: records(turn(q, "<inject> \n </inject>因为快", "complete", now)), settled: true, status: asideDone, handling: asideNone},
+		"流式时首块已转交":  {records: records(turn(q, "<inject>改用 B：\n\tx</inject>好<inject/>", "complete", now)), entry: inject, settled: true, status: asideDone, handling: asideSent},
+		"取最后完整块":    {records: records(turn(q, "示例 <inject>旧</inject><inject>改用 B：\r\n\t\u001b[31mx\u001b[0m</inject>后面提到 <inject>", "complete", now)), entry: inject, settled: true, status: asideDone, handling: asideSent},
 		"原话交给了主任务":  {records: cancelled, entry: "原话", settled: true, status: asideFailed, handling: asideOriginal},
 		"原话交给了主任务，只丢了交还那一帧": {before: `"status":"cancelled","answer":"因"`, records: cancelled, entry: "原话", settled: true, status: asideFailed, handling: asideOriginal},
 		"停止后没有交给谁":          {records: cancelled, settled: true, status: asideFailed, handling: asideReturned, returned: true},
@@ -517,6 +549,58 @@ func TestAsideEndLost(t *testing.T) {
 			})
 		}
 	}
+}
+
+// 历史记录里的 inject 只属于最后一轮追问。ready 表示这次自动转交失败，不能把记录中的块当作送达。
+func TestAsideRecoverInjectState(t *testing.T) {
+	for _, tc := range []struct {
+		name, first, followUp, state, handling, request string
+	}{
+		{"早先的自闭合没有投递证据", "<inject \n/>已转告", "", "ready", asideNone, ""},
+		{"追问空块已转交", "", "<inject>\t</inject>已转告", "sent", asideSent, "为什么用 A"},
+		{"追问转交失败", "", "<inject>改用 B</inject>已转告", "ready", asideNone, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, th, _ := asked(t)
+			first, follow := "为什么用 A", "另一个问题"
+			if tc.followUp != "" {
+				first, follow = follow, first
+			}
+			now := time.Now().UnixMilli()
+			record := fmt.Sprintf(`{"question":%q,"status":"complete","answer":%q,"createdAt":%d,"inject":%q,"followUps":[%s]}`,
+				first, tc.first, now, tc.state, turn(follow, tc.followUp, "complete", now+1))
+			f2, a := restartOn(t, f, th.id, "bootA.1")
+			th2, err := f2.s.get(f2.ctx, th.id)
+			require.NoError(t, err)
+			f2.resync(th2, a, false)
+			f2.respond(th2, frameOf(sent(a), `"get_btw_history"`), true, records(record))
+			got := f2.wantAside(th2, asideDone, tc.handling)
+			assert.Equal(t, "已转告", got.Answer)
+			assert.Equal(t, tc.request, got.Request)
+			if tc.handling == asideNone {
+				assert.Equal(t, sendDone, f2.sendState(th.id, asideKey))
+			} else {
+				assert.Equal(t, sendAccepted+"+正文", f2.sendState(th.id, asideKey))
+			}
+			assert.Empty(t, f2.copies(th.id))
+		})
+	}
+}
+
+// 回答先结束、投递结果在重启期间才到，仍要用历史里的 ready 撤销「正在转」。
+func TestAsideDeliveryLostAfterAnswer(t *testing.T) {
+	f, th, _ := asked(t)
+	f.aside(th, `"status":"complete","answer":"<inject/>收到","delivery":"sending","injectedText":"为什么用 A","verbatim":true`)
+	f2, a := restartOn(t, f, th.id, "bootA.1")
+	th2, err := f2.s.get(f2.ctx, th.id)
+	require.NoError(t, err)
+	f2.resync(th2, a, false)
+	record := fmt.Sprintf(`{"question":"为什么用 A","answer":"<inject/>收到","status":"complete","createdAt":%d,"inject":"ready"}`, time.Now().UnixMilli())
+	f2.respond(th2, frameOf(sent(a), `"get_btw_history"`), true, records(record))
+	got := f2.wantAside(th2, asideDone, asideNone)
+	assert.Equal(t, "收到", got.Answer)
+	assert.Empty(t, got.Request)
+	assert.Equal(t, sendDone, f2.sendState(th.id, asideKey))
 }
 
 // 查询没有结果时不下结论，之后还能再问：Core 答不出、应答前又断线。

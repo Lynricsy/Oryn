@@ -148,16 +148,16 @@ export class MockAttention {
 			type: "extension_ui_request",
 			id: M48_ATTENTION_IDS.confirm,
 			method: "confirm",
-			// 与控制面同形：删线程经 api_call deleteThread 出卡，操作名取 OpenAPI 的中文 summary
-			title: `允许 Bot 执行「删除线程 · 旧的发布检查清单 (${M9_IDS.run3})」？`,
-			message: `DELETE /api/v1/threads/${M9_IDS.run3}`,
+			// 与控制面同形：删线程经 api_call deleteThread 出卡，操作名取 apiOpNames
+			title: "允许 Bot 执行「删除线程 · 旧的发布检查清单」？",
+			message: "",
 			oryn: {
 				action: "api_call",
-				targetLabel: `删除线程 · 旧的发布检查清单 (${M9_IDS.run3})`,
+				targetLabel: "删除线程 · 旧的发布检查清单",
 				createdAt: now - 20 * 60_000,
 				card: {
 					kind: "api_call",
-					object: `删除线程 · 旧的发布检查清单 (${M9_IDS.run3})`,
+					object: "删除线程 · 旧的发布检查清单",
 					reason: "api_sensitive",
 					facts: [
 						{

@@ -240,12 +240,15 @@ export const CodeBlock = memo(function CodeBlock({
 	lang,
 	streaming = false,
 	title,
+	whole,
 }: {
 	code: string;
 	lang?: string | null;
 	streaming?: boolean;
 	/** 标题栏显示的文件路径（` ```diff src/foo.ts ` 的 info string 第二个词） */
 	title?: string;
+	/** 不折起长代码 */
+	whole?: boolean;
 }): ReactNode {
 	const self = useRef<HTMLDivElement | null>(null);
 	const ctxRef = useContextTarget<HTMLDivElement>({
@@ -307,6 +310,7 @@ export const CodeBlock = memo(function CodeBlock({
 				lang={lang}
 				streaming={streaming}
 				title={title}
+				whole={whole}
 				frameRef={setRef}
 				className="md-code focus-inset group"
 				tools={<CopyButton text={code} />}

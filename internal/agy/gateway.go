@@ -72,6 +72,10 @@ func (g *gateway) chat(w http.ResponseWriter, r *http.Request, caller egress.LLM
 		writeError(w, http.StatusNotFound, "invalid_request_error", "model_not_found", "Antigravity 的模型名单里没有 "+strconv.Quote(req.Model), 0)
 		return
 	}
+	if me, ok := errors.AsType[*mediaError](validateMedia(&req)); ok {
+		writeError(w, me.status, "invalid_request_error", me.code, me.msg, 0)
+		return
+	}
 	var out responder
 	base := chunkBase{id: "chatcmpl-" + randomHex(12), model: req.Model, created: time.Now().Unix()}
 	if req.Stream {

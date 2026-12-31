@@ -28,6 +28,20 @@ import (
 
 var m9Idle = config.Idle{AgentIdle: config.Duration(time.Hour), UserIdle: config.Duration(time.Hour), StopAfterFrozen: config.Duration(24 * time.Hour)}
 
+// 测试标记和转储需要跨对话读写，放在仍然共用的日志目录里。
+func coordScratch(t *testing.T, home, name string) string {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		fi, err := os.Stat(filepath.Join(home, ".omp", "logs"))
+		return err == nil && fi.IsDir()
+	}, 60*time.Second, 50*time.Millisecond, "协调宿主完成目录准备")
+	tmp := filepath.Join(home, ".omp", "logs")
+	dir := filepath.Join(tmp, name)
+	require.NoError(t, os.Mkdir(dir, 0o777))
+	require.NoError(t, os.Chmod(dir, 0o777))
+	return dir
+}
+
 // newM9Stack 起一套带真实协调宿主的栈：协调宿主是 orynd coordinator-host 子进程（沙箱内），omp 换成 fakeomp。
 // 沙箱条件不满足时跳过，除非设了 ORYN_REQUIRE_SANDBOX=1（CI）。返回栈与协调宿主目录。
 func newM9Stack(t *testing.T, opts ...func(*config.Orynd)) (*stack, string) {
@@ -270,6 +284,25 @@ func (s *stack) orbEvents(orbID string) []string {
 	return out
 }
 
+func TestConversationHomeRetirement(t *testing.T) {
+	s, coordDir := newM9Stack(t)
+	var asst apigen.ThreadEnvelope
+	s.rest("POST", "/api/v1/assistant/conversations", map[string]any{"prompt": "hello"}, &asst, 201)
+	id := asst.Thread.ID
+	chat := s.idle(id)
+	home := filepath.Join(coordDir, "homes", chat.OrbID)
+	view := filepath.Join(home, ".oryn/coordinator/homes", id)
+	// 模拟尚未入库的产物。归档可以恢复，只有真删除才回收。
+	file := filepath.Join(view, "library/out/draft")
+	require.NoError(t, os.WriteFile(file, []byte("draft"), 0o600))
+	s.rest("PATCH", "/api/v1/threads/"+id, map[string]any{"archived": true}, nil, 200)
+	require.FileExists(t, file)
+	s.rest("DELETE", "/api/v1/threads/"+id, nil, nil, 204)
+	assert.NoDirExists(t, view)
+	assert.DirExists(t, filepath.Join(home, ".omp"))
+	assert.DirExists(t, filepath.Join(home, "library/shared"))
+}
+
 // M9 全链路：建 Space → 协调 orb（@host）ready、聊天线程 idle；协调档参数含 --no-tools、不含 -e、环境只有白名单；
 // 沙箱里读密钥文件、执行 shell、连控制面、连 unix socket 全部失败；hosttool create_thread → 新线程进 Space、
 // 父线程正确 → 静止后 Space 聊天收到回报；协调者对同项目、不在 Space 的线程 send_message 放行（无闸门），对协调对话
@@ -315,18 +348,15 @@ func TestE2EM9Coordinator(t *testing.T) {
 	assert.NotContains(t, probe.Args, "-e")
 	assert.Contains(t, probe.Args, "--system-prompt")
 	assert.Contains(t, probe.Args, "--config")
-	// D10：Space 协调者没有 M19 第一层——环境里没有 PI_PROXY 与 ORYN_MCP_BASE，内置工具只有 todo
-	allowed := []string{"HOME", "PATH", "LANG", "TMPDIR", "PI_RPC_EMIT_TITLE", "PI_NOTIFICATIONS", "OTEL_SDK_DISABLED", "PI_INTENT_TRACING", "ORYN_NERD_GLYPHS", "ORYN_LANGUAGE", "ORYN_THREAD_ID"}
-	for _, k := range probe.EnvKeys {
-		assert.Contains(t, allowed, k, "Space 协调 agent 的环境变量只有白名单")
-	}
+	// 缺省允许联网：Space 有公网代理，但没有助手的 MCP 地址和凭据。
+	allowed := []string{"HOME", "PATH", "LANG", "TMPDIR", "PI_NATIVES_DIR", "XDG_DATA_HOME", "PI_RPC_EMIT_TITLE", "PI_NOTIFICATIONS", "OTEL_SDK_DISABLED", "PI_INTENT_TRACING", "ORYN_NERD_GLYPHS", "ORYN_LANGUAGE", "ORYN_THREAD_ID", "PI_PROXY"}
+	assert.ElementsMatch(t, allowed, probe.EnvKeys, "Space 协调 agent 的环境变量必须与白名单一致")
 	i := slices.Index(probe.Args, "--tools")
 	require.GreaterOrEqual(t, i, 0)
-	assert.Equal(t, "todo", probe.Args[i+1])
-	assert.Contains(t, probe.EnvKeys, "ORYN_THREAD_ID")
-	assert.Contains(t, probe.EnvKeys, "PI_INTENT_TRACING", "Web 的工具卡显示 intent（Core 19 起 RPC 默认关闭）")
-	assert.Contains(t, probe.EnvKeys, "ORYN_NERD_GLYPHS", "标题卡片改用 Nerd 字形（Core oryn-v19.0.1-4 起）")
-	assert.Contains(t, probe.EnvKeys, "ORYN_LANGUAGE", "全局语言设置传给协调 agent")
+	require.Less(t, i+1, len(probe.Args))
+	// fakeomp 没有 19.9 文生图能力；read 只能读网页。
+	assert.ElementsMatch(t, []string{"todo", "web_search", "read"}, strings.Split(probe.Args[i+1], ","))
+	assert.Contains(t, probe.Args, filepath.Join(coordDir, "homes", chat.OrbID, ".oryn", "coordinator", "overlays", "overlay-space-web.yml"))
 	if os.Getuid() == 0 {
 		// C10.1′：root 部署时协调宿主降权到本实例的专用账号（不再与 nobody 共用身份）
 		acct, err := user.Lookup(coordhost.AutoUserName(coordDir))
@@ -364,7 +394,7 @@ func TestE2EM9Coordinator(t *testing.T) {
 		"probe exec /bin/sh",
 		"probe tcp " + ctlAddr,
 		"probe unix " + sockPath,
-		"probe write " + filepath.Join(coordDir, "homes", chat.OrbID, "probe.txt"),
+		"probe write " + filepath.Join(coordDir, "homes", chat.OrbID, ".oryn", "coordinator", "homes", sp.ThreadID, "library", "out", "probe.txt"),
 	}, "\n"))
 	lines := strings.Split(lastAssistant(t, s, sp.ThreadID), "\n")
 	require.Len(t, lines, 5, lines)
@@ -464,6 +494,7 @@ func TestE2EM9Coordinator(t *testing.T) {
 	assert.Equal(t, 2, prog.Days[6].Open, "两个子线程（成功的与失败的）都未归档")
 	s.rest("DELETE", "/api/v1/threads/"+sp.ThreadID, nil, nil, 409)
 	s.rest("DELETE", "/api/v1/spaces/"+sp.ID, nil, nil, 204)
+	assert.NoDirExists(t, filepath.Join(coordDir, "homes", chat.OrbID, ".oryn/coordinator/homes", sp.ThreadID))
 	s.rest("GET", "/api/v1/threads/"+child.ID, nil, &got, 200)
 	assert.Nil(t, got.SpaceID)
 }

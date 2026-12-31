@@ -54,7 +54,7 @@ const MODELS: Status["models"] = [
 		defaultEffort: "medium",
 		contextWindow: 440_000,
 		maxTokens: 65_536,
-		input: ["text", "image"],
+		input: ["text", "image", "audio", "video"],
 	},
 	{
 		id: "gemini-4-flash",
@@ -73,6 +73,7 @@ function quota(now: number): NonNullable<Status["quota"]> {
 		groups: [
 			{
 				name: "Gemini Pro",
+				models: ["gemini-4-carbon"],
 				buckets: [
 					{
 						id: "pro-5h",
@@ -94,6 +95,7 @@ function quota(now: number): NonNullable<Status["quota"]> {
 			},
 			{
 				name: "Gemini Flash",
+				models: ["gemini-4-flash"],
 				buckets: [
 					{
 						id: "flash-5h",

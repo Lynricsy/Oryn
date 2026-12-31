@@ -63,11 +63,13 @@ func (s *Service) isCheck(ctx context.Context, row db.Thread) (bool, error) {
 
 // veilFrame 返回检查对话的帧可以给人看的形态；ok=false 表示这一帧不显示。读不到密钥时只留回合起止的类型，内容一律不放。
 func (s *Service) veilFrame(ctx context.Context, t *thread, typ string, frame json.RawMessage) (json.RawMessage, bool) {
-	red, err := s.veil.load(ctx)
-	if err == nil {
-		return t.veiled.Mask(red, frame)
+	if !t.drainingCheck.Load() {
+		red, err := s.veil.load(ctx)
+		if err == nil {
+			return t.veiled.Mask(red, frame)
+		}
+		slog.Warn("threads: 读不到已知密钥，检查过程先不显示", "thread", t.id, "err", err)
 	}
-	slog.Warn("threads: 读不到已知密钥，检查过程先不显示", "thread", t.id, "err", err)
 	switch typ {
 	case "agent_start", "agent_end", "session_settled":
 		return json.RawMessage(`{"type":"` + typ + `"}`), true

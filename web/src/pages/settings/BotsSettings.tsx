@@ -455,7 +455,6 @@ function BotList(): ReactNode {
 					</QueryState>
 				</div>
 				<ErrorText error={archive.error} />
-				<GroupNote>{t("bots.hint")}</GroupNote>
 			</Group>
 			{archived.length > 0 && (
 				<Group

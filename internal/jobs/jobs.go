@@ -82,7 +82,8 @@ type Hooks struct {
 
 // Queue 是任务队列。
 type Queue struct {
-	st *store.Store
+	st     *store.Store
+	leases leaseBook
 
 	// Now 返回当前时间（测试可替换）。
 	Now func() time.Time
@@ -283,15 +284,15 @@ func (q *Queue) claimOne(ctx context.Context, providerID, key string) (db.Job, b
 	if err != nil {
 		return db.Job{}, false, err
 	}
-	slog.Info("任务已认领", "job", job.ID, "op", job.Op, "orb", deref(job.OrbID), "attempt", job.Attempt, "claimGen", job.ClaimGen)
-	if h := q.getHooks().OnClaimed; h != nil {
-		h(ctx, job)
-	}
 	return job, true, nil
 }
 
 // Claim 长轮询认领：最多等待 wait（上限 MaxClaimWait）；超时返回 (_, false, nil)。key 是这次请求的标识（见 claimOne），可为空。
 func (q *Queue) Claim(ctx context.Context, providerID, key string, wait time.Duration) (db.Job, bool, error) {
+	return q.claim(ctx, providerID, key, wait, claimPoll{})
+}
+
+func (q *Queue) claim(ctx context.Context, providerID, key string, wait time.Duration, poll claimPoll) (db.Job, bool, error) {
 	if wait > MaxClaimWait {
 		wait = MaxClaimWait
 	}
@@ -301,12 +302,24 @@ func (q *Queue) Claim(ctx context.Context, providerID, key string, wait time.Dur
 	timer := time.NewTimer(wait)
 	defer timer.Stop()
 	for {
+		if !poll.enter() {
+			return db.Job{}, false, errInstanceExited
+		}
 		ch := q.signalChan(providerID)
 		job, ok, err := q.claimOne(ctx, providerID, key)
+		poll.leave()
+		if ok {
+			slog.Info("任务已认领", "job", job.ID, "op", job.Op, "orb", deref(job.OrbID), "attempt", job.Attempt, "claimGen", job.ClaimGen)
+			if h := q.getHooks().OnClaimed; h != nil {
+				h(ctx, job)
+			}
+		}
 		if err != nil || ok {
 			return job, ok, err
 		}
 		select {
+		case <-poll.stop:
+			return db.Job{}, false, errInstanceExited
 		case <-ch:
 		case <-timer.C:
 			return db.Job{}, false, nil
@@ -611,6 +624,9 @@ func (q *Queue) Run(ctx context.Context) {
 		}
 		if now := q.Now(); now.Sub(lastPrune) >= pruneInterval {
 			lastPrune = now
+			q.leases.mu.Lock()
+			q.leases.pruneLocked(now)
+			q.leases.mu.Unlock()
 			if n, err := q.Prune(ctx); err != nil && ctx.Err() == nil {
 				slog.Warn("回收终态任务失败", "err", err)
 			} else if n > 0 {

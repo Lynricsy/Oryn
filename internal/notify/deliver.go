@@ -326,7 +326,7 @@ func (s *Service) deliverOne(ctx context.Context, now int64, d db.NotificationDe
 		}
 		m.Locale = s.st.OwnerText(ctx, "zh-CN", "en")
 		if c, ok := quickChoice(m.Request); ok && c.Approval() && n.ThreadID != nil {
-			same, err := s.unclear(ctx, n, c, func(_ json.RawMessage, c uiprompt.Choice) string {
+			same, err := s.unclear(ctx, n, c, pushWindow(c), func(_ json.RawMessage, c uiprompt.Choice) string {
 				return approvalText(m.Locale, c, maxPushBody)
 			})
 			m.Unclear = same || err != nil
@@ -367,6 +367,14 @@ func (s *Service) settle(d db.NotificationDelivery, write func() error) (bool, e
 	return true, nil
 }
 
+// pathOnly 去掉站内地址的参数与片段。
+func pathOnly(link string) string {
+	if i := strings.IndexAny(link, "?#"); i >= 0 {
+		return link[:i]
+	}
+	return link
+}
+
 func (s *Service) message(ctx context.Context, n db.Notification, d db.NotificationDelivery) Message {
 	m := Message{NotificationID: n.ID, DeliveryID: d.ID, Kind: n.Kind, Title: n.Title, Body: n.Body, CreatedAt: n.CreatedAt, Resolved: n.ResolvedAt != nil, Question: questionIDs(n) != nil}
 	avatars := s.newAvatarResolver()
@@ -378,6 +386,9 @@ func (s *Service) message(ctx context.Context, n db.Notification, d db.Notificat
 	if m.ThreadID != "" || m.Link != "" {
 		m.Path = avatars.path(ctx, n.ThreadID, n.Link)
 		m.URL = strings.TrimRight(s.cfg.PublicURL, "/") + m.Path
+	}
+	if m.ThreadID == "" { // 手机客户端只认不带参数的站内路径，否则点开只到首页
+		m.Link, m.Path = pathOnly(m.Link), pathOnly(m.Path)
 	}
 	if n.Request != nil {
 		m.Request = json.RawMessage(*n.Request)

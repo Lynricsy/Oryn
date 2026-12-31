@@ -8,11 +8,11 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/childproc"
+	"github.com/Lynricsy/Oryn/internal/procgroup"
 )
 
 type binary struct {
@@ -37,8 +37,6 @@ func (b *binary) command(ctx context.Context, name string, args ...string) *exec
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Dir = b.home
 	cmd.Env = []string{"HOME=" + b.home, "PATH=" + os.Getenv("PATH"), "LANG=C.UTF-8", "LINK_CLI_SKIP_SKILL_INSTALL=1", "NO_UPDATE_NOTIFIER=1"}
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.WaitDelay = 2 * time.Second
 	return cmd
 }
@@ -67,7 +65,7 @@ func (b *binary) probeVersion(ctx context.Context) {
 	out := tail{limit: 512}
 	cmd.Stdout, cmd.Stderr = &out, &out
 	b.status.Path, b.status.Version = new(b.path), nil
-	if cmd.Run() == nil {
+	if procgroup.RunKeepDescendants(cmd) == nil {
 		if v := strings.TrimSpace(string(out.buf)); v != "" {
 			b.status.Version = &v
 		}
@@ -110,7 +108,7 @@ func (s *Service) install(ctx context.Context, b *binary, name string, args ...s
 		cmd := b.command(ctx, name, args...)
 		out := tail{limit: 2048}
 		cmd.Stdout, cmd.Stderr = &out, &out
-		wait, err := childproc.Start(cmd)
+		wait, err := childproc.StartKeepDescendants(cmd)
 		if err == nil {
 			err = <-wait
 		}

@@ -248,6 +248,29 @@ func TestTaskDeadline(t *testing.T) {
 	assert.Len(t, e.th.aborted, 1, "只处理一次")
 }
 
+// 回合结束时有评论等着投：先投评论，完成提醒让到它的回合之后，不排到它前面。
+func TestTaskReminderYieldsToComment(t *testing.T) {
+	e := newTaskEnv(t, apigen.GitHubTriggerInput{CompletionReminders: new(true)})
+	thr := e.thread()
+	turnEnded := func() {
+		e.s.TurnObserver().TurnEnded(threads.TurnEvent{ThreadID: thr, Tag: newTurnTag(), Status: threads.TurnCompleted})
+		e.drain()
+	}
+	e.th.setAhead(true)
+	e.mustHandle("issue_comment", issueCommentEvent(7, false, "alice", "Stop, wrong branch."))
+	e.clock.Add(16 * time.Second)
+	e.s.flush(e.ctx)
+	e.th.setAhead(false)
+	turnEnded()
+	assert.Empty(t, e.delivered())
+	e.s.flush(e.ctx)
+	require.Len(t, e.delivered(), 1)
+	assert.Contains(t, e.delivered()[0], "Stop, wrong branch.")
+	turnEnded()
+	require.Len(t, e.delivered(), 2)
+	assert.Contains(t, e.delivered()[1], "completion reminder")
+}
+
 // R25：完成提醒——规则开启、状态未完成、分类为 bug / documentation 或未分类时最多补发 2 次；经 TurnObserver 驱动，
 // 只认 GitHub 投递正常结束的回合。
 func TestTaskReminder(t *testing.T) {
@@ -305,4 +328,15 @@ func TestTaskSelfWritePreRegistered(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
 	assert.Equal(t, slotUser, rows[0].Slot)
+}
+
+// 回合结束时刚来、还在 15 秒合并窗口里的评论，完成提醒同样让它先送。
+func TestTaskReminderYieldsToFreshComment(t *testing.T) {
+	e := newTaskEnv(t, apigen.GitHubTriggerInput{CompletionReminders: new(true)})
+	thr := e.thread()
+	e.mustHandle("issue_comment", issueCommentEvent(7, false, "alice", "One more thing."))
+	e.s.TurnObserver().TurnEnded(threads.TurnEvent{ThreadID: thr, Tag: newTurnTag(), Status: threads.TurnCompleted})
+	e.drain()
+	assert.Empty(t, e.delivered())
+	assert.Contains(t, e.flushed(), "One more thing.")
 }

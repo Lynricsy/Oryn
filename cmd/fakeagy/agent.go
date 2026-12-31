@@ -268,7 +268,7 @@ func (a *agent) initialize(id, params json.RawMessage) {
 		"protocolVersion": 1,
 		"agentCapabilities": map[string]any{
 			"loadSession":         true,
-			"promptCapabilities":  map[string]any{"image": true, "audio": false, "embeddedContext": true},
+			"promptCapabilities":  map[string]any{"image": true, "audio": a.s.Audio, "embeddedContext": true},
 			"mcpCapabilities":     map[string]any{"http": true, "sse": false},
 			"sessionCapabilities": map[string]any{"close": map[string]any{}, "resume": map[string]any{}, "list": map[string]any{}},
 		},
@@ -310,7 +310,8 @@ func (a *agent) newSession(id, params json.RawMessage) {
 		a.respondErr(id, &RPCErr{Code: -32602, Message: err.Error()})
 		return
 	}
-	s := &session{id: newUUID(), cwd: p.Cwd, model: a.s.models()[0].Value, level: a.s.defaultLevel()}
+	s := &session{id: newUUID(), cwd: p.Cwd, model: a.s.models()[0].Value}
+	_, s.level, _ = a.s.modelConfig(s.model)
 	if a.geminiDir != "" {
 		if err := createStore(a.geminiDir, s.id); err != nil {
 			a.respondErr(id, &RPCErr{Code: -32603, Message: "建会话库失败：" + err.Error()})
@@ -349,7 +350,8 @@ func (a *agent) resumeSession(id json.RawMessage, method string, params json.Raw
 			a.respondErr(id, &RPCErr{Code: -32603, Message: "Session " + p.SessionID + " not found"})
 			return
 		}
-		s = &session{id: p.SessionID, cwd: p.Cwd, model: a.s.models()[0].Value, level: a.s.defaultLevel()}
+		s = &session{id: p.SessionID, cwd: p.Cwd, model: a.s.models()[0].Value}
+		_, s.level, _ = a.s.modelConfig(s.model)
 	}
 	clients := a.connectMCP(p.McpServers)
 	a.mu.Lock()
@@ -410,7 +412,7 @@ func (a *agent) configOptions(model, level string) []map[string]any {
 		modelOpts = a.s.models()
 	}
 	out := []map[string]any{{"id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": model, "options": modelOpts}}
-	if lv := a.s.levels(); len(lv) > 0 {
+	if lv, _, _ := a.s.modelConfig(model); len(lv) > 0 {
 		opts := make([]map[string]any, len(lv))
 		for i, l := range lv {
 			opts[i] = map[string]any{"value": l, "name": strings.ToUpper(l[:1]) + l[1:]}
@@ -449,7 +451,10 @@ func (a *agent) setConfig(id, params json.RawMessage) {
 			valid = valid || m.Value == p.Value
 		}
 	case "thought_level":
-		for _, l := range a.s.levels() {
+		a.mu.Lock()
+		levels, _, _ := a.s.modelConfig(s.model)
+		a.mu.Unlock()
+		for _, l := range levels {
 			valid = valid || l == p.Value
 		}
 	}
@@ -457,13 +462,18 @@ func (a *agent) setConfig(id, params json.RawMessage) {
 		a.respondErr(id, &RPCErr{Code: -32602, Message: fmt.Sprintf("Invalid value %q for config option %q", p.Value, p.ConfigID)})
 		return
 	}
+	var size int64
 	a.mu.Lock()
 	if p.ConfigID == "model" {
 		s.model = p.Value
+		_, s.level, size = a.s.modelConfig(s.model)
 	} else {
 		s.level = p.Value
 	}
 	a.mu.Unlock()
+	if size > 0 {
+		a.update(s.id, map[string]any{"sessionUpdate": "usage_update", "used": 0, "size": size})
+	}
 	a.respond(id, map[string]any{"configOptions": a.sessionState(s)["configOptions"]})
 }
 
@@ -579,7 +589,7 @@ func (a *agent) runTurn(s *session, t *turn, script Turn, text string) {
 	a.mu.Unlock()
 	t.cancel()
 	if cancelled {
-		a.respond(id, map[string]any{"stopReason": "cancelled"})
+		a.respond(id, map[string]any{"stopReason": "cancelled", "usage": script.Usage})
 		return
 	}
 	if rpcErr != nil {

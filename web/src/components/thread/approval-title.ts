@@ -1,5 +1,6 @@
 /** 工具审批的一句话：卡片标题（带是谁）与列表里的一行（不带）。只有纯函数，侧栏也能引用而不带进整张卡。 */
 import type { TFunction } from "i18next";
+import { gateLine } from "../../lib/gate-card";
 import {
 	commandOf,
 	isApprovalText,
@@ -51,13 +52,15 @@ export function approvalTitle(
 
 /**
  * 列表里的一行：「想运行 curl …」「想改 reconnect.go」。`question` 是一触作答的问题，`body` 是通知正文（同样的内容压成一行）；
- * 不是工具审批时为 null，照原文显示。
+ * 守门人的卡同样按界面语言写；都不是时为 null，照原文显示。
  */
 export function approvalLine(
 	question: string | undefined,
 	body: string | undefined,
 	t: TFunction,
 ): string | null {
+	const gate = gateLine(question, t) ?? gateLine(body, t);
+	if (gate) return gate;
 	const raw = [question, body].find((s) => s && isApprovalText(s));
 	if (!raw) return null;
 	// 正文压成了一行：把固定的小标题拆回各自的行，解析才认得

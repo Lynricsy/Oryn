@@ -271,7 +271,8 @@ func TestAssistantToolDefs(t *testing.T) {
 		ToolCreateArtifact, ToolReadArtifact, ToolUpdateArtifact, ToolListArtifacts, ToolReadArtifactGuide, ToolScreenshotArtifact,
 		ToolOryn, ToolComputerStatus, ToolComputerUpload, ToolComputerDownload, ToolComputerRecord, ToolWalletCard,
 		ToolUpdateProfile, ToolSetEffort, ToolWriteSkill, ToolCreateBot, ToolArchiveBot,
-		ToolSayInRoom, ToolReadRoom, ToolUpdateRoomBoard, ToolCreateRoom, ToolSetRoomMembers, ToolItemList, ToolItemAdd, ToolItemUpdate, ToolAskOwner, ToolWithdrawQuestion)
+		ToolSayInRoom, ToolReadRoom, ToolUpdateRoomBoard, ToolCreateRoom, ToolSetRoomMembers, ToolItemList, ToolItemAdd, ToolItemUpdate, ToolAskOwner, ToolWithdrawQuestion,
+		ToolDraftCharacter, ToolMakeCharacter, ToolChangeCharacter, ToolCharacterJob, ToolListMadeCharacters, ToolImportCharacter)
 	assert.ElementsMatch(t, want, slices.Collect(maps.Keys(asst)))
 	assert.Equal(t, "essential", asst[ToolOryn]["loadMode"])
 	assert.Equal(t, "essential", asst[ToolSayInRoom]["loadMode"])
@@ -349,6 +350,93 @@ func TestAssistantPromptThirdLayer(t *testing.T) {
 	assert.NotContains(t, sp, "skill://oryn")
 	assert.NotContains(t, sp, "oryn{op")
 	assert.NotContains(t, sp, "confirmation")
+}
+
+// 用旧版的归档记录启动：最近的只送一次明确的未执行回报，旧的只结账，不向协调者投递。
+func TestArchivedFirstReportAge(t *testing.T) {
+	for name, age := range map[string]time.Duration{"刚归档": time.Minute, "旧归档": 2 * time.Hour} {
+		t.Run(name, func(t *testing.T) {
+			s := newTwoSpaces(t)
+			id := s.threadOn(*s.w.OrbID, s.chatA.ID, "", s.a.ID).ID
+			at := time.Now().Add(-age).UnixMilli()
+			s.exec(t, `UPDATE threads SET archived_at=?, startup_frames=? WHERE id=?`, at,
+				[]byte(`[{"type":"prompt","message":"旧任务","orynTag":"rep_saved"}]`), id)
+			require.NoError(t, s.st.Q.UpsertThreadReport(s.ctx, db.UpsertThreadReportParams{
+				ThreadID: id, ReportTo: s.chatA.ID, RequestedAt: at, Gen: "rep_saved",
+			}))
+			s.th.ResumeSends()
+			s.waitReport(id)
+			require.Eventually(t, func() bool { return !s.hasReport(id) }, 5*time.Second, 5*time.Millisecond)
+			s.c.retryReports(s.ctx)
+			got := s.in.texts(s.chatA.ID)
+			if age > time.Hour {
+				assert.Empty(t, got)
+			} else {
+				require.Len(t, got, 1)
+				assert.Contains(t, got[0], "归档时还没送出，没有执行")
+			}
+		})
+	}
+}
+
+// 归档与撤销都发生在环境就绪之前：直到轮到启动工作线程，才决定退回还是执行。
+func TestArchiveWhilePreparingReportsOnce(t *testing.T) {
+	for _, restore := range []bool{false, true} {
+		t.Run(map[bool]string{false: "保持归档", true: "就绪前取消归档"}[restore], func(t *testing.T) {
+			e := newEnv(t, false)
+			e.c.SetReadSecrets(fakeReadSecrets{}, fakeReadSecrets{})
+			chat := e.spaceChat(e.space("Alpha", ""))
+			e.orbs.Hold(true)
+			id := details(t, e.call(chat, ToolCreateThread, `{"prompt":"run-once"}`, true))["threadId"].(string)
+			require.NoError(t, e.th.Archive(e.ctx, id))
+			n, err := e.th.WaitingCount(e.ctx, id)
+			require.NoError(t, err)
+			require.Equal(t, 1, n)
+			require.True(t, e.hasReport(id))
+			if restore {
+				_, err = e.th.Patch(e.ctx, id, apigen.ThreadPatch{Archived: new(false)})
+				require.NoError(t, err)
+			}
+			e.orbs.Hold(false)
+			e.orbs.Release(*e.row(id).OrbID)
+			select {
+			case text := <-e.texts:
+				if restore {
+					assert.Contains(t, text, `"outcome":"completed"`)
+					assert.Contains(t, text, "run-once")
+				} else {
+					assert.Contains(t, text, `"outcome":"error"`)
+					assert.Contains(t, text, "归档时还没送出，没有执行")
+				}
+			case <-time.After(15 * time.Second):
+				t.Fatal("没有等到回报")
+			}
+			require.Eventually(t, func() bool {
+				return !e.hasReport(id) && e.row(id).State == threads.StateIdle
+			}, 10*time.Second, 10*time.Millisecond)
+			assert.Empty(t, e.sent())
+			n, err = e.th.WaitingCount(e.ctx, id)
+			require.NoError(t, err)
+			assert.Zero(t, n)
+			d, err := e.th.GetComposerDraft(e.ctx, id)
+			require.NoError(t, err)
+			if restore {
+				assert.Empty(t, d.Conflicts)
+				n := 0
+				for _, cmd := range e.orbs.Commands(id) {
+					if strings.Contains(cmd, `"type":"prompt"`) && strings.Contains(cmd, "run-once") {
+						n++
+					}
+				}
+				assert.Equal(t, 1, n)
+			} else {
+				assert.Empty(t, e.orbs.Starts(id))
+				require.Len(t, d.Conflicts, 1)
+				assert.True(t, d.Conflicts[0].Auto())
+				assert.Contains(t, d.Conflicts[0].Text, "run-once")
+			}
+		})
+	}
 }
 
 // 线程还没启动、只有消息排着时，助手与协调者的停止什么也不停，如实说明有几条在等、只有主人能取回；消息照常送达。

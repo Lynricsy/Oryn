@@ -224,7 +224,7 @@ button.rail-line:hover {
 .rail-panes :is(button, input, textarea, a) {
 	scroll-margin-top: 108px;
 }
-.rail-pane > * {
+.rail-pane[data-swap] > * {
 	animation: rail-pane-in 0.3s cubic-bezier(0.22, 0.9, 0.3, 1) backwards;
 }
 @keyframes rail-pane-in {
@@ -261,8 +261,9 @@ button.rail-line:hover {
 		opacity: 0.45;
 	}
 }
-/* 返回时下面那页从另一侧回来：和点开的方向相反 */
-.rail-under[data-back] {
+/* 返回时下面那页（手机上是对话）从另一侧回来：和点开的方向相反 */
+.rail-under[data-back],
+.rail-return {
 	animation: rail-under-in 0.22s cubic-bezier(0.22, 0.9, 0.3, 1);
 }
 @keyframes rail-under-in {
@@ -821,7 +822,13 @@ button.rail-one:hover {
 
 /* 减少动态效果：点开、返回、整页出现都只淡入，不移动 */
 :root[data-motion="reduce"]
-	:is(.rail-layer, .rail-page-in, .rail[data-compact], .rail-under[data-back]) {
+	:is(
+		.rail-layer,
+		.rail-page-in,
+		.rail-return,
+		.rail[data-compact],
+		.rail-under[data-back]
+	) {
 	animation: rail-tab-in 0.12s ease-out;
 }
 

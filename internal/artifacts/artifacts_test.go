@@ -14,6 +14,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/store/storetest"
 )
 
 // fakeHub 记下全部通知。
@@ -55,8 +56,7 @@ type env struct {
 func newEnv(t *testing.T) *env {
 	t.Helper()
 	dir := t.TempDir()
-	st, err := store.Open(context.Background(), dir)
-	require.NoError(t, err)
+	st := storetest.Open(t, context.Background(), dir)
 	t.Cleanup(func() { _ = st.Close() })
 	hub := &fakeHub{}
 	clk := &clock{t: time.Now()}

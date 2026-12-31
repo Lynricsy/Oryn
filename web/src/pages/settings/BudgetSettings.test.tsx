@@ -83,9 +83,9 @@ describe("预算分组", () => {
 		expect(row("每月提醒线")).toHaveTextContent("未设提醒线");
 		expect(row("每月提醒线")).toHaveTextContent("本月已用 $42.00");
 		expect(row("预警线")).toHaveTextContent("80%");
-		expect(row("时区")).toHaveTextContent("Asia/Shanghai");
+		expect(row("统计时区")).toHaveTextContent("Asia/Shanghai");
 		expect(
-			within(row("预算告警")).getByText(/只提醒，不会停止正在运行的线程/),
+			within(row("预算告警")).getByText("超了只提醒，不会停掉线程"),
 		).toBeInTheDocument();
 		expect(screen.getByRole("link", { name: "查看用量" })).toHaveAttribute(
 			"href",
@@ -119,7 +119,9 @@ describe("预算分组", () => {
 		fireEvent.change(within(dialog).getByLabelText("预警线（%）"), {
 			target: { value: "90" },
 		});
-		expect(within(dialog).getByLabelText("时区")).toHaveValue("Asia/Shanghai");
+		expect(within(dialog).getByLabelText("统计时区")).toHaveValue(
+			"Asia/Shanghai",
+		);
 		fireEvent.click(within(dialog).getByRole("button", { name: "保存" }));
 		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 		expect(puts).toEqual([

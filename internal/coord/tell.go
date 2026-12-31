@@ -327,6 +327,8 @@ func lastMainChain(branch []transcript.Entry) mainChain {
 		for _, tc := range m.ToolCalls {
 			if transcript.IsSpeechTool(tc.Name) {
 				c.tells, c.workAfterTell = append(c.tells, tc.ID), false
+			} else if tc.Name == ToolAskOwner {
+				c.workAfterTell = false // 做完的事已经写进提问里
 			} else if len(c.tells) > 0 && !quietAfterTell[tc.Name] {
 				c.workAfterTell = true
 			}

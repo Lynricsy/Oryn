@@ -149,12 +149,19 @@ describe("数字写法", () => {
 });
 
 describe("cacheSavings", () => {
-	it("算不出花费分两种：有 token 是没有标价，连 token 也没有是花费未知；全都报错的就是没花钱", () => {
+	it("有 token 是没有标价；全都报错但可能收费时仍是花费未知", () => {
 		const image = stat({ requests: 2, requestErrors: 1 });
 		expect(unpricedKey([stat({ requests: 1, outputTokens: 9 })])).toBe(
 			"noPrice",
 		);
 		expect(unpricedKey([image])).toBe("unknown");
+		const failed = stat({
+			requests: 2,
+			requestErrors: 2,
+			unknownCostErrors: 1,
+		});
+		expect(unpricedKey([failed])).toBe("unknown");
+		expect(unpricedKey([failed, stat({ costUsd: 0.25 })])).toBeUndefined();
 		expect(
 			unpricedKey([stat({ requests: 1, requestErrors: 1 })]),
 		).toBeUndefined();

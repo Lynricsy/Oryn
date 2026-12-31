@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -206,6 +207,8 @@ func (s *Service) runHostTool(ctx context.Context, tc toolCtx) threads.HostToolR
 	case ToolRenderUI, ToolRenderHTML:
 		// M33：视图（只给全局助手）
 		return s.toolView(ctx, tc)
+	case ToolDraftCharacter, ToolMakeCharacter, ToolChangeCharacter, ToolCharacterJob, ToolListMadeCharacters, ToolImportCharacter:
+		return s.characterTool(ctx, tc)
 	case ToolGetHealthData, ToolHealthCard:
 		// M57：健康数据与健康卡片（只给全局助手，toolHealth 自己核对种类与同意）
 		return s.toolHealth(ctx, tc)
@@ -581,11 +584,18 @@ func (s *Service) readTool(ctx context.Context, c toolCtx, tool string, tail int
 	if err != nil {
 		return failResult(err)
 	}
+	branch, err := s.th.MessageBranch(ctx, t.ID)
+	if err != nil {
+		return failResult(err)
+	}
+	if tool == ToolReadThreadActivity {
+		branch = branch.WithCustomMessages()
+	}
 	var page readPage
 	if a.Seq != nil {
-		page, err = s.readSegment(ctx, t, *a.Seq, a.Offset, a.Check, what, visible)
+		page, err = readSegmentOn(ctx, branch, *a.Seq, a.Offset, a.Check, what, visible)
 	} else {
-		page, err = s.readMessages(ctx, t, n, a.AroundSeq, a.BeforeSeq, visible)
+		page, err = readMessagesOn(ctx, branch, n, a.AroundSeq, a.BeforeSeq, visible)
 	}
 	if err != nil {
 		return failResult(err)
@@ -939,43 +949,95 @@ func (s *Service) sendToThread(ctx context.Context, c toolCtx, threadID, body st
 // ---- archive_thread ----
 
 type archiveThreadArgs struct {
+	ThreadID  *string  `json:"threadId"`
+	ThreadIDs []string `json:"threadIds"`
+	Outcome   string   `json:"outcome"`
+}
+
+type archiveResult struct {
 	ThreadID string `json:"threadId"`
-	Outcome  string `json:"outcome"`
+	Status   string `json:"status"`
+	Error    string `json:"error,omitempty"`
+	Note     string `json:"note,omitempty"`
 }
 
 func (s *Service) toolArchiveThread(ctx context.Context, c toolCtx) (any, error) {
 	var a archiveThreadArgs
 	err := decodeArgs(c.Args, &a)
-	defer func() {
-		s.audit(ctx, c.Kind, c.ThreadID, c.OwnerTurn, string(apigen.ActionArchiveThread), a.ThreadID, "", "outcome: "+outcomeOf(a.Outcome), err)
-	}()
+	outcome := cmp.Or(a.Outcome, "archived")
+	audit := func(id string, err error) {
+		s.audit(ctx, c.Kind, c.ThreadID, c.OwnerTurn, string(apigen.ActionArchiveThread), id, "", "outcome: "+outcome, err)
+	}
+	var id string
+	if a.ThreadID != nil {
+		id = *a.ThreadID
+	}
+	if err == nil {
+		switch {
+		case a.ThreadID != nil && a.ThreadIDs != nil:
+			err = errf(CodeInvalid, "use either threadId or threadIds, not both")
+		case id == "" && len(a.ThreadIDs) == 0:
+			err = errf(CodeInvalid, "provide threadId or a non-empty threadIds array")
+		case outcome != "shipped" && outcome != "archived":
+			err = errf(CodeInvalid, "outcome must be shipped or archived")
+		case len(a.ThreadIDs) > maxSendThreads:
+			err = errf(CodeInvalid, "nothing was archived: at most %d entries in threadIds; split them into several calls", maxSendThreads)
+		}
+	}
 	if err != nil {
+		audit(id, err)
 		return nil, err
 	}
-	if a.Outcome != "" && a.Outcome != "shipped" && a.Outcome != "archived" {
-		err = errf(CodeInvalid, "outcome must be shipped or archived")
-		return nil, err
-	}
-	if _, err = s.resolveActTarget(ctx, c, a.ThreadID, false); err != nil {
-		return nil, err
-	}
-	if a.Outcome == "shipped" {
-		yes := true
-		_, err = s.th.Patch(ctx, a.ThreadID, apigen.ThreadPatch{Shipped: &yes})
-	} else {
-		err = s.th.Archive(ctx, a.ThreadID)
-	}
-	if err != nil {
-		return nil, err
-	}
-	return map[string]any{"ok": true, "threadIds": []string{a.ThreadID}}, nil
-}
 
-func outcomeOf(o string) string {
-	if o == "" {
-		return "archived"
+	// 归档不停止回合；取校验目标时的状态，给批量结果标出尚未结束的线程。
+	archive := func(id string) (string, error) {
+		t, err := s.resolveActTarget(ctx, c, id, false)
+		if err == nil {
+			if outcome == "shipped" {
+				_, err = s.th.Patch(ctx, id, apigen.ThreadPatch{Shipped: new(true)})
+			} else {
+				err = s.th.Archive(ctx, id)
+			}
+		}
+		audit(id, err)
+		return t.State, err
 	}
-	return o
+	if a.ThreadID != nil {
+		if _, err := archive(id); err != nil {
+			return nil, err
+		}
+		return map[string]any{"ok": true, "threadIds": []string{id}}, nil
+	}
+
+	seen := a.ThreadIDs[:0]
+	results := make([]archiveResult, 0, len(a.ThreadIDs))
+	anyOK := false
+	for _, id := range a.ThreadIDs {
+		id = strings.TrimSpace(id)
+		if slices.Contains(seen, id) {
+			continue
+		}
+		seen = append(seen, id)
+		r := archiveResult{ThreadID: id, Status: outcome}
+		state, err := archive(id)
+		if err != nil {
+			r.Status, r.Error = s.threadFailure(ctx, c, id, err)
+		} else {
+			anyOK = true
+			switch state {
+			case threads.StateWorking:
+				r.Note = "归档时还在运行"
+			case threads.StateAwaitingInput:
+				r.Note = "归档时还在等主人回答"
+			}
+		}
+		results = append(results, r)
+	}
+	body := obj{"results": results}
+	if !anyOK {
+		return nil, errf("not_archived", "no thread was archived\n%s", jsonText(body))
+	}
+	return body, nil
 }
 
 // ---- set_schedule ----
@@ -1417,7 +1479,7 @@ func (s *Service) requestDeleteSchedule(ctx context.Context, c toolCtx, sc apige
 		return nil, err
 	}
 	name := label(sc.Name)
-	card := &confirmCard{Kind: cardScheduleDelete, Object: name, Reason: reasonDeletion, Facts: fact("mode", string(sc.Mode))}
+	card := &confirmCard{Kind: cardScheduleDelete, Recover: "none", Object: name, Reason: reasonDeletion, Facts: fact("mode", string(sc.Mode))}
 	switch {
 	case sc.At != nil:
 		card.At = *sc.At

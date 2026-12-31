@@ -28,6 +28,16 @@ export interface PickerModel extends ModelRef {
 	note?: string;
 }
 
+/** 文字之外，模型能直接接收的输入（PDF 不是模型模态，由 `read` 处理，不在内）。 */
+const INPUT_KINDS = ["image", "audio", "video"] as const;
+
+/** 模型声明的非文字输入，按固定顺序；认不出的模态不显示。 */
+export function inputKinds(
+	input: readonly string[] | undefined,
+): (typeof INPUT_KINDS)[number][] {
+	return INPUT_KINDS.filter((k) => input?.includes(k));
+}
+
 /** 常见厂商的显示名；表外的按 `-`/`_` 分词首字母大写。 */
 const PROVIDER_LABELS: Record<string, string> = {
 	antigravity: "Antigravity",

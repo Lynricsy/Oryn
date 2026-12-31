@@ -18,7 +18,7 @@ func m49MemoryEnv(t *testing.T) (*h2Env, *api.Internal) {
 	t.Helper()
 	var internal *api.Internal
 	e := newH2EnvWith(t, func(s *api.Server) {
-		s.OwnerMemory = &api.OwnerMemoryDeps{Service: ownermem.New(ownermem.Config{Q: s.Store.Q})}
+		s.OwnerMemory = &api.OwnerMemoryDeps{Service: ownermem.New(ownermem.Config{Store: s.Store})}
 		internal = api.NewInternal(s)
 	})
 	return e, internal

@@ -88,11 +88,10 @@ func TestKillTakesDescendants(t *testing.T) {
 	}
 }
 
-// 组长自己退出、已经被 Wait 之后，它留下的后代照样收干净（agent 退出后收拾工具进程走的就是这条路）。
-func TestGroupKillAfterWait(t *testing.T) {
+// 组长自行正常退出后，清理仍在运行的后代并保留退出状态。
+func TestGroupWaitCleansDescendants(t *testing.T) {
 	cmd, g, grandchild := startHelper(t, "leave")
-	require.NoError(t, cmd.Wait())
-	require.True(t, Alive(grandchild))
-	_ = g.Kill()
+	require.NoError(t, g.Wait(cmd))
 	gone(t, grandchild)
+	assert.ErrorIs(t, g.Kill(), os.ErrProcessDone)
 }

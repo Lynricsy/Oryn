@@ -31,7 +31,7 @@ func sandboxedRun(t *testing.T, h *Host, bin string, args ...string) (string, er
 	var out limitedBuffer
 	out.max = 1 << 20
 	cmd.Stdout, cmd.Stderr = &out, &out
-	waited, err := childproc.Start(cmd)
+	waited, err := childproc.StartKeepDescendants(cmd)
 	require.NoError(t, err)
 	err = <-waited
 	return out.String(), err

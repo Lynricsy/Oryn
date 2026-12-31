@@ -11,19 +11,57 @@ import { deleteOrb, resumeOrb } from "../../state/actions";
 import { useIndex } from "../../state/stores";
 import { uiStore } from "../../state/ui";
 import { FileBrowser } from "../files/FileBrowser";
+import { Icon } from "../ui/icons";
 import { Button, Dialog, ErrorText } from "../ui/primitives";
 import { MissingReason } from "./EnvBanner";
+import { InfoRow, InfoTag, useInfoLayer } from "./info-parts";
 import { confirmDeleteKept, useKeptOrbs } from "./kept-orbs";
 
-export function KeptOrbs({ threadId }: { threadId: string }): ReactNode {
-	return useKeptOrbs(threadId).map((o) => <KeptOrb key={o.id} orb={o} />);
+/** 信息栏里紧跟机器的一行：输入框上方的横幅能关掉，这一行一直在，直到旧环境删完。没有旧环境时不占位。 */
+export function KeptOrbsRow({ threadId }: { threadId: string }): ReactNode {
+	const orbs = useKeptOrbs(threadId);
+	return orbs.length > 0 && <KeptRow orbs={orbs} />;
 }
+
+function KeptRow({ orbs }: { orbs: readonly Orb[] }) {
+	const { t } = useTranslation();
+	const { expanded, onToggle } = useInfoLayer("kept-orbs");
+	const looking = orbs.some(isLooking);
+	const found = orbs.some((o) => !o.missing && !isLooking(o));
+	return (
+		<InfoRow
+			icon="archive"
+			title={t("keptOrb.badge")}
+			testId="info-kept-orbs"
+			expanded={expanded}
+			onToggle={onToggle}
+			status={
+				<InfoTag tone={found ? "ok" : "neutral"}>
+					{t(
+						found
+							? "keptOrb.found"
+							: looking
+								? "keptOrb.looking"
+								: "keptOrb.away",
+					)}
+				</InfoTag>
+			}
+		>
+			{orbs.map((o) => (
+				<KeptOrb key={o.id} orb={o} />
+			))}
+		</InfoRow>
+	);
+}
+
+const isLooking = (orb: Orb) =>
+	orb.state === "waking" || orb.state === "connecting";
 
 function KeptOrb({ orb }: { orb: Orb }) {
 	const { t } = useTranslation();
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<unknown>(null);
-	const looking = orb.state === "waking" || orb.state === "connecting";
+	const looking = isLooking(orb);
 	const run = async (fn: () => Promise<void>) => {
 		setBusy(true);
 		setError(null);
@@ -38,18 +76,15 @@ function KeptOrb({ orb }: { orb: Orb }) {
 	return (
 		<section
 			data-testid="kept-orb"
-			className="mt-3.5 border-border border-t pt-3 text-sm"
+			className="not-first:mt-4 not-first:border-border not-first:border-t not-first:pt-4 text-sm"
 		>
-			<div className="flex flex-wrap items-baseline gap-x-2">
-				<span className="font-medium">{t("keptOrb.title")}</span>
-				<span className="text-muted text-xs">
-					{looking
-						? t("keptOrb.looking")
-						: t(orb.missing ? "keptOrb.missing" : "keptOrb.found")}
-				</span>
-			</div>
+			<h3 className="m-0 font-semibold">
+				{looking
+					? t("keptOrb.looking")
+					: t(orb.missing ? "keptOrb.missing" : "keptOrb.found")}
+			</h3>
 			<div
-				className="mt-1 text-muted text-xs leading-[18px]"
+				className="mt-1 text-muted text-xs leading-[1.125rem]"
 				title={formatDateTime(orb.kept?.since ?? 0)}
 			>
 				{orb.missing && <MissingReason missing={orb.missing} />}
@@ -59,7 +94,7 @@ function KeptOrb({ orb }: { orb: Orb }) {
 						` ${t("keptOrb.size", { size: formatMemoryMB(orb.kept.diskUsedMB) })}`}
 				</p>
 			</div>
-			<div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+			<div className="mt-3 flex flex-wrap items-center gap-1.5">
 				{orb.missing || looking ? (
 					<Button
 						size="sm"
@@ -78,19 +113,21 @@ function KeptOrb({ orb }: { orb: Orb }) {
 						{t("keptOrb.files")}
 					</Button>
 				)}
-				<Button
-					size="sm"
-					variant="ghost"
-					pending={busy}
-					onClick={async () => {
-						if (await confirmDeleteKept(orb, t))
-							await run(() => deleteOrb(orb.id));
-					}}
-				>
-					{t("keptOrb.delete")}
-				</Button>
-				<ErrorText error={error} />
 			</div>
+			<ErrorText error={error} />
+			{/* 会连文件一起删掉：不和普通按钮排在一起 */}
+			<button
+				type="button"
+				disabled={busy}
+				onClick={async () => {
+					if (await confirmDeleteKept(orb, t))
+						await run(() => deleteOrb(orb.id));
+				}}
+				className="mt-4 flex min-h-11 w-full items-center gap-2.5 rounded-lg bg-raised px-3 text-left font-medium text-err transition-colors duration-150 hover:bg-err/8 active:bg-err/12 disabled:opacity-50"
+			>
+				<Icon name="trash" size={16} aria-hidden />
+				{t("keptOrb.delete")}
+			</button>
 		</section>
 	);
 }

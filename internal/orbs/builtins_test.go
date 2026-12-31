@@ -13,8 +13,8 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/agentcfg"
 	"github.com/Lynricsy/Oryn/internal/egress"
-	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/store/storetest"
 )
 
 // forgetRecorder 是记下 ForgetOrb 调用的 Antigravity 网关替身。
@@ -41,8 +41,7 @@ func (f *forgetRecorder) forgotten() []string {
 // 出站策略里是 Builtin 路由；Builtins 返回空时什么都不加。
 func TestPlanInjectsBuiltins(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(ctx, t.TempDir())
-	require.NoError(t, err)
+	st := storetest.Open(t, ctx, t.TempDir())
 	t.Cleanup(func() { _ = st.Close() })
 	var on bool
 	d := &DefaultSetup{

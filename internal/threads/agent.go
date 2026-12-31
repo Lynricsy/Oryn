@@ -403,6 +403,10 @@ func initFrames(t *thread, prof *AgentProfile, terminal bool) []apigen.OmpFrame 
 		if terminal {
 			frames = append(frames, apigen.OmpFrame{"type": "terminal_configure", "interactiveCommands": true, "agentTools": true})
 		}
+		if t.veiled != nil {
+			// 检查环境没有人打字，不让 Core 在交出结论后再预测下一句。重启也只覆盖当前会话。
+			frames = append(frames, apigen.OmpFrame{"type": "set_setting", "path": "composer.predictions", "value": false, "scope": "runtime"})
+		}
 	}
 	// thread:// 由控制面应答（threaduri.go）。runner 线程不登记：runner 跑的 Core 随那台机器的 orbd 版本而定，
 	// 不保证认这条命令，初始化帧失败会让 agent 启动失败
@@ -681,9 +685,6 @@ func (s *Service) ownerGenerativeUI(ctx context.Context) bool {
 	return err != nil || v == 1
 }
 
-// coordinatorSyncTimeout 是协调线程启动前同步文件库的上限（首次同步可能要推送较多文件）。
-const coordinatorSyncTimeout = 2 * time.Minute
-
 // forkCopyTimeout 是 fork 复制源线程会话目录（fs.copyTree）的等待上限；orbd 自己另有复制总时限。
 const forkCopyTimeout = 10 * time.Minute
 
@@ -704,12 +705,18 @@ func (s *Service) prepareCoordinator(ctx context.Context, ctl *link.Ctl, t *thre
 		}
 	}
 	if s.lib != nil {
-		sctx, cancel := context.WithTimeout(ctx, coordinatorSyncTimeout)
-		err := s.lib.SyncHost(sctx, orbID)
-		cancel()
-		if err != nil {
-			slog.Warn("threads: 同步文件库到协调宿主失败", "thread", t.id, "orb", orbID, "err", err)
+		// 新建对话时首条消息随线程落库，不经过 withLibraryFiles。
+		limit := time.Second
+		t.mu.Lock()
+		var first json.RawMessage
+		if t.first != nil {
+			first = t.first.frame
 		}
+		t.mu.Unlock()
+		if len(first) > 0 && slices.ContainsFunc(blockRefs(frameText(first)), isLibraryRef) {
+			limit = attachmentSyncWait
+		}
+		s.waitForLibrary(ctx, t.id, orbID, limit)
 	}
 	return true
 }
@@ -725,6 +732,9 @@ func (s *Service) markFailed(ctx context.Context, t *thread, cause error) {
 func (s *Service) markFailedLocked(ctx context.Context, t *thread, cause error) {
 	reason := failReason(cause)
 	t.failed = true
+	if t.firstUnsent() {
+		t.first.startFailed = true
+	}
 	s.mu.Lock()
 	prev, had := s.agentFail[t.id]
 	s.agentFail[t.id] = reason
@@ -988,8 +998,15 @@ func (s *Service) onReadyLocked(ctx context.Context, t *thread) {
 	if t.stopping || !t.agentReady() {
 		return
 	}
+	if t.first != nil && t.first.retiring {
+		if err := s.returnArchivedFirstLocked(t); err != nil {
+			slog.Error("threads: 首条任务退回失败，暂不下发", "thread", t.id, "err", err)
+			return
+		}
+	}
 	// 状态与流都到位才算就绪（二者经不同的 yamux 流到达，先后不定）
 	t.live.AgentReady()
+	t.deliveryWakeAfter = time.Time{}
 	t.advisorReadyLocked()
 	s.notifyReadyWaiters(t, apigen.AgentStatusReady)
 	// Core 可能刚重启（内存里的注册已丢）：先补注册本线程引用过的对话密钥，再下发任何命令
@@ -1007,6 +1024,7 @@ func (s *Service) onReadyLocked(ctx context.Context, t *thread) {
 		return
 	}
 	s.dispatchReadyLocked(ctx, t)
+	notifyAgentReady(s.observer(), t.id)
 }
 
 // sendForkLocked 向就绪的副本 agent 下发 fork（fork copy / 回退路径，见 forkAtWhole）并挂起其余命令：只有成功且未取消的
@@ -2230,6 +2248,9 @@ func (s *Service) newCmdID() string { return s.cmdIDPrefix + strconv.FormatUint(
 // 客户端（新线程、orb 冻结或控制面重启后唤醒）靠 ready 去拉 state 与命令表，否则模型一直显示未知，要等下一个回合。
 // 调用方持有 t.mu。
 func (s *Service) setAgentStatusLocked(t *thread, st apigen.AgentStatus) {
+	if (st == apigen.AgentStatusStarting || st == apigen.AgentStatusReady) && t.firstUnsent() {
+		t.first.startFailed = false
+	}
 	if t.agentStatus == st {
 		return
 	}
@@ -2828,8 +2849,7 @@ func checkIDList(key string, ids []string) error {
 }
 
 // attachmentBlockHead 是附件块的固定开头（前端据此识别并渲染为附件芯片）。
-const attachmentBlockHead = "<oryn-attachments>\nThe user attached these files. They are stored outside the repository; " +
-	"read them when relevant and do not copy them into the repository unless asked.\n"
+const attachmentBlockHead = transcript.AttachmentBlockHead
 
 // attachmentBlock 构造追加到消息末尾的附件块。
 func attachmentBlock(d []DeliveredAttachment) string {
@@ -3197,6 +3217,11 @@ func (s *Service) waitAgentReady(ctx context.Context, t *thread, timeout time.Du
 			ch = nil
 		case <-tick.C:
 		case <-deadline.C:
+			// 协调宿主在 setup/resume 内部重试，尚不能启动 agent。普通环境仍按投递总时限处理。
+			if t.kind != KindWork && (st == "setting_up" || st == "resuming") {
+				deadline.Reset(timeout)
+				continue
+			}
 			return fmt.Errorf("agent not ready within %s", timeout)
 		case <-ctx.Done():
 			return ctx.Err()
@@ -3409,16 +3434,40 @@ func (s *Service) boxStoppedLocked(ctx context.Context, orbID string) error {
 func (s *Service) scheduleStart(threadID string) {
 	if t, err := s.get(s.ctx, threadID); err == nil {
 		t.mu.Lock()
-		if t.startIdleLocked() {
-			t.mu.Unlock()
-			return // 主人停止之后没有再发消息
-		}
-		if !t.stopping && t.orbID != "" && t.agentStatus != apigen.AgentStatusReady {
-			s.setAgentStatusLocked(t, apigen.AgentStatusStarting)
-		}
+		s.scheduleStartLocked(t)
 		t.mu.Unlock()
 	}
-	s.go_(func(ctx context.Context) { s.startAgent(ctx, threadID) })
+}
+
+func (s *Service) scheduleStartLocked(t *thread) {
+	if t.startIdleLocked() {
+		return // 主人停止之后没有再发消息
+	}
+	if !t.stopping && t.orbID != "" && t.agentStatus != apigen.AgentStatusReady {
+		s.setAgentStatusLocked(t, apigen.AgentStatusStarting)
+	}
+	s.go_(func(ctx context.Context) { s.startAgent(ctx, t.id) })
+}
+
+// scheduleWorkStart 是环境就绪、建线程补查两条自动启动路径的共同决策点。
+// 和归档、撤销、写出共用线程锁。重连不能取消已在启动或由 orbd 退避重试的进程。
+func (s *Service) scheduleWorkStart(t *thread, busy bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.archivedAt != nil && !busy {
+		if t.firstUnsent() && !t.starting && t.agentStatus == apigen.AgentStatusNone {
+			if err := s.returnArchivedFirstLocked(t); err != nil {
+				slog.Error("threads: 环境就绪时归档任务未能退回", "thread", t.id, "err", err)
+				return
+			}
+			// 只在本次明确放弃启动时结束附件等待。重启加载时无法断定旧监督器已退出。
+			t.startStopped = true
+			s.notifyReadyWaiters(t, apigen.AgentStatusNone)
+			s.recompute(s.ctx, t)
+		}
+		return
+	}
+	s.scheduleStartLocked(t)
 }
 
 // Wake 对应 `POST threads/{id}/wake`。
@@ -3587,6 +3636,35 @@ func (s *Service) UIResponseKeyed(ctx context.Context, threadID, key string, fra
 		s.wake(threadID, orbID)
 	}
 	return wait, nil
+}
+
+// WakeForDelivery 补上主线投递因变体未知而没走到 Deliver 的唤醒。只唤醒，不排消息、不中止进程，
+// 调用方仍须核对实际变体。agent.start 幂等，已有监督器时只补开流、报回它的变体。
+func (s *Service) WakeForDelivery(ctx context.Context, threadID string) {
+	t, err := s.get(ctx, threadID)
+	if err != nil || !t.main {
+		return
+	}
+	if err := s.ensureCoordOrb(ctx, t); err != nil {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.starting || t.stopping || t.deleting || t.variantKnown && t.agent != nil {
+		return
+	}
+	now := time.Now()
+	if now.Before(t.deliveryWakeAfter) {
+		return
+	}
+	// 变体刚报回来、首条流还在路上，或监督器正退避重启：先给它一个正常的启动核对周期。
+	// 流断过、环境已暂停、启动失败或被主人停止后又有新消息的，立即唤醒。
+	wait := t.deliveryWakeAfter.IsZero() && !t.failed && !t.startStopped && s.orbState(t.orbID) == orbStateReady &&
+		(t.variantKnown && !t.streamSeen || t.agentStatus == apigen.AgentStatusExited && t.unsynced)
+	t.deliveryWakeAfter = now.Add(s.startCheck)
+	if !wait {
+		s.wake(t.id, t.orbID)
+	}
 }
 
 // KeepWarm 让线程的 agent 处于能立即应答的状态（全局助手主线常驻用；orb 就绪后由 handleOrbEvent 启动的线程才适用）：

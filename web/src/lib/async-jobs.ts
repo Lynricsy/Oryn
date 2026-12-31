@@ -8,7 +8,7 @@
  * - 工具结果的 `details.async`（`{ state, jobId, type }`）：这次调用转入了后台。
  * - `wait` / `job` 工具结果的 `details.jobs[]`：等待或轮询到的任务状态。
  */
-import { isRecord, num, str } from "../tool-render/util";
+import { hasEvalMediaPaths, isRecord, num, str } from "../tool-render/util";
 
 export const ASYNC_RESULT_TYPE = "async-result";
 export const ASYNC_NOTIFY_TYPE = "async-notify";
@@ -275,7 +275,12 @@ export function withJobFrame<T extends Record<string, unknown>>(
 	result: T,
 	frame: unknown,
 ): T {
-	if (!Object.hasOwn(FOLLOWS_JOB_FRAMES, toolName) || !isRecord(frame))
+	if (!isRecord(frame)) return result;
+	// eval 转入后台后才生成的音视频只在后续帧中有路径；普通计算仍保留转入快照。
+	if (
+		!Object.hasOwn(FOLLOWS_JOB_FRAMES, toolName) &&
+		!(toolName === "eval" && hasEvalMediaPaths(frame.details))
+	)
 		return result;
 	if (asyncFrameOf(result.details)?.state !== "running") return result;
 	const next = asyncFrameOf(frame.details);

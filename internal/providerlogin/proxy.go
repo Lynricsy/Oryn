@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -38,6 +39,23 @@ func gatewayError(w http.ResponseWriter) {
 	http.Error(w, "provider unavailable", http.StatusBadGateway)
 }
 
+// 模型标识可含多段（如 fal/veo3.1/image-to-video），任务标识只有一段。
+var (
+	mediaModelPath = regexp.MustCompile(`^/v1/media/models(/[a-zA-Z0-9_-][a-zA-Z0-9_.:-]*)*$`)
+	mediaJobPath   = regexp.MustCompile(`^/v1/media/jobs/[a-zA-Z0-9_-][a-zA-Z0-9_.:-]*$`)
+)
+
+func stencilMediaRoute(method, path string) bool {
+	switch method {
+	case http.MethodGet:
+		return mediaModelPath.MatchString(path) || mediaJobPath.MatchString(path)
+	case http.MethodPost:
+		job, cancel := strings.CutSuffix(path, "/cancel")
+		return path == "/v1/media/uploads" || path == "/v1/media/jobs" || (cancel && mediaJobPath.MatchString(job))
+	}
+	return false
+}
+
 func serveProvider(w http.ResponseWriter, r *http.Request, rt *runtime, key string) {
 	route := r.Method + " " + r.URL.Path
 	switch route {
@@ -48,15 +66,12 @@ func serveProvider(w http.ResponseWriter, r *http.Request, rt *runtime, key stri
 			http.NotFound(w, r)
 			return
 		}
-	case "POST /v1/search", "POST /v1/systemone":
-		if key != "stencil" {
+	default:
+		if key != "stencil" || (route != "POST /v1/search" && route != "POST /v1/systemone" && !stencilMediaRoute(r.Method, r.URL.Path)) {
 			http.NotFound(w, r)
 			return
 		}
 		serveCloudTool(w, r, rt, "https://"+egress.ProviderHost(key))
-		return
-	default:
-		http.NotFound(w, r)
 		return
 	}
 	token := rt.gatewayTokens[key]
@@ -110,7 +125,7 @@ func filterResponse(resp *http.Response, token string) {
 	resp.Body = egress.RedactCredential(resp.Body, token)
 }
 
-// Search 没有对应的网关路由，System One 使用 Stencil Cloud 的题型和响应协议。
+// 搜索、System One 和媒体任务直接使用 Stencil Cloud 的协议。
 // 此处只在本次请求内使用短期令牌，不缓存快照或将令牌交给调用方。
 type cloudRow struct {
 	ID         int
@@ -165,12 +180,29 @@ func serveCloudTool(w http.ResponseWriter, r *http.Request, rt *runtime, origin 
 	}
 	for attempt := range 2 {
 		token := row.token()
-		req, err := http.NewRequestWithContext(ctx, "POST", origin+r.URL.Path, bytes.NewReader(data))
+		req, err := http.NewRequestWithContext(ctx, r.Method, origin+r.URL.Path, bytes.NewReader(data))
 		if err != nil {
 			gatewayError(w)
 			return
 		}
 		req.Header = providerHeaders(r, token)
+		switch r.URL.Path {
+		case "/v1/media/models":
+			q := r.URL.Query()
+			for k := range q {
+				switch k {
+				case "limit", "q", "kind", "category", "cursor":
+				default:
+					q.Del(k)
+				}
+			}
+			req.URL.RawQuery = q.Encode()
+		case "/v1/media/jobs":
+			// Core 在提交超时后用同一个键重试，刷新凭据时也不能换键。
+			if key := r.Header.Get("Idempotency-Key"); key != "" {
+				req.Header.Set("Idempotency-Key", key)
+			}
+		}
 		resp, err := cloudClient.Do(req)
 		if err != nil {
 			gatewayError(w)

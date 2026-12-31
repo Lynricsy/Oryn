@@ -64,6 +64,7 @@ import {
 	resolveMockRefs,
 } from "./embeds";
 import {
+	ACTIVE_TOOLS,
 	ARTIFACT_IDS,
 	assistant,
 	buildM9Transcripts,
@@ -142,6 +143,7 @@ import { MockProjectTodos } from "./project-todos";
 import { MockProviderLogins } from "./provider-logins";
 import { buildMockProvidersOverview } from "./providers-overview";
 import { MockRecap } from "./recap";
+import { MockRelayQuotas } from "./relay-quotas";
 import { MockRepo } from "./repo";
 import { MockReviews } from "./reviews";
 import { MockRooms } from "./rooms";
@@ -332,6 +334,7 @@ const MOCK_CATALOG_MODELS: Schemas["CatalogModel"][] = [
 			["low", "medium", "high"],
 		),
 		contextWindow: 1_000_000,
+		input: ["text", "image", "audio", "video"],
 	},
 	mockCatalogModel("deepseek", "deepseek-flash", "DeepSeek Flash", "chat", [
 		"low",
@@ -1108,6 +1111,12 @@ export class MockServer {
 	/** Antigravity 订阅模型供应商（M50）：状态、选项、安装、登录与额度。 */
 	readonly antigravity = new MockAntigravity();
 	readonly providerLogins = new MockProviderLogins();
+	readonly relayQuotas = new MockRelayQuotas();
+	private catalogModels(): Schemas["CatalogModel"][] {
+		return this.relayQuotas.catalog(
+			this.providerLogins.catalog(MOCK_CATALOG_MODELS),
+		);
+	}
 	readonly payments = new MockPayments();
 	/** 1Password 代填登录：`op` CLI 状态、连接账号、断开与安装。 */
 	readonly onePassword = new MockOnePassword();
@@ -1778,6 +1787,10 @@ export class MockServer {
 			this.states.set(DESKTOP_THREADS.takenOver, {
 				...coldState,
 				contextUsage: { tokens: 236_000, contextWindow: 400_000, percent: 59 },
+				compactionBoundaries: {
+					thresholdPercent: 50,
+					speculationPercent: null,
+				},
 				pendingColdCompaction: {
 					method: "spotlight",
 					methods: ["spotlight", "shake"],
@@ -2646,6 +2659,13 @@ export class MockServer {
 		if (mcpRes) return mcpRes;
 		const agyRes = await this.antigravity.handle(req, p, m);
 		if (agyRes) return agyRes;
+		const relayRes = await this.relayQuotas.handle(
+			req,
+			p,
+			m,
+			this.catalogModels(),
+		);
+		if (relayRes) return relayRes;
 		if (p === "provider-logins" || p.startsWith("provider-logins/"))
 			return this.providerLogins.handle(req, p, m);
 		const paymentsRes = await this.payments.handle(req, p, m);
@@ -2932,7 +2952,7 @@ export class MockServer {
 			const cur = this.projects[i];
 			if (!cur) return json({ code: "not_found", message: "project" }, 404);
 			if (m === "PATCH") {
-				const { archived, githubListen, ifUpdatedAt, ...b } =
+				const { archived, githubListen, ifUpdatedAt, confirmRepoId, ...b } =
 					(await body()) as Schemas["ProjectPatch"];
 				if (ifUpdatedAt !== undefined && ifUpdatedAt !== cur.updatedAt)
 					return json(
@@ -2973,8 +2993,23 @@ export class MockServer {
 				if (archived !== undefined)
 					next.archivedAt = archived ? Date.now() : undefined;
 				// M14：仓库地址变了就重新绑定；回流开关合并进绑定
-				if (b.repoUrl !== undefined && b.repoUrl !== cur.repoUrl) {
+				if (
+					confirmRepoId !== undefined ||
+					(b.repoUrl !== undefined && b.repoUrl !== cur.repoUrl)
+				) {
 					const gh = this.github.projectGitHub(next.repoUrl);
+					if (
+						confirmRepoId !== undefined &&
+						(!cur.github?.repoId ||
+							cur.github.bound ||
+							!b.repoUrl ||
+							!gh?.bound ||
+							gh.repoId !== confirmRepoId)
+					)
+						return json(
+							{ code: "github_repo_unavailable", message: "请重新选择仓库" },
+							409,
+						);
 					if (gh) next.github = gh;
 					else delete next.github;
 				}
@@ -3020,7 +3055,7 @@ export class MockServer {
 			if (url.searchParams.get("refresh") === "true")
 				this.catalogFetchedAt = Date.now();
 			return json({
-				models: this.providerLogins.catalog(MOCK_CATALOG_MODELS),
+				models: this.catalogModels(),
 				fetchedAt: this.catalogFetchedAt,
 				stale: false,
 			} satisfies Schemas["ModelCatalog"]);
@@ -6790,6 +6825,8 @@ export class MockServer {
 						: { enabled: true, state: "running", prompt: loop },
 				);
 			}
+			case "get_active_tools":
+				return this.respond(socket, threadId, id, type, ACTIVE_TOOLS);
 			case "get_jobs":
 				if (threadId !== TOOL_ZOO_THREAD)
 					return this.respond(
@@ -7131,6 +7168,50 @@ export class MockServer {
 					...(user && m ? { editorText: mockMessageText(m) } : {}),
 					...(images.length > 0 ? { editorImages: images } : {}),
 					...(leaf ? { activeLeafId: leaf } : {}),
+				});
+			}
+			case "get_context_breakdown": {
+				const state = this.states.get(threadId);
+				const { tokens: usedTokens, contextWindow } = state?.contextUsage ?? {
+					tokens: 0,
+					contextWindow: 200_000,
+				};
+				const threshold = state?.compactionBoundaries?.thresholdPercent;
+				const thresholdTokens =
+					threshold === undefined
+						? contextWindow
+						: Math.round((contextWindow * threshold) / 100);
+				const freeTokens = Math.max(0, thresholdTokens - usedTokens);
+				const categories = [
+					["system-prompt", 8400],
+					["instruction-files", 1400],
+					["skills", 900],
+					["built-in-tools", 6100],
+					["custom-tools", 3700],
+					["user-messages", 3400],
+					["assistant-messages", 5500],
+					["assistant-thinking", 4200],
+					["tool-calls", 2500],
+					["tool-output", 12100],
+				] as const;
+				let allocated = 0;
+				return this.respond(socket, threadId, id, type, {
+					contextWindow,
+					usedTokens,
+					thresholdTokens,
+					freeTokens,
+					autoCompactBufferTokens: Math.max(
+						0,
+						contextWindow - usedTokens - freeTokens,
+					),
+					categories: categories.map(([id, weight], i) => {
+						const tokens =
+							i === categories.length - 1
+								? usedTokens - allocated
+								: Math.floor((usedTokens * weight) / 48_200);
+						allocated += tokens;
+						return { id, label: id, tokens };
+					}),
 				});
 			}
 			case "get_context_report":
@@ -7513,6 +7594,7 @@ export class MockServer {
 		const d = this.delay;
 		const t = this.threads.get(threadId);
 		if (!t) return;
+		if (parseTurnShip(text)) this.reviews.delivering.add(threadId);
 		this.upsertThread({ ...t, state: "working", lastMessageAt: Date.now() });
 		this.setTurn(threadId, text);
 		this.frame(threadId, { type: "agent_start" });

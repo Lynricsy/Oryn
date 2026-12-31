@@ -250,12 +250,12 @@ function seed(): State {
 			kind: "input",
 			threadId: M9_IDS.assistant,
 			title: "全局助手",
-			body: `允许 Bot 执行「删除线程 · 旧的发布检查清单 (${M9_IDS.run3})」？`,
+			body: "允许 Bot 执行「删除线程 · 旧的发布检查清单」？",
 			url: `/assistant/${M9_IDS.assistant}`,
 			createdAt: NOW - 20 * MIN,
 			readAt: NOW - 19 * MIN,
 			quickAnswer: {
-				question: `允许 Bot 执行「删除线程 · 旧的发布检查清单 (${M9_IDS.run3})」？\nDELETE /api/v1/threads/${M9_IDS.run3}`,
+				question: "允许 Bot 执行「删除线程 · 旧的发布检查清单」？",
 				options: [
 					{ i: 0, label: "Yes", role: "yes" },
 					{ i: 1, label: "No", role: "no" },

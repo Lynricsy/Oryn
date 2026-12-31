@@ -7,12 +7,12 @@
  *
  * - 图片：`<img>`，点击进正文的灯箱画廊（`Markdown` 统一处理）。SVG 不直接加载（blob / 文件接口都不内联 SVG）：
  *   取回文本清洗后（`lib/svg-image.ts`）作 `data:` 图片显示。
- * - 视频：按宽高比预留放映框（元数据到之前按 16:9），`preload=metadata`；加载失败时给说明，本地文件再给「在文件中打开」。
+ * - 视频：可见时取封面，按宽高比预留放映框（默认 16:9）；播放失败时给说明，本地文件再给「在文件中打开」。
  * - 音频：原生播放条，下面一行文件名。
  * 流式中还在长的段不挂载（`live`），只显示文件名占位，不发请求。
  */
 import { useQuery } from "@tanstack/react-query";
-import { type CSSProperties, type ReactNode, useState } from "react";
+import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useAssetUrls } from "../../lib/asset-urls";
 import {
@@ -22,10 +22,12 @@ import {
 	mediaKindOfMime,
 } from "../../lib/embed-target";
 import { loadSvg } from "../../lib/svg-image";
+import { threadVideoPreviewUrl } from "../../lib/thread-orb";
 import { uiStore } from "../../state/ui";
 import { Icon, type IconName } from "../ui/icons";
 import { type EmbedEnv, snapshotOf, useLocalFile } from "./env";
 import { SourceNote } from "./SourceNote";
+import { VideoPlayer } from "./VideoPlayer";
 
 const KIND_ICON: Record<MediaKind, IconName> = {
 	image: "image",
@@ -118,9 +120,11 @@ export function EmbedMedia({
 			!env.snapshotOnly &&
 			!env.libraryOnly &&
 			!snap &&
+			!libraryUrl &&
 			!live,
 		!live && (!!snap || libraryUrl !== undefined),
 		snap?.name,
+		media.kind === "video",
 	);
 	const raw = source.kind === "local" ? file.written : source.url;
 	const library =
@@ -180,7 +184,26 @@ export function EmbedMedia({
 					download={library && !env.readOnly ? src : undefined}
 				/>
 			) : kind === "video" ? (
-				<EmbedVideo src={src} label={alt || name} onError={onError} />
+				<VideoPlayer
+					key={src}
+					className="md-embed-video"
+					maxHeightRem={20}
+					source={
+						snap
+							? { kind: "snapshot", url: src }
+							: source.kind === "http"
+								? { kind: "http", url: src }
+								: libraryUrl
+									? { kind: "library", url: src }
+									: {
+											kind: "orb",
+											url: src,
+											frameUrl: threadVideoPreviewUrl(env.threadId, src),
+										}
+					}
+					label={alt || name}
+					onError={onError}
+				/>
 			) : (
 				<EmbedAudio src={src} label={alt || name} onError={onError} />
 			)}
@@ -195,43 +218,6 @@ export function EmbedMedia({
 				</span>
 			)}
 		</span>
-	);
-}
-
-/** 放映框最高 20rem；元数据到之前按 16:9 预留。 */
-const VIDEO_MAX_REM = 20;
-
-function EmbedVideo({
-	src,
-	label,
-	onError,
-}: {
-	src: string;
-	label: string;
-	onError(): void;
-}): ReactNode {
-	const [ratio, setRatio] = useState(16 / 9);
-	const style: CSSProperties = {
-		aspectRatio: String(ratio),
-		width: `min(100%, ${VIDEO_MAX_REM * ratio}rem)`,
-	};
-	return (
-		// biome-ignore lint/a11y/useMediaCaption: agent 产出的录像没有字幕轨可配
-		<video
-			className="md-embed-video"
-			style={style}
-			src={src}
-			controls
-			// `<video>` / `<audio>` 没有 referrerpolicy 属性；页面级 `Referrer-Policy: same-origin` 已保证跨站请求不带 Referer
-			preload="metadata"
-			aria-label={label}
-			onLoadedMetadata={(e) => {
-				const v = e.currentTarget;
-				if (v.videoWidth > 0 && v.videoHeight > 0)
-					setRatio(v.videoWidth / v.videoHeight);
-			}}
-			onError={onError}
-		/>
 	);
 }
 

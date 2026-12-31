@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/videoposter"
 )
 
 // 会话图片 blob 的回收（C7）。
@@ -37,7 +38,7 @@ const (
 	blobSweepEvery = 24 * time.Hour
 	blobSweepBatch = 256
 	// blobTmpPrefix 是接收中的临时文件前缀；超过 blobTmpStale 的视为崩溃残留。
-	blobTmpPrefix = ".blob-"
+	blobTmpPrefix = videoposter.TempPrefix
 	blobTmpStale  = time.Hour
 	// maxBlobInflightBytes 是同时接收中的 blob 字节预算；blobBudgetWait 是等额度的上限。
 	maxBlobInflightBytes = 2 << 30
@@ -222,6 +223,7 @@ func (s *Service) deleteBlob(ctx context.Context, sha string, before int64) (boo
 	if err := os.Remove(s.BlobPath(sha)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		slog.Warn("threads: 删除 blob 文件失败，留待目录清理", "sha256", sha, "err", err)
 	}
+	videoposter.Remove(s.BlobPath(sha))
 	return true, nil
 }
 
@@ -244,6 +246,7 @@ func (s *Service) sweepBlobFiles(ctx context.Context) (int, error) {
 				}
 				return nil
 			}
+			name = strings.TrimSuffix(name, videoposter.Suffix)
 			if len(name) != 64 || !strings.HasPrefix(name, sub) {
 				return nil
 			}

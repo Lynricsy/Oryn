@@ -425,6 +425,71 @@ func TestMigrateLegacyHome(t *testing.T) {
 	assert.NoError(t, err, "the migrated home is untouched")
 }
 
+// 离线时删掉的对话，下次宿主启动才回收。保留归档、格式不对的目录和各层链接指向的原件。
+func TestSpawnPrunesDeletedConversationHomes(t *testing.T) {
+	e := newEnv(t, nil)
+	<-e.h.Recovered()
+	home := e.h.homeDir(e.orbID)
+	root := filepath.Join(home, ".oryn/coordinator/homes")
+	kept, gone, malformed := ids.Thread(), ids.Thread(), "T-not-a-uuid"
+	require.NoError(t, e.st.Q.CreateThread(t.Context(), db.CreateThreadParams{
+		ID: kept, OrbID: &e.orbID, Kind: "assistant", State: "idle", TitleSource: "auto", SessionDir: "~/.oryn/threads/" + kept,
+	}))
+	_, err := e.st.DB.Exec("UPDATE threads SET archived_at = 1 WHERE id = ?", kept)
+	require.NoError(t, err)
+	for _, id := range []string{kept, gone, malformed} {
+		require.NoError(t, os.MkdirAll(filepath.Join(root, id, "tmp"), 0o700))
+	}
+	original := filepath.Join(home, ".omp")
+	require.NoError(t, os.MkdirAll(original, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(original, "keep"), []byte("keep"), 0o600))
+	require.NoError(t, os.Symlink(original, filepath.Join(root, gone, ".omp")))
+	require.NoError(t, os.Symlink(original, filepath.Join(root, ids.Thread())))
+	succeeded(t, e.runJob("spawn", map[string]any{}), e.h)
+	e.hello()
+	assert.NoDirExists(t, filepath.Join(root, gone))
+	assert.DirExists(t, filepath.Join(root, kept, "tmp"))
+	assert.DirExists(t, filepath.Join(root, malformed, "tmp"))
+	assert.FileExists(t, filepath.Join(original, "keep"))
+}
+
+// 即使清单遗漏了某条还在库里的对话，之前核对过的孤儿也不能先删。
+func TestConversationPruneNeedsCompleteList(t *testing.T) {
+	e := newEnv(t, nil)
+	<-e.h.Recovered()
+	ctx := t.Context()
+	base := filepath.Join(e.h.homeDir(e.orbID), ".oryn/coordinator/homes")
+	gone, existing := ids.Thread(), ids.Thread()
+	for _, id := range []string{gone, existing} {
+		require.NoError(t, os.MkdirAll(filepath.Join(base, id), 0o700))
+	}
+	// 没有绑定 orb 的线程不在 ListThreadIDsByOrb 里，按主键却能查到。
+	require.NoError(t, e.st.Q.CreateThread(ctx, db.CreateThreadParams{
+		ID: existing, Kind: "assistant", State: "idle", TitleSource: "auto", SessionDir: "~/.oryn/threads/" + existing,
+	}))
+	root, err := e.h.conversationRoot(e.orbID)
+	require.NoError(t, err)
+	defer root.Close()
+	failed, cancel := context.WithCancel(ctx)
+	cancel()
+	require.ErrorIs(t, e.h.removeOrphans(failed, root, e.orbID, ""), context.Canceled)
+	require.DirExists(t, filepath.Join(base, gone))
+	require.Error(t, e.h.removeOrphans(ctx, root, e.orbID, ""))
+	assert.DirExists(t, filepath.Join(base, existing))
+	assert.DirExists(t, filepath.Join(base, gone))
+}
+
+func TestConversationPruneRejectsLinkedParent(t *testing.T) {
+	e := newEnv(t, nil)
+	<-e.h.Recovered()
+	base := filepath.Join(e.h.homeDir(e.orbID), ".oryn/coordinator")
+	dest := filepath.Join(base, "keep", ids.Thread())
+	require.NoError(t, os.MkdirAll(dest, 0o700))
+	require.NoError(t, os.Symlink("keep", filepath.Join(base, "homes")))
+	e.h.pruneConversations(t.Context(), e.orbID, "")
+	assert.DirExists(t, dest)
+}
+
 // delete 拒绝空的或带路径分隔符的 orb id（否则会删到 <dir>/homes 本身或之外）。
 func TestDeleteRejectsUnsafeOrbID(t *testing.T) {
 	for _, id := range []string{"", ".", "..", "a/b"} {

@@ -280,6 +280,9 @@ func (d *DefaultSetup) planLinked(ctx context.Context, projectID, orbID string, 
 			if r.ArchivedAt != nil {
 				continue
 			}
+			if _, msg := RepoPause(r.GithubRepoID, r.GithubBindStatus); msg != "" {
+				return out, fmt.Errorf("%s：%s", r.Name, msg)
+			}
 			src := linkedSource{
 				projectID: r.ProjectID, mount: r.MountName, note: notes[r.ProjectID], name: r.Name, repoURL: r.RepoUrl,
 				baseBranch: r.BaseBranch, gates: r.GithubGates, hosted: r.Hosted, shallow: r.ShallowClone, prevURLs: r.GithubPrevUrls,
@@ -292,6 +295,9 @@ func (d *DefaultSetup) planLinked(ctx context.Context, projectID, orbID string, 
 	for _, r := range seeds {
 		if mounted[r.ProjectID] {
 			continue
+		}
+		if _, msg := RepoPause(r.GithubRepoID, r.GithubBindStatus); msg != "" {
+			return out, fmt.Errorf("%s：%s", r.Name, msg)
 		}
 		src := linkedSource{
 			projectID: r.ProjectID, mount: r.MountName, note: r.Note, name: r.Name, repoURL: r.RepoUrl,

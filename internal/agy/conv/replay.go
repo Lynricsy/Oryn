@@ -19,14 +19,22 @@ const (
 	// 分块的接续标记（照 Magpie 的 SEED_CONTINUES / SEED_CONTINUED）。
 	chunkContinues = "\n[This message continues in the next one.]"
 	chunkContinued = "[Continued from the previous message.]\n"
+	// 分块时附件移到最后一条：原位的说明与附件前的编号。
+	mediaMoved = "\n[media %d is attached at the end of the final message]\n"
+	mediaLabel = "\n[media %d]\n"
 )
 
 // 体积常量（计划默认 11）。
 const (
 	// PromptChunkBytes 是单条 prompt 的文本上限：agy 约在 128 KiB 处截断 prompt（Magpie 的实测），留出余量。
 	PromptChunkBytes = 112 << 10
-	// imageCostBytes 是预算里一张图片按多少字节计。
+	// 冷启动最多补送六个标准块的历史。与本轮输入分开计，超出先请 Core 压缩，不要逐块反复推理。
+	maxHistoryBytes = 6 * PromptChunkBytes
+	// imageCostBytes 是预算里一张图片按多少字节计，也是一个媒体附件的下限。
 	imageCostBytes = 3 << 10
+	// mediaCostDivisor 把媒体的 base64 长度折成预算字节：常见码率的音视频每 token 对应几百个 base64 字符，按 bytesPerToken 折算后
+	// 约 1/50 到 1/200，取偏保守的一档。只用于决定历史留多少，真实用量以 agy 报的为准。
+	mediaCostDivisor = 64
 	// budgetReserveTokens 是声明窗口里留给输出与 agy 自己的提示词、工具声明的部分。
 	budgetReserveTokens = 32 << 10
 	// bytesPerToken 是预算换算的字节数（与 agy 估算工具声明的口径一致）。
@@ -102,10 +110,10 @@ func BuildFirstPrompt(msgs []Message, o PromptOptions) (FirstPrompt, error) {
 	total := 0
 	for k, m := range history {
 		rendered[k] = o.userBlocks(renderMessage(m, names))
-		sizes[k] = blocksCost(rendered[k])
+		sizes[k] = PromptCost(rendered[k])
 		total += sizes[k]
 	}
-	fixed := len(fp.Append) + blocksCost(head) + blocksCost(tail)
+	fixed := len(fp.Append) + PromptCost(head) + PromptCost(tail)
 	if len(history) > 0 {
 		fixed += len(checkpointOpen) + len(checkpointClose) + len(omittedNote) + 32
 	}
@@ -125,6 +133,9 @@ func BuildFirstPrompt(msgs []Message, o PromptOptions) (FirstPrompt, error) {
 		drop++
 	}
 	fp.Dropped = drop
+	if total-droppedBytes > maxHistoryBytes {
+		return FirstPrompt{}, NewError(KindContext, "恢复旧对话需要重放的历史过长，请先压缩上下文")
+	}
 
 	blocks := head
 	if len(history) > 0 {
@@ -179,14 +190,17 @@ func renderMessage(m Message, names map[string]string) []Block {
 	return append(out, TextBlock("\n</"+tag+">\n"))
 }
 
-// blocksCost 是一组块在预算里的字节数。
-func blocksCost(blocks []Block) int {
+// PromptCost 是一组块在总预算（BudgetBytes）里的字节数。
+func PromptCost(blocks []Block) int {
 	n := 0
 	for _, b := range blocks {
-		if b.Type == BlockImage {
-			n += imageCostBytes
-		} else {
+		switch {
+		case b.Type == BlockText:
 			n += len(b.Text)
+		case b.IsMedia():
+			n += max(imageCostBytes, len(b.Data)/mediaCostDivisor)
+		default:
+			n += imageCostBytes
 		}
 	}
 	return n
@@ -194,14 +208,28 @@ func blocksCost(blocks []Block) int {
 
 // ChunkPrompt 把一条 prompt 切成文本不超过 limit 字节的若干条（含接续标记），图片留在原位。
 // 文本在 limit 的最后四分之一里有换行时在行尾切，从不切断 UTF-8 码点；一段放不完的文本从下一条开头整段开始。
+// 要切时音频、视频与 PDF 都移到最后一条的末尾，原位留编号：前面的条目发出后立即取消，大附件会让取消抢在前面，白跑一轮。
 func ChunkPrompt(blocks []Block, limit int) [][]Block {
-	if textBytes(blocks) <= limit {
+	if TextBytes(blocks) <= limit {
 		return [][]Block{blocks}
 	}
-	room := max(1024, limit-len(chunkContinues)-len(chunkContinued))
-	chunks := [][]Block{nil}
-	used := 0
+	var media []Block // 编号与附件交替
+	reserve := 0
 	for _, b := range blocks {
+		if b.IsMedia() {
+			label := TextBlock(fmt.Sprintf(mediaLabel, len(media)/2+1))
+			media = append(media, label, b)
+			reserve += len(label.Text)
+		}
+	}
+	room := max(1024, limit-len(chunkContinues)-len(chunkContinued)-reserve)
+	chunks := [][]Block{nil}
+	used, seen := 0, 0
+	for _, b := range blocks {
+		if b.IsMedia() {
+			seen++
+			b = TextBlock(fmt.Sprintf(mediaMoved, seen))
+		}
 		if b.Type != BlockText {
 			chunks[len(chunks)-1] = append(chunks[len(chunks)-1], b)
 			continue
@@ -223,6 +251,7 @@ func ChunkPrompt(blocks []Block, limit int) [][]Block {
 			}
 		}
 	}
+	chunks[len(chunks)-1] = append(chunks[len(chunks)-1], media...)
 	out := make([][]Block, 0, len(chunks))
 	for k, c := range chunks {
 		if k > 0 {
@@ -236,7 +265,8 @@ func ChunkPrompt(blocks []Block, limit int) [][]Block {
 	return out
 }
 
-func textBytes(blocks []Block) int {
+// TextBytes 是一组块里文本的字节数（单条 prompt 的上限只管文本）。
+func TextBytes(blocks []Block) int {
 	n := 0
 	for _, b := range blocks {
 		if b.Type == BlockText {

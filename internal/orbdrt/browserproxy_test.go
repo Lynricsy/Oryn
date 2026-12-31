@@ -20,6 +20,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -28,7 +29,12 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/ids"
+	"github.com/Lynricsy/Oryn/internal/jobs"
 	"github.com/Lynricsy/Oryn/internal/link"
+	"github.com/Lynricsy/Oryn/internal/orbs"
+	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/store/storetest"
 )
 
 // M36 S3：桌面 Chromium 的出口转发器（browserproxy.go）。
@@ -290,6 +296,59 @@ func writePolicy(t *testing.T, mutate func(map[string]any)) string {
 	p := filepath.Join(t.TempDir(), "oryn.json")
 	require.NoError(t, os.WriteFile(p, b, 0o644))
 	return p
+}
+
+// 用完整普通桌面 hello 走真实控制面，防止新增特性挤掉列表尾部的出口、Docker 或 SSH。
+// 保持 spawning：hello 要先下发出口，不必执行 setup 或启动桌面和 dockerd。
+func TestDesktopHelloAppliesDefaultProxy(t *testing.T) {
+	ctx := t.Context()
+	st := storetest.Open(t, ctx, t.TempDir())
+	svc := orbs.New(orbs.Config{TokenKey: make([]byte, 32)}, st, jobs.New(st), nil, nil)
+	t.Cleanup(svc.Close)
+	srv := httptest.NewServer(svc.LinkHandler())
+	t.Cleanup(srv.Close)
+	id, token := ids.Orb(), ids.Token("oot")
+	require.NoError(t, st.Q.CreateProvider(ctx, db.CreateProviderParams{ID: "prov_1", Name: "local", TokenHash: "h", CreatedAt: 1}))
+	require.NoError(t, st.Q.CreateOrb(ctx, db.CreateOrbParams{
+		ID: id, ProviderID: "prov_1", Type: "small", State: orbs.StateSpawning, StateChangedAt: 1, TokenHash: ids.Hash(token), CreatedAt: 1,
+	}))
+
+	// link_up 在出口下发应答之后发布，不靠等待一段时间来猜测是否下发。
+	up := make(chan struct{})
+	connected := sync.OnceFunc(func() { close(up) })
+	svc.Subscribe(func(e orbs.Event) {
+		if e.Kind == orbs.EventLinkUp {
+			connected()
+		}
+	})
+	rt, err := New(Config{
+		URL: srv.URL, OrbID: id, Token: token, Home: t.TempDir(), AgentBin: fakeompBin,
+		Desktop: true, NestedDocker: true, DesktopTmpDir: t.TempDir(), DesktopCDPAddr: "127.0.0.1:0",
+		EgressAddr: "127.0.0.1:0", SSHAddr: "127.0.0.1:0", BrowserProxyAddr: "127.0.0.1:0",
+		BrowserPolicyPath: filepath.Join(t.TempDir(), "policy.json"),
+	})
+	require.NoError(t, err)
+	require.NotNil(t, rt.browserProxy)
+	rt.cfg.BrowserPolicyPath = writePolicy(t, func(p map[string]any) {
+		p["ProxySettings"].(map[string]any)["ProxyServer"] = "http://" + rt.browserProxy.ln.Addr().String()
+	})
+	want := rt.hello().Features
+	require.Subset(t, want, []string{"box", "desktop", "desktop-apps", "desktop-screens", "desktop-demo", "browser-proxy", "docker", "ssh"})
+	done := make(chan error, 1)
+	go func() { done <- rt.Run(ctx) }()
+	t.Cleanup(func() { require.NoError(t, <-done) })
+
+	select {
+	case <-up:
+	case <-time.After(5 * time.Second):
+		t.Fatal("未收到普通桌面 orb 的 link_up")
+	}
+	got, ok := svc.LiveFeatures(id)
+	require.True(t, ok)
+	assert.Equal(t, want, got)
+	state := rt.browserProxy.state()
+	assert.Equal(t, apigen.OrbDesktopProxyModeDirect, state.Mode)
+	assert.Equal(t, new(apigen.OrbDesktopProxySourceDefault), state.Source)
 }
 
 // hello 只在策略指向实际监听端口、且关掉了 QUIC 与非代理 UDP 时带 browser-proxy。

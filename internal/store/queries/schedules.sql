@@ -245,6 +245,9 @@ SELECT released_at FROM thread_reply_grants WHERE thread_id = @thread_id AND rep
 -- name: TrimThreadReplyGrants :exec
 DELETE FROM thread_reply_grants WHERE released_at < @before;
 
+-- name: DropWaitingThreadReport :exec
+DELETE FROM thread_reports WHERE thread_id = @thread_id AND gen = @gen AND phase = '';
+
 -- Consumes a registration only if it is still the given generation.
 -- name: DeleteThreadReportGen :execrows
 DELETE FROM thread_reports WHERE thread_id = @thread_id AND gen = @gen;

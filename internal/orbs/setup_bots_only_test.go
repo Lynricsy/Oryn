@@ -12,8 +12,8 @@ import (
 	"github.com/Lynricsy/Oryn/internal/agentcfg"
 	"github.com/Lynricsy/Oryn/internal/egress"
 	"github.com/Lynricsy/Oryn/internal/ids"
-	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/store/storetest"
 )
 
 // mcpServerNames 解出下发的 mcp.json 里的服务器名；文件不存在时为 nil。
@@ -38,8 +38,7 @@ func mcpServerNames(t *testing.T, files map[string]string) []string {
 // 全局层与项目层都不下发，也没有通往它的出站路由。
 func TestPlanBotsOnlyMCP(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(ctx, t.TempDir())
-	require.NoError(t, err)
+	st := storetest.Open(t, ctx, t.TempDir())
 	t.Cleanup(func() { _ = st.Close() })
 	prj := ids.New("prj")
 	require.NoError(t, st.Q.CreateProject(ctx, db.CreateProjectParams{ID: prj, Name: "p", CreatedAt: 1, UpdatedAt: 1}))
@@ -96,8 +95,7 @@ func TestPlanBotsOnlyMCP(t *testing.T) {
 // 失败关闭：mcp.json 解析不了而又出现了 botsOnly 标记时整个文件不下发；没有标记的坏文件照旧原样下发。
 func TestPlanBotsOnlyMCPUnparseable(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(ctx, t.TempDir())
-	require.NoError(t, err)
+	st := storetest.Open(t, ctx, t.TempDir())
 	t.Cleanup(func() { _ = st.Close() })
 	d := &DefaultSetup{Store: st, Vault: coordVault{}, Home: coordHome{"mcp.json": []byte(`{"mcpServers": {"w": {"botsOnly": true},}}`)}}
 	plan, err := d.Plan(ctx, db.Orb{ID: "orb-w"})

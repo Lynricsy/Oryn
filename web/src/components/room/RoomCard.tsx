@@ -82,7 +82,6 @@ export function RoomCard({
 						<Icon name="arrowUpRight" size={12} aria-hidden />
 					</Link>
 				)}
-				<span className="text-2xs text-faint">{t("rooms.card.readOnly")}</span>
 			</div>
 		</section>
 	);

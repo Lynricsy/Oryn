@@ -4,6 +4,8 @@
 
 ## 1. 安装二进制与镜像
 
+**对话视频封面（推荐）**：在运行 `orynd` 的 Linux 主机上安装发行版的 `ffmpeg`，确保服务用户的 `PATH` 能找到它。只装在 orb 镜像里不够。控制面在 Landlock（ABI ≥ 3）和 seccomp 隔离下抽帧，生成的 `.poster.jpg` 与原件一起保存和回收。旧视频在首次查看时补封面，不需要迁移。缺少解码器或隔离能力时，浏览器会尝试从视频读取预览帧，原视频仍可播放。
+
 二进制与 orb 镜像按同一个版本号发布，下文的 `<版本>` 是 tag 去掉 `v` 的部分（如 `0.1.0-rc.12`）。二选一：
 
 ```bash
@@ -87,7 +89,7 @@ docker0 地址因机器而异，用 `ip -4 addr show docker0` 查看（例如有
 - **只恢复了数据库**：有的文件登记还在、内容不在。信息面板会列出哪些读不出来，打开时报 `kept_content_missing`，不会打开成别的内容；环境还在的，连上后自动重新保存。之后补回 `kept/`，页面上又能打开；已经换到新环境的，这些文件不会再自动写进环境，agent 读不到，需要时把内容贴给它。
 - **占多少磁盘**：全部留存合计至多占数据盘总容量的十分之一，磁盘剩余低于 `repos.min_free_gb`（缺省 2 GB）时也停下；放不下的在页面上写明，腾出空间后自动接着存。线程删除时一并删掉，`kept/` 里的文件随后一小时左右清理。
 
-`data_dir/characters/` 也不是缓存：主人让 Bot 做的角色，图片只有这一份，角色和每一版记在 `oryn.db` 里。备份和恢复时和上面几样放在一起，规则相同：只恢复数据库的，这些角色画不出来，用着它的 Bot 退回静态小头像（小头像存在数据库里）；运行中的清理会删掉数据库里没有登记的角色目录（一小时之内写的除外）。一个角色约 0.3 到 0.7 MB，改一处只多存变了的图；删掉的角色 30 天后连图片一起清掉。
+`data_dir/characters/` 也不是缓存：主人让 Bot 做的角色，图片只有这一份，角色和每一版记在 `oryn.db` 里。备份和恢复时和上面几样放在一起，规则相同：只恢复数据库的，这些角色画不出来，用着它的 Bot 退回静态小头像（小头像存在数据库里）；运行中的清理会删掉数据库里没有登记的角色目录（一小时之内写的除外）。一个角色约 6 MB（大半是原图层，留着以后改一处时用），改一处只多存变了的图，约 1 MB；删掉的角色 30 天后连图片一起清掉。
 
 `data_dir/workspace-archives/` 同样不是缓存：闲置回收删掉 orb 磁盘之后，这些线程的工作区只存在于这里的备份文件里（见下文「工作区回收（M39）」），文件由 `master.key` 加密。备份时把它与 `oryn.db`、`master.key` 放在同一个一致的时间点。
 
@@ -347,6 +349,8 @@ provider 在自己的状态目录（以 root 运行时是 `/var/lib/oryn-provide
 
 ### 升级与回退
 
+在隔离机验证停机冷备、整份恢复和 Firecracker 根盘预验，见[离线恢复演练清单](offline-rescue.md)。演练命令不接管在线升级，也不接受其他工具生成的备份。
+
 **先看这一版的升级说明**（`docs/upgrade-<版本>.md`，没有就看 Release 说明）。它和本节不一致时以它为准，例如 [0.4.0](upgrade-0.4.0.md#退回-034) 的控制面打开过正式数据库之后，不能退回 0.3.4。
 
 每次升级的次序都一样：
@@ -365,10 +369,10 @@ provider 在自己的状态目录（以 root 运行时是 `/var/lib/oryn-provide
    sudo systemctl stop orynd
    sudo cp -a --parents <data_dir> /var/backups/oryn/<旧版本>/
    ```
-   `data_dir` 里的 `oryn.db`（连同 `-wal`、`-shm`）、`master.key`、`repos/`、`workspace-archives/` 缺一不可。备份含有密钥和对话，妥善保管。
+   `data_dir` 里的 `oryn.db`（连同 `-wal`、`-shm`）、`master.key`、`repos/`、`workspace-archives/`、`kept/` 与 `characters/`（0.5.0 起）缺一不可。备份含有密钥和对话，妥善保管。
 4. **换上新的控制面并启动**。数据库在启动时自动升级，数据多的要等一会儿，中途不要强行结束。确认 `healthz` 是新版本号。
 
-**退回旧版**（升级说明没有禁止时）：数据库升级之后，旧程序不能再用它。0.4.1 起，程序发现数据库比自己新会拒绝启动并说明原因；更早的版本不检查，会照常打开，可能写坏数据。所以程序和数据要一起换回去：
+**退回旧版**（升级说明没有禁止时）：数据库升级之后，旧程序不能再用它。0.5.0 起，程序发现数据库比自己新会拒绝启动并说明原因；更早的版本不检查，会照常打开，可能写坏数据。所以程序和数据要一起换回去：
 
 1. 停下 `orynd`，把现在的 `data_dir` 改个名字留着，不要删。
 2. 把备份里的 `data_dir`、`/etc/oryn`、`orynd`、`oryn`、`omp` 放回原处，再启动。
@@ -378,7 +382,7 @@ provider 在自己的状态目录（以 root 运行时是 `/var/lib/oryn-provide
 
 ### 升级 orb 镜像（orbd）
 
-**从 0.3.x 升级到 0.4.0，请按[升级说明](upgrade-0.4.0.md)做**，那里还有只跟这一版有关的步骤。
+**跨版本升级先看对应的升级说明**，那里有只跟那一版有关的步骤：[0.3.x 到 0.4.0](upgrade-0.4.0.md)、[0.4.0 到 0.5.0](upgrade-0.5.0.md)。
 
 orb 里跑的 `orbd` 来自 provider 的镜像（Firecracker 是根盘），不随 `orynd` 升级。只换 `orynd`，新开的线程仍是旧 `orbd`。依赖新 `orbd` 的功能要两边都升级，例如 Space 协调者看单个文件的 diff（`get_thread_changes` 带 `path`）：旧 `orbd` 上返回 `orbd_outdated`。
 
@@ -651,7 +655,16 @@ coordinator:
   web_allow_hosts: []                   # M19：全局助手联网时额外允许连接的非公网目标（小写 host 或 host:port），见下文
 ```
 
-`dir` 下的内容：`bin/omp`（`omp_path` 的 0555 副本，源文件大小或 mtime 变了才重拷）、`homes/`（0755，属于 orynd）与其下每个协调 orb 一个的 `homes/<orb id>/`（0700，属于降权账号，协调 agent 唯一可写的目录：会话文件、`.omp/agent/` 里下发的 `models.yml` 与 `config.yml`（有助手可用的 MCP 服务器时还有 `mcp.json`）、natives 缓存、`.oryn/coordinator/prompts/<线程 id>.md` 系统提示词、`.oryn/coordinator/` 下的覆盖层（`overlay-space.yml`、`overlay-web.yml`、受限主线的 `overlay.yml`，以及 M26 研究员的 `overlay-research-web.yml` 与 `overlay-research-private.yml`）、生图结果所在的 `tmp/`）、`host.log`（子进程的 stderr，超过 5 MiB 轮转为 `host.log.1`）。`dir` 必须属于 orynd 的运行用户，且不能被组或其他人写。
+`dir` 必须属于 orynd 的运行用户，且不能被组或其他人写。`bin/omp` 是 `omp_path` 的 0555 副本（源文件大小或 mtime 变了才重拷）。`host.log` 收集子进程的 stderr，超过 5 MiB 轮转为 `host.log.1`。`homes/` 属于 orynd（0755），其下每个 `homes/<orb id>/` 属于降权账号（0700）。下表路径相对这个协调宿主的 HOME：
+
+| 路径 | 谁能写 |
+|---|---|
+| `.omp/agent/models.yml`、`config.yml`、可选的 `mcp.json`、`skills/` | 控制面下发，orbd 写入，omp 只读。Bot 用 `write_skill` 保存的技能在当前段结束、该 Bot 的 agent 重启后生效。 |
+| `.oryn/coordinator/natives/` | orbd 在启动 agent 前准备，所有协调 omp 只读。 |
+| `.omp/state/omp/` | 同宿主 omp 共用，存 `agent.db`、`models.db`、`history.db` 和 `blobs/` 图片。 |
+| `.omp/logs/`、`.omp/debug/`、`.omp/run/daemon/`、`.omp/agent/custom-session-files/` | 同宿主 omp 共用，存日志、调试标记、后台服务状态（含 MCP 缓存）和会话登记。 |
+| `.oryn/coordinator/prompts/<对话 id>.md`、`.oryn/coordinator/overlays/` | orbd 写入系统提示词和各启动档的设置覆盖层。每个 omp 只能读自己的提示词。 |
+| `.oryn/threads/<对话 id>/`、`.oryn/coordinator/homes/<对话 id>/{tmp,library/out}/` | 只有对应对话的 omp 可以写自己的会话、临时文件和输出。 |
 
 每个协调 orb 有自己的 HOME（不见了时，下次拉起会先按数据库里的记录写回各对话的会话与图片，写不成就不启动、稍后重试；HOME 里的其它文件写不回来）：删除一个协调 orb 只删它自己的 `homes/<orb id>/`；拉起新一代协调 orb 之前先停掉旧一代的子进程，所以同一时刻至多一个协调宿主子进程。旧版本的 `<dir>/home`（所有协调 orb 共用）在 orynd 启动时迁到 `homes/<当前协调 orb>/`，没有协调 orb 时删除。
 
@@ -684,10 +697,10 @@ orynd 以 root 运行时，沙箱降权到一个只属于这个 Oryn 实例的�
 
 | 层 | 内容 |
 |---|---|
-| 启动开关 | omp 以 `--no-tools --tools <内置工具> --no-skills --no-extensions --no-rules --no-context-files --no-lsp` 启动。Space 协调者的内置工具只有 `todo`；全局助手的是 `read,write,web_search,generate_image`（`read` 也能读 URL）。两者各带一份覆盖层：强制关闭 autolearn、memory、checkpoint、goal、plan、lsp、项目 MCP、marketplace 自动更新、启动检查更新、direnv；`generate_image` 只在全局助手的覆盖层（`overlay-web.yml`）里打开，生成的图片写进 `~/tmp/`。环境变量从零构造，只有 `HOME PATH LANG TMPDIR PI_RPC_EMIT_TITLE PI_NOTIFICATIONS OTEL_SDK_DISABLED PI_INTENT_TRACING ORYN_NERD_GLYPHS ORYN_THREAD_ID`（`PI_INTENT_TRACING=1`：Core 19 起 RPC 默认不要求工具调用带 intent，Web 的工具卡要显示它；`ORYN_NERD_GLYPHS=1`：Core `oryn-v19.0.1-4` 起标题卡片用 Nerd 字形而非 emoji）；全局助手另有 `PI_PROXY` 与 `ORYN_MCP_BASE`（都是 `http://127.0.0.1:<egress_port>`），以及 MCP 路由凭据 `ORYN_MCP_TOKEN` |
-| 文件 | 下发 `models.yml` 与 `config.yml`（`models.yml` 里只有占位密钥），有助手可用的 MCP 服务器时再加一份 `mcp.json`（只有类型、代理地址与引用 `${ORYN_MCP_TOKEN}` 的凭据头模板，不含上游的任何请求头）；每次协调 agent 启动前重写一遍（助手用 `write` 改过的会被还原）。全局助手文件库同步到 `~/library/{shared,threads}/`（只读）。`write` 能写 HOME 里任何地方，系统提示要求助手只写 `~/library/out/`；能存进文件库的只有 `~/library/out/` 与 `~/tmp/` 下的文件；cwd 是空目录 |
+| 启动开关 | omp 以 `--no-tools --tools <内置工具> --no-skills --no-extensions --no-rules --no-context-files --no-lsp` 启动。Space 协调者的内置工具只有 `todo`；全局助手的是 `read,write,web_search,generate_image`（`read` 也能读 URL）。两者各带一份覆盖层：强制关闭 autolearn、memory、checkpoint、goal、plan、lsp、项目 MCP、marketplace 自动更新、启动检查更新、direnv；`generate_image` 只在全局助手的覆盖层（`overlay-web.yml`）里打开，生成的图片写进 `~/tmp/`。环境变量从零构造，只有 `HOME PATH LANG TMPDIR PI_NATIVES_DIR XDG_DATA_HOME PI_RPC_EMIT_TITLE PI_NOTIFICATIONS OTEL_SDK_DISABLED PI_INTENT_TRACING ORYN_NERD_GLYPHS ORYN_THREAD_ID`（`PI_INTENT_TRACING=1`：Core 19 起 RPC 默认不要求工具调用带 intent，Web 的工具卡要显示它；`ORYN_NERD_GLYPHS=1`：Core `oryn-v19.0.1-4` 起标题卡片用 Nerd 字形而非 emoji）；全局助手另有 `PI_PROXY` 与 `ORYN_MCP_BASE`（都是 `http://127.0.0.1:<egress_port>`），以及 MCP 路由凭据 `ORYN_MCP_TOKEN` |
+| 文件 | 下发 `models.yml` 与 `config.yml`（`models.yml` 里只有占位密钥），有助手可用的 MCP 服务器时再加一份 `mcp.json`（只有类型、代理地址与引用 `${ORYN_MCP_TOKEN}` 的凭据头模板，不含上游的任何请求头）；配置和技能由 orbd 更新，助手的 `write` 无权修改。全局助手文件库同步到 `~/library/{shared,threads}/`（只读）。每个对话的 `~/library/out/` 与 `~/tmp/` 可读写，只有该对话能把里面的文件存入文件库；共用工作目录只读 |
 | 控制面 | 协调线程的 RPC 命令走白名单；`bash`、`eval`、终端、设置写入等命令到不了 omp |
-| Landlock | 只有本 orb 的 `<dir>/homes/<orb id>` 可写（不可执行）；可执行的只有 omp 本体与它的 ELF 解释器；只读可见 `/usr/lib`、`/lib*`、`/usr/share/zoneinfo`、`/usr/share/fonts`（中文对话要用 snapcompact 压缩，主机需装 CJK 字体，如 `noto-fonts-cjk`）、`/proc`、`/sys/devices/system/cpu`、`/sys/fs/cgroup` 与少量 `/etc` 文件（清单见 `docs/protocol.md`「M9」）；ABI ≥ 4 时 TCP 只能 connect `egress_port`、不能 bind 任何端口（代理端口由子进程在施加沙箱之前监听好再交给 orbd）；ABI ≥ 6 时信号不出沙箱 |
+| Landlock | 只有本 orb 的 `<dir>/homes/<orb id>` 可写（不可执行），每个对话的 omp 再叠一层，只碰得到自己的与共享的文件；可执行的只有 omp 本体与它的 ELF 解释器；只读可见 `/usr/lib`、`/lib*`、`/usr/share/zoneinfo`、`/usr/share/fonts`（中文对话要用 snapcompact 压缩，主机需装 CJK 字体，如 `noto-fonts-cjk`）、`/proc`、`/sys/devices/system/cpu`、`/sys/fs/cgroup` 与少量 `/etc` 文件（清单见 `docs/protocol.md`「M9」）；ABI ≥ 4 时 TCP 只能 connect `egress_port`、不能 bind 任何端口（代理端口由子进程在施加沙箱之前监听好再交给 orbd）；ABI ≥ 6 时信号不出沙箱 |
 | seccomp | 非本机架构与 x32 调用直接杀进程；`clone3` 回 `ENOSYS`；`socket` 只放行 TCP（`AF_INET` / `AF_INET6` 的 `SOCK_STREAM`），`AF_UNIX` 一律拒绝，netlink、UDP、MPTCP 等也拒绝；`socketpair` 只放行 `AF_UNIX` + `SOCK_STREAM`（Bun 启动时要建一对，拒绝会直接 abort；这对 socket 生来已连接，connect / sendto 别处都失败），datagram 与 seqpacket 拒绝；`prlimit64`、`sched_setaffinity`、`sched_setscheduler`、`sched_setparam`、`sched_setattr` 只能作用于自身（pid 为 0），`setpriority` 只能 `PRIO_PROCESS` + 自身，`ioprio_set` 只能 `IOPRIO_WHO_PROCESS` + 自身（同一用户时改不了 orynd 等进程的资源上限与调度）；带 `CLONE_NEW*` 的 `clone`、`unshare` / `setns` / 挂载族、`ptrace` 与跨进程内存访问、按路径的 `truncate`、`bpf`、`io_uring`、`keyctl`、内核模块、SysV IPC 等一律拒绝 |
 | 权限 | `no_new_privs`；能力集与边界集清空；root 部署时降权到本实例的专用账号（见上） |
 | 命令行 | 系统提示词写在 HOME 里的文件中（0600），omp 的命令行只带它的路径：`/proc/<pid>/cmdline` 里看不到提示词正文 |
@@ -788,7 +801,7 @@ root 或 Docker 部署：`coordinator.dir` 放在降权账号进得去的地方�
 - 私有研究员与受限的主线不联网，靠的是它们的 omp 没有 `PI_PROXY` 和相应的内置工具，与 Space 协调者相同，而不是出站代理按调用方拒绝。
 - Oryn Core 的 `read` 跟随重定向时不检查目标主机：公网页面可以把公网研究员的 `read` 重定向到 `http://127.0.0.1:<egress_port>/…`。那里它只能发 GET，`/mcp/` 要它没有的凭据，它手里也没有私有数据，所以不另做处理。
 - `/mcp/` 的过滤假定沙箱里没有哪个研究员能自己构造任意 HTTP 请求：公网研究员只有 `web_search` 与只读网址的 `read`，私有研究员没有内置工具。以后给研究员加任何能发任意请求的工具之前，必须先重看这层过滤。
-- 研究凭据同样以环境变量出现在私有研究员的进程里，同宿主的 agent 能从 `/proc` 读到（见下文「残余风险」）；它能做的事是助手凭据的子集。
+- 研究凭据同样以环境变量出现在私有研究员的进程里，同宿主的别的 agent 读不到（见下文「残余风险」）；它能做的事是助手凭据的子集。
 
 ### 助手的电脑（M19）
 
@@ -799,10 +812,10 @@ root 或 Docker 部署：`coordinator.dir` 放在降权账号进得去的地方�
 ### 残余风险
 
 - 联网（CONNECT 与代理形式的转发）按协调宿主（一台协调 orb）只有一份策略，不按 agent 区分：Space 协调者与全局助手的 omp 连的是同一个代理端口。Space 协调者不联网，靠的是它的 omp 没有 `PI_PROXY`、内置工具里没有 `web_search` 与生图，而不是代理按调用方拒绝。MCP 不同：出站代理对 `/mcp/` 的每个请求核对只有全局助手持有的凭据（见上文「MCP 路由凭据」）。
-- 协调宿主里的各个 agent（全局助手与 Space 协调者）运行在同一个沙箱里：同一个 uid、共享 HOME，`/proc` 可读。同宿主的 agent 能读到别的 agent 进程的环境变量（含 `ORYN_MCP_TOKEN`）和 HOME 里的文件，这是协调宿主既有隔离边界的限制：沙箱隔开的是协调宿主与宿主机其它部分，不是同一宿主里的各个协调 agent。
+- 协调宿主里的 agent 共用系统账号。每个 omp 有自己的 HOME，Landlock 隔开各自的会话、提示词、文件、临时产物和进程环境变量。共用工作目录、配置、技能和原生模块只读。**数据库、图片、日志和后台服务状态仍可跨对话读写**，不能把这些目录用于存放对某个 Bot 保密的内容。
 - 全局助手会读网页、搜索结果、MCP 返回与工作线程的输出。这些内容都以不可信数据交给它，但注入的指令仍可能诱导它做事：给工作线程或 Runner 线程发消息、读写线程文件、在自己的电脑上执行命令、经联网把读到的内容发出去。删除与对外公开要主人点确认卡；新建、修改、归档、发消息等写类宿主工具直接执行并写审计，可在自动化操作记录里查看；联网、MCP、`computer_*` 以及 artifact 的创建与修改不写审计，只在对话转录里留下工具卡。
 - 没有网络命名空间时，沙箱内进程能向**任意地址**的 `egress_port` 端口发起 TCP 连接（Landlock 只按端口管）。
-- `/proc` 只读可见，沙箱外其它进程的命令行可读（环境与内存读不到；同一沙箱里的协调 agent 之间见本节第二条）。
+- `/proc` 只读可见，沙箱外其它进程的命令行可读（环境与内存读不到，同一沙箱里的协调 agent 之间也一样）。
 - 不防资源耗尽（内存、磁盘、CPU）。
 - root 部署、没有 PID 命名空间且 ABI < 6 时，沙箱能给同为降权账号的其它协调宿主进程发信号（同一所有者，不出信任域）。
 - 没有网络命名空间时，放行的 stream `socketpair` 的一端可以 `bind` 到宿主上一个尚未被占用的 abstract unix 名字（seccomp 看不到地址）：只能抢占名字，不能借它连接或收发任何东西（这对 socket 已互相连接，不能 `listen`）。
@@ -822,7 +835,27 @@ sudo -u oryn orynd --config /etc/oryn/orynd.yaml coordinator check   # root 部�
 
 ### 升级
 
-同时替换 `orynd` 与 `/usr/local/lib/oryn/omp`，然后重启 orynd。旧的子进程随旧 orynd 退出（socketpair 断开、父进程死亡信号、PID 命名空间三重保证）；新进程拉起前发现源文件变了会重拷 `<dir>/bin/omp`，natives 由 omp 首次运行时解压到 `<dir>/homes/<orb id>/.omp/natives/<版本>` 并清理旧版本。
+同时替换 `orynd` 与 `/usr/local/lib/oryn/omp`，然后重启 orynd。不要同时运行两个版本。旧 omp 随 orbd 退出；启用了 PID 命名空间时，空间内的进程也会一起退出。
+
+**启动顺序**：协调宿主先连接并发送 `hello`，再在第一次 `setup.run` 或 `resume.run` 中准备数据和原生模块。看到已连接不代表能接收任务。准备期间消息继续排队，使用数据目录的请求会提示稍后重试。宿主断链后结束本次准备，下次启动重新检查；普通工作线程的时限不变。
+
+**原生模块**：第一次计算 omp 副本和解压文件的 SHA-256。下次启动时，只有受管目录里设备号、inode、大小、修改时间和状态变更时间都没变的文件才能复用校验结果。版本变更或模块校验不符时，在空目录中用本机 omp 的离线 `grep` 重新解压（单次最多 5 分钟），不使用旧 `~/.omp/natives/` 作为来源。新文件替换旧文件，不原地覆盖。同一代宿主启动多个 Bot 不重复解压或算哈希。更新时为新旧模块同时留出空间（Linux x64 每份约 160 MiB）。这不替代控制面在进程启动时对安装包的独立校验。
+
+**数据和回退**：只给协调 omp 设置 `PI_NATIVES_DIR` 和 `XDG_DATA_HOME`。子程序会继承这些变量；协调档不提供 Bash、脚本或 stdio MCP，HTTP/SSE MCP 服务端不继承本机环境。普通工作线程不变。首次准备会把三库及 WAL 等伴随文件、图片移至 `.omp/state/omp/`，在 `.omp/agent/` 原位置留下回退用的链接。链接本身不可由 agent 替换，指向的数据仍可写。备份时应包含整个协调宿主 HOME，不能只复制旧目录。
+
+- 如果迁移中断，重启会从还未切换的旧入口继续。`.oryn/coordinator/xdg-v1` 是完成标记。回退后若旧版自动修复数据库，把链接换成了普通文件，再升级时会接管这份最新使用的库。
+- 入口异常时查看 `host.log`。orbd 在 `.oryn/coordinator/db-backups/` 按库保留最近三组备份；没有明确来源时优先采用完整性检查通过、修改时间较新的一份，都不可用时由 omp 重建。备份可能含私有数据，应按宿主数据保护。
+- 只在要搬迁或接管时，才检查对应库两侧的文件和伴随文件。只读备份不阻塞；有写入者时等待，在 `host.log` 记录可见的进程号和程序名。文件系统不支持租约时，改查同用户的 `/proc/<pid>/fd` 和 `fdinfo`；仍查不到时会警告，依靠协调宿主串行启动和旧进程退出的保证继续。若内核明确报告占用而进程不可见，仍会等待。
+- 磁盘满、模块准备失败或文件被占用时，打开的助手、Bot 和 Space 对话会收到启动警告。先查看 `<dir>/host.log`，清出空间、修复安装包或释放占用。宿主在原连接上自动重试，间隔从 1 秒逐次翻倍至 30 秒，不必重启服务。相同原因的实时警告最多每分钟一次，不是永久保存的错误记录。
+
+**从共用输出目录的版本升级**：先让 Bot 把要保留的成果存进文件库。已入库文件、会话和图片不用搬。升级时做了一半、还没入库的草稿需要重做。旧目录没有可靠的对话归属，升级不删、不分配，Bot 也不能再访问。启动时若有旧文件，控制面只记录两个目录及文件数，不列文件名。管理员可按日志找回，核对后重新上传到目标对话：
+
+- 直接安装：`<coordinator.dir>/homes/<协调 orb id>/library/out/` 和 `<coordinator.dir>/homes/<协调 orb id>/tmp/`。未指定 `coordinator.dir` 时用 `<data_dir>/coordinator`。
+- Docker 中运行 orynd：在容器内用上述路径；若将 `coordinator.dir` 挂载为卷，卷内为 `homes/<协调 orb id>/library/out/` 和 `homes/<协调 orb id>/tmp/`。替换容器前先确认目录已持久化。仅工作环境使用 Docker 时按直接安装处理。
+
+协调宿主是 `orynd coordinator-host` 子进程，内置 orbd 运行时，不用供应端的二进制。正常重启两端同版。若混用版本，新控制面不向缺少 `conversation-output` 的旧宿主取回产物；新宿主拒绝旧控制面未指定来源对话的取回请求。
+
+**空间回收**：只有永久删除对话才清理它的 `.oryn/coordinator/homes/<对话 id>/`，包括还没入库的输出和临时文件。归档、停机、重启均不按大小或时间清理，草稿会随使用积累。删除时宿主离线或清理失败，下次控制面启动或协调宿主重新拉起时核对补删。读库失败或清单不完整时整轮保留，链接指向的配置、会话和文件库原件不随私有目录删除。
 
 ### 开发
 
@@ -1263,7 +1296,7 @@ runner 线程与协调宿主不下发任何 GitHub 凭据。我的账号未连�
 
 全自动线程的身份按以下规则决定（Q6）：
 
-- **不可信入口**：「任何人」档（`drivers=anyone`）的规则，以及外部 PR 评审规则（`pull_request_opened`），只用 Agent 账号。Agent 账号未连接或需要重新授权时**不回退**：不建线程，事件记为 `ignored:agent_required`，同时给你发一条通知（「已跳过 GitHub 触发」）。
+- **不可信入口**：「任何人」档（`drivers=anyone`）的规则，外部 PR 评审规则（`pull_request_opened`），以及 issue / PR 的作者或触发的人没有写权限、又不是规则维护者或评审机器人时（如陌生人开的 issue，由主人自己打标签触发的也算；「我的账号」查不了权限、重试后仍查询出错的同样算没有），只用 Agent 账号，线程按不可信建，默认拿不到主人的密钥。要用密钥的活，由自己人另开一条 issue 或线程。逐格的结果见[规则表](github-trust.md)。Agent 账号未连接或需要重新授权时**不回退**：不建线程，事件记为 `ignored:agent_required`，同时给你发一条通知（「没有开线程：需要先连接 Agent 账号」），同一件事一天内只发一次。
 - **其余全自动线程**：设置为 `agent` 且 Agent 账号可用时用它，否则回退到我的账号，并在首条提示词末尾追加一行 `[Oryn: the Agent GitHub account is unavailable, so this automated thread uses the owner's GitHub account instead.]`。设置为 `user` 时一律用我的账号。
 - **定时的入站 Webhook（M31）**：Webhook 触发的运行同样只用 Agent 账号。Agent 账号不可用时这次运行失败（`error = github_agent_required`），不回退到我的账号；同一定时按时与手动触发的运行仍按上一条的规则。
 - 断开 Agent 账号**不会**把设置改回 `user`，Agent 账号未连接时也可以选 `agent`。`mention` 规则只能在 Agent 账号已连接时创建（否则 409 `github_agent_required`）。
@@ -1276,11 +1309,11 @@ runner 线程与协调宿主不下发任何 GitHub 凭据。我的账号未连�
 |`writers_and_author`（默认）|在上一档之外，再加 issue 或 PR 的作者|
 |`anyone`|任何人，但按发送者限流：上一档的人不限，CONTRIBUTOR 每小时 10 次，其余每小时 3 次，超限记为 `ignored:sender_rate_limited`|
 
-Bot 一律不驱动，除非它在规则的「评审机器人」列表里，这时它的发言视为维护者指令，不需要 @。`issues.labeled` 只看打标签的人，与档位无关：我的账号、仓库 owner、规则维护者，或查到写权限的人。每条规则每小时至多建 10 个线程，`issue_opened` 与 `issue_reopened` 共用同一份额度。不论档位，issue 与评论的内容都只放进首条提示词末尾的 `<untrusted-github-content>` 数据块，不作为指令。
+Bot 一律不驱动，除非它在规则的「评审机器人」列表里，这时它的发言视为维护者指令，不需要 @。这个列表只认 GitHub 标为 Bot 的账号，用普通账号跑的机器人加进「维护者」。`issues.labeled` 只看打标签的人，与档位无关：我的账号、仓库 owner、规则维护者，或查到写权限的人。每条规则每小时至多建 10 个线程，`issue_opened` 与 `issue_reopened` 共用同一份额度。不论档位，issue 与评论的内容都只放进 `<untrusted-github-content>` 数据块，并写明作者与仓库的关系；没有确认到写权限的人写的标为外部内容。
 
 ### 事件来源与额度
 
-三种来源合成同一种内部事件，后续处理完全相同。同一个投递 guid 只处理一次，投递记录与载荷保留 7 天，期间可以用 `oryn github replay <guid>` 重放已经处理完的投递。
+三种来源合成同一种内部事件。同一个投递 guid 只自动处理一次，投递记录与载荷保留 7 天。期间可以用 `oryn github replay <guid>` 手动重放已经处理完的投递。即使原评论已经送达或放弃，重放也会按当前关联和权限重新处理。
 
 |来源（`source`）|何时使用|做法|额度|
 |---|---|---|---|
@@ -1293,6 +1326,8 @@ Bot 一律不驱动，除非它在规则的「评审机器人」列表里，这�
 设置页「仓库 webhook」卡片按仓库列出状态（`active` / `no_admin` / `org_restricted` / `sso_required` / `error`）和最近一次投递，来源显示为「实时」或「轮询」。GitHub 拒绝创建或改写 webhook 时，状态为 `error`，GitHub 的报错显示在列表里，下一轮同步会重试。如果是 GitHub 不接受 webhook 地址，就在「Webhook 基址」里改填一个语法合法的公网地址：投递即使失败也会进日志，轮询照常取回。
 
 回流的规则与 M14 相同：评审、行内评审评论、会话评论在 15 秒窗口内合成一条自动消息；CI 转为失败立即投递，最多 5 轮；单个 PR 关联每小时最多回流 20 条，超限暂停这个关联。PR 合并后线程标记为已交付。和 PR 不在同一仓库的关联只在两种情况下建立：出站代理观察到本线程创建了这个 PR；或者 PR 的头提交是本线程推送的，并且作者是已连接的两个账号之一。
+
+查评论人权限遇到限流时，同一 issue / PR 的消息按顺序等额度恢复，重启也会继续等。最多排 20 条；只有正在等额度的队首在收到满 24 小时后放弃，后排不跟着过期。排满、超时或读库重试后仍没送到，通知里会写明去哪看。「我的账号」查不了写权限时，没有其他放行条件的评论不送；信任的人可以加进规则的「维护者」。详见[回流规则](github-trust.md#评论或评审还没入队)。
 
 ### 门禁
 
@@ -1445,7 +1480,7 @@ docker compose -f deploy/hindsight/compose.yaml up -d
 - **怎么认出一次写入**：有项目关着、有删除没做完或还有旧的多条写入时，中转按 Hindsight 1.3.2 抽取请求的固定格式核对来源（项目写入对会话编号、上下文与原文，全局记忆对一次性记号 `oryn_write`），对不上一律推迟。换 Hindsight 版本会让 `TestExtractFormatOfPinnedHindsight` 失败，先核对新版格式再升级；自己换了镜像、格式又变了时，新内容会一直排队、全局记忆保存时报错。`oryn_write` 是写完就失效的随机编号，页面与召回文字里不显示，但会留在 Hindsight 的 metadata 与导出包里。
 - **0.3.4 留下的多条写入**：旧版会把几份内容放进同一个后台任务。这些任务不再执行，里面的内容放弃，不会写进记忆，也不会发出；orynd 启动后自动清掉它们，没清掉时每分钟再试，日志只写条数。清完之前，记忆页显示「旧版本留下的批量写入」还有多少个；和它们在同一个任务里的删除，会等清掉之后接着做完。
 - **只关「助手记忆」**：中转按请求里的 bank 标记只停 `oryn-owner` 的后台任务，工程记忆照常。标记由 `compose.yaml` 的 `HINDSIGHT_API_LLM_SEND_BANK_AS_USER` 与 `HINDSIGHT_API_RERANKER_SEND_BANK_AS_HEADER` 打开，中转转发前去掉。自己维护 compose 文件的，升级后把这两行加进 `api` 的环境变量并重启 `api`；没加时，助手记忆关着而它又有任务在跑的那一刻，工程记忆的任务会一起推迟；有项目关着、或有删除还没做完时，助手记忆的写入也会一直推迟。
-- **已放弃的任务**：模型供应商连续出错约 4 分钟，Hindsight 就把写入任务记为失败，之后不自动重试，也不删除；状态页显示条数。模型或嵌入接口明确回限流（429）时不会这样：任务推迟，稍后自动再试。要重试时在 orynd 所在机器上执行（`KEY` 是 `.env` 里的 `HINDSIGHT_API_TENANT_API_KEY`，`BANK` 为 `oryn`、`oryn-owner` 或 `oryn-bot-<短 id>`；一次最多 100 条，重复执行直到没有输出）：
+- **已放弃的任务**：模型供应商连续出错约 4 分钟，Hindsight 就把写入任务记为失败，之后不自动重试，也不删除；状态页显示条数。模型或嵌入接口明确回限流（429）时不会这样：任务推迟，稍后自动再试。**忘掉或删除过记忆的不要重试**：失败的任务里还留着原文，重试会把那些内容重新写回去。确定没有的，在 orynd 所在机器上执行（`KEY` 是 `.env` 里的 `HINDSIGHT_API_TENANT_API_KEY`，`BANK` 为 `oryn`、`oryn-owner` 或 `oryn-bot-<短 id>`；一次最多 100 条，重复执行直到没有输出）：
 
   ```bash
   curl -s -H "Authorization: Bearer $KEY" "http://127.0.0.1:8888/v1/default/banks/$BANK/operations?status=failed&exclude_parents=true&limit=100" | jq -r '.operations[].id' |
