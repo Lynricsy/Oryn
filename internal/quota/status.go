@@ -140,7 +140,7 @@ func (s *Service) read(ctx context.Context, provider string, refresh bool) ([]ac
 	if s.cfg.Relay != nil {
 		// models.yml 里写了同名的供应商时，请求走的是那里的地址，不是登录的账号
 		if q, configured, err := s.cfg.Relay(ctx, provider, refresh); err != nil || configured {
-			return fromRelay(q, s.Catalog(ctx)), err
+			return fromRelay(q, s.Catalog(ctx), s.cfg.Now()), err
 		}
 	}
 	var out []account
@@ -173,7 +173,7 @@ func (s *Service) read(ctx context.Context, provider string, refresh bool) ([]ac
 	return nil, nil
 }
 
-func fromRelay(q apigen.RelayQuota, c Catalog) (out []account) {
+func fromRelay(q apigen.RelayQuota, c Catalog, now time.Time) (out []account) {
 	p := c.of(q.Provider)
 	for _, a := range q.Reading.Accounts {
 		binding := p.binding(q, a)
@@ -185,6 +185,10 @@ func fromRelay(q apigen.RelayQuota, c Catalog) (out []account) {
 		for _, w := range a.Windows {
 			acc.windows = append(acc.windows, window{label: val(w.Label), scope: val(w.Model), spanMs: val(w.WindowMs),
 				resetsAt: val(w.ResetsAt), known: w.UsedFraction != nil, out: val(w.UsedFraction) >= 1})
+			// 反代自己拿着旧数：没有重置时间的用完不能一直算数。响应头来的没法主动重读，等也等不来新的，不在此列
+			if val(w.UsedFraction) >= 1 && w.ResetsAt == nil && q.Reading.Source != apigen.RelayQuotaHeaders && a.SeenAt != nil && Stale(*a.SeenAt, now) {
+				acc.stale = true
+			}
 		}
 		out = append(out, acc)
 	}
