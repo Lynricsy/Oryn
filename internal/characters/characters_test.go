@@ -35,7 +35,7 @@ func pngOf(t *testing.T, side int, shade uint8) []byte {
 func TestSharedImage(t *testing.T) {
 	f := newFixture(t)
 	im := pngOf(t, 8, 1)
-	_, err := f.svc.Create(context.Background(), packOf(t, nil), map[string][]byte{"layer": im, "head": im})
+	_, err := f.svc.Create(context.Background(), packOf(t, nil), map[string][]byte{"layer": im, "head": im}, nil)
 	require.NoError(t, err)
 }
 
@@ -118,11 +118,22 @@ func (f *fixture) get(t *testing.T, id string) db.Bot {
 	return b
 }
 
+// 存不进去时把临时文件删掉。
+func TestWriteFileCleansUp(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "taken")
+	require.NoError(t, os.MkdirAll(filepath.Join(path, "x"), 0o700)) // 占住名字，改名必失败
+	require.Error(t, WriteFile(path, []byte("picture")))
+	left, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	assert.Len(t, left, 1)
+}
+
 func TestVersions(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)
 	layer, head := pngOf(t, 8, 1), pngOf(t, 8, 2)
-	c, err := f.svc.Create(ctx, packOf(t, nil), map[string][]byte{"layer": layer, "head": head})
+	c, err := f.svc.Create(ctx, packOf(t, nil), map[string][]byte{"layer": layer, "head": head}, nil)
 	require.NoError(t, err)
 	b := f.bot(t, "小獭", c.ID)
 	first := b.AvatarImage
@@ -131,20 +142,32 @@ func TestVersions(t *testing.T) {
 	// 只换头像：没变的图层用已有的 sha256 引用，不用再传
 	red := pngOf(t, 8, 9)
 	body := c.Pack.Parts["body"].Img
-	c, err = f.svc.Update(ctx, c.ID, packOf(t, func(m map[string]any) {
+	v, err := f.svc.Add(ctx, c.ID, packOf(t, func(m map[string]any) {
 		for _, p := range m["parts"].(map[string]any) {
 			if q := p.(map[string]any); q["img"] != nil {
 				q["img"] = body
 			}
 		}
-	}), map[string][]byte{"head": red})
+	}), map[string][]byte{"head": red, "raw": []byte("原图")}, &Source{Spec: []byte(`{"name":"水獭"}`), Layers: map[string]string{"face": "raw"}})
+	require.NoError(t, err)
+	assert.EqualValues(t, 2, v)
+	assert.Equal(t, *first, *f.get(t, b.ID).AvatarImage, "有 Bot 正用着：主人点头之前不换")
+	src, err := f.svc.Source(ctx, c.ID, 2)
+	require.NoError(t, err)
+	raw, err := f.svc.File(c.ID, src.Layers["face"])
+	require.NoError(t, err)
+	assert.Equal(t, "原图", string(raw))
+	src, err = f.svc.Source(ctx, c.ID, 1)
+	require.NoError(t, err)
+	assert.Nil(t, src, "手工放进来的没有来历")
+	c, err = f.svc.Use(ctx, c.ID, 2)
 	require.NoError(t, err)
 	assert.EqualValues(t, 2, c.Current)
 	assert.Equal(t, []string{b.ID}, c.Wearers)
 	assert.NotEqual(t, *first, *f.get(t, b.ID).AvatarImage, "用着它的 Bot 跟着换")
 	files, err := os.ReadDir(filepath.Join(f.dir, "characters", c.ID))
 	require.NoError(t, err)
-	assert.Len(t, files, 3, "没变的图层不重复存")
+	assert.Len(t, files, 4, "没变的图层不重复存")
 
 	c, err = f.svc.Use(ctx, c.ID, 1)
 	require.NoError(t, err)
@@ -153,9 +176,9 @@ func TestVersions(t *testing.T) {
 	assert.Equal(t, []string{b.ID, b.ID}, f.worn, "每换一次通知一次")
 
 	// 从旧版接着改，版本号往后排，不覆盖第 2 版
-	c, err = f.svc.Update(ctx, c.ID, packOf(t, nil), map[string][]byte{"layer": layer, "head": head})
+	v, err = f.svc.Add(ctx, c.ID, packOf(t, nil), map[string][]byte{"layer": layer, "head": head}, nil)
 	require.NoError(t, err)
-	assert.EqualValues(t, 3, c.Current)
+	assert.EqualValues(t, 3, v)
 	all, err := f.svc.Versions(ctx, c.ID)
 	require.NoError(t, err)
 	assert.Len(t, all, 3)
@@ -167,7 +190,7 @@ func TestDeleteAndRestore(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)
 	files := map[string][]byte{"layer": pngOf(t, 8, 1), "head": pngOf(t, 8, 2)}
-	c, err := f.svc.Create(ctx, packOf(t, nil), files)
+	c, err := f.svc.Create(ctx, packOf(t, nil), files, nil)
 	require.NoError(t, err)
 	kept, changed, reset := f.bot(t, "一号", c.ID), f.bot(t, "二号", c.ID), f.bot(t, "三号", c.ID)
 
@@ -185,7 +208,7 @@ func TestDeleteAndRestore(t *testing.T) {
 	assert.ErrorIs(t, err, ErrNotFound, "删掉的不能换上")
 	_, err = f.svc.Use(ctx, c.ID, 1)
 	assert.ErrorIs(t, err, ErrNotFound)
-	_, err = f.svc.Update(ctx, c.ID, packOf(t, nil), files)
+	_, err = f.svc.Add(ctx, c.ID, packOf(t, nil), files, nil)
 	assert.ErrorIs(t, err, ErrNotFound)
 
 	icon, name := "🦊", "二号"
@@ -208,7 +231,7 @@ func TestDeleteAndRestore(t *testing.T) {
 	assert.Nil(t, f.get(t, reset.ID).AvatarImage)
 
 	// 到期后行和图片一起没了；没删的不受影响
-	gone, err := f.svc.Create(ctx, packOf(t, nil), files)
+	gone, err := f.svc.Create(ctx, packOf(t, nil), files, nil)
 	require.NoError(t, err)
 	_, err = f.svc.Delete(ctx, gone.ID)
 	require.NoError(t, err)
@@ -224,6 +247,50 @@ func TestDeleteAndRestore(t *testing.T) {
 	assert.NoError(t, err)
 }
 
+func lipOf() map[string]any {
+	return map[string]any{
+		"up": []float64{6, 0, 4, 0, 2, 0, 0}, "lo": []float64{4, 1, 2, 1, 1}, "mid": []float64{0, 0, 0}, "tongue": []float64{0, 0, 0},
+		"w": .8, "line": "#402020", "deep": "#802020", "red": "#c04040", "pink": "#f08080",
+	}
+}
+
+func reachOf() map[string]any {
+	return map[string]any{"near": 24, "far": 52, "side": .3, "rim": []float64{15.5, 147, .5}, "cup": []float64{170, 138, 1.2}}
+}
+
+func holdOf(reach map[string]any) map[string]any {
+	return map[string]any{"box": []float64{110, 140, 120, 66}, "img": "layer", "pivot": []float64{170, 196}, "tip": []float64{170, 160}, "reach": reach}
+}
+
+// 唇线和捧杯的位置存进去、取出来一个数都不变；没写的角色取出来也不多出这两个字段。
+func TestLipsAndReach(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	files := map[string][]byte{"layer": pngOf(t, 8, 1), "head": pngOf(t, 8, 2)}
+	c, err := f.svc.Create(ctx, packOf(t, func(m map[string]any) {
+		m["mouth"] = map[string]any{"rest": lipOf(), "purse": lipOf()}
+		m["parts"].(map[string]any)["arms:hold"] = holdOf(reachOf())
+	}), files, nil)
+	require.NoError(t, err)
+	got, err := json.Marshal(c.Pack.Mouth["purse"])
+	require.NoError(t, err)
+	want, err := json.Marshal(lipOf())
+	require.NoError(t, err)
+	assert.JSONEq(t, string(want), string(got))
+	got, err = json.Marshal(c.Pack.Parts["arms:hold"].Reach)
+	require.NoError(t, err)
+	want, err = json.Marshal(reachOf())
+	require.NoError(t, err)
+	assert.JSONEq(t, string(want), string(got))
+
+	c, err = f.svc.Create(ctx, packOf(t, nil), files, nil)
+	require.NoError(t, err)
+	raw, err := json.Marshal(c.Pack)
+	require.NoError(t, err)
+	assert.NotContains(t, string(raw), `"reach"`)
+	assert.NotContains(t, string(raw), `"up"`)
+}
+
 func TestRejects(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)
@@ -234,11 +301,33 @@ func TestRejects(t *testing.T) {
 	svg := func(s string) func(map[string]any) {
 		return part(func(p map[string]any) { p["svg"] = s })
 	}
+	lips := func(edit func(rest map[string]any)) func(map[string]any) {
+		return func(m map[string]any) {
+			rest := lipOf()
+			edit(rest)
+			m["mouth"] = map[string]any{"rest": rest}
+		}
+	}
+	hold := func(edit func(reach map[string]any)) func(map[string]any) {
+		return func(m map[string]any) {
+			reach := reachOf()
+			edit(reach)
+			m["parts"].(map[string]any)["arms:hold"] = holdOf(reach)
+		}
+	}
 	for name, c := range map[string]struct {
 		edit  func(map[string]any)
 		files map[string][]byte
 		want  string
 	}{
+		"唇线少一个数":   {edit: lips(func(r map[string]any) { r["lo"] = []float64{1, 1, 1, 1} }), want: "lo needs exactly 5"},
+		"唇线画出界":    {edit: lips(func(r map[string]any) { r["up"] = []float64{40, 0, 0, 0, 0, 0, 0} }), want: "out of range"},
+		"唇线颜色带别的":  {edit: lips(func(r map[string]any) { r["line"] = "url(#a)" }), want: "#rrggbb"},
+		"没有平时的嘴":   {edit: func(m map[string]any) { m["mouth"] = map[string]any{"open": lipOf()} }, want: "mouth.rest is missing"},
+		"不认识的嘴型":   {edit: func(m map[string]any) { m["mouth"] = map[string]any{"rest": lipOf(), "grin": lipOf()} }, want: "unknown shape"},
+		"杯口少一个数":   {edit: hold(func(r map[string]any) { r["rim"] = []float64{15, 147} }), want: "exactly three numbers"},
+		"杯子远近写反":   {edit: hold(func(r map[string]any) { r["far"] = 10 }), want: "far must be greater"},
+		"别的部件跟着嘴":  {edit: part(func(p map[string]any) { p["reach"] = reachOf() }), want: "only arms:hold"},
 		"脚本":       {edit: svg(`<script>alert(1)</script>`), want: "<script>"},
 		"事件属性":     {edit: svg(`<path d="M0 0" onload="x()"/>`), want: "onload"},
 		"外链图片":     {edit: svg(`<image href="https://a.b/c.png"/>`), want: "<image>"},
@@ -268,7 +357,7 @@ func TestRejects(t *testing.T) {
 			if files == nil {
 				files = good
 			}
-			_, err := f.svc.Create(ctx, packOf(t, c.edit), files)
+			_, err := f.svc.Create(ctx, packOf(t, c.edit), files, nil)
 			var bad *Error
 			require.ErrorAs(t, err, &bad)
 			assert.Contains(t, bad.Message, c.want)

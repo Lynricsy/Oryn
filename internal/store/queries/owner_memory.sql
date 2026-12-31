@@ -87,6 +87,8 @@ ON CONFLICT (thread_id) DO NOTHING;
 -- name: ListOwnerMemorySources :many
 SELECT s.*, t.title AS thread_title, t.kind AS thread_kind, t.project_id AS thread_project_id
 FROM owner_memory_sources s LEFT JOIN threads t ON t.id = s.thread_id
+WHERE s.retained_at IS NOT NULL OR s.attempts > 0
+    OR EXISTS (SELECT 1 FROM owner_memory_chunks c WHERE c.thread_id = s.thread_id)
 ORDER BY s.updated_at DESC, s.thread_id
 LIMIT @lim OFFSET @off;
 
@@ -105,9 +107,21 @@ LIMIT @lim;
 -- Sources that became excluded (the thread or its project): their documents must be forgotten.
 -- name: ListExcludedOwnerMemorySources :many
 SELECT s.thread_id FROM owner_memory_sources s JOIN threads t ON t.id = s.thread_id
-WHERE EXISTS (SELECT 1 FROM owner_memory_exclusions e WHERE e.kind = 'thread' AND e.target_id IN (t.id, 'forgotten:' || t.id))
-    OR EXISTS (SELECT 1 FROM owner_memory_exclusions e WHERE e.kind = 'project' AND e.target_id = t.project_id)
+WHERE (EXISTS (SELECT 1 FROM owner_memory_exclusions e WHERE e.kind = 'thread' AND e.target_id IN (t.id, 'forgotten:' || t.id))
+    OR EXISTS (SELECT 1 FROM owner_memory_exclusions e WHERE e.kind = 'project' AND e.target_id = t.project_id))
+    AND (s.retained_at IS NOT NULL OR s.attempts > 0 OR s.progress IS NULL
+        OR EXISTS (SELECT 1 FROM owner_memory_chunks c WHERE c.thread_id = s.thread_id))
 LIMIT @lim;
+
+-- name: ResetOwnerMemorySource :exec
+UPDATE owner_memory_sources SET last_message_at = NULL, transcript_rev = 0, chunks = 0, retained_at = NULL,
+    next_attempt_at = NULL, attempts = 0, last_error = NULL, progress = @progress, updated_at = @now
+WHERE thread_id = @thread_id;
+
+-- name: ConfirmOwnerMemoryRestore :exec
+UPDATE owner_memory_sources SET last_message_at = NULL, progress = json_set(progress, '$.restore', json('true'))
+WHERE thread_id = @thread_id AND json_extract(progress, '$.forgot') > 0
+    AND EXISTS (SELECT 1 FROM owner_memory_exclusions WHERE kind = 'thread' AND target_id = 'forgotten:' || CAST(@thread_id AS TEXT));
 
 -- name: DeleteOwnerMemorySource :exec
 DELETE FROM owner_memory_sources WHERE thread_id = @thread_id;
@@ -145,16 +159,30 @@ ON CONFLICT (kind, target_id) DO NOTHING;
 -- A forgotten thread has a row of its own, 'forgotten:<id>': it keeps the thread out of both project and assistant memory, while the plain
 -- row only keeps it out of assistant memory. Either one is set and removed without touching the other.
 
--- The thread and its forks without the mark (@mark is '' or 'forgotten:'). Forks carry the conversation, so they are covered too.
+-- The thread and its forks, optionally including already marked ones.
 -- image_scope is the first thread of a chain of forks: forks behind an already deleted one are still found from there.
--- name: ListUnmarkedForks :many
+-- name: ListMemoryForks :many
 WITH RECURSIVE forks (id) AS (
     SELECT t.id FROM threads AS t WHERE t.id = CAST(@thread_id AS TEXT) OR t.image_scope = CAST(@thread_id AS TEXT)
     UNION
     SELECT t.id FROM forks AS f JOIN threads AS t ON t.parent_thread_id = f.id AND t.forked_from_entry_id IS NOT NULL
 )
 SELECT f.id FROM forks AS f
-WHERE NOT EXISTS (SELECT 1 FROM owner_memory_exclusions AS e WHERE e.kind = 'thread' AND e.target_id = CAST(@mark AS TEXT) || f.id);
+WHERE CAST(@include_marked AS INTEGER) OR NOT EXISTS (SELECT 1 FROM owner_memory_exclusions AS e WHERE e.kind = 'thread' AND e.target_id = CAST(@mark AS TEXT) || f.id);
+
+-- name: InheritOwnerMemoryBoundary :exec
+INSERT INTO owner_memory_sources (thread_id, kind, created_at, updated_at, progress)
+SELECT t.id, 'thread', @now, @now,
+    json_object('inherited', json_patch(COALESCE(json_extract(s.progress, '$.inherited'), '{}'),
+        COALESCE(json_extract(s.progress, '$.forgot_ids'),
+            (SELECT json_group_object(e.entry_id, json('true')) FROM entries e
+             WHERE e.thread_id = s.thread_id AND e.seq < json_extract(s.progress, '$.forgot')
+                 AND instr(e.file, '/') = 0 AND e.type IN ('message', 'custom_message')))), 'frozen', 0)
+FROM owner_memory_sources s JOIN threads t ON t.id = CAST(@fork AS TEXT)
+WHERE s.thread_id = CAST(@source AS TEXT) AND (json_extract(s.progress, '$.inherited') IS NOT NULL
+    OR json_extract(s.progress, '$.forgot') > 0)
+ON CONFLICT (thread_id) DO UPDATE SET last_message_at = NULL,
+    progress = json_patch(COALESCE(owner_memory_sources.progress, '{}'), excluded.progress);
 
 -- name: CopyThreadExclusion :exec
 INSERT INTO owner_memory_exclusions (kind, target_id, created_at)
@@ -242,6 +270,18 @@ WHERE t.kind IN ('assistant','work') AND t.main = 0 AND t.hidden = 0 AND t.last_
     AND NOT EXISTS (SELECT 1 FROM owner_memory_exclusions e WHERE e.kind = 'project' AND e.target_id = t.project_id)
 ORDER BY t.last_message_at DESC
 LIMIT @lim;
+
+-- name: ListLegacyOwnerMemoryWatermarks :many
+SELECT s.thread_id FROM owner_memory_sources s
+WHERE s.thread_id > CAST(@after_id AS TEXT)
+  AND CASE WHEN json_valid(s.progress) THEN
+      json_extract(s.progress, '$.forgot') > 0 AND json_extract(s.progress, '$.forgot_ids') IS NULL END
+  AND EXISTS (SELECT 1 FROM threads t WHERE t.id = s.thread_id)
+ORDER BY s.thread_id LIMIT @lim;
+
+-- name: ListOwnerMemoryForgetIDs :many
+SELECT entry_id FROM entries
+WHERE thread_id = @thread_id AND seq <= @last_seq AND instr(file, '/') = 0 AND type IN ('message', 'custom_message');
 
 -- Active-branch structure of main session files without payloads (owner-memory incremental extraction), by seq pages.
 -- name: ListOwnerMemoryEntryHeads :many

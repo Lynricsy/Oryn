@@ -61,6 +61,7 @@ func TestCommitHistory(t *testing.T) {
 	sha := historyRepo(t, e.fake.BarePath("acme/widgets"))
 	pid := e.project(t, "https://github.com/acme/widgets")
 	ctx := context.Background()
+	e.exec(t, `UPDATE projects SET github_repo_id = 42 WHERE id = ?`, pid)
 	e.settle(t, pid)
 
 	// 分支末端由线程推送；squash 合并只能靠 PR 编号找到线程
@@ -71,7 +72,6 @@ func TestCommitHistory(t *testing.T) {
 		return c.TS
 	}
 	e.exec(t, `INSERT INTO repo_commit_threads (project_id, sha, thread_id, source, linked_at) VALUES (?, ?, ?, 'push', 1)`, pid, sha["f2"], work)
-	e.exec(t, `UPDATE projects SET github_repo_id = 42 WHERE id = ?`, pid)
 	e.exec(t, `INSERT INTO thread_pulls (thread_id, repo_id, number, linked_at) VALUES (?, 42, 7, 1)`, squash)
 	record := func(thread, id string, seq int, ts int64, data string) {
 		e.exec(t, `INSERT INTO entries (thread_id, seq, file, entry_id, type, ts, payload) VALUES (?, ?, 'a.jsonl', ?, 'custom', ?, ?)`,

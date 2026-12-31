@@ -1,5 +1,6 @@
 /** 图层角色的动作：某个动作在某一刻想要的姿势。真正的位置由 `puppet.ts` 里的弹簧追上去。 */
 import type { CharacterAction } from "../format";
+import type { LayeredPack, LipName } from "./format";
 
 const { PI, sin } = Math;
 const clamp = (v: number) => Math.min(1, Math.max(0, v));
@@ -29,7 +30,7 @@ function beatOf(seed: number, t: number, base: number, spread: number) {
 	return { i, at: t - start(i) };
 }
 
-export type EyeArt = "open" | "closed" | "happy" | "sad";
+export type EyeArt = "open" | "closed" | "happy" | "sad" | "wince" | "poke";
 export type MouthArt = "rest" | "open" | "sad" | "o";
 export type Held = "book" | "globe" | "terminal";
 export type ArmArt = "rest" | "wave" | "think" | "hold" | "cover";
@@ -48,6 +49,7 @@ export interface Numbers {
 	squash: number;
 	/** 睁多大，1 是平时。 */
 	lids: number;
+	blush: number;
 	lookX: number;
 	lookY: number;
 	browY: number;
@@ -98,6 +100,7 @@ const REST: Wish = {
 	jump: 0,
 	squash: 0,
 	lids: 1,
+	blush: 0,
 	lookX: 0,
 	lookY: 0,
 	browY: 0,
@@ -154,6 +157,92 @@ export const HOLD: Partial<Record<CharacterAction, number>> = {
 	poke: 260,
 };
 
+/** 各嘴型占多少，剩下的归平时的嘴。 */
+export type LipMix = Partial<Record<Exclude<LipName, "rest">, number>>;
+
+/** `a` 到 `b` 起来，`c` 到 `d` 收完。 */
+const span = (t: number, a: number, b: number, c: number, d: number) =>
+	ease((t - a) / (b - a)) * (1 - ease((t - c) / (d - c)));
+
+/** 嘴追得多紧：刚换动作时软一点，被打断也不会一下跳过去。 */
+export const lipStiffness = (t: number) => mix(420, 1500, ease(t / 320));
+
+/** 两只笑眼成对提供才切换反应，旧包继续用挤眼动作。 */
+export const smilesOnPoke = (parts?: LayeredPack["parts"]) =>
+	!!(parts?.["eye0:poke"] && parts["eye1:poke"]);
+
+/** 有唇线的角色这一刻嘴要什么样。要和嘴对上的眼睛、杯子也在这里改 `p`；没有唇线的角色不经过这里。 */
+export function speak(
+	p: Wish,
+	action: CharacterAction,
+	t: number,
+	parts?: LayeredPack["parts"],
+): LipMix {
+	if (action === "run" && parts?.["fx:laptop"])
+		return { o: span(t % 5200, 4320, 4480, 5000, 5180) };
+	const s = t / 1000;
+	switch (action) {
+		case "wait": {
+			// 一声短，一声长
+			const at = t % 4400;
+			const call = (from: number, to: number) =>
+				ease((at - from) / 190) *
+				(1 - 0.38 * ease((at - from - 260) / 420)) *
+				(1 - ease((at - to + 260) / 260));
+			const long = call(1060, 2480) * (0.95 + 0.1 * sin((at - 1060) / 130));
+			return { open: Math.max(call(60, 990), long) };
+		}
+		case "err":
+			return { sad: 0.93 + 0.07 * sin(s * 7.3) * sin(s * 0.9) };
+		case "done":
+			return { open: span(t, 40, 180, 2540, 2800) * (0.9 - p.jump * 0.011) };
+		case "think": {
+			const press = span(t % 4600, 2700, 2900, 3600, 3820);
+			return { o: (1 - press) * (0.92 + 0.13 * sin(s * 1.7)), press };
+		}
+		case "stretch":
+			// 哈欠由小到大再收回，嘴收好了才睁眼
+			return {
+				o: Math.max(
+					span(t, 220, 440, 560, 1300),
+					span(t, 2150, 2700, 2760, 2960),
+				),
+				yawn: span(t, 520, 1400, 2100, 2760) * (1 + 0.035 * sin(s * 27)),
+			};
+		case "sip": {
+			// 抿着杯沿喝两小口，放下杯子抿一下，再舒一口气
+			const gulp = t > 2080 && t < 3240 ? sin(((t - 2080) / 580) * PI) ** 2 : 0;
+			p.LY -= 0.5 * gulp;
+			p.RY -= 0.5 * gulp;
+			if (t >= 3300 && t < 4900) p.eye = "happy";
+			return {
+				purse: span(t, 1500, 1860, 3330, 3540) * (1 - 0.12 * gulp),
+				press: span(t, 3360, 3560, 3760, 3920),
+				open:
+					ease((t - 3880) / 220) *
+					(1 - 0.4 * ease((t - 4180) / 380)) *
+					(1 - ease((t - 4570) / 290)),
+			};
+		}
+		case "poke":
+			if (smilesOnPoke(parts)) {
+				// 轻轻吸气，笑起来，再接回原来的睁眼笑。
+				return {
+					o: 0.85 * span(t, 0, 100, 160, 285),
+					open:
+						span(t, 180, 320, 950, 1130) *
+						mix(0.64, 0.9, ease((t - 640) / 150)),
+				};
+			}
+			return {
+				sad: 1 - ease((t - 600) / 120),
+				open: 0.9 * span(t, 640, 790, 950, 1130),
+			};
+		default:
+			return p.mouth === "rest" ? {} : { [p.mouth]: 1 };
+	}
+}
+
 /** 一直都在的轻微动作：呼吸、起伏、眨眼、耳朵、视线，各走各的节奏。 */
 function life(seed: number, t: number): Partial<Wish> & { shut: number } {
 	const s = t / 1000 + seed * 17;
@@ -206,6 +295,7 @@ export function wish(
 	alive: number,
 	seed: number,
 	chin = true,
+	parts?: LayeredPack["parts"],
 ): Wish {
 	const { shut, ...small } = life(seed, alive);
 	const p: Wish = { ...REST, ...small };
@@ -297,6 +387,7 @@ export function wish(
 				eye: e > 0.35 ? "happy" : "open",
 				mouth: e > 0.2 ? "open" : "rest",
 				confetti: t,
+				blush: 0.8 * e,
 				tail: sin(s * 11) * 12 * e,
 				tailLift: 9 * e,
 				earL: -9 * hop,
@@ -368,6 +459,7 @@ export function wish(
 				lookY: 0.8 * up * (1 - drink),
 				eye: drink > 0.55 || sigh ? "happy" : "open",
 				mouth: sigh ? "open" : "rest",
+				blush: ease((t - 3300) / 500) * up,
 				tail: sin(s * 2) * (5 + sigh * 7),
 			} satisfies Partial<Wish>);
 			break;
@@ -376,12 +468,15 @@ export function wish(
 			const b = sin(s * 1.02);
 			const twitch = t % 6900;
 			Object.assign(p, {
-				headX: -4,
-				headY: 25 + b * 1.5,
-				headR: -10,
-				breath: b * 0.9 + 0.9,
+				// 轻轻低头，给下巴和领口留出空间，不靠把头埋进肩膀表现困意。
+				headX: -1.5,
+				headY: 5 + b * 0.65,
+				headR: -5,
+				pitch: 0.2,
+				breath: b * 0.45 + 0.6,
 				eye: "closed",
 				sleepy: 1,
+				blush: 0.25,
 				earL: 12,
 				earR: 12 + (twitch < 380 ? sin((twitch / 380) * PI * 2) * -11 : 0),
 				tail: b * 2.5,
@@ -396,18 +491,33 @@ export function wish(
 		case "poke": {
 			const q = clamp(t / 1100);
 			const boing = sin(q * PI * 3.4) * (1 - q);
-			const ouch = q < 0.62;
+			const tilt = sin(q * 17) * 5 * (1 - q);
+			const first = q < 0.62;
 			Object.assign(p, {
-				squash: -0.065 * boing,
-				headY: 4 * boing,
-				headR: sin(q * 17) * 5 * (1 - q),
-				eye: ouch ? "closed" : "open",
-				mouth: ouch ? "sad" : "open",
+				blush: 1 - q * 0.6,
 				earL: -16 * (1 - q),
 				earR: -16 * (1 - q),
 				tail: sin(q * 30) * 9 * (1 - q),
 				tailLift: 16 * (1 - q),
 			} satisfies Partial<Wish>);
+			if (smilesOnPoke(parts)) {
+				// 抬头和耳朵回弹，不挤压脸。笑眼前后用几帧收放眼睑。
+				const start = span(t, 0, 110, 170, 290);
+				lids = mix(1.056 + start * 0.055, 0.23, span(t, 135, 230, 682, 805));
+				p.headY = -3.2 * boing;
+				p.headR = tilt * 0.5;
+				p.browY = start * 2;
+				p.eye = t >= 230 && first ? "poke" : "open";
+				p.mouth = t < 200 ? "o" : "open";
+			} else {
+				const wince = parts?.["eye0:wince"] || parts?.["eye1:wince"];
+				if (!first && wince) lids *= 1.056;
+				p.squash = -0.065 * boing;
+				p.headY = 4 * boing;
+				p.headR = tilt;
+				p.eye = first ? (wince ? "wince" : "closed") : "open";
+				p.mouth = first ? "sad" : "open";
+			}
 			break;
 		}
 		case "read": {
@@ -513,10 +623,11 @@ export function wish(
 		default: {
 			// 改东西敲得又快又重；泛泛地在做时慢一些，隔一阵抬头看一眼
 			const busy = action === "edit";
-			const key = s * (busy ? 15 : 9);
+			const quick = action === "run" && parts?.["fx:laptop"];
+			const key = s * (busy ? 15 : quick ? 11 : 9);
 			const up = !busy && t % 5200 > 4300 ? 1 : 0;
 			const down = 1 - up;
-			const press = busy ? 6 : 4;
+			const press = busy ? 6 : quick ? 4.5 : 4;
 			Object.assign(p, {
 				laptop: 1,
 				LX: 15,

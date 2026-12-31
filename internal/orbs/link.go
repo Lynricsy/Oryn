@@ -462,7 +462,7 @@ func (s *Service) onNotify(ctx context.Context, l *orbLink, method string, param
 			return
 		}
 		// S4：hello 的字段会落库并推给所有客户端，先按上限收紧（之后各处只用收紧后的值）
-		l.hello = sanitizeHello(h)
+		l.hello = sanitizeHello(l.orbID, h)
 		h = l.hello
 		// 只做保存的临时 orbd（keeper.go）不改记下的版本：orb 平时跑的还是原来那个
 		if ov, av := h.OrbdVersion, h.AgentVersion; !slices.Contains(h.Features, FeatureArchiveKeeper) {
@@ -729,8 +729,14 @@ func (s *Service) runPhase(l *orbLink) {
 		plan.Params.DeferResume = new(true)
 	}
 	s.setPolicy(l.orbID, plan.Egress, gen)
-	cctx, cancel := context.WithTimeout(ctx, s.cfg.SetupTimeout)
-	defer cancel()
+	// 本地协调宿主只做受管准备，不跑用户脚本。慢盘或文件占用时保持在本阶段，
+	// ctl 断开仍会立即解除 Call 并走 linkLost；普通 orb 保留原有脚本上限。
+	cctx := ctx
+	if !orb.Coordinator {
+		var cancel context.CancelFunc
+		cctx, cancel = context.WithTimeout(ctx, s.cfg.SetupTimeout)
+		defer cancel()
+	}
 	var res apigen.LinkCtlSetupRunResult
 	err = l.ctl.Call(cctx, string(method), plan.Params, &res)
 	if err != nil {
@@ -890,11 +896,17 @@ func (s *Service) onLinkDown(l *orbLink) {
 		delete(s.links, l.orbID)
 		s.linkDown[l.orbID] = s.now()
 	}
+	// 退出时只摘掉连接。已经开始的断链检查会借用读连接，须在关库前收尾。
+	handle := current && !s.closed
+	if handle {
+		s.bg.Add(1)
+	}
 	s.mu.Unlock()
 	slog.Info("orb link 断开", "orb", l.orbID, "current", current)
-	if !current {
+	if !handle {
 		return
 	}
+	defer s.bg.Done()
 	ctx := context.Background()
 	orb, err := s.Get(ctx, l.orbID)
 	if err != nil {
@@ -919,33 +931,39 @@ func (s *Service) onLinkDown(l *orbLink) {
 }
 
 // hello 字段的上限（S4）：这些值会落库（orbs 版本、runners 行）并随 Orb / Runner 视图推给所有客户端，
-// 而 ctl 单行上限有 96 MiB。超限一律截断 / 丢弃而不拒绝 link：诚实的 orbd 远在上限之内，不受影响。
+// 而 ctl 单行上限有 96 MiB。超限截断或丢弃，不拒绝 link。
 const (
-	maxHelloFeatures   = 32
-	maxHelloFeatureLen = 64
-	maxHelloDirs       = 64
-	maxHelloPathLen    = 4096
-	maxHelloTextLen    = 255
+	// 特性按解码后的字节数计费，每项另计引号和分隔符，短名称也有成本。不按 JSON 转义后的长度计费。
+	helloFeatureBudget   = 4 << 10
+	helloFeatureOverhead = 3
+	maxHelloFeatureLen   = 64
+	maxHelloDirs         = 64
+	maxHelloPathLen      = 4096
+	maxHelloTextLen      = 255
 )
 
-// sanitizeHello 返回收紧后的 hello：features 只留前 32 个合规项（非空、≤64 B、无控制字符）；runner.dirs 只留前
-// 64 个合规项（path 非空、≤4096 B、按 hello.os 是绝对路径、无控制字符，落库为 runnerpath.Clean 的线上形式；name 去控制字符
-// 并截到 255 B）；hostname / os / arch /
-// orbdVersion / agentVersion 去控制字符并截到 255 B。
-func sanitizeHello(h apigen.LinkCtlHelloParams) apigen.LinkCtlHelloParams {
+// sanitizeHello 按上报顺序保留预算内的合法特性。runner.dirs 只留前 64 个合规项
+// （path 非空、≤4096 B、按 hello.os 是绝对路径、无控制字符，落库为 runnerpath.Clean 的线上形式）。
+// name / hostname / os / arch / orbdVersion / agentVersion 去控制字符并截到 255 B。
+func sanitizeHello(orbID string, h apigen.LinkCtlHelloParams) apigen.LinkCtlHelloParams {
 	h.OrbdVersion = clipText(h.OrbdVersion, maxHelloTextLen)
 	h.AgentVersion = clipText(h.AgentVersion, maxHelloTextLen)
 	h.Os = clipText(h.Os, maxHelloTextLen)
 	h.Arch = clipText(h.Arch, maxHelloTextLen)
 	if h.Features != nil {
-		feats := make([]string, 0, min(len(h.Features), maxHelloFeatures))
+		remaining := helloFeatureBudget
+		feats := make([]string, 0, min(len(h.Features), helloFeatureBudget/(1+helloFeatureOverhead)))
 		for _, f := range h.Features {
-			if len(feats) == maxHelloFeatures {
+			if f == "" || len(f) > maxHelloFeatureLen || hasControl(f) {
+				continue
+			}
+			cost := len(f) + helloFeatureOverhead
+			if cost > remaining {
+				slog.Warn("orbd hello 特性列表超出预算，已截断", "orb", orbID, "budgetBytes", helloFeatureBudget, "kept", len(feats))
 				break
 			}
-			if f != "" && len(f) <= maxHelloFeatureLen && !hasControl(f) {
-				feats = append(feats, f)
-			}
+			remaining -= cost
+			feats = append(feats, f)
 		}
 		h.Features = feats
 	}

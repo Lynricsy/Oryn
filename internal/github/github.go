@@ -42,6 +42,8 @@ const (
 	maxDeliveryAttempts = 3
 	deliveryRetention   = 7 * 24 * time.Hour
 	outboxMaxAge        = 24 * time.Hour
+	outboxRetryAfter    = 30 * time.Second // 回流第一次没投成后隔多久再投
+	recheckTimeout      = 10 * time.Second // 投递前现查一批作者权限的总时限
 	webhookMaxBody      = 25 << 20
 	// 防回流与审计（M15 步骤 2.3，docs/plan-m15.md「全局约束」）
 	selfWriteWindow    = 120 * time.Second // 无正文的动作与预登记的匹配时间窗
@@ -81,6 +83,8 @@ type Threads interface {
 	Deliver(ctx context.Context, threadID string, m threads.AutoMessage, ack func(err error)) (cancel func() bool, err error)
 	Publish(ctx context.Context, threadID string)
 	MarkShipped(ctx context.Context, threadID string, at int64) error
+	// TurnAhead 报告此刻投递的消息是否会排在别的回合后面，而不是立即开始一轮。
+	TurnAhead(ctx context.Context, threadID string) (bool, error)
 	// SetModel 切换线程的模型与思考级别（M15 R14 的指令覆盖）；m 为零值时不改模型，thinking 为空时不改级别。
 	SetModel(ctx context.Context, threadID string, m apigen.ModelRef, thinking string) error
 	// Abort 中止线程正在进行的回合（M15 R25 的任务时限）；线程不在工作中时什么也不做。
@@ -165,6 +169,11 @@ type Service struct {
 	mu        sync.Mutex
 	repoLists map[[32]byte]repoListEntry // 用户令牌的 sha256 → 仓库列表（步骤 2.2，惰性初始化）
 	perms     map[permKey]permEntry      // (仓库, 登录名) → 驱动判定的权限结果（惰性初始化）
+	// standingTold、heldNotices 是「内容没送进线程」的通知说过哪些、这一小时说了几次（惰性初始化，见 withheld）
+	standingTold map[standingKey]bool
+	heldNotices  map[string]*noticeBudget
+	// agentRequiredTold 是发过的「没有开线程」通知与时刻（惰性初始化，见 tellOnce）
+	agentRequiredTold map[string]time.Time
 	// 令牌刷新（受 refreshMu 保护，惰性初始化）：每槽位同时只发一次 refresh_token 轮换请求；
 	// lastConnectedAt 保证进程内同槽位即使断开后同毫秒重连，授权代际也严格递增。
 	refreshMu       sync.Mutex
@@ -194,12 +203,19 @@ type Service struct {
 	// retryAt 是可重试失败后各投递的下次处理时刻（受 qmu 保护）：恢复周期跳过还在退避期的投递。只在内存里，
 	// 重启后丢失只是提前重试一次。
 	retryAt map[string]time.Time
+	// waiting 是各 issue / PR 上按先后等着处理的事件，第一条在重试（受 qmu 保护，惰性初始化，见 behind）。只在内存里：重启后
+	// 没处理完的按收到的先后重新入队，第一条再出错时重新排起来。
+	waiting map[subjectKey][]waitingDelivery
+	// 仅由串行的投递 worker 读写。错误持续期间同一线程、同一原因只说一次。
+	intakeTold map[string]map[intakeFailure]bool
 
 	// outboxSending 是已交给线程服务、还没等到 agent 应答的回流行 id（受 outboxMu 保护，惰性初始化）：它们在库里仍未
 	// 投递（重启后由 flush 重投），本进程内不再重复投递。outboxMu 只保护「列出待投 + 过滤」与「标记已投递 + 移出」，
 	// 不跨线程服务调用持有。
 	outboxMu      sync.Mutex
 	outboxSending map[string]bool
+	// outboxRetry 是没投成的各键的退避（受 outboxMu 保护）：每次投递都要现查作者权限，不能每轮都重试。
+	outboxRetry map[outboxKey]outboxBackoff
 
 	// whMu 保护 whN / whBytes：同时读体的 webhook 请求数与在途字节（见 ReserveWebhookBody）。
 	whMu    sync.Mutex

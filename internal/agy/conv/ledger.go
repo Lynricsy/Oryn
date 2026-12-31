@@ -17,7 +17,8 @@ import (
 )
 
 // Entry 是账本里的一项，对应一条消息（计划默认 8）：
-//   - system / developer / user：Digest 是归一后内容的 SHA-256（文本原样，图片比解码后字节的摘要）。
+//   - system / developer / user：Digest 是归一后内容的 SHA-256（文本原样，图片比解码后字节的摘要，音频 / 视频 / PDF 比 MIME 与
+//     base64 的摘要）。
 //   - assistant：Digest 覆盖正文原样与每个工具调用的 (id, name, 规范化 JSON 参数)，不含思考。
 //   - tool：只记 ToolCallID（omp 会裁剪旧的工具结果，内容变了不算分叉）。
 //
@@ -51,6 +52,12 @@ func EntryOf(m Message) Entry {
 			case BlockImage:
 				sum := sha256.Sum256(b.imageBytes())
 				writeField(h, "i")
+				writeField(h, hex.EncodeToString(sum[:]))
+			case BlockAudio, BlockVideo, BlockFile:
+				// 按收到的原件算，与送出时是否因能力不符而降级无关
+				sum := b.MediaDigest()
+				writeField(h, "m")
+				writeField(h, b.MimeType)
 				writeField(h, hex.EncodeToString(sum[:]))
 			}
 		}

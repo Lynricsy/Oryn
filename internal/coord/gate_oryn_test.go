@@ -113,7 +113,7 @@ func TestGateOrynModes(t *testing.T) {
 	assert.Equal(t, string(gate.PathAskMode), rv.Path)
 	f := ge.gateFrame(conv)
 	require.NotNil(t, f)
-	assert.Equal(t, "testNotificationChannel", f["oryn"].(map[string]any)["target"])
+	assert.Equal(t, "发一条测试通知", f["oryn"].(map[string]any)["target"])
 
 	ge.choose(conv, id, gateOptApprove)
 	assert.Equal(t, gateHeader+" The owner approved testNotificationChannel ("+id+"); it ran.\n\n"+wrapUntrustedText(`{"ok":true}`), ge.result())

@@ -2,10 +2,51 @@ package threads
 
 import (
 	"context"
+	"encoding/json"
+	"time"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
+
+// DrainCheck 通知检查扩展停止推进，等 Core 将收到的用量写进会话，再让 orbd 把条目送完。
+// 只对正在工作的检查发命令；旧扩展不认识这条命令时立即交回调用方删环境。
+func (s *Service) DrainCheck(ctx context.Context, threadID string) error {
+	t, err := s.get(ctx, threadID)
+	if err != nil {
+		return err
+	}
+	t.mu.Lock()
+	if t.veiled == nil || !t.stoppableLocked() || t.unsynced {
+		t.mu.Unlock()
+		return nil
+	}
+	t.drainingCheck.Store(true)
+	t.mu.Unlock()
+	frame, _ := json.Marshal(map[string]any{
+		"type": cmdToolCall, "callId": ids.New("stop"), "toolName": "oryn_stop_check", "arguments": struct{}{},
+	})
+	if _, _, err := s.call(ctx, t, frame); err != nil {
+		return err
+	}
+	tick := time.NewTicker(25 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		if settled, err := s.TurnSettled(ctx, threadID); err != nil {
+			return err
+		} else if settled {
+			if current, err := s.EntriesCurrent(ctx, threadID); current || err != nil {
+				return err
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-tick.C:
+		}
+	}
+}
 
 // SetCheckedBy 登记正在查 threadID 的隐藏对话，它在做什么由此显示在被查的线程上；by 为空时取消。
 func (s *Service) SetCheckedBy(threadID, by string) {

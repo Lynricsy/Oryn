@@ -66,6 +66,7 @@ func TestBlobGCByRefsAndGrace(t *testing.T) {
 	shared := putBlob(f, "shared image")
 	only := putBlob(f, "only in deleted thread")
 	loose := putBlob(f, "never referenced")
+	require.NoError(t, os.WriteFile(f.s.BlobPath(only)+".poster.jpg", []byte("poster"), 0o600))
 	assert.NotNil(t, unrefAt(f, shared), "登记时还没有引用：从登记起计时")
 
 	line := func(id, sha string) string {
@@ -94,6 +95,7 @@ func TestBlobGCByRefsAndGrace(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 2, n)
 	assert.True(t, blobGone(f, only), "无引用且过了宽限期：行与文件都删")
+	assert.NoFileExists(t, f.s.BlobPath(only)+".poster.jpg")
 	assert.True(t, blobGone(f, loose))
 	for _, sha := range []string{shared, reref} {
 		_, err := f.st.Q.GetBlob(f.ctx, sha)
@@ -149,6 +151,9 @@ func TestBlobSweepUnregisteredFiles(t *testing.T) {
 	stray := strings.Repeat("ab", 32)
 	require.NoError(t, os.MkdirAll(filepath.Dir(f.s.BlobPath(stray)), 0o700))
 	require.NoError(t, os.WriteFile(f.s.BlobPath(stray), []byte("x"), 0o600))
+	for _, sha := range []string{stray, reg} {
+		require.NoError(t, os.WriteFile(f.s.BlobPath(sha)+".poster.jpg", []byte("poster"), 0o600))
+	}
 	tmp := filepath.Join(filepath.Dir(f.s.BlobPath(stray)), blobTmpPrefix+"123")
 	require.NoError(t, os.WriteFile(tmp, []byte("partial"), 0o600))
 	old := time.Now().Add(-2 * blobTmpStale)
@@ -158,12 +163,12 @@ func TestBlobSweepUnregisteredFiles(t *testing.T) {
 
 	n, err := f.s.sweepBlobFiles(context.Background())
 	require.NoError(t, err)
-	assert.Equal(t, 2, n)
-	for _, p := range []string{f.s.BlobPath(stray), tmp} {
+	assert.Equal(t, 3, n)
+	for _, p := range []string{f.s.BlobPath(stray), f.s.BlobPath(stray) + ".poster.jpg", tmp} {
 		_, err := os.Stat(p)
 		assert.True(t, os.IsNotExist(err), p)
 	}
-	for _, p := range []string{f.s.BlobPath(reg), fresh} {
+	for _, p := range []string{f.s.BlobPath(reg), f.s.BlobPath(reg) + ".poster.jpg", fresh} {
 		_, err := os.Stat(p)
 		assert.NoError(t, err, p)
 	}

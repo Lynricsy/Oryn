@@ -16,6 +16,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/github/githubtest"
 	"github.com/Lynricsy/Oryn/internal/secrets"
 	"github.com/Lynricsy/Oryn/internal/store"
+	"github.com/Lynricsy/Oryn/internal/store/storetest"
 	"github.com/Lynricsy/Oryn/internal/threads"
 	"github.com/Lynricsy/Oryn/internal/version"
 )
@@ -51,6 +52,20 @@ type stubThreads struct {
 	// holdAcks 为真时 Deliver 不应答，ack 存进 acks（模拟 agent 尚未接受、消息只在线程服务内存队列里）。
 	holdAcks bool
 	acks     []func(error)
+	// ahead 为真表示 agent 还在跑别的回合。
+	ahead bool
+}
+
+func (t *stubThreads) TurnAhead(context.Context, string) (bool, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.ahead, nil
+}
+
+func (t *stubThreads) setAhead(v bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.ahead = v
 }
 
 func (t *stubThreads) Create(_ context.Context, p threads.CreateParams) (apigen.Thread, error) {
@@ -106,8 +121,7 @@ type testEnv struct {
 func newEnv(t *testing.T) *testEnv {
 	t.Helper()
 	ctx := context.Background()
-	st, err := store.Open(ctx, t.TempDir())
-	require.NoError(t, err)
+	st := storetest.Open(t, ctx, t.TempDir())
 	t.Cleanup(func() { _ = st.Close() })
 	box, err := secrets.New(bytes.Repeat([]byte{3}, 32))
 	require.NoError(t, err)

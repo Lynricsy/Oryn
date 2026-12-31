@@ -59,6 +59,7 @@ type UsageRecord struct {
 	StopReason                         string
 	Input, Output, CacheRead, CacheWrt int64
 	CostUSD                            float64
+	UnknownCostError                   bool
 	DurationMs, TTFTMs                 *int64
 }
 
@@ -96,6 +97,7 @@ type usageJSON struct {
 	Cost       *struct {
 		Total float64 `json:"total"`
 	} `json:"cost"`
+	TokensMissing bool `json:"tokensMissing"`
 	// ImageTokens 是出图时图片占的 token，其余是文字；供应商没分开时缺失。
 	ImageTokens *struct {
 		Input *float64 `json:"input"`
@@ -319,6 +321,9 @@ func parseEntry(payload []byte) (ParsedEntry, error) {
 		}
 		u, clamped := h.Usage.record(ts, h.Provider, h.Model, cleanPurpose(h.Purpose), h.StopReason)
 		h.Usage.priceImage(u, h.API)
+		// 出图请求发出后失败，Core 用 tokensMissing 区分可能收费的失败与明确没收费的拒绝。
+		u.UnknownCostError = h.Usage.TokensMissing && u.Purpose == "image-gen" && u.StopReason == "error" &&
+			u.CostUSD == 0 && u.Input == 0 && u.Output == 0 && u.CacheRead == 0 && u.CacheWrt == 0
 		warnClamped(p.EntryID, clamped)
 		p.Usage = u
 	}

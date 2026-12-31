@@ -121,7 +121,9 @@ cd web && ORYN_IOS_SHOTS=/tmp/readme-ios-shots bun run shots:readme --only mobil
 
 ## 浏览器回归用例
 
-焦点、输入法组字、滚动定位、沙箱帧重载这类 jsdom 测不出来的行为，写在 `web/e2e/regress/`，用 Chromium 对着 dev:mock 跑，桌面与 390×844 触屏各一遍。CI 在 `artifact-probe` 作业里跑，不自动重试。
+焦点、输入法组字、滚动定位、沙箱帧重载这类 jsdom 测不出来的行为，写在 `web/e2e/regress/`。CI 的 `browser-regress` 对着 dev:mock 分三组跑：Chromium 桌面、Chromium 390×844 触屏、WebKit 桌面与触屏（指定布局用例）。不自动重试。失败时下载对应组的 `browser-traces-*`，内含 trace 和截图，保留 14 天。
+
+`browser-probe` 的 Artifact 和真实 CSP 两组共用 `web-build` 的产物。重跑时选失败的组，不要只重跑汇总作业 `artifact-probe`；GitHub 会跟着重跑汇总。如果构建产物已过期，重跑 `web-build`。
 
 ```bash
 cd web

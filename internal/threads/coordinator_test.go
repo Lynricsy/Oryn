@@ -738,6 +738,52 @@ func TestKeepWarm(t *testing.T) {
 	assert.Equal(t, []string{cold.id}, started(), "只启动没起的 agent，已就绪的不重启")
 }
 
+// 旧的启动重试被主人停止，或停止受限进程时流断了、stop 失败。新回答只补发启动，
+// 即使请求的是完整模式，旧监督器仍在时也必须认它报回的受限变体。
+func TestWakeForDeliveryAfterStop(t *testing.T) {
+	for _, failed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("停止失败=%t", failed), func(t *testing.T) {
+			f := newFixture(t, Config{})
+			o := newCtlOrbs(t, f.orbs)
+			f.s.orbs = o
+			f.s.SetCoordinator(newFakeCoord())
+			o.features["coordinator"] = true
+			th := f.coordThread(f.orb("ready"), KindAssistant, StateIdle)
+			want := ""
+			th.mu.Lock()
+			th.main = true
+			if failed {
+				th.agentStatus, th.streamSeen = apigen.AgentStatusReady, true
+				want = "main_restricted"
+				o.oldVariant = &want
+				o.stopHook = func() error { return &link.CtlError{Code: link.CodeBusy, Message: "busy"} }
+			} else {
+				th.agentStatus, th.unsynced, th.startStopped = apigen.AgentStatusExited, true, true
+			}
+			th.mu.Unlock()
+			if failed {
+				f.s.RefreshAgent(f.ctx, th.id)
+				require.Equal(t, "agent.stop", o.nextCall(t).method)
+				require.Eventually(t, func() bool {
+					th.mu.Lock()
+					defer th.mu.Unlock()
+					return !th.stopping
+				}, 5*time.Second, time.Millisecond)
+			}
+			require.False(t, f.s.AgentCold(f.ctx, th.id))
+			f.s.WakeForDelivery(f.ctx, th.id)
+			require.Equal(t, "agent.start", o.nextCall(t).method)
+			a := fakeAgent(16)
+			attach(th, a, apigen.AgentStatusReady)
+			require.Eventually(t, func() bool {
+				v, known := f.s.AgentVariant(f.ctx, th.id)
+				return known && v == want
+			}, 5*time.Second, time.Millisecond)
+			assert.Empty(t, prompts(sent(a)), "补唤醒不把主人的回答交给变体未确认的进程")
+		})
+	}
+}
+
 // agent 接上了流、还没上报就绪就被换代停掉：线程仍是 provisioning，KeepWarm 照样启动下一代，不会一直停着。
 func TestKeepWarmAfterStopBeforeReady(t *testing.T) {
 	f := newFixture(t, Config{})

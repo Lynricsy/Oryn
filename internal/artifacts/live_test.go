@@ -13,7 +13,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/artifacts/canvas"
-	"github.com/Lynricsy/Oryn/internal/store"
+	"github.com/Lynricsy/Oryn/internal/store/storetest"
 )
 
 // liveHub 在 fakeHub 之上记下画布广播，并模拟观看者登记。
@@ -128,8 +128,7 @@ func (ft *fakeTimers) armed() []time.Duration {
 func newLiveEnv(t *testing.T) (*env, *liveHub, *fakeTimers) {
 	t.Helper()
 	dir := t.TempDir()
-	st, err := store.Open(context.Background(), dir)
-	require.NoError(t, err)
+	st := storetest.Open(t, context.Background(), dir)
 	t.Cleanup(func() { _ = st.Close() })
 	hub := &liveHub{pages: map[string][]string{}, msgs: make(chan apigen.WsServerArtifactCanvas, 256)}
 	clk := &clock{t: time.Now()}

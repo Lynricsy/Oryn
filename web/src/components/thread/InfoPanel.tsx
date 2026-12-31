@@ -6,7 +6,7 @@
  * 点开的都是盖住整栏的一层（`info-parts.tsx` 的 `InfoLayers`），左上角返回。
  */
 
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
 	memo,
 	type ReactNode,
@@ -31,7 +31,9 @@ import {
 	useServiceAction,
 } from "../../api/queries";
 import { copyToClipboard } from "../../lib/clipboard";
+import { compactionHint } from "../../lib/compaction-boundaries";
 import { confirmAction } from "../../lib/confirm";
+import { type ContextPart, categoryParts } from "../../lib/context-segments";
 import { clearSent } from "../../lib/dialog-draft";
 import { lostReasonKey } from "../../lib/env-banner";
 import {
@@ -105,10 +107,15 @@ import {
 	Sparkline,
 	Spinner,
 } from "../ui/primitives";
-import { EmptyLine } from "../ui/QueryState";
+import { EmptyLine, Skeleton } from "../ui/QueryState";
 import { CapabilitiesRow } from "./CapabilitiesSection";
 import { ConfigCopiesRow } from "./ConfigCopies";
-import { ContextBar, ContextTable, useContextParts } from "./ContextBreakdown";
+import {
+	ContextBar,
+	ContextGauge,
+	ContextTable,
+	useContextParts,
+} from "./ContextBreakdown";
 import { useSubagentTree } from "./Dialogs";
 import { EnvRow } from "./EnvBanner";
 import {
@@ -653,7 +660,7 @@ export function SwapNotice({ orb }: { orb: Orb }) {
 						)}
 					</FaultLine>
 					{swap.errorCode === "incomplete" && swap.error && (
-						<p className="ml-5 break-all text-faint text-xs leading-[18px]">
+						<p className="ml-5 break-all text-faint text-xs leading-[1.125rem]">
 							{swap.error}
 						</p>
 					)}
@@ -665,7 +672,7 @@ export function SwapNotice({ orb }: { orb: Orb }) {
 			{orb.restoredWorkspaceOnly && (
 				<p
 					data-testid="restored-workspace-only"
-					className="mt-2.5 text-faint text-xs leading-[18px]"
+					className="mt-2.5 text-faint text-xs leading-[1.125rem]"
 				>
 					{t("workspace.restoredWorkspaceOnly")}
 				</p>
@@ -726,7 +733,7 @@ function ReclaimBlocked({
 							})
 				}
 			/>
-			<div className="ml-5 flex flex-col gap-1 text-faint text-xs leading-[18px]">
+			<div className="ml-5 flex flex-col gap-1 text-faint text-xs leading-[1.125rem]">
 				<span title={formatDateTime(blocked.at)}>
 					{t("workspace.blocked.why", {
 						time: formatRelative(blocked.at),
@@ -805,7 +812,7 @@ function WorkspaceSection({
 					)}
 				</span>
 				<div className="min-w-0 flex-1">
-					<div className="truncate font-semibold text-2xl leading-[30px] tracking-tight">
+					<div className="truncate font-semibold text-2xl leading-[1.875rem] tracking-tight">
 						{t(
 							restoring
 								? "workspace.state.restoring"
@@ -814,7 +821,7 @@ function WorkspaceSection({
 									: "workspace.state.saved",
 						)}
 					</div>
-					<div className="truncate text-faint text-sm leading-[18px]">
+					<div className="truncate text-faint text-sm leading-[1.125rem]">
 						{t("workspace.subtitle")}
 					</div>
 				</div>
@@ -836,7 +843,7 @@ function WorkspaceSection({
 					/>
 				</div>
 			)}
-			<div className="mt-3.5 flex flex-wrap items-center gap-x-3.5 gap-y-1 text-muted text-xs leading-[18px]">
+			<div className="mt-3.5 flex flex-wrap items-center gap-x-3.5 gap-y-1 text-muted text-xs leading-[1.125rem]">
 				<Spec icon="clock">
 					<span title={formatDateTime(workspace.savedAt)}>
 						{t("workspace.savedAt", {
@@ -858,7 +865,7 @@ function WorkspaceSection({
 				</Spec>
 			</div>
 			<p
-				className="mt-2.5 text-faint text-xs leading-[18px]"
+				className="mt-2.5 text-faint text-xs leading-[1.125rem]"
 				title={restoring ? undefined : t("workspace.hint")}
 			>
 				{t(restoring ? "envBanner.restoringHint" : "workspace.restart")}
@@ -1032,7 +1039,7 @@ function OrbSection({ threadId }: { threadId: string }) {
 							<span className="block truncate font-semibold text-[1rem] leading-5">
 								{stateLabel}
 							</span>
-							<span className="block truncate text-faint text-xs leading-[17px]">
+							<span className="block truncate text-faint text-xs leading-[1.0625rem]">
 								{runner && t("runner.label")}
 								{runner && uptime && " · "}
 								{uptime && t("panel.uptime", { d: uptime })}
@@ -1873,6 +1880,87 @@ function useContextBreakdown(threadId: string) {
 	return fresh ? pushed : data?.breakdown;
 }
 
+const CATEGORIES_FRAME = { type: "get_context_breakdown" } as const;
+
+/**
+ * 点开「上下文」时才取的分类，和报告弹窗（`Dialogs.tsx`）同一份：Core 19.9 起按它自己的归因给，含留给压缩的那一份。
+ * 旧 Core 不带压缩位置、也没有这个命令，返回 null，用行上那份。开着时上下文变了就补取，至少隔 {@link CONTEXT_REFRESH_MS}。
+ */
+function useContextCategories(threadId: string) {
+	const on = useThread(
+		threadId,
+		(s) =>
+			agentQueryable(s) &&
+			s.state?.compactionBoundaries !== undefined &&
+			!!s.state.model,
+	);
+	const tokens = useThread(threadId, (s) => s.state?.contextUsage?.tokens);
+	const report = useQuery({
+		queryKey: ["rpc", threadId, CATEGORIES_FRAME, "panel"],
+		enabled: on,
+		retry: false,
+		queryFn: async () => ({
+			tokens,
+			data: await realtime.cmd(threadId, CATEGORIES_FRAME),
+		}),
+		refetchInterval: (q) =>
+			q.state.data && q.state.data.tokens !== tokens
+				? CONTEXT_REFRESH_MS
+				: false,
+	});
+	return on && !report.error ? report : null;
+}
+
+/** 点开的那层里由什么组成。 */
+function ContextMakeup({
+	threadId,
+	fallback,
+	bar,
+}: {
+	threadId: string;
+	/** 旧 Core：行上那份 */
+	fallback: { parts: ContextPart[]; contextWindow: number } | null;
+	bar: (
+		made: { parts: ContextPart[]; contextWindow: number } | null,
+	) => ReactNode;
+}): ReactNode {
+	const { t } = useTranslation();
+	const bounds = useThread(threadId, (s) => s.state?.compactionBoundaries);
+	const report = useContextCategories(threadId);
+	const own = report?.data?.data;
+	const made = own
+		? { parts: categoryParts(own), contextWindow: own.contextWindow }
+		: fallback;
+	return (
+		<>
+			<div className="mt-2">{bar(made)}</div>
+			{bounds && (
+				<div className="mt-1.5 text-right text-faint text-xs tabular-nums">
+					{compactionHint(t, bounds)}
+				</div>
+			)}
+			{report && !own ? (
+				<div className="mt-4">
+					<Skeleton variant="rows" count={5} />
+				</div>
+			) : (
+				made && (
+					<div
+						className="mt-4"
+						title={own ? t("report.ctx.allocation") : undefined}
+					>
+						<ContextTable
+							{...made}
+							reserve={own?.autoCompactBufferTokens}
+							free={own?.freeTokens}
+						/>
+					</div>
+				)
+			)}
+		</>
+	);
+}
+
 /** 占用偏高时百分比数字用阈值色（与量表外圈描边同一信号）。 */
 const PERCENT_TONE: Partial<Record<Tone, string>> = {
 	warn: "text-warn",
@@ -1883,35 +1971,47 @@ const PERCENT_TONE: Partial<Record<Tone, string>> = {
 function ContextRow({ threadId }: { threadId: string }) {
 	const { t } = useTranslation();
 	const ctx = useThread(threadId, (s) => s.state?.contextUsage);
+	const bounds = useThread(threadId, (s) => s.state?.compactionBoundaries);
 	const breakdown = useContextBreakdown(threadId);
 	const parts = useContextParts(threadId, breakdown);
 	const ready = useThread(threadId, agentQueryable);
 	const running = useThread(threadId, (s) => s.running);
 	const { expanded, onToggle } = useInfoLayer("context");
+	const client = useQueryClient();
 	const compact = useMutation({
 		mutationFn: () =>
 			realtime.cmd(threadId, { type: "compact" }, LONG_COMMAND_TIMEOUT_MS),
+		onSuccess: () =>
+			client.invalidateQueries({
+				queryKey: ["rpc", threadId, CATEGORIES_FRAME],
+			}),
 	});
 	if (!ctx) return null;
 	const tone = thresholdTone(ctx.percent);
-	const bar = (className: string) =>
-		parts && breakdown ? (
-			<ContextBar
-				parts={parts}
-				contextWindow={breakdown.contextWindow}
-				tone={tone}
-				label={t("panel.context")}
-				className={className}
-			/>
-		) : (
-			// 报告还没取到：先用单段量表
-			<Meter
-				value={ctx.percent}
-				tone={tone}
-				label={t("panel.context")}
-				className={className}
-			/>
-		);
+	const made =
+		parts && breakdown
+			? { parts, contextWindow: breakdown.contextWindow }
+			: null;
+	const bar = (className: string, of = made) => (
+		<ContextGauge bounds={bounds}>
+			{of ? (
+				<ContextBar
+					{...of}
+					tone={tone}
+					label={t("panel.context")}
+					className={className}
+				/>
+			) : (
+				// 报告还没取到：先用单段量表
+				<Meter
+					value={ctx.percent}
+					tone={tone}
+					label={t("panel.context")}
+					className={className}
+				/>
+			)}
+		</ContextGauge>
+	);
 	const window = (
 		<>
 			{formatTokens(ctx.tokens)} / {formatTokens(ctx.contextWindow)}
@@ -1940,12 +2040,11 @@ function ContextRow({ threadId }: { threadId: string }) {
 				/>
 				<span className="text-muted text-sm tabular-nums">{window}</span>
 			</div>
-			<div className="mt-2">{bar("h-3!")}</div>
-			{parts && breakdown && (
-				<div className="mt-4">
-					<ContextTable parts={parts} contextWindow={breakdown.contextWindow} />
-				</div>
-			)}
+			<ContextMakeup
+				threadId={threadId}
+				fallback={made}
+				bar={(of) => bar("h-3!", of)}
+			/>
 			<div className="mt-4 flex flex-col items-start gap-2">
 				<Button
 					size="sm"

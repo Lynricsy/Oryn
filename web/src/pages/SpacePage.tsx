@@ -35,6 +35,7 @@ import {
 import { RailPageHead } from "../components/rail/RailPageHead";
 import { RailToggle, TOGGLE_FLAT } from "../components/rail/RailToggle";
 import "../components/rail/rail.css";
+import { useReturnMotion } from "../components/rail/rail-motion";
 import { useRailFocus } from "../components/rail/use-rail-focus";
 import { SpaceDialog } from "../components/space/SpaceDialog";
 import { SpaceRail } from "../components/space/SpaceRail";
@@ -413,6 +414,7 @@ function SpaceView({
 	useRailFocus(expanded ? sideOpen : tab !== "chat", chatRef, sideRef);
 	// 手机上「线程」是盖住对话的一页：返回手势先回到对话
 	useBackGuard(compact && tab !== "chat", () => setTab("chat"));
+	const returning = useReturnMotion(tab !== "chat", compact, spaceId);
 	useProgressRefresh(spaceId);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 换 Space 时回到聊天标签
 	useLayoutEffect(() => setTab("chat"), [spaceId]);
@@ -490,7 +492,7 @@ function SpaceView({
 				ref={chatRef}
 				data-testid="space-chat"
 				inert={away}
-				className={`flex h-full min-w-0 flex-1 ${away ? "pointer-events-none absolute inset-0 opacity-0" : "relative"}`}
+				className={`flex h-full min-w-0 flex-1 ${away ? "pointer-events-none absolute inset-0 opacity-0" : `relative ${returning}`}`}
 			>
 				<NativeHeaderContext.Provider value={!away}>
 					<ConversationThreadContext.Provider value={s.threadId}>

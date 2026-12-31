@@ -60,6 +60,7 @@ import {
 import "../rail/rail.css";
 import { RailPageHead } from "../rail/RailPageHead";
 import { RailCollapse } from "../rail/RailToggle";
+import { useSwap } from "../rail/rail-motion";
 import { ReviewPanel } from "../review/ReviewPanel";
 import { FitTabs } from "../ui/FitTabs";
 import { ROUND_GLASS, ROUND_GLASS_HIDDEN } from "../ui/glass";
@@ -697,6 +698,7 @@ export const RightPanel = memo(function RightPanel({
 			? runReview
 			: undefined;
 	const [bar, setBar] = useState<HTMLElement | null>(null);
+	const pageClass = `h-full ${useSwap(shown) ? "rail-tab-in" : ""}`;
 	const title = reading
 		? reviewTitle(reading, t)
 		: t(`rightPanel.tabs.${shown}`);
@@ -813,7 +815,7 @@ export const RightPanel = memo(function RightPanel({
 					</div>
 				)}
 				{previewOnly.current ? null : shown === "info" ? (
-					<div key="info" className="rail-tab-in h-full">
+					<div key="info" className={pageClass}>
 						<InfoPanel threadId={threadId} compact={viewMenu} />
 					</div>
 				) : (
@@ -827,7 +829,7 @@ export const RightPanel = memo(function RightPanel({
 								</div>
 							}
 						>
-							<div className="rail-tab-in h-full">
+							<div className={pageClass}>
 								{shown === "check" && <ReviewPanel threadId={threadId} />}
 								{shown === "changes" &&
 									(runReview ? (

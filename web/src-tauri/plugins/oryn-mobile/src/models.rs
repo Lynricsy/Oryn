@@ -551,16 +551,6 @@ pub enum HeaderOp {
     Tool,
 }
 
-/// `headerProbe` 的返回（调试）：屏幕中心与三件控件中心的触摸是否被原生层截住。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct HeaderProbe {
-    pub center: bool,
-    pub lead: bool,
-    pub title: bool,
-    #[serde(default)]
-    pub trail: bool,
-}
-
 /// 原生竖栏的侧栏开关（iPhone Duo，iOS 27.1+）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RailLead {
@@ -1034,21 +1024,6 @@ mod tests {
                 key: "k".into(),
                 menu: None,
                 id: None
-            }
-        );
-    }
-
-    #[test]
-    fn header_probe_parses() {
-        let probe: HeaderProbe =
-            serde_json::from_value(json!({"center": false, "lead": true, "title": true})).unwrap();
-        assert_eq!(
-            probe,
-            HeaderProbe {
-                center: false,
-                lead: true,
-                title: true,
-                trail: false
             }
         );
     }

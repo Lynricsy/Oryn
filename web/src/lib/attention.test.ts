@@ -83,6 +83,18 @@ describe("attention 规则", () => {
 			"confirm",
 			"confirm",
 		]);
+		// 只差收在详情里的请求地址（两条同名的线程）：看着一样
+		const target = (id: string, path: string) => {
+			const c = card(id, "甲");
+			const oryn = {
+				card: { kind: "api_call", facts: [{ key: "request", value: path }] },
+			};
+			return { ...c, request: { ...c.request, oryn } };
+		};
+		expect(kinds(target("1", "DELETE /a"), target("2", "DELETE /b"))).toEqual([
+			"link",
+			"link",
+		]);
 		const tool = (id: string, title: string) =>
 			w({
 				requestId: id,

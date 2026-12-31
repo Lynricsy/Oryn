@@ -241,6 +241,25 @@ func TestConfirmRestoredParamsCut(t *testing.T) {
 		}
 		require.NotEmpty(t, got)
 		assert.Equal(t, want, strings.Contains(got, `"paramsTruncated":true`), n)
+		assert.Equal(t, want, strings.Contains(got, `"fullTextUnavailable":true`), n)
+	}
+}
+
+func TestConfirmationFullTextUnavailable(t *testing.T) {
+	ce := newConfirmEnv(t)
+	conv := ce.assistant()
+	for i, card := range []*confirmCard{
+		(&confirmCard{Kind: cardWriteSkill}).withParams(strings.Repeat("文", confirmParamsMax+1)),
+		{Kind: cardConfigPut, Diff: configDiff("x", nil, make([]byte, diffFileMax+1))},
+		{Kind: cardWriteSkill, SummaryTruncated: true, Params: "全文"},
+	} {
+		id := fmt.Sprintf("cfm_full%d", i)
+		row := db.AssistantConfirmation{ID: id, ThreadID: conv.ID, Action: "probe", Params: jsonText(confirmParams{Card: card})}
+		require.NoError(t, ce.c.showConfirm(ce.ctx, row))
+		frames := pending(t, ce.th, conv.ID)
+		require.Len(t, frames, 1)
+		assert.Equal(t, i < 2, strings.Contains(string(frames[0]), `"fullTextUnavailable":true`))
+		ce.th.WithdrawUI(ce.ctx, conv.ID, id)
 	}
 }
 

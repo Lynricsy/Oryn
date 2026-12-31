@@ -145,7 +145,8 @@ describe("EmbedMedia", () => {
 		expect(posts).toEqual([]);
 	});
 
-	it("分享页的快照走公开 blob 地址", () => {
+	it("分享页的竖屏快照只取公开封面，保留查询参数，按封面的宽高比显示", () => {
+		const image = vi.spyOn(HTMLImageElement.prototype, "src", "set");
 		const e = env({
 			readOnly: true,
 			snapshots: [
@@ -155,7 +156,7 @@ describe("EmbedMedia", () => {
 		const { container } = render(
 			<AssetUrlContext.Provider
 				value={{
-					blob: (sha) => `/pub/${sha}`,
+					blob: (sha) => `/api/v1/public/shares/abc/blobs/${sha}?v=1`,
 					attachment: () => null,
 					library: () => null,
 					favicon: () => null,
@@ -167,8 +168,74 @@ describe("EmbedMedia", () => {
 			</AssetUrlContext.Provider>,
 		);
 		const video = container.querySelector("video");
-		expect(video?.getAttribute("src")).toBe(`/pub/${SHA}`);
-		expect(video?.getAttribute("preload")).toBe("metadata");
+		const src = `/api/v1/public/shares/abc/blobs/${SHA}`;
+		expect(video).toHaveAttribute("src", `${src}?v=1`);
+		const poster = image.mock.contexts[0] as HTMLImageElement;
+		image.mockRestore();
+		expect(poster).toHaveAttribute("src", `${src}/poster?v=1`);
+		Object.defineProperties(poster, {
+			naturalWidth: { value: 360 },
+			naturalHeight: { value: 640 },
+		});
+		fireEvent.load(poster);
+		expect(video).toHaveAttribute("poster", `${src}/poster?v=1`);
+		expect(video).toHaveAttribute("preload", "none");
+		expect(video).toHaveStyle({ aspectRatio: "0.5625" });
+	});
+
+	it.each(["ready", "stopped", "frozen"] as const)(
+		"环境 %s：预览只用后台地址，不改变原视频，也不为冻结环境探测文件",
+		(state) => {
+			getThreadStore(T)
+				.getState()
+				.patchLocal({
+					orb: { id: ORB, state, stateChangedAt: 2 } as Orb,
+				});
+			const load = vi.spyOn(HTMLMediaElement.prototype, "src", "set");
+			try {
+				const { container } = render(
+					wrap(
+						<Markdown
+							embeds={markdownEmbeds(env())}
+							text={`![片段](${state === "frozen" ? "a%20b" : "a"}.mp4)`}
+						/>,
+					),
+				);
+				const video = container.querySelector("video");
+				expect(video).toHaveAttribute("preload", "none");
+				const src = video?.getAttribute("src") ?? "";
+				expect(src).toContain(`/api/v1/orbs/${ORB}/fs/file?`);
+				expect(src).not.toContain("bg=");
+				if (state === "frozen") {
+					expect(load).not.toHaveBeenCalled();
+					expect(posts).toEqual([]);
+				} else {
+					const url = new URL(load.mock.calls[0]?.[0] ?? "", location.origin);
+					expect(url.searchParams.get("bg")).toBe("1");
+					expect(url.searchParams.has("offline")).toBe(state === "stopped");
+					expect(url.searchParams.get("path")).toBe("/home/user/repo/a.mp4");
+				}
+			} finally {
+				load.mockRestore();
+			}
+		},
+	);
+
+	it("外站视频提示浏览器显示首帧，不覆盖指定片段或请求站内封面", () => {
+		const src = "https://example.org/foo.mp4?q=1";
+		const { container } = render(
+			wrap(
+				<Markdown
+					embeds={markdownEmbeds(env())}
+					text={`![预览](${src})\n\n![片段](${src}#t=20,30)`}
+				/>,
+			),
+		);
+		const [preview, clip] = container.querySelectorAll("video");
+		expect(preview).toHaveAttribute("src", `${src}#t=0.001`);
+		expect(clip).toHaveAttribute("src", `${src}#t=20,30`);
+		expect(preview).not.toHaveAttribute("poster");
+		expect(posts).toEqual([]);
 	});
 
 	it("Space 协调者的回复：快照照常显示，没有快照的媒体都是同一句说明，不请求、不写路径", () => {

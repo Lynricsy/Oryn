@@ -2,7 +2,7 @@ package agy
 
 import (
 	"context"
-	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -33,20 +33,22 @@ type turn struct {
 	releaseOrb func()
 
 	// 以下由 s.mu 保护。
-	events    []event
-	prompt    int // 当前代表回合的 session/prompt 的代号；steer 之后旧的那条返回时不算回合结束
-	ended     bool
-	final     bool // 已经 finalize
-	parked    bool
-	detaching bool // 挂起超时，已在 serial 下发 session/cancel
-	hold      *time.Timer
-	holdSeq   int // 每次布置或撤掉挂起计时加一：过期的计时回调认得出自己已作废
-	calls     map[string]*pendingCall
+	events     []event
+	activity   time.Time // agy 最近一次有动静（任何通知、权限请求或工具调用）的时刻
+	heard      bool      // 当前这条 session/prompt 发出后收到过正文、思考或工具调用
+	settledUse acp.Usage // 被 steering 顶替、先行落定的各条 session/prompt 的用量之和
+	prompt     int       // 当前代表回合的 session/prompt 的代号；steer 之后旧的那条返回时不算回合结束
+	ended      bool
+	final      bool // 已经 finalize
+	parked     bool
+	detaching  bool // 挂起超时，已在 serial 下发 session/cancel
+	hold       *time.Timer
+	holdSeq    int // 每次布置或撤掉挂起计时加一：过期的计时回调认得出自己已作废
+	calls      map[string]*pendingCall
 
 	// 以下只由持有 serial 的一方读写。
 	filter   conv.NoticeFilter
 	stepOut  bool        // 本步（回合开始或上次挂起之后）产出过文本、思考或工具调用
-	used     int64       // 最近一次 usage_update.used
 	reported conv.Tokens // 本回合已经报过的用量（逐字段）
 }
 
@@ -55,7 +57,6 @@ type eventKind int
 const (
 	evText eventKind = iota
 	evThought
-	evUsage
 	evCall
 	evDone
 )
@@ -63,7 +64,6 @@ const (
 type event struct {
 	kind  eventKind
 	text  string
-	used  int64
 	call  *pendingCall
 	stop  string
 	usage *acp.Usage
@@ -157,13 +157,29 @@ func (s *session) finalize(t *turn) {
 }
 
 // runPrompt 发一条 session/prompt 并等它返回；它若仍代表回合，返回即回合结束：结果进缓冲，并安排无人看管时的收尾
-// （有读者时读者先收尾，收尾 goroutine 拿到 serial 后看到已收尾就什么也不做）。
+// （有读者时读者先收尾，收尾 goroutine 拿到 serial 后看到已收尾就什么也不做）。agy 在推理之前就以参数错误拒收附件时，
+// 把附件换成说明文字重发一次，否则之后每次重放都会带上同一个坏文件。
 func (t *turn) runPrompt(seq int, blocks []acp.ContentBlock, settled chan struct{}) {
-	resp, err := t.conn.Prompt(t.ctx, acp.PromptRequest{SessionID: t.acpID, Prompt: blocks})
-	close(settled)
+	defer close(settled) // 落定时回合的状态已经更新完
 	s := t.s
+	resp, err := t.conn.Prompt(t.ctx, acp.PromptRequest{SessionID: t.acpID, Prompt: blocks})
+	var rpc *acp.RPCError
+	if errors.As(err, &rpc) {
+		// agy 可能在参数错误里回显附件；识别错误类别，但不要把原件放进诊断、响应或日志。
+		if plain, replaced := withoutMedia(blocks); replaced {
+			if rpc.Code == acp.CodeInvalidParams && t.unheard(seq) {
+				s.e.log.Info("antigravity: agy 拒收附件，换成说明文字重发", "key", s.key)
+				resp, err = t.conn.Prompt(t.ctx, acp.PromptRequest{SessionID: t.acpID, Prompt: plain})
+			} else {
+				err = conv.NewError(classify(err).Kind, "Antigravity 未能处理含附件的请求")
+			}
+		}
+	}
 	s.mu.Lock()
 	if seq != t.prompt || t.ended {
+		if err == nil && resp.Usage != nil {
+			t.settledUse = addUsage(t.settledUse, *resp.Usage)
+		}
 		s.mu.Unlock()
 		return
 	}
@@ -174,16 +190,45 @@ func (t *turn) runPrompt(seq int, blocks []acp.ContentBlock, settled chan struct
 	go s.unattended(t)
 }
 
-// tripLocked 是绊线：原生工具进入运行，取消本轮、本次请求报错（持有 s.mu）。回合随后由读者或无人看管的收尾作废，
-// 这个 ACP 会话不再复用，所以异步发出的 session/cancel 碰不到别的回合。
+// unheard 报告代号 seq 的 prompt 是否仍代表回合、且 agy 还没有对它做出任何响应。
+func (t *turn) unheard(seq int) bool {
+	t.s.mu.Lock()
+	defer t.s.mu.Unlock()
+	return seq == t.prompt && !t.ended && !t.heard
+}
+
+// tripLocked 是绊线：原生工具进入运行，取消本轮、本次请求报错（持有 s.mu）。
 func (t *turn) tripLocked(name string) {
+	t.abortLocked(conv.NewError(conv.KindUpstream, fmt.Sprintf("agy 试图运行原生工具 %q，已中止本轮并关闭会话", name)))
+}
+
+// checkStall 检查模型是不是超过 stallWait 没有任何进展：是就取消本轮（只动这个会话），返回 0，错误经事件缓冲交给读者；
+// 否则返回还要等多久。有工具调用在等结果、有事件没读完或回合已结束都不算没有进展。
+func (t *turn) checkStall() time.Duration {
+	s := t.s
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(t.calls) > 0 || len(t.events) > 0 || t.ended {
+		return s.stallWait
+	}
+	if left := s.stallWait - time.Since(t.activity); left > 0 {
+		return left
+	}
+	s.e.log.Warn("antigravity: 模型长时间没有进展，取消本轮", "key", s.key, "after", s.stallWait)
+	t.abortLocked(conv.NewError(conv.KindUpstream, fmt.Sprintf("模型 %s 没有任何进展，已取消本轮", s.stallWait)))
+	return 0
+}
+
+// abortLocked 由网关这边中止回合（持有 s.mu）：之后 prompt 的返回不再算数。回合随后由读者或无人看管的收尾作废，
+// 这个 ACP 会话不再复用，所以异步发出的 session/cancel 碰不到别的回合。
+func (t *turn) abortLocked(err error) {
 	if t.ended {
 		return
 	}
-	t.prompt++ // 之后 prompt 的返回不再算数
+	t.prompt++
 	t.endLocked()
 	t.stopHoldLocked()
-	t.pushLocked(event{kind: evDone, err: conv.NewError(conv.KindUpstream, fmt.Sprintf("agy 试图运行原生工具 %q，已中止本轮并关闭会话", name))})
+	t.pushLocked(event{kind: evDone, err: err})
 	conn, id := t.conn, t.acpID
 	go func() { _ = conn.Cancel(id) }()
 	go t.s.unattended(t)
@@ -239,10 +284,10 @@ func (s *session) unattended(t *turn) {
 
 // conclude 收拾一个已在 agy 那边结束、没有读者的回合（持有 serial）：缓冲里的事件照样过通知过滤器，错误照样分类并
 // 产生账号副作用（与有读者时同一套判据，见 verdict 与 fail），只是不写响应。挂起超时取消后正常落定的转为脱钩
-// （worker 与账本留着，等迟到的结果）；其余作废，下次重放。
+// （worker 与账本留着，等迟到的结果）；挂起期间父进程退出的同样脱钩，结果到了先恢复会话；其余作废，下次重放。
 func (s *session) conclude(t *turn) {
 	s.mu.Lock()
-	evs := t.events
+	evs, parked := t.events, t.parked
 	t.events = nil
 	s.mu.Unlock()
 	var done *event
@@ -266,10 +311,16 @@ func (s *session) conclude(t *turn) {
 		return
 	}
 	if t.detaching && done.err == nil {
+		s.detachedUse = s.stepTokens(t, done.usage, true)
+		s.detachedModel = s.applied.model
 		return
 	}
 	if failure, trusted, _, _ := s.verdict(t, *done); failure != nil {
 		s.fail(context.Background(), *failure, nil, trusted, t.gen)
+	}
+	if parked && !s.oneShot && connLost(t.conn, done.err) {
+		s.releaseWorker()
+		return
 	}
 	s.drop()
 }
@@ -306,6 +357,9 @@ func (s *session) onUpdate(u acp.SessionUpdate) {
 	defer s.mu.Unlock()
 	t := s.turn
 	live := t != nil && !t.ended
+	if live {
+		t.activity = time.Now()
+	}
 	switch u.Kind {
 	case acp.UpdateAgentMessageChunk, acp.UpdateAgentThoughtChunk:
 		if !live || u.Content == nil || u.Content.Type != "text" || u.Content.Text == "" {
@@ -315,12 +369,14 @@ func (s *session) onUpdate(u acp.SessionUpdate) {
 		if u.Kind == acp.UpdateAgentThoughtChunk {
 			kind = evThought
 		}
+		t.heard = true
 		t.pushLocked(event{kind: kind, text: u.Content.Text})
-	case acp.UpdateUsage:
-		if live {
-			t.pushLocked(event{kind: evUsage, used: u.Used})
-		}
+	case acp.UpdateConfigOption:
+		s.liveOpts = u.ConfigOptions
 	case acp.UpdateToolCall, acp.UpdateToolCallUpdate:
+		if live {
+			t.heard = true
+		}
 		s.watchToolLocked(u, t, live)
 	}
 }
@@ -369,6 +425,7 @@ func (s *session) permission(req acp.RequestPermissionRequest) acp.RequestPermis
 	if t == nil || t.ended || req.SessionID != t.acpID {
 		return acp.Reject(req)
 	}
+	t.activity = time.Now()
 	name := req.ToolCall.Name
 	if name == "" {
 		name = req.ToolCall.Title
@@ -418,6 +475,7 @@ func (h *tenantHandler) Call(ctx context.Context, c mcpbridge.Call) (mcpbridge.R
 		return errorResult(outsideTurn), nil
 	}
 	t.calls[pc.id] = pc
+	t.activity, t.heard = time.Now(), true
 	t.pushLocked(event{kind: evCall, call: pc})
 	s.mu.Unlock()
 	select {
@@ -429,30 +487,6 @@ func (h *tenantHandler) Call(ctx context.Context, c mcpbridge.Call) (mcpbridge.R
 		t.takeCall(pc.id)
 		return mcpbridge.Result{}, ctx.Err()
 	}
-}
-
-// resolveCall 解析 agy 的 MCP 调用：call_tool 分发到目标工具，核对工具集，还原参数里被消解的斜杠命令。msg 非空时拒绝。
-func resolveCall(tools *conv.ToolSet, c mcpbridge.Call, slash *conv.Slash) (name, args, msg string) {
-	name, raw := c.Name, string(c.Arguments)
-	if name == conv.CallToolName {
-		var p struct {
-			Name      string          `json:"name"`
-			Arguments json.RawMessage `json:"arguments"`
-		}
-		if json.Unmarshal(c.Arguments, &p) != nil || p.Name == "" {
-			return "", "", "`" + conv.ToolPrefix + conv.CallToolName + "` needs {\"name\": \"<tool name>\", \"arguments\": {...}}."
-		}
-		name, raw = strings.TrimPrefix(p.Name, conv.ToolPrefix), string(p.Arguments)
-		if tools == nil || !tools.Allows(name) {
-			return "", "", fmt.Sprintf("Tool %q is not available.", name)
-		}
-	} else if tools == nil || !tools.Direct(name) {
-		return "", "", fmt.Sprintf("Tool %q is not available.", name)
-	}
-	if t := strings.TrimSpace(raw); t == "" || t == "null" {
-		raw = "{}"
-	}
-	return name, slash.RestoreJSON(raw), ""
 }
 
 func errorResult(text string) mcpbridge.Result {
@@ -476,18 +510,6 @@ func bridgeTools(ts []conv.MCPTool) []mcpbridge.Tool {
 	out := make([]mcpbridge.Tool, len(ts))
 	for i, t := range ts {
 		out[i] = mcpbridge.Tool{Name: t.Name, Description: t.Description, InputSchema: t.InputSchema, Meta: t.Meta}
-	}
-	return out
-}
-
-func acpBlocks(bs []conv.Block) []acp.ContentBlock {
-	out := make([]acp.ContentBlock, 0, len(bs))
-	for _, b := range bs {
-		if b.Type == conv.BlockImage {
-			out = append(out, acp.ImageBlock(b.MimeType, b.Data))
-		} else {
-			out = append(out, acp.TextBlock(b.Text))
-		}
 	}
 	return out
 }

@@ -9,6 +9,56 @@ import (
 	"context"
 )
 
+const addCharacterJobCost = `-- name: AddCharacterJobCost :exec
+UPDATE character_jobs SET cost_usd = cost_usd + ?1, images = images + ?2, unpriced = unpriced + ?3, unknown = unknown + ?4
+WHERE id = ?5
+`
+
+type AddCharacterJobCostParams struct {
+	CostUsd  float64 `json:"costUsd"`
+	Images   int64   `json:"images"`
+	Unpriced int64   `json:"unpriced"`
+	Unknown  int64   `json:"unknown"`
+	ID       string  `json:"id"`
+}
+
+func (q *Queries) AddCharacterJobCost(ctx context.Context, arg AddCharacterJobCostParams) error {
+	_, err := q.db.ExecContext(ctx, addCharacterJobCost,
+		arg.CostUsd,
+		arg.Images,
+		arg.Unpriced,
+		arg.Unknown,
+		arg.ID,
+	)
+	return err
+}
+
+const characterCost = `-- name: CharacterCost :one
+SELECT CAST(COALESCE(SUM(cost_usd), 0) AS REAL) AS cost_usd, CAST(COALESCE(SUM(images), 0) AS INTEGER) AS images,
+    CAST(COALESCE(SUM(unpriced), 0) AS INTEGER) AS unpriced, CAST(COALESCE(SUM(unknown), 0) AS INTEGER) AS unknown
+FROM character_jobs WHERE character_id = CAST(?1 AS TEXT)
+`
+
+type CharacterCostRow struct {
+	CostUsd  float64 `json:"costUsd"`
+	Images   int64   `json:"images"`
+	Unpriced int64   `json:"unpriced"`
+	Unknown  int64   `json:"unknown"`
+}
+
+// What a character has cost so far, over every job that worked on it.
+func (q *Queries) CharacterCost(ctx context.Context, characterID string) (CharacterCostRow, error) {
+	row := q.db.QueryRowContext(ctx, characterCost, characterID)
+	var i CharacterCostRow
+	err := row.Scan(
+		&i.CostUsd,
+		&i.Images,
+		&i.Unpriced,
+		&i.Unknown,
+	)
+	return i, err
+}
+
 const forgetWornCharacters = `-- name: ForgetWornCharacters :exec
 UPDATE characters SET worn_by = json_remove(worn_by, (SELECT fullkey FROM json_each(characters.worn_by) WHERE value = CAST(?1 AS TEXT)))
 WHERE deleted_at IS NOT NULL AND EXISTS (SELECT 1 FROM json_each(characters.worn_by) WHERE value = CAST(?1 AS TEXT))
@@ -46,6 +96,31 @@ func (q *Queries) GetCharacter(ctx context.Context, id string) (GetCharacterRow,
 	return i, err
 }
 
+const getCharacterJob = `-- name: GetCharacterJob :one
+SELECT id, bot_id, thread_id, state, body, character_id, version, cost_usd, images, unpriced, unknown, created_at, updated_at FROM character_jobs WHERE id = ?1
+`
+
+func (q *Queries) GetCharacterJob(ctx context.Context, id string) (CharacterJob, error) {
+	row := q.db.QueryRowContext(ctx, getCharacterJob, id)
+	var i CharacterJob
+	err := row.Scan(
+		&i.ID,
+		&i.BotID,
+		&i.ThreadID,
+		&i.State,
+		&i.Body,
+		&i.CharacterID,
+		&i.Version,
+		&i.CostUsd,
+		&i.Images,
+		&i.Unpriced,
+		&i.Unknown,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const insertCharacter = `-- name: InsertCharacter :exec
 INSERT INTO characters (id, current, created_at, updated_at) VALUES (?1, 1, ?2, ?2)
 `
@@ -60,15 +135,46 @@ func (q *Queries) InsertCharacter(ctx context.Context, arg InsertCharacterParams
 	return err
 }
 
+const insertCharacterJob = `-- name: InsertCharacterJob :exec
+
+INSERT INTO character_jobs (id, bot_id, thread_id, state, body, character_id, created_at, updated_at)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)
+`
+
+type InsertCharacterJobParams struct {
+	ID          string  `json:"id"`
+	BotID       string  `json:"botId"`
+	ThreadID    string  `json:"threadId"`
+	State       string  `json:"state"`
+	Body        string  `json:"body"`
+	CharacterID *string `json:"characterId"`
+	Now         int64   `json:"now"`
+}
+
+// ---------- making characters ----------
+func (q *Queries) InsertCharacterJob(ctx context.Context, arg InsertCharacterJobParams) error {
+	_, err := q.db.ExecContext(ctx, insertCharacterJob,
+		arg.ID,
+		arg.BotID,
+		arg.ThreadID,
+		arg.State,
+		arg.Body,
+		arg.CharacterID,
+		arg.Now,
+	)
+	return err
+}
+
 const insertCharacterVersion = `-- name: InsertCharacterVersion :exec
-INSERT INTO character_versions (character_id, version, pack, created_at) VALUES (?1, ?2, ?3, ?4)
+INSERT INTO character_versions (character_id, version, pack, source, created_at) VALUES (?1, ?2, ?3, ?4, ?5)
 `
 
 type InsertCharacterVersionParams struct {
-	CharacterID string `json:"characterId"`
-	Version     int64  `json:"version"`
-	Pack        string `json:"pack"`
-	CreatedAt   int64  `json:"createdAt"`
+	CharacterID string  `json:"characterId"`
+	Version     int64   `json:"version"`
+	Pack        string  `json:"pack"`
+	Source      *string `json:"source"`
+	CreatedAt   int64   `json:"createdAt"`
 }
 
 func (q *Queries) InsertCharacterVersion(ctx context.Context, arg InsertCharacterVersionParams) error {
@@ -76,6 +182,7 @@ func (q *Queries) InsertCharacterVersion(ctx context.Context, arg InsertCharacte
 		arg.CharacterID,
 		arg.Version,
 		arg.Pack,
+		arg.Source,
 		arg.CreatedAt,
 	)
 	return err
@@ -119,8 +226,35 @@ func (q *Queries) ListBotsWearing(ctx context.Context, characterID string) ([]st
 	return items, nil
 }
 
+const listCharacterJobIDs = `-- name: ListCharacterJobIDs :many
+SELECT id FROM character_jobs
+`
+
+func (q *Queries) ListCharacterJobIDs(ctx context.Context) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listCharacterJobIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listCharacterVersions = `-- name: ListCharacterVersions :many
-SELECT character_id, version, pack, created_at FROM character_versions WHERE character_id = ?1 ORDER BY version DESC
+SELECT character_id, version, pack, created_at, source FROM character_versions WHERE character_id = ?1 ORDER BY version DESC
 `
 
 func (q *Queries) ListCharacterVersions(ctx context.Context, characterID string) ([]CharacterVersion, error) {
@@ -137,6 +271,7 @@ func (q *Queries) ListCharacterVersions(ctx context.Context, characterID string)
 			&i.Version,
 			&i.Pack,
 			&i.CreatedAt,
+			&i.Source,
 		); err != nil {
 			return nil, err
 		}
@@ -221,6 +356,76 @@ func (q *Queries) ListExpiredCharacters(ctx context.Context, before int64) ([]st
 	return items, nil
 }
 
+const listIdleCharacterJobs = `-- name: ListIdleCharacterJobs :many
+SELECT id FROM character_jobs WHERE state IN ('done', 'failed', 'cancelled') OR updated_at < CAST(?1 AS INTEGER)
+`
+
+// Jobs nobody touched for a while: their working pictures can go.
+func (q *Queries) ListIdleCharacterJobs(ctx context.Context, before int64) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listIdleCharacterJobs, before)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listOpenCharacterJobs = `-- name: ListOpenCharacterJobs :many
+SELECT id, bot_id, thread_id, state, body, character_id, version, cost_usd, images, unpriced, unknown, created_at, updated_at FROM character_jobs WHERE state IN ('drafting', 'making', 'checking') ORDER BY created_at, id
+`
+
+// Jobs to pick up again after a restart.
+func (q *Queries) ListOpenCharacterJobs(ctx context.Context) ([]CharacterJob, error) {
+	rows, err := q.db.QueryContext(ctx, listOpenCharacterJobs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CharacterJob{}
+	for rows.Next() {
+		var i CharacterJob
+		if err := rows.Scan(
+			&i.ID,
+			&i.BotID,
+			&i.ThreadID,
+			&i.State,
+			&i.Body,
+			&i.CharacterID,
+			&i.Version,
+			&i.CostUsd,
+			&i.Images,
+			&i.Unpriced,
+			&i.Unknown,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const purgeCharacter = `-- name: PurgeCharacter :execrows
 DELETE FROM characters WHERE id = ?1 AND deleted_at IS NOT NULL AND deleted_at < CAST(?2 AS INTEGER)
 `
@@ -262,6 +467,31 @@ func (q *Queries) PutCharacterBackOn(ctx context.Context, arg PutCharacterBackOn
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const saveCharacterJob = `-- name: SaveCharacterJob :exec
+UPDATE character_jobs SET state = ?1, body = ?2, character_id = ?3, version = ?4, updated_at = ?5 WHERE id = ?6
+`
+
+type SaveCharacterJobParams struct {
+	State       string  `json:"state"`
+	Body        string  `json:"body"`
+	CharacterID *string `json:"characterId"`
+	Version     *int64  `json:"version"`
+	Now         int64   `json:"now"`
+	ID          string  `json:"id"`
+}
+
+func (q *Queries) SaveCharacterJob(ctx context.Context, arg SaveCharacterJobParams) error {
+	_, err := q.db.ExecContext(ctx, saveCharacterJob,
+		arg.State,
+		arg.Body,
+		arg.CharacterID,
+		arg.Version,
+		arg.Now,
+		arg.ID,
+	)
+	return err
 }
 
 const setWornStill = `-- name: SetWornStill :exec

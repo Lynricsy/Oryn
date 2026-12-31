@@ -59,7 +59,7 @@ Runner 是你自己机器上的普通用户进程，以 `orbd run --runner` 直�
 
 ## Space
 
-Space 由一个协调者在严格沙箱里拆解目标、并发派出工作线程，并在需要你决策时汇总提醒。协调者只有 `read` / `write` 两个内置工具，不能联网、没有 MCP，也不能读写或操控 Runner 线程。详见[Space：并行协调多条线程](skill://oryn-docs/guide/automation/spaces.md)。
+Space 由一个协调者在严格沙箱里拆解目标、并发派出工作线程，并在需要你决策时汇总提醒。协调者能记待办和按文字描述生成图片，允许联网后还能搜索和读取公开网页，不能使用 MCP 或读写和操控 Runner 线程。详见[Space：并行协调多条线程](skill://oryn-docs/guide/automation/spaces.md)。
 
 ## Artifact
 

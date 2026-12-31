@@ -7,30 +7,19 @@ import (
 	"strconv"
 )
 
-// 实时帧里的大块媒体数据（音频块的 base64、video_read 结果里的 data URL）对浏览器没有用：omp 落盘时把它们
-// 外置成 blob:sha256 引用，入库后的条目会替换在途帧。原样广播只会把几十 MB 推给每个订阅者并留在实时缓冲里，
-// 所以在帧进入实时缓冲与广播之前把它们裁掉，只留原字节数（orynElided）供前端显示占位。
-
-var (
-	elideAudioMark = []byte(`"type":"audio"`)
-	elideURLMark   = []byte(`_url":"data:`)
-)
-
-// elideLiveMedia 递归改写一条实时事件帧：
-//   - `"type":"audio"` 且 data 为非 blob: 字符串的对象：data 置空，加 orynElided=原字符串字节数；
-//   - 键 image_url / audio_url 的值为 data: 字符串：值置空，同一对象的 orynElided 累加原字节数。
-//
-// 其它内容（含图片块）不动。帧里没有这两种特征时原样返回（不解析、不分配）；没有命中或 JSON 非法时也原样返回。
+// elideLiveMedia 在广播和缓冲前裁掉音视频、文件原件与媒体 data URL，避免向每个订阅者推送几十 MB。
+// 保留来源路径、blob: 引用、图片块；置空的字段按对象累加原字符串字节数（orynElided）供前端占位。
+// 没有 data / file_data 或媒体 URL 字段时原样返回（不解析、不分配）；没有命中或 JSON 非法时也原样返回。
 // 改写是在原字节上按位置拼接：未命中的部分（数字、键序、转义）逐字节保留，不建中间树。
 func elideLiveMedia(line []byte) []byte {
-	if !bytes.Contains(line, elideAudioMark) && !bytes.Contains(line, elideURLMark) {
+	if !bytes.Contains(line, []byte(`"data"`)) && !bytes.Contains(line, []byte(`_url"`)) && !bytes.Contains(line, []byte(`"file_data"`)) {
 		return line
 	}
 	if !json.Valid(line) {
 		return line
 	}
 	sc := elideScanner{b: line}
-	sc.value(sc.ws(0))
+	sc.value(sc.ws(0), nil)
 	if len(sc.edits) == 0 {
 		return line
 	}
@@ -77,17 +66,17 @@ func (s *elideScanner) ws(i int) int {
 }
 
 // value 扫过从 i 开始的一个值，返回其后的位置。
-func (s *elideScanner) value(i int) int {
+func (s *elideScanner) value(i int, key []byte) int {
 	switch s.b[i] {
 	case '{':
-		return s.object(i)
+		return s.object(i, key)
 	case '[':
 		i = s.ws(i + 1)
 		if s.b[i] == ']' {
 			return i + 1
 		}
 		for {
-			i = s.ws(s.value(i))
+			i = s.ws(s.value(i, nil))
 			if s.b[i] == ']' {
 				return i + 1
 			}
@@ -119,10 +108,10 @@ func (s *elideScanner) str(i int) int {
 }
 
 // object 扫过从 i（左花括号）开始的对象，记录本对象的改写，返回右花括号之后的位置。
-func (s *elideScanner) object(i int) int {
-	var audio bool
+func (s *elideScanner) object(i int, parentKey []byte) int {
+	var media bool
 	var data [2]int // data 字符串值的区间；data[1]==0 表示没有
-	var urls [][2]int
+	var fields [][2]int
 	i = s.ws(i + 1)
 	if s.b[i] == '}' {
 		return i + 1
@@ -131,16 +120,31 @@ func (s *elideScanner) object(i int) int {
 		kEnd := s.str(i)
 		key := s.b[i:kEnd]
 		vStart := s.ws(s.ws(kEnd) + 1) // 跳过冒号
-		vEnd := s.value(vStart)
+		vEnd := s.value(vStart, key)
 		if s.b[vStart] == '"' {
+			raw := s.b[vStart:vEnd]
 			switch string(key) {
 			case `"type"`:
-				audio = string(s.b[vStart:vEnd]) == `"audio"`
+				switch string(raw) {
+				case `"audio"`, `"video"`, `"file"`:
+					media = true
+				}
 			case `"data"`:
 				data = [2]int{vStart, vEnd}
-			case `"image_url"`, `"audio_url"`:
-				if bytes.HasPrefix(elideContent(s.b[vStart:vEnd]), []byte("data:")) {
-					urls = append(urls, [2]int{vStart, vEnd})
+			case `"file_data"`:
+				if !bytes.HasPrefix(elideContent(raw), []byte("blob:")) {
+					fields = append(fields, [2]int{vStart, vEnd})
+				}
+			default:
+				// Chat Completions 的 video_url 等是 {url: ...}，video_read 里则直接是字符串。
+				if string(key) == `"url"` {
+					key = parentKey
+				}
+				switch string(key) {
+				case `"image_url"`, `"audio_url"`, `"video_url"`, `"file_url"`:
+					if bytes.HasPrefix(elideContent(raw), []byte("data:")) {
+						fields = append(fields, [2]int{vStart, vEnd})
+					}
 				}
 			}
 		} else if string(key) == `"data"` {
@@ -152,14 +156,14 @@ func (s *elideScanner) object(i int) int {
 		}
 		i = s.ws(i + 1) // 跳过逗号
 	}
-	if audio && data[1] != 0 && !bytes.HasPrefix(elideContent(s.b[data[0]:data[1]]), []byte("blob:")) {
-		urls = append(urls, data)
+	if (media || string(parentKey) == `"input_audio"`) && data[1] != 0 && !bytes.HasPrefix(elideContent(s.b[data[0]:data[1]]), []byte("blob:")) {
+		fields = append(fields, data)
 	}
-	if len(urls) == 0 {
+	if len(fields) == 0 {
 		return i + 1
 	}
 	n := 0
-	for _, u := range urls {
+	for _, u := range fields {
 		n += len(elideContent(s.b[u[0]:u[1]]))
 		s.removed += u[1] - u[0]
 		s.edits = append(s.edits, elideEdit{from: u[0], to: u[1], insert: -1})

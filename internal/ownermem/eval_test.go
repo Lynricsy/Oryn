@@ -144,7 +144,7 @@ func newDecideService(t *testing.T, now func() time.Time) *Service {
 		decideURL = p.BaseURL()
 	}
 	decideURL = evalEnvOr("ORYN_OWNERMEM_EVAL_DECIDE_URL", decideURL)
-	svc := New(Config{Q: st.Q, Box: box, HTTP: &http.Client{Timeout: time.Minute}, Now: now})
+	svc := New(Config{Store: st, Box: box, HTTP: &http.Client{Timeout: time.Minute}, Now: now})
 	_, err = svc.PutDecideEndpoint(ctx, apigen.OwnerMemoryDecideUpdate{BaseURL: decideURL, Model: decideModel, APIKey: &dkey})
 	require.NoError(t, err)
 	return svc

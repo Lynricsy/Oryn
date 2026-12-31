@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { JsonRecord } from "../../state/message-builder";
+import { CHECK_ROW } from "../review/check-rows";
 import type { BubbleRow } from "./bubble-rows";
 import type { TurnUsage } from "./MessageView";
+import { isCheckRow } from "./turn-fold";
 import { turnTails } from "./turn-tail";
 
 let seq = 0;
@@ -21,8 +23,11 @@ const say = (stopReason = "stop") =>
 	row({ role: "assistant", content: [], stopReason });
 const advisor = (): BubbleRow => row({ role: "custom", customType: "advisor" });
 
+const check = (): BubbleRow =>
+	row({ role: "custom", customType: CHECK_ROW, details: { checkId: "c" } });
+
 const isUser = (r: BubbleRow) =>
-	r.kind === "message" && r.message.role === "user";
+	isCheckRow(r) || (r.kind === "message" && r.message.role === "user");
 const usageOf = (messages: readonly JsonRecord[]) =>
 	({ messages }) as unknown as TurnUsage;
 /** 每个末尾在第几行、什么状态、算到第几条助手消息。 */
@@ -64,6 +69,27 @@ describe("一轮的末尾", () => {
 	it("再次停下就移到最后一段下面，一轮仍只有一个", () => {
 		const rows = [user(), say(), advisor(), say("toolUse"), say()];
 		expect(tails(rows, 0)).toEqual([[4, "latest", 3]]);
+	});
+
+	it("后面只跟着换人查：查的那一轮仍是最新；退回去改完才换成改的那一轮", () => {
+		const states = (rows: BubbleRow[], open?: number) =>
+			tails(rows, open).map(([i, s]) => [i, s]);
+		expect(states([user(), say(), check()])).toEqual([[1, "latest"]]);
+		expect(states([user(), say(), check(), say("toolUse")], 2)).toEqual([
+			[1, "latest"],
+		]);
+		expect(states([user(), say(), check(), say()], 2)).toEqual([
+			[1, "old"],
+			[3, "latest"],
+		]);
+		expect(states([user(), say(), check(), say(), check()])).toEqual([
+			[1, "old"],
+			[3, "latest"],
+		]);
+		expect(states([user(), say(), check(), user(), say()], 3)).toEqual([
+			[1, "old"],
+			[4, "latest"],
+		]);
 	});
 
 	it("第一段结论还没写完、或只是出错可能重试：没有末尾", () => {

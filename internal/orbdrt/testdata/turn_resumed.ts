@@ -2,13 +2,32 @@
 // 用法：bun testdata/turn_resumed.ts <oryn-orb.ts> <仓库> <步骤…>
 //   user:<id> 用户消息 · say 助手回复 · write:<文件> 用 bash 写文件 · read 只读工具 · skill 技能开启的一轮
 //   pause 等后台任务（agent_end 带 willContinue）· end 收尾 · restart 换一个 agent 进程
-import { writeFileSync } from "node:fs";
+import { mock } from "bun:test";
+import * as fs from "node:fs";
+import { chmodSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 const [extension = "", repo = "", ...steps] = process.argv.slice(2);
 type Handler = (event: unknown, ctx: unknown) => unknown;
 let handlers = new Map<string, Handler[]>();
 const zod: unknown = new Proxy(() => {}, { get: () => zod, apply: () => zod });
+// 单独的 Bun 子进程里只把续拍的写入送到满设备，真正收到 ENOSPC；工具写工作区照常。
+let full = false;
+if (steps.includes("no-space")) {
+	const write = fs.writeFileSync;
+	mock.module("node:fs", () => ({
+		...fs,
+		writeFileSync: (file: string | number, data: string) => {
+			if (!full || typeof file !== "number") return write(file, data);
+			try {
+				write("/dev/full", data);
+			} catch (err) {
+				console.error((err as NodeJS.ErrnoException).code);
+				throw err;
+			}
+		},
+	}));
+}
 const mod = await import(resolve(extension));
 function start() {
 	handlers = new Map();
@@ -57,6 +76,13 @@ for (const step of steps) {
 	else if (op === "say") reply("assistant");
 	else if (op === "read") await tool("read", () => {});
 	else if (op === "write") await tool("bash", () => writeFileSync(join(repo, arg), `${step} ${n}\n`));
+	else if (op === "lock") {
+		await emit("session_shutdown");
+		writeFileSync(join(repo, ".git/refs/oryn/turn-index.lock"), "");
+	} else if (op === "readonly") {
+		chmodSync(join(process.env.HOME!, ".oryn", "threads", process.env.ORYN_THREAD_ID!, "turn-segments"), 0o500);
+	} else if (op === "no-space") full = true;
+	else if (op === "exit") process.exit(23);
 	else if (op === "pause") await emit("agent_end", { willContinue: true });
 	else if (op === "end") await emit("agent_end");
 	else if (op === "restart") {

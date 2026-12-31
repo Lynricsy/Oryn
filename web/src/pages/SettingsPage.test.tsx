@@ -1008,12 +1008,12 @@ describe("设置 → 桌面壳（M6）/ 移动壳（M7）", () => {
 		expect(link).toHaveAttribute("href", "/pair");
 		expect(link).toHaveAttribute("target", "_blank");
 		expect(link).toHaveAttribute("rel", "noopener noreferrer");
-		expect(screen.queryByLabelText("配对码")).toBeNull();
+		expect(screen.queryByLabelText("8 位配对码")).toBeNull();
 	});
 
 	it("普通网页会话：批准配对卡照常显示配对码输入", () => {
 		mount("account");
-		expect(screen.getByLabelText("配对码")).toBeInTheDocument();
+		expect(screen.getByLabelText("8 位配对码")).toBeInTheDocument();
 		expect(screen.queryByRole("link", { name: "在浏览器中打开" })).toBeNull();
 	});
 

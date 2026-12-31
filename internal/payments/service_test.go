@@ -202,8 +202,10 @@ func TestPaymentsLinkLogin(t *testing.T) {
 	}, 2*time.Second, 10*time.Millisecond)
 	_, _, err = h.Get(agentcfg.MCPFile)
 	require.ErrorIs(t, err, os.ErrNotExist, "服务进程没就绪时不发布 MCP")
-	require.Eventually(t, func() bool { return s.Status(ctx).Link.Active }, 5*time.Second, 10*time.Millisecond)
+	// Status 也会刷新配置。先等服务就绪的异步刷新发出通知，避免它读到下面正在覆写的 mcp.json。
+	require.Eventually(t, func() bool { return changes.Load() != 0 }, 5*time.Second, 10*time.Millisecond)
 	link := s.Status(ctx).Link
+	require.True(t, link.Active)
 	assert.Nil(t, link.Login)
 	assert.Equal(t, apigen.PaymentsLinkSignedIn, link.Account.State)
 	assert.EqualValues(t, 1, changes.Load())

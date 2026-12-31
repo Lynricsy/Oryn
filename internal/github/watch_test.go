@@ -292,6 +292,17 @@ func TestWatchRateLimitDoubles(t *testing.T) {
 	assert.NotEmpty(t, e.fake.CallsTo("GET", "/repos/Acme/Widgets/*"))
 }
 
+func TestWatchRetakenName(t *testing.T) {
+	e := newTriggerEnv(t)
+	e.trustRule(apigen.IssueOpened)
+	e.tick() // 建立基线
+	e.tick() // 读过旧仓库，下一轮不能沿用这次的名字
+	e.nameRetaken()
+	e.fake.AddIssue(githubtest.Issue{RepoID: 99, Number: 5, Title: "other", Author: "owner"})
+	e.tick()
+	assert.Empty(t, e.ct.created())
+}
+
 // 仓库级 watch：新 issue 触发规则；控制面自己的回帖不回流；时间线上的打标签合成 issues.labeled；规则全部停用后注销。
 func TestWatchRepoLevel(t *testing.T) {
 	e := newTriggerEnv(t)

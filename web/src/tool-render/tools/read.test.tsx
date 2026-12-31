@@ -103,6 +103,76 @@ describe("read 卡片", () => {
 		expect(c.querySelector(".tv-meta")?.textContent ?? "").toBe("");
 	});
 
+	it("组合读取不能因末尾转写吞掉前面的文件", () => {
+		const c = view(
+			{ path: "notes.txt;talk.mp3:transcript" },
+			ok(
+				"前文不能丢\nTranscript of talk.mp3 by model. Times are from the start of the file\n[00:01.0] 录音内容",
+				{
+					displayReadTargets: ["notes.txt", "talk.mp3:transcript"],
+				},
+			),
+		);
+		expect(c.textContent).toContain("前文不能丢");
+		expect(c.textContent).toContain("录音内容");
+	});
+
+	it("录音转写：逐句带时间，写到上限的说明单列，句尾方括号不当成提示", () => {
+		const c = view(
+			{ path: "talk.mp4:1:30-2:30:transcript" },
+			ok(
+				"Transcript of talk.mp4 from 90s to 150s by google/gemini-4.0-flash. Times are from the start of the file; read talk.mp4:<time> for the frame at one.\n\n[01:30.0] 先看日志。\n[01:42.5] [music]\n[Stops here: google/gemini-4.0-flash reached its output limit. Read the rest with :01:42.5-02:30.0:transcript.]",
+				{ contentType: "video/mp4", resolvedPath: "/repo/talk.mp4" },
+			),
+		);
+		expect(
+			[...c.querySelectorAll(".tv-transcript-row")].map((r) => r.textContent),
+		).toEqual(["01:30先看日志。", "01:42[music]"]);
+		expect(c.querySelector(".tv-meta")?.textContent).toBe("转写");
+		expect(c.querySelector(".tv-read-caption")?.textContent).toContain(
+			"google/gemini-4.0-flash",
+		);
+		expect(c.textContent).toContain("Stops here");
+		expect(c.querySelector(".tv-cl-row")).toBeNull();
+	});
+
+	it("网址录音的转写不当成网页正文；没有声音时只写一句", () => {
+		const url = "https://example.com/a.mp3";
+		const c = view(
+			{ path: `${url}:transcript` },
+			ok(
+				`Transcript of ${url} by google/gemini-4. Times are from the start of the file.\n\n[00:01.0] 你好`,
+				{ kind: "url", url, contentType: "audio/mpeg" },
+			),
+		);
+		expect(c.querySelectorAll(".tv-transcript-row")).toHaveLength(1);
+		const silent = view(
+			{ path: "a.wav:transcript" },
+			ok("The audio of a.wav is silent, so there is nothing to transcribe."),
+		);
+		expect(silent.querySelector(".tv-empty")?.textContent).toBe("没有人声");
+	});
+
+	it("视频的片段选择器是秒数，不标成行号范围；写给模型的转写用法不显示", () => {
+		const c = view(
+			{ path: "clip.mp4:90-150" },
+			{
+				content: [
+					{
+						type: "text",
+						text: "Video preview grid: clip.mp4\nFor timestamped speech only, clip.mp4:transcript sends the audio to google/gemini-4.",
+					},
+					{ type: "image", data: "iVBORw0KGgo=", mimeType: "image/png" },
+				],
+				details: { contentType: "video/mp4" },
+			},
+		);
+		expect(c.querySelector(".tv-fh .tv-lines")?.textContent).toBe(":90-150");
+		expect(c.querySelector(".tv-read-caption")?.textContent).toBe(
+			"Video preview grid: clip.mp4",
+		);
+	});
+
 	it("残缺参数（流式生成中）不报错", () => {
 		const c = view({ path: 42 } as unknown as Record<string, unknown>);
 		expect(c.querySelector(".tv-card")).not.toBeNull();

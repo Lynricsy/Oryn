@@ -442,6 +442,22 @@ describe("通知 store", () => {
 		expect(notificationTag({ kind: "error" })).toBe("oryn-automations");
 	});
 
+	it("守门人请求：正文的英文开头按界面语言写", () => {
+		expect(
+			notificationText(
+				{
+					kind: "input",
+					title: "发周报",
+					body: "The bot wants to act outside Oryn: Email the report New address.",
+				},
+				i18n.t,
+			),
+		).toEqual({
+			title: "发周报",
+			body: "想在 Oryn 外操作：Email the report New address.",
+		});
+	});
+
 	it("不认识的 kind：正文回落为空串，不抛错", () => {
 		expect(
 			notificationText(

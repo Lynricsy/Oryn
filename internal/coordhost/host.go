@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net"
 	"os"
@@ -507,9 +508,17 @@ func prepareHome(dir string, uid, gid int) error {
 	if uid < 0 {
 		return nil
 	}
-	return filepath.WalkDir(dir, func(p string, _ os.DirEntry, err error) error {
+	return filepath.WalkDir(dir, func(p string, entry os.DirEntry, err error) error {
 		if err != nil {
 			return err
+		}
+		// 同属主再 lchown 也会刷新 ctime，令已验证的原生模块缓存失效。
+		fi, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		if st, ok := fi.Sys().(*syscall.Stat_t); ok && int(st.Uid) == uid && int(st.Gid) == gid {
+			return nil
 		}
 		return os.Lchown(p, uid, gid)
 	})
@@ -722,6 +731,24 @@ func (h *Host) leaseLoop(ctx context.Context, pid string) {
 	}
 }
 
+// 旧产物没有归属记录。只统计普通文件，不跟随链接，也不把文件名或带文件名的错误写进日志。
+func (h *Host) logLegacyOutputs(home string) {
+	out, tmp := filepath.Join(home, "library/out"), filepath.Join(home, "tmp")
+	count := func(dir string) int {
+		n := 0
+		_ = filepath.WalkDir(dir, func(_ string, entry fs.DirEntry, err error) error {
+			if err == nil && entry.Type().IsRegular() {
+				n++
+			}
+			return nil
+		})
+		return n
+	}
+	if outputs, temps := count(out), count(tmp); outputs+temps > 0 {
+		h.log.Warn("协调宿主旧产物已保留，请管理员核对后重新上传", "out", out, "outCount", outputs, "tmp", tmp, "tmpCount", temps)
+	}
+}
+
 // recover 处理 orynd 启动时的协调 orb：ready → 停机（子进程已随上一个 orynd 消失；之后由 coord 的常驻检查经 resume
 // 拉回来，见 Recovered）；
 // connecting / setting_up / resuming → 直接拉起子进程。其余状态交给 orbs 补发的任务。
@@ -729,6 +756,10 @@ func (h *Host) recover(ctx context.Context) {
 	o, err := h.st.Q.GetCoordinatorOrb(ctx)
 	if err != nil {
 		return
+	}
+	if validOrbID(o.ID) {
+		h.logLegacyOutputs(h.homeDir(o.ID))
+		h.pruneConversations(ctx, o.ID, "")
 	}
 	switch o.State {
 	case "ready":
@@ -816,6 +847,7 @@ func (h *Host) spawn(ctx context.Context, orbID string) error {
 	if err := prepareHome(h.homeDir(orbID), a.uid, a.gid); err != nil {
 		return err
 	}
+	h.pruneConversations(ctx, orbID, "")
 	return h.start(orbID, a)
 }
 

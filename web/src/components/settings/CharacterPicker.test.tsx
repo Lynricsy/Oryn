@@ -136,6 +136,31 @@ describe("自己做的角色", () => {
 		);
 	});
 
+	it("导入后排进列表但不替主人换上；被拒时写明哪里不对", async () => {
+		mount();
+		await own();
+		const said = () => toastsStore.getState().toasts.at(-1)?.text;
+		const input = screen.getByLabelText("导入", { selector: "input" });
+		const pick = () =>
+			fireEvent.change(input, {
+				target: { files: [new File(["zip"], "bear.zip")] },
+			});
+		pick();
+		expect(
+			await screen.findByRole("button", { name: "导入的水獭" }),
+		).toBeTruthy();
+		await waitFor(() => expect(said()).toBe("已导入「导入的水獭」"));
+		expect(worn).toEqual({});
+
+		pick();
+		await waitFor(() =>
+			expect(said()).toBe('没有导入：image "face.webp" is not in the zip'),
+		);
+		expect(screen.getAllByRole("button", { name: "导入的水獭" })).toHaveLength(
+			1,
+		);
+	});
+
 	it("没删成时说明，角色还在", async () => {
 		mount();
 		fireEvent.click(await own());

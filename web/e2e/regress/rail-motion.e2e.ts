@@ -1,0 +1,104 @@
+/** 手机上右侧栏的进出过渡：放了哪几段动画、放在谁身上，要真浏览器才看得到。 */
+import { expect, type Page, test } from "@playwright/test";
+
+const THREAD = "T-0193a1b2-0000-7000-8000-00000000a001";
+const SPACE = "/space/spc_01JD0000000000000000SPC001";
+const ROOM = "/assistant/rooms/room_01JDROOMLAUNCH000000000001";
+/** 整页露出来、换页签、Bot 换分页、对话移回来 */
+const NAMES = ["rail-layer-in", "rail-tab-in", "rail-pane-in", "rail-under-in"];
+
+/** 做一件事，返回这期间放过的动画（去重，按先后）。 */
+async function played(page: Page, act: () => Promise<unknown>) {
+	await page.evaluate((names) => {
+		const w = window as unknown as { __played: string[]; __spy?: boolean };
+		w.__played = [];
+		if (w.__spy) return;
+		w.__spy = true;
+		document.addEventListener(
+			"animationstart",
+			(e) =>
+				names.includes(e.animationName) && w.__played.push(e.animationName),
+			true,
+		);
+	}, NAMES);
+	await act();
+	await page.waitForTimeout(500);
+	return page.evaluate(() => [
+		...new Set((window as unknown as { __played: string[] }).__played),
+	]);
+}
+
+const seen = (page: Page, id: string) =>
+	page.getByTestId(id).filter({ visible: true }).last();
+
+async function openInfo(page: Page) {
+	await seen(page, "thread-view-menu").click();
+	await page.locator("[data-view=info]").click();
+}
+
+test.beforeEach(({ isMobile }) => {
+	test.skip(!isMobile, "只有手机上侧栏是盖住对话的一页");
+});
+
+test("线程：第一次打开只有整页的过渡，换页签才淡入；点返回对话移回来，系统后退不再叠一段", async ({
+	page,
+}) => {
+	await page.goto(`/t/${THREAD}`);
+	await expect(seen(page, "thread-view-menu")).toBeVisible();
+	expect(await played(page, () => openInfo(page))).toEqual(["rail-layer-in"]);
+	expect(
+		await played(page, async () => {
+			await seen(page, "thread-view-menu").click();
+			await page.locator("[data-view=files]").click();
+		}),
+	).toEqual(["rail-tab-in"]);
+	expect(await played(page, () => seen(page, "rail-to-chat").click())).toEqual([
+		"rail-under-in",
+	]);
+	await expect(page.getByTestId("transcript-pane")).not.toHaveAttribute(
+		"inert",
+		/.*/,
+	);
+
+	await openInfo(page);
+	expect(await played(page, () => page.goBack())).toEqual([]);
+	await expect(page.getByTestId("transcript-pane")).not.toHaveAttribute(
+		"inert",
+		/.*/,
+	);
+	expect(new URL(page.url()).pathname).toBe(`/t/${THREAD}`);
+});
+
+for (const [name, url] of [
+	["Bot", "/assistant"],
+	["群聊", ROOM],
+] as const)
+	test(`${name}：第二次打开也只有整页的过渡，换分页放到一半就关掉也一样`, async ({
+		page,
+	}) => {
+		await page.goto(url);
+		const tab = (i: number) =>
+			page.locator("[data-rail-tab]").filter({ visible: true }).nth(i).click();
+		const open = () => seen(page, "rail-toggle").click();
+		const back = () => seen(page, "rail-to-chat").click();
+		expect(await played(page, open)).toEqual(["rail-layer-in"]);
+		expect(await played(page, () => tab(1))).toEqual(["rail-pane-in"]);
+		expect(await played(page, back)).toEqual(["rail-under-in"]);
+		expect(await played(page, open)).toEqual(["rail-layer-in"]);
+		await tab(0);
+		await back();
+		await page.waitForTimeout(500);
+		expect(await played(page, open)).toEqual(["rail-layer-in"]);
+	});
+
+test("Space：点返回对话移回来", async ({ page }) => {
+	await page.goto(SPACE);
+	expect(
+		await played(page, () =>
+			page.locator("[data-space-tab=threads]").first().click(),
+		),
+	).toEqual(["rail-layer-in"]);
+	expect(await played(page, () => seen(page, "rail-to-chat").click())).toEqual([
+		"rail-under-in",
+	]);
+});

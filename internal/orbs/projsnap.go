@@ -99,6 +99,7 @@ type linkedSeedKey struct {
 	Mount   string `json:"mount"`
 	Project string `json:"project"`
 	Repo    string `json:"repo"`
+	RepoID  *int64 `json:"repoId,omitempty"`
 	Hosted  bool   `json:"hosted,omitempty"`
 	Branch  string `json:"branch"`
 	Shallow bool   `json:"shallow"`
@@ -117,13 +118,14 @@ func projectConfigHash(prj db.Project, baseImage, typ string, stamps []db.ListCo
 	var linked []linkedSeedKey
 	for _, s := range seeds {
 		linked = append(linked, linkedSeedKey{
-			Mount: s.MountName, Project: s.ProjectID, Repo: derefStr(s.RepoUrl), Hosted: s.Hosted,
+			Mount: s.MountName, Project: s.ProjectID, Repo: derefStr(s.RepoUrl), RepoID: s.GithubRepoID, Hosted: s.Hosted,
 			Branch: derefStr(s.BaseBranch), Shallow: s.ShallowClone,
 		})
 	}
 	v := struct {
 		V         int         `json:"v"`
 		Repo      string      `json:"repo"`
+		RepoID    *int64      `json:"repoId,omitempty"` // 同一地址换绑后不能复用旧仓库的快照和预热环境
 		Branch    string      `json:"branch"`
 		Shallow   bool        `json:"shallow"`
 		Setup     string      `json:"setup"`
@@ -134,7 +136,7 @@ func projectConfigHash(prj db.Project, baseImage, typ string, stamps []db.ListCo
 		// 种子（omitempty：没有缺省挂载关联仓库的项目哈希不变）
 		Linked []linkedSeedKey `json:"linked,omitempty"`
 	}{
-		V: 2, Repo: derefStr(prj.RepoUrl), Branch: derefStr(prj.BaseBranch), Shallow: prj.ShallowClone,
+		V: 2, Repo: derefStr(prj.RepoUrl), RepoID: prj.GithubRepoID, Branch: derefStr(prj.BaseBranch), Shallow: prj.ShallowClone,
 		Setup: scriptSHA(nonEmpty(prj.SetupScript)), Type: typ, BaseImage: baseImage, Env: env, Hosted: prj.Hosted, Linked: linked,
 	}
 	b, _ := json.Marshal(v)

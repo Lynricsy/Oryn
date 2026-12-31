@@ -65,8 +65,9 @@ describe("computer_record 渲染器", () => {
 		expect(libraryFileUrl).not.toHaveBeenCalled();
 	});
 
-	it("存进文件库：内嵌 video 的 src 取 host.libraryFileUrl(id)，先取元数据显示首帧", () => {
-		const url = `/api/v1/assistant/files/${FILE_ID}/content`;
+	it("存进文件库：只预取同一文件的封面，播放仍用文件内容地址", () => {
+		const url = `/api/v1/assistant/files/${FILE_ID}/content?inline=true`;
+		const image = vi.spyOn(HTMLImageElement.prototype, "src", "set");
 		const libraryFileUrl = vi.fn(() => url);
 		render(
 			<ToolView
@@ -81,7 +82,11 @@ describe("computer_record 渲染器", () => {
 		const video = screen.getByTestId("record-video");
 		expect(video.tagName).toBe("VIDEO");
 		expect(video).toHaveAttribute("src", url);
-		expect(video).toHaveAttribute("preload", "metadata");
+		expect(video).toHaveAttribute("preload", "none");
+		expect(image).toHaveBeenCalledWith(
+			`/api/v1/assistant/files/${FILE_ID}/poster?inline=true`,
+		);
+		image.mockRestore();
 		expect(video).toHaveAttribute("controls");
 		expect(document.body).toHaveTextContent("1:23");
 		expect(document.body).toHaveTextContent("3.0 MB");

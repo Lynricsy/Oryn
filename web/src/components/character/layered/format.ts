@@ -31,6 +31,47 @@ interface Spring {
 	idle?: number;
 }
 
+/** 双手捧着杯子时，杯沿跟着嘴走。 */
+export interface Reach {
+	/** 离正中 `near` 以内整块跟着抬，到 `far` 以外只跟 `side`（0 到 1）：肩膀少动。 */
+	near: number;
+	far: number;
+	side: number;
+	/** 杯口：半宽、最低处的 y、倾杯时压扁多少（0 到 1）。 */
+	rim: readonly [half: number, y: number, squash: number];
+	/** 贴到嘴上的那一点：x、y，以及停在嘴的正中往下多少。 */
+	cup: readonly [x: number, y: number, below: number];
+}
+
+export type LipName =
+	| "rest"
+	| "open"
+	| "sad"
+	| "o"
+	| "yawn"
+	| "purse"
+	| "press";
+/**
+ * 一种嘴型：上下两条唇线围成一张口，左右对称，只写右半边。单位同画布，原点是 `rig.mouth`，
+ * 画得下的范围是 x ±10、y -6.5 到 13。换嘴型时每个数连续地变，所以各嘴型的点要一一对应。
+ */
+export interface LipShape {
+	/** 上唇：嘴角 x y，两个控制点 x y x y，正中的 y。 */
+	up: readonly number[];
+	/** 下唇：两个控制点 x y x y，正中的 y。 */
+	lo: readonly number[];
+	/** 口腔里亮一点的一块和舌头：中心 y、横半径、纵半径。 */
+	mid: readonly number[];
+	tongue: readonly number[];
+	/** 唇线粗细。 */
+	w: number;
+	/** 颜色，`#rrggbb`：唇线、口腔、亮的一块、舌头。 */
+	line: string;
+	deep: string;
+	red: string;
+	pink: string;
+}
+
 export interface LayerPart {
 	/** 在画布上的位置：左、上、宽、高。 */
 	box: readonly [x: number, y: number, width: number, height: number];
@@ -52,6 +93,8 @@ export interface LayerPart {
 	front?: boolean;
 	/** 双手合画的一张：抬手时跟着升多少。 */
 	rise?: number;
+	/** 只给 `arms:hold`。 */
+	reach?: Reach;
 }
 
 export interface LayeredPack {
@@ -80,6 +123,8 @@ export interface LayeredPack {
 	 * `rest`，可选 `wave`、`think`；`handL:rest` / `handR:rest` 可选，是平时那只的手，袖子会被斗篷盖住时另给一张；`arms:hold`、`arms:cover` 是双手合画的一张。缺了可选的就退回平时那张。
 	 */
 	parts: Readonly<Record<string, LayerPart>>;
+	/** 有它就用唇线画嘴，`mouth:` 那几张只留给不认识它的旧播放器；缺的嘴型当平时的嘴。 */
+	mouth?: Readonly<Partial<Record<LipName, LipShape>> & { rest: LipShape }>;
 	/** 正方形的小头像：`small` 是单独画的图标，32 像素以内用；`head` 是头部特写。缺一个就用另一个。 */
 	avatar?: { small?: string; head?: string };
 }
