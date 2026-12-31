@@ -265,9 +265,71 @@ func TestStatusNoResetTime(t *testing.T) {
 		assert.Equal(t, apigen.QuotaUnknown, got.State)
 		assert.Equal(t, clock.Add(askAgain).UnixMilli(), *got.CheckAt)
 
+		// 一分钟内不再读，但刚才那次没读到：不能拿旧数说用完，调用方会以为等不来而停住
+		clock = clock.Add(10 * time.Second)
+		got = ask()
+		assert.Equal(t, apigen.QuotaUnknown, got.State)
+		require.NotNil(t, got.CheckAt)
+		assert.Equal(t, clock.Add(askAgain).UnixMilli(), *got.CheckAt)
+		assert.Equal(t, 2, refreshes)
+
 		clock, fail, used = clock.Add(askAgain), nil, 0.1
 		assert.Equal(t, apigen.QuotaAvailable, ask().State)
 		assert.Equal(t, 3, refreshes)
+	}
+}
+
+// 重读整体成功、只有这个账号没读到时，Core 给的还是上次的报告：不能当成又确认了一次用完。
+func TestStatusAccountNotReread(t *testing.T) {
+	clock, fetched := now.Add(5*time.Minute), now
+	s := New(Config{Now: func() time.Time { return clock }, Logins: func(context.Context, bool) (apigen.ProviderLoginList, error) {
+		a := login(0, lim("5h", "", 1, nil))
+		a.Quota.FetchedAt = fetched.UnixMilli()
+		return apigen.ProviderLoginList{Providers: []apigen.ProviderLoginStatus{{Provider: "anthropic", Accounts: []apigen.ProviderLoginAccount{a}}}}, nil
+	}})
+	for _, later := range []time.Duration{0, 10 * time.Second} {
+		clock = clock.Add(later)
+		got, err := s.Status(context.Background(), "anthropic", "claude-opus-5")
+		require.NoError(t, err)
+		assert.Equal(t, apigen.QuotaUnknown, got.State, later)
+		assert.NotNil(t, got.CheckAt, later)
+	}
+	clock = clock.Add(askAgain)
+	fetched = clock // 这次读到了，确实还是用完
+	got, err := s.Status(context.Background(), "anthropic", "claude-opus-5")
+	require.NoError(t, err)
+	assert.Equal(t, apigen.QuotaExhausted, got.State)
+}
+
+// 反代读得到、但它手里的数是很久以前的：没有重置时间就不能一直说用完。
+func TestStatusRelayOldData(t *testing.T) {
+	for name, c := range map[string]struct {
+		source apigen.RelayQuotaSource
+		seen   time.Duration
+		reset  *int64
+		want   apigen.QuotaState
+	}{
+		"刚读到":       {apigen.RelayQuotaContract, 0, nil, apigen.QuotaExhausted},
+		"很旧":        {apigen.RelayQuotaContract, time.Hour, nil, apigen.QuotaUnknown},
+		"很旧但知道几点重置": {apigen.RelayQuotaContract, time.Hour, in(2), apigen.QuotaExhausted},
+		"响应头没法重读，等不来新的": {apigen.RelayQuotaHeaders, time.Hour, nil, apigen.QuotaExhausted},
+	} {
+		t.Run(name, func(t *testing.T) {
+			q := apigen.RelayQuota{Provider: "p", Mode: apigen.RelayQuotaAuto, Bindings: apigen.RelayQuotaBindings{}, Reading: apigen.RelayQuotaReading{
+				Source: c.source,
+				Accounts: []apigen.RelayQuotaAccount{{Key: "claude:a", Name: "a", Vendor: new("claude"), SeenAt: new(now.Add(-c.seen).UnixMilli()),
+					Windows: []apigen.RelayQuotaWindow{{WindowMs: new(5 * hour), UsedFraction: new(1.0), ResetsAt: c.reset}}}},
+			}}
+			s := New(Config{
+				Now:    func() time.Time { return now },
+				Models: func(context.Context) ([]Model, error) { return chat("claude-opus-5-5"), nil },
+				Relay:  func(context.Context, string, bool) (apigen.RelayQuota, bool, error) { return q, true, nil },
+			})
+			got, err := s.Status(context.Background(), "p", "claude-opus-5-5")
+			require.NoError(t, err)
+			assert.Equal(t, c.want, got.State)
+			assert.Equal(t, c.want == apigen.QuotaUnknown || c.reset != nil, got.CheckAt != nil)
+		})
 	}
 }
 

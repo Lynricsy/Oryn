@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { QuotaAccount, QuotaWindow } from "./quota";
 import { leadWindow, readoutOf } from "./readout";
-import { viewQuota } from "./useQuota";
+import { byRisk, viewQuota } from "./useQuota";
 
 const HOUR = 3_600_000;
 const NOW = new Date(2026, 11, 14, 12).getTime();
@@ -80,6 +80,20 @@ describe("一个账号写哪个窗口", () => {
 		expect(leadWindow(at(0.55, 0.45), "m", "7d")?.key).toBe("5h");
 		expect(leadWindow(at(0.81, 0.78), "m", "7d")?.key).toBe("5h");
 	});
+});
+
+it("几个账号的先后：用完的、谁先用完谁在前、其余按用量", () => {
+	const list = [
+		account("撑得到", [win("w", 0.95, { left: 0.3 })]),
+		account("一天半后用完", [win("w", 0.71, { ms: 168 * HOUR, left: 80 })]),
+		account("一小时后用完", [win("w", 0.62, { ms: 5 * HOUR, left: 3 })]),
+		account("已用完", [win("w", 1)]),
+	];
+	const kinds = list.map((a) => a.windows[0]?.outlook.kind);
+	expect(kinds).toEqual(["ok", "early", "early", "out"]);
+	const order = ["已用完", "一小时后用完", "一天半后用完", "撑得到"];
+	expect(byRisk(list).map((a) => a.key)).toEqual(order);
+	expect(byRisk(list, "m").map((a) => a.key)).toEqual(order);
 });
 
 describe("底部写什么", () => {

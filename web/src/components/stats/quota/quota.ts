@@ -233,12 +233,12 @@ export const LEVEL_TEXT: Record<Level, string> = {
 	out: "text-err",
 };
 
-/** 会提前用完的排最前，再按用得多少。 */
+/** 越大越急：用完的最前，再是重置前会用完的、谁先用完谁在前，其余按用得多少。 */
 export function urgency(o: Outlook, used: number | undefined): number {
-	return (
-		(o.kind === "out" ? 20 : o.kind === "early" ? 10 : 0) +
-		(o.kind === "reset" ? 0 : (used ?? 0))
-	);
+	if (o.kind === "out") return 30;
+	// 毫秒时刻约 1.8e12，换成 10 到 20 之间、越早越大的数
+	if (o.kind === "early") return 20 - o.at / 1e12;
+	return o.kind === "reset" ? 0 : (used ?? 0);
 }
 
 /** 「1 天 13 小时」「2 小时 6 分钟」：最多两级单位；`levels` 给 1 时只写大的那一级。 */
