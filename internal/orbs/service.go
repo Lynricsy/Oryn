@@ -244,6 +244,8 @@ type Service struct {
 	// 计费方式（SetBuiltinBilling 在服务对外可用之前设置；nil = 判断不了）。
 	billing        billing.Tracker
 	builtinBilling func(key string) billing.Mode
+	// quotaObserver 接收模型响应头（SetQuotaObserver；nil = 不看）。
+	quotaObserver func(provider string, header http.Header)
 	// mcpTools 是 MCP 服务器的工具清单与注解缓存（M42，mcptools.go）。
 	mcpTools *MCPToolCache
 	// mcpGate 是 MCP 守门人（M42，SetMCPGate 在服务对外可用之前设置；nil = 助手的 tools/call 一律不执行）。
