@@ -28,6 +28,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/store/storetest"
+	"github.com/Lynricsy/Oryn/internal/threads"
 )
 
 const (
@@ -321,6 +322,19 @@ func TestSameContentIsShared(t *testing.T) {
 	assert.Equal(t, body, e.read(thrB, "s2/local/a.md"))
 	e.exec("DELETE FROM threads WHERE id = ?", thrB)
 	assert.Equal(t, 0, e.count("SELECT COUNT(*) FROM kept_blobs"))
+}
+
+func TestTurnQueuesCodeUntilStop(t *testing.T) {
+	for _, stopped := range []bool{false, true} {
+		e := newEnv(t)
+		if stopped {
+			// Run 先停文件队列，再停代码队列。夹在两者之间的回合结束通知不能再启动查询。
+			e.files.stop()
+		}
+		e.StateChanged(threads.StateEvent{ThreadID: thrA, Prev: threads.StateWorking, State: threads.StateIdle})
+		e.files.wg.Wait()
+		assert.Equal(t, !stopped, e.code.busy("orb-1"), "文件队列已停=%t", stopped)
+	}
 }
 
 // 存不成时如实标出原因：连不上的等 orb 连上，其它的自己重试；存好后标记消失。

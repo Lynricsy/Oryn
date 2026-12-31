@@ -485,7 +485,7 @@ func (s *Service) settleQuestion(ctx context.Context, row db.OwnerQuestion, stat
 	return nil
 }
 
-// questionHeader 是送回消息的首行开头；重启后据它判断消息是否已经进了转录，Web 也按它识别（lib/oryn-message.ts）。
+// questionHeader 是 Web 识别送回消息的首行开头，不是送达凭据。
 func questionHeader(id string) string { return "[Oryn question " + id }
 
 // questionAnswerRe 认出主人回答了的卡送回对话的首行（questionMessage）。
@@ -581,31 +581,22 @@ func isQuestionSettled(err error) bool {
 	return false
 }
 
-// sendQuestionResult 投递一张已结的卡的结果。失败退避重投，不设次数上限：主人的回答不能悄悄丢掉。上次投出后没等到应答
-// （orynd 重启、agent 中断）时先看转录，已经在里面的只补记送达。
+// sendQuestionResult 投递一张已结的卡的结果。失败退避重投，不设次数上限。重启后仍用原卡号交给发送队列：
+// 在途的接着等应答，已送达的重放收据。别的消息能照抄整条回答，不能靠转录里的文字决定是否重投。
 func (s *Service) sendQuestionResult(ctx context.Context, id string) {
 	row, err := s.st.Q.GetOwnerQuestion(ctx, id)
 	if err != nil || row.Message == nil {
 		return
 	}
-	if s.mainBusyRestricted(ctx, row.ThreadID) {
+	bm, ok := s.beginOwnerDelivery(ctx, row.ThreadID)
+	if !ok {
 		return // 受限的一段办不了主人选的事：等它结束，下一轮再投
 	}
+	defer bm.endOwnerDelivery()
 	now := s.nowMs()
 	n, err := s.st.Q.ClaimOwnerQuestionMessage(ctx, db.ClaimOwnerQuestionMessageParams{ID: id, Now: &now, BootedAt: &s.bootedAt})
 	if err != nil || n == 0 {
 		return
-	}
-	if row.SentAt != nil {
-		seen, err := s.st.Q.OwnerQuestionMessageSeen(ctx, db.OwnerQuestionMessageSeenParams{ThreadID: row.ThreadID, Header: []byte(questionHeader(id))})
-		if err != nil {
-			s.questionAcked(ctx, row, err)
-			return
-		}
-		if seen {
-			s.questionAcked(ctx, row, nil)
-			return
-		}
 	}
 	bg := context.WithoutCancel(ctx)
 	owner := row.State == questionAnswered || row.State == questionDismissed

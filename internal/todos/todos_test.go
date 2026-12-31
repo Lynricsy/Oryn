@@ -94,6 +94,30 @@ func TestAddValidatesAndAppends(t *testing.T) {
 	assert.Equal(t, CodeLimit, code(add("one too many")), "第 501 条")
 }
 
+func TestClearDoneScope(t *testing.T) {
+	e := newEnv(t)
+	ctx := t.Context()
+	a, b := e.add(t, "prj_a", "甲"), e.add(t, "prj_b", "乙")
+	for project, id := range map[string]string{"prj_a": a.ID, "prj_b": b.ID} {
+		_, err := e.s.Patch(ctx, project, id, apigen.ProjectTodoPatch{Done: new(true)}, apigen.ProjectTodoEditorOwner)
+		require.NoError(t, err)
+	}
+	_, err := e.s.ClearDone(ctx, "prj_a", make([]string, MaxPerProject+1))
+	require.Equal(t, CodeInvalid, code(err))
+	for _, ids := range [][]string{{}, {b.ID}} {
+		left, err := e.s.ClearDone(ctx, "prj_a", ids)
+		require.NoError(t, err)
+		require.Len(t, left, 1)
+		assert.Equal(t, a.ID, left[0].ID)
+	}
+	ids := make([]string, MaxPerProject)
+	ids[MaxPerProject-1] = a.ID
+	left, err := e.s.ClearDone(ctx, "prj_a", ids)
+	require.NoError(t, err)
+	assert.Empty(t, left)
+	assert.Equal(t, []string{"乙"}, e.texts(t, "prj_b"))
+}
+
 func TestPatchDoneAndReopen(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
@@ -175,7 +199,7 @@ func TestArchivedProjectReadOnly(t *testing.T) {
 	_, err = e.s.Reorder(ctx, "prj_a", nil)
 	assert.Equal(t, CodeProjectArchived, code(err))
 	assert.Equal(t, CodeProjectArchived, code(e.s.Delete(ctx, "prj_a", td.ID)))
-	_, err = e.s.ClearDone(ctx, "prj_a")
+	_, err = e.s.ClearDone(ctx, "prj_a", nil)
 	assert.Equal(t, CodeProjectArchived, code(err))
 	assert.Equal(t, []string{"a"}, e.texts(t, "prj_a"), "仍可读")
 }
@@ -190,7 +214,7 @@ func TestChangedFiresOncePerWrite(t *testing.T) {
 	require.NoError(t, err)
 	_, err = e.s.Reorder(ctx, "prj_a", nil)
 	require.NoError(t, err)
-	_, err = e.s.ClearDone(ctx, "prj_a")
+	_, err = e.s.ClearDone(ctx, "prj_a", nil)
 	require.NoError(t, err)
 	td = e.add(t, "prj_a", "c")
 	require.NoError(t, e.s.Delete(ctx, "prj_a", td.ID))

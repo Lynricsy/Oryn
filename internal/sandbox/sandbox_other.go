@@ -78,3 +78,6 @@ func HostReceived(_ *net.TCPListener) error { return nil }
 func Checks(_ context.Context, _ CheckOptions) []Check {
 	return []Check{{Name: "sandbox", Detail: ErrUnsupported.Error()}}
 }
+
+// RestrictThread 在非 Linux 平台上不可用。
+func RestrictThread(_, _, _ []string) error { return ErrUnsupported }

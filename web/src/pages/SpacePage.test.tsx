@@ -635,9 +635,7 @@ describe("SpacePage", () => {
 
 	it("找不到 Space：带顶栏的「找不到」页，能回首页", async () => {
 		mount(1280, "spc_01JD0000000000000000NOPE00");
-		expect(
-			await screen.findByText("找不到这个空间，可能已经删除"),
-		).toBeVisible();
+		expect(await screen.findByText("找不到这个空间，可能已删除")).toBeVisible();
 		expect(screen.getByRole("heading", { name: "空间" })).toBeVisible();
 		expect(screen.getByRole("button", { name: "回首页" })).toBeVisible();
 	});

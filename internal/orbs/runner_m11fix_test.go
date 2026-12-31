@@ -223,6 +223,34 @@ func TestRunnerCtlAllowlist(t *testing.T) {
 	assert.True(t, h.svc.Connected(r.OrbID), "拒绝方法不断开 link")
 }
 
+func TestHelloFeatureBudget(t *testing.T) {
+	keep := func(features []string) []string {
+		return sanitizeHello("orb-test", apigen.LinkCtlHelloParams{Features: features}).Features
+	}
+	var names []string
+	for i := range 33 {
+		names = append(names, fmt.Sprintf("feature-%d", i))
+	}
+	assert.Equal(t, names[:32], keep(names[:32]))
+	assert.Equal(t, names, keep(names))
+
+	// 61 × (64 + 3) = 4087，剩 9 字节。转义不另计费，非法项不扣预算。
+	full := make([]string, 61)
+	for i := range full {
+		full[i] = fmt.Sprintf("&%063d", i)
+	}
+	input := append([]string{"", "bad\nname", strings.Repeat("界", 21) + "ab"}, full...)
+	assert.Equal(t, append(full, "界abc"), keep(append(input, "界abc", "x")))
+	// 多 1 字节就停，不能跳过它再塞进后面更短的特性。
+	assert.Equal(t, full, keep(append(input, "界abcd", "x")))
+
+	short := make([]string, 1025)
+	for i := range short {
+		short[i] = "x"
+	}
+	assert.Equal(t, short[:1024], keep(short))
+}
+
 // S4：hello 的 features / dirs / 文本字段超限时，库里、Runner 视图与 live 特性都是收紧后的值。
 func TestRunnerHelloLimits(t *testing.T) {
 	h := newHarnessRun(t, newFakeDriver(), fakeSetup{}, nil, false)
@@ -234,7 +262,7 @@ func TestRunnerHelloLimits(t *testing.T) {
 	long := strings.Repeat("x", 1<<20)
 	feats := []string{long, "fs", "bad\nfeature", ""}
 	for i := range 100 {
-		feats = append(feats, fmt.Sprintf("f%d", i))
+		feats = append(feats, fmt.Sprintf("f%063d", i))
 	}
 	dirs := []apigen.RunnerDir{
 		{Path: "relative/dir", Name: "rel"},
@@ -256,9 +284,10 @@ func TestRunnerHelloLimits(t *testing.T) {
 	fr.connect(t)
 	h.waitState(r.OrbID, StateReady, 5*time.Second)
 
+	// fs 占 5 字节，剩余预算能再容纳 61 个各占 67 字节的特性。
 	wantFeats := []string{"fs"}
-	for i := range 31 {
-		wantFeats = append(wantFeats, fmt.Sprintf("f%d", i))
+	for i := range 61 {
+		wantFeats = append(wantFeats, fmt.Sprintf("f%063d", i))
 	}
 	wantDirs := make([]apigen.RunnerDir, 0, 64)
 	for i := range 64 {

@@ -22,6 +22,10 @@ const f = (path: string, size = 1, updatedAt = 1) => ({
 });
 
 describe("guessType", () => {
+	it("无 MIME 的附件按文件名显示音视频类型，不当作普通二进制或文本", () => {
+		expect(guessType("波纹.MP4")).toEqual({ mime: "video/mp4", text: false });
+		expect(guessType("录音.m4a")).toEqual({ mime: "audio/mp4", text: false });
+	});
 	it("数据库文件既不是文本，也不再归为一般二进制", () => {
 		for (const name of ["a.db", "a.sqlite", "a.sqlite3"])
 			expect(guessType(name)).toEqual({

@@ -57,6 +57,9 @@ export class MockReviews {
 	private readonly host: Host;
 	private readonly checkMs: number;
 
+	/** 正在跑的是交付：不算新的事，同控制面。 */
+	readonly delivering = new Set<string>();
+
 	constructor(host: Host, checkMs = 8_000) {
 		this.host = host;
 		this.checkMs = checkMs;
@@ -149,6 +152,10 @@ export class MockReviews {
 
 	/** 线程状态变了：开工、做完、断了。 */
 	changed(prev: string | undefined, t: Thread) {
+		if (this.delivering.has(t.id)) {
+			if (t.state === "idle") this.delivering.delete(t.id);
+			return;
+		}
 		const r = t.review;
 		if (!r || prev === t.state) return;
 		if (t.state === "working") {

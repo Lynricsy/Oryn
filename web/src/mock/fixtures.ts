@@ -2473,7 +2473,13 @@ export function mockSpeedCaps(
 }
 
 export function mainState(): SessionState {
+	// 19.9 的 get_state 总会带上这两项，旧 Core 没有。
+	const sessionExtras = {
+		modelPresets: { names: [], active: null },
+		compactionBoundaries: { thresholdPercent: 90, speculationPercent: 80 },
+	};
 	return {
+		...sessionExtras,
 		model: {
 			id: "claude-sonnet-5",
 			name: "Claude Sonnet 5",
@@ -5117,6 +5123,16 @@ const ZOO_GROUPS: { text: string; calls: ZooCall[] }[] = [
 			},
 			{
 				name: "read",
+				args: { path: "docs/standup.wav:transcript" },
+				text: "Transcript of docs/standup.wav by google/gemini-4-flash. Times are from the start of the file.\n\n[00:01.0] 昨天把断线重连改完了，还剩一个补拉的边界情况。\n[00:08.5] 今天先看服务端日志，确认重复的那条消息是谁发的。\n[00:15.0] 下午再录一段演示。",
+				details: {
+					resolvedPath: `${REPO_DIR}/docs/standup.wav`,
+					contentType: "audio/wav",
+					fileSize: 9_644,
+				},
+			},
+			{
+				name: "read",
 				args: { path: "docs/demo-reconnect.mp4" },
 				text: "Video: docs/demo-reconnect.mp4 (video/mp4, 2.1 MB, 1:05, 1280×720, h264, 30 fps, aac)\nAttached for native video_read inspection (video_id: vid_r_3k9x2m).",
 				details: {
@@ -6446,6 +6462,19 @@ const ZOO_VIEW_CALLS: (ZooCall & { id: string })[] = [
 		text: VIEW_RENDERED,
 		details: viewRendered(VIEW_OVERVIEW),
 	},
+	...(
+		[
+			["青瓷茶壶", "1"],
+			["夜班管理员", "2"],
+			["围巾换成红的，耳朵大一点", "3"],
+		] as const
+	).map(([title, n]) => ({
+		id: `toolu_zoo_character_${n}`,
+		name: n === "3" ? "change_character" : "make_character",
+		args: n === "3" ? { title } : { name: title },
+		text: "Started.",
+		details: { characterJob: `chj_01HZX3J9Q4W8E5R6T7Y8U9ABC${n}` },
+	})),
 	...HEALTH_CARDS.map((args) => ({
 		id: `toolu_zoo_health_${args.kind}`,
 		name: "health_card",

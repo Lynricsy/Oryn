@@ -195,6 +195,47 @@ func TestPoolClaimWarming(t *testing.T) {
 	}
 }
 
+// setup 还没结束时认领：拿着认领前快照的回收不能删它，自动对账缩池也只能删补位的那台。
+func TestPoolReconcilePreservesClaimDuringSetup(t *testing.T) {
+	e := newM11Env(t, []string{FeatureRepoUpdate}, true, func(c *Config) {
+		c.Pool = defaultPoolCfg()
+		noSnapshots(c)
+	})
+	ctx := t.Context()
+	block := make(chan struct{})
+	release := sync.OnceFunc(func() { close(block) })
+	defer release()
+	e.block.Store(block)
+	prj := e.warmProject("app", 1, nil)
+	e.svc.PoolKick(prj)
+	waitWarming := func() db.Orb {
+		t.Helper()
+		var pool []db.Orb
+		require.Eventually(t, func() bool {
+			pool = e.pool(prj)
+			return len(pool) == 1 && pool[0].State == StateSettingUp
+		}, 10*time.Second, 20*time.Millisecond)
+		return pool[0]
+	}
+
+	first := waitWarming()
+	claimed, ok := e.svc.ClaimPool(ctx, CreateParams{ProjectID: prj})
+	require.True(t, ok)
+	require.Equal(t, first.ID, claimed.ID)
+	require.False(t, e.svc.retirePoolOrb(ctx, first.ID, derefStr(first.PoolState), "surplus"))
+
+	replacement := waitWarming()
+	require.NotEqual(t, first.ID, replacement.ID)
+	_, err := e.st.DB.ExecContext(ctx, `UPDATE projects SET warm_orbs = 0 WHERE id = ?`, prj)
+	require.NoError(t, err)
+	e.svc.PoolKick(prj)
+	e.waitState(replacement.ID, StateDeleted, 10*time.Second)
+	release()
+	ready := e.waitState(first.ID, StateReady, 10*time.Second)
+	assert.Nil(t, ready.PoolState)
+	assert.NotNil(t, ready.ClaimedAt)
+}
+
 // 认领冻结的池 orb：走 waking，刷新后 ready 并离开池。
 func TestPoolClaimFrozen(t *testing.T) {
 	e := newPoolEnv(t, nil)

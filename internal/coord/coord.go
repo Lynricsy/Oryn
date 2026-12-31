@@ -25,6 +25,8 @@ import (
 	"github.com/Lynricsy/Oryn/internal/artifacts"
 	"github.com/Lynricsy/Oryn/internal/bots"
 	"github.com/Lynricsy/Oryn/internal/boxes"
+	"github.com/Lynricsy/Oryn/internal/characters"
+	"github.com/Lynricsy/Oryn/internal/charmaker"
 	"github.com/Lynricsy/Oryn/internal/github"
 	"github.com/Lynricsy/Oryn/internal/health"
 	"github.com/Lynricsy/Oryn/internal/ids"
@@ -185,11 +187,16 @@ type Service struct {
 	items *workitems.Service
 	// health 是主人的健康数据（M57，health.go）。
 	health *health.Service
+	// maker、characters 是制作角色与角色库（charactertools.go）；nil = 没有这组工具。
+	maker      *charmaker.Maker
+	characters *characters.Service
 	// refs 是 M51 控制面引用的发现（SetRefs 设置）；nil 时 refs.list 回 coordinator_unavailable。
 	refs *refs.Service
 	// itemMailMu 保护事项通知的投递（item_mail.go）：同一时刻只有一个 flushItemMail，与应答落库互斥。
 	itemMailMu sync.Mutex
 	itemMail   itemMailState
+	// ownerBlocked 让 Run 合并等待主线换代的提问和事项通知，只有被挡住时才安排短重查。
+	ownerBlocked chan struct{}
 	// mainPush 推送一条主线消息（M41 D3，SetMainPush 设置）；nil = 不推送。
 	mainPush func(ctx context.Context, threadID, text string)
 	// quotaMu 串行主动推送的配额计数与记账（M55）。
@@ -315,7 +322,8 @@ func New(cfg Config, st *store.Store, th *threads.Service, o *orbs.Service, host
 		lim: newLimiter(), questions: map[string]string{}, armed: map[string]uint64{}, spaceSending: map[string]string{}, recheck: map[string]bool{}, held: map[string]*heldTurn{},
 		unread: map[string]bool{}, catching: map[string]bool{},
 		wake: make(chan struct{}, 1), confirmers: map[string]confirmExec{}, spareKick: make(chan struct{}, 1),
-		bootID: ids.New("boot"), bootedAt: cfg.Now().UnixMilli(), mcpTools: orbs.NewMCPToolCache(),
+		ownerBlocked: make(chan struct{}, 1),
+		bootID:       ids.New("boot"), bootedAt: cfg.Now().UnixMilli(), mcpTools: orbs.NewMCPToolCache(),
 		// 缺省的 Bot 服务只读写库、不通知；server 用 SetBots 换成接好了通知的那份
 		bots:   bots.New(bots.Config{Now: cfg.Now}, st),
 		items:  workitems.New(workitems.Config{Now: cfg.Now}, st),
@@ -390,6 +398,7 @@ func (s *Service) Run(ctx context.Context) {
 	defer sweep.Stop()
 	inbox := time.NewTicker(inboxRetryEvery)
 	defer inbox.Stop()
+	var retryOwner <-chan time.Time
 	for {
 		s.processReports(ctx)
 		s.flushSpaceMessages(ctx)
@@ -398,6 +407,14 @@ func (s *Service) Run(ctx context.Context) {
 			return
 		case <-s.wake:
 			s.questionTick(ctx)
+		case <-s.ownerBlocked:
+			if retryOwner == nil {
+				retryOwner = time.After(time.Second)
+			}
+		case <-retryOwner:
+			retryOwner = nil
+			s.questionTick(ctx)
+			s.flushItemMail(ctx)
 		case <-trim.C:
 			s.trimActions(ctx)
 			s.trimIntents(ctx)

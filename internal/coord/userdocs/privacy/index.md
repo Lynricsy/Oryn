@@ -4,7 +4,7 @@ Oryn App、Oryn 服务端软件与官方推送网关如何处理你的数据。
 
 在线版（带截图）：https://docs.oryn.best/privacy/
 
-生效日期：2026 年 12 月 27 日
+生效日期：2026 年 12 月 29 日
 
 English version: [Privacy Policy](skill://oryn-docs/privacy/en.md)
 

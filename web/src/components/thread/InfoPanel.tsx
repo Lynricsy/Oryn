@@ -30,6 +30,7 @@ import {
 	useRunnerOfOrb,
 	useServiceAction,
 } from "../../api/queries";
+import { compactionHint } from "../../lib/compaction-boundaries";
 import { confirmAction } from "../../lib/confirm";
 import { clearSent } from "../../lib/dialog-draft";
 import {
@@ -92,7 +93,12 @@ import { Button, ErrorText, IconButton, Spinner } from "../ui/primitives";
 import { EmptyLine } from "../ui/QueryState";
 import { CapabilitiesRow } from "./CapabilitiesSection";
 import { ConfigCopiesRow } from "./ConfigCopies";
-import { ContextBar, ContextLegend, useContextParts } from "./ContextBreakdown";
+import {
+	ContextBar,
+	ContextGauge,
+	ContextLegend,
+	useContextParts,
+} from "./ContextBreakdown";
 import { openSubagent, useSubagentTree } from "./Dialogs";
 import { EnvRow } from "./EnvBanner";
 import {
@@ -1389,6 +1395,7 @@ function SubagentBranch({
 										<SubagentModelContext
 											tokens={row.progress.contextTokens}
 											model={row.progress.resolvedModel}
+											compactionBoundaries={row.progress.compactionBoundaries}
 										/>
 									)}
 							</span>
@@ -1508,6 +1515,7 @@ const PERCENT_TONE: Partial<Record<Tone, string>> = {
 function ContextSection({ threadId }: { threadId: string }) {
 	const { t } = useTranslation();
 	const ctx = useThread(threadId, (s) => s.state?.contextUsage);
+	const bounds = useThread(threadId, (s) => s.state?.compactionBoundaries);
 	const breakdown = useContextBreakdown(threadId);
 	const parts = useContextParts(threadId, breakdown);
 	const tone = ctx ? thresholdTone(ctx.percent) : "neutral";
@@ -1549,26 +1557,33 @@ function ContextSection({ threadId }: { threadId: string }) {
 							className={`shrink-0 text-3xl leading-9 ${PERCENT_TONE[tone] ?? ""}`}
 						/>
 						<div className="min-w-0 flex-1">
-							{parts && breakdown ? (
-								<ContextBar
-									parts={parts}
-									contextWindow={breakdown.contextWindow}
-									tone={tone}
-									label={t("panel.context")}
-									// 块底已是一层浅色，轨道用悬停色而不是更深的内嵌色（深色下内嵌色比块底还暗）
-									className="h-2! bg-hover!"
-								/>
-							) : (
-								// 报告还没取到：先用单段量表
-								<Meter
-									value={ctx.percent}
-									tone={tone}
-									label={t("panel.context")}
-									className="h-2! bg-hover!"
-								/>
-							)}
+							<ContextGauge bounds={bounds}>
+								{parts && breakdown ? (
+									<ContextBar
+										parts={parts}
+										contextWindow={breakdown.contextWindow}
+										tone={tone}
+										label={t("panel.context")}
+										// 块底已是一层浅色，轨道用悬停色而不是更深的内嵌色（深色下内嵌色比块底还暗）
+										className="h-2! bg-hover!"
+									/>
+								) : (
+									// 报告还没取到：先用单段量表
+									<Meter
+										value={ctx.percent}
+										tone={tone}
+										label={t("panel.context")}
+										className="h-2! bg-hover!"
+									/>
+								)}
+							</ContextGauge>
 						</div>
 					</div>
+					{bounds && (
+						<div className="text-right text-2xs text-faint tabular-nums">
+							{compactionHint(t, bounds)}
+						</div>
+					)}
 					{parts && breakdown && (
 						<ContextLegend
 							parts={parts}

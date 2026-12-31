@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
 	"unicode/utf8"
 
@@ -74,6 +75,7 @@ func alipayToolDefs() []apigen.OmpFrame {
 		tool(ToolAlipayPay, "Pay at a merchant's Alipay cashier with the owner's Alipay AI wallet. In a turn the owner started it is submitted to Alipay at once and the result comes back here; Alipay may complete it right away or ask the owner to scan or confirm. In other turns the owner confirms in Oryn first and the result arrives as an automatic message.", obj{
 			"paymentLink":   str("The merchant's Alipay cashier link or order string, exactly as given."),
 			"intentSummary": str("One line: 服务内容：…，支付金额：¥…，支付对象：…"),
+			"amount":        str("Optional amount in CNY for the owner's preview only, e.g. 128.00. Omit if unknown."),
 		}, "paymentLink", "intentSummary"),
 		tool(ToolAlipayPaymentStatus, "Check the result of an Alipay payment.", obj{
 			"orderNo":     str("Order number (订单号) or query number (查询单号) from the payment result."),
@@ -81,6 +83,8 @@ func alipayToolDefs() []apigen.OmpFrame {
 		}),
 	}
 }
+
+var alipayAmount = regexp.MustCompile(`^\d{1,9}(\.\d{1,2})?$`)
 
 // alipayPayArgs 是 alipay_pay 确认卡的执行参数。
 type alipayPayArgs struct {
@@ -99,11 +103,12 @@ func (s *Service) alipayTool(ctx context.Context, tc toolCtx) threads.HostToolRe
 		return failResult(errf(CodeNotAvailable, "Alipay is not set up on this Oryn"))
 	}
 	var a struct {
-		Action        string `json:"action"`
-		Code          string `json:"code"`
-		PaymentLink   string `json:"paymentLink"`
-		IntentSummary string `json:"intentSummary"`
-		OrderNo       string `json:"orderNo"`
+		Action        string          `json:"action"`
+		Code          string          `json:"code"`
+		PaymentLink   string          `json:"paymentLink"`
+		IntentSummary string          `json:"intentSummary"`
+		Amount        json.RawMessage `json:"amount"`
+		OrderNo       string          `json:"orderNo"`
 	}
 	if err := decodeArgs(c.Args, &a); err != nil {
 		return failResult(err)
@@ -140,7 +145,7 @@ func (s *Service) alipayTool(ctx context.Context, tc toolCtx) threads.HostToolRe
 			return failResult(verr)
 		}
 		if !c.OwnerTurn {
-			v, err := s.requestAlipayPay(ctx, tc, link, summary)
+			v, err := s.requestAlipayPay(ctx, tc, link, summary, a.Amount)
 			if err != nil {
 				return failResult(err)
 			}
@@ -186,7 +191,12 @@ func alipayPayCheck(link, summary string) (string, error) {
 }
 
 // requestAlipayPay 给自动回合里的付款挂确认卡（参数已经 alipayPayCheck 校验）。
-func (s *Service) requestAlipayPay(ctx context.Context, tc toolCtx, link, summary string) (any, error) {
+func (s *Service) requestAlipayPay(ctx context.Context, tc toolCtx, link, summary string, rawAmount json.RawMessage) (any, error) {
+	card := &confirmCard{Kind: cardAlipayPay, Object: summary, Reason: reasonPayment, Facts: fact("paymentLink", link)}
+	var amount string
+	if json.Unmarshal(rawAmount, &amount) == nil && alipayAmount.MatchString(amount) {
+		card.Amount = &cardAmount{Value: amount, Currency: "CNY"}
+	}
 	body := "用你的支付宝 AI 钱包付款。\n\n" + summary + "\n\n付款链接：" + link + "\n\n支付宝可能还会要你在支付宝里再确认一次。"
 	if s.st.OwnerEnglish(ctx) {
 		body = "Pay with your Alipay AI wallet.\n\n" + summary + "\n\nPayment link: " + link + "\n\nAlipay may still ask you to confirm in the Alipay app."
@@ -196,7 +206,7 @@ func (s *Service) requestAlipayPay(ctx context.Context, tc toolCtx, link, summar
 		Title:   "Pay with Alipay: " + truncRunes(summary, 120) + "?",
 		Summary: body,
 		Args:    alipayPayArgs{Link: link, Summary: summary},
-		Card:    &confirmCard{Kind: cardAlipayPay, Object: summary, Reason: reasonPayment, Facts: fact("paymentLink", link)},
+		Card:    card,
 	})
 }
 

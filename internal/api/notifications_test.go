@@ -31,9 +31,10 @@ import (
 
 type nopBroadcaster struct{}
 
-func (nopBroadcaster) Notification(apigen.Notification)      {}
-func (nopBroadcaster) NotificationsRead(string, string)      {}
-func (nopBroadcaster) NotificationsResolved([]string, int64) {}
+func (nopBroadcaster) Notification(apigen.Notification) {}
+func (nopBroadcaster) NotificationsRead(string, string) {}
+func (nopBroadcaster) NotificationsResolved([]string, int64, apigen.WsServerNotificationsResolvedReason) {
+}
 
 type notifyEnv struct {
 	t     *testing.T

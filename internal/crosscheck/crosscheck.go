@@ -98,6 +98,7 @@ type Threads interface {
 	RequestUI(ctx context.Context, threadID string, frame json.RawMessage) error
 	WithdrawUI(ctx context.Context, threadID, id string) bool
 	Busy(ctx context.Context, threadID string) (busy, advising bool, err error)
+	DrainCheck(ctx context.Context, threadID string) error
 }
 
 // Orbs 是检查用到的环境操作（*orbs.Service）。
@@ -131,17 +132,22 @@ type Service struct {
 
 	mu sync.Mutex
 	// active 是正在带的检查：收回合结束的通知。
-	active map[string]chan threads.TurnEvent
+	active map[string]activeCheck
 	// moved 见 SetMoved。
 	moved func(threadID, question string)
 	// watched 是开着审查的线程；holding 是做完还要接着查的；dirty 是有变化、等着核对的。
 	watched, holding, dirty map[string]bool
 }
 
+type activeCheck struct {
+	events chan threads.TurnEvent
+	orbID  string // 正在用的环境，收尾期间也不能被 sweep 提前删掉
+}
+
 // New 创建服务；Run 之后才开始干活。
 func New(st *store.Store, th Threads, o Orbs, note Notifier, roles func() []agentcfg.KnownRole) *Service {
 	s := &Service{
-		st: st, th: th, orbs: o, note: note, roles: roles, now: time.Now, wake: make(chan struct{}, 1), active: map[string]chan threads.TurnEvent{},
+		st: st, th: th, orbs: o, note: note, roles: roles, now: time.Now, wake: make(chan struct{}, 1), active: map[string]activeCheck{},
 		sent: map[string]string{}, watched: map[string]bool{}, holding: map[string]bool{}, dirty: map[string]bool{},
 	}
 	s.limit.env, s.limit.run, s.limit.poll, s.limit.settle = envLimit, runLimit, pollEvery, settleFor
@@ -341,12 +347,12 @@ func (s *Service) Run(ctx context.Context) {
 func (s *Service) claim(id string) (<-chan threads.TurnEvent, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.active[id] != nil {
+	if _, ok := s.active[id]; ok {
 		return nil, false
 	}
 	// 一遍检查至多两次投递加一次取消
 	ch := make(chan threads.TurnEvent, 3)
-	s.active[id] = ch
+	s.active[id] = activeCheck{events: ch}
 	return ch, true
 }
 
@@ -358,7 +364,7 @@ func (s *Service) release(id string) {
 
 func (s *Service) notify(id string, ev threads.TurnEvent) {
 	s.mu.Lock()
-	ch := s.active[id]
+	ch := s.active[id].events
 	s.mu.Unlock()
 	if ch == nil {
 		return
@@ -388,6 +394,11 @@ func (s *Service) drive(ctx context.Context, c db.ThreadCheck, events <-chan thr
 		}
 	}
 	if end.State == "" && c.State == StateRunning {
+		s.mu.Lock()
+		a := s.active[c.ID]
+		a.orbID = deref(c.OrbID)
+		s.active[c.ID] = a
+		s.mu.Unlock()
 		s.th.SetCheckedBy(c.ThreadID, deref(c.CheckThreadID))
 		end = s.await(ctx, c, events)
 		s.th.SetCheckedBy(c.ThreadID, "")
@@ -526,11 +537,15 @@ func (s *Service) await(ctx context.Context, c db.ThreadCheck, events <-chan thr
 			return failed(ReasonSilent, clip(replies[len(replies)-1], maxTextRunes))
 		}
 		// 忘了写结论的催一次；再不写就是没查成
-		if _, err := s.st.Q.MarkThreadCheckAsked(ctx, c.ID); err != nil {
-			continue
+		// 与 dropCheck 串行：读完上一轮后主人可能已经点停，不能再催一句。
+		s.reviewMu.Lock()
+		n, markErr := s.st.Q.MarkThreadCheckAsked(ctx, c.ID)
+		if markErr == nil && n != 0 {
+			asked = true
+			_, err = s.th.Deliver(ctx, *c.CheckThreadID, threads.AutoMessage{Text: askAgain, Tag: turnTag(c.ID, true)}, nil)
 		}
-		asked = true
-		if _, err := s.th.Deliver(ctx, *c.CheckThreadID, threads.AutoMessage{Text: askAgain, Tag: turnTag(c.ID, true)}, nil); err != nil {
+		s.reviewMu.Unlock()
+		if asked && err != nil {
 			return failed(ReasonSilent, clip(err.Error(), maxTextRunes))
 		}
 	}
@@ -589,12 +604,24 @@ func (s *Service) cleanup(ctx context.Context, id string) {
 		return
 	}
 	if c.CheckThreadID != nil {
+		if c.State == StateCanceled && c.OrbID != nil {
+			// 取消已落库，只有带检查的后台协程等：扩展最多等一秒首笔用量，另留一秒给命令和会话复制。
+			dctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+			err := s.th.DrainCheck(dctx, *c.CheckThreadID)
+			cancel()
+			if err != nil {
+				slog.Warn("检查已停，最后一次用量可能不完整", "check", id, "err", s.hide(ctx, err))
+			}
+		}
 		if _, err := s.th.Patch(ctx, *c.CheckThreadID, apigen.ThreadPatch{Archived: new(true)}); err != nil {
 			slog.Warn("归档检查的对话失败", "check", id, "err", err)
 		}
 	}
 	if c.OrbID != nil {
 		s.drop(ctx, *c.OrbID)
+	}
+	if c.State == StateCanceled && c.CheckThreadID != nil {
+		s.refreshCost(ctx, c)
 	}
 }
 
@@ -618,7 +645,18 @@ func (s *Service) sweep(ctx context.Context) {
 		slog.Warn("读取残留的检查环境失败", "err", err)
 	}
 	for _, id := range stale {
-		s.drop(ctx, id)
+		s.mu.Lock()
+		inUse := false
+		for _, a := range s.active {
+			if a.orbID == id {
+				inUse = true
+				break
+			}
+		}
+		s.mu.Unlock()
+		if !inUse {
+			s.drop(ctx, id)
+		}
 	}
 	left, err := s.st.Q.ListOrphanCheckThreads(ctx)
 	if err != nil {

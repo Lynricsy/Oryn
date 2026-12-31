@@ -609,6 +609,16 @@ func TestWebPushTopicForSystemNotifications(t *testing.T) {
 	assert.Equal(t, budget1, budget2, "同为预算的通知合并")
 }
 
+// 推送的落点不带参数（手机客户端只认站内路径），完整网址保留定位片段。
+func TestSystemNotificationPushPath(t *testing.T) {
+	f := newFixture(t)
+	link := "/settings/git?reauth=agent#github-agent"
+	m := f.s.message(f.ctx, db.Notification{ID: "ntf_1", Kind: KindError, Title: "t", Link: &link}, db.NotificationDelivery{})
+	_, path := pushTag(m)
+	assert.Equal(t, "/settings/git", path)
+	assert.True(t, strings.HasSuffix(m.URL, link), m.URL)
+}
+
 func TestNormalizeEventsBudget(t *testing.T) {
 	got, err := normalizeEvents(nil)
 	require.NoError(t, err)

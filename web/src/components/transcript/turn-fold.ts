@@ -11,7 +11,8 @@
  * 失败、待确认、后台任务、顾问阻断的标记由折叠行自己汇总显示（见 TurnFoldLine）。
  */
 import { ANSWER_STOPS, turnAnswers } from "../../lib/answers";
-import { JOB_EVENT_TYPES } from "../../lib/async-jobs";
+import { ASYNC_RESULT_TYPE, JOB_EVENT_TYPES } from "../../lib/async-jobs";
+import { CHARACTER_CARD_TOOLS } from "../../lib/character-tools";
 import {
 	ADVISOR_MESSAGE_TYPE,
 	IRC_CUSTOM_TYPES,
@@ -22,7 +23,7 @@ import {
 import { HEALTH_CARD_TOOL } from "../../lib/health-card";
 import { VIEW_TOOL_HTML, VIEW_TOOL_UI } from "../../lib/view/spec";
 import type { JsonRecord } from "../../state/message-builder";
-import { isRecord } from "../../tool-render/util";
+import { isRecord, isResultImage } from "../../tool-render/util";
 import { CHECK_ROW } from "../review/check-rows";
 import type { BubbleRow } from "./bubble-rows";
 import {
@@ -34,11 +35,12 @@ import {
 import { isAutoMessage } from "./mainline";
 import { isProse } from "./thinking-presentation";
 
-/** 折叠时仍然显示的工具：视图、健康卡片、生成的图片。 */
+/** 折叠时仍然显示的工具：视图、健康卡片、制作角色的卡片、生成的图片。 */
 const KEEP_TOOLS: Readonly<Record<string, true>> = {
 	[VIEW_TOOL_UI]: true,
 	[VIEW_TOOL_HTML]: true,
 	[HEALTH_CARD_TOOL]: true,
+	...Object.fromEntries(CHARACTER_CARD_TOOLS.map((name) => [name, true])),
 	generate_image: true,
 };
 
@@ -89,14 +91,26 @@ function isProcessRow(row: BubbleRow): boolean {
 			row.entry.type === "mode_change" ||
 			row.entry.type === "ttsr_injection"
 		);
-	return PROCESS_MESSAGES.has(customOf(row)?.customType);
+	const custom = customOf(row);
+	// 后台任务的图片只附在交付消息上，不在工具卡的最后一帧里。
+	if (
+		custom?.customType === ASYNC_RESULT_TYPE &&
+		Array.isArray(custom.content) &&
+		custom.content.some(isResultImage)
+	)
+		return false;
+	return PROCESS_MESSAGES.has(custom?.customType);
+}
+
+/** 换人查的一遍检查。 */
+export function isCheckRow(row: BubbleRow | undefined): boolean {
+	return customOf(row)?.customType === CHECK_ROW;
 }
 
 /** 会话分隔、换人查与技能开场：其后的 agent 行另起一个回合（用户消息之外的回合边界）。 */
 export function isTurnBreak(row: BubbleRow | undefined): boolean {
-	if (row?.kind === "session_divider") return true;
+	if (row?.kind === "session_divider" || isCheckRow(row)) return true;
 	const custom = customOf(row);
-	if (custom?.customType === CHECK_ROW) return true;
 	return custom !== undefined && isSkillPromptCustomMessage(custom);
 }
 

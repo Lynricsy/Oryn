@@ -4,6 +4,7 @@
  */
 import { type ReactNode, type RefObject, useId } from "react";
 import { useTranslation } from "react-i18next";
+import { compactionHint } from "../../lib/compaction-boundaries";
 import { isThreadBusy } from "../../state/actions";
 import { useThread } from "../../state/stores";
 import { dockPendingUi } from "../../state/thread-reducer";
@@ -111,6 +112,7 @@ export function LineReadout({
 	const { t } = useTranslation();
 	const id = useId();
 	const ctx = useThread(threadId, (s) => s.state?.contextUsage);
+	const bounds = useThread(threadId, (s) => s.state?.compactionBoundaries);
 	usePendingCompactionSync(threadId, usePromptCache(threadId).status, drafting);
 	const compacting = usePendingCompaction(threadId);
 	const { model, name } = useModelName(threadId);
@@ -145,6 +147,7 @@ export function LineReadout({
 				{[
 					name,
 					pct === null ? "" : t("status.context", { pct }),
+					compactionHint(t, bounds),
 					compacting
 						? t("pendingCompaction.label", {
 								method: t(`pendingCompaction.method.${compacting.method}`),

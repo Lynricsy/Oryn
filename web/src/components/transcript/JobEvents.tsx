@@ -382,10 +382,12 @@ function DaemonExitEvent({ exit }: { exit: DaemonExit }): ReactNode {
 export function JobEventMessage({
 	message,
 	entryId,
+	images,
 	fallback,
 }: {
 	message: JsonRecord;
 	entryId?: string;
+	images: ReactNode;
 	fallback: ReactNode;
 }): ReactNode {
 	const ctx = useContext(TranscriptContext);
@@ -398,11 +400,14 @@ export function JobEventMessage({
 			const jobs = parseAsyncResult(message);
 			if (jobs.length === 0) return fallback;
 			return (
-				<JobResultEvent
-					jobs={jobs}
-					onOpenJob={onOpenJob}
-					onOpenAgent={ctx?.openSubagent}
-				/>
+				<>
+					<JobResultEvent
+						jobs={jobs}
+						onOpenJob={onOpenJob}
+						onOpenAgent={ctx?.openSubagent}
+					/>
+					{images}
+				</>
 			);
 		}
 		case ASYNC_NOTIFY_TYPE: {

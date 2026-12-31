@@ -803,37 +803,6 @@ pub fn header_event(
     }
 }
 
-/// CI 演示用：夹具 header-set.json，只把三个 frame 换成该屏幕下网页会量出的位置（页头 `px-3 py-2`、圆钮 44、胶囊高 46、间距 8）：
-/// lead = {12, safe_top + 9, 44, 44}；title = {64, safe_top + 8, width − 128, 46}；trail = {width − 56, safe_top + 9, 44, 44}。
-#[cfg(any(test, all(debug_assertions, target_os = "ios")))]
-pub fn demo_header(width: f64, safe_top: f64) -> HeaderSpec {
-    let mut spec: HeaderSpec = serde_json::from_str(include_str!(
-        "../plugins/oryn-mobile/fixtures/header-set.json"
-    ))
-    .expect("header-set.json 夹具");
-    let round = |x: f64| TabBarFrame {
-        x,
-        y: safe_top + 9.0,
-        width: 44.0,
-        height: 44.0,
-    };
-    if let Some(lead) = spec.lead.as_mut() {
-        lead.frame = round(12.0);
-    }
-    if let Some(title) = spec.title.as_mut() {
-        title.frame = TabBarFrame {
-            x: 64.0,
-            y: safe_top + 8.0,
-            width: width - 128.0,
-            height: 46.0,
-        };
-    }
-    if let Some(trail) = spec.trail.as_mut() {
-        trail.frame = round(width - 56.0);
-    }
-    spec
-}
-
 // ---------------------------------------------------------------- 原生竖栏（iPhone Duo）
 
 /// 竖栏的页面键：1..=200 个字符。
@@ -2682,26 +2651,6 @@ mod tests {
         ] {
             assert_eq!(e, None, "{name}");
         }
-    }
-
-    /// 演示用 spec：393pt 宽、顶部安全区 59pt 时正好是夹具（三个 frame 就是按这块屏幕写的）。
-    #[test]
-    fn header_demo_spec() {
-        let spec = demo_header(393.0, 59.0);
-        assert_eq!(spec, fixture_header());
-        assert!(valid_header(&spec));
-        let spec = demo_header(320.0, 20.0);
-        assert_eq!(
-            spec.title.unwrap().frame,
-            TabBarFrame {
-                x: 64.0,
-                y: 28.0,
-                width: 192.0,
-                height: 46.0,
-            }
-        );
-        assert_eq!(spec.lead.unwrap().frame.y, 29.0);
-        assert_eq!(spec.trail.unwrap().frame.x, 264.0);
     }
 
     const RAIL_SET: &str = include_str!("../plugins/oryn-mobile/fixtures/rail-set.json");

@@ -9,14 +9,17 @@ import {
 	useCharacters,
 	useCharacterVersions,
 	useDeleteCharacter,
+	useImportCharacter,
 	useRestoreCharacter,
 	useUseCharacterVersion,
 } from "../../api/character-queries";
+import { ApiError } from "../../api/client";
 import { formatRelative } from "../../lib/format";
 import { showToast } from "../../state/toasts";
 import { BUILTIN_IDS } from "../character/builtin";
 import { CharacterAvatar } from "../character/CharacterAvatar";
 import type { Avatar } from "../ui/AvatarTile";
+import { Icon } from "../ui/icons";
 import { Popover, PopoverLabel } from "../ui/PickerPopover";
 import { Button } from "../ui/primitives";
 
@@ -28,12 +31,15 @@ export function CharacterPicker({
 	value,
 	onChange,
 	onGone,
+	onMake,
 	busy,
 }: {
 	value: string | undefined;
 	onChange: (next: Avatar) => Promise<boolean>;
 	/** 选着的角色被删掉了（已经在用的 Bot 由服务端换成默认头像，还没建的由调用方清掉） */
 	onGone?: (id: string) => void;
+	/** 「做一个新的」：去这个 Bot 的对话里说；还没建的 Bot 没有对话，不给 */
+	onMake?: () => void;
 	busy: boolean;
 }): ReactNode {
 	const { t } = useTranslation();
@@ -70,16 +76,80 @@ export function CharacterPicker({
 					),
 				)}
 				{own.map((c) => tile(c.id, c.name, <Face src={c.avatar.head} />))}
+				{onMake && (
+					<button
+						type="button"
+						aria-label={t("character.make")}
+						title={t("character.make")}
+						disabled={busy}
+						onClick={onMake}
+						className={`${TILE} text-muted hover:text-fg`}
+					>
+						<span className="grid size-11 place-items-center rounded-full border border-border border-dashed">
+							<Icon name="plus" size={18} aria-hidden />
+						</span>
+					</button>
+				)}
 			</fieldset>
-			{(chosen || deleted.length > 0) && (
-				<div className="flex flex-wrap items-center gap-1">
-					{chosen && (
-						<Chosen key={chosen.id} character={chosen} onGone={onGone} />
-					)}
-					{deleted.length > 0 && <Deleted characters={deleted} />}
-				</div>
-			)}
+			<div className="flex flex-wrap items-center gap-1">
+				{chosen && (
+					<Chosen key={chosen.id} character={chosen} onGone={onGone} />
+				)}
+				<Import />
+				{deleted.length > 0 && <Deleted characters={deleted} />}
+			</div>
 		</div>
+	);
+}
+
+/** 导入现成的角色包：收进来排在后面，不替主人换上。 */
+function Import(): ReactNode {
+	const { t } = useTranslation();
+	const add = useImportCharacter();
+	const input = useRef<HTMLInputElement>(null);
+	const pick = async (file: File) => {
+		try {
+			const { name } = await add.mutateAsync(file);
+			showToast({ text: t("character.imported", { name }) });
+		} catch (err) {
+			const why =
+				err instanceof ApiError &&
+				(err.code === "bad_character" || err.code === "too_large")
+					? err.message
+					: undefined;
+			showToast({
+				text: why
+					? t("character.importRejected", { why })
+					: t("character.importFailed"),
+				tone: "err",
+			});
+		}
+	};
+	return (
+		<>
+			<Button
+				size="sm"
+				variant="ghost"
+				icon="upload"
+				pending={add.isPending}
+				onClick={() => input.current?.click()}
+			>
+				{t("character.import")}
+			</Button>
+			<input
+				ref={input}
+				type="file"
+				accept=".zip,application/zip"
+				hidden
+				aria-label={t("character.import")}
+				onChange={(e) => {
+					const file = e.currentTarget.files?.[0];
+					// 清掉，改好同一个文件还能再选
+					e.currentTarget.value = "";
+					if (file) void pick(file);
+				}}
+			/>
+		</>
 	);
 }
 

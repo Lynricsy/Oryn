@@ -32,7 +32,7 @@ export function AsideCard({ id }: { id: string }): ReactNode {
 	const [error, setError] = useState<unknown>(null);
 	if (!aside) return null;
 	const running = aside.status === "running";
-	const answer = visibleAnswer(aside.answer);
+	const answer = running ? visibleAnswer(aside.answer) : aside.answer;
 	const steer = async () => {
 		setError(null);
 		setPending(true);

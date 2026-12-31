@@ -62,6 +62,7 @@ func TestFirstAssistantMessageStandsInForTitle(t *testing.T) {
 	out, err := f.s.CreateCoordinator(f.ctx, CoordinatorParams{Kind: KindAssistant, OrbID: orb, Prompt: "明早提醒我交周报"})
 	require.NoError(t, err)
 	assert.Equal(t, "明早提醒我交周报", out.Title)
+	f.waitCoordinatorWake(orb) // 先收下新建对话的唤醒，不能把它当成备用对话的。
 	out, err = f.s.ClaimSpare(f.ctx, f.readySpare(orb, fakeAgent(16)).id, CoordinatorParams{Prompt: "查一下天气"})
 	require.NoError(t, err)
 	got, err := f.s.Get(f.ctx, out.ID)

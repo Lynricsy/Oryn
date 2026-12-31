@@ -64,7 +64,7 @@ describe("项目线程子页", () => {
 		mount(`/projects/${ORYN.id}/threads`);
 		// 本项目的与挂载了本项目的，两份各有一条
 		await waitFor(() => expect(screen.getAllByRole("alert")).toHaveLength(2));
-		expect(screen.queryByText("这个项目还没有线程。")).toBeNull();
+		expect(screen.queryByText("还没有线程")).toBeNull();
 		down = false;
 		for (const b of screen.getAllByRole("button", { name: "重试" }))
 			fireEvent.click(b);
@@ -128,9 +128,7 @@ describe("项目线程子页", () => {
 	it("项目没有线程时是空状态；新建线程把项目交给首页", async () => {
 		indexStore.getState().setAll([], 1);
 		mount(`/projects/${CORE.id}/threads`);
-		await waitFor(() =>
-			expect(screen.getByText("这个项目还没有线程。")).toBeTruthy(),
-		);
+		await waitFor(() => expect(screen.getByText("还没有线程")).toBeTruthy());
 		expect(screen.queryByTestId("project-thread-row")).toBeNull();
 		fireEvent.click(screen.getByRole("button", { name: "新建线程" }));
 		expect(uiStore.getState().homeSeed).toEqual({
