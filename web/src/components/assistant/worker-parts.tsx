@@ -246,7 +246,7 @@ interface Outgoing {
 const inputs = new Map<string, HTMLElement>();
 
 /** 主人此刻看得到这条线程的输入框（没返回，侧栏也没收起）。 */
-function isInView(threadId: string): boolean {
+export function isInView(threadId: string): boolean {
 	const el = inputs.get(threadId);
 	return el !== undefined && el.closest("[inert], [hidden]") === null;
 }
