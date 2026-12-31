@@ -6666,7 +6666,8 @@ export interface paths {
         get?: never;
         /**
          * 设置一个供应商的额度从哪来、给哪些模型用
-         * @description 供应商不在 models.yml 里 → 404；地址不合规 → 400 `invalid_request`。地址换了主机而没有重填令牌时，存着的令牌一并删掉。
+         * @description 供应商不在 models.yml 里 → 404；地址不合规 → 400 `invalid_request`。`sub2api` 的新密钥先去确认是受限的，不是、或确认不了就不保存 → 400，
+         *     `code` 是 `relay_` 加读数里的错误码（如 `relay_full_access`）。地址换了主机而没有重填令牌时，存着的令牌一并删掉。
          */
         put: operations["putRelayQuota"];
         post?: never;
@@ -16660,15 +16661,15 @@ export interface components {
             days: components["schemas"]["AssistantGateStatDay"][];
         };
         /**
-         * @description `auto` 自动认；`url` 主人填的单独地址；`off` 不显示
+         * @description `auto` 自动认；`url` 主人填的单独地址；`sub2api` 主人填的 sub2api 地址和受限管理密钥；`off` 不显示
          * @enum {string}
          */
-        RelayQuotaMode: "auto" | "url" | "off";
+        RelayQuotaMode: "auto" | "url" | "sub2api" | "off";
         /**
-         * @description 读数从哪来：`contract` 约定接口（含单独地址）；`codex_lb` codex-lb 自带的接口；`headers` 模型请求的响应头；`none` 没有
+         * @description 读数从哪来：`contract` 约定接口（含单独地址）；`codex_lb` codex-lb 自带的接口；`headers` 模型请求的响应头；`sub2api` 它的管理接口；`none` 没有
          * @enum {string}
          */
-        RelayQuotaSource: "none" | "contract" | "codex_lb" | "headers";
+        RelayQuotaSource: "none" | "contract" | "codex_lb" | "headers" | "sub2api";
         RelayQuotaList: {
             providers: components["schemas"]["RelayQuota"][];
         };
@@ -16703,10 +16704,12 @@ export interface components {
             provider: string;
             /** @description 供应商自己的地址（主机与端口） */
             host: string;
+            /** @description 供应商自己的地址（协议、主机与端口），sub2api 的地址先填它 */
+            origin: string;
             mode: components["schemas"]["RelayQuotaMode"];
-            /** @description 单独地址；没填过为空 */
+            /** @description 单独地址或 sub2api 的地址；没填过为空 */
             url: string;
-            /** @description 单独地址存着令牌 */
+            /** @description 单独地址或 sub2api 存着令牌 */
             hasToken: boolean;
             /** @description 正在取，稍后再查 */
             checking: boolean;
@@ -16774,10 +16777,11 @@ export interface components {
             /**
              * @description `unauthorized` 401/403；`not_found` 没有这个接口；`redirect` 对方要跳转，没有跟；`unreachable` 连不上；`unknown_host` 找不到这个域名；`tls` 证书不受信任，或端口不是 https；`timeout` 10 秒没回应；`incomplete` 返回没传完；
              *     `not_json` 返回的不是 JSON；`too_large` 超过 256 KB；`insecure_url` 公网地址要用 https；`blocked_address` 云主机元数据等不能连的地址；
-             *     `busy` 429/503；`status` 其他状态码；`no_key` 供应商的密钥读不到
+             *     `busy` 429/503；`status` 其他状态码；`no_key` 供应商的密钥读不到，或 sub2api 的密钥还没填。只有 sub2api 才有的：
+             *     `not_scoped` 不是受限管理密钥，没有发出去；`full_access` 密钥能管所有东西，没有去读账号；`missing_permission` 权限不够；`no_accounts` 看不到订阅账号
              * @enum {string}
              */
-            code: "unauthorized" | "not_found" | "redirect" | "unreachable" | "unknown_host" | "tls" | "timeout" | "incomplete" | "not_json" | "too_large" | "insecure_url" | "blocked_address" | "busy" | "status" | "no_key";
+            code: "unauthorized" | "not_found" | "redirect" | "unreachable" | "unknown_host" | "tls" | "timeout" | "incomplete" | "not_json" | "too_large" | "insecure_url" | "blocked_address" | "busy" | "status" | "no_key" | "not_scoped" | "full_access" | "missing_permission" | "no_accounts";
             status?: number;
             /** @description 跳转要去的主机 */
             host?: string;

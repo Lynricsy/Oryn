@@ -59,8 +59,18 @@ func fail(code apigen.RelayQuotaErrorCode) *apigen.RelayQuotaError {
 	return &apigen.RelayQuotaError{Code: code}
 }
 
+// credential 是放进请求头的令牌。
+type credential struct{ header, value string }
+
+func bearer(token string) credential {
+	if token == "" {
+		return credential{}
+	}
+	return credential{"Authorization", "Bearer " + token}
+}
+
 // fetch 用 GET 取一次额度，不跟跳转。令牌只会发给 raw 自己的地址。
-func fetch(ctx context.Context, raw, token string) (answer, *apigen.RelayQuotaError) {
+func fetch(ctx context.Context, raw string, c credential) (answer, *apigen.RelayQuotaError) {
 	ctx, cancel := context.WithTimeout(ctx, fetchTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, raw, nil)
@@ -69,8 +79,8 @@ func fetch(ctx context.Context, raw, token string) (answer, *apigen.RelayQuotaEr
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", "Oryn")
-	if token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
+	if c.header != "" {
+		req.Header.Set(c.header, c.value)
 	}
 	tr := &http.Transport{DisableKeepAlives: true, TLSHandshakeTimeout: fetchTimeout}
 	if proxy, _ := http.ProxyFromEnvironment(req); proxy != nil {
