@@ -69,6 +69,21 @@ test("线程：第一次打开只有整页的过渡，换页签才淡入；点�
 	expect(new URL(page.url()).pathname).toBe(`/t/${THREAD}`);
 });
 
+test("线程：换到要现下载的页签，占位也淡入，不等下载完", async ({ page }) => {
+	await page.route("**/files/FilesPanel*", async (route) => {
+		await new Promise((done) => setTimeout(done, 1500));
+		await route.continue();
+	});
+	await page.goto(`/t/${THREAD}`);
+	await openInfo(page);
+	expect(
+		await played(page, async () => {
+			await seen(page, "thread-view-menu").click();
+			await page.locator("[data-view=files]").click();
+		}),
+	).toEqual(["rail-tab-in"]);
+});
+
 for (const [name, url] of [
 	["Bot", "/assistant"],
 	["群聊", ROOM],
