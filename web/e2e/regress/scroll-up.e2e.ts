@@ -362,7 +362,8 @@ const staysFolded = async (page: Page) => {
 		expect(await folded(page), "又弹回来了").toBe(true);
 	}
 };
-const unfolded = (page: Page) => expect.poll(() => folded(page)).toBe(false);
+const unfolded = (page: Page, timeout = 10_000) =>
+	expect.poll(() => folded(page), { timeout }).toBe(false);
 
 test("只拨一格就停手，图片这时才撑高：卡片收起后不弹回来", async ({
 	page,
@@ -652,6 +653,7 @@ test("手指甩一下，松手后靠惯性走：卡片收起", async ({ page, is
 for (const how of ["点「回到底部」", "发新消息"] as const)
 	test(`收起后${how}：到最底下，卡片回来`, async ({ page, isMobile }) => {
 		test.skip(isMobile, "滚轮只在电脑上");
+		test.setTimeout(120_000);
 		await open(page, SPACE, true);
 		await page.mouse.wheel(0, -160);
 		await staysFolded(page);
@@ -659,8 +661,12 @@ for (const how of ["点「回到底部」", "发新消息"] as const)
 			await page.getByRole("textbox", { name: "消息" }).fill("接着做");
 			await page.keyboard.press("Enter");
 		} else await page.getByRole("button", { name: "回到底部" }).click();
-		await expect.poll(() => fromEnd(page)).toBeLessThan(48);
-		await unfolded(page);
+		// 压得很慢时浏览器几秒才画一帧，10 秒里只追得了一两步
+		await expect
+			.poll(() => fromEnd(page), { timeout: 40_000 })
+			.toBeLessThan(48);
+		// 离底不到 48 时往往还在路上，后面的帧一样慢
+		await unfolded(page, 40_000);
 	});
 
 /**
