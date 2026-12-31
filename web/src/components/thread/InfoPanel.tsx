@@ -210,24 +210,27 @@ function FaultLine({
 }) {
 	return (
 		<div className="flex min-h-9 flex-wrap items-center gap-x-2 gap-y-0.5 py-1.5 text-[0.8125rem] leading-[1.125rem]">
-			{mark === "pending" ? (
-				<span className="inline-flex w-3 shrink-0 justify-center text-faint">
-					<Spinner size={12} />
-				</span>
-			) : (
+			{/* 点对着第一行；放不下时动作另起一行，原因不截 */}
+			<div className="flex min-w-0 flex-[1_1_9rem] gap-2">
+				{mark === "pending" ? (
+					<span className="mt-[calc((1.125rem-12px)/2)] inline-flex h-3 w-3 shrink-0 text-faint">
+						<Spinner size={12} />
+					</span>
+				) : (
+					<span
+						aria-hidden
+						className={`mx-0.5 mt-[calc((1.125rem-8px)/2)] h-2 w-2 shrink-0 rounded-full ${mark === "ok" ? "bg-ok" : mark === "info" ? "bg-accent" : "bg-err"}`}
+					/>
+				)}
+				{/* 重启的进度与结果由读屏播报 */}
 				<span
-					aria-hidden
-					className={`mx-0.5 h-2 w-2 shrink-0 rounded-full ${mark === "ok" ? "bg-ok" : mark === "info" ? "bg-accent" : "bg-err"}`}
-				/>
-			)}
-			{/* 重启的进度与结果由读屏播报 */}
-			<span
-				role="status"
-				title={title}
-				className="line-clamp-3 min-w-0 flex-[1_1_9rem]"
-			>
-				{message}
-			</span>
+					role="status"
+					title={title}
+					className="min-w-0 flex-1 [overflow-wrap:anywhere]"
+				>
+					{message}
+				</span>
+			</div>
 			{children && (
 				<span className="-mr-1.5 ml-auto flex shrink-0 items-center">
 					{children}
