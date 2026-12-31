@@ -8,6 +8,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
+import { useBoxOfOrb } from "../../api/box-queries";
 import type { Orb, Schemas } from "../../api/client";
 import { qk, useProjects } from "../../api/queries";
 import {
@@ -49,6 +50,7 @@ import {
 import { useThread } from "../../state/stores";
 import { showToast } from "../../state/toasts";
 import { uiStore } from "../../state/ui";
+import { BoxStartLink } from "../boxes/BoxStartLink";
 import { addPendingPrompt } from "../transcript/pending-prompt";
 import { CopyButton } from "../ui/CopyButton";
 import { Badge, Callout, Stat, StatusDot, type Tone } from "../ui/data";
@@ -330,6 +332,7 @@ export function EnvBanner({ threadId }: { threadId: string }): ReactNode {
 	const { t, i18n } = useTranslation();
 	const thread = useThread(threadId, (s) => s.thread);
 	const orb = useOrbOf(threadId);
+	const box = useBoxOfOrb(orb?.box ? orb.id : undefined);
 	const { project } = useProjectOf(threadId);
 	const startThread = useStartEnvThread(threadId);
 	const [dismissed, setDismissed] = useState(() => loadDismissed(threadId));
@@ -492,18 +495,23 @@ export function EnvBanner({ threadId }: { threadId: string }): ReactNode {
 				)}
 				detail={<FailureDetail {...banner} />}
 				actions={
-					<>
-						<Button
-							size="sm"
-							variant="primary"
-							busy={pending === "wake"}
-							disabled={pending !== null}
-							onClick={() => void act("wake", () => wakeThread(threadId))}
-						>
-							{t("env.retry")}
-						</Button>
-						<ErrorText error={error} />
-					</>
+					// box 的启停只由 Boxes 页决定；它已经就绪、只是 agent 没起来的照旧重试
+					orb?.box && orb.state !== "ready" ? (
+						box && <BoxStartLink box={box} />
+					) : (
+						<>
+							<Button
+								size="sm"
+								variant="primary"
+								busy={pending === "wake"}
+								disabled={pending !== null}
+								onClick={() => void act("wake", () => wakeThread(threadId))}
+							>
+								{t("env.retry")}
+							</Button>
+							<ErrorText error={error} />
+						</>
+					)
 				}
 			/>
 		);

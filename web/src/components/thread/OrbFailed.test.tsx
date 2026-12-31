@@ -18,6 +18,7 @@ import {
 	resetThreadStores,
 } from "../../state/stores";
 import type { ThreadViewState } from "../../state/thread-reducer";
+import { EnvBanner } from "./EnvBanner";
 import { InfoPanel } from "./InfoPanel";
 
 const T = "T-orb-failed";
@@ -76,7 +77,11 @@ afterEach(() => {
 	vi.restoreAllMocks();
 });
 
-async function show(now: Orb | undefined, old?: Orb) {
+async function show(
+	now: Orb | undefined,
+	old?: Orb,
+	view = <InfoPanel threadId={T} />,
+) {
 	if (old) indexStore.getState().upsertOrb(old);
 	if (now)
 		getThreadStore(T)
@@ -89,7 +94,7 @@ async function show(now: Orb | undefined, old?: Orb) {
 					new QueryClient({ defaultOptions: { queries: { retry: false } } })
 				}
 			>
-				<InfoPanel threadId={T} />
+				{view}
 			</QueryClientProvider>
 		</MemoryRouter>,
 	);
@@ -140,6 +145,46 @@ describe("orb 启动失败", () => {
 		expect(await screen.findByTestId("box-start-link")).toHaveTextContent(
 			"去 Boxes 页启动",
 		);
+	});
+});
+
+describe("输入框上方的启动失败横幅", () => {
+	const banner = async (now: Orb, kind = "orb_failed") => {
+		getThreadStore(T)
+			.getState()
+			.patchLocal({
+				thread: {
+					id: T,
+					state: "error",
+					error: { kind, reason: "x" },
+				} as unknown as ThreadViewState["thread"],
+			});
+		await show(now, undefined, <EnvBanner key={T} threadId={T} />);
+	};
+	const retry = () => screen.queryByRole("button", { name: "重试" });
+
+	it("box 不给「重试」，和红卡一样去它自己的页面；普通环境照旧重试", async () => {
+		await banner(orb({ box: true }));
+		expect(await screen.findByTestId("box-start-link")).toHaveTextContent(
+			"打开这台 Box",
+		);
+		expect(retry()).toBeNull();
+		cleanup();
+		desired = "stopped";
+		await banner(orb({ box: true }));
+		expect(await screen.findByTestId("box-start-link")).toHaveTextContent(
+			"去 Boxes 页启动",
+		);
+		expect(retry()).toBeNull();
+		cleanup();
+		await banner(orb());
+		expect(retry()).toBeEnabled();
+	});
+
+	it("box 好好的、只是 agent 没起来：仍能重试", async () => {
+		await banner(orb({ box: true, state: "ready" }), "agent_failed");
+		expect(retry()).toBeEnabled();
+		expect(screen.queryByTestId("box-start-link")).toBeNull();
 	});
 });
 
