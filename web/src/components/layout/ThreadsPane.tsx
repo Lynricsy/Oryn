@@ -35,7 +35,7 @@ import { formatRelative } from "../../lib/format";
 import { activityOf, promptedAt, waitingInputOf } from "../../lib/inbox";
 import { subagentPath } from "../../lib/subagent-path";
 import { hueVar, threadHue } from "../../lib/thread-color";
-import { threadFailureText } from "../../lib/thread-failure";
+import { threadFailure } from "../../lib/thread-failure";
 import { isCoordinatorThread } from "../../lib/thread-kind";
 import { parseTitleCard } from "../../lib/title";
 import { realtime } from "../../realtime/socket";
@@ -407,8 +407,7 @@ export const ThreadRow = memo(function ThreadRow({
 	const title = card.text || t("thread.untitled");
 	const hue = threadHue(thread.color);
 	const activity = thread.state === "working" ? thread.activity : undefined;
-	const failure =
-		thread.state === "error" ? threadFailureText(t, thread.error) : "";
+	const failure = thread.state === "error" ? threadFailure(t, thread) : "";
 	const waiting = thread.state === "awaiting_input";
 	// 在等你回答什么：这次等待的未解决 input 通知（与收件箱行同源；通知 store 只有最近 50 条，取不到只显示已等多久）
 	const input = useNotifications((s) =>

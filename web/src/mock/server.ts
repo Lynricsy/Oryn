@@ -64,6 +64,7 @@ import {
 	resolveMockRefs,
 } from "./embeds";
 import {
+	ACTIVE_TOOLS,
 	ARTIFACT_IDS,
 	assistant,
 	buildM9Transcripts,
@@ -6808,6 +6809,8 @@ export class MockServer {
 						: { enabled: true, state: "running", prompt: loop },
 				);
 			}
+			case "get_active_tools":
+				return this.respond(socket, threadId, id, type, ACTIVE_TOOLS);
 			case "get_jobs":
 				if (threadId !== TOOL_ZOO_THREAD)
 					return this.respond(

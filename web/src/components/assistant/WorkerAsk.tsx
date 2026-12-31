@@ -78,7 +78,8 @@ export function WorkerAsk({
 					threadId={threadId}
 					req={req}
 					queued={pending.length - 1}
-					titled={head !== undefined}
+					// 卡片上面总写着是哪条线程：侧栏里的行，或打开的那一层的标题
+					titled
 				/>
 			</OutsideContext>
 		</div>

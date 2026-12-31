@@ -11,6 +11,7 @@ import {
 	readTargetOf,
 	setNotificationNavigator,
 	TOAST_MS,
+	watchThread,
 } from "./notifications";
 import { indexStore } from "./stores";
 
@@ -119,6 +120,30 @@ describe("通知 store", () => {
 		s().onNotification(note());
 		expect(s().toasts).toEqual([]);
 		expect(s().unread).toBe(1);
+	});
+
+	it("线程正开在对话旁边时不弹 toast（仍计入未读），关掉后照弹", () => {
+		let inView = true;
+		const close = watchThread(TID, () => inView);
+		s().onNotification(note());
+		expect(s().toasts).toEqual([]);
+		expect(s().unread).toBe(1);
+		// 侧栏收起，还没关
+		inView = false;
+		s().onNotification(note());
+		expect(s().toasts).toHaveLength(1);
+		inView = true;
+		close();
+		s().onNotification(note());
+		expect(s().toasts).toHaveLength(2);
+	});
+
+	it("线程开在对话旁边，但标签页在后台：系统通知照发", () => {
+		const close = watchThread(TID, () => true);
+		visibility = "hidden";
+		s().onNotification(note());
+		close();
+		expect(FakeNotification.created).toHaveLength(1);
 	});
 
 	it("正停在该助手对话页 /assistant/<id> 时同样不弹 toast；停在别的对话上照弹（M19）", () => {

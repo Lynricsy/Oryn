@@ -132,7 +132,7 @@ export function StepRow({
 			</span>
 			{intent ? (
 				<span
-					className={`line-clamp-2 min-w-0 flex-1 [overflow-wrap:anywhere] ${past ? "text-muted" : "text-fg"}`}
+					className={`min-w-0 flex-1 [overflow-wrap:anywhere] ${past ? "text-muted" : "text-fg"}`}
 				>
 					{intent}
 				</span>
@@ -175,7 +175,7 @@ export function BriefStep({
 				<StepMark status={failed ? "error" : "ok"} />
 			</span>
 			<span
-				className={`line-clamp-2 min-w-0 flex-1 [overflow-wrap:anywhere] ${past ? "text-muted" : "text-fg"}`}
+				className={`min-w-0 flex-1 [overflow-wrap:anywhere] ${past ? "text-muted" : "text-fg"}`}
 			>
 				{intent ?? (
 					<>

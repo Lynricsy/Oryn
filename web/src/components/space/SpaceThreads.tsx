@@ -1,3 +1,8 @@
+/**
+ * Space 侧栏的「现在」：没启动起来或做失败的 → 等你回答的（就地答，`RailNeeds`）→ 协调者的提问（在对话里答，这里只有一行入口）→
+ * 在做 → 停下 → 近 7 天归档 → 近 30 天的走势。线程取自索引，随推送变化；点一行在侧栏里打开它，不离开对话。
+ * 失败卡上给哪个按钮由 `StartFix` 决定，和线程页的横幅、信息栏的红卡一致。
+ */
 import { type ReactNode, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
@@ -10,7 +15,7 @@ import { useSharedClock } from "../../lib/clock";
 import { startFailed } from "../../lib/env-banner";
 import { formatRelative } from "../../lib/format";
 import { activityOf } from "../../lib/inbox";
-import { threadFailureText } from "../../lib/thread-failure";
+import { threadFailure } from "../../lib/thread-failure";
 import { isCoordinatorThread } from "../../lib/thread-kind";
 import { parseTitleCard } from "../../lib/title";
 import {
@@ -18,7 +23,6 @@ import {
 	workStateDetails,
 	workStateSummary,
 } from "../../lib/work-state";
-import { restoreFailLabel } from "../../lib/workspace-archive";
 import { patchThread } from "../../state/actions";
 import { useIndex } from "../../state/stores";
 import { uiStore } from "../../state/ui";
@@ -254,10 +258,7 @@ function FailedCard({
 		thread.orbId ? s.orbs[thread.orbId] : undefined,
 	);
 	const raw = thread.error?.reason ?? "";
-	const why =
-		thread.workspace?.state === "restore_failed"
-			? t(restoreFailLabel(thread.workspace.errorCode))
-			: threadFailureText(t, thread.error);
+	const why = threadFailure(t, thread);
 	return (
 		<li
 			data-thread-card={thread.id}

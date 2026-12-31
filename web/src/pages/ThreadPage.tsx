@@ -51,6 +51,7 @@ import { useLineDock } from "../components/composer/useLineDock";
 import { DesktopLiveCard } from "../components/desktop/DesktopLiveCard";
 import { NotFoundPage } from "../components/layout/NotFoundPage";
 import { useNativePage } from "../components/layout/PageHeader";
+import { useBeside, useBesideClick } from "../components/rail/beside";
 import { useReturnMotion } from "../components/rail/rail-motion";
 import { useRailFocus } from "../components/rail/use-rail-focus";
 import { withChecks } from "../components/review/check-rows";
@@ -271,7 +272,10 @@ const PanelColumn = memo(function PanelColumn({
 }) {
 	const { mounted, shown } = usePresence(open, PANEL_ANIM_MS);
 	const width = useUi((s) => (mounted ? s.panelWidth : 0));
-	const close = useCallback(() => uiStore.getState().setPanel(false), []);
+	const close = useCallback(() => {
+		uiStore.getState().closeBeside();
+		uiStore.getState().setPanel(false);
+	}, []);
 	if (!mounted) return null;
 	return (
 		<div
@@ -500,6 +504,7 @@ export function ThreadScreen({
 	mainline = false,
 	deferSubscribe = false,
 	hidden = false,
+	beside = variant === "thread",
 	headerVeil: headerVeilOverride,
 }: {
 	threadId: string;
@@ -522,6 +527,8 @@ export function ThreadScreen({
 	deferSubscribe?: boolean;
 	/** 外层（Space / 助手窄屏切到相邻标签）把当前线程页切到了 inert 隐藏面 */
 	hidden?: boolean;
+	/** 点对话里的线程在旁边打开（`uiStore.beside`）：由有右侧栏的页面画那一层，协调对话由外层页面给 */
+	beside?: boolean;
 	/** 页头纱的高度（px），给了就取代缺省值（主线的头像页头更高） */
 	headerVeil?: number;
 }): ReactNode {
@@ -536,11 +543,16 @@ export function ThreadScreen({
 	const expanded = bp === "expanded" && !dual;
 	// 窄屏只关心是否切走，面板内部换标签由 RightPanel 自己处理。
 	const peer = !expanded && !dual && !coordinator;
+	const besideId = useBeside(threadId);
+	const onThreadLink = useBesideClick(threadId, beside);
 	const onAgent = useUi((s) => !peer || s.threadTab === "agent");
+	/** 窄屏上面板或旁边打开的线程盖住了对话 */
+	const covered = peer && (!onAgent || besideId !== null);
 	// 手机、平板上面板盖住对话：按返回先回到对话，再按才离开线程
 	useBackGuard(
-		peer && !onAgent && !hidden,
+		covered && !hidden,
 		() => {
+			if (besideId !== null) return uiStore.getState().closeBeside();
 			const back = () => uiStore.getState().setThreadTab("agent");
 			// 面板里有没保存的内容（artifact 编辑）：回到对话会卸掉它，先问
 			if (!hasRegisteredUnsaved()) back();
@@ -553,9 +565,15 @@ export function ThreadScreen({
 		(s) =>
 			expanded &&
 			!coordinator &&
-			(s.panelOpen || s.filePreview?.threadId === threadId),
+			(s.panelOpen ||
+				s.filePreview?.threadId === threadId ||
+				s.beside?.host === threadId),
 	);
-	const panelTab = useUi((s) => (showPanelColumn || dual ? s.panelTab : null));
+	const panelTab = useUi((s) =>
+		dual || (showPanelColumn && (s.panelOpen || s.filePreview))
+			? s.panelTab
+			: null,
+	);
 	const panelMax = useUi((s) => showPanelColumn && s.panelMax);
 	const dialog = useUi((s) => s.dialog);
 	const closeDialog = useCallback(() => {
@@ -660,6 +678,7 @@ export function ThreadScreen({
 		if (shownThread !== threadId) {
 			ui.close();
 			closeSideAsk();
+			// 同时关掉旁边打开的线程
 			ui.setThreadTab("agent");
 			const tab = ui.takeEnterPanel(threadId);
 			if (tab) ui.openPanel(tab);
@@ -695,6 +714,7 @@ export function ThreadScreen({
 		// 打开的就是其中一条消息时，定位还要继续
 		if (intentKey) cancelPendingReveal();
 		const ui = uiStore.getState();
+		ui.closeBeside();
 		if (!coordinator) {
 			ui.setThreadTab("agent");
 			if (ui.panelOpen && ui.panelMax) ui.togglePanelMax();
@@ -835,13 +855,18 @@ export function ThreadScreen({
 	const headerVeil =
 		headerVeilOverride ?? (compactHeader ? COMPACT_HEADER_VEIL : HEADER_VEIL);
 	const topInset = tabRow || subheader ? headerVeil + TAB_ROW : headerVeil;
-	const panelFull = showPanelColumn && panelMax && panelTab !== "info";
+	const panelFull =
+		showPanelColumn &&
+		panelMax &&
+		panelTab !== null &&
+		panelTab !== "info" &&
+		besideId === null;
 	// 并排看桌面时不放预览卡；同级面板盖住输入坞时只暂停连接，卡片仍占位，转录底部留白不变。
 	const desktopShown = panelTab === "desktop";
 	/** 转录被面板标签、最大化面板或外层相邻标签挡住（保持挂载、仍参与布局，见下面纸面的注释）。 */
-	const away = hidden || panelFull || !onAgent;
+	const away = hidden || panelFull || covered;
 	const nativePage = useNativePage();
-	const returning = useReturnMotion(peer && !onAgent, peer, threadId);
+	const returning = useReturnMotion(covered, peer, threadId);
 	// 同级面板自己让出顶部安全区，切换时不改 main 的高度和虚拟列表的 paddingStart。
 	// 协调对话被外层标签切走时仍把安全区交回外壳；expanded 和双段也由外壳处理。
 	const bleed = !expanded && !dual && !hidden;
@@ -1094,6 +1119,7 @@ export function ThreadScreen({
 						<FleetContext.Provider value={fleet}>
 							{/* morph-late：首条消息过渡时，气泡与「正在启动 agent…」在托盘走完约六成时淡入 */}
 							<div
+								onClickCapture={onThreadLink}
 								className={`morph-late flex min-h-0 flex-1 flex-col overflow-hidden ${expanded ? "rounded-[calc(var(--sheet-r)-1px)]" : ""} ${expanded && !showPanelColumn && edgeRight ? "dc-tr dc-br [--dc-r:calc(var(--sheet-r)_-_1px)] [--dc-gap:calc(0.5rem_+_1px)]" : ""}`}
 							>
 								{(!snapshotReceived || awaitingReplay) &&
@@ -1177,7 +1203,7 @@ export function ThreadScreen({
 									visible={!away}
 									viewMenu={
 										peer &&
-										onAgent && <AgentViews threadId={threadId} compact />
+										!covered && <AgentViews threadId={threadId} compact />
 									}
 								/>
 							</NativeHeaderContext.Provider>
@@ -1188,7 +1214,7 @@ export function ThreadScreen({
 								sidebarToggle={!expanded}
 								veil={topInset}
 								safeTop={bleedTop}
-								infoBeside={(showPanelColumn || dual) && panelTab === "info"}
+								infoBeside={panelTab === "info" && besideId === null}
 							/>
 						)}
 						{subheader && (
@@ -1198,7 +1224,7 @@ export function ThreadScreen({
 						)}
 						{/* 同级标签条只在看转录时挂载：切到面板标签后由面板自己的标签条接手（改动的后台检查只跑一份）；
 						    手机的视图菜单同理 */}
-						{tabRow && onAgent && (
+						{tabRow && !covered && (
 							<div className="veil-host relative flex h-10 items-center px-2 sm:px-3">
 								<AgentViews threadId={threadId} compact={false} />
 							</div>
@@ -1257,6 +1283,7 @@ export function ThreadScreen({
 							<div
 								ref={trayRef}
 								data-testid="dock-tray"
+								onClickCapture={onThreadLink}
 								data-dock={
 									collapsible ? (folded ? "folded" : "open") : undefined
 								}
@@ -1434,11 +1461,11 @@ export function ThreadScreen({
 					</div>
 				</Sheet>
 			</div>
-			{peer && !onAgent && (
+			{covered && (
 				<Sheet
 					inset={false}
 					// iOS 悬浮页头自己让出顶部安全区
-					className={`absolute inset-0 min-w-0 ${nativePage ? "" : "pt-safe"}`}
+					className={`absolute inset-0 min-w-0 ${nativePage && besideId === null ? "" : "pt-safe"}`}
 				>
 					<RightPanel threadId={threadId} peer />
 				</Sheet>

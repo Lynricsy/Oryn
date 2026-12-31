@@ -1,6 +1,7 @@
 /**
  * 信息面板「能力」入口行（只读）：当前会话加载的技能、MCP 服务器、子 agent 定义、钩子与配置警告。
  * 默认收起，展开后才向 agent 查询（五条 `get_*`，60 秒内复用缓存；收起后缓存仍在时行右侧照样给出摘要与警告数）；
+ * 一样扩展都没有时直接列出当前工具，不再多点一次。
  * 不提供启停、增删、授权等操作——orb 内 omp 的配置以 omp-home 下发为准，在这里改会在下次下发时被覆盖。
  */
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -12,7 +13,7 @@ import { agentQueryable, useThread } from "../../state/stores";
 import { uiStore } from "../../state/ui";
 import { Badge, Callout, ListRow, StatusDot, type Tone } from "../ui/data";
 import { IconButton } from "../ui/primitives";
-import { EmptyLine, LoadError } from "../ui/QueryState";
+import { LoadError, Skeleton } from "../ui/QueryState";
 import {
 	InfoLink,
 	InfoRow,
@@ -20,6 +21,10 @@ import {
 	InfoTags,
 	useInfoLayer,
 } from "./info-parts";
+import { ToolsReport } from "./reports/ToolsReport";
+
+/** 和「当前工具」报告同一份缓存 */
+const TOOLS = { type: "get_active_tools" } as const;
 
 type CapabilityCommand =
 	| "get_skills"
@@ -114,8 +119,6 @@ export function CapabilitiesRow({ threadId }: { threadId: string }): ReactNode {
 	const agents = useCapability(threadId, "get_agent_definitions", on);
 	const hooks = useCapability(threadId, "get_hooks", on);
 	const warnings = useCapability(threadId, "get_config_warnings", on);
-	if (!work || !queryable) return null;
-
 	const skillList = skills.data?.skills ?? [];
 	const servers = mcp.data?.servers ?? [];
 	const agentList = agents.data?.agents ?? [];
@@ -130,7 +133,20 @@ export function CapabilitiesRow({ threadId }: { threadId: string }): ReactNode {
 			hookList.length +
 			warningList.length ===
 		0;
+
 	const error = queries.find((q) => q.error)?.error;
+	const bare = settled && empty && !error;
+	const tools = useQuery({
+		queryKey: ["rpc", threadId, TOOLS],
+		enabled: on && bare,
+		staleTime: 60_000,
+		retry: false,
+		queryFn: () =>
+			realtime.cmd(threadId, TOOLS) as Promise<
+				ResponseData<"get_active_tools">
+			>,
+	});
+	if (!work || !queryable) return null;
 
 	return (
 		<InfoRow
@@ -173,23 +189,26 @@ export function CapabilitiesRow({ threadId }: { threadId: string }): ReactNode {
 					icon="refresh"
 					box="xs"
 					label={t("capabilities.refresh")}
-					onClick={() =>
-						void queryClient.invalidateQueries({
-							queryKey: ["rpc", threadId, "capabilities"],
-						})
-					}
+					onClick={() => {
+						for (const key of ["capabilities", TOOLS])
+							void queryClient.invalidateQueries({
+								queryKey: ["rpc", threadId, key],
+							});
+					}}
 				/>
 			}
 		>
-			<InfoLink
-				icon="bolt"
-				title={t("report.get_active_tools")}
-				onClick={() =>
-					uiStore
-						.getState()
-						.open({ kind: "report", report: "get_active_tools" })
-				}
-			/>
+			{settled && !bare && (
+				<InfoLink
+					icon="bolt"
+					title={t("report.get_active_tools")}
+					onClick={() =>
+						uiStore
+							.getState()
+							.open({ kind: "report", report: "get_active_tools" })
+					}
+				/>
+			)}
 			{warningList.length > 0 && (
 				<div className="mb-2 flex flex-col gap-1">
 					{warningList.map((w) => (
@@ -275,8 +294,12 @@ export function CapabilitiesRow({ threadId }: { threadId: string }): ReactNode {
 					}}
 				/>
 			)}
-			{settled && empty && !error && (
-				<EmptyLine>{t("capabilities.empty")}</EmptyLine>
+			{tools.data ? (
+				bare && <ToolsReport data={tools.data} />
+			) : tools.error ? (
+				<LoadError query={tools} />
+			) : (
+				(!settled || bare) && <Skeleton variant="rows" count={4} />
 			)}
 		</InfoRow>
 	);

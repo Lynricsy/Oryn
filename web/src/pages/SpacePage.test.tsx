@@ -27,6 +27,10 @@ import { confirmStore } from "../lib/confirm";
 import { useIntentNavigation } from "../lib/intent";
 import { threads as fixtureThreads, M9_IDS } from "../mock/fixtures";
 import { MockServer } from "../mock/server";
+import {
+	type AppNotification,
+	notificationsStore,
+} from "../state/notifications";
 import { indexStore } from "../state/stores";
 import { loadSideColumns, uiStore } from "../state/ui";
 import { answerConfirm } from "../test/confirm";
@@ -91,6 +95,7 @@ afterEach(() => {
 	localStorage.clear();
 	uiStore.setState(loadSideColumns());
 	indexStore.getState().setAll([], 0);
+	notificationsStore.setState({ items: [], toasts: [], unread: 0 });
 });
 
 const API = "/api/v1/threads";
@@ -132,6 +137,27 @@ function mount(width: number, id: string = M9_IDS.space) {
 			</MemoryRouter>
 		</QueryClientProvider>,
 	);
+}
+
+/** 这条线程来提问，返回这一下有没有弹提示。 */
+function asks(threadId: string): boolean {
+	const s = notificationsStore.getState;
+	const id = `ntf_${s().items.length}_${threadId}`;
+	act(() =>
+		s().onNotification({
+			id,
+			kind: "input",
+			threadId,
+			title: "要不要继续？",
+			body: "",
+			url: `/t/${threadId}`,
+			createdAt: Date.now(),
+			deliveries: [],
+		} as AppNotification),
+	);
+	const shown = s().toasts.some((n) => n.id === id);
+	act(() => s().dismissToast(id));
+	return shown;
 }
 
 /** 「现在」里某一节列着的线程；收着的归档先展开。 */
@@ -524,6 +550,63 @@ describe("SpacePage", () => {
 		fireEvent.click(within(visibleTabs).getByRole("tab", { name: "聊天" }));
 		expect(pane).not.toHaveAttribute("inert");
 		expect(pane).not.toHaveClass("opacity-0");
+	});
+
+	const openRunning = async () => {
+		const row = (await screen.findByTestId("space-running")).querySelector(
+			"[data-thread-card] button",
+		);
+		fireEvent.click(row as HTMLElement);
+		await screen.findByTestId("worker-layer");
+	};
+
+	it("侧栏里点开的线程来提问：看得见时不弹提示，收起侧栏后要弹，再展开又不弹", async () => {
+		mount(1280);
+		await openRunning();
+		expect(asks(M9_IDS.spaceWorking)).toBe(false);
+		const side = screen.getByTestId("space-side");
+		fireEvent.click(
+			within(side).getAllByRole("button", { name: "收起侧栏" })[0] as Element,
+		);
+		await waitFor(() => expect(side).not.toBeVisible());
+		expect(asks(M9_IDS.spaceWorking)).toBe(true);
+		fireEvent.click(screen.getByRole("button", { name: "打开侧栏" }));
+		expect(screen.getByTestId("worker-layer")).toBeVisible();
+		expect(asks(M9_IDS.spaceWorking)).toBe(false);
+	});
+
+	it("窄屏切回聊天后那一层还挂着：来提问要弹，切回去又不弹", async () => {
+		mount(800);
+		const pane = await screen.findByTestId("space-chat");
+		const pick = (name: string) =>
+			fireEvent.click(
+				within(
+					screen
+						.getAllByTestId("space-tabs")
+						.find((x) => !x.closest("[inert]")) as HTMLElement,
+				).getByRole("tab", { name }),
+			);
+		await waitFor(() => screen.getByTestId("space-tabs"));
+		pick("概览");
+		await openRunning();
+		expect(asks(M9_IDS.spaceWorking)).toBe(false);
+		pick("聊天");
+		expect(pane).not.toHaveAttribute("inert");
+		expect(asks(M9_IDS.spaceWorking)).toBe(true);
+		pick("概览");
+		expect(asks(M9_IDS.spaceWorking)).toBe(false);
+	});
+
+	it("手机上从那一层返回：来提问要弹", async () => {
+		mount(390);
+		fireEvent.click(await screen.findByRole("button", { name: /^打开侧栏/ }));
+		await openRunning();
+		expect(asks(M9_IDS.spaceWorking)).toBe(false);
+		fireEvent.click(screen.getByTestId("rail-back"));
+		await waitFor(() =>
+			expect(screen.queryByTestId("worker-layer")).toBeNull(),
+		);
+		expect(asks(M9_IDS.spaceWorking)).toBe(true);
 	});
 
 	it("同一 Space 的通知从线程标签回到原聊天", async () => {

@@ -25,6 +25,7 @@ import {
 import { parseTitleCard } from "../../lib/title";
 import type { TokenCategory, TokenKind } from "../../lib/token-style";
 import { useIndex } from "../../state/stores";
+import { useUi } from "../../state/ui";
 import { ArtifactCard } from "../artifacts/ArtifactCard";
 import { ThreadChip } from "../transcript/ActivityLine";
 import type { IconName } from "../ui/icons";
@@ -101,6 +102,9 @@ function ResolvedRef({
 	const q = useThreadRef(env.threadId, oryn.ref, !live);
 	// Space 协调者可能引用已删掉的对象：触屏没有悬停提示，所以把「不可用」写在标签后面
 	const inSpace = useIndex((s) => s.threads[env.threadId]?.kind === "space");
+	const opened = useUi(
+		(s) => oryn.kind === "thread" && s.beside?.id === oryn.id,
+	);
 	const look = LOOK[oryn.kind];
 	const fallback = text || `${oryn.kind}/${oryn.id}`;
 	const r = q.data;
@@ -162,6 +166,7 @@ function ResolvedRef({
 			tone={look.tone}
 			category={look.category}
 			to={open ? undefined : r.href}
+			opened={opened}
 			onOpen={open}
 		/>
 	);
@@ -216,9 +221,11 @@ function ThreadRefCard({
 		t("thread.untitled");
 	const state = (thread?.state ?? r.state) as ThreadState | undefined;
 	const glyph = parseTitleCard(thread?.title || r.title || "").icon;
+	const opened = useUi((s) => s.beside?.id === id);
 	return (
 		<RefCard
 			marker="oryn-thread"
+			opened={opened}
 			g={glyph ? { glyph } : { icon: LOOK.thread.icon }}
 			title={title}
 			detail={r.detail}

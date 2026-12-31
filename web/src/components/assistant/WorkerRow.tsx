@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import type { Thread } from "../../api/client";
 import { formatRelative } from "../../lib/format";
 import { activityOf } from "../../lib/inbox";
-import { threadFailureText } from "../../lib/thread-failure";
+import { threadFailure } from "../../lib/thread-failure";
 import { parseTitleCard } from "../../lib/title";
 import { RailRow, type RailTone, railStateOf } from "../rail/parts";
 import { ThreadFace, useThreadFace } from "../rail/thread-face";
@@ -20,7 +20,7 @@ export function workerLive(thread: Thread, t: TFunction): string {
 		case "awaiting_input":
 			return t("rail.worker.waiting");
 		case "error":
-			return threadFailureText(t, thread.error) || t("rail.worker.failed");
+			return threadFailure(t, thread) || t("rail.worker.failed");
 		case "provisioning":
 			return t("rail.worker.starting");
 		case "working":

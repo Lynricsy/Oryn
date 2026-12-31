@@ -348,6 +348,81 @@ describe("WorkerLayer", () => {
 		expect(dialog.querySelector('[data-run-change="c1"]')).toBeNull();
 	});
 
+	it("提问是表单时不再另写「请填写」：上面已经是这条线程的标题", () => {
+		seed(
+			{ state: "awaiting_input" },
+			{
+				pendingUi: [
+					{
+						type: "extension_ui_request",
+						id: "ui-form",
+						method: "form",
+						html: '<form><p>退避上限用多少？</p><label><input type="radio" name="cap" value="10"> 10 秒</label></form>',
+					} as unknown as ExtensionUiRequest,
+				],
+			},
+		);
+		show(<WorkerLayer threadId={ID} back="返回" onBack={() => {}} />);
+		expect(screen.getByTestId("worker-ask")).toHaveTextContent(
+			"退避上限用多少？",
+		);
+		expect(screen.queryByText("请填写")).toBeNull();
+	});
+
+	it("还没读到时标题和在做什么先在，正文用占位；读到后换成内容", async () => {
+		seed({ state: "working", activity: "写预览防抖" });
+		getThreadStore(ID).setState({ snapshotReceived: false, entries: [] });
+		show();
+		expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent(
+			"修好重连",
+		);
+		expect(screen.getByTestId("worker-state")).toHaveTextContent("写预览防抖");
+		expect(screen.getByTestId("worker-placeholder")).toBeInTheDocument();
+		// 快照先到、条目还在补发：占位不撤
+		act(() =>
+			getThreadStore(ID).setState({
+				snapshotReceived: true,
+				awaitingReplay: true,
+			}),
+		);
+		expect(screen.getByTestId("worker-placeholder")).toBeInTheDocument();
+		act(() =>
+			getThreadStore(ID).setState({
+				awaitingReplay: false,
+				entries: [
+					entry(1, {
+						role: "assistant",
+						content: [{ type: "text", text: "两种模式已经拆开" }],
+						stopReason: "stop",
+					}),
+				],
+				leafEntryId: "e1",
+			}),
+		);
+		expect(await screen.findByText("两种模式已经拆开")).toBeInTheDocument();
+		expect(screen.queryByTestId("worker-placeholder")).toBeNull();
+	});
+
+	it("写明由哪段对话派出，点了过去；整页打开是到线程自己的页面", () => {
+		const PARENT = "T-0193a1b2-0000-7000-8000-0000000000dd";
+		seed({ state: "working", parentThreadId: PARENT });
+		indexStore
+			.getState()
+			.upsertThread({ ...thread(), id: PARENT, title: "发布 M9" } as Thread);
+		show();
+		expect(screen.getByTestId("worker-from")).toHaveTextContent(
+			"由 发布 M9 派出",
+		);
+		expect(screen.getByRole("link", { name: "发布 M9" })).toHaveAttribute(
+			"href",
+			`/t/${PARENT}`,
+		);
+		expect(screen.getByRole("link", { name: "整页打开" })).toHaveAttribute(
+			"href",
+			`/t/${ID}`,
+		);
+	});
+
 	it("线程没了：说明原因并能返回", () => {
 		indexStore.getState().markGone(ID);
 		const onBack = vi.fn();
