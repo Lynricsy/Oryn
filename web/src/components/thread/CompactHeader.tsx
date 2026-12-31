@@ -404,7 +404,10 @@ export function CompactHeader({
 							<>
 								<Icon name={tool.icon} size={solo ? 19 : 20} />
 								{tool.note && (
-									<span aria-hidden className="rail-count">
+									<span
+										aria-hidden
+										className="rail-count -top-[3px]! -right-[2px]!"
+									>
 										{tool.note}
 									</span>
 								)}

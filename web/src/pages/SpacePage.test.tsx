@@ -248,7 +248,10 @@ describe("SpacePage", () => {
 				indexStore.getState().upsertThread({
 					...next,
 					state: "error",
-					error: { kind, reason: "x" },
+					error: {
+						kind,
+						reason: next.workspace ? "restore_failed: import_failed" : "x",
+					},
 				});
 			});
 		const posted: string[] = [];
@@ -291,6 +294,9 @@ describe("SpacePage", () => {
 				errorCode: "import_failed",
 			} as Thread["workspace"],
 		});
+		expect(screen.getByTestId("space-failed")).not.toHaveTextContent(
+			"import_failed",
+		);
 		fireEvent.click(retry() as HTMLElement);
 		await waitFor(() =>
 			expect(posted).toEqual([`${API}/${cur.id}/workspace/restore`]),

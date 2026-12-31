@@ -18,6 +18,7 @@ import {
 	workStateDetails,
 	workStateSummary,
 } from "../../lib/work-state";
+import { restoreFailLabel } from "../../lib/workspace-archive";
 import { patchThread } from "../../state/actions";
 import { useIndex } from "../../state/stores";
 import { uiStore } from "../../state/ui";
@@ -253,6 +254,10 @@ function FailedCard({
 		thread.orbId ? s.orbs[thread.orbId] : undefined,
 	);
 	const raw = thread.error?.reason ?? "";
+	const why =
+		thread.workspace?.state === "restore_failed"
+			? t(restoreFailLabel(thread.workspace.errorCode))
+			: threadFailureText(t, thread.error);
 	return (
 		<li
 			data-thread-card={thread.id}
@@ -267,7 +272,7 @@ function FailedCard({
 						<span className="max-w-[45%] shrink-0 truncate">{name}</span>
 						<InfoTag tone="err">{t("space.failed")}</InfoTag>
 						<span className="truncate" title={raw || undefined}>
-							{threadFailureText(t, thread.error)}
+							{why}
 						</span>
 					</>
 				}
