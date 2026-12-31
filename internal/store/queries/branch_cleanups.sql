@@ -50,11 +50,14 @@ SELECT DISTINCT name, sha FROM branch_cleanups WHERE project_id = @project_id AN
 SELECT id, repo_url, github_repo_id FROM projects
 WHERE github_repo_id = sqlc.narg('repo_id') OR (github_repo_id IS NULL AND repo_url <> '');
 
--- Threads linked to pull requests opened from a branch of the repo itself, by branch: GitHub lists only the latest few.
+-- name: ListPullThreads :many
+SELECT number, thread_id FROM thread_pulls WHERE repo_id = @repo_id AND unlinked = 0 AND number IN (sqlc.slice('numbers'));
+
+-- Threads linked to pull requests opened from these branches of the repo itself: GitHub lists only the latest few of a branch.
 -- name: ListHeadRefThreads :many
 SELECT DISTINCT gp.head_ref, tp.thread_id
-FROM thread_pulls tp JOIN github_pulls gp ON gp.repo_id = tp.repo_id AND gp.number = tp.number
-WHERE tp.repo_id = @repo_id AND tp.unlinked = 0 AND gp.same_repo;
+FROM github_pulls gp CROSS JOIN thread_pulls tp ON tp.repo_id = gp.repo_id AND tp.number = gp.number
+WHERE gp.repo_id = @repo_id AND gp.head_ref IN (sqlc.slice('names')) AND gp.same_repo AND tp.unlinked = 0;
 
 -- Every thread that has one of these commits, not just the one credited with it.
 -- name: ListThreadsHoldingCommits :many
@@ -67,18 +70,32 @@ SELECT DISTINCT sha, CAST(thread_id AS TEXT) AS thread_id FROM repo_commit_threa
 WHERE thread_id IS NOT NULL AND project_id IN (sqlc.slice('projects')) AND sha IN (sqlc.slice('shas'));
 
 -- name: ListRepoPushThreads :many
-SELECT DISTINCT ref, thread_id FROM repo_pushes WHERE project_id IN (sqlc.slice('projects'));
+SELECT DISTINCT ref, thread_id FROM repo_pushes WHERE project_id IN (sqlc.slice('projects')) AND ref IN (sqlc.slice('refs'));
 
--- A verdict older than the sample does not describe it. Without a branch name the commits tell where the thread is.
--- name: ListThreadsOnBranches :many
-SELECT thread_id, head, branch, uncommitted, CAST(CASE WHEN checked_at >= sampled_at THEN state ELSE 'unknown' END AS TEXT) AS state,
-    boundary, CAST(CASE WHEN branch IS NULL THEN commits ELSE '[]' END AS TEXT) AS commits, commits_truncated
-FROM thread_work_states WHERE project_id IN (sqlc.slice('projects'));
+-- name: ListThreadsAtBranches :many
+SELECT thread_id, CAST(branch AS TEXT) AS branch FROM thread_work_states
+WHERE project_id IN (sqlc.slice('projects')) AND branch IN (sqlc.slice('names'));
 
--- Worktrees Oryn made for runner threads of the project.
+-- name: ListThreadsAtHeads :many
+SELECT thread_id, CAST(head AS TEXT) AS head FROM thread_work_states
+WHERE project_id IN (sqlc.slice('projects')) AND head IN (sqlc.slice('shas'));
+
+-- Samples without a branch name: only their commits tell where the thread is.
+-- name: ListUnnamedWorkSamples :many
+SELECT thread_id, boundary, commits, commits_truncated FROM thread_work_states
+WHERE project_id IN (sqlc.slice('projects')) AND branch IS NULL;
+
+-- A verdict older than the sample does not describe it.
+-- name: ListWorkSamples :many
+SELECT thread_id, branch, uncommitted, CAST(CASE WHEN checked_at >= sampled_at THEN state ELSE 'unknown' END AS TEXT) AS state
+FROM thread_work_states WHERE thread_id IN (sqlc.slice('ids')) AND project_id IN (sqlc.slice('projects'));
+
+-- Worktrees Oryn made for runner threads of the project. names is a JSON array, because sqlc
+-- drops a slice compared with an expression; it comes first, because sqlc numbers it and the slice after it expands.
 -- name: ListProjectWorktreeBranches :many
-SELECT t.id, CAST(json_extract(t.worktree, '$.branch') AS TEXT) AS branch FROM threads t JOIN projects p ON p.id = t.project_id
-WHERE p.id IN (sqlc.slice('projects')) AND t.worktree IS NOT NULL AND json_extract(t.worktree, '$.branch') IS NOT NULL;
+SELECT id, CAST(json_extract(worktree, '$.branch') AS TEXT) AS branch FROM threads
+WHERE json_extract(worktree, '$.branch') IN (SELECT value FROM json_each(CAST(@names AS TEXT)))
+    AND worktree IS NOT NULL AND project_id IN (sqlc.slice('projects'));
 
 -- name: ListThreadTitles :many
 SELECT id, title, archived_at FROM threads WHERE id IN (sqlc.slice('ids'));

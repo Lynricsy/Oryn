@@ -21,6 +21,18 @@ CREATE INDEX branch_cleanups_project ON branch_cleanups (project_id, id);
 -- 线程停在哪个分支（采样时）；NULL = 还没采到，或 HEAD 不在分支上。旧行在线程下一次采样时补上。
 ALTER TABLE thread_work_states ADD COLUMN branch TEXT;
 
+-- 按分支名、提交找线程，不用把整个项目读一遍
+CREATE INDEX thread_work_states_branch ON thread_work_states (project_id, branch);
+CREATE INDEX thread_work_states_head ON thread_work_states (project_id, head);
+CREATE INDEX repo_pushes_ref ON repo_pushes (project_id, ref, thread_id);
+CREATE INDEX github_pulls_head_ref ON github_pulls (repo_id, head_ref);
+CREATE INDEX threads_worktree_branch ON threads (project_id, json_extract(worktree, '$.branch')) WHERE worktree IS NOT NULL;
+
 -- +goose Down
+DROP INDEX threads_worktree_branch;
+DROP INDEX github_pulls_head_ref;
+DROP INDEX repo_pushes_ref;
+DROP INDEX thread_work_states_head;
+DROP INDEX thread_work_states_branch;
 ALTER TABLE thread_work_states DROP COLUMN branch;
 DROP TABLE branch_cleanups;

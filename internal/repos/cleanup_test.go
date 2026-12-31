@@ -644,7 +644,7 @@ func TestCleanupNoThreadUnknown(t *testing.T) {
 	e := newCleanEnv(t)
 	e.merged("mine", "main", true)
 	heads := map[string]string{}
-	all := []string{"away", "elsewhere", "pushed", "credited", "unnamed"}
+	all := []string{"away", "elsewhere", "pushed", "credited", "unnamed", "tree", "linked", "detached"}
 	for _, n := range all {
 		heads[n] = e.foreign(n)
 	}
@@ -663,7 +663,14 @@ func TestCleanupNoThreadUnknown(t *testing.T) {
 	e.exec(t, `INSERT INTO repo_commit_threads (project_id, sha, thread_id, source, linked_at) VALUES (?, ?, ?, 'push', 1)`, twin, heads["credited"], pusher)
 	e.exec(t, `INSERT INTO thread_work_states (thread_id, project_id, head, uncommitted, uncommitted_truncated, commits, commits_truncated, sampled_at, state, unpushed, checked_at)
 		VALUES (?, ?, 'h2', 0, 0, ?, 0, 10, 'unpushed', 1, 20)`, e.thread(t, twin), twin, `["h2","`+heads["unnamed"]+`"]`)
-	used := map[string]string{"elsewhere": "used", "pushed": "used", "credited": "used", "unnamed": "used"}
+	e.exec(t, `UPDATE threads SET worktree = '{"path":"/w","branch":"tree"}' WHERE id = ?`, e.thread(t, twin))
+	// 关联到 PR 但没有那个 PR 的记录：按编号认；停在别的分支名上、提交却是这一个：按头提交认
+	_, err := e.st.Q.LinkThreadPull(context.Background(), db.LinkThreadPullParams{ThreadID: e.thread(t, twin), RepoID: widgetsRepoID, Number: int64(e.gh.pulls["linked"][0].Number), LinkedAt: 1})
+	require.NoError(t, err)
+	e.exec(t, `DELETE FROM github_pulls WHERE head_ref = 'linked'`)
+	e.exec(t, `INSERT INTO thread_work_states (thread_id, project_id, head, branch, uncommitted, uncommitted_truncated, commits, commits_truncated, sampled_at, state, unpushed, checked_at)
+		VALUES (?, ?, ?, 'renamed', 0, 0, '[]', 0, 10, 'pushed', 0, 20)`, e.thread(t, twin), twin, heads["detached"])
+	used := map[string]string{"elsewhere": "used", "pushed": "used", "credited": "used", "unnamed": "used", "tree": "used", "linked": "used", "detached": "used"}
 	out, _, kept := e.list()
 	assert.Equal(t, []string{"away"}, untracked(out))
 	assert.Equal(t, used, kept)
@@ -682,7 +689,7 @@ func TestCleanupNoThreadUnknown(t *testing.T) {
 		e.exec(t, `ALTER TABLE `+table+` RENAME TO hidden`)
 		out, can, kept = e.list()
 		assert.Empty(t, append(untracked(out), can...), table)
-		assert.Equal(t, map[string]string{"mine": "unsure", "away": "unsure", "elsewhere": "unsure", "pushed": "unsure", "credited": "unsure", "unnamed": "unsure"}, kept, table)
+		assert.Equal(t, map[string]string{"mine": "unsure", "away": "unsure", "elsewhere": "unsure", "pushed": "unsure", "credited": "unsure", "unnamed": "unsure", "tree": "unsure", "linked": "unsure", "detached": "unsure"}, kept, table)
 		e.exec(t, `ALTER TABLE hidden RENAME TO `+table)
 	}
 }

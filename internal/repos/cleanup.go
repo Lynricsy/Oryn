@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -83,11 +84,7 @@ func (s *Service) survey(ctx context.Context, r repoRead) (survey, error) {
 		sha, ref, _ := strings.Cut(strings.TrimSpace(line), " ")
 		sv.tips[strings.TrimPrefix(ref, "refs/heads/")] = sha
 	}
-	heads := make([]string, len(sv.snap.Branches))
-	for i, b := range sv.snap.Branches {
-		heads[i] = b.SHA
-	}
-	use, err := s.loadBranchUse(ctx, r.prj, heads)
+	use, err := s.loadBranchUse(ctx, r.prj, sv.snap.Branches)
 	if err != nil {
 		if ctx.Err() != nil {
 			return sv, err
@@ -194,13 +191,13 @@ func pullView(p ghrefs.Pull) apigen.ProjectRepoPull {
 	return apigen.ProjectRepoPull{Number: p.Number, Title: p.Title, URL: p.URL, State: apigen.ProjectRepoPullState(p.State), Draft: p.Draft}
 }
 
-// branchUse 是判断「有没有线程在用」要的全部记录。
+// branchUse 是判断一批分支「有没有线程在用」要的记录。
 type branchUse struct {
 	byPull    map[int64][]string  // PR 编号 → 关联它的线程
 	byName    map[string][]string // 分支名 → 推过它、停在它上面的线程
 	byHead    map[string][]string // 提交 → HEAD 停在它上面、或推送过它的线程
 	threads   map[string]db.ListThreadTitlesRow
-	workstate map[string][]db.ListThreadsOnBranchesRow
+	workstate map[string][]db.ListWorkSamplesRow
 	partial   bool // PR 与线程的关联查不了：没找到不等于没有
 	cut       bool // 有旧采样没有分支名、提交又没记全：没找到不等于没有，也说不出是哪条线程
 }
@@ -229,20 +226,31 @@ func (s *Service) sameRepoProjects(ctx context.Context, prj db.Project) ([]strin
 	return out, nil
 }
 
-func (s *Service) loadBranchUse(ctx context.Context, prj db.Project, tips []string) (*branchUse, error) {
+// loadBranchUse 查和这些分支有关的线程记录。
+func (s *Service) loadBranchUse(ctx context.Context, prj db.Project, branches []ghrefs.Branch) (*branchUse, error) {
 	q := s.st.Reader()
 	u := &branchUse{byPull: map[int64][]string{}, byName: map[string][]string{}, byHead: map[string][]string{},
-		threads: map[string]db.ListThreadTitlesRow{}, workstate: map[string][]db.ListThreadsOnBranchesRow{}, partial: prj.GithubRepoID == nil}
+		threads: map[string]db.ListThreadTitlesRow{}, workstate: map[string][]db.ListWorkSamplesRow{}, partial: prj.GithubRepoID == nil}
+	var names, refs, shas []string
+	var numbers []int64
+	tips := map[string]bool{}
+	for _, b := range branches {
+		names, refs, shas = append(names, b.Name), append(refs, "refs/heads/"+b.Name), append(shas, b.SHA)
+		tips[b.SHA] = true
+		for _, p := range b.Pulls {
+			numbers = append(numbers, int64(p.Number))
+		}
+	}
 	ids := map[string]bool{}
 	if prj.GithubRepoID != nil {
-		rows, err := q.ListRepoPullThreads(ctx, *prj.GithubRepoID)
+		rows, err := q.ListPullThreads(ctx, db.ListPullThreadsParams{RepoID: *prj.GithubRepoID, Numbers: numbers})
 		if err != nil {
 			return nil, err
 		}
 		for _, r := range rows {
 			u.byPull[r.Number], ids[r.ThreadID] = append(u.byPull[r.Number], r.ThreadID), true
 		}
-		heads, err := q.ListHeadRefThreads(ctx, *prj.GithubRepoID)
+		heads, err := q.ListHeadRefThreads(ctx, db.ListHeadRefThreadsParams{RepoID: *prj.GithubRepoID, Names: names})
 		if err != nil {
 			return nil, err
 		}
@@ -254,7 +262,7 @@ func (s *Service) loadBranchUse(ctx context.Context, prj db.Project, tips []stri
 	if err != nil {
 		return nil, err
 	}
-	pushes, err := q.ListRepoPushThreads(ctx, projects)
+	pushes, err := q.ListRepoPushThreads(ctx, db.ListRepoPushThreadsParams{Projects: projects, Refs: refs})
 	if err != nil {
 		return nil, err
 	}
@@ -262,65 +270,89 @@ func (s *Service) loadBranchUse(ctx context.Context, prj db.Project, tips []stri
 		name := strings.TrimPrefix(r.Ref, "refs/heads/")
 		u.byName[name], ids[r.ThreadID] = append(u.byName[name], r.ThreadID), true
 	}
-	states, err := q.ListThreadsOnBranches(ctx, projects)
+	at, err := q.ListThreadsAtBranches(ctx, db.ListThreadsAtBranchesParams{Projects: projects, Names: pointers(names)})
 	if err != nil {
 		return nil, err
 	}
-	for _, r := range states {
-		u.workstate[r.ThreadID], ids[r.ThreadID] = append(u.workstate[r.ThreadID], r), true
-		if r.Branch != nil {
-			u.byName[*r.Branch] = append(u.byName[*r.Branch], r.ThreadID)
-		}
-		var at []string
-		if err := json.Unmarshal([]byte(r.Commits), &at); err != nil {
+	for _, r := range at {
+		u.byName[r.Branch], ids[r.ThreadID] = append(u.byName[r.Branch], r.ThreadID), true
+	}
+	on, err := q.ListThreadsAtHeads(ctx, db.ListThreadsAtHeadsParams{Projects: projects, Shas: pointers(shas)})
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range on {
+		u.byHead[r.Head], ids[r.ThreadID] = append(u.byHead[r.Head], r.ThreadID), true
+	}
+	// 迁移 0206 之前的采样没有分支名：从它的提交认，认不全时没找到不等于没有
+	unnamed, err := q.ListUnnamedWorkSamples(ctx, projects)
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range unnamed {
+		var held []string
+		if err := json.Unmarshal([]byte(r.Commits), &held); err != nil {
 			return nil, err
 		}
-		if r.Branch == nil { // 迁移 0206 之前的采样没有分支名：从它的提交认，认不全时没找到不等于没有
-			at = append(at, deref(r.Boundary))
-			u.cut = u.cut || r.CommitsTruncated != 0
-		}
-		for _, sha := range append(at, deref(r.Head)) {
-			if sha != "" {
-				u.byHead[sha] = append(u.byHead[sha], r.ThreadID)
+		u.cut = u.cut || r.CommitsTruncated != 0
+		for _, sha := range append(held, deref(r.Boundary)) {
+			if tips[sha] {
+				u.byHead[sha], ids[r.ThreadID] = append(u.byHead[sha], r.ThreadID), true
 			}
 		}
 	}
-	trees, err := q.ListProjectWorktreeBranches(ctx, projects)
+	list, err := json.Marshal(names)
+	if err != nil {
+		return nil, err
+	}
+	trees, err := q.ListProjectWorktreeBranches(ctx, db.ListProjectWorktreeBranchesParams{Projects: pointers(projects), Names: string(list)})
 	if err != nil {
 		return nil, err
 	}
 	for _, r := range trees {
 		u.byName[r.Branch], ids[r.ID] = append(u.byName[r.Branch], r.ID), true
 	}
-	holders, err := q.ListThreadsHoldingCommits(ctx, db.ListThreadsHoldingCommitsParams{Projects: projects, Shas: tips})
+	holders, err := q.ListThreadsHoldingCommits(ctx, db.ListThreadsHoldingCommitsParams{Projects: projects, Shas: shas})
 	if err != nil {
 		return nil, err
 	}
 	for _, r := range holders {
 		u.byHead[r.Sha], ids[r.ThreadID] = append(u.byHead[r.Sha], r.ThreadID), true
 	}
-	credited, err := q.ListThreadsCreditedWithCommits(ctx, db.ListThreadsCreditedWithCommitsParams{Projects: projects, Shas: tips})
+	credited, err := q.ListThreadsCreditedWithCommits(ctx, db.ListThreadsCreditedWithCommitsParams{Projects: projects, Shas: shas})
 	if err != nil {
 		return nil, err
 	}
 	for _, r := range credited {
 		u.byHead[r.Sha], ids[r.ThreadID] = append(u.byHead[r.Sha], r.ThreadID), true
 	}
-	list := make([]string, 0, len(ids))
-	for id := range ids {
-		list = append(list, id)
-	}
-	if len(list) == 0 {
+	if len(ids) == 0 {
 		return u, nil
 	}
-	threads, err := q.ListThreadTitles(ctx, list)
+	tids := slices.Collect(maps.Keys(ids))
+	threads, err := q.ListThreadTitles(ctx, tids)
 	if err != nil {
 		return nil, err
 	}
 	for _, t := range threads {
 		u.threads[t.ID] = t
 	}
+	samples, err := q.ListWorkSamples(ctx, db.ListWorkSamplesParams{Ids: tids, Projects: projects})
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range samples {
+		u.workstate[r.ThreadID] = append(u.workstate[r.ThreadID], r)
+	}
 	return u, nil
+}
+
+func pointers(in []string) []*string {
+	out := make([]*string, len(in))
+	for i := range in {
+		out[i] = &in[i]
+	}
+	return out
 }
 
 // of 判断一个分支有没有线程在用。没归档的线程一律算在用；归档的只在上面还有没推送的提交或没提交的改动时算，不知道
@@ -763,7 +795,7 @@ func (s *Service) cleanOne(ctx context.Context, prj db.Project, row db.BranchCle
 	if b.Pull != nil {
 		head.Pulls = []ghrefs.Pull{{Number: b.Pull.Number}}
 	}
-	use, err := s.loadBranchUse(ctx, prj, []string{row.Sha})
+	use, err := s.loadBranchUse(ctx, prj, []ghrefs.Branch{head})
 	if err != nil {
 		if ctx.Err() != nil {
 			return failed(err)
