@@ -269,6 +269,233 @@ describe("图层角色的画面", () => {
 	});
 });
 
+describe("桌面与抬手的交接", () => {
+	const actor = pack({
+		"handL:free": at(119, 193, 22, 16),
+		"handR:free": at(199, 193, 22, 16),
+		"armL:wave": arm(130, {
+			...at(90, 95, 50, 78),
+			front: true,
+			tip: [110, 115],
+			angle: -600,
+		}),
+		"armR:wave": arm(210, {
+			...at(200, 95, 50, 78),
+			front: true,
+			tip: [230, 115],
+			angle: 780,
+		}),
+		"arms:hold": {
+			...at(115, 112, 110, 64),
+			front: true,
+			pivot: [170, 167],
+			tip: [170, 136],
+			reach: {
+				near: 24,
+				far: 44,
+				side: 0.1,
+				rim: [15, 118, 0.5],
+				cup: [170, 112, 1],
+			},
+		},
+	});
+
+	it.each(["wait", "done", "stretch", "sip"] as const)(
+		"%s 起落时，平放长袖在桌沿处的纹理不能被抬到桌面上",
+		(action) => {
+			const p = new Puppet(actor, 1);
+			p.go(action);
+			let raised = false;
+			let returning = false;
+			let highest = Infinity;
+			for (let i = 0; i < 195; i++) {
+				if (i === 170) p.go("idle");
+				p.run(1000 / 30);
+				paintScene(p, (id, warp) => {
+					if (id === "armR:wave" || id === "arms:hold") raised = true;
+					if (id !== "armR:rest" || p.arms.R.k === 1) return;
+					if (raised) returning = true;
+					const part = actor.parts[id];
+					if (!part) throw new Error("缺少平放袖");
+					// 实际绘制在两行网格间插值。只检查最底一行会漏掉拉长的袖里。
+					const [x, y, w, h] = part.box;
+					const [cols, rows] = meshOf(part);
+					const step = h / rows;
+					const row = (STAGE.table - y) / step;
+					const top = y + Math.floor(row) * step;
+					for (let col = 0; col <= cols; col++) {
+						const u = x + (w * col) / cols;
+						const a = warp(u, top)[1];
+						const b = warp(u, top + step)[1];
+						highest = Math.min(highest, a + (b - a) * (row % 1));
+					}
+				});
+			}
+			expect(returning).toBe(true);
+			expect(highest).toBeGreaterThanOrEqual(STAGE.table);
+		},
+	);
+
+	const shoulder: Point = [195, 160];
+	const fullSleeves = pack({
+		...actor.parts,
+		"armR:wave": {
+			...at(185, 102, 60, 104),
+			front: true,
+			pivot: shoulder,
+			tip: [222, 104],
+			angle: -45,
+		},
+		"armL:wave": {
+			...at(95, 102, 60, 104),
+			front: true,
+			pivot: [145, 160],
+			tip: [118, 104],
+			angle: 225,
+		},
+	});
+	const shortSleeves = pack({
+		...actor.parts,
+		"armL:rest": arm(130, at(110, 150, 40, 58)),
+		"armR:rest": arm(210, at(190, 150, 40, 58)),
+	});
+
+	it.each([
+		["两张图都是垂袖", fullSleeves, false],
+		["只有平放图有延展", actor, true],
+		["露前臂", shortSleeves, true],
+	] as const)(
+		"%s：单侧挥手往返沿同一路线，另一手留在桌上",
+		(_, model, outer) => {
+			const p = new Puppet(model, 1);
+			for (const action of ["wait", "idle"] as const) {
+				p.go(action);
+				for (let i = 0; i < 12; i++) {
+					p.run(1000 / 30);
+					const { L, R } = p.arms;
+					expect(L.now).toBe("rest");
+					expect(sceneOf(p).has("handL:free")).toBe(true);
+					if (R.k < 1) expect(R.pass?.pose).toBe(outer ? "wave" : undefined);
+					// 第 7 帧原路线已到位，外侧路线仍在移动。
+					if (i === 6) expect(R.k < 1).toBe(outer);
+				}
+				expect(sceneOf(p).has("armR:wave")).toBe(action === "wait");
+			}
+		},
+	);
+
+	// 同一夹具在 main 上以 30 fps 量得的上界。用身体变换后的肩点作参照，
+	// 排除跳跃和呼吸；横跨肩褶的两端高度差能抓住垂直剪切。
+	it.each([
+		["wait", 40.081263, 7.855537],
+		["stretch", 35.88231, 7.180267],
+		["done", 43.375512, 7.848326],
+	] as const)("%s 整片垂袖交接时不把肩褶拉到腰带", (action, offset, rise) => {
+		const p = new Puppet(fullSleeves, 1);
+		p.go(action);
+		let maxOffset = 0;
+		let maxRise = 0;
+		const phases = new Set<string>();
+		for (let i = 0; i < 186; i++) {
+			if (i === 170) p.go("idle");
+			p.run(1000 / 30);
+			if (p.arms.R.k === 1) continue;
+			let origin: Point | undefined;
+			paintScene(p, (id, warp) => {
+				if (id === "body") origin = warp(...shoulder);
+				if (id !== "armR:wave" || !origin) return;
+				phases.add(p.arms.R.now);
+				const [x, y] = warp(...shoulder);
+				const [, edge] = warp(shoulder[0] + 16, shoulder[1]);
+				maxOffset = Math.max(
+					maxOffset,
+					Math.hypot(x - origin[0], y - origin[1]),
+				);
+				maxRise = Math.max(maxRise, Math.abs(edge - y));
+			});
+		}
+		expect(phases).toEqual(new Set(["wave", "rest"]));
+		expect(maxOffset).toBeLessThanOrEqual(offset);
+		expect(maxRise).toBeLessThanOrEqual(rise);
+	});
+
+	it("单手挥动与双手捧杯互相打断，不漏手或多画一只手", () => {
+		const p = new Puppet(actor, 1);
+		for (const action of ["wait", "sip", "wait", "idle", "sip"] as const) {
+			p.go(action);
+			for (let i = 0; i < 90; i++) {
+				p.run(1000 / 120);
+				const frame = sceneOf(p);
+				const hands =
+					Number(frame.has("handL:free")) +
+					Number(frame.has("handR:free")) +
+					Number(frame.has("armR:wave")) +
+					2 * Number(frame.has("arms:hold"));
+				expect(hands, `${action} 第 ${i} 帧`).toBe(2);
+			}
+		}
+	});
+
+	it.each([
+		["sip", true],
+		["sip", false],
+		["stretch", true],
+		["stretch", false],
+		["wait", true],
+		["wait", false],
+		["done", true],
+		["done", false],
+	] as const)(
+		"%s 起落时手臂不透明，双手不交叉也不跳回桌面（长袖：%s）",
+		(action, long) => {
+			const p = new Puppet(
+				long
+					? actor
+					: pack({
+							...actor.parts,
+							"armL:rest": arm(130, at(110, 150, 40, 58)),
+							"armR:rest": arm(210, at(190, 150, 40, 58)),
+						}),
+				1,
+			);
+			p.go(action);
+			let previous: Point[] = [];
+			let largest = 0;
+			let lowestAlpha = 1;
+			let gap = Infinity;
+			let raised = false;
+			for (let i = 0; i < 186; i++) {
+				if (i === 170) p.go("idle");
+				p.run(1000 / 30);
+				const hands: Point[] = [];
+				paintScene(p, (id, warp, quad) => {
+					if (!id.startsWith("arm") && !id.startsWith("hand")) return;
+					lowestAlpha = Math.min(lowestAlpha, quad?.alpha ?? 1);
+					if (id === "arms:hold") hands.push(warp(152, 136), warp(188, 136));
+					if (id === "handL:free") hands[0] = warp(130, 201);
+					if (id === "handR:free") hands[1] = warp(210, 201);
+					if (id === "armL:wave") hands[0] = warp(110, 115);
+					if (id === "armR:wave") hands[1] = warp(230, 115);
+				});
+				const [l, r] = hands;
+				if (!l || !r) throw new Error(`第 ${i} 帧缺手`);
+				gap = Math.min(gap, r[0] - l[0]);
+				raised ||= r[1] < 145;
+				for (const [side, [x, y]] of hands.entries()) {
+					const last = previous[side];
+					if (last)
+						largest = Math.max(largest, Math.hypot(x - last[0], y - last[1]));
+				}
+				previous = hands;
+			}
+			expect(raised).toBe(true);
+			expect(lowestAlpha).toBe(1);
+			expect(gap).toBeGreaterThan(action === "sip" ? 24 : 48);
+			expect(largest).toBeLessThan(24);
+		},
+	);
+});
+
 describe("伸懒腰后独立手掌落桌", () => {
 	it.each([null, "idle", "think"] as const)(
 		"换图结束不回抬，打断动作：%s",
@@ -600,6 +827,33 @@ describe("唇线", () => {
 		p.go("idle");
 		p.run(500);
 		expect(p.mouth).toBe("rest");
+	});
+
+	it("点按进出笑眼都有半闭帧，只画一套眼线", () => {
+		const p = new Puppet(
+			pack({
+				"eye0:poke": at(136, 94, 24, 14),
+				"eye1:poke": at(180, 94, 24, 14),
+			}),
+			1,
+		);
+		p.go("poke");
+		let smiled = false;
+		const half = new Set<string>();
+		for (let i = 0; i < 30; i++) {
+			p.run(1000 / 30);
+			const frame = sceneOf(p);
+			const smile = frame.has("eye0:poke");
+			const white = frame.get("eye0:white");
+			expect(frame.has("eye0:closed")).toBe(false);
+			expect(frame.has("eye0:lash")).toBe(!smile);
+			expect(!!white).toBe(!smile);
+			if (smile) smiled = true;
+			if (white && white[3] - white[1] < 16) half.add(smiled ? "睁开" : "合上");
+		}
+		expect(half).toEqual(new Set(["合上", "睁开"]));
+		const open = sceneOf(p).get("eye0:white");
+		expect(open && open[3] - open[1]).toBeGreaterThan(20);
 	});
 
 	it("被点的唇线不借用出错的撇嘴，只有一侧笑眼仍沿用原反应", () => {

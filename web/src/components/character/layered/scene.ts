@@ -1,8 +1,16 @@
 /** 把姿势变成一张张要画的部件：从后到前，每张给出「原来的点现在在哪」。怎么画由后端定（`gl.ts`、`flat.ts`）。 */
 import { STAGE } from "../format";
 import type { LayeredPack, LayerPart, Point } from "./format";
+import { type Handoff, passingArm } from "./handoff";
 import type { Lips } from "./lips";
-import { type ArmArt, ease, noise, overshoot, SHELL_MS } from "./motion";
+import {
+	type ArmArt,
+	ease,
+	noise,
+	overshoot,
+	SHELL_MS,
+	smilesOnPoke,
+} from "./motion";
 import { PROPS } from "./props";
 import type { Puppet } from "./puppet";
 
@@ -133,6 +141,12 @@ export function paintScene(puppet: Puppet, paint: Paint): void {
 			const dx = (lip[0] - cup[0]) * near;
 			const dy = (lip[1] - cup[1]) * near;
 			const tall = pivot[1] - part.tip[1];
+			const cupPass = puppet.arms.L.pass;
+			const descent = cupPass ? (cupPass.at[1] - part.tip[1]) * gone : 0;
+			const span = Math.max(1, grip.far - half);
+			// 长袖落下时整只杯子下移，袖根只跟少许；按整张合图的宽度
+			// 分摊落差，不能把剪切都挤在杯子和肩之间的一小段白褶上。
+			const outer = Math.max(1, reach - half);
 			paint(id, (x0, y0) => {
 				const [x, y] = bent(x0, y0);
 				const off = Math.abs(x - pivot[0]);
@@ -143,7 +157,12 @@ export function paintScene(puppet: Puppet, paint: Paint): void {
 					y < rimY
 						? (rimY - y) * squash * tilt * (1 - ease((off - half) / 5))
 						: 0;
-				const drop = gone * 34 * (pinned ? lift : 1);
+				const drop = cupPass
+					? descent *
+						(cupPass.draped
+							? 1 - 0.72 * clamp((off - half) / outer)
+							: (1 - ease((off - half) / span)) * (0.45 + 0.55 * lift))
+					: gone * 34 * (pinned ? lift : 1);
 				return body(x + dx * share, y + flat + dy * share + drop);
 			});
 			return;
@@ -163,10 +182,23 @@ export function paintScene(puppet: Puppet, paint: Paint): void {
 	};
 	/** 现在显示哪张手臂，换手时带着转多少度。 */
 	const posture = (side: "L" | "R") => {
-		const { was, now, k } = puppet.arms[side];
+		const { was, now, k, pass } = puppet.arms[side];
+		// 长袖在桌沿交接，把主要行程留给抬手图。收手时沿相同的路径倒放。
+		const deskShare = pass?.draped ? (pass.pose === "wave" ? 0.24 : 0.38) : 0.5;
+		const split = !pass ? 0.45 : was === "rest" ? deskShare : 1 - deskShare;
+		const shown = was && k < split ? was : now;
+		if (pass) {
+			const weight = ease(k < split ? k / split : (1 - k) / (1 - split));
+			return {
+				shown,
+				id: `arm${side}:${shown}`,
+				away: weight,
+				swing: 0,
+				swap: weight,
+				pass,
+			};
+		}
 		const done = ease(k);
-		// 换手不淡入淡出：带着动作，在一帧里换掉
-		const shown = was && k < 0.45 ? was : now;
 		const changing = was !== null && k < 1;
 		/** 换手走到哪：0 是到位。 */
 		const away = changing ? (shown === was ? done : 1 - done) : 0;
@@ -186,7 +218,7 @@ export function paintScene(puppet: Puppet, paint: Paint): void {
 		const swing = arc * (shown === was ? away : -away);
 		const swap =
 			changing && (was === "rest" || now === "rest") ? away : undefined;
-		return { shown, away, swing, id, swap };
+		return { shown, away, swing, id, swap, pass: undefined };
 	};
 	/** 单只手臂绕肩转、带着手走。 */
 	const armWarp = (
@@ -194,6 +226,7 @@ export function paintScene(puppet: Puppet, paint: Paint): void {
 		id: string,
 		swing: number,
 		swap: number | undefined,
+		pass?: Handoff,
 		free = false,
 	): Warp | null => {
 		const part = parts[id];
@@ -212,18 +245,39 @@ export function paintScene(puppet: Puppet, paint: Paint): void {
 			v(`${side}Y`),
 			v(`${side}R`),
 		];
+		const transfer =
+			pass && swap ? passingArm(pass, swap, part, resting, free) : undefined;
+		if (transfer && resting) {
+			if (pass?.draped)
+				return (x, y) => {
+					const [tx, ty] = transfer(x, y);
+					const [bx, by] = body(tx, ty);
+					return [bx, Math.max(ty, by)];
+				};
+			return (x, y) => body(...transfer(x, y));
+		}
 		return (x0, y0) => {
 			let [x, y] = bent(x0, y0);
 			const along = ease(
 				clamp(((x - shoulder[0]) * dx + (y - shoulder[1]) * dy) / length2) *
 					1.3,
 			);
-			[x, y] = spin(
+			const [rx, ry] = spin(
 				x,
 				y,
 				shoulder,
 				(angle * (0.35 + 0.65 * along) + swing) * RAD,
 			);
+			if (transfer && swap) {
+				const [tx, ty] = transfer(x, y);
+				// 靠近交接点时逐渐卸去挥动弹簧的偏移，两张图共享同一个落点。
+				return body(
+					tx + (rx - x + slideX * along) * (1 - swap),
+					ty + (ry - y + slideY * along) * (1 - swap),
+				);
+			}
+			x = rx;
+			y = ry;
 			// 平时袖口搁在台面上：贴着台面的地方少动
 			const loose = resting && !free ? clamp((DESK - y) / 20) : 1;
 			x += slideX * along * (resting ? 0.4 + 0.6 * loose : 1);
@@ -245,12 +299,12 @@ export function paintScene(puppet: Puppet, paint: Paint): void {
 	};
 	const arms = (front: boolean) => {
 		for (const side of ["L", "R"] as const) {
-			const { shown, away, swing, id, swap } = posture(side);
+			const { shown, away, swing, id, swap, pass } = posture(side);
 			if (parts[`arms:${shown}`]) {
 				if (side === "L") bothArms(shown, front, away);
 				continue;
 			}
-			const move = armWarp(side, id, swing, swap);
+			const move = armWarp(side, id, swing, swap, pass);
 			if (!move) continue;
 			const resting = id.endsWith(":rest");
 			const forward = !!parts[id]?.front;
@@ -261,19 +315,15 @@ export function paintScene(puppet: Puppet, paint: Paint): void {
 			const palm = `hand${side}:free`;
 			const independent = !!parts[palm];
 			const hand = independent ? palm : `hand${side}:rest`;
-			const { was, now } = puppet.arms[side];
-			const fading =
-				independent && away && (parts[`arms:${was}`] || parts[`arms:${now}`]);
-			const opacity = fading ? { alpha: 1 - away } : undefined;
 			if (resting && parts[hand]) {
-				if (!front) paint(id, move, opacity);
+				if (!front) paint(id, move);
 				if (front === ahead) {
 					const lift = independent
-						? armWarp(side, id, swing, swap, true)
+						? armWarp(side, id, swing, swap, pass, true)
 						: move;
-					if (lift) paint(hand, lift, { free: true, ...opacity });
+					if (lift) paint(hand, lift, { free: true });
 				}
-			} else if (front === ahead) paint(id, move, opacity);
+			} else if (front === ahead) paint(id, move);
 		}
 	};
 
@@ -293,17 +343,20 @@ export function paintScene(puppet: Puppet, paint: Paint): void {
 			return;
 		}
 		// 眼白向闭眼线收拢，瞳孔不压，只被裁掉。合眼前把睫毛平滑交给闭眼图。
-		const boxClosed = parts[closed]?.box;
-		const center = boxClosed ? boxClosed[1] + boxClosed[3] / 2 : base;
+		// 笑眼前后只收拢当前眼睑，不能叠上睡着的下弯眼线。
+		const smiling = puppet.action === "poke" && smilesOnPoke(parts);
+		// 笑眼贴图可能还包含嘴和腮红，不能拿它的图盒中心定位眼睛。
+		const box = parts[`${name}:white`]?.box;
+		const target = smiling ? box : parts[closed]?.box;
+		const center = target ? target[1] + target[3] / 2 : base;
 		const closing = ease((0.9 - lids) / 0.72);
-		const shift = (center - base) * closing;
-		const shut = ease((0.36 - lids) / 0.18);
+		const shift = (center - base) * (smiling ? Math.max(0, 1 - lids) : closing);
+		const shut = smiling ? 0 : ease((0.36 - lids) / 0.18);
 		const opening = Math.max(0.01, lids * (1 - shut));
 		const opacity = shut > 0 ? { alpha: 1 - shut } : undefined;
 		const white: Warp = (x, y) =>
 			onFace(x, base + shift + (y - base) * opening);
 		paint(`${name}:white`, white, opacity);
-		const box = parts[`${name}:white`]?.box;
 		if (box) {
 			const dx = v("lookX") * (rig.look?.[0] ?? 2.3);
 			const dy = v("lookY") * (rig.look?.[1] ?? 1.7);
@@ -427,11 +480,11 @@ export function paintScene(puppet: Puppet, paint: Paint): void {
 	/** 纸飞机：先捏在举起的手里，扔出去越飞越远。 */
 	const plane = () => {
 		const fly = v("plane");
-		const { shown, swing, id, swap } = posture("R");
+		const { shown, swing, id, swap, pass } = posture("R");
 		// 手举起来了才有飞机；没画过举手的，从平时那只手里飞出去
 		if (fly < 0 || fly >= 1 || shown !== "wave") return;
 		const tip = parts[id]?.tip ?? parts[id]?.pivot;
-		const move = armWarp("R", id, swing, swap);
+		const move = armWarp("R", id, swing, swap, pass);
 		if (!tip || !move) return;
 		const out = 1 - (1 - fly) ** 2;
 		const [hx, hy] = move(tip[0], tip[1]);

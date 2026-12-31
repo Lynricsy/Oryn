@@ -2,6 +2,7 @@
 import { type CharacterAction, STAGE } from "../format";
 import type { Look } from "../pose";
 import type { LayeredPack } from "./format";
+import { type Handoff, handoff } from "./handoff";
 import { Lips } from "./lips";
 import {
 	type ArmArt,
@@ -93,6 +94,7 @@ export interface ArmSwap {
 	was: ArmArt | null;
 	now: ArmArt;
 	k: number;
+	pass?: Handoff;
 	/** 伸懒腰举起的独立手掌，换图后还要等弹簧落稳。 */
 	landing: number;
 }
@@ -119,6 +121,10 @@ export class Puppet {
 	private readonly hem: number;
 	/** 托腮的手够得到脸；个子矮、脸圆的够不到。 */
 	private readonly chin: boolean;
+	private readonly passes: Record<
+		Side,
+		Record<Handoff["pose"], Handoff | undefined>
+	>;
 	private readonly springs: Record<keyof Numbers, Spring>;
 	/** 会弯的部件：根部和尖端各一根弹簧，值是转了多少度。 */
 	readonly sway: ReadonlyMap<string, readonly [root: Spring, tip: Spring]>;
@@ -138,6 +144,11 @@ export class Puppet {
 		this.pack = pack;
 		this.seed = seed;
 		this.lips = pack.mouth && new Lips(pack.mouth);
+		const passes = (side: Side) => ({
+			wave: handoff(pack, side, "wave"),
+			hold: handoff(pack, side, "hold"),
+		});
+		this.passes = { L: passes("L"), R: passes("R") };
 		const [, top, , height] = pack.parts.body?.box ?? [0, 0, 0, 0];
 		this.hem = Math.max(0, top + height - STAGE.table - 1);
 		const [hand, mouth] = [pack.parts["armR:think"]?.tip, pack.rig.mouth];
@@ -271,14 +282,32 @@ export class Puppet {
 			(s.headR.x + s.lean.x - turnWas) / STEP,
 			(s.headX.x + s.yaw.x * 3 - slideWas) / STEP,
 		);
+		const { L, R } = this.arms;
+		// 捧杯只有一张双手图。若被单侧动作打断，两边必须同时切图，
+		// 不能让一边走桌面交接，另一边已经单独举手。
+		const paired = to.L === "hold" || L.now === "hold";
+		const together = !paired || (L.now === R.now && to.L === to.R);
+		const canReverse = !paired || (L.was === R.was && L.k === R.k);
 		for (const side of ["L", "R"] as const) {
 			const arm = this.arms[side];
 			if (arm.now !== to[side]) {
+				// 抬手途中收回（或反过来）沿同一条路折返，不从终点重播。
+				const reverse = canReverse && arm.pass && arm.was === to[side];
 				arm.was = arm.now;
 				arm.now = to[side];
-				arm.k = 0;
+				const other =
+					arm.was === "rest" ? arm.now : arm.now === "rest" ? arm.was : null;
+				arm.pass =
+					together && (other === "wave" || other === "hold")
+						? this.passes[side][other]
+						: undefined;
+				arm.k = reverse ? 1 - arm.k : 0;
 			}
-			arm.k = Math.min(1, arm.k + STEP / 0.2);
+			if (arm.k < 1) {
+				const travel = arm.pass?.pose === "wave" ? 0.36 : arm.pass ? 0.3 : 0.2;
+				arm.k = Math.min(1, arm.k + STEP / travel);
+				if (arm.k === 1) arm.pass = undefined;
+			}
 			// 庆祝、招手也用 wave，但收手走的是另一条曲线。记住举手的来源，
 			// 被打断时只约束仍要回桌的那一侧，不挡住敲键等主动抬手。
 			if (arm.now !== "rest") {
