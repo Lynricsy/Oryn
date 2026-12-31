@@ -14264,7 +14264,7 @@
 		"escHint": "Esc 收起"
 	},
 	"keptOrb": {
-		"title": "原来的环境",
+		"away": "找不到",
 		"missing": "保留着，但现在找不到",
 		"found": "已找到",
 		"looking": "正在查找…",

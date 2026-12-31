@@ -14264,7 +14264,7 @@
 		"escHint": "Esc to collapse"
 	},
 	"keptOrb": {
-		"title": "Previous environment",
+		"away": "Not found",
 		"missing": "Kept, but can't be found right now",
 		"found": "Found",
 		"looking": "Looking…",
