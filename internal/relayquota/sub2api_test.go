@@ -19,7 +19,8 @@ import (
 
 const scopedKey = "adm_sc_ab12_secretpart"
 
-// sub2api 是照 0.2.33 的管理接口写的假服务：鉴权、权限、返回的外壳都一样。
+// sub2api 是照 0.2.34（73c6954）的管理接口写的假服务：鉴权、权限、返回的外壳都一样。受限密钥被拒是
+// middleware/admin_auth.go 里的 403 加 FORBIDDEN，没同意合规声明是 admin_compliance.go 里的 423。
 type sub2api struct {
 	*httptest.Server
 	mu       sync.Mutex
@@ -27,6 +28,7 @@ type sub2api struct {
 	down     bool // 一律回 500
 	noList   bool
 	noUsage  bool
+	wall     func(http.ResponseWriter) // 前面的网关自己答了，没到 sub2api
 	accounts string
 	usage    map[string]string // 账号编号 → /usage 的 data；没有的回 502
 	hits     []string
@@ -36,7 +38,8 @@ func newSub2api(t *testing.T) *sub2api {
 	s := &sub2api{accounts: `[]`, usage: map[string]string{}}
 	deny := func(w http.ResponseWriter, code int) {
 		w.WriteHeader(code)
-		_, _ = w.Write([]byte(`{"code":"X","message":"内部说明 ` + scopedKey + `"}`))
+		name := map[int]string{403: "FORBIDDEN", 423: "ADMIN_COMPLIANCE_ACK_REQUIRED"}[code]
+		_, _ = w.Write([]byte(`{"code":"` + name + `","message":"内部说明 ` + scopedKey + `"}`))
 	}
 	ok := func(w http.ResponseWriter, data string) {
 		_, _ = w.Write([]byte(`{"code":0,"message":"success","data":` + data + `}`))
@@ -47,6 +50,8 @@ func newSub2api(t *testing.T) *sub2api {
 		s.hits = append(s.hits, r.Method+" "+r.URL.RequestURI())
 		path, api := strings.CutPrefix(r.URL.Path, "/sub/api/v1/admin")
 		switch {
+		case s.wall != nil:
+			s.wall(w)
 		case !api:
 			http.NotFound(w, r)
 		case s.down:
@@ -54,7 +59,7 @@ func newSub2api(t *testing.T) *sub2api {
 		case r.Header.Get("X-Api-Key") != scopedKey:
 			deny(w, 401)
 		case path == "/system/version" && s.full:
-			ok(w, `{"version":"0.2.33"}`)
+			ok(w, `{"version":"0.2.34"}`)
 		case path == "/accounts" && !s.noList:
 			ok(w, `{"items":`+s.accounts+`,"total":1,"page":1}`)
 		case strings.HasSuffix(path, "/usage") && !s.noUsage:
@@ -185,7 +190,7 @@ func TestSub2apiConfirmsEveryTime(t *testing.T) {
 			assert.NotEmpty(t, q.Reading.Accounts, "上次的数留着")
 		} else {
 			assert.Equal(t, apigen.RelayErrFullAccess, q.Reading.Error.Code)
-			assert.Empty(t, q.Reading.Accounts)
+			assertNamesOnly(t, q.Reading.Accounts, "me@example.com", "team")
 		}
 	}
 
@@ -234,6 +239,53 @@ func TestSub2apiErrors(t *testing.T) {
 		s.accounts = `[{"id":7,"name":"a","platform":"anthropic","type":"oauth","updated_at":"2027-01-01T00:00:00Z","credentials":{"access_token":"adm_sc_leak"}}]`
 	})
 	assert.Equal(t, apigen.RelayErrFullAccess, e.trySub2api(base, scopedKey).Code)
+}
+
+// 只认 sub2api 自己的拒绝。别的 403 说明不了密钥是不是受限的：不保存，也不读账号。
+func TestSub2apiOnlyTrustsItsOwnRefusal(t *testing.T) {
+	ctx := context.Background()
+	answer := func(code int, body string) func(http.ResponseWriter) {
+		return func(w http.ResponseWriter) { w.WriteHeader(code); _, _ = w.Write([]byte(body)) }
+	}
+	for name, c := range map[string]struct {
+		wall func(http.ResponseWriter)
+		want apigen.RelayQuotaErrorCode
+	}{
+		"网关的网页":      {answer(403, `<html>Forbidden</html>`), apigen.RelayErrUnconfirmed},
+		"别的错误码":      {answer(403, `{"code":"ACCESS_DENIED","message":"no"}`), apigen.RelayErrUnconfirmed},
+		"码是数字":       {answer(403, `{"code":403,"message":"FORBIDDEN"}`), apigen.RelayErrUnconfirmed},
+		"空的":         {answer(403, ``), apigen.RelayErrUnconfirmed},
+		"没同意合规声明":    {answer(423, `{"code":"ADMIN_COMPLIANCE_ACK_REQUIRED","message":"x"}`), apigen.RelayErrCompliance},
+		"别处的 423 不算": {answer(423, `locked`), apigen.RelayErrStatus},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e, s := newSub2apiEnv(t)
+			base := s.URL + "/sub"
+			put := func() error {
+				_, err := e.s.Put(ctx, "p", apigen.RelayQuotaUpdate{Mode: apigen.RelayQuotaSub2API, URL: &base, Token: new(scopedKey)})
+				return err
+			}
+			s.set(func() { s.wall = c.wall })
+			assert.Equal(t, c.want, e.trySub2api(base, scopedKey).Code)
+			var bad *relayquota.RefusedError
+			require.ErrorAs(t, put(), &bad)
+			assert.Equal(t, c.want, bad.Code)
+			assert.False(t, e.settled("p").HasToken)
+			assert.NotContains(t, s.seen(), askAccounts)
+
+			// 存好以后才这样的：密钥没被证明有问题，留着它和上次的数，下次再确认
+			s.set(func() { s.wall = nil })
+			require.NoError(t, put())
+			require.Nil(t, e.settled("p").Reading.Error)
+			s.set(func() { s.wall, s.hits = c.wall, nil })
+			e.skip(10 * time.Minute)
+			q := e.settled("p")
+			assert.Equal(t, c.want, q.Reading.Error.Code)
+			assert.True(t, q.HasToken)
+			assert.NotEmpty(t, q.Reading.Accounts[0].Windows)
+			assert.Equal(t, []string{askVersion}, s.seen())
+		})
+	}
 }
 
 // 密钥只发给填它的那个地址、那种来源。

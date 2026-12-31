@@ -333,6 +333,58 @@ func TestStatusRelayOldData(t *testing.T) {
 	}
 }
 
+// 只剩名字的账号不是读数：不能算成还有，也不能算成用完。全都这样时等不来，写明原因、不给再问的时间。
+func TestStatusNamesOnly(t *testing.T) {
+	const model = "claude-opus-5-5"
+	again := new(now.Add(askAgain).UnixMilli())
+	lost := apigen.QuotaStatus{State: apigen.QuotaUnknown, Reason: new(apigen.QuotaUnreadable)}
+	wait := apigen.QuotaStatus{State: apigen.QuotaUnknown, CheckAt: again}
+	for title, c := range map[string]struct {
+		vendor string
+		code   apigen.RelayQuotaErrorCode
+		want   apigen.QuotaStatus
+	}{
+		"令牌不对":     {"claude", apigen.RelayErrUnauthorized, lost},
+		"权限太大":     {"claude", apigen.RelayErrFullAccess, lost},
+		"权限不够":     {"claude", apigen.RelayErrMissingPermission, lost},
+		"之后又暂时连不上": {"claude", apigen.RelayErrTimeout, wait},
+		"管的是别的模型":  {"chatgpt", apigen.RelayErrUnauthorized, wait},
+	} {
+		t.Run(title, func(t *testing.T) {
+			a := acct(c.vendor, "gone")
+			a.NoReading = new(true)
+			q := relay(apigen.RelayQuotaAuto, nil, a)
+			q.Reading.Error = &apigen.RelayQuotaError{Code: c.code}
+			s := New(Config{
+				Now:    func() time.Time { return now },
+				Models: func(context.Context) ([]Model, error) { return chat(model, "gpt-6"), nil },
+				Relay:  func(context.Context, string, bool) (apigen.RelayQuota, bool, error) { return q, true, nil },
+			})
+			got, err := s.Status(context.Background(), "p", model)
+			require.NoError(t, err)
+			assert.Equal(t, c.want, got)
+		})
+	}
+
+	gone := account{lost: true, stale: true, serves: always}
+	one := func(used float64, stale bool) account {
+		return account{stale: stale, serves: always, windows: []window{{label: "5h", resetsAt: *in(2), known: true, out: used >= 1}}}
+	}
+	for title, c := range map[string]struct {
+		other account
+		want  apigen.QuotaStatus
+	}{
+		"另一个还有":     {one(0.3, false), apigen.QuotaStatus{State: apigen.QuotaAvailable}},
+		"另一个用完了":    {one(1, false), apigen.QuotaStatus{State: apigen.QuotaExhausted, ResumeAt: in(2), CheckAt: in(2), Window: &apigen.QuotaStatusWindow{Label: "5h"}}},
+		"另一个暂时没读到":  {one(0.3, true), wait},
+		"另一个登录失效":   {account{disabled: true, serves: always}, apigen.QuotaStatus{State: apigen.QuotaUnknown, Reason: new(apigen.QuotaUnreadable), SignedOut: new(1)}},
+		"另一个不知道给谁用": {account{serves: func(string) (bool, bool) { return false, false }}, wait},
+	} {
+		got, _ := judge([]account{gone, c.other}, model, now)
+		assert.Equal(t, c.want, got, title)
+	}
+}
+
 func TestStatusRelay(t *testing.T) {
 	full := func(reset *int64) apigen.RelayQuotaWindow {
 		return apigen.RelayQuotaWindow{Label: new("5h"), WindowMs: new(5 * hour), UsedFraction: new(1.0), ResetsAt: reset}
