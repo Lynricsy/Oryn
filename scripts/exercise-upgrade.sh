@@ -7,7 +7,7 @@ umask 077
 scenario=$1 plan=$2 digest=$3
 [[ $4 == ISOLATED-DRILL && -f /run/oryn-disposable-guest && $(cat /run/oryn-disposable-guest) == "$(cat /proc/sys/kernel/random/boot_id)" ]]
 [[ $(sha256sum "$plan" | cut -d' ' -f1) == "$digest" ]]
-case $scenario in HOLD_STOPPED|PARTIAL|ROLLBACK_BLOCKED|ROLLBACK_INCOMPLETE|INTERRUPTED|ROLLED_BACK|UPGRADED) ;; *) exit 2;; esac
+case $scenario in HOLD_STOPPED|HOLD_BLOCKED|PARTIAL|ROLLBACK_BLOCKED|ROLLBACK_INCOMPLETE|INTERRUPTED|ROLLED_BACK|UPGRADED) ;; *) exit 2;; esac
 read_field() { jq -er "$1" "$plan"; }
 cpunit=$(read_field '.ControlUnit'); up=$(read_field '.Cold.UpgradeUnit'); provider=$(read_field '.ProviderUnits[0]')
 for unit in "$up" "$cpunit" "$provider"; do
@@ -26,7 +26,11 @@ fail_next_start() {
   local file=$d/99-oryn-drill.conf
   [[ ! -e $file ]]
   patches+=("$file")
-  printf '[Service]\nExecStartPre=/usr/bin/false\nRestart=no\n' >"$file"
+  {
+    printf '[Service]\n'
+    if [[ $scenario == HOLD_BLOCKED ]]; then printf 'ExecStartPre=/usr/bin/sleep 8\n'; fi
+    printf 'ExecStartPre=/usr/bin/false\nRestart=no\n'
+  } >"$file"
   systemctl daemon-reload
 }
 cleanup() {
@@ -37,7 +41,7 @@ cleanup() {
 }
 trap cleanup EXIT
 case $scenario in
-  HOLD_STOPPED) fail_next_start "$cpunit";;
+  HOLD_STOPPED|HOLD_BLOCKED) fail_next_start "$cpunit";;
   PARTIAL) fail_next_start "$provider";;
   ROLLBACK_INCOMPLETE|ROLLED_BACK)
     # 文件内容、权限和磁盘身份不变，交换时内核拒绝替换挂载点。
@@ -51,11 +55,16 @@ esac
 systemctl start --no-block "$up"
 end=$((SECONDS+2400))
 while ((SECONDS < end)); do
-  if [[ $scenario == ROLLBACK_BLOCKED && -z ${blocker:-} && -s $backup/manifest.json && -d $run/trial ]]; then
-    # 冷备通过后才制造占库；窗口错过就报失败，不能说验证通过。
+  if [[ -z ${blocker:-} && -s $backup/manifest.json && -d $run/trial ]] &&
+    { [[ $scenario == ROLLBACK_BLOCKED ]] ||
+      [[ $scenario == HOLD_BLOCKED && -s $run/hold.json && $(systemctl show "$cpunit" -p SubState --value) == start-pre ]]; }; then
+    # 分别在试迁移和越界后第二次启动时占库，后者必须先有另存回执。
     paused=yes
     systemctl kill --kill-whom=main --signal=STOP "$up"
-    [[ ! -e $run/result.json && -z $(find "$run" -maxdepth 1 -name '*-crossing.json' -print -quit) ]]
+    [[ ! -e $run/result.json ]]
+    if [[ $scenario == ROLLBACK_BLOCKED ]]; then
+      [[ -z $(find "$run" -maxdepth 1 -name '*-crossing.json' -print -quit) ]]
+    fi
     blocker="oryn-drill-holder-$$.service"
     systemd-run --quiet --unit="$blocker" --property=Type=exec /usr/bin/bash -ec 'exec 9<"$1"; exec sleep 3600' bash "$data/oryn.db"
     pid=$(systemctl show "$blocker" -p MainPID --value)
@@ -88,5 +97,9 @@ if [[ $scenario == INTERRUPTED ]]; then
   [[ $(systemctl show "$up" -p ExecMainStatus --value) == 9 ]]
 else
   jq -e --arg expected "$scenario" '.Step==$expected' "$run/result.json" >/dev/null
+  if [[ $scenario == HOLD_BLOCKED ]]; then
+    [[ -s $run/hold.json && -n ${blocker:-} && /proc/$pid/fd/9 -ef $data/oryn.db ]]
+    nft list table inet oryn_upgrade_gate >/dev/null
+  fi
 fi
 printf '真实升级单元现场：%s。此命令不会自动批准或执行恢复。\n' "$scenario"

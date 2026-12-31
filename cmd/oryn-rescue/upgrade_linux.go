@@ -299,6 +299,15 @@ func (u *cutover) forward() error {
 	return u.reopen()
 }
 
+// HOLD_STOPPED 只表示报告前已验证停净，不代表另存成功。即使 stop 返回零，
+// 仍可能存在其他单元启动、挂起的作业或独立进程持有库句柄。
+func holdOutcome(cause, stopErr, idleErr error) (string, error) {
+	if err := errors.Join(stopErr, idleErr); err != nil {
+		return "HOLD_BLOCKED", errors.Join(cause, err)
+	}
+	return "HOLD_STOPPED", cause
+}
+
 func (u *cutover) failed() (string, error) {
 	if u.serving {
 		return "PARTIAL", nil
@@ -314,27 +323,28 @@ func (u *cutover) failed() (string, error) {
 		if err := u.record("holding"); err != nil {
 			fmt.Fprintln(os.Stderr, "记录另存阶段失败：", err)
 		}
-		if err := units("stop", u.Cold.Units...); err != nil {
-			return "HOLD_STOPPED", err
-		}
-		if err := u.idle(); err != nil {
-			return "HOLD_STOPPED", err
+		if err := errors.Join(units("stop", u.Cold.Units...), u.idle()); err != nil {
+			return "HOLD_BLOCKED", err
 		}
 		sum, n, err := fingerprint(u.Cold.Data)
 		if err != nil {
-			return "HOLD_STOPPED", err
+			return holdOutcome(err, nil, u.idle())
 		}
 		if err := room(u.RunDir, n, u.Cold.ReserveBytes); err != nil {
-			return "HOLD_STOPPED", err
+			return holdOutcome(err, nil, u.idle())
 		}
 		if err := copyChecked(u.Cold.Data, filepath.Join(u.RunDir, "hold"), sum); err != nil {
-			return "HOLD_STOPPED", err
+			return holdOutcome(err, nil, u.idle())
+		}
+		if err := u.idle(); err != nil {
+			return "HOLD_BLOCKED", err
 		}
 		if err := publish(filepath.Join(u.RunDir, "hold.json"), sum); err != nil {
-			return "HOLD_STOPPED", err
+			return holdOutcome(err, nil, u.idle())
 		}
 		if err := u.startControl(u.NewVersion, u.NewSchema); err != nil {
-			return "HOLD_STOPPED", errors.Join(err, units("stop", u.ControlUnit))
+			stopErr := units("stop", u.ControlUnit)
+			return holdOutcome(err, stopErr, u.idle())
 		}
 		if err := u.reopen(); err != nil {
 			return "PARTIAL", err

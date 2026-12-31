@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +13,60 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/store"
 )
+
+func TestHoldRequiresVerifiedStop(t *testing.T) {
+	cause := errors.New("新版重试失败")
+	stop := errors.New("停止命令失败")
+	busy := errors.New("独立进程仍在占库")
+	for _, tc := range []struct {
+		name       string
+		stop, idle error
+		want       string
+	}{
+		{"已确认停净", nil, nil, "HOLD_STOPPED"},
+		{"停止失败但复查空闲", stop, nil, "HOLD_BLOCKED"},
+		{"停止成功但仍占库", nil, busy, "HOLD_BLOCKED"},
+		{"停止和复查均失败", stop, busy, "HOLD_BLOCKED"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			status, err := holdOutcome(cause, tc.stop, tc.idle)
+			if status != tc.want || !errors.Is(err, cause) ||
+				tc.stop != nil && !errors.Is(err, tc.stop) ||
+				tc.idle != nil && !errors.Is(err, tc.idle) {
+				t.Fatalf("状态=%s，故障=%v", status, err)
+			}
+		})
+	}
+}
+
+func TestFailedHoldDoesNotCopyUntilStopped(t *testing.T) {
+	for _, mode := range []string{"stop-error", "pending-job"} {
+		t.Run(mode, func(t *testing.T) {
+			d := t.TempDir()
+			// 只替代 systemctl，测试不会接触宿主机服务。
+			const script = `#!/bin/sh
+case "$1" in
+stop) test "$MODE" != stop-error ;;
+show) printf 'LoadState=loaded\nActiveState=inactive\nMainPID=0\nControlPID=0\nJob=123\n' ;;
+*) exit 2 ;;
+esac
+`
+			must(t, os.WriteFile(filepath.Join(d, "systemctl"), []byte(script), 0700))
+			t.Setenv("PATH", d)
+			t.Setenv("MODE", mode)
+			u := cutover{upgradePlan: &upgradePlan{RunDir: d, Cold: config{Data: d, Units: []string{"test.service"}}}, stopping: true, crossed: true}
+			status, err := u.failed()
+			if status != "HOLD_BLOCKED" || err == nil {
+				t.Fatalf("状态=%s，故障=%v", status, err)
+			}
+			for _, name := range []string{"hold", "hold.json"} {
+				if _, err := os.Stat(filepath.Join(d, name)); !os.IsNotExist(err) {
+					t.Fatalf("未停净时创建了 %s 或无法确认：%v", name, err)
+				}
+			}
+		})
+	}
+}
 
 func TestAbsoluteWindow(t *testing.T) {
 	start := time.Date(2030, 1, 2, 16, 3, 0, 0, time.FixedZone("east", 8*3600))
