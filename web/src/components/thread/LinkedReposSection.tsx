@@ -14,7 +14,7 @@ import { useThread } from "../../state/stores";
 import { Badge, ListRow, StatusDot, type Tone } from "../ui/data";
 import { Button, ErrorText, IconButton } from "../ui/primitives";
 import {
-	InfoLink,
+	InfoFact,
 	InfoRow,
 	InfoTag,
 	InfoTags,
@@ -140,28 +140,31 @@ export function LinkedReposSection({
 	const short = repos.length < 2;
 	const showPicker = mountable.length > 0 && (picking || short);
 	const only = repos.length === 1 ? repos[0] : undefined;
-	const onlyState = only && (
-		<InfoTag tone={only.state === "ready" ? "neutral" : STATE_TONE[only.state]}>
-			{t(`linkedRepos.state.${only.state}`)}
-		</InfoTag>
+	const onlyBrief = only && (
+		<>
+			<span className="min-w-0 [overflow-wrap:anywhere]">{only.mountName}</span>
+			<InfoTag
+				tone={only.state === "ready" ? "neutral" : STATE_TONE[only.state]}
+			>
+				{t(`linkedRepos.state.${only.state}`)}
+			</InfoTag>
+		</>
 	);
 	if (only && !only.error && mountable.length === 0)
 		return (
-			<InfoLink
-				icon="link"
-				title={only.mountName}
+			<InfoFact
+				label={t("linkedRepos.title")}
 				testId="info-linked-repos"
-				hint={[t("linkedRepos.title"), only.projectName, only.repo]
-					.filter(Boolean)
-					.join(" · ")}
-				status={onlyState}
-			/>
+				hint={[only.projectName, only.repo].filter(Boolean).join(" · ")}
+			>
+				{onlyBrief}
+			</InfoFact>
 		);
 	return (
 		<InfoRow
 			icon="link"
 			title={t("linkedRepos.title")}
-			label={only?.mountName}
+			wide={only !== undefined}
 			testId="info-linked-repos"
 			expanded={expanded}
 			onToggle={onToggle}
@@ -181,7 +184,7 @@ export function LinkedReposSection({
 				)
 			}
 			brief={
-				onlyState ??
+				onlyBrief ??
 				(alert ? (
 					<InfoTag tone={STATE_TONE[alert]}>
 						{t(`linkedRepos.state.${alert}`)}
@@ -191,7 +194,7 @@ export function LinkedReposSection({
 				))
 			}
 			status={
-				onlyState ?? (
+				onlyBrief ?? (
 					<InfoTags
 						tags={[
 							...(alert

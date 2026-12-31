@@ -5,6 +5,7 @@
  * - `InfoRow`：一行一项，点开是盖住整栏的一层（`RailLayer`），左上角返回。放在 `InfoSections` 里时直接铺成一节，
  *   放在 `InfoCells` 里时是最下面两列里的一格；
  * - `InfoLink`：只做跳转的行，同样能放进两列；
+ * - `InfoFact`：两列小字下面点不开的一项，没有图标和按压底，和能点的格子分得开；
  * - `Spec` / `BigValue` / `OrbMetricTiles`：orb 规格项、大号读数与 CPU / 内存小块（线程信息栏与助手的电脑共用）。
  */
 import {
@@ -318,14 +319,17 @@ function RowFace({
 	title,
 	status,
 	cell,
+	wide = false,
 	more,
 }: {
 	icon: IconName;
 	title: string;
 	status?: ReactNode;
 	cell: boolean;
+	wide?: boolean;
 	more: boolean;
 }): ReactNode {
+	const half = cell && !wide;
 	return (
 		<>
 			<Icon
@@ -334,18 +338,18 @@ function RowFace({
 				aria-hidden
 				className="shrink-0 text-muted"
 			/>
-			<span className={cell ? "min-w-0 flex-1 truncate" : "shrink-0"}>
+			<span className={half ? "min-w-0 flex-1 truncate" : "shrink-0"}>
 				{title}
 			</span>
 			{status && (
 				<span
-					className={`flex min-w-0 items-center justify-end gap-1.5 text-faint text-xs tabular-nums ${cell ? "max-w-[60%] shrink-0" : "flex-1 text-muted"}`}
+					className={`flex min-w-0 items-center justify-end gap-1.5 text-faint text-xs tabular-nums ${half ? "max-w-[60%] shrink-0" : "flex-1 text-muted"}`}
 				>
 					{status}
 				</span>
 			)}
-			{!cell && !status && <span className="flex-1" />}
-			{more && !cell && (
+			{!half && !status && <span className="flex-1" />}
+			{more && !half && (
 				<Icon
 					name="chevronRight"
 					size={12}
@@ -360,9 +364,9 @@ function RowFace({
 export function InfoRow({
 	icon,
 	title,
-	label = title,
 	status,
 	brief,
+	wide = false,
 	expanded,
 	onToggle,
 	action,
@@ -370,14 +374,13 @@ export function InfoRow({
 	testId,
 }: {
 	icon: IconName;
-	/** 点开那一层的标题 */
 	title: string;
-	/** 行上写的字，缺省同 `title` */
-	label?: string;
 	/** 行右侧的灰字与标签（`InfoTags`） */
 	status?: ReactNode;
 	/** 放在两列小字里时代替 `status`：一个数，或一个要留意的标签 */
 	brief?: ReactNode;
+	/** 放在两列小字里时占满一行：右边写得下名字加状态 */
+	wide?: boolean;
 	expanded: boolean;
 	onToggle: () => void;
 	/** 点开后右上角的动作（刷新、添加） */
@@ -407,14 +410,15 @@ export function InfoRow({
 				data-testid={testId}
 				aria-haspopup="true"
 				aria-expanded={expanded}
-				className={`${cell ? CELL : ROW} ${PRESS}`}
+				className={`${cell ? CELL : ROW} ${cell && wide ? "col-span-2" : ""} ${PRESS}`}
 				onClick={onToggle}
 			>
 				<RowFace
 					icon={icon}
-					title={label}
+					title={title}
 					status={cell ? brief : (status ?? brief)}
 					cell={cell}
+					wide={wide}
 					more
 				/>
 			</button>
@@ -472,6 +476,33 @@ export function InfoLink({
 	) : (
 		<div data-testid={testId} title={hint} className={cls}>
 			{face}
+		</div>
+	);
+}
+
+/** `InfoCells` 里点不开的一项：名字和值，排在能点的格子下面。 */
+export function InfoFact({
+	label,
+	hint,
+	testId,
+	children,
+}: {
+	label: string;
+	/** 悬停说明 */
+	hint?: string;
+	testId?: string;
+	children: ReactNode;
+}): ReactNode {
+	return (
+		<div
+			data-testid={testId}
+			title={hint}
+			className="order-last col-span-2 flex min-h-7 items-center gap-3 px-2 text-faint text-xs"
+		>
+			<span className="shrink-0">{label}</span>
+			<span className="flex min-w-0 items-center gap-1.5 text-muted tabular-nums [overflow-wrap:anywhere]">
+				{children}
+			</span>
 		</div>
 	);
 }
