@@ -10498,6 +10498,8 @@
 			"mergedAt": "Merged {{time}}",
 			"openPull": "Open on GitHub",
 			"effect": "Deletes the branches on GitHub",
+			"more_one": "{{count}} more",
+			"more_other": "{{count}} more",
 			"hidden_one": ", including {{count}} not shown",
 			"hidden_other": ", including {{count}} not shown",
 			"delete": "Delete branches",

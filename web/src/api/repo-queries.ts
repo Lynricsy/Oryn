@@ -345,15 +345,20 @@ const cleanupLogKey = (projectId: string) =>
 
 /** 能清理的分支；每次都现问 GitHub，所以只在分支页用。 */
 export function useRepoCleanup(projectId: string, enabled: boolean) {
+	const qc = useQueryClient();
 	return useQuery({
 		queryKey: cleanupKey(projectId),
 		enabled,
-		queryFn: () =>
-			unwrap(
+		queryFn: async () => {
+			const list = await unwrap(
 				api.GET("/api/v1/projects/{id}/repo/cleanup", {
 					params: { path: { id: projectId } },
 				}),
-			),
+			);
+			// 查名单时会抹掉已经过时的「有同名的分支」；刚打开页面时推送可能还没连上，记录自己再取一次
+			void qc.invalidateQueries({ queryKey: cleanupLogKey(projectId) });
+			return list;
+		},
 		staleTime: 60_000,
 		retry: repoRetry,
 	});

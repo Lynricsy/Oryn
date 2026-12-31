@@ -60,13 +60,14 @@ export function CleanConfirm({
 			onClose={pending ? undefined : onClose}
 			title={t("projectRepo.clean.confirm.title", { count })}
 			wrapTitle
+			floating
 			footer={
 				<>
 					<Button
 						variant="ghost"
 						autoFocus
 						disabled={pending}
-						className="max-sm:min-h-11 max-sm:flex-1"
+						className="max-sm:min-h-11 max-sm:flex-1 max-sm:bg-inset"
 						onClick={onClose}
 					>
 						{t("common.cancel")}

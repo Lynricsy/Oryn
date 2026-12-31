@@ -1,5 +1,5 @@
 /** 一次清理的过程与结果：逐个删的进度；删完没删成的排前面、写原因，删掉的带最后的提交号，能恢复。 */
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
 import {
@@ -20,7 +20,8 @@ import { showToast } from "../../../../state/toasts";
 import { CopyIconButton } from "../../home/HeaderActions";
 import { useDayTitle } from "../day-title";
 import { Bar, BranchLine, type Faces, PullRef } from "./CleanRow";
-import { Caret, useKeptText } from "./Kept";
+import { Few } from "./Few";
+import { useKeptText } from "./Kept";
 
 type Outcome = NonNullable<RepoCleanupItem["outcome"]>;
 
@@ -272,7 +273,6 @@ function Left({
 	const { t } = useTranslation();
 	const nav = useNavigate();
 	const kept = useKeptText("");
-	const [shut, setShut] = useState<ReadonlySet<string>>(new Set());
 	const why = (x: RepoCleanupItem): string =>
 		x.outcome === "kept" && x.keptReason
 			? kept(x.keptReason)
@@ -285,93 +285,83 @@ function Left({
 	const run = items[0]?.run;
 	const list = (of: readonly RepoCleanupItem[], label: boolean) => (
 		<ul>
-			{of.map((x) => (
-				<BranchLine
-					key={x.id}
-					branch={x.branch}
-					faces={faces}
-					who
-					to={x.outcome === "gone" ? undefined : commitsOf(projectId, x)}
-					end={
-						label ? (
-							<span className="inline-flex shrink-0 justify-end sm:w-48">
-								<Badge
-									tone={
-										x.outcome === "moved" ||
-										x.outcome === "gone" ||
-										x.outcome === "kept"
-											? "neutral"
-											: "warn"
-									}
-									title={x.detail}
-								>
-									{why(x)}
-								</Badge>
-							</span>
-						) : (
-							<span className="hidden sm:inline-flex">
-								<PullRef branch={x.branch} />
-							</span>
-						)
-					}
-				/>
-			))}
+			<Few items={of} className="px-2.5">
+				{(x) => (
+					<BranchLine
+						key={x.id}
+						branch={x.branch}
+						faces={faces}
+						who
+						to={x.outcome === "gone" ? undefined : commitsOf(projectId, x)}
+						end={
+							label ? (
+								<span className="inline-flex shrink-0 justify-end sm:w-48">
+									<Badge
+										tone={
+											x.outcome === "moved" ||
+											x.outcome === "gone" ||
+											x.outcome === "kept"
+												? "neutral"
+												: "warn"
+										}
+										title={x.detail}
+									>
+										{why(x)}
+									</Badge>
+								</span>
+							) : (
+								<span className="hidden sm:inline-flex">
+									<PullRef branch={x.branch} />
+								</span>
+							)
+						}
+					/>
+				)}
+			</Few>
 		</ul>
 	);
 	return (
 		<>
-			{groups.map((g) => {
-				const open = !shut.has(g.key);
-				return (
-					<section key={g.key} data-testid="clean-group" aria-label={g.text}>
-						<div className="flex min-h-10 items-center gap-2 pr-2.5 pl-1 pointer-coarse:min-h-12">
-							<button
-								type="button"
-								aria-expanded={open}
-								title={g.mixed ? undefined : g.items[0]?.detail}
-								onClick={() =>
-									setShut((v) => {
-										const next = new Set(v);
-										if (!next.delete(g.key)) next.add(g.key);
-										return next;
-									})
-								}
-								className="flex min-h-8 min-w-0 items-center gap-1.5 rounded-md px-1.5 text-left font-medium text-sm transition-colors duration-150 hover:bg-hover active:bg-active pointer-coarse:min-h-11"
-							>
-								<Caret open={open} />
-								<span className="min-w-0">{g.text}</span>
-								<span className="shrink-0 font-normal text-faint text-xs tabular-nums">
+			{groups.map((g) => (
+				<section key={g.key} data-testid="clean-group" aria-label={g.text}>
+					<div className="flex min-h-10 items-center gap-2 px-2.5 pointer-coarse:min-h-12">
+						<h3
+							title={g.mixed ? undefined : g.items[0]?.detail}
+							className="min-w-0 flex-1 font-medium text-sm"
+						>
+							{g.text}
+							{g.items.length > 1 && (
+								<span className="ml-1.5 font-normal text-faint text-xs tabular-nums">
 									{g.items.length}
 								</span>
-							</button>
-							<span className="flex-1" />
-							{g.act === "retry" && (
-								<Button
-									size="sm"
-									icon="refresh"
-									data-testid="clean-retry"
-									className="shrink-0"
-									pending={retry.isPending && retry.variables?.retry === run}
-									onClick={() => retry.mutate({ retry: run })}
-								>
-									{t("projectRepo.clean.retry")}
-								</Button>
 							)}
-							{g.act === "account" && (
-								<Button
-									size="sm"
-									icon="link"
-									className="shrink-0"
-									onClick={() => nav("/settings/git")}
-								>
-									{t("projectRepo.clean.switchAccount")}
-								</Button>
-							)}
-						</div>
-						{open && list(g.items, g.mixed === true)}
-					</section>
-				);
-			})}
+						</h3>
+						{g.act === "retry" && (
+							<Button
+								size="sm"
+								icon="refresh"
+								data-testid="clean-retry"
+								className="shrink-0"
+								pending={retry.isPending && retry.variables?.retry === run}
+								onClick={() => retry.mutate({ retry: run })}
+							>
+								{t("projectRepo.clean.retry")}
+							</Button>
+						)}
+						{g.act === "account" && (
+							<Button
+								size="sm"
+								icon="link"
+								className="shrink-0"
+								onClick={() => nav("/settings/git")}
+							>
+								{t("projectRepo.clean.switchAccount")}
+							</Button>
+						)}
+					</div>
+					{list(g.items, g.mixed === true)}
+				</section>
+			))}
 			{rest.length > 0 && (
 				<>
 					<h3 className={HEAD}>

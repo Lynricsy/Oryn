@@ -33,7 +33,7 @@ import { RepoFind } from "../RepoFind";
 import { type Asked, CleanConfirm } from "./CleanConfirm";
 import { Bar, BranchLine, PullRef, useFaces } from "./CleanRow";
 import { Progress, Results } from "./CleanRun";
-import { Caret, Kept, type KeptGroup, useKeptText } from "./Kept";
+import { Kept, type KeptGroup, useKeptText } from "./Kept";
 
 /** 没有线程记录的不超过这么多个时直接摊开；再多会把下面的顶出一屏。 */
 const SPREAD_MAX = 5;
@@ -182,9 +182,8 @@ export function CleanPage({
 	const shown = can.filter(found);
 	const looseShown = loose.filter(found);
 	const looseLocated = loose.some((b) => b.branch.name === focus);
-	const spread =
-		term !== "" ||
-		(open ?? (looseLocated || can.length === 0 || loose.length <= SPREAD_MAX));
+	const folds = term === "" && can.length > 0 && loose.length > SPREAD_MAX;
+	const spread = !folds || (open ?? looseLocated);
 	const hidden =
 		picked.filter((b) => !shown.includes(b)).length +
 		loosePicked.filter((b) => !spread || !looseShown.includes(b)).length;
@@ -340,10 +339,18 @@ export function CleanPage({
 						</Button>
 					)}
 				</EmptyState>
-				<Kept groups={data.kept} base={data.base} open />
+				<Kept groups={data.kept} base={data.base} />
 			</Frame>
 		);
 
+	const looseTitle = (
+		<>
+			{t("projectRepo.clean.noThread.title")}
+			<span className="font-normal text-faint text-xs tabular-nums">
+				{looseShown.length}
+			</span>
+		</>
+	);
 	const locked = !data.canDelete;
 	const total = picked.length + loosePicked.length;
 	const tick = (group: readonly RepoCleanupBranch[], on: boolean) =>
@@ -471,12 +478,12 @@ export function CleanPage({
 					</Bar>
 				) : (
 					<Bar>
-						<span className="min-w-0 flex-1 text-muted text-sm">
+						<p className="w-full text-muted text-xs">
 							{t("projectRepo.clean.effect")}
 							{hidden > 0 && t("projectRepo.clean.hidden", { count: hidden })}
-						</span>
-						<Button
-							variant="danger"
+						</p>
+						<button
+							type="button"
 							disabled={total === 0}
 							data-testid="clean-delete"
 							onClick={() => {
@@ -490,11 +497,15 @@ export function CleanPage({
 								]);
 								setAsking(true);
 							}}
+							className="flex min-h-11 w-full items-center gap-2.5 rounded-lg bg-raised px-3 text-left font-medium text-err transition-colors duration-150 enabled:hover:bg-err/8 enabled:active:bg-err/12 disabled:opacity-50"
 						>
-							{total > 0
-								? t("projectRepo.clean.deleteN", { count: total })
-								: t("projectRepo.clean.delete")}
-						</Button>
+							<Icon name="trash" size={16} aria-hidden className="shrink-0" />
+							<span className="min-w-0 flex-1">
+								{total > 0
+									? t("projectRepo.clean.deleteN", { count: total })
+									: t("projectRepo.clean.delete")}
+							</span>
+						</button>
 					</Bar>
 				)
 			}
@@ -518,19 +529,26 @@ export function CleanPage({
 					className={shown.length > 0 ? "border-border border-t" : ""}
 				>
 					<div className="sticky top-0 z-20 flex min-h-11 items-center gap-1 bg-panel px-2.5 pointer-coarse:min-h-12">
-						<button
-							type="button"
-							aria-expanded={spread}
-							disabled={term !== ""}
-							onClick={() => setOpen(!spread)}
-							className="flex min-h-8 items-center gap-1.5 rounded-md px-1.5 font-medium text-sm transition-colors duration-150 enabled:hover:bg-hover enabled:active:bg-active pointer-coarse:min-h-11"
-						>
-							{term === "" && <Caret open={spread} />}
-							{t("projectRepo.clean.noThread.title")}
-							<span className="font-normal text-faint text-xs tabular-nums">
-								{looseShown.length}
-							</span>
-						</button>
+						{folds ? (
+							<button
+								type="button"
+								aria-expanded={spread}
+								onClick={() => setOpen(!spread)}
+								className="flex min-h-8 items-center gap-1.5 rounded-md px-1.5 font-medium text-sm transition-colors duration-150 hover:bg-hover active:bg-active pointer-coarse:min-h-11"
+							>
+								<Icon
+									name="chevronRight"
+									size={12}
+									aria-hidden
+									className={`shrink-0 transition-transform duration-150 ${spread ? "rotate-90" : ""}`}
+								/>
+								{looseTitle}
+							</button>
+						) : (
+							<h3 className="flex items-center gap-1.5 px-1.5 font-medium text-sm">
+								{looseTitle}
+							</h3>
+						)}
 						<InfoTip label={t("projectRepo.clean.noThread.tipLabel")}>
 							{t("projectRepo.clean.noThread.tip")}
 						</InfoTip>
@@ -552,7 +570,6 @@ export function CleanPage({
 					<Kept
 						groups={data.kept}
 						base={data.base}
-						open={unsure}
 						retry={{ pending: checking, onRetry: () => void recheck() }}
 					/>
 				)

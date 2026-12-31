@@ -28,6 +28,8 @@ let alone: boolean;
 let withLoose: boolean;
 /** 取名单时先等它 */
 let gate: Promise<void> | undefined;
+/** 清理记录换成这个 */
+let log: (() => Schemas["ProjectRepoCleanupLog"]) | undefined;
 
 beforeEach(() => {
 	patch = (v) => v;
@@ -35,6 +37,7 @@ beforeEach(() => {
 	alone = false;
 	withLoose = false;
 	gate = undefined;
+	log = undefined;
 	const mock = new MockServer();
 	vi.stubGlobal(
 		"fetch",
@@ -47,6 +50,8 @@ beforeEach(() => {
 			);
 			const own = new URL(req.url).pathname.endsWith("/repo/cleanup");
 			if (own && req.method === "POST") sent.push(await req.clone().json());
+			if (log && new URL(req.url).pathname.endsWith("/repo/cleanup/log"))
+				return Response.json(log());
 			const res =
 				(await mock.handleFetch(req)) ?? new Response(null, { status: 404 });
 			if (alone && new URL(req.url).pathname.endsWith("/repo/branches")) {
@@ -458,16 +463,67 @@ describe("清理分支", () => {
 		await screen.findByText("没有可以清理的分支");
 		expect(screen.queryByText("没查到哪些分支还在用")).toBeNull();
 		expect(screen.queryByRole("button", { name: "重试" })).toBeNull();
-		fireEvent.click(
-			screen.getByRole("button", { name: "归档的线程可能还有没推的" }),
-		);
-		fireEvent.click(screen.getByRole("button", { name: "以前的线程记录不全" }));
+		expect(screen.getByText("归档的线程可能还有没推的")).toBeVisible();
+		expect(screen.getByText("以前的线程记录不全")).toBeVisible();
 		expect(screen.getByText("feat/lost")).toBeVisible();
 		expect(screen.queryByRole("checkbox")).toBeNull();
 		expect(screen.getByRole("link", { name: "旧线程" })).toHaveAttribute(
 			"href",
 			"/t/T-old",
 		);
+	});
+
+	it("查名单时才发现同名的分支没了：没收到推送也重新给出「恢复」", async () => {
+		let list: List | undefined;
+		let gone = false;
+		log = () => ({
+			running: false,
+			items: (list?.branches ?? []).slice(0, 1).map(({ branch }) => ({
+				id: 1,
+				run: "r",
+				at: 1,
+				branch,
+				outcome: "done" as const,
+				restored: false,
+				...(!gone && { restoreIssue: "exists" as const }),
+			})),
+		});
+		patch = (v) => {
+			list = v;
+			return v;
+		};
+		const client = mount("branches?clean=1");
+		await rows();
+		fireEvent.click(await screen.findByTestId("clean-history"));
+		await screen.findByText("已经有同名的分支");
+		expect(screen.queryByRole("button", { name: "恢复" })).toBeNull();
+		patch = (v) => {
+			gone = true;
+			return v;
+		};
+		await act(() =>
+			client.refetchQueries({ queryKey: ["projectRepo", ORYN, "cleanup"] }),
+		);
+		expect(await screen.findByRole("button", { name: "恢复" })).toBeVisible();
+	});
+
+	it("留下的直接列出来，不用点开；一组太多时先露五个，点一下全部露出来", async () => {
+		const many = Array.from({ length: 8 }, (_, i) => ({ name: `wip/${i}` }));
+		patch = (v) => ({
+			...v,
+			kept: [
+				{ reason: "open", branches: [{ name: "feat/open" }] },
+				{ reason: "unmerged", branches: many },
+			],
+		});
+		mount("branches?clean=1");
+		const kept = within(await screen.findByTestId("clean-kept"));
+		expect(kept.getByText("feat/open")).toBeVisible();
+		expect(kept.getAllByRole("button")).toHaveLength(1);
+		expect(kept.queryByText("wip/5")).toBeNull();
+		fireEvent.click(kept.getByRole("button", { name: "再看 3 个" }));
+		expect(kept.getByText("wip/7")).toBeVisible();
+		expect(kept.queryByRole("button")).toBeNull();
 	});
 
 	it("真的没有可清的：才写没有可以清理的分支，不给重试", async () => {

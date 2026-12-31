@@ -10498,6 +10498,8 @@
 			"mergedAt": "{{time}} 合入",
 			"openPull": "在 GitHub 上打开",
 			"effect": "会删掉 GitHub 上的分支",
+			"more_one": "再看 {{count}} 个",
+			"more_other": "再看 {{count}} 个",
 			"hidden_one": "，含没显示的 {{count}} 个",
 			"hidden_other": "，含没显示的 {{count}} 个",
 			"delete": "删除分支",
