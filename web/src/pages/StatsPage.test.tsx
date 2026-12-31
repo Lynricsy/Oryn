@@ -23,6 +23,7 @@ import {
 	type AppNotification,
 	notificationsStore,
 } from "../state/notifications";
+import { toastsStore } from "../state/toasts";
 import { StatsPage } from "./StatsPage";
 
 const ORBS = [makeOrb("orb-aaa", [MAIN_THREAD]), makeOrb("orb-bbb", [])];
@@ -114,6 +115,7 @@ function mount(path: string) {
 			</QueryClientProvider>
 		</MemoryRouter>,
 	);
+	return client;
 }
 
 /** 某个接口发出的查询参数（去掉了值为空的）。 */
@@ -634,39 +636,50 @@ describe("StatsPage 额度", () => {
 		);
 	});
 
-	it("反代的密钥不能用了：留一张写原因的卡；入口卡不把它算成一个还有余量的账号", async () => {
-		override = (url) =>
-			logins([])(url) ??
-			(url.pathname === "/api/v1/relay-quotas"
-				? Response.json({
-						providers: [
-							{
-								provider: "relay",
-								host: "relay.example.com",
-								origin: "https://relay.example.com",
-								mode: "sub2api",
-								url: "https://relay.example.com",
-								hasToken: false,
-								checking: false,
-								bindings: {},
-								reading: {
-									source: "sub2api",
-									issues: [],
-									error: { code: "full_access" },
-									accounts: [
-										{
-											key: "claude:max-main",
-											name: "max-main",
-											vendor: "claude",
-											noReading: true,
-											windows: [],
-										},
-									],
-								},
+	/** 一个反代；`lost` 是密钥变成了全权，控制面只留下名字 */
+	const relay = (lost: boolean) => (url: URL) =>
+		logins([])(url) ??
+		(url.pathname === "/api/v1/relay-quotas"
+			? Response.json({
+					providers: [
+						{
+							provider: "relay",
+							host: "relay.example.com",
+							origin: "https://relay.example.com",
+							mode: "sub2api",
+							url: "https://relay.example.com",
+							hasToken: !lost,
+							checking: false,
+							bindings: {},
+							reading: {
+								source: "sub2api",
+								issues: [],
+								...(lost && { error: { code: "full_access" } }),
+								accounts: [
+									{
+										key: "claude:max-main",
+										name: "max-main",
+										vendor: "claude",
+										...(lost && { noReading: true }),
+										windows: lost
+											? []
+											: [
+													{
+														windowMs: 7 * DAY,
+														usedFraction: 0.97,
+														resetsAt: Date.now() + DAY,
+													},
+												],
+									},
+								],
 							},
-						],
-					})
-				: undefined);
+						},
+					],
+				})
+			: undefined);
+
+	it("反代的密钥不能用了：留一张写原因的卡；入口卡不把它算成一个还有余量的账号", async () => {
+		override = relay(true);
 		mount("/stats/quota");
 		const card = await screen.findByTestId("quota-account");
 		expect(card).toHaveTextContent("Claude Code");
@@ -679,6 +692,37 @@ describe("StatsPage 额度", () => {
 		);
 		const tile = document.querySelector('a[href^="/stats/quota"]');
 		expect(tile).toHaveTextContent("额度–读不到");
+	});
+
+	it("反代的密钥从能用变成不能用：只换成原因，不多出通知、未读和提示", async () => {
+		const ask: AppNotification = {
+			id: "ntf_ask",
+			kind: "input",
+			title: "等你回答",
+			body: "",
+			url: "/t/T-1",
+			createdAt: 1,
+			deliveries: [],
+		};
+		notificationsStore.setState({ items: [ask], unread: 1, toasts: [ask] });
+		const said = () => {
+			const { items, unread, toasts } = notificationsStore.getState();
+			return { items, unread, toasts, tips: toastsStore.getState().toasts };
+		};
+		override = relay(false);
+		const client = mount("/stats/quota");
+		expect(await screen.findByTestId("quota-account")).toHaveTextContent("97%");
+		const before = said();
+		posts = [];
+		override = relay(true);
+		await client.refetchQueries({ queryKey: ["relay-quotas"] });
+		await waitFor(() =>
+			expect(screen.getByTestId("quota-account")).toHaveTextContent(
+				"密钥权限太大",
+			),
+		);
+		expect(said()).toEqual(before);
+		expect(posts).toEqual([]);
 	});
 
 	it("登录失效的写明要重新登录，给出入口", async () => {
