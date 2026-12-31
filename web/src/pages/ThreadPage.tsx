@@ -51,6 +51,7 @@ import { useLineDock } from "../components/composer/useLineDock";
 import { DesktopLiveCard } from "../components/desktop/DesktopLiveCard";
 import { NotFoundPage } from "../components/layout/NotFoundPage";
 import { useNativePage } from "../components/layout/PageHeader";
+import { useReturnMotion } from "../components/rail/rail-motion";
 import { useRailFocus } from "../components/rail/use-rail-focus";
 import { withChecks } from "../components/review/check-rows";
 import { ReviewBroke } from "../components/review/ReviewBroke";
@@ -838,6 +839,7 @@ export function ThreadScreen({
 	/** 转录被面板标签、最大化面板或外层相邻标签挡住（保持挂载、仍参与布局，见下面纸面的注释）。 */
 	const away = hidden || panelFull || !onAgent;
 	const nativePage = useNativePage();
+	const returning = useReturnMotion(peer && !onAgent, peer, threadId);
 	// 同级面板自己让出顶部安全区，切换时不改 main 的高度和虚拟列表的 paddingStart。
 	// 协调对话被外层标签切走时仍把安全区交回外壳；expanded 和双段也由外壳处理。
 	const bleed = !expanded && !dual && !hidden;
@@ -1076,7 +1078,7 @@ export function ThreadScreen({
 				data-testid="transcript-pane"
 				data-pane={dual ? "primary" : undefined}
 				inert={away}
-				className={`flex h-full min-w-0 ${dual ? "" : "flex-1"} ${hidden || panelFull ? "absolute inset-0" : "relative"} ${away ? "pointer-events-none opacity-0" : ""}`}
+				className={`flex h-full min-w-0 ${dual ? "" : "flex-1"} ${hidden || panelFull ? "absolute inset-0" : "relative"} ${away ? "pointer-events-none opacity-0" : returning}`}
 				style={dual ? { width: segments.left, flex: "none" } : undefined}
 				{...fileDrop.bind}
 			>
