@@ -9,8 +9,8 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/egress"
-	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/store/storetest"
 )
 
 // 写入（EncodeGitHubGates）与读出（ParseGitHubGates）同形：规整后的 JSON 读回来就是规整后的值。
@@ -41,8 +41,7 @@ func policyOf(t *testing.T, s *Service, orbID string) egress.Policy {
 // 安全边界：项目门禁改动后，已 setup 的 orb 缓存的出站策略作废，下一次 policyFor 带上新门禁；其它项目的 orb 不受影响。
 func TestInvalidateProjectPoliciesAppliesGates(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(ctx, t.TempDir())
-	require.NoError(t, err)
+	st := storetest.Open(t, ctx, t.TempDir())
 	t.Cleanup(func() { _ = st.Close() })
 	prj, orb, _ := gateStore(t, st)
 	gh := stubGitHub{ok: true, gs: GitHubSetup{Login: "oryn-bot", APIOrigin: "https://api.github.com", GitOrigin: "https://github.com"}}
@@ -78,8 +77,7 @@ func TestInvalidateProjectPoliciesAppliesGates(t *testing.T) {
 // 返回并缓存新门禁。
 func TestPolicyRebuildRacingInvalidate(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(ctx, t.TempDir())
-	require.NoError(t, err)
+	st := storetest.Open(t, ctx, t.TempDir())
 	t.Cleanup(func() { _ = st.Close() })
 	prj, orb, _ := gateStore(t, st)
 	gh := stubGitHub{ok: true, gs: GitHubSetup{Login: "oryn-bot", APIOrigin: "https://api.github.com", GitOrigin: "https://github.com"}}

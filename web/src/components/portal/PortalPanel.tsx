@@ -9,14 +9,17 @@
  */
 import { type ReactNode, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useBoxOfOrb } from "../../api/box-queries";
 import type { Orb, Schemas } from "../../api/client";
 import { useServiceAction } from "../../api/queries";
 import { copyWithToast } from "../../lib/context-menu/selection-groups";
 import { isImeKeyEvent } from "../../lib/ime";
 import { useThread } from "../../state/stores";
 import { uiStore, useUi } from "../../state/ui";
+import { BoxStartLink } from "../boxes/BoxStartLink";
 import { useWidthAtLeast } from "../files/hooks";
 import { SERVICE_TONE, ServiceLogDialog } from "../thread/ServicesSection";
+import { StartFailed } from "../thread/StartFailed";
 import { useOrbOf } from "../thread/ThreadHeader";
 import { StatusDot } from "../ui/data";
 import { Icon } from "../ui/icons";
@@ -163,9 +166,11 @@ function PortalView({
 	const url = portalUrl(template, stop.port, stop.path);
 	const links = linkItems(portals, stop, go);
 	const service = orb.services?.find((s) => s.name === portal.service);
-	// orb 不在运行时服务状态不作数：照常加载，请求自己会唤醒它
+	// orb 不在运行时服务状态不作数：照常加载，请求自己会唤醒它（没启动起来的、停着的 box 叫不醒，给原因和按钮）
 	const live = orb.state === "ready" ? service : undefined;
 	const down = live && DOWN[live.status];
+	const boxOff = orb.box === true && orb.state === "stopped";
+	const box = useBoxOfOrb(boxOff ? orb.id : undefined);
 
 	const reload = () => setNonce((n) => n + 1);
 	const back: MenuItem = {
@@ -216,7 +221,7 @@ function PortalView({
 			<span className="max-w-24 truncate font-medium text-fg">
 				{portal.service}
 			</span>
-			<span className="@max-[18rem]:hidden shrink-0 text-faint tabular-nums">
+			<span className="@max-[20rem]:hidden shrink-0 text-faint tabular-nums">
 				:{stop.port}
 			</span>
 		</>
@@ -305,7 +310,7 @@ function PortalView({
 						icon="refresh"
 						box="xs"
 						label={t("portal.reload")}
-						className="@max-[18rem]:hidden"
+						className="@max-[20rem]:hidden"
 						onClick={reload}
 					/>
 				</form>
@@ -315,6 +320,7 @@ function PortalView({
 					size="sm"
 					title={t("portal.openNew")}
 					className="shrink-0 pointer-coarse:h-10"
+					disabled={orb.state === "failed" || boxOff}
 					onClick={() =>
 						window.open(
 							portalFrameSrc(template, stop.port, stop.path),
@@ -333,7 +339,17 @@ function PortalView({
 				/>
 			</div>
 			<div className="min-h-0 flex-1 overflow-hidden">
-				{live && down ? (
+				{orb.state === "failed" ? (
+					<div className="h-full overflow-y-auto p-2.5">
+						<StartFailed threadId={threadId} orb={orb} />
+					</div>
+				) : boxOff ? (
+					<EmptyState
+						icon="globe"
+						title={t("boxes.off")}
+						action={<BoxStartLink box={box} />}
+					/>
+				) : live && down ? (
 					<ServiceDown
 						orbId={orb.id}
 						service={live}

@@ -28,7 +28,8 @@ func TestTurnAgentWrote(t *testing.T) {
 		require.Empty(t, reason)
 		head, err := f.r.headMark(t.Context(), f.top)
 		require.NoError(t, err)
-		require.NoError(t, f.r.saveSnapshot(t.Context(), f.top, "t", phase, tree, "", turnNote{head: head, thread: thread}))
+		writeFile(t, filepath.Join(f.r.home, ".oryn", "threads", thread, "turn-segments", "t"), "one")
+		require.NoError(t, f.r.saveSnapshot(t.Context(), f.top, "t", phase, tree, "", turnNote{head: head, thread: thread, segment: "one"}))
 	}
 	byAgent := func() map[string]bool {
 		got := map[string]bool{}

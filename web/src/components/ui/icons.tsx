@@ -30,6 +30,7 @@ import { ArrowsVertical } from "@phosphor-icons/react/dist/csr/ArrowsVertical";
 import { ArrowUp } from "@phosphor-icons/react/dist/csr/ArrowUp";
 import { ArrowUpRight } from "@phosphor-icons/react/dist/csr/ArrowUpRight";
 import { At } from "@phosphor-icons/react/dist/csr/At";
+import { BatteryMedium } from "@phosphor-icons/react/dist/csr/BatteryMedium";
 import { Bell } from "@phosphor-icons/react/dist/csr/Bell";
 import { Bookmark } from "@phosphor-icons/react/dist/csr/Bookmark";
 import { BookOpenText } from "@phosphor-icons/react/dist/csr/BookOpenText";
@@ -352,6 +353,7 @@ const ICONS = {
 	fire: Fire,
 	fastForward: FastForward,
 	/** 速度档位：标准 / 极速（快速 = fastForward，慢速 = hourglass） */
+	battery: BatteryMedium,
 	gauge: Gauge,
 	rocket: RocketLaunch,
 	/** 仅自己可访问（Portal 的 URL 胶囊） */

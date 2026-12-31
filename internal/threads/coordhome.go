@@ -35,7 +35,7 @@ func (s *Service) RebuildCoordinatorHome(ctx context.Context, orbID, home string
 			return err
 		}
 		for _, sha := range shas {
-			if err := s.copyBlob(sha, filepath.Join(home, ".omp", "agent", "blobs", sha)); err != nil {
+			if err := s.copyBlob(sha, filepath.Join(home, ".omp", "state", "omp", "blobs", sha)); err != nil {
 				slog.Warn("threads: 补回协调对话的图片失败", "thread", id, "sha256", sha, "err", err)
 			}
 		}

@@ -54,8 +54,10 @@ type Service struct {
 	// acctOp 串行化改凭据的操作（完成登录、登出）：一个的清理不会与另一个的提交交错。
 	acctOp sync.Mutex
 
-	mu        sync.Mutex
-	st        settingsState
+	mu sync.Mutex
+	st settingsState
+	// learned 是本进程在当前账号下看到过的各模型配置（不落库），发现只成功一部分时用来补齐。
+	learned   map[string]conv.Discovered
 	gen       uint64 // 账号代次：登出、熔断、开始提交一次登录时加一；请求、回合与登录都只在自己那一代里生效
 	avail     string // 空 = 本机可用；否则是不可用的原因
 	cloaker   *conv.Cloaker
@@ -460,12 +462,45 @@ func (s *Service) writeRosterLocked(r []agyapi.Model) error {
 	return err
 }
 
-// rosterSeen 记下父进程重启后第一次 session/new 看到的名单；变了就落库并重新下发。
-func (s *Service) rosterSeen(r []agyapi.Model) {
-	if len(r) == 0 {
+// signedIn 返回当前的账号代次；网关没启用或账号不可用时 ok 为假（与 gate 不同：名单为空时照样可以去发现）。
+func (s *Service) signedIn() (gen uint64, ok bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.gen, s.avail == "" && s.st.enabled && s.st.riskAckAt > 0 && s.st.account.State == agyapi.AccountOK
+}
+
+// rosterSeen 记下父进程重启后第一次 session/new 看到的名单（只知道当前模型的档位，其余随后由 discoverSoon 补）。
+func (s *Service) rosterSeen(v sighting) {
+	v.caps = s.eng.capabilities()
+	s.mu.Lock()
+	gen := s.gen
+	s.mu.Unlock()
+	s.updateRoster(gen, v)
+}
+
+// mergeRosterLocked 把看到的配置并进 learned，返回合并后的名单。
+func (s *Service) mergeRosterLocked(v sighting) []agyapi.Model {
+	if s.learned == nil {
+		s.learned = map[string]conv.Discovered{}
+	}
+	for id, d := range v.found {
+		s.learned[id] = fillDiscovered(d, s.learned[id])
+	}
+	return v.roster(s.learned, s.st.roster)
+}
+
+// updateRoster 用看到的名单更新目录；变了就落库并重新下发。gen 是开始看时的账号代次，之后登出或重新登录过的不算数。
+func (s *Service) updateRoster(gen uint64, v sighting) {
+	s.mu.Lock()
+	if gen != s.gen {
+		s.mu.Unlock()
 		return
 	}
-	s.mu.Lock()
+	r := s.mergeRosterLocked(v)
+	if len(r) == 0 {
+		s.mu.Unlock()
+		return
+	}
 	same := rosterEqual(s.st.roster, r)
 	var err error
 	if !same {
@@ -723,7 +758,9 @@ func (s *Service) FinishLogin(ctx context.Context, loginID, code string) (agyapi
 	s.mu.Unlock()
 	// 新凭据只对新进程生效
 	s.eng.restart()
-	roster, perr := s.eng.probe(ctx)
+	pctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*rpcTimeout)
+	seen, perr := s.eng.probe(pctx, true, s.eng.acquireSlot)
+	cancel()
 	if s.afterProbe != nil {
 		s.afterProbe()
 	}
@@ -747,6 +784,8 @@ func (s *Service) FinishLogin(ctx context.Context, loginID, code string) (agyapi
 		s.apply(changed)
 		return agyapi.Status{}, agyapi.Errorf(http.StatusBadGateway, "login_failed", "登录成功，但探测会话失败：%s", c.Message)
 	}
+	s.learned = nil // 换了账号或重新登录：之前看到的不再作数
+	roster := s.mergeRosterLocked(seen)
 	werr := errors.Join(s.writeAccountLocked(agyapi.Account{State: agyapi.AccountOK, Email: l.Email()}), s.writeRosterLocked(roster))
 	changed := s.refreshLocked()
 	s.mu.Unlock()
@@ -790,6 +829,7 @@ func (s *Service) SignOut(ctx context.Context) (agyapi.Status, error) {
 	s.eng.restart()
 	err = errors.Join(err, s.host.SignOut(), s.eng.clearLedgers())
 	s.mu.Lock()
+	s.learned = nil
 	err = errors.Join(err, s.writeRosterLocked(nil))
 	changed = s.refreshLocked()
 	s.mu.Unlock()
@@ -800,12 +840,20 @@ func (s *Service) SignOut(ctx context.Context) (agyapi.Status, error) {
 	return s.Status(ctx)
 }
 
-// RefreshQuota 立即查一次额度。
+// RefreshQuota 立即查一次额度，同时重新发现模型名单；名单逾期没做完时先返回，后台做完再下发。
 func (s *Service) RefreshQuota(ctx context.Context) (agyapi.Status, error) {
 	if s.host == nil {
 		return agyapi.Status{}, agyapi.ErrUnavailable
 	}
+	found := s.eng.discover(s.eng.acquireSlot)
+	late := time.NewTimer(refreshWait)
+	defer late.Stop()
 	_, _ = s.host.RefreshQuota(ctx) // 失败写在 Quota.Error 里，照常返回状态
+	select {
+	case <-found:
+	case <-late.C:
+	case <-ctx.Done():
+	}
 	return s.Status(ctx)
 }
 

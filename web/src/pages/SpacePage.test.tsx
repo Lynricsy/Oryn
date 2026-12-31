@@ -22,11 +22,15 @@ import {
 	useNavigate,
 } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Thread } from "../api/client";
+import type { Orb, Thread } from "../api/client";
 import { confirmStore } from "../lib/confirm";
 import { useIntentNavigation } from "../lib/intent";
 import { threads as fixtureThreads, M9_IDS } from "../mock/fixtures";
 import { MockServer } from "../mock/server";
+import {
+	type AppNotification,
+	notificationsStore,
+} from "../state/notifications";
 import { indexStore } from "../state/stores";
 import { loadSideColumns, uiStore } from "../state/ui";
 import { answerConfirm } from "../test/confirm";
@@ -91,7 +95,10 @@ afterEach(() => {
 	localStorage.clear();
 	uiStore.setState(loadSideColumns());
 	indexStore.getState().setAll([], 0);
+	notificationsStore.setState({ items: [], toasts: [], unread: 0 });
 });
+
+const API = "/api/v1/threads";
 
 let go: NavigateFunction;
 function Nav() {
@@ -130,6 +137,27 @@ function mount(width: number, id: string = M9_IDS.space) {
 			</MemoryRouter>
 		</QueryClientProvider>,
 	);
+}
+
+/** 这条线程来提问，返回这一下有没有弹提示。 */
+function asks(threadId: string): boolean {
+	const s = notificationsStore.getState;
+	const id = `ntf_${s().items.length}_${threadId}`;
+	act(() =>
+		s().onNotification({
+			id,
+			kind: "input",
+			threadId,
+			title: "要不要继续？",
+			body: "",
+			url: `/t/${threadId}`,
+			createdAt: Date.now(),
+			deliveries: [],
+		} as AppNotification),
+	);
+	const shown = s().toasts.some((n) => n.id === id);
+	act(() => s().dismissToast(id));
+	return shown;
 }
 
 /** 「现在」里某一节列着的线程；收着的归档先展开。 */
@@ -225,6 +253,100 @@ describe("SpacePage", () => {
 		expect(rail.querySelector(".rail-layer")).not.toBeNull();
 		fireEvent.click(screen.getByTestId("rail-back"));
 		expect(rail.querySelector(".rail-layer")).toBeNull();
+	});
+
+	it("没启动起来给哪个按钮和线程页一样：box 去它自己的页面，保存的环境走恢复，机器不见了重新查找", async () => {
+		mount(1280);
+		await screen.findByTestId("space-threads");
+		const cur = indexStore.getState().threads[M9_IDS.spaceWorking] as Thread;
+		const base = indexStore.getState().orbs[cur.orbId ?? ""] as Orb;
+		const fail = (
+			kind: "orb_failed" | "agent_failed",
+			over: Partial<Thread>,
+			orb?: Partial<Orb>,
+		) =>
+			act(() => {
+				const next = { ...cur, ...over };
+				if (orb)
+					indexStore
+						.getState()
+						.upsertOrb({ ...base, ...orb, id: next.orbId ?? "" } as Orb);
+				indexStore.getState().upsertThread({
+					...next,
+					state: "error",
+					error: {
+						kind,
+						reason: next.workspace ? "restore_failed: import_failed" : "x",
+					},
+				});
+			});
+		const posted: string[] = [];
+		const real = globalThis.fetch;
+		vi.stubGlobal("fetch", (input: Request) => {
+			if (input.method === "POST") posted.push(new URL(input.url).pathname);
+			return real(input);
+		});
+		const card = () => within(screen.getByTestId("space-failed"));
+		const retry = () => card().queryByRole("button", { name: "重试" });
+
+		fail(
+			"orb_failed",
+			{ orbId: "orb-gone-box" },
+			{ box: true, state: "failed" },
+		);
+		expect(card().getByRole("link", { name: "去 Boxes 页" })).toHaveAttribute(
+			"href",
+			"/boxes",
+		);
+		expect(retry()).toBeNull();
+
+		fail(
+			"agent_failed",
+			{ orbId: "orb-gone-box" },
+			{ box: true, state: "ready" },
+		);
+		expect(card().queryByRole("link")).toBeNull();
+		fireEvent.click(retry() as HTMLElement);
+		await waitFor(() => expect(posted).toEqual([`${API}/${cur.id}/wake`]));
+
+		posted.length = 0;
+		fail("agent_failed", {
+			orbId: undefined,
+			workspace: {
+				state: "restore_failed",
+				archiveId: "wsa_1",
+				savedAt: 1,
+				sizeBytes: 1,
+				errorCode: "import_failed",
+			} as Thread["workspace"],
+		});
+		expect(screen.getByTestId("space-failed")).not.toHaveTextContent(
+			"import_failed",
+		);
+		fireEvent.click(retry() as HTMLElement);
+		await waitFor(() =>
+			expect(posted).toEqual([`${API}/${cur.id}/workspace/restore`]),
+		);
+
+		posted.length = 0;
+		fail(
+			"orb_failed",
+			{ orbId: "orb-lost", workspace: undefined },
+			{
+				state: "failed",
+				missing: {
+					kind: "lost",
+					since: 1,
+					reason: "store_mismatch",
+					detail: "",
+				},
+			},
+		);
+		expect(retry()).toBeNull();
+		fireEvent.click(card().getByRole("button", { name: "重新查找" }));
+		await waitFor(() =>
+			expect(posted).toEqual(["/api/v1/orbs/orb-lost/resume"]),
+		);
 	});
 
 	it("expanded：右上角同一个按钮收起、打开右列，聊天成为最右侧纸面，写到一半的内容与开合都留着；和线程页右栏分开记", async () => {
@@ -428,6 +550,63 @@ describe("SpacePage", () => {
 		fireEvent.click(within(visibleTabs).getByRole("tab", { name: "聊天" }));
 		expect(pane).not.toHaveAttribute("inert");
 		expect(pane).not.toHaveClass("opacity-0");
+	});
+
+	const openRunning = async () => {
+		const row = (await screen.findByTestId("space-running")).querySelector(
+			"[data-thread-card] button",
+		);
+		fireEvent.click(row as HTMLElement);
+		await screen.findByTestId("worker-layer");
+	};
+
+	it("侧栏里点开的线程来提问：看得见时不弹提示，收起侧栏后要弹，再展开又不弹", async () => {
+		mount(1280);
+		await openRunning();
+		expect(asks(M9_IDS.spaceWorking)).toBe(false);
+		const side = screen.getByTestId("space-side");
+		fireEvent.click(
+			within(side).getAllByRole("button", { name: "收起侧栏" })[0] as Element,
+		);
+		await waitFor(() => expect(side).not.toBeVisible());
+		expect(asks(M9_IDS.spaceWorking)).toBe(true);
+		fireEvent.click(screen.getByRole("button", { name: "打开侧栏" }));
+		expect(screen.getByTestId("worker-layer")).toBeVisible();
+		expect(asks(M9_IDS.spaceWorking)).toBe(false);
+	});
+
+	it("窄屏切回聊天后那一层还挂着：来提问要弹，切回去又不弹", async () => {
+		mount(800);
+		const pane = await screen.findByTestId("space-chat");
+		const pick = (name: string) =>
+			fireEvent.click(
+				within(
+					screen
+						.getAllByTestId("space-tabs")
+						.find((x) => !x.closest("[inert]")) as HTMLElement,
+				).getByRole("tab", { name }),
+			);
+		await waitFor(() => screen.getByTestId("space-tabs"));
+		pick("概览");
+		await openRunning();
+		expect(asks(M9_IDS.spaceWorking)).toBe(false);
+		pick("聊天");
+		expect(pane).not.toHaveAttribute("inert");
+		expect(asks(M9_IDS.spaceWorking)).toBe(true);
+		pick("概览");
+		expect(asks(M9_IDS.spaceWorking)).toBe(false);
+	});
+
+	it("手机上从那一层返回：来提问要弹", async () => {
+		mount(390);
+		fireEvent.click(await screen.findByRole("button", { name: /^打开侧栏/ }));
+		await openRunning();
+		expect(asks(M9_IDS.spaceWorking)).toBe(false);
+		fireEvent.click(screen.getByTestId("rail-back"));
+		await waitFor(() =>
+			expect(screen.queryByTestId("worker-layer")).toBeNull(),
+		);
+		expect(asks(M9_IDS.spaceWorking)).toBe(true);
 	});
 
 	it("同一 Space 的通知从线程标签回到原聊天", async () => {
@@ -674,9 +853,7 @@ describe("SpacePage", () => {
 
 	it("找不到 Space：带顶栏的「找不到」页，能回首页", async () => {
 		mount(1280, "spc_01JD0000000000000000NOPE00");
-		expect(
-			await screen.findByText("找不到这个空间，可能已经删除"),
-		).toBeVisible();
+		expect(await screen.findByText("找不到这个空间，可能已删除")).toBeVisible();
 		expect(screen.getByRole("heading", { name: "空间" })).toBeVisible();
 		expect(screen.getByRole("button", { name: "回首页" })).toBeVisible();
 	});

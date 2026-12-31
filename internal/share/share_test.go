@@ -667,6 +667,7 @@ func TestFiles(t *testing.T) {
 		{"photo.png", "\x89PNG\r\n\x1a\n" + strings.Repeat("p", 64), "image/png", "inline; filename*=UTF-8''photo.png"},
 		{"notes 1.txt", "hello public world", "text/plain; charset=utf-8", "inline; filename*=UTF-8''notes%201.txt"},
 		{"page.html", "<!doctype html><script>alert(1)</script>", "application/octet-stream", "attachment; filename*=UTF-8''page.html"},
+		{"clip.MP4", "\x00\x00\x00\x18ftypmp42", "video/mp4", "attachment; filename*=UTF-8''clip.MP4"},
 		{"报告.pdf", "%PDF-1.4 fake", "application/octet-stream", "attachment; filename*=UTF-8''%E6%8A%A5%E5%91%8A.pdf"},
 	}
 	for _, c := range cases {

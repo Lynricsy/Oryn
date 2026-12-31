@@ -256,6 +256,20 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 			slog.Warn("threads: 跳过无法解析的会话行", "thread", t.id, "file", p.File, "err", err)
 			continue
 		}
+		if pe.Assistant && t.drainingCheck.Load() {
+			// 中止可能留下半条回复。仍走原来的条目去重和用量重算，不让正文或工具出现在检查过程里。
+			var entry, msg map[string]json.RawMessage
+			if err := json.Unmarshal(pe.Payload, &entry); err != nil {
+				return apigen.LinkCtlEntriesAppendResult{}, err
+			}
+			if err := json.Unmarshal(entry["message"], &msg); err != nil {
+				return apigen.LinkCtlEntriesAppendResult{}, err
+			}
+			msg["content"] = json.RawMessage(`[]`)
+			entry["message"], _ = json.Marshal(msg)
+			pe.Payload, _ = json.Marshal(entry)
+			pe.BlobRefs = nil
+		}
 		parsed = append(parsed, pe)
 		es := byLine[i]
 		switch {
@@ -392,13 +406,19 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 					leaf = &id
 				}
 			}
-			if isNew && pe.Type == "message" {
+			// 主人运行技能没有配套的 user 消息。只推进时间，不把技能正文交给消息观察者。
+			ownerSkill := false
+			if isNew && !synthetic && !pe.OffBranch && pe.Type == "custom_message" {
+				_, args, ok := transcript.OwnerSkill(transcript.Entry{Type: pe.Type, Payload: pe.Payload})
+				ownerSkill = ok && !transcript.IsAutomatedPrompt(args)
+			}
+			if isNew && (pe.Type == "message" || ownerSkill) {
 				ts := now
 				if pe.TS != nil {
 					ts = *pe.TS
 				}
 				lastMsg = &ts
-				if pe.TurnTS != nil {
+				if pe.TurnTS != nil || ownerSkill {
 					// 用户消息（提示）另记 last_prompt_at：侧栏按它排序，agent 的回复与工具调用不让线程重排
 					lastPrompt = &ts
 				}
@@ -481,6 +501,9 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 	// 先登记缺失 blob 的拉取，再推送条目：客户端收到条目后立即请求的 GET blobs/{sha} 能等到在途的拉取
 	if len(blobs) > 0 {
 		s.fetchBlobs(orbID, blobs)
+	}
+	if err == nil {
+		s.warmVideoPosters(by)
 	}
 	if len(entries) > 0 && main && leafJumped {
 		// 离分支标记把叶子移到别的分支或空分支：同 switchLeafLocked，以新版本发 transcript.reset，

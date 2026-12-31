@@ -490,6 +490,23 @@ type BoxSecret struct {
 	UpdatedAt int64  `json:"updatedAt"`
 }
 
+type BranchCleanup struct {
+	ID            int64   `json:"id"`
+	ProjectID     string  `json:"projectId"`
+	RepoID        string  `json:"repoId"`
+	Run           string  `json:"run"`
+	Name          string  `json:"name"`
+	Sha           string  `json:"sha"`
+	Branch        string  `json:"branch"`
+	NoThread      bool    `json:"noThread"`
+	Outcome       *string `json:"outcome"`
+	Detail        *string `json:"detail"`
+	Restored      *string `json:"restored"`
+	RestoreDetail *string `json:"restoreDetail"`
+	CreatedAt     int64   `json:"createdAt"`
+	DoneAt        *int64  `json:"doneAt"`
+}
+
 type BrowserProfile struct {
 	ID              string  `json:"id"`
 	Name            string  `json:"name"`
@@ -561,11 +578,28 @@ type Character struct {
 	DeletedAt *int64 `json:"deletedAt"`
 }
 
+type CharacterJob struct {
+	ID          string  `json:"id"`
+	BotID       string  `json:"botId"`
+	ThreadID    string  `json:"threadId"`
+	State       string  `json:"state"`
+	Body        string  `json:"body"`
+	CharacterID *string `json:"characterId"`
+	Version     *int64  `json:"version"`
+	CostUsd     float64 `json:"costUsd"`
+	Images      int64   `json:"images"`
+	Unpriced    int64   `json:"unpriced"`
+	Unknown     int64   `json:"unknown"`
+	CreatedAt   int64   `json:"createdAt"`
+	UpdatedAt   int64   `json:"updatedAt"`
+}
+
 type CharacterVersion struct {
-	CharacterID string `json:"characterId"`
-	Version     int64  `json:"version"`
-	Pack        string `json:"pack"`
-	CreatedAt   int64  `json:"createdAt"`
+	CharacterID string  `json:"characterId"`
+	Version     int64   `json:"version"`
+	Pack        string  `json:"pack"`
+	CreatedAt   int64   `json:"createdAt"`
+	Source      *string `json:"source"`
 }
 
 type ChatSecret struct {
@@ -1896,6 +1930,17 @@ type RecoveryCode struct {
 	CreatedAt int64  `json:"createdAt"`
 }
 
+type RelayQuota struct {
+	Provider string `json:"provider"`
+	BaseUrl  string `json:"baseUrl"`
+	Mode     string `json:"mode"`
+	Url      string `json:"url"`
+	Bindings string `json:"bindings"`
+	Probed   string `json:"probed"`
+	TriedAt  int64  `json:"triedAt"`
+	Reading  string `json:"reading"`
+}
+
 type RepoCommitThread struct {
 	ProjectID string  `json:"projectId"`
 	Sha       string  `json:"sha"`
@@ -2683,6 +2728,7 @@ type ThreadWorkState struct {
 	State                string  `json:"state"`
 	Unpushed             *int64  `json:"unpushed"`
 	CheckedAt            *int64  `json:"checkedAt"`
+	Branch               *string `json:"branch"`
 }
 
 type ToolCall struct {
@@ -2773,6 +2819,7 @@ type UsageRecord struct {
 	Ukey             *string `json:"ukey"`
 	ProjectID        *string `json:"projectId"`
 	SpaceID          *string `json:"spaceId"`
+	UnknownCostError bool    `json:"unknownCostError"`
 }
 
 type WebSession struct {

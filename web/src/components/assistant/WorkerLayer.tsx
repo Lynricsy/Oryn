@@ -51,6 +51,7 @@ import {
 import { workerLive, workerTitle } from "./WorkerRow";
 import {
 	Bar,
+	isInView,
 	WorkerAppend,
 	WorkerFiles,
 	WorkerPlaceholder,
@@ -79,7 +80,7 @@ function WorkerScreen({
 }): ReactNode {
 	const { t } = useTranslation();
 	useWorkerSubscription(threadId);
-	useEffect(() => watchThread(threadId), [threadId]);
+	useEffect(() => watchThread(threadId, () => isInView(threadId)), [threadId]);
 	const gone = useThreadGone(threadId);
 	const indexed = useIndex((s) => s.threads[threadId]);
 	const loaded = useThread(threadId, (s) => s.thread);
@@ -445,5 +446,3 @@ function Elsewhere({ threadId }: { threadId: string }): ReactNode {
 		</div>
 	);
 }
-
-// ---------------------------------------------------------------- 改过的文件

@@ -48,13 +48,9 @@ import { isConnectionError } from "../../lib/action-error";
 import { selectionPrompt } from "../../lib/artifacts/prompt";
 import { attachmentSendTimeoutMs } from "../../lib/attachments";
 import {
-	type BusySend,
 	composerKeyAction,
 	type ParsedInput,
 	parseComposerInput,
-	setBusySend,
-	useBusySend,
-	useSendKey,
 } from "../../lib/composer";
 import {
 	composerGhost,
@@ -83,7 +79,6 @@ import {
 import { composeQuoted } from "../../lib/quote";
 import { reviewActive } from "../../lib/review";
 import { rememberSentTokens } from "../../lib/sent-token-labels";
-import { composerShortcuts, formatCombo } from "../../lib/shortcuts";
 import {
 	carriesAttachments,
 	coordinatorAllows,
@@ -175,7 +170,7 @@ import {
 	removePendingPrompts,
 } from "../transcript/pending-prompt";
 import { Icon } from "../ui/icons";
-import { describeError, IconButton, Menu, Spinner } from "../ui/primitives";
+import { describeError, IconButton, Spinner } from "../ui/primitives";
 import { AttachButton, AttachmentStrip } from "./attachments";
 import {
 	attachmentRefs,
@@ -192,6 +187,7 @@ import {
 	composerInputClass,
 	INPUT_PAD,
 	SendKey,
+	useSendTitle,
 } from "./ComposerParts";
 import { ExpandedEditor } from "./ExpandedEditor";
 import { FileDropOverlay, useFileDrop } from "./FileDrop";
@@ -202,6 +198,7 @@ import {
 	cancelPendingCompaction,
 	usePendingCompaction,
 } from "./PendingCompaction";
+import { QuotaReadout } from "./QuotaReadout";
 import { RecallNotices } from "./RecallNotices";
 import { RefHighlight, RefMenu, useRefMenu } from "./RefMenu";
 import { RoleTrack, useRoleActions } from "./RoleTrack";
@@ -246,18 +243,6 @@ function keptElsewhere(e: unknown): boolean {
 	);
 }
 
-const BUSY_LABEL = {
-	aside: "composer.aside",
-	steer: "composer.steer",
-	follow_up: "composer.queue",
-} as const satisfies Record<BusySend, string>;
-
-const BUSY_PLACEHOLDER = {
-	aside: "composer.placeholderAside",
-	steer: "composer.placeholderBusy",
-	follow_up: "composer.placeholderQueue",
-} as const satisfies Record<BusySend, string>;
-
 /**
  * 协调对话里按普通文本发送的前缀：没有工作区 / Python 内核，`!`、`$` 不起作用；旁路提问（`?`）只有 Space 的协调对话（`space`）能用。
  */
@@ -278,6 +263,7 @@ export const Composer = memo(function Composer({
 	coordinator = false,
 	space,
 	dropHandledByParent = false,
+	onSent,
 	mainline = false,
 	line: lineMode = false,
 	folded = false,
@@ -291,6 +277,8 @@ export const Composer = memo(function Composer({
 	space?: Schemas["Space"];
 	/** Bot 主线：模型与思考档位在页头的 Bot 菜单里，输入坞不放模型胶囊与页脚读数 */
 	mainline?: boolean;
+	/** 发出一条新消息（不含引导、排队与旁问）：对话回到最底下 */
+	onSent?: () => void;
 	/** 手机上没在写时收成一行：附件、输入框、模型标、发送；其余展开后才有 */
 	line?: boolean;
 	/** 往上翻历史时：连主线的常用语也收起 */
@@ -367,7 +355,6 @@ export const Composer = memo(function Composer({
 	/** 因为有附件没加上而停下的那次发送 */
 	const [blocked, setBlocked] = useState<SendMode | null>(null);
 	const escAt = useRef<number | null>(null);
-	const sendKey = useSendKey();
 	const coarse = useCoarsePointer();
 	const ref = useRef<HTMLTextAreaElement>(null);
 	const rootRef = useRef<HTMLDivElement>(null);
@@ -454,8 +441,27 @@ export const Composer = memo(function Composer({
 	);
 	const refsOn = (!coordinator || space !== undefined) && !text.startsWith("/");
 	// 前缀在协调对话里不起作用时输入中就写明，不悄悄按普通文本发出
-	const prefixAsText =
-		coordinator && coordinatorPlainText(parseComposerInput(text).kind, inSpace);
+	const inputKind = parseComposerInput(text).kind;
+	const prefixAsText = coordinator && coordinatorPlainText(inputKind, inSpace);
+	const plainText = inputKind === "empty" || inputKind === "text";
+	/** 这一条能不能旁问：带附件、引用了密钥、是命令、在回答提问时都按引导发（控制面也这样核对）。 */
+	const asideFits =
+		!coordinator &&
+		!asking &&
+		!att.hasFiles &&
+		!artifactSelection &&
+		!text.includes("@s:") &&
+		!tokensInText(text, tokens).some((x) => x.kind === "secret") &&
+		plainText;
+	/** 忙碌时按发送键、点发送钮实际怎样发 */
+	const busyMode: SendMode = asideFits ? "aside" : "steer";
+	// 只在按引导发时写成引导；`/btw`、`->` 排队等按自己的方式执行，与旁问一样写「发送」
+	const sendLabel = t(
+		busy && !asideFits && (prefixAsText || plainText)
+			? "composer.steer"
+			: "composer.send",
+	);
+	const sendTitle = useSendTitle(sendLabel);
 	const refMenu = useRefMenu({
 		projectId: refsOn && project?.github?.bound ? project.id : undefined,
 		// 关联仓库（M53）：克隆就绪的那些也取候选
@@ -649,10 +655,13 @@ export const Composer = memo(function Composer({
 	}, [insert, threadId]);
 
 	// 重新挂载后尽力恢复卸载时的光标与焦点；卸载时（DOM 还在）记下它们
+	const lateSelection = useRef<{ start: number; end: number } | null>(null);
 	useLayoutEffect(() => {
 		const el = ref.current;
 		if (!el) return;
-		const sel = getComposerDraft(threadId).selection;
+		const { selection: sel, text: now } = getComposerDraft(threadId);
+		// 首页交接的字在同一次提交里才写进草稿，等它显示出来再放光标
+		lateSelection.current = sel && el.value !== now ? sel : null;
 		if (sel) {
 			const idle =
 				document.activeElement === null ||
@@ -663,13 +672,21 @@ export const Composer = memo(function Composer({
 		return () => {
 			patchComposerDraft(threadId, {
 				selection: {
-					start: el.selectionStart,
-					end: el.selectionEnd,
+					start: lateSelection.current?.start ?? el.selectionStart,
+					end: lateSelection.current?.end ?? el.selectionEnd,
 					focused: document.activeElement === el,
 				},
 			});
 		};
 	}, [threadId]);
+
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 正文显示出来那一刻
+	useLayoutEffect(() => {
+		const sel = lateSelection.current;
+		if (!sel || ref.current?.value !== getComposerDraft(threadId).text) return;
+		lateSelection.current = null;
+		ref.current.setSelectionRange(sel.start, sel.end);
+	}, [text]);
 
 	const sentAt = useRef(Number.NEGATIVE_INFINITY);
 	useGrowingInput(
@@ -1075,24 +1092,6 @@ export const Composer = memo(function Composer({
 		}
 	};
 
-	const busySend = useBusySend();
-	/** 普通文字；命令、`.` 继续、`->` 排队有自己的执行方式，不按选的方式发 */
-	const plainText = ["empty", "text"].includes(parseComposerInput(text).kind);
-	/** 这一条能不能旁问：带附件、引用了密钥、是命令、在回答提问时都按引导发（控制面也这样核对）。 */
-	const asideFits =
-		!coordinator &&
-		!asking &&
-		!att.hasFiles &&
-		!artifactSelection &&
-		!text.includes("@s:") &&
-		!tokensInText(text, tokens).some((x) => x.kind === "secret") &&
-		plainText;
-	/** 忙碌时按发送键、点发送钮实际怎样发 */
-	const busyMode: BusySend =
-		coordinator || asking || !plainText || (busySend === "aside" && !asideFits)
-			? "steer"
-			: busySend;
-
 	/** 正在等不可发送记录存好、随后就要发送的那次提交。 */
 	const recording = useRef(false);
 	/** 这次提交刚重新核对过模型清单，不再核对。 */
@@ -1494,10 +1493,18 @@ export const Composer = memo(function Composer({
 					: undefined;
 			// 在 reset 清空附件之前定下时限。agent 没就绪时消息已由服务端落库、就绪后照样下发，唤醒再慢也不当成失败放回来
 			const timeout = sendTimeout(bubble && SWAP_HOLD_TIMEOUT_MS);
+			// 等保存、等应答的这会儿可能已经换了线程
+			const toEnd = () => {
+				if (composerMounted(threadId)) onSent?.();
+			};
 			if (bubble === undefined) {
-				if (await deliver(frame, timeout)) takeSent(sent, marker);
+				if (await deliver(frame, timeout)) {
+					takeSent(sent, marker);
+					toEnd();
+				}
 				return;
 			}
+			toEnd();
 			// 草稿离开输入区后，在途标记不再拦重复提交（再输入同样的文字是新的一条）
 			takeSent(sent, marker);
 			try {
@@ -1792,28 +1799,6 @@ export const Composer = memo(function Composer({
 			{t("composer.abortBash")}
 		</button>
 	);
-	// 忙碌时怎样发放在发送钮旁的菜单里，不必记按键：普通线程选的方式会记住，按钮上一直写着这一条实际怎样发；
-	// 协调对话没有旁问，点一项就按它发一次
-	// 命令、`->` 排队、继续等有自己的执行方式，不按这里选的发；没写内容时也没有可选的
-	const busyLabel = t(BUSY_LABEL[busyMode]);
-	const canPickSend =
-		canSend && (att.hasFiles || text.trim() !== "") && plainText;
-	const sendAs = [
-		...(coordinator
-			? []
-			: [{ mode: "aside", label: t("composer.sendAside") } as const]),
-		{ mode: "steer", label: t("composer.sendSteer") },
-		{ mode: "follow_up", label: t("composer.sendQueue") },
-		{ mode: "abort_and_prompt", label: t("composer.sendInterrupt") },
-	] as const;
-	const sendCombo = (mode: SendMode) => {
-		// 普通线程的发送键按选中的方式发（见 `busyMode`）；没选中的引导与旁问没有单独的键
-		const action = coordinator || mode !== busySend ? mode : "steer";
-		if (!coordinator && action === "steer" && mode !== busySend) return;
-		const combo = composerShortcuts(sendKey).find((s) => s.action === action)
-			?.combos[0];
-		return combo && formatCombo(combo);
-	};
 	// 收成一行时，工作中又没有要发的：发送的位置让给停止
 	const carried =
 		att.items.length + (quote ? 1 : 0) + (artifactSelection ? 1 : 0);
@@ -1850,7 +1835,8 @@ export const Composer = memo(function Composer({
 			)}
 			{!stopOnly && (
 				<SendKey
-					label={busy ? busyLabel : t("composer.send")}
+					label={sendLabel}
+					title={sendTitle}
 					disabled={!canSend}
 					waiting={waiting}
 					onClick={() => {
@@ -1858,56 +1844,6 @@ export const Composer = memo(function Composer({
 						void submit(busy ? busyMode : "prompt");
 						if (expanded) toggleExpanded(false);
 					}}
-				/>
-			)}
-			{/* 工作中一直占着位置：发出后不让停止钮挪到发送钮原来的地方，连点两下不会误停 */}
-			{busy && !stopOnly && (
-				<Menu
-					side="top"
-					className="flex shrink-0"
-					items={sendAs.map(({ mode, label }) => ({
-						key: mode,
-						label:
-							mode === "aside" ? (
-								<span className="block whitespace-normal py-0.5">
-									{label}
-									<span className="block text-2xs text-faint">
-										{t("composer.sendAsideHint")}
-									</span>
-								</span>
-							) : (
-								label
-							),
-						hint: coarse ? undefined : sendCombo(mode),
-						checked:
-							coordinator || mode === "abort_and_prompt"
-								? undefined
-								: mode === busySend,
-						disabled: mode === "abort_and_prompt" && !canPickSend,
-						onSelect: () => {
-							if (!coordinator && mode !== "abort_and_prompt") {
-								setBusySend(mode);
-								if (!coarse) ref.current?.focus({ preventScroll: true });
-								return;
-							}
-							void submit(mode);
-							if (expanded) toggleExpanded(false);
-							else if (!coarse) ref.current?.focus({ preventScroll: true });
-						},
-					}))}
-					trigger={(p) => (
-						<button
-							type="button"
-							aria-label={t("composer.sendAs")}
-							title={t("composer.sendAs")}
-							disabled={coordinator && !canPickSend}
-							className="inline-flex h-8 min-w-6 items-center justify-center gap-0.5 rounded-md px-1 text-muted text-xs transition-colors duration-150 hover:bg-hover hover:text-fg disabled:pointer-events-none disabled:opacity-45 pointer-coarse:min-w-9"
-							{...p}
-						>
-							{!coordinator && busyLabel}
-							<Icon name="chevronDown" size={13} />
-						</button>
-					)}
 				/>
 			)}
 		</>
@@ -2005,7 +1941,7 @@ export const Composer = memo(function Composer({
 						? ""
 						: askDigits.ready || (busy && asking)
 							? t("composer.placeholderAsk")
-							: t(busy ? BUSY_PLACEHOLDER[busyMode] : "composer.placeholder")
+							: t(busy ? "composer.placeholderBusy" : "composer.placeholder")
 				}
 				className={`${composerInputClass(expanded, inputPad, row ? "min-h-8" : undefined)} ${line ? "!max-h-8 overflow-hidden" : ""} ${MIRRORED_INPUT}`}
 				onChange={(e) => {
@@ -2150,6 +2086,9 @@ export const Composer = memo(function Composer({
 						{line && carried > 0 ? carriedKey : attach}
 					</div>
 				)}
+				{line && !mainline && (
+					<QuotaReadout threadId={threadId} onOpen={openAndFocus} />
+				)}
 				{expanded ? row && <div className="min-w-0 flex-1" /> : inputBlock}
 				{row && (
 					<div className="flex h-8 shrink-0 items-center">
@@ -2247,7 +2186,11 @@ export const Composer = memo(function Composer({
 					)}
 					{/* 放页脚而不放停止旁边：每一轮开始它都会消失，不能让停止按钮跟着移位、点空 */}
 					{continuesSoon && (
-						<span role="status" className="truncate text-muted">
+						<span
+							role="status"
+							data-yield="status"
+							className="shrink-0 truncate text-muted"
+						>
 							{t("stopRun.continuesSoon")}
 						</span>
 					)}
@@ -2255,6 +2198,7 @@ export const Composer = memo(function Composer({
 					{predicted.cycle && (
 						<span
 							role="status"
+							data-yield="cycle"
 							className="shrink-0 tabular-nums"
 							title={t("composer.predictionCycle")}
 						>

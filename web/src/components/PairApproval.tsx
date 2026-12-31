@@ -96,8 +96,8 @@ export function PairApproval({
 			>
 				<TextInput
 					aria-label={t("pair.code")}
-					className="max-w-48 font-mono uppercase tracking-widest"
-					placeholder="ABCD-EFGH"
+					className="min-w-52 max-w-60 flex-1 font-mono uppercase tracking-widest placeholder:font-sans placeholder:normal-case placeholder:tracking-normal"
+					placeholder={t("pair.placeholder")}
 					autoComplete="off"
 					value={code}
 					onChange={(e) => {

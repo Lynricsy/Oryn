@@ -10,6 +10,7 @@ import (
 func (s *Server) refRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /repos/{owner}/{repo}/git/ref/{ref...}", s.getRef)
 	mux.HandleFunc("GET /repositories/{id}", s.getRepoByID)
+	mux.HandleFunc("GET /repos/{owner}/{repo}/branches", s.protectedBranches)
 }
 
 // getRef 按 Repo.Refs（键为 heads/<分支>、tags/<tag>）回 `{ref, object{sha, type}}`：tag 的值是 TagObjects 里的附注 tag
@@ -52,9 +53,5 @@ func (s *Server) getRepoByID(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		rp = s.repoByID(id)
 	}
-	if rp == nil || !s.canRead(bearer(r), rp) {
-		fail(w, http.StatusNotFound, "Not Found")
-		return
-	}
-	writeJSON(w, http.StatusOK, s.repoJSON(r, rp))
+	s.answerRepo(w, r, rp)
 }

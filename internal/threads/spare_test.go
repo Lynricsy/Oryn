@@ -2,6 +2,7 @@ package threads
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -55,11 +56,23 @@ func TestSpareConversationHidden(t *testing.T) {
 	assert.True(t, pushed, "对照：普通助手对话照常推送")
 }
 
+// 测试 orb 没有控制连接，创建对话的后台任务在 startAgent 返回、清除 starting 后才调用 Wake。
+func (f *fixture) waitCoordinatorWake(orb string) {
+	f.t.Helper()
+	select {
+	case id := <-f.orbs.wakes:
+		require.Equal(f.t, orb, id)
+	case <-time.After(5 * time.Second):
+		f.t.Fatal("创建对话后没有唤醒 orb")
+	}
+}
+
 // readySpare 建一个备用助手对话，并让它像 agent 已起好、会话静止那样可认领。
 func (f *fixture) readySpare(orb string, a *agentConn) *thread {
 	f.t.Helper()
 	sp, err := f.s.CreateCoordinator(f.ctx, CoordinatorParams{Kind: KindAssistant, OrbID: orb, Hidden: true})
 	require.NoError(f.t, err)
+	f.waitCoordinatorWake(orb)
 	th, err := f.s.get(f.ctx, sp.ID)
 	require.NoError(f.t, err)
 	attach(th, a, apigen.AgentStatusReady)
@@ -73,7 +86,7 @@ func (f *fixture) readySpare(orb string, a *agentConn) *thread {
 // set_model → set_thinking_level → 首条消息；prompt 的应答之后才清除记录。
 func TestClaimedSparePromptSurvivesRestart(t *testing.T) {
 	f := newFixture(t, Config{})
-	lib := &fakeLibrary{}
+	lib := &timedLibrary{}
 	f.s.SetLibrary(lib)
 	th := f.readySpare(f.orb("ready"), fakeAgent(16))
 
@@ -85,6 +98,7 @@ func TestClaimedSparePromptSurvivesRestart(t *testing.T) {
 	require.NotEmpty(t, row.StartupFrames, "应答之前首批命令已落库")
 	require.Len(t, lib.binds, 1)
 	assert.True(t, lib.binds[0].inTx, "文件与认领同一事务绑定")
+	assert.InDelta(t, 5, lib.budget.Seconds(), 0.5, "认领时等附件同步")
 
 	// 模拟控制面重启：同一数据库上的新服务
 	f.s.Close()

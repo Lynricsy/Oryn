@@ -354,7 +354,7 @@ export const PromptCacheReadout = memo(function PromptCacheReadout({
 	const tone = viewTone(view);
 	const hit =
 		hitRatio !== undefined && view.kind !== "cold" ? (
-			<span className="text-faint max-sm:hidden">
+			<span data-yield="hit" className="text-faint max-sm:hidden">
 				· {t("promptCache.hit", { pct: Math.round(hitRatio * 100) })}
 			</span>
 		) : null;

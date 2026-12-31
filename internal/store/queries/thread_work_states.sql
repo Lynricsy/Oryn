@@ -3,10 +3,11 @@
 
 -- Record one sample; verdict columns keep their old values until SetThreadWorkVerdict.
 -- name: UpsertThreadWorkSample :exec
-INSERT INTO thread_work_states (thread_id, project_id, head, uncommitted, uncommitted_truncated, boundary, commits, commits_truncated, sampled_at)
-VALUES (@thread_id, @project_id, @head, @uncommitted, @uncommitted_truncated, @boundary, @commits, @commits_truncated, @sampled_at)
+INSERT INTO thread_work_states (thread_id, project_id, head, branch, uncommitted, uncommitted_truncated, boundary, commits, commits_truncated, sampled_at)
+VALUES (@thread_id, @project_id, @head, @branch, @uncommitted, @uncommitted_truncated, @boundary, @commits, @commits_truncated, @sampled_at)
 ON CONFLICT (thread_id, project_id) DO UPDATE SET
     head = excluded.head,
+    branch = excluded.branch,
     uncommitted = excluded.uncommitted,
     uncommitted_truncated = excluded.uncommitted_truncated,
     boundary = excluded.boundary,

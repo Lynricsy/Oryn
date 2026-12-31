@@ -521,8 +521,9 @@ func TestReadThreadLinks(t *testing.T) {
 	assert.Nil(t, d.Thread)
 	assert.Zero(t, calls.Load())
 
-	// GitHub 项目：反查一次并缓存
+	// 首次绑定后先等无编号镜像重建，再验证 GitHub 项目反查一次并缓存。
 	e.exec(t, `UPDATE projects SET github_repo_id = 42 WHERE id = ?`, pid)
+	require.Equal(t, StateReady, e.settle(t, pid).State)
 	gh.pulls[one] = pulled
 	told := 0
 	e.svc.cfg.Changed = func(string) { told++ }

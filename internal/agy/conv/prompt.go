@@ -67,7 +67,7 @@ func (s Shaper) User(text string) string { return s.Slash.Defuse(s.Cloak.User(te
 // Text 是改写过的一个文本块（上层发通知、工具增量等自己组装的输入用）。
 func (s Shaper) Text(text string) Block { return TextBlock(s.User(text)) }
 
-// userBlocks 改写一组块里的文本块，图片原样。
+// userBlocks 改写一组块里的文本块，图片与媒体原样。
 func (s Shaper) userBlocks(blocks []Block) []Block {
 	out := make([]Block, len(blocks))
 	for i, b := range blocks {
@@ -118,13 +118,13 @@ func (s Shaper) boundedResult(m Message) []Block {
 	return blocks
 }
 
-// steer 是作为 steering 送进本轮的工具结果：<tool_result> 包住文本与图片（照 Core 的 tool-result-images.md）。文本已改写过，这里只消解斜杠命令。
-func (s Shaper) steer(id, name string, text, images []Block) []Block {
+// steer 是作为 steering 送进本轮的工具结果：<tool_result> 包住文本与附件（照 Core 的 tool-result-images.md）。文本已改写过，这里只消解斜杠命令。
+func (s Shaper) steer(id, name string, text, attachments []Block) []Block {
 	out := []Block{TextBlock(resultOpen(id, name) + "\n")}
 	for _, b := range text {
 		out = append(out, TextBlock(s.Slash.Defuse(b.Text)))
 	}
-	out = append(out, images...)
+	out = append(out, attachments...)
 	out = append(out, TextBlock("\n</tool_result>"))
 	return mergeText(out)
 }
@@ -133,12 +133,8 @@ func resultOpen(id, name string) string {
 	return fmt.Sprintf("<tool_result id=%s name=%s>", quoteAttr(id), quoteAttr(name))
 }
 
-// resultReference 是放行 MCP 调用时的引用句（照 Core 的 tool-result-image-reference.md）。
-func resultReference(id, name string, images bool) string {
-	what := "Full output"
-	if images {
-		what = "Images"
-	}
+// resultReference 是放行 MCP 调用时的引用句（照 Core 的 tool-result-image-reference.md）；what 是送去 prompt 块里的东西。
+func resultReference(id, name, what string) string {
 	return fmt.Sprintf("[%s delivered in the matching %s prompt block]", what, resultOpen(id, name))
 }
 

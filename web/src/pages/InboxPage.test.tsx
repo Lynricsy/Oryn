@@ -306,7 +306,7 @@ describe("收件箱页", () => {
 		// 认不出原因（没有 cause）：原文；认得出：一句人话 + 抽出的镜像名，原文仍在
 		expect(preview("err")).toHaveTextContent("omp exited with status 1");
 		expect(preview("pull")).toHaveTextContent(
-			"拉取环境镜像被拒绝：镜像不存在或没有权限x:1docker run",
+			"环境镜像拉不下来，请检查镜像名和权限x:1docker run",
 		);
 
 		fireEvent.click(

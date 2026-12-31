@@ -28,6 +28,8 @@ import { useThread } from "../../state/stores";
 import { showToast } from "../../state/toasts";
 import { uiStore, useUi } from "../../state/ui";
 import { BoxStartLink } from "../boxes/BoxStartLink";
+import { StartFailed } from "../thread/StartFailed";
+import { useOrbOf } from "../thread/ThreadHeader";
 import { Icon } from "../ui/icons";
 import { Button, describeError } from "../ui/primitives";
 import { followThreadOrb } from "./drafts";
@@ -81,23 +83,28 @@ export default function FilesPanel({
 	const { t } = useTranslation();
 	const [agentSaved, setAgentSaved] = useState(false);
 	const orbState = useThread(threadId, (s) => s.orb?.state);
+	const orb = useOrbOf(threadId);
+	/** 没启动起来，读不了它的文件：只留 Agent 配置，上面说明原因 */
+	const failed = orbId !== undefined && orb?.state === "failed";
 	const offline = orbId !== undefined && orbState === "stopped";
-	// box 线程（M23）不唤醒：启停只由 Boxes 页决定，这里给去 Boxes 页的入口（box 列表没到时先不给）
+	// box 线程（M23）不唤醒：启停只由 Boxes 页决定，这里给去 Boxes 页的入口
 	const isBox = useThread(threadId, (s) => s.orb?.box === true);
 	const box = useBoxOfOrb(isBox ? orbId : undefined);
 	const wakeAction = isBox ? (
-		box && <BoxStartLink boxId={box.id} />
+		<BoxStartLink box={box} />
 	) : (
 		<WakeButton threadId={threadId} />
 	);
 	const sources = useMemo(() => {
 		const saved = () => setAgentSaved(true);
 		return [
-			...(orbId ? [orbFileSource(orbId, threadId, { offline })] : []),
+			...(orbId && !failed
+				? [orbFileSource(orbId, threadId, { offline })]
+				: []),
 			...(projectId ? [projectAgentConfigSource(projectId, saved)] : []),
 			agentConfigSource(saved),
 		];
-	}, [orbId, threadId, projectId, offline]);
+	}, [orbId, threadId, projectId, offline, failed]);
 	useLayoutEffect(() => {
 		if (orbId) followThreadOrb(threadId, orbId);
 	}, [threadId, orbId]);
@@ -113,7 +120,7 @@ export default function FilesPanel({
 				}
 			: undefined;
 	const fileToArtifact = useFileToArtifact();
-	const orbSource = orbId ? sources[0] : undefined;
+	const orbSource = orbId && !failed ? sources[0] : undefined;
 	const artifactImporter: FileArtifactImporter | undefined = orbSource
 		? {
 				sourceId: orbSource.id,
@@ -168,6 +175,12 @@ export default function FilesPanel({
 					<Icon name="info" size={13} className="shrink-0" />
 					{t("files.orbDeleted")}
 				</p>
+			)}
+			{failed && orb && (
+				// 原因很长、屏幕很矮时自己滚，不把下面的 Agent 配置挤没
+				<div className="max-h-1/2 shrink-0 overflow-y-auto px-2.5 pt-2.5">
+					<StartFailed threadId={threadId} orb={orb} />
+				</div>
 			)}
 			{agentSaved && (
 				<div className="flex shrink-0 items-center gap-2 bg-ok/10 py-1 pr-1 pl-3 text-ok-ink text-xs">

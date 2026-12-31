@@ -241,6 +241,7 @@ func (a *attentionBuild) waiting() ([]apigen.AttentionWaiting, error) {
 			var p confirmParams
 			_ = json.Unmarshal([]byte(c.Params), &p)
 			w.Title = cmp.Or(p.Title, c.Action+" "+cmp.Or(p.TargetLabel, c.Target)+"?")
+			w.Remaining = s.remainingTodos(a.ctx, p)
 		}
 		if err := a.withNote(&w, c.ID); err != nil {
 			return nil, err

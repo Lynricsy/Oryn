@@ -1127,6 +1127,77 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{id}/repo/cleanup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 能清理的分支：已经合并、没有线程在用、也没有开着的 PR
+         * @description 每次都现查 GitHub。只列 PR 已经合进基线分支、分支仍指着合并时那个提交的；拿不准的不列，确实没有线程记录的单独在 `noThread`。默认分支与受保护的
+         *     分支两边都不出现。没问到 GitHub 时 `issue` 写原因，`branches` 与 `kept` 为空。
+         */
+        get: operations["getProjectRepoCleanup"];
+        put?: never;
+        /**
+         * 从 GitHub 上删掉这些分支（后台逐个进行）
+         * @description 删之前重新算一遍名单：不再符合的、提交号和传来的不一样的跳过，并写明原因。每个分支都只在它还指着传来的提交时
+         *     才删。没问到 GitHub 时不开始，回 502 `github_unavailable`；账号没有写权限回 403 `github_no_push`；这个项目正在
+         *     清理回 409 `cleanup_running`；重试时项目已经换了仓库回 409 `repo_changed`。仓库不在 GitHub 回 409 `repo_not_github`。
+         */
+        post: operations["startProjectRepoCleanup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/repo/cleanup/log": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectIdPath"];
+            };
+            cookie?: never;
+        };
+        /** 清理过的分支：进行中的进度，与删掉的分支最后的提交号 */
+        get: operations["getProjectRepoCleanupLog"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/repo/cleanup/log/{itemId}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectIdPath"];
+                itemId: number;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 用原来的提交号在 GitHub 上重建一个删掉的分支
+         * @description 已经有同名分支时不覆盖。没恢复成时仍回 200，`restoreIssue` 写原因；没有这条记录、或它没有被删掉，回 404 `not_found`。
+         */
+        post: operations["restoreProjectRepoBranch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{id}/repo/tags": {
         parameters: {
             query?: never;
@@ -1475,7 +1546,7 @@ export interface paths {
          */
         post: operations["createProjectTodo"];
         /**
-         * 清除全部已完成的待办（未完成的不受影响）
+         * 清除已完成的待办（未完成的不受影响）
          * @description 项目不存在 → 404 `not_found`；项目已归档 → 409 `project_archived`。
          */
         delete: operations["clearDoneProjectTodos"];
@@ -4270,6 +4341,25 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/blobs/{sha256}/poster": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                sha256: components["schemas"]["Sha256"];
+            };
+            cookie?: never;
+        };
+        /** 视频快照封面，历史视频首次请求时生成；非视频或无法生成时返回 404 */
+        get: operations["getBlobPoster"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/characters": {
         parameters: {
             query?: never;
@@ -4287,6 +4377,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/characters/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 导入一个现成的图层角色包，存成新角色（请求体是 zip，格式见 docs/design/character.md）
+         * @description 整包检查，不合格什么都不留 → 400 `bad_character`，`message` 说明缺什么或哪里不对；超出大小 → 413 `too_large`。
+         *     没有头部特写时从图层里取一张，标出了圆的小图标自动缩小。不会覆盖已有的角色。只有主人能用；Bot 用 `import_character`。
+         */
+        post: operations["importCharacter"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/characters/{id}": {
         parameters: {
             query?: never;
@@ -4296,7 +4407,7 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** 一个角色和它现在用的角色包（不存在 → 404 `not_found`；「最近删除」里的也能取） */
+        /** 一个角色和它的角色包（不存在、没有这一版 → 404 `not_found`；「最近删除」里的也能取） */
         get: operations["getCharacter"];
         put?: never;
         post?: never;
@@ -4379,6 +4490,66 @@ export interface paths {
         get: operations["getCharacterFile"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/character-jobs/{jobId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                jobId: components["parameters"]["CharacterJobIdPath"];
+            };
+            cookie?: never;
+        };
+        /** 制作角色的一次活做到哪了（不存在 → 404 `not_found`） */
+        get: operations["getCharacterJob"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/character-jobs/{jobId}/picture": {
+        parameters: {
+            query?: {
+                /** @description 哪一张；只用来让换了图之后不取旧缓存 */
+                v?: string;
+            };
+            header?: never;
+            path: {
+                jobId: components["parameters"]["CharacterJobIdPath"];
+            };
+            cookie?: never;
+        };
+        /** 选中的草稿图，改一处时是现在的样子（webp，裁到只剩角色）；还没选、已经清掉 → 404 `not_found` */
+        get: operations["getCharacterJobPicture"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/character-jobs/{jobId}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                jobId: components["parameters"]["CharacterJobIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 停下来不做了，已经花的照记；已经做完或停了的 → 409 `wrong_state` */
+        post: operations["cancelCharacterJob"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6485,6 +6656,111 @@ export interface paths {
          *     state 不存在、过期或已用 → 400 `state_invalid`；换令牌失败 → 502 `token_exchange_failed`。
          */
         post: operations["finishMcpOAuthManual"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/quota-status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 某个模型现在用的订阅额度用完没有、几点恢复
+         * @description 只看管得到这个模型的窗口；几个账号全用完才是 `exhausted`，`resumeAt` 是最早恢复的时刻，供应商没给时省略。
+         *     手上的数说用完了、知道几点重置而且还没到，就直接回答；其余情况先重读一次再答。
+         *     `unknown` 是说不准：对不上是哪份额度、没读到，或重置时间过了还没有新读数。它既不是用完，也不是恢复了。
+         *     到了 `resumeAt` 要再问一次，`available` 才接着做；还不是就等到这次给的 `checkAt` 再问，不要连着问，也不要直接重试。
+         *     没有 `checkAt` 就是等不来：供应商没给重置时间，或 `reason` 写着要主人做什么。不要把空的时间当成现在。
+         *     不含令牌、密钥，也不含反代返回的报错原文。
+         */
+        get: operations["getQuotaStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/relay-quotas": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * models.yml 里各供应商（反代）的订阅额度与来源
+         * @description 立即返回手上的读数；到时间该重读的在后台去取，那几个带 `checking: true`，稍后再查即可。不含密钥。
+         *     `accounts` 里的名字、套餐、单位都是对方写的文字，只能当纯文本显示，不交给任何模型。
+         */
+        get: operations["getRelayQuotas"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/relay-quotas/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 现在就重读各供应商的额度（同一个地址最快 30 秒取一次） */
+        post: operations["refreshRelayQuotas"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/relay-quotas/{provider}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                provider: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * 设置一个供应商的额度从哪来、给哪些模型用
+         * @description 供应商不在 models.yml 里 → 404；地址不合规 → 400 `invalid_request`。`sub2api` 的新密钥先去确认是受限的，不是、或确认不了就不保存 → 400，
+         *     `code` 是 `relay_` 加读数里的错误码（如 `relay_full_access`）。地址换了主机而没有重填令牌时，存着的令牌一并删掉。
+         */
+        put: operations["putRelayQuota"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/relay-quotas/{provider}/try": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                provider: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 按给出的设置取一次额度，不保存 */
+        post: operations["tryRelayQuota"];
         delete?: never;
         options?: never;
         head?: never;
@@ -8653,6 +8929,25 @@ export interface paths {
         head?: never;
         /** 切换文件的可见范围（所属对话 / 库内共享） */
         patch: operations["patchAssistantFile"];
+        trace?: never;
+    };
+    "/api/v1/assistant/files/{id}/poster": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["AssistantFileIdPath"];
+            };
+            cookie?: never;
+        };
+        /** 文件库视频封面，非视频或无法生成时返回 404 */
+        get: operations["getAssistantFilePoster"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/assistant/files/{id}/content": {
@@ -11908,6 +12203,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/public/shares/{slug}/blobs/{sha256}/poster": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: components["parameters"]["ShareSlugPath"];
+                sha256: components["schemas"]["Sha256"];
+            };
+            cookie?: never;
+        };
+        /** 分享页视频封面，授权范围同 getPublicShareBlob，不可用时返回 404 */
+        get: operations["getPublicShareBlobPoster"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/public/shares/{slug}/view-frames": {
         parameters: {
             query?: never;
@@ -12264,12 +12579,70 @@ export interface components {
             version: number;
             /** @description 正在用它当头像的 Bot */
             wornBy: components["schemas"]["BotId"][];
+            /** @description 做它、改它一共花了多少；省略 = 不是在这里做的 */
+            cost?: components["schemas"]["CharacterCost"];
             createdAt: components["schemas"]["TimestampMs"];
             updatedAt: components["schemas"]["TimestampMs"];
             /** @description 移到「最近删除」的时刻；省略 = 没删 */
             deletedAt?: components["schemas"]["TimestampMs"];
             /** @description 永久删除的时刻；只在 `deletedAt` 有值时给 */
             purgeAt?: components["schemas"]["TimestampMs"];
+        };
+        /** @description 出图的实际花费，和用量页「制作角色」的行是同一个数 */
+        CharacterCost: {
+            /**
+             * Format: double
+             * @description 按标价算出来的合计
+             */
+            usd: number;
+            /**
+             * Format: int64
+             * @description 画了几张
+             */
+            pictures: number;
+            /**
+             * Format: int64
+             * @description 没有标价、没算进 `usd` 的张数
+             */
+            unpriced?: number;
+            /**
+             * Format: int64
+             * @description 没拿到结果、不知道收没收费的次数
+             */
+            unknown?: number;
+        };
+        CharacterJob: {
+            id: string;
+            botId: components["schemas"]["BotId"];
+            name: string;
+            /**
+             * @description `making` 在画图层、检查、重画坏的；`checking` 装好了，等 Bot 自己看一眼（最多 10 分钟）；`stuck` 有的图层重画几次还不行，
+             *     等主人决定
+             * @enum {string}
+             */
+            state: "drafting" | "choosing" | "making" | "checking" | "stuck" | "done" | "failed" | "cancelled";
+            /** @description 改做好的角色，而不是做新的 */
+            edit: boolean;
+            /** @description 这次要画的图层里画好了几张 */
+            done: number;
+            total: number;
+            /** @description 出图的位置占满了，还没轮到 */
+            waiting?: boolean;
+            /** @description 选中的草稿图的地址；还没选时没有 */
+            picture?: string;
+            /** @description `stuck` 时没画好的图层名 */
+            problems?: string[];
+            /** @description `failed` 的原因 */
+            error?: string;
+            characterId?: components["schemas"]["CharacterId"];
+            /**
+             * Format: int64
+             * @description 做出来的是哪一版；做完才有
+             */
+            version?: number;
+            cost: components["schemas"]["CharacterCost"];
+            createdAt: components["schemas"]["TimestampMs"];
+            updatedAt: components["schemas"]["TimestampMs"];
         };
         CharacterDetail: {
             character: components["schemas"]["CharacterInfo"];
@@ -12906,6 +13279,11 @@ export interface components {
             /** @description 一行描述（M24，≤200 字符）；空串表示清除 */
             description?: string;
             repoUrl?: string;
+            /**
+             * Format: int64
+             * @description 原 GitHub 仓库不可访问时，主人从列表重新选择的仓库编号。须同时给出匹配的 repoUrl；不匹配返回 409 github_repo_unavailable。
+             */
+            confirmRepoId?: number;
             baseBranch?: string;
             defaultProvider?: string;
             defaultOrbType?: string;
@@ -13148,6 +13526,95 @@ export interface components {
             /** @description 比基线分支少几个提交；没有共同历史、或历史太长没算时省略 */
             behind?: number;
             pull?: components["schemas"]["ProjectRepoPull"];
+        };
+        ProjectRepoCleanup: {
+            /** @description 仓库在 GitHub 上；为 false 时没有清理分支 */
+            supported: boolean;
+            /** @description 基线分支名 */
+            base: string;
+            /** @description 没问到 GitHub 的原因 */
+            issue?: components["schemas"]["ProjectRepoPullsIssue"];
+            /** @description 用来删分支的 GitHub 账号 */
+            login?: string;
+            /** @description 这个账号能删这个仓库的分支 */
+            canDelete: boolean;
+            /** @description 能清理的，最近合并的在前 */
+            branches: components["schemas"]["ProjectRepoCleanupBranch"][];
+            /** @description 同样已经合并，但 Oryn 里没有线程记录（不是在这里做的，或线程已经删了），最近提交的在前。默认不勾；删它们要在请求里逐个写明 `noThread`。没查全时不列在这里，归 `kept` 的 `unsure` */
+            noThread: components["schemas"]["ProjectRepoCleanupBranch"][];
+            /** @description 留下的分支，按原因分组 */
+            kept: components["schemas"]["ProjectRepoKeptBranches"][];
+            /** @description 分支超过 500 个，只看了最近的 */
+            truncated: boolean;
+            /** @description 正在清理 */
+            running: boolean;
+            /** @description 以前清理过，`/repo/cleanup/log` 里有记录 */
+            history: boolean;
+        };
+        ProjectRepoCleanupBranch: {
+            branch: components["schemas"]["ProjectRepoBranch"];
+            mergedAt?: components["schemas"]["TimestampMs"];
+            /** @description 主人清理过又恢复的，默认不勾 */
+            restored: boolean;
+        };
+        ProjectRepoKeptBranches: {
+            /**
+             * @description `used` = 有线程在用；`unsure` = 没查出来有没有线程在用，可以重新查；`archived` = 做它的线程归档了，不知道还有没有没推送的；`incomplete` = 升级前的线程记录没记全，对不上是不是没有线程；`open` = 开着 PR；`target` = 别的 PR 要合进它；`ahead` = 合并后又有新提交；`elsewhere` = 合进了别的分支；`closed` = PR 关了没合并；`unmerged` = 没合并；`unrelated` = 和基线没有共同历史；`syncing` = 刚有变动，Oryn 还没同步下来
+             * @enum {string}
+             */
+            reason: "used" | "unsure" | "archived" | "incomplete" | "open" | "target" | "ahead" | "elsewhere" | "closed" | "unmerged" | "unrelated" | "syncing";
+            branches: components["schemas"]["ProjectRepoKeptBranch"][];
+        };
+        ProjectRepoKeptBranch: {
+            name: string;
+            /** @description 在用它的线程；只有 `used` 与 `archived` 带 */
+            thread?: components["schemas"]["ProjectRepoThreadRef"];
+        };
+        ProjectRepoThreadRef: {
+            id: components["schemas"]["ThreadId"];
+            title: string;
+        };
+        /** @description 新开一次清理给 `branches`；接着做上次没删成的给 `retry` */
+        ProjectRepoCleanupInput: {
+            branches?: {
+                name: string;
+                /** @description 主人看到名单时的头提交 */
+                sha: string;
+                /** @description 主人单独勾了它，没有线程记录也删。只放开这一条；不带时这样的分支记成 `kept`（`no_thread`） */
+                noThread?: boolean;
+            }[];
+            /** @description 那次清理的 `run`：把其中没问到 GitHub、被中断的再删一遍 */
+            retry?: string;
+        };
+        ProjectRepoCleanupLog: {
+            running: boolean;
+            items: components["schemas"]["ProjectRepoCleanupItem"][];
+        };
+        ProjectRepoCleanupItem: {
+            /** Format: int64 */
+            id: number;
+            /** @description 同一次清理的相同 */
+            run: string;
+            /** @description 清理时的样子；`commit.sha` 是它最后的提交，恢复也用它 */
+            branch: components["schemas"]["ProjectRepoBranch"];
+            at: components["schemas"]["TimestampMs"];
+            /**
+             * @description 还没轮到时省略。`done` = 删掉了；`moved` = 刚有了新提交；`gone` = 已经被别人删了；`kept` = 不再符合清理的条件，`keptReason` 写哪一条；`ruled` = GitHub 的规则不让删；`denied` = 账号没有权限；`offline` = GitHub 没有回应；`limited` = 被 GitHub 限流；`interrupted` = Oryn 中途重启
+             * @enum {string}
+             */
+            outcome?: "done" | "moved" | "gone" | "kept" | "ruled" | "denied" | "offline" | "limited" | "interrupted";
+            /** @description 同 `ProjectRepoKeptBranches.reason`；受保护的是 `protected`；没有线程记录、请求里又没写明的是 `no_thread` */
+            keptReason?: string;
+            /** @description GitHub 拒绝时的原话 */
+            detail?: string;
+            /** @description 已经恢复 */
+            restored?: boolean;
+            /**
+             * @description 上次没恢复成的原因：`exists` = 已经有同名的分支（下次取名单时同名的没了就去掉）；`missing` = GitHub 上找不到这个提交了；`other_repo` = 项目现在是另一个仓库；其余同 `outcome`
+             * @enum {string}
+             */
+            restoreIssue?: "exists" | "missing" | "ruled" | "denied" | "offline" | "limited" | "other_repo";
+            restoreDetail?: string;
         };
         /** @description 从这个分支开出的最近一个 PR */
         ProjectRepoPull: {
@@ -13566,7 +14033,7 @@ export interface components {
             repoId: number;
             /** @description `owner/repo`（取自仓库地址） */
             fullName: string;
-            /** @description 我的账号能读到该仓库（已记录 `github_repo_id`） */
+            /** @description 我的账号能读到该仓库。为 false 且 repoId 不为 0 表示暂停，保留原编号，不能按名字换绑。 */
             bound: boolean;
             listen: components["schemas"]["GitHubListen"];
             /**
@@ -16353,6 +16820,154 @@ export interface components {
             totals: components["schemas"]["AssistantGateStatCounts"];
             days: components["schemas"]["AssistantGateStatDay"][];
         };
+        /**
+         * @description `auto` 自动认；`url` 主人填的单独地址；`sub2api` 主人填的 sub2api 地址和受限管理密钥；`off` 不显示
+         * @enum {string}
+         */
+        RelayQuotaMode: "auto" | "url" | "sub2api" | "off";
+        /**
+         * @description 读数从哪来：`contract` 约定接口（含单独地址）；`codex_lb` codex-lb 自带的接口；`headers` 模型请求的响应头；`sub2api` 它的管理接口；`none` 没有
+         * @enum {string}
+         */
+        RelayQuotaSource: "none" | "contract" | "codex_lb" | "headers" | "sub2api";
+        RelayQuotaList: {
+            providers: components["schemas"]["RelayQuota"][];
+        };
+        /** @enum {string} */
+        QuotaState: "available" | "exhausted" | "unknown";
+        QuotaStatus: {
+            state: components["schemas"]["QuotaState"];
+            resumeAt?: components["schemas"]["TimestampMs"];
+            checkAt?: components["schemas"]["TimestampMs"];
+            reason?: components["schemas"]["QuotaUnknownReason"];
+            /** @description 管这个模型的账号里登录失效的有几个；没有时省略 */
+            signedOut?: number;
+            window?: components["schemas"]["QuotaStatusWindow"];
+        };
+        /**
+         * @description 都是等不来的，这时没有 `checkAt`。以后还会加，不认识的取值按没有 `reason` 的 `unknown` 处理。
+         *     `signed_out` 是管这个模型的账号登录都失效了，要主人重新登录；
+         *     `unreadable` 是管这个模型的反代额度都读不到，令牌或密钥要主人去设置里换。只是不知道额度，模型不一定不能用
+         * @enum {string}
+         */
+        QuotaUnknownReason: "signed_out" | "unreadable";
+        /** @description 用完的那个窗口。名字是供应商或反代写的，只当纯文本显示，不交给任何模型 */
+        QuotaStatusWindow: {
+            label: string;
+            /**
+             * Format: int64
+             * @description 窗口时长；不知道时省略
+             */
+            windowMs?: number;
+            /** @description 只算某些模型时它们的名字 */
+            scope?: string;
+        };
+        RelayQuota: {
+            provider: string;
+            /** @description 供应商自己的地址（主机与端口） */
+            host: string;
+            /** @description 供应商自己的地址（协议、主机与端口），sub2api 的地址先填它 */
+            origin: string;
+            mode: components["schemas"]["RelayQuotaMode"];
+            /** @description 单独地址或 sub2api 的地址；没填过为空 */
+            url: string;
+            /** @description 单独地址或 sub2api 存着令牌 */
+            hasToken: boolean;
+            /** @description 正在取，稍后再查 */
+            checking: boolean;
+            bindings: components["schemas"]["RelayQuotaBindings"];
+            reading: components["schemas"]["RelayQuotaReading"];
+        };
+        RelayQuotaReading: {
+            source: components["schemas"]["RelayQuotaSource"];
+            readAt?: components["schemas"]["TimestampMs"];
+            accounts: components["schemas"]["RelayQuotaAccount"][];
+            issues: components["schemas"]["RelayQuotaIssue"][];
+            error?: components["schemas"]["RelayQuotaError"];
+        };
+        RelayQuotaAccount: {
+            /** @description 绑定用的键：厂家加账号名 */
+            key: string;
+            name: string;
+            /** @description claude、chatgpt、gemini、antigravity、stencil、grok、kimi、glm；没写或不认识时省略 */
+            vendor?: string;
+            plan?: string;
+            seenAt?: components["schemas"]["TimestampMs"];
+            /** @enum {string} */
+            error?: "login_expired" | "unavailable";
+            windows: components["schemas"]["RelayQuotaWindow"][];
+            /** @description 只剩名字：以前读到过，现在令牌或密钥不能用了，原因在读数的 error。没有任何用量，不能当成没用过 */
+            noReading?: boolean;
+            /** @description 这份额度给这个供应商的哪些模型 id 用；空为对不上或主人清空了。试一下的结果里没有 */
+            models?: string[];
+            /** @description 控制面能自动对上的绑定（写法同 bindings）；对不上时省略。单独地址要主人存过才生效 */
+            auto?: string[];
+        };
+        RelayQuotaWindow: {
+            label?: string;
+            /** @description 只算某个模型时它的名字 */
+            model?: string;
+            /** @description 有 model 时：这个窗口管的模型 id */
+            models?: string[];
+            /** Format: int64 */
+            windowMs?: number;
+            resetsAt?: components["schemas"]["TimestampMs"];
+            /**
+             * Format: double
+             * @description 0–1，可以超过 1；只有用量没有上限时省略
+             */
+            usedFraction?: number;
+            /**
+             * Format: double
+             * @description 按 unit 计的用量；百分比的省略
+             */
+            used?: number;
+            /** Format: double */
+            limit?: number;
+            unit?: string;
+        };
+        RelayQuotaIssue: {
+            /**
+             * @description `looks_fraction` 只是提醒，照样收；`mixed_accounts` 是响应头来自几个分不清的账号；其余是写错的字段，只丢那一处
+             * @enum {string}
+             */
+            code: "version" | "not_object" | "not_array" | "not_text" | "not_number" | "not_positive" | "not_time" | "missing" | "too_many" | "looks_fraction" | "mixed_accounts";
+            /** @description 出错的字段，如 `accounts[0].windows[1].used`；整份不对时为空 */
+            path: string;
+            /** @description 收到的内容（截短） */
+            got?: string;
+        };
+        RelayQuotaError: {
+            /**
+             * @description `unauthorized` 401/403；`not_found` 没有这个接口；`redirect` 对方要跳转，没有跟；`unreachable` 连不上；`unknown_host` 找不到这个域名；`tls` 证书不受信任，或端口不是 https；`timeout` 10 秒没回应；`incomplete` 返回没传完；
+             *     `not_json` 返回的不是 JSON；`too_large` 超过 256 KB；`insecure_url` 公网地址要用 https；`blocked_address` 云主机元数据等不能连的地址；
+             *     `busy` 429/503；`status` 其他状态码；`no_key` 供应商的密钥读不到，或 sub2api 的密钥还没填。只有 sub2api 才有的：
+             *     `not_scoped` 不是受限管理密钥，没有发出去；`full_access` 密钥能管所有东西，没有去读账号；`missing_permission` 权限不够；`no_accounts` 看不到订阅账号；
+             *     `unconfirmed` 对方的回答不是认得的样子，没能确认密钥的权限；`compliance` 对方还没同意自己的合规声明
+             * @enum {string}
+             */
+            code: "unauthorized" | "not_found" | "redirect" | "unreachable" | "unknown_host" | "tls" | "timeout" | "incomplete" | "not_json" | "too_large" | "insecure_url" | "blocked_address" | "busy" | "status" | "no_key" | "not_scoped" | "full_access" | "missing_permission" | "no_accounts" | "unconfirmed" | "compliance";
+            status?: number;
+            /** @description 跳转要去的主机 */
+            host?: string;
+        };
+        /** @description 主人选过的「给哪些模型用」：账号的键 → 选项。选项是 `*`（全部）、`brand:<厂家>` 或 `model:<模型 id>`。没选过的账号不在里面，由页面自动对 */
+        RelayQuotaBindings: {
+            [key: string]: string[];
+        };
+        RelayQuotaUpdate: {
+            mode: components["schemas"]["RelayQuotaMode"];
+            url?: string;
+            /** @description 省略 = 不动；空串 = 删掉 */
+            token?: string;
+            bindings: components["schemas"]["RelayQuotaBindings"];
+        };
+        RelayQuotaTry: {
+            mode: components["schemas"]["RelayQuotaMode"];
+            url?: string;
+            /** @description 省略 = 用存着的 */
+            token?: string;
+        };
         ProviderLoginList: {
             providers: components["schemas"]["ProviderLoginStatus"][];
         };
@@ -16383,6 +16998,8 @@ export interface components {
         };
         ProviderLoginQuota: {
             fetchedAt: components["schemas"]["TimestampMs"];
+            /** @description 很久没读到新数了，这是上次的 */
+            stale?: boolean;
             plan?: string;
             availableResets?: number;
             redeemableResets?: number;
@@ -16390,6 +17007,10 @@ export interface components {
         };
         ProviderLoginLimit: {
             label: string;
+            /** @description 只算某些模型时它们的名字，如 Opus */
+            scope?: string;
+            /** @description 有 scope 时：这个窗口管的模型 id */
+            models?: string[];
             window?: string;
             /**
              * Format: int64
@@ -16648,7 +17269,7 @@ export interface components {
             defaultEffort?: string;
             contextWindow: number;
             maxTokens: number;
-            input: ("text" | "image")[];
+            input: ("text" | "image" | "audio" | "video")[];
         };
         AntigravityQuotaBucket: {
             id: string;
@@ -16662,6 +17283,8 @@ export interface components {
         AntigravityQuotaGroup: {
             name: string;
             buckets: components["schemas"]["AntigravityQuotaBucket"][];
+            /** @description 这组额度管的模型 id */
+            models?: string[];
         };
         AntigravityQuota: {
             groups: components["schemas"]["AntigravityQuotaGroup"][];
@@ -17795,6 +18418,8 @@ export interface components {
             requestId?: string;
             /** @description `confirm` / `gate`：确认卡 id（`cfm_…`） */
             confirmationId?: string;
+            /** @description 清除已完成待办的确认卡中，目前仍已完成的条数；不含出卡后新完成的其他待办 */
+            remaining?: number;
             /** @description `gate` / `gate_queued`：守门人审查记录 id（`grv_…`） */
             reviewId?: string;
             notificationId?: components["schemas"]["NotificationId"];
@@ -20982,6 +21607,11 @@ export interface components {
              * @description `stopReason = error` 的请求数（`aborted` 不算）
              */
             requestErrors: number;
+            /**
+             * Format: int64
+             * @description `requestErrors` 中可能收费但没有返回用量和金额的出图请求数，为 0 时省略
+             */
+            unknownCostErrors?: number;
             /** Format: int64 */
             inputTokens: number;
             /** Format: int64 */
@@ -21047,7 +21677,7 @@ export interface components {
             unpricedTokens?: number;
             /**
              * Format: int64
-             * @description 仅 `groupBy=model`：窗口内花费与 token 都为 0 的模型里没有报错的请求数（如按张收费、接口又不返回价格的出图）
+             * @description 仅 `groupBy=model`：花费与 token 都为 0 的模型中未报错的请求数，加上所有模型的 `unknownCostErrors`
              */
             unpricedRequests?: number;
         };
@@ -22211,8 +22841,10 @@ export interface components {
             ask?: boolean;
             /** @description 高风险的审批（危险命令、删除、付款、对外公开等）；照样能作答，界面要标明 */
             high?: boolean;
-            /** @description question 里看不到要批的全部内容（编辑只有文件名、参数没写全或被截断）；照样能作答，界面要写明并能打开对话看全文 */
+            /** @description question 里看不到要批的全部内容；仍能作答。fullTextUnavailable 为真时不要提示打开对话看全文 */
             partial?: boolean;
+            /** @description 助手确认卡在对话中也没有全文（参数截断或配置改动省略）；不改变作答权限 */
+            fullTextUnavailable?: boolean;
             options: components["schemas"]["NotificationQuickOption"][];
         };
         NotificationQuickOption: {
@@ -22984,7 +23616,7 @@ export interface components {
             roomId: components["schemas"]["RoomId"];
         };
         /** @description 服务端 → 客户端 WS 消息 */
-        WsServerMessage: components["schemas"]["WsServerIndex"] | components["schemas"]["WsServerIndexPatch"] | components["schemas"]["WsServerThreadSnapshot"] | components["schemas"]["WsServerEntries"] | components["schemas"]["WsServerFrame"] | components["schemas"]["WsServerRes"] | components["schemas"]["WsServerUiResolved"] | components["schemas"]["WsServerLiveReset"] | components["schemas"]["WsServerTranscriptReset"] | components["schemas"]["WsServerPlanResolved"] | components["schemas"]["WsServerAgentWaiting"] | components["schemas"]["WsServerAgentStatus"] | components["schemas"]["WsServerAgentTurn"] | components["schemas"]["WsServerStopTicket"] | components["schemas"]["WsServerOrb"] | components["schemas"]["WsServerError"] | components["schemas"]["WsServerPong"] | components["schemas"]["WsServerTermLagged"] | components["schemas"]["WsServerTermResized"] | components["schemas"]["WsServerUiOpen"] | components["schemas"]["WsServerNotification"] | components["schemas"]["WsServerNotificationsRead"] | components["schemas"]["WsServerNotificationsResolved"] | components["schemas"]["WsServerSchedulesChanged"] | components["schemas"]["WsServerGitHubChanged"] | components["schemas"]["WsServerSshChanged"] | components["schemas"]["WsServerComposerChanged"] | components["schemas"]["WsServerComposerDraft"] | components["schemas"]["WsServerAssistantIdentityChanged"] | components["schemas"]["WsServerAssistantGateChanged"] | components["schemas"]["WsServerBotsChanged"] | components["schemas"]["WsServerAttentionChanged"] | components["schemas"]["WsServerRoomsChanged"] | components["schemas"]["WsServerRoomMessage"] | components["schemas"]["WsServerBoxesChanged"] | components["schemas"]["WsServerSandboxesChanged"] | components["schemas"]["WsServerProjectRepoChanged"] | components["schemas"]["WsServerProjectTodosChanged"] | components["schemas"]["WsServerSpaceNotesChanged"] | components["schemas"]["WsServerOwnerQuestionsChanged"] | components["schemas"]["WsServerProjectLinksChanged"] | components["schemas"]["WsServerWorkItemsChanged"] | components["schemas"]["WsServerMainTurnTitle"] | components["schemas"]["WsServerArtifactsChanged"] | components["schemas"]["WsServerArtifactVersion"] | components["schemas"]["WsServerArtifactActivity"] | components["schemas"]["WsServerArtifactComments"] | components["schemas"]["WsServerArtifactCanvas"] | components["schemas"]["WsServerArtifactConsent"] | components["schemas"]["WsServerBrowserRelayState"] | components["schemas"]["WsServerBrowserRelayClients"];
+        WsServerMessage: components["schemas"]["WsServerIndex"] | components["schemas"]["WsServerIndexPatch"] | components["schemas"]["WsServerThreadSnapshot"] | components["schemas"]["WsServerEntries"] | components["schemas"]["WsServerFrame"] | components["schemas"]["WsServerRes"] | components["schemas"]["WsServerUiResolved"] | components["schemas"]["WsServerLiveReset"] | components["schemas"]["WsServerTranscriptReset"] | components["schemas"]["WsServerPlanResolved"] | components["schemas"]["WsServerAgentWaiting"] | components["schemas"]["WsServerAgentStatus"] | components["schemas"]["WsServerAgentTurn"] | components["schemas"]["WsServerStopTicket"] | components["schemas"]["WsServerOrb"] | components["schemas"]["WsServerError"] | components["schemas"]["WsServerPong"] | components["schemas"]["WsServerTermLagged"] | components["schemas"]["WsServerTermResized"] | components["schemas"]["WsServerUiOpen"] | components["schemas"]["WsServerNotification"] | components["schemas"]["WsServerNotificationsRead"] | components["schemas"]["WsServerNotificationsResolved"] | components["schemas"]["WsServerSchedulesChanged"] | components["schemas"]["WsServerGitHubChanged"] | components["schemas"]["WsServerSshChanged"] | components["schemas"]["WsServerComposerChanged"] | components["schemas"]["WsServerComposerDraft"] | components["schemas"]["WsServerAssistantIdentityChanged"] | components["schemas"]["WsServerAssistantGateChanged"] | components["schemas"]["WsServerBotsChanged"] | components["schemas"]["WsServerCharactersChanged"] | components["schemas"]["WsServerAttentionChanged"] | components["schemas"]["WsServerRoomsChanged"] | components["schemas"]["WsServerRoomMessage"] | components["schemas"]["WsServerBoxesChanged"] | components["schemas"]["WsServerSandboxesChanged"] | components["schemas"]["WsServerProjectRepoChanged"] | components["schemas"]["WsServerProjectTodosChanged"] | components["schemas"]["WsServerSpaceNotesChanged"] | components["schemas"]["WsServerOwnerQuestionsChanged"] | components["schemas"]["WsServerProjectLinksChanged"] | components["schemas"]["WsServerWorkItemsChanged"] | components["schemas"]["WsServerMainTurnTitle"] | components["schemas"]["WsServerArtifactsChanged"] | components["schemas"]["WsServerArtifactVersion"] | components["schemas"]["WsServerArtifactActivity"] | components["schemas"]["WsServerArtifactComments"] | components["schemas"]["WsServerArtifactCanvas"] | components["schemas"]["WsServerArtifactConsent"] | components["schemas"]["WsServerBrowserRelayState"] | components["schemas"]["WsServerBrowserRelayClients"];
         /** @description 线程摘要全量（连接建立后首条） */
         WsServerIndex: {
             /**
@@ -23327,6 +23959,11 @@ export interface components {
              * @enum {string}
              */
             type: "notifications.resolved";
+            /**
+             * @description 已作答、过期、已无可清除的待办；其他原因省略
+             * @enum {string}
+             */
+            reason?: "answered" | "expired" | "nothing_left";
             ids: components["schemas"]["NotificationId"][];
             at: components["schemas"]["TimestampMs"];
         };
@@ -23409,6 +24046,16 @@ export interface components {
              * @enum {string}
              */
             type: "bots.changed";
+        };
+        /** @description 角色库或制作角色的进度变了；发给全部私有连接 */
+        WsServerCharactersChanged: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "characters.changed";
+            /** @description 有进展的那次活；省略 = 角色库变了 */
+            jobId?: string;
         };
         /**
          * @description M48：跨 Bot 的「等你的」可能变了（卡片挂出 / 解决、守门人排队变化、电脑屏上的 `desktop_ask_user` 变化、Bot 派出的工作线程
@@ -24216,13 +24863,14 @@ export interface components {
              *     M4 起：`services`（`services.state` 通知与 `/services/*`）、`portal`（`portal` 流与 `portal.configure`）；M5 起：`sync`（`/sync/*`）；
              *     M8 起：`desktop`（`desk` 流、`desktop.state` 通知、`profile.mode` 请求与 `/desktop/*`）。
              *     M9 起：`threads`（orb 内线程与定时方法 `thread.*` / `schedule.*`，普通 orbd 上报）；
-             *     `coordinator`（认识 `agent.start` 的 `profile = coordinator`，**只由** `orynd coordinator-host` 上报，且此时特性表恰为 `["coordinator", "omphome-apply", "library", "entries-flush"]`）。
+             *     `coordinator`（认识 `agent.start` 的 `profile = coordinator`，只由 `orynd coordinator-host` 上报）。
              *     M11a 起：`repo-update`（认识 `setup.run` 的 `repo.update`）、`docker`（orb 内 dockerd 由 orbd 监督，认识 `snapshot.prepare` 的停容器语义）、
              *     `setup-defer-resume`（认识 `setup.run` 的 `deferResume`，结果带 `setupChanged`）。
              *     M11b 起：`terminal`（终端面板可用；runner 只在带 `--terminal` 时上报，未上报时控制面不发 `terminal_configure`）、
              *     `metrics`（上报 `metrics.sample`）。runner 形态上报 `fs`、`attachments`、`metrics`，`git` 在 PATH 里时加 `git`。
              *     M13 起：`omphome-apply`（认识 `omphome.apply`；普通 orbd 与协调宿主上报，runner 不上报）、
-             *     `library`（认识 `library.sync`、`library.fetch` 与同步用的 `library` 流；只由协调宿主上报，此时特性表恰为 `["coordinator", "omphome-apply", "library", "entries-flush"]`）。
+             *     `library`（认识 `library.sync`、`library.fetch` 与同步用的 `library` 流；只由协调宿主上报）。
+             *     `conversation-output`（协调宿主按来源对话取回产物；缺少此特性时控制面不取回）。
              *     M16 起：`memory`（认识 `agent.start` 的 `memory`，并为记忆开出站通道 `/memory/`；普通 orbd 与 runner 上报，协调宿主不上报）。
              *     M18 起：`ssh`（orbd 监听本机 SSH 网关端口并认识 `setup.run` / `omphome.apply` 的 `ssh`；runner 与协调宿主不上报）。
              *     M19 起：`computer`（认识 `computer.*`：惰性拉起不调模型的 omp 当工具执行器；只由普通 orbd 上报）。
@@ -25143,7 +25791,7 @@ export interface components {
             skills?: string[];
             /**
              * @description M19：协调档是否打开第一层（内置 `web_search` 与 `generate_image`、`read` 读 URL、环境带 `PI_PROXY` 走 orynd 的正向代理）。
-             *     只给全局助手的对话；Space 协调者省略（= false），工具与环境同 M19 之前（D10）。只有协调宿主接受。
+             *     只给全局助手的对话；Space 协调者省略，联网时另用 `variant: space_web`。只有协调宿主接受。
              */
             web?: boolean;
             /**
@@ -25154,10 +25802,11 @@ export interface components {
             mcpToken?: string;
             /**
              * @description M26：协调档的启动变体。`research_web` 公网研究员（`web_search` 与只读公网网址的 `read`）；`research_private` 私有研究员
-             *     （没有内置工具、没有 `PI_PROXY`）；`main_restricted` 受限的主线（只有 `read`）。与 `web` 互斥。只有协调宿主接受；省略 = 改动前的行为。
+             *     （没有内置工具、没有 `PI_PROXY`）；`main_restricted` 受限的主线（只有 `read`）；`space_web` 为 Space 增加搜索与只读公网网页。
+             *     与 `web` 互斥。只有协调宿主接受；两者都省略时为不联网的 Space。
              * @enum {string}
              */
-            variant?: "research_web" | "research_private" | "main_restricted";
+            variant?: "research_web" | "research_private" | "main_restricted" | "space_web";
             memory?: components["schemas"]["LinkCtlAgentMemory"];
             projectId?: components["schemas"]["ProjectId"];
             projectConfig?: components["schemas"]["LinkCtlProjectConfig"];
@@ -25235,12 +25884,14 @@ export interface components {
         };
         /**
          * @description M13（orynd→orbd）：取回一个文件的字节。orbd 校验通过后另开一条 `library` 流（流头 `id` 回带本请求的 `id`）发送原始字节，再应答。
-         *     协调宿主只服务 `~/library/out/` 下的普通文件：`path` 可写成 `~/…`、绝对路径或相对 `~/library/out/` 的路径，含 `..` 段、解析符号链接后
-         *     越出 `~/library/out/` 或不是普通文件一律 `invalid_params` / `not_found`。普通 orbd 只服务本 orb 正在经 `library.put` 存入的那个路径。
+         *     协调宿主必须有控制面填写的 threadId，只取该对话 `~/library/out/` 和 `~/tmp/` 下的普通文件。
+         *     path 可写成 `~/…`、绝对路径或相对输出目录的路径，不允许 `..` 或越出对应目录。工作环境不传 threadId，只取正在存入的路径。
          */
         LinkCtlLibraryFetchParams: {
             /** @description 控制面生成的关联 id */
             id: string;
+            /** @description 协调宿主的来源对话，由控制面按发起工具调用的会话填写 */
+            threadId?: string;
             path: string;
         };
         LinkCtlLibraryFetchResult: {
@@ -25819,6 +26470,7 @@ export interface components {
         OrbScreenQuery: components["schemas"]["OrbScreenId"];
         AttachmentIdPath: components["schemas"]["AttachmentId"];
         AssistantFileIdPath: components["schemas"]["AssistantFileId"];
+        CharacterJobIdPath: string;
         CharacterIdPath: components["schemas"]["CharacterId"];
         ArtifactIdPath: components["schemas"]["ArtifactId"];
         ArtifactOfficeSessionIdPath: components["schemas"]["ArtifactOfficeSessionId"];
@@ -27483,6 +28135,103 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    getProjectRepoCleanup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 名单 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectRepoCleanup"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    startProjectRepoCleanup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectRepoCleanupInput"];
+            };
+        };
+        responses: {
+            /** @description 已经开始；进度在 `/repo/cleanup/log` */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectRepoCleanupLog"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getProjectRepoCleanupLog: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 至多最近 500 个，先清理的在前 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectRepoCleanupLog"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    restoreProjectRepoBranch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectIdPath"];
+                itemId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 恢复后的记录 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectRepoCleanupItem"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     listProjectRepoTags: {
         parameters: {
             query?: never;
@@ -28078,7 +28827,10 @@ export interface operations {
     };
     clearDoneProjectTodos: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description 只清除这些编号中仍已完成的待办。重复传 ids；空集合传 ids=，不传该参数则清除全部已完成的。 */
+                ids?: string[];
+            };
             header?: never;
             path: {
                 id: components["parameters"]["ProjectIdPath"];
@@ -30223,6 +30975,8 @@ export interface operations {
                  *     接受 `1` / `true`
                  */
                 offline?: components["parameters"]["OrbOfflineQuery"];
+                /** @description 后台请求（轮询用）：orb 不可用时直接 409 `orb_not_ready`，不唤醒、不计用户交互。接受 `1` / `true` */
+                bg?: components["parameters"]["OrbBackgroundQuery"];
             };
             header?: {
                 /** @description 标准 HTTP Range（单区间） */
@@ -31847,6 +32601,29 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    getBlobPoster: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                sha256: components["schemas"]["Sha256"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description JPEG 封面 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/jpeg": string;
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     listCharacters: {
         parameters: {
             query?: {
@@ -31870,9 +32647,37 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
-    getCharacter: {
+    importCharacter: {
         parameters: {
             query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/octet-stream": string;
+            };
+        };
+        responses: {
+            /** @description 存好的角色 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CharacterInfo"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getCharacter: {
+        parameters: {
+            query?: {
+                /** @description 要哪一版的角色包；省略 = 现在用的 */
+                version?: number;
+            };
             header?: never;
             path: {
                 id: components["parameters"]["CharacterIdPath"];
@@ -32005,6 +32810,78 @@ export interface operations {
                 };
                 content: {
                     "image/*": string;
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getCharacterJob: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                jobId: components["parameters"]["CharacterJobIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 进度 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CharacterJob"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getCharacterJobPicture: {
+        parameters: {
+            query?: {
+                /** @description 哪一张；只用来让换了图之后不取旧缓存 */
+                v?: string;
+            };
+            header?: never;
+            path: {
+                jobId: components["parameters"]["CharacterJobIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 图片 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/webp": string;
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    cancelCharacterJob: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                jobId: components["parameters"]["CharacterJobIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 停下后的进度 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CharacterJob"];
                 };
             };
             default: components["responses"]["Error"];
@@ -35281,6 +36158,127 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    getQuotaStatus: {
+        parameters: {
+            query: {
+                provider: string;
+                /** @description 不带供应商前缀的模型 id */
+                model: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 额度状态 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuotaStatus"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getRelayQuotas: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 各供应商的额度 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RelayQuotaList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    refreshRelayQuotas: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 重读后的额度 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RelayQuotaList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    putRelayQuota: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                provider: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RelayQuotaUpdate"];
+            };
+        };
+        responses: {
+            /** @description 保存后的状态 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RelayQuota"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    tryRelayQuota: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                provider: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RelayQuotaTry"];
+            };
+        };
+        responses: {
+            /** @description 读到的内容；没读到时带 `error` */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RelayQuotaReading"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     getProviderLogins: {
         parameters: {
             query?: never;
@@ -38388,6 +39386,29 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AssistantFile"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getAssistantFilePoster: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["AssistantFileIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description JPEG 封面 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/jpeg": string;
                 };
             };
             default: components["responses"]["Error"];
@@ -43451,6 +44472,30 @@ export interface operations {
                 };
                 content: {
                     "*/*": string;
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getPublicShareBlobPoster: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: components["parameters"]["ShareSlugPath"];
+                sha256: components["schemas"]["Sha256"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description JPEG 封面，不缓存 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/jpeg": string;
                 };
             };
             default: components["responses"]["Error"];

@@ -40,7 +40,6 @@ import { useGrowingInput } from "../composer/useGrowingInput";
 import { Markdown } from "../markdown/Markdown";
 import { RAIL_LINK, RAIL_ROW, RailFold, RailSection } from "../rail/parts";
 import { recentSteps, StepRow } from "../rail/steps";
-import { Foldable } from "../transcript/Foldable";
 import { FileTypeIcon } from "../ui/FileTypeIcon";
 import { Dialog, describeError } from "../ui/primitives";
 import { Skeleton } from "../ui/QueryState";
@@ -90,21 +89,15 @@ export function WorkerPlaceholder(): ReactNode {
 	);
 }
 
-/** 它最近说的一段话；还没说过时不画。 */
+/** 它最近说的一段话，整段都在，不折叠；还没说过时不画。 */
 export function WorkerReply({ text }: { text: string }): ReactNode {
 	const { t } = useTranslation();
 	if (!text) return null;
 	return (
 		<RailSection title={t("rail.thread.reply")} testId="worker-reply">
-			<Foldable
-				lines={text.split("\n").length}
-				className="px-2"
-				toggleClassName="-ml-1.5 pt-1"
-			>
-				<div className="text-fg [&_.md]:text-sm! [&_.md]:leading-relaxed!">
-					<Markdown text={text} />
-				</div>
-			</Foldable>
+			<div className="px-2 text-fg [&_.md]:text-sm! [&_.md]:leading-relaxed!">
+				<Markdown text={text} />
+			</div>
 		</RailSection>
 	);
 }
@@ -253,7 +246,7 @@ interface Outgoing {
 const inputs = new Map<string, HTMLElement>();
 
 /** 主人此刻看得到这条线程的输入框（没返回，侧栏也没收起）。 */
-function isInView(threadId: string): boolean {
+export function isInView(threadId: string): boolean {
 	const el = inputs.get(threadId);
 	return el !== undefined && el.closest("[inert], [hidden]") === null;
 }

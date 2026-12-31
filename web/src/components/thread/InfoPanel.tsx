@@ -6,7 +6,7 @@
  * 点开的都是盖住整栏的一层（`info-parts.tsx` 的 `InfoLayers`），左上角返回。
  */
 
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
 	memo,
 	type ReactNode,
@@ -31,9 +31,10 @@ import {
 	useServiceAction,
 } from "../../api/queries";
 import { copyToClipboard } from "../../lib/clipboard";
+import { compactionHint } from "../../lib/compaction-boundaries";
 import { confirmAction } from "../../lib/confirm";
+import { type ContextPart, categoryParts } from "../../lib/context-segments";
 import { clearSent } from "../../lib/dialog-draft";
-import { lostReasonKey } from "../../lib/env-banner";
 import {
 	cpuShare,
 	formatBytes,
@@ -58,7 +59,6 @@ import {
 	swapFailKey,
 	swapStageKey,
 } from "../../lib/orb-swap";
-import { threadFailureText } from "../../lib/thread-failure";
 import { isCoordinatorThread } from "../../lib/thread-kind";
 import {
 	archiveFailLabel,
@@ -98,17 +98,21 @@ import { DockerBadge } from "../ui/OrbBadges";
 import { OrbEmblem } from "../ui/OrbEmblem";
 import {
 	Button,
-	Dialog,
 	ErrorText,
 	IconButton,
 	Menu,
 	Sparkline,
 	Spinner,
 } from "../ui/primitives";
-import { EmptyLine } from "../ui/QueryState";
+import { EmptyLine, Skeleton } from "../ui/QueryState";
 import { CapabilitiesRow } from "./CapabilitiesSection";
 import { ConfigCopiesRow } from "./ConfigCopies";
-import { ContextBar, ContextTable, useContextParts } from "./ContextBreakdown";
+import {
+	ContextBar,
+	ContextGauge,
+	ContextTable,
+	useContextParts,
+} from "./ContextBreakdown";
 import { useSubagentTree } from "./Dialogs";
 import { EnvRow } from "./EnvBanner";
 import {
@@ -128,7 +132,7 @@ import {
 } from "./info-parts";
 import { JobsSection } from "./JobsSection";
 import { KeptCodeRow } from "./KeptCode";
-import { KeptOrbs } from "./KeptOrbs";
+import { KeptOrbsRow } from "./KeptOrbs";
 import { LinkedReposSection } from "./LinkedReposSection";
 import { PressureNotice, ResizeNotice, TerminalAwakeNotice } from "./OrbResize";
 import { SandboxSection } from "./SandboxSection";
@@ -139,6 +143,7 @@ import {
 } from "./ServicesSection";
 import { SessionFilesRow } from "./SessionFiles";
 import { SshSection } from "./SshSection";
+import { StartFailed } from "./StartFailed";
 import { SubagentFace } from "./SubagentFace";
 import { SubagentLayer } from "./SubagentLayer";
 import { SettledFold, useSettled } from "./settle";
@@ -202,23 +207,32 @@ function FaultLine({
 	children?: ReactNode;
 }) {
 	return (
-		<div className="flex min-h-9 items-center gap-2 px-3 py-1.5 text-[0.8125rem] leading-[1.125rem]">
-			{mark === "pending" ? (
-				<span className="inline-flex w-3 shrink-0 justify-center text-faint">
-					<Spinner size={12} />
-				</span>
-			) : (
+		<div className="flex min-h-9 flex-wrap items-center gap-x-2 gap-y-0.5 py-1.5 text-[0.8125rem] leading-[1.125rem]">
+			{/* 点对着第一行；放不下时动作另起一行，原因不截 */}
+			<div className="flex min-w-0 flex-[1_1_9rem] gap-2">
+				{mark === "pending" ? (
+					<span className="mt-[calc((1.125rem-12px)/2)] inline-flex h-3 w-3 shrink-0 text-faint">
+						<Spinner size={12} />
+					</span>
+				) : (
+					<span
+						aria-hidden
+						className={`mx-0.5 mt-[calc((1.125rem-8px)/2)] h-2 w-2 shrink-0 rounded-full ${mark === "ok" ? "bg-ok" : mark === "info" ? "bg-accent" : "bg-err"}`}
+					/>
+				)}
+				{/* 重启的进度与结果由读屏播报 */}
 				<span
-					aria-hidden
-					className={`mx-0.5 h-2 w-2 shrink-0 rounded-full ${mark === "ok" ? "bg-ok" : mark === "info" ? "bg-accent" : "bg-err"}`}
-				/>
-			)}
-			{/* 重启的进度与结果由读屏播报 */}
-			<span role="status" title={title} className="line-clamp-2 min-w-0 flex-1">
-				{message}
-			</span>
+					role="status"
+					title={title}
+					className="min-w-0 flex-1 [overflow-wrap:anywhere]"
+				>
+					{message}
+				</span>
+			</div>
 			{children && (
-				<span className="-mr-1.5 flex shrink-0 items-center">{children}</span>
+				<span className="-mr-1.5 ml-auto flex shrink-0 items-center">
+					{children}
+				</span>
 			)}
 		</div>
 	);
@@ -420,7 +434,7 @@ function FaultNotice({
 					{restartButton}
 				</FaultLine>
 			)}
-			<div className="px-3 empty:hidden">
+			<div className="empty:hidden">
 				<ErrorText error={action.error} />
 			</div>
 		</>
@@ -653,7 +667,7 @@ export function SwapNotice({ orb }: { orb: Orb }) {
 						)}
 					</FaultLine>
 					{swap.errorCode === "incomplete" && swap.error && (
-						<p className="ml-5 break-all text-faint text-xs leading-[18px]">
+						<p className="ml-5 break-all text-faint text-xs leading-[1.125rem]">
 							{swap.error}
 						</p>
 					)}
@@ -665,7 +679,7 @@ export function SwapNotice({ orb }: { orb: Orb }) {
 			{orb.restoredWorkspaceOnly && (
 				<p
 					data-testid="restored-workspace-only"
-					className="mt-2.5 text-faint text-xs leading-[18px]"
+					className="mt-2.5 text-faint text-xs leading-[1.125rem]"
 				>
 					{t("workspace.restoredWorkspaceOnly")}
 				</p>
@@ -726,7 +740,7 @@ function ReclaimBlocked({
 							})
 				}
 			/>
-			<div className="ml-5 flex flex-col gap-1 text-faint text-xs leading-[18px]">
+			<div className="ml-5 flex flex-col gap-1 text-faint text-xs leading-[1.125rem]">
 				<span title={formatDateTime(blocked.at)}>
 					{t("workspace.blocked.why", {
 						time: formatRelative(blocked.at),
@@ -805,7 +819,7 @@ function WorkspaceSection({
 					)}
 				</span>
 				<div className="min-w-0 flex-1">
-					<div className="truncate font-semibold text-2xl leading-[30px] tracking-tight">
+					<div className="truncate font-semibold text-2xl leading-[1.875rem] tracking-tight">
 						{t(
 							restoring
 								? "workspace.state.restoring"
@@ -814,7 +828,7 @@ function WorkspaceSection({
 									: "workspace.state.saved",
 						)}
 					</div>
-					<div className="truncate text-faint text-sm leading-[18px]">
+					<div className="truncate text-faint text-sm leading-[1.125rem]">
 						{t("workspace.subtitle")}
 					</div>
 				</div>
@@ -836,7 +850,7 @@ function WorkspaceSection({
 					/>
 				</div>
 			)}
-			<div className="mt-3.5 flex flex-wrap items-center gap-x-3.5 gap-y-1 text-muted text-xs leading-[18px]">
+			<div className="mt-3.5 flex flex-wrap items-center gap-x-3.5 gap-y-1 text-muted text-xs leading-[1.125rem]">
 				<Spec icon="clock">
 					<span title={formatDateTime(workspace.savedAt)}>
 						{t("workspace.savedAt", {
@@ -858,7 +872,7 @@ function WorkspaceSection({
 				</Spec>
 			</div>
 			<p
-				className="mt-2.5 text-faint text-xs leading-[18px]"
+				className="mt-2.5 text-faint text-xs leading-[1.125rem]"
 				title={restoring ? undefined : t("workspace.hint")}
 			>
 				{t(restoring ? "envBanner.restoringHint" : "workspace.restart")}
@@ -870,70 +884,6 @@ function WorkspaceSection({
 				</div>
 			)}
 		</InfoBlock>
-	);
-}
-
-/** orb 没能启动：大字说出了什么事、一句原因，下面重试；「日志」看服务端给的原文。 */
-function StartFailed({ threadId, orb }: { threadId: string; orb: Orb }) {
-	const { t } = useTranslation();
-	const [log, setLog] = useState(false);
-	const thread = useThread(threadId, (s) => s.thread?.error);
-	const retry = useMutation({ mutationFn: () => wakeThread(threadId) });
-	const raw = orb.failureReason ?? "";
-	const lost = lostReasonKey(raw);
-	const why =
-		(thread?.kind === "orb_failed" && threadFailureText(t, thread)) ||
-		(lost ? t(lost, { detail: "" }) : raw.split("\n")[0]);
-	return (
-		<section
-			data-testid="info-start-failed"
-			className="flex gap-3 rounded-lg bg-err/8 p-3.5"
-		>
-			<OrbEmblem
-				state="failed"
-				size={52}
-				cpu={[]}
-				label={t("orbState.failed")}
-				className="-ml-1 shrink-0"
-			/>
-			<div className="min-w-0 flex-1">
-				<h3 className="font-semibold text-xl leading-7 tracking-tight">
-					{t("panel.startFailed")}
-				</h3>
-				<p className="m-0 mt-0.5 text-muted text-sm leading-5 [overflow-wrap:anywhere]">
-					{why || t("env.noReason")}
-				</p>
-				<div className="mt-3 flex items-center gap-2">
-					<Button
-						variant="accent"
-						icon="refresh"
-						busy={retry.isPending}
-						onClick={() => retry.mutate()}
-					>
-						{t("env.retry")}
-					</Button>
-					{raw && (
-						<Button variant="ghost" onClick={() => setLog(true)}>
-							{t("env.log")}
-						</Button>
-					)}
-				</div>
-				<div className="empty:hidden">
-					<ErrorText error={retry.error} />
-				</div>
-			</div>
-			{log && (
-				<Dialog
-					open
-					title={t("panel.startFailed")}
-					onClose={() => setLog(false)}
-				>
-					<pre className="m-0 whitespace-pre-wrap font-mono text-xs leading-5 [overflow-wrap:anywhere]">
-						{raw}
-					</pre>
-				</Dialog>
-			)}
-		</section>
 	);
 }
 
@@ -990,113 +940,135 @@ function OrbSection({ threadId }: { threadId: string }) {
 	// runner 停机 = 离线，只能等它自己重连，唤醒必然失败（runner_offline）；box 的启停只由 Boxes 页决定
 	const stopped = orb.state === "stopped" || orb.state === "stopping";
 	const wake = !runner && !orb.box && !running && stopped;
-	if (orb.state === "failed" && !runner)
-		return <StartFailed threadId={threadId} orb={orb} />;
+	const failed = orb.state === "failed";
 	const last = samples[samples.length - 1];
 	const lastCpu = last ? cpuShare(last) : undefined;
 	const meters = last !== undefined && !stopped;
+	const notices = (
+		<>
+			<SwapNotice orb={orb} />
+			<PressureNotice orb={orb} />
+			<TerminalAwakeNotice orb={orb} />
+			<ResizeNotice key={orb.resize?.id} orb={orb} />
+		</>
+	);
 	return (
 		<>
-			<section
-				data-testid="info-machine"
-				className="shrink-0 overflow-hidden rounded-lg bg-raised"
-			>
-				{/* 按 orb 而不是按服务挂载：重启的服务恢复后离开故障列表，提示行仍要把结果说完 */}
-				<FaultNotice
-					key={orb.id}
+			{failed && !runner ? (
+				<StartFailed
+					threadId={threadId}
 					orb={orb}
-					faulty={services}
-					failedRun={failedRun}
-				/>
-				<div className="flex items-center">
-					{/* orb 编号只留在悬停提示里供排查：它是线程的执行环境，用户不需要认它 */}
-					<button
-						type="button"
-						title={orb.id}
-						aria-haspopup="true"
-						aria-expanded={layer.expanded}
-						data-testid="info-machine-open"
-						onClick={layer.onToggle}
-						className="@container flex min-w-0 flex-1 items-center gap-2.5 py-2 pr-2.5 pl-2.5 text-left transition-colors duration-150 hover:bg-hover active:bg-active"
-					>
-						<OrbEmblem
-							state={orb.state}
-							active={working}
-							cpu={cpuValues}
-							fault={faults > 0}
-							label={faultLabel ? `${stateLabel} · ${faultLabel}` : stateLabel}
-							size={40}
-							className="shrink-0"
+					opened={layer.expanded}
+					onOpen={layer.onToggle}
+				>
+					{notices}
+				</StartFailed>
+			) : (
+				<section
+					data-testid="info-machine"
+					className="shrink-0 overflow-hidden rounded-lg bg-raised"
+				>
+					{/* 按 orb 而不是按服务挂载：重启的服务恢复后离开故障列表，提示行仍要把结果说完 */}
+					<div className="px-3 empty:hidden">
+						<FaultNotice
+							key={orb.id}
+							orb={orb}
+							faulty={services}
+							failedRun={failedRun}
 						/>
-						<span className="min-w-0 flex-1">
-							<span className="block truncate font-semibold text-[1rem] leading-5">
-								{stateLabel}
-							</span>
-							<span className="block truncate text-faint text-xs leading-[17px]">
-								{runner && t("runner.label")}
-								{runner && uptime && " · "}
-								{uptime && t("panel.uptime", { d: uptime })}
-								{/* 只有一项故障时上面的提示行已经说清楚了；多项时提示行只列第一项，计数仍有用 */}
-								{faults > 1 && (
-									<span className="font-medium text-err"> · {faultLabel}</span>
-								)}
-							</span>
-						</span>
-						{meters && (
-							<>
-								<MiniMeter
-									label={t("panel.cpu")}
-									value={lastCpu !== undefined ? formatPercent(lastCpu) : "—"}
-									values={cpuValues}
-									max={100}
-									tone={
-										lastCpu !== undefined ? thresholdTone(lastCpu) : "neutral"
-									}
-									base="text-accent"
-								/>
-								<MiniMeter
-									minor
-									label={t("panel.memory")}
-									value={`${(last.memUsedMB / 1024).toFixed(1)}/${formatMemoryMB(last.memLimitMB)}`}
-									values={memValues}
-									max={last.memLimitMB || undefined}
-									tone={
-										last.memLimitMB > 0
-											? thresholdTone((last.memUsedMB / last.memLimitMB) * 100)
-											: "neutral"
-									}
-									base="text-ok"
-								/>
-							</>
-						)}
-						{!wake && (
-							<Icon
-								name="chevronRight"
-								size={12}
-								aria-hidden
-								className="shrink-0 text-faint"
+					</div>
+					<div className="flex items-center">
+						{/* orb 编号只留在悬停提示里供排查：它是线程的执行环境，用户不需要认它 */}
+						<button
+							type="button"
+							title={orb.id}
+							aria-haspopup="true"
+							aria-expanded={layer.expanded}
+							data-testid="info-machine-open"
+							onClick={layer.onToggle}
+							className="@container flex min-w-0 flex-1 items-center gap-2.5 py-2 pr-2.5 pl-2.5 text-left transition-colors duration-150 hover:bg-hover active:bg-active"
+						>
+							<OrbEmblem
+								state={orb.state}
+								active={working}
+								cpu={cpuValues}
+								fault={faults > 0}
+								label={
+									faultLabel ? `${stateLabel} · ${faultLabel}` : stateLabel
+								}
+								size={40}
+								className="shrink-0"
 							/>
-						)}
-					</button>
-					{orb.box && stopped && box ? (
-						<div className="pr-3">
-							<BoxStartLink boxId={box.id} />
-						</div>
-					) : (
-						wake && (
+							<span className="min-w-0 flex-1">
+								<span className="block truncate font-semibold text-[1rem] leading-5">
+									{stateLabel}
+								</span>
+								<span className="block truncate text-faint text-xs leading-[1.0625rem]">
+									{runner && t("runner.label")}
+									{runner && uptime && " · "}
+									{uptime && t("panel.uptime", { d: uptime })}
+									{/* 只有一项故障时上面的提示行已经说清楚了；多项时提示行只列第一项，计数仍有用 */}
+									{faults > 1 && (
+										<span className="font-medium text-err">
+											{" "}
+											· {faultLabel}
+										</span>
+									)}
+								</span>
+							</span>
+							{meters && (
+								<>
+									<MiniMeter
+										label={t("panel.cpu")}
+										value={lastCpu !== undefined ? formatPercent(lastCpu) : "—"}
+										values={cpuValues}
+										max={100}
+										tone={
+											lastCpu !== undefined ? thresholdTone(lastCpu) : "neutral"
+										}
+										base="text-accent"
+									/>
+									<MiniMeter
+										minor
+										label={t("panel.memory")}
+										value={`${(last.memUsedMB / 1024).toFixed(1)}/${formatMemoryMB(last.memLimitMB)}`}
+										values={memValues}
+										max={last.memLimitMB || undefined}
+										tone={
+											last.memLimitMB > 0
+												? thresholdTone(
+														(last.memUsedMB / last.memLimitMB) * 100,
+													)
+												: "neutral"
+										}
+										base="text-ok"
+									/>
+								</>
+							)}
+							{!wake && (
+								<Icon
+									name="chevronRight"
+									size={12}
+									aria-hidden
+									className="shrink-0 text-faint"
+								/>
+							)}
+						</button>
+						{orb.box && stopped ? (
 							<div className="pr-3">
-								<WakeButton threadId={threadId} />
+								<BoxStartLink box={box} />
 							</div>
-						)
-					)}
-				</div>
-				<div className="px-3 pb-3 empty:hidden">
-					<SwapNotice orb={orb} />
-					<PressureNotice orb={orb} />
-					<TerminalAwakeNotice orb={orb} />
-					<ResizeNotice key={orb.resize?.id} orb={orb} />
-				</div>
-			</section>
+						) : (
+							wake && (
+								<div className="pr-3">
+									<WakeButton threadId={threadId} />
+								</div>
+							)
+						)}
+					</div>
+					<div className="px-3 pb-3 empty:hidden">{notices}</div>
+				</section>
+			)}
 			{layer.expanded && (
 				<InfoLayer
 					testId="machine-layer"
@@ -1104,7 +1076,9 @@ function OrbSection({ threadId }: { threadId: string }) {
 					title={
 						<>
 							{t("panel.machine")}
-							<InfoTag tone={stopped ? "neutral" : "ok"}>{stateLabel}</InfoTag>
+							<InfoTag tone={failed ? "err" : stopped ? "neutral" : "ok"}>
+								{stateLabel}
+							</InfoTag>
 							{faults > 0 && <InfoTag tone="err">{faultLabel}</InfoTag>}
 						</>
 					}
@@ -1137,7 +1111,7 @@ function OrbSection({ threadId }: { threadId: string }) {
 				>
 					<div className="-mx-1 flex flex-col gap-5">
 						{/* 刚就绪、还没采到样也要显示：进程排行从这里点开 */}
-						{orb.state !== "deleted" && (last || !stopped) && (
+						{orb.state !== "deleted" && (last || !(stopped || failed)) && (
 							<OrbMetricTiles samples={samples} proc={proc} wide />
 						)}
 						<InfoSections>
@@ -1149,7 +1123,6 @@ function OrbSection({ threadId }: { threadId: string }) {
 								<EnvRow orb={orb} />
 							</InfoSections>
 						)}
-						<KeptOrbs threadId={threadId} />
 						<div className="flex flex-col empty:hidden">
 							<DesktopProfileRow orb={orb} />
 							<SshSection threadId={threadId} />
@@ -1873,6 +1846,87 @@ function useContextBreakdown(threadId: string) {
 	return fresh ? pushed : data?.breakdown;
 }
 
+const CATEGORIES_FRAME = { type: "get_context_breakdown" } as const;
+
+/**
+ * 点开「上下文」时才取的分类，和报告弹窗（`Dialogs.tsx`）同一份：Core 19.9 起按它自己的归因给，含留给压缩的那一份。
+ * 旧 Core 不带压缩位置、也没有这个命令，返回 null，用行上那份。开着时上下文变了就补取，至少隔 {@link CONTEXT_REFRESH_MS}。
+ */
+function useContextCategories(threadId: string) {
+	const on = useThread(
+		threadId,
+		(s) =>
+			agentQueryable(s) &&
+			s.state?.compactionBoundaries !== undefined &&
+			!!s.state.model,
+	);
+	const tokens = useThread(threadId, (s) => s.state?.contextUsage?.tokens);
+	const report = useQuery({
+		queryKey: ["rpc", threadId, CATEGORIES_FRAME, "panel"],
+		enabled: on,
+		retry: false,
+		queryFn: async () => ({
+			tokens,
+			data: await realtime.cmd(threadId, CATEGORIES_FRAME),
+		}),
+		refetchInterval: (q) =>
+			q.state.data && q.state.data.tokens !== tokens
+				? CONTEXT_REFRESH_MS
+				: false,
+	});
+	return on && !report.error ? report : null;
+}
+
+/** 点开的那层里由什么组成。 */
+function ContextMakeup({
+	threadId,
+	fallback,
+	bar,
+}: {
+	threadId: string;
+	/** 旧 Core：行上那份 */
+	fallback: { parts: ContextPart[]; contextWindow: number } | null;
+	bar: (
+		made: { parts: ContextPart[]; contextWindow: number } | null,
+	) => ReactNode;
+}): ReactNode {
+	const { t } = useTranslation();
+	const bounds = useThread(threadId, (s) => s.state?.compactionBoundaries);
+	const report = useContextCategories(threadId);
+	const own = report?.data?.data;
+	const made = own
+		? { parts: categoryParts(own), contextWindow: own.contextWindow }
+		: fallback;
+	return (
+		<>
+			<div className="mt-2">{bar(made)}</div>
+			{bounds && (
+				<div className="mt-1.5 text-right text-faint text-xs tabular-nums">
+					{compactionHint(t, bounds)}
+				</div>
+			)}
+			{report && !own ? (
+				<div className="mt-4">
+					<Skeleton variant="rows" count={5} />
+				</div>
+			) : (
+				made && (
+					<div
+						className="mt-4"
+						title={own ? t("report.ctx.allocation") : undefined}
+					>
+						<ContextTable
+							{...made}
+							reserve={own?.autoCompactBufferTokens}
+							free={own?.freeTokens}
+						/>
+					</div>
+				)
+			)}
+		</>
+	);
+}
+
 /** 占用偏高时百分比数字用阈值色（与量表外圈描边同一信号）。 */
 const PERCENT_TONE: Partial<Record<Tone, string>> = {
 	warn: "text-warn",
@@ -1883,35 +1937,47 @@ const PERCENT_TONE: Partial<Record<Tone, string>> = {
 function ContextRow({ threadId }: { threadId: string }) {
 	const { t } = useTranslation();
 	const ctx = useThread(threadId, (s) => s.state?.contextUsage);
+	const bounds = useThread(threadId, (s) => s.state?.compactionBoundaries);
 	const breakdown = useContextBreakdown(threadId);
 	const parts = useContextParts(threadId, breakdown);
 	const ready = useThread(threadId, agentQueryable);
 	const running = useThread(threadId, (s) => s.running);
 	const { expanded, onToggle } = useInfoLayer("context");
+	const client = useQueryClient();
 	const compact = useMutation({
 		mutationFn: () =>
 			realtime.cmd(threadId, { type: "compact" }, LONG_COMMAND_TIMEOUT_MS),
+		onSuccess: () =>
+			client.invalidateQueries({
+				queryKey: ["rpc", threadId, CATEGORIES_FRAME],
+			}),
 	});
 	if (!ctx) return null;
 	const tone = thresholdTone(ctx.percent);
-	const bar = (className: string) =>
-		parts && breakdown ? (
-			<ContextBar
-				parts={parts}
-				contextWindow={breakdown.contextWindow}
-				tone={tone}
-				label={t("panel.context")}
-				className={className}
-			/>
-		) : (
-			// 报告还没取到：先用单段量表
-			<Meter
-				value={ctx.percent}
-				tone={tone}
-				label={t("panel.context")}
-				className={className}
-			/>
-		);
+	const made =
+		parts && breakdown
+			? { parts, contextWindow: breakdown.contextWindow }
+			: null;
+	const bar = (className: string, of = made) => (
+		<ContextGauge bounds={bounds}>
+			{of ? (
+				<ContextBar
+					{...of}
+					tone={tone}
+					label={t("panel.context")}
+					className={className}
+				/>
+			) : (
+				// 报告还没取到：先用单段量表
+				<Meter
+					value={ctx.percent}
+					tone={tone}
+					label={t("panel.context")}
+					className={className}
+				/>
+			)}
+		</ContextGauge>
+	);
 	const window = (
 		<>
 			{formatTokens(ctx.tokens)} / {formatTokens(ctx.contextWindow)}
@@ -1940,12 +2006,11 @@ function ContextRow({ threadId }: { threadId: string }) {
 				/>
 				<span className="text-muted text-sm tabular-nums">{window}</span>
 			</div>
-			<div className="mt-2">{bar("h-3!")}</div>
-			{parts && breakdown && (
-				<div className="mt-4">
-					<ContextTable parts={parts} contextWindow={breakdown.contextWindow} />
-				</div>
-			)}
+			<ContextMakeup
+				threadId={threadId}
+				fallback={made}
+				bar={(of) => bar("h-3!", of)}
+			/>
 			<div className="mt-4 flex flex-col items-start gap-2">
 				<Button
 					size="sm"
@@ -2035,6 +2100,7 @@ export const InfoPanel = memo(function InfoPanel({
 		>
 			<div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain px-3 pt-3 pb-6 *:shrink-0">
 				<OrbSection threadId={threadId} />
+				<KeptOrbsRow threadId={threadId} />
 				<InfoDetails threadId={threadId} compact={compact} />
 			</div>
 		</InfoLayers>
@@ -2082,9 +2148,10 @@ function InfoDetails({
 						onClick={() => uiStore.getState().open({ kind: "report", report })}
 					/>
 				))}
-				<LinkedReposSection threadId={threadId} />
 				<CapabilitiesRow threadId={threadId} />
 				{orb && <ConfigCopiesRow threadId={threadId} />}
+				{/* 只有一个仓库时占满一行，放最后才不把两列隔断 */}
+				<LinkedReposSection threadId={threadId} />
 			</InfoCells>
 		</>
 	);

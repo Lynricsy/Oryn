@@ -280,7 +280,7 @@ func (s *Service) sampleRepo(ctx context.Context, orbID string, cwd *string, mou
 // 处理（列表不完整）。
 func workSample(st apigen.GitStatus, list *apigen.GitCommitList, at int64) workstate.Sample {
 	work := workstate.Sample{
-		Head: deref(st.Head), Uncommitted: len(st.Files), UncommittedTruncated: st.Truncated, SampledAt: at,
+		Head: deref(st.Head), Branch: deref(st.Branch), Uncommitted: len(st.Files), UncommittedTruncated: st.Truncated, SampledAt: at,
 	}
 	if list == nil {
 		return work

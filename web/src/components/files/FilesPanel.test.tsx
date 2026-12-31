@@ -5,13 +5,14 @@ import {
 	render,
 	screen,
 	waitFor,
+	within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Orb } from "../../api/client";
 import i18n from "../../i18n";
 import { handleOrbFetch, resetOrbFs } from "../../mock/orbfs";
 import { realtime } from "../../realtime/socket";
-import { getThreadStore } from "../../state/stores";
+import { getThreadStore, indexStore } from "../../state/stores";
 import { uiStore } from "../../state/ui";
 import { discardDraft, draftKey, editDraft } from "./drafts";
 import FilesPanel from "./FilesPanel";
@@ -314,6 +315,27 @@ describe("FilesPanel", () => {
 			await vi.advanceTimersByTimeAsync(20);
 		});
 		expect(listCalls).toHaveLength(2);
+	});
+
+	it("orb 没启动起来：不去读它的文件，给原因和「重试」，Agent 配置仍可用；起来后文件回来", async () => {
+		const set = (state: string) =>
+			act(() => {
+				const orb = { id: ORB, state, failureReason: "disk full" } as Orb;
+				getThreadStore("T-fail").getState().patchLocal({ orb });
+				indexStore.getState().upsertOrb(orb);
+			});
+		set("failed");
+		renderPanel("T-fail", ORB);
+		const card = await screen.findByTestId("info-start-failed");
+		expect(card).toHaveTextContent("disk full");
+		expect(
+			within(card).getByRole("button", { name: t("env.retry") }),
+		).toBeInTheDocument();
+		expect(await screen.findByText("AGENTS.md")).toBeInTheDocument();
+		expect(listCalls).toEqual([]);
+		set("ready");
+		expect(await screen.findByText("README.md")).toBeInTheDocument();
+		expect(screen.queryByTestId("info-start-failed")).toBeNull();
 	});
 
 	describe("orb 停机：只读预览", () => {

@@ -53,25 +53,12 @@ func (s *Service) Branches(ctx context.Context, projectID string, retry bool) (a
 		names, tips, out.Truncated = names[:branchesMax], tips[:branchesMax], true
 	}
 
-	args := append([]string{"log", "--no-walk=unsorted", "--format=" + logFormat, "--end-of-options"}, tips...)
-	if res, err = s.gitRead(ctx, r.dir, scanOutMax, nil, append(args, "--")...); err != nil {
-		return out, err
-	}
-	bySha := map[string]apigen.ProjectRepoCommit{}
-	for _, c := range parseLog(res.out) {
-		bySha[c.Sha] = c
-	}
 	pulls, source, issue := s.branchPulls(ctx, r.prj, retry)
 	out.Pulls, out.PullsIssue = source, issue
-	commits := make([]apigen.ProjectRepoCommit, len(names))
-	for i, name := range names {
-		commits[i] = bySha[tips[i]]
-		if p, ok := pulls[name]; ok {
-			commits[i].Pull = &p.Number
-		}
+	commits, err := s.branchCommits(ctx, r, names, tips, pulls)
+	if err != nil {
+		return out, err
 	}
-	s.attribute(ctx, r.prj, commits)
-	s.mergeTitles(ctx, r.dir, commits)
 	counts := s.aheadBehind(ctx, r.dir, out.BaseCommit, tips)
 	for i, name := range names {
 		b := apigen.ProjectRepoBranch{Name: name, Commit: commits[i], Default: i == 0}
@@ -84,6 +71,32 @@ func (s *Service) Branches(ctx context.Context, projectID string, retry bool) (a
 		out.Branches = append(out.Branches, b)
 	}
 	return out, nil
+}
+
+// branchCommits 读各分支的头提交（tips 与 names 一一对应，须都在镜像里），带谁做的与合并提交的标题。
+func (s *Service) branchCommits(ctx context.Context, r repoRead, names, tips []string, pulls map[string]apigen.ProjectRepoPull) ([]apigen.ProjectRepoCommit, error) {
+	commits := make([]apigen.ProjectRepoCommit, len(names))
+	if len(names) == 0 {
+		return commits, nil
+	}
+	args := append([]string{"log", "--no-walk=unsorted", "--format=" + logFormat, "--end-of-options"}, tips...)
+	res, err := s.gitRead(ctx, r.dir, scanOutMax, nil, append(args, "--")...)
+	if err != nil {
+		return nil, err
+	}
+	bySha := map[string]apigen.ProjectRepoCommit{}
+	for _, c := range parseLog(res.out) {
+		bySha[c.Sha] = c
+	}
+	for i, name := range names {
+		commits[i] = bySha[tips[i]]
+		if p, ok := pulls[name]; ok {
+			commits[i].Pull = &p.Number
+		}
+	}
+	s.attribute(ctx, r.prj, commits)
+	s.mergeTitles(ctx, r.dir, commits)
+	return commits, nil
 }
 
 // aheadBehind 算各头提交比 base 多几个、少几个提交；和 base 没有共同历史的不算。历史超过 graphMax 时返回 nil。

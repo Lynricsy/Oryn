@@ -63,6 +63,7 @@ import { useBeside } from "../rail/beside";
 import { RailHost } from "../rail/RailLayer";
 import { RailPageHead } from "../rail/RailPageHead";
 import { RailCollapse } from "../rail/RailToggle";
+import { useSwap } from "../rail/rail-motion";
 import { ReviewPanel } from "../review/ReviewPanel";
 import { FitTabs } from "../ui/FitTabs";
 import { ROUND_GLASS, ROUND_GLASS_HIDDEN } from "../ui/glass";
@@ -705,6 +706,7 @@ export const RightPanel = memo(function RightPanel({
 			? runReview
 			: undefined;
 	const [bar, setBar] = useState<HTMLElement | null>(null);
+	const pageClass = `h-full ${useSwap(shown) ? "rail-tab-in" : ""}`;
 	const title = reading
 		? reviewTitle(reading, t)
 		: t(`rightPanel.tabs.${shown}`);
@@ -844,21 +846,22 @@ export const RightPanel = memo(function RightPanel({
 						</div>
 					)}
 					{previewOnly.current ? null : shown === "info" ? (
-						<div key="info" className="rail-tab-in h-full">
+						<div key="info" className={pageClass}>
 							<InfoPanel threadId={threadId} compact={viewMenu} />
 						</div>
 					) : (
 						// 按需加载的标签各自一层错误边界：分块加载失败（旧分块已随升级删除、网络瞬断）只落在面板里，
 						// 转录、输入区与标签条照常可用；按线程与标签作 key，换标签 / 换线程即复位
-						<PanelBoundary key={`${threadId}:${shown}`}>
-							<Suspense
-								fallback={
-									<div className="p-3">
-										<Skeleton variant="rows" count={5} />
-									</div>
-								}
-							>
-								<div className="rail-tab-in h-full">
+						// 淡入放在最外面：要现下载时占位先淡入，不等内容到了才算换页
+						<div key={`${threadId}:${shown}`} className={pageClass}>
+							<PanelBoundary>
+								<Suspense
+									fallback={
+										<div className="p-3">
+											<Skeleton variant="rows" count={5} />
+										</div>
+									}
+								>
 									{shown === "check" && <ReviewPanel threadId={threadId} />}
 									{shown === "changes" &&
 										(runReview ? (
@@ -901,9 +904,9 @@ export const RightPanel = memo(function RightPanel({
 											onImmersive={setImmersive}
 										/>
 									)}
-								</div>
-							</Suspense>
-						</PanelBoundary>
+								</Suspense>
+							</PanelBoundary>
+						</div>
 					)}
 				</div>
 			</aside>

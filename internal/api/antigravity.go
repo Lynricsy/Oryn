@@ -6,6 +6,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/agy/agyapi"
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/quota"
 )
 
 // M50：Antigravity 订阅模型供应商的设置、登录与额度。处理器只依赖 agyapi 的 Service 契约，网关（internal/agy）实现它。
@@ -44,6 +45,7 @@ func writeAgyErr(w http.ResponseWriter, r *http.Request, err error) {
 
 // writeAgyStatus 写出状态：规格里必填的数组即使为空也写成 []，不写 null。只在需要时复制，不改 Service 持有的切片。
 func writeAgyStatus(w http.ResponseWriter, code int, st agyapi.Status) {
+	quota.MarkAntigravity(&st)
 	if st.Models == nil {
 		st.Models = []agyapi.Model{}
 	}

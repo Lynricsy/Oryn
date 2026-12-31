@@ -423,10 +423,8 @@ func (p *prepareRun) shell(script string, timeout time.Duration) (string, error)
 	cmd.Env = p.env
 	out := &prepareTail{}
 	cmd.Stdout, cmd.Stderr = out, out
-	procgroup.Set(cmd)
-	cmd.Cancel = func() error { return procgroup.Kill(cmd.Process.Pid) }
 	cmd.WaitDelay = 5 * time.Second
-	err := cmd.Run()
+	err := procgroup.RunKeepDescendants(cmd)
 	if err != nil && ctx.Err() != nil && p.ctx.Err() == nil {
 		err = fmt.Errorf("timed out after %s", timeout)
 	}

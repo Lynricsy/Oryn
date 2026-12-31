@@ -184,8 +184,37 @@ func familyOf(api, providerKey string) (apigen.MemoryFamily, error) {
 	return "", fmt.Errorf("%w：provider %s 的 api %q", ErrUnsupported, providerKey, api)
 }
 
-// resolve 渲染 models.yml（与下发到 orb 的规则相同）并找出模型的路由。
+// imagesAPI 是 models.yml 里图片接口的 `api`。
+const imagesAPI = "openai-images"
+
+// Images 返回一个图片模型的转发器：请求按 OpenAI 图片接口的原生路径（`/images/edits`）发进来。不是这种接口的模型返回
+// ErrUnsupported。
+func (r *Router) Images(providerKey, modelID string) (http.Handler, error) {
+	rt, api, err := r.lookup(providerKey, modelID)
+	if err != nil {
+		return nil, err
+	}
+	// models.yml 没写 api 的内置 openai 也走同一套图片接口
+	if api != imagesAPI && (providerKey != "openai" || api != "") {
+		return nil, fmt.Errorf("%w：%s/%s 的 api 是 %q", ErrUnsupported, providerKey, modelID, api)
+	}
+	rt.family = apigen.MemoryFamilyOpenai
+	h := r.handler(rt.routes)
+	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) { forward(h, rt, w, req) }), nil
+}
+
+// resolve 找出文字模型的路由。
 func (r *Router) resolve(providerKey, modelID string) (route, error) {
+	rt, api, err := r.lookup(providerKey, modelID)
+	if err != nil {
+		return route{}, err
+	}
+	rt.family, err = familyOf(api, providerKey)
+	return rt, err
+}
+
+// lookup 渲染 models.yml（与下发到 orb 的规则相同）并找出模型的路由与它的 `api`；路由里还没有协议类型。
+func (r *Router) lookup(providerKey, modelID string) (route, string, error) {
 	var builtins []agentcfg.BuiltinProvider
 	if r.builtins != nil {
 		builtins = r.builtins()
@@ -194,24 +223,24 @@ func (r *Router) resolve(providerKey, modelID string) (route, error) {
 	b, _, err := r.home.Get(agentcfg.ModelsFile)
 	switch {
 	case errors.Is(err, fs.ErrNotExist) && len(builtins) == 0:
-		return route{}, fmt.Errorf("控制面没有 %s，找不到 provider %s", agentcfg.ModelsFile, providerKey)
+		return route{}, "", fmt.Errorf("控制面没有 %s，找不到 provider %s", agentcfg.ModelsFile, providerKey)
 	case errors.Is(err, fs.ErrNotExist):
 	case err != nil:
-		return route{}, err
+		return route{}, "", err
 	default:
 		files[agentcfg.ModelsFile] = b
 	}
 	rendered, err := agentcfg.RenderWith(files, r.vault, agentcfg.RenderOptions{EgressAddr: renderAddr, Builtins: builtins})
 	if err != nil {
-		return route{}, err
+		return route{}, "", err
 	}
 	var doc modelsDoc
 	if err := yaml.Unmarshal(rendered.Files[agentcfg.ModelsFile], &doc); err != nil {
-		return route{}, fmt.Errorf("解析 %s：%w", agentcfg.ModelsFile, err)
+		return route{}, "", fmt.Errorf("解析 %s：%w", agentcfg.ModelsFile, err)
 	}
 	prov, ok := doc.Providers[providerKey]
 	if !ok {
-		return route{}, fmt.Errorf("%s 里没有 provider %s", agentcfg.ModelsFile, providerKey)
+		return route{}, "", fmt.Errorf("%s 里没有 provider %s", agentcfg.ModelsFile, providerKey)
 	}
 	base, api := prov.BaseURL, prov.API
 	headers := map[string]string{}
@@ -233,20 +262,16 @@ func (r *Router) resolve(providerKey, modelID string) (route, error) {
 		}
 		break
 	}
-	fam, err := familyOf(api, providerKey)
-	if err != nil {
-		return route{}, err
-	}
 	u, err := url.Parse(base)
 	if err != nil || u.Host != renderAddr || !strings.HasPrefix(u.Path, "/llm/") {
 		// 没有 baseUrl 也不在内置表里的 provider 以环境变量降级，不经代理，中转无法注入密钥
-		return route{}, fmt.Errorf("%w：provider %s 不经出站代理（没有 baseUrl）", ErrUnsupported, providerKey)
+		return route{}, "", fmt.Errorf("%w：provider %s 不经出站代理（没有 baseUrl）", ErrUnsupported, providerKey)
 	}
-	rt := route{family: fam, base: u.Path, bearer: prov.AuthHeader, headers: headers, routes: rendered.Routes}
+	rt := route{base: u.Path, bearer: prov.AuthHeader, headers: headers, routes: rendered.Routes}
 	if strings.HasPrefix(prov.APIKey, "oryn-ph-") {
 		rt.apiKey = prov.APIKey
 	}
-	return rt, nil
+	return rt, api, nil
 }
 
 // policy 是中转的 egress.Resolver：只放行渲染出的模型路由，没有任何 git / GitHub 访问。

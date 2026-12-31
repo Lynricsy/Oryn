@@ -120,6 +120,76 @@ describe("InfoPanel 上下文分项", () => {
 		expect(reports()).toBe(2);
 	});
 
+	it("Core 能报分类时，点开才取，列出压缩预留；上下文变了按节流补取，取不到退回行上那份", async () => {
+		const id = "T-ctx-categories";
+		let failing = false;
+		const cmd = vi
+			.spyOn(realtime, "cmd")
+			.mockImplementation(async (_id, frame) => {
+				if (frame.type === "get_context_report") return report(48_000) as never;
+				if (frame.type !== "get_context_breakdown")
+					return { subagents: [] } as never;
+				if (failing) throw new Error("没有这个命令");
+				return {
+					contextWindow: WINDOW,
+					usedTokens: 48_000,
+					autoCompactBufferTokens: 20_000,
+					freeTokens: 132_000,
+					categories: [{ id: "built-in-tools", tokens: 48_000 }],
+				} as never;
+			});
+		const asked = () =>
+			cmd.mock.calls.filter(([, f]) => f.type === "get_context_breakdown")
+				.length;
+		const mount = () =>
+			render(
+				<QueryClientProvider
+					client={
+						new QueryClient({ defaultOptions: { queries: { retry: false } } })
+					}
+				>
+					<InfoPanel threadId={id} />
+				</QueryClientProvider>,
+			);
+		const use = (tokens: number) => {
+			setContext(id, tokens);
+			getThreadStore(id).setState((s) => ({
+				state: {
+					...s.state,
+					model: { id: "m", provider: "p" },
+					compactionBoundaries: {
+						thresholdPercent: 90,
+						speculationPercent: 80,
+					},
+				} as never,
+			}));
+		};
+		use(48_000);
+		const first = mount();
+		await act(() => vi.advanceTimersByTimeAsync(0));
+		expect(asked()).toBe(0);
+
+		fireEvent.click(screen.getByTestId("info-context"));
+		await act(() => vi.advanceTimersByTimeAsync(0));
+		expect(asked()).toBe(1);
+		expect(screen.getByText("内置工具")).toBeInTheDocument();
+		expect(screen.getByText("压缩预留").closest("tr")).toHaveTextContent(
+			"20,000",
+		);
+
+		act(() => use(60_000));
+		await act(() => vi.advanceTimersByTimeAsync(16_000));
+		expect(asked()).toBe(2);
+		first.unmount();
+
+		failing = true;
+		mount();
+		fireEvent.click(screen.getByTestId("info-context"));
+		await act(() => vi.advanceTimersByTimeAsync(0));
+		expect(screen.queryByText("压缩预留")).toBeNull();
+		expect(screen.getByText("系统提示词")).toBeInTheDocument();
+	});
+
 	it("回合进行中 store 写入的报告立即生效：读数与分段同一份，不等节流、不再重取", async () => {
 		const id = "T-ctx-live";
 		const cmd = vi

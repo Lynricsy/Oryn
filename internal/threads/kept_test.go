@@ -34,9 +34,26 @@ func keptAccepted(t *testing.T) (*fixture, *thread, *agentConn, string) {
 	return f, th, a, frames[0]
 }
 
+// 线程回报与 Space 消息使用普通投递键，等它们确认不应阻止主线切换。交接失败的 kept 消息也不占位。
+func TestPendingKeptExcludesOtherSends(t *testing.T) {
+	f, th := startingThread(t)
+	a := onProc(th, "bootA.1", f.s)
+	f.deliverKeyed(th.id)
+	require.Len(t, sentOf(a, "rep_1"), 1)
+	assert.False(t, f.s.HasPendingKept(f.ctx, th.id))
+	ack := f.deliverKept(th.id, true)
+	frames := sentOf(a, "oqs_1")
+	require.Len(t, frames, 1)
+	assert.True(t, f.s.HasPendingKept(f.ctx, th.id))
+	f.respond(th, frames[0], false, "")
+	require.Error(t, acked(t, ack))
+	assert.False(t, f.s.HasPendingKept(f.ctx, th.id))
+}
+
 // agent 收下了、还没读到就重启：换进程后恰好再送一次，仍算主人发起；读到之后再重启也不再送。
 func TestKeptResentWhenUnread(t *testing.T) {
 	f, th, _, _ := keptAccepted(t)
+	assert.True(t, f.s.HasPendingKept(f.ctx, th.id), "已收但没读，换进程还会再投")
 	f2, a2 := restartOn(t, f, th.id, "bootA.2")
 	var frame string
 	require.Eventually(t, func() bool {
@@ -60,6 +77,7 @@ func TestKeptResentWhenUnread(t *testing.T) {
 	}, 10*time.Second, 5*time.Millisecond)
 	assert.Empty(t, sentOf(a2, "oqs_1"))
 	assert.Empty(t, sentOf(a3, "oqs_1"))
+	assert.False(t, f3.s.HasPendingKept(f3.ctx, th.id), "只留收据不阻止切换")
 	assert.Empty(t, f3.copies(th.id))
 }
 
@@ -89,6 +107,7 @@ func TestKeptCopyWhenUnclear(t *testing.T) {
 
 		f2, a2 := restartOn(t, f, th.id, "bootA.2")
 		f2.waitCopies(th.id, keptNote)
+		assert.False(t, f2.s.HasPendingKept(f2.ctx, th.id), "已经退回的消息不再挡着受限收件")
 		d, err := f2.s.GetComposerDraft(f2.ctx, th.id)
 		require.NoError(t, err)
 		assert.Equal(t, !owner, d.Conflicts[0].Auto())

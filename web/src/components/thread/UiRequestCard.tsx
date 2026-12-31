@@ -10,7 +10,7 @@
  * 卡片 body（`SelectBody`、`ConfirmBody`、`McpAuthorizationBody`）与标题工具（`requestHeading`、`TitleDetail`）导出给
  * 「Bot 等你的」紧凑卡（`components/attention/WaitingCard.tsx`）复用，行为与输入坞里一致。
  */
-import type { ParseKeys } from "i18next";
+import type { ParseKeys, TFunction } from "i18next";
 import {
 	createContext,
 	type ReactNode,
@@ -32,6 +32,7 @@ import {
 	confirmLevel,
 	confirmVerb,
 	parseConfirmCard,
+	requestArgs,
 } from "../../lib/confirm-card";
 import { coreLabelKey, OMFG_SAVE_TITLE } from "../../lib/core-labels";
 import {
@@ -40,7 +41,7 @@ import {
 	parseDesktopAsk,
 } from "../../lib/desktop-ask";
 import { useFocusUnlessTyping } from "../../lib/focus";
-import { parseGateCard } from "../../lib/gate-card";
+import { gateHeading, parseGateCard } from "../../lib/gate-card";
 import { splitConfirmRule } from "../../lib/omfg-rule";
 import { elapsedSince } from "../../lib/server-clock";
 import type {
@@ -230,7 +231,10 @@ export function ConfirmBody({
 	// 全局助手确认卡的结构化卡面；没有时按帧的 message 显示
 	const card = parseConfirmCard(req);
 	const expired = useCardExpired(card);
-	const params = useParams(card?.params);
+	// 接口操作的参数列成了键值：要不要先看全文，仍按原始参数的长短算
+	const params = useParams(
+		card ? (requestArgs(card) ?? card.params) : undefined,
+	);
 	const incomplete =
 		card?.paramsTruncated === true || card?.diff?.omitted === true;
 	// /omfg 的 confirm 在 message 尾部拼着候选规则全文：拆出来用规则卡展示
@@ -517,8 +521,10 @@ function orynConfirmTitle(req: ExtensionUiRequest): string | null {
  */
 export function requestHeading(
 	req: ExtensionUiRequest,
-	t: (k: ParseKeys) => string,
+	t: TFunction,
 ): { head: string; detail: string } {
+	const gate = parseGateCard(req);
+	if (gate) return { head: gateHeading(gate, t), detail: "" };
 	return splitHeading(orynConfirmTitle(req) ?? titleOf(req, t));
 }
 
@@ -595,7 +601,10 @@ export function RequestFrame({
 			className={`flex flex-col overflow-hidden ${nested ? "min-h-0 min-w-0 flex-1" : "max-h-dock-card"}`}
 		>
 			{!bare && (
-				<div className="flex shrink-0 items-center gap-2 border-[var(--glass-line)] border-b px-4 py-2.5">
+				<div
+					data-card-head=""
+					className="flex shrink-0 items-center gap-2 border-[var(--glass-line)] border-b px-4 py-2.5"
+				>
 					{mark ?? (
 						<span
 							className={`grid h-5 w-5 shrink-0 place-items-center rounded-md ${prominent ? "bg-err/10 text-err" : "bg-accent-soft text-accent"}`}

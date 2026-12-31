@@ -278,26 +278,46 @@ func TestTurnTitleDailyLimit(t *testing.T) {
 // 打开主线时补生成：至多最近 20 个没有标题的回合，串行；补生成期间再来的请求合并成之后再跑一轮。
 func TestTurnTitleBackfill(t *testing.T) {
 	setTitleVar(t, &titlePace, time.Millisecond)
-	te := newTitleEnv(t)
-	var starts []string
-	for i := range 25 {
-		starts = append(starts, te.say("user", fmt.Sprintf("第 %d 件事", i)))
-		te.say("assistant", "好。")
-	}
-	te.c.BackfillTurnTitles(te.main.ID)
-	te.c.BackfillTurnTitles(te.main.ID)
-	te.c.requestTurnTitles(te.main.ID, false)
-	te.wait()
-	assert.Equal(t, 20, te.model.calls(), "至多 20 个；合并的那轮没有新候选")
-	assert.Equal(t, 1, te.model.maxInflight, "串行")
-	assert.Equal(t, 20, te.rows())
-	for _, id := range starts[5:] {
-		assert.Equal(t, "ok", te.row(id).Status, id)
-	}
-	select {
-	case <-te.done:
-		t.Fatal("只应有一个生成者")
-	default:
+	for _, tc := range []struct {
+		name     string
+		backfill bool
+		want     int
+	}{
+		{"普通请求不补旧回合", false, 20},
+		{"多次补写请求只追加一轮", true, 40},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			te := newTitleEnv(t)
+			var starts []string
+			for i := range tc.want + 5 {
+				starts = append(starts, te.say("user", fmt.Sprintf("第 %d 件事", i)))
+				te.say("assistant", "好。")
+			}
+			// 在最新一条写完的同步回调里发请求，保证第一轮已开始、下一轮还没取走请求。
+			te.c.SetTurnTitles(te.model, func(id string, title apigen.MainTurnTitle) {
+				if title.TurnEntryID != starts[len(starts)-1] {
+					return
+				}
+				if tc.backfill {
+					te.c.BackfillTurnTitles(id)
+					te.c.BackfillTurnTitles(id)
+				}
+				te.c.requestTurnTitles(id, false)
+			})
+			te.c.BackfillTurnTitles(te.main.ID)
+			te.wait()
+			assert.Equal(t, tc.want, te.model.calls())
+			assert.Equal(t, 1, te.model.maxInflight, "串行")
+			assert.Equal(t, tc.want, te.rows())
+			for _, id := range starts[5:] {
+				assert.Equal(t, "ok", te.row(id).Status, id)
+			}
+			select {
+			case <-te.done:
+				t.Fatal("只应有一个生成者")
+			default:
+			}
+		})
 	}
 }
 

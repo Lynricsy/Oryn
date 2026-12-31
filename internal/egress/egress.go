@@ -106,6 +106,11 @@ type BillingRecorder interface {
 	ModelRequest(provider string, mode billing.Mode) (end func())
 }
 
+// QuotaObserver 是可选接口：Resolver 实现它时，models.yml 供应商的每个模型响应都把响应头给它看，里面可能有订阅额度。
+type QuotaObserver interface {
+	ModelResponse(provider string, header http.Header)
+}
+
 // ProviderHandlerFunc 将控制面的网关查询函数适配为 ProviderLookup。
 type ProviderHandlerFunc func(string) http.Handler
 
@@ -474,6 +479,12 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.serveMemory(w, r, pol)
 		return
 	}
+	if pol.NoGit && pol.Web != nil && len(pol.Web.AllowHosts) != 0 && (r.Method == http.MethodConnect || r.URL.Host != "") {
+		// Space 只能用公网，不能继承全局助手按主机名放行的内网服务。
+		if user, _, ok := proxyBasicAuth(r); ok && user == "space" {
+			pol.Web = &WebPolicy{}
+		}
+	}
 	if r.Method == http.MethodConnect {
 		h.serveConnect(w, r, pol.Web)
 		return
@@ -483,6 +494,17 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	t, status := h.resolve(r, pol)
+	// 托管搜索走模型路由，不经过正向代理；联网关闭或撤回同意后，运行中的会话也不能再发出搜索词。
+	if pol.NoGit && t.builtin == "stencil" && t.builtinPath == "/v1/search" {
+		if pol.Web == nil {
+			http.Error(w, "web access is turned off", http.StatusForbidden)
+			return
+		}
+		if err := h.R.WebConsent(); err != nil {
+			http.Error(w, err.Error(), aiconsent.HTTPStatus(err))
+			return
+		}
+	}
 	if status != http.StatusOK {
 		if t.err != nil {
 			h.writeResolveError(w, t.err)
@@ -634,6 +656,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				if resp.StatusCode == http.StatusUnauthorized {
 					mcpUnauthorized(resp, h.R, t.mcpOAuth)
 				}
+			}
+			if o, ok := h.R.(QuotaObserver); ok && t.model {
+				o.ModelResponse(t.provider, resp.Header)
 			}
 			if t.model && resp.StatusCode/100 == 3 {
 				blockRedirect(resp, t.url.Host)

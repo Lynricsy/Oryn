@@ -44,7 +44,7 @@ const computerGuide = `Your computer:
 // filesGuide 是文件库工具的用法（files 组）。
 const filesGuide = `Library files:
 - list_files lists every library file you can read.
-- A file you wrote (or an image generate_image saved under ~/tmp/) is not kept until you call save_file with its path; it then appears in the owner's library.
+- ~/library/out/ and ~/tmp/ are private to this conversation. Call save_file with the path to keep a file or generated image in the owner's library.
 - share_file shares a library file with every conversation, or makes one of this conversation's files private again.
 - Pass library file ids in create_thread's files to hand files to a new thread.`
 
@@ -108,6 +108,12 @@ var toolGroups = []toolGroup{
 		has: func(n string) bool {
 			return n == ToolUpdateProfile || n == ToolSetEffort || n == ToolWriteSkill || n == ToolCreateBot || n == ToolArchiveBot
 		},
+	},
+	{
+		name:    "character",
+		summary: "make an animated character for the owner, or for yourself as your avatar, change one made before, or import a finished one from a zip. Load it whenever they want a new look, mascot or avatar.",
+		guide:   characterGuide,
+		has:     isCharacterTool,
 	},
 	{
 		name:    "rooms",

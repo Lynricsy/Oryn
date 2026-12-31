@@ -16,6 +16,7 @@ import type {
 	RpcMessageEventFrame,
 	RpcResponse,
 	RpcSessionState,
+	RpcSubagentSnapshot,
 } from "./rpc-types";
 
 export type * from "./rpc-types";
@@ -32,7 +33,7 @@ export type ToolCallBlock = Extract<AssistantContentBlock, { type: "toolCall" }>
 export type ImageContent = Extract<AssistantContentBlock, { type: "image" }>;
 
 /** 客户端发出的命令（不带 `id`，由控制面注入）。 */
-export type OmpCommand = DistributiveOmit<RpcCommand, "id">;
+export type OmpCommand = DistributiveOmit<RpcCommand, "id"> | { type: "get_context_breakdown" };
 export type OmpCommandType = OmpCommand["type"];
 export type CommandOf<T extends OmpCommandType> = Extract<OmpCommand, { type: T }>;
 
@@ -63,6 +64,15 @@ export interface OrynPromptExtras {
 
 /** rpc-types 的 `RpcResponse` 联合里缺失的应答类型（以 `Rpc*Result` 为准补齐）。 */
 interface MissingResponses {
+	get_context_breakdown: {
+		contextWindow: number;
+		usedTokens: number;
+		autoCompactBufferTokens: number;
+		freeTokens: number;
+		thresholdTokens?: number;
+		categories: readonly { id: string; tokens: number; label: string }[];
+	};
+	get_subagents: { subagents: (RpcSubagentSnapshot & { compactionBoundaries?: CompactionBoundaries | null })[] };
 	get_queue: RpcGetQueueResult;
 	queue_edit: RpcQueueEditResult;
 	queue_remove: RpcQueueRemoveResult;
@@ -88,7 +98,12 @@ export type FormSpan = FormSection["title"][number];
 export type FormFieldBlock = Extract<FormBlock, { kind: "field" }>;
 export type FormField = FormFieldBlock extends { field: infer F } ? F : never;
 
-export type SessionState = RpcSessionState;
+/** Core 19.9 起由 get_state 和子代理进度上报，占完整上下文窗口的百分比。 */
+export interface CompactionBoundaries {
+	thresholdPercent: number;
+	speculationPercent: number | null;
+}
+export type SessionState = RpcSessionState & { compactionBoundaries?: CompactionBoundaries | null };
 export type TodoPhase = RpcSessionState["todoPhases"][number];
 export type TodoItem = TodoPhase["tasks"][number];
 export type GoalModeState = NonNullable<RpcSessionState["goal"]>;

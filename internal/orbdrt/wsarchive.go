@@ -20,6 +20,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/links/mountname"
+	"github.com/Lynricsy/Oryn/internal/procgroup"
 )
 
 // 旧格式（版本 1，M39）工作区归档的导入：升级之前保存的备份仍要能恢复。新的保存与恢复见 wsfull.go。
@@ -218,7 +219,8 @@ func (r *Runtime) wsGitRun(ctx context.Context, dir string, env map[string]strin
 		"-C", dir, "-c", "core.quotepath=off",
 		"-c", "core.excludesFile=" + os.DevNull, "-c", "core.attributesFile=" + os.DevNull,
 	}, args...)
-	cmd := r.bins.groupCommand(ctx, gitWaitDelay, "git", full...)
+	cmd := r.bins.command(ctx, "git", full...)
+	cmd.WaitDelay = gitWaitDelay
 	e := r.baseEnv()
 	for _, k := range []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE"} {
 		delete(e, k)
@@ -233,7 +235,7 @@ func (r *Runtime) wsGitRun(ctx context.Context, dir string, env map[string]strin
 	cmd.Stdout = w
 	var stderr tailBuffer
 	cmd.Stderr = &stderr
-	werr := cmd.Run()
+	werr := procgroup.RunKeepDescendants(cmd)
 	res := gitResult{stderr: stderr.String()}
 	if ctx.Err() != nil {
 		return res, errf(http.StatusInternalServerError, "git_failed", "git %s timed out or was cancelled", args[0])

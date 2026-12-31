@@ -26,6 +26,13 @@ import (
 // startCoordinator 以协调宿主模式起一个运行时：link 走 net.Pipe（第一次 Connect 给出会话，之后 ErrNoRedial），
 // 对端由 fakeCP.serve 服务。返回运行时、假控制面与 Run 结束的信号。
 func startCoordinator(t *testing.T) (*Runtime, *fakeCP, <-chan struct{}, *atomic.Int32) {
+	rt, cp, done, dials := startUnpreparedCoordinator(t)
+	cp.waitNotif(t, 0, "hello", nil)
+	require.NoError(t, cp.call(t, "setup.run", apigen.LinkCtlSetupRunParams{}, nil))
+	return rt, cp, done, dials
+}
+
+func startUnpreparedCoordinator(t *testing.T) (*Runtime, *fakeCP, <-chan struct{}, *atomic.Int32) {
 	t.Helper()
 	cp := newFakeCP(t)
 	a, b := net.Pipe()
@@ -56,6 +63,7 @@ func startCoordinator(t *testing.T) (*Runtime, *fakeCP, <-chan struct{}, *atomic
 	})
 	require.NoError(t, err)
 	assert.Nil(t, rt.desk)
+	rt.agentVersion = "omp/19.9.0"
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
@@ -78,13 +86,13 @@ func ctlCode(err error) string {
 	return ""
 }
 
-// H3：hello 的特性恰为 ["coordinator", "omphome-apply", "library", "entries-flush"]；不在白名单里的 ctl 方法回 method_not_found；不写 orb 扩展与技能。
+// H3：hello 的特性恰为 ["coordinator", "omphome-apply", "library", "entries-flush", "conversation-output"]；不在白名单里的 ctl 方法回 method_not_found；不写 orb 扩展与技能。
 func TestCoordinatorHelloAndRejectedMethods(t *testing.T) {
 	rt, cp, _, _ := startCoordinator(t)
 	_, raw := cp.waitNotif(t, 0, "hello", nil)
 	var hello apigen.LinkCtlHelloParams
 	require.NoError(t, json.Unmarshal(raw, &hello))
-	assert.Equal(t, []string{"coordinator", "omphome-apply", "library", "entries-flush"}, hello.Features)
+	assert.Equal(t, []string{"coordinator", "omphome-apply", "library", "entries-flush", "conversation-output"}, hello.Features)
 	assert.Nil(t, hello.Configured, "协调宿主不上报 configured")
 	assert.Equal(t, "test-coord", hello.OrbdVersion)
 
@@ -98,13 +106,34 @@ func TestCoordinatorHelloAndRejectedMethods(t *testing.T) {
 	assert.ErrorIs(t, err, os.ErrNotExist, "no local control socket on the coordinator host")
 }
 
-// 协调宿主同样服务 blob.fetch：全局助手 / Space 协调者会话里的用户上传图片与生图/工具截图存在 ~/.omp/agent/blobs/<sha256>。
+// 图片目录与单个图片都不能用指向受管配置的链接替代。
+func TestCoordinatorBlobLinks(t *testing.T) {
+	rt, cp, _, _ := startCoordinator(t)
+	cp.waitNotif(t, 0, "hello", nil)
+	dir := filepath.Join(rt.home, ".omp/state/omp/blobs")
+	config := filepath.Join(rt.home, ".omp/agent/models.yml")
+	require.NoError(t, os.WriteFile(config, []byte("settings"), 0600))
+	name := strings.Repeat("a", 64)
+	require.NoError(t, os.Symlink(config, filepath.Join(dir, name)))
+	var res apigen.LinkCtlBlobFetchResult
+	err := cp.call(t, "blob.fetch", apigen.LinkCtlBlobFetchParams{Sha256: name}, &res)
+	require.True(t, err != nil || !res.Found, "不能把链接指向的配置当作图片发送")
+	require.NoError(t, os.Remove(filepath.Join(dir, name)))
+	require.NoError(t, os.Remove(dir))
+	require.NoError(t, os.Symlink(filepath.Dir(config), dir))
+	input := filepath.Join(rt.home, "sample.png")
+	require.NoError(t, os.WriteFile(input, []byte("image"), 0600))
+	tl := tailer{t: &thread{r: rt}}
+	_, _, err = tl.snapshotFile(t.Context(), input, "")
+	require.Error(t, err)
+	require.NoFileExists(t, filepath.Join(filepath.Dir(config), shaHex([]byte("image"))))
+}
+
 func TestCoordinatorBlobFetch(t *testing.T) {
 	rt, cp, _, _ := startCoordinator(t)
 	cp.waitNotif(t, 0, "hello", nil)
 	sha := strings.Repeat("ab", 32)
-	require.NoError(t, os.MkdirAll(filepath.Join(rt.home, ".omp", "agent", "blobs"), 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(rt.home, ".omp", "agent", "blobs", sha), []byte("PNGDATA"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(rt.home, ".omp", "state", "omp", "blobs", sha), []byte("PNGDATA"), 0o644))
 
 	var res apigen.LinkCtlBlobFetchResult
 	require.NoError(t, cp.call(t, "blob.fetch", apigen.LinkCtlBlobFetchParams{Sha256: strings.Repeat("cd", 32)}, &res))
@@ -183,7 +212,8 @@ func TestCoordinatorAgentStart(t *testing.T) {
 	const thread = "T-01932f6e-8d1a-7c3b-9f2e-0123456789ab"
 	coord := apigen.AgentProfileCoordinator
 	oneLine := "You are the coordinator."
-	dump := filepath.Join(rt.home, "dump.json")
+	home := rt.conversationHome(thread)
+	dump := filepath.Join(home, "tmp", "dump.json")
 	prompt := "#dump " + dump + "\nYou are the Oryn coordinator.\nKeep replies short."
 	base := apigen.LinkCtlAgentStartParams{ThreadID: thread, SessionDir: "~/.oryn/threads/" + thread}
 
@@ -226,12 +256,12 @@ func TestCoordinatorAgentStart(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, json.Unmarshal(b, &rec))
 	cwd := filepath.Join(rt.home, ".oryn", "coordinator", "cwd")
-	overlay := filepath.Join(rt.home, ".oryn", "coordinator", "overlay-space.yml")
+	overlay := filepath.Join(rt.home, ".oryn", "coordinator", "overlays", "overlay-space.yml")
 	promptFile := filepath.Join(rt.home, ".oryn", "coordinator", "prompts", thread+".md")
-	// 不带 web（Space 协调者，D10）：内置工具只有 read / write / todo，没有 PI_PROXY 与 MCP 地址前缀，生图关闭
+	// Space 只给待办和文生图，不给文件读写、代码执行、PI_PROXY 或 MCP。
 	assert.Equal(t, []string{
 		"--mode", "rpc-ui", "--cwd", cwd, "--session-dir", filepath.Join(rt.home, ".oryn", "threads", thread),
-		"--no-tools", "--tools", "todo", "--no-skills", "--no-extensions", "--no-rules", "--no-context-files", "--no-lsp",
+		"--no-tools", "--tools", "todo,generate_image", "--no-skills", "--no-extensions", "--no-rules", "--no-context-files", "--no-lsp",
 		"--config", overlay, "--system-prompt", promptFile,
 	}, rec.Args)
 	// L4：argv 只带路径，不含提示词正文；omp 按文件读到的正文与下发的一致。
@@ -248,20 +278,22 @@ func TestCoordinatorAgentStart(t *testing.T) {
 	assert.NotContains(t, rec.Args, "-e")
 	assert.Equal(t, cwd, rec.Cwd)
 	envtest.EqualAll(t, map[string]string{
-		"HOME": rt.home, "PATH": "/usr/bin:/bin", "LANG": "C.UTF-8", "TMPDIR": filepath.Join(rt.home, "tmp"),
+		"HOME": home, "PATH": "/usr/bin:/bin", "LANG": "C.UTF-8", "TMPDIR": filepath.Join(home, "tmp"),
 		"PI_RPC_EMIT_TITLE": "1", "PI_NOTIFICATIONS": "off", "OTEL_SDK_DISABLED": "true", "PI_INTENT_TRACING": "1",
 		"ORYN_NERD_GLYPHS": "1", "ORYN_THREAD_ID": thread,
+		"PI_NATIVES_DIR": filepath.Join(rt.home, ".oryn/coordinator/natives"), "XDG_DATA_HOME": filepath.Join(rt.home, ".omp/state"),
 	}, rec.Env)
 	ov, err := os.ReadFile(overlay)
 	require.NoError(t, err)
-	assert.Equal(t, coordinatorOverlay(false, "")+coordinatorSpaceOverlay, string(ov))
+	assert.Equal(t, coordinatorOverlay(coordinatorSpaceMode)+coordinatorSpaceOverlay, string(ov))
 	assert.Contains(t, string(ov), `autoUpdate: "off"`)
 	assert.Contains(t, string(ov), "generate_image: { enabled: false }")
+	assert.Contains(t, string(ov), "media: { enabled: true }")
 	assert.NotContains(t, string(ov), "skills:", "Space 协调者不加载技能")
 
 	// web（全局助手，M19 第一层）：多 web_search / generate_image、PI_PROXY 与 ORYN_MCP_BASE，覆盖层另写一份且生图打开
 	const thread2 = "T-01932f6e-8d1a-7c3b-9f2e-0123456789ac"
-	dump2 := filepath.Join(rt.home, "dump2.json")
+	dump2 := filepath.Join(rt.conversationHome(thread2), "tmp", "dump2.json")
 	prompt2 := "#dump " + dump2 + "\nYou are the Oryn assistant.\nKeep replies short."
 	web, mcpTok := true, "mcp-secret-token"
 	p2 := apigen.LinkCtlAgentStartParams{ThreadID: thread2, SessionDir: "~/.oryn/threads/" + thread2, Profile: &coord, SystemPrompt: &prompt2, Web: &web, McpToken: &mcpTok}
@@ -271,13 +303,20 @@ func TestCoordinatorAgentStart(t *testing.T) {
 	b, err = os.ReadFile(dump2)
 	require.NoError(t, err)
 	require.NoError(t, json.Unmarshal(b, &rec))
-	webOverlay := filepath.Join(rt.home, ".oryn", "coordinator", "overlay-web.yml")
+	webOverlay := filepath.Join(rt.home, ".oryn", "coordinator", "overlays", "overlay-web.yml")
 	assert.Equal(t, []string{
 		"--mode", "rpc-ui", "--cwd", cwd, "--session-dir", filepath.Join(rt.home, ".oryn", "threads", thread2),
 		"--no-tools", "--tools", "read,write,web_search,generate_image", "--skills", "oryn,oryn-docs,learn-from-demonstration,bot-*", "--no-extensions", "--no-rules", "--no-context-files", "--no-lsp",
 		"--config", webOverlay, "--system-prompt", filepath.Join(rt.home, ".oryn", "coordinator", "prompts", thread2+".md"),
 	}, rec.Args)
 	egress := "http://" + rt.egressLn.Addr().String()
+	assert.Equal(t, filepath.Dir(dump2), rec.Env["TMPDIR"])
+	assert.NotEqual(t, home, rec.Env["HOME"])
+	for _, view := range []string{home, rec.Env["HOME"]} {
+		cache, err := filepath.EvalSymlinks(filepath.Join(view, ".omp"))
+		require.NoError(t, err)
+		assert.Equal(t, filepath.Join(rt.home, ".omp"), cache)
+	}
 	assert.Equal(t, egress, rec.Env["PI_PROXY"])
 	assert.Equal(t, egress, rec.Env["ORYN_MCP_BASE"])
 	envtest.Equal(t, rec.Env, "ORYN_MCP_TOKEN", mcpTok)
@@ -287,8 +326,9 @@ func TestCoordinatorAgentStart(t *testing.T) {
 	}
 	ov, err = os.ReadFile(webOverlay)
 	require.NoError(t, err)
-	assert.Equal(t, coordinatorOverlay(true, ""), string(ov))
+	assert.Equal(t, coordinatorOverlay(coordinatorWebMode), string(ov))
 	assert.Contains(t, string(ov), "generate_image: { enabled: true }")
+	assert.Contains(t, string(ov), "media: { enabled: true }")
 	assert.Contains(t, string(ov), "skills: { enabled: true")
 	ov, err = os.ReadFile(overlay)
 	require.NoError(t, err)
@@ -298,7 +338,22 @@ func TestCoordinatorAgentStart(t *testing.T) {
 	assert.Empty(t, entries, "the coordinator cwd stays empty")
 }
 
-// M26 步骤 1.2：三种启动变体的 argv、覆盖层与出站环境逐个核对；省略 variant 的两种与 M26 之前相同；variant 与 web 互斥、未知变体被拒。
+func TestCoordinatorAgentSpecLegacySpace(t *testing.T) {
+	for _, version := range []string{"omp/19.8.15", ""} {
+		rt := &Runtime{home: t.TempDir(), agentVersion: version}
+		const thread = "T-01932f6e-8d1a-7c3b-9f2e-0123456789ad"
+		coord := apigen.AgentProfileCoordinator
+		prompt := "You are a coordinator.\nReply briefly."
+		args, _, _, _, err := rt.coordinatorAgentSpec(apigen.LinkCtlAgentStartParams{
+			ThreadID: thread, Profile: &coord, SystemPrompt: &prompt,
+		}, filepath.Join(rt.home, ".oryn", "threads", thread))
+		require.NoError(t, err)
+		assert.Contains(t, args, "todo")
+		assert.NotContains(t, strings.Join(args, ","), "generate_image")
+	}
+}
+
+// 核对各角色的 argv、覆盖层与出站环境；variant 与 web 互斥、未知变体被拒。
 func TestCoordinatorAgentSpecVariants(t *testing.T) {
 	rt, cp, _, _ := startCoordinator(t)
 	cp.waitNotif(t, 0, "hello", nil)
@@ -326,7 +381,7 @@ func TestCoordinatorAgentSpecVariants(t *testing.T) {
 		a = append(a, tools...)
 		a = append(a, skills...)
 		return append(a, "--no-extensions", "--no-rules", "--no-context-files", "--no-lsp",
-			"--config", filepath.Join(cbase, overlay), "--system-prompt", promptFile)
+			"--config", filepath.Join(cbase, "overlays", overlay), "--system-prompt", promptFile)
 	}
 	cases := []struct {
 		name        string
@@ -339,43 +394,49 @@ func TestCoordinatorAgentSpecVariants(t *testing.T) {
 	}{
 		{
 			name: "omitted (space)", p: params("", false, &tok),
-			args: argv([]string{"--tools", "todo"}, []string{"--no-skills"}, "overlay-space.yml"), overlay: "overlay-space.yml",
-			overlayBody: coordinatorOverlay(false, "") + coordinatorSpaceOverlay, env: map[string]string{},
+			args: argv([]string{"--tools", "todo,generate_image"}, []string{"--no-skills"}, "overlay-space.yml"), overlay: "overlay-space.yml",
+			overlayBody: coordinatorOverlay(coordinatorSpaceMode) + coordinatorSpaceOverlay, env: map[string]string{},
 		},
 		{
 			name: "omitted (web)", p: params("", true, &tok),
 			args: argv([]string{"--tools", "read,write,web_search,generate_image"}, []string{"--skills", "oryn,oryn-docs,learn-from-demonstration,bot-*"}, "overlay-web.yml"), overlay: "overlay-web.yml",
-			overlayBody: coordinatorOverlay(true, ""), env: map[string]string{"PI_PROXY": egress, "ORYN_MCP_BASE": egress, "ORYN_MCP_TOKEN": tok, "ORYN_ALLOW_RESTRICTED_MCP": "1"},
+			overlayBody: coordinatorOverlay(coordinatorWebMode), env: map[string]string{"PI_PROXY": egress, "ORYN_MCP_BASE": egress, "ORYN_MCP_TOKEN": tok, "ORYN_ALLOW_RESTRICTED_MCP": "1"},
 		},
 		{
 			name: "omitted (web, no token)", p: params("", true, nil),
 			args: argv([]string{"--tools", "read,write,web_search,generate_image"}, []string{"--skills", "oryn,oryn-docs,learn-from-demonstration,bot-*"}, "overlay-web.yml"), overlay: "overlay-web.yml",
-			overlayBody: coordinatorOverlay(true, ""), env: map[string]string{"PI_PROXY": egress, "ORYN_MCP_BASE": egress, "ORYN_ALLOW_RESTRICTED_MCP": "1"},
+			overlayBody: coordinatorOverlay(coordinatorWebMode), env: map[string]string{"PI_PROXY": egress, "ORYN_MCP_BASE": egress, "ORYN_ALLOW_RESTRICTED_MCP": "1"},
+		},
+		{
+			name: "space_web", p: params(apigen.AgentVariantSpaceWeb, false, &tok), variant: "space_web",
+			args: argv([]string{"--tools", "todo,generate_image,web_search,read"}, []string{"--no-skills"}, "overlay-space-web.yml"), overlay: "overlay-space-web.yml",
+			overlayBody: coordinatorOverlay(coordinatorSpaceMode) + coordinatorSpaceOverlay + spaceWebOverlay,
+			env:         map[string]string{"PI_PROXY": "http://space:public@" + rt.egressLn.Addr().String()},
 		},
 		{
 			name: "research_web", p: params(apigen.AgentVariantResearchWeb, false, &tok), variant: "research_web",
 			args: argv([]string{"--tools", "web_search,read"}, []string{"--no-skills"}, "overlay-research-web.yml"), overlay: "overlay-research-web.yml",
-			overlayBody: coordinatorOverlay(false, "") + "read: { remoteOnly: true }\nprompt: { fileMentions: false }\n",
+			overlayBody: coordinatorOverlay(coordinatorMode{}) + "read: { remoteOnly: true }\nprompt: { fileMentions: false }\n",
 			env:         map[string]string{"PI_PROXY": egress},
 		},
 		{
 			name: "research_private", p: params(apigen.AgentVariantResearchPrivate, false, &tok), variant: "research_private",
 			args: argv(nil, []string{"--no-skills"}, "overlay-research-private.yml"), overlay: "overlay-research-private.yml",
-			overlayBody: strings.Replace(coordinatorOverlay(false, ""), "mcp: { enableProjectConfig: false }",
+			overlayBody: strings.Replace(coordinatorOverlay(coordinatorMode{}), "mcp: { enableProjectConfig: false }",
 				"mcp: { enableProjectConfig: false, shared: false, startupTimeoutMs: 0 }", 1) + "prompt: { fileMentions: false }\n",
 			env: map[string]string{"ORYN_MCP_BASE": egress, "ORYN_MCP_TOKEN": tok, "ORYN_ALLOW_RESTRICTED_MCP": "1"},
 		},
 		{
 			name: "research_private without token", p: params(apigen.AgentVariantResearchPrivate, false, nil), variant: "research_private",
 			args: argv(nil, []string{"--no-skills"}, "overlay-research-private.yml"), overlay: "overlay-research-private.yml",
-			overlayBody: strings.Replace(coordinatorOverlay(false, ""), "mcp: { enableProjectConfig: false }",
+			overlayBody: strings.Replace(coordinatorOverlay(coordinatorMode{}), "mcp: { enableProjectConfig: false }",
 				"mcp: { enableProjectConfig: false, shared: false, startupTimeoutMs: 0 }", 1) + "prompt: { fileMentions: false }\n",
 			env: map[string]string{"ORYN_ALLOW_RESTRICTED_MCP": "1"},
 		},
 		{
 			name: "main_restricted", p: params(apigen.AgentVariantMainRestricted, false, &tok), variant: "main_restricted",
 			args: argv([]string{"--tools", "read"}, []string{"--no-skills"}, "overlay.yml"), overlay: "overlay.yml",
-			overlayBody: coordinatorOverlay(false, ""), env: map[string]string{},
+			overlayBody: coordinatorOverlay(coordinatorMode{}), env: map[string]string{},
 		},
 	}
 	for _, tc := range cases {
@@ -394,16 +455,23 @@ func TestCoordinatorAgentSpecVariants(t *testing.T) {
 			for _, a := range args {
 				assert.NotContains(t, a, tok, "凭据不进 argv")
 			}
-			ov, err := os.ReadFile(filepath.Join(cbase, tc.overlay))
+			ov, err := os.ReadFile(filepath.Join(cbase, "overlays", tc.overlay))
 			require.NoError(t, err)
 			assert.Equal(t, tc.overlayBody, string(ov))
 			if tc.variant != "" {
 				assert.NotContains(t, string(ov), "skills:", "变体不加载技能")
 				assert.Contains(t, string(ov), "generate_image: { enabled: false }")
+				if tc.variant == "space_web" {
+					assert.Contains(t, string(ov), "media: { enabled: true }")
+					assert.Contains(t, string(ov), "read: { remoteOnly: true }")
+					assert.Contains(t, string(ov), "fileMentions: false")
+				} else {
+					assert.Contains(t, string(ov), "media: { enabled: false }")
+				}
 			}
 		})
 	}
-	ov, err := os.ReadFile(filepath.Join(cbase, "overlay-research-web.yml"))
+	ov, err := os.ReadFile(filepath.Join(cbase, "overlays", "overlay-research-web.yml"))
 	require.NoError(t, err)
 	assert.Contains(t, string(ov), "remoteOnly: true")
 	assert.Contains(t, string(ov), "fileMentions: false")

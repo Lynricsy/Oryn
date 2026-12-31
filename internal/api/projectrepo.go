@@ -219,6 +219,66 @@ func (s *Server) ListProjectRepoBranches(w http.ResponseWriter, r *http.Request,
 	WriteJSON(w, http.StatusOK, out)
 }
 
+// GetProjectRepoCleanup 现查能清理的分支。
+func (s *Server) GetProjectRepoCleanup(w http.ResponseWriter, r *http.Request, id apigen.ProjectIDPath) {
+	svc, ok := s.reposSvc(w)
+	if !ok {
+		return
+	}
+	out, err := svc.Cleanup(r.Context(), id)
+	if err != nil {
+		writeRepoErr(w, r, err)
+		return
+	}
+	WriteJSON(w, http.StatusOK, out)
+}
+
+// StartProjectRepoCleanup 在后台从 GitHub 上删掉主人选中的分支。
+func (s *Server) StartProjectRepoCleanup(w http.ResponseWriter, r *http.Request, id apigen.ProjectIDPath) {
+	svc, ok := s.reposSvc(w)
+	if !ok {
+		return
+	}
+	var in apigen.StartProjectRepoCleanupJSONRequestBody
+	if !decodeJSON(w, r, &in) {
+		return
+	}
+	out, err := svc.StartCleanup(r.Context(), id, in)
+	if err != nil {
+		writeRepoErr(w, r, err)
+		return
+	}
+	WriteJSON(w, http.StatusAccepted, out)
+}
+
+// GetProjectRepoCleanupLog 列出清理过的分支与进行中的进度。
+func (s *Server) GetProjectRepoCleanupLog(w http.ResponseWriter, r *http.Request, id apigen.ProjectIDPath) {
+	svc, ok := s.reposSvc(w)
+	if !ok {
+		return
+	}
+	out, err := svc.CleanupLog(r.Context(), id)
+	if err != nil {
+		writeRepoErr(w, r, err)
+		return
+	}
+	WriteJSON(w, http.StatusOK, out)
+}
+
+// RestoreProjectRepoBranch 重建一个清理掉的分支。
+func (s *Server) RestoreProjectRepoBranch(w http.ResponseWriter, r *http.Request, id apigen.ProjectIDPath, itemID int64) {
+	svc, ok := s.reposSvc(w)
+	if !ok {
+		return
+	}
+	out, err := svc.RestoreBranch(r.Context(), id, itemID)
+	if err != nil {
+		writeRepoErr(w, r, err)
+		return
+	}
+	WriteJSON(w, http.StatusOK, out)
+}
+
 // ListProjectRepoTags 列出项目仓库的版本。
 func (s *Server) ListProjectRepoTags(w http.ResponseWriter, r *http.Request, id apigen.ProjectIDPath) {
 	svc, ok := s.reposSvc(w)

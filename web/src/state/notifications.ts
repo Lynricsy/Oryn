@@ -17,6 +17,7 @@ import { createStore } from "zustand/vanilla";
 import { api, type Schemas, unwrap } from "../api/client";
 import i18n from "../i18n";
 import { assistantThreadPath, roomRoute, workThreadPath } from "../lib/bots";
+import { gateLine } from "../lib/gate-card";
 import { host } from "../lib/host";
 import {
 	prepareNotificationAvatar,
@@ -25,17 +26,24 @@ import {
 import { withoutNerdIcon } from "../lib/title";
 import { indexStore } from "./stores";
 
-/** 正在对话旁边或侧栏里打开着的线程（同一条可能开着两处，计数） */
-const beside = new Map<string, number>();
+/** 对话旁边或侧栏里打开着的线程，和它此刻看不看得见 */
+const beside = new Set<{ id: string; inView: () => boolean }>();
 
-/** 在旁边打开一条线程期间登记它：提问、完成都看得到，不再弹提示（那条提示正好盖住它顶上的按钮）。返回撤销。 */
-export function watchThread(id: string): () => void {
-	beside.set(id, (beside.get(id) ?? 0) + 1);
+/**
+ * 在旁边打开一条线程期间登记它：看得见时它提问、完成不再弹提示（那条提示正好盖住它顶上的按钮）。返回撤销。
+ * 侧栏收起、窄屏切回聊天时它仍挂着，所以每条通知到达时现问 `inView`。
+ */
+export function watchThread(id: string, inView: () => boolean): () => void {
+	const entry = { id, inView };
+	beside.add(entry);
 	return () => {
-		const n = (beside.get(id) ?? 1) - 1;
-		if (n > 0) beside.set(id, n);
-		else beside.delete(id);
+		beside.delete(entry);
 	};
+}
+
+function besideInView(id: string): boolean {
+	for (const e of beside) if (e.id === id && e.inView()) return true;
+	return false;
 }
 
 /**
@@ -49,7 +57,7 @@ function viewingThreadOf(n: AppNotification): boolean {
 		return room !== null && roomRoute(p) === room;
 	}
 	if (
-		beside.has(n.threadId) ||
+		besideInView(n.threadId) ||
 		p === `/t/${n.threadId}` ||
 		p === `/assistant/${n.threadId}` ||
 		p === n.url
@@ -99,14 +107,25 @@ export function notificationHref(
 	return n.questionIds ? `${n.url}?question=${n.questionIds.join(",")}` : n.url;
 }
 
-/** 标题与正文；正文为空时用该 kind 的缺省文案（按界面语言；不认识的 kind 为空串）。 */
+/** 要主人先连接或重新授权 Agent 账号的系统通知（服务端 `githubAgentPath`）：列表与浮层据此给按钮；其余为 null。 */
+export function agentAccountAction(
+	n: Pick<AppNotification, "url">,
+): "connectAgent" | "reauthAgent" | null {
+	if (n.url === "/settings/git#github-agent") return "connectAgent";
+	if (n.url === "/settings/git?reauth=agent#github-agent") return "reauthAgent";
+	return null;
+}
+
+/** 标题与正文；守门人请求的英文开头换成界面语言，正文为空时用该 kind 的缺省文案（按界面语言；不认识的 kind 为空串）。 */
 export function notificationText(
 	n: Pick<AppNotification, "kind" | "title" | "body">,
 	t: TFunction,
 ): { title: string; body: string } {
 	return {
 		title: n.title || t("notify.untitled"),
-		body: n.body || t(`notify.kindBody.${n.kind}`, { defaultValue: "" }),
+		body:
+			gateLine(n.body, t) ??
+			(n.body || t(`notify.kindBody.${n.kind}`, { defaultValue: "" })),
 	};
 }
 
@@ -266,7 +285,8 @@ export const notificationsStore = createStore<NotificationsState>(
 					const base = {
 						id: n.id,
 						...systemNotificationText(n),
-						path: n.url,
+						// 手机上的本地通知只认不带参数的站内路径
+						path: n.url.replace(/[?#].*$/, ""),
 						timestamp: n.createdAt,
 					};
 					const avatar = prepareNotificationAvatar(

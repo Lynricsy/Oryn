@@ -256,16 +256,22 @@ func (e AntigravityInstallJobState) Valid() bool {
 
 // Defines values for AntigravityModelInput.
 const (
+	AntigravityInputAudio AntigravityModelInput = "audio"
 	AntigravityInputImage AntigravityModelInput = "image"
 	AntigravityInputText  AntigravityModelInput = "text"
+	AntigravityInputVideo AntigravityModelInput = "video"
 )
 
 // Valid indicates whether the value is a known member of the AntigravityModelInput enum.
 func (e AntigravityModelInput) Valid() bool {
 	switch e {
+	case AntigravityInputAudio:
+		return true
 	case AntigravityInputImage:
 		return true
 	case AntigravityInputText:
+		return true
+	case AntigravityInputVideo:
 		return true
 	default:
 		return false
@@ -1898,6 +1904,42 @@ func (e BudgetLevel) Valid() bool {
 	}
 }
 
+// Defines values for CharacterJobState.
+const (
+	CharacterJobCancelled CharacterJobState = "cancelled"
+	CharacterJobChecking  CharacterJobState = "checking"
+	CharacterJobChoosing  CharacterJobState = "choosing"
+	CharacterJobDone      CharacterJobState = "done"
+	CharacterJobDrafting  CharacterJobState = "drafting"
+	CharacterJobFailed    CharacterJobState = "failed"
+	CharacterJobMaking    CharacterJobState = "making"
+	CharacterJobStuck     CharacterJobState = "stuck"
+)
+
+// Valid indicates whether the value is a known member of the CharacterJobState enum.
+func (e CharacterJobState) Valid() bool {
+	switch e {
+	case CharacterJobCancelled:
+		return true
+	case CharacterJobChecking:
+		return true
+	case CharacterJobChoosing:
+		return true
+	case CharacterJobDone:
+		return true
+	case CharacterJobDrafting:
+		return true
+	case CharacterJobFailed:
+		return true
+	case CharacterJobMaking:
+		return true
+	case CharacterJobStuck:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ChatSecretScope.
 const (
 	ChatSecretScopeGlobal  ChatSecretScope = "global"
@@ -3154,6 +3196,7 @@ const (
 	AgentVariantMainRestricted  LinkCtlAgentStartParamsVariant = "main_restricted"
 	AgentVariantResearchPrivate LinkCtlAgentStartParamsVariant = "research_private"
 	AgentVariantResearchWeb     LinkCtlAgentStartParamsVariant = "research_web"
+	AgentVariantSpaceWeb        LinkCtlAgentStartParamsVariant = "space_web"
 )
 
 // Valid indicates whether the value is a known member of the LinkCtlAgentStartParamsVariant enum.
@@ -3164,6 +3207,8 @@ func (e LinkCtlAgentStartParamsVariant) Valid() bool {
 	case AgentVariantResearchPrivate:
 		return true
 	case AgentVariantResearchWeb:
+		return true
+	case AgentVariantSpaceWeb:
 		return true
 	default:
 		return false
@@ -5534,6 +5579,78 @@ func (e ProjectRepoChecksState) Valid() bool {
 	}
 }
 
+// Defines values for ProjectRepoCleanupItemOutcome.
+const (
+	RepoCleanupDenied      ProjectRepoCleanupItemOutcome = "denied"
+	RepoCleanupDone        ProjectRepoCleanupItemOutcome = "done"
+	RepoCleanupGone        ProjectRepoCleanupItemOutcome = "gone"
+	RepoCleanupInterrupted ProjectRepoCleanupItemOutcome = "interrupted"
+	RepoCleanupKept        ProjectRepoCleanupItemOutcome = "kept"
+	RepoCleanupLimited     ProjectRepoCleanupItemOutcome = "limited"
+	RepoCleanupMoved       ProjectRepoCleanupItemOutcome = "moved"
+	RepoCleanupOffline     ProjectRepoCleanupItemOutcome = "offline"
+	RepoCleanupRuled       ProjectRepoCleanupItemOutcome = "ruled"
+)
+
+// Valid indicates whether the value is a known member of the ProjectRepoCleanupItemOutcome enum.
+func (e ProjectRepoCleanupItemOutcome) Valid() bool {
+	switch e {
+	case RepoCleanupDenied:
+		return true
+	case RepoCleanupDone:
+		return true
+	case RepoCleanupGone:
+		return true
+	case RepoCleanupInterrupted:
+		return true
+	case RepoCleanupKept:
+		return true
+	case RepoCleanupLimited:
+		return true
+	case RepoCleanupMoved:
+		return true
+	case RepoCleanupOffline:
+		return true
+	case RepoCleanupRuled:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ProjectRepoCleanupItemRestoreIssue.
+const (
+	RepoRestoreDenied    ProjectRepoCleanupItemRestoreIssue = "denied"
+	RepoRestoreExists    ProjectRepoCleanupItemRestoreIssue = "exists"
+	RepoRestoreLimited   ProjectRepoCleanupItemRestoreIssue = "limited"
+	RepoRestoreMissing   ProjectRepoCleanupItemRestoreIssue = "missing"
+	RepoRestoreOffline   ProjectRepoCleanupItemRestoreIssue = "offline"
+	RepoRestoreOtherRepo ProjectRepoCleanupItemRestoreIssue = "other_repo"
+	RepoRestoreRuled     ProjectRepoCleanupItemRestoreIssue = "ruled"
+)
+
+// Valid indicates whether the value is a known member of the ProjectRepoCleanupItemRestoreIssue enum.
+func (e ProjectRepoCleanupItemRestoreIssue) Valid() bool {
+	switch e {
+	case RepoRestoreDenied:
+		return true
+	case RepoRestoreExists:
+		return true
+	case RepoRestoreLimited:
+		return true
+	case RepoRestoreMissing:
+		return true
+	case RepoRestoreOffline:
+		return true
+	case RepoRestoreOtherRepo:
+		return true
+	case RepoRestoreRuled:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ProjectRepoErrorCode.
 const (
 	RepoErrAuthFailed     ProjectRepoErrorCode = "auth_failed"
@@ -5570,6 +5687,54 @@ func (e ProjectRepoErrorCode) Valid() bool {
 	case RepoErrUnreachable:
 		return true
 	case RepoErrUnsupportedURL:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ProjectRepoKeptBranchesReason.
+const (
+	RepoKeptAhead      ProjectRepoKeptBranchesReason = "ahead"
+	RepoKeptArchived   ProjectRepoKeptBranchesReason = "archived"
+	RepoKeptClosed     ProjectRepoKeptBranchesReason = "closed"
+	RepoKeptElsewhere  ProjectRepoKeptBranchesReason = "elsewhere"
+	RepoKeptIncomplete ProjectRepoKeptBranchesReason = "incomplete"
+	RepoKeptOpen       ProjectRepoKeptBranchesReason = "open"
+	RepoKeptSyncing    ProjectRepoKeptBranchesReason = "syncing"
+	RepoKeptTarget     ProjectRepoKeptBranchesReason = "target"
+	RepoKeptUnmerged   ProjectRepoKeptBranchesReason = "unmerged"
+	RepoKeptUnrelated  ProjectRepoKeptBranchesReason = "unrelated"
+	RepoKeptUnsure     ProjectRepoKeptBranchesReason = "unsure"
+	RepoKeptUsed       ProjectRepoKeptBranchesReason = "used"
+)
+
+// Valid indicates whether the value is a known member of the ProjectRepoKeptBranchesReason enum.
+func (e ProjectRepoKeptBranchesReason) Valid() bool {
+	switch e {
+	case RepoKeptAhead:
+		return true
+	case RepoKeptArchived:
+		return true
+	case RepoKeptClosed:
+		return true
+	case RepoKeptElsewhere:
+		return true
+	case RepoKeptIncomplete:
+		return true
+	case RepoKeptOpen:
+		return true
+	case RepoKeptSyncing:
+		return true
+	case RepoKeptTarget:
+		return true
+	case RepoKeptUnmerged:
+		return true
+	case RepoKeptUnrelated:
+		return true
+	case RepoKeptUnsure:
+		return true
+	case RepoKeptUsed:
 		return true
 	default:
 		return false
@@ -6008,6 +6173,45 @@ func (e PushSubscriptionKind) Valid() bool {
 	}
 }
 
+// Defines values for QuotaState.
+const (
+	QuotaAvailable QuotaState = "available"
+	QuotaExhausted QuotaState = "exhausted"
+	QuotaUnknown   QuotaState = "unknown"
+)
+
+// Valid indicates whether the value is a known member of the QuotaState enum.
+func (e QuotaState) Valid() bool {
+	switch e {
+	case QuotaAvailable:
+		return true
+	case QuotaExhausted:
+		return true
+	case QuotaUnknown:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for QuotaUnknownReason.
+const (
+	QuotaSignedOut  QuotaUnknownReason = "signed_out"
+	QuotaUnreadable QuotaUnknownReason = "unreadable"
+)
+
+// Valid indicates whether the value is a known member of the QuotaUnknownReason enum.
+func (e QuotaUnknownReason) Valid() bool {
+	switch e {
+	case QuotaSignedOut:
+		return true
+	case QuotaUnreadable:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for RecapOpenLineState.
 const (
 	RecapOpenBlocked      RecapOpenLineState = "blocked"
@@ -6053,6 +6257,195 @@ func (e RecapThreadLineState) Valid() bool {
 	case RecapThreadRunning:
 		return true
 	case RecapThreadWaitingOwner:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RelayQuotaAccountError.
+const (
+	RelayQuotaLoginExpired RelayQuotaAccountError = "login_expired"
+	RelayQuotaUnavailable  RelayQuotaAccountError = "unavailable"
+)
+
+// Valid indicates whether the value is a known member of the RelayQuotaAccountError enum.
+func (e RelayQuotaAccountError) Valid() bool {
+	switch e {
+	case RelayQuotaLoginExpired:
+		return true
+	case RelayQuotaUnavailable:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RelayQuotaErrorCode.
+const (
+	RelayErrBlockedAddress    RelayQuotaErrorCode = "blocked_address"
+	RelayErrBusy              RelayQuotaErrorCode = "busy"
+	RelayErrCompliance        RelayQuotaErrorCode = "compliance"
+	RelayErrFullAccess        RelayQuotaErrorCode = "full_access"
+	RelayErrIncomplete        RelayQuotaErrorCode = "incomplete"
+	RelayErrInsecureURL       RelayQuotaErrorCode = "insecure_url"
+	RelayErrMissingPermission RelayQuotaErrorCode = "missing_permission"
+	RelayErrNoAccounts        RelayQuotaErrorCode = "no_accounts"
+	RelayErrNoKey             RelayQuotaErrorCode = "no_key"
+	RelayErrNotFound          RelayQuotaErrorCode = "not_found"
+	RelayErrNotJSON           RelayQuotaErrorCode = "not_json"
+	RelayErrNotScoped         RelayQuotaErrorCode = "not_scoped"
+	RelayErrRedirect          RelayQuotaErrorCode = "redirect"
+	RelayErrStatus            RelayQuotaErrorCode = "status"
+	RelayErrTLS               RelayQuotaErrorCode = "tls"
+	RelayErrTimeout           RelayQuotaErrorCode = "timeout"
+	RelayErrTooLarge          RelayQuotaErrorCode = "too_large"
+	RelayErrUnauthorized      RelayQuotaErrorCode = "unauthorized"
+	RelayErrUnconfirmed       RelayQuotaErrorCode = "unconfirmed"
+	RelayErrUnknownHost       RelayQuotaErrorCode = "unknown_host"
+	RelayErrUnreachable       RelayQuotaErrorCode = "unreachable"
+)
+
+// Valid indicates whether the value is a known member of the RelayQuotaErrorCode enum.
+func (e RelayQuotaErrorCode) Valid() bool {
+	switch e {
+	case RelayErrBlockedAddress:
+		return true
+	case RelayErrBusy:
+		return true
+	case RelayErrCompliance:
+		return true
+	case RelayErrFullAccess:
+		return true
+	case RelayErrIncomplete:
+		return true
+	case RelayErrInsecureURL:
+		return true
+	case RelayErrMissingPermission:
+		return true
+	case RelayErrNoAccounts:
+		return true
+	case RelayErrNoKey:
+		return true
+	case RelayErrNotFound:
+		return true
+	case RelayErrNotJSON:
+		return true
+	case RelayErrNotScoped:
+		return true
+	case RelayErrRedirect:
+		return true
+	case RelayErrStatus:
+		return true
+	case RelayErrTLS:
+		return true
+	case RelayErrTimeout:
+		return true
+	case RelayErrTooLarge:
+		return true
+	case RelayErrUnauthorized:
+		return true
+	case RelayErrUnconfirmed:
+		return true
+	case RelayErrUnknownHost:
+		return true
+	case RelayErrUnreachable:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RelayQuotaIssueCode.
+const (
+	RelayIssueLooksFraction RelayQuotaIssueCode = "looks_fraction"
+	RelayIssueMissing       RelayQuotaIssueCode = "missing"
+	RelayIssueMixedAccounts RelayQuotaIssueCode = "mixed_accounts"
+	RelayIssueNotArray      RelayQuotaIssueCode = "not_array"
+	RelayIssueNotNumber     RelayQuotaIssueCode = "not_number"
+	RelayIssueNotObject     RelayQuotaIssueCode = "not_object"
+	RelayIssueNotPositive   RelayQuotaIssueCode = "not_positive"
+	RelayIssueNotText       RelayQuotaIssueCode = "not_text"
+	RelayIssueNotTime       RelayQuotaIssueCode = "not_time"
+	RelayIssueTooMany       RelayQuotaIssueCode = "too_many"
+	RelayIssueVersion       RelayQuotaIssueCode = "version"
+)
+
+// Valid indicates whether the value is a known member of the RelayQuotaIssueCode enum.
+func (e RelayQuotaIssueCode) Valid() bool {
+	switch e {
+	case RelayIssueLooksFraction:
+		return true
+	case RelayIssueMissing:
+		return true
+	case RelayIssueMixedAccounts:
+		return true
+	case RelayIssueNotArray:
+		return true
+	case RelayIssueNotNumber:
+		return true
+	case RelayIssueNotObject:
+		return true
+	case RelayIssueNotPositive:
+		return true
+	case RelayIssueNotText:
+		return true
+	case RelayIssueNotTime:
+		return true
+	case RelayIssueTooMany:
+		return true
+	case RelayIssueVersion:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RelayQuotaMode.
+const (
+	RelayQuotaAuto    RelayQuotaMode = "auto"
+	RelayQuotaOff     RelayQuotaMode = "off"
+	RelayQuotaSub2API RelayQuotaMode = "sub2api"
+	RelayQuotaURL     RelayQuotaMode = "url"
+)
+
+// Valid indicates whether the value is a known member of the RelayQuotaMode enum.
+func (e RelayQuotaMode) Valid() bool {
+	switch e {
+	case RelayQuotaAuto:
+		return true
+	case RelayQuotaOff:
+		return true
+	case RelayQuotaSub2API:
+		return true
+	case RelayQuotaURL:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RelayQuotaSource.
+const (
+	RelayQuotaCodexLB     RelayQuotaSource = "codex_lb"
+	RelayQuotaContract    RelayQuotaSource = "contract"
+	RelayQuotaFromSub2API RelayQuotaSource = "sub2api"
+	RelayQuotaHeaders     RelayQuotaSource = "headers"
+	RelayQuotaNone        RelayQuotaSource = "none"
+)
+
+// Valid indicates whether the value is a known member of the RelayQuotaSource enum.
+func (e RelayQuotaSource) Valid() bool {
+	switch e {
+	case RelayQuotaCodexLB:
+		return true
+	case RelayQuotaContract:
+		return true
+	case RelayQuotaFromSub2API:
+		return true
+	case RelayQuotaHeaders:
+		return true
+	case RelayQuotaNone:
 		return true
 	default:
 		return false
@@ -8855,6 +9248,21 @@ func (e WsServerBrowserRelayStateType) Valid() bool {
 	}
 }
 
+// Defines values for WsServerCharactersChangedType.
+const (
+	WsServerCharactersChangedTypeCharactersChanged WsServerCharactersChangedType = "characters.changed"
+)
+
+// Valid indicates whether the value is a known member of the WsServerCharactersChangedType enum.
+func (e WsServerCharactersChangedType) Valid() bool {
+	switch e {
+	case WsServerCharactersChangedTypeCharactersChanged:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for WsServerComposerChangedType.
 const (
 	WsServerComposerChangedTypeComposerChanged WsServerComposerChangedType = "composer.changed"
@@ -9059,6 +9467,27 @@ const (
 func (e WsServerNotificationsReadType) Valid() bool {
 	switch e {
 	case NotificationsRead:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for WsServerNotificationsResolvedReason.
+const (
+	ResolutionAnswered    WsServerNotificationsResolvedReason = "answered"
+	ResolutionExpired     WsServerNotificationsResolvedReason = "expired"
+	ResolutionNothingLeft WsServerNotificationsResolvedReason = "nothing_left"
+)
+
+// Valid indicates whether the value is a known member of the WsServerNotificationsResolvedReason enum.
+func (e WsServerNotificationsResolvedReason) Valid() bool {
+	switch e {
+	case ResolutionAnswered:
+		return true
+	case ResolutionExpired:
+		return true
+	case ResolutionNothingLeft:
 		return true
 	default:
 		return false
@@ -10216,7 +10645,10 @@ type AntigravityQuotaBucket struct {
 // AntigravityQuotaGroup defines model for AntigravityQuotaGroup.
 type AntigravityQuotaGroup struct {
 	Buckets []AntigravityQuotaBucket `json:"buckets"`
-	Name    string                   `json:"name"`
+
+	// Models 这组额度管的模型 id
+	Models []string `json:"models,omitempty"`
+	Name   string   `json:"name"`
 }
 
 // AntigravitySandbox 本机对 `agy` 的隔离能力报告
@@ -11614,6 +12046,9 @@ type AttentionWaiting struct {
 	// NotificationID `ntf_<ulid>`
 	NotificationID *NotificationID          `json:"notificationId,omitempty"`
 	QuickAnswer    *NotificationQuickAnswer `json:"quickAnswer,omitempty"`
+
+	// Remaining 清除已完成待办的确认卡中，目前仍已完成的条数；不含出卡后新完成的其他待办
+	Remaining *int `json:"remaining,omitempty"`
 
 	// Request omp RPC 的命令、应答或帧，控制面不解释其内容。权威类型见 agent 仓库 `rpc-types.ts`。
 	Request *OmpFrame `json:"request,omitempty"`
@@ -13325,6 +13760,21 @@ type CharacterAvatar struct {
 	Small *string `json:"small,omitempty"`
 }
 
+// CharacterCost 出图的实际花费，和用量页「制作角色」的行是同一个数
+type CharacterCost struct {
+	// Pictures 画了几张
+	Pictures int64 `json:"pictures"`
+
+	// Unknown 没拿到结果、不知道收没收费的次数
+	Unknown *int64 `json:"unknown,omitempty"`
+
+	// Unpriced 没有标价、没算进 `usd` 的张数
+	Unpriced *int64 `json:"unpriced,omitempty"`
+
+	// Usd 按标价算出来的合计
+	Usd float64 `json:"usd"`
+}
+
 // CharacterDetail defines model for CharacterDetail.
 type CharacterDetail struct {
 	Character CharacterInfo `json:"character"`
@@ -13340,6 +13790,9 @@ type CharacterID = string
 type CharacterInfo struct {
 	About  *string         `json:"about,omitempty"`
 	Avatar CharacterAvatar `json:"avatar"`
+
+	// Cost 做它、改它一共花了多少；省略 = 不是在这里做的
+	Cost *CharacterCost `json:"cost,omitempty"`
 
 	// CreatedAt UTC 毫秒时间戳
 	CreatedAt TimestampMs `json:"createdAt"`
@@ -13361,6 +13814,54 @@ type CharacterInfo struct {
 	// WornBy 正在用它当头像的 Bot
 	WornBy []BotID `json:"wornBy"`
 }
+
+// CharacterJob defines model for CharacterJob.
+type CharacterJob struct {
+	// BotID `bot_<ULID>`；迁移出来的主 Bot 为 `bot_primary`
+	BotID       BotID        `json:"botId"`
+	CharacterID *CharacterID `json:"characterId,omitempty"`
+
+	// Cost 出图的实际花费，和用量页「制作角色」的行是同一个数
+	Cost CharacterCost `json:"cost"`
+
+	// CreatedAt UTC 毫秒时间戳
+	CreatedAt TimestampMs `json:"createdAt"`
+
+	// Done 这次要画的图层里画好了几张
+	Done int `json:"done"`
+
+	// Edit 改做好的角色，而不是做新的
+	Edit bool `json:"edit"`
+
+	// Error `failed` 的原因
+	Error *string `json:"error,omitempty"`
+	ID    string  `json:"id"`
+	Name  string  `json:"name"`
+
+	// Picture 选中的草稿图的地址；还没选时没有
+	Picture *string `json:"picture,omitempty"`
+
+	// Problems `stuck` 时没画好的图层名
+	Problems []string `json:"problems,omitempty"`
+
+	// State `making` 在画图层、检查、重画坏的；`checking` 装好了，等 Bot 自己看一眼（最多 10 分钟）；`stuck` 有的图层重画几次还不行，
+	// 等主人决定
+	State CharacterJobState `json:"state"`
+	Total int               `json:"total"`
+
+	// UpdatedAt UTC 毫秒时间戳
+	UpdatedAt TimestampMs `json:"updatedAt"`
+
+	// Version 做出来的是哪一版；做完才有
+	Version *int64 `json:"version,omitempty"`
+
+	// Waiting 出图的位置占满了，还没轮到
+	Waiting *bool `json:"waiting,omitempty"`
+}
+
+// CharacterJobState `making` 在画图层、检查、重画坏的；`checking` 装好了，等 Bot 自己看一眼（最多 10 分钟）；`stuck` 有的图层重画几次还不行，
+// 等主人决定
+type CharacterJobState string
 
 // CharacterList defines model for CharacterList.
 type CharacterList struct {
@@ -15752,7 +16253,8 @@ type LinkCtlAgentStartParams struct {
 	Tools *[]string `json:"tools,omitempty"`
 
 	// Variant M26：协调档的启动变体。`research_web` 公网研究员（`web_search` 与只读公网网址的 `read`）；`research_private` 私有研究员
-	// （没有内置工具、没有 `PI_PROXY`）；`main_restricted` 受限的主线（只有 `read`）。与 `web` 互斥。只有协调宿主接受；省略 = 改动前的行为。
+	// （没有内置工具、没有 `PI_PROXY`）；`main_restricted` 受限的主线（只有 `read`）；`space_web` 为 Space 增加搜索与只读公网网页。
+	// 与 `web` 互斥。只有协调宿主接受；两者都省略时为不联网的 Space。
 	Variant *LinkCtlAgentStartParamsVariant `json:"variant,omitempty"`
 
 	// ViewTools M33：是否给工作线程主 agent 视图工具（render_ui / render_html）。为真时 orbd 设 `ORYN_VIEW_TOOLS` 指向受管的
@@ -15760,7 +16262,7 @@ type LinkCtlAgentStartParams struct {
 	ViewTools *bool `json:"viewTools,omitempty"`
 
 	// Web M19：协调档是否打开第一层（内置 `web_search` 与 `generate_image`、`read` 读 URL、环境带 `PI_PROXY` 走 orynd 的正向代理）。
-	// 只给全局助手的对话；Space 协调者省略（= false），工具与环境同 M19 之前（D10）。只有协调宿主接受。
+	// 只给全局助手的对话；Space 协调者省略，联网时另用 `variant: space_web`。只有协调宿主接受。
 	Web *bool `json:"web,omitempty"`
 }
 
@@ -15769,7 +16271,8 @@ type LinkCtlAgentStartParams struct {
 type LinkCtlAgentStartParamsProfile string
 
 // LinkCtlAgentStartParamsVariant M26：协调档的启动变体。`research_web` 公网研究员（`web_search` 与只读公网网址的 `read`）；`research_private` 私有研究员
-// （没有内置工具、没有 `PI_PROXY`）；`main_restricted` 受限的主线（只有 `read`）。与 `web` 互斥。只有协调宿主接受；省略 = 改动前的行为。
+// （没有内置工具、没有 `PI_PROXY`）；`main_restricted` 受限的主线（只有 `read`）；`space_web` 为 Space 增加搜索与只读公网网页。
+// 与 `web` 互斥。只有协调宿主接受；两者都省略时为不联网的 Space。
 type LinkCtlAgentStartParamsVariant string
 
 // LinkCtlAgentStartResult defines model for LinkCtlAgentStartResult.
@@ -16253,13 +16756,14 @@ type LinkCtlHelloParams struct {
 	// M4 起：`services`（`services.state` 通知与 `/services/*`）、`portal`（`portal` 流与 `portal.configure`）；M5 起：`sync`（`/sync/*`）；
 	// M8 起：`desktop`（`desk` 流、`desktop.state` 通知、`profile.mode` 请求与 `/desktop/*`）。
 	// M9 起：`threads`（orb 内线程与定时方法 `thread.*` / `schedule.*`，普通 orbd 上报）；
-	// `coordinator`（认识 `agent.start` 的 `profile = coordinator`，**只由** `orynd coordinator-host` 上报，且此时特性表恰为 `["coordinator", "omphome-apply", "library", "entries-flush"]`）。
+	// `coordinator`（认识 `agent.start` 的 `profile = coordinator`，只由 `orynd coordinator-host` 上报）。
 	// M11a 起：`repo-update`（认识 `setup.run` 的 `repo.update`）、`docker`（orb 内 dockerd 由 orbd 监督，认识 `snapshot.prepare` 的停容器语义）、
 	// `setup-defer-resume`（认识 `setup.run` 的 `deferResume`，结果带 `setupChanged`）。
 	// M11b 起：`terminal`（终端面板可用；runner 只在带 `--terminal` 时上报，未上报时控制面不发 `terminal_configure`）、
 	// `metrics`（上报 `metrics.sample`）。runner 形态上报 `fs`、`attachments`、`metrics`，`git` 在 PATH 里时加 `git`。
 	// M13 起：`omphome-apply`（认识 `omphome.apply`；普通 orbd 与协调宿主上报，runner 不上报）、
-	// `library`（认识 `library.sync`、`library.fetch` 与同步用的 `library` 流；只由协调宿主上报，此时特性表恰为 `["coordinator", "omphome-apply", "library", "entries-flush"]`）。
+	// `library`（认识 `library.sync`、`library.fetch` 与同步用的 `library` 流；只由协调宿主上报）。
+	// `conversation-output`（协调宿主按来源对话取回产物；缺少此特性时控制面不取回）。
 	// M16 起：`memory`（认识 `agent.start` 的 `memory`，并为记忆开出站通道 `/memory/`；普通 orbd 与 runner 上报，协调宿主不上报）。
 	// M18 起：`ssh`（orbd 监听本机 SSH 网关端口并认识 `setup.run` / `omphome.apply` 的 `ssh`；runner 与协调宿主不上报）。
 	// M19 起：`computer`（认识 `computer.*`：惰性拉起不调模型的 omp 当工具执行器；只由普通 orbd 上报）。
@@ -16296,12 +16800,15 @@ type LinkCtlHelloThread struct {
 }
 
 // LinkCtlLibraryFetchParams M13（orynd→orbd）：取回一个文件的字节。orbd 校验通过后另开一条 `library` 流（流头 `id` 回带本请求的 `id`）发送原始字节，再应答。
-// 协调宿主只服务 `~/library/out/` 下的普通文件：`path` 可写成 `~/…`、绝对路径或相对 `~/library/out/` 的路径，含 `..` 段、解析符号链接后
-// 越出 `~/library/out/` 或不是普通文件一律 `invalid_params` / `not_found`。普通 orbd 只服务本 orb 正在经 `library.put` 存入的那个路径。
+// 协调宿主必须有控制面填写的 threadId，只取该对话 `~/library/out/` 和 `~/tmp/` 下的普通文件。
+// path 可写成 `~/…`、绝对路径或相对输出目录的路径，不允许 `..` 或越出对应目录。工作环境不传 threadId，只取正在存入的路径。
 type LinkCtlLibraryFetchParams struct {
 	// ID 控制面生成的关联 id
 	ID   string `json:"id"`
 	Path string `json:"path"`
+
+	// ThreadID 协调宿主的来源对话，由控制面按发起工具调用的会话填写
+	ThreadID *string `json:"threadId,omitempty"`
 }
 
 // LinkCtlLibraryFetchResult defines model for LinkCtlLibraryFetchResult.
@@ -18655,6 +19162,9 @@ type NotificationQuickAnswer struct {
 	// Ask 确定是 agent 用 ask 工具提的问，答案只交给 agent；缺省 = 工具审批、确认、扩展的对话框等，作答可能直接放行动作
 	Ask *bool `json:"ask,omitempty"`
 
+	// FullTextUnavailable 助手确认卡在对话中也没有全文（参数截断或配置改动省略）；不改变作答权限
+	FullTextUnavailable *bool `json:"fullTextUnavailable,omitempty"`
+
 	// High 高风险的审批（危险命令、删除、付款、对外公开等）；照样能作答，界面要标明
 	High *bool `json:"high,omitempty"`
 
@@ -18662,7 +19172,7 @@ type NotificationQuickAnswer struct {
 	Markdown *bool                     `json:"markdown,omitempty"`
 	Options  []NotificationQuickOption `json:"options"`
 
-	// Partial question 里看不到要批的全部内容（编辑只有文件名、参数没写全或被截断）；照样能作答，界面要写明并能打开对话看全文
+	// Partial question 里看不到要批的全部内容；仍能作答。fullTextUnavailable 为真时不要提示打开对话看全文
 	Partial *bool `json:"partial,omitempty"`
 
 	// Question 完整问题（保留多行；confirm 附上说明）
@@ -21083,7 +21593,7 @@ type ProjectGitHub struct {
 	// BindStatus 未绑定的原因（M15）；已绑定时省略
 	BindStatus *ProjectGitHubBindStatus `json:"bindStatus,omitempty"`
 
-	// Bound 我的账号能读到该仓库（已记录 `github_repo_id`）
+	// Bound 我的账号能读到该仓库。为 false 且 repoId 不为 0 表示暂停，保留原编号，不能按名字换绑。
 	Bound bool `json:"bound"`
 
 	// FullName `owner/repo`（取自仓库地址）
@@ -21153,6 +21663,9 @@ type ProjectPatch struct {
 	Archived        *bool   `json:"archived,omitempty"`
 	BaseBranch      *string `json:"baseBranch,omitempty"`
 	Color           *string `json:"color,omitempty"`
+
+	// ConfirmRepoID 原 GitHub 仓库不可访问时，主人从列表重新选择的仓库编号。须同时给出匹配的 repoUrl；不匹配返回 409 github_repo_unavailable。
+	ConfirmRepoID *int64 `json:"confirmRepoId,omitempty"`
 
 	// DefaultBrowserProfileID 默认浏览器 Profile（`bpf_…`）；空串表示清除。不存在 → 404 `profile_not_found`
 	DefaultBrowserProfileID *string `json:"defaultBrowserProfileId,omitempty"`
@@ -21414,6 +21927,110 @@ type ProjectRepoChecks struct {
 // ProjectRepoChecksState defines model for ProjectRepoChecksState.
 type ProjectRepoChecksState string
 
+// ProjectRepoCleanup defines model for ProjectRepoCleanup.
+type ProjectRepoCleanup struct {
+	// Base 基线分支名
+	Base string `json:"base"`
+
+	// Branches 能清理的，最近合并的在前
+	Branches []ProjectRepoCleanupBranch `json:"branches"`
+
+	// CanDelete 这个账号能删这个仓库的分支
+	CanDelete bool `json:"canDelete"`
+
+	// History 以前清理过，`/repo/cleanup/log` 里有记录
+	History bool `json:"history"`
+
+	// Issue 没问到 GitHub 的原因
+	Issue *ProjectRepoPullsIssue `json:"issue,omitempty"`
+
+	// Kept 留下的分支，按原因分组
+	Kept []ProjectRepoKeptBranches `json:"kept"`
+
+	// Login 用来删分支的 GitHub 账号
+	Login *string `json:"login,omitempty"`
+
+	// NoThread 同样已经合并，但 Oryn 里没有线程记录（不是在这里做的，或线程已经删了），最近提交的在前。默认不勾；删它们要在请求里逐个写明 `noThread`。没查全时不列在这里，归 `kept` 的 `unsure`
+	NoThread []ProjectRepoCleanupBranch `json:"noThread"`
+
+	// Running 正在清理
+	Running bool `json:"running"`
+
+	// Supported 仓库在 GitHub 上；为 false 时没有清理分支
+	Supported bool `json:"supported"`
+
+	// Truncated 分支超过 500 个，只看了最近的
+	Truncated bool `json:"truncated"`
+}
+
+// ProjectRepoCleanupBranch defines model for ProjectRepoCleanupBranch.
+type ProjectRepoCleanupBranch struct {
+	Branch ProjectRepoBranch `json:"branch"`
+
+	// MergedAt UTC 毫秒时间戳
+	MergedAt *TimestampMs `json:"mergedAt,omitempty"`
+
+	// Restored 主人清理过又恢复的，默认不勾
+	Restored bool `json:"restored"`
+}
+
+// ProjectRepoCleanupInput 新开一次清理给 `branches`；接着做上次没删成的给 `retry`
+type ProjectRepoCleanupInput struct {
+	Branches []struct {
+		Name string `json:"name"`
+
+		// NoThread 主人单独勾了它，没有线程记录也删。只放开这一条；不带时这样的分支记成 `kept`（`no_thread`）
+		NoThread *bool `json:"noThread,omitempty"`
+
+		// Sha 主人看到名单时的头提交
+		Sha string `json:"sha"`
+	} `json:"branches,omitempty"`
+
+	// Retry 那次清理的 `run`：把其中没问到 GitHub、被中断的再删一遍
+	Retry *string `json:"retry,omitempty"`
+}
+
+// ProjectRepoCleanupItem defines model for ProjectRepoCleanupItem.
+type ProjectRepoCleanupItem struct {
+	// At UTC 毫秒时间戳
+	At TimestampMs `json:"at"`
+
+	// Branch 清理时的样子；`commit.sha` 是它最后的提交，恢复也用它
+	Branch ProjectRepoBranch `json:"branch"`
+
+	// Detail GitHub 拒绝时的原话
+	Detail *string `json:"detail,omitempty"`
+	ID     int64   `json:"id"`
+
+	// KeptReason 同 `ProjectRepoKeptBranches.reason`；受保护的是 `protected`；没有线程记录、请求里又没写明的是 `no_thread`
+	KeptReason *string `json:"keptReason,omitempty"`
+
+	// Outcome 还没轮到时省略。`done` = 删掉了；`moved` = 刚有了新提交；`gone` = 已经被别人删了；`kept` = 不再符合清理的条件，`keptReason` 写哪一条；`ruled` = GitHub 的规则不让删；`denied` = 账号没有权限；`offline` = GitHub 没有回应；`limited` = 被 GitHub 限流；`interrupted` = Oryn 中途重启
+	Outcome       *ProjectRepoCleanupItemOutcome `json:"outcome,omitempty"`
+	RestoreDetail *string                        `json:"restoreDetail,omitempty"`
+
+	// RestoreIssue 上次没恢复成的原因：`exists` = 已经有同名的分支（下次取名单时同名的没了就去掉）；`missing` = GitHub 上找不到这个提交了；`other_repo` = 项目现在是另一个仓库；其余同 `outcome`
+	RestoreIssue *ProjectRepoCleanupItemRestoreIssue `json:"restoreIssue,omitempty"`
+
+	// Restored 已经恢复
+	Restored *bool `json:"restored,omitempty"`
+
+	// Run 同一次清理的相同
+	Run string `json:"run"`
+}
+
+// ProjectRepoCleanupItemOutcome 还没轮到时省略。`done` = 删掉了；`moved` = 刚有了新提交；`gone` = 已经被别人删了；`kept` = 不再符合清理的条件，`keptReason` 写哪一条；`ruled` = GitHub 的规则不让删；`denied` = 账号没有权限；`offline` = GitHub 没有回应；`limited` = 被 GitHub 限流；`interrupted` = Oryn 中途重启
+type ProjectRepoCleanupItemOutcome string
+
+// ProjectRepoCleanupItemRestoreIssue 上次没恢复成的原因：`exists` = 已经有同名的分支（下次取名单时同名的没了就去掉）；`missing` = GitHub 上找不到这个提交了；`other_repo` = 项目现在是另一个仓库；其余同 `outcome`
+type ProjectRepoCleanupItemRestoreIssue string
+
+// ProjectRepoCleanupLog defines model for ProjectRepoCleanupLog.
+type ProjectRepoCleanupLog struct {
+	Items   []ProjectRepoCleanupItem `json:"items"`
+	Running bool                     `json:"running"`
+}
+
 // ProjectRepoCommit 提交摘要、父提交、关联线程与 role
 type ProjectRepoCommit struct {
 	AuthorEmail string `json:"authorEmail"`
@@ -21631,6 +22248,25 @@ type ProjectRepoError struct {
 
 // ProjectRepoErrorCode defines model for ProjectRepoError.Code.
 type ProjectRepoErrorCode string
+
+// ProjectRepoKeptBranch defines model for ProjectRepoKeptBranch.
+type ProjectRepoKeptBranch struct {
+	Name string `json:"name"`
+
+	// Thread 在用它的线程；只有 `used` 与 `archived` 带
+	Thread *ProjectRepoThreadRef `json:"thread,omitempty"`
+}
+
+// ProjectRepoKeptBranches defines model for ProjectRepoKeptBranches.
+type ProjectRepoKeptBranches struct {
+	Branches []ProjectRepoKeptBranch `json:"branches"`
+
+	// Reason `used` = 有线程在用；`unsure` = 没查出来有没有线程在用，可以重新查；`archived` = 做它的线程归档了，不知道还有没有没推送的；`incomplete` = 升级前的线程记录没记全，对不上是不是没有线程；`open` = 开着 PR；`target` = 别的 PR 要合进它；`ahead` = 合并后又有新提交；`elsewhere` = 合进了别的分支；`closed` = PR 关了没合并；`unmerged` = 没合并；`unrelated` = 和基线没有共同历史；`syncing` = 刚有变动，Oryn 还没同步下来
+	Reason ProjectRepoKeptBranchesReason `json:"reason"`
+}
+
+// ProjectRepoKeptBranchesReason `used` = 有线程在用；`unsure` = 没查出来有没有线程在用，可以重新查；`archived` = 做它的线程归档了，不知道还有没有没推送的；`incomplete` = 升级前的线程记录没记全，对不上是不是没有线程；`open` = 开着 PR；`target` = 别的 PR 要合进它；`ahead` = 合并后又有新提交；`elsewhere` = 合进了别的分支；`closed` = PR 关了没合并；`unmerged` = 没合并；`unrelated` = 和基线没有共同历史；`syncing` = 刚有变动，Oryn 还没同步下来
+type ProjectRepoKeptBranchesReason string
 
 // ProjectRepoLfs 文件是 Git LFS 指针（M24）；此时条目的 size 是对象的真实大小，oid 仍是指针 blob 的 sha
 type ProjectRepoLfs struct {
@@ -21860,6 +22496,15 @@ type ProjectRepoThreadLink struct {
 
 // ProjectRepoThreadLinkSource `push` = 由该线程经出站代理推送；`sampled` = 线程里采样到过该提交；`pull` = 经 GitHub PR 合并
 type ProjectRepoThreadLinkSource string
+
+// ProjectRepoThreadRef defines model for ProjectRepoThreadRef.
+type ProjectRepoThreadRef struct {
+	// ID `T-<uuidv7>`
+	//
+	// Example: T-01932f6e-8d1a-7c3b-9f2e-0123456789ab
+	ID    ThreadID `json:"id"`
+	Title string   `json:"title"`
+}
 
 // ProjectRepoTree defines model for ProjectRepoTree.
 type ProjectRepoTree struct {
@@ -22462,17 +23107,23 @@ type ProviderLoginFlowState string
 
 // ProviderLoginLimit defines model for ProviderLoginLimit.
 type ProviderLoginLimit struct {
-	Label     string   `json:"label"`
-	Limit     *float64 `json:"limit,omitempty"`
+	Label string   `json:"label"`
+	Limit *float64 `json:"limit,omitempty"`
+
+	// Models 有 scope 时：这个窗口管的模型 id
+	Models    []string `json:"models,omitempty"`
 	Remaining *float64 `json:"remaining,omitempty"`
 
 	// ResetsAt UTC 毫秒时间戳
-	ResetsAt     *TimestampMs `json:"resetsAt,omitempty"`
-	Status       *string      `json:"status,omitempty"`
-	Unit         *string      `json:"unit,omitempty"`
-	Used         *float64     `json:"used,omitempty"`
-	UsedFraction *float64     `json:"usedFraction,omitempty"`
-	Window       *string      `json:"window,omitempty"`
+	ResetsAt *TimestampMs `json:"resetsAt,omitempty"`
+
+	// Scope 只算某些模型时它们的名字，如 Opus
+	Scope        *string  `json:"scope,omitempty"`
+	Status       *string  `json:"status,omitempty"`
+	Unit         *string  `json:"unit,omitempty"`
+	Used         *float64 `json:"used,omitempty"`
+	UsedFraction *float64 `json:"usedFraction,omitempty"`
+	Window       *string  `json:"window,omitempty"`
 
 	// WindowMs 窗口时长（毫秒）；供应商没有给时省略
 	WindowMs *int64 `json:"windowMs,omitempty"`
@@ -22501,6 +23152,9 @@ type ProviderLoginQuota struct {
 	Limits           []ProviderLoginLimit `json:"limits"`
 	Plan             *string              `json:"plan,omitempty"`
 	RedeemableResets *int                 `json:"redeemableResets,omitempty"`
+
+	// Stale 很久没读到新数了，这是上次的
+	Stale *bool `json:"stale,omitempty"`
 }
 
 // ProviderLoginStatus defines model for ProviderLoginStatus.
@@ -22957,6 +23611,46 @@ type PutProjectLinkRequest struct {
 	Reverse *bool `json:"reverse,omitempty"`
 }
 
+// QuotaState defines model for QuotaState.
+type QuotaState string
+
+// QuotaStatus defines model for QuotaStatus.
+type QuotaStatus struct {
+	// CheckAt UTC 毫秒时间戳
+	CheckAt *TimestampMs `json:"checkAt,omitempty"`
+
+	// Reason 都是等不来的，这时没有 `checkAt`。以后还会加，不认识的取值按没有 `reason` 的 `unknown` 处理。
+	// `signed_out` 是管这个模型的账号登录都失效了，要主人重新登录；
+	// `unreadable` 是管这个模型的反代额度都读不到，令牌或密钥要主人去设置里换。只是不知道额度，模型不一定不能用
+	Reason *QuotaUnknownReason `json:"reason,omitempty"`
+
+	// ResumeAt UTC 毫秒时间戳
+	ResumeAt *TimestampMs `json:"resumeAt,omitempty"`
+
+	// SignedOut 管这个模型的账号里登录失效的有几个；没有时省略
+	SignedOut *int       `json:"signedOut,omitempty"`
+	State     QuotaState `json:"state"`
+
+	// Window 用完的那个窗口。名字是供应商或反代写的，只当纯文本显示，不交给任何模型
+	Window *QuotaStatusWindow `json:"window,omitempty"`
+}
+
+// QuotaStatusWindow 用完的那个窗口。名字是供应商或反代写的，只当纯文本显示，不交给任何模型
+type QuotaStatusWindow struct {
+	Label string `json:"label"`
+
+	// Scope 只算某些模型时它们的名字
+	Scope *string `json:"scope,omitempty"`
+
+	// WindowMs 窗口时长；不知道时省略
+	WindowMs *int64 `json:"windowMs,omitempty"`
+}
+
+// QuotaUnknownReason 都是等不来的，这时没有 `checkAt`。以后还会加，不认识的取值按没有 `reason` 的 `unknown` 处理。
+// `signed_out` 是管这个模型的账号登录都失效了，要主人重新登录；
+// `unreadable` 是管这个模型的反代额度都读不到，令牌或密钥要主人去设置里换。只是不知道额度，模型不一定不能用
+type QuotaUnknownReason string
+
 // ReauthResult defines model for ReauthResult.
 type ReauthResult struct {
 	// ValidUntil UTC 毫秒时间戳
@@ -23054,6 +23748,169 @@ type RecoveryCodeStatus struct {
 // RecoveryCodes defines model for RecoveryCodes.
 type RecoveryCodes struct {
 	RecoveryCodes []string `json:"recoveryCodes"`
+}
+
+// RelayQuota defines model for RelayQuota.
+type RelayQuota struct {
+	// Bindings 主人选过的「给哪些模型用」：账号的键 → 选项。选项是 `*`（全部）、`brand:<厂家>` 或 `model:<模型 id>`。没选过的账号不在里面，由页面自动对
+	Bindings RelayQuotaBindings `json:"bindings"`
+
+	// Checking 正在取，稍后再查
+	Checking bool `json:"checking"`
+
+	// HasToken 单独地址或 sub2api 存着令牌
+	HasToken bool `json:"hasToken"`
+
+	// Host 供应商自己的地址（主机与端口）
+	Host string `json:"host"`
+
+	// Mode `auto` 自动认；`url` 主人填的单独地址；`sub2api` 主人填的 sub2api 地址和受限管理密钥；`off` 不显示
+	Mode RelayQuotaMode `json:"mode"`
+
+	// Origin 供应商自己的地址（协议、主机与端口），sub2api 的地址先填它
+	Origin   string            `json:"origin"`
+	Provider string            `json:"provider"`
+	Reading  RelayQuotaReading `json:"reading"`
+
+	// URL 单独地址或 sub2api 的地址；没填过为空
+	URL string `json:"url"`
+}
+
+// RelayQuotaAccount defines model for RelayQuotaAccount.
+type RelayQuotaAccount struct {
+	// Auto 控制面能自动对上的绑定（写法同 bindings）；对不上时省略。单独地址要主人存过才生效
+	Auto  []string                `json:"auto,omitempty"`
+	Error *RelayQuotaAccountError `json:"error,omitempty"`
+
+	// Key 绑定用的键：厂家加账号名
+	Key string `json:"key"`
+
+	// Models 这份额度给这个供应商的哪些模型 id 用；空为对不上或主人清空了。试一下的结果里没有
+	Models []string `json:"models,omitempty"`
+	Name   string   `json:"name"`
+
+	// NoReading 只剩名字：以前读到过，现在令牌或密钥不能用了，原因在读数的 error。没有任何用量，不能当成没用过
+	NoReading *bool   `json:"noReading,omitempty"`
+	Plan      *string `json:"plan,omitempty"`
+
+	// SeenAt UTC 毫秒时间戳
+	SeenAt *TimestampMs `json:"seenAt,omitempty"`
+
+	// Vendor claude、chatgpt、gemini、antigravity、stencil、grok、kimi、glm；没写或不认识时省略
+	Vendor  *string            `json:"vendor,omitempty"`
+	Windows []RelayQuotaWindow `json:"windows"`
+}
+
+// RelayQuotaAccountError defines model for RelayQuotaAccount.Error.
+type RelayQuotaAccountError string
+
+// RelayQuotaBindings 主人选过的「给哪些模型用」：账号的键 → 选项。选项是 `*`（全部）、`brand:<厂家>` 或 `model:<模型 id>`。没选过的账号不在里面，由页面自动对
+type RelayQuotaBindings map[string][]string
+
+// RelayQuotaError defines model for RelayQuotaError.
+type RelayQuotaError struct {
+	// Code `unauthorized` 401/403；`not_found` 没有这个接口；`redirect` 对方要跳转，没有跟；`unreachable` 连不上；`unknown_host` 找不到这个域名；`tls` 证书不受信任，或端口不是 https；`timeout` 10 秒没回应；`incomplete` 返回没传完；
+	// `not_json` 返回的不是 JSON；`too_large` 超过 256 KB；`insecure_url` 公网地址要用 https；`blocked_address` 云主机元数据等不能连的地址；
+	// `busy` 429/503；`status` 其他状态码；`no_key` 供应商的密钥读不到，或 sub2api 的密钥还没填。只有 sub2api 才有的：
+	// `not_scoped` 不是受限管理密钥，没有发出去；`full_access` 密钥能管所有东西，没有去读账号；`missing_permission` 权限不够；`no_accounts` 看不到订阅账号；
+	// `unconfirmed` 对方的回答不是认得的样子，没能确认密钥的权限；`compliance` 对方还没同意自己的合规声明
+	Code RelayQuotaErrorCode `json:"code"`
+
+	// Host 跳转要去的主机
+	Host   *string `json:"host,omitempty"`
+	Status *int    `json:"status,omitempty"`
+}
+
+// RelayQuotaErrorCode `unauthorized` 401/403；`not_found` 没有这个接口；`redirect` 对方要跳转，没有跟；`unreachable` 连不上；`unknown_host` 找不到这个域名；`tls` 证书不受信任，或端口不是 https；`timeout` 10 秒没回应；`incomplete` 返回没传完；
+// `not_json` 返回的不是 JSON；`too_large` 超过 256 KB；`insecure_url` 公网地址要用 https；`blocked_address` 云主机元数据等不能连的地址；
+// `busy` 429/503；`status` 其他状态码；`no_key` 供应商的密钥读不到，或 sub2api 的密钥还没填。只有 sub2api 才有的：
+// `not_scoped` 不是受限管理密钥，没有发出去；`full_access` 密钥能管所有东西，没有去读账号；`missing_permission` 权限不够；`no_accounts` 看不到订阅账号；
+// `unconfirmed` 对方的回答不是认得的样子，没能确认密钥的权限；`compliance` 对方还没同意自己的合规声明
+type RelayQuotaErrorCode string
+
+// RelayQuotaIssue defines model for RelayQuotaIssue.
+type RelayQuotaIssue struct {
+	// Code `looks_fraction` 只是提醒，照样收；`mixed_accounts` 是响应头来自几个分不清的账号；其余是写错的字段，只丢那一处
+	Code RelayQuotaIssueCode `json:"code"`
+
+	// Got 收到的内容（截短）
+	Got *string `json:"got,omitempty"`
+
+	// Path 出错的字段，如 `accounts[0].windows[1].used`；整份不对时为空
+	Path string `json:"path"`
+}
+
+// RelayQuotaIssueCode `looks_fraction` 只是提醒，照样收；`mixed_accounts` 是响应头来自几个分不清的账号；其余是写错的字段，只丢那一处
+type RelayQuotaIssueCode string
+
+// RelayQuotaList defines model for RelayQuotaList.
+type RelayQuotaList struct {
+	Providers []RelayQuota `json:"providers"`
+}
+
+// RelayQuotaMode `auto` 自动认；`url` 主人填的单独地址；`sub2api` 主人填的 sub2api 地址和受限管理密钥；`off` 不显示
+type RelayQuotaMode string
+
+// RelayQuotaReading defines model for RelayQuotaReading.
+type RelayQuotaReading struct {
+	Accounts []RelayQuotaAccount `json:"accounts"`
+	Error    *RelayQuotaError    `json:"error,omitempty"`
+	Issues   []RelayQuotaIssue   `json:"issues"`
+
+	// ReadAt UTC 毫秒时间戳
+	ReadAt *TimestampMs `json:"readAt,omitempty"`
+
+	// Source 读数从哪来：`contract` 约定接口（含单独地址）；`codex_lb` codex-lb 自带的接口；`headers` 模型请求的响应头；`sub2api` 它的管理接口；`none` 没有
+	Source RelayQuotaSource `json:"source"`
+}
+
+// RelayQuotaSource 读数从哪来：`contract` 约定接口（含单独地址）；`codex_lb` codex-lb 自带的接口；`headers` 模型请求的响应头；`sub2api` 它的管理接口；`none` 没有
+type RelayQuotaSource string
+
+// RelayQuotaTry defines model for RelayQuotaTry.
+type RelayQuotaTry struct {
+	// Mode `auto` 自动认；`url` 主人填的单独地址；`sub2api` 主人填的 sub2api 地址和受限管理密钥；`off` 不显示
+	Mode RelayQuotaMode `json:"mode"`
+
+	// Token 省略 = 用存着的
+	Token *string `json:"token,omitempty"`
+	URL   *string `json:"url,omitempty"`
+}
+
+// RelayQuotaUpdate defines model for RelayQuotaUpdate.
+type RelayQuotaUpdate struct {
+	// Bindings 主人选过的「给哪些模型用」：账号的键 → 选项。选项是 `*`（全部）、`brand:<厂家>` 或 `model:<模型 id>`。没选过的账号不在里面，由页面自动对
+	Bindings RelayQuotaBindings `json:"bindings"`
+
+	// Mode `auto` 自动认；`url` 主人填的单独地址；`sub2api` 主人填的 sub2api 地址和受限管理密钥；`off` 不显示
+	Mode RelayQuotaMode `json:"mode"`
+
+	// Token 省略 = 不动；空串 = 删掉
+	Token *string `json:"token,omitempty"`
+	URL   *string `json:"url,omitempty"`
+}
+
+// RelayQuotaWindow defines model for RelayQuotaWindow.
+type RelayQuotaWindow struct {
+	Label *string  `json:"label,omitempty"`
+	Limit *float64 `json:"limit,omitempty"`
+
+	// Model 只算某个模型时它的名字
+	Model *string `json:"model,omitempty"`
+
+	// Models 有 model 时：这个窗口管的模型 id
+	Models []string `json:"models,omitempty"`
+
+	// ResetsAt UTC 毫秒时间戳
+	ResetsAt *TimestampMs `json:"resetsAt,omitempty"`
+	Unit     *string      `json:"unit,omitempty"`
+
+	// Used 按 unit 计的用量；百分比的省略
+	Used *float64 `json:"used,omitempty"`
+
+	// UsedFraction 0–1，可以超过 1；只有用量没有上限时省略
+	UsedFraction *float64 `json:"usedFraction,omitempty"`
+	WindowMs     *int64   `json:"windowMs,omitempty"`
 }
 
 // RenamePasskeyRequest defines model for RenamePasskeyRequest.
@@ -26215,6 +27072,9 @@ type UsageStat struct {
 
 	// Turns 回合数（主会话里的 user 消息）
 	Turns int64 `json:"turns"`
+
+	// UnknownCostErrors `requestErrors` 中可能收费但没有返回用量和金额的出图请求数，为 0 时省略
+	UnknownCostErrors *int64 `json:"unknownCostErrors,omitempty"`
 }
 
 // UsageStats defines model for UsageStats.
@@ -26241,7 +27101,7 @@ type UsageStats struct {
 	// Tz 实际使用的 IANA 时区
 	Tz string `json:"tz"`
 
-	// UnpricedRequests 仅 `groupBy=model`：窗口内花费与 token 都为 0 的模型里没有报错的请求数（如按张收费、接口又不返回价格的出图）
+	// UnpricedRequests 仅 `groupBy=model`：花费与 token 都为 0 的模型中未报错的请求数，加上所有模型的 `unknownCostErrors`
 	UnpricedRequests *int64 `json:"unpricedRequests,omitempty"`
 
 	// UnpricedTokens 仅 `groupBy=model`：窗口内花费为 0 的模型的 token 数（目录里没有标价，或标价就是 0）
@@ -27318,6 +28178,16 @@ type WsServerBrowserRelayState struct {
 // WsServerBrowserRelayStateType defines model for WsServerBrowserRelayState.Type.
 type WsServerBrowserRelayStateType string
 
+// WsServerCharactersChanged 角色库或制作角色的进度变了；发给全部私有连接
+type WsServerCharactersChanged struct {
+	// JobID 有进展的那次活；省略 = 角色库变了
+	JobID *string                       `json:"jobId,omitempty"`
+	Type  WsServerCharactersChangedType `json:"type"`
+}
+
+// WsServerCharactersChangedType defines model for WsServerCharactersChanged.Type.
+type WsServerCharactersChangedType string
+
 // WsServerComposerChanged M47：输入框的常用语、输入设置变了，或习惯被清空；发给全部私有连接。客户端据此让常用语、设置与候选查询失效
 type WsServerComposerChanged struct {
 	Type WsServerComposerChangedType `json:"type"`
@@ -27497,10 +28367,16 @@ type WsServerNotificationsReadType string
 // 不弹提示；已加载的列表靠它与线程当前待答的请求对齐。
 type WsServerNotificationsResolved struct {
 	// At UTC 毫秒时间戳
-	At   TimestampMs                       `json:"at"`
-	Ids  []NotificationID                  `json:"ids"`
-	Type WsServerNotificationsResolvedType `json:"type"`
+	At  TimestampMs      `json:"at"`
+	Ids []NotificationID `json:"ids"`
+
+	// Reason 已作答、过期、已无可清除的待办；其他原因省略
+	Reason *WsServerNotificationsResolvedReason `json:"reason,omitempty"`
+	Type   WsServerNotificationsResolvedType    `json:"type"`
 }
+
+// WsServerNotificationsResolvedReason 已作答、过期、已无可清除的待办；其他原因省略
+type WsServerNotificationsResolvedReason string
 
 // WsServerNotificationsResolvedType defines model for WsServerNotificationsResolved.Type.
 type WsServerNotificationsResolvedType string
@@ -27863,6 +28739,9 @@ type BrowserProxyIDPath = BrowserProxyID
 
 // CharacterIDPath defines model for CharacterIdPath.
 type CharacterIDPath = CharacterID
+
+// CharacterJobIDPath defines model for CharacterJobIdPath.
+type CharacterJobIDPath = string
 
 // ConfigCopyIDPath defines model for ConfigCopyIdPath.
 type ConfigCopyIDPath = string
@@ -28374,9 +29253,21 @@ type UndeployBoxAppParams struct {
 	PurgeData *bool `form:"purgeData,omitempty" json:"purgeData,omitempty"`
 }
 
+// GetCharacterJobPictureParams defines parameters for GetCharacterJobPicture.
+type GetCharacterJobPictureParams struct {
+	// V 哪一张；只用来让换了图之后不取旧缓存
+	V *string `form:"v,omitempty" json:"v,omitempty"`
+}
+
 // ListCharactersParams defines parameters for ListCharacters.
 type ListCharactersParams struct {
 	Deleted *bool `form:"deleted,omitempty" json:"deleted,omitempty"`
+}
+
+// GetCharacterParams defines parameters for GetCharacter.
+type GetCharacterParams struct {
+	// Version 要哪一版的角色包；省略 = 现在用的
+	Version *int64 `form:"version,omitempty" json:"version,omitempty"`
 }
 
 // ListChatSecretsParams defines parameters for ListChatSecrets.
@@ -28577,6 +29468,9 @@ type ReadOrbFileParams struct {
 	// 文件太多没有全部读完、又没读到这个路径 → 409 `offline_incomplete`（不代表文件不存在）。
 	// 接受 `1` / `true`
 	Offline *OrbOfflineQuery `form:"offline,omitempty" json:"offline,omitempty"`
+
+	// Bg 后台请求（轮询用）：orb 不可用时直接 409 `orb_not_ready`，不唤醒、不计用户交互。接受 `1` / `true`
+	Bg *OrbBackgroundQuery `form:"bg,omitempty" json:"bg,omitempty"`
 
 	// Thread 发起请求的线程（M11b）：须是该 orb 上的线程（否则 400 `invalid_request`）；该线程有工作目录（`Thread.cwd`）时，
 	// 控制面以请求头 `X-Oryn-Workdir` 把它转给 orbd，文件与改动的范围、`root` 的缺省值随之改为该目录。
@@ -29261,6 +30155,12 @@ type DeleteProjectSnapshotsParams struct {
 	Type *string `form:"type,omitempty" json:"type,omitempty"`
 }
 
+// ClearDoneProjectTodosParams defines parameters for ClearDoneProjectTodos.
+type ClearDoneProjectTodosParams struct {
+	// Ids 只清除这些编号中仍已完成的待办。重复传 ids；空集合传 ids=，不传该参数则清除全部已完成的。
+	Ids []string `form:"ids,omitempty" json:"ids,omitempty"`
+}
+
 // BeginProviderLoginJSONBody defines parameters for BeginProviderLogin.
 type BeginProviderLoginJSONBody struct {
 	// Provider stencil、openai-codex、openai-codex-device、anthropic 或 anthropic-long-lived
@@ -29302,6 +30202,14 @@ type ListPublicShareEntriesParams struct {
 	// After 只返回 `seq > after` 的条目
 	After *int64 `form:"after,omitempty" json:"after,omitempty"`
 	Limit *int   `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// GetQuotaStatusParams defines parameters for GetQuotaStatus.
+type GetQuotaStatusParams struct {
+	Provider string `form:"provider" json:"provider"`
+
+	// Model 不带供应商前缀的模型 id
+	Model string `form:"model" json:"model"`
 }
 
 // ListRoomsParams defines parameters for ListRooms.
@@ -30243,6 +31151,9 @@ type CreateGitHubTriggerJSONRequestBody = GitHubTriggerInput
 // PutProjectLinkJSONRequestBody defines body for PutProjectLink for application/json ContentType.
 type PutProjectLinkJSONRequestBody = PutProjectLinkRequest
 
+// StartProjectRepoCleanupJSONRequestBody defines body for StartProjectRepoCleanup for application/json ContentType.
+type StartProjectRepoCleanupJSONRequestBody = ProjectRepoCleanupInput
+
 // PutProjectSecretJSONRequestBody defines body for PutProjectSecret for application/json ContentType.
 type PutProjectSecretJSONRequestBody = ProjectSecretPut
 
@@ -30278,6 +31189,12 @@ type OpenPublicShareViewFrameJSONRequestBody = ViewFrameRequest
 
 // CreatePushSubscriptionJSONRequestBody defines body for CreatePushSubscription for application/json ContentType.
 type CreatePushSubscriptionJSONRequestBody = PushSubscriptionInput
+
+// PutRelayQuotaJSONRequestBody defines body for PutRelayQuota for application/json ContentType.
+type PutRelayQuotaJSONRequestBody = RelayQuotaUpdate
+
+// TryRelayQuotaJSONRequestBody defines body for TryRelayQuota for application/json ContentType.
+type TryRelayQuotaJSONRequestBody = RelayQuotaTry
 
 // CreateRoomJSONRequestBody defines body for CreateRoom for application/json ContentType.
 type CreateRoomJSONRequestBody = RoomCreate
@@ -33039,6 +33956,40 @@ func (t *WsServerMessage) MergeWsServerBotsChanged(v WsServerBotsChanged) error 
 	return err
 }
 
+// AsWsServerCharactersChanged returns the union data inside the WsServerMessage as a WsServerCharactersChanged
+func (t WsServerMessage) AsWsServerCharactersChanged() (WsServerCharactersChanged, error) {
+	var body WsServerCharactersChanged
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromWsServerCharactersChanged overwrites any union data inside the WsServerMessage as the provided WsServerCharactersChanged
+func (t *WsServerMessage) FromWsServerCharactersChanged(v WsServerCharactersChanged) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"characters.changed"}`))
+	t.union = b
+	return err
+}
+
+// MergeWsServerCharactersChanged performs a merge with any union data inside the WsServerMessage, using the provided WsServerCharactersChanged
+func (t *WsServerMessage) MergeWsServerCharactersChanged(v WsServerCharactersChanged) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"characters.changed"}`))
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
 // AsWsServerAttentionChanged returns the union data inside the WsServerMessage as a WsServerAttentionChanged
 func (t WsServerMessage) AsWsServerAttentionChanged() (WsServerAttentionChanged, error) {
 	var body WsServerAttentionChanged
@@ -33765,6 +34716,8 @@ func (t WsServerMessage) ValueByDiscriminator() (interface{}, error) {
 		return t.AsWsServerBrowserRelayClients()
 	case "browser_relay.state":
 		return t.AsWsServerBrowserRelayState()
+	case "characters.changed":
+		return t.AsWsServerCharactersChanged()
 	case "composer.changed":
 		return t.AsWsServerComposerChanged()
 	case "composer.draft":
@@ -34169,6 +35122,9 @@ type ServerInterface interface {
 	// GetAssistantFileContent 下载文件库里的文件（支持 `Range`；响应头规则同 `getAttachmentContent`）
 	// (GET /api/v1/assistant/files/{id}/content)
 	GetAssistantFileContent(w http.ResponseWriter, r *http.Request, id AssistantFileIDPath, params GetAssistantFileContentParams)
+	// GetAssistantFilePoster 文件库视频封面，非视频或无法生成时返回 404
+	// (GET /api/v1/assistant/files/{id}/poster)
+	GetAssistantFilePoster(w http.ResponseWriter, r *http.Request, id AssistantFileIDPath)
 	// GetAssistantGate 守门人设置（M42；含生效中的缺省值与守门人模型的解析结果）
 	// (GET /api/v1/assistant/gate)
 	GetAssistantGate(w http.ResponseWriter, r *http.Request)
@@ -34355,6 +35311,9 @@ type ServerInterface interface {
 	// GetBlob 下载 blob（转录中 `blob:sha256:<hex>` 引用的图片等）
 	// (GET /api/v1/blobs/{sha256})
 	GetBlob(w http.ResponseWriter, r *http.Request, sha256 Sha256)
+	// GetBlobPoster 视频快照封面，历史视频首次请求时生成；非视频或无法生成时返回 404
+	// (GET /api/v1/blobs/{sha256}/poster)
+	GetBlobPoster(w http.ResponseWriter, r *http.Request, sha256 Sha256)
 	// ListBots Bot 列表（M44：主 Bot 在前，专职 Bot 按创建先后；缺省不含已归档的）
 	// (GET /api/v1/bots)
 	ListBots(w http.ResponseWriter, r *http.Request, params ListBotsParams)
@@ -34577,15 +35536,27 @@ type ServerInterface interface {
 	// ListBrowserRelayClients 列出当前在线的本机浏览器扩展客户端（M27）
 	// (GET /api/v1/browser-relay/clients)
 	ListBrowserRelayClients(w http.ResponseWriter, r *http.Request)
+	// GetCharacterJob 制作角色的一次活做到哪了（不存在 → 404 `not_found`）
+	// (GET /api/v1/character-jobs/{jobId})
+	GetCharacterJob(w http.ResponseWriter, r *http.Request, jobID CharacterJobIDPath)
+	// CancelCharacterJob 停下来不做了，已经花的照记；已经做完或停了的 → 409 `wrong_state`
+	// (POST /api/v1/character-jobs/{jobId}/cancel)
+	CancelCharacterJob(w http.ResponseWriter, r *http.Request, jobID CharacterJobIDPath)
+	// GetCharacterJobPicture 选中的草稿图，改一处时是现在的样子（webp，裁到只剩角色）；还没选、已经清掉 → 404 `not_found`
+	// (GET /api/v1/character-jobs/{jobId}/picture)
+	GetCharacterJobPicture(w http.ResponseWriter, r *http.Request, jobID CharacterJobIDPath, params GetCharacterJobPictureParams)
 	// ListCharacters 自己做的角色（不含自带的 6 个），按创建顺序；`deleted=true` 只列「最近删除」里的
 	// (GET /api/v1/characters)
 	ListCharacters(w http.ResponseWriter, r *http.Request, params ListCharactersParams)
+	// ImportCharacter 导入一个现成的图层角色包，存成新角色（请求体是 zip，格式见 docs/design/character.md）
+	// (POST /api/v1/characters/import)
+	ImportCharacter(w http.ResponseWriter, r *http.Request)
 	// DeleteCharacter 移到「最近删除」（保留 30 天）；正在用它的 Bot 换成默认头像
 	// (DELETE /api/v1/characters/{id})
 	DeleteCharacter(w http.ResponseWriter, r *http.Request, id CharacterIDPath)
-	// GetCharacter 一个角色和它现在用的角色包（不存在 → 404 `not_found`；「最近删除」里的也能取）
+	// GetCharacter 一个角色和它的角色包（不存在、没有这一版 → 404 `not_found`；「最近删除」里的也能取）
 	// (GET /api/v1/characters/{id})
-	GetCharacter(w http.ResponseWriter, r *http.Request, id CharacterIDPath)
+	GetCharacter(w http.ResponseWriter, r *http.Request, id CharacterIDPath, params GetCharacterParams)
 	// GetCharacterFile 角色包里的一张图片（png / webp），内容寻址，可长期缓存
 	// (GET /api/v1/characters/{id}/files/{sha256})
 	GetCharacterFile(w http.ResponseWriter, r *http.Request, id CharacterIDPath, sha256 Sha256)
@@ -35264,6 +36235,18 @@ type ServerInterface interface {
 	// ListProjectRepoBranches 项目仓库的分支与各自的状态（头提交、领先落后、最近的 PR 与检查）
 	// (GET /api/v1/projects/{id}/repo/branches)
 	ListProjectRepoBranches(w http.ResponseWriter, r *http.Request, id ProjectIDPath, params ListProjectRepoBranchesParams)
+	// GetProjectRepoCleanup 能清理的分支：已经合并、没有线程在用、也没有开着的 PR
+	// (GET /api/v1/projects/{id}/repo/cleanup)
+	GetProjectRepoCleanup(w http.ResponseWriter, r *http.Request, id ProjectIDPath)
+	// StartProjectRepoCleanup 从 GitHub 上删掉这些分支（后台逐个进行）
+	// (POST /api/v1/projects/{id}/repo/cleanup)
+	StartProjectRepoCleanup(w http.ResponseWriter, r *http.Request, id ProjectIDPath)
+	// GetProjectRepoCleanupLog 清理过的分支：进行中的进度，与删掉的分支最后的提交号
+	// (GET /api/v1/projects/{id}/repo/cleanup/log)
+	GetProjectRepoCleanupLog(w http.ResponseWriter, r *http.Request, id ProjectIDPath)
+	// RestoreProjectRepoBranch 用原来的提交号在 GitHub 上重建一个删掉的分支
+	// (POST /api/v1/projects/{id}/repo/cleanup/log/{itemId}/restore)
+	RestoreProjectRepoBranch(w http.ResponseWriter, r *http.Request, id ProjectIDPath, itemID int64)
 	// ListProjectRepoCommits 项目仓库镜像的提交（M24；新到旧，可按路径、人与关键字过滤）
 	// (GET /api/v1/projects/{id}/repo/commits)
 	ListProjectRepoCommits(w http.ResponseWriter, r *http.Request, id ProjectIDPath, params ListProjectRepoCommitsParams)
@@ -35324,9 +36307,9 @@ type ServerInterface interface {
 	// ListProjectSnapshots 项目快照列表（M11a；按 createdAt 倒序，含 building / ready / retired）
 	// (GET /api/v1/projects/{id}/snapshots)
 	ListProjectSnapshots(w http.ResponseWriter, r *http.Request, id ProjectIDPath)
-	// ClearDoneProjectTodos 清除全部已完成的待办（未完成的不受影响）
+	// ClearDoneProjectTodos 清除已完成的待办（未完成的不受影响）
 	// (DELETE /api/v1/projects/{id}/todos)
-	ClearDoneProjectTodos(w http.ResponseWriter, r *http.Request, id ProjectIDPath)
+	ClearDoneProjectTodos(w http.ResponseWriter, r *http.Request, id ProjectIDPath, params ClearDoneProjectTodosParams)
 	// ListProjectTodos 项目待办清单
 	// (GET /api/v1/projects/{id}/todos)
 	ListProjectTodos(w http.ResponseWriter, r *http.Request, id ProjectIDPath)
@@ -35405,6 +36388,9 @@ type ServerInterface interface {
 	// GetPublicShareBlob 分享范围内公开条目引用的 blob（范围外 / 别的线程 / 只被隐藏条目引用 / 不存在 → 404）
 	// (GET /api/v1/public/shares/{slug}/blobs/{sha256})
 	GetPublicShareBlob(w http.ResponseWriter, r *http.Request, slug ShareSlugPath, sha256 Sha256)
+	// GetPublicShareBlobPoster 分享页视频封面，授权范围同 getPublicShareBlob，不可用时返回 404
+	// (GET /api/v1/public/shares/{slug}/blobs/{sha256}/poster)
+	GetPublicShareBlobPoster(w http.ResponseWriter, r *http.Request, slug ShareSlugPath, sha256 Sha256)
 	// ListPublicShareEntries 分享范围内的条目（活动分支上的主会话条目，按 `seq` 升序；隐藏类型的条目保留链、清空 payload）
 	// (GET /api/v1/public/shares/{slug}/entries)
 	ListPublicShareEntries(w http.ResponseWriter, r *http.Request, slug ShareSlugPath, params ListPublicShareEntriesParams)
@@ -35432,6 +36418,21 @@ type ServerInterface interface {
 	// GetVapidKey Web Push 的 VAPID 公钥（`applicationServerKey`）
 	// (GET /api/v1/push/vapid-key)
 	GetVapidKey(w http.ResponseWriter, r *http.Request)
+	// GetQuotaStatus 某个模型现在用的订阅额度用完没有、几点恢复
+	// (GET /api/v1/quota-status)
+	GetQuotaStatus(w http.ResponseWriter, r *http.Request, params GetQuotaStatusParams)
+	// GetRelayQuotas models.yml 里各供应商（反代）的订阅额度与来源
+	// (GET /api/v1/relay-quotas)
+	GetRelayQuotas(w http.ResponseWriter, r *http.Request)
+	// RefreshRelayQuotas 现在就重读各供应商的额度（同一个地址最快 30 秒取一次）
+	// (POST /api/v1/relay-quotas/refresh)
+	RefreshRelayQuotas(w http.ResponseWriter, r *http.Request)
+	// PutRelayQuota 设置一个供应商的额度从哪来、给哪些模型用
+	// (PUT /api/v1/relay-quotas/{provider})
+	PutRelayQuota(w http.ResponseWriter, r *http.Request, provider string)
+	// TryRelayQuota 按给出的设置取一次额度，不保存
+	// (POST /api/v1/relay-quotas/{provider}/try)
+	TryRelayQuota(w http.ResponseWriter, r *http.Request, provider string)
 	// ListRooms 房间列表（M46：最近活跃的在前；缺省只列未归档的）
 	// (GET /api/v1/rooms)
 	ListRooms(w http.ResponseWriter, r *http.Request, params ListRoomsParams)
@@ -36479,6 +37480,12 @@ func (_ Unimplemented) GetAssistantFileContent(w http.ResponseWriter, r *http.Re
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// GetAssistantFilePoster 文件库视频封面，非视频或无法生成时返回 404
+// (GET /api/v1/assistant/files/{id}/poster)
+func (_ Unimplemented) GetAssistantFilePoster(w http.ResponseWriter, r *http.Request, id AssistantFileIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // GetAssistantGate 守门人设置（M42；含生效中的缺省值与守门人模型的解析结果）
 // (GET /api/v1/assistant/gate)
 func (_ Unimplemented) GetAssistantGate(w http.ResponseWriter, r *http.Request) {
@@ -36848,6 +37855,12 @@ func (_ Unimplemented) ListSystemJobs(w http.ResponseWriter, r *http.Request) {
 // GetBlob 下载 blob（转录中 `blob:sha256:<hex>` 引用的图片等）
 // (GET /api/v1/blobs/{sha256})
 func (_ Unimplemented) GetBlob(w http.ResponseWriter, r *http.Request, sha256 Sha256) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetBlobPoster 视频快照封面，历史视频首次请求时生成；非视频或无法生成时返回 404
+// (GET /api/v1/blobs/{sha256}/poster)
+func (_ Unimplemented) GetBlobPoster(w http.ResponseWriter, r *http.Request, sha256 Sha256) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -37295,9 +38308,33 @@ func (_ Unimplemented) ListBrowserRelayClients(w http.ResponseWriter, r *http.Re
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// GetCharacterJob 制作角色的一次活做到哪了（不存在 → 404 `not_found`）
+// (GET /api/v1/character-jobs/{jobId})
+func (_ Unimplemented) GetCharacterJob(w http.ResponseWriter, r *http.Request, jobID CharacterJobIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// CancelCharacterJob 停下来不做了，已经花的照记；已经做完或停了的 → 409 `wrong_state`
+// (POST /api/v1/character-jobs/{jobId}/cancel)
+func (_ Unimplemented) CancelCharacterJob(w http.ResponseWriter, r *http.Request, jobID CharacterJobIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetCharacterJobPicture 选中的草稿图，改一处时是现在的样子（webp，裁到只剩角色）；还没选、已经清掉 → 404 `not_found`
+// (GET /api/v1/character-jobs/{jobId}/picture)
+func (_ Unimplemented) GetCharacterJobPicture(w http.ResponseWriter, r *http.Request, jobID CharacterJobIDPath, params GetCharacterJobPictureParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // ListCharacters 自己做的角色（不含自带的 6 个），按创建顺序；`deleted=true` 只列「最近删除」里的
 // (GET /api/v1/characters)
 func (_ Unimplemented) ListCharacters(w http.ResponseWriter, r *http.Request, params ListCharactersParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ImportCharacter 导入一个现成的图层角色包，存成新角色（请求体是 zip，格式见 docs/design/character.md）
+// (POST /api/v1/characters/import)
+func (_ Unimplemented) ImportCharacter(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -37307,9 +38344,9 @@ func (_ Unimplemented) DeleteCharacter(w http.ResponseWriter, r *http.Request, i
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// GetCharacter 一个角色和它现在用的角色包（不存在 → 404 `not_found`；「最近删除」里的也能取）
+// GetCharacter 一个角色和它的角色包（不存在、没有这一版 → 404 `not_found`；「最近删除」里的也能取）
 // (GET /api/v1/characters/{id})
-func (_ Unimplemented) GetCharacter(w http.ResponseWriter, r *http.Request, id CharacterIDPath) {
+func (_ Unimplemented) GetCharacter(w http.ResponseWriter, r *http.Request, id CharacterIDPath, params GetCharacterParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -38669,6 +39706,30 @@ func (_ Unimplemented) ListProjectRepoBranches(w http.ResponseWriter, r *http.Re
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// GetProjectRepoCleanup 能清理的分支：已经合并、没有线程在用、也没有开着的 PR
+// (GET /api/v1/projects/{id}/repo/cleanup)
+func (_ Unimplemented) GetProjectRepoCleanup(w http.ResponseWriter, r *http.Request, id ProjectIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// StartProjectRepoCleanup 从 GitHub 上删掉这些分支（后台逐个进行）
+// (POST /api/v1/projects/{id}/repo/cleanup)
+func (_ Unimplemented) StartProjectRepoCleanup(w http.ResponseWriter, r *http.Request, id ProjectIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetProjectRepoCleanupLog 清理过的分支：进行中的进度，与删掉的分支最后的提交号
+// (GET /api/v1/projects/{id}/repo/cleanup/log)
+func (_ Unimplemented) GetProjectRepoCleanupLog(w http.ResponseWriter, r *http.Request, id ProjectIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// RestoreProjectRepoBranch 用原来的提交号在 GitHub 上重建一个删掉的分支
+// (POST /api/v1/projects/{id}/repo/cleanup/log/{itemId}/restore)
+func (_ Unimplemented) RestoreProjectRepoBranch(w http.ResponseWriter, r *http.Request, id ProjectIDPath, itemID int64) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // ListProjectRepoCommits 项目仓库镜像的提交（M24；新到旧，可按路径、人与关键字过滤）
 // (GET /api/v1/projects/{id}/repo/commits)
 func (_ Unimplemented) ListProjectRepoCommits(w http.ResponseWriter, r *http.Request, id ProjectIDPath, params ListProjectRepoCommitsParams) {
@@ -38789,9 +39850,9 @@ func (_ Unimplemented) ListProjectSnapshots(w http.ResponseWriter, r *http.Reque
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// ClearDoneProjectTodos 清除全部已完成的待办（未完成的不受影响）
+// ClearDoneProjectTodos 清除已完成的待办（未完成的不受影响）
 // (DELETE /api/v1/projects/{id}/todos)
-func (_ Unimplemented) ClearDoneProjectTodos(w http.ResponseWriter, r *http.Request, id ProjectIDPath) {
+func (_ Unimplemented) ClearDoneProjectTodos(w http.ResponseWriter, r *http.Request, id ProjectIDPath, params ClearDoneProjectTodosParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -38951,6 +40012,12 @@ func (_ Unimplemented) GetPublicShareBlob(w http.ResponseWriter, r *http.Request
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// GetPublicShareBlobPoster 分享页视频封面，授权范围同 getPublicShareBlob，不可用时返回 404
+// (GET /api/v1/public/shares/{slug}/blobs/{sha256}/poster)
+func (_ Unimplemented) GetPublicShareBlobPoster(w http.ResponseWriter, r *http.Request, slug ShareSlugPath, sha256 Sha256) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // ListPublicShareEntries 分享范围内的条目（活动分支上的主会话条目，按 `seq` 升序；隐藏类型的条目保留链、清空 payload）
 // (GET /api/v1/public/shares/{slug}/entries)
 func (_ Unimplemented) ListPublicShareEntries(w http.ResponseWriter, r *http.Request, slug ShareSlugPath, params ListPublicShareEntriesParams) {
@@ -39002,6 +40069,36 @@ func (_ Unimplemented) DeletePushSubscription(w http.ResponseWriter, r *http.Req
 // GetVapidKey Web Push 的 VAPID 公钥（`applicationServerKey`）
 // (GET /api/v1/push/vapid-key)
 func (_ Unimplemented) GetVapidKey(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetQuotaStatus 某个模型现在用的订阅额度用完没有、几点恢复
+// (GET /api/v1/quota-status)
+func (_ Unimplemented) GetQuotaStatus(w http.ResponseWriter, r *http.Request, params GetQuotaStatusParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetRelayQuotas models.yml 里各供应商（反代）的订阅额度与来源
+// (GET /api/v1/relay-quotas)
+func (_ Unimplemented) GetRelayQuotas(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// RefreshRelayQuotas 现在就重读各供应商的额度（同一个地址最快 30 秒取一次）
+// (POST /api/v1/relay-quotas/refresh)
+func (_ Unimplemented) RefreshRelayQuotas(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// PutRelayQuota 设置一个供应商的额度从哪来、给哪些模型用
+// (PUT /api/v1/relay-quotas/{provider})
+func (_ Unimplemented) PutRelayQuota(w http.ResponseWriter, r *http.Request, provider string) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// TryRelayQuota 按给出的设置取一次额度，不保存
+// (POST /api/v1/relay-quotas/{provider}/try)
+func (_ Unimplemented) TryRelayQuota(w http.ResponseWriter, r *http.Request, provider string) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -42385,6 +43482,32 @@ func (siw *ServerInterfaceWrapper) GetAssistantFileContent(w http.ResponseWriter
 	handler.ServeHTTP(w, r)
 }
 
+// GetAssistantFilePoster operation middleware
+func (siw *ServerInterfaceWrapper) GetAssistantFilePoster(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id AssistantFileIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetAssistantFilePoster(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetAssistantGate operation middleware
 func (siw *ServerInterfaceWrapper) GetAssistantGate(w http.ResponseWriter, r *http.Request) {
 
@@ -43642,6 +44765,32 @@ func (siw *ServerInterfaceWrapper) GetBlob(w http.ResponseWriter, r *http.Reques
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetBlob(w, r, sha256)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetBlobPoster operation middleware
+func (siw *ServerInterfaceWrapper) GetBlobPoster(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "sha256" -------------
+	var sha256 Sha256
+
+	err = runtime.BindStyledParameterWithOptions("simple", "sha256", chi.URLParam(r, "sha256"), &sha256, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "sha256", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetBlobPoster(w, r, sha256)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -45701,6 +46850,100 @@ func (siw *ServerInterfaceWrapper) ListBrowserRelayClients(w http.ResponseWriter
 	handler.ServeHTTP(w, r)
 }
 
+// GetCharacterJob operation middleware
+func (siw *ServerInterfaceWrapper) GetCharacterJob(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "jobId" -------------
+	var jobID CharacterJobIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "jobId", chi.URLParam(r, "jobId"), &jobID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "jobId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetCharacterJob(w, r, jobID)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CancelCharacterJob operation middleware
+func (siw *ServerInterfaceWrapper) CancelCharacterJob(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "jobId" -------------
+	var jobID CharacterJobIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "jobId", chi.URLParam(r, "jobId"), &jobID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "jobId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CancelCharacterJob(w, r, jobID)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetCharacterJobPicture operation middleware
+func (siw *ServerInterfaceWrapper) GetCharacterJobPicture(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "jobId" -------------
+	var jobID CharacterJobIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "jobId", chi.URLParam(r, "jobId"), &jobID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "jobId", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetCharacterJobPictureParams
+
+	// ------------- Optional query parameter "v" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "v", r.URL.Query(), &params.V, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "v"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "v", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetCharacterJobPicture(w, r, jobID, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListCharacters operation middleware
 func (siw *ServerInterfaceWrapper) ListCharacters(w http.ResponseWriter, r *http.Request) {
 
@@ -45725,6 +46968,20 @@ func (siw *ServerInterfaceWrapper) ListCharacters(w http.ResponseWriter, r *http
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ListCharacters(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ImportCharacter operation middleware
+func (siw *ServerInterfaceWrapper) ImportCharacter(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ImportCharacter(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -45775,8 +47032,24 @@ func (siw *ServerInterfaceWrapper) GetCharacter(w http.ResponseWriter, r *http.R
 		return
 	}
 
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetCharacterParams
+
+	// ------------- Optional query parameter "version" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "version", r.URL.Query(), &params.Version, runtime.BindQueryParameterOptions{Type: "integer", Format: "int64"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "version"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "version", Err: err})
+		}
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.GetCharacter(w, r, id)
+		siw.Handler.GetCharacter(w, r, id, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -48733,6 +50006,19 @@ func (siw *ServerInterfaceWrapper) ReadOrbFile(w http.ResponseWriter, r *http.Re
 			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "offline"})
 		} else {
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "offline", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "bg" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "bg", r.URL.Query(), &params.Bg, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "bg"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "bg", Err: err})
 		}
 		return
 	}
@@ -53274,6 +54560,119 @@ func (siw *ServerInterfaceWrapper) ListProjectRepoBranches(w http.ResponseWriter
 	handler.ServeHTTP(w, r)
 }
 
+// GetProjectRepoCleanup operation middleware
+func (siw *ServerInterfaceWrapper) GetProjectRepoCleanup(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ProjectIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetProjectRepoCleanup(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// StartProjectRepoCleanup operation middleware
+func (siw *ServerInterfaceWrapper) StartProjectRepoCleanup(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ProjectIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.StartProjectRepoCleanup(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetProjectRepoCleanupLog operation middleware
+func (siw *ServerInterfaceWrapper) GetProjectRepoCleanupLog(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ProjectIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetProjectRepoCleanupLog(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RestoreProjectRepoBranch operation middleware
+func (siw *ServerInterfaceWrapper) RestoreProjectRepoBranch(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ProjectIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "itemId" -------------
+	var itemID int64
+
+	err = runtime.BindStyledParameterWithOptions("simple", "itemId", chi.URLParam(r, "itemId"), &itemID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "itemId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RestoreProjectRepoBranch(w, r, id, itemID)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListProjectRepoCommits operation middleware
 func (siw *ServerInterfaceWrapper) ListProjectRepoCommits(w http.ResponseWriter, r *http.Request) {
 
@@ -54287,8 +55686,24 @@ func (siw *ServerInterfaceWrapper) ClearDoneProjectTodos(w http.ResponseWriter, 
 		return
 	}
 
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ClearDoneProjectTodosParams
+
+	// ------------- Optional query parameter "ids" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "ids", r.URL.Query(), &params.Ids, runtime.BindQueryParameterOptions{Type: "array", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "ids"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "ids", Err: err})
+		}
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.ClearDoneProjectTodos(w, r, id)
+		siw.Handler.ClearDoneProjectTodos(w, r, id, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -55002,6 +56417,41 @@ func (siw *ServerInterfaceWrapper) GetPublicShareBlob(w http.ResponseWriter, r *
 	handler.ServeHTTP(w, r)
 }
 
+// GetPublicShareBlobPoster operation middleware
+func (siw *ServerInterfaceWrapper) GetPublicShareBlobPoster(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "slug" -------------
+	var slug ShareSlugPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "slug", chi.URLParam(r, "slug"), &slug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "slug", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "sha256" -------------
+	var sha256 Sha256
+
+	err = runtime.BindStyledParameterWithOptions("simple", "sha256", chi.URLParam(r, "sha256"), &sha256, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "sha256", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetPublicShareBlobPoster(w, r, slug, sha256)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListPublicShareEntries operation middleware
 func (siw *ServerInterfaceWrapper) ListPublicShareEntries(w http.ResponseWriter, r *http.Request) {
 
@@ -55208,6 +56658,132 @@ func (siw *ServerInterfaceWrapper) GetVapidKey(w http.ResponseWriter, r *http.Re
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetVapidKey(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetQuotaStatus operation middleware
+func (siw *ServerInterfaceWrapper) GetQuotaStatus(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetQuotaStatusParams
+
+	// ------------- Required query parameter "provider" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "provider", r.URL.Query(), &params.Provider, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "provider"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "provider", Err: err})
+		}
+		return
+	}
+
+	// ------------- Required query parameter "model" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "model", r.URL.Query(), &params.Model, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "model"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "model", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetQuotaStatus(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetRelayQuotas operation middleware
+func (siw *ServerInterfaceWrapper) GetRelayQuotas(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetRelayQuotas(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RefreshRelayQuotas operation middleware
+func (siw *ServerInterfaceWrapper) RefreshRelayQuotas(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RefreshRelayQuotas(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PutRelayQuota operation middleware
+func (siw *ServerInterfaceWrapper) PutRelayQuota(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "provider" -------------
+	var provider string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "provider", chi.URLParam(r, "provider"), &provider, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "provider", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PutRelayQuota(w, r, provider)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// TryRelayQuota operation middleware
+func (siw *ServerInterfaceWrapper) TryRelayQuota(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "provider" -------------
+	var provider string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "provider", chi.URLParam(r, "provider"), &provider, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "provider", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.TryRelayQuota(w, r, provider)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -62057,6 +63633,18 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Get(options.BaseURL+"/api/v1/projects/{id}/repo/branches", wrapper.ListProjectRepoBranches)
 	})
 	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/projects/{id}/repo/cleanup", wrapper.GetProjectRepoCleanup)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/projects/{id}/repo/cleanup", wrapper.StartProjectRepoCleanup)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/projects/{id}/repo/cleanup/log", wrapper.GetProjectRepoCleanupLog)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/projects/{id}/repo/cleanup/log/{itemId}/restore", wrapper.RestoreProjectRepoBranch)
+	})
+	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/projects/{id}/repo/tags", wrapper.ListProjectRepoTags)
 	})
 	r.Group(func(r chi.Router) {
@@ -62516,7 +64104,13 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Get(options.BaseURL+"/api/v1/blobs/{sha256}", wrapper.GetBlob)
 	})
 	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/blobs/{sha256}/poster", wrapper.GetBlobPoster)
+	})
+	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/characters", wrapper.ListCharacters)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/characters/import", wrapper.ImportCharacter)
 	})
 	r.Group(func(r chi.Router) {
 		r.Delete(options.BaseURL+"/api/v1/characters/{id}", wrapper.DeleteCharacter)
@@ -62535,6 +64129,15 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/characters/{id}/files/{sha256}", wrapper.GetCharacterFile)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/character-jobs/{jobId}", wrapper.GetCharacterJob)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/character-jobs/{jobId}/picture", wrapper.GetCharacterJobPicture)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/character-jobs/{jobId}/cancel", wrapper.CancelCharacterJob)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/favicon", wrapper.GetFavicon)
@@ -62933,6 +64536,21 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Post(options.BaseURL+"/api/v1/mcp/oauth/{key}/callback", wrapper.FinishMcpOAuthManual)
 	})
 	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/quota-status", wrapper.GetQuotaStatus)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/relay-quotas", wrapper.GetRelayQuotas)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/relay-quotas/refresh", wrapper.RefreshRelayQuotas)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/api/v1/relay-quotas/{provider}", wrapper.PutRelayQuota)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/relay-quotas/{provider}/try", wrapper.TryRelayQuota)
+	})
+	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/provider-logins", wrapper.GetProviderLogins)
 	})
 	r.Group(func(r chi.Router) {
@@ -63318,6 +64936,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Patch(options.BaseURL+"/api/v1/assistant/files/{id}", wrapper.PatchAssistantFile)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/assistant/files/{id}/poster", wrapper.GetAssistantFilePoster)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/assistant/files/{id}/content", wrapper.GetAssistantFileContent)
@@ -63921,6 +65542,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/public/shares/{slug}/blobs/{sha256}", wrapper.GetPublicShareBlob)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/public/shares/{slug}/blobs/{sha256}/poster", wrapper.GetPublicShareBlobPoster)
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/public/shares/{slug}/view-frames", wrapper.OpenPublicShareViewFrame)

@@ -206,9 +206,7 @@ describe("box 页", () => {
 				{ status: 404 },
 			);
 		mount();
-		expect(
-			await screen.findByText("找不到这个 Box，可能已经删除"),
-		).toBeVisible();
+		expect(await screen.findByText("找不到这个 Box，可能已删除")).toBeVisible();
 		expect(screen.getByTestId("where")).toHaveTextContent("/boxes/box_1");
 		fireEvent.click(screen.getByRole("button", { name: "回 Boxes" }));
 		await waitFor(() =>

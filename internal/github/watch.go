@@ -348,6 +348,7 @@ func (s *Service) repoFullName(ctx context.Context, repoID int64) (string, error
 func (s *Service) pollWatches(ctx context.Context) {
 	s.watchMu.Lock()
 	defer s.watchMu.Unlock()
+	clear(s.repoNodes) // 名字在轮次之间可能换了主人，不能复用上轮的校验结果。
 	start := s.now()
 	if err := s.syncRepoWatches(ctx); err != nil && ctx.Err() == nil {
 		slog.Warn("github: 同步仓库级 watch 失败", "err", err)
@@ -567,16 +568,15 @@ func pageOf(u string) int {
 	return n
 }
 
-// watchRepoOf 返回合成载荷里的 repository（id、node_id、full_name）：按仓库 id 缓存 GET /repos/{full} 的结果，
-// full_name 取 GitHub 的规范写法（与 webhook 载荷一致）。调用方持 watchMu。
+// watchRepoOf 核对轮询地址仍属于目标仓库，同轮同地址只查一次。调用方持 watchMu。
 func (s *Service) watchRepoOf(ctx context.Context, slot string, id int64, full string) (map[string]any, error) {
 	r, ok := s.repoNodes[id]
-	if !ok {
+	if !ok || !strings.EqualFold(r.FullName, full) {
 		if _, _, err := s.watchGet(ctx, slot, "/repos/"+full, "", &r); err != nil {
 			return nil, err
 		}
-		if r.FullName == "" {
-			r.FullName = full
+		if r.ID != id {
+			return nil, fmt.Errorf("github: %s 已不是仓库 %d，暂停轮询", full, id)
 		}
 		if s.repoNodes == nil {
 			s.repoNodes = map[int64]repoPayload{}

@@ -107,6 +107,27 @@ func TestOrynWriteAudited(t *testing.T) {
 	assert.Len(t, e.actions(), 1)
 }
 
+func TestOrynProjectRebindBeforeConfirm(t *testing.T) {
+	ce := newConfirmEnv(t)
+	fake := &fakeAPI{}
+	ce.c.SetAPI(fake)
+	conv := ce.assistant()
+	body := map[string]any{
+		"repoUrl": "https://github.com/acme/widgets", "confirmRepoId": 99,
+		"githubGates": map[string]bool{"push": true, "pr": true},
+	}
+	args := map[string]any{"id": ce.project("Widgets"), "body": body}
+	r := ce.call(conv, ToolOryn, orynArgs("updateProject", args), true)
+	assert.True(t, r.IsError, r.Text)
+	assert.Empty(t, pending(t, ce.th, conv.ID))
+	delete(body, "confirmRepoId")
+	r = ce.call(conv, ToolOryn, orynArgs("updateProject", args), true)
+	require.False(t, r.IsError, r.Text)
+	assert.Contains(t, r.Text, "awaiting_owner")
+	assert.Len(t, pending(t, ce.th, conv.ID), 1)
+	assert.Zero(t, fake.count())
+}
+
 func TestOrynConditionalConfirm(t *testing.T) {
 	e := newEnv(t, true)
 	fake := &fakeAPI{}
@@ -149,6 +170,22 @@ func TestOrynGuardsAndDenials(t *testing.T) {
 	require.True(t, res.IsError)
 	assert.True(t, strings.HasPrefix(res.Text, CodeUnknownOp+":"), res.Text)
 
+	// 从 GitHub 上删、重建分支只能由主人在清理分支页里看过名单、确认后做：助手和 Bot 都走不到
+	_, bot := e.botConv("清理")
+	for _, c := range []apigen.Thread{conv, bot} {
+		for _, args := range []string{
+			orynArgs("startProjectRepoCleanup", map[string]any{"id": "prj_1", "body": map[string]any{"branches": []any{}}}),
+			orynArgs("restoreProjectRepoBranch", map[string]any{"id": "prj_1", "itemId": 1}),
+		} {
+			res = e.call(c, ToolOryn, args, true)
+			require.True(t, res.IsError)
+			assert.True(t, strings.HasPrefix(res.Text, CodeNotAvailable+":"), res.Text)
+		}
+	}
+	// Space 协调者连 oryn 工具都没有
+	res = e.call(e.spaceChat(e.space("清理", "")), ToolOryn, orynArgs("startProjectRepoCleanup", map[string]any{"id": "prj_1", "body": map[string]any{"branches": []any{}}}), true)
+	require.True(t, res.IsError)
+
 	// 把密钥按原文公开只能由主人在分享对话框里看过清单后选
 	res = e.call(conv, ToolOryn, orynArgs("revealShare", map[string]any{"id": "shr_1", "body": map[string]any{}}), true)
 	require.True(t, res.IsError)
@@ -167,6 +204,44 @@ func TestOrynGuardsAndDenials(t *testing.T) {
 	res = e.call(e.spaceChat(sp), ToolOryn, `{"op":"listSpaces"}`, true)
 	require.True(t, res.IsError)
 	assert.True(t, strings.HasPrefix(res.Text, "unknown_tool:"), res.Text)
+}
+
+func TestOrynOnePasswordStatus(t *testing.T) {
+	e := newEnv(t, true)
+	fake := &fakeAPI{status: http.StatusOK, ctype: "application/json"}
+	e.c.SetAPI(fake)
+	conv := e.assistant()
+
+	for _, tc := range []struct {
+		name, body, check string
+	}{
+		{"未连接", `{"cli":{}}`, ""},
+		{"重启后未检查", `{"cli":{},"account":{"signedIn":false}}`, "unchecked"},
+		{"上次成功", `{"cli":{},"account":{"signedIn":true,"checkedAt":1000}}`, "succeeded"},
+		{"上次失败", `{"cli":{},"account":{"signedIn":false,"checkedAt":2000,"error":"op failed"}}`, "failed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fake.body = []byte(tc.body)
+			res := e.call(conv, ToolOryn, `{"op":"getOnePassword"}`, true)
+			require.False(t, res.IsError, res.Text)
+			body, _, ok := strings.Cut(strings.TrimPrefix(res.Text, "<untrusted-thread-content>\n"), "\n</untrusted-thread-content>")
+			require.True(t, ok, res.Text)
+			var status map[string]any
+			require.NoError(t, json.Unmarshal([]byte(body), &status))
+			assert.Equal(t, tc.check != "", status["connected"])
+			if tc.check == "" {
+				assert.NotContains(t, status, "account")
+				return
+			}
+			account, ok := status["account"].(map[string]any)
+			require.True(t, ok)
+			assert.NotContains(t, account, "signedIn")
+			assert.Equal(t, tc.check, account["lastCheck"])
+			if tc.check == "failed" {
+				assert.Equal(t, "op failed", account["error"])
+			}
+		})
+	}
 }
 
 func TestOrynResults(t *testing.T) {
@@ -224,10 +299,10 @@ func TestOrynConfirmFlow(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, actionAPICall, row.Action)
 	assert.Equal(t, "putSecret /api/v1/secrets/A/B", row.Target)
-	assert.Contains(t, row.Summary, "***")
+	assert.Contains(t, row.Summary, "已隐藏")
 	assert.NotContains(t, row.Summary, "s3cret")
 	// 通知与推送只有标题和正文：中文界面不露出内部操作名
-	assert.Contains(t, row.Params, `"title":"允许 Bot 执行「写入密钥 · A/B」？"`)
+	assert.Contains(t, row.Params, `"title":"允许 Bot 执行「保存密钥 · A/B」？"`)
 	assert.NotContains(t, row.Summary, "putSecret")
 
 	ce.c.UIAnswered(ce.ctx, conv.ID, id, json.RawMessage(`{"confirmed":true}`))
@@ -279,7 +354,11 @@ func TestOrynAgentConfigBatchDigest(t *testing.T) {
 	require.Equal(t, "awaiting_owner", v["status"])
 	row, err := ce.st.Q.GetAssistantConfirmation(ce.ctx, v["confirmationId"].(string))
 	require.NoError(t, err)
-	check(t, row.Summary)
+	assert.NotContains(t, row.Summary, secretText)
+	assert.NotContains(t, row.Summary, bin)
+	assert.Contains(t, row.Summary, "删除：skills/s")
+	assert.Contains(t, row.Summary, "路径 skills/s/SKILL.md，内容 21 字节")
+	assert.Contains(t, row.Summary, "路径 skills/s/a.bin，方式 755，内容 5 字节，编码 base64")
 	ce.c.UIAnswered(ce.ctx, conv.ID, v["confirmationId"].(string), json.RawMessage(`{"confirmed":true}`))
 	assert.Contains(t, string(fake.last(t).body), secretText, "实际请求体不打码")
 	acts := ce.actions()
@@ -328,8 +407,14 @@ func TestOrynExclusionNeedsType(t *testing.T) {
 		row, err := ce.st.Q.GetAssistantConfirmation(ce.ctx, id)
 		require.NoError(t, err)
 		assert.Contains(t, row.Target, "forgotten="+want)
-		assert.Contains(t, row.Params, "sent to the model providers")
-		assert.Contains(t, row.Params, "忘掉的线程 ("+conv.ID+")", "写明是哪条线程")
+		assert.Contains(t, row.Params, "忘掉的线程」", "写明是哪条线程")
+		if want == "true" {
+			assert.Contains(t, row.Params, "取消「从记忆里忘掉」")
+			assert.Contains(t, row.Summary, "发给记忆用的模型供应商")
+		} else {
+			assert.Contains(t, row.Params, "重新记进助手记忆")
+			assert.NotContains(t, row.Summary, "模型供应商")
+		}
 		if want == "false" {
 			ce.c.UIAnswered(ce.ctx, conv.ID, id, json.RawMessage(`{"confirmed":false}`))
 			assert.Equal(t, n, fake.count(), "主人不同意就不执行")
@@ -355,6 +440,6 @@ func TestOrynConfirmEnglishOwner(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(res.Text), &v))
 	row, err := ce.st.Q.GetAssistantConfirmation(ce.ctx, v["confirmationId"].(string))
 	require.NoError(t, err)
-	assert.Contains(t, row.Params, "Allow the assistant to run putSecret on A/B?")
-	assert.Contains(t, row.Summary, "putSecret — PUT /api/v1/secrets/A/B")
+	assert.Contains(t, row.Params, "Save the secret · A/B?")
+	assert.Equal(t, "Value: Hidden\nMode: Environment variable", row.Summary)
 }

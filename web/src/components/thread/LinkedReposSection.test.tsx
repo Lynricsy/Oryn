@@ -118,7 +118,9 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 const expand = async () =>
-	fireEvent.click(await screen.findByRole("button", { name: /^关联仓库/ }));
+	fireEvent.click(
+		await screen.findByRole("button", { name: /^(关联仓库|core)/ }),
+	);
 
 describe("LinkedReposSection 中途挂载", () => {
 	it("只列没挂的可用关联，选中即请求挂载并收起列表", async () => {
@@ -131,7 +133,6 @@ describe("LinkedReposSection 中途挂载", () => {
 			},
 		]);
 		await expand();
-		fireEvent.click(await screen.findByRole("button", { name: "挂载" }));
 		const picker = await screen.findByTestId("linked-mount");
 		const options = within(picker).getAllByRole("button");
 		expect(options.map((b) => b.textContent)).toEqual(["docsdocs project"]);
@@ -144,16 +145,56 @@ describe("LinkedReposSection 中途挂载", () => {
 				},
 			]),
 		);
-		await waitFor(() =>
-			expect(screen.queryByTestId("linked-mount")).not.toBeInTheDocument(),
+	});
+
+	it("只有一个且没有别的可挂：名字和状态直接写在行上，点不开；失败了能点开看原因", async () => {
+		const one = (over: Partial<Schemas["LinkedRepo"]>) =>
+			setup({ kind: "orb", box: true }, [
+				{
+					projectId: "prj_core",
+					projectName: "core project",
+					mountName: "core",
+					state: "ready",
+					...over,
+				},
+			]);
+		const { unmount } = one({});
+		expect(screen.getByTestId("info-linked-repos")).toHaveTextContent(
+			"core就绪",
 		);
+		expect(screen.queryByRole("button")).toBeNull();
+		unmount();
+		one({ state: "failed", error: "repository not found" });
+		await expand();
+		expect(screen.getByText(/repository not found/)).toBeVisible();
+	});
+
+	it("挂了两个以上：可挂的收在右上角「挂载」里", async () => {
+		setup({ kind: "orb" }, [
+			{
+				projectId: "prj_core",
+				projectName: "core project",
+				mountName: "core",
+				state: "ready",
+			},
+			{
+				projectId: "prj_x",
+				projectName: "x project",
+				mountName: "x",
+				state: "ready",
+			},
+		]);
+		fireEvent.click(await screen.findByRole("button", { name: /^关联仓库/ }));
+		const plus = await screen.findByRole("button", { name: "挂载" });
+		expect(screen.queryByTestId("linked-mount")).toBeNull();
+		fireEvent.click(plus);
+		expect(screen.getByTestId("linked-mount")).toBeVisible();
 	});
 
 	it("没有挂载时也渲染（可挂）；服务端拒绝时显示原因，列表保留", async () => {
 		mountStatus = 409;
 		setup({ kind: "orb" });
 		await expand();
-		fireEvent.click(await screen.findByRole("button", { name: "挂载" }));
 		const picker = await screen.findByTestId("linked-mount");
 		expect(within(picker).getAllByRole("button")).toHaveLength(2);
 		fireEvent.click(within(picker).getByRole("button", { name: /core/ }));

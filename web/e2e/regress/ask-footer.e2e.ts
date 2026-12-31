@@ -651,6 +651,255 @@ for (const [who, thread] of [
 			expect(await reachable(submit, !flat)).toBe("");
 		});
 
+for (const [who, thread] of [
+	["工作线程", WORK],
+	["表单", WORK],
+	["协调者", SPACE],
+	["Bot 的提问", id("b041")],
+] as const)
+	for (const room of ["窗口高 500，放大 150%", "窗口高 400，文字 150%"])
+		test(`${who}（${room}）：卡片滚到头接着滚，标题和提交都还在，输入框露出来`, async ({
+			page,
+			isMobile,
+		}) => {
+			test.skip(isMobile, "视口由用例自己定；手机 WebKit 不支持模拟滚轮");
+			const [width, height, scale] = room.startsWith("窗口高 500")
+				? [853, 333, 1]
+				: [1280, 400, 1.5];
+			await page.setViewportSize({ width, height });
+			await seed(
+				page,
+				thread,
+				who === "表单"
+					? ui("form", { html: HTML })
+					: thread === WORK
+						? ask([{ id: "q1", ...SIX, multi: false }])
+						: owned(thread, { ...SIX, multi: false }),
+			);
+			await page.goto(`/t/${thread}`);
+			const tray = page.getByTestId("dock-tray");
+			const card = tray.getByRole("dialog");
+			await expect(card.getByText("第 6 项：")).toBeAttached();
+			await page.evaluate(
+				(k) =>
+					document.documentElement.style.setProperty("--text-scale", String(k)),
+				scale,
+			);
+			// 只有整块能滚的时候才有这回事
+			await expect(tray).toHaveAttribute("data-cramped", "");
+			await expect(tray).not.toHaveAttribute("data-flat", "");
+			const submit = card.getByRole("button", { name: "提交", exact: true });
+			await expect.poll(() => reachable(submit)).toBe("");
+			const box = await card.locator("[data-card-scroll]").boundingBox();
+			if (!box) throw new Error("没有卡片");
+			await page.mouse.move(box.x + box.width / 2, box.y + 12);
+			const left = () =>
+				tray
+					.locator("> .dock-body")
+					.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop);
+			expect(await left(), "外面没有可滚的").toBeGreaterThan(40);
+			await expect
+				.poll(
+					async () => {
+						await page.mouse.wheel(0, 120);
+						return left();
+					},
+					{ timeout: 30_000 },
+				)
+				.toBeLessThanOrEqual(1);
+			await expect.poll(() => reachable(submit)).toBe("");
+			await expect(page.getByRole("textbox", { name: "消息" })).toBeInViewport({
+				ratio: 0.9,
+			});
+			// 底下的选项不能从标题栏透上来
+			const head = card.locator("[data-card-head]");
+			// 标题栏和卡片其余部分是同一张纸
+			const paper = await tray.evaluate((el) => {
+				const face = getComputedStyle(el, "::before");
+				return `${face.backgroundColor} ${face.backdropFilter || "none"}`;
+			});
+			expect(paper).toBe(
+				`${await head.evaluate((el) => getComputedStyle(el).backgroundColor)} none`,
+			);
+			// 贴住的标题栏垫在鼠标底下时，接着拨照样滚选项
+			const list = card.locator("[data-card-scroll]");
+			await list.evaluate((el) => {
+				el.scrollTop = 0;
+			});
+			const at = await head.boundingBox();
+			if (!at) throw new Error("没有标题栏");
+			await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
+			await page.mouse.wheel(0, 40);
+			await expect
+				.poll(() => list.evaluate((el) => el.scrollTop))
+				.toBeGreaterThan(20);
+			expect(
+				await head.evaluate((el) => getComputedStyle(el).backgroundColor),
+			).toMatch(/^(?!.*(\/|rgba|transparent))/);
+			if (who === "工作线程")
+				await head.getByRole("button", { name: "忽略" }).click({ trial: true });
+		});
+
+/** 整块从头滚到底，每 4px 看一次：露在外面的按钮有没有被标题栏盖住 */
+const coveredByHead = (tray: Locator) =>
+	tray.locator("> .dock-body").evaluate(async (el) => {
+		const bad: string[] = [];
+		let seen = 0;
+		const view = el.getBoundingClientRect();
+		for (let y = 0; y <= el.scrollHeight - el.clientHeight; y += 4) {
+			el.scrollTop = y;
+			await new Promise((done) => requestAnimationFrame(done));
+			for (const b of el.querySelectorAll("[role=dialog] button")) {
+				if (b.closest("[data-card-scroll], [data-card-head]")) continue;
+				const r = b.getBoundingClientRect();
+				if (r.height < 20 || r.top < view.top || r.bottom > view.bottom)
+					continue;
+				seen++;
+				const at = document.elementFromPoint(
+					r.x + r.width / 2,
+					r.y + r.height / 2,
+				);
+				if (at?.closest("[data-card-head]")) bad.push(`${y} ${b.textContent}`);
+				// 叠上时按钮那一栏要有底，标题不从下面透上来；没叠上时不垫
+				const card = b.closest("[role=dialog]");
+				const head = card?.querySelector("[data-card-head]");
+				const foot = card?.querySelector("[data-card-scroll] ~ *");
+				if (!head || !foot) continue;
+				const gap =
+					foot.getBoundingClientRect().top -
+					head.getBoundingClientRect().bottom;
+				const clear =
+					getComputedStyle(foot).backgroundColor === "rgba(0, 0, 0, 0)";
+				if (Math.abs(gap) > 1 && gap < 0 === clear)
+					bad.push(`${y} ${b.textContent}：${clear ? "没" : "多"}垫底`);
+			}
+		}
+		if (seen === 0 || el.scrollTop < 40) throw new Error("没滚起来，等于没测");
+		return bad;
+	});
+
+test("几张卡一起整块滚：标题栏不盖住要滚出去的按钮", async ({
+	page,
+	isMobile,
+}) => {
+	test.skip(isMobile, "视口由用例自己定；手机 WebKit 不支持模拟滚轮");
+	await page.setViewportSize({ width: 853, height: 333 });
+	const thread = id("b011");
+	await seed(page, thread, owned(thread, SIX));
+	await page.goto(`/t/${thread}`);
+	const tray = page.getByTestId("dock-tray");
+	await expect(tray.getByRole("dialog")).toHaveCount(2);
+	await expect(tray).toHaveAttribute("data-cramped", "");
+	await expect(tray).not.toHaveAttribute("data-flat", "");
+	expect(await coveredByHead(tray)).toEqual([]);
+});
+
+test("审批的按钮排成几行、草稿又长：整块滚时标题栏一行都不盖", async ({
+	page,
+	isMobile,
+}) => {
+	test.skip(isMobile, "视口由用例自己定；手机 WebKit 不支持模拟滚轮");
+	await page.setViewportSize({ width: 853, height: 333 });
+	await seed(
+		page,
+		WORK,
+		ui("select", {
+			title: `Allow tool: read\nTarget: src\n${LINES.slice(0, 4).join("\n")}`,
+			options: ["Approve", "Always Approve", "Approve Once", "Deny"],
+		}),
+	);
+	await page.goto(`/t/${WORK}`);
+	const tray = page.getByTestId("dock-tray");
+	const card = tray.getByRole("dialog");
+	// 卡片刚出现的一小会儿不接点击，防误触
+	await expect(async () => {
+		await card.getByRole("button", { name: "更多" }).click();
+		await expect(card.getByRole("button", { name: "返回" })).toBeVisible({
+			timeout: 300,
+		});
+	}).toPass();
+	await page
+		.getByRole("textbox", { name: "消息" })
+		.fill(LINES.slice(0, 12).join("\n"));
+	await expect(tray).toHaveAttribute("data-cramped", "");
+	expect(await coveredByHead(tray)).toEqual([]);
+
+	// 停在原处换按钮，没有滚动：一行按钮刚好没碰到标题，点「更多」长高叠上去就垫底，返回再撤掉
+	const foot = card.locator("[data-card-scroll] ~ *").first();
+	const padded = () =>
+		foot.evaluate(
+			(el) => getComputedStyle(el).backgroundColor !== "rgba(0, 0, 0, 0)",
+		);
+	const swap = (name: string, then: string) =>
+		expect(async () => {
+			await card
+				.getByRole("button", { name, exact: true })
+				.evaluate((el) => (el as HTMLElement).click());
+			await expect(
+				card.getByRole("button", { name: then, exact: true }),
+			).toBeAttached({ timeout: 300 });
+		}).toPass();
+	await swap("返回", "更多");
+	await tray.locator("> .dock-body").evaluate((el) => {
+		el.scrollTop = 0;
+		const top = el.querySelector("[data-card-scroll] ~ *");
+		const head = el.querySelector("[data-card-head]");
+		if (!top || !head) throw new Error("没有卡片");
+		el.scrollTop =
+			top.getBoundingClientRect().top - head.getBoundingClientRect().bottom - 8;
+	});
+	await expect.poll(padded).toBe(false);
+	await swap("更多", "返回");
+	await expect.poll(padded).toBe(true);
+	await swap("返回", "更多");
+	await expect.poll(padded).toBe(false);
+	// 窗口矮一点，卡片跟着矮，按钮也会叠上去；同样没有滚动
+	await page.setViewportSize({ width: 853, height: 313 });
+	await expect.poll(padded).toBe(true);
+	await page.setViewportSize({ width: 853, height: 333 });
+	await expect.poll(padded).toBe(false);
+});
+
+/** 整块滚下去着：标题栏贴在上沿就有底；没滚就没有 */
+const headBacked = (tray: Locator) =>
+	tray.evaluate((el) => {
+		const body = el.querySelector(":scope > .dock-body");
+		const head = el.querySelector("[data-card-head]");
+		if (!body || !head) return "没有卡片";
+		const clear = getComputedStyle(head).backgroundColor === "rgba(0, 0, 0, 0)";
+		return `${body.scrollTop > 0 ? "滚着" : "没滚"}，${clear ? "没底" : "有底"}`;
+	});
+
+test("几张卡整块滚下去着，答掉一张：留下的标题栏照样有底", async ({
+	page,
+	isMobile,
+}) => {
+	test.skip(isMobile, "视口由用例自己定；手机 WebKit 不支持模拟滚轮");
+	await page.setViewportSize({ width: 853, height: 333 });
+	const thread = id("b011");
+	await seed(page, thread, owned(thread, SIX));
+	await page.goto(`/t/${thread}`);
+	const tray = page.getByTestId("dock-tray");
+	await expect(tray.getByRole("dialog")).toHaveCount(2);
+	// 草稿撑着，答掉一张后还得整块滚
+	await page
+		.getByRole("textbox", { name: "消息" })
+		.fill(LINES.slice(0, 12).join("\n"));
+	await expect(tray).toHaveAttribute("data-cramped", "");
+	await tray.locator("> .dock-body").evaluate((el) => {
+		el.scrollTop = 60;
+	});
+	await expect.poll(() => headBacked(tray)).toBe("滚着，有底");
+	await tray
+		.getByRole("dialog")
+		.filter({ hasText: "第 6 项：" })
+		.getByRole("button", { name: "不用答了" })
+		.evaluate((el) => (el as HTMLElement).click());
+	await expect(tray.getByRole("dialog")).toHaveCount(1);
+	await page.waitForTimeout(300);
+	expect(await headBacked(tray)).toBe("滚着，有底");
+});
+
 /** 卡片上面露出的对话有多高 */
 const talkShown = (page: Page) =>
 	page.evaluate(() => {
@@ -729,18 +978,39 @@ for (const [who, { thread, multi, gate }] of Object.entries(TALKS))
 			if (!top) throw new Error("没有输入坞");
 			await page.mouse.click(top.x + 4, top.y - 14);
 			await page.mouse.move(top.x + top.width / 2, top.y - 14);
-			const before = await talk.evaluate((el) => el.scrollTop);
+			// 看画面本身走了多少：上面的图片这时才加载，scrollTop 会跟着补，数字不一定变小
+			const look = () =>
+				talk.evaluate((el) => {
+					const rows = [...el.querySelectorAll<HTMLElement>("[data-index]")];
+					const last = rows.reduce((a, b) =>
+						Number(b.dataset.index) > Number(a.dataset.index) ? b : a,
+					);
+					return {
+						last: last.getBoundingClientRect().top,
+						atTop: el.scrollTop <= 1,
+					};
+				});
+			const before = (await look()).last;
+			let turned = 0;
 			// 像人一样接着拨，收起为止：机器忙时单独一格可能迟到，不算在翻
 			await expect
 				.poll(async () => {
 					await page.mouse.wheel(0, -80);
+					turned += 80;
 					return tray.getAttribute("data-cards");
 				})
 				.toBe("folded");
 			await expect(card).toBeHidden();
+			// 翻多少走多少；对话短，翻到最顶上就没得走了
 			await expect
-				.poll(() => talk.evaluate((el) => el.scrollTop))
-				.toBeLessThan(before);
+				.poll(async () => {
+					const { last, atTop } = await look();
+					const moved = last - before;
+					if (moved > turned + 2) return `多走了 ${moved - turned}`;
+					if (moved >= turned - 2 || (atTop && moved > 0)) return "";
+					return `拨了 ${turned}，只走了 ${moved}`;
+				})
+				.toBe("");
 			await expect.poll(() => talkShown(page)).toBeGreaterThan(height * 0.4);
 			await tray.getByRole("button", { name: "去回答" }).click();
 			await expect(card).toBeVisible();

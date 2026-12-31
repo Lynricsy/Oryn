@@ -5,6 +5,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"sync"
 	"testing"
 	"time"
 
@@ -18,9 +19,14 @@ import (
 func openEgress(t *testing.T, s *Service, orbID string) net.Conn {
 	t.Helper()
 	cli, srv := net.Pipe()
-	t.Cleanup(func() { _ = cli.Close() })
 	_ = cli.SetDeadline(time.Now().Add(10 * time.Second))
-	go s.serveEgress(orbID, srv, true, nil)
+	var wg sync.WaitGroup
+	wg.Go(func() { s.serveEgress(orbID, srv, true, nil) })
+	t.Cleanup(func() {
+		_ = cli.Close()
+		// 拒绝连接后还要读全局额度写日志，等它返回再恢复额度。
+		wg.Wait()
+	})
 	return cli
 }
 

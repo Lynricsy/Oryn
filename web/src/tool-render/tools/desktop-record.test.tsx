@@ -3,7 +3,7 @@
  * 再退回环境里的原文件；未正常收尾的提示、放不了时的说明、出错的调用。
  */
 import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import i18n from "../../i18n";
 import type zhCN from "../../i18n/locales/zh-CN.json";
 import { resolveToolRenderer } from "../registry";
@@ -12,6 +12,10 @@ import type { ToolRenderHost, ToolResultLike } from "../types";
 import { desktopRecordRenderer, formatClock } from "./desktop-record";
 
 const PATH = "/home/user/recordings/20261122-101500.mp4";
+
+afterEach(() => {
+	vi.restoreAllMocks();
+});
 
 function recording(extra: Record<string, unknown> = {}) {
 	return {
@@ -95,11 +99,28 @@ describe("desktop_record 渲染器", () => {
 		expect(box).not.toHaveTextContent(tr("truncated"));
 		const video = screen.getByLabelText("登录页深色模式");
 		expect(video).toHaveAttribute("src", "/api/v1/blobs/abc");
-		// 存档在控制面上，先取元数据好显示首帧，不碰环境
-		expect(video).toHaveAttribute("preload", "metadata");
+		expect(video).toHaveAttribute("preload", "none");
 		const link = screen.getByRole("link", { name: i18n.t("embed.download") });
 		expect(link).toHaveAttribute("href", "/api/v1/blobs/abc");
 		expect(link).toHaveAttribute("download", "20261122-101500.mp4");
+	});
+
+	it("封面和后台取帧都失败也不切换播放和下载来源", () => {
+		const image = vi.spyOn(HTMLImageElement.prototype, "src", "set");
+		const load = vi.spyOn(HTMLMediaElement.prototype, "src", "set");
+		const src = "/api/v1/blobs/abc";
+		card({ snapshotUrl: () => src, orbFileUrl: () => "/orb.mp4" });
+		const poster = image.mock.contexts[0] as HTMLImageElement;
+		expect(poster).toHaveAttribute("src", `${src}/poster`);
+		expect(load).not.toHaveBeenCalled();
+		fireEvent.error(poster);
+		const probe = load.mock.contexts[0];
+		expect(probe).toBeInstanceOf(HTMLVideoElement);
+		expect(probe).not.toBe(screen.getByTestId("record-video"));
+		expect(load.mock.calls[0]?.[0]).toMatch(/^\/api\/v1\/blobs\/abc#t=/);
+		fireEvent.error(probe as HTMLVideoElement);
+		expect(screen.getByTestId("record-video")).toHaveAttribute("src", src);
+		expect(screen.getByRole("link")).toHaveAttribute("href", src);
 	});
 
 	it("没有存档的旧录像从环境里放：标题写「桌面录像」，点播放才请求", () => {
@@ -108,6 +129,30 @@ describe("desktop_record 渲染器", () => {
 		expect(video).toHaveAttribute("src", "/orb.mp4");
 		// 取环境里的文件会唤醒冻结的 orb
 		expect(video).toHaveAttribute("preload", "none");
+	});
+
+	it("环境冻结时不取文件，再次打开仍能看到上次播放的首帧", () => {
+		const host = { orbFileUrl: () => "/frozen.mp4" };
+		const frame = "data:image/jpeg;base64,/9j/AAA=";
+		const ctx: Pick<CanvasRenderingContext2D, "drawImage"> = {
+			drawImage: vi.fn(),
+		};
+		vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(
+			ctx as CanvasRenderingContext2D,
+		);
+		vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockReturnValue(frame);
+		const { unmount } = card(host);
+		const video = screen.getByTestId("record-video");
+		Object.defineProperties(video, {
+			videoWidth: { value: 640 },
+			videoHeight: { value: 360 },
+		});
+		fireEvent.play(video);
+		fireEvent.loadedData(video);
+		unmount();
+		card(host);
+		expect(ctx.drawImage).toHaveBeenCalledWith(video, 0, 0, 640, 360);
+		expect(screen.getByTestId("record-video")).toHaveAttribute("poster", frame);
 	});
 
 	it("存档放不了时改放环境里的原文件，再失败才报错并给「在文件中打开」", () => {

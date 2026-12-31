@@ -37,14 +37,18 @@ func (s *session) pump(ctx context.Context, t *turn, out responder) outcome {
 			merge.Stop()
 		}
 	}()
+	s.mu.Lock()
+	t.activity = time.Now() // 挂起等工具的时间不算模型没有进展
+	s.mu.Unlock()
+	stall := time.NewTimer(s.stallWait)
+	defer stall.Stop()
 	emit := func(str string) {
 		if str == "" {
 			return
 		}
 		out.text(str)
 		text.WriteString(str)
-		t.stepOut = true
-		s.produced()
+		s.produced(t)
 	}
 	flush := false
 	for {
@@ -59,15 +63,11 @@ func (s *session) pump(ctx context.Context, t *turn, out responder) outcome {
 			case evThought:
 				emit(t.filter.Flush())
 				out.thought(ev.text)
-				t.stepOut = true
-				s.produced()
-			case evUsage:
-				t.used = ev.used
+				s.produced(t)
 			case evCall:
 				emit(t.filter.Flush())
 				calls = append(calls, ev.call)
-				t.stepOut = true
-				s.produced()
+				s.produced(t)
 				if mergeC == nil {
 					merge = time.NewTimer(s.e.mergeWindow)
 					mergeC = merge.C
@@ -93,14 +93,19 @@ func (s *session) pump(ctx context.Context, t *turn, out responder) outcome {
 		case <-t.wake:
 		case <-mergeC:
 			flush = true
+		case <-stall.C:
+			if left := t.checkStall(); left > 0 {
+				stall.Reset(left)
+			}
 		case <-ctx.Done():
 			return outcome{kind: outGone}
 		}
 	}
 }
 
-// produced 记下当前会话产出过内容（持有 serial 的处理请求的 goroutine 调用），结束「首次生成连续裸限流」的计数。
-func (s *session) produced() {
+// produced 记下回合与会话产出过内容（持有 serial 的处理请求的 goroutine 调用），结束「首次生成连续裸限流」的计数。
+func (s *session) produced(t *turn) {
+	t.stepOut = true
 	s.everProduced = true
 	s.firstGenFails = 0
 }
@@ -111,9 +116,9 @@ func (s *session) park(t *turn, out responder, text string, calls []*pendingCall
 		out.text(rest)
 		text += rest
 	}
-	tok := s.stepUsage(t, nil, false)
+	use := s.stepUsage(t, nil, false)
 	out.toolCalls(calls)
-	out.finish(conv.FinishToolCalls, tok.Usage())
+	out.finish(conv.FinishToolCalls, use)
 	t.stepOut = false
 	s.mu.Lock()
 	t.parked = true
@@ -136,16 +141,30 @@ func (s *session) endTurn(ctx context.Context, t *turn, out responder, ev event,
 		return outcome{kind: outFailed}
 	}
 	emit(rest)
-	tok := s.stepUsage(t, ev.usage, true)
-	out.finish(reason, tok.Usage())
+	out.finish(reason, s.stepUsage(t, ev.usage, true))
 	s.firstGenFails = 0
 	return outcome{kind: outDone, text: text.String()}
 }
 
-// stepUsage 是这次响应的用量（计划默认 18）：优先读 agy 会话库的 gen_metadata（游标在回合开始前定好）；没有新行时
-// 退到 usage_update.used 作输入，回合末用 session/prompt 的 usage 补齐，逐字段减去本回合已报过的（含经会话库报过的）。
+func (s *session) stepUsage(t *turn, final *acp.Usage, end bool) *conv.Usage {
+	tok := s.stepTokens(t, final, end)
+	if s.detachedModel != "" {
+		if s.detachedModel == s.applied.model {
+			tok = addTokens(tok, s.detachedUse)
+		}
+		s.detachedUse, s.detachedModel = conv.Tokens{}, ""
+	}
+	if tok == (conv.Tokens{}) {
+		return nil
+	}
+	return tok.Usage()
+}
+
+// stepTokens 是这次响应的用量：优先读 agy 会话库的 gen_metadata（游标在回合开始前定好）；没有新行时，
+// 回合末用各条 session/prompt 的 usage 之和，逐字段减去本回合已报过的（含经会话库报过的）。回合中途没有新行就返回零值
+// （用量未知，之后的步补报）：usage_update.used 是上下文占用，不是新花的输入，拿它顶替会每一步都把整段历史再记一遍。
 // 费用一律 0。
-func (s *session) stepUsage(t *turn, final *acp.Usage, end bool) conv.Tokens {
+func (s *session) stepTokens(t *turn, final *acp.Usage, end bool) conv.Tokens {
 	if !s.e.genOff.Load() && t.acpID != "" {
 		tok, rows, last, err := s.e.readGen(t.acpID, s.genCursor)
 		switch {
@@ -159,19 +178,33 @@ func (s *session) stepUsage(t *turn, final *acp.Usage, end bool) conv.Tokens {
 			return tok
 		}
 	}
-	var tok conv.Tokens
-	if end && final != nil {
-		r := t.reported
-		tok = conv.Tokens{
-			Input: unreported(final.InputTokens, r.Input), CacheRead: unreported(final.CachedReadTokens, r.CacheRead),
-			CacheWrite: unreported(final.CachedWriteTokens, r.CacheWrite), Output: unreported(final.OutputTokens, r.Output),
-			Reasoning: unreported(final.ThoughtTokens, r.Reasoning),
-		}
-	} else {
-		tok.Input = int(t.used)
+	if !end {
+		return conv.Tokens{}
 	}
-	t.reported = addTokens(t.reported, tok)
-	return tok
+	s.mu.Lock()
+	total := t.settledUse
+	s.mu.Unlock()
+	if final != nil {
+		total = addUsage(total, *final)
+	}
+	if total == (acp.Usage{}) {
+		return conv.Tokens{}
+	}
+	s.genStale = true
+	r := t.reported
+	return conv.Tokens{
+		Input: unreported(total.InputTokens, r.Input), CacheRead: unreported(total.CachedReadTokens, r.CacheRead),
+		CacheWrite: unreported(total.CachedWriteTokens, r.CacheWrite), Output: unreported(total.OutputTokens, r.Output),
+		Reasoning: unreported(total.ThoughtTokens, r.Reasoning),
+	}
+}
+
+func addUsage(a, b acp.Usage) acp.Usage {
+	return acp.Usage{
+		InputTokens: a.InputTokens + b.InputTokens, OutputTokens: a.OutputTokens + b.OutputTokens,
+		CachedReadTokens: a.CachedReadTokens + b.CachedReadTokens, CachedWriteTokens: a.CachedWriteTokens + b.CachedWriteTokens,
+		ThoughtTokens: a.ThoughtTokens + b.ThoughtTokens, TotalTokens: a.TotalTokens + b.TotalTokens,
+	}
 }
 
 // unreported 是回合累计 total 里还没报过的部分。

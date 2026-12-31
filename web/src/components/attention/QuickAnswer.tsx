@@ -13,6 +13,7 @@ import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import { ApiError, api, unwrap } from "../../api/client";
 import type { AttentionQuickAnswer } from "../../lib/attention";
+import { gateLine } from "../../lib/gate-card";
 import {
 	isApprovalText,
 	parseToolApproval,
@@ -187,10 +188,13 @@ export function QuickAnswerBody({
 	className = "",
 	hotkeys = false,
 	scrollable = false,
+	detail,
 }: {
 	threadId: string;
 	quick: AttentionQuickAnswer;
 	state: QuickAnswerState;
+	/** 代替问题原文的完整内容（确认卡的卡面） */
+	detail?: ReactNode;
 	href?: string;
 	className?: string;
 	/** 选项前标出数字键（快答浮层：第 n 个选项按 n） */
@@ -246,13 +250,19 @@ export function QuickAnswerBody({
 				tabIndex={scrollable ? 0 : undefined}
 				className={`flex items-start gap-2 rounded-md bg-panel px-3 py-2 text-fg text-sm ${scrollable ? "min-h-0 overflow-y-auto overscroll-contain" : ""}`}
 			>
-				<Icon
-					name="question"
-					size={13}
-					aria-hidden
-					className="mt-[3px] shrink-0 text-accent-ink"
-				/>
-				{quick.markdown ? (
+				{!detail && (
+					<Icon
+						name="question"
+						size={13}
+						aria-hidden
+						className="mt-[3px] shrink-0 text-accent-ink"
+					/>
+				)}
+				{detail ? (
+					<div data-inbox-question="" className="min-w-0 flex-1">
+						{detail}
+					</div>
+				) : quick.markdown ? (
 					<div data-inbox-question="" className="min-w-0">
 						<Markdown text={quick.question} />
 					</div>
@@ -261,7 +271,7 @@ export function QuickAnswerBody({
 						data-inbox-question=""
 						className="min-w-0 whitespace-pre-wrap break-words"
 					>
-						{quick.question}
+						{gateLine(quick.question, t) ?? quick.question}
 					</span>
 				)}
 			</div>
@@ -272,7 +282,7 @@ export function QuickAnswerBody({
 				>
 					<Icon name="alert" size={13} aria-hidden className="mt-px shrink-0" />
 					<span>
-						{t("ui.approval.partial")}
+						{t("ui.approval.incomplete")}
 						{href && (
 							<Link
 								to={href}

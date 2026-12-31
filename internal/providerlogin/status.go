@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"regexp"
 	"slices"
 	"time"
 
@@ -122,6 +123,16 @@ type usageReport struct {
 	}
 }
 
+var scopeText = regexp.MustCompile(`\(([^()]+)\)\s*$`)
+
+// scopeOf 从「Claude 7 Day (Opus)」取出「Opus」；没写就是算所有模型的。
+func scopeOf(label string) *string {
+	if m := scopeText.FindStringSubmatch(label); m != nil {
+		return &m[1]
+	}
+	return nil
+}
+
 func (report *usageReport) quota() *apigen.ProviderLoginQuota {
 	q := &apigen.ProviderLoginQuota{FetchedAt: report.FetchedAt, Plan: report.Metadata.SubscriptionPlan, AvailableResets: report.ResetCredits.AvailableCount, RedeemableResets: report.ResetCredits.RedeemableCount, Limits: make([]apigen.ProviderLoginLimit, 0, len(report.Limits))}
 	for _, l := range report.Limits {
@@ -137,7 +148,7 @@ func (report *usageReport) quota() *apigen.ProviderLoginQuota {
 				fraction = new(1 - *a.RemainingFraction)
 			}
 		}
-		q.Limits = append(q.Limits, apigen.ProviderLoginLimit{Label: l.Label, Status: l.Status, Window: l.Window.Label, WindowMs: l.Window.DurationMs, ResetsAt: l.Window.ResetsAt, UsedFraction: fraction, Used: a.Used, Limit: a.Limit, Remaining: a.Remaining, Unit: a.Unit})
+		q.Limits = append(q.Limits, apigen.ProviderLoginLimit{Label: l.Label, Scope: scopeOf(l.Label), Status: l.Status, Window: l.Window.Label, WindowMs: l.Window.DurationMs, ResetsAt: l.Window.ResetsAt, UsedFraction: fraction, Used: a.Used, Limit: a.Limit, Remaining: a.Remaining, Unit: a.Unit})
 	}
 	return q
 }

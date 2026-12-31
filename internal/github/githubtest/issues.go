@@ -299,7 +299,11 @@ func nullable(v string) any {
 }
 
 func userJSON(login string) map[string]any {
-	return map[string]any{"login": login, "type": "User"}
+	typ := "User"
+	if strings.HasSuffix(login, "[bot]") {
+		typ = "Bot"
+	}
+	return map[string]any{"login": login, "type": typ}
 }
 
 // IssueID / PullID 是假服务里 issue 与 PR 的数值 id（REST 的 id 字段，M15 REST 轮询的 guid 用）。
@@ -682,6 +686,9 @@ func (s *Server) graphql(w http.ResponseWriter, r *http.Request) {
 	tok := bearer(r)
 	if s.userOf(tok) == nil {
 		fail(w, http.StatusUnauthorized, "Bad credentials")
+		return
+	}
+	if s.handleBranchRefs(w, r, in.Query, anyVars) {
 		return
 	}
 	if strings.Contains(in.Query, `refPrefix:"refs/heads/"`) {

@@ -1,7 +1,7 @@
 /**
  * 会话附属文件的留存（`GET threads/{id}/session-files`）：`local://` 文件、大输出全文、旁问记录只写在 orb 磁盘上，每轮结束后
  * Oryn 存一份。
- * - `SessionFilesRow`：信息面板里的一行，还没存好时说明原因；
+ * - `SessionFilesRow`：信息面板里的一行。都存好时只有个数，点不开；没存好或有读不出来的才能点，点开是原因和哪几个；
  * - `SessionFilesNote`：环境丢失横幅里说明这些文件还在不在。
  */
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -10,7 +10,7 @@ import { useTranslation } from "react-i18next";
 import { api, unwrap } from "../../api/client";
 import { formatBytes } from "../../lib/format";
 import { useThread } from "../../state/stores";
-import { InfoRow, InfoTag, InfoTags, useInfoLayer } from "./info-parts";
+import { InfoFact, InfoRow, InfoTag, useInfoLayer } from "./info-parts";
 import { useOrbOf } from "./ThreadHeader";
 
 const key = (threadId: string) =>
@@ -57,6 +57,19 @@ export function SessionFilesRow({ threadId }: { threadId: string }): ReactNode {
 	const { pending } = data;
 	const failed = pending !== undefined && pending !== "saving";
 	const missing = data.missing ?? 0;
+	if (!failed && missing === 0)
+		return (
+			<InfoFact
+				label={t("sessionFiles.row")}
+				testId="session-files-row"
+				hint={`${t("sessionFiles.count", {
+					count: data.files,
+					size: formatBytes(data.bytes),
+				})}。${t("sessionFiles.hint")}`}
+			>
+				{pending === "saving" ? t("sessionFiles.saving") : data.files}
+			</InfoFact>
+		);
 	return (
 		<InfoRow
 			icon="fileText"
@@ -65,45 +78,11 @@ export function SessionFilesRow({ threadId }: { threadId: string }): ReactNode {
 			expanded={expanded}
 			onToggle={onToggle}
 			brief={
-				failed || missing > 0 ? (
-					<InfoTag tone="warn">
-						{failed
-							? t("sessionFiles.unsaved")
-							: t("sessionFiles.missing", { count: missing })}
-					</InfoTag>
-				) : (
-					data.files || undefined
-				)
-			}
-			status={
-				<InfoTags
-					meta={
-						pending === "saving"
-							? t("sessionFiles.saving")
-							: failed
-								? undefined
-								: t("sessionFiles.count", {
-										count: data.files,
-										size: formatBytes(data.bytes),
-									})
-					}
-					tags={
-						failed || missing > 0
-							? [
-									{
-										key: "pending",
-										node: (
-											<InfoTag tone="warn">
-												{failed
-													? t("sessionFiles.unsaved")
-													: t("sessionFiles.missing", { count: missing })}
-											</InfoTag>
-										),
-									},
-								]
-							: []
-					}
-				/>
+				<InfoTag tone="warn">
+					{failed
+						? t("sessionFiles.unsaved")
+						: t("sessionFiles.missing", { count: missing })}
+				</InfoTag>
 			}
 		>
 			<div className="flex flex-col gap-1 px-3.5 pb-3 text-muted text-xs">
@@ -113,7 +92,7 @@ export function SessionFilesRow({ threadId }: { threadId: string }): ReactNode {
 				{missing > 0 && (
 					<div className="text-warn" data-testid="session-files-missing">
 						{t("sessionFiles.missingWhy", { count: missing })}
-						<ul className="m-0 mt-1 max-h-40 list-none overflow-auto p-0">
+						<ul className="m-0 mt-1 list-none p-0">
 							{data.missingPaths?.map((p) => (
 								<li key={p} className="break-all font-mono">
 									{savedFileName(p)}
@@ -122,7 +101,6 @@ export function SessionFilesRow({ threadId }: { threadId: string }): ReactNode {
 						</ul>
 					</div>
 				)}
-				<p className="m-0">{t("sessionFiles.hint")}</p>
 				{failed && data.files > 0 && missing === 0 && (
 					<p className="m-0">
 						{t("sessionFiles.already", {

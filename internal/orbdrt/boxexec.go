@@ -171,8 +171,6 @@ func (r *Runtime) runExecNDJSON(w http.ResponseWriter, req *http.Request, dir, c
 	cmd.Env = envList(env)
 	cmd.Stdin = nil
 	// 独立进程组：超时或对端断开时连同后代一起杀掉
-	procgroup.Set(cmd)
-	cmd.Cancel = func() error { return procgroup.Kill(cmd.Process.Pid) }
 	cmd.WaitDelay = 2 * time.Second
 	enc := json.NewEncoder(w)
 	enc.SetEscapeHTML(false)
@@ -186,14 +184,13 @@ func (r *Runtime) runExecNDJSON(w http.ResponseWriter, req *http.Request, dir, c
 	if out.fl != nil {
 		out.fl.Flush()
 	}
-	if err := cmd.Start(); err != nil {
+	group, err := procgroup.Start(cmd)
+	if err != nil {
 		out.emit(boxExecChunk{S: "e", D: "start command: " + err.Error() + "\n"})
 		out.emit(boxExecExit{Exit: 127})
 		return
 	}
-	werr := cmd.Wait()
-	// 组长退出后，组里残留的后代一并结束
-	_ = procgroup.Kill(cmd.Process.Pid)
+	werr := group.Wait(cmd)
 	stdout.flush()
 	stderr.flush()
 	code := exitCode(cmd.ProcessState, werr)

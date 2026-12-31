@@ -135,6 +135,7 @@ type SeedState struct {
 		Private       bool              `json:"private"`
 		Description   string            `json:"description"`
 		Permissions   map[string]string `json:"permissions"`
+		Restricted    string            `json:"restricted,omitempty"`
 	} `json:"repos"`
 	// Issues / Pulls / Comments 整体替换（JSON 键按字段名、不区分大小写，如 repoId、headSha、mergedAt）。
 	Issues   []Issue   `json:"issues"`
@@ -307,7 +308,7 @@ func (s *Server) seed(in SeedState) error {
 			br = "main"
 		}
 		s.Repos = append(s.Repos, &Repo{ID: rp.ID, FullName: rp.FullName, OwnerID: rp.OwnerID, DefaultBranch: br, Private: rp.Private,
-			Description: rp.Description, Permissions: rp.Permissions,
+			Description: rp.Description, Permissions: rp.Permissions, Restricted: rp.Restricted,
 			PushedAt: now.Add(-time.Duration(i) * time.Minute)})
 	}
 	s.mu.Unlock()

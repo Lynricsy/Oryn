@@ -232,7 +232,7 @@ function ActionButton({
 					side="top"
 					gap={6}
 					motion={false}
-					className="pointer-events-none w-max max-w-64"
+					className="glass-solid pointer-events-none w-max max-w-64"
 					bodyClassName="px-2.5 py-1.5 text-fg text-xs text-pretty"
 				>
 					{why}
@@ -348,6 +348,7 @@ export function Dialog({
 	wide,
 	size,
 	wrapTitle,
+	floating = false,
 	header,
 	actions,
 	divided,
@@ -365,6 +366,8 @@ export function Dialog({
 	size?: "xl";
 	/** 标题折行而不是单行截断：确认框的标题是带名字的问句，截断会吞掉关键信息 */
 	wrapTitle?: boolean;
+	/** 窄屏不贴底贴边：四周留 8px 缝，四角都圆 */
+	floating?: boolean;
 	/** 自定义页头内容（替代默认的单行标题；`title` 仍作为对话框的读屏名，传字符串）。内容里应自带标题元素。 */
 	header?: ReactNode;
 	/** 标题行右侧、关闭钮之前的操作 */
@@ -453,7 +456,7 @@ export function Dialog({
 	return createPortal(
 		<div
 			ref={hostRef}
-			className="fixed inset-0 z-50 flex items-end justify-center sm:items-center"
+			className={`fixed inset-0 z-50 flex items-end justify-center sm:items-center ${floating ? "max-sm:p-2" : ""}`}
 		>
 			{onClose ? (
 				<button
@@ -479,7 +482,7 @@ export function Dialog({
 				className={
 					float
 						? "float-sheet relative flex flex-col shadow-xl outline-none ring-1 ring-[var(--glass-line)]"
-						: `pop-in dc-bl dc-br relative flex max-h-[85dvh] w-full flex-col rounded-t-xl bg-panel shadow-xl outline-none ring-1 ring-[var(--glass-line)] [--dc-gap:0px] [--dc-r:0px] sm:rounded-xl sm:[--dc-gap:100vmax] sm:[--dc-r:var(--r-xl)] ${size === "xl" ? "sm:max-w-5xl" : wide ? "sm:max-w-3xl" : "sm:max-w-lg"} pb-safe`
+						: `pop-in dc-bl dc-br relative flex max-h-[85dvh] w-full flex-col bg-panel shadow-xl outline-none ring-1 ring-[var(--glass-line)] ${floating ? "dc-tl dc-tr rounded-xl [--dc-gap:0.5rem] [--dc-r:var(--r-xl)] pb-[max(0px,calc(var(--safe-bottom)_-_0.5rem))]" : "rounded-t-xl pb-safe [--dc-gap:0px] [--dc-r:0px]"} sm:rounded-xl sm:[--dc-gap:100vmax] sm:[--dc-r:var(--r-xl)] ${size === "xl" ? "sm:max-w-5xl" : wide ? "sm:max-w-3xl" : "sm:max-w-lg"}`
 				}
 			>
 				<div
@@ -1669,6 +1672,9 @@ const FRIENDLY_CODES = [
 	"import_in_progress",
 	"bot_memory_unavailable",
 	"question_answered",
+	"github_repo_unavailable",
+	"github_org_restricted",
+	"github_sso_required",
 	"question_dismissed",
 	"question_withdrawn",
 	"question_expired",

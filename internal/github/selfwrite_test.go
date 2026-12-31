@@ -68,12 +68,17 @@ func (e *testEnv) audits() []db.GithubAudit {
 // M15 2.3：Agent 账号发出的事件一律是自身写入；其它登录名（含空）在没有预登记时不是。
 func TestSelfWriteAgentLogin(t *testing.T) {
 	e := newListenEnv(t)
-	probe := func(login string) selfProbe { return selfProbe{sender: sender{Login: login}} }
-	assert.False(t, e.s.isSelfEvent(e.ctx, probe("oryn-bot")))
+	self := func(login string) bool {
+		t.Helper()
+		ok, err := e.s.isSelfEvent(e.ctx, selfProbe{sender: sender{Login: login}})
+		require.NoError(t, err)
+		return ok
+	}
+	assert.False(t, self("oryn-bot"))
 	require.NoError(t, e.connect("agent", "c2", "oryn-bot"))
-	assert.True(t, e.s.isSelfEvent(e.ctx, probe("Oryn-Bot")))
-	assert.False(t, e.s.isSelfEvent(e.ctx, probe("owner")))
-	assert.False(t, e.s.isSelfEvent(e.ctx, probe("")))
+	assert.True(t, self("Oryn-Bot"))
+	assert.False(t, self("owner"))
+	assert.False(t, self(""))
 }
 
 // M15 2.3：webhook 比上游响应先到（只有 Begin 的预登记）时仍判为自身写入：GraphQL 按 node id，REST 按规范化路径；

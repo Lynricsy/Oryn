@@ -10,6 +10,7 @@
  * 给了 `git` 时，该来源的树按当前根所在仓库的未提交改动加 Git 标记（随 `refreshKey` 与手动刷新重拉）。
  */
 import {
+	type AnimationEvent,
 	Fragment,
 	type ReactNode,
 	useCallback,
@@ -432,6 +433,15 @@ export function FileBrowser({
 		setJump((j) => (j && j.path !== path ? null : j));
 		persist({ root: root.key, selected: path });
 	};
+	/** 列表和文件分两级时，点开、返回各放一段过渡；放完就摘掉，免得侧栏再露出来时重放 */
+	const [move, setMove] = useState("");
+	const go = (path: string | null) => {
+		if (!split) setMove(path === null ? "rail-return" : "rail-page-in");
+		select(path);
+	};
+	const onAnimationEnd = (e: AnimationEvent) => {
+		if (e.target === e.currentTarget) setMove("");
+	};
 
 	const rootDir = rootPath === undefined ? undefined : dirs[rootPath];
 	const first =
@@ -802,7 +812,7 @@ export function FileBrowser({
 							if (open) void loadDir(e.path);
 						}}
 						onRetry={(dir) => void loadDir(dir)}
-						onOpen={(e) => select(e.path)}
+						onOpen={(e) => go(e.path)}
 						onAction={onAction}
 						onDropFiles={(dir, dt) => {
 							void batchFromDrop(dt, dir).then(
@@ -840,7 +850,7 @@ export function FileBrowser({
 				setJump(
 					line === undefined ? null : { path, line, n: ++finderJump.current },
 				);
-				select(path);
+				go(path);
 			},
 			onReveal: (dir) => {
 				setQuery("");
@@ -858,7 +868,7 @@ export function FileBrowser({
 				source={source}
 				path={selected}
 				jumpTo={jump?.path === selected ? jump : undefined}
-				onBack={split ? undefined : () => select(null)}
+				onBack={split ? undefined : () => go(null)}
 				onDownload={download}
 				onToArtifact={
 					artifactImporter?.sourceId === source.id
@@ -915,9 +925,19 @@ export function FileBrowser({
 		);
 	} else {
 		body = selected ? (
-			<div className="min-h-0 flex-1">{viewer}</div>
+			<div
+				onAnimationEnd={onAnimationEnd}
+				className={`min-h-0 flex-1 ${move === "rail-page-in" ? move : ""}`}
+			>
+				{viewer}
+			</div>
 		) : (
-			<div className="min-h-0 flex-1 overflow-y-auto">{list}</div>
+			<div
+				onAnimationEnd={onAnimationEnd}
+				className={`min-h-0 flex-1 overflow-y-auto ${move === "rail-return" ? move : ""}`}
+			>
+				{list}
+			</div>
 		);
 	}
 

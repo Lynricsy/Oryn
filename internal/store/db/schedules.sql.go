@@ -261,6 +261,20 @@ func (q *Queries) DropToldThreadReports(ctx context.Context, arg DropToldThreadR
 	return err
 }
 
+const dropWaitingThreadReport = `-- name: DropWaitingThreadReport :exec
+DELETE FROM thread_reports WHERE thread_id = ?1 AND gen = ?2 AND phase = ''
+`
+
+type DropWaitingThreadReportParams struct {
+	ThreadID string `json:"threadId"`
+	Gen      string `json:"gen"`
+}
+
+func (q *Queries) DropWaitingThreadReport(ctx context.Context, arg DropWaitingThreadReportParams) error {
+	_, err := q.db.ExecContext(ctx, dropWaitingThreadReport, arg.ThreadID, arg.Gen)
+	return err
+}
+
 const getSchedule = `-- name: GetSchedule :one
 SELECT id, mode, thread_id, project_id, space_id, name, kind, spec, timezone, run_at, ends_at, prompt, enabled, paused_reason, next_run_at, last_run_at, run_count, failures, created_by, created_at, updated_at, model, thinking_level, provider, orb_type, overlap, keep_last, rev, hand_to_assistant, role, gate_host, gate_command, gate_timeout, bot_id, self_initiated, show_in_thread_list, coordinator_space_id FROM schedules WHERE id = ?1
 `

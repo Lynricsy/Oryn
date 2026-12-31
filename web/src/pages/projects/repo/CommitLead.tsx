@@ -7,7 +7,11 @@
 import { useQueries } from "@tanstack/react-query";
 import { type ReactNode, useCallback } from "react";
 import type { Schemas } from "../../../api/client";
-import { type RepoCommit, repoAvatarsQuery } from "../../../api/repo-queries";
+import {
+	type RepoBranch,
+	type RepoCommit,
+	repoAvatarsQuery,
+} from "../../../api/repo-queries";
 import {
 	type ThreadFaceInfo,
 	useFaceOf,
@@ -20,6 +24,13 @@ import { type CommitTitle, describeCommit } from "../../../lib/gitmoji";
 type Role = Schemas["ProjectRepoRole"];
 type LeadCommit = Schemas["ProjectRepoCommitSummary"] &
 	Pick<RepoCommit, "role" | "title" | "stat">;
+
+/** 分支在做什么：有 PR 用 PR 标题，否则用头提交的标题。 */
+export function branchCommit(b: RepoBranch): RepoBranch["commit"] {
+	return b.pull
+		? { ...b.commit, subject: b.pull.title, title: undefined, stat: undefined }
+		: b.commit;
+}
 
 const MERGE_GLYPH = "🔀";
 
