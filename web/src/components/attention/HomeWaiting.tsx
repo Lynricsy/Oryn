@@ -30,7 +30,7 @@ import {
 	waitingEntryHref,
 } from "../../lib/inbox";
 import { plainSnippet } from "../../lib/plain-snippet";
-import { threadFailureText } from "../../lib/thread-failure";
+import { threadFailure } from "../../lib/thread-failure";
 import { parseTitleCard } from "../../lib/title";
 import { useIndex } from "../../state/stores";
 import { useBotName } from "../assistant/bot-name";
@@ -252,7 +252,7 @@ function Failed({ thread, now }: { thread: Thread; now: number }): ReactNode {
 			}
 		>
 			<p className="m-0 line-clamp-2 break-words text-err text-sm leading-snug">
-				{threadFailureText(t, thread.error) || t("inbox.sections.stopped")}
+				{threadFailure(t, thread) || t("inbox.sections.stopped")}
 			</p>
 			<Link to={`/t/${thread.id}`} className={GO}>
 				{t("attention.handle")}
