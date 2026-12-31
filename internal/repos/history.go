@@ -28,7 +28,7 @@ import (
 const (
 	scanMax       = 50000    // 搜索、筛选与按天汇总至多看的提交数
 	scanOutMax    = 64 << 20 // 上一项的输出上限
-	linkChunk     = 5000     // 一次查关联线程的提交数
+	linkChunk     = 5000     // 一次查关联线程的提交数或 PR 数
 	statsInline   = 60       // 缺这么多以内的改动大小就地算完，更多的转到后台
 	statsBatch    = 200      // 一个 git 进程算多少个提交
 	statsFillMax  = 5000     // 后台至多补最近多少次合入
@@ -114,15 +114,24 @@ func (s *Service) attribute(ctx context.Context, prj db.Project, commits []apige
 			links[k] = v
 		}
 	}
-	pulls := sync.OnceValue(func() map[int64]apigen.ProjectRepoThreadLink { return s.pullThreads(ctx, prj) })
+	numbers := map[int64]bool{}
 	for i := range commits {
 		c := &commits[i]
 		if n := pullNumber(c.Subject); n > 0 {
 			c.Pull = &n
 		}
+		if c.Pull != nil && prj.GithubRepoID != nil {
+			if _, ok := links[c.Sha]; !ok {
+				numbers[int64(*c.Pull)] = true
+			}
+		}
+	}
+	pulls := s.pullThreads(ctx, prj, numbers)
+	for i := range commits {
+		c := &commits[i]
 		l, ok := links[c.Sha]
 		if !ok && c.Pull != nil {
-			l, ok = pulls()[int64(*c.Pull)]
+			l, ok = pulls[int64(*c.Pull)]
 		}
 		if !ok && len(c.Parents) > 1 {
 			l, ok = links[c.Parents[1]]
@@ -165,20 +174,33 @@ func (s *Service) credit(ctx context.Context, commits []apigen.ProjectRepoCommit
 	}
 }
 
-// pullThreads 是项目仓库里各 PR 最早关联的线程，按编号。
-func (s *Service) pullThreads(ctx context.Context, prj db.Project) map[int64]apigen.ProjectRepoThreadLink {
+// pullThreads 只取这批提交需要的 PR 各自最早关联的线程。
+func (s *Service) pullThreads(ctx context.Context, prj db.Project, numbers map[int64]bool) map[int64]apigen.ProjectRepoThreadLink {
+	if len(numbers) == 0 || prj.GithubRepoID == nil {
+		return nil
+	}
+	q := s.st.Reader()
+	if len(numbers) > linkChunk {
+		// 多批共用一个读快照，避免批次之间的关联变动只反映一半。
+		tx, err := s.st.ReadDB.BeginTx(ctx, nil)
+		if err != nil {
+			slog.Warn("读取 PR 关联的线程", "project", prj.ID, "err", err)
+			return nil
+		}
+		defer tx.Rollback()
+		q = db.New(tx)
+	}
 	out := map[int64]apigen.ProjectRepoThreadLink{}
-	if prj.GithubRepoID == nil {
-		return out
-	}
-	rows, err := s.st.Reader().ListRepoPullThreads(ctx, *prj.GithubRepoID)
-	if err != nil {
-		slog.Warn("读取 PR 关联的线程", "project", prj.ID, "err", err)
-		return out
-	}
-	for _, r := range rows {
-		if _, ok := out[r.Number]; !ok {
-			out[r.Number] = apigen.ProjectRepoThreadLink{ID: r.ThreadID, Title: r.Title, Source: apigen.RepoThreadPull}
+	for part := range slices.Chunk(slices.Sorted(maps.Keys(numbers)), linkChunk) {
+		rows, err := q.ListRepoPullThreads(ctx, db.ListRepoPullThreadsParams{RepoID: *prj.GithubRepoID, Numbers: part})
+		if err != nil {
+			slog.Warn("读取 PR 关联的线程", "project", prj.ID, "err", err)
+			return nil
+		}
+		for _, r := range rows {
+			if _, ok := out[r.Number]; !ok {
+				out[r.Number] = apigen.ProjectRepoThreadLink{ID: r.ThreadID, Title: r.Title, Source: apigen.RepoThreadPull}
+			}
 		}
 	}
 	return out

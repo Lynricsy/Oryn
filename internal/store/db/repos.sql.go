@@ -288,9 +288,14 @@ func (q *Queries) ListRepoCommitThreads(ctx context.Context, arg ListRepoCommitT
 const listRepoPullThreads = `-- name: ListRepoPullThreads :many
 SELECT tp.number, tp.thread_id, t.title
 FROM thread_pulls tp JOIN threads t ON t.id = tp.thread_id
-WHERE tp.repo_id = ?1 AND tp.unlinked = 0
+WHERE tp.repo_id = ?1 AND tp.unlinked = 0 AND tp.number IN (/*SLICE:numbers*/?)
 ORDER BY tp.linked_at, tp.thread_id
 `
+
+type ListRepoPullThreadsParams struct {
+	RepoID  int64   `json:"repoId"`
+	Numbers []int64 `json:"numbers"`
+}
 
 type ListRepoPullThreadsRow struct {
 	Number   int64  `json:"number"`
@@ -298,8 +303,19 @@ type ListRepoPullThreadsRow struct {
 	Title    string `json:"title"`
 }
 
-func (q *Queries) ListRepoPullThreads(ctx context.Context, repoID int64) ([]ListRepoPullThreadsRow, error) {
-	rows, err := q.db.QueryContext(ctx, listRepoPullThreads, repoID)
+func (q *Queries) ListRepoPullThreads(ctx context.Context, arg ListRepoPullThreadsParams) ([]ListRepoPullThreadsRow, error) {
+	query := listRepoPullThreads
+	var queryParams []interface{}
+	queryParams = append(queryParams, arg.RepoID)
+	if len(arg.Numbers) > 0 {
+		for _, v := range arg.Numbers {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:numbers*/?", strings.Repeat(",?", len(arg.Numbers))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:numbers*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
 	if err != nil {
 		return nil, err
 	}
