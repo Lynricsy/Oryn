@@ -290,3 +290,31 @@ it("刚填的令牌只给填它时的那个地址，改了地址就空出来；�
 	to("https://a.example.com/other");
 	expect(await go()).toMatchObject({ token: "for-a" });
 });
+
+it("密钥不能用了：列表和弹窗只写原因，不列只剩名字的账号", async () => {
+	const q = server.relayQuotas.providers.find((p) => p.provider === "relay");
+	if (!q) throw new Error("mock 里没有 relay");
+	q.mode = "sub2api";
+	q.url = "https://relay.example.com";
+	q.reading = {
+		source: "sub2api",
+		issues: [],
+		error: { code: "full_access" },
+		accounts: [
+			{
+				key: "claude:max-main",
+				name: "max-main",
+				vendor: "claude",
+				noReading: true,
+				windows: [],
+			},
+		],
+	};
+	const dialog = await open("relay");
+	expect(await dialog.findByText("密钥权限太大")).toBeVisible();
+	expect(dialog.queryByTestId("quota-account")).toBeNull();
+	expect(dialog.queryByText("max-main")).toBeNull();
+	const row = document.querySelector('[data-relay="relay"]');
+	expect(row).toHaveTextContent("密钥权限太大");
+	expect(row).not.toHaveTextContent(/没对上|–|%/);
+});

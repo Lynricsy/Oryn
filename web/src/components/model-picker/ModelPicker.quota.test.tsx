@@ -56,6 +56,41 @@ afterEach(() => {
 const row = (id: string) =>
 	document.querySelector(`[data-model="relay/${id}"]`) as HTMLElement;
 
+it("密钥不能用了：行尾不写，免得一排都是；详情里写原因", async () => {
+	const q = server.relayQuotas.providers.find((p) => p.provider === "relay");
+	if (!q) throw new Error("mock 里没有 relay");
+	q.reading = {
+		source: "sub2api",
+		issues: [],
+		error: { code: "full_access" },
+		accounts: [
+			{
+				key: "claude:a",
+				name: "a",
+				vendor: "claude",
+				noReading: true,
+				windows: [],
+			},
+		],
+	};
+	render(
+		<QueryClientProvider client={client}>
+			<MemoryRouter>
+				<ModelPicker onPick={() => undefined} />
+			</MemoryRouter>
+		</QueryClientProvider>,
+	);
+	await waitFor(() => expect(row("claude-sonnet-5")).not.toBeNull());
+	fireEvent.mouseMove(row("claude-sonnet-5"));
+	const side = await screen.findByTestId("picker-quota");
+	expect(side).toHaveTextContent("读不到");
+	expect(side).toHaveTextContent("密钥权限太大");
+	expect(side).not.toHaveTextContent("%");
+	expect(
+		row("claude-sonnet-5").querySelector("[data-testid=row-quota]"),
+	).toBeNull();
+});
+
 it("用完的只写在它管的模型行上；其余的高亮时在详情里看，对不上的不写", async () => {
 	render(
 		<QueryClientProvider client={client}>

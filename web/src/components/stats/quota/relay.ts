@@ -53,7 +53,10 @@ export function relayAccounts(
 			logo: vendor?.brand ?? "",
 			who: vendor ? a.name : "",
 			plan: a.plan,
-			at: a.seenAt ?? reading.readAt,
+			at: a.noReading ? undefined : (a.seenAt ?? reading.readAt),
+			lost: a.noReading
+				? { source: reading.source, error: reading.error }
+				: undefined,
 			disabled: expired(a),
 			stale,
 			// 这个供应商的用量全算它的，才拿账本对；反代常常几家混用，只有 codex-lb 说得准

@@ -96,6 +96,39 @@ it("几个账号的先后：用完的、谁先用完谁在前、其余按用量"
 	expect(byRisk(list, "m").map((a) => a.key)).toEqual(order);
 });
 
+it("只剩名字的账号排在最后：不能当成一点没用", () => {
+	const lost = account("只剩名字", [], {
+		stale: true,
+		lost: { source: "sub2api", error: { code: "full_access" } },
+	});
+	const list = [
+		lost,
+		account("没用过", [win("w", 0)]),
+		account("用了些", [win("w", 0.3)]),
+	];
+	const order = ["用了些", "没用过", "只剩名字"];
+	expect(byRisk(list).map((a) => a.key)).toEqual(order);
+	expect(byRisk(list, "m").map((a) => a.key)).toEqual(order);
+	expect(lost.nextReset).toBe(Infinity);
+	// 和读得到的在一起时不下结论，也不说成快用完
+	expect(readoutOf([lost, account("用完", [win("w", 1)])], "m")).toEqual({
+		kind: "accounts",
+		count: 2,
+		level: "ok",
+	});
+	expect(readoutOf([lost], "m")).toEqual({ kind: "unread", lost: lost.lost });
+	expect(
+		readoutOf([lost, account("失效", [], { disabled: true })], "m"),
+	).toEqual({
+		kind: "unread",
+		lost: lost.lost,
+	});
+	// 还有一个只是暂时没读到：不能把原因全算在密钥上
+	expect(
+		readoutOf([lost, account("暂时", [win("w", 0.3)], { stale: true })], "m"),
+	).toEqual({ kind: "unread" });
+});
+
 describe("底部写什么", () => {
 	it("没有管得到这个模型的账号就不写", () => {
 		expect(readoutOf([], "m")).toBeUndefined();

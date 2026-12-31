@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
 	act,
+	cleanup,
 	fireEvent,
 	render,
 	screen,
@@ -64,6 +65,31 @@ function accounts(...used: number[]) {
 			{ windowMs: 5 * HOUR, usedFraction, resetsAt: Date.now() + HOUR },
 		],
 	}));
+}
+
+/** 令牌或密钥不能用了：控制面只留下名字 */
+function lose(
+	code: "unauthorized" | "full_access" | "missing_permission",
+	source: "contract" | "sub2api" = "sub2api",
+) {
+	const q = server.relayQuotas.providers.find(
+		(p) => p.provider === "anthropic",
+	);
+	if (!q) throw new Error("mock 里没有 anthropic");
+	q.reading = {
+		source,
+		issues: [],
+		error: { code },
+		accounts: [
+			{
+				key: "claude:0",
+				name: "0@example.com",
+				vendor: "claude",
+				noReading: true,
+				windows: [],
+			},
+		],
+	};
 }
 
 let seq = 0;
@@ -367,4 +393,51 @@ it("读不到新数时写明并给出上次的数；登录失效时给重新登�
 		"href",
 		"/settings/provider-logins",
 	);
+});
+
+it("以前读到过、现在密钥不能用了：写「读不到」，点开写原因和「看设置」，没有任何数字", async () => {
+	for (const [code, source, why] of [
+		["unauthorized", "contract", "令牌不对"],
+		["unauthorized", "sub2api", "密钥不对"],
+		["full_access", "sub2api", "密钥权限太大"],
+		["missing_permission", "sub2api", "权限不够"],
+	] as const) {
+		lose(code, source);
+		mount();
+		const el = await screen.findByTestId("quota-readout");
+		expect(el).toHaveTextContent("额度 读不到");
+		expect(el).toHaveAccessibleName(`读不到额度，${why}，看全部`);
+		expect(screen.queryByTestId("quota-bar")).toBeNull();
+		fireEvent.click(el);
+		const reason = await screen.findByText(why);
+		const card = reason.closest("section") as HTMLElement;
+		expect(card).toHaveTextContent("Claude Code");
+		expect(card.textContent).not.toMatch(/\d+%|–|没用|重置/);
+		expect(screen.getByRole("link", { name: "看设置" })).toHaveAttribute(
+			"href",
+			"/settings/provider-logins?provider=custom&quota=anthropic",
+		);
+		cleanup();
+		client.clear();
+	}
+});
+
+it("密钥不能用时：管不到当前模型的、收成一行的、从来没读到过的都不出现", async () => {
+	lose("unauthorized");
+	model("anthropic", "gpt-6.3-astra");
+	mount();
+	await waitFor(() =>
+		expect(client.getQueryData(["relay-quotas"])).toBeDefined(),
+	);
+	expect(screen.queryByTestId("quota-readout")).toBeNull();
+	cleanup();
+	model("anthropic", "claude-sonnet-5");
+	mount(() => undefined);
+	expect(screen.queryByTestId("quota-line")).toBeNull();
+	cleanup();
+	mount();
+	await screen.findByTestId("quota-readout");
+	accounts();
+	await client.invalidateQueries({ queryKey: ["relay-quotas"] });
+	await waitFor(() => expect(screen.queryByTestId("quota-readout")).toBeNull());
 });

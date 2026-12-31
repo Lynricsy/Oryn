@@ -634,6 +634,53 @@ describe("StatsPage 额度", () => {
 		);
 	});
 
+	it("反代的密钥不能用了：留一张写原因的卡；入口卡不把它算成一个还有余量的账号", async () => {
+		override = (url) =>
+			logins([])(url) ??
+			(url.pathname === "/api/v1/relay-quotas"
+				? Response.json({
+						providers: [
+							{
+								provider: "relay",
+								host: "relay.example.com",
+								origin: "https://relay.example.com",
+								mode: "sub2api",
+								url: "https://relay.example.com",
+								hasToken: false,
+								checking: false,
+								bindings: {},
+								reading: {
+									source: "sub2api",
+									issues: [],
+									error: { code: "full_access" },
+									accounts: [
+										{
+											key: "claude:max-main",
+											name: "max-main",
+											vendor: "claude",
+											noReading: true,
+											windows: [],
+										},
+									],
+								},
+							},
+						],
+					})
+				: undefined);
+		mount("/stats/quota");
+		const card = await screen.findByTestId("quota-account");
+		expect(card).toHaveTextContent("Claude Code");
+		expect(card).toHaveTextContent("读不到");
+		expect(card).toHaveTextContent("密钥权限太大");
+		expect(card.textContent).not.toMatch(/\d%|没读到额度/);
+		expect(within(card).getByRole("link", { name: "看设置" })).toHaveAttribute(
+			"href",
+			"/settings/provider-logins?provider=custom&quota=relay",
+		);
+		const tile = document.querySelector('a[href^="/stats/quota"]');
+		expect(tile).toHaveTextContent("额度–读不到");
+	});
+
 	it("登录失效的写明要重新登录，给出入口", async () => {
 		override = logins([
 			{

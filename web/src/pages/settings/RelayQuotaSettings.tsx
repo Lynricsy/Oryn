@@ -37,6 +37,10 @@ import {
 	providerModels,
 	relayAccounts,
 } from "../../components/stats/quota/relay";
+import {
+	relayErrorName,
+	sub2apiOwn,
+} from "../../components/stats/quota/relay-error";
 import { viewQuota } from "../../components/stats/quota/useQuota";
 import { CopyButton } from "../../components/ui/CopyButton";
 import { Badge } from "../../components/ui/data";
@@ -80,9 +84,15 @@ export default function RelayQuotaSettings(): ReactNode {
 		setParams(p ? { provider: "custom", quota: p } : { provider: "custom" }, {
 			replace: true,
 		});
-	const open = q.data?.providers.find(
-		(p) => p.provider === params.get("quota"),
-	);
+	// 只剩名字的账号这里不列：原因已经写在旁边
+	const providers = q.data?.providers.map((p) => ({
+		...p,
+		reading: {
+			...p.reading,
+			accounts: p.reading.accounts.filter((a) => !a.noReading),
+		},
+	}));
+	const open = providers?.find((p) => p.provider === params.get("quota"));
 	return (
 		<Group
 			title={t("providerLogins.accounts")}
@@ -100,7 +110,7 @@ export default function RelayQuotaSettings(): ReactNode {
 			<LoadError query={q} />
 			<ErrorText error={refresh.error} />
 			{q.isPending && <Skeleton count={3} />}
-			{q.data?.providers.length === 0 && (
+			{providers?.length === 0 && (
 				<GroupPanel>
 					<p className="flex gap-2 text-muted text-sm">
 						{t("relayQuota.empty")}
@@ -113,9 +123,9 @@ export default function RelayQuotaSettings(): ReactNode {
 					</p>
 				</GroupPanel>
 			)}
-			{q.data && q.data.providers.length > 0 && (
+			{providers && providers.length > 0 && (
 				<GroupList>
-					{q.data.providers.map((p) => (
+					{providers.map((p) => (
 						<ProviderRow
 							key={p.provider}
 							q={p}
@@ -218,7 +228,7 @@ function ProviderRow({
 							{t("relayQuota.checking")}
 						</span>
 					) : q.reading.error && source !== "none" && source !== "off" ? (
-						<Badge tone="warn">{errorName(q.reading, t)}</Badge>
+						<Badge tone="warn">{relayErrorName(q.reading, t)}</Badge>
 					) : (
 						<Badge>{t(`relayQuota.source.${source}`)}</Badge>
 					)}
@@ -595,7 +605,7 @@ function Reading({
 			{e && !quiet && (
 				<Result>
 					<div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-muted text-xs">
-						<Badge tone="err">{errorName(reading, t)}</Badge>
+						<Badge tone="err">{relayErrorName(reading, t)}</Badge>
 						<span className="min-w-0 break-words">
 							{errorDetail(reading, host, t)}
 						</span>
@@ -660,13 +670,6 @@ function Reading({
 /** 只在读的那台机器上通的地址 */
 const LOOPBACK = /^(localhost|127\.[\d.]+|\[::1\])(:|$)/;
 
-/** sub2api 填的是管理密钥，同样的状态码要说另一句 */
-const SUB2API_OWN = ["unauthorized", "not_found", "no_key"] as const;
-const ownOf = (r: Pick<RelayQuotaReading, "source" | "error">) =>
-	r.source === "sub2api"
-		? SUB2API_OWN.find((c) => c === r.error?.code)
-		: undefined;
-
 /** 存的时候服务端确认密钥没通过：错误码是 `relay_` 加读数里的码 */
 function refusal(e: unknown): RelayQuotaReading | undefined {
 	if (!(e instanceof ApiError && e.code.startsWith("relay_"))) return undefined;
@@ -676,17 +679,8 @@ function refusal(e: unknown): RelayQuotaReading | undefined {
 	return { source: "sub2api", accounts: [], issues: [], error: { code } };
 }
 
-function errorName(
-	r: Pick<RelayQuotaReading, "source" | "error">,
-	t: TFunction,
-): string {
-	const own = ownOf(r);
-	if (own) return t(`relayQuota.sub2api.error.${own}`);
-	return r.error ? t(`relayQuota.error.${r.error.code}`) : "";
-}
-
 function errorDetail(r: RelayQuotaReading, host: string, t: TFunction): string {
-	const own = ownOf(r);
+	const own = sub2apiOwn(r);
 	if (own) return t(`relayQuota.sub2api.errorDetail.${own}`);
 	const e = r.error;
 	if (!e) return "";
@@ -712,6 +706,8 @@ function errorDetail(r: RelayQuotaReading, host: string, t: TFunction): string {
 		case "full_access":
 		case "missing_permission":
 		case "no_accounts":
+		case "unconfirmed":
+		case "compliance":
 			return t(`relayQuota.errorDetail.${e.code}`);
 		default:
 			return e.status
