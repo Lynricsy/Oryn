@@ -173,32 +173,42 @@ describe("WaitingCard", () => {
 		},
 	);
 
-	it("通知里的确认：标高风险、写明没显示全并能打开对话，批准按钮照样在", () => {
-		mount(
-			<WaitingCard
-				item={w({
-					kind: "worker",
-					threadId: "T-9",
-					notificationId: "ntf_1",
-					quickAnswer: {
-						question: "改配置 config.yml？",
-						high: true,
-						partial: true,
-						options: [
-							{ i: 0, label: "Yes", role: "yes" },
-							{ i: 1, label: "No", role: "no" },
-						],
-					},
-				})}
-				now={NOW}
-			/>,
-		);
-		expect(screen.getByText("高风险")).toBeVisible();
-		expect(
-			screen.getByRole("link", { name: "打开对话看全文" }),
-		).toHaveAttribute("href", "/t/T-9");
-		expect(screen.getByRole("button", { name: "是" })).toBeEnabled();
-	});
+	it.each([
+		["对话里有全文，能打开去看", undefined, "/t/T-9"],
+		["对话里也没有，不指过去", true, undefined],
+	])(
+		"通知里的确认：标高风险、写明没显示全，批准按钮照样在；%s",
+		(_, fullTextUnavailable, href) => {
+			mount(
+				<WaitingCard
+					item={w({
+						kind: "worker",
+						threadId: "T-9",
+						notificationId: "ntf_1",
+						quickAnswer: {
+							question: "改配置 config.yml？",
+							high: true,
+							partial: true,
+							fullTextUnavailable,
+							options: [
+								{ i: 0, label: "Yes", role: "yes" },
+								{ i: 1, label: "No", role: "no" },
+							],
+						},
+					})}
+					now={NOW}
+				/>,
+			);
+			expect(screen.getByText("高风险")).toBeVisible();
+			expect(screen.getByText(/内容不完整/)).toBeVisible();
+			expect(
+				screen
+					.queryByRole("link", { name: "打开对话看全文" })
+					?.getAttribute("href"),
+			).toBe(href);
+			expect(screen.getByRole("button", { name: "是" })).toBeEnabled();
+		},
+	);
 
 	it("通知里的工具审批：按审批卡排，点一次就把那条通知的「Approve」交回去", async () => {
 		const sent: unknown[] = [];
