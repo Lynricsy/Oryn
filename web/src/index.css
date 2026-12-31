@@ -3322,9 +3322,19 @@ main.pt-safe[data-safe-bleed] {
 	position: relative;
 	z-index: 2;
 }
-/* 滚下去才垫底，和托盘看上去同一个颜色，底下的内容不透上来；没滚时和平常一样 */
+/*
+ * 滚下去时标题栏要垫底，底下的内容才不透上来。磨砂透出的颜色随底下的对话变，补一块实色总会看出边，
+ * 所以整块托盘这时都换成同一个实色；圆角由滚动区裁，标题栏一直铺到边。没滚时和平常一样
+ */
+.glass-dock[data-cramped][data-scrolled]:not([data-flat])::before {
+	background: var(--dock-solid);
+	-webkit-backdrop-filter: none;
+	backdrop-filter: none;
+}
+.glass-dock[data-cramped][data-scrolled]:not([data-flat]) > .dock-body {
+	border-radius: calc(var(--radius-xl) - 1px);
+}
 .glass-dock[data-cramped][data-scrolled]:not([data-flat]) [data-card-head] {
-	border-radius: calc(var(--radius-xl) - 1px) calc(var(--radius-xl) - 1px) 0 0;
 	background: var(--dock-solid);
 }
 .glass-dock[data-cramped][data-scrolled]:not([data-flat])

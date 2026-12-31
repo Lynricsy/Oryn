@@ -710,6 +710,14 @@ for (const [who, thread] of [
 			});
 			// 底下的选项不能从标题栏透上来
 			const head = card.locator("[data-card-head]");
+			// 标题栏和卡片其余部分是同一张纸
+			const paper = await tray.evaluate((el) => {
+				const face = getComputedStyle(el, "::before");
+				return `${face.backgroundColor} ${face.backdropFilter || "none"}`;
+			});
+			expect(paper).toBe(
+				`${await head.evaluate((el) => getComputedStyle(el).backgroundColor)} none`,
+			);
 			// 贴住的标题栏垫在鼠标底下时，接着拨照样滚选项
 			const list = card.locator("[data-card-scroll]");
 			await list.evaluate((el) => {
@@ -847,6 +855,46 @@ test("审批的按钮排成几行、草稿又长：整块滚时标题栏一行�
 	await expect.poll(padded).toBe(true);
 	await page.setViewportSize({ width: 853, height: 333 });
 	await expect.poll(padded).toBe(false);
+});
+
+/** 整块滚下去着：标题栏贴在上沿就有底；没滚就没有 */
+const headBacked = (tray: Locator) =>
+	tray.evaluate((el) => {
+		const body = el.querySelector(":scope > .dock-body");
+		const head = el.querySelector("[data-card-head]");
+		if (!body || !head) return "没有卡片";
+		const clear = getComputedStyle(head).backgroundColor === "rgba(0, 0, 0, 0)";
+		return `${body.scrollTop > 0 ? "滚着" : "没滚"}，${clear ? "没底" : "有底"}`;
+	});
+
+test("几张卡整块滚下去着，答掉一张：留下的标题栏照样有底", async ({
+	page,
+	isMobile,
+}) => {
+	test.skip(isMobile, "视口由用例自己定；手机 WebKit 不支持模拟滚轮");
+	await page.setViewportSize({ width: 853, height: 333 });
+	const thread = id("b011");
+	await seed(page, thread, owned(thread, SIX));
+	await page.goto(`/t/${thread}`);
+	const tray = page.getByTestId("dock-tray");
+	await expect(tray.getByRole("dialog")).toHaveCount(2);
+	// 草稿撑着，答掉一张后还得整块滚
+	await page
+		.getByRole("textbox", { name: "消息" })
+		.fill(LINES.slice(0, 12).join("\n"));
+	await expect(tray).toHaveAttribute("data-cramped", "");
+	await tray.locator("> .dock-body").evaluate((el) => {
+		el.scrollTop = 60;
+	});
+	await expect.poll(() => headBacked(tray)).toBe("滚着，有底");
+	await tray
+		.getByRole("dialog")
+		.filter({ hasText: "第 6 项：" })
+		.getByRole("button", { name: "不用答了" })
+		.evaluate((el) => (el as HTMLElement).click());
+	await expect(tray.getByRole("dialog")).toHaveCount(1);
+	await page.waitForTimeout(300);
+	expect(await headBacked(tray)).toBe("滚着，有底");
 });
 
 /** 卡片上面露出的对话有多高 */
