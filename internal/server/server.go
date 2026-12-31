@@ -1269,7 +1269,6 @@ func (s *Server) providerHandler(key string) http.Handler {
 	return s.ProviderLogins.Handler(key)
 }
 
-// githubModels 把中央模型目录适配为 github.ModelCatalog（github 不导入 modelcat）：取缓存中的目录（不强制刷新）。
 // quotaSources 接上订阅额度的几个来源；没配置的不接。
 func (s *Server) quotaSources() quota.Config {
 	cfg := quota.Config{Relay: s.RelayQuotas.One}
@@ -1300,6 +1299,7 @@ func (s *Server) quotaSources() quota.Config {
 	return cfg
 }
 
+// githubModels 把中央模型目录适配为 github.ModelCatalog（github 不导入 modelcat）：取缓存中的目录（不强制刷新）。
 type githubModels struct{ c *modelcat.Catalog }
 
 func (m githubModels) Models(ctx context.Context) ([]apigen.ModelRef, error) {

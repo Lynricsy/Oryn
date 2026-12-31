@@ -67,18 +67,23 @@ func (s *Service) Catalog(ctx context.Context) Catalog {
 
 // rereader 让几处同时要重读时只读一次。
 type rereader struct {
-	mu sync.Mutex
-	at time.Time
+	mu        sync.Mutex
+	since, at time.Time // 上次重读的开始与结束
+	err       error     // 上次重读的结果
 }
 
-// do 离上次够久时以 refresh = true 调用 read，否则以 false 调用。
-func (r *rereader) do(ctx context.Context, now func() time.Time, read func(refresh bool) error) error {
+// do 离上次够久时以 refresh = true 调用 read，否则以 false 调用并沿用上次重读的结果：刚才没读到，旧数就仍不能当成新的。
+// since 是手上的数对应的那次重读从何时开始，比它还旧的读数是没重读到的。
+func (r *rereader) do(ctx context.Context, now func() time.Time, read func(refresh bool, since time.Time) error) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	refresh := now().Sub(r.at) >= rereadEvery
-	err := read(refresh)
-	if refresh && ctx.Err() == nil {
-		r.at = now()
+	start := now()
+	if start.Sub(r.at) < rereadEvery {
+		return cmp.Or(read(false, r.since), r.err)
+	}
+	err := read(true, start)
+	if ctx.Err() == nil {
+		r.since, r.at, r.err = start, now(), err
 	}
 	return err
 }
@@ -141,7 +146,7 @@ func (s *Service) read(ctx context.Context, provider string, refresh bool) ([]ac
 	var out []account
 	switch {
 	case provider == antigravity && s.cfg.Antigravity != nil:
-		read := func(refresh bool) error {
+		read := func(refresh bool, _ time.Time) error {
 			st, err := s.cfg.Antigravity(ctx, refresh)
 			out = fromAntigravity(st)
 			return err
@@ -150,19 +155,19 @@ func (s *Service) read(ctx context.Context, provider string, refresh bool) ([]ac
 			err := s.agy.do(ctx, s.cfg.Now, read)
 			return out, err
 		}
-		err := read(false)
+		err := read(false, time.Time{})
 		return out, err
 	case s.cfg.Logins != nil:
-		read := func(refresh bool) error {
+		read := func(refresh bool, since time.Time) error {
 			list, err := s.cfg.Logins(ctx, refresh)
-			out = fromLogins(list, provider, s.cfg.Now())
+			out = fromLogins(list, provider, s.cfg.Now(), since)
 			return err
 		}
 		if refresh {
 			err := s.logins.do(ctx, s.cfg.Now, read)
 			return out, err
 		}
-		err := read(false)
+		err := read(false, time.Time{})
 		return out, err
 	}
 	return nil, nil
@@ -188,7 +193,8 @@ func fromRelay(q apigen.RelayQuota, c Catalog) (out []account) {
 
 func always(string) (bool, bool) { return true, true }
 
-func fromLogins(list apigen.ProviderLoginList, provider string, now time.Time) (out []account) {
+// fromLogins 换成判断用的账号；since 是上次重读开始的时刻，没重读过为零。
+func fromLogins(list apigen.ProviderLoginList, provider string, now, since time.Time) (out []account) {
 	for _, p := range list.Providers {
 		if p.Provider != provider {
 			continue
@@ -210,6 +216,10 @@ func fromLogins(list apigen.ProviderLoginList, provider string, now time.Time) (
 					full := st == "exhausted" || known && used >= 1 && st != "ok" && st != "warning"
 					acc.windows = append(acc.windows, window{label: l.Label, scope: val(l.Scope), spanMs: val(l.WindowMs),
 						resetsAt: val(l.ResetsAt), known: known || full, out: full})
+					// Core 读不到某个账号时照样给上次的报告。没有重置时间的用完只能靠重读知道恢复没有，没重读到就不算数
+					if full && l.ResetsAt == nil && a.Quota.FetchedAt < since.UnixMilli() {
+						acc.stale = true
+					}
 				}
 			}
 			out = append(out, acc)

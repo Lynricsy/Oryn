@@ -265,10 +265,40 @@ func TestStatusNoResetTime(t *testing.T) {
 		assert.Equal(t, apigen.QuotaUnknown, got.State)
 		assert.Equal(t, clock.Add(askAgain).UnixMilli(), *got.CheckAt)
 
+		// 一分钟内不再读，但刚才那次没读到：不能拿旧数说用完，调用方会以为等不来而停住
+		clock = clock.Add(10 * time.Second)
+		got = ask()
+		assert.Equal(t, apigen.QuotaUnknown, got.State)
+		require.NotNil(t, got.CheckAt)
+		assert.Equal(t, clock.Add(askAgain).UnixMilli(), *got.CheckAt)
+		assert.Equal(t, 2, refreshes)
+
 		clock, fail, used = clock.Add(askAgain), nil, 0.1
 		assert.Equal(t, apigen.QuotaAvailable, ask().State)
 		assert.Equal(t, 3, refreshes)
 	}
+}
+
+// 重读整体成功、只有这个账号没读到时，Core 给的还是上次的报告：不能当成又确认了一次用完。
+func TestStatusAccountNotReread(t *testing.T) {
+	clock, fetched := now.Add(5*time.Minute), now
+	s := New(Config{Now: func() time.Time { return clock }, Logins: func(context.Context, bool) (apigen.ProviderLoginList, error) {
+		a := login(0, lim("5h", "", 1, nil))
+		a.Quota.FetchedAt = fetched.UnixMilli()
+		return apigen.ProviderLoginList{Providers: []apigen.ProviderLoginStatus{{Provider: "anthropic", Accounts: []apigen.ProviderLoginAccount{a}}}}, nil
+	}})
+	for _, later := range []time.Duration{0, 10 * time.Second} {
+		clock = clock.Add(later)
+		got, err := s.Status(context.Background(), "anthropic", "claude-opus-5")
+		require.NoError(t, err)
+		assert.Equal(t, apigen.QuotaUnknown, got.State, later)
+		assert.NotNil(t, got.CheckAt, later)
+	}
+	clock = clock.Add(askAgain)
+	fetched = clock // 这次读到了，确实还是用完
+	got, err := s.Status(context.Background(), "anthropic", "claude-opus-5")
+	require.NoError(t, err)
+	assert.Equal(t, apigen.QuotaExhausted, got.State)
 }
 
 func TestStatusRelay(t *testing.T) {
