@@ -1,9 +1,9 @@
 import { STAGE } from "../format";
 import type { LayeredPack, LayerPart, Point } from "./format";
-import { type ArmArt, ease } from "./motion";
+import { ease } from "./motion";
 import type { Warp } from "./scene";
 
-/** 桌面手与另一张画共用的掌心位置。只在换姿势时根据锚点计算一次。 */
+/** 桌面手与另一张画共用的掌心位置。角色初始化时确定，起手和收手共用。 */
 export interface Handoff {
 	at: Point;
 	dir: number;
@@ -15,10 +15,8 @@ export interface Handoff {
 export function handoff(
 	{ parts }: LayeredPack,
 	side: "L" | "R",
-	from: ArmArt,
-	to: ArmArt,
+	pose: Handoff["pose"],
 ): Handoff | undefined {
-	const pose = from === "rest" ? to : to === "rest" ? from : null;
 	const arm = parts[`arm${side}:rest`];
 	const box = parts[`hand${side}:free`]?.box;
 	if (!arm?.pivot || !arm.tip || !box) return;
@@ -53,9 +51,12 @@ export function handoff(
 		return { at: [x, y], dir, draped, pose, palm };
 	}
 	const wave = parts[`arm${side}:wave`];
-	if (pose !== "wave" || !wave?.front || !wave.tip || !wave.pivot) return;
+	if (!wave?.front || !wave.tip || !wave.pivot) return;
 	const [x, y] = arm.pivot;
 	const draped = hangs(arm);
+	// 举手图也垂到桌沿时，整幅图包含肩褶和下摆。沿用原本绕肩的路线
+	// 和时序，不把它当作独立前臂拉到桌面交接。捧杯合图不受此限制。
+	if (draped && wave.box[1] + wave.box[3] >= STAGE.table) return;
 	const at: Point = draped
 		? [x + dir * 18, low]
 		: [x + dir * 25, (y + wave.pivot[1]) / 2 - 4];

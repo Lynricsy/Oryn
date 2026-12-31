@@ -121,6 +121,10 @@ export class Puppet {
 	private readonly hem: number;
 	/** 托腮的手够得到脸；个子矮、脸圆的够不到。 */
 	private readonly chin: boolean;
+	private readonly passes: Record<
+		Side,
+		Record<Handoff["pose"], Handoff | undefined>
+	>;
 	private readonly springs: Record<keyof Numbers, Spring>;
 	/** 会弯的部件：根部和尖端各一根弹簧，值是转了多少度。 */
 	readonly sway: ReadonlyMap<string, readonly [root: Spring, tip: Spring]>;
@@ -140,6 +144,11 @@ export class Puppet {
 		this.pack = pack;
 		this.seed = seed;
 		this.lips = pack.mouth && new Lips(pack.mouth);
+		const passes = (side: Side) => ({
+			wave: handoff(pack, side, "wave"),
+			hold: handoff(pack, side, "hold"),
+		});
+		this.passes = { L: passes("L"), R: passes("R") };
 		const [, top, , height] = pack.parts.body?.box ?? [0, 0, 0, 0];
 		this.hem = Math.max(0, top + height - STAGE.table - 1);
 		const [hand, mouth] = [pack.parts["armR:think"]?.tip, pack.rig.mouth];
@@ -286,9 +295,12 @@ export class Puppet {
 				const reverse = canReverse && arm.pass && arm.was === to[side];
 				arm.was = arm.now;
 				arm.now = to[side];
-				arm.pass = together
-					? handoff(this.pack, side, arm.was, arm.now)
-					: undefined;
+				const other =
+					arm.was === "rest" ? arm.now : arm.now === "rest" ? arm.was : null;
+				arm.pass =
+					together && (other === "wave" || other === "hold")
+						? this.passes[side][other]
+						: undefined;
 				arm.k = reverse ? 1 - arm.k : 0;
 			}
 			if (arm.k < 1) {

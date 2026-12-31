@@ -336,6 +336,89 @@ describe("桌面与抬手的交接", () => {
 		},
 	);
 
+	const shoulder: Point = [195, 160];
+	const fullSleeves = pack({
+		...actor.parts,
+		"armR:wave": {
+			...at(185, 102, 60, 104),
+			front: true,
+			pivot: shoulder,
+			tip: [222, 104],
+			angle: -45,
+		},
+		"armL:wave": {
+			...at(95, 102, 60, 104),
+			front: true,
+			pivot: [145, 160],
+			tip: [118, 104],
+			angle: 225,
+		},
+	});
+	const shortSleeves = pack({
+		...actor.parts,
+		"armL:rest": arm(130, at(110, 150, 40, 58)),
+		"armR:rest": arm(210, at(190, 150, 40, 58)),
+	});
+
+	it.each([
+		["两张图都是垂袖", fullSleeves, false],
+		["只有平放图有延展", actor, true],
+		["露前臂", shortSleeves, true],
+	] as const)(
+		"%s：单侧挥手往返沿同一路线，另一手留在桌上",
+		(_, model, outer) => {
+			const p = new Puppet(model, 1);
+			for (const action of ["wait", "idle"] as const) {
+				p.go(action);
+				for (let i = 0; i < 12; i++) {
+					p.run(1000 / 30);
+					const { L, R } = p.arms;
+					expect(L.now).toBe("rest");
+					expect(sceneOf(p).has("handL:free")).toBe(true);
+					if (R.k < 1) expect(R.pass?.pose).toBe(outer ? "wave" : undefined);
+					// 第 7 帧原路线已到位，外侧路线仍在移动。
+					if (i === 6) expect(R.k < 1).toBe(outer);
+				}
+				expect(sceneOf(p).has("armR:wave")).toBe(action === "wait");
+			}
+		},
+	);
+
+	// 同一夹具在 main 上以 30 fps 量得的上界。用身体变换后的肩点作参照，
+	// 排除跳跃和呼吸；横跨肩褶的两端高度差能抓住垂直剪切。
+	it.each([
+		["wait", 40.081263, 7.855537],
+		["stretch", 35.88231, 7.180267],
+		["done", 43.375512, 7.848326],
+	] as const)("%s 整片垂袖交接时不把肩褶拉到腰带", (action, offset, rise) => {
+		const p = new Puppet(fullSleeves, 1);
+		p.go(action);
+		let maxOffset = 0;
+		let maxRise = 0;
+		const phases = new Set<string>();
+		for (let i = 0; i < 186; i++) {
+			if (i === 170) p.go("idle");
+			p.run(1000 / 30);
+			if (p.arms.R.k === 1) continue;
+			let origin: Point | undefined;
+			paintScene(p, (id, warp) => {
+				if (id === "body") origin = warp(...shoulder);
+				if (id !== "armR:wave" || !origin) return;
+				phases.add(p.arms.R.now);
+				const [x, y] = warp(...shoulder);
+				const [, edge] = warp(shoulder[0] + 16, shoulder[1]);
+				maxOffset = Math.max(
+					maxOffset,
+					Math.hypot(x - origin[0], y - origin[1]),
+				);
+				maxRise = Math.max(maxRise, Math.abs(edge - y));
+			});
+		}
+		expect(phases).toEqual(new Set(["wave", "rest"]));
+		expect(maxOffset).toBeLessThanOrEqual(offset);
+		expect(maxRise).toBeLessThanOrEqual(rise);
+	});
+
 	it("单手挥动与双手捧杯互相打断，不漏手或多画一只手", () => {
 		const p = new Puppet(actor, 1);
 		for (const action of ["wait", "sip", "wait", "idle", "sip"] as const) {
