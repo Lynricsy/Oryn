@@ -96,8 +96,9 @@ func (r *rereader) do(ctx context.Context, now func() time.Time, read func(refre
 //   - 重置时间过了却没有新读数、没读到又不知道几点重置、对不上是哪份额度：都是 unknown。既不当作用完，也不当作恢复了。
 //
 // 「到点接着做」这样用：exhausted 且有 ResumeAt 时等到那时再问一次；available 才接着做；仍是 exhausted 就等新的
-// ResumeAt；unknown 等到 CheckAt 再问。没有 CheckAt 就是等不来的：供应商没给重置时间，或者登录都失效了
-// （Reason 是 signed_out，要让主人去重新登录）。这时停下，不要把空的时间当成「现在」。不要在 CheckAt 之前反复问，也不要跳过这一问直接重试。
+// ResumeAt；unknown 等到 CheckAt 再问。没有 CheckAt 就是等不来的：供应商没给重置时间，或者 Reason 写着要主人做什么
+// （signed_out 重新登录，unreadable 去设置里换令牌或密钥）。这时停下，不要把空的时间当成「现在」。不要在 CheckAt 之前反复问，
+// 也不要跳过这一问直接重试。已经定好恢复时间的照原来的时间来，见 docs/relay-quota.md。
 func (s *Service) Status(ctx context.Context, provider, model string) (apigen.QuotaStatus, error) {
 	accounts, err := s.read(ctx, provider, false)
 	if err != nil {
@@ -124,6 +125,7 @@ func (s *Service) Status(ctx context.Context, provider, model string) (apigen.Qu
 type account struct {
 	disabled bool // 登录失效，用不了，不算数
 	stale    bool // 没读到新数，手上是上次的
+	lost     bool // 令牌或密钥不能用了，只知道有这个账号；主人不换就一直读不到
 	// serves 报告它管不管这个模型；说不准时 known 为假
 	serves  func(model string) (yes, known bool)
 	windows []window
@@ -180,6 +182,7 @@ func fromRelay(q apigen.RelayQuota, c Catalog, now time.Time) (out []account) {
 		acc := account{
 			disabled: val(a.Error) == apigen.RelayQuotaLoginExpired,
 			stale:    q.Reading.Error != nil || a.Error != nil,
+			lost:     val(a.NoReading) && q.Reading.Error != nil && LostAccess(q.Reading.Error.Code),
 			serves:   func(model string) (bool, bool) { return bound(binding, model), binding != nil },
 		}
 		for _, w := range a.Windows {
@@ -251,6 +254,15 @@ func fromAntigravity(st agyapi.Status) []account {
 	return []account{acc}
 }
 
+// LostAccess 报告是不是令牌或密钥不能用了：不会自己好，要主人去换。以前读到的数不再说明什么。
+func LostAccess(code apigen.RelayQuotaErrorCode) bool {
+	switch code {
+	case apigen.RelayErrUnauthorized, apigen.RelayErrFullAccess, apigen.RelayErrMissingPermission:
+		return true
+	}
+	return false
+}
+
 // Stale 报告这个时刻的读数是不是已经读不到新的了。
 func Stale(fetchedAt int64, now time.Time) bool {
 	return now.UnixMilli()-fetchedAt > StaleAfter.Milliseconds()
@@ -278,7 +290,7 @@ func unknown(now time.Time) apigen.QuotaStatus {
 // judge 是规则本身，见 Status。settled 表示用完了，而且每个账号几点重置都知道：不用重读。
 func judge(accounts []account, model string, now time.Time) (out apigen.QuotaStatus, settled bool) {
 	var spent []window
-	unsure, available, dead := false, false, 0
+	unsure, available, lost, dead := false, false, false, 0
 	for _, a := range accounts {
 		yes, known := a.serves(model)
 		if known && !yes {
@@ -288,6 +300,10 @@ func judge(accounts []account, model string, now time.Time) (out apigen.QuotaSta
 			if known {
 				dead++
 			}
+			continue
+		}
+		if a.lost && known {
+			lost = true
 			continue
 		}
 		state, w := apigen.QuotaUnknown, window{}
@@ -311,6 +327,8 @@ func judge(accounts []account, model string, now time.Time) (out apigen.QuotaSta
 	switch {
 	case available:
 		return apigen.QuotaStatus{State: apigen.QuotaAvailable}, false
+	case !unsure && len(spent) == 0 && lost:
+		return apigen.QuotaStatus{State: apigen.QuotaUnknown, Reason: new(apigen.QuotaUnreadable)}, false
 	case !unsure && len(spent) == 0 && dead > 0:
 		return apigen.QuotaStatus{State: apigen.QuotaUnknown, Reason: new(apigen.QuotaSignedOut)}, false
 	case unsure || len(spent) == 0:

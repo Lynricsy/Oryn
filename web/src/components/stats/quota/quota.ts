@@ -2,8 +2,10 @@
  * 订阅额度的归一与推算。各家报告里的「已用」是读取那一刻的数，所以推算以读取时刻为准：
  * 从窗口开始到读取时的平均速度，用到 100% 的时刻早于重置就是「会提前用完」。说不准的情况单独给出，不编日期。
  */
+
 import type { AntigravityStatus } from "../../../api/antigravity-queries";
 import type { Schemas } from "../../../api/client";
+import type { RelayFailure } from "./relay-error";
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -50,6 +52,8 @@ export interface QuotaAccount {
 	settings: string;
 	/** 没读到新数，windows 是上次的：照样显示，但不再推算 */
 	stale?: boolean;
+	/** 令牌或密钥不能用了，只剩名字，windows 是空的：写原因，不能当成没用过 */
+	lost?: RelayFailure;
 	/** 从反代读到的：models.yml 里的供应商，和这份额度给它的哪些模型用 */
 	relay?: { provider: string; models: string[] };
 }

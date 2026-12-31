@@ -2,6 +2,7 @@
  * 输入框底部那一行写哪份额度：几个窗口里写哪一个、说不准时怎么说。哪份额度管哪个模型由控制面判断。
  */
 import { covers, type Level, levelOf } from "./quota";
+import type { RelayFailure } from "./relay-error";
 import type { QuotaRow, QuotaView } from "./useQuota";
 
 /** 平时换窗口要多用这么多才换，免得两个差不多的来回跳 */
@@ -43,8 +44,8 @@ export type Readout =
 	| { kind: "window"; account: QuotaView; window: QuotaRow; level: Level }
 	/** 有账号，但不知道在用哪个：不给百分比；`level` 只在每个账号都成立时才不是 ok */
 	| { kind: "accounts"; count: number; level: Level }
-	/** 没读到新数；`at` 是上次读到的时刻 */
-	| { kind: "unread"; at?: number }
+	/** 没读到新数；`at` 是上次读到的时刻，`lost` 是令牌或密钥不能用了的原因 */
+	| { kind: "unread"; at?: number; lost?: RelayFailure }
 	/** 登录都失效了，要重新登录 */
 	| { kind: "expired" };
 
@@ -72,6 +73,9 @@ export function readoutOf(
 ): Readout | undefined {
 	if (accounts.length === 0) return undefined;
 	if (accounts.every((a) => a.disabled)) return { kind: "expired" };
+	// 还有一个只是暂时没读到时，不能都说成密钥的事
+	if (accounts.every((a) => a.lost || a.disabled))
+		return { kind: "unread", lost: accounts.find((a) => a.lost)?.lost };
 	const levels = accounts.map((a) => accountLevel(a, model));
 	const at =
 		accounts.length === 1 ? 0 : accounts.findIndex((a) => a.key === lastKey);

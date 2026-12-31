@@ -11,6 +11,7 @@ import { lastCredential } from "../../../state/transcript";
 import { amountText, quotaPercent, statusText } from "./AccountCard";
 import { barTitle, LEVEL_BAR, type Level } from "./quota";
 import { type Readout, readoutOf } from "./readout";
+import { relayErrorName } from "./relay-error";
 import { type QuotaView, useQuota } from "./useQuota";
 
 export const INK: Record<Level, string> = {
@@ -76,7 +77,9 @@ export function useModelQuota(threadId?: string): ModelQuota {
 					: !shadowed && a.provider === provider,
 			);
 			// 有一个读得到，其余没读到的也要算上：下一条可能就是它。从来没读到过的不写
-			const accounts = found.some((a) => a.windows.length > 0 || a.disabled)
+			const accounts = found.some(
+				(a) => a.windows.length > 0 || a.disabled || a.lost,
+			)
 				? found
 				: [];
 			const last =
@@ -110,6 +113,8 @@ export function readoutLabel(
 	t: TFunction,
 ): string[] {
 	if (r.kind === "expired") return [t("quotaBar.said.expired")];
+	if (r.kind === "unread" && r.lost)
+		return [t("quotaBar.said.lost"), relayErrorName(r.lost, t)];
 	if (r.kind === "unread")
 		return [
 			t("quotaBar.said.unread"),

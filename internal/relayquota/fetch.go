@@ -22,6 +22,8 @@ import (
 const (
 	fetchTimeout = 10 * time.Second
 	maxBody      = 256 << 10
+	// maxRefusal 是 4xx 的说明最多读多少。
+	maxRefusal = 16 << 10
 	// maxRetryAfter 是照着对方的 Retry-After 最多等多久。
 	maxRetryAfter = 24 * time.Hour
 )
@@ -106,6 +108,11 @@ func fetch(ctx context.Context, raw string, c credential) (answer, *apigen.Relay
 	}
 	defer resp.Body.Close()
 	out := answer{wait: retryAfter(resp.Header.Get("Retry-After"))}
+	if resp.StatusCode/100 == 4 {
+		// sub2api 的拒绝要看是谁说的；读不出来就当没有
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, maxRefusal))
+		_ = json.Unmarshal(b, &out.body)
+	}
 	switch c := resp.StatusCode; {
 	case c/100 == 2:
 	case c/100 == 3:

@@ -26,6 +26,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/agentcfg"
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/egress"
+	"github.com/Lynricsy/Oryn/internal/quota"
 	"github.com/Lynricsy/Oryn/internal/secrets"
 	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
@@ -372,7 +373,7 @@ func (s *Service) read(ctx context.Context, p provider) (edited bool, err error)
 		}
 	}
 	known := apigen.RelayQuotaSource("")
-	if got := readingOf(r); r.Probed == p.stamp && got.Source != apigen.RelayQuotaNone && got.Source != apigen.RelayQuotaHeaders && (got.Error == nil || keepOld(got.Error.Code)) {
+	if got := readingOf(r); r.Probed == p.stamp && got.Source != apigen.RelayQuotaNone && got.Source != apigen.RelayQuotaHeaders && (got.Error == nil || keepOld(got.Error.Code) || quota.LostAccess(got.Error.Code)) {
 		known = got.Source
 	}
 	got, wait := s.ask(ctx, p, modeOf(r), r.Url, token, known)
@@ -410,7 +411,10 @@ func (s *Service) read(ctx context.Context, p provider) (edited bool, err error)
 		}
 	}
 	old := readingOf(cur)
-	if got.Error != nil && len(old.Accounts) > 0 && (cur.Probed == p.stamp || cur.Probed == "") && keepOld(got.Error.Code) {
+	same := cur.Probed == p.stamp || cur.Probed == ""
+	if got.Error != nil && same && quota.LostAccess(got.Error.Code) {
+		got.Accounts = namesOf(old.Accounts)
+	} else if got.Error != nil && len(old.Accounts) > 0 && same && keepOld(got.Error.Code) {
 		// 留着上次的数和时刻，只记下这次没读到
 		old.Error = got.Error
 		got = old
@@ -465,6 +469,15 @@ func keepAccounts(list, old []apigen.RelayQuotaAccount) {
 			a.Windows, a.SeenAt = last[0].Windows, last[0].SeenAt
 		}
 	}
+}
+
+// namesOf 只留厂家、账号名和键：界面要说得出是哪份额度读不到，用量一个都不留。
+func namesOf(list []apigen.RelayQuotaAccount) []apigen.RelayQuotaAccount {
+	out := make([]apigen.RelayQuotaAccount, len(list))
+	for i, a := range list {
+		out[i] = apigen.RelayQuotaAccount{Key: a.Key, Name: a.Name, Vendor: a.Vendor, NoReading: new(true), Windows: []apigen.RelayQuotaWindow{}}
+	}
+	return out
 }
 
 // keepOld：暂时没读到才留着上次的数；接口没了、令牌不对时上次的数不再说明什么。

@@ -6076,13 +6076,16 @@ func (e QuotaState) Valid() bool {
 
 // Defines values for QuotaUnknownReason.
 const (
-	QuotaSignedOut QuotaUnknownReason = "signed_out"
+	QuotaSignedOut  QuotaUnknownReason = "signed_out"
+	QuotaUnreadable QuotaUnknownReason = "unreadable"
 )
 
 // Valid indicates whether the value is a known member of the QuotaUnknownReason enum.
 func (e QuotaUnknownReason) Valid() bool {
 	switch e {
 	case QuotaSignedOut:
+		return true
+	case QuotaUnreadable:
 		return true
 	default:
 		return false
@@ -6162,6 +6165,7 @@ func (e RelayQuotaAccountError) Valid() bool {
 const (
 	RelayErrBlockedAddress    RelayQuotaErrorCode = "blocked_address"
 	RelayErrBusy              RelayQuotaErrorCode = "busy"
+	RelayErrCompliance        RelayQuotaErrorCode = "compliance"
 	RelayErrFullAccess        RelayQuotaErrorCode = "full_access"
 	RelayErrIncomplete        RelayQuotaErrorCode = "incomplete"
 	RelayErrInsecureURL       RelayQuotaErrorCode = "insecure_url"
@@ -6177,6 +6181,7 @@ const (
 	RelayErrTimeout           RelayQuotaErrorCode = "timeout"
 	RelayErrTooLarge          RelayQuotaErrorCode = "too_large"
 	RelayErrUnauthorized      RelayQuotaErrorCode = "unauthorized"
+	RelayErrUnconfirmed       RelayQuotaErrorCode = "unconfirmed"
 	RelayErrUnknownHost       RelayQuotaErrorCode = "unknown_host"
 	RelayErrUnreachable       RelayQuotaErrorCode = "unreachable"
 )
@@ -6187,6 +6192,8 @@ func (e RelayQuotaErrorCode) Valid() bool {
 	case RelayErrBlockedAddress:
 		return true
 	case RelayErrBusy:
+		return true
+	case RelayErrCompliance:
 		return true
 	case RelayErrFullAccess:
 		return true
@@ -6217,6 +6224,8 @@ func (e RelayQuotaErrorCode) Valid() bool {
 	case RelayErrTooLarge:
 		return true
 	case RelayErrUnauthorized:
+		return true
+	case RelayErrUnconfirmed:
 		return true
 	case RelayErrUnknownHost:
 		return true
@@ -23358,7 +23367,9 @@ type QuotaStatus struct {
 	// CheckAt UTC 毫秒时间戳
 	CheckAt *TimestampMs `json:"checkAt,omitempty"`
 
-	// Reason signed_out 是管这个模型的账号登录都失效了，要主人重新登录，等不来
+	// Reason 都是等不来的，这时没有 `checkAt`。以后还会加，不认识的取值按没有 `reason` 的 `unknown` 处理。
+	// `signed_out` 是管这个模型的账号登录都失效了，要主人重新登录；
+	// `unreadable` 是管这个模型的反代额度都读不到，令牌或密钥要主人去设置里换。只是不知道额度，模型不一定不能用
 	Reason *QuotaUnknownReason `json:"reason,omitempty"`
 
 	// ResumeAt UTC 毫秒时间戳
@@ -23383,7 +23394,9 @@ type QuotaStatusWindow struct {
 	WindowMs *int64 `json:"windowMs,omitempty"`
 }
 
-// QuotaUnknownReason signed_out 是管这个模型的账号登录都失效了，要主人重新登录，等不来
+// QuotaUnknownReason 都是等不来的，这时没有 `checkAt`。以后还会加，不认识的取值按没有 `reason` 的 `unknown` 处理。
+// `signed_out` 是管这个模型的账号登录都失效了，要主人重新登录；
+// `unreadable` 是管这个模型的反代额度都读不到，令牌或密钥要主人去设置里换。只是不知道额度，模型不一定不能用
 type QuotaUnknownReason string
 
 // ReauthResult defines model for ReauthResult.
@@ -23523,7 +23536,10 @@ type RelayQuotaAccount struct {
 	// Models 这份额度给这个供应商的哪些模型 id 用；空为对不上或主人清空了。试一下的结果里没有
 	Models []string `json:"models,omitempty"`
 	Name   string   `json:"name"`
-	Plan   *string  `json:"plan,omitempty"`
+
+	// NoReading 只剩名字：以前读到过，现在令牌或密钥不能用了，原因在读数的 error。没有任何用量，不能当成没用过
+	NoReading *bool   `json:"noReading,omitempty"`
+	Plan      *string `json:"plan,omitempty"`
 
 	// SeenAt UTC 毫秒时间戳
 	SeenAt *TimestampMs `json:"seenAt,omitempty"`
@@ -23544,7 +23560,8 @@ type RelayQuotaError struct {
 	// Code `unauthorized` 401/403；`not_found` 没有这个接口；`redirect` 对方要跳转，没有跟；`unreachable` 连不上；`unknown_host` 找不到这个域名；`tls` 证书不受信任，或端口不是 https；`timeout` 10 秒没回应；`incomplete` 返回没传完；
 	// `not_json` 返回的不是 JSON；`too_large` 超过 256 KB；`insecure_url` 公网地址要用 https；`blocked_address` 云主机元数据等不能连的地址；
 	// `busy` 429/503；`status` 其他状态码；`no_key` 供应商的密钥读不到，或 sub2api 的密钥还没填。只有 sub2api 才有的：
-	// `not_scoped` 不是受限管理密钥，没有发出去；`full_access` 密钥能管所有东西，没有去读账号；`missing_permission` 权限不够；`no_accounts` 看不到订阅账号
+	// `not_scoped` 不是受限管理密钥，没有发出去；`full_access` 密钥能管所有东西，没有去读账号；`missing_permission` 权限不够；`no_accounts` 看不到订阅账号；
+	// `unconfirmed` 对方的回答不是认得的样子，没能确认密钥的权限；`compliance` 对方还没同意自己的合规声明
 	Code RelayQuotaErrorCode `json:"code"`
 
 	// Host 跳转要去的主机
@@ -23555,7 +23572,8 @@ type RelayQuotaError struct {
 // RelayQuotaErrorCode `unauthorized` 401/403；`not_found` 没有这个接口；`redirect` 对方要跳转，没有跟；`unreachable` 连不上；`unknown_host` 找不到这个域名；`tls` 证书不受信任，或端口不是 https；`timeout` 10 秒没回应；`incomplete` 返回没传完；
 // `not_json` 返回的不是 JSON；`too_large` 超过 256 KB；`insecure_url` 公网地址要用 https；`blocked_address` 云主机元数据等不能连的地址；
 // `busy` 429/503；`status` 其他状态码；`no_key` 供应商的密钥读不到，或 sub2api 的密钥还没填。只有 sub2api 才有的：
-// `not_scoped` 不是受限管理密钥，没有发出去；`full_access` 密钥能管所有东西，没有去读账号；`missing_permission` 权限不够；`no_accounts` 看不到订阅账号
+// `not_scoped` 不是受限管理密钥，没有发出去；`full_access` 密钥能管所有东西，没有去读账号；`missing_permission` 权限不够；`no_accounts` 看不到订阅账号；
+// `unconfirmed` 对方的回答不是认得的样子，没能确认密钥的权限；`compliance` 对方还没同意自己的合规声明
 type RelayQuotaErrorCode string
 
 // RelayQuotaIssue defines model for RelayQuotaIssue.

@@ -10,7 +10,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/apigen"
 )
 
-// sub2api（github.com/Wei-Shaw/sub2api，对过 0.2.33）的订阅额度只有管理接口给。主人为 Oryn 单建一把受限管理密钥，
+// sub2api（github.com/Wei-Shaw/sub2api，对过 0.2.34）的订阅额度只有管理接口给。主人为 Oryn 单建一把受限管理密钥，
 // 限定到分组、平台或账号类型，勾上「查看账户」和「读取额度」。Oryn 只用它发 GET，不带 force。
 //
 // 受限密钥以 adm_sc_ 开头，全权的以 admin- 开头：不是受限的一律不发出去。受限密钥也能设成全权，那种先问一个受限密钥
@@ -42,13 +42,18 @@ type getter func(context.Context, string, credential) (answer, *apigen.RelayQuot
 // sub2apiGet 问一个管理接口，返回外壳里的 data。
 func sub2apiGet(ctx context.Context, get getter, base, key, path string) (map[string]any, answer, *apigen.RelayQuotaError) {
 	ans, err := get(ctx, base+"/api/v1/admin"+path, credential{"X-Api-Key", key})
+	body, _ := ans.body.(map[string]any)
 	if err != nil {
-		if err.Code == apigen.RelayErrUnauthorized && val(err.Status) == 403 {
+		switch status := val(err.Status); {
+		case status == 403 && body["code"] == "FORBIDDEN":
 			err = &apigen.RelayQuotaError{Code: apigen.RelayErrMissingPermission, Status: err.Status}
+		case status == 403: // 前面的网关、防火墙也会回 403，说明不了密钥的权限
+			err = &apigen.RelayQuotaError{Code: apigen.RelayErrUnconfirmed, Status: err.Status}
+		case status == 423 && body["code"] == "ADMIN_COMPLIANCE_ACK_REQUIRED":
+			err = &apigen.RelayQuotaError{Code: apigen.RelayErrCompliance, Status: err.Status}
 		}
 		return nil, ans, err
 	}
-	body, _ := ans.body.(map[string]any)
 	data, ok := body["data"].(map[string]any)
 	if !ok {
 		return nil, ans, fail(apigen.RelayErrNotFound)

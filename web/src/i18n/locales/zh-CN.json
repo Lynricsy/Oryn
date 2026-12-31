@@ -14522,6 +14522,7 @@
 			"used": "{{name}} 额度已用 {{v}}",
 			"amount": "{{name}} 额度用了 {{v}}",
 			"reset": "{{name}} 额度已重置，等新读数",
+			"lost": "读不到额度",
 			"unread": "额度读不到新数",
 			"lastRead": "上次是{{at}}",
 			"expired": "登录失效，要重新登录",
@@ -14616,7 +14617,9 @@
 			"not_scoped": "不是受限密钥",
 			"full_access": "密钥权限太大",
 			"missing_permission": "权限不够",
-			"no_accounts": "没有订阅账号"
+			"no_accounts": "没有订阅账号",
+			"unconfirmed": "没能确认这把密钥的权限",
+			"compliance": "对方还没同意合规声明"
 		},
 		"errorDetail": {
 			"status": "对方返回 {{status}}",
@@ -14633,7 +14636,9 @@
 			"not_scoped": "要以 adm_sc_ 开头，这把没有发出去",
 			"full_access": "它能管整个 sub2api，换一把限定账号的",
 			"missing_permission": "给密钥勾上「查看账户」和「读取额度」",
-			"no_accounts": "给密钥选上订阅账号所在的分组和账户类型"
+			"no_accounts": "给密钥选上订阅账号所在的分组和账户类型",
+			"unconfirmed": "可能被前面的网关拦了，或 sub2api 改了返回",
+			"compliance": "先到 sub2api 后台同意，再回来试"
 		},
 		"bind": {
 			"for": "用于",

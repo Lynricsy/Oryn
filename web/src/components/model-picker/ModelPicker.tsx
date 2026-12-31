@@ -61,6 +61,7 @@ import {
 	useModelQuota,
 } from "../stats/quota/ReadoutFace";
 import type { Readout } from "../stats/quota/readout";
+import { relayErrorName } from "../stats/quota/relay-error";
 import { Icon } from "../ui/icons";
 import { ModelCatalogFooter } from "../ui/ModelCatalogFooter";
 import { ModelLogo } from "../ui/ModelLogo";
@@ -1019,6 +1020,11 @@ function Inspector({
 						)}
 						<Face r={left} />
 					</span>
+					{left.kind === "unread" && left.lost && (
+						<span aria-hidden className="text-2xs text-faint">
+							{relayErrorName(left.lost, t)}
+						</span>
+					)}
 					{left.kind === "window" && left.window.outlook.kind !== "reset" && (
 						<span aria-hidden className="self-end text-2xs text-faint">
 							{statusText(left.window, quota.now, i18n.language, t)}

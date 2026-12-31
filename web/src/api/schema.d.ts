@@ -6604,7 +6604,7 @@ export interface paths {
          *     手上的数说用完了、知道几点重置而且还没到，就直接回答；其余情况先重读一次再答。
          *     `unknown` 是说不准：对不上是哪份额度、没读到，或重置时间过了还没有新读数。它既不是用完，也不是恢复了。
          *     到了 `resumeAt` 要再问一次，`available` 才接着做；还不是就等到这次给的 `checkAt` 再问，不要连着问，也不要直接重试。
-         *     没有 `checkAt` 就是等不来：供应商没给重置时间，或 `reason` 是 `signed_out`，要主人重新登录。不要把空的时间当成现在。
+         *     没有 `checkAt` 就是等不来：供应商没给重置时间，或 `reason` 写着要主人做什么。不要把空的时间当成现在。
          *     不含令牌、密钥，也不含反代返回的报错原文。
          */
         get: operations["getQuotaStatus"];
@@ -16685,10 +16685,12 @@ export interface components {
             window?: components["schemas"]["QuotaStatusWindow"];
         };
         /**
-         * @description signed_out 是管这个模型的账号登录都失效了，要主人重新登录，等不来
+         * @description 都是等不来的，这时没有 `checkAt`。以后还会加，不认识的取值按没有 `reason` 的 `unknown` 处理。
+         *     `signed_out` 是管这个模型的账号登录都失效了，要主人重新登录；
+         *     `unreadable` 是管这个模型的反代额度都读不到，令牌或密钥要主人去设置里换。只是不知道额度，模型不一定不能用
          * @enum {string}
          */
-        QuotaUnknownReason: "signed_out";
+        QuotaUnknownReason: "signed_out" | "unreadable";
         /** @description 用完的那个窗口。名字是供应商或反代写的，只当纯文本显示，不交给任何模型 */
         QuotaStatusWindow: {
             label: string;
@@ -16734,6 +16736,8 @@ export interface components {
             /** @enum {string} */
             error?: "login_expired" | "unavailable";
             windows: components["schemas"]["RelayQuotaWindow"][];
+            /** @description 只剩名字：以前读到过，现在令牌或密钥不能用了，原因在读数的 error。没有任何用量，不能当成没用过 */
+            noReading?: boolean;
             /** @description 这份额度给这个供应商的哪些模型 id 用；空为对不上或主人清空了。试一下的结果里没有 */
             models?: string[];
             /** @description 控制面能自动对上的绑定（写法同 bindings）；对不上时省略。单独地址要主人存过才生效 */
@@ -16778,10 +16782,11 @@ export interface components {
              * @description `unauthorized` 401/403；`not_found` 没有这个接口；`redirect` 对方要跳转，没有跟；`unreachable` 连不上；`unknown_host` 找不到这个域名；`tls` 证书不受信任，或端口不是 https；`timeout` 10 秒没回应；`incomplete` 返回没传完；
              *     `not_json` 返回的不是 JSON；`too_large` 超过 256 KB；`insecure_url` 公网地址要用 https；`blocked_address` 云主机元数据等不能连的地址；
              *     `busy` 429/503；`status` 其他状态码；`no_key` 供应商的密钥读不到，或 sub2api 的密钥还没填。只有 sub2api 才有的：
-             *     `not_scoped` 不是受限管理密钥，没有发出去；`full_access` 密钥能管所有东西，没有去读账号；`missing_permission` 权限不够；`no_accounts` 看不到订阅账号
+             *     `not_scoped` 不是受限管理密钥，没有发出去；`full_access` 密钥能管所有东西，没有去读账号；`missing_permission` 权限不够；`no_accounts` 看不到订阅账号；
+             *     `unconfirmed` 对方的回答不是认得的样子，没能确认密钥的权限；`compliance` 对方还没同意自己的合规声明
              * @enum {string}
              */
-            code: "unauthorized" | "not_found" | "redirect" | "unreachable" | "unknown_host" | "tls" | "timeout" | "incomplete" | "not_json" | "too_large" | "insecure_url" | "blocked_address" | "busy" | "status" | "no_key" | "not_scoped" | "full_access" | "missing_permission" | "no_accounts";
+            code: "unauthorized" | "not_found" | "redirect" | "unreachable" | "unknown_host" | "tls" | "timeout" | "incomplete" | "not_json" | "too_large" | "insecure_url" | "blocked_address" | "busy" | "status" | "no_key" | "not_scoped" | "full_access" | "missing_permission" | "no_accounts" | "unconfirmed" | "compliance";
             status?: number;
             /** @description 跳转要去的主机 */
             host?: string;
