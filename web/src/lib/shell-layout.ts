@@ -9,8 +9,8 @@ export interface ShellSegment {
 	shell: boolean;
 }
 
-const HEREDOC =
-	/(?<!<)<<(-?)(?!<)[ \t]*(?:'([^'\n]+)'|"([^"\n]+)"|\\?([\w.-]+))/g;
+/** 连着的 `<` 整串取下来，正好两个才算：不用向后断言，旧 Safari 一见到就整个文件不认。 */
+const HEREDOC = /(<+)(-?)[ \t]*(?:'([^'\n]+)'|"([^"\n]+)"|\\?([\w.-]+))/g;
 
 /**
  * `<<'E'` 下一行到结束标记（含）是别的语言，不按 shell 上色。各段首尾相接就是原文。
@@ -32,9 +32,10 @@ export function shellSegments(command: string): ShellSegment[] {
 	for (let i = 0; i < lines.length; i++) {
 		let at = i + 1;
 		for (const m of (lines[i] ?? "").matchAll(HEREDOC)) {
-			const word = m[2] ?? m[3] ?? m[4];
+			if (m[1]?.length !== 2) continue;
+			const word = m[3] ?? m[4] ?? m[5];
 			const end = lines.findIndex(
-				(l, k) => k >= at && (m[1] ? l.replace(/^\t+/, "") : l) === word,
+				(l, k) => k >= at && (m[2] ? l.replace(/^\t+/, "") : l) === word,
 			);
 			if (end < 0) continue;
 			push(at, true);
