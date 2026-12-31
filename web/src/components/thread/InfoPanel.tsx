@@ -659,7 +659,7 @@ export function SwapNotice({ orb }: { orb: Orb }) {
 						)}
 					</FaultLine>
 					{swap.errorCode === "incomplete" && swap.error && (
-						<p className="ml-5 break-all text-faint text-xs leading-[18px]">
+						<p className="ml-5 break-all text-faint text-xs leading-[1.125rem]">
 							{swap.error}
 						</p>
 					)}
@@ -671,7 +671,7 @@ export function SwapNotice({ orb }: { orb: Orb }) {
 			{orb.restoredWorkspaceOnly && (
 				<p
 					data-testid="restored-workspace-only"
-					className="mt-2.5 text-faint text-xs leading-[18px]"
+					className="mt-2.5 text-faint text-xs leading-[1.125rem]"
 				>
 					{t("workspace.restoredWorkspaceOnly")}
 				</p>
@@ -732,7 +732,7 @@ function ReclaimBlocked({
 							})
 				}
 			/>
-			<div className="ml-5 flex flex-col gap-1 text-faint text-xs leading-[18px]">
+			<div className="ml-5 flex flex-col gap-1 text-faint text-xs leading-[1.125rem]">
 				<span title={formatDateTime(blocked.at)}>
 					{t("workspace.blocked.why", {
 						time: formatRelative(blocked.at),
@@ -811,7 +811,7 @@ function WorkspaceSection({
 					)}
 				</span>
 				<div className="min-w-0 flex-1">
-					<div className="truncate font-semibold text-2xl leading-[30px] tracking-tight">
+					<div className="truncate font-semibold text-2xl leading-[1.875rem] tracking-tight">
 						{t(
 							restoring
 								? "workspace.state.restoring"
@@ -820,7 +820,7 @@ function WorkspaceSection({
 									: "workspace.state.saved",
 						)}
 					</div>
-					<div className="truncate text-faint text-sm leading-[18px]">
+					<div className="truncate text-faint text-sm leading-[1.125rem]">
 						{t("workspace.subtitle")}
 					</div>
 				</div>
@@ -842,7 +842,7 @@ function WorkspaceSection({
 					/>
 				</div>
 			)}
-			<div className="mt-3.5 flex flex-wrap items-center gap-x-3.5 gap-y-1 text-muted text-xs leading-[18px]">
+			<div className="mt-3.5 flex flex-wrap items-center gap-x-3.5 gap-y-1 text-muted text-xs leading-[1.125rem]">
 				<Spec icon="clock">
 					<span title={formatDateTime(workspace.savedAt)}>
 						{t("workspace.savedAt", {
@@ -864,7 +864,7 @@ function WorkspaceSection({
 				</Spec>
 			</div>
 			<p
-				className="mt-2.5 text-faint text-xs leading-[18px]"
+				className="mt-2.5 text-faint text-xs leading-[1.125rem]"
 				title={restoring ? undefined : t("workspace.hint")}
 			>
 				{t(restoring ? "envBanner.restoringHint" : "workspace.restart")}
@@ -1038,7 +1038,7 @@ function OrbSection({ threadId }: { threadId: string }) {
 							<span className="block truncate font-semibold text-[1rem] leading-5">
 								{stateLabel}
 							</span>
-							<span className="block truncate text-faint text-xs leading-[17px]">
+							<span className="block truncate text-faint text-xs leading-[1.0625rem]">
 								{runner && t("runner.label")}
 								{runner && uptime && " · "}
 								{uptime && t("panel.uptime", { d: uptime })}
