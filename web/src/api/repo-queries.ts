@@ -355,8 +355,12 @@ export function useRepoCleanup(projectId: string, enabled: boolean) {
 					params: { path: { id: projectId } },
 				}),
 			);
-			// 查名单时会抹掉已经过时的「有同名的分支」；刚打开页面时推送可能还没连上，记录自己再取一次
-			void qc.invalidateQueries({ queryKey: cleanupLogKey(projectId) });
+			// 查名单时会抹掉已经过时的「有同名的分支」；刚打开页面时推送可能还没连上，记录自己再取一次。
+			// 第一次取还没回来时，只标过期会沿用那次旧的，所以先取消它
+			const queryKey = cleanupLogKey(projectId);
+			void qc
+				.cancelQueries({ queryKey })
+				.then(() => qc.invalidateQueries({ queryKey }));
 			return list;
 		},
 		staleTime: 60_000,

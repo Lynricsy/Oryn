@@ -29,7 +29,11 @@ let withLoose: boolean;
 /** 取名单时先等它 */
 let gate: Promise<void> | undefined;
 /** 清理记录换成这个 */
-let log: (() => Schemas["ProjectRepoCleanupLog"]) | undefined;
+let log:
+	| (() =>
+			| Schemas["ProjectRepoCleanupLog"]
+			| Promise<Schemas["ProjectRepoCleanupLog"]>)
+	| undefined;
 
 beforeEach(() => {
 	patch = (v) => v;
@@ -51,7 +55,7 @@ beforeEach(() => {
 			const own = new URL(req.url).pathname.endsWith("/repo/cleanup");
 			if (own && req.method === "POST") sent.push(await req.clone().json());
 			if (log && new URL(req.url).pathname.endsWith("/repo/cleanup/log"))
-				return Response.json(log());
+				return Response.json(await log());
 			const res =
 				(await mock.handleFetch(req)) ?? new Response(null, { status: 404 });
 			if (alone && new URL(req.url).pathname.endsWith("/repo/branches")) {
@@ -505,6 +509,41 @@ describe("清理分支", () => {
 			client.refetchQueries({ queryKey: ["projectRepo", ORYN, "cleanup"] }),
 		);
 		expect(await screen.findByRole("button", { name: "恢复" })).toBeVisible();
+	});
+
+	it("刚打开页面：记录的第一次请求比名单先发、后到，旧结果也不会留下来", async () => {
+		let list: List | undefined;
+		patch = (v) => {
+			list = v;
+			return v;
+		};
+		const item = (issue: boolean) => ({
+			running: false,
+			items: (list?.branches ?? []).slice(0, 1).map(({ branch }) => ({
+				id: 1,
+				run: "r",
+				at: 1,
+				branch,
+				outcome: "done" as const,
+				...(issue && { restoreIssue: "exists" as const }),
+			})),
+		});
+		let first: (() => void) | undefined;
+		log = () =>
+			first
+				? item(false)
+				: new Promise((done) => {
+						first = () => done(item(true));
+					});
+		mount("branches?clean=1");
+		await rows();
+		await act(async () => {
+			first?.();
+			await new Promise((r) => setTimeout(r, 50));
+		});
+		fireEvent.click(await screen.findByTestId("clean-history"));
+		expect(await screen.findByRole("button", { name: "恢复" })).toBeVisible();
+		expect(screen.queryByText("已经有同名的分支")).toBeNull();
 	});
 
 	it("留下的直接列出来，不用点开；一组太多时先露五个，点一下全部露出来", async () => {
