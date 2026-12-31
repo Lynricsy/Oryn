@@ -34,7 +34,7 @@ import { threadFailure } from "../../lib/thread-failure";
 import { parseTitleCard } from "../../lib/title";
 import { useIndex } from "../../state/stores";
 import { useBotName } from "../assistant/bot-name";
-import { useInboxOnly } from "../layout/inbox-counts";
+import { useAskerName } from "../space/question-asker";
 import { approvalLine } from "../thread/approval-title";
 import { Icon } from "../ui/icons";
 import { ErrorText } from "../ui/primitives";
@@ -42,12 +42,13 @@ import { QuickOptions, useQuickAnswer } from "./QuickAnswer";
 import {
 	cardId,
 	openQuickAnswer,
+	questionText,
 	quickOf,
 	titleOf,
-	useWaitingQueue,
 } from "./QuickAnswerOverlay";
 import { Waited } from "./Waited";
 import { waitingActionKey, waitingObject } from "./WaitingCard";
+import { useWaitingQueue } from "./waiting-queue";
 
 const MAX = 3;
 const SETTLE_MS = 450;
@@ -78,7 +79,6 @@ export function HomeWaiting(): ReactNode {
 	const queue = useWaitingQueue();
 	const threads = useIndex((s) => s.threads);
 	const now = useSharedClock(60_000);
-	const elsewhere = useInboxOnly();
 	// 看过的旧错误不再占首页，收件箱里仍在
 	const failed = useMemo(
 		() =>
@@ -97,8 +97,7 @@ export function HomeWaiting(): ReactNode {
 		last.current = shown;
 		changedAt.current = performance.now();
 	}, [shown]);
-	// 按队列计数：别处刚答掉的已经不在里面，不等线程状态跟上
-	const you = queue.length + elsewhere;
+	const you = queue.length;
 	const total = you + failed.length;
 	if (total === 0) return null;
 	const settle = (e: MouseEvent) => {
@@ -186,6 +185,7 @@ function Entry({
 	const quick = quickOf(entry)?.quick;
 	const { card } = entry;
 	const botName = useBotName(card?.botId ?? "", card !== undefined);
+	const asker = useAskerName(entry.question);
 	const mode = card && waitingAnswerOf(card);
 	const raw =
 		// 确认卡按卡面写，和右侧栏同一句，不用帧里的英文标题与说明
@@ -193,6 +193,8 @@ function Entry({
 		approvalLine(quick?.question, entry.input?.body, t) ||
 		quick?.question ||
 		entry.input?.body ||
+		questionText(entry) ||
+		entry.resize?.reason ||
 		(card
 			? [gateTitleLine(card.title, t) ?? card.title, card.summary]
 					.filter(Boolean)
@@ -203,7 +205,11 @@ function Entry({
 	return (
 		<Row
 			title={
-				card ? `${botName} · ${t(waitingActionKey(card))}` : titleOf(entry, t)
+				card
+					? `${botName} · ${t(waitingActionKey(card))}`
+					: entry.question
+						? asker
+						: titleOf(entry, t)
 			}
 			when={<Waited since={entry.since} now={now} />}
 		>

@@ -1,15 +1,16 @@
 /**
  * 收件箱 `/inbox`：跨线程的「需要你」分诊台，数据取实时线程索引与通知 store（随 index.patch / WS 通知变化，不另拉接口）。
  * 分类规则见 `lib/inbox.ts`：等你处理 → 出错 → 已完成未读 → 运行中（按紧急程度），节内按最后活动新的在前；空闲且已读的不列。
- * 页面自上而下：摘要（待处理数 + 状态筛选胶囊，筛选只在本页生效）→ 分节。页头的分段按钮切换「按状态 / 按项目」分组，选择存 localStorage。
+ * 页面自上而下：服务器磁盘快满的提醒（没有谁在等，不算数）→ 摘要（几件在等你 + 状态筛选胶囊，筛选只在本页生效）→ 分节。
+ * 大数字与侧栏、首页、标签页标题是同一份清单的件数（`useWaitingQueue`）；出错、做完没看的只在胶囊和分节上各写各的。页头的分段按钮切换「按状态 / 按项目」分组，选择存 localStorage。
  * 每行写明它在等你什么：等你处理 = 最近一条未作答的 `input` 通知正文（问题原文）；已完成未读 = 最近的 `done` 通知正文；
  * 出错 = `thread.error.reason`，没有时取最近的 `error` 通知；运行中 = 当前意图（`activity`）。通知 store 只有最近 50 条，取不到就不显示预览。
  * 按状态分组时「等你处理」是独立卡片（主角），其余各节是一块面板列表；按项目分组时每个项目一块面板。
  * 已完成未读与出错的行悬停时可标为已读 / 归档；无悬停的设备不显示（线程页照样能做）。
  * M48：「等你处理」之后是「Bot 等你的」（跨 Bot 的确认卡 / 守门人卡 / 待答请求，`useAttention()` 的 `waiting` 去掉 worker——
  * Bot 派出的工作线程本来就在「等你处理」节里，行上带派出它的 Bot 小头像）；页面末尾是「接下来」（定时、研究话题）与
- * 「在等的事件」（GitHub 触发），不进 `INBOX_ORDER`、不受筛选影响。摘要的待处理数、「等你处理」胶囊与空态都计入 Bot 卡。
- * agent 申请换 orb 配置（`usePendingResizes`）也算等你处理，单独一节，点行进线程批准；服务器磁盘快满（`diskLow`）同样单独一节。
+ * 「在等的事件」（GitHub 触发），不进 `INBOX_ORDER`、不受筛选影响。
+ * agent 申请换 orb 配置也算等你，单独一节，点行进线程批准。
  * 页头与项目页、设置页同形：可拖动、按需放 ChromeLead / 侧栏开关 / 窗口控件。
  */
 
@@ -26,18 +27,14 @@ import { useTranslation } from "react-i18next";
 import { Link, useNavigate } from "react-router";
 import { useAttention } from "../api/attention-queries";
 import type { Project, Thread, ThreadState } from "../api/client";
-import {
-	type OwnerQuestion,
-	useOwnerQuestions,
-	useOwnerQuestionsQuery,
-} from "../api/owner-question-queries";
+import { useOwnerQuestionsQuery } from "../api/owner-question-queries";
 import { useProjects } from "../api/queries";
 import { type Space, useSpaces } from "../api/space-queries";
 import { useBotName } from "../components/assistant/bot-name";
 import { QuickAnswer } from "../components/attention/QuickAnswer";
 import { UpcomingList } from "../components/attention/UpcomingList";
 import { WaitingList } from "../components/attention/WaitingCard";
-import { usePendingResizes } from "../components/layout/inbox-counts";
+import { useWaitingQueue } from "../components/attention/waiting-queue";
 import { PageHeader, PageTop } from "../components/layout/PageHeader";
 import { PAGE_LIST, PAGE_PAD } from "../components/layout/page-width";
 import { CountPill, useNow } from "../components/layout/pane-parts";
@@ -56,13 +53,8 @@ import {
 	tabClass,
 } from "../components/ui/primitives";
 import { LoadError, Skeleton } from "../components/ui/QueryState";
-import { botCards, diskLowTitle } from "../lib/attention";
-import {
-	assistantThreadPath,
-	PRIMARY_BOT_ID,
-	threadBotId,
-	workThreadPath,
-} from "../lib/bots";
+import { diskLowTitle } from "../lib/attention";
+import { PRIMARY_BOT_ID, threadBotId, workThreadPath } from "../lib/bots";
 import { useContextTarget } from "../lib/context-menu/registry";
 import { isDesktopAsk } from "../lib/desktop-ask";
 import { formatRelative } from "../lib/format";
@@ -79,6 +71,8 @@ import {
 	loadInboxGroupBy,
 	saveInboxGroupBy,
 	unclear,
+	type WaitingEntry,
+	waitingEntryHref,
 } from "../lib/inbox";
 import { useListPresence } from "../lib/list-presence";
 import { plainError } from "../lib/model-error";
@@ -147,22 +141,20 @@ function previewsOf(items: readonly AppNotification[]): Previews {
 
 /** 一条待答的提问：整行打开提问的对话，问题按排版显示，其中的链接单独能点。 */
 function QuestionRow({
+	entry,
 	q,
 	space,
 }: {
-	q: OwnerQuestion;
+	entry: WaitingEntry;
+	q: NonNullable<WaitingEntry["question"]>;
 	space: Space | undefined;
 }): ReactNode {
 	const { t } = useTranslation();
-	const thread = useIndex((s) => s.threads[q.threadId]);
+	const threads = useIndex((s) => s.threads);
+	const thread = threads[q.threadId];
 	const botId = q.spaceId || !thread ? PRIMARY_BOT_ID : threadBotId(thread);
 	const bot = useBotName(botId, !q.spaceId);
-	const path = q.spaceId
-		? `/space/${q.spaceId}`
-		: thread
-			? assistantThreadPath(thread)
-			: `/assistant/${encodeURIComponent(q.threadId)}`;
-	const home = `${path}?question=${q.id}`;
+	const home = waitingEntryHref(entry, threads);
 	return (
 		<li>
 			{/* 链接铺满整行，问题里的链接浮在它上面 */}
@@ -208,12 +200,16 @@ export function InboxPage(): ReactNode {
 	const projects = useProjects();
 	const spaces = useSpaces();
 	const attention = useAttention();
-	const bots = useMemo(
-		() => botCards(attention.data?.waiting ?? []),
-		[attention.data],
+	const queue = useWaitingQueue();
+	const { bots, questions, resizes, asking } = useMemo(
+		() => ({
+			bots: queue.flatMap((e) => e.card ?? []),
+			questions: queue.filter((e) => e.question),
+			resizes: queue.filter((e) => e.resize),
+			asking: new Set(queue.flatMap((e) => e.thread?.id ?? [])),
+		}),
+		[queue],
 	);
-	const questions = useOwnerQuestions();
-	const resizes = usePendingResizes();
 	const questionList = useOwnerQuestionsQuery();
 	const upcoming = attention.data?.upcoming;
 	const diskLow = attention.data?.diskLow;
@@ -234,8 +230,12 @@ export function InboxPage(): ReactNode {
 			showToast({ text: describeError(e, t), tone: "err" }),
 		);
 	const items = useMemo(
-		() => inboxItems(Object.values(threads), now),
-		[threads, now],
+		// 别处刚答掉的，线程状态还没跟上也不再列
+		() =>
+			inboxItems(Object.values(threads), now).filter(
+				(i) => i.state !== "you" || asking.has(i.thread.id),
+			),
+		[threads, now, asking],
 	);
 	// 进出：离开的条目再留一会儿播收起动画，新到的条目淡入（见 lib/list-presence.ts）；计数与筛选仍按真实条目
 	const { live, arrived } = useListPresence(items, itemKey, byActivity);
@@ -248,17 +248,14 @@ export function InboxPage(): ReactNode {
 	const previews = useMemo(() => previewsOf(notifications), [notifications]);
 	const counts = useMemo(() => {
 		const c: Record<InboxState, number> = {
-			you: 0,
+			you: queue.length,
 			ready: 0,
 			stopped: 0,
 			running: 0,
 		};
-		for (const i of items) c[i.state]++;
-		// Bot 卡与 Space 协调者的提问同样是「等你处理」（worker 已在线程里算过）
-		c.you +=
-			bots.length + questions.length + resizes.length + (diskLow ? 1 : 0);
+		for (const i of items) if (i.state !== "you") c[i.state]++;
 		return c;
-	}, [items, bots.length, questions.length, resizes.length, diskLow]);
+	}, [items, queue.length]);
 	// 筛选的那一类清空了（实时变化）就回到全部
 	const only = filter && counts[filter] > 0 ? filter : null;
 	const shown = only ? live.filter((i) => i.state === only) : live;
@@ -313,40 +310,31 @@ export function InboxPage(): ReactNode {
 	// 「Bot 等你的」：只在不筛选或筛「等你处理」时出现；按状态分组时紧跟「等你处理」，否则在最前
 	const botSection = () => (
 		<>
-			{diskSection()}
 			{resizeSection()}
 			{questionSection()}
 			{botCardSection()}
 		</>
 	);
 	// 服务器数据盘快满：空间恢复后自动消失
-	const diskSection = () =>
-		diskLow && (only === null || only === "you") ? (
-			<InboxSection
-				key="_disk"
-				id="disk"
-				motion={enter()}
-				head={
-					<>
-						<Icon name="alert" size={14} aria-hidden className="shrink-0" />
-						{t("attention.disk.section")}
-					</>
-				}
-				count={1}
-			>
-				<div className={PANEL}>
-					<Link
-						to="/settings/server"
-						className="flex min-w-0 flex-col gap-0.5 px-4 py-3 transition-colors duration-150 hover:bg-hover"
-					>
-						<span className="text-sm">{diskLowTitle(diskLow, t)}</span>
-						<span className="text-muted text-xs">
-							{t("attention.disk.body")}
-						</span>
-					</Link>
-				</div>
-			</InboxSection>
-		) : null;
+	const diskNotice = diskLow && (
+		<Link
+			to="/settings/server"
+			data-inbox-disk=""
+			className="flex min-w-0 items-start gap-2.5 rounded-lg bg-warn/10 px-3.5 py-3 text-warn-ink transition-colors duration-150 hover:bg-warn/15"
+		>
+			<Icon name="alert" size={15} aria-hidden className="mt-0.5 shrink-0" />
+			<span className="flex min-w-0 flex-1 flex-col gap-0.5">
+				<span className="font-medium text-sm">{diskLowTitle(diskLow, t)}</span>
+				<span className="text-xs">{t("attention.disk.body")}</span>
+			</span>
+			<Icon
+				name="chevronRight"
+				size={13}
+				aria-hidden
+				className="mt-1 shrink-0"
+			/>
+		</Link>
+	);
 	// agent 申请换 orb 配置：换前换后的规格与理由要看全再批，所以在线程的卡片里批准，这里列出并带过去
 	const resizeSection = () =>
 		resizes.length > 0 && (only === null || only === "you") ? (
@@ -363,23 +351,24 @@ export function InboxPage(): ReactNode {
 				count={resizes.length}
 			>
 				<ul className={PANEL}>
-					{resizes.map(({ resize, thread }) => (
-						<li key={resize.id}>
+					{resizes.map(({ key, resize, threadId }) => (
+						<li key={key}>
 							<Link
-								to={`/t/${thread.id}`}
+								to={`/t/${threadId}`}
 								className="flex min-w-0 flex-col gap-0.5 px-4 py-3 transition-colors duration-150 hover:bg-hover"
 							>
 								<span className="text-sm">
 									{t("orbResize.inboxChange", {
-										from: resize.fromType,
-										to: resize.toType,
+										from: resize?.fromType,
+										to: resize?.toType,
 									})}
 								</span>
 								<span className="line-clamp-2 text-muted text-xs [overflow-wrap:anywhere]">
-									{resize.reason}
+									{resize?.reason}
 								</span>
 								<span className="truncate text-faint text-xs">
-									{parseTitleCard(thread.title).text || t("thread.untitled")}
+									{parseTitleCard(threads[threadId]?.title ?? "").text ||
+										t("thread.untitled")}
 								</span>
 							</Link>
 						</li>
@@ -403,13 +392,19 @@ export function InboxPage(): ReactNode {
 				count={questions.length}
 			>
 				<ul className={PANEL}>
-					{questions.map((q) => (
-						<QuestionRow
-							key={q.id}
-							q={q}
-							space={spaces.data?.spaces.find((s) => s.id === q.spaceId)}
-						/>
-					))}
+					{questions.map(
+						(e) =>
+							e.question && (
+								<QuestionRow
+									key={e.key}
+									entry={e}
+									q={e.question}
+									space={spaces.data?.spaces.find(
+										(s) => s.id === e.question?.spaceId,
+									)}
+								/>
+							),
+					)}
 				</ul>
 			</InboxSection>
 		) : null;
@@ -518,11 +513,8 @@ export function InboxPage(): ReactNode {
 						<LoadError query={questionList} />
 					</div>
 				)}
-				{live.length === 0 &&
-				bots.length === 0 &&
-				questions.length === 0 &&
-				resizes.length === 0 &&
-				!diskLow ? (
+				{diskNotice && <div className={`${PAGE_LIST} mb-6`}>{diskNotice}</div>}
+				{live.length === 0 && queue.length === 0 ? (
 					<>
 						{/* 两份清单都读到了才能说「空」 */}
 						{attention.data && questionList.data ? (
@@ -573,7 +565,12 @@ export function InboxPage(): ReactNode {
 														state={SECTION_GLYPH[g.state]}
 														size={14}
 													/>
-													{t(`inbox.sections.${g.state}`)}
+													{/* 提问和 Bot 的卡另成几节，这一节只有线程 */}
+													{t(
+														g.state === "you"
+															? "sidebar.waitingThreads"
+															: `inbox.sections.${g.state}`,
+													)}
 												</>
 											}
 											count={g.items.length}
@@ -690,7 +687,7 @@ function previewOf(
 }
 
 /**
- * 摘要：大号待处理数（等你处理（含 Bot 卡）+ 已完成未读 + 出错，与侧栏入口角标同口径）+ 状态筛选胶囊。
+ * 摘要：几件在等你（与侧栏、首页同一个数）+ 状态筛选胶囊，出错与做完没看的各数各的，「全部」不写数。
  * 再点一次已选的胶囊或点「全部」取消筛选。
  */
 function InboxSummary({
@@ -711,8 +708,7 @@ function InboxSummary({
 	complete: boolean;
 }): ReactNode {
 	const { t } = useTranslation();
-	const pending = counts.you + counts.ready + counts.stopped;
-	const total = pending + counts.running;
+	const pending = counts.you;
 	const chip = (on: boolean) =>
 		`inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border px-2.5 font-medium text-xs transition-colors duration-150 ${on ? "border-transparent bg-ink text-ink-fg" : "border-border bg-panel text-muted hover:bg-hover hover:text-fg"}`;
 	const chipCount = (on: boolean) =>
@@ -727,7 +723,7 @@ function InboxSummary({
 				<p className="flex items-baseline gap-2.5">
 					<span
 						key={pending}
-						className={`font-semibold text-[2.5rem] leading-none tracking-tight tabular-nums ${counts.you > 0 ? "text-accent-ink" : "text-fg"} ${intro ? "" : "inbox-pop"}`}
+						className={`font-semibold text-[2.5rem] text-accent-ink leading-none tracking-tight tabular-nums ${intro ? "" : "inbox-pop"}`}
 					>
 						{pending}
 					</span>
@@ -755,7 +751,6 @@ function InboxSummary({
 					className={chip(only === null)}
 				>
 					{t("inbox.all")}
-					<span className={chipCount(only === null)}>{total}</span>
 				</button>
 				{INBOX_ORDER.filter((s) => counts[s] > 0).map((s) => (
 					<button

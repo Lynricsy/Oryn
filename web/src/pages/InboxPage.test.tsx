@@ -15,7 +15,7 @@ import {
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Orb, Thread } from "../api/client";
-import { useInboxCounts } from "../components/layout/inbox-counts";
+import { useWaitingQueue } from "../components/attention/waiting-queue";
 import { ownerQuestions, projects } from "../mock/fixtures";
 import { resetNotifyMock } from "../mock/notify";
 import { MockServer } from "../mock/server";
@@ -162,12 +162,12 @@ describe("收件箱页", () => {
 		expect(row).toHaveTextContent("跑构建");
 		expect(row).toHaveTextContent(/medium.*large/);
 		const qc = new QueryClient();
-		const { result } = renderHook(() => useInboxCounts(), {
+		const { result } = renderHook(() => useWaitingQueue(), {
 			wrapper: ({ children }) => (
 				<QueryClientProvider client={qc}>{children}</QueryClientProvider>
 			),
 		});
-		expect(result.current.you).toBe(1);
+		expect(result.current).toHaveLength(1);
 	});
 
 	it("按状态分节，行带意图行与派生来源，点行进线程；切到按项目并记住", async () => {
@@ -379,7 +379,7 @@ describe("收件箱页", () => {
 		);
 	});
 
-	it("服务器磁盘快满：单独一节，空间恢复后消失", async () => {
+	it("服务器磁盘快满：在最上面提醒，不算有事等你；空间恢复后消失", async () => {
 		attention = {
 			...EMPTY,
 			diskLow: { freeBytes: 21_474_836_480, totalBytes: 536_870_912_000 },
@@ -388,7 +388,7 @@ describe("收件箱页", () => {
 		expect(
 			await screen.findByRole("link", { name: /服务器磁盘只剩 20.0 GB/ }),
 		).toHaveAttribute("href", "/settings/server");
-		expect(screen.queryByTestId("inbox-empty")).toBeNull();
+		expect(await screen.findByTestId("inbox-empty")).toBeVisible();
 		unmount();
 		attention = EMPTY;
 		mount();
