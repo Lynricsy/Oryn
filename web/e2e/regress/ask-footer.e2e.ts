@@ -710,6 +710,18 @@ for (const [who, thread] of [
 			});
 			// 底下的选项不能从标题栏透上来
 			const head = card.locator("[data-card-head]");
+			// 贴住的标题栏垫在鼠标底下时，接着拨照样滚选项
+			const list = card.locator("[data-card-scroll]");
+			await list.evaluate((el) => {
+				el.scrollTop = 0;
+			});
+			const at = await head.boundingBox();
+			if (!at) throw new Error("没有标题栏");
+			await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
+			await page.mouse.wheel(0, 40);
+			await expect
+				.poll(() => list.evaluate((el) => el.scrollTop))
+				.toBeGreaterThan(20);
 			expect(
 				await head.evaluate((el) => getComputedStyle(el).backgroundColor),
 			).toMatch(/^(?!.*(\/|rgba|transparent))/);

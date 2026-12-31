@@ -119,12 +119,28 @@ export function useDockRoom(card: RefObject<HTMLElement | null>): void {
 			if (body.parentElement === tray)
 				tray.toggleAttribute("data-scrolled", body.scrollTop > 0);
 		};
+		// 标题栏贴住后会垫到指针底下，它自己不在滚动区里：外层滚到头了，就接着滚这张卡的内容
+		const onWheel = (e: WheelEvent) => {
+			const body = tray.querySelector<HTMLElement>(":scope > .dock-body");
+			const head = (e.target as Element).closest("[data-card-head]");
+			if (!body || !head || e.ctrlKey) return;
+			// 每张卡各听各的；输入框里的询问面板不属于哪张卡，由第一张管
+			if ((head.closest(CARD) ?? tray.querySelector(CARD)) !== el) return;
+			if (!tray.hasAttribute("data-scrolled")) return;
+			const rest = body.scrollHeight - body.clientHeight - body.scrollTop;
+			if (e.deltaY > 0 && rest <= 1)
+				head.parentElement
+					?.querySelector("[data-card-scroll]")
+					?.scrollBy({ top: e.deltaY });
+		};
 		tray.addEventListener("scroll", onScroll, { capture: true, passive: true });
+		tray.addEventListener("wheel", onWheel, { passive: true });
 		window.addEventListener("resize", later);
 		window.visualViewport?.addEventListener("resize", later);
 		return () => {
 			cancelAnimationFrame(frame);
 			tray.removeEventListener("scroll", onScroll, { capture: true });
+			tray.removeEventListener("wheel", onWheel);
 			window.removeEventListener("resize", later);
 			window.visualViewport?.removeEventListener("resize", later);
 			ro?.disconnect();

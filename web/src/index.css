@@ -3294,7 +3294,8 @@ main.pt-safe[data-safe-bleed] {
 }
 /*
  * 整块滚下去时标题栏贴在上沿，看得见是谁在问、忽略也点得到。外框改用 clip：hidden 自己算滚动容器，标题栏贴不到外层；
- * 收起时照旧裁掉。`data-flat` 只剩一百多像素，不占这一行；没有正文滚动区的卡只有一两行，跟着走
+ * 收起时照旧裁掉。`data-flat` 只剩一百多像素，不占这一行；没有正文滚动区的卡只有一两行，跟着走；
+ * 几件一起等时展开的列表比外框高，要靠外框滚，也照旧
  */
 .glass-dock[data-cramped]:not(
 		[data-flat],
@@ -3304,7 +3305,7 @@ main.pt-safe[data-safe-bleed] {
 	> .dock-body
 	:is([data-dock-card], [data-dock-panel], [role="dialog"]):has(
 		[data-card-scroll]
-	) {
+	):not(:has(nav [aria-expanded="true"])) {
 	overflow: clip;
 }
 .glass-dock[data-cramped]:not([data-flat])
