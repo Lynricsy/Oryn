@@ -1294,7 +1294,7 @@ func (s *Service) threadsFor(ctx context.Context, prj db.Project, shas []string)
 	if len(shas) == 0 {
 		return links, noThread
 	}
-	rows, err := s.st.Q.ListRepoCommitThreads(ctx, db.ListRepoCommitThreadsParams{ProjectID: prj.ID, Shas: shas})
+	rows, err := s.st.Reader().ListRepoCommitThreads(ctx, db.ListRepoCommitThreadsParams{ProjectID: prj.ID, Shas: shas})
 	if err != nil {
 		slog.Warn("读取提交关联的线程", "project", prj.ID, "err", err)
 		return links, noThread
@@ -1319,7 +1319,7 @@ func (s *Service) threadsFor(ctx context.Context, prj db.Project, shas []string)
 	if len(miss) == 0 {
 		return links, noThread
 	}
-	sampled, err := s.st.Q.ListSampledCommitThreads(ctx, db.ListSampledCommitThreadsParams{ProjectID: prj.ID, Shas: miss})
+	sampled, err := s.st.Reader().ListSampledCommitThreads(ctx, db.ListSampledCommitThreadsParams{ProjectID: prj.ID, Shas: miss})
 	if err != nil {
 		slog.Warn("读取线程采样到的提交", "project", prj.ID, "err", err)
 		return links, noThread

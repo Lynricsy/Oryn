@@ -15,6 +15,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/github/ghhistory"
+	"github.com/Lynricsy/Oryn/internal/github/ghrefs"
 	"github.com/Lynricsy/Oryn/internal/github/githubtest"
 	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/store"
@@ -77,6 +78,22 @@ func (f fakeGitHub) BranchPulls(context.Context, string) (map[string]apigen.Proj
 		return nil, nil
 	}
 	return f.branches()
+}
+
+func (f fakeGitHub) BranchSnapshot(context.Context, string) (*ghrefs.Snapshot, error) {
+	return nil, f.avatarErr
+}
+
+func (f fakeGitHub) BranchNow(context.Context, string, string) (ghrefs.Now, error) {
+	return ghrefs.Now{}, f.avatarErr
+}
+
+func (f fakeGitHub) DeleteBranch(context.Context, string, string, string, string) (ghrefs.Result, string, error) {
+	return "", "", f.avatarErr
+}
+
+func (f fakeGitHub) RestoreBranch(context.Context, string, string, string, string) (ghrefs.Result, string, error) {
+	return "", "", f.avatarErr
 }
 
 func (f fakeGitHub) MergedPulls(context.Context, string, string) ([]ghhistory.Pull, string, bool, error) {

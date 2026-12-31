@@ -2,6 +2,7 @@
 
 @import "./styles/tokens.css";
 @import "./styles/stats.css";
+@import "./styles/repo-clean.css";
 @import "./components/character/character.css";
 
 /* 减少动效看 <html data-motion>（设置或系统，见 lib/motion.ts），不直接看媒体查询 */
@@ -585,6 +586,15 @@ main.pt-safe[data-safe-bleed] {
 		background: var(--glass);
 		-webkit-backdrop-filter: blur(18px) saturate(1.5);
 		backdrop-filter: blur(18px) saturate(1.5);
+	}
+	/* 文字提示盖在别的字上：底色不透，也不跟着浮窗变半透明 */
+	.glass-solid {
+		border-color: var(--tip-line);
+	}
+	.glass-solid::before {
+		background: var(--tip);
+		-webkit-backdrop-filter: none;
+		backdrop-filter: none;
 	}
 	/* 加载占位（ui/QueryState.tsx）：150ms 内读完就不出现，免得一闪；只切可见性不淡入，外面的玻璃不会失去模糊 */
 	.skeleton-in {

@@ -13,6 +13,7 @@ import type { Project, Schemas, Thread } from "../api/client";
 import { dayKey } from "../lib/format";
 import { searchContents } from "./content-search";
 import { projects as fixtureProjects, NOW } from "./fixtures";
+import { MockRepoCleanup } from "./repo-cleanup";
 
 type Status = Schemas["ProjectRepoStatus"];
 type Summary = Schemas["ProjectRepoCommitSummary"];
@@ -518,6 +519,7 @@ function validRef(ref: string): boolean {
 
 export class MockRepo {
 	/** 有仓库地址的项目的镜像状态（按项目 id，记下算状态时的仓库地址，改了地址就重来）。 */
+	private readonly cleanup = new MockRepoCleanup((id) => this.deps.changed(id));
 	private readonly mirrors = new Map<string, { url: string; status: Status }>();
 
 	private readonly deps: RepoDeps;
@@ -753,6 +755,12 @@ export class MockRepo {
 		if (!prj) return error(404, "not_found", "项目不存在");
 		if (rest === "" && m === "GET") return json(this.status(prj));
 		if (rest === "sync" && m === "POST") return this.sync(prj);
+		if (rest === "cleanup" || rest.startsWith("cleanup/"))
+			return this.cleanup.handle(prj, rest, m, req, () =>
+				hasData(prj)
+					? COMMITS.slice(1, 9).map((c) => this.commitOf(prj.id, c))
+					: [],
+			);
 		if (m !== "GET") return null;
 		// 提交作者的 GitHub 头像：mock 没有 GitHub，只给仓库主人一张（演示服务端对上普通邮箱的效果）
 		if (/^commits\/[0-9a-f]{40}\/avatars$/.test(rest))

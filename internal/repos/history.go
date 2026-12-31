@@ -171,7 +171,7 @@ func (s *Service) pullThreads(ctx context.Context, prj db.Project) map[int64]api
 	if prj.GithubRepoID == nil {
 		return out
 	}
-	rows, err := s.st.Q.ListRepoPullThreads(ctx, *prj.GithubRepoID)
+	rows, err := s.st.Reader().ListRepoPullThreads(ctx, *prj.GithubRepoID)
 	if err != nil {
 		slog.Warn("读取 PR 关联的线程", "project", prj.ID, "err", err)
 		return out
@@ -188,7 +188,7 @@ func (s *Service) pullThreads(ctx context.Context, prj db.Project) map[int64]api
 func (s *Service) agentsOf(ctx context.Context, threads map[string]bool) map[string]string {
 	out := map[string]string{}
 	for part := range slices.Chunk(slices.Collect(maps.Keys(threads)), linkChunk) {
-		rows, err := s.st.Q.ListThreadAgents(ctx, part)
+		rows, err := s.st.Reader().ListThreadAgents(ctx, part)
 		if err != nil {
 			slog.Warn("读取派线程时指定的 agent", "err", err)
 			return out
@@ -209,7 +209,7 @@ func (s *Service) rolesOf(ctx context.Context, threads map[string]bool) roleTrai
 		return out
 	}
 	for part := range slices.Chunk(slices.Collect(maps.Keys(threads)), linkChunk) {
-		rows, err := s.st.Q.ListThreadsModelSourceEntries(ctx, part)
+		rows, err := s.st.Reader().ListThreadsModelSourceEntries(ctx, part)
 		if err != nil {
 			slog.Warn("读取线程的模型来源记录", "err", err)
 			return out
