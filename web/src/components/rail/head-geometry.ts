@@ -7,7 +7,7 @@
 
 /** 名字和状态两行（含上下留白）、收起后那一条的高度。 */
 export const HEAD_TEXT = 68;
-export const HEAD_BAR = 44;
+export const HEAD_BAR = 48;
 /** 开始往左收时台面还剩的高度；从这里到那一条要再滚过 `BAR_RUN`。 */
 const LAST_LEDGE = 52;
 export const BAR_RUN = LAST_LEDGE + HEAD_TEXT - HEAD_BAR;
@@ -94,7 +94,7 @@ export function headGeometry(i: HeadInput): HeadGeometry {
 	const lineScale = lerp(1, 0.85, shrinkText);
 	const textX =
 		i.barLeft + (solo ? end : end + (i.count - 1) * BAR_AVATAR_STEP) + 9;
-	const y = lerp(tall + 6, 4, bar ** 1.3);
+	const y = lerp(tall + 6, 6, bar ** 1.3);
 	return {
 		height,
 		ledge: bar > 0 ? Math.min(LAST_LEDGE, height) : tall,

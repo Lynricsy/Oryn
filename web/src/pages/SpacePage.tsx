@@ -3,7 +3,7 @@
  * expanded：聊天列（`ThreadScreen variant="coordinator"`）+ 右列（进度图 → 笔记 → 定时 → 线程），与线程页右栏同一套开关、关闭钮与拖宽，
  *   开合和列宽记在 `uiStore.spaceSide*`，与线程页分开。
  * medium：页头下一条两项标签「聊天 | 线程」，「线程」标签里是进度图、笔记、定时与线程列表；聊天切走时保持挂载。
- * compact：同两个视图，由页头右边的圆钮切换（线程页的视图菜单也在那里）。
+ * compact：同两个视图，页头右边的圆钮打开「线程」，那一页左上角返回对话。
  * 页头：项目、Space 名、可点开编辑的目标、菜单（编辑 / 归档 / 删除）；手机是同线程页的三件玻璃（`CompactHeader`），
  * 项目与目标在标题胶囊第二行，操作在标题菜单里。
  * 进度图在本 Space 线程的归档 / 交付 / 新建变化时重取（Space 没有实时推送，线程索引有）。
@@ -30,9 +30,21 @@ import {
 } from "../api/space-queries";
 import { isMissing, NotFoundPage } from "../components/layout/NotFoundPage";
 import {
+	NativePageHeader,
+	useNativePage,
+} from "../components/layout/PageHeader";
+import {
 	ChromeTail,
 	useChromeSides,
 } from "../components/layout/WindowControls";
+import { RailPageHead } from "../components/rail/RailPageHead";
+import {
+	RailCollapse,
+	RailToggle,
+	TOGGLE_FLAT,
+} from "../components/rail/RailToggle";
+import "../components/rail/rail.css";
+import { useRailFocus } from "../components/rail/use-rail-focus";
 import { SpaceDialog } from "../components/space/SpaceDialog";
 import { SpaceNotes } from "../components/space/SpaceNotes";
 import { SpaceProgress } from "../components/space/SpaceProgress";
@@ -55,6 +67,7 @@ import {
 	tabClass,
 } from "../components/ui/primitives";
 import { LoadError, QueryState, Skeleton } from "../components/ui/QueryState";
+import { useBackGuard } from "../lib/back-guard";
 import { confirmAction } from "../lib/confirm";
 import { ConversationThreadContext } from "../lib/conversation-thread";
 import { intentGeneration, useChatKey } from "../lib/intent";
@@ -65,7 +78,7 @@ import {
 import { useNerdMask } from "../lib/nerd-mask";
 import { usePresence } from "../lib/presence";
 import { focusKeys } from "../lib/roving";
-import { useBreakpoint, useSafeTop } from "../lib/viewport";
+import { useBreakpoint } from "../lib/viewport";
 import { useIndex } from "../state/stores";
 import { SIDE_MIN_WIDTH, uiStore, useUi } from "../state/ui";
 import {
@@ -146,8 +159,8 @@ function SpaceHeader({
 	layout: ScreenHeaderLayout;
 	/** 宽屏右列的开合；不给就没有开关（右列此时是标签） */
 	sideOpen?: boolean;
-	/** 手机：当前视图与切换（页头右边的圆钮）；宽屏不给 */
-	view?: { tab: SpaceTab; onTab: (tab: SpaceTab) => void };
+	/** 手机：页头右边的圆钮打开「线程」那一页；宽屏不给 */
+	view?: { onThreads: () => void };
 	onEdit: () => void;
 }): ReactNode {
 	const { t } = useTranslation();
@@ -227,9 +240,11 @@ function SpaceHeader({
 		},
 	};
 	if (view) {
-		const next: SpaceTab = view.tab === "chat" ? "threads" : "chat";
-		const nextIcon = next === "chat" ? "chats" : "list";
-		const nextLabel = t(`space.tab.${next}`);
+		const threads = {
+			icon: "list",
+			label: t("space.tab.threads"),
+			onSelect: view.onThreads,
+		} as const;
 		return (
 			<CompactHeader
 				id={space.id}
@@ -270,12 +285,7 @@ function SpaceHeader({
 				// 宫格一格只放得下短词，说的是哪个 Space 就在胶囊上
 				quick={[
 					{ ...editItem, label: t("common.edit") },
-					{
-						key: "view",
-						icon: nextIcon,
-						label: nextLabel,
-						onSelect: () => view.onTab(next),
-					},
+					{ key: "view", ...threads },
 					{
 						...archiveItem,
 						label: space.archivedAt
@@ -304,11 +314,9 @@ function SpaceHeader({
 				})}
 				tools={[
 					{
-						id: next,
-						icon: nextIcon,
-						label: nextLabel,
-						onSelect: () => view.onTab(next),
-						attrs: { "data-space-tab": next },
+						id: "threads",
+						...threads,
+						attrs: { "data-space-tab": "threads" },
 					},
 				]}
 			/>
@@ -343,21 +351,22 @@ function SpaceHeader({
 							{describeError(error, t)}
 						</span>
 					) : null}
-					{sideOpen !== undefined && (
-						<IconButton
-							icon="panel"
-							label={t("nav.infoPanel")}
-							active={sideOpen}
-							aria-expanded={sideOpen}
-							onClick={() => uiStore.getState().setSpaceSide(!sideOpen)}
-						/>
-					)}
 					<Menu
 						items={[editItem, notifyItem, reviewItem, archiveItem, deleteItem]}
 						trigger={(p) => (
 							<IconButton icon="more" label={t("space.menu")} {...p} />
 						)}
 					/>
+					{/* 开着时收起按钮在栏的右上角，这里不放第二个 */}
+					{sideOpen === false && (
+						<RailToggle
+							open={false}
+							waiting={0}
+							onToggle={() => uiStore.getState().setSpaceSide(true)}
+							className={TOGGLE_FLAT}
+							size={16}
+						/>
+					)}
 				</>
 			}
 		/>
@@ -419,7 +428,6 @@ function SpaceView({
 	const bp = useBreakpoint();
 	const expanded = bp === "expanded";
 	const compact = bp === "compact";
-	const safeTop = useSafeTop();
 	const chromeRight = useChromeSides().right !== null;
 	const sideOpen = useUi((x) => x.spaceSideOpen);
 	const sideWidth = useUi((x) => x.spaceSideWidth);
@@ -427,6 +435,12 @@ function SpaceView({
 	const space = useSpace(spaceId);
 	const [tab, setTab] = useState<SpaceTab>("chat");
 	const chatKey = useChatKey();
+	const native = useNativePage();
+	const chatRef = useRef<HTMLDivElement>(null);
+	const sideRef = useRef<HTMLElement>(null);
+	useRailFocus(expanded ? sideOpen : tab !== "chat", chatRef, sideRef);
+	// 手机上「线程」是盖住对话的一页：返回手势先回到对话
+	useBackGuard(compact && tab !== "chat", () => setTab("chat"));
 	useProgressRefresh(spaceId);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 换 Space 时回到聊天标签
 	useLayoutEffect(() => setTab("chat"), [spaceId]);
@@ -445,13 +459,15 @@ function SpaceView({
 						<SpaceHeader
 							space={s}
 							layout={layout}
-							view={compact ? { tab, onTab: setTab } : undefined}
+							view={
+								compact ? { onThreads: () => setTab("threads") } : undefined
+							}
 							sideOpen={expanded ? sideOpen : undefined}
 							onEdit={() => onEdit(s)}
 						/>
 					)
 				: undefined,
-		[s, onEdit, compact, tab, expanded, sideOpen],
+		[s, onEdit, compact, expanded, sideOpen],
 	);
 	if (!s || !header) {
 		if (space.isPending)
@@ -489,6 +505,7 @@ function SpaceView({
 			 * 见 ThreadPage 的转录面板）：叠在原处、仍参与布局，但透明且 inert（M9 审查 V1）。
 			 */}
 			<div
+				ref={chatRef}
 				data-testid="space-chat"
 				inert={away}
 				className={`flex h-full min-w-0 flex-1 ${away ? "pointer-events-none absolute inset-0 opacity-0" : "relative"}`}
@@ -510,6 +527,7 @@ function SpaceView({
 			</div>
 			{(sideShown || sideMounted) && (
 				<aside
+					ref={sideRef}
 					data-testid={expanded ? "space-side" : undefined}
 					aria-label={expanded ? t("nav.infoPanel") : undefined}
 					hidden={!sideShown}
@@ -518,7 +536,7 @@ function SpaceView({
 					className={`h-full min-w-0 ${
 						!expanded
 							? "flex-1"
-							: `relative shrink-0 transition-[width,margin-left] duration-[260ms] ease-out [&.is-resizing]:transition-none ${side.shown ? "ml-2 w-[var(--pw-eff)]" : "ml-0 w-0"}`
+							: `relative shrink-0 transition-[width,margin-left] duration-[260ms] ease-out motion-reduce:transition-none [&.is-resizing]:transition-none ${side.shown ? "ml-2 w-[var(--pw-eff)]" : "ml-0 w-0"}`
 					}`}
 					style={
 						expanded
@@ -541,7 +559,9 @@ function SpaceView({
 						className={`flex h-full min-w-0 flex-col ${
 							expanded
 								? `w-[var(--pw-eff)] transition-opacity duration-[260ms] ease-out ${side.shown ? "opacity-100" : "opacity-0"} ${DC_SHEET_RIGHT}`
-								: ""
+								: compact && !native
+									? "rail-page-in"
+									: ""
 						}`}
 					>
 						{expanded && (
@@ -552,35 +572,45 @@ function SpaceView({
 								<h2 className="min-w-0 flex-1 truncate font-semibold text-sm">
 									{t("nav.infoPanel")}
 								</h2>
-								{chromeRight ? (
-									<ChromeTail />
-								) : (
-									<IconButton
-										icon="close"
-										size={14}
-										label={t("common.close")}
-										onClick={() => uiStore.getState().setSpaceSide(false)}
-									/>
-								)}
+								<RailCollapse
+									onClose={() => uiStore.getState().setSpaceSide(false)}
+								/>
+								<ChromeTail />
 							</div>
 						)}
-						{!expanded && (
-							<div
-								className="relative z-10 shrink-0"
-								// 手机：聊天那份页头铺在状态栏下面、紧贴安全区；这一份在安全区内边距之下，自带的 8px 上边距要抵掉，切换时页头才不跳
-								style={compact && safeTop > 0 ? { marginTop: -8 } : undefined}
-							>
-								<NativeHeaderContext.Provider value={away}>
-									{header({
-										sidebarToggle: true,
-										veil: compact ? COMPACT_HEADER_VEIL : HEADER_VEIL + TAB_ROW,
-									})}
-								</NativeHeaderContext.Provider>
-								{!compact && (
-									<div className="veil-host relative flex h-10 items-center px-2 sm:px-3">
-										{tabs}
-									</div>
-								)}
+						{/* 只在露着时挂：它在时会撤掉外壳的顶部安全区，聊天那一页自己也在管 */}
+						{compact &&
+							(native ? (
+								away && (
+									<NativePageHeader
+										flow
+										nav={{
+											id: `${s.id}:side`,
+											title: s.name,
+											glyph: (
+												<ProjectBadge name={s.name} icon={s.icon} size={14} />
+											),
+											back: () => setTab("chat"),
+										}}
+									/>
+								)
+							) : (
+								<RailPageHead onBack={() => setTab("chat")}>
+									<ProjectBadge name={s.name} icon={s.icon} />
+									<h2 className="min-w-0 truncate font-semibold text-[15px]">
+										{s.name}
+									</h2>
+								</RailPageHead>
+							))}
+						{bp === "medium" && (
+							<div className="relative z-10 shrink-0">
+								{header({
+									sidebarToggle: true,
+									veil: HEADER_VEIL + TAB_ROW,
+								})}
+								<div className="veil-host relative flex h-10 items-center px-2 sm:px-3">
+									{tabs}
+								</div>
 							</div>
 						)}
 						<div

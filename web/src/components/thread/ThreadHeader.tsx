@@ -45,6 +45,7 @@ import { BrowserRelayChip } from "../BrowserRelayControl";
 import { boxThreadLabel } from "../boxes/box-model";
 import { PrChip, prRepoLabel } from "../github/PrChip";
 import { ChromeLead, ChromeTail } from "../layout/WindowControls";
+import { RailToggle, TOGGLE_FLAT } from "../rail/RailToggle";
 import { ScheduleChip, ScheduleRunChip } from "../schedule/ScheduleChip";
 import { Badge, ProjectBadge, StatusDot } from "../ui/data";
 import { Icon } from "../ui/icons";
@@ -734,7 +735,7 @@ export const ThreadHeader = memo(function ThreadHeader({
 	return (
 		<header
 			data-window-drag=""
-			className="veil-host relative isolate @container/header flex h-12 shrink-0 items-center gap-1.5 px-2 sm:px-3"
+			className="veil-host relative isolate @container/header flex h-12 shrink-0 items-center gap-1.5 px-2 sm:pl-3"
 			style={
 				safeTop > 0 ? { height: 48 + safeTop, paddingTop: safeTop } : undefined
 			}
@@ -948,20 +949,22 @@ export const ThreadHeader = memo(function ThreadHeader({
 						label={t("thread.tree")}
 						onClick={() => uiStore.getState().open({ kind: "tree" })}
 					/>
-					{panelToggle && (
-						<IconButton
-							icon="panel"
-							label={t("nav.infoPanel")}
-							active={panelOpen}
-							onClick={() => uiStore.getState().setPanel(!panelOpen)}
-						/>
-					)}
 					<Menu
 						items={menu}
 						trigger={(p) => (
 							<IconButton icon="more" label={t("thread.moreActions")} {...p} />
 						)}
 					/>
+					{/* 开着时收起按钮在栏的右上角，这里不放第二个 */}
+					{panelToggle && !panelOpen && (
+						<RailToggle
+							open={false}
+							waiting={0}
+							onToggle={() => uiStore.getState().setPanel(true)}
+							className={TOGGLE_FLAT}
+							size={16}
+						/>
+					)}
 				</>
 			)}
 			<ChromeTail />

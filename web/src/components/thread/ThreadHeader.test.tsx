@@ -202,19 +202,22 @@ describe("ThreadHeader PR 徽标", () => {
 	});
 });
 
-describe("ThreadHeader 信息面板开关", () => {
+describe("ThreadHeader 右侧栏的打开按钮", () => {
 	const initialWidth = window.innerWidth;
+	beforeEach(() => uiStore.getState().setPanel(false));
 	afterEach(() => {
 		window.innerWidth = initialWidth;
 		delete window.viewport;
 	});
 	const toggle = () =>
-		screen.queryByRole("button", { name: i18n.t("nav.infoPanel") });
+		screen.queryByRole("button", { name: i18n.t("rail.open") });
 
-	it("expanded 下显示", () => {
+	it("expanded 下收着时显示；点开后这里没有第二个按钮（收起在栏里）", () => {
 		window.innerWidth = 1280;
 		renderHeader("T-hdr-panel1", { title: "重连" });
-		expect(toggle()).toBeInTheDocument();
+		fireEvent.click(toggle() as HTMLElement);
+		expect(uiStore.getState().panelOpen).toBe(true);
+		expect(toggle()).toBeNull();
 	});
 
 	it("compact / medium 下不显示", () => {
