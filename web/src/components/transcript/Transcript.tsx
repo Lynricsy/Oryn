@@ -1613,6 +1613,11 @@ export const Transcript = memo(function Transcript({
 	const travel = useRef({ dir: 0, px: 0 });
 	const onReadRef = useRef(onReadDirection);
 	onReadRef.current = onReadDirection;
+	/** 到了最底下：收起的卡片放回来，往上翻的距离从头算 */
+	const landedRef = useRef(() => {
+		travel.current = { dir: 0, px: 0 };
+		onReadRef.current?.("forward");
+	});
 	const count = rows.length + 1; // 末尾一项放 footer（工作中指示等）
 	// 行高变了（测高、展开收起、流式增长）：虚拟列表在 ResizeObserver 回调里直接改写行的 top 与总高
 	// （directDomUpdates，同一帧生效、不经 React 重渲染；只有可见范围变了才重渲染），贴底跟随在这里接上
@@ -1875,6 +1880,8 @@ export const Transcript = memo(function Transcript({
 				const rest = el.scrollHeight - el.clientHeight - el.scrollTop;
 				if (rest <= 0.5) {
 					if (rest < -1) pullBack();
+					// 内容长了又缩回原处时没有滚动事件，到底由这里报
+					else landedRef.current();
 					return;
 				}
 				// 一帧卡久了按实际过去的时间走，一步就到底附近，不会越过去；平常的帧一步最多算 48ms
@@ -2071,10 +2078,11 @@ export const Transcript = memo(function Transcript({
 			loadEarlierRef.current();
 
 		const report = onReadRef.current;
-		// 一像素一像素滚回来的，到底时也要报，否则恢复了跟随、卡片还收着
-		const landed = delta > 0 && max - top <= 1;
 		// 触控板慢慢翻，一次可能只走一像素，也算；离底头一像素还算贴底，先记进距离
 		const nudge = pulling.current && delta < 0 && delta >= -1 && max - top > 0;
+		// 到了最底下、跟着最新内容，就要报，否则恢复了跟随、卡片还收着。不看这一次往哪边动：
+		// 一像素一像素滚回来的算；追的时候内容还在长、最后一行收走，被浏览器往回收到底的也算
+		const landed = max - top <= 1 && (delta > 0 || (stick.current && !nudge));
 		if (!report || (Math.abs(delta) <= 1 && !landed && !leaving && !nudge))
 			return;
 		const dir = Math.sign(delta);
@@ -2083,10 +2091,9 @@ export const Transcript = memo(function Transcript({
 			nudge ||
 			dragging.current ||
 			now < (dir < 0 ? intentUntil.current : forwardUntil.current);
-		if (bottom && dir > 0) {
+		if (landed || (bottom && dir > 0)) {
 			// 回到底部（含「回到底部」按钮与跟随新内容）：输入区属于这里
-			travel.current = { dir: 0, px: 0 };
-			report("forward");
+			landedRef.current();
 			return;
 		}
 		// 离底不远也算翻开：PageUp 的动画被补位置打断时只走几十像素
