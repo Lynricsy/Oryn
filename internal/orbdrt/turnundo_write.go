@@ -416,6 +416,7 @@ func samePrint(a, b fs.FileInfo) bool {
 
 // undoWork 是一个仓库这次要做的事。
 type undoWork struct {
+	proof   []*snapshotTurn
 	repo    undoRecordRepo
 	changes []undoChange
 	prints  map[string]fs.FileInfo
@@ -492,6 +493,15 @@ func (r *Runtime) runUndo(ctx context.Context, st *undoState, turns []string, re
 			return err
 		}
 		undoHook("ready")
+		// 扩展先换段号再来等起拍锁。准备临时文件期间重开的，整批都不能写。
+		for _, work := range works {
+			for _, s := range work.proof {
+				rng, reason := r.snapshotRange(ctx, work.repo.Top, s.Turn)
+				if reason != "" || rng.from != s.Start || rng.to != s.End || !r.currentSegment(s) {
+					return errStaleUndo()
+				}
+			}
+		}
 		if r.turns.waiting.Load() > 0 {
 			return errTurnRunning
 		}

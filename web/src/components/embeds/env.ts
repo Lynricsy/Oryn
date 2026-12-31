@@ -89,19 +89,23 @@ export function useLocalFile(
 	enabled: boolean,
 	named = false,
 	snapName?: string,
+	video = false,
 ): LocalFile {
 	const library = useLibraryPath(paths, named && !env.readOnly);
 	const known =
 		(snapName && paths.find((p) => fileNameOf(p) === snapName)) || library;
 	const direct = resolveLocalPath(paths[0] ?? "", env.cwd);
 	const orb = enabled && !env.readOnly ? threadOrb(env.threadId) : null;
-	const needRoot = orb !== null && direct === null;
+	// 视频后台预览前的路径解析也不能唤醒环境。冻结时用能直接解析的第一种写法。
+	const canProbe = orb !== null && (!video || orb.canPreview);
+	const needRoot = canProbe && direct === null;
 	const root = useQuery({
 		queryKey: ["orb-workdir", orb?.orbId, env.threadId, orb?.offline],
 		queryFn: async () => {
 			if (!orb) return null;
 			const roots = await orbFileSource(orb.orbId, env.threadId, {
 				offline: orb.offline,
+				bg: video || undefined,
 			}).roots();
 			return roots[0]?.path ?? null;
 		},
@@ -112,7 +116,7 @@ export function useLocalFile(
 	const candidates = paths
 		.map((p) => resolveLocalPath(p, base))
 		.filter((p) => p !== null);
-	const probing = orb !== null && candidates.length > 1;
+	const probing = canProbe && candidates.length > 1;
 	const found = useQuery({
 		queryKey: [
 			"embed-path",
@@ -125,6 +129,7 @@ export function useLocalFile(
 			if (!orb) return null;
 			const source = orbFileSource(orb.orbId, env.threadId, {
 				offline: orb.offline,
+				bg: video || undefined,
 			});
 			for (const p of candidates)
 				try {

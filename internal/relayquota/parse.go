@@ -32,8 +32,8 @@ var vendors = map[string]string{
 	"antigravity": "antigravity", "stencil": "stencil", "grok": "grok", "kimi": "kimi", "glm": "glm",
 }
 
-// contract 按额度约定第 1 版读一份返回。写错的字段只丢它所在的窗口，其余照常；ok 为假表示这根本不是约定的返回
-// （例如别的程序在同一路径上给了别的 JSON）。
+// contract 按额度约定第 1 版读一份返回。写错的字段只丢它所在的窗口，其余照常；ok 为假表示这不是约定的返回
+// （例如别的程序在同一路径上给了别的 JSON），issues 写明差在哪。
 func contract(body any) (accounts []apigen.RelayQuotaAccount, issues []apigen.RelayQuotaIssue, ok bool) {
 	p := &parser{}
 	obj, isObj := body.(map[string]any)
@@ -57,8 +57,15 @@ func contract(body any) (accounts []apigen.RelayQuotaAccount, issues []apigen.Re
 			return nil, p.issues, true
 		}
 		list, at = []any{obj}, func(int) string { return "" }
+	case isObj && has(obj, "name"):
+		p.add(apigen.RelayIssueMissing, "windows", nil)
+		return nil, p.issues, false
+	case isObj:
+		p.add(apigen.RelayIssueMissing, "accounts", nil)
+		return nil, p.issues, false
 	default:
-		return nil, nil, false
+		p.add(apigen.RelayIssueNotObject, "", body)
+		return nil, p.issues, false
 	}
 	if len(list) > maxAccounts {
 		p.add(apigen.RelayIssueTooMany, strings.TrimSuffix(at(0), "[0]"), nil)

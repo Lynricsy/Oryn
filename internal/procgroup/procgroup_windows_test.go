@@ -19,6 +19,15 @@ func init() {
 	}
 }
 
+// Windows 持有独立句柄，组长被回收后仍能清理它留下的后代。
+func TestGroupKillAfterWait(t *testing.T) {
+	cmd, g, grandchild := startHelper(t, "leave")
+	require.NoError(t, cmd.Wait())
+	require.True(t, Alive(grandchild))
+	_ = g.Kill()
+	gone(t, grandchild)
+}
+
 // occupy 反复拉起再结束进程，直到有一个分到 pid。拉起的都挂起着不运行，只占号。
 func occupy(t *testing.T, pid int) *exec.Cmd {
 	t.Helper()

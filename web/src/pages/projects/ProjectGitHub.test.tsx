@@ -152,6 +152,7 @@ describe("ProjectGitHubCard", () => {
 			...BOUND,
 			github: {
 				...(BOUND.github as NonNullable<Project["github"]>),
+				repoId: 0,
 				bound: false,
 				...(bindStatus ? { bindStatus } : {}),
 			},

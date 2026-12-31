@@ -13,6 +13,7 @@ import {
 } from "../../components/ui/AgentStatusAvatar";
 import { Icon } from "../../components/ui/icons";
 import { agentDefaultGlyph } from "../../lib/avatar-defaults";
+import { compactionBounds } from "../../lib/compaction-boundaries";
 import { formatDuration, formatTokens } from "../../lib/format";
 import { modelBrand, shortModelName } from "../../lib/model-brand";
 import { subagentActivity } from "../../state/subagent-tree";
@@ -578,7 +579,8 @@ function AgentProgressRow({
 	const { host } = row;
 	const status = str(p.status) ?? "running";
 	const state = PROGRESS_VISUAL[status] ?? "running";
-	const id = str(p.id) ?? "agent";
+	const agentId = str(p.id);
+	const id = agentId ?? "agent";
 	const live = state === "running";
 	const percentRaw = num(p.completionPercent);
 	const percent =
@@ -617,7 +619,13 @@ function AgentProgressRow({
 			}
 			stats={[
 				live && Context && contextTokens && model && (
-					<Context tokens={contextTokens} model={model} />
+					<Context
+						id={agentId ?? undefined}
+						toolCallId={toolCallId}
+						tokens={contextTokens}
+						model={model}
+						compactionBoundaries={compactionBounds(p.compactionBoundaries)}
+					/>
 				),
 				toolCount ? t("toolRender.task.tools", { count: toolCount }) : null,
 				tokens

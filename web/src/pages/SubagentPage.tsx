@@ -488,6 +488,9 @@ function SubagentScreen({
 											<SubagentContextRing
 												tokens={session.progress.contextTokens}
 												model={session.progress.resolvedModel}
+												compactionBoundaries={
+													session.progress.compactionBoundaries
+												}
 											/>
 										)}
 								</DockPillShell>
@@ -556,6 +559,7 @@ function SubagentStatus({
 					<SubagentContextRing
 						tokens={progress.contextTokens}
 						model={progress.resolvedModel}
+						compactionBoundaries={progress.compactionBoundaries}
 					/>
 				)}
 			</span>

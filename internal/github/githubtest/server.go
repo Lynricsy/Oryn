@@ -555,6 +555,11 @@ func (s *Server) getRepo(w http.ResponseWriter, r *http.Request) {
 		s.redirectRepo(w, r, to, "")
 		return
 	}
+	s.answerRepo(w, r, rp)
+}
+
+// answerRepo 回答一个仓库，按名字与按 id 取时相同；rp 为 nil 或读不到时回 404。调用方持锁。
+func (s *Server) answerRepo(w http.ResponseWriter, r *http.Request, rp *Repo) {
 	if rp == nil || !s.canRead(bearer(r), rp) {
 		fail(w, http.StatusNotFound, "Not Found")
 		return

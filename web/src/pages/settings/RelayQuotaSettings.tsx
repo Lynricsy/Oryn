@@ -452,7 +452,7 @@ function QuotaDialog({
 							</p>
 							<TryButton
 								busy={attempt.isPending}
-								disabled={!host}
+								disabled={!url.trim()}
 								onClick={run}
 							/>
 						</div>
@@ -470,6 +470,7 @@ function QuotaDialog({
 					reading && (
 						<Reading
 							q={q}
+							host={mode === "auto" ? q.host : host}
 							reading={reading}
 							quiet={!tried && source === "none"}
 							binder={(a) => (
@@ -518,11 +519,14 @@ function Result({ children }: { children: ReactNode }): ReactNode {
 /** 读到的结果：出错原因、写错的字段，和每个账号的额度（与额度页同一张卡）。 */
 function Reading({
 	q,
+	host,
 	reading,
 	quiet,
 	binder,
 }: {
 	q: RelayQuota;
+	/** 读的是哪个地址 */
+	host: string;
 	reading: RelayQuotaReading;
 	/** 平时没有额度不算出错，不写原因 */
 	quiet: boolean;
@@ -547,7 +551,9 @@ function Reading({
 				<Result>
 					<div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-muted text-xs">
 						<Badge tone="err">{t(`relayQuota.error.${e.code}`)}</Badge>
-						<span className="min-w-0 break-words">{errorDetail(e, t)}</span>
+						<span className="min-w-0 break-words">
+							{errorDetail(e, host, t)}
+						</span>
 					</div>
 				</Result>
 			)}
@@ -605,16 +611,29 @@ function Reading({
 	);
 }
 
+/** 只在读的那台机器上通的地址 */
+const LOOPBACK = /^(localhost|127\.[\d.]+|\[::1\])(:|$)/;
+
 function errorDetail(
 	e: NonNullable<RelayQuotaReading["error"]>,
+	host: string,
 	t: TFunction,
 ): string {
 	switch (e.code) {
+		case "unreachable":
+			return t(
+				`relayQuota.errorDetail.${LOOPBACK.test(host) ? "loopback" : "unreachable"}`,
+				{ host },
+			);
+		case "unknown_host":
+			return t("relayQuota.errorDetail.unknown_host", { host });
 		case "redirect":
 			return e.host
 				? t("relayQuota.errorDetail.redirect", { host: e.host })
 				: "";
+		case "tls":
 		case "timeout":
+		case "incomplete":
 		case "too_large":
 		case "insecure_url":
 		case "no_key":

@@ -19,8 +19,8 @@ import (
 	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/jobs"
 	"github.com/Lynricsy/Oryn/internal/link"
-	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/store/storetest"
 )
 
 // M4 §3：服务镜像、portal.configure、portal 拨号与合并的用户交互。
@@ -333,8 +333,7 @@ func TestDialPortal(t *testing.T) {
 // TouchUserCoalesced：同一 orb 在 min(1s, user_idle/2) 内至多写一次库；不同 orb 互不影响。
 func TestTouchUserCoalesced(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(ctx, t.TempDir())
-	require.NoError(t, err)
+	st := storetest.Open(t, ctx, t.TempDir())
 	t.Cleanup(func() { _ = st.Close() })
 	require.NoError(t, st.Q.CreateProvider(ctx, db.CreateProviderParams{ID: "prov_1", Name: "local", TokenHash: "h", CreatedAt: 1}))
 	mkOrb := func() string {
@@ -437,8 +436,7 @@ func TestPortalConfigureBarrierOnAdvance(t *testing.T) {
 // B5：合并时间只在写库成功后发布；窗口内的后来者等在途写入完成才返回；写失败不算已写，由后来者重写。
 func TestTouchUserCoalescedInflight(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(ctx, t.TempDir())
-	require.NoError(t, err)
+	st := storetest.Open(t, ctx, t.TempDir())
 	t.Cleanup(func() { _ = st.Close() })
 	require.NoError(t, st.Q.CreateProvider(ctx, db.CreateProviderParams{ID: "prov_1", Name: "local", TokenHash: "h", CreatedAt: 1}))
 	mkOrb := func() string {

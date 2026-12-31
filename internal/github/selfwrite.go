@@ -190,12 +190,12 @@ type selfProbe struct {
 //   - 发送者是某个槽位的登录名，且该槽位在事件目标上有同类别的预登记：有正文时正文哈希相等，无正文时在 selfWriteWindow 内。
 //
 // 发送者是槽位登录名但都没命中、而该槽位有写操作在途（响应还没回来，补充键未落库）时，按服务时钟延后 selfRecheckDelay 复查一次。
-func (s *Service) isSelfEvent(ctx context.Context, ev selfProbe) bool {
+func (s *Service) isSelfEvent(ctx context.Context, ev selfProbe) (bool, error) {
 	slot := ""
 	if ev.sender.Login != "" {
 		ids, err := s.st.Q.ListGithubIdentities(ctx)
 		if err != nil {
-			slog.Warn("github: 读取身份失败", "err", err)
+			return false, err
 		}
 		for _, id := range ids {
 			if strings.EqualFold(id.Login, ev.sender.Login) {
@@ -203,16 +203,13 @@ func (s *Service) isSelfEvent(ctx context.Context, ev selfProbe) bool {
 			}
 		}
 	}
-	if slot == slotAgent {
-		return true
-	}
-	if s.selfMatch(ctx, slot, ev) {
-		return true
+	if slot == slotAgent || s.selfMatch(ctx, slot, ev) {
+		return true, nil
 	}
 	if slot == "" || !s.selfWriteInflight(slot) || !s.sleep(ctx, selfRecheckDelay) {
-		return false
+		return false, nil
 	}
-	return s.selfMatch(ctx, slot, ev)
+	return s.selfMatch(ctx, slot, ev), nil
 }
 
 // selfMatch 查补充键与（slot 非空时）该槽位的预登记。
@@ -283,7 +280,7 @@ func repoPrefixes(r repoPayload) []string {
 		out = append(out, "/repos/"+strings.ToLower(r.FullName))
 	}
 	if r.ID != 0 {
-		out = append(out, "/repositories/"+strconv.FormatInt(r.ID, 10))
+		out = append(out, repoIDPath(r.ID))
 	}
 	return out
 }

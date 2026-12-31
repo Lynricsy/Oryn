@@ -54,7 +54,7 @@ const MODELS: Status["models"] = [
 		defaultEffort: "medium",
 		contextWindow: 440_000,
 		maxTokens: 65_536,
-		input: ["text", "image"],
+		input: ["text", "image", "audio", "video"],
 	},
 	{
 		id: "gemini-4-flash",

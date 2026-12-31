@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/procgroup"
 )
 
 // auth 只解码公开字段，不把凭据文件路径、原始输出或登录码写进错误。
@@ -29,7 +30,7 @@ func (s *Service) auth(ctx context.Context, action string) (authResult, error) {
 	cmd := s.link.command(ctx, s.link.path, append(args, "--format", "json")...)
 	out := tail{limit: 64 << 10}
 	cmd.Stdout = &out
-	if err := cmd.Run(); err != nil {
+	if err := procgroup.RunKeepDescendants(cmd); err != nil {
 		if ctx.Err() != nil {
 			err = ctx.Err()
 		}

@@ -21,32 +21,22 @@ const ForgottenMark = "forgotten:"
 // errThreadForgotten 是网关对忘掉的线程的应答。422 让 Core 把主动记的内容移进隔离区、不再重发。
 var errThreadForgotten = &Error{Status: http.StatusUnprocessableEntity, Code: "memory_thread_forgotten", Message: "这个线程已从记忆里忘掉，不再写入"}
 
-// ExcludeThread 让线程与它现有的全部副本不再进助手记忆，返回这次新记的标记。
-func (s *Service) ExcludeThread(ctx context.Context, threadID string) ([]string, error) {
-	return s.markThread(ctx, threadID, "")
-}
-
 // forgetThread 让线程与它现有的全部副本不再进工程记忆与助手记忆，返回这次新记的标记。
 func (s *Service) forgetThread(ctx context.Context, threadID string) ([]string, error) {
-	return s.markThread(ctx, threadID, ForgottenMark)
-}
-
-// markThread 给线程与它的副本补上 mark。边记边可能有新的副本，所以一直查到没有漏的为止。
-func (s *Service) markThread(ctx context.Context, threadID, mark string) ([]string, error) {
 	ctx = context.WithoutCancel(ctx)
 	var added []string
 	for {
-		ids, err := s.cfg.Q.ListUnmarkedForks(ctx, db.ListUnmarkedForksParams{ThreadID: threadID, Mark: mark})
+		ids, err := s.cfg.Q.ListMemoryForks(ctx, db.ListMemoryForksParams{ThreadID: threadID, Mark: ForgottenMark})
 		if err != nil || len(ids) == 0 {
 			return added, err
 		}
 		for _, id := range ids {
 			if err := s.cfg.Q.InsertOwnerMemoryExclusion(ctx, db.InsertOwnerMemoryExclusionParams{
-				Kind: string(apigen.OwnerMemoryExclusionThread), TargetID: mark + id, CreatedAt: s.cfg.Now().UnixMilli(),
+				Kind: string(apigen.OwnerMemoryExclusionThread), TargetID: ForgottenMark + id, CreatedAt: s.cfg.Now().UnixMilli(),
 			}); err != nil {
 				return added, err
 			}
-			added = append(added, mark+id)
+			added = append(added, ForgottenMark+id)
 		}
 	}
 }

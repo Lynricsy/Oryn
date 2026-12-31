@@ -14,6 +14,7 @@
 import type { ComponentType, ReactNode } from "react";
 import type { AgentVisualState } from "../components/ui/AgentStatusAvatar";
 import type { ViewAnswer } from "../lib/view/answer";
+import type { SubagentProgress } from "../state/subagent-tree";
 
 export interface ToolResultText {
 	type: "text";
@@ -121,6 +122,8 @@ export interface ToolRenderHost {
 	 * 只读的分享页不提供。
 	 */
 	orbFileUrl?(path: string): string | null;
+	/** orbFileUrl 的后台取帧地址，不唤醒环境；冻结时返回 null。 */
+	orbVideoPreviewUrl?(url: string): string | null;
 	/** 这次调用的结果里某个文件存在控制面上的快照地址（`Entry.embeds`，录屏的录像）；没有存档时 null。分享页也提供。 */
 	snapshotUrl?(path: string): string | null;
 	/**
@@ -188,6 +191,10 @@ export interface AgentAvatarProps {
 
 /** `ToolRenderHost.AgentContext` 的参数。 */
 export interface AgentContextProps {
+	/** task 卡片用这两个标识匹配同一次派工的实时进度。 */
+	id?: string;
+	toolCallId?: string;
+	compactionBoundaries?: SubagentProgress["compactionBoundaries"];
 	/** 当前占用的上下文 token 数。 */
 	tokens: number;
 	/** 实际所用的模型（`provider/id`，可带 `:级别`）。 */

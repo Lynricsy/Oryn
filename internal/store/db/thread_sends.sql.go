@@ -481,6 +481,8 @@ DELETE FROM thread_sends WHERE thread_sends.thread_id = ?1 AND frame IS NULL AND
   AND NOT EXISTS (SELECT 1 FROM thread_reports AS r WHERE r.report_to = thread_sends.thread_id
     AND thread_sends.key IN (r.gen, r.gen || '_update', r.note_key))
   AND NOT EXISTS (SELECT 1 FROM space_messages AS m WHERE m.id = thread_sends.key AND (m.settled_at IS NULL OR m.unconfirmed = 1))
+  AND NOT EXISTS (SELECT 1 FROM owner_questions AS q WHERE thread_sends.key GLOB 'kept_oqs_*'
+    AND q.id = substr(thread_sends.key, 6) AND q.thread_id = thread_sends.thread_id AND q.delivered_at IS NULL)
 `
 
 type PruneThreadSendsParams struct {
@@ -489,8 +491,8 @@ type PruneThreadSendsParams struct {
 	Before         int64  `json:"before"`
 }
 
-// Telegram redelivers an unconfirmed update for up to 24 hours, so its keys (tg_*) are kept longer. A thread report or a message between
-// Spaces is kept until it is settled: the key is what keeps it from being delivered twice. Only rows without a body are deleted.
+// Telegram redelivers an unconfirmed update for up to 24 hours, so its keys (tg_*) are kept longer. Thread reports, messages between
+// Spaces and question results (kept_oqs_*) keep their keys until settled to prevent duplicate delivery. Only rows without a body are deleted.
 func (q *Queries) PruneThreadSends(ctx context.Context, arg PruneThreadSendsParams) error {
 	_, err := q.db.ExecContext(ctx, pruneThreadSends, arg.ThreadID, arg.TelegramBefore, arg.Before)
 	return err

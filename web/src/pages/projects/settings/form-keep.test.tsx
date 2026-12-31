@@ -110,12 +110,12 @@ describe("别处改了项目", () => {
 
 	it("同一字段两边都改：选用别处的，表单换成它，不再算没保存", async () => {
 		const { refetch } = mount(page("overview"));
-		type(await screen.findByLabelText(/^描述/), "我写的");
+		type(await screen.findByLabelText(/^一句话简介/), "我写的");
 		elsewhere({ description: "别处写的" });
 		await act(refetch);
 		await waitFor(() => expect(conflicts()).toHaveLength(1));
 		pick("takeTheirs");
-		expect(screen.getByLabelText(/^描述/)).toHaveValue("别处写的");
+		expect(screen.getByLabelText(/^一句话简介/)).toHaveValue("别处写的");
 		expect(hasRegisteredUnsaved()).toBe(false);
 	});
 

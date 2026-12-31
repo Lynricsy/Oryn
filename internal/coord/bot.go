@@ -730,7 +730,7 @@ func (s *Service) toolArchiveBot(ctx context.Context, c toolCtx, b db.Bot) (any,
 			Title:   fmt.Sprintf("Let the assistant archive the bot %q?", name),
 			Summary: summary,
 			Args:    a,
-			Card: &confirmCard{Kind: cardArchiveBot, Object: name, Reason: reasonUnattended,
+			Card: &confirmCard{Kind: cardArchiveBot, Recover: "restore", Object: name, Reason: reasonUnattended,
 				Facts: []confirmFact{{Key: "note", Value: "Its main conversation is archived and its schedules pause; you can restore it in Settings.", Code: ToolArchiveBot}}},
 		})
 	}

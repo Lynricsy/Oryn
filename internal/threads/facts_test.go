@@ -108,7 +108,7 @@ func (e *factsEnv) resetDone(tid, file string) {
 // 三张事实表除自增 id 之外的全部列，按 (thread_id, entry_seq) 排序。
 const (
 	usageCols = `thread_id, entry_seq, ts, provider, model, purpose, stop_reason, ukey, input_tokens, output_tokens,
-		cache_read_tokens, cache_write_tokens, cost_usd, duration_ms, ttft_ms, is_subagent, project_id, space_id`
+		cache_read_tokens, cache_write_tokens, cost_usd, duration_ms, ttft_ms, is_subagent, project_id, space_id, unknown_cost_error`
 	toolCols = `thread_id, entry_seq, ts, tool, is_error, ukey, project_id, space_id`
 	turnCols = `thread_id, entry_seq, ts, ukey, project_id, space_id`
 )

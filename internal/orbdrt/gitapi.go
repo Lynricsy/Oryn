@@ -20,6 +20,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/gitdiff"
+	"github.com/Lynricsy/Oryn/internal/procgroup"
 )
 
 // 改动接口（M3 计划 4.1）：orbd 直接跑 git。omp 自带的 get_git_changes 只有 HEAD↔工作区，无暂存与 commit 列表。
@@ -78,7 +79,8 @@ func (r *Runtime) gitWithEnv(ctx context.Context, dir string, extra map[string]s
 		"-c", "core.quotepath=off", "-c", "color.ui=false",
 		"-c", "diff.noprefix=false", "-c", "diff.mnemonicPrefix=false",
 	}, args...)
-	cmd := r.bins.groupCommand(ctx, gitWaitDelay, "git", full...)
+	cmd := r.bins.command(ctx, "git", full...)
+	cmd.WaitDelay = gitWaitDelay
 	env := r.baseEnv()
 	env["GIT_OPTIONAL_LOCKS"] = "0"
 	maps.Copy(env, extra)
@@ -94,17 +96,18 @@ func (r *Runtime) gitWithEnv(ctx context.Context, dir string, extra map[string]s
 	if err != nil {
 		return gitResult{}, err
 	}
-	if err := cmd.Start(); err != nil {
+	group, err := procgroup.Start(cmd)
+	if err != nil {
 		return gitResult{}, err
 	}
 	out, rerr := io.ReadAll(io.LimitReader(pipe, int64(limit)+1))
 	res := gitResult{out: out}
 	if len(out) > limit {
 		res.out, res.truncated = out[:limit], true
-		killCmdGroup(cmd)
+		_ = group.Kill()
 		_, _ = io.Copy(io.Discard, pipe)
 	}
-	werr := cmd.Wait()
+	werr := group.WaitKeepDescendants(cmd)
 	res.stderr = stderr.String()
 	if ctx.Err() != nil && !res.truncated {
 		return res, errf(http.StatusInternalServerError, "git_failed", "git %s timed out", args[0])

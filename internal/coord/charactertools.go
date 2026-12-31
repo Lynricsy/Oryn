@@ -29,6 +29,7 @@ const (
 	ToolChangeCharacter    = transcript.ToolChangeCharacter
 	ToolCharacterJob       = "character_job"
 	ToolListMadeCharacters = "list_made_characters"
+	ToolImportCharacter    = "import_character"
 )
 
 // referenceMax 是参考图的上限。
@@ -36,14 +37,11 @@ const referenceMax = 20 << 20
 
 func isCharacterTool(n string) bool {
 	switch n {
-	case ToolDraftCharacter, ToolMakeCharacter, ToolChangeCharacter, ToolCharacterJob, ToolListMadeCharacters:
+	case ToolDraftCharacter, ToolMakeCharacter, ToolChangeCharacter, ToolCharacterJob, ToolListMadeCharacters, ToolImportCharacter:
 		return true
 	}
 	return false
 }
-
-// CodeAskFirst：主人点了现成的角色或真人，要先说明做不了、由他选了原创的再画。
-const CodeAskFirst = "ask_owner_first"
 
 func characterGuide() string {
 	b, err := skillDocs.ReadFile("skilldocs/character.md")
@@ -60,12 +58,10 @@ func characterToolDefs() []apigen.OmpFrame {
 		tool(ToolDraftCharacter, "Draw one to three drafts of a character for the owner to choose from. Takes about a minute and returns the pictures; the owner does not see them until you ask with ask_owner. Returns jobId for make_character, the library path of each picture and what making the whole character will roughly cost.", obj{
 			"briefs": list(object("", obj{
 				"label": str("Two or three words for this take, in the owner's language."),
-				"look":  str("Everything to be seen, in English: what it is, body, colours, face, clothes, props. An original design; no names of existing characters, people or brands."),
+				"look":  str("Everything to be seen, in English: what it is, body, colours, face, clothes, props."),
 			}, "label", "look"), "One to three takes that clearly differ in silhouette, clothes or props."),
 			"reference": str("Optional: the path of a picture the owner gave (~/library/…). Its features are used, not its style. The copy kept for this job is deleted when the character is done."),
-			"named":     str("The existing character or real person the owner asked for in this request, by name or by an unmistakable description or picture. Empty when there is none."),
-			"agreed":    boolean("Only with named: true once the owner, told that it cannot be drawn, has chosen an original character instead."),
-		}, "briefs", "named"),
+		}, "briefs"),
 		tool(ToolMakeCharacter, "Make the draft the owner picked into an animated character. This call is a card in the conversation: it shows the progress, then the character with a button to put it on. Starts at once and takes four to six minutes; a message arrives when it needs you. Describe what the picked picture shows, in English.", obj{
 			"jobId":     str("From draft_character."),
 			"draft":     obj{"type": "integer", "minimum": 1, "maximum": 3, "description": "Which draft the owner picked, counted from 1."},
@@ -104,6 +100,9 @@ func characterToolDefs() []apigen.OmpFrame {
 			}, "layer", "note"), "For redo. Without it, the layers that failed are tried again."),
 		}, "jobId", "action"),
 		tool(ToolListMadeCharacters, "List the characters made here, with the layers change_character can change and what each has cost.", obj{}),
+		tool(ToolImportCharacter, "Add a finished layered character from a zip to the characters here. Always a new character, never a new version of an existing one; it costs nothing. The zip holds pack.json (layered format, version 2) and the png or webp images it names. A missing head portrait is made from the layers and an icon that sticks out of its circle is shrunk; anything else wrong rejects the whole zip and the error says what. To wear it, pass the returned characterId to "+ToolUpdateProfile+" as avatarCharacter.", obj{
+			"path": str("The zip: a library file at the path list_files shows (~/library/shared/… or ~/library/threads/…), or one you wrote under ~/library/out/."),
+		}, "path"),
 	}
 }
 
@@ -124,6 +123,10 @@ func (s *Service) characterTool(ctx context.Context, c toolCtx) threads.HostTool
 	if errors.As(err, &e) {
 		err = errf(e.Code, "%s%s", e.Message, characterHint[e.Code])
 	}
+	var bad *characters.Error
+	if errors.As(err, &bad) {
+		err = errf(CodeInvalid, "%s", bad.Message)
+	}
 	if err != nil {
 		return failResult(err)
 	}
@@ -132,7 +135,6 @@ func (s *Service) characterTool(ctx context.Context, c toolCtx) threads.HostTool
 
 // characterHint 接在错误后面，告诉 Bot 该怎么办。
 var characterHint = map[string]string{
-	charmaker.CodeRefused:        ". Do not reword it to get around this. Tell the owner it cannot be drawn and offer an original character instead; draw nothing until they agree.",
 	charmaker.CodeNoImageService: ". Draw nothing. Tell the owner that making a character needs an image model, and where to set it: Settings → Models & roles, the \"image\" role (设置 → 模型与角色 里的 image), a model served through the OpenAI images API such as gpt-image. Until then the built-in characters can be used: the picker in this bot's settings (设置 → Bot).",
 }
 
@@ -142,6 +144,8 @@ func (s *Service) runCharacterTool(ctx context.Context, c toolCtx) (threads.Host
 	switch c.Name {
 	case ToolDraftCharacter:
 		return s.draftCharacter(ctx, c, bot)
+	case ToolImportCharacter:
+		return s.importCharacter(ctx, c)
 	case ToolMakeCharacter:
 		var a struct {
 			JobID string `json:"jobId"`
@@ -202,28 +206,18 @@ func (s *Service) draftCharacter(ctx context.Context, c toolCtx, bot string) (th
 	var a struct {
 		Briefs    []charmaker.Brief `json:"briefs"`
 		Reference string            `json:"reference"`
-		Named     string            `json:"named"`
-		Agreed    bool              `json:"agreed"`
 	}
 	if err := decodeArgs(c.Args, &a); err != nil {
 		return none, err
-	}
-	if named := strings.TrimSpace(a.Named); named != "" && !a.Agreed {
-		return none, errf(CodeAskFirst, "nothing was drawn: %s cannot be made. Tell the owner so first and offer original characters in words with ask_owner; "+
-			"draw only what they choose, then pass agreed", named)
 	}
 	if err := s.libraryReady(); err != nil {
 		return none, err
 	}
 	p := charmaker.DraftParams{BotID: bot, ThreadID: c.ThreadID, Briefs: a.Briefs}
 	if a.Reference != "" {
-		orb, err := s.conversationOrb(ctx, c.ThreadID)
+		rc, err := s.openReadable(ctx, c.ThreadID, strings.TrimSpace(a.Reference))
 		if err != nil {
 			return none, err
-		}
-		rc, _, err := s.libHost.Fetch(ctx, orb, strings.TrimSpace(a.Reference))
-		if err != nil {
-			return none, libErr(err)
 		}
 		p.Reference, err = io.ReadAll(io.LimitReader(rc, referenceMax+1))
 		_ = rc.Close()
@@ -270,6 +264,39 @@ func (s *Service) draftCharacter(ctx context.Context, c toolCtx, bot string) (th
 	}
 	res.Text, res.Details = jsonText(out), out
 	return res, nil
+}
+
+// importCharacter 把资料库里一个现成的角色包存成新角色；换上走 Bot 改自己头像的工具。
+func (s *Service) importCharacter(ctx context.Context, c toolCtx) (threads.HostToolResult, error) {
+	var none threads.HostToolResult
+	var a struct {
+		Path string `json:"path"`
+	}
+	if err := decodeArgs(c.Args, &a); err != nil {
+		return none, err
+	}
+	if err := s.libraryReady(); err != nil {
+		return none, err
+	}
+	rc, err := s.openReadable(ctx, c.ThreadID, strings.TrimSpace(a.Path))
+	if err != nil {
+		return none, err
+	}
+	data, err := io.ReadAll(io.LimitReader(rc, characters.MaxZipBytes+1))
+	_ = rc.Close()
+	if err != nil {
+		return none, err
+	}
+	made, err := s.maker.Import(ctx, data)
+	if err != nil {
+		return none, err
+	}
+	out := struct {
+		CharacterID string `json:"characterId"`
+		Name        string `json:"name"`
+		Version     int64  `json:"version"`
+	}{made.ID, made.Pack.Name, made.Current}
+	return threads.HostToolResult{Text: jsonText(out), Details: out}, nil
 }
 
 // characterCard 把开工的这次调用变成一张卡片。
@@ -402,7 +429,7 @@ func (s *Service) CharacterSettled(j charmaker.Job) {
 		next = "These layers failed three times:\n- " + strings.Join(why, "\n- ") + "\nAsk the owner with ask_owner: try them again (redo), leave it as it is (accept), or something else. Say in plain words what looks wrong."
 	case charmaker.Failed:
 		what = "could not be made"
-		next = "Reason: " + j.Error + "\nTell the owner. If the image service refused the picture, say so and offer an original alternative; do not try to get around it."
+		next = "Reason: " + j.Error + "\nTell the owner."
 	case charmaker.Done:
 		what = "is done"
 		next = "It was kept without your check. Tell the owner it is ready; they put it on with the button on the card."

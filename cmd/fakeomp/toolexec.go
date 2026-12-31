@@ -199,18 +199,19 @@ func (s *server) stopTurn(args map[string]any) map[string]any {
 
 // runBash 用 sh -c 执行命令（独立进程组，中止时杀整组），每读到一段输出发一帧累计的部分结果。
 func (s *server) runBash(ctx context.Context, callID, command string) map[string]any {
-	cmd := exec.Command("/bin/sh", "-c", command)
-	procgroup.Set(cmd)
+	cmd := exec.CommandContext(ctx, "/bin/sh", "-c", command)
 	out, err := cmd.StdoutPipe()
 	if err != nil {
 		return textResult(err.Error(), true)
 	}
 	cmd.Stderr = cmd.Stdout
-	if err := cmd.Start(); err != nil {
+	group, err := procgroup.Start(cmd)
+	if err != nil {
+		if ctx.Err() != nil {
+			return textResult("Cancelled by host", true)
+		}
 		return textResult(err.Error(), true)
 	}
-	stop := context.AfterFunc(ctx, func() { _ = procgroup.Kill(cmd.Process.Pid) })
-	defer stop()
 	var acc bytes.Buffer
 	buf := make([]byte, 4096)
 	for {
@@ -223,7 +224,7 @@ func (s *server) runBash(ctx context.Context, callID, command string) map[string
 			break
 		}
 	}
-	werr := cmd.Wait()
+	werr := group.WaitKeepDescendants(cmd)
 	if ctx.Err() != nil {
 		return textResult("Cancelled by host", true)
 	}

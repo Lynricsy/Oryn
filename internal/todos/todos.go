@@ -389,17 +389,25 @@ func ownOpen(ctx context.Context, q *db.Queries, projectID, threadID, id string)
 	return cur, nil
 }
 
-// ClearDone 删除项目全部已完成的待办，返回剩下的。
-func (s *Service) ClearDone(ctx context.Context, projectID string) ([]apigen.ProjectTodo, error) {
+// ClearDone 只删指定范围内仍已完成的待办。nil 表示全部，非 nil 的空切片不删。
+func (s *Service) ClearDone(ctx context.Context, projectID string, ids []string) ([]apigen.ProjectTodo, error) {
+	if len(ids) > MaxPerProject {
+		return nil, errf(CodeInvalid, "too many to-do IDs")
+	}
 	var out []apigen.ProjectTodo
 	err := s.st.Tx(ctx, func(q *db.Queries) error {
 		if _, err := project(ctx, q, projectID, true); err != nil {
 			return err
 		}
-		if _, err := q.DeleteDoneProjectTodos(ctx, projectID); err != nil {
+		var err error
+		if ids == nil {
+			_, err = q.DeleteDoneProjectTodos(ctx, projectID)
+		} else if len(ids) > 0 {
+			_, err = q.DeleteDoneProjectTodosByIDs(ctx, db.DeleteDoneProjectTodosByIDsParams{ProjectID: projectID, Ids: ids})
+		}
+		if err != nil {
 			return err
 		}
-		var err error
 		out, err = list(ctx, q, projectID)
 		return err
 	})

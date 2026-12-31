@@ -492,11 +492,14 @@ overlay(
 	"settings.account.crop",
 	"account",
 	async (page) => {
-		await page.locator("main input[type=file]").first().setInputFiles({
-			name: "avatar.png",
-			mimeType: "image/png",
-			buffer: AVATAR_PNG,
-		});
+		await page
+			.locator("main input[type=file][accept^='image/']")
+			.first()
+			.setInputFiles({
+				name: "avatar.png",
+				mimeType: "image/png",
+				buffer: AVATAR_PNG,
+			});
 	},
 	{ noReopen: true },
 );

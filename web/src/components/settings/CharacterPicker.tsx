@@ -9,9 +9,11 @@ import {
 	useCharacters,
 	useCharacterVersions,
 	useDeleteCharacter,
+	useImportCharacter,
 	useRestoreCharacter,
 	useUseCharacterVersion,
 } from "../../api/character-queries";
+import { ApiError } from "../../api/client";
 import { formatRelative } from "../../lib/format";
 import { showToast } from "../../state/toasts";
 import { BUILTIN_IDS } from "../character/builtin";
@@ -89,15 +91,65 @@ export function CharacterPicker({
 					</button>
 				)}
 			</fieldset>
-			{(chosen || deleted.length > 0) && (
-				<div className="flex flex-wrap items-center gap-1">
-					{chosen && (
-						<Chosen key={chosen.id} character={chosen} onGone={onGone} />
-					)}
-					{deleted.length > 0 && <Deleted characters={deleted} />}
-				</div>
-			)}
+			<div className="flex flex-wrap items-center gap-1">
+				{chosen && (
+					<Chosen key={chosen.id} character={chosen} onGone={onGone} />
+				)}
+				<Import />
+				{deleted.length > 0 && <Deleted characters={deleted} />}
+			</div>
 		</div>
+	);
+}
+
+/** 导入现成的角色包：收进来排在后面，不替主人换上。 */
+function Import(): ReactNode {
+	const { t } = useTranslation();
+	const add = useImportCharacter();
+	const input = useRef<HTMLInputElement>(null);
+	const pick = async (file: File) => {
+		try {
+			const { name } = await add.mutateAsync(file);
+			showToast({ text: t("character.imported", { name }) });
+		} catch (err) {
+			const why =
+				err instanceof ApiError &&
+				(err.code === "bad_character" || err.code === "too_large")
+					? err.message
+					: undefined;
+			showToast({
+				text: why
+					? t("character.importRejected", { why })
+					: t("character.importFailed"),
+				tone: "err",
+			});
+		}
+	};
+	return (
+		<>
+			<Button
+				size="sm"
+				variant="ghost"
+				icon="upload"
+				pending={add.isPending}
+				onClick={() => input.current?.click()}
+			>
+				{t("character.import")}
+			</Button>
+			<input
+				ref={input}
+				type="file"
+				accept=".zip,application/zip"
+				hidden
+				aria-label={t("character.import")}
+				onChange={(e) => {
+					const file = e.currentTarget.files?.[0];
+					// 清掉，改好同一个文件还能再选
+					e.currentTarget.value = "";
+					if (file) void pick(file);
+				}}
+			/>
+		</>
 	);
 }
 

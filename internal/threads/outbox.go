@@ -1031,6 +1031,22 @@ var stopCommands = map[string]bool{"abort": true, "queue_clear": true, "abort_an
 // ResumeSends 在控制面启动、协调服务就位之后加载有未送达消息的线程，需要时唤醒它们的 orb；同时进行的不超过 resumeParallel 个。
 func (s *Service) ResumeSends() {
 	s.go_(func(ctx context.Context) {
+		ids, err := s.st.Reader().ListArchivedStartupThreads(ctx)
+		if err != nil {
+			slog.Error("threads: 读取归档首批命令失败", "err", err)
+			return
+		}
+		for _, id := range ids {
+			if ctx.Err() != nil {
+				return
+			}
+			// 与重连、取消归档共用 get 的一次性加载，不唤醒 orb。
+			if _, err := s.get(ctx, id); err != nil && !errors.Is(err, ErrNotFound) {
+				slog.Warn("threads: 加载归档首批命令失败", "thread", id, "err", err)
+			}
+		}
+	})
+	s.go_(func(ctx context.Context) {
 		threads, err := s.st.Q.ListThreadsWithOpenSends(ctx)
 		if err != nil {
 			slog.Error("threads: 读取有未送达消息的线程失败", "err", err)

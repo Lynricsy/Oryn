@@ -60,3 +60,28 @@ func TestOrbThreadCreateFromUntrustedParent(t *testing.T) {
 	assert.True(t, orb.Untrusted)
 	assert.Equal(t, "agent", orb.GithubIdentity)
 }
+
+// 不可信线程只能给自己这条线程设定时，不能借定时开出新线程；设完仍不可信。
+func TestUntrustedThreadSchedulesOnlyItself(t *testing.T) {
+	e := newEnv(t, true)
+	e.th.SetGitHub(&agentOnly{})
+	e.th.SetProfiles(&ownerDefaultProfile{})
+	me, err := e.th.Create(e.ctx, threads.CreateParams{Prompt: "x", ProjectID: e.project("alpha"), Automation: true, Untrusted: true})
+	require.NoError(t, err)
+	require.NotNil(t, me.OrbID)
+	other := e.threadOn(e.newOrb(), "", "", "")
+	every := "1h"
+	put := func(in apigen.ScheduleInput) (any, error) {
+		in.Kind, in.Every, in.Prompt = "every", &every, "p"
+		return e.c.onSchedulePut(e.ctx, *me.OrbID, raw(apigen.LinkCtlSchedulePutParams{ThreadID: me.ID, Input: in}))
+	}
+	_, err = put(apigen.ScheduleInput{ThreadID: &other.ID})
+	assert.Equal(t, CodeForbidden, ctlCode(t, err))
+	mode := apigen.ScheduleModeNewThread
+	_, err = put(apigen.ScheduleInput{Mode: &mode})
+	assert.Equal(t, CodeInvalidSchedule, ctlCode(t, err))
+	res, err := put(apigen.ScheduleInput{})
+	require.NoError(t, err)
+	assert.Equal(t, me.ID, deref(res.(apigen.LinkCtlScheduleResult).Schedule.ThreadID))
+	assert.True(t, e.row(me.ID).Untrusted)
+}

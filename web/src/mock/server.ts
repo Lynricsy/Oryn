@@ -332,6 +332,7 @@ const MOCK_CATALOG_MODELS: Schemas["CatalogModel"][] = [
 			["low", "medium", "high"],
 		),
 		contextWindow: 1_000_000,
+		input: ["text", "image", "audio", "video"],
 	},
 	mockCatalogModel("deepseek", "deepseek-flash", "DeepSeek Flash", "chat", [
 		"low",
@@ -1784,6 +1785,10 @@ export class MockServer {
 			this.states.set(DESKTOP_THREADS.takenOver, {
 				...coldState,
 				contextUsage: { tokens: 236_000, contextWindow: 400_000, percent: 59 },
+				compactionBoundaries: {
+					thresholdPercent: 50,
+					speculationPercent: null,
+				},
 				pendingColdCompaction: {
 					method: "spotlight",
 					methods: ["spotlight", "shake"],
@@ -2934,7 +2939,7 @@ export class MockServer {
 			const cur = this.projects[i];
 			if (!cur) return json({ code: "not_found", message: "project" }, 404);
 			if (m === "PATCH") {
-				const { archived, githubListen, ifUpdatedAt, ...b } =
+				const { archived, githubListen, ifUpdatedAt, confirmRepoId, ...b } =
 					(await body()) as Schemas["ProjectPatch"];
 				if (ifUpdatedAt !== undefined && ifUpdatedAt !== cur.updatedAt)
 					return json(
@@ -2975,8 +2980,23 @@ export class MockServer {
 				if (archived !== undefined)
 					next.archivedAt = archived ? Date.now() : undefined;
 				// M14：仓库地址变了就重新绑定；回流开关合并进绑定
-				if (b.repoUrl !== undefined && b.repoUrl !== cur.repoUrl) {
+				if (
+					confirmRepoId !== undefined ||
+					(b.repoUrl !== undefined && b.repoUrl !== cur.repoUrl)
+				) {
 					const gh = this.github.projectGitHub(next.repoUrl);
+					if (
+						confirmRepoId !== undefined &&
+						(!cur.github?.repoId ||
+							cur.github.bound ||
+							!b.repoUrl ||
+							!gh?.bound ||
+							gh.repoId !== confirmRepoId)
+					)
+						return json(
+							{ code: "github_repo_unavailable", message: "请重新选择仓库" },
+							409,
+						);
 					if (gh) next.github = gh;
 					else delete next.github;
 				}
@@ -7119,6 +7139,50 @@ export class MockServer {
 					...(leaf ? { activeLeafId: leaf } : {}),
 				});
 			}
+			case "get_context_breakdown": {
+				const state = this.states.get(threadId);
+				const { tokens: usedTokens, contextWindow } = state?.contextUsage ?? {
+					tokens: 0,
+					contextWindow: 200_000,
+				};
+				const threshold = state?.compactionBoundaries?.thresholdPercent;
+				const thresholdTokens =
+					threshold === undefined
+						? contextWindow
+						: Math.round((contextWindow * threshold) / 100);
+				const freeTokens = Math.max(0, thresholdTokens - usedTokens);
+				const categories = [
+					["system-prompt", 8400],
+					["instruction-files", 1400],
+					["skills", 900],
+					["built-in-tools", 6100],
+					["custom-tools", 3700],
+					["user-messages", 3400],
+					["assistant-messages", 5500],
+					["assistant-thinking", 4200],
+					["tool-calls", 2500],
+					["tool-output", 12100],
+				] as const;
+				let allocated = 0;
+				return this.respond(socket, threadId, id, type, {
+					contextWindow,
+					usedTokens,
+					thresholdTokens,
+					freeTokens,
+					autoCompactBufferTokens: Math.max(
+						0,
+						contextWindow - usedTokens - freeTokens,
+					),
+					categories: categories.map(([id, weight], i) => {
+						const tokens =
+							i === categories.length - 1
+								? usedTokens - allocated
+								: Math.floor((usedTokens * weight) / 48_200);
+						allocated += tokens;
+						return { id, label: id, tokens };
+					}),
+				});
+			}
 			case "get_context_report":
 				return this.respond(socket, threadId, id, type, {
 					model: "claude-sonnet-5",
@@ -7499,6 +7563,7 @@ export class MockServer {
 		const d = this.delay;
 		const t = this.threads.get(threadId);
 		if (!t) return;
+		if (parseTurnShip(text)) this.reviews.delivering.add(threadId);
 		this.upsertThread({ ...t, state: "working", lastMessageAt: Date.now() });
 		this.setTurn(threadId, text);
 		this.frame(threadId, { type: "agent_start" });

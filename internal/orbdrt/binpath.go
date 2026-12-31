@@ -7,9 +7,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"time"
-
-	"github.com/Lynricsy/Oryn/internal/procgroup"
 )
 
 // 纵深防御（M11a 审查 S-P1-1）：orbd 自己起的子进程（omp、git、sudo、docker、dockerd、bash 等）
@@ -80,23 +77,4 @@ func (b binResolver) command(ctx context.Context, name string, args ...string) *
 		cmd.Err = err
 	}
 	return cmd
-}
-
-// groupCommand 同 command，但子进程自成进程组：ctx 取消时 SIGKILL 整组，而不只是组长。git 会把工作交给
-// 后代进程（bundle / repack 的 pack-objects 直接拿着输出文件描述符写），只杀 git 本身时后代继续压缩写盘；
-// waitDelay 是组长退出后 Wait 等待继承了管道的后代关闭输出的上限，到点强制返回。
-// 输出超限等需要提前结束时，调用方用 killCmdGroup 杀整组（组长尚未被 Wait 回收，组号不会被复用）。
-func (b binResolver) groupCommand(ctx context.Context, waitDelay time.Duration, name string, args ...string) *exec.Cmd {
-	cmd := b.command(ctx, name, args...)
-	procgroup.Set(cmd)
-	cmd.Cancel = func() error { return procgroup.KillProcess(cmd.Process) }
-	cmd.WaitDelay = waitDelay
-	return cmd
-}
-
-// killCmdGroup SIGKILL groupCommand 启动的整个进程组（未启动时什么也不做）。
-func killCmdGroup(cmd *exec.Cmd) {
-	if cmd.Process != nil {
-		_ = procgroup.KillProcess(cmd.Process)
-	}
 }

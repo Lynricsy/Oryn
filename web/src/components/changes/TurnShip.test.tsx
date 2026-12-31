@@ -12,7 +12,10 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Entry, Orb, Schemas, Thread } from "../../api/client";
 import { qk } from "../../api/queries";
+import * as reviews from "../../api/review-queries";
 import i18n from "../../i18n";
+import { confirmStore, settleConfirm } from "../../lib/confirm";
+import type { Review } from "../../lib/review";
 import {
 	buildTurnShipPrompt,
 	parseTurnShip,
@@ -146,6 +149,8 @@ function mount({
 	bound = true,
 	linked = false,
 	pulls = [],
+	review,
+	threadState = "idle",
 }: {
 	after?: Entry[];
 	bound?: boolean;
@@ -153,6 +158,8 @@ function mount({
 	hosted?: boolean;
 	linked?: boolean;
 	pulls?: Schemas["ThreadPull"][];
+	review?: Review;
+	threadState?: Thread["state"];
 } = {}) {
 	const entries = chain([user(U, "改一下"), work(`${U}a`), ...after]);
 	getThreadStore(T).setState({
@@ -164,7 +171,8 @@ function mount({
 		threads: {
 			[T]: {
 				id: T,
-				state: "idle",
+				state: threadState,
+				review,
 				orbId: ORB,
 				projectId: "P",
 				pulls,
@@ -244,6 +252,65 @@ describe("交付面板", () => {
 		expect([...(ship?.repos[0]?.paths ?? [])].sort()).toEqual(
 			[...FILES].sort(),
 		);
+	});
+
+	it.each([
+		["checking", "", "running", "skip"],
+		["asking", "rounds", "left", "accept"],
+		["asking", "quota", "none", "skip"],
+		["stopped", "", "none", undefined],
+	] as const)(
+		"检查还没过（%s %s）：多确认一次，取消就不发；确认后先了结检查再发",
+		async (state, reason, why, action) => {
+			const act1 = vi
+				.spyOn(reviews, "actOnReview")
+				.mockImplementation(async () => {
+					expect(sent).toEqual([]);
+					return {} as Schemas["ThreadReview"];
+				});
+			mount({
+				review: { state, reason, enabled: true, items: 2 } as Review,
+				threadState: state === "asking" ? "awaiting_input" : "idle",
+			});
+			await open();
+			fireEvent.click(submit());
+			expect(confirmStore.getState().pending?.title).toBe(
+				t(`crosscheck.ship.${why}`, { count: 2 }),
+			);
+			await act(async () => settleConfirm(false));
+			expect(act1).not.toHaveBeenCalled();
+			expect(sent).toEqual([]);
+			fireEvent.click(submit());
+			await act(async () => settleConfirm(true));
+			await waitFor(() => expect(sent).toHaveLength(1));
+			expect(act1.mock.calls).toEqual(action ? [[T, { action }]] : []);
+		},
+	);
+
+	it("问着的时候又动起来了：确认了也不发", async () => {
+		mount({ review: { state: "checking", enabled: true } as Review });
+		await open();
+		fireEvent.click(submit());
+		act(() =>
+			indexStore.setState((s) => ({
+				threads: { [T]: { ...s.threads[T], state: "working" } as Thread },
+			})),
+		);
+		await act(async () => settleConfirm(true));
+		expect(sent).toEqual([]);
+	});
+
+	it.each([
+		{ state: "passed", enabled: true },
+		{ state: "accepted", enabled: true },
+		{ state: "skipped", enabled: true },
+		{ state: "idle", enabled: false },
+	])("查过、收下、跳过或没开：照常直接发（%o）", async (review) => {
+		mount({ review: review as Review });
+		await open();
+		fireEvent.click(submit());
+		expect(confirmStore.getState().pending).toBeNull();
+		await waitFor(() => expect(sent).toHaveLength(1));
 	});
 
 	it("取消勾选的不带", async () => {

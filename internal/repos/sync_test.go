@@ -103,6 +103,64 @@ func TestNoRepoAndSyncErrors(t *testing.T) {
 	}
 }
 
+func TestMirrorRebindWithoutRecordedID(t *testing.T) {
+	for _, kick := range []bool{false, true} {
+		t.Run(map[bool]string{false: "项目换绑", true: "推送先到"}[kick], func(t *testing.T) {
+			e := newTestEnv(t, nil, nil, nil)
+			id := e.project(t, widgetsURL)
+			if st := e.settle(t, id); st.State != StateReady || e.row(t, id).GithubRepoID != nil {
+				t.Fatal("未连接账号时应已建好无编号镜像")
+			}
+			dir := e.svc.dir(id)
+			gitCmd(t, dir, "update-ref", "refs/oryn/old", "HEAD")
+			// 连接账号只更新项目，不回填镜像。暂停后主人选择同址的新仓库。
+			e.exec(t, `UPDATE projects SET github_repo_id = 42 WHERE id = ?`, id)
+			e.exec(t, `UPDATE projects SET github_bind_status = 'not_found' WHERE id = ?`, id)
+			e.exec(t, `UPDATE projects SET github_repo_id = 99, github_bind_status = NULL WHERE id = ?`, id)
+			if _, _, ok, err := e.svc.BaselineSHA(t.Context(), id); err != nil || ok {
+				t.Errorf("换绑后仍读到了旧基线：ok=%v err=%v", ok, err)
+			}
+			if kick {
+				e.svc.Kick(id)
+				e.waitIdle(t, id)
+			} else {
+				e.svc.ProjectChanged(t.Context(), id)
+				if exists(dir) || e.row(t, id) != nil {
+					t.Error("同址换绑后仍保留无编号旧镜像")
+				}
+			}
+			if st := e.settle(t, id); st.State != StateReady || deref(e.row(t, id).GithubRepoID) != 99 {
+				t.Fatal("未重新克隆新仓库")
+			}
+			if refs := gitCmd(t, dir, "for-each-ref", "refs/oryn/old"); refs != "" {
+				t.Fatal("新仓库继承了旧镜像的本地引用")
+			}
+		})
+	}
+}
+
+func TestMirrorRebindSameURL(t *testing.T) {
+	e := newTestEnv(t, nil, nil, nil)
+	id := e.project(t, widgetsURL)
+	e.exec(t, `UPDATE projects SET github_repo_id = 42, github_bind_status = 'not_found' WHERE id = ?`, id)
+	if _, err := e.svc.Sync(t.Context(), id); err == nil {
+		t.Fatal("暂停期间不应启动同步")
+	}
+	e.waitIdle(t, id)
+	if e.infoRefs() != 0 {
+		t.Fatal("暂停期间访问了旧地址")
+	}
+	e.exec(t, `UPDATE projects SET github_bind_status = NULL WHERE id = ?`, id)
+	if st := e.settle(t, id); st.State != StateReady {
+		t.Fatalf("恢复后未克隆原仓库：%+v", st)
+	}
+	e.exec(t, `UPDATE projects SET github_repo_id = 99 WHERE id = ?`, id)
+	e.svc.ProjectChanged(t.Context(), id)
+	if exists(e.svc.dir(id)) || e.row(t, id) != nil {
+		t.Fatal("确认换绑后仍在用同名旧镜像")
+	}
+}
+
 func TestAddressChange(t *testing.T) {
 	e := newTestEnv(t, nil, nil, nil)
 	id := e.project(t, widgetsURL)

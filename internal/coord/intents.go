@@ -75,6 +75,7 @@ var toolIntentClass = map[string]string{
 	ToolCreateBot:                   intentVerify,
 	ToolDraftCharacter:              intentVerify,
 	ToolChangeCharacter:             intentVerify,
+	ToolImportCharacter:             intentVerify,
 	ToolSuggestAction:               intentVerify,
 	ToolAskOwner:                    intentVerify,
 	ToolWithdrawQuestion:            intentRedo,

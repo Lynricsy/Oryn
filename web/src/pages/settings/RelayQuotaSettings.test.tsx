@@ -160,6 +160,21 @@ it("存过令牌：同一个主机不用重填，换了主机就不带过去", a
 	expect(sent[1]?.body).toMatchObject({ token: "" });
 });
 
+it("连不上时写明原因和要查什么；127.0.0.1 说的是服务器自己", async () => {
+	const dialog = await open("relay");
+	fireEvent.click(dialog.getByRole("button", { name: "单独地址" }));
+	for (const [url, why] of [
+		["http://127.0.0.1:9/down", /这里的 127\.0\.0\.1:9 是 Oryn 服务器自己/],
+		["https://a.example.com/down", /从 Oryn 服务器连不到 a\.example\.com/],
+		["https://a.example.com/tls", /证书不受信任/],
+		["https://a.example.com/short", /Content-Length/],
+	] as const) {
+		fireEvent.change(dialog.getByLabelText("地址"), { target: { value: url } });
+		fireEvent.click(dialog.getByRole("button", { name: "试一下" }));
+		expect(await dialog.findByText(why)).toBeVisible();
+	}
+});
+
 it("格式不对时指出是哪个字段；0 到 1 的小数提醒看单位", async () => {
 	const dialog = await open("relay");
 	fireEvent.click(dialog.getByRole("button", { name: "单独地址" }));

@@ -24,10 +24,12 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/attachments"
+	"github.com/Lynricsy/Oryn/internal/embedref"
 	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
+	"github.com/Lynricsy/Oryn/internal/videoposter"
 )
 
 // 可见范围。
@@ -111,6 +113,16 @@ type Service struct {
 	now func() time.Time
 	// onChange 在文件增删或改 scope 之后调用（Syncer 借它把文件库同步进协调宿主）；nil = 不通知。
 	onChange func()
+	onRevoke func()
+}
+
+// revoked 在旧清单不再有效时中止推送。
+func (s *Service) revoked() {
+	if s.onRevoke != nil {
+		s.onRevoke()
+	} else {
+		s.changed()
+	}
 }
 
 // changed 通知文件库有变化。
@@ -273,6 +285,9 @@ func (s *Service) create(ctx context.Context, row db.InsertAssistantFileParams, 
 		s.removeFile(row.ID)
 		return File{}, err
 	}
+	if mime, kind, _ := embedref.MediaOfName(row.Name); kind == embedref.Video {
+		videoposter.Warm(s.path(row.ID), mime, nil)
+	}
 	s.changed()
 	return fromRow(db.AssistantFile(row)), nil
 }
@@ -381,7 +396,11 @@ func (s *Service) SetScope(ctx context.Context, id, scope string) error {
 	if n == 0 {
 		return ErrNotFound
 	}
-	s.changed()
+	if scope == ScopeConversation {
+		s.revoked()
+	} else {
+		s.changed()
+	}
 	return nil
 }
 
@@ -465,8 +484,8 @@ func (s *Service) Delete(ctx context.Context, id string) error {
 	if n == 0 {
 		return ErrNotFound
 	}
+	s.revoked()
 	s.removeFile(id)
-	s.changed()
 	return nil
 }
 
@@ -537,6 +556,13 @@ func (s *Service) GC(ctx context.Context, now time.Time) {
 			s.sweepTmp(cutoff)
 			continue
 		}
+		if strings.HasPrefix(name, videoposter.TempPrefix) {
+			if fi, err := e.Info(); err == nil && fi.ModTime().Before(cutoff) {
+				_ = os.Remove(filepath.Join(s.dir, name))
+			}
+			continue
+		}
+		name = strings.TrimSuffix(name, videoposter.Suffix)
 		if !ValidID(name) {
 			continue
 		}
@@ -566,4 +592,5 @@ func (s *Service) removeFile(id string) {
 	if err := os.Remove(s.path(id)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		slog.Warn("library: 删除文件失败", "id", id, "err", err)
 	}
+	videoposter.Remove(s.path(id))
 }

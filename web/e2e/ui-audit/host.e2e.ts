@@ -15,11 +15,10 @@ import { lastOverlay, settle, surface } from "./audit";
 const MAIN = "T-0193a1b2-0000-7000-8000-00000000a001";
 const TRANSCRIPT = "[data-testid=transcript]";
 
-/** 线程页右面板：要开就点「信息面板」，要关且开着就点掉。 */
+/** 线程页右面板：收着时开关在页头右上角，开着时在栏的右上角。 */
 async function panel(page: Page, open: boolean) {
-	const toggle = page.getByRole("button", { name: "信息面板", exact: true });
-	if (((await toggle.getAttribute("aria-pressed")) === "true") !== open)
-		await toggle.click();
+	const toggle = page.getByTestId(open ? "rail-toggle" : "rail-collapse");
+	if (await toggle.isVisible()) await toggle.click();
 	await settle(page);
 }
 

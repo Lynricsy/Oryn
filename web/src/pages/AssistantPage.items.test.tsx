@@ -101,7 +101,7 @@ describe("AssistantPage：事项（M49）", () => {
 	it("编号不存在：说明找不到，不跳转", async () => {
 		mount("/items/999");
 		expect(
-			await screen.findByText("找不到这个事项，可能已经删除"),
+			await screen.findByText("找不到这个事项，可能已删除"),
 		).toBeInTheDocument();
 		expect(screen.getByTestId("where")).toHaveTextContent("/items/999");
 	});

@@ -22,11 +22,27 @@ export function str(value: unknown): string | null {
 /** A trailing `:chunk` that reads as a selector: line ranges, `raw`, `conflicts`. */
 const SEL_CHUNK_RE = /^(raw|conflicts|\d+(?:[-+]\d*)?(?:,\d+(?:[-+]\d*)?)*)$/i;
 
+/** 音视频的扩展名（同 Core `utils/video.ts`、`utils/audio-preview.ts`）：选择器是帧号或时间，不是行号。 */
+const MEDIA_EXT =
+	"mp4|mov|mkv|webm|m4v|avi|wmv|mp3|wav|m4a|ogg|opus|flac|aac|aiff?|wma";
+const MEDIA_PATH_RE = new RegExp(`\\.(?:${MEDIA_EXT})$`, "i");
+/** `clip.mp4:412`（帧）、`clip.mp4:1:05`、`clip.mp4:90s-2m`。 */
+const MEDIA_SEL_RE = new RegExp(
+	`^(.+\\.(?:${MEDIA_EXT})):((?:f|frame)?[\\dhms.:]+(?:-[\\dhms.:]+)?)$`,
+	"i",
+);
+/** `talk.mp3:transcript`、`talk.mp3:1:30-2:30:transcript`；网址可以没有扩展名。 */
+const TRANSCRIPT_SEL_RE = /^(.+?):((?:[\dhms.:]+-[\dhms.:]+:)?transcript)$/i;
+
+export const isMediaPath = (path: string): boolean => MEDIA_PATH_RE.test(path);
+
 /** Split a `path:sel` argument (handles compound `:50-100:raw` selectors). */
 export function splitPathSel(rawPath: string): {
 	path: string;
 	sel: string | null;
 } {
+	const media = TRANSCRIPT_SEL_RE.exec(rawPath) ?? MEDIA_SEL_RE.exec(rawPath);
+	if (media) return { path: media[1] ?? "", sel: media[2] ?? null };
 	let path = rawPath;
 	const chunks: string[] = [];
 	for (let i = 0; i < 2; i++) {
@@ -326,22 +342,32 @@ export function resultTextOf(result: ToolResultLike | undefined): string {
 	return parts.join("\n");
 }
 
+export function isResultImage(block: unknown): block is ToolResultImage {
+	return (
+		isRecord(block) &&
+		block.type === "image" &&
+		typeof block.data === "string" &&
+		typeof block.mimeType === "string"
+	);
+}
+
 export function resultImagesOf(
 	result: ToolResultLike | undefined,
 ): ToolResultImage[] {
-	if (!result) return [];
-	const images: ToolResultImage[] = [];
-	for (const block of result.content) {
-		const img = block as Partial<ToolResultImage>;
-		if (
-			block.type === "image" &&
-			typeof img.data === "string" &&
-			typeof img.mimeType === "string"
-		) {
-			images.push(img as ToolResultImage);
-		}
-	}
-	return images;
+	return result?.content.filter(isResultImage) ?? [];
+}
+
+/** 只接受 POSIX 或 Windows 盘符绝对路径，排除外链、UNC 和混合双分隔符。 */
+export function isLocalMediaPath(path: unknown): path is string {
+	return typeof path === "string" && /^(?:\/|[A-Za-z]:[\\/])[^\\/]/.test(path);
+}
+
+export function hasEvalMediaPaths(details: unknown): boolean {
+	return (
+		isRecord(details) &&
+		Array.isArray(details.mediaPaths) &&
+		details.mediaPaths.some(isLocalMediaPath)
+	);
 }
 
 /** 结果里的音频块（`data`、`mimeType` 为字符串的）。 */

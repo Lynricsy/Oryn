@@ -36,6 +36,9 @@ SELECT COUNT(*) FROM assistant_confirmations WHERE thread_id = @thread_id AND st
 -- name: ListPendingAssistantConfirmations :many
 SELECT * FROM assistant_confirmations WHERE state = 'pending' ORDER BY created_at, id;
 
+-- name: ListPendingAPIConfirmationsForTarget :many
+SELECT * FROM assistant_confirmations WHERE state = 'pending' AND action = 'api_call' AND target = @target;
+
 -- name: ListExpiredAssistantConfirmations :many
 SELECT * FROM assistant_confirmations WHERE state = 'pending' AND created_at < @before ORDER BY created_at, id;
 

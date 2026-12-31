@@ -5,8 +5,10 @@
 import type { TFunction } from "i18next";
 import {
 	type ComponentProps,
+	lazy,
 	memo,
 	type ReactNode,
+	Suspense,
 	useCallback,
 	useContext,
 	useEffect,
@@ -38,6 +40,7 @@ import {
 } from "../../lib/custom-messages";
 import { splitDrafts } from "../../lib/draft-blocks";
 import { parseDraftEditsBlock } from "../../lib/draft-edits";
+import { resolveLocalPath } from "../../lib/embed-target";
 import { joinPath } from "../../lib/file-source";
 import {
 	formatBytes,
@@ -54,6 +57,7 @@ import {
 	describeOrynHeader,
 	type NoticeTopic,
 	type OrynAutomationItem,
+	type OrynGitHubEvent,
 	type OrynHeader,
 	type OrynMessage,
 	type OrynQuestion,
@@ -70,12 +74,14 @@ import {
 	type AskedOption,
 	askedOptions,
 } from "../../lib/owner-question-source";
+import { previewKind } from "../../lib/preview-kind";
+import { conclusionText } from "../../lib/pull-detail";
 import { normalizeQuote, splitLeadingQuote } from "../../lib/quote";
 import { splitReaction } from "../../lib/reaction";
 import { readSpotlightText } from "../../lib/spotlight";
 import { imageRefOf, isSvg, useImageSources } from "../../lib/svg-image";
 import { isCoordinatorThread } from "../../lib/thread-kind";
-import { threadOrbFileUrl } from "../../lib/thread-orb";
+import { threadOrbFileUrl, threadVideoPreviewUrl } from "../../lib/thread-orb";
 import { parseTitleCard } from "../../lib/title";
 import { shipText } from "../../lib/turn-ship";
 import { useExpand } from "../../lib/use-expand";
@@ -102,6 +108,7 @@ import {
 	partitionViewInFlight,
 	useViewInFlight,
 } from "../../state/view-inflight";
+import { ResultMedia } from "../../tool-render/media";
 import {
 	CodeBlock,
 	CommandLine,
@@ -347,9 +354,12 @@ function Images({
 	);
 }
 
+const FilePreviewDialog = lazy(() => import("../embeds/FilePreviewDialog"));
+
 /**
  * 用户消息附件块解析出的附件芯片（线程附件与助手文件库里的文件同样处理）：
  * - 图片有可访问地址时显示小预览缩略图，鼠标点击打开灯箱预览（同条消息多图支持画廊切换）；
+ * - 音视频有可访问地址时点击在预览框里播放（另有下载）；
  * - 其余附件与缩略图取不到的显示文件类型图标，有下载地址时点击下载，否则是不可点的芯片。
  */
 export function AttachmentChips({
@@ -360,6 +370,7 @@ export function AttachmentChips({
 	const { t } = useTranslation();
 	const assets = useAssetUrls();
 	const [previewIndex, setPreviewIndex] = useState<number | null>(null);
+	const [playing, setPlaying] = useState<MessageAttachment | null>(null);
 	const [broken, setBroken] = useState<ReadonlySet<string>>(() => new Set());
 	const urlOf = (a: MessageAttachment, inline?: boolean) =>
 		a.id
@@ -376,6 +387,7 @@ export function AttachmentChips({
 		}),
 	);
 	if (attachments.length === 0) return null;
+	const playUrl = playing && urlOf(playing);
 	const gallery: LightboxImage[] = [];
 	const galleryIndexByPath = new Map<string, number>();
 	attachments.forEach((a, i) => {
@@ -436,9 +448,21 @@ export function AttachmentChips({
 						</>
 					);
 					const url = urlOf(a);
+					// 与预览框同一判断：按文件名认得出的音视频才能在里面播放
+					const media =
+						previewKind(a.name, undefined, undefined).kind === "media";
 					return (
 						<li key={a.path}>
-							{url ? (
+							{url && media ? (
+								<button
+									type="button"
+									onClick={() => setPlaying(a)}
+									className={`${CHIP} hover:bg-hover focus-visible:outline-2 focus-visible:outline-[var(--ring)] focus-visible:outline-offset-2`}
+									title={a.path}
+								>
+									{body}
+								</button>
+							) : url ? (
 								<a
 									href={url}
 									download={a.name}
@@ -462,6 +486,16 @@ export function AttachmentChips({
 					initialIndex={previewIndex}
 					onClose={() => setPreviewIndex(null)}
 				/>
+			)}
+			{playing && playUrl && (
+				<Suspense>
+					<FilePreviewDialog
+						name={playing.name}
+						size={playing.size}
+						url={playUrl}
+						onClose={() => setPlaying(null)}
+					/>
+				</Suspense>
 			)}
 		</>
 	);
@@ -761,6 +795,102 @@ function AutomationResults({ items }: { items: OrynAutomationItem[] }) {
 				);
 			})}
 		</ul>
+	);
+}
+
+/** GitHub 回流：标题链到 GitHub，逐条写明作者与位置；作者没有写权限的带「外部内容」标签，评论按 Markdown 排。 */
+function GitHubEvent({ event }: { event: OrynGitHubEvent }) {
+	const { t } = useTranslation();
+	return (
+		<div data-testid="github-event" className="flex min-w-0 flex-col gap-2">
+			{isWebUrl(event.url) ? (
+				<a
+					href={event.url}
+					target="_blank"
+					rel="noreferrer noopener"
+					className="min-w-0 self-start break-words font-medium text-accent-ink text-sm hover:underline"
+				>
+					{event.title || event.url}
+				</a>
+			) : (
+				<span className="min-w-0 break-words font-medium text-sm">
+					{event.title || event.url}
+				</span>
+			)}
+			<ul className="flex min-w-0 flex-col gap-2">
+				{event.items.map((it, i) => (
+					<li
+						// biome-ignore lint/suspicious/noArrayIndexKey: 回流的各条没有 id，按位置区分
+						key={i}
+						data-testid="github-event-item"
+						className="flex min-w-0 flex-col gap-1.5 rounded-md border border-border bg-panel/60 px-2.5 py-2"
+					>
+						<span className="flex min-w-0 flex-wrap items-center gap-1.5 text-xs">
+							{it.kind === "ci" ? (
+								<span className="font-medium text-fg">
+									{t("oryn.github.ciFailed", { sha: it.sha ?? "" })}
+								</span>
+							) : (
+								<span className="min-w-0 break-all font-medium text-fg">
+									@{it.author}
+								</span>
+							)}
+							{it.state === "approved" && (
+								<Badge tone="ok">{t("oryn.github.review.approved")}</Badge>
+							)}
+							{it.state === "changes_requested" && (
+								<Badge tone="warn">
+									{t("oryn.github.review.changes_requested")}
+								</Badge>
+							)}
+							{it.external && <Badge>{t("oryn.github.external")}</Badge>}
+							{it.path && (
+								<code className="min-w-0 break-all text-muted">
+									{it.line ? `${it.path}:${it.line}` : it.path}
+								</code>
+							)}
+						</span>
+						{it.checks.map((c, k) => (
+							<span
+								// biome-ignore lint/suspicious/noArrayIndexKey: 检查可能同名，按位置区分
+								key={k}
+								className="flex min-w-0 items-center gap-1.5 text-xs"
+							>
+								<Badge tone="err">{conclusionText(c.conclusion)}</Badge>
+								{isWebUrl(c.url) ? (
+									<a
+										href={c.url}
+										target="_blank"
+										rel="noreferrer noopener"
+										className="min-w-0 truncate text-accent-ink hover:underline"
+									>
+										{c.name}
+									</a>
+								) : (
+									<span className="min-w-0 truncate">{c.name}</span>
+								)}
+							</span>
+						))}
+						{it.more > 0 && (
+							<span className="text-muted text-xs">
+								{t("thread.pr.prompt.moreChecks", { count: it.more })}
+							</span>
+						)}
+						{it.body && (
+							<Foldable
+								lines={it.body.split("\n").length}
+								testId="oryn-body"
+								toggleClassName="-ml-1.5 pt-1"
+							>
+								<div className={`text-fg ${MD_SIZE}`}>
+									<Markdown text={it.body} html />
+								</div>
+							</Foldable>
+						)}
+					</li>
+				))}
+			</ul>
+		</div>
 	);
 }
 
@@ -1172,6 +1302,7 @@ function AutoMessage({
 		report ||
 		msg.automation ||
 		msg.research ||
+		msg.github ||
 		msg.question ||
 		h.kind === "messageStatus" ||
 		body ||
@@ -1212,6 +1343,7 @@ function AutoMessage({
 					)}
 					{msg.automation && <AutomationResults items={msg.automation} />}
 					{msg.research && <ResearchFindings items={msg.research} />}
+					{msg.github && <GitHubEvent event={msg.github} />}
 					{msg.question && h.kind === "question" && (
 						<QuestionResult id={h.id} q={msg.question} />
 					)}
@@ -1784,6 +1916,8 @@ export const ToolCard = memo(function ToolCard({
 						openArtifact: ctx.openArtifact,
 						// desktop_record 没有存档的录像：线程 orb 上的文件；只读的分享页不给
 						orbFileUrl: (path: string) => threadOrbFileUrl(ctx.threadId, path),
+						orbVideoPreviewUrl: (url: string) =>
+							threadVideoPreviewUrl(ctx.threadId, url),
 						readSpotlight,
 						// read 交给模型的音视频留在会话的 local:// 里：按这条结果所属的会话文件解析（在途结果用最新的主会话文件）
 						localPath: (url: string) => localUrlPath(ctx.threadId, file, url),
@@ -1842,8 +1976,8 @@ export const ToolCard = memo(function ToolCard({
 		// 没有结果、也不在跑，后面已有 agent 崩溃提示：调用被崩溃打断（orbd 没补上结果时的兜底）
 		interrupted:
 			!result && !running && ctx.interruptedTools?.has(toolCallId) === true,
-		// 生成的图片是成果，回合结束后也直接显示
-		defaultOpen: active || expand.expanded || work?.kind === "image",
+		// 生成的媒体是成果，回合结束后也直接显示
+		defaultOpen: active || expand.expanded || work?.kind === "inline",
 		expandEpoch: expand.epoch,
 		intent: intent ?? live?.intent,
 		partial,
@@ -2763,8 +2897,17 @@ function CustomMessage({ message }: { message: JsonRecord }) {
 	);
 }
 
-/** 主人用 `@` 引用的文件：点开在文件面板打开；图片直接显示；没读给 agent 的写明原因。 */
-function FileMentions({ files }: { files: unknown }): ReactNode {
+const isMediaBlock = (b: unknown): b is ToolResultLike["content"][number] =>
+	isRecord(b) && (b.type === "audio" || b.type === "video");
+
+/** 主人用 `@` 引用的文件：点开在文件面板打开；图片与音视频直接显示；没读给 agent 的写明原因。 */
+function FileMentions({
+	files,
+	entryId,
+}: {
+	files: unknown;
+	entryId?: string;
+}): ReactNode {
 	const { t } = useTranslation();
 	const ctx = useTranscriptContext();
 	const cwd = useThread(ctx.threadId, (s) => s.thread?.cwd);
@@ -2779,6 +2922,16 @@ function FileMentions({ files }: { files: unknown }): ReactNode {
 		[ctx.threadId, ctx.readOnly, cwd],
 	);
 	const list = Array.isArray(files) ? files.filter(isRecord) : [];
+	const session = entryId
+		? ctx.sessionFiles?.byMention?.get(entryId)
+		: ctx.sessionFiles?.main;
+	const host: ToolRenderHost | undefined = ctx.readOnly
+		? undefined
+		: {
+				orbFileUrl: (path) => threadOrbFileUrl(ctx.threadId, path),
+				orbVideoPreviewUrl: (url) => threadVideoPreviewUrl(ctx.threadId, url),
+				localPath: (url) => localUrlPath(ctx.threadId, session, url),
+			};
 	return (
 		<div>
 			<ul className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-sm">
@@ -2810,7 +2963,22 @@ function FileMentions({ files }: { files: unknown }): ReactNode {
 					);
 				})}
 			</ul>
-			<Images content={list.map((f) => f.image)} />
+			<Images
+				content={list
+					.filter((f) => !isRecord(f.video) || !f.video.preview)
+					.map((f) => f.image)}
+			/>
+			<div className="tv-vars">
+				{list.map((f, i) => (
+					<ResultMedia
+						// biome-ignore lint/suspicious/noArrayIndexKey: 文件列表无稳定 id
+						key={i}
+						result={{ content: [f.audio, f.video].filter(isMediaBlock) }}
+						path={resolveLocalPath(String(f.path ?? ""), cwd)}
+						host={host}
+					/>
+				))}
+			</div>
 		</div>
 	);
 }
@@ -2940,17 +3108,15 @@ export function MessageView({
 					/>
 				);
 			}
-			const known = renderKnownCustomMessage(
-				message,
-				<Images content={message.content} />,
-				entryId,
-			);
+			const images = <Images content={message.content} />;
+			const known = renderKnownCustomMessage(message, images, entryId);
 			if (known) return known;
 			// 后台任务的交付 / 提醒 / 常驻进程退出：解析成事件行；认不出时退回通用卡片
 			return (
 				<JobEventMessage
 					message={message}
 					entryId={entryId}
+					images={images}
 					fallback={<CustomMessage message={message} />}
 				/>
 			);
@@ -2960,7 +3126,7 @@ export function MessageView({
 		case "compactionSummary":
 			return <CompactionCard entry={message} />;
 		case "fileMention":
-			return <FileMentions files={message.files} />;
+			return <FileMentions files={message.files} entryId={entryId} />;
 		case "developer":
 			// 其它 developer 消息是发给模型的控制指令，不显示（见 `isHiddenMessage`）
 			return isGuidedGoalKickoff(message) ? (
