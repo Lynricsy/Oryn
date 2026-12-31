@@ -130,7 +130,7 @@ export function RailRowText({
 				{when !== undefined && (
 					<span
 						data-row-when=""
-						className="shrink-0 text-2xs text-faint tabular-nums"
+						className="shrink-0 text-right text-2xs text-faint tabular-nums"
 					>
 						{when}
 					</span>
