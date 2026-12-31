@@ -749,6 +749,18 @@ const coveredByHead = (tray: Locator) =>
 					r.y + r.height / 2,
 				);
 				if (at?.closest("[data-card-head]")) bad.push(`${y} ${b.textContent}`);
+				// 叠上时按钮那一栏要有底，标题不从下面透上来；没叠上时不垫
+				const card = b.closest("[role=dialog]");
+				const head = card?.querySelector("[data-card-head]");
+				const foot = card?.querySelector("[data-card-scroll] ~ *");
+				if (!head || !foot) continue;
+				const gap =
+					foot.getBoundingClientRect().top -
+					head.getBoundingClientRect().bottom;
+				const clear =
+					getComputedStyle(foot).backgroundColor === "rgba(0, 0, 0, 0)";
+				if (Math.abs(gap) > 1 && gap < 0 === clear)
+					bad.push(`${y} ${b.textContent}：${clear ? "没" : "多"}垫底`);
 			}
 		}
 		if (seen === 0 || el.scrollTop < 40) throw new Error("没滚起来，等于没测");
@@ -800,6 +812,41 @@ test("审批的按钮排成几行、草稿又长：整块滚时标题栏一行�
 		.fill(LINES.slice(0, 12).join("\n"));
 	await expect(tray).toHaveAttribute("data-cramped", "");
 	expect(await coveredByHead(tray)).toEqual([]);
+
+	// 停在原处换按钮，没有滚动：一行按钮刚好没碰到标题，点「更多」长高叠上去就垫底，返回再撤掉
+	const foot = card.locator("[data-card-scroll] ~ *").first();
+	const padded = () =>
+		foot.evaluate(
+			(el) => getComputedStyle(el).backgroundColor !== "rgba(0, 0, 0, 0)",
+		);
+	const swap = (name: string, then: string) =>
+		expect(async () => {
+			await card
+				.getByRole("button", { name, exact: true })
+				.evaluate((el) => (el as HTMLElement).click());
+			await expect(
+				card.getByRole("button", { name: then, exact: true }),
+			).toBeAttached({ timeout: 300 });
+		}).toPass();
+	await swap("返回", "更多");
+	await tray.locator("> .dock-body").evaluate((el) => {
+		el.scrollTop = 0;
+		const top = el.querySelector("[data-card-scroll] ~ *");
+		const head = el.querySelector("[data-card-head]");
+		if (!top || !head) throw new Error("没有卡片");
+		el.scrollTop =
+			top.getBoundingClientRect().top - head.getBoundingClientRect().bottom - 8;
+	});
+	await expect.poll(padded).toBe(false);
+	await swap("更多", "返回");
+	await expect.poll(padded).toBe(true);
+	await swap("返回", "更多");
+	await expect.poll(padded).toBe(false);
+	// 窗口矮一点，卡片跟着矮，按钮也会叠上去；同样没有滚动
+	await page.setViewportSize({ width: 853, height: 313 });
+	await expect.poll(padded).toBe(true);
+	await page.setViewportSize({ width: 853, height: 333 });
+	await expect.poll(padded).toBe(false);
 });
 
 /** 卡片上面露出的对话有多高 */

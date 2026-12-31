@@ -3323,12 +3323,15 @@ main.pt-safe[data-safe-bleed] {
 	z-index: 2;
 }
 /* 滚下去才垫底，和托盘看上去同一个颜色，底下的内容不透上来；没滚时和平常一样 */
-.glass-dock[data-cramped][data-scrolled]:not([data-flat])
-	:is([data-card-head], [data-card-scroll] ~ :not([data-card-scroll])) {
-	background: var(--dock-solid);
-}
 .glass-dock[data-cramped][data-scrolled]:not([data-flat]) [data-card-head] {
 	border-radius: calc(var(--radius-xl) - 1px) calc(var(--radius-xl) - 1px) 0 0;
+	background: var(--dock-solid);
+}
+.glass-dock[data-cramped][data-scrolled]:not([data-flat])
+	[data-head-under]
+	[data-card-scroll]
+	~ :not([data-card-scroll]) {
+	background: var(--dock-solid);
 }
 /* 往上弹的菜单伸在托盘外面，开着时不能裁 */
 .glass-dock[data-cramped] > .dock-body:has([data-dock-menu]) {
