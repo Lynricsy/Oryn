@@ -3,7 +3,7 @@
  * 选项多、问题长时由卡片里的内容滚动，标题与底栏都留在屏幕里。上面留一截对话，看得见、也有地方往上翻。
  *
  * 地方小（窗口矮、字大、键盘弹出）时在托盘上标 `data-tight`：常用语与读数先收起，让给卡片。只看窗口与字号来定，
- * 不看卡片自己多高，不会来回跳。
+ * 不看卡片自己多高，不会来回跳。整块滚下去时标 `data-scrolled`。
  */
 import { type RefObject, useLayoutEffect } from "react";
 
@@ -38,6 +38,24 @@ export function useDockRoom(card: RefObject<HTMLElement | null>): void {
 		const el = card.current;
 		const tray = el?.closest<HTMLElement>(".glass-dock");
 		if (!el || !tray) return;
+		// 每张卡各管各的标题栏；输入框里的询问面板不属于哪张卡，由第一张管
+		const mine = (head: Element) =>
+			(head.closest(CARD) ?? tray.querySelector(CARD)) === el;
+		// 卡片快滚完、按钮那一栏叠上标题栏时，按钮下面才垫底
+		const layer = () => {
+			if (!tray.hasAttribute("data-scrolled")) return;
+			for (const head of tray.querySelectorAll("[data-card-head]")) {
+				const box = head.parentElement;
+				if (!box || !mine(head)) continue;
+				const foot = box.querySelector("[data-card-scroll] ~ *");
+				box.toggleAttribute(
+					"data-head-under",
+					foot !== null &&
+						foot.getBoundingClientRect().top <
+							head.getBoundingClientRect().bottom,
+				);
+			}
+		};
 		// 内容缩回来时托盘可能还顶着限高、大小不变：连里面各节一起看
 		let seen: Element[] = [];
 		const measure = () => {
@@ -95,6 +113,8 @@ export function useDockRoom(card: RefObject<HTMLElement | null>): void {
 				"--dock-room",
 				`${Math.floor(cramped ? view - next : each)}px`,
 			);
+			// 限高变了，按钮那一栏跟着挪
+			layer();
 		};
 		// 等排好版再量：键盘让位（`--kb-inset`）在同一事件里写，观察回调里直接改高度会绕回自己
 		let frame = 0;
@@ -113,10 +133,37 @@ export function useDockRoom(card: RefObject<HTMLElement | null>): void {
 		});
 		mo.observe(tray, { attributeFilter: ["data-dock", "data-morphing"] });
 		measure();
+		// 停在原处换了按钮（点「更多」）、换了一件，没有滚动事件
+		const swaps = new MutationObserver(layer);
+		swaps.observe(el, { childList: true, subtree: true });
+		// 整块滚下去了：标题栏贴在上沿，要垫一层底
+		const onScroll = (e: Event) => {
+			const body = e.target as Element;
+			if (body.parentElement !== tray) return;
+			tray.toggleAttribute("data-scrolled", body.scrollTop > 0);
+			layer();
+		};
+		// 标题栏贴住后会垫到指针底下，它自己不在滚动区里：外层滚到头了，就接着滚这张卡的内容
+		const onWheel = (e: WheelEvent) => {
+			const body = tray.querySelector<HTMLElement>(":scope > .dock-body");
+			const head = (e.target as Element).closest("[data-card-head]");
+			if (!body || !head || !mine(head) || e.ctrlKey) return;
+			if (!tray.hasAttribute("data-scrolled")) return;
+			const rest = body.scrollHeight - body.clientHeight - body.scrollTop;
+			if (e.deltaY > 0 && rest <= 1)
+				head.parentElement
+					?.querySelector("[data-card-scroll]")
+					?.scrollBy({ top: e.deltaY });
+		};
+		tray.addEventListener("scroll", onScroll, { capture: true, passive: true });
+		tray.addEventListener("wheel", onWheel, { passive: true });
 		window.addEventListener("resize", later);
 		window.visualViewport?.addEventListener("resize", later);
 		return () => {
 			cancelAnimationFrame(frame);
+			tray.removeEventListener("scroll", onScroll, { capture: true });
+			tray.removeEventListener("wheel", onWheel);
+			swaps.disconnect();
 			window.removeEventListener("resize", later);
 			window.visualViewport?.removeEventListener("resize", later);
 			ro?.disconnect();
@@ -127,6 +174,7 @@ export function useDockRoom(card: RefObject<HTMLElement | null>): void {
 			tray.removeAttribute("data-tight");
 			tray.removeAttribute("data-cramped");
 			tray.removeAttribute("data-flat");
+			tray.removeAttribute("data-scrolled");
 		};
 	}, [card]);
 }
