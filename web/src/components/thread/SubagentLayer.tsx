@@ -135,7 +135,7 @@ export function SubagentLayer({
 			<h2 className="m-0 mt-2 font-semibold text-fg text-lg leading-6 [overflow-wrap:anywhere]">
 				{session.description ?? subagentName(row.id)}
 			</h2>
-			{(session.timing || progress?.toolCount) && (
+			{(session.timing || progress?.toolCount || progress?.contextTokens) && (
 				<p className="m-0 mt-1 flex items-center gap-2 text-faint text-xs tabular-nums">
 					{session.timing && (
 						<SubagentTime running={running} timing={session.timing} />
