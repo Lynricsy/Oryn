@@ -360,6 +360,7 @@ function RowFace({
 export function InfoRow({
 	icon,
 	title,
+	label = title,
 	status,
 	brief,
 	expanded,
@@ -369,7 +370,10 @@ export function InfoRow({
 	testId,
 }: {
 	icon: IconName;
+	/** 点开那一层的标题 */
 	title: string;
+	/** 行上写的字，缺省同 `title` */
+	label?: string;
 	/** 行右侧的灰字与标签（`InfoTags`） */
 	status?: ReactNode;
 	/** 放在两列小字里时代替 `status`：一个数，或一个要留意的标签 */
@@ -408,8 +412,8 @@ export function InfoRow({
 			>
 				<RowFace
 					icon={icon}
-					title={title}
-					status={cell ? brief : status}
+					title={label}
+					status={cell ? brief : (status ?? brief)}
 					cell={cell}
 					more
 				/>
@@ -431,6 +435,7 @@ export function InfoRow({
 /** 只做跳转的一行或一格；没有 `onClick` 时是静态的（不画箭头）。 */
 export function InfoLink({
 	icon,
+	hint,
 	title,
 	status,
 	onClick,
@@ -438,6 +443,8 @@ export function InfoLink({
 }: {
 	icon: IconName;
 	title: string;
+	/** 悬停说明 */
+	hint?: string;
 	status?: ReactNode;
 	onClick?: (() => void) | undefined;
 	testId?: string;
@@ -463,7 +470,7 @@ export function InfoLink({
 			{face}
 		</button>
 	) : (
-		<div data-testid={testId} className={cls}>
+		<div data-testid={testId} title={hint} className={cls}>
 			{face}
 		</div>
 	);

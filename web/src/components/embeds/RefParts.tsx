@@ -41,6 +41,7 @@ export function RefPill({
 	download,
 	onOpen,
 	unavailable = false,
+	opened = false,
 	note,
 	marker,
 }: {
@@ -54,6 +55,8 @@ export function RefPill({
 	download?: string;
 	onOpen?(): void;
 	unavailable?: boolean;
+	/** 正在旁边打开着 */
+	opened?: boolean;
 	/** 标签后面的一句说明（不加删除线） */
 	note?: string;
 	/** `data-embed-ref`（种类标记，便于定位） */
@@ -83,7 +86,12 @@ export function RefPill({
 	const interactive = `${cls} rounded-sm hover:underline focus-visible:outline-2 focus-visible:outline-[var(--ring)] focus-visible:outline-offset-1`;
 	if (to)
 		return (
-			<Link {...common} to={to} className={interactive}>
+			<Link
+				{...common}
+				data-opened={opened ? "" : undefined}
+				to={to}
+				className={`${interactive} data-opened:bg-accent-soft data-opened:ring-2 data-opened:ring-accent-soft`}
+			>
 				{body}
 			</Link>
 		);
@@ -130,6 +138,7 @@ export function RefCard({
 	aside,
 	actions,
 	unavailable = false,
+	opened = false,
 	marker,
 }: {
 	g: RefGlyph;
@@ -143,6 +152,8 @@ export function RefCard({
 	aside?: ReactNode;
 	actions?: ReactNode;
 	unavailable?: boolean;
+	/** 正在旁边打开着 */
+	opened?: boolean;
 	marker?: string;
 }): ReactNode {
 	const body = (
@@ -171,9 +182,10 @@ export function RefCard({
 			<Link
 				data-embed-ref={marker}
 				data-lightbox-skip=""
+				data-opened={opened ? "" : undefined}
 				to={to}
 				title={hint}
-				className={`${CARD} transition-colors duration-150 hover:border-border-strong hover:bg-hover focus-visible:outline-2 focus-visible:outline-[var(--ring)] focus-visible:outline-offset-2`}
+				className={`${CARD} transition-colors duration-150 hover:border-border-strong hover:bg-hover focus-visible:outline-2 focus-visible:outline-[var(--ring)] focus-visible:outline-offset-2 data-opened:border-accent/55 data-opened:bg-accent-soft/60`}
 			>
 				{body}
 			</Link>

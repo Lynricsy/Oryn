@@ -684,7 +684,8 @@ export const ThreadHeader = memo(function ThreadHeader({
 }): ReactNode {
 	const { t } = useTranslation();
 	const thread = useThread(threadId, (s) => s.thread);
-	const panelOpen = useUi((s) => s.panelOpen);
+	// 右边开着旁边打开的线程时也算开着：收起按钮在那一层上
+	const panelOpen = useUi((s) => s.panelOpen || s.beside?.host === threadId);
 	const sidebarCollapsed = useUi((s) => s.sidebarCollapsed);
 	const bp = useBreakpoint();
 	const segments = useViewportSegments();
@@ -718,7 +719,10 @@ export const ThreadHeader = memo(function ThreadHeader({
 									icon: "panel" as const,
 									label: t("nav.infoPanel"),
 									active: panelOpen,
-									onClick: () => uiStore.getState().setPanel(!panelOpen),
+									onClick: () => {
+										uiStore.getState().closeBeside();
+										uiStore.getState().setPanel(!panelOpen);
+									},
 								},
 							]
 						: []),

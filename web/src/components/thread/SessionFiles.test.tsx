@@ -44,9 +44,11 @@ test("没存好时写明原因，已存好的部分照样说清楚", async () =>
 	expect(note).toHaveTextContent("没来得及保存");
 });
 
-test("都存好时不提没存好；一个文件也没有时不显示", async () => {
-	mount({ files: 1, bytes: 10 });
-	expect(await screen.findByText(/已存 1 个/)).toBeVisible();
+test("都存好时只写个数、点不开，也不提没存好", async () => {
+	mount({ files: 14, bytes: 10 });
+	const row = await screen.findByTestId("session-files-row");
+	expect(row).toHaveTextContent("引用的文件14");
+	expect(screen.queryByRole("button")).toBeNull();
 	expect(screen.queryByText("还没存好")).toBeNull();
 	expect(screen.getByTestId("note")).not.toHaveTextContent("没来得及保存");
 });

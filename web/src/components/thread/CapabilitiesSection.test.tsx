@@ -139,6 +139,28 @@ describe("CapabilitiesRow", () => {
 		);
 	});
 
+	it("一样扩展都没有时直接列出当前工具，不用再点一次", async () => {
+		const none: Record<string, unknown> = {
+			get_skills: { skills: [] },
+			get_mcp_servers: { servers: [] },
+			get_agent_definitions: { agents: [] },
+			get_hooks: { hooks: [] },
+			get_config_warnings: { warnings: [] },
+			get_active_tools: {
+				tools: [
+					{ name: "read", source: "builtin", description: "Reads a file" },
+				],
+			},
+		};
+		cmd.mockImplementation(
+			async (_t: string, f: { type: string }) => none[f.type],
+		);
+		setup();
+		fireEvent.click(screen.getByRole("button", { name: /工具和能力/ }));
+		expect(await screen.findByText("Reads a file")).toBeVisible();
+		expect(screen.queryByRole("button", { name: "当前工具" })).toBeNull();
+	});
+
 	it("kind 不是 work 时不渲染", () => {
 		const { container } = setup("space");
 		expect(container.querySelector(".rail-under")).toBeEmptyDOMElement();

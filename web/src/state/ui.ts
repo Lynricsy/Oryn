@@ -397,6 +397,13 @@ export interface UiState {
 	enterPanel: { threadId: string; tab: PanelTab } | null;
 	setEnterPanel(threadId: string, tab: PanelTab): void;
 	takeEnterPanel(threadId: string): PanelTab | null;
+	/**
+	 * 对话旁边打开着的线程（`host` 是左边那段对话）：盖在右侧栏上面，不改右侧栏的开合与标签，关掉即恢复原样；窄屏盖住整页。
+	 * 在右侧栏里打开别的内容、换对话时一并关掉。
+	 */
+	beside: { host: string; id: string } | null;
+	openBeside(host: string, id: string): void;
+	closeBeside(): void;
 	/** 临时预览一个文件，`null` 收起。窄屏没有右栏、或右栏正显示有未保存改动的文件时不预览。 */
 	previewFile(preview: FilePreview | null): void;
 	/** 右栏 Files 标签正显示的文件有未保存的改动（按线程）。 */
@@ -482,6 +489,7 @@ function panelTarget(s: UiState, panelTab: PanelTab) {
 	return {
 		sidebarOpen: s.sidebarOpen && !sidebarCovers(),
 		panelOpen: true,
+		beside: null,
 		panelTab,
 		threadTab:
 			s.threadTab !== "agent" || threadLayout() === "tabs"
@@ -610,10 +618,11 @@ export const uiStore = createStore<UiState>((set, get) => ({
 	// 一次发布同级标签和面板状态，避免订阅者先看到旧视图和新面板的组合。
 	setThreadTab: (threadTab) =>
 		set((s) => {
-			if (s.threadTab === threadTab) return s;
-			if (threadTab === "agent") return { threadTab };
+			if (s.threadTab === threadTab && !s.beside) return s;
+			if (threadTab === "agent") return { threadTab, beside: null };
 			return {
 				threadTab,
+				beside: null,
 				panelTab: threadTab,
 				panelMax: threadTab === "info" ? false : s.panelMax,
 			};
@@ -794,6 +803,13 @@ export const uiStore = createStore<UiState>((set, get) => ({
 	reviewCheck: null,
 	setReviewCheck: (threadId, checkId) =>
 		set({ reviewCheck: { threadId, checkId } }),
+	beside: null,
+	openBeside: (host, id) =>
+		set((s) => ({
+			sidebarOpen: s.sidebarOpen && !sidebarCovers(),
+			beside: { host, id },
+		})),
+	closeBeside: () => set((s) => (s.beside ? { beside: null } : s)),
 	enterPanel: null,
 	setEnterPanel: (threadId, tab) => set({ enterPanel: { threadId, tab } }),
 	takeEnterPanel: (threadId) => {

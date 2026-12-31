@@ -8,6 +8,7 @@ import { Link } from "react-router";
 import type { ThreadState } from "../../api/client";
 import { parseTitleCard } from "../../lib/title";
 import { useIndex } from "../../state/stores";
+import { useUi } from "../../state/ui";
 import { CardGlyph } from "../layout/pane-parts";
 import { ThreadStateIcon } from "../ui/primitives";
 
@@ -42,12 +43,15 @@ export function ThreadChip({
 	const thread = useIndex((s) => s.threads[threadId]);
 	const card = parseTitleCard(thread?.title || title);
 	const name = card.text || t("thread.untitled");
+	const opened = useUi((s) => s.beside?.id === threadId);
 	const now = thread?.state ?? (state && state in KNOWN_STATES ? state : "");
 	return (
 		<Link
 			to={`/t/${threadId}`}
 			data-thread-chip={threadId}
-			className={className}
+			// 正在旁边打开着
+			data-opened={opened ? "" : undefined}
+			className={`${className} data-opened:bg-accent-soft data-opened:text-accent-ink data-opened:ring-1 data-opened:ring-accent/55 data-opened:ring-inset`}
 		>
 			{now && (
 				<ThreadStateIcon

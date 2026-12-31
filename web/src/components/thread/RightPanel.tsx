@@ -58,6 +58,9 @@ import {
 	useChromeSides,
 } from "../layout/WindowControls";
 import "../rail/rail.css";
+import { WorkerLayer } from "../assistant/WorkerLayer";
+import { useBeside } from "../rail/beside";
+import { RailHost } from "../rail/RailLayer";
 import { RailPageHead } from "../rail/RailPageHead";
 import { RailCollapse } from "../rail/RailToggle";
 import { useSwap } from "../rail/rail-motion";
@@ -675,11 +678,16 @@ export const RightPanel = memo(function RightPanel({
 	const preview = useUi((s) =>
 		s.filePreview?.threadId === threadId ? s.filePreview : null,
 	);
-	// 右栏本来收着、只为预览展开：不挂载原标签的内容（免得白白启动终端、桌面），直到真的打开右栏
-	const panelOpen = useUi((s) => s.panelOpen);
+	// 右栏本来收着、只为预览文件或旁边的线程展开：不挂载原标签的内容（免得白白启动终端、桌面），直到真的打开右栏
+	const resting = useUi((s) =>
+		peer ? s.threadTab === "agent" : canMax && !s.panelOpen,
+	);
+	// 对话旁边打开着的线程，盖住整个面板
+	const besideId = useBeside(threadId);
+	const closeBeside = uiStore.getState().closeBeside;
 	const previewOnly = useRef(false);
-	if (!canMax || panelOpen) previewOnly.current = false;
-	else if (preview) previewOnly.current = true;
+	if (!resting) previewOnly.current = false;
+	else if (preview || besideId !== null) previewOnly.current = true;
 	// 手机：不常驻标签条，用右上角视图菜单切换
 	const viewMenu = peer && bp === "compact";
 	// iOS 悬浮页头：返回、面板名与视图菜单交给它；桌面面板铺满整屏时由它自己那份登记
@@ -709,7 +717,7 @@ export const RightPanel = memo(function RightPanel({
 		ui.setThreadTab("agent");
 		if (reading) ui.closeRunReview(threadId);
 	};
-	const nativeHeader = nativePage && (
+	const nativeHeader = nativePage && besideId === null && (
 		<NativePageHeader
 			flow
 			bleed={false}
@@ -736,158 +744,179 @@ export const RightPanel = memo(function RightPanel({
 	const sides = useChromeSides();
 
 	return (
-		<aside
-			className={`flex h-full w-full min-w-0 flex-col bg-panel ${viewMenu && !nativePage ? "rail-page-in relative overflow-hidden" : ""}`}
-			data-rail-cover={viewMenu && !nativePage ? "" : undefined}
-			aria-label={t("rightPanel.label")}
+		<RailHost
+			label={t("rightPanel.label")}
+			testId="thread-panel"
+			layer={
+				besideId !== null && (
+					<WorkerLayer
+						key={besideId}
+						threadId={besideId}
+						back={t(peer ? "rail.back" : "common.back")}
+						onBack={closeBeside}
+					/>
+				)
+			}
+			onLayerClose={closeBeside}
+			onClose={peer ? undefined : onClose}
 		>
-			{!immersive && nativeHeader}
-			{!nativePage && viewMenu && (
-				<RailPageHead
-					onBack={back}
-					{...(reading?.list && { backLabel: t("runReview.back") })}
-					actions={
-						reading && (
-							<div ref={setBar} className="flex shrink-0 items-center" />
-						)
-					}
-				>
-					<PanelTitle
-						threadId={threadId}
-						tabs={tabs}
-						shown={shown}
-						title={title}
-					/>
-				</RailPageHead>
-			)}
-			{!nativePage && !viewMenu && (
-				<div
-					// 标签条这一行在窗口最上面：桌面 App 里空白处可拖动窗口
-					data-window-drag={peer || sides.left || sides.right ? "" : undefined}
-					className={`flex shrink-0 gap-1 border-border border-b pr-2 ${peer ? "h-12 items-center pl-2 sm:pl-3" : "items-start pt-1.5 pb-[5px] pl-2 [&>button]:mt-0.5"}`}
-				>
-					<ChromeLead />
-					{peer && (
-						<IconButton
-							icon="menu"
-							label={t("nav.sidebar")}
-							data-sidebar-toggle=""
-							onClick={() => uiStore.getState().toggleSidebar()}
-						/>
-					)}
-					<ThreadTabStrip
-						threadId={threadId}
-						tabs={tabs}
-						shown={shown}
-						stacked={!peer}
-						onSelect={(id) =>
-							peer
-								? uiStore.getState().setThreadTab(id)
-								: id !== "agent" && uiStore.getState().setPanelTab(id)
+			<aside
+				className={`flex h-full w-full min-w-0 flex-col bg-panel ${viewMenu && !nativePage ? "rail-page-in relative overflow-hidden" : ""}`}
+				data-rail-cover={viewMenu && !nativePage ? "" : undefined}
+				aria-label={t("rightPanel.label")}
+			>
+				{!immersive && nativeHeader}
+				{!nativePage && viewMenu && (
+					<RailPageHead
+						onBack={back}
+						{...(reading?.list && { backLabel: t("runReview.back") })}
+						actions={
+							reading && (
+								<div ref={setBar} className="flex shrink-0 items-center" />
+							)
 						}
-						// 信息标签下不显示「最大化」（IconButton 32px + 间距 4px），按它在时的宽度判断；
-						// Artifacts 标签的最大化在查看器工具条上，标签条不重复放
-						reserve={
-							canMax && (shown === "info" || shown === "artifacts") ? 36 : 0
-						}
-					/>
-					{canMax && shown !== "info" && shown !== "artifacts" && (
-						<IconButton
-							icon={max ? "minimize" : "maximize"}
-							size={14}
-							label={max ? t("rightPanel.restore") : t("rightPanel.maximize")}
-							active={max}
-							onClick={() => uiStore.getState().togglePanelMax()}
+					>
+						<PanelTitle
+							threadId={threadId}
+							tabs={tabs}
+							shown={shown}
+							title={title}
 						/>
-					)}
-					{onClose && !peer && <RailCollapse onClose={onClose} />}
-					<ChromeTail />
-				</div>
-			)}
-			<div className="relative min-h-0 flex-1">
-				{preview && orbId && (
-					<div className="absolute inset-0 z-20 bg-panel">
-						<PanelBoundary key={preview.path}>
-							<Suspense fallback={null}>
-								<FilePreviewPane preview={preview} orbId={orbId} />
-							</Suspense>
-						</PanelBoundary>
+					</RailPageHead>
+				)}
+				{!nativePage && !viewMenu && (
+					<div
+						// 标签条这一行在窗口最上面：桌面 App 里空白处可拖动窗口
+						data-window-drag={
+							peer || sides.left || sides.right ? "" : undefined
+						}
+						className={`flex shrink-0 gap-1 border-border border-b pr-2 ${peer ? "h-12 items-center pl-2 sm:pl-3" : "items-start pt-1.5 pb-[5px] pl-2 [&>button]:mt-0.5"}`}
+					>
+						<ChromeLead />
+						{peer && (
+							<IconButton
+								icon="menu"
+								label={t("nav.sidebar")}
+								data-sidebar-toggle=""
+								onClick={() => uiStore.getState().toggleSidebar()}
+							/>
+						)}
+						<ThreadTabStrip
+							threadId={threadId}
+							tabs={tabs}
+							shown={shown}
+							stacked={!peer}
+							onSelect={(id) =>
+								peer
+									? uiStore.getState().setThreadTab(id)
+									: id !== "agent" && uiStore.getState().setPanelTab(id)
+							}
+							// 信息标签下不显示「最大化」（IconButton 32px + 间距 4px），按它在时的宽度判断；
+							// Artifacts 标签的最大化在查看器工具条上，标签条不重复放
+							reserve={
+								canMax && (shown === "info" || shown === "artifacts") ? 36 : 0
+							}
+						/>
+						{canMax && shown !== "info" && shown !== "artifacts" && (
+							<IconButton
+								icon={max ? "minimize" : "maximize"}
+								size={14}
+								label={max ? t("rightPanel.restore") : t("rightPanel.maximize")}
+								active={max}
+								onClick={() => uiStore.getState().togglePanelMax()}
+							/>
+						)}
+						{onClose && !peer && <RailCollapse onClose={onClose} />}
+						<ChromeTail />
 					</div>
 				)}
-				{previewOnly.current ? null : shown === "info" ? (
-					<div key="info" className={pageClass}>
-						<InfoPanel threadId={threadId} compact={viewMenu} />
-					</div>
-				) : (
-					// 按需加载的标签各自一层错误边界：分块加载失败（旧分块已随升级删除、网络瞬断）只落在面板里，
-					// 转录、输入区与标签条照常可用；按线程与标签作 key，换标签 / 换线程即复位
-					// 淡入放在最外面：要现下载时占位先淡入，不等内容到了才算换页
-					<div key={`${threadId}:${shown}`} className={pageClass}>
-						<PanelBoundary>
-							<Suspense
-								fallback={
-									<div className="p-3">
-										<Skeleton variant="rows" count={5} />
-									</div>
-								}
-							>
-								{shown === "check" && <ReviewPanel threadId={threadId} />}
-								{shown === "changes" &&
-									(runReview ? (
-										<TurnReview
-											key={`${threadId}:${runReview.key}`}
-											threadId={threadId}
-											review={runReview}
-											bar={reading && bar}
-											onClose={() =>
-												uiStore.getState().closeRunReview(threadId)
-											}
-										/>
-									) : (
-										// 换线程即重建：根目录、范围（含所选 commit）与所选文件都属于该线程
-										<ChangesPanel
-											key={threadId}
+				<div className="relative min-h-0 flex-1">
+					{preview && orbId && (
+						<div className="absolute inset-0 z-20 bg-panel">
+							<PanelBoundary key={preview.path}>
+								<Suspense fallback={null}>
+									<FilePreviewPane preview={preview} orbId={orbId} />
+								</Suspense>
+							</PanelBoundary>
+						</div>
+					)}
+					{previewOnly.current ? null : shown === "info" ? (
+						<div key="info" className={pageClass}>
+							<InfoPanel threadId={threadId} compact={viewMenu} />
+						</div>
+					) : (
+						// 按需加载的标签各自一层错误边界：分块加载失败（旧分块已随升级删除、网络瞬断）只落在面板里，
+						// 转录、输入区与标签条照常可用；按线程与标签作 key，换标签 / 换线程即复位
+						// 淡入放在最外面：要现下载时占位先淡入，不等内容到了才算换页
+						<div key={`${threadId}:${shown}`} className={pageClass}>
+							<PanelBoundary>
+								<Suspense
+									fallback={
+										<div className="p-3">
+											<Skeleton variant="rows" count={5} />
+										</div>
+									}
+								>
+									{shown === "check" && <ReviewPanel threadId={threadId} />}
+									{shown === "changes" &&
+										(runReview ? (
+											<TurnReview
+												key={`${threadId}:${runReview.key}`}
+												threadId={threadId}
+												review={runReview}
+												bar={reading && bar}
+												onClose={() =>
+													uiStore.getState().closeRunReview(threadId)
+												}
+											/>
+										) : (
+											// 换线程即重建：根目录、范围（含所选 commit）与所选文件都属于该线程
+											<ChangesPanel
+												key={threadId}
+												threadId={threadId}
+												orbId={orbId}
+											/>
+										))}
+									{shown === "files" && (
+										<FilesPanel
 											threadId={threadId}
 											orbId={orbId}
+											projectId={projectId}
 										/>
-									))}
-								{shown === "files" && (
-									<FilesPanel
-										threadId={threadId}
-										orbId={orbId}
-										projectId={projectId}
-									/>
-								)}
-								{shown === "terminal" && <TerminalPanel threadId={threadId} />}
-								{shown === "artifacts" && (
-									<ArtifactPanel threadId={threadId} canMax={canMax} />
-								)}
-								{shown === "portal" && (
-									<PortalPanel threadId={threadId} orbId={orbId} />
-								)}
-								{shown === "desktop" && (
-									<DesktopPanel
-										threadId={threadId}
-										orbId={orbId}
-										pageHeader={nativeHeader || undefined}
-										onImmersive={setImmersive}
-										// 手机上桌面面板铺满整屏、自带页头，视图菜单放进它的页头
-										viewMenu={
-											viewMenu && (
-												<ThreadViewMenu
-													threadId={threadId}
-													tabs={tabs}
-													shown={shown}
-												/>
-											)
-										}
-									/>
-								)}
-							</Suspense>
-						</PanelBoundary>
-					</div>
-				)}
-			</div>
-		</aside>
+									)}
+									{shown === "terminal" && (
+										<TerminalPanel threadId={threadId} />
+									)}
+									{shown === "artifacts" && (
+										<ArtifactPanel threadId={threadId} canMax={canMax} />
+									)}
+									{shown === "portal" && (
+										<PortalPanel threadId={threadId} orbId={orbId} />
+									)}
+									{shown === "desktop" && (
+										<DesktopPanel
+											threadId={threadId}
+											orbId={orbId}
+											pageHeader={nativeHeader || undefined}
+											onImmersive={setImmersive}
+											// 手机上桌面面板铺满整屏、自带页头，视图菜单放进它的页头
+											viewMenu={
+												viewMenu && (
+													<ThreadViewMenu
+														threadId={threadId}
+														tabs={tabs}
+														shown={shown}
+													/>
+												)
+											}
+										/>
+									)}
+								</Suspense>
+							</PanelBoundary>
+						</div>
+					)}
+				</div>
+			</aside>
+		</RailHost>
 	);
 });

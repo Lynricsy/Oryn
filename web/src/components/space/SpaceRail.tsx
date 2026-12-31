@@ -5,8 +5,10 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { Space } from "../../api/space-queries";
+import { uiStore } from "../../state/ui";
 import { WorkerLayer } from "../assistant/WorkerLayer";
 import { ChromeTail } from "../layout/WindowControls";
+import { useBeside } from "../rail/beside";
 import { RailHost } from "../rail/RailLayer";
 import { type RailTab, RailTabs } from "../rail/RailTabs";
 import { RailCollapse } from "../rail/RailToggle";
@@ -55,21 +57,28 @@ export function SpaceRail({
 		prev.current = at;
 	}, [at]);
 	const column = wide ? "mx-auto w-full max-w-2xl" : "";
+	// 从对话里点开的线程，盖在上面
+	const besideId = useBeside(space.threadId);
+	const layerId = besideId ?? open;
+	const closeLayer = () =>
+		besideId ? uiStore.getState().closeBeside() : setOpen(null);
 	return (
 		<RailHost
 			label={t("nav.infoPanel")}
 			testId="space-rail"
 			cover={cover}
 			layer={
-				open && (
+				layerId && (
 					<WorkerLayer
-						threadId={open}
-						back={space.name}
-						onBack={() => setOpen(null)}
+						key={layerId}
+						threadId={layerId}
+						// 窄屏上从对话点开的，返回就是对话
+						back={besideId && !onClose ? t("rail.back") : space.name}
+						onBack={closeLayer}
 					/>
 				)
 			}
-			onLayerClose={() => setOpen(null)}
+			onLayerClose={closeLayer}
 			onClose={onClose}
 		>
 			<div

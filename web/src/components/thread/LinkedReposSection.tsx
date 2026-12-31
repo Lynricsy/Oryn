@@ -1,7 +1,8 @@
 /**
  * 信息面板「关联仓库」入口行（M53）：线程 orb 上挂载的关联仓库（`Thread.linkedRepos`），行右侧是个数，
- * 展开后每个仓库一行：挂载名、项目名、状态（克隆中 / 就绪 / 失败与原因）。线程在自己的 orb 上（不是 Runner、box、
- * 协调宿主）且主项目还有没挂的可用关联时，展开后行上有「挂载」按钮：点开列出可挂的关联，选中即请求
+ * 展开后每个仓库一行：挂载名、项目名、状态（克隆中 / 就绪 / 失败与原因）。只有一个时名字和状态直接写在行上，
+ * 有失败原因或还能再挂时才点得开。线程在自己的 orb 上（不是 Runner、box、协调宿主）且主项目还有没挂的可用关联时，
+ * 展开后能挂载：挂了不到两个时直接列出可挂的关联，再多就收在右上角的「挂载」按钮里；选中即请求
  * （`POST threads/{id}/linked-repos`，克隆在后台进行，状态经线程更新推回）。既没有挂载又没有可挂的关联时不渲染。
  */
 import { useMutation } from "@tanstack/react-query";
@@ -12,7 +13,13 @@ import { useProjectLinks } from "../../api/project-links-queries";
 import { useThread } from "../../state/stores";
 import { Badge, ListRow, StatusDot, type Tone } from "../ui/data";
 import { Button, ErrorText, IconButton } from "../ui/primitives";
-import { InfoRow, InfoTag, InfoTags, useInfoLayer } from "./info-parts";
+import {
+	InfoLink,
+	InfoRow,
+	InfoTag,
+	InfoTags,
+	useInfoLayer,
+} from "./info-parts";
 import { useOrbOf } from "./ThreadHeader";
 
 type LinkedRepo = Schemas["LinkedRepo"];
@@ -130,16 +137,37 @@ export function LinkedReposSection({
 		: repos.some((r) => r.state === "pending")
 			? "pending"
 			: null;
-	const showPicker = picking && mountable.length > 0;
+	const short = repos.length < 2;
+	const showPicker = mountable.length > 0 && (picking || short);
+	const only = repos.length === 1 ? repos[0] : undefined;
+	const onlyState = only && (
+		<InfoTag tone={only.state === "ready" ? "neutral" : STATE_TONE[only.state]}>
+			{t(`linkedRepos.state.${only.state}`)}
+		</InfoTag>
+	);
+	if (only && !only.error && mountable.length === 0)
+		return (
+			<InfoLink
+				icon="link"
+				title={only.mountName}
+				testId="info-linked-repos"
+				hint={[t("linkedRepos.title"), only.projectName, only.repo]
+					.filter(Boolean)
+					.join(" · ")}
+				status={onlyState}
+			/>
+		);
 	return (
 		<InfoRow
 			icon="link"
 			title={t("linkedRepos.title")}
+			label={only?.mountName}
 			testId="info-linked-repos"
 			expanded={expanded}
 			onToggle={onToggle}
 			action={
-				mountable.length > 0 && (
+				mountable.length > 0 &&
+				!short && (
 					<IconButton
 						icon="plus"
 						box="xs"
@@ -153,39 +181,42 @@ export function LinkedReposSection({
 				)
 			}
 			brief={
-				alert ? (
+				onlyState ??
+				(alert ? (
 					<InfoTag tone={STATE_TONE[alert]}>
 						{t(`linkedRepos.state.${alert}`)}
 					</InfoTag>
 				) : (
 					repos.length || undefined
-				)
+				))
 			}
 			status={
-				<InfoTags
-					tags={[
-						...(alert
-							? [
-									{
-										key: alert,
-										node: (
-											<InfoTag tone={STATE_TONE[alert]}>
-												{t(`linkedRepos.state.${alert}`)}
-											</InfoTag>
-										),
-									},
-								]
-							: []),
-						{
-							key: "count",
-							node: (
-								<InfoTag>
-									{t("linkedRepos.summary", { count: repos.length })}
-								</InfoTag>
-							),
-						},
-					]}
-				/>
+				onlyState ?? (
+					<InfoTags
+						tags={[
+							...(alert
+								? [
+										{
+											key: alert,
+											node: (
+												<InfoTag tone={STATE_TONE[alert]}>
+													{t(`linkedRepos.state.${alert}`)}
+												</InfoTag>
+											),
+										},
+									]
+								: []),
+							{
+								key: "count",
+								node: (
+									<InfoTag>
+										{t("linkedRepos.summary", { count: repos.length })}
+									</InfoTag>
+								),
+							},
+						]}
+					/>
+				)
 			}
 		>
 			{repos.length > 0 && (

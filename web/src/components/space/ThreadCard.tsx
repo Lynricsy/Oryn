@@ -17,6 +17,7 @@ import {
 	workStateSummary,
 } from "../../lib/work-state";
 import { useIndex } from "../../state/stores";
+import { useUi } from "../../state/ui";
 import { TranscriptContext } from "../transcript/context";
 import { ProjectBadge } from "../ui/data";
 import { Icon } from "../ui/icons";
@@ -34,6 +35,7 @@ export function ThreadCard({
 	const { t } = useTranslation();
 	const thread: Thread | undefined = useIndex((s) => s.threads[threadId]);
 	const projects = useProjects();
+	const opened = useUi((s) => s.beside?.id === threadId);
 	if (!thread)
 		return <MissingThread threadId={threadId} actions={actions} note={note} />;
 	const card = parseTitleCard(thread.title);
@@ -59,7 +61,9 @@ export function ThreadCard({
 		<div
 			data-thread-card={threadId}
 			data-state={thread.state}
-			className={`group relative flex items-start gap-2.5 rounded-lg border px-3 py-2 transition-colors duration-150 hover:bg-hover ${awaiting ? "border-accent/45 bg-accent-soft/40" : "border-border bg-panel"}`}
+			// 正在旁边打开着
+			data-opened={opened ? "" : undefined}
+			className={`group relative flex items-start gap-2.5 rounded-lg border px-3 py-2 transition-colors duration-150 hover:bg-hover data-opened:border-accent/55 data-opened:bg-accent-soft/60 ${awaiting ? "border-accent/45 bg-accent-soft/40" : "border-border bg-panel"}`}
 		>
 			<span className="mt-0.5 inline-flex">
 				<ThreadStateIcon
