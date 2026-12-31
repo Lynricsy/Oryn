@@ -190,6 +190,44 @@ func TestOrynGuardsAndDenials(t *testing.T) {
 	assert.True(t, strings.HasPrefix(res.Text, "unknown_tool:"), res.Text)
 }
 
+func TestOrynOnePasswordStatus(t *testing.T) {
+	e := newEnv(t, true)
+	fake := &fakeAPI{status: http.StatusOK, ctype: "application/json"}
+	e.c.SetAPI(fake)
+	conv := e.assistant()
+
+	for _, tc := range []struct {
+		name, body, check string
+	}{
+		{"未连接", `{"cli":{}}`, ""},
+		{"重启后未检查", `{"cli":{},"account":{"signedIn":false}}`, "unchecked"},
+		{"上次成功", `{"cli":{},"account":{"signedIn":true,"checkedAt":1000}}`, "succeeded"},
+		{"上次失败", `{"cli":{},"account":{"signedIn":false,"checkedAt":2000,"error":"op failed"}}`, "failed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fake.body = []byte(tc.body)
+			res := e.call(conv, ToolOryn, `{"op":"getOnePassword"}`, true)
+			require.False(t, res.IsError, res.Text)
+			body, _, ok := strings.Cut(strings.TrimPrefix(res.Text, "<untrusted-thread-content>\n"), "\n</untrusted-thread-content>")
+			require.True(t, ok, res.Text)
+			var status map[string]any
+			require.NoError(t, json.Unmarshal([]byte(body), &status))
+			assert.Equal(t, tc.check != "", status["connected"])
+			if tc.check == "" {
+				assert.NotContains(t, status, "account")
+				return
+			}
+			account, ok := status["account"].(map[string]any)
+			require.True(t, ok)
+			assert.NotContains(t, account, "signedIn")
+			assert.Equal(t, tc.check, account["lastCheck"])
+			if tc.check == "failed" {
+				assert.Equal(t, "op failed", account["error"])
+			}
+		})
+	}
+}
+
 func TestOrynResults(t *testing.T) {
 	e := newEnv(t, true)
 	fake := &fakeAPI{}
