@@ -109,6 +109,7 @@ export default function BudgetSettings(): ReactNode {
 						icon="bell"
 						title={t("notifySettings.budget.enabled")}
 						meta={t("notifySettings.budget.enabledHint")}
+						tip={t("notifySettings.budget.enabledWhere")}
 						trailing={
 							<Toggle
 								hideLabel
@@ -150,13 +151,12 @@ export default function BudgetSettings(): ReactNode {
 					<GroupRow
 						icon="gauge"
 						title={t("notifySettings.budget.warnPct")}
-						meta={t("notifySettings.budget.warnHint")}
+						tip={t("notifySettings.budget.warnHint")}
 						trailing={<Value>{s.budget.warnPct}%</Value>}
 					/>
 					<GroupRow
 						icon="clock"
 						title={t("notifySettings.budget.timezone")}
-						meta={t("notifySettings.budget.timezoneHint")}
 						trailing={<Value>{s.budget.timezone}</Value>}
 					/>
 				</GroupList>

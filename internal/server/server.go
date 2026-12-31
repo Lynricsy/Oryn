@@ -395,6 +395,9 @@ func (s *Server) init(ctx context.Context) error {
 			}
 		},
 		ThreadRetired: func(threadID string, deleted bool) {
+			if deleted && s.Host != nil {
+				s.Host.ConversationDeleted(threadID)
+			}
 			if s.Sandboxes != nil {
 				s.Sandboxes.ThreadRetired(threadID, deleted)
 			}
@@ -407,17 +410,16 @@ func (s *Server) init(ctx context.Context) error {
 				s.Schedules.ScopeChanged(ctx)
 			}
 		},
-		ProjectTodosChanged: func(id string) {
-			if s.Hub != nil {
-				s.Hub.ProjectTodosChanged(id)
-			}
-		},
-		Swap: threads.SwapConfig{RetainOld: cfg.Swap.RetainOld.D(), QuiesceTimeout: cfg.Swap.QuiesceTimeout.D(), ProbeTimeout: cfg.Swap.ProbeTimeout.D()},
+		ProjectTodosChanged: func(id string) { s.Todos.Notify(id) },
+		Swap:                threads.SwapConfig{RetainOld: cfg.Swap.RetainOld.D(), QuiesceTimeout: cfg.Swap.QuiesceTimeout.D(), ProbeTimeout: cfg.Swap.ProbeTimeout.D()},
 	}, s.Store, orbsAdapter{s.Orbs})
 	// 项目待办：s.Hub 在后面才构造，回调晚绑定
 	s.Todos = todos.New(todos.Config{Changed: func(id string) {
 		if s.Hub != nil {
 			s.Hub.ProjectTodosChanged(id)
+		}
+		if s.Coord != nil {
+			s.Coord.ProjectTodosChanged(id)
 		}
 	}}, s.Store)
 	// M53 项目关联：同样晚绑定 s.Hub；关联两端的项目各推一条
@@ -947,7 +949,11 @@ func (s *Server) init(ctx context.Context) error {
 	})
 	s.Artifacts.SetActivityVisitors(frames.ArtifactVisitors)
 	// M17：主人记忆。写入与工具输出先用分享的密钥扫描规则与密钥库值脱敏
-	s.OwnerMemory = ownermem.New(ownermem.Config{Q: s.Store.Q, Box: box, Memory: s.Memory, Redact: s.Share.RedactText})
+	s.OwnerMemory = ownermem.New(ownermem.Config{Store: s.Store, Box: box, Memory: s.Memory, Redact: s.Share.RedactText})
+	// 在宿主恢复和 orb 接受连接前，趁转录还没重发、条目还没换序号，先补旧版遗忘界限。
+	if err := s.OwnerMemory.BackfillForgottenIDs(ctx); err != nil {
+		slog.Warn("补齐助手记忆遗忘界限失败，写入循环将重试", "err", err)
+	}
 	s.Coord.SetOwnerMemory(s.OwnerMemory, s.Memory)
 	// M40：助手宿主工具意图日志的参数摘要同样先脱敏
 	s.Coord.SetRedact(s.Share.RedactText)
@@ -980,7 +986,7 @@ func (s *Server) init(ctx context.Context) error {
 	go s.Artifacts.RecoverFollow(runCtx)
 	go s.LibrarySync.Run(runCtx)
 	go s.Notify.Run(runCtx)
-	go s.Share.Run(runCtx)
+	s.startShare(runCtx)
 	go s.Host.Run(runCtx)
 	go s.Schedules.Run(runCtx)
 	go s.Coord.Run(runCtx)
@@ -1194,6 +1200,23 @@ func (s *Server) AnnounceSetup(ctx context.Context) error {
 		fmt.Println("Oryn 初始化链接：" + u)
 	}
 	return nil
+}
+
+// startShare 在启动时就登记等待，初始化中途失败也能在关库前收尾。
+// runCtx 由原有退出路径取消；除最后一次写入的 2 秒，另留 1 秒退出在途检查。
+func (s *Server) startShare(runCtx context.Context) {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		s.Share.Run(runCtx)
+	}()
+	s.closers = append(s.closers, func() {
+		select {
+		case <-done:
+		case <-time.After(3 * time.Second):
+			slog.Warn("分享：等待退出超时，最后的访问次数可能未写入")
+		}
+	})
 }
 
 // Close 按逆序释放资源。

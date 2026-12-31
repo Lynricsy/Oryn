@@ -164,7 +164,7 @@ func TestTurnShipped(t *testing.T) {
 		assert.False(t, got.Moved)
 		assert.Equal(t, []string{"a", "b", "n"}, got.Left)
 	})
-	t.Run("并进别人的提交", func(t *testing.T) {
+	t.Run("变基后只列自己提交的文件", func(t *testing.T) {
 		f := setup(t)
 		other := filepath.Join(t.TempDir(), "other")
 		f.git("clone", "-q", "-b", "main", f.git("remote", "get-url", "origin"), other)
@@ -181,7 +181,7 @@ func TestTurnShipped(t *testing.T) {
 		})
 		got := f.shipped("T2")
 		assert.True(t, got.Known && got.Pushed)
-		assert.Nil(t, got.Committed)
+		assert.Equal(t, []string{"a", "b", "n"}, got.Committed)
 		assert.Empty(t, got.Left)
 	})
 }

@@ -196,8 +196,6 @@ func (c *Catalog) rpcSettingsSchema(ctx context.Context, home string) ([]byte, e
 	cmd := exec.CommandContext(ctx, c.cfg.OmpPath, "--mode", "rpc", "--no-session")
 	cmd.Dir = home
 	cmd.Env = c.ompEnv(home)
-	procgroup.Set(cmd)
-	cmd.Cancel = func() error { return procgroup.Kill(cmd.Process.Pid) }
 	cmd.WaitDelay = 5 * time.Second
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
@@ -209,7 +207,8 @@ func (c *Catalog) rpcSettingsSchema(ctx context.Context, home string) ([]byte, e
 	if err != nil {
 		return nil, err
 	}
-	if err := cmd.Start(); err != nil {
+	group, err := procgroup.Start(cmd)
+	if err != nil {
 		return nil, err
 	}
 	sc := bufio.NewScanner(stdout)
@@ -225,7 +224,7 @@ func (c *Catalog) rpcSettingsSchema(ctx context.Context, home string) ([]byte, e
 		}
 		err = sc.Err()
 	}
-	stopRPC(cmd, stdin, stdout)
+	stopRPC(cmd, group, stdin, stdout)
 	c.dropPartialNatives(cmd)
 	switch {
 	case line != nil:
@@ -241,18 +240,18 @@ func (c *Catalog) rpcSettingsSchema(ctx context.Context, home string) ([]byte, e
 
 // stopRPC 关闭 stdin 让 omp 自行退出，同时排空剩余 stdout（免得它因管道写满卡住）；
 // rpcExitGrace 内没退出则杀掉进程组。返回时进程已被回收。
-func stopRPC(cmd *exec.Cmd, stdin io.Closer, stdout io.Reader) {
+func stopRPC(cmd *exec.Cmd, group *procgroup.Group, stdin io.Closer, stdout io.Reader) {
 	_ = stdin.Close()
 	exited := make(chan struct{})
 	go func() {
 		_, _ = io.Copy(io.Discard, stdout)
-		_ = cmd.Wait()
+		_ = group.WaitKeepDescendants(cmd)
 		close(exited)
 	}()
 	select {
 	case <-exited:
 	case <-time.After(rpcExitGrace):
-		_ = cmd.Cancel()
+		_ = group.Kill()
 		<-exited
 	}
 }

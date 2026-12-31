@@ -3,7 +3,9 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { qk } from "../../api/queries";
+import { makeOrb } from "../../mock/fixtures";
 import type { JsonRecord } from "../../state/message-builder";
+import { dropThreadStore, getThreadStore } from "../../state/stores";
 import type { TranscriptItem } from "../../state/transcript";
 import { TranscriptContext, type TranscriptContextValue } from "./context";
 import { AttachmentChips } from "./MessageView";
@@ -119,6 +121,88 @@ describe("回合结束后的图与录屏", () => {
 		expect(
 			screen.getByTestId("fold-images").querySelectorAll("img"),
 		).toHaveLength(2);
+	});
+
+	it("eval 只保留有产物的媒体调用：生成图不重排小图，普通绘图、查模型、失败和只含代码的不算", () => {
+		const threadId = "T-eval-media";
+		getThreadStore(threadId).setState({
+			orb: makeOrb("orb-media", [threadId]),
+		});
+		const code = 'await media.image.gen("cat")';
+		const event = { op: "media", detail: 'media.image.gen("cat")' };
+		const cells = (statusEvents: JsonRecord[]) => [
+			{ index: 0, status: "complete", code, output: "", statusEvents },
+		];
+		const box = mount(
+			[
+				user,
+				agent(2, [
+					call("img", "eval", { code }),
+					call("files", "eval", { code: "await render()" }),
+					call("plot", "eval", { code }),
+					call("models", "eval"),
+					call("failed", "eval"),
+					call("empty", "eval"),
+				]),
+				agent(3, text("做好了"), { stopReason: "stop" }),
+			],
+			{
+				img: result({ cells: cells([event]) }, 1),
+				files: result({
+					cells: cells([]),
+					mediaPaths: ["/tmp/voice.wav", "/tmp/clip.mp4"],
+				}),
+				plot: result({ cells: cells([]) }, 1),
+				models: result(
+					{ cells: cells([{ op: "media", detail: "media.job.models()" }]) },
+					1,
+				),
+				failed: result(
+					{ cells: cells([{ op: "media", error: "offline" }]) },
+					1,
+				),
+				empty: result({ cells: cells([event]) }),
+			},
+			{ threadId },
+		);
+		dropThreadStore(threadId);
+		const card = (id: string) =>
+			box.querySelector(`[data-tool-call-id="${id}"]`);
+		expect(card("img")?.querySelector("img.tv-img")).toBeInTheDocument();
+		expect(card("files")?.querySelector("audio")).toBeInTheDocument();
+		expect(card("files")?.querySelector("video")).toBeInTheDocument();
+		for (const id of ["plot", "models", "failed", "empty"])
+			expect(card(id)).toBeNull();
+		expect(
+			screen.getByTestId("fold-images").querySelectorAll("img"),
+		).toHaveLength(3);
+	});
+
+	it("后台 eval 的图片在 async-result 里，回合结束后仍能看到", () => {
+		const box = mount(
+			[
+				user,
+				agent(2, [call("bg", "eval")]),
+				row(3, {
+					role: "custom",
+					customType: "async-result",
+					details: {
+						jobs: [{ jobId: "bg_1", type: "eval", status: "completed" }],
+					},
+					content: [
+						{ type: "text", text: "done" },
+						{ type: "image", data: PNG, mimeType: "image/png" },
+					],
+				}),
+				agent(4, text("画好了"), { stopReason: "stop" }),
+			],
+			{
+				bg: result({
+					async: { type: "eval", jobId: "bg_1", state: "running" },
+				}),
+			},
+		);
+		expect(box.querySelector("img[src^='data:image/png']")).toBeInTheDocument();
 	});
 
 	it("分享页：录像从公开的快照地址播放，标题取自 agent 填的参数", () => {
@@ -288,6 +372,45 @@ describe("引用的文件与发给助手的附件", () => {
 		).toBeInTheDocument();
 		expect(box.textContent).toContain("文件太大，内容没有发给 agent");
 		expect(box.querySelectorAll("img")).toHaveLength(1);
+	});
+
+	it("引用的录音能播放", () => {
+		mount([
+			row(1, {
+				role: "fileMention",
+				files: [
+					{
+						path: "/repo/talk.mp3",
+						content: "Audio: talk.mp3",
+						audio: { type: "audio", data: "AAAA", mimeType: "audio/mpeg" },
+					},
+				],
+			}),
+		]);
+		expect(screen.getByTestId("tts-audio")).toBeInTheDocument();
+	});
+
+	it("发出去的视频点开在预览框里播放，不直接下载", async () => {
+		const id = `att_${"B".repeat(26)}`;
+		render(
+			<AttachmentChips
+				attachments={[
+					{
+						id,
+						name: "demo.mp4",
+						path: `/files/${id}/demo.mp4`,
+						mime: "video/mp4",
+						size: 2048,
+					},
+				]}
+			/>,
+		);
+		fireEvent.click(screen.getByRole("button", { name: /demo\.mp4/ }));
+		const dialog = await screen.findByRole("dialog");
+		await waitFor(() =>
+			expect(dialog.querySelector("video")?.getAttribute("src")).toContain(id),
+		);
+		expect(dialog.querySelector("a[download]")).not.toBeNull();
 	});
 
 	it("上传的 SVG（类型被认成文本）取回清洗后显示缩略图", async () => {

@@ -2473,7 +2473,13 @@ export function mockSpeedCaps(
 }
 
 export function mainState(): SessionState {
+	// 19.9 的 get_state 总会带上这两项，旧 Core 没有。
+	const sessionExtras = {
+		modelPresets: { names: [], active: null },
+		compactionBoundaries: { thresholdPercent: 90, speculationPercent: 80 },
+	};
 	return {
+		...sessionExtras,
 		model: {
 			id: "claude-sonnet-5",
 			name: "Claude Sonnet 5",
@@ -5114,6 +5120,16 @@ const ZOO_GROUPS: { text: string; calls: ZooCall[] }[] = [
 						durationSeconds: 0.6,
 					},
 				],
+			},
+			{
+				name: "read",
+				args: { path: "docs/standup.wav:transcript" },
+				text: "Transcript of docs/standup.wav by google/gemini-4-flash. Times are from the start of the file.\n\n[00:01.0] 昨天把断线重连改完了，还剩一个补拉的边界情况。\n[00:08.5] 今天先看服务端日志，确认重复的那条消息是谁发的。\n[00:15.0] 下午再录一段演示。",
+				details: {
+					resolvedPath: `${REPO_DIR}/docs/standup.wav`,
+					contentType: "audio/wav",
+					fileSize: 9_644,
+				},
 			},
 			{
 				name: "read",

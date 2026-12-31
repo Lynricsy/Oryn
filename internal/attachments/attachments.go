@@ -152,6 +152,22 @@ func truncateUTF8(s string, n int) string {
 	return s[:n]
 }
 
+// WebKit 按 Content-Type 选媒体管线。只为音视频扩展名返回播放类型，仍保留 attachment、sandbox 与 nosniff。
+var rawMediaTypes = map[string]string{
+	".mp4": "video/mp4", ".m4v": "video/mp4", ".webm": "video/webm", ".mov": "video/quicktime",
+	".ogv": "video/ogg", ".mkv": "video/x-matroska",
+	".mp3": "audio/mpeg", ".wav": "audio/wav", ".ogg": "audio/ogg", ".oga": "audio/ogg", ".opus": "audio/ogg",
+	".flac": "audio/flac", ".m4a": "audio/mp4", ".aac": "audio/aac", ".weba": "audio/webm",
+}
+
+// RawContentType 是附件、公开文件和 orb 文件下载共用的响应类型。
+func RawContentType(filename string) string {
+	if t, ok := rawMediaTypes[strings.ToLower(filepath.Ext(filename))]; ok {
+		return t
+	}
+	return "application/octet-stream"
+}
+
 // Disposition 构造 RFC 6266 的附件头，文件名按 RFC 5987 以 UTF-8 百分号编码放进 filename*。
 // 附件下载、orb 文件下载与公开文件共用这一处。
 func Disposition(name string) string {

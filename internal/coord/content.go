@@ -10,6 +10,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/bots"
 	"github.com/Lynricsy/Oryn/internal/redact"
 	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/threads"
 	"github.com/Lynricsy/Oryn/internal/transcript"
 )
 
@@ -143,6 +144,10 @@ func (s *Service) readSegment(ctx context.Context, t db.Thread, seq int64, offse
 	if err != nil {
 		return readPage{}, err
 	}
+	return readSegmentOn(ctx, branch, seq, offset, check, what, visible)
+}
+
+func readSegmentOn(ctx context.Context, branch threads.MessageBranch, seq int64, offset int, check, what string, visible visibleText) (readPage, error) {
 	e, ok, err := branch.At(ctx, seq)
 	if err != nil {
 		return readPage{}, err
@@ -176,6 +181,11 @@ func (s *Service) readMessages(ctx context.Context, t db.Thread, n int, around, 
 	if err != nil {
 		return readPage{}, err
 	}
+	return readMessagesOn(ctx, branch, n, around, before, text)
+}
+
+func readMessagesOn(ctx context.Context, branch threads.MessageBranch, n int, around, before *int64, text visibleText) (readPage, error) {
+	var err error
 	visible := func(e transcript.Entry) (textMessage, bool) {
 		role, body, ok := text(e)
 		if !ok {

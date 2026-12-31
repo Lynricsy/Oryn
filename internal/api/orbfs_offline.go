@@ -141,7 +141,7 @@ func writeOfflineFsReply(w http.ResponseWriter, r *http.Request, rep *jobs.FSRep
 	hdr.Set("Cache-Control", "no-store")
 	switch {
 	case raw && ok:
-		hdr.Set("Content-Type", rawContentType(filename))
+		hdr.Set("Content-Type", attachments.RawContentType(filename))
 		hdr.Set("Content-Disposition", attachments.Disposition(filename))
 		hdr.Set("Content-Security-Policy", "sandbox")
 	case status != http.StatusNoContent:

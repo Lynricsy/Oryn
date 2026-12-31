@@ -772,6 +772,7 @@ export function buildTranscriptHistory(
 	const toolResults = new Map<string, JsonRecord>();
 	const toolEmbeds = new Map<string, NonNullable<Entry["embeds"]>>();
 	const resultFiles = new Map<string, string>();
+	let byMention: Map<string, string> | undefined;
 	let spotlight: Map<string, SpotlightRecord> | undefined;
 	let mainFile: string | undefined;
 	const mainEntryIds = new Set<string>();
@@ -806,6 +807,10 @@ export function buildTranscriptHistory(
 			batch = [];
 		} else if (isRecord(message) && message.role === "user")
 			markAskEnded(toolResults, batch, message);
+		else if (isRecord(message) && message.role === "fileMention") {
+			byMention ??= new Map();
+			byMention.set(e.entryId, e.file);
+		}
 		mainEntryIds.add(e.entryId);
 		mainFile = e.file;
 	}
@@ -868,7 +873,7 @@ export function buildTranscriptHistory(
 		lastSeq,
 		trail,
 		mainEntryIds,
-		sessionFiles: { byTool: resultFiles, main: mainFile, spotlight },
+		sessionFiles: { byTool: resultFiles, byMention, main: mainFile, spotlight },
 		reactAt,
 	};
 }

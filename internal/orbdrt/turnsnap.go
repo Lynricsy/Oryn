@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"path/filepath"
 	"sync"
 	"time"
@@ -20,6 +21,8 @@ type snapshotRequest struct {
 	Phase    string `json:"phase"`
 	Token    string `json:"token"`
 	Reason   string `json:"reason,omitempty"`
+	Segment  string `json:"segment,omitempty"`
+	Previous string `json:"previous,omitempty"`
 }
 
 type capturedTurnTree struct {
@@ -41,6 +44,7 @@ func (r *Runtime) snapshotCall(ctx context.Context, method string, params json.R
 		return nil, err
 	}
 	if !validSnapshotTurn(p.Turn) || (p.Phase != "start" && p.Phase != "resume" && p.Phase != "end") || !validSnapshotTurn(p.Token) ||
+		(p.Segment != "" && !validSnapshotTurn(p.Segment)) || (p.Previous != "" && !validSnapshotTurn(p.Previous)) ||
 		(p.Reason != "" && p.Reason != "timeout" && p.Reason != "misaligned" && p.Reason != "git_error") {
 		return nil, orbsock.Errorf(orbsock.CodeInvalidParams, "invalid snapshot boundary")
 	}
@@ -66,6 +70,12 @@ func (r *Runtime) snapshotCall(ctx context.Context, method string, params json.R
 			r.undoMu.RLock()
 		}
 		defer r.undoMu.RUnlock()
+		// 旧扩展不会换段号。即使重开时 Git 锁着，也不能继续信任此前由新扩展写下的段号。
+		if p.Phase != "end" && p.Segment == "" && r.runner == nil && validSnapshotTurn(p.ThreadID) {
+			if err := os.Remove(r.segmentPath(p.ThreadID, p.Turn)); err != nil && !errors.Is(err, os.ErrNotExist) {
+				r.log.Warn("could not invalidate the previous turn segment", "err", err)
+			}
+		}
 		pending.request = p
 		pending.trees = r.snapshotRepos(ctx, cwd)
 		if p.Phase == "resume" {
@@ -112,7 +122,8 @@ func (r *Runtime) snapshotCall(ctx context.Context, method string, params json.R
 		if reason != "" {
 			repo.tree, repo.reason = "", reason
 		}
-		if err := r.saveSnapshot(ctx, repo.top, p.Turn, p.Phase, repo.tree, repo.reason, turnNote{head: repo.head, others: others, thread: p.ThreadID}); err != nil {
+		note := turnNote{head: repo.head, others: others, thread: p.ThreadID, segment: p.Segment, previous: p.Previous}
+		if err := r.saveSnapshot(ctx, repo.top, p.Turn, p.Phase, repo.tree, repo.reason, note); err != nil {
 			errs = append(errs, err)
 			// 例如净改动计数超时，不能让一次失败永远显示为“等待收拍”。
 			if repo.reason == "" {
@@ -122,11 +133,7 @@ func (r *Runtime) snapshotCall(ctx context.Context, method string, params json.R
 			}
 		}
 	}
-	err := errors.Join(errs...)
-	if p.Phase != "start" { // 又动过手却没写进记录：原来的收拍还在，先当这一轮不能撤，收拍时补上
-		r.turns.setUnsure(p.Turn, err != nil)
-	}
-	return struct{}{}, err
+	return struct{}{}, errors.Join(errs...)
 }
 
 func (r *Runtime) snapshotRepos(ctx context.Context, cwd string) []capturedTurnTree {

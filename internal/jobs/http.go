@@ -66,31 +66,17 @@ func (q *Queue) Hello(w http.ResponseWriter, r *http.Request) {
 			hostMetricsJSON = string(b)
 		}
 	}
-	now := q.nowMs()
-	lease := now + ProviderLease.Milliseconds()
 	inst := req.InstanceID
 	replaced := slices.DeleteFunc(req.ReplacesInstanceIds, func(id string) bool { return id == "" || id == inst })
-	for i := range replaced {
-		// 这些实例的进程已经结束：不必等它们的 45 秒租约到期
-		if err := q.st.Q.ClearProviderLease(r.Context(), db.ClearProviderLeaseParams{ID: p.ID, InstanceID: &replaced[i]}); err != nil {
-			writeError(w, http.StatusInternalServerError, "internal", err.Error())
-			return
-		}
-	}
-	// 租约检查与写入是同一条条件 UPDATE：并发的两个 hello 只有一个能拿到租约。
-	n, err := q.st.Q.AcquireProviderHello(r.Context(), db.AcquireProviderHelloParams{
+	params := db.AcquireProviderHelloParams{
 		Driver: string(req.Driver), Version: req.Version, Capabilities: string(caps), OrbTypes: string(typesJSON),
-		DefaultType: req.DefaultType, AllowMultiple: req.AllowMultiple, InstanceID: &inst, LeaseUntil: &lease, ID: p.ID, Now: &now,
+		DefaultType: req.DefaultType, AllowMultiple: req.AllowMultiple, InstanceID: &inst, ID: p.ID,
 		// 每次 hello 都覆盖：provider 重建基础镜像后新身份立即进入项目快照的配置哈希（M11a；缺省 = 未知）。
 		BaseImageID: deref(req.BaseImageID),
 		HostMetrics: hostMetricsJSON,
-	})
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal", err.Error())
-		return
 	}
-	if n == 0 {
-		writeError(w, http.StatusConflict, "provider_already_connected", "另一个 provider 实例持有未过期的租约")
+	if err := q.acquireHello(r.Context(), params, replaced); err != nil {
+		writeLeaseError(w, err)
 		return
 	}
 	for _, id := range replaced {
@@ -103,13 +89,59 @@ func (q *Queue) Hello(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, apigen.ProviderHelloResponse{ProviderID: p.ID, LeaseSeconds: int(ProviderLease / time.Second)})
 }
 
-// renewLease 在认领时以条件 UPDATE 续租（或接管已过期的租约）；租约被别的实例持有时返回 false。
-func (q *Queue) renewLease(ctx context.Context, p db.Provider, instanceID string) (bool, error) {
+var (
+	errInstanceExited = errors.New("provider 实例已下线")
+	errLeaseHeld      = errors.New("另一个 provider 实例持有未过期的租约")
+)
+
+func writeLeaseError(w http.ResponseWriter, err error) {
+	if errors.Is(err, errInstanceExited) || errors.Is(err, errLeaseHeld) {
+		// 旧供应端认识这个冲突码，会退避而不是停机或立即重试。
+		writeError(w, http.StatusConflict, "provider_already_connected", err.Error())
+		return
+	}
+	writeError(w, http.StatusInternalServerError, "internal", err.Error())
+}
+
+func (q *Queue) acquireHello(ctx context.Context, p db.AcquireProviderHelloParams, replaced []string) error {
+	g := q.lockLive(p.ID, *p.InstanceID)
+	if g == nil {
+		return errInstanceExited
+	}
+	defer g.mu.Unlock()
+	for _, id := range replaced {
+		if err := q.retireLocked(ctx, g, p.ID, id); err != nil {
+			return err
+		}
+	}
 	now := q.nowMs()
-	lease := now + ProviderLease.Milliseconds()
-	inst := instanceID
-	n, err := q.st.Q.AcquireProviderLease(ctx, db.AcquireProviderLeaseParams{InstanceID: &inst, LeaseUntil: &lease, ID: p.ID, Now: &now})
-	return n > 0, err
+	p.Now, p.LeaseUntil = &now, new(now+ProviderLease.Milliseconds())
+	n, err := q.st.Q.AcquireProviderHello(ctx, p)
+	if err == nil && n == 0 {
+		return errLeaseHeld
+	}
+	return err
+}
+
+func (q *Queue) beginClaim(ctx context.Context, provider, instance string) (claimPoll, error) {
+	g := q.lockLive(provider, instance)
+	if g == nil {
+		return claimPoll{}, errInstanceExited
+	}
+	defer g.mu.Unlock()
+	now := q.nowMs()
+	n, err := q.st.Q.AcquireProviderLease(ctx, db.AcquireProviderLeaseParams{
+		InstanceID: &instance, LeaseUntil: new(now + ProviderLease.Milliseconds()), ID: provider, Now: &now,
+	})
+	if err != nil {
+		return claimPoll{}, err
+	}
+	if n == 0 {
+		return claimPoll{}, errLeaseHeld
+	}
+	poll := claimPoll{gate: g, stop: make(chan struct{})}
+	g.polls[poll.stop] = instance
+	return poll, nil
 }
 
 // ClaimHTTP 处理 POST /provider/v1/jobs/claim。
@@ -126,23 +158,20 @@ func (q *Queue) ClaimHTTP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_request", "instanceId 必填")
 		return
 	}
-	held, err := q.renewLease(r.Context(), p, req.InstanceID)
+	poll, err := q.beginClaim(r.Context(), p.ID, req.InstanceID)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal", err.Error())
+		writeLeaseError(w, err)
 		return
 	}
-	if !held {
-		writeError(w, http.StatusConflict, "provider_already_connected", "另一个 provider 实例持有未过期的租约")
-		return
-	}
+	defer poll.finish()
 	key := deref(req.ClaimKey)
 	if key != "" {
 		key = claimKeyOf(req.InstanceID, key)
 	}
-	job, found, err := q.Claim(r.Context(), p.ID, key, time.Duration(req.WaitSeconds)*time.Second)
+	job, found, err := q.claim(r.Context(), p.ID, key, time.Duration(req.WaitSeconds)*time.Second, poll)
 	if err != nil {
 		if r.Context().Err() == nil {
-			writeError(w, http.StatusInternalServerError, "internal", err.Error())
+			writeLeaseError(w, err)
 		}
 		return
 	}
@@ -203,19 +232,34 @@ func (q *Queue) Bye(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var req struct {
-		InstanceID string `json:"instanceId"`
-	}
+	var req apigen.ProviderByeRequest
 	if !decode(w, r, &req) {
 		return
 	}
-	inst := req.InstanceID
-	if err := q.st.Q.ClearProviderLease(r.Context(), db.ClearProviderLeaseParams{ID: p.ID, InstanceID: &inst}); err != nil {
-		writeError(w, http.StatusInternalServerError, "internal", err.Error())
+	if req.InstanceID == "" {
+		writeError(w, http.StatusBadRequest, "invalid_request", "instanceId 必填")
+		return
+	}
+	g := q.leases.gate(p.ID)
+	g.mu.Lock()
+	err := q.retireLocked(r.Context(), g, p.ID, req.InstanceID)
+	g.mu.Unlock()
+	if err != nil {
+		writeLeaseError(w, err)
 		return
 	}
 	slog.Info("provider 下线", "provider", p.Name, "instance", req.InstanceID)
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// Runner 发完 bye 即退出，即使收到 500 也不会恢复工作。清库失败仍保留退出记录，
+// 数据库里残留的租约由正常到期或新进程申报前任收回。重复的 bye 仍可清库。
+func (q *Queue) retireLocked(ctx context.Context, g *providerGate, provider, instance string) error {
+	if g.removed {
+		return errInstanceExited
+	}
+	q.leases.retireLocked(g, instanceKey{provider, instance}, q.Now())
+	return q.st.Q.ClearProviderLease(ctx, db.ClearProviderLeaseParams{ID: provider, InstanceID: &instance})
 }
 
 // Handler 返回独立的 /provider/v1/* 路由（测试或单独挂载用）。

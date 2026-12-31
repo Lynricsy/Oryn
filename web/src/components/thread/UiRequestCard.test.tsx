@@ -7,7 +7,7 @@ import {
 	within,
 } from "@testing-library/react";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
-import { formatDateTime } from "../../lib/format";
+import { formatDateTime, formatShortDateTime } from "../../lib/format";
 import type { ExtensionUiRequest } from "../../omp/types";
 import { sendAskAnswer } from "../../state/ask-send";
 import { getThreadStore, resetThreadStores } from "../../state/stores";
@@ -354,10 +354,10 @@ describe("UiRequestCard：助手的确认卡（M19）", () => {
 			`新建定时「检查备份」，${formatDateTime(at)} 运行一次`,
 		);
 		expect(screen.getByTestId("confirm-card-reason")).toHaveTextContent(
-			"这一轮不是你发起的",
+			"这一轮是自动发起的",
 		);
 		expect(screen.getByTestId("confirm-card-deadline")).toHaveTextContent(
-			`${formatDateTime(at)} 前批准才有效`,
+			`${formatShortDateTime(at)} 前批准有效`,
 		);
 		expect(container.querySelector("dd")).toHaveTextContent("在这个对话里运行");
 		const details = screen.getByTestId("confirm-card-details");
@@ -370,15 +370,15 @@ describe("UiRequestCard：助手的确认卡（M19）", () => {
 		const req = {
 			...base,
 			id: "cfm_api",
-			title: "Allow the assistant to run deleteProject on 官网 (prj_1)?",
+			title: "Delete the project · 官网?",
 			message:
-				"deleteProject — DELETE /api/v1/projects/prj_1\nIf the project has an Oryn-hosted repository, that repository is the only copy and is deleted permanently.",
+				"If the project has an Oryn-hosted repository, that repository is the only copy and is deleted permanently.",
 			oryn: {
 				action: "api_call",
-				targetLabel: "删除项目 · 官网 (prj_1)",
+				targetLabel: "删除项目 · 官网",
 				card: {
 					kind: "api_call",
-					object: "删除项目 · 官网 (prj_1)",
+					object: "删除项目 · 官网",
 					reason: "api_sensitive",
 					facts: [
 						{ key: "request", value: "DELETE /api/v1/projects/prj_1" },
@@ -394,13 +394,96 @@ describe("UiRequestCard：助手的确认卡（M19）", () => {
 		};
 		const { container } = card(req);
 		expect(container.querySelector("h3")?.textContent).toBe(
-			"允许 Bot 执行「删除项目 · 官网 (prj_1)」？",
+			"允许 Bot 执行「删除项目 · 官网」？",
 		);
 		const dialog = screen.getByRole("dialog");
 		expect(dialog).toHaveTextContent("会被永久删除");
-		expect(dialog).not.toHaveTextContent("deleteProject —");
 		expect(dialog).not.toHaveTextContent("Oryn-hosted");
+		// 请求地址只在详情里，先收着，不看也能批
+		const details = screen.getByTestId("confirm-card-request");
+		expect(details).not.toHaveAttribute("open");
+		expect(details).toHaveTextContent("DELETE /api/v1/projects/prj_1");
+		expect(container.querySelector("dl")).not.toHaveTextContent("DELETE");
+		expect(screen.getByRole("button", { name: /^允许/ })).toBeEnabled();
+	});
+
+	/** 接口操作的卡：`args` 是打码后的全部参数，`rows` 是列出来的键值，`params` 是放进「内容」的长参数。 */
+	const apiCard = (
+		id: string,
+		args: unknown,
+		rows: { key: string; value: string }[],
+		params?: string,
+	) => ({
+		...base,
+		id,
+		title: "修改项目设置 · 官网？",
+		message: "说明",
+		oryn: {
+			action: "api_call",
+			card: {
+				kind: "api_call",
+				object: "修改项目设置 · 官网",
+				reason: "api_condition",
+				params,
+				facts: [
+					{
+						key: "request",
+						value: `PATCH /api/v1/projects/prj_1\n\n${JSON.stringify(args, null, 2)}`,
+					},
+					...rows,
+				],
+			},
+		},
+	});
+	const button = (name: RegExp) => screen.queryByRole("button", { name });
+
+	it("api_call 卡带参数：只列键值，JSON 与地址收在详情里；参数少的不用看也能批", () => {
+		const { container } = card(
+			apiCard("cfm_short", { body: { shallowClone: true } }, [
+				{ key: "浅克隆", value: "是" },
+			]),
+		);
+		expect(container.querySelector("dl")?.textContent).toBe("浅克隆是");
 		expect(screen.queryByTestId("confirm-card-details")).toBeNull();
+		const raw = screen.getByTestId("confirm-card-request");
+		expect(raw).not.toHaveAttribute("open");
+		expect(raw).toHaveTextContent("shallowClone");
+		expect(button(/^允许/)).toBeEnabled();
+	});
+
+	it("原始参数长的要先看全文才能批，不管列成键值后还剩多长", () => {
+		const args = Object.fromEntries(
+			Array.from({ length: 12 }, (_, i) => [`k${i}`, i]),
+		);
+		card(apiCard("cfm_rows", args, [{ key: "名字", value: "x" }]));
+		expect(button(/^允许/)).toBeNull();
+		fireEvent.click(button(/看全文/) as HTMLElement);
+		expect(screen.getByTestId("confirm-card-request")).toHaveAttribute("open");
+		expect(button(/^允许/)).toBeInTheDocument();
+	});
+
+	it("长参数在「内容」里：看全文打开它，里面不再折一段", () => {
+		const script = Array.from({ length: 200 }, (_, i) => `第 ${i} 行`).join(
+			"\n",
+		);
+		card(
+			apiCard(
+				"cfm_script",
+				{ setupScript: script },
+				[],
+				`初始化脚本：\n${script}`,
+			),
+		);
+		const content = screen.getByTestId("confirm-card-details");
+		expect(content.querySelector("summary")).toHaveTextContent("内容");
+		expect(content).not.toHaveAttribute("open");
+		expect(content).not.toHaveTextContent("PATCH");
+		expect(content.querySelector(".md-code")).not.toBeNull();
+		expect(content.querySelector("[data-folded]")).toBeNull();
+		expect(button(/^允许/)).toBeNull();
+		fireEvent.click(button(/看全文/) as HTMLElement);
+		expect(content).toHaveAttribute("open");
+		expect(button(/^允许/)).toBeInTheDocument();
 	});
 
 	it("过了批准截止：写明作废，不能再批", () => {
@@ -452,7 +535,9 @@ describe("UiRequestCard：助手的确认卡（M19）", () => {
 		expect(screen.getByRole("heading")).toHaveTextContent("mcp.json");
 		expect(screen.queryByTestId("confirm-card-line")).toBeNull();
 		const diff = screen.getByTestId("confirm-card-diff");
-		expect(diff).toHaveTextContent("密钥类的值已打码");
+		expect(
+			within(diff).getByRole("button", { name: "「mcp.json」的说明" }),
+		).toBeInTheDocument();
 		expect(diff).toHaveTextContent('"token": "*** （已更改）"');
 	});
 });

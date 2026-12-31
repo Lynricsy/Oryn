@@ -3,6 +3,7 @@ package api_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -15,8 +16,15 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Lynricsy/Oryn/internal/api"
+	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/auth"
+	"github.com/Lynricsy/Oryn/internal/bots"
+	"github.com/Lynricsy/Oryn/internal/coord"
 	"github.com/Lynricsy/Oryn/internal/github"
 	"github.com/Lynricsy/Oryn/internal/github/githubtest"
+	"github.com/Lynricsy/Oryn/internal/secrets"
+	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/threads"
 )
 
 // connectGitHubUser 配好 OAuth App（webhook 基址 = 测试服务地址）并把我的账号连到 login。
@@ -114,6 +122,163 @@ func TestGitHubProjectHookLifecycle(t *testing.T) {
 	r = e.do("PATCH", "/api/v1/projects/"+p3, dev, map[string]any{"archived": true})
 	require.Equal(t, 200, r.status, string(r.body))
 	assert.Equal(t, 0, hooks())
+}
+
+func TestGitHubProjectRebind(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		url  string
+		want int64
+	}{
+		{"主动改地址", "https://github.com/acme/other", 100},
+		{"改回原仓库", "https://github.com/neworg/widgets", 42},
+		{"确认同名新仓库", "https://github.com/acme/widgets", 99},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e, fake, gh := newGitHubEnv(t)
+			c := web(e.webSession())
+			connectGitHubUser(t, e, fake, gh, "owner")
+			add := func(id int64, name string) {
+				fake.AddRepo(githubtest.Repo{ID: id, FullName: name, Permissions: map[string]string{"owner": "admin"}})
+			}
+			add(42, "Acme/Widgets")
+			add(100, "acme/other")
+			id := createRepoProject(t, e, c, "w", "https://github.com/acme/widgets")
+			path := "/api/v1/projects/" + id
+			ctx := t.Context()
+			body := map[string]any{"repoUrl": tc.url}
+			if tc.want != 100 {
+				fake.Rename("Acme/Widgets", "neworg/widgets")
+				fake.Lock()
+				delete(fake.Renamed, "acme/widgets")
+				fake.Fail = map[string]int{"GET /repositories/42": 404}
+				fake.Unlock()
+				add(99, "acme/widgets")
+				require.NoError(t, gh.BindProject(ctx, id))
+				r := e.do("PATCH", path, c, map[string]any{"repoUrl": "https://github.com/acme/widgets", "description": "x"})
+				require.Equal(t, 200, r.status, string(r.body))
+				p, err := e.st.Q.GetProject(ctx, id)
+				require.NoError(t, err)
+				assert.Equal(t, new(int64(42)), p.GithubRepoID)
+				assert.NotNil(t, p.GithubBindStatus)
+				fake.Lock()
+				fake.Fail = nil
+				fake.Unlock()
+				if tc.want == 99 {
+					body["confirmRepoId"] = 100
+					assert.Equal(t, 409, e.do("PATCH", path, c, body).status, "选择后名字又变了")
+					body["confirmRepoId"] = 99
+					assert.Equal(t, 403, e.do("PATCH", path, h2DeviceToken(t, e), body).status)
+					p, err = e.st.Q.GetProject(ctx, id)
+					require.NoError(t, err)
+					assert.Equal(t, new(int64(42)), p.GithubRepoID)
+					assert.NotNil(t, p.GithubBindStatus)
+				}
+			}
+			r := e.do("PATCH", path, c, body)
+			require.Equal(t, 200, r.status, string(r.body))
+			p, err := e.st.Q.GetProject(ctx, id)
+			require.NoError(t, err)
+			assert.Equal(t, &tc.want, p.GithubRepoID)
+			assert.Nil(t, p.GithubBindStatus)
+			assert.Equal(t, &tc.url, p.RepoUrl)
+			h, err := e.st.Q.GetGithubHook(ctx, tc.want)
+			require.NoError(t, err)
+			assert.Equal(t, "active", h.Status)
+		})
+	}
+}
+
+func TestGitHubRebindOwnerOnly(t *testing.T) {
+	ctx := t.Context()
+	e, _ := newCoordEnv(t)
+	fake := githubtest.New()
+	t.Cleanup(fake.Close)
+	box, err := secrets.New(bytes.Repeat([]byte{5}, 32))
+	require.NoError(t, err)
+	gh := github.New(github.Config{PublicURL: h2PublicURL, APIURL: fake.URL(), WebURL: fake.URL(), Box: box}, e.st, nil, nil)
+	e.apiSrv.GitHub = &api.GitHubDeps{Service: gh}
+	in := api.NewInternal(e.apiSrv)
+	e.coordSvc.SetAPI(in)
+	connectGitHubUser(t, &h2Env{srv: e.srv}, fake, gh, "owner")
+	fake.AddRepo(githubtest.Repo{ID: 99, FullName: "acme/widgets", Permissions: map[string]string{"owner": "admin"}})
+	const id = "prj_widgets"
+	const url = "https://github.com/acme/widgets"
+	require.NoError(t, e.st.Q.CreateProject(ctx, db.CreateProjectParams{ID: id, Name: "Widgets", RepoUrl: new(url), CreatedAt: 1, UpdatedAt: 1}))
+	require.NoError(t, e.st.Q.SetProjectGithub(ctx, db.SetProjectGithubParams{ID: id, GithubRepoID: new(int64(42))}))
+	require.NoError(t, gh.BindProject(ctx, id))
+	before, err := e.st.Q.GetProject(ctx, id)
+	require.NoError(t, err)
+	require.Equal(t, new(int64(42)), before.GithubRepoID)
+	require.Equal(t, new("not_found"), before.GithubBindStatus)
+	unchanged := func(t *testing.T) {
+		t.Helper()
+		p, err := e.st.Q.GetProject(ctx, id)
+		require.NoError(t, err)
+		assert.Equal(t, before, p)
+		cards, err := e.st.Q.ListPendingAssistantConfirmations(ctx)
+		require.NoError(t, err)
+		assert.Empty(t, cards)
+	}
+	unchanged(t)
+	assistant, err := e.coordSvc.CreateConversation(ctx, threads.CoordinatorParams{})
+	require.NoError(t, err)
+	b, err := bots.New(bots.Config{}, e.st).Create(ctx, bots.CreateParams{Name: new("Scout"), CreatedBy: bots.CreatedByOwner})
+	require.NoError(t, err)
+	bot, err := e.coordSvc.CreateConversation(ctx, threads.CoordinatorParams{BotID: b.Bot.ID})
+	require.NoError(t, err)
+	sp, err := e.coordSvc.CreateSpace(ctx, apigen.SpaceCreate{Name: "Alpha"})
+	require.NoError(t, err)
+	body := map[string]any{"repoUrl": url, "confirmRepoId": 99}
+	raw, err := json.Marshal(body)
+	require.NoError(t, err)
+	path := "/api/v1/projects/" + id
+	for _, tc := range []struct{ name, thread, kind, space string }{
+		{"助手", assistant.ID, threads.KindAssistant, ""},
+		{"Bot", bot.ID, threads.KindAssistant, ""},
+		{"协调者", sp.ThreadID, threads.KindSpace, sp.ID},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, patch := range []map[string]any{
+				body,
+				{"repoUrl": url, "confirmRepoId": 99, "githubGates": map[string]bool{"push": true, "pr": true}},
+			} {
+				args, err := json.Marshal(map[string]any{"op": "updateProject", "args": map[string]any{"id": id, "body": patch}})
+				require.NoError(t, err)
+				r := e.coordSvc.HostToolCall(ctx, threads.HostToolCall{
+					ThreadID: tc.thread, Kind: tc.kind, SpaceID: tc.space, Name: coord.ToolOryn, Args: args, OwnerTurn: true,
+				})
+				assert.True(t, r.IsError, r.Text)
+				if tc.kind == threads.KindAssistant {
+					assert.Contains(t, r.Text, "confirmRepoId can only be chosen by the owner")
+				} else {
+					assert.Contains(t, r.Text, "unknown_tool")
+				}
+				unchanged(t)
+			}
+			// 即便直接调用内部 REST，或以后重放旧确认卡，也必须在执行处拦住。
+			status, _, out, _ := in.Do(ctx, tc.thread, "PATCH", path, "application/json", raw, 4096)
+			assert.Equal(t, 403, status, string(out))
+			unchanged(t)
+		})
+	}
+	t.Run("访问令牌", func(t *testing.T) {
+		svc, err := auth.NewService(e.st, t.TempDir(), h2PublicURL)
+		require.NoError(t, err)
+		_, tok, err := svc.CreateAccessToken(ctx, auth.AccessTokenInput{
+			Name: "agent", Scopes: auth.ScopeThreadsWrite | auth.ScopeThreadsMetaRead | auth.ScopeThreadsContentsRead, ExpiresIn: auth.AccessTokenDefaultTTL,
+		})
+		require.NoError(t, err)
+		s := &api.Server{Deps: api.Deps{Config: e.apiSrv.Config, Store: e.st, AuthMiddleware: auth.Middleware(e.st)}}
+		s.GitHub = e.apiSrv.GitHub
+		s.Auth = &api.AuthDeps{Service: svc}
+		srv := httptest.NewServer(api.NewRouter(s))
+		defer srv.Close()
+		r := (&h2Env{t: t, srv: srv}).do("PATCH", path, h2Cred{bearer: tok}, body)
+		assert.Equal(t, 403, r.status, string(r.body))
+		assert.Equal(t, "token_forbidden", r.code(t))
+		unchanged(t)
+	})
 }
 
 func TestGitHubTriggersAPI(t *testing.T) {

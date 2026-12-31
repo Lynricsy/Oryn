@@ -11,8 +11,8 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/egress"
 	"github.com/Lynricsy/Oryn/internal/ids"
-	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/store/storetest"
 )
 
 type pushSinkStub struct {
@@ -37,8 +37,7 @@ func (p *pushSinkStub) take() []PushedRefs {
 // M24：出站代理观察到的推送按 orb 的项目与唯一未归档工作线程归属；无项目、没有或不止一个工作线程时不记。
 func TestEgressGitPushedSink(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(ctx, t.TempDir())
-	require.NoError(t, err)
+	st := storetest.Open(t, ctx, t.TempDir())
 	t.Cleanup(func() { _ = st.Close() })
 	prj := ids.New("prj")
 	require.NoError(t, st.Q.CreateProvider(ctx, db.CreateProviderParams{ID: "prov_1", Name: "local", TokenHash: "h", CreatedAt: 1}))

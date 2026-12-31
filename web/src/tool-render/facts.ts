@@ -152,6 +152,11 @@ export interface ToolFactsSummary {
 }
 
 const INTENT_FIELD = "i";
+const URI_PATH_RE = /^[A-Za-z][A-Za-z0-9+.-]*:\/\//;
+
+function isWorkspacePath(path: string): boolean {
+	return !URI_PATH_RE.test(path);
+}
 
 function argsRecord(raw: unknown): Record<string, unknown> {
 	if (!isRecord(raw)) return {};
@@ -182,7 +187,7 @@ function editFacts(
 	args: Record<string, unknown>,
 	result: ToolResultLike | undefined,
 ): Pick<ToolFacts, "files" | "changed" | "counts" | "changes"> {
-	const files = editPaths(args);
+	const files = editPaths(args).filter(isWorkspacePath);
 	if (!result) return { files, changed: [], counts: {} };
 	const changed: string[] = [];
 	const changes: ToolFileChange[] = [];
@@ -195,7 +200,8 @@ function editFacts(
 		// Core：`path` / `move` 都是目标、原路径在 `sourcePath`；旧形状 `path` 是原路径
 		const from =
 			e.sourcePath ?? (e.move !== null && e.move !== e.path ? e.path : null);
-		if (from) changed.push(from);
+		if (!isWorkspacePath(to)) continue;
+		if (from && isWorkspacePath(from)) changed.push(from);
 		changed.push(to);
 		changes.push({
 			path: to,
@@ -226,8 +232,8 @@ function writeFacts(
 	result: ToolResultLike | undefined,
 ): Pick<ToolFacts, "files" | "changed" | "counts" | "changes"> {
 	const path = str(args.file_path) ?? str(args.path);
-	const files = path ? [path] : [];
-	if (!result || result.isError || !path)
+	const files = path && isWorkspacePath(path) ? [path] : [];
+	if (!result || result.isError || !path || !isWorkspacePath(path))
 		return { files, changed: [], counts: {} };
 	const d = detailsRecord(result);
 	const diff = (d ? str(d.diff) : null) || null;

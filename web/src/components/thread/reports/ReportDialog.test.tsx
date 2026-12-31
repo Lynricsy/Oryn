@@ -2,7 +2,8 @@
 import { fireEvent, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReportKind } from "../../../lib/slash";
-import { resetThreadStores } from "../../../state/stores";
+import { mainState } from "../../../mock/fixtures";
+import { getThreadStore, resetThreadStores } from "../../../state/stores";
 import { uiStore } from "../../../state/ui";
 import { type Frame, openThreadDialog, readCount } from "./test-helpers";
 
@@ -73,6 +74,58 @@ beforeEach(() => {
 afterEach(() => uiStore.getState().close());
 
 describe("ReportDialog", () => {
+	it("新版上下文报告使用 Core 归因，压缩预留不计入剩余，关闭时撤掉刻度", async () => {
+		const store = getThreadStore(T);
+		const state = mainState();
+		store.setState({
+			state: {
+				...state,
+				compactionBoundaries: {
+					thresholdPercent: 85.5,
+					speculationPercent: 70,
+				},
+			},
+		});
+		cmd.mockImplementation(async (_, frame) =>
+			frame.type === "get_context_breakdown"
+				? {
+						contextWindow: 1000,
+						usedTokens: 400,
+						autoCompactBufferTokens: 145,
+						freeTokens: 455,
+						categories: [
+							{ id: "built-in-tools", tokens: 100 },
+							{ id: "custom-tools", tokens: 80 },
+							{ id: "assistant-thinking", tokens: 220 },
+						],
+					}
+				: {},
+		);
+		openThreadDialog(T, { kind: "report", report: "get_context_report" });
+		expect(
+			await screen.findByText("70% 开始准备摘要 · 85.5% 自动压缩"),
+		).toBeInTheDocument();
+		expect(screen.getByRole("meter", { name: "上下文" })).toHaveAttribute(
+			"aria-valuenow",
+			"40",
+		);
+		for (const [name, count] of [
+			["内置工具", "100"],
+			["自定义工具", "80"],
+			["思考", "220"],
+			["压缩预留", "145"],
+			["剩余", "455"],
+		] as const) {
+			expect(screen.getByText(name).closest("tr")).toHaveTextContent(count);
+		}
+		store.setState({ state: { ...state, compactionBoundaries: null } });
+		await vi.waitFor(() =>
+			expect(screen.queryByText(/85\.5% 自动压缩/)).toBeNull(),
+		);
+		expect(readCount(cmd, "get_context_breakdown")).toBe(1);
+		expect(readCount(cmd, "get_context_report")).toBe(0);
+	});
+
 	it.each(CASES)("%s：加载中显示文案", async (report, loading) => {
 		cmd.mockImplementation(() => new Promise(() => undefined));
 		openThreadDialog(T, { kind: "report", report });

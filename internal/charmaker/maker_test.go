@@ -1,6 +1,7 @@
 package charmaker
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -9,6 +10,7 @@ import (
 	"image/color"
 	"math"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -351,6 +353,51 @@ func TestMakeAndEdit(t *testing.T) {
 	assert.Contains(t, f.studio.sent["iris"][1], "Make them green.")
 }
 
+// 横向画偏的脸对齐后，不能再按原来的脸中心对照定稿，否则整只角色一侧都会被当成漏底。
+func TestAlignedFaceNeedsNoRedraw(t *testing.T) {
+	f := newFixture(t)
+	f.studio.spoil = func(n string, _ int) *image.NRGBA {
+		if n == "face" {
+			return moved(bearLayer(n, mint), shift{30, 0, 1})
+		}
+		return nil
+	}
+	j := f.draft(t)
+	_, err := f.m.Make(t.Context(), j.ID, 1, bearSpec())
+	require.NoError(t, err)
+	j = f.wait(t)
+	require.Equal(t, Checking, j.State, j.Problems)
+	assert.Equal(t, 1, f.studio.calls["face"])
+}
+
+// 耳尖比定稿略低不是漏底；同样薄的内缝和贯穿脖子的缺口仍要拦住。
+func TestHoleDistinguishesOutlineFromGap(t *testing.T) {
+	// 定稿和合成图一像素对一像素，顶边在 y=10。
+	f := frame{k: 1.0 / scale, cx: centerX * scale, desk: (deskY + headroom) * scale}
+	base := image.NewNRGBA(image.Rect(0, 0, 340*scale, (deskY+headroom)*scale))
+	for y := (10 + headroom) * scale; y < base.Rect.Dy(); y++ {
+		for x := 120 * scale; x < 220*scale; x++ {
+			base.SetNRGBA(x, y, fur)
+		}
+	}
+	im := clone(base)
+	erase := func(x0, x1, top, bottom int) {
+		for y := (top + headroom) * scale; y < (bottom+headroom)*scale; y++ {
+			clear(im.Pix[y*im.Stride+x0*scale*4 : y*im.Stride+x1*scale*4])
+		}
+	}
+	erase(120, 155, 10, 13)
+	_, ok := hole(im, base, f)
+	require.False(t, ok, "轮廓内缩")
+	erase(170, 200, 12, 13)
+	_, ok = hole(im, base, f)
+	require.True(t, ok, "与外沿隔着实心像素的细缝")
+	erase(120, 220, 130, 136)
+	at, ok := hole(im, base, f)
+	require.True(t, ok)
+	assert.InDelta(t, 133, at[1], 1, "头身断开")
+}
+
 // 重画两次还不行就停下来问主人：说就这样，没画好的姿势不要、别的照样做完；身体脱开、手够不到脸这些装好后才看得出的也算。
 func TestStuckThenAccept(t *testing.T) {
 	ctx := context.Background()
@@ -493,6 +540,42 @@ func TestBrowsAndLashes(t *testing.T) {
 	assert.True(t, marked.has("brow1:sad"))
 }
 
+// 张大的嘴高过下眼睑时整块归嘴，不留一截在笑眼里；和眼睛画得连在一起、分不开的要报出来。
+func TestTallMouthStaysWhole(t *testing.T) {
+	build := func(extra func(im *image.NRGBA)) *built {
+		layers, spec := map[string]*image.NRGBA{}, bearSpec()
+		for _, l := range spec.Layers() {
+			layers[l] = bearLayer(l, mint)
+		}
+		extra(layers["expr-happy"])
+		b, err := assemble(spec, bearBase(), layers)
+		require.NoError(t, err)
+		return b
+	}
+	complaints := func(b *built) []string {
+		found, err := checkBuilt(b, bearBase())
+		require.NoError(t, err)
+		var names []string
+		for _, p := range found {
+			names = append(names, p.Layer)
+		}
+		return names
+	}
+	size := func(b *built, id string) []float64 { return b.parts[id]["box"].([]float64)[2:] }
+	plain := build(func(*image.NRGBA) {})
+	assert.NotContains(t, complaints(plain), "expr-happy")
+
+	tall := build(func(im *image.NRGBA) { oval(im, 768, 560, 50, 80, ink) })
+	assert.Equal(t, size(plain, "eye0:happy"), size(tall, "eye0:happy"))
+	assert.Equal(t, size(plain, "eye1:happy"), size(tall, "eye1:happy"))
+	// 画布是坐标的一半大；部件上下各多留 6 像素
+	assert.InDelta(t, (160/2+12)*tall.frame.k, size(tall, "mouth:open")[1], 1.5, "嘴的上沿没有切掉")
+	assert.NotContains(t, complaints(tall), "expr-happy")
+
+	joined := build(func(im *image.NRGBA) { oval(im, 768, 560, 50, 80, ink); oval(im, 710, 480, 40, 12, ink) })
+	assert.Contains(t, complaints(joined), "expr-happy")
+}
+
 // Bot 自己要求重画也算次数：一层画满三次就停下等主人决定，不再出图；主人说再试才重新计数。
 func TestRedoStopsAtLimit(t *testing.T) {
 	ctx := context.Background()
@@ -517,6 +600,34 @@ func TestRedoStopsAtLimit(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, Checking, f.wait(t).State)
 	assert.Equal(t, 4, f.studio.calls["ears"])
+}
+
+// 同一次制作里两层画出来一模一样、同时存盘：都要存成，不留临时文件；已经有同一张时再存也算成。
+func TestPutSamePicture(t *testing.T) {
+	m := &Maker{dir: t.TempDir()}
+	data := bytes.Repeat([]byte("same picture"), 4096)
+	for range 50 {
+		start := make(chan struct{})
+		errs := make([]error, 8)
+		var wg sync.WaitGroup
+		for i := range errs {
+			wg.Go(func() {
+				<-start
+				_, errs[i] = m.put("job", data)
+			})
+		}
+		close(start)
+		wg.Wait()
+		require.NoError(t, errors.Join(errs...))
+	}
+	name, err := m.put("job", data)
+	require.NoError(t, err)
+	got, err := m.read("job", name)
+	require.NoError(t, err)
+	assert.Equal(t, data, got)
+	left, err := os.ReadDir(filepath.Join(m.dir, "job"))
+	require.NoError(t, err)
+	assert.Len(t, left, 1)
 }
 
 // 主人在上一轮刚写好结果、还没退出的一瞬间回话：活要接着做，不能一直停在制作中。

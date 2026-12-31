@@ -392,8 +392,8 @@ const LIGHTS_DIVIDER = 13;
 /**
  * 侧栏顶部的品牌行（品牌标 + 字标 + `children` 里的小按钮），整行可拖动。
  * macOS 原生红绿灯（`native-left`）时与红绿灯合为一行：行高 48、竖直中线对齐红绿灯（侧栏贴着窗口上缘时补上内边距），
- * 左端让出到红绿灯右侧（`inset.left`），按钮间距收紧；字标只在品牌区放得下它的实际宽度时显示（`useWordmarkFits`），
- * 放不下（红绿灯更宽的 macOS 26、窄侧栏）只留品牌标。
+ * 左端让出到红绿灯右侧（`inset.left`），按钮间距收紧；字标只在品牌区放得下它的实际宽度时显示（`useBrandFits`），
+ * 放不下（红绿灯更宽的 macOS 26、窄侧栏）只留品牌标，连品牌标也放不下就都不画，不压住右边的按钮。
  * 全屏时红绿灯收起：品牌区用 transform 平移到红绿灯原来的位置（260ms、`--ease`），退出全屏时平移回来；
  * 进入全屏延后 180ms 再走（壳报告全屏时系统的全屏过渡刚开始，红绿灯随标题栏淡出，先让它们走），退出不延后
  * （退出过渡结束时红绿灯才重新出现，260ms 早已让出空间）。全屏时指针移到左上角唤出页面自绘的红绿灯（`FullscreenLights`）
@@ -421,7 +421,7 @@ export function SidebarBrandRow({
 	const spacer = useRef<HTMLSpanElement>(null);
 	const brand = useRef<HTMLSpanElement>(null);
 	const word = useRef<HTMLSpanElement>(null);
-	const wordFits = useWordmarkFits(brand, word);
+	const fits = useBrandFits(brand, word);
 	const [, rowTop] = useWindowPos(row, native);
 	const [spacerX] = useWindowPos(spacer, native);
 	const reserve = native
@@ -462,16 +462,18 @@ export function SidebarBrandRow({
 				data-brand-shift={
 					native ? (shifted ? "fullscreen" : "lights") : undefined
 				}
-				className={`flex min-w-0 flex-1 items-center ${native ? "gap-1.5" : "gap-2"} ${native ? `transition-transform duration-[260ms] ease-[var(--ease)] motion-reduce:transition-none ${shifted ? "delay-[180ms]" : "delay-0"}` : ""}`}
+				className={`flex min-w-0 flex-[1_1_24px] items-center ${native ? "gap-1.5" : "gap-2"} ${native ? `transition-transform duration-[260ms] ease-[var(--ease)] motion-reduce:transition-none ${shifted ? "delay-[180ms]" : "delay-0"}` : ""}`}
 				style={shifted ? { transform: `translateX(${-shiftBy}px)` } : undefined}
 			>
-				<BrandMark size={24} />
+				<span className={`flex shrink-0 ${fits === "none" ? "invisible" : ""}`}>
+					<BrandMark size={24} />
+				</span>
 				{/* 不加 truncate：overflow 裁切会切掉 leading-none 下 y 的降部。shrink-0：量到的总是完整宽度。
 				    放不下时脱离文档流并隐藏（不占位、不进无障碍树），仍留在 DOM 里供下次量宽 */}
 				<span
 					ref={word}
-					data-wordmark={wordFits ? "shown" : "hidden"}
-					className={`wordmark shrink-0 whitespace-nowrap text-[24px] leading-none ${wordFits ? "" : "invisible absolute"}`}
+					data-wordmark={fits === "word" ? "shown" : "hidden"}
+					className={`wordmark shrink-0 whitespace-nowrap text-[24px] leading-none ${fits === "word" ? "" : "invisible absolute"}`}
 				>
 					{t("app.name")}
 				</span>
@@ -482,16 +484,17 @@ export function SidebarBrandRow({
 }
 
 /**
- * 字标放得下吗：品牌区（flex-1，宽度不随内容变）≥ 品牌标 + gap + 字标实际宽度。
+ * 品牌区放得下什么：品牌标加字标（`word`）、只有品牌标（`mark`）、都放不下（`none`）。
+ * 品牌区的宽度不随内容变，跟品牌标 + gap + 字标的实际宽度比。
  * 不写死阈值：红绿灯让位随系统版本变（macOS 26 的工具栏红绿灯更宽），字体加载、语言切换也会改字标宽度。
  * 同时观察品牌区与字标：侧栏宽度、红绿灯让位变化改前者，字体换完改后者。用 getBoundingClientRect 取小数宽度，
  * 不让 offsetWidth 的取整在临界宽度上误判；transform 平移不改宽度。
  */
-function useWordmarkFits(
+function useBrandFits(
 	box: RefObject<HTMLElement | null>,
 	word: RefObject<HTMLElement | null>,
-): boolean {
-	const [fits, setFits] = useState(true);
+): "word" | "mark" | "none" {
+	const [fits, setFits] = useState<"word" | "mark" | "none">("word");
 	useLayoutEffect(() => {
 		const b = box.current;
 		const w = word.current;
@@ -499,11 +502,10 @@ function useWordmarkFits(
 		if (!b || !w || !mark) return;
 		const check = () => {
 			const gap = Number.parseFloat(getComputedStyle(b).columnGap) || 0;
-			const need =
-				mark.getBoundingClientRect().width +
-				gap +
-				w.getBoundingClientRect().width;
-			setFits(need <= b.getBoundingClientRect().width);
+			const room = b.getBoundingClientRect().width;
+			const m = mark.getBoundingClientRect().width;
+			const need = m + gap + w.getBoundingClientRect().width;
+			setFits(need <= room ? "word" : m <= room + 0.5 ? "mark" : "none");
 		};
 		check();
 		if (typeof ResizeObserver === "undefined") return;

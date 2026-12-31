@@ -176,34 +176,45 @@ func TestForkDropsCopiedAttachments(t *testing.T) {
 // 分支继承来的图可能在两处：分支自己投递的，和随环境复制过来、放在原线程目录里的。打码后两处都删。
 func TestForkRevokesBothCopies(t *testing.T) {
 	src := newFixture(t, Config{}).scene()
-	got := make(chan string, 4)
-	src.s.SetAttachments(&stubAttachments{revoke: func(_, dir string, ids []string) error {
-		got <- dir + "/" + ids[0]
+	type target struct{ orb, dir, ref string }
+	got := make(chan target, 4)
+	src.s.SetAttachments(&stubAttachments{revoke: func(orb, dir string, ids []string) error {
+		for _, id := range ids {
+			got <- target{orb, dir, id}
+		}
 		return nil
 	}})
 	src.upload("a", "a.png")
 	src.chat("m1", []string{"A"}, []string{attID("a")})
+	th, err := src.s.get(src.ctx, src.scope)
+	require.NoError(t, err)
+	require.NoError(t, src.s.noteCopies(src.scope, th.orbID, []string{attID("a")}))
+
 	fork := src.fork("m1")
-	src.redact("a-hidden", "a", "m1")
 	ft, err := src.s.get(src.ctx, fork.scope)
 	require.NoError(t, err)
-	// 快照带来的在原线程的目录里，自己投递的在自己的目录里
-	require.NoError(t, src.s.noteCopies(src.scope, ft.orbID, []string{attID("a")}))
-	require.NoError(t, src.st.Q.AddCopiedOrbCopies(src.ctx, db.AddCopiedOrbCopiesParams{ForkID: fork.scope, OrbID: ft.orbID, SourceOrb: ft.orbID, SourceID: src.scope, DeliveredAt: 1}))
+	src.exec(`UPDATE threads SET orb_id = ? WHERE id = ?`, ft.orbID, fork.scope)
+	src.s.dropCopiedAttachments(src.ctx, ft, src.scope, th.orbID, ft.orbID)
 	require.NoError(t, src.s.noteCopies(fork.scope, ft.orbID, []string{attID("a")}))
-	ft.mu.Lock()
-	src.s.clearCopiesLocked(ft)
-	ft.mu.Unlock()
-	var dirs []string
-	for range 2 {
+
+	// 打码会同时通知来源和分支。原线程目录在两台环境各有一份，不能只看最先到的两次删除。
+	src.redact("a-hidden", "a", "m1")
+	want := []target{
+		{th.orbID, src.scope, attID("a")},
+		{ft.orbID, src.scope, attID("a")},
+		{ft.orbID, fork.scope, attID("a")},
+	}
+	var deleted []target
+	timeout := time.After(5 * time.Second)
+	for range want {
 		select {
 		case d := <-got:
-			dirs = append(dirs, d)
-		case <-time.After(5 * time.Second):
-			t.Fatalf("只删了 %v", dirs)
+			deleted = append(deleted, d)
+		case <-timeout:
+			t.Fatalf("只删了 %v", deleted)
 		}
 	}
-	assert.ElementsMatch(t, []string{src.scope + "/" + attID("a"), fork.scope + "/" + attID("a")}, dirs)
+	assert.ElementsMatch(t, want, deleted)
 }
 
 // 不再进记忆的线程，复制出来的也不进：标记在建副本的同一次提交里抄好，副本再复制、来源删掉之后仍然有效。没有标记的副本照常。

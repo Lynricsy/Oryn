@@ -638,6 +638,44 @@ func (q *Queries) ListMainThreads(ctx context.Context) ([]Thread, error) {
 	return items, nil
 }
 
+const listPendingAPIConfirmationsForTarget = `-- name: ListPendingAPIConfirmationsForTarget :many
+SELECT id, thread_id, "action", target, summary, params, state, error, created_at, decided_at FROM assistant_confirmations WHERE state = 'pending' AND action = 'api_call' AND target = ?1
+`
+
+func (q *Queries) ListPendingAPIConfirmationsForTarget(ctx context.Context, target string) ([]AssistantConfirmation, error) {
+	rows, err := q.db.QueryContext(ctx, listPendingAPIConfirmationsForTarget, target)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AssistantConfirmation{}
+	for rows.Next() {
+		var i AssistantConfirmation
+		if err := rows.Scan(
+			&i.ID,
+			&i.ThreadID,
+			&i.Action,
+			&i.Target,
+			&i.Summary,
+			&i.Params,
+			&i.State,
+			&i.Error,
+			&i.CreatedAt,
+			&i.DecidedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listPendingAssistantConfirmations = `-- name: ListPendingAssistantConfirmations :many
 SELECT id, thread_id, "action", target, summary, params, state, error, created_at, decided_at FROM assistant_confirmations WHERE state = 'pending' ORDER BY created_at, id
 `

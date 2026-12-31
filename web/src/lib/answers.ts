@@ -63,7 +63,7 @@ export function turnAnswers(messages: readonly JsonRecord[]): Answer[] {
 				if (message.attribution === "user") restart();
 				else if (message.customType === ADVISOR_MESSAGE_TYPE)
 					advised ||= rested;
-				else wake();
+				else if (message.customType !== "advisor-status") wake();
 				return;
 			case "assistant":
 				break;

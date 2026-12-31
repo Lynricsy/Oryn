@@ -599,7 +599,7 @@ func computerToolDefs() []apigen.OmpFrame {
 		tool(ToolComputerStatus, "Start or wake your computer (a persistent Linux machine that is yours alone) and report its state. The first time, the other computer_* tools become available from your next turn.", obj{}),
 		tool(ToolComputerUpload, "Copy a file onto your computer: a library file (file) or a file under ~/library/out/ or ~/tmp/ (source).", obj{
 			"file":      str("Library file id (afl_…)."),
-			"source":    str("Path under ~/library/out/ or ~/tmp/."),
+			"source":    str("Path under this conversation's ~/library/out/ or ~/tmp/."),
 			"path":      str("Destination path on your computer (absolute, or relative to its home directory)."),
 			"overwrite": boolean("Replace an existing file (default false)."),
 		}, "path"),

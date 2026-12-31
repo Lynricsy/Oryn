@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
+
+	"github.com/Lynricsy/Oryn/internal/apigen"
 )
 
 // 控制面发起的待答请求的 id 前缀：确认卡（M19，coord 用 ids.New("cfm") 生成；M42 守门人卡同前缀）与全局助手视图的阻塞作答
@@ -63,6 +65,11 @@ func (s *Service) SetReviewAnswered(f func(ctx context.Context, threadID string,
 // WithdrawUI 撤回一个控制面发起的待答请求（过期、超时、调用取消）：从实时缓冲移除并广播 ui.resolved、InputResolved。
 // 返回是否撤回了；不存在（已作答或已撤回）时什么都不做、返回 false。
 func (s *Service) WithdrawUI(ctx context.Context, threadID, id string) bool {
+	return s.WithdrawUIWithReason(ctx, threadID, id, "")
+}
+
+// WithdrawUIWithReason 撤回请求，并把已知原因传给关心它的通知接收方。
+func (s *Service) WithdrawUIWithReason(ctx context.Context, threadID, id string, reason apigen.WsServerNotificationsResolvedReason) bool {
 	t, err := s.get(ctx, threadID)
 	if err != nil {
 		return false
@@ -76,7 +83,7 @@ func (s *Service) WithdrawUI(ctx context.Context, threadID, id string) bool {
 	t.answered.end(id) // 之后到的作答明确没有收下
 	t.live.ResolveUI(id)
 	s.out().UIResolved(t.id, id)
-	s.observer().InputResolved(t.id, id)
+	s.obs.Load().inputResolved(t.id, id, reason)
 	s.recompute(ctx, t)
 	return true
 }
@@ -87,7 +94,7 @@ func (s *Service) answerHostUILocked(ctx context.Context, t *thread, id string, 
 	delete(t.hostUI, id)
 	t.live.ResolveUI(id)
 	s.out().UIResolved(t.id, id)
-	s.observer().InputResolved(t.id, id)
+	s.obs.Load().inputResolved(t.id, id, apigen.ResolutionAnswered)
 	s.clearUnreadLocked(ctx, t)
 	s.recompute(ctx, t)
 	s.observer().Seen(t.id)

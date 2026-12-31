@@ -23,28 +23,38 @@ type stillPose struct {
 	bare       bool // 不画台面上的东西
 }
 
+// sheetRect 是叠图的大小。
+var sheetRect = image.Rect(0, 0, 340*scale, (int(deskY)+headroom+int(below))*scale)
+
+// placed 把一个部件放到叠图上它该在的位置；矢量的部件返回 nil。
+func (b *built) placed(id string) (*image.NRGBA, error) {
+	q := b.parts[id]
+	name, ok := q["img"].(string)
+	if !ok {
+		return nil, nil
+	}
+	im, err := decode(b.files[name])
+	if err != nil {
+		return nil, err
+	}
+	at := q["box"].([]float64)
+	im = resize(im, int(math.Round(at[2]*scale)), int(math.Round(at[3]*scale)))
+	x, y := int(math.Round(at[0]*scale)), int(math.Round((at[1]+headroom)*scale))
+	return crop(im, box{-x, -y, sheetRect.Dx() - x, sheetRect.Dy() - y}), nil
+}
+
 // draw 按姿势叠好整只角色；脖子和手臂的摆动不画。
 func (b *built) draw(p stillPose) (*image.NRGBA, error) {
-	out := image.NewNRGBA(image.Rect(0, 0, 340*scale, (int(deskY)+headroom+int(below))*scale))
+	out := image.NewNRGBA(sheetRect)
 	var fail error
 	layer := func(id string) *image.NRGBA {
 		q, ok := b.parts[id]
-		if !ok || fail != nil {
+		if !ok || fail != nil || p.bare && q["on"] == "stage" || p.headOnly && q["on"] != "head" && !faceParts(id) {
 			return nil
 		}
-		name, ok := q["img"].(string)
-		if !ok || p.bare && q["on"] == "stage" || p.headOnly && q["on"] != "head" && !faceParts(id) {
-			return nil
-		}
-		im, err := decode(b.files[name])
-		if err != nil {
-			fail = err
-			return nil
-		}
-		at := q["box"].([]float64)
-		im = resize(im, int(math.Round(at[2]*scale)), int(math.Round(at[3]*scale)))
-		x, y := int(math.Round(at[0]*scale)), int(math.Round((at[1]+headroom)*scale))
-		return crop(im, box{-x, -y, out.Rect.Dx() - x, out.Rect.Dy() - y})
+		im, err := b.placed(id)
+		fail = err
+		return im
 	}
 	put := func(ids ...string) {
 		for _, id := range ids {

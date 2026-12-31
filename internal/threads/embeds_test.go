@@ -3,18 +3,22 @@ package threads
 import (
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"image/jpeg"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/videoposter"
 )
 
 // embedSink 记下推送的条目（含 embeds）。
@@ -149,6 +153,31 @@ func TestIngestRecordingEmbed(t *testing.T) {
 	orbs, err := f.st.Q.ListBlobRefOrbs(f.ctx, shaOf('a'))
 	require.NoError(t, err)
 	assert.Equal(t, []string{orb}, orbs, "录像登记到线程上，线程删除前不回收")
+}
+
+func TestNewRecordingSavesPosterBeforePlayback(t *testing.T) {
+	f := newFixture(t, Config{})
+	orb := f.orb("ready")
+	th := f.thread(orb, StateIdle)
+	data, err := os.ReadFile("../videoposter/testdata/clip.mp4")
+	require.NoError(t, err)
+	sha := putBlob(f, string(data))
+	path := f.s.BlobPath(sha)
+	if _, err := videoposter.Extract(t.Context(), path, "video/mp4"); errors.Is(err, videoposter.ErrUnavailable) {
+		t.Skip(err)
+	}
+	const video = "/home/user/recordings/demo.mp4"
+	line := `{"type":"message","id":"r1","parentId":null,"message":{"role":"toolResult","toolCallId":"c1","toolName":"desktop_record","content":[],"details":{"path":"` + video + `"},"isError":false}}`
+	f.appendEmbeds(th, orb, 0, []apigen.LinkCtlEntryEmbed{{Line: 0, Target: video, Sha256: sha, Size: int64(len(data)), Mime: "video/mp4"}}, line)
+	require.Eventually(t, func() bool {
+		p, err := os.Open(path + ".poster.jpg")
+		if err != nil {
+			return false
+		}
+		defer p.Close()
+		img, err := jpeg.DecodeConfig(p)
+		return err == nil && img.Width == 160 && img.Height == 90
+	}, 5*time.Second, 10*time.Millisecond)
 }
 
 func TestMainSpeechLibrarySnapshots(t *testing.T) {

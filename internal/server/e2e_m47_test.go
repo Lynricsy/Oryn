@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -91,13 +90,7 @@ func (e *m47Env) setup(t *testing.T, coordDir string) {
 	row := e.threadRow(e.mainA)
 	require.NotNil(t, row.OrbID)
 	home := filepath.Join(coordDir, "homes", *row.OrbID)
-	require.Eventually(t, func() bool {
-		fi, err := os.Stat(home)
-		return err == nil && fi.IsDir()
-	}, 60*time.Second, 50*time.Millisecond, "协调 orb 的 HOME 出现")
-	dumps := filepath.Join(home, ".fakeomp-dump")
-	require.NoError(t, os.Mkdir(dumps, 0o777))
-	require.NoError(t, os.Chmod(dumps, 0o777))
+	dumps := coordScratch(t, home, ".fakeomp-dump")
 	e.m44 = &m44Env{stack: e.stack, home: home, dumps: dumps, mainA: e.mainA}
 }
 
