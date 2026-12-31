@@ -2660,9 +2660,8 @@ async function capture(
 
 /** 双拼用的窗口不足 1200px 宽，右栏默认收起。 */
 async function openPanel(page: Page, tab: string) {
-	const toggle = page.getByRole("button", { name: "信息面板", exact: true });
-	if ((await toggle.getAttribute("aria-pressed")) !== "true")
-		await toggle.click();
+	const toggle = page.getByTestId("rail-toggle");
+	if (await toggle.isVisible()) await toggle.click();
 	await page
 		.getByTestId("thread-tabs")
 		.locator(`[data-panel-tab="${tab}"]`)
@@ -2792,8 +2791,8 @@ const mac = (
 
 /** 关掉宽屏线程页默认展开的右面板。 */
 async function closePanel(page: Page) {
-	const toggle = page.getByRole("button", { name: "信息面板", exact: true });
-	if ((await toggle.getAttribute("aria-pressed")) === "true") {
+	const toggle = page.getByTestId("rail-collapse");
+	if (await toggle.isVisible()) {
 		await toggle.click();
 		await settle(page, 500);
 	}

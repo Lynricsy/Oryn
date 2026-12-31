@@ -25,7 +25,7 @@ import { parseTitleCard } from "../../lib/title";
 import { useKeptDraft } from "../../state/kept-drafts";
 import { useIndex } from "../../state/stores";
 import { dayLabel } from "../assistant/timeline";
-import { ChromeLead, ChromeTail } from "../layout/WindowControls";
+import { ChromeLead } from "../layout/WindowControls";
 import {
 	RAIL_LINK,
 	RAIL_ROW,
@@ -232,24 +232,14 @@ export function RoomRail(props: RoomRailProps): ReactNode {
 				) : undefined
 			}
 			actions={
-				<>
-					<Menu
-						trigger={(p) => (
-							<IconButton {...p} icon="more" label={t("rooms.settings")} />
-						)}
-						items={[...actions.edit, actions.archive]}
-					/>
-					{onClose && (
-						<IconButton
-							icon="panel"
-							label={t("rail.collapse")}
-							data-testid="rail-collapse"
-							onClick={onClose}
-						/>
+				<Menu
+					trigger={(p) => (
+						<IconButton {...p} icon="more" label={t("rooms.settings")} />
 					)}
-					<ChromeTail />
-				</>
+					items={[...actions.edit, actions.archive]}
+				/>
 			}
+			onClose={onClose}
 			layer={
 				shown && (
 					<RoomMemberLayer

@@ -180,35 +180,36 @@ describe("SpacePage", () => {
 		]);
 	});
 
-	it("expanded：页头开关收起右列，聊天成为最右侧纸面，写到一半的内容与开合都留着；和线程页右栏分开记", async () => {
+	it("expanded：右上角同一个按钮收起、打开右列，聊天成为最右侧纸面，写到一半的内容与开合都留着；和线程页右栏分开记", async () => {
 		const threadPanel = uiStore.getState().panelOpen;
 		const { unmount } = mount(1280);
 		const chat = await screen.findByTestId("screen");
-		const toggle = within(chat).getByRole("button", { name: "信息面板" });
-		expect(toggle).toHaveAttribute("aria-expanded", "true");
+		const open = () => within(chat).queryByRole("button", { name: "打开侧栏" });
+		expect(open()).toBeNull();
 		fireEvent.click(await screen.findByRole("button", { name: "加入线程" }));
 		fireEvent.change(screen.getByRole("textbox", { name: "搜索线程" }), {
 			target: { value: "写到一半" },
 		});
 
-		fireEvent.click(toggle);
 		const side = screen.getByTestId("space-side");
+		const collapse = within(side).getByRole("button", { name: "收起侧栏" });
+		collapse.focus();
+		fireEvent.click(collapse);
 		await waitFor(() => expect(side).not.toBeVisible());
 		expect(chat).toHaveAttribute("data-edge-right", "true");
-		expect(toggle).toHaveAttribute("aria-expanded", "false");
+		expect(open()).toHaveFocus();
 		expect(uiStore.getState().panelOpen).toBe(threadPanel);
 
-		fireEvent.click(toggle);
+		fireEvent.click(open() as HTMLElement);
 		expect(side).toBeVisible();
+		await waitFor(() => expect(collapse).toHaveFocus());
 		expect(chat).toHaveAttribute("data-edge-right", "false");
 		expect(screen.getByRole("textbox", { name: "搜索线程" })).toHaveValue(
 			"写到一半",
 		);
 
-		// 右列自己的关闭钮；重新载入后仍收着
-		fireEvent.click(
-			within(side).getAllByRole("button", { name: "关闭" })[0] as HTMLElement,
-		);
+		// 重新载入后仍收着
+		fireEvent.click(collapse);
 		await waitFor(() => expect(side).not.toBeVisible());
 		unmount();
 		uiStore.setState(loadSideColumns());
@@ -327,7 +328,7 @@ describe("SpacePage", () => {
 		);
 	});
 
-	it("手机：页头是名称、项目与目标，右边圆钮切换聊天与线程，标题菜单里有编辑、归档、删除", async () => {
+	it("手机：页头是名称、项目与目标，右边圆钮打开线程、那一页左上角返回，标题菜单里有编辑、归档、删除", async () => {
 		mount(390);
 		const chat = await screen.findByTestId("screen");
 		const pane = screen.getByTestId("space-chat");
@@ -349,10 +350,7 @@ describe("SpacePage", () => {
 		fireEvent.click(within(chat).getByRole("button", { name: "线程" }));
 		expect(screen.getByTestId("space-side")).toBeVisible();
 		expect(pane).toHaveAttribute("inert");
-		const back = screen
-			.getAllByRole("button", { name: "聊天" })
-			.find((x) => !pane.contains(x)) as HTMLElement;
-		fireEvent.click(back);
+		fireEvent.click(screen.getByRole("button", { name: "返回对话" }));
 		expect(pane).not.toHaveAttribute("inert");
 	});
 

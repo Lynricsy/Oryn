@@ -77,7 +77,7 @@ import {
 	RailTile,
 	type RailTone,
 } from "../rail/parts";
-import { RailLayer } from "../rail/Rail";
+import { RailLayer } from "../rail/RailLayer";
 import { revealWhenReady } from "../transcript/reveal";
 import { Icon, type IconName } from "../ui/icons";
 import { Button, ErrorText, TextArea, TextInput } from "../ui/primitives";

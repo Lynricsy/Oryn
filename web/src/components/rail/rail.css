@@ -25,13 +25,16 @@
 	z-index: 6;
 	display: flex;
 	align-items: center;
-	height: 44px;
+	height: 48px;
 	padding: 0 8px 0 14px;
 	gap: 2px;
 	pointer-events: none;
 }
 .rail-top > :is(button, a, div) {
 	pointer-events: auto;
+}
+.rail[data-compact] {
+	animation: rail-layer-in 0.24s cubic-bezier(0.22, 0.9, 0.3, 1);
 }
 .rail[data-compact] .rail-top {
 	padding-left: 6px;
@@ -114,7 +117,7 @@ button.rail-line:hover {
 }
 .rail-head-bar {
 	position: absolute;
-	inset: 0 88px auto 8px;
+	inset: 2px 88px auto 8px;
 	height: 44px;
 	border-radius: 12px;
 }
@@ -226,19 +229,41 @@ button.rail-line:hover {
 @keyframes rail-layer-in {
 	from {
 		transform: translateX(24px);
+		opacity: 0.4;
+	}
+}
+/* 返回时下面那页从另一侧回来：和点开的方向相反 */
+.rail-under[data-back] {
+	animation: rail-under-in 0.22s cubic-bezier(0.22, 0.9, 0.3, 1);
+}
+@keyframes rail-under-in {
+	from {
+		transform: translateX(-16px);
+		opacity: 0.4;
+	}
+}
+/* 手机上铺满一页的侧栏露出来时 */
+.rail-page-in {
+	animation: rail-layer-in 0.24s cubic-bezier(0.22, 0.9, 0.3, 1);
+}
+/* 换页签时新的一页淡进来。只动透明度：里面有终端、内嵌页和固定定位的层 */
+.rail-tab-in {
+	animation: rail-tab-in 0.16s ease-out;
+}
+@keyframes rail-tab-in {
+	from {
 		opacity: 0;
 	}
 }
 .rail-layer-top {
 	display: flex;
 	align-items: center;
-	height: 44px;
+	height: 48px;
 	flex: none;
 	gap: 2px;
 	padding: 0 8px;
 }
 .rail-layer-top[data-big] {
-	height: 48px;
 	gap: 6px;
 	padding: 0 12px;
 	border-bottom: 1px solid var(--border);
@@ -691,10 +716,20 @@ button.rail-one:hover {
 	text-align: center;
 	font-variant-numeric: tabular-nums;
 }
+/* 32px 的按钮上角标小一号、往外让，不压住图标 */
+.rail-toggle-sm > .rail-count {
+	top: -3px;
+	right: -4px;
+	min-width: 15px;
+	height: 15px;
+	font-size: 10px;
+	line-height: 15px;
+	box-shadow: 0 0 0 2px var(--panel);
+}
 
 /* 从事项行跳到等你的那张卡：让出收成一条的页头和分页 */
 .rail-scroll [data-attention-card] {
-	scroll-margin-top: 116px;
+	scroll-margin-top: 120px;
 }
 
 /* 名字旁边的小圆钮：换头像、改名。收成一条时让位 */
@@ -735,4 +770,10 @@ button.rail-one:hover {
 /* 收成一条后，台面上的头像和小圆钮看不见了，也不该再用键盘停到 */
 .rail-head[data-at="bar"] :is(.rail-cast, .rail-stage-side, .rail-edit) {
 	visibility: hidden;
+}
+
+/* 减少动态效果：点开、返回、整页出现都只淡入，不移动 */
+:root[data-motion="reduce"]
+	:is(.rail-layer, .rail-page-in, .rail[data-compact], .rail-under[data-back]) {
+	animation: rail-tab-in 0.12s ease-out;
 }
