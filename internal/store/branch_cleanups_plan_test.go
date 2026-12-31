@@ -51,6 +51,10 @@ func TestBranchThreadQueriesUseIndexes(t *testing.T) {
 			_, err := q.ListPullThreads(ctx, db.ListPullThreadsParams{RepoID: repo, Numbers: []int64{1, 2}})
 			return err
 		}, "thread_pulls_pull (repo_id=? AND number=?)"},
+		"ListRepoPullThreads": {func() error {
+			_, err := q.ListRepoPullThreads(ctx, db.ListRepoPullThreadsParams{RepoID: repo, Numbers: []int64{1, 2}})
+			return err
+		}, "thread_pulls_pull (repo_id=? AND number=?)"},
 		"ListHeadRefThreads": {func() error {
 			_, err := q.ListHeadRefThreads(ctx, db.ListHeadRefThreadsParams{RepoID: repo, Names: some})
 			return err
