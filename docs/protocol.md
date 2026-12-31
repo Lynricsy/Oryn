@@ -2355,7 +2355,8 @@ Docker 与 Firecracker 的 orb 一直用建它时镜像里的 orbd，唤醒不�
 - runner 形态不处理的方法回 `not_supported`：`setup.run`、`resume.run`、`project.scripts.*`、`snapshot.prepare`、`shutdown`、`portal.configure`、`profile.mode`（以及 `computer.*`）；`omphome.apply` 自 M21 起受理（写 `$HOME/.oryn/omp/agent` 与全局 SSH 配置，忽略 `projectConfig`）。`portal` / `desk` 流直接关闭。
 - runner 的 link 上控制面只受理允许清单（M11 审查修复，M21 扩充）：请求只有 `entries.cursors`、`entries.append`、`config.keep`（见「orb 里改过的全局配置」）、`artifact.call`（M14：调用方线程按 Runner 范围只看得到自己的 artifact）与 `library.put`（M21：扩展工具 `oryn_library_put` 经只认 `artifact.call` 与 `library.put` 两个方法的 `~/.oryn/orbd/runner.sock` 转来，见 M13 文件库节），其余（`thread.*`、`schedule.*`、`project.scripts.*`、`github.*`、`ssh.call` 等）回 ctl 错误 `runner_unsupported`，不进处理器；通知只有 `hello`、`agent.status`、`terminal.gap`、`entries.reset`、`entries.reset_done`、`metrics.sample`，其余记日志后丢弃。（`agent.gap` 已删除：缓冲溢出改由 agent 流的 `oryn_link_start{lost:true}` 声明，见「可续传 agent 流」一节。）
 - link 鉴权通过后先登记（此后 `Kick` 能找到它），再复核令牌（provider 未停用、哈希未换、orb 未删除且仍接受 link），复核通过才处理 ctl；复核失败的 link 对请求回 `unauthorized` 并关闭。runner 离线定时器与 link 登记在同一把锁下判定，已经开始提交 `stopped` 的定时器会让新 link 等它提交完再处理 hello（随后经 hello 回到 ready）。
-- hello 字段收紧（截断，不拒绝 link）：`features` 保留前 32 个合法项（非空、≤64B、无控制字符）；`runner.dirs` 保留前 64 个合法项（绝对路径、≤4096B、无控制字符），`name` 去控制字符、≤255B；`hostname`、`os`、`arch`、`orbdVersion`、`agentVersion` 去控制字符、按 UTF-8 边界截到 ≤255B。落库、视图与 live features 都用收紧后的值。
+- 普通 orb 和 runner 的 `hello.features` 共用同一规则：跳过空串、超过 64 字节或含控制字符的名称，其余按上报顺序保留。每次握手的列表预算为 4 KiB，每项按解码后的 UTF-8 字节数加 3 字节（引号和分隔符）计算，不是 JSON 转义后的大小上限。遇到第一个放不下的合法项就停止，记警告但不拒绝 link。落库、视图与 live features 都用收紧后的值。
+- `runner.dirs` 保留前 64 个合法项（绝对路径、≤4096B、无控制字符），`name` 去控制字符、≤255B；`hostname`、`os`、`arch`、`orbdVersion`、`agentVersion` 去控制字符、按 UTF-8 边界截到 ≤255B。
 - ctl 错误码新增：`not_supported`、`dir_not_served`、`worktree_dirty`、`runner_unsupported`，以及 M21 的 `config_pending`。
 
 ### orbd 本机 API
