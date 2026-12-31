@@ -1,6 +1,6 @@
 /**
  * 页脚读数按钮 + 详情卡：鼠标悬停、键盘聚焦或点按打开，移开、失焦、点别处或 Esc 关闭。
- * 提示缓存读数与待执行压缩的标记共用。
+ * 提示缓存、额度读数与待执行压缩的标记共用。
  */
 import {
 	type FocusEvent,
@@ -18,6 +18,8 @@ export function HoverReadout({
 	testId,
 	label,
 	className = "",
+	align = "start",
+	cardClass = "",
 	card: content,
 	children,
 }: {
@@ -25,6 +27,9 @@ export function HoverReadout({
 	/** 读屏名称；缺省时读按钮内容 */
 	label?: string;
 	className?: string;
+	/** 详情卡和按钮的左缘还是右缘对齐 */
+	align?: "start" | "end";
+	cardClass?: string;
 	card: ReactNode;
 	children: ReactNode;
 }): ReactNode {
@@ -95,11 +100,11 @@ export function HoverReadout({
 					ref={card}
 					anchor={anchor}
 					side="top"
-					align="start"
+					align={align}
 					gap={8}
 					bare
 					motion={false}
-					className="w-72 max-w-[calc(100vw-1rem)] p-3"
+					className={`w-72 max-w-[calc(100vw-1rem)] p-3 ${cardClass}`}
 					onPointerEnter={hold}
 					onPointerLeave={(e) => mouse(e) && schedule(false, CLOSE_DELAY)}
 					onBlur={onBlur}

@@ -373,6 +373,16 @@ func (r egressResolver) BuiltinBilling(key string) billing.Mode {
 	return r.s.builtinBilling(key)
 }
 
+// SetQuotaObserver 设置模型响应头里订阅额度的接收者，须在服务对外可用之前调用。
+func (s *Service) SetQuotaObserver(f func(provider string, header http.Header)) { s.quotaObserver = f }
+
+// ModelResponse 实现 egress.QuotaObserver。
+func (r egressResolver) ModelResponse(provider string, header http.Header) {
+	if r.s.quotaObserver != nil {
+		r.s.quotaObserver(provider, header)
+	}
+}
+
 // ModelRequest 实现 egress.BillingRecorder。
 func (r egressResolver) ModelRequest(provider string, mode billing.Mode) func() {
 	return r.s.billing.Begin(r.orbID, provider, mode)
