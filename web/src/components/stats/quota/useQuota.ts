@@ -37,7 +37,7 @@ const mostUrgent = (windows: QuotaRow[]) =>
 /** 快用完的在前，和额度页默认的排序一样；给 `model` 时只看管得到它的窗口。一样急的保持原来的顺序。 */
 export function byRisk(accounts: QuotaView[], model?: string): QuotaView[] {
 	const of = (a: QuotaView) =>
-		model === undefined
+		model === undefined || a.lost
 			? a.urgency
 			: mostUrgent(a.windows.filter((w) => covers(w, model)));
 	return accounts.toSorted((a, b) => of(b) - of(a));
@@ -57,7 +57,8 @@ export function viewQuota(
 	return {
 		...a,
 		windows,
-		urgency: mostUrgent(windows),
+		// 不知道用了多少的排在「没用过」后面
+		urgency: a.lost ? -1 : mostUrgent(windows),
 		nextReset: Math.min(
 			...windows.map((w) =>
 				w.resetsAt && w.resetsAt > now ? w.resetsAt : Infinity,

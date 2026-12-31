@@ -27,6 +27,7 @@ import {
 	useModelQuota,
 } from "../stats/quota/ReadoutFace";
 import { leadWindow, type Readout } from "../stats/quota/readout";
+import { relayErrorName } from "../stats/quota/relay-error";
 import { byRisk, type QuotaRow, type QuotaView } from "../stats/quota/useQuota";
 import { CardScroll } from "../ui/CardScroll";
 import { Badge } from "../ui/data";
@@ -145,7 +146,10 @@ function Panel({
 									{a.who}
 								</p>
 							)}
-							{!a.disabled && (
+							{a.lost && (
+								<p className="mt-1.5 text-muted">{relayErrorName(a.lost, t)}</p>
+							)}
+							{!a.disabled && !a.lost && (
 								<Windows
 									a={a}
 									model={model}

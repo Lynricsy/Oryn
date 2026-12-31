@@ -219,6 +219,99 @@ func TestFailedRereadSticks(t *testing.T) {
 	}
 }
 
+// assertNamesOnly 核对只剩厂家、账号名和键，一个数都没留。
+func assertNamesOnly(t *testing.T, got []apigen.RelayQuotaAccount, names ...string) {
+	t.Helper()
+	require.Len(t, got, len(names))
+	for i, a := range got {
+		assert.Equal(t, apigen.RelayQuotaAccount{Key: a.Key, Name: names[i], Vendor: a.Vendor, NoReading: new(true), Windows: []apigen.RelayQuotaWindow{}, Models: a.Models, Auto: a.Auto}, a)
+		assert.NotEmpty(t, a.Key)
+	}
+}
+
+// 令牌或密钥不能用了：只留名字，界面才说得出是哪份额度读不到。换来源、地址、令牌或删掉供应商，名字一起没。
+func TestLostAccessKeepsNames(t *testing.T) {
+	ctx := context.Background()
+	status := func(code int) func(http.ResponseWriter) {
+		return func(w http.ResponseWriter) { w.WriteHeader(code) }
+	}
+	const full = `{"accounts":[{"name":"a@example.com","provider":"claude","plan":"Max","seen":"2026-12-27T14:00:00Z","windows":[{"used":100,"minutes":300,"resets_at":"2099-01-01T00:00:00Z"}]}]}`
+	setup := func(t *testing.T, auto bool) (*env, *relay, string) {
+		e, r := newEnv(t), newRelay(t)
+		r.say("/v1/quotas", full)
+		e.key("p", "sk-relay")
+		e.models(yml("p", r.URL))
+		require.Nil(t, e.settled("p").Reading.Error)
+		raw := r.URL + "/v1/quotas"
+		if !auto {
+			_, err := e.s.Put(ctx, "p", apigen.RelayQuotaUpdate{Mode: apigen.RelayQuotaURL, URL: &raw, Token: new("t")})
+			require.NoError(t, err)
+		}
+		require.Len(t, e.settled("p").Reading.Accounts[0].Windows, 1)
+		r.mu.Lock()
+		r.reply["/v1/quotas"] = status(401)
+		r.mu.Unlock()
+		e.skip(10 * time.Minute)
+		return e, r, raw
+	}
+	for name, auto := range map[string]bool{"自动认出来的": true, "单独地址": false} {
+		t.Run(name, func(t *testing.T) {
+			e, r, raw := setup(t, auto)
+			for range 3 { // 再读几次也还是这个原因，不会变成「没有这个接口」
+				q := e.settled("p")
+				require.NotNil(t, q.Reading.Error)
+				assert.Equal(t, apigen.RelayErrUnauthorized, q.Reading.Error.Code)
+				assert.Equal(t, apigen.RelayQuotaContract, q.Reading.Source)
+				assertNamesOnly(t, q.Reading.Accounts, "a@example.com")
+				e.skip(10 * time.Minute)
+			}
+			// 中间断一下，名字还在，也不会凭空多出数来
+			r.mu.Lock()
+			r.reply["/v1/quotas"] = status(500)
+			r.mu.Unlock()
+			assertNamesOnly(t, e.settled("p").Reading.Accounts, "a@example.com")
+			// 能读了就照常
+			r.say("/v1/quotas", full)
+			e.skip(10 * time.Minute)
+			a := e.settled("p").Reading.Accounts[0]
+			assert.Nil(t, a.NoReading)
+			assert.Len(t, a.Windows, 1)
+
+			r.mu.Lock()
+			r.reply["/v1/quotas"] = status(403)
+			r.mu.Unlock()
+			e.skip(10 * time.Minute)
+			assertNamesOnly(t, e.settled("p").Reading.Accounts, "a@example.com")
+			for why, in := range map[string]apigen.RelayQuotaUpdate{
+				"重填令牌": {Mode: apigen.RelayQuotaURL, URL: &raw, Token: new("other")},
+				"换地址":  {Mode: apigen.RelayQuotaURL, URL: new(raw + "?x=1")},
+				"不显示":  {Mode: apigen.RelayQuotaOff},
+			} {
+				_, err := e.s.Put(ctx, "p", in)
+				require.NoError(t, err)
+				assert.Empty(t, e.settled("p").Reading.Accounts, why)
+			}
+		})
+	}
+	t.Run("删掉供应商", func(t *testing.T) {
+		e, r, _ := setup(t, true)
+		assertNamesOnly(t, e.settled("p").Reading.Accounts, "a@example.com")
+		e.models("providers: {}\n")
+		l, err := e.s.List(ctx, false)
+		require.NoError(t, err)
+		assert.Empty(t, l.Providers)
+		e.models(yml("p", r.URL))
+		assert.Empty(t, e.settled("p").Reading.Accounts)
+	})
+	t.Run("接口没了不留", func(t *testing.T) {
+		e, r, _ := setup(t, false)
+		r.mu.Lock()
+		delete(r.reply, "/v1/quotas")
+		r.mu.Unlock()
+		assert.Empty(t, e.settled("p").Reading.Accounts)
+	})
+}
+
 // 单独地址只带主人另填的令牌；令牌只发给填写时的那个地址。
 func TestOwnURL(t *testing.T) {
 	ctx := context.Background()

@@ -17,6 +17,7 @@ import {
 	spanText,
 	windowTitle,
 } from "./quota";
+import { relayErrorName } from "./relay-error";
 import type { QuotaRow, QuotaView } from "./useQuota";
 
 export type Show = "used" | "left";
@@ -50,10 +51,10 @@ export function StateBadge({ a }: { a: QuotaView }): ReactNode {
 	return a.stale ? <Badge tone="warn">{t("stats.quota.stale")}</Badge> : null;
 }
 
-/** 什么时候读到的；登录失效的给下一步。 */
+/** 什么时候读到的；登录失效、密钥不能用的给下一步。 */
 export function ReadAt({ a, now }: { a: QuotaView; now: number }): ReactNode {
 	const { t } = useTranslation();
-	if (a.disabled)
+	if (a.disabled || a.lost)
 		return a.settings === "" ? null : (
 			<Link
 				to={a.settings}
@@ -131,7 +132,9 @@ export function AccountCard({
 				</span>
 			</div>
 			{note && <p className="-mt-1.5 mb-1.5 text-faint text-xs">{note}</p>}
-			{a.disabled ? null : a.windows.length === 0 ? (
+			{a.disabled ? null : a.lost ? (
+				<p className="text-muted text-xs">{relayErrorName(a.lost, t)}</p>
+			) : a.windows.length === 0 ? (
 				<EmptyLine>{t("stats.quota.failed")}</EmptyLine>
 			) : (
 				<div
