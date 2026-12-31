@@ -9,7 +9,7 @@ import type {
 } from "../api/client";
 import { buildViewReceipt, formatFormAnswer } from "../lib/view/answer";
 import { normalizeUiSpec } from "../lib/view/spec";
-import type { SessionState } from "../omp/types";
+import type { RpcActiveTool, SessionState } from "../omp/types";
 import { CHART_SHA, DEMO_SHA } from "./embeds";
 
 export const NOW = Date.now();
@@ -5552,6 +5552,38 @@ export function zooJobFrame(
 		},
 	};
 }
+
+/** `get_active_tools` 的应答；演示的会话没有技能、MCP 之类的扩展。 */
+export const ACTIVE_TOOLS: { tools: RpcActiveTool[] } = {
+	tools: [
+		{
+			name: "read",
+			source: "builtin",
+			description: "Read files, directories, URLs and internal resources.",
+		},
+		{
+			name: "edit",
+			source: "builtin",
+			description: "Edit files by finding literal lines and replacing them.",
+		},
+		{
+			name: "bash",
+			source: "builtin",
+			description:
+				"Run commands in a persistent shell.\n\nLong commands move to the background and report back when they finish.",
+		},
+		{
+			name: "task",
+			source: "builtin",
+			description: "Start sub-agents that work in parallel.",
+		},
+		{
+			name: "github_ci_wait",
+			source: "extension",
+			description: "Wait for the CI of a linked pull request.",
+		},
+	],
+};
 
 /** 工具样例线程的 `get_jobs` 快照：bg_9 运行中（可取消），bg_7 / bg_8 刚结束、Core 还记着。 */
 export function zooJobsSnapshot(running: {
