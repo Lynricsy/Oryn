@@ -1,5 +1,5 @@
 /**
- * 反代读来的额度：换成和直接登录同一种账号，以及「这份额度给哪些模型用」。
+ * 反代读来的额度：换成和直接登录同一种账号，以及设置里「这份额度给哪些模型用」。
  * 账号名、套餐、窗口名都是对方写的文字，只当纯文本显示。
  */
 import type { Schemas } from "../../../api/client";
@@ -14,25 +14,18 @@ import type { QuotaAccount } from "./quota";
 
 interface Vendor {
 	name: string;
-	/** ModelLogo 的供应商名；模型属于这个品牌的归它 */
+	/** ModelLogo 的供应商名 */
 	brand: Brand | "stencil";
 	/** 直接登录同一家时的供应商键 */
 	login?: string;
-	/** 一份额度管几家模型，不能按厂家对 */
-	many?: true;
 }
 
 const VENDORS: Record<string, Vendor> = {
 	claude: { name: "Claude Code", brand: "anthropic", login: "anthropic" },
 	chatgpt: { name: "Codex", brand: "openai", login: "openai-codex" },
 	gemini: { name: "Gemini", brand: "gemini" },
-	antigravity: {
-		name: "Antigravity",
-		brand: "gemini",
-		login: "antigravity",
-		many: true,
-	},
-	stencil: { name: "Stencil", brand: "stencil", login: "stencil", many: true },
+	antigravity: { name: "Antigravity", brand: "gemini", login: "antigravity" },
+	stencil: { name: "Stencil", brand: "stencil", login: "stencil" },
 	grok: { name: "Grok", brand: "xai" },
 	kimi: { name: "Kimi", brand: "moonshot" },
 	glm: { name: "GLM", brand: "zhipu" },
@@ -66,13 +59,14 @@ export function relayAccounts(
 			// 这个供应商的用量全算它的，才拿账本对；反代常常几家混用，只有 codex-lb 说得准
 			sole: reading.source === "codex_lb" && reading.accounts.length === 1,
 			settings: relaySettingsUrl(provider),
-			relay: { provider, key: a.key },
+			relay: { provider, models: a.models ?? [] },
 			windows: a.windows.map((w, j) => ({
 				key: `${j}`,
 				ms: w.windowMs,
 				label: w.label ?? "",
 				named: !vendor,
 				scope: w.model ?? "",
+				models: w.models,
 				used: w.usedFraction,
 				resetsAt: w.resetsAt,
 				amount:
@@ -166,45 +160,18 @@ export function providerModels(
 	};
 }
 
-/** 不用主人动手就能对上的：账号和模型是同一家；或只有一个账号、模型也只有一家。猜不准时 undefined。 */
-export function autoBinding(
-	account: RelayQuotaAccount,
-	siblings: number,
-	models: ProviderModels,
-): string[] | undefined {
-	const vendor = account.vendor ? VENDORS[account.vendor] : undefined;
-	const brand =
-		vendor && !vendor.many
-			? models.families.find((f) => f.brand === vendor.brand)?.brand
-			: undefined;
-	if (brand) return [`brand:${brand}`];
-	const [only, ...rest] = models.families;
-	return siblings === 1 && only && rest.length === 0 && models.odd.length === 0
-		? [`brand:${only.brand}`]
-		: undefined;
-}
-
-/** 这份额度现在给哪些模型用；单独地址可能管着别处的账号，没确认过不自动对。 */
+/**
+ * 这份额度现在给哪些模型用，设置里改着的也算。自动对上的由控制面给（`auto`）；
+ * 单独地址可能管着别处的账号，没确认过不算。
+ */
 export function bindingOf(
-	quota: Pick<RelayQuota, "mode" | "bindings" | "reading">,
+	quota: Pick<RelayQuota, "mode" | "bindings">,
 	account: RelayQuotaAccount,
-	models: ProviderModels,
 ): { list: string[]; auto: boolean } {
 	const own = quota.bindings[account.key];
 	if (own) return { list: own, auto: false };
-	const list =
-		quota.mode === "url"
-			? undefined
-			: autoBinding(account, quota.reading.accounts.length, models);
-	return { list: list ?? [], auto: true };
-}
-
-export function bindingCovers(list: readonly string[], model: string): boolean {
-	const brand = modelBrand(model);
-	return list.some(
-		(v) =>
-			v === "*" ||
-			v === `model:${model}` ||
-			(brand !== null && v === `brand:${brand}`),
-	);
+	return {
+		list: (quota.mode === "url" ? undefined : account.auto) ?? [],
+		auto: true,
+	};
 }

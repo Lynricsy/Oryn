@@ -5,6 +5,7 @@ import {
 	render,
 	screen,
 	waitFor,
+	within,
 } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -15,7 +16,8 @@ import {
 	resetThreadStores,
 	type ThreadMessage,
 } from "../../state/stores";
-import { clip, QuotaReadout } from "./QuotaReadout";
+import { clip } from "../stats/quota/ReadoutFace";
+import { QuotaReadout } from "./QuotaReadout";
 
 const TID = "T-quota-test";
 const HOUR = 3_600_000;
@@ -135,6 +137,34 @@ it("几个账号不知道在用哪个：不给百分比，点开看各自用了�
 	expect(await screen.findByText("已用 40%")).toBeVisible();
 	expect(screen.getByText("已用 60%")).toBeVisible();
 	expect(screen.getByText("1@example.com")).toBeVisible();
+});
+
+it("点开后快用完的账号在前；只看管得到当前模型的额度；读不到的按上次的数，没有数的失效账号在最后", async () => {
+	accounts(0.1, 0.3, 0.2, 0, 0.5);
+	const list = server.relayQuotas.providers.find(
+		(p) => p.provider === "anthropic",
+	)?.reading.accounts;
+	const [opus, , soon, dead, old] = list ?? [];
+	if (!opus || !soon || !dead || !old) throw new Error("少了账号");
+	// 用 Sonnet 时，Opus 用完不算急
+	opus.windows.push({ windowMs: 168 * HOUR, usedFraction: 1, model: "Opus" });
+	// 只用了 35%，但一小时就用掉这么多：撑不到重置
+	soon.windows = [
+		{
+			windowMs: 5 * HOUR,
+			usedFraction: 0.35,
+			resetsAt: Date.now() + 4 * HOUR,
+		},
+	];
+	dead.windows = [];
+	dead.error = "login_expired";
+	old.error = "unavailable";
+	mount();
+	fireEvent.click(await screen.findByTestId("quota-readout"));
+	await screen.findByText("2@example.com");
+	expect(
+		screen.getAllByText(/^\d@example\.com$/).map((e) => e.textContent?.[0]),
+	).toEqual(["2", "4", "1", "0", "3"]);
 });
 
 it("换了模型跟着换；没有额度可对的模型不显示", async () => {
@@ -276,6 +306,15 @@ it("直接登录两个账号：换号后写新用的那个，回复没带编号�
 	await says(many, many);
 	reply("openai-codex", 2, other);
 	await says(many, "5小时40%");
+	// 知道在用 2 号：它排第一，用完的 1 号在后
+	fireEvent.click(
+		within(screen.getByTestId("two")).getByTestId("quota-readout"),
+	);
+	expect(
+		(await screen.findAllByText(/^\d@example\.com$/)).map(
+			(e) => e.textContent?.[0],
+		),
+	).toEqual(["2", "1"]);
 });
 
 it("额度写在模型的回复里：来了新回复马上跟着变，不等下一次轮询", async () => {
@@ -289,4 +328,43 @@ it("额度写在模型的回复里：来了新回复马上跟着变，不等下�
 	accounts(0.9);
 	reply("anthropic");
 	await screen.findByText("90%");
+});
+
+it("读不到新数时写明并给出上次的数；登录失效时给重新登录", async () => {
+	const claude = server.providerLogins.providers.find(
+		(p) => p.provider === "anthropic",
+	);
+	server.relayQuotas.providers.splice(0, 1);
+	const now = Date.now();
+	const account = {
+		id: 1,
+		type: "oauth",
+		quota: {
+			fetchedAt: now - 3 * HOUR,
+			stale: true,
+			limits: [
+				{
+					label: "Claude 5 Hour",
+					windowMs: 5 * HOUR,
+					usedFraction: 0.4,
+					resetsAt: now + HOUR,
+				},
+			],
+		},
+	};
+	if (claude) Object.assign(claude, { shadowed: false, accounts: [account] });
+	mount();
+	const el = await screen.findByTestId("quota-readout");
+	expect(el).toHaveTextContent("额度 读不到");
+	expect(el).toHaveAccessibleName(/3\s*小时前/);
+	fireEvent.click(el);
+	expect(await screen.findByText("已用 40%")).toBeVisible();
+
+	claude?.accounts.splice(0, 1, { id: 1, type: "oauth", disabled: true });
+	await act(() => client.invalidateQueries());
+	await waitFor(() => expect(el).toHaveTextContent("额度 登录失效"));
+	expect(screen.getByRole("link", { name: "重新登录" })).toHaveAttribute(
+		"href",
+		"/settings/provider-logins",
+	);
 });

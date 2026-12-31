@@ -1,20 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { Schemas } from "../../../api/client";
-import type { CatalogModel } from "../../../api/model-catalog-queries";
 import type { RelayQuotaAccount } from "../../../api/relay-quota-queries";
-import {
-	alsoSignedIn,
-	bindingCovers,
-	bindingOf,
-	providerModels,
-	relayAccounts,
-} from "./relay";
+import { alsoSignedIn, bindingOf, relayAccounts } from "./relay";
 
-const catalog = (...ids: string[]) =>
-	providerModels(
-		ids.map((id) => ({ id, provider: "p", kind: "chat" }) as CatalogModel),
-		"p",
-	);
 const account = (
 	vendor: string | undefined,
 	name = "me@example.com",
@@ -24,61 +12,28 @@ const account = (
 	vendor,
 	windows: [],
 });
-const quota = (
-	accounts: RelayQuotaAccount[],
-	extra: { mode?: "auto" | "url"; bindings?: Record<string, string[]> } = {},
-) => ({
-	mode: extra.mode ?? ("auto" as const),
-	bindings: extra.bindings ?? {},
-	reading: { source: "contract" as const, accounts, issues: [] },
-});
-
 describe("这份额度给哪些模型用", () => {
-	const mixed = catalog("claude-opus-5-5", "gpt-6.3-astra", "house-long");
+	const a = { ...account("claude"), auto: ["brand:anthropic"] };
 
-	it("账号和模型是同一家的自动对上", () => {
-		const a = account("claude");
-		const { list, auto } = bindingOf(quota([a, account("chatgpt")]), a, mixed);
-		expect(auto).toBe(true);
-		expect(bindingCovers(list, "claude-opus-5-5")).toBe(true);
-		expect(bindingCovers(list, "gpt-6.3-astra")).toBe(false);
-	});
-
-	it("没说是哪家的：只有一个账号、模型也只有一家才对上，否则不猜", () => {
-		const a = account(undefined, "Budget");
-		expect(bindingOf(quota([a]), a, catalog("glm-5", "glm-4")).list).toEqual([
-			"brand:zhipu",
-		]);
-		expect(bindingOf(quota([a]), a, mixed).list).toEqual([]);
+	it("没选过就用控制面自动对上的，对不上的为空", () => {
+		expect(bindingOf({ mode: "auto", bindings: {} }, a)).toEqual({
+			list: ["brand:anthropic"],
+			auto: true,
+		});
 		expect(
-			bindingOf(quota([a, account("claude")]), a, catalog("glm-5")).list,
+			bindingOf({ mode: "auto", bindings: {} }, account(undefined)).list,
 		).toEqual([]);
 	});
 
-	it("一份额度管几家的（Antigravity）不按厂家对", () => {
-		const a = account("antigravity");
-		const models = catalog("gemini-3.5-pro", "claude-opus-5-5");
-		expect(bindingOf(quota([a]), a, models).list).toEqual([]);
-	});
-
-	it("单独地址要主人确认过才算，确认过的照主人选的", () => {
-		const a = account("claude");
-		expect(bindingOf(quota([a], { mode: "url" }), a, mixed).list).toEqual([]);
-		const chosen = quota([a], {
-			mode: "url",
-			bindings: { [a.key]: ["model:house-long"] },
-		});
-		const { list, auto } = bindingOf(chosen, a, mixed);
-		expect(auto).toBe(false);
-		expect(bindingCovers(list, "house-long")).toBe(true);
-		expect(bindingCovers(list, "claude-opus-5-5")).toBe(false);
-	});
-
-	it("主人清空过的就是不给任何模型用，不再自动对回来", () => {
-		const a = account("claude");
+	it("单独地址要主人确认过才算；清空过的不再自动对回来", () => {
+		expect(bindingOf({ mode: "url", bindings: {} }, a).list).toEqual([]);
 		expect(
-			bindingOf(quota([a], { bindings: { [a.key]: [] } }), a, mixed),
-		).toEqual({ list: [], auto: false });
+			bindingOf({ mode: "url", bindings: { [a.key]: ["model:x"] } }, a),
+		).toEqual({ list: ["model:x"], auto: false });
+		expect(bindingOf({ mode: "auto", bindings: { [a.key]: [] } }, a)).toEqual({
+			list: [],
+			auto: false,
+		});
 	});
 });
 

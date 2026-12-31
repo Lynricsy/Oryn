@@ -3,6 +3,7 @@
  * 改 `reading`就能演出快用完、用完、读不到。
  */
 import type { Schemas } from "../api/client";
+import { modelBrand } from "../lib/model-brand";
 
 type Quota = Schemas["RelayQuota"];
 type Reading = Schemas["RelayQuotaReading"];
@@ -52,6 +53,45 @@ const read = (
 	readAt: Date.now() - 2 * 60_000,
 	...extra,
 });
+
+/** 控制面标在读数上的「给哪些模型用」。真的规则在 internal/quota，这里只够演 mock 里的几个账号。 */
+const BRANDS: Record<string, string> = {
+	claude: "anthropic",
+	chatgpt: "openai",
+	gemini: "gemini",
+};
+function mark(q: Quota, reading: Reading, models: string[]): Reading {
+	return {
+		...reading,
+		accounts: reading.accounts.map((a) => {
+			const brand = BRANDS[a.vendor ?? ""];
+			const auto =
+				brand && models.some((id) => modelBrand(id) === brand)
+					? [`brand:${brand}`]
+					: undefined;
+			const list = q.bindings[a.key] ?? (q.mode === "url" ? [] : (auto ?? []));
+			return {
+				...a,
+				auto,
+				models: models.filter((id) =>
+					list.some((v) =>
+						["*", `model:${id}`, `brand:${modelBrand(id)}`].includes(v),
+					),
+				),
+				windows: a.windows.map((w) =>
+					w.model
+						? {
+								...w,
+								models: models.filter((id) =>
+									id.includes(w.model?.toLowerCase() ?? ""),
+								),
+							}
+						: w,
+				),
+			};
+		}),
+	};
+}
 
 function quota(provider: string, host: string, reading: Reading): Quota {
 	return {
@@ -206,14 +246,26 @@ export class MockRelayQuotas {
 		req: Request,
 		p: string,
 		method: string,
+		catalog: readonly Schemas["CatalogModel"][],
 	): Promise<Response | undefined> {
-		if (p === "relay-quotas" && method === "GET")
-			return Response.json({ providers: this.providers });
+		const marked = (q: Quota, reading = q.reading) =>
+			mark(
+				q,
+				reading,
+				catalog
+					.filter((m) => m.provider === q.provider && m.kind === "chat")
+					.map((m) => m.id),
+			);
+		const all = () =>
+			Response.json({
+				providers: this.providers.map((q) => ({ ...q, reading: marked(q) })),
+			});
+		if (p === "relay-quotas" && method === "GET") return all();
 		if (p === "relay-quotas/refresh" && method === "POST") {
 			for (const q of this.providers)
 				if (q.mode !== "off" && q.reading.source !== "none" && !q.reading.error)
 					q.reading.readAt = Date.now();
-			return Response.json({ providers: this.providers });
+			return all();
 		}
 		const m = /^relay-quotas\/([^/]+)(\/try)?$/.exec(p);
 		if (!m) return undefined;
@@ -227,7 +279,7 @@ export class MockRelayQuotas {
 			);
 		if (m[2] && method === "POST") {
 			const body: Schemas["RelayQuotaTry"] = await req.json();
-			return Response.json(this.ask(q, body.mode, body.url ?? ""));
+			return Response.json(marked(q, this.ask(q, body.mode, body.url ?? "")));
 		}
 		if (!m[2] && method === "PUT") {
 			const body: Schemas["RelayQuotaUpdate"] = await req.json();
@@ -237,7 +289,7 @@ export class MockRelayQuotas {
 			q.url = body.mode === "url" ? (body.url ?? "") : "";
 			if (body.token !== undefined) q.hasToken = body.token !== "";
 			q.bindings = body.bindings;
-			return Response.json(q);
+			return Response.json({ ...q, reading: marked(q) });
 		}
 		return undefined;
 	}

@@ -11786,6 +11786,7 @@
 			"refresh": "刷新额度",
 			"fetched": "{{at}}读取",
 			"fetchedNow": "刚刚读取",
+			"lastRead": "{{at}}的数",
 			"early": "约 {{v}}后用完",
 			"resets": "{{v}}后重置",
 			"out": "用完了，{{v}}后重置",
@@ -14521,14 +14522,16 @@
 			"amount": "{{name}} 额度用了 {{v}}",
 			"reset": "{{name}} 额度已重置，等新读数",
 			"unread": "额度读不到新数",
-			"accounts": "额度有 {{n}} 个账号，不知道在用哪个"
+			"lastRead": "上次是{{at}}",
+			"expired": "登录失效，要重新登录",
+			"accounts": "额度有 {{n}} 个账号，会用其中一个"
 		},
 		"low": "快用完",
 		"out": "用完了",
 		"allLow": "都快用完",
 		"allOut": "都用完了",
 		"more": "看全部",
-		"unknown": "不知道在用哪个账号",
+		"unknown": "会用其中一个账号",
 		"last": "上次用的",
 		"used": "已用 {{v}}",
 		"page": "去额度页"
