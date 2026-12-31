@@ -13,6 +13,35 @@ import (
 	"github.com/Lynricsy/Oryn/internal/store"
 )
 
+func TestFailedHoldDoesNotCopyUntilStopped(t *testing.T) {
+	for _, mode := range []string{"stop-error", "pending-job"} {
+		t.Run(mode, func(t *testing.T) {
+			d := t.TempDir()
+			// 只替代 systemctl，测试不会接触宿主机服务。
+			const script = `#!/bin/sh
+case "$1" in
+stop) test "$MODE" != stop-error ;;
+show) printf 'LoadState=loaded\nActiveState=inactive\nMainPID=0\nControlPID=0\nJob=123\n' ;;
+*) exit 2 ;;
+esac
+`
+			must(t, os.WriteFile(filepath.Join(d, "systemctl"), []byte(script), 0700))
+			t.Setenv("PATH", d)
+			t.Setenv("MODE", mode)
+			u := cutover{upgradePlan: &upgradePlan{RunDir: d, Cold: config{Data: d, Units: []string{"test.service"}}}, stopping: true, crossed: true}
+			status, err := u.failed()
+			if status != "HOLD_BLOCKED" || err == nil {
+				t.Fatalf("状态=%s，故障=%v", status, err)
+			}
+			for _, name := range []string{"hold", "hold.json"} {
+				if _, err := os.Stat(filepath.Join(d, name)); !os.IsNotExist(err) {
+					t.Fatalf("未停净时创建了 %s 或无法确认：%v", name, err)
+				}
+			}
+		})
+	}
+}
+
 func TestAbsoluteWindow(t *testing.T) {
 	start := time.Date(2030, 1, 2, 16, 3, 0, 0, time.FixedZone("east", 8*3600))
 	p := upgradePlan{Start: start, CloseBefore: start.Add(2 * time.Minute), StopBefore: start.Add(7 * time.Minute)}

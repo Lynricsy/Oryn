@@ -20,8 +20,24 @@ import (
 func main() {
 	if err := run(os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+		os.Exit(exitCode(err))
 	}
+}
+
+func exitCode(err error) int {
+	if err == nil {
+		return 0
+	}
+	var status *upgradeError
+	if errors.As(err, &status) {
+		switch status.outcome {
+		case "HOLD_STOPPED":
+			return 20
+		case "HOLD_BLOCKED":
+			return 21
+		}
+	}
+	return 1
 }
 
 func run(args []string) error {

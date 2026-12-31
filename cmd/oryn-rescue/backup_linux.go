@@ -3,7 +3,6 @@
 package main
 
 import (
-	"context"
 	"crypto/sha256"
 	"database/sql"
 	"errors"
@@ -15,9 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
-	"time"
 
 	"golang.org/x/sys/unix"
 	_ "modernc.org/sqlite"
@@ -64,79 +61,12 @@ func (c config) validate() error {
 	return nil
 }
 
-// 即使 systemd 已经判定失败，仍可能有脱离单元的进程占着库。只核对
-// 描述符的设备号和 inode，不读进程环境或命令行。没有完整的 /proc 视图不能用。
-func checkOpenDB(data string) error {
-	var files []os.FileInfo
-	for _, suffix := range []string{"", "-wal", "-shm", "-journal"} {
-		info, err := os.Stat(filepath.Join(data, "oryn.db") + suffix)
-		if suffix != "" && errors.Is(err, fs.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			return err
-		}
-		files = append(files, info)
-	}
-	procs, err := os.ReadDir("/proc")
-	if err != nil {
-		return err
-	}
-	for _, proc := range procs {
-		if _, err := strconv.Atoi(proc.Name()); err != nil {
-			continue
-		}
-		base := filepath.Join("/proc", proc.Name(), "fd")
-		fds, err := os.ReadDir(base)
-		if errors.Is(err, fs.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			return err
-		}
-		for _, fd := range fds {
-			info, err := os.Stat(filepath.Join(base, fd.Name()))
-			if errors.Is(err, fs.ErrNotExist) || errors.Is(err, unix.ESRCH) {
-				continue
-			}
-			if err != nil {
-				return err
-			}
-			for _, file := range files {
-				if os.SameFile(file, info) {
-					return fmt.Errorf("进程 %s 仍占用数据库，拒绝操作", proc.Name())
-				}
-			}
-		}
-	}
-	return nil
-}
-
 func (c config) offline() error {
 	return stopped(c.Data, append(slices.Clone(c.Units), c.UpgradeUnit))
 }
 
 func stopped(data string, units []string) error {
-	for _, unit := range units {
-		if !strings.HasSuffix(unit, ".service") || strings.ContainsAny(unit, "\n /?*[]") || strings.HasPrefix(unit, "-") {
-			return errors.New("请逐个指定完整的 systemd 服务名")
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		out, err := exec.CommandContext(ctx, "systemctl", "show", "--property=LoadState,ActiveState,MainPID,ControlPID,Job", unit).Output()
-		cancel()
-		if err != nil {
-			return fmt.Errorf("查不到服务 %s: %w", unit, err)
-		}
-		props := map[string]string{}
-		for line := range strings.Lines(string(out)) {
-			k, v, _ := strings.Cut(strings.TrimSpace(line), "=")
-			props[k] = v
-		}
-		if props["LoadState"] != "loaded" || (props["ActiveState"] != "inactive" && props["ActiveState"] != "failed") || props["MainPID"] != "0" || props["ControlPID"] != "0" || props["Job"] != "" {
-			return fmt.Errorf("%s 未确认停净", unit)
-		}
-	}
-	return checkOpenDB(data)
+	return (stopReader{}).inspect("离线检查", data, units, nil).err()
 }
 
 // 只接受停机、完成 WAL 合并后的库；immutable 不得用于在线库。
@@ -350,6 +280,9 @@ func coldBackup(c config, idle func() error) error {
 		return err
 	}
 	if err := checkDB(savedPath(c.Backup, 0), c.Schema); err != nil {
+		return err
+	}
+	if err := idle(); err != nil {
 		return err
 	}
 	if err := publish(filepath.Join(c.Backup, "manifest.json"), snapshot{c, sums}); err != nil {
