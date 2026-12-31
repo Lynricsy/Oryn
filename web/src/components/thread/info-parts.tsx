@@ -497,9 +497,9 @@ export function InfoFact({
 		<div
 			data-testid={testId}
 			title={hint}
-			className="order-last col-span-2 flex min-h-7 items-center gap-3 px-2 text-faint text-xs"
+			className="order-last col-span-2 flex min-h-7 items-center gap-2 px-2 text-faint text-xs"
 		>
-			<span className="shrink-0">{label}</span>
+			<span className="min-w-[5.25rem] shrink-0">{label}</span>
 			<span className="flex min-w-0 items-center gap-1.5 text-muted tabular-nums [overflow-wrap:anywhere]">
 				{children}
 			</span>

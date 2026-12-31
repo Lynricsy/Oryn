@@ -221,7 +221,7 @@ function PortalView({
 			<span className="max-w-24 truncate font-medium text-fg">
 				{portal.service}
 			</span>
-			<span className="@max-[18rem]:hidden shrink-0 text-faint tabular-nums">
+			<span className="@max-[20rem]:hidden shrink-0 text-faint tabular-nums">
 				:{stop.port}
 			</span>
 		</>
@@ -310,7 +310,7 @@ function PortalView({
 						icon="refresh"
 						box="xs"
 						label={t("portal.reload")}
-						className="@max-[18rem]:hidden"
+						className="@max-[20rem]:hidden"
 						onClick={reload}
 					/>
 				</form>
@@ -320,6 +320,7 @@ function PortalView({
 					size="sm"
 					title={t("portal.openNew")}
 					className="shrink-0 pointer-coarse:h-10"
+					disabled={orb.state === "failed" || boxOff}
 					onClick={() =>
 						window.open(
 							portalFrameSrc(template, stop.port, stop.path),
@@ -339,7 +340,7 @@ function PortalView({
 			</div>
 			<div className="min-h-0 flex-1 overflow-hidden">
 				{orb.state === "failed" ? (
-					<div className="h-full overflow-y-auto p-3">
+					<div className="h-full overflow-y-auto p-2.5">
 						<StartFailed threadId={threadId} orb={orb} />
 					</div>
 				) : boxOff ? (

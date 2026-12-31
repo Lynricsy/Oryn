@@ -504,15 +504,11 @@ export function FileViewer({
 	);
 	const namePart = path.slice(cut);
 	const pathText = (
-		<>
+		<span className="min-w-0 [overflow-wrap:anywhere]">
 			{/* fitContent 的页面自己有路径导航，这里只写文件名 */}
-			{dirPart && !fitContent && (
-				<span className="min-w-0 truncate text-faint">{dirPart}</span>
-			)}
-			<span className="min-w-0 max-w-full shrink-0 truncate font-medium text-fg">
-				{namePart}
-			</span>
-		</>
+			{dirPart && !fitContent && <span className="text-faint">{dirPart}</span>}
+			<span className="font-medium text-fg">{namePart}</span>
+		</span>
 	);
 	const loading = wait ? (
 		<div className="flex items-center gap-2 p-3 text-muted text-sm">
@@ -634,107 +630,111 @@ export function FileViewer({
 			data-unsaved={dirty || saving ? "" : undefined}
 			className={fitContent ? "flex flex-col" : "flex h-full min-h-0 flex-col"}
 		>
-			<div className="flex h-10 shrink-0 items-center gap-1.5 border-border border-b px-2">
-				{onBack && (
-					<IconButton
-						icon="back"
-						label={t("files.viewer.back")}
-						onClick={onBack}
-					/>
-				)}
-				<FileTypeIcon name={namePart} mime={entry?.mime} size={15} />
-				{/* 路径拆段：文件名不收缩（超过整行才截断），目录占剩下的宽度、先截断 */}
-				<span
-					className="flex min-w-0 flex-1 items-center font-mono text-xs"
-					title={path}
-				>
-					{rootPath ? (
-						<button
-							type="button"
-							title={`${t("files.viewer.copyPath")}\n${path}`}
-							className="-mx-1 flex min-w-0 items-center rounded px-1 py-0.5 text-left transition-colors hover:bg-hover pointer-coarse:py-2.5"
-							onClick={() => void copyFilePath(path, t)}
-						>
-							{pathText}
-						</button>
-					) : (
-						pathText
+			{/* 名字写全：和右边的按钮放不进一行时，按钮换到下一行 */}
+			<div className="flex min-h-10 shrink-0 flex-wrap items-center gap-x-1.5 border-border border-b px-2 py-1">
+				<span className="flex min-w-0 max-w-full flex-auto items-center gap-1.5">
+					{onBack && (
+						<IconButton
+							icon="back"
+							label={t("files.viewer.back")}
+							onClick={onBack}
+						/>
 					)}
-					{dirty && (
-						<span
-							className="ml-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-accent"
-							role="img"
-							aria-label={t("files.unsaved")}
-							title={t("files.unsaved")}
+					<FileTypeIcon name={namePart} mime={entry?.mime} size={15} />
+					<span
+						className="flex min-w-0 flex-1 items-center font-mono text-xs"
+						title={path}
+					>
+						{rootPath ? (
+							<button
+								type="button"
+								title={`${t("files.viewer.copyPath")}\n${path}`}
+								className="-mx-1 flex min-w-0 items-center rounded px-1 py-0.5 text-left transition-colors hover:bg-hover pointer-coarse:py-2.5"
+								onClick={() => void copyFilePath(path, t)}
+							>
+								{pathText}
+							</button>
+						) : (
+							pathText
+						)}
+						{dirty && (
+							<span
+								className="ml-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-accent"
+								role="img"
+								aria-label={t("files.unsaved")}
+								title={t("files.unsaved")}
+							/>
+						)}
+					</span>
+				</span>
+				<span className="ml-auto flex min-w-0 max-w-full items-center gap-1.5">
+					{entry && (
+						// 放不下时裁掉，不压到右侧的预览 / 源码切换上；类型只显示主体（参数如 charset 放进悬停提示），窄屏不显示
+						<span className="flex min-w-0 shrink items-center gap-1 overflow-hidden">
+							{entry.mime && !onBack && (
+								<span className="hidden min-w-0 sm:flex">
+									<Badge title={entry.mime}>{entry.mime.split(";")[0]}</Badge>
+								</span>
+							)}
+							<Badge>{formatBytes(entry.size)}</Badge>
+						</span>
+					)}
+					{(text?.render || extraTab) && (
+						<div className="flex shrink-0 items-center gap-0.5">
+							{views.map((v) => (
+								<button
+									key={v.label}
+									type="button"
+									aria-pressed={v.on}
+									className={`${tabClass(v.on)} ${v.on ? "bg-hover" : ""}`}
+									onClick={v.pick}
+								>
+									{v.label}
+								</button>
+							))}
+						</div>
+					)}
+					{draft && !readOnly && (
+						<Button
+							size="sm"
+							variant="ghost"
+							pending={saving}
+							onClick={() => discardDraft(key)}
+						>
+							{t("files.viewer.discard")}
+						</Button>
+					)}
+					{text && !text.readOnly && (
+						<Button
+							size="sm"
+							variant="primary"
+							pending={saving}
+							disabled={!dirty}
+							onClick={() => void save(false)}
+							title={t("editor.saveHint")}
+						>
+							{t("common.save")}
+						</Button>
+					)}
+					{entry &&
+						onToArtifact &&
+						(officeTypeOfName(namePart) !== null ||
+							isLegacyOfficeName(namePart)) && (
+							<IconButton
+								icon="fileText"
+								label={t("files.actions.toArtifact")}
+								data-testid="file-to-artifact"
+								onClick={() => onToArtifact(path)}
+							/>
+						)}
+					{entry && onDownload && source.caps.download && (
+						<IconButton
+							icon="download"
+							label={t("files.actions.download")}
+							onClick={() => onDownload(path)}
 						/>
 					)}
 				</span>
-				{entry && (
-					// 放不下时裁掉，不压到右侧的预览 / 源码切换上；类型只显示主体（参数如 charset 放进悬停提示），窄屏不显示
-					<span className="flex min-w-0 shrink items-center gap-1 overflow-hidden">
-						{entry.mime && !onBack && (
-							<span className="hidden min-w-0 sm:flex">
-								<Badge title={entry.mime}>{entry.mime.split(";")[0]}</Badge>
-							</span>
-						)}
-						<Badge>{formatBytes(entry.size)}</Badge>
-					</span>
-				)}
-				{(text?.render || extraTab) && (
-					<div className="flex shrink-0 items-center gap-0.5">
-						{views.map((v) => (
-							<button
-								key={v.label}
-								type="button"
-								aria-pressed={v.on}
-								className={`${tabClass(v.on)} ${v.on ? "bg-hover" : ""}`}
-								onClick={v.pick}
-							>
-								{v.label}
-							</button>
-						))}
-					</div>
-				)}
-				{draft && !readOnly && (
-					<Button
-						size="sm"
-						variant="ghost"
-						pending={saving}
-						onClick={() => discardDraft(key)}
-					>
-						{t("files.viewer.discard")}
-					</Button>
-				)}
-				{text && !text.readOnly && (
-					<Button
-						size="sm"
-						variant="primary"
-						pending={saving}
-						disabled={!dirty}
-						onClick={() => void save(false)}
-						title={t("editor.saveHint")}
-					>
-						{t("common.save")}
-					</Button>
-				)}
-				{entry &&
-					onToArtifact &&
-					(officeTypeOfName(namePart) !== null ||
-						isLegacyOfficeName(namePart)) && (
-						<IconButton
-							icon="fileText"
-							label={t("files.actions.toArtifact")}
-							data-testid="file-to-artifact"
-							onClick={() => onToArtifact(path)}
-						/>
-					)}
-				{entry && onDownload && source.caps.download && (
-					<IconButton
-						icon="download"
-						label={t("files.actions.download")}
-						onClick={() => onDownload(path)}
-					/>
-				)}
 			</div>
 			{saveError ? (
 				<div className="shrink-0 px-3 py-1.5">

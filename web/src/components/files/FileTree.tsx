@@ -476,7 +476,7 @@ export function FileTree({
 					aria-setsize={item?.setsize}
 					tabIndex={tabIndex}
 					data-path={e.path}
-					className={`group flex h-8 cursor-pointer select-none items-center gap-1.5 rounded-md pr-1 text-[13.5px] pointer-coarse:h-[42px] pointer-coarse:text-[15px] transition-colors duration-150 ${selected ? "bg-hover font-medium text-fg" : "text-fg hover:bg-hover/60"} ${dropTarget === e.path ? "ring-1 ring-accent ring-inset" : ""}`}
+					className={`group flex min-h-8 cursor-pointer select-none items-center gap-1.5 rounded-md py-0.5 pr-1 text-[13.5px] pointer-coarse:min-h-[42px] pointer-coarse:text-[15px] transition-colors duration-150 ${selected ? "bg-hover font-medium text-fg" : "text-fg hover:bg-hover/60"} ${dropTarget === e.path ? "ring-1 ring-accent ring-inset" : ""}`}
 					style={{ paddingLeft: 6 + depth * 18 }}
 					onClick={() => {
 						setFocusPath(e.path);
@@ -498,7 +498,7 @@ export function FileTree({
 						open={open}
 						size={18}
 					/>
-					<span className="min-w-0 truncate">
+					<span className="line-clamp-3 min-w-0 leading-[1.35] [overflow-wrap:anywhere]">
 						{e.name}
 						{e.type === "symlink" && (
 							<span className="font-normal text-faint text-xs">{` → ${e.target ?? ""}`}</span>

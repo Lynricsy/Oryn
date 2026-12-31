@@ -89,7 +89,7 @@ function Offline({ threadId }: { threadId: string }) {
 		return (
 			<div
 				data-testid="terminal-offline"
-				className="absolute inset-0 z-10 overflow-y-auto bg-panel/85 p-3 backdrop-blur-sm"
+				className="absolute inset-0 z-10 overflow-y-auto bg-panel/85 p-2.5 backdrop-blur-sm"
 			>
 				<StartFailed threadId={threadId} orb={orb} />
 			</div>
