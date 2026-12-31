@@ -143,7 +143,14 @@ describe("工具审批卡", () => {
 		expect(screen.getByText(/还有 \d+ 行没显示/)).toBeVisible();
 		expect(names()).toEqual(["拒绝", "说明原因", "看全文"]);
 		act(() => click("看全文"));
-		expect(screen.getByText(/git status --short/)).toBeVisible();
+		// 一行里有几个标签，按整条命令核对
+		expect(
+			screen.getByText(
+				(_, el) =>
+					el?.hasAttribute("data-command") === true &&
+					/git status --short/.test(el.textContent ?? ""),
+			),
+		).toBeVisible();
 		expect(names()).toContain("运行");
 	});
 

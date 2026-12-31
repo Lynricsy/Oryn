@@ -5,6 +5,7 @@
  */
 import type { HLJSApi, LanguageFn } from "highlight.js";
 import { useEffect, useMemo, useState } from "react";
+import { withNames } from "./shell-grammar";
 
 type LangLoader = () => Promise<{ default: LanguageFn }>;
 
@@ -46,6 +47,11 @@ const LOADERS: Record<string, LangLoader> = {
 	nix: () => import("highlight.js/lib/languages/nix"),
 	objectivec: () => import("highlight.js/lib/languages/objectivec"),
 	ocaml: () => import("highlight.js/lib/languages/ocaml"),
+	/** 等主人批的命令：比 bash 多认命令名和参数（`shell-grammar.ts`） */
+	"oryn-command": () =>
+		import("highlight.js/lib/languages/bash").then((m) => ({
+			default: withNames(m.default),
+		})),
 	perl: () => import("highlight.js/lib/languages/perl"),
 	pgsql: () => import("highlight.js/lib/languages/pgsql"),
 	php: () => import("highlight.js/lib/languages/php"),
