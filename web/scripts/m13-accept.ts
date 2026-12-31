@@ -1243,17 +1243,14 @@ async function injectSubagents(p: Page, tid: string) {
 	}, tid);
 }
 
-const subagentCard = (p: Page) =>
-	p
-		.locator("aside[aria-label='信息面板'] section")
-		.filter({ has: p.getByRole("heading", { name: "子 agent", exact: true }) });
+const subagentCard = (p: Page) => p.getByTestId("info-subagents");
 
 async function openSubagents(o: Omit<PageOpts, "base"> = {}) {
 	const p = await mockPage({ height: 1400, ...o });
 	await goto(p, MOCK_BASE, `/t/${MAIN_THREAD}`);
 	await p.locator("[data-testid=transcript]").waitFor({ timeout: 30_000 });
-	if ((await p.locator("aside[aria-label='信息面板']").count()) === 0)
-		await p.getByRole("button", { name: "信息面板" }).click();
+	if ((await p.getByTestId("info-panel").count()) === 0)
+		await p.getByTestId("rail-toggle").click();
 	await sleep(500);
 	await injectSubagents(p, MAIN_THREAD);
 	await subagentCard(p).waitFor({ timeout: 10_000 });

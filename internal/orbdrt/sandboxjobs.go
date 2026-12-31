@@ -36,7 +36,7 @@ type sandboxJob struct {
 	command string
 	logPath string
 	started time.Time
-	pid     int
+	group   *procgroup.Group
 	done    chan struct{}
 
 	// 以下由 sandboxJobs.mu 保护。
@@ -178,10 +178,9 @@ func (j *sandboxJobs) spawn(seq int, command, dir string, env map[string]string,
 	cmd.Stdin = nil
 	lg := &capLog{f: f, limit: sandboxJobLogMax}
 	cmd.Stdout, cmd.Stderr = lg, lg
-	procgroup.Set(cmd)
-	cmd.Cancel = func() error { return procgroup.Kill(cmd.Process.Pid) }
 	cmd.WaitDelay = 2 * time.Second
-	if err := cmd.Start(); err != nil {
+	group, err := procgroup.Start(cmd)
+	if err != nil {
 		cancel()
 		_ = f.Close()
 		_ = os.Remove(logPath)
@@ -189,13 +188,11 @@ func (j *sandboxJobs) spawn(seq int, command, dir string, env map[string]string,
 	}
 	jb := &sandboxJob{
 		id: id, seq: seq, command: command, logPath: logPath, started: time.Now(),
-		pid: cmd.Process.Pid, done: make(chan struct{}), log: lg,
+		group: group, done: make(chan struct{}), log: lg,
 	}
 	go func() {
 		defer cancel()
-		werr := cmd.Wait()
-		// 组长退出后，组里残留的后代一并结束
-		_ = procgroup.Kill(jb.pid)
+		werr := group.Wait(cmd)
 		code := exitCode(cmd.ProcessState, werr)
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			code = boxExecTimeoutExit
@@ -310,7 +307,7 @@ func (j *sandboxJobs) kill(id string) error {
 		return nil
 	default:
 	}
-	_ = procgroup.Kill(jb.pid)
+	_ = jb.group.Kill()
 	select {
 	case <-jb.done:
 	case <-time.After(sandboxJobKillWait):
@@ -321,14 +318,14 @@ func (j *sandboxJobs) kill(id string) error {
 // killAll 杀掉全部仍在运行的作业（orbd 退出）。
 func (j *sandboxJobs) killAll() {
 	j.mu.Lock()
-	var pids []int
+	var groups []*procgroup.Group
 	for _, jb := range j.jobs {
 		if jb.ended == nil {
-			pids = append(pids, jb.pid)
+			groups = append(groups, jb.group)
 		}
 	}
 	j.mu.Unlock()
-	for _, pid := range pids {
-		_ = procgroup.Kill(pid)
+	for _, group := range groups {
+		_ = group.Kill()
 	}
 }

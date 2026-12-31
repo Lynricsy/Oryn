@@ -3,6 +3,8 @@ package api
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"slices"
 
@@ -78,6 +80,35 @@ func (s *Server) ListCharacters(w http.ResponseWriter, r *http.Request, params a
 		out.Characters[i] = characterJSON(c)
 	}
 	WriteJSON(w, http.StatusOK, out)
+}
+
+// ImportCharacter 对应 `POST characters/import`：请求体就是角色包的 zip。
+func (s *Server) ImportCharacter(w http.ResponseWriter, r *http.Request) {
+	if s.Characters == nil || s.Characters.Maker == nil {
+		WriteError(w, http.StatusNotImplemented, "not_implemented", "角色库未启用")
+		return
+	}
+	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, characters.MaxZipBytes))
+	var tooBig *http.MaxBytesError
+	if errors.As(err, &tooBig) {
+		WriteError(w, http.StatusRequestEntityTooLarge, "too_large", fmt.Sprintf("角色包超过 %.1f MiB", float64(characters.MaxZipBytes)/(1<<20)))
+		return
+	}
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "invalid_request", "读取请求体失败: "+err.Error())
+		return
+	}
+	c, err := s.Characters.Maker.Import(r.Context(), data)
+	var bad *characters.Error
+	if errors.As(err, &bad) {
+		WriteError(w, http.StatusBadRequest, "bad_character", bad.Message)
+		return
+	}
+	if err != nil {
+		writeCharacterErr(w, r, err)
+		return
+	}
+	WriteJSON(w, http.StatusOK, characterJSON(c))
 }
 
 // GetCharacter 对应 `GET characters/{id}`。

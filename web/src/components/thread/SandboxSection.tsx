@@ -203,7 +203,6 @@ export function SandboxSection({ threadId }: { threadId: string }): ReactNode {
 	return (
 		<InfoGroup
 			title={t("infoPanel.sandboxes.title")}
-			icon="package"
 			collapsed={collapsed}
 			onToggle={() => uiStore.getState().toggleCard("sandboxes")}
 			right={

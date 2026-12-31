@@ -1,5 +1,5 @@
 // 端到端 UI 测试的公共部分：触点换算、无障碍树快照、轮询，以及与 ios-e2e-check.sh 的交接。
-// 交接经共享目录（TEST_RUNNER_E2E_SYNC）：测试写 <步骤>.req（JSON）→ 脚本等到对应事件、截图 →
+// 交接经共享目录（TEST_RUNNER_E2E_SYNC）：测试写 <步骤>.req → 脚本等到对应事件 →
 // 写 <步骤>.ok（JSON）或 <步骤>.fail（原因）。
 import XCTest
 
@@ -99,15 +99,8 @@ extension E2ECase {
 
   // MARK: - 与脚本交接
 
-  /// 告诉脚本到了某一步（不等）。
-  func post(_ step: String, _ payload: [String: Any] = [:]) throws {
-    let data = try JSONSerialization.data(withJSONObject: payload)
-    try data.write(to: sync.appendingPathComponent("\(step).req"), options: .atomic)
-  }
-
-  /// 等脚本处理完某一步，返回它回传的 JSON；脚本报错时带着原因失败。
-  /// 默认等 600 秒：CI 机器整机卡顿时脚本一步（等停稳 + 限时截图）曾超过 120 秒。
-  func ack(_ step: String, timeout: TimeInterval = 600) throws -> [String: Any] {
+  func checkpoint(_ step: String, timeout: TimeInterval = 120) throws -> [String: Any] {
+    try Data().write(to: sync.appendingPathComponent("\(step).req"), options: .atomic)
     let ok = sync.appendingPathComponent("\(step).ok")
     let fail = sync.appendingPathComponent("\(step).fail")
     var reply: [String: Any]?
@@ -123,11 +116,6 @@ extension E2ECase {
     }
     guard done, let reply else { throw E2EFailure("等脚本处理「\(step)」超时") }
     return reply
-  }
-
-  func checkpoint(_ step: String, _ payload: [String: Any] = [:]) throws -> [String: Any] {
-    try post(step, payload)
-    return try ack(step)
   }
 }
 

@@ -23,6 +23,7 @@ import {
 	type AppNotification,
 	notificationsStore,
 } from "../state/notifications";
+import { toastsStore } from "../state/toasts";
 import { StatsPage } from "./StatsPage";
 
 const ORBS = [makeOrb("orb-aaa", [MAIN_THREAD]), makeOrb("orb-bbb", [])];
@@ -69,6 +70,7 @@ beforeEach(() => {
 					account: { state: "signed_out" },
 				});
 			if (p === "spaces") return Response.json({ spaces });
+			if (p === "relay-quotas") return Response.json({ providers: [] });
 			if (/^orbs\/[^/]+\/metrics$/.test(p))
 				return Response.json({ orbId: "x", step: 15, samples: [] });
 			if (/^orbs\/[^/]+\/setup-runs$/.test(p))
@@ -113,6 +115,7 @@ function mount(path: string) {
 			</QueryClientProvider>
 		</MemoryRouter>,
 	);
+	return client;
 }
 
 /** 某个接口发出的查询参数（去掉了值为空的）。 */
@@ -326,6 +329,17 @@ describe("StatsPage 用量", () => {
 		expect(
 			row("anthropic/claude-opus-5").querySelector("[data-brand=anthropic]"),
 		).not.toBeNull();
+	});
+
+	it("出图都失败但可能收费：花费写未知，保留失败次数", async () => {
+		const model = "openai/gpt-image-1";
+		mount(`/stats/usage?model=${encodeURIComponent(model)}`);
+		const cost = await screen.findByTestId("kpi-cost");
+		expect(cost).toHaveTextContent("未知");
+		expect(cost).not.toHaveTextContent("$");
+		const stats = await ask({ groupBy: "model", model });
+		expect(stats.total.requestErrors).toBe(2);
+		expect(stats.unpricedRequests).toBe(1);
 	});
 
 	it("只用了没有标价的模型：花费写「没有标价」，整页改按 token 看", async () => {
@@ -622,6 +636,95 @@ describe("StatsPage 额度", () => {
 		);
 	});
 
+	/** 一个反代；`lost` 是密钥变成了全权，控制面只留下名字 */
+	const relay = (lost: boolean) => (url: URL) =>
+		logins([])(url) ??
+		(url.pathname === "/api/v1/relay-quotas"
+			? Response.json({
+					providers: [
+						{
+							provider: "relay",
+							host: "relay.example.com",
+							origin: "https://relay.example.com",
+							mode: "sub2api",
+							url: "https://relay.example.com",
+							hasToken: !lost,
+							checking: false,
+							bindings: {},
+							reading: {
+								source: "sub2api",
+								issues: [],
+								...(lost && { error: { code: "full_access" } }),
+								accounts: [
+									{
+										key: "claude:max-main",
+										name: "max-main",
+										vendor: "claude",
+										...(lost && { noReading: true }),
+										windows: lost
+											? []
+											: [
+													{
+														windowMs: 7 * DAY,
+														usedFraction: 0.97,
+														resetsAt: Date.now() + DAY,
+													},
+												],
+									},
+								],
+							},
+						},
+					],
+				})
+			: undefined);
+
+	it("反代的密钥不能用了：留一张写原因的卡；入口卡不把它算成一个还有余量的账号", async () => {
+		override = relay(true);
+		mount("/stats/quota");
+		const card = await screen.findByTestId("quota-account");
+		expect(card).toHaveTextContent("Claude Code");
+		expect(card).toHaveTextContent("读不到");
+		expect(card).toHaveTextContent("密钥权限太大");
+		expect(card.textContent).not.toMatch(/\d%|没读到额度/);
+		expect(within(card).getByRole("link", { name: "看设置" })).toHaveAttribute(
+			"href",
+			"/settings/provider-logins?provider=custom&quota=relay",
+		);
+		const tile = document.querySelector('a[href^="/stats/quota"]');
+		expect(tile).toHaveTextContent("额度–读不到");
+	});
+
+	it("反代的密钥从能用变成不能用：只换成原因，不多出通知、未读和提示", async () => {
+		const ask: AppNotification = {
+			id: "ntf_ask",
+			kind: "input",
+			title: "等你回答",
+			body: "",
+			url: "/t/T-1",
+			createdAt: 1,
+			deliveries: [],
+		};
+		notificationsStore.setState({ items: [ask], unread: 1, toasts: [ask] });
+		const said = () => {
+			const { items, unread, toasts } = notificationsStore.getState();
+			return { items, unread, toasts, tips: toastsStore.getState().toasts };
+		};
+		override = relay(false);
+		const client = mount("/stats/quota");
+		expect(await screen.findByTestId("quota-account")).toHaveTextContent("97%");
+		const before = said();
+		posts = [];
+		override = relay(true);
+		await client.refetchQueries({ queryKey: ["relay-quotas"] });
+		await waitFor(() =>
+			expect(screen.getByTestId("quota-account")).toHaveTextContent(
+				"密钥权限太大",
+			),
+		);
+		expect(said()).toEqual(before);
+		expect(posts).toEqual([]);
+	});
+
 	it("登录失效的写明要重新登录，给出入口", async () => {
 		override = logins([
 			{
@@ -737,19 +840,55 @@ describe("StatsPage Orb 与产出", () => {
 		);
 	});
 
-	it("产出：比的前一段同样长，今天只比到同一时刻", async () => {
+	it("产出：比的前一段同样长，今天只比到同一时刻", async ({
+		onTestFinished,
+	}) => {
+		// 避开零点的空窗口；对照日必须有交付，否则页面不会显示变化率。
+		const today = new Date(Date.now());
+		const now = vi
+			.spyOn(Date, "now")
+			.mockReturnValue(today.setHours(14, 37, 0, 0));
+		onTestFinished(() => now.mockRestore());
+		const yesterday = new Date(today);
+		yesterday.setDate(today.getDate() - 1);
+		const from = new Date(yesterday).setHours(0, 0, 0, 0);
+		override = (url) => {
+			if (
+				!url.pathname.endsWith("/stats/output") ||
+				Number(url.searchParams.get("from")) !== from
+			)
+				return undefined;
+			return Response.json({
+				groupBy: "day",
+				from,
+				to: Number(url.searchParams.get("to")),
+				tz: url.searchParams.get("tz"),
+				total: {
+					key: "total",
+					threadsCreated: 3,
+					threadsShipped: 2,
+					threadsArchived: 0,
+					shippedCostUsd: 1,
+					commits: 2,
+					turns: 4,
+				},
+				groups: [],
+				recent: [],
+			});
+		};
 		mount("/stats/output?range=today");
 		await waitFor(() =>
 			expect(screen.getByTestId("kpi-shipped")).toHaveTextContent(
 				"比昨天同一时刻",
 			),
 		);
-		const w = statsWindow({ range: "today" }, Date.now());
-		const prev = queries("stats/output").find(
-			(q) => Number(q.from) === w.from - 86_400_000 && q.groupBy === "day",
+		expect(queries("stats/output")).toContainEqual(
+			expect.objectContaining({
+				groupBy: "day",
+				from: String(from),
+				to: String(yesterday.getTime()),
+			}),
 		);
-		expect(Number(prev?.to)).toBeGreaterThan(Date.now() - 86_520_000);
-		expect(Number(prev?.to)).toBeLessThanOrEqual(Date.now() - 86_400_000);
 	});
 
 	it("产出：什么都没有时只说一句，不摆空图", async () => {

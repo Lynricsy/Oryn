@@ -14,6 +14,7 @@ import {
 	memo,
 	type PointerEvent,
 	type ReactNode,
+	type RefObject,
 	useCallback,
 	useEffect,
 	useLayoutEffect,
@@ -50,6 +51,8 @@ import { useLineDock } from "../components/composer/useLineDock";
 import { DesktopLiveCard } from "../components/desktop/DesktopLiveCard";
 import { NotFoundPage } from "../components/layout/NotFoundPage";
 import { useNativePage } from "../components/layout/PageHeader";
+import { useReturnMotion } from "../components/rail/rail-motion";
+import { useRailFocus } from "../components/rail/use-rail-focus";
 import { withChecks } from "../components/review/check-rows";
 import { ReviewBroke } from "../components/review/ReviewBroke";
 import { ReviewLines } from "../components/review/ReviewLines";
@@ -259,10 +262,12 @@ const PanelColumn = memo(function PanelColumn({
 	threadId,
 	open,
 	full,
+	ref,
 }: {
 	threadId: string;
 	open: boolean;
 	full: boolean;
+	ref: RefObject<HTMLDivElement | null>;
 }) {
 	const { mounted, shown } = usePresence(open, PANEL_ANIM_MS);
 	const width = useUi((s) => (mounted ? s.panelWidth : 0));
@@ -270,6 +275,7 @@ const PanelColumn = memo(function PanelColumn({
 	if (!mounted) return null;
 	return (
 		<div
+			ref={ref}
 			inert={!open}
 			data-panel={shown ? "shown" : "collapsed"}
 			className={`relative h-full min-w-0 transition-[width,margin-left] duration-[260ms] ease-out [&.is-resizing]:transition-none ${
@@ -655,6 +661,8 @@ export function ThreadScreen({
 			ui.close();
 			closeSideAsk();
 			ui.setThreadTab("agent");
+			const tab = ui.takeEnterPanel(threadId);
+			if (tab) ui.openPanel(tab);
 			shownThread = threadId;
 		}
 		return () => {
@@ -833,12 +841,15 @@ export function ThreadScreen({
 	/** 转录被面板标签、最大化面板或外层相邻标签挡住（保持挂载、仍参与布局，见下面纸面的注释）。 */
 	const away = hidden || panelFull || !onAgent;
 	const nativePage = useNativePage();
+	const returning = useReturnMotion(peer && !onAgent, peer, threadId);
 	// 同级面板自己让出顶部安全区，切换时不改 main 的高度和虚拟列表的 paddingStart。
 	// 协调对话被外层标签切走时仍把安全区交回外壳；expanded 和双段也由外壳处理。
 	const bleed = !expanded && !dual && !hidden;
 	const bleedTop = bleed ? safeTop : 0;
 	const rootElRef = useRef<HTMLDivElement | null>(null);
 	const paneRef = useRef<HTMLDivElement>(null);
+	const panelRef = useRef<HTMLDivElement>(null);
+	useRailFocus(showPanelColumn, paneRef, panelRef);
 	useLayoutEffect(() => {
 		const main = rootElRef.current?.closest("main");
 		if (!main) return;
@@ -943,7 +954,10 @@ export function ThreadScreen({
 		if (!arrival.current || morph !== "idle") return;
 		arrival.current = false;
 		if (!window.matchMedia?.("(pointer: fine)").matches) return;
-		dockRef.current?.querySelector("textarea")?.focus({ preventScroll: true });
+		const el = dockRef.current?.querySelector("textarea");
+		if (!el || document.activeElement === el) return;
+		el.focus({ preventScroll: true });
+		el.setSelectionRange(el.value.length, el.value.length);
 	}, [morph, dockRef]);
 
 	// 退出原位 Rewind 后，在精细指针设备上把焦点还给输入区（方便直接编辑回退回来的草稿或继续输入）
@@ -1066,7 +1080,7 @@ export function ThreadScreen({
 				data-testid="transcript-pane"
 				data-pane={dual ? "primary" : undefined}
 				inert={away}
-				className={`flex h-full min-w-0 ${dual ? "" : "flex-1"} ${hidden || panelFull ? "absolute inset-0" : "relative"} ${away ? "pointer-events-none opacity-0" : ""}`}
+				className={`flex h-full min-w-0 ${dual ? "" : "flex-1"} ${hidden || panelFull ? "absolute inset-0" : "relative"} ${away ? "pointer-events-none opacity-0" : returning}`}
 				style={dual ? { width: segments.left, flex: "none" } : undefined}
 				{...fileDrop.bind}
 			>
@@ -1405,6 +1419,7 @@ export function ThreadScreen({
 										space={space}
 										dropHandledByParent
 										mainline={mainline}
+										onSent={() => latestRef.current?.()}
 										line={line}
 										folded={folded}
 										status={mainline ? undefined : statusShown}
@@ -1443,6 +1458,7 @@ export function ThreadScreen({
 			{expanded && !coordinator && (
 				<PanelColumn
 					threadId={threadId}
+					ref={panelRef}
 					open={showPanelColumn}
 					full={panelFull}
 				/>

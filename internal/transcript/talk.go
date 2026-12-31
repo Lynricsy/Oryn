@@ -90,6 +90,79 @@ func TalkOf(e Entry) (t Talk, ok bool) {
 	return t, true
 }
 
+// 注入块可能出现在自动消息的来源头之前，不能据此把自动消息认成主人发言。
+var injectedBlocks = func() *regexp.Regexp {
+	names := []string{"system-reminder", "system-notice", "system-interrupt", "advisory", "task-result", "skill", "system"}
+	alts := make([]string, len(names))
+	for i, n := range names {
+		alts[i] = `<` + n + `(?:\s[^>]*)?>.*?</` + n + `\s*>`
+	}
+	return regexp.MustCompile(`(?s)` + strings.Join(alts, "|"))
+}()
+
+// WithoutInjections 去掉系统提醒、子任务结果和技能正文等注入块。
+func WithoutInjections(text string) string {
+	if !strings.Contains(text, "<") {
+		return text
+	}
+	return injectedBlocks.ReplaceAllString(text, "")
+}
+
+// IsAutomatedPrompt 在还含注入块的消息或技能参数上识别自动来源。
+func IsAutomatedPrompt(text string) bool {
+	return IsAutomatedUserText(WithoutInjections(text))
+}
+
+// ContainsOwnerQuote 要求原话连续出现在非自动消息里，不跨注入块拼接。
+func ContainsOwnerQuote(text, quote string) bool {
+	if !strings.Contains(text, quote) || IsAutomatedPrompt(text) {
+		return false
+	}
+	if !strings.Contains(text, "<") {
+		return true
+	}
+	start := 0
+	for _, span := range injectedBlocks.FindAllStringIndex(text, -1) {
+		if strings.Contains(text[start:span[0]], quote) {
+			return true
+		}
+		start = span[1]
+	}
+	return strings.Contains(text[start:], quote)
+}
+
+// 控制面生成消息和记忆核对共用完整头行；只凭标签会误删主人写的示例。
+const (
+	AttachmentBlockHead = "<oryn-attachments>\nThe user attached these files. They are stored outside the repository; " +
+		"read them when relevant and do not copy them into the repository unless asked.\n"
+	DraftEditsBlockHead = draftEditsHead + " The text below is the current version of each; build on it rather than on your original wording.\n"
+)
+
+// OwnerMessageText 只剪掉普通消息末尾由控制面追加的块。先去附件再去改稿；同名示例不跨闭标签匹配。
+func OwnerMessageText(text string) string {
+	text = cutGeneratedTail(text, AttachmentBlockHead, "</oryn-attachments>")
+	return cutGeneratedTail(text, DraftEditsBlockHead, draftEditsClose)
+}
+
+func cutGeneratedTail(text, head, close string) string {
+	body, ok := strings.CutSuffix(strings.TrimRight(text, " \t\r\n"), "\n"+close)
+	if !ok {
+		return text
+	}
+	// 改稿正文中的闭标签已经转义，开标签却可能原样出现。
+	start := 0
+	if i := strings.LastIndex(body, close); i >= 0 {
+		start = i + len(close)
+	}
+	if start == 0 && strings.HasPrefix(body, head) {
+		return ""
+	}
+	if i := strings.Index(body[start:], "\n\n"+head); i >= 0 {
+		return text[:start+i]
+	}
+	return text
+}
+
 // withoutTails 去掉控制面追加在主人消息末尾、给 agent 读的附件块与改稿块。
 func withoutTails(text string) string {
 	if m := attachmentBlockRE.FindStringIndex(text); m != nil {

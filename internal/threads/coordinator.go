@@ -122,7 +122,7 @@ type AgentProfile struct {
 	// 凭据）；只给全局助手，Space 协调者两者都没有（D10）。
 	Web      bool
 	MCPToken string
-	// Variant 非空时 agent.start 带 variant（M26：research_web / research_private / main_restricted，与 Web 互斥）；
+	// Variant 非空时 agent.start 带 variant（space_web / research_web / research_private / main_restricted，与 Web 互斥）；
 	// MCPToken 在 Variant 为 research_private 时同样生效。
 	Variant string
 	// Skills 是全局助手对话加载的技能白名单（M44：agent.start 的 skills，按对话所属的 Bot 算出；只在 Web 时下发）；
@@ -166,6 +166,27 @@ type Coordinator interface {
 
 // SetCoordinator 设置协调服务；须在服务对外可用之前调用。
 func (s *Service) SetCoordinator(c Coordinator) { s.coord = c }
+
+// 只把本机协调宿主的系统提示送进对话。普通 orb 的安装日志可能有密钥，不转发。
+func (s *Service) onCoordPrepareLog(ctx context.Context, orbID string, raw json.RawMessage) {
+	var log apigen.LinkCtlSetupLogParams
+	if json.Unmarshal(raw, &log) != nil || log.Phase != apigen.OmpHome || log.Stream != apigen.LinkCtlSetupLogParamsStreamSystem || log.Data == "" {
+		return
+	}
+	o, err := s.st.Reader().GetOrb(ctx, orbID)
+	if err != nil || !o.Coordinator {
+		return
+	}
+	rows, err := s.st.Reader().ListThreadsByOrb(ctx, &orbID)
+	if err != nil {
+		return
+	}
+	for _, th := range rows {
+		if (th.Kind == KindAssistant || th.Kind == KindSpace) && th.ArchivedAt == nil && th.Hidden == 0 {
+			s.notice(log.Data, th.ID)
+		}
+	}
+}
 
 // CoordinatorParams 是新建协调对话的参数。Model 为 "provider/id"（空 = omp 配置的默认模型）。
 // Extra 非空时在插入线程的同一事务里执行（Space 用它写 spaces 行：agent 启动时读系统提示词必须已能读到 Space）。
@@ -427,10 +448,7 @@ func (s *Service) ClaimSpare(ctx context.Context, id string, p CoordinatorParams
 	}
 	s.notifyHomeDraft(mark)
 	if len(p.Files) > 0 {
-		// agent 已在跑：消息送达前把刚绑定的文件同步进协调宿主（失败不阻止消息：agent 下次启动前还会同步）
-		if err := s.lib.SyncHost(ctx, orbID); err != nil {
-			slog.Warn("threads: 同步文件库到协调宿主失败", "thread", id, "orb", orbID, "err", err)
-		}
+		s.waitForLibrary(ctx, id, orbID, attachmentSyncWait)
 	}
 	raw := make([]json.RawMessage, len(frames))
 	for i, f := range frames {
@@ -438,7 +456,10 @@ func (s *Service) ClaimSpare(ctx context.Context, id string, p CoordinatorParams
 	}
 	t.mu.Lock()
 	t.hidden = false
-	s.queueStartupLocked(t, raw)
+	if err := s.queueStartupLocked(t, raw); err != nil {
+		t.mu.Unlock()
+		return apigen.Thread{}, err
+	}
 	s.recompute(ctx, t)
 	s.publish(ctx, id)
 	needWake := len(raw) > 0 && !t.agentReady()
@@ -737,7 +758,8 @@ func (s *Service) stopStartRetryLocked(t *thread) {
 // startIdleLocked 报告 agent 没能起来、主人停止了，之后也没有再发消息：不再自动启动它（首批的模型、标题等命令留到下一条消息）。
 // 调用方持有 t.mu。
 func (t *thread) startIdleLocked() bool {
-	return t.startStopped && t.agentStatus == apigen.AgentStatusExited && !queuedMessage(t.queue) && !slices.ContainsFunc(t.msgOrder, func(sl *msgSlot) bool {
+	stopped := t.agentStatus == apigen.AgentStatusExited || t.agentStatus == apigen.AgentStatusNone && t.firstReturned && t.archivedAt != nil
+	return t.startStopped && stopped && !queuedMessage(t.queue) && !slices.ContainsFunc(t.msgOrder, func(sl *msgSlot) bool {
 		return sl.p != nil && !t.takenBackLocked(sl.p)
 	})
 }
@@ -945,6 +967,18 @@ func (s *Service) ensureCoordOrb(ctx context.Context, t *thread) error {
 	s.recompute(ctx, t)
 	s.publish(ctx, t.id)
 	return nil
+}
+
+// HasPendingKept 报告还有没有由发送队列负责到底的自动消息。主线的这类投递只能由完整 agent 接手；
+// 已写出但还没读到的也算，进程退出时它们可能重新排队。
+func (s *Service) HasPendingKept(ctx context.Context, threadID string) bool {
+	t, err := s.get(ctx, threadID)
+	if err != nil {
+		return true // 读不到队列时先不切换
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return slices.ContainsFunc(t.sends, (*outSend).kept)
 }
 
 // hasQueued 报告线程是否有排队（尚未下发）的命令或消息。

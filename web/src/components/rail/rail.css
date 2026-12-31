@@ -1,5 +1,8 @@
 /* Bot 对话和群聊共用的右侧栏。颜色只用 tokens.css 的变量；不铺底色、不加毛玻璃，由外面的纸面负责。 */
 .rail {
+	/* 栏里的开关打开时用主题色，与设置页一致 */
+	--switch-on: var(--brand);
+	--switch-on-fg: var(--brand-fg);
 	--rail-ledge: color-mix(in oklab, var(--text) 16%, var(--panel));
 	--rail-ledge-edge: color-mix(in oklab, var(--text) 26%, var(--panel));
 	--rail-frame: oklch(1 0 0);
@@ -25,13 +28,16 @@
 	z-index: 6;
 	display: flex;
 	align-items: center;
-	height: 44px;
+	height: 48px;
 	padding: 0 8px 0 14px;
 	gap: 2px;
 	pointer-events: none;
 }
 .rail-top > :is(button, a, div) {
 	pointer-events: auto;
+}
+.rail[data-compact] {
+	animation: rail-layer-in 0.24s cubic-bezier(0.22, 0.9, 0.3, 1);
 }
 .rail[data-compact] .rail-top {
 	padding-left: 6px;
@@ -114,7 +120,7 @@ button.rail-line:hover {
 }
 .rail-head-bar {
 	position: absolute;
-	inset: 0 88px auto 8px;
+	inset: 2px 88px auto 8px;
 	height: 44px;
 	border-radius: 12px;
 }
@@ -196,6 +202,21 @@ button.rail-line:hover {
 	background: var(--brand);
 }
 
+.rail-tabs-count {
+	display: grid;
+	min-width: 18px;
+	height: 18px;
+	place-items: center;
+	padding: 0 5px;
+	border-radius: 9px;
+	corner-shape: round;
+	background: var(--brand);
+	color: var(--brand-fg);
+	font-size: 11px;
+	font-weight: 600;
+	font-variant-numeric: tabular-nums;
+}
+
 /* 分页与点开的一层 */
 .rail-panes {
 	padding: 4px 4px 24px;
@@ -203,7 +224,7 @@ button.rail-line:hover {
 .rail-panes :is(button, input, textarea, a) {
 	scroll-margin-top: 108px;
 }
-.rail-pane > * {
+.rail-pane[data-swap] > * {
 	animation: rail-pane-in 0.3s cubic-bezier(0.22, 0.9, 0.3, 1) backwards;
 }
 @keyframes rail-pane-in {
@@ -212,7 +233,8 @@ button.rail-line:hover {
 		opacity: 0;
 	}
 }
-.rail:has(> .rail-layer) > :not(.rail-layer) {
+:is(.rail, [data-rail-cover]):has(> .rail-layer) > :not(.rail-layer),
+.rail-layer:has(~ .rail-layer) {
 	visibility: hidden;
 }
 .rail-layer {
@@ -226,19 +248,42 @@ button.rail-line:hover {
 @keyframes rail-layer-in {
 	from {
 		transform: translateX(24px);
+		opacity: 0.4;
+	}
+}
+/* 返回时下面那页（手机上是对话）从另一侧回来：和点开的方向相反 */
+.rail-under[data-back],
+.rail-return {
+	animation: rail-under-in 0.22s cubic-bezier(0.22, 0.9, 0.3, 1);
+}
+@keyframes rail-under-in {
+	from {
+		transform: translateX(-16px);
+		opacity: 0.4;
+	}
+}
+/* 手机上铺满一页的侧栏露出来时 */
+.rail-page-in {
+	animation: rail-layer-in 0.24s cubic-bezier(0.22, 0.9, 0.3, 1);
+}
+/* 换页签时新的一页淡进来。只动透明度：里面有终端、内嵌页和固定定位的层 */
+.rail-tab-in {
+	animation: rail-tab-in 0.16s ease-out;
+}
+@keyframes rail-tab-in {
+	from {
 		opacity: 0;
 	}
 }
 .rail-layer-top {
 	display: flex;
 	align-items: center;
-	height: 44px;
+	height: 48px;
 	flex: none;
 	gap: 2px;
 	padding: 0 8px;
 }
 .rail-layer-top[data-big] {
-	height: 48px;
 	gap: 6px;
 	padding: 0 12px;
 	border-bottom: 1px solid var(--border);
@@ -691,10 +736,20 @@ button.rail-one:hover {
 	text-align: center;
 	font-variant-numeric: tabular-nums;
 }
+/* 32px 的按钮上角标小一号、往外让，不压住图标 */
+.rail-toggle-sm > .rail-count {
+	top: -3px;
+	right: -4px;
+	min-width: 15px;
+	height: 15px;
+	font-size: 10px;
+	line-height: 15px;
+	box-shadow: 0 0 0 2px var(--panel);
+}
 
 /* 从事项行跳到等你的那张卡：让出收成一条的页头和分页 */
 .rail-scroll [data-attention-card] {
-	scroll-margin-top: 116px;
+	scroll-margin-top: 120px;
 }
 
 /* 名字旁边的小圆钮：换头像、改名。收成一条时让位 */
@@ -735,4 +790,35 @@ button.rail-one:hover {
 /* 收成一条后，台面上的头像和小圆钮看不见了，也不该再用键盘停到 */
 .rail-head[data-at="bar"] :is(.rail-cast, .rail-stage-side, .rail-edit) {
 	visibility: hidden;
+}
+
+/* 减少动态效果：点开、返回、整页出现都只淡入，不移动 */
+:root[data-motion="reduce"]
+	:is(
+		.rail-layer,
+		.rail-page-in,
+		.rail-return,
+		.rail[data-compact],
+		.rail-under[data-back]
+	) {
+	animation: rail-tab-in 0.12s ease-out;
+}
+
+/* 信息栏：做完的待办停一下再收走 */
+.info-todo[data-leaving] {
+	overflow: hidden;
+	animation: info-todo-leave 0.2s ease-in 0.7s forwards;
+}
+@keyframes info-todo-leave {
+	from {
+		max-height: 72px;
+	}
+	to {
+		max-height: 0;
+		padding-block: 0;
+		opacity: 0;
+	}
+}
+:root[data-motion="reduce"] .info-todo[data-leaving] {
+	animation: none;
 }

@@ -1312,10 +1312,8 @@ func (r *Runtime) designRunChromium(ctx context.Context, bin, tmp string, w, h i
 	stdout := &designCappedBuffer{limit: designDOMLimit}
 	stderr := &tailBuffer{}
 	cmd.Stdout, cmd.Stderr = stdout, stderr
-	procgroup.Set(cmd)
-	cmd.Cancel = func() error { return procgroup.Kill(cmd.Process.Pid) }
 	cmd.WaitDelay = 2 * time.Second
-	if err := cmd.Run(); err != nil {
+	if err := procgroup.RunKeepDescendants(cmd); err != nil {
 		if ctx.Err() != nil {
 			return nil, fmt.Errorf("chromium 没有在时限内完成（%v）", ctx.Err())
 		}
@@ -1436,10 +1434,8 @@ func (r *Runtime) designExec(ctx context.Context, dir string, extra map[string]s
 	tail := &tailBuffer{} // 只留 stderr 末尾 4 KiB
 	cmd.Stdout = sockLogWriter{out: out, stream: orbsock.StreamStdout}
 	cmd.Stderr = io.MultiWriter(tail, sockLogWriter{out: out, stream: orbsock.StreamStderr})
-	procgroup.Set(cmd)
-	cmd.Cancel = func() error { return procgroup.Kill(cmd.Process.Pid) }
 	cmd.WaitDelay = 2 * time.Second
-	err := cmd.Run()
+	err := procgroup.RunKeepDescendants(cmd)
 	if err != nil && ctx.Err() != nil {
 		err = fmt.Errorf("%w (%v)", err, ctx.Err())
 	}

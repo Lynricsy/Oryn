@@ -1930,6 +1930,17 @@ type RecoveryCode struct {
 	CreatedAt int64  `json:"createdAt"`
 }
 
+type RelayQuota struct {
+	Provider string `json:"provider"`
+	BaseUrl  string `json:"baseUrl"`
+	Mode     string `json:"mode"`
+	Url      string `json:"url"`
+	Bindings string `json:"bindings"`
+	Probed   string `json:"probed"`
+	TriedAt  int64  `json:"triedAt"`
+	Reading  string `json:"reading"`
+}
+
 type RepoCommitThread struct {
 	ProjectID string  `json:"projectId"`
 	Sha       string  `json:"sha"`
@@ -2808,6 +2819,7 @@ type UsageRecord struct {
 	Ukey             *string `json:"ukey"`
 	ProjectID        *string `json:"projectId"`
 	SpaceID          *string `json:"spaceId"`
+	UnknownCostError bool    `json:"unknownCostError"`
 }
 
 type WebSession struct {

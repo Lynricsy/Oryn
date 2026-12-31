@@ -3,6 +3,7 @@ package api
 import (
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/Lynricsy/Oryn/internal/agentcfg"
 	"github.com/Lynricsy/Oryn/internal/apigen"
@@ -55,6 +56,9 @@ func (s *Server) providerStatus(w http.ResponseWriter, r *http.Request, refresh 
 			p := &list.Providers[i]
 			_, p.Shadowed = configured[p.Provider]
 		}
+	}
+	if err == nil && s.Quota != nil {
+		s.Quota.Catalog(r.Context()).MarkLogins(&list, time.Now())
 	}
 	writeProviderResult(w, list, err)
 }

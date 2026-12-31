@@ -117,6 +117,9 @@ func (s *Service) repoReadAt(prj db.Project, row *db.ProjectRepo) (int64, bool, 
 	if row == nil || row.SyncedAt == nil || !exists(s.dir(prj.ID)) {
 		return 0, false, nil
 	}
+	if mirrorIDMismatch(prj, row) {
+		return 0, false, nil
+	}
 	return *row.SyncedAt, true, nil
 }
 

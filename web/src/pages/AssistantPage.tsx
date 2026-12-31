@@ -48,7 +48,8 @@ import { useComputerView } from "../components/assistant/computer-view";
 import { useConversationActions } from "../components/assistant/conversation-actions";
 import { NotFoundPage } from "../components/layout/NotFoundPage";
 import { PageHeader } from "../components/layout/PageHeader";
-import { RailToggle } from "../components/rail/RailToggle";
+import { RailToggle, TOGGLE_FLAT } from "../components/rail/RailToggle";
+import { useReturnMotion } from "../components/rail/rail-motion";
 import { useRailFocus } from "../components/rail/use-rail-focus";
 import { CoordinatorHeader } from "../components/thread/CoordinatorHeader";
 import { COMPACT_HEADER_VEIL } from "../components/thread/ThreadHeader";
@@ -257,14 +258,13 @@ function AssistantHeader({
 						)}
 					/>
 					{side && !(side.open && wide) && (
-						<div className="glass ml-1 flex h-10 items-center rounded-full px-0.5">
-							<RailToggle
-								open={side.open}
-								waiting={side.waiting}
-								onToggle={() => side.toggle()}
-								className="relative inline-grid h-9 w-11 place-items-center rounded-full text-fg transition-colors duration-150 hover:bg-hover"
-							/>
-						</div>
+						<RailToggle
+							open={side.open}
+							waiting={side.waiting}
+							onToggle={() => side.toggle()}
+							className={TOGGLE_FLAT}
+							size={16}
+						/>
 					)}
 					{/* 对话框经 portal 渲染到 body，放在动作槽里只为就近持有状态 */}
 					{actions.dialogs}
@@ -412,6 +412,7 @@ function RailLayout({
 	// 双段：左段聊天，右段隔着铰链常驻右侧栏；expanded：右侧栏是右列，收起时聊天成为最右侧纸面；窄屏：右侧栏是盖住聊天的一页
 	const tabbed = !segments && bp !== "expanded";
 	const away = tabbed && tab === "side";
+	const returning = useReturnMotion(away, tabbed, threadId);
 	const sideShown = segments !== null || (tabbed ? away : sideOpen);
 	useRailFocus(sideShown, chatRef, sideRef);
 	// 能拖宽的右列（expanded 单段）
@@ -446,7 +447,7 @@ function RailLayout({
 					ref={chatRef}
 					data-testid={tabbed ? "assistant-chat" : undefined}
 					inert={away || cover}
-					className={`flex h-full min-w-0 ${segments ? "" : "flex-1"} ${away ? "pointer-events-none absolute inset-0 opacity-0" : cover ? "invisible relative" : "relative"}`}
+					className={`flex h-full min-w-0 ${segments ? "" : "flex-1"} ${away ? "pointer-events-none absolute inset-0 opacity-0" : cover ? "invisible relative" : `relative ${returning}`}`}
 					style={segments ? { width: segments.left, flex: "none" } : undefined}
 				>
 					<NativeHeaderContext.Provider value={!away}>

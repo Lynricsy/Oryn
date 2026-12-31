@@ -1,6 +1,6 @@
 /**
  * 输入坞的会话读数：模型与思考级别（ModelChip，在工具行）；页脚行左侧是上下文状态（ContextReadout：提示缓存 PromptCacheReadout、
- * 上下文圆环 ContextRing、发送前压缩 PendingCompactionReadout），右侧是会话累计成本与速度档位、输出速度（SessionReadout）。
+ * 上下文圆环 ContextRing、发送前压缩 PendingCompactionReadout），右侧是额度（QuotaReadout）、会话累计成本与速度档位、输出速度（SessionReadout）。
  * 原线程底部状态栏的内容拆到这里。
  */
 import { memo, type ReactNode } from "react";
@@ -8,6 +8,7 @@ import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import { useShallow } from "zustand/react/shallow";
 import { useThreadUsage } from "../../api/queries";
+import { compactionHint } from "../../lib/compaction-boundaries";
 import { formatCost, formatCount } from "../../lib/format";
 import { modelBrand, shortModelName } from "../../lib/model-brand";
 import {
@@ -30,6 +31,7 @@ import {
 	usePendingCompactionSync,
 } from "./PendingCompaction";
 import { PromptCacheReadout, usePromptCache } from "./PromptCacheReadout";
+import { QuotaReadout } from "./QuotaReadout";
 import { useThinkingBurst } from "./ThinkingAura";
 import { ThreadModelPicker } from "./ThreadModelPicker";
 
@@ -235,14 +237,17 @@ const ContextRing = memo(function ContextRing({
 }): ReactNode {
 	const { t } = useTranslation();
 	const ctx = useThread(threadId, (s) => s.state?.contextUsage);
+	const bounds = useThread(threadId, (s) => s.state?.compactionBoundaries);
 	if (!ctx) return null;
+	const hint = compactionHint(t, bounds);
 	const pct = Math.round(ctx.percent);
 	const label = t("status.context", { pct });
 	return (
 		<button
 			type="button"
 			aria-label={label}
-			title={`${formatCount(ctx.tokens)} / ${formatCount(ctx.contextWindow)}`}
+			aria-description={hint || undefined}
+			title={`${formatCount(ctx.tokens)} / ${formatCount(ctx.contextWindow)}${hint ? ` · ${hint}` : ""}`}
 			className="-mx-1 inline-flex h-5 shrink-0 items-center gap-1 rounded-sm px-1 tabular-nums transition-colors duration-150 hover:bg-hover hover:text-fg"
 			onClick={() =>
 				uiStore
@@ -284,9 +289,11 @@ const SpeedControl = memo(function SpeedControl({
 	const current = speed.current;
 	if (tiers.length === 1) {
 		return rate ? (
-			<Stat icon={SPEED_ICON.standard} label={t("stat.speed")}>
-				{rate}
-			</Stat>
+			<span data-yield="rate" className="contents">
+				<Stat icon={SPEED_ICON.standard} label={t("stat.speed")}>
+					{rate}
+				</Stat>
+			</span>
 		) : null;
 	}
 	const name = t("speed.label", { tier: t(`speed.${current}`) });
@@ -325,7 +332,7 @@ const SpeedControl = memo(function SpeedControl({
 					{...p}
 				>
 					<Icon name={SPEED_ICON[current]} size={12} />
-					{rate}
+					<span data-yield="rate">{rate}</span>
 				</button>
 			)}
 		/>
@@ -353,7 +360,7 @@ export const ContextReadout = memo(function ContextReadout({
 });
 
 /**
- * 页脚右侧读数：会话累计成本、速度档位与最近的输出速度。
+ * 页脚右侧读数：额度、会话累计成本、速度档位与最近的输出速度。
  * 成本取统计接口的 `costUsd`（已含子 agent，与统计页同一口径；接口不可用时退回转录累计），点它进统计页并按本线程筛选。
  */
 export const SessionReadout = memo(function SessionReadout({
@@ -365,8 +372,10 @@ export const SessionReadout = memo(function SessionReadout({
 	const { cost, tps } = useSessionCost(threadId);
 	return (
 		<span className="inline-flex shrink-0 items-center gap-3 font-medium text-muted">
+			<QuotaReadout threadId={threadId} />
 			{/* 成本不配图标：formatCost 自带 $，本身就是读数的记号，再加货币图标会读成「$ $0.24」 */}
 			<Link
+				data-yield="cost"
 				to={`/stats/usage?thread=${encodeURIComponent(threadId)}&range=all`}
 				title={t("thread.costUsage")}
 				className="tabular-nums underline-offset-2 hover:underline"

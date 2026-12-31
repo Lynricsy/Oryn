@@ -160,21 +160,6 @@ final class HeaderOverlay {
     host.onHit = onHit
   }
 
-  /// 屏幕中心与各件控件中心的触摸是否归原生层（与 hitTest 同一条规则；没有的件为 false）。
-  func probe() -> HeaderProbeOut {
-    func mid(_ r: CGRect) -> CGPoint { CGPoint(x: r.midX, y: r.midY) }
-    guard let spec = model.spec else {
-      return HeaderProbeOut(center: false, lead: false, title: false, trail: false)
-    }
-    return HeaderProbeOut(
-      center: host.captures(mid(host.bounds)),
-      lead: spec.lead.map { host.captures(mid($0.frame.rect.offsetBy(dx: host.dx, dy: 0))) } ?? false,
-      title: spec.title.map { host.captures(mid($0.frame.rect.offsetBy(dx: host.dx, dy: 0))) }
-        ?? false,
-      trail: spec.trail.map { host.captures(mid($0.frame.rect.offsetBy(dx: host.dx, dy: 0))) }
-        ?? false)
-  }
-
   private func setModal(_ modal: Bool) {
     host.modal = modal
     // 菜单开着时读屏只看这一层（网页与底栏都不可达）

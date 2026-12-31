@@ -148,6 +148,8 @@ export interface SubagentLive {
 	parentSubagentId?: string;
 	sessionFile?: string;
 	progress?: JsonRecord;
+	/** 与 progress 同一帧的原始压缩位置，由 subagentProgress 一起解析。 */
+	compactionBoundaries?: unknown;
 	/** 本页收到它最后一帧的时刻（epoch ms）；快照重放出来、时刻未知的缺失（见 `replayedSubagents`）。 */
 	updatedAt?: number;
 	/**
@@ -942,6 +944,9 @@ function upsertSubagent(
 				? (str(payload.status) ?? prev?.status)
 				: (prev?.status ?? "started"),
 		progress: progress ?? prev?.progress,
+		compactionBoundaries: progress
+			? payload.compactionBoundaries
+			: prev?.compactionBoundaries,
 	};
 	return { ...s, subagents: { ...s.subagents, [key]: sub } };
 }
@@ -1903,6 +1908,9 @@ export function effectsOf(frame: OmpFrame): FrameEffect[] {
 		case "session_settled":
 			return ["refresh_state"];
 		case "turn_end":
+		// 压缩改写了历史：不等下一轮，占用马上换成新的
+		case "manual_compaction_end":
+		case "auto_compaction_end":
 			return ["refresh_context"];
 		case "message_end":
 			return isRecord(frame.message) && frame.message.role === "assistant"

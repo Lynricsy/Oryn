@@ -748,6 +748,9 @@ describe("帧覆盖面", () => {
 			effectsOf({ type: "message_end", message: { role: "user" } }),
 		).toEqual([]);
 		expect(effectsOf({ type: "turn_end" })).toEqual(["refresh_context"]);
+		// 压缩之后不等下一轮：占用立刻换成新的
+		for (const type of ["manual_compaction_end", "auto_compaction_end"])
+			expect(effectsOf({ type })).toEqual(["refresh_context"]);
 	});
 
 	it.each([

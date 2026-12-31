@@ -157,10 +157,11 @@ async function putFile(d: Device, path: string, bytes: Buffer | string) {
 	);
 }
 
-/** 切到线程的一个面板：桌面是右栏的标签，手机在右上角「视图」菜单里。 */
+/** 切到线程的一个面板：桌面是右栏的标签，手机从对话右上角的「视图」或面板页头的面板名里选。 */
 async function openTab(d: Device, name: string) {
 	const tab = d.page.getByRole("tab", { name, exact: true });
-	const views = d.button("视图");
+	// 看着面板时对话那份还挂着，只是 inert
+	const views = d.page.locator("[data-testid=thread-view-menu]:not([inert] *)");
 	await tab.or(views).first().waitFor();
 	if (await tab.isVisible()) {
 		await tab.click();
@@ -377,12 +378,17 @@ export const featureScenarios: Scenario[] = [
 			await d.page.locator(".xterm canvas, .xterm-rows").first().waitFor();
 
 			await openTab(d, "信息");
+			await d.page.getByTestId("info-machine-open").click();
 			await d.button("CPU 占用排行").click();
 			await d.page
 				.getByText(/^PID \d+/)
 				.first()
 				.waitFor();
 			await d.page.keyboard.press("Escape");
+			await d.page
+				.getByTestId("machine-layer")
+				.getByRole("button", { name: "返回", exact: true })
+				.click();
 
 			if (d.touch) await openTab(d, "对话");
 			await runCommand(d, "打开文件");

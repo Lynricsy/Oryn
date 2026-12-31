@@ -100,6 +100,11 @@ func TestProjectTodosAPI(t *testing.T) {
 	// ⑤ 清除已完成的只删已完成
 	r = e.do("PATCH", base+"/"+third.ID, c, map[string]bool{"done": true})
 	require.Equal(t, 200, r.status, string(r.body))
+	for _, query := range []string{"?ids=", "?ids=" + first.ID + "&ids=ptd_unknown"} {
+		r = e.do("DELETE", base+query, c, nil)
+		require.Equal(t, 200, r.status, string(r.body))
+		assert.Equal(t, []string{first.ID, second.ID, third.ID}, ids(list()))
+	}
 	r = e.do("DELETE", base, c, nil)
 	require.Equal(t, 200, r.status, string(r.body))
 	r.json(t, &l)
@@ -118,7 +123,7 @@ func TestProjectTodosAPI(t *testing.T) {
 	assert.Equal(t, 404, e.do("GET", base+"/ptd_nope/space-edits", c, nil).status)
 
 	// ⑧ 每次成功的写都通知该项目
-	assert.Len(t, *changed, 9)
+	assert.Len(t, *changed, 11)
 	for _, id := range *changed {
 		assert.Equal(t, "prj_a", id)
 	}

@@ -97,7 +97,7 @@ type Model struct {
 	DefaultEffort string   `json:"defaultEffort,omitempty"`
 	ContextWindow int      `json:"contextWindow"`
 	MaxTokens     int      `json:"maxTokens"`
-	Input         []string `json:"input"` // text / image
+	Input         []string `json:"input"` // text / image / audio / video；后两种只在当前的 agy 能传时才有
 }
 
 // QuotaBucket 是一个额度桶。
@@ -114,6 +114,8 @@ type QuotaBucket struct {
 type QuotaGroup struct {
 	Name    string        `json:"name"`
 	Buckets []QuotaBucket `json:"buckets"`
+	// Models 是这组额度管的模型 id，交给网页前由 quota.MarkAntigravity 填
+	Models []string `json:"models,omitempty"`
 }
 
 // Quota 是额度查询结果（只在内存，缓存 5 分钟）。
@@ -191,7 +193,7 @@ type Service interface {
 	CancelLogin(ctx context.Context, loginID string) error
 	// SignOut 关全部会话，删凭据、会话库与账本。
 	SignOut(ctx context.Context) (Status, error)
-	// RefreshQuota 立即查一次额度。
+	// RefreshQuota 立即查一次额度，并重新查看模型名单与各模型的档位、窗口。
 	RefreshQuota(ctx context.Context) (Status, error)
 }
 

@@ -5,8 +5,10 @@ import (
 	"cmp"
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
@@ -18,6 +20,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/agentcfg"
 	"github.com/Lynricsy/Oryn/internal/agy"
+	"github.com/Lynricsy/Oryn/internal/agy/agyapi"
 	"github.com/Lynricsy/Oryn/internal/agy/host"
 	"github.com/Lynricsy/Oryn/internal/aiconsent"
 	"github.com/Lynricsy/Oryn/internal/api"
@@ -72,10 +75,12 @@ import (
 	"github.com/Lynricsy/Oryn/internal/portal"
 	"github.com/Lynricsy/Oryn/internal/portalhost"
 	"github.com/Lynricsy/Oryn/internal/providerlogin"
+	"github.com/Lynricsy/Oryn/internal/quota"
 	"github.com/Lynricsy/Oryn/internal/realtime"
 	"github.com/Lynricsy/Oryn/internal/recap"
 	"github.com/Lynricsy/Oryn/internal/redact"
 	"github.com/Lynricsy/Oryn/internal/refs"
+	"github.com/Lynricsy/Oryn/internal/relayquota"
 	"github.com/Lynricsy/Oryn/internal/repos"
 	"github.com/Lynricsy/Oryn/internal/research"
 	"github.com/Lynricsy/Oryn/internal/rooms"
@@ -200,6 +205,8 @@ type Server struct {
 	// Antigravity 是 M50 Antigravity 订阅模型网关（agy 进程与凭据只在控制面）。
 	Antigravity    *agy.Service
 	ProviderLogins *providerlogin.Service
+	// RelayQuotas 读 models.yml 里反代的订阅额度。
+	RelayQuotas *relayquota.Service
 	// SSH 是 M18 的 SSH 主机目录与控制面 SSH 网关。
 	SSH *sshgw.Service
 	// Repos 是 M24 的项目仓库裸镜像（克隆、拉取与仓库浏览）。
@@ -372,6 +379,14 @@ func (s *Server) init(ctx context.Context) error {
 		s.ProviderLogins.Restore()
 	}
 	s.Orbs.SetBuiltinBilling(s.builtinBilling)
+	s.RelayQuotas = relayquota.New(relayquota.Config{Store: s.Store, Vault: s.Vault, Models: s.modelsFile})
+	s.closers = append(s.closers, s.RelayQuotas.Close)
+	s.Orbs.SetQuotaObserver(s.RelayQuotas.Observe)
+	s.Orbs.OnOmpApplied(func(rep orbs.ApplyReport) {
+		if rep.ProjectID == "" && slices.Contains(rep.Changed, agentcfg.ModelsFile) {
+			s.RelayQuotas.Reconcile(context.Background())
+		}
+	})
 	// 线程服务须在 orb 服务接受 link / 发出事件之前构造：它在构造时注册 entries.* / agent.* 处理器
 	s.Threads = threads.New(threads.Config{
 		DataDir: cfg.DataDir, WakeOnFocus: live.Idle.WakeOnFocus, PortalURLTemplate: threadPortalTemplate, Memory: lazyMemory{s},
@@ -382,6 +397,9 @@ func (s *Server) init(ctx context.Context) error {
 			}
 		},
 		ThreadRetired: func(threadID string, deleted bool) {
+			if deleted && s.Host != nil {
+				s.Host.ConversationDeleted(threadID)
+			}
 			if s.Sandboxes != nil {
 				s.Sandboxes.ThreadRetired(threadID, deleted)
 			}
@@ -394,17 +412,16 @@ func (s *Server) init(ctx context.Context) error {
 				s.Schedules.ScopeChanged(ctx)
 			}
 		},
-		ProjectTodosChanged: func(id string) {
-			if s.Hub != nil {
-				s.Hub.ProjectTodosChanged(id)
-			}
-		},
-		Swap: threads.SwapConfig{RetainOld: cfg.Swap.RetainOld.D(), QuiesceTimeout: cfg.Swap.QuiesceTimeout.D(), ProbeTimeout: cfg.Swap.ProbeTimeout.D()},
+		ProjectTodosChanged: func(id string) { s.Todos.Notify(id) },
+		Swap:                threads.SwapConfig{RetainOld: cfg.Swap.RetainOld.D(), QuiesceTimeout: cfg.Swap.QuiesceTimeout.D(), ProbeTimeout: cfg.Swap.ProbeTimeout.D()},
 	}, s.Store, orbsAdapter{s.Orbs})
 	// 项目待办：s.Hub 在后面才构造，回调晚绑定
 	s.Todos = todos.New(todos.Config{Changed: func(id string) {
 		if s.Hub != nil {
 			s.Hub.ProjectTodosChanged(id)
+		}
+		if s.Coord != nil {
+			s.Coord.ProjectTodosChanged(id)
 		}
 	}}, s.Store)
 	// M53 项目关联：同样晚绑定 s.Hub；关联两端的项目各推一条
@@ -934,7 +951,11 @@ func (s *Server) init(ctx context.Context) error {
 	})
 	s.Artifacts.SetActivityVisitors(frames.ArtifactVisitors)
 	// M17：主人记忆。写入与工具输出先用分享的密钥扫描规则与密钥库值脱敏
-	s.OwnerMemory = ownermem.New(ownermem.Config{Q: s.Store.Q, Box: box, Memory: s.Memory, Redact: s.Share.RedactText})
+	s.OwnerMemory = ownermem.New(ownermem.Config{Store: s.Store, Box: box, Memory: s.Memory, Redact: s.Share.RedactText})
+	// 在宿主恢复和 orb 接受连接前，趁转录还没重发、条目还没换序号，先补旧版遗忘界限。
+	if err := s.OwnerMemory.BackfillForgottenIDs(ctx); err != nil {
+		slog.Warn("补齐助手记忆遗忘界限失败，写入循环将重试", "err", err)
+	}
 	s.Coord.SetOwnerMemory(s.OwnerMemory, s.Memory)
 	// M40：助手宿主工具意图日志的参数摘要同样先脱敏
 	s.Coord.SetRedact(s.Share.RedactText)
@@ -967,7 +988,7 @@ func (s *Server) init(ctx context.Context) error {
 	go s.Artifacts.RecoverFollow(runCtx)
 	go s.LibrarySync.Run(runCtx)
 	go s.Notify.Run(runCtx)
-	go s.Share.Run(runCtx)
+	s.startShare(runCtx)
 	go s.Host.Run(runCtx)
 	go s.Schedules.Run(runCtx)
 	go s.Coord.Run(runCtx)
@@ -1147,6 +1168,8 @@ func (s *Server) init(ctx context.Context) error {
 	s.API.MCPOAuth = &api.MCPOAuthDeps{Service: s.MCPAuth}
 	s.API.Antigravity = &api.AntigravityDeps{Service: s.Antigravity, Active: s.Antigravity.Active}
 	s.API.ProviderLogins = s.ProviderLogins
+	s.API.RelayQuotas = s.RelayQuotas
+	s.API.Quota = quota.New(s.quotaSources())
 	s.API.Payments = &api.PaymentsDeps{Service: pay}
 	s.API.OnePassword = &api.OnePasswordDeps{Service: s.OnePassword}
 	s.API.Artifacts = &api.ArtifactsDeps{Service: s.Artifacts, Host: frames, Render: renderer}
@@ -1182,12 +1205,38 @@ func (s *Server) AnnounceSetup(ctx context.Context) error {
 	return nil
 }
 
+// startShare 在启动时就登记等待，初始化中途失败也能在关库前收尾。
+// runCtx 由原有退出路径取消；除最后一次写入的 2 秒，另留 1 秒退出在途检查。
+func (s *Server) startShare(runCtx context.Context) {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		s.Share.Run(runCtx)
+	}()
+	s.closers = append(s.closers, func() {
+		select {
+		case <-done:
+		case <-time.After(3 * time.Second):
+			slog.Warn("分享：等待退出超时，最后的访问次数可能未写入")
+		}
+	})
+}
+
 // Close 按逆序释放资源。
 func (s *Server) Close() {
 	for i := len(s.closers) - 1; i >= 0; i-- {
 		s.closers[i]()
 	}
 	s.closers = nil
+}
+
+// modelsFile 读全局的 models.yml；还没有时为空。
+func (s *Server) modelsFile() ([]byte, error) {
+	b, _, err := s.Home.Get(agentcfg.ModelsFile)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	return b, err
 }
 
 // builtinBilling 是内置网关 key 此刻的计费方式。
@@ -1218,6 +1267,36 @@ func (s *Server) providerHandler(key string) http.Handler {
 		return nil
 	}
 	return s.ProviderLogins.Handler(key)
+}
+
+// quotaSources 接上订阅额度的几个来源；没配置的不接。
+func (s *Server) quotaSources() quota.Config {
+	cfg := quota.Config{Relay: s.RelayQuotas.One}
+	if s.ProviderLogins != nil {
+		cfg.Logins = s.ProviderLogins.Status
+	}
+	if s.Antigravity != nil {
+		cfg.Antigravity = func(ctx context.Context, refresh bool) (agyapi.Status, error) {
+			if refresh {
+				return s.Antigravity.RefreshQuota(ctx)
+			}
+			return s.Antigravity.Status(ctx)
+		}
+	}
+	if c := s.API.Auth.ModelCatalog; c != nil {
+		cfg.Models = func(ctx context.Context) ([]quota.Model, error) {
+			r, err := c.Get(ctx, false)
+			if err != nil {
+				return nil, err
+			}
+			out := make([]quota.Model, len(r.Models))
+			for i, m := range r.Models {
+				out[i] = quota.Model{Provider: m.Provider, ID: m.ID, Chat: m.Kind == "chat"}
+			}
+			return out, nil
+		}
+	}
+	return cfg
 }
 
 // githubModels 把中央模型目录适配为 github.ModelCatalog（github 不导入 modelcat）：取缓存中的目录（不强制刷新）。

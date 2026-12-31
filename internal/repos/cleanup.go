@@ -275,7 +275,7 @@ func (s *Service) loadBranchUse(ctx context.Context, prj db.Project, tips []stri
 		if err := json.Unmarshal([]byte(r.Commits), &at); err != nil {
 			return nil, err
 		}
-		if r.Branch == nil { // 迁移 0202 之前的采样没有分支名：从它的提交认，认不全时没找到不等于没有
+		if r.Branch == nil { // 迁移 0206 之前的采样没有分支名：从它的提交认，认不全时没找到不等于没有
 			at = append(at, deref(r.Boundary))
 			u.cut = u.cut || r.CommitsTruncated != 0
 		}

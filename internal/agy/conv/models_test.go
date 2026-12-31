@@ -42,18 +42,69 @@ func TestRoster(t *testing.T) {
 		}
 		return out
 	}
-	// 裸 id 与 thought_level。
+	// 裸 id：看过的模型照 agy 报的，没看过的照表，不拿看过的那个顶替。
 	assert.Equal(t, map[string][]string{
-		"gemini-4-carbon":     {"low", "medium", "high"},
-		"gemini-3.8-flash":    {"low", "medium", "high"},
+		"gemini-4-carbon":     {"low", "high"},
+		"gemini-4-hydrogen":   {"low", "medium", "high", "xhigh"},
+		"gemini-helium":       {"minimal", "low", "medium", "high", "xhigh"},
+		"gemini-5-xenon":      nil,
 		"gpt-oss-120b-medium": nil,
-	}, ids(Roster([]string{"gemini-4-carbon", "gemini-3.8-flash", "gpt-oss-120b-medium", "gemini-4-argon-disabled"}, []string{"low", "medium", "high"})))
+	}, ids(Roster([]string{"gemini-4-carbon", "gemini-4-hydrogen", "gemini-helium", "gemini-5-xenon", "gpt-oss-120b-medium", "gemini-4-argon-disabled"},
+		map[string]Discovered{
+			"gemini-4-carbon": {Levels: []string{"high", "low", "turbo"}, LevelsKnown: true},
+			// 换过来时沿用的档位列表：id 钉住了档位的模型不收
+			"gpt-oss-120b-medium": {Levels: []string{"low", "medium"}, LevelsKnown: true},
+		})))
 	// 只广播带档位后缀的值：按后缀并成一个模型。
-	got := Roster([]string{"gemini-4-hydrogen-low", "gemini-4-hydrogen-high", "gemini-4-carbon"}, nil)
+	suffixed := []string{"gemini-4-hydrogen-high", "gemini-4-hydrogen-low", "gemini-4-carbon"}
+	assert.Equal(t, []string{"gemini-4-hydrogen-high", "gemini-4-carbon"}, ProbeValues(suffixed), "每个模型只看一个取值")
+	got := Roster(suffixed, map[string]Discovered{"gemini-4-hydrogen-high": {Levels: []string{"medium"}, LevelsKnown: true, Window: 300_000}})
 	require.Len(t, got, 2)
 	assert.Equal(t, "gemini-4-hydrogen", got[0].ID)
-	assert.Equal(t, []string{"low", "high"}, got[0].Efforts)
+	assert.Equal(t, []string{"low", "high"}, got[0].Efforts, "档位以后缀为准，由低到高")
+	assert.Equal(t, 300_000, got[0].ContextWindow)
 	assert.Equal(t, "gemini-4-carbon", got[1].ID)
+}
+
+func TestRosterDefaultsAndWindows(t *testing.T) {
+	t.Parallel()
+	lmhx := []string{"low", "medium", "high", "xhigh"}
+	for name, tc := range map[string]struct {
+		id     string
+		d      Discovered
+		def    string
+		window int
+	}{
+		"没看到":        {"gemini-4-neon", Discovered{}, "high", DeclaredContextWindow},
+		"默认照 agy":    {"gemini-4-neon", Discovered{Levels: lmhx, LevelsKnown: true, Default: "low"}, "low", DeclaredContextWindow},
+		"分不清时照表":     {"gemini-4-neon", Discovered{Levels: lmhx, LevelsKnown: true, Default: "medium", Inherited: true}, "high", DeclaredContextWindow},
+		"表外只能照读数":    {"gemini-5-xenon", Discovered{Levels: lmhx, LevelsKnown: true, Default: "high", Inherited: true}, "high", FallbackContextWindow},
+		"表外的窗口照 agy": {"gemini-5-xenon", Discovered{Window: 300_000}, "", 300_000},
+		"窗口不超过声明上限":  {"gemini-5-xenon", Discovered{Window: 2_000_000}, "", DeclaredContextWindow},
+		"表内窗口只收紧":    {"gpt-oss-120b-medium", Discovered{Window: 512_000}, "", 131_072},
+		"表内窗口可以更小":   {"gemini-4-carbon", Discovered{Window: 256_000}, "medium", 256_000},
+		"明确没有档位":     {"gemini-4-carbon", Discovered{LevelsKnown: true}, "", DeclaredContextWindow},
+		"档位全不认识时照表":  {"gemini-4-carbon", Discovered{Levels: []string{"turbo"}, LevelsKnown: true, Default: "turbo"}, "medium", DeclaredContextWindow},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			got := Roster([]string{tc.id}, map[string]Discovered{tc.id: tc.d})
+			require.Len(t, got, 1)
+			assert.Equal(t, tc.def, got[0].DefaultEffort)
+			assert.Equal(t, tc.window, got[0].ContextWindow)
+		})
+	}
+}
+
+func TestMediaInputs(t *testing.T) {
+	t.Parallel()
+	for id, want := range map[string]bool{
+		"gemini-4-carbon": true, "gemini-helium": true, "gemini-3.8-flash": true, "gemini-4-hydrogen-xhigh": true,
+		"claude-opus-5-5": false, "claude-opus-5-5-high": false, "gpt-oss-120b-medium": false, "gemini-5-xenon": false, "": false,
+	} {
+		assert.Equal(t, want, MediaInputs(id), id)
+	}
+	assert.Equal(t, []string{"text", "image"}, ModelMeta("gemini-helium", nil).Input, "没有握手能力时不声明音视频")
 }
 
 func TestAgyModelValueAndEffort(t *testing.T) {
@@ -88,7 +139,8 @@ func TestContentWire(t *testing.T) {
 	assert.Equal(t, "S", req.Messages[0].Content.Text)
 	u := req.Messages[1].Content
 	assert.True(t, u.IsParts)
-	assert.Equal(t, []Block{TextBlock("a"), {Type: BlockImage, MimeType: "image/png", Data: "AAEC"}, TextBlock("[image: https://x/y.png]")}, u.Blocks())
+	assert.Equal(t, []Block{TextBlock("a"), {Type: BlockImage, MimeType: "image/png", Data: "AAEC"}, TextBlock("[image: https://x/y.png]"),
+		TextBlock("[attachment omitted: invalid embedded data]")}, u.Blocks())
 	assert.Equal(t, "a", u.PlainText())
 	assert.Empty(t, req.Messages[2].Content.Blocks())
 	mode, _ := ParseToolChoice(req.ToolChoice)

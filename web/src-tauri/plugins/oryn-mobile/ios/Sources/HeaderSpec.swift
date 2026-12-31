@@ -170,11 +170,3 @@ struct HeaderMenuArgs: Decodable {
   let open: String?
   let page: String?
 }
-
-/// `headerProbe` 的返回（调试）。
-struct HeaderProbeOut: Encodable {
-  let center: Bool
-  let lead: Bool
-  let title: Bool
-  let trail: Bool
-}

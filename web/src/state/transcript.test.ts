@@ -139,6 +139,55 @@ it("后台 task 调用：job_result 条目里的最后一帧替换派发快照�
 	});
 });
 
+it("后台 eval：转入后台后才保存的音视频从 job_result 恢复，普通 eval 保留转入快照", () => {
+	const result = (id: string, state: string, mediaPaths?: string[]) => ({
+		content: [{ type: "text", text: state }],
+		details: { async: { state, jobId: id, type: "eval" }, mediaPaths },
+	});
+	const message = (toolCallId: string) => ({
+		message: {
+			role: "toolResult",
+			toolCallId,
+			toolName: "eval",
+			...result(toolCallId, "running"),
+		},
+	});
+	const settled = (toolCallId: string, paths?: string[]) => ({
+		customType: "job_result",
+		data: {
+			toolCallId,
+			toolName: "eval",
+			result: result(toolCallId, "completed", paths),
+		},
+	});
+	const { toolResults } = buildTranscriptHistory({
+		entries: chain("s.jsonl", [
+			["message", message("video")],
+			["message", message("windows")],
+			["message", message("remote")],
+			["message", message("plain")],
+			["custom", settled("video", ["/tmp/a.mp4"])],
+			["custom", settled("windows", [String.raw`C:\Temp\clip.mp4`])],
+			["custom", settled("remote", [String.raw`\\server\share\clip.mp4`])],
+			["custom", settled("plain")],
+		]),
+		leafEntryId: undefined,
+		notices: [],
+	});
+	expect(toolResults.get("video")?.details).toMatchObject({
+		mediaPaths: ["/tmp/a.mp4"],
+	});
+	expect(toolResults.get("windows")?.details).toMatchObject({
+		mediaPaths: [String.raw`C:\Temp\clip.mp4`],
+	});
+	expect(toolResults.get("remote")?.content).toEqual([
+		{ type: "text", text: "running" },
+	]);
+	expect(toolResults.get("plain")?.content).toEqual([
+		{ type: "text", text: "running" },
+	]);
+});
+
 describe("主人按了中断", () => {
 	const result = (
 		toolCallId: string,
@@ -191,6 +240,24 @@ describe("主人按了中断", () => {
 		expect(stopped({ content, stopReason: "aborted" })).toEqual([]);
 		expect(stopped({ content, stopReason: "stop" })).toEqual([]);
 	});
+});
+
+it("切到新会话后仍从文件提及所在会话查找视频副本", () => {
+	const mention = entry("old.jsonl", "message", {
+		message: { role: "fileMention", files: [{ path: "clip.mp4" }] },
+	});
+	const { sessionFiles } = buildTranscriptHistory({
+		entries: [
+			mention,
+			entry("new.jsonl", "message", {
+				message: { role: "user", content: "继续" },
+			}),
+		],
+		leafEntryId: undefined,
+		notices: [],
+	});
+	expect(sessionFiles.main).toBe("new.jsonl");
+	expect(sessionFiles.byMention?.get(mention.entryId)).toBe("old.jsonl");
 });
 
 it.each(["主会话先到", "子 agent 先到"])(

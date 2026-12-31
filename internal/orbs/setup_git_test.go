@@ -18,6 +18,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/secrets"
 	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/store/storetest"
 )
 
 // gitVault 是只关心 git 主机与令牌的假密钥库。project 按 <pid>/<host> 存项目令牌；projectErr 非 nil 时读项目令牌失败。
@@ -49,8 +50,7 @@ func (v gitVault) ProjectGitToken(pid, host string) (string, bool, error) {
 // M2：有 https 项目仓库的 orb 只放行该仓库（insteadOf 也只覆盖它）；无项目（或非 https 仓库）任意仓库只读。
 func TestPlanGitEgressPolicy(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(ctx, t.TempDir())
-	require.NoError(t, err)
+	st := storetest.Open(t, ctx, t.TempDir())
 	t.Cleanup(func() { _ = st.Close() })
 	d := &DefaultSetup{Store: st, Vault: gitVault{hosts: []string{"gitlab.com", "github.com"}}}
 	project := func(name, repo string) *string {
@@ -122,8 +122,7 @@ func (s stubGitHub) ReleaseThread(context.Context, string) bool                 
 // github.com 主机的 insteadOf，不需要 PAT；runner 与协调宿主不下发。
 func TestPlanGitHub(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(ctx, t.TempDir())
-	require.NoError(t, err)
+	st := storetest.Open(t, ctx, t.TempDir())
 	t.Cleanup(func() { _ = st.Close() })
 	project := func(repo string, mod func(*db.CreateProjectParams)) *string {
 		id := ids.New("prj")
@@ -229,8 +228,7 @@ func TestPlanGitHub(t *testing.T) {
 // M15 5.4：setup 只按项目的 github_gates 填写门禁；推送、PR 门禁都关闭等于没有门禁。线程限制不进策略（出站代理现查）。
 func TestPlanGitHubGates(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(ctx, t.TempDir())
-	require.NoError(t, err)
+	st := storetest.Open(t, ctx, t.TempDir())
 	t.Cleanup(func() { _ = st.Close() })
 	gh := stubGitHub{ok: true, gs: GitHubSetup{Login: "oryn-bot", APIOrigin: "https://api.github.com", GitOrigin: "https://github.com"}}
 	d := &DefaultSetup{Store: st, GitHub: gh}
@@ -284,8 +282,7 @@ func gateStore(t *testing.T, st *store.Store) (prj string, orb db.Orb, newThread
 // comment_only_reviews / impl_auth；没有唯一未归档工作线程或没有任务时为零值；读库失败返回错误。
 func TestEgressThreadGates(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(ctx, t.TempDir())
-	require.NoError(t, err)
+	st := storetest.Open(t, ctx, t.TempDir())
 	t.Cleanup(func() { _ = st.Close() })
 	prj, orb, newThread := gateStore(t, st)
 	s := &Service{st: st}
@@ -307,7 +304,7 @@ func TestEgressThreadGates(t *testing.T) {
 	assert.Equal(t, egress.ThreadGates{CommentOnlyReviews: true, ImplAuth: true}, tg(), "规则取自 trigger_id")
 	require.NoError(t, st.Q.SetThreadIssueTask(ctx, db.SetThreadIssueTaskParams{RuleID: &rule, ReviewOnly: true, RepoID: 42, Number: 5}))
 	assert.Equal(t, egress.ThreadGates{ReviewOnly: true, CommentOnlyReviews: true, ImplAuth: true}, tg())
-	_, err = st.DB.ExecContext(ctx, `UPDATE threads SET archived_at = 5, state = 'working' WHERE id = ?`, thr)
+	_, err := st.DB.ExecContext(ctx, `UPDATE threads SET archived_at = 5, state = 'working' WHERE id = ?`, thr)
 	require.NoError(t, err)
 	assert.True(t, tg().ReviewOnly, "归档不解除还在跑的那一轮的限制")
 	_, err = st.DB.ExecContext(ctx, `UPDATE threads SET archived_at = NULL, state = 'idle' WHERE id = ?`, thr)
@@ -325,8 +322,7 @@ func TestEgressThreadGates(t *testing.T) {
 // 不必等 orb 重新 setup。
 func TestEgressReviewOnlyAfterSetup(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(ctx, t.TempDir())
-	require.NoError(t, err)
+	st := storetest.Open(t, ctx, t.TempDir())
 	t.Cleanup(func() { _ = st.Close() })
 	_, orb, newThread := gateStore(t, st)
 	calls := 0
@@ -393,8 +389,7 @@ func TestEgressReviewOnlyAfterSetup(t *testing.T) {
 // M15 2.1：有 github.com 项目的 orb 经出站代理可读写任意 github.com 仓库，但不能读其它 PAT 主机上的非项目仓库。
 func TestPlanGitHubEgress(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(ctx, t.TempDir())
-	require.NoError(t, err)
+	st := storetest.Open(t, ctx, t.TempDir())
 	t.Cleanup(func() { _ = st.Close() })
 	up := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	t.Cleanup(up.Close)
@@ -426,8 +421,7 @@ func TestPlanGitHubEgress(t *testing.T) {
 // github.com 的 git 令牌：由 GitHub 集成下发凭据时用身份槽位的 OAuth 令牌，不可用时不回落；不归集成管（runner 等）时回落到 PAT。
 func TestEgressResolverGitHubToken(t *testing.T) {
 	// 非 github.com 主机要按 orb 行找项目（M24 阶段 ④）：orb-x 不存在 → 无项目 → 全局令牌。
-	st, err := store.Open(context.Background(), t.TempDir())
-	require.NoError(t, err)
+	st := storetest.Open(t, context.Background(), t.TempDir())
 	t.Cleanup(func() { _ = st.Close() })
 	r := func(g stubGitHub) egressResolver {
 		return egressResolver{s: &Service{st: st, secrets: gitVault{}, github: g}, orbID: "orb-x"}
@@ -458,8 +452,7 @@ func TestEgressResolverGitHubToken(t *testing.T) {
 // M24 阶段 ③：托管项目的 orb 从 <public_url>/git/<id>.git 克隆（不设 Branch），该地址经出站代理在本地服务（不看令牌）。
 func TestPlanHostedRepo(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(ctx, t.TempDir())
-	require.NoError(t, err)
+	st := storetest.Open(t, ctx, t.TempDir())
 	t.Cleanup(func() { _ = st.Close() })
 	base := "main"
 	hosted := ids.New("prj")

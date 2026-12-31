@@ -43,7 +43,12 @@ import {
 	snapshotFiles,
 	totals,
 } from "./turn-card";
-import { type ShipState, useShipOffer, useShipState } from "./turn-ship";
+import {
+	type ShipState,
+	useShipBusy,
+	useShipOffer,
+	useShipState,
+} from "./turn-ship";
 import {
 	hasSnapshots,
 	openTurnCompare,
@@ -82,7 +87,7 @@ const runs = new WeakMap<
 	readonly JsonRecord[],
 	{ cwd: string | undefined; run: RunChanges }
 >();
-function runOf(
+export function runOf(
 	messages: readonly JsonRecord[],
 	toolResults: Map<string, JsonRecord>,
 	cwd: string | undefined,
@@ -440,7 +445,7 @@ function Card({
 /** `snapshot`：净改动；`pending`：快照还没好，先按记录列；`records`：拿不到快照，只有记录。 */
 type Source = "snapshot" | "pending" | "records";
 
-function useCardFiles(
+export function useCardFiles(
 	id: string,
 	snapshot: TurnSnapshot,
 	run: RunChanges,
@@ -524,6 +529,7 @@ function Actions({
 	const wide =
 		"@max-md:h-10.5 @max-md:flex-1 @max-md:border-border @max-md:bg-panel";
 	const busy = held || block === "busy";
+	const shipBusy = useShipBusy(threadId);
 	const canUndo =
 		turn !== undefined && undoable && block !== "runner" && block !== "old_env";
 	const reason = turnBlocked(git);
@@ -583,7 +589,7 @@ function Actions({
 						variant="primary"
 						icon="pullRequest"
 						className="@max-md:h-10.5 @max-md:flex-1"
-						disabled={busy}
+						disabled={held || shipBusy}
 						disabledReason={t("turnShip.busy")}
 						onClick={() =>
 							turn && uiStore.getState().openTurnShip(threadId, turn)

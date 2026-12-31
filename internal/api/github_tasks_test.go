@@ -59,6 +59,7 @@ func (t *taskThreads) Publish(context.Context, string)                          
 func (t *taskThreads) MarkShipped(context.Context, string, int64) error                { return nil }
 func (t *taskThreads) SetModel(context.Context, string, apigen.ModelRef, string) error { return nil }
 func (t *taskThreads) Abort(context.Context, string) error                             { return nil }
+func (t *taskThreads) TurnAhead(context.Context, string) (bool, error)                 { return false, nil }
 
 // newGitHubTaskEnv 建好带线程桩的环境：我的账号为 owner，项目绑定 acme/widgets（仓库 id 42）。返回项目 id。
 func newGitHubTaskEnv(t *testing.T) (*h2Env, *githubtest.Server, *taskThreads, string) {
@@ -218,7 +219,15 @@ func TestGitHubTriageAPI(t *testing.T) {
 	assert.Equal(t, "not_found", r.code(t))
 	require.Empty(t, th.created())
 
-	// 建线程：任务行与线程同事务写入，带规则
+	// 作者没有写权限、Agent 账号没连 → github_agent_required，不建线程
+	r = triage(map[string]any{"repo": "Acme/Widgets", "number": 7})
+	assert.Equal(t, 409, r.status)
+	assert.Equal(t, "github_agent_required", r.code(t))
+	require.Empty(t, th.created())
+
+	// 作者都在规则的维护者名单里：建线程，任务行与线程同事务写入，带规则
+	r = e.do("PATCH", "/api/v1/github/triggers/"+rule.ID, dev, map[string]any{"maintainers": []string{"alice", "bob"}})
+	require.Equal(t, 200, r.status, string(r.body))
 	r = triage(map[string]any{"repo": "Acme/Widgets", "number": 7})
 	require.Equal(t, 200, r.status, string(r.body))
 	var res struct{ ThreadID string }

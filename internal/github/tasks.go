@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -278,13 +279,15 @@ func (s *Service) maintainer(ctx context.Context, login, assoc string, rule driv
 	return s.isUserLogin(ctx, login)
 }
 
-// implAuthorizer 报告 login 能否授权实现（R16）：OWNER（author_association，或仓库 owner 本人、我的账号）或规则维护者。
-func (s *Service) implAuthorizer(ctx context.Context, repo, login, assoc string, rule driveRule) (bool, error) {
-	owner, _, _ := strings.Cut(repo, "/")
-	if strings.EqualFold(assoc, "OWNER") || login != "" && strings.EqualFold(owner, login) || rule.isMaintainer(login) {
+// implAuthorizer 不采信旧事件的 OWNER 标记：只有我的账号、规则维护者或当前仓库主人能授权实现。
+func (s *Service) implAuthorizer(ctx context.Context, repoID int64, login string, rule driveRule) (bool, error) {
+	if rule.isMaintainer(login) {
 		return true, nil
 	}
-	return s.isUserLogin(ctx, login)
+	if mine, err := s.isUserLogin(ctx, login); err != nil || mine {
+		return mine, err
+	}
+	return s.repoOwner(ctx, repoID, login)
 }
 
 // authorizeImpl 记下 (repoID, number) 的任务已获实现授权（出站代理按任务现查，不需通知）。
@@ -311,7 +314,7 @@ func (s *Service) labelAuthorize(ctx context.Context, ev hookEvent) (bool, error
 	} else if ok {
 		rule = ruleOf(trig)
 	}
-	ok, err := s.implAuthorizer(ctx, ev.Repository.FullName, ev.Sender.Login, "", rule)
+	ok, err := s.implAuthorizer(ctx, ev.Repository.ID, ev.Sender.Login, rule)
 	if err != nil || !ok {
 		return false, err
 	}
@@ -332,7 +335,7 @@ func (s *Service) taskComment(ctx context.Context, ev hookEvent, threadID, kind 
 	}
 	login := ev.Sender.Login
 	if !ti.ImplAuthorized && goAhead.MatchString(text) {
-		ok, err := s.implAuthorizer(ctx, ev.Repository.FullName, login, assoc, rule)
+		ok, err := s.implAuthorizer(ctx, ti.RepoID, login, rule)
 		if err != nil {
 			return "", err
 		}
@@ -437,13 +440,43 @@ func (o turnObserver) queueHandOff(ev threads.TurnEvent, supplement bool) {
 	}
 }
 
+// restrictedHandOff 报告线程的结果是不是只能交给受限的主线一轮（同入站 Webhook）：不可信的线程，以及升级前由外人触发的
+// 线程。读库出错、判断不了时也受限。
+func (s *Service) restrictedHandOff(ctx context.Context, th db.Thread, rule driveRule) bool {
+	if th.Untrusted {
+		return true
+	}
+	ti, err := s.st.Q.GetThreadIssueByThread(ctx, th.ID)
+	if isNoRows(err) {
+		return false
+	}
+	old := false
+	if err == nil {
+		old, err = s.openedByOutsider(ctx, th, ti.RepoID, rule)
+	}
+	if err != nil {
+		slog.Warn("github: 判断不了线程由谁触发，结果只交给受限的主线", "thread", th.ID, "err", err)
+	}
+	return old || err != nil
+}
+
 // handOff 把开着“交给助手”的触发规则线程的一个回合结果交给 Config.HandOff（M19 步骤 3.3）；supplement 为真时 ev 是交过之后的补充。
 func (s *Service) handOff(ctx context.Context, ev threads.TurnEvent, supplement bool) {
 	trig, ok, err := s.threadRule(ctx, ev.ThreadID)
 	if err != nil || !ok || trig.HandToAssistant == 0 {
 		return
 	}
-	h := schedule.HandOff{Kind: "trigger", SourceID: trig.ID, SourceName: trig.Name, ThreadID: ev.ThreadID, BotID: deref(trig.BotID)}
+	th, err := s.st.Q.GetThread(ctx, ev.ThreadID)
+	if err != nil {
+		if !isNoRows(err) {
+			slog.Warn("github: 读取线程失败，结果没有交给助手", "thread", ev.ThreadID, "err", err)
+		}
+		return
+	}
+	h := schedule.HandOff{
+		Kind: "trigger", SourceID: trig.ID, SourceName: trig.Name, ThreadID: ev.ThreadID, BotID: deref(trig.BotID),
+		Restricted: s.restrictedHandOff(ctx, th, ruleOf(trig)),
+	}
 	switch ev.Status {
 	case threads.TurnCompleted:
 		h.Outcome = "completed"
@@ -470,7 +503,14 @@ func (s *Service) handOff(ctx context.Context, ev threads.TurnEvent, supplement 
 func (o turnObserver) StateChanged(ev threads.StateEvent) {
 	if ev.Prev == threads.StateWorking && ev.State != threads.StateWorking {
 		o.s.onThreadLeftWorking(ev.ThreadID)
+		o.AgentReady(ev.ThreadID) // 等这一轮结束的回流马上投
 	}
+}
+
+// AgentReady 实现 threads.ReadyObserver：agent 能收消息了，先前拒收的回流马上再投；队列满时由下一次定时投递补上。
+func (o turnObserver) AgentReady(threadID string) {
+	o.s.retryRejected(func(k outboxKey) bool { return k.threadID == threadID })
+	o.s.enqueue(o.s.flush)
 }
 
 func (turnObserver) InputRequested(threads.InputEvent) {}
@@ -502,6 +542,12 @@ func (s *Service) remind(ctx context.Context, threadID string) {
 		return
 	}
 	if !remindStates[ti.State] || ti.Classification != nil && !remindClasses[*ti.Classification] || ti.Reminders >= maxCompletionReminders {
+		return
+	}
+	// 有评论等着投（含还在合并窗口里的）：先让它开始下一轮，那一轮结束后会再检查
+	if rows, err := s.st.Q.ListDueGithubOutbox(ctx, s.now().Add(s.cfg.Debounce).UnixMilli()); err != nil || slices.ContainsFunc(rows, func(r db.GithubOutbox) bool {
+		return r.ThreadID == threadID && r.Kind != "ci"
+	}) {
 		return
 	}
 	trig, ok, err := s.threadRule(ctx, threadID)

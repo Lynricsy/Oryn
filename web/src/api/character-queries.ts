@@ -206,6 +206,23 @@ export function useWearCharacter(botId: string) {
 	});
 }
 
+/** 导入一个现成的角色包（zip）。不合格时抛 `ApiError`，`bad_character` 的 `message` 写明哪里不对。 */
+export function useImportCharacter() {
+	const qc = useQueryClient();
+	return useMutation({
+		mutationFn: (file: Blob) =>
+			unwrap(
+				api.POST("/api/v1/characters/import", {
+					headers: { "Content-Type": "application/octet-stream" },
+					// Blob 原样发出
+					body: file as unknown as string,
+					bodySerializer: (b) => b as unknown as Blob,
+				}),
+			),
+		onSuccess: () => refresh(qc),
+	});
+}
+
 export function useDeleteCharacter() {
 	const qc = useQueryClient();
 	return useMutation({

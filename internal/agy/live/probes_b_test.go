@@ -774,15 +774,17 @@ func TestP12Roster(t *testing.T) {
 	p.RawJSON("session/new 的 configOptions 原文", s.resp.ConfigOptions)
 	p.RawJSON("session/new 的 models 与 modes", map[string]any{"models": s.resp.Models, "modes": s.resp.Modes, "_meta": s.resp.Meta})
 	var models, levels []string
-	if o := acp.FindOption(s.resp.ConfigOptions, acp.ConfigModel); o != nil {
-		models = o.Values()
-	}
+	seen := map[string]conv.Discovered{}
 	if o := acp.FindOption(s.resp.ConfigOptions, acp.ConfigThoughtLevel); o != nil {
 		levels = o.Values()
 	}
+	if o := acp.FindOption(s.resp.ConfigOptions, acp.ConfigModel); o != nil {
+		models = o.Values()
+		seen[o.CurrentValue] = conv.Discovered{Levels: levels, LevelsKnown: len(levels) > 0}
+	}
 	p.Factf("model 的可选值：%v；thought_level 的可选值：%v", models, levels)
 	p.Expect(len(models) > 0, "configOptions 里有 model 的可选值")
-	p.RawJSON("conv.Roster 生成的目录名单", conv.Roster(models, levels))
+	p.RawJSON("conv.Roster 生成的目录名单（只知道当前模型的档位）", conv.Roster(models, seen))
 
 	var rows []string
 	minSize := int64(0)

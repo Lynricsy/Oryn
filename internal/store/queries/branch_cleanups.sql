@@ -1,4 +1,4 @@
--- Branch cleanups (migration 0202): one row per branch the owner asked to delete, kept so that it can be restored.
+-- Branch cleanups (migration 0206): one row per branch the owner asked to delete, kept so that it can be restored.
 
 -- name: InsertBranchCleanup :exec
 INSERT INTO branch_cleanups (project_id, repo_id, run, name, sha, branch, no_thread, outcome, detail, created_at, done_at)

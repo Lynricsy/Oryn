@@ -2,12 +2,14 @@ package orbdrt
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
 	"log/slog"
 	"maps"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"os/exec"
@@ -114,12 +116,23 @@ func (f *undoFixture) disk() map[string]string {
 
 func (f *undoFixture) shoot(turn, phase string, others turnOthers) {
 	f.t.Helper()
+	file := filepath.Join(f.r.home, ".oryn", "threads", thread1, "turn-segments", turn)
+	b, err := os.ReadFile(file)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		f.t.Fatal(err)
+	}
+	note := turnNote{thread: thread1, others: others, segment: string(b)}
+	if phase != "end" {
+		note.previous, note.segment = note.segment, fmt.Sprint(time.Now().UnixNano())
+		writeFile(f.t, file, note.segment)
+	}
 	for _, repo := range f.repos {
 		tree, reason := f.r.captureTree(f.t.Context(), repo.top)
 		require.Empty(f.t, reason)
 		head, err := f.r.headMark(f.t.Context(), repo.top)
 		require.NoError(f.t, err)
-		require.NoError(f.t, f.r.saveSnapshot(f.t.Context(), repo.top, turn, phase, tree, "", turnNote{head: head, others: others}))
+		note.head = head
+		require.NoError(f.t, f.r.saveSnapshot(f.t.Context(), repo.top, turn, phase, tree, "", note))
 	}
 }
 
@@ -1122,7 +1135,10 @@ func TestTurnUndoHTTP(t *testing.T) {
 	other := strings.Replace(thread1, thread1[len(thread1)-1:], "z", 1)
 	shoot := func(thread, turn, phase string) {
 		t.Helper()
-		p := fmt.Appendf(nil, `{"threadId":%q,"turn":%q,"phase":%q,"token":"k"}`, thread, turn, phase)
+		if phase == "start" {
+			writeFile(t, rt.segmentPath(thread, turn), "k")
+		}
+		p := fmt.Appendf(nil, `{"threadId":%q,"turn":%q,"phase":%q,"token":"k","segment":"k"}`, thread, turn, phase)
 		for _, m := range []string{"snapshot.capture", "snapshot.confirm"} {
 			_, err := rt.snapshotCall(context.Background(), m, p)
 			require.NoError(t, err)
@@ -1252,6 +1268,7 @@ func undoYields(t *testing.T, method, params string) {
 	rt := startRuntime(t, cp, nil)
 	startAgent(t, cp, thread1, nil)
 	f := newUndoFixture(t, map[string]string{"a.txt": "1\n"})
+	f.r = rt // 拍摄与撤回用同一个 HOME 里的段号
 	f.turn("t1", func() { f.write("a.txt", "2\n"); f.write("b.txt", "2\n") })
 	setWorkdir(rt, f.top)
 	before := f.disk()
@@ -1270,7 +1287,7 @@ func undoYields(t *testing.T, method, params string) {
 	require.NoError(t, err)
 	_, err = rt.undoTurns(t.Context(), f.repos, undoAll(p, "t1"))
 	testHookTurnUndo = nil
-	assert.Equal(t, "agent_working", code(err))
+	require.Equal(t, "agent_working", code(err))
 	require.NoError(t, <-done)
 	assert.Equal(t, before, f.disk())
 	st, err := rt.readUndoState()
@@ -1355,6 +1372,135 @@ func TestTurnUndoResumedStalesOpenList(t *testing.T) {
 	assert.Equal(t, "2\n", f.read("b.txt"))
 }
 
+func TestTurnUndoMissingProof(t *testing.T) {
+	for _, fault := range []string{"legacy", "missing", "wrong-ref", "before-write", "ref-before-write"} {
+		t.Run(fault, func(t *testing.T) {
+			f := newUndoFixture(t, nil)
+			setWorkdir(f.r, f.top)
+			f.turn("t", func() { f.write("first", "1\n") })
+			open := undoAll(f.preview("t"), "t")
+			require.Equal(t, []string{"first"}, open.Select[0].Paths)
+			switch fault {
+			case "before-write", "ref-before-write":
+				hookUndo(t, func(step string) {
+					if step != "ready" {
+						return
+					}
+					if fault == "ref-before-write" {
+						f.git("update-ref", "-d", snapshotPrefix+"t/end")
+					} else {
+						writeFile(t, f.r.segmentPath(thread1, "t"), "another")
+					}
+				})
+				_, err := f.r.undoTurns(t.Context(), f.repos, open)
+				assert.Error(t, err)
+				assert.FileExists(t, f.path("first"))
+				return
+			case "legacy":
+				// 升级前有 HEAD、没有独立段号的记录。两棵树和引用都完整。
+				idx, err := f.r.readSnapshotIndex(t.Context(), f.top)
+				require.NoError(t, err)
+				var records []map[string]any
+				require.NoError(t, json.Unmarshal([]byte(f.git("cat-file", "blob", idx.oid)), &records))
+				delete(records[0], "segment")
+				data, err := json.Marshal(records)
+				require.NoError(t, err)
+				oid, _, err := f.r.gitOK(t.Context(), f.top, data, 4096, "hash-object", "-w", "--stdin")
+				require.NoError(t, err)
+				f.git("update-ref", snapshotIndexRef, strings.TrimSpace(string(oid)))
+			case "missing":
+				require.NoError(t, os.RemoveAll(filepath.Join(f.r.home, ".oryn", "threads", thread1, "turn-segments")))
+			case "wrong-ref":
+				f.git("update-ref", snapshotPrefix+"t/end", snapshotPrefix+"t/start")
+			}
+			list, err := f.r.gitTurns(httptest.NewRequest("GET", "/git/turns", nil))
+			require.NoError(t, err)
+			assert.NotNil(t, list.Turns[0].Repos[0].Reason)
+			assert.NotEmpty(t, f.preview("t").Repos[0].Unavailable)
+			_, err = f.r.undoTurns(t.Context(), f.repos, open)
+			assert.Error(t, err)
+			assert.FileExists(t, f.path("first"))
+		})
+	}
+}
+
+// 真实扩展在重开和写失败原因时都撞上 Git 锁。先让工具落盘，再让进程退出，不发收尾通知。
+func TestTurnUndoLostResume(t *testing.T) {
+	bun, err := exec.LookPath("bun")
+	if err != nil {
+		t.Skip("需要 bun 执行 agent 扩展")
+	}
+	for _, last := range []string{"exit", "end", "readonly", "no-space"} {
+		t.Run(last, func(t *testing.T) {
+			cp := newFakeCP(t)
+			rt := startRuntime(t, cp, nil)
+			top := newGitFixture(t, rt.home).repo
+			setWorkdir(rt, top)
+			lib := rt.linkedMountDir("lib")
+			gitIn(t, rt.home, rt.home, "clone", "-q", top, lib)
+			rel, err := filepath.Rel(top, filepath.Join(lib, "other"))
+			require.NoError(t, err)
+			writeFile(t, rt.linkedReposPath(), `[{"mount":"lib","ok":true}]`)
+			startAgent(t, cp, thread1, nil)
+			steps := []string{"testdata/turn_resumed.ts", rt.extensionPath(), top, "user:u", "write:first", "write:" + rel, "say", "end", "lock"}
+			if last == "readonly" || last == "no-space" {
+				steps = append(steps, last)
+			}
+			stop := "exit"
+			if last == "end" {
+				stop = "end"
+			}
+			cmd := exec.CommandContext(t.Context(), bun, append(steps, "write:later", stop)...)
+			cmd.Env = append(os.Environ(), "HOME="+rt.home, "ORYN_THREAD_ID="+thread1, "ORYN_ARTIFACT_SOCK="+orbsock.Path(rt.home), "ORYN_RUNNER=0")
+			out, err := cmd.CombinedOutput()
+			if last == "readonly" {
+				require.NoError(t, os.Chmod(filepath.Join(rt.home, ".oryn", "threads", thread1, "turn-segments"), 0o700))
+			}
+			if stop == "exit" {
+				require.Equal(t, 23, cmd.ProcessState.ExitCode(), "%s", out)
+			} else {
+				require.NoError(t, err, "%s", out)
+			}
+			require.Contains(t, string(out), "snapshot.confirm")
+			if last == "no-space" {
+				require.Contains(t, string(out), "ENOSPC")
+			}
+			require.FileExists(t, filepath.Join(top, "later"))
+			require.NoError(t, os.Remove(filepath.Join(top, ".git/refs/oryn/turn-index.lock")))
+			repos := []turnRepo{{top: top}, {mount: "lib", top: lib}}
+			if last == "end" {
+				p, _, err := rt.previewUndo(t.Context(), repos, []string{"u"})
+				require.NoError(t, err)
+				assert.Empty(t, p.Repos[1].Unavailable, "主仓库失败不能连累关联仓库")
+			}
+
+			// 全新的运行时只读同一个 HOME 和仓库，不沿用内存里的失败标记。
+			fresh := &Runtime{home: rt.home, bins: newBinResolver(os.Getenv("PATH"), rt.home), log: rt.log}
+			setWorkdir(fresh, top)
+			list, err := fresh.gitTurns(httptest.NewRequest("GET", "/git/turns", nil))
+			require.NoError(t, err)
+			require.Len(t, list.Turns, 1)
+			assert.NotNil(t, list.Turns[0].Repos[0].Reason)
+			f := &undoFixture{t: t, r: fresh, repos: repos, top: top}
+			p := f.preview("u")
+			assert.NotEmpty(t, p.Repos[0].Unavailable)
+			assert.Empty(t, p.Repos[0].Items)
+			if last == "end" {
+				assert.Equal(t, "delete ready", status(p)["lib:other"])
+			}
+			req := undoAll(p, "u")
+			req.Select[0].Paths = []string{"first"}
+			_, err = fresh.undoTurns(t.Context(), repos, req)
+			assert.Error(t, err)
+			assert.FileExists(t, f.path("first"))
+			if last == "end" {
+				f.undo("u")
+				assert.NoFileExists(t, filepath.Join(lib, "other"))
+			}
+		})
+	}
+}
+
 // 收尾后又动手的这一段也算在跑：控制面看过之后才到的撤回与恢复不写。没能写进快照记录时，先当那一轮不能撤。
 func TestTurnUndoResumedGuards(t *testing.T) {
 	cp := newFakeCP(t)
@@ -1388,6 +1534,5 @@ func TestTurnUndoResumedGuards(t *testing.T) {
 	f.write("b.txt", "2\n")
 	require.NoError(t, report("end"))
 	assert.False(t, rt.turns.running())
-	assert.False(t, rt.turns.isUnsure("t1"))
 	assert.Equal(t, []apigen.TurnUndoMissingTurn{{Turn: "t1", Reason: apigen.TurnUndoMisaligned}}, why(), "收拍时补上，之后靠快照记录挡着")
 }

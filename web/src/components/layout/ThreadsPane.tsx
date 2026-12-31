@@ -26,7 +26,6 @@ import {
 import { useTranslation } from "react-i18next";
 import { NavLink, useMatch } from "react-router";
 import type { Schemas, Thread, ThreadState } from "../../api/client";
-import { useOwnerQuestions } from "../../api/owner-question-queries";
 import { qk, useArchivedThreads, useProjects } from "../../api/queries";
 import { useSchedules } from "../../api/schedule-queries";
 import { type Space, useSpaces } from "../../api/space-queries";
@@ -52,6 +51,7 @@ import { TAIL_ENTRIES, useIndex } from "../../state/stores";
 import { uiStore, useUi } from "../../state/ui";
 import { Waited } from "../attention/Waited";
 import { useThreadFace } from "../rail/thread-face";
+import { useSpaceWaiting } from "../space/space-waiting";
 import { approvalLine } from "../thread/approval-title";
 import { threadRowGroups } from "../thread/thread-row-menu";
 import { AgentAvatar, agentStateLabel } from "../transcript/AgentAvatar";
@@ -911,7 +911,6 @@ function SpacesGroup({
 	now: number;
 }) {
 	const { t } = useTranslation();
-	const questions = useOwnerQuestions();
 	const counts = useMemo(() => {
 		const m = new Map<string, number>();
 		for (const th of values)
@@ -942,7 +941,6 @@ function SpacesGroup({
 					projectsById={projectsById}
 					stackNames={stackNames}
 					count={counts.get(s.id) ?? 0}
-					asking={questions.filter((q) => q.spaceId === s.id).length}
 					now={now}
 				/>
 			))}
@@ -962,7 +960,6 @@ function SpaceItem({
 	projectsById,
 	stackNames,
 	count,
-	asking,
 	now,
 }: {
 	space: Space;
@@ -972,10 +969,10 @@ function SpaceItem({
 	projectsById: ReadonlyMap<string, Project>;
 	stackNames: ReadonlyMap<string, string>;
 	count: number;
-	asking: number;
 	now: number;
 }) {
 	const open = useUi((s) => !s.collapsedSpaces[space.id]);
+	const waiting = useSpaceWaiting(space.id).count;
 	const chat = byId[space.threadId];
 	let state = chat?.state ?? "idle";
 	if (section && !open) {
@@ -999,7 +996,7 @@ function SpaceItem({
 				state={state}
 				unread={Boolean(chat?.unread)}
 				count={count}
-				asking={asking}
+				waiting={waiting}
 				open={section && open}
 			/>
 			{section && open && (
@@ -1031,7 +1028,7 @@ const SpaceRow = memo(function SpaceRow({
 	state,
 	unread,
 	count,
-	asking,
+	waiting,
 	open,
 }: {
 	space: Space;
@@ -1039,8 +1036,8 @@ const SpaceRow = memo(function SpaceRow({
 	/** 协调聊天有未读 */
 	unread: boolean;
 	count: number;
-	/** 协调者在等主人回答的提问卡数 */
-	asking: number;
+	/** 等你的事数，与 Space 侧栏「现在」上的同一个 */
+	waiting: number;
 	/** 线程是否展开；没有可列的线程时不给，不显示箭头 */
 	open: boolean | undefined;
 }) {
@@ -1078,10 +1075,8 @@ const SpaceRow = memo(function SpaceRow({
 				</button>
 			)}
 			{unread && <UnreadDot />}
-			{asking > 0 && (
-				<Badge tone="accent">
-					{t("space.questions.badge", { count: asking })}
-				</Badge>
+			{waiting > 0 && (
+				<Badge tone="accent">{t("inbox.waiting", { count: waiting })}</Badge>
 			)}
 			{state !== "idle" && <ThreadStateIcon state={state} size={14} />}
 			<CountPill n={count} />

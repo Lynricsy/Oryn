@@ -94,7 +94,7 @@ type recording struct {
 	demo    bool // M47 演示录制
 	w, h    int
 	started time.Time
-	pid     int
+	group   *procgroup.Group
 	stdin   io.WriteCloser
 	exited  <-chan struct{} // ffmpeg 被回收后关闭
 	stopReq chan string     // 容量 1：要求停止，值是 StoppedBy（agent 或 control）
@@ -275,7 +275,7 @@ func (rr *deskRecorder) finish(rec *recording, reason string, grace time.Duratio
 		case <-rec.exited:
 		case <-t.C:
 			d.log.Warn("ffmpeg did not finish in time; killing it", "path", rec.path, "grace", grace)
-			killWait(rec.pid, rec.exited)
+			killWait(rec.group, rec.exited)
 			truncated = true
 		}
 		t.Stop()
@@ -411,20 +411,20 @@ func (d *desktop) startFFmpeg(path string, w, h int) (*recording, error) {
 	cmd.Dir = d.r.home
 	cmd.Env = envList(d.env())
 	cmd.Stdout, cmd.Stderr = lg, lg
-	procgroup.Set(cmd)
 	cmd.WaitDelay = 2 * time.Second
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err
 	}
 	_, _ = fmt.Fprintf(lg, "[orbd] starting ffmpeg -> %s (%dx%d)\n", path, w, h)
-	if err := cmd.Start(); err != nil {
+	group, err := procgroup.Start(cmd)
+	if err != nil {
 		_, _ = fmt.Fprintf(lg, "[orbd] start failed: %v\n", err)
 		return nil, fmt.Errorf("start ffmpeg: %w", err)
 	}
 	exited := make(chan struct{})
 	go func() {
-		err := cmd.Wait()
+		err := group.Wait(cmd)
 		_, _ = fmt.Fprintf(lg, "[orbd] ffmpeg exited: %v\n", err)
 		close(exited)
 	}()
@@ -433,7 +433,7 @@ func (d *desktop) startFFmpeg(path string, w, h int) (*recording, error) {
 		w:        w,
 		h:        h,
 		started:  time.Now(),
-		pid:      cmd.Process.Pid,
+		group:    group,
 		stdin:    stdin,
 		exited:   exited,
 		stopReq:  make(chan string, 1),

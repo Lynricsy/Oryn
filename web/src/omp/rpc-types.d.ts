@@ -1232,6 +1232,13 @@ declare const MODEL_KINDS: readonly [
 	"video"
 ];
 type ModelKind = (typeof MODEL_KINDS)[number];
+declare const INPUT_MODALITIES: readonly [
+	"text",
+	"image",
+	"audio",
+	"video"
+];
+type InputModality = (typeof INPUT_MODALITIES)[number];
 type WebSearchGrounding = "gemini" | "anthropic" | "codex" | "xai" | "openrouter" | "openai";
 declare const SPEECH_FORMATS: readonly [
 	"mp3",
@@ -1352,6 +1359,14 @@ interface Usage {
 	 * `undefined` means unknown, NOT zero.
 	 */
 	reasoningTokens?: number;
+	/**
+	 * Image tokens included in `input` / `output`, when an image model reports them; the rest is text.
+	 * Image and text are priced differently. `undefined` means unknown, NOT zero.
+	 */
+	imageTokens?: {
+		input?: number;
+		output?: number;
+	};
 	/**
 	 * Cache-write TTL breakdown (Anthropic only). When set, the components sum to
 	 * `cacheWrite`. Absent providers do not populate this.
@@ -1636,13 +1651,18 @@ interface OpenAICompat {
 	 * keywords) for Gemini models behind an OpenAI-compatible host (GitHub
 	 * Copilot), which 400s on JSON Schema `type` arrays.
 	 *
+	 * `"typed-root"` declares `type: "object"` on a root that omits it (a bare
+	 * `anyOf` of objects) and sends that tool non-strict, because Stencil's DeepSeek
+	 * route 400s with `schema must be a JSON Schema of 'type: "object"'` (issue #24278).
+	 * Chat completions only. xAI must not use it: it rejects a typed root union.
+	 *
 	 * Default: auto-detected — `"moonshot-mfjs"` on Moonshot native hosts
 	 * (api.moonshot.ai / api.kimi.com) and Kimi-family model ids on any host,
 	 * since proxies (OpenRouter, custom gateways) forward schemas to Moonshot
 	 * verbatim; `"grammar"` on local OpenAI-compatible backends. Set `"none"`
 	 * to opt a host out.
 	 */
-	toolSchemaFlavor?: "moonshot-mfjs" | "grammar" | "google" | "none";
+	toolSchemaFlavor?: "moonshot-mfjs" | "grammar" | "google" | "typed-root" | "none";
 	/**
 	 * Stream-watchdog first-event timeout in ms.
 	 * Set to `0` to allow unbounded prompt processing. Default: auto-detected
@@ -1840,6 +1860,12 @@ interface AnthropicCompat {
 	supportsTurnScopedSystem?: boolean;
 	/** Whether tool availability can change through system-message tool references. */
 	supportsMidConversationToolChanges?: boolean;
+	/**
+	 * Which tools a mid-conversation tool change may define again under the same name: any, or only
+	 * those an earlier change `added` (the model ignores a new definition of a top-level one). Unset:
+	 * none, so a declared tool keeps its definition until the head folds.
+	 */
+	toolRedefinition?: "any" | "added";
 	/** Whether effort can change through a per-message `output_config`. */
 	supportsPerMessageEffort?: boolean;
 	/**
@@ -2263,6 +2289,8 @@ interface ResolvedOpenAIResponsesCompat extends ResolvedOpenAISharedCompat {
 	 * endpoints only.
 	 */
 	supportsAdditionalTools: boolean;
+	/** Which tools an `additional_tools` item may define again; see {@link AnthropicCompat.toolRedefinition}. */
+	toolRedefinition?: AnthropicCompat["toolRedefinition"];
 	/** Inject the `# Juice: 0 !important` developer item when reasoning is forced off (gpt-5.6+). */
 	requiresReasoningOffJuiceInstruction: boolean;
 	/**
@@ -2322,9 +2350,11 @@ interface ResolvedOpenAIResponsesCompat extends ResolvedOpenAISharedCompat {
 	cacheControlFormat?: OpenAICompat["cacheControlFormat"];
 }
 type ResolvedOpenRouterCompat = ResolvedOpenAICompat & ResolvedOpenAIResponsesCompat;
-type ResolvedAnthropicCompat = Required<Omit<AnthropicCompat, "streamIdleTimeoutMs" | "bedrockMessagesApi" | "disabledThinking" | "stripThinkingHistory" | "fastMode" | "additiveSessionHeader" | "maxImageDimension" | "maxImagePayloadBytes" | "supportsNoneToolChoice">> & {
+type ResolvedAnthropicCompat = Required<Omit<AnthropicCompat, "streamIdleTimeoutMs" | "bedrockMessagesApi" | "disabledThinking" | "toolRedefinition" | "stripThinkingHistory" | "fastMode" | "additiveSessionHeader" | "maxImageDimension" | "maxImagePayloadBytes" | "supportsNoneToolChoice">> & {
 	/** Disabled-thinking wire form; undefined keeps the direct-provider behavior. */
 	disabledThinking?: AnthropicCompat["disabledThinking"];
+	/** Which declared tools a mid-conversation change may define again; undefined means none. */
+	toolRedefinition?: AnthropicCompat["toolRedefinition"];
 	/** Strip thinking history on non-thinking-led and disabled-thinking turns; undefined behaves as false. */
 	stripThinkingHistory?: AnthropicCompat["stripThinkingHistory"];
 	/** Fast-mode SKU; undefined behaves as false. */
@@ -2586,6 +2616,8 @@ interface Model<TApi extends Api = Api> {
 	 * rebuild, so a configured runner keeps its role.
 	 */
 	kindConfig?: ModelKind;
+	/** Input modalities the user configured; they outrank catalog `input-modalities` rules in every rebuild. */
+	inputConfig?: InputModality[];
 	/** Grounding transport supported by this chat model. */
 	webSearch?: WebSearchGrounding;
 	/** Cheaper same-provider model to run hosted web search in this model's place (model id or provider/id). */
@@ -2661,7 +2693,7 @@ interface Model<TApi extends Api = Api> {
 	 * the consumer's fallback policy.
 	 */
 	tokenizer?: ModelTokenizer;
-	input: ("text" | "image" | "audio")[];
+	input: InputModality[];
 	/**
 	 * Decoder family used for image inputs when it has narrower format support
 	 * than OMP's general image pipeline. `stb` local backends reject WebP.
@@ -3375,9 +3407,13 @@ type ToolChangeReferenceParam = {
 	type: "tool_reference";
 	name: string;
 };
+type ToolChangeDefinitionParam = {
+	type: "tool_definition";
+	definition: Tool;
+};
 type ToolAdditionBlockParam = {
 	type: "tool_addition";
-	tool: ToolChangeReferenceParam;
+	tool: ToolChangeReferenceParam | ToolChangeDefinitionParam;
 };
 type ToolRemovalBlockParam = {
 	type: "tool_removal";
@@ -3764,8 +3800,10 @@ interface VideoReferenceContent {
 	sourcePath: string;
 	/** Container MIME type (e.g. `video/mp4`). */
 	mimeType: string;
-	/** Contact-sheet preview image used for UI display and fallback on models without native `video_read`. */
+	/** Contact-sheet preview image used for UI display and fallback on models that cannot take the video. */
 	preview?: ImageContent;
+	/** Base64 bytes, loaded only into a request to a model that takes inline video; never stored in history. */
+	data?: string;
 	/** Optional probed stream metadata. */
 	metadata?: {
 		durationSeconds?: number;
@@ -3773,6 +3811,8 @@ interface VideoReferenceContent {
 		height?: number;
 		sourceFps?: number;
 		hasAudio?: boolean;
+		/** File size in bytes. */
+		fileSize?: number;
 	};
 }
 type UserContentBlock = TextContent | ImageContent | AudioContent | VideoReferenceContent;
@@ -3950,10 +3990,14 @@ interface OpenAIResponsesHistoryPayload {
 	encryptedReasoningFloor?: boolean;
 }
 type AnthropicOutputEffort = "low" | "medium" | "high" | "xhigh" | "max";
-interface AnthropicToolChange {
-	type: "tool_addition" | "tool_removal";
+type AnthropicToolChange = {
+	type: "tool_addition";
 	name: string;
-}
+	definition?: Tool$1;
+} | {
+	type: "tool_removal";
+	name: string;
+};
 interface AnthropicMessagePayload {
 	type: "anthropicMessage";
 	clearAt?: "never" | "next_user_message";
@@ -3975,6 +4019,8 @@ interface AnthropicRequestControls {
 		deferred: string[];
 		/** Tools active at the end of the request, in `context.tools` order. */
 		active: string[];
+		/** Definitions this request sent by value after its history, as sent, so later requests replay them. */
+		redefined?: Tool$1[];
 	};
 	/** Present when the request kept a stable effort (`supportsPerMessageEffort`); `null` = API default. */
 	effort?: {
@@ -4104,6 +4150,8 @@ interface ResponsesToolControls {
 	declared: string[];
 	/** Tools this request added in an `additional_tools` item placed right before its response. */
 	added: string[];
+	/** Tools that item defined again, as sent, so later requests replay them. */
+	redefined?: Tool$1[];
 }
 type AssistantRetryRecoveryKind = "credential" | "model" | "wait" | "plain";
 type AssistantRetryRecovery = {
@@ -4896,45 +4944,6 @@ interface ProviderDiscoveryState {
 	models: string[];
 	error?: string;
 }
-declare const CACHE_RETENTION_SETTING_VALUES: readonly [
-	"auto",
-	"short",
-	"long",
-	"none"
-];
-type CacheRetentionSettingValue = (typeof CACHE_RETENTION_SETTING_VALUES)[number];
-type SettingTab = "appearance" | "model" | "interaction" | "context" | "memory" | "files" | "shell" | "tools" | "tasks" | "providers";
-type SubmenuOption<V extends string = string> = {
-	value: V;
-	label: string;
-	description?: string;
-	/**
-	 * Condition function name, as {@link UiBase.condition}: a multi-select offers and shows the option only while it
-	 * holds, and keeps a configured value it hides ({@link editedValues}).
-	 */
-	condition?: string;
-};
-interface UiBase {
-	tab: SettingTab;
-	/** Section within the tab; must be listed in TAB_GROUPS[tab]. Ungrouped settings render at the top. */
-	group?: string;
-	label: string;
-	description: string;
-	/**
-	 * Risk note. Marks the settings row with a warning glyph and renders above
-	 * the description in warning styling. For settings that can get the user
-	 * rate-limited, flagged, or banned — not for merely advanced options.
-	 */
-	warning?: string;
-	/** Condition function name - setting only shown when true */
-	condition?: string;
-}
-type AnyUiMetadata = UiBase & {
-	options?: ReadonlyArray<SubmenuOption> | "runtime";
-	secret?: boolean;
-	ordered?: boolean;
-	editor?: "json";
-};
 type ConfiguredThinkingLevel = ThinkingLevel | "auto";
 type ModelRole = "default" | "smol" | "slow" | "vision" | "plan" | "commit" | "tiny" | "memory" | "task" | "advisor" | "widget" | "image" | "web" | "speech" | "dictation" | "judge";
 interface ModelPerfSample {
@@ -4970,6 +4979,355 @@ interface AgentStorageApi {
 	getModelPerf(): Map<string, ModelPerfStats>;
 	/** Claim a one-time notice across every process sharing the database. */
 	claimNotice(key: string, expiresAtMs: number): boolean;
+}
+type SettingTab = "appearance" | "model" | "interaction" | "context" | "memory" | "files" | "shell" | "tools" | "tasks" | "providers";
+type SubmenuOption<V extends string = string> = {
+	value: V;
+	label: string;
+	description?: string;
+	/**
+	 * Condition function name, as {@link UiBase.condition}: a multi-select offers and shows the option only while it
+	 * holds, and keeps a configured value it hides ({@link editedValues}).
+	 */
+	condition?: string;
+};
+interface UiBase {
+	tab: SettingTab;
+	/** Section within the tab; must be listed in TAB_GROUPS[tab]. Ungrouped settings render at the top. */
+	group?: string;
+	label: string;
+	description: string;
+	/**
+	 * Risk note. Marks the settings row with a warning glyph and renders above
+	 * the description in warning styling. For settings that can get the user
+	 * rate-limited, flagged, or banned — not for merely advanced options.
+	 */
+	warning?: string;
+	/** Condition function name - setting only shown when true */
+	condition?: string;
+}
+type AnyUiMetadata = UiBase & {
+	options?: ReadonlyArray<SubmenuOption> | "runtime";
+	secret?: boolean;
+	ordered?: boolean;
+	editor?: "json";
+};
+interface UiBoolean extends UiBase {
+}
+interface UiEnum<T extends readonly string[]> extends UiBase {
+	/** Submenu options. When omitted, the enum renders as an inline toggle derived from `values`. */
+	options?: ReadonlyArray<SubmenuOption<T[number]>>;
+}
+interface UiNumber extends UiBase {
+	/** Submenu options. Without options, a numeric setting has no UI representation (intentional hide). */
+	options?: ReadonlyArray<SubmenuOption>;
+}
+interface UiString extends UiBase {
+	/** Mask the value in both the settings row and text editor. */
+	secret?: boolean;
+	/**
+	 * Submenu options.
+	 *  - Array  → submenu with these choices.
+	 *  - "runtime" → submenu populated by the runtime layer (theme registry, etc.).
+	 *  - Omitted → renders as a free text input.
+	 */
+	options?: ReadonlyArray<SubmenuOption> | "runtime";
+}
+interface UiArray extends UiBase {
+	/** Membership choices. Without options or a JSON editor, the array stays config-file only. */
+	options?: ReadonlyArray<SubmenuOption>;
+	/** Opt in to free-form JSON editing instead of a membership picker. */
+	editor?: "json";
+	/** Selection order is meaningful; the editor renders positions and supports reordering. */
+	ordered?: boolean;
+}
+type SettingEnv<T> = string | {
+	name: string;
+	/** Maps the raw variable to a value; `undefined` means "not set". Defaults to the type parser. */
+	parse?: (raw: string) => T | undefined;
+	/**
+	 * The variable only replaces the default (env vars documented as fallbacks of a config key):
+	 *  - `true`: any settings layer configuring a non-null value wins over it.
+	 *  - `"blank"`: likewise, but a configured empty/whitespace string also yields to the variable.
+	 */
+	fallback?: true | "blank";
+};
+type ProtocolHost = "rpc" | "acp";
+interface DefinitionBase {
+	/** Dotted setting path as written in config files, e.g. `"lsp.diagnosticsOnWrite"`. */
+	id: string;
+	/**
+	 * Marks a credential: never printed or exported without an explicit request. Drives both CLI
+	 * redaction and settings-panel masking (together with `ui.secret`, see {@link Setting.isCredential}).
+	 */
+	credential?: true;
+	/**
+	 * Array entries may be objects scoping values to working-directory prefixes
+	 * (`{ path(s)/pathPrefix(es), values | items | <valuesKey> }`, see `config/settings.ts`);
+	 * `valuesKey` names the domain-specific alias for the values list (e.g. `models`, `patterns`),
+	 * and `itemType` selects whether unscoped/nested entries are strings (default) or rule objects.
+	 */
+	pathScoped?: {
+		valuesKey: string;
+		itemType?: "string" | "object";
+	};
+	/** Marks settings meaningful only in the terminal client (portable RPC/GUI metadata). */
+	tuiOnly?: true;
+	/** Marks settings cached at startup and requiring a restart to take effect. */
+	restartRequired?: true;
+	/**
+	 * Protocol hosts that start from this setting's default rather than the user's interactive
+	 * preference, unless the host configured a value itself.
+	 */
+	protocolDefault?: readonly ProtocolHost[];
+	/**
+	 * The prepaint frame (`modes/startup-composer.ts`) draws this setting from the last launch's
+	 * startup cache before settings load, so a `--config` / `PI_CONFIG_FILES` overlay configuring it
+	 * skips that frame (`overlaysKeepPrepaint`). Declare it only in `modes/settings.ts`: the CLI loads
+	 * that module alone to find these.
+	 */
+	prepaint?: true;
+	/**
+	 * Rejects a malformed configured value with a descriptive error. Runs on every load/reload and
+	 * before every write, so a typo fails loudly instead of silently reading as the default.
+	 */
+	validate?: (raw: unknown) => void;
+	/**
+	 * Rejects malformed raw layer structures (e.g. non-array scoped containers) before
+	 * {@link configuredValue} flattens path-scoped entries on file load/reload.
+	 */
+	validateRaw?: (raw: unknown) => void;
+	/**
+	 * Canonicalizes a value on its way in — text parsed by {@link Setting.parse} and every
+	 * `set`/`override` — e.g. flooring request limits. May throw like `validate`.
+	 */
+	normalize?: (value: unknown) => unknown;
+}
+interface BooleanDefinition extends DefinitionBase {
+	type: "boolean";
+	default: boolean | undefined;
+	env?: SettingEnv<boolean>;
+	ui?: UiBoolean;
+}
+interface StringDefinition extends DefinitionBase {
+	type: "string";
+	default: string | undefined;
+	env?: SettingEnv<string>;
+	ui?: UiString;
+}
+interface NumberDefinition extends DefinitionBase {
+	type: "number";
+	default: number | undefined;
+	env?: SettingEnv<number>;
+	ui?: UiNumber;
+}
+interface EnumDefinition<T extends readonly string[] = readonly string[]> extends DefinitionBase {
+	type: "enum";
+	values: T;
+	default: T[number];
+	env?: SettingEnv<T[number]>;
+	ui?: UiEnum<T>;
+}
+type ArrayMergeStrategy = "replace" | "prepend" | "append";
+interface ArrayDefinition<T = unknown> extends DefinitionBase {
+	type: "array";
+	default: readonly T[];
+	env?: SettingEnv<readonly T[]>;
+	/**
+	 * How higher-precedence config layers (`project`, `--config` overlay) combine with lower
+	 * layers (`global`):
+	 *  - `"replace"` (default): a configured array replaces lower layers wholesale.
+	 *  - `"prepend"`: higher-layer entries are placed before lower-layer entries.
+	 *  - `"append"`: higher-layer entries are placed after lower-layer entries.
+	 *
+	 * Runtime overrides (`Setting.override`) still replace the effective list wholesale.
+	 */
+	merge?: ArrayMergeStrategy;
+	/**
+	 * Closed vocabulary for the entries (`label` names one entry in messages, e.g. "status line
+	 * segment"). Writes naming an unknown entry are rejected; configured values that already contain
+	 * one load unchanged with a single warning per entry, so a retired id never breaks startup.
+	 */
+	items?: {
+		values: readonly string[];
+		label: string;
+	};
+	ui?: UiArray;
+}
+interface RecordDefinition<T = unknown> extends DefinitionBase {
+	type: "record";
+	default: Readonly<Record<string, T>>;
+	env?: SettingEnv<Readonly<Record<string, T>>>;
+	ui?: UiBase;
+}
+type SettingDefinition = BooleanDefinition | StringDefinition | NumberDefinition | EnumDefinition | ArrayDefinition | RecordDefinition;
+interface SettingsScope {
+	readonly settings: Settings;
+	/** Registers teardown to run when the scope ends (session dispose). */
+	addDisposer?(dispose: () => void): void;
+}
+type ScopeLike = Settings | SettingsScope;
+interface ValueCacheEntry {
+	revision: number;
+	inputs: readonly unknown[];
+	value: unknown;
+}
+declare abstract class Derived<T> {
+	/**
+	 * Process-unique index of this handle/derivation: its entry in every `Settings.valueCache`,
+	 * and for leaf settings its change-listener bucket.
+	 */
+	readonly slot: number;
+	/** Leaf settings this value depends on (change notifications subscribe to these). */
+	abstract get sources(): readonly AnySetting[];
+	/**
+	 * Registry plumbing: current input values for `settings`; the derivation recomputes only when
+	 * one changes identity. Read values through {@link get}.
+	 */
+	abstract inputs(settings: Settings): readonly unknown[];
+	/** Registry plumbing: computes the value from `inputs` (as returned by {@link inputs}). */
+	abstract compute(inputs: readonly unknown[], settings: Settings): T;
+	/** Latest value in `scope`. */
+	get(scope: ScopeLike): T;
+	/** Derives a memoized value from this one. */
+	map<U>(fn: (value: T) => U): Derived<U>;
+	/**
+	 * Calls `onChange(next, previous)` whenever this value changes in `scope`, coalesced per microtask
+	 * so a bulk reload touching several inputs fires once. When `scope` owns a lifetime
+	 * ({@link SettingsScope.addDisposer}, e.g. an `AgentSession`), the listener is removed with it.
+	 * Errors and rejections are logged, never thrown. Returns an unsubscribe function.
+	 */
+	listen(scope: ScopeLike, onChange: (value: T, previous: T) => void | Promise<void>): () => void;
+}
+declare class Setting<T, Id extends string = string> extends Derived<T> {
+	#private;
+	readonly id: Id;
+	/** {@link id} split into its dotted path, as addressed within a settings layer. */
+	readonly segments: readonly string[];
+	readonly definition: SettingDefinition;
+	/** Environment variable supplying this value, if declared (see {@link SettingEnv}). */
+	readonly envName: string | undefined;
+	/** How {@link envName} yields to configured layers: `false` = it overrides them (see {@link SettingEnv}). */
+	readonly envFallback: boolean | "blank";
+	constructor(definition: SettingDefinition & {
+		id: Id;
+	});
+	get sources(): readonly AnySetting[];
+	/** Fresh copy of the default value (arrays/records are cloned so callers may mutate). */
+	get default(): T;
+	/** Declared value kind. */
+	get type(): SettingDefinition["type"];
+	/** Allowed values for enum settings. */
+	get enumValues(): readonly string[] | undefined;
+	/** Settings-panel metadata; `undefined` for config-file-only settings. */
+	get ui(): AnyUiMetadata | undefined;
+	/** Whether this setting is meaningful only in the terminal client. */
+	get tuiOnly(): boolean;
+	/** Whether this setting is cached during startup and needs a restart to take effect. */
+	get restartRequired(): boolean;
+	/** Whether the value is a credential (explicit marker or legacy `ui.secret`). */
+	get isCredential(): boolean;
+	/** Value supplied by the environment variable, or `undefined` when unset or unparseable. */
+	envValue(): T | undefined;
+	get(scope: ScopeLike): T;
+	/**
+	 * Value from the settings layers alone (runtime, `--config` overlay, project, global, default),
+	 * ignoring the environment variable — what the settings panel shows and edits.
+	 */
+	layered(scope: ScopeLike): T;
+	/**
+	 * Parses user- or agent-supplied text (`omp config set`, `write cfg://…`) into a value of this
+	 * setting's type. Booleans accept true/false, yes/no, on/off, 1/0; arrays and records take JSON;
+	 * strings and enums accept bare text or a JSON-quoted string.
+	 *
+	 * @throws Error when the text does not fit the type or enum values.
+	 */
+	parse(text: string): T;
+	/** Whether `value` fits this setting's declared type (and enum values). */
+	accepts(value: unknown): boolean;
+	inputs(settings: Settings): readonly unknown[];
+	compute(inputs: readonly unknown[], settings: Settings): T;
+	/**
+	 * Registry plumbing run by `Settings` before every write (handle writes and constructor overrides).
+	 *
+	 * @throws Error when `value` names an entry outside {@link ArrayDefinition.items}, fails `validate`
+	 * (checked first for their specific messages), or does not fit the declared type ({@link accepts}).
+	 */
+	assertWritable(value: unknown): void;
+	/**
+	 * Registry plumbing run by `Settings` on every load/reload for the merged, not yet path-scope-resolved value.
+	 *
+	 * @throws Error when `raw` fails `validateRaw`.
+	 */
+	checkRaw(raw: unknown): void;
+	/**
+	 * Registry plumbing run by `Settings` on every load/reload for the value `settings` configures.
+	 *
+	 * @throws Error when `raw` fails `validate`. Unknown {@link ArrayDefinition.items} entries only warn,
+	 * once each per instance.
+	 */
+	checkConfigured(settings: Settings, raw: unknown): void;
+	/**
+	 * Persists `value` to the global config; `undefined` removes the key ({@link unset}).
+	 *
+	 * @throws Error when the value does not fit the definition (see {@link assertWritable}).
+	 */
+	set(scope: ScopeLike, value: T): void;
+	/**
+	 * Runtime-only override (not persisted); `undefined` removes it ({@link clearOverride}).
+	 *
+	 * @throws Error when the value does not fit the definition (see {@link assertWritable}).
+	 */
+	override(scope: ScopeLike, value: T): void;
+	/**
+	 * Removes the key from the persisted global config: any other layer or environment variable that
+	 * configures this setting still applies, otherwise the default.
+	 */
+	unset(scope: ScopeLike): void;
+	/**
+	 * Persists one entry of this record setting to the global config; `undefined` removes the entry.
+	 * The record's other entries, persisted or supplied by another layer, stay as they are.
+	 *
+	 * @throws Error when this is not a record setting or the entry does not fit the definition.
+	 */
+	setEntry(scope: ScopeLike, key: string, value: RecordEntryOf<T> | undefined): void;
+	/**
+	 * Adds (`member`) or removes `item` in this list setting's persisted global value, leaving every
+	 * other item as it is.
+	 *
+	 * @throws Error when this is not a list setting or the resulting list does not fit the definition.
+	 */
+	setMember(scope: ScopeLike, item: string, options: {
+		member: boolean;
+	}): void;
+	/**
+	 * Holds the default as a runtime override only while no persisted layer — global, project,
+	 * `--config` overlay — configures this setting; no-op when the environment or any layer already
+	 * configures it, and dropped by a global write ({@link set}, {@link setEntry}, {@link setMember}) or
+	 * {@link unset} of this setting or when a reload or re-scope configures it (protocol-host defaults).
+	 */
+	pinDefault(scope: ScopeLike): void;
+	/** Removes a runtime override, restoring the persisted/default value. */
+	clearOverride(scope: ScopeLike): void;
+	/** Whether the environment or any settings layer (runtime, overlay, project, global) sets this value. */
+	isConfigured(scope: ScopeLike): boolean;
+	/** Layer supplying the effective value. */
+	provenance(scope: ScopeLike): SettingProvenance;
+}
+type SettingValueOf<H> = H extends Derived<infer T> ? T : never;
+type RecordEntryOf<T> = T extends Readonly<Record<string, infer V>> ? V : never;
+type AnySetting = Setting<unknown>;
+interface WarnState {
+	/** Invalid configured value each setting (by id) last warned about; re-armed once the value is fixed. */
+	readonly invalid: Map<string, unknown>;
+	/** Unknown `items` entries each setting (by id) warned about that are still configured. */
+	readonly items: Map<string, Set<string>>;
+}
+declare const cfgDefaultThinkingLevel: Setting<Effort | "auto", "defaultThinkingLevel">;
+interface SessionModelPreset {
+	preset?: string;
+	roles?: Record<string, string | null>;
+	defaultThinkingLevel?: SettingValueOf<typeof cfgDefaultThinkingLevel>;
 }
 type SettingProvenance = "env" | "runtime" | "overlay" | "project" | "global" | "default";
 interface SettingProvenanceDetails {
@@ -5525,1293 +5883,6 @@ declare class Settings {
 	/** Drop the runtime override (a launch flag such as `--smol`) of `role`, so the layers below decide it. */
 	clearModelRoleOverride(role: string): void;
 }
-interface UiBoolean extends UiBase {
-}
-interface UiEnum<T extends readonly string[]> extends UiBase {
-	/** Submenu options. When omitted, the enum renders as an inline toggle derived from `values`. */
-	options?: ReadonlyArray<SubmenuOption<T[number]>>;
-}
-interface UiNumber extends UiBase {
-	/** Submenu options. Without options, a numeric setting has no UI representation (intentional hide). */
-	options?: ReadonlyArray<SubmenuOption>;
-}
-interface UiString extends UiBase {
-	/** Mask the value in both the settings row and text editor. */
-	secret?: boolean;
-	/**
-	 * Submenu options.
-	 *  - Array  → submenu with these choices.
-	 *  - "runtime" → submenu populated by the runtime layer (theme registry, etc.).
-	 *  - Omitted → renders as a free text input.
-	 */
-	options?: ReadonlyArray<SubmenuOption> | "runtime";
-}
-interface UiArray extends UiBase {
-	/** Membership choices. Without options or a JSON editor, the array stays config-file only. */
-	options?: ReadonlyArray<SubmenuOption>;
-	/** Opt in to free-form JSON editing instead of a membership picker. */
-	editor?: "json";
-	/** Selection order is meaningful; the editor renders positions and supports reordering. */
-	ordered?: boolean;
-}
-type SettingEnv<T> = string | {
-	name: string;
-	/** Maps the raw variable to a value; `undefined` means "not set". Defaults to the type parser. */
-	parse?: (raw: string) => T | undefined;
-	/**
-	 * The variable only replaces the default (env vars documented as fallbacks of a config key):
-	 *  - `true`: any settings layer configuring a non-null value wins over it.
-	 *  - `"blank"`: likewise, but a configured empty/whitespace string also yields to the variable.
-	 */
-	fallback?: true | "blank";
-};
-type ProtocolHost = "rpc" | "acp";
-interface DefinitionBase {
-	/** Dotted setting path as written in config files, e.g. `"lsp.diagnosticsOnWrite"`. */
-	id: string;
-	/**
-	 * Marks a credential: never printed or exported without an explicit request. Drives both CLI
-	 * redaction and settings-panel masking (together with `ui.secret`, see {@link Setting.isCredential}).
-	 */
-	credential?: true;
-	/**
-	 * Array entries may be objects scoping values to working-directory prefixes
-	 * (`{ path(s)/pathPrefix(es), values | items | <valuesKey> }`, see `config/settings.ts`);
-	 * `valuesKey` names the domain-specific alias for the values list (e.g. `models`, `patterns`),
-	 * and `itemType` selects whether unscoped/nested entries are strings (default) or rule objects.
-	 */
-	pathScoped?: {
-		valuesKey: string;
-		itemType?: "string" | "object";
-	};
-	/** Marks settings meaningful only in the terminal client (portable RPC/GUI metadata). */
-	tuiOnly?: true;
-	/** Marks settings cached at startup and requiring a restart to take effect. */
-	restartRequired?: true;
-	/**
-	 * Protocol hosts that start from this setting's default rather than the user's interactive
-	 * preference, unless the host configured a value itself.
-	 */
-	protocolDefault?: readonly ProtocolHost[];
-	/**
-	 * The prepaint frame (`modes/startup-composer.ts`) draws this setting from the last launch's
-	 * startup cache before settings load, so a `--config` / `PI_CONFIG_FILES` overlay configuring it
-	 * skips that frame (`overlaysKeepPrepaint`). Declare it only in `modes/settings.ts`: the CLI loads
-	 * that module alone to find these.
-	 */
-	prepaint?: true;
-	/**
-	 * Rejects a malformed configured value with a descriptive error. Runs on every load/reload and
-	 * before every write, so a typo fails loudly instead of silently reading as the default.
-	 */
-	validate?: (raw: unknown) => void;
-	/**
-	 * Rejects malformed raw layer structures (e.g. non-array scoped containers) before
-	 * {@link configuredValue} flattens path-scoped entries on file load/reload.
-	 */
-	validateRaw?: (raw: unknown) => void;
-	/**
-	 * Canonicalizes a value on its way in — text parsed by {@link Setting.parse} and every
-	 * `set`/`override` — e.g. flooring request limits. May throw like `validate`.
-	 */
-	normalize?: (value: unknown) => unknown;
-}
-interface BooleanDefinition extends DefinitionBase {
-	type: "boolean";
-	default: boolean | undefined;
-	env?: SettingEnv<boolean>;
-	ui?: UiBoolean;
-}
-interface StringDefinition extends DefinitionBase {
-	type: "string";
-	default: string | undefined;
-	env?: SettingEnv<string>;
-	ui?: UiString;
-}
-interface NumberDefinition extends DefinitionBase {
-	type: "number";
-	default: number | undefined;
-	env?: SettingEnv<number>;
-	ui?: UiNumber;
-}
-interface EnumDefinition<T extends readonly string[] = readonly string[]> extends DefinitionBase {
-	type: "enum";
-	values: T;
-	default: T[number];
-	env?: SettingEnv<T[number]>;
-	ui?: UiEnum<T>;
-}
-type ArrayMergeStrategy = "replace" | "prepend" | "append";
-interface ArrayDefinition<T = unknown> extends DefinitionBase {
-	type: "array";
-	default: readonly T[];
-	env?: SettingEnv<readonly T[]>;
-	/**
-	 * How higher-precedence config layers (`project`, `--config` overlay) combine with lower
-	 * layers (`global`):
-	 *  - `"replace"` (default): a configured array replaces lower layers wholesale.
-	 *  - `"prepend"`: higher-layer entries are placed before lower-layer entries.
-	 *  - `"append"`: higher-layer entries are placed after lower-layer entries.
-	 *
-	 * Runtime overrides (`Setting.override`) still replace the effective list wholesale.
-	 */
-	merge?: ArrayMergeStrategy;
-	/**
-	 * Closed vocabulary for the entries (`label` names one entry in messages, e.g. "status line
-	 * segment"). Writes naming an unknown entry are rejected; configured values that already contain
-	 * one load unchanged with a single warning per entry, so a retired id never breaks startup.
-	 */
-	items?: {
-		values: readonly string[];
-		label: string;
-	};
-	ui?: UiArray;
-}
-interface RecordDefinition<T = unknown> extends DefinitionBase {
-	type: "record";
-	default: Readonly<Record<string, T>>;
-	env?: SettingEnv<Readonly<Record<string, T>>>;
-	ui?: UiBase;
-}
-type SettingDefinition = BooleanDefinition | StringDefinition | NumberDefinition | EnumDefinition | ArrayDefinition | RecordDefinition;
-interface SettingsScope {
-	readonly settings: Settings;
-	/** Registers teardown to run when the scope ends (session dispose). */
-	addDisposer?(dispose: () => void): void;
-}
-type ScopeLike = Settings | SettingsScope;
-interface ValueCacheEntry {
-	revision: number;
-	inputs: readonly unknown[];
-	value: unknown;
-}
-declare abstract class Derived<T> {
-	/**
-	 * Process-unique index of this handle/derivation: its entry in every `Settings.valueCache`,
-	 * and for leaf settings its change-listener bucket.
-	 */
-	readonly slot: number;
-	/** Leaf settings this value depends on (change notifications subscribe to these). */
-	abstract get sources(): readonly AnySetting[];
-	/**
-	 * Registry plumbing: current input values for `settings`; the derivation recomputes only when
-	 * one changes identity. Read values through {@link get}.
-	 */
-	abstract inputs(settings: Settings): readonly unknown[];
-	/** Registry plumbing: computes the value from `inputs` (as returned by {@link inputs}). */
-	abstract compute(inputs: readonly unknown[], settings: Settings): T;
-	/** Latest value in `scope`. */
-	get(scope: ScopeLike): T;
-	/** Derives a memoized value from this one. */
-	map<U>(fn: (value: T) => U): Derived<U>;
-	/**
-	 * Calls `onChange(next, previous)` whenever this value changes in `scope`, coalesced per microtask
-	 * so a bulk reload touching several inputs fires once. When `scope` owns a lifetime
-	 * ({@link SettingsScope.addDisposer}, e.g. an `AgentSession`), the listener is removed with it.
-	 * Errors and rejections are logged, never thrown. Returns an unsubscribe function.
-	 */
-	listen(scope: ScopeLike, onChange: (value: T, previous: T) => void | Promise<void>): () => void;
-}
-declare class Setting<T, Id extends string = string> extends Derived<T> {
-	#private;
-	readonly id: Id;
-	/** {@link id} split into its dotted path, as addressed within a settings layer. */
-	readonly segments: readonly string[];
-	readonly definition: SettingDefinition;
-	/** Environment variable supplying this value, if declared (see {@link SettingEnv}). */
-	readonly envName: string | undefined;
-	/** How {@link envName} yields to configured layers: `false` = it overrides them (see {@link SettingEnv}). */
-	readonly envFallback: boolean | "blank";
-	constructor(definition: SettingDefinition & {
-		id: Id;
-	});
-	get sources(): readonly AnySetting[];
-	/** Fresh copy of the default value (arrays/records are cloned so callers may mutate). */
-	get default(): T;
-	/** Declared value kind. */
-	get type(): SettingDefinition["type"];
-	/** Allowed values for enum settings. */
-	get enumValues(): readonly string[] | undefined;
-	/** Settings-panel metadata; `undefined` for config-file-only settings. */
-	get ui(): AnyUiMetadata | undefined;
-	/** Whether this setting is meaningful only in the terminal client. */
-	get tuiOnly(): boolean;
-	/** Whether this setting is cached during startup and needs a restart to take effect. */
-	get restartRequired(): boolean;
-	/** Whether the value is a credential (explicit marker or legacy `ui.secret`). */
-	get isCredential(): boolean;
-	/** Value supplied by the environment variable, or `undefined` when unset or unparseable. */
-	envValue(): T | undefined;
-	get(scope: ScopeLike): T;
-	/**
-	 * Value from the settings layers alone (runtime, `--config` overlay, project, global, default),
-	 * ignoring the environment variable — what the settings panel shows and edits.
-	 */
-	layered(scope: ScopeLike): T;
-	/**
-	 * Parses user- or agent-supplied text (`omp config set`, `write cfg://…`) into a value of this
-	 * setting's type. Booleans accept true/false, yes/no, on/off, 1/0; arrays and records take JSON;
-	 * strings and enums accept bare text or a JSON-quoted string.
-	 *
-	 * @throws Error when the text does not fit the type or enum values.
-	 */
-	parse(text: string): T;
-	/** Whether `value` fits this setting's declared type (and enum values). */
-	accepts(value: unknown): boolean;
-	inputs(settings: Settings): readonly unknown[];
-	compute(inputs: readonly unknown[], settings: Settings): T;
-	/**
-	 * Registry plumbing run by `Settings` before every write (handle writes and constructor overrides).
-	 *
-	 * @throws Error when `value` names an entry outside {@link ArrayDefinition.items}, fails `validate`
-	 * (checked first for their specific messages), or does not fit the declared type ({@link accepts}).
-	 */
-	assertWritable(value: unknown): void;
-	/**
-	 * Registry plumbing run by `Settings` on every load/reload for the merged, not yet path-scope-resolved value.
-	 *
-	 * @throws Error when `raw` fails `validateRaw`.
-	 */
-	checkRaw(raw: unknown): void;
-	/**
-	 * Registry plumbing run by `Settings` on every load/reload for the value `settings` configures.
-	 *
-	 * @throws Error when `raw` fails `validate`. Unknown {@link ArrayDefinition.items} entries only warn,
-	 * once each per instance.
-	 */
-	checkConfigured(settings: Settings, raw: unknown): void;
-	/**
-	 * Persists `value` to the global config; `undefined` removes the key ({@link unset}).
-	 *
-	 * @throws Error when the value does not fit the definition (see {@link assertWritable}).
-	 */
-	set(scope: ScopeLike, value: T): void;
-	/**
-	 * Runtime-only override (not persisted); `undefined` removes it ({@link clearOverride}).
-	 *
-	 * @throws Error when the value does not fit the definition (see {@link assertWritable}).
-	 */
-	override(scope: ScopeLike, value: T): void;
-	/**
-	 * Removes the key from the persisted global config: any other layer or environment variable that
-	 * configures this setting still applies, otherwise the default.
-	 */
-	unset(scope: ScopeLike): void;
-	/**
-	 * Persists one entry of this record setting to the global config; `undefined` removes the entry.
-	 * The record's other entries, persisted or supplied by another layer, stay as they are.
-	 *
-	 * @throws Error when this is not a record setting or the entry does not fit the definition.
-	 */
-	setEntry(scope: ScopeLike, key: string, value: RecordEntryOf<T> | undefined): void;
-	/**
-	 * Adds (`member`) or removes `item` in this list setting's persisted global value, leaving every
-	 * other item as it is.
-	 *
-	 * @throws Error when this is not a list setting or the resulting list does not fit the definition.
-	 */
-	setMember(scope: ScopeLike, item: string, options: {
-		member: boolean;
-	}): void;
-	/**
-	 * Holds the default as a runtime override only while no persisted layer — global, project,
-	 * `--config` overlay — configures this setting; no-op when the environment or any layer already
-	 * configures it, and dropped by a global write ({@link set}, {@link setEntry}, {@link setMember}) or
-	 * {@link unset} of this setting or when a reload or re-scope configures it (protocol-host defaults).
-	 */
-	pinDefault(scope: ScopeLike): void;
-	/** Removes a runtime override, restoring the persisted/default value. */
-	clearOverride(scope: ScopeLike): void;
-	/** Whether the environment or any settings layer (runtime, overlay, project, global) sets this value. */
-	isConfigured(scope: ScopeLike): boolean;
-	/** Layer supplying the effective value. */
-	provenance(scope: ScopeLike): SettingProvenance;
-}
-type SettingValueOf<H> = H extends Derived<infer T> ? T : never;
-type RecordEntryOf<T> = T extends Readonly<Record<string, infer V>> ? V : never;
-type AnySetting = Setting<unknown>;
-interface WarnState {
-	/** Invalid configured value each setting (by id) last warned about; re-armed once the value is fixed. */
-	readonly invalid: Map<string, unknown>;
-	/** Unknown `items` entries each setting (by id) warned about that are still configured. */
-	readonly items: Map<string, Set<string>>;
-}
-declare const cfgDefaultThinkingLevel: Setting<Effort | "auto", "defaultThinkingLevel">;
-interface SessionModelPreset {
-	preset?: string;
-	roles?: Record<string, string | null>;
-	defaultThinkingLevel?: SettingValueOf<typeof cfgDefaultThinkingLevel>;
-}
-interface AiuTotals {
-	reportedZero?: true;
-	/** Reported charge in nano-AIU (1e9 = 1 credit). */
-	nano: number;
-	/** Calls whose model declares a billing frame (`reports-aiu`) that never arrived; positive makes `nano` a lower bound. */
-	unknownCalls: number;
-}
-type JobOutputKind = "output" | "pipe" | "file";
-interface JobOutputStreamInfo {
-	readonly id: number;
-	readonly kind: JobOutputKind;
-	readonly label: string;
-	readonly lines: number;
-	readonly partial: boolean;
-	readonly firstKeptLine: number;
-	readonly bytes: number;
-	readonly open: boolean;
-	readonly binary: boolean;
-	readonly modified?: number;
-	readonly replacedBy?: number;
-}
-interface JobOutputReadRequest {
-	readonly from: number;
-	readonly max: number;
-	readonly newest?: boolean;
-}
-interface JobOutputLines {
-	readonly from: number;
-	readonly lines: readonly string[];
-	readonly clipped: readonly number[];
-	readonly firstKeptLine: number;
-	readonly total: number;
-	readonly partial: boolean;
-	readonly open: boolean;
-	readonly binary: boolean;
-}
-interface JobOutputSet {
-	list(): Promise<readonly JobOutputStreamInfo[]>;
-	readLines(streamId: number, request: JobOutputReadRequest): Promise<JobOutputLines | undefined>;
-}
-interface JobResultTail {
-	readonly streamId: number;
-	readonly uri: string;
-	readonly from: number;
-	readonly lines: readonly string[];
-	readonly fragment?: string;
-	/** True when `uri` points at a saved artifact that outlives the job row. */
-	readonly spilled?: boolean;
-}
-type JobWidgetState = 
-/** The cheap model is writing the spec; the view holds the model-free fallback meanwhile. */
-"authoring"
-/** The spec's rules drive the view. */
- | "live"
-/** No spec (no model, authoring failed, nothing to read yet): last line and rates only. */
- | "fallback";
-interface JobWidgetTrend {
-	/** `▲ 15%`, `▼ 3.2 ms`. */
-	text: string;
-	/** `success` when the move is toward `better`, `error` away from it, `muted` without a direction. */
-	tone: "success" | "error" | "muted";
-}
-interface JobWidgetHeadline {
-	/** Formatted value with its unit. */
-	text: string;
-	/** What the value is, when the title does not already say it (`decode`, `p50`). */
-	label?: string;
-	trend?: JobWidgetTrend;
-}
-interface JobWidgetSparkBlock {
-	kind: "spark";
-	/** What the series measures (`tok/s · nvfp4 b1`). */
-	label: string;
-	/** At most 48 values, oldest first, already downsampled. */
-	values: number[];
-	/** Domain of the chart; covers the values and every mark. */
-	min: number;
-	max: number;
-	/** Horizontal reference lines in value units (a target, a baseline). */
-	marks?: {
-		value: number;
-		label: string;
-		tone?: TspTone;
-	}[];
-	/** Latest value, formatted (`186 tok/s`). */
-	last: string;
-	/** Per-point tooltip text, same length as `values` (`12:04:31 · 186 tok/s`). */
-	tips?: string[];
-	tone?: TspTone;
-}
-interface JobWidgetBarsBlock {
-	kind: "bars";
-	label: string;
-	items: {
-		label: string;
-		value: number;
-		text: string;
-		tone?: TspTone;
-	}[];
-	/** The value a full bar stands for. */
-	max: number;
-}
-interface JobWidgetMeterBlock {
-	kind: "meter";
-	label: string;
-	/** 0–1. */
-	value: number;
-	/** `7/9 trials`. */
-	text: string;
-	tone?: TspTone;
-}
-interface JobWidgetStatBlock {
-	kind: "stat";
-	items: {
-		label: string;
-		text: string;
-		tone?: TspTone;
-		trend?: JobWidgetTrend;
-	}[];
-}
-interface JobWidgetGridBlock {
-	kind: "grid";
-	label: string;
-	items: {
-		label: string;
-		text: string;
-		tone: TspTone;
-	}[];
-}
-interface JobWidgetTextBlock {
-	kind: "text";
-	text: string;
-}
-type JobWidgetBlock = JobWidgetSparkBlock | JobWidgetBarsBlock | JobWidgetMeterBlock | JobWidgetStatBlock | JobWidgetGridBlock | JobWidgetTextBlock;
-interface JobWidgetView {
-	/** Short name of what is being watched (`loadtest · 3 models`). */
-	title: string;
-	headline?: JobWidgetHeadline;
-	/** What the job is doing now: a subagent's stage, or the last line of output. */
-	stage?: string;
-	/** Top to bottom; the first block is the primary one, and compact views show only it. */
-	blocks: JobWidgetBlock[];
-	state: JobWidgetState;
-	/** Epoch ms of the newest data the view reflects. */
-	updatedAt: number;
-}
-interface JobTextChunk {
-	/** Offset of `text`'s first unit; past the requested `from` when older text was dropped. */
-	start: number;
-	/** Offset just past `text`: the next read's `from`. */
-	end: number;
-	text: string;
-	/** Whether more text may arrive. */
-	open: boolean;
-}
-interface JobTextSource {
-	/** Stable id a widget rule names in `from`: `out`, `pipe:1`, `file:2`, `tools`, `cargo-bench:pipe:1`. */
-	readonly id: string;
-	/** What the text is, for the widget author (`cargo nextest run … → tail -n 5`). */
-	readonly label: string;
-	read(from: number): JobTextChunk;
-}
-interface JobWidgetBrief {
-	kind: "bash" | "task";
-	/** bash: the full command line. */
-	command?: string;
-	/** bash: seconds until the command is killed; absent when it has no timeout. */
-	timeoutSec?: number;
-	/** task: the assignment the subagent was given. */
-	task?: string;
-	/** The model's intent line on the call that started the job. */
-	intent?: string;
-	/** task: what the subagent says is worth watching, from its completion probe. */
-	watch?: string;
-	/** task: the subagent's current stage, from its completion probe. */
-	stage?: string;
-}
-interface JobWidgetInputs {
-	/** The job's text sources now; a task's list grows as its subagent starts jobs. */
-	sources(): readonly JobTextSource[];
-	brief(): JobWidgetBrief;
-}
-type AsyncJobType = "bash" | "task" | "eval" | "extension";
-type AsyncJobOrigin = "command" | "shellChild" | "eval";
-interface AsyncJobDetails extends Record<string, unknown> {
-	/** Images recovered from command output, independent of text truncation. */
-	images?: ImageContent[];
-	/** Tool output metadata needed when a completion is delivered or recovered later. */
-	meta?: OutputMeta;
-}
-interface AsyncJob {
-	readonly generation: number;
-	origin?: AsyncJobOrigin;
-	holdsRun?: boolean;
-	deadlineAt?: number;
-	quietEligible?: boolean;
-	quiet?: boolean;
-	outputs?: JobOutputSet;
-	resultTail?: JobResultTail;
-	/** Unused long-first-wait credit: this job spent its nonzero foreground window before promotion. */
-	foregroundWindowSpent?: boolean;
-	id: string;
-	type: AsyncJobType;
-	status: "running" | "completed" | "failed" | "cancelled";
-	startTime: number;
-	/** When the job's run settled; `endTime - startTime` is its frozen run duration. */
-	endTime?: number;
-	/** Compatibility timestamp set after the job body has fully settled, including cancellation. */
-	endedAt?: number;
-	label: string;
-	/**
-	 * What the job is for, in the model's words: the `i` intent on the call
-	 * that started it, as one line of plain text. Job views lead with it over
-	 * the `label`. Only tools whose call starts a single job set it.
-	 */
-	intent?: string;
-	/**
-	 * The tool call whose run this job is (an `eval` cell, a `bash` command). A session tool
-	 * called from inside that run (eval's tool bridge, a shell tool command) carries it as
-	 * `parentToolCallId`, so it can tell the job it runs in from the jobs it may wait on.
-	 */
-	toolCallId?: string;
-	/**
-	 * The user's request a `/tan` job carries out, verbatim. The owner never ran
-	 * that work, so its completion reaches the owner as a breadcrumb and a hidden
-	 * record linking the output, never as an `async-result` turn, and the job
-	 * never holds the owner's run open ({@link holdsOwnerRun}).
-	 */
-	request?: string;
-	abortController: AbortController;
-	promise: Promise<void>;
-	resultText?: string;
-	errorText?: string;
-	/**
-	 * Parsed structured completion for a job whose work selected an output
-	 * schema. Set from the body's {@link AsyncJobRunResult} or from an
-	 * {@link AsyncJobError}. The job row is the carrier — every delivery
-	 * attempt, redelivery, and `proc://` snapshot reads it from here.
-	 */
-	structured?: StructuredSubagentOutput;
-	/** Latest progress text the running job reported (a bash job's output tail). */
-	progressText?: string;
-	/** Latest tool-render details reported by the running job. */
-	latestDetails?: AsyncJobDetails;
-	/**
-	 * Registry id of the agent that owns the job (e.g. "Main", "AuthLoader"):
-	 * the one that registered it, or the parent a finishing subagent handed it
-	 * to ({@link AsyncJobManagerApi.transferJobs}). Used by scoped cancel/list
-	 * APIs so a subagent's teardown does not cancel its parent's jobs, and to
-	 * route the result. Undefined for callers that don't supply an id (e.g.
-	 * legacy tests, SDK consumers without an agent context).
-	 */
-	ownerId?: string;
-	/**
-	 * Registry id of the subagent this job runs (task/tan/vibe jobs). Lets
-	 * job-view code link a job row to its AgentRegistry ref even when the job
-	 * id differs from the agent id (vibe turn jobs, tan clones).
-	 */
-	agentId?: string;
-	/**
-	 * Whether this job's turn published the agent's `<agentId>.md` output. A
-	 * follow-up turn that neither yielded nor produced a message result writes
-	 * none, so `agent://<agentId>` still holds an earlier turn's output; job
-	 * bodies that know this report it so deliveries advertise only the handles
-	 * that answer for this turn. Undefined where the body does not report it.
-	 */
-	agentOutputPublished?: boolean;
-	/** The process the job runs, when it spawns one. */
-	process?: AsyncJobProcess;
-	/** What the job's live widget reads; set by bash and task jobs. */
-	widgetInputs?: JobWidgetInputs;
-	/**
-	 * Job is registered but parked behind a caller-managed gate (e.g. a task
-	 * batch semaphore). Queued jobs do not count toward the running-job limit
-	 * until the caller invokes `markRunning()` from the run context.
-	 */
-	queued?: boolean;
-	/**
-	 * Job backs a foreground tool call that may still auto-background. It is
-	 * hidden from job listings and its delivery is suppressed until
-	 * {@link AsyncJobManager.backgroundJob} promotes it; a call that finishes in
-	 * the foreground hands it to {@link AsyncJobManager.releaseForegroundJob}.
-	 */
-	foreground?: boolean;
-	/**
-	 * Wave key shared by the jobs one `task` call started with `wake: "all"`.
-	 * A member that settles while another of the same owner and key still runs
-	 * holds its push for a window ({@link AsyncJobManagerOptions.waveHoldMs});
-	 * each later settle restarts the window for every member it holds. The
-	 * window's end, or the last member settling or being cancelled (a cancelled
-	 * job delivers nothing, so its run need not finish unwinding), releases the
-	 * held pushes back to back in registration order, so the owner wakes once
-	 * per batch, never blocked for long on one slow member.
-	 */
-	deliveryGroup?: string;
-	/** Epoch ms when this settled wave member's held push is released, while held (see {@link deliveryGroup}). */
-	waveHeldUntil?: number;
-	/**
-	 * Disposal closure for a detached spawn's temporary artifacts directory
-	 * that `runStructuredSubagent()` retained past completion (so a
-	 * delayed `agent://<id>` handle in an `async-result` delivery still
-	 * resolves). The manager invokes and clears this exactly once — on
-	 * eviction or manager disposal — so the retained directory does not
-	 * outlive the job row it was kept alive for.
-	 */
-	retainedArtifactsCleanup?: () => Promise<void>;
-}
-interface AsyncJobProcess {
-	/** Stable PID of a lone external eligible for service adoption, never a pipeline stage. */
-	readonly adoptablePid?: number;
-	/** Full command line; the job label is cut to 120 characters. */
-	readonly command: string;
-	/** Directory the command started in. */
-	readonly cwd: string;
-	/** Live pids the command spawned, in spawn order; empty before it starts and after it ends. */
-	pids(): readonly number[];
-	/**
-	 * The command's output that never reaches its own: copies of the bytes crossing its pipes and the files it
-	 * redirects into, kept with the job row (`proc://<id>/streams`).
-	 */
-	readonly streams?: PipeStreams;
-	/** Milliseconds since the UNIX epoch the command last wrote its own output; undefined before it wrote. */
-	outputModified?(): number | undefined;
-	/**
-	 * The run's shell trace: the live one while it runs, the final one once it ended. Undefined before the first
-	 * poll, and always with the shell visualization off.
-	 */
-	trace?(): ShellTrace | undefined;
-}
-interface SourceMeta {
-	/** Provider ID that loaded this item */
-	provider: string;
-	/** Provider display name (for UI) */
-	providerName: string;
-	/** Absolute path to the source file */
-	path: string;
-	/** Whether this came from user-level, project-level, or native config */
-	level: "user" | "project" | "native";
-	/**
-	 * Registry or CLI source that supplied a plugin root, when the provider
-	 * tracks it (currently `claude-plugins`: `"omp"` for omp's own registry,
-	 * `"plugin-dir"` for `--plugin-dir`).
-	 */
-	origin?: string;
-	/**
-	 * Plugin or package name supplying this item, for registry-backed providers
-	 * (`claude-plugins` and `agent-plugins` use the plugin name, `omp-plugins`
-	 * the extension package directory name, `skillshare` the package name).
-	 * Preferred by `skillNamespace` in `extensibility/skills.ts` over parsing
-	 * the item's path, since installed plugin caches
-	 * (`~/.omp/plugins/cache/plugins/<marketplace>/<plugin>/<version>/skills/...`)
-	 * put the version, not the plugin name, in the path segment owning `skills/`.
-	 */
-	pluginName?: string;
-	/**
-	 * Filesystem-resolved plugin root supplying this item. Body read paths
-	 * substitute `${CLAUDE_PLUGIN_ROOT}` / `${OMP_PLUGIN_ROOT}` in Markdown
-	 * bodies with it, matching Claude Code's in-body resolution (#20165).
-	 */
-	pluginRoot?: string;
-}
-interface SubagentProgressPayload {
-	index: number;
-	agent: string;
-	agentSource: AgentSource;
-	task: string;
-	parentToolCallId?: string;
-	/** Registry id of the spawning subagent for nested spawns; absent at the root. */
-	parentSubagentId?: string;
-	assignment?: string;
-	progress: AgentProgress$1;
-	sessionFile?: string;
-	/** See {@link SubagentLifecyclePayload.detached}. */
-	detached?: boolean;
-}
-type SubagentRunEnd = "completed" | "failed" | "aborted";
-interface SubagentLifecyclePayload {
-	id: string;
-	agent: string;
-	agentSource: AgentSource;
-	description?: string;
-	status: "started" | SubagentRunEnd;
-	sessionFile?: string;
-	parentToolCallId?: string;
-	/** Registry id of the spawning subagent for nested spawns; absent at the root. */
-	parentSubagentId?: string;
-	index: number;
-	/**
-	 * Spawn runs as a detached background job: the parent turn keeps working
-	 * while this agent runs. Sync task spawns (parent blocked on the call) and
-	 * eval `agent()` bridge spawns (rendered inside their eval cell) leave this
-	 * unset — surfaces like the subagent HUD only list detached spawns.
-	 */
-	detached?: boolean;
-}
-type TodoStatus = "pending" | "in_progress" | "completed" | "abandoned";
-interface TodoItem {
-	content: string;
-	status: TodoStatus;
-	details?: string;
-	notes?: string[];
-}
-interface TodoPhase {
-	name: string;
-	tasks: TodoItem[];
-}
-interface CustomAgentMessages {
-	bashExecution: BashExecutionMessage;
-	pythonExecution: PythonExecutionMessage;
-	custom: CustomMessage$1;
-	hookMessage: HookMessage$1;
-	branchSummary: BranchSummaryMessage;
-	compactionSummary: CompactionSummaryMessage;
-	fileMention: FileMentionMessage;
-}
-type CustomMessageContent = string | (TextContent | ImageContent)[];
-interface BashExecutionMessage {
-	role: "bashExecution";
-	command: string;
-	output: string;
-	exitCode: number | undefined;
-	cancelled: boolean;
-	truncated: boolean;
-	/** Images extracted from terminal graphics in the command's stdout. */
-	images?: ImageContent[];
-	meta?: OutputMeta;
-	timestamp: number;
-	/** If true, this message is excluded from LLM context (!! prefix) */
-	excludeFromContext?: boolean;
-	/** Command ended in a different working directory than it started in; next command resets cwd. */
-	movedCwd?: boolean;
-	/** Command ended with `set -e` enabled; next command starts with it off. */
-	errexit?: boolean;
-}
-interface PythonExecutionMessage {
-	role: "pythonExecution";
-	code: string;
-	output: string;
-	exitCode: number | undefined;
-	cancelled: boolean;
-	truncated: boolean;
-	meta?: OutputMeta;
-	timestamp: number;
-	/** If true, this message is excluded from LLM context ($ prefix) */
-	excludeFromContext?: boolean;
-}
-interface CustomMessage$1<T = unknown> {
-	role: "custom";
-	customType: string;
-	content: CustomMessageContent;
-	display: boolean;
-	details?: T;
-	/** Who initiated this message for billing/attribution semantics. */
-	attribution?: MessageAttribution;
-	/** Rendered and saved, never sent to the model (like `!!` bash rows). */
-	excludeFromContext?: boolean;
-	timestamp: number;
-}
-interface HookMessage$1<T = unknown> {
-	role: "hookMessage";
-	customType: string;
-	content: CustomMessageContent;
-	display: boolean;
-	details?: T;
-	/** Who initiated this message for billing/attribution semantics. */
-	attribution?: MessageAttribution;
-	timestamp: number;
-}
-interface FileMentionMessage {
-	role: "fileMention";
-	files: Array<{
-		path: string;
-		content: string;
-		lineCount?: number;
-		/** File size in bytes, if known. */
-		byteSize?: number;
-		/** Why the file contents were omitted from auto-read. */
-		skippedReason?: "tooLarge" | "binary";
-		image?: ImageContent;
-		audio?: AudioContent;
-		video?: VideoReferenceContent;
-	}>;
-	timestamp: number;
-}
-interface ContextUsage {
-	/** Estimated context tokens. */
-	tokens: number;
-	contextWindow: number;
-	/** Context usage as percentage of context window. */
-	percent: number;
-}
-type LivePhase = "connecting" | "listening" | "working" | "speaking" | "muted" | "error";
-type MentionCategoryId = "files" | "models" | "chat" | "vcs" | "integrations" | "ssh" | "secrets";
-interface Rule {
-	/** Rule name (derived from filename) */
-	name: string;
-	/** Absolute path to rule file */
-	path: string;
-	/** Rule content (after frontmatter stripped) */
-	content: string;
-	/** Globs this rule applies to (if any) */
-	globs?: string[];
-	/** Whether to always include this rule */
-	alwaysApply?: boolean;
-	/** Description (for agent-requested rules) */
-	description?: string;
-	/** Regex condition(s) that can trigger TTSR interruption. */
-	condition?: string[];
-	/** ast-grep pattern condition(s) that can trigger TTSR interruption (edit/write streams only). */
-	astCondition?: string[];
-	/**
-	 * Judged-rule question: asked of the `judge` model role once an in-scope output completes,
-	 * never mid-stream. A yes delivers the rule as a non-interrupting warning; `condition` /
-	 * `astCondition`, when also set, only gate whether the question is asked.
-	 */
-	question?: string;
-	/** Optional stream scope tokens (for example: text, thinking, tool:edit(*.ts)). */
-	scope?: string[];
-	/** Lowercased agent-name globs this rule applies to (absent = every agent). */
-	agents?: string[];
-	/** Per-rule TTSR interrupt mode override (falls back to global ttsr.interruptMode). */
-	interruptMode?: "never" | "prose-only" | "tool-only" | "always";
-	/** Per-rule TTSR repeat override (falls back to global ttsr.repeatMode); `always` is a one-turn gap, so the retry or continuation its own reminder spawns cannot re-fire it. */
-	repeatMode?: "once" | "after-gap" | "always";
-	/** Source metadata */
-	_source: SourceMeta;
-}
-interface WorkPoolYieldItem {
-	id: string;
-	index: number;
-}
-type PromptCacheRefresh = "prewarm" | "replay";
-type CacheWarmingMode = "off" | "streaming" | "idle";
-type CacheWarmingRentMethod = PromptCacheRefresh;
-interface CacheWarmingRefreshStart {
-	phase: "streaming" | "idle";
-	method: CacheWarmingRentMethod;
-	provider: string;
-	model: string;
-}
-interface CacheWarmingRefreshEnd extends CacheWarmingRefreshStart {
-	outcome: "hit" | "miss" | "error" | "aborted";
-	/** Present only when onWarmed recorded this refresh, including an aborted one the provider had already accepted. */
-	usage?: Usage;
-	/** Why warming stopped; absent when warming continues (the refresh rescheduled, or a new request replaced the run). */
-	warmingStopReason?: string;
-}
-interface PublishedShellJob {
-	readonly id: string;
-	readonly token: number;
-	readonly label: string;
-	readonly pid?: number;
-	readonly deadlineAt?: number;
-	readonly observeOnly: boolean;
-	readonly streams: boolean;
-}
-interface RetryErrorUpdate {
-	entryId: string;
-	persistenceKey?: string;
-	note: string;
-	retryRecovery: AssistantRetryRecovery;
-}
-type AgentSessionEvent = AgentEvent | {
-	type: "agent_pause";
-	/** Messages of the model loop that stopped, as its `agent_end` would carry them. */
-	messages: AgentMessage[];
-	/**
-	 * True when the model finished its turn and something outside it resumes the run:
-	 * queued input, a peer message, a background-job result or a child agent. False
-	 * while the session continues the model's own work (retry, compaction continuation,
-	 * stop-time reminders, hook continuations).
-	 */
-	yielded: boolean;
-	/**
-	 * True when nothing the session scheduled resumes the run: it waits only on outside
-	 * work (a background job, child agent or peer message; see {@link WakeSources}).
-	 */
-	awaiting: boolean;
-} | {
-	type: "auto_compaction_start";
-	reason: "threshold" | "overflow" | "idle" | "incomplete";
-	action: "context-full" | "remote" | "handoff" | "shake" | "spotlight" | "smolscan" | "snapcompact";
-} | {
-	type: "auto_compaction_end";
-	action: "context-full" | "remote" | "handoff" | "shake" | "spotlight" | "smolscan" | "snapcompact";
-	result: CompactionResult | undefined;
-	aborted: boolean;
-	willRetry: boolean;
-	errorMessage?: string;
-	/** True when compaction was skipped for a benign reason. */
-	skipped?: boolean;
-} | {
-	type: "manual_compaction_start";
-	/** The `/compact <mode>` subcommand, when one was given. */
-	mode?: string;
-} | {
-	type: "manual_compaction_end";
-	/** Present when the compaction committed. */
-	result?: CompactionResult;
-	/** True when the compaction was cancelled (abort, or a `session_before_compact` hook). */
-	aborted: boolean;
-	/** True when there was nothing to compact; `errorMessage` says why. */
-	skipped?: boolean;
-	errorMessage?: string;
-} | {
-	type: "auto_retry_start";
-	attempt: number;
-	maxAttempts: number;
-	delayMs: number;
-	errorMessage: string;
-	errorId?: number;
-} | {
-	type: "auto_retry_end";
-	success: boolean;
-	attempt: number;
-	finalError?: string;
-	retryErrors?: RetryErrorUpdate[];
-} | ({
-	type: "cache_warming_start";
-} & CacheWarmingRefreshStart) | ({
-	type: "cache_warming_end";
-} & CacheWarmingRefreshEnd) | {
-	type: "retry_fallback_applied";
-	from: string;
-	to: string;
-	role: string;
-	reason?: string;
-} | {
-	type: "retry_fallback_succeeded";
-	model: string;
-	role: string;
-} | {
-	type: "model_changed";
-} | {
-	type: "config_warnings_changed";
-} | {
-	type: "advisor_cost_changed";
-} | {
-	type: "advisor_yielded";
-} | {
-	type: "advisor_catchup_start";
-	advisors: string[];
-} | {
-	type: "advisor_catchup_end";
-} | {
-	type: "ttsr_triggered";
-	rules: Rule[];
-} | {
-	type: "todo_reminder";
-	todos: TodoItem[];
-	attempt: number;
-	maxAttempts: number;
-} | {
-	type: "todo_auto_clear";
-} | {
-	type: "todo_updated";
-	phases: TodoPhase[];
-} | {
-	type: "irc_message";
-	message: CustomMessage$1;
-} | {
-	type: "notice";
-	level: "info" | "warning" | "error";
-	message: string;
-	source?: string;
-} | {
-	type: "thinking_level_changed";
-	thinkingLevel: ThinkingLevel | undefined;
-	/** The user-configured selector when it differs from the effective level. */
-	configured?: ConfiguredThinkingLevel;
-	/** The level `auto` resolved to this turn, once classified. */
-	resolved?: Effort;
-} | {
-	type: "goal_updated";
-	goal: Goal | null;
-	state?: GoalModeState;
-}
-/**
- * Coalesced authoritative snapshot of the user-restorable queue whenever its
- * displayable contents change. Remote UIs subscribe instead of polling
- * get_queue; advisor cards and internal steers are deliberately absent (same
- * filter as get_queue).
- */
- | {
-	type: "queue_update";
-	steering: SessionQueuedMessage[];
-	followUp: SessionQueuedMessage[];
-	display: QueueDisplaySnapshot;
-};
-interface QueueDisplaySnapshot {
-	steering: readonly string[];
-	followUp: readonly string[];
-	liveSteered: number;
-	richText?: {
-		steering: readonly (RichText | undefined)[];
-		followUp: readonly (RichText | undefined)[];
-	};
-}
-type CompactionMethod = "remote" | "snapcompact" | "handoff" | "soft" | "spotlight" | "shake" | "smolscan";
-type PendingIdleCompactionReason = "expired" | "refresh-missed" | "idle-timeout" | "model-switch";
-interface PendingColdCompaction {
-	/** First eligible method that will run (e.g. `"spotlight"` or `"shake"`). */
-	readonly method: CompactionMethod;
-	/** Ordered fallback methods evaluated by the idle gate. */
-	readonly methods: readonly CompactionMethod[];
-	/** Why the gate will run on the next user turn. */
-	readonly reason: PendingIdleCompactionReason;
-	/** Target token budget when the method trims to a target (`spotlight`, `shake`, `smolscan`). */
-	readonly targetTokens?: number;
-	/** Current context tokens, at or over `thresholdTokens`. */
-	readonly contextTokens: number;
-	/** Token count this pass runs from: the idle threshold, or after a switch the model's lower compaction trigger. */
-	readonly thresholdTokens: number;
-}
-interface IdleMaintenancePlan {
-	/** Epoch ms the armed idle compaction fires; absent when none is armed. */
-	compactionAt?: number;
-	/** An idle compaction started by this scheduler is running. */
-	compacting: boolean;
-}
-interface RetryFallbackRole {
-	/** Selector the role is assigned (the chain's primary). */
-	primary: string;
-	/** Fallback selectors walked after the primary; empty explicitly disables fallbacks. */
-	chain: string[];
-}
-type AdvisorRuntimeStatus = "running" | "paused" | "quota_exhausted" | "error" | "no_model";
-interface SessionLeaseReport {
-	held: string[];
-	unknown: string[];
-}
-interface AdvisorStatusOverviewEntry {
-	name: string;
-	status: AdvisorRuntimeStatus;
-	model?: Pick<Model, "provider" | "id">;
-	yielded: boolean;
-	backlog: number;
-	isPaused: boolean;
-}
-interface BtwHistoryTurn {
-	question: string;
-	/** Images attached to the question, sent again with it on later follow-ups. */
-	images?: readonly ImageContent[];
-	answer: string;
-	status: "running" | "complete" | "cancelled" | "error" | "interrupted";
-	createdAt: number;
-	updatedAt: number;
-	error?: string;
-}
-interface BtwHistoryRecord extends BtwHistoryTurn {
-	id: string;
-	leafId: string | null;
-	/** Display heading for the topic, e.g. `/sitrep`; `question` keeps the full text sent to the model. */
-	title?: string;
-	followUps?: readonly BtwHistoryTurn[];
-}
-type MemoryBackendId = "off" | "local" | "hindsight" | "mnemopi" | "sharpshooter";
-interface LogoutAccount {
-	credentialId: number;
-	provider: string;
-	label: string;
-	detail: string;
-	type: "api_key" | "oauth";
-	active: boolean;
-	connection?: {
-		disconnectLabel: string;
-		manage?: {
-			label: string;
-			url: string;
-		};
-	};
-}
-type RpcGoalOp = "get" | "create" | "resume" | "pause" | "drop";
-interface RpcGoalResult {
-	goal: Goal | null;
-	state: GoalModeState | null;
-}
-interface RpcModelPickerRole {
-	role: string;
-	/** The role's display tag. */
-	label: string;
-	/** Auto-selected: the role has no configured model. */
-	auto?: boolean;
-}
-interface RpcModelPickerRow {
-	provider: string;
-	id: string;
-	name: string;
-	/** The quick role this row applies (`@` search); the client passes it to `set_model`. */
-	role?: string;
-	/** Visible roles the model holds, built-in order first. */
-	roles?: RpcModelPickerRole[];
-	/** Steps of the model's thinking slider, low to high; absent when it has no effort to pick. */
-	thinking?: ConfiguredThinkingLevel[];
-	/** Model rows: the session's level as this model would run it. Quick-role rows: the role's explicit level. */
-	thinkingLevel?: ConfiguredThinkingLevel;
-	/** The session's context exceeds the model's window. */
-	overContext?: boolean;
-	/** The session runs this row: its model, or under `@` its active quick role. */
-	current?: boolean;
-}
-interface RpcModelPickerResult {
-	rows: RpcModelPickerRow[];
-	/** Leading rows in the Recent block; 0 when there is no such split. */
-	recent: number;
-	/** Matching rows before the limit. */
-	total: number;
-}
-interface RpcMessagesPage {
-	messages: AgentMessage[];
-	nextCursor?: string;
-	totalMessages: number;
-	/** Authoritative session identity of this page snapshot. */
-	sessionId?: string;
-	/** Authoritative SessionManager.bodyRevision of this page snapshot. */
-	bodyRevision?: number;
-	/** True when this page begins strictly after a requested `afterEntryId` anchor. */
-	incremental?: boolean;
-	/** Present on the first page when `afterEntryId` was supplied: whether the anchor exists on the active branch. */
-	anchorFound?: boolean;
-}
-interface ExtensionAskDialogOption {
-	label: string;
-	description?: string;
-	preview?: string;
-}
-interface ExtensionAskDialogQuestion {
-	id: string;
-	question: string;
-	header?: string;
-	options: ExtensionAskDialogOption[];
-	multi?: boolean;
-	recommended?: number;
-}
-interface ExtensionAskDialogResultItem {
-	id: string;
-	question: string;
-	options: string[];
-	multi: boolean;
-	selectedOptions: string[];
-	customInput?: string;
-	customInputImages?: ImageContent[];
-	note?: string;
-	noteImages?: ImageContent[];
-	/** Label of the option the note is on; unset when it is on the custom answer. */
-	noteOption?: string;
-	timedOut?: boolean;
-}
-interface ExtensionAskDialogSubmitResult {
-	kind: "submit";
-	results: ExtensionAskDialogResultItem[];
-}
-interface ExtensionAskDialogChatResult {
-	kind: "chat";
-}
-type ExtensionAskDialogResult = ExtensionAskDialogSubmitResult | ExtensionAskDialogChatResult;
-type UsageLimitState = {
-	/** Requests are served on the provider's low-priority (slow) lane. */
-	stage: "low_priority";
-	/** Epoch seconds when the limit that was hit resets. */
-	resetsAtSec: number;
-	/** Percent of the low-priority allowance still available, when reported. */
-	allowanceLeftPercent?: number;
-} | {
-	/** Requests run on a short wrap-up allowance past the limit. */
-	stage: "wrap_up";
-	/** Epoch seconds when the limit that was hit resets, if reported. */
-	resetsAtSec?: number;
-	/** Whether paid extra usage serves requests once the allowance is spent. */
-	extraUsage: boolean;
-};
-interface ScheduledPrompt {
-	/** Session-unique number `/schedule cancel` takes. */
-	readonly id: number;
-	readonly text: string;
-	/** Epoch ms the prompt is sent at. */
-	readonly dueAt: number;
-	readonly createdAt: number;
-}
-interface SubagentEventPayload {
-	id: string;
-	event: AgentSessionEvent;
-}
-type AsyncJobSnapshotItem = Pick<AsyncJob, "id" | "type" | "status" | "label" | "intent" | "startTime" | "endTime" | "endedAt" | "agentId" | "ownerId"> & {
-	cancellationPending?: boolean;
-	resultPreview?: string;
-	errorPreview?: string;
-	previewTruncated?: boolean;
-	/** Full command line of a job that runs a process; `label` is cut to 120 characters. */
-	command?: string;
-	/** The job's live widget (frozen once it settles), when a spec or fallback exists. */
-	widget?: JobWidgetView;
-	/** One line on what the command does and when it ends, while widgets are on (`JobWidgetRegistry.caption`). */
-	caption?: string;
-	/**
-	 * A running task job's latest completion self-estimate (0–100) from the subagent
-	 * completion probe (`task.completionProbe`); absent until the first estimate and once settled.
-	 */
-	completionPercent?: number;
-};
-interface HandedOffJob {
-	deadlineAt?: number;
-	observeOnly?: boolean;
-	id: string;
-	/** The job's command, cut like {@link AsyncJobSnapshotItem.label}. */
-	label: string;
-}
-interface ContextUsageBreakdown {
-	contextWindow: number;
-	anchored: boolean;
-	usedTokens: number;
-	systemPromptTokens: number;
-	systemToolsTokens: number;
-	systemContextTokens: number;
-	instructionFilesTokens: number;
-	skillsTokens: number;
-	messagesTokens: number;
-}
-interface SessionStats {
-	/** Entire session journal, including pre-compaction entries and sibling branches. */
-	history?: UsageStatistics & {
-		sampledAt: number;
-	};
-	sessionFile: string | undefined;
-	sessionId: string;
-	userMessages: number;
-	assistantMessages: number;
-	toolCalls: number;
-	toolResults: number;
-	totalMessages: number;
-	tokens: {
-		input: number;
-		output: number;
-		reasoning: number;
-		cacheRead: number;
-		cacheWrite: number;
-		total: number;
-	};
-	premiumRequests: number;
-	cost: number;
-	credits?: {
-		cost: number;
-		committedCost: number;
-		acuCost: number;
-	};
-	/** Calls whose provider reported no token counts (`Usage.tokensMissing`): `tokens` and `cost` undercount them. */
-	tokensMissingCalls?: number;
-	/** Server-reported AI credits of the session and its subagent tree; absent until a call reported or missed one. */
-	aiu?: AiuTotals;
-	/** Concrete provider-routed model ids with finalized turn counts. */
-	routedModels?: Record<string, number>;
-	/** Failed edits by the engine's `errorKind`. */
-	editRejections?: Record<string, number>;
-	contextUsage?: ContextUsage;
-}
-type RestoredQueuedMessage = {
-	text: string;
-	richText?: RichText;
-	images?: ImageContent[];
-	audios?: AudioContent[];
-};
-interface RestoredQueuedMessageWithDelivery extends RestoredQueuedMessage {
-	mode: "steer" | "followUp";
-	timestamp: number;
-}
-interface SessionQueuedMessage extends RestoredQueuedMessage {
-	id: string;
-	editable: boolean;
-	timestamp: number;
-}
 type AgentSource = "bundled" | "user" | "project";
 type StructuredSubagentSchemaMode = "permissive" | "strict";
 type StructuredSubagentSchemaSource = "caller" | "agent" | "session" | "none";
@@ -7021,6 +6092,370 @@ interface TaskToolDetails {
 interface NestedRepoPatch {
 	relativePath: string;
 	patch: string;
+}
+declare const CACHE_RETENTION_SETTING_VALUES: readonly [
+	"auto",
+	"short",
+	"long",
+	"none"
+];
+type CacheRetentionSettingValue = (typeof CACHE_RETENTION_SETTING_VALUES)[number];
+interface AiuTotals {
+	reportedZero?: true;
+	/** Reported charge in nano-AIU (1e9 = 1 credit). */
+	nano: number;
+	/** Calls whose model declares a billing frame (`reports-aiu`) that never arrived; positive makes `nano` a lower bound. */
+	unknownCalls: number;
+}
+type JobWidgetState = 
+/** The cheap model is writing the spec; the view holds the model-free fallback meanwhile. */
+"authoring"
+/** The spec's rules drive the view. */
+ | "live"
+/** No spec (no model, authoring failed, nothing to read yet): last line and rates only. */
+ | "fallback";
+interface JobWidgetTrend {
+	/** `▲ 15%`, `▼ 3.2 ms`. */
+	text: string;
+	/** `success` when the move is toward `better`, `error` away from it, `muted` without a direction. */
+	tone: "success" | "error" | "muted";
+}
+interface JobWidgetHeadline {
+	/** Formatted value with its unit. */
+	text: string;
+	/** What the value is, when the title does not already say it (`decode`, `p50`). */
+	label?: string;
+	trend?: JobWidgetTrend;
+}
+interface JobWidgetSparkBlock {
+	kind: "spark";
+	/** What the series measures (`tok/s · nvfp4 b1`). */
+	label: string;
+	/** At most 48 values, oldest first, already downsampled. */
+	values: number[];
+	/** Domain of the chart; covers the values and every mark. */
+	min: number;
+	max: number;
+	/** Horizontal reference lines in value units (a target, a baseline). */
+	marks?: {
+		value: number;
+		label: string;
+		tone?: TspTone;
+	}[];
+	/** Latest value, formatted (`186 tok/s`). */
+	last: string;
+	/** Per-point tooltip text, same length as `values` (`12:04:31 · 186 tok/s`). */
+	tips?: string[];
+	tone?: TspTone;
+}
+interface JobWidgetBarsBlock {
+	kind: "bars";
+	label: string;
+	items: {
+		label: string;
+		value: number;
+		text: string;
+		tone?: TspTone;
+	}[];
+	/** The value a full bar stands for. */
+	max: number;
+}
+interface JobWidgetMeterBlock {
+	kind: "meter";
+	label: string;
+	/** 0–1. */
+	value: number;
+	/** `7/9 trials`. */
+	text: string;
+	tone?: TspTone;
+}
+interface JobWidgetStatBlock {
+	kind: "stat";
+	items: {
+		label: string;
+		text: string;
+		tone?: TspTone;
+		trend?: JobWidgetTrend;
+	}[];
+}
+interface JobWidgetGridBlock {
+	kind: "grid";
+	label: string;
+	items: {
+		label: string;
+		text: string;
+		tone: TspTone;
+	}[];
+}
+interface JobWidgetTextBlock {
+	kind: "text";
+	text: string;
+}
+type JobWidgetBlock = JobWidgetSparkBlock | JobWidgetBarsBlock | JobWidgetMeterBlock | JobWidgetStatBlock | JobWidgetGridBlock | JobWidgetTextBlock;
+interface JobWidgetView {
+	/** Short name of what is being watched (`loadtest · 3 models`). */
+	title: string;
+	headline?: JobWidgetHeadline;
+	/** What the job is doing now: a subagent's stage, or the last line of output. */
+	stage?: string;
+	/** Top to bottom; the first block is the primary one, and compact views show only it. */
+	blocks: JobWidgetBlock[];
+	state: JobWidgetState;
+	/** Epoch ms of the newest data the view reflects. */
+	updatedAt: number;
+}
+interface ContextUsage {
+	/** Estimated context tokens. */
+	tokens: number;
+	contextWindow: number;
+	/** Context usage as percentage of context window. */
+	percent: number;
+}
+interface CustomAgentMessages {
+	bashExecution: BashExecutionMessage;
+	pythonExecution: PythonExecutionMessage;
+	custom: CustomMessage$1;
+	hookMessage: HookMessage$1;
+	branchSummary: BranchSummaryMessage;
+	compactionSummary: CompactionSummaryMessage;
+	fileMention: FileMentionMessage;
+}
+type CustomMessageContent = string | (TextContent | ImageContent)[];
+interface BashExecutionMessage {
+	role: "bashExecution";
+	command: string;
+	output: string;
+	exitCode: number | undefined;
+	cancelled: boolean;
+	truncated: boolean;
+	/** Images extracted from terminal graphics in the command's stdout. */
+	images?: ImageContent[];
+	meta?: OutputMeta;
+	timestamp: number;
+	/** If true, this message is excluded from LLM context (!! prefix) */
+	excludeFromContext?: boolean;
+	/** Command ended in a different working directory than it started in; next command resets cwd. */
+	movedCwd?: boolean;
+	/** Command ended with `set -e` enabled; next command starts with it off. */
+	errexit?: boolean;
+}
+interface PythonExecutionMessage {
+	role: "pythonExecution";
+	code: string;
+	output: string;
+	exitCode: number | undefined;
+	cancelled: boolean;
+	truncated: boolean;
+	meta?: OutputMeta;
+	timestamp: number;
+	/** If true, this message is excluded from LLM context ($ prefix) */
+	excludeFromContext?: boolean;
+}
+interface CustomMessage$1<T = unknown> {
+	role: "custom";
+	customType: string;
+	content: CustomMessageContent;
+	display: boolean;
+	details?: T;
+	/** Who initiated this message for billing/attribution semantics. */
+	attribution?: MessageAttribution;
+	/** Rendered and saved, never sent to the model (like `!!` bash rows). */
+	excludeFromContext?: boolean;
+	timestamp: number;
+}
+interface HookMessage$1<T = unknown> {
+	role: "hookMessage";
+	customType: string;
+	content: CustomMessageContent;
+	display: boolean;
+	details?: T;
+	/** Who initiated this message for billing/attribution semantics. */
+	attribution?: MessageAttribution;
+	timestamp: number;
+}
+interface FileMentionMessage {
+	role: "fileMention";
+	files: Array<{
+		path: string;
+		content: string;
+		lineCount?: number;
+		/** File size in bytes, if known. */
+		byteSize?: number;
+		/** Why the file contents were omitted from auto-read. */
+		skippedReason?: "tooLarge" | "binary";
+		image?: ImageContent;
+		audio?: AudioContent;
+		video?: VideoReferenceContent;
+	}>;
+	timestamp: number;
+}
+type CompactionMethod = "remote" | "snapcompact" | "handoff" | "soft" | "spotlight" | "shake" | "smolscan";
+type PendingIdleCompactionReason = "expired" | "refresh-missed" | "idle-timeout" | "model-switch";
+interface PendingColdCompaction {
+	/** First eligible method that will run (e.g. `"spotlight"` or `"shake"`). */
+	readonly method: CompactionMethod;
+	/** Ordered fallback methods evaluated by the idle gate. */
+	readonly methods: readonly CompactionMethod[];
+	/** Why the gate will run on the next user turn. */
+	readonly reason: PendingIdleCompactionReason;
+	/** Target token budget when the method trims to a target (`spotlight`, `shake`, `smolscan`). */
+	readonly targetTokens?: number;
+	/** Current context tokens, at or over `thresholdTokens`. */
+	readonly contextTokens: number;
+	/** Token count this pass runs from: the idle threshold, or after a switch the model's lower compaction trigger. */
+	readonly thresholdTokens: number;
+}
+interface SessionLeaseReport {
+	held: string[];
+	unknown: string[];
+}
+type PromptCacheRefresh = "prewarm" | "replay";
+interface SourceMeta {
+	/** Provider ID that loaded this item */
+	provider: string;
+	/** Provider display name (for UI) */
+	providerName: string;
+	/** Absolute path to the source file */
+	path: string;
+	/** Whether this came from user-level, project-level, or native config */
+	level: "user" | "project" | "native";
+	/**
+	 * Registry or CLI source that supplied a plugin root, when the provider
+	 * tracks it (currently `claude-plugins`: `"omp"` for omp's own registry,
+	 * `"plugin-dir"` for `--plugin-dir`).
+	 */
+	origin?: string;
+	/**
+	 * Plugin or package name supplying this item, for registry-backed providers
+	 * (`claude-plugins` and `agent-plugins` use the plugin name, `omp-plugins`
+	 * the extension package directory name, `skillshare` the package name).
+	 * Preferred by `skillNamespace` in `extensibility/skills.ts` over parsing
+	 * the item's path, since installed plugin caches
+	 * (`~/.omp/plugins/cache/plugins/<marketplace>/<plugin>/<version>/skills/...`)
+	 * put the version, not the plugin name, in the path segment owning `skills/`.
+	 */
+	pluginName?: string;
+	/**
+	 * Filesystem-resolved plugin root supplying this item. Body read paths
+	 * substitute `${CLAUDE_PLUGIN_ROOT}` / `${OMP_PLUGIN_ROOT}` in Markdown
+	 * bodies with it, matching Claude Code's in-body resolution (#20165).
+	 */
+	pluginRoot?: string;
+}
+interface Rule {
+	/** Rule name (derived from filename) */
+	name: string;
+	/** Absolute path to rule file */
+	path: string;
+	/** Rule content (after frontmatter stripped) */
+	content: string;
+	/** Globs this rule applies to (if any) */
+	globs?: string[];
+	/** Whether to always include this rule */
+	alwaysApply?: boolean;
+	/** Description (for agent-requested rules) */
+	description?: string;
+	/** Regex condition(s) that can trigger TTSR interruption. */
+	condition?: string[];
+	/** ast-grep pattern condition(s) that can trigger TTSR interruption (edit/write streams only). */
+	astCondition?: string[];
+	/**
+	 * Judged-rule question: asked of the `judge` model role once an in-scope output completes,
+	 * never mid-stream. A yes delivers the rule as a non-interrupting warning; `condition` /
+	 * `astCondition`, when also set, only gate whether the question is asked.
+	 */
+	question?: string;
+	/** Optional stream scope tokens (for example: text, thinking, tool:edit(*.ts)). */
+	scope?: string[];
+	/** Lowercased agent-name globs this rule applies to (absent = every agent). */
+	agents?: string[];
+	/** Per-rule TTSR interrupt mode override (falls back to global ttsr.interruptMode). */
+	interruptMode?: "never" | "prose-only" | "tool-only" | "always";
+	/** Per-rule TTSR repeat override (falls back to global ttsr.repeatMode); `always` is a one-turn gap, so the retry or continuation its own reminder spawns cannot re-fire it. */
+	repeatMode?: "once" | "after-gap" | "always";
+	/** Source metadata */
+	_source: SourceMeta;
+}
+type TodoStatus = "pending" | "in_progress" | "completed" | "abandoned";
+interface TodoItem {
+	content: string;
+	status: TodoStatus;
+	details?: string;
+	notes?: string[];
+}
+interface TodoPhase {
+	name: string;
+	tasks: TodoItem[];
+}
+interface JobTextChunk {
+	/** Offset of `text`'s first unit; past the requested `from` when older text was dropped. */
+	start: number;
+	/** Offset just past `text`: the next read's `from`. */
+	end: number;
+	text: string;
+	/** Whether more text may arrive. */
+	open: boolean;
+}
+interface JobTextSource {
+	/** Stable id a widget rule names in `from`: `out`, `pipe:1`, `file:2`, `tools`, `cargo-bench:pipe:1`. */
+	readonly id: string;
+	/** What the text is, for the widget author (`cargo nextest run … → tail -n 5`). */
+	readonly label: string;
+	read(from: number): JobTextChunk;
+}
+interface JobWidgetBrief {
+	kind: "bash" | "task";
+	/** bash: the full command line. */
+	command?: string;
+	/** bash: seconds until the command is killed; absent when it has no timeout. */
+	timeoutSec?: number;
+	/** task: the assignment the subagent was given. */
+	task?: string;
+	/** The model's intent line on the call that started the job. */
+	intent?: string;
+	/** task: what the subagent says is worth watching, from its completion probe. */
+	watch?: string;
+	/** task: the subagent's current stage, from its completion probe. */
+	stage?: string;
+}
+interface JobWidgetInputs {
+	/** The job's text sources now; a task's list grows as its subagent starts jobs. */
+	sources(): readonly JobTextSource[];
+	brief(): JobWidgetBrief;
+}
+interface PublishedShellJob {
+	readonly id: string;
+	readonly token: number;
+	readonly label: string;
+	readonly pid?: number;
+	readonly deadlineAt?: number;
+	readonly observeOnly: boolean;
+	readonly streams: boolean;
+}
+interface RetryErrorUpdate {
+	entryId: string;
+	persistenceKey?: string;
+	note: string;
+	retryRecovery: AssistantRetryRecovery;
+}
+type CacheWarmingMode = "off" | "streaming" | "idle";
+type CacheWarmingRentMethod = PromptCacheRefresh;
+interface CacheWarmingRefreshStart {
+	phase: "streaming" | "idle";
+	method: CacheWarmingRentMethod;
+	provider: string;
+	model: string;
+}
+interface CacheWarmingRefreshEnd extends CacheWarmingRefreshStart {
+	outcome: "hit" | "miss" | "error" | "aborted";
+	/** Present only when onWarmed recorded this refresh, including an aborted one the provider had already accepted. */
+	usage?: Usage;
+	/** Why warming stopped; absent when warming continues (the refresh rescheduled, or a new request replaced the run). */
+	warmingStopReason?: string;
+}
+interface WorkPoolYieldItem {
+	id: string;
+	index: number;
 }
 interface RuntimeIdentity {
 	/** omp package version. */
@@ -7427,6 +6862,426 @@ interface GoalModeState {
 	reason?: "completed";
 	goal: Goal;
 }
+type LivePhase = "connecting" | "listening" | "working" | "speaking" | "muted" | "error";
+type MentionCategoryId = "files" | "models" | "chat" | "vcs" | "integrations" | "ssh" | "secrets";
+interface BashResult extends OutputSummary {
+	backgroundJobs?: readonly PublishedShellJob[];
+	exitCode: number | undefined;
+	cancelled: boolean;
+	/** True when the command was killed by its timeout deadline (not a user abort). */
+	timedOut?: boolean;
+	/** The command ended through `exit` or `set -e`: the termination path, not a claim about what was left; a trailing `exit` sets it too. */
+	exited?: boolean;
+	/** The final trace snapshot of an embedded-shell run started with `onTrace`. */
+	trace?: ShellTrace;
+	/** The native minimizer's rewrite, set when its output replaced the raw stream. */
+	minimized?: MinimizedMeta;
+	workingDir?: string;
+	/** The command ended in another directory than it started in (a `cd` in it); the next command starts in its own `cwd`. */
+	movedCwd?: boolean;
+	/** The command ended with `set -e` on; the next command starts with it off. */
+	errexit?: boolean;
+	/**
+	 * The shell stopped delivering output before the command's output ended (the output
+	 * consumer stalled or failed), so `output` lacks its tail; `exitCode` is still the command's own.
+	 */
+	outputIncomplete?: boolean;
+	/** Terminal graphics extracted from raw stdout before sanitization or truncation. */
+	images?: ImageContent[];
+	/**
+	 * Set when the command overlapped another one on the session's persistent
+	 * shell and so ran in a fork of it, which saw the shell's state as of before
+	 * that command.
+	 */
+	fork?: ShellForkOutcome;
+}
+interface ShellForkOutcome {
+	/**
+	 * What it set (variables, functions, aliases, options, traps) carried back into
+	 * the session's shell, a name both set keeping the value of the command that
+	 * ended last; `false`: it stayed in the fork.
+	 */
+	carried: boolean;
+	/** It left background jobs running in the fork, where later commands' `jobs`, `wait` and `%N` miss them. */
+	jobs: boolean;
+}
+interface SubagentProgressPayload {
+	index: number;
+	agent: string;
+	agentSource: AgentSource;
+	task: string;
+	parentToolCallId?: string;
+	/** Registry id of the spawning subagent for nested spawns; absent at the root. */
+	parentSubagentId?: string;
+	assignment?: string;
+	progress: AgentProgress$1;
+	sessionFile?: string;
+	/** See {@link SubagentLifecyclePayload.detached}. */
+	detached?: boolean;
+}
+type SubagentRunEnd = "completed" | "failed" | "aborted";
+interface SubagentLifecyclePayload {
+	id: string;
+	agent: string;
+	agentSource: AgentSource;
+	description?: string;
+	status: "started" | SubagentRunEnd;
+	sessionFile?: string;
+	parentToolCallId?: string;
+	/** Registry id of the spawning subagent for nested spawns; absent at the root. */
+	parentSubagentId?: string;
+	index: number;
+	/**
+	 * Spawn runs as a detached background job: the parent turn keeps working
+	 * while this agent runs. Sync task spawns (parent blocked on the call) and
+	 * eval `agent()` bridge spawns (rendered inside their eval cell) leave this
+	 * unset — surfaces like the subagent HUD only list detached spawns.
+	 */
+	detached?: boolean;
+}
+interface SubagentEventPayload {
+	id: string;
+	event: AgentSessionEvent;
+}
+type AgentSessionEvent = AgentEvent | {
+	type: "agent_pause";
+	/** Messages of the model loop that stopped, as its `agent_end` would carry them. */
+	messages: AgentMessage[];
+	/**
+	 * True when the model finished its turn and something outside it resumes the run:
+	 * queued input, a peer message, a background-job result or a child agent. False
+	 * while the session continues the model's own work (retry, compaction continuation,
+	 * stop-time reminders, hook continuations).
+	 */
+	yielded: boolean;
+	/**
+	 * True when nothing the session scheduled resumes the run: it waits only on outside
+	 * work (a background job, child agent or peer message; see {@link WakeSources}).
+	 */
+	awaiting: boolean;
+} | {
+	type: "auto_compaction_start";
+	reason: "threshold" | "overflow" | "idle" | "incomplete";
+	action: "context-full" | "remote" | "handoff" | "shake" | "spotlight" | "smolscan" | "snapcompact";
+} | {
+	type: "auto_compaction_end";
+	action: "context-full" | "remote" | "handoff" | "shake" | "spotlight" | "smolscan" | "snapcompact";
+	result: CompactionResult | undefined;
+	aborted: boolean;
+	willRetry: boolean;
+	errorMessage?: string;
+	/** True when compaction was skipped for a benign reason. */
+	skipped?: boolean;
+} | {
+	type: "manual_compaction_start";
+	/** The `/compact <mode>` subcommand, when one was given. */
+	mode?: string;
+} | {
+	type: "manual_compaction_end";
+	/** Present when the compaction committed. */
+	result?: CompactionResult;
+	/** True when the compaction was cancelled (abort, or a `session_before_compact` hook). */
+	aborted: boolean;
+	/** True when there was nothing to compact; `errorMessage` says why. */
+	skipped?: boolean;
+	errorMessage?: string;
+} | {
+	type: "auto_retry_start";
+	attempt: number;
+	maxAttempts: number;
+	delayMs: number;
+	errorMessage: string;
+	errorId?: number;
+} | {
+	type: "auto_retry_end";
+	success: boolean;
+	attempt: number;
+	finalError?: string;
+	retryErrors?: RetryErrorUpdate[];
+} | ({
+	type: "cache_warming_start";
+} & CacheWarmingRefreshStart) | ({
+	type: "cache_warming_end";
+} & CacheWarmingRefreshEnd) | {
+	type: "retry_fallback_applied";
+	from: string;
+	to: string;
+	role: string;
+	reason?: string;
+} | {
+	type: "retry_fallback_succeeded";
+	model: string;
+	role: string;
+} | {
+	type: "model_changed";
+} | {
+	type: "config_warnings_changed";
+} | {
+	type: "advisor_cost_changed";
+} | {
+	type: "advisor_yielded";
+} | {
+	type: "advisor_catchup_start";
+	advisors: string[];
+} | {
+	type: "advisor_catchup_end";
+} | {
+	type: "ttsr_triggered";
+	rules: Rule[];
+} | {
+	type: "todo_reminder";
+	todos: TodoItem[];
+	attempt: number;
+	maxAttempts: number;
+} | {
+	type: "todo_auto_clear";
+} | {
+	type: "todo_updated";
+	phases: TodoPhase[];
+} | {
+	type: "irc_message";
+	message: CustomMessage$1;
+} | {
+	type: "notice";
+	level: "info" | "warning" | "error";
+	message: string;
+	source?: string;
+} | {
+	type: "thinking_level_changed";
+	thinkingLevel: ThinkingLevel | undefined;
+	/** The user-configured selector when it differs from the effective level. */
+	configured?: ConfiguredThinkingLevel;
+	/** The level `auto` resolved to this turn, once classified. */
+	resolved?: Effort;
+} | {
+	type: "goal_updated";
+	goal: Goal | null;
+	state?: GoalModeState;
+}
+/**
+ * Coalesced authoritative snapshot of the user-restorable queue whenever its
+ * displayable contents change. Remote UIs subscribe instead of polling
+ * get_queue; advisor cards and internal steers are deliberately absent (same
+ * filter as get_queue).
+ */
+ | {
+	type: "queue_update";
+	steering: SessionQueuedMessage[];
+	followUp: SessionQueuedMessage[];
+	display: QueueDisplaySnapshot;
+};
+interface QueueDisplaySnapshot {
+	steering: readonly string[];
+	followUp: readonly string[];
+	liveSteered: number;
+	richText?: {
+		steering: readonly (RichText | undefined)[];
+		followUp: readonly (RichText | undefined)[];
+	};
+}
+interface IdleMaintenancePlan {
+	/** Epoch ms the armed idle compaction fires; absent when none is armed. */
+	compactionAt?: number;
+	/** An idle compaction started by this scheduler is running. */
+	compacting: boolean;
+}
+type AdvisorRuntimeStatus = "running" | "paused" | "quota_exhausted" | "error" | "no_model";
+interface AdvisorStatusOverviewEntry {
+	name: string;
+	status: AdvisorRuntimeStatus;
+	model?: Pick<Model, "provider" | "id">;
+	yielded: boolean;
+	backlog: number;
+	isPaused: boolean;
+}
+type JobOutputKind = "output" | "pipe" | "file";
+interface JobOutputStreamInfo {
+	readonly id: number;
+	readonly kind: JobOutputKind;
+	readonly label: string;
+	readonly lines: number;
+	readonly partial: boolean;
+	readonly firstKeptLine: number;
+	readonly bytes: number;
+	readonly open: boolean;
+	readonly binary: boolean;
+	readonly modified?: number;
+	readonly replacedBy?: number;
+}
+interface JobOutputReadRequest {
+	readonly from: number;
+	readonly max: number;
+	readonly newest?: boolean;
+}
+interface JobOutputLines {
+	readonly from: number;
+	readonly lines: readonly string[];
+	readonly clipped: readonly number[];
+	readonly firstKeptLine: number;
+	readonly total: number;
+	readonly partial: boolean;
+	readonly open: boolean;
+	readonly binary: boolean;
+}
+interface JobOutputSet {
+	list(): Promise<readonly JobOutputStreamInfo[]>;
+	readLines(streamId: number, request: JobOutputReadRequest): Promise<JobOutputLines | undefined>;
+}
+interface JobResultTail {
+	readonly streamId: number;
+	readonly uri: string;
+	readonly from: number;
+	readonly lines: readonly string[];
+	readonly fragment?: string;
+	/** True when `uri` points at a saved artifact that outlives the job row. */
+	readonly spilled?: boolean;
+}
+type UsageLimitState = {
+	/** Requests are served on the provider's low-priority (slow) lane. */
+	stage: "low_priority";
+	/** Epoch seconds when the limit that was hit resets. */
+	resetsAtSec: number;
+	/** Percent of the low-priority allowance still available, when reported. */
+	allowanceLeftPercent?: number;
+} | {
+	/** Requests run on a short wrap-up allowance past the limit. */
+	stage: "wrap_up";
+	/** Epoch seconds when the limit that was hit resets, if reported. */
+	resetsAtSec?: number;
+	/** Whether paid extra usage serves requests once the allowance is spent. */
+	extraUsage: boolean;
+};
+interface ScheduledPrompt {
+	/** Session-unique number `/schedule cancel` takes. */
+	readonly id: number;
+	readonly text: string;
+	/** Epoch ms the prompt is sent at. */
+	readonly dueAt: number;
+	readonly createdAt: number;
+}
+type MemoryBackendId = "off" | "local" | "hindsight" | "mnemopi" | "sharpshooter";
+interface BtwHistoryTurn {
+	question: string;
+	/** Images attached to the question, sent again with it on later follow-ups. */
+	images?: readonly ImageContent[];
+	answer: string;
+	status: "running" | "complete" | "cancelled" | "error" | "interrupted";
+	createdAt: number;
+	updatedAt: number;
+	error?: string;
+}
+interface BtwHistoryRecord extends BtwHistoryTurn {
+	id: string;
+	leafId: string | null;
+	/** Display heading for the topic, e.g. `/sitrep`; `question` keeps the full text sent to the model. */
+	title?: string;
+	followUps?: readonly BtwHistoryTurn[];
+}
+interface ExtensionAskDialogOption {
+	label: string;
+	description?: string;
+	preview?: string;
+}
+interface ExtensionAskDialogQuestion {
+	id: string;
+	question: string;
+	header?: string;
+	options: ExtensionAskDialogOption[];
+	multi?: boolean;
+	recommended?: number;
+}
+interface ExtensionAskDialogResultItem {
+	id: string;
+	question: string;
+	options: string[];
+	multi: boolean;
+	selectedOptions: string[];
+	customInput?: string;
+	customInputImages?: ImageContent[];
+	note?: string;
+	noteImages?: ImageContent[];
+	/** Label of the option the note is on; unset when it is on the custom answer. */
+	noteOption?: string;
+	timedOut?: boolean;
+}
+interface ExtensionAskDialogSubmitResult {
+	kind: "submit";
+	results: ExtensionAskDialogResultItem[];
+}
+interface ExtensionAskDialogChatResult {
+	kind: "chat";
+}
+type ExtensionAskDialogResult = ExtensionAskDialogSubmitResult | ExtensionAskDialogChatResult;
+interface LogoutAccount {
+	credentialId: number;
+	provider: string;
+	label: string;
+	detail: string;
+	type: "api_key" | "oauth";
+	active: boolean;
+	connection?: {
+		disconnectLabel: string;
+		manage?: {
+			label: string;
+			url: string;
+		};
+	};
+}
+type RpcGoalOp = "get" | "create" | "resume" | "pause" | "drop";
+interface RpcGoalResult {
+	goal: Goal | null;
+	state: GoalModeState | null;
+}
+interface RpcModelPickerRole {
+	role: string;
+	/** The role's display tag. */
+	label: string;
+	/** Auto-selected: the role has no configured model. */
+	auto?: boolean;
+}
+interface RpcModelPickerRow {
+	provider: string;
+	id: string;
+	name: string;
+	/** The quick role this row applies (`@` search); the client passes it to `set_model`. */
+	role?: string;
+	/** Visible roles the model holds, built-in order first. */
+	roles?: RpcModelPickerRole[];
+	/** Steps of the model's thinking slider, low to high; absent when it has no effort to pick. */
+	thinking?: ConfiguredThinkingLevel[];
+	/** Model rows: the session's level as this model would run it. Quick-role rows: the role's explicit level. */
+	thinkingLevel?: ConfiguredThinkingLevel;
+	/** The session's context exceeds the model's window. */
+	overContext?: boolean;
+	/** The session runs this row: its model, or under `@` its active quick role. */
+	current?: boolean;
+}
+interface RpcModelPickerResult {
+	rows: RpcModelPickerRow[];
+	/** Leading rows in the Recent block; 0 when there is no such split. */
+	recent: number;
+	/** Matching rows before the limit. */
+	total: number;
+	/** Preferred model the session left during a usage/rate-limit fallback, when standing in. */
+	preferredModel?: PreferredModel | null;
+}
+interface RpcMessagesPage {
+	messages: AgentMessage[];
+	nextCursor?: string;
+	/** Opaque cursor for the preceding page when paging backwards (`tail: true`). */
+	prevCursor?: string;
+	/** Zero-based index of `messages[0]` (or `totalMessages` when empty) within the snapshot when tail-paging. */
+	startOffset?: number;
+	totalMessages: number;
+	/** Authoritative session identity of this page snapshot. */
+	sessionId?: string;
+	/** Authoritative SessionManager.bodyRevision of this page snapshot. */
+	bodyRevision?: number;
+	/** True when this page begins strictly after a requested `afterEntryId` anchor. */
+	incremental?: boolean;
+	/** Present on the first page when `afterEntryId` was supplied: whether the anchor exists on the active branch. */
+	anchorFound?: boolean;
+}
 declare const debugSchema: FluentType<{
 	action: "output" | "sessions" | "modules" | "pause" | "continue" | "scopes" | "threads" | "attach" | "launch" | "evaluate" | "terminate" | "variables" | "disassemble" | "stack_trace" | "read_memory" | "loaded_sources" | "set_breakpoint" | "remove_breakpoint" | "set_instruction_breakpoint" | "remove_instruction_breakpoint" | "data_breakpoint_info" | "set_data_breakpoint" | "remove_data_breakpoint" | "step_over" | "step_in" | "step_out" | "write_memory" | "custom_request";
 	offset?: number | undefined;
@@ -7435,12 +7290,12 @@ declare const debugSchema: FluentType<{
 	name?: string | undefined;
 	data?: string | undefined;
 	access_type?: "write" | "read" | "readWrite" | undefined;
-	levels?: number | undefined;
-	timeout?: number | undefined;
 	pid?: number | undefined;
+	timeout?: number | undefined;
+	line?: number | undefined;
 	args?: string[] | undefined;
 	condition?: string | undefined;
-	line?: number | undefined;
+	levels?: number | undefined;
 	port?: number | undefined;
 	host?: string | undefined;
 	command?: string | undefined;
@@ -7472,12 +7327,12 @@ declare const debugSchema: FluentType<{
 	name?: string | undefined;
 	data?: string | undefined;
 	access_type?: "write" | "read" | "readWrite" | undefined;
-	levels?: number | undefined;
-	timeout?: number | undefined;
 	pid?: number | undefined;
+	timeout?: number | undefined;
+	line?: number | undefined;
 	args?: string[] | undefined;
 	condition?: string | undefined;
-	line?: number | undefined;
+	levels?: number | undefined;
 	port?: number | undefined;
 	host?: string | undefined;
 	command?: string | undefined;
@@ -7626,46 +7481,255 @@ interface OutputMeta {
 	limits?: LimitsMeta;
 	minimized?: MinimizedMeta;
 }
-interface BashResult extends OutputSummary {
-	backgroundJobs?: readonly PublishedShellJob[];
-	exitCode: number | undefined;
-	cancelled: boolean;
-	/** True when the command was killed by its timeout deadline (not a user abort). */
-	timedOut?: boolean;
-	/** The command ended through `exit` or `set -e`: the termination path, not a claim about what was left; a trailing `exit` sets it too. */
-	exited?: boolean;
-	/** The final trace snapshot of an embedded-shell run started with `onTrace`. */
-	trace?: ShellTrace;
-	/** The native minimizer's rewrite, set when its output replaced the raw stream. */
-	minimized?: MinimizedMeta;
-	workingDir?: string;
-	/** The command ended in another directory than it started in (a `cd` in it); the next command starts in its own `cwd`. */
-	movedCwd?: boolean;
-	/** The command ended with `set -e` on; the next command starts with it off. */
-	errexit?: boolean;
-	/**
-	 * The shell stopped delivering output before the command's output ended (the output
-	 * consumer stalled or failed), so `output` lacks its tail; `exitCode` is still the command's own.
-	 */
-	outputIncomplete?: boolean;
-	/** Terminal graphics extracted from raw stdout before sanitization or truncation. */
+type AsyncJobType = "bash" | "task" | "eval" | "extension";
+type AsyncJobOrigin = "command" | "shellChild" | "eval";
+interface AsyncJobDetails extends Record<string, unknown> {
+	/** Images recovered from command output, independent of text truncation. */
 	images?: ImageContent[];
-	/**
-	 * Set when the command overlapped another one on the session's persistent
-	 * shell and so ran in a fork of it, which saw the shell's state as of before
-	 * that command.
-	 */
-	fork?: ShellForkOutcome;
+	/** Tool output metadata needed when a completion is delivered or recovered later. */
+	meta?: OutputMeta;
 }
-interface ShellForkOutcome {
+interface AsyncJob {
+	readonly generation: number;
+	origin?: AsyncJobOrigin;
+	holdsRun?: boolean;
+	deadlineAt?: number;
+	quietEligible?: boolean;
+	quiet?: boolean;
+	outputs?: JobOutputSet;
+	resultTail?: JobResultTail;
+	/** Unused long-first-wait credit: this job spent its nonzero foreground window before promotion. */
+	foregroundWindowSpent?: boolean;
+	id: string;
+	type: AsyncJobType;
+	status: "running" | "completed" | "failed" | "cancelled";
+	startTime: number;
+	/** When the job's run settled; `endTime - startTime` is its frozen run duration. */
+	endTime?: number;
+	/** Compatibility timestamp set after the job body has fully settled, including cancellation. */
+	endedAt?: number;
+	label: string;
 	/**
-	 * What it set (variables, functions, aliases, options, traps) carried back into
-	 * the session's shell, a name both set keeping the value of the command that
-	 * ended last; `false`: it stayed in the fork.
+	 * What the job is for, in the model's words: the `i` intent on the call
+	 * that started it, as one line of plain text. Job views lead with it over
+	 * the `label`. Only tools whose call starts a single job set it.
 	 */
-	carried: boolean;
-	/** It left background jobs running in the fork, where later commands' `jobs`, `wait` and `%N` miss them. */
-	jobs: boolean;
+	intent?: string;
+	/**
+	 * The tool call whose run this job is (an `eval` cell, a `bash` command). A session tool
+	 * called from inside that run (eval's tool bridge, a shell tool command) carries it as
+	 * `parentToolCallId`, so it can tell the job it runs in from the jobs it may wait on.
+	 */
+	toolCallId?: string;
+	/**
+	 * The user's request a `/tan` job carries out, verbatim. The owner never ran
+	 * that work, so its completion reaches the owner as a breadcrumb and a hidden
+	 * record linking the output, never as an `async-result` turn, and the job
+	 * never holds the owner's run open ({@link holdsOwnerRun}).
+	 */
+	request?: string;
+	abortController: AbortController;
+	promise: Promise<void>;
+	resultText?: string;
+	errorText?: string;
+	/**
+	 * Parsed structured completion for a job whose work selected an output
+	 * schema. Set from the body's {@link AsyncJobRunResult} or from an
+	 * {@link AsyncJobError}. The job row is the carrier — every delivery
+	 * attempt, redelivery, and `proc://` snapshot reads it from here.
+	 */
+	structured?: StructuredSubagentOutput;
+	/** Latest progress text the running job reported (a bash job's output tail). */
+	progressText?: string;
+	/** Latest tool-render details reported by the running job. */
+	latestDetails?: AsyncJobDetails;
+	/**
+	 * Registry id of the agent that owns the job (e.g. "Main", "AuthLoader"):
+	 * the one that registered it, or the parent a finishing subagent handed it
+	 * to ({@link AsyncJobManagerApi.transferJobs}). Used by scoped cancel/list
+	 * APIs so a subagent's teardown does not cancel its parent's jobs, and to
+	 * route the result. Undefined for callers that don't supply an id (e.g.
+	 * legacy tests, SDK consumers without an agent context).
+	 */
+	ownerId?: string;
+	/**
+	 * Registry id of the subagent this job runs (task/tan/vibe jobs). Lets
+	 * job-view code link a job row to its AgentRegistry ref even when the job
+	 * id differs from the agent id (vibe turn jobs, tan clones).
+	 */
+	agentId?: string;
+	/**
+	 * Whether this job's turn published the agent's `<agentId>.md` output. A
+	 * follow-up turn that neither yielded nor produced a message result writes
+	 * none, so `agent://<agentId>` still holds an earlier turn's output; job
+	 * bodies that know this report it so deliveries advertise only the handles
+	 * that answer for this turn. Undefined where the body does not report it.
+	 */
+	agentOutputPublished?: boolean;
+	/** The process the job runs, when it spawns one. */
+	process?: AsyncJobProcess;
+	/** What the job's live widget reads; set by bash and task jobs. */
+	widgetInputs?: JobWidgetInputs;
+	/**
+	 * Job is registered but parked behind a caller-managed gate (e.g. a task
+	 * batch semaphore). Queued jobs do not count toward the running-job limit
+	 * until the caller invokes `markRunning()` from the run context.
+	 */
+	queued?: boolean;
+	/**
+	 * Job backs a foreground tool call that may still auto-background. It is
+	 * hidden from job listings and its delivery is suppressed until
+	 * {@link AsyncJobManager.backgroundJob} promotes it; a call that finishes in
+	 * the foreground hands it to {@link AsyncJobManager.releaseForegroundJob}.
+	 */
+	foreground?: boolean;
+	/**
+	 * Wave key shared by the jobs one `task` call started with `wake: "all"`.
+	 * A member that settles while another of the same owner and key still runs
+	 * holds its push for a window ({@link AsyncJobManagerOptions.waveHoldMs});
+	 * each later settle restarts the window for every member it holds. The
+	 * window's end, or the last member settling or being cancelled (a cancelled
+	 * job delivers nothing, so its run need not finish unwinding), releases the
+	 * held pushes back to back in registration order, so the owner wakes once
+	 * per batch, never blocked for long on one slow member.
+	 */
+	deliveryGroup?: string;
+	/** Epoch ms when this settled wave member's held push is released, while held (see {@link deliveryGroup}). */
+	waveHeldUntil?: number;
+	/**
+	 * Disposal closure for a detached spawn's temporary artifacts directory
+	 * that `runStructuredSubagent()` retained past completion (so a
+	 * delayed `agent://<id>` handle in an `async-result` delivery still
+	 * resolves). The manager invokes and clears this exactly once — on
+	 * eviction or manager disposal — so the retained directory does not
+	 * outlive the job row it was kept alive for.
+	 */
+	retainedArtifactsCleanup?: () => Promise<void>;
+}
+interface AsyncJobProcess {
+	/** Stable PID of a lone external eligible for service adoption, never a pipeline stage. */
+	readonly adoptablePid?: number;
+	/** Full command line; the job label is cut to 120 characters. */
+	readonly command: string;
+	/** Directory the command started in. */
+	readonly cwd: string;
+	/** Live pids the command spawned, in spawn order; empty before it starts and after it ends. */
+	pids(): readonly number[];
+	/** Whether the shell child's whole process tree has ended, even while its output is still being saved. */
+	exited?(): boolean;
+	/**
+	 * The command's output that never reaches its own: copies of the bytes crossing its pipes and the files it
+	 * redirects into, kept with the job row (`proc://<id>/streams`).
+	 */
+	readonly streams?: PipeStreams;
+	/** Milliseconds since the UNIX epoch the command last wrote its own output; undefined before it wrote. */
+	outputModified?(): number | undefined;
+	/**
+	 * The run's shell trace: the live one while it runs, the final one once it ended. Undefined before the first
+	 * poll, and always with the shell visualization off.
+	 */
+	trace?(): ShellTrace | undefined;
+}
+type AsyncJobSnapshotItem = Pick<AsyncJob, "id" | "type" | "status" | "label" | "intent" | "startTime" | "endTime" | "endedAt" | "agentId" | "ownerId"> & {
+	cancellationPending?: boolean;
+	resultPreview?: string;
+	errorPreview?: string;
+	previewTruncated?: boolean;
+	/** Full command line of a job that runs a process; `label` is cut to 120 characters. */
+	command?: string;
+	/** The job's live widget (frozen once it settles), when a spec or fallback exists. */
+	widget?: JobWidgetView;
+	/** One line on what the command does and when it ends, while widgets are on (`JobWidgetRegistry.caption`). */
+	caption?: string;
+	/**
+	 * A running task job's latest completion self-estimate (0–100) from the subagent
+	 * completion probe (`task.completionProbe`); absent until the first estimate and once settled.
+	 */
+	completionPercent?: number;
+};
+interface HandedOffJob {
+	deadlineAt?: number;
+	observeOnly?: boolean;
+	id: string;
+	/** The job's command, cut like {@link AsyncJobSnapshotItem.label}. */
+	label: string;
+}
+interface ContextUsageBreakdown {
+	contextWindow: number;
+	anchored: boolean;
+	usedTokens: number;
+	systemPromptTokens: number;
+	systemToolsTokens: number;
+	systemContextTokens: number;
+	instructionFilesTokens: number;
+	skillsTokens: number;
+	messagesTokens: number;
+}
+interface SessionStats {
+	/** Entire session journal, including pre-compaction entries and sibling branches. */
+	history?: UsageStatistics & {
+		sampledAt: number;
+	};
+	sessionFile: string | undefined;
+	sessionId: string;
+	userMessages: number;
+	assistantMessages: number;
+	toolCalls: number;
+	toolResults: number;
+	totalMessages: number;
+	tokens: {
+		input: number;
+		output: number;
+		reasoning: number;
+		cacheRead: number;
+		cacheWrite: number;
+		total: number;
+	};
+	premiumRequests: number;
+	cost: number;
+	credits?: {
+		cost: number;
+		committedCost: number;
+		acuCost: number;
+	};
+	/** Calls whose provider reported no token counts (`Usage.tokensMissing`): `tokens` and `cost` undercount them. */
+	tokensMissingCalls?: number;
+	/** Server-reported AI credits of the session and its subagent tree; absent until a call reported or missed one. */
+	aiu?: AiuTotals;
+	/** Concrete provider-routed model ids with finalized turn counts. */
+	routedModels?: Record<string, number>;
+	/** Failed edits by the engine's `errorKind`. */
+	editRejections?: Record<string, number>;
+	contextUsage?: ContextUsage;
+}
+type RestoredQueuedMessage = {
+	text: string;
+	richText?: RichText;
+	images?: ImageContent[];
+	audios?: AudioContent[];
+};
+interface RestoredQueuedMessageWithDelivery extends RestoredQueuedMessage {
+	mode: "steer" | "followUp";
+	timestamp: number;
+}
+interface SessionQueuedMessage extends RestoredQueuedMessage {
+	id: string;
+	editable: boolean;
+	timestamp: number;
+}
+interface PreferredModel {
+	/** `provider/id` of the model the session left, with routing and no thinking suffix. */
+	selector: string;
+	/** Whether the session returns to it by itself (the revert policy allows it). */
+	returns: boolean;
+	/** Earliest reported reset of its usage (epoch ms), when one was reported. */
+	resetsAt: number | undefined;
+}
+interface RetryFallbackRole {
+	/** Selector the role is assigned (the chain's primary). */
+	primary: string;
+	/** Fallback selectors walked after the primary; empty explicitly disables fallbacks. */
+	chain: string[];
 }
 interface MemoryInjectionPlan {
 	notes: string;
@@ -8113,6 +8177,7 @@ export type RpcCommand = {
 } | {
 	id?: string;
 	type: "get_state";
+	includeDump?: boolean;
 } | {
 	id?: string;
 	type: "sync_editor_draft";
@@ -8204,6 +8269,8 @@ export type RpcCommand = {
 	subagentId?: string;
 	sessionFile?: string;
 	fromByte?: number;
+	includeEntries?: boolean;
+	maxBytes?: number;
 } | {
 	id?: string;
 	type: "cancel_subagent";
@@ -8545,11 +8612,13 @@ export type RpcCommand = {
 	type: "get_messages_page";
 	cursor?: string;
 	limit?: number;
+	tail?: boolean;
 } | {
 	id?: string;
 	type: "get_transcript_page";
 	cursor?: string;
 	limit?: number;
+	tail?: boolean;
 	afterEntryId?: string;
 	expectedSessionId?: string;
 	expectedBodyRevision?: number;
@@ -8710,6 +8779,7 @@ export type RpcCommand = {
 } | {
 	id?: string;
 	type: "get_model_roles";
+	deduplicatePools?: boolean;
 } | {
 	id?: string;
 	type: "set_model_role";
@@ -9256,6 +9326,8 @@ export interface RpcSessionState {
 	slowModeScope?: "session" | "global";
 	/** Usage-limit stage of the active model's account; absent outside wrap-up and low priority. */
 	usageLimit?: UsageLimitState;
+	/** Model this session left during a usage/rate-limit fallback and intends to return to when quota recovers. */
+	preferredModel?: PreferredModel | null;
 	/** Effective sampling values and session-scoped overrides (`/sampling`). */
 	sampling?: RpcSamplingState;
 	/** The advisor setting is on for this session, even when no advisor model resolved. */
@@ -10068,6 +10140,8 @@ export interface RpcModelRoleEntry extends RpcModelRoleMetadata {
 	/** Set when `model` names one of `candidates`; absent for aliases, fallback chains and other models. */
 	selected?: RpcModelRoleSelection;
 	source: string;
+	/** Shared key into `RpcModelRolesResult.candidatePools` when `deduplicatePools` was requested. */
+	candidatePool?: string;
 	/** Available models accepted by this role, including keyless/local runners. */
 	candidates: RpcModelRoleCandidate[];
 }
@@ -10091,6 +10165,8 @@ export interface RpcModelPresetsResult {
 }
 export interface RpcModelRolesResult {
 	roles: RpcModelRoleEntry[];
+	/** Shared candidate arrays keyed by `RpcModelRoleEntry.candidatePool` when `deduplicatePools` is enabled. */
+	candidatePools?: Record<string, RpcModelRoleCandidate[]>;
 	activeModelPreset?: RpcActiveModelPreset | null;
 	defaultModelPreset?: string | null;
 	modelRoleStorage?: "global" | "project" | "session";
@@ -10688,6 +10764,7 @@ export interface RpcSubagentMessagesResult {
 	reset: boolean;
 	entries: FileEntry[];
 	messages: AgentMessage[];
+	hasMore?: boolean;
 }
 /** One session workspace root. Exactly one entry — the session cwd — is primary. */
 export interface RpcWorkspaceDirectory {
@@ -10957,6 +11034,8 @@ export interface RpcSamplingState {
 	temperature?: number;
 	topP?: number;
 	topK?: number;
+	/** Active neuron doses (`/dose`), null when unset. */
+	doses?: ModelDoses | null;
 	overrides: {
 		temperature?: number;
 		topP?: number;
@@ -12854,6 +12933,22 @@ export interface RpcLoopUpdatedFrame {
 	type: "loop_updated";
 	loop: RpcLoopState | null;
 }
+/** Linked Git worktree metadata attached to {@link RpcSessionInfoUpdateFrame}. */
+export interface RpcSessionInfoWorktree {
+	path: string;
+	branch: string;
+	baseCwd: string;
+}
+/** Session metadata update pushed on title, session-switch, deletion, or relocation changes. */
+export interface RpcSessionInfoUpdateFrame {
+	type: "session_info_update";
+	title: string | null;
+	sessionId: string;
+	kind?: "chat";
+	cwd?: string;
+	sessionFile?: string | null;
+	worktree?: RpcSessionInfoWorktree | null;
+}
 /** Full record snapshot on every lifecycle change: started, complete, cancelled, error. */
 export interface RpcBtwRecordFrame {
 	type: "btw_record";
@@ -12882,6 +12977,8 @@ export interface RpcBtwAsideState {
 	handBack?: RpcBtwAsideHandBack;
 	/** Steering text passed to main as `btw-inject`, so hosts can avoid duplicating the card. */
 	injectedText?: string;
+	/** True when `<inject/>` forwarded the user's question verbatim, so hosts can skip repeating `→ question`. */
+	verbatim?: boolean;
 }
 /** Lifecycle snapshot for one mid-turn aside card (`steeringTarget: aside`). */
 export interface RpcBtwAsideFrame {
@@ -12924,7 +13021,13 @@ export interface RpcSubagentEventFrame {
 	type: "subagent_event";
 	payload: SubagentEventPayload;
 }
-export type RpcSubagentFrame = RpcSubagentLifecycleFrame | RpcSubagentProgressFrame | RpcSubagentEventFrame;
+export interface RpcDeltaSubagentEventFrame {
+	type: "subagent_event";
+	payload: Omit<SubagentEventPayload, "event"> & {
+		event: Omit<RpcDeltaMessageUpdateFrame, "messageId">;
+	};
+}
+export type RpcSubagentFrame = RpcSubagentLifecycleFrame | RpcSubagentProgressFrame | RpcSubagentEventFrame | RpcDeltaSubagentEventFrame;
 /** Message lifecycle event kinds that RPC mode stamps with a `messageId`. */
 export type RpcMessageEventType = "message_start" | "message_update" | "message_end";
 /**

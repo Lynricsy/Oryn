@@ -81,7 +81,7 @@ type InsertBranchCleanupParams struct {
 	DoneAt    *int64  `json:"doneAt"`
 }
 
-// Branch cleanups (migration 0202): one row per branch the owner asked to delete, kept so that it can be restored.
+// Branch cleanups (migration 0206): one row per branch the owner asked to delete, kept so that it can be restored.
 func (q *Queries) InsertBranchCleanup(ctx context.Context, arg InsertBranchCleanupParams) error {
 	_, err := q.db.ExecContext(ctx, insertBranchCleanup,
 		arg.ProjectID,

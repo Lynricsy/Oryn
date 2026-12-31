@@ -13,8 +13,8 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/egress"
 	"github.com/Lynricsy/Oryn/internal/ids"
-	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/store/storetest"
 )
 
 // hostedSrv 记录出站代理交给本地服务的托管仓库请求。
@@ -39,8 +39,7 @@ func (h *hostedSrv) ServeHostedGit(w http.ResponseWriter, _ *http.Request, proje
 // 本地服务方收到 orb 与它唯一的工作线程；别的项目的托管仓库被拒。
 func TestHostedEgressPusher(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(ctx, t.TempDir())
-	require.NoError(t, err)
+	st := storetest.Open(t, ctx, t.TempDir())
 	t.Cleanup(func() { _ = st.Close() })
 	prjA, prjB := ids.New("prj"), ids.New("prj")
 	for _, p := range []string{prjA, prjB} {

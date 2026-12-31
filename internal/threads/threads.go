@@ -75,7 +75,7 @@ type CreateParams struct {
 	// Automation 为真表示由全自动入口创建——GitHub 触发、项目级定时、发布哨兵（M14 / M15）：新 orb 的 GitHub 身份由
 	// GitHub.ResolveAutomationSlot 决定（R6），回退到我的账号时把回退提示追加到首条提示词末尾（Q6）。
 	Automation bool
-	// Untrusted 与 Automation 同用：入口由不可信输入驱动（「任何人」档规则、外部 PR 评审，M15 Q6）。身份只用 Agent 账号，
+	// Untrusted 与 Automation 同用：入口由不可信输入驱动（「任何人」档规则、外部 PR 评审、没有写权限的人触发，M15 Q6）。身份只用 Agent 账号，
 	// Agent 槽位不可用时 Create 原样返回 GitHub.ResolveAutomationSlot 的错误，不回退、不建线程。
 	Untrusted bool
 	// InitTx 非 nil 时在写线程行与首批命令的同一事务里执行（SetThreadStartupFrames 之后），threadID 是新线程的 id：
@@ -139,8 +139,8 @@ func (s *Service) githubIdentity(ctx context.Context, p CreateParams) (slot, not
 // CodeGithubAgentRequired 是不可信线程要求 Agent GitHub 账号、而它不可用时的错误码（M38，HTTP 409；与 github 包同名码一致）。
 const CodeGithubAgentRequired = "github_agent_required"
 
-// restrictUntrusted 落实不可信线程的规则（M38 第 3 节，全部在建 orb 之前）：父线程不可信时子线程继承（Untrusted 且
-// Automation）；不可信线程必须全自动、只能新建 orb、不用浏览器 Profile（nil 改成空串，不走项目默认，D6），GitHub
+// restrictUntrusted 落实不可信线程的规则（M38 第 3 节，全部在建 orb 之前）：父线程或它的 orb 不可信时子线程继承（Untrusted 且
+// Automation；旧的 fork 只有 orb 带着标记）；不可信线程必须全自动、只能新建 orb、不用浏览器 Profile（nil 改成空串，不走项目默认，D6），GitHub
 // 未接入时失败关闭（不回落到我的账号）。
 func (s *Service) restrictUntrusted(ctx context.Context, p *CreateParams) error {
 	if p.ParentThreadID != "" && !p.Untrusted {
@@ -148,7 +148,15 @@ func (s *Service) restrictUntrusted(ctx context.Context, p *CreateParams) error 
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
-		if err == nil && parent.Untrusted {
+		tainted := err == nil && parent.Untrusted
+		if err == nil && !tainted && parent.OrbID != nil {
+			o, err := s.st.Q.GetOrb(ctx, *parent.OrbID)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+			tainted = err == nil && o.Untrusted
+		}
+		if tainted {
 			p.Untrusted, p.Automation = true, true
 		}
 	}
@@ -230,11 +238,15 @@ func (s *Service) Create(ctx context.Context, p CreateParams) (apigen.Thread, er
 		return apigen.Thread{}, errf("invalid", "a bot-only thread needs an origin bot and no project or space")
 	}
 	if p.ProjectID != "" {
-		if _, err := s.st.Q.GetProject(ctx, p.ProjectID); err != nil {
+		prj, err := s.st.Q.GetProject(ctx, p.ProjectID)
+		if err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				return apigen.Thread{}, errf("not_found", "project not found")
 			}
 			return apigen.Thread{}, err
+		}
+		if code, msg := orbs.RepoPause(prj.GithubRepoID, prj.GithubBindStatus); code != "" {
+			return apigen.Thread{}, errf(code, msg)
 		}
 	}
 	if p.Provider == orbs.HostProviderName {
@@ -543,7 +555,7 @@ func (s *Service) Create(ctx context.Context, p CreateParams) (apigen.Thread, er
 	if p.OrbID != "" || rt != nil {
 		s.wake(id, orb.ID)
 	} else if s.orbState(orb.ID) == orbStateReady {
-		s.scheduleStart(id)
+		s.scheduleWorkStart(t, false)
 	}
 	return out, nil
 }
@@ -659,6 +671,11 @@ func (s *Service) insertThread(ctx context.Context, row db.CreateThreadParams, l
 		}
 		if row.ForkedFromEntryID != nil && row.ParentThreadID != nil { // 副本带着同一段对话：来源不再进记忆的，副本也不进
 			if err := q.CopyThreadExclusion(ctx, db.CopyThreadExclusionParams{Source: *row.ParentThreadID, Fork: row.ID}); err != nil {
+				return err
+			}
+			if err := q.InheritOwnerMemoryBoundary(ctx, db.InheritOwnerMemoryBoundaryParams{
+				Source: *row.ParentThreadID, Fork: row.ID, Now: row.CreatedAt,
+			}); err != nil {
 				return err
 			}
 		}
@@ -1048,9 +1065,23 @@ func (s *Service) patch(ctx context.Context, id string, p apigen.ThreadPatch, ma
 		m.Unread = *p.Unread
 	}
 	var todoProjects []string // 交付使其待办自动完成的项目
+	var back archivedFirstReturn
+	var retireAt *int64
+	if t.firstUnsent() {
+		if t.first.retiring {
+			retireAt = t.archivedAt
+		} else if t.first.startFailed || s.orbErrored(t.orbID) {
+			retireAt = m.ArchivedAt
+		}
+	}
 	err = s.st.Tx(ctx, func(q *db.Queries) error {
 		if _, err := q.UpdateThreadMeta(ctx, m); err != nil {
 			return err
+		}
+		if retireAt != nil {
+			if err := s.archiveFirstTx(ctx, q, t, *retireAt, &back); err != nil {
+				return err
+			}
 		}
 		if p.SpaceID != nil {
 			if newSpace != nil {
@@ -1097,6 +1128,11 @@ func (s *Service) patch(ctx context.Context, id string, p apigen.ThreadPatch, ma
 	orbID := t.orbID
 	if err == nil {
 		t.unread = m.Unread
+		t.archivedAt = m.ArchivedAt
+		if back.item.first != nil {
+			s.finishArchivedFirstLocked(t, &back)
+			s.syncWaitingLocked(t)
+		}
 		if p.SpaceID != nil {
 			t.spaceID = ""
 			if newSpace != nil {
@@ -1230,18 +1266,22 @@ func (s *Service) deleteThread(ctx context.Context, t *thread, inTx func(q *db.Q
 	}
 	// F13-03：t.deleting 已置位（不再摄入新条目），分批删除长线程的历史 entries，
 	// 避免单个 DeleteThread 级联删除数万行 BLOB 独占写连接数秒。
+	resetDeleting := func() {
+		t.mu.Lock()
+		t.deleting = false
+		t.mu.Unlock()
+	}
 	const deleteEntriesBatch int64 = 500
 	for {
 		if err := ctx.Err(); err != nil {
-			t.mu.Lock()
-			t.deleting = false
-			t.mu.Unlock()
+			resetDeleting()
 			return err
 		}
 		delN, err := s.st.Q.DeleteThreadEntriesBatch(ctx, db.DeleteThreadEntriesBatchParams{ThreadID: id, Lim: deleteEntriesBatch})
 		if err != nil {
-			slog.Warn("threads: 分批删除线程条目失败，交由级联删除", "thread", id, "err", err)
-			break
+			slog.Warn("threads: 分批删除线程条目失败，保留线程等待下次重试", "thread", id, "err", err)
+			resetDeleting()
+			return err
 		}
 		if delN < deleteEntriesBatch {
 			break
@@ -1283,9 +1323,7 @@ func (s *Service) deleteThread(ctx context.Context, t *thread, inTx func(q *db.Q
 		return err
 	})
 	if err != nil {
-		t.mu.Lock()
-		t.deleting = false
-		t.mu.Unlock()
+		resetDeleting()
 		return err
 	}
 	s.forget(id)
@@ -1445,6 +1483,28 @@ func (s *Service) ActiveBranch(ctx context.Context, id string) ([]transcript.Ent
 		}
 	}
 	return out, nil
+}
+
+// TurnAhead 报告此刻投递的自动消息是否会排在别的回合后面：agent 正在跑一轮，或前面的消息正等它启动。与线程状态
+// working / awaiting_input 不同：只剩后台任务或确认卡时新消息立即开始一轮，不算；agent 不会自己起来时也不算，要靠
+// 新消息唤醒（控制面重启后 link 还没连回来的不在此列：agent 可能仍在跑）。线程不存在 → ErrNotFound。
+func (s *Service) TurnAhead(ctx context.Context, id string) (bool, error) {
+	t, err := s.get(ctx, id)
+	if err != nil {
+		return false, err
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.deliveries > 0 || t.crashResume != nil {
+		return true, nil
+	}
+	if st := s.orbState(t.orbID); s.agentWontStart(t, st) {
+		if _, up := s.orbs.Ctl(t.orbID); up || st != orbStateReady || t.agentStatus == apigen.AgentStatusExited {
+			return false, nil
+		}
+	}
+	first := t.state == StateProvisioning && !t.startIdleLocked()
+	return t.live.working || t.unsynced && t.state == StateWorking || first || len(t.msgOrder) > 0 || queuedMessage(t.queue), nil
 }
 
 // TurnSettled 报告线程的回合是否已静止，且没有已受理、尚未下发或尚未应答的消息（M38 对外状态）：补上「消息已排队、
@@ -1735,6 +1795,8 @@ func (s *Service) Fork(ctx context.Context, srcID string, entryID *string, env s
 		AgentRole: row.AgentRole, AppendSystemPrompt: row.AppendSystemPrompt, AllowedTools: row.AllowedTools,
 		// M48：fork 继承源线程的 Bot 来源；Bot 线程的 fork 仍是 Bot 线程。静音不继承：fork 是主人开的，没有派出方收回报
 		OriginBotID: row.OriginBotID,
+		// 不可信的副本仍不可信：否则它派生的子线程会按可信建
+		Untrusted: row.Untrusted,
 	}
 	if row.BotOnly == 1 {
 		child.BotOnly = new(int64(1))

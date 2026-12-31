@@ -43,6 +43,7 @@ import { PAGE_PAD, PAGE_WIDE } from "../components/layout/page-width";
 import { ServiceLogDialog } from "../components/thread/ServicesSection";
 import { CopyButton } from "../components/ui/CopyButton";
 import { KeyValue, Sheet, StatusDot } from "../components/ui/data";
+import { InfoTip } from "../components/ui/InfoTip";
 import { Icon } from "../components/ui/icons";
 import {
 	Button,
@@ -296,8 +297,11 @@ function BoxBody({
 				<LoadError query={usage} />
 				{usage.data && <BoxUsageChart usage={usage.data} />}
 				<section data-testid="box-about">
-					<h2 className="mb-2 font-medium text-faint text-xs">
+					<h2 className="mb-2 flex items-center gap-1 font-medium text-faint text-xs">
 						{t("boxes.about.title")}
+						<InfoTip label={t("ui.tipOf", { name: t("boxes.about.title") })}>
+							{t("boxes.about.footnote")}
+						</InfoTip>
 					</h2>
 					<KeyValue
 						rows={[
@@ -347,7 +351,6 @@ function BoxBody({
 							},
 						]}
 					/>
-					<p className="mt-3 text-faint text-xs">{t("boxes.about.footnote")}</p>
 				</section>
 			</aside>
 		</div>

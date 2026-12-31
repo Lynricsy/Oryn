@@ -303,9 +303,10 @@ func TestTurnUndoNotesSaveBeforeConfirm(t *testing.T) {
 	f := newGitFixture(t, rt.home)
 	setWorkdir(rt, f.repo)
 	startAgent(t, cp, thread1, nil)
+	writeFile(t, rt.segmentPath(thread1, "t"), "k")
 	call := func(method, phase string) {
 		t.Helper()
-		_, err := rt.snapshotCall(t.Context(), method, fmt.Appendf(nil, `{"threadId":%q,"turn":"t","phase":%q,"token":"k"}`, thread1, phase))
+		_, err := rt.snapshotCall(t.Context(), method, fmt.Appendf(nil, `{"threadId":%q,"turn":"t","phase":%q,"token":"k","segment":"k"}`, thread1, phase))
 		require.NoError(t, err)
 	}
 	call("snapshot.capture", "start")

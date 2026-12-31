@@ -142,6 +142,9 @@ func displayTitle(m Message) string {
 // displayBody 返回消息正文：通知正文为空时用该种类的固定文案。
 func displayBody(m Message) string {
 	if m.Body != "" {
+		if m.Kind == KindInput {
+			return gateText(m.Locale, m.Body)
+		}
 		return m.Body
 	}
 	if m.Kind == KindInput && isPlanFrame(m.Request) {

@@ -183,11 +183,12 @@ func headContext(meta ThreadMeta, redact func(string) string) string {
 // 的。主线切换之后（speech）助手的草稿丢弃，相邻的已发送消息依次合并。逐条喂入，调用方读完一页条目即可丢掉
 // 原始载荷，内存只随清洗后的行增长。
 type rowCleaner struct {
-	redact   func(string) string
-	keepAuto bool
-	speech   *transcript.Speech
-	rows     []row
-	runes    int // rows 的正文字符总数（重建预算）
+	redact    func(string) string
+	keepAuto  bool
+	speech    *transcript.Speech
+	rows      []row
+	runes     int   // rows 的正文字符总数（重建预算）
+	cleanFrom int64 // 旧来源在此序号之前保留原来的普通消息，避免改变已经写入的块
 	// said 是最后一行（助手）合并前的各段说完的答复；空 = 那一行只是中途说明。
 	said []string
 	// newTurn：最后一行之后来过一条没有留成行的 user 消息。
@@ -199,6 +200,14 @@ func (c *rowCleaner) add(e transcript.Entry) {
 		return
 	}
 	m, ok := transcript.ParseMessage(e)
+	if ok && m.Role == "user" && e.Seq >= c.cleanFrom {
+		text := transcript.OwnerMessageText(m.Text)
+		if len(text) < len(m.Text) && strings.TrimSpace(stripTags(text)) == "" {
+			// 留下回合边界，否则这次答复会顶掉上一次的答复。
+			text = "（仅附件或改稿）"
+		}
+		m.Text = text
+	}
 	if name, request, skill := transcript.OwnerSkill(e); skill {
 		if strings.TrimSpace(stripTags(request)) == "" {
 			request = "（运行技能 " + name + "）"
@@ -266,22 +275,11 @@ func said(done bool, text string) []string {
 	return []string{text}
 }
 
-// tagBlocks 是要整段去掉的注入标签块（omp 的系统提醒、子任务结果、技能正文等）。
-var tagBlocks = func() *regexp.Regexp {
-	names := []string{"system-reminder", "system-notice", "system-interrupt", "advisory", "task-result", "skill", "system"}
-	alts := make([]string, len(names))
-	for i, n := range names {
-		alts[i] = `<` + n + `(?:\s[^>]*)?>.*?</` + n + `\s*>`
-	}
-	return regexp.MustCompile(`(?s)` + strings.Join(alts, "|"))
-}()
-
 var blankRuns = regexp.MustCompile(`\n[ \t]*\n(?:[ \t]*\n)+`)
 
 // stripTags 去掉注入标签块，并把因此留下的连续空行压成一行空行。
 func stripTags(s string) string {
-	s = tagBlocks.ReplaceAllString(s, "")
-	return blankRuns.ReplaceAllString(s, "\n\n")
+	return blankRuns.ReplaceAllString(transcript.WithoutInjections(s), "\n\n")
 }
 
 // cleanText 依次脱敏、省略长代码块、去首尾空白，再截断到 limit 个字符。

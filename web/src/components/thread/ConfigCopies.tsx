@@ -22,7 +22,7 @@ import { Icon } from "../ui/icons";
 import { Button, Dialog, ErrorText, IconButton } from "../ui/primitives";
 import { EmptyLine, LoadError, Skeleton } from "../ui/QueryState";
 import { ConfigApply, copiesKey, Patch } from "./ConfigApply";
-import { InfoRow, InfoTags, useExpandedKey } from "./info-parts";
+import { InfoRow, InfoTags, useInfoLayer } from "./info-parts";
 import { useOrbOf } from "./ThreadHeader";
 
 type ConfigCopy = Schemas["ConfigCopy"];
@@ -201,7 +201,7 @@ export function ConfigCopiesBanner({
 /** 信息面板入口行；没有留底也没有没留成的文件时不显示。 */
 export function ConfigCopiesRow({ threadId }: { threadId: string }): ReactNode {
 	const { t } = useTranslation();
-	const { expanded, onToggle } = useExpandedKey("configCopies:expanded");
+	const { expanded, onToggle } = useInfoLayer("configCopies");
 	const list = useConfigCopies(threadId).data;
 	const [open, setOpen] = useState(false);
 	const count = (list?.copies.length ?? 0) + (list?.unsaved.length ?? 0);
@@ -214,6 +214,7 @@ export function ConfigCopiesRow({ threadId }: { threadId: string }): ReactNode {
 			expanded={expanded}
 			onToggle={onToggle}
 			status={<InfoTags meta={t("configCopies.count", { count })} />}
+			brief={count}
 		>
 			<div className="flex flex-col items-start gap-2 px-3.5 pb-3">
 				<p className="m-0 text-muted text-xs">{t("configCopies.rowHint")}</p>

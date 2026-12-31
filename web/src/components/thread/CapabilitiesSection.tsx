@@ -9,10 +9,17 @@ import { useTranslation } from "react-i18next";
 import type { ResponseData } from "../../omp/types";
 import { realtime } from "../../realtime/socket";
 import { agentQueryable, useThread } from "../../state/stores";
+import { uiStore } from "../../state/ui";
 import { Badge, Callout, ListRow, StatusDot, type Tone } from "../ui/data";
 import { IconButton } from "../ui/primitives";
 import { EmptyLine, LoadError } from "../ui/QueryState";
-import { InfoRow, InfoTag, InfoTags, useExpandedKey } from "./info-parts";
+import {
+	InfoLink,
+	InfoRow,
+	InfoTag,
+	InfoTags,
+	useInfoLayer,
+} from "./info-parts";
 
 type CapabilityCommand =
 	| "get_skills"
@@ -100,7 +107,7 @@ export function CapabilitiesRow({ threadId }: { threadId: string }): ReactNode {
 		(s) => (s.thread?.kind ?? "work") === "work",
 	);
 	const queryable = useThread(threadId, agentQueryable);
-	const { expanded, onToggle } = useExpandedKey("capabilities:expanded");
+	const { expanded, onToggle } = useInfoLayer("capabilities");
 	const on = work && queryable && expanded;
 	const skills = useCapability(threadId, "get_skills", on);
 	const mcp = useCapability(threadId, "get_mcp_servers", on);
@@ -174,6 +181,15 @@ export function CapabilitiesRow({ threadId }: { threadId: string }): ReactNode {
 				/>
 			}
 		>
+			<InfoLink
+				icon="bolt"
+				title={t("report.get_active_tools")}
+				onClick={() =>
+					uiStore
+						.getState()
+						.open({ kind: "report", report: "get_active_tools" })
+				}
+			/>
 			{warningList.length > 0 && (
 				<div className="mb-2 flex flex-col gap-1">
 					{warningList.map((w) => (

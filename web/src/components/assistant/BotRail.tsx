@@ -36,10 +36,10 @@ import { useKeptDraft } from "../../state/kept-drafts";
 import { useIndex, useThread } from "../../state/stores";
 import { SuggestionDialog } from "../attention/SuggestionList";
 import { useNow } from "../layout/pane-parts";
-import { ChromeTail } from "../layout/WindowControls";
 import { RailLoadError, railStateOf } from "../rail/parts";
-import { Rail, type RailTab } from "../rail/Rail";
+import { Rail } from "../rail/Rail";
 import { RailStage, type StageCrew } from "../rail/RailStage";
+import type { RailTab } from "../rail/RailTabs";
 import { ThreadFace } from "../rail/thread-face";
 import { ScheduleDialog } from "../schedule/ScheduleDialog";
 import { revealInProcess } from "../transcript/process-view";
@@ -404,24 +404,15 @@ export function BotRail({
 					) : undefined
 				}
 				actions={
-					<>
-						<Menu
-							items={menu}
-							trigger={(p) => (
-								<IconButton icon="more" label={t("botSide.more")} {...p} />
-							)}
-						/>
-						{onClose && (
-							<IconButton
-								icon="panel"
-								label={t("rail.collapse")}
-								data-testid="rail-collapse"
-								onClick={onClose}
-							/>
+					<Menu
+						items={menu}
+						trigger={(p) => (
+							<IconButton icon="more" label={t("botSide.more")} {...p} />
 						)}
-						{chrome && <ChromeTail />}
-					</>
+					/>
 				}
+				onClose={onClose}
+				chrome={chrome}
 				layer={
 					computer ? (
 						<Suspense fallback={<div className="rail-layer" />}>

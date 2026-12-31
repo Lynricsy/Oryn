@@ -67,8 +67,8 @@ Linux 运行时依赖：WebKitGTK 4.1、GTK 3、librsvg，托盘需要 `libayata
 | 平台 | 窗口控件 | 位置 |
 |---|---|---|
 | macOS | 保留系统红绿灯（`titleBarStyle: Overlay`，标题隐藏），不自绘 | 窗口左上 (22, 24)，与侧栏品牌行同一行：红绿灯右侧先是一条发丝分隔线（两侧各 10px），然后是品牌标、字标和通知 / 侧栏开关 / 新建，行高 48px、中线对齐红绿灯，按钮间距收紧。字标按品牌区剩余宽度显示：放得下完整字标才显示，否则只留品牌标（红绿灯让出的宽度随系统版本变化，比如 macOS 26 的红绿灯更宽，所以不按侧栏宽度写死）。侧栏收起时红绿灯落在页头左端，页头让出 84px |
-| Windows | 自绘 最小化 / 最大化（最大化后变「还原」）/ 关闭，系统装饰关闭（`decorations: false`） | 右上：右面板展开时在面板标签条右侧、同一行，替掉原来关闭面板的 ×（关面板用页头的面板开关）；面板收起或没有面板的页面（首页、设置）在页头右端；登录、配对卡与连接页在页顶一条透明标题行的右端 |
-| Linux | 同 Windows | 默认右上，位置同 Windows。启动时读 GTK 的 `gtk-decoration-layout`（GNOME 由「窗口标题栏按钮」设置同步过来，例如 `appmenu:close`、`close,minimize,maximize:`）：按它决定放左边还是右边、显示哪几个、按什么顺序；放左边时侧栏展开时在侧栏顶部单独一行（三个按钮和品牌行排不进 256px），侧栏收起时在页头左端，右面板保留 ×。读不到或一个按钮都没有时默认右侧三个 |
+| Windows | 自绘 最小化 / 最大化（最大化后变「还原」）/ 关闭，系统装饰关闭（`decorations: false`） | 右上：右面板展开时在面板标签条右侧、同一行，左边是收起面板的按钮；面板收起或没有面板的页面（首页、设置）在页头右端；登录、配对卡与连接页在页顶一条透明标题行的右端 |
+| Linux | 同 Windows | 默认右上，位置同 Windows。启动时读 GTK 的 `gtk-decoration-layout`（GNOME 由「窗口标题栏按钮」设置同步过来，例如 `appmenu:close`、`close,minimize,maximize:`）：按它决定放左边还是右边、显示哪几个、按什么顺序；放左边时侧栏展开时在侧栏顶部单独一行（三个按钮和品牌行排不进 256px），侧栏收起时在页头左端。读不到或一个按钮都没有时默认右侧三个 |
 
 - **拖动**：侧栏顶部标题行与品牌行、各页头的空白处、右面板顶部标题行、整页卡片的页顶标题行都能拖动窗口；按住移动超过 3px 才开始移动窗口（单纯点击不交给窗口管理器，所以双击认得出来），双击这些地方切换最大化。按钮、链接、输入框、标签等可交互元素不会被拖动。
 - **拉伸**：Windows / Linux 去掉系统装饰后仍可拖窗口四边与四角改变大小（Tauri 在窗口边缘保留了约 5px 的拉伸区）。
@@ -171,7 +171,7 @@ D1（全部安装包）和 D11（两次签名的更新包）用的都是**一次
 - 创建草稿 Release（标题 `Oryn <版本>`）。
 - 并行：
   - `server`：在 Linux 上构建 Web UI 并交叉编译（静态链接），上传 `oryn-server_<版本>_linux-{x64,arm64}.tar.gz`（`orynd`、`orbd`、`oryn`、`decision-rerank`、`oryn-push-gateway`，以及按 `core/source.json` 校验过的 `omp`）、`orbd_<版本>_darwin-arm64.tar.gz`（macOS Runner）、`orbd_<版本>_windows-x64.tar.gz`（Windows Runner）与 `oryn-server_<版本>_SHA256SUMS`。二进制的版本号就是 tag（`orynd --version` 输出 `v<版本>`）。上传前用临时数据目录启动 linux-x64 的 `orynd`，确认 `/healthz` 的版本、首页与入口脚本来自内嵌的 Web UI（没嵌入前端时 orynd 也能编译，但只返回占位页），并核对包里 `omp` 的 sha256。
-  - 调用 `orb-image.yml`：amd64 与 arm64 各在原生 runner 上构建 orb 镜像并跑离线冒烟（确认没有内置微软官方 VS Code），推送后合成多架构的 `ghcr.io/<owner>/oryn-orb:<版本>` 与 `:<版本>-<UTC 日期>`。这个工作流每天还会重建最近一个已发布 Release 的镜像（软件包升级到当天最新，Oryn 组件仍是该 Release 的版本），覆盖 `:<版本>`、另加新的日期标签；Docker Provider 按 `docker.pull_interval` 自动拉取。也可在 Actions 里手动指定 tag 重建。
+  - 调用 `orb-image.yml`：amd64 与 arm64 各在原生 runner 上构建 orb 镜像并跑离线冒烟（确认没有内置微软官方 VS Code），推送后合成多架构的 `ghcr.io/<owner>/oryn-orb:<版本>` 与 `:<版本>-<UTC 日期>`。这个工作流每周还会重建最近一个已发布 Release 的镜像（软件包升级到当天最新，Oryn 组件仍是该 Release 的版本），覆盖 `:<版本>`、另加新的日期标签；Docker Provider 按 `docker.pull_interval` 自动拉取。也可在 Actions 里手动指定 tag 重建。
   - 需要时调用 `desktop.yml`：分别构建 Linux x64（Ubuntu 22.04）、Windows x64、macOS arm64、macOS x64（独立架构，不打 universal），原生架构跑 `--smoke`，把安装包上传到 Release。
   - 需要时调用 `mobile.yml`：见 [mobile.md](mobile.md)「发版」。
 - 服务端与 orb 镜像必须成功；客户端只有「本次没选中」才允许跳过，选中了就必须成功。满足后发布 Release，否则 Release 停在草稿，修好后在 Actions 里「Re-run failed jobs」续跑。

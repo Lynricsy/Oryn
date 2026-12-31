@@ -17,7 +17,7 @@ import { useMounted } from "../../lib/dialog-draft";
 import { formatRelative } from "../../lib/format";
 import { plainSnippet } from "../../lib/plain-snippet";
 import { RAIL_BTN } from "../rail/parts";
-import { RailLayer } from "../rail/Rail";
+import { RailLayer } from "../rail/RailLayer";
 import { RailStage } from "../rail/RailStage";
 import { Icon } from "../ui/icons";
 import { Button, describeError } from "../ui/primitives";

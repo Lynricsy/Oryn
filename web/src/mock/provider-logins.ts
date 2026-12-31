@@ -79,6 +79,10 @@ function subscription(
 			fetchedAt: now - 2 * 60_000,
 			limits: limits.map(([label, hours, usedFraction, left]) => ({
 				label,
+				...(label.includes("(Opus)") && {
+					scope: "Opus",
+					models: ["claude-opus-5-5", "claude-opus-5", "claude-opus-4-6"],
+				}),
 				windowMs: hours * 3600_000,
 				usedFraction,
 				resetsAt: now + left * 3600_000,

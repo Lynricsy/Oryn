@@ -245,6 +245,9 @@ func (s *Service) EditSettings(ctx context.Context, edit func(*apigen.AssistantS
 	}
 	if policyChanged {
 		s.RefreshAssistants(ctx)
+		if prev.webAccess != next.webAccess {
+			s.refreshSpaceAgents(ctx)
+		}
 	} else if promptChanged {
 		s.refreshConversations(ctx)
 	}
@@ -369,6 +372,10 @@ func (s *Service) refreshConversations(ctx context.Context) {
 func (s *Service) OnLanguageChanged(ctx context.Context) {
 	s.resetSpare(ctx)
 	s.refreshConversations(ctx)
+	s.refreshSpaceAgents(ctx)
+}
+
+func (s *Service) refreshSpaceAgents(ctx context.Context) {
 	kind, archived := threads.KindSpace, false
 	rows, err := s.st.Q.ListThreads(ctx, db.ListThreadsParams{Kind: &kind, Archived: &archived})
 	if err != nil {

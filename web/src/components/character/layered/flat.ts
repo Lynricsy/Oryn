@@ -1,6 +1,7 @@
 /** 不用 WebGL 画一张：只在拿不到 WebGL、或设备带不动时画静止的姿势。一格一格贴，比 WebGL 慢，所以不拿来放动画。 */
 import { STAGE } from "../format";
 import { type LayeredPack, type LayerPart, VIEW } from "./format";
+import { LIP_PART } from "./lips";
 import type { Images } from "./load";
 import { meshOf, type Paint, partOf, type Warp } from "./scene";
 
@@ -20,9 +21,10 @@ export function drawFlat(
 	const iris = sheet(width, height);
 	const white = sheet(width, height);
 
-	scene((id, warp, { alpha = 1, free = false, within } = {}) => {
-		const part = partOf(pack, id);
-		const image = images.get(id);
+	scene((id, warp, { alpha = 1, free = false, within, lips } = {}) => {
+		lips?.refresh();
+		const part = lips ? LIP_PART : partOf(pack, id);
+		const image = lips ? lips.canvas : images.get(id);
 		if (!part || !image || alpha < 0.01) return;
 		target.save();
 		target.globalAlpha = alpha;
@@ -58,7 +60,7 @@ function sheet(width: number, height: number) {
 function stick(
 	ctx: CanvasRenderingContext2D,
 	part: LayerPart,
-	image: HTMLImageElement,
+	image: HTMLImageElement | HTMLCanvasElement,
 	warp: Warp,
 	scale: number,
 ): void {
@@ -66,8 +68,12 @@ function stick(
 	const [cols, rows] = meshOf(part);
 	const cw = w / cols;
 	const ch = h / rows;
-	const px = image.naturalWidth / w;
-	const py = image.naturalHeight / h;
+	const [iw, ih] =
+		image instanceof HTMLCanvasElement
+			? [image.width, image.height]
+			: [image.naturalWidth, image.naturalHeight];
+	const px = iw / w;
+	const py = ih / h;
 	const lap = LAP / scale;
 	for (let j = 0; j < rows; j++)
 		for (let i = 0; i < cols; i++) {
