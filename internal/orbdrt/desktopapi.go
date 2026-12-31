@@ -12,7 +12,6 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/orbsock"
-	"github.com/Lynricsy/Oryn/internal/procgroup"
 )
 
 // 桌面本机 API（M8 计划 2.7，docs/protocol.md「orbd 本机 API（desktop 特性）」）与 orbd.sock 方法（2.10）。
@@ -286,7 +285,7 @@ func (d *desktop) handleProfileExport(w http.ResponseWriter, req *http.Request) 
 	d.opMu.Lock()
 	defer d.opMu.Unlock()
 	d.mu.Lock()
-	m, running := d.marker, d.proc != nil
+	m, browser := d.marker, d.proc
 	d.mu.Unlock()
 	switch {
 	case m == nil || m.ProfileID == "":
@@ -295,14 +294,14 @@ func (d *desktop) handleProfileExport(w http.ResponseWriter, req *http.Request) 
 	case m.access() == apigen.BrowserProfileAccessReadonly:
 		writeErr(w, errf(http.StatusConflict, "profile_readonly", "the browser profile is a read-only copy"))
 		return
-	case stopped && running:
+	case stopped && browser != nil:
 		writeErr(w, errf(http.StatusConflict, "browser_running", "the browser is running again; not exporting (mode=stopped never stops it)"))
 		return
 	}
 	var cookies []byte
 	if closed {
 		d.stopBrowserLocked(browserStopGrace) // stopped：浏览器已停，空操作
-	} else if pid := d.browserPid(); pid != 0 {
+	} else if browser != nil {
 		if ws := d.devtoolsWS(); ws != "" {
 			c, err := liveCookies(req.Context(), ws)
 			if err != nil {
@@ -313,8 +312,9 @@ func (d *desktop) handleProfileExport(w http.ResponseWriter, req *http.Request) 
 				d.recordCookieSites(c)
 			}
 		}
-		_ = procgroup.Suspend(pid)
-		defer func() { _ = procgroup.Resume(pid) }()
+		if browser.group.Suspend() == nil {
+			defer browser.group.Resume()
+		}
 	}
 	if err := checkProfileLimits(d.profileDir(), cookies); err != nil {
 		writeErr(w, archiveErr(err))

@@ -17,9 +17,16 @@ import (
 // MessageBranch 保留完整的活动链（包括非消息游标），按需分批读取 message 正文。
 // 链路来自不同会话文件，顺序不一定是 seq 顺序。
 type MessageBranch struct {
-	q        *db.Queries
-	threadID string
-	links    []transcript.Entry
+	q             *db.Queries
+	threadID      string
+	links         []transcript.Entry
+	includeCustom bool
+}
+
+// WithCustomMessages 让本次遍历也读取独立落盘的 custom_message，调用方仍须筛选可见类型。
+func (b MessageBranch) WithCustomMessages() MessageBranch {
+	b.includeCustom = true
+	return b
 }
 
 // MessageBranch 取线程最新叶子的活动链，线程不存在时返回 ErrNotFound。
@@ -116,7 +123,7 @@ func (b MessageBranch) walk(ctx context.Context, reverse bool, minSeq int64, bat
 			} else {
 				link, b.links = b.links[0], b.links[1:]
 			}
-			if link.Type == "message" && link.Seq >= minSeq {
+			if link.Seq >= minSeq && (link.Type == "message" || b.includeCustom && link.Type == "custom_message") {
 				seqs = append(seqs, link.Seq)
 			}
 		}

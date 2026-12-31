@@ -722,9 +722,9 @@ const insertUsageRecord = `-- name: InsertUsageRecord :execrows
 
 
 INSERT OR IGNORE INTO usage_records (thread_id, entry_seq, ts, provider, model, purpose, stop_reason, ukey,
-    input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd, duration_ms, ttft_ms, is_subagent)
+    input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd, duration_ms, ttft_ms, is_subagent, unknown_cost_error)
 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8,
-    ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
+    ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
 `
 
 type InsertUsageRecordParams struct {
@@ -744,6 +744,7 @@ type InsertUsageRecordParams struct {
 	DurationMs       *int64  `json:"durationMs"`
 	TtftMs           *int64  `json:"ttftMs"`
 	IsSubagent       bool    `json:"isSubagent"`
+	UnknownCostError bool    `json:"unknownCostError"`
 }
 
 // M10 analytics: narrow fact rows (usage_records / tool_calls / turns), thread commits, stats state, budget,
@@ -773,6 +774,7 @@ func (q *Queries) InsertUsageRecord(ctx context.Context, arg InsertUsageRecordPa
 		arg.DurationMs,
 		arg.TtftMs,
 		arg.IsSubagent,
+		arg.UnknownCostError,
 	)
 	if err != nil {
 		return 0, err
@@ -2037,6 +2039,7 @@ SELECT
          ELSE '' END AS TEXT) AS "key",
     CAST(COUNT(*) AS INTEGER) AS requests,
     CAST(TOTAL(u.stop_reason = 'error') AS INTEGER) AS request_errors,
+    CAST(TOTAL(u.unknown_cost_error) AS INTEGER) AS unknown_cost_errors,
     CAST(TOTAL(u.input_tokens) AS INTEGER) AS input_tokens,
     CAST(TOTAL(u.output_tokens) AS INTEGER) AS output_tokens,
     CAST(TOTAL(u.cache_read_tokens) AS INTEGER) AS cache_read_tokens,
@@ -2079,6 +2082,7 @@ type StatsUsageAggRow struct {
 	Key               string  `json:"key"`
 	Requests          int64   `json:"requests"`
 	RequestErrors     int64   `json:"requestErrors"`
+	UnknownCostErrors int64   `json:"unknownCostErrors"`
 	InputTokens       int64   `json:"inputTokens"`
 	OutputTokens      int64   `json:"outputTokens"`
 	CacheReadTokens   int64   `json:"cacheReadTokens"`
@@ -2132,6 +2136,7 @@ func (q *Queries) StatsUsageAgg(ctx context.Context, arg StatsUsageAggParams) ([
 			&i.Key,
 			&i.Requests,
 			&i.RequestErrors,
+			&i.UnknownCostErrors,
 			&i.InputTokens,
 			&i.OutputTokens,
 			&i.CacheReadTokens,
@@ -2171,6 +2176,7 @@ SELECT
          ELSE '' END AS TEXT) AS "key",
     CAST(TOTAL(x.requests) AS INTEGER) AS requests,
     CAST(TOTAL(x.request_errors) AS INTEGER) AS request_errors,
+    CAST(TOTAL(x.unknown_cost_errors) AS INTEGER) AS unknown_cost_errors,
     CAST(TOTAL(x.input_tokens) AS INTEGER) AS input_tokens,
     CAST(TOTAL(x.output_tokens) AS INTEGER) AS output_tokens,
     CAST(TOTAL(x.cache_read_tokens) AS INTEGER) AS cache_read_tokens,
@@ -2182,9 +2188,17 @@ SELECT
     CAST(TOTAL(x.timed_output_tokens) AS INTEGER) AS timed_output_tokens,
     CAST(TOTAL(x.duration_ms) AS INTEGER) AS duration_ms
 FROM (
-    SELECT u.q, u.thread_id, u.project_id, u.space_id, u.provider, u.model, u.purpose, u.requests, u.request_errors, u.input_tokens, u.output_tokens, u.cache_read_tokens, u.cache_write_tokens, u.cost_usd, u.subagent_cost_usd, u.ttft_sum_ms, u.ttft_n, u.timed_output_tokens, u.duration_ms FROM usage_q u WHERE CAST(?5 AS TEXT) IS NULL AND u.q >= ?6 AND u.q < ?7
+    SELECT u.q, u.thread_id, u.project_id, u.space_id, u.provider, u.model, u.purpose, u.requests, u.request_errors, u.input_tokens, u.output_tokens, u.cache_read_tokens, u.cache_write_tokens, u.cost_usd, u.subagent_cost_usd, u.ttft_sum_ms, u.ttft_n, u.timed_output_tokens, u.duration_ms, 0 AS unknown_cost_errors FROM usage_q u WHERE CAST(?5 AS TEXT) IS NULL AND u.q >= ?6 AND u.q < ?7
     UNION ALL
-    SELECT v.q, v.thread_id, v.project_id, v.space_id, v.provider, v.model, v.purpose, v.requests, v.request_errors, v.input_tokens, v.output_tokens, v.cache_read_tokens, v.cache_write_tokens, v.cost_usd, v.subagent_cost_usd, v.ttft_sum_ms, v.ttft_n, v.timed_output_tokens, v.duration_ms FROM usage_q v WHERE v.thread_id = CAST(?5 AS TEXT) AND v.thread_id <> '' AND v.q >= ?6 AND v.q < ?7
+    SELECT v.q, v.thread_id, v.project_id, v.space_id, v.provider, v.model, v.purpose, v.requests, v.request_errors, v.input_tokens, v.output_tokens, v.cache_read_tokens, v.cache_write_tokens, v.cost_usd, v.subagent_cost_usd, v.ttft_sum_ms, v.ttft_n, v.timed_output_tokens, v.duration_ms, 0 FROM usage_q v WHERE v.thread_id = CAST(?5 AS TEXT) AND v.thread_id <> '' AND v.q >= ?6 AND v.q < ?7
+    UNION ALL
+    -- Only supplement the missing count via the sparse index. usage_q already includes these requests and errors.
+    SELECT e.ts / 900000, COALESCE(e.thread_id, ''), COALESCE(e.project_id, ''), COALESCE(e.space_id, ''), e.provider, e.model, e.purpose,
+        0 AS requests, 0 AS request_errors, 0 AS input_tokens, 0 AS output_tokens, 0 AS cache_read_tokens, 0 AS cache_write_tokens,
+        0 AS cost_usd, 0 AS subagent_cost_usd, 0 AS ttft_sum_ms, 0 AS ttft_n, 0 AS timed_output_tokens, 0 AS duration_ms, 1 AS unknown_cost_errors
+    FROM usage_records e
+    WHERE e.unknown_cost_error = 1 AND e.ts >= ?6 * 900000 AND e.ts < ?7 * 900000
+      AND (CAST(?5 AS TEXT) IS NULL OR e.thread_id = CAST(?5 AS TEXT))
 ) x
 LEFT JOIN threads t ON t.id = CASE WHEN x.thread_id <> '' AND
     (CAST(?4 AS INTEGER) BETWEEN 2 AND 3 OR CAST(?8 AS TEXT) IS NOT NULL OR CAST(?9 AS TEXT) IS NOT NULL) THEN x.thread_id END
@@ -2216,6 +2230,7 @@ type StatsUsageAggQRow struct {
 	Key               string  `json:"key"`
 	Requests          int64   `json:"requests"`
 	RequestErrors     int64   `json:"requestErrors"`
+	UnknownCostErrors int64   `json:"unknownCostErrors"`
 	InputTokens       int64   `json:"inputTokens"`
 	OutputTokens      int64   `json:"outputTokens"`
 	CacheReadTokens   int64   `json:"cacheReadTokens"`
@@ -2258,6 +2273,7 @@ func (q *Queries) StatsUsageAggQ(ctx context.Context, arg StatsUsageAggQParams) 
 			&i.Key,
 			&i.Requests,
 			&i.RequestErrors,
+			&i.UnknownCostErrors,
 			&i.InputTokens,
 			&i.OutputTokens,
 			&i.CacheReadTokens,

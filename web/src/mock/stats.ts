@@ -108,6 +108,7 @@ interface Fact {
 	ttft: number;
 	duration: number;
 	error: boolean;
+	unknownCostError?: boolean;
 	subagent: boolean;
 }
 interface ToolFact {
@@ -250,6 +251,8 @@ function facts(deps: StatsDeps): Facts {
 		[1, "openai/gpt-image-2", "character", 5_200, 34_800, 1.09, false],
 		[3, "openai/gpt-image-2", "image-gen", 420, 6_208, 0.19, false],
 		[3, "openai/gpt-image-2", "image-gen", 0, 0, 0, true],
+		[4, "openai/gpt-image-1", "image-gen", 0, 0, 0, true],
+		[4, "openai/gpt-image-1", "image-gen", 0, 0, 0, "unknown"],
 		[6, "google/gemini-3-pro-image", "image-gen", 310, 1_120, 0, false],
 		[8, "xai/grok-imagine-image", "image-gen", 0, 0, 0, false],
 		[8, "xai/grok-imagine-image", "image-gen", 0, 0, 0, false],
@@ -268,7 +271,8 @@ function facts(deps: StatsDeps): Facts {
 			cost,
 			ttft: 1_700,
 			duration: 21_000,
-			error,
+			error: !!error,
+			unknownCostError: error === "unknown",
 			subagent: false,
 		});
 	cache = { key, facts: { usage, tools, turns } };
@@ -380,6 +384,7 @@ function addFact(a: Acc, f: Fact) {
 	const s = a.s;
 	s.requests++;
 	if (f.error) s.requestErrors++;
+	if (f.unknownCostError) s.unknownCostErrors = (s.unknownCostErrors ?? 0) + 1;
 	s.inputTokens += f.input;
 	s.outputTokens += f.output;
 	s.cacheReadTokens += f.cacheRead;
@@ -402,6 +407,9 @@ function finish(a: Acc): UsageStat {
 function merge(into: UsageStat, s: UsageStat) {
 	into.requests += s.requests;
 	into.requestErrors += s.requestErrors;
+	if (s.unknownCostErrors)
+		into.unknownCostErrors =
+			(into.unknownCostErrors ?? 0) + s.unknownCostErrors;
 	into.inputTokens += s.inputTokens;
 	into.outputTokens += s.outputTokens;
 	into.cacheReadTokens += s.cacheReadTokens;
@@ -639,19 +647,19 @@ function usageStats(deps: StatsDeps, url: URL): Json | Response {
 	};
 	const groups = fold(all, limit).map(withLabel);
 	const keys = new Set(groups.map((g) => g.key));
-	const out: Json = {
-		...base,
-		total: { ...totalOf(all), key: "total" },
-		groups,
-	};
-	if (dim === "model")
+	const total = totalOf(all);
+	const out: Json = { ...base, total, groups };
+	if (dim === "model") {
 		out.unpricedTokens = all
 			.filter((g) => g.costUsd === 0)
 			.reduce((n, g) => n + tokensOf(g), 0);
-	if (dim === "model")
 		out.unpricedRequests = all
 			.filter((g) => g.costUsd === 0 && tokensOf(g) === 0)
-			.reduce((n, g) => n + g.requests - g.requestErrors, 0);
+			.reduce(
+				(n, g) => n + g.requests - g.requestErrors,
+				total.unknownCostErrors ?? 0,
+			);
+	}
 	const cmpFrom = q.get("compareFrom");
 	const cmpTo = q.get("compareTo");
 	if (cmpFrom !== null && cmpTo !== null) {

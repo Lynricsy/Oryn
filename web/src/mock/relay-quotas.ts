@@ -343,7 +343,7 @@ export class MockRelayQuotas {
 	}
 
 	/**
-	 * 单独地址的路径决定演哪种结果：`/401`、`/bad`、`/fraction`、`/jump`，其余成功。
+	 * 单独地址的路径决定演哪种结果：`/401`、`/bad`、`/fraction`、`/jump`、`/down`、`/tls`、`/short`，其余成功。
 	 * sub2api 看密钥：不是 `adm_sc_` 开头就是没限定，`adm_sc_401`、`adm_sc_full`、`adm_sc_few`、`adm_sc_none` 各演一种。
 	 */
 	private ask(
@@ -372,6 +372,11 @@ export class MockRelayQuotas {
 				...NONE,
 				error: { code: "unauthorized", status: 401 },
 			};
+		if (url.endsWith("/down"))
+			return { ...NONE, error: { code: "unreachable" } };
+		if (url.endsWith("/tls")) return { ...NONE, error: { code: "tls" } };
+		if (url.endsWith("/short"))
+			return { ...NONE, error: { code: "incomplete" } };
 		if (url.endsWith("/jump"))
 			return {
 				...NONE,

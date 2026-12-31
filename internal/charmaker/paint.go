@@ -40,7 +40,7 @@ type receipt struct {
 	took          time.Duration
 }
 
-// refusedError 是图片服务拒绝画：题材或点名的角色不能画。重试没有用，要先告诉主人。
+// refusedError 是图片服务拒绝画：题材不能画。重试没有用，要先告诉主人。
 type refusedError struct{ msg string }
 
 func (e *refusedError) Error() string { return "the image service refused to draw this: " + e.msg }

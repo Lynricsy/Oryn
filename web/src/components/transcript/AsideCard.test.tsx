@@ -83,6 +83,11 @@ it("已转、退回、在答和只读时没有「改成引导」", () => {
 	}
 });
 
+it("终态已经去掉实际的转交块，回答里的示例仍应可读", () => {
+	show({ answer: "示例：`<inject>换一个</inject>`。已转告", handling: "sent" });
+	expect(screen.getByTestId("aside-card")).toHaveTextContent("换一个");
+});
+
 it("增量接在回答后面；写给主任务的那一段不当成回答显示", () => {
 	show({ status: "running", answer: "好，" });
 	act(() =>

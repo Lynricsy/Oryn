@@ -55,7 +55,7 @@ web_skip=('web/src-tauri/*')
 web_tauri=('web/src-tauri/plugins/oryn-mobile/fixtures/*')
 
 # ---- 客户端（Tauri 壳）----
-# 打进各端 App 的连接页及其构建依赖与配置（同 release.yml 的客户端文件清单），改了算全部客户端的原生改动
+# 连接页、宿主桥、构建入口和依赖。普通远程页面与设备端打包输入分开判断。
 launcher=(
 	'web/src/launcher/*'
 	web/launcher.html
@@ -63,12 +63,19 @@ launcher=(
 	'web/src/tray/*'
 	web/src/lib/float-surface.ts
 	web/public/webview-check.js
+	web/public/theme-init.js
+	web/scripts/boot-start.js
+	web/src/lib/boot-splash.ts
 	web/src/lib/host.ts
 	web/src/lib/host-chrome.ts
 	web/src/lib/window-chrome.ts
 	web/src/lib/device-corners.ts
 	web/src/lib/pair-qr.ts
 	web/vite.config.ts
+	web/vite.csp.ts
+	web/vite.phosphor.ts
+	web/vite.text-scale.ts
+	web/tsconfig.json
 	web/package.json
 	web/bun.lock
 )
@@ -84,6 +91,25 @@ ios_only=(
 	'web/src-tauri/plugins/oryn-mobile/ios/*'
 	'web/src-tauri/ci/ios-*'
 	web/src-tauri/ci/require-ios-sdk.sh
+)
+# 模拟器附加项：窗口/网页容器、共享插件入口或测试基础设施变动时两项都跑。
+ios_common=(
+	web/src-tauri/src/{lib,webview,mobile,mobile_logic}.rs
+	web/src-tauri/plugins/oryn-mobile/ios/Sources/OrynMobilePlugin.swift
+	'web/src-tauri/ios/*' web/src-tauri/Info.ios.plist
+	'web/src-tauri/tauri*.conf.json' web/src-tauri/Cargo.{toml,lock}
+	web/src-tauri/ci/ios-sim.sh web/src-tauri/ci/ios-e2e-preview.mjs
+)
+ios_duo=(
+	'web/src-tauri/plugins/oryn-mobile/ios/Sources/Rail*.swift'
+	'web/src-tauri/plugins/oryn-mobile/ios/Sources/Header*.swift'
+	web/src-tauri/plugins/oryn-mobile/ios/Sources/{SinkFollow,ScreenTurn,CornerProbe}.swift
+	'web/src-tauri/ci/ios-duo*'
+)
+ios_download=(
+	web/src-tauri/src/download.rs
+	web/src-tauri/plugins/oryn-mobile/ios/Sources/ShareSheet.swift
+	web/src-tauri/ci/ios-e2e-check.sh web/src-tauri/ci/ios-e2e/Tests/{DownloadE2ETests,E2ESupport}.swift
 )
 # *_mac.rs / *_win.rs 由 lib.rs 以 cfg(target_os = "macos" / "windows") 引入，不进 iOS / Android
 desktop_only=(
@@ -103,26 +129,8 @@ desktop_only=(
 	web/src-tauri/capabilities/launcher-desktop.json
 	web/src-tauri/ci/macos-appicon.sh
 )
-# 服务器下发、但移动端模拟器检查会加载的网页（mock Web UI）：
-# - ios-sim (e2e / duo) 驱动的原生底栏与原生页头的桥、控制器、下沉侧栏与线程页头；首页的侧栏钮由原生页头接管；
-#   下沉侧栏的宽度、根滚动模式与卡片的开合样式在 index.css 与 SectionPanes
-# - android-smoke 驱动的分享进来：选择页、页面侧的分享状态与 mock 的落点列表
-# 只改这些时只跑加载网页的检查（Android foss 冒烟、iOS e2e / duo），不跑纯原生的（gms 构建、页头演示、推送）
-mobile_web=(
-	web/src/lib/native-tab-bar.ts
-	web/src/lib/native-header.ts
-	web/src/lib/native-sink.ts
-	web/src/lib/viewport.ts
-	web/src/components/layout/SinkLayout.tsx
-	web/src/components/layout/SectionTabBar.tsx
-	web/src/components/layout/SectionPanes.tsx
-	web/src/components/layout/AppShell.tsx
-	web/src/pages/HomePage.tsx
-	web/src/pages/ThreadPage.tsx
-	web/src/index.css
-	web/src/components/thread/CompactThreadHeader.tsx
-	web/src/components/thread/ThreadHeader.tsx
-	web/src/components/thread/RightPanel.tsx
+# 只为 Android 分享进来冒烟构建 foss：落点选择、预填和模拟数据。
+android_web=(
 	'web/src/components/intake/*'
 	web/src/lib/intake.ts
 	web/src/state/share-intake.ts
@@ -142,6 +150,7 @@ matches() {
 }
 
 go=false web=false native=false android=false ios=false desktop=false mweb=false
+duo=false download=false
 for f in "${files[@]}"; do
 	[[ -n $f ]] || continue
 	if matches "$f" "${self[@]}"; then
@@ -159,11 +168,18 @@ for f in "${files[@]}"; do
 	elif matches "$f" 'web/src-tauri/*' "${launcher[@]}"; then
 		native=true
 	fi
-	if matches "$f" "${mobile_web[@]}"; then mweb=true; fi
+	if matches "$f" "${android_web[@]}"; then mweb=true; fi
+	if matches "$f" "${ios_common[@]}"; then
+		duo=true download=true
+	elif matches "$f" "${ios_duo[@]}"; then
+		duo=true
+	elif matches "$f" "${ios_download[@]}"; then
+		download=true
+	fi
 done
 
 if [[ $full == true ]]; then
-	go=true web=true native=true
+	go=true web=true native=true duo=true download=true
 fi
 if [[ -z $reason ]]; then reason="PR 改动 ${#files[@]} 个文件"; fi
 
@@ -187,13 +203,9 @@ case $wf in
 		else
 			res[android_dists]='[]'
 		fi
-		if [[ $native == true || $ios == true ]]; then
-			res[ios_checks]='["header","e2e","duo","push","push-unit"]'
-		elif [[ $mweb == true ]]; then
-			res[ios_checks]='["e2e","duo"]'
-		else
-			res[ios_checks]='[]'
-		fi
+		res[ios]=$(either "$native" "$ios")
+		res[duo]=$duo
+		res[download]=$download
 		;;
 	desktop)
 		res[build]=$(either "$native" "$desktop")

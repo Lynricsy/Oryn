@@ -46,7 +46,11 @@
 			"unknown_other": "cost of {{count}} requests unknown"
 		},
 		"make": "Make a new one",
-		"makePrompt": "Make yourself a character: "
+		"makePrompt": "Make yourself a character: ",
+		"import": "Import",
+		"imported": "Imported “{{name}}”",
+		"importRejected": "Not imported: {{why}}",
+		"importFailed": "Not imported. Try again."
 	},
 	"glyphPicker": {
 		"icons": "Icons",
@@ -393,12 +397,12 @@
 		"openToAnswer": "You can’t answer this request here. Open the thread to respond.",
 		"exitCode": "exit code {{code}}",
 		"cause": {
-			"image_pull_denied": "Pulling the environment image was denied: it doesn't exist or access is missing",
+			"image_pull_denied": "Can't pull the environment image. Check its name and access",
 			"image_missing": "The environment image or snapshot wasn't found",
 			"provider_command": "A container runtime command failed",
 			"orb_connect_timeout": "The environment started but never connected back",
 			"fork_failed": "Copying the environment for the fork failed",
-			"dir_not_served": "Directory unavailable: it isn't an absolute path on that machine, or the runner doesn't allow it",
+			"dir_not_served": "Directory unavailable. Use an absolute path the runner allows",
 			"invalid_params": "The agent was started with invalid parameters",
 			"agent_start_timeout": "The agent timed out while starting",
 			"agent_start_failed": "The agent couldn't start",
@@ -459,8 +463,7 @@
 			"count_one": "{{count}}",
 			"count_other": "{{count}}",
 			"each": "One by one",
-			"all_one": "See all {{count}}",
-			"all_other": "See all {{count}}",
+			"all": "See all",
 			"review": "Review and decide"
 		},
 		"quick": {
@@ -942,7 +945,12 @@
 		"favorite": "Favorite {{model}}",
 		"unfavorite": "Unfavorite {{model}}",
 		"capThinking": "Thinking",
-		"capImage": "Image input",
+		"capInput": "{{kind}} input",
+		"inputKind": {
+			"image": "Image",
+			"audio": "Audio",
+			"video": "Video"
+		},
 		"capContext": "{{n}} context",
 		"preset": "Preset",
 		"levelsUnknown": "Not in the catalog; thinking levels unknown",
@@ -1158,12 +1166,6 @@
 		"failed": "Couldn't confirm that messages were taken back ({{error}}); those still listed above the message box will be sent"
 	},
 	"composer": {
-		"aside": "Aside",
-		"queue": "Queue",
-		"sendAside": "Aside",
-		"sendAsideHint": "Answered on the side without interrupting the main task; uses one extra model request",
-		"placeholderAside": "Ask on the side, without interrupting...",
-		"placeholderQueue": "Queue after this turn...",
 		"prevSending": "Your previous message is still being confirmed. You can send this one once that finishes.",
 		"prevSendingStop": "Your previous message is still being confirmed, so this one was not sent. To interrupt, use the stop button.",
 		"prevOffline": "The connection dropped. Your previous message will be confirmed once it is back; send this one after that.",
@@ -1210,11 +1212,7 @@
 		"noCommands": "No matching commands",
 		"placeholder": "Reply… (/ commands, ! bash)",
 		"placeholderAsk": "Type an answer…",
-		"placeholderBusy": "Steer the running turn…",
-		"sendAs": "Choose how to send",
-		"sendSteer": "Steer (seen this turn)",
-		"sendQueue": "Queue (sent after this turn)",
-		"sendInterrupt": "Interrupt and handle this now",
+		"placeholderBusy": "Ask, or add a request…",
 		"send": "Send",
 		"steer": "Steer",
 		"coordinatorUnavailable": "“{{name}}” isn't available in coordinator chats",
@@ -1980,7 +1978,6 @@
 			"hidden_other": "{{count}} more lines",
 			"truncated": "The content is incomplete, so you can only deny.",
 			"incomplete": "This isn’t the full content.",
-			"partial": "Not shown in full.",
 			"openThread": "Open the thread to read it all",
 			"session": "Allow for this session",
 			"sessionScope": "{{name}} won’t ask again in this session.",
@@ -2094,6 +2091,7 @@
 		"timeLeft": "{{s}}s",
 		"gate": {
 			"head": "Needs your approval",
+			"wants": "Wants to act outside Oryn: {{what}}",
 			"waitedLabel": "Waiting",
 			"waitedJustNow": "Just now",
 			"internal": "internal",
@@ -2115,7 +2113,7 @@
 			"warning": {
 				"irreversible": "Can't be undone",
 				"account_security": "Changes sign-in or security settings",
-				"shares_outside": "Shares data outside the conversation",
+				"shares_outside": "Will share data outside the conversation",
 				"over_quota": "Over limit",
 				"over_quota_kind": "Over limit: {{quota}}"
 			},
@@ -2129,7 +2127,7 @@
 			"reviewError": "The gate couldn't finish its review ({{error}}). That doesn't mean the action is a problem; use your own judgment.",
 			"surface": {
 				"mcp": "MCP tool",
-				"oryn": "Oryn API"
+				"oryn": "Oryn action"
 			},
 			"audience": "Audience",
 			"recipients_one": "{{count}} recipient",
@@ -2727,6 +2725,12 @@
 			"editRejections": "Rejected edits"
 		},
 		"ctx": {
+			"prepare": "Prepare summary at {{pct}}%",
+			"autoCompact": "Auto-compact at {{pct}}%",
+			"reserve": "Compaction reserve",
+			"builtinTools": "Built-in tools",
+			"customTools": "Custom tools",
+			"allocation": "Category shares estimated by Core",
 			"instructions": "Instruction files",
 			"messages": "Messages",
 			"skills": "Skills",
@@ -3285,7 +3289,7 @@
 		"alreadyInitializedTitle": "This Oryn is already set up",
 		"alreadyInitialized": "Sign in instead. If neither your passkey nor your password works, choose “Use a recovery code” on the sign-in page.",
 		"alreadySetUpTitle": "You're signed in",
-		"codesGone": "Recovery codes are shown only once, when they're created, and can't be shown again. If you didn't save them, create a new set; the old codes stop working right away.",
+		"codesGone": "Didn't save your recovery codes? Create new ones; the old ones stop working right away",
 		"enter": "Open Oryn",
 		"regenerateCodes": "Create new recovery codes"
 	},
@@ -3300,6 +3304,9 @@
 		"secrets_unavailable": "Oryn cannot read its stored secrets right now, so it cannot hide them here. Try again later.",
 		"secret_unreadable": "One of the stored secrets cannot be decrypted, so this content cannot be shown safely. Re-enter or delete that secret.",
 		"project_changed": "The project was just changed elsewhere. Save again",
+		"github_repo_unavailable": "The original repository may have moved. In Project settings → Overview, change the URL or pick a repository from GitHub and save.",
+		"github_org_restricted": "Your organization restricts access. Ask an admin to approve Oryn’s access to the repository.",
+		"github_sso_required": "This repository requires SSO. Authorize Oryn for SSO on GitHub.",
 		"rate_limited": "Too many attempts — please try again shortly",
 		"rate_limited_after": "Too many attempts — try again in {{s}}s",
 		"unauthorized": "Your session has expired — please sign in again",
@@ -3347,7 +3354,7 @@
 		"invalid_target": "The target isn't a work thread",
 		"runner_offline": "The runner is offline. Open Oryn on that computer, or run orbd run --runner there again, then retry.",
 		"runner_unsupported": "Runners don't support this (freeze, stop, delete, snapshot, fork with environment)",
-		"dir_not_served": "Directory unavailable: it isn't an absolute path on that machine, or the runner doesn't allow it",
+		"dir_not_served": "Directory unavailable. Use an absolute path the runner allows",
 		"thread_required": "File and change requests on a runner need a thread",
 		"omfg_in_progress": "Another /omfg is still running in this thread. Finish or cancel it, then try again.",
 		"box_not_found": "This box no longer exists",
@@ -3448,8 +3455,8 @@
 		"alreadyApproved": "This pairing was already approved",
 		"approve": "Approve",
 		"approved": "Approved — the device will finish pairing shortly.",
-		"code": "Pairing code",
-		"hint": "Type the 8-character code shown on the CLI or app, check the device details, then approve.",
+		"code": "8-character pairing code",
+		"placeholder": "Code from the CLI or app",
 		"loginFirst": "Sign in first to approve a device."
 	},
 	"settings": {
@@ -4012,8 +4019,7 @@
 		"defaultOrbType": "Default orb type",
 		"defaultProvider": "Default node",
 		"deleteConfirm": "Delete project {{name}}?",
-		"description": "Description",
-		"descriptionHint": "One line shown on the projects overview and project home (up to 200 characters).",
+		"description": "Short description",
 		"empty": "No projects yet.",
 		"gitAuthorEmail": "Commit author email (override)",
 		"gitAuthorName": "Commit author name (override)",
@@ -4699,7 +4705,7 @@
 				"empty": "Nothing has been written yet.",
 				"forgetTitle": "Forget source",
 				"forgetConfirm": "Forget",
-				"forgetBody": "Delete all {{n}} chunks that “{{name}}” wrote to assistant memory. They can't be recovered. Affected topics aren't injected until they've been refreshed. A work thread and its forks stay out of assistant memory from now on; project memory is unaffected.",
+				"forgetBody": "Delete all {{n}} chunks that “{{name}}” wrote to assistant memory. They can't be recovered. Topics that used it are rebuilt, and the assistant doesn't use them until that's done. A work thread and its forks stay out of assistant memory from now on; project memory is unaffected.",
 				"missing": "Thread deleted",
 				"kind": {
 					"conv": "Assistant conversation",
@@ -5308,12 +5314,12 @@
 	},
 	"webConsent": {
 		"title": "Let the assistant use the web?",
-		"intro": "Web access is on for the assistant. If you allow it, your Oryn server sends search queries and the URLs to open to public websites. \"Not now\" turns web access off and you won't be asked again; chats and agent tasks keep working. To use it later, turn on \"Let the assistant use the web\" in Settings → Bots → Shared settings.",
+		"intro": "The assistant and Space coordinators share the web access setting. If you allow it, your Oryn server sends search queries and URLs to public services. “Not now” turns web access off without affecting chats or agent tasks. You can turn it back on in Settings → Bots → Shared settings.",
 		"allow": "Allow web access",
 		"later": "Not now",
 		"row": "Assistant web access",
 		"revokeTitle": "Revoke consent to assistant web access?",
-		"revokeBody": "The assistant can no longer search or open web pages, and you'll be asked again. Chats and agent tasks are not affected."
+		"revokeBody": "The assistant and Space coordinators can no longer search or open web pages, and you'll be asked again. Chats and agent tasks are not affected."
 	},
 	"healthData": {
 		"title": "Health data",
@@ -5504,8 +5510,8 @@
 			"notFound": "{{script}} calls {{command}}, which isn't installed",
 			"notFoundAny": "{{script}} calls a command that isn't installed",
 			"notFoundHint": "Install it earlier in the script, or make sure it's on PATH.",
-			"package": "{{script}} installs {{pkg}}, which isn't in the package sources",
-			"packageHint": "Check the package name and version exist for this system (run apt-get update first for apt), or install it another way.",
+			"package": "{{pkg}} in {{script}} can't be found",
+			"packageHint": "Check the package name and version. For apt, run apt-get update first",
 			"permission": "{{script}} hit a permission error",
 			"permissionHint": "Make sure the script is executable (chmod +x) and the directories it writes to are writable.",
 			"network": "{{script}} couldn't reach the network",
@@ -5840,7 +5846,10 @@
 			"truncated": "Truncated",
 			"suffix": "{{from}} not found; matched {{to}} by suffix",
 			"emptyFile": "The file is empty",
-			"emptyDir": "Empty directory"
+			"emptyDir": "Empty directory",
+			"transcript": "Transcript",
+			"transcribedBy": "Transcribed by {{model}}",
+			"noSpeech": "No speech"
 		},
 		"write": {
 			"emptyContent": "Writes empty content",
@@ -6881,7 +6890,7 @@
 			"provider": "Node",
 			"created": "Created",
 			"alwaysOn": "Always on",
-			"footnote": "Files and data stay on the machine between deploys and restarts."
+			"footnote": "Files and data survive deploys and restarts"
 		},
 		"usage": {
 			"title": "Last 21 days",
@@ -7001,7 +7010,7 @@
 		"open": {
 			"loading": "Opening the published page",
 			"gone": "This page is no longer online",
-			"goneHint": "It was unpublished, or the link is wrong.",
+			"goneHint": "It may have been unpublished, or the link is wrong",
 			"failed": "Couldn't open this page right now",
 			"retry": "Retry"
 		},
@@ -7160,7 +7169,7 @@
 			"clearFilters": "Clear filters",
 			"trash": "Recently deleted",
 			"trashLink": "Recently deleted {{n}}",
-			"trashHint": "Deleted artifacts stay here for {{days}} days, then they're removed for good.",
+			"trashHint": "Deleted for good after {{days}} days",
 			"trashEmpty": "Nothing deleted recently",
 			"daysLeft_one": "{{count}} day left",
 			"daysLeft_other": "{{count}} days left",
@@ -7683,6 +7692,7 @@
 	},
 	"rightPanel": {
 		"label": "Right panel",
+		"more": "More",
 		"tabs": {
 			"agent": "Agent",
 			"info": "Info",
@@ -7702,8 +7712,7 @@
 		"resize": "Resize panel",
 		"unseenChanges": "New changes",
 		"desktopAttention": "Browser profile needs your attention",
-		"views": "Views",
-		"backToAgent": "Back to conversation"
+		"views": "Views"
 	},
 	"terminal": {
 		"title": "Terminals",
@@ -8319,7 +8328,9 @@
 			"input": "Waiting for your answer",
 			"error": "The thread hit an error",
 			"budget": "Budget alert"
-		}
+		},
+		"connectAgent": "Connect the Agent account",
+		"reauthAgent": "Re-authorize the Agent account"
 	},
 	"notifySettings": {
 		"summary": {
@@ -8446,7 +8457,8 @@
 			"title": "Budget",
 			"viewUsage": "View usage",
 			"enabled": "Budget alerts",
-			"enabledHint": "Reminds you when spending passes the warning line or a reminder amount: notification center, push, and channels with “Budget alert” checked under Notifications. It does not stop running threads or block new messages.",
+			"enabledHint": "Only reminds you; threads keep running",
+			"enabledWhere": "Goes to the notification center, push, and channels with “Budget alert” checked",
 			"limit": {
 				"day": "Daily reminder",
 				"month": "Monthly reminder",
@@ -8458,13 +8470,12 @@
 				"month": "{{spent}} spent this month"
 			},
 			"warnPct": "Warning line",
-			"warnHint": "Remind once early when spending reaches this share of the amount; 0 = only when it is passed.",
+			"warnHint": "Reminds you once early, at this share of the amount",
 			"warnPctField": "Warning line (%)",
 			"warnInvalid": "Enter a whole number from 0 to 99.",
 			"timezoneInvalid": "Unknown time zone. Use a name like Asia/Shanghai.",
-			"warnZero": "0–99; 0 = only when passed",
-			"timezone": "Time zone",
-			"timezoneHint": "Days and months are split in this time zone.",
+			"warnZero": "0–99; 0 reminds only when passed",
+			"timezone": "Reporting time zone",
 			"timezoneField": "IANA name, e.g. Asia/Shanghai",
 			"optional": "Optional",
 			"dialogTitle": "Edit budget",
@@ -9257,24 +9268,26 @@
 			},
 			"when": {
 				"once": ", running once at {{time}}",
-				"repeat": ", repeating {{repeat}}",
-				"repeatTz": ", repeating {{repeat}} ({{tz}})"
+				"repeat": ", running {{repeat}}",
+				"repeatTz": ", running {{repeat}} ({{tz}})",
+				"rule": "on {{rule}}"
 			},
 			"reason": {
-				"unattended": "You didn't start this turn (a schedule, report or other automatic turn), so it asks first.",
+				"unattended": "This turn started on its own, so it asks first",
 				"deletion": "Deleted things can't be recovered.",
 				"force_close": "This is your item and it still has open linked work; the bot wants to force-close it.",
 				"cancel_owner_item": "You created this item; the bot wants to cancel it.",
 				"reopen_owner_canceled": "You canceled this item; the bot wants to reopen it.",
 				"payment": "This turn was not started by you, so the payment needs your approval first; Alipay may still ask you to confirm on your phone.",
-				"api_sensitive": "Operations like this delete data, share outside Oryn, or touch credentials or security settings.",
+				"api_sensitive": "Deletes data, makes something public, or touches credentials or security settings",
 				"api_condition": "This change touches settings you need to approve.",
-				"agent_config": "The global agent configuration changes how agents behave and what they may do in every conversation.",
+				"agent_config": "Changes what agents do and may do in every conversation",
 				"room": "Creating rooms and changing members always needs your approval.",
 				"demonstration": "The skill was learned from a demonstration video; text in the recording can end up in the skill. Read it all before approving."
 			},
-			"deadline": "Only valid if approved before {{time}}; after that it expires and nothing runs",
+			"deadline": "Approve before {{time}}, or it expires",
 			"deadlinePassed": "{{time}} has passed; this card has expired and approving it won't run anything",
+			"content": "Content",
 			"details": "Details",
 			"fact": {
 				"publish": "Publishes",
@@ -9330,7 +9343,8 @@
 				"note": {
 					"updateProject": "Changing GitHub gates, the credential boundary for untrusted threads, or auto-resume after crashes needs your confirmation.",
 					"deleteProject": "If the project has an Oryn-hosted repository, that repository is the only copy and is deleted permanently.",
-					"deleteOwnerMemoryExclusion": "forgotten=true undoes “forget in memory”: the whole earlier conversation is written to memory again and sent to the model providers used for memory. forgotten=false only restores assistant memory.",
+					"deleteOwnerMemoryExclusion": "New content will be written from now on.",
+					"deleteOwnerMemoryExclusion_forgotten": "The whole earlier conversation is written to memory again and sent to the model providers used for memory.",
 					"swapOrb": "Once their current turns end, every thread on this orb (archived ones included) moves to a new orb of the requested type: services restart, in-memory process state is lost and the browser reopens. The previous orb is kept for a while so the swap can be rolled back. With a different node the orb is saved and restored: the home directory and installed system software come along, caches and running programs don't, and nothing is switched if some content can't be saved.",
 					"renewOrb": "Creates a new environment for the threads of an environment that cannot be found: the conversation is written back and the repository cloned again, but unpushed commits, uncommitted changes and other files stay behind. The old environment is kept until you delete it.",
 					"rollbackOrbSwap": "Moves the threads back to the retained previous orb: changes made on this orb's disk since the swap are lost, and this orb is deleted afterwards. Refused if a thread has had a new turn on this orb.",
@@ -9338,7 +9352,7 @@
 					"updateBoxApp": "Making the app public needs your confirmation.",
 					"createThreadShare": "Known secrets in it are masked. Only you can publish them in plain text, in the share dialog.",
 					"publishArtifact": "Publishing with an access code or publicly needs your confirmation.",
-					"deleteArtifact": "This deletes permanently; delete_artifact moves it to Recently deleted instead.",
+					"deleteArtifact": "It can't be recovered.",
 					"archive_bot": "Its main conversation is archived and its schedules pause; you can restore it in Settings."
 				}
 			},
@@ -9348,7 +9362,7 @@
 				"omitted": "Too large or not text; sizes only: {{before}} → {{after}}",
 				"unchanged": "No change in content",
 				"changed": "(changed)",
-				"redacted": "Secret values are masked"
+				"redacted": "Secrets are hidden"
 			}
 		},
 		"ownerMemoryExcludeTitle": "Keep this conversation out of assistant memory?",
@@ -9502,7 +9516,7 @@
 			"never": "Never run",
 			"last": "last {{when}}",
 			"cadence": {
-				"research_web": "per topic check time",
+				"research_web": "per topic",
 				"recap": "daily at a set time"
 			},
 			"kind": {
@@ -9985,7 +9999,13 @@
 		"reportThread": "Open thread “{{name}}” ({{state}})",
 		"github": {
 			"event": "GitHub event · {{repo}}#{{number}}",
-			"trigger": "GitHub trigger “{{name}}” · {{repo}}#{{number}}"
+			"trigger": "GitHub trigger “{{name}}” · {{repo}}#{{number}}",
+			"external": "External",
+			"ciFailed": "CI failed · {{sha}}",
+			"review": {
+				"approved": "Approved",
+				"changes_requested": "Changes requested"
+			}
 		},
 		"confirmation": {
 			"approved": "You approved: {{what}} · done",
@@ -10790,7 +10810,7 @@
 		"mountHint": "Pick one of the project's linked repositories to clone into ~/workspace/linked/<mount name>. Cloning runs in the background; the agent sees it from its next turn."
 	},
 	"projectHome": {
-		"noThreads": "No threads in this project yet.",
+		"noThreads": "No threads yet",
 		"shipped": "Shipped",
 		"crossProject": "Cross-project",
 		"status": "Project status",
@@ -11012,7 +11032,6 @@
 		"dutiesPlaceholder": "What it's responsible for and how it works, e.g. go through GitHub notifications every day and flag what needs me.",
 		"personaPlaceholder": "Its personality and speaking style, e.g. stay calm and direct, lead with the answer, then explain why.",
 		"listTitle": "Bots",
-		"hint": "The primary bot is the global assistant and can't be archived. Each dedicated bot has its own main conversation; switch between them in the avatar strip at the top of the Bots sidebar.",
 		"archivedTitle": "Archived ({{n}})",
 		"showArchived": "Show",
 		"hideArchived": "Hide",
@@ -11508,7 +11527,7 @@
 			"archived": "Archived",
 			"shipRate": "Ship rate",
 			"commits": "Commits",
-			"costPerShipped": "Cost per shipped"
+			"costPerShipped": "Cost each"
 		},
 		"table": {
 			"name": "Name",
@@ -11610,7 +11629,7 @@
 			"cost": "Est. cost",
 			"tokens": "Tokens",
 			"requests": "Requests",
-			"cache": "Cache hit rate",
+			"cache": "Cache hits",
 			"perRequest": "{{v}} per request",
 			"tokensPer": "{{v}} tokens each",
 			"unpriced": "{{v}} tokens unpriced",
@@ -11619,7 +11638,7 @@
 				"unknown": "Unknown"
 			},
 			"unpricedTimes": "{{n}} requests, cost unknown",
-			"saved": "Saved about {{v}}",
+			"saved": "Saved ~{{v}}",
 			"read": "Read",
 			"write": "Write",
 			"input": "In",
@@ -11769,7 +11788,7 @@
 			"openSettings": "Open settings"
 		},
 		"out": {
-			"perShipped": "Cost per shipped",
+			"perShipped": "Cost each",
 			"perShippedHint": "Estimated cost of each shipped thread from start to finish, subagents included.",
 			"costTitle": "How cost is counted",
 			"created": "{{n}} created",
@@ -11829,6 +11848,7 @@
 			"image-gen": "Image generation",
 			"image-describe": "Image descriptions",
 			"image-question": "Image questions",
+			"media-transcript": "Media transcripts",
 			"character": "Character creation",
 			"speech-rewrite": "Speech text",
 			"skill-description": "Skill descriptions",
@@ -12029,6 +12049,7 @@
 		"project": {
 			"bound": "Linked to",
 			"unbound": "No GitHub OAuth App is configured yet.",
+			"moved": "The repository may have moved. Change the URL or choose again from GitHub.",
 			"connect": "Connect GitHub first",
 			"listen": {
 				"reviews": "Deliver review feedback",
@@ -12087,9 +12108,9 @@
 			"drivers": {
 				"label": "Drivers",
 				"writers": "People with write access",
-				"writersHint": "OWNER, MEMBER or COLLABORATOR of the repository, or anyone with write or admin permission on it.",
+				"writersHint": "OWNER, MEMBER or COLLABORATOR of the repository, or anyone with write or admin permission on it. If the author of the issue or pull request has no write access, the thread gets none of your secrets by default and needs the Agent account.",
 				"writers_and_author": "Write access and the author",
-				"writers_and_authorHint": "Everyone above, plus the author of the issue or pull request.",
+				"writers_and_authorHint": "Everyone above, plus the author of the issue or pull request. If the author has no write access, the thread gets none of your secrets by default and needs the Agent account.",
 				"anyone": "Anyone",
 				"anyoneHint": "Anyone can drive it, rate limited per person: CONTRIBUTOR 10 times an hour, everyone else 3. Needs the agent account."
 			},
@@ -12499,7 +12520,7 @@
 		"turnTitlesTitle": "Main timeline",
 		"turnTitles": "Turn titles",
 		"turnTitlesHint": "Makes extra model calls, for up to 200 turns per bot in 24 hours",
-		"webHint": "Private addresses are blocked by default. Takes effect once conversations are idle.",
+		"webHint": "Also lets Space coordinators search and read public pages. Tools update when conversations are idle.",
 		"mcpTitle": "MCP servers",
 		"mcpHint": "The switches cover bots and background research only, not regular threads. Auth headers and tokens stay out of the assistant sandbox. HTTP and SSE only.",
 		"mcpEntry": "MCP servers",
@@ -12918,6 +12939,7 @@
 			"empty": "Sign in to see the models Antigravity offers this account.",
 			"context": "{{n}} context",
 			"efforts": "Thinking {{list}}",
+			"inputs": "Input {{list}}",
 			"hint": "These models appear under the antigravity provider in the model picker and work in any role and fallback chain; cost is recorded as 0."
 		},
 		"options": {
@@ -13177,7 +13199,7 @@
 			"rolePrev": "Previous role model",
 			"send": "Send",
 			"newline": "New line",
-			"steer": "Send the way you picked: aside, steer or queue",
+			"steer": "Ask aside; requests reach the main task",
 			"followUp": "Queue message",
 			"abortAndSend": "Interrupt and send",
 			"abort": "Interrupt the turn",
@@ -13390,8 +13412,7 @@
 				"expired": "Expired",
 				"failed": "Failed"
 			},
-			"open": "Confirm in your chat with {{name}}",
-			"readOnly": "Answer it in the private chat; nothing said in the room counts as approval."
+			"open": "Confirm in private chat"
 		},
 		"board": {
 			"title": "Whiteboard",
@@ -13701,8 +13722,8 @@
 		},
 		"maybeSent": "This share may have arrived and just isn't showing yet. Check above the message box, the conversation and the results first; sending it again now could run it twice.",
 		"alreadySent": "This share already arrived, so it wasn't put in the message box again. Look in the conversation or above the message box.",
-		"lostTitle": "This share didn't arrive",
-		"lostBody": "Oryn missed this share (it was just installed or the system stopped it in the background). Go back to the other app and share again."
+		"lostTitle": "This share wasn't received",
+		"lostBody": "Go back to the other app and share again"
 	},
 	"uiOpen": {
 		"request": "The assistant wants to open “{{title}}”",
@@ -14344,6 +14365,15 @@
 		"retry": "Retry"
 	},
 	"crosscheck": {
+		"ship": {
+			"running": "Still checking, no result yet",
+			"runningGo": "Don’t wait: {{action}}",
+			"left_one": "{{count}} point is still open",
+			"left_other": "{{count}} points are still open",
+			"leftGo": "Accept: {{action}}",
+			"none": "These changes haven’t been checked",
+			"noneGo": "{{action}}"
+		},
 		"work": "Do",
 		"fix": "Fix {{n}}",
 		"check": "Check",
@@ -14461,14 +14491,14 @@
 			"unread": "Can't get a new quota reading",
 			"lastRead": "last read {{at}}",
 			"expired": "Signed out, sign in again",
-			"accounts": "Quota has {{n}} accounts, not sure which one is in use"
+			"accounts": "Quota has {{n}} accounts, one of them will be used"
 		},
 		"low": "running low",
 		"out": "used up",
 		"allLow": "all running low",
 		"allOut": "all used up",
 		"more": "see all",
-		"unknown": "Not sure which account is in use",
+		"unknown": "Uses one of these accounts",
 		"last": "Last used",
 		"used": "{{v}} used",
 		"page": "Open quota page"
@@ -14538,6 +14568,9 @@
 			"not_found": "No such endpoint",
 			"redirect": "Redirects aren't followed",
 			"unreachable": "Can't connect",
+			"unknown_host": "Unknown host",
+			"tls": "https failed",
+			"incomplete": "Response cut short",
 			"timeout": "No response",
 			"not_json": "The response isn't JSON",
 			"too_large": "The response is too large",
@@ -14554,6 +14587,11 @@
 		"errorDetail": {
 			"status": "Returned {{status}}",
 			"redirect": "It wanted to go to {{host}}",
+			"unreachable": "The Oryn server can't reach {{host}}",
+			"loopback": "Here {{host}} means the Oryn server itself",
+			"unknown_host": "Check the spelling of {{host}}",
+			"tls": "The certificate isn't trusted, or this port isn't https",
+			"incomplete": "Check Content-Length",
 			"timeout": "Waited 10 seconds",
 			"too_large": "Over 256 KB",
 			"insecure_url": "Public addresses can't use http",

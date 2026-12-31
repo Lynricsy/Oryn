@@ -197,8 +197,11 @@ func (r *Runtime) turnShippedRepo(ctx context.Context, repo turnRepo, s *snapsho
 	if err := r.shipLanding(ctx, repo.top, s, base, &res); err != nil {
 		return res, err
 	}
-	// 切换、合并、变基过就分不清哪些是这次提交的
-	if s.Base == "" || s.Moved || !s.Noted {
+	if s.Base == "" || s.Gap || !s.Noted {
+		return res, nil
+	}
+	if s.Moved {
+		res.Committed = r.rebasedFiles(ctx, repo.top, s)
 		return res, nil
 	}
 	committed, err := r.treeNames(ctx, repo.top, s.Base+"^{tree}", s.Tip+"^{tree}")

@@ -22,6 +22,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/link"
 	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/store/storetest"
 )
 
 // ---- 不带 provider 运行时的夹具：任务停在队列里，由测试手工认领 / 完成 ----
@@ -40,8 +41,7 @@ type bare struct {
 func newBare(t *testing.T, mod func(*Config)) *bare {
 	t.Helper()
 	ctx := context.Background()
-	st, err := store.Open(ctx, t.TempDir())
-	require.NoError(t, err)
+	st := storetest.Open(t, ctx, t.TempDir())
 	b := &bare{t: t, st: st, q: jobs.New(st), provID: ids.New("prov")}
 	b.q.RetryDelay = 0
 	cfg := Config{

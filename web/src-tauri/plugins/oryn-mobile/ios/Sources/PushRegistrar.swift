@@ -7,11 +7,9 @@
 // install(refresh: true) 把代理置空再设回同一对象，让 UIKit 重新检查代理实现了哪些回调（GoogleUtilities 的
 // GULAppDelegateSwizzler 同样做法；这里另持有代理的强引用，置空期间不会被释放）。不在 didFinishLaunching 中途换代理。
 // 插件 init() 与 load(webview:) 各调一次，幂等。令牌转小写十六进制；日志只记 apns.registered bytes= / apns.register_failed。
-import CryptoKit
 import Foundation
 import ObjectiveC
 import UIKit
-import UserNotifications
 
 final class PushRegistrar {
   static let shared = PushRegistrar()
@@ -179,42 +177,3 @@ final class PushRegistrar {
     return false
   }
 }
-
-#if DEBUG
-  // CI 的推送探针（仅 debug 构建，环境变量 ORYN_PUSH_PROBE=1，由 ci/ios-push-check.sh 经 PushE2ETests 启动）：
-  // 把 RFC 8291 附录 A 的接收端私钥与 auth 写进共享钥匙串（ci/ios-push/notify.apns 的密文就是加密给这把密钥的，
-  // 由 NSE 解开）；在 App 进程里先用 WebPushDecrypt 解附录 A 的报文自检；再请求通知授权并注册远程通知，
-  // 注册结果由上面的钩子记 apns.registered / apns.register_failed。
-  extension PushRegistrar {
-    private static let vectorPrivate = "q1dXpw3UpT5VOmu_cf_v6ih07Aems3njxI-JWgLcM94"
-    private static let vectorAuth = "BTBZMqHH6r4Tts7J_aSIgg"
-    private static let vectorBody =
-      "DGv6ra1nlYgDCS1FRnbzlwAAEABBBP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6Tlz"
-      + "AC8wEqKK6PBru3jl7A_yl95bQpu6cVPTpK4Mqgkf1CXztLVBSt2Ks3oZwbuwXPXLWyouBWLVWGNWQexSgSxsj_Qulcy4a-fN"
-    private static let vectorPlain = "When I grow up, I want to be a watermelon"
-
-    static func probe() {
-      PushLog.info("probe.start")
-      guard let raw = PushKeyStore.fromBase64url(vectorPrivate), let auth = PushKeyStore.fromBase64url(vectorAuth),
-        let body = PushKeyStore.fromBase64url(vectorBody),
-        let key = try? P256.KeyAgreement.PrivateKey(rawRepresentation: raw)
-      else {
-        PushLog.info("probe.keys saved=false reason=vector")
-        return
-      }
-      let saved = PushKeyStore.save(privateKey: key, auth: auth)
-      PushLog.info("probe.keys saved=\(saved) group=\(PushKeyStore.accessGroupLabel)")
-      if #available(iOS 14.0, *) {
-        let plain = try? WebPushDecrypt.open(body, privateKey: key, auth: auth)
-        PushLog.info("probe.vector ok=\(plain.map { String(decoding: $0, as: UTF8.self) == vectorPlain } ?? false)")
-      }
-      UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { granted, _ in
-        PushLog.info("probe.permission granted=\(granted)")
-        // 注册不依赖通知授权；钩子是否生效只看有没有回调
-        shared.register(timeout: 60) { outcome in
-          if outcome == nil { PushLog.info("probe.register timeout=true") }
-        }
-      }
-    }
-  }
-#endif

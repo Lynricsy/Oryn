@@ -413,6 +413,7 @@ function IdentityRow({
 	const scopes = identity?.scopes ?? [];
 	return (
 		<GroupRow
+			id={`github-${slot}`}
 			icon={slot === "agent" ? "robot" : "user"}
 			title={
 				<span

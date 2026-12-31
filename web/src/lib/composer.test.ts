@@ -1,5 +1,5 @@
 import { act, renderHook } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	composerKeyAction,
 	DOUBLE_ESC_MS,
@@ -261,4 +261,14 @@ describe("输入解析", () => {
 		expect(parseComposerInput("->")).toEqual({ kind: "empty" });
 		expect(parseComposerInput("=>   ")).toEqual({ kind: "empty" });
 	});
+});
+
+it("0.5.0 记在本机的「工作时怎样发」在启动时清掉，发送键的偏好留着", async () => {
+	localStorage.setItem("oryn.composer.busySend", "steer");
+	localStorage.setItem("oryn.composer.sendKey", "mod");
+	vi.resetModules();
+	const fresh = await import("./composer");
+	expect(localStorage.getItem("oryn.composer.busySend")).toBeNull();
+	expect(fresh.getSendKey()).toBe("mod");
+	localStorage.clear();
 });

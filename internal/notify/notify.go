@@ -50,7 +50,7 @@ type Broadcaster interface {
 	// NotificationsRead 广播已读：id 非空 = 只这一条；threadID 非空 = 该线程；都为空 = 全部。
 	NotificationsRead(threadID, id string)
 	// NotificationsResolved 广播 input 通知对应的请求已解决（作答 / 取消 / 随 agent 重启消失）。
-	NotificationsResolved(ids []string, at int64)
+	NotificationsResolved(ids []string, at int64, reason apigen.WsServerNotificationsResolvedReason)
 }
 
 // Config 是通知服务参数。
@@ -241,6 +241,7 @@ type event struct {
 	key       timerKey
 	timer     *pendingTimer
 	requestID string
+	reason    apigen.WsServerNotificationsResolvedReason
 	// 房间事件（evRoomPost 用 room.room 与 seq；evRoomEmit 用 room、batch 与 gen）。
 	room  roomKey
 	seq   int64
@@ -494,9 +495,14 @@ func (s *Service) InputRequested(ev threads.InputEvent) {
 
 // InputResolved 实现 threads.Observer：取消对应定时器，并在后台把已发出的通知标为已解决、撤回 Telegram 按钮与推送按钮。
 func (s *Service) InputResolved(threadID, requestID string) {
+	s.InputResolvedWithReason(threadID, requestID, "")
+}
+
+// InputResolvedWithReason 把本次撤卡的原因随事件交给后台，不根据之后的状态反推。
+func (s *Service) InputResolvedWithReason(threadID, requestID string, reason apigen.WsServerNotificationsResolvedReason) {
 	s.mu.Lock()
 	s.cancelLocked(threadID, timerKey{kind: KindInput, request: requestID})
-	s.queue = append(s.queue, event{kind: evResolve, threadID: threadID, requestID: requestID})
+	s.queue = append(s.queue, event{kind: evResolve, threadID: threadID, requestID: requestID, reason: reason})
 	s.mu.Unlock()
 	signal(s.wake)
 }
@@ -653,7 +659,7 @@ func (s *Service) processEvents(ctx context.Context) {
 			s.emitting--
 			s.mu.Unlock()
 		case evResolve:
-			s.resolve(ctx, ev.threadID, ev.requestID)
+			s.resolve(ctx, ev.threadID, ev.requestID, ev.reason)
 		case evRead:
 			s.markThreadRead(ctx, ev.threadID)
 		case evQuestionSettled:
@@ -852,7 +858,7 @@ func (s *Service) supersedeStalePlan(ctx context.Context, threadID, requestID st
 	if err != nil || old.Request == nil || sameJSON([]byte(*old.Request), frame) {
 		return
 	}
-	s.resolve(ctx, threadID, requestID)
+	s.resolve(ctx, threadID, requestID, "")
 }
 
 // sameJSON 比较两段 JSON 的值（与键序、空白无关）；任一段解析失败时按原文比较。
@@ -1050,14 +1056,14 @@ func pendingRow(d db.InsertNotificationDeliveryParams) db.NotificationDelivery {
 }
 
 // resolve 把该请求的未决通知标为已解决，撤回它们在 Telegram 里的按钮与推送通知上的操作按钮。
-func (s *Service) resolve(ctx context.Context, threadID, requestID string) {
+func (s *Service) resolve(ctx context.Context, threadID, requestID string, reason apigen.WsServerNotificationsResolvedReason) {
 	nids, err := s.st.Q.ResolveNotificationRequest(ctx, db.ResolveNotificationRequestParams{Now: s.now(), ThreadID: threadID, RequestID: requestID})
 	if err != nil {
 		slog.Warn("notify: 标记请求已解决失败", "thread", threadID, "err", err)
 		return
 	}
 	if len(nids) > 0 {
-		s.out.NotificationsResolved(nids, s.now())
+		s.out.NotificationsResolved(nids, s.now(), reason)
 	}
 	if s.runActive.Load() {
 		for _, id := range nids {

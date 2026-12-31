@@ -27,15 +27,14 @@ import (
 	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/link"
 	"github.com/Lynricsy/Oryn/internal/secrets"
-	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/store/storetest"
 )
 
 // TestPlanGitIdentityPrecedence：项目覆盖（两项齐全）> 所有者默认 > 不下发；半套项目覆盖被忽略。
 func TestPlanGitIdentityPrecedence(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(ctx, t.TempDir())
-	require.NoError(t, err)
+	st := storetest.Open(t, ctx, t.TempDir())
 	t.Cleanup(func() { _ = st.Close() })
 	d := &DefaultSetup{Store: st}
 
@@ -108,8 +107,7 @@ func (f *fakeProjects) called() []string {
 // 非 nil 的空清单；无项目、项目已删、没配存储与协调 orb 都不下发；读取失败让 Plan 失败。
 func TestPlanProjectConfig(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(ctx, t.TempDir())
-	require.NoError(t, err)
+	st := storetest.Open(t, ctx, t.TempDir())
 	t.Cleanup(func() { _ = st.Close() })
 	project := func(name string) string {
 		id := ids.New("prj")
@@ -172,8 +170,7 @@ func TestPlanProjectConfig(t *testing.T) {
 func TestPlanDeliveryBudget(t *testing.T) {
 	ctx := context.Background()
 	dataDir := t.TempDir()
-	st, err := store.Open(ctx, dataDir)
-	require.NoError(t, err)
+	st := storetest.Open(t, ctx, dataDir)
 	t.Cleanup(func() { _ = st.Close() })
 	global, err := agentcfg.NewHome(dataDir)
 	require.NoError(t, err)
@@ -227,8 +224,7 @@ func TestPlanDeliveryBudget(t *testing.T) {
 func TestPlanModelsWithoutConsentRecord(t *testing.T) {
 	ctx := context.Background()
 	dataDir := t.TempDir()
-	st, err := store.Open(ctx, dataDir)
-	require.NoError(t, err)
+	st := storetest.Open(t, ctx, dataDir)
 	t.Cleanup(func() { _ = st.Close() })
 	box, err := secrets.New(bytes.Repeat([]byte{7}, 32))
 	require.NoError(t, err)

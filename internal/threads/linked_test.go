@@ -77,6 +77,33 @@ func (lf *linkedFixture) orbOf(threadID string) string {
 	return *row.OrbID
 }
 
+func TestCreatePausedRepository(t *testing.T) {
+	lf := newLinkedFixture(t)
+	require.NoError(t, lf.st.Q.SetProjectGithub(lf.ctx, db.SetProjectGithubParams{ID: lf.core, GithubRepoID: new(int64(42))}))
+	for _, tc := range []struct{ status, code, hint string }{
+		{"not_found", "github_repo_unavailable", "概览"},
+		{"org_restricted", "github_org_restricted", "组织管理员"},
+		{"sso_required", "github_sso_required", "SSO"},
+	} {
+		t.Run(tc.status, func(t *testing.T) {
+			require.NoError(t, lf.st.Q.SetProjectGithubBindStatus(lf.ctx, db.SetProjectGithubBindStatusParams{ID: lf.core, GithubBindStatus: &tc.status}))
+			for _, p := range []CreateParams{
+				{Prompt: "x", ProjectID: lf.core},
+				{Prompt: "x", ProjectID: lf.main},
+				{Prompt: "x", ProjectID: lf.main, LinkedNames: &[]string{"core"}},
+			} {
+				_, err := lf.s.Create(lf.ctx, p)
+				assert.Equal(t, tc.code, threadErrCode(t, err))
+				assert.ErrorContains(t, err, tc.hint)
+				if p.ProjectID == lf.main {
+					assert.ErrorContains(t, err, "core")
+				}
+			}
+		})
+	}
+	assert.Empty(t, lf.orbs.createCalls())
+}
+
 // M53 S3：关联仓库只能挂在新开的 orb 上；不可信线程不能显式挂载；两种选择方式互斥。全部在建 orb 之前拒绝。
 func TestCreateLinkedRejections(t *testing.T) {
 	lf := newLinkedFixture(t)

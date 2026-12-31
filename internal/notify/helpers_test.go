@@ -233,7 +233,7 @@ func (r *recBroadcaster) NotificationsRead(threadID, id string) {
 	r.mu.Unlock()
 }
 
-func (r *recBroadcaster) NotificationsResolved(ids []string, _ int64) {
+func (r *recBroadcaster) NotificationsResolved(ids []string, _ int64, _ apigen.WsServerNotificationsResolvedReason) {
 	r.mu.Lock()
 	r.resolved = append(r.resolved, ids...)
 	r.mu.Unlock()

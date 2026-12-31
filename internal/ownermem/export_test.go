@@ -26,6 +26,14 @@ func (s *Service) RerankAt(ctx context.Context, query string, texts, when []stri
 	return s.rerank(ctx, query, cands)
 }
 
+// ForgetWaiting（仅测试）用于在旧实现等副本的门时精确复现复制交错。
+func (s *Service) ForgetWaiting(id string) bool {
+	s.gatesMu.Lock()
+	defer s.gatesMu.Unlock()
+	g := s.gates[id]
+	return g != nil && g.forgets.Load() != 0
+}
+
 // SetAfterDueCheck（仅测试）设置写入通过最后一次资格检查之后的回调。
 func (s *Service) SetAfterDueCheck(fn func(threadID string)) { s.afterDueCheck = fn }
 

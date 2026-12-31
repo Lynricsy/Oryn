@@ -207,7 +207,7 @@ func TestCIStatusFinalMarksSeen(t *testing.T) {
 	e.s.flush(e.ctx)
 	got := e.delivered()
 	require.Len(t, got, 1)
-	assert.Contains(t, got[0], "- lint (failure) https://ci.test/35")
+	assert.Equal(t, []eventCheck{{"lint", "failure", "https://ci.test/35"}}, eventOf(t, got[0]).Items[0].Checks)
 	assert.NotContains(t, got[0], "build")
 }
 

@@ -2,13 +2,19 @@
 import { type CharacterAction, STAGE } from "../format";
 import type { Look } from "../pose";
 import type { LayeredPack } from "./format";
+import { type Handoff, handoff } from "./handoff";
+import { Lips } from "./lips";
 import {
 	type ArmArt,
 	type EyeArt,
+	ease,
 	type Held,
 	HOLD,
+	lipStiffness,
 	type MouthArt,
 	type Numbers,
+	smilesOnPoke,
+	speak,
 	type Wish,
 	wish,
 } from "./motion";
@@ -39,6 +45,7 @@ const STIFF: Partial<Record<keyof Numbers, number>> = {
 	earL: 320,
 	earR: 320,
 	laptop: 150,
+	blush: 40,
 	book: 150,
 	terminal: 150,
 	globe: 150,
@@ -59,6 +66,7 @@ const DAMP: Partial<Record<keyof Numbers, number>> = {
 	LR: 0.55,
 	RR: 0.55,
 	laptop: 0.75,
+	blush: 1,
 	book: 0.75,
 	terminal: 0.75,
 	globe: 0.75,
@@ -86,17 +94,22 @@ export interface ArmSwap {
 	was: ArmArt | null;
 	now: ArmArt;
 	k: number;
+	pass?: Handoff;
+	/** 伸懒腰举起的独立手掌，换图后还要等弹簧落稳。 */
+	landing: number;
 }
 type Side = "L" | "R";
 
 export class Puppet {
 	readonly pack: LayeredPack;
 	readonly arms: Record<Side, ArmSwap> = {
-		L: { was: null, now: "rest", k: 1 },
-		R: { was: null, now: "rest", k: 1 },
+		L: { was: null, now: "rest", k: 1, landing: 0 },
+		R: { was: null, now: "rest", k: 1, landing: 0 },
 	};
 	eye: EyeArt = "open";
 	mouth: MouthArt = "rest";
+	/** 角色带唇线时用它画嘴，不换图。 */
+	readonly lips: Lips | undefined;
 	/** 手扶着哪些还立着的东西：这时平时的手画在前面。 */
 	readonly held = new Set<Held>();
 	/** 换嘴形走了多少，0 到 1。 */
@@ -108,16 +121,34 @@ export class Puppet {
 	private readonly hem: number;
 	/** 托腮的手够得到脸；个子矮、脸圆的够不到。 */
 	private readonly chin: boolean;
+	private readonly passes: Record<
+		Side,
+		Record<Handoff["pose"], Handoff | undefined>
+	>;
 	private readonly springs: Record<keyof Numbers, Spring>;
 	/** 会弯的部件：根部和尖端各一根弹簧，值是转了多少度。 */
 	readonly sway: ReadonlyMap<string, readonly [root: Spring, tip: Spring]>;
 	/** 正在做什么。 */
 	action: CharacterAction = "idle";
 	private since = 0;
+	/** 主动闭眼的进度，和自然眨眼分开，动作中途被打断也能从原处睁开。 */
+	private closure = 0;
+	/** 只在动态笑眼反应中整耳外转；被打断时仍从当前进度渐退。 */
+	private turnEars = false;
+	private earProgress = 0;
+	get earHold(): number {
+		return ease(this.earProgress);
+	}
 
 	constructor(pack: LayeredPack, seed: number) {
 		this.pack = pack;
 		this.seed = seed;
+		this.lips = pack.mouth && new Lips(pack.mouth);
+		const passes = (side: Side) => ({
+			wave: handoff(pack, side, "wave"),
+			hold: handoff(pack, side, "hold"),
+		});
+		this.passes = { L: passes("L"), R: passes("R") };
 		const [, top, , height] = pack.parts.body?.box ?? [0, 0, 0, 0];
 		this.hem = Math.max(0, top + height - STAGE.table - 1);
 		const [hand, mouth] = [pack.parts["armR:think"]?.tip, pack.rig.mouth];
@@ -142,15 +173,25 @@ export class Puppet {
 	/** 某个动作停住不动的样子。 */
 	static still(pack: LayeredPack, action: CharacterAction, seed = 1): Puppet {
 		const made = new Puppet(pack, seed);
-		made.go(action);
+		made.go(action, true);
 		made.run(HOLD[action] ?? HOLD.run ?? 0);
 		// 不停在眨眼的半道上；闲着时看前方
-		made.springs.lids.x = 1;
+		made.springs.lids.x = made.eye === "closed" ? 0 : 1;
 		if (action === "idle") made.springs.lookX.x = made.springs.lookY.x = 0;
 		return made;
 	}
 
-	go(action: CharacterAction): void {
+	go(action: CharacterAction, still = false): void {
+		const smile = action === "poke" && smilesOnPoke(this.pack.parts);
+		if (smile && this.action === "poke") {
+			// 快速连点也要播完起手，已经笑起来就从笑眼接着播。
+			if (this.elapsed < 230) return;
+			if (this.eye === "poke") {
+				this.since = this.time - 0.26;
+				return;
+			}
+		}
+		this.turnEars = smile && !still;
 		this.action = action;
 		this.since = this.time;
 	}
@@ -173,10 +214,11 @@ export class Puppet {
 		const { lids, earL, earR, headR, lookX } = this.springs;
 		return (
 			(this.action !== "idle" && this.action !== "sleep") ||
-			lids.x < 0.98 ||
+			(lids.x < 0.98 && this.closure < 1) ||
 			Math.abs(earL.v) + Math.abs(earR.v) > 8 ||
 			Math.abs(headR.v) > 12 ||
 			Math.abs(lookX.v) > 1.5 ||
+			!!this.lips?.moving ||
 			this.arms.L.k < 1 ||
 			this.arms.R.k < 1
 		);
@@ -189,12 +231,18 @@ export class Puppet {
 			this.time * 1000,
 			this.seed,
 			this.chin,
+			this.pack.parts,
 		);
 	}
 
 	private step(look?: Look): void {
 		this.time += STEP;
 		const to = this.want();
+		this.lips?.pull(
+			speak(to, this.action, this.elapsed, this.pack.parts),
+			lipStiffness(this.elapsed),
+			STEP,
+		);
 		if (look && look.on > 0) {
 			const toward = (from: number, aim: number) =>
 				from + (aim - from) * look.on;
@@ -204,27 +252,85 @@ export class Puppet {
 			to.pitch = toward(to.pitch, look.y * 0.8);
 		}
 		to.jump = Math.max(to.jump, -this.hem);
+		if (to.eye === "closed") {
+			this.closure = Math.min(1, this.closure + STEP / 0.15);
+		} else if (this.closure) {
+			this.closure = Math.max(0, this.closure - STEP / 0.14);
+		}
+		if (this.closure) to.lids = Math.min(to.lids, 1 - ease(this.closure));
+
+		// 弹簧在背后继续跟随轻微外张的目标，松开时不会弹回原来的大幅收耳。
+		if (this.turnEars)
+			to.earL = to.earR = 2.5 * (1 - ease(this.elapsed / 1100));
+		if (this.turnEars && this.elapsed < 690) {
+			this.earProgress = Math.min(1, this.earProgress + STEP / 0.225);
+		} else if (this.earProgress) {
+			this.earProgress = Math.max(0, this.earProgress - STEP / 0.41);
+		}
 
 		const s = this.springs;
 		const turnWas = s.headR.x + s.lean.x;
 		const slideWas = s.headX.x + s.yaw.x * 3;
 		for (const name of Object.keys(s) as (keyof Numbers)[]) {
 			const stiff = STIFF[name];
-			if (stiff) s[name].pull(to[name], stiff, DAMP[name] ?? 0.72);
+			if (name === "laptop" && this.pack.parts["fx:laptop"])
+				s.laptop.pull(to.laptop, 120, 0.8);
+			else if (stiff) s[name].pull(to[name], stiff, DAMP[name] ?? 0.72);
 			else s[name].x = to[name];
 		}
 		this.follow(
 			(s.headR.x + s.lean.x - turnWas) / STEP,
 			(s.headX.x + s.yaw.x * 3 - slideWas) / STEP,
 		);
+		const { L, R } = this.arms;
+		// 捧杯只有一张双手图。若被单侧动作打断，两边必须同时切图，
+		// 不能让一边走桌面交接，另一边已经单独举手。
+		const paired = to.L === "hold" || L.now === "hold";
+		const together = !paired || (L.now === R.now && to.L === to.R);
+		const canReverse = !paired || (L.was === R.was && L.k === R.k);
 		for (const side of ["L", "R"] as const) {
 			const arm = this.arms[side];
 			if (arm.now !== to[side]) {
+				// 抬手途中收回（或反过来）沿同一条路折返，不从终点重播。
+				const reverse = canReverse && arm.pass && arm.was === to[side];
 				arm.was = arm.now;
 				arm.now = to[side];
-				arm.k = 0;
+				const other =
+					arm.was === "rest" ? arm.now : arm.now === "rest" ? arm.was : null;
+				arm.pass =
+					together && (other === "wave" || other === "hold")
+						? this.passes[side][other]
+						: undefined;
+				arm.k = reverse ? 1 - arm.k : 0;
 			}
-			arm.k = Math.min(1, arm.k + STEP / 0.2);
+			if (arm.k < 1) {
+				const travel = arm.pass?.pose === "wave" ? 0.36 : arm.pass ? 0.3 : 0.2;
+				arm.k = Math.min(1, arm.k + STEP / travel);
+				if (arm.k === 1) arm.pass = undefined;
+			}
+			// 庆祝、招手也用 wave，但收手走的是另一条曲线。记住举手的来源，
+			// 被打断时只约束仍要回桌的那一侧，不挡住敲键等主动抬手。
+			if (arm.now !== "rest") {
+				arm.landing =
+					this.action === "stretch" && this.pack.parts[`hand${side}:free`]
+						? 1
+						: 0;
+			} else if (arm.landing && arm.k === 1) {
+				const y = s[`${side}Y`];
+				const r = s[`${side}R`];
+				// 只看位置会在经过零点时提前解锁。把 50ms 内的位移也计入，
+				// 剩不到 0.2 个画布单位或度时渐渐放开，不能在下一次回弹时重新锁住。
+				const motion = Math.max(
+					Math.abs(y.x),
+					Math.abs(r.x),
+					Math.abs(y.v) / 20,
+					Math.abs(r.v) / 20,
+				);
+				arm.landing =
+					this.action !== "stretch" && to[`${side}Y`] !== 0
+						? 0
+						: Math.min(arm.landing, ease((motion - 0.05) / 0.15));
+			}
 		}
 		this.eye = to.eye;
 		// 手里的东西还立着就不松手，不然手会一下跑到后面去

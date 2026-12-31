@@ -257,7 +257,7 @@ func (s *Service) telegramNeedsThread(ctx context.Context, n db.Notification, lo
 	}
 	m := s.message(ctx, n, db.NotificationDelivery{})
 	m.Locale = locale
-	if same, err := s.unclear(ctx, n, c, func(req json.RawMessage, _ uiprompt.Choice) string {
+	if same, err := s.unclear(ctx, n, c, requestWindow, func(req json.RawMessage, _ uiprompt.Choice) string {
 		m.Request = req
 		txt, _ := telegramText(m)
 		return txt

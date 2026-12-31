@@ -473,10 +473,7 @@ async function openPanel(p: Page, tab: string) {
 		.then(() => true)
 		.catch(() => false);
 	if (!clicked) {
-		await p
-			.getByRole("button", { name: "信息面板", exact: true })
-			.first()
-			.click();
+		await p.getByTestId("rail-toggle").first().click();
 		await btn.click({ timeout: 15_000 });
 	}
 	await waitFor(

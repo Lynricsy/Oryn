@@ -12,7 +12,7 @@ import i18n from "../i18n";
 import type { ExtensionUiRequest, ExtensionUiRequestOf } from "../omp/types";
 import { isOwnerQuestion } from "../state/ask-drafts";
 import { assistantThreadPath, botComputerPath } from "./bots";
-import { parseConfirmCard } from "./confirm-card";
+import { type ConfirmCard, parseConfirmCard } from "./confirm-card";
 import { isDesktopAsk, parseDesktopAsk } from "./desktop-ask";
 import { formatBytes, formatRelative } from "./format";
 import { type GateCard, parseGateCard } from "./gate-card";
@@ -66,6 +66,14 @@ export function waitingHref(
 		: path;
 }
 
+/** 请求地址收在详情里，两张卡只差它时看着一样。 */
+const visibleCard = (card: ConfirmCard | null) =>
+	card && {
+		...card,
+		deadline: undefined,
+		facts: card.facts.filter((f) => f.key !== "request"),
+	};
+
 /** 主人在卡上看得到的内容，只取会显示的字段；请求编号、挂出与截止时间分不出批的是哪一件，不算。只有「去处理」的为 null。 */
 function visibleOf(w: AttentionWaiting): string | null {
 	const mode = waitingAnswerOf(w);
@@ -77,7 +85,7 @@ function visibleOf(w: AttentionWaiting): string | null {
 				? { ...mode.card, reviewId: undefined, createdAt: undefined }
 				: mode.kind === "select"
 					? [mode.req.title, mode.req.options]
-					: { ...parseConfirmCard(mode.req), deadline: undefined };
+					: visibleCard(parseConfirmCard(mode.req));
 	// 确认卡带卡面时不显示正文（正文里写着截止时间）；没有卡面的显示正文
 	const message =
 		mode.kind === "confirm" && !parseConfirmCard(mode.req)

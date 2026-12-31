@@ -71,9 +71,15 @@ func defaultDesktopBackoff(n int) time.Duration {
 	return min(d, 30*time.Second)
 }
 
+// desktopProc 的 pid 只用于展示和识别；停止必须经由启动时取得的组。
+type desktopProc struct {
+	pid   int
+	group *procgroup.Group
+}
+
 // browserProc 是一个已启动的 Chromium 主进程（同时是进程组组长）。
 type browserProc struct {
-	pid int
+	desktopProc
 	// exited 在进程被回收、状态已改回 stopped 之后关闭。
 	exited chan struct{}
 }
@@ -533,19 +539,19 @@ func (d *desktop) closeLogs() {
 }
 
 // spawn 以独立进程组启动 bin（工作目录 $HOME），输出追加到 `<logName>.log`；返回的 done 在进程被回收后关闭。
-func (d *desktop) spawn(logName, bin string, args []string, env map[string]string) (int, <-chan struct{}, error) {
-	return d.spawnWith(d.r.home, logName, bin, args, env, nil)
+func (d *desktop) spawn(logName, bin string, args []string, env map[string]string) (desktopProc, <-chan struct{}, error) {
+	return d.spawnWith(d.r.home, logName, bin, args, env, nil, true)
 }
 
-// spawnIn 同 spawn，工作目录为 dir。
-func (d *desktop) spawnIn(dir, logName, bin string, args []string, env map[string]string) (int, <-chan struct{}, error) {
-	return d.spawnWith(dir, logName, bin, args, env, nil)
+// spawnIn 只用于启动桌面应用。启动器可以先退出，不能随它清掉用户的窗口。
+func (d *desktop) spawnIn(dir, logName, bin string, args []string, env map[string]string) (desktopProc, <-chan struct{}, error) {
+	return d.spawnWith(dir, logName, bin, args, env, nil, false)
 }
 
 // spawnWith 同 spawnIn；stderr 非 nil 时子进程的 stderr 除了进日志还交给它（不能出错、不能阻塞）。子进程带 Pdeathsig：
 // orbd 被 SIGKILL 或崩溃、来不及走停止流程时，桌面进程随之被杀，不会成为孤儿占着进程数与显示号（新 orbd 的显示栈也就
 // 不会与旧 Xvnc 冲突）。
-func (d *desktop) spawnWith(dir, logName, bin string, args []string, env map[string]string, stderr io.Writer) (int, <-chan struct{}, error) {
+func (d *desktop) spawnWith(dir, logName, bin string, args []string, env map[string]string, stderr io.Writer, managed bool) (desktopProc, <-chan struct{}, error) {
 	lg := d.logFor(logName)
 	_, _ = fmt.Fprintf(lg, "[orbd] starting %s %s\n", bin, strings.Join(args, " "))
 	cmd := d.r.bins.command(context.Background(), bin, args...)
@@ -555,12 +561,19 @@ func (d *desktop) spawnWith(dir, logName, bin string, args []string, env map[str
 	if stderr != nil {
 		cmd.Stderr = io.MultiWriter(stderr, lg)
 	}
-	procgroup.Set(cmd)
 	cmd.WaitDelay = 2 * time.Second
-	waited, err := childproc.Start(cmd)
+	var group *procgroup.Group
+	var waited <-chan error
+	var err error
+	if managed {
+		group, waited, err = childproc.StartGroup(cmd, nil)
+	} else {
+		procgroup.Set(cmd)
+		waited, err = childproc.Start(cmd)
+	}
 	if err != nil {
 		_, _ = fmt.Fprintf(lg, "[orbd] start failed: %v\n", err)
-		return 0, nil, err
+		return desktopProc{}, nil, err
 	}
 	done := make(chan struct{})
 	go func() {
@@ -568,12 +581,12 @@ func (d *desktop) spawnWith(dir, logName, bin string, args []string, env map[str
 		_, _ = fmt.Fprintf(lg, "[orbd] %s exited: %v\n", bin, err)
 		close(done)
 	}()
-	return cmd.Process.Pid, done, nil
+	return desktopProc{pid: cmd.Process.Pid, group: group}, done, nil
 }
 
 // killWait 对进程组 SIGKILL 并等它的组长被回收。
-func killWait(pid int, done <-chan struct{}) {
-	_ = procgroup.Kill(pid)
+func killWait(group *procgroup.Group, done <-chan struct{}) {
+	_ = group.Kill()
 	<-done
 }
 
@@ -635,14 +648,14 @@ func (d *desktop) runDisplayOnce(ctx context.Context) {
 	d.cleanStale()
 	env := d.env()
 	delete(env, "DISPLAY")
-	xpid, xdone, err := d.spawn("xvnc", "Xvnc", d.xvncArgs(), env)
+	x, xdone, err := d.spawn("xvnc", "Xvnc", d.xvncArgs(), env)
 	if err != nil {
 		d.log.Warn("start Xvnc failed", "err", err)
 		return
 	}
-	defer killWait(xpid, xdone)
+	defer killWait(x.group, xdone)
 	d.mu.Lock()
-	d.xvncPid = xpid
+	d.xvncPid = x.pid
 	d.mu.Unlock()
 	if !d.waitUnix(ctx, d.sockPath(), displayReadyTimeout, xdone) {
 		if ctx.Err() == nil {
@@ -654,16 +667,16 @@ func (d *desktop) runDisplayOnce(ctx context.Context) {
 	env["DISPLAY"] = d.disp()
 	// dbus 随显示一起重启；它自己退出不算显示失效（下面的 select 只记警告）。
 	var dbusDone <-chan struct{}
-	if dpid, ddone := d.startDbus(ctx, env); ddone != nil {
-		defer killWait(dpid, ddone)
+	if dbus, ddone := d.startDbus(ctx, env); ddone != nil {
+		defer killWait(dbus, ddone)
 		dbusDone = ddone
 	}
-	opid, odone, err := d.spawn("openbox", "openbox", []string{"--config-file", d.rcPath()}, env)
+	ob, odone, err := d.spawn("openbox", "openbox", []string{"--config-file", d.rcPath()}, env)
 	if err != nil {
 		d.log.Warn("start openbox failed", "err", err)
 		return
 	}
-	defer killWait(opid, odone)
+	defer killWait(ob.group, odone)
 	// 窗口管理器就绪闸门：openbox 刚接管根窗口的几百毫秒里会丢 MapRequest（这时映射的窗口永远不被管理），
 	// resume 脚本正好在显示就绪时运行。等它确实接管了一个探针窗口再报就绪；超时只记警告。
 	wm := d.newWM(d.xSocket())
@@ -712,15 +725,15 @@ wait:
 
 // startDbus 建 runtimeDir（0700）、删掉残留的 bus 套接字，起 session dbus 并等套接字可连（至多 dbusReadyTimeout）。
 // 找不到 dbus-daemon 或启动失败时只记警告，返回的 done 为 nil；等待超时时进程照常保留。
-func (d *desktop) startDbus(ctx context.Context, env map[string]string) (int, <-chan struct{}) {
+func (d *desktop) startDbus(ctx context.Context, env map[string]string) (*procgroup.Group, <-chan struct{}) {
 	if _, err := d.r.bins.look("dbus-daemon"); err != nil {
 		d.log.Warn("dbus-daemon not found; desktop runs without accessibility bus", "err", err)
-		return 0, nil
+		return nil, nil
 	}
 	dir := d.runtimeDir()
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		d.log.Warn("create desktop runtime dir failed", "dir", dir, "err", err)
-		return 0, nil
+		return nil, nil
 	}
 	// MkdirAll 不改已存在目录的权限；XDG_RUNTIME_DIR 必须只属于本用户。
 	if err := os.Chmod(dir, 0o700); err != nil {
@@ -736,15 +749,15 @@ func (d *desktop) startDbus(ctx context.Context, env map[string]string) (int, <-
 		env = maps.Clone(env)
 		env["ORYN_KEYRING_DATA_HOME"] = filepath.Join(d.dir(), "share")
 	}
-	pid, done, err := d.spawn("dbus", "dbus-daemon", args, env)
+	bus, done, err := d.spawn("dbus", "dbus-daemon", args, env)
 	if err != nil {
 		d.log.Warn("start dbus-daemon failed", "err", err)
-		return 0, nil
+		return nil, nil
 	}
 	if !d.waitUnix(ctx, d.busPath(), dbusReadyTimeout, done) && ctx.Err() == nil {
 		d.log.Warn("dbus-daemon did not become ready", "timeout", dbusReadyTimeout)
 	}
-	return pid, done
+	return bus.group, done
 }
 
 // setBackground 用 xsetroot 设根窗口底色。一次性命令，失败（含找不到 xsetroot）只记日志。
@@ -912,11 +925,11 @@ func (d *desktop) launchBrowser(ctx context.Context) error {
 		return fail(err)
 	}
 	watch := newDevtoolsWatch()
-	pid, done, err := d.spawnWith(d.r.home, "chromium", "chromium", d.browserArgs(devPort), env, watch)
+	browser, done, err := d.spawnWith(d.r.home, "chromium", "chromium", d.browserArgs(devPort), env, watch, true)
 	if err != nil {
 		return fail(err)
 	}
-	p := &browserProc{pid: pid, exited: make(chan struct{})}
+	p := &browserProc{desktopProc: browser, exited: make(chan struct{})}
 	d.mu.Lock()
 	d.proc = p
 	d.dirty = true
@@ -932,7 +945,7 @@ func (d *desktop) launchBrowser(ctx context.Context) error {
 	ws, err := d.waitDevTools(rctx, p, watch, devPort)
 	if err != nil {
 		d.log.Warn("browser did not become ready; killing", "err", err)
-		_ = procgroup.Kill(pid)
+		_ = p.group.Kill()
 		<-p.exited
 		return err
 	}
@@ -947,7 +960,7 @@ func (d *desktop) launchBrowser(ctx context.Context) error {
 	d.browser = apigen.OrbBrowserStatusRunning
 	d.bumpLocked()
 	d.unlockAndEmit()
-	d.log.Info("browser running", "pid", pid, "devtoolsPort", devPort)
+	d.log.Info("browser running", "pid", p.pid, "devtoolsPort", devPort)
 	return nil
 }
 
@@ -1046,9 +1059,8 @@ func devtoolsPortArg() (int, error) {
 	return port, nil
 }
 
-// onBrowserExit 在主进程被回收后清理进程组残余并置 stopped（不自动重启）。
+// onBrowserExit 在进程组清理、主进程回收后置 stopped（不自动重启）。
 func (d *desktop) onBrowserExit(p *browserProc) {
-	_ = procgroup.Kill(p.pid)
 	d.mu.Lock()
 	if d.proc == p {
 		d.proc = nil
@@ -1093,7 +1105,7 @@ func (d *desktop) stopBrowserLocked(grace time.Duration) {
 			d.log.Warn("browser did not exit in time; killing", "grace", grace)
 		}
 	}
-	_ = procgroup.Kill(p.pid)
+	_ = p.group.Kill()
 	<-p.exited
 }
 
@@ -1112,7 +1124,7 @@ func (d *desktop) requestClose(ctx context.Context, p *browserProc, ws string) {
 		}
 		d.log.Warn("Browser.close failed; sending SIGTERM", "err", err)
 	}
-	_ = procgroup.TerminateOne(p.pid)
+	_ = p.group.TerminateOne()
 }
 
 // killBrowser 立即 SIGKILL 浏览器进程组并等它被回收（显示失效、运行时结束时用；不取 opMu）。
@@ -1121,7 +1133,7 @@ func (d *desktop) killBrowser() {
 	p := d.proc
 	d.mu.Unlock()
 	if p != nil {
-		_ = procgroup.Kill(p.pid)
+		_ = p.group.Kill()
 		<-p.exited
 	}
 }

@@ -23,7 +23,7 @@ import (
 // Sync 把文件库同步进协调宿主（M19：导出、取回的新文件立刻在沙箱里可读）。
 type LibraryHost interface {
 	PutFrom(ctx context.Context, orbID, path string, p library.PutParams) (library.File, error)
-	Fetch(ctx context.Context, orbID, path string) (io.ReadCloser, int64, error)
+	Fetch(ctx context.Context, orbID, threadID, path string) (io.ReadCloser, int64, error)
 	Sync(ctx context.Context, orbID string) error
 }
 
@@ -83,7 +83,7 @@ func toFileItem(f library.File) fileItem {
 // visibleFile 取 id 对应的文件：必须属于对话 threadID 或已共享，否则按不存在处理（不暴露别的对话的文件）。
 func (s *Service) visibleFile(ctx context.Context, threadID, id string) (library.File, error) {
 	f, err := s.lib.Visible(ctx, threadID, id)
-	if errors.Is(err, library.ErrNotFound) {
+	if errors.Is(err, library.ErrNotFound) || err == nil && !f.Bound {
 		return library.File{}, errf(CodeNotFound, "file %s not found", id)
 	}
 	if err != nil {
@@ -94,6 +94,49 @@ func (s *Service) visibleFile(ctx context.Context, threadID, id string) (library
 		return library.File{}, err
 	}
 	return f, nil
+}
+
+// openReadable 打开对话 threadID 里 Bot 读得到的一个文件，调用方负责关闭。文件库里的（~/library/shared、~/library/threads）
+// 按路径里的 id 核对可见范围后直接从库里读；library.fetch 只服务输出目录，取不到它们。
+func (s *Service) openReadable(ctx context.Context, threadID, p string) (io.ReadCloser, error) {
+	seg := strings.Split(p, "/")
+	var id string
+	switch {
+	case strings.HasPrefix(p, "~/library/shared/") && len(seg) == 5:
+		id = seg[3]
+	case strings.HasPrefix(p, "~/library/threads/") && len(seg) == 6:
+		id = seg[4]
+	default:
+		out, err := outPath(p)
+		if err != nil {
+			return nil, err
+		}
+		orb, err := s.conversationOrb(ctx, threadID)
+		if err != nil {
+			return nil, err
+		}
+		rc, _, err := s.libHost.Fetch(ctx, orb, threadID, out)
+		if err != nil {
+			return nil, libErr(err)
+		}
+		return rc, nil
+	}
+	missing := errf(CodeNotFound, "%s not found; list_files shows the files you can read", p)
+	if !library.ValidID(id) {
+		return nil, missing
+	}
+	f, err := s.visibleFile(ctx, threadID, id)
+	if err != nil {
+		return nil, err
+	}
+	if library.SandboxPath(f) != p {
+		return nil, missing
+	}
+	rc, _, err := s.lib.Open(ctx, id)
+	if err != nil {
+		return nil, libErr(err)
+	}
+	return rc, nil
 }
 
 // outPath 预检 save_file 等取回沙箱文件的路径：不许 `..` 段；`~/` 开头时必须在 ~/library/out/ 或 ~/tmp/（M19：

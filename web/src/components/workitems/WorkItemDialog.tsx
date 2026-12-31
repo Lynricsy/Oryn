@@ -41,6 +41,7 @@ import { useIndex } from "../../state/stores";
 import { useBotName } from "../assistant/bot-name";
 import { useNow } from "../layout/pane-parts";
 import { Badge, Callout, StatusDot } from "../ui/data";
+import { InfoTip } from "../ui/InfoTip";
 import { Icon, type IconName } from "../ui/icons";
 import {
 	Button,
@@ -905,8 +906,10 @@ function ItemBody({
 						}}
 					/>
 					<div className="flex items-center gap-2">
-						<span className="min-w-0 flex-1 text-faint text-xs">
-							{t("workItems.commentHint")}
+						<span className="min-w-0 flex-1">
+							<InfoTip label={t("ui.tipOf", { name: t("workItems.comment") })}>
+								{t("workItems.commentHint")}
+							</InfoTip>
 						</span>
 						<Button
 							size="sm"

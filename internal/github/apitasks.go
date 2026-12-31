@@ -156,7 +156,7 @@ func (s *Service) Triage(ctx context.Context, repo string, number int64, ruleID 
 		if err != nil {
 			return "", err
 		}
-		if owner.ArchivedAt != nil || owner.GithubRepoID == nil || *owner.GithubRepoID != repoID {
+		if owner.ArchivedAt != nil || owner.GithubRepoID == nil || owner.GithubBindStatus != nil || *owner.GithubRepoID != repoID {
 			return "", errf("invalid_request", "trigger does not belong to a project bound to "+full)
 		}
 		cands = []db.GithubTrigger{t}
@@ -182,6 +182,7 @@ func (s *Service) Triage(ctx context.Context, repo string, number int64, ruleID 
 	}
 	ev := triggerEvent{
 		event: evIssueOpened, repoID: repoID, repo: full, issue: issue, sender: sender{Login: user.Login, Type: "User"},
+		manual: true,
 	}
 	// 同 onIssues：作者关系只在发送者就是作者时可用
 	if strings.EqualFold(user.Login, issue.User.Login) {
@@ -199,7 +200,7 @@ func (s *Service) Triage(ctx context.Context, repo string, number int64, ruleID 
 		}
 		return row.ThreadID, nil
 	case "ignored:agent_required":
-		return "", errf("github_agent_required", "this trigger needs the Agent GitHub account, which is not connected or needs re-authorization")
+		return "", errf("github_agent_required", "the issue was written by someone without confirmed write access (or the trigger accepts anyone), so its thread needs the Agent GitHub account, which is not connected or needs re-authorization")
 	}
 	return "", &Error{Status: http.StatusConflict, Code: "conflict", Message: "triage skipped: " + strings.TrimPrefix(outcome, "ignored:")}
 }
@@ -211,7 +212,7 @@ func (s *Service) boundProjectByName(ctx context.Context, repo string) (db.Proje
 		return db.Project{}, err
 	}
 	for _, p := range prjs {
-		if full, ok := githubRepoPath(p.RepoUrl); ok && p.GithubRepoID != nil && strings.EqualFold(full, repo) {
+		if full, ok := githubRepoPath(p.RepoUrl); ok && p.GithubRepoID != nil && p.GithubBindStatus == nil && strings.EqualFold(full, repo) {
 			return p, nil
 		}
 	}

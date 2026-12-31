@@ -17,6 +17,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/contentsearch"
+	"github.com/Lynricsy/Oryn/internal/procgroup"
 )
 
 func (r *Runtime) handleFsSearch(w http.ResponseWriter, req *http.Request) {
@@ -109,7 +110,8 @@ func (r *Runtime) searchFiles(ctx context.Context, dir *os.File, opt contentsear
 		args = append(args, "--ignore-case")
 	}
 	args = append(args, "-e", opt.Query, "--", ".")
-	cmd := r.bins.groupCommand(ctx, gitWaitDelay, "rg", args...)
+	cmd := r.bins.command(ctx, "rg", args...)
+	cmd.WaitDelay = gitWaitDelay
 	if cmd.Err != nil {
 		return apigen.ContentSearchResult{}, errf(http.StatusNotImplemented, "rg_unavailable", "未安装 ripgrep")
 	}
@@ -125,14 +127,15 @@ func (r *Runtime) searchFiles(ctx context.Context, dir *os.File, opt contentsear
 	if err != nil {
 		return apigen.ContentSearchResult{}, err
 	}
-	if err := cmd.Start(); err != nil {
+	group, err := procgroup.Start(cmd)
+	if err != nil {
 		return apigen.ContentSearchResult{}, err
 	}
 	result, readErr := readSearchMatches(pipe, opt)
 	if result.Truncated || readErr != nil {
-		killCmdGroup(cmd)
+		_ = group.Kill()
 	}
-	err = cmd.Wait()
+	err = group.WaitKeepDescendants(cmd)
 	if readErr != nil || result.Truncated {
 		return result, readErr
 	}

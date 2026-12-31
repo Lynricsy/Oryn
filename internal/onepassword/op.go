@@ -12,8 +12,9 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"syscall"
 	"time"
+
+	"github.com/Lynricsy/Oryn/internal/procgroup"
 )
 
 const (
@@ -161,10 +162,8 @@ func (s *Service) run(ctx context.Context, bin string, c opCall, args ...string)
 	}
 	stdout, stderr := &capped{max: stdoutMax}, &capped{max: stderrMax}
 	cmd.Stdout, cmd.Stderr = stdout, stderr
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.WaitDelay = 2 * time.Second
-	err := cmd.Run()
+	err := procgroup.RunKeepDescendants(cmd)
 	name := "op"
 	if len(args) > 0 {
 		name += " " + args[0]

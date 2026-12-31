@@ -359,6 +359,19 @@ func (e *servicesEnv) do(method, path string) (*http.Response, []byte) {
 	return res, body
 }
 
+func TestOrbVideoPreviewDoesNotWake(t *testing.T) {
+	e := newServicesEnv(t)
+	id := ids.Orb()
+	require.NoError(t, e.st.Q.CreateOrb(t.Context(), db.CreateOrbParams{ID: id, ProviderID: "prov_1", Type: "small", State: orbs.StateFrozen, StateChangedAt: 1, TokenHash: "h-" + id, CreatedAt: 1}))
+	res, body := e.do(http.MethodGet, "/api/v1/orbs/"+id+"/fs/file?path=demo.mp4&bg=1")
+	require.Equal(t, http.StatusConflict, res.StatusCode, string(body))
+	assert.Equal(t, "orb_not_ready", errCode(t, body))
+	cur, err := e.svc.Get(t.Context(), id)
+	require.NoError(t, err)
+	assert.Equal(t, orbs.StateFrozen, cur.State)
+	assert.Nil(t, cur.LastUserInteractionAt)
+}
+
 func TestOrbGitSnapshotDiffDoesNotWake(t *testing.T) {
 	e := newServicesEnv(t)
 	id := ids.Orb()

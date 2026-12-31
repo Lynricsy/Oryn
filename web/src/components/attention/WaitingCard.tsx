@@ -23,6 +23,7 @@ import {
 	waitingKey,
 } from "../../lib/attention";
 import { parseConfirmCard } from "../../lib/confirm-card";
+import { gateHeading, gateTitleLine } from "../../lib/gate-card";
 import { useListPresence } from "../../lib/list-presence";
 import { parseTitleCard } from "../../lib/title";
 import { parseToolApproval } from "../../lib/tool-approval";
@@ -75,11 +76,13 @@ export function waitingHeading(
 ): { head: string; detail: string } {
 	if (mode.kind === "confirm" || mode.kind === "select")
 		return requestHeading(mode.req, t);
+	if (mode.kind === "gate")
+		return { head: gateHeading(mode.card, t), detail: "" };
 	return {
 		head:
 			item.kind === "worker"
 				? parseTitleCard(item.title).text || t("thread.untitled")
-				: item.title,
+				: (gateTitleLine(item.title, t) ?? item.title),
 		detail: "",
 	};
 }

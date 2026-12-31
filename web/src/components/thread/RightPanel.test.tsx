@@ -4,8 +4,8 @@
  * Portal 标签只在 orb 有 portal 时出现（终端之后），portal 消失时退回信息标签；
  * Desktop 标签只在 orb 有桌面时出现（Portal 之后），消失时退回信息标签，Profile 被占用或装载失败时带提醒点；
  * 窄屏 `peer` 面板：medium 下同级标签 agent … info、侧栏开关、不能关闭 / 最大化，Agent 标签在线程等你回答时亮注意点；
- * 手机（compact）下没有标签条，页头是「返回对话 + 面板名 + 视图菜单」，菜单列出全部视图并标出当前视图与提醒点。
- * 桌面 App 无系统标题栏：三栏面板顶部多一行可拖动的标题行放右侧窗口按钮；同级面板把按钮放进标签条两端；浏览器里都没有。
+ * 手机（compact）下没有标签条，页头是「返回对话 + 面板名」，点面板名列出全部视图并标出当前视图与提醒点。
+ * 桌面 App 无系统标题栏：三栏面板的标签条右端先放收起按钮、再给窗口按钮让位；同级面板把按钮放进标签条两端；浏览器里都没有。
  * iOS 原生页头：转录页头里的视图菜单（`round`）登记 `trail` 部件，面板标签行里那个不登记。
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -339,31 +339,41 @@ describe("RightPanel", () => {
 		).toHaveAttribute("aria-selected", "true");
 	});
 
-	it("标签条放不下全部文字时只有选中的标签保留文字，其余只显示图标（保留读屏名）", () => {
-		layoutTabs(250, 80);
+	it("标签条放不下时不缩成图标：余下的进「更多」，从那里点开的换到外面来", () => {
+		// 信息标签下预留「最大化」36px：4 个标签要 323px，放得下 2 个加「更多」
+		layoutTabs(320, 80);
 		uiStore.getState().setPanelTab("info");
 		render(withQuery(<RightPanel threadId="T-rpA" />));
-		const info = screen.getByRole("tab", {
-			name: i18n.t("rightPanel.tabs.info"),
-		});
-		const files = screen.getByRole("tab", {
-			name: i18n.t("rightPanel.tabs.files"),
-		});
-		expect(info).toHaveTextContent(i18n.t("rightPanel.tabs.info"));
-		expect(files.textContent).toBe("");
-		expect(files).toHaveAttribute("title", i18n.t("rightPanel.tabs.files"));
+		const names = () => screen.getAllByRole("tab").map((x) => x.textContent);
+		const name = (id: "info" | "changes" | "files" | "terminal") =>
+			i18n.t(`rightPanel.tabs.${id}`);
+		expect(names()).toEqual([name("info"), name("changes")]);
+
+		fireEvent.click(
+			screen.getByRole("button", { name: i18n.t("rightPanel.more") }),
+		);
+		expect(
+			screen.getAllByRole("menuitemradio").map((x) => x.textContent),
+		).toEqual([name("files"), name("terminal")]);
+		fireEvent.click(
+			screen.getByRole("menuitemradio", { name: name("terminal") }),
+		);
+		expect(uiStore.getState().panelTab).toBe("terminal");
+		expect(names()).toEqual([name("info"), name("terminal")]);
+		expect(screen.getByRole("tab", { name: name("terminal") })).toHaveAttribute(
+			"aria-selected",
+			"true",
+		);
 	});
 
-	it("按标签内容宽度判断：放得下（含预留的「最大化」宽度）就不折叠", () => {
-		// expanded + 信息标签 → 预留 36px；4 个 60px 标签共 243px，远小于 400 − 36
-		layoutTabs(400, 60);
+	it("放得下（含预留的「最大化」宽度）就没有「更多」", () => {
+		layoutTabs(323 + 36, 80);
 		uiStore.getState().setPanelTab("info");
 		render(withQuery(<RightPanel threadId="T-rpA" />));
-		const files = screen.getByRole("tab", {
-			name: i18n.t("rightPanel.tabs.files"),
-		});
-		expect(files).toHaveTextContent(i18n.t("rightPanel.tabs.files"));
-		expect(files).not.toHaveAttribute("title");
+		expect(screen.getAllByRole("tab")).toHaveLength(4);
+		expect(
+			screen.queryByRole("button", { name: i18n.t("rightPanel.more") }),
+		).toBeNull();
 	});
 
 	it("线程有 artifact 时在内容标签之后、Portal 之前出现 Artifacts 标签，点开加载 Artifacts 面板", async () => {
@@ -781,7 +791,7 @@ describe("RightPanel peer（手机视图菜单）", () => {
 			panelTab: "terminal",
 		});
 		fireEvent.click(
-			screen.getByRole("button", { name: i18n.t("rightPanel.backToAgent") }),
+			screen.getByRole("button", { name: i18n.t("rail.toChat") }),
 		);
 		expect(uiStore.getState().threadTab).toBe("agent");
 	});
@@ -798,7 +808,7 @@ describe("RightPanel peer（手机视图菜单）", () => {
 		expect(screen.getByTestId("peer-panel-title")).toHaveTextContent(
 			i18n.t("runReview.title"),
 		);
-		const names = [i18n.t("rightPanel.backToAgent"), i18n.t("runReview.back")];
+		const names = [i18n.t("rail.toChat"), i18n.t("runReview.back")];
 		const backs = () =>
 			screen
 				.getAllByRole("button")
@@ -980,28 +990,16 @@ describe("ThreadViewMenu iOS 原生页头", () => {
 	});
 });
 
-/**
- * 模拟真实布局：tablist（flex-1）宽 `listWidth`，scrollWidth 不小于 clientWidth；
- * 每个标签宽 `tabWidth`、间距 1px 依次排开。
- */
+/** 模拟真实布局：标签条宽 `listWidth`，每个标签（含量宽度的那份副本）宽 `tabWidth`、间距 1px 依次排开。 */
 function layoutTabs(listWidth: number, tabWidth: number) {
-	const isTab = (el: HTMLElement) => el.getAttribute("role") === "tab";
+	const isTab = (el: HTMLElement) =>
+		el.getAttribute("role") === "tab" || el.dataset.fit !== undefined;
 	const index = (el: HTMLElement) =>
 		Array.from(
 			el.parentElement?.querySelectorAll('[role="tab"]') ?? [],
 		).indexOf(el);
 	vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(
 		listWidth,
-	);
-	vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockImplementation(
-		function (this: HTMLElement) {
-			return this.getAttribute("role") === "tablist"
-				? Math.max(
-						listWidth,
-						this.querySelectorAll('[role="tab"]').length * (tabWidth + 1),
-					)
-				: 0;
-		},
 	);
 	vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(
 		function (this: HTMLElement) {
@@ -1038,33 +1036,26 @@ describe("RightPanel 自绘标题栏", () => {
 		act(() => setWindowChrome(null));
 	});
 
-	it("三栏面板在窗口右上角时：标签条最右端给窗口按钮让位，替掉 ×；这一行可拖动", () => {
-		install("custom-right");
-		render(withQuery(<RightPanel threadId="T-rpA" onClose={vi.fn()} />));
-		const strip = screen.getByTestId("thread-tabs");
-		const row = strip.parentElement as HTMLElement;
-		expect(row).toHaveAttribute("data-window-drag", "");
-		expect(row.lastElementChild).toHaveAttribute("data-chrome-tail");
-		expect(
-			screen.queryByRole("button", { name: i18n.t("common.close") }),
-		).toBeNull();
-	});
-
-	it("没有右侧窗口按钮（Linux 左侧 / 浏览器）时保留 ×", () => {
-		for (const setup of [
-			() => install("custom-left"),
-			() => act(() => setWindowChrome(null)),
-		]) {
+	it("标签条右端是收起按钮；面板在窗口右上角时再往右给窗口按钮让位，这一行可拖动", () => {
+		for (const [setup, right] of [
+			[() => install("custom-right"), true],
+			[() => install("custom-left"), false],
+			[() => act(() => setWindowChrome(null)), false],
+		] as const) {
 			setup();
 			const onClose = vi.fn();
 			const r = render(
 				withQuery(<RightPanel threadId="T-rpA" onClose={onClose} />),
 			);
-			fireEvent.click(
-				screen.getByRole("button", { name: i18n.t("common.close") }),
-			);
+			const row = screen.getByTestId("thread-tabs").parentElement;
+			const collapse = screen.getByRole("button", {
+				name: i18n.t("rail.collapse"),
+			});
+			const tail = document.querySelector("[data-chrome-tail]");
+			expect(row?.lastElementChild).toBe(right ? tail : collapse);
+			if (right) expect(row).toHaveAttribute("data-window-drag");
+			fireEvent.click(collapse);
 			expect(onClose).toHaveBeenCalled();
-			expect(document.querySelector("[data-chrome-tail]")).toBeNull();
 			r.unmount();
 		}
 	});

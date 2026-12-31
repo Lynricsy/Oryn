@@ -2,6 +2,7 @@ package relayquota
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"io"
@@ -124,7 +125,10 @@ func fetch(ctx context.Context, raw string, c credential) (answer, *apigen.Relay
 	}
 	b, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
 	if err != nil {
-		return out, failure(err)
+		if e := failure(err); e.Code == apigen.RelayErrTimeout {
+			return out, e
+		}
+		return out, fail(apigen.RelayErrIncomplete)
 	}
 	if len(b) > maxBody {
 		return out, fail(apigen.RelayErrTooLarge)
@@ -150,12 +154,21 @@ func lookup(ctx context.Context, u *url.URL) error {
 }
 
 func failure(err error) *apigen.RelayQuotaError {
-	var ne net.Error
+	var (
+		ne   net.Error
+		dns  *net.DNSError
+		cert *tls.CertificateVerificationError
+		rec  tls.RecordHeaderError
+	)
 	switch {
 	case errors.Is(err, errBlocked):
 		return fail(apigen.RelayErrBlockedAddress)
 	case errors.Is(err, errInsecure):
 		return fail(apigen.RelayErrInsecureURL)
+	case errors.As(err, &dns) && dns.IsNotFound:
+		return fail(apigen.RelayErrUnknownHost)
+	case errors.As(err, &cert) || errors.As(err, &rec) || errors.Is(err, http.ErrSchemeMismatch):
+		return fail(apigen.RelayErrTLS)
 	case errors.As(err, &ne) && ne.Timeout():
 		return fail(apigen.RelayErrTimeout)
 	default:

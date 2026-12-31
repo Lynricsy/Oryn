@@ -1,7 +1,7 @@
 /**
  * 线程页右侧面板（信息 / 改动 / 文件 / 终端 / Portal / 桌面 / Artifacts）及其中的菜单、弹层、对话框。
  * 面板本身按「浮层」登记（根 = 右侧面板 aside）：这样会断言遮挡、玻璃，并把面板里的滚动区滚到底再截一张。
- * 宽屏点「信息面板」再点 `[data-panel-tab]`；手机经页头视图菜单 `thread-view-menu` → `[data-view]`。
+ * 宽屏先打开侧栏再点 `[data-panel-tab]`；手机经页头视图菜单 `thread-view-menu` → `[data-view]`。
  */
 import type { Locator, Page } from "@playwright/test";
 import { expect, isMobile, lastOverlay, PHASE, settle, surface } from "./audit";
@@ -37,7 +37,7 @@ async function openPanel(page: Page, tab: Tab): Promise<Locator> {
 	} else {
 		const btn = page.locator(`[data-panel-tab=${tab}]`);
 		if (!(await btn.isVisible().catch(() => false)))
-			await page.getByRole("button", { name: "信息面板", exact: true }).click();
+			await page.getByTestId("rail-toggle").click();
 		await btn.waitFor({ timeout: 15_000 });
 		if ((await btn.getAttribute("aria-selected")) !== "true") await btn.click();
 	}

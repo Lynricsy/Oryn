@@ -438,8 +438,14 @@ func silent(p provider, mode apigen.RelayQuotaMode) bool {
 
 // passing 报告是不是暂时的错：过一会儿再问可能就有了。
 func passing(e *apigen.RelayQuotaError) bool {
-	return e != nil && (e.Code == apigen.RelayErrTimeout || e.Code == apigen.RelayErrUnreachable || e.Code == apigen.RelayErrBusy ||
-		e.Code == apigen.RelayErrStatus && val(e.Status) >= 500)
+	if e == nil {
+		return false
+	}
+	switch e.Code {
+	case apigen.RelayErrTimeout, apigen.RelayErrUnreachable, apigen.RelayErrUnknownHost, apigen.RelayErrTLS, apigen.RelayErrIncomplete, apigen.RelayErrBusy:
+		return true
+	}
+	return e.Code == apigen.RelayErrStatus && val(e.Status) >= 500
 }
 
 // keepAccounts 给这次没读到的账号留着上次的数和时刻；同名的分不清是哪个，不留。
@@ -509,10 +515,7 @@ func (s *Service) ask(ctx context.Context, p provider, mode apigen.RelayQuotaMod
 			out.Source, out.Error = apigen.RelayQuotaContract, err
 			return out, ans.wait
 		}
-		list, issues, ok := contract(ans.body)
-		if !ok {
-			list, issues = nil, []apigen.RelayQuotaIssue{{Code: apigen.RelayIssueMissing, Path: "accounts"}}
-		}
+		list, issues, _ := contract(ans.body)
 		return accept(apigen.RelayQuotaContract, list, issues), 0
 	}
 	contractURL, codexURL, ok := endpoints(p.BaseURL)
@@ -525,13 +528,18 @@ func (s *Service) ask(ctx context.Context, p provider, mode apigen.RelayQuotaMod
 		out.Error = kerr
 		return out, 0
 	}
-	var first answer
+	var (
+		first answer
+		wrong []apigen.RelayQuotaIssue // 接口在，但不是约定的格式
+	)
 	err := fail(apigen.RelayErrNotFound)
 	if known != apigen.RelayQuotaCodexLB {
 		if first, err = s.get(ctx, contractURL, bearer(key)); err == nil {
-			if list, issues, ok := contract(first.body); ok {
+			list, issues, ok := contract(first.body)
+			if ok {
 				return accept(apigen.RelayQuotaContract, list, issues), 0
 			}
+			wrong = issues
 			err = fail(apigen.RelayErrNotFound)
 		}
 		if known == apigen.RelayQuotaContract && err.Code != apigen.RelayErrNotFound || !answered(err) {
@@ -550,6 +558,10 @@ func (s *Service) ask(ctx context.Context, p provider, mode apigen.RelayQuotaMod
 		out.Source, out.Error = known, err2
 		return out, second.wait
 	}
+	if wrong != nil {
+		out.Issues = wrong
+		return out, 0
+	}
 	// 没有这两个接口的反代，有的对不认识的路径回 401：模型能用就不是密钥不对
 	out.Error = err2
 	if err.Code == apigen.RelayErrNotFound || err2.Code == apigen.RelayErrUnauthorized || err2.Code == apigen.RelayErrNotJSON {
@@ -562,6 +574,16 @@ func (s *Service) ask(ctx context.Context, p provider, mode apigen.RelayQuotaMod
 func answered(e *apigen.RelayQuotaError) bool {
 	return e.Code == apigen.RelayErrNotFound || e.Code == apigen.RelayErrUnauthorized || e.Code == apigen.RelayErrNotJSON ||
 		e.Code == apigen.RelayErrRedirect || e.Code == apigen.RelayErrStatus && val(e.Status) < 500
+}
+
+// forget 丢掉这个地址所在主机存着的结果。
+func (s *Service) forget(raw string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	maps.DeleteFunc(s.cached, func(id string, _ cachedAnswer) bool {
+		u, _, _ := strings.Cut(id, "\x00")
+		return origin(u) == origin(raw)
+	})
 }
 
 // get 取一个地址；同一个地址与令牌 30 秒内直接给上次的结果，「试一下」之后保存不会再打扰对方。
@@ -697,6 +719,8 @@ func (s *Service) Try(ctx context.Context, key string, in apigen.RelayQuotaTry) 
 	default:
 		return apigen.RelayQuotaReading{}, invalid("这种来源不用试")
 	}
+	// 主人刚改完接口再试，不能拿三十秒内的旧结果给他看
+	s.forget(cmp.Or(raw, p.BaseURL))
 	got, _ := s.ask(ctx, p, in.Mode, raw, token, "")
 	if got.Error != nil && in.Mode == apigen.RelayQuotaAuto {
 		s.mu.Lock()

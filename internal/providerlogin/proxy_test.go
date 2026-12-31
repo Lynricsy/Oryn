@@ -44,6 +44,61 @@ func TestProviderGateway(t *testing.T) {
 	}
 }
 
+func TestStencilMediaRoutes(t *testing.T) {
+	for _, route := range []string{
+		"GET /v1/media/models", "GET /v1/media/models/fal/veo3.1/image-to-video",
+		"POST /v1/media/uploads", "POST /v1/media/jobs", "GET /v1/media/jobs/job_1",
+		"POST /v1/media/jobs/job_1/cancel",
+	} {
+		method, path, _ := strings.Cut(route, " ")
+		require.True(t, stencilMediaRoute(method, path), route)
+		w := httptest.NewRecorder()
+		serveProvider(w, httptest.NewRequest(method, path, nil), &runtime{}, "anthropic")
+		require.Equal(t, http.StatusNotFound, w.Code, route)
+	}
+	for _, route := range []string{
+		"GET /v1/media/jobs", "POST /v1/media/models", "GET /v1/media/jobs/job_1/cancel",
+		"POST /v1/media/jobs/job_1/delete", "GET /v1/media/models/../usage",
+		"GET /v1/media/models//foo", "GET /v1/media/jobs/.", "GET /v1/media/account",
+	} {
+		method, path, _ := strings.Cut(route, " ")
+		w := httptest.NewRecorder()
+		serveProvider(w, httptest.NewRequest(method, path, nil), &runtime{}, "stencil")
+		require.Equal(t, http.StatusNotFound, w.Code, route)
+	}
+}
+
+func TestStencilMediaRequests(t *testing.T) {
+	broker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `{"credentials":[{"id":1,"provider":"stencil","credential":{"type":"api_key","key":"managed"}}]}`)
+	}))
+	defer broker.Close()
+	rt := &runtime{broker: broker.URL}
+	cloud := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer managed" || r.Header.Get("Cookie") != "" {
+			http.Error(w, "wrong identity", 403)
+			return
+		}
+		body, _ := io.ReadAll(r.Body)
+		io.WriteString(w, r.Method+" "+r.URL.RequestURI()+"|"+r.Header.Get("Idempotency-Key")+"|"+string(body))
+	}))
+	defer cloud.Close()
+	for _, tc := range []struct{ method, target, body, want string }{
+		{"GET", "/v1/media/models?limit=20&q=a%26b&kind=image&category=edit&cursor=x%2By&token=bad", "", "GET /v1/media/models?category=edit&cursor=x%2By&kind=image&limit=20&q=a%26b||"},
+		{"GET", "/v1/media/models/fal/veo3.1?token=bad", "", "GET /v1/media/models/fal/veo3.1||"},
+		{"POST", "/v1/media/jobs?token=bad", `{"model":"fal/veo3.1"}`, `POST /v1/media/jobs|request-1|{"model":"fal/veo3.1"}`},
+		{"POST", "/v1/media/jobs/job_1/cancel", "", "POST /v1/media/jobs/job_1/cancel||"},
+	} {
+		r := httptest.NewRequest(tc.method, tc.target, strings.NewReader(tc.body))
+		r.Header.Set("Cookie", "client")
+		r.Header.Set("Authorization", "Bearer client")
+		r.Header.Set("Idempotency-Key", "request-1")
+		w := httptest.NewRecorder()
+		serveCloudTool(w, r, rt, cloud.URL)
+		require.Equal(t, tc.want, w.Body.String())
+	}
+}
+
 func TestCloudToolRespectsProviderAndRefresh(t *testing.T) {
 	broker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {

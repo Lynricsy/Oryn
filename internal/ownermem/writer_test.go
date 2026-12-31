@@ -577,6 +577,40 @@ func (c *chain) requireBuilt(t *testing.T, kind string) string {
 	return body
 }
 
+// 模拟旧版已经写过带附件的块。升级后首次追加失败，再重试、整条重建，都不应为清洗旧消息而重发旧块。
+func TestWriterTailsAcrossUpgrade(t *testing.T) {
+	e := newEnv(t, true)
+	e.enable(t)
+	e.thread(t, "x", "work", "idle", 0, time.Hour)
+	c := &chain{e: e}
+	const tail = "\n\n<oryn-attachments>\nThe user attached these files. They are stored outside the repository; read them when relevant and do not copy them into the repository unless asked.\n- /home/user/a.png (image/png, 3 bytes)\n</oryn-attachments>"
+	c.say(t, "user", "旧要求"+tail)
+	for range 4 {
+		c.say(t, "user", strings.Repeat("字", 1500))
+		c.say(t, "assistant", "好")
+	}
+	// 先按旧规则写入，再还原成没有清洗分界的旧版进度。
+	e.exec(t, `INSERT INTO owner_memory_sources(thread_id, kind, created_at, updated_at, progress) VALUES ('x','thread',1,1,'{"clean_from":10}')`)
+	require.Equal(t, 1, c.scan(t))
+	require.Contains(t, e.hs.retains[0][0]["content"], "a.png")
+	e.exec(t, `UPDATE owner_memory_sources SET progress = NULL WHERE thread_id = 'x'`)
+	c.say(t, "user", "新要求"+tail)
+	e.setFake(func(f *fakeHS) { f.failRetain = true })
+	require.Zero(t, c.scan(t))
+	e.setFake(func(f *fakeHS) { f.failRetain = false })
+	require.Equal(t, 1, c.scan(t))
+	require.Equal(t, 2, e.retainCount())
+	assert.NotContains(t, e.hs.retainedDocs(1), "thread:x:0")
+	require.Len(t, e.hs.retains[1], 1)
+	body := e.hs.retains[1][0]["content"].(string)
+	assert.Equal(t, 1, strings.Count(body, "主人：新要求"))
+	assert.NotContains(t, body, "a.png")
+	e.exec(t, `UPDATE threads SET transcript_rev = transcript_rev + 1 WHERE id = 'x'`)
+	require.Equal(t, 1, e.scan(t))
+	assert.Equal(t, 2, e.retainCount())
+	assert.Empty(t, e.hs.deletes)
+}
+
 // 主人用技能提问的几轮边写边存：他写的要求与每轮的答复各自留全，写进去的与直接整条重建的相同；整个线程只靠技能提问也一样。
 func TestWriterOwnerSkillTurns(t *testing.T) {
 	for _, c := range []struct {

@@ -19,7 +19,9 @@ func TestLoginSuccess(t *testing.T) {
 	now := time.Date(2026, 12, 7, 9, 0, 0, 0, time.UTC)
 	h := testHost(t, bin, Options{Now: func() time.Time { return now }})
 
-	l, err := h.BeginLogin(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
+	l, err := h.BeginLogin(ctx)
+	cancel() // 请求结束不能中断后续等待授权码的登录进程。
 	require.NoError(t, err)
 	assert.Equal(t, "https://accounts.google.com/o/oauth2/v2/auth?client_id=x&state=y", l.URL)
 	assert.Equal(t, now.Add(10*time.Minute), l.ExpiresAt)

@@ -12,6 +12,7 @@ it("一行输入框：读得出模型与上下文，看得出发送前会先压�
 	getThreadStore(TID).setState({
 		state: {
 			contextUsage: { tokens: 4200, contextWindow: 10000, percent: 42 },
+			compactionBoundaries: { speculationPercent: 0, thresholdPercent: 90 },
 			pendingColdCompaction: { method: "shake", reason: "expired" },
 		} as never,
 	});
@@ -20,7 +21,9 @@ it("一行输入框：读得出模型与上下文，看得出发送前会先压�
 		wrapper: queryWrapper(),
 	});
 	const button = screen.getByRole("button", { name: "展开输入框" });
-	expect(button).toHaveAccessibleDescription(/42%.*发送前会先压缩：Shake/);
+	expect(button).toHaveAccessibleDescription(
+		/42%.*0% 开始准备摘要.*90% 自动压缩.*发送前会先压缩：Shake/,
+	);
 	fireEvent.click(button);
 	expect(onOpen).toHaveBeenCalledOnce();
 });

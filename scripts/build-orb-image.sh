@@ -41,9 +41,7 @@ fi
 rm -rf "$ctx"
 mkdir -p "$ctx"
 for b in orbd oryn; do
-	CGO_ENABLED=0 GOOS=linux GOARCH="$goarch" go build -trimpath \
-		-ldflags "-s -w -X github.com/Lynricsy/Oryn/internal/version.Version=${version}" \
-		-o "${ctx}/${b}" "./cmd/${b}"
+	GOOS=linux GOARCH="$goarch" scripts/go-build.sh "$version" "${ctx}/${b}" "./cmd/${b}"
 done
 cp "$omp" "${ctx}/omp"
 

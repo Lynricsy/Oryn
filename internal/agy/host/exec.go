@@ -150,7 +150,7 @@ func (h *Host) env() []string {
 }
 
 // command 组出运行 `bin args…` 的命令：预置目录，按本机能力经 agy-exec 降权与施加沙箱（SkipSandbox 时直接执行），
-// 环境从零构造，cwd 是 <dir>/work，独立进程组（ctx 取消时整组 SIGKILL）。调用方用 childproc.Start 启动。
+// 环境从零构造，cwd 是 <dir>/work。调用方用 childproc 的组启动方法，ctx 取消时整组 SIGKILL。
 func (h *Host) command(ctx context.Context, bin string, args ...string) (*exec.Cmd, error) {
 	a, err := h.account()
 	if err != nil {
@@ -174,8 +174,6 @@ func (h *Host) command(ctx context.Context, bin string, args ...string) (*exec.C
 	}
 	cmd.Env = h.env()
 	cmd.Dir = h.workRoot()
-	setProcGroup(cmd)
-	cmd.Cancel = func() error { return killGroup(cmd.Process.Pid) }
 	cmd.WaitDelay = 5 * time.Second
 	return cmd, nil
 }

@@ -479,6 +479,12 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.serveMemory(w, r, pol)
 		return
 	}
+	if pol.NoGit && pol.Web != nil && len(pol.Web.AllowHosts) != 0 && (r.Method == http.MethodConnect || r.URL.Host != "") {
+		// Space 只能用公网，不能继承全局助手按主机名放行的内网服务。
+		if user, _, ok := proxyBasicAuth(r); ok && user == "space" {
+			pol.Web = &WebPolicy{}
+		}
+	}
 	if r.Method == http.MethodConnect {
 		h.serveConnect(w, r, pol.Web)
 		return
@@ -488,6 +494,17 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	t, status := h.resolve(r, pol)
+	// 托管搜索走模型路由，不经过正向代理；联网关闭或撤回同意后，运行中的会话也不能再发出搜索词。
+	if pol.NoGit && t.builtin == "stencil" && t.builtinPath == "/v1/search" {
+		if pol.Web == nil {
+			http.Error(w, "web access is turned off", http.StatusForbidden)
+			return
+		}
+		if err := h.R.WebConsent(); err != nil {
+			http.Error(w, err.Error(), aiconsent.HTTPStatus(err))
+			return
+		}
+	}
 	if status != http.StatusOK {
 		if t.err != nil {
 			h.writeResolveError(w, t.err)

@@ -320,11 +320,8 @@ func (m *Maker) composed(id string, b *body) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	f, err := frameOf(base, clean(layers["face"], false))
-	if err != nil {
-		return nil, err
-	}
 	// 画布坐标换回定稿的像素
+	f := built.frame
 	x0, y0 := (f.u(0))*scale, (f.v(0)+headroom)*scale
 	k := f.k * scale
 	return encodePNG(resize(crop(im, box{int(x0), int(y0), int(x0 + float64(f.w)*k), int(y0 + float64(f.h)*k)}), f.w, f.h))
@@ -361,13 +358,8 @@ func (m *Maker) inspect(ctx context.Context, b *body, id string) ([]problem, err
 	if err != nil {
 		return nil, err
 	}
-	face := layers["face"]
-	if face == nil {
+	if layers["face"] == nil {
 		return nil, errors.New("the face layer is missing")
-	}
-	f, err := frameOf(base, clean(face, false))
-	if err != nil {
-		return []problem{{Layer: "face", Why: "almost empty", Hint: "The previous attempt was empty."}}, nil
 	}
 	var fresh, edited []string
 	for _, n := range b.names() {
@@ -381,8 +373,13 @@ func (m *Maker) inspect(ctx context.Context, b *body, id string) ([]problem, err
 			fresh = append(fresh, n)
 		}
 	}
+	aligned := settle(base, layers, fresh)
+	f, err := frameOf(base, clean(layers["face"], false))
+	if err != nil {
+		return []problem{{Layer: "face", Why: "almost empty", Hint: "The previous attempt was empty."}}, nil
+	}
 	files := map[string]string{}
-	for _, n := range settle(base, layers, fresh) {
+	for _, n := range aligned {
 		data, err := lossless(layers[n])
 		if err != nil {
 			return nil, err
@@ -424,7 +421,7 @@ func (m *Maker) inspect(ctx context.Context, b *body, id string) ([]problem, err
 	if err != nil {
 		return nil, err
 	}
-	more, err := checkBuilt(built, base, f)
+	more, err := checkBuilt(built, base)
 	return append(bad, more...), err
 }
 

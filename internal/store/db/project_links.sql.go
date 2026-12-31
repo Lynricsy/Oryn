@@ -209,27 +209,30 @@ func (q *Queries) ListOrbIDsByRepoProject(ctx context.Context, projectID string)
 
 const listOrbRepos = `-- name: ListOrbRepos :many
 SELECT r.orb_id, r.project_id, r.mount_name, r.state, r.error, r.created_at,
-    p.name, p.repo_url, p.hosted, p.base_branch, p.shallow_clone, p.github_prev_urls, p.github_gates, p.archived_at
+    p.name, p.repo_url, p.hosted, p.base_branch, p.shallow_clone, p.github_prev_urls, p.github_gates, p.archived_at,
+    p.github_repo_id, p.github_bind_status
 FROM orb_repos r JOIN projects p ON p.id = r.project_id
 WHERE r.orb_id = ?1
 ORDER BY r.mount_name
 `
 
 type ListOrbReposRow struct {
-	OrbID          string  `json:"orbId"`
-	ProjectID      string  `json:"projectId"`
-	MountName      string  `json:"mountName"`
-	State          string  `json:"state"`
-	Error          *string `json:"error"`
-	CreatedAt      int64   `json:"createdAt"`
-	Name           string  `json:"name"`
-	RepoUrl        *string `json:"repoUrl"`
-	Hosted         bool    `json:"hosted"`
-	BaseBranch     *string `json:"baseBranch"`
-	ShallowClone   bool    `json:"shallowClone"`
-	GithubPrevUrls string  `json:"githubPrevUrls"`
-	GithubGates    *string `json:"githubGates"`
-	ArchivedAt     *int64  `json:"archivedAt"`
+	OrbID            string  `json:"orbId"`
+	ProjectID        string  `json:"projectId"`
+	MountName        string  `json:"mountName"`
+	State            string  `json:"state"`
+	Error            *string `json:"error"`
+	CreatedAt        int64   `json:"createdAt"`
+	Name             string  `json:"name"`
+	RepoUrl          *string `json:"repoUrl"`
+	Hosted           bool    `json:"hosted"`
+	BaseBranch       *string `json:"baseBranch"`
+	ShallowClone     bool    `json:"shallowClone"`
+	GithubPrevUrls   string  `json:"githubPrevUrls"`
+	GithubGates      *string `json:"githubGates"`
+	ArchivedAt       *int64  `json:"archivedAt"`
+	GithubRepoID     *int64  `json:"githubRepoId"`
+	GithubBindStatus *string `json:"githubBindStatus"`
 }
 
 func (q *Queries) ListOrbRepos(ctx context.Context, orbID string) ([]ListOrbReposRow, error) {
@@ -256,6 +259,8 @@ func (q *Queries) ListOrbRepos(ctx context.Context, orbID string) ([]ListOrbRepo
 			&i.GithubPrevUrls,
 			&i.GithubGates,
 			&i.ArchivedAt,
+			&i.GithubRepoID,
+			&i.GithubBindStatus,
 		); err != nil {
 			return nil, err
 		}
@@ -272,24 +277,27 @@ func (q *Queries) ListOrbRepos(ctx context.Context, orbID string) ([]ListOrbRepo
 
 const listProjectLinkSeeds = `-- name: ListProjectLinkSeeds :many
 SELECT l.linked_project_id AS project_id, l.mount_name, l.note,
-    p.name, p.repo_url, p.hosted, p.base_branch, p.shallow_clone, p.github_prev_urls, p.github_gates, p.archived_at
+    p.name, p.repo_url, p.hosted, p.base_branch, p.shallow_clone, p.github_prev_urls, p.github_gates, p.archived_at,
+    p.github_repo_id, p.github_bind_status
 FROM project_links l JOIN projects p ON p.id = l.linked_project_id
 WHERE l.project_id = ?1 AND l.auto_mount
 ORDER BY l.mount_name
 `
 
 type ListProjectLinkSeedsRow struct {
-	ProjectID      string  `json:"projectId"`
-	MountName      string  `json:"mountName"`
-	Note           string  `json:"note"`
-	Name           string  `json:"name"`
-	RepoUrl        *string `json:"repoUrl"`
-	Hosted         bool    `json:"hosted"`
-	BaseBranch     *string `json:"baseBranch"`
-	ShallowClone   bool    `json:"shallowClone"`
-	GithubPrevUrls string  `json:"githubPrevUrls"`
-	GithubGates    *string `json:"githubGates"`
-	ArchivedAt     *int64  `json:"archivedAt"`
+	ProjectID        string  `json:"projectId"`
+	MountName        string  `json:"mountName"`
+	Note             string  `json:"note"`
+	Name             string  `json:"name"`
+	RepoUrl          *string `json:"repoUrl"`
+	Hosted           bool    `json:"hosted"`
+	BaseBranch       *string `json:"baseBranch"`
+	ShallowClone     bool    `json:"shallowClone"`
+	GithubPrevUrls   string  `json:"githubPrevUrls"`
+	GithubGates      *string `json:"githubGates"`
+	ArchivedAt       *int64  `json:"archivedAt"`
+	GithubRepoID     *int64  `json:"githubRepoId"`
+	GithubBindStatus *string `json:"githubBindStatus"`
 }
 
 // Auto-mount links of @project_id with the clone fields of the linked project: the linked repositories that project
@@ -315,6 +323,8 @@ func (q *Queries) ListProjectLinkSeeds(ctx context.Context, projectID string) ([
 			&i.GithubPrevUrls,
 			&i.GithubGates,
 			&i.ArchivedAt,
+			&i.GithubRepoID,
+			&i.GithubBindStatus,
 		); err != nil {
 			return nil, err
 		}
@@ -369,25 +379,27 @@ func (q *Queries) ListProjectLinkedBy(ctx context.Context, linkedProjectID strin
 const listProjectLinks = `-- name: ListProjectLinks :many
 
 SELECT l.project_id, l.linked_project_id, l.mount_name, l.auto_mount, l.note, l.created_at, l.updated_at,
-    p.name, p.repo_url, p.hosted, p.base_branch, p.archived_at
+    p.name, p.repo_url, p.hosted, p.base_branch, p.archived_at, p.github_repo_id, p.github_bind_status
 FROM project_links l JOIN projects p ON p.id = l.linked_project_id
 WHERE l.project_id = ?1
 ORDER BY l.mount_name
 `
 
 type ListProjectLinksRow struct {
-	ProjectID       string  `json:"projectId"`
-	LinkedProjectID string  `json:"linkedProjectId"`
-	MountName       string  `json:"mountName"`
-	AutoMount       bool    `json:"autoMount"`
-	Note            string  `json:"note"`
-	CreatedAt       int64   `json:"createdAt"`
-	UpdatedAt       int64   `json:"updatedAt"`
-	Name            string  `json:"name"`
-	RepoUrl         *string `json:"repoUrl"`
-	Hosted          bool    `json:"hosted"`
-	BaseBranch      *string `json:"baseBranch"`
-	ArchivedAt      *int64  `json:"archivedAt"`
+	ProjectID        string  `json:"projectId"`
+	LinkedProjectID  string  `json:"linkedProjectId"`
+	MountName        string  `json:"mountName"`
+	AutoMount        bool    `json:"autoMount"`
+	Note             string  `json:"note"`
+	CreatedAt        int64   `json:"createdAt"`
+	UpdatedAt        int64   `json:"updatedAt"`
+	Name             string  `json:"name"`
+	RepoUrl          *string `json:"repoUrl"`
+	Hosted           bool    `json:"hosted"`
+	BaseBranch       *string `json:"baseBranch"`
+	ArchivedAt       *int64  `json:"archivedAt"`
+	GithubRepoID     *int64  `json:"githubRepoId"`
+	GithubBindStatus *string `json:"githubBindStatus"`
 }
 
 // Project links and linked-repo mounts (migration 0122).
@@ -414,6 +426,8 @@ func (q *Queries) ListProjectLinks(ctx context.Context, projectID string) ([]Lis
 			&i.Hosted,
 			&i.BaseBranch,
 			&i.ArchivedAt,
+			&i.GithubRepoID,
+			&i.GithubBindStatus,
 		); err != nil {
 			return nil, err
 		}

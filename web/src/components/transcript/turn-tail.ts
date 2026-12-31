@@ -8,9 +8,9 @@ import { type ComponentType, createContext } from "react";
 import type { JsonRecord } from "../../state/message-builder";
 import type { BubbleRow } from "./bubble-rows";
 import type { TurnUsage } from "./MessageView";
-import { isAgentRow } from "./turn-fold";
+import { isAgentRow, isCheckRow } from "./turn-fold";
 
-/** `latest`：最新的一轮；`old`：后面已经有别的消息；`held`：停下过，agent 又在同一轮里动了起来。 */
+/** `latest`：最新的一轮（后面只跟着换人查也算）；`old`：后面已经有别的消息；`held`：停下过，agent 又在同一轮里动了起来。 */
 export type TailState = "latest" | "old" | "held";
 
 export interface TurnTail {
@@ -62,10 +62,16 @@ export function turnTails(
 	usageOf: (messages: readonly JsonRecord[]) => TurnUsage,
 ): Map<number, TurnTail> {
 	const out = new Map<number, TurnTail>();
-	const lastBoundary = rows.findLastIndex(isBoundary);
-	for (const [i, turn] of footers)
-		if (openStart === undefined || i < openStart)
-			out.set(i, tail(turn, i > lastBoundary ? "latest" : "old"));
+	// 换人查另起一个回合，但查的就是它前面那一轮：在查、查过、退回去改的时候那一轮仍是最新的，改完说了新的结论才让位
+	const lastBoundary = rows.findLastIndex(
+		(r) => isBoundary(r) && !isCheckRow(r),
+	);
+	const done = [...footers].filter(
+		([i]) => openStart === undefined || i < openStart,
+	);
+	const newest = Math.max(...done.map(([i]) => i));
+	for (const [i, turn] of done)
+		out.set(i, tail(turn, i === newest && i > lastBoundary ? "latest" : "old"));
 	if (openStart === undefined) return out;
 	const messages: JsonRecord[] = [];
 	let at = -1;
@@ -80,6 +86,8 @@ export function turnTails(
 		upTo = messages.length;
 	}
 	if (at < 0) return out;
+	const before = out.get(newest);
+	if (before) out.set(newest, tail(before.turn, "old"));
 	// 刚说完、状态还没变成停下时后面什么都没有，按平常的样子放
 	const moved = rows
 		.slice(at + 1)

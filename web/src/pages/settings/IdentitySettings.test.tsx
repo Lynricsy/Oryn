@@ -156,7 +156,9 @@ afterEach(() => {
 });
 
 function pickFile(scope: HTMLElement) {
-	const input = scope.querySelector<HTMLInputElement>('input[type="file"]');
+	const input = scope.querySelector<HTMLInputElement>(
+		'input[type="file"][accept^="image/"]',
+	);
 	if (!input) throw new Error("没有上传入口");
 	fireEvent.change(input, {
 		target: { files: [new File(["x"], "a.png", { type: "image/png" })] },
@@ -624,7 +626,9 @@ describe("上传入口都先经裁剪对话框", () => {
 		async (_, scope, path, body) => {
 			mount();
 			await waitFor(() =>
-				expect(scope().querySelector('input[type="file"]')).not.toBeDisabled(),
+				expect(
+					scope().querySelector('input[type="file"][accept^="image/"]'),
+				).not.toBeDisabled(),
 			);
 			pickFile(scope());
 			const dialog = await screen.findByRole("dialog", { name: "裁剪头像" });
@@ -641,7 +645,7 @@ describe("上传入口都先经裁剪对话框", () => {
 		mount();
 		await waitFor(() =>
 			expect(
-				card("agent").querySelector('input[type="file"]'),
+				card("agent").querySelector('input[type="file"][accept^="image/"]'),
 			).not.toBeDisabled(),
 		);
 		pickFile(card("agent"));
@@ -657,7 +661,7 @@ describe("上传入口都先经裁剪对话框", () => {
 		mount();
 		await waitFor(() =>
 			expect(
-				card("agent").querySelector('input[type="file"]'),
+				card("agent").querySelector('input[type="file"][accept^="image/"]'),
 			).not.toBeDisabled(),
 		);
 		pickFile(card("agent"));
