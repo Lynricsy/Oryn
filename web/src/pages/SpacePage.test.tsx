@@ -22,7 +22,7 @@ import {
 	useNavigate,
 } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Thread } from "../api/client";
+import type { Orb, Thread } from "../api/client";
 import { confirmStore } from "../lib/confirm";
 import { useIntentNavigation } from "../lib/intent";
 import { threads as fixtureThreads, M9_IDS } from "../mock/fixtures";
@@ -92,6 +92,8 @@ afterEach(() => {
 	uiStore.setState(loadSideColumns());
 	indexStore.getState().setAll([], 0);
 });
+
+const API = "/api/v1/threads";
 
 let go: NavigateFunction;
 function Nav() {
@@ -225,6 +227,94 @@ describe("SpacePage", () => {
 		expect(rail.querySelector(".rail-layer")).not.toBeNull();
 		fireEvent.click(screen.getByTestId("rail-back"));
 		expect(rail.querySelector(".rail-layer")).toBeNull();
+	});
+
+	it("没启动起来给哪个按钮和线程页一样：box 去它自己的页面，保存的环境走恢复，机器不见了重新查找", async () => {
+		mount(1280);
+		await screen.findByTestId("space-threads");
+		const cur = indexStore.getState().threads[M9_IDS.spaceWorking] as Thread;
+		const base = indexStore.getState().orbs[cur.orbId ?? ""] as Orb;
+		const fail = (
+			kind: "orb_failed" | "agent_failed",
+			over: Partial<Thread>,
+			orb?: Partial<Orb>,
+		) =>
+			act(() => {
+				const next = { ...cur, ...over };
+				if (orb)
+					indexStore
+						.getState()
+						.upsertOrb({ ...base, ...orb, id: next.orbId ?? "" } as Orb);
+				indexStore.getState().upsertThread({
+					...next,
+					state: "error",
+					error: { kind, reason: "x" },
+				});
+			});
+		const posted: string[] = [];
+		const real = globalThis.fetch;
+		vi.stubGlobal("fetch", (input: Request) => {
+			if (input.method === "POST") posted.push(new URL(input.url).pathname);
+			return real(input);
+		});
+		const card = () => within(screen.getByTestId("space-failed"));
+		const retry = () => card().queryByRole("button", { name: "重试" });
+
+		fail(
+			"orb_failed",
+			{ orbId: "orb-gone-box" },
+			{ box: true, state: "failed" },
+		);
+		expect(card().getByRole("link", { name: "去 Boxes 页" })).toHaveAttribute(
+			"href",
+			"/boxes",
+		);
+		expect(retry()).toBeNull();
+
+		fail(
+			"agent_failed",
+			{ orbId: "orb-gone-box" },
+			{ box: true, state: "ready" },
+		);
+		expect(card().queryByRole("link")).toBeNull();
+		fireEvent.click(retry() as HTMLElement);
+		await waitFor(() => expect(posted).toEqual([`${API}/${cur.id}/wake`]));
+
+		posted.length = 0;
+		fail("agent_failed", {
+			orbId: undefined,
+			workspace: {
+				state: "restore_failed",
+				archiveId: "wsa_1",
+				savedAt: 1,
+				sizeBytes: 1,
+				errorCode: "import_failed",
+			} as Thread["workspace"],
+		});
+		fireEvent.click(retry() as HTMLElement);
+		await waitFor(() =>
+			expect(posted).toEqual([`${API}/${cur.id}/workspace/restore`]),
+		);
+
+		posted.length = 0;
+		fail(
+			"orb_failed",
+			{ orbId: "orb-lost", workspace: undefined },
+			{
+				state: "failed",
+				missing: {
+					kind: "lost",
+					since: 1,
+					reason: "store_mismatch",
+					detail: "",
+				},
+			},
+		);
+		expect(retry()).toBeNull();
+		fireEvent.click(card().getByRole("button", { name: "重新查找" }));
+		await waitFor(() =>
+			expect(posted).toEqual(["/api/v1/orbs/orb-lost/resume"]),
+		);
 	});
 
 	it("expanded：右上角同一个按钮收起、打开右列，聊天成为最右侧纸面，写到一半的内容与开合都留着；和线程页右栏分开记", async () => {

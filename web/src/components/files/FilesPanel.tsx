@@ -85,11 +85,11 @@ export default function FilesPanel({
 	const [agentSaved, setAgentSaved] = useState(false);
 	const orbState = useThread(threadId, (s) => s.orb?.state);
 	const offline = orbId !== undefined && orbState === "stopped";
-	// box 线程（M23）不唤醒：启停只由 Boxes 页决定，这里给去 Boxes 页的入口（box 列表没到时先不给）
+	// box 线程（M23）不唤醒：启停只由 Boxes 页决定，这里给去 Boxes 页的入口
 	const isBox = useThread(threadId, (s) => s.orb?.box === true);
 	const box = useBoxOfOrb(isBox ? orbId : undefined);
 	const wakeAction = isBox ? (
-		box && <BoxStartLink box={box} />
+		<BoxStartLink box={box} />
 	) : (
 		<WakeButton threadId={threadId} />
 	);

@@ -65,7 +65,7 @@ export interface HeaderTool {
 	onSelect?: () => void;
 	/** 悬停说明，缺省同 `label` */
 	title?: string;
-	/** 图标右上角的小字（只在网页画，读屏名里要写全） */
+	/** 图标右上角的底色数字（只在网页画，读屏名里要写全） */
 	note?: string;
 	attrs?: { [key: `data-${string}`]: string };
 }
@@ -404,10 +404,7 @@ export function CompactHeader({
 							<>
 								<Icon name={tool.icon} size={solo ? 19 : 20} />
 								{tool.note && (
-									<span
-										aria-hidden
-										className="absolute top-1 right-1.5 text-2xs text-faint tabular-nums leading-none"
-									>
+									<span aria-hidden className="rail-count">
 										{tool.note}
 									</span>
 								)}

@@ -6859,6 +6859,7 @@
 		},
 		"noUrl": "还没有配置 portal_domain，应用没有访问地址。",
 		"openBox": "打开这台 Box",
+		"goPage": "去 Boxes 页",
 		"startOnPage": "去 Boxes 页启动",
 		"state": {
 			"starting": "启动中",

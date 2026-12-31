@@ -40,12 +40,15 @@ const NOTE =
 
 function HeadAction({
 	label,
+	danger = false,
 	busy,
 	onClick,
 	children,
 }: {
 	/** 读屏用：两份笔记都有自己的按钮 */
 	label: string;
+	/** 做了找不回来：红字 */
+	danger?: boolean;
 	busy?: boolean;
 	onClick: () => void;
 	children: ReactNode;
@@ -55,7 +58,7 @@ function HeadAction({
 			type="button"
 			aria-label={label}
 			disabled={busy}
-			className={`${RAIL_LINK} h-7 text-xs`}
+			className={`${RAIL_LINK} h-7 text-xs ${danger ? "text-err!" : ""}`}
 			onClick={onClick}
 		>
 			{children}
@@ -221,6 +224,7 @@ function AgentNotes({
 								action: t("space.notes.clear"),
 								title,
 							})}
+							danger
 							busy={clear.isPending}
 							onClick={() => void onClear()}
 						>

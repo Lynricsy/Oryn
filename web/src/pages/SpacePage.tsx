@@ -311,7 +311,7 @@ function SpaceHeader({
 						...threads,
 						attrs: { "data-space-tab": "threads" },
 						...(waiting > 0 && {
-							note: String(waiting),
+							note: waiting > 99 ? "99+" : String(waiting),
 							label: `${t("rail.open")}, ${t("inbox.waiting", { count: waiting })}`,
 						}),
 					},

@@ -6859,6 +6859,7 @@
 		},
 		"noUrl": "portal_domain is not configured, so apps have no URL.",
 		"openBox": "Open this box",
+		"goPage": "Go to Boxes",
 		"startOnPage": "Start it on the Boxes page",
 		"state": {
 			"starting": "Starting",

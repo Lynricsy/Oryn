@@ -1,8 +1,3 @@
-/**
- * Space 侧栏的「现在」：没启动起来或做失败的 → 等你回答的（就地答，`RailNeeds`）→ 协调者的提问（在对话里答，这里只有一行入口）→
- * 在做 → 停下 → 近 7 天归档 → 近 30 天的走势。线程取自索引，随推送变化；点一行在侧栏里打开它，不离开对话。
- */
-import { useMutation } from "@tanstack/react-query";
 import { type ReactNode, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
@@ -23,7 +18,7 @@ import {
 	workStateDetails,
 	workStateSummary,
 } from "../../lib/work-state";
-import { patchThread, wakeThread } from "../../state/actions";
+import { patchThread } from "../../state/actions";
 import { useIndex } from "../../state/stores";
 import { uiStore } from "../../state/ui";
 import { RailNeeds } from "../assistant/RailNeeds";
@@ -40,6 +35,7 @@ import {
 import { ThreadFace, useThreadFace } from "../rail/thread-face";
 import { useArchiveThread } from "../thread/ArchiveDialog";
 import { InfoTag } from "../thread/info-parts";
+import { StartFix } from "../thread/StartFix";
 import { ProjectBadge } from "../ui/data";
 import { Icon } from "../ui/icons";
 import {
@@ -253,7 +249,9 @@ function FailedCard({
 	const { t } = useTranslation();
 	const { name } = useThreadFace(thread);
 	const [log, setLog] = useState(false);
-	const retry = useMutation({ mutationFn: () => wakeThread(thread.id) });
+	const orb = useIndex((s) =>
+		thread.orbId ? s.orbs[thread.orbId] : undefined,
+	);
 	const raw = thread.error?.reason ?? "";
 	return (
 		<li
@@ -277,15 +275,14 @@ function FailedCard({
 				onClick={() => ctx.onOpen(thread.id)}
 			/>
 			{startFailed(thread) && (
-				<div className="flex items-center gap-1.5 px-2 pt-1 pb-2">
-					<Button
+				<div className="flex flex-wrap items-center gap-1.5 px-2 pt-1 pb-2">
+					<StartFix
+						threadId={thread.id}
+						workspace={thread.workspace}
+						orb={orb}
 						size="sm"
 						icon="refresh"
-						busy={retry.isPending}
-						onClick={() => retry.mutate()}
-					>
-						{t("env.retry")}
-					</Button>
+					/>
 					{raw && (
 						<Button size="sm" variant="ghost" onClick={() => setLog(true)}>
 							{t("env.log")}
@@ -293,9 +290,6 @@ function FailedCard({
 					)}
 				</div>
 			)}
-			<div className="px-2 empty:hidden">
-				<ErrorText error={retry.error} />
-			</div>
 			{log && (
 				<Dialog
 					open
