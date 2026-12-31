@@ -177,7 +177,8 @@ export default function FilesPanel({
 				</p>
 			)}
 			{failed && orb && (
-				<div className="shrink-0 px-2.5 pt-2.5">
+				// 原因很长、屏幕很矮时自己滚，不把下面的 Agent 配置挤没
+				<div className="max-h-1/2 shrink-0 overflow-y-auto px-2.5 pt-2.5">
 					<StartFailed threadId={threadId} orb={orb} />
 				</div>
 			)}
