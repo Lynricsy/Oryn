@@ -231,6 +231,9 @@ func restore(dir, want string, apply bool) error {
 			return err
 		}
 	}
+	if err := c.offline(); err != nil {
+		return err
+	}
 	if err := publish(finished, want); err != nil {
 		return err
 	}

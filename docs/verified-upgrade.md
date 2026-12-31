@@ -80,4 +80,6 @@ curl --interface 127.0.0.2 -fsS -m 3 -H 'Accept: application/json' "http://127.0
 - 单元正在执行：不要重启、重复启动或手动开门。看递增序号的阶段记录。`ROLLED_BACK` / `CANCELLED` 对照旧版健康；`UPGRADED` 对照新版。`PARTIAL` / `HOLD_RUNNING` 可能已有新写入，先核对服务和记录，不能直接回旧版。
 - `HOLD_BLOCKED`：停止失败，或无法确认所有写入者都停了。即使已有 `hold.json`，也**不要启服务、开入口、换程序或覆盖库**。先核对控制面和各供应端的 PID、作业和占库进程。`HOLD_STOPPED` 只表示最后一次核查通过，不代表另存成功，也不保证服务此刻仍停着。
 - 两种 `HOLD_` 停机状态、两个 `ROLLBACK_` 失败状态，或单元已停却没有结果：保持入口隔离，重新确认实际 PID、占库情况、当前程序、根盘方向、冷备清单和 `hold.json`。无结果不能推断未越界，尤其是已有 `crossing` 的情形。日志、数据库或原始配置只留本机。
+- 查 `systemctl show "$UPGRADE" -p ExecMainStatus` 和 `jq '.Proof' "$RUN/result.json"`。退出码 **21** 是 `HOLD_BLOCKED`，**20** 是 `HOLD_STOPPED`，都不是成功。`Stage`、`At` 标出最后检查点及时间，`Confirmed`、`Unconfirmed` 分列已确认和未确认项，`Holders` 列出当时持有库或映射的 PID。状态查询失败、超时或看不全 `/proc` 仍然阻断；空列表不等于排除了未查到的进程。不要按历史 PID 直接结束进程。结果文件未落盘时，以单元日志和重新核查为准。
+- `UPGRADED`、`ROLLED_BACK`、`CANCELLED`、`HOLD_RUNNING` 发布前复查专用拦截表已撤、已配置的服务和主进程在运行、记忆 API 健康、控制面版本、鉴权与库号。不满足则降为 `PARTIAL`。这不是对外网可达性或供应端租约的保证。
 - **先别执行任何恢复性写入。** 只有获得独立批准、写入者停净、清单完整且明确接受冷备之后的新增退出在线视图，才使用整份 `restore`。它不改外部记忆库或虚拟机可写盘。若只恢复新版，不可把旧版程序直接指向新版库。任何开门操作必须在核实版本、健康、鉴权和入口规则归属后另行批准。

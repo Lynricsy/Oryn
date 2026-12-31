@@ -99,6 +99,12 @@ else
   jq -e --arg expected "$scenario" '.Step==$expected' "$run/result.json" >/dev/null
   if [[ $scenario == HOLD_BLOCKED ]]; then
     [[ -s $run/hold.json && -n ${blocker:-} && /proc/$pid/fd/9 -ef $data/oryn.db ]]
+    jq -e --argjson pid "$pid" '(.Proof.Holders|index($pid))!=null and (.Proof.Unconfirmed|length)>0' "$run/result.json" >/dev/null
+    [[ $(systemctl show "$up" -p ExecMainStatus --value) == 21 ]]
+    nft list table inet oryn_upgrade_gate >/dev/null
+  elif [[ $scenario == HOLD_STOPPED ]]; then
+    jq -e '(.Proof.Confirmed|length)>0 and (.Proof.Unconfirmed|length)==0' "$run/result.json" >/dev/null
+    [[ $(systemctl show "$up" -p ExecMainStatus --value) == 20 ]]
     nft list table inet oryn_upgrade_gate >/dev/null
   fi
 fi

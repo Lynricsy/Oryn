@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -26,12 +27,93 @@ type cutover struct {
 	closed, memoryStopped, stopping, crossed, serving bool
 	down                                              time.Time
 	switched                                          []exchange
+	reader                                            stopReader
+	proof                                             *stopProof
 }
 
 type event struct {
 	Step    string
 	Time    time.Time
 	Crossed bool
+}
+
+type upgradeError struct {
+	outcome string
+	err     error
+}
+
+func (e *upgradeError) Error() string { return fmt.Sprintf("%s: %v", e.outcome, e.err) }
+func (e *upgradeError) Unwrap() error { return e.err }
+
+type result struct {
+	event
+	Proof *stopProof `json:",omitempty"`
+}
+
+// 在发布结果前再次核实，而不是把较早观测的状态当作最终结论。
+func (u *cutover) finish(outcome string, cause error) error {
+	switch outcome {
+	case "HOLD_STOPPED":
+		if err := u.verifyStop(u.proof.Stage+"，发布结果前", nil); err != nil {
+			outcome = "HOLD_BLOCKED"
+			cause = errors.Join(cause, err)
+		}
+	case "HOLD_RUNNING", "UPGRADED", "ROLLED_BACK", "CANCELLED":
+		if err := u.verifyServing(outcome); err != nil {
+			outcome = "PARTIAL"
+			cause = errors.Join(cause, err)
+		}
+	}
+	v := result{event{outcome, time.Now(), u.crossed}, u.proof}
+	if err := publish(filepath.Join(u.RunDir, "result.json"), v); err != nil {
+		return fmt.Errorf("结果未落盘，按未确认状态接管：%w", errors.Join(cause, err))
+	}
+	if err := json.NewEncoder(os.Stderr).Encode(v); err != nil {
+		cause = errors.Join(cause, err)
+	}
+	if cause != nil {
+		return &upgradeError{outcome, cause}
+	}
+	return nil
+}
+
+func (u *cutover) verifyServing(outcome string) error {
+	if !u.serving || u.closed {
+		return errors.New("尚未完成开放入口")
+	}
+	tables, err := tool(10*time.Second, "", "nft", "list", "tables")
+	if err != nil {
+		return err
+	}
+	for line := range strings.Lines(tables) {
+		if strings.TrimSpace(line) == "table inet oryn_upgrade_gate" {
+			return errors.New("升级拦截表仍存在")
+		}
+	}
+	for _, unit := range u.Cold.Units {
+		if err := units("is-active", unit); err != nil {
+			return fmt.Errorf("%s 未能确认活动：%w", unit, err)
+		}
+		pid, err := tool(10*time.Second, "", "systemctl", "show", unit, "-p", "MainPID", "--value")
+		n, parseErr := strconv.Atoi(pid)
+		if err != nil || parseErr != nil || n <= 1 {
+			return fmt.Errorf("%s 没有可核实的主进程", unit)
+		}
+		if err := unix.Kill(n, 0); err != nil {
+			return fmt.Errorf("%s 主进程 %d 不可核实：%w", unit, n, err)
+		}
+	}
+	if err := u.memoryReady(); err != nil {
+		return err
+	}
+	version, schema := u.OldVersion, u.Cold.Schema
+	if outcome == "UPGRADED" || outcome == "HOLD_RUNNING" {
+		version, schema = u.NewVersion, u.NewSchema
+	}
+	if err := u.health(version); err != nil {
+		return err
+	}
+	return liveSchema(u.Cold.Data, schema)
 }
 
 func (u *cutover) record(step string) error {
@@ -65,7 +147,9 @@ func units(action string, names ...string) error {
 	return err
 }
 
-func (u *cutover) idle() error { return stopped(u.Cold.Data, u.Cold.Units) }
+func (u *cutover) idle() error {
+	return u.reader.inspect("切换前停净", u.Cold.Data, u.Cold.Units, nil).err()
+}
 
 func (u *cutover) checkWindow(closing bool) error {
 	if err := checkGate(u.Cold.Data, u.Gate, time.Now()); err != nil {
@@ -119,11 +203,6 @@ func (u *cutover) reopen() error {
 	if u.stopping {
 		if err := units("start", u.ProviderUnits...); err != nil {
 			failures = append(failures, err)
-		}
-		for _, name := range u.ProviderUnits {
-			if err := units("is-active", name); err != nil {
-				failures = append(failures, err)
-			}
 		}
 	}
 	if u.memoryStopped {
@@ -301,8 +380,13 @@ func (u *cutover) forward() error {
 
 // HOLD_STOPPED 只表示报告前已验证停净，不代表另存成功。即使 stop 返回零，
 // 仍可能存在其他单元启动、挂起的作业或独立进程持有库句柄。
-func holdOutcome(cause, stopErr, idleErr error) (string, error) {
-	if err := errors.Join(stopErr, idleErr); err != nil {
+func (u *cutover) verifyStop(stage string, stopErr error) error {
+	u.proof = u.reader.inspect(stage, u.Cold.Data, u.Cold.Units, stopErr)
+	return errors.Join(stopErr, u.proof.err())
+}
+
+func (u *cutover) held(stage string, cause, stopErr error) (string, error) {
+	if err := u.verifyStop(stage, stopErr); err != nil {
 		return "HOLD_BLOCKED", errors.Join(cause, err)
 	}
 	return "HOLD_STOPPED", cause
@@ -323,29 +407,30 @@ func (u *cutover) failed() (string, error) {
 		if err := u.record("holding"); err != nil {
 			fmt.Fprintln(os.Stderr, "记录另存阶段失败：", err)
 		}
-		if err := errors.Join(units("stop", u.Cold.Units...), u.idle()); err != nil {
+		if err := u.verifyStop("另存前停止全部写入者", units("stop", u.Cold.Units...)); err != nil {
 			return "HOLD_BLOCKED", err
 		}
 		sum, n, err := fingerprint(u.Cold.Data)
 		if err != nil {
-			return holdOutcome(err, nil, u.idle())
+			return u.held("另存指纹失败后", err, nil)
 		}
 		if err := room(u.RunDir, n, u.Cold.ReserveBytes); err != nil {
-			return holdOutcome(err, nil, u.idle())
+			return u.held("另存空间不足后", err, nil)
 		}
 		if err := copyChecked(u.Cold.Data, filepath.Join(u.RunDir, "hold"), sum); err != nil {
-			return holdOutcome(err, nil, u.idle())
+			return u.held("另存副本失败后", err, nil)
 		}
-		if err := u.idle(); err != nil {
+		if err := u.verifyStop("另存后、重试前", nil); err != nil {
 			return "HOLD_BLOCKED", err
 		}
 		if err := publish(filepath.Join(u.RunDir, "hold.json"), sum); err != nil {
-			return holdOutcome(err, nil, u.idle())
+			return u.held("写入另存回执失败后", err, nil)
 		}
 		if err := u.startControl(u.NewVersion, u.NewSchema); err != nil {
 			stopErr := units("stop", u.ControlUnit)
-			return holdOutcome(err, stopErr, u.idle())
+			return u.held("新版重试失败后再次停止", err, stopErr)
 		}
+		u.proof = nil
 		if err := u.reopen(); err != nil {
 			return "PARTIAL", err
 		}
@@ -355,12 +440,10 @@ func (u *cutover) failed() (string, error) {
 	if err := u.record("rolling_back"); err != nil {
 		fmt.Fprintln(os.Stderr, "记录回退阶段失败：", err)
 	}
-	if err := units("stop", u.Cold.Units...); err != nil {
+	if err := u.verifyStop("换回旧程序前", units("stop", u.Cold.Units...)); err != nil {
 		return "ROLLBACK_BLOCKED", err
 	}
-	if err := u.idle(); err != nil {
-		return "ROLLBACK_BLOCKED", err
-	}
+	u.proof = nil
 	for _, f := range slices.Backward(u.switched) {
 		if err := swapPaths(f.Live, f.Next); err != nil {
 			return "ROLLBACK_INCOMPLETE", err
@@ -415,5 +498,5 @@ func executeUpgrade(file, want string, apply bool) error {
 		outcome, stopErr = u.failed()
 		err = errors.Join(err, stopErr)
 	}
-	return errors.Join(err, publish(filepath.Join(p.RunDir, "result.json"), event{outcome, time.Now(), u.crossed}))
+	return u.finish(outcome, err)
 }
