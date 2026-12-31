@@ -3,7 +3,7 @@
  * 选项多、问题长时由卡片里的内容滚动，标题与底栏都留在屏幕里。上面留一截对话，看得见、也有地方往上翻。
  *
  * 地方小（窗口矮、字大、键盘弹出）时在托盘上标 `data-tight`：常用语与读数先收起，让给卡片。只看窗口与字号来定，
- * 不看卡片自己多高，不会来回跳。
+ * 不看卡片自己多高，不会来回跳。整块滚下去时标 `data-scrolled`。
  */
 import { type RefObject, useLayoutEffect } from "react";
 
@@ -113,10 +113,18 @@ export function useDockRoom(card: RefObject<HTMLElement | null>): void {
 		});
 		mo.observe(tray, { attributeFilter: ["data-dock", "data-morphing"] });
 		measure();
+		// 整块滚下去了：标题栏贴在上沿，要垫一层底
+		const onScroll = (e: Event) => {
+			const body = e.target as Element;
+			if (body.parentElement === tray)
+				tray.toggleAttribute("data-scrolled", body.scrollTop > 0);
+		};
+		tray.addEventListener("scroll", onScroll, { capture: true, passive: true });
 		window.addEventListener("resize", later);
 		window.visualViewport?.addEventListener("resize", later);
 		return () => {
 			cancelAnimationFrame(frame);
+			tray.removeEventListener("scroll", onScroll, { capture: true });
 			window.removeEventListener("resize", later);
 			window.visualViewport?.removeEventListener("resize", later);
 			ro?.disconnect();
@@ -127,6 +135,7 @@ export function useDockRoom(card: RefObject<HTMLElement | null>): void {
 			tray.removeAttribute("data-tight");
 			tray.removeAttribute("data-cramped");
 			tray.removeAttribute("data-flat");
+			tray.removeAttribute("data-scrolled");
 		};
 	}, [card]);
 }

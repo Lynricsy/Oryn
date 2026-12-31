@@ -596,7 +596,10 @@ export function RequestFrame({
 			data-gate-prominent={prominent ? "" : undefined}
 			className={`flex flex-col overflow-hidden ${nested ? "min-h-0 min-w-0 flex-1" : "max-h-dock-card"}`}
 		>
-			<div className="flex shrink-0 items-center gap-2 border-[var(--glass-line)] border-b px-4 py-2.5">
+			<div
+				data-card-head=""
+				className="flex shrink-0 items-center gap-2 border-[var(--glass-line)] border-b px-4 py-2.5"
+			>
 				{mark ?? (
 					<span
 						className={`grid h-5 w-5 shrink-0 place-items-center rounded-md ${prominent ? "bg-err/10 text-err" : "bg-accent-soft text-accent"}`}

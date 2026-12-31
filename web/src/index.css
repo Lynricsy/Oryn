@@ -634,10 +634,13 @@ main.pt-safe[data-safe-bleed] {
 	 */
 	:root {
 		--dock-bg: color-mix(in oklab, var(--panel) 46%, transparent);
+		/* 托盘压在对话底色上看到的颜色，要不透明的地方用；浮窗里 --panel 半透明，所以写死 */
+		--dock-solid: oklch(0.967 0.003 var(--tint-h));
 		--dock-filter: blur(14px) saturate(1.5) brightness(1.04) contrast(0.86);
 	}
 	:root[data-theme="dark"] {
 		--dock-filter: blur(14px) saturate(1.4) brightness(0.76) contrast(0.95);
+		--dock-solid: oklch(0.195 0.012 var(--tint-h));
 	}
 	.glass-dock::before {
 		background: var(--dock-bg);
@@ -988,6 +991,7 @@ main.pt-safe[data-safe-bleed] {
 	}
 	:root[data-transparency="reduce"] {
 		--dock-bg: var(--panel);
+		--dock-solid: var(--panel);
 		--dock-filter: none;
 	}
 	:where(:root[data-transparency="reduce"]) {
@@ -3287,6 +3291,43 @@ main.pt-safe[data-safe-bleed] {
 /* 卡片滚到头接着滚整块 */
 .glass-dock[data-cramped] [data-card-scroll] {
 	overscroll-behavior: auto;
+}
+/*
+ * 整块滚下去时标题栏贴在上沿，看得见是谁在问、忽略也点得到。外框改用 clip：hidden 自己算滚动容器，标题栏贴不到外层；
+ * 收起时照旧裁掉。`data-flat` 只剩一百多像素，不占这一行；没有正文滚动区的卡只有一两行，跟着走
+ */
+.glass-dock[data-cramped]:not(
+		[data-flat],
+		[data-cards="folded"],
+		[data-dock="folded"]
+	)
+	> .dock-body
+	:is([data-dock-card], [data-dock-panel], [role="dialog"]):has(
+		[data-card-scroll]
+	) {
+	overflow: clip;
+}
+.glass-dock[data-cramped]:not([data-flat])
+	:has([data-card-scroll])
+	> [data-card-head] {
+	position: sticky;
+	top: 0;
+	z-index: 1;
+}
+/* 卡片快滚完时按钮那一栏盖过标题栏，多高都点得到 */
+.glass-dock[data-cramped]:not([data-flat])
+	[data-card-scroll]
+	~ :not([data-card-scroll]) {
+	position: relative;
+	z-index: 2;
+}
+/* 滚下去才垫底，和托盘看上去同一个颜色，底下的内容不透上来；没滚时和平常一样 */
+.glass-dock[data-cramped][data-scrolled]:not([data-flat])
+	:is([data-card-head], [data-card-scroll] ~ :not([data-card-scroll])) {
+	background: var(--dock-solid);
+}
+.glass-dock[data-cramped][data-scrolled]:not([data-flat]) [data-card-head] {
+	border-radius: calc(var(--radius-xl) - 1px) calc(var(--radius-xl) - 1px) 0 0;
 }
 /* 往上弹的菜单伸在托盘外面，开着时不能裁 */
 .glass-dock[data-cramped] > .dock-body:has([data-dock-menu]) {

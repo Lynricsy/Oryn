@@ -651,6 +651,145 @@ for (const [who, thread] of [
 			expect(await reachable(submit, !flat)).toBe("");
 		});
 
+for (const [who, thread] of [
+	["工作线程", WORK],
+	["协调者", SPACE],
+	["Bot 的提问", id("b041")],
+] as const)
+	for (const room of ["窗口高 500，放大 150%", "窗口高 400，文字 150%"])
+		test(`${who}（${room}）：卡片滚到头接着滚，标题和提交都还在，输入框露出来`, async ({
+			page,
+			isMobile,
+		}) => {
+			test.skip(isMobile, "视口由用例自己定；手机 WebKit 不支持模拟滚轮");
+			const [width, height, scale] = room.startsWith("窗口高 500")
+				? [853, 333, 1]
+				: [1280, 400, 1.5];
+			await page.setViewportSize({ width, height });
+			await seed(
+				page,
+				thread,
+				thread === WORK
+					? ask([{ id: "q1", ...SIX, multi: false }])
+					: owned(thread, { ...SIX, multi: false }),
+			);
+			await page.goto(`/t/${thread}`);
+			const tray = page.getByTestId("dock-tray");
+			const card = tray.getByRole("dialog");
+			await expect(card.getByText("第 6 项：")).toBeAttached();
+			await page.evaluate(
+				(k) =>
+					document.documentElement.style.setProperty("--text-scale", String(k)),
+				scale,
+			);
+			// 只有整块能滚的时候才有这回事
+			await expect(tray).toHaveAttribute("data-cramped", "");
+			await expect(tray).not.toHaveAttribute("data-flat", "");
+			const submit = card.getByRole("button", { name: "提交", exact: true });
+			await expect.poll(() => reachable(submit)).toBe("");
+			const box = await card.locator("[data-card-scroll]").boundingBox();
+			if (!box) throw new Error("没有卡片");
+			await page.mouse.move(box.x + box.width / 2, box.y + 12);
+			const left = () =>
+				tray
+					.locator("> .dock-body")
+					.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop);
+			expect(await left(), "外面没有可滚的").toBeGreaterThan(40);
+			await expect
+				.poll(
+					async () => {
+						await page.mouse.wheel(0, 120);
+						return left();
+					},
+					{ timeout: 30_000 },
+				)
+				.toBeLessThanOrEqual(1);
+			await expect.poll(() => reachable(submit)).toBe("");
+			await expect(page.getByRole("textbox", { name: "消息" })).toBeInViewport({
+				ratio: 0.9,
+			});
+			// 底下的选项不能从标题栏透上来
+			const head = card.locator("[data-card-head]");
+			expect(
+				await head.evaluate((el) => getComputedStyle(el).backgroundColor),
+			).toMatch(/^(?!.*(\/|rgba|transparent))/);
+			if (thread === WORK)
+				await head.getByRole("button", { name: "忽略" }).click({ trial: true });
+		});
+
+/** 整块从头滚到底，每 4px 看一次：露在外面的按钮有没有被标题栏盖住 */
+const coveredByHead = (tray: Locator) =>
+	tray.locator("> .dock-body").evaluate(async (el) => {
+		const bad: string[] = [];
+		let seen = 0;
+		const view = el.getBoundingClientRect();
+		for (let y = 0; y <= el.scrollHeight - el.clientHeight; y += 4) {
+			el.scrollTop = y;
+			await new Promise((done) => requestAnimationFrame(done));
+			for (const b of el.querySelectorAll("[role=dialog] button")) {
+				if (b.closest("[data-card-scroll], [data-card-head]")) continue;
+				const r = b.getBoundingClientRect();
+				if (r.height < 20 || r.top < view.top || r.bottom > view.bottom)
+					continue;
+				seen++;
+				const at = document.elementFromPoint(
+					r.x + r.width / 2,
+					r.y + r.height / 2,
+				);
+				if (at?.closest("[data-card-head]")) bad.push(`${y} ${b.textContent}`);
+			}
+		}
+		if (seen === 0 || el.scrollTop < 40) throw new Error("没滚起来，等于没测");
+		return bad;
+	});
+
+test("几张卡一起整块滚：标题栏不盖住要滚出去的按钮", async ({
+	page,
+	isMobile,
+}) => {
+	test.skip(isMobile, "视口由用例自己定；手机 WebKit 不支持模拟滚轮");
+	await page.setViewportSize({ width: 853, height: 333 });
+	const thread = id("b011");
+	await seed(page, thread, owned(thread, SIX));
+	await page.goto(`/t/${thread}`);
+	const tray = page.getByTestId("dock-tray");
+	await expect(tray.getByRole("dialog")).toHaveCount(2);
+	await expect(tray).toHaveAttribute("data-cramped", "");
+	await expect(tray).not.toHaveAttribute("data-flat", "");
+	expect(await coveredByHead(tray)).toEqual([]);
+});
+
+test("审批的按钮排成几行、草稿又长：整块滚时标题栏一行都不盖", async ({
+	page,
+	isMobile,
+}) => {
+	test.skip(isMobile, "视口由用例自己定；手机 WebKit 不支持模拟滚轮");
+	await page.setViewportSize({ width: 853, height: 333 });
+	await seed(
+		page,
+		WORK,
+		ui("select", {
+			title: `Allow tool: read\nTarget: src\n${LINES.slice(0, 4).join("\n")}`,
+			options: ["Approve", "Always Approve", "Approve Once", "Deny"],
+		}),
+	);
+	await page.goto(`/t/${WORK}`);
+	const tray = page.getByTestId("dock-tray");
+	const card = tray.getByRole("dialog");
+	// 卡片刚出现的一小会儿不接点击，防误触
+	await expect(async () => {
+		await card.getByRole("button", { name: "更多" }).click();
+		await expect(card.getByRole("button", { name: "返回" })).toBeVisible({
+			timeout: 300,
+		});
+	}).toPass();
+	await page
+		.getByRole("textbox", { name: "消息" })
+		.fill(LINES.slice(0, 12).join("\n"));
+	await expect(tray).toHaveAttribute("data-cramped", "");
+	expect(await coveredByHead(tray)).toEqual([]);
+});
+
 /** 卡片上面露出的对话有多高 */
 const talkShown = (page: Page) =>
 	page.evaluate(() => {
