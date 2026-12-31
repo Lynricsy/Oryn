@@ -100,12 +100,12 @@ func (p *providerModels) auto(a apigen.RelayQuotaAccount, siblings int) []string
 	return nil
 }
 
-// binding 是这个账号现在给哪些模型用；nil 表示对不上。单独地址可能管着别处的账号，主人没确认过不自动对。
+// binding 是这个账号现在给哪些模型用；nil 表示对不上。单独地址和 sub2api 可能管着别处的账号，主人没确认过不自动对。
 func (p *providerModels) binding(q apigen.RelayQuota, a apigen.RelayQuotaAccount) []string {
 	if own, ok := q.Bindings[a.Key]; ok {
 		return append([]string{}, own...)
 	}
-	if q.Mode == apigen.RelayQuotaURL {
+	if q.Mode != apigen.RelayQuotaAuto {
 		return nil
 	}
 	return p.auto(a, len(q.Reading.Accounts))

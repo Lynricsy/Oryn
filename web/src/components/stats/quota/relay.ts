@@ -171,7 +171,7 @@ export function bindingOf(
 	const own = quota.bindings[account.key];
 	if (own) return { list: own, auto: false };
 	return {
-		list: (quota.mode === "url" ? undefined : account.auto) ?? [],
+		list: (quota.mode !== "auto" ? undefined : account.auto) ?? [],
 		auto: true,
 	};
 }

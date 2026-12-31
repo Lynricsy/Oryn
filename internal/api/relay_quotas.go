@@ -24,11 +24,14 @@ func (s *Server) relayQuotaClient(w http.ResponseWriter, r *http.Request) bool {
 
 func writeRelayQuota(w http.ResponseWriter, out any, err error) {
 	var bad *relayquota.InvalidError
+	var refused *relayquota.RefusedError
 	switch {
 	case err == nil:
 		WriteJSON(w, http.StatusOK, out)
 	case errors.As(err, &bad):
 		WriteError(w, http.StatusBadRequest, "invalid_request", bad.Reason)
+	case errors.As(err, &refused):
+		WriteError(w, http.StatusBadRequest, "relay_"+string(refused.Code), refused.Error())
 	case errors.Is(err, relayquota.ErrNotFound):
 		WriteError(w, http.StatusNotFound, "not_found", "models.yml 里没有这个供应商")
 	default:

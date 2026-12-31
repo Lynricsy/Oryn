@@ -14534,7 +14534,8 @@
 			"headers": "Detected",
 			"url": "Separate URL",
 			"none": "No quota",
-			"off": "Hidden"
+			"off": "Hidden",
+			"sub2api": "sub2api"
 		},
 		"how": {
 			"contract": "/v1/quotas",
@@ -14549,7 +14550,8 @@
 		"mode": {
 			"auto": "Automatic",
 			"url": "Separate URL",
-			"off": "Hide"
+			"off": "Hide",
+			"sub2api": "sub2api"
 		},
 		"try": "Try it",
 		"keySent": "Uses this provider's key, sent only to {{host}}",
@@ -14596,7 +14598,11 @@
 			"blocked_address": "This address can't be used",
 			"busy": "The server is busy",
 			"status": "The server failed",
-			"no_key": "Can't read the provider's key"
+			"no_key": "Can't read the provider's key",
+			"not_scoped": "Not a restricted key",
+			"full_access": "Key is too powerful",
+			"missing_permission": "Missing permission",
+			"no_accounts": "No subscription accounts"
 		},
 		"errorDetail": {
 			"status": "Returned {{status}}",
@@ -14609,7 +14615,11 @@
 			"timeout": "Waited 10 seconds",
 			"too_large": "Over 256 KB",
 			"insecure_url": "Public addresses can't use http",
-			"no_key": "The key is an environment variable or command, which only has a value inside an orb"
+			"no_key": "The key is an environment variable or command, which only has a value inside an orb",
+			"not_scoped": "It should start with adm_sc_. This one wasn't sent",
+			"full_access": "It can manage all of sub2api. Use one limited to your accounts",
+			"missing_permission": "Allow the key to view accounts and read their quota",
+			"no_accounts": "Add the group and account type of your subscriptions to the key"
 		},
 		"bind": {
 			"for": "For",
@@ -14629,6 +14639,24 @@
 			"odd": "Unknown brand",
 			"noMatch": "No matches",
 			"done": "Done"
+		},
+		"sub2api": {
+			"urlHint": "https://sub2api.example.com",
+			"key": "Restricted admin key for these accounts",
+			"keyHint": "adm_sc_…",
+			"make": "Create one under Admin access keys in sub2api. Pick only the groups and account types you want to show, and allow only viewing accounts and reading their quota.",
+			"sent": "The key goes only to {{host}}. Besides quota, it can view account details and make sub2api refresh quota",
+			"scope": "Besides quota, the key can view account details and make sub2api refresh quota",
+			"error": {
+				"unauthorized": "Wrong key",
+				"not_found": "sub2api not found",
+				"no_key": "No key"
+			},
+			"errorDetail": {
+				"unauthorized": "Mistyped, disabled, expired, or limited to other IPs",
+				"not_found": "Check the URL, or update sub2api",
+				"no_key": "Enter it again"
+			}
 		}
 	}
 }
