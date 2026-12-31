@@ -10,7 +10,9 @@
  *   在线行缺 `parentSubagentId` 时也用它对应存档的路径推父。
  */
 import type { AgentVisualState } from "../components/ui/AgentStatusAvatar";
+import { compactionBounds } from "../lib/compaction-boundaries";
 import { serverToLocal } from "../lib/server-clock";
+import type { CompactionBoundaries } from "../omp/types";
 import { isRecord, normalizeWs, num, str } from "../tool-render/util";
 import type { SubagentFile } from "./subagent-entries";
 import { subagentFileOf, subagentLabel } from "./subagent-entries";
@@ -24,6 +26,7 @@ export interface SubagentSource {
 	parentSubagentId?: string;
 	/** Core 的原始 `AgentProgress`（实时 `subagent_progress` 帧或快照里的 `progress`）。 */
 	progress?: unknown;
+	compactionBoundaries?: unknown;
 	/** 实时帧：本页收到它最后一帧的时刻（epoch ms）；快照重放出来、时刻未知的缺失。 */
 	updatedAt?: number;
 	/** 快照：Core 记的最后更新时刻（epoch ms；复活后随之更新）。 */
@@ -64,6 +67,7 @@ export interface SubagentProgress {
 	activity?: SubagentActivity;
 	/** 当前占用的上下文（最近一次应答的占用）。不是 `tokens`：那是整次运行累计的计费量，会超过窗口。 */
 	contextTokens?: number;
+	compactionBoundaries?: CompactionBoundaries | null;
 	/** 到现在用过几次工具、花了多少美元；没有就不给 */
 	toolCount?: number;
 	cost?: number;
@@ -125,7 +129,10 @@ export function subagentActivity(
 }
 
 /** Core 原始 `AgentProgress` 里头像、行上读数与详情用到的字段；一个都没有时为 undefined。 */
-export function subagentProgress(raw: unknown): SubagentProgress | undefined {
+export function subagentProgress(
+	raw: unknown,
+	boundaries?: unknown,
+): SubagentProgress | undefined {
 	if (!isRecord(raw)) return undefined;
 	const out: SubagentProgress = {};
 	for (const k of ["status", "modelRole", "resolvedModel"] as const) {
@@ -156,6 +163,10 @@ export function subagentProgress(raw: unknown): SubagentProgress | undefined {
 		})
 		.toReversed();
 	if (recent.length > 0) out.recent = recent;
+	const bounds = compactionBounds(
+		boundaries === undefined ? raw.compactionBoundaries : boundaries,
+	);
+	if (bounds !== undefined) out.compactionBoundaries = bounds;
 	const activity = subagentActivity(raw);
 	if (activity) out.activity = activity;
 	return Object.keys(out).length > 0 ? out : undefined;
@@ -259,7 +270,12 @@ export function subagentRows(
 			description: subagentLabel(s.description, saved),
 		};
 		const snapshot = core.get(s.id);
-		const progress = subagentProgress(s.progress ?? snapshot?.progress);
+		// 进度和压缩位置来自同一帧，不能拿旧模型的快照补新模型的位置。
+		const latest = s.progress ? s : (snapshot ?? s);
+		const progress = subagentProgress(
+			latest.progress,
+			latest.compactionBoundaries,
+		);
 		if (progress) row.progress = progress;
 		const timing = subagentTiming(s, snapshot);
 		if (timing.startedAt !== undefined || timing.durationMs !== undefined)

@@ -18,7 +18,6 @@ import (
 	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/memory"
 	"github.com/Lynricsy/Oryn/internal/secrets"
-	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/store/storetest"
 )
@@ -40,8 +39,7 @@ type memoryEgressEnv struct {
 func newMemoryEgressEnv(t *testing.T) *memoryEgressEnv {
 	t.Helper()
 	ctx := context.Background()
-	st, err := store.Open(ctx, t.TempDir())
-	require.NoError(t, err)
+	st := storetest.Open(t, ctx, t.TempDir())
 	t.Cleanup(func() { _ = st.Close() })
 	e := &memoryEgressEnv{prjA: ids.New("prj"), prjB: ids.New("prj")}
 

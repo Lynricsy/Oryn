@@ -149,6 +149,7 @@ export function ThreadModelPicker({
 		>
 			{reviewed.picker ?? (
 				<ModelPicker
+					threadId={threadId}
 					foot={reviewed.foot}
 					entries={entries}
 					entriesLabel={t("model.roles")}

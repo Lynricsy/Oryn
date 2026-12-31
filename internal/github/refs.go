@@ -78,7 +78,7 @@ func (s *Service) boundRepo(ctx context.Context, projectID string) (string, erro
 // projectRepo 返回已绑定项目的 `owner/repo`（交互路径一律以我的账号读取）；未绑定 → github_not_bound。
 func (s *Service) projectRepo(prj db.Project) (string, error) {
 	full, ok := githubRepoPath(prj.RepoUrl)
-	if !ok || prj.GithubRepoID == nil {
+	if !ok || prj.GithubRepoID == nil || prj.GithubBindStatus != nil {
 		return "", errf("github_not_bound", "project is not bound to a GitHub repository")
 	}
 	return full, nil

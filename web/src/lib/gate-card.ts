@@ -3,6 +3,7 @@
  * （`internal/coord/gate.go` 的 `gateCardFrame`）。作答仍是 select 的标准应答，值是所选选项的原文。
  * 这里只做防御式解析：字段缺失或类型不对时置空，由卡片优雅降级。
  */
+import type { TFunction } from "i18next";
 import type { ExtensionUiRequest } from "../omp/types";
 
 export const GATE_ACTION = "gate_review";
@@ -236,3 +237,24 @@ export function gateLevel(card: GateCard): "high" | "mid" {
 		? "high"
 		: "mid";
 }
+
+/** 守门人卡的一句话标题，按界面语言写，不用帧里的英文 `title`。 */
+export function gateHeading(card: GateCard, t: TFunction): string {
+	const what = card.actionDescription ?? card.target;
+	return what ? t("ui.gate.wants", { what }) : t("ui.gate.head");
+}
+
+/** 只有文字、没有卡面的地方（通知正文、排队的卡）：同 `internal/uiprompt` 的 `GateTitle`；不是守门人请求时为 null。 */
+const GATE_TITLE = "The bot wants to act outside Oryn: ";
+export function gateLine(
+	text: string | undefined,
+	t: TFunction,
+): string | null {
+	return text?.startsWith(GATE_TITLE)
+		? t("ui.gate.wants", { what: text.slice(GATE_TITLE.length) })
+		: null;
+}
+
+/** 只要标题那一行：排队的卡把理由接在标题后面，列表里另有一行写理由。 */
+export const gateTitleLine = (text: string, t: TFunction): string | null =>
+	gateLine(text.split("\n", 1)[0], t);

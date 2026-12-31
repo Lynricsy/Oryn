@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -32,6 +33,8 @@ func (e *env) question(id string) db.OwnerQuestion {
 	return q
 }
 
+// delivered 等到 id 的结果记为已送达。作答与结卡会叫醒后台的 Run，它可能抢在用例自己的 questionTick 之前认领了这条、还没
+// 交出去；那时 questionTick 什么也不做就返回。所以看投递结果之前先等这里；记为送达之后不会再被认领。
 func (e *env) delivered(id string) {
 	e.t.Helper()
 	require.Eventually(e.t, func() bool { return e.question(id).DeliveredAt != nil }, 20*time.Second, 10*time.Millisecond, "结果没有送达")
@@ -108,11 +111,13 @@ func TestBotQuestions(t *testing.T) {
 	e.c.mu.Unlock()
 	require.NoError(t, e.c.AnswerQuestion(e.ctx, main.ID, id, []int{1}, ""))
 	e.c.questionTick(e.ctx)
+	assert.Nil(t, e.question(id).SentAt, "受限期间连认领都不该有：只看 sink 会漏掉 Run 认领了、还没交出的那一刻")
 	assert.Empty(t, sink.to(main.ID))
 	e.c.mu.Lock()
 	e.c.mainOfLocked(main.ID).restrict.want = false
 	e.c.mu.Unlock()
 	e.c.questionTick(e.ctx)
+	e.delivered(id)
 	msgs := sink.to(main.ID)
 	require.Len(t, msgs, 1)
 	assert.True(t, msgs[0].OwnerReply)
@@ -215,12 +220,48 @@ func TestQuestionExpiresAndCloses(t *testing.T) {
 	_, err = e.st.DB.ExecContext(e.ctx, "UPDATE threads SET archived_at = NULL WHERE id = ?", chat.ID)
 	require.NoError(t, err)
 	e.c.questionTick(e.ctx)
+	e.delivered(id)
 	msgs = sink.to(chat.ID)
 	require.Len(t, msgs, 2)
 	assert.Contains(t, msgs[1].Text, "] closed without an answer\n")
 }
 
-// 投递失败退避重投、不丢；orynd 重启后待答的卡仍可回答，没等到应答的结果补投，已经进了转录的不重复。
+// 第一次没交出去时，别的消息引用编号、甚至照抄整条回答，都不能挡住重投。
+func TestQuestionRetryIgnoresTranscriptCopies(t *testing.T) {
+	e := newEnv(t, true)
+	chat := e.spaceChat(e.space("Alpha", ""))
+	sink := &captureDeliver{}
+	e.c.autoDeliver = func(ctx context.Context, threadID string, m threads.AutoMessage, ack func(error)) (func() bool, error) {
+		if e.question(m.Key).Attempts == 0 {
+			return nil, errors.New("queue_full")
+		}
+		return sink.deliver(ctx, threadID, m, ack)
+	}
+	for i, role := range []string{"assistant", "toolResult", "user"} {
+		t.Run(role, func(t *testing.T) {
+			id := e.ask(chat, yesNo)
+			require.NoError(t, e.c.AnswerQuestion(e.ctx, chat.ID, id, []int{1}, "周一再说"))
+			require.Eventually(t, func() bool { return e.question(id).Attempts == 1 }, 5*time.Second, time.Millisecond)
+			text := *e.question(id).Message
+			if role == "assistant" {
+				text = "引用：" + questionHeader(id)
+			}
+			payload, err := json.Marshal(map[string]any{"type": "message", "message": map[string]any{"role": role, "content": text}})
+			require.NoError(t, err)
+			_, err = e.st.DB.ExecContext(e.ctx,
+				"INSERT INTO entries (thread_id, seq, file, entry_id, type, ts, payload) VALUES (?, ?, 'main.jsonl', ?, 'message', 1, ?)", chat.ID, i+1, role, payload)
+			require.NoError(t, err)
+			e.clk.Add(reportBackoffBase)
+			e.c.questionTick(e.ctx)
+			e.delivered(id)
+			require.True(t, slices.ContainsFunc(sink.to(chat.ID), func(m threads.AutoMessage) bool {
+				return m.Key == id && m.OwnerReply && strings.Contains(m.Text, "周一再说")
+			}), "只有转录里的副本，真正的回答没有交给发送队列")
+		})
+	}
+}
+
+// 投递失败退避重投、不丢；orynd 重启后待答的卡仍可回答，没等到应答的结果补投。
 func TestQuestionDeliverySurvivesFailureAndRestart(t *testing.T) {
 	e := newEnv(t, true)
 	var mu sync.Mutex
@@ -236,7 +277,7 @@ func TestQuestionDeliverySurvivesFailureAndRestart(t *testing.T) {
 	}
 	count := func() int { mu.Lock(); defer mu.Unlock(); return sent }
 	chat := e.spaceChat(e.space("Alpha", ""))
-	lost, seen, waiting := e.ask(chat, yesNo), e.ask(chat, yesNo), e.ask(chat, yesNo)
+	lost, waiting := e.ask(chat, yesNo), e.ask(chat, yesNo)
 	require.NoError(t, e.c.AnswerQuestion(e.ctx, chat.ID, lost, []int{0}, ""))
 	require.Eventually(t, func() bool { return e.question(lost).Attempts == 1 }, 10*time.Second, 5*time.Millisecond)
 	e.c.questionTick(e.ctx)
@@ -247,16 +288,8 @@ func TestQuestionDeliverySurvivesFailureAndRestart(t *testing.T) {
 	e.clk.Add(reportBackoffBase)
 	e.c.questionTick(e.ctx)
 	assert.Equal(t, 2, count())
-	require.NoError(t, e.c.AnswerQuestion(e.ctx, chat.ID, seen, []int{1}, ""))
-	require.Eventually(t, func() bool { return count() == 3 }, 10*time.Second, 5*time.Millisecond)
 	e.c.questionTick(e.ctx)
-	assert.Equal(t, 3, count(), "在途的不重投")
-
-	payload, err := json.Marshal(map[string]any{"type": "message", "message": map[string]any{"role": "user", "content": *e.question(seen).Message}})
-	require.NoError(t, err)
-	_, err = e.st.DB.ExecContext(e.ctx,
-		"INSERT INTO entries (thread_id, seq, file, entry_id, type, ts, payload) VALUES (?, 1, 'main.jsonl', 'e1', 'message', 1, ?)", chat.ID, payload)
-	require.NoError(t, err)
+	assert.Equal(t, 2, count(), "在途的不重投")
 
 	// 重启：同一个库上的新服务
 	e.clk.Add(time.Minute)
@@ -265,15 +298,48 @@ func TestQuestionDeliverySurvivesFailureAndRestart(t *testing.T) {
 	next.autoDeliver = sink.deliver
 	next.questionTick(e.ctx)
 	msgs := sink.to(chat.ID)
-	require.Len(t, msgs, 1, "只补投转录里没有的那条")
+	require.Len(t, msgs, 1)
 	assert.Contains(t, msgs[0].Text, lost)
 	e.delivered(lost)
-	e.delivered(seen)
 	open, err := next.OwnerQuestions(e.ctx)
 	require.NoError(t, err)
 	require.Len(t, open, 1)
 	assert.Equal(t, waiting, open[0].ID)
 	require.NoError(t, next.AnswerQuestion(e.ctx, chat.ID, waiting, nil, "可以"))
+}
+
+// 发送队列已送达，卡片还没记下应答。即使转录已清空、普通键已过保留期，重启也只能重放收据。
+func TestQuestionReceiptSurvivesRestart(t *testing.T) {
+	e := newEnv(t, false)
+	chat := e.spaceChat(e.space("Alpha", ""))
+	id := e.ask(chat, yesNo)
+	e.c.autoDeliver = func(ctx context.Context, threadID string, m threads.AutoMessage, _ func(error)) (func() bool, error) {
+		return e.th.Deliver(ctx, threadID, m, func(error) {}) // 丢掉应答
+	}
+	require.NoError(t, e.c.AnswerQuestion(e.ctx, chat.ID, id, []int{0}, ""))
+	key := "kept_" + id
+	receipt := func() bool {
+		rows, err := e.st.Q.ListThreadSends(e.ctx, db.ListThreadSendsParams{ThreadID: chat.ID, Key: key, Rev: -1})
+		return err == nil && len(rows) == 1 && rows[0].State == "done"
+	}
+	require.Eventually(t, receipt, 10*time.Second, 5*time.Millisecond)
+	require.Nil(t, e.question(id).DeliveredAt)
+	_, err := e.st.DB.ExecContext(e.ctx, "DELETE FROM entries WHERE thread_id = ?", chat.ID)
+	require.NoError(t, err)
+	prune := func() {
+		require.NoError(t, e.st.Q.PruneThreadSends(e.ctx, db.PruneThreadSendsParams{ThreadID: chat.ID, Before: time.Now().Add(48 * time.Hour).UnixMilli()}))
+	}
+	prune()
+	require.True(t, receipt(), "清理删掉了卡片还要用的收据，重启会再投一次")
+	e.clk.Add(time.Minute)
+	th := threads.New(threads.Config{DataDir: t.TempDir()}, e.st, e.orbs)
+	defer th.Close()
+	next := New(Config{Now: e.clk.Now}, e.st, th, nil, hostStub{}, e.sched)
+	th.SetCoordinator(next)
+	next.questionTick(e.ctx)
+	e.delivered(id)
+	prune()
+	assert.False(t, receipt(), "卡片结清后收据可照常清理")
 }
 
 // recNotices 记下交给通知服务的调用。
@@ -286,6 +352,12 @@ func (r *recNotices) add(s string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.calls = append(r.calls, s)
+}
+
+func (r *recNotices) has(s string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Contains(r.calls, s)
 }
 
 // take 取走至今的调用。
@@ -330,6 +402,8 @@ func TestQuestionNotices(t *testing.T) {
 		id := e.ask(chat, yesNo)
 		assert.Equal(t, []string{"asked " + id + " true"}, rec.take(), tc.name)
 		require.NoError(t, tc.do(id), tc.name)
+		// 过期的卡可能由后台的 Run 结掉，通知在写下终态之后才发出
+		require.Eventually(t, func() bool { return rec.has("settled " + id) }, 10*time.Second, time.Millisecond, tc.name)
 		assert.Equal(t, []string{"settled " + id}, rec.take(), tc.name)
 		if tc.owner != nil {
 			e.delivered(id)

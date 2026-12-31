@@ -6700,6 +6700,36 @@ button.tv-term-row:hover {
 	margin-left: auto;
 }
 
+/* 录音转写：左列时间，右列逐句文字 */
+.tv-transcript {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	font-family: var(--tv-sans);
+	font-size: 12.5px;
+	line-height: 20px;
+}
+
+.tv-transcript-row {
+	display: flex;
+	gap: 10px;
+}
+
+.tv-transcript-time {
+	flex: none;
+	min-width: 5ch;
+	color: var(--tv-faint);
+	font-variant-numeric: tabular-nums;
+	text-align: right;
+	user-select: none;
+}
+
+.tv-transcript-text {
+	min-width: 0;
+	color: var(--tv-fg);
+	overflow-wrap: anywhere;
+}
+
 .tv-read-caption {
 	font-family: var(--tv-sans);
 	font-size: 11.5px;

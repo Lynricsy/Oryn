@@ -51,6 +51,28 @@ func (f *fakeAlipay) taken() []string {
 	return out
 }
 
+func TestAlipayCardAmount(t *testing.T) {
+	ce := newConfirmEnv(t)
+	conv := ce.assistant()
+	ce.c.SetAlipay(func() Alipay { return &fakeAlipay{} })
+	for _, raw := range []string{`"128.00"`, `"12.345"`, `"1000000000"`, `12`, `" 18"`} {
+		res := ce.call(conv, ToolAlipayPay, `{"paymentLink":"https://excashier.alipay.com/x","intentSummary":"示例","amount":`+raw+`}`, false)
+		require.False(t, res.IsError, res.Text)
+		var v struct{ ConfirmationID string }
+		require.NoError(t, json.Unmarshal([]byte(res.Text), &v))
+		row, err := ce.st.Q.GetAssistantConfirmation(ce.ctx, v.ConfirmationID)
+		require.NoError(t, err)
+		var p confirmParams
+		require.NoError(t, json.Unmarshal([]byte(row.Params), &p))
+		if raw == `"128.00"` {
+			assert.Equal(t, &cardAmount{Value: "128.00", Currency: "CNY"}, p.Card.Amount)
+		} else {
+			assert.Nil(t, p.Card.Amount, raw)
+		}
+		assert.NotContains(t, string(p.Args), "amount")
+	}
+}
+
 // 支付宝工具：没配置时不可用、组里也没有；钱包动作直接执行，二维码存进本对话的文件库并以沙箱路径的图片接在原文后；
 // bind 要 code；查询要恰好一个号码或链接；参数不合规的不调 CLI；只有全局助手有这些工具。
 func TestAlipayWalletAndStatus(t *testing.T) {

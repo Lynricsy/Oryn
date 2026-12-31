@@ -329,6 +329,29 @@ func (s *Server) UpdateProject(w http.ResponseWriter, r *http.Request, id apigen
 	if !decodeJSON(w, r, &req) {
 		return
 	}
+	if req.ConfirmRepoID != nil {
+		p, ok := principal(w, r)
+		if !ok {
+			return
+		}
+		if !ownerSession(p, false) {
+			WriteError(w, http.StatusForbidden, "forbidden", "请在已登录的网页上确认仓库")
+			return
+		}
+		if s.GitHub == nil || s.GitHub.Service == nil {
+			WriteError(w, http.StatusConflict, "github_repo_unavailable", orbs.RepoUnavailableMessage)
+			return
+		}
+		match, err := s.GitHub.Service.CheckRepoSelection(r.Context(), *req.ConfirmRepoID, req.RepoURL)
+		if err != nil {
+			writeGitHubErr(w, r, err)
+			return
+		}
+		if !match {
+			WriteError(w, http.StatusConflict, "github_repo_unavailable", orbs.RepoUnavailableMessage)
+			return
+		}
+	}
 	if req.UntrustedCredentials != nil && !requireUntrustedCredentialsEditor(w, r) {
 		return
 	}
@@ -478,14 +501,25 @@ func (s *Server) updateProject(ctx context.Context, id string, req apigen.Projec
 			}
 		}
 		repoChanged = !sameOptStr(p.RepoUrl, u.RepoUrl)
+		if req.ConfirmRepoID != nil {
+			if p.GithubRepoID == nil || p.GithubBindStatus == nil {
+				return &statusError{http.StatusConflict, "github_repo_unavailable", orbs.RepoUnavailableMessage}
+			}
+			repoChanged = true
+		} else if repoChanged && p.GithubRepoID != nil {
+			// 改大小写、补 .git 不是换仓确认，仍须按原编号同步。
+			old, ok := orbs.GitHubRepoName(p.RepoUrl)
+			next, valid := orbs.GitHubRepoName(u.RepoUrl)
+			repoChanged = !ok || !valid || old != next
+		}
 		hostedBaseChanged = p.Hosted && !sameOptStr(p.BaseBranch, u.BaseBranch)
 		unarchived = p.ArchivedAt != nil && u.ArchivedAt == nil
 		if repoChanged || (u.ArchivedAt != nil && p.ArchivedAt == nil) {
 			oldRepoID = p.GithubRepoID
 		}
-		if repoChanged && s.GitHub != nil {
-			// 旧仓库的事件不得再命中这个项目；新仓库在事务之后重新绑定
-			if err := q.ClearProjectGithub(ctx, id); err != nil {
+		if repoChanged {
+			// 同址确认直接写入核对过的编号，不能先清空再按名字猜一次。
+			if err := q.SetProjectGithub(ctx, db.SetProjectGithubParams{ID: id, GithubRepoID: req.ConfirmRepoID}); err != nil {
 				return err
 			}
 		}

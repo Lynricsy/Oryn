@@ -108,7 +108,7 @@ func (e *factsEnv) resetDone(tid, file string) {
 // 三张事实表除自增 id 之外的全部列，按 (thread_id, entry_seq) 排序。
 const (
 	usageCols = `thread_id, entry_seq, ts, provider, model, purpose, stop_reason, ukey, input_tokens, output_tokens,
-		cache_read_tokens, cache_write_tokens, cost_usd, duration_ms, ttft_ms, is_subagent, project_id, space_id`
+		cache_read_tokens, cache_write_tokens, cost_usd, duration_ms, ttft_ms, is_subagent, project_id, space_id, unknown_cost_error`
 	toolCols = `thread_id, entry_seq, ts, tool, is_error, ukey, project_id, space_id`
 	turnCols = `thread_id, entry_seq, ts, ukey, project_id, space_id`
 )
@@ -687,4 +687,26 @@ func TestBackfillFacts(t *testing.T) {
 		_, ok = e.state(stateBackfillTotal)
 		assert.False(t, ok)
 	})
+}
+
+// 控制面自己直连的请求（负序号，不来自条目）在单线程重算、清孤儿、整体重算之后都还在，金额不变；同一个线程里序号不撞。
+func TestDirectUsageSurvivesRebuilds(t *testing.T) {
+	e := newFactsEnv(t)
+	e.thread("T-1", threadOpt{project: new("prj_1")})
+	e.appendLines("T-1", "main.jsonl", turnLines("r1", "", factsT0)...)
+	for i := range 3 {
+		n, err := e.st.Q.InsertDirectUsage(e.ctx, db.InsertDirectUsageParams{
+			ThreadID: new("T-1"), Ts: factsT0, Provider: "openai", Model: "gpt-image-2.6-sunburst", Purpose: "character", StopReason: "stop",
+			Ukey: new(fmt.Sprintf("character:img_%d", i)), InputTokens: 1730, OutputTokens: 1132, CostUsd: 0.25,
+		})
+		require.NoError(t, err)
+		require.EqualValues(t, 1, n)
+	}
+	want := e.facts()
+	require.NoError(t, RebuildThreadFacts(e.ctx, e.st, "T-1", nil))
+	assert.Equal(t, want, e.facts())
+	require.NoError(t, e.st.Tx(e.ctx, func(q *db.Queries) error { return deleteOrphanFacts(e.ctx, q, "T-1", factsT0) }))
+	assert.Equal(t, want, e.facts())
+	require.NoError(t, BackfillFacts(e.ctx, e.st, nil, true))
+	assert.Equal(t, want, e.facts())
 }

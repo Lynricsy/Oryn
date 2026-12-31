@@ -39,7 +39,8 @@ func TestMain(m *testing.M) {
 	}
 	binDir = dir
 	for _, c := range []string{"orbd", "fakeomp", "fakedesk", "orynd", "fakeapp", "oryn", "fakeagy"} {
-		out, err := exec.Command("go", "build", "-o", filepath.Join(dir, c), "../../cmd/"+c).CombinedOutput()
+		// 用正式发布的编译参数：换成普通 go build，只在正式产物里才出的错测不出来
+		out, err := exec.Command("../../scripts/go-build.sh", "dev", filepath.Join(dir, c), "../../cmd/"+c).CombinedOutput()
 		if err != nil {
 			panic(fmt.Sprintf("构建 %s 失败: %v\n%s", c, err, out))
 		}
@@ -231,6 +232,8 @@ type wsMsg struct {
 	RequestID string            `json:"requestId"`
 	Upsert    []json.RawMessage `json:"upsert"`
 	Orb       json.RawMessage   `json:"orb"`
+	IDs       []string          `json:"ids"`
+	Reason    string            `json:"reason"`
 	// ID 是 notifications.read 的通知 id（M10）。
 	ID string `json:"id"`
 	// Response 是 res 消息里 agent 的应答。

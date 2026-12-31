@@ -331,6 +331,8 @@ export default defineConfig(({ mode }) => ({
 	server: {
 		// 壳工程的 Rust 构建产物（src-tauri/target）不需要 vite 监视
 		watch: { ignored: ["**/src-tauri/**"] },
+		// 与控制面共用的数据表在仓库根的 schema/
+		fs: { allow: [".", "../schema"] },
 		// mock 模式（`dev:mock`）的 artifact 帧是沙箱里的 blob 页面（不透明源，请求带 `Origin: null`），
 		// 要从开发服务器加载 `sandbox/runtime/main.ts`：额外放行 `null`。
 		// 真后端模式下帧挂在 `/_af/`（经下面的代理到 orynd），页面运行时的 `POST _oryn/v1` 带 `Origin: null`

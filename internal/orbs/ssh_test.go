@@ -11,8 +11,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
-	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/store/storetest"
 )
 
 type fakeSSH struct {
@@ -29,8 +29,7 @@ var testSSHConfig = &apigen.LinkCtlSSHConfig{HostKey: "ssh-ed25519 AAAA", Hosts:
 // setup.run 带上 SSH 配置；中央配置里残留的 ssh.json 不再下发。
 func TestPlanSSH(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(ctx, t.TempDir())
-	require.NoError(t, err)
+	st := storetest.Open(t, ctx, t.TempDir())
 	t.Cleanup(func() { _ = st.Close() })
 	home := &memHome{files: map[string][]byte{"config.yml": []byte("a: 1\n"), "ssh.json": []byte(`{"hosts":{"x":{"host":"10.0.0.1"}}}`)}}
 	d := &DefaultSetup{Store: st, Home: home, Vault: modelVault{}, SSH: fakeSSH{cfg: testSSHConfig}}

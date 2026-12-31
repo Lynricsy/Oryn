@@ -350,6 +350,7 @@ func New(cfg Config, st *store.Store, orbs Orbs) *Service {
 	orbs.HandleNotify("entries.reset", s.onReset)
 	orbs.HandleNotify("entries.reset_done", s.onResetDone)
 	orbs.HandleNotify("agent.status", s.onAgentStatus)
+	orbs.HandleNotify(string(apigen.MethodSetupLog), s.onCoordPrepareLog)
 	orbs.HandleNotify(string(apigen.MethodTerminalGap), s.onTerminalGap)
 	orbs.HandleStream("agent", s.onAgentStream)
 	orbs.HandleStream("blob", s.onBlobStream)
@@ -473,6 +474,8 @@ type thread struct {
 	allowedTools       []string
 	// veiled 是检查对话遮密钥用的实时流状态（veil.go，创建后不变）；普通线程为 nil。
 	veiled *redact.Frames
+	// 检查已取消，只收用量，不再显示流式回复或保存迟到的结论。
+	drainingCheck atomic.Bool
 
 	mu sync.Mutex
 	// hidden 为真表示尚未被认领的备用助手对话或隐藏研究员对话（threads.hidden；ClaimSpare 认领后置假）。
@@ -580,7 +583,9 @@ type thread struct {
 	keys keyedCmds
 	// sends 是正文还留在库里的消息，按受理顺序（见 outbox.go）；watchingSends 为真时有一个后台核对在跑。
 	sends []*outSend
-	// first 是还没有结果的首条消息，firstReturned 为真表示主人已把它取回；waitingSent 是最近推给客户端的未送出消息（waiting.go）。
+	// 归档不打断正在准备的首条任务；启动最终失败或重新加载已归档线程时才退回。
+	archivedAt *int64
+	// first 是还没有结果的首条消息，firstReturned 为真表示它已被取回或退回；waitingSent 是最近推给客户端的未送出消息（waiting.go）。
 	first         *firstInput
 	firstReturned bool
 	waitingSent   []apigen.WaitingMessage
@@ -708,6 +713,8 @@ type thread struct {
 	startVariantSet bool
 	// streamSeen 表示最近一次启动之后接上过 agent 流：ready 走 ctl、流另开一条，ready 可能先到。
 	streamSeen bool
+	// deliveryWakeAfter 限制等主线变体的投递补发唤醒的频率；接上可用的流后清零。
+	deliveryWakeAfter time.Time
 	// planMode 为真表示最新 get_state 处于计划模式：syncModelLocked 不将临时计划模型/思考级别写回常驻线程行，
 	// 重启时 initFrames 也不传显式模型与思考级别，由 Core 从持久化会话恢复计划态与原基线。
 	planMode bool
@@ -797,7 +804,12 @@ func (s *Service) get(ctx context.Context, id string) (*thread, error) {
 		// 主线纯模型/档位复位帧：下次 onReadyLocked 优先下发，不唤醒离线主线
 		t.pendingModelSync = startup
 	} else if len(startup) > 0 {
-		s.queueStartupLocked(t, startup)
+		if err := s.queueStartupLocked(t, startup); err != nil {
+			return nil, err
+		}
+		if t.firstReturned && t.state == StateProvisioning {
+			s.recompute(ctx, t)
+		}
 	}
 	s.loadSendsLocked(ctx, t)
 	s.loadAnswersLocked(ctx, t)
@@ -904,7 +916,7 @@ func (s *Service) PendingRequests() map[string][]json.RawMessage {
 
 func newThread(row db.Thread) *thread {
 	t := &thread{
-		id: row.ID, sessionDir: row.SessionDir, kind: row.Kind,
+		id: row.ID, sessionDir: row.SessionDir, kind: row.Kind, archivedAt: row.ArchivedAt,
 		live: NewLive(), agentStatus: apigen.AgentStatusNone,
 		pending: map[string]*pendingCmd{}, resetting: map[string]*resend{}, verifying: map[string]*verification{}, ignored: map[string]bool{}, held: map[string][]apigen.LinkCtlEntriesAppendParams{},
 		settled: true, state: row.State, unread: row.Unread, leaf: row.LeafEntryID, lastSeq: row.LastSeq,
@@ -1104,6 +1116,11 @@ func (t *thread) cardsOnlyLocked() bool {
 
 // recompute 重新推导状态；变化时写库、处理未读并推送 index.patch，返回是否变化。调用方持有 t.mu。
 func (s *Service) recompute(ctx context.Context, t *thread) bool {
+	if t.archivedAt != nil && t.firstUnsent() && (t.first.startFailed || s.orbErrored(t.orbID)) {
+		if err := s.returnArchivedFirstLocked(t); err != nil {
+			slog.Error("threads: 归档后启动失败，首条任务未能退回", "thread", t.id, "err", err)
+		}
+	}
 	s.syncWaitingLocked(t)
 	st := s.status(t)
 	if st == t.state {
@@ -1615,13 +1632,19 @@ func (s *Service) handleOrbEvent(ctx context.Context, ev OrbEvent) {
 // startOrbThreads 在 orb 就绪后启动它上面该启动的线程的 agent（rows 是该 orb 的全部线程）。
 func (s *Service) startOrbThreads(ctx context.Context, rows []db.Thread) {
 	for _, r := range rows {
-		// 归档线程不主动启动 agent，除非重启前它正忙（否则其 unsynced 永远不会清除、orb 无法冻结）
-		if r.ArchivedAt != nil && r.State != StateWorking && r.State != StateAwaitingInput {
+		busy := r.State == StateWorking || r.State == StateAwaitingInput
+		if r.Kind == KindWork {
+			if t, err := s.get(ctx, r.ID); err == nil {
+				s.scheduleWorkStart(t, busy)
+			}
+			continue
+		}
+		if r.ArchivedAt != nil && !busy {
 			continue
 		}
 		// 协调对话按需启动（每个都是一个上百 MB 的 omp）：只启动重启前正忙、尚未启动过、或有排队命令的；
 		// 其余在收到命令（Command / Deliver）或被唤醒（Wake）时才起 agent。主线例外：它常驻，随时能立即回复。
-		if r.Kind != KindWork && r.Main == 0 && r.State != StateWorking && r.State != StateAwaitingInput && r.State != StateProvisioning && !s.hasQueued(ctx, r.ID) {
+		if r.Main == 0 && !busy && r.State != StateProvisioning && !s.hasQueued(ctx, r.ID) {
 			continue
 		}
 		s.scheduleStart(r.ID)

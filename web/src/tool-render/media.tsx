@@ -5,9 +5,10 @@
  * 回合入库后再听。视频：本体留在 orb 上，宿主给了 `orbFileUrl` 且知道绝对路径时内嵌播放（`preload="none"`），
  * 否则显示联系表预览；下面一行是时长、分辨率、帧率与有无声音。
  */
-import { type CSSProperties, type ReactNode, useState } from "react";
+import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { rawFetch } from "../api/client";
+import { VideoPlayer } from "../components/embeds/VideoPlayer";
 import { Icon } from "../components/ui/icons";
 import { type AssetUrls, useAssetUrls } from "../lib/asset-urls";
 import { formatBytes } from "../lib/format";
@@ -21,7 +22,7 @@ import type {
 	ToolResultLike,
 	ToolResultVideo,
 } from "./types";
-import { resultAudiosOf, resultVideosOf } from "./util";
+import { isLocalMediaPath, resultAudiosOf, resultVideosOf } from "./util";
 
 const BLOB_REF = /^blob:sha256:([0-9a-f]{64})$/;
 const DATA_URL = /^data:([^;,]+)(?:;[^,]*)?;base64,(.*)$/s;
@@ -108,8 +109,8 @@ function orbSrc(
 	path: string | null | undefined,
 	host: ToolRenderHost | undefined,
 ): string | null {
-	if (!(path?.startsWith("/") || path?.startsWith("~/")) || !host?.orbFileUrl)
-		return null;
+	if (!host?.orbFileUrl || !path) return null;
+	if (!path.startsWith("~/") && !isLocalMediaPath(path)) return null;
 	return host.orbFileUrl(path);
 }
 
@@ -122,7 +123,7 @@ function sourceOnOrb(
 	host: ToolRenderHost | undefined,
 ): string | null {
 	if (!sourcePath) return null;
-	if (sourcePath.startsWith("/")) return sourcePath;
+	if (isLocalMediaPath(sourcePath)) return sourcePath;
 	return host?.localPath?.(sourcePath) ?? null;
 }
 
@@ -224,15 +225,6 @@ function videoFacts(
 	return out;
 }
 
-/** 放映框尺寸：知道分辨率时按它预留宽高比（最高 15rem、不超过卡片宽）。 */
-function frameStyle(v: ToolResultVideo["metadata"]): CSSProperties | undefined {
-	if (!v?.width || !v.height) return undefined;
-	return {
-		aspectRatio: `${v.width} / ${v.height}`,
-		width: `min(100%, ${(15 * v.width) / v.height}rem)`,
-	};
-}
-
 /**
  * 一个视频引用：能放就内嵌播放，否则联系表预览；下接文件、id 与事实行。播放依次试会话里的持久副本
  * （`sourcePath`，多为 `local://`）与原文件（`path`），都加载失败时退回预览。
@@ -242,7 +234,10 @@ export function MediaVideo({
 	path,
 	host,
 }: {
-	video: ToolResultVideo;
+	/** eval 生成的视频只有保存路径，没有 read 的 videoId 与探测信息。 */
+	video: Pick<ToolResultVideo, "sourcePath" | "metadata" | "preview"> & {
+		videoId?: string;
+	};
 	/** 原文件的绝对路径（`read` 的 `resolvedPath`）：持久副本放不了时再试它，也是事实行里显示的路径。 */
 	path?: string | null;
 	host?: ToolRenderHost;
@@ -271,15 +266,22 @@ export function MediaVideo({
 	return (
 		<div className="tv-media-video">
 			{src ? (
-				// biome-ignore lint/a11y/useMediaCaption: 交给模型看的视频没有字幕轨
-				<video
+				<VideoPlayer
 					key={src}
 					className="tv-rec-frame"
-					style={frameStyle(video.metadata)}
-					src={src}
-					controls
-					preload="none"
-					aria-label={t("toolRender.media.video")}
+					maxHeightRem={15}
+					initialRatio={
+						video.metadata?.width && video.metadata.height
+							? video.metadata.width / video.metadata.height
+							: undefined
+					}
+					source={{
+						kind: "orb",
+						url: src,
+						frameUrl: host?.orbVideoPreviewUrl?.(src),
+						sheet: preview,
+					}}
+					label={t("toolRender.media.video")}
 					onError={() => setAttempt((a) => a + 1)}
 				/>
 			) : preview ? (
@@ -304,7 +306,7 @@ export function MediaVideo({
 				) : (
 					<span>{video.sourcePath}</span>
 				)}
-				<Badge>{video.videoId}</Badge>
+				{video.videoId && <Badge>{video.videoId}</Badge>}
 				{facts.length > 0 && (
 					<span className="tv-faint">{facts.join(" · ")}</span>
 				)}

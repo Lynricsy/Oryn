@@ -18,6 +18,7 @@ import {
 	unwrap,
 } from "../api/client";
 import { repoBlobUrl } from "../api/repo-queries";
+import { mediaOf } from "./embed-target";
 import {
 	type SQLiteColumn,
 	type SQLiteRows,
@@ -167,10 +168,6 @@ const BINARY_EXT: Record<string, true> = {
 	ttf: true,
 	otf: true,
 	ico: true,
-	mp3: true,
-	mp4: true,
-	mov: true,
-	webm: true,
 	wasm: true,
 	so: true,
 	bin: true,
@@ -187,6 +184,8 @@ export function guessType(path: string): { mime: string; text: boolean } {
 	const ext = extOf(path);
 	const image = IMAGE_MIME[ext];
 	if (image) return { mime: image, text: ext === "svg" };
+	const media = mediaOf(path);
+	if (media) return { mime: media.mime, text: false };
 	if (BINARY_EXT[ext]) return { mime: "application/octet-stream", text: false };
 	if (ext === "db" || ext === "sqlite" || ext === "sqlite3")
 		return { mime: "application/vnd.sqlite3", text: false };
@@ -443,13 +442,13 @@ function orbSqlite(
 export function orbFileSource(
 	orbId: string,
 	threadId?: string,
-	opts: { offline?: boolean } = {},
+	opts: { offline?: boolean; bg?: boolean } = {},
 ): FileSource {
 	const offline = opts.offline === true;
 	const id = { id: orbId };
 	const thread: { thread?: string } = threadId ? { thread: threadId } : {};
 	// 只读请求的查询参数：停机预览多带 `offline`（服务端按布尔解析，`1` / `true` 等价）
-	const readQuery = offline ? { ...thread, offline: true } : thread;
+	const readQuery = { ...thread, offline: offline || undefined, bg: opts.bg };
 	const fileUrl = (path: string) =>
 		`/api/v1/orbs/${encodeURIComponent(orbId)}/fs/file?${threadId ? `thread=${encodeURIComponent(threadId)}&` : ""}${offline ? "offline=1&" : ""}path=${encodeURIComponent(path)}`;
 	const source: FileSource = {

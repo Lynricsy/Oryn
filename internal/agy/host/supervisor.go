@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Lynricsy/Oryn/internal/childproc"
+	"github.com/Lynricsy/Oryn/internal/procgroup"
 )
 
 // 监督（计划第 1 节）：一个长驻的 `agy acp --process-per-session` 父进程，会话是它的 worker。按需启动，ready 回调
@@ -35,9 +36,10 @@ type Proc struct {
 	Stdin  io.WriteCloser
 	Stdout io.ReadCloser
 
-	pid  int
-	done chan struct{}
-	err  error
+	pid   int
+	group *procgroup.Group
+	done  chan struct{}
+	err   error
 	// planned 为真表示是我们主动结束的（回收、重启、关闭、启动失败后的清理），不计入退避。
 	planned atomic.Bool
 }
@@ -61,11 +63,7 @@ func (p *Proc) Err() error {
 // Kill 以 SIGKILL 结束整个进程组（含 worker）；已退出时什么也不做。
 func (p *Proc) Kill() {
 	p.planned.Store(true)
-	select {
-	case <-p.done:
-	default:
-		_ = killGroup(p.pid)
-	}
+	_ = p.group.Kill()
 }
 
 func (p *Proc) exited() bool {
@@ -113,7 +111,7 @@ func (h *Host) startProc(bin string, args ...string) (*Proc, error) {
 		return nil, fmt.Errorf("antigravity: %w", err)
 	}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = inR, outW, h.stderr
-	waited, err := childproc.Start(cmd)
+	group, waited, err := childproc.StartGroup(cmd, nil)
 	// 子进程那一端在父进程里关掉：子进程退出后读端才能读到 EOF
 	_ = inR.Close()
 	_ = outW.Close()
@@ -122,11 +120,12 @@ func (h *Host) startProc(bin string, args ...string) (*Proc, error) {
 		_ = outR.Close()
 		return nil, fmt.Errorf("antigravity: 启动 agy：%w", err)
 	}
-	p := &Proc{Stdin: inW, Stdout: eofCloser{outR}, pid: cmd.Process.Pid, done: make(chan struct{})}
+	p := &Proc{Stdin: inW, Stdout: eofCloser{outR}, pid: cmd.Process.Pid, group: group, done: make(chan struct{})}
 	go func() {
 		p.err = <-waited
-		// 父进程没了，worker 也不该留下
-		_ = killGroup(p.pid)
+		if p.err == nil {
+			p.err = group.DrainError()
+		}
 		_ = inW.Close()
 		close(p.done)
 	}()

@@ -26,7 +26,7 @@ export function Figure({
 	muted?: boolean;
 	/** 大数字同一行的右端 */
 	aside?: ReactNode;
-	foot?: string;
+	foot?: ReactNode;
 	pressed?: boolean;
 	onClick?: () => void;
 	children: ReactNode;
@@ -50,7 +50,8 @@ export function Figure({
 				<Icon
 					name={icon}
 					size={14}
-					className={`shrink-0 @max-[22rem]:hidden ${pressed ? "text-fg" : "text-faint"}`}
+					// 四张排一行、每张又窄时给标题让位
+					className={`shrink-0 @max-[22rem]:hidden @4xl:@max-[62rem]:hidden ${pressed ? "text-fg" : "text-faint"}`}
 				/>
 				<span
 					className={`truncate ${pressed ? "font-medium text-fg" : "text-muted"}`}

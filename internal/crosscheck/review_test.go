@@ -138,8 +138,8 @@ func (e *env) review(state, reason string) apigen.ThreadReviewDetail {
 	return d
 }
 
-// verdict 等第 n 遍检查开始，交出结论。
-func (e *env) verdict(n int, body string) {
+// runningCheck 等第 n 遍检查真正开始，返回它的 ID。
+func (e *env) runningCheck(n int) string {
 	e.t.Helper()
 	var id string
 	e.until(fmt.Sprintf("第 %d 遍检查", n), func() bool {
@@ -151,7 +151,12 @@ func (e *env) verdict(n int, body string) {
 		id = rows[0].ID
 		return true
 	})
-	e.reply(id, fence(body))
+	return id
+}
+
+func (e *env) verdict(n int, body string) {
+	e.t.Helper()
+	e.reply(e.runningCheck(n), fence(body))
 }
 
 // sentBack 等第 n 次退回送出，返回它的正文。
@@ -316,14 +321,37 @@ func TestReviewRestartsWhenOwnerSpeaks(t *testing.T) {
 	e.turn("加个导出", "stop")
 	e.verdict(1, changesBody)
 	e.turn(e.sentBack(1), "stop")
-	e.until("第 2 遍", func() bool { d, _ := e.s.Review(e.ctx, e.thread); return d.Review.State == ReviewChecking })
+	e.review(ReviewChecking, "")
+	// checking 还包括准备环境的阶段，此时插话可能让环境启动失败，而不是取消正在跑的检查。
+	second := e.runningCheck(2)
 	e.turn("表头也要翻译", "stop")
 	e.until("作废后重查", func() bool {
 		rows, _ := e.st.Q.ListThreadChecks(e.ctx, e.thread)
-		return len(rows) == 3 && rows[1].State == StateCanceled
+		return len(rows) == 3 && rows[1].ID == second && rows[1].State == StateCanceled
 	})
 	e.verdict(3, passBody)
 	assert.Equal(t, 0, e.review(ReviewPassed, "").Review.Backs)
+}
+
+// 交付只提交已有的改动：交付完不再查一遍，主人跳过的也不重新开始；之后有了新的要求照样查。
+func TestReviewDeliveryIsNotNewWork(t *testing.T) {
+	const ship = "Deliver the file changes from turn m2 (2 files).\n\nCommit only the files listed below."
+	e := newEnv(t)
+	e.turnOn()
+	e.turn("加个导出", "stop")
+	e.verdict(1, passBody)
+	e.review(ReviewPassed, "")
+	e.turn(ship, "stop")
+	e.turn("表头也要翻译", "stop")
+	e.review(ReviewChecking, "")
+	require.NoError(t, e.act(apigen.ReviewSkip, ""))
+	e.review(ReviewSkipped, "")
+	e.turn(ship, "stop")
+	require.NoError(t, e.s.step(e.ctx, e.thread))
+	e.review(ReviewSkipped, "")
+	rows, err := e.st.Q.ListThreadChecks(e.ctx, e.thread)
+	require.NoError(t, err)
+	assert.Len(t, rows, 2, "两次交付都没有多查")
 }
 
 func TestReviewStopSkipAndRewind(t *testing.T) {

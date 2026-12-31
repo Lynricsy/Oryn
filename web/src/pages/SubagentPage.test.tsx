@@ -14,11 +14,13 @@ import {
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Entry, Thread } from "../api/client";
+import { modelCatalogQuery } from "../api/model-catalog-queries";
 import i18n from "../i18n";
 import type * as AttachmentsLib from "../lib/attachments";
 import type { Attachment } from "../lib/attachments";
 import type * as ImagesLib from "../lib/images";
 import type { PreparedImage } from "../lib/images";
+import { makeOrb } from "../mock/fixtures";
 import { clearKeptDrafts } from "../state/kept-drafts";
 import { getThreadStore, indexStore, resetThreadStores } from "../state/stores";
 import type { ThreadViewState } from "../state/thread-reducer";
@@ -126,8 +128,14 @@ function setup(
 	getThreadStore(T)
 		.getState()
 		.patchLocal({ snapshotReceived: true, ...patch });
+	const client = new QueryClient();
+	client.setQueryData(modelCatalogQuery().queryKey, {
+		models: [
+			{ kind: "chat", provider: "p", id: "known", contextWindow: 200_000 },
+		],
+	});
 	return render(
-		<QueryClientProvider client={new QueryClient()}>
+		<QueryClientProvider client={client}>
 			<MemoryRouter initialEntries={[path]}>
 				<Routes>
 					<Route
@@ -416,6 +424,39 @@ describe("SubagentPage", () => {
 		const footer = within(tray).getByTestId("composer-footer");
 		expect(footer).toHaveTextContent(i18n.t("subagent.state.running"));
 		expect(footer).toHaveTextContent(/1:0\d|1\s*(m|分)/);
+	});
+
+	it("从 get_subagents 恢复的圆环同时标明占用比例和压缩位置", async () => {
+		cmd.mockImplementation(async (_threadId, frame) =>
+			frame.type === "get_subagents"
+				? {
+						subagents: [
+							{
+								id: "0-Scout",
+								status: "running",
+								progress: { contextTokens: 80_000, resolvedModel: "p/known" },
+								compactionBoundaries: {
+									thresholdPercent: 88,
+									speculationPercent: null,
+								},
+							},
+						],
+					}
+				: {},
+		);
+		setup({
+			agentStatus: "ready",
+			orb: makeOrb("orb-subagent", [T]),
+			entries: ENTRIES,
+		});
+		const tray = await screen.findByTestId("dock-tray");
+		const footer = within(tray).getByTestId("composer-footer");
+		const ring = await within(footer).findByRole("img", { name: /88%/ });
+		expect(ring).toHaveAccessibleName(/40%/);
+		expect(within(footer).getByTestId("subagent-context")).toHaveAttribute(
+			"title",
+			ring.getAttribute("aria-label"),
+		);
 	});
 
 	it("agent 不可查询：只读，输入坞禁用并说明原因，不发任何命令", async () => {

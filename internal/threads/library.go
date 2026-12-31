@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"time"
 
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
@@ -31,6 +32,8 @@ type LibraryFiles interface {
 	// BindTx 在 q 的事务里把文件绑定到助手对话，按 ids 顺序返回附件块要列出的文件（Path 为协调宿主沙箱内的路径）。
 	// 业务错误为 *Error。
 	BindTx(ctx context.Context, q *db.Queries, threadID string, ids []string) ([]DeliveredAttachment, error)
+	// RevokeHost 在打码事务提交后中止仍可发送原图的旧清单。
+	RevokeHost()
 	// SyncHost 把文件库同步进协调宿主 orbID（M13 4.3）：协调线程每次 agent.start 之前、助手消息引用文件之后调用，
 	// 让 agent 读得到附件块里的路径。宿主不支持文件库时什么也不做。
 	SyncHost(ctx context.Context, orbID string) error
@@ -73,12 +76,20 @@ func (s *Service) withLibraryFiles(ctx context.Context, t *thread, frame json.Ra
 	if err != nil {
 		return nil, asThreadErr(err)
 	}
-	// 消息送达 agent 之前把刚绑定的文件同步进协调宿主（失败不阻止消息：agent 下次启动前还会同步）
 	t.mu.Lock()
 	orbID := t.orbID
 	t.mu.Unlock()
-	if err := s.lib.SyncHost(ctx, orbID); err != nil {
-		slog.Warn("threads: 同步文件库到协调宿主失败", "thread", t.id, "orb", orbID, "err", err)
-	}
+	s.waitForLibrary(ctx, t.id, orbID, attachmentSyncWait)
 	return out, nil
+}
+
+const attachmentSyncWait = 5 * time.Second
+
+// 到点只结束投递方的等待，文件库继续同步和重试。
+func (s *Service) waitForLibrary(ctx context.Context, threadID, orbID string, limit time.Duration) {
+	ctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	if err := s.lib.SyncHost(ctx, orbID); err != nil {
+		slog.Debug("threads: 文件库尚未同步完成，继续投递", "thread", threadID, "orb", orbID, "err", err)
+	}
 }

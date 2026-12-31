@@ -14,8 +14,12 @@ export interface QuotaWindow {
 	ms?: number;
 	/** 没有时长时的名字（供应商自己的叫法） */
 	label: string;
+	/** 供应商自己起的名字比时长更说明问题（不认识的厂家的「Tokens」「Credits」） */
+	named?: boolean;
 	/** 只算某个模型的额度（「Opus」）；空为所有模型 */
 	scope: string;
+	/** 只算某些模型的窗口管哪些模型 id */
+	models?: string[];
 	/** 0–1；没有读数时省略 */
 	used?: number;
 	resetsAt?: number;
@@ -44,6 +48,10 @@ export interface QuotaAccount {
 	sole: boolean;
 	windows: QuotaWindow[];
 	settings: string;
+	/** 没读到新数，windows 是上次的：照样显示，但不再推算 */
+	stale?: boolean;
+	/** 从反代读到的：models.yml 里的供应商，和这份额度给它的哪些模型用 */
+	relay?: { provider: string; models: string[] };
 }
 
 const NAMES: Record<string, [name: string, logo: string]> = {
@@ -51,10 +59,6 @@ const NAMES: Record<string, [name: string, logo: string]> = {
 	"openai-codex": ["Codex", "openai"],
 	stencil: ["Stencil", "stencil"],
 };
-
-/** 「Claude 7 Day (Opus)」→「Opus」 */
-const scopeOf = (label: string): string =>
-	/\(([^()]+)\)\s*$/.exec(label)?.[1] ?? "";
 
 /** 「5h」「7d」→ 毫秒；认不出时 undefined */
 export function spanOf(window: string | undefined): number | undefined {
@@ -64,20 +68,11 @@ export function spanOf(window: string | undefined): number | undefined {
 		: undefined;
 }
 
-/** 「Opus」「Claude and GPT」「Gemini models」这样的范围管不管某个模型；空的范围管所有模型 */
-export function covers(scope: string, model: string): boolean {
-	const id = model.toLowerCase();
-	return scope
-		.toLowerCase()
-		.replace(/\bmodels?\b/g, "")
-		.split(/\band\b|[,+/]/)
-		.some((part) =>
-			part
-				.split(/[\s-]+/)
-				.filter(Boolean)
-				.every((word) => id.includes(word)),
-		);
-}
+/** 窗口管不管某个模型。只算某些模型的，管哪些由控制面判断（internal/quota），这里只查。 */
+export const covers = (
+	w: Pick<QuotaWindow, "scope" | "models">,
+	model: string,
+): boolean => w.scope === "" || Boolean(w.models?.includes(model));
 
 export function quotaAccounts(
 	logins: Schemas["ProviderLoginList"] | undefined,
@@ -99,13 +94,15 @@ export function quotaAccounts(
 				plan: a.quota?.plan,
 				at: a.quota?.fetchedAt,
 				disabled: Boolean(a.disabled),
+				stale: Boolean(a.quota?.stale),
 				sole: live.length === 1 && !a.disabled && !p.shadowed,
 				settings: "/settings/provider-logins",
 				windows: (a.quota?.limits ?? []).map((l, i) => ({
 					key: `${i}`,
 					ms: l.windowMs ?? spanOf(l.window),
 					label: l.window ?? l.label,
-					scope: scopeOf(l.label),
+					scope: l.scope ?? "",
+					models: l.models,
 					used:
 						l.usedFraction ??
 						(l.used !== undefined && l.limit ? l.used / l.limit : undefined),
@@ -131,6 +128,7 @@ export function quotaAccounts(
 			at: agy.quota?.error ? undefined : agy.quota?.fetchedAt,
 			disabled: agy.account.state !== "ok",
 			error: agy.quota?.error,
+			stale: Boolean(agy.quota?.error),
 			sole: true,
 			settings: "/settings/antigravity",
 			windows: (agy.quota?.groups ?? []).flatMap((g) =>
@@ -141,6 +139,7 @@ export function quotaAccounts(
 						ms: spanOf(b.window) ?? spanOf(b.name),
 						label: b.name,
 						scope: agy.quota && agy.quota.groups.length > 1 ? g.name : "",
+						models: g.models,
 						used: 1 - b.remainingFraction,
 						resetsAt: b.resetTime,
 					})),
@@ -205,12 +204,41 @@ export function outlookOf(
 	return full <= now ? { kind: "unsure" } : { kind: "early", at: full };
 }
 
-/** 会提前用完的排最前，再按用得多少。 */
+/** 已用到这么多就算快用完 */
+const LOW = 0.8;
+
+export type Level = "ok" | "low" | "out";
+
+/**
+ * 变黄、变红全站只看这一处：用完了是 `out`；用到 80%，或照现在的速度重置前会用完，是 `low`。
+ * 输入框底部、点开的面板、额度页、统计页入口卡与设置都用它。
+ */
+export function levelOf(w: { used?: number; outlook: Outlook }): Level {
+	const { kind } = w.outlook;
+	if (kind === "out") return "out";
+	if (kind === "reset") return "ok";
+	return kind === "early" || (w.used ?? 0) >= LOW ? "low" : "ok";
+}
+
+export const LEVEL_BAR: Record<Level, string> = {
+	ok: "var(--viz-1)",
+	low: "var(--caution)",
+	out: "var(--bad)",
+};
+
+/** 写字用的颜色；平时是淡色 */
+export const LEVEL_TEXT: Record<Level, string> = {
+	ok: "text-faint",
+	low: "text-warn-ink",
+	out: "text-err",
+};
+
+/** 越大越急：用完的最前，再是重置前会用完的、谁先用完谁在前，其余按用得多少。 */
 export function urgency(o: Outlook, used: number | undefined): number {
-	return (
-		(o.kind === "out" ? 20 : o.kind === "early" ? 10 : 0) +
-		(o.kind === "reset" ? 0 : (used ?? 0))
-	);
+	if (o.kind === "out") return 30;
+	// 毫秒时刻约 1.8e12，换成 10 到 20 之间、越早越大的数
+	if (o.kind === "early") return 20 - o.at / 1e12;
+	return o.kind === "reset" ? 0 : (used ?? 0);
 }
 
 /** 「1 天 13 小时」「2 小时 6 分钟」：最多两级单位；`levels` 给 1 时只写大的那一级。 */
@@ -235,7 +263,32 @@ export function spanText(ms: number, lang: string, levels = 2): string {
 		.join(" ");
 }
 
-/** 窗口的名字：「7 天」「5 小时」；没有时长时用供应商的叫法。 */
+/** 一轮额度的名字，「5小时」「7天」；没有时长、或对方自己起了名字时用对方的叫法。 */
 export function windowName(w: QuotaWindow, lang: string): string {
-	return w.ms ? spanText(w.ms, lang) : w.label;
+	return w.ms && !(w.named && w.label) ? spanText(w.ms, lang) : w.label;
+}
+
+/** 只算某个模型的把模型名写在前面：「Opus 7天」。各处都用这个顺序。 */
+export function windowTitle(w: QuotaWindow, lang: string): string {
+	return [w.scope.replace(/\s*\bmodels?$/i, ""), windowName(w, lang)]
+		.filter(Boolean)
+		.join(" ");
+}
+
+/**
+ * 输入框底部与点开的面板里的名字。对方起的「Tokens」「Credits」说的是单位，看不出是哪一轮，知道时长就写时长；
+ * 两个窗口一样长时才用对方的名字。`full` 是读屏和面板用的，两样都写。
+ */
+export function barTitle(
+	w: QuotaWindow,
+	siblings: readonly QuotaWindow[],
+	lang: string,
+	full = false,
+): string {
+	const alone =
+		siblings.filter((x) => x.ms === w.ms && x.scope === w.scope).length < 2;
+	if (!w.named || !w.ms || !(alone || full)) return windowTitle(w, lang);
+	return [w.scope, spanText(w.ms, lang), full && w.label]
+		.filter(Boolean)
+		.join(" ");
 }

@@ -229,9 +229,7 @@ func (r *Runtime) probeOpen(ctx context.Context, threadID, cwd, dir string) (str
 	cmd.Dir = cwd
 	cmd.Env = envList(env)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = inR, outW, errW
-	procgroup.Set(cmd)
-	cmd.Cancel = func() error { return procgroup.Kill(cmd.Process.Pid) }
-	err = cmd.Start()
+	group, err := procgroup.Start(cmd)
 	inR.Close()
 	outW.Close()
 	errW.Close()
@@ -279,8 +277,8 @@ func (r *Runtime) probeOpen(ctx context.Context, threadID, cwd, dir string) (str
 	defer func() {
 		close(stop)
 		_ = inW.Close()
-		_ = procgroup.Kill(cmd.Process.Pid)
-		_ = cmd.Wait()
+		_ = group.Kill()
+		_ = group.Wait(cmd)
 		// 组里的后代已一并被杀，管道写端随之关闭；读端在读完后关掉。
 		waitOrClose(stdoutDone, outR)
 		waitOrClose(stderrDone, errR)

@@ -143,6 +143,21 @@ describe("NotificationBell", () => {
 		expect(posts).toEqual([]);
 	});
 
+	it("出错的通知正文放得下原因，不截成一行；其余仍是一行", () => {
+		const long =
+			'acme/widgets#7 有 1 条没送进来：@alice: "stop"。没查到写的人有没有写权限。';
+		notificationsStore.setState({
+			items: [note({ id: "e", kind: "error", body: long }), note({ id: "d" })],
+			unread: 2,
+			toasts: [],
+		});
+		mount();
+		fireEvent.click(screen.getByRole("button", { name: /^通知/ }));
+		const dialog = screen.getByRole("dialog", { name: "通知" });
+		expect(within(dialog).getByText(long)).toHaveClass("line-clamp-3");
+		expect(within(dialog).getByText("测试全部通过")).toHaveClass("truncate");
+	});
+
 	it("没有通知时显示空态", () => {
 		notificationsStore.setState({ items: [], unread: 0 });
 		mount();
@@ -177,6 +192,23 @@ describe("NotificationBell", () => {
 		const s = notificationsStore.getState();
 		expect(s.unread).toBe(1);
 		expect(s.items.find((n) => n.id === "a")?.readAt).toBeUndefined();
+	});
+
+	it.each([
+		["/settings/git#github-agent", "连接 Agent 账号"],
+		["/settings/git?reauth=agent#github-agent", "重新授权 Agent 账号"],
+	])("Agent 账号不可用的通知带按钮，点了到账号那一行：%s", (url, name) => {
+		notificationsStore.setState({
+			items: [
+				note({ id: "ntf_agent", kind: "error", threadId: undefined, url }),
+			],
+			unread: 1,
+			toasts: [],
+		});
+		mount();
+		fireEvent.click(screen.getByRole("button", { name: /^通知/ }));
+		fireEvent.click(screen.getByRole("button", { name }));
+		expect(screen.getByTestId("where")).toHaveTextContent("/settings/git");
 	});
 
 	it("kindIcon：budget 用 chart；不认识的 kind 回落到 error 的图标", () => {

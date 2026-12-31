@@ -14,6 +14,7 @@ import { RailHead } from "./RailHead";
 import { RailHost } from "./RailLayer";
 import { type RailTab, RailTabs } from "./RailTabs";
 import { RailCollapse } from "./RailToggle";
+import { useSwap } from "./rail-motion";
 
 export interface RailProps<T extends string> {
 	label: string;
@@ -78,6 +79,7 @@ export function Rail<T extends string>({
 		tabs.findIndex((x) => x.id === tab),
 	);
 	const prev = useRef(at);
+	const swap = useSwap(tab);
 	useEffect(() => {
 		prev.current = at;
 	}, [at]);
@@ -127,6 +129,7 @@ export function Rail<T extends string>({
 					<div
 						key={tab}
 						className="rail-pane"
+						data-swap={swap ? "" : undefined}
 						style={{
 							["--from" as string]: `${at >= prev.current ? 14 : -14}px`,
 						}}

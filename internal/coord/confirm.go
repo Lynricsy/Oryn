@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
@@ -64,6 +65,8 @@ type confirmReq struct {
 	SummaryMax int
 	// AuditThread / AuditSchedule 是审计记录的目标线程与定时（可空）。
 	AuditThread, AuditSchedule string
+	// AuditSummary 是批准执行后写进操作记录的摘要；空 = Summary。
+	AuditSummary string
 	// Args 是执行函数需要的参数（编成 JSON 存库）。
 	Args any
 	// Extra 是并进卡片帧 `oryn` 对象的额外字段（专用卡片的客户端渲染用，如 MCP 授权卡的 mcpKey、serverUrl）。
@@ -80,6 +83,7 @@ type confirmParams struct {
 	TargetLabel   string            `json:"targetLabel"`
 	AuditThread   string            `json:"auditThread,omitempty"`
 	AuditSchedule string            `json:"auditSchedule,omitempty"`
+	AuditSummary  string            `json:"auditSummary,omitempty"`
 	Args          json.RawMessage   `json:"args,omitempty"`
 	Extra         map[string]string `json:"extra,omitempty"`
 	Card          *confirmCard      `json:"card,omitempty"`
@@ -130,7 +134,7 @@ func (s *Service) requestConfirm(ctx context.Context, c toolCtx, r confirmReq) (
 			r.Card.Deadline = r.Deadline
 		}
 	}
-	params, err := json.Marshal(confirmParams{Title: r.Title, TargetLabel: r.TargetLabel, AuditThread: r.AuditThread, AuditSchedule: r.AuditSchedule,
+	params, err := json.Marshal(confirmParams{Title: r.Title, TargetLabel: r.TargetLabel, AuditThread: r.AuditThread, AuditSchedule: r.AuditSchedule, AuditSummary: r.AuditSummary,
 		Args: args, Extra: r.Extra, Card: r.Card, Deadline: r.Deadline})
 	if err != nil {
 		return nil, err
@@ -182,6 +186,7 @@ func (s *Service) showConfirm(ctx context.Context, row db.AssistantConfirmation)
 	oryn["action"], oryn["targetLabel"] = row.Action, p.TargetLabel
 	if p.Card != nil {
 		p.Card.ParamsTruncated = p.Card.cut()
+		p.Card.FullTextUnavailable = p.Card.ParamsTruncated || (p.Card.Diff != nil && p.Card.Diff.Omitted)
 		oryn["card"] = p.Card
 	}
 	frame, err := json.Marshal(map[string]any{
@@ -191,7 +196,17 @@ func (s *Service) showConfirm(ctx context.Context, row db.AssistantConfirmation)
 	if err != nil {
 		return err
 	}
-	return s.th.RequestUI(ctx, row.ThreadID, frame)
+	if err := s.th.RequestUI(ctx, row.ThreadID, frame); err != nil {
+		return err
+	}
+	if p.Card != nil && p.Card.Op == opClearTodos {
+		// 快照与挂卡之间也可能有人已清空；重启重挂时同样核对。
+		s.expireEmptyClear(ctx, row, p)
+		if current, err := s.st.Q.GetAssistantConfirmation(ctx, row.ID); err == nil && current.State == confirmExpired {
+			s.th.WithdrawUIWithReason(ctx, row.ThreadID, row.ID, apigen.ResolutionNothingLeft)
+		}
+	}
+	return nil
 }
 
 // UIAnswered 实现 threads.Coordinator：主人对控制面发起的待答请求作答。视图的阻塞作答（vwa_）交给在等的调用；其余是
@@ -227,6 +242,9 @@ func (s *Service) UIAnswered(ctx context.Context, threadID, requestID string, re
 	var p confirmParams
 	_ = json.Unmarshal([]byte(row.Params), &p)
 	now := s.nowMs()
+	if state == confirmApproved && s.expireEmptyClear(ctx, row, p) {
+		return
+	}
 	if state == confirmApproved && p.Deadline != 0 && now >= p.Deadline {
 		// 过了批准截止（每分钟的检查还没轮到它）：按过期处理，不执行
 		s.expireConfirmation(ctx, row)
@@ -253,7 +271,7 @@ func (s *Service) UIAnswered(ctx context.Context, threadID, requestID string, re
 			slog.Warn("coord: 记录确认卡结果失败", "confirmation", row.ID, "err", e)
 		}
 	}
-	s.audit(ctx, threads.KindAssistant, row.ThreadID, true, row.Action, p.AuditThread, p.AuditSchedule, row.Summary, err)
+	s.audit(ctx, threads.KindAssistant, row.ThreadID, true, row.Action, p.AuditThread, p.AuditSchedule, cmp.Or(p.AuditSummary, row.Summary), err)
 	if err != nil {
 		if detail == "" {
 			detail = errMessage(err)
@@ -408,12 +426,20 @@ func (s *Service) expireConfirmations(ctx context.Context) {
 
 // expireConfirmation 把一张待答的确认卡置 expired（CAS），撤回卡片并告知发起的对话。
 func (s *Service) expireConfirmation(ctx context.Context, row db.AssistantConfirmation) {
+	s.expireWithReason(ctx, row, apigen.ResolutionExpired)
+}
+
+func (s *Service) expireWithReason(ctx context.Context, row db.AssistantConfirmation, reason apigen.WsServerNotificationsResolvedReason) {
 	now := s.nowMs()
 	n, err := s.st.Q.DecideAssistantConfirmation(ctx, db.DecideAssistantConfirmationParams{State: confirmExpired, DecidedAt: &now, ID: row.ID})
 	if err != nil || n == 0 {
 		return
 	}
-	s.th.WithdrawUI(ctx, row.ThreadID, row.ID)
+	s.th.WithdrawUIWithReason(ctx, row.ThreadID, row.ID, reason)
+	if reason == apigen.ResolutionNothingLeft {
+		s.deliverConfirm(ctx, row, "expired: no completed to-dos left to clear. Do not request this again.", "")
+		return
+	}
 	if row.Action == actionGateReview {
 		s.gateExpired(ctx, row)
 		return

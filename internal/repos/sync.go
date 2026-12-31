@@ -110,6 +110,9 @@ func (s *Service) stopFlight(projectID string) {
 // ensure 核对仓库地址（指向别的仓库时删除镜像），auto 时按需在后台克隆或拉取；返回核对后的镜像行。
 // 托管项目（阶段 ③）不克隆、不拉取、不比较地址，原样返回 project_repos 行。
 func (s *Service) ensure(ctx context.Context, prj db.Project, auto bool) (*db.ProjectRepo, error) {
+	if code, msg := orbs.RepoPause(prj.GithubRepoID, prj.GithubBindStatus); code != "" {
+		return nil, &Error{Status: 409, Code: code, Message: msg}
+	}
 	row, err := s.repoRow(ctx, prj.ID)
 	if err != nil || prj.Hosted {
 		return row, err
@@ -135,6 +138,11 @@ func (s *Service) ensure(ctx context.Context, prj db.Project, auto bool) (*db.Pr
 	return row, nil
 }
 
+// mirrorIDMismatch：一旦项目有了仓库编号，只认相同编号的镜像。连接账号前克隆的镜像没有编号，地址相同也不能证明是同一个仓库。
+func mirrorIDMismatch(prj db.Project, row *db.ProjectRepo) bool {
+	return prj.GithubRepoID != nil && row != nil && (row.GithubRepoID == nil || *row.GithubRepoID != *prj.GithubRepoID)
+}
+
 // reconcile 在项目不再有仓库地址、或地址指向别的仓库时删除镜像；GitHub 改名（绑定的仓库 id 不变）只更新 remote_url。
 func (s *Service) reconcile(ctx context.Context, prj db.Project, row *db.ProjectRepo) (*db.ProjectRepo, error) {
 	if !hasRepo(prj) {
@@ -142,6 +150,9 @@ func (s *Service) reconcile(ctx context.Context, prj db.Project, row *db.Project
 			return nil, s.dropMirror(ctx, prj.ID)
 		}
 		return nil, nil
+	}
+	if mirrorIDMismatch(prj, row) {
+		return nil, s.dropMirror(ctx, prj.ID)
 	}
 	if row == nil || row.RemoteUrl == nil || repoKey(*row.RemoteUrl) == repoKey(*prj.RepoUrl) {
 		return row, nil
@@ -165,14 +176,19 @@ func repoKey(raw string) string {
 	return strings.ToLower(raw)
 }
 
-// dropMirror 删除镜像（保留项目）：取消飞行、删行、删目录，然后广播。
+// dropMirror 在同步任务外删除镜像，先停掉进行中的拉取。
 func (s *Service) dropMirror(ctx context.Context, projectID string) error {
 	s.stopFlight(projectID)
-	if err := s.st.Q.DeleteProjectRepo(ctx, projectID); err != nil {
+	return s.discardMirror(ctx, projectID)
+}
+
+// 先移走目录再删记录，移走失败时不能把旧目录当成新仓库继续拉取。
+func (s *Service) discardMirror(ctx context.Context, projectID string) error {
+	if err := removeRepoDir(s.dir(projectID), false); err != nil {
 		return err
 	}
-	if err := removeRepoDir(s.dir(projectID), false); err != nil {
-		slog.Warn("删除项目仓库镜像", "project", projectID, "err", err)
+	if err := s.st.Q.DeleteProjectRepo(ctx, projectID); err != nil {
+		return err
 	}
 	s.dropLFSCache(projectID)
 	s.dropDelivery(s.dir(projectID))
@@ -189,7 +205,7 @@ func (s *Service) syncOnce(ctx context.Context, projectID string) {
 		}
 		return
 	}
-	if !hasRepo(prj) || prj.Hosted {
+	if code, _ := orbs.RepoPause(prj.GithubRepoID, prj.GithubBindStatus); code != "" || !hasRepo(prj) || prj.Hosted {
 		return
 	}
 	select {
@@ -204,6 +220,14 @@ func (s *Service) syncOnce(ctx context.Context, projectID string) {
 			slog.Warn("读取项目仓库记录", "project", projectID, "err", err)
 		}
 		return
+	}
+	// 推送触发的 Kick 不经过 ensure，不能直接在旧目录里 fetch 并把它标成新编号。
+	if mirrorIDMismatch(prj, row) {
+		if err := s.discardMirror(ctx, projectID); err != nil {
+			slog.Warn("换绑后清理旧镜像失败", "project", projectID, "err", err)
+			return
+		}
+		row = nil
 	}
 	rm, err := s.remote(ctx, prj)
 	if err != nil {

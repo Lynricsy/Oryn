@@ -15,14 +15,14 @@ import (
 	"github.com/Lynricsy/Oryn/internal/secrets"
 	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/store/storetest"
 )
 
 // projectSecretsEnv 是真实 store + vault，带两个项目 A、B。
 func projectSecretsEnv(t *testing.T) (st *store.Store, v *secrets.Vault, a, b string) {
 	t.Helper()
 	ctx := context.Background()
-	st, err := store.Open(ctx, t.TempDir())
-	require.NoError(t, err)
+	st = storetest.Open(t, ctx, t.TempDir())
 	t.Cleanup(func() { _ = st.Close() })
 	box, err := secrets.New(make([]byte, 32))
 	require.NoError(t, err)

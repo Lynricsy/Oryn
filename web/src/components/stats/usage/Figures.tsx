@@ -105,7 +105,7 @@ export function Figures({
 			? t("stats.fig.unpricedTimes", { n: statCount(models.unpricedRequests) })
 			: "";
 	const free = (models?.groups ?? []).filter(
-		(g) => g.key !== OTHER_KEY && unpricedKey([g]),
+		(g) => g.key !== OTHER_KEY && (g.unknownCostErrors || unpricedKey([g])),
 	);
 	const prompt = cur.cacheReadTokens + cur.cacheWriteTokens + cur.inputTokens;
 	const saved = cacheSavings(
@@ -147,16 +147,26 @@ export function Figures({
 				corner={noPrice ? undefined : corner("cost")}
 				value={noPrice ? t(`stats.fig.none.${noPrice}`) : statCost(cur.costUsd)}
 				muted={noPrice !== undefined}
-				foot={[
-					cur.requests > 0 &&
-						!noPrice &&
-						t("stats.fig.perRequest", {
-							v: statCost(cur.costUsd / cur.requests),
-						}),
-					!compact && !noPrice && (unpriced || per(cur.costUsd, statCost)),
-				]
-					.filter(Boolean)
-					.join(" · ")}
+				foot={
+					!noPrice && (
+						<>
+							{cur.requests > 0 && (
+								// 放不下时先收它，没有标价的那句要看得全
+								<span
+									className={
+										unpriced && !compact ? "@4xl:@max-[66rem]:hidden" : ""
+									}
+								>
+									{t("stats.fig.perRequest", {
+										v: statCost(cur.costUsd / cur.requests),
+									})}
+									{!compact && " · "}
+								</span>
+							)}
+							{!compact && (unpriced || per(cur.costUsd, statCost))}
+						</>
+					)
+				}
 				pressed={metric === "cost"}
 				onClick={noPrice ? undefined : () => onMetric("cost")}
 			>

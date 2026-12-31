@@ -76,7 +76,7 @@ export function ComputerRecordResult({
 		<RecordingCard
 			rec={card.rec}
 			args={args}
-			sources={url ? [{ url, preload: "metadata" }] : []}
+			sources={url ? [{ url, kind: "library" }] : []}
 			missing={t("toolRender.computerRecord.onComputer")}
 			failed={t("toolRender.computerRecord.loadFailed")}
 		/>

@@ -13,7 +13,7 @@ import { useSharedClock } from "../../lib/clock";
 import { SparkBars } from "../charts/Spark";
 import { Icon, type IconName } from "../ui/icons";
 import { formatHours, statCost } from "./format";
-import { spanText } from "./quota/quota";
+import { levelOf, spanText } from "./quota/quota";
 import { Rings } from "./quota/Rings";
 import { type QuotaView, useQuota } from "./quota/useQuota";
 import { useStatsSize } from "./size";
@@ -56,7 +56,7 @@ function useTiles(): Record<StatsTab, Tile | undefined> {
 	const { accounts, now } = useQuota();
 	const short = (accounts ?? [])
 		.flatMap((a) => a.windows)
-		.filter((w) => w.outlook.kind === "early" || w.outlook.kind === "out");
+		.filter((w) => levelOf(w) !== "ok");
 	const nextReset = Math.min(...(accounts ?? []).map((a) => a.nextReset));
 	// 协调用的 orb 不算运行时长，也不算台数
 	const running = useLiveOrbs().filter(
@@ -121,7 +121,8 @@ export function StatsNav({
 	return (
 		<nav
 			aria-label={t("stats.title")}
-			className="grid grid-cols-2 gap-2.5 @4xl:grid-cols-[1.55fr_1.45fr_0.85fr_0.85fr]"
+			// 字先占够，图用剩下的；四张排一行要这么宽才放得下额度的三个圆环
+			className="grid grid-cols-2 gap-2.5 @5xl:grid-cols-[1.55fr_1.45fr_0.85fr_0.85fr]"
 		>
 			{STATS_TABS.map((k) => {
 				const on = k === tab;
@@ -134,7 +135,9 @@ export function StatsNav({
 						data-tile={k}
 						className={`relative flex h-[112px] min-w-0 gap-3 overflow-hidden rounded-2xl px-4 py-3.5 transition-[background-color,box-shadow] duration-150 ${on ? "bg-[var(--stats-picked)]" : "shadow-[inset_0_0_0_1px_var(--line)] hover:bg-raised"}`}
 					>
-						<span className="min-w-0 flex-1">
+						<span
+							className={`min-w-0 grow ${wide && !compact ? "shrink-0" : ""}`}
+						>
 							<span
 								className={`flex h-[18px] items-center gap-1.5 text-sm ${on ? "font-medium text-fg" : "text-muted"}`}
 							>
@@ -169,7 +172,7 @@ export function StatsNav({
 								highlight={tile.bars.length - 1}
 								className={
 									wide
-										? "w-36 self-end @xl:w-48"
+										? "w-48 min-w-0 self-end"
 										: "absolute top-3.5 right-4 w-10"
 								}
 							/>

@@ -58,6 +58,7 @@ vi.mock("../../realtime/socket", () => ({
 		onProjectRepoChanged: vi.fn(() => () => undefined),
 		onProjectTodosChanged: vi.fn(() => () => undefined),
 		onOwnerQuestionsChanged: vi.fn(() => () => undefined),
+		onCharactersChanged: vi.fn(() => () => undefined),
 		onReconnected: vi.fn(() => () => undefined),
 		onProjectLinksChanged: vi.fn(() => () => undefined),
 		onBoxesChanged: vi.fn(() => () => undefined),
@@ -122,6 +123,11 @@ beforeEach(() => {
 				input instanceof Request ? input.url : String(input),
 				"http://x",
 			);
+			// 选择器会读各账号的额度
+			if (/\/(relay-quotas|provider-logins)$/.test(url.pathname))
+				return Response.json({ providers: [] });
+			if (url.pathname.endsWith("/antigravity"))
+				return new Response(null, { status: 404 });
 			if (url.pathname === "/api/v1/projects")
 				return Response.json({ projects: [] });
 			if (url.pathname === "/api/v1/threads")

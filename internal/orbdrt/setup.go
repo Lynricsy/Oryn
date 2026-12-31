@@ -881,7 +881,7 @@ func (r *Runtime) hasManagedStencil(data []byte) bool {
 		(p.BaseURL == "http://"+r.EgressAddr()+"/llm/stencil" || p.BaseURL == "http://"+agentcfg.EgressAddr+"/llm/stencil")
 }
 
-// applyManagedStencil 让不读 models.yml 的搜索和 Spotlight 同样走本机代理。专用 URL 在 Core 里优先于云地址。
+// applyManagedStencil 让不读 models.yml 的搜索、Spotlight 和媒体任务同样走本机代理。专用 URL 在 Core 里优先于云地址。
 func (r *Runtime) applyManagedStencil(env map[string]string) {
 	r.ompMu.Lock()
 	managed := r.managedStencil
@@ -1077,10 +1077,8 @@ func (l *setupLogger) run(ctx context.Context, phase apigen.LinkCtlSetupLogParam
 	cmd.Stdin = nil
 	cmd.Stdout = logWriter{l, phase, apigen.LinkCtlSetupLogParamsStreamStdout}
 	cmd.Stderr = logWriter{l, phase, apigen.LinkCtlSetupLogParamsStreamStderr}
-	procgroup.Set(cmd)
-	cmd.Cancel = func() error { return procgroup.Kill(cmd.Process.Pid) }
 	cmd.WaitDelay = 5 * time.Second
-	err := cmd.Run()
+	err := procgroup.RunKeepDescendants(cmd)
 	if err != nil && ctx.Err() != nil {
 		return fmt.Errorf("%w (%v)", ctx.Err(), err)
 	}

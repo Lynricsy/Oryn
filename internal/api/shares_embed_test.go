@@ -37,6 +37,7 @@ func TestPublicShareEmbedBlob(t *testing.T) {
 	for _, sha := range []string{video, stray} {
 		p := filepath.Join(dir, "blob-"+sha[:1])
 		require.NoError(t, os.WriteFile(p, []byte("video-bytes"), 0o600))
+		require.NoError(t, os.WriteFile(p+".poster.jpg", []byte("cached-jpeg-"+sha), 0o600))
 		th.blobs[sha], th.paths[sha] = db.Blob{Sha256: sha, Mime: "application/octet-stream", CreatedAt: 1}, p
 	}
 	payload := `{"type":"message","id":"a1","message":{"role":"assistant","content":[{"type":"text","text":"![demo](/tmp/demo.mp4)"}]}}`
@@ -71,4 +72,23 @@ func TestPublicShareEmbedBlob(t *testing.T) {
 	require.NoError(t, err)
 	_ = resp.Body.Close()
 	assert.Equal(t, http.StatusNotFound, resp.StatusCode, "没有登记也没有引用")
+
+	// 即使磁盘上已有封面，也要先检查该分享能否读原视频。
+	_, err = st.Q.InsertEntryEmbed(ctx, db.InsertEntryEmbedParams{ThreadID: tid, EntryID: "hidden", Target: "other.mp4", Sha256: stray, Size: 11, Mime: "video/mp4", CreatedAt: 1})
+	require.NoError(t, err)
+	for _, sha := range []string{video, stray} {
+		resp, err = http.Get(srv.URL + "/api/v1/public/shares/" + sh.Slug + "/blobs/" + sha + "/poster")
+		require.NoError(t, err)
+		body, err = io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		require.NoError(t, err)
+		assert.Equal(t, "no-store", resp.Header.Get("Cache-Control"))
+		if sha == video {
+			require.Equal(t, http.StatusOK, resp.StatusCode)
+			assert.Equal(t, "image/jpeg", resp.Header.Get("Content-Type"))
+			assert.Equal(t, "cached-jpeg-"+sha, string(body))
+		} else {
+			assert.Equal(t, http.StatusNotFound, resp.StatusCode)
+		}
+	}
 }

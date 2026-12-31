@@ -12,6 +12,7 @@ import (
 	"io"
 	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -39,6 +40,8 @@ type options struct {
 	// ready 之前先发一条 extension_ui_request(select)，等到应答才发 ready（与 omp 一样，启动期间只即时处理
 	// 侧通道应答与 set_ask_dialog，其余命令排到启动完成之后）。
 	startupDialog string
+	// 模拟会话初始化时找不到指定模型，发生在首条提示词送达之前。
+	missingModel string
 	// systemPrompt 是 --system-prompt（协调档）；首行 `#dump <路径>` 时把参数与环境写到该路径（须在 HOME 内）。
 	systemPrompt string
 	// args 是原始命令行参数（转储与 `probe args` 用）。
@@ -69,6 +72,7 @@ func parseOptions(args []string, getenv func(string) string, stderr io.Writer) (
 	fs.StringVar(&o.sessionDir, "session-dir", "", "会话目录")
 	fs.StringVar(&o.script, "script", getenv("FAKEOMP_SCRIPT"), "替换默认 prompt 帧序列的脚本文件")
 	o.startupDialog = getenv("FAKEOMP_STARTUP_DIALOG")
+	o.missingModel = getenv("FAKEOMP_MISSING_MODEL")
 	o.legacyCore = getenv("FAKEOMP_LEGACY_CORE") == "1"
 	o.modelUsage = getenv("FAKEOMP_MODEL_USAGE") == "1"
 	o.userFrames = getenv("FAKEOMP_USER_FRAMES") == "1"
@@ -128,6 +132,19 @@ func (m *multiFlag) String() string     { return strings.Join(*m, ",") }
 func (m *multiFlag) Set(v string) error { *m = append(*m, v); return nil }
 
 func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer, getenv func(string) string) int {
+	// 协调宿主用离线 grep 预热。用普通文本模拟解压结果，供宿主校验和迁移测试使用。
+	if len(args) == 3 && args[0] == "grep" && getenv("PI_NATIVES_DIR") != "" {
+		dir := filepath.Join(getenv("PI_NATIVES_DIR"), "fake", "embedded")
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		if err := os.WriteFile(filepath.Join(dir, "marker.node"), []byte(fakeVersion), 0o600); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		return 0
+	}
 	if len(args) == 2 && args[0] == "auth-gateway" && args[1] == "stdio" {
 		return authGateway(ctx, stdin, stdout, stderr, getenv)
 	}
@@ -572,6 +589,10 @@ func (s *server) handle(line []byte) {
 		}
 		if err := json.Unmarshal(line, &c); err != nil || c.SessionDir == "" {
 			s.fail(id, env.Type, "open_session requires sessionDir")
+			return
+		}
+		if c.ModelID != "" && c.ModelID == s.opts.missingModel {
+			s.fail(id, env.Type, "Model not found: "+c.Provider+"/"+c.ModelID)
 			return
 		}
 		s.mu.Lock()

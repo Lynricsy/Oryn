@@ -49,10 +49,44 @@ const (
 	reasonDemonstration = "demonstration"         // 从演示录像学来的技能
 )
 
+type cardTarget struct {
+	Kind string `json:"kind"`
+	Name string `json:"name,omitempty"`
+	ID   string `json:"id,omitempty"`
+}
+
+type cardEffect struct {
+	Count   int      `json:"count"`
+	Unit    string   `json:"unit"`
+	Samples []string `json:"samples,omitempty"`
+}
+
+func (e *cardEffect) add(name string) {
+	e.Count++
+	if len(e.Samples) < 4 {
+		if sample := truncRunes(oneLineText(name), 80); sample != "" {
+			e.Samples = append(e.Samples, sample)
+		}
+	}
+}
+
+// cardAmount 仅供展示，来自 Bot，不是支付机构核实的金额。
+type cardAmount struct {
+	Value    string `json:"value"`
+	Currency string `json:"currency"`
+}
+
 // confirmCard 是确认卡的结构化卡面。
 type confirmCard struct {
 	// Kind 是动作种类（card* 常量）。
-	Kind string `json:"kind"`
+	Kind    string      `json:"kind"`
+	Op      string      `json:"op,omitempty"`
+	Target  *cardTarget `json:"target,omitempty"`
+	Effect  *cardEffect `json:"effect,omitempty"`
+	Recover string      `json:"recover,omitempty"`
+	Amount  *cardAmount `json:"amount,omitempty"`
+	// FullTextUnavailable 与仅通知摘要被截短不同：即使打开对话也没有全文。
+	FullTextUnavailable bool `json:"fullTextUnavailable,omitempty"`
 	// Object 是对象的显示名：定时名、`#8 标题`、付款意图、接口操作、配置文件路径……
 	Object string `json:"object,omitempty"`
 	// At 是动作涉及的时刻（UTC 毫秒），如一次性定时的触发时间；0 = 无。

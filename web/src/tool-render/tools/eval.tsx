@@ -11,7 +11,12 @@
 import type { TFunction } from "i18next";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import { ChatImage } from "../../components/ui/ChatImage";
 import { formatDuration } from "../../lib/format";
+import { extOf, previewKind } from "../../lib/preview-kind";
+import { useImageSources } from "../../lib/svg-image";
+import { AudioPlayer } from "../audio-player";
+import { MediaVideo } from "../media";
 import {
 	Badge,
 	type CellTone,
@@ -20,17 +25,21 @@ import {
 	MarkdownBlock,
 	Note,
 	Output,
+	PathText,
+	PictureStrip,
 	ProgressCells,
-	ResultImages,
 	ResultText,
 } from "../parts";
-import type { ToolRenderer, ToolRenderProps } from "../types";
+import type { ToolRenderer, ToolRenderHost, ToolRenderProps } from "../types";
 import {
 	argsDigest,
 	detailsRecord,
+	isLocalMediaPath,
 	isRecord,
+	isResultImage,
 	normalizeWs,
 	num,
+	resultImagesOf,
 	resultTextOf,
 	shortenPath,
 	str,
@@ -651,9 +660,11 @@ function CellEvents({
 					key={`e${i}`}
 					className={`tv-nb-event${e.op === "phase" ? " tv-nb-event--phase" : ""}${e.error ? " tv-nb-event--err" : ""}${running && i === shown.length - 1 ? " tv-nb-event--live" : ""}`}
 				>
-					{e.op !== "phase" && e.op !== "log" && (
-						<span className="tv-nb-event-op">{e.op}</span>
-					)}
+					{e.op !== "phase" &&
+						e.op !== "log" &&
+						!(e.op === "media" && e.text.startsWith("media.")) && (
+							<span className="tv-nb-event-op">{e.op}</span>
+						)}
 					<span className="tv-nb-event-text">{e.text}</span>
 				</li>
 			))}
@@ -954,12 +965,73 @@ function OutCell({
 	);
 }
 
+function EvalImage({
+	path,
+	src,
+	open,
+}: {
+	path: string;
+	src: string;
+	open?: () => void;
+}): ReactNode {
+	const [picture] = useImageSources([
+		extOf(path) === "svg" ? { svgUrl: src } : { src },
+	]);
+	return (
+		<ChatImage className="tv-img" src={picture} alt={path} onOpen={open} />
+	);
+}
+
+/** mediaPaths 是已经保存的产物；分享页没有 orb 文件权限，仍能看到路径。 */
+function EvalFile({
+	path,
+	host,
+}: {
+	path: string;
+	host?: ToolRenderHost;
+}): ReactNode {
+	const { t } = useTranslation();
+	const kind = previewKind(path, undefined, false);
+	if (kind.kind === "media" && kind.media === "video")
+		return <MediaVideo video={{ sourcePath: path }} host={host} />;
+	const open = host?.openOrbFile;
+	const onOpen = open && (() => open(path));
+	const src = host?.orbFileUrl?.(path);
+	const image =
+		(kind.kind === "blob" && kind.viewer === "image") || extOf(path) === "jpe";
+	return (
+		<div className="tv-media">
+			{src && image && <EvalImage path={path} src={src} open={onOpen} />}
+			{src && kind.kind === "media" && (
+				<AudioPlayer
+					src={src}
+					failed={<Note tone="err">{t("toolRender.media.audioFailed")}</Note>}
+				/>
+			)}
+			<div className="tv-rec-caption wrap-anywhere">
+				{onOpen ? (
+					<button
+						type="button"
+						className="tv-agent-link min-h-6 text-left"
+						onClick={onOpen}
+					>
+						<PathText path={path} />
+					</button>
+				) : (
+					<PathText path={path} />
+				)}
+			</div>
+		</div>
+	);
+}
+
 function Result({
 	name,
 	args,
 	result,
 	partial,
 	running,
+	host,
 }: ToolRenderProps): ReactNode {
 	const { t } = useTranslation();
 	// 运行中没有最终结果时，用结构化部分结果（details.cells）逐格展示输出
@@ -969,14 +1041,29 @@ function Result({
 	const fromArgs = cellsFromArgs(args, name).length > 0;
 	const cells = renderCells(args, name, detailCells);
 	const finished = result !== undefined && !running;
+	// 运行中的图片只在 details.images；定稿后以 content 为准，后台任务的图跟随交付消息。
+	let images = resultImagesOf(current);
+	if (!images.length && !result && Array.isArray(details?.images))
+		images = details.images.filter(isResultImage);
+	const paths = Array.isArray(details?.mediaPaths)
+		? details.mediaPaths.filter(isLocalMediaPath)
+		: [];
+	const media = (images.length > 0 || paths.length > 0) && (
+		<>
+			{images.length > 0 && <PictureStrip images={images} />}
+			{paths.map((path) => (
+				<EvalFile key={path} path={path} host={host} />
+			))}
+		</>
+	);
 
 	if (detailCells.length === 0) {
 		// 旧结果（没有 details.cells）：结果原文；结束且确实为空时给明确的空状态
 		const text = resultTextOf(current).trim();
-		const empty = finished && (text === "" || text === "(no output)");
+		const empty = !media && finished && (text === "" || text === "(no output)");
 		return (
 			<>
-				<ResultImages result={current} />
+				{media}
 				{empty ? (
 					<span className="tv-nb-empty">{t("toolRender.eval.noOutput")}</span>
 				) : (
@@ -1017,7 +1104,7 @@ function Result({
 		<>
 			{notice && <Note tone="warn">{notice}</Note>}
 			<div className="tv-nb">{outputs}</div>
-			<ResultImages result={current} />
+			{media}
 			{trunc && (
 				<span className="tv-nb-empty">
 					{trunc.shown !== null && trunc.total !== null

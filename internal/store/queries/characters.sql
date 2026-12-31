@@ -2,7 +2,7 @@
 INSERT INTO characters (id, current, created_at, updated_at) VALUES (@id, 1, @now, @now);
 
 -- name: InsertCharacterVersion :exec
-INSERT INTO character_versions (character_id, version, pack, created_at) VALUES (@character_id, @version, @pack, @created_at);
+INSERT INTO character_versions (character_id, version, pack, source, created_at) VALUES (@character_id, @version, @pack, @source, @created_at);
 
 -- name: LastCharacterVersion :one
 SELECT CAST(COALESCE(MAX(version), 0) AS INTEGER) FROM character_versions WHERE character_id = @character_id;
@@ -59,3 +59,36 @@ WHERE id = @id AND avatar_character IS NULL AND avatar_image IS NULL AND avatar_
 -- name: ForgetWornCharacters :exec
 UPDATE characters SET worn_by = json_remove(worn_by, (SELECT fullkey FROM json_each(characters.worn_by) WHERE value = CAST(@bot_id AS TEXT)))
 WHERE deleted_at IS NOT NULL AND EXISTS (SELECT 1 FROM json_each(characters.worn_by) WHERE value = CAST(@bot_id AS TEXT));
+
+-- ---------- making characters ----------
+
+-- name: InsertCharacterJob :exec
+INSERT INTO character_jobs (id, bot_id, thread_id, state, body, character_id, created_at, updated_at)
+VALUES (@id, @bot_id, @thread_id, @state, @body, @character_id, @now, @now);
+
+-- name: GetCharacterJob :one
+SELECT * FROM character_jobs WHERE id = @id;
+
+-- name: SaveCharacterJob :exec
+UPDATE character_jobs SET state = @state, body = @body, character_id = @character_id, version = @version, updated_at = @now WHERE id = @id;
+
+-- Jobs to pick up again after a restart.
+-- name: ListOpenCharacterJobs :many
+SELECT * FROM character_jobs WHERE state IN ('drafting', 'making', 'checking') ORDER BY created_at, id;
+
+-- Jobs nobody touched for a while: their working pictures can go.
+-- name: ListIdleCharacterJobs :many
+SELECT id FROM character_jobs WHERE state IN ('done', 'failed', 'cancelled') OR updated_at < CAST(@before AS INTEGER);
+
+-- name: ListCharacterJobIDs :many
+SELECT id FROM character_jobs;
+
+-- name: AddCharacterJobCost :exec
+UPDATE character_jobs SET cost_usd = cost_usd + @cost_usd, images = images + @images, unpriced = unpriced + @unpriced, unknown = unknown + @unknown
+WHERE id = @id;
+
+-- What a character has cost so far, over every job that worked on it.
+-- name: CharacterCost :one
+SELECT CAST(COALESCE(SUM(cost_usd), 0) AS REAL) AS cost_usd, CAST(COALESCE(SUM(images), 0) AS INTEGER) AS images,
+    CAST(COALESCE(SUM(unpriced), 0) AS INTEGER) AS unpriced, CAST(COALESCE(SUM(unknown), 0) AS INTEGER) AS unknown
+FROM character_jobs WHERE character_id = CAST(@character_id AS TEXT);

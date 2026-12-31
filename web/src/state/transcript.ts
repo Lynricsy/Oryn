@@ -772,6 +772,7 @@ export function buildTranscriptHistory(
 	const toolResults = new Map<string, JsonRecord>();
 	const toolEmbeds = new Map<string, NonNullable<Entry["embeds"]>>();
 	const resultFiles = new Map<string, string>();
+	let byMention: Map<string, string> | undefined;
 	let spotlight: Map<string, SpotlightRecord> | undefined;
 	let mainFile: string | undefined;
 	const mainEntryIds = new Set<string>();
@@ -806,6 +807,10 @@ export function buildTranscriptHistory(
 			batch = [];
 		} else if (isRecord(message) && message.role === "user")
 			markAskEnded(toolResults, batch, message);
+		else if (isRecord(message) && message.role === "fileMention") {
+			byMention ??= new Map();
+			byMention.set(e.entryId, e.file);
+		}
 		mainEntryIds.add(e.entryId);
 		mainFile = e.file;
 	}
@@ -868,7 +873,7 @@ export function buildTranscriptHistory(
 		lastSeq,
 		trail,
 		mainEntryIds,
-		sessionFiles: { byTool: resultFiles, main: mainFile, spotlight },
+		sessionFiles: { byTool: resultFiles, byMention, main: mainFile, spotlight },
 		reactAt,
 	};
 }
@@ -994,6 +999,33 @@ function mergeAnswers(history: ViewAnswers, extra: AnswerSeen): ViewAnswers {
 		out.set(id, merged);
 	}
 	return out;
+}
+
+/** 上一条 assistant 回复；还没有时 undefined。 */
+export const lastReply = (entries: readonly Entry[]): Entry | undefined =>
+	entries.findLast(
+		(e) =>
+			e.type === "message" &&
+			isRecord(e.payload) &&
+			isRecord(e.payload.message) &&
+			e.payload.message.role === "assistant",
+	);
+
+/**
+ * 上一条 assistant 回复用的登录账号编号；它不是 `provider` 的、或没带编号时 undefined。
+ * 只说明上一条：账号用完或登录失效时网关会换别的。
+ */
+export function lastCredential(
+	entries: readonly Entry[],
+	provider: string,
+): number | undefined {
+	const last = lastReply(entries);
+	const m = last && isRecord(last.payload) ? last.payload.message : undefined;
+	return isRecord(m) &&
+		m.provider === provider &&
+		typeof m.credentialId === "number"
+		? m.credentialId
+		: undefined;
 }
 
 /** 本线程全部 assistant 消息的成本合计（美元）。 */

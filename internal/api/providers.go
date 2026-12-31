@@ -127,5 +127,8 @@ func (s *Server) DeleteProvider(w http.ResponseWriter, r *http.Request, id apige
 		writeErr(w, r, err)
 		return
 	}
+	if s.Orbs != nil && s.Orbs.Service != nil {
+		s.Orbs.Service.Jobs().ForgetProvider(id)
+	}
 	w.WriteHeader(http.StatusNoContent)
 }

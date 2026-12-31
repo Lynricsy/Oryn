@@ -56,6 +56,7 @@ import {
 	formatTokens,
 } from "../../lib/format";
 import { useUnsaved } from "../../lib/leave-page";
+import { inputKinds } from "../../lib/model-picker";
 
 /** 附加条款第 6 条原文（2026-11-30 版）。 */
 const TERMS_SECTION_6 =
@@ -671,6 +672,20 @@ function ModelsGroup({ status }: { status: AntigravityStatus }): ReactNode {
 											n: formatTokens(m.contextWindow),
 										})}
 									</span>
+									{inputKinds(m.input).length > 0 && (
+										<>
+											<span aria-hidden className="text-faint">
+												·
+											</span>
+											<span>
+												{t("antigravity.models.inputs", {
+													list: inputKinds(m.input)
+														.map((k) => t(`modelPicker.inputKind.${k}`))
+														.join(" / "),
+												})}
+											</span>
+										</>
+									)}
 									{m.efforts && m.efforts.length > 0 && (
 										<>
 											<span aria-hidden className="text-faint">

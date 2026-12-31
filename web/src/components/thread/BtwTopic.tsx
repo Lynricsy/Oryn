@@ -56,6 +56,7 @@ const STICK_SLACK = 40;
 
 const INJECT_OPEN = "<inject>";
 const INJECT_CLOSE = "</inject>";
+const INJECT_VERBATIM_RE = /<inject\s*\/>/g;
 
 interface InjectParts {
 	before: string;
@@ -63,22 +64,35 @@ interface InjectParts {
 	after: string;
 	/** 没有闭合块：最后一个起始标签一直延伸到结尾，只在仍在流式时单独显示。 */
 	closed: boolean;
+	/** `<inject/>` 或空的 `<inject></inject>`：照转这一轮的问题原文。 */
+	verbatim: boolean;
 }
 
-/** 在最后一个闭合的 `<inject>` 块处切开回答（移植自 Core `splitBtwInject`）。 */
+/** 在最后一个闭合的 `<inject>` 块（成对或自闭合，取靠后的）处切开回答（规则同 Core `splitBtwInject`）。 */
 function splitInject(answer: string): InjectParts | undefined {
 	const lastClose = answer.lastIndexOf(INJECT_CLOSE);
 	const open =
 		lastClose === -1
 			? -1
 			: answer.lastIndexOf(INJECT_OPEN, lastClose - INJECT_OPEN.length);
+	const self = [...answer.matchAll(INJECT_VERBATIM_RE)].at(-1);
+	if (self && self.index > open)
+		return {
+			before: answer.slice(0, self.index),
+			inject: "",
+			after: answer.slice(self.index + self[0].length),
+			closed: true,
+			verbatim: true,
+		};
 	if (open !== -1) {
 		const close = answer.indexOf(INJECT_CLOSE, open + INJECT_OPEN.length);
+		const inject = answer.slice(open + INJECT_OPEN.length, close);
 		return {
 			before: answer.slice(0, open),
-			inject: answer.slice(open + INJECT_OPEN.length, close),
+			inject,
 			after: answer.slice(close + INJECT_CLOSE.length),
 			closed: true,
+			verbatim: inject.trim() === "",
 		};
 	}
 	const streaming = answer.lastIndexOf(INJECT_OPEN);
@@ -88,6 +102,7 @@ function splitInject(answer: string): InjectParts | undefined {
 		inject: answer.slice(streaming + INJECT_OPEN.length),
 		after: "",
 		closed: false,
+		verbatim: false,
 	};
 }
 
@@ -324,14 +339,18 @@ function BtwTurnView({
 				<>
 					<Prose text={block.before} streaming={streaming} />
 					<InjectCard
-						text={block.inject.trim()}
+						text={(block.verbatim ? turn.question : block.inject).trim()}
 						state={streaming ? undefined : inject}
 						onInject={onInject}
 					/>
 					<Prose text={block.after} streaming={streaming} />
 				</>
 			) : (
-				<Prose text={turn.answer} streaming={streaming} />
+				// 不能注入的自闭合标签没有内容可看，不原样露出来
+				<Prose
+					text={parts?.verbatim ? parts.before + parts.after : turn.answer}
+					streaming={streaming}
+				/>
 			)}
 			<TurnStatus turn={turn} />
 		</div>

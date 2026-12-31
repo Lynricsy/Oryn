@@ -159,13 +159,21 @@ func (f *FSRelay) abandon(c *fsCall, err error) error {
 
 // Claim 长轮询认领 providerID 最早的文件请求：最多等待 wait（上限 MaxClaimWait）；超时或 ctx 结束返回 (_, false)。
 func (f *FSRelay) Claim(ctx context.Context, providerID string, wait time.Duration) (apigen.ProviderFsRequest, bool) {
+	return f.claim(ctx, providerID, wait, claimPoll{})
+}
+
+func (f *FSRelay) claim(ctx context.Context, providerID string, wait time.Duration, poll claimPoll) (apigen.ProviderFsRequest, bool) {
 	wait = min(max(wait, 0), MaxClaimWait)
 	timer := time.NewTimer(wait)
 	defer timer.Stop()
 	for {
+		if !poll.enter() {
+			return apigen.ProviderFsRequest{}, false
+		}
 		f.mu.Lock()
 		if c := f.popLocked(providerID); c != nil {
 			f.mu.Unlock()
+			poll.leave()
 			return c.req, true
 		}
 		ch, ok := f.signals[providerID]
@@ -174,7 +182,10 @@ func (f *FSRelay) Claim(ctx context.Context, providerID string, wait time.Durati
 			f.signals[providerID] = ch
 		}
 		f.mu.Unlock()
+		poll.leave()
 		select {
+		case <-poll.stop:
+			return apigen.ProviderFsRequest{}, false
 		case <-ch:
 		case <-timer.C:
 			return apigen.ProviderFsRequest{}, false
@@ -263,20 +274,23 @@ func (q *Queue) ClaimFsHTTP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_request", "instanceId 必填")
 		return
 	}
-	held, err := q.renewLease(r.Context(), p, req.InstanceID)
+	poll, err := q.beginClaim(r.Context(), p.ID, req.InstanceID)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal", err.Error())
+		writeLeaseError(w, err)
 		return
 	}
-	if !held {
-		writeError(w, http.StatusConflict, "provider_already_connected", "另一个 provider 实例持有未过期的租约")
-		return
-	}
+	defer poll.finish()
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 	defer context.AfterFunc(q.stopping, cancel)()
-	fr, found := q.fs.Claim(ctx, p.ID, time.Duration(req.WaitSeconds)*time.Second)
+	fr, found := q.fs.claim(ctx, p.ID, time.Duration(req.WaitSeconds)*time.Second, poll)
 	if !found {
+		select {
+		case <-poll.stop:
+			writeLeaseError(w, errInstanceExited)
+			return
+		default:
+		}
 		if r.Context().Err() == nil {
 			w.WriteHeader(http.StatusNoContent)
 		}
