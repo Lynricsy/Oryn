@@ -1908,6 +1908,9 @@ export function effectsOf(frame: OmpFrame): FrameEffect[] {
 		case "session_settled":
 			return ["refresh_state"];
 		case "turn_end":
+		// 压缩改写了历史：不等下一轮，占用马上换成新的
+		case "manual_compaction_end":
+		case "auto_compaction_end":
 			return ["refresh_context"];
 		case "message_end":
 			return isRecord(frame.message) && frame.message.role === "assistant"

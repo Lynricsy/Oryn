@@ -152,14 +152,16 @@ export function FitTabs<T extends string>({
 	const cell = `relative z-10 shrink-0 grow whitespace-nowrap font-medium transition-[background-color,color,scale] duration-150 active:scale-[.97] ${stacked ? CELL.stacked : `${CELL.inline} grow-0`}`;
 	const face = (icon: IconName, text: string, dot?: ReactNode, on = false) => (
 		<>
-			<Icon
-				name={icon}
-				size={stacked ? 18 : 14}
-				weight={stacked && on ? "fill" : undefined}
-				aria-hidden
-			/>
+			<span className="relative inline-flex">
+				<Icon
+					name={icon}
+					size={stacked ? 18 : 14}
+					weight={stacked && on ? "fill" : undefined}
+					aria-hidden
+				/>
+				{dot}
+			</span>
 			<span>{text}</span>
-			{dot}
 		</>
 	);
 	return (

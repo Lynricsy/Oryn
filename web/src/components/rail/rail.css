@@ -1,5 +1,8 @@
 /* Bot 对话和群聊共用的右侧栏。颜色只用 tokens.css 的变量；不铺底色、不加毛玻璃，由外面的纸面负责。 */
 .rail {
+	/* 栏里的开关打开时用主题色，与设置页一致 */
+	--switch-on: var(--brand);
+	--switch-on-fg: var(--brand-fg);
 	--rail-ledge: color-mix(in oklab, var(--text) 16%, var(--panel));
 	--rail-ledge-edge: color-mix(in oklab, var(--text) 26%, var(--panel));
 	--rail-frame: oklch(1 0 0);
@@ -199,6 +202,21 @@ button.rail-line:hover {
 	background: var(--brand);
 }
 
+.rail-tabs-count {
+	display: grid;
+	min-width: 18px;
+	height: 18px;
+	place-items: center;
+	padding: 0 5px;
+	border-radius: 9px;
+	corner-shape: round;
+	background: var(--brand);
+	color: var(--brand-fg);
+	font-size: 11px;
+	font-weight: 600;
+	font-variant-numeric: tabular-nums;
+}
+
 /* 分页与点开的一层 */
 .rail-panes {
 	padding: 4px 4px 24px;
@@ -206,7 +224,7 @@ button.rail-line:hover {
 .rail-panes :is(button, input, textarea, a) {
 	scroll-margin-top: 108px;
 }
-.rail-pane > * {
+.rail-pane[data-swap] > * {
 	animation: rail-pane-in 0.3s cubic-bezier(0.22, 0.9, 0.3, 1) backwards;
 }
 @keyframes rail-pane-in {
@@ -215,7 +233,8 @@ button.rail-line:hover {
 		opacity: 0;
 	}
 }
-.rail:has(> .rail-layer) > :not(.rail-layer) {
+:is(.rail, [data-rail-cover]):has(> .rail-layer) > :not(.rail-layer),
+.rail-layer:has(~ .rail-layer) {
 	visibility: hidden;
 }
 .rail-layer {
@@ -232,8 +251,9 @@ button.rail-line:hover {
 		opacity: 0.4;
 	}
 }
-/* 返回时下面那页从另一侧回来：和点开的方向相反 */
-.rail-under[data-back] {
+/* 返回时下面那页（手机上是对话）从另一侧回来：和点开的方向相反 */
+.rail-under[data-back],
+.rail-return {
 	animation: rail-under-in 0.22s cubic-bezier(0.22, 0.9, 0.3, 1);
 }
 @keyframes rail-under-in {
@@ -774,6 +794,31 @@ button.rail-one:hover {
 
 /* 减少动态效果：点开、返回、整页出现都只淡入，不移动 */
 :root[data-motion="reduce"]
-	:is(.rail-layer, .rail-page-in, .rail[data-compact], .rail-under[data-back]) {
+	:is(
+		.rail-layer,
+		.rail-page-in,
+		.rail-return,
+		.rail[data-compact],
+		.rail-under[data-back]
+	) {
 	animation: rail-tab-in 0.12s ease-out;
+}
+
+/* 信息栏：做完的待办停一下再收走 */
+.info-todo[data-leaving] {
+	overflow: hidden;
+	animation: info-todo-leave 0.2s ease-in 0.7s forwards;
+}
+@keyframes info-todo-leave {
+	from {
+		max-height: 72px;
+	}
+	to {
+		max-height: 0;
+		padding-block: 0;
+		opacity: 0;
+	}
+}
+:root[data-motion="reduce"] .info-todo[data-leaving] {
+	animation: none;
 }

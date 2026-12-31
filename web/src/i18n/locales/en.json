@@ -2408,7 +2408,7 @@
 		"renewFailed": "Couldn't move to a new environment: {{reason}}"
 	},
 	"sessionFiles": {
-		"row": "Files used in this chat",
+		"row": "Files used",
 		"saving": "Saving",
 		"count_one": "{{count}} saved · {{size}}",
 		"count_other": "{{count}} saved · {{size}}",
@@ -3202,7 +3202,7 @@
 		}
 	},
 	"panel": {
-		"capabilities": "Capabilities",
+		"capabilities": "Tools & skills",
 		"cpu": "CPU",
 		"cores": "{{n}} cores",
 		"coresUsed": "{{used}} / {{n}} cores",
@@ -3230,7 +3230,26 @@
 		"restart": "Restart",
 		"restarting": "restarting…",
 		"recovered": "recovered",
-		"stillFailing": "still failing"
+		"stillFailing": "still failing",
+		"machine": "Machine",
+		"specs": "Specs",
+		"size": "Size",
+		"change": "Change",
+		"node": "Node",
+		"dir": "Folder",
+		"release": "Releases",
+		"more": "More",
+		"openTerminal": "Open terminal",
+		"compact": "Compact",
+		"subagentFull": "Full log",
+		"turnChanged_one": "{{count}} file changed this turn",
+		"turnChanged_other": "{{count}} files changed this turn",
+		"startFailed": "Couldn't start",
+		"processes": "Processes",
+		"stepCount_one": "{{count}} step",
+		"stepCount_other": "{{count}} steps",
+		"restartedTimes_one": ", restarted {{count}}×",
+		"restartedTimes_other": ", restarted {{count}}×"
 	},
 	"todo": {
 		"status": {
@@ -5642,7 +5661,8 @@
 			"user_activity": "the thread was used while saving, so it was cancelled",
 			"orbd_outdated": "this orb is too old to be saved completely",
 			"unknown": "unknown reason"
-		}
+		},
+		"restart": "Programs need restarting after restore"
 	},
 	"alerts": {
 		"region": "Notifications",
@@ -6839,6 +6859,7 @@
 		},
 		"noUrl": "portal_domain is not configured, so apps have no URL.",
 		"openBox": "Open this box",
+		"goPage": "Go to Boxes",
 		"startOnPage": "Start it on the Boxes page",
 		"state": {
 			"starting": "Starting",
@@ -9562,7 +9583,7 @@
 		"enable": "Turn on",
 		"state": {
 			"runningFor": "Running {{d}}",
-			"doneIn": "Done in {{d}}",
+			"doneIn": "Last run OK, {{d}}",
 			"failedTimes": "Failed {{n}} times",
 			"failedStopped": "Failed {{n}} times, stopped",
 			"never": "Never run",
@@ -9801,6 +9822,14 @@
 			"failed": "Failed",
 			"skipped": "Skipped"
 		},
+		"lastStatus": {
+			"pending": "Queued",
+			"running": "Running",
+			"needs_input": "Needs you",
+			"completed": "Last run OK",
+			"failed": "Last run failed",
+			"skipped": "Last run skipped"
+		},
 		"runError": {
 			"environmentMissing": "The thread's environment can't be found, so this run was skipped. Runs continue once it's back",
 			"gate": "Gate: nothing to do",
@@ -9855,8 +9884,6 @@
 			"next": "Next question",
 			"collapse": "Collapse question",
 			"expand": "Expand question",
-			"badge_one": "{{count}} question",
-			"badge_other": "{{count}} questions",
 			"section": "Questions waiting for you",
 			"dismiss": "No answer needed",
 			"expires": "Expires {{time}}"
@@ -9900,13 +9927,12 @@
 		"tabs": "Space views",
 		"tab": {
 			"chat": "Chat",
-			"threads": "Threads"
+			"threads": "Overview"
 		},
-		"needYou": "Needs you",
-		"running": "Running",
+		"running": "Working",
 		"stopped": "Stopped",
-		"archivedRecent": "Archived (last 7 days)",
-		"noThreads": "No threads yet. Ask the coordinator to start, or add existing threads.",
+		"archivedRecent": "Archived, last 7 days",
+		"noThreads": "No threads yet",
 		"threadMenu": "Thread actions",
 		"removeThread": "Remove from Space",
 		"addThread": "Add a thread",
@@ -9921,34 +9947,42 @@
 		"notes": {
 			"title": "Notes",
 			"owner": "My notes",
-			"ownerHint": "Guidance for the coordinator, just like the goal. Only you can change it. After you save, the coordinator restarts with it once idle; it doesn't start working on its own. Don't put secrets here: the global assistant and all Bots can read this text as is (but not change it), with secrets unmasked.",
-			"ownerEmpty": "Nothing yet. Put agreements, preferences and standing requests here.",
+			"ownerEmpty": "Nothing yet",
 			"ownerChanged": "These notes were changed elsewhere while you were editing. They now say:",
 			"useLatest": "Discard my changes",
 			"overwrite": "Overwrite with mine",
 			"coordinator": "Coordinator's notes",
 			"coordinatorHint": "Plans and decisions the coordinator wrote down, loaded each time it starts. They may quote thread content, so they count as reference, not as your instructions. The global assistant and all Bots can also read them as is (but not change them), with secrets unmasked. The activity log keeps the first 200 characters of every rewrite for 90 days; clearing the notes doesn't remove them.",
-			"coordinatorEmpty": "The coordinator hasn't written any notes.",
+			"coordinatorEmpty": "Nothing yet",
 			"coordinatorChanged": "The coordinator just rewrote its notes, so nothing was cleared. Read the new text, then try again.",
-			"view": "View",
 			"openLabel": "{{action}}: {{title}}",
 			"clear": "Clear",
 			"clearConfirm": "Clear the coordinator's notes?",
 			"clearConfirmBody": "This can't be undone. The chat is not affected, and the activity log still keeps the first 200 characters of every rewrite for 90 days.",
-			"tooLong": "At most {{limit}} characters"
+			"tooLong": "At most {{limit}} characters",
+			"writeOne": "Write one",
+			"noSecrets": "Don’t put secrets here. The assistant and every Bot can read this."
 		},
 		"progress": {
-			"title": "Last 30 days",
 			"summary": "Last {{days}} days: {{shipped}} shipped, {{archived}} archived, {{open}} not archived",
-			"shipped": "{{n}} shipped",
-			"archived": "{{n}} archived",
-			"open": "{{n}} not archived",
 			"pickDay": "Pick a day",
-			"dayValue": "{{date}}: {{shipped}} shipped, {{archived}} archived, {{open}} not archived"
+			"dayValue": "{{date}}: {{shipped}} shipped, {{archived}} archived, {{open}} not archived",
+			"archivedLabel": "Archived",
+			"openLabel": "Open",
+			"days_one": "Last {{count}} day",
+			"days_other": "Last {{count}} days"
 		},
 		"addThreadNoMatch": "No matching threads",
 		"created": "Space “{{name}}” is ready",
-		"openCreated": "Open"
+		"openCreated": "Open",
+		"failed": "Failed",
+		"done": "Done",
+		"noneRunning": "Nothing running",
+		"goPush": "Push",
+		"goAnswer": "Answer",
+		"askedCount_one": "{{count}}",
+		"askedCount_other": "{{count}}",
+		"newSchedule": "New schedule"
 	},
 	"tabBar": {
 		"label": "Main navigation",
@@ -10794,7 +10828,7 @@
 		}
 	},
 	"linkedRepos": {
-		"title": "Linked repositories",
+		"title": "Linked repos",
 		"state": {
 			"pending": "Cloning",
 			"ready": "Ready",
@@ -11753,6 +11787,7 @@
 			"refresh": "Refresh quota",
 			"fetched": "Read {{at}}",
 			"fetchedNow": "Read just now",
+			"lastRead": "from {{at}}",
 			"early": "Runs out in ~{{v}}",
 			"resets": "Resets in {{v}}",
 			"out": "Used up, resets in {{v}}",
@@ -14244,7 +14279,7 @@
 		"escHint": "Esc to collapse"
 	},
 	"keptOrb": {
-		"title": "Previous environment",
+		"away": "Not found",
 		"missing": "Kept, but can't be found right now",
 		"found": "Found",
 		"looking": "Looking…",
@@ -14487,15 +14522,18 @@
 			"used": "{{name}} quota, {{v}} used",
 			"amount": "{{name}} quota, used {{v}}",
 			"reset": "{{name}} quota was reset, waiting for a new reading",
+			"lost": "Can't read the quota",
 			"unread": "Can't get a new quota reading",
-			"accounts": "Quota has {{n}} accounts, not sure which one is in use"
+			"lastRead": "last read {{at}}",
+			"expired": "Signed out, sign in again",
+			"accounts": "Quota has {{n}} accounts, one of them will be used"
 		},
 		"low": "running low",
 		"out": "used up",
 		"allLow": "all running low",
 		"allOut": "all used up",
 		"more": "see all",
-		"unknown": "Not sure which account is in use",
+		"unknown": "Uses one of these accounts",
 		"last": "Last used",
 		"used": "{{v}} used",
 		"page": "Open quota page"
@@ -14511,7 +14549,8 @@
 			"headers": "Detected",
 			"url": "Separate URL",
 			"none": "No quota",
-			"off": "Hidden"
+			"off": "Hidden",
+			"sub2api": "sub2api"
 		},
 		"how": {
 			"contract": "/v1/quotas",
@@ -14526,7 +14565,8 @@
 		"mode": {
 			"auto": "Automatic",
 			"url": "Separate URL",
-			"off": "Hide"
+			"off": "Hide",
+			"sub2api": "sub2api"
 		},
 		"try": "Try it",
 		"keySent": "Uses this provider's key, sent only to {{host}}",
@@ -14573,7 +14613,13 @@
 			"blocked_address": "This address can't be used",
 			"busy": "The server is busy",
 			"status": "The server failed",
-			"no_key": "Can't read the provider's key"
+			"no_key": "Can't read the provider's key",
+			"not_scoped": "Not a restricted key",
+			"full_access": "Key is too powerful",
+			"missing_permission": "Missing permission",
+			"no_accounts": "No subscription accounts",
+			"unconfirmed": "Couldn't confirm what this key can do",
+			"compliance": "sub2api's compliance terms aren't accepted yet"
 		},
 		"errorDetail": {
 			"status": "Returned {{status}}",
@@ -14586,7 +14632,13 @@
 			"timeout": "Waited 10 seconds",
 			"too_large": "Over 256 KB",
 			"insecure_url": "Public addresses can't use http",
-			"no_key": "The key is an environment variable or command, which only has a value inside an orb"
+			"no_key": "The key is an environment variable or command, which only has a value inside an orb",
+			"not_scoped": "It should start with adm_sc_. This one wasn't sent",
+			"full_access": "It can manage all of sub2api. Use one limited to your accounts",
+			"missing_permission": "Allow the key to view accounts and read their quota",
+			"no_accounts": "Add the group and account type of your subscriptions to the key",
+			"unconfirmed": "A gateway in front may have blocked it, or sub2api changed its reply",
+			"compliance": "Accept them in the sub2api admin panel, then try again"
 		},
 		"bind": {
 			"for": "For",
@@ -14606,6 +14658,24 @@
 			"odd": "Unknown brand",
 			"noMatch": "No matches",
 			"done": "Done"
+		},
+		"sub2api": {
+			"urlHint": "https://sub2api.example.com",
+			"key": "Restricted admin key for these accounts",
+			"keyHint": "adm_sc_…",
+			"make": "Create one under Admin access keys in sub2api. Pick only the groups and account types you want to show, and allow only viewing accounts and reading their quota.",
+			"sent": "The key goes only to {{host}}. Besides quota, it can view account details and make sub2api refresh quota",
+			"scope": "Besides quota, the key can view account details and make sub2api refresh quota",
+			"error": {
+				"unauthorized": "Wrong key",
+				"not_found": "sub2api not found",
+				"no_key": "No key"
+			},
+			"errorDetail": {
+				"unauthorized": "Mistyped, disabled, expired, or limited to other IPs",
+				"not_found": "Check the URL, or update sub2api",
+				"no_key": "Enter it again"
+			}
 		}
 	}
 }

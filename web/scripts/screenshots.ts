@@ -1844,9 +1844,8 @@ const SCREENS: Screen[] = [
 		prepare: async ({ page }) => {
 			await openThread(page, MAIN_THREAD);
 			await openPanel(page, "info");
-			const section = page.locator("[data-testid=orb-services]");
-			await section.waitFor({ timeout: 10_000 });
-			await section.scrollIntoViewIfNeeded();
+			await openMachine(page);
+			await page.getByTestId("orb-services").waitFor({ timeout: 10_000 });
 			await settle(page, 400);
 		},
 	},
@@ -1855,7 +1854,7 @@ const SCREENS: Screen[] = [
 		prepare: async ({ page }) => {
 			await openThread(page, MAIN_THREAD);
 			await openPanel(page, "info");
-			await expandInfoRow(page, "orb-services");
+			await openMachine(page);
 			await page
 				.getByRole("button", { name: "worker 的日志", exact: true })
 				.click();
@@ -2273,7 +2272,7 @@ const SCREENS: Screen[] = [
 		prepare: async ({ page }) => {
 			await openThread(page, M11A_IDS.snapshotThread);
 			await openPanel(page, "info");
-			await expandInfoRow(page, "orb-env");
+			await openMachine(page);
 			await page
 				.locator("[data-testid=env-snapshot]")
 				.waitFor({ timeout: 10_000 });
@@ -2451,11 +2450,10 @@ async function showRecordCard(page: Page, tool: string) {
 	await scrollWithin(page, "[data-shot-target]", "start");
 }
 
-/** 展开信息面板里收起的一行（InfoRow：标题钮带 aria-expanded，收起时不渲染内容）。 */
-async function expandInfoRow(page: Page, testId: string) {
-	const head = page.locator(`[data-testid=${testId}] h3 > button`);
-	await head.waitFor({ timeout: 10_000 });
-	if ((await head.getAttribute("aria-expanded")) !== "true") await head.click();
+/** 点开信息栏最上面的机器一行：规格、服务、环境都在里面。 */
+async function openMachine(page: Page) {
+	await page.getByTestId("info-machine-open").click();
+	await page.getByTestId("machine-layer").waitFor({ timeout: 10_000 });
 }
 
 /** 首页打开执行位置选择：胶囊组的第一个钮（文字是当前选中的执行位置，手机上是圆钮，不按名字找）。 */

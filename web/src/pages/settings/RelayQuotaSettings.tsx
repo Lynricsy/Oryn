@@ -7,6 +7,7 @@ import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useSearchParams } from "react-router";
 import { useAntigravity } from "../../api/antigravity-queries";
+import { ApiError } from "../../api/client";
 import { useModelCatalog } from "../../api/model-catalog-queries";
 import { useProviderLogins } from "../../api/provider-login-queries";
 import {
@@ -31,12 +32,15 @@ import {
 } from "../../components/stats/quota/quota";
 import {
 	alsoSignedIn,
-	autoBinding,
 	bindingOf,
 	type ProviderModels,
 	providerModels,
 	relayAccounts,
 } from "../../components/stats/quota/relay";
+import {
+	relayErrorName,
+	sub2apiOwn,
+} from "../../components/stats/quota/relay-error";
 import { viewQuota } from "../../components/stats/quota/useQuota";
 import { CopyButton } from "../../components/ui/CopyButton";
 import { Badge } from "../../components/ui/data";
@@ -62,7 +66,12 @@ import { useSharedClock } from "../../lib/clock";
 import { relayQuotaPrompt } from "./relay-quota-prompt";
 
 type Mode = RelayQuota["mode"];
-const MODES = ["auto", "url", "off"] as const satisfies readonly Mode[];
+const MODES = [
+	"auto",
+	"url",
+	"sub2api",
+	"off",
+] as const satisfies readonly Mode[];
 
 export default function RelayQuotaSettings(): ReactNode {
 	const { t } = useTranslation();
@@ -75,9 +84,15 @@ export default function RelayQuotaSettings(): ReactNode {
 		setParams(p ? { provider: "custom", quota: p } : { provider: "custom" }, {
 			replace: true,
 		});
-	const open = q.data?.providers.find(
-		(p) => p.provider === params.get("quota"),
-	);
+	// 只剩名字的账号这里不列：原因已经写在旁边
+	const providers = q.data?.providers.map((p) => ({
+		...p,
+		reading: {
+			...p.reading,
+			accounts: p.reading.accounts.filter((a) => !a.noReading),
+		},
+	}));
+	const open = providers?.find((p) => p.provider === params.get("quota"));
 	return (
 		<Group
 			title={t("providerLogins.accounts")}
@@ -95,7 +110,7 @@ export default function RelayQuotaSettings(): ReactNode {
 			<LoadError query={q} />
 			<ErrorText error={refresh.error} />
 			{q.isPending && <Skeleton count={3} />}
-			{q.data?.providers.length === 0 && (
+			{providers?.length === 0 && (
 				<GroupPanel>
 					<p className="flex gap-2 text-muted text-sm">
 						{t("relayQuota.empty")}
@@ -108,9 +123,9 @@ export default function RelayQuotaSettings(): ReactNode {
 					</p>
 				</GroupPanel>
 			)}
-			{q.data && q.data.providers.length > 0 && (
+			{providers && providers.length > 0 && (
 				<GroupList>
-					{q.data.providers.map((p) => (
+					{providers.map((p) => (
 						<ProviderRow
 							key={p.provider}
 							q={p}
@@ -157,9 +172,7 @@ function ProviderRow({
 			? []
 			: relayAccounts(q.provider, q.reading).map((a) => viewQuota(a, now));
 	const lost = ready
-		? q.reading.accounts.filter(
-				(a) => bindingOf(q, a, models).list.length === 0,
-			).length
+		? q.reading.accounts.filter((a) => bindingOf(q, a).list.length === 0).length
 		: 0;
 	return (
 		<li>
@@ -215,9 +228,7 @@ function ProviderRow({
 							{t("relayQuota.checking")}
 						</span>
 					) : q.reading.error && source !== "none" && source !== "off" ? (
-						<Badge tone="warn">
-							{t(`relayQuota.error.${q.reading.error.code}`)}
-						</Badge>
+						<Badge tone="warn">{relayErrorName(q.reading, t)}</Badge>
 					) : (
 						<Badge>{t(`relayQuota.source.${source}`)}</Badge>
 					)}
@@ -275,28 +286,33 @@ function QuotaDialog({
 	const token =
 		!typed.origin || typed.origin === origin ? typed.token.trim() : "";
 	// 换了来源或地址，之前读到的就不是这一份了
-	const same =
-		mode === q.mode && (mode !== "url" || (url.trim() === q.url && !token));
+	const typing = mode === "url" || mode === "sub2api";
+	const same = mode === q.mode && (!typing || (url.trim() === q.url && !token));
 	const reading = tried ?? (same && mode !== "off" ? q.reading : undefined);
 	const host = hostOf(url);
-	// 存着的令牌只跟着原来的地址走
-	const kept = q.hasToken && host !== "" && origin === originOf(q.url);
+	// 存着的令牌只跟着原来的来源和地址走
+	const kept =
+		q.hasToken && mode === q.mode && host !== "" && origin === originOf(q.url);
+	/** 够不够去读：sub2api 一定要密钥 */
+	const ready = !typing || (host !== "" && (mode === "url" || token || kept));
 	const draft = { ...q, mode, bindings, reading: reading ?? q.reading };
 	const accounts = reading?.accounts ?? [];
 
 	const body = {
 		mode,
-		...(mode === "url" && {
+		...(typing && {
 			url: url.trim(),
 			// 没填：同一个地址用存着的，换了就不带
 			...(token || !kept ? { token } : {}),
 		}),
 	};
-	/** 单独地址不自动对，先替主人选好同一家的，保存就算确认 */
+	/** 主人填的地址不自动对，先替主人选好同一家的，保存就算确认 */
 	const suggested = (a: RelayQuotaAccount) =>
-		mode === "url" && !bindings[a.key]
-			? autoBinding(a, accounts.length, models)
-			: undefined;
+		typing && !bindings[a.key] ? a.auto : undefined;
+	/** 已经认出不是受限的，不能存 */
+	const refused =
+		reading?.error?.code === "not_scoped" ||
+		reading?.error?.code === "full_access";
 	const save = useSaveRelayQuota(q.provider, () => ({
 		...body,
 		bindings: {
@@ -317,11 +333,15 @@ function QuotaDialog({
 	/** 改了来源、地址或令牌：手上和路上的结果都不是这一份的了 */
 	const stale = () => {
 		attempt.reset();
+		save.reset();
 		setTried(undefined);
 	};
 	const change = (next: Mode) => {
 		stale();
 		setMode(next);
+		// 各来源的地址和令牌不通用；sub2api 多半就是这个供应商自己
+		setUrl(next === q.mode ? q.url : next === "sub2api" ? q.origin : "");
+		setTyped({ token: "", origin: "" });
 	};
 	const bind = (key: string, list: string[] | undefined) =>
 		setBindings((b) => {
@@ -329,7 +349,7 @@ function QuotaDialog({
 			return list ? { ...rest, [key]: list } : rest;
 		});
 	const chosen = (a: RelayQuotaAccount) =>
-		suggested(a) ?? bindingOf(draft, a, models).list;
+		suggested(a) ?? bindingOf(draft, a).list;
 
 	const picked = accounts.find((a) => a.key === picking);
 	if (picked)
@@ -376,8 +396,14 @@ function QuotaDialog({
 					<Button
 						variant="primary"
 						busy={save.isPending}
-						disabled={mode === "url" && !host}
-						onClick={() => save.mutate(undefined, { onSuccess: onClose })}
+						disabled={!ready || refused}
+						onClick={() =>
+							save.mutate(undefined, {
+								onSuccess: onClose,
+								// 没试就存、被服务端拦下的：和「试一下」一样写在结果里
+								onError: (e) => setTried(refusal(e)),
+							})
+						}
 					>
 						{t("common.save")}
 					</Button>
@@ -410,7 +436,7 @@ function QuotaDialog({
 						</p>
 					</div>
 				)}
-				{mode === "url" && (
+				{typing && (
 					<>
 						<FormField label={t("relayQuota.url")}>
 							{(control) => (
@@ -421,7 +447,11 @@ function QuotaDialog({
 									autoComplete="off"
 									spellCheck={false}
 									value={url}
-									placeholder={t("relayQuota.urlHint")}
+									placeholder={t(
+										mode === "url"
+											? "relayQuota.urlHint"
+											: "relayQuota.sub2api.urlHint",
+									)}
 									onChange={(e) => {
 										setUrl(e.target.value);
 										stale();
@@ -432,7 +462,14 @@ function QuotaDialog({
 								/>
 							)}
 						</FormField>
-						<FormField label={t("relayQuota.token")}>
+						<FormField
+							label={t(
+								mode === "url" ? "relayQuota.token" : "relayQuota.sub2api.key",
+							)}
+							tip={
+								mode === "sub2api" ? t("relayQuota.sub2api.make") : undefined
+							}
+						>
 							{(control) => (
 								<TextInput
 									{...control}
@@ -440,7 +477,11 @@ function QuotaDialog({
 									autoComplete="off"
 									value={token && typed.token}
 									placeholder={t(
-										kept ? "relayQuota.tokenKept" : "relayQuota.tokenEmpty",
+										kept
+											? "relayQuota.tokenKept"
+											: mode === "url"
+												? "relayQuota.tokenEmpty"
+												: "relayQuota.sub2api.keyHint",
 									)}
 									onChange={(e) => {
 										setTyped({ token: e.target.value, origin });
@@ -451,19 +492,28 @@ function QuotaDialog({
 						</FormField>
 						<div className="-mt-1.5 flex items-center gap-3">
 							<p className="min-w-0 flex-1 text-pretty text-faint text-xs">
-								{host
-									? t("relayQuota.tokenSent", { host })
-									: t("relayQuota.tokenNever")}
+								{mode === "sub2api"
+									? t(
+											host
+												? "relayQuota.sub2api.sent"
+												: "relayQuota.sub2api.scope",
+											{ host },
+										)
+									: host
+										? t("relayQuota.tokenSent", { host })
+										: t("relayQuota.tokenNever")}
 							</p>
 							<TryButton
 								busy={attempt.isPending}
-								disabled={!url.trim()}
+								disabled={mode === "sub2api" ? !ready : !url.trim()}
 								onClick={run}
 							/>
 						</div>
 					</>
 				)}
-				<ErrorText error={attempt.error ?? save.error} />
+				<ErrorText
+					error={attempt.error ?? (refusal(save.error) ? null : save.error)}
+				/>
 				{attempt.isPending ? (
 					<Result>
 						<p className="flex items-center gap-2 text-muted text-xs">
@@ -482,12 +532,9 @@ function QuotaDialog({
 								<BindRow
 									models={models}
 									list={chosen(a)}
-									auto={!bindings[a.key] && mode !== "url"}
+									auto={!bindings[a.key] && !typing}
 									own={bindings[a.key] !== undefined}
-									canAuto={
-										mode !== "url" &&
-										autoBinding(a, accounts.length, models) !== undefined
-									}
+									canAuto={!typing && a.auto !== undefined}
 									onChange={(list) => bind(a.key, list)}
 									onMore={() => setPicking(a.key)}
 								/>
@@ -558,9 +605,9 @@ function Reading({
 			{e && !quiet && (
 				<Result>
 					<div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-muted text-xs">
-						<Badge tone="err">{t(`relayQuota.error.${e.code}`)}</Badge>
+						<Badge tone="err">{relayErrorName(reading, t)}</Badge>
 						<span className="min-w-0 break-words">
-							{errorDetail(e, host, t)}
+							{errorDetail(reading, host, t)}
 						</span>
 					</div>
 				</Result>
@@ -592,7 +639,8 @@ function Reading({
 									className="col-span-full grid grid-cols-subgrid py-3 *:col-span-full"
 								>
 									<AccountCard
-										a={viewQuota(a, now)}
+										// 已经在设置里，不再给「看设置」
+										a={{ ...viewQuota(a, now), settings: "" }}
 										now={now}
 										show="used"
 										twin
@@ -622,11 +670,20 @@ function Reading({
 /** 只在读的那台机器上通的地址 */
 const LOOPBACK = /^(localhost|127\.[\d.]+|\[::1\])(:|$)/;
 
-function errorDetail(
-	e: NonNullable<RelayQuotaReading["error"]>,
-	host: string,
-	t: TFunction,
-): string {
+/** 存的时候服务端确认密钥没通过：错误码是 `relay_` 加读数里的码 */
+function refusal(e: unknown): RelayQuotaReading | undefined {
+	if (!(e instanceof ApiError && e.code.startsWith("relay_"))) return undefined;
+	const code = e.code.slice("relay_".length) as NonNullable<
+		RelayQuotaReading["error"]
+	>["code"];
+	return { source: "sub2api", accounts: [], issues: [], error: { code } };
+}
+
+function errorDetail(r: RelayQuotaReading, host: string, t: TFunction): string {
+	const own = sub2apiOwn(r);
+	if (own) return t(`relayQuota.sub2api.errorDetail.${own}`);
+	const e = r.error;
+	if (!e) return "";
 	switch (e.code) {
 		case "unreachable":
 			return t(
@@ -645,6 +702,12 @@ function errorDetail(
 		case "too_large":
 		case "insecure_url":
 		case "no_key":
+		case "not_scoped":
+		case "full_access":
+		case "missing_permission":
+		case "no_accounts":
+		case "unconfirmed":
+		case "compliance":
 			return t(`relayQuota.errorDetail.${e.code}`);
 		default:
 			return e.status

@@ -6591,6 +6591,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/quota-status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 某个模型现在用的订阅额度用完没有、几点恢复
+         * @description 只看管得到这个模型的窗口；几个账号全用完才是 `exhausted`，`resumeAt` 是最早恢复的时刻，供应商没给时省略。
+         *     手上的数说用完了、知道几点重置而且还没到，就直接回答；其余情况先重读一次再答。
+         *     `unknown` 是说不准：对不上是哪份额度、没读到，或重置时间过了还没有新读数。它既不是用完，也不是恢复了。
+         *     到了 `resumeAt` 要再问一次，`available` 才接着做；还不是就等到这次给的 `checkAt` 再问，不要连着问，也不要直接重试。
+         *     没有 `checkAt` 就是等不来：供应商没给重置时间，或 `reason` 写着要主人做什么。不要把空的时间当成现在。
+         *     不含令牌、密钥，也不含反代返回的报错原文。
+         */
+        get: operations["getQuotaStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/relay-quotas": {
         parameters: {
             query?: never;
@@ -6641,7 +6666,8 @@ export interface paths {
         get?: never;
         /**
          * 设置一个供应商的额度从哪来、给哪些模型用
-         * @description 供应商不在 models.yml 里 → 404；地址不合规 → 400 `invalid_request`。地址换了主机而没有重填令牌时，存着的令牌一并删掉。
+         * @description 供应商不在 models.yml 里 → 404；地址不合规 → 400 `invalid_request`。`sub2api` 的新密钥先去确认是受限的，不是、或确认不了就不保存 → 400，
+         *     `code` 是 `relay_` 加读数里的错误码（如 `relay_full_access`）。地址换了主机而没有重填令牌时，存着的令牌一并删掉。
          */
         put: operations["putRelayQuota"];
         post?: never;
@@ -16635,26 +16661,57 @@ export interface components {
             days: components["schemas"]["AssistantGateStatDay"][];
         };
         /**
-         * @description `auto` 自动认；`url` 主人填的单独地址；`off` 不显示
+         * @description `auto` 自动认；`url` 主人填的单独地址；`sub2api` 主人填的 sub2api 地址和受限管理密钥；`off` 不显示
          * @enum {string}
          */
-        RelayQuotaMode: "auto" | "url" | "off";
+        RelayQuotaMode: "auto" | "url" | "sub2api" | "off";
         /**
-         * @description 读数从哪来：`contract` 约定接口（含单独地址）；`codex_lb` codex-lb 自带的接口；`headers` 模型请求的响应头；`none` 没有
+         * @description 读数从哪来：`contract` 约定接口（含单独地址）；`codex_lb` codex-lb 自带的接口；`headers` 模型请求的响应头；`sub2api` 它的管理接口；`none` 没有
          * @enum {string}
          */
-        RelayQuotaSource: "none" | "contract" | "codex_lb" | "headers";
+        RelayQuotaSource: "none" | "contract" | "codex_lb" | "headers" | "sub2api";
         RelayQuotaList: {
             providers: components["schemas"]["RelayQuota"][];
+        };
+        /** @enum {string} */
+        QuotaState: "available" | "exhausted" | "unknown";
+        QuotaStatus: {
+            state: components["schemas"]["QuotaState"];
+            resumeAt?: components["schemas"]["TimestampMs"];
+            checkAt?: components["schemas"]["TimestampMs"];
+            reason?: components["schemas"]["QuotaUnknownReason"];
+            /** @description 管这个模型的账号里登录失效的有几个；没有时省略 */
+            signedOut?: number;
+            window?: components["schemas"]["QuotaStatusWindow"];
+        };
+        /**
+         * @description 都是等不来的，这时没有 `checkAt`。以后还会加，不认识的取值按没有 `reason` 的 `unknown` 处理。
+         *     `signed_out` 是管这个模型的账号登录都失效了，要主人重新登录；
+         *     `unreadable` 是管这个模型的反代额度都读不到，令牌或密钥要主人去设置里换。只是不知道额度，模型不一定不能用
+         * @enum {string}
+         */
+        QuotaUnknownReason: "signed_out" | "unreadable";
+        /** @description 用完的那个窗口。名字是供应商或反代写的，只当纯文本显示，不交给任何模型 */
+        QuotaStatusWindow: {
+            label: string;
+            /**
+             * Format: int64
+             * @description 窗口时长；不知道时省略
+             */
+            windowMs?: number;
+            /** @description 只算某些模型时它们的名字 */
+            scope?: string;
         };
         RelayQuota: {
             provider: string;
             /** @description 供应商自己的地址（主机与端口） */
             host: string;
+            /** @description 供应商自己的地址（协议、主机与端口），sub2api 的地址先填它 */
+            origin: string;
             mode: components["schemas"]["RelayQuotaMode"];
-            /** @description 单独地址；没填过为空 */
+            /** @description 单独地址或 sub2api 的地址；没填过为空 */
             url: string;
-            /** @description 单独地址存着令牌 */
+            /** @description 单独地址或 sub2api 存着令牌 */
             hasToken: boolean;
             /** @description 正在取，稍后再查 */
             checking: boolean;
@@ -16679,11 +16736,19 @@ export interface components {
             /** @enum {string} */
             error?: "login_expired" | "unavailable";
             windows: components["schemas"]["RelayQuotaWindow"][];
+            /** @description 只剩名字：以前读到过，现在令牌或密钥不能用了，原因在读数的 error。没有任何用量，不能当成没用过 */
+            noReading?: boolean;
+            /** @description 这份额度给这个供应商的哪些模型 id 用；空为对不上或主人清空了。试一下的结果里没有 */
+            models?: string[];
+            /** @description 控制面能自动对上的绑定（写法同 bindings）；对不上时省略。单独地址要主人存过才生效 */
+            auto?: string[];
         };
         RelayQuotaWindow: {
             label?: string;
             /** @description 只算某个模型时它的名字 */
             model?: string;
+            /** @description 有 model 时：这个窗口管的模型 id */
+            models?: string[];
             /** Format: int64 */
             windowMs?: number;
             resetsAt?: components["schemas"]["TimestampMs"];
@@ -16716,10 +16781,12 @@ export interface components {
             /**
              * @description `unauthorized` 401/403；`not_found` 没有这个接口；`redirect` 对方要跳转，没有跟；`unreachable` 连不上；`unknown_host` 找不到这个域名；`tls` 证书不受信任，或端口不是 https；`timeout` 10 秒没回应；`incomplete` 返回没传完；
              *     `not_json` 返回的不是 JSON；`too_large` 超过 256 KB；`insecure_url` 公网地址要用 https；`blocked_address` 云主机元数据等不能连的地址；
-             *     `busy` 429/503；`status` 其他状态码；`no_key` 供应商的密钥读不到
+             *     `busy` 429/503；`status` 其他状态码；`no_key` 供应商的密钥读不到，或 sub2api 的密钥还没填。只有 sub2api 才有的：
+             *     `not_scoped` 不是受限管理密钥，没有发出去；`full_access` 密钥能管所有东西，没有去读账号；`missing_permission` 权限不够；`no_accounts` 看不到订阅账号；
+             *     `unconfirmed` 对方的回答不是认得的样子，没能确认密钥的权限；`compliance` 对方还没同意自己的合规声明
              * @enum {string}
              */
-            code: "unauthorized" | "not_found" | "redirect" | "unreachable" | "unknown_host" | "tls" | "timeout" | "incomplete" | "not_json" | "too_large" | "insecure_url" | "blocked_address" | "busy" | "status" | "no_key";
+            code: "unauthorized" | "not_found" | "redirect" | "unreachable" | "unknown_host" | "tls" | "timeout" | "incomplete" | "not_json" | "too_large" | "insecure_url" | "blocked_address" | "busy" | "status" | "no_key" | "not_scoped" | "full_access" | "missing_permission" | "no_accounts" | "unconfirmed" | "compliance";
             status?: number;
             /** @description 跳转要去的主机 */
             host?: string;
@@ -16771,6 +16838,8 @@ export interface components {
         };
         ProviderLoginQuota: {
             fetchedAt: components["schemas"]["TimestampMs"];
+            /** @description 很久没读到新数了，这是上次的 */
+            stale?: boolean;
             plan?: string;
             availableResets?: number;
             redeemableResets?: number;
@@ -16778,6 +16847,10 @@ export interface components {
         };
         ProviderLoginLimit: {
             label: string;
+            /** @description 只算某些模型时它们的名字，如 Opus */
+            scope?: string;
+            /** @description 有 scope 时：这个窗口管的模型 id */
+            models?: string[];
             window?: string;
             /**
              * Format: int64
@@ -17050,6 +17123,8 @@ export interface components {
         AntigravityQuotaGroup: {
             name: string;
             buckets: components["schemas"]["AntigravityQuotaBucket"][];
+            /** @description 这组额度管的模型 id */
+            models?: string[];
         };
         AntigravityQuota: {
             groups: components["schemas"]["AntigravityQuotaGroup"][];
@@ -35821,6 +35896,31 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["McpOAuthServer"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getQuotaStatus: {
+        parameters: {
+            query: {
+                provider: string;
+                /** @description 不带供应商前缀的模型 id */
+                model: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 额度状态 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuotaStatus"];
                 };
             };
             default: components["responses"]["Error"];

@@ -35,7 +35,7 @@ import {
 	TextInput,
 } from "../ui/primitives";
 import { EmptyLine, LoadError, Skeleton } from "../ui/QueryState";
-import { InfoRow, InfoTag, InfoTags, useExpandedKey } from "./info-parts";
+import { InfoRow, InfoTag, InfoTags, useInfoLayer } from "./info-parts";
 import { useOrbOf } from "./ThreadHeader";
 
 /** 行右侧的主机数标签；数量还不知道时不显示。 */
@@ -70,7 +70,7 @@ function ManagedSsh({ threadId }: { threadId: string }): ReactNode {
 	const { t } = useTranslation();
 	const projectId = useThread(threadId, (s) => s.thread?.projectId);
 	const all = useSshHosts();
-	const { expanded, onToggle } = useExpandedKey("ssh:expanded");
+	const { expanded, onToggle } = useInfoLayer("ssh");
 	const scoped = (all.data?.hosts ?? []).filter(
 		(h) => h.projectId === undefined || h.projectId === projectId,
 	);
@@ -324,7 +324,7 @@ function RunnerSsh({ threadId }: { threadId: string }): ReactNode {
 	const { t } = useTranslation();
 	const qc = useQueryClient();
 	const queryable = useThread(threadId, agentQueryable);
-	const { expanded, onToggle } = useExpandedKey("ssh:expanded");
+	const { expanded, onToggle } = useInfoLayer("ssh");
 	const queryKey = ["rpc", threadId, "ssh"];
 	const hosts = useQuery({
 		queryKey,

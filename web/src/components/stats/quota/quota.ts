@@ -2,8 +2,10 @@
  * 订阅额度的归一与推算。各家报告里的「已用」是读取那一刻的数，所以推算以读取时刻为准：
  * 从窗口开始到读取时的平均速度，用到 100% 的时刻早于重置就是「会提前用完」。说不准的情况单独给出，不编日期。
  */
+
 import type { AntigravityStatus } from "../../../api/antigravity-queries";
 import type { Schemas } from "../../../api/client";
+import type { RelayFailure } from "./relay-error";
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -18,6 +20,8 @@ export interface QuotaWindow {
 	named?: boolean;
 	/** 只算某个模型的额度（「Opus」）；空为所有模型 */
 	scope: string;
+	/** 只算某些模型的窗口管哪些模型 id */
+	models?: string[];
 	/** 0–1；没有读数时省略 */
 	used?: number;
 	resetsAt?: number;
@@ -48,8 +52,10 @@ export interface QuotaAccount {
 	settings: string;
 	/** 没读到新数，windows 是上次的：照样显示，但不再推算 */
 	stale?: boolean;
-	/** 从反代读到的：models.yml 里的供应商与账号键（绑定用） */
-	relay?: { provider: string; key: string };
+	/** 令牌或密钥不能用了，只剩名字，windows 是空的：写原因，不能当成没用过 */
+	lost?: RelayFailure;
+	/** 从反代读到的：models.yml 里的供应商，和这份额度给它的哪些模型用 */
+	relay?: { provider: string; models: string[] };
 }
 
 const NAMES: Record<string, [name: string, logo: string]> = {
@@ -57,10 +63,6 @@ const NAMES: Record<string, [name: string, logo: string]> = {
 	"openai-codex": ["Codex", "openai"],
 	stencil: ["Stencil", "stencil"],
 };
-
-/** 「Claude 7 Day (Opus)」→「Opus」 */
-const scopeOf = (label: string): string =>
-	/\(([^()]+)\)\s*$/.exec(label)?.[1] ?? "";
 
 /** 「5h」「7d」→ 毫秒；认不出时 undefined */
 export function spanOf(window: string | undefined): number | undefined {
@@ -70,20 +72,11 @@ export function spanOf(window: string | undefined): number | undefined {
 		: undefined;
 }
 
-/** 「Opus」「Claude and GPT」「Gemini models」这样的范围管不管某个模型；空的范围管所有模型 */
-export function covers(scope: string, model: string): boolean {
-	const id = model.toLowerCase();
-	return scope
-		.toLowerCase()
-		.replace(/\bmodels?\b/g, "")
-		.split(/\band\b|[,+/]/)
-		.some((part) =>
-			part
-				.split(/[\s-]+/)
-				.filter(Boolean)
-				.every((word) => id.includes(word)),
-		);
-}
+/** 窗口管不管某个模型。只算某些模型的，管哪些由控制面判断（internal/quota），这里只查。 */
+export const covers = (
+	w: Pick<QuotaWindow, "scope" | "models">,
+	model: string,
+): boolean => w.scope === "" || Boolean(w.models?.includes(model));
 
 export function quotaAccounts(
 	logins: Schemas["ProviderLoginList"] | undefined,
@@ -105,13 +98,15 @@ export function quotaAccounts(
 				plan: a.quota?.plan,
 				at: a.quota?.fetchedAt,
 				disabled: Boolean(a.disabled),
+				stale: Boolean(a.quota?.stale),
 				sole: live.length === 1 && !a.disabled && !p.shadowed,
 				settings: "/settings/provider-logins",
 				windows: (a.quota?.limits ?? []).map((l, i) => ({
 					key: `${i}`,
 					ms: l.windowMs ?? spanOf(l.window),
 					label: l.window ?? l.label,
-					scope: scopeOf(l.label),
+					scope: l.scope ?? "",
+					models: l.models,
 					used:
 						l.usedFraction ??
 						(l.used !== undefined && l.limit ? l.used / l.limit : undefined),
@@ -137,6 +132,7 @@ export function quotaAccounts(
 			at: agy.quota?.error ? undefined : agy.quota?.fetchedAt,
 			disabled: agy.account.state !== "ok",
 			error: agy.quota?.error,
+			stale: Boolean(agy.quota?.error),
 			sole: true,
 			settings: "/settings/antigravity",
 			windows: (agy.quota?.groups ?? []).flatMap((g) =>
@@ -147,6 +143,7 @@ export function quotaAccounts(
 						ms: spanOf(b.window) ?? spanOf(b.name),
 						label: b.name,
 						scope: agy.quota && agy.quota.groups.length > 1 ? g.name : "",
+						models: g.models,
 						used: 1 - b.remainingFraction,
 						resetsAt: b.resetTime,
 					})),
@@ -240,12 +237,12 @@ export const LEVEL_TEXT: Record<Level, string> = {
 	out: "text-err",
 };
 
-/** 会提前用完的排最前，再按用得多少。 */
+/** 越大越急：用完的最前，再是重置前会用完的、谁先用完谁在前，其余按用得多少。 */
 export function urgency(o: Outlook, used: number | undefined): number {
-	return (
-		(o.kind === "out" ? 20 : o.kind === "early" ? 10 : 0) +
-		(o.kind === "reset" ? 0 : (used ?? 0))
-	);
+	if (o.kind === "out") return 30;
+	// 毫秒时刻约 1.8e12，换成 10 到 20 之间、越早越大的数
+	if (o.kind === "early") return 20 - o.at / 1e12;
+	return o.kind === "reset" ? 0 : (used ?? 0);
 }
 
 /** 「1 天 13 小时」「2 小时 6 分钟」：最多两级单位；`levels` 给 1 时只写大的那一级。 */

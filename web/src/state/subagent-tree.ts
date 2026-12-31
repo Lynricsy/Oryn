@@ -68,6 +68,18 @@ export interface SubagentProgress {
 	/** 当前占用的上下文（最近一次应答的占用）。不是 `tokens`：那是整次运行累计的计费量，会超过窗口。 */
 	contextTokens?: number;
 	compactionBoundaries?: CompactionBoundaries | null;
+	/** 到现在用过几次工具、花了多少美元；没有就不给 */
+	toolCount?: number;
+	cost?: number;
+	/** 最近几次做完的工具调用，旧的在前 */
+	recent?: SubagentRecentStep[];
+}
+
+export interface SubagentRecentStep {
+	tool: string;
+	args: string;
+	intent?: string;
+	failed: boolean;
 }
 
 export interface SubagentActivity {
@@ -130,6 +142,27 @@ export function subagentProgress(
 	const contextTokens = num(raw.contextTokens);
 	if (contextTokens !== null && contextTokens > 0)
 		out.contextTokens = contextTokens;
+	for (const k of ["toolCount", "cost"] as const) {
+		const v = num(raw[k]);
+		if (v !== null && v > 0) out[k] = v;
+	}
+	// Core 给的是新的在前
+	const recent = (Array.isArray(raw.recentTools) ? raw.recentTools : [])
+		.flatMap((x): SubagentRecentStep[] => {
+			const tool = isRecord(x) ? str(x.tool) : undefined;
+			if (!isRecord(x) || !tool) return [];
+			const intent = normalizeWs(str(x.intent) ?? "");
+			return [
+				{
+					tool,
+					args: normalizeWs(str(x.args) ?? ""),
+					failed: x.isError === true,
+					...(intent ? { intent } : {}),
+				},
+			];
+		})
+		.toReversed();
+	if (recent.length > 0) out.recent = recent;
 	const bounds = compactionBounds(
 		boundaries === undefined ? raw.compactionBoundaries : boundaries,
 	);

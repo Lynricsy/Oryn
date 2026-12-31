@@ -10,18 +10,11 @@ import {
 	useState,
 } from "react";
 import { ChromeTail } from "../layout/WindowControls";
-import { Icon, type IconName } from "../ui/icons";
 import { RailHead } from "./RailHead";
 import { RailHost } from "./RailLayer";
+import { type RailTab, RailTabs } from "./RailTabs";
 import { RailCollapse } from "./RailToggle";
-
-export interface RailTab<T extends string> {
-	id: T;
-	label: string;
-	icon: IconName;
-	/** 有没看过的新内容 */
-	news?: boolean;
-}
+import { useSwap } from "./rail-motion";
 
 export interface RailProps<T extends string> {
 	label: string;
@@ -86,6 +79,7 @@ export function Rail<T extends string>({
 		tabs.findIndex((x) => x.id === tab),
 	);
 	const prev = useRef(at);
+	const swap = useSwap(tab);
 	useEffect(() => {
 		prev.current = at;
 	}, [at]);
@@ -123,49 +117,7 @@ export function Rail<T extends string>({
 					expandLabel={expandLabel}
 					onFolded={onFolded}
 					tabs={
-						<div
-							role="tablist"
-							aria-label={tabsLabel}
-							className="rail-tabs"
-							onKeyDown={(e) => {
-								const d =
-									e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
-								if (!d) return;
-								e.preventDefault();
-								const n = (at + d + tabs.length) % tabs.length;
-								const next = tabs[n];
-								if (next) onTab(next.id);
-								e.currentTarget
-									.querySelectorAll<HTMLElement>("[role=tab]")
-									[n]?.focus();
-							}}
-						>
-							<span
-								aria-hidden
-								className="rail-tabs-thumb"
-								style={{
-									width: `calc((100% - 6px) / ${tabs.length})`,
-									transform: `translateX(${at * 100}%)`,
-								}}
-							/>
-							{tabs.map((x, i) => (
-								<button
-									key={x.id}
-									type="button"
-									role="tab"
-									aria-selected={i === at}
-									aria-label={x.label}
-									title={x.label}
-									tabIndex={i === at ? 0 : -1}
-									data-rail-tab={x.id}
-									onClick={() => onTab(x.id)}
-								>
-									<Icon name={x.icon} size={18} aria-hidden />
-									{i === at && <span>{x.label}</span>}
-									{x.news && i !== at && <span className="rail-tabs-news" />}
-								</button>
-							))}
-						</div>
+						<RailTabs label={tabsLabel} tabs={tabs} at={at} onTab={onTab} />
 					}
 				/>
 				<div
@@ -177,6 +129,7 @@ export function Rail<T extends string>({
 					<div
 						key={tab}
 						className="rail-pane"
+						data-swap={swap ? "" : undefined}
 						style={{
 							["--from" as string]: `${at >= prev.current ? 14 : -14}px`,
 						}}

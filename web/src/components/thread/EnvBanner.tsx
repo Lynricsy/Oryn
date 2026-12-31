@@ -42,9 +42,7 @@ import {
 	createThread,
 	fetchSetupRunLog,
 	renewOrb,
-	restoreThreadWorkspace,
 	resumeOrb,
-	wakeThread,
 } from "../../state/actions";
 import { useThread } from "../../state/stores";
 import { showToast } from "../../state/toasts";
@@ -62,10 +60,11 @@ import {
 	Spinner,
 } from "../ui/primitives";
 import { EmptyLine, LoadError, Skeleton } from "../ui/QueryState";
-import { InfoRow, InfoTag, InfoTags, useExpandedKey } from "./info-parts";
+import { InfoRow, InfoTag, InfoTags, useInfoLayer } from "./info-parts";
 import { KeptCodeNote } from "./KeptCode";
 import { useKeptOrbs } from "./kept-orbs";
 import { SessionFilesNote } from "./SessionFiles";
+import { StartFix } from "./StartFix";
 import { useOrbOf } from "./ThreadHeader";
 
 /** 线程所属项目：`id` 直接取线程 / orb 上的（总能拿到），`project` 要等项目列表加载。 */
@@ -482,7 +481,6 @@ export function EnvBanner({ threadId }: { threadId: string }): ReactNode {
 	}
 
 	if (isFailureBanner(banner)) {
-		// agent 没能启动时同样走 wake：orb 就绪时它直接重新 agent.start（例如 runner 改了服务目录之后）
 		return (
 			<BannerShell
 				kind={banner.kind}
@@ -492,42 +490,11 @@ export function EnvBanner({ threadId }: { threadId: string }): ReactNode {
 				)}
 				detail={<FailureDetail {...banner} />}
 				actions={
-					<>
-						<Button
-							size="sm"
-							variant="primary"
-							busy={pending === "wake"}
-							disabled={pending !== null}
-							onClick={() => void act("wake", () => wakeThread(threadId))}
-						>
-							{t("env.retry")}
-						</Button>
-						<ErrorText error={error} />
-					</>
+					<StartFix threadId={threadId} orb={orb} size="sm" variant="primary" />
 				}
 			/>
 		);
 	}
-
-	const restore = (label: string, variant?: "primary") => (
-		<>
-			<Button
-				size="sm"
-				variant={variant}
-				icon="restart"
-				busy={pending === "restore"}
-				disabled={pending !== null}
-				onClick={() =>
-					void act("restore", async () => {
-						await restoreThreadWorkspace(threadId);
-					})
-				}
-			>
-				{label}
-			</Button>
-			<ErrorText error={error} />
-		</>
-	);
 
 	if (banner.kind === "restore_failed") {
 		const ws = banner.workspace;
@@ -546,7 +513,16 @@ export function EnvBanner({ threadId }: { threadId: string }): ReactNode {
 						<div className="text-faint">{t("envBanner.restoreFailedHint")}</div>
 					</>
 				}
-				actions={restore(t("env.retry"), "primary")}
+				actions={
+					<StartFix
+						threadId={threadId}
+						workspace={ws}
+						orb={orb}
+						size="sm"
+						variant="primary"
+						icon="restart"
+					/>
+				}
 			/>
 		);
 	}
@@ -591,7 +567,15 @@ export function EnvBanner({ threadId }: { threadId: string }): ReactNode {
 						{ws.workspaceOnly && ` ${t("envBanner.savedWorkspaceOnly")}`}
 					</span>
 				}
-				actions={restore(t("envBanner.restoreNow"))}
+				actions={
+					<StartFix
+						threadId={threadId}
+						workspace={ws}
+						orb={orb}
+						size="sm"
+						icon="restart"
+					/>
+				}
 			/>
 		);
 	}
@@ -946,7 +930,7 @@ function RunTag({ run }: { run: SetupRun }): ReactNode {
 /** 信息面板「环境」入口行（runner 不跑 setup / resume，不渲染）。 */
 export function EnvRow({ orb }: { orb: Orb }): ReactNode {
 	const { t } = useTranslation();
-	const { expanded, onToggle } = useExpandedKey("env:expanded");
+	const { expanded, onToggle } = useInfoLayer("env");
 	const runs = [orb.lastSetup, orb.lastResume];
 	// 没配过脚本的那次什么也没做，不写「setup 3ms」让人以为自己配过
 	const tags = runs

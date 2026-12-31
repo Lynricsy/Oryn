@@ -103,7 +103,6 @@ export function JobsSection({ threadId }: { threadId: string }): ReactNode {
 	return (
 		<InfoGroup
 			title={t("jobs.panel.title")}
-			icon="terminal"
 			collapsed={collapsed}
 			onToggle={() => uiStore.getState().toggleCard("jobs")}
 			right={

@@ -119,6 +119,76 @@ it("单独地址：先试一下，令牌不留在页面的缓存里，保存带�
 	await waitFor(() => expect(client.getMutationCache().getAll()).toEqual([]));
 });
 
+it("sub2api：地址先填供应商自己的，没有密钥不能存；换来源不带走密钥", async () => {
+	const dialog = await open("relay");
+	fireEvent.click(dialog.getByRole("button", { name: "sub2api" }));
+	expect(dialog.getByLabelText("地址")).toHaveValue(
+		"https://relay.example.com",
+	);
+	expect(dialog.getByRole("button", { name: "保存" })).toBeDisabled();
+	const key = () =>
+		dialog.getByLabelText("限定账号的受限管理密钥", { selector: "input" });
+	const attempt = (v: string) => {
+		fireEvent.change(key(), { target: { value: v } });
+		fireEvent.click(dialog.getByRole("button", { name: "试一下" }));
+	};
+	attempt("admin-0123");
+	expect(await dialog.findByText("不是受限密钥")).toBeVisible();
+	const save = () => dialog.getByRole("button", { name: "保存" });
+	expect(save()).toBeDisabled();
+	attempt("adm_sc_few");
+	expect(await dialog.findByText("权限不够")).toBeVisible();
+	expect(save()).toBeEnabled();
+	attempt("adm_sc_full");
+	expect(await dialog.findByText("密钥权限太大")).toBeVisible();
+	expect(save()).toBeDisabled();
+	attempt("adm_sc_401");
+	expect(await dialog.findByText("密钥不对")).toBeVisible();
+	attempt("adm_sc_ok");
+	expect(await dialog.findByText("max-main")).toBeVisible();
+	expect(dialog.queryByText("看设置")).toBeNull();
+	fireEvent.click(dialog.getByRole("button", { name: "单独地址" }));
+	expect(dialog.getByLabelText("令牌")).toHaveValue("");
+	fireEvent.click(dialog.getByRole("button", { name: "sub2api" }));
+	expect(key()).toHaveValue("");
+	attempt("adm_sc_ok");
+	await dialog.findByText("max-main");
+	fireEvent.click(dialog.getByRole("button", { name: "保存" }));
+	await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+	expect(sent.at(-1)?.body).toMatchObject({
+		mode: "sub2api",
+		url: "https://relay.example.com",
+		token: "adm_sc_ok",
+		bindings: { "claude:max-main": ["brand:anthropic"] },
+	});
+});
+
+it("sub2api：没点试一下就存，不是受限的不落库，写同样的原因", async () => {
+	const dialog = await open("relay");
+	fireEvent.click(dialog.getByRole("button", { name: "sub2api" }));
+	const key = dialog.getByLabelText("限定账号的受限管理密钥", {
+		selector: "input",
+	});
+	const save = () => dialog.getByRole("button", { name: "保存" });
+	for (const [value, why] of [
+		["admin-0123", "不是受限密钥"],
+		["adm_sc_full", "密钥权限太大"],
+	] as const) {
+		fireEvent.change(key, { target: { value } });
+		expect(dialog.queryByText(why)).toBeNull();
+		fireEvent.click(save());
+		expect(await dialog.findByText(why)).toBeVisible();
+		expect(dialog.queryByRole("alert")).toBeNull();
+		expect(save()).toBeDisabled();
+	}
+	const q = server.relayQuotas.providers.find((p) => p.provider === "relay");
+	expect(q).toMatchObject({ mode: "auto", hasToken: false });
+	fireEvent.change(key, { target: { value: "adm_sc_few" } });
+	fireEvent.click(save());
+	await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+	expect(q).toMatchObject({ mode: "sub2api", hasToken: true });
+});
+
 it("试到一半改了地址：先前那次的结果不算", async () => {
 	const dialog = await open("gemini-home");
 	const real = globalThis.fetch;
@@ -219,4 +289,32 @@ it("刚填的令牌只给填它时的那个地址，改了地址就空出来；�
 	expect(dialog.getByLabelText("令牌")).toHaveValue("");
 	to("https://a.example.com/other");
 	expect(await go()).toMatchObject({ token: "for-a" });
+});
+
+it("密钥不能用了：列表和弹窗只写原因，不列只剩名字的账号", async () => {
+	const q = server.relayQuotas.providers.find((p) => p.provider === "relay");
+	if (!q) throw new Error("mock 里没有 relay");
+	q.mode = "sub2api";
+	q.url = "https://relay.example.com";
+	q.reading = {
+		source: "sub2api",
+		issues: [],
+		error: { code: "full_access" },
+		accounts: [
+			{
+				key: "claude:max-main",
+				name: "max-main",
+				vendor: "claude",
+				noReading: true,
+				windows: [],
+			},
+		],
+	};
+	const dialog = await open("relay");
+	expect(await dialog.findByText("密钥权限太大")).toBeVisible();
+	expect(dialog.queryByTestId("quota-account")).toBeNull();
+	expect(dialog.queryByText("max-main")).toBeNull();
+	const row = document.querySelector('[data-relay="relay"]');
+	expect(row).toHaveTextContent("密钥权限太大");
+	expect(row).not.toHaveTextContent(/没对上|–|%/);
 });

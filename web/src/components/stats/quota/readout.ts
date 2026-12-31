@@ -1,7 +1,8 @@
 /**
- * 输入框底部那一行写哪份额度。规则只在这里：哪些账号管得到当前模型、几个窗口里写哪一个、说不准时怎么说。
+ * 输入框底部那一行写哪份额度：几个窗口里写哪一个、说不准时怎么说。哪份额度管哪个模型由控制面判断。
  */
 import { covers, type Level, levelOf } from "./quota";
+import type { RelayFailure } from "./relay-error";
 import type { QuotaRow, QuotaView } from "./useQuota";
 
 /** 平时换窗口要多用这么多才换，免得两个差不多的来回跳 */
@@ -18,7 +19,7 @@ export function leadWindow(
 	model: string,
 	shown?: string,
 ): QuotaRow | undefined {
-	const list = a.windows.filter((w) => covers(w.scope, model));
+	const list = a.windows.filter((w) => covers(w, model));
 	const out = list.filter((w) => w.outlook.kind === "out");
 	const top =
 		out.toSorted(
@@ -43,13 +44,21 @@ export type Readout =
 	| { kind: "window"; account: QuotaView; window: QuotaRow; level: Level }
 	/** 有账号，但不知道在用哪个：不给百分比；`level` 只在每个账号都成立时才不是 ok */
 	| { kind: "accounts"; count: number; level: Level }
-	| { kind: "unread" };
+	/** 没读到新数；`at` 是上次读到的时刻，`lost` 是令牌或密钥不能用了的原因 */
+	| { kind: "unread"; at?: number; lost?: RelayFailure }
+	/** 登录都失效了，要重新登录 */
+	| { kind: "expired" };
 
 /** 账号里最该写的窗口处于什么状态；没有能说的读数时 undefined */
 function accountLevel(a: QuotaView, model: string): Level | undefined {
-	if (a.disabled || a.stale) return undefined;
-	const w = leadWindow(a, model);
-	return w && levelOf(w);
+	const w = a.disabled ? undefined : leadWindow(a, model);
+	const level = w && levelOf(w);
+	if (!a.stale) return level;
+	// 没读到新数时上次的不作数；知道几点重置、还没到的例外，在那之前不会变回去
+	const still = a.windows.some(
+		(x) => covers(x, model) && x.outlook.kind === "out" && x.resetsAt,
+	);
+	return level === "out" && still ? "out" : undefined;
 }
 
 /**
@@ -63,6 +72,10 @@ export function readoutOf(
 	shown?: string,
 ): Readout | undefined {
 	if (accounts.length === 0) return undefined;
+	if (accounts.every((a) => a.disabled)) return { kind: "expired" };
+	// 还有一个只是暂时没读到时，不能都说成密钥的事
+	if (accounts.every((a) => a.lost || a.disabled))
+		return { kind: "unread", lost: accounts.find((a) => a.lost)?.lost };
 	const levels = accounts.map((a) => accountLevel(a, model));
 	const at =
 		accounts.length === 1 ? 0 : accounts.findIndex((a) => a.key === lastKey);
@@ -74,7 +87,7 @@ export function readoutOf(
 			: undefined;
 	if (known) {
 		const w = leadWindow(known, model, shown);
-		if (known.disabled || known.stale || !w) return { kind: "unread" };
+		if (!w || levels[at] === undefined) return { kind: "unread", at: known.at };
 		return { kind: "window", account: known, window: w, level: levelOf(w) };
 	}
 	if (levels.every((l) => l === undefined)) return { kind: "unread" };

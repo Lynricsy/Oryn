@@ -103,7 +103,7 @@ describe("自动化：定时", () => {
 		expect(card(M9_IDS.threadSchedule)).toHaveTextContent(
 			"每天早上同步上游并跑测试",
 		);
-		expect(card(M9_IDS.threadSchedule)).toHaveTextContent("完成，6 分");
+		expect(card(M9_IDS.threadSchedule)).toHaveTextContent("上次成功，6 分");
 		expect(card(M9_IDS.mainReminder)).toHaveTextContent("还没跑过");
 	});
 

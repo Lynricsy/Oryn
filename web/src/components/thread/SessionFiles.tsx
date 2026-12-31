@@ -10,7 +10,7 @@ import { useTranslation } from "react-i18next";
 import { api, unwrap } from "../../api/client";
 import { formatBytes } from "../../lib/format";
 import { useThread } from "../../state/stores";
-import { InfoRow, InfoTag, InfoTags, useExpandedKey } from "./info-parts";
+import { InfoRow, InfoTag, InfoTags, useInfoLayer } from "./info-parts";
 import { useOrbOf } from "./ThreadHeader";
 
 const key = (threadId: string) =>
@@ -51,7 +51,7 @@ function savedFileName(path: string): string {
 
 export function SessionFilesRow({ threadId }: { threadId: string }): ReactNode {
 	const { t } = useTranslation();
-	const { expanded, onToggle } = useExpandedKey("sessionFiles:expanded");
+	const { expanded, onToggle } = useInfoLayer("sessionFiles");
 	const data = useSessionFiles(threadId);
 	if (!data || (data.files === 0 && !data.pending)) return null;
 	const { pending } = data;
@@ -64,6 +64,17 @@ export function SessionFilesRow({ threadId }: { threadId: string }): ReactNode {
 			testId="session-files-row"
 			expanded={expanded}
 			onToggle={onToggle}
+			brief={
+				failed || missing > 0 ? (
+					<InfoTag tone="warn">
+						{failed
+							? t("sessionFiles.unsaved")
+							: t("sessionFiles.missing", { count: missing })}
+					</InfoTag>
+				) : (
+					data.files || undefined
+				)
+			}
 			status={
 				<InfoTags
 					meta={

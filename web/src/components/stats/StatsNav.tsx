@@ -57,6 +57,8 @@ function useTiles(): Record<StatsTab, Tile | undefined> {
 	const short = (accounts ?? [])
 		.flatMap((a) => a.windows)
 		.filter((w) => levelOf(w) !== "ok");
+	// 密钥不能用、只剩名字的不知道用了多少，不能说成「0 个快用完」
+	const readable = accounts?.some((a) => !a.lost);
 	const nextReset = Math.min(...(accounts ?? []).map((a) => a.nextReset));
 	// 协调用的 orb 不算运行时长，也不算台数
 	const running = useLiveOrbs().filter(
@@ -70,16 +72,18 @@ function useTiles(): Record<StatsTab, Tile | undefined> {
 			bars: usage.groups.map((g) => g.costUsd),
 		},
 		quota: accounts && {
-			value: accounts.length > 0 ? String(short.length) : "–",
-			unit: accounts.length > 0 ? t("stats.tile.short") : "",
+			value: readable ? String(short.length) : "–",
+			unit: readable ? t("stats.tile.short") : "",
 			sub:
 				accounts.length === 0
 					? t("stats.tile.noAccount")
-					: nextReset < Infinity
-						? t("stats.tile.soonest", {
-								v: spanText(nextReset - now, i18n.language, 1),
-							})
-						: "",
+					: !readable
+						? t("stats.quota.stale")
+						: nextReset < Infinity
+							? t("stats.tile.soonest", {
+									v: spanText(nextReset - now, i18n.language, 1),
+								})
+							: "",
 			alert: short.length > 0,
 			rings: accounts
 				.filter((a) => a.windows.some((w) => w.used !== undefined))

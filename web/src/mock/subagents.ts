@@ -23,6 +23,12 @@ interface Script {
 	parent?: string;
 }
 
+/** 每个子 agent 开头都做过的几步（进度里的「最近几次工具调用」）。 */
+const PAST = [
+	{ tool: "read", args: "docs/protocol.md", intent: "读协议里断线那一节" },
+	{ tool: "grep", args: "afterSeq web/src", intent: "找用到 afterSeq 的地方" },
+];
+
 const SCRIPTS: Script[] = [
 	{
 		id: "Reconnect",
@@ -171,7 +177,17 @@ export class MockSubagents {
 						currentTool: step?.tool,
 						currentToolIntent: step?.intent,
 						lastIntent: s.steps.slice(0, n).findLast((x) => x.intent)?.intent,
-						toolCount: n,
+						toolCount: n * 4,
+						cost: n * 0.012,
+						recentTools: [
+							...PAST.map((x) => ({ ...x, endMs: startedAt })),
+							...s.steps.slice(0, Math.max(0, n - 1)).map((x) => ({
+								tool: x.tool,
+								args: "",
+								intent: x.intent,
+								endMs: startedAt,
+							})),
+						].toReversed(),
 						tokens: n * 210_000,
 						contextTokens: step?.context,
 						resolvedModel: s.model,

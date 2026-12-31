@@ -19,7 +19,7 @@ import { StatsCard } from "../StatsCard";
 import { browserTimeZone, localDate } from "../statsParams";
 import { AccountCard, QuotaLogo, quotaPercent, type Show } from "./AccountCard";
 import { LEVEL_BAR, LEVEL_TEXT, levelOf, spanText, windowTitle } from "./quota";
-import { type QuotaRow, type QuotaView, useQuota } from "./useQuota";
+import { byRisk, type QuotaRow, type QuotaView, useQuota } from "./useQuota";
 
 const DAY = 86_400_000;
 const WEEK = 7 * DAY;
@@ -47,13 +47,15 @@ export function QuotaTab({
 		if (unread) readAgy();
 	}, [unread, readAgy]);
 	const budgetCard = budget && hasBudget(budget);
-	const list = accounts?.toSorted((a, b) =>
-		sort === "risk"
-			? b.urgency - a.urgency
-			: sort === "reset"
-				? a.nextReset - b.nextReset
-				: a.name.localeCompare(b.name),
-	);
+	const list =
+		accounts &&
+		(sort === "risk"
+			? byRisk(accounts)
+			: accounts.toSorted((a, b) =>
+					sort === "reset"
+						? a.nextReset - b.nextReset
+						: a.name.localeCompare(b.name),
+				));
 	const long = (list ?? []).flatMap((a) =>
 		a.windows
 			.filter((w) => w.ms && w.ms > DAY && w.resetsAt && w.resetsAt > now)

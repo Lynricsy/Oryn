@@ -114,6 +114,8 @@ type QuotaBucket struct {
 type QuotaGroup struct {
 	Name    string        `json:"name"`
 	Buckets []QuotaBucket `json:"buckets"`
+	// Models 是这组额度管的模型 id，交给网页前由 quota.MarkAntigravity 填
+	Models []string `json:"models,omitempty"`
 }
 
 // Quota 是额度查询结果（只在内存，缓存 5 分钟）。

@@ -26,7 +26,7 @@ import {
 	Spinner,
 } from "../ui/primitives";
 import { DiffView } from "../view/code-blocks";
-import { InfoRow, InfoTag, InfoTags, useExpandedKey } from "./info-parts";
+import { InfoRow, InfoTag, InfoTags, useInfoLayer } from "./info-parts";
 import { useOrbOf } from "./ThreadHeader";
 
 type KeptRepo = Schemas["KeptCodeRepo"];
@@ -86,7 +86,7 @@ function useCounts() {
 export function KeptCodeRow({ threadId }: { threadId: string }): ReactNode {
 	const { t } = useTranslation();
 	const counts = useCounts();
-	const { expanded, onToggle } = useExpandedKey("keptCode:expanded");
+	const { expanded, onToggle } = useInfoLayer("keptCode");
 	const [open, setOpen] = useState(false);
 	const data = useKeptCode(threadId).data;
 	if (!data || (data.repos.length === 0 && !data.pending)) return null;

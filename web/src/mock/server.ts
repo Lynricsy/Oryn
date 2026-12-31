@@ -1110,6 +1110,11 @@ export class MockServer {
 	readonly antigravity = new MockAntigravity();
 	readonly providerLogins = new MockProviderLogins();
 	readonly relayQuotas = new MockRelayQuotas();
+	private catalogModels(): Schemas["CatalogModel"][] {
+		return this.relayQuotas.catalog(
+			this.providerLogins.catalog(MOCK_CATALOG_MODELS),
+		);
+	}
 	readonly payments = new MockPayments();
 	/** 1Password 代填登录：`op` CLI 状态、连接账号、断开与安装。 */
 	readonly onePassword = new MockOnePassword();
@@ -1807,6 +1812,17 @@ export class MockServer {
 				method: "select",
 				title: "允许执行 `docker exec orb-… pkill -HUP -x orbd`？",
 				options: ["允许一次", "本会话总是允许", "拒绝"],
+			},
+		]);
+		// Space 里一条线程在问：侧栏里就地答
+		this.pendingUi.set(M9_IDS.spaceNeedsYou, [
+			{
+				type: "extension_ui_request",
+				id: "ui-mock-space",
+				method: "form",
+				html: `<form><fieldset><legend>失败的那次运行，要不要留在分组外面？</legend>
+<label><input type="radio" name="fail" value="out" checked> 留在外面：一眼能看到失败</label>
+<label><input type="radio" name="fail" value="in"> 一起收进去：和其他运行放一处</label></fieldset></form>`,
 			},
 		]);
 		// 主线上待答的守门人卡（M42）
@@ -2641,7 +2657,12 @@ export class MockServer {
 		if (mcpRes) return mcpRes;
 		const agyRes = await this.antigravity.handle(req, p, m);
 		if (agyRes) return agyRes;
-		const relayRes = await this.relayQuotas.handle(req, p, m);
+		const relayRes = await this.relayQuotas.handle(
+			req,
+			p,
+			m,
+			this.catalogModels(),
+		);
 		if (relayRes) return relayRes;
 		if (p === "provider-logins" || p.startsWith("provider-logins/"))
 			return this.providerLogins.handle(req, p, m);
@@ -3032,9 +3053,7 @@ export class MockServer {
 			if (url.searchParams.get("refresh") === "true")
 				this.catalogFetchedAt = Date.now();
 			return json({
-				models: this.relayQuotas.catalog(
-					this.providerLogins.catalog(MOCK_CATALOG_MODELS),
-				),
+				models: this.catalogModels(),
 				fetchedAt: this.catalogFetchedAt,
 				stale: false,
 			} satisfies Schemas["ModelCatalog"]);
@@ -5498,7 +5517,8 @@ export class MockServer {
 		this.subs.set(socket, new Set());
 		socket.deliver({
 			type: "index",
-			threads: [...this.threads.values()].filter((t) => !t.archivedAt),
+			// 同 orynd（`Service.Index`）：归档的也在索引里
+			threads: [...this.threads.values()],
 			rev: this.rev,
 		});
 	}

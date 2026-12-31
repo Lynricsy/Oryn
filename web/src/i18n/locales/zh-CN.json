@@ -2408,7 +2408,7 @@
 		"renewFailed": "没能换到新环境：{{reason}}"
 	},
 	"sessionFiles": {
-		"row": "对话引用的文件",
+		"row": "引用的文件",
 		"saving": "正在保存",
 		"count_one": "已存 {{count}} 个 · {{size}}",
 		"count_other": "已存 {{count}} 个 · {{size}}",
@@ -3202,7 +3202,7 @@
 		}
 	},
 	"panel": {
-		"capabilities": "能力",
+		"capabilities": "工具和能力",
 		"cpu": "CPU",
 		"cores": "{{n}} 核",
 		"coresUsed": "{{used}} / {{n}} 核",
@@ -3230,7 +3230,26 @@
 		"restart": "重启",
 		"restarting": "重启中…",
 		"recovered": "已恢复",
-		"stillFailing": "仍然失败"
+		"stillFailing": "仍然失败",
+		"machine": "机器",
+		"specs": "规格",
+		"size": "大小",
+		"change": "更换",
+		"node": "节点",
+		"dir": "目录",
+		"release": "预计释放",
+		"more": "更多",
+		"openTerminal": "打开终端",
+		"compact": "压缩",
+		"subagentFull": "看完整过程",
+		"turnChanged_one": "这一轮改了 {{count}} 个文件",
+		"turnChanged_other": "这一轮改了 {{count}} 个文件",
+		"startFailed": "启动失败",
+		"processes": "进程",
+		"stepCount_one": "{{count}} 步",
+		"stepCount_other": "{{count}} 步",
+		"restartedTimes_one": "，重启过 {{count}} 次",
+		"restartedTimes_other": "，重启过 {{count}} 次"
 	},
 	"todo": {
 		"status": {
@@ -5642,7 +5661,8 @@
 			"user_activity": "保存期间有人使用了线程，已取消",
 			"orbd_outdated": "这台 orb 太旧，没能完整保存",
 			"unknown": "未知原因"
-		}
+		},
+		"restart": "恢复后程序要重新启动"
 	},
 	"alerts": {
 		"region": "通知",
@@ -6839,6 +6859,7 @@
 		},
 		"noUrl": "还没有配置 portal_domain，应用没有访问地址。",
 		"openBox": "打开这台 Box",
+		"goPage": "去 Boxes 页",
 		"startOnPage": "去 Boxes 页启动",
 		"state": {
 			"starting": "启动中",
@@ -8285,7 +8306,7 @@
 			"stopped": "已停止",
 			"failed": "失败"
 		},
-		"restarts": "重启 {{count}} 次",
+		"restarts": "重启过 {{count}} 次",
 		"start": "启动 {{name}}",
 		"stop": "停止 {{name}}",
 		"restart": "重启 {{name}}",
@@ -9561,7 +9582,7 @@
 		"enable": "去启用",
 		"state": {
 			"runningFor": "运行中 {{d}}",
-			"doneIn": "完成，{{d}}",
+			"doneIn": "上次成功，{{d}}",
 			"failedTimes": "连续失败 {{n}} 次",
 			"failedStopped": "失败 {{n}} 次，已停",
 			"never": "还没跑过",
@@ -9801,6 +9822,14 @@
 			"failed": "失败",
 			"skipped": "已跳过"
 		},
+		"lastStatus": {
+			"pending": "排队中",
+			"running": "运行中",
+			"needs_input": "等你处理",
+			"completed": "上次成功",
+			"failed": "上次失败",
+			"skipped": "上次跳过"
+		},
 		"runError": {
 			"environmentMissing": "线程的环境找不到了，这次没有运行；恢复后照常触发",
 			"gate": "闸门判定无需运行",
@@ -9855,8 +9884,6 @@
 			"next": "下一个提问",
 			"collapse": "收起提问",
 			"expand": "展开提问",
-			"badge_one": "{{count}} 问",
-			"badge_other": "{{count}} 问",
 			"section": "等你回答的提问",
 			"dismiss": "不用答了",
 			"expires": "{{time}} 过期"
@@ -9900,13 +9927,12 @@
 		"tabs": "空间视图",
 		"tab": {
 			"chat": "聊天",
-			"threads": "线程"
+			"threads": "概览"
 		},
-		"needYou": "需要你",
-		"running": "运行中",
-		"stopped": "已停下",
-		"archivedRecent": "已归档（近 7 天）",
-		"noThreads": "还没有线程。在聊天里让协调者开始工作，或把已有线程加进来。",
+		"running": "在做",
+		"stopped": "停下",
+		"archivedRecent": "近 7 天归档",
+		"noThreads": "还没有线程",
 		"threadMenu": "线程操作",
 		"removeThread": "移出空间",
 		"addThread": "加入线程",
@@ -9921,34 +9947,42 @@
 		"notes": {
 			"title": "笔记",
 			"owner": "我的笔记",
-			"ownerHint": "和目标一样是给协调者的要求，只有你能改。保存后，协调者在空闲时按新内容重启，不会自动开始工作。不要在这里写密钥：全局助手和所有 Bot 都能读到原文（不能改），密钥不会被遮盖。",
-			"ownerEmpty": "还没写。约定、偏好和长期要求可以放在这里。",
+			"ownerEmpty": "还没写",
 			"ownerChanged": "编辑期间，这份笔记在别处改过。现在的内容：",
 			"useLatest": "放弃我的改动",
 			"overwrite": "用我的覆盖",
 			"coordinator": "协调者的笔记",
 			"coordinatorHint": "协调者自己记的计划和决定，每次启动时载入。里面可能抄录了线程里的内容，只作资料，不算你的指令。全局助手和所有 Bot 也能读到原文（不能改），密钥不会被遮盖。每次改写的前 200 字会在操作记录里保留 90 天，清空笔记不会删掉。",
-			"coordinatorEmpty": "协调者还没有记笔记。",
+			"coordinatorEmpty": "还没写",
 			"coordinatorChanged": "协调者刚改写过，没有清空。看过新内容后可以再试。",
-			"view": "查看",
 			"openLabel": "{{action}}：{{title}}",
 			"clear": "清空",
 			"clearConfirm": "清空协调者的笔记？",
 			"clearConfirmBody": "清空后无法恢复。聊天记录不受影响，操作记录里每次改写的前 200 字仍保留 90 天。",
-			"tooLong": "最多 {{limit}} 字"
+			"tooLong": "最多 {{limit}} 字",
+			"writeOne": "写一条",
+			"noSecrets": "别写密钥，全局助手和所有 Bot 都能看到原文"
 		},
 		"progress": {
-			"title": "近 30 天",
 			"summary": "近 {{days}} 天：交付 {{shipped}}，归档 {{archived}}，未归档 {{open}}",
-			"shipped": "交付 {{n}}",
-			"archived": "归档 {{n}}",
-			"open": "未归档 {{n}}",
 			"pickDay": "选择日期",
-			"dayValue": "{{date}}：交付 {{shipped}}，归档 {{archived}}，未归档 {{open}}"
+			"dayValue": "{{date}}：交付 {{shipped}}，归档 {{archived}}，未归档 {{open}}",
+			"archivedLabel": "归档",
+			"openLabel": "未归档",
+			"days_one": "近 {{count}} 天",
+			"days_other": "近 {{count}} 天"
 		},
 		"addThreadNoMatch": "没有匹配的线程",
 		"created": "Space「{{name}}」已建好",
-		"openCreated": "打开"
+		"openCreated": "打开",
+		"failed": "失败",
+		"done": "做完了",
+		"noneRunning": "没有在做的",
+		"goPush": "去推送",
+		"goAnswer": "去回答",
+		"askedCount_one": "{{count}} 个",
+		"askedCount_other": "{{count}} 个",
+		"newSchedule": "新建定时"
 	},
 	"tabBar": {
 		"label": "主导航",
@@ -11753,6 +11787,7 @@
 			"refresh": "刷新额度",
 			"fetched": "{{at}}读取",
 			"fetchedNow": "刚刚读取",
+			"lastRead": "{{at}}的数",
 			"early": "约 {{v}}后用完",
 			"resets": "{{v}}后重置",
 			"out": "用完了，{{v}}后重置",
@@ -14244,7 +14279,7 @@
 		"escHint": "Esc 收起"
 	},
 	"keptOrb": {
-		"title": "原来的环境",
+		"away": "找不到",
 		"missing": "保留着，但现在找不到",
 		"found": "已找到",
 		"looking": "正在查找…",
@@ -14487,15 +14522,18 @@
 			"used": "{{name}} 额度已用 {{v}}",
 			"amount": "{{name}} 额度用了 {{v}}",
 			"reset": "{{name}} 额度已重置，等新读数",
+			"lost": "读不到额度",
 			"unread": "额度读不到新数",
-			"accounts": "额度有 {{n}} 个账号，不知道在用哪个"
+			"lastRead": "上次是{{at}}",
+			"expired": "登录失效，要重新登录",
+			"accounts": "额度有 {{n}} 个账号，会用其中一个"
 		},
 		"low": "快用完",
 		"out": "用完了",
 		"allLow": "都快用完",
 		"allOut": "都用完了",
 		"more": "看全部",
-		"unknown": "不知道在用哪个账号",
+		"unknown": "会用其中一个账号",
 		"last": "上次用的",
 		"used": "已用 {{v}}",
 		"page": "去额度页"
@@ -14511,7 +14549,8 @@
 			"headers": "自动认出",
 			"url": "单独地址",
 			"none": "没有额度",
-			"off": "不显示"
+			"off": "不显示",
+			"sub2api": "sub2api"
 		},
 		"how": {
 			"contract": "/v1/quotas",
@@ -14526,7 +14565,8 @@
 		"mode": {
 			"auto": "自动",
 			"url": "单独地址",
-			"off": "不显示"
+			"off": "不显示",
+			"sub2api": "sub2api"
 		},
 		"try": "试一下",
 		"keySent": "用这个供应商的密钥查，只发给 {{host}}",
@@ -14573,7 +14613,13 @@
 			"blocked_address": "这个地址不能连",
 			"busy": "对方在忙",
 			"status": "对方出错了",
-			"no_key": "读不到供应商的密钥"
+			"no_key": "读不到供应商的密钥",
+			"not_scoped": "不是受限密钥",
+			"full_access": "密钥权限太大",
+			"missing_permission": "权限不够",
+			"no_accounts": "没有订阅账号",
+			"unconfirmed": "没能确认这把密钥的权限",
+			"compliance": "对方还没同意合规声明"
 		},
 		"errorDetail": {
 			"status": "对方返回 {{status}}",
@@ -14586,7 +14632,13 @@
 			"timeout": "等了 10 秒",
 			"too_large": "超过 256 KB",
 			"insecure_url": "公网地址不能用 http",
-			"no_key": "密钥写成了环境变量或命令，只在 orb 里有值"
+			"no_key": "密钥写成了环境变量或命令，只在 orb 里有值",
+			"not_scoped": "要以 adm_sc_ 开头，这把没有发出去",
+			"full_access": "它能管整个 sub2api，换一把限定账号的",
+			"missing_permission": "给密钥勾上「查看账户」和「读取额度」",
+			"no_accounts": "给密钥选上订阅账号所在的分组和账户类型",
+			"unconfirmed": "可能被前面的网关拦了，或 sub2api 改了返回",
+			"compliance": "先到 sub2api 后台同意，再回来试"
 		},
 		"bind": {
 			"for": "用于",
@@ -14606,6 +14658,24 @@
 			"odd": "看不出厂家",
 			"noMatch": "没有找到",
 			"done": "完成"
+		},
+		"sub2api": {
+			"urlHint": "https://sub2api.example.com",
+			"key": "限定账号的受限管理密钥",
+			"keyHint": "adm_sc_…",
+			"make": "在 sub2api 的「管理员访问密钥」里新建。分组和账户类型只选要显示的账号，操作只勾「查看账户」和「读取额度」。",
+			"sent": "密钥只发给 {{host}}。它除了看额度，还能看账号信息、让 sub2api 刷新额度",
+			"scope": "密钥除了看额度，还能看账号信息、让 sub2api 刷新额度",
+			"error": {
+				"unauthorized": "密钥不对",
+				"not_found": "没找到 sub2api",
+				"no_key": "没有密钥"
+			},
+			"errorDetail": {
+				"unauthorized": "填错了，或已停用、过期、限制了 IP",
+				"not_found": "检查地址，或升级 sub2api",
+				"no_key": "重新填一次"
+			}
 		}
 	}
 }

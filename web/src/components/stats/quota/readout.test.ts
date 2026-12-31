@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { QuotaAccount, QuotaWindow } from "./quota";
 import { leadWindow, readoutOf } from "./readout";
-import { viewQuota } from "./useQuota";
+import { byRisk, viewQuota } from "./useQuota";
 
 const HOUR = 3_600_000;
 const NOW = new Date(2026, 11, 14, 12).getTime();
@@ -67,7 +67,7 @@ describe("一个账号写哪个窗口", () => {
 	it("只算某个模型的窗口，换了模型就不看", () => {
 		const a = account("a", [
 			win("all", 0.2),
-			win("opus", 1, { scope: "Opus" }),
+			win("opus", 1, { scope: "Opus", models: ["claude-opus-5-5"] }),
 		]);
 		expect(leadWindow(a, "claude-opus-5-5")?.key).toBe("opus");
 		expect(leadWindow(a, "claude-sonnet-5")?.key).toBe("all");
@@ -80,6 +80,53 @@ describe("一个账号写哪个窗口", () => {
 		expect(leadWindow(at(0.55, 0.45), "m", "7d")?.key).toBe("5h");
 		expect(leadWindow(at(0.81, 0.78), "m", "7d")?.key).toBe("5h");
 	});
+});
+
+it("几个账号的先后：用完的、谁先用完谁在前、其余按用量", () => {
+	const list = [
+		account("撑得到", [win("w", 0.95, { left: 0.3 })]),
+		account("一天半后用完", [win("w", 0.71, { ms: 168 * HOUR, left: 80 })]),
+		account("一小时后用完", [win("w", 0.62, { ms: 5 * HOUR, left: 3 })]),
+		account("已用完", [win("w", 1)]),
+	];
+	const kinds = list.map((a) => a.windows[0]?.outlook.kind);
+	expect(kinds).toEqual(["ok", "early", "early", "out"]);
+	const order = ["已用完", "一小时后用完", "一天半后用完", "撑得到"];
+	expect(byRisk(list).map((a) => a.key)).toEqual(order);
+	expect(byRisk(list, "m").map((a) => a.key)).toEqual(order);
+});
+
+it("只剩名字的账号排在最后：不能当成一点没用", () => {
+	const lost = account("只剩名字", [], {
+		stale: true,
+		lost: { source: "sub2api", error: { code: "full_access" } },
+	});
+	const list = [
+		lost,
+		account("没用过", [win("w", 0)]),
+		account("用了些", [win("w", 0.3)]),
+	];
+	const order = ["用了些", "没用过", "只剩名字"];
+	expect(byRisk(list).map((a) => a.key)).toEqual(order);
+	expect(byRisk(list, "m").map((a) => a.key)).toEqual(order);
+	expect(lost.nextReset).toBe(Infinity);
+	// 和读得到的在一起时不下结论，也不说成快用完
+	expect(readoutOf([lost, account("用完", [win("w", 1)])], "m")).toEqual({
+		kind: "accounts",
+		count: 2,
+		level: "ok",
+	});
+	expect(readoutOf([lost], "m")).toEqual({ kind: "unread", lost: lost.lost });
+	expect(
+		readoutOf([lost, account("失效", [], { disabled: true })], "m"),
+	).toEqual({
+		kind: "unread",
+		lost: lost.lost,
+	});
+	// 还有一个只是暂时没读到：不能把原因全算在密钥上
+	expect(
+		readoutOf([lost, account("暂时", [win("w", 0.3)], { stale: true })], "m"),
+	).toEqual({ kind: "unread" });
 });
 
 describe("底部写什么", () => {
@@ -113,16 +160,37 @@ describe("底部写什么", () => {
 	it("每个账号都快用完才变黄，都用完才变红；有一个读不到就不下结论", () => {
 		const low = account("low", [win("w", 0.9)]);
 		const out = account("out", [win("w", 1)]);
-		const dead = account("dead", [win("w", 1)], { stale: true });
+		const dead = account("dead", [win("w", 0.9)], { stale: true });
 		expect(readoutOf([low, out], "m")).toMatchObject({ level: "low" });
 		expect(readoutOf([out, out], "m")).toMatchObject({ level: "out" });
 		expect(readoutOf([out, dead], "m")).toMatchObject({ level: "ok" });
 	});
 
-	it("唯一的账号读不到新数、或登录失效：不拿旧数当现在的", () => {
-		for (const extra of [{ stale: true }, { disabled: true }])
-			expect(readoutOf([account("a", [win("w", 0.5)], extra)], "m")).toEqual({
-				kind: "unread",
-			});
+	it("读不到新数时不拿旧数当现在的；上次就用完、还没重置的照样是用完", () => {
+		const stale = (used: number, left = 1) =>
+			readoutOf(
+				[account("a", [win("w", used, { left })], { stale: true })],
+				"m",
+			);
+		expect(stale(0.9)).toEqual({ kind: "unread", at: NOW });
+		expect(stale(1)).toMatchObject({ kind: "window", level: "out" });
+		expect(stale(1, -1)).toEqual({ kind: "unread", at: NOW });
+		// 没有重置时间：说不准恢复没有
+		const open = win("w", 1, { resetsAt: undefined });
+		expect(readoutOf([account("a", [open], { stale: true })], "m")).toEqual({
+			kind: "unread",
+			at: NOW,
+		});
+		expect(readoutOf([account("a", [open])], "m")).toMatchObject({
+			level: "out",
+		});
+	});
+
+	it("登录都失效了写要重新登录，还有别的账号时不写", () => {
+		const dead = account("dead", [], { disabled: true });
+		expect(readoutOf([dead], "m")).toEqual({ kind: "expired" });
+		expect(readoutOf([dead, account("a", [win("w", 0.5)])], "m")).toMatchObject(
+			{ kind: "accounts", count: 2 },
+		);
 	});
 });

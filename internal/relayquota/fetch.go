@@ -22,6 +22,8 @@ import (
 const (
 	fetchTimeout = 10 * time.Second
 	maxBody      = 256 << 10
+	// maxRefusal 是 4xx 的说明最多读多少。
+	maxRefusal = 16 << 10
 	// maxRetryAfter 是照着对方的 Retry-After 最多等多久。
 	maxRetryAfter = 24 * time.Hour
 )
@@ -59,8 +61,18 @@ func fail(code apigen.RelayQuotaErrorCode) *apigen.RelayQuotaError {
 	return &apigen.RelayQuotaError{Code: code}
 }
 
+// credential 是放进请求头的令牌。
+type credential struct{ header, value string }
+
+func bearer(token string) credential {
+	if token == "" {
+		return credential{}
+	}
+	return credential{"Authorization", "Bearer " + token}
+}
+
 // fetch 用 GET 取一次额度，不跟跳转。令牌只会发给 raw 自己的地址。
-func fetch(ctx context.Context, raw, token string) (answer, *apigen.RelayQuotaError) {
+func fetch(ctx context.Context, raw string, c credential) (answer, *apigen.RelayQuotaError) {
 	ctx, cancel := context.WithTimeout(ctx, fetchTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, raw, nil)
@@ -69,8 +81,8 @@ func fetch(ctx context.Context, raw, token string) (answer, *apigen.RelayQuotaEr
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", "Oryn")
-	if token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
+	if c.header != "" {
+		req.Header.Set(c.header, c.value)
 	}
 	tr := &http.Transport{DisableKeepAlives: true, TLSHandshakeTimeout: fetchTimeout}
 	if proxy, _ := http.ProxyFromEnvironment(req); proxy != nil {
@@ -96,6 +108,11 @@ func fetch(ctx context.Context, raw, token string) (answer, *apigen.RelayQuotaEr
 	}
 	defer resp.Body.Close()
 	out := answer{wait: retryAfter(resp.Header.Get("Retry-After"))}
+	if resp.StatusCode/100 == 4 {
+		// sub2api 的拒绝要看是谁说的；读不出来就当没有
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, maxRefusal))
+		_ = json.Unmarshal(b, &out.body)
+	}
 	switch c := resp.StatusCode; {
 	case c/100 == 2:
 	case c/100 == 3:
