@@ -1,9 +1,9 @@
 /**
- * Space 页的「笔记」小节：主人的笔记（可编辑，与目标同级）与协调者自己的笔记（只读，可清空）分开显示，各开一个对话框。
+ * Space 侧栏的「笔记」：主人的笔记（就地编辑，与目标同级）与协调者自己的笔记（只读，可清空）分开显示，都是全文。
  *
  * 两份都带修订号。编辑期间主人的笔记在别处变了，或保存时服务端回 409，保留草稿并让主人选择载入最新还是覆盖；清空协调者的笔记
- * 只对正在显示的那一版生效，它刚改写过就拒绝，看过新内容再清。协调者的笔记可能抄录了不可信内容，按纯文本显示，不渲染 Markdown
- * （不会加载其中的图片与链接）。
+ * 只对正在显示的那一版生效，它刚改写过就拒绝，看过新内容再清。协调者的笔记可能抄录了不可信内容，按 Markdown 排，其中的 HTML 只当
+ * 文字，网页图片不加载、只留链接（同协调者的提问）。没保存的草稿留着：换页签、换页再回来还在编辑。
  */
 
 import { type ReactNode, useRef, useState } from "react";
@@ -11,18 +11,21 @@ import { useTranslation } from "react-i18next";
 import {
 	isNotesConflict,
 	SPACE_NOTES_LIMIT,
+	type Space,
 	type SpaceNotes as SpaceNotesData,
 	useClearSpaceAgentNotes,
 	usePutSpaceOwnerNotes,
 	useSpaceNotes,
 } from "../../api/space-queries";
 import { confirmAction } from "../../lib/confirm";
-import { useMounted } from "../../lib/dialog-draft";
+import { confirmDiscard, useMounted } from "../../lib/dialog-draft";
 import { formatRelative } from "../../lib/format";
 import { useKeptDraft } from "../../state/kept-drafts";
+import { RAIL_LINK, RailLoadError, RailSection } from "../rail/parts";
+import { AskProse, AskScope } from "../thread/AskRich";
 import { Callout } from "../ui/data";
-import { Button, Dialog, ErrorText, TextArea } from "../ui/primitives";
-import { EmptyLine, LoadError, Skeleton } from "../ui/QueryState";
+import { Button, ErrorText, TextArea } from "../ui/primitives";
+import { Skeleton } from "../ui/QueryState";
 
 /** 没保存的草稿与它依据的修订号。 */
 interface Draft {
@@ -30,57 +33,40 @@ interface Draft {
 	base: number;
 }
 
-function NoteCard({
-	title,
-	text,
-	empty,
-	updatedAt,
-	action,
-	testId,
-	onOpen,
+type SpaceRef = Pick<Space, "id" | "threadId">;
+
+const NOTE =
+	"m-0 mx-2 rounded-lg bg-raised px-3 py-2.5 text-sm leading-[1.65] [overflow-wrap:anywhere]";
+
+function HeadAction({
+	label,
+	danger = false,
+	busy,
+	onClick,
+	children,
 }: {
-	title: string;
-	text: string;
-	empty: string;
-	updatedAt?: number;
-	action: string;
-	testId: string;
-	onOpen: () => void;
+	/** 读屏用：两份笔记都有自己的按钮 */
+	label: string;
+	/** 做了找不回来：红字 */
+	danger?: boolean;
+	busy?: boolean;
+	onClick: () => void;
+	children: ReactNode;
 }): ReactNode {
-	const { t } = useTranslation();
 	return (
-		<div
-			data-testid={testId}
-			className="flex flex-col gap-1 rounded-md border border-border px-3 py-2"
+		<button
+			type="button"
+			aria-label={label}
+			disabled={busy}
+			className={`${RAIL_LINK} h-7 text-xs ${danger ? "text-err!" : ""}`}
+			onClick={onClick}
 		>
-			<div className="flex items-center gap-2">
-				<h4 className="m-0 min-w-0 flex-1 truncate font-medium text-fg text-xs">
-					{title}
-				</h4>
-				{text && updatedAt !== undefined && (
-					<span className="shrink-0 text-faint text-xs">
-						{formatRelative(updatedAt)}
-					</span>
-				)}
-				<Button
-					size="sm"
-					variant="ghost"
-					aria-label={t("space.notes.openLabel", { action, title })}
-					onClick={onOpen}
-				>
-					{action}
-				</Button>
-			</div>
-			<p
-				className={`m-0 line-clamp-3 whitespace-pre-wrap text-xs leading-relaxed [overflow-wrap:anywhere] ${text ? "text-muted" : "text-faint"}`}
-			>
-				{text || empty}
-			</p>
-		</div>
+			{children}
+		</button>
 	);
 }
 
-function OwnerNotesDialog({
+function OwnerEditor({
 	spaceId,
 	notes,
 	draft,
@@ -113,109 +99,103 @@ function OwnerNotesDialog({
 					onDraft({ text: latest.current, base });
 					return;
 				}
-				// 关掉对话框后又打开改过的，同样留着
+				// 换走后又回来改过的，同样留着
 				onDraft((now) => (now && now.text !== text ? { ...now, base } : null));
 				if (mounted.current) onClose();
 			},
 			() => undefined, // 错误显示在下方，草稿留着
 		);
+	const cancel = async () => {
+		if (draft && !(await confirmDiscard(t))) return;
+		onDraft(null);
+		onClose();
+	};
 	return (
-		<Dialog
-			open
-			onClose={onClose}
-			title={t("space.notes.owner")}
-			footer={
-				<>
-					<span
-						role={over ? "alert" : undefined}
-						className={`min-w-0 flex-1 self-center text-xs tabular-nums ${over ? "text-err" : "text-faint"}`}
-					>
-						{over
-							? t("space.notes.tooLong", { limit: SPACE_NOTES_LIMIT })
-							: `${count} / ${SPACE_NOTES_LIMIT}`}
-					</span>
-					<Button onClick={onClose}>{t("common.cancel")}</Button>
-					<Button
-						variant="primary"
-						busy={put.isPending}
-						disabled={
-							draft === null || draft.text === notes.ownerNotes || over || stale
-						}
-						onClick={() => draft && void save(draft.base)}
-					>
-						{t("common.save")}
-					</Button>
-				</>
-			}
-		>
-			<div className="flex flex-col gap-2">
-				<p className="m-0 text-muted text-xs">{t("space.notes.ownerHint")}</p>
-				{stale && (
-					<Callout
-						tone="warn"
-						role="alert"
-						title={t("space.notes.ownerChanged")}
-					>
-						<p className="m-0 max-h-32 overflow-y-auto whitespace-pre-wrap [overflow-wrap:anywhere]">
-							{notes.ownerNotes || t("space.notes.ownerEmpty")}
-						</p>
-						<div className="mt-2 flex flex-wrap gap-2">
-							<Button
-								size="sm"
-								onClick={() => {
-									put.reset();
-									onDraft(null);
-								}}
-							>
-								{t("space.notes.useLatest")}
-							</Button>
-							<Button
-								size="sm"
-								disabled={over}
-								onClick={() => void save(notes.ownerRevision)}
-							>
-								{t("space.notes.overwrite")}
-							</Button>
-						</div>
-					</Callout>
-				)}
-				<TextArea
-					mono={false}
-					rows={12}
-					className="text-sm"
-					aria-label={t("space.notes.owner")}
-					aria-invalid={over || undefined}
-					value={text}
-					data-draft-kept=""
-					onChange={(e) =>
-						// 改回原样 = 没写过
-						onDraft(
-							e.target.value === notes.ownerNotes
-								? null
-								: {
-										text: e.target.value,
-										base: draft?.base ?? notes.ownerRevision,
-									},
-						)
-					}
-				/>
-				{!isNotesConflict(put.error) && <ErrorText error={put.error} />}
+		<div data-testid="space-owner-editor" className="flex flex-col gap-2 px-2">
+			{stale && (
+				<Callout tone="warn" role="alert" title={t("space.notes.ownerChanged")}>
+					<p className="m-0 max-h-32 overflow-y-auto whitespace-pre-wrap [overflow-wrap:anywhere]">
+						{notes.ownerNotes || t("space.notes.ownerEmpty")}
+					</p>
+					<div className="mt-2 flex flex-wrap gap-2">
+						<Button
+							size="sm"
+							onClick={() => {
+								put.reset();
+								onDraft(null);
+							}}
+						>
+							{t("space.notes.useLatest")}
+						</Button>
+						<Button
+							size="sm"
+							disabled={over}
+							onClick={() => void save(notes.ownerRevision)}
+						>
+							{t("space.notes.overwrite")}
+						</Button>
+					</div>
+				</Callout>
+			)}
+			<TextArea
+				autoFocus
+				mono={false}
+				rows={8}
+				className="text-sm"
+				aria-label={t("space.notes.owner")}
+				aria-invalid={over || undefined}
+				value={text}
+				data-draft-kept=""
+				onChange={(e) =>
+					// 改回原样 = 没写过
+					onDraft(
+						e.target.value === notes.ownerNotes
+							? null
+							: {
+									text: e.target.value,
+									base: draft?.base ?? notes.ownerRevision,
+								},
+					)
+				}
+			/>
+			<p className="m-0 text-faint text-xs">{t("space.notes.noSecrets")}</p>
+			{!isNotesConflict(put.error) && <ErrorText error={put.error} />}
+			<div className="flex items-center gap-2">
+				<span
+					role={over ? "alert" : undefined}
+					className={`min-w-0 flex-1 text-xs tabular-nums ${over ? "text-err" : "text-faint"}`}
+				>
+					{over
+						? t("space.notes.tooLong", { limit: SPACE_NOTES_LIMIT })
+						: `${count} / ${SPACE_NOTES_LIMIT}`}
+				</span>
+				<Button size="sm" onClick={() => void cancel()}>
+					{t("common.cancel")}
+				</Button>
+				<Button
+					size="sm"
+					variant="primary"
+					busy={put.isPending}
+					disabled={draft === null || over || stale}
+					onClick={() => draft && void save(draft.base)}
+				>
+					{t("common.save")}
+				</Button>
 			</div>
-		</Dialog>
+		</div>
 	);
 }
 
-function AgentNotesDialog({
-	spaceId,
+function AgentNotes({
+	space,
 	notes,
-	onClose,
 }: {
-	spaceId: string;
+	space: SpaceRef;
 	notes: SpaceNotesData;
-	onClose: () => void;
 }): ReactNode {
 	const { t } = useTranslation();
-	const clear = useClearSpaceAgentNotes(spaceId);
+	const clear = useClearSpaceAgentNotes(space.id);
+	const title = t("space.notes.coordinator");
 	const onClear = async () => {
 		// 确认框开着时协调者可能又改写了：清空的始终是点按钮时看到的那一版
 		const { notesRevision } = notes;
@@ -228,107 +208,135 @@ function AgentNotesDialog({
 		if (ok) clear.mutate(notesRevision);
 	};
 	return (
-		<Dialog
-			open
-			onClose={onClose}
-			title={t("space.notes.coordinator")}
-			footer={
-				<>
-					<Button
-						variant="danger"
-						pending={clear.isPending}
-						disabled={!notes.notes}
-						onClick={() => void onClear()}
-					>
-						{t("space.notes.clear")}
-					</Button>
-					<Button onClick={onClose}>{t("common.close")}</Button>
-				</>
+		<RailSection
+			testId="space-agent-notes"
+			title={<span title={t("space.notes.coordinatorHint")}>{title}</span>}
+			right={
+				notes.notes && (
+					<span className="flex items-center gap-1">
+						{notes.notesUpdatedAt !== undefined && (
+							<span className="font-normal text-2xs text-faint">
+								{formatRelative(notes.notesUpdatedAt)}
+							</span>
+						)}
+						<HeadAction
+							label={t("space.notes.openLabel", {
+								action: t("space.notes.clear"),
+								title,
+							})}
+							danger
+							busy={clear.isPending}
+							onClick={() => void onClear()}
+						>
+							{t("space.notes.clear")}
+						</HeadAction>
+					</span>
+				)
 			}
 		>
-			<div className="flex flex-col gap-2">
-				<p className="m-0 text-muted text-xs">
-					{t("space.notes.coordinatorHint")}
+			{clear.error && (
+				<div className="px-2 pb-2">
+					{isNotesConflict(clear.error) ? (
+						<Callout tone="warn" role="alert">
+							{t("space.notes.coordinatorChanged")}
+						</Callout>
+					) : (
+						<ErrorText error={clear.error} />
+					)}
+				</div>
+			)}
+			{notes.notes ? (
+				<div
+					data-testid="space-agent-notes-text"
+					className={`${NOTE} [&_.md]:text-sm! [&_.md]:leading-[1.65]!`}
+				>
+					<AskScope threadId={space.threadId} text={notes.notes} libraryOnly>
+						<AskProse text={notes.notes} />
+					</AskScope>
+				</div>
+			) : (
+				<p
+					data-testid="space-agent-notes-text"
+					className="m-0 px-2 text-faint text-sm"
+				>
+					{t("space.notes.coordinatorEmpty")}
 				</p>
-				{isNotesConflict(clear.error) ? (
-					<Callout tone="warn" role="alert">
-						{t("space.notes.coordinatorChanged")}
-					</Callout>
-				) : (
-					<ErrorText error={clear.error} />
-				)}
-				{notes.notes ? (
-					<p
-						data-testid="space-agent-notes-text"
-						className="m-0 whitespace-pre-wrap text-fg text-sm leading-relaxed [overflow-wrap:anywhere]"
-					>
-						{notes.notes}
-					</p>
-				) : (
-					<EmptyLine testId="space-agent-notes-text">
-						{t("space.notes.coordinatorEmpty")}
-					</EmptyLine>
-				)}
-			</div>
-		</Dialog>
+			)}
+		</RailSection>
 	);
 }
 
-export function SpaceNotes({ spaceId }: { spaceId: string }): ReactNode {
+export function SpaceNotes({ space }: { space: SpaceRef }): ReactNode {
 	const { t } = useTranslation();
+	const spaceId = space.id;
 	const query = useSpaceNotes(spaceId);
-	const [open, setOpen] = useState<"owner" | "coordinator" | null>(null);
 	const [draft, setDraft] = useKeptDraft<Draft | null>(
 		`space-notes:${spaceId}`,
 		null,
 	);
+	const [opened, setOpened] = useState(draft !== null);
+	const editing = opened || draft !== null;
 	const notes = query.data;
+	const owner = t("space.notes.owner");
+	const action = notes?.ownerNotes
+		? t("common.edit")
+		: t("space.notes.writeOne");
 	return (
-		<section data-testid="space-notes" className="flex flex-col gap-1.5">
-			<h3 className="font-semibold text-muted text-xs">
-				{t("space.notes.title")}
-			</h3>
-			<LoadError query={query} />
+		<div data-testid="space-notes">
+			<RailLoadError queries={[query]} />
 			{!notes ? (
-				!query.error && <Skeleton variant="rows" count={2} />
+				!query.error && (
+					<div className="px-4 pt-2">
+						<Skeleton variant="rows" count={3} />
+					</div>
+				)
 			) : (
 				<>
-					<NoteCard
+					<RailSection
 						testId="space-owner-notes"
-						title={t("space.notes.owner")}
-						text={notes.ownerNotes}
-						empty={t("space.notes.ownerEmpty")}
-						updatedAt={notes.ownerUpdatedAt}
-						action={t("common.edit")}
-						onOpen={() => setOpen("owner")}
-					/>
-					<NoteCard
-						testId="space-agent-notes"
-						title={t("space.notes.coordinator")}
-						text={notes.notes}
-						empty={t("space.notes.coordinatorEmpty")}
-						updatedAt={notes.notesUpdatedAt}
-						action={t("space.notes.view")}
-						onOpen={() => setOpen("coordinator")}
-					/>
-					{open === "owner" && (
-						<OwnerNotesDialog
-							spaceId={spaceId}
-							notes={notes}
-							draft={draft}
-							onDraft={setDraft}
-							onClose={() => setOpen(null)}
-						/>
-					)}
-					{open === "coordinator" && (
-						<AgentNotesDialog
-							spaceId={spaceId}
-							notes={notes}
-							onClose={() => setOpen(null)}
-						/>
-					)}
+						title={owner}
+						right={
+							!editing && (
+								<span className="flex items-center gap-1">
+									{notes.ownerNotes && notes.ownerUpdatedAt !== undefined && (
+										<span className="font-normal text-2xs text-faint">
+											{formatRelative(notes.ownerUpdatedAt)}
+										</span>
+									)}
+									<HeadAction
+										label={t("space.notes.openLabel", {
+											action,
+											title: owner,
+										})}
+										onClick={() => setOpened(true)}
+									>
+										{action}
+									</HeadAction>
+								</span>
+							)
+						}
+					>
+						{editing ? (
+							<OwnerEditor
+								spaceId={spaceId}
+								notes={notes}
+								draft={draft}
+								onDraft={setDraft}
+								onClose={() => setOpened(false)}
+							/>
+						) : notes.ownerNotes ? (
+							<p className={`${NOTE} whitespace-pre-wrap`}>
+								{notes.ownerNotes}
+							</p>
+						) : (
+							<p className="m-0 px-2 text-faint text-sm">
+								{t("space.notes.ownerEmpty")}
+							</p>
+						)}
+					</RailSection>
+					<AgentNotes space={space} notes={notes} />
 				</>
 			)}
-		</section>
+		</div>
 	);
 }

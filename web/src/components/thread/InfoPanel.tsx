@@ -146,6 +146,7 @@ import {
 } from "./ServicesSection";
 import { SessionFilesRow } from "./SessionFiles";
 import { SshSection } from "./SshSection";
+import { StartFix } from "./StartFix";
 import { SubagentFace } from "./SubagentFace";
 import { SubagentLayer } from "./SubagentLayer";
 import { SettledFold, useSettled } from "./settle";
@@ -890,20 +891,18 @@ function WorkspaceSection({
 }
 
 /**
- * orb 没能启动：大字说出了什么事、一句原因，下面重试；「日志」看服务端给的原文，「机器」点开规格与环境。
- * box 的启停只由 Boxes 页决定（主人停下的 box 唤醒会被拒绝，想运行的由它自己重试），不给「重试」。
+ * orb 没能启动：大字说出了什么事、一句原因，下面重试（给哪个按钮见 `StartFix`）；
+ * 「日志」看服务端给的原文，「机器」点开规格与环境。
  */
 function StartFailed({
 	threadId,
 	orb,
-	box,
 	opened,
 	onOpen,
 	children,
 }: {
 	threadId: string;
 	orb: Orb;
-	box: Schemas["Box"] | undefined;
 	opened: boolean;
 	onOpen: () => void;
 	/** 换 orb、内存紧张等提示行 */
@@ -912,7 +911,6 @@ function StartFailed({
 	const { t } = useTranslation();
 	const [log, setLog] = useState(false);
 	const thread = useThread(threadId, (s) => s.thread?.error);
-	const retry = useMutation({ mutationFn: () => wakeThread(threadId) });
 	const raw = orb.failureReason ?? "";
 	const lost = lostReasonKey(raw);
 	const why =
@@ -939,18 +937,12 @@ function StartFailed({
 						{why || t("env.noReason")}
 					</p>
 					<div className="mt-3 flex flex-wrap items-center gap-2">
-						{!orb.box ? (
-							<Button
-								variant="accent"
-								icon="refresh"
-								busy={retry.isPending}
-								onClick={() => retry.mutate()}
-							>
-								{t("env.retry")}
-							</Button>
-						) : (
-							box && <BoxStartLink box={box} />
-						)}
+						<StartFix
+							threadId={threadId}
+							orb={orb}
+							variant="accent"
+							icon="refresh"
+						/>
 						{raw && (
 							<Button variant="ghost" onClick={() => setLog(true)}>
 								{t("env.log")}
@@ -973,9 +965,6 @@ function StartFailed({
 								className="text-faint"
 							/>
 						</Button>
-					</div>
-					<div className="empty:hidden">
-						<ErrorText error={retry.error} />
 					</div>
 					<div className="mt-1.5 -mb-1.5">{children}</div>
 				</div>
@@ -1066,7 +1055,6 @@ function OrbSection({ threadId }: { threadId: string }) {
 				<StartFailed
 					threadId={threadId}
 					orb={orb}
-					box={box}
 					opened={layer.expanded}
 					onOpen={layer.onToggle}
 				>
@@ -1163,7 +1151,7 @@ function OrbSection({ threadId }: { threadId: string }) {
 								/>
 							)}
 						</button>
-						{orb.box && stopped && box ? (
+						{orb.box && stopped ? (
 							<div className="pr-3">
 								<BoxStartLink box={box} />
 							</div>

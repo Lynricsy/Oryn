@@ -1,5 +1,5 @@
 /**
- * 定时列表的一行（项目设置里的「定时任务」、Space 页的「定时」小节共用；自动化页用卡片），D 的 `GroupRow`，放在 `GroupList` 里：
+ * 定时列表的一行（项目设置里的「定时任务」；自动化页用卡片，Space 侧栏用窄行），D 的 `GroupRow`，放在 `GroupList` 里：
  * 标题 = 名称或线程标题（点击 = 编辑，对话框由调用方渲染）与 `由 agent 创建` 徽标；
  * 说明 = 所属的专职 Bot（M44，主 Bot 不显示）、表达式摘要、下次运行（「手动 / Webhook」启用时
  * 不显示）、入站 Webhook 标记、运行前闸门摘要（主机 + 命令首行）；
@@ -32,7 +32,7 @@ import {
 } from "../ui/primitives";
 import { GroupRow, StatusCell, StatusText } from "../ui/workbench";
 
-const LAST_TONE: Record<Schemas["ScheduleRunStatus"], Tone> = {
+export const LAST_TONE: Record<Schemas["ScheduleRunStatus"], Tone> = {
 	pending: "neutral",
 	running: "accent",
 	needs_input: "accent",
@@ -218,7 +218,7 @@ export function ScheduleRow({
 					<StatusCell>
 						{s.lastRun && (
 							<StatusText tone={LAST_TONE[s.lastRun.status]}>
-								{t(`schedule.runStatus.${s.lastRun.status}`)}
+								{t(`schedule.lastStatus.${s.lastRun.status}`)}
 							</StatusText>
 						)}
 					</StatusCell>

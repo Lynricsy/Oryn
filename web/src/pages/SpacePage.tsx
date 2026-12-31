@@ -1,9 +1,9 @@
 /**
  * Space 页（M9）：Space = 名称 + 目标 + 默认项目 + 一个协调聊天。
- * expanded：聊天列（`ThreadScreen variant="coordinator"`）+ 右列（进度图 → 笔记 → 定时 → 线程），与线程页右栏同一套开关、关闭钮与拖宽，
+ * expanded：聊天列（`ThreadScreen variant="coordinator"`）+ 侧栏（`SpaceRail`：现在 / 笔记 / 定时），与线程页右栏同一套开关、收起钮与拖宽，
  *   开合和列宽记在 `uiStore.spaceSide*`，与线程页分开。
- * medium：页头下一条两项标签「聊天 | 线程」，「线程」标签里是进度图、笔记、定时与线程列表；聊天切走时保持挂载。
- * compact：同两个视图，页头右边的圆钮打开「线程」，那一页左上角返回对话。
+ * medium：页头下一条两项标签「聊天 | 概览」，「概览」里是同一个侧栏；聊天切走时保持挂载。
+ * compact：同两个视图，页头右边的圆钮打开侧栏，那一页左上角返回对话。
  * 页头：项目、Space 名、可点开编辑的目标、菜单（编辑 / 归档 / 删除）；手机是同线程页的三件玻璃（`CompactHeader`），
  * 项目与目标在标题胶囊第二行，操作在标题菜单里。
  * 进度图在本 Space 线程的归档 / 交付 / 新建变化时重取（Space 没有实时推送，线程索引有）。
@@ -25,7 +25,6 @@ import {
 	type Space,
 	useDeleteSpace,
 	useSpace,
-	useSpaceProgress,
 	useUpdateSpace,
 } from "../api/space-queries";
 import { isMissing, NotFoundPage } from "../components/layout/NotFoundPage";
@@ -33,24 +32,14 @@ import {
 	NativePageHeader,
 	useNativePage,
 } from "../components/layout/PageHeader";
-import {
-	ChromeTail,
-	useChromeSides,
-} from "../components/layout/WindowControls";
 import { RailPageHead } from "../components/rail/RailPageHead";
-import {
-	RailCollapse,
-	RailToggle,
-	TOGGLE_FLAT,
-} from "../components/rail/RailToggle";
+import { RailToggle, TOGGLE_FLAT } from "../components/rail/RailToggle";
 import "../components/rail/rail.css";
 import { useReturnMotion } from "../components/rail/rail-motion";
 import { useRailFocus } from "../components/rail/use-rail-focus";
 import { SpaceDialog } from "../components/space/SpaceDialog";
-import { SpaceNotes } from "../components/space/SpaceNotes";
-import { SpaceProgress } from "../components/space/SpaceProgress";
-import { SpaceSchedules } from "../components/space/SpaceSchedules";
-import { SpaceThreads } from "../components/space/SpaceThreads";
+import { SpaceRail } from "../components/space/SpaceRail";
+import { useSpaceWaiting } from "../components/space/space-waiting";
 import { badgeSeg, CompactHeader } from "../components/thread/CompactHeader";
 import { CoordinatorHeader } from "../components/thread/CoordinatorHeader";
 import {
@@ -67,7 +56,7 @@ import {
 	type MenuItem,
 	tabClass,
 } from "../components/ui/primitives";
-import { LoadError, QueryState, Skeleton } from "../components/ui/QueryState";
+import { LoadError, Skeleton } from "../components/ui/QueryState";
 import { useBackGuard } from "../lib/back-guard";
 import { confirmAction } from "../lib/confirm";
 import { ConversationThreadContext } from "../lib/conversation-thread";
@@ -154,12 +143,15 @@ function SpaceHeader({
 	layout,
 	view,
 	sideOpen,
+	waiting,
 	onEdit,
 }: {
 	space: Space;
 	layout: ScreenHeaderLayout;
 	/** 宽屏右列的开合；不给就没有开关（右列此时是标签） */
 	sideOpen?: boolean;
+	/** 等你的事数：侧栏收着时写在开关角上 */
+	waiting: number;
 	/** 手机：页头右边的圆钮打开「线程」那一页；宽屏不给 */
 	view?: { onThreads: () => void };
 	onEdit: () => void;
@@ -242,8 +234,8 @@ function SpaceHeader({
 	};
 	if (view) {
 		const threads = {
-			icon: "list",
-			label: t("space.tab.threads"),
+			icon: "panel",
+			label: t("rail.open"),
 			onSelect: view.onThreads,
 		} as const;
 		return (
@@ -318,6 +310,10 @@ function SpaceHeader({
 						id: "threads",
 						...threads,
 						attrs: { "data-space-tab": "threads" },
+						...(waiting > 0 && {
+							note: waiting > 99 ? "99+" : String(waiting),
+							label: `${t("rail.open")}, ${t("inbox.waiting", { count: waiting })}`,
+						}),
 					},
 				]}
 			/>
@@ -362,7 +358,7 @@ function SpaceHeader({
 					{sideOpen === false && (
 						<RailToggle
 							open={false}
-							waiting={0}
+							waiting={waiting}
 							onToggle={() => uiStore.getState().setSpaceSide(true)}
 							className={TOGGLE_FLAT}
 							size={16}
@@ -371,31 +367,6 @@ function SpaceHeader({
 				</>
 			}
 		/>
-	);
-}
-
-/** 右列 / 「线程」标签：进度图、笔记、定时、线程。 */
-function SpaceSide({ space }: { space: Space }): ReactNode {
-	const { t } = useTranslation();
-	const progress = useSpaceProgress(space.id);
-	return (
-		<div className="flex flex-col gap-5">
-			<section className="flex flex-col gap-2">
-				<h3 className="font-semibold text-muted text-xs">
-					{t("space.progress.title")}
-				</h3>
-				<QueryState
-					query={progress}
-					skeleton={<Skeleton variant="block" height={96} />}
-				>
-					{(data) => <SpaceProgress days={data.days} />}
-				</QueryState>
-			</section>
-			<SpaceNotes key={space.id} spaceId={space.id} />
-			{/* 换 Space 时重建：填到一半的新定时、打开的线程选择器不带到另一个 Space */}
-			<SpaceSchedules key={`schedules:${space.id}`} space={space} />
-			<SpaceThreads key={`threads:${space.id}`} spaceId={space.id} />
-		</div>
 	);
 }
 
@@ -429,7 +400,6 @@ function SpaceView({
 	const bp = useBreakpoint();
 	const expanded = bp === "expanded";
 	const compact = bp === "compact";
-	const chromeRight = useChromeSides().right !== null;
 	const sideOpen = useUi((x) => x.spaceSideOpen);
 	const sideWidth = useUi((x) => x.spaceSideWidth);
 	const side = usePresence(expanded && sideOpen, PANEL_ANIM_MS);
@@ -437,6 +407,8 @@ function SpaceView({
 	const [tab, setTab] = useState<SpaceTab>("chat");
 	const chatKey = useChatKey();
 	const native = useNativePage();
+	const waiting = useSpaceWaiting(spaceId);
+	const navigate = useNavigate();
 	const chatRef = useRef<HTMLDivElement>(null);
 	const sideRef = useRef<HTMLElement>(null);
 	useRailFocus(expanded ? sideOpen : tab !== "chat", chatRef, sideRef);
@@ -453,7 +425,16 @@ function SpaceView({
 	const [sideMounted, setSideMounted] = useState(false);
 	if (!sideMounted && (expanded ? sideOpen : tab !== "chat"))
 		setSideMounted(true);
+	// 提问卡在对话输入框上方：露出对话，翻到还没答的那张并展开（`?question=`，与通知点进来是同一条路）
+	const onAnswer = () => {
+		setTab("chat");
+		void navigate(
+			{ search: `?question=${waiting.questionIds.join(",")}` },
+			{ replace: true },
+		);
+	};
 	const s = space.data;
+	const waits = waiting.count;
 	const header = useMemo(
 		() =>
 			s
@@ -465,11 +446,12 @@ function SpaceView({
 								compact ? { onThreads: () => setTab("threads") } : undefined
 							}
 							sideOpen={expanded ? sideOpen : undefined}
+							waiting={waits}
 							onEdit={() => onEdit(s)}
 						/>
 					)
 				: undefined,
-		[s, onEdit, compact, expanded, sideOpen],
+		[s, onEdit, compact, expanded, sideOpen, waits],
 	);
 	if (!s || !header) {
 		if (space.isPending)
@@ -533,11 +515,12 @@ function SpaceView({
 					data-testid={expanded ? "space-side" : undefined}
 					aria-label={expanded ? t("nav.infoPanel") : undefined}
 					hidden={!sideShown}
+					data-rail-cover={compact && !native ? "" : undefined}
 					inert={expanded && !sideOpen}
 					// 与线程页的面板列同一套开合与列宽；收起后只是 hidden，写到一半的内容不丢
 					className={`h-full min-w-0 ${
 						!expanded
-							? "flex-1"
+							? "relative flex-1"
 							: `relative shrink-0 transition-[width,margin-left] duration-[260ms] ease-out motion-reduce:transition-none [&.is-resizing]:transition-none ${side.shown ? "ml-2 w-[var(--pw-eff)]" : "ml-0 w-0"}`
 					}`}
 					style={
@@ -558,7 +541,7 @@ function SpaceView({
 					)}
 					<Sheet
 						inset={expanded}
-						className={`flex h-full min-w-0 flex-col ${
+						className={`relative flex h-full min-w-0 flex-col ${
 							expanded
 								? `w-[var(--pw-eff)] transition-opacity duration-[260ms] ease-out ${side.shown ? "opacity-100" : "opacity-0"} ${DC_SHEET_RIGHT}`
 								: compact && !native
@@ -566,20 +549,6 @@ function SpaceView({
 									: ""
 						}`}
 					>
-						{expanded && (
-							<div
-								data-window-drag={chromeRight ? "" : undefined}
-								className="flex h-12 shrink-0 items-center gap-1 pr-2 pl-4"
-							>
-								<h2 className="min-w-0 flex-1 truncate font-semibold text-sm">
-									{t("nav.infoPanel")}
-								</h2>
-								<RailCollapse
-									onClose={() => uiStore.getState().setSpaceSide(false)}
-								/>
-								<ChromeTail />
-							</div>
-						)}
 						{/* 只在露着时挂：它在时会撤掉外壳的顶部安全区，聊天那一页自己也在管 */}
 						{compact &&
 							(native ? (
@@ -617,11 +586,21 @@ function SpaceView({
 						)}
 						<div
 							data-testid={expanded ? undefined : "space-side"}
-							className={`min-h-0 flex-1 overflow-y-auto ${expanded ? "px-4 pt-1 pb-4" : "px-3 pt-2 pb-safe sm:px-5"}`}
+							className="min-h-0 flex-1"
 						>
-							<div className={expanded ? undefined : "mx-auto max-w-2xl pb-6"}>
-								<SpaceSide space={s} />
-							</div>
+							<SpaceRail
+								key={s.id}
+								space={s}
+								waiting={waiting}
+								cover={compact && !native}
+								wide={bp === "medium"}
+								onClose={
+									expanded
+										? () => uiStore.getState().setSpaceSide(false)
+										: undefined
+								}
+								onAnswer={onAnswer}
+							/>
 						</div>
 					</Sheet>
 				</aside>

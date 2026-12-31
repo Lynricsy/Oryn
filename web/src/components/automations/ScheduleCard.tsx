@@ -63,7 +63,7 @@ function useTagText(
 			return t("automation.state.failedStopped", { n: s.failures });
 		return s.failures > 1
 			? t("automation.state.failedTimes", { n: s.failures })
-			: t("schedule.runStatus.failed");
+			: t("schedule.lastStatus.failed");
 	}
 	if (state === "off")
 		// 被停掉后又手动跑成了：不再提失败，只说停着
@@ -72,7 +72,7 @@ function useTagText(
 			: t("schedule.paused");
 	if (state === "open") return t("automation.state.open");
 	if (state === "never") return t("automation.state.never");
-	return last ? t(`schedule.runStatus.${last.status}`) : "";
+	return last ? t(`schedule.lastStatus.${last.status}`) : "";
 }
 
 /** 大字：下次几点；停着的写原来的钟点；没有钟点的写怎么触发。 */

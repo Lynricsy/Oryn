@@ -19,7 +19,6 @@ import { useTranslation } from "react-i18next";
 import { useBots } from "../../../api/bot-queries";
 import type { Schemas, Thread, ThreadState } from "../../../api/client";
 import { useBotIdentityRaw } from "../../../api/identity-queries";
-import { useOwnerQuestions } from "../../../api/owner-question-queries";
 import { useArchivedThreads, useProjects } from "../../../api/queries";
 import { useRooms } from "../../../api/room-queries";
 import { useSchedules } from "../../../api/schedule-queries";
@@ -47,6 +46,7 @@ import {
 	prStatusText,
 } from "../../github/PrChip";
 import { MemberStack, useBotNames } from "../../room/members";
+import { useSpaceWaiting } from "../../space/space-waiting";
 import { approvalLine } from "../../thread/approval-title";
 import { AgentAvatar, agentStateLabel } from "../../transcript/AgentAvatar";
 import {
@@ -816,7 +816,7 @@ function SpaceCard({ id, ...surface }: CardProps): ReactNode {
 	const space = useSpaces().data?.spaces.find((s) => s.id === id);
 	const project = useProject(space?.projectId);
 	const chat = useIndex((s) => (space ? s.threads[space.threadId] : undefined));
-	const asking = useOwnerQuestions().filter((q) => q.spaceId === id).length;
+	const waiting = useSpaceWaiting(id).count;
 	const threads = useWorkThreads((th) => th.spaceId === id);
 	const orbs = useCardOrbs(
 		(o) => o.id === chat?.orbId || threads.some((th) => th.orbId === o.id),
@@ -844,9 +844,9 @@ function SpaceCard({ id, ...surface }: CardProps): ReactNode {
 							<span>{threadStateLabel(t, chat.state, chat.error)}</span>
 						</>
 					)}
-					{asking > 0 && (
+					{waiting > 0 && (
 						<Badge tone="accent">
-							{t("space.questions.badge", { count: asking })}
+							{t("inbox.waiting", { count: waiting })}
 						</Badge>
 					)}
 				</>

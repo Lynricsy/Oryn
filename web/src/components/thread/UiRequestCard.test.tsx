@@ -838,4 +838,24 @@ describe("UiRequestCard：重设计的 ask/form 卡片与 HTML/SVG/图片支持"
 			data: { env: "prod" },
 		});
 	});
+
+	it("外面已写明是谁在问时，表单不再有标题栏；还有别的在排队时留着写几件", () => {
+		const req: ExtensionUiRequest = {
+			type: "extension_ui_request",
+			id: "f-titled",
+			method: "form",
+			html: '<form><label>名字 <input name="n"></label></form>',
+		};
+		const at = (queued: number) => (
+			<QueryClientProvider client={new QueryClient()}>
+				<UiRequestCard threadId="T-ui" req={req} queued={queued} titled />
+			</QueryClientProvider>
+		);
+		const { rerender } = render(at(0));
+		expect(screen.getByRole("dialog", { name: "请填写" })).toBeInTheDocument();
+		expect(screen.queryByText("请填写")).toBeNull();
+		rerender(at(2));
+		expect(screen.getByText("请填写")).toBeInTheDocument();
+		expect(screen.getByText("另有 2 个待答")).toBeInTheDocument();
+	});
 });

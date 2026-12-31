@@ -1,5 +1,8 @@
 /* Bot 对话和群聊共用的右侧栏。颜色只用 tokens.css 的变量；不铺底色、不加毛玻璃，由外面的纸面负责。 */
 .rail {
+	/* 栏里的开关打开时用主题色，与设置页一致 */
+	--switch-on: var(--brand);
+	--switch-on-fg: var(--brand-fg);
 	--rail-ledge: color-mix(in oklab, var(--text) 16%, var(--panel));
 	--rail-ledge-edge: color-mix(in oklab, var(--text) 26%, var(--panel));
 	--rail-frame: oklch(1 0 0);
@@ -197,6 +200,21 @@ button.rail-line:hover {
 	border-radius: 50%;
 	corner-shape: round;
 	background: var(--brand);
+}
+
+.rail-tabs-count {
+	display: grid;
+	min-width: 18px;
+	height: 18px;
+	place-items: center;
+	padding: 0 5px;
+	border-radius: 9px;
+	corner-shape: round;
+	background: var(--brand);
+	color: var(--brand-fg);
+	font-size: 11px;
+	font-weight: 600;
+	font-variant-numeric: tabular-nums;
 }
 
 /* 分页与点开的一层 */

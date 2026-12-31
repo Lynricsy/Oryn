@@ -300,7 +300,9 @@ test("工作时用拼音发一条：选词途中按回车不发，发出去是�
 }) => {
 	test.skip(browserName !== "chromium", "只有 Chromium 能模拟输入法");
 	await open(page, `/t/${T2}`);
-	await box(page).click();
+	// 手机上没有悬停的指针：用鼠标点会让指针停在页脚读数上，打字途中弹出详情卡
+	if (isMobile) await box(page).tap();
+	else await box(page).click();
 	const ime = await pinyin(page);
 	await ime.spell("xian");
 	await ime.pick("先");

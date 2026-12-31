@@ -5,7 +5,7 @@ import { isMobile, lastOverlay, settle, surface } from "./audit";
 const SPACE = `/space/spc_01JD0000000000000000SPC001`;
 const READY = "[data-testid=transcript]";
 
-/** 手机上右列在「线程」标签里（已经切过去就不再点：重开时标签栏可能正被关闭中的抽屉盖着）。 */
+/** 手机上侧栏是另一页（已经切过去就不再点：重开时标签栏可能正被关闭中的抽屉盖着）。 */
 async function side(page: Page, info: TestInfo) {
 	if (!isMobile(info)) return;
 	const progress = page.locator("[data-testid=space-progress]");
@@ -71,7 +71,8 @@ surface({
 	ready: READY,
 	open: async (page, info) => {
 		await side(page, info);
-		await page.getByRole("button", { name: "线程操作" }).first().click();
+		await page.getByRole("button", { name: "线程操作" }).first().focus();
+		await page.keyboard.press("Enter");
 		return lastOverlay(page);
 	},
 	noReopen: true,
@@ -93,6 +94,7 @@ surface({
 	ready: READY,
 	open: async (page, info) => {
 		await side(page, info);
+		await page.locator("[data-rail-tab=schedule]").click();
 		await page
 			.getByRole("button", { name: /的操作$/ })
 			.first()
@@ -110,6 +112,7 @@ surface({
 	ready: READY,
 	open: async (page, info) => {
 		await side(page, info);
+		await page.locator("[data-rail-tab=schedule]").click();
 		await page
 			.getByRole("button", { name: /的操作$/ })
 			.first()

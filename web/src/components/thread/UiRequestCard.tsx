@@ -566,6 +566,7 @@ export function RequestFrame({
 	prominent = false,
 	actions,
 	wrap = false,
+	bare = false,
 	children,
 	...rest
 }: {
@@ -579,6 +580,8 @@ export function RequestFrame({
 	prominent?: boolean;
 	/** 标题写全、放不下就折行：审批的标题里有要动的是哪一个 */
 	wrap?: boolean;
+	/** 不画标题栏：外面已经写了是谁在问 */
+	bare?: boolean;
 	actions: ReactNode;
 	children: ReactNode;
 	"data-testid"?: string;
@@ -596,29 +599,31 @@ export function RequestFrame({
 			data-gate-prominent={prominent ? "" : undefined}
 			className={`flex flex-col overflow-hidden ${nested ? "min-h-0 min-w-0 flex-1" : "max-h-dock-card"}`}
 		>
-			<div className="flex shrink-0 items-center gap-2 border-[var(--glass-line)] border-b px-4 py-2.5">
-				{mark ?? (
-					<span
-						className={`grid h-5 w-5 shrink-0 place-items-center rounded-md ${prominent ? "bg-err/10 text-err" : "bg-accent-soft text-accent"}`}
-					>
-						<Icon name={icon} size={12} weight="fill" />
-					</span>
-				)}
-				<div className="min-w-0 flex-1">
-					<h3
-						className={`m-0 font-medium text-fg text-sm ${wrap ? "[overflow-wrap:anywhere]" : "truncate"}`}
-						title={head}
-					>
-						{head}
-					</h3>
-					{sub && (
-						<p className="m-0 truncate text-muted text-xs" title={sub}>
-							{sub}
-						</p>
+			{!bare && (
+				<div className="flex shrink-0 items-center gap-2 border-[var(--glass-line)] border-b px-4 py-2.5">
+					{mark ?? (
+						<span
+							className={`grid h-5 w-5 shrink-0 place-items-center rounded-md ${prominent ? "bg-err/10 text-err" : "bg-accent-soft text-accent"}`}
+						>
+							<Icon name={icon} size={12} weight="fill" />
+						</span>
 					)}
+					<div className="min-w-0 flex-1">
+						<h3
+							className={`m-0 font-medium text-fg text-sm ${wrap ? "[overflow-wrap:anywhere]" : "truncate"}`}
+							title={head}
+						>
+							{head}
+						</h3>
+						{sub && (
+							<p className="m-0 truncate text-muted text-xs" title={sub}>
+								{sub}
+							</p>
+						)}
+					</div>
+					{actions}
 				</div>
-				{actions}
-			</div>
+			)}
 			{children}
 		</div>
 	);
@@ -628,10 +633,13 @@ export function UiRequestCard({
 	threadId,
 	req,
 	queued,
+	titled = false,
 }: {
 	threadId: string;
 	req: ExtensionUiRequest;
 	queued: number;
+	/** 外面已经写了是哪条线程在问：表单没有自己的标题，那一行就不画 */
+	titled?: boolean;
 }): ReactNode {
 	const { t } = useTranslation();
 	const answer: Answer = (response, message, note) =>
@@ -778,6 +786,7 @@ export function UiRequestCard({
 			}
 			prominent={level === "high"}
 			wrap={level !== null}
+			bare={titled && req.method === "form" && waiting === 0 && left === null}
 			icon={
 				level === "high"
 					? "octagonAlert"

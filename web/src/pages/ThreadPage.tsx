@@ -661,6 +661,8 @@ export function ThreadScreen({
 			ui.close();
 			closeSideAsk();
 			ui.setThreadTab("agent");
+			const tab = ui.takeEnterPanel(threadId);
+			if (tab) ui.openPanel(tab);
 			shownThread = threadId;
 		}
 		return () => {

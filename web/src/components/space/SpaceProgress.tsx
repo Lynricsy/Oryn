@@ -1,6 +1,6 @@
 /**
  * Space 近 30 天进度：纯 SVG，每天一根堆叠柱（已交付 = 成功色、普通归档 = 弱色）+ 一条「未归档」折线；
- * 悬停 / 点按某天在下方读数行显示当天三个数，缺省显示最近一天。自然日按浏览器时区（服务端按 `tz` 分日）。
+ * 上方三个数平时是整段的合计（未归档是现在的），悬停 / 点按某天时换成那天的。自然日按浏览器时区（服务端按 `tz` 分日）。
  * 键盘与读屏（M9 审查 W8）：图表上方有一个视觉隐藏的 `input[type=range]` 选日期（左右键、Home、End、PageUp/Down 一周），
  * 聚焦时图表外框显示焦点环；`aria-valuetext` 读出当天三个数，读数行 `aria-live` 随之播报。
  */
@@ -9,7 +9,7 @@ import { useTranslation } from "react-i18next";
 import type { SpaceProgressDay } from "../../api/space-queries";
 
 const W = 300;
-const H = 72;
+const H = 120;
 
 /** 键盘选日期：键 → 相对当前选中日的偏移（Home / End 另算）。 */
 const KEY_STEP: Record<string, number> = {
@@ -29,6 +29,29 @@ export function progressMax(days: readonly SpaceProgressDay[]): number {
 	);
 }
 
+function Figure({
+	value,
+	label,
+	mark,
+	className = "text-fg",
+}: {
+	value: number;
+	label: string;
+	/** 图里对应的记号 */
+	mark: string;
+	className?: string;
+}): ReactNode {
+	return (
+		<span className="inline-flex items-baseline gap-1.5">
+			<b className={`font-semibold text-xl leading-6 ${className}`}>{value}</b>
+			<span className="inline-flex items-baseline gap-1">
+				<span aria-hidden className={`self-center ${mark}`} />
+				{label}
+			</span>
+		</span>
+	);
+}
+
 export function SpaceProgress({
 	days,
 }: {
@@ -41,6 +64,7 @@ export function SpaceProgress({
 	const n = days.length;
 	const sel = hover ?? pick ?? n - 1;
 	const day = days[sel];
+	const picked = hover ?? pick;
 	const max = progressMax(days);
 	const slot = n > 0 ? W / n : W;
 	const bar = Math.max(2, slot * 0.62);
@@ -57,7 +81,10 @@ export function SpaceProgress({
 		setPick(Math.min(n - 1, Math.max(0, i)));
 	};
 	return (
-		<div data-testid="space-progress" className="flex flex-col gap-2">
+		<div
+			data-testid="space-progress"
+			className="flex flex-col gap-3 rounded-lg bg-raised p-3.5"
+		>
 			{n > 0 && (
 				<input
 					type="range"
@@ -92,11 +119,38 @@ export function SpaceProgress({
 					}}
 				/>
 			)}
+			<div
+				data-testid="space-progress-readout"
+				aria-live="polite"
+				className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-faint text-xs tabular-nums"
+			>
+				<Figure
+					value={picked === null ? shipped : (day?.shipped ?? 0)}
+					label={t("space.shipped")}
+					mark="h-2 w-2 rounded-xs bg-ok"
+					className="text-ok-ink"
+				/>
+				<Figure
+					value={picked === null ? archived : (day?.archived ?? 0)}
+					label={t("space.progress.archivedLabel")}
+					mark="h-2 w-2 rounded-xs bg-border-strong"
+				/>
+				<Figure
+					value={day?.open ?? 0}
+					label={t("space.progress.openLabel")}
+					mark="h-0.5 w-2.5 rounded-full bg-muted"
+				/>
+				<span className="ml-auto">
+					{picked === null
+						? t("space.progress.days", { count: n })
+						: (day?.date ?? "")}
+				</span>
+			</div>
 			<div className="rounded-xs peer-focus-visible:outline-2 peer-focus-visible:outline-[var(--ring)] peer-focus-visible:outline-offset-2">
 				<svg
 					viewBox={`0 0 ${W} ${H}`}
 					preserveAspectRatio="none"
-					className="block h-[72px] w-full"
+					className="block h-[120px] w-full"
 					role="img"
 					aria-label={t("space.progress.summary", {
 						days: n,
@@ -125,15 +179,16 @@ export function SpaceProgress({
 								key={d.date}
 								data-day={d.date}
 								onMouseEnter={() => setHover(i)}
-								onClick={() => choose(i)}
-								className={i === sel ? "" : "opacity-80"}
+								// 再点一次回到合计
+								onClick={() => (i === pick ? setPick(null) : choose(i))}
+								className={picked === null || i === sel ? "" : "opacity-60"}
 							>
 								<rect
 									x={i * slot}
 									y={0}
 									width={slot}
 									height={H}
-									className={i === sel ? "fill-hover" : "fill-transparent"}
+									className={i === picked ? "fill-hover" : "fill-transparent"}
 								/>
 								{d.shipped > 0 && (
 									<rect
@@ -172,25 +227,6 @@ export function SpaceProgress({
 						/>
 					)}
 				</svg>
-			</div>
-			<div
-				data-testid="space-progress-readout"
-				aria-live="polite"
-				className="flex flex-wrap items-center gap-x-3 gap-y-1 text-faint text-xs tabular-nums"
-			>
-				<span className="text-muted">{day?.date ?? "—"}</span>
-				<span className="inline-flex items-center gap-1">
-					<span aria-hidden className="h-2 w-2 rounded-xs bg-ok" />
-					{t("space.progress.shipped", { n: day?.shipped ?? 0 })}
-				</span>
-				<span className="inline-flex items-center gap-1">
-					<span aria-hidden className="h-2 w-2 rounded-xs bg-border-strong" />
-					{t("space.progress.archived", { n: day?.archived ?? 0 })}
-				</span>
-				<span className="inline-flex items-center gap-1">
-					<span aria-hidden className="h-0.5 w-2.5 rounded-full bg-muted" />
-					{t("space.progress.open", { n: day?.open ?? 0 })}
-				</span>
 			</div>
 		</div>
 	);
