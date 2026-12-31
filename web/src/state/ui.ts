@@ -393,6 +393,10 @@ export interface UiState {
 	/** 这条线程是不是点审查行进来的；读过就清掉。 */
 	takeEnterReview(threadId: string): boolean;
 	setReviewCheck(threadId: string, checkId: string): void;
+	/** 从别处点进这条线程时直接打开它的哪个面板；进入线程时读一次就清掉。 */
+	enterPanel: { threadId: string; tab: PanelTab } | null;
+	setEnterPanel(threadId: string, tab: PanelTab): void;
+	takeEnterPanel(threadId: string): PanelTab | null;
 	/** 临时预览一个文件，`null` 收起。窄屏没有右栏、或右栏正显示有未保存改动的文件时不预览。 */
 	previewFile(preview: FilePreview | null): void;
 	/** 右栏 Files 标签正显示的文件有未保存的改动（按线程）。 */
@@ -790,6 +794,14 @@ export const uiStore = createStore<UiState>((set, get) => ({
 	reviewCheck: null,
 	setReviewCheck: (threadId, checkId) =>
 		set({ reviewCheck: { threadId, checkId } }),
+	enterPanel: null,
+	setEnterPanel: (threadId, tab) => set({ enterPanel: { threadId, tab } }),
+	takeEnterPanel: (threadId) => {
+		const at = get().enterPanel;
+		if (!at) return null;
+		set({ enterPanel: null });
+		return at.threadId === threadId ? at.tab : null;
+	},
 	enterReview: (threadId) => set({ reviewCheck: { threadId, enter: true } }),
 	takeEnterReview: (threadId) => {
 		const at = get().reviewCheck;

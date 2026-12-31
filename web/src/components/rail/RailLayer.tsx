@@ -122,7 +122,7 @@ export function RailHost({
 				>
 					{children}
 				</div>
-				{layer}
+				{cover && layer && el ? createPortal(layer, el) : layer}
 			</HostContext.Provider>
 		</section>
 	);

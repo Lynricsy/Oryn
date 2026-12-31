@@ -6,6 +6,7 @@ import {
 	fireEvent,
 	render,
 	screen,
+	waitFor,
 	within,
 } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
@@ -18,6 +19,7 @@ import {
 	resetThreadStores,
 } from "../../state/stores";
 import type { ThreadViewState } from "../../state/thread-reducer";
+import { EnvBanner } from "./EnvBanner";
 import { InfoPanel } from "./InfoPanel";
 
 const T = "T-orb-failed";
@@ -45,13 +47,21 @@ const kept = orb({
 });
 
 let desired: "running" | "stopped";
+/** box 列表：读得到、读失败、读到了但这台已经不在 */
+let boxes: "ok" | "error" | "gone";
+let posted: string[];
 beforeEach(() => {
 	resetThreadStores();
+	boxes = "ok";
+	posted = [];
 	desired = "running";
 	vi.spyOn(realtime, "cmd").mockResolvedValue({ subagents: [] } as never);
 	vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
 		const path = new URL((input as Request).url).pathname;
-		if (path === "/api/v1/boxes")
+		if ((input as Request).method === "POST") posted.push(path);
+		if (path === "/api/v1/boxes" && boxes === "gone")
+			return Response.json({ boxes: [] });
+		if (path === "/api/v1/boxes" && boxes === "ok")
 			return Response.json({
 				boxes: [
 					{
@@ -76,7 +86,11 @@ afterEach(() => {
 	vi.restoreAllMocks();
 });
 
-async function show(now: Orb | undefined, old?: Orb) {
+async function show(
+	now: Orb | undefined,
+	old?: Orb,
+	view = <InfoPanel threadId={T} />,
+) {
 	if (old) indexStore.getState().upsertOrb(old);
 	if (now)
 		getThreadStore(T)
@@ -89,7 +103,7 @@ async function show(now: Orb | undefined, old?: Orb) {
 					new QueryClient({ defaultOptions: { queries: { retry: false } } })
 				}
 			>
-				<InfoPanel threadId={T} />
+				{view}
 			</QueryClientProvider>
 		</MemoryRouter>,
 	);
@@ -140,6 +154,84 @@ describe("orb 启动失败", () => {
 		expect(await screen.findByTestId("box-start-link")).toHaveTextContent(
 			"去 Boxes 页启动",
 		);
+	});
+});
+
+describe("机器已经不见了", () => {
+	it("红卡给「重新查找」：这时唤醒一定被拒绝，不给「重试」", async () => {
+		await show(
+			orb({
+				missing: {
+					kind: "lost",
+					since: 1,
+					reason: "store_mismatch",
+					detail: "",
+				},
+			}),
+		);
+		const card = within(screen.getByTestId("info-start-failed"));
+		expect(card.queryByRole("button", { name: "重试" })).toBeNull();
+		fireEvent.click(card.getByRole("button", { name: "重新查找" }));
+		await waitFor(() =>
+			expect(posted).toEqual(["/api/v1/orbs/orb-now/resume"]),
+		);
+	});
+});
+
+describe("输入框上方的启动失败横幅", () => {
+	const banner = async (now: Orb, kind = "orb_failed") => {
+		getThreadStore(T)
+			.getState()
+			.patchLocal({
+				thread: {
+					id: T,
+					state: "error",
+					error: { kind, reason: "x" },
+				} as unknown as ThreadViewState["thread"],
+			});
+		await show(now, undefined, <EnvBanner key={T} threadId={T} />);
+	};
+	const retry = () => screen.queryByRole("button", { name: "重试" });
+
+	it("box 不给「重试」，和红卡一样去它自己的页面；普通环境照旧重试", async () => {
+		await banner(orb({ box: true }));
+		expect(await screen.findByTestId("box-start-link")).toHaveTextContent(
+			"打开这台 Box",
+		);
+		expect(retry()).toBeNull();
+		cleanup();
+		desired = "stopped";
+		await banner(orb({ box: true }));
+		expect(await screen.findByTestId("box-start-link")).toHaveTextContent(
+			"去 Boxes 页启动",
+		);
+		expect(retry()).toBeNull();
+		cleanup();
+		await banner(orb());
+		expect(retry()).toBeEnabled();
+	});
+
+	it.each(["error", "gone"] as const)(
+		"box 列表%s时，横幅和红卡都有去 Boxes 页的入口",
+		async (list) => {
+			boxes = list;
+			await banner(orb({ box: true }));
+			const link = await screen.findByRole("link", { name: "去 Boxes 页" });
+			expect(link).toHaveAttribute("href", "/boxes");
+			cleanup();
+			await show(orb({ box: true }));
+			expect(
+				within(screen.getByTestId("info-start-failed")).getByRole("link", {
+					name: "去 Boxes 页",
+				}),
+			).toHaveAttribute("href", "/boxes");
+		},
+	);
+
+	it("box 好好的、只是 agent 没起来：仍能重试", async () => {
+		await banner(orb({ box: true, state: "ready" }), "agent_failed");
+		expect(retry()).toBeEnabled();
+		expect(screen.queryByTestId("box-start-link")).toBeNull();
 	});
 });
 

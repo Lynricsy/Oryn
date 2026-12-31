@@ -38,8 +38,9 @@ import {
 	railStateOf,
 	StateBadge,
 } from "../rail/parts";
-import { Rail, type RailTab } from "../rail/Rail";
+import { Rail } from "../rail/Rail";
 import { type Mood, RailStage } from "../rail/RailStage";
+import type { RailTab } from "../rail/RailTabs";
 import { ThreadFace, useThreadFace } from "../rail/thread-face";
 import { AssistantAvatar } from "../ui/IdentityAvatar";
 import { Icon } from "../ui/icons";

@@ -172,7 +172,9 @@ function BotNotes(): ReactNode {
 const type = (el: HTMLElement, value: string) =>
 	fireEvent.change(el, { target: { value } });
 const dialog = () => screen.getByRole("dialog");
-const button = (name: string) => within(dialog()).getByRole("button", { name });
+/** 正在编辑的那一块：Space 的笔记就地编辑，其余在弹窗里 */
+const form = () => screen.queryByTestId("space-owner-editor") ?? dialog();
+const button = (name: string) => within(form()).getByRole("button", { name });
 const press = async (name: string) => {
 	await waitFor(() => expect(button(name)).toBeEnabled());
 	fireEvent.click(button(name));
@@ -205,7 +207,13 @@ interface Case {
 }
 
 const label = (text: string | RegExp) => async () =>
-	within(await screen.findByRole("dialog")).findByLabelText<HTMLElement>(text);
+	within(await waitFor(form)).findByLabelText<HTMLElement>(text);
+const openSpaceNotes = async () => {
+	const notes = await screen.findByTestId("space-owner-notes");
+	// 有没保存的草稿时一回来就在编辑
+	if (!screen.queryByTestId("space-owner-editor"))
+		fireEvent.click(within(notes).getByRole("button"));
+};
 const fill = async (text: string | RegExp, value: string) =>
 	type(await label(text)(), value);
 const editor = async () =>
@@ -518,13 +526,10 @@ it.each([
 	},
 	{
 		name: "Space 笔记",
-		node: () => <SpaceNotes spaceId={M9_IDS.space} />,
-		open: async () =>
-			fireEvent.click(
-				within(await screen.findByTestId("space-owner-notes")).getByRole(
-					"button",
-				),
-			),
+		node: () => (
+			<SpaceNotes space={{ id: M9_IDS.space, threadId: M9_IDS.spaceChat }} />
+		),
+		open: openSpaceNotes,
 		field: label("我的笔记"),
 	},
 ])("$name（草稿另存在页面上）：保存在途又改过的留着", async (c) => {
@@ -756,13 +761,10 @@ it.each([
 	},
 	{
 		name: "Space 笔记",
-		node: () => <SpaceNotes spaceId={M9_IDS.space} />,
-		open: async () =>
-			void fireEvent.click(
-				within(await screen.findByTestId("space-owner-notes")).getByRole(
-					"button",
-				),
-			),
+		node: () => (
+			<SpaceNotes space={{ id: M9_IDS.space, threadId: M9_IDS.spaceChat }} />
+		),
+		open: openSpaceNotes,
 		field: () => screen.queryByRole("textbox", { name: "我的笔记" }),
 		submit: () => fireEvent.click(button("保存")),
 	},

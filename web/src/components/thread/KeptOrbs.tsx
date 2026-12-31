@@ -11,6 +11,7 @@ import { deleteOrb, resumeOrb } from "../../state/actions";
 import { useIndex } from "../../state/stores";
 import { uiStore } from "../../state/ui";
 import { FileBrowser } from "../files/FileBrowser";
+import { Icon } from "../ui/icons";
 import { Button, Dialog, ErrorText } from "../ui/primitives";
 import { MissingReason } from "./EnvBanner";
 import { InfoRow, InfoTag, useInfoLayer } from "./info-parts";
@@ -112,19 +113,21 @@ function KeptOrb({ orb }: { orb: Orb }) {
 						{t("keptOrb.files")}
 					</Button>
 				)}
-				<Button
-					size="sm"
-					variant="ghost"
-					pending={busy}
-					onClick={async () => {
-						if (await confirmDeleteKept(orb, t))
-							await run(() => deleteOrb(orb.id));
-					}}
-				>
-					{t("keptOrb.delete")}
-				</Button>
-				<ErrorText error={error} />
 			</div>
+			<ErrorText error={error} />
+			{/* 会连文件一起删掉：不和普通按钮排在一起 */}
+			<button
+				type="button"
+				disabled={busy}
+				onClick={async () => {
+					if (await confirmDeleteKept(orb, t))
+						await run(() => deleteOrb(orb.id));
+				}}
+				className="mt-4 flex min-h-11 w-full items-center gap-2.5 rounded-lg bg-raised px-3 text-left font-medium text-err transition-colors duration-150 hover:bg-err/8 active:bg-err/12 disabled:opacity-50"
+			>
+				<Icon name="trash" size={16} aria-hidden />
+				{t("keptOrb.delete")}
+			</button>
 		</section>
 	);
 }
