@@ -17,9 +17,6 @@
 		scale: 0.5;
 	}
 }
-@media (prefers-reduced-motion: reduce) {
-	.clean-in,
-	.clean-pop {
-		animation: none;
-	}
+:where(:root[data-motion="reduce"]) :is(.clean-in, .clean-pop) {
+	animation: none;
 }

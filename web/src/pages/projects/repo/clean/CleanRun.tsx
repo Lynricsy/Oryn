@@ -16,6 +16,7 @@ import {
 } from "../../../../components/ui/primitives";
 import { copyToClipboard } from "../../../../lib/clipboard";
 import { dayKey, formatClock, formatDateTime } from "../../../../lib/format";
+import { motionAllowed } from "../../../../lib/motion";
 import { showToast } from "../../../../state/toasts";
 import { CopyIconButton } from "../../home/HeaderActions";
 import { useDayTitle } from "../day-title";
@@ -45,7 +46,10 @@ export function Progress({
 	const cur = items.findIndex((x) => !x.outcome);
 	useEffect(() => {
 		if (cur >= 0)
-			now.current?.scrollIntoView?.({ block: "center", behavior: "smooth" });
+			now.current?.scrollIntoView?.({
+				block: "center",
+				behavior: motionAllowed() ? "smooth" : "auto",
+			});
 	}, [cur]);
 	return (
 		<div className="flex min-h-full flex-col">
