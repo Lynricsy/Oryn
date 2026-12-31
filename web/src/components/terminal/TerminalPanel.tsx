@@ -1,10 +1,11 @@
 /**
  * Terminal 标签（计划 M3 2.5）：子标签（标题、状态点、关闭）、「新终端」+ 当前终端的 xterm 视图。
  * 挂载即「可见」：开启 `term.watch` 并经 list + snapshot 同步；卸载即关闭。
- * orb 未运行时显示遮罩 +「唤醒」；进程退出 / agent 重启导致会话终止时保留画面并提示。
+ * orb 停着时显示遮罩 +「唤醒」（box 的启停只在 Boxes 页，给去那里的入口）；没启动起来时是信息栏那张红卡；进程退出 / agent 重启导致会话终止时保留画面并提示。
  */
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useBoxOfOrb } from "../../api/box-queries";
 import { focusKeys } from "../../lib/roving";
 import { revealSelectedTab } from "../../lib/tab-strip";
 import { useCoarsePointer } from "../../lib/viewport";
@@ -13,6 +14,8 @@ import {
 	terminalHub,
 	useTerminals,
 } from "../../state/terminals";
+import { BoxStartLink } from "../boxes/BoxStartLink";
+import { StartFailed } from "../thread/StartFailed";
 import { useOrbOf } from "../thread/ThreadHeader";
 import { Callout, StatusDot, type Tone } from "../ui/data";
 import { Icon } from "../ui/icons";
@@ -67,6 +70,8 @@ function tabTone(entry: TerminalEntry): { tone: Tone; pulse?: boolean } {
 function Offline({ threadId }: { threadId: string }) {
 	const { t } = useTranslation();
 	const orb = useOrbOf(threadId);
+	const boxOff = orb?.box === true && orb.state === "stopped";
+	const box = useBoxOfOrb(boxOff ? orb.id : undefined);
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<unknown>(null);
 	const wake = async () => {
@@ -79,8 +84,17 @@ function Offline({ threadId }: { threadId: string }) {
 			setBusy(false);
 		}
 	};
-	let body: ReactNode;
 	const state = orb?.state ?? "deleted";
+	if (orb && state === "failed")
+		return (
+			<div
+				data-testid="terminal-offline"
+				className="absolute inset-0 z-10 overflow-y-auto bg-panel/85 p-3 backdrop-blur-sm"
+			>
+				<StartFailed threadId={threadId} orb={orb} />
+			</div>
+		);
+	let body: ReactNode;
 	const transient = TRANSIENT_ORB_STATES[state] === true;
 	const beadAnimated = BEAD_ANIMATED[state] === true;
 	if (!orb || state === "deleted") {
@@ -103,22 +117,16 @@ function Offline({ threadId }: { threadId: string }) {
 	} else {
 		body = (
 			<>
-				<div className="space-y-1">
-					<p className="font-medium text-fg text-sm">{t("terminal.offline")}</p>
-					<p className="max-w-xs text-muted text-xs">
-						{state === "failed" && orb.failureReason
-							? t("terminal.orbFailed", { reason: orb.failureReason })
-							: t("terminal.offlineHint", { state: t(`orbState.${state}`) })}
-					</p>
-				</div>
-				<Button
-					variant="accent"
-					icon="play"
-					className="mt-1"
-					onClick={() => void wake()}
-				>
-					{t("terminal.wake")}
-				</Button>
+				<p className="font-medium text-fg text-sm">
+					{t(boxOff ? "boxes.off" : "terminal.offline")}
+				</p>
+				{boxOff ? (
+					<BoxStartLink box={box} />
+				) : (
+					<Button variant="accent" icon="play" onClick={() => void wake()}>
+						{t("terminal.wake")}
+					</Button>
+				)}
 			</>
 		);
 	}

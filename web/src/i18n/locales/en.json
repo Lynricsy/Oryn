@@ -6859,6 +6859,7 @@
 		"noUrl": "portal_domain is not configured, so apps have no URL.",
 		"openBox": "Open this box",
 		"goPage": "Go to Boxes",
+		"off": "This box is stopped",
 		"startOnPage": "Start it on the Boxes page",
 		"state": {
 			"starting": "Starting",
@@ -7740,9 +7741,7 @@
 		"close": "Close terminal",
 		"empty": "No terminals yet",
 		"opening": "Opening terminal…",
-		"offline": "The orb is not running",
-		"offlineHint": "The orb is {{state}}. Wake it to use its terminals.",
-		"orbFailed": "The orb failed: {{reason}}",
+		"offline": "The machine is stopped",
 		"orbStarting": "The orb is {{state}}…",
 		"agentStarting": "Waiting for the agent to start…",
 		"orbGone": "This thread's orb has been deleted; terminals are unavailable.",

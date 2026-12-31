@@ -9,7 +9,9 @@ import {
 	fireEvent,
 	render,
 	screen,
+	within,
 } from "@testing-library/react";
+import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Orb, Schemas, Thread } from "../../api/client";
 import i18n from "../../i18n";
@@ -68,7 +70,9 @@ function mount(threadId: string) {
 	});
 	return render(
 		<QueryClientProvider client={client}>
-			<PortalPanel threadId={threadId} />
+			<MemoryRouter>
+				<PortalPanel threadId={threadId} />
+			</MemoryRouter>
 		</QueryClientProvider>,
 	);
 }
@@ -304,6 +308,27 @@ describe("PortalPanel", () => {
 		cleanup();
 		withService("stopped", "frozen");
 		expect(frame()).toBeInTheDocument();
+	});
+
+	it("orb 没启动起来：不加载网页，给原因和「重试」；停着的 box 只给去 Boxes 页的入口", async () => {
+		const failed = setup([web()], { state: "failed" });
+		mount(failed.threadId);
+		expect(screen.queryByTestId("portal-frame")).toBeNull();
+		expect(
+			within(screen.getByTestId("info-start-failed")).getByRole("button", {
+				name: i18n.t("env.retry"),
+			}),
+		).toBeInTheDocument();
+		cleanup();
+		const off = setup([web()], { state: "stopped" });
+		const orb = indexStore.getState().orbs[off.orbId] as Orb;
+		indexStore.getState().upsertOrb({ ...orb, box: true });
+		mount(off.threadId);
+		expect(screen.queryByTestId("portal-frame")).toBeNull();
+		expect(await screen.findByTestId("box-start-link")).toHaveAttribute(
+			"href",
+			"/boxes",
+		);
 	});
 
 	it("公开中写到几点；已过期按未公开显示", () => {

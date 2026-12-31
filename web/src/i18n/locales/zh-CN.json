@@ -6859,6 +6859,7 @@
 		"noUrl": "还没有配置 portal_domain，应用没有访问地址。",
 		"openBox": "打开这台 Box",
 		"goPage": "去 Boxes 页",
+		"off": "这台 box 停着",
 		"startOnPage": "去 Boxes 页启动",
 		"state": {
 			"starting": "启动中",
@@ -7740,9 +7741,7 @@
 		"close": "关闭终端",
 		"empty": "还没有终端",
 		"opening": "正在打开终端…",
-		"offline": "orb 未运行",
-		"offlineHint": "orb 当前{{state}}，唤醒后即可使用终端。",
-		"orbFailed": "orb 失败：{{reason}}",
+		"offline": "机器停着",
 		"orbStarting": "orb {{state}}…",
 		"agentStarting": "等待 agent 启动…",
 		"orbGone": "该线程的 orb 已删除，终端不可用。",
