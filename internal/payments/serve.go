@@ -93,7 +93,7 @@ func (p *linkServer) run(ctx context.Context, b *binary, port int) (bool, error)
 	// 端口被别的进程占着时，探测会连到那个进程：只有自己的子进程报告监听成功之后才探测。
 	listening := &readyLine{w: &out, marker: []byte("listening on " + p.url)}
 	cmd.Stdout, cmd.Stderr = listening, listening
-	wait, err := childproc.Start(cmd)
+	wait, err := childproc.StartKeepDescendants(cmd)
 	if err != nil {
 		return false, err
 	}

@@ -50,6 +50,8 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: web/package.json
+      - name: 检查进程组信号的生命周期
+        run: bash scripts/check-process-groups.sh
       - name: 安装 sqlc
         run: go install github.com/sqlc-dev/sqlc/cmd/sqlc@v1.31.1
       - name: 安装 web 依赖（openapi-typescript 供 make gen 使用）

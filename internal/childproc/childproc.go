@@ -17,17 +17,23 @@ import (
 // 子进程退出前这个线程不会结束（goroutine 返回时被锁定的线程随之退出）。返回的通道在 cmd.Wait 返回后
 // 收到它的结果（缓冲 1，没人读也不阻塞）；调用方不得再自己调用 cmd.Wait。
 func Start(cmd *exec.Cmd) (<-chan error, error) {
-	_, waited, err := start(cmd, nil, false, nil)
+	_, waited, err := start(cmd, nil, nil, nil)
 	return waited, err
 }
 
 // StartGroup 同 Start，但组长退出时一并结束后代。可选的 restrict 在创建子进程的
 // OS 线程上执行，限制只传给这个子进程；失败时不启动。
 func StartGroup(cmd *exec.Cmd, restrict func() error, pipes ...*procgroup.Pipe) (*procgroup.Group, <-chan error, error) {
-	return start(cmd, restrict, true, pipes)
+	return start(cmd, restrict, (*procgroup.Group).Wait, pipes)
 }
 
-func start(cmd *exec.Cmd, restrict func() error, grouped bool, pipes []*procgroup.Pipe) (*procgroup.Group, <-chan error, error) {
+// StartKeepDescendants 同 Start，取消时结束整组，命令自行退出则保留后台进程。
+func StartKeepDescendants(cmd *exec.Cmd) (<-chan error, error) {
+	_, waited, err := start(cmd, nil, (*procgroup.Group).WaitKeepDescendants, nil)
+	return waited, err
+}
+
+func start(cmd *exec.Cmd, restrict func() error, waitGroup func(*procgroup.Group, *exec.Cmd) error, pipes []*procgroup.Pipe) (*procgroup.Group, <-chan error, error) {
 	if cmd.SysProcAttr == nil {
 		cmd.SysProcAttr = &syscall.SysProcAttr{}
 	}
@@ -44,7 +50,7 @@ func start(cmd *exec.Cmd, restrict func() error, grouped bool, pipes []*procgrou
 			}
 		}
 		var err error
-		if grouped {
+		if waitGroup != nil {
 			group, err = procgroup.Start(cmd, pipes...)
 		} else {
 			err = cmd.Start()
@@ -53,8 +59,8 @@ func start(cmd *exec.Cmd, restrict func() error, grouped bool, pipes []*procgrou
 		if err != nil {
 			return
 		}
-		if grouped {
-			waited <- group.Wait(cmd)
+		if waitGroup != nil {
+			waited <- waitGroup(group, cmd)
 		} else {
 			waited <- cmd.Wait()
 		}

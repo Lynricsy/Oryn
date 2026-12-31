@@ -191,7 +191,7 @@ func (h *Host) run(ctx context.Context, bin string, args ...string) ([]byte, err
 	var out limitedBuffer
 	out.max = quotaOutputMax
 	cmd.Stdout, cmd.Stderr = &out, &out
-	waited, err := childproc.Start(cmd)
+	waited, err := childproc.StartKeepDescendants(cmd)
 	if err != nil {
 		return nil, err
 	}
