@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -18,6 +19,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/link"
 	"github.com/Lynricsy/Oryn/internal/orbsock"
+	"github.com/Lynricsy/Oryn/internal/sandbox"
 )
 
 const libThread = "T-01932f6e-8d1a-7c3b-9f2e-0123456789ab"
@@ -144,11 +146,13 @@ func TestCoordinatorLibrarySync(t *testing.T) {
 func TestCoordinatorLibraryFetch(t *testing.T) {
 	rt, cp, _, _ := startCoordinator(t)
 	cp.waitNotif(t, 0, "hello", nil)
-	root := filepath.Join(rt.home, "library")
+	thread := libThread
+	home := filepath.Join(rt.home, ".oryn", "coordinator", "homes", thread)
+	root := filepath.Join(home, "library")
 	out := filepath.Join(root, "out")
 	require.NoError(t, os.MkdirAll(filepath.Join(out, "sub"), 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(out, "report.md"), []byte("hello"), 0o644))
-	tmp := filepath.Join(rt.home, "tmp")
+	tmp := filepath.Join(home, "tmp")
 	require.NoError(t, os.MkdirAll(tmp, 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(tmp, "x.png"), []byte("hello"), 0o644))
 	agentDir := filepath.Join(rt.home, ".omp", "agent")
@@ -162,10 +166,19 @@ func TestCoordinatorLibraryFetch(t *testing.T) {
 	outside := filepath.Join(rt.home, "outside.txt")
 	require.NoError(t, os.WriteFile(outside, []byte("nope"), 0o644))
 
+	other := filepath.Join(filepath.Dir(home), "T-other", "tmp", "x.png")
+	require.NoError(t, os.MkdirAll(filepath.Dir(other), 0o700))
+	require.NoError(t, os.WriteFile(other, []byte("other"), 0o600))
+	require.NoError(t, os.Symlink(other, filepath.Join(out, "foreign")))
+	legacy := filepath.Join(rt.home, "tmp", "x.png")
+	require.NoError(t, os.MkdirAll(filepath.Dir(legacy), 0o700))
+	require.NoError(t, os.WriteFile(legacy, []byte("old"), 0o600))
+	missing := cp.call(t, string(apigen.MethodLibraryFetch), apigen.LinkCtlLibraryFetchParams{ID: "no-thread", Path: "~/tmp/x.png"}, nil)
+	require.Equal(t, link.CodeInvalidParams, ctlCode(missing), "未指定对话时不能回到旧目录")
 	for i, p := range []string{"~/library/out/report.md", "report.md", filepath.Join(out, "report.md"), "~/tmp/x.png"} {
 		id := "f" + string(rune('0'+i))
 		var res apigen.LinkCtlLibraryFetchResult
-		require.NoError(t, cp.call(t, string(apigen.MethodLibraryFetch), apigen.LinkCtlLibraryFetchParams{ID: id, Path: p}, &res), p)
+		require.NoError(t, cp.call(t, string(apigen.MethodLibraryFetch), apigen.LinkCtlLibraryFetchParams{ID: id, ThreadID: &thread, Path: p}, &res), p)
 		assert.Equal(t, int64(5), res.Size)
 		select {
 		case st := <-cp.libs:
@@ -184,6 +197,9 @@ func TestCoordinatorLibraryFetch(t *testing.T) {
 		{"~/library/out/../shared/a.txt", link.CodeInvalidParams},
 		{"~/library/shared/" + filepath.Base(filepath.Dir(shared)) + "/a.txt", link.CodeInvalidParams},
 		{outside, link.CodeInvalidParams},
+		{other, link.CodeInvalidParams},
+		{legacy, link.CodeInvalidParams},
+		{"foreign", link.CodeInvalidParams},
 		{"evil.txt", link.CodeInvalidParams},
 		{"~/library/out/missing.md", "not_found"},
 		{"~/library/out/sub", "not_found"},
@@ -192,7 +208,7 @@ func TestCoordinatorLibraryFetch(t *testing.T) {
 		{"~/tmp/models.yml", link.CodeInvalidParams},
 		{"~/.omp/agent/models.yml", link.CodeInvalidParams},
 	} {
-		err := cp.call(t, string(apigen.MethodLibraryFetch), apigen.LinkCtlLibraryFetchParams{ID: "fx", Path: tc.path}, nil)
+		err := cp.call(t, string(apigen.MethodLibraryFetch), apigen.LinkCtlLibraryFetchParams{ID: "fx", ThreadID: &thread, Path: tc.path}, nil)
 		assert.Equal(t, tc.code, ctlCode(err), "%q: %v", tc.path, err)
 	}
 	select {
@@ -318,4 +334,84 @@ func TestLibrarySyncCancelAndHashBudget(t *testing.T) {
 	assert.Equal(t, 2, stamps(), "下一次同步接着校验")
 	assert.Empty(t, librarySync(t, cp, files...))
 	assert.Equal(t, 3, stamps())
+}
+
+// 协调对话共用一个 HOME：一个对话的 omp 只碰得到自己的与共享的，别的对话的文件、转录与提示词都读不到。文件库同步删掉
+// 清单外的文件之后，再来的文件照样读得到。
+func TestCoordinatorConfinesConversation(t *testing.T) {
+	if abi, err := sandbox.Probe(); err != nil || abi < sandbox.MinABI {
+		t.Skip("需要 Landlock")
+	}
+	rt, cp, _, _ := startCoordinator(t)
+	const mine, other = "T-mine", "T-other"
+	put := func(rel string) string {
+		p := filepath.Join(rt.home, rel)
+		require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o700))
+		require.NoError(t, os.WriteFile(p, []byte("x"), 0o600))
+		return p
+	}
+	var own, others []string
+	for id, list := range map[string]*[]string{mine: &own, other: &others} {
+		*list = append(*list, put(".oryn/threads/"+id+"/session.jsonl"), put(".oryn/coordinator/prompts/"+id+".md"))
+	}
+	others = append(others, put("library/threads/"+other+"/afl_00000000000000000000000001/a.txt"), put(".oryn/orb-token"))
+	own = append(own, put("library/shared/afl_00000000000000000000000002/b.txt"), put(".omp/agent/config.yml"))
+	var privateDirs, foreignDirs []string
+	for _, sub := range []string{"library/out", "tmp"} {
+		local := put(".oryn/coordinator/homes/" + mine + "/" + sub + "/same")
+		foreign := put(".oryn/coordinator/homes/" + other + "/" + sub + "/same")
+		shortcut := filepath.Join(filepath.Dir(local), "shortcut")
+		require.NoError(t, os.Symlink(foreign, shortcut))
+		privateDirs = append(privateDirs, filepath.Dir(local))
+		foreignDirs = append(foreignDirs, filepath.Dir(foreign))
+		own = append(own, local)
+		others = append(others, foreign, shortcut, put(sub+"/legacy"))
+	}
+	cwdFile := put(".oryn/coordinator/cwd/seen.txt")
+	own = append(own, cwdFile)
+	stale := put("library/threads/" + mine + "/afl_00000000000000000000000003/old.txt")
+
+	ready, synced, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	later := filepath.Join(rt.home, "library/threads", mine, "afl_00000000000000000000000004/new.txt")
+	go func() {
+		defer close(done)
+		runtime.LockOSThread() // 不解锁：线程随 goroutine 结束
+		err := rt.confineCoordinator(mine, filepath.Join(rt.home, ".oryn/threads", mine))
+		close(ready)
+		if !assert.NoError(t, err) {
+			return
+		}
+		<-synced
+		_, err = os.Stat(filepath.Join(rt.home, "library/out/legacy"))
+		assert.NoError(t, err, "旧文件保留在原位")
+		for i, dir := range privateDirs {
+			assert.NoError(t, os.WriteFile(filepath.Join(dir, "new"), []byte("new"), 0o600))
+			_, err := os.ReadDir(dir)
+			assert.NoError(t, err)
+			_, err = os.ReadDir(foreignDirs[i])
+			assert.ErrorIs(t, err, os.ErrPermission)
+		}
+		for _, p := range append(own, later) {
+			_, err := os.ReadFile(p)
+			assert.NoError(t, err)
+		}
+		for _, p := range others {
+			_, err := os.ReadFile(p)
+			assert.ErrorIs(t, err, os.ErrPermission, p)
+			assert.ErrorIs(t, os.WriteFile(p, nil, 0o600), os.ErrPermission, p)
+		}
+		for _, d := range []string{"library/threads", ".oryn/threads", ".oryn/coordinator/prompts"} {
+			_, err := os.ReadDir(filepath.Join(rt.home, d))
+			assert.ErrorIs(t, err, os.ErrPermission, "列不出有哪些对话")
+		}
+		assert.ErrorIs(t, os.WriteFile(later, nil, 0o600), os.ErrPermission, "文件库只读")
+		assert.ErrorIs(t, os.WriteFile(cwdFile, nil, 0o600), os.ErrPermission, "共用的工作目录只读")
+		assert.ErrorIs(t, os.Mkdir(filepath.Join(filepath.Dir(cwdFile), ".omp"), 0o700), os.ErrPermission, "放不进项目配置")
+	}()
+	<-ready
+	librarySync(t, cp, libEntry("~/library/shared/afl_00000000000000000000000002/b.txt", []byte("x")), libEntry("~/library/threads/"+other+"/afl_00000000000000000000000001/a.txt", []byte("x")))
+	assert.NoFileExists(t, stale)
+	put("library/threads/" + mine + "/afl_00000000000000000000000004/new.txt")
+	close(synced)
+	<-done
 }

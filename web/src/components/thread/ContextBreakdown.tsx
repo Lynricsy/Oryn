@@ -4,6 +4,7 @@
  */
 import { type ReactNode, useMemo } from "react";
 import { useTranslation } from "react-i18next";
+import { compactionHint } from "../../lib/compaction-boundaries";
 import {
 	type ContextBreakdown,
 	type ContextPart,
@@ -13,6 +14,7 @@ import {
 	partTitle,
 } from "../../lib/context-segments";
 import { formatCount } from "../../lib/format";
+import type { CompactionBoundaries } from "../../omp/types";
 import { useThread } from "../../state/stores";
 import { snapshotBranch } from "../../state/transcript";
 import { Badge, type Tone } from "../ui/data";
@@ -23,6 +25,9 @@ const PART_COLOR: Record<ContextPartId, string> = {
 	instructions: "var(--ctx-instructions)",
 	skills: "var(--ctx-skills)",
 	systemTools: "var(--ctx-system-tools)",
+	builtinTools: "var(--ctx-system-tools)",
+	customTools: "var(--ctx-system-context)",
+	other: "var(--ctx-messages)",
 	userMessages: "var(--ctx-user-messages)",
 	assistantMessages: "var(--ctx-assistant-messages)",
 	thinking: "var(--ctx-thinking)",
@@ -81,6 +86,37 @@ function Swatch({ id }: { id: ContextPartId }) {
 	);
 }
 
+/** 以整个窗口为基准，刻线不参与分段宽度计算。 */
+export function ContextGauge({
+	bounds,
+	children,
+}: {
+	bounds?: CompactionBoundaries | null;
+	children: ReactNode;
+}) {
+	const { t } = useTranslation();
+	if (!bounds) return children;
+	const { speculationPercent, thresholdPercent } = bounds;
+	const hint = compactionHint(t, bounds);
+	return (
+		<div className="relative" title={hint}>
+			{children}
+			{speculationPercent !== null && speculationPercent < thresholdPercent && (
+				<i
+					aria-hidden
+					className="pointer-events-none absolute -inset-y-0.5 -translate-x-1/2 border-faint border-l border-dashed"
+					style={{ left: `${speculationPercent}%` }}
+				/>
+			)}
+			<i
+				aria-hidden
+				className="pointer-events-none absolute -inset-y-0.5 w-0.5 -translate-x-1/2 rounded-full bg-fg"
+				style={{ left: `${thresholdPercent}%` }}
+			/>
+		</div>
+	);
+}
+
 /** 彩色堆叠量表：分段按占比从大到小，每段宽度 = tokens / 上下文窗口，剩余部分露出轨道。`compact`（卡片收起时的迷你条）段间不留缝。 */
 export function ContextBar({
 	parts,
@@ -129,14 +165,19 @@ export function ContextBar({
 export function ContextTable({
 	parts,
 	contextWindow,
+	reserve = 0,
+	free = Math.max(
+		0,
+		contextWindow - parts.reduce((a, p) => a + p.tokens, 0) - reserve,
+	),
 }: {
 	parts: readonly ContextPart[];
 	contextWindow: number;
+	reserve?: number;
+	free?: number;
 }): ReactNode {
 	const { t } = useTranslation();
 	const describe = usePartLabel();
-	const used = parts.reduce((a, p) => a + p.tokens, 0);
-	const free = Math.max(0, contextWindow - used);
 	const row = (
 		key: string,
 		swatch: ReactNode,
@@ -175,6 +216,16 @@ export function ContextTable({
 						title,
 					);
 				})}
+				{reserve > 0 &&
+					row(
+						"reserve",
+						<i
+							aria-hidden
+							className="block h-[7px] w-[7px] rounded-[2px] border border-faint border-dashed"
+						/>,
+						t("report.ctx.reserve"),
+						reserve,
+					)}
 				{free > 0 &&
 					row(
 						"free",

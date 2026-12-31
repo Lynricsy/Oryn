@@ -9,6 +9,15 @@ import { describeError, explainError } from "./primitives";
 const t = i18n.t.bind(i18n);
 
 describe("describeError", () => {
+	it.each(["github_org_restricted", "github_sso_required"] as const)(
+		"建线程和关联挂载显示具体的恢复办法：%s",
+		(code) => {
+			expect(describeError(new ApiError(409, code, "unavailable"), t)).toBe(
+				t(`errors.${code}`),
+			);
+		},
+	);
+
 	it("managed_by_oryn：点名斜杠命令并保留服务端原文", () => {
 		const e = new OmpCommandError(
 			"prompt",

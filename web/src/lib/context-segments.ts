@@ -31,6 +31,9 @@ export type ContextPartId =
 	| "instructions"
 	| "skills"
 	| "systemTools"
+	| "builtinTools"
+	| "customTools"
+	| "other"
 	| MessageKind
 	| "messages";
 
@@ -39,6 +42,42 @@ export interface ContextPart {
 	tokens: number;
 	/** 按可见文本字符比例粗略分摊的估算值，不是 token 计数 */
 	estimated: boolean;
+}
+
+/** 19.9 的 /context 按分词权重分摊总量，不能再用本地转录二次拆分。 */
+const CATEGORY_IDS: Readonly<Record<string, ContextPartId>> = {
+	"system-prompt": "systemPrompt",
+	"instruction-files": "instructions",
+	skills: "skills",
+	"built-in-tools": "builtinTools",
+	"custom-tools": "customTools",
+	"user-messages": "userMessages",
+	"assistant-messages": "assistantMessages",
+	"assistant-thinking": "thinking",
+	"tool-calls": "toolCalls",
+	"tool-output": "toolOutput",
+};
+
+export function categoryParts(
+	data: ResponseData<"get_context_breakdown">,
+): ContextPart[] {
+	const parts: ContextPart[] = [];
+	let attributed = 0;
+	for (const { id, tokens } of data.categories) {
+		const mapped = Object.hasOwn(CATEGORY_IDS, id)
+			? CATEGORY_IDS[id]
+			: undefined;
+		if (!mapped || tokens <= 0) continue;
+		parts.push({ id: mapped, tokens, estimated: false });
+		attributed += tokens;
+	}
+	if (data.usedTokens > attributed)
+		parts.push({
+			id: "other",
+			tokens: data.usedTokens - attributed,
+			estimated: false,
+		});
+	return parts;
 }
 
 function payloadOf(e: Entry): Record<string, unknown> {

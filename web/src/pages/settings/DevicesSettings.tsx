@@ -179,11 +179,7 @@ function PairGroup() {
 						}
 					/>
 				) : (
-					<GroupRow
-						icon="key"
-						title={t("devices.approveTitle")}
-						meta={t("pair.hint")}
-					>
+					<GroupRow icon="key" title={t("devices.approveTitle")}>
 						<PairApproval />
 					</GroupRow>
 				)}

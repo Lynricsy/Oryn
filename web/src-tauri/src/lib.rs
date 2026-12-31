@@ -585,8 +585,6 @@ fn setup(app: &mut App, args: &Args, raw: &[String]) -> Result<(), Box<dyn std::
     app.manage(d.clone());
     // 已配对就立刻并行读凭据 / 换码。深链接、分享、推送接线与 WebView 就绪后才可提交导航。
     let (wired, ready) = tokio::sync::oneshot::channel();
-    #[cfg(all(debug_assertions, target_os = "ios"))]
-    let demo = handle.clone();
     let start = d.clone();
     tauri::async_runtime::spawn(async move {
         #[cfg(debug_assertions)]
@@ -598,8 +596,6 @@ fn setup(app: &mut App, args: &Args, raw: &[String]) -> Result<(), Box<dyn std::
             return;
         }
         host::run_start(start, ready).await;
-        #[cfg(all(debug_assertions, target_os = "ios"))]
-        mobile::header_demo(&demo).await;
     });
     #[cfg(target_os = "ios")]
     if let Ok(dir) = download::ios_dir(&handle) {

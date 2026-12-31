@@ -12,6 +12,8 @@ import { OutsideContext } from "./ApprovalFooter";
 export interface Params {
 	open: boolean;
 	setOpen: (open: boolean) => void;
+	/** 长到要先收着 */
+	long: boolean;
 	/** 长、又没点开过：还不能批准 */
 	unread: boolean;
 }
@@ -22,6 +24,7 @@ export function useParams(text: string | undefined): Params {
 	const [read, setRead] = useState(!long);
 	return {
 		open,
+		long,
 		setOpen: (next) => {
 			setOpen(next);
 			if (next) setRead(true);
@@ -73,7 +76,7 @@ export function ApprovalParams({
 				{label}
 			</summary>
 			<div className="[&_.md-code]:mb-0 [&_pre]:whitespace-pre-wrap [&_pre]:[overflow-wrap:anywhere]">
-				<CodeBlock code={text} lang={lang} />
+				<CodeBlock code={text} lang={lang} whole />
 			</div>
 		</details>
 	);
@@ -98,13 +101,7 @@ export function Incomplete({
 		>
 			<Icon name="alert" size={13} aria-hidden className="mt-px shrink-0" />
 			<span>
-				{t(
-					denyOnly
-						? "ui.approval.truncated"
-						: inThread
-							? "ui.approval.partial"
-							: "ui.approval.incomplete",
-				)}
+				{t(denyOnly ? "ui.approval.truncated" : "ui.approval.incomplete")}
 				{inThread && href && (
 					<Link
 						to={href}

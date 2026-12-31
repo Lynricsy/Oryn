@@ -10,6 +10,7 @@ import (
 	"math"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"golang.org/x/sync/errgroup"
@@ -80,10 +81,12 @@ func (r *Runtime) undoReason(s *snapshotTurn) apigen.TurnUndoReason {
 		return apigen.TurnUndoReason(s.Reason)
 	case s.End == "":
 		return apigen.TurnUndoIncomplete
-	case s.Resumed || r.turns.isUnsure(s.Turn): // 收尾之后的改动不在快照里：撤了会漏，也分不清同一处是谁改的，所以整轮不给撤
+	case s.Resumed:
 		return apigen.TurnUndoResumed
-	case !s.Noted:
+	case !s.Noted || s.Segment == "":
 		return apigen.TurnUndoLegacy
+	case !r.currentSegment(s):
+		return apigen.TurnUndoResumed
 	case s.Moved:
 		return apigen.TurnUndoHeadMoved
 	}
@@ -125,14 +128,32 @@ func (r *Runtime) gitTurns(req *http.Request) (apigen.GitTurnList, error) {
 	for _, repo := range repos {
 		idx, err := r.readSnapshotIndex(req.Context(), repo.top)
 		if err != nil {
-			_ = g.Wait()
-			return res, err
+			r.log.Warn("could not list turn snapshots", "repo", repo.top, "err", err)
+			continue
+		}
+		if len(idx.turns) == 0 {
+			continue
+		}
+		// 和预览一样核对两端的引用；列表一次读全，不为每轮另起一个 Git 进程。
+		refs, truncated, err := r.gitOK(ctx, repo.top, nil, maxGitOutput, "--no-replace-objects", "for-each-ref", "--format=%(refname) %(objecttype) %(objectname) %(symref)", snapshotPrefix)
+		pinned := make(map[string]bool)
+		count := make(map[string]int)
+		if err == nil && !truncated {
+			for line := range strings.Lines(string(refs)) {
+				pinned[strings.TrimSuffix(line, "\n")] = true
+				turn, _, _ := strings.Cut(strings.TrimPrefix(line, snapshotPrefix), "/")
+				count[turn]++
+			}
 		}
 		for _, s := range idx.turns {
 			c := &cell{turn: s.Turn, repo: apigen.GitTurnRepo{Mount: mountPtr(repo.mount)}}
 			cells = append(cells, c)
+			prefix := snapshotPrefix + s.Turn + "/"
 			if why := r.undoReason(&s); why != "" {
 				c.repo.Reason = &why
+			} else if count[s.Turn] != 2 || !pinned[prefix+"start tree "+s.Start+" "] || !pinned[prefix+"end tree "+s.End+" "] {
+				c.repo.Reason = new(apigen.TurnUndoMisaligned)
+				continue
 			}
 			if s.Reason != "" || s.End == "" || s.End == s.Start {
 				continue
@@ -143,9 +164,10 @@ func (r *Runtime) gitTurns(req *http.Request) (apigen.GitTurnList, error) {
 					c.repo.Files = n.(int)
 					return nil
 				}
-				out, _, err := r.gitOK(ctx, repo.top, nil, maxGitOutput, "diff", "--no-ext-diff", "-M", "--name-only", "-z", "--ignore-submodules=none", s.Start, s.End, "--")
-				if err != nil {
-					return err
+				out, truncated, err := r.gitOK(ctx, repo.top, nil, maxGitOutput, "diff", "--no-ext-diff", "-M", "--name-only", "-z", "--ignore-submodules=none", s.Start, s.End, "--")
+				if err != nil || truncated {
+					c.repo.Reason = new(apigen.TurnUndoReason(snapshotError(ctx)))
+					return nil
 				}
 				c.repo.Files = len(gitdiff.NULFields(out))
 				r.turnFiles.Store(key, c.repo.Files)
@@ -191,10 +213,11 @@ func (u undoRecord) public() apigen.TurnUndoRecord {
 
 // repoUndo 是一个仓库的预览与它背后的方案。
 type repoUndo struct {
-	repo turnRepo
-	view apigen.TurnUndoRepo
-	now  string
-	plan undoPlan
+	repo  turnRepo
+	view  apigen.TurnUndoRepo
+	now   string
+	plan  undoPlan
+	proof []*snapshotTurn
 }
 
 func checkUndoTurns(turns []string) error {
@@ -248,12 +271,15 @@ func (r *Runtime) previewRepo(ctx context.Context, repo turnRepo, turns []string
 	u := repoUndo{repo: repo, view: apigen.TurnUndoRepo{
 		Mount: mountPtr(repo.mount), Root: repo.top, Unavailable: []apigen.TurnUndoMissingTurn{}, Items: []apigen.TurnUndoItem{},
 	}}
-	idx, err := r.readSnapshotIndex(ctx, repo.top)
-	if err != nil {
-		return u, err
-	}
 	without := func(turn string, why apigen.TurnUndoReason) {
 		u.view.Unavailable = append(u.view.Unavailable, apigen.TurnUndoMissingTurn{Turn: turn, Reason: why})
+	}
+	idx, err := r.readSnapshotIndex(ctx, repo.top)
+	if err != nil {
+		for _, turn := range turns {
+			without(turn, apigen.TurnUndoReason(snapshotError(ctx)))
+		}
+		return u, nil
 	}
 	var steps []undoStep
 	var saved []string
@@ -283,6 +309,7 @@ func (r *Runtime) previewRepo(ctx context.Context, repo turnRepo, turns []string
 		}
 		steps = append(steps, step)
 		at[s.Turn] = &s
+		u.proof = append(u.proof, &s)
 		saved = append(saved, s.Saved...)
 		u.view.Mixed = u.view.Mixed || s.Mixed
 	}
@@ -491,7 +518,7 @@ func (r *Runtime) undoTurns(ctx context.Context, repos []turnRepo, body apigen.T
 		changes, rec := u.plan.pick(files)
 		works = append(works, undoWork{
 			repo:    undoRecordRepo{Mount: u.repo.mount, Top: u.repo.top, Before: u.now, Files: rec, Left: left},
-			changes: changes, prints: u.plan.prints,
+			changes: changes, prints: u.plan.prints, proof: u.proof,
 		})
 	}
 	if len(picked) > 0 || len(works) == 0 {

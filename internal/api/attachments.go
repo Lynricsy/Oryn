@@ -172,7 +172,7 @@ func (s *Server) GetAttachmentContent(w http.ResponseWriter, r *http.Request, id
 }
 
 // serveStoredFile 输出控制面保存的文件（消息附件、助手文件库）：默认附件下载，仅安全栅格图片在 inline 时内联；
-// 支持 Range。
+// 支持 Range，白名单内的音视频按文件名回实际类型，仍按附件下载。
 func serveStoredFile(w http.ResponseWriter, r *http.Request, content io.ReadSeeker, name, mime string, modTime time.Time, inline bool) {
 	h := w.Header()
 	mt, img := share.InlineImage(mime)
@@ -180,7 +180,7 @@ func serveStoredFile(w http.ResponseWriter, r *http.Request, content io.ReadSeek
 		h.Set("Content-Type", mt)
 		h.Set("Content-Disposition", "inline")
 	} else {
-		h.Set("Content-Type", "application/octet-stream")
+		h.Set("Content-Type", attachments.RawContentType(name))
 		h.Set("Content-Disposition", attachments.Disposition(name))
 	}
 	h.Set("Cache-Control", "private, no-cache")

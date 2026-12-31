@@ -32,7 +32,7 @@ import {
 	getTurnShip,
 	getTurnShipped,
 } from "./git";
-import { canUndo, fileKey } from "./turn-undo";
+import { canUndo, fileKey, useOrbBusy } from "./turn-undo";
 
 type ThreadPull = Schemas["ThreadPull"];
 
@@ -351,6 +351,13 @@ export function shippedPaths(
 	}
 	return out;
 }
+
+/** 同一环境里有线程在跑，先不能交付。只是等主人定检查结果的不算：交付就是一种答复。 */
+export const useShipBusy = (threadId: string): boolean =>
+	useOrbBusy(
+		threadId,
+		(t) => t.state === "awaiting_input" && t.review?.state === "asking",
+	);
 
 /** 卡片上放不放「交付…」：线程属于某个项目，而且还有没交付的文件。环境没醒着时按有算，点开再看。 */
 export function useShipOffer(

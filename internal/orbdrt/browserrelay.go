@@ -414,61 +414,64 @@ func (f *threadRelayFront) startOmpBrowserRelay(ctx context.Context, port int, t
 	cmd := exec.Command(bin, "browser-relay", "--port", strconv.Itoa(port), "--token", token)
 	cmd.Dir = f.mgr.r.home
 	cmd.Env = safeRelayEnv(f.mgr.r.home)
-	procgroup.Set(cmd)
-	stdout, err := cmd.StdoutPipe()
+	cmd.WaitDelay = browserRelayStopGrace
+	stdout, writer, err := os.Pipe()
 	if err != nil {
 		return nil, err
 	}
 	var stderrBuf bytes.Buffer
 	cmd.Stderr = &limitedBuffer{buf: &stderrBuf, max: 16 << 10}
-	if err := cmd.Start(); err != nil {
+	cmd.Stdout = writer
+	group, err := procgroup.Start(cmd)
+	_ = writer.Close()
+	if err != nil {
+		_ = stdout.Close()
 		return nil, err
 	}
 
+	done := make(chan struct{})
+	go func() {
+		_ = group.Wait(cmd)
+		_ = stdout.Close()
+		close(done)
+	}()
 	stopFn := func() {
-		if cmd.Process == nil {
-			return
-		}
-		_ = procgroup.Terminate(cmd.Process.Pid)
-		done := make(chan struct{})
-		go func() {
-			_ = cmd.Wait()
-			close(done)
-		}()
+		_ = group.Terminate()
 		select {
 		case <-done:
 		case <-time.After(browserRelayStopGrace):
-			_ = procgroup.KillProcess(cmd.Process)
+			_ = group.Kill()
 			<-done
 		}
 	}
 
-	readyCh := make(chan error, 1)
+	readyCh := make(chan bool, 1)
 	go func() {
 		sc := bufio.NewScanner(stdout)
 		for sc.Scan() {
 			if strings.Contains(sc.Text(), "browser relay listening") {
-				readyCh <- nil
+				readyCh <- true
 				// 持续排空 stdout，避免子进程日志写满管道阻塞
 				for sc.Scan() {
 				}
 				return
 			}
 		}
-		errMsg := strings.TrimSpace(stderrBuf.String())
-		if errMsg == "" {
-			errMsg = "omp browser-relay exited before listening"
-		}
-		readyCh <- errors.New(errMsg)
+		readyCh <- false
 	}()
 
 	tctx, cancel := context.WithTimeout(ctx, browserRelayStartTimeout)
 	defer cancel()
 	select {
-	case err := <-readyCh:
-		if err != nil {
+	case ready := <-readyCh:
+		if !ready {
 			stopFn()
-			return nil, err
+			// 等 stderr 复制结束后再读取，避免与最后一段错误输出并发。
+			errMsg := strings.TrimSpace(stderrBuf.String())
+			if errMsg == "" {
+				errMsg = "omp browser-relay exited before listening"
+			}
+			return nil, errors.New(errMsg)
 		}
 		return stopFn, nil
 	case <-tctx.Done():

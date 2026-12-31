@@ -14,6 +14,9 @@ import (
 // AdvisorCustomType 是顾问意见在会话里的 customType。
 const AdvisorCustomType = "advisor"
 
+// AdvisorStatusCustomType 是独立展示的顾问状态，不唤醒主模型，也不算顾问意见。
+const AdvisorStatusCustomType = "advisor-status"
+
 // Answer 是一轮里说完的一段答复。
 type Answer struct {
 	Seq     int64
@@ -97,6 +100,8 @@ func (t *AnswerTracker) custom(f answerFrame) {
 		t.NextTurn()
 	case f.CustomType == AdvisorCustomType:
 		t.advised = t.advised || t.rested
+	case f.CustomType == AdvisorStatusCustomType:
+		return
 	default:
 		t.wake()
 	}

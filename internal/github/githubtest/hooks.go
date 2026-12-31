@@ -12,7 +12,7 @@ import (
 
 // hookRoutes 登记协作者权限、反应与评论端点（M14 阶段 4、7）。
 func (s *Server) hookRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("GET /repos/{owner}/{repo}/collaborators/{login}/permission", s.collaboratorPermission)
+	mux.HandleFunc("GET /repositories/{id}/collaborators/{login}/permission", s.collaboratorPermission)
 	mux.HandleFunc("POST /repos/{owner}/{repo}/issues/{number}/reactions", s.createReaction)
 	mux.HandleFunc("POST /repos/{owner}/{repo}/issues/comments/{id}/reactions", s.createReaction)
 	mux.HandleFunc("POST /repos/{owner}/{repo}/issues/{number}/comments", s.createIssueComment)
@@ -29,11 +29,8 @@ func newGUID() string {
 func (s *Server) collaboratorPermission(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	rp, to := s.lookupRepo(r.PathValue("owner"), r.PathValue("repo"))
-	if to != "" {
-		s.redirectRepo(w, r, to, "/collaborators/"+r.PathValue("login")+"/permission")
-		return
-	}
+	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	rp := s.repoByID(id)
 	if rp == nil || !s.canRead(bearer(r), rp) {
 		fail(w, http.StatusNotFound, "Not Found")
 		return

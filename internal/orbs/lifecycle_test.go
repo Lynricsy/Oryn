@@ -31,6 +31,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/secrets"
 	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/store/storetest"
 )
 
 // ---- 进程内假 orbd ----
@@ -458,8 +459,7 @@ func newHarness(t *testing.T, drv providerrt.Driver, setup SetupSource, mod func
 func newHarnessRun(t *testing.T, drv providerrt.Driver, setup SetupSource, mod func(*Config), run bool) *harness {
 	t.Helper()
 	ctx := context.Background()
-	st, err := store.Open(ctx, t.TempDir())
-	require.NoError(t, err)
+	st := storetest.Open(t, ctx, t.TempDir())
 	h := &harness{t: t, st: st, q: jobs.New(st)}
 	h.q.RetryDelay = 0
 	var handler atomic.Value

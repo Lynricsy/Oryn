@@ -152,7 +152,7 @@ func eachString(v any, f func(string) string) any {
 	return v
 }
 
-// opaque 报告对话请求里有没有没法检查的内容（图片、音频、文件）。Oryn 不往记忆里写附件，出现就不外发。
+// opaque 报告对话请求里有没有没法检查的内容（图片、音视频、文件）。Oryn 不往记忆里写附件，出现就不外发。
 func opaque(body []byte) bool {
 	var m struct {
 		Messages []struct {
@@ -197,7 +197,10 @@ func opaque(body []byte) bool {
 
 func media(typ string) bool {
 	switch typ {
-	case "image_url", "image", "input_image", "input_audio", "audio", "file", "input_file", "document":
+	case "image", "image_url", "input_image",
+		"audio", "audio_url", "input_audio",
+		"video", "video_url", "input_video", "input_video_reference",
+		"file", "file_url", "input_file", "document":
 		return true
 	}
 	return false

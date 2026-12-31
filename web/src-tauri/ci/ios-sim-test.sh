@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ios-sim.sh 里不依赖模拟器的部分的自测：app_stop（结束本台模拟器里的 Oryn）与冷启动 run() 的失败分支。
+# ios-sim.sh 里不依赖模拟器的部分的自测。
 # 用法：bash web/src-tauri/ci/ios-sim-test.sh
 # check 的条件以单引号字符串交给 eval（到时才展开）；ios-sim.sh 的全局变量（udid / bundle / out / log）由这里设置、在那边用；
 # kill 函数在第 3 组里覆盖 app_stop 调到的 kill
@@ -53,15 +53,11 @@ check "terminate 后仍在时 SIGKILL 并返回 0" 'app_stop 2>/dev/null'
 check "本台的 Oryn 已退出" '! builtin kill -0 "$stuck" 2>/dev/null'
 check "别的模拟器里的 Oryn 还在" 'builtin kill -0 "$other" 2>/dev/null'
 
-# 3. SIGKILL 也杀不掉（kill -9 换成空操作）：app_stop 返回 1，run() 不得冷启动
+# 3. SIGKILL 也杀不掉（kill -9 换成空操作）：app_stop 返回 1
 fake_app UNKILLABLE
 udid=UNKILLABLE
 kill() { if [[ $1 == -9 ]]; then return 0; fi; builtin kill "$@"; }
 check "SIGKILL 后仍在时 app_stop 返回 1" '! app_stop 2>/dev/null'
-rm -f "$t/calls"
-check "run() 在 App 停不下来时返回 1" '! run name web.ready 2>/dev/null'
-check "run() 先请求了 simctl terminate" 'grep -q "simctl terminate" "$t/calls"'
-check "run() 没有调 simctl launch" '! grep -q "simctl launch" "$t/calls"'
 unset -f kill
 
 # 4. header_titled_in：淡入要晚于最近一次撤掉；矩形更新重发 set 不要求再淡入

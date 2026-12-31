@@ -26,6 +26,12 @@ describe("交付消息", () => {
 		expect(parseTurnShip(buildTurnShipPrompt(ship))).toEqual(ship);
 	});
 
+	it("开头固定：控制面（crosscheck 的 shipHead）靠它认出交付，交付完不再查一遍", () => {
+		expect(buildTurnShipPrompt({ turn: "t1", count: 1, repos: [] })).toMatch(
+			/^Deliver the file changes from turn t1 /,
+		);
+	});
+
 	it("不是交付消息的不认", () => {
 		expect(parseTurnShip("把这一轮交付了")).toBeNull();
 		expect(

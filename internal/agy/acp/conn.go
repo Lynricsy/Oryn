@@ -71,6 +71,7 @@ type Conn struct {
 	h Handler
 
 	maxFrame int
+	caps     atomic.Pointer[AgentCapabilities] // 握手成功后写一次
 	nextID   atomic.Int64
 	wmu      sync.Mutex
 
@@ -328,13 +329,25 @@ func nonNil(s []McpServer) []McpServer {
 	return s
 }
 
-// Initialize 握手。ProtocolVersion 为 0 时填 1。
+// Capabilities 返回握手时 agent 声明的能力；还没握手成功时是零值（什么都不支持）。调用方不得修改其中的指针与 map。
+func (c *Conn) Capabilities() AgentCapabilities {
+	if p := c.caps.Load(); p != nil {
+		return *p
+	}
+	return AgentCapabilities{}
+}
+
+// Initialize 握手，成功后记下 agent 的能力（见 Capabilities）。ProtocolVersion 为 0 时填 1。
 func (c *Conn) Initialize(ctx context.Context, req InitializeRequest) (InitializeResponse, error) {
 	if req.ProtocolVersion == 0 {
 		req.ProtocolVersion = ProtocolVersion
 	}
 	var resp InitializeResponse
 	err := c.call(ctx, "initialize", req, &resp)
+	if err == nil {
+		caps := resp.AgentCapabilities
+		c.caps.Store(&caps)
+	}
 	return resp, err
 }
 

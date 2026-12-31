@@ -30,7 +30,7 @@ import (
 // m50Script 是替身 agy 的剧本：一轮带思考与用量的文本，一轮工具调用往返。
 const m50Script = `{"turns":[
  {"match":"M50-HELLO","steps":[{"genMetadata":{"input":40,"output":8,"cacheRead":2,"cacheWrite":0,"thought":3}},{"thought":"weighing"},{"text":"Hello from Antigravity","chunk":5}]},
- {"match":"M50-TOOL","steps":[{"tool":{"name":"read","arguments":{"path":"/etc/hostname"}}},{"text":"read done"}]}
+ {"match":"M50-TOOL","usage":{"inputTokens":51,"outputTokens":9},"steps":[{"tool":{"name":"read","arguments":{"path":"/etc/hostname"}}},{"text":"read done"}]}
 ]}`
 
 // m50GitHost 只为让 setup 在 orb 的 git 配置里写出出站代理地址（测试据此找到这台 orb 的出站代理）。
@@ -287,7 +287,7 @@ func (e *m50Env) stepWire(t *testing.T) {
 	call := r2.calls[0]
 	assert.Equal(t, "read", call.Function.Name)
 	assert.JSONEq(t, `{"path":"/etc/hostname"}`, call.Function.Arguments)
-	require.NotNil(t, r2.usage)
+	require.Nil(t, r2.usage, "工具挂起时不能拿上下文占用量冒充新增输入")
 
 	// omp 回放时重新序列化参数（空白归一、键序保留）
 	var args any
@@ -302,6 +302,8 @@ func (e *m50Env) stepWire(t *testing.T) {
 	assert.Equal(t, "tool:read:ok:m50-host\nread done", r3.content)
 	assert.Equal(t, "stop", r3.finish)
 	require.NotNil(t, r3.usage)
+	assert.Equal(t, 51, r3.usage.PromptTokens)
+	assert.Equal(t, 9, r3.usage.CompletionTokens)
 
 	var st struct {
 		ActiveSessions int `json:"activeSessions"`

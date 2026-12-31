@@ -52,7 +52,7 @@ type attachOpts struct {
 	// pipeIn：输入来自管道，EOF 只结束输入、不退出（终端上 EOF 即退出）。
 	pipeIn    bool
 	out, errw io.Writer
-	// tty：stdout 是终端，assistant 文本按增量流式输出；否则只按已提交条目逐条打印。
+	// tty：主任务只在终端流式输出，管道等条目提交；? 的回答不进转录，两者都流式输出。
 	tty     bool
 	dial    func(ctx context.Context) (*wsConn, error)
 	backoff func(attempt int) time.Duration
@@ -85,8 +85,16 @@ type attacher struct {
 	ended    map[string]bool // messageId → 文本是否已流式打印：见过 message_end、还没收到提交帧
 	awaiting map[string]bool // entryId → 同上：提交帧已到、条目还没入库
 
-	streaming bool // 本次附着后见过 message_start 的在途 assistant 消息
-	inLine    bool // 正在输出一行流式文本
+	streaming  bool   // 本次附着后见过 message_start 的在途 assistant 消息
+	streamed   bool   // 这条主消息已经打印过文本，换行或切换到旁问不影响去重
+	line       string // 当前未换行的输出前缀
+	lastPrefix string // 连续输出的来源，正文里的换行不打断它
+	pendingCR  bool   // 增量末尾的回车可能与下一段的换行组成 CRLF
+	textEnded  bool   // 主任务文本块已结束，工具阶段到来的旁问不用等下一次换行
+	btw        map[string]*btwAnswer
+	btwQueue   []*btwAnswer // 主任务行中暂存，按首次待打印的顺序刷出
+	btwSeq     int
+	questions  map[string]string // 尚未收到应答的 ? 命令 id → 问题
 
 	pending    map[string]attachAsk // 未决的待答请求
 	pendOrder  []string
@@ -166,6 +174,7 @@ func (a *attacher) run(ctx context.Context) (int, error) {
 			return 0, nil
 		}
 		a.endLine()
+		a.interruptBtw("连接断开，回答可能不完整")
 		fails++
 		if fails > attachRedials {
 			return 1, fmt.Errorf("连接已断开: %w", err)
@@ -185,6 +194,7 @@ func (a *attacher) run(ctx context.Context) (int, error) {
 
 // session 处理一条连接直到断开（done=false）或 attach 结束（done=true）。
 func (a *attacher) session(ctx context.Context, conn *wsConn, lines chan string) (int, bool, error) {
+	defer a.endLine()
 	a.subscribed, a.backfilled, a.streaming = false, false, false
 	sub := map[string]any{"type": "sub", "threadId": a.o.threadID, "afterSeq": a.lastSeq}
 	if a.rev != nil {
@@ -415,6 +425,7 @@ func (a *attacher) handle(ctx context.Context, conn *wsConn, m wsEnvelope) (int,
 		if mine {
 			a.endLine()
 			a.streaming = false
+			a.interruptBtw("回答可能不完整，请重新提问")
 			// 缺口里可能丢了提交帧；awaiting 保留（条目通道不受帧缺口影响）
 			clear(a.ended)
 			clear(a.pending)
@@ -441,6 +452,13 @@ func (a *attacher) handle(ctx context.Context, conn *wsConn, m wsEnvelope) (int,
 			Error   string `json:"error"`
 			Code    string `json:"code"`
 		}
+		if q, ok := a.questions[m.ID]; ok {
+			delete(a.questions, m.ID)
+			if json.Unmarshal(m.Response, &r) == nil && !r.Success {
+				a.btwFailed(q, r.Error)
+			}
+			break
+		}
 		if mine && a.recalled(m) {
 			break
 		}
@@ -451,16 +469,21 @@ func (a *attacher) handle(ctx context.Context, conn *wsConn, m wsEnvelope) (int,
 		if mine && json.Unmarshal(m.Response, &r) == nil && !r.Success {
 			a.endLine()
 			if !a.stopRefused(r.Code) {
-				fmt.Fprintf(a.o.errw, "agent 拒绝了命令: %s\n", r.Error)
+				fmt.Fprintf(a.o.errw, "agent 拒绝了命令: %s\n", termText(r.Error))
 			}
 		}
 	case "error":
 		delete(a.unconfirmed, m.ID)
+		if q, ok := a.questions[m.ID]; ok {
+			delete(a.questions, m.ID)
+			a.btwFailed(q, cmp.Or(m.Message, m.Code))
+			break
+		}
 		switch {
 		case m.ID != "":
 			a.endLine()
 			if !a.stopRefused(m.Code) {
-				fmt.Fprintf(a.o.errw, "命令失败: %s (%s)\n", m.Message, m.Code)
+				fmt.Fprintf(a.o.errw, "命令失败: %s (%s)\n", termText(m.Message), termText(m.Code))
 			}
 		case mine && m.Code == "ui_resolved":
 			// ui.response 不带 id：待答先到先得，落败的应答收到此错误，不是订阅失败（请求的撤销随 ui.resolved / live.reset 到达）
@@ -544,7 +567,7 @@ func (a *attacher) printTail() {
 	if !a.o.json {
 		for _, e := range show {
 			for _, l := range a.entryLines(e) {
-				fmt.Fprintln(a.o.out, l)
+				fmt.Fprintln(a.o.out, attachText(l))
 			}
 		}
 	}
@@ -564,9 +587,12 @@ func (a *attacher) printEntry(e transcript.Entry, streamed bool) {
 	if streamed && len(lines) > 0 && strings.HasPrefix(lines[0], "[assistant] ") {
 		lines = lines[1:]
 	}
+	if len(lines) == 0 {
+		return
+	}
 	a.endLine()
 	for _, l := range lines {
-		fmt.Fprintln(a.o.out, l)
+		fmt.Fprintln(a.o.out, attachText(l))
 	}
 }
 
@@ -580,8 +606,13 @@ func (a *attacher) entryLines(e transcript.Entry) []string {
 	switch m.Role {
 	case "user":
 		text := m.Text
-		if text == "" && m.Images > 0 {
-			text = "<image>"
+		if text == "" {
+			if m.Images > 0 {
+				text = "<image>"
+			} else {
+				// 只有音视频或文件的消息也要留在历史里。
+				_, text = transcript.LineText(e)
+			}
 		}
 		if text != "" {
 			out = append(out, "[user] "+text)
@@ -649,9 +680,16 @@ func (a *attacher) frame(raw json.RawMessage) {
 	case "agent_start":
 		a.turnSeen = true
 	case "agent_end":
+		if a.line == assistantPrefix {
+			a.endLine()
+		}
 		a.queuedCount = 0
 		// 回合内会落盘的消息都已报过提交帧：其余的不会落盘，不再等
 		clear(a.ended)
+	case "btw_record", "btw_delta":
+		if !a.o.json {
+			a.btwFrame(raw)
+		}
 	case "oryn_aside":
 		if a.backfilled && !a.o.json {
 			a.showAside(f.Aside)
@@ -660,19 +698,36 @@ func (a *attacher) frame(raw json.RawMessage) {
 		a.queuedCount = len(f.Steering) + len(f.FollowUp)
 	case "message_start":
 		a.streaming = assistant && a.backfilled && a.o.tty && !a.o.json
+		a.streamed = false
 	case "message_update":
-		if a.streaming && f.Event != nil && f.Event.Type == "text_delta" && f.Event.Delta != "" {
-			if !a.inLine {
-				fmt.Fprint(a.o.out, "[assistant] ")
-				a.inLine = true
+		if !a.streaming || f.Event == nil {
+			return
+		}
+		switch f.Event.Type {
+		case "text_delta":
+			if f.Event.Delta != "" {
+				a.textEnded = false
+				a.writeDelta(assistantPrefix, f.Event.Delta)
+				a.streamed = true
 			}
-			fmt.Fprint(a.o.out, f.Event.Delta)
+		case "text_end":
+			// 块边界不是换行；只有实际插入旁问时才结束主行。
+			a.textEnded = true
+			if a.line == assistantPrefix && len(a.btwQueue) > 0 {
+				a.finishLine()
+				a.flushBtw()
+			}
 		}
 	case "message_end":
 		if f.MessageID != "" {
-			a.ended[f.MessageID] = a.streaming && a.inLine
+			a.ended[f.MessageID] = a.streaming && a.streamed
 		}
-		a.endLine()
+		if a.lastPrefix == assistantPrefix {
+			if a.line == "" { // 正文自带末尾换行，仍保留原来的消息分隔换行
+				fmt.Fprintln(a.o.out)
+			}
+			a.endLine()
+		}
 		a.streaming = false
 	case "oryn_entry_committed":
 		streamed, ok := a.ended[f.MessageID]
@@ -855,11 +910,61 @@ func planAnswer(p planProposal, line string) (frame map[string]any, hint string)
 	return map[string]any{"type": "plan_approval", "approved": false, "feedback": line}, ""
 }
 
-func (a *attacher) endLine() {
-	if a.inLine {
-		fmt.Fprintln(a.o.out)
-		a.inLine = false
+func attachText(s string) string {
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	return strings.Map(func(r rune) rune {
+		if r != '\n' && r != '\t' && isTermControl(r) {
+			return ' '
+		}
+		return r
+	}, s)
+}
+
+const assistantPrefix = "[assistant] "
+
+func (a *attacher) writeDelta(prefix, text string) {
+	if a.lastPrefix != prefix {
+		a.endLine()
 	}
+	if a.pendingCR && !strings.HasPrefix(text, "\n") {
+		fmt.Fprint(a.o.out, " ")
+	}
+	text, cr := strings.CutSuffix(text, "\r")
+	for part := range strings.Lines(attachText(text)) {
+		if a.lastPrefix != prefix {
+			a.finishLine()
+			fmt.Fprint(a.o.out, prefix)
+			a.lastPrefix = prefix
+		}
+		fmt.Fprint(a.o.out, part)
+		a.line = prefix
+		if strings.HasSuffix(part, "\n") {
+			a.line = ""
+			if prefix == assistantPrefix {
+				a.flushBtw()
+			}
+		}
+	}
+	a.pendingCR = cr
+}
+
+// finishLine 结束当前行。没有别的输出插入时，同一消息的下一段沿用原来的前缀。
+func (a *attacher) finishLine() {
+	a.pendingCR = false
+	if a.line != "" {
+		fmt.Fprintln(a.o.out)
+		a.line = ""
+	}
+}
+
+// endLine 切换到其他输出，恢复流式文本时重新标注来源。
+func (a *attacher) endLine() {
+	if a.line == assistantPrefix {
+		a.finishLine()
+		a.flushBtw()
+	}
+	a.finishLine()
+	a.lastPrefix = ""
 }
 
 // ---- 输入 ----
@@ -983,7 +1088,7 @@ func (a *attacher) showAside(v apigen.ThreadAside) {
 	a.asides[v.ID] = v.Handling
 	a.endLine()
 	if first && v.Answer != "" {
-		fmt.Fprintf(a.o.out, "[旁问] %s\n", v.Answer)
+		fmt.Fprintf(a.o.out, "[旁问] %s\n", attachText(v.Answer))
 	}
 	fmt.Fprintf(a.o.out, "[旁问] %s\n", asideNotes[v.Handling])
 }
@@ -1019,7 +1124,16 @@ func (a *attacher) cmd(ctx context.Context, conn *wsConn, frame map[string]any) 
 	a.cmdSeq++
 	id := "attach-" + strconv.Itoa(a.cmdSeq)
 	switch frame["type"] {
-	case "prompt", "steer", "follow_up", "bash", "eval", "btw":
+	case "btw":
+		if a.o.json {
+			a.unconfirmed[id] = true
+			break
+		}
+		if a.questions == nil {
+			a.questions = make(map[string]string)
+		}
+		a.questions[id] = frame["question"].(string)
+	case "prompt", "steer", "follow_up", "bash", "eval":
 		a.unconfirmed[id] = true
 	}
 	return conn.send(ctx, map[string]any{"type": "cmd", "threadId": a.o.threadID, "id": id, "frame": frame})
@@ -1058,7 +1172,7 @@ func (a *attacher) exitCode() int {
 // checkExit：--exit-on-idle 时，见过一个回合（working / agent_start）且补发完成后线程进入 idle / awaiting_input /
 // error 即退出；已报提交但尚未入库的条目再等至多 attachCommitWait，保证管道输出里有该回合的最后一条消息。
 func (a *attacher) checkExit() (int, bool, error) {
-	if !a.o.exitOnIdle || !a.turnSeen || !a.backfilled || !a.settled() {
+	if !a.o.exitOnIdle || !a.turnSeen || !a.backfilled || !a.settled() || a.waitingBtw() {
 		a.settleAt = time.Time{}
 		return 0, false, nil
 	}
@@ -1081,10 +1195,11 @@ var threadAttachOpts struct {
 
 var threadAttachCmd = &cobra.Command{
 	Use:   "attach <id>",
-	Short: "挂到线程上：流式打印转录，可输入消息、作答待答请求或审批计划；挂着即算正在查看该线程",
+	Short: "挂到线程上查看输出、发送消息、回答提问或审批计划；不标记已读",
 	Long: "退出码（--exit-on-idle）：见到一个回合结束后，线程 idle → 0、awaiting_input → 3、error → 4。\n" +
 		"输入：每行一条；有待答请求时作为作答（编号或文字）；有待审批的计划时输入编号或选项名批准，\n" +
 		"\"save <路径>\" 保存计划（相对路径按 agent 工作目录解析），其它文字作为修改意见发回；否则是消息。/abort 中断，/quit 退出；\n" +
+		"输入「? 问题」单独提问，不转给主任务。回答按编号显示，主任务正在写的行会先写完。\n" +
 		"agent 工作时，终端里输入的消息默认旁问：马上得到回答，不打断主任务，每条多一次模型请求；是要求的话会转给主任务。\n" +
 		"--send 可以改成引导或排队，单条用 /aside、/steer、/queue 开头；管道输入默认仍是引导。\n" +
 		"终端上 EOF 或 Ctrl-C 退出（agent 继续），管道输入结束后继续查看。",

@@ -3,7 +3,6 @@
 package render
 
 import (
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -72,17 +71,4 @@ func ExecMain(args []string, stderr io.Writer) int {
 	}
 	err = syscall.Exec(a.Argv[0], a.Argv, os.Environ())
 	return fail("执行 %s：%v", a.Argv[0], err)
-}
-
-// procAttr 返回 render-exec 子进程的属性：独立进程组（超时与取消时整组杀掉），orynd 退出时它被 SIGKILL。
-func procAttr() *syscall.SysProcAttr {
-	return &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
-}
-
-// killGroup 杀掉以 pid 为组长的整个进程组；组已经不存在时不算错误。
-func killGroup(pid int) error {
-	if err := syscall.Kill(-pid, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
-		return err
-	}
-	return nil
 }

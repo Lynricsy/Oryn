@@ -23,6 +23,7 @@
 | 权限 | `id -u`；`sudo -n true` | 需要 root 或免密 sudo。没有就请用户提供。 |
 | 已有安装 | `ls /etc/oryn /var/lib/oryn`；`systemctl status orynd` | 都不存在才继续。存在时问用户：升级（按 deploy.md 操作，不在本文范围）还是放弃。**不要删除。** |
 | Docker | `docker info --format '{{.ServerVersion}} {{.DockerRootDir}}'` | 没装就用发行版的包或 Docker 官方源装 Docker Engine，再 `systemctl enable --now docker`。 |
+| 对话视频封面（推荐） | `command -v ffmpeg` | 在控制面主机安装发行版的 `ffmpeg`，隔离要求见 [deploy.md](deploy.md)。不可用时由浏览器尝试取帧，不阻塞部署。 |
 | 磁盘 | `df -h <DockerRootDir> /var/lib` | Docker 数据盘至少 40 GB 可用（镜像约 10 GB，每台 orb 还会增长）。不足时停下告诉用户。 |
 | 内存 | `free -g` | ≥ 16 GB 时默认 orb 类型用 `medium`（4 核 8 GB），否则用 `small`（2 核 4 GB）。 |
 | git | `git --version` | 需要 ≥ 2.31（项目仓库镜像用）；没有就装。 |

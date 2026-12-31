@@ -145,7 +145,7 @@ func TestRealNewWrites(t *testing.T) {
 	assert.Empty(t, leaked(got, realMarks...), "召回与反思")
 
 	// 助手记忆：对话自动整理、主人明确要求记住、专职 Bot 的工作日志。不接写入前的脱敏，只看控制面写出与中转这两道
-	own := ownermem.New(ownermem.Config{Q: e.st.Q, Box: e.cfg.Box, Memory: e.svc})
+	own := ownermem.New(ownermem.Config{Store: e.st, Box: e.cfg.Box, Memory: e.svc})
 	_, err = own.PutSettings(ctx, apigen.OwnerMemorySettingsUpdate{Enabled: true})
 	require.NoError(t, err)
 	old := time.Now().Add(-time.Hour).UnixMilli()

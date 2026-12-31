@@ -56,6 +56,12 @@ func metaAAD(id string) string   { return "kept-repo/" + id }
 func resultAAD(id string) string { return "kept-repo-result/" + id }
 
 func (s *Service) markCode(threadID string) {
+	// 和文件同步一样，在 stop 开始等待前登记；线程回调可能晚于队列关闭。
+	s.files.mu.Lock()
+	defer s.files.mu.Unlock()
+	if s.files.closed {
+		return
+	}
 	// 回调里不能等数据库：查线程在哪台 orb 上放到后台
 	s.files.wg.Go(func() {
 		th, err := s.st.Reader().GetThread(context.Background(), threadID)

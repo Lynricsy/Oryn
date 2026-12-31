@@ -25,13 +25,64 @@ import (
 
 var sha256Re = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
-// blobFetch 查找 agent 目录（见 ompAgentDir）下的 blobs/<sha256>；找到时在同一 link 上另开 `blob` 流发送原始字节。
+// 协调档只认 XDG 下的图片目录，不经回退链接。先固定目录，后续操作不受同名目录被替换影响。
+func (r *Runtime) openBlobDir() (*os.Root, error) {
+	if !r.cfg.Coordinator {
+		d := filepath.Join(r.ompAgentDir(), "blobs")
+		if err := os.MkdirAll(d, 0700); err != nil {
+			return nil, err
+		}
+		return os.OpenRoot(d)
+	}
+	base, err := os.OpenRoot(r.coordState())
+	if err != nil {
+		return nil, err
+	}
+	defer base.Close()
+	info, err := base.Lstat("blobs")
+	if err != nil {
+		return nil, err
+	}
+	if !info.IsDir() {
+		return nil, errEmbedNotFile
+	}
+	dir, err := base.OpenRoot("blobs")
+	if err != nil {
+		return nil, err
+	}
+	got, err := dir.Stat(".")
+	if err != nil || !os.SameFile(info, got) {
+		dir.Close()
+		return nil, errEmbedNotFile
+	}
+	return dir, nil
+}
+
+func (r *Runtime) openBlob(sha string) (*os.File, error) {
+	if !r.cfg.Coordinator {
+		return os.Open(filepath.Join(r.ompAgentDir(), "blobs", sha))
+	}
+	dir, err := r.openBlobDir()
+	if err != nil {
+		return nil, err
+	}
+	defer dir.Close()
+	fi, err := dir.Lstat(sha)
+	if err != nil {
+		return nil, err
+	}
+	if !fi.Mode().IsRegular() {
+		return nil, os.ErrNotExist
+	}
+	return dir.OpenFile(sha, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+}
+
+// blobFetch 找到图片后在同一 link 上另开 blob 流发送原始字节。
 func (r *Runtime) blobFetch(ctx context.Context, c *conn, p apigen.LinkCtlBlobFetchParams) (apigen.LinkCtlBlobFetchResult, error) {
 	if !sha256Re.MatchString(p.Sha256) {
 		return apigen.LinkCtlBlobFetchResult{}, ctlErr(link.CodeInvalidParams, "invalid sha256")
 	}
-	path := filepath.Join(r.ompAgentDir(), "blobs", p.Sha256)
-	f, err := os.Open(path)
+	f, err := r.openBlob(p.Sha256)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return apigen.LinkCtlBlobFetchResult{Found: false}, nil

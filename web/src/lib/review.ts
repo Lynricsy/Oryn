@@ -73,6 +73,24 @@ export function reviewStateLabel(
 		return t("crosscheck.broke");
 }
 
+/** 交付前检查还差什么：还没出结果、意见没改完、没查过。 */
+export type Unchecked = "running" | "left" | "none";
+
+/** 查过、主人收下或跳过了，或没开换人查时为空。 */
+export function uncheckedBy(r: Review | undefined): Unchecked | undefined {
+	switch (r?.state) {
+		case "working":
+		case "fixing":
+		case "checking":
+			return "running";
+		case "asking":
+			return r.reason === "rounds" ? "left" : "none";
+		case "idle":
+		case "stopped":
+			return r.enabled ? "none" : undefined;
+	}
+}
+
 /** 查的那边是谁。 */
 export const checkerOf = (r: Review | ReviewCheck): Who => ({
 	role: r.role,

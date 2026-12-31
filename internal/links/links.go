@@ -237,6 +237,9 @@ func (s *Service) resolve(ctx context.Context, projectID string, sel *[]string, 
 	if sel == nil {
 		for _, r := range rows {
 			if r.AutoMount && Available(r.ArchivedAt, r.RepoUrl, r.Hosted) {
+				if code, msg := orbs.RepoPause(r.GithubRepoID, r.GithubBindStatus); code != "" {
+					return nil, errf(code, r.Name+"："+msg)
+				}
 				out = append(out, orbs.LinkedMount{ProjectID: r.LinkedProjectID, MountName: r.MountName})
 			}
 		}
@@ -259,6 +262,9 @@ func (s *Service) resolve(ctx context.Context, projectID string, sel *[]string, 
 			return nil, errf(CodeInvalid, "project has no linked repository "+k)
 		}
 		r := rows[i]
+		if code, msg := orbs.RepoPause(r.GithubRepoID, r.GithubBindStatus); code != "" {
+			return nil, errf(code, r.Name+"："+msg)
+		}
 		if !Available(r.ArchivedAt, r.RepoUrl, r.Hosted) {
 			return nil, errf(CodeInvalid, "linked project "+r.Name+" is archived or has no repository")
 		}

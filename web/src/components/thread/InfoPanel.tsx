@@ -31,6 +31,7 @@ import {
 	useServiceAction,
 } from "../../api/queries";
 import { copyToClipboard } from "../../lib/clipboard";
+import { compactionHint } from "../../lib/compaction-boundaries";
 import { confirmAction } from "../../lib/confirm";
 import { clearSent } from "../../lib/dialog-draft";
 import { lostReasonKey } from "../../lib/env-banner";
@@ -108,7 +109,12 @@ import {
 import { EmptyLine } from "../ui/QueryState";
 import { CapabilitiesRow } from "./CapabilitiesSection";
 import { ConfigCopiesRow } from "./ConfigCopies";
-import { ContextBar, ContextTable, useContextParts } from "./ContextBreakdown";
+import {
+	ContextBar,
+	ContextGauge,
+	ContextTable,
+	useContextParts,
+} from "./ContextBreakdown";
 import { useSubagentTree } from "./Dialogs";
 import { EnvRow } from "./EnvBanner";
 import {
@@ -1883,6 +1889,7 @@ const PERCENT_TONE: Partial<Record<Tone, string>> = {
 function ContextRow({ threadId }: { threadId: string }) {
 	const { t } = useTranslation();
 	const ctx = useThread(threadId, (s) => s.state?.contextUsage);
+	const bounds = useThread(threadId, (s) => s.state?.compactionBoundaries);
 	const breakdown = useContextBreakdown(threadId);
 	const parts = useContextParts(threadId, breakdown);
 	const ready = useThread(threadId, agentQueryable);
@@ -1894,24 +1901,27 @@ function ContextRow({ threadId }: { threadId: string }) {
 	});
 	if (!ctx) return null;
 	const tone = thresholdTone(ctx.percent);
-	const bar = (className: string) =>
-		parts && breakdown ? (
-			<ContextBar
-				parts={parts}
-				contextWindow={breakdown.contextWindow}
-				tone={tone}
-				label={t("panel.context")}
-				className={className}
-			/>
-		) : (
-			// 报告还没取到：先用单段量表
-			<Meter
-				value={ctx.percent}
-				tone={tone}
-				label={t("panel.context")}
-				className={className}
-			/>
-		);
+	const bar = (className: string) => (
+		<ContextGauge bounds={bounds}>
+			{parts && breakdown ? (
+				<ContextBar
+					parts={parts}
+					contextWindow={breakdown.contextWindow}
+					tone={tone}
+					label={t("panel.context")}
+					className={className}
+				/>
+			) : (
+				// 报告还没取到：先用单段量表
+				<Meter
+					value={ctx.percent}
+					tone={tone}
+					label={t("panel.context")}
+					className={className}
+				/>
+			)}
+		</ContextGauge>
+	);
 	const window = (
 		<>
 			{formatTokens(ctx.tokens)} / {formatTokens(ctx.contextWindow)}
@@ -1941,6 +1951,11 @@ function ContextRow({ threadId }: { threadId: string }) {
 				<span className="text-muted text-sm tabular-nums">{window}</span>
 			</div>
 			<div className="mt-2">{bar("h-3!")}</div>
+			{bounds && (
+				<div className="mt-1.5 text-right text-faint text-xs tabular-nums">
+					{compactionHint(t, bounds)}
+				</div>
+			)}
 			{parts && breakdown && (
 				<div className="mt-4">
 					<ContextTable parts={parts} contextWindow={breakdown.contextWindow} />

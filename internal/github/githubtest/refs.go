@@ -52,9 +52,5 @@ func (s *Server) getRepoByID(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		rp = s.repoByID(id)
 	}
-	if rp == nil || !s.canRead(bearer(r), rp) {
-		fail(w, http.StatusNotFound, "Not Found")
-		return
-	}
-	writeJSON(w, http.StatusOK, s.repoJSON(r, rp))
+	s.answerRepo(w, r, rp)
 }

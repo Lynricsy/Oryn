@@ -150,6 +150,7 @@ export function SubagentLayer({
 						<SubagentModelContext
 							tokens={progress.contextTokens}
 							model={progress.resolvedModel}
+							compactionBoundaries={progress.compactionBoundaries}
 						/>
 					)}
 				</p>

@@ -180,7 +180,7 @@ describe("UiRequestCard：守门人卡（M42）", () => {
 		const b = within(badges as HTMLElement);
 		expect(b.getByText("无法撤销")).toBeVisible();
 		expect(b.getByText("改登录或安全设置")).toBeVisible();
-		expect(b.getByText("把数据共享到对话之外")).toBeVisible();
+		expect(b.getByText("会把数据共享到对话之外")).toBeVisible();
 		expect(b.getByText("超出限额：每小时对外调用数")).toBeVisible();
 		expect(badges?.children).toHaveLength(4);
 		expect(container.querySelector("[data-gate-prominent]")).not.toBeNull();

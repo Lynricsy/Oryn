@@ -11,8 +11,11 @@ const GET_SUBAGENTS = { type: "get_subagents" } as const;
  * 快照只在 agent 可查询时拉取，每逢 `activityRev` 递增（live.reset、thread.snapshot、agent 就绪、orb 恢复）重取；
  * agent 进程确定不在、或快照取自已结束的进程时作废（undefined）。
  */
-export function useSubagentSnapshots(threadId: string) {
-	const ready = useThread(threadId, agentQueryable);
+export function useSubagentSnapshots(
+	threadId: string,
+	mode: "load" | "cache" = "load",
+) {
+	const ready = useThread(threadId, agentQueryable) && mode === "load";
 	const gone = useThread(threadId, agentGone);
 	const procEndedAt = useThread(threadId, (s) => s.procEndedAt);
 	const activityRev = useThread(threadId, (s) => s.activityRev);

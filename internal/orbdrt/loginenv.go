@@ -45,13 +45,10 @@ func loginEnv(ctx context.Context, dir string, base map[string]string) map[strin
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	// 独立进程组：超时时连同 profile 拉起的后代一起杀掉
-	procgroup.Set(cmd)
-	cmd.Cancel = func() error { return procgroup.Kill(cmd.Process.Pid) }
 	cmd.WaitDelay = loginEnvWaitDelay
-	err := cmd.Run()
-	if cmd.Process != nil {
-		// bash 已退出；组里剩下的只可能是 profile 留下的后台进程，它们不该随 agent / 脚本存活
-		_ = procgroup.Kill(cmd.Process.Pid)
+	group, err := procgroup.Start(cmd)
+	if err == nil {
+		err = group.Wait(cmd)
 	}
 	// ErrWaitDelay：bash 正常退出（`env -0` 已写完），只是后代仍占着 stdout，输出可用
 	if err != nil && !errors.Is(err, exec.ErrWaitDelay) {

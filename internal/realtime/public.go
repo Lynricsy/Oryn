@@ -544,8 +544,12 @@ func (h *Hub) NotificationsRead(threadID, id string) {
 }
 
 // NotificationsResolved 实现 notify.Broadcaster：这些 input 通知对应的请求已解决，客户端据此去掉站内作答按钮。
-func (h *Hub) NotificationsResolved(ids []string, at int64) {
-	h.toAll(apigen.WsServerNotificationsResolved{Type: apigen.WsServerNotificationsResolvedTypeNotificationsResolved, Ids: ids, At: at})
+func (h *Hub) NotificationsResolved(ids []string, at int64, reason apigen.WsServerNotificationsResolvedReason) {
+	msg := apigen.WsServerNotificationsResolved{Type: apigen.WsServerNotificationsResolvedTypeNotificationsResolved, Ids: ids, At: at}
+	if reason != "" {
+		msg.Reason = &reason
+	}
+	h.toAll(msg)
 }
 
 // SchedulesChanged 实现 schedule.Config.Changed：某个定时的定义或运行记录变了，广播给全部私有连接（契约 C7.2）。
@@ -580,6 +584,15 @@ func (h *Hub) AssistantIdentityChanged(botID string) {
 // BotsChanged 实现 bots.Config.Changed：Bot 列表或归档状态变了，广播给全部私有连接（M44）。
 func (h *Hub) BotsChanged() {
 	h.toAll(apigen.WsServerBotsChanged{Type: apigen.WsServerBotsChangedTypeBotsChanged})
+}
+
+// CharactersChanged 广播制作角色的进展（jobID）或角色库的变化（空）。
+func (h *Hub) CharactersChanged(jobID string) {
+	msg := apigen.WsServerCharactersChanged{Type: apigen.WsServerCharactersChangedTypeCharactersChanged}
+	if jobID != "" {
+		msg.JobID = &jobID
+	}
+	h.toAll(msg)
 }
 
 // AssistantGateChanged 实现 coord.Service.OnGateChanged：守门人设置变了，广播给全部私有连接（M42）。

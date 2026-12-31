@@ -102,6 +102,25 @@ func readyThread(f *fixture) (*thread, *agentConn, *recObserver) {
 	return th, a, o
 }
 
+type readyRecorder struct {
+	recObserver
+	ready []string
+}
+
+func (o *readyRecorder) AgentReady(threadID string) { o.ready = append(o.ready, threadID) }
+
+// agent 就绪时通知 ReadyObserver：被拒收过的投递据此马上再投。
+func TestObserverAgentReady(t *testing.T) {
+	f := newFixture(t, Config{})
+	th, _, _ := readyThread(f)
+	o := &readyRecorder{}
+	f.s.AddObserver(o)
+	th.mu.Lock()
+	f.s.onReadyLocked(f.ctx, th)
+	th.mu.Unlock()
+	assert.Equal(t, []string{th.id}, o.ready)
+}
+
 func TestObserverStateChanged(t *testing.T) {
 	f := newFixture(t, Config{})
 	th, _, o := readyThread(f)

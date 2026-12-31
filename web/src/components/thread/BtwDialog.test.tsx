@@ -363,6 +363,18 @@ describe("BtwDialog", () => {
 		).toBeInTheDocument();
 	});
 
+	it("自闭合的 <inject/>：引导卡显示这一轮的问题原文，标签不露出来", () => {
+		seed({ ...BASE, answer: "<inject/>好的，改用 pnpm。", inject: "ready" });
+		openDialog();
+		const card = topic("首轮问题");
+		expect(within(card).getByText("好的，改用 pnpm。")).toBeInTheDocument();
+		expect(
+			within(card).getByText(i18n.t("btw.inject.caption")).nextSibling
+				?.textContent,
+		).toBe("首轮问题");
+		expect(card.textContent).not.toContain("<inject");
+	});
+
 	it("inject sending / sent 显示状态，不再给发送按钮", () => {
 		seed(
 			{ ...BASE, answer: "<inject>甲</inject>", inject: "sending" },

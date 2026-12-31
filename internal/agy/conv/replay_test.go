@@ -104,7 +104,7 @@ func TestBuildFirstPromptChunks(t *testing.T) {
 	var rebuilt strings.Builder
 	for i, c := range fp.Chunks {
 		text := joinText(c)
-		assert.LessOrEqual(t, textBytes(c), limit, "第 %d 块", i)
+		assert.LessOrEqual(t, TextBytes(c), limit, "第 %d 块", i)
 		assert.True(t, utf8.ValidString(text))
 		for _, b := range c {
 			assert.True(t, b.Type != BlockText || utf8.ValidString(b.Text), "块内文本不切断码点")
@@ -124,6 +124,19 @@ func TestBuildFirstPromptChunks(t *testing.T) {
 	assert.Equal(t, BlockImage, last[len(last)-1].Type, "图片留在原位")
 }
 
+func TestHistorySeedBudget(t *testing.T) {
+	t.Parallel()
+	large := strings.Repeat("x", 6*PromptChunkBytes+1)
+	_, err := BuildFirstPrompt([]Message{userMsg(large), asstMsg("done"), userMsg("next")}, PromptOptions{})
+	limit, ok := err.(Classified)
+	require.True(t, ok, "%v", err)
+	assert.Equal(t, "context_length_exceeded", limit.Code)
+	// 限制只算旧记录，不因本次用户发来同样多的内容就要求压缩。
+	fp, err := BuildFirstPrompt([]Message{userMsg("first"), asstMsg("done"), userMsg(large)}, PromptOptions{})
+	require.NoError(t, err)
+	assert.Contains(t, joinText(fp.Chunks[0]), "first")
+}
+
 func TestBuildFirstPromptBudget(t *testing.T) {
 	t.Parallel()
 	msgs := []Message{sysMsg("sys"), userMsg("FIRST-" + strings.Repeat("a", 2000))}
@@ -136,7 +149,7 @@ func TestBuildFirstPromptBudget(t *testing.T) {
 	full, err := BuildFirstPrompt(msgs, PromptOptions{})
 	require.NoError(t, err)
 	assert.Zero(t, full.Dropped)
-	size := textBytes(full.Chunks[0])
+	size := TextBytes(full.Chunks[0])
 
 	fp, err := BuildFirstPrompt(msgs, PromptOptions{BudgetBytes: size - 3000})
 	require.NoError(t, err)
@@ -150,7 +163,7 @@ func TestBuildFirstPromptBudget(t *testing.T) {
 	rest := text[strings.Index(text, checkpointOpen)+len(checkpointOpen):]
 	rest = rest[strings.Index(rest, "\n<")+1:]
 	assert.True(t, strings.HasPrefix(rest, "<assistant>") || strings.HasPrefix(rest, "<user>"), rest[:20])
-	assert.LessOrEqual(t, textBytes(fp.Chunks[0]), size-3000)
+	assert.LessOrEqual(t, TextBytes(fp.Chunks[0]), size-3000)
 
 	// 系统块与输入本身就放不下。
 	_, err = BuildFirstPrompt(msgs, PromptOptions{BudgetBytes: 100})

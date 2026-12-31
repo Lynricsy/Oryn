@@ -1475,7 +1475,7 @@ export interface paths {
          */
         post: operations["createProjectTodo"];
         /**
-         * 清除全部已完成的待办（未完成的不受影响）
+         * 清除已完成的待办（未完成的不受影响）
          * @description 项目不存在 → 404 `not_found`；项目已归档 → 409 `project_archived`。
          */
         delete: operations["clearDoneProjectTodos"];
@@ -4270,6 +4270,25 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/blobs/{sha256}/poster": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                sha256: components["schemas"]["Sha256"];
+            };
+            cookie?: never;
+        };
+        /** 视频快照封面，历史视频首次请求时生成；非视频或无法生成时返回 404 */
+        get: operations["getBlobPoster"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/characters": {
         parameters: {
             query?: never;
@@ -4287,6 +4306,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/characters/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 导入一个现成的图层角色包，存成新角色（请求体是 zip，格式见 docs/design/character.md）
+         * @description 整包检查，不合格什么都不留 → 400 `bad_character`，`message` 说明缺什么或哪里不对；超出大小 → 413 `too_large`。
+         *     没有头部特写时从图层里取一张，标出了圆的小图标自动缩小。不会覆盖已有的角色。只有主人能用；Bot 用 `import_character`。
+         */
+        post: operations["importCharacter"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/characters/{id}": {
         parameters: {
             query?: never;
@@ -4296,7 +4336,7 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** 一个角色和它现在用的角色包（不存在 → 404 `not_found`；「最近删除」里的也能取） */
+        /** 一个角色和它的角色包（不存在、没有这一版 → 404 `not_found`；「最近删除」里的也能取） */
         get: operations["getCharacter"];
         put?: never;
         post?: never;
@@ -4379,6 +4419,66 @@ export interface paths {
         get: operations["getCharacterFile"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/character-jobs/{jobId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                jobId: components["parameters"]["CharacterJobIdPath"];
+            };
+            cookie?: never;
+        };
+        /** 制作角色的一次活做到哪了（不存在 → 404 `not_found`） */
+        get: operations["getCharacterJob"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/character-jobs/{jobId}/picture": {
+        parameters: {
+            query?: {
+                /** @description 哪一张；只用来让换了图之后不取旧缓存 */
+                v?: string;
+            };
+            header?: never;
+            path: {
+                jobId: components["parameters"]["CharacterJobIdPath"];
+            };
+            cookie?: never;
+        };
+        /** 选中的草稿图，改一处时是现在的样子（webp，裁到只剩角色）；还没选、已经清掉 → 404 `not_found` */
+        get: operations["getCharacterJobPicture"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/character-jobs/{jobId}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                jobId: components["parameters"]["CharacterJobIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 停下来不做了，已经花的照记；已经做完或停了的 → 409 `wrong_state` */
+        post: operations["cancelCharacterJob"];
         delete?: never;
         options?: never;
         head?: never;
@@ -8655,6 +8755,25 @@ export interface paths {
         patch: operations["patchAssistantFile"];
         trace?: never;
     };
+    "/api/v1/assistant/files/{id}/poster": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["AssistantFileIdPath"];
+            };
+            cookie?: never;
+        };
+        /** 文件库视频封面，非视频或无法生成时返回 404 */
+        get: operations["getAssistantFilePoster"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/assistant/files/{id}/content": {
         parameters: {
             query?: never;
@@ -11908,6 +12027,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/public/shares/{slug}/blobs/{sha256}/poster": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: components["parameters"]["ShareSlugPath"];
+                sha256: components["schemas"]["Sha256"];
+            };
+            cookie?: never;
+        };
+        /** 分享页视频封面，授权范围同 getPublicShareBlob，不可用时返回 404 */
+        get: operations["getPublicShareBlobPoster"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/public/shares/{slug}/view-frames": {
         parameters: {
             query?: never;
@@ -12264,12 +12403,70 @@ export interface components {
             version: number;
             /** @description 正在用它当头像的 Bot */
             wornBy: components["schemas"]["BotId"][];
+            /** @description 做它、改它一共花了多少；省略 = 不是在这里做的 */
+            cost?: components["schemas"]["CharacterCost"];
             createdAt: components["schemas"]["TimestampMs"];
             updatedAt: components["schemas"]["TimestampMs"];
             /** @description 移到「最近删除」的时刻；省略 = 没删 */
             deletedAt?: components["schemas"]["TimestampMs"];
             /** @description 永久删除的时刻；只在 `deletedAt` 有值时给 */
             purgeAt?: components["schemas"]["TimestampMs"];
+        };
+        /** @description 出图的实际花费，和用量页「制作角色」的行是同一个数 */
+        CharacterCost: {
+            /**
+             * Format: double
+             * @description 按标价算出来的合计
+             */
+            usd: number;
+            /**
+             * Format: int64
+             * @description 画了几张
+             */
+            pictures: number;
+            /**
+             * Format: int64
+             * @description 没有标价、没算进 `usd` 的张数
+             */
+            unpriced?: number;
+            /**
+             * Format: int64
+             * @description 没拿到结果、不知道收没收费的次数
+             */
+            unknown?: number;
+        };
+        CharacterJob: {
+            id: string;
+            botId: components["schemas"]["BotId"];
+            name: string;
+            /**
+             * @description `making` 在画图层、检查、重画坏的；`checking` 装好了，等 Bot 自己看一眼（最多 10 分钟）；`stuck` 有的图层重画几次还不行，
+             *     等主人决定
+             * @enum {string}
+             */
+            state: "drafting" | "choosing" | "making" | "checking" | "stuck" | "done" | "failed" | "cancelled";
+            /** @description 改做好的角色，而不是做新的 */
+            edit: boolean;
+            /** @description 这次要画的图层里画好了几张 */
+            done: number;
+            total: number;
+            /** @description 出图的位置占满了，还没轮到 */
+            waiting?: boolean;
+            /** @description 选中的草稿图的地址；还没选时没有 */
+            picture?: string;
+            /** @description `stuck` 时没画好的图层名 */
+            problems?: string[];
+            /** @description `failed` 的原因 */
+            error?: string;
+            characterId?: components["schemas"]["CharacterId"];
+            /**
+             * Format: int64
+             * @description 做出来的是哪一版；做完才有
+             */
+            version?: number;
+            cost: components["schemas"]["CharacterCost"];
+            createdAt: components["schemas"]["TimestampMs"];
+            updatedAt: components["schemas"]["TimestampMs"];
         };
         CharacterDetail: {
             character: components["schemas"]["CharacterInfo"];
@@ -12906,6 +13103,11 @@ export interface components {
             /** @description 一行描述（M24，≤200 字符）；空串表示清除 */
             description?: string;
             repoUrl?: string;
+            /**
+             * Format: int64
+             * @description 原 GitHub 仓库不可访问时，主人从列表重新选择的仓库编号。须同时给出匹配的 repoUrl；不匹配返回 409 github_repo_unavailable。
+             */
+            confirmRepoId?: number;
             baseBranch?: string;
             defaultProvider?: string;
             defaultOrbType?: string;
@@ -13566,7 +13768,7 @@ export interface components {
             repoId: number;
             /** @description `owner/repo`（取自仓库地址） */
             fullName: string;
-            /** @description 我的账号能读到该仓库（已记录 `github_repo_id`） */
+            /** @description 我的账号能读到该仓库。为 false 且 repoId 不为 0 表示暂停，保留原编号，不能按名字换绑。 */
             bound: boolean;
             listen: components["schemas"]["GitHubListen"];
             /**
@@ -16648,7 +16850,7 @@ export interface components {
             defaultEffort?: string;
             contextWindow: number;
             maxTokens: number;
-            input: ("text" | "image")[];
+            input: ("text" | "image" | "audio" | "video")[];
         };
         AntigravityQuotaBucket: {
             id: string;
@@ -17795,6 +17997,8 @@ export interface components {
             requestId?: string;
             /** @description `confirm` / `gate`：确认卡 id（`cfm_…`） */
             confirmationId?: string;
+            /** @description 清除已完成待办的确认卡中，目前仍已完成的条数；不含出卡后新完成的其他待办 */
+            remaining?: number;
             /** @description `gate` / `gate_queued`：守门人审查记录 id（`grv_…`） */
             reviewId?: string;
             notificationId?: components["schemas"]["NotificationId"];
@@ -20982,6 +21186,11 @@ export interface components {
              * @description `stopReason = error` 的请求数（`aborted` 不算）
              */
             requestErrors: number;
+            /**
+             * Format: int64
+             * @description `requestErrors` 中可能收费但没有返回用量和金额的出图请求数，为 0 时省略
+             */
+            unknownCostErrors?: number;
             /** Format: int64 */
             inputTokens: number;
             /** Format: int64 */
@@ -21047,7 +21256,7 @@ export interface components {
             unpricedTokens?: number;
             /**
              * Format: int64
-             * @description 仅 `groupBy=model`：窗口内花费与 token 都为 0 的模型里没有报错的请求数（如按张收费、接口又不返回价格的出图）
+             * @description 仅 `groupBy=model`：花费与 token 都为 0 的模型中未报错的请求数，加上所有模型的 `unknownCostErrors`
              */
             unpricedRequests?: number;
         };
@@ -22211,8 +22420,10 @@ export interface components {
             ask?: boolean;
             /** @description 高风险的审批（危险命令、删除、付款、对外公开等）；照样能作答，界面要标明 */
             high?: boolean;
-            /** @description question 里看不到要批的全部内容（编辑只有文件名、参数没写全或被截断）；照样能作答，界面要写明并能打开对话看全文 */
+            /** @description question 里看不到要批的全部内容；仍能作答。fullTextUnavailable 为真时不要提示打开对话看全文 */
             partial?: boolean;
+            /** @description 助手确认卡在对话中也没有全文（参数截断或配置改动省略）；不改变作答权限 */
+            fullTextUnavailable?: boolean;
             options: components["schemas"]["NotificationQuickOption"][];
         };
         NotificationQuickOption: {
@@ -22984,7 +23195,7 @@ export interface components {
             roomId: components["schemas"]["RoomId"];
         };
         /** @description 服务端 → 客户端 WS 消息 */
-        WsServerMessage: components["schemas"]["WsServerIndex"] | components["schemas"]["WsServerIndexPatch"] | components["schemas"]["WsServerThreadSnapshot"] | components["schemas"]["WsServerEntries"] | components["schemas"]["WsServerFrame"] | components["schemas"]["WsServerRes"] | components["schemas"]["WsServerUiResolved"] | components["schemas"]["WsServerLiveReset"] | components["schemas"]["WsServerTranscriptReset"] | components["schemas"]["WsServerPlanResolved"] | components["schemas"]["WsServerAgentWaiting"] | components["schemas"]["WsServerAgentStatus"] | components["schemas"]["WsServerAgentTurn"] | components["schemas"]["WsServerStopTicket"] | components["schemas"]["WsServerOrb"] | components["schemas"]["WsServerError"] | components["schemas"]["WsServerPong"] | components["schemas"]["WsServerTermLagged"] | components["schemas"]["WsServerTermResized"] | components["schemas"]["WsServerUiOpen"] | components["schemas"]["WsServerNotification"] | components["schemas"]["WsServerNotificationsRead"] | components["schemas"]["WsServerNotificationsResolved"] | components["schemas"]["WsServerSchedulesChanged"] | components["schemas"]["WsServerGitHubChanged"] | components["schemas"]["WsServerSshChanged"] | components["schemas"]["WsServerComposerChanged"] | components["schemas"]["WsServerComposerDraft"] | components["schemas"]["WsServerAssistantIdentityChanged"] | components["schemas"]["WsServerAssistantGateChanged"] | components["schemas"]["WsServerBotsChanged"] | components["schemas"]["WsServerAttentionChanged"] | components["schemas"]["WsServerRoomsChanged"] | components["schemas"]["WsServerRoomMessage"] | components["schemas"]["WsServerBoxesChanged"] | components["schemas"]["WsServerSandboxesChanged"] | components["schemas"]["WsServerProjectRepoChanged"] | components["schemas"]["WsServerProjectTodosChanged"] | components["schemas"]["WsServerSpaceNotesChanged"] | components["schemas"]["WsServerOwnerQuestionsChanged"] | components["schemas"]["WsServerProjectLinksChanged"] | components["schemas"]["WsServerWorkItemsChanged"] | components["schemas"]["WsServerMainTurnTitle"] | components["schemas"]["WsServerArtifactsChanged"] | components["schemas"]["WsServerArtifactVersion"] | components["schemas"]["WsServerArtifactActivity"] | components["schemas"]["WsServerArtifactComments"] | components["schemas"]["WsServerArtifactCanvas"] | components["schemas"]["WsServerArtifactConsent"] | components["schemas"]["WsServerBrowserRelayState"] | components["schemas"]["WsServerBrowserRelayClients"];
+        WsServerMessage: components["schemas"]["WsServerIndex"] | components["schemas"]["WsServerIndexPatch"] | components["schemas"]["WsServerThreadSnapshot"] | components["schemas"]["WsServerEntries"] | components["schemas"]["WsServerFrame"] | components["schemas"]["WsServerRes"] | components["schemas"]["WsServerUiResolved"] | components["schemas"]["WsServerLiveReset"] | components["schemas"]["WsServerTranscriptReset"] | components["schemas"]["WsServerPlanResolved"] | components["schemas"]["WsServerAgentWaiting"] | components["schemas"]["WsServerAgentStatus"] | components["schemas"]["WsServerAgentTurn"] | components["schemas"]["WsServerStopTicket"] | components["schemas"]["WsServerOrb"] | components["schemas"]["WsServerError"] | components["schemas"]["WsServerPong"] | components["schemas"]["WsServerTermLagged"] | components["schemas"]["WsServerTermResized"] | components["schemas"]["WsServerUiOpen"] | components["schemas"]["WsServerNotification"] | components["schemas"]["WsServerNotificationsRead"] | components["schemas"]["WsServerNotificationsResolved"] | components["schemas"]["WsServerSchedulesChanged"] | components["schemas"]["WsServerGitHubChanged"] | components["schemas"]["WsServerSshChanged"] | components["schemas"]["WsServerComposerChanged"] | components["schemas"]["WsServerComposerDraft"] | components["schemas"]["WsServerAssistantIdentityChanged"] | components["schemas"]["WsServerAssistantGateChanged"] | components["schemas"]["WsServerBotsChanged"] | components["schemas"]["WsServerCharactersChanged"] | components["schemas"]["WsServerAttentionChanged"] | components["schemas"]["WsServerRoomsChanged"] | components["schemas"]["WsServerRoomMessage"] | components["schemas"]["WsServerBoxesChanged"] | components["schemas"]["WsServerSandboxesChanged"] | components["schemas"]["WsServerProjectRepoChanged"] | components["schemas"]["WsServerProjectTodosChanged"] | components["schemas"]["WsServerSpaceNotesChanged"] | components["schemas"]["WsServerOwnerQuestionsChanged"] | components["schemas"]["WsServerProjectLinksChanged"] | components["schemas"]["WsServerWorkItemsChanged"] | components["schemas"]["WsServerMainTurnTitle"] | components["schemas"]["WsServerArtifactsChanged"] | components["schemas"]["WsServerArtifactVersion"] | components["schemas"]["WsServerArtifactActivity"] | components["schemas"]["WsServerArtifactComments"] | components["schemas"]["WsServerArtifactCanvas"] | components["schemas"]["WsServerArtifactConsent"] | components["schemas"]["WsServerBrowserRelayState"] | components["schemas"]["WsServerBrowserRelayClients"];
         /** @description 线程摘要全量（连接建立后首条） */
         WsServerIndex: {
             /**
@@ -23327,6 +23538,11 @@ export interface components {
              * @enum {string}
              */
             type: "notifications.resolved";
+            /**
+             * @description 已作答、过期、已无可清除的待办；其他原因省略
+             * @enum {string}
+             */
+            reason?: "answered" | "expired" | "nothing_left";
             ids: components["schemas"]["NotificationId"][];
             at: components["schemas"]["TimestampMs"];
         };
@@ -23409,6 +23625,16 @@ export interface components {
              * @enum {string}
              */
             type: "bots.changed";
+        };
+        /** @description 角色库或制作角色的进度变了；发给全部私有连接 */
+        WsServerCharactersChanged: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "characters.changed";
+            /** @description 有进展的那次活；省略 = 角色库变了 */
+            jobId?: string;
         };
         /**
          * @description M48：跨 Bot 的「等你的」可能变了（卡片挂出 / 解决、守门人排队变化、电脑屏上的 `desktop_ask_user` 变化、Bot 派出的工作线程
@@ -24216,13 +24442,14 @@ export interface components {
              *     M4 起：`services`（`services.state` 通知与 `/services/*`）、`portal`（`portal` 流与 `portal.configure`）；M5 起：`sync`（`/sync/*`）；
              *     M8 起：`desktop`（`desk` 流、`desktop.state` 通知、`profile.mode` 请求与 `/desktop/*`）。
              *     M9 起：`threads`（orb 内线程与定时方法 `thread.*` / `schedule.*`，普通 orbd 上报）；
-             *     `coordinator`（认识 `agent.start` 的 `profile = coordinator`，**只由** `orynd coordinator-host` 上报，且此时特性表恰为 `["coordinator", "omphome-apply", "library", "entries-flush"]`）。
+             *     `coordinator`（认识 `agent.start` 的 `profile = coordinator`，只由 `orynd coordinator-host` 上报）。
              *     M11a 起：`repo-update`（认识 `setup.run` 的 `repo.update`）、`docker`（orb 内 dockerd 由 orbd 监督，认识 `snapshot.prepare` 的停容器语义）、
              *     `setup-defer-resume`（认识 `setup.run` 的 `deferResume`，结果带 `setupChanged`）。
              *     M11b 起：`terminal`（终端面板可用；runner 只在带 `--terminal` 时上报，未上报时控制面不发 `terminal_configure`）、
              *     `metrics`（上报 `metrics.sample`）。runner 形态上报 `fs`、`attachments`、`metrics`，`git` 在 PATH 里时加 `git`。
              *     M13 起：`omphome-apply`（认识 `omphome.apply`；普通 orbd 与协调宿主上报，runner 不上报）、
-             *     `library`（认识 `library.sync`、`library.fetch` 与同步用的 `library` 流；只由协调宿主上报，此时特性表恰为 `["coordinator", "omphome-apply", "library", "entries-flush"]`）。
+             *     `library`（认识 `library.sync`、`library.fetch` 与同步用的 `library` 流；只由协调宿主上报）。
+             *     `conversation-output`（协调宿主按来源对话取回产物；缺少此特性时控制面不取回）。
              *     M16 起：`memory`（认识 `agent.start` 的 `memory`，并为记忆开出站通道 `/memory/`；普通 orbd 与 runner 上报，协调宿主不上报）。
              *     M18 起：`ssh`（orbd 监听本机 SSH 网关端口并认识 `setup.run` / `omphome.apply` 的 `ssh`；runner 与协调宿主不上报）。
              *     M19 起：`computer`（认识 `computer.*`：惰性拉起不调模型的 omp 当工具执行器；只由普通 orbd 上报）。
@@ -25143,7 +25370,7 @@ export interface components {
             skills?: string[];
             /**
              * @description M19：协调档是否打开第一层（内置 `web_search` 与 `generate_image`、`read` 读 URL、环境带 `PI_PROXY` 走 orynd 的正向代理）。
-             *     只给全局助手的对话；Space 协调者省略（= false），工具与环境同 M19 之前（D10）。只有协调宿主接受。
+             *     只给全局助手的对话；Space 协调者省略，联网时另用 `variant: space_web`。只有协调宿主接受。
              */
             web?: boolean;
             /**
@@ -25154,10 +25381,11 @@ export interface components {
             mcpToken?: string;
             /**
              * @description M26：协调档的启动变体。`research_web` 公网研究员（`web_search` 与只读公网网址的 `read`）；`research_private` 私有研究员
-             *     （没有内置工具、没有 `PI_PROXY`）；`main_restricted` 受限的主线（只有 `read`）。与 `web` 互斥。只有协调宿主接受；省略 = 改动前的行为。
+             *     （没有内置工具、没有 `PI_PROXY`）；`main_restricted` 受限的主线（只有 `read`）；`space_web` 为 Space 增加搜索与只读公网网页。
+             *     与 `web` 互斥。只有协调宿主接受；两者都省略时为不联网的 Space。
              * @enum {string}
              */
-            variant?: "research_web" | "research_private" | "main_restricted";
+            variant?: "research_web" | "research_private" | "main_restricted" | "space_web";
             memory?: components["schemas"]["LinkCtlAgentMemory"];
             projectId?: components["schemas"]["ProjectId"];
             projectConfig?: components["schemas"]["LinkCtlProjectConfig"];
@@ -25235,12 +25463,14 @@ export interface components {
         };
         /**
          * @description M13（orynd→orbd）：取回一个文件的字节。orbd 校验通过后另开一条 `library` 流（流头 `id` 回带本请求的 `id`）发送原始字节，再应答。
-         *     协调宿主只服务 `~/library/out/` 下的普通文件：`path` 可写成 `~/…`、绝对路径或相对 `~/library/out/` 的路径，含 `..` 段、解析符号链接后
-         *     越出 `~/library/out/` 或不是普通文件一律 `invalid_params` / `not_found`。普通 orbd 只服务本 orb 正在经 `library.put` 存入的那个路径。
+         *     协调宿主必须有控制面填写的 threadId，只取该对话 `~/library/out/` 和 `~/tmp/` 下的普通文件。
+         *     path 可写成 `~/…`、绝对路径或相对输出目录的路径，不允许 `..` 或越出对应目录。工作环境不传 threadId，只取正在存入的路径。
          */
         LinkCtlLibraryFetchParams: {
             /** @description 控制面生成的关联 id */
             id: string;
+            /** @description 协调宿主的来源对话，由控制面按发起工具调用的会话填写 */
+            threadId?: string;
             path: string;
         };
         LinkCtlLibraryFetchResult: {
@@ -25819,6 +26049,7 @@ export interface components {
         OrbScreenQuery: components["schemas"]["OrbScreenId"];
         AttachmentIdPath: components["schemas"]["AttachmentId"];
         AssistantFileIdPath: components["schemas"]["AssistantFileId"];
+        CharacterJobIdPath: string;
         CharacterIdPath: components["schemas"]["CharacterId"];
         ArtifactIdPath: components["schemas"]["ArtifactId"];
         ArtifactOfficeSessionIdPath: components["schemas"]["ArtifactOfficeSessionId"];
@@ -28078,7 +28309,10 @@ export interface operations {
     };
     clearDoneProjectTodos: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description 只清除这些编号中仍已完成的待办。重复传 ids；空集合传 ids=，不传该参数则清除全部已完成的。 */
+                ids?: string[];
+            };
             header?: never;
             path: {
                 id: components["parameters"]["ProjectIdPath"];
@@ -30223,6 +30457,8 @@ export interface operations {
                  *     接受 `1` / `true`
                  */
                 offline?: components["parameters"]["OrbOfflineQuery"];
+                /** @description 后台请求（轮询用）：orb 不可用时直接 409 `orb_not_ready`，不唤醒、不计用户交互。接受 `1` / `true` */
+                bg?: components["parameters"]["OrbBackgroundQuery"];
             };
             header?: {
                 /** @description 标准 HTTP Range（单区间） */
@@ -31847,6 +32083,29 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    getBlobPoster: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                sha256: components["schemas"]["Sha256"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description JPEG 封面 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/jpeg": string;
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     listCharacters: {
         parameters: {
             query?: {
@@ -31870,9 +32129,37 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
-    getCharacter: {
+    importCharacter: {
         parameters: {
             query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/octet-stream": string;
+            };
+        };
+        responses: {
+            /** @description 存好的角色 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CharacterInfo"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getCharacter: {
+        parameters: {
+            query?: {
+                /** @description 要哪一版的角色包；省略 = 现在用的 */
+                version?: number;
+            };
             header?: never;
             path: {
                 id: components["parameters"]["CharacterIdPath"];
@@ -32005,6 +32292,78 @@ export interface operations {
                 };
                 content: {
                     "image/*": string;
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getCharacterJob: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                jobId: components["parameters"]["CharacterJobIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 进度 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CharacterJob"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getCharacterJobPicture: {
+        parameters: {
+            query?: {
+                /** @description 哪一张；只用来让换了图之后不取旧缓存 */
+                v?: string;
+            };
+            header?: never;
+            path: {
+                jobId: components["parameters"]["CharacterJobIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 图片 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/webp": string;
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    cancelCharacterJob: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                jobId: components["parameters"]["CharacterJobIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 停下后的进度 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CharacterJob"];
                 };
             };
             default: components["responses"]["Error"];
@@ -38393,6 +38752,29 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    getAssistantFilePoster: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["AssistantFileIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description JPEG 封面 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/jpeg": string;
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     getAssistantFileContent: {
         parameters: {
             query?: {
@@ -43451,6 +43833,30 @@ export interface operations {
                 };
                 content: {
                     "*/*": string;
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getPublicShareBlobPoster: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: components["parameters"]["ShareSlugPath"];
+                sha256: components["schemas"]["Sha256"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description JPEG 封面，不缓存 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/jpeg": string;
                 };
             };
             default: components["responses"]["Error"];

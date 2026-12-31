@@ -195,6 +195,33 @@ describe("信息面板的子 agent 行", () => {
 		expect(used).toEqual(["25", undefined, "25", undefined]);
 	});
 
+	it("实时帧的压缩位置随占用条一起更新；关闭自动压缩后不沿用旧位置", () => {
+		mount();
+		const usage = { contextTokens: 50_000, resolvedModel: "p/known" };
+		deliver(
+			progress("A", usage, {
+				compactionBoundaries: { thresholdPercent: 87, speculationPercent: 73 },
+			}),
+		);
+		fireEvent.click(
+			within(
+				within(screen.getByTestId("info-subagents")).getByRole("listitem"),
+			).getByRole("button"),
+		);
+		const context = screen.getByTestId("subagent-context");
+		const meter = within(context).getByRole("meter");
+		expect(meter).toHaveAccessibleName(/25%/);
+		expect(meter).toHaveAccessibleName(/87%/);
+		expect(meter).toHaveAccessibleName(/73%/);
+		expect(context).toHaveAttribute("title", meter.getAttribute("aria-label"));
+		deliver(progress("A", usage, { compactionBoundaries: null }));
+		const updated = within(screen.getByTestId("subagent-context")).getByRole(
+			"meter",
+		);
+		expect(updated).toHaveAccessibleName(/25%/);
+		expect(updated).not.toHaveAccessibleName(/87%|73%/);
+	});
+
 	it("工具与意图：都有、只有工具、换工具的间隙用最近的意图、都没有时不占行", () => {
 		mount();
 		const now = () => screen.queryByTestId("subagent-now")?.textContent;
@@ -365,6 +392,7 @@ describe("task 卡片", () => {
 			currentTool: "bash",
 			contextTokens: 180_000,
 			resolvedModel: "p/known",
+			compactionBoundaries: { thresholdPercent: 95, speculationPercent: null },
 		});
 		open(container);
 		await tick(0);
@@ -378,6 +406,22 @@ describe("task 卡片", () => {
 			"title",
 			expect.stringContaining("90%"),
 		);
+		expect(screen.getByRole("meter")).toHaveAccessibleName(/95%/);
+	});
+
+	it("卡片从同次调用的实时帧取得压缩位置，不串用另一次调用或另一个模型", () => {
+		const usage = { contextTokens: 20_000, resolvedModel: "p/known" };
+		const bounds = {
+			compactionBoundaries: { thresholdPercent: 85, speculationPercent: null },
+		};
+		deliver(progress("A", usage, bounds));
+		const { container } = card(usage);
+		open(container);
+		expect(screen.getByRole("meter")).toHaveAccessibleName(/85%/);
+		deliver(progress("A", { ...usage, resolvedModel: "p/other" }, bounds));
+		expect(screen.getByRole("meter")).not.toHaveAccessibleName(/85%/);
+		deliver(progress("A", usage, { ...bounds, parentToolCallId: "call-2" }));
+		expect(screen.getByRole("meter")).not.toHaveAccessibleName(/85%/);
 	});
 
 	it("后来的调用复用了同一个 id：旧卡片不跟着计时", async () => {

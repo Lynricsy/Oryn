@@ -135,7 +135,7 @@ func writeFactsFor(ctx context.Context, q *db.Queries, threadID string, seq int6
 		if ts, r, ok := at(factUsage, u.TS); ok {
 			n, err := q.InsertUsageRecord(ctx, db.InsertUsageRecordParams{
 				ThreadID: &tid, EntrySeq: seq, Ts: ts, Provider: u.Provider, Model: u.Model,
-				Purpose: u.Purpose, StopReason: u.StopReason, Ukey: &r.ukey,
+				Purpose: u.Purpose, StopReason: u.StopReason, UnknownCostError: u.UnknownCostError, Ukey: &r.ukey,
 				InputTokens: u.Input, OutputTokens: u.Output, CacheReadTokens: u.CacheRead, CacheWriteTokens: u.CacheWrt,
 				CostUsd: u.CostUSD, DurationMs: u.DurationMs, TtftMs: u.TTFTMs, IsSubagent: IsSubagentFile(file),
 			})

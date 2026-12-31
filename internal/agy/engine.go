@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/Lynricsy/Oryn/internal/agy/acp"
-	"github.com/Lynricsy/Oryn/internal/agy/agyapi"
 	"github.com/Lynricsy/Oryn/internal/agy/conv"
 	"github.com/Lynricsy/Oryn/internal/agy/host"
 	"github.com/Lynricsy/Oryn/internal/agy/mcpbridge"
@@ -79,19 +78,24 @@ type engine struct {
 	mu        sync.Mutex
 	conn      *acp.Conn
 	rosterDue bool // 父进程重启后还没用 session/new 的结果更新名单
-	slash     *conv.Slash
-	commands  []string
-	routes    map[string]*session // ACP 会话 id → 会话
-	sessions  map[string]*session // 会话键 → 会话
-	slots     map[*session]bool   // 占着活会话名额（有 agy worker）的会话
-	zombies   map[*acp.Conn]int   // 结果不明的 worker（关闭没确认、建会话超时）：占着名额直到所在的父进程退出
-	zombieN   int
-	slotFreed chan struct{}
-	orbTurns  map[string]int
-	orbFreed  chan struct{}
-	busy      int  // 进行中的回合数：父进程的保活引用，不为零时不让它因空闲被回收
-	keeping   bool // 保活循环在跑
-	closed    bool
+	// 名单发现（roster.go）：discoverDue 为真时父进程重启后还没逐个看过模型；discovery 是进行中的那一次；
+	// windows 是探测会话 id → 收它的 usage_update.size。
+	discoverDue bool
+	discovery   *discovery
+	windows     map[string]chan int
+	slash       *conv.Slash
+	commands    []string
+	routes      map[string]*session // ACP 会话 id → 会话
+	sessions    map[string]*session // 会话键 → 会话
+	slots       map[*session]bool   // 占着活会话名额（有 agy worker）的会话
+	zombies     map[*acp.Conn]int   // 结果不明的 worker（关闭没确认、建会话超时）：占着名额直到所在的父进程退出
+	zombieN     int
+	slotFreed   chan struct{}
+	orbTurns    map[string]int
+	orbFreed    chan struct{}
+	busy        int  // 进行中的回合数：父进程的保活引用，不为零时不让它因空闲被回收
+	keeping     bool // 保活循环在跑
+	closed      bool
 
 	life    context.Context // 后台任务随网关关停一起取消
 	endLife context.CancelFunc
@@ -107,7 +111,7 @@ func newEngine(svc *Service, h *host.Host, cfg config.Antigravity, version strin
 		keepEvery: defaultKeepEvery,
 		slash:     conv.NewSlash(nil),
 		routes:    map[string]*session{}, sessions: map[string]*session{}, slots: map[*session]bool{}, zombies: map[*acp.Conn]int{},
-		slotFreed: make(chan struct{}), orbTurns: map[string]int{}, orbFreed: make(chan struct{}),
+		slotFreed: make(chan struct{}), orbTurns: map[string]int{}, orbFreed: make(chan struct{}), windows: map[string]chan int{},
 	}
 	if e.idle <= 0 {
 		e.idle = 5 * time.Minute
@@ -142,7 +146,7 @@ func (e *engine) ready(ctx context.Context, p *host.Proc) error {
 		return err
 	}
 	e.mu.Lock()
-	e.conn, e.rosterDue = c, true
+	e.conn, e.rosterDue, e.discoverDue = c, true, true
 	e.mu.Unlock()
 	go func() {
 		select {
@@ -193,56 +197,52 @@ func (e *engine) takeRosterDue() bool {
 	return due
 }
 
-// rosterOf 由 configOptions 生成模型名单。
-func rosterOf(opts []acp.ConfigOption) []agyapi.Model {
-	m := acp.FindOption(opts, acp.ConfigModel)
-	if m == nil {
-		return nil
-	}
-	var levels []string
-	if lv := acp.FindOption(opts, acp.ConfigThoughtLevel); lv != nil {
-		levels = lv.Values()
-	}
-	return conv.Roster(m.Values(), levels)
-}
-
-// probe 开一个不带工具的会话确认登录可用并取模型名单，随即关掉它。它和请求的会话一样占活会话名额，关不掉时同样
-// 记成僵尸名额。不过准入：登录、停用确认要在账号不可用时也能探。
-func (e *engine) probe(ctx context.Context) ([]agyapi.Model, error) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*rpcTimeout)
-	defer cancel()
+// probe 开一个不带工具的会话确认登录可用，随即关掉它；inspect 为真时还逐个查看模型、返回名单。它和请求的会话一样占
+// 活会话名额（怎么占由 slot 定），关不掉时同样记成僵尸名额。不过准入：登录、停用确认要在账号不可用时也能探。
+func (e *engine) probe(ctx context.Context, inspect bool, slot func(context.Context, *session) error) (sighting, error) {
 	p := newSession(e, "probe-"+randomHex(8), "", true)
 	defer p.endLife()
-	_ = p.lock(ctx) // 新对象，立即拿到：占着 serial，名额回收不会动它
+	if err := p.lock(ctx); err != nil {
+		return sighting{}, err
+	}
 	defer p.unlock()
 	p.active.Store(true)
-	if err := e.acquireSlot(ctx, p); err != nil {
-		return nil, err
+	if err := slot(ctx, p); err != nil {
+		return sighting{}, err
 	}
 	c, err := e.connection(ctx)
 	if err != nil {
 		e.releaseSlot(p)
-		return nil, err
+		return sighting{}, err
+	}
+	if inspect {
+		// 每个父进程只自动发现一次：失败了等下次重启、登录或点刷新，不跟着每个请求重试
+		e.mu.Lock()
+		e.discoverDue = false
+		e.mu.Unlock()
 	}
 	dir, err := e.host.WorkDir(p.key)
 	if err != nil {
 		e.releaseSlot(p)
-		return nil, conv.NewError(conv.KindUpstream, err.Error())
+		return sighting{}, conv.NewError(conv.KindUpstream, err.Error())
 	}
 	defer func() { _ = e.host.RemoveWorkDir(p.key) }()
 	resp, err := c.NewSession(ctx, acp.NewSessionRequest{Cwd: dir, Meta: sessionMeta("")})
 	if err != nil {
 		e.abandon(p, c, err)
-		return nil, err
+		return sighting{}, err
 	}
-	e.takeRosterDue()
+	var v sighting
+	if inspect {
+		e.takeRosterDue()
+		v = e.inspect(ctx, c, resp.SessionID, resp.ConfigOptions)
+	}
 	e.freeWorker(p, c, resp.SessionID)
 	e.removeStore(resp.SessionID)
-	r := rosterOf(resp.ConfigOptions)
-	if len(r) == 0 {
-		return nil, conv.NewError(conv.KindUpstream, "agy 没有给出模型名单")
+	if inspect && len(conv.ProbeValues(v.values)) == 0 {
+		return sighting{}, conv.NewError(conv.KindUpstream, "agy 没有给出模型名单")
 	}
-	return r, nil
+	return v, nil
 }
 
 // refreshQuotaAsync 不阻塞额度错误的响应。关停时取消并等查询退出，避免 agy 继续操作宿主目录。
@@ -267,7 +267,7 @@ func (e *engine) confirmSuspended(ctx context.Context) bool {
 	if _, err := e.host.RefreshQuota(ctx); err != nil && conv.ClassifyError(err.Error()).Kind == conv.KindSuspended {
 		return true
 	}
-	_, err := e.probe(ctx)
+	_, err := e.probe(ctx, false, e.acquireSlot)
 	return err != nil && classify(err).Kind == conv.KindSuspended
 }
 
@@ -287,6 +287,9 @@ func (e *engine) Update(n acp.SessionNotification) {
 	if n.Update.Kind == acp.UpdateAvailableCommands {
 		e.setCommands(n.Update.AvailableCommands)
 		return
+	}
+	if n.Update.Kind == acp.UpdateUsage {
+		e.sawWindow(n.SessionID, n.Update.Size)
 	}
 	e.mu.Lock()
 	s := e.routes[n.SessionID]
@@ -434,6 +437,7 @@ func (e *engine) serve(ctx context.Context, gen uint64, orbID, header string, re
 		s.unlock()
 		e.kick()
 		if !retry {
+			e.discoverSoon()
 			return
 		}
 	}
@@ -688,8 +692,11 @@ func killAll(list []*session, full bool) {
 	wg.Wait()
 }
 
-// closeAll 作废并清掉全部会话（登出、账号停用）：取消回合、关 worker、删会话库与账本。
-func (e *engine) closeAll() { killAll(e.all(nil), true) }
+// closeAll 作废并清掉全部会话（登出、账号停用）：取消回合、关 worker、删会话库与账本，停掉进行中的名单发现。
+func (e *engine) closeAll() {
+	e.stopDiscovery()
+	killAll(e.all(nil), true)
+}
 
 // forgetOrb 清掉一台 orb 名下的会话：内存里的与只在盘上的账本，后者同样先在会话表里占住键再清，返回时都已清完。
 func (e *engine) forgetOrb(orbID string) {

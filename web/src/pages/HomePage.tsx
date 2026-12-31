@@ -34,7 +34,7 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import { useTranslation } from "react-i18next";
-import { useNavigate } from "react-router";
+import { useLocation, useNavigate } from "react-router";
 import { useBoxes } from "../api/box-queries";
 import type { Schemas } from "../api/client";
 import { useComposerSuggestions } from "../api/composer-queries";
@@ -216,7 +216,14 @@ import {
 	useComposerDraft,
 	useSentEdits,
 } from "../state/composer-drafts";
-import { createFromHomeDraft, homeDraftKey } from "../state/composer-sync";
+import {
+	createFromHomeDraft,
+	dropHomeSent,
+	endHomeHandOver,
+	type HomeSend,
+	holdHomeSend,
+	releaseHomeSend,
+} from "../state/composer-sync";
 import { clearDraftHistory } from "../state/draft-history";
 import {
 	getHomeChoice,
@@ -235,9 +242,9 @@ import {
 } from "../state/ui";
 import { settleWithheld } from "../state/withheld";
 
-/** 点发送那一刻的首页草稿：内容的键，与没有随消息发出的附件。 */
+/** 点发送那一刻的首页草稿，与没有随消息发出的附件。 */
 interface HomeDraft {
-	key: string;
+	sent: HomeSend;
 	left: readonly AttachmentItem[];
 }
 
@@ -454,6 +461,12 @@ export function HomePage(): ReactNode {
 	});
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string | null>(null);
+	/** 没发出去的原因和内容无关，接着打字时不收起 */
+	const keepError = useRef(false);
+	const fail = (text: string) => {
+		keepError.current = true;
+		setError(text);
+	};
 	const [conflict, setConflict] = useState<ProfileConflict | null>(null);
 	const [conflictBusy, setConflictBusy] = useState<ConflictChoice | null>(null);
 	const [conflictError, setConflictError] = useState<unknown>(null);
@@ -917,14 +930,45 @@ export function HomePage(): ReactNode {
 			: "";
 
 	const ime = useImeComposition();
+	/** 正在选词的那一段（还没上屏的拼音）在正文里的位置 */
+	const spelling = useRef({ start: 0, length: 0 });
+	/** 去掉还没上屏的拼音，返回它原来的位置；没在选词就什么都不做。`end` 会让浏览器把拼音上屏的，在它之后去掉。 */
+	const cutSpelling = (end?: () => void): number | undefined => {
+		const composing = ime.isComposing();
+		const { start, length } = spelling.current;
+		end?.();
+		if (!composing) return undefined;
+		const { text } = getComposerDraft(HOME_COMPOSER);
+		patchComposerDraft(HOME_COMPOSER, {
+			text: text.slice(0, start) + text.slice(start + length),
+		});
+		return start;
+	};
+	/** 触屏：发送即收起软键盘 */
+	const hideKeyboard = () => {
+		if (window.matchMedia?.("(pointer: coarse)").matches)
+			cutSpelling(() => ref.current?.blur());
+	};
 
 	/**
 	 * 同步在途标志（不等 `busy` 重渲染）：一次创建从进入到结束——含等 Box 列表、成功后到导航前的变形动画——
 	 * 期间再按 Enter、点发送、冲突对话框重发都不再发起。`run` 返回 true 表示已交给导航，由导航那一刻放开。
 	 */
 	const sending = useRef(false);
+	/** 已经建好、正在跳过去：离开首页那一刻才带走接着写的，跳转途中打的字也不落下。 */
+	const handOver = useRef<(() => void) | null>(null);
+	const here = useRef(false);
+	const { key: place } = useLocation();
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 换了页面就算离开
+	useLayoutEffect(() => {
+		here.current = true;
+		return () => {
+			here.current = false;
+			handOver.current?.();
+		};
+	}, [place]);
 	const exclusive = async (run: () => Promise<boolean>) => {
-		if (sending.current) return;
+		if (sending.current || handOver.current) return;
 		sending.current = true;
 		let handedOff = false;
 		try {
@@ -970,7 +1014,7 @@ export function HomePage(): ReactNode {
 					await saving;
 					saved = true;
 				} catch (e) {
-					setError(describeError(e, t));
+					fail(describeError(e, t));
 				}
 				return false;
 			});
@@ -983,8 +1027,10 @@ export function HomePage(): ReactNode {
 			if (guided || prompt.trim() || att.hasFiles) setWaitingOnline(true);
 			return;
 		}
+		let held: HomeSend | undefined;
 		return exclusive(async () => {
 			setBlocked(false);
+			keepError.current = false;
 			// 占位展开成发给 agent 的文本（附件按这一批编号）
 			const text = expandTokens(
 				started ? started.prompt : prompt.trim(),
@@ -1022,12 +1068,21 @@ export function HomePage(): ReactNode {
 				setError(t("newThread.threadOnlyCommand", { name: slash.name }));
 				return false;
 			}
+			held = holdHomeSend();
+			if (held)
+				held.typing = () =>
+					ref.current !== null && document.activeElement === ref.current;
+			// 切走再回来时上一次可能还没有结果：同一份不发第二遍
+			if (!held) {
+				fail(t("composer.sync.changed"));
+				return false;
+			}
 			const draft: HomeDraft = {
-				key: homeDraftKey(),
+				sent: held,
 				left: att.items.filter((i) => i.withheld),
 			};
 			if (!modelGate.known() && (await modelGate.stillLacks())) {
-				setError(t("setup.needModel"));
+				fail(t("setup.needModel"));
 				return false;
 			}
 			if (target.kind === "assistant") {
@@ -1050,7 +1105,7 @@ export function HomePage(): ReactNode {
 					const none =
 						machines.data !== undefined && !hasRunner(machines.data.runners);
 					if (!none) setPill("executor");
-					setError(t(none ? "setup.needMachine" : "setup.pickMachine"));
+					fail(t(none ? "setup.needMachine" : "setup.pickMachine"));
 					return false;
 				}
 			}
@@ -1059,7 +1114,7 @@ export function HomePage(): ReactNode {
 				const list = boxes.data?.boxes ?? (await boxes.refetch()).data?.boxes;
 				if (boxLabel(boxPick, list, t).state !== "ok") {
 					setPill("executor");
-					setError(t("boxes.picker.gone"));
+					fail(t("boxes.picker.gone"));
 					return false;
 				}
 			}
@@ -1119,7 +1174,7 @@ export function HomePage(): ReactNode {
 				text,
 				draft,
 			);
-		});
+		}).finally(() => held && releaseHomeSend(held));
 	};
 
 	const submitRef = useRef(submit);
@@ -1141,10 +1196,19 @@ export function HomePage(): ReactNode {
 	};
 
 	/** 等新建的结果时接着写的，带进新线程的输入框；还有附件在传的留在首页，传完仍能发。 */
-	const carryOver = (threadId: string, left: readonly AttachmentItem[]) => {
+	const carryOver = (
+		threadId: string,
+		left: readonly AttachmentItem[],
+		caret: number,
+	) => {
 		const { text, tokens, attachments } = getComposerDraft(HOME_COMPOSER);
 		const stay = new Set(left.map((i) => i.key));
 		const added = attachments.filter((a) => !stay.has(a.key));
+		// 焦点和光标也交过去，跳转动画期间打的字直接进新线程的输入框
+		if (ref.current && document.activeElement === ref.current)
+			patchComposerDraft(threadId, {
+				selection: { start: caret, end: caret, focused: true },
+			});
 		if (!text.trim() && added.length === 0) return;
 		if (added.some((a) => !a.attachment && !a.libraryFile && !a.image)) return;
 		patchComposerDraft(threadId, { text, tokens, attachments: added });
@@ -1155,15 +1219,33 @@ export function HomePage(): ReactNode {
 
 	/** 用这一版首页草稿新建；没有随它发出的附件留在首页，并说明是哪几张。 */
 	const createFromDraft = async <T extends { id: string }>(
-		{ key, left }: HomeDraft,
+		{ sent, left }: HomeDraft,
 		create: Parameters<typeof createFromHomeDraft<T>>[1],
 	): Promise<T> => {
 		const made = await createFromHomeDraft(
-			key,
+			sent,
 			create,
 			syncedAttachments(left),
 		);
-		carryOver(made.id, left);
+		const finish = () => {
+			handOver.current = null;
+			window.removeEventListener("popstate", finish);
+			const typed = () => getComposerDraft(HOME_COMPOSER).text;
+			let caret = cutSpelling() ?? ref.current?.selectionStart ?? 0;
+			const before = typed().length;
+			// 附件从实际列表里直接摘掉，不给要离开的首页排队：下次打开时那份已经过时
+			const stay = new Set(left.map((i) => i.key));
+			att.detach(sent.marker.keys.filter((key) => !stay.has(key)));
+			dropHomeSent(sent, syncedAttachments(left), true);
+			// 发出的那份在最前面，去掉多少光标就往前挪多少
+			caret = Math.max(0, caret - (before - typed().length));
+			carryOver(made.id, left, caret);
+			endHomeHandOver();
+		};
+		handOver.current = finish;
+		// 新页面还没出来就按了返回：首页一直没卸载，也算交接完
+		window.addEventListener("popstate", finish);
+		if (!here.current) finish();
 		if (left.length > 0)
 			showToast({
 				text: t("attachments.notSentHome", {
@@ -1196,11 +1278,11 @@ export function HomePage(): ReactNode {
 			);
 			// 助手的 agent 可能还在启动：转录先以「发送中」气泡显示首条消息，第一条 user 条目入库即清除
 			addPendingPrompt(thread.id, text);
-			if (window.matchMedia?.("(pointer: coarse)").matches) ref.current?.blur();
+			hideKeyboard();
 			keepHomePlace();
 			navigate(`/assistant/${thread.id}`);
 		} catch (e) {
-			setError(describeError(e, t));
+			fail(describeError(e, t));
 		} finally {
 			setBusy(false);
 		}
@@ -1286,7 +1368,7 @@ export function HomePage(): ReactNode {
 				body.startMode === "guided-goal" ? "guided-goal" : undefined,
 			);
 			// 触屏：发送即收起软键盘，线程页也不再抢焦点（否则键盘会先收后弹闪一下）
-			if (window.matchMedia?.("(pointer: coarse)").matches) ref.current?.blur();
+			hideKeyboard();
 			morphToThread(trayRef.current, () => {
 				setSeedTodo(null);
 				setSeedSpace(null);
@@ -1317,7 +1399,7 @@ export function HomePage(): ReactNode {
 			} else if (d) {
 				conflictReq.current = { body, text, draft };
 				setDirConflict(d);
-			} else setError(describeError(e, t));
+			} else fail(describeError(e, t));
 			return false;
 		} finally {
 			setBusy(false);
@@ -1375,7 +1457,7 @@ export function HomePage(): ReactNode {
 				onChange={(e) => {
 					const next = e.target.value;
 					// 红字说的是改之前的内容，改了就不再成立
-					setError(null);
+					if (!keepError.current) setError(null);
 					// 编辑让某附件的最后一个占位消失时一并移除附件
 					tok.onEdit(next, (e.nativeEvent as InputEvent).isComposing);
 					// 开始输入首字符时预取目标对话页分块，提交创建线程时零分块等待
@@ -1398,7 +1480,16 @@ export function HomePage(): ReactNode {
 					}
 					tok.onPaste(e);
 				}}
-				onCompositionStart={ime.onCompositionStart}
+				onCompositionStart={(e) => {
+					spelling.current = {
+						start: e.currentTarget.selectionStart,
+						length: 0,
+					};
+					ime.onCompositionStart();
+				}}
+				onCompositionUpdate={(e) => {
+					spelling.current.length = e.data.length;
+				}}
 				onCompositionEnd={ime.onCompositionEnd}
 				onBlur={ime.onBlur}
 				onKeyDown={(e) => {

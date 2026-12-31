@@ -74,6 +74,32 @@ describe("toolFacts", () => {
 			counts: {},
 		});
 	});
+	it("edit：内部 proc 地址不是工作区文件，不计入编辑文件", () => {
+		const f = toolFacts({
+			name: "edit",
+			args: { path: "proc://oryn-thread-2/kill" },
+			result: ok({
+				path: "proc://oryn-thread-2/kill",
+				op: "update",
+				diff: "-1|running\n+1|killed",
+			}),
+		});
+		expect(f.files).toEqual([]);
+		expect(f.changed).toEqual([]);
+		expect(f.changes).toBeUndefined();
+		expect(f.counts).toEqual({});
+	});
+	it("write：proc 地址是进程控制，不计入编辑文件", () => {
+		const f = toolFacts({
+			name: "write",
+			args: { path: "proc://oryn-thread-2/kill", content: "" },
+			result: ok({}),
+		});
+		expect(f.files).toEqual([]);
+		expect(f.changed).toEqual([]);
+		expect(f.changes).toBeUndefined();
+		expect(f.counts).toEqual({});
+	});
 
 	it("edit：移动文件（Core 形状：path / move 都是目标，原路径在 sourcePath）记目标路径并带原路径", () => {
 		const f = toolFacts({

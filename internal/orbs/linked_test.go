@@ -20,6 +20,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/secrets"
 	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/store/storetest"
 )
 
 // linkedOKResults 是假 orbd 对关联仓库清单的应答：每一项都克隆成功。
@@ -48,8 +49,7 @@ type linkedStore struct {
 func newLinkedStore(t *testing.T) *linkedStore {
 	t.Helper()
 	ctx := context.Background()
-	st, err := store.Open(ctx, t.TempDir())
-	require.NoError(t, err)
+	st := storetest.Open(t, ctx, t.TempDir())
 	t.Cleanup(func() { _ = st.Close() })
 	require.NoError(t, st.Q.CreateProvider(ctx, db.CreateProviderParams{ID: "prov_1", Name: "local", TokenHash: "h", CreatedAt: 1}))
 	return &linkedStore{t: t, st: st}
@@ -194,6 +194,37 @@ func TestPlanLinkedSeeds(t *testing.T) {
 	tp2, err := d.Plan(ctx, db.Orb{ID: thread, ProjectID: &main})
 	require.NoError(t, err)
 	assert.NotEqual(t, tp.ConfigHash, tp2.ConfigHash)
+}
+
+func TestPlanReboundRepo(t *testing.T) {
+	l := newLinkedStore(t)
+	main := l.project("main", repoURL("https://github.com/acme/main"))
+	core := l.project("core", repoURL("https://github.com/acme/core"))
+	require.NoError(t, l.st.Q.UpsertProjectLink(t.Context(), db.UpsertProjectLinkParams{
+		ProjectID: main, LinkedProjectID: core, MountName: "core", AutoMount: true, Now: 1,
+	}))
+	d := &DefaultSetup{Store: l.st}
+	pool := db.Orb{ID: l.orb(main), ProjectID: &main, PoolState: new(PoolWarming)}
+	work := db.Orb{ID: l.orb(main), ProjectID: &main}
+	l.mount(work.ID, core, "core")
+	l.exec(`UPDATE projects SET github_repo_id = 42 WHERE id = ?`, core)
+	before, err := d.Plan(t.Context(), pool)
+	require.NoError(t, err)
+	l.exec(`UPDATE projects SET github_bind_status = 'not_found' WHERE id = ?`, core)
+	for _, o := range []db.Orb{pool, work} {
+		p, err := d.Plan(t.Context(), o)
+		assert.Error(t, err)
+		assert.Empty(t, p.Params.LinkedRepos)
+		assert.Empty(t, p.Params.LinkedSeeds)
+	}
+	l.exec(`UPDATE projects SET github_repo_id = 99, github_bind_status = NULL WHERE id = ?`, core)
+	after, err := d.Plan(t.Context(), pool)
+	require.NoError(t, err)
+	assert.NotEqual(t, before.ConfigHash, after.ConfigHash, "关联仓库换绑后不能认领旧环境")
+	l.exec(`UPDATE projects SET github_repo_id = 100 WHERE id = ?`, main)
+	changed, err := d.Plan(t.Context(), pool)
+	require.NoError(t, err)
+	assert.NotEqual(t, after.ConfigHash, changed.ConfigHash, "主仓库换绑后不能认领旧环境")
 }
 
 func TestGitInsteadOfRepos(t *testing.T) {
@@ -413,7 +444,8 @@ func TestRunPhaseSeedsClaimedDuringSetup(t *testing.T) {
 		mount bool
 	}{{"一个都没挂", false}, {"只挂了别的", true}} {
 		t.Run(tc.name, func(t *testing.T) {
-			e := newM11Env(t, []string{FeatureRepoUpdate, FeatureLinkedRepos}, true, noSnapshots)
+			// 手工建的池环境在 setup.run 时才认领，不能让目标为零的自动对账提前收走。
+			e := newM11Env(t, []string{FeatureRepoUpdate, FeatureLinkedRepos}, false, noSnapshots)
 			ctx := context.Background()
 			prj, core, lib := e.project("app", nil), e.project("core", nil), e.project("lib", nil)
 			require.NoError(t, e.st.Q.UpsertProjectLink(ctx, db.UpsertProjectLinkParams{ProjectID: prj, LinkedProjectID: core, MountName: "core", AutoMount: true, Now: 1}))

@@ -257,7 +257,7 @@ mod native {
     }
 
     /// 下沉侧栏的根滚动跟随、原生底栏与原生页头（Swift 在 iOS 26+ 才真正实现）、原生竖栏（iOS 27.1+）。
-    /// 除 `header_set` / `header_probe` / `rail_set` 外，Swift 只把界面操作派到主线程就应答，不等它画完。
+    /// 除 `header_set` / `rail_set` 外，Swift 只把界面操作派到主线程就应答，不等它画完。
     #[cfg(target_os = "ios")]
     impl<R: Runtime> OrynMobile<R> {
         /// 整份状态；`None` = 撤掉原生底栏（任何系统版本都成功）。iOS < 26 且 `spec` 非空时 Swift 以 `unsupported` 拒绝。
@@ -299,11 +299,6 @@ mod native {
         /// 打开 / 收起菜单（不产生 `menu` 事件）；还没 set 过、或没有那个菜单时是空操作。
         pub fn header_menu(&self, menu: &HeaderMenuCmd) -> Result<()> {
             self.call("headerMenu", menu)
-        }
-
-        /// 调试（CI 演示）：屏幕中心与三件控件中心的触摸是否被原生层截住。Swift 在主线程上取样后应答。
-        pub async fn header_probe(&self) -> Result<HeaderProbe> {
-            Ok(self.0.run_mobile_plugin_async("headerProbe", ()).await?)
         }
 
         /// 整份原生竖栏；`spec` 为 `None` 撤掉（任何系统版本都成功）。Swift 在主线程应用、宿主视图在窗口里才应答

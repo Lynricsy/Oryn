@@ -35,6 +35,7 @@ import { formatTokens } from "../../lib/format";
 import { isImeKeyEvent } from "../../lib/ime";
 import {
 	groupByProvider,
+	inputKinds,
 	matchesQuery,
 	modelHaystack,
 	modelSelector,
@@ -907,7 +908,10 @@ function Inspector({
 	const caps: string[] = [];
 	if (model?.reasoning || (model?.thinking?.length ?? 0) > 0)
 		caps.push(t("modelPicker.capThinking"));
-	if (model?.input?.includes("image")) caps.push(t("modelPicker.capImage"));
+	for (const kind of inputKinds(model?.input))
+		caps.push(
+			t("modelPicker.capInput", { kind: t(`modelPicker.inputKind.${kind}`) }),
+		);
 	if (model?.contextWindow)
 		caps.push(
 			t("modelPicker.capContext", {

@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/ids"
@@ -54,8 +55,45 @@ const (
 	asideReturned = string(apigen.ThreadAsideHandlingReturned)
 )
 
-// injectBlock 是回答里写给主任务的那一段：另外存在 request 里，不算回答。
-var injectBlock = regexp.MustCompile(`(?s)<inject>(.*?)</inject>`)
+// JS 的 \s 和 trim 把 BOM 算作空白，不包括下一行控制符。
+func asideSpace(r rune) bool {
+	return r == '\ufeff' || r != '\u0085' && unicode.IsSpace(r)
+}
+
+// splitAsideInject 与 Core 的 splitBtwInject 一样，只取最后一个完整块；前后提到的标签仍是回答的一部分。
+// 空块和自闭合块转发原话，仍走 btw-inject，不是答不出时交还给 agent 的普通消息。
+func splitAsideInject(answer, question string) (visible, request string) {
+	const open, close = "<inject", "</inject>"
+	lastClose := strings.LastIndex(answer, close)
+	for end := len(answer); ; {
+		start := strings.LastIndex(answer[:end], open)
+		if start < 0 {
+			return strings.TrimSpace(answer), ""
+		}
+		tail := answer[start+len(open):]
+		if start < lastClose && strings.HasPrefix(tail, ">") {
+			text, after, _ := strings.Cut(tail[1:], close)
+			if strings.TrimFunc(text, asideSpace) == "" {
+				text = question
+			}
+			return strings.TrimSpace(answer[:start] + after), text
+		}
+		if after, ok := strings.CutPrefix(strings.TrimLeftFunc(tail, asideSpace), "/>"); ok {
+			return strings.TrimSpace(answer[:start] + after), question
+		}
+		end = start
+	}
+}
+
+// 核对历史时要和 Core 的 formatBtwInjectText 一样去掉终端控制序列和控制字符、展开制表符，否则对不上主会话里的正文。
+var asideControls = regexp.MustCompile(`\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])|[\x00-\x08\x0b-\x1f\x7f-\x{9f}]`)
+
+func asideInjectText(text string) string {
+	if asideControls.MatchString(text) {
+		text = asideControls.ReplaceAllString(text, "")
+	}
+	return strings.TrimFunc(strings.ReplaceAll(text, "\t", "   "), asideSpace)
+}
 
 // asideFlags 取出帧上两个与旁问有关的字段。
 func asideFlags(frame []byte) (aside bool, steers string) {
@@ -296,6 +334,7 @@ type coreAside struct {
 	Delivery     string `json:"delivery"`
 	HandBack     string `json:"handBack"`
 	InjectedText string `json:"injectedText"`
+	Verbatim     bool   `json:"verbatim"`
 }
 
 // asideFrameLocked 处理 Core 推送的旁问帧；页面只收 oryn_aside 与 oryn_aside_delta。btw_aside_restore 说的那几条已由前一帧的
@@ -345,11 +384,21 @@ func (s *Service) asideMovedLocked(t *thread, f *coreAside) {
 	if r == nil || r.aside == nil {
 		return
 	}
+	if f.Status != "running" {
+		f.Answer, _ = splitAsideInject(f.Answer, r.aside.Question)
+	}
+	if f.Verbatim && f.InjectedText == "" {
+		f.InjectedText = asideInjectText(r.aside.Question)
+	}
+	s.applyAsideLocked(t, r, f)
+}
+
+func (s *Service) applyAsideLocked(t *thread, r *outSend, f *coreAside) {
 	r.asideLost, r.adrift = false, false
 	a := r.aside
 	was := *a
-	if f.Status != "running" { // 在答的时候这一帧不带回答，内容来自增量
-		a.Answer = strings.TrimSpace(injectBlock.ReplaceAllString(f.Answer, ""))
+	if f.Status != "running" || f.Answer != "" { // 在答时只有历史快照带回答，实时帧不能清掉已有增量
+		a.Answer = f.Answer
 	}
 	switch f.Status {
 	case "running":
@@ -358,9 +407,11 @@ func (s *Service) asideMovedLocked(t *thread, f *coreAside) {
 	default:
 		a.Status = asideFailed
 	}
+	if f.Delivery == "failed" {
+		a.Handling, a.Request = asideNone, ""
+	}
 	switch {
 	case f.HandBack == "editor":
-		s.saveAsideLocked(t, r)
 		s.giveBackLocked(t, r, returnStopped)
 		return
 	case f.HandBack == "agent":
@@ -369,8 +420,6 @@ func (s *Service) asideMovedLocked(t *thread, f *coreAside) {
 	case f.Delivery == "sending" || f.Delivery == "sent":
 		a.Handling, a.Request = f.Delivery, f.InjectedText
 		s.expectInjectLocked(t, r)
-	case f.Delivery == "failed":
-		a.Handling = asideNone
 	}
 	if *a == was {
 		return
@@ -465,11 +514,44 @@ type btwTurn struct {
 	Answer    string `json:"answer"`
 	Status    string `json:"status"`
 	CreatedAt int64  `json:"createdAt"`
+	inject    string
 }
 
 type btwRecord struct {
 	btwTurn
 	FollowUps []btwTurn `json:"followUps"`
+	Inject    string    `json:"inject"`
+}
+
+// 丢帧时，流式回答先闭合的块可能已送达，不一定是最终答案里的最后一块。
+// 仅在有歧义时核对落库的 btw-inject。旧 Core 不转发空块，不能凭它推断原话在投递中。
+func (s *Service) recoveredInject(t *thread, r *outSend, turn btwTurn, visible, request string) string {
+	if request == "" || r.aside.Request != "" {
+		return r.aside.Request
+	}
+	_, previous := splitAsideInject(visible, turn.Question)
+	_, explicit := splitAsideInject(turn.Answer, "")
+	ambiguous := explicit == "" && turn.inject == ""
+	if previous == "" && !ambiguous {
+		return asideInjectText(request)
+	}
+	var candidates []*outSend
+	for _, raw := range []string{previous, request} {
+		if text := asideInjectText(raw); text != "" {
+			candidates = append(candidates, &outSend{anchor: r.anchor, sha: textSha(text),
+				aside: &db.ThreadAside{Handling: asideSending, Request: text}})
+		}
+	}
+	taken, err := s.matchSends(context.Background(), t.id, candidates)
+	for _, c := range candidates {
+		if taken[c] {
+			return c.aside.Request
+		}
+	}
+	if ambiguous && err == nil {
+		return ""
+	}
+	return asideInjectText(request)
 }
 
 // asidesFoundLocked 按 Core 的记录补上丢了的结果。调用方持有 t.mu。
@@ -477,11 +559,12 @@ func (s *Service) asidesFoundLocked(t *thread, records []btwRecord) {
 	var turns []btwTurn
 	for _, r := range records {
 		turns = append(append(turns, r.btwTurn), r.FollowUps...)
+		turns[len(turns)-1].inject = r.Inject // 记录顶层的 inject 只表示最后一轮的投递状态
 	}
 	// 记录里没有旁问的 id，只能按问题认：只看这次写出之后的，同样的问题问过几次时，后问的对后面的
 	slices.SortStableFunc(turns, func(a, b btwTurn) int { return cmp.Compare(b.CreatedAt, a.CreatedAt) })
 	for _, r := range slices.Backward(slices.Clone(t.sends)) {
-		if !r.asideLost || r.proc != t.rxProc || r.aside.Status != asideRunning {
+		if !r.asideLost || r.proc != t.rxProc {
 			continue
 		}
 		question := strings.TrimSpace(r.aside.Question)
@@ -492,14 +575,26 @@ func (s *Service) asidesFoundLocked(t *thread, records []btwRecord) {
 		}
 		turn := turns[i]
 		turns = slices.Delete(turns, i, i+1)
-		f := &coreAside{ID: r.aside.CoreID, Answer: turn.Answer, Status: turn.Status}
-		if m := injectBlock.FindStringSubmatch(turn.Answer); m != nil && strings.TrimSpace(m[1]) != "" {
-			// 有没有真的进主任务，之后看会话记录；Core 转出时把制表符换成 3 个空格
-			f.Delivery, f.InjectedText = asideSending, strings.TrimSpace(strings.ReplaceAll(m[1], "\t", "   "))
-		} else if turn.Status == "error" { // Core 答不出时把原话交给主任务
+		if r.aside.Status != asideRunning && (turn.inject == "" || turn.Status == "running") {
+			continue // 答完还可能收到投递结果，但不能回到回答中
+		}
+		answer, request := splitAsideInject(turn.Answer, turn.Question)
+		f := &coreAside{Answer: answer, Status: turn.Status}
+		if turn.Status == "running" {
+			f.Answer = turn.Answer // 后续增量还要接着拼
+		}
+		switch {
+		case turn.inject == "ready": // 旁问自动转交失败，Core 允许手动重试
+			f.Delivery = "failed"
+		case r.aside.Request != "" || request != "":
+			f.InjectedText = s.recoveredInject(t, r, turn, answer, request)
+			if f.InjectedText != "" {
+				f.Delivery = cmp.Or(turn.inject, asideSending)
+			}
+		case turn.Status == "error":
 			f.HandBack = "agent"
 		}
-		s.asideMovedLocked(t, f)
+		s.applyAsideLocked(t, r, f)
 		r.asideLost = turn.Status != "running"
 	}
 }

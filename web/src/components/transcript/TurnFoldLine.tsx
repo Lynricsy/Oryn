@@ -317,7 +317,7 @@ function FoldRow({
 			fold.live
 				? []
 				: inputs.flatMap((c) =>
-						mediaWorkOf(c.name, c.args, c.result)?.kind === "image"
+						mediaWorkOf(c.name, c.args, c.result)?.kind === "inline"
 							? []
 							: resultImagesOf(c.result),
 					),

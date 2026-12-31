@@ -6,14 +6,16 @@
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useSharedClock } from "../../lib/clock";
+import { compactionHint } from "../../lib/compaction-boundaries";
 import { formatDuration, formatTokens } from "../../lib/format";
+import type { CompactionBoundaries } from "../../omp/types";
 import type {
 	SubagentActivity,
 	SubagentTiming,
 } from "../../state/subagent-tree";
 import { mcpOrigin } from "../../tool-render/tools/xdev";
 import { formatElapsed } from "../../tool-render/util";
-import { Meter, thresholdTone } from "../ui/data";
+import { Meter, Ring, thresholdTone } from "../ui/data";
 
 /** 每秒走动的读数。`role="timer"` 不是播报区，读屏不会每秒念一次；不小于 Core 报过的时长，也就不会是负数。 */
 function LiveElapsed({
@@ -66,22 +68,40 @@ export function SubagentTime({
 	);
 }
 
-/** 上下文占用条：当前占用 ÷ 模型的上下文窗口；任一个未知时不画。 */
+/** 上下文占用：当前占用 ÷ 模型的上下文窗口；任一个未知时不画。 */
 export function SubagentContext({
 	tokens,
 	contextWindow,
+	compactionBoundaries,
+	variant = "meter",
 }: {
 	tokens?: number | null;
 	contextWindow?: number | null;
+	compactionBoundaries?: CompactionBoundaries | null;
+	variant?: "meter" | "ring";
 }): ReactNode {
 	const { t } = useTranslation();
 	if (!tokens || !contextWindow) return null;
 	const percent = Math.min(100, (tokens / contextWindow) * 100);
-	const label = t("subagent.context", {
-		n: Math.round(percent),
+	const pct = Math.round(percent);
+	const usage = t("subagent.context", {
+		n: pct,
 		used: formatTokens(tokens),
 		window: formatTokens(contextWindow),
 	});
+	const hint = compactionHint(t, compactionBoundaries);
+	const label = hint ? `${usage} · ${hint}` : usage;
+	if (variant === "ring")
+		return (
+			<span
+				data-testid="subagent-context"
+				title={label}
+				className="inline-flex h-5 shrink-0 items-center gap-1 tabular-nums"
+			>
+				<Ring value={pct} size={12} tone={thresholdTone(pct)} label={label} />
+				{pct}%
+			</span>
+		);
 	return (
 		<span
 			data-testid="subagent-context"
