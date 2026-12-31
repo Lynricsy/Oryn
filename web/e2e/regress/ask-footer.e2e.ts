@@ -653,6 +653,7 @@ for (const [who, thread] of [
 
 for (const [who, thread] of [
 	["工作线程", WORK],
+	["表单", WORK],
 	["协调者", SPACE],
 	["Bot 的提问", id("b041")],
 ] as const)
@@ -669,9 +670,11 @@ for (const [who, thread] of [
 			await seed(
 				page,
 				thread,
-				thread === WORK
-					? ask([{ id: "q1", ...SIX, multi: false }])
-					: owned(thread, { ...SIX, multi: false }),
+				who === "表单"
+					? ui("form", { html: HTML })
+					: thread === WORK
+						? ask([{ id: "q1", ...SIX, multi: false }])
+						: owned(thread, { ...SIX, multi: false }),
 			);
 			await page.goto(`/t/${thread}`);
 			const tray = page.getByTestId("dock-tray");
@@ -733,7 +736,7 @@ for (const [who, thread] of [
 			expect(
 				await head.evaluate((el) => getComputedStyle(el).backgroundColor),
 			).toMatch(/^(?!.*(\/|rgba|transparent))/);
-			if (thread === WORK)
+			if (who === "工作线程")
 				await head.getByRole("button", { name: "忽略" }).click({ trial: true });
 		});
 
