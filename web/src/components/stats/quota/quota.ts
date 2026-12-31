@@ -14,6 +14,8 @@ export interface QuotaWindow {
 	ms?: number;
 	/** 没有时长时的名字（供应商自己的叫法） */
 	label: string;
+	/** 供应商自己起的名字比时长更说明问题（不认识的厂家的「Tokens」「Credits」） */
+	named?: boolean;
 	/** 只算某个模型的额度（「Opus」）；空为所有模型 */
 	scope: string;
 	/** 0–1；没有读数时省略 */
@@ -44,6 +46,10 @@ export interface QuotaAccount {
 	sole: boolean;
 	windows: QuotaWindow[];
 	settings: string;
+	/** 没读到新数，windows 是上次的：照样显示，但不再推算 */
+	stale?: boolean;
+	/** 从反代读到的：models.yml 里的供应商与账号键（绑定用） */
+	relay?: { provider: string; key: string };
 }
 
 const NAMES: Record<string, [name: string, logo: string]> = {
@@ -205,6 +211,35 @@ export function outlookOf(
 	return full <= now ? { kind: "unsure" } : { kind: "early", at: full };
 }
 
+/** 已用到这么多就算快用完 */
+const LOW = 0.8;
+
+export type Level = "ok" | "low" | "out";
+
+/**
+ * 变黄、变红全站只看这一处：用完了是 `out`；用到 80%，或照现在的速度重置前会用完，是 `low`。
+ * 输入框底部、点开的面板、额度页、统计页入口卡与设置都用它。
+ */
+export function levelOf(w: { used?: number; outlook: Outlook }): Level {
+	const { kind } = w.outlook;
+	if (kind === "out") return "out";
+	if (kind === "reset") return "ok";
+	return kind === "early" || (w.used ?? 0) >= LOW ? "low" : "ok";
+}
+
+export const LEVEL_BAR: Record<Level, string> = {
+	ok: "var(--viz-1)",
+	low: "var(--caution)",
+	out: "var(--bad)",
+};
+
+/** 写字用的颜色；平时是淡色 */
+export const LEVEL_TEXT: Record<Level, string> = {
+	ok: "text-faint",
+	low: "text-warn-ink",
+	out: "text-err",
+};
+
 /** 会提前用完的排最前，再按用得多少。 */
 export function urgency(o: Outlook, used: number | undefined): number {
 	return (
@@ -235,7 +270,32 @@ export function spanText(ms: number, lang: string, levels = 2): string {
 		.join(" ");
 }
 
-/** 窗口的名字：「7 天」「5 小时」；没有时长时用供应商的叫法。 */
+/** 一轮额度的名字，「5小时」「7天」；没有时长、或对方自己起了名字时用对方的叫法。 */
 export function windowName(w: QuotaWindow, lang: string): string {
-	return w.ms ? spanText(w.ms, lang) : w.label;
+	return w.ms && !(w.named && w.label) ? spanText(w.ms, lang) : w.label;
+}
+
+/** 只算某个模型的把模型名写在前面：「Opus 7天」。各处都用这个顺序。 */
+export function windowTitle(w: QuotaWindow, lang: string): string {
+	return [w.scope.replace(/\s*\bmodels?$/i, ""), windowName(w, lang)]
+		.filter(Boolean)
+		.join(" ");
+}
+
+/**
+ * 输入框底部与点开的面板里的名字。对方起的「Tokens」「Credits」说的是单位，看不出是哪一轮，知道时长就写时长；
+ * 两个窗口一样长时才用对方的名字。`full` 是读屏和面板用的，两样都写。
+ */
+export function barTitle(
+	w: QuotaWindow,
+	siblings: readonly QuotaWindow[],
+	lang: string,
+	full = false,
+): string {
+	const alone =
+		siblings.filter((x) => x.ms === w.ms && x.scope === w.scope).length < 2;
+	if (!w.named || !w.ms || !(alone || full)) return windowTitle(w, lang);
+	return [w.scope, spanText(w.ms, lang), full && w.label]
+		.filter(Boolean)
+		.join(" ");
 }

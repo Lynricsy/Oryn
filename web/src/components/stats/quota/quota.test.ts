@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
+	barTitle,
 	covers,
 	elapsedOf,
+	levelOf,
 	outlookOf,
 	type QuotaWindow,
 	quotaAccounts,
 	spanText,
+	windowTitle,
 } from "./quota";
 
 const HOUR = 3_600_000;
@@ -138,4 +141,45 @@ it("covers 认得出范围管哪些模型", () => {
 	expect(covers("Claude and GPT", "antigravity/gpt-oss-120b")).toBe(true);
 	expect(covers("Gemini models", "antigravity/claude-sonnet-5")).toBe(false);
 	expect(covers("", "openai-codex/gpt-6")).toBe(true);
+});
+
+describe("levelOf", () => {
+	const level = (w: QuotaWindow) =>
+		levelOf({ used: w.used, outlook: outlookOf(w, NOW, NOW) });
+
+	it("用到 80% 或重置前会用完就变黄，用完变红，已经重置的不算", () => {
+		expect(level(week(5, 0.6))).toBe("ok");
+		expect(level(week(3, 0.6))).toBe("low");
+		// 撑得到重置，但剩得不多了
+		expect(level(week(6.9, 0.8))).toBe("low");
+		expect(level(week(3, 1))).toBe("out");
+		expect(level(week(7.1, 0.95))).toBe("ok");
+	});
+});
+
+describe("barTitle", () => {
+	const tokens = { ...week(1), label: "Tokens", named: true };
+
+	it("对方起的名字说的是单位，知道时长就写时长；读屏两样都念", () => {
+		expect(barTitle(tokens, [tokens], "zh-CN")).toBe("7天");
+		expect(barTitle(tokens, [tokens], "zh-CN", true)).toBe("7天 Tokens");
+	});
+
+	it("两个窗口一样长，或不知道多长，写对方的名字", () => {
+		const credits = { ...tokens, key: "c", label: "Credits" };
+		expect(barTitle(credits, [tokens, credits], "zh-CN")).toBe("Credits");
+		const open = { ...tokens, ms: undefined };
+		expect(barTitle(open, [open], "zh-CN")).toBe("Tokens");
+	});
+});
+
+describe("windowTitle", () => {
+	it("模型写在前面；对方起了名字的用对方的名字", () => {
+		expect(windowTitle({ ...week(1), scope: "Opus" }, "zh-CN")).toBe(
+			"Opus 7天",
+		);
+		expect(
+			windowTitle({ ...week(1), label: "Tokens", named: true }, "zh-CN"),
+		).toBe("Tokens");
+	});
 });

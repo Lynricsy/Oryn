@@ -7804,6 +7804,21 @@ agent 工作时主人发的消息，默认先在旁边回答、不打断主任�
 - **改成引导**：`prompt` 帧带 `orynAsideSteer: <旁问 id>`，正文以库里的问题为准。只有答完且没有转过的可以改，一条一次；否则回 `aside_handled`。发送失败时恢复成没有转过。
 - 旁问不进分享、快照分享与导出；匿名端收不到这两种帧。
 
+## 反代的订阅额度
+
+`models.yml` 里各供应商的订阅额度，控制面去取（`internal/relayquota`）。给反代实现的接口、取数与显示规则见 [`relay-quota.md`](relay-quota.md)。
+
+|接口|说明|
+|---|---|
+|`GET /api/v1/relay-quotas`|`{providers[]{provider, host, mode, url, hasToken, checking, bindings, reading}}`。立即返回手上的读数；到时间的在后台重读，`checking` 为真时稍后再问。不含密钥|
+|`POST /api/v1/relay-quotas/refresh`|先重读再返回，没认出来源的也重新认；30 秒内读过的不再读|
+|`PUT /api/v1/relay-quotas/{provider}`|`{mode, url?, token?, bindings}`，`mode` ∈ `auto`、`url`、`off`。`token` 省略 = 不动，空串 = 删掉；地址换了协议、主机或端口又没给令牌时，存着的一并删掉|
+|`POST /api/v1/relay-quotas/{provider}/try`|按没保存的设置读一次，不落库；每次都真的去读，不用存着的结果|
+
+- 只有主人的客户端能用，助手、Bot 与 agent 都拿不到：里面有对方写的文字，也能让控制面去连一个地址。
+- 表 `relay_quotas`（`0205_relay_quotas.sql`）存来源、绑定和最近一次读数；单独地址的令牌在密钥库，名字是 `quota/<provider>/token`。
+- 响应头读到的额度记在内存里，隔一会儿存一次最近的，控制面重启后先显示存着的；七天没有新的就不列。
+
 ## 换人查
 
 一个线程做完后，由另一个模型在一次性的环境里检查，给出「没问题」或「要改」；要改的自动退回去改，再查，至多退回两次，还不过就停下来等主人定。实现在 `internal/crosscheck`。每条线程单独打开，缺省不开。

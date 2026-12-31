@@ -2,24 +2,23 @@
  * 额度标签：每个订阅账号一张卡（每个额度用了多少、撑不撑得到重置），接下来 7 天的走向，花费提醒，以及各家这一期用在哪。
  * 推算规则见 quota.ts。
  */
-import type { TFunction } from "i18next";
 import { type ReactNode, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate } from "react-router";
 import { useRefreshAntigravityQuota } from "../../../api/antigravity-queries";
 import { useRefreshProviderLogins } from "../../../api/provider-login-queries";
+import { useRefreshRelayQuotas } from "../../../api/relay-quota-queries";
 import { type BudgetStatus, useUsageStats } from "../../../api/stats-queries";
-import { formatRelative } from "../../../lib/format";
 import { InfoTip } from "../../ui/InfoTip";
-import { ModelLogo } from "../../ui/ModelLogo";
 import { Button, ErrorText, IconButton, Menu } from "../../ui/primitives";
-import { EmptyLine, LoadError, Skeleton } from "../../ui/QueryState";
+import { LoadError, Skeleton } from "../../ui/QueryState";
 import { Segmented } from "../../ui/Segmented";
 import { BudgetCard, hasBudget } from "../BudgetCard";
 import { groupName, OTHER_KEY, statCount, tokensOf } from "../format";
 import { StatsCard } from "../StatsCard";
 import { browserTimeZone, localDate } from "../statsParams";
-import { elapsedOf, spanText, windowName } from "./quota";
+import { AccountCard, QuotaLogo, quotaPercent, type Show } from "./AccountCard";
+import { LEVEL_BAR, LEVEL_TEXT, levelOf, spanText, windowTitle } from "./quota";
 import { type QuotaRow, type QuotaView, useQuota } from "./useQuota";
 
 const DAY = 86_400_000;
@@ -27,12 +26,7 @@ const WEEK = 7 * DAY;
 
 const SORTS = ["risk", "reset", "name"] as const;
 type Sort = (typeof SORTS)[number];
-const SHOWS = ["used", "left"] as const;
-type Show = (typeof SHOWS)[number];
-
-const pct = (v: number) => `${Math.round(Math.min(1, Math.max(0, v)) * 100)}%`;
-const tight = (r: QuotaRow) =>
-	r.outlook.kind === "early" || r.outlook.kind === "out";
+const SHOWS = ["used", "left"] as const satisfies readonly Show[];
 
 export function QuotaTab({
 	budget,
@@ -40,11 +34,12 @@ export function QuotaTab({
 	budget: BudgetStatus | undefined;
 }): ReactNode {
 	const { t } = useTranslation();
-	const { accounts, now, logins, agy } = useQuota();
+	const { accounts, now, logins, agy, relays } = useQuota();
 	const [show, setShow] = useState<Show>("used");
 	const [sort, setSort] = useState<Sort>("risk");
 	const refreshLogins = useRefreshProviderLogins();
 	const refreshAgy = useRefreshAntigravityQuota();
+	const refreshRelays = useRefreshRelayQuotas();
 	const unread =
 		agy.data?.enabled && agy.data.account.state === "ok" && !agy.data.quota;
 	const readAgy = refreshAgy.mutate;
@@ -97,9 +92,14 @@ export function QuotaTab({
 					<IconButton
 						icon="refresh"
 						label={t("stats.quota.refresh")}
-						busy={refreshLogins.isPending || refreshAgy.isPending}
+						busy={
+							refreshLogins.isPending ||
+							refreshAgy.isPending ||
+							refreshRelays.isPending
+						}
 						onClick={() => {
 							refreshLogins.mutate();
+							if (relays.data?.providers.length) refreshRelays.mutate();
 							if (list.some((a) => a.provider === "antigravity"))
 								refreshAgy.mutate();
 						}}
@@ -108,7 +108,10 @@ export function QuotaTab({
 			)}
 			<LoadError query={logins} />
 			<LoadError query={agy} />
-			<ErrorText error={refreshLogins.error ?? refreshAgy.error} />
+			<LoadError query={relays} />
+			<ErrorText
+				error={refreshLogins.error ?? refreshAgy.error ?? refreshRelays.error}
+			/>
 			{!list && logins.error ? null : !list ? (
 				<div className="grid gap-3 @3xl:grid-cols-2">
 					<Skeleton variant="block" height={150} />
@@ -122,7 +125,7 @@ export function QuotaTab({
 							a={a}
 							now={now}
 							show={show}
-							twin={list.some((b) => b !== a && b.provider === a.provider)}
+							twin={list.some((b) => b !== a && b.name === a.name)}
 						/>
 					))}
 				</div>
@@ -174,215 +177,6 @@ export function QuotaTab({
 					))}
 				</div>
 			)}
-		</div>
-	);
-}
-
-function AccountCard({
-	a,
-	now,
-	show,
-	twin,
-}: {
-	a: QuotaView;
-	now: number;
-	show: Show;
-	/** 同一家有几个账号：要写清是哪个 */
-	twin: boolean;
-}): ReactNode {
-	const { t } = useTranslation();
-	const scopes = [...new Set(a.windows.map((w) => w.scope))].sort((x, y) =>
-		x === "" ? -1 : y === "" ? 1 : 0,
-	);
-	return (
-		<section
-			data-testid="quota-account"
-			data-account={a.key}
-			className="flex min-w-0 flex-col rounded-2xl bg-[var(--stats-card)] px-4 pt-3.5 pb-4"
-		>
-			<div className="mb-2 flex min-w-0 items-center gap-2 text-sm">
-				<ModelLogo provider={a.logo} size={16} />
-				<h2 className="shrink-0 font-semibold">{a.name}</h2>
-				{a.plan && (
-					<span className="min-w-0 truncate rounded-md bg-hover px-1.5 py-px font-medium text-[11px] text-muted">
-						{a.plan}
-					</span>
-				)}
-				{twin && (
-					<span className="min-w-0 truncate text-faint text-xs">{a.who}</span>
-				)}
-				<span className="ml-auto shrink-0 text-faint text-xs">
-					{a.at !== undefined &&
-						(now - a.at < 60_000
-							? t("stats.quota.fetchedNow")
-							: t("stats.quota.fetched", { at: formatRelative(a.at, now) }))}
-				</span>
-			</div>
-			{a.disabled ? (
-				<p className="flex items-center gap-2 py-1 text-err text-xs">
-					{t("stats.quota.relogin")}
-					<Link
-						to={a.settings}
-						className="font-medium text-accent hover:underline"
-					>
-						{t("stats.quota.login")}
-					</Link>
-				</p>
-			) : a.windows.length === 0 ? (
-				<EmptyLine>{t("stats.quota.failed")}</EmptyLine>
-			) : (
-				scopes.map((scope) => (
-					<div key={scope}>
-						{(scopes.length > 1 || scope) && (
-							<p className="mt-1.5 text-faint text-xs first:mt-0">
-								{scope
-									? t("stats.quota.only", { name: scope })
-									: t("stats.quota.allModels")}
-							</p>
-						)}
-						{a.windows
-							.filter((w) => w.scope === scope)
-							.map((w) => (
-								<WindowRow key={w.key} w={w} at={a.at} now={now} show={show} />
-							))}
-					</div>
-				))
-			)}
-			{a.error && (
-				<p className="mt-2 break-words text-err text-xs">{a.error}</p>
-			)}
-		</section>
-	);
-}
-
-function statusText(
-	w: QuotaRow,
-	now: number,
-	lang: string,
-	t: TFunction,
-): string {
-	const o = w.outlook;
-	const left = w.resetsAt ? spanText(w.resetsAt - now, lang) : "";
-	switch (o.kind) {
-		case "early":
-			return t("stats.quota.early", { v: spanText(o.at - now, lang) });
-		case "out":
-			return left
-				? t("stats.quota.out", { v: left })
-				: t("stats.quota.outNoReset");
-		case "unsure":
-			return t("stats.quota.unsure", { v: left });
-		case "reset":
-			return t("stats.quota.reset");
-		default:
-			return left
-				? t("stats.quota.resets", { v: left })
-				: t(
-						w.used === undefined
-							? "stats.quota.noReading"
-							: "stats.quota.noReset",
-					);
-	}
-}
-
-/** 「450,000 / 500,000 credits」；看剩余时写剩下的。没有上限的只写已用。 */
-function amountText({ amount: a }: QuotaRow, show: Show): string {
-	if (!a) return "";
-	const n = (v: number) =>
-		v.toLocaleString(undefined, { maximumFractionDigits: 2 });
-	const first =
-		show === "left" && a.limit !== undefined
-			? Math.max(0, a.limit - a.used)
-			: a.used;
-	return `${n(first)}${a.limit === undefined ? "" : ` / ${n(a.limit)}`} ${a.unit}`.trim();
-}
-
-function WindowRow({
-	w,
-	at,
-	now,
-	show,
-}: {
-	w: QuotaRow;
-	at: number | undefined;
-	now: number;
-	show: Show;
-}): ReactNode {
-	const { t, i18n } = useTranslation();
-	const past = w.outlook.kind === "reset";
-	const used = past ? undefined : w.used;
-	const elapsed = past ? undefined : elapsedOf(w, at);
-	const flip = (v: number) => (show === "left" ? 1 - v : v);
-	const value = used === undefined ? undefined : flip(Math.min(1, used));
-	const amount = past ? "" : amountText(w, show);
-	const bar =
-		w.outlook.kind === "out"
-			? "var(--bad)"
-			: w.outlook.kind === "early"
-				? "var(--caution)"
-				: "var(--viz-1)";
-	const said =
-		value === undefined
-			? t("stats.quota.noReading")
-			: t(show === "left" ? "stats.quota.barLeft" : "stats.quota.barUsed", {
-					v: pct(value),
-				});
-	return (
-		<div
-			data-quota-window
-			data-outlook={w.outlook.kind}
-			className="grid min-h-7 grid-cols-[64px_minmax(0,1fr)_38px] items-center gap-x-3 gap-y-0.5 text-xs @max-xl:py-1.5 @xl:grid-cols-[68px_minmax(0,1fr)_38px_172px]"
-		>
-			<span className="truncate text-muted">
-				{windowName(w, i18n.language)}
-			</span>
-			<InfoTip
-				label={`${windowName(w, i18n.language)} ${said}`}
-				className="w-full"
-				trigger={
-					<span className="relative block h-1.5 w-full rounded-full bg-[var(--stats-track)]">
-						{elapsed !== undefined && (
-							<i
-								className="absolute inset-y-0 left-0 rounded-full bg-[var(--stats-bar-on)] opacity-60 transition-[width] duration-300"
-								style={{ width: pct(flip(elapsed)) }}
-							/>
-						)}
-						{value !== undefined && (
-							<i
-								className="absolute inset-y-0 left-0 rounded-full transition-[width] duration-300"
-								style={{ width: pct(value), background: bar }}
-							/>
-						)}
-						{elapsed !== undefined && (
-							<i
-								className="absolute -inset-y-[3px] w-[3px] rounded-full bg-fg shadow-[0_0_0_1.5px_var(--stats-card)] transition-[left] duration-300"
-								style={{ left: `calc(${pct(flip(elapsed))} - 1.5px)` }}
-							/>
-						)}
-					</span>
-				}
-			>
-				<p>
-					{said}
-					{amount && ` · ${amount}`}
-				</p>
-				{elapsed !== undefined && (
-					<>
-						<p>{t("stats.quota.barTime", { v: pct(elapsed) })}</p>
-						<p className="mt-1.5 text-faint">{t("stats.quota.barHint")}</p>
-					</>
-				)}
-			</InfoTip>
-			<span className="text-right font-medium text-fg">
-				{value === undefined ? "–" : pct(value)}
-			</span>
-			<span
-				className={`truncate @max-xl:col-span-2 @max-xl:col-start-2 ${w.outlook.kind === "out" ? "text-err" : tight(w) ? "text-warn-ink" : "text-faint"}`}
-			>
-				{value === undefined && amount
-					? amount
-					: statusText(w, now, i18n.language, t)}
-			</span>
 		</div>
 	);
 }
@@ -449,15 +243,9 @@ function WeekAhead({
 						const said =
 							o.kind === "early"
 								? t("stats.quota.runsOut", { at: hour.format(o.at) })
-								: o.kind === "unsure"
-									? t("stats.quota.weekUnsure")
-									: t("stats.quota.resetAt", { at: hour.format(reset) });
-						const tone =
-							o.kind === "out"
-								? "text-err"
-								: o.kind === "early"
-									? "text-warn-ink"
-									: "text-faint";
+								: t("stats.quota.resetAt", { at: hour.format(reset) });
+						const level = levelOf(w);
+						const tone = LEVEL_TEXT[level];
 						return (
 							<li
 								key={`${account.key}:${w.key}`}
@@ -470,12 +258,11 @@ function WeekAhead({
 										title={account.who}
 									>
 										{[
-											windowName(w, lang),
-											w.scope,
+											windowTitle(w, lang),
 											rows.some(
 												(r) =>
 													r.account !== account &&
-													r.account.provider === account.provider,
+													r.account.name === account.name,
 											) && account.who,
 										]
 											.filter(Boolean)
@@ -501,11 +288,11 @@ function WeekAhead({
 										style={{
 											left: 0,
 											width: x(end),
-											background: cut
-												? "var(--caution)"
-												: o.kind === "unsure"
+											background:
+												level === "ok" && o.kind === "unsure"
 													? "var(--stats-bar-on)"
-													: "var(--viz-1)",
+													: // 已经用完的没有实心段，露出的一点和斜纹同色
+														LEVEL_BAR[level === "out" ? "low" : level],
 										}}
 									/>
 									{cut && (
@@ -577,7 +364,7 @@ function Spend({ a, now }: { a: QuotaView; now: number }): ReactNode {
 			className="@3xl:only:col-span-2"
 			title={
 				<span className="flex items-center gap-1.5">
-					<ModelLogo provider={a.logo} size={14} />
+					<QuotaLogo logo={a.logo} size={14} />
 					{t("stats.quota.spend", {
 						name: a.name,
 						v: spanText(w?.ms ?? 0, i18n.language),
@@ -612,10 +399,12 @@ function Spend({ a, now }: { a: QuotaView; now: number }): ReactNode {
 						>
 							<i
 								className="block h-full rounded-full bg-[var(--viz-1)]"
-								style={{ width: pct(share) }}
+								style={{ width: quotaPercent(share) }}
 							/>
 						</span>
-						<span className="text-right font-medium">{pct(share)}</span>
+						<span className="text-right font-medium">
+							{quotaPercent(share)}
+						</span>
 					</>
 				);
 				const cls =

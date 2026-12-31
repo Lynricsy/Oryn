@@ -143,10 +143,10 @@ function wrap(children: ReactNode) {
 function stubFetch(catalog: Record<string, unknown>): void {
 	vi.stubGlobal("fetch", async (input: RequestInfo | URL) =>
 		String(input instanceof Request ? input.url : input).includes(
-			"/api/v1/composer/",
+			"/api/v1/models/catalog",
 		)
-			? Response.json({ code: "not_found", message: "" }, { status: 404 })
-			: Response.json(catalog),
+			? Response.json(catalog)
+			: Response.json({ code: "not_found", message: "" }, { status: 404 }),
 	);
 }
 
