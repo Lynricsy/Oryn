@@ -29,6 +29,7 @@ import {
 	useRoomMessages,
 } from "../api/room-queries";
 import { isMissing, NotFoundPage } from "../components/layout/NotFoundPage";
+import { useReturnMotion } from "../components/rail/rail-motion";
 import { useRailFocus } from "../components/rail/use-rail-focus";
 import { useBotNames } from "../components/room/members";
 import {
@@ -198,6 +199,7 @@ function RoomLayout({
 	// 能拖宽、能收起的右列
 	const column = !segments && expanded;
 	const covered = tabbed && away;
+	const returning = useReturnMotion(covered, tabbed, room.id);
 	const shown = segments !== null || (tabbed ? away : sideOpen);
 	const [mounted, setMounted] = useState(shown);
 	if (shown && !mounted) setMounted(true);
@@ -231,7 +233,7 @@ function RoomLayout({
 				ref={chatRef}
 				data-testid="room-chat"
 				inert={covered}
-				className={`flex h-full min-w-0 ${segments ? "" : "flex-1"} ${covered ? "pointer-events-none absolute inset-0 opacity-0" : "relative"}`}
+				className={`flex h-full min-w-0 ${segments ? "" : "flex-1"} ${covered ? "pointer-events-none absolute inset-0 opacity-0" : `relative ${returning}`}`}
 				style={segments ? { width: segments.left, flex: "none" } : undefined}
 			>
 				<NativeHeaderContext.Provider value={!covered}>

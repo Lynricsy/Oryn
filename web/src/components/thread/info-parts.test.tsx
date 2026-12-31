@@ -1,23 +1,32 @@
-/** 信息面板的可展开行：展开后把明细滚进可视区，减少动效时不平滑滚。 */
+/** 信息栏点开的一层：盖住整栏，返回后焦点回到那一行；换线程就退出。 */
 import { fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
-import { InfoRow } from "./info-parts";
+import { expect, it } from "vitest";
+import { InfoLayers, InfoRow, useInfoLayer } from "./info-parts";
 
-afterEach(() => {
-	delete document.documentElement.dataset.motion;
-	vi.unstubAllGlobals();
-});
-
-it("减少动效时展开直接滚到位", () => {
-	const scroll = vi.fn();
-	Element.prototype.scrollIntoView = scroll;
-	vi.stubGlobal("requestAnimationFrame", (cb: () => void) => cb());
-	document.documentElement.dataset.motion = "reduce";
-	render(
-		<InfoRow icon="box" title="服务" expanded={false} onToggle={() => {}}>
+function Row() {
+	return (
+		<InfoRow icon="box" title="服务" {...useInfoLayer("services")}>
 			明细
-		</InfoRow>,
+		</InfoRow>
 	);
-	fireEvent.click(screen.getByRole("button"));
-	expect(scroll.mock.lastCall?.[0]).toMatchObject({ behavior: "auto" });
+}
+const panel = (thread: string) => (
+	<InfoLayers resetKey={thread} label="信息" compact={false}>
+		<Row />
+	</InfoLayers>
+);
+
+it("点开、返回后焦点回到那一行；换线程就退出", () => {
+	const { rerender } = render(panel("a"));
+	const row = screen.getByRole("button", { name: "服务" });
+	row.focus();
+	fireEvent.click(row);
+	expect(screen.getByText("明细")).toBeInTheDocument();
+	expect(row.closest(".rail-under")).toHaveAttribute("inert");
+	fireEvent.click(screen.getByRole("button", { name: "返回" }));
+	expect(screen.queryByText("明细")).toBeNull();
+	expect(row).toHaveFocus();
+	fireEvent.click(row);
+	rerender(panel("b"));
+	expect(screen.queryByText("明细")).toBeNull();
 });

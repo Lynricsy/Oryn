@@ -1829,9 +1829,9 @@ async function Y11() {
 	try {
 		await page.goto(`${BASE}/t/${tid}`);
 		await openTab(page, "info");
-		const card = cardSection(page, "能力");
-		await card.waitFor({ timeout: 60_000 });
-		const head = card.locator("header h3 button");
+		const card = page.getByTestId("info-capabilities-layer");
+		const head = page.getByTestId("info-capabilities");
+		await head.waitFor({ timeout: 60_000 });
 		check(
 			(await head.getAttribute("aria-expanded")) === "false",
 			"卡片默认折叠",

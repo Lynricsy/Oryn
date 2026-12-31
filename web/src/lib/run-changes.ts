@@ -224,3 +224,23 @@ export function runQuoteTarget(
 		path: abs.slice(slash + 1),
 	};
 }
+
+/** 工具记录里这个文件前后加减的行数；没有记录 diff 时为 null。 */
+export function runFileLines(
+	file: RunFile,
+): { add: number; del: number } | null {
+	let known = false;
+	let add = 0;
+	let del = 0;
+	for (const c of file.changes) {
+		const diff =
+			c.diff ?? (c.content !== undefined ? newFileDiff(c.content) : null);
+		if (diff === null) continue;
+		known = true;
+		for (const { kind } of toolPatchModel(diff).lines) {
+			if (kind === "add") add++;
+			else if (kind === "del") del++;
+		}
+	}
+	return known ? { add, del } : null;
+}

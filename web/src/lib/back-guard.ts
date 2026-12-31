@@ -44,6 +44,13 @@ function hold(id: number, by: 1 | -1) {
 	else holders.delete(id);
 }
 
+/** 正在处理返回手势或浏览器后退（到界面更新完为止）。 */
+let byHistory = false;
+
+export function backByHistory(): boolean {
+	return byHistory;
+}
+
 /** 守卫正在弹掉自己的标记，历史还没退完：这时栈顶的标记不是残留，{@link useSkipStaleMark} 不能再退一步。 */
 let popping = false;
 
@@ -110,6 +117,10 @@ export function useBackGuard(
 			// 退掉的是后来打开、盖在上面那条历史（改地址的弹窗）的标记，由它自己的守卫接
 			if (depth() > at) return;
 			push(id);
+			byHistory = true;
+			setTimeout(() => {
+				byHistory = false;
+			});
 			onBackRef.current();
 		};
 		window.addEventListener("popstate", onPop);

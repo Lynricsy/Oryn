@@ -2,6 +2,7 @@
  * 子 agent 行的实时读数（T41）：当前工具与意图、已运行时长、上下文占用条。信息面板的子 agent 分组、子 agent 整页与
  * task 工具卡共用，不读 store；计时走共享时钟（`useSharedClock`），多行只有一个定时器，页面隐藏时停走。
  */
+
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useSharedClock } from "../../lib/clock";
@@ -12,6 +13,7 @@ import type {
 	SubagentActivity,
 	SubagentTiming,
 } from "../../state/subagent-tree";
+import { mcpOrigin } from "../../tool-render/tools/xdev";
 import { formatElapsed } from "../../tool-render/util";
 import { Meter, Ring, thresholdTone } from "../ui/data";
 
@@ -119,11 +121,16 @@ export function SubagentContext({
 /** 当前工具与意图，单行：意图截断，过长的工具名最多占一半。两者都没有时不渲染。 */
 export function SubagentNow({
 	activity,
+	brief = false,
 }: {
 	activity: SubagentActivity | undefined;
+	/** 窄行：说了在做什么就不再写工具名 */
+	brief?: boolean;
 }): ReactNode {
 	if (!activity) return null;
-	const { tool, intent } = activity;
+	const { intent } = activity;
+	const tool = brief && intent ? undefined : activity.tool;
+	const mcp = tool ? mcpOrigin(tool, undefined) : null;
 	return (
 		<span
 			data-testid="subagent-now"
@@ -134,7 +141,7 @@ export function SubagentNow({
 					title={tool}
 					className={`truncate rounded-xs bg-inset px-1 font-mono text-[11px] text-muted leading-4 ${intent ? "max-w-1/2 shrink-0" : "min-w-0"}`}
 				>
-					{tool}
+					{mcp ? `${mcp.server} / ${mcp.tool}` : tool}
 				</span>
 			)}
 			{intent && (

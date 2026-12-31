@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 import type { Schemas } from "../../api/client";
 import "../../i18n";
+import { InfoLayers } from "./info-parts";
 import { SessionFilesNote, SessionFilesRow } from "./SessionFiles";
 
 const T = "T-session-files";
@@ -14,7 +15,9 @@ function mount(data: Schemas["SessionFiles"]) {
 	);
 	render(
 		<QueryClientProvider client={new QueryClient()}>
-			<SessionFilesRow threadId={T} />
+			<InfoLayers resetKey="t" label="信息" compact={false}>
+				<SessionFilesRow threadId={T} />
+			</InfoLayers>
 			<div data-testid="note">
 				<SessionFilesNote threadId={T} />
 			</div>
@@ -24,7 +27,7 @@ function mount(data: Schemas["SessionFiles"]) {
 
 /** 展开状态会记住，别的用例可能已经点开过。 */
 async function expand() {
-	const row = screen.getByRole("button", { name: /对话引用的文件/ });
+	const row = screen.getByRole("button", { name: /引用的文件/ });
 	if (row.getAttribute("aria-expanded") !== "true") await userEvent.click(row);
 }
 

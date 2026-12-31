@@ -135,7 +135,7 @@ export function RailRowText({
 			</span>
 			{sub ? (
 				<span
-					className={`flex min-w-0 items-center gap-1.5 text-[12.5px] leading-[18px] ${SUB[tone] ?? "text-muted"}`}
+					className={`flex min-w-0 items-center gap-1.5 text-[12.5px] leading-[1.125rem] ${SUB[tone] ?? "text-muted"}`}
 				>
 					{typeof sub === "string" ? (
 						<span className="truncate">{sub}</span>
@@ -145,7 +145,7 @@ export function RailRowText({
 				</span>
 			) : null}
 			{extra ? (
-				<span className="flex min-w-0 items-center gap-1 text-faint text-xs leading-[17px]">
+				<span className="flex min-w-0 items-center gap-1 text-faint text-xs leading-[1.0625rem]">
 					{extra}
 				</span>
 			) : null}

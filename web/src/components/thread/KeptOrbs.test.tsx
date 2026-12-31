@@ -10,7 +10,19 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Orb } from "../../api/client";
 import * as confirm from "../../lib/confirm";
 import { indexStore, resetThreadStores } from "../../state/stores";
-import { KeptOrbFilesDialog, KeptOrbs } from "./KeptOrbs";
+import { InfoLayers } from "./info-parts";
+import { KeptOrbFilesDialog, KeptOrbsRow } from "./KeptOrbs";
+
+function mount(threadId: string) {
+	const view = render(
+		<InfoLayers resetKey={threadId} label="信息" compact={false}>
+			<KeptOrbsRow threadId={threadId} />
+		</InfoLayers>,
+	);
+	const row = screen.queryByTestId("info-kept-orbs");
+	if (row) fireEvent.click(row);
+	return view;
+}
 
 const old = (over: Partial<Orb> = {}) =>
 	({
@@ -70,10 +82,10 @@ afterEach(() => {
 it("只在原来的线程里列出，写明原因与占用；还找不到时删除只确认一次，并说明无法确认里面还有什么", async () => {
 	const ask = vi.spyOn(confirm, "confirmAction").mockResolvedValue(true);
 	indexStore.getState().upsertOrb(old());
-	const { unmount } = render(<KeptOrbs threadId="T-2" />);
-	expect(screen.queryByTestId("kept-orb")).toBeNull();
+	const { unmount } = mount("T-2");
+	expect(screen.queryByTestId("info-kept-orbs")).toBeNull();
 	unmount();
-	render(<KeptOrbs threadId="T-1" />);
+	mount("T-1");
 	const row = screen.getByTestId("kept-orb");
 	expect(row).toHaveTextContent("数据目录不是这个环境原来所在的那个");
 	expect(row).toHaveTextContent("2 GB");
@@ -91,7 +103,7 @@ it("找到之后能查看文件，删除说明里面的文件会一起删掉", (
 	indexStore
 		.getState()
 		.upsertOrb(old({ state: "stopped", missing: undefined }));
-	render(<KeptOrbs threadId="T-1" />);
+	mount("T-1");
 	expect(screen.getByRole("button", { name: "查看文件" })).toBeEnabled();
 	fireEvent.click(screen.getByRole("button", { name: "删除" }));
 	expect(ask.mock.calls[0]?.[0].body).toBe("里面的文件会一起删除，无法恢复。");

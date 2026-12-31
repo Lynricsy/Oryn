@@ -16,6 +16,7 @@ import i18n from "../../i18n";
 import { getThreadStore, resetThreadStores } from "../../state/stores";
 import type { ThreadViewState } from "../../state/thread-reducer";
 import { uiStore } from "../../state/ui";
+import { InfoLayers } from "./info-parts";
 import { LinkedReposSection } from "./LinkedReposSection";
 
 const T = "T-linked";
@@ -100,7 +101,9 @@ function setup(orb: Partial<Orb>, linkedRepos: Schemas["LinkedRepo"][] = []) {
 				new QueryClient({ defaultOptions: { queries: { retry: false } } })
 			}
 		>
-			<LinkedReposSection threadId={T} />
+			<InfoLayers resetKey="t" label="信息" compact={false}>
+				<LinkedReposSection threadId={T} />
+			</InfoLayers>
 		</QueryClientProvider>,
 	);
 }
@@ -115,7 +118,7 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 const expand = async () =>
-	fireEvent.click(await screen.findByRole("button", { name: "关联仓库" }));
+	fireEvent.click(await screen.findByRole("button", { name: /^关联仓库/ }));
 
 describe("LinkedReposSection 中途挂载", () => {
 	it("只列没挂的可用关联，选中即请求挂载并收起列表", async () => {
@@ -166,7 +169,7 @@ describe("LinkedReposSection 中途挂载", () => {
 			{ kind: "orb", box: true },
 		] as Partial<Orb>[]) {
 			const { container, unmount } = setup(orb);
-			expect(container).toBeEmptyDOMElement();
+			expect(container.querySelector(".rail-under")).toBeEmptyDOMElement();
 			expect(vi.mocked(fetch)).not.toHaveBeenCalled();
 			unmount();
 			resetThreadStores();

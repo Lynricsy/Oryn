@@ -19,6 +19,7 @@ import { MockSsh } from "../../mock/ssh";
 import { getThreadStore, resetThreadStores } from "../../state/stores";
 import type { ThreadViewState } from "../../state/thread-reducer";
 import { uiStore } from "../../state/ui";
+import { InfoLayers } from "./info-parts";
 import { SshSection } from "./SshSection";
 
 const { cmd } = vi.hoisted(() => ({ cmd: vi.fn() }));
@@ -74,7 +75,9 @@ function setup(orb: Partial<Orb>, opts: { hosts?: "none" } = {}) {
 			}
 		>
 			<MemoryRouter>
-				<SshSection threadId={T} />
+				<InfoLayers resetKey="t" label="信息" compact={false}>
+					<SshSection threadId={T} />
+				</InfoLayers>
 			</MemoryRouter>
 		</QueryClientProvider>,
 	);
@@ -90,7 +93,7 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 const expand = async () =>
-	fireEvent.click(await screen.findByRole("button", { name: "SSH 主机" }));
+	fireEvent.click(await screen.findByRole("button", { name: /^SSH 主机/ }));
 
 describe("SshSection", () => {
 	it("全自动 orb：列出全局与本项目主机，未放开的主机置灰并带「全自动不可用」", async () => {
@@ -146,7 +149,7 @@ describe("SshSection", () => {
 			{ hosts: "none" },
 		);
 		await waitFor(() => expect(globalThis.fetch).toHaveBeenCalled());
-		expect(container).toBeEmptyDOMElement();
+		expect(container.querySelector(".rail-under")).toBeEmptyDOMElement();
 	});
 });
 
@@ -202,7 +205,9 @@ describe("runner SSH 卡跨线程不沿用测试结果与编辑表单（WH2-02�
 		const ui = (id: string) => (
 			<QueryClientProvider client={qc}>
 				<MemoryRouter>
-					<SshSection threadId={id} />
+					<InfoLayers resetKey={id} label="信息" compact={false}>
+						<SshSection threadId={id} />
+					</InfoLayers>
 				</MemoryRouter>
 			</QueryClientProvider>
 		);
@@ -218,6 +223,7 @@ describe("runner SSH 卡跨线程不沿用测试结果与编辑表单（WH2-02�
 		// ssh_test 先以 A 发出（请求在途）
 		await waitFor(() => expect(releaseTestA).toBeDefined());
 		switchTo(B);
+		await expand();
 		await screen.findByText("root@10.9.9.9:22");
 		await act(async () => releaseTestA?.());
 		const row = screen
@@ -233,6 +239,7 @@ describe("runner SSH 卡跨线程不沿用测试结果与编辑表单（WH2-02�
 		fireEvent.click(screen.getByRole("button", { name: "编辑 local" }));
 		await screen.findByDisplayValue("10.0.0.1");
 		switchTo(B);
+		await expand();
 		await screen.findByText("root@10.9.9.9:22");
 		const form = document.getElementById("ssh-runner-form");
 		if (form)

@@ -56,6 +56,12 @@ function entry(
 	return { seq, file, entryId: `e${seq}`, type, payload };
 }
 
+function reply(seq: number, file: string, content: string): Entry {
+	return entry(seq, file, "message", {
+		message: { role: "assistant", content: [{ type: "text", text: content }] },
+	});
+}
+
 function text(seq: number, file: string, content: string): Entry {
 	return entry(seq, file, "message", { message: { role: "user", content } });
 }
@@ -488,19 +494,66 @@ describe("SubagentDialog", () => {
 });
 
 describe("信息面板子 agent 列表", () => {
-	it("agent 离线、无实时与快照：列出已入库的子 agent（标签是持久化标题），点开即该存档的对话框", () => {
+	it("正在跑的那一步只列一遍；读到的追加指示留在这一层里", async () => {
+		const call = (id: string, i: string) => ({
+			role: "assistant",
+			content: [{ type: "toolCall", id, name: "bash", arguments: { i } }],
+		});
+		cmd.mockImplementation(async (_t, f) =>
+			f.type === "get_subagent_messages"
+				? {
+						messages: [
+							{ role: "user", content: "改重连" },
+							call("c1", "读协议"),
+							{ role: "toolResult", toolCallId: "c1", content: [] },
+							{ role: "user", steering: true, content: "上限用 10 秒" },
+							call("c2", "跑用例"),
+						],
+						nextByte: 10,
+					}
+				: { subagents: [] },
+		);
+		renderPanel({
+			agentStatus: "ready",
+			entries: [],
+			snapshotReceived: true,
+			subagents: liveSub({
+				status: "started",
+				progress: {
+					status: "running",
+					currentTool: "bash",
+					currentToolIntent: "跑用例",
+				},
+			}),
+		});
+		fireEvent.click(screen.getByRole("button", { name: /scout/i }));
+		const layer = await screen.findByTestId("subagent-layer");
+		await vi.waitFor(() =>
+			expect(within(layer).getByTestId("subagent-told")).toHaveTextContent(
+				"上限用 10 秒",
+			),
+		);
+		expect(within(layer).getAllByText("读协议")).toHaveLength(1);
+		expect(within(layer).getAllByText("跑用例")).toHaveLength(1);
+	});
+
+	it("agent 离线、无实时与快照：列出已入库的子 agent（标签是持久化标题），点开即该存档的转录", async () => {
 		renderPanel({ agentStatus: "none", entries: ENTRIES });
 		expandSettled(1, /scout/i);
 		const row = screen.getByRole("button", { name: /scout/i });
 		expect(row).toHaveTextContent(TITLE);
 		expect(row).not.toHaveTextContent("请逐条核对");
 		fireEvent.click(row);
+		const layer = screen.getByTestId("subagent-layer");
+		expect(await within(layer).findByText("子 agent 的回答")).toBeVisible();
+		expect(within(layer).queryByRole("button", { name: "停止" })).toBeNull();
+		expect(cmd).not.toHaveBeenCalled();
+		fireEvent.click(within(layer).getByRole("button", { name: "看完整过程" }));
 		expect(uiStore.getState().dialog).toEqual({
 			kind: "subagent",
 			id: "0-Scout",
 			file: SUB,
 		});
-		expect(cmd).not.toHaveBeenCalled();
 	});
 
 	it("热态（实时 description）与冷态（持久化标题）的行标签一致", () => {
@@ -532,18 +585,20 @@ describe("信息面板子 agent 列表", () => {
 		expect(row).not.toHaveTextContent("请逐条核对");
 	});
 
-	it("不同主会话的同名存档各占一行，分别打开各自的文件", () => {
+	it("不同主会话的同名存档各占一行，分别打开各自的文件", async () => {
 		renderPanel({
 			agentStatus: "none",
-			entries: [text(1, SUB, "旧"), text(2, SUB2, "新")],
+			entries: [reply(1, SUB, "旧"), reply(2, SUB2, "新")],
 		});
 		expandSettled(2, /0-Scout/);
 		const rows = screen.getAllByRole("button", { name: /0-Scout/ });
 		expect(rows).toHaveLength(2);
+		const layer = () => within(screen.getByTestId("subagent-layer"));
 		fireEvent.click(rows[0] as HTMLElement);
-		expect(uiStore.getState().dialog).toMatchObject({ file: SUB });
+		expect(await layer().findByText("旧")).toBeInTheDocument();
+		fireEvent.click(layer().getByRole("button", { name: "返回" }));
 		fireEvent.click(rows[1] as HTMLElement);
-		expect(uiStore.getState().dialog).toMatchObject({ file: SUB2 });
+		expect(await layer().findByText("新")).toBeInTheDocument();
 	});
 
 	it("顾问转录不列为子 agent", () => {
@@ -557,24 +612,35 @@ describe("信息面板子 agent 列表", () => {
 		expect(screen.queryByRole("button", { name: /advisor/ })).toBeNull();
 	});
 
-	it("行首是 agent 头像：运行中是中性色的旋转光环，不用强调色；标题栏汇总用同一种光环", () => {
+	it("在跑的点开能追加和停下，不离开对话", async () => {
 		renderPanel({
-			agentStatus: "none",
+			agentStatus: "ready",
 			entries: ENTRIES,
-			subagents: liveSub({ status: "running", description: TITLE }),
+			subagents: liveSub({ status: "started", description: TITLE }),
 		});
 		const row = screen.getByRole("button", { name: /scout/i });
-		expect(within(row).queryByText(TITLE)).not.toBeNull();
-		const avatar = within(row).getByRole("img");
-		expect(avatar).toHaveAttribute("data-state", "running");
-		expect(avatar).toHaveAttribute("title", i18n.t("subagent.state.running"));
-		expect(avatar.querySelector(".agent-ring-spin")).not.toBeNull();
-		expect(row.querySelector(".bg-accent")).toBeNull();
-		expect(row.querySelector(".animate-ping")).toBeNull();
-		const summary = screen.getByText("1 个运行中");
-		expect(
-			summary.closest("span")?.querySelector(".agent-ring-spin"),
-		).not.toBeNull();
+		expect(within(row).getByRole("img")).toHaveAttribute(
+			"data-state",
+			"running",
+		);
+		fireEvent.click(row);
+		const layer = within(screen.getByTestId("subagent-layer"));
+		fireEvent.change(layer.getByRole("textbox"), {
+			target: { value: "先看重连" },
+		});
+		fireEvent.click(layer.getByRole("button", { name: "发送" }));
+		await vi.waitFor(() =>
+			expect(cmd.mock.calls.map(([, f]) => f)).toContainEqual(
+				expect.objectContaining({
+					type: "steer_subagent",
+					subagentId: "0-Scout",
+					message: "先看重连",
+				}),
+			),
+		);
+		fireEvent.click(layer.getByRole("button", { name: "停止" }));
+		expect(sentTypes()).toContain("cancel_subagent");
+		expect(uiStore.getState().dialog).toBeNull();
 	});
 
 	it("只剩存档的行：头像是存档态，tooltip 说明只剩保存的转录", () => {

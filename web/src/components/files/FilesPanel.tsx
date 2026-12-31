@@ -89,7 +89,7 @@ export default function FilesPanel({
 	const isBox = useThread(threadId, (s) => s.orb?.box === true);
 	const box = useBoxOfOrb(isBox ? orbId : undefined);
 	const wakeAction = isBox ? (
-		box && <BoxStartLink boxId={box.id} />
+		box && <BoxStartLink box={box} />
 	) : (
 		<WakeButton threadId={threadId} />
 	);

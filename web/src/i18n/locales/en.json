@@ -2408,7 +2408,7 @@
 		"renewFailed": "Couldn't move to a new environment: {{reason}}"
 	},
 	"sessionFiles": {
-		"row": "Files used in this chat",
+		"row": "Files used",
 		"saving": "Saving",
 		"count_one": "{{count}} saved · {{size}}",
 		"count_other": "{{count}} saved · {{size}}",
@@ -3202,7 +3202,7 @@
 		}
 	},
 	"panel": {
-		"capabilities": "Capabilities",
+		"capabilities": "Tools & skills",
 		"cpu": "CPU",
 		"cores": "{{n}} cores",
 		"coresUsed": "{{used}} / {{n}} cores",
@@ -3230,7 +3230,26 @@
 		"restart": "Restart",
 		"restarting": "restarting…",
 		"recovered": "recovered",
-		"stillFailing": "still failing"
+		"stillFailing": "still failing",
+		"machine": "Machine",
+		"specs": "Specs",
+		"size": "Size",
+		"change": "Change",
+		"node": "Node",
+		"dir": "Folder",
+		"release": "Releases",
+		"more": "More",
+		"openTerminal": "Open terminal",
+		"compact": "Compact",
+		"subagentFull": "Full log",
+		"turnChanged_one": "{{count}} file changed this turn",
+		"turnChanged_other": "{{count}} files changed this turn",
+		"startFailed": "Couldn't start",
+		"processes": "Processes",
+		"stepCount_one": "{{count}} step",
+		"stepCount_other": "{{count}} steps",
+		"restartedTimes_one": ", restarted {{count}}×",
+		"restartedTimes_other": ", restarted {{count}}×"
 	},
 	"todo": {
 		"status": {
@@ -5642,7 +5661,8 @@
 			"user_activity": "the thread was used while saving, so it was cancelled",
 			"orbd_outdated": "this orb is too old to be saved completely",
 			"unknown": "unknown reason"
-		}
+		},
+		"restart": "Programs need restarting after restore"
 	},
 	"alerts": {
 		"region": "Notifications",
@@ -10794,7 +10814,7 @@
 		}
 	},
 	"linkedRepos": {
-		"title": "Linked repositories",
+		"title": "Linked repos",
 		"state": {
 			"pending": "Cloning",
 			"ready": "Ready",
@@ -14245,7 +14265,7 @@
 		"escHint": "Esc to collapse"
 	},
 	"keptOrb": {
-		"title": "Previous environment",
+		"away": "Not found",
 		"missing": "Kept, but can't be found right now",
 		"found": "Found",
 		"looking": "Looking…",

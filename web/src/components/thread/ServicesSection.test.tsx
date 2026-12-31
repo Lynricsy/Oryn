@@ -16,6 +16,7 @@ import {
 	RESTART_RECOVERED_MS,
 	RESTART_STABLE_MS,
 } from "./InfoPanel";
+import { InfoSections } from "./info-parts";
 import { SERVICE_LOG_POLL_MS, ServicesRow } from "./ServicesSection";
 
 const ORB = "orb-svc000000000000000000001";
@@ -73,7 +74,9 @@ function client() {
 function mount(o: Orb) {
 	return render(
 		<QueryClientProvider client={client()}>
-			<ServicesRow threadId={THREAD} orb={o} />
+			<InfoSections>
+				<ServicesRow threadId={THREAD} orb={o} />
+			</InfoSections>
 		</QueryClientProvider>,
 	);
 }
@@ -94,7 +97,6 @@ beforeEach(() => {
 	uiStore.setState({
 		portalPort: {},
 		panelTab: "info",
-		collapsedCards: { "services:expanded": true },
 	});
 	vi.stubGlobal(
 		"fetch",
@@ -282,7 +284,9 @@ describe("服务小节", () => {
 		const qc = client();
 		const ui = (threadId: string, o: Orb) => (
 			<QueryClientProvider client={qc}>
-				<ServicesRow threadId={threadId} orb={o} />
+				<InfoSections>
+					<ServicesRow threadId={threadId} orb={o} />
+				</InfoSections>
 			</QueryClientProvider>
 		);
 		const { rerender } = render(ui(THREAD, orb()));
@@ -312,7 +316,9 @@ describe("服务小节", () => {
 		const qc = client();
 		const ui = (o: Orb) => (
 			<QueryClientProvider client={qc}>
-				<ServicesRow threadId={THREAD} orb={o} />
+				<InfoSections>
+					<ServicesRow threadId={THREAD} orb={o} />
+				</InfoSections>
 			</QueryClientProvider>
 		);
 		const { rerender } = render(ui(orb()));
@@ -331,38 +337,26 @@ describe("服务小节", () => {
 		expect(screen.queryByRole("dialog")).toBeNull();
 	});
 
-	it("收起时行右侧是状态标签，失败的排在最前；没有服务时不出现", () => {
-		uiStore.setState({ collapsedCards: {} });
+	it("服务列在「机器」里；没有服务时不出现", () => {
 		vi.spyOn(realtime, "cmd").mockResolvedValue({ subagents: [] } as never);
-		getThreadStore(THREAD)
-			.getState()
-			.patchLocal({ thread: { id: THREAD, orbId: ORB } as Thread, orb: orb() });
-		const { unmount } = render(
-			<QueryClientProvider client={client()}>
-				<InfoPanel threadId={THREAD} />
-			</QueryClientProvider>,
-		);
-		const section = screen.getByTestId("orb-services");
-		expect(section.querySelector("li[data-service]")).toBeNull();
-		const tags = [...section.querySelectorAll("[title]")].map(
-			(e) => e.textContent,
-		);
-		// 一行最多两个标签：失败的 worker 在前、启动中的 db 其次，正常的 web 收成「+1」
-		expect(tags[0]).toContain(`worker ${i18n.t("services.status.failed")}`);
-		expect(tags[1]).toContain(`db ${i18n.t("services.status.starting")}`);
-		expect(section).toHaveTextContent("+1");
+		const open = (id: string, o: Orb) => {
+			getThreadStore(id)
+				.getState()
+				.patchLocal({ thread: { id, orbId: o.id } as Thread, orb: o });
+			const { unmount } = render(
+				<QueryClientProvider client={client()}>
+					<InfoPanel threadId={id} />
+				</QueryClientProvider>,
+			);
+			fireEvent.click(screen.getByTestId("info-machine-open"));
+			return unmount;
+		};
+		const unmount = open(THREAD, orb());
+		expect(
+			screen.getByTestId("orb-services").querySelectorAll("li[data-service]"),
+		).toHaveLength(SERVICES.length);
 		unmount();
-		getThreadStore("T-svc-2")
-			.getState()
-			.patchLocal({
-				thread: { id: "T-svc-2", orbId: "orb-svc2" } as Thread,
-				orb: { ...orb(), id: "orb-svc2", services: [] },
-			});
-		render(
-			<QueryClientProvider client={client()}>
-				<InfoPanel threadId="T-svc-2" />
-			</QueryClientProvider>,
-		);
+		open("T-svc-2", { ...orb(), id: "orb-svc2", services: [] });
 		expect(screen.queryByTestId("orb-services")).toBeNull();
 	});
 

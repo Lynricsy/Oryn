@@ -2408,7 +2408,7 @@
 		"renewFailed": "没能换到新环境：{{reason}}"
 	},
 	"sessionFiles": {
-		"row": "对话引用的文件",
+		"row": "引用的文件",
 		"saving": "正在保存",
 		"count_one": "已存 {{count}} 个 · {{size}}",
 		"count_other": "已存 {{count}} 个 · {{size}}",
@@ -3202,7 +3202,7 @@
 		}
 	},
 	"panel": {
-		"capabilities": "能力",
+		"capabilities": "工具和能力",
 		"cpu": "CPU",
 		"cores": "{{n}} 核",
 		"coresUsed": "{{used}} / {{n}} 核",
@@ -3230,7 +3230,26 @@
 		"restart": "重启",
 		"restarting": "重启中…",
 		"recovered": "已恢复",
-		"stillFailing": "仍然失败"
+		"stillFailing": "仍然失败",
+		"machine": "机器",
+		"specs": "规格",
+		"size": "大小",
+		"change": "更换",
+		"node": "节点",
+		"dir": "目录",
+		"release": "预计释放",
+		"more": "更多",
+		"openTerminal": "打开终端",
+		"compact": "压缩",
+		"subagentFull": "看完整过程",
+		"turnChanged_one": "这一轮改了 {{count}} 个文件",
+		"turnChanged_other": "这一轮改了 {{count}} 个文件",
+		"startFailed": "启动失败",
+		"processes": "进程",
+		"stepCount_one": "{{count}} 步",
+		"stepCount_other": "{{count}} 步",
+		"restartedTimes_one": "，重启过 {{count}} 次",
+		"restartedTimes_other": "，重启过 {{count}} 次"
 	},
 	"todo": {
 		"status": {
@@ -5642,7 +5661,8 @@
 			"user_activity": "保存期间有人使用了线程，已取消",
 			"orbd_outdated": "这台 orb 太旧，没能完整保存",
 			"unknown": "未知原因"
-		}
+		},
+		"restart": "恢复后程序要重新启动"
 	},
 	"alerts": {
 		"region": "通知",
@@ -8285,7 +8305,7 @@
 			"stopped": "已停止",
 			"failed": "失败"
 		},
-		"restarts": "重启 {{count}} 次",
+		"restarts": "重启过 {{count}} 次",
 		"start": "启动 {{name}}",
 		"stop": "停止 {{name}}",
 		"restart": "重启 {{name}}",
@@ -14245,7 +14265,7 @@
 		"escHint": "Esc 收起"
 	},
 	"keptOrb": {
-		"title": "原来的环境",
+		"away": "找不到",
 		"missing": "保留着，但现在找不到",
 		"found": "已找到",
 		"looking": "正在查找…",

@@ -27,7 +27,7 @@ import {
 	Spinner,
 } from "../ui/primitives";
 import { EmptyLine, LoadError, Skeleton } from "../ui/QueryState";
-import { InfoRow, InfoTag, InfoTags, useExpandedKey } from "./info-parts";
+import { InfoRow, InfoTag, InfoTags, useInfoLayer } from "./info-parts";
 
 type OrbService = Schemas["OrbService"];
 type ServiceStatus = Schemas["OrbServiceStatus"];
@@ -181,7 +181,8 @@ function ServiceRow({
 						{t("services.restarts", { count: s.restarts })}
 					</span>
 				)}
-				<span className="-mr-1.5 ml-auto flex shrink-0 items-center">
+				{/* 触屏上每个按钮各占 40×44，挨着也不会点错 */}
+				<span className="-mr-1.5 ml-auto flex shrink-0 items-center pointer-coarse:-my-1 pointer-coarse:[&>button]:h-10 pointer-coarse:[&>button]:w-10">
 					{busy && <Spinner size={12} />}
 					{active ? (
 						<IconButton
@@ -301,7 +302,7 @@ export function ServicesRow({
 }): ReactNode {
 	const { t } = useTranslation();
 	const action = useServiceAction(orb.id);
-	const { expanded, onToggle } = useExpandedKey("services:expanded");
+	const { expanded, onToggle } = useInfoLayer("services");
 	const [logOf, setLogOf] = useState<LogTarget | null>(null);
 	const services = orb.services ?? [];
 	const logName =

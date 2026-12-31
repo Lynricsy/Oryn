@@ -87,7 +87,7 @@ const runs = new WeakMap<
 	readonly JsonRecord[],
 	{ cwd: string | undefined; run: RunChanges }
 >();
-function runOf(
+export function runOf(
 	messages: readonly JsonRecord[],
 	toolResults: Map<string, JsonRecord>,
 	cwd: string | undefined,
@@ -445,7 +445,7 @@ function Card({
 /** `snapshot`：净改动；`pending`：快照还没好，先按记录列；`records`：拿不到快照，只有记录。 */
 type Source = "snapshot" | "pending" | "records";
 
-function useCardFiles(
+export function useCardFiles(
 	id: string,
 	snapshot: TurnSnapshot,
 	run: RunChanges,

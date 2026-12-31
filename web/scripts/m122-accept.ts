@@ -36,7 +36,7 @@ import {
  * 与方案清单的出入：
  *   - 方案写的是假 Anthropic 端点 + 固定规则名 `m122-no-marker`；dev 上用真实模型，规则名从应答的 `data.oryn.path` 取。
  *   - Z2 写带 `Bearer ghp_…` 的 mcp.json 时保留 Z1 的 MCP server（只加 headers），免得 Z4 的 MCP 断言失去对象。
- *   - Z4 的能力以线程 rpc `get_skills` / `get_mcp_servers` 为准（硬断言）；信息面板「能力」卡显示项目层描述作软断言并截图。
+ *   - Z4 的能力以线程 rpc `get_skills` / `get_mcp_servers` 为准（硬断言）；信息面板「工具和能力」显示项目层描述作软断言并截图。
  *     先放全局同名技能、再新建线程（全局配置只在 setup / resume 下发）。
  *   - Z6 在 `m122-b` 新建线程执行 /omfg（「另一线程」），再在 `m122-b` 另建一个线程核对 orb 里的全局规则文件。
  *   - Z7 只看选择卡的两项与 orb 里没有项目层目录，然后点「忽略」，不往全局写规则。
@@ -1341,16 +1341,13 @@ async function Z4() {
 			`MCP 列表有 ${Z1_SERVER}（${JSON.stringify(srv ?? null)}；共 ${servers.length} 个：${servers.map((s) => String(s.name)).join(", ")}）`,
 		);
 
-		// 界面：信息面板「能力」卡（软断言 + 截图）
+		// 界面：信息面板「工具和能力」（软断言 + 截图）
 		const page = await newPage();
 		try {
 			await page.goto(`${BASE}/t/${th.tid}`, { waitUntil: "domcontentloaded" });
 			await openTab(page, "info");
-			const sec = cardSection(page, "能力");
-			await sec.waitFor({ timeout: 60_000 });
-			const btn = sec.locator("header h3 button");
-			if ((await btn.getAttribute("aria-expanded")) !== "true")
-				await btn.click();
+			await page.getByTestId("info-capabilities").click({ timeout: 60_000 });
+			const sec = page.getByTestId("info-capabilities-layer");
 			const shown = await sec
 				.getByText(skillDesc("project"))
 				.first()
@@ -1359,11 +1356,11 @@ async function Z4() {
 				.catch(() => false);
 			expect(
 				shown,
-				`「能力」卡显示 z1 的项目层描述「${skillDesc("project")}」`,
+				`「工具和能力」显示 z1 的项目层描述「${skillDesc("project")}」`,
 			);
 			expect(
 				(await sec.getByText(Z1_SERVER).count()) > 0,
-				`「能力」卡列出 MCP server ${Z1_SERVER}`,
+				`「工具和能力」列出 MCP server ${Z1_SERVER}`,
 			);
 			// 手机布局里信息面板默认不展开：从标题菜单的 orb 行打开（无 box 时点行直达信息页）
 			await shots(page, "Z4-capabilities", sec, async (w) => {
