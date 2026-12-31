@@ -6591,6 +6591,85 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/relay-quotas": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * models.yml 里各供应商（反代）的订阅额度与来源
+         * @description 立即返回手上的读数；到时间该重读的在后台去取，那几个带 `checking: true`，稍后再查即可。不含密钥。
+         *     `accounts` 里的名字、套餐、单位都是对方写的文字，只能当纯文本显示，不交给任何模型。
+         */
+        get: operations["getRelayQuotas"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/relay-quotas/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 现在就重读各供应商的额度（同一个地址最快 30 秒取一次） */
+        post: operations["refreshRelayQuotas"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/relay-quotas/{provider}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                provider: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * 设置一个供应商的额度从哪来、给哪些模型用
+         * @description 供应商不在 models.yml 里 → 404；地址不合规 → 400 `invalid_request`。地址换了主机而没有重填令牌时，存着的令牌一并删掉。
+         */
+        put: operations["putRelayQuota"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/relay-quotas/{provider}/try": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                provider: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 按给出的设置取一次额度，不保存 */
+        post: operations["tryRelayQuota"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/provider-logins": {
         parameters: {
             query?: never;
@@ -16554,6 +16633,113 @@ export interface components {
             since: components["schemas"]["TimestampMs"];
             totals: components["schemas"]["AssistantGateStatCounts"];
             days: components["schemas"]["AssistantGateStatDay"][];
+        };
+        /**
+         * @description `auto` 自动认；`url` 主人填的单独地址；`off` 不显示
+         * @enum {string}
+         */
+        RelayQuotaMode: "auto" | "url" | "off";
+        /**
+         * @description 读数从哪来：`contract` 约定接口（含单独地址）；`codex_lb` codex-lb 自带的接口；`headers` 模型请求的响应头；`none` 没有
+         * @enum {string}
+         */
+        RelayQuotaSource: "none" | "contract" | "codex_lb" | "headers";
+        RelayQuotaList: {
+            providers: components["schemas"]["RelayQuota"][];
+        };
+        RelayQuota: {
+            provider: string;
+            /** @description 供应商自己的地址（主机与端口） */
+            host: string;
+            mode: components["schemas"]["RelayQuotaMode"];
+            /** @description 单独地址；没填过为空 */
+            url: string;
+            /** @description 单独地址存着令牌 */
+            hasToken: boolean;
+            /** @description 正在取，稍后再查 */
+            checking: boolean;
+            bindings: components["schemas"]["RelayQuotaBindings"];
+            reading: components["schemas"]["RelayQuotaReading"];
+        };
+        RelayQuotaReading: {
+            source: components["schemas"]["RelayQuotaSource"];
+            readAt?: components["schemas"]["TimestampMs"];
+            accounts: components["schemas"]["RelayQuotaAccount"][];
+            issues: components["schemas"]["RelayQuotaIssue"][];
+            error?: components["schemas"]["RelayQuotaError"];
+        };
+        RelayQuotaAccount: {
+            /** @description 绑定用的键：厂家加账号名 */
+            key: string;
+            name: string;
+            /** @description claude、chatgpt、gemini、antigravity、stencil、grok、kimi、glm；没写或不认识时省略 */
+            vendor?: string;
+            plan?: string;
+            seenAt?: components["schemas"]["TimestampMs"];
+            /** @enum {string} */
+            error?: "login_expired" | "unavailable";
+            windows: components["schemas"]["RelayQuotaWindow"][];
+        };
+        RelayQuotaWindow: {
+            label?: string;
+            /** @description 只算某个模型时它的名字 */
+            model?: string;
+            /** Format: int64 */
+            windowMs?: number;
+            resetsAt?: components["schemas"]["TimestampMs"];
+            /**
+             * Format: double
+             * @description 0–1，可以超过 1；只有用量没有上限时省略
+             */
+            usedFraction?: number;
+            /**
+             * Format: double
+             * @description 按 unit 计的用量；百分比的省略
+             */
+            used?: number;
+            /** Format: double */
+            limit?: number;
+            unit?: string;
+        };
+        RelayQuotaIssue: {
+            /**
+             * @description `looks_fraction` 只是提醒，照样收；`mixed_accounts` 是响应头来自几个分不清的账号；其余是写错的字段，只丢那一处
+             * @enum {string}
+             */
+            code: "version" | "not_object" | "not_array" | "not_text" | "not_number" | "not_positive" | "not_time" | "missing" | "too_many" | "looks_fraction" | "mixed_accounts";
+            /** @description 出错的字段，如 `accounts[0].windows[1].used`；整份不对时为空 */
+            path: string;
+            /** @description 收到的内容（截短） */
+            got?: string;
+        };
+        RelayQuotaError: {
+            /**
+             * @description `unauthorized` 401/403；`not_found` 没有这个接口；`redirect` 对方要跳转，没有跟；`unreachable` 连不上；`unknown_host` 找不到这个域名；`tls` 证书不受信任，或端口不是 https；`timeout` 10 秒没回应；`incomplete` 返回没传完；
+             *     `not_json` 返回的不是 JSON；`too_large` 超过 256 KB；`insecure_url` 公网地址要用 https；`blocked_address` 云主机元数据等不能连的地址；
+             *     `busy` 429/503；`status` 其他状态码；`no_key` 供应商的密钥读不到
+             * @enum {string}
+             */
+            code: "unauthorized" | "not_found" | "redirect" | "unreachable" | "unknown_host" | "tls" | "timeout" | "incomplete" | "not_json" | "too_large" | "insecure_url" | "blocked_address" | "busy" | "status" | "no_key";
+            status?: number;
+            /** @description 跳转要去的主机 */
+            host?: string;
+        };
+        /** @description 主人选过的「给哪些模型用」：账号的键 → 选项。选项是 `*`（全部）、`brand:<厂家>` 或 `model:<模型 id>`。没选过的账号不在里面，由页面自动对 */
+        RelayQuotaBindings: {
+            [key: string]: string[];
+        };
+        RelayQuotaUpdate: {
+            mode: components["schemas"]["RelayQuotaMode"];
+            url?: string;
+            /** @description 省略 = 不动；空串 = 删掉 */
+            token?: string;
+            bindings: components["schemas"]["RelayQuotaBindings"];
+        };
+        RelayQuotaTry: {
+            mode: components["schemas"]["RelayQuotaMode"];
+            url?: string;
+            /** @description 省略 = 用存着的 */
+            token?: string;
         };
         ProviderLoginList: {
             providers: components["schemas"]["ProviderLoginStatus"][];
@@ -35635,6 +35821,102 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["McpOAuthServer"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getRelayQuotas: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 各供应商的额度 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RelayQuotaList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    refreshRelayQuotas: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 重读后的额度 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RelayQuotaList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    putRelayQuota: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                provider: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RelayQuotaUpdate"];
+            };
+        };
+        responses: {
+            /** @description 保存后的状态 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RelayQuota"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    tryRelayQuota: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                provider: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RelayQuotaTry"];
+            };
+        };
+        responses: {
+            /** @description 读到的内容；没读到时带 `error` */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RelayQuotaReading"];
                 };
             };
             default: components["responses"]["Error"];

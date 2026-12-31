@@ -552,6 +552,8 @@ func buildAPIPolicy() map[string]opPolicy {
 	// 提供商账号、授权进度与配额只对主人客户端开放。
 	set("settings", opDeny, deny(denyCredential), "getProviderLogins", "refreshProviderLogins", "beginProviderLogin",
 		"getProviderLogin", "cancelProviderLogin", "submitProviderLogin", "deleteProviderAccount", "setStencilKey")
+	// 反代的额度：账号名、单位都是对方写的文字，不能进模型的上下文；单独地址的令牌是凭据
+	set("settings", opDeny, deny("relay quota text comes from third-party servers and never reaches a model"), "getRelayQuotas", "refreshRelayQuotas", "putRelayQuota", "tryRelayQuota")
 	// 付款后端：启用与退出要主人本人；Link 登录的验证地址是凭据；支付宝钱包经 alipay_wallet 工具；安装经确认卡
 	set("settings", opRead, none, "getPayments")
 	set("settings", opConfirm, none, "installAlipayCli", "installLinkCli")

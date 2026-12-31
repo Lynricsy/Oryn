@@ -26,13 +26,19 @@ import { hasRegisteredUnsaved, leaveThen } from "../../lib/leave-page";
 import ProviderLoginActions from "./ProviderLoginActions";
 
 const AntigravitySettings = lazy(() => import("./AntigravitySettings"));
+const RelayQuotaSettings = lazy(() => import("./RelayQuotaSettings"));
 const providers = [
 	{ id: "stencil", name: "Stencil" },
 	{ id: "openai-codex", name: "Codex" },
 	{ id: "anthropic", name: "Claude Code" },
 	{ id: "antigravity", name: "Antigravity" },
+	/** models.yml 里自己配的供应商（反代） */
+	{ id: "custom", name: "" },
 ] as const;
-type ManagedProvider = Exclude<(typeof providers)[number]["id"], "antigravity">;
+type ManagedProvider = Exclude<
+	(typeof providers)[number]["id"],
+	"antigravity" | "custom"
+>;
 
 function Limit({ limit }: { limit: Schemas["ProviderLoginLimit"] }): ReactNode {
 	const { t, i18n } = useTranslation();
@@ -385,7 +391,7 @@ export default function ProviderLoginsSettings(): ReactNode {
 		<div className="@container flex min-w-0 flex-col gap-6">
 			<nav
 				aria-label={t("providerLogins.provider")}
-				className="grid grid-cols-2 @lg:grid-cols-4 gap-1 rounded-[15px] bg-inset p-1"
+				className="grid grid-cols-2 @lg:grid-cols-5 gap-1 rounded-[15px] bg-inset p-1"
 			>
 				{providers.map(({ id, name }) => (
 					<Link
@@ -401,15 +407,19 @@ export default function ProviderLoginsSettings(): ReactNode {
 							);
 						}}
 						aria-current={selected.id === id ? "page" : undefined}
-						className={`flex min-h-10 items-center justify-center rounded-[11px] px-1 text-center text-[13px] ${selected.id === id ? "bg-panel font-semibold text-fg shadow-sm" : "font-medium text-muted hover:bg-hover"}`}
+						className={`flex min-h-10 items-center justify-center rounded-[11px] px-1 text-center text-[13px] ${selected.id === id ? "bg-panel font-semibold text-fg shadow-sm" : "font-medium text-muted hover:bg-hover"} @max-lg:last:col-span-2`}
 					>
-						{name}
+						{name || t("relayQuota.tab")}
 					</Link>
 				))}
 			</nav>
 			{selected.id === "antigravity" ? (
 				<Suspense fallback={<Spinner />}>
 					<AntigravitySettings />
+				</Suspense>
+			) : selected.id === "custom" ? (
+				<Suspense fallback={<Spinner />}>
+					<RelayQuotaSettings />
 				</Suspense>
 			) : (
 				<ManagedSettings

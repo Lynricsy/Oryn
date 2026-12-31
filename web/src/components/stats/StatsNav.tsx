@@ -13,7 +13,7 @@ import { useSharedClock } from "../../lib/clock";
 import { SparkBars } from "../charts/Spark";
 import { Icon, type IconName } from "../ui/icons";
 import { formatHours, statCost } from "./format";
-import { spanText } from "./quota/quota";
+import { levelOf, spanText } from "./quota/quota";
 import { Rings } from "./quota/Rings";
 import { type QuotaView, useQuota } from "./quota/useQuota";
 import { useStatsSize } from "./size";
@@ -56,7 +56,7 @@ function useTiles(): Record<StatsTab, Tile | undefined> {
 	const { accounts, now } = useQuota();
 	const short = (accounts ?? [])
 		.flatMap((a) => a.windows)
-		.filter((w) => w.outlook.kind === "early" || w.outlook.kind === "out");
+		.filter((w) => levelOf(w) !== "ok");
 	const nextReset = Math.min(...(accounts ?? []).map((a) => a.nextReset));
 	// 协调用的 orb 不算运行时长，也不算台数
 	const running = useLiveOrbs().filter(
