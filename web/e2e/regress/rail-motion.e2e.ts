@@ -5,7 +5,13 @@ const THREAD = "T-0193a1b2-0000-7000-8000-00000000a001";
 const SPACE = "/space/spc_01JD0000000000000000SPC001";
 const ROOM = "/assistant/rooms/room_01JDROOMLAUNCH000000000001";
 /** 整页露出来、换页签、Bot 换分页、对话移回来 */
-const NAMES = ["rail-layer-in", "rail-tab-in", "rail-pane-in", "rail-under-in"];
+const NAMES = [
+	"rail-layer-in",
+	"rail-tab-in",
+	"rail-pane-in",
+	"rail-under-in",
+	"rail-drop",
+];
 
 /** 做一件事，返回这期间放过的动画（去重，按先后）。 */
 async function played(page: Page, act: () => Promise<unknown>) {
@@ -91,6 +97,62 @@ test("文件：点开从右边进来，返回移回来，放完不留到下次�
 			await page.locator("[data-view=files]").click();
 		}),
 	).toEqual(["rail-layer-in"]);
+});
+
+/** 文件页的列表，动效按 `motion` 选；系统一直开着「减弱动态」。 */
+async function openFiles(page: Page, motion: "full" | "reduce") {
+	await page.emulateMedia({ reducedMotion: "reduce" });
+	await page.addInitScript(
+		(m) => localStorage.setItem("oryn.theme", JSON.stringify({ motion: m })),
+		motion,
+	);
+	await page.goto(`/t/${THREAD}`);
+	await seen(page, "thread-view-menu").click();
+	await page.locator("[data-view=files]").click();
+	const readme = page.getByRole("treeitem", { name: "README.md" });
+	await expect(readme).toBeVisible();
+	await page.waitForTimeout(400);
+	return readme;
+}
+
+test("系统减弱动态、Oryn 选完整动效：展开文件夹照样有过渡", async ({
+	page,
+}) => {
+	await openFiles(page, "full");
+	const docs = page.getByRole("treeitem", { name: "docs" });
+	expect(await played(page, () => docs.click())).toEqual(["rail-drop"]);
+});
+
+test("减少动效时点开文件、返回：换回完整动效后侧栏再露出来不重放", async ({
+	page,
+}) => {
+	const readme = await openFiles(page, "reduce");
+	const full = async () => {
+		await page.evaluate(() => {
+			document.documentElement.dataset.motion = "full";
+		});
+		// 换设置本身会让露着的侧栏页放一次，等它放完
+		await page.waitForTimeout(400);
+	};
+	/** 放过一段以后收起侧栏再打开 */
+	const reopen = () =>
+		played(page, async () => {
+			await seen(page, "rail-to-chat").click();
+			await page.waitForTimeout(400);
+			await seen(page, "thread-view-menu").click();
+			await page.locator("[data-view=files]").click();
+		});
+	await readme.click();
+	await page.waitForTimeout(400);
+	await full();
+	expect(await reopen()).toEqual(["rail-under-in", "rail-layer-in"]);
+	await page.evaluate(() => {
+		document.documentElement.dataset.motion = "reduce";
+	});
+	await page.getByRole("button", { name: "返回列表" }).click();
+	await page.waitForTimeout(400);
+	await full();
+	expect(await reopen()).toEqual(["rail-under-in", "rail-layer-in"]);
 });
 
 test("线程：换到要现下载的页签，占位也淡入，不等下载完", async ({ page }) => {

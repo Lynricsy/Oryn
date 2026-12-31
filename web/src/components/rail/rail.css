@@ -298,11 +298,6 @@ button.rail-line:hover {
 		transform: translateY(var(--from, -5px));
 	}
 }
-@media (prefers-reduced-motion: reduce) {
-	.rail-drop {
-		animation: none;
-	}
-}
 .rail-layer-top {
 	display: flex;
 	align-items: center;
