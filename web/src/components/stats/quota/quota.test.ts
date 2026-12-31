@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
 	barTitle,
-	covers,
 	elapsedOf,
 	levelOf,
 	outlookOf,
@@ -109,7 +108,10 @@ describe("quotaAccounts", () => {
 									limits: [
 										limit("Claude 5 Hour", "5h", 0.3),
 										limit("Claude 7 Day", "7d", 0.7),
-										limit("Claude 7 Day (Opus)", "7d", 0.5),
+										{
+											...limit("Claude 7 Day (Opus)", "7d", 0.5),
+											scope: "Opus",
+										},
 									],
 								},
 							},
@@ -133,14 +135,6 @@ it("spanText 最多两级，只要一级时写大的", () => {
 	expect(spanText(DAY + 13 * HOUR + 60_000, "en")).toBe("1d 13h");
 	expect(spanText(DAY + 13 * HOUR, "en", 1)).toBe("1d");
 	expect(spanText(2 * HOUR, "en")).toBe("2h");
-});
-
-it("covers 认得出范围管哪些模型", () => {
-	expect(covers("Opus", "anthropic/claude-opus-5")).toBe(true);
-	expect(covers("Opus", "anthropic/claude-sonnet-5")).toBe(false);
-	expect(covers("Claude and GPT", "antigravity/gpt-oss-120b")).toBe(true);
-	expect(covers("Gemini models", "antigravity/claude-sonnet-5")).toBe(false);
-	expect(covers("", "openai-codex/gpt-6")).toBe(true);
 });
 
 describe("levelOf", () => {

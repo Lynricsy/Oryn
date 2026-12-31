@@ -31,7 +31,6 @@ import {
 } from "../../components/stats/quota/quota";
 import {
 	alsoSignedIn,
-	autoBinding,
 	bindingOf,
 	type ProviderModels,
 	providerModels,
@@ -157,9 +156,7 @@ function ProviderRow({
 			? []
 			: relayAccounts(q.provider, q.reading).map((a) => viewQuota(a, now));
 	const lost = ready
-		? q.reading.accounts.filter(
-				(a) => bindingOf(q, a, models).list.length === 0,
-			).length
+		? q.reading.accounts.filter((a) => bindingOf(q, a).list.length === 0).length
 		: 0;
 	return (
 		<li>
@@ -294,9 +291,7 @@ function QuotaDialog({
 	};
 	/** 单独地址不自动对，先替主人选好同一家的，保存就算确认 */
 	const suggested = (a: RelayQuotaAccount) =>
-		mode === "url" && !bindings[a.key]
-			? autoBinding(a, accounts.length, models)
-			: undefined;
+		mode === "url" && !bindings[a.key] ? a.auto : undefined;
 	const save = useSaveRelayQuota(q.provider, () => ({
 		...body,
 		bindings: {
@@ -329,7 +324,7 @@ function QuotaDialog({
 			return list ? { ...rest, [key]: list } : rest;
 		});
 	const chosen = (a: RelayQuotaAccount) =>
-		suggested(a) ?? bindingOf(draft, a, models).list;
+		suggested(a) ?? bindingOf(draft, a).list;
 
 	const picked = accounts.find((a) => a.key === picking);
 	if (picked)
@@ -484,10 +479,7 @@ function QuotaDialog({
 									list={chosen(a)}
 									auto={!bindings[a.key] && mode !== "url"}
 									own={bindings[a.key] !== undefined}
-									canAuto={
-										mode !== "url" &&
-										autoBinding(a, accounts.length, models) !== undefined
-									}
+									canAuto={mode !== "url" && a.auto !== undefined}
 									onChange={(list) => bind(a.key, list)}
 									onMore={() => setPicking(a.key)}
 								/>

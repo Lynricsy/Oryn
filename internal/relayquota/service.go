@@ -224,11 +224,31 @@ func tokenName(provider string) string { return "quota/" + provider + "/token" }
 
 // List 返回各供应商的额度。refresh 为真时先重读再返回，否则到时间的在后台重读（那几个 Checking 为真）。
 func (s *Service) List(ctx context.Context, refresh bool) (apigen.RelayQuotaList, error) {
-	out := apigen.RelayQuotaList{Providers: []apigen.RelayQuota{}}
 	ps, err := s.providers(ctx)
 	if err != nil {
-		return out, err
+		return apigen.RelayQuotaList{Providers: []apigen.RelayQuota{}}, err
 	}
+	return s.list(ctx, ps, refresh, func(string) bool { return true })
+}
+
+// One 返回一个供应商的额度，refresh 同 List。configured 为假表示 models.yml 里没写它。
+func (s *Service) One(ctx context.Context, key string, refresh bool) (q apigen.RelayQuota, configured bool, err error) {
+	ps, err := s.providers(ctx)
+	if err != nil {
+		return q, false, err
+	}
+	if _, configured = ps[key]; !configured {
+		return q, false, nil
+	}
+	out, err := s.list(ctx, ps, refresh, func(k string) bool { return k == key })
+	if err == nil && len(out.Providers) > 0 {
+		q = out.Providers[0]
+	}
+	return q, true, err
+}
+
+func (s *Service) list(ctx context.Context, ps map[string]provider, refresh bool, want func(key string) bool) (apigen.RelayQuotaList, error) {
+	out := apigen.RelayQuotaList{Providers: []apigen.RelayQuota{}}
 	rows, err := s.reconcile(ctx, ps)
 	if err != nil {
 		return out, err
@@ -238,7 +258,7 @@ func (s *Service) List(ctx context.Context, refresh bool) (apigen.RelayQuotaList
 		age = atLeast
 	}
 	var waiting []chan struct{}
-	maps.DeleteFunc(ps, func(_ string, p provider) bool { return p.BaseURL == "" })
+	maps.DeleteFunc(ps, func(k string, p provider) bool { return p.BaseURL == "" || !want(k) })
 	for key, p := range ps {
 		if s.due(p, rows[key], age, refresh) {
 			waiting = append(waiting, s.start(p))

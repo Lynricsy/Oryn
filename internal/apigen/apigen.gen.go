@@ -6053,6 +6053,42 @@ func (e PushSubscriptionKind) Valid() bool {
 	}
 }
 
+// Defines values for QuotaState.
+const (
+	QuotaAvailable QuotaState = "available"
+	QuotaExhausted QuotaState = "exhausted"
+	QuotaUnknown   QuotaState = "unknown"
+)
+
+// Valid indicates whether the value is a known member of the QuotaState enum.
+func (e QuotaState) Valid() bool {
+	switch e {
+	case QuotaAvailable:
+		return true
+	case QuotaExhausted:
+		return true
+	case QuotaUnknown:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for QuotaUnknownReason.
+const (
+	QuotaSignedOut QuotaUnknownReason = "signed_out"
+)
+
+// Valid indicates whether the value is a known member of the QuotaUnknownReason enum.
+func (e QuotaUnknownReason) Valid() bool {
+	switch e {
+	case QuotaSignedOut:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for RecapOpenLineState.
 const (
 	RecapOpenBlocked      RecapOpenLineState = "blocked"
@@ -10462,7 +10498,10 @@ type AntigravityQuotaBucket struct {
 // AntigravityQuotaGroup defines model for AntigravityQuotaGroup.
 type AntigravityQuotaGroup struct {
 	Buckets []AntigravityQuotaBucket `json:"buckets"`
-	Name    string                   `json:"name"`
+
+	// Models 这组额度管的模型 id
+	Models []string `json:"models,omitempty"`
+	Name   string   `json:"name"`
 }
 
 // AntigravitySandbox 本机对 `agy` 的隔离能力报告
@@ -22789,17 +22828,23 @@ type ProviderLoginFlowState string
 
 // ProviderLoginLimit defines model for ProviderLoginLimit.
 type ProviderLoginLimit struct {
-	Label     string   `json:"label"`
-	Limit     *float64 `json:"limit,omitempty"`
+	Label string   `json:"label"`
+	Limit *float64 `json:"limit,omitempty"`
+
+	// Models 有 scope 时：这个窗口管的模型 id
+	Models    []string `json:"models,omitempty"`
 	Remaining *float64 `json:"remaining,omitempty"`
 
 	// ResetsAt UTC 毫秒时间戳
-	ResetsAt     *TimestampMs `json:"resetsAt,omitempty"`
-	Status       *string      `json:"status,omitempty"`
-	Unit         *string      `json:"unit,omitempty"`
-	Used         *float64     `json:"used,omitempty"`
-	UsedFraction *float64     `json:"usedFraction,omitempty"`
-	Window       *string      `json:"window,omitempty"`
+	ResetsAt *TimestampMs `json:"resetsAt,omitempty"`
+
+	// Scope 只算某些模型时它们的名字，如 Opus
+	Scope        *string  `json:"scope,omitempty"`
+	Status       *string  `json:"status,omitempty"`
+	Unit         *string  `json:"unit,omitempty"`
+	Used         *float64 `json:"used,omitempty"`
+	UsedFraction *float64 `json:"usedFraction,omitempty"`
+	Window       *string  `json:"window,omitempty"`
 
 	// WindowMs 窗口时长（毫秒）；供应商没有给时省略
 	WindowMs *int64 `json:"windowMs,omitempty"`
@@ -22828,6 +22873,9 @@ type ProviderLoginQuota struct {
 	Limits           []ProviderLoginLimit `json:"limits"`
 	Plan             *string              `json:"plan,omitempty"`
 	RedeemableResets *int                 `json:"redeemableResets,omitempty"`
+
+	// Stale 很久没读到新数了，这是上次的
+	Stale *bool `json:"stale,omitempty"`
 }
 
 // ProviderLoginStatus defines model for ProviderLoginStatus.
@@ -23284,6 +23332,42 @@ type PutProjectLinkRequest struct {
 	Reverse *bool `json:"reverse,omitempty"`
 }
 
+// QuotaState defines model for QuotaState.
+type QuotaState string
+
+// QuotaStatus defines model for QuotaStatus.
+type QuotaStatus struct {
+	// CheckAt UTC 毫秒时间戳
+	CheckAt *TimestampMs `json:"checkAt,omitempty"`
+
+	// Reason signed_out 是管这个模型的账号登录都失效了，要主人重新登录，等不来
+	Reason *QuotaUnknownReason `json:"reason,omitempty"`
+
+	// ResumeAt UTC 毫秒时间戳
+	ResumeAt *TimestampMs `json:"resumeAt,omitempty"`
+
+	// SignedOut 管这个模型的账号里登录失效的有几个；没有时省略
+	SignedOut *int       `json:"signedOut,omitempty"`
+	State     QuotaState `json:"state"`
+
+	// Window 用完的那个窗口。名字是供应商或反代写的，只当纯文本显示，不交给任何模型
+	Window *QuotaStatusWindow `json:"window,omitempty"`
+}
+
+// QuotaStatusWindow 用完的那个窗口。名字是供应商或反代写的，只当纯文本显示，不交给任何模型
+type QuotaStatusWindow struct {
+	Label string `json:"label"`
+
+	// Scope 只算某些模型时它们的名字
+	Scope *string `json:"scope,omitempty"`
+
+	// WindowMs 窗口时长；不知道时省略
+	WindowMs *int64 `json:"windowMs,omitempty"`
+}
+
+// QuotaUnknownReason signed_out 是管这个模型的账号登录都失效了，要主人重新登录，等不来
+type QuotaUnknownReason string
+
 // ReauthResult defines model for ReauthResult.
 type ReauthResult struct {
 	// ValidUntil UTC 毫秒时间戳
@@ -23408,12 +23492,17 @@ type RelayQuota struct {
 
 // RelayQuotaAccount defines model for RelayQuotaAccount.
 type RelayQuotaAccount struct {
+	// Auto 控制面能自动对上的绑定（写法同 bindings）；对不上时省略。单独地址要主人存过才生效
+	Auto  []string                `json:"auto,omitempty"`
 	Error *RelayQuotaAccountError `json:"error,omitempty"`
 
 	// Key 绑定用的键：厂家加账号名
-	Key  string  `json:"key"`
-	Name string  `json:"name"`
-	Plan *string `json:"plan,omitempty"`
+	Key string `json:"key"`
+
+	// Models 这份额度给这个供应商的哪些模型 id 用；空为对不上或主人清空了。试一下的结果里没有
+	Models []string `json:"models,omitempty"`
+	Name   string   `json:"name"`
+	Plan   *string  `json:"plan,omitempty"`
 
 	// SeenAt UTC 毫秒时间戳
 	SeenAt *TimestampMs `json:"seenAt,omitempty"`
@@ -23515,6 +23604,9 @@ type RelayQuotaWindow struct {
 
 	// Model 只算某个模型时它的名字
 	Model *string `json:"model,omitempty"`
+
+	// Models 有 model 时：这个窗口管的模型 id
+	Models []string `json:"models,omitempty"`
 
 	// ResetsAt UTC 毫秒时间戳
 	ResetsAt *TimestampMs `json:"resetsAt,omitempty"`
@@ -29819,6 +29911,14 @@ type ListPublicShareEntriesParams struct {
 	Limit *int   `form:"limit,omitempty" json:"limit,omitempty"`
 }
 
+// GetQuotaStatusParams defines parameters for GetQuotaStatus.
+type GetQuotaStatusParams struct {
+	Provider string `form:"provider" json:"provider"`
+
+	// Model 不带供应商前缀的模型 id
+	Model string `form:"model" json:"model"`
+}
+
 // ListRoomsParams defines parameters for ListRooms.
 type ListRoomsParams struct {
 	// Archived 真 = 只列已归档的房间
@@ -36010,6 +36110,9 @@ type ServerInterface interface {
 	// GetVapidKey Web Push 的 VAPID 公钥（`applicationServerKey`）
 	// (GET /api/v1/push/vapid-key)
 	GetVapidKey(w http.ResponseWriter, r *http.Request)
+	// GetQuotaStatus 某个模型现在用的订阅额度用完没有、几点恢复
+	// (GET /api/v1/quota-status)
+	GetQuotaStatus(w http.ResponseWriter, r *http.Request, params GetQuotaStatusParams)
 	// GetRelayQuotas models.yml 里各供应商（反代）的订阅额度与来源
 	// (GET /api/v1/relay-quotas)
 	GetRelayQuotas(w http.ResponseWriter, r *http.Request)
@@ -39634,6 +39737,12 @@ func (_ Unimplemented) DeletePushSubscription(w http.ResponseWriter, r *http.Req
 // GetVapidKey Web Push 的 VAPID 公钥（`applicationServerKey`）
 // (GET /api/v1/push/vapid-key)
 func (_ Unimplemented) GetVapidKey(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetQuotaStatus 某个模型现在用的订阅额度用完没有、几点恢复
+// (GET /api/v1/quota-status)
+func (_ Unimplemented) GetQuotaStatus(w http.ResponseWriter, r *http.Request, params GetQuotaStatusParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -56113,6 +56222,52 @@ func (siw *ServerInterfaceWrapper) GetVapidKey(w http.ResponseWriter, r *http.Re
 	handler.ServeHTTP(w, r)
 }
 
+// GetQuotaStatus operation middleware
+func (siw *ServerInterfaceWrapper) GetQuotaStatus(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetQuotaStatusParams
+
+	// ------------- Required query parameter "provider" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "provider", r.URL.Query(), &params.Provider, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "provider"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "provider", Err: err})
+		}
+		return
+	}
+
+	// ------------- Required query parameter "model" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "model", r.URL.Query(), &params.Model, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "model"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "model", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetQuotaStatus(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetRelayQuotas operation middleware
 func (siw *ServerInterfaceWrapper) GetRelayQuotas(w http.ResponseWriter, r *http.Request) {
 
@@ -63922,6 +64077,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/mcp/oauth/{key}/callback", wrapper.FinishMcpOAuthManual)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/quota-status", wrapper.GetQuotaStatus)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/relay-quotas", wrapper.GetRelayQuotas)

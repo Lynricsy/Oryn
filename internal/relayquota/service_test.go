@@ -195,6 +195,30 @@ func TestKeepsLastReading(t *testing.T) {
 	assert.NotNil(t, got.Error)
 }
 
+// 重读失败后 30 秒内再问不再打扰对方，但答的仍是那次失败，不能变回像是刚确认过的旧数。
+func TestFailedRereadSticks(t *testing.T) {
+	e, r := newEnv(t), newRelay(t)
+	r.say("/v1/quotas", `{"name":"a","windows":[{"used":100,"minutes":300}]}`)
+	e.models("providers:\n  p: {baseUrl: " + r.URL + "}\n")
+	require.Nil(t, e.settled("p").Reading.Error)
+
+	r.mu.Lock()
+	r.reply["/v1/quotas"] = func(w http.ResponseWriter) { w.WriteHeader(http.StatusInternalServerError) }
+	r.mu.Unlock()
+	e.skip(time.Minute)
+	for _, later := range []time.Duration{0, 10 * time.Second} {
+		e.skip(later)
+		asked := len(r.seen())
+		q, _, err := e.s.One(context.Background(), "p", true)
+		require.NoError(t, err)
+		assert.Len(t, q.Reading.Accounts, 1, later)
+		assert.NotNil(t, q.Reading.Error, later)
+		if later > 0 {
+			assert.Len(t, r.seen(), asked, "30 秒内不再问")
+		}
+	}
+}
+
 // 单独地址只带主人另填的令牌；令牌只发给填写时的那个地址。
 func TestOwnURL(t *testing.T) {
 	ctx := context.Background()

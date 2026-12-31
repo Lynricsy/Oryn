@@ -1110,6 +1110,11 @@ export class MockServer {
 	readonly antigravity = new MockAntigravity();
 	readonly providerLogins = new MockProviderLogins();
 	readonly relayQuotas = new MockRelayQuotas();
+	private catalogModels(): Schemas["CatalogModel"][] {
+		return this.relayQuotas.catalog(
+			this.providerLogins.catalog(MOCK_CATALOG_MODELS),
+		);
+	}
 	readonly payments = new MockPayments();
 	/** 1Password 代填登录：`op` CLI 状态、连接账号、断开与安装。 */
 	readonly onePassword = new MockOnePassword();
@@ -2641,7 +2646,12 @@ export class MockServer {
 		if (mcpRes) return mcpRes;
 		const agyRes = await this.antigravity.handle(req, p, m);
 		if (agyRes) return agyRes;
-		const relayRes = await this.relayQuotas.handle(req, p, m);
+		const relayRes = await this.relayQuotas.handle(
+			req,
+			p,
+			m,
+			this.catalogModels(),
+		);
 		if (relayRes) return relayRes;
 		if (p === "provider-logins" || p.startsWith("provider-logins/"))
 			return this.providerLogins.handle(req, p, m);
@@ -3032,9 +3042,7 @@ export class MockServer {
 			if (url.searchParams.get("refresh") === "true")
 				this.catalogFetchedAt = Date.now();
 			return json({
-				models: this.relayQuotas.catalog(
-					this.providerLogins.catalog(MOCK_CATALOG_MODELS),
-				),
+				models: this.catalogModels(),
 				fetchedAt: this.catalogFetchedAt,
 				stale: false,
 			} satisfies Schemas["ModelCatalog"]);
