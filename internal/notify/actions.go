@@ -44,6 +44,8 @@ var (
 	errInputExpired = &Error{Status: http.StatusConflict, Code: "input_expired", Message: "request expired or was withdrawn; nothing was executed"}
 	// errInvalidOption 是 400 invalid_option：选项序号越界。
 	errInvalidOption = &Error{Status: http.StatusBadRequest, Code: "invalid_option", Message: "option out of range"}
+	// errInvalidText 是 400 invalid_text：没写字，或超过 maxWritten。
+	errInvalidText = &Error{Status: http.StatusBadRequest, Code: "invalid_text", Message: "answer text is empty or too long"}
 )
 
 // quickChoice 判断请求能否用通知按钮作答：uiprompt.SingleChoice 认可、2–3 个选项、每个选项是不超过
@@ -169,6 +171,22 @@ func QuickAnswer(n db.Notification) *apigen.NotificationQuickAnswer {
 	return q
 }
 
+// maxQuestionFrame 是随通知带出去的提问原文上限；更长的（表单里嵌了图）只能打开对话答。
+const maxQuestionFrame = 64 << 10
+
+// questionFrame 是 API 通知上的 `request`：没答的提问原文，几题连着问、多选、选项很多的也能在对话以外答。审批不带，它的内容在 quickAnswer 里。
+func questionFrame(n db.Notification) *apigen.OmpFrame {
+	if n.Kind != KindInput || n.ResolvedAt != nil || n.ThreadID == nil || n.Request == nil || len(*n.Request) > maxQuestionFrame {
+		return nil
+	}
+	raw := json.RawMessage(*n.Request)
+	var f apigen.OmpFrame
+	if !uiprompt.IsQuestion(raw) || json.Unmarshal(raw, &f) != nil {
+		return nil
+	}
+	return &f
+}
+
 // withdrawPayload 是撤回消息 `{"v":1,"kind":"withdraw","id","tag"}`：设备只在 tag 上仍显示着同一 id 的通知时撤掉它，
 // 同一线程后来的通知不受影响。
 func withdrawPayload(notificationID, tag string) ([]byte, error) {
@@ -234,31 +252,38 @@ func sameHead(a, b uiprompt.Choice, window int) bool {
 // wholeText：站内显示全文。
 func wholeText(_ json.RawMessage, c uiprompt.Choice) string { return c.Text }
 
-// Answer 以第 option 个选项（从 0 起）作答一条 input 通知对应的待答请求（推送通知上的操作按钮）。
-// 通知不存在 → 404 not_found；不是可一触作答的 input → 422 not_answerable；序号越界 → 400 invalid_option；
-// 已在别处作答或取消 → 409 input_resolved；线程服务的其它错误原样返回。成功时返回请求所在的线程 id。
-func (s *Service) Answer(ctx context.Context, id string, option int) (string, error) {
+// openInput 取一条还没答的 input 通知。不存在 → 404 not_found；不是待答请求 → 422 not_answerable；已在别处作答或取消 → 409 input_resolved，
+// 没人答就过期 → 409 input_expired。
+func (s *Service) openInput(ctx context.Context, id string, answerable func(json.RawMessage) bool) (db.Notification, error) {
 	n, err := s.st.Q.GetNotification(ctx, id)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", ErrNotFound
+		return n, ErrNotFound
 	}
 	if err != nil {
-		return "", err
+		return n, err
 	}
-	if n.Kind != KindInput || n.ThreadID == nil || n.Request == nil {
-		return "", errNotAnswerable
-	}
-	frame := json.RawMessage(*n.Request)
-	c, ok := quickChoice(frame)
-	if !ok {
-		return "", errNotAnswerable
+	if n.Kind != KindInput || n.ThreadID == nil || n.Request == nil || !answerable(json.RawMessage(*n.Request)) {
+		return n, errNotAnswerable
 	}
 	if n.ResolvedAt != nil {
 		if s.expired(ctx, n) {
-			return "", errInputExpired
+			return n, errInputExpired
 		}
-		return "", errInputResolved
+		return n, errInputResolved
 	}
+	return n, nil
+}
+
+// Answer 以第 option 个选项（从 0 起）作答一条 input 通知对应的待答请求（推送通知上的操作按钮）。
+// 通知的状态见 openInput；不是可一触作答的 → 422 not_answerable；序号越界 → 400 invalid_option；
+// 线程服务的其它错误原样返回。成功时返回请求所在的线程 id。
+func (s *Service) Answer(ctx context.Context, id string, option int) (string, error) {
+	n, err := s.openInput(ctx, id, func(f json.RawMessage) bool { _, ok := quickChoice(f); return ok })
+	if err != nil {
+		return "", err
+	}
+	frame := json.RawMessage(*n.Request)
+	c, _ := quickChoice(frame)
 	if option < 0 || option >= len(c.Options) || c.Grants(option) {
 		return "", errInvalidOption
 	}
@@ -271,9 +296,34 @@ func (s *Service) Answer(ctx context.Context, id string, option int) (string, er
 	if err != nil {
 		return "", errNotAnswerable
 	}
-	switch err := s.th.UIResponse(ctx, *n.ThreadID, resp); {
+	return s.respond(ctx, *n.ThreadID, resp)
+}
+
+// maxWritten 是自己写的回答的字数上限，和提问卡一样。
+const maxWritten = 4000
+
+// AnswerWritten 以主人写的一段文字作答 agent 的提问（只有一题、能写字的）：选项多于三个、选项太长的也能这样答。
+// 审批与确认不收文字 → 422 not_answerable；空白或过长 → 400 invalid_text；其余同 Answer。
+func (s *Service) AnswerWritten(ctx context.Context, id, text string) (string, error) {
+	if strings.TrimSpace(text) == "" || utf8Len(text) > maxWritten {
+		return "", errInvalidText
+	}
+	n, err := s.openInput(ctx, id, uiprompt.IsQuestion)
+	if err != nil {
+		return "", err
+	}
+	resp, err := uiprompt.AnswerWritten(json.RawMessage(*n.Request), text)
+	if err != nil {
+		return "", errNotAnswerable
+	}
+	return s.respond(ctx, *n.ThreadID, resp)
+}
+
+// respond 把应答交给线程服务，成功时返回线程 id。
+func (s *Service) respond(ctx context.Context, threadID string, resp json.RawMessage) (string, error) {
+	switch err := s.th.UIResponse(ctx, threadID, resp); {
 	case err == nil:
-		return *n.ThreadID, nil
+		return threadID, nil
 	case errors.Is(err, threads.ErrUIResolved):
 		return "", errInputResolved
 	case errors.Is(err, threads.ErrUIExpired):

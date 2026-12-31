@@ -410,6 +410,12 @@ func TestAnswerNotificationAPI(t *testing.T) {
 	st, code, _ := answer(n, map[string]any{})
 	assert.Equal(t, 400, st, "缺 option 不能当成选第一个")
 	assert.Equal(t, "invalid_request", code)
+	st, code, _ = answer(n, map[string]any{"option": 0, "text": "Approve"})
+	assert.Equal(t, 400, st, "选项和文字只能给一个")
+	assert.Equal(t, "invalid_request", code)
+	st, code, _ = answer(n, map[string]any{"text": "Approve"})
+	assert.Equal(t, 422, st, "审批不收文字")
+	assert.Equal(t, "not_answerable", code)
 	st, code, _ = answer(n, map[string]int{"option": 2})
 	assert.Equal(t, 400, st)
 	assert.Equal(t, "invalid_option", code)
@@ -444,4 +450,8 @@ func TestAnswerNotificationAPI(t *testing.T) {
 	assert.Equal(t, 404, st)
 	assert.Equal(t, "not_found", code)
 	assert.Len(t, th.frames, 1)
+
+	st, _, b = answer(insert("input", "r5", `{"type":"extension_ui_request","id":"r5","method":"input","title":"名字？"}`), map[string]any{"text": "酒狐"})
+	require.Equal(t, 200, st, string(b))
+	assert.Equal(t, `{"type":"extension_ui_response","id":"r5","value":"酒狐"}`, th.frames[1])
 }

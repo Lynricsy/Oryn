@@ -925,6 +925,34 @@ func trimLines(s string) string {
 	return strings.Trim(strings.Join(lines, "\n"), "\n")
 }
 
+// IsQuestion 报告帧是不是 agent 的提问（选项、文字或表单），而不是要主人点头的审批。表单只认控制面标过 AskTool 的。
+func IsQuestion(frame json.RawMessage) bool {
+	r := parse(frame, Labels{}).req
+	if r.Type != "extension_ui_request" {
+		return false
+	}
+	switch r.Method {
+	case "ask", "askDialog", "input", "editor":
+		return true
+	case "form":
+		return r.AskTool
+	}
+	return false
+}
+
+// AnswerWritten 以主人自己写的一段文字作答，原样交上去：写「1」或「是」也不当成选了哪一项（那是 AnswerText 给聊天软件用的）。
+// 不收文字的请求（审批、多题、多选等）返回 ErrUnsupported，空白返回 ErrNeedOption。
+func AnswerWritten(frame json.RawMessage, text string) (json.RawMessage, error) {
+	pl := parse(frame, Labels{})
+	if !pl.prompt.Supported || !pl.prompt.FreeText || pl.answer == nil {
+		return nil, ErrUnsupported
+	}
+	if strings.TrimSpace(text) == "" {
+		return nil, ErrNeedOption
+	}
+	return respond(pl.req.ID, pl.answer(-1, text))
+}
+
 // AnswerOption 以第 i 个选项（从 0 起）作答，返回应答帧。
 func AnswerOption(frame json.RawMessage, i int) (json.RawMessage, error) {
 	pl := parse(frame, Labels{})
