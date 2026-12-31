@@ -1,6 +1,6 @@
 //go:build linux
 
-// oryn-rescue 只处理管理员指定的一次离线备份。不会停服务、改启动项或自动重试。
+// oryn-rescue 的升级和离线恢复各有独立的授权入口，检查命令不执行切换。
 package main
 
 import (
@@ -27,6 +27,10 @@ func main() {
 func run(args []string) error {
 	unix.Umask(0077)
 	switch {
+	case len(args) == 3 && args[0] == "upgrade-check":
+		return executeUpgrade(args[1], args[2], false)
+	case len(args) == 4 && args[0] == "upgrade" && args[3] == "START-APPROVED":
+		return executeUpgrade(args[1], args[2], true)
 	case len(args) == 3 && args[0] == "disk-read":
 		return readDisk(args[1], args[2])
 	case len(args) == 3 && args[0] == "disk-check":
@@ -38,7 +42,7 @@ func run(args []string) error {
 	case len(args) == 4 && args[0] == "restore" && args[3] == "LOSE-NEW-CONTENT":
 		return restore(args[1], args[2], true)
 	default:
-		return errors.New("用法：disk-read 盘文件 记录 | disk-check 清单 清单摘要 | backup 配置 | check 备份目录 摘要 | restore 备份目录 摘要 LOSE-NEW-CONTENT")
+		return errors.New("用法：upgrade-check 计划 摘要 | upgrade 计划 摘要 START-APPROVED | disk-read 盘文件 记录 | disk-check 清单 清单摘要 | backup 配置 | check 备份目录 摘要 | restore 备份目录 摘要 LOSE-NEW-CONTENT")
 	}
 }
 

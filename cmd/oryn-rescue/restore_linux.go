@@ -47,6 +47,10 @@ func restore(dir, want string, apply bool) error {
 	if err := c.offline(); err != nil {
 		return err
 	}
+	root, err := c.Root.inspect()
+	if err != nil {
+		return err
+	}
 	before, currentBytes, err := hashes(paths)
 	if err != nil {
 		return err
@@ -76,7 +80,7 @@ func restore(dir, want string, apply bool) error {
 	done, err := os.ReadFile(finished)
 	if err == nil {
 		var sealed string
-		if !resuming || decode(done, &sealed) != nil || sealed != want || !slices.Equal(before, snap.Hashes) {
+		if !resuming || root != nil || decode(done, &sealed) != nil || sealed != want || !slices.Equal(before, snap.Hashes) {
 			return errors.New("已完成过恢复，现场有新内容或记录不符")
 		}
 	} else if !errors.Is(err, fs.ErrNotExist) {
@@ -218,6 +222,14 @@ func restore(dir, want string, apply bool) error {
 	}
 	if err := checkDB(c.Data, c.Schema); err != nil {
 		return err
+	}
+	if root != nil {
+		if err := c.offline(); err != nil {
+			return err
+		}
+		if err := root.exchange(); err != nil {
+			return err
+		}
 	}
 	if err := publish(finished, want); err != nil {
 		return err

@@ -32,6 +32,8 @@ type config struct {
 	Units        []string
 	UpgradeUnit  string
 	ReserveBytes int64
+	// 仅升级器绑定。冷备之前已经完整读过，不在正常停机期间再扫大盘。
+	Root *rootRecovery `json:",omitempty"`
 }
 
 type snapshot struct {
@@ -111,7 +113,11 @@ func checkOpenDB(data string) error {
 }
 
 func (c config) offline() error {
-	for _, unit := range append(slices.Clone(c.Units), c.UpgradeUnit) {
+	return stopped(c.Data, append(slices.Clone(c.Units), c.UpgradeUnit))
+}
+
+func stopped(data string, units []string) error {
+	for _, unit := range units {
 		if !strings.HasSuffix(unit, ".service") || strings.ContainsAny(unit, "\n /?*[]") || strings.HasPrefix(unit, "-") {
 			return errors.New("请逐个指定完整的 systemd 服务名")
 		}
@@ -130,7 +136,7 @@ func (c config) offline() error {
 			return fmt.Errorf("%s 未确认停净", unit)
 		}
 	}
-	return checkOpenDB(c.Data)
+	return checkOpenDB(data)
 }
 
 // 只接受停机、完成 WAL 合并后的库；immutable 不得用于在线库。
@@ -298,6 +304,14 @@ func backup(file string) error {
 	if err := decode(data, &c); err != nil {
 		return err
 	}
+	if c.Root != nil {
+		return errors.New("独立冷备不能附加未经预验的根盘")
+	}
+	return coldBackup(c, c.offline)
+}
+
+// 升级器只能按自己的已验证配置调用。外部 backup / restore 还必须等升级单元停净。
+func coldBackup(c config, idle func() error) error {
 	if err := c.validate(); err != nil {
 		return err
 	}
@@ -307,7 +321,7 @@ func backup(file string) error {
 	if filepath.Clean(c.Backup) != c.Backup || !filepath.IsAbs(c.Backup) {
 		return errors.New("备份目标必须是绝对路径")
 	}
-	if err := c.offline(); err != nil {
+	if err := idle(); err != nil {
 		return err
 	}
 	if err := checkDB(c.Data, c.Schema); err != nil {
@@ -332,7 +346,7 @@ func backup(file string) error {
 			return err
 		}
 	}
-	if err := c.offline(); err != nil {
+	if err := idle(); err != nil {
 		return err
 	}
 	if err := checkDB(savedPath(c.Backup, 0), c.Schema); err != nil {
