@@ -69,6 +69,30 @@ test("线程：第一次打开只有整页的过渡，换页签才淡入；点�
 	expect(new URL(page.url()).pathname).toBe(`/t/${THREAD}`);
 });
 
+test("文件：点开从右边进来，返回移回来，放完不留到下次露出来", async ({
+	page,
+}) => {
+	await page.goto(`/t/${THREAD}`);
+	await seen(page, "thread-view-menu").click();
+	await page.locator("[data-view=files]").click();
+	const readme = page.getByRole("treeitem", { name: "README.md" });
+	await expect(readme).toBeVisible();
+	await page.waitForTimeout(400);
+	expect(await played(page, () => readme.click())).toEqual(["rail-layer-in"]);
+	const back = page.getByRole("button", { name: "返回列表" });
+	expect(await played(page, () => back.click())).toEqual(["rail-under-in"]);
+	await expect(readme).toBeVisible();
+	expect(await played(page, () => seen(page, "rail-to-chat").click())).toEqual([
+		"rail-under-in",
+	]);
+	expect(
+		await played(page, async () => {
+			await seen(page, "thread-view-menu").click();
+			await page.locator("[data-view=files]").click();
+		}),
+	).toEqual(["rail-layer-in"]);
+});
+
 test("线程：换到要现下载的页签，占位也淡入，不等下载完", async ({ page }) => {
 	await page.route("**/files/FilesPanel*", async (route) => {
 		await new Promise((done) => setTimeout(done, 1500));
