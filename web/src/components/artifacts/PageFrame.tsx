@@ -465,6 +465,27 @@ function LiveFrame({
 			reload();
 		};
 		document.addEventListener("securitypolicyviolation", onViolation);
+
+		// 页面正在换、或新页面还没画出来时，点在帧上的点击由父页面收到：转给页面
+		const box = el.parentElement;
+		const pick = (e: MouseEvent) => {
+			if (e.target !== el && e.target !== box) return;
+			const r = el.getBoundingClientRect();
+			const x = e.clientX - r.left;
+			const y = e.clientY - r.top;
+			if (x >= 0 && y >= 0 && x < r.width && y < r.height) link.pick(x, y);
+		};
+		// 鼠标按下就转：松手时页面可能已经画好，松手归了页面，父页面等不到 `click`。手指按下可能是要滑动，等 `click`
+		let mouse = false;
+		const onDown = (e: PointerEvent) => {
+			mouse = e.pointerType === "mouse";
+			if (mouse && e.button === 0) pick(e);
+		};
+		const onClick = (e: MouseEvent) => {
+			if (!mouse) pick(e);
+		};
+		box?.addEventListener("pointerdown", onDown);
+		box?.addEventListener("click", onClick);
 		cb.current.onLink?.((body) => link.post(body));
 
 		return () => {
@@ -475,6 +496,8 @@ function LiveFrame({
 			clearTimeout(readyTimer);
 			clearTimeout(scrollTimer);
 			document.removeEventListener("securitypolicyviolation", onViolation);
+			box?.removeEventListener("pointerdown", onDown);
+			box?.removeEventListener("click", onClick);
 			cb.current.onLink?.(null);
 			link.dispose();
 		};
