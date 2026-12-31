@@ -90,7 +90,7 @@ export function ComposerToolRow({
 				</div>
 			)}
 			<div
-				className={`flex min-h-8 min-w-0 flex-1 flex-wrap items-center gap-0.5 ${attach ? "" : "pl-2"}`}
+				className={`@container flex min-h-8 min-w-0 flex-1 flex-wrap items-center gap-0.5 ${attach ? "" : "pl-2"}`}
 			>
 				{children}
 			</div>

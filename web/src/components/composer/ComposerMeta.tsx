@@ -143,10 +143,16 @@ export function ModelFace({
 				className="shrink-0"
 			/>
 			{short === name ? (
-				<span className="min-w-0 truncate font-medium">{name}</span>
+				<span data-model-name="" className="min-w-0 truncate font-medium">
+					{name}
+				</span>
 			) : (
 				<>
-					<span aria-hidden className="min-w-0 truncate font-medium">
+					<span
+						aria-hidden
+						data-model-name=""
+						className="min-w-0 truncate font-medium"
+					>
 						{short}
 					</span>
 					<span className="sr-only">{name}</span>
@@ -179,13 +185,14 @@ export const ModelChip = memo(function ModelChip({
 	return (
 		<span
 			data-testid="model-chip"
-			className="relative inline-flex min-w-0 shrink-0 items-center"
+			// 平时整块放不下就换到下一行；只剩它一个还放不下时缩短模型名，再窄（横屏手机三栏）只留标志，不压到右边的按钮
+			className="relative inline-flex min-w-0 items-center"
 		>
 			<button
 				type="button"
 				title={name}
 				aria-expanded={picking}
-				className={`inline-flex h-[30px] max-w-36 shrink-0 items-center gap-1.5 rounded-md text-fg text-xs transition-colors duration-150 hover:bg-hover sm:max-w-56 ${picking ? "bg-hover" : ""} ${reasons ? "pr-1 pl-2" : "px-2"}`}
+				className={`inline-flex h-[30px] min-w-0 max-w-36 items-center gap-1.5 overflow-hidden rounded-md @max-[6.5rem]:[&>[data-model-name]]:hidden text-fg text-xs transition-colors duration-150 hover:bg-hover sm:max-w-56 ${picking ? "bg-hover" : ""} ${reasons ? "pr-1 pl-2" : "px-2"}`}
 				// 弹层开着时按下按钮：不让弹层的外点关闭先关掉、再被这次点击重新打开
 				onMouseDown={(e) => {
 					if (picking) e.stopPropagation();
