@@ -365,8 +365,34 @@ func (r apiResponse) present() (text string, details any, err error) {
 		text += fmt.Sprintf("\n…[truncated: %d bytes; narrow the query with its limit or filter parameters]", r.total)
 	} else if isJSON && json.Valid(r.out) {
 		details = json.RawMessage(r.out)
+		if r.op == "getOnePassword" {
+			text = onePasswordStatusText(r.out)
+		}
 	}
 	return wrapUntrustedText(text), details, nil
+}
+
+// 只改给模型看的正文。REST 的 signedIn 是上次调用结果，重启后尚未检查时也为 false，不能用来判断是否已连接。
+func onePasswordStatusText(raw []byte) string {
+	var status map[string]any
+	if err := json.Unmarshal(raw, &status); err != nil || status == nil {
+		return string(raw)
+	}
+	account, connected := status["account"].(map[string]any)
+	status["connected"] = connected
+	if connected {
+		switch {
+		case account["signedIn"] == true:
+			account["lastCheck"] = "succeeded"
+		case account["error"] != nil || account["checkedAt"] != nil:
+			account["lastCheck"] = "failed"
+		default:
+			account["lastCheck"] = "unchecked"
+			account["note"] = "1Password 已连接，控制面启动后尚未检查，不代表已退出。op 可用时，首次代填会自动尝试登录，无需据此重新绑定。"
+		}
+		delete(account, "signedIn")
+	}
+	return jsonText(status)
 }
 
 func apiToolResult(r apiResponse) threads.HostToolResult {
