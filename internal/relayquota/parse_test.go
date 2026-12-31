@@ -109,9 +109,15 @@ func TestContractAccounts(t *testing.T) {
 	assert.Empty(t, list)
 	assert.Empty(t, issues, "没有账号不算出错")
 
-	for _, other := range []string{`{"error":{"message":"no such route"}}`, `"hi"`, `{"object":"list","data":[]}`} {
-		_, _, ok = contract(decode(t, other))
+	for other, want := range map[string]apigen.RelayQuotaIssue{
+		`{"error":{"message":"no such route"}}`: {Code: apigen.RelayIssueMissing, Path: "accounts"},
+		`{"object":"list","data":[]}`:           {Code: apigen.RelayIssueMissing, Path: "accounts"},
+		`{"name":"a@example.com"}`:              {Code: apigen.RelayIssueMissing, Path: "windows"},
+		`"hi"`:                                  {Code: apigen.RelayIssueNotObject, Got: new(`"hi"`)},
+	} {
+		_, issues, ok = contract(decode(t, other))
 		assert.False(t, ok, other)
+		assert.Equal(t, []apigen.RelayQuotaIssue{want}, issues, other)
 	}
 }
 

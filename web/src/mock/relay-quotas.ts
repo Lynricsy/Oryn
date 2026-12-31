@@ -242,7 +242,7 @@ export class MockRelayQuotas {
 		return undefined;
 	}
 
-	/** 单独地址的路径决定演哪种结果：`/401`、`/bad`、`/fraction`、`/jump`，其余成功 */
+	/** 单独地址的路径决定演哪种结果：`/401`、`/bad`、`/fraction`、`/jump`、`/down`、`/tls`、`/short`，其余成功 */
 	private ask(q: Quota, mode: Quota["mode"], url: string): Reading {
 		if (mode !== "url")
 			return q.reading.source === "none" || q.mode !== "auto"
@@ -263,6 +263,11 @@ export class MockRelayQuotas {
 				...NONE,
 				error: { code: "unauthorized", status: 401 },
 			};
+		if (url.endsWith("/down"))
+			return { ...NONE, error: { code: "unreachable" } };
+		if (url.endsWith("/tls")) return { ...NONE, error: { code: "tls" } };
+		if (url.endsWith("/short"))
+			return { ...NONE, error: { code: "incomplete" } };
 		if (url.endsWith("/jump"))
 			return {
 				...NONE,

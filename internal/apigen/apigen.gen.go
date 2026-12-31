@@ -6126,15 +6126,18 @@ func (e RelayQuotaAccountError) Valid() bool {
 const (
 	RelayErrBlockedAddress RelayQuotaErrorCode = "blocked_address"
 	RelayErrBusy           RelayQuotaErrorCode = "busy"
+	RelayErrIncomplete     RelayQuotaErrorCode = "incomplete"
 	RelayErrInsecureURL    RelayQuotaErrorCode = "insecure_url"
 	RelayErrNoKey          RelayQuotaErrorCode = "no_key"
 	RelayErrNotFound       RelayQuotaErrorCode = "not_found"
 	RelayErrNotJSON        RelayQuotaErrorCode = "not_json"
 	RelayErrRedirect       RelayQuotaErrorCode = "redirect"
 	RelayErrStatus         RelayQuotaErrorCode = "status"
+	RelayErrTLS            RelayQuotaErrorCode = "tls"
 	RelayErrTimeout        RelayQuotaErrorCode = "timeout"
 	RelayErrTooLarge       RelayQuotaErrorCode = "too_large"
 	RelayErrUnauthorized   RelayQuotaErrorCode = "unauthorized"
+	RelayErrUnknownHost    RelayQuotaErrorCode = "unknown_host"
 	RelayErrUnreachable    RelayQuotaErrorCode = "unreachable"
 )
 
@@ -6144,6 +6147,8 @@ func (e RelayQuotaErrorCode) Valid() bool {
 	case RelayErrBlockedAddress:
 		return true
 	case RelayErrBusy:
+		return true
+	case RelayErrIncomplete:
 		return true
 	case RelayErrInsecureURL:
 		return true
@@ -6157,11 +6162,15 @@ func (e RelayQuotaErrorCode) Valid() bool {
 		return true
 	case RelayErrStatus:
 		return true
+	case RelayErrTLS:
+		return true
 	case RelayErrTimeout:
 		return true
 	case RelayErrTooLarge:
 		return true
 	case RelayErrUnauthorized:
+		return true
+	case RelayErrUnknownHost:
 		return true
 	case RelayErrUnreachable:
 		return true
@@ -23422,7 +23431,7 @@ type RelayQuotaBindings map[string][]string
 
 // RelayQuotaError defines model for RelayQuotaError.
 type RelayQuotaError struct {
-	// Code `unauthorized` 401/403；`not_found` 没有这个接口；`redirect` 对方要跳转，没有跟；`unreachable` 连不上；`timeout` 10 秒没回应；
+	// Code `unauthorized` 401/403；`not_found` 没有这个接口；`redirect` 对方要跳转，没有跟；`unreachable` 连不上；`unknown_host` 找不到这个域名；`tls` 证书不受信任，或端口不是 https；`timeout` 10 秒没回应；`incomplete` 返回没传完；
 	// `not_json` 返回的不是 JSON；`too_large` 超过 256 KB；`insecure_url` 公网地址要用 https；`blocked_address` 云主机元数据等不能连的地址；
 	// `busy` 429/503；`status` 其他状态码；`no_key` 供应商的密钥读不到
 	Code RelayQuotaErrorCode `json:"code"`
@@ -23432,7 +23441,7 @@ type RelayQuotaError struct {
 	Status *int    `json:"status,omitempty"`
 }
 
-// RelayQuotaErrorCode `unauthorized` 401/403；`not_found` 没有这个接口；`redirect` 对方要跳转，没有跟；`unreachable` 连不上；`timeout` 10 秒没回应；
+// RelayQuotaErrorCode `unauthorized` 401/403；`not_found` 没有这个接口；`redirect` 对方要跳转，没有跟；`unreachable` 连不上；`unknown_host` 找不到这个域名；`tls` 证书不受信任，或端口不是 https；`timeout` 10 秒没回应；`incomplete` 返回没传完；
 // `not_json` 返回的不是 JSON；`too_large` 超过 256 KB；`insecure_url` 公网地址要用 https；`blocked_address` 云主机元数据等不能连的地址；
 // `busy` 429/503；`status` 其他状态码；`no_key` 供应商的密钥读不到
 type RelayQuotaErrorCode string

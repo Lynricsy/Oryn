@@ -3,6 +3,8 @@ package relayquota_test
 import (
 	"context"
 	"fmt"
+	"io"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -465,4 +467,61 @@ func TestRenameKeepsCodexLBBinding(t *testing.T) {
 	e.skip(time.Hour)
 	q := e.settled("renamed")
 	assert.Equal(t, []string{"model:m"}, q.Bindings[q.Reading.Accounts[0].Key])
+}
+
+// 自己写接口的人改一次试一次：改好以后马上再试，要看到新的结果。
+func TestTryIsNeverStale(t *testing.T) {
+	ctx := context.Background()
+	e, r := newEnv(t), newRelay(t)
+	e.models("providers:\n  p: {baseUrl: " + r.URL + "}\n")
+	for _, in := range []apigen.RelayQuotaTry{{Mode: apigen.RelayQuotaAuto}, {Mode: apigen.RelayQuotaURL, URL: new(r.URL + "/v1/quotas")}} {
+		r.say("/v1/quotas", `{"accounts":[{"name":"a@example.com"}]}`)
+		got, err := e.s.Try(ctx, "p", in)
+		require.NoError(t, err)
+		assert.NotEmpty(t, got.Issues)
+		r.say("/v1/quotas", oneAccount)
+		got, err = e.s.Try(ctx, "p", in)
+		require.NoError(t, err)
+		assert.Empty(t, got.Issues, in.Mode)
+		assert.Len(t, got.Accounts, 1, in.Mode)
+	}
+}
+
+// 接口在、只是写得不对时，自动模式也要指出是哪里，不能说没有这个接口。
+func TestAutoNamesWrongShape(t *testing.T) {
+	e, r := newEnv(t), newRelay(t)
+	e.models("providers:\n  p: {baseUrl: " + r.URL + "}\n")
+	r.say("/v1/quotas", `{"name":"a@example.com","quota":42}`)
+	got, err := e.s.Try(context.Background(), "p", apigen.RelayQuotaTry{Mode: apigen.RelayQuotaAuto})
+	require.NoError(t, err)
+	assert.Nil(t, got.Error)
+	assert.Equal(t, apigen.RelayQuotaNone, got.Source)
+	assert.Equal(t, []apigen.RelayQuotaIssue{{Code: apigen.RelayIssueMissing, Path: "windows"}}, got.Issues)
+}
+
+// 连不上的几种原因要分得开：没传完、证书不受信任、端口不是 https。
+func TestTellsConnectionFailuresApart(t *testing.T) {
+	e := newEnv(t)
+	e.models("providers:\n  p: {baseUrl: http://127.0.0.1:1}\n")
+	short := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Length", "500")
+		_, _ = w.Write([]byte(oneAccount))
+	}))
+	defer short.Close()
+	self := httptest.NewUnstartedServer(http.NotFoundHandler())
+	self.Config.ErrorLog = log.New(io.Discard, "", 0)
+	self.StartTLS()
+	defer self.Close()
+	for raw, want := range map[string]apigen.RelayQuotaErrorCode{
+		short.URL:                 apigen.RelayErrIncomplete,
+		self.URL:                  apigen.RelayErrTLS,
+		"https" + short.URL[4:]:   apigen.RelayErrTLS,
+		"https://no-such.invalid": apigen.RelayErrUnknownHost,
+		"http://127.0.0.1:1":      apigen.RelayErrUnreachable,
+	} {
+		got, err := e.s.Try(context.Background(), "p", apigen.RelayQuotaTry{Mode: apigen.RelayQuotaURL, URL: &raw})
+		require.NoError(t, err, raw)
+		require.NotNil(t, got.Error, raw)
+		assert.Equal(t, want, got.Error.Code, raw)
+	}
 }
