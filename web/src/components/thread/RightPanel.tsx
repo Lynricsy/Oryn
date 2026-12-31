@@ -821,15 +821,16 @@ export const RightPanel = memo(function RightPanel({
 				) : (
 					// 按需加载的标签各自一层错误边界：分块加载失败（旧分块已随升级删除、网络瞬断）只落在面板里，
 					// 转录、输入区与标签条照常可用；按线程与标签作 key，换标签 / 换线程即复位
-					<PanelBoundary key={`${threadId}:${shown}`}>
-						<Suspense
-							fallback={
-								<div className="p-3">
-									<Skeleton variant="rows" count={5} />
-								</div>
-							}
-						>
-							<div className={pageClass}>
+					// 淡入放在最外面：要现下载时占位先淡入，不等内容到了才算换页
+					<div key={`${threadId}:${shown}`} className={pageClass}>
+						<PanelBoundary>
+							<Suspense
+								fallback={
+									<div className="p-3">
+										<Skeleton variant="rows" count={5} />
+									</div>
+								}
+							>
 								{shown === "check" && <ReviewPanel threadId={threadId} />}
 								{shown === "changes" &&
 									(runReview ? (
@@ -882,9 +883,9 @@ export const RightPanel = memo(function RightPanel({
 										}
 									/>
 								)}
-							</div>
-						</Suspense>
-					</PanelBoundary>
+							</Suspense>
+						</PanelBoundary>
+					</div>
 				)}
 			</div>
 		</aside>
