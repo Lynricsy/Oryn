@@ -362,7 +362,8 @@ const staysFolded = async (page: Page) => {
 		expect(await folded(page), "又弹回来了").toBe(true);
 	}
 };
-const unfolded = (page: Page) => expect.poll(() => folded(page)).toBe(false);
+const unfolded = (page: Page, timeout = 10_000) =>
+	expect.poll(() => folded(page), { timeout }).toBe(false);
 
 test("只拨一格就停手，图片这时才撑高：卡片收起后不弹回来", async ({
 	page,
@@ -652,6 +653,7 @@ test("手指甩一下，松手后靠惯性走：卡片收起", async ({ page, is
 for (const how of ["点「回到底部」", "发新消息"] as const)
 	test(`收起后${how}：到最底下，卡片回来`, async ({ page, isMobile }) => {
 		test.skip(isMobile, "滚轮只在电脑上");
+		test.setTimeout(120_000);
 		await open(page, SPACE, true);
 		await page.mouse.wheel(0, -160);
 		await staysFolded(page);
@@ -659,9 +661,94 @@ for (const how of ["点「回到底部」", "发新消息"] as const)
 			await page.getByRole("textbox", { name: "消息" }).fill("接着做");
 			await page.keyboard.press("Enter");
 		} else await page.getByRole("button", { name: "回到底部" }).click();
-		await expect.poll(() => fromEnd(page)).toBeLessThan(48);
-		await unfolded(page);
+		// 压得很慢时浏览器几秒才画一帧，10 秒里只追得了一两步
+		await expect
+			.poll(() => fromEnd(page), { timeout: 40_000 })
+			.toBeLessThan(48);
+		// 离底不到 48 时往往还在路上，后面的帧一样慢
+		await unfolded(page, 40_000);
 	});
+
+/**
+ * 收起后回到最底下，途中内容一直在长，到底后多出来的又收走（「正在输入」那一行）。机器卡时每次滚动事件送到，
+ * 内容都已经又长了一截，没有一次是「往下滚到底」。在产品收到滚动事件之前改高度，每次都走到这一步。
+ */
+for (const [how, over, motion] of [
+	["位置被往回收", 7, "no-preference"],
+	["位置被往回收", 7, "reduce"],
+	["位置正好不动", 0, "no-preference"],
+] as const)
+	test(`回到最底下的路上内容长了又缩，${how}（动效 ${motion}）：卡片照样回来`, async ({
+		page,
+		isMobile,
+	}) => {
+		test.skip(isMobile, "滚轮只在电脑上");
+		await page.emulateMedia({ reducedMotion: motion });
+		await open(page, SPACE, true);
+		await page.mouse.wheel(0, -160);
+		await staysFolded(page);
+		await page.mouse.wheel(0, -23);
+		await page.waitForTimeout(300);
+		await scroller(page).evaluate((el, over) => {
+			const more = document.createElement("div");
+			el.append(more);
+			const end = el.scrollHeight - el.clientHeight;
+			const size = (px: number) => {
+				more.style.height = `${px}px`;
+			};
+			let last = 0;
+			let done = false;
+			// 捕获阶段：赶在产品之前
+			addEventListener(
+				"scroll",
+				() => {
+					if (done) return;
+					if (over > 0 && last > end + 60) {
+						// 比产品上一次看到的位置还靠上：浏览器把位置往回收
+						done = true;
+						size(last - end - over);
+						return;
+					}
+					last = el.scrollTop;
+					size(last - end + 200);
+				},
+				true,
+			);
+			// 产品刚看过「离底还远」，随即缩到正好是眼下的位置：不会再有滚动事件
+			if (over === 0)
+				el.addEventListener("scroll", () => {
+					if (done || last <= end + 60) return;
+					done = true;
+					size(el.scrollTop - end);
+				});
+		}, over);
+		await page.getByRole("button", { name: "回到底部" }).click();
+		await unfolded(page);
+		expect(await fromEnd(page)).toBeLessThanOrEqual(1);
+		// 往上翻的距离从头算：轻轻拨一点不再收起
+		const box = await tray(page).boundingBox();
+		if (!box) throw new Error("没有输入坞");
+		await page.mouse.move(box.x + 40, box.y - 14);
+		await page.mouse.wheel(0, -2);
+		await expect.poll(() => fromEnd(page)).toBeGreaterThan(1);
+		await page.waitForTimeout(400);
+		expect(await folded(page), "旧的距离还记着").toBe(false);
+	});
+
+test("往上翻着时窗口变高、画面被收到最底下：接着跟随，卡片也回来", async ({
+	page,
+	isMobile,
+}) => {
+	test.skip(isMobile, "滚轮只在电脑上");
+	await open(page, SPACE, true);
+	await page.mouse.wheel(0, -100);
+	await staysFolded(page);
+	const size = page.viewportSize();
+	if (!size) throw new Error("没有窗口");
+	await page.setViewportSize({ ...size, height: size.height + 300 });
+	await expect.poll(() => fromEnd(page)).toBeLessThanOrEqual(1);
+	await unfolded(page);
+});
 
 test("往上翻的操作没让对话动：过后不等新内容也回到底", async ({
 	page,

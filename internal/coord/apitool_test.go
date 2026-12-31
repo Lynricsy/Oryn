@@ -170,6 +170,22 @@ func TestOrynGuardsAndDenials(t *testing.T) {
 	require.True(t, res.IsError)
 	assert.True(t, strings.HasPrefix(res.Text, CodeUnknownOp+":"), res.Text)
 
+	// 从 GitHub 上删、重建分支只能由主人在清理分支页里看过名单、确认后做：助手和 Bot 都走不到
+	_, bot := e.botConv("清理")
+	for _, c := range []apigen.Thread{conv, bot} {
+		for _, args := range []string{
+			orynArgs("startProjectRepoCleanup", map[string]any{"id": "prj_1", "body": map[string]any{"branches": []any{}}}),
+			orynArgs("restoreProjectRepoBranch", map[string]any{"id": "prj_1", "itemId": 1}),
+		} {
+			res = e.call(c, ToolOryn, args, true)
+			require.True(t, res.IsError)
+			assert.True(t, strings.HasPrefix(res.Text, CodeNotAvailable+":"), res.Text)
+		}
+	}
+	// Space 协调者连 oryn 工具都没有
+	res = e.call(e.spaceChat(e.space("清理", "")), ToolOryn, orynArgs("startProjectRepoCleanup", map[string]any{"id": "prj_1", "body": map[string]any{"branches": []any{}}}), true)
+	require.True(t, res.IsError)
+
 	// 把密钥按原文公开只能由主人在分享对话框里看过清单后选
 	res = e.call(conv, ToolOryn, orynArgs("revealShare", map[string]any{"id": "shr_1", "body": map[string]any{}}), true)
 	require.True(t, res.IsError)

@@ -5579,6 +5579,78 @@ func (e ProjectRepoChecksState) Valid() bool {
 	}
 }
 
+// Defines values for ProjectRepoCleanupItemOutcome.
+const (
+	RepoCleanupDenied      ProjectRepoCleanupItemOutcome = "denied"
+	RepoCleanupDone        ProjectRepoCleanupItemOutcome = "done"
+	RepoCleanupGone        ProjectRepoCleanupItemOutcome = "gone"
+	RepoCleanupInterrupted ProjectRepoCleanupItemOutcome = "interrupted"
+	RepoCleanupKept        ProjectRepoCleanupItemOutcome = "kept"
+	RepoCleanupLimited     ProjectRepoCleanupItemOutcome = "limited"
+	RepoCleanupMoved       ProjectRepoCleanupItemOutcome = "moved"
+	RepoCleanupOffline     ProjectRepoCleanupItemOutcome = "offline"
+	RepoCleanupRuled       ProjectRepoCleanupItemOutcome = "ruled"
+)
+
+// Valid indicates whether the value is a known member of the ProjectRepoCleanupItemOutcome enum.
+func (e ProjectRepoCleanupItemOutcome) Valid() bool {
+	switch e {
+	case RepoCleanupDenied:
+		return true
+	case RepoCleanupDone:
+		return true
+	case RepoCleanupGone:
+		return true
+	case RepoCleanupInterrupted:
+		return true
+	case RepoCleanupKept:
+		return true
+	case RepoCleanupLimited:
+		return true
+	case RepoCleanupMoved:
+		return true
+	case RepoCleanupOffline:
+		return true
+	case RepoCleanupRuled:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ProjectRepoCleanupItemRestoreIssue.
+const (
+	RepoRestoreDenied    ProjectRepoCleanupItemRestoreIssue = "denied"
+	RepoRestoreExists    ProjectRepoCleanupItemRestoreIssue = "exists"
+	RepoRestoreLimited   ProjectRepoCleanupItemRestoreIssue = "limited"
+	RepoRestoreMissing   ProjectRepoCleanupItemRestoreIssue = "missing"
+	RepoRestoreOffline   ProjectRepoCleanupItemRestoreIssue = "offline"
+	RepoRestoreOtherRepo ProjectRepoCleanupItemRestoreIssue = "other_repo"
+	RepoRestoreRuled     ProjectRepoCleanupItemRestoreIssue = "ruled"
+)
+
+// Valid indicates whether the value is a known member of the ProjectRepoCleanupItemRestoreIssue enum.
+func (e ProjectRepoCleanupItemRestoreIssue) Valid() bool {
+	switch e {
+	case RepoRestoreDenied:
+		return true
+	case RepoRestoreExists:
+		return true
+	case RepoRestoreLimited:
+		return true
+	case RepoRestoreMissing:
+		return true
+	case RepoRestoreOffline:
+		return true
+	case RepoRestoreOtherRepo:
+		return true
+	case RepoRestoreRuled:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ProjectRepoErrorCode.
 const (
 	RepoErrAuthFailed     ProjectRepoErrorCode = "auth_failed"
@@ -5615,6 +5687,54 @@ func (e ProjectRepoErrorCode) Valid() bool {
 	case RepoErrUnreachable:
 		return true
 	case RepoErrUnsupportedURL:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ProjectRepoKeptBranchesReason.
+const (
+	RepoKeptAhead      ProjectRepoKeptBranchesReason = "ahead"
+	RepoKeptArchived   ProjectRepoKeptBranchesReason = "archived"
+	RepoKeptClosed     ProjectRepoKeptBranchesReason = "closed"
+	RepoKeptElsewhere  ProjectRepoKeptBranchesReason = "elsewhere"
+	RepoKeptIncomplete ProjectRepoKeptBranchesReason = "incomplete"
+	RepoKeptOpen       ProjectRepoKeptBranchesReason = "open"
+	RepoKeptSyncing    ProjectRepoKeptBranchesReason = "syncing"
+	RepoKeptTarget     ProjectRepoKeptBranchesReason = "target"
+	RepoKeptUnmerged   ProjectRepoKeptBranchesReason = "unmerged"
+	RepoKeptUnrelated  ProjectRepoKeptBranchesReason = "unrelated"
+	RepoKeptUnsure     ProjectRepoKeptBranchesReason = "unsure"
+	RepoKeptUsed       ProjectRepoKeptBranchesReason = "used"
+)
+
+// Valid indicates whether the value is a known member of the ProjectRepoKeptBranchesReason enum.
+func (e ProjectRepoKeptBranchesReason) Valid() bool {
+	switch e {
+	case RepoKeptAhead:
+		return true
+	case RepoKeptArchived:
+		return true
+	case RepoKeptClosed:
+		return true
+	case RepoKeptElsewhere:
+		return true
+	case RepoKeptIncomplete:
+		return true
+	case RepoKeptOpen:
+		return true
+	case RepoKeptSyncing:
+		return true
+	case RepoKeptTarget:
+		return true
+	case RepoKeptUnmerged:
+		return true
+	case RepoKeptUnrelated:
+		return true
+	case RepoKeptUnsure:
+		return true
+	case RepoKeptUsed:
 		return true
 	default:
 		return false
@@ -21807,6 +21927,110 @@ type ProjectRepoChecks struct {
 // ProjectRepoChecksState defines model for ProjectRepoChecksState.
 type ProjectRepoChecksState string
 
+// ProjectRepoCleanup defines model for ProjectRepoCleanup.
+type ProjectRepoCleanup struct {
+	// Base 基线分支名
+	Base string `json:"base"`
+
+	// Branches 能清理的，最近合并的在前
+	Branches []ProjectRepoCleanupBranch `json:"branches"`
+
+	// CanDelete 这个账号能删这个仓库的分支
+	CanDelete bool `json:"canDelete"`
+
+	// History 以前清理过，`/repo/cleanup/log` 里有记录
+	History bool `json:"history"`
+
+	// Issue 没问到 GitHub 的原因
+	Issue *ProjectRepoPullsIssue `json:"issue,omitempty"`
+
+	// Kept 留下的分支，按原因分组
+	Kept []ProjectRepoKeptBranches `json:"kept"`
+
+	// Login 用来删分支的 GitHub 账号
+	Login *string `json:"login,omitempty"`
+
+	// NoThread 同样已经合并，但 Oryn 里没有线程记录（不是在这里做的，或线程已经删了），最近提交的在前。默认不勾；删它们要在请求里逐个写明 `noThread`。没查全时不列在这里，归 `kept` 的 `unsure`
+	NoThread []ProjectRepoCleanupBranch `json:"noThread"`
+
+	// Running 正在清理
+	Running bool `json:"running"`
+
+	// Supported 仓库在 GitHub 上；为 false 时没有清理分支
+	Supported bool `json:"supported"`
+
+	// Truncated 分支超过 500 个，只看了最近的
+	Truncated bool `json:"truncated"`
+}
+
+// ProjectRepoCleanupBranch defines model for ProjectRepoCleanupBranch.
+type ProjectRepoCleanupBranch struct {
+	Branch ProjectRepoBranch `json:"branch"`
+
+	// MergedAt UTC 毫秒时间戳
+	MergedAt *TimestampMs `json:"mergedAt,omitempty"`
+
+	// Restored 主人清理过又恢复的，默认不勾
+	Restored bool `json:"restored"`
+}
+
+// ProjectRepoCleanupInput 新开一次清理给 `branches`；接着做上次没删成的给 `retry`
+type ProjectRepoCleanupInput struct {
+	Branches []struct {
+		Name string `json:"name"`
+
+		// NoThread 主人单独勾了它，没有线程记录也删。只放开这一条；不带时这样的分支记成 `kept`（`no_thread`）
+		NoThread *bool `json:"noThread,omitempty"`
+
+		// Sha 主人看到名单时的头提交
+		Sha string `json:"sha"`
+	} `json:"branches,omitempty"`
+
+	// Retry 那次清理的 `run`：把其中没问到 GitHub、被中断的再删一遍
+	Retry *string `json:"retry,omitempty"`
+}
+
+// ProjectRepoCleanupItem defines model for ProjectRepoCleanupItem.
+type ProjectRepoCleanupItem struct {
+	// At UTC 毫秒时间戳
+	At TimestampMs `json:"at"`
+
+	// Branch 清理时的样子；`commit.sha` 是它最后的提交，恢复也用它
+	Branch ProjectRepoBranch `json:"branch"`
+
+	// Detail GitHub 拒绝时的原话
+	Detail *string `json:"detail,omitempty"`
+	ID     int64   `json:"id"`
+
+	// KeptReason 同 `ProjectRepoKeptBranches.reason`；受保护的是 `protected`；没有线程记录、请求里又没写明的是 `no_thread`
+	KeptReason *string `json:"keptReason,omitempty"`
+
+	// Outcome 还没轮到时省略。`done` = 删掉了；`moved` = 刚有了新提交；`gone` = 已经被别人删了；`kept` = 不再符合清理的条件，`keptReason` 写哪一条；`ruled` = GitHub 的规则不让删；`denied` = 账号没有权限；`offline` = GitHub 没有回应；`limited` = 被 GitHub 限流；`interrupted` = Oryn 中途重启
+	Outcome       *ProjectRepoCleanupItemOutcome `json:"outcome,omitempty"`
+	RestoreDetail *string                        `json:"restoreDetail,omitempty"`
+
+	// RestoreIssue 上次没恢复成的原因：`exists` = 已经有同名的分支（下次取名单时同名的没了就去掉）；`missing` = GitHub 上找不到这个提交了；`other_repo` = 项目现在是另一个仓库；其余同 `outcome`
+	RestoreIssue *ProjectRepoCleanupItemRestoreIssue `json:"restoreIssue,omitempty"`
+
+	// Restored 已经恢复
+	Restored *bool `json:"restored,omitempty"`
+
+	// Run 同一次清理的相同
+	Run string `json:"run"`
+}
+
+// ProjectRepoCleanupItemOutcome 还没轮到时省略。`done` = 删掉了；`moved` = 刚有了新提交；`gone` = 已经被别人删了；`kept` = 不再符合清理的条件，`keptReason` 写哪一条；`ruled` = GitHub 的规则不让删；`denied` = 账号没有权限；`offline` = GitHub 没有回应；`limited` = 被 GitHub 限流；`interrupted` = Oryn 中途重启
+type ProjectRepoCleanupItemOutcome string
+
+// ProjectRepoCleanupItemRestoreIssue 上次没恢复成的原因：`exists` = 已经有同名的分支（下次取名单时同名的没了就去掉）；`missing` = GitHub 上找不到这个提交了；`other_repo` = 项目现在是另一个仓库；其余同 `outcome`
+type ProjectRepoCleanupItemRestoreIssue string
+
+// ProjectRepoCleanupLog defines model for ProjectRepoCleanupLog.
+type ProjectRepoCleanupLog struct {
+	Items   []ProjectRepoCleanupItem `json:"items"`
+	Running bool                     `json:"running"`
+}
+
 // ProjectRepoCommit 提交摘要、父提交、关联线程与 role
 type ProjectRepoCommit struct {
 	AuthorEmail string `json:"authorEmail"`
@@ -22024,6 +22248,25 @@ type ProjectRepoError struct {
 
 // ProjectRepoErrorCode defines model for ProjectRepoError.Code.
 type ProjectRepoErrorCode string
+
+// ProjectRepoKeptBranch defines model for ProjectRepoKeptBranch.
+type ProjectRepoKeptBranch struct {
+	Name string `json:"name"`
+
+	// Thread 在用它的线程；只有 `used` 与 `archived` 带
+	Thread *ProjectRepoThreadRef `json:"thread,omitempty"`
+}
+
+// ProjectRepoKeptBranches defines model for ProjectRepoKeptBranches.
+type ProjectRepoKeptBranches struct {
+	Branches []ProjectRepoKeptBranch `json:"branches"`
+
+	// Reason `used` = 有线程在用；`unsure` = 没查出来有没有线程在用，可以重新查；`archived` = 做它的线程归档了，不知道还有没有没推送的；`incomplete` = 升级前的线程记录没记全，对不上是不是没有线程；`open` = 开着 PR；`target` = 别的 PR 要合进它；`ahead` = 合并后又有新提交；`elsewhere` = 合进了别的分支；`closed` = PR 关了没合并；`unmerged` = 没合并；`unrelated` = 和基线没有共同历史；`syncing` = 刚有变动，Oryn 还没同步下来
+	Reason ProjectRepoKeptBranchesReason `json:"reason"`
+}
+
+// ProjectRepoKeptBranchesReason `used` = 有线程在用；`unsure` = 没查出来有没有线程在用，可以重新查；`archived` = 做它的线程归档了，不知道还有没有没推送的；`incomplete` = 升级前的线程记录没记全，对不上是不是没有线程；`open` = 开着 PR；`target` = 别的 PR 要合进它；`ahead` = 合并后又有新提交；`elsewhere` = 合进了别的分支；`closed` = PR 关了没合并；`unmerged` = 没合并；`unrelated` = 和基线没有共同历史；`syncing` = 刚有变动，Oryn 还没同步下来
+type ProjectRepoKeptBranchesReason string
 
 // ProjectRepoLfs 文件是 Git LFS 指针（M24）；此时条目的 size 是对象的真实大小，oid 仍是指针 blob 的 sha
 type ProjectRepoLfs struct {
@@ -22253,6 +22496,15 @@ type ProjectRepoThreadLink struct {
 
 // ProjectRepoThreadLinkSource `push` = 由该线程经出站代理推送；`sampled` = 线程里采样到过该提交；`pull` = 经 GitHub PR 合并
 type ProjectRepoThreadLinkSource string
+
+// ProjectRepoThreadRef defines model for ProjectRepoThreadRef.
+type ProjectRepoThreadRef struct {
+	// ID `T-<uuidv7>`
+	//
+	// Example: T-01932f6e-8d1a-7c3b-9f2e-0123456789ab
+	ID    ThreadID `json:"id"`
+	Title string   `json:"title"`
+}
 
 // ProjectRepoTree defines model for ProjectRepoTree.
 type ProjectRepoTree struct {
@@ -30899,6 +31151,9 @@ type CreateGitHubTriggerJSONRequestBody = GitHubTriggerInput
 // PutProjectLinkJSONRequestBody defines body for PutProjectLink for application/json ContentType.
 type PutProjectLinkJSONRequestBody = PutProjectLinkRequest
 
+// StartProjectRepoCleanupJSONRequestBody defines body for StartProjectRepoCleanup for application/json ContentType.
+type StartProjectRepoCleanupJSONRequestBody = ProjectRepoCleanupInput
+
 // PutProjectSecretJSONRequestBody defines body for PutProjectSecret for application/json ContentType.
 type PutProjectSecretJSONRequestBody = ProjectSecretPut
 
@@ -35980,6 +36235,18 @@ type ServerInterface interface {
 	// ListProjectRepoBranches 项目仓库的分支与各自的状态（头提交、领先落后、最近的 PR 与检查）
 	// (GET /api/v1/projects/{id}/repo/branches)
 	ListProjectRepoBranches(w http.ResponseWriter, r *http.Request, id ProjectIDPath, params ListProjectRepoBranchesParams)
+	// GetProjectRepoCleanup 能清理的分支：已经合并、没有线程在用、也没有开着的 PR
+	// (GET /api/v1/projects/{id}/repo/cleanup)
+	GetProjectRepoCleanup(w http.ResponseWriter, r *http.Request, id ProjectIDPath)
+	// StartProjectRepoCleanup 从 GitHub 上删掉这些分支（后台逐个进行）
+	// (POST /api/v1/projects/{id}/repo/cleanup)
+	StartProjectRepoCleanup(w http.ResponseWriter, r *http.Request, id ProjectIDPath)
+	// GetProjectRepoCleanupLog 清理过的分支：进行中的进度，与删掉的分支最后的提交号
+	// (GET /api/v1/projects/{id}/repo/cleanup/log)
+	GetProjectRepoCleanupLog(w http.ResponseWriter, r *http.Request, id ProjectIDPath)
+	// RestoreProjectRepoBranch 用原来的提交号在 GitHub 上重建一个删掉的分支
+	// (POST /api/v1/projects/{id}/repo/cleanup/log/{itemId}/restore)
+	RestoreProjectRepoBranch(w http.ResponseWriter, r *http.Request, id ProjectIDPath, itemID int64)
 	// ListProjectRepoCommits 项目仓库镜像的提交（M24；新到旧，可按路径、人与关键字过滤）
 	// (GET /api/v1/projects/{id}/repo/commits)
 	ListProjectRepoCommits(w http.ResponseWriter, r *http.Request, id ProjectIDPath, params ListProjectRepoCommitsParams)
@@ -39436,6 +39703,30 @@ func (_ Unimplemented) GetProjectRepoBlob(w http.ResponseWriter, r *http.Request
 // ListProjectRepoBranches 项目仓库的分支与各自的状态（头提交、领先落后、最近的 PR 与检查）
 // (GET /api/v1/projects/{id}/repo/branches)
 func (_ Unimplemented) ListProjectRepoBranches(w http.ResponseWriter, r *http.Request, id ProjectIDPath, params ListProjectRepoBranchesParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetProjectRepoCleanup 能清理的分支：已经合并、没有线程在用、也没有开着的 PR
+// (GET /api/v1/projects/{id}/repo/cleanup)
+func (_ Unimplemented) GetProjectRepoCleanup(w http.ResponseWriter, r *http.Request, id ProjectIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// StartProjectRepoCleanup 从 GitHub 上删掉这些分支（后台逐个进行）
+// (POST /api/v1/projects/{id}/repo/cleanup)
+func (_ Unimplemented) StartProjectRepoCleanup(w http.ResponseWriter, r *http.Request, id ProjectIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetProjectRepoCleanupLog 清理过的分支：进行中的进度，与删掉的分支最后的提交号
+// (GET /api/v1/projects/{id}/repo/cleanup/log)
+func (_ Unimplemented) GetProjectRepoCleanupLog(w http.ResponseWriter, r *http.Request, id ProjectIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// RestoreProjectRepoBranch 用原来的提交号在 GitHub 上重建一个删掉的分支
+// (POST /api/v1/projects/{id}/repo/cleanup/log/{itemId}/restore)
+func (_ Unimplemented) RestoreProjectRepoBranch(w http.ResponseWriter, r *http.Request, id ProjectIDPath, itemID int64) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -54269,6 +54560,119 @@ func (siw *ServerInterfaceWrapper) ListProjectRepoBranches(w http.ResponseWriter
 	handler.ServeHTTP(w, r)
 }
 
+// GetProjectRepoCleanup operation middleware
+func (siw *ServerInterfaceWrapper) GetProjectRepoCleanup(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ProjectIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetProjectRepoCleanup(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// StartProjectRepoCleanup operation middleware
+func (siw *ServerInterfaceWrapper) StartProjectRepoCleanup(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ProjectIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.StartProjectRepoCleanup(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetProjectRepoCleanupLog operation middleware
+func (siw *ServerInterfaceWrapper) GetProjectRepoCleanupLog(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ProjectIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetProjectRepoCleanupLog(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RestoreProjectRepoBranch operation middleware
+func (siw *ServerInterfaceWrapper) RestoreProjectRepoBranch(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ProjectIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "itemId" -------------
+	var itemID int64
+
+	err = runtime.BindStyledParameterWithOptions("simple", "itemId", chi.URLParam(r, "itemId"), &itemID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "itemId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RestoreProjectRepoBranch(w, r, id, itemID)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListProjectRepoCommits operation middleware
 func (siw *ServerInterfaceWrapper) ListProjectRepoCommits(w http.ResponseWriter, r *http.Request) {
 
@@ -63227,6 +63631,18 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/projects/{id}/repo/branches", wrapper.ListProjectRepoBranches)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/projects/{id}/repo/cleanup", wrapper.GetProjectRepoCleanup)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/projects/{id}/repo/cleanup", wrapper.StartProjectRepoCleanup)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/projects/{id}/repo/cleanup/log", wrapper.GetProjectRepoCleanupLog)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/projects/{id}/repo/cleanup/log/{itemId}/restore", wrapper.RestoreProjectRepoBranch)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/projects/{id}/repo/tags", wrapper.ListProjectRepoTags)

@@ -490,6 +490,23 @@ type BoxSecret struct {
 	UpdatedAt int64  `json:"updatedAt"`
 }
 
+type BranchCleanup struct {
+	ID            int64   `json:"id"`
+	ProjectID     string  `json:"projectId"`
+	RepoID        string  `json:"repoId"`
+	Run           string  `json:"run"`
+	Name          string  `json:"name"`
+	Sha           string  `json:"sha"`
+	Branch        string  `json:"branch"`
+	NoThread      bool    `json:"noThread"`
+	Outcome       *string `json:"outcome"`
+	Detail        *string `json:"detail"`
+	Restored      *string `json:"restored"`
+	RestoreDetail *string `json:"restoreDetail"`
+	CreatedAt     int64   `json:"createdAt"`
+	DoneAt        *int64  `json:"doneAt"`
+}
+
 type BrowserProfile struct {
 	ID              string  `json:"id"`
 	Name            string  `json:"name"`
@@ -2711,6 +2728,7 @@ type ThreadWorkState struct {
 	State                string  `json:"state"`
 	Unpushed             *int64  `json:"unpushed"`
 	CheckedAt            *int64  `json:"checkedAt"`
+	Branch               *string `json:"branch"`
 }
 
 type ToolCall struct {

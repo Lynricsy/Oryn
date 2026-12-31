@@ -32,6 +32,7 @@ const checkTimeout = 60 * time.Second
 // Sample 是一次 orb 上的采样。
 type Sample struct {
 	Head                 string   // 空 = HEAD 未出生
+	Branch               string   // 空 = HEAD 不在分支上
 	Uncommitted          int      // 相对 HEAD 有改动的文件数（含未跟踪）
 	UncommittedTruncated bool     // 文件列表达到 orbd 上限
 	Boundary             string   // 基线 merge-base；空 = 没有基线或只是近似
@@ -124,7 +125,7 @@ func (s *Service) Record(ctx context.Context, threadID, projectID string, smp Sa
 		return err
 	}
 	if err := s.st.Q.UpsertThreadWorkSample(ctx, db.UpsertThreadWorkSampleParams{
-		ThreadID: threadID, ProjectID: projectID, Head: optional(smp.Head), Uncommitted: int64(smp.Uncommitted),
+		ThreadID: threadID, ProjectID: projectID, Head: optional(smp.Head), Branch: optional(smp.Branch), Uncommitted: int64(smp.Uncommitted),
 		UncommittedTruncated: boolInt(smp.UncommittedTruncated), Boundary: optional(smp.Boundary),
 		Commits: string(commits), CommitsTruncated: boolInt(smp.CommitsTruncated), SampledAt: smp.SampledAt,
 	}); err != nil {

@@ -1127,6 +1127,77 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{id}/repo/cleanup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 能清理的分支：已经合并、没有线程在用、也没有开着的 PR
+         * @description 每次都现查 GitHub。只列 PR 已经合进基线分支、分支仍指着合并时那个提交的；拿不准的不列，确实没有线程记录的单独在 `noThread`。默认分支与受保护的
+         *     分支两边都不出现。没问到 GitHub 时 `issue` 写原因，`branches` 与 `kept` 为空。
+         */
+        get: operations["getProjectRepoCleanup"];
+        put?: never;
+        /**
+         * 从 GitHub 上删掉这些分支（后台逐个进行）
+         * @description 删之前重新算一遍名单：不再符合的、提交号和传来的不一样的跳过，并写明原因。每个分支都只在它还指着传来的提交时
+         *     才删。没问到 GitHub 时不开始，回 502 `github_unavailable`；账号没有写权限回 403 `github_no_push`；这个项目正在
+         *     清理回 409 `cleanup_running`；重试时项目已经换了仓库回 409 `repo_changed`。仓库不在 GitHub 回 409 `repo_not_github`。
+         */
+        post: operations["startProjectRepoCleanup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/repo/cleanup/log": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectIdPath"];
+            };
+            cookie?: never;
+        };
+        /** 清理过的分支：进行中的进度，与删掉的分支最后的提交号 */
+        get: operations["getProjectRepoCleanupLog"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/repo/cleanup/log/{itemId}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectIdPath"];
+                itemId: number;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 用原来的提交号在 GitHub 上重建一个删掉的分支
+         * @description 已经有同名分支时不覆盖。没恢复成时仍回 200，`restoreIssue` 写原因；没有这条记录、或它没有被删掉，回 404 `not_found`。
+         */
+        post: operations["restoreProjectRepoBranch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{id}/repo/tags": {
         parameters: {
             query?: never;
@@ -13455,6 +13526,95 @@ export interface components {
             /** @description 比基线分支少几个提交；没有共同历史、或历史太长没算时省略 */
             behind?: number;
             pull?: components["schemas"]["ProjectRepoPull"];
+        };
+        ProjectRepoCleanup: {
+            /** @description 仓库在 GitHub 上；为 false 时没有清理分支 */
+            supported: boolean;
+            /** @description 基线分支名 */
+            base: string;
+            /** @description 没问到 GitHub 的原因 */
+            issue?: components["schemas"]["ProjectRepoPullsIssue"];
+            /** @description 用来删分支的 GitHub 账号 */
+            login?: string;
+            /** @description 这个账号能删这个仓库的分支 */
+            canDelete: boolean;
+            /** @description 能清理的，最近合并的在前 */
+            branches: components["schemas"]["ProjectRepoCleanupBranch"][];
+            /** @description 同样已经合并，但 Oryn 里没有线程记录（不是在这里做的，或线程已经删了），最近提交的在前。默认不勾；删它们要在请求里逐个写明 `noThread`。没查全时不列在这里，归 `kept` 的 `unsure` */
+            noThread: components["schemas"]["ProjectRepoCleanupBranch"][];
+            /** @description 留下的分支，按原因分组 */
+            kept: components["schemas"]["ProjectRepoKeptBranches"][];
+            /** @description 分支超过 500 个，只看了最近的 */
+            truncated: boolean;
+            /** @description 正在清理 */
+            running: boolean;
+            /** @description 以前清理过，`/repo/cleanup/log` 里有记录 */
+            history: boolean;
+        };
+        ProjectRepoCleanupBranch: {
+            branch: components["schemas"]["ProjectRepoBranch"];
+            mergedAt?: components["schemas"]["TimestampMs"];
+            /** @description 主人清理过又恢复的，默认不勾 */
+            restored: boolean;
+        };
+        ProjectRepoKeptBranches: {
+            /**
+             * @description `used` = 有线程在用；`unsure` = 没查出来有没有线程在用，可以重新查；`archived` = 做它的线程归档了，不知道还有没有没推送的；`incomplete` = 升级前的线程记录没记全，对不上是不是没有线程；`open` = 开着 PR；`target` = 别的 PR 要合进它；`ahead` = 合并后又有新提交；`elsewhere` = 合进了别的分支；`closed` = PR 关了没合并；`unmerged` = 没合并；`unrelated` = 和基线没有共同历史；`syncing` = 刚有变动，Oryn 还没同步下来
+             * @enum {string}
+             */
+            reason: "used" | "unsure" | "archived" | "incomplete" | "open" | "target" | "ahead" | "elsewhere" | "closed" | "unmerged" | "unrelated" | "syncing";
+            branches: components["schemas"]["ProjectRepoKeptBranch"][];
+        };
+        ProjectRepoKeptBranch: {
+            name: string;
+            /** @description 在用它的线程；只有 `used` 与 `archived` 带 */
+            thread?: components["schemas"]["ProjectRepoThreadRef"];
+        };
+        ProjectRepoThreadRef: {
+            id: components["schemas"]["ThreadId"];
+            title: string;
+        };
+        /** @description 新开一次清理给 `branches`；接着做上次没删成的给 `retry` */
+        ProjectRepoCleanupInput: {
+            branches?: {
+                name: string;
+                /** @description 主人看到名单时的头提交 */
+                sha: string;
+                /** @description 主人单独勾了它，没有线程记录也删。只放开这一条；不带时这样的分支记成 `kept`（`no_thread`） */
+                noThread?: boolean;
+            }[];
+            /** @description 那次清理的 `run`：把其中没问到 GitHub、被中断的再删一遍 */
+            retry?: string;
+        };
+        ProjectRepoCleanupLog: {
+            running: boolean;
+            items: components["schemas"]["ProjectRepoCleanupItem"][];
+        };
+        ProjectRepoCleanupItem: {
+            /** Format: int64 */
+            id: number;
+            /** @description 同一次清理的相同 */
+            run: string;
+            /** @description 清理时的样子；`commit.sha` 是它最后的提交，恢复也用它 */
+            branch: components["schemas"]["ProjectRepoBranch"];
+            at: components["schemas"]["TimestampMs"];
+            /**
+             * @description 还没轮到时省略。`done` = 删掉了；`moved` = 刚有了新提交；`gone` = 已经被别人删了；`kept` = 不再符合清理的条件，`keptReason` 写哪一条；`ruled` = GitHub 的规则不让删；`denied` = 账号没有权限；`offline` = GitHub 没有回应；`limited` = 被 GitHub 限流；`interrupted` = Oryn 中途重启
+             * @enum {string}
+             */
+            outcome?: "done" | "moved" | "gone" | "kept" | "ruled" | "denied" | "offline" | "limited" | "interrupted";
+            /** @description 同 `ProjectRepoKeptBranches.reason`；受保护的是 `protected`；没有线程记录、请求里又没写明的是 `no_thread` */
+            keptReason?: string;
+            /** @description GitHub 拒绝时的原话 */
+            detail?: string;
+            /** @description 已经恢复 */
+            restored?: boolean;
+            /**
+             * @description 上次没恢复成的原因：`exists` = 已经有同名的分支（下次取名单时同名的没了就去掉）；`missing` = GitHub 上找不到这个提交了；`other_repo` = 项目现在是另一个仓库；其余同 `outcome`
+             * @enum {string}
+             */
+            restoreIssue?: "exists" | "missing" | "ruled" | "denied" | "offline" | "limited" | "other_repo";
+            restoreDetail?: string;
         };
         /** @description 从这个分支开出的最近一个 PR */
         ProjectRepoPull: {
@@ -27970,6 +28130,103 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProjectRepoBranchList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getProjectRepoCleanup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 名单 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectRepoCleanup"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    startProjectRepoCleanup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectRepoCleanupInput"];
+            };
+        };
+        responses: {
+            /** @description 已经开始；进度在 `/repo/cleanup/log` */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectRepoCleanupLog"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getProjectRepoCleanupLog: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 至多最近 500 个，先清理的在前 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectRepoCleanupLog"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    restoreProjectRepoBranch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectIdPath"];
+                itemId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 恢复后的记录 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectRepoCleanupItem"];
                 };
             };
             default: components["responses"]["Error"];

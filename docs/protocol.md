@@ -3832,6 +3832,10 @@ orynd 在 `<data_dir>/repos/<projectId>.git` 为每个有 `https://` 仓库地�
 |`GET /api/v1/projects/{id}/repo/commits`|`listProjectRepoCommits`|`ref?`、`path?`、`cursor?`、`limit?`（1–100，缺省 30）、`firstParent?`、`merge?`、`q?`、`who?`、`stats?`|`ProjectRepoCommitList{ref, commit, commits, nextCursor?, total?}`|
 |`GET /api/v1/projects/{id}/repo/activity`|`getProjectRepoActivity`|`tz`（必填）、`ref?`、`who?`|`ProjectRepoActivity{ref, commit, days, people, statsPending}`|
 |`GET /api/v1/projects/{id}/repo/branches`|`listProjectRepoBranches`|`retry?`|`ProjectRepoBranchList{base, baseCommit, pulls, pullsIssue?, branches, truncated}`|
+|`GET /api/v1/projects/{id}/repo/cleanup`|`getProjectRepoCleanup`|—|`ProjectRepoCleanup{supported, base, login?, canDelete, issue?, branches, noThread, kept, truncated, running, history}`|
+|`POST /api/v1/projects/{id}/repo/cleanup`|`startProjectRepoCleanup`|`{branches:[{name, sha, noThread?}]}` 或 `{retry: <run>}`|202 `ProjectRepoCleanupLog{running, items}`|
+|`GET /api/v1/projects/{id}/repo/cleanup/log`|`getProjectRepoCleanupLog`|—|`ProjectRepoCleanupLog{running, items}`（最近 500 个）|
+|`POST /api/v1/projects/{id}/repo/cleanup/log/{itemId}/restore`|`restoreProjectRepoBranch`|—|`ProjectRepoCleanupItem{id, run, branch, at, outcome?, keptReason?, detail?, restored?, restoreIssue?, restoreDetail?}`|
 |`GET /api/v1/projects/{id}/repo/tags`|`listProjectRepoTags`|—|`ProjectRepoTagList{base, baseCommit, latest?, unreleased?, tags, truncated}`|
 |`GET /api/v1/projects/{id}/repo/compare`|`compareProjectRepo`|`from?`、`to?`|`ProjectRepoComparison{from?, to, total, mainline, commits, files, additions, deletions, areas, statsPending, truncated}`|
 |`GET /api/v1/projects/{id}/repo/release-notes`|`getProjectRepoReleaseNotes`|`tag`（必填）、`retry?`|`ProjectRepoReleaseNotes{body?, url?, issue?}`|
@@ -3860,6 +3864,18 @@ orynd 在 `<data_dir>/repos/<projectId>.git` 为每个有 `https://` 仓库地�
 - **commit / diff**：提交不存在回 404 `commit_not_found`。`files` 是相对第一个父提交（根提交相对空树 `4b825dc6…`）的 `--name-status -M` 与 `--numstat`，按路径排序、至多 2000 个（超出 `truncated`），`staged` 恒为 `none`；`additions` / `deletions` 只计非二进制文件；`body` 去掉 subject 行、≤ 64 KiB。diff 为 `-U3`、≤ 1 MiB（按行截断），二进制文件 `kind = binary`，规则同 orbd 的 `/git/diff`。
 - **tree**：路径不存在回 404 `path_not_found`。目录时 `entries` 为直接子项（目录在前、按名不分大小写排序，至多 5000 个，超出 `truncated`）；`lastCommits` 时给每个子项找最后一次改动它的提交：先按时间走一遍历史（至多 200000 个提交或 3 秒），没找到的再逐个查（合计至多 3 秒），仍没有的省略 `lastCommit` 并置 `lastCommitsComplete = false`。`self` 是文件时带 `mime` 与 `text`（前 8 KiB 无 NUL 且是合法 UTF-8）。`mode` 为 Unix 权限位（`100644→420`、`100755→493`、`040000→493`、`120000→511`、`160000→0`）；符号链接带 `target`。
 - **blob**：目录回 409 `not_a_file`；超过 64 MiB 回 413 `too_large`。`ETag: "<blob oid>"`，`If-None-Match` 相同回 304；`ref` 是完整提交 sha 时 `Cache-Control: private, max-age=31536000, immutable`，否则 `private, no-cache`。`Content-Type` 按扩展名、退回内容嗅探，`text/html` 一律改为 `text/plain; charset=utf-8`；安全的栅格图片 `Content-Disposition: inline`，其余（以及 `download=1`）一律 `attachment`；带 `X-Content-Type-Options: nosniff` 与 `Content-Security-Policy: sandbox`。普通 blob 忽略 `Range`。
+
+### 清理分支
+
+从 GitHub 上删掉已经合并的分支。两个写接口要 Cookie + CSRF 或设备令牌，助手不能调用（`apipolicy` 为 deny）。每次都用我的 GitHub 账号现查，不用缓存。
+
+- **能清理**：有一个从它开出的 PR 合进了基线分支，分支现在仍指着那个 PR 合并时的头提交（squash 合并在提交图上看不出来；合并后又推过的不算），没有开着的 PR 用它（含开给上游仓库的）或要合进它，也没有线程在用。默认分支、基线分支与受保护的分支（分支保护或规则集）两边都不出现，其余的在 `kept` 里按原因分组。
+- **线程在用**：按 PR 关联（含这个分支更早的 PR）、推送记录、采样到的提交、线程停在的分支与头提交、runner 的 worktree 找出和分支有关的线程。没归档的一律算在用；归档的只在分支上还有没推送的提交或没提交的改动时算。同一个 GitHub 仓库挂在别的项目里时，那边的线程也算；还没绑上仓库 id 的项目按地址（含改名前的）认。归档的线程没有可靠的采样、不知道推没推完时是 `archived`（带上那条线程），不列；重新查也不会变。同时又没查全的归 `unsure`。迁移 0206 之前的采样没有分支名，提交列表又被截断时，一条记录也对不上的分支是 `incomplete`：不列，也不带线程（说不出是哪条）。线程停在哪个分支记在 `thread_work_states.branch`（采样时写，迁移 0206；旧行到线程下一次采样时补上，在那之前从采样到的提交认）。
+- **没有线程记录**：其余条件都符合、上面这些记录都查过且一条也没有的（不是在 Oryn 里做的，或线程已经删了）单独列在 `noThread`，页面上默认不勾。请求里那一项要带 `noThread: true` 才删，否则记成 `kept`（`no_thread`）；带了也只放开这一条，其他原因照样拦。这个标记存进 `branch_cleanups.no_thread`，轮到它和重试时用。查询出错、或项目还没绑上 GitHub 仓库 id（查不了 PR 与线程的关联）时不算没有记录，归 `unsure`。
+- **删**：开始前重新算一遍名单，不再符合的（`kept`）、提交号变了的（`moved`）、已经没了的（`gone`）当场记下、不去删；其余先逐行写进 `branch_cleanups` 再在后台逐个删。轮到每一个时单独再查一次它的提交号、开着的 PR 与在用的线程，再用 GraphQL `updateRefs` 带上旧提交号，GitHub 上的分支指着别的提交时不会被删。没有权限或被限流后不再试剩下的，连着两个没有回应也停。没读到完整回答的另用 10 秒看一眼分支还在不在，已经没了就算删掉了；还是说不准的记成 `offline`，可以重试。同一项目同时只能有一次（409 `cleanup_running`）；orynd 中途退出时没轮到的在下次启动时记成 `interrupted`。
+- **重试**：`retry` 只重排 `offline`、`limited`、`interrupted` 的那些，同样先核对。分支太多、名单里没查到的只看它还在不在：已经没了就算删掉了，还在的记成 `kept`（`unsure`），不删。
+- **恢复**：用记下的提交号重建分支，只在没有同名分支时建；有同名的记 `exists`，之后取名单时它已经没了就去掉这个原因。合并过的 PR 的提交 GitHub 一直留着（`refs/pull/<n>/head`），所以一般能恢复。
+- **`branch_cleanups`**（迁移 0206）：一行一个分支，带当时的样子与最后的提交号；`repo_id` 是 GitHub 仓库的不可变 id，删、重试与恢复都用它：仓库改名后照常能用；同一地址换成了别的仓库时，重试回 409 `repo_changed`，恢复写 `other_repo`；`run` 相同的是同一次；随项目删除。
 
 ### Git LFS 指针（读接口）
 

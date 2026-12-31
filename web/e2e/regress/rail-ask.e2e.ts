@@ -7,7 +7,9 @@ const SPACE = "/space/spc_01JD0000000000000000SPC001";
 test("Space 侧栏：窗口很矮时提问卡的「提交」滚得到、点得了", async ({
 	page,
 	isMobile,
+	browserName,
 }) => {
+	test.skip(isMobile && browserName === "webkit", "手机 WebKit 不支持模拟滚轮");
 	await page.setViewportSize(
 		isMobile ? { width: 390, height: 520 } : { width: 1280, height: 430 },
 	);

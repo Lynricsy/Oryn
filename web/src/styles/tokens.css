@@ -49,6 +49,9 @@
 	--persist-2: oklch(0.66 0.13 215);
 	--ring: color-mix(in oklab, var(--brand) 80%, transparent);
 	--glass: color-mix(in oklab, var(--panel) 58%, transparent);
+	/* 文字提示的底与边：总是实色；深色比卡片、输入框都亮一档，压在上面也分得开 */
+	--tip: oklch(0.992 0.003 var(--tint-h));
+	--tip-line: color-mix(in oklab, var(--text) 16%, transparent);
 	--glass-line: color-mix(in oklab, var(--text) 10%, transparent);
 	--glass-hi: oklch(1 0 0 / 0.5);
 	--scrim: oklch(0.2 0.02 var(--tint-h) / 0.35);
@@ -164,6 +167,8 @@ body:has(> .theme-dark) > #window-controls,
 	--persist: oklch(0.76 0.15 295);
 	--persist-2: oklch(0.82 0.11 210);
 	--glass: color-mix(in oklab, var(--raised) 58%, transparent);
+	--tip: oklch(0.31 0.014 var(--tint-h));
+	--tip-line: oklch(1 0 0 / 0.16);
 	--glass-line: oklch(1 0 0 / 0.09);
 	--glass-hi: oklch(1 0 0 / 0.06);
 	--scrim: oklch(0.05 0.01 var(--tint-h) / 0.6);
