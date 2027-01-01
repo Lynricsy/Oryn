@@ -277,7 +277,8 @@ export const PhoneSidebar = memo(function PhoneSidebar({
 							className="ps-ib"
 							data-sidebar-toggle=""
 							aria-label={t("sidebar.collapse")}
-							onClick={close}
+							// 横屏这一列停靠着时归 sidebarCollapsed 管，不是抽屉
+							onClick={() => uiStore.getState().toggleSidebar()}
 						>
 							<Icon name="sidebar" size={20} aria-hidden />
 						</button>
