@@ -66,6 +66,20 @@ export function waitingHref(
 		: path;
 }
 
+/**
+ * 这一件是不是（或可能是）等在桌面上的。电脑停着时屏上没有控制状态，同一件事改按对话里的请求列出；
+ * 控制面刚重启时拿不到请求原文，说不准的也算，免得说成已经结束。
+ */
+export function mayBeDesktopAsk(w: AttentionWaiting): boolean {
+	if (isDesktopAsk(w)) return true;
+	if (w.kind !== "ask") return false;
+	const req = requestOf(w);
+	if (!req) return true;
+	return (
+		req.method === "select" && parseDesktopAsk(req.title, req.options) !== null
+	);
+}
+
 /** 请求地址收在详情里，两张卡只差它时看着一样。 */
 const visibleCard = (card: ConfirmCard | null) =>
 	card && {

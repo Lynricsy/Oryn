@@ -135,8 +135,8 @@
 		height: auto;
 		padding-inline: 8px;
 	}
-	/* 要做的排在最后，比旁边的宽 */
-	.ask-acts > :last-child:not(:only-child) {
+	/* 要做的比旁边的宽。按标记选，不按位置：点两次的按钮后面还跟着一句给读屏的话 */
+	.ask-acts > :is(button, a):is([data-ask-main], [data-approval="approve"]) {
 		flex-grow: 1.6;
 	}
 	.ask-more {

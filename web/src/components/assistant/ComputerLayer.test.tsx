@@ -25,10 +25,11 @@ import {
 } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Orb } from "../../api/client";
-import { M44_IDS } from "../../mock/fixtures";
+import { M9_IDS, M44_IDS } from "../../mock/fixtures";
 import { MockServer } from "../../mock/server";
 import { AssistantComputerPage } from "../../pages/AssistantComputerPage";
 import { acceptOrbPush, indexStore } from "../../state/stores";
+import { toastsStore } from "../../state/toasts";
 import { answerConfirm } from "../../test/confirm";
 import ComputerLayer from "./ComputerLayer";
 import { useComputerView } from "./computer-view";
@@ -512,5 +513,108 @@ describe("共享电脑的屏幕（M45）", () => {
 		mount(`/assistant/b/${bot}/computer`);
 		await waitFor(() => expect(dialed.at(-1)).toBe("main"));
 		expect(screen.queryByTestId("screen-switcher")).toBeNull();
+	});
+});
+
+describe("从「等你的」进来", () => {
+	const ended = () =>
+		toastsStore.getState().toasts.some((x) => x.text === "这个请求已经结束");
+	/** 进来以后清单读过几次 */
+	const reads = () =>
+		requests.filter((r) => r.url.pathname.endsWith("/assistant/attention"))
+			.length;
+	const computer = () =>
+		[...server.orbs.values()].find((o) => o.computer) as Orb;
+	const push = () =>
+		act(() =>
+			acceptOrbPush({ ...computer(), stateChangedAt: Date.now() + 1000 }),
+		);
+	const enter = () => mount("/assistant/b/bot_primary?computer=1&ask=1");
+	const settle = () =>
+		act(async () => {
+			await new Promise((r) => setTimeout(r, 50));
+		});
+	/** 这件事答掉了 */
+	const finish = async () => {
+		server.attention.deskAsks.length = 0;
+		await act(() => client.invalidateQueries());
+	};
+
+	beforeEach(() => toastsStore.setState({ toasts: [] }));
+
+	it("电脑停着、请求还在：留在桌面页给「唤醒」，不说已经结束", async () => {
+		await prepare("wake");
+		await prepare("pause");
+		// 停着时屏上没有控制状态，服务端改按对话里的请求列出
+		server.attention.deskAsks.splice(0, 1, {
+			kind: "ask",
+			botId: M44_IDS.primary,
+			threadId: M9_IDS.main,
+			requestId: "ui-login",
+			title: "需要你操作桌面（登录）：登录 GitHub",
+			summary: "",
+			createdAt: Date.now(),
+			request: {
+				type: "extension_ui_request",
+				id: "ui-login",
+				method: "select",
+				title: "需要你操作桌面（登录）：登录 GitHub",
+				options: ["完成", "跳过"],
+			},
+		});
+		enter();
+		await waitFor(() => expect(stateText()).toHaveTextContent("已冻结"));
+		await waitFor(() => expect(reads()).toBeGreaterThan(0));
+		await settle();
+		expect(ended()).toBe(false);
+		expect(screen.getByRole("tab", { name: "桌面" })).toHaveAttribute(
+			"aria-selected",
+			"true",
+		);
+		const cover = await screen.findByTestId("desktop-asleep");
+		expect(
+			within(cover).getByRole("button", { name: "唤醒" }),
+		).toBeInTheDocument();
+		// 这之后才答掉：说一声
+		await finish();
+		await waitFor(() => expect(ended()).toBe(true));
+	});
+
+	it("屏上的状态晚到：先不说已经结束，到了就露出登录卡", async () => {
+		await prepare("wake");
+		enter();
+		await waitFor(() => expect(stateText()).toHaveTextContent("就绪"));
+		await waitFor(() => expect(reads()).toBeGreaterThan(0));
+		await settle();
+		expect(ended()).toBe(false);
+		server.desktop.setAsk(computer().id, {
+			threadId: M9_IDS.main,
+			requestId: "ui-login",
+			kind: "sign_in",
+			reason: "登录 GitHub",
+		});
+		push();
+		expect(
+			await screen.findByRole("button", { name: "我来登录" }),
+		).toBeInTheDocument();
+		await waitFor(() =>
+			expect(screen.getByTestId("search").textContent).toBe("?computer=1"),
+		);
+		expect(ended()).toBe(false);
+	});
+
+	it("清单没读到：不下结论；请求不在清单里：说已经结束", async () => {
+		await prepare("wake");
+		server.attention.deskAsks.length = 0;
+		failing = "/assistant/attention?botId=bot_primary";
+		enter();
+		await waitFor(() => expect(stateText()).toHaveTextContent("就绪"));
+		await settle();
+		expect(ended()).toBe(false);
+		cleanup();
+		failing = null;
+		enter();
+		await waitFor(() => expect(ended()).toBe(true));
+		expect(screen.getByTestId("search").textContent).toBe("?computer=1");
 	});
 });

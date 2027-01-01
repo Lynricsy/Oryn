@@ -2,7 +2,7 @@
  * 「等你的」里点「去桌面上操作」一步到桌面：收件箱、手机首页、快速作答，和 Bot 电脑屏上的请求；
  * 返回先到对话、再到来处；请求已经结束、机器没了、线程没了都落到说得清的地方。卡片底部按钮在窄屏上不折行。
  */
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 
 const THREAD = "T-0193a1b2-0000-7000-8000-00000000a001";
 const MAIN = "T-0193a1b2-0000-7000-8000-00000000b011";
@@ -228,10 +228,41 @@ test("请求已经结束、机器已经删了、线程没了：都落到说得�
 	await page.goto(at("/t/T-0193a1b2-0000-7000-8000-00000000dead"));
 	await expect(page.getByRole("button", { name: "回首页" })).toBeVisible();
 
-	await page.goto("/assistant/b/bot_primary?computer=1&ask=1");
+	// 卡还列着，别处刚答掉
+	await page.goto("/inbox");
+	const act = page
+		.locator("[data-ask-main]")
+		.filter({ hasText: "去电脑上操作" });
+	await act.waitFor();
+	await page.evaluate(async () => {
+		const { mockServer } = await import("/src/mock/index.ts" as string);
+		mockServer.attention.deskAsks.length = 0;
+	});
+	await act.click();
 	await expect(page.getByText("这个请求已经结束")).toBeVisible();
 	await expect(page.getByTestId("computer-empty")).toBeVisible();
 });
+
+/** 一排按钮里每个的位置、行数，和字有没有顶到边上（可点范围本来就比看着大，不能比 scrollWidth）。 */
+const measure = (row: Locator) =>
+	row.evaluate((el) =>
+		[...el.querySelectorAll(":scope > :is(button, a)")].map((b) => {
+			const range = document.createRange();
+			range.selectNodeContents(
+				b.querySelector(".grid > [aria-hidden=false]") ?? b,
+			);
+			const r = b.getBoundingClientRect();
+			return {
+				x: r.x,
+				w: r.width,
+				h: r.height,
+				inside: range.getBoundingClientRect().width <= r.width - 16,
+				lines: new Set(
+					[...range.getClientRects()].map((x) => Math.round(x.top)),
+				).size,
+			};
+		}),
+	);
 
 test("卡片底部的按钮在 320 宽也不折行，要做的比旁边的宽", async ({
 	page,
@@ -239,40 +270,49 @@ test("卡片底部的按钮在 320 宽也不折行，要做的比旁边的宽", 
 }) => {
 	test.skip(!isMobile, "只有手机上两个撑满一行");
 	await page.setViewportSize({ width: 320, height: 700 });
-	await page.goto("/");
-	await page.locator("[data-ask-card]").first().waitFor();
-	await waitForLogin(page);
-	await mainButton(page).waitFor();
 	for (const lng of ["zh-CN", "en"]) {
-		await page.evaluate(async (l) => {
-			const m = await import("/src/i18n/index.ts" as string);
-			await m.default.changeLanguage(l);
-		}, lng);
-		const box = await page
-			.locator(".ask-acts:has(a[data-ask-main])")
-			.first()
-			.evaluate((row) =>
-				[...row.children].map((el) => {
-					const range = document.createRange();
-					range.selectNodeContents(el);
-					const r = el.getBoundingClientRect();
-					return {
-						w: r.width,
-						h: r.height,
-						// 字没有顶到边上（按钮为了好点，可点范围本来就比看着大，不能比 scrollWidth）
-						inside: range.getBoundingClientRect().width <= r.width - 16,
-						lines: new Set(
-							[...range.getClientRects()].map((x) => Math.round(x.top)),
-						).size,
-					};
-				}),
-			);
-		const [no, yes] = box;
-		expect(yes?.w, lng).toBeGreaterThan(no?.w ?? 0);
-		for (const b of box) {
-			expect(b.h, lng).toBe(40);
-			expect(b.lines, lng).toBe(1);
-			expect(b.inside, lng).toBe(true);
-		}
+		await page.goto("/");
+		await page.locator("[data-ask-card]").first().waitFor();
+		await waitForLogin(page);
+		await mainButton(page).waitFor();
+		const speak = () =>
+			page.evaluate(async (l) => {
+				const m = await import("/src/i18n/index.ts" as string);
+				await m.default.changeLanguage(l);
+			}, lng);
+		const check = (box: Awaited<ReturnType<typeof measure>>) => {
+			const [no, yes] = box;
+			expect(box, lng).toHaveLength(2);
+			expect(yes?.w, lng).toBeGreaterThan((no?.w ?? 0) + 20);
+			for (const b of box) {
+				expect(b.h, lng).toBe(40);
+				expect(b.lines, lng).toBe(1);
+				expect(b.inside, lng).toBe(true);
+			}
+		};
+		await speak();
+		check(
+			await measure(page.locator(".ask-acts:has(a[data-ask-main])").first()),
+		);
+
+		// 要点两次的：点第一下前后都比旁边的宽，位置不变
+		await page.goto("/inbox");
+		await page.locator(".ask-acts [data-twice]").first().waitFor();
+		await speak();
+		const row = page.locator(".ask-acts:has([data-twice])").first();
+		await row.scrollIntoViewIfNeeded();
+		await page.waitForTimeout(600);
+		const before = await measure(row);
+		check(before);
+		await row.locator("[data-twice]").click();
+		await expect(row.getByRole("status")).not.toBeEmpty();
+		// 按下去会缩到 98% 再弹回
+		await page.waitForTimeout(300);
+		const after = await measure(row);
+		check(after);
+		expect(
+			after.map(({ x, w }) => [x, w]),
+			lng,
+		).toEqual(before.map(({ x, w }) => [x, w]));
 	}
 });

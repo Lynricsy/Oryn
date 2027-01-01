@@ -19,6 +19,7 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate } from "react-router";
+import { useAttention } from "../../api/attention-queries";
 import {
 	bindingChoice,
 	useBotComputer,
@@ -26,6 +27,7 @@ import {
 } from "../../api/bot-queries";
 import type { Orb, OrbState } from "../../api/client";
 import { useLiveOrbs, useOrbs } from "../../api/queries";
+import { mayBeDesktopAsk } from "../../lib/attention";
 import { botSettingsPath, PRIMARY_BOT_ID } from "../../lib/bots";
 import { copyToClipboard } from "../../lib/clipboard";
 import { confirmAction } from "../../lib/confirm";
@@ -157,21 +159,37 @@ export default function ComputerLayer({
 		view.screen && screens?.some((s) => s.id === view.screen)
 			? view.screen
 			: ownScreen;
-	// 从「等你的」进来：停在桌面；那件事已经结束就说一声，免得对着一块没有请求的桌面
+	// 从「等你的」进来：停在桌面；那件事已经结束就说一声，免得对着一块没有请求的桌面。
+	// 结没结束只看「等你的」清单：电脑停着、屏上的状态晚到时，请求都还在。清单进来时重新读一次，没读到不下结论
 	const ended = useAskEndedToast();
-	const known = computer !== undefined && (!orbId || orb !== undefined);
+	const attention = useAttention(botId, view.ask === true);
+	const [listed, setListed] = useState(false);
+	const still = attention.data?.waiting.some(mayBeDesktopAsk);
 	const asking =
 		orb?.state === "ready" &&
 		deriveDesktopControl(screenDesktop(orb, ownScreen)?.control).ask !==
 			undefined;
-	// biome-ignore lint/correctness/useExhaustiveDependencies: 只在进来和数据到齐时判一次
+	const { refetch } = attention;
 	useLayoutEffect(() => {
 		if (!view.ask) return;
 		setTab("desktop");
-		if (!known) return;
+		setListed(false);
+		let live = true;
+		void refetch().then((r) => {
+			if (live && r.isSuccess) setListed(true);
+		});
+		return () => {
+			live = false;
+		};
+	}, [view.ask, refetch]);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 提示与换页的写法每次渲染都是新的，只看数据
+	useLayoutEffect(() => {
+		if (!view.ask) return;
+		const over = listed && still === false;
+		if (!asking && !over) return;
 		if (!asking) ended();
 		onView({ ...view, ask: false });
-	}, [view.ask, known]);
+	}, [view.ask, asking, listed, still]);
 	const refocus = useRef(false);
 	const selectScreen = (id: string) =>
 		onView({ ...view, screen: id === ownScreen ? null : id });
