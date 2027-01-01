@@ -50,9 +50,15 @@ export interface AskDraft {
 	/** 分步提问：从汇总页点进来修改 */
 	editing: boolean;
 	/**
-	 * 最近一次提交的幂等键。`edited`：之后又改过内容；`received`：那次提交已收下，留着草稿是因为改过的部分没有交上去。
+	 * 最近一次提交的幂等键。`edited`：之后又改过内容；`received`：那次提交已收下，留着草稿是因为改过的部分没有交上去；
+	 * `stored`：服务端已存下、等着送（`held-answers.ts`），关掉页面也不会丢。
 	 */
-	sent?: { key: string; edited?: boolean; received?: boolean };
+	sent?: {
+		key: string;
+		edited?: boolean;
+		received?: boolean;
+		stored?: boolean;
+	};
 	/** 刷新后只剩那次提交的键，写的内容没有了 */
 	restored?: boolean;
 }
@@ -132,7 +138,9 @@ const isWritten = (a: AskDraftAnswer) =>
 // 刷新或关掉页面就没了：由浏览器先问一句（换页不丢，不问）
 store.subscribe((drafts) => {
 	const held = Object.values(drafts).some((list) =>
-		list.some((d) => d.answers.some(isWritten)),
+		list.some(
+			(d) => d.answers.some(isWritten) && !(d.sent?.stored && !d.sent.edited),
+		),
 	);
 	if (held) window.addEventListener("beforeunload", onBeforeUnload);
 	else window.removeEventListener("beforeunload", onBeforeUnload);

@@ -88,6 +88,7 @@ import { realtime } from "../../realtime/socket";
 import { prepareDestination } from "../../routes/intent-data";
 import { onSignedInElsewhere } from "../../state/ask-session";
 import { useRealtimeComposerDraftSync } from "../../state/composer-sync";
+import { useRealtimeHeldAnswersSync } from "../../state/held-answers";
 import {
 	notificationsStore,
 	setNotificationNavigator,
@@ -445,6 +446,8 @@ function Shell(): ReactNode {
 	useRealtimeProjectTodosSync();
 	// Space 协调者的提问卡同理
 	useRealtimeOwnerQuestionsSync();
+	// 答完还没送出的、没送成的
+	useRealtimeHeldAnswersSync();
 	// agent 换 orb 配置的申请：连上与重连后补一次
 	useRealtimeOrbResizeSync();
 	// 项目关联（M53）同理
