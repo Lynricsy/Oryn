@@ -413,7 +413,7 @@ for (const [room, [width, height, scale = 1, kb = 0]] of Object.entries(ROOMS))
 	});
 
 for (const [room, [width, height, scale = 1, kb = 0]] of Object.entries(ROOMS))
-	test(`图片晚到把内容撑高（${room}）：提交不被顶出去，每一项仍够得着`, async ({
+	test(`图片晚到，内容不变高（${room}）：提交不被顶出去，每一项仍够得着`, async ({
 		page,
 		isMobile,
 	}) => {
@@ -472,7 +472,8 @@ for (const [room, [width, height, scale = 1, kb = 0]] of Object.entries(ROOMS))
 					),
 			)
 			.toEqual([640, 640, 640]);
-		expect(await tall()).toBeGreaterThan(before);
+		// 载入前留好了位置：选项不挪，手指下面不会换成别的
+		expect(await tall()).toBe(before);
 		expect(await reachable(submit, !flat)).toBe("");
 		const box = await scroll.boundingBox();
 		if (!box) throw new Error("没有卡片");

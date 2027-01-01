@@ -24,7 +24,12 @@ import {
 	richNodesToPlainText,
 	sanitizeSvgMarkup,
 } from "../../lib/ask-form";
-import { type AskToken, askTokens, soleRef } from "../../lib/ask-refs";
+import {
+	type AskToken,
+	askTokens,
+	type OptionMediaToken,
+	soleRef,
+} from "../../lib/ask-refs";
 import { FILE_ID_RE } from "../../lib/attachments";
 import { classifyTarget, mediaOf } from "../../lib/embed-target";
 import { type FileSource, orbFileSource } from "../../lib/file-source";
@@ -38,12 +43,19 @@ import { isRecord } from "../../tool-render/util";
 import { useMarkdownEmbeds } from "../embeds";
 import { Markdown, type MarkdownEmbeds } from "../markdown/Markdown";
 import { parseLocation } from "../markdown/refs";
-import { ImageViewer } from "../ui/ImageViewer";
 import { Icon } from "../ui/icons";
+import {
+	AskPicture,
+	PictureScopeContext,
+	PictureSizeContext,
+} from "./AskPicture";
 
 interface AskRefs {
 	threadId: string;
+	/** 题干与说明用：图片能点开 */
 	embeds: MarkdownEmbeds;
+	/** 选项与表单的图用：由 `AskImage` 自己接点开 */
+	plain: MarkdownEmbeds;
 	/** 答完后的记录：图片取提问当时的存档，不去读 orb 上现在的文件 */
 	record: boolean;
 	/** 文件只认文件库（协调对话的提问）：本地图片也不去 orb 取 */
@@ -126,26 +138,69 @@ export function AskScope({
 		openArtifact,
 	});
 	const record = toolCallId !== undefined;
-	const refs = useMemo<AskRefs>(
-		() => ({
+	const refs = useMemo<AskRefs>(() => {
+		const plain: MarkdownEmbeds = libraryOnly
+			? {
+					...base,
+					image: (p) =>
+						classifyTarget(p.target).kind === "http" ? (
+							<WebLink href={p.target}>{p.alt || p.target}</WebLink>
+						) : (
+							base.image(p)
+						),
+				}
+			: base;
+		return {
 			threadId,
 			record,
 			libraryOnly,
-			embeds: libraryOnly
-				? {
-						...base,
-						image: (p) =>
-							classifyTarget(p.target).kind === "http" ? (
-								<WebLink href={p.target}>{p.alt || p.target}</WebLink>
-							) : (
-								base.image(p)
-							),
-					}
-				: base,
-		}),
-		[threadId, record, base, libraryOnly],
+			plain,
+			embeds: {
+				...plain,
+				image: (p) => {
+					if (p.live || !isPicture(p.target, libraryOnly))
+						return plain.image(p);
+					// 写在一句话里的也另起一行放大：压成一行字那么高就看不清了
+					const shown = plain.image({ ...p, solo: true });
+					return (
+						<AskPicture source={p.target} name={p.alt}>
+							{shown ?? (
+								<img
+									src={p.target}
+									alt={p.alt}
+									title={p.title}
+									loading="lazy"
+									referrerPolicy="no-referrer"
+									className="ask-pic-img"
+								/>
+							)}
+						</AskPicture>
+					);
+				},
+				atom: (p) =>
+					p.solo && !p.live && p.name.startsWith("IMG") ? (
+						<AskPicture source={p.name} name="">
+							{plain.atom(p)}
+						</AskPicture>
+					) : (
+						plain.atom(p)
+					),
+			},
+		};
+	}, [threadId, record, base, libraryOnly]);
+	return (
+		<AskRefsContext value={refs}>
+			<PictureScopeContext value={threadId}>{children}</PictureScopeContext>
+		</AskRefsContext>
 	);
-	return <AskRefsContext value={refs}>{children}</AskRefsContext>;
+}
+
+/** 会画成图片的地址：工作区或文件库里的图，以及能直接显示的网页图片。 */
+function isPicture(target: string, libraryOnly: boolean): boolean {
+	const t = classifyTarget(target);
+	if (t.kind === "http")
+		return !libraryOnly && (t.media?.kind ?? "image") === "image";
+	return t.kind === "local" && t.media?.kind === "image";
 }
 
 /** 等着作答的卡片打开 artifact：就在这条对话的页面上时开右面板，别处（首页、收件箱）开整页。 */
@@ -301,29 +356,48 @@ export function RichContent({
 	));
 }
 
-/** 选项文字下面的图片。放在 `<label>` 外面：点图是放大，点文字才是选。 */
+/** 选项文字下面的图片。放在 `<label>` 与作答按钮外面：点图是放大，点文字才是选。 */
 export function OptionMedia({
 	media,
 	className = "",
 }: {
-	media: readonly AskToken[];
+	media: readonly OptionMediaToken[];
 	className?: string;
 }): ReactNode {
+	const plain = useContext(AskRefsContext)?.plain;
 	if (media.length === 0) return null;
 	return (
 		<div
 			data-ask-option-media=""
 			className={`flex flex-wrap items-start gap-2 ${className}`}
 		>
-			{media.map((token, i) =>
-				token.kind === "image" ? (
-					// biome-ignore lint/suspicious/noArrayIndexKey: 图片次序固定
-					<AskImage key={i} src={token.src} alt={token.alt} inOption />
-				) : (
-					// biome-ignore lint/suspicious/noArrayIndexKey: 同上
-					<Token key={i} token={token} solo />
-				),
-			)}
+			{keyed(media, "m").map(({ key, item: token }) => {
+				if (token.kind === "image")
+					return (
+						<AskImage
+							key={key}
+							src={token.src}
+							alt={token.alt}
+							option={
+								media.length > 1 && token.alt && token.alt !== token.option
+									? `${token.option} · ${token.alt}`
+									: token.option
+							}
+						/>
+					);
+				if (plain && token.kind === "atom" && token.name.startsWith("IMG"))
+					return (
+						<AskPicture key={key} source={token.name} name={token.option}>
+							{plain.atom({
+								name: token.name,
+								solo: true,
+								live: false,
+								eager: true,
+							})}
+						</AskPicture>
+					);
+				return <Token key={key} token={token} solo />;
+			})}
 		</div>
 	);
 }
@@ -439,18 +513,32 @@ export function StaticBlock({
 				/>
 			);
 		case "svg":
-			return <AskFormSvg markup={block.markup} alt={block.alt} />;
+			return (
+				<figure className="m-0">
+					<AskPicture source={block.markup} name={block.alt}>
+						<AskFormSvg markup={block.markup} alt={block.alt} />
+					</AskPicture>
+					{block.alt && (
+						<figcaption className="mt-2 text-center text-faint text-xs">
+							{block.alt}
+						</figcaption>
+					)}
+				</figure>
+			);
 	}
 }
 
-/** 表单里的图片、视频与音频。工作区里的栅格图与 SVG 在等着作答时直接读 orb；其余与助手正文同一套。 */
-function AskImage(props: {
+/** 表单与选项里的图片、视频与音频。工作区里的栅格图与 SVG 在等着作答时直接读 orb；其余与助手正文同一套。 */
+function AskImage({
+	option,
+	...props
+}: {
 	src: string;
 	alt: string;
 	width?: string;
 	height?: string;
-	/** 选项里的图片：矮一些，说明已经写在选项文字里 */
-	inOption?: boolean;
+	/** 选项里的图片：放大看时的标题，说明已经写在选项文字里 */
+	option?: string;
 }): ReactNode {
 	const refs = useContext(AskRefsContext);
 	const target = classifyTarget(props.src);
@@ -459,15 +547,33 @@ function AskImage(props: {
 		(target.media === null || target.media.kind === "image");
 	const embedded =
 		refs && !(orbImage && !refs.record && !refs.libraryOnly)
-			? refs.embeds.image({
+			? refs.plain.image({
 					target: props.src,
 					alt: props.alt,
 					solo: true,
 					live: false,
+					// 翻着比要每个选项的图都在，滚到才载入就会缺
+					eager: option !== undefined,
 				})
 			: undefined;
-	if (embedded !== undefined) return embedded;
-	return <OrbImage threadId={refs?.threadId ?? ""} {...props} />;
+	if (refs && embedded !== undefined && !isPicture(props.src, refs.libraryOnly))
+		return embedded;
+	const picture = (
+		<AskPicture source={props.src} name={option ?? props.alt}>
+			{embedded ?? <OrbImage threadId={refs?.threadId ?? ""} {...props} />}
+		</AskPicture>
+	);
+	// 选项里的说明已经写在选项文字里；助手正文那套图也不另写说明
+	if (!props.alt || option !== undefined || embedded !== undefined)
+		return picture;
+	return (
+		<figure className="m-0">
+			{picture}
+			<figcaption className="mt-1.5 text-center text-faint text-xs">
+				{props.alt}
+			</figcaption>
+		</figure>
+	);
 }
 
 /**
@@ -522,11 +628,17 @@ function AskFormSvg({
 	alt: string;
 }): ReactNode {
 	const hostRef = useRef<HTMLDivElement>(null);
+	const report = useContext(PictureSizeContext);
 	useEffect(() => {
-		if (hostRef.current) hostRef.current.innerHTML = markup;
-	}, [markup]);
+		const host = hostRef.current;
+		if (!host) return;
+		host.innerHTML = markup;
+		const { width = 0, height = 0 } =
+			host.querySelector("svg")?.viewBox?.baseVal ?? {};
+		report?.({ width, height });
+	}, [markup, report]);
 	return (
-		<figure
+		<div
 			className="overflow-hidden rounded-lg border border-border/80 bg-inset/65 p-3"
 			style={SVG_THEME_VARS}
 		>
@@ -536,39 +648,36 @@ function AskFormSvg({
 				aria-label={alt || undefined}
 				className="flex max-h-72 items-center justify-center overflow-auto text-fg [&_svg]:block [&_svg]:h-auto [&_svg]:max-h-64 [&_svg]:max-w-full"
 			/>
-			{alt && (
-				<figcaption className="mt-2 text-center text-faint text-xs">
-					{alt}
-				</figcaption>
-			)}
-		</figure>
+		</div>
 	);
 }
 
-/** 渲染表单中的图片：支持外链、安全栅格 data URI、data SVG 与 orb 工作区本地图片；支持灯箱放大。 */
+/** 渲染表单中的图片：支持外链、安全栅格 data URI、data SVG 与 orb 工作区本地图片；放大由外面的 `AskPicture` 接。 */
 function OrbImage({
 	threadId,
 	src,
 	alt,
 	width,
 	height,
-	inOption = false,
 }: {
 	threadId: string;
 	src: string;
 	alt: string;
 	width?: string;
 	height?: string;
-	inOption?: boolean;
 }): ReactNode {
 	const { t } = useTranslation();
+	const report = useContext(PictureSizeContext);
 	const cwd = useThread(threadId, (s) => s.thread?.cwd);
 	const resolved = useMemo(() => resolveFormImageSource(src, cwd), [src, cwd]);
 	const [blobUrl, setBlobUrl] = useState<string | null>(null);
 	const [orbSvg, setOrbSvg] = useState<string | null>(null);
 	const [loading, setLoading] = useState(resolved.kind === "orb");
 	const [failed, setFailed] = useState(resolved.kind === "invalid");
-	const [zoomOpen, setZoomOpen] = useState(false);
+
+	useEffect(() => {
+		if (failed) report?.(null);
+	}, [failed, report]);
 
 	useEffect(() => {
 		if (resolved.kind !== "orb") {
@@ -667,14 +776,13 @@ function OrbImage({
 			? resolved.url
 			: blobUrl;
 
-	if (loading) {
+	if (loading)
 		return (
-			<div className="flex h-28 items-center justify-center rounded-lg border border-border/80 bg-inset/65 text-faint text-xs">
+			<div data-pending="" className="text-faint text-xs">
 				<Icon name="image" size={18} className="mr-2 opacity-60" />
 				{alt || src}
 			</div>
 		);
-	}
 
 	if (failed || !imgUrl) {
 		return (
@@ -691,46 +799,16 @@ function OrbImage({
 	}
 
 	return (
-		<figure className="overflow-hidden rounded-lg border border-border/80 bg-inset/65 p-2">
-			<button
-				type="button"
-				onClick={() => setZoomOpen(true)}
-				title={t("ui.imageZoomHint")}
-				className="group relative mx-auto flex max-w-full cursor-zoom-in items-center justify-center rounded-md focus-visible:outline-2 focus-visible:outline-[var(--ring)] focus-visible:outline-offset-2"
-			>
-				<img
-					src={imgUrl}
-					alt={alt}
-					referrerPolicy={
-						resolved.kind === "external" ? "no-referrer" : undefined
-					}
-					style={{ width, height }}
-					onError={() => setFailed(true)}
-					className={`block ${inOption ? "max-h-40" : "max-h-60"} max-w-full rounded-md object-contain`}
-				/>
-				<span
-					aria-hidden="true"
-					className="pointer-events-none absolute right-1.5 bottom-1.5 inline-flex items-center gap-1 rounded-md bg-panel/90 px-1.5 py-0.5 text-2xs text-muted opacity-0 shadow-xs backdrop-blur-xs transition-opacity duration-150 group-hover:opacity-100"
-				>
-					<Icon name="zoomIn" size={11} />
-				</span>
-			</button>
-			{alt && !inOption && (
-				<figcaption className="mt-1.5 text-center text-faint text-xs">
-					{alt}
-				</figcaption>
-			)}
-			{zoomOpen && (
-				<ImageViewer
-					src={imgUrl}
-					alt={alt || src}
-					caption={alt || undefined}
-					referrerPolicy={
-						resolved.kind === "external" ? "no-referrer" : undefined
-					}
-					onClose={() => setZoomOpen(false)}
-				/>
-			)}
-		</figure>
+		<img
+			src={imgUrl}
+			alt={alt}
+			referrerPolicy={resolved.kind === "external" ? "no-referrer" : undefined}
+			// 表单写了尺寸的照它的
+			style={
+				width || height ? { width, height, aspectRatio: "auto" } : undefined
+			}
+			onError={() => setFailed(true)}
+			className="ask-pic-img"
+		/>
 	);
 }
