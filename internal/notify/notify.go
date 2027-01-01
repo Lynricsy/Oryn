@@ -166,8 +166,8 @@ type Service struct {
 	unsavedMu sync.Mutex
 	unsaved   map[string]Result
 
-	// revokeCh 在 Run 期间把请求解决后的外部撤回（Telegram 按钮 / WebPush withdraw）移出 eventLoop（NT1-03）。
-	revokeCh  chan string
+	// 编辑与撤回同队列，避免先撤完按钮又被较慢的编辑补回。
+	revokeCh  chan notificationEdit
 	runActive atomic.Bool
 
 	// stateMu 串行化渠道 state 的读改写（Telegram offset / 绑定码 / 绑定结果）。
@@ -227,6 +227,7 @@ type eventKind int
 const (
 	evEmit eventKind = iota
 	evResolve
+	evAsk
 	evRead
 	// evQuestionSettled：Space 协调者的一张提问卡结掉了（requestID 是卡片 id）
 	evQuestionSettled
@@ -241,6 +242,7 @@ type event struct {
 	key       timerKey
 	timer     *pendingTimer
 	requestID string
+	frame     json.RawMessage // evAsk
 	reason    apigen.WsServerNotificationsResolvedReason
 	// 房间事件（evRoomPost 用 room.room 与 seq；evRoomEmit 用 room、batch 与 gen）。
 	room  roomKey
@@ -304,7 +306,7 @@ func New(cfg Config, st *store.Store, th Threads, out Broadcaster) (*Service, er
 		roomBatches: map[roomKey]*roomBatch{},
 		wake:        make(chan struct{}, 1),
 		deliverWake: make(chan struct{}, 1),
-		revokeCh:    make(chan string, 256),
+		revokeCh:    make(chan notificationEdit, 256),
 		unsaved:     map[string]Result{},
 		pollers:     map[string]*poller{},
 	}
@@ -376,10 +378,14 @@ func (s *Service) revokeLoop(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
-		case id := <-s.revokeCh:
+		case edit := <-s.revokeCh:
 			rctx, cancel := context.WithTimeout(ctx, httpTimeout)
-			s.revokeButtons(rctx, id)
-			s.withdraw(rctx, id)
+			if edit.deliveryID != "" {
+				s.editAsk(rctx, edit.deliveryID)
+			} else {
+				s.revokeButtons(rctx, edit.id)
+				s.withdraw(rctx, edit.id)
+			}
 			cancel()
 		}
 	}
@@ -488,6 +494,7 @@ func (s *Service) InputRequested(ev threads.InputEvent) {
 	frame := append(json.RawMessage(nil), ev.Frame...)
 	if ev.Ask {
 		frame = uiprompt.MarkAskTool(frame)
+		s.queueAskLocked(ev)
 	}
 	pt := &pendingTimer{frame: frame, plan: ev.Plan, since: now}
 	if old := s.timers[ev.ThreadID][key]; old != nil {
@@ -663,6 +670,8 @@ func (s *Service) processEvents(ctx context.Context) {
 			s.mu.Unlock()
 		case evResolve:
 			s.resolve(ctx, ev.threadID, ev.requestID, ev.reason)
+		case evAsk:
+			s.upgradeAsk(ctx, ev)
 		case evRead:
 			s.markThreadRead(ctx, ev.threadID)
 		case evQuestionSettled:
@@ -1071,7 +1080,7 @@ func (s *Service) resolve(ctx context.Context, threadID, requestID string, reaso
 	if s.runActive.Load() {
 		for _, id := range nids {
 			select {
-			case s.revokeCh <- id:
+			case s.revokeCh <- notificationEdit{id: id}:
 			default:
 				// 队列满时跳过同步阻塞，避免拖慢站内事件循环
 				slog.Warn("notify: 撤回队列已满，跳过异步撤回", "notification", id)

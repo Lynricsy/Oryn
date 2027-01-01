@@ -20,6 +20,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/auth"
 	"github.com/Lynricsy/Oryn/internal/config"
 	"github.com/Lynricsy/Oryn/internal/orbsock"
@@ -219,8 +220,9 @@ func (s *stack) rest(method, path string, body, out any, want int) {
 }
 
 type wsMsg struct {
-	Type     string `json:"type"`
-	ThreadID string `json:"threadId"`
+	Notification apigen.Notification `json:"notification"`
+	Type         string              `json:"type"`
+	ThreadID     string              `json:"threadId"`
 	// ProjectID 是 project_todos.changed 等项目级事件的项目 id。
 	ProjectID string            `json:"projectId"`
 	Frame     json.RawMessage   `json:"frame"`

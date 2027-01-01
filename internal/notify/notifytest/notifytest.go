@@ -1,5 +1,5 @@
 // Package notifytest 提供通知服务的测试替身：一个本机的假 Telegram Bot API（getMe / getUpdates / sendMessage /
-// answerCallbackQuery / editMessageReplyMarkup）。测试往里塞更新、从通道里取发出的调用，不依赖外网、不 sleep。
+// answerCallbackQuery / editMessageReplyMarkup / editMessageText）。测试往里塞更新、从通道里取发出的调用，不依赖外网、不 sleep。
 package notifytest
 
 import (
@@ -182,7 +182,7 @@ func (b *Bot) serve(w http.ResponseWriter, r *http.Request) {
 		b.mu.Unlock()
 		b.Calls <- Call{Method: method, Body: body}
 		writeOK(w, map[string]any{"message_id": id, "chat": map[string]any{"id": body["chat_id"]}, "text": body["text"]})
-	case "answerCallbackQuery", "editMessageReplyMarkup":
+	case "answerCallbackQuery", "editMessageReplyMarkup", "editMessageText":
 		b.Calls <- Call{Method: method, Body: body}
 		writeOK(w, true)
 	default:
