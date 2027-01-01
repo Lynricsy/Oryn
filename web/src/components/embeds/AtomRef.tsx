@@ -7,14 +7,14 @@
  * - ATT / MDL / SEC：药丸。密钥只显示名字（命名密钥的 id）或 `#n`，值从不在转录里。
  * 找不到（更早的消息没加载、编号不对）时原样显示文字令牌，不当公式。
  */
-import { type ReactNode, useState } from "react";
+import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useAssetUrls } from "../../lib/asset-urls";
 import { fileGlyph, GLYPH, modelGlyph } from "../../lib/composer-glyphs";
 import { mediaOf } from "../../lib/embed-target";
 import { imageSrc } from "../../lib/image-src";
 import { modelLabel } from "../../lib/user-tokens";
-import { ImageViewer } from "../ui/ImageViewer";
+import { viewPictures } from "../../state/viewing-pictures";
 import { TokenPill } from "../ui/TokenPill";
 import type { AtomEntry } from "./atoms";
 import { EmbedMedia } from "./EmbedMedia";
@@ -27,12 +27,15 @@ export function AtomRef({
 	name,
 	solo,
 	live,
+	eager = false,
 }: {
 	env: EmbedEnv;
 	/** 令牌名（`IMG1`） */
 	name: string;
 	solo: boolean;
 	live: boolean;
+	/** 图片在屏幕外也马上载入 */
+	eager?: boolean | undefined;
 }): ReactNode {
 	const raw = `$$${name}$$`;
 	const entry = env.atoms.get(name);
@@ -45,7 +48,13 @@ export function AtomRef({
 	switch (entry.kind) {
 		case "IMG":
 			return (
-				<ImageAtom env={env} entry={entry} raw={raw} solo={solo && !live} />
+				<ImageAtom
+					env={env}
+					entry={entry}
+					raw={raw}
+					solo={solo && !live}
+					eager={eager}
+				/>
 			);
 		case "VID": {
 			const media = entry.link ? mediaOf(entry.link) : null;
@@ -138,15 +147,16 @@ function ImageAtom({
 	entry,
 	raw,
 	solo,
+	eager,
 }: {
 	env: EmbedEnv;
 	entry: AtomEntry;
 	raw: string;
 	solo: boolean;
+	eager: boolean;
 }): ReactNode {
 	const { t } = useTranslation();
 	const assets = useAssetUrls();
-	const [open, setOpen] = useState(false);
 	const src = entry.image
 		? imageSrc(entry.image.data, entry.image.mimeType, assets.blob)
 		: null;
@@ -154,7 +164,7 @@ function ImageAtom({
 	if (solo && src)
 		return (
 			<span className="md-embed md-embed-block" data-embed-media="image">
-				<img src={src} alt={alt} loading="lazy" />
+				<img src={src} alt={alt} loading={eager ? "eager" : "lazy"} />
 			</span>
 		);
 	const media = entry.link ? mediaOf(entry.link) : null;
@@ -168,6 +178,7 @@ function ImageAtom({
 				alt={alt}
 				solo
 				live={false}
+				eager={eager}
 			/>
 		);
 	const pill = (
@@ -182,21 +193,23 @@ function ImageAtom({
 	);
 	if (!src) return pill;
 	return (
-		<>
-			<button
-				type="button"
-				className="md-atom-img"
-				aria-label={t("image.open", { n: entry.n })}
-				onClick={() => setOpen(true)}
-			>
-				{pill}
-				<span className="md-atom-thumb" aria-hidden>
-					<img src={src} alt="" loading="lazy" />
-				</span>
-			</button>
-			{open && (
-				<ImageViewer src={src} alt={alt} onClose={() => setOpen(false)} />
-			)}
-		</>
+		<button
+			type="button"
+			className="md-atom-img"
+			aria-label={t("image.open", { n: entry.n })}
+			// 灯箱挂在根上：在提问卡里点开时，Esc 与数字键才不会连卡片一起动
+			onClick={() =>
+				viewPictures({
+					images: [{ src, alt }],
+					index: 0,
+					threadId: env.threadId,
+				})
+			}
+		>
+			{pill}
+			<span className="md-atom-thumb" aria-hidden>
+				<img src={src} alt="" loading="lazy" />
+			</span>
+		</button>
 	);
 }
