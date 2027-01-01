@@ -6297,7 +6297,8 @@
 			"label": "Command view",
 			"pseudo": "Pseudo",
 			"writes": "This line writes files",
-			"raw": "Raw"
+			"raw": "Raw",
+			"deletes": "This line deletes files"
 		},
 		"lens": {
 			"label": "Output view",
@@ -7379,7 +7380,20 @@
 			"steered": "Interjected",
 			"replied": "Reply",
 			"wantsReply": "Wants a reply",
-			"subSecond": "under 1s"
+			"subSecond": "under 1s",
+			"rowsAbove_one": "{{count}} line above",
+			"rowsAbove_other": "{{count}} lines above",
+			"rowsBelow_one": "{{count}} more line",
+			"rowsBelow_other": "{{count}} more lines",
+			"rows_one": "{{count}} line",
+			"rows_other": "{{count}} lines",
+			"stepsAbove_one": "{{count}} step before",
+			"stepsAbove_other": "{{count}} steps before",
+			"stepsBelow_one": "{{count}} step after",
+			"stepsBelow_other": "{{count}} steps after",
+			"stepsFailed_one": "{{count}} failed",
+			"stepsFailed_other": "{{count}} failed",
+			"restRaw": "See the rest in Raw"
 		}
 	},
 	"boxes": {

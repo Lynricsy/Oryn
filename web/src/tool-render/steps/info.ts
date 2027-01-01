@@ -506,6 +506,20 @@ function cellsTime({ result }: ToolRenderProps): number | undefined {
 	return sum > 0 ? sum : undefined;
 }
 
+/** 太长时先露结尾的输出：没成的，和跑命令、脚本打印的。看文件、认出格式的（测试清单、提交记录）从头露。 */
+export function tailsOut(props: ToolRenderProps, failed: boolean): boolean {
+	if (failed) return true;
+	const kind = kindOf(props, false);
+	if (kind === "script") return true;
+	if (kind !== "cmd" && kind !== "test") return false;
+	// JSON 的结尾只有一串括号，开头才看得出是什么
+	if (/^\s*[[{]/.test(resultTextOf(props.result))) return false;
+	return (
+		!looksOnly(props.args) &&
+		(props.name !== "bash" || bashLens(props.args, props.result) === null)
+	);
+}
+
 export const tookOf = (p: StepProps): number | undefined =>
 	wallTime(p.renderProps.result) ?? cellsTime(p.renderProps) ?? p.tookMs;
 
@@ -626,7 +640,9 @@ export function gistOf(line: string): string {
 		/^(?:\s*(?:\w+=(?:\$?'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|[^\s;&"']*)|(?:cd|echo|sleep|mkdir|set|for)\s[^;&\n]*|git\s+(?:status|fetch)\b[^;&\n]*)\s*(?:;|&&|\n)\s*(?:do\s+)?)+/,
 		"",
 	);
-	return rest.trim().replace(/^(?:done|fi)\s*(?:&&|;)\s*/, "") || line;
+	const gist = rest.trim().replace(/^(?:done|fi)\s*(?:&&|;)\s*/, "");
+	// 循环写成好几行时，这一行剥完只剩一个 do
+	return /^(?:do|then)?$/.test(gist) ? line : gist;
 }
 
 const RUNNER =

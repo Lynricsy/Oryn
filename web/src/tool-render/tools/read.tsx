@@ -8,6 +8,7 @@ import { type ReactNode, useContext, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { FileTypeIcon } from "../../components/ui/FileTypeIcon";
 import { formatBytes } from "../../lib/format";
+import { ShowAllLines } from "../all-lines";
 import { hasResultMedia, ResultMedia } from "../media";
 import {
 	CodeLines,
@@ -21,7 +22,6 @@ import {
 	Output,
 	PathText,
 	ResultImages,
-	ShowAllLines,
 	SiteMark,
 } from "../parts";
 import type { ToolRenderer, ToolRenderProps, ToolResultLike } from "../types";

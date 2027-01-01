@@ -17,11 +17,13 @@ import {
 import { useTranslation } from "react-i18next";
 import { CopyButton } from "../components/ui/CopyButton";
 import { useExpand } from "../lib/use-expand";
+import { Clip } from "./Clip";
+import { Output } from "./parts";
 import { baseToolName, isComputerTool, resolveToolRenderer } from "./registry";
 import { type SpotlightSource, useSpotlightMenu } from "./SpotlightMenu";
 import { OnSheet, TightDiff } from "./step-context";
 import { Chev } from "./steps/Chev";
-import { kindOf, opensAlone } from "./steps/info";
+import { kindOf, opensAlone, tailsOut } from "./steps/info";
 import { Step } from "./steps/Step";
 import {
 	mcpOrigin,
@@ -370,7 +372,11 @@ function ToolCardChrome({
 			{body.shown && (
 				<div ref={body.ref} className="tv-body">
 					{renderer.Input && folded === null && (
-						<ToolSection kind="in" label={t("toolRender.input")}>
+						<ToolSection
+							kind="in"
+							label={t("toolRender.input")}
+							clip={!renderer.clipsInput}
+						>
 							<renderer.Input {...renderProps} />
 						</ToolSection>
 					)}
@@ -382,8 +388,17 @@ function ToolCardChrome({
 							host={props.host}
 						/>
 					)}
+					{running && !renderer.livePartial && props.partial && (
+						<ToolSection kind="out" label={t("toolRender.output")} from="tail">
+							<Output text={props.partial} variant="log" />
+						</ToolSection>
+					)}
 					{renderer.Result && (
-						<ToolSection kind="out" label={t("toolRender.output")}>
+						<ToolSection
+							kind="out"
+							label={t("toolRender.output")}
+							from={tailsOut(renderProps, isError) ? "tail" : "head"}
+						>
 							<TightDiff.Provider value={tight}>
 								<renderer.Result {...renderProps} />
 							</TightDiff.Provider>
@@ -418,7 +433,13 @@ function ToolCardChrome({
 									</button>
 								)}
 							</div>
-							{jobOutput && <pre className="tv-jobout">{jobOutput}</pre>}
+							{jobOutput && (
+								<Clip kind="out" from="tail">
+									<pre className="tv-pre tv-scroll-x tv-jobout">
+										{jobOutput}
+									</pre>
+								</Clip>
+							)}
 						</section>
 					)}
 				</div>
@@ -454,45 +475,47 @@ function ToolCommandsSection({
 			className="tv-sec tv-sec--calls"
 			aria-label={t("toolRender.toolCommands.label")}
 		>
-			<div className="tv-sec-body">
-				{help.length > 0 && (
-					<div className="tv-calls-help">
-						<span>{t("toolRender.toolCommands.help")}</span>
-						{help.map((tool) => {
-							const mcp = mcpOrigin(tool, undefined);
-							return (
-								<code key={tool} className="tv-calls-helpname" title={tool}>
-									{mcp ? `${mcp.server} / ${mcp.tool}` : tool}
-								</code>
-							);
-						})}
-					</div>
-				)}
-				{commands.map((c, i) => {
-					if (c.mode !== "execute") return null;
-					const live = running && i === last;
-					const res: ToolResultLike = {
-						content: [],
-						details: c.inner,
-						isError: c.exitCode !== 0,
-					};
-					return (
-						<ToolView
-							key={c.index}
-							name={c.tool}
-							commandIndex={c.index}
-							args={c.args ?? {}}
-							result={live ? undefined : res}
-							running={live}
-							partialResult={
-								live ? { content: [], details: c.inner } : undefined
-							}
-							expandEpoch={expandEpoch}
-							host={host}
-						/>
-					);
-				})}
-			</div>
+			<Clip kind="out">
+				<div className="tv-sec-body">
+					{help.length > 0 && (
+						<div className="tv-calls-help">
+							<span>{t("toolRender.toolCommands.help")}</span>
+							{help.map((tool) => {
+								const mcp = mcpOrigin(tool, undefined);
+								return (
+									<code key={tool} className="tv-calls-helpname" title={tool}>
+										{mcp ? `${mcp.server} / ${mcp.tool}` : tool}
+									</code>
+								);
+							})}
+						</div>
+					)}
+					{commands.map((c, i) => {
+						if (c.mode !== "execute") return null;
+						const live = running && i === last;
+						const res: ToolResultLike = {
+							content: [],
+							details: c.inner,
+							isError: c.exitCode !== 0,
+						};
+						return (
+							<ToolView
+								key={c.index}
+								name={c.tool}
+								commandIndex={c.index}
+								args={c.args ?? {}}
+								result={live ? undefined : res}
+								running={live}
+								partialResult={
+									live ? { content: [], details: c.inner } : undefined
+								}
+								expandEpoch={expandEpoch}
+								host={host}
+							/>
+						);
+					})}
+				</div>
+			</Clip>
 		</section>
 	);
 }
@@ -532,8 +555,10 @@ function FoldedInput({
 				/>
 			</div>
 			{body.shown && (
-				<div ref={body.ref} className="tv-sec-body tv-folded-body">
-					{children}
+				<div ref={body.ref} className="tv-folded-body">
+					<Clip kind="in">
+						<div className="tv-sec-body">{children}</div>
+					</Clip>
 				</div>
 			)}
 		</section>
@@ -577,15 +602,27 @@ function useHoldHeight(
 function ToolSection({
 	kind,
 	label,
+	from,
+	clip = true,
 	children,
 }: {
+	/** 里面自己管限高时不再套一层 */
+	clip?: boolean;
 	kind: "in" | "out";
 	label: string;
+	/** 太长时先露开头还是结尾 */
+	from?: "head" | "tail";
 	children: ReactNode;
 }): ReactNode {
 	return (
 		<section className={`tv-sec tv-sec--${kind}`} aria-label={label}>
-			<div className="tv-sec-body">{children}</div>
+			{clip ? (
+				<Clip kind={kind} from={from}>
+					<div className="tv-sec-body">{children}</div>
+				</Clip>
+			) : (
+				<div className="tv-sec-body">{children}</div>
+			)}
 		</section>
 	);
 }

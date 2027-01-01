@@ -1,0 +1,345 @@
+/**
+ * 长内容先露一段：按实际高度限，点一下在原处铺开，卡头吸顶、随时能收。
+ *
+ * - 内容整份挂着，只是裁掉；读屏、页内查找都找得到，查到没露出来的那一段就铺开停在那里。
+ * - 命令露开头，输出露结尾；没成的输出先让报错那几行露出来。
+ * - 一步一行的命令（`focus`）露 `data-focus` 那一步和它前后几步，窗口挪动时高度不变。
+ * - 铺开时正在看的那几行不动：往下长的按住开头，往上长的按住结尾；收起按住按钮自己。
+ */
+import {
+	createContext,
+	type ReactNode,
+	useCallback,
+	useContext,
+	useEffect,
+	useId,
+	useLayoutEffect,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
+import { HoldRowContext } from "../components/transcript/turn-tail";
+import { useRevealOpen } from "../lib/reveal-open";
+import { keepRoom, scrollerOf } from "../lib/use-expand";
+import { PaintLines, ShowAllLines } from "./all-lines";
+import { say } from "./steps/say";
+
+/** 里面自己也有收着的东西（命令里整段的正文）时，跟着一起铺开。 */
+export const ClipContext = createContext<{ all: boolean; spread: () => void }>({
+	all: true,
+	spread: () => {},
+});
+
+const PAINT_FIRST = 80;
+
+/** 命令最多露八行 */
+const IN_MAX = 168;
+/** 视口再矮也留得下几行 */
+const OUT_MIN = 96;
+/** 「前面 N 行」那一条，和卡底的留白 */
+const BAR = 54;
+/** 只差一两行时直接全露，不为它摆一个按钮 */
+const SPARE = 28;
+
+/** 命令约八行；输出最多三分之一屏，连同卡头、命令不超过半屏。 */
+function limitOf(box: HTMLElement, kind: "in" | "out"): number {
+	const view = window.innerHeight;
+	if (kind === "in") return Math.min(IN_MAX, Math.round(view / 5));
+	const card = box.closest(".tv-card");
+	const above = card
+		? box.getBoundingClientRect().top - card.getBoundingClientRect().top
+		: 0;
+	return Math.round(
+		Math.max(OUT_MIN, Math.min(view / 3, view / 2 - above - BAR)),
+	);
+}
+
+const ROWS = ".tv-pre, .tv-cl-row, .tv-cmd-text, .tv-pseudo-row, .df-pair";
+
+/** 第一行从哪里开始、一行多高；里面不是一行行的文字时为 null。裁切落在行与行之间，不露半行。 */
+function gridOf(inner: HTMLElement): { off: number; row: number } | null {
+	const first = inner.querySelector(ROWS);
+	if (!first) return null;
+	const css = getComputedStyle(first);
+	const row = Number.parseFloat(css.lineHeight);
+	if (!(row > 0)) return null;
+	const off =
+		first.getBoundingClientRect().top -
+		inner.getBoundingClientRect().top +
+		(Number.parseFloat(css.paddingTop) || 0);
+	return { off, row };
+}
+
+/** 露 `[top, bottom)` 这一段。 */
+function windowOf(
+	body: HTMLElement,
+	from: "head" | "tail" | "focus",
+	full: number,
+	limit: number,
+	grid: { off: number; row: number } | null,
+): { top: number; bottom: number } {
+	const fits = grid ? Math.max(1, Math.floor(limit / grid.row)) : 0;
+	const mid = (at: number, before: number) => {
+		if (!grid) {
+			const top = Math.max(0, Math.min(full - limit, at - limit * before));
+			return { top, bottom: top + limit };
+		}
+		const rows = Math.round((full - grid.off) / grid.row);
+		const first = Math.max(
+			0,
+			Math.min(
+				rows - fits,
+				Math.round((at - grid.off) / grid.row) - Math.floor(fits * before),
+			),
+		);
+		const top = grid.off + first * grid.row;
+		return { top, bottom: top + fits * grid.row };
+	};
+	const topOf = (el: Element) =>
+		el.getBoundingClientRect().top - body.getBoundingClientRect().top;
+	if (from === "focus") {
+		const at = body.querySelector("[data-focus]");
+		return mid(at ? topOf(at) : 0, 0.4);
+	}
+	if (from === "tail") {
+		const top = grid
+			? grid.off + Math.ceil((full - limit - grid.off) / grid.row) * grid.row
+			: full - limit;
+		const bad = [...body.querySelectorAll('[data-log="err"]')].at(-1);
+		if (bad && topOf(bad) < top) return mid(topOf(bad), 0.5);
+		return { top, bottom: full };
+	}
+	return {
+		top: 0,
+		bottom: grid
+			? grid.off + Math.floor((limit - grid.off) / grid.row) * grid.row
+			: limit,
+	};
+}
+
+interface Cut {
+	/** 上面、下面各藏了多少像素 */
+	above: number;
+	below: number;
+	row: number | null;
+}
+
+export function Clip({
+	kind,
+	from = "head",
+	beat,
+	folds = false,
+	note,
+	children,
+}: {
+	kind: "in" | "out";
+	from?: "head" | "tail" | "focus";
+	/** 变了就重新摆窗口：正在执行的换了一步、换了一种看法 */
+	beat?: string;
+	/** 里面有自己收着的东西：没超出也能铺开、收起 */
+	folds?: boolean;
+	/** 和「前面、后面 N 步」写在一行的话 */
+	note?: string | undefined;
+	children: ReactNode;
+}): ReactNode {
+	const id = useId();
+	const hold = useContext(HoldRowContext);
+	const box = useRef<HTMLDivElement>(null);
+	const inner = useRef<HTMLDivElement>(null);
+	const rest = useRef(0);
+	/** 查找滚到了哪里：铺开后把那一段留在原处 */
+	const found = useRef(0);
+	const [all, setAll] = useState(false);
+	const [cut, setCut] = useState<Cut | null>(null);
+
+	const measure = useCallback(() => {
+		const el = box.current;
+		const body = inner.current;
+		if (!el || !body || all) return;
+		const full = body.offsetHeight;
+		const limit = limitOf(el, kind);
+		if (full <= limit + SPARE) {
+			el.style.maxHeight = "";
+			rest.current = 0;
+			setCut(null);
+			return;
+		}
+		const grid = gridOf(body);
+		const { top, bottom } = windowOf(body, from, full, limit, grid);
+		el.style.maxHeight = `${bottom - top}px`;
+		rest.current = top;
+		el.scrollTop = top;
+		const next = {
+			above: Math.max(0, Math.round(top - (grid?.off ?? 0))),
+			below: Math.max(0, Math.round(full - bottom)),
+			row: grid?.row ?? null,
+		};
+		setCut((was) =>
+			was &&
+			was.above === next.above &&
+			was.below === next.below &&
+			was.row === next.row
+				? was
+				: next,
+		);
+	}, [all, from, kind]);
+
+	useLayoutEffect(() => {
+		const el = box.current;
+		const body = inner.current;
+		if (!el || !body) return;
+		if (all) {
+			el.style.maxHeight = "";
+			if (found.current > 0) {
+				const scroller = scrollerOf(el);
+				if (scroller) scroller.scrollTop += found.current;
+				found.current = 0;
+			}
+			return;
+		}
+		void beat;
+		measure();
+		if (typeof ResizeObserver === "undefined") return;
+		const ro = new ResizeObserver(measure);
+		ro.observe(body);
+		// 命令那一段变高变矮，输出能占的也跟着变
+		const before = el.closest(".tv-sec")?.previousElementSibling;
+		if (kind === "out" && before) ro.observe(before);
+		return () => ro.disconnect();
+	}, [all, kind, measure, beat]);
+
+	// 铺开的卡：卡头吸顶
+	useEffect(() => {
+		if (!all) return;
+		let card = box.current?.closest<HTMLElement>(".tv-card");
+		for (
+			let up = card;
+			up;
+			up = up.parentElement?.closest<HTMLElement>(".tv-card")
+		)
+			card = up;
+		if (!card) return;
+		const n = Number(card.dataset.whole ?? 0) + 1;
+		card.dataset.whole = String(n);
+		return () => {
+			const left = Number(card.dataset.whole ?? 1) - 1;
+			if (left > 0) card.dataset.whole = String(left);
+			else delete card.dataset.whole;
+		};
+	}, [all]);
+
+	useRevealOpen(() => setAll(true));
+
+	/** 铺开前多高：收起时照这个高度要留白 */
+	const short = useRef(0);
+	const spread = useCallback(
+		(side: "above" | "below") => {
+			const el = box.current;
+			short.current = el?.offsetHeight ?? 0;
+			let key = `clip-${side === "above" ? "end" : "top"}:${id}`;
+			if (el && from === "focus") {
+				// 窗口在中间：按住露着的第一步，前面的往上长、后面的往下长
+				const edge = el.getBoundingClientRect().top;
+				const first = [...el.querySelectorAll<HTMLElement>(ROWS)].find(
+					(r) => r.getBoundingClientRect().top >= edge - 1,
+				);
+				if (first) {
+					key = `clip-at:${id}`;
+					first.dataset.foldKey = key;
+				}
+			}
+			hold(key, true);
+			setAll(true);
+		},
+		[from, hold, id],
+	);
+	const inside = useMemo(
+		() => ({ all, spread: () => spread("below") }),
+		[all, spread],
+	);
+	const shut = () => {
+		const el = box.current;
+		if (el)
+			keepRoom(el, el.offsetHeight - (short.current || limitOf(el, kind)));
+		hold(`clip-end:${id}`, true);
+		setAll(false);
+	};
+	const word = (side: "above" | "below", px: number) =>
+		cut?.row
+			? say(
+					from === "focus"
+						? side === "above"
+							? "stepsAbove"
+							: "stepsBelow"
+						: side === "above"
+							? "rowsAbove"
+							: "rowsBelow",
+					{ count: Math.max(1, Math.round(px / cut.row)) },
+				)
+			: say("showAll");
+	const more = (side: "above" | "below"): ReactNode =>
+		cut && cut[side] > 0 ? (
+			<button
+				type="button"
+				className="cl-more"
+				data-side={side}
+				onClick={() => spread(side)}
+			>
+				{word(side, cut[side])}
+			</button>
+		) : null;
+
+	return (
+		<div className="cl" data-all={all ? "" : undefined}>
+			{!all && from !== "focus" && more("above")}
+			<div data-fold-key={`clip-top:${id}`} />
+			<div
+				ref={box}
+				className="cl-box"
+				data-above={!all && cut && cut.above > 0 ? "" : undefined}
+				data-below={!all && cut && cut.below > 0 ? "" : undefined}
+				onScroll={(e) => {
+					if (e.target !== e.currentTarget || all || !cut) return;
+					const at = e.currentTarget.scrollTop;
+					if (Math.abs(at - rest.current) < 2) return;
+					found.current = at;
+					setAll(true);
+				}}
+			>
+				<div ref={inner} className="cl-in">
+					<ShowAllLines value>
+						<PaintLines.Provider
+							value={all || !cut ? Number.POSITIVE_INFINITY : PAINT_FIRST}
+						>
+							<ClipContext.Provider value={inside}>
+								{children}
+							</ClipContext.Provider>
+						</PaintLines.Provider>
+					</ShowAllLines>
+				</div>
+			</div>
+			<div data-fold-key={`clip-end:${id}`}>
+				{!all &&
+					(from === "focus"
+						? cut && (
+								<div className="cl-bar">
+									{more("above")}
+									{more("below")}
+									{note && <span className="cl-note">{note}</span>}
+								</div>
+							)
+						: more("below"))}
+				{all && (cut || folds) && (
+					<button
+						type="button"
+						className="cl-more"
+						data-side="shut"
+						onClick={shut}
+					>
+						{say("showLess")}
+					</button>
+				)}
+			</div>
+		</div>
+	);
+}

@@ -231,7 +231,7 @@ function Input({ args, result, host }: ToolRenderProps): ReactNode {
 		<>
 			{/* 折叠行只是摘要（会被截断、压成一行），展开体始终给出完整命令与发送内容 */}
 			{command && <CommandLine command={command} />}
-			{text && <Output text={text} maxLines={8} />}
+			{text && <Output text={text} maxLines={8} variant="log" />}
 			{(id ||
 				key ||
 				sshHost ||
@@ -434,7 +434,7 @@ function Result({ args, result, host }: ToolRenderProps): ReactNode {
 		return (
 			<>
 				<Note tone="err">{first}</Note>
-				{rest && <Output text={rest} maxLines={12} variant="code" />}
+				{rest && <Output text={rest} maxLines={12} variant="log" />}
 			</>
 		);
 	}
@@ -447,7 +447,7 @@ function Result({ args, result, host }: ToolRenderProps): ReactNode {
 	}
 	const info = termInfo(details?.terminal);
 	if (info) return <TermWindow info={info} text={text} host={host} />;
-	return text ? <Output text={text} maxLines={16} /> : null;
+	return text ? <Output text={text} maxLines={16} variant="log" /> : null;
 }
 
 export const terminalRenderer: ToolRenderer = { Summary, Meta, Input, Result };

@@ -18,7 +18,7 @@ import {
 import type { ExtensionUiRequest } from "../../omp/types";
 import { useThread } from "../../state/stores";
 import { messageOf } from "../../state/thread-reducer";
-import { ShowAllLines } from "../../tool-render/parts";
+import { ShowAllLines } from "../../tool-render/all-lines";
 import "../../tool-render/tool-render.css";
 import { editRenderer } from "../../tool-render/tools/edit";
 import { isRecord, languageFromPath } from "../../tool-render/util";

@@ -1,8 +1,10 @@
 /** 点开后放在原卡上面的画面：没过的测试、图片、线程、记忆。其余点开直接是原卡。 */
+
 import { type ReactNode, useMemo } from "react";
 import { ThreadCard } from "../../components/space/ThreadCard";
 import { Icon } from "../../components/ui/icons";
 import i18n from "../../i18n";
+import { Clip } from "../Clip";
 import { PictureStrip } from "../parts";
 import { outcomeOf, type RosterRow } from "../registry";
 import {
@@ -87,27 +89,29 @@ export function TestFace({
 		);
 	}
 	return (
-		<Board p={p} className={`fx-test ${className}`}>
-			{v && (
-				<>
-					<b>{v.name}</b>
-					<dl>
-						<dt>{say("wanted")}</dt>
-						<dd>{v.want}</dd>
-						<dt>{say("got")}</dt>
-						<dd data-bad="">{v.got}</dd>
-					</dl>
-				</>
-			)}
-			{names.map((x) => (
-				<span key={x.name}>
-					{x.name}
-					{x.file && <em>{x.file}</em>}
-				</span>
-			))}
-			{why.map((l) => (
-				<span key={l}>{l}</span>
-			))}
+		<Board p={p} className="fx-test">
+			<Clip kind="in">
+				{v && (
+					<>
+						<b>{v.name}</b>
+						<dl>
+							<dt>{say("wanted")}</dt>
+							<dd>{v.want}</dd>
+							<dt>{say("got")}</dt>
+							<dd data-bad="">{v.got}</dd>
+						</dl>
+					</>
+				)}
+				{names.map((x) => (
+					<span key={x.name}>
+						{x.name}
+						{x.file && <em>{x.file}</em>}
+					</span>
+				))}
+				{why.map((l) => (
+					<span key={l}>{l}</span>
+				))}
+			</Clip>
 		</Board>
 	);
 }

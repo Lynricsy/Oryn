@@ -3,11 +3,11 @@
  * 紧挨着的几段、以及一叠文件之间想过的几段，并成一行，点开按先后都在。
  * 正在想时下面露着最新的两三行，想完收成一行。
  */
+
 import {
 	type ReactNode,
 	useCallback,
 	useContext,
-	useEffect,
 	useLayoutEffect,
 	useRef,
 	useState,
@@ -17,6 +17,7 @@ import { useSmoothText } from "../../components/transcript/smooth-text";
 import { useToolsExpand } from "../../components/transcript/tools-expand";
 import { formatTokens } from "../../lib/format";
 import { useExpand } from "../../lib/use-expand";
+import { Clip } from "../Clip";
 import { OnSheet } from "../step-context";
 import { Chev } from "./Chev";
 import { spell } from "./info";
@@ -69,16 +70,9 @@ function Live({ text }: { text: string }): ReactNode {
 
 /** 全文：很长的先限高，在里面滚；要一口气看完就展开。 */
 function Full({ parts }: { parts: readonly ThoughtPart[] }): ReactNode {
-	const ref = useRef<HTMLDivElement>(null);
-	const [long, setLong] = useState(false);
-	const [whole, setWhole] = useState(false);
-	useEffect(() => {
-		const el = ref.current;
-		if (el) setLong(el.scrollHeight > el.clientHeight + 4);
-	}, []);
 	return (
-		<>
-			<div ref={ref} className="th-full" data-whole={whole ? "" : undefined}>
+		<Clip kind="out">
+			<div className="th-full">
 				{parts.map((p, i) => (
 					<section key={i} className="th-part">
 						{parts.length > 1 && p.ms !== undefined && (
@@ -92,16 +86,7 @@ function Full({ parts }: { parts: readonly ThoughtPart[] }): ReactNode {
 					</section>
 				))}
 			</div>
-			{long && (
-				<button
-					type="button"
-					className="th-more"
-					onClick={() => setWhole(!whole)}
-				>
-					{say(whole ? "showLess" : "showAll")}
-				</button>
-			)}
-		</>
+		</Clip>
 	);
 }
 

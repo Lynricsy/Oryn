@@ -6297,7 +6297,8 @@
 			"label": "命令视图",
 			"pseudo": "伪代码",
 			"writes": "这一行会写文件",
-			"raw": "原始"
+			"raw": "原始",
+			"deletes": "这一行会删文件"
 		},
 		"lens": {
 			"label": "输出视图",
@@ -7379,7 +7380,20 @@
 			"steered": "插话",
 			"replied": "答复",
 			"wantsReply": "等回复",
-			"subSecond": "不到 1 秒"
+			"subSecond": "不到 1 秒",
+			"rowsAbove_one": "前面 {{count}} 行",
+			"rowsAbove_other": "前面 {{count}} 行",
+			"rowsBelow_one": "还有 {{count}} 行",
+			"rowsBelow_other": "还有 {{count}} 行",
+			"rows_one": "{{count}} 行",
+			"rows_other": "{{count}} 行",
+			"stepsAbove_one": "前面 {{count}} 步",
+			"stepsAbove_other": "前面 {{count}} 步",
+			"stepsBelow_one": "后面 {{count}} 步",
+			"stepsBelow_other": "后面 {{count}} 步",
+			"stepsFailed_one": "{{count}} 处没成",
+			"stepsFailed_other": "{{count}} 处没成",
+			"restRaw": "后面的看原始命令"
 		}
 	},
 	"boxes": {

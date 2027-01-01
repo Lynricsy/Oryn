@@ -61,8 +61,12 @@ function Reading({ p, kind }: { p: StepProps; kind: StepKind }): ReactNode {
 			name === "lsp" ||
 			name === "ast_edit") &&
 		(p.status === "ok" || p.status === "part" || p.status === "run");
-	// 改动、待办的两个数已经是全部，点开也不换
-	const full = p.open && kind !== "edit" && kind !== "todo";
+	// 改动、待办、测试的数已经是全部，点开也不换
+	const full =
+		p.open &&
+		kind !== "edit" &&
+		kind !== "todo" &&
+		testsOf(p.renderProps) === null;
 	if ((own || full) && p.renderer.Meta)
 		return (
 			<>

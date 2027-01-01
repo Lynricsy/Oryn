@@ -602,13 +602,13 @@ const TRACEBACK_RE = /(?:^|\n)Traceback \(most recent call last\):/;
 /** 出错单元格的输出：普通打印在前、traceback 单独成块（红）；认不出 traceback 时整段按错误显示。 */
 function ErrorOutput({ text }: { text: string }): ReactNode {
 	const tb = TRACEBACK_RE.exec(text);
-	if (!tb) return <Output text={text} maxLines={14} error />;
+	if (!tb) return <Output text={text} maxLines={14} error variant="log" />;
 	const at = tb.index + (tb[0].startsWith("\n") ? 1 : 0);
 	const before = text.slice(0, at).replace(/\s+$/, "");
 	return (
 		<>
-			{before && <Output text={before} maxLines={10} />}
-			<Output text={text.slice(at)} maxLines={14} error />
+			{before && <Output text={before} maxLines={10} variant="log" />}
+			<Output text={text.slice(at)} maxLines={14} error variant="log" />
 		</>
 	);
 }
@@ -622,6 +622,7 @@ function CellOutput({ cell }: { cell: DetailCell }): ReactNode {
 			<Output
 				key={`p${i}`}
 				text={part.text}
+				variant="log"
 				maxLines={12}
 				error={cell.status === "error"}
 			/>
@@ -1055,7 +1056,7 @@ function Result({
 				{empty ? (
 					<span className="tv-nb-empty">{t("toolRender.eval.noOutput")}</span>
 				) : (
-					<ResultText result={current} maxLines={12} />
+					<ResultText result={current} maxLines={12} variant="log" />
 				)}
 			</>
 		);

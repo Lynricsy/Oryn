@@ -5,7 +5,6 @@
 
 import {
 	type CSSProperties,
-	createContext,
 	Fragment,
 	isValidElement,
 	type ReactNode,
@@ -39,7 +38,9 @@ import {
 	useLanguagesReady,
 } from "../lib/highlight";
 import { elapsedSince } from "../lib/server-clock";
+import { escapeHtml } from "../lib/shell-layout";
 import { imageRefOf, useImageSources } from "../lib/svg-image";
+import { PaintLines, ShowAllLines } from "./all-lines";
 import { LogLines } from "./LogLines";
 import { TightDiff } from "./step-context";
 import type { ToolRenderHost, ToolResultImage, ToolResultLike } from "./types";
@@ -228,8 +229,8 @@ export interface OutputProps {
 	lang?: string | null;
 	/** Render in error color. */
 	error?: boolean;
-	/** "code": horizontal scroll, inset bg. "plain": soft-wrapped. */
-	variant?: "code" | "plain";
+	/** "code": horizontal scroll, inset bg. "log": same, JSON laid out first. "plain": soft-wrapped. */
+	variant?: "code" | "plain" | "log";
 	/** Uppercase mini-title above the block. */
 	title?: string;
 	/** Drop the inset background (inline in flow). */
@@ -281,15 +282,23 @@ export function Output({
 	bare,
 }: OutputProps): ReactNode {
 	const [expanded, setExpanded] = useState(false);
+	const all = useContext(ShowAllLines);
+	const paint = useContext(PaintLines);
+	// 一整行的 JSON 横着滚也读不了：排好版再露
+	const json = useMemo(
+		() => (variant === "log" && !error ? jsonText(text) : null),
+		[variant, error, text],
+	);
 	// 没成的留着命令自带的颜色，由 LogLines 去画
 	const clean = useMemo(
-		() => replaceTabs(error ? text : stripAnsi(text)).replace(/\n+$/, ""),
-		[text, error],
+		() =>
+			replaceTabs(json ?? (error ? text : stripAnsi(text))).replace(/\n+$/, ""),
+		[text, error, json],
 	);
 	const lines = useMemo(() => clean.split("\n"), [clean]);
 	const head = error ? ERROR_HEAD_LINES : maxLines;
 	const kept = error ? head + maxLines : maxLines;
-	const collapsible = lines.length > kept + 1;
+	const collapsible = !all && lines.length > kept + 1;
 	const folded = collapsible && !expanded;
 	const count = folded ? head : lines.length;
 	const shown = useMemo(
@@ -297,11 +306,25 @@ export function Output({
 		[count, lines, clean],
 	);
 	// 语法高亮具有因果性（前 N 行只依赖前 N 行，不依赖后续行）：折叠时仅高亮可见前 N 行，展开再高亮全文，着色完全一致
-	const highlighted = useHighlightedLines(shown, error ? null : lang);
-	const html = useMemo(
-		() => (highlighted ? highlighted.join("\n") : null),
-		[highlighted],
+	const colored = Math.min(count, paint);
+	const highlighted = useHighlightedLines(
+		useMemo(
+			() => (colored === count ? shown : lines.slice(0, colored).join("\n")),
+			[colored, count, shown, lines],
+		),
+		error ? null : json ? "json" : lang,
 	);
+	const html = useMemo(
+		() =>
+			highlighted
+				? highlighted.join("\n") +
+					(colored < count
+						? `\n${escapeHtml(lines.slice(colored, count).join("\n"))}`
+						: "")
+				: null,
+		[highlighted, colored, count, lines],
+	);
+	const long = count > CHUNK * 3;
 	const scrollRef = useOverflowX<HTMLPreElement>(html ?? shown);
 	const classes = ["tv-pre", "tv-scroll-x"];
 	if (variant === "plain") classes.push("tv-pre--wrap");
@@ -320,7 +343,16 @@ export function Output({
 			data-expanded={collapsible && expanded ? "" : undefined}
 		>
 			{title && <div className="tv-out-title">{title}</div>}
-			{html !== null ? (
+			{long ? (
+				<pre ref={scrollRef} className={classes.join(" ")}>
+					<Chunks
+						lines={lines}
+						html={highlighted}
+						log={error === true}
+						wrap={variant === "plain"}
+					/>
+				</pre>
+			) : html !== null ? (
 				<pre
 					ref={scrollRef}
 					className={classes.join(" ")}
@@ -339,6 +371,83 @@ export function Output({
 			)}
 		</div>
 	);
+}
+
+/** 几千行的内容按这么多行一块：看不见的块不排版、不绘制。 */
+const CHUNK = 100;
+
+/** 一行大约占几格：全角算两格。跳过不画的块也要撑到最长行那么宽，横向滚动条才是对的。 */
+const WIDE =
+	/[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe6f\uff00-\uff60\uffe0-\uffe6]/g;
+const colsOf = (lines: readonly string[]): number => {
+	let most = 0;
+	for (const l of lines)
+		if (l.length * 2 > most)
+			most = Math.max(most, l.length + (l.match(WIDE)?.length ?? 0));
+	return most;
+};
+
+const chunkStyle = (rows: number, cols: number | null): CSSProperties =>
+	({
+		"--rows": rows,
+		...(cols !== null && { minWidth: `${cols}ch` }),
+	}) as CSSProperties;
+
+/** 分块画一段长文字。 */
+function Chunks({
+	lines,
+	html,
+	log,
+	wrap,
+}: {
+	lines: readonly string[];
+	html: readonly string[] | null;
+	log: boolean;
+	wrap: boolean;
+}): ReactNode {
+	const cols = useMemo(() => (wrap ? null : colsOf(lines)), [wrap, lines]);
+	const out: ReactNode[] = [];
+	for (let at = 0; at < lines.length; at += CHUNK) {
+		const part = lines.slice(at, at + CHUNK);
+		const style = chunkStyle(part.length, cols);
+		const text = part.join("\n");
+		// 上色只算了开头一段时，剩下的照原文画
+		const painted = html?.slice(at, at + CHUNK);
+		out.push(
+			painted && painted.length === part.length ? (
+				<span
+					key={at}
+					className="tv-chunk"
+					style={style}
+					dangerouslySetInnerHTML={{ __html: painted.join("\n") }}
+				/>
+			) : (
+				<span key={at} className="tv-chunk" style={style}>
+					{log ? <LogLines text={text} /> : text}
+				</span>
+			),
+		);
+	}
+	return out;
+}
+
+/** 一行行的代码：几千行时分块画，平时照原样。 */
+function chunked(
+	rows: readonly CodeRow[],
+	draw: (row: CodeRow, i: number) => ReactNode,
+): ReactNode {
+	if (rows.length <= CHUNK * 3) return rows.map(draw);
+	const cols = colsOf(rows.map((r) => r.text)) + 10;
+	const out: ReactNode[] = [];
+	for (let at = 0; at < rows.length; at += CHUNK) {
+		const part = rows.slice(at, at + CHUNK);
+		out.push(
+			<div key={at} className="tv-chunk" style={chunkStyle(part.length, cols)}>
+				{part.map((r, k) => draw(r, at + k))}
+			</div>,
+		);
+	}
+	return out;
 }
 
 /** Source-code block: inset background, no soft wrap, optional title chip. */
@@ -380,8 +489,14 @@ export function CommandLine({
 	prompt?: string;
 }): ReactNode {
 	const html = useHighlighted(command, "bash");
+	// 带整段正文的照原样一行一行，放不下横着滚；别的命令折行
+	const whole = /<<-?\s*['"]?\w/.test(command);
+	const ref = useOverflowX<HTMLDivElement>(command);
 	return (
-		<div className="tv-cmd">
+		<div
+			ref={ref}
+			className={whole ? "tv-cmd tv-cmd--whole tv-scroll-x" : "tv-cmd"}
+		>
 			<span className="tv-cmd-prompt">{prompt}</span>
 			<span className="tv-cmd-text">
 				{prefix && <span className="tv-cmd-env">{`${prefix} `}</span>}
@@ -409,7 +524,7 @@ export function ResultText({
 	result: ToolResultLike | undefined;
 	maxLines?: number;
 	lang?: string | null;
-	variant?: "code" | "plain";
+	variant?: "code" | "plain" | "log";
 	title?: string;
 }): ReactNode {
 	const text = resultTextOf(result).trim();
@@ -808,6 +923,7 @@ export function MarkdownBlock({
 	/** 见 `CardMarkdown`。 */
 	html?: boolean;
 }): ReactNode {
+	const all = useContext(ShowAllLines);
 	const { t } = useTranslation();
 	const innerRef = useRef<HTMLDivElement>(null);
 	const [tall, setTall] = useState(false);
@@ -816,13 +932,13 @@ export function MarkdownBlock({
 		const el = innerRef.current;
 		if (!el) return;
 		// 多出不到一行半就直接放全，免得为一两行给一个按钮
-		const update = () => setTall(el.scrollHeight > maxHeight + 36);
+		const update = () => setTall(!all && el.scrollHeight > maxHeight + 36);
 		update();
 		if (typeof ResizeObserver === "undefined") return;
 		const ro = new ResizeObserver(update);
 		ro.observe(el);
 		return () => ro.disconnect();
-	}, [maxHeight]);
+	}, [maxHeight, all]);
 	const clamped = tall && !expanded;
 	return (
 		<div className="tv-mdblock">
@@ -1401,9 +1517,6 @@ function useHitMarks(
 	}, [ref, source, flags, key]);
 }
 
-/** 不折起长代码：审批卡自己管「看全文」，里面不能再藏一段。 */
-export const ShowAllLines = createContext(false);
-
 /**
  * 带行号栏的代码：读文件、写入内容、搜索命中、diff 共用。行号栏不可选中（复制只得代码），
  * 有增删行时多一列 `+` / `−` 标记；`hitRe` 在命中行里标出匹配片段。
@@ -1435,8 +1548,13 @@ export function CodeLines({
 		[collapsible, expanded, rows, maxLines],
 	);
 	// 仅高亮当前可见行（折叠时只高亮前 maxLines 行），展开后高亮全文；同时稳定 useOverflowX 依赖避免重复重建 ResizeObserver
+	const paint = useContext(PaintLines);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: ready 用于在语言加载后重算
-	const html = useMemo(() => highlightRows(shown, lang), [shown, lang, ready]);
+	const html = useMemo(
+		() =>
+			highlightRows(paint < shown.length ? shown.slice(0, paint) : shown, lang),
+		[shown, lang, ready, paint],
+	);
 	const overflowKey = `${shown.length}:${expanded ? 1 : 0}:${ready}`;
 	const ref = useOverflowX<HTMLDivElement>(overflowKey);
 	useHitMarks(ref, hitRe, `${shown.length}:${ready}`);
@@ -1454,7 +1572,7 @@ export function CodeLines({
 				className={`tv-cl tv-scroll-x${withSigns ? " tv-cl--signs" : ""}${width === 0 ? " tv-cl--nonum" : ""}`}
 				style={{ "--tv-cl-w": `${width}ch` } as CSSProperties}
 			>
-				{shown.map((row, i) => {
+				{chunked(shown, (row, i) => {
 					const code = html[i];
 					return (
 						<div
@@ -1718,10 +1836,16 @@ function SplitLines({
 		}) as PatchLine[];
 	}, [rows]);
 	const laid = useMemo(() => displayRows(lines, true), [lines]);
-	const over = laid.length > maxLines + 1;
+	const paint = useContext(PaintLines);
+	const all = useContext(ShowAllLines);
+	const over = !all && laid.length > maxLines + 1;
 	const shown = over && !expanded ? laid.slice(0, maxLines) : laid;
 	// biome-ignore lint/correctness/useExhaustiveDependencies: ready 用于在语言加载后重算
-	const html = useMemo(() => highlightRows(rows, lang), [rows, lang, ready]);
+	const html = useMemo(
+		() =>
+			highlightRows(paint < rows.length ? rows.slice(0, paint) : rows, lang),
+		[rows, lang, ready, paint],
+	);
 	const width = Math.max(
 		2,
 		...rows.map((r) => (r.no == null ? 0 : String(r.no).length)),
@@ -2040,7 +2164,8 @@ export function GroupedCode({
 }): ReactNode {
 	const [expanded, setExpanded] = useState(false);
 	const total = groups.reduce((n, g) => n + g.rows.length, 0);
-	const collapsible = total > maxRows + 2;
+	const all = useContext(ShowAllLines);
+	const collapsible = !all && total > maxRows + 2;
 	const shown = useMemo(() => {
 		let budget = collapsible && !expanded ? maxRows : Number.POSITIVE_INFINITY;
 		const out: { group: FileGroup; rows: CodeRow[] }[] = [];
@@ -2296,8 +2421,9 @@ export function DiagnosticList({
 		}
 		return { files: order, byFile: grouped, statusByFile: stMap };
 	}, [diags, status]);
+	const all = useContext(ShowAllLines);
 	if (files.length === 0) return null;
-	const collapsible = diags.length > maxRows + 2;
+	const collapsible = !all && diags.length > maxRows + 2;
 	let budget = collapsible && !expanded ? maxRows : Number.POSITIVE_INFINITY;
 	return (
 		<div className="tv-fgroups">

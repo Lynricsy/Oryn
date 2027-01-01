@@ -2,14 +2,17 @@
 import {
 	Fragment,
 	type ReactNode,
+	useContext,
 	useLayoutEffect,
 	useMemo,
 	useRef,
 	useState,
 } from "react";
 import { ThreadFace } from "../../components/rail/thread-face";
+import { TranscriptContext } from "../../components/transcript/context";
 import { FileTypeIcon } from "../../components/ui/FileTypeIcon";
 import { parseTitleCard } from "../../lib/title";
+import { keepRoom } from "../../lib/use-expand";
 import { useIndex } from "../../state/stores";
 import { toolFacts } from "../facts";
 import { SiteMark } from "../parts";
@@ -22,6 +25,7 @@ import {
 } from "../registry";
 import { askPreview } from "../tools/ask";
 import { jobsOf } from "../tools/job";
+import { runningStep, StepText } from "../tools/pseudo";
 import {
 	detailsRecord,
 	hostOf,
@@ -49,6 +53,7 @@ import {
 	saysFailed,
 	testsOf,
 } from "./info";
+import { useOnStage } from "./live";
 import { say } from "./say";
 import { Tint } from "./tint";
 import { gistArg, verbOf } from "./verbs";
@@ -578,11 +583,43 @@ export function RowObject({
 	return <Plain p={p} />;
 }
 
-/** 在跑的命令露最后两行，一直在动 */
+/** 在跑的步骤露最新三行，高度固定：一出输出就占好三行，之后不再长高。 */
+const TAIL_ROWS = 3;
+
 export function LiveTail({ p }: { p: StepProps }): ReactNode {
-	const lines = lastLines(p.partial, 2);
-	return lines.length > 0 ? (
-		<div className="sp-peek sp-tail">
+	const scope = useContext(TranscriptContext)?.threadId ?? "";
+	const ref = useRef<HTMLDivElement>(null);
+	const details = p.renderProps.partial?.details;
+	const step = useMemo(() => runningStep(details), [details]);
+	const lines = lastLines(p.partial, step ? TAIL_ROWS - 1 : TAIL_ROWS);
+	const now = step?.segments.map((s) => s.text).join("") ?? "";
+	const on = useOnStage(
+		scope,
+		p.id,
+		now || lines.length > 0 ? `${now}\n${p.partial}` : "",
+	);
+	const shown = (step !== null || lines.length > 0) && on;
+	// 跑完、或轮到别的步骤露：撤掉的高度先要成留白，正在看的位置不动
+	useLayoutEffect(() => {
+		const el = ref.current;
+		if (!shown || !el) return;
+		const h = el.offsetHeight;
+		const card = el.closest<HTMLElement>(".tv-card");
+		return () => {
+			if (card?.isConnected) keepRoom(card, h);
+		};
+	}, [shown]);
+	return shown ? (
+		<div
+			ref={ref}
+			className="sp-peek sp-tail"
+			data-rows={lines.length > 0 ? undefined : 1}
+		>
+			{step && (
+				<span className="sp-now">
+					<StepText row={step} />
+				</span>
+			)}
 			{lines.map((l, i) => (
 				<span key={i}>{l}</span>
 			))}

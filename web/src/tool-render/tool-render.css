@@ -354,7 +354,7 @@
 }
 
 /* 渲染器的这一段渲染为空：整段不出现 */
-.tv-sec:has(> .tv-sec-body:empty) {
+.tv-sec:has(> .tv-sec-body:empty, > .cl .tv-sec-body:empty) {
 	display: none;
 }
 
@@ -364,7 +364,9 @@
 }
 
 /* 输入段为空时，输出井直接接在头部的发丝线下，不再叠一条线 */
-.tv-body > .tv-sec--in:first-child:has(> .tv-sec-body:empty) + .tv-sec--out {
+.tv-body
+	> .tv-sec--in:first-child:has(> .tv-sec-body:empty, > .cl .tv-sec-body:empty)
+	+ .tv-sec--out {
 	border-top: 0;
 }
 
@@ -431,21 +433,6 @@
 	flex-direction: column;
 	gap: 8px;
 	min-width: 0;
-}
-
-.tv-partial {
-	margin: 0;
-	padding: 8px 12px;
-	border-top: 1px solid var(--tv-border);
-	background: var(--tv-inset);
-	font-size: 11px;
-	line-height: 1.45;
-	color: var(--tv-faint);
-	white-space: pre-wrap;
-	overflow-wrap: anywhere;
-	max-height: 160px;
-	overflow-y: auto;
-	animation: tv-rise 240ms var(--ease, ease);
 }
 
 /* 横向溢出的代码 / diff：被裁掉的一侧渐隐（parts.tsx 的 useOverflowX 写 data-overflow）。
@@ -1073,17 +1060,54 @@
 /* ---- bash 的 Pseudo 视图（omp 原生 ShellVisualization 的行：运行中由 Oryn Core、结束时由 orb 扩展写进 details.orynPseudo） ---- */
 
 .tv-pseudo {
-	display: flex;
-	flex-direction: column;
+	overflow-x: auto;
+	overflow-y: hidden;
+	font-family: var(--tv-mono);
 	font-size: 12px;
 	line-height: 1.6;
 }
 
-/* 每行按 depth 缩进（行内 style 给 padding），折行时悬挂到同一缩进；行首 2ch 留给失败的 × */
+/* 一步一行，放不下就横着滚；行首 2ch 留给没成的 ×、正在执行的 › */
+.tv-pseudo-in {
+	width: max-content;
+	min-width: 100%;
+}
+
 .tv-pseudo-row {
 	position: relative;
-	white-space: pre-wrap;
-	overflow-wrap: anywhere;
+	height: 1.6em;
+	white-space: pre;
+	tab-size: 2;
+}
+
+.tv-pseudo-body[hidden] {
+	height: 0;
+}
+
+/* 一步再长，「100 行」也停在右边点得到 */
+.tv-pseudo-more {
+	position: sticky;
+	right: 0;
+	margin-left: 1.5ch;
+	padding: 0 6px;
+	border-radius: 5px;
+	background: color-mix(
+		in oklab,
+		var(--tv-fg) 6%,
+		var(--nt-card, var(--tv-panel))
+	);
+	font: 400 11px / 16px var(--tv-sans);
+	color: var(--tv-muted);
+	cursor: pointer;
+}
+
+.tv-pseudo-more:is(:hover, :focus-visible) {
+	color: var(--tv-fg);
+	background: color-mix(
+		in oklab,
+		var(--tv-fg) 10%,
+		var(--nt-card, var(--tv-panel))
+	);
 }
 
 .tv-pseudo-lead {
@@ -1125,6 +1149,18 @@
 	color: var(--tv-faint);
 }
 
+/* 一行再长，用时和退出码也停在右边看得见 */
+.tv-pseudo-meta {
+	position: sticky;
+	right: 0;
+	padding: 0 0 0 8px;
+	background: linear-gradient(
+		to right,
+		transparent,
+		var(--nt-card, var(--tv-panel)) 8px
+	);
+}
+
 .tv-pseudo-meta--fail {
 	color: var(--tv-err);
 }
@@ -1133,8 +1169,42 @@
 	font-family: var(--tv-mono);
 }
 
-/* bash 输入段底部一行：参数徽标靠左，视图切换（Pseudo / 原始）靠右 */
-.tv-shellview-foot {
+/* 命令和切换按钮：电脑上并排，省一行；有参数徽标、或窄屏时按钮单独一行 */
+.tv-shell {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	min-width: 0;
+}
+
+@media (min-width: 641px) {
+	.tv-shell:has(> .tv-shellview-head):not(:has(.tv-badge)) {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) auto;
+		gap: 12px;
+		align-items: start;
+	}
+
+	.tv-shell:not(:has(.tv-badge)) > .tv-shellview-head {
+		grid-area: 1 / 2;
+	}
+
+	.tv-shell:not(:has(.tv-badge)) > .cl {
+		grid-area: 1 / 1;
+	}
+}
+
+.tv-cmd--whole {
+	overflow-x: auto;
+}
+
+.tv-cmd--whole .tv-cmd-text {
+	flex: none;
+	white-space: pre;
+}
+
+/* bash 输入段最上面一行：参数徽标靠左，视图切换（Pseudo / 原始）靠右 */
+.tv-shellview-head {
 	display: flex;
 	align-items: center;
 	gap: 8px;

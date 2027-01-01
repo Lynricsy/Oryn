@@ -944,12 +944,26 @@
 	white-space: nowrap;
 }
 
+/* 在跑的最新几行：和标题对齐，高度固定，出多少都不往下推 */
 .sp-tail {
-	margin-top: -1px;
-	padding: 7px 12px;
-	border-radius: 9px;
-	color: var(--nt-quiet);
-	background: color-mix(in oklab, var(--text) 4.5%, var(--panel));
+	height: calc(3lh + 8px);
+	line-height: 18px;
+}
+
+/* 还没有输出：只有正在执行的那一步 */
+.sp-tail[data-rows] {
+	height: calc(1lh + 8px);
+}
+
+.sp-now {
+	color: var(--text);
+}
+
+.sp-now::before {
+	content: "›";
+	margin-right: 1ch;
+	font-weight: 600;
+	color: var(--accent);
 }
 
 .sp-tail > span {
@@ -958,7 +972,7 @@
 	white-space: pre;
 }
 
-.sp-tail > span:first-child:not(:last-child) {
+.sp-tail > span:first-child:not(:last-child, .sp-now) {
 	opacity: 0.6;
 }
 
@@ -978,25 +992,9 @@
 	background: none;
 }
 
-:root .tx-row .nt-item .tv-card:not(.tv-body .tv-card) > .tv-body {
-	max-height: min(58vh, 500px);
-	overflow-y: auto;
-}
-
 :root .nt-item .tv-card > .sp-face:has(+ .tv-body) {
 	margin-bottom: 0;
 	border-radius: 12px 12px 0 0;
-}
-
-/* 没过的很多时，清单和原始输出各滚各的，两块合起来不超过一屏 */
-:root .nt-item .tv-card > .fx-test:has(+ .tv-body) {
-	max-height: min(26vh, 230px);
-	overflow-y: auto;
-	overscroll-behavior: contain;
-}
-
-:root .tx-row .nt-item .tv-card:not(.tv-body .tv-card) > .fx-test + .tv-body {
-	max-height: min(38vh, 320px);
 }
 
 :root .tx-row .nt-item .tv-card > .sp-face + .tv-body {
@@ -1143,6 +1141,92 @@
 	border-top: 1px solid var(--nt-hair);
 }
 
+/* ================================================================ 长内容：先露一段，原地铺开 */
+.cl {
+	min-width: 0;
+}
+
+.cl-box {
+	position: relative;
+	overflow: hidden;
+}
+
+/* 裁在两行之间，只让最靠边的那一行淡下去 */
+.cl-box[data-below] {
+	mask-image: linear-gradient(to top, rgb(0 0 0 / 0.35), #000 30px);
+}
+
+.cl-box[data-above] {
+	mask-image: linear-gradient(to bottom, rgb(0 0 0 / 0.35), #000 30px);
+}
+
+.cl-box[data-above][data-below] {
+	mask-image: linear-gradient(
+		to bottom,
+		rgb(0 0 0 / 0.35),
+		#000 30px calc(100% - 30px),
+		rgb(0 0 0 / 0.35)
+	);
+}
+
+.cl-more {
+	display: inline-flex;
+	align-items: center;
+	height: 30px;
+	padding: 0 2px;
+	font: 400 12px / 18px var(--font-sans);
+	font-variant-numeric: tabular-nums;
+	color: var(--nt-faint);
+	cursor: pointer;
+	transition: color 140ms;
+}
+
+.cl-more:is(:hover, :focus-visible) {
+	color: var(--nt-quiet);
+}
+
+.cl-bar {
+	display: flex;
+	gap: 16px;
+	align-items: center;
+	height: 30px;
+}
+
+.cl-note {
+	margin-left: auto;
+	font: 400 12px / 18px var(--font-sans);
+	color: var(--tv-err);
+}
+
+/* 手指点得准：看着还是一行小字 */
+@media (pointer: coarse) {
+	.cl-more {
+		position: relative;
+	}
+
+	.cl-more::after {
+		content: "";
+		position: absolute;
+		inset: -7px -10px;
+	}
+}
+
+/* 几千行时一块块画，滚到附近才排版 */
+.tv-chunk {
+	display: block;
+	content-visibility: auto;
+}
+
+/* 铺开的卡：标题吸顶，随时能收 */
+:root .tx-row .nt-item .tv-card[data-whole] > .sp-head {
+	position: sticky;
+	top: var(--inset-top, 0px);
+	z-index: 3;
+	border-radius: 0 0 12px 12px;
+	background: var(--panel);
+	box-shadow: 0 1px 0 var(--nt-hair);
+}
+
 /* ================================================================ 不折叠的：左边写做了什么，右边是内容 */
 .nt-read {
 	display: grid;
@@ -1210,14 +1294,7 @@
 }
 
 .th-full {
-	max-height: min(58vh, 460px);
 	padding: 2px 14px 2px 0;
-	overflow-y: auto;
-	overscroll-behavior: contain;
-}
-
-.th-full[data-whole] {
-	max-height: none;
 }
 
 .th-part + .th-part {

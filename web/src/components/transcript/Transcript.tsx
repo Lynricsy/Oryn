@@ -3179,12 +3179,15 @@ export const Transcript = memo(function Transcript({
 					ref={setScrollEl}
 					onScroll={onScroll}
 					className={`h-full overflow-y-auto [overflow-anchor:none] ${coarse ? "overscroll-y-contain" : "overscroll-y-none"} ${railOn ? "[scrollbar-width:none] [&::-webkit-scrollbar]:hidden" : ""}`}
-					style={{
-						// 换成分段滚动条后原来那条不占宽度了，用同样宽的内边距补上，正文不挪动
-						paddingRight: railOn ? scrollbarWidth() : undefined,
-						scrollPaddingTop: insetTop,
-						scrollPaddingBottom: insetBottom,
-					}}
+					style={
+						{
+							// 换成分段滚动条后原来那条不占宽度了，用同样宽的内边距补上，正文不挪动
+							paddingRight: railOn ? scrollbarWidth() : undefined,
+							"--inset-top": `${insetTop}px`,
+							scrollPaddingTop: insetTop,
+							scrollPaddingBottom: insetBottom,
+						} as CSSProperties
+					}
 					data-testid="transcript"
 					data-ask-keys=""
 				>

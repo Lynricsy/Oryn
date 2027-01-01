@@ -7,11 +7,13 @@
  * 结局写「已转入后台」，最终结论看任务（卡片头部的任务标记与展开体的任务输出）。
  * 确认：列出记下的与被忽略的检查 id。details 残缺时退回文本。
  */
-import { type ReactNode, useMemo, useState } from "react";
+
+import { type ReactNode, useContext, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Icon, type IconName } from "../../components/ui/icons";
 import { asyncFrameOf } from "../../lib/async-jobs";
 import { formatClock, formatDuration } from "../../lib/format";
+import { ShowAllLines } from "../all-lines";
 import { SmartText } from "../generic";
 import {
 	Badge,
@@ -615,7 +617,8 @@ function LogTail({ text }: { text: string }): ReactNode {
 		() => replaceTabs(stripAnsi(text)).replace(/\n+$/, "").split("\n"),
 		[text],
 	);
-	const collapsible = lines.length > LOG_LINES + 1;
+	const all = useContext(ShowAllLines);
+	const collapsible = !all && lines.length > LOG_LINES + 1;
 	const hidden = collapsible && !expanded ? lines.length - LOG_LINES : 0;
 	return (
 		<div className="tv-out">
