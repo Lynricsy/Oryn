@@ -3,6 +3,7 @@
  * 块里先列在跑的和没看过的，其余收成「其余 N 条」。没有动静的块默认收起，头上写着共几条。
  * 分组、排序和行里的内容与宽屏的 `ThreadsPane` 是同一份。
  */
+import type { ParseKeys } from "i18next";
 import {
 	memo,
 	type ReactNode,
@@ -122,8 +123,6 @@ const AskRow = memo(function AskRow({
 	);
 });
 
-const rowKey = (e: WaitingEntry) => e.thread?.id ?? e.key;
-
 /** 「N 件等你」：左边点开就答，右边进收件箱；下面就是那几件。`bare` 只要这一行。 */
 export function PhoneInbox({
 	now,
@@ -162,9 +161,7 @@ export function PhoneInbox({
 							))}
 						</span>
 						<b>
-							{n > 999
-								? t("attention.many")
-								: t("inbox.waiting", { count: n })}
+							{n > 999 ? t("attention.many") : t("inbox.waiting", { count: n })}
 						</b>
 					</button>
 				)}
@@ -225,19 +222,19 @@ function Jumps({
 	useLayoutEffect(() => {
 		const el = box.current;
 		if (!el) return;
-		const fit = () => {
+		const measure = () => {
 			el.removeAttribute("data-two");
 			const over = el.scrollWidth > el.clientWidth + 1;
 			if (over) el.setAttribute("data-two", "");
 			setTwo(over);
 		};
-		fit();
+		measure();
 		if (typeof ResizeObserver === "undefined") return;
 		let width = el.clientWidth;
 		const ro = new ResizeObserver(() => {
 			if (el.clientWidth === width) return;
 			width = el.clientWidth;
-			fit();
+			measure();
 		});
 		ro.observe(el);
 		return () => ro.disconnect();
@@ -420,8 +417,12 @@ function Block({
 	const running = own.filter((th) => th.state === "working");
 	const unseen = own.filter((th) => th.unread && th.state === "idle");
 	const jumps: Jump[] = [];
-	const add = (key: Jump["key"], text: string, n: number, ids: Jump["ids"]) =>
-		n > 0 && jumps.push({ key, label: t(text, { count: n }), ids });
+	const add = (
+		key: Jump["key"],
+		text: ParseKeys,
+		n: number,
+		ids: Jump["ids"],
+	) => n > 0 && jumps.push({ key, label: t(text, { count: n }), ids });
 	add("wait", "sidebar.n.wait", waiting.count, waiting.ids);
 	add("err", "sidebar.n.err", errors.length, errors);
 	add(
@@ -619,7 +620,11 @@ export function PhoneMore({
 				>
 					{simpleRow(icon, title)}
 					{count !== undefined && <em>{count}</em>}
-					<Icon name={open ? "chevronUp" : "chevronDown"} size={14} aria-hidden />
+					<Icon
+						name={open ? "chevronUp" : "chevronDown"}
+						size={14}
+						aria-hidden
+					/>
 				</button>
 				{action}
 			</div>
@@ -750,8 +755,15 @@ const Blocks = memo(function Blocks({
 	const { t } = useTranslation();
 	const box = useRef<HTMLDivElement>(null);
 	const jump = useJump(box);
-	const { projects, spacesQuery, spaces, groups, stackNames, projectsById, empty } =
-		useThreadGroups(threads, now);
+	const {
+		projects,
+		spacesQuery,
+		spaces,
+		groups,
+		stackNames,
+		projectsById,
+		empty,
+	} = useThreadGroups(threads, now);
 	const failed = groups.needsYou.filter((th) => th.state === "error");
 	const spaceIds = useMemo(() => new Set(spaces?.map((s) => s.id)), [spaces]);
 	const home = (th: Thread) =>
@@ -781,7 +793,12 @@ const Blocks = memo(function Blocks({
 		</div>
 	);
 	return (
-		<div ref={box} data-testid="threads-scroll" className="ps-scroll">
+		<div
+			ref={box}
+			data-testid="threads-scroll"
+			data-ps-scroll=""
+			className="ps-scroll"
+		>
 			<div className="ps-pane">
 				<PhoneInbox now={now} />
 				{failed.length > 0 && (

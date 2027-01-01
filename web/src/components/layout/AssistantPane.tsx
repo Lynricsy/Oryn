@@ -101,7 +101,7 @@ import { ThreadRow, TreeBranch } from "./ThreadsPane";
 
 type Archive = (threadId: string) => Promise<void>;
 /** 对话行（含主线）的右键菜单登记，挂在行链接上。 */
-function useRowMenu(thread: Thread, archive: Archive, to: string) {
+export function useRowMenu(thread: Thread, archive: Archive, to: string) {
 	const { t } = useTranslation();
 	const link = usePaneLink(to);
 	const qc = useQueryClient();

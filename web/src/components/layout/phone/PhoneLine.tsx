@@ -4,8 +4,8 @@
  * 子 agent、子线程、复核行由 `ThreadRow` 照旧挂在下面。
  */
 import {
-	createContext,
 	type CSSProperties,
+	createContext,
 	type ReactNode,
 	useEffect,
 	useState,
@@ -274,11 +274,7 @@ export function Fold({
 		return () => clearTimeout(timer);
 	}, [open]);
 	return (
-		<div
-			className="ps-fold"
-			data-open={open ? "" : undefined}
-			inert={!open}
-		>
+		<div className="ps-fold" data-open={open ? "" : undefined} inert={!open}>
 			<div>{(open || kept) && children()}</div>
 		</div>
 	);

@@ -306,6 +306,12 @@ export interface UiState {
 	/** 侧栏里收起了线程的空间（按 Space id，默认展开；不持久化）。 */
 	collapsedSpaces: Record<string, boolean>;
 	toggleSpace(spaceId: string): void;
+	/**
+	 * 手机整页侧栏里翻到的分区：只换侧栏，底下那段对话不动；收起侧栏后回到所在页面的分区。
+	 * null = 跟着页面走（宽屏一直是）。
+	 */
+	phoneSection: SectionId | null;
+	setPhoneSection(id: SectionId | null): void;
 	/** 手机侧栏里手动展开、收起过的块；没动过的按有没有动静定 */
 	openBlocks: Record<string, boolean>;
 	setBlock(key: string, open: boolean): void;
@@ -579,6 +585,9 @@ export const uiStore = createStore<UiState>((set, get) => ({
 			},
 		})),
 	collapsedSpaces: {},
+	phoneSection: null,
+	setPhoneSection: (phoneSection) =>
+		set((s) => (s.phoneSection === phoneSection ? s : { phoneSection })),
 	openBlocks: {},
 	setBlock: (key, open) =>
 		set((s) => ({ openBlocks: { ...s.openBlocks, [key]: open } })),

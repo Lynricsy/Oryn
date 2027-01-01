@@ -3,6 +3,13 @@
  * 字号用 rem 跟系统字号走，点按区用 px。底栏四周都是列表：不渐隐、不垫底色，底栏自己是实的。
  */
 .ps {
+	position: relative;
+	display: flex;
+	flex-direction: column;
+	height: 100%;
+	padding-top: var(--safe-top);
+	--ps-nb: max(calc(var(--safe-bottom) - 8px), 12px);
+	--ps-nav: 62px;
 	--ps-gut: 16px;
 	--ps-card: var(--panel);
 	--ps-soft: color-mix(in oklab, var(--text) 6%, transparent);
@@ -35,8 +42,7 @@
 	display: flex;
 	flex-direction: column;
 	gap: 12px;
-	padding: 12px var(--ps-gut)
-		calc(var(--ps-nav, 0px) + max(var(--safe-bottom), 12px));
+	padding: 12px var(--ps-gut) calc(var(--ps-nav) + var(--ps-nb) + 12px);
 }
 
 /* ---------- 块 ---------- */
@@ -434,8 +440,7 @@
 	display: grid;
 	border-radius: 99px;
 	corner-shape: round;
-	box-shadow: 0 0 0 2px
-		color-mix(in oklab, var(--brand) 13%, var(--ps-card));
+	box-shadow: 0 0 0 2px color-mix(in oklab, var(--brand) 13%, var(--ps-card));
 }
 .ps-stack > * + * {
 	margin-left: -7px;
@@ -825,6 +830,179 @@
 .ps-ret > svg {
 	margin-left: -2px;
 	color: var(--text-faint);
+}
+
+.ps-main {
+	flex: 1;
+	min-height: 0;
+	display: flex;
+	flex-direction: column;
+}
+.ps-logo {
+	flex: 1;
+	display: flex;
+	align-items: center;
+	gap: 9px;
+	min-width: 0;
+}
+.ps-logo b {
+	font: 600 1.4375rem / 1 var(--font-display);
+	letter-spacing: -0.01em;
+}
+@media (width <= 22.5rem) {
+	.ps-logo b {
+		display: none;
+	}
+}
+.ps-chip {
+	display: grid;
+	place-items: center;
+	min-width: 26px;
+	height: 26px;
+}
+.ps-fail {
+	padding: 0 14px 12px 70px;
+	font-size: 0.8125rem;
+	color: var(--bad-ink);
+}
+.ps-busy {
+	position: absolute;
+	right: -3px;
+	bottom: -3px;
+	width: 9px;
+	height: 9px;
+	border-radius: 99px;
+	corner-shape: round;
+	background: var(--text-faint);
+	box-shadow: 0 0 0 2px var(--ps-ring);
+	animation: pulse 1.6s ease-in-out infinite;
+}
+.ps-bot > .ps-row {
+	flex: 1;
+	min-width: 0;
+}
+
+/* ---------- 底栏：自己是实的，四周都是列表，外面这层不接点按 ---------- */
+.ps-nav {
+	position: absolute;
+	z-index: 5;
+	left: 28px;
+	right: 28px;
+	bottom: var(--ps-nb);
+	pointer-events: none;
+}
+.ps-bar {
+	position: relative;
+	display: grid;
+	grid-template-columns: repeat(4, 1fr);
+	height: 62px;
+	padding: 5px;
+	border-radius: 31px;
+	corner-shape: round;
+	background: var(--ps-card);
+	box-shadow:
+		0 0 0 0.5px rgb(10 30 40 / 0.12),
+		0 1px 2px rgb(10 30 40 / 0.1),
+		0 8px 24px rgb(10 30 40 / 0.16);
+	pointer-events: auto;
+}
+:root[data-theme="dark"] .ps-bar {
+	background: color-mix(in oklab, var(--panel) 90%, white);
+	box-shadow:
+		0 0 0 0.5px rgb(255 255 255 / 0.14),
+		0 8px 26px rgb(0 0 0 / 0.5);
+}
+.ps-bar button {
+	position: relative;
+	z-index: 1;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: 2px;
+	min-width: 0;
+	border-radius: 26px;
+	color: var(--text-muted);
+	transition:
+		color 0.18s,
+		scale 0.14s;
+}
+.ps-bar button:active {
+	scale: 0.94;
+}
+.ps-bar button[aria-current] {
+	color: var(--accent-ink);
+}
+.ps-bar button > span {
+	position: relative;
+	display: grid;
+}
+.ps-bar button > span > i {
+	position: absolute;
+	top: -2px;
+	right: -4px;
+	width: 8px;
+	height: 8px;
+	border-radius: 99px;
+	corner-shape: round;
+	background: var(--brand);
+	box-shadow: 0 0 0 2px var(--ps-card);
+}
+.ps-bar b {
+	max-width: 100%;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-size: 11px;
+	font-weight: 580;
+	line-height: 14px;
+}
+.ps-ink {
+	position: absolute;
+	z-index: 0;
+	top: 5px;
+	bottom: 5px;
+	left: 5px;
+	width: calc((100% - 10px) / 4);
+	border-radius: 26px;
+	corner-shape: round;
+	background: color-mix(in oklab, var(--brand) 11%, transparent);
+	translate: calc(var(--i) * 100%) 0;
+	transition: translate 0.3s var(--ps-ease);
+}
+
+/* ---------- 横屏：左边一列，底栏竖着 ---------- */
+.ps[data-land] {
+	flex-direction: row;
+	padding-top: 0;
+	--ps-nav: 0px;
+	--ps-nb: 0px;
+}
+.ps[data-land] .ps-main {
+	min-width: 0;
+	margin-left: 66px;
+}
+.ps[data-land] .ps-nav {
+	inset: 8px auto 8px 8px;
+	width: 58px;
+}
+.ps[data-land] .ps-bar {
+	grid-template: repeat(4, 1fr) / 1fr;
+	height: 100%;
+	border-radius: 29px;
+}
+.ps[data-land] .ps-bar button {
+	border-radius: 24px;
+}
+.ps[data-land] .ps-bar b {
+	font-size: 10px;
+}
+.ps[data-land] .ps-ink {
+	right: 5px;
+	bottom: auto;
+	width: auto;
+	height: calc((100% - 10px) / 4);
+	translate: 0 calc(var(--i) * 100%);
 }
 
 /* ---------- 减少动效：跟全站设置走 ---------- */

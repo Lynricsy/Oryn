@@ -65,7 +65,7 @@ import {
 	useSwitchSection,
 } from "./useSection";
 
-const ICONS = {
+export const ICONS = {
 	threads: "chats",
 	assistant: "sparkle",
 	projects: "folder",

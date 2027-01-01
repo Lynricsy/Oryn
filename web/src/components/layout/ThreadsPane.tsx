@@ -66,7 +66,6 @@ import { Icon } from "../ui/icons";
 import { IconButton, ThreadStateIcon } from "../ui/primitives";
 import { EmptyLine } from "../ui/QueryState";
 import { hoverCard } from "./hover-card/target";
-import { PHONE_DEPTH, PhoneLine, PhoneLook } from "./phone/PhoneLine";
 import {
 	CardGlyph,
 	CountPill,
@@ -82,6 +81,7 @@ import {
 	useNow,
 	usePaneLink,
 } from "./pane-parts";
+import { PHONE_DEPTH, PhoneLine, PhoneLook } from "./phone/PhoneLine";
 import { ReviewBranch, ReviewMark } from "./ReviewBranch";
 
 type Project = Schemas["Project"];
@@ -469,125 +469,127 @@ export const ThreadRow = memo(function ThreadRow({
 	const branch = (
 		<>
 			{row ?? (
-			<ThreadLink thread={thread} depth={depth} phone={false} t={t}>
-				{hue !== undefined && (
-					<span
-						aria-hidden
-						className="thread-mark absolute top-2 left-0.5 h-4 w-[3px] rounded-full"
-						style={hueVar(hue)}
-					/>
-				)}
-				<span className="flex h-8 items-center gap-2">
-					<ThreadStateIcon
-						state={displayState}
-						size={14}
-						work={thread}
-						// 上卷到子孙的出错时不是自身的原因；只有自身出错才看自身的 error（崩溃 → 「上一轮异常结束」）
-						error={thread.state === "error" ? thread.error : undefined}
-					/>
-					{card.icon ? (
-						<CardGlyph icon={card.icon} />
-					) : (
-						<RowFace thread={thread} />
-					)}
-					<span
-						className={`min-w-0 flex-1 truncate ${thread.unread ? "font-medium text-fg" : ""}`}
-					>
-						{title}
-					</span>
-					{project && <ProjectMark name={project.name} icon={project.icon} />}
-					{thread.review?.state === "passed" && (
-						<ReviewMark review={thread.review} />
-					)}
-					{thread.schedule?.enabled && (
-						// 线程内定时：只是一个无文字的时钟图标（不进链接的 textContent）
-						<span
-							role="img"
-							data-schedule=""
-							aria-label={t("sidebar.scheduled")}
-							title={t("sidebar.scheduled")}
-							className="inline-flex shrink-0 text-faint"
-						>
-							<Icon name="clock" size={12} aria-hidden />
-						</span>
-					)}
-					{thread.pulls?.length ? (
-						// 关联的 GitHub PR（M14）：打开的 PR 有 CI 失败时错误色；全部已合并时用合并图标
-						<span
-							role="img"
-							data-pr=""
-							aria-label={t("sidebar.pullRequest")}
-							title={t("sidebar.pullRequest")}
-							className={`inline-flex shrink-0 ${thread.pulls.some((p) => p.checks === "failure" && p.state === "open") ? "text-err" : "text-faint"}`}
-						>
-							<Icon
-								name={
-									thread.pulls.every((p) => p.state === "merged")
-										? "merge"
-										: "pullRequest"
-								}
-								size={12}
-								aria-hidden
-							/>
-						</span>
-					) : null}
-					{thread.childCount ? (
-						<span
-							data-count={`${thread.childDoneCount ?? 0}/${thread.childCount}`}
-							className="inline-flex h-[18px] shrink-0 items-center gap-0.5 rounded-sm border border-fg/12 pr-1.5 pl-1 font-semibold text-2xs text-muted tabular-nums leading-none after:content-[attr(data-count)]"
-						>
-							<Icon name="fork" size={11} aria-hidden />
-						</span>
-					) : thread.unread ? null : (
+				<ThreadLink thread={thread} depth={depth} phone={false} t={t}>
+					{hue !== undefined && (
 						<span
 							aria-hidden
-							data-time={time ?? formatRelative(activityOf(thread), now)}
-							className="shrink-0 font-normal text-2xs text-faint tabular-nums after:content-[attr(data-time)]"
+							className="thread-mark absolute top-2 left-0.5 h-4 w-[3px] rounded-full"
+							style={hueVar(hue)}
 						/>
 					)}
-					{thread.unread && (
+					<span className="flex h-8 items-center gap-2">
+						<ThreadStateIcon
+							state={displayState}
+							size={14}
+							work={thread}
+							// 上卷到子孙的出错时不是自身的原因；只有自身出错才看自身的 error（崩溃 → 「上一轮异常结束」）
+							error={thread.state === "error" ? thread.error : undefined}
+						/>
+						{card.icon ? (
+							<CardGlyph icon={card.icon} />
+						) : (
+							<RowFace thread={thread} />
+						)}
 						<span
-							role="img"
-							className="mr-0.5 h-[7px] w-[7px] shrink-0 rounded-full bg-accent ring-[3px] ring-accent/20"
-							aria-label={t("sidebar.unread")}
-						/>
-					)}
-				</span>
-				{activity && (
-					<span
-						aria-hidden
-						data-activity={activity}
-						className="-mt-1.5 truncate pb-1.5 pl-[22px] font-normal text-2xs text-faint after:content-[attr(data-activity)]"
-					/>
-				)}
-				{failure && (
-					<span
-						data-failure=""
-						title={thread.error?.reason || failure}
-						className="-mt-1.5 truncate pb-1.5 pl-[22px] font-normal text-2xs text-err"
-					>
-						{failure}
-					</span>
-				)}
-				{waiting && (
-					<span
-						data-waiting-for=""
-						className="-mt-1.5 flex min-w-0 items-center gap-2 pb-1.5 pl-[22px] font-normal text-2xs"
-					>
-						<span className="min-w-0 flex-1 truncate text-muted">{asking}</span>
-						{asked && asked.count > 1 && (
-							<span className="shrink-0 text-faint tabular-nums">
-								{t("attention.ask.count", { count: asked.count })}
+							className={`min-w-0 flex-1 truncate ${thread.unread ? "font-medium text-fg" : ""}`}
+						>
+							{title}
+						</span>
+						{project && <ProjectMark name={project.name} icon={project.icon} />}
+						{thread.review?.state === "passed" && (
+							<ReviewMark review={thread.review} />
+						)}
+						{thread.schedule?.enabled && (
+							// 线程内定时：只是一个无文字的时钟图标（不进链接的 textContent）
+							<span
+								role="img"
+								data-schedule=""
+								aria-label={t("sidebar.scheduled")}
+								title={t("sidebar.scheduled")}
+								className="inline-flex shrink-0 text-faint"
+							>
+								<Icon name="clock" size={12} aria-hidden />
 							</span>
 						)}
-						<Waited
-							since={thread.stateChangedAt}
-							now={now ?? Date.now()}
-							className="shrink-0"
-						/>
+						{thread.pulls?.length ? (
+							// 关联的 GitHub PR（M14）：打开的 PR 有 CI 失败时错误色；全部已合并时用合并图标
+							<span
+								role="img"
+								data-pr=""
+								aria-label={t("sidebar.pullRequest")}
+								title={t("sidebar.pullRequest")}
+								className={`inline-flex shrink-0 ${thread.pulls.some((p) => p.checks === "failure" && p.state === "open") ? "text-err" : "text-faint"}`}
+							>
+								<Icon
+									name={
+										thread.pulls.every((p) => p.state === "merged")
+											? "merge"
+											: "pullRequest"
+									}
+									size={12}
+									aria-hidden
+								/>
+							</span>
+						) : null}
+						{thread.childCount ? (
+							<span
+								data-count={`${thread.childDoneCount ?? 0}/${thread.childCount}`}
+								className="inline-flex h-[18px] shrink-0 items-center gap-0.5 rounded-sm border border-fg/12 pr-1.5 pl-1 font-semibold text-2xs text-muted tabular-nums leading-none after:content-[attr(data-count)]"
+							>
+								<Icon name="fork" size={11} aria-hidden />
+							</span>
+						) : thread.unread ? null : (
+							<span
+								aria-hidden
+								data-time={time ?? formatRelative(activityOf(thread), now)}
+								className="shrink-0 font-normal text-2xs text-faint tabular-nums after:content-[attr(data-time)]"
+							/>
+						)}
+						{thread.unread && (
+							<span
+								role="img"
+								className="mr-0.5 h-[7px] w-[7px] shrink-0 rounded-full bg-accent ring-[3px] ring-accent/20"
+								aria-label={t("sidebar.unread")}
+							/>
+						)}
 					</span>
-				)}
-			</ThreadLink>
+					{activity && (
+						<span
+							aria-hidden
+							data-activity={activity}
+							className="-mt-1.5 truncate pb-1.5 pl-[22px] font-normal text-2xs text-faint after:content-[attr(data-activity)]"
+						/>
+					)}
+					{failure && (
+						<span
+							data-failure=""
+							title={thread.error?.reason || failure}
+							className="-mt-1.5 truncate pb-1.5 pl-[22px] font-normal text-2xs text-err"
+						>
+							{failure}
+						</span>
+					)}
+					{waiting && (
+						<span
+							data-waiting-for=""
+							className="-mt-1.5 flex min-w-0 items-center gap-2 pb-1.5 pl-[22px] font-normal text-2xs"
+						>
+							<span className="min-w-0 flex-1 truncate text-muted">
+								{asking}
+							</span>
+							{asked && asked.count > 1 && (
+								<span className="shrink-0 text-faint tabular-nums">
+									{t("attention.ask.count", { count: asked.count })}
+								</span>
+							)}
+							<Waited
+								since={thread.stateChangedAt}
+								now={now ?? Date.now()}
+								className="shrink-0"
+							/>
+						</span>
+					)}
+				</ThreadLink>
 			)}
 			{!inbox && (
 				<ReviewBranch

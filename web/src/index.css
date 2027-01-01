@@ -1593,6 +1593,30 @@ main.pt-safe[data-safe-bleed] {
 	.sink-card[data-open] {
 		--sink-p: 1;
 	}
+	/* 整页侧栏：对话整张滑出去，侧栏跟着挪一点；没有露出的那条，也就没有圆角 */
+	.sink-root[data-page] {
+		--sink-w: 100%;
+	}
+	.sink-root[data-page] .sink-card {
+		translate: calc(100% * var(--sink-p)) 0;
+		transition-duration: 320ms;
+	}
+	.sink-root[data-page] .sink-edge {
+		display: none;
+	}
+	.sink-root[data-page] .sink-sidebar {
+		visibility: hidden;
+		translate: -22% 0;
+		transition:
+			translate 320ms var(--ease),
+			visibility 0s 320ms;
+	}
+	.sink-root[data-page]:has(> .sink-card:is([data-open], [data-dragging]))
+		.sink-sidebar {
+		visibility: visible;
+		translate: 0 0;
+		transition-delay: 0s;
+	}
 	.sink-card[data-dragging],
 	.sink-card[data-instant] {
 		transition: none;

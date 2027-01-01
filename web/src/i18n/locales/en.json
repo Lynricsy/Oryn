@@ -309,7 +309,28 @@
 		"waitingThreads": "Waiting threads",
 		"moreThreads_one": "{{count}} more thread",
 		"moreThreads_other": "{{count}} more threads",
-		"showFewer": "Show fewer"
+		"showFewer": "Show fewer",
+		"n": {
+			"wait": "{{count}} waiting",
+			"err": "{{count}} failed",
+			"run": "{{count}} running",
+			"new": "{{count}} new"
+		},
+		"jumpTo": "Go to {{label}}",
+		"restCount": "{{count}} more",
+		"threadCount_one": "{{count}} thread",
+		"threadCount_other": "{{count}} threads",
+		"moreAsks": "{{count}} more",
+		"noThreadsHere": "No threads",
+		"ranTimes_one": "Ran once",
+		"ranTimes_other": "Ran {{count}} times",
+		"muted": "Muted",
+		"childrenDone": "{{done}} of {{count}} sub-threads done",
+		"backTo": "Back to “{{name}}”",
+		"backPage": "Back to the last page",
+		"chat": "Chat",
+		"back": "Back",
+		"newThreadShort": "New"
 	},
 	"hoverCard": {
 		"project": "Project",
