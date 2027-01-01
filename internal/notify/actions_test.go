@@ -1,6 +1,7 @@
 package notify
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -290,6 +292,61 @@ func TestPushUnclear(t *testing.T) {
 	}
 }
 
+type waitingAnswerThreads struct {
+	*fakeThreads
+	threadID string
+	entered  chan struct{}
+	release  chan struct{}
+}
+
+func (w *waitingAnswerThreads) UIResponse(ctx context.Context, threadID string, frame json.RawMessage) error {
+	if threadID == w.threadID {
+		close(w.entered)
+		select {
+		case <-w.release:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return w.fakeThreads.UIResponse(ctx, threadID, frame)
+}
+
+func TestAnswerWhileAnotherThreadWaits(t *testing.T) {
+	f := newFixture(t)
+	a, b := f.thread("a"), f.thread("b")
+	first := f.inputNotification(a, "r1", uiFrame("r1"))
+	second := f.inputNotification(b, "r2", uiFrame("r2"))
+	w := &waitingAnswerThreads{f.th, a, make(chan struct{}), make(chan struct{})}
+	f.s.th = w
+
+	// 两次独立的通知按钮请求，第一条在等线程确认，不应拖住另一条。
+	ctx, cancel := context.WithTimeout(f.ctx, 2*time.Second)
+	defer cancel()
+	one := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/v1/notifications/"+first.ID+"/answer", nil)
+	two := httptest.NewRequest(http.MethodPost, "/api/v1/notifications/"+second.ID+"/answer", nil)
+	done := make(chan error, 1)
+	go func() {
+		_, err := f.s.Answer(one.Context(), first.ID, 1)
+		done <- err
+	}()
+	select {
+	case <-w.entered:
+	case err := <-done:
+		t.Fatalf("first answer did not reach UIResponse: %v", err)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	tid, err := f.s.Answer(two.Context(), second.ID, 1)
+	close(w.release)
+	require.NoError(t, <-done)
+	require.NoError(t, err)
+	assert.Equal(t, b, tid)
+	calls := f.th.UICalls()
+	require.Len(t, calls, 2)
+	assert.JSONEq(t, `{"type":"extension_ui_response","id":"r2","value":"B"}`, string(calls[0].Frame))
+	assert.JSONEq(t, `{"type":"extension_ui_response","id":"r1","value":"B"}`, string(calls[1].Frame))
+}
+
 func TestAnswer(t *testing.T) {
 	f := newFixture(t)
 	id := f.thread("t")
@@ -345,6 +402,65 @@ func TestAnswer(t *testing.T) {
 
 	_, err = f.s.Answer(f.ctx, "ntf_missing", 0)
 	assert.ErrorIs(t, err, ErrNotFound)
+}
+
+func TestPrepareHeldNotification(t *testing.T) {
+	f := newFixture(t)
+	id := f.thread("t")
+	ask := f.inputNotification(id, "pick", json.RawMessage(`{"type":"extension_ui_request","id":"pick","method":"ask",
+		"questions":[{"id":"q","question":"选哪个？","options":[{"label":"甲"},{"label":"乙"}]}]}`))
+	first, text := 0, "1"
+	tid, resp, err := f.s.PrepareHeldNotification(f.ctx, ask.ID, &first, nil)
+	require.NoError(t, err)
+	assert.Equal(t, id, tid)
+	assert.JSONEq(t, `{"type":"extension_ui_response","id":"pick","answers":[{"id":"q","selectedOptions":["甲"]}]}`, string(resp))
+
+	// 四个选项的提问不能用通知按钮答，但能自己写；「1」不是第一项。
+	many := f.inputNotification(id, "r1", asks["ask"])
+	tid, resp, err = f.s.PrepareHeldNotification(f.ctx, many.ID, nil, &text)
+	require.NoError(t, err)
+	assert.Equal(t, id, tid)
+	assert.JSONEq(t, `{"type":"extension_ui_response","id":"r1","answers":[{"id":"q","selectedOptions":[],"customInput":"1"}]}`, string(resp))
+	_, _, err = f.s.PrepareHeldNotification(f.ctx, many.ID, &first, nil)
+	assert.ErrorIs(t, err, errNotAnswerable)
+
+	var te *threads.Error
+	_, _, err = f.s.PrepareHeldNotification(f.ctx, ask.ID, nil, nil)
+	require.ErrorAs(t, err, &te)
+	assert.Equal(t, "invalid_request", te.Code)
+	_, _, err = f.s.PrepareHeldNotification(f.ctx, ask.ID, &first, &text)
+	require.ErrorAs(t, err, &te)
+	assert.Equal(t, "invalid_request", te.Code)
+
+	outside, blank := 2, " \n"
+	_, _, err = f.s.PrepareHeldNotification(f.ctx, ask.ID, &outside, nil)
+	assert.ErrorIs(t, err, errInvalidOption)
+	_, _, err = f.s.PrepareHeldNotification(f.ctx, ask.ID, nil, &blank)
+	assert.ErrorIs(t, err, errInvalidText)
+	f.s.InputResolved(id, "pick")
+	f.flush()
+	_, _, err = f.s.PrepareHeldNotification(f.ctx, ask.ID, &first, nil)
+	assert.ErrorIs(t, err, errInputResolved)
+	assert.Empty(t, f.th.UICalls(), "准备应答不能提前送出")
+}
+
+func TestPrepareHeldNotificationRejectsApproval(t *testing.T) {
+	f := newFixture(t)
+	id := f.thread("t")
+	approval := frame(map[string]any{"method": "select", "title": "Allow tool: bash\nCommand: ls", "options": []string{"Approve", "Deny"}})
+	n := f.inputNotification(id, "r1", approval)
+	first := 0
+	_, resp, err := f.s.PrepareHeldNotification(f.ctx, n.ID, &first, nil)
+	assert.ErrorIs(t, err, errNotAnswerable)
+	assert.Nil(t, resp)
+	assert.Empty(t, f.th.UICalls())
+
+	// 审批仍能通过原来的通知按钮直接答。
+	_, err = f.s.Answer(f.ctx, n.ID, first)
+	require.NoError(t, err)
+	calls := f.th.UICalls()
+	require.Len(t, calls, 1)
+	assert.JSONEq(t, `{"type":"extension_ui_response","id":"r1","value":"Approve"}`, string(calls[0].Frame))
 }
 
 // API 列表上的 quickAnswer：可一触作答的未决 input 带完整问题与选项（不受推送正文上限约束）；

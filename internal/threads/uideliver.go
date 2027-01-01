@@ -84,8 +84,10 @@ func (s *Service) CheckUIResponse(ctx context.Context, threadID, key string, fra
 type uiDelivery struct {
 	id, key string
 	// frame 原样交给 agent 流，orbd 确认读入时按它的首字节地址对上命令日志里的那一行。
-	frame []byte
-	sent  bool
+	frame        []byte
+	sent         bool
+	heldID       string // 第一次交给流前必须落库的暂存标识。
+	firstAttempt bool   // 从 held 首次认领的作答，重放时没等到请求就确定没有交过。
 	// waking 表示还没等到环境就绪；deadline 是环境就绪之后等 agent 流的截止时间，从就绪（登记时已就绪则从登记）算起。
 	waking   bool
 	deadline time.Time
@@ -109,8 +111,8 @@ func (d *uiDelivery) same(key string, frame []byte) bool {
 }
 
 // holdAnswerLocked 登记一次作答并立即尝试写出。调用方持有 t.mu。
-func (s *Service) holdAnswerLocked(t *thread, id, key string, frame json.RawMessage) *uiDelivery {
-	d := &uiDelivery{id: id, key: key, frame: bytes.Clone(frame), done: make(chan struct{})}
+func (s *Service) holdAnswerLocked(t *thread, id, key string, frame json.RawMessage, heldID string, replay bool) *uiDelivery {
+	d := &uiDelivery{id: id, key: key, frame: bytes.Clone(frame), done: make(chan struct{}), heldID: heldID, firstAttempt: heldID != "" && !replay}
 	if t.answering == nil {
 		t.answering = map[string]*uiDelivery{}
 	}
@@ -168,7 +170,19 @@ func (s *Service) flushAnswersLocked(t *thread) {
 		return
 	}
 	for _, d := range t.answering {
-		if d.sent || !t.live.HasUI(d.id) || !t.agent.send(d.frame) {
+		if d.sent || !t.live.HasUI(d.id) {
+			continue
+		}
+		if d.heldID != "" {
+			// 先提交再交给写循环。标记与实际写出之间退出也要按不确定处理。
+			n, err := s.st.Q.MarkHeldAttempt(s.ctx, d.heldID)
+			if err != nil || n != 1 {
+				s.settleAnswerLocked(t, d, errAnswerUndelivered())
+				continue
+			}
+			d.heldID = ""
+		}
+		if !t.agent.send(d.frame) {
 			continue
 		}
 		d.sent = true
@@ -214,6 +228,10 @@ func (s *Service) failAnswersLocked(t *thread) {
 func (s *Service) reconcileAnswersLocked(t *thread) {
 	for _, d := range t.answering {
 		if !t.live.HasUI(d.id) {
+			if d.firstAttempt && !d.sent {
+				s.settleAnswerLocked(t, d, ErrUIExpired)
+				continue
+			}
 			t.answered.doubt(d.id)
 			s.settleAnswerLocked(t, d, errAnswerUnconfirmed())
 		}
