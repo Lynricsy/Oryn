@@ -1563,6 +1563,19 @@ func (s *Service) onFrame(ctx context.Context, t *thread, orbID string, line []b
 		t.mu.Unlock()
 		return
 	}
+	if h != nil && h.Type == "extension_ui_request" && h.Method == "form" {
+		if _, ended := t.answered.by(h.ID); ended {
+			t.mu.Unlock()
+			return
+		}
+	}
+	if h != nil && h.Type == "tool_execution_start" && h.ToolName == askTool {
+		// 丢帧恢复可能与尚在缓冲里的原开始帧重叠，不广播第二次，也不重置工具时钟。
+		if slot := t.live.tools[h.ToolCallID]; slot != nil && slot.start != nil {
+			t.mu.Unlock()
+			return
+		}
+	}
 	if !t.unsynced { // 断线后补来的帧是之前发生的，收到的时刻不是它的时刻：不记，页面就不显示时长
 		frame = stampFrame(frame, h, s.now())
 	}
@@ -1656,8 +1669,11 @@ func (s *Service) onFrame(ctx context.Context, t *thread, orbID string, line []b
 			s.settleAnswerLocked(t, d, ErrUIExpired)
 		}
 	}
+	if eff.askRecognized != "" {
+		s.askRecognizedLocked(t, eff.askRecognized)
+	}
 	if eff.UIRequested != "" {
-		s.observer().InputRequested(InputEvent{ThreadID: t.id, RequestID: eff.UIRequested, Frame: frame, Ask: t.live.fromAsk(frame)})
+		s.observer().InputRequested(InputEvent{ThreadID: t.id, RequestID: eff.UIRequested, Frame: frame, Ask: t.live.forms.StartFor(eff.UIRequested) != nil})
 		s.flushAnswersLocked(t)
 	}
 	if eff.PlanProposed {
