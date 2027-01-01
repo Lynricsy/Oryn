@@ -379,6 +379,8 @@ export function DoneBody({
 	}, [query.data]);
 	const detail =
 		query.data ?? (held && kept.current ? kept.current : query.data);
+	// 没有这次的记录才看完成通知；有记录时通知里可能是上一轮的话
+	const said = result ? result.excerpt : preview;
 	const waiting = result?.excerpt ? (
 		<p className="m-0 text-sm leading-relaxed">{result.excerpt}</p>
 	) : (
@@ -406,9 +408,9 @@ export function DoneBody({
 							/>
 						</Suspense>
 					</div>
-				) : !detail && preview ? (
+				) : !detail && said ? (
 					<p className="m-0 whitespace-pre-wrap text-fg text-sm leading-relaxed">
-						{preview}
+						{said}
 					</p>
 				) : (
 					<p className="m-0 text-muted text-sm">

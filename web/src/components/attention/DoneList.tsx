@@ -3,6 +3,7 @@
  */
 import {
 	type CSSProperties,
+	memo,
 	type ReactNode,
 	type RefObject,
 	useLayoutEffect,
@@ -36,7 +37,7 @@ import { activityOf, type InboxItem } from "../../lib/inbox";
 import { LEAVE_MS } from "../../lib/list-presence";
 import { reducedMotion } from "../../lib/motion";
 import { parseTitleCard } from "../../lib/title";
-import { patchThread } from "../../state/actions";
+import { markThreads } from "../../state/actions";
 import { showToast } from "../../state/toasts";
 import { useBotName } from "../assistant/bot-name";
 import { prIcon, prStatusText } from "../github/PrChip";
@@ -71,28 +72,24 @@ export type MarkSeen = (threads: readonly Thread[]) => Promise<void>;
 /** 看完：标为已读并能放回去。一次几条时有几条没标上就说原因，已经标上的照样能放回。 */
 export function useMarkSeen(): MarkSeen {
 	const { t } = useTranslation();
+	const mark = async (ids: readonly string[], unread: boolean) => {
+		const { done, error } = await markThreads(ids, unread);
+		if (error !== undefined)
+			showToast({ text: describeError(error, t), tone: "err" });
+		return done;
+	};
 	return async (threads) => {
-		const done = await Promise.allSettled(
-			threads.map((x) => patchThread(x.id, { unread: false })),
+		const ids = await mark(
+			threads.map((x) => x.id),
+			false,
 		);
-		const ids = threads
-			.filter((_, i) => done[i]?.status === "fulfilled")
-			.map((x) => x.id);
-		const failed = done.find((r) => r.status === "rejected");
-		if (failed)
-			showToast({ text: describeError(failed.reason, t), tone: "err" });
 		if (ids.length === 0) return;
 		showToast({
 			id: "inbox-seen",
 			text: t("inbox.done.seenMany", { count: ids.length }),
 			action: {
 				label: t("inbox.done.putBack"),
-				run: () => {
-					for (const id of ids)
-						patchThread(id, { unread: true }).catch((e: unknown) =>
-							showToast({ text: describeError(e, t), tone: "err" }),
-						);
-				},
+				run: () => void mark(ids, true),
 			},
 		});
 	};
@@ -313,23 +310,23 @@ function useFold(ref: RefObject<HTMLElement | null>, leaving: boolean): void {
 	useLayoutEffect(() => {
 		const el = ref.current;
 		if (!leaving || !el) return;
-		settle(
-			el,
-			[
-				{
-					height: `${heightOf(el)}px`,
-					borderBottomWidth: getComputedStyle(el).borderBottomWidth || "0px",
-					opacity: 1,
-					overflow: "clip",
-				},
-				{
-					height: "0px",
-					borderBottomWidth: "0px",
-					opacity: 0,
-					overflow: "clip",
-				},
-			],
-			{ fill: "both" },
+		const height = `${heightOf(el)}px`;
+		const line = getComputedStyle(el).borderBottomWidth || "0px";
+		// 画面更新前再动手：几百条一起走时先量完所有的高度，不然每量一条都要重新排一遍版
+		queueMicrotask(() =>
+			settle(
+				el,
+				[
+					{ height, borderBottomWidth: line, opacity: 1, overflow: "clip" },
+					{
+						height: "0px",
+						borderBottomWidth: "0px",
+						opacity: 0,
+						overflow: "clip",
+					},
+				],
+				{ fill: "both" },
+			),
 		);
 	}, [ref, leaving]);
 }
@@ -384,22 +381,31 @@ function DayHead({
 	);
 }
 
-export function DoneRow({
-	item,
-	brief,
-	when,
-	motion,
-	result,
-	preview,
-	project,
-	showFrom,
-	now,
-	open,
-	onOpen,
-	onSeen,
-	onSending,
-	onArchive,
-}: {
+/** 一行里要回到页面去做的事。 */
+export interface RowActs {
+	open(thread: Thread, open: boolean): void;
+	seen: MarkSeen;
+	/** 回一句：开始发是 true，没发出去是 false */
+	sending(thread: Thread, on: boolean): void;
+	archive(thread: Thread): void;
+}
+
+/** 引用一直不变、做的总是最近一次渲染给的：不让回调换新带着几百行一起重画。 */
+export function useRowActs(acts: RowActs): RowActs {
+	const latest = useRef(acts);
+	useLayoutEffect(() => {
+		latest.current = acts;
+	});
+	const [fixed] = useState<RowActs>(() => ({
+		open: (...a) => latest.current.open(...a),
+		seen: (...a) => latest.current.seen(...a),
+		sending: (...a) => latest.current.sending(...a),
+		archive: (...a) => latest.current.archive(...a),
+	}));
+	return fixed;
+}
+
+interface RowProps {
 	item: DoneItem;
 	/** 缩成一行 */
 	brief: boolean;
@@ -415,12 +421,37 @@ export function DoneRow({
 	showFrom: boolean;
 	now: number;
 	open: boolean;
-	onOpen: (open: boolean) => void;
-	onSeen: MarkSeen;
-	/** 回一句：开始发是 true，没发出去是 false */
-	onSending: (on: boolean) => void;
-	onArchive: (thread: Thread) => void;
-}): ReactNode {
+	acts: RowActs;
+}
+
+/** 别的线程有变化时清单会重算，条目与动效是新对象、内容没变的行不用重画。 */
+function sameRow(a: RowProps, b: RowProps): boolean {
+	const { item: ai, motion: am, ...ap } = a;
+	const { item: bi, motion: bm, ...bp } = b;
+	return (
+		ai.thread === bi.thread &&
+		ai.leaving === bi.leaving &&
+		ai.held === bi.held &&
+		am.className === bm.className &&
+		(am.style as Record<string, unknown> | undefined)?.["--i"] ===
+			(bm.style as Record<string, unknown> | undefined)?.["--i"] &&
+		(Object.keys(ap) as (keyof typeof ap)[]).every((k) => ap[k] === bp[k])
+	);
+}
+
+export const DoneRow = memo(function DoneRow({
+	item,
+	brief,
+	when,
+	motion,
+	result,
+	preview,
+	project,
+	showFrom,
+	now,
+	open,
+	acts,
+}: RowProps): ReactNode {
 	const { t } = useTranslation();
 	const navigate = useNavigate();
 	const { thread } = item;
@@ -464,14 +495,15 @@ export function DoneRow({
 				?.querySelector<HTMLElement>("[data-done-check]")
 				?.focus({ preventScroll: true });
 		}
-		void onSeen([thread]).finally(() => setPressed(false));
+		void acts.seen([thread]).finally(() => setPressed(false));
 	};
 	const ctxRef = useContextTarget<HTMLDivElement>({
 		items: () =>
 			threadRowGroups(thread, { to: workThreadPath(thread), navigate, t }),
 	});
 	const title = parseTitleCard(thread.title).text || t("thread.untitled");
-	const say = result?.excerpt || preview;
+	// 有这次的记录就只认它：停下时没说话的，完成通知里留着的是上一轮的话
+	const say = result ? result.excerpt : preview;
 	const changes = result?.changes;
 	const unresolved = leftOpen(thread);
 	const pull = thread.pulls?.[0];
@@ -482,7 +514,7 @@ export function DoneRow({
 			? null
 			: (li.current?.getBoundingClientRect().top ?? null);
 		refocus.current = true;
-		onOpen(!on);
+		acts.open(thread, !on);
 	};
 	// 一行和三行的标题是两个按钮，换过去时把焦点带上
 	const refocus = useRef(false);
@@ -677,8 +709,8 @@ export function DoneRow({
 							held={item.held}
 							onSeen={press}
 							onClose={toggle}
-							onSending={onSending}
-							onArchive={() => onArchive(thread)}
+							onSending={(x) => acts.sending(thread, x)}
+							onArchive={() => acts.archive(thread)}
 							onReplied={() =>
 								showToast({
 									text: t("inbox.done.replied", { name: face.name }),
@@ -690,7 +722,7 @@ export function DoneRow({
 			</div>
 		</li>
 	);
-}
+}, sameRow);
 
 /** 按项目分组时行里的来处：派它的 Space 或 Bot，头像加名字。 */
 function RowFrom({ thread }: { thread: Thread }): ReactNode {

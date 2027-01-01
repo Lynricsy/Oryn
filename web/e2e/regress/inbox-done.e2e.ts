@@ -12,7 +12,9 @@ const rowTop = (page: Page, id: string) =>
 		.locator(`[data-done-row="${id}"]`)
 		.evaluate((el) => el.getBoundingClientRect().top);
 const toggle = (page: Page, id: string) =>
-	page.locator(`[data-done-row="${id}"] [data-inbox-row] button[aria-expanded]`);
+	page.locator(
+		`[data-done-row="${id}"] [data-inbox-row] button[aria-expanded]`,
+	);
 
 /** 把第一条滚到屏幕中间，返回前两条的 id。 */
 async function open(page: Page, scene = "many"): Promise<[string, string]> {

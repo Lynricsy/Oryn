@@ -416,7 +416,7 @@
 			"seenOne": "Done with {{title}}",
 			"seenMany_one": "{{count}} marked as seen",
 			"seenMany_other": "{{count}} marked as seen",
-			"asleep": "The environment is asleep, so this change can’t be shown here. Opening the chat wakes it.",
+			"asleep": "The environment is asleep. You can see the exact changes once it wakes up.",
 			"held": {
 				"running": "Running again",
 				"waiting": "Waiting for you",

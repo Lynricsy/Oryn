@@ -26,6 +26,7 @@ import {
 	live as liveItem,
 	type MarkSeen,
 	useMarkSeen,
+	useRowActs,
 } from "../components/attention/DoneList";
 import { UpcomingList } from "../components/attention/UpcomingList";
 import { useBlocks } from "../components/attention/use-blocks";
@@ -242,6 +243,12 @@ export function InboxPage(): ReactNode {
 		for (const x of list)
 			if (indexStore.getState().threads[x.id]?.unread) letGo(x.id, false);
 	};
+	const acts = useRowActs({
+		open: (thread, on) => setOpened(on ? { at: thread } : null),
+		seen: onSeen,
+		sending: (thread, on) => letGo(thread.id, on),
+		archive: onArchive,
+	});
 	const counts = useMemo(() => {
 		const c: Record<InboxState, number> = {
 			you: queue.length,
@@ -313,10 +320,7 @@ export function InboxPage(): ReactNode {
 					showFrom={groupBy === "project"}
 					now={now}
 					open={opened?.at.id === item.thread.id}
-					onOpen={(open) => setOpened(open ? { at: item.thread } : null)}
-					onSeen={onSeen}
-					onSending={(on) => letGo(item.thread.id, on)}
-					onArchive={onArchive}
+					acts={acts}
 				/>
 			);
 		return (

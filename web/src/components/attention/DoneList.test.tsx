@@ -27,6 +27,8 @@ const ITER = "space:spc_01JD0000000000000000ITER01";
 
 let server: MockServer;
 let missing: RegExp | null = null;
+/** 清单里一条记录都没有：上线前就做完、对话也取不出话的 */
+let unrecorded = false;
 /** 结论清单先压住不回 */
 let hold: Promise<void> | null = null;
 let release: () => void = () => {};
@@ -44,7 +46,10 @@ async function mount(scene = "many"): Promise<void> {
 					{ code: "not_found", message: "no such endpoint" },
 					{ status: 404 },
 				);
-			if (hold && req.url.endsWith("/thread-results")) await hold;
+			if (req.url.endsWith("/thread-results")) {
+				if (hold) await hold;
+				if (unrecorded) return Response.json({ results: [] });
+			}
 			if (req.url.includes("/api/v1/assistant/attention"))
 				return Response.json({ waiting: [], running: {}, upcoming: [] });
 			return (
@@ -85,6 +90,7 @@ afterEach(() => {
 	toastsStore.setState({ toasts: [] });
 	localStorage.clear();
 	missing = null;
+	unrecorded = false;
 	hold = null;
 	clearKeptDrafts();
 });
@@ -428,6 +434,7 @@ describe("收件箱：做完的活", () => {
 
 	it("什么都没留下的线程：写完成通知的正文，不报错", async () => {
 		missing = /\/threads\/[^/]+\/result$/;
+		unrecorded = true;
 		await mount();
 		const id = idOf(rows(group(ITER))[0]);
 		act(() =>
@@ -447,6 +454,31 @@ describe("收件箱：做完的活", () => {
 		openRow(id);
 		expect(await within(row(id)).findByText("只留下了这句通知")).toBeVisible();
 		expect(within(row(id)).queryByRole("alert")).toBeNull();
+	});
+
+	it("停下时没说话的：不拿上一轮的完成通知顶上", async () => {
+		await mount("edge");
+		const id = idOf(
+			rows(document.body).find((r) =>
+				r.textContent?.includes("重拍发版说明的配图"),
+			),
+		);
+		act(() => {
+			notificationsStore.setState({
+				items: [
+					{
+						id: "ntf_1",
+						threadId: id,
+						kind: "done",
+						title: "",
+						body: "上一轮说的话",
+						createdAt: Date.now(),
+					} as never,
+				],
+			});
+		});
+		expect(await within(row(id)).findByText("中途停下")).toBeVisible();
+		expect(within(row(id)).queryByText("上一轮说的话")).toBeNull();
 	});
 
 	it("控制面还没有这个接口：照旧版的样子，一行一条，点了进对话，仍能标已读和归档", async () => {

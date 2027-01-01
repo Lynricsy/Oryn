@@ -416,7 +416,7 @@
 			"seenOne": "看完了：{{title}}",
 			"seenMany_one": "看完了 {{count}} 件",
 			"seenMany_other": "看完了 {{count}} 件",
-			"asleep": "环境休眠了，在这里看不了这处改动；打开对话会叫醒它",
+			"asleep": "环境休眠了，醒来后才能看具体改了什么",
 			"held": {
 				"running": "又开始跑了",
 				"waiting": "在等你回答",

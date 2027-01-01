@@ -1,7 +1,7 @@
 /**
  * 列表条目的进出（收件箱的行、「Bot 等你的」卡片）：离开的条目再留 LEAVE_MS，带 `leaving` 播收起动画（`.inbox-leave`）、留在原位；
  * 新到的条目（上一次提交里没有这个键）记入 `arrived`，ARRIVE_MS 内带 `.inbox-arrive`。
- * 离场记录按键唯一：同键回来就撤销离场并取消计时器，再次离开换成新记录与新计时器（旧回调已被清掉，删不到新一轮）。
+ * 离场记录按键唯一：同键回来就撤销离场，再次离开记到新一批的计时器上（旧的到点时认不出它，删不到新一轮）。
  * 计时器只在键回来或卸载时清：`items` 随时间重算（如每分钟的 `now`），不能因此取消收起。
  * 首次挂载不算新到（首次出场由页面自己负责）。`keyOf` 与 `order` 须是稳定的函数（模块级），它们不进依赖。
  */
@@ -23,6 +23,7 @@ export function useListPresence<T extends object>(
 	order: (a: T, b: T) => number,
 ): { live: Leaving<T>[]; arrived: ReadonlySet<string> } {
 	const prev = useRef<readonly T[] | null>(null);
+	// 键 → 它所在那一批的计时器：一起离开的一起拿掉，几百条只重画一次
 	const timers = useRef(new Map<string, number>());
 	const arrivals = useRef(new Map<string, number>());
 	const [gone, setGone] = useState<ReadonlyMap<string, T>>(() => new Map());
@@ -45,11 +46,8 @@ export function useListPresence<T extends object>(
 		for (const [k, at] of arrivals.current)
 			if (!keep.has(k) || Date.now() - at >= ARRIVE_MS)
 				arrivals.current.delete(k);
-		for (const [k, t] of timers.current)
-			if (keep.has(k)) {
-				clearTimeout(t);
-				timers.current.delete(k);
-			}
+		for (const k of timers.current.keys())
+			if (keep.has(k)) timers.current.delete(k);
 		const left = (prev.current ?? []).filter((i) => !keep.has(keyOf(i)));
 		prev.current = items;
 		setGone((g) => {
@@ -65,22 +63,20 @@ export function useListPresence<T extends object>(
 			}
 			return next ?? g;
 		});
-		for (const i of left) {
-			const k = keyOf(i);
-			clearTimeout(timers.current.get(k));
-			timers.current.set(
-				k,
-				window.setTimeout(() => {
-					timers.current.delete(k);
-					setGone((g) => {
-						if (!g.has(k)) return g;
-						const next = new Map(g);
-						next.delete(k);
-						return next;
-					});
-				}, LEAVE_MS + LEAVE_SLACK_MS),
-			);
-		}
+		if (left.length === 0) return;
+		const batch = window.setTimeout(() => {
+			// 中途回来过的不归这一批管：它的记录已经撤掉，或换成了后一批的
+			const over = left
+				.map(keyOf)
+				.filter((k) => timers.current.get(k) === batch);
+			for (const k of over) timers.current.delete(k);
+			setGone((g) => {
+				const next = new Map(g);
+				for (const k of over) next.delete(k);
+				return next.size === g.size ? g : next;
+			});
+		}, LEAVE_MS + LEAVE_SLACK_MS);
+		for (const i of left) timers.current.set(keyOf(i), batch);
 	}, [items]);
 	useEffect(() => {
 		const pending = timers.current;
