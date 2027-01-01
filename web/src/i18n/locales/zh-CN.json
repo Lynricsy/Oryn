@@ -631,7 +631,8 @@
 		"quote": "引用",
 		"mute": "静音",
 		"unmute": "取消静音",
-		"members": "{{count}} 个成员"
+		"members_one": "{{count}} 个成员",
+		"members_other": "{{count}} 个成员"
 	},
 	"botHero": {
 		"menu": "{{name}} 的菜单",
