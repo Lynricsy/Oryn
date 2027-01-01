@@ -37,7 +37,7 @@ import {
 } from "../lib/use-expand";
 import { useThread } from "../state/stores";
 import type { LiveTool } from "../state/thread-reducer";
-import { CodeLines, type CodeRow, PictureStrip } from "./parts";
+import { CodeLines, type CodeRow, PictureStrip, Shots } from "./parts";
 import { OnSheet } from "./step-context";
 import { dirOf, fileTitle, shortPath } from "./steps/file";
 import { denialOf, failLines, filesOfCmd } from "./steps/info";
@@ -827,7 +827,7 @@ const PaperFace = memo(function PaperFace({ paper }: { paper: Paper }) {
 				{error ? (
 					<span className="rs-blank">{say("readFailed")}</span>
 				) : image ? (
-					<PictureStrip images={image.images.slice(0, 1)} thumbs />
+					<Shots images={image.images.slice(0, 1)} />
 				) : rows.length > 0 ? (
 					<CodeLines
 						rows={rows}

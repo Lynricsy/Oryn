@@ -1465,3 +1465,28 @@
 .tv-cl-more:is(:hover, :focus-visible) {
 	color: var(--text);
 }
+
+/* 文件名那一条贴着卡边：限高的框也跟着铺到边，不把它裁掉一截 */
+.cl-box:has(
+	> .cl-in > .tv-sec-body > :is(.tv-fh, .tv-fgroup, .tv-fgroups):first-child
+) {
+	margin: -8px -12px 0;
+}
+
+.cl-box
+	> .cl-in:has(
+		> .tv-sec-body > :is(.tv-fh, .tv-fgroup, .tv-fgroups):first-child
+	) {
+	padding: 0 12px;
+}
+
+:root .cl-in > .tv-sec-body > .tv-fh:first-child,
+:root .cl-in > .tv-sec-body > .tv-fgroup:first-child > .tv-fh:first-child,
+:root
+	.cl-in
+	> .tv-sec-body
+	> .tv-fgroups:first-child
+	> .tv-fgroup:first-child
+	> .tv-fh {
+	margin-top: 0;
+}

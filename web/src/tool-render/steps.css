@@ -219,7 +219,8 @@
 }
 
 .fx-origin {
-	padding: 10px 14px 0;
+	display: block;
+	padding: 9px 14px 0;
 	font: 400 12px / 18px var(--sp-mono);
 	color: var(--nt-faint);
 	overflow-wrap: anywhere;

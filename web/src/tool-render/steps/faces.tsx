@@ -191,11 +191,6 @@ export function StepFace({
 		case "thread":
 			return p.status === "ok" ? <ThreadFaceBoard p={p} /> : null;
 		default:
-			// 标题写的是人话，真正调的是哪个方法在这里
-			return p.mcp ? (
-				<Board p={p} className="fx-origin">
-					<code>{`${p.mcp.server} / ${p.mcp.tool}`}</code>
-				</Board>
-			) : null;
+			return null;
 	}
 }

@@ -2474,9 +2474,7 @@ const fromOf = (at: Element): string | undefined =>
 		at.closest<HTMLElement>("[data-from]") ??
 		at.closest(".nt-item")?.querySelector<HTMLElement>("[data-from]")
 	)?.dataset.from;
-const followStep = (e: React.PointerEvent<HTMLDivElement>) => {
-	const box = e.currentTarget;
-	const at = e.target as Element;
+const followStep = (box: HTMLElement, at: Element) => {
 	if (at.closest(".group\\/mm")) return;
 	const item = at.closest<HTMLElement>(".nt-item");
 	for (const x of box.querySelectorAll("[data-hot]"))
@@ -2710,10 +2708,16 @@ function AssistantMessage({
 			data-quote-scope=""
 			{...(ownMenu && {
 				onPointerOver: (e: React.PointerEvent<HTMLDivElement>) => {
-					followStep(e);
 					const at = e.target as Element;
+					followStep(e.currentTarget, at);
 					// 移到菜单上时还是刚才那一步
 					if (!at.closest(".group\\/mm")) setAimed(fromOf(at));
+				},
+				// 点开、收起会换读数：菜单跟着让开
+				onClick: (e: React.MouseEvent<HTMLDivElement>) => {
+					const box = e.currentTarget;
+					const at = e.target as Element;
+					requestAnimationFrame(() => at.isConnected && followStep(box, at));
 				},
 				onPointerLeave: leaveStep,
 			})}

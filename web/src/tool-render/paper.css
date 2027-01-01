@@ -141,13 +141,12 @@ button.rs-paper[data-hidden] {
 	display: none;
 }
 
-.rs-mini:has(.tv-imgs) {
+.rs-mini:has(.ro-shot) {
 	padding: 0 6px 6px;
 	mask-image: none;
 }
 
-.rs-mini .tv-imgs,
-.rs-mini .tv-imgs * {
+.rs-mini > .ro-shot {
 	width: 100%;
 	height: 100%;
 	max-width: none;
@@ -307,7 +306,13 @@ button.rs-paper[data-hidden] {
 	display: none;
 }
 
-.rs-scroll > [data-block] > .tv-card > .tv-body {
+:root
+	.tx-row
+	.rs-scroll
+	> [data-block]
+	> .tv-card:not(.tv-body .tv-card)
+	> .tv-body {
+	margin: 0;
 	border: 0;
 	background: none;
 }

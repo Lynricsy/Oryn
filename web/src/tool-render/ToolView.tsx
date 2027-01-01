@@ -386,6 +386,10 @@ function ToolCardChrome({
 			/>
 			{body.shown && (
 				<div ref={body.ref} className="tv-body">
+					{/* 标题写的是人话，真正调的是哪个方法在这里 */}
+					{mcp && (
+						<code className="fx-origin">{`${mcp.server} / ${mcp.tool}`}</code>
+					)}
 					{renderer.Input && folded === null && (
 						<ToolSection
 							kind="in"

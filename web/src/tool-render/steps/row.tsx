@@ -48,6 +48,7 @@ import {
 	lastLines,
 	mcpVerb,
 	parseCmd,
+	plainError,
 	planOf,
 	type StepKind,
 	type StepProps,
