@@ -101,7 +101,9 @@
 }
 [data-ask-tiles="beside"] > .tv-ask-opt {
 	flex-direction: row;
-	align-items: stretch;
+}
+[data-ask-tiles="beside"] > .tv-ask-opt > .tv-ask-opt-text {
+	align-self: stretch;
 }
 [data-ask-tiles="beside"] [data-ask-option] {
 	align-items: flex-start;

@@ -266,3 +266,48 @@ test("工作线程的提问：键盘聚焦到图，回车打开；选项没选�
 	await page.keyboard.press("2");
 	await expect(card.getByRole("radio").nth(1)).toBeChecked();
 });
+
+test("答完的记录里竖图并排：圆点、标题、图的上沿都对齐", async ({ page }) => {
+	await page.route("**/files/afl_*/**", (route) =>
+		route.fulfill({
+			contentType: "image/svg+xml",
+			body: picture("tall", 0),
+		}),
+	);
+	await page.addInitScript((thread) => {
+		localStorage.setItem("oryn.debug", "1");
+		let mock: { entries: Map<string, unknown> } | undefined;
+		const shot = (n: number) =>
+			`![](~/library/threads/${thread}/afl_${String(n).repeat(26)}/p.png)`;
+		Object.defineProperty(globalThis, "__orynMock", {
+			configurable: true,
+			get: () => mock,
+			set: (m: { entries: Map<string, unknown> }) => {
+				mock = m;
+				// 演示数据里答过的那张：每个选项配一张图，只有第二个没有说明
+				const text = JSON.stringify(m.entries.get(thread))
+					.replaceAll("每天几点", `每天几点 ${shot(1)}`)
+					.replaceAll("写 cron", `写 cron ${shot(2)}`)
+					.replaceAll("两种一起", `两种一起 ${shot(3)}`)
+					.replaceAll("什么都能写，手机上不好填", "");
+				m.entries.set(thread, JSON.parse(text));
+			},
+		});
+	}, SPACE);
+	await page.goto(`/t/${SPACE}`);
+	await page.getByText("你回答了提问").first().click();
+	const options = page.locator('ul[data-ask-tiles="beside"] > li');
+	await expect(options).toHaveCount(3);
+	const [a, b] = await options.evaluateAll((all) =>
+		all.slice(0, 2).map((li) => {
+			const top = (sel: string) =>
+				li.querySelector(sel)?.getBoundingClientRect().top ?? Number.NaN;
+			return [top(".tv-ask-mark"), top(".tv-ask-opt-text > span"), top("img")];
+		}),
+	);
+	for (const [i, part] of ["圆点", "标题", "图"].entries())
+		expect(
+			Math.abs((a?.[i] ?? Number.NaN) - (b?.[i] ?? Number.NaN)),
+			part,
+		).toBeLessThan(0.5);
+});
