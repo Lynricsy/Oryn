@@ -958,6 +958,10 @@
 		0 0 0 0.5px rgb(255 255 255 / 0.14),
 		0 8px 26px rgb(0 0 0 / 0.5);
 }
+/* 原生底栏看得见：让位给它，仍能命中（遮挡探测靠它） */
+.ps-bar[data-native] {
+	opacity: 0;
+}
 .ps-bar button {
 	position: relative;
 	z-index: 1;

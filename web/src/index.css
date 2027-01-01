@@ -402,11 +402,14 @@ body {
 	overflow-x: visible;
 }
 :root[data-sink-native] .sink-root {
+	--sink-w: 100vw;
 	width: calc(var(--sink-w) + 100vw);
 	overflow: clip;
 }
 :root[data-sink-native] .sink-sidebar {
 	position: fixed;
+	translate: none;
+	transition: none;
 }
 :root[data-sink-native] .sink-card {
 	left: var(--sink-w);
@@ -1566,29 +1569,20 @@ main.pt-safe[data-safe-bleed] {
 		opacity: 1;
 	}
 	/*
-	 * 手机下沉式侧栏（compact）：侧栏常驻底层（页面底色、无外框无圆角），内容是一张卡片，
-	 * 打开时整张卡片右移 --sink-w 露出侧栏、左缘留一条（宽侧栏：底栏胶囊尽量宽，卡片只露窄条）。进度 --sink-p（0 关、1 开；拖动时由手势写入）只驱动平移。
-	 * 卡片四角与屏幕圆角同心：卡片贴满屏幕（间距 0），半径 = max(较大的圆角令牌 2xl, 视口角半径)；静止关闭时不显示（沉浸）。
-	 * 开合时卡片自身的样式只有 translate 在变（合成器动画），其它一律不动：
-	 * - 圆角、发丝线与投影不画在卡片上，画在常驻的 `.sink-edge` 合成层上（SinkLayout），开合只切它的 opacity。
-	 *   以前在卡片上切 border-radius + overflow: clip + box-shadow：桌面 Chromium 追踪里，起步时整张卡片重新栅格化，
-	 *   开合的帧明显变少（Android WebView 上开合卡顿掉帧，转屏不卡）。
-	 *   圆角是「盖角」：`::before` 在四角画出圆弧外那一小块，颜色取底层的页面底色（卡片角后面露出的就是它）；
-	 *   `::after` 是同圆角的透明盒，只画外面的发丝线与投影，叠在盖角之上，角上的投影与真裁剪时一样。
-	 * - 内容的矩形裁剪（`.sink-content` 的 overflow: clip）常驻：矩形裁剪不影响页头纱的 mask，开合时也不用切。
-	 * - 保持玻璃、顶纱和输入坞的底色与模糊不变。开合首尾撤换滤镜会拆建图层，文字与底色也会闪变。
+	 * 手机整页侧栏（compact，SinkLayout）：侧栏常驻底层，对话是一张卡片，打开时整张滑到屏幕外，侧栏跟着挪一点。
+	 * 进度 --sink-p（0 关、1 开；拖动时由手势写入）只驱动平移。开合时只有 translate 在变（合成器动画）：内容的矩形裁剪
+	 * （`.sink-content` 的 overflow: clip）常驻；玻璃、顶纱和输入坞的底色与模糊不变，开合首尾撤换滤镜会拆建图层，文字与底色也会闪变。
 	 */
 	.sink-root {
-		/* 87%：底栏胶囊尽量宽；24rem 上限让 440pt 的大屏也按 87% 走，卡片露出的关闭条仍 ≥ 44px */
-		--sink-w: min(87vw, 24rem);
+		--sink-w: 100%;
 		background: var(--bg);
 	}
 	.sink-card {
 		will-change: translate;
 		--sink-p: 0;
 		background: var(--bg);
-		translate: calc(var(--sink-w) * var(--sink-p)) 0;
-		transition: translate 260ms var(--ease);
+		translate: calc(100% * var(--sink-p)) 0;
+		transition: translate 320ms var(--ease);
 	}
 	.sink-card[data-open] {
 		--sink-p: 1;
@@ -1597,58 +1591,19 @@ main.pt-safe[data-safe-bleed] {
 	.sink-card[data-instant] {
 		transition: none;
 	}
-	.sink-edge {
-		--edge-tl: max(var(--r-2xl), var(--device-r-tl));
-		--edge-tr: max(var(--r-2xl), var(--device-r-tr));
-		--edge-br: max(var(--r-2xl), var(--device-r-br));
-		--edge-bl: max(var(--r-2xl), var(--device-r-bl));
-		will-change: opacity;
-		opacity: 0;
-	}
-	.sink-card:is([data-open], [data-dragging], [data-moving]) > .sink-edge {
-		opacity: 1;
-	}
-	.sink-edge::before,
-	.sink-edge::after {
-		content: "";
-		position: absolute;
-		inset: 0;
-		border-radius: var(--edge-tl) var(--edge-tr) var(--edge-br) var(--edge-bl);
-	}
-	/* 盖角：圆角盒向外的整屏扩展投影，裁回自己的盒子，只剩四角圆弧外那一小块；投影跟着 corner-shape 走，与超椭圆角同形 */
-	.sink-edge::before {
-		box-shadow: 0 0 0 100vmax var(--bg);
-		clip-path: inset(0);
-	}
-	.sink-edge::after {
-		/* 深色下投影几乎看不见：加一圈发丝线分开卡片与底层侧栏 */
-		box-shadow:
-			0 0 0 1px var(--line),
-			var(--sh-xl);
-	}
-	/* 整页侧栏：对话整张滑出去，侧栏跟着挪一点；没有露出的那条，也就没有圆角 */
-	.sink-root[data-page] {
-		--sink-w: 100%;
-	}
-	.sink-root[data-page] .sink-card {
-		translate: calc(100% * var(--sink-p)) 0;
-		transition-duration: 320ms;
-	}
 	/* 滑动时和侧栏分得开；停下就撤，不在屏幕边上留一道 */
-	.sink-root[data-page] .sink-card[data-moving] {
+	.sink-card:is([data-moving], [data-dragging]) {
 		box-shadow:
 			0 0 0 0.5px var(--line),
 			var(--sh-xl);
 	}
-	.sink-root[data-page] .sink-edge {
-		display: none;
-	}
-	.sink-root[data-page] .sink-sidebar {
+	/* biome-ignore lint/style/noDescendingSpecificity: 上面那条只改颜色变量，不争同一属性 */
+	.sink-sidebar {
 		will-change: translate;
 		translate: -22% 0;
 		transition: translate 320ms var(--ease);
 	}
-	.sink-root[data-page] .sink-sidebar:is([data-open], [data-dragging]) {
+	.sink-sidebar:is([data-open], [data-dragging]) {
 		translate: 0 0;
 	}
 	/* 名字色相方块（头像、项目徽标）：比中性色饱和一档 */

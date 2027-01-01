@@ -204,17 +204,13 @@ describe("开关", () => {
 		expect(document.activeElement).toBe(again);
 	});
 
-	it("Esc 与点露出的卡片条关闭；关闭时弹掉历史标记", () => {
+	it("Esc 关闭；关闭时弹掉历史标记", () => {
 		const back = vi.spyOn(window.history, "back").mockImplementation(() => {});
 		mount();
 		act(() => uiStore.getState().setSidebar(true));
 		fireEvent.keyDown(window, { key: "Escape" });
 		expect(uiStore.getState().sidebarOpen).toBe(false);
 		expect(back).toHaveBeenCalledTimes(1);
-		window.history.replaceState(null, "");
-		act(() => uiStore.getState().setSidebar(true));
-		fireEvent.click(screen.getByTestId("sink-close"));
-		expect(uiStore.getState().sidebarOpen).toBe(false);
 		back.mockRestore();
 	});
 
@@ -353,7 +349,7 @@ describe("触摸手势", () => {
 		vi.spyOn(card(), "getBoundingClientRect").mockReturnValue(
 			DOMRect.fromRect({ x: 160, width: 390 }),
 		);
-		const strip = screen.getByTestId("sink-close");
+		const strip = screen.getByTestId("sink-sidebar");
 		touch(strip, "touchStart", 350, 300, 100);
 		touch(strip, "touchMove", 330, 300, 200);
 		expect(Number(card().style.getPropertyValue("--sink-p"))).toBeCloseTo(
@@ -398,7 +394,7 @@ describe("触摸手势", () => {
 		expect(uiStore.getState().sidebarOpen).toBe(false);
 	});
 
-	it("竖向为主交给滚动；打开时在卡片上快速左甩关闭", () => {
+	it("竖向为主交给滚动；打开时在侧栏上快速左甩关闭", () => {
 		mount();
 		touch(card(), "touchStart", 4, 300, 0);
 		const v = touch(card(), "touchMove", 10, 360, 50);
@@ -407,7 +403,7 @@ describe("触摸手势", () => {
 		expect(uiStore.getState().sidebarOpen).toBe(false);
 
 		act(() => uiStore.getState().setSidebar(true));
-		const strip = screen.getByTestId("sink-close");
+		const strip = screen.getByTestId("sink-sidebar");
 		touch(strip, "touchStart", 340, 300, 3000);
 		touch(strip, "touchMove", 320, 300, 3010);
 		touch(strip, "touchMove", 300, 300, 3020);

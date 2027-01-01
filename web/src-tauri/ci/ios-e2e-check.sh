@@ -228,7 +228,7 @@ until_ok projects 15 "网页切到「项目」后回发 tabbar.set（selected = 
   last_is tabbar.set '.on and .selected == "projects"'
 ok projects
 wait_req closed 120
-until_ok closed 15 "卡片未关闭侧栏" last_is sink.show '.open == false'
+until_ok closed 15 "右上角的按钮没有收起侧栏" last_is sink.show '.open == false'
 ok closed
 finish_runner
 # mock 的 MAIN_THREAD（web/src/mock/fixtures.ts）：有 orb、有视图钮；标题菜单的子页用「颜色」（无 box 的运行环境行直达信息页）

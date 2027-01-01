@@ -32,7 +32,6 @@ import {
 } from "../../lib/host";
 import { useIntentKey, useIntentNavigation } from "../../lib/intent";
 import { useUnsaved } from "../../lib/leave-page";
-import { nativeSink } from "../../lib/native-sink";
 import { applyRail } from "../../lib/rail";
 import { realtime } from "../../realtime/socket";
 import { notificationsStore } from "../../state/notifications";
@@ -1329,27 +1328,13 @@ describe("手机下沉式侧栏（compact）", () => {
 			screen
 				.getByTestId("rail")
 				.querySelector<HTMLElement>('[data-tab="assistant"]') as HTMLElement;
-		// 整页侧栏（没有原生跟随滑动）：只翻侧栏，页面不动
+		// 只翻侧栏，页面不动；再点一次收起
 		fireEvent.click(assistant());
 		expect(uiStore.getState().sidebarOpen).toBe(true);
 		expect(where()).toBe("/t/T-1");
 		fireEvent.click(assistant());
 		expect(uiStore.getState().sidebarOpen).toBe(false);
-		act(() => uiStore.getState().setPhoneSection(null));
-		await new Promise((r) => setTimeout(r, 50));
-		// 原生跟随滑动的 App：页面跟着走
-		const engaged = vi.spyOn(nativeSink, "engaged").mockReturnValue(true);
-		fireEvent.click(assistant());
-		await waitFor(() => expect(where()).toBe("/assistant/A-1"));
-		expect(uiStore.getState().sidebarOpen).toBe(true);
-		// 再点当前分区收起侧栏，然后按返回
-		fireEvent.click(assistant());
-		expect(uiStore.getState().sidebarOpen).toBe(false);
-		act(() => window.history.back());
-		await waitFor(() => expect(where()).toBe("/t/T-1"));
-		expect(uiStore.getState().sidebarOpen).toBe(false);
 		act(() => applyRail(document.documentElement, null));
-		engaged.mockRestore();
 	});
 });
 

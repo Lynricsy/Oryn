@@ -79,7 +79,6 @@ import {
 	needsLeaveConfirm,
 	useHasRegisteredUnsaved,
 } from "../../lib/leave-page";
-import { useNativeSinkEngaged } from "../../lib/native-sink";
 import { usePresence } from "../../lib/presence";
 import { pushRegistration, registerServiceWorker } from "../../lib/push";
 import { useRail } from "../../lib/rail";
@@ -429,9 +428,6 @@ function Shell(): ReactNode {
 	const segments = useViewportSegments();
 	const drawerMode = segments !== null;
 	const sink = bp === "compact" && !drawerMode;
-	// 原生跟随滑动的 iOS App 仍是露一条的侧栏：那条缝、底栏的裁切都由壳里画，要和新壳一起换
-	const engaged = useNativeSinkEngaged();
-	const page = sink && !engaged;
 	// 手机横过来：左边一列，画法同竖屏
 	const phone = usePhone();
 	const land = phone && bp !== "compact" && !drawerMode;
@@ -741,8 +737,7 @@ function Shell(): ReactNode {
 		<>
 			<SinkLayout
 				sink={sink}
-				page={page}
-				sidebar={page ? <PhoneSidebar /> : <Sidebar sink />}
+				sidebar={<PhoneSidebar />}
 				aside={aside}
 				// 双段时不留外边距：线程页按段的视口坐标分窗格
 				frame={`shell-wash flex h-dvh w-full overflow-hidden text-fg ${

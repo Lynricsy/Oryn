@@ -12,7 +12,6 @@ import {
 	useRef,
 } from "react";
 import { useLocation, useNavigate } from "react-router";
-import { nativeSink } from "../../lib/native-sink";
 import {
 	pathOnly,
 	type SectionId,
@@ -43,17 +42,12 @@ function kindPending(path: string): boolean {
 	return !s.loaded && s.threads[m[1]]?.kind === undefined;
 }
 
-/** 手机下沉侧栏布局：compact 且不是双段视口（双段时侧栏是悬浮抽屉）。 */
+/** 手机整页侧栏的布局：compact 且不是双段视口（双段时侧栏是悬浮抽屉）。在侧栏里翻分区不换底下那页。 */
 export function isSinkLayout(): boolean {
 	return (
 		breakpointFor(window.innerWidth) === "compact" &&
 		readSegments(window) === null
 	);
-}
-
-/** 手机整页侧栏：翻分区只换侧栏，底下那页不动。原生跟随滑动的 iOS App 仍是露一条的侧栏。 */
-export function isPageSidebar(): boolean {
-	return isSinkLayout() && !nativeSink.engaged();
 }
 
 export function useSection(): SectionId {
@@ -88,13 +82,9 @@ let committed: string | undefined;
 let pending: string | null = null;
 
 /**
- * 切到某分区：已在该分区时不导航（`toggleSink` 且此刻是打开着的手机下沉侧栏 → 收起它）；
- * 否则导航到 `sectionTarget(...)`（push，不 replace：下沉侧栏的历史标记要留在栈里，返回键才先收侧栏）。
+ * 切到某分区：已在该分区时不导航，否则导航到 `sectionTarget(...)`。手机整页侧栏里翻分区不走这里（`phoneSection`）。
  */
-export function useSwitchSection(): (
-	section: SectionId,
-	opts?: { toggleSink?: boolean },
-) => void {
+export function useSwitchSection(): (section: SectionId) => void {
 	const navigate = useNavigate();
 	const { pathname } = useLocation();
 	const preview = useContext(SetSectionPreview);
@@ -105,14 +95,9 @@ export function useSwitchSection(): (
 	const nav = useRef(navigate);
 	nav.current = navigate;
 	return useCallback(
-		(section, opts) => {
+		(section) => {
 			const here = pending ?? committed ?? "/";
-			if (sectionOf(here) === section) {
-				const ui = uiStore.getState();
-				if (opts?.toggleSink && ui.sidebarOpen && isSinkLayout())
-					ui.setSidebar(false);
-				return;
-			}
+			if (sectionOf(here) === section) return;
 			const to = target(section);
 			pending = to;
 			startTransition(() => {
