@@ -9,6 +9,8 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 /** 离开的条目收起的时长，与 index.css 的 `.inbox-leave` 一致。 */
 export const LEAVE_MS = 180;
+/** 动画晚一两帧才起步：到点再多留一会儿，收到底了才拿掉，不然最后几像素会跳一下。 */
+const LEAVE_SLACK_MS = 60;
 /** 新到的条目保留 `.inbox-arrive` 的时长（≥ 动画 220ms）：期间重渲染不会摘掉类名把动画截断。 */
 export const ARRIVE_MS = 300;
 
@@ -36,7 +38,7 @@ export function useListPresence<T extends object>(
 	const arrived = new Set<string>();
 	for (const [k, at] of arrivals.current)
 		if (t0 - at < ARRIVE_MS) arrived.add(k);
-	// 画面更新前就把离开的补回来：晚一步会先画出一帧「已经没了」，再冒出来收起
+	// 画面更新前就记下离开的：晚一步，下一次渲染会先少掉它们一帧
 	// biome-ignore lint/correctness/useExhaustiveDependencies: keyOf 是稳定的模块级函数
 	useLayoutEffect(() => {
 		const keep = new Set(items.map(keyOf));
@@ -76,7 +78,7 @@ export function useListPresence<T extends object>(
 						next.delete(k);
 						return next;
 					});
-				}, LEAVE_MS),
+				}, LEAVE_MS + LEAVE_SLACK_MS),
 			);
 		}
 	}, [items]);
@@ -89,7 +91,11 @@ export function useListPresence<T extends object>(
 	// biome-ignore lint/correctness/useExhaustiveDependencies: keyOf / order 是稳定的模块级函数
 	const live = useMemo(() => {
 		const keep = new Set(items.map(keyOf));
-		const leaving = [...gone.entries()]
+		const away = new Map(gone);
+		// 刚离开的这一次渲染就留在原处：少渲染一次，那一行会被拆掉重建，做到一半的动画也断了
+		for (const i of prev.current ?? [])
+			if (!keep.has(keyOf(i))) away.set(keyOf(i), i);
+		const leaving = [...away.entries()]
 			.filter(([k]) => !keep.has(k))
 			.map(([, i]) => ({ ...i, leaving: true }));
 		if (leaving.length === 0) return [...items];

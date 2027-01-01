@@ -75,6 +75,29 @@ describe("做完的按谁派的分块", () => {
 		expect([...briefDone(list.slice(1))]).toEqual(["e", "f"]);
 	});
 
+	it("块的先后排好就不换：标看完一件不会和别的块对调，新来的块排在前面", () => {
+		const of = (id: string, spaceId: string) => item(id, { spaceId });
+		const keys = (
+			list: readonly ReturnType<typeof item>[],
+			seen?: readonly string[],
+		) => groupDone(list, seen).map((g) => g.key);
+		const list = [of("a", "s1"), of("b", "s2"), of("c", "s1")];
+		expect(keys(list)).toEqual(["space:s1", "space:s2"]);
+		expect(keys(list.slice(1))).toEqual(["space:s2", "space:s1"]);
+		const seen = ["space:s1", "space:s2"];
+		expect(keys(list.slice(1), seen)).toEqual(seen);
+		expect(keys([of("n", "s3"), ...list.slice(1), item("o")], seen)).toEqual([
+			"own",
+			"space:s3",
+			...seen,
+		]);
+	});
+
+	it("正在收起的保持原来的样子：一整块都看完时，缩成一行的不会变回三行", () => {
+		const away = ["a", "b", "c", "d", "e"].map((id) => item(id, {}, true));
+		expect([...briefDone(away, new Set(["d", "e"]))]).toEqual(["d", "e"]);
+	});
+
 	it("要留意的超过三件也都写完整", () => {
 		const [g] = groupDone([
 			item("plain1"),

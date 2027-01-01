@@ -4,7 +4,7 @@
 import {
 	type CSSProperties,
 	type ReactNode,
-	useEffect,
+	type RefObject,
 	useLayoutEffect,
 	useRef,
 	useState,
@@ -19,6 +19,7 @@ import { useContextTarget } from "../../lib/context-menu/registry";
 import {
 	briefDone,
 	DONE_LONG,
+	type DoneDay,
 	type DoneFrom,
 	doneDay,
 	doneFrom,
@@ -32,6 +33,8 @@ import {
 	formatShortDateTime,
 } from "../../lib/format";
 import { activityOf, type InboxItem } from "../../lib/inbox";
+import { LEAVE_MS } from "../../lib/list-presence";
+import { reducedMotion } from "../../lib/motion";
 import { parseTitleCard } from "../../lib/title";
 import { patchThread } from "../../state/actions";
 import { showToast } from "../../state/toasts";
@@ -170,13 +173,48 @@ export function DoneGroups({
 	now: number;
 }): ReactNode {
 	const { t, i18n } = useTranslation();
-	const groups = groupDone(items);
+	// 这次打开期间各块的先后；看完的也留着位置，放回去还在原处
+	const order = useRef<readonly string[]>([]);
+	const groups = groupDone(items, order.current);
+	const was = useRef<ReadonlySet<string>>(new Set());
+	// 按天隔开以后，看到只剩三十件也不中途换排法
+	const longs = useRef(new Set<string>());
+	const briefs = groups.map((g) => briefDone(g.items, was.current));
+	useLayoutEffect(() => {
+		was.current = new Set(briefs.flatMap((b) => [...b]));
+		const known = order.current;
+		const fresh = groups.map((g) => g.key).filter((k) => !known.includes(k));
+		if (fresh.length > 0) order.current = [...fresh, ...known];
+		for (const g of groups)
+			if (g.items.length > DONE_LONG) longs.current.add(g.key);
+	});
+	// 收起期间不让浏览器替我们改滚动位置：它会按住下面的行，把上面的拉下来，手指底下就不是下一条了。
+	// 下一次滚动时才恢复：早了它会拿收起前记的位置来补，滚动之后它才重新记
+	const leaving = items.some((i) => i.leaving);
+	const list = useRef<HTMLDivElement>(null);
+	const busy = useRef(false);
+	useLayoutEffect(() => {
+		const pane = list.current?.closest<HTMLElement>("[data-inbox-scroll]");
+		if (!leaving || !pane) return;
+		busy.current = true;
+		pane.style.overflowAnchor = "none";
+		return () => {
+			busy.current = false;
+			pane.addEventListener(
+				"scroll",
+				() => {
+					if (!busy.current) pane.style.overflowAnchor = "";
+				},
+				{ once: true, passive: true },
+			);
+		};
+	}, [leaving]);
 	return (
-		<div className="flex flex-col gap-4">
-			{groups.map((g) => {
+		<div ref={list} className="flex flex-col gap-4">
+			{groups.map((g, at) => {
 				const here = g.items.filter((i) => !i.leaving);
-				const brief = briefDone(g.items);
-				const long = here.length > DONE_LONG;
+				const brief = briefs[at] ?? new Set<string>();
+				const long = here.length > DONE_LONG || longs.current.has(g.key);
 				const full = g.items.filter((i) => !brief.has(i.thread.id));
 				const rest = g.items.filter((i) => brief.has(i.thread.id));
 				const days = long
@@ -222,32 +260,35 @@ export function DoneGroups({
 							</div>
 						)}
 						<ul className="m-0 flex list-none flex-col divide-y divide-border p-0">
-							{full.map((i) => row(i, false))}
-							{!long && rest.map((i) => row(i, true))}
-							{days.flatMap((d) => [
-								<li
-									key={d.day}
-									data-done-day={d.day}
-									className="flex min-h-9 items-center gap-2 bg-inset/60 pr-2 pl-3.5 font-medium text-muted text-xs"
-								>
-									{t(`inbox.done.days.${d.day}`)}
-									<span className="mr-auto text-faint tabular-nums">
-										{d.items.filter((i) => !i.leaving).length}
-									</span>
-									{all(d.items, d.day)}
-								</li>,
-								// 天已经写在上面了，行里写钟点；「几小时前」会和日历上的哪天对不上
-								...d.items.map((i) => {
-									const at = activityOf(i.thread);
-									return row(
-										i,
-										true,
-										d.day === "earlier"
-											? formatShortDateTime(at)
-											: formatClock(at, i18n.language),
-									);
-								}),
-							])}
+							{/* 放进同一个数组：一件从一行补成三行时还是原来那一行，不拆掉重建 */}
+							{[
+								...full.map((i) => row(i, false)),
+								...(long ? [] : rest.map((i) => row(i, true))),
+								...days.flatMap((d) => [
+									<DayHead
+										key={d.day}
+										day={d.day}
+										leaving={d.items.every((i) => i.leaving)}
+									>
+										{t(`inbox.done.days.${d.day}`)}
+										<span className="mr-auto text-faint tabular-nums">
+											{d.items.filter((i) => !i.leaving).length}
+										</span>
+										{all(d.items, d.day)}
+									</DayHead>,
+									// 天已经写在上面了，行里写钟点；「几小时前」会和日历上的哪天对不上
+									...d.items.map((i) => {
+										const at = activityOf(i.thread);
+										return row(
+											i,
+											true,
+											d.day === "earlier"
+												? formatShortDateTime(at)
+												: formatClock(at, i18n.language),
+										);
+									}),
+								]),
+							]}
 						</ul>
 					</div>
 				);
@@ -258,18 +299,98 @@ export function DoneGroups({
 
 const DAYS = ["today", "yesterday", "earlier"] as const;
 
-/** 结论和「谁做的、改了多少」；刚从一行变成完整时长出来，别的时候直接在。 */
-function Grow({
-	grow,
+/**
+ * 收起、补成三行、天的标题挪动共用一个节奏，起点也钉在同一帧：一边矮多少，另一边就高多少，
+ * 下面的行才不会先被推开。各用各的 CSS 动画时会差一两帧。减少动效时直接到位。
+ */
+function settle(
+	el: HTMLElement,
+	frames: Keyframe[],
+	more: KeyframeAnimationOptions = {},
+): void {
+	const a = el.animate?.(frames, {
+		duration: reducedMotion() ? 0 : LEAVE_MS,
+		easing: "cubic-bezier(0.2, 0.8, 0.2, 1)",
+		...more,
+	});
+	if (a) a.startTime = document.timeline.currentTime;
+}
+
+const heightOf = (el: Element) => el.getBoundingClientRect().height;
+
+/** 这一条离开时从当下的高度收到底，连同行间那条线。 */
+function useFold(ref: RefObject<HTMLElement | null>, leaving: boolean): void {
+	useLayoutEffect(() => {
+		const el = ref.current;
+		if (!leaving || !el) return;
+		settle(
+			el,
+			[
+				{
+					height: `${heightOf(el)}px`,
+					borderBottomWidth: getComputedStyle(el).borderBottomWidth || "0px",
+					opacity: 1,
+					overflow: "clip",
+				},
+				{
+					height: "0px",
+					borderBottomWidth: "0px",
+					opacity: 0,
+					overflow: "clip",
+				},
+			],
+			{ fill: "both" },
+		);
+	}, [ref, leaving]);
+}
+
+/** 某一天的标题。下面的一件升到它上面写完整时，标题从原来的位置滑过去，不被顶一下。 */
+function DayHead({
+	day,
+	leaving,
 	children,
 }: {
-	grow: boolean;
+	day: DoneDay;
+	leaving: boolean;
 	children: ReactNode;
 }): ReactNode {
+	const ref = useRef<HTMLLIElement>(null);
+	const below = useRef<ReadonlySet<Element>>(new Set());
+	useFold(ref, leaving);
+	// 每次提交都要看：谁从下面挪到了上面
+	useLayoutEffect(() => {
+		const li = ref.current;
+		if (!li) return;
+		let crossed = 0;
+		for (
+			let up = li.previousElementSibling;
+			up && below.current.has(up);
+			up = up.previousElementSibling
+		)
+			crossed += heightOf(up);
+		if (crossed > 0)
+			settle(
+				li,
+				[{ transform: `translateY(${-crossed}px)` }, { transform: "none" }],
+				// 连着升上去几件时叠加，不打断前一段
+				{ composite: "add" },
+			);
+		const next = new Set<Element>();
+		for (let el = li.nextElementSibling; el; el = el.nextElementSibling)
+			next.add(el);
+		below.current = next;
+	});
 	return (
-		<div className={grow ? "done-grow" : undefined}>
-			<div>{children}</div>
-		</div>
+		<li
+			ref={ref}
+			data-done-day={day}
+			inert={leaving}
+			className="relative z-10 bg-panel"
+		>
+			<div className="flex min-h-9 items-center gap-2 bg-inset/60 pr-2 pl-3.5 font-medium text-muted text-xs">
+				{children}
+			</div>
+		</li>
 	);
 }
 
@@ -312,21 +433,28 @@ export function DoneRow({
 	const { thread } = item;
 	const face = useThreadFace(thread);
 	const li = useRef<HTMLLIElement>(null);
+	const more = useRef<HTMLDivElement>(null);
 	const on = open && !item.leaving;
 	const small = brief && !on;
-	// 上一次画的时候是一行，这次要长成三行
-	const wasSmall = useRef(small);
-	const grow = wasSmall.current && !small && !on;
-	useEffect(() => {
-		// 长完之前重画不能断掉动画
-		const timer = setTimeout(
-			() => {
-				wasSmall.current = small;
-			},
-			small ? 0 : 400,
-		);
-		return () => clearTimeout(timer);
-	}, [small]);
+	// 从一行补成三行时，整行从原来的高度长起，和收起的那件同时到
+	const from = useRef<number | null>(null);
+	useLayoutEffect(() => {
+		const row = li.current?.querySelector<HTMLElement>("[data-inbox-row]");
+		if (!row) return;
+		if (small) {
+			from.current = heightOf(row);
+			return;
+		}
+		const h = from.current;
+		from.current = null;
+		if (h === null || on) return;
+		settle(row, [
+			{ height: `${h}px`, overflow: "clip" },
+			{ height: `${heightOf(row)}px`, overflow: "clip" },
+		]);
+		if (more.current) settle(more.current, [{ opacity: 0 }, { opacity: 1 }]);
+	}, [small, on]);
+	useFold(li, item.leaving === true);
 	const [pressed, setPressed] = useState(false);
 	const press = () => {
 		setPressed(true);
@@ -374,7 +502,7 @@ export function DoneRow({
 			data-done-row={thread.id}
 			data-brief={small || undefined}
 			data-open={on || undefined}
-			className={motion.className}
+			className={item.leaving ? undefined : motion.className}
 			style={motion.style}
 			inert={item.leaving}
 			aria-hidden={item.leaving}
@@ -425,7 +553,7 @@ export function DoneRow({
 								</button>
 								{time}
 							</div>
-							<Grow grow={grow}>
+							<div ref={more}>
 								{!on && say && (
 									<p
 										data-inbox-preview=""
@@ -496,7 +624,7 @@ export function DoneRow({
 										<Badge>{t("inbox.done.stopped")}</Badge>
 									)}
 								</div>
-							</Grow>
+							</div>
 						</div>
 					)}
 					{/* 点开后底下有「看完了」，这里换成收起 */}

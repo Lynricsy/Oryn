@@ -8,24 +8,6 @@
 		translate: 0 -4px;
 	}
 }
-/* 前面的看完了，下一件从一行长成三行：和收起的那件同时进行，下面的不跳 */
-.done-grow {
-	display: grid;
-	animation: done-grow 180ms var(--ease) both;
-}
-.done-grow > * {
-	min-height: 0;
-	overflow: hidden;
-}
-@keyframes done-grow {
-	from {
-		grid-template-rows: 0fr;
-		opacity: 0;
-	}
-	to {
-		grid-template-rows: 1fr;
-	}
-}
 /* 贴顶时内容从行头下面渐隐着滑过去。正文自己在上面留了同样高的空，没滚动时盖不到字 */
 .done-stick::before {
 	content: "";

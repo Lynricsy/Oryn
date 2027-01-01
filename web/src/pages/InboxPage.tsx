@@ -62,6 +62,7 @@ import {
 import { useListPresence } from "../lib/list-presence";
 import { plainError } from "../lib/model-error";
 import { nowText, shownState } from "../lib/review";
+import { revealChip } from "../lib/tab-strip";
 import { isCoordinatorThread } from "../lib/thread-kind";
 import { parseTitleCard } from "../lib/title";
 import { useBreakpoint } from "../lib/viewport";
@@ -555,7 +556,7 @@ function InboxSummary({
 	const { t } = useTranslation();
 	const pending = counts.you;
 	const chip = (on: boolean) =>
-		`inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border px-2.5 font-medium text-xs transition-colors duration-150 ${on ? "border-transparent bg-ink text-ink-fg" : "border-border bg-panel text-muted hover:bg-hover hover:text-fg"}`;
+		`inline-flex h-7 shrink-0 items-center gap-1 rounded-full border px-2 font-medium text-xs transition-colors duration-150 sm:gap-1.5 sm:px-2.5 ${on ? "border-transparent bg-ink text-ink-fg" : "border-border bg-panel text-muted hover:bg-hover hover:text-fg"}`;
 	const chipCount = (on: boolean) =>
 		`tabular-nums ${on ? "opacity-70" : "text-faint"}`;
 	return (
@@ -586,14 +587,19 @@ function InboxSummary({
 			{/* biome-ignore lint/a11y/useSemanticElements: 筛选胶囊（aria-pressed），不是表单字段集 */}
 			<div
 				role="group"
+				data-inbox-filters=""
 				aria-label={t("inbox.filter")}
 				// 手机上一行横滑，两端渐隐盖在留白上；宽屏够放就不滑
-				className="relative -mx-4 -my-1 flex scroll-smooth items-center gap-1.5 overflow-x-auto px-4 py-1 [mask-image:linear-gradient(to_right,transparent,black_1rem,black_calc(100%-1.5rem),transparent)] [scrollbar-width:none] sm:mx-0 sm:flex-wrap sm:px-0 sm:[mask-image:none]"
+				className="relative -mx-4 -my-1 flex scroll-smooth items-center gap-1 overflow-x-auto px-4 py-1 [mask-image:linear-gradient(to_right,transparent,black_1rem,black_calc(100%-1.5rem),transparent)] [scrollbar-width:none] sm:mx-0 sm:flex-wrap sm:gap-1.5 sm:px-0 sm:[mask-image:none]"
 			>
 				<button
 					type="button"
 					aria-pressed={only === null}
-					onClick={() => onFilter(null)}
+					onClick={(e) => {
+						onFilter(null);
+						const strip = e.currentTarget.parentElement;
+						if (strip) revealChip(strip, e.currentTarget);
+					}}
 					className={chip(only === null)}
 				>
 					{t("inbox.all")}
@@ -606,12 +612,9 @@ function InboxSummary({
 						aria-pressed={only === s}
 						onClick={(e) => {
 							onFilter(only === s ? null : s);
-							// 手机上把选中的挪到中间；只滚这一排，不带动页面
-							const chip = e.currentTarget;
-							const strip = chip.parentElement;
-							if (strip)
-								strip.scrollLeft =
-									chip.offsetLeft - (strip.clientWidth - chip.offsetWidth) / 2;
+							// 手机上把选中的整个露出来；只滚这一排，不带动页面
+							const strip = e.currentTarget.parentElement;
+							if (strip) revealChip(strip, e.currentTarget);
 						}}
 						className={chip(only === s)}
 					>

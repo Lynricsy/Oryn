@@ -15,9 +15,10 @@ const toggle = (page: Page, id: string) =>
 	page.locator(`[data-done-row="${id}"] button[aria-expanded]`);
 
 /** 把第一条滚到屏幕中间，返回前两条的 id。 */
-async function open(page: Page): Promise<[string, string]> {
-	await page.addInitScript(() =>
-		localStorage.setItem("oryn.mock.done", "many"),
+async function open(page: Page, scene = "many"): Promise<[string, string]> {
+	await page.addInitScript(
+		(s) => localStorage.setItem("oryn.mock.done", s),
+		scene,
 	);
 	await page.goto("/inbox");
 	await page.locator("[data-inbox-filter=ready]").click();
@@ -101,4 +102,109 @@ test("标看完时那一行原地收起，中间没有一帧先消失再冒出�
 		() => (window as unknown as { __seen: boolean[] }).__seen,
 	);
 	expect(seen.slice(seen.indexOf(false))).not.toContain(true);
+});
+
+/** 从现在起逐帧记下每一行（和天的标题、下一节）在屏幕上的高度。 */
+const watch = (page: Page) =>
+	page.evaluate(() => {
+		const frames: Record<string, number>[] = [];
+		Object.assign(window, { __tops: frames });
+		const tick = () => {
+			const now: Record<string, number> = {};
+			for (const el of document.querySelectorAll(
+				"[data-done-row]:not([inert]), [data-done-day], [data-done-group], [data-inbox-section]",
+			)) {
+				const d = (el as HTMLElement).dataset;
+				const key =
+					d.doneRow ?? d.doneDay ?? d.doneGroup ?? `section:${d.inboxSection}`;
+				now[key] = el.getBoundingClientRect().top;
+			}
+			frames.push(now);
+			requestAnimationFrame(tick);
+		};
+		requestAnimationFrame(tick);
+	});
+
+/** 各行往下挪过的最大距离：和它自己到过的最高处比。 */
+const pushedDown = (page: Page) =>
+	page.evaluate(() => {
+		const best: Record<string, number> = {};
+		let worst = 0;
+		for (const f of (window as unknown as { __tops: Record<string, number>[] })
+			.__tops)
+			for (const [k, y] of Object.entries(f)) {
+				best[k] = Math.min(best[k] ?? y, y);
+				worst = Math.max(worst, y - best[k]);
+			}
+		return worst;
+	});
+
+/** 点第几行的钩；不等它稳定，和手指连着点一样。 */
+const check = (page: Page, id: string) =>
+	page
+		.locator(`[data-done-row="${id}"] [data-done-check]`)
+		.evaluate((el) => (el as HTMLElement).click());
+
+for (const scene of ["many", "long"])
+	test(`标看完时下面的行只往上走，连着点几条也一样（${scene}）`, async ({
+		page,
+	}) => {
+		await open(page, scene);
+		const group = page.locator("[data-done-group]").nth(1);
+		const ids = await group
+			.locator("[data-done-row]")
+			.evaluateAll((els) => els.map((e) => e.getAttribute("data-done-row")));
+		const [a, b, c, d, e, f] = ids as string[];
+		if (!a || !b || !c || !d || !e || !f) throw new Error("这一块不够长");
+		const row = (id: string) => page.locator(`[data-done-row="${id}"]`);
+		await group.evaluate((el) => el.scrollIntoView());
+		await expect(row(d)).toHaveAttribute("data-brief", "true");
+		await watch(page);
+
+		await check(page, a);
+		await expect(row(a)).toHaveCount(0);
+		await expect(row(d)).not.toHaveAttribute("data-brief", "true");
+		await page.waitForTimeout(300);
+		expect(await pushedDown(page)).toBeLessThanOrEqual(1);
+
+		// 上一条还没收完就点下一条，最后点到正在长高的那条
+		for (const id of [b, c, d, e]) {
+			await check(page, id);
+			await page.waitForTimeout(60);
+		}
+		await expect(row(e)).toHaveCount(0);
+		await page.waitForTimeout(300);
+		await expect(row(f)).not.toHaveAttribute("data-brief", "true");
+		expect(await pushedDown(page)).toBeLessThanOrEqual(1);
+	});
+
+test("手机上选哪个筛选，两头都看得出还有没有", async ({ page, isMobile }) => {
+	test.skip(!isMobile, "宽屏放得下，不横滑");
+	await open(page);
+	const strip = page.locator("[data-inbox-filters]");
+	const chips = strip.locator("button");
+	for (const width of [320, 360, 375, 390, 402, 430])
+		for (let i = 0; i < (await chips.count()); i++) {
+			await page.setViewportSize({ width, height: 844 });
+			await chips.nth(i).evaluate((el) => (el as HTMLElement).click());
+			await page.waitForTimeout(400);
+			const cut = await strip.evaluate((el) => {
+				const box = el.getBoundingClientRect();
+				const all = [...el.children].map((x) => x.getBoundingClientRect());
+				const shown = (r: DOMRect) =>
+					Math.min(r.right, box.right) - Math.max(r.left, box.left);
+				// 有藏起来的，紧挨着的那个就得露出一截
+				const left = all.filter((r) => r.left < box.left - 1);
+				const right = all.filter((r) => r.right > box.right + 1);
+				return {
+					left: left.length ? shown(left.at(-1) as DOMRect) : null,
+					right: right.length ? shown(right[0] as DOMRect) : null,
+				};
+			});
+			const at = `${width} 宽，第 ${i + 1} 个`;
+			if (cut.left !== null)
+				expect.soft(cut.left, `${at}，左边`).toBeGreaterThanOrEqual(20);
+			if (cut.right !== null)
+				expect.soft(cut.right, `${at}，右边`).toBeGreaterThanOrEqual(20);
+		}
 });

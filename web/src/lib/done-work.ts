@@ -41,8 +41,14 @@ export interface DoneGroup<T extends Item> {
 	items: T[];
 }
 
-/** 自己开的在最前，其余按最近做完的先后；组内要留意的在前，其余保持原来的先后（新的在前）。 */
-export function groupDone<T extends Item>(items: readonly T[]): DoneGroup<T>[] {
+/**
+ * 自己开的在最前，其余按最近做完的先后；组内要留意的在前，其余保持原来的先后（新的在前）。
+ * `seen` 是已经排好的块：照它的先后，新来的排在它们前面。标看完一件会让那一块变「旧」，不能因此和别的块换位置。
+ */
+export function groupDone<T extends Item>(
+	items: readonly T[],
+	seen: readonly string[] = [],
+): DoneGroup<T>[] {
 	const groups = new Map<string, DoneGroup<T>>();
 	for (const item of items) {
 		const from = doneFrom(item.thread);
@@ -56,19 +62,27 @@ export function groupDone<T extends Item>(items: readonly T[]): DoneGroup<T>[] {
 		g.items.sort(
 			(a, b) => Number(needsLook(b.thread)) - Number(needsLook(a.thread)),
 		);
-	return out.sort(
-		(a, b) => Number(b.from.kind === "own") - Number(a.from.kind === "own"),
-	);
+	// 没见过的是 -1，在见过的前面
+	const place = (g: DoneGroup<T>) =>
+		g.from.kind === "own" ? -2 : seen.indexOf(g.key);
+	return out.sort((a, b) => place(a) - place(b));
 }
 
-/** 缩成一行的几件：前几件和要留意的写完整。正在收起的不占名额，后一件随即补上。 */
-export function briefDone(items: readonly Item[]): ReadonlySet<string> {
+/**
+ * 缩成一行的几件：前几件和要留意的写完整。正在收起的不占名额，后一件随即补上；
+ * 它自己保持收起前的样子（`was` 是上一次缩成一行的），不在收起时变高变矮。
+ */
+export function briefDone(
+	items: readonly Item[],
+	was: ReadonlySet<string> = new Set(),
+): ReadonlySet<string> {
 	let left = DONE_FULL;
 	const brief = new Set<string>();
 	for (const i of items) {
-		const full = left > 0 || needsLook(i.thread);
-		if (!i.leaving) left--;
-		if (!full) brief.add(i.thread.id);
+		const id = i.thread.id;
+		if (i.leaving) {
+			if (was.has(id)) brief.add(id);
+		} else if (left-- <= 0 && !needsLook(i.thread)) brief.add(id);
 	}
 	return brief;
 }
