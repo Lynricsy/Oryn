@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/omprpc"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/uiprompt"
 )
@@ -351,6 +352,12 @@ func (s *Service) deliverOne(ctx context.Context, now int64, d db.NotificationDe
 	}
 	if r.Err == nil && d.SubscriptionID != nil {
 		s.withdrawIfResolved(ctx, sender, m)
+	}
+	// 发送期间 ask 才被认出时，补全事件还没有 Telegram 消息号。
+	if r.Err == nil && err == nil && d.Target == "telegram" && n.Kind == KindInput && !uiprompt.IsQuestion(m.Request) && omprpc.FormHTML(m.Request) != "" {
+		if fresh, err := rq.GetNotification(ctx, n.ID); err == nil && fresh.ResolvedAt == nil && fresh.Request != nil && uiprompt.IsQuestion(json.RawMessage(*fresh.Request)) {
+			s.scheduleAskEdit(ctx, d.ID)
+		}
 	}
 	return ok, err
 }

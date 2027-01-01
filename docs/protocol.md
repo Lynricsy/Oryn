@@ -567,6 +567,8 @@ Sec-Fetch-Site 不存在：
 
 私有 WS 新增：`notification`（`WsServerNotification{notification}`）与 `notifications.read`（`WsServerNotificationsRead{id? | threadId?}`：`id` = 只这一条已读，`threadId` = 该线程的通知已读，都省略 = 全部已读），发给全部私有连接。`notifications.resolved`（`WsServerNotificationsResolved{ids, at}`）：这些 `input` 通知对应的请求已作答 / 取消 / 随 agent 重启消失（`InputResolved` 落库后广播），客户端记 `resolvedAt = at`、去掉 `quickAnswer`，不弹提示。
 
+`ask` 的表单可能先于工具开始帧到达。控制面在原有通知延时内补齐提问，不重新计时。若通知已经发出，确认来源后只补全仍未解决的原通知，用同一 `id` 再发 `notification`。客户端按 `id` 原位更新 `request`、`quickAnswer`，不增加未读或重复提醒。Telegram 尽量编辑原消息；已发出的手机和浏览器推送不重发，原卡片可能仍需打开对话。调用与待答表单不能唯一匹配时，不提供快捷作答。
+
 私有 WS 客户端上报 `{"type":"presence","active":true,"surface":"web"}`（`WsClientPresence`）。`surface` 为 `web`、`desktop` 或 `mobile`，按宿主区分，不按屏幕宽度。首连与重连先报当前状态再发 `focus`；前后台切换、窗口获焦或失焦时更新。前台输入至多每 15 秒续报一次，60 秒无输入报 `false`。只发活跃标志和宿主类别，不发键值、坐标等输入内容。`presence` 本身不清线程未读、不唤醒 orb。`oryn thread attach` 首连和重连都只发 `sub`，不算在看，也不清未读。
 
 私有 WS 的 `ui_open`（`WsServerUiOpen`）是全局助手主线请求打开站内对象的单次事件，例如 `{"type":"ui_open","ref":"oryn://item/42","id":"uio_…"}`。`open_in_app{ref}` 只接受主人可访问的 `thread`、`artifact`（可带 `?v=N`）、`item` 和 `project` 引用。服务端先按主线解析引用、展开别名，再从仍为 `active` 且最近一次活跃上报未满 2 分钟的私有连接中选最新的一条，不要求 `focus`，也不选只报过焦点的旧客户端。只向该连接发送一次，不广播、不补发。`id` 标识这次请求，供客户端去重；成功只表示已排队，不表示客户端已跳转。没有可投递的连接时返回 `no_active_device`，助手改在回复里给链接。`open_in_app` 只出现在全局助手主 Bot 主线的工具表里（`ToolSet.Primary`），受限的一段不带。
