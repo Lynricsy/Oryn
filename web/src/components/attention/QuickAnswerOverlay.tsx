@@ -35,6 +35,7 @@ import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import { useRegisterActions } from "../../lib/actions";
 import { askLine, askViewOf } from "../../lib/ask-view";
+import { closeTopLayer, useLayerBack } from "../../lib/back-guard";
 import { useSharedClock } from "../../lib/clock";
 import { type Held, heldOf, phaseOf } from "../../lib/held";
 import { isImeKeyEvent } from "../../lib/ime";
@@ -343,11 +344,15 @@ export function QuickAnswerOverlay({
 	};
 
 	const leave = (to: string) =>
-		leaveThen(t, () => {
-			onClose();
-			closeOnCompact();
-			navigate(to);
-		});
+		leaveThen(t, () =>
+			closeTopLayer(() => {
+				onClose();
+				closeOnCompact();
+				navigate(to);
+			}),
+		);
+	// 手机按返回：只关弹窗，留在原来那一页。答过的照常送
+	useLayerBack(true, onClose);
 	const advance = () => setSlot({ card: shown, advance: true });
 	const skip = () => {
 		if (!shown) return;

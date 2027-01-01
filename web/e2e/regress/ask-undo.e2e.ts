@@ -295,6 +295,31 @@ test("快速作答：3 秒内关掉弹窗，外沿那条一起走，答案照常
 	await expect(undo(cards(page).first())).toBeVisible();
 });
 
+test("快速作答：3 秒内按手机返回，只关弹窗，外沿那条一起走，答的照常送出", async ({
+	page,
+}) => {
+	test.skip(test.info().project.name !== "touch", "手机");
+	await quick(page);
+	const total = await cards(page).count();
+	await answer(page);
+	await page.goBack();
+	await expect(panel(page)).toHaveCount(0);
+	await expect(strip(page)).toHaveCount(0);
+	await expect(page).toHaveURL(/\/inbox$/);
+	await expect(undo(cards(page).first())).toBeVisible();
+	await expect(cards(page)).toHaveCount(total - 1, { timeout: 15_000 });
+});
+
+test("快速作答：从卡上去那段对话，再按返回就回到收件箱", async ({ page }) => {
+	test.skip(test.info().project.name !== "touch", "手机");
+	await quick(page);
+	await panel(page).locator("header button").first().click();
+	await expect(page).not.toHaveURL(/\/inbox$/);
+	await expect(panel(page)).toHaveCount(0);
+	await page.goBack();
+	await expect(page).toHaveURL(/\/inbox$/);
+});
+
 for (const [name, width, height, font] of [
 	["横屏", 844, 390, ""],
 	["键盘弹起那么矮", 390, 460, ""],
