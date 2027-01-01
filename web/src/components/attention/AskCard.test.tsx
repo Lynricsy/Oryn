@@ -61,11 +61,9 @@ it.each([
 	],
 	["没送到", () => json({ code: "internal", message: "x" }, 500), null],
 ] as const)("批准换配置：%s", async (_, reply, want) => {
-	const post = vi
-		.spyOn(globalThis, "fetch")
-		.mockImplementation(async (input) =>
-			(input as Request).method === "POST" ? reply() : json({}, 404),
-		);
+	vi.spyOn(globalThis, "fetch").mockImplementation(async (input) =>
+		(input as Request).method === "POST" ? reply() : json({}, 404),
+	);
 	const settled = vi.fn();
 	render(
 		<QueryClientProvider
