@@ -1,6 +1,7 @@
 /**
  * 做完的活：每条线程最近一次做完的结论与改动。摘要一次取回全部未看的；全文点开才取。
- * 变化经 WS `thread_result.changed` 推送，合并一秒内的再失效；WS 每次重新连上时失效一次。
+ * 变化经 WS `thread_result.changed` 推送，合并一秒内的再失效；WS 每次重新连上时失效一次。变了的那一条先从缓存里拿掉：
+ * 又做完一轮时，不让上一轮的结论在重取之前顶上来。同一轮里只是补上改动的，页面接着显示已经看到的（`sameRound`）。
  */
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo } from "react";
@@ -67,7 +68,13 @@ export function useRealtimeThreadResultsSync(
 	const qc = useQueryClient();
 	useEffect(() => {
 		let timer: ReturnType<typeof setTimeout> | undefined;
-		const off = client.onThreadResultChanged(() => {
+		const off = client.onThreadResultChanged((threadId) => {
+			if (threadId !== null)
+				qc.setQueryData<Schemas["ThreadResultList"] | null>(KEY, (list) =>
+					list?.results.some((r) => r.threadId === threadId)
+						? { results: list.results.filter((r) => r.threadId !== threadId) }
+						: list,
+				);
 			timer ??= setTimeout(() => {
 				timer = undefined;
 				invalidateRealtime(qc, client, { queryKey: KEY });
