@@ -24,10 +24,13 @@ export interface DesktopSession {
 	 * 触屏把手指当触控板用（见 touchpad.ts），不走 noVNC 自带的「点哪里按哪里」。
 	 */
 	pointer(x: number, y: number, mask: number): void;
-	/** 把文本写进远端剪贴板；只看或 RFB 未建好时不发（noVNC 会静默丢弃）并返回 false */
+	/**
+	 * 把文本写进远端剪贴板；只看或 RFB 未建好时不发（noVNC 会静默丢弃）并返回 false。
+	 * 内容马上交过去，不等远端来取：变成只看之后 noVNC 不再应答，那时才有人粘贴就是空的。
+	 */
 	paste(text: string): boolean;
-	/** 远端下一次来取剪贴板（有程序在粘贴）时完成；一直没来取也会完成，不让人干等 */
-	taken(): Promise<void>;
+	/** 同上，但等远端来取时才给：有程序来取（在粘贴）就完成，一直没来也会完成，不让人干等。发不出去时返回 null */
+	offer(text: string): Promise<void> | null;
 	/** `down` 省略 = 按下再抬起 */
 	sendKey(keysym: number, down?: boolean): void;
 	focus(): void;
@@ -38,6 +41,16 @@ export interface DesktopSession {
 
 /** 等远端来取剪贴板的上限 */
 const TAKEN_MS = 1500;
+
+/** noVNC 扩展剪贴板的格式与动作（core/rfb.js 里的同名常量没有导出） */
+const CLIP_TEXT = 1;
+const CLIP_PROVIDE = 1 << 28;
+
+/** noVNC 1.7 的内部字段；版本锁在 1.7.0。 */
+interface RfbInside {
+	_sock: object;
+	_clipboardServerCapabilitiesActions?: Record<number, boolean>;
+}
 
 /** noVNC 1.7 没有公开的指针接口：直接发同一条 PointerEvent 消息；版本锁在 1.7.0。 */
 type RfbMessages = {
@@ -199,11 +212,16 @@ export function openDesktopSession(
 		paste(text) {
 			if (!rfb || viewOnly) return false;
 			rfb.clipboardPasteFrom(text);
+			const { _sock, _clipboardServerCapabilitiesActions: can } =
+				rfb as unknown as RfbInside;
+			if (can?.[CLIP_PROVIDE])
+				rfbClass?.messages.extendedClipboardProvide(_sock, [CLIP_TEXT], [text]);
 			return true;
 		},
-		taken() {
-			const sock = (rfb as unknown as { _sock: object } | null)?._sock;
-			if (!sock) return Promise.resolve();
+		offer(text) {
+			if (!rfb || viewOnly) return null;
+			const { _sock: sock } = rfb as unknown as RfbInside;
+			rfb.clipboardPasteFrom(text);
 			return new Promise((resolve) => {
 				const done = () => {
 					clearTimeout(timer);
@@ -367,7 +385,7 @@ function mockSession(
 		paste() {
 			return true;
 		},
-		taken: () => Promise.resolve(),
+		offer: () => Promise.resolve(),
 		sendKey() {},
 		focus() {
 			canvas.focus();

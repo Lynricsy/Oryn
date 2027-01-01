@@ -46,7 +46,7 @@ interface FakeSession {
 	setScale: ReturnType<typeof vi.fn>;
 	pointer: ReturnType<typeof vi.fn>;
 	paste: ReturnType<typeof vi.fn>;
-	taken: () => Promise<void>;
+	offer: ReturnType<typeof vi.fn>;
 	sendKey: ReturnType<typeof vi.fn>;
 	focus: ReturnType<typeof vi.fn>;
 	setFocusOnClick: ReturnType<typeof vi.fn>;
@@ -91,7 +91,7 @@ vi.mock("./session", () => ({
 			pointer: vi.fn(),
 			// 与真实会话一致：发出返回 true（只看 / 未连上时 false）
 			paste: vi.fn(() => true),
-			taken: () => Promise.resolve(),
+			offer: vi.fn(() => Promise.resolve()),
 			sendKey: vi.fn(),
 			focus: vi.fn(() => canvas.focus({ preventScroll: true })),
 			setFocusOnClick: vi.fn((on: boolean) => {
@@ -162,6 +162,9 @@ function setup(
 	return { threadId, orbId };
 }
 
+const controlCalls = () =>
+	requests.filter((r) => r.path.endsWith("/desktop/control"));
+
 /** 模拟 WS 推送新的 orb。 */
 function push(patch: Partial<Orb>) {
 	currentOrb = { ...currentOrb, ...patch };
@@ -182,6 +185,7 @@ function mount(threadId: string) {
 	);
 }
 
+type Control = NonNullable<Schemas["OrbDesktop"]["control"]>;
 const READY: Schemas["OrbDesktop"] = { displayReady: true, browser: "running" };
 
 function setVisibility(v: "visible" | "hidden") {
@@ -1269,7 +1273,106 @@ describe("DesktopPanel 剪贴板", () => {
 		});
 		await act(() => vi.advanceTimersByTimeAsync(3000));
 		vi.useRealTimers();
-		expect(s.paste.mock.calls).toEqual([["你好"], [kept]]);
+		expect(s.offer.mock.calls).toEqual([["你好"]]);
+		expect(s.paste.mock.calls).toEqual([[kept]]);
+	});
+
+	/** 手机整屏接管着，桌面里原来复制着「原来的」，刚打完「你好」 */
+	function justTyped(ask?: NonNullable<Control["ask"]>) {
+		touch();
+		uiStore.setState({ panelMax: true });
+		const { threadId } = setup({
+			...READY,
+			control: ask
+				? { state: "ask", userHeld: true, ask }
+				: { state: "user", userHeld: true },
+		});
+		mount(threadId);
+		act(() => last().h.onStatus("connected"));
+		const s = last();
+		act(() => s.h.onClipboard("原来的"));
+		let take = () => {};
+		s.offer.mockImplementation(
+			() =>
+				new Promise<void>((done) => {
+					take = done;
+				}),
+		);
+		fireEvent.click(screen.getByTestId("desktop-keyboard"));
+		fireEvent.compositionEnd(screen.getByTestId("desktop-kb-input"), {
+			data: "你好",
+		});
+		return { s, take: () => take() };
+	}
+
+	it("打完汉字马上「交还」：等字打完、剪贴板放回原来的，再交还", async () => {
+		const { s, take } = justTyped();
+		fireEvent.click(screen.getByTestId("desktop-release"));
+		await act(() => new Promise((r) => setTimeout(r, 50)));
+		expect(controlCalls()).toHaveLength(0);
+		s.paste.mockImplementation(() => {
+			expect(controlCalls()).toHaveLength(0);
+			return true;
+		});
+		await act(async () => take());
+		await waitFor(() => expect(controlCalls()).toHaveLength(1));
+		expect(s.paste.mock.calls).toEqual([["原来的"]]);
+	});
+
+	it("远端一直不来取：「交还」最多等一秒", async () => {
+		const { s } = justTyped();
+		fireEvent.click(screen.getByTestId("desktop-release"));
+		await waitFor(() => expect(controlCalls()).toHaveLength(1), {
+			timeout: 1400,
+		});
+		expect(s.paste.mock.calls).toEqual([["原来的"]]);
+	});
+
+	it("打完汉字马上点「完成」：剪贴板放回去之后才作答", async () => {
+		const { s, take } = justTyped({
+			threadId: "T-asker",
+			requestId: "req-typed",
+			kind: "sign_in",
+			reason: "登录 GitHub",
+		});
+		s.paste.mockImplementation(() => {
+			expect(answerUi).not.toHaveBeenCalled();
+			return true;
+		});
+		fireEvent.click(screen.getByTestId("desktop-done"));
+		await act(async () => take());
+		await waitFor(() => expect(answerUi).toHaveBeenCalledTimes(1));
+		expect(s.paste.mock.calls).toEqual([["原来的"]]);
+	});
+
+	it.each([
+		[
+			"自己切成仅观看",
+			() => {
+				fireEvent.click(screen.getByTestId("desktop-more"));
+				fireEvent.click(
+					screen.getByRole("switch", { name: i18n.t("deskPanel.watching") }),
+				);
+			},
+		],
+		[
+			"agent 接着操作",
+			() =>
+				push({
+					desktop: { ...READY, control: { state: "agent", userHeld: false } },
+				}),
+		],
+	])("%s：变成只看之前放回原来的", async (_, lose) => {
+		const order: string[] = [];
+		const { s, take } = justTyped();
+		s.paste.mockImplementation((text: string) => {
+			order.push(text);
+			return true;
+		});
+		s.setViewOnly.mockImplementation((v: boolean) => order.push(`只看 ${v}`));
+		await act(async () => take());
+		lose();
+		await waitFor(() => expect(order).toEqual(["原来的", "只看 true"]));
 	});
 
 	it("仅观看时弹层照样能打开（拿桌面里复制的内容），「发送到桌面」不可用，不谎报已发送", () => {
@@ -1426,9 +1529,6 @@ describe("DesktopPanel 全屏与 noVNC 鼠标捕获", () => {
 });
 
 describe("DesktopPanel 控制状态", () => {
-	const controlCalls = () =>
-		requests.filter((r) => r.path.endsWith("/desktop/control"));
-
 	it("agent 回合中但没碰桌面：同样锁定为仅观看，文案只说「工作中」", () => {
 		const { threadId } = setup({
 			...READY,
@@ -1855,9 +1955,6 @@ describe("OrbDesktop 按屏（M45）", () => {
 });
 
 describe("手机上放大", () => {
-	const controlCalls = () =>
-		requests.filter((r) => r.path.endsWith("/desktop/control"));
-
 	beforeEach(() => {
 		touch();
 		uiStore.setState({ panelTab: "desktop", threadTab: "desktop" });

@@ -1,7 +1,7 @@
 /** 打汉字：等远端取走才发后面的键，排着的并成一段，终端换粘贴键，停手后还原剪贴板。 */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { KEYSYM } from "./keysym";
-import { RESTORE_MS, Typer } from "./typer";
+import { FINISH_MS, RESTORE_MS, Typer } from "./typer";
 
 const V = 0x76;
 const A = 0x61;
@@ -18,6 +18,7 @@ function setup(opts: { clipboard?: string | null; terminal?: boolean } = {}) {
 				take = done;
 			});
 		},
+		restore: (text) => log.push(`放回 ${text}`),
 		clipboard: () => opts.clipboard ?? null,
 		terminal: () => opts.terminal ?? false,
 	});
@@ -88,15 +89,51 @@ describe("Typer", () => {
 		await settle(RESTORE_MS / 2);
 		typer.text("二");
 		await take();
-		expect(log).not.toContain("原来的");
+		expect(log).not.toContain("放回 原来的");
 		await settle(RESTORE_MS);
-		expect(log.filter((x) => x === "原来的")).toHaveLength(1);
+		expect(log.filter((x) => x === "放回 原来的")).toHaveLength(1);
 
 		log.length = 0;
 		typer.text("三");
 		await take();
 		typer.forget();
 		await settle(RESTORE_MS * 2);
-		expect(log).not.toContain("原来的");
+		expect(log).not.toContain("放回 原来的");
+	});
+
+	it("交出控制：排着的字先打完再放回去；已经打完的当场放回，只放一次", async () => {
+		const { typer, log, take, settle } = setup({ clipboard: "原来的" });
+		typer.text("一");
+		typer.text("二");
+		const done = vi.fn();
+		void typer.finish()?.then(done);
+		await take();
+		expect(log).toContain("二");
+		expect(done).not.toHaveBeenCalled();
+		await take();
+		expect(done).toHaveBeenCalledOnce();
+		expect(log.at(-1)).toBe("放回 原来的");
+
+		log.length = 0;
+		typer.text("三");
+		await take();
+		expect(typer.finish()).toBeNull();
+		await settle(RESTORE_MS * 2);
+		expect(log.filter((x) => x === "放回 原来的")).toHaveLength(1);
+	});
+
+	it("交出控制时远端一直不来取：到上限就放回去，剩下的不再打", async () => {
+		const { typer, log, take, settle } = setup({ clipboard: "原来的" });
+		typer.text("一");
+		typer.text("二");
+		const done = vi.fn();
+		void typer.finish()?.then(done);
+		await settle(FINISH_MS - 1);
+		expect(done).not.toHaveBeenCalled();
+		await settle(1);
+		expect(done).toHaveBeenCalledOnce();
+		await take();
+		await settle(RESTORE_MS * 2);
+		expect(log).toEqual(["一", ...PASTE, "放回 原来的"]);
 	});
 });

@@ -874,7 +874,10 @@ export function ThreadScreen({
 		besideId === null;
 	// 并排看桌面时不放预览卡；同级面板盖住输入坞时只暂停连接，卡片仍占位，转录底部留白不变。
 	const desktopShown = panelTab === "desktop";
-	const deskBeside = desktopShown && !panelFull && besideId === null;
+	// 临时预览的文件也盖在桌面上面
+	const previewing = useUi((s) => s.filePreview?.threadId === threadId);
+	const deskBeside =
+		desktopShown && !panelFull && besideId === null && !previewing;
 	/** 转录被面板标签、最大化面板或外层相邻标签挡住（保持挂载、仍参与布局，见下面纸面的注释）。 */
 	const away = hidden || panelFull || covered;
 	const nativePage = useNativePage();

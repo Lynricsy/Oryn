@@ -18,7 +18,11 @@ class FakeRfb extends EventTarget {
 	compressionLevel = 2;
 	// noVNC 内部字段：pointer 直接发消息用
 	_sock = { sock: true };
-	static messages = { pointerEvent: vi.fn() };
+	_clipboardServerCapabilitiesActions = { [1 << 28]: true };
+	static messages = {
+		pointerEvent: vi.fn(),
+		extendedClipboardProvide: vi.fn(),
+	};
 	readonly target: HTMLElement;
 	readonly channel: unknown;
 	readonly options: unknown;
@@ -207,6 +211,26 @@ describe("openDesktopSession", () => {
 		expect(s.paste("只看中")).toBe(false);
 		expect(rfb.clipboardPasteFrom).toHaveBeenCalledTimes(1);
 		expect(rfb.clipboardPasteFrom).not.toHaveBeenCalledWith("只看中");
+	});
+
+	it("paste 马上把内容交给远端（之后变成只看也粘贴得到）；offer 等远端来取", async () => {
+		const { s, rfb } = await connected();
+		const { messages } = FakeRfb;
+		const provided = vi.spyOn(messages, "extendedClipboardProvide");
+		s.paste("原来的");
+		expect(provided.mock.calls).toEqual([[rfb._sock, [1], ["原来的"]]]);
+
+		provided.mockClear();
+		let taken = false;
+		void s.offer("你好")?.then(() => {
+			taken = true;
+		});
+		expect(rfb.clipboardPasteFrom).toHaveBeenLastCalledWith("你好");
+		await Promise.resolve();
+		expect(provided).not.toHaveBeenCalled();
+		expect(taken).toBe(false);
+		s.setViewOnly(true);
+		expect(s.offer("只看中")).toBeNull();
 	});
 
 	it("剪贴板事件转成 onClipboard；断开带上 WebSocket 的关闭码", async () => {

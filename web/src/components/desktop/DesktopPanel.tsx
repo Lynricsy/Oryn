@@ -163,7 +163,6 @@ const LOCK_CODES: string[] = [
 	"PageDown",
 ];
 
-/** 面板宽度达到它时任务栏嵌进工具条（省出舞台下方一行），agent 请求的按钮放标题行右侧。 */
 /** 舞台遮罩：orb 不在 ready、桌面未就绪、连接失败或已满。画面压暗，字是白的。 */
 function StageCover({
 	children,
@@ -551,14 +550,11 @@ function DesktopView({
 			new Typer({
 				key: (sym, down) => sessionRef.current?.sendKey(sym, down),
 				offer: (text) => {
-					const s = sessionRef.current;
-					if (!s) return null;
-					const taken = s.taken();
-					if (!s.paste(text)) return null;
 					// 下次按 Ctrl+V 要重新带上本机的内容
 					localClip.current.seen = null;
-					return taken;
+					return sessionRef.current?.offer(text) ?? null;
 				},
+				restore: (text) => void sessionRef.current?.paste(text),
 				clipboard: () => remoteText.current,
 				terminal: () => inTerminal.current,
 			}),
@@ -692,8 +688,10 @@ function DesktopView({
 
 	// 赶在触控层开始操作之前放开：它一上来就要把远端指针移过来
 	useLayoutEffect(() => {
+		// agent 接手等：变成仅观看就发不出去了，先把剪贴板放回原来的
+		if (!control) typer.cut();
 		sessionRef.current?.setViewOnly(!control);
-	}, [control]);
+	}, [control, typer]);
 	useEffect(() => {
 		sessionRef.current?.setScale(effectiveScale);
 	}, [effectiveScale]);
@@ -740,6 +738,9 @@ function DesktopView({
 		const ask = ctl.ask;
 		if (!ask) return;
 		setAnswered(ask.requestId); // 送达之前不能再点
+		// 答复一到 agent 就接着操作，所以在作答之前收尾
+		const settling = settle();
+		if (settling) await settling;
 		if (!(await onAnswerAsk(ask, value))) {
 			setAnswered(null);
 			return;
@@ -748,11 +749,26 @@ function DesktopView({
 	};
 	const pad = useRef<RemotePadHandle>(null);
 	const [zoom, setZoom] = useState(1);
-	const release = () => {
-		// 还按着的键先松开：交还之后就发不出去了
+	const [settling, setSettling] = useState(false);
+	/** 交出控制之前收尾，之后就发不出去了：松开还按着的键，没打完的汉字打完，剪贴板放回原来的 */
+	const settle = (): Promise<void> | null => {
 		pad.current?.letGo();
+		const typing = typer.finish();
+		if (!typing) return null;
+		setSettling(true);
+		return typing.finally(() => setSettling(false));
+	};
+	const release = async () => {
+		const wait = settle();
+		if (wait) await wait;
 		ctlMut.mutate("release");
 	};
+	const toggleControl = async () => {
+		const wait = controlPref ? settle() : null;
+		if (wait) await wait;
+		uiStore.getState().setDesktopControl(!controlPref);
+	};
+	const handing = ctlMut.isPending || settling;
 
 	// 舞台的键盘：Ctrl/⌘+V 让浏览器照常粘贴（不交给 noVNC），单独按一下 Ctrl+Alt 交还焦点。
 	// 捕获阶段挂在舞台上，先于 noVNC 挂在画布上的按键处理。
@@ -1289,7 +1305,7 @@ function DesktopView({
 						icon: "handoff" as const,
 						label: t("deskPanel.control.release"),
 						main: false,
-						run: release,
+						run: () => void release(),
 					}
 				: {
 						key: "take",
@@ -1299,7 +1315,7 @@ function DesktopView({
 						run: takeOver,
 					};
 	const actBusy =
-		ctlMut.isPending || (asking !== undefined && answered === asking.requestId);
+		handing || (asking !== undefined && answered === asking.requestId);
 	const watchItem: PanelAction = {
 		key: "control",
 		icon: "eye",
@@ -1309,7 +1325,7 @@ function DesktopView({
 			ctl.locked || mustTake
 				? t("deskPanel.watchLocked", { action: act.label })
 				: undefined,
-		onSelect: () => uiStore.getState().setDesktopControl(!controlPref),
+		onSelect: () => void toggleControl(),
 	};
 	const clipItem: PanelAction = {
 		key: "clipboard",
@@ -1914,8 +1930,8 @@ function DesktopView({
 								size="sm"
 								variant="primary"
 								data-testid="desktop-release"
-								pending={ctlMut.isPending}
-								onClick={release}
+								pending={handing}
+								onClick={() => void release()}
 							>
 								{t("deskPanel.control.release")}
 							</Button>

@@ -92,6 +92,32 @@ test("桌面面板开着时对话底下只有一行，换到别的页签又是�
 	await expect(page.getByTestId("desktop-ask-line")).toHaveCount(0);
 });
 
+test("临时预览的文件盖住桌面时对话里是整张卡，关掉预览又收成一行", async ({
+	page,
+}, info) => {
+	test.skip(
+		info.project.name !== "desktop",
+		"手机上面板盖住对话，不会同时露着",
+	);
+	await open(page, false);
+	await control(page, true);
+	await expect(page.getByTestId("desktop-ask-line")).toBeVisible();
+	const preview = (path: string | null) =>
+		page.evaluate(
+			async ([threadId, path]) => {
+				const { uiStore } = await import("/src/state/ui.ts" as string);
+				uiStore.getState().previewFile(path ? { threadId, path } : null);
+			},
+			[THREAD, path] as const,
+		);
+	await preview("README.md");
+	await expect(page.getByTestId("desktop-ask-card")).toBeVisible();
+	await expect(page.getByTestId("desktop-ask-line")).toHaveCount(0);
+	await preview(null);
+	await expect(page.getByTestId("desktop-ask-line")).toBeVisible();
+	await expect(page.getByTestId("desktop-ask-card")).toHaveCount(0);
+});
+
 test("英文大字号放不下一行时，按钮整组换到下一行并和状态左对齐；任务栏还能滑的那边渐隐", async ({
 	page,
 }, info) => {
