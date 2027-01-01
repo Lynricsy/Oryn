@@ -232,12 +232,16 @@ export function useExpand<T extends HTMLElement>(
 	const [closing, setClosing] = useState(false);
 	/** 切换前外框的高度：这次提交还没动到排版 */
 	const height = useRef(0);
+	/** 没有外框时展开体所在的那一格：直接切换时它已经卸载了，靠这格去要留白 */
+	const host = useRef<HTMLElement | null>(null);
 	/** 上一次算出的开合高度差：中途反向时两种样子都没法再量，沿用它 */
 	const last = useRef(0);
 	if (open !== prevOpen) {
 		height.current = frameRef?.current?.offsetHeight ?? 0;
-		if (!open && !frameRef && ref.current)
+		if (!open && !frameRef && ref.current) {
 			height.current = fullHeight(ref.current, ref.current);
+			host.current = ref.current.parentElement;
+		}
 		setPrevOpen(open);
 		setClosing(!open && motionAllowed());
 	}
@@ -267,8 +271,8 @@ export function useExpand<T extends HTMLElement>(
 		const rect = frame?.getBoundingClientRect();
 		if (!body || !frame || !rect || !motionAllowed()) {
 			// 直接切换：内容这一帧就没了，留白也要在这一帧要到
-			const at = frameRef?.current;
-			if (at) keepRoom(at, height.current - at.offsetHeight);
+			const at = frameRef ? frameRef.current : host.current;
+			if (at) keepRoom(at, height.current - (frameRef ? at.offsetHeight : 0));
 			setClosing(false);
 			return;
 		}

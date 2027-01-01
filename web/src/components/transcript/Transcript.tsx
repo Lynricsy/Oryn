@@ -1024,6 +1024,7 @@ export const Transcript = memo(function Transcript({
 	footer,
 	insetTop = 0,
 	insetBottom = 0,
+	dockLine = false,
 	startAtTop = false,
 	onReadDirection,
 	onAtBottom,
@@ -1051,6 +1052,8 @@ export const Transcript = memo(function Transcript({
 	insetTop?: number;
 	/** 底部被玻璃输入坞覆盖的高度（px）：输入坞高度 + `DOCK_GAP` 留白（ThreadPage 传入 `dockH + 16`）。 */
 	insetBottom?: number;
+	/** 输入坞上方正有状态行；和 `insetBottom` 是同一次量的 */
+	dockLine?: boolean;
 	/** 从开头读起（快照分享页）：不贴底，内容增长时不跟随，直到读者自己滚到底。 */
 	startAtTop?: boolean;
 	/**
@@ -1308,13 +1311,27 @@ export const Transcript = memo(function Transcript({
 	const rowTarget = useRef(
 		(_key: string, _top: number, _edge: RowEdge): number | null => null,
 	);
-	const foldLineTop = useCallback((key: string) => {
+	const foldHead = useCallback((key: string) => {
 		for (const node of scrollRef.current?.querySelectorAll<HTMLElement>(
 			"[data-fold-key]",
 		) ?? [])
-			if (node.dataset.foldKey === key) return node.getBoundingClientRect().top;
+			if (node.dataset.foldKey === key) return node;
 		return null;
 	}, []);
+	const foldLineTop = useCallback(
+		(key: string) => foldHead(key)?.getBoundingClientRect().top ?? null,
+		[foldHead],
+	);
+	const foldOpen = useCallback(
+		(key: string) => {
+			const head = foldHead(key);
+			const button = head?.matches("[aria-expanded]")
+				? head
+				: head?.querySelector("[aria-expanded]");
+			return button?.getAttribute("aria-expanded") === "true";
+		},
+		[foldHead],
+	);
 	const keepFoldAnchor = useCallback(() => {
 		const anchor = foldAnchor.current;
 		const el = scrollRef.current;
@@ -1329,10 +1346,14 @@ export const Transcript = memo(function Transcript({
 			el.scrollTop += top - anchor.top;
 	}, [foldLineTop]);
 	const holdFold = useCallback(
-		(key: string) => {
+		(key: string, auto = false) => {
 			const top = foldLineTop(key);
 			cancelJump();
 			if (top === null) return;
+			if (!auto) {
+				if (foldOpen(key)) opened.current.delete(key);
+				else opened.current.add(key);
+			}
 			// 几张一起在收：按住最上面那一行。下面的正在往上补，按住它会把上面的推下去
 			if (
 				folding.current === 0 ||
@@ -1350,7 +1371,7 @@ export const Transcript = memo(function Transcript({
 			cancelAnimationFrame(glide.current);
 			glide.current = 0;
 		},
-		[foldLineTop, cancelJump],
+		[foldLineTop, foldOpen, cancelJump],
 	);
 	const toggleFold = useCallback(
 		(key: string) => {
@@ -1671,13 +1692,15 @@ export const Transcript = memo(function Transcript({
 	}, [deferOverscan]);
 	// 收起一步、状态行撤走之后下面不够补：正在看的不动，底下先留白。新内容先填这块，翻到看不见它时撤掉
 	const [slack, setSlack] = useState(0);
-	const [dockWas, setDockWas] = useState(insetBottom);
-	if (dockWas !== insetBottom) {
-		setDockWas(insetBottom);
-		const shrunk = dockWas - insetBottom;
+	const [dockWas, setDockWas] = useState({ insetBottom, dockLine });
+	if (dockWas.insetBottom !== insetBottom || dockWas.dockLine !== dockLine) {
+		setDockWas({ insetBottom, dockLine });
+		const shrunk = dockWas.insetBottom - insetBottom;
 		const el = scrollRef.current;
-		// 手机上停下来时状态行撤走：对话不跟着往下掉，空出的那一行留着。同一次提交里就补上，浏览器来不及夹回
-		if (el && shrunk > 0 && shrunk <= DOCK_LINE) {
+		// 手机上停下来时状态行撤走：对话不跟着往下掉，空出的那一行留着。同一次提交里就补上，浏览器来不及夹回。
+		// 删草稿、收起别的也会让输入坞变矮，那些照常贴底
+		const gone = dockWas.dockLine && !dockLine;
+		if (el && gone && shrunk > 0 && shrunk <= DOCK_LINE) {
 			const rest = el.scrollHeight - el.clientHeight - el.scrollTop;
 			const short = Math.min(el.scrollTop, shrunk - rest);
 			if (short > 0) setSlack(slack + Math.ceil(short));
@@ -1689,8 +1712,12 @@ export const Transcript = memo(function Transcript({
 	const folding = useRef(0);
 	/** 开合之前正贴着底跟随，之后主人没自己滚过 */
 	const followed = useRef(false);
-	/** 收起留了白：新内容填满以后接着跟。又点开一张就不跟，免得把刚点的那一行推走 */
+	/** 主人点开、还没合上的那几张。正看着，新内容再多也不能把它们推走 */
+	const opened = useRef(new Set<string>());
+	/** 收起留了白：新内容填满以后接着跟。有点开着的就不跟 */
 	const resume = useRef(false);
+	/** 收起以后内容有多高：长过它才算来了新内容，才接着跟 */
+	const calmH = useRef(0);
 	/** 返回还剩多少留白 */
 	const trimSlack = useRef((_grow: number): number => 0);
 	const virtualizer = useVirtualizer({
@@ -1971,7 +1998,11 @@ export const Transcript = memo(function Transcript({
 			delta > 0 ? need : Math.min(slackNow.current, need),
 		);
 		if (next !== slackNow.current) setSlack(next);
-		if (next > 0 || folding.current > 0 || !resume.current) return next;
+		if (!resume.current || folding.current > 0) return next;
+		const bare = content - insetRef.current;
+		calmH.current = Math.min(calmH.current, bare);
+		// 不到半行的差别是取整，不是新内容
+		if (next > 0 || bare - calmH.current < 8) return next;
 		resume.current = false;
 		foldAnchor.current = null;
 		stick.current = true;
@@ -2026,12 +2057,14 @@ export const Transcript = memo(function Transcript({
 		else delete sheet.dataset.veilIdle;
 	}, []);
 	const setScrollEl = useCallback(
-		(el: HTMLDivElement | null) => {
+		(el: HTMLDivElement) => {
+			const off = new AbortController();
+			const { signal } = off;
 			scrollRef.current = el;
 			ctxRef(el);
 			syncVeilIdle(el);
 			// 点开、收起一张卡：那一行留在原处，内容从它下面长出
-			el?.addEventListener(
+			el.addEventListener(
 				"click",
 				(e) => {
 					const row = (e.target as Element).closest<HTMLElement>(
@@ -2039,40 +2072,62 @@ export const Transcript = memo(function Transcript({
 					);
 					if (row?.dataset.foldKey) holdFold(row.dataset.foldKey);
 				},
-				true,
+				{ capture: true, signal },
 			);
-			el?.addEventListener(ROOM_EVENT, (e) => {
-				const { delta, frame } = (e as RoomEvent).detail;
-				e.preventDefault();
-				// 没人点、自己收的（想完了、命令跑完了）：正跟着底时也先按住这一行，不然会追着留白把整段推上去；
-				// 新内容把留白填满以后接着跟
-				if (stick.current) {
-					const head =
-						frame.querySelector<HTMLElement>("[data-fold-key]") ??
-						frame.parentElement?.querySelector<HTMLElement>("[data-fold-key]");
-					if (head?.dataset.foldKey) holdFold(head.dataset.foldKey);
-				}
-				folding.current += delta;
-				resume.current = followed.current;
-				trimSlack.current(delta);
-			});
-			el?.addEventListener(ROOM_DONE_EVENT, (e) => {
-				const { delta, frame } = (e as RoomEvent).detail;
-				// 排版刚变：马上重新量这一行，后面的行同一帧到位；等 ResizeObserver 会晚一帧，下面的先弹回去再上来
-				const row = frame.closest<HTMLElement>("[data-index]");
-				if (row)
-					virtualizer.resizeItem(Number(row.dataset.index), row.offsetHeight);
-				// 总高隔一帧才写完，之后再算留白
-				requestAnimationFrame(() =>
-					requestAnimationFrame(() => {
-						folding.current -= delta;
-						if (trimSlack.current(0) === 0 && stick.current && !hold.current)
-							scrollToEnd("follow");
-					}),
-				);
-			});
+			el.addEventListener(
+				ROOM_EVENT,
+				(e) => {
+					const { delta, frame } = (e as RoomEvent).detail;
+					e.preventDefault();
+					// 没人点、自己收的（想完了、命令跑完了）：正跟着底时也先按住这一行，不然会追着留白把整段推上去；
+					// 新内容把留白填满以后接着跟
+					if (stick.current) {
+						const head =
+							frame.querySelector<HTMLElement>("[data-fold-key]") ??
+							frame.parentElement?.querySelector<HTMLElement>(
+								"[data-fold-key]",
+							);
+						if (head?.dataset.foldKey) holdFold(head.dataset.foldKey, true);
+					}
+					folding.current += delta;
+					resume.current =
+						followed.current && ![...opened.current].some(foldOpen);
+					calmH.current =
+						virtualizer.getTotalSize() -
+						slackNow.current -
+						folding.current -
+						insetRef.current;
+					trimSlack.current(delta);
+				},
+				{ signal },
+			);
+			el.addEventListener(
+				ROOM_DONE_EVENT,
+				(e) => {
+					const { delta, frame } = (e as RoomEvent).detail;
+					// 排版刚变：马上重新量这一行，后面的行同一帧到位；等 ResizeObserver 会晚一帧，下面的先弹回去再上来
+					const row = frame.closest<HTMLElement>("[data-index]");
+					if (row)
+						virtualizer.resizeItem(Number(row.dataset.index), row.offsetHeight);
+					// 总高隔一帧才写完，之后再算留白
+					requestAnimationFrame(() =>
+						requestAnimationFrame(() => {
+							folding.current -= delta;
+							if (trimSlack.current(0) === 0 && stick.current && !hold.current)
+								scrollToEnd("follow");
+						}),
+					);
+				},
+				{ signal },
+			);
+			// 依赖换了或卸载时摘干净：叠两份的话，收起的高度和留白都按两倍算
+			return () => {
+				off.abort();
+				scrollRef.current = null;
+				ctxRef(null);
+			};
 		},
-		[ctxRef, syncVeilIdle, holdFold, virtualizer, scrollToEnd],
+		[ctxRef, syncVeilIdle, holdFold, foldOpen, virtualizer, scrollToEnd],
 	);
 	// 手机与触屏：系统选区菜单盖在选区附近，入口改放在输入坞上方
 	const bp = useBreakpoint();
@@ -2149,6 +2204,7 @@ export const Transcript = memo(function Transcript({
 				foldAnchor.current = null;
 				followed.current = false;
 				resume.current = false;
+				opened.current.clear();
 			} else keepFoldAnchor();
 		}
 		if (
@@ -2341,7 +2397,8 @@ export const Transcript = memo(function Transcript({
 	// 输入坞变高（多行输入、软键盘）直接贴底：滑动的那几帧里最新内容会被输入坞盖住
 	onResize.current = () => {
 		const el = scrollRef.current;
-		const spare = slackNow.current > 0 ? trimSlack.current(0) : 0;
+		const spare =
+			slackNow.current > 0 || resume.current ? trimSlack.current(0) : 0;
 		if (foldAnchor.current && el) {
 			keepFoldAnchor();
 			// 位置没变就没有滚动事件：展开后离了底，由这里亮出「回到底部」
@@ -2435,6 +2492,7 @@ export const Transcript = memo(function Transcript({
 			foldAnchor.current = null;
 			followed.current = false;
 			resume.current = false;
+			opened.current.clear();
 			setSlack(0);
 			intentUntil.current = 0;
 			pulling.current = false;

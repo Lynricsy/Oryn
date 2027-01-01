@@ -245,12 +245,16 @@ button.rail-line:hover {
 :is(.rail, [data-rail-cover]):has(> .rail-layer) {
 	--rail-under: hidden;
 }
-:is(.rail, [data-rail-cover]) > * {
-	visibility: var(--rail-under, inherit);
+/* 放在 base 层：没盖住时让得开直接子元素上的 `invisible` 这类工具类 */
+@layer base {
+	:is(.rail, [data-rail-cover]) > * {
+		visibility: var(--rail-under, inherit);
+	}
 }
 :is(.rail, [data-rail-cover]) > .rail-layer {
 	--rail-under: initial;
-	visibility: visible;
+	/* 跟着外面：侧栏收着、外面又盖了一层时不自己露出来 */
+	visibility: inherit;
 }
 :is(.rail, [data-rail-cover]) > .rail-layer:has(~ .rail-layer) {
 	visibility: hidden;

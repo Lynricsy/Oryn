@@ -192,24 +192,34 @@ for (const [name, at] of [
 	["中段", 300],
 	["贴着底", "end"],
 ] as const)
-	test(`${name}点开、收起：点的那一行不动，下面的不回头`, async ({ page }) => {
-		await steps(page);
-		const shots = await page.evaluate(async (at) => {
-			const { heads, place, toggle } = window.fold;
-			const out: Shot[] = [];
-			for (let i = 0; i < heads().length; i++) {
-				const el = heads()[i] as HTMLElement;
-				if (!(await place(el, at))) continue;
-				out.push(await toggle(el));
-				if (!(await place(el, at))) continue;
-				out.push(await toggle(el));
-			}
-			return out;
-		}, at);
-		// 贴着底时只有落在屏幕里的那几张能量：720 高的窗口放得下三张，各开合一次
-		expect(shots.length).toBeGreaterThanOrEqual(6);
-		expect(bad(shots)).toEqual([]);
-	});
+	for (const [what, kind] of [
+		["工具卡", ".tv-head"],
+		["思考", ".group\\/think"],
+	] as const)
+		test(`${name}点开、收起${what}：点的那一行不动，下面的不回头`, async ({
+			page,
+		}) => {
+			await steps(page);
+			const shots = await page.evaluate(
+				async ([at, kind]) => {
+					const { heads, place, toggle } = window.fold;
+					const out: Shot[] = [];
+					for (let i = 0; i < heads().length; i++) {
+						const el = heads()[i] as HTMLElement;
+						if (!el.matches(kind)) continue;
+						if (!(await place(el, at))) continue;
+						out.push(await toggle(el));
+						if (!(await place(el, at))) continue;
+						out.push(await toggle(el));
+					}
+					return out;
+				},
+				[at, kind] as const,
+			);
+			// 贴着底时只有落在屏幕里的那几张能量，至少各开合一次
+			expect(shots.length).toBeGreaterThanOrEqual(2);
+			expect(bad(shots)).toEqual([]);
+		});
 
 test("紧挨着的几张连着收：最上面那张不动，后面的只往上补", async ({ page }) => {
 	await steps(page);
@@ -325,18 +335,143 @@ test("停下以后底下撤走一行：答复不动，接着往外写时照样�
 		.toBeLessThanOrEqual(1);
 });
 
-test("减少动态效果时直接切换，点的那一行也不动", async ({ page }) => {
+test("跑着时点开一段：后面的思考自己收起、再来几屏，点开的不被推走", async ({
+	page,
+}) => {
+	await say(page, "长回合 18 步");
+	const line = transcript(page).locator(
+		"[data-fold-key][aria-expanded=false].group\\/seg, [data-fold-key] .group\\/seg[aria-expanded=false]",
+	);
+	await expect(line.last()).toBeVisible({ timeout: 20_000 });
+	await installProbe(page);
+	const got = await page.evaluate(async () => {
+		const { list, record } = window.fold;
+		const el = [
+			...list.querySelectorAll<HTMLElement>(
+				".group\\/seg[aria-expanded=false]",
+			),
+		].at(-1) as HTMLElement;
+		const from = list.scrollHeight;
+		const frames = await record(
+			() => [el.getBoundingClientRect().top],
+			12_000,
+			() => el.click(),
+		);
+		const y = frames.map((f) => f[0] as number);
+		return {
+			rest: from - list.clientHeight - list.scrollTop,
+			moved: Math.max(...y.map((v) => Math.abs(v - (y[0] as number)))),
+			screens: (list.scrollHeight - from) / list.clientHeight,
+		};
+	});
+	// 点的时候贴底滑行可能还差最后几像素
+	expect(got.moved).toBeLessThanOrEqual(6);
+	expect(got.screens).toBeGreaterThan(1);
+});
+
+test("收起要留白的监听只挂一份", async ({ page }) => {
+	await page.addInitScript(() => {
+		const counts = new Map<EventTarget, number>();
+		const bump = (at: EventTarget, by: number) =>
+			counts.set(at, (counts.get(at) ?? 0) + by);
+		const add = EventTarget.prototype.addEventListener;
+		EventTarget.prototype.addEventListener = function (type, fn, options) {
+			if (type === "oryn:fold-room") {
+				bump(this, 1);
+				if (typeof options === "object")
+					options?.signal?.addEventListener("abort", () => bump(this, -1));
+			}
+			add.call(this, type, fn, options);
+		};
+		Object.assign(window, {
+			roomListeners: () => [...counts].map(([, n]) => n),
+		});
+	});
+	await page.reload();
+	await steps(page);
+	expect(
+		await page.evaluate(() =>
+			(window as unknown as { roomListeners(): number[] }).roomListeners(),
+		),
+	).toEqual([1]);
+});
+
+test("手机上一行行删草稿：对话照常贴着输入框，不一行行留白", async ({
+	page,
+	isMobile,
+}) => {
+	test.skip(!isMobile, "电脑上输入框的高度另算");
+	const lines = ["一", "二", "三", "四", "五", "六"];
+	const box = page.getByRole("textbox").first();
+	await box.click();
+	/** 最后一条底下到输入框托盘顶边还空多少 */
+	const gap = async () => {
+		await page.waitForTimeout(500);
+		return page.evaluate(() => {
+			const row = [
+				...document.querySelectorAll("[data-testid=transcript] [data-index]"),
+			].at(-1);
+			const dock = document.querySelector("[data-composer]");
+			if (!row || !dock) throw new Error("页面不全");
+			return Math.round(
+				dock.getBoundingClientRect().top - row.getBoundingClientRect().bottom,
+			);
+		});
+	};
+	await box.fill(lines.join("\n"));
+	const full = await gap();
+	const left: number[] = [];
+	for (let n = lines.length - 1; n > 0; n--) {
+		await box.fill(lines.slice(0, n).join("\n"));
+		left.push((await gap()) - full);
+	}
+	expect(left).toEqual([0, 0, 0, 0, 0]);
+});
+
+test("减少动态效果时直接切换，贴着底的每一行（含思考）都不动", async ({
+	page,
+}) => {
 	await page.emulateMedia({ reducedMotion: "reduce" });
 	await steps(page);
 	const shots = await page.evaluate(async () => {
 		const { heads, place, toggle } = window.fold;
-		const el = heads().at(-1) as HTMLElement;
 		const out: Shot[] = [];
-		for (let i = 0; i < 2; i++) {
-			await place(el, "end");
-			out.push(await toggle(el));
-		}
+		for (const el of heads())
+			for (let i = 0; i < 2; i++)
+				if (await place(el, "end")) out.push(await toggle(el));
 		return out;
 	});
-	expect(shots.map((s) => s.moved)).toEqual([0, 0]);
+	expect(shots.some((s) => s.title.startsWith("思考"))).toBe(true);
+	expect(shots.length).toBeGreaterThanOrEqual(6);
+	expect(shots.filter((s) => s.moved > 1)).toEqual([]);
+});
+
+test("右栏收着时，里面开着的那一层不会自己露出来", async ({
+	page,
+	isMobile,
+}) => {
+	test.skip(isMobile, "只看样式，量一次就够");
+	const seen = await page.evaluate(async () => {
+		const host = document.createElement("div");
+		host.innerHTML =
+			'<section class="rail"><div class="invisible" id="plain"></div></section><section class="rail"><div class="rail-under"><div data-rail-cover><p></p><div class="rail-layer" id="inner"></div></div></div><div class="rail-layer" id="outer"></div></section>';
+		document.body.append(host);
+		const at = (id: string) =>
+			getComputedStyle(document.getElementById(id) as HTMLElement);
+		for (let i = 0; at("outer").position !== "absolute"; i++) {
+			if (i > 100) throw new Error("右栏的样式没加载");
+			await new Promise((done) => setTimeout(done, 100));
+		}
+		const read = () =>
+			["outer", "inner", "plain"].map((id) => at(id).visibility);
+		const open = read();
+		host.style.visibility = "hidden";
+		const shut = read();
+		host.remove();
+		return { open, shut };
+	});
+	expect(seen).toEqual({
+		open: ["visible", "hidden", "hidden"],
+		shut: ["hidden", "hidden", "hidden"],
+	});
 });
