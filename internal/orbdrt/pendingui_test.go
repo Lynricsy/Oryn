@@ -6,6 +6,29 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
+func TestPendingAskRecovery(t *testing.T) {
+	start := []byte(`{"type":"tool_execution_start","toolName":"ask","toolCallId":"q","args":{"html":"Q"}}`)
+	form := []byte(`{"type":"extension_ui_request","id":"u","method":"form","html":"Q"}`)
+	for _, tc := range []struct {
+		name          string
+		first, second []byte
+	}{
+		{"early", start, form}, {"late", form, start},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var p pendingUI
+			p.observeOut(tc.first)
+			p.observeOut(tc.second)
+			// 旧控制面只在收到 form 时查一次，故重放始终先给原调用。
+			assert.Equal(t, [][]byte{start, form}, p.replay())
+			p.observeIn([]byte(`{"type":"extension_ui_response","id":"u"}`))
+			assert.Empty(t, p.replay())
+			p.observeOut([]byte(`{"type":"extension_ui_request","id":"v","method":"form","html":"Q"}`))
+			assert.Len(t, p.replay(), 1, "已答的调用不能套给下一张同文表单")
+		})
+	}
+}
+
 func TestPendingUIReplay(t *testing.T) {
 	var p pendingUI
 	p.observeOut([]byte(`{"type":"extension_ui_request","id":"a","method":"select"}`))

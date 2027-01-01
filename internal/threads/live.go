@@ -6,6 +6,8 @@ import (
 	"sort"
 	"strconv"
 	"time"
+
+	"github.com/Lynricsy/Oryn/internal/omprpc"
 )
 
 // 线程状态（全端统一枚举，见计划 C4）。
@@ -45,31 +47,9 @@ type toolSlot struct {
 	end    json.RawMessage
 }
 
-// fromAsk 判断表单请求是不是正在执行的 ask 工具发出的：Core 把调用参数里的 html 原样放进请求帧。
 func (l *Live) fromAsk(frame json.RawMessage) bool {
-	var req struct {
-		Method string `json:"method"`
-		HTML   string `json:"html"`
-		// 只有扩展自己的表单可以取消
-		Declinable bool `json:"declinable"`
-	}
-	if json.Unmarshal(frame, &req) != nil || req.Method != "form" || req.HTML == "" || req.Declinable {
-		return false
-	}
-	for _, slot := range l.tools {
-		if slot.name != askTool || slot.end != nil {
-			continue
-		}
-		var start struct {
-			Args struct {
-				HTML string `json:"html"`
-			} `json:"args"`
-		}
-		if json.Unmarshal(slot.start, &start) == nil && start.Args.HTML == req.HTML {
-			return true
-		}
-	}
-	return false
+	var req struct{ ID string }
+	return json.Unmarshal(frame, &req) == nil && l.forms.StartFor(req.ID) != nil && bytes.Equal(frame, l.pendingUI[req.ID].frame)
 }
 
 type uiSlot struct {
@@ -134,6 +114,7 @@ type Live struct {
 	// 入库时不清：后台派发的调用立即返回，子 agent 却还在跑；终态的 lifecycle 帧才移出。
 	roster    map[string]*rosterSlot
 	pendingUI map[string]uiSlot
+	forms     omprpc.AskForms
 	displays  map[string]uiSlot // 方法 + key → 最新的 setStatus / setWidget 帧
 
 	PlanProposal json.RawMessage
@@ -232,6 +213,7 @@ type messageHead struct {
 
 // Effect 描述一帧对外可见的副作用，供线程服务决定是否刷新状态 / 广播。
 type Effect struct {
+	askRecognized string // 开始帧晚到，补全已登记的表单。
 	// UIResolved 为被 cancel 撤销的 pendingUi id。
 	UIResolved string
 	// UIRequested 为本帧新加入 pendingUi 的请求 id（已存在的 id 重复到达不算）。
@@ -341,6 +323,7 @@ func (l *Live) applyFrame(frame json.RawMessage, h *frameHead) Effect {
 		}
 		if h.Type == "tool_execution_end" {
 			delete(l.asks, h.ToolCallID)
+			l.forms.End(h.ToolCallID)
 		}
 		t := l.tools[h.ToolCallID]
 		if t == nil {
@@ -355,6 +338,9 @@ func (l *Live) applyFrame(frame json.RawMessage, h *frameHead) Effect {
 		}
 		switch h.Type {
 		case "tool_execution_start":
+			if t.start == nil && h.ToolName == askTool {
+				eff.askRecognized = l.forms.Start(h.ToolCallID, frame)
+			}
 			t.start = frame
 		case "tool_execution_update":
 			t.update = frame
@@ -395,9 +381,12 @@ func (l *Live) applyFrame(frame json.RawMessage, h *frameHead) Effect {
 				eff.UIRequested = h.ID
 			}
 			l.pendingUI[h.ID] = uiSlot{seq: l.seq, frame: frame}
+			if h.Method == "form" {
+				l.forms.Form(h.ID, frame)
+			}
 		case h.Method == "cancel" && h.TargetID != "":
 			if _, ok := l.pendingUI[h.TargetID]; ok {
-				delete(l.pendingUI, h.TargetID)
+				l.ResolveUI(h.TargetID)
 				eff.UIResolved = h.TargetID
 			}
 		case displayMethods[h.Method]:
@@ -551,6 +540,7 @@ func (l *Live) CutInSafe(now time.Time) bool {
 }
 
 func (l *Live) clearTool(id string) {
+	l.forms.End(id)
 	delete(l.asks, id)
 	delete(l.tools, id)
 	if _, ok := l.doneTools[id]; !ok {
@@ -619,6 +609,7 @@ func (l *Live) ResolveUI(id string) bool {
 		return false
 	}
 	delete(l.pendingUI, id)
+	l.forms.Resolve(id)
 	return true
 }
 
@@ -676,6 +667,7 @@ func (l *Live) Reset() {
 	l.subagents = map[string]*subSlot{}
 	l.roster = map[string]*rosterSlot{}
 	l.pendingUI = map[string]uiSlot{}
+	l.forms = omprpc.AskForms{}
 	l.displays = map[string]uiSlot{}
 	l.PlanProposal = nil
 	l.ComposerPrediction = nil

@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strings"
 	"sync"
+
+	"github.com/Lynricsy/Oryn/internal/omprpc"
 )
 
 // pendingUI 记录进程中仍在等待用户作答的交互帧（extension_ui_request、plan_proposal），以及扩展当前的展示类 UI
@@ -13,6 +15,7 @@ import (
 type pendingUI struct {
 	mu       sync.Mutex
 	seq      int
+	forms    omprpc.AskForms
 	reqs     map[string]pendingFrame // id → 请求帧
 	displays map[string]pendingFrame // 方法 + key → 最新的 setStatus / setWidget 帧；空内容即删除
 	plan     []byte                  // 未决的 plan_proposal 帧
@@ -28,6 +31,7 @@ const errNoPendingPlan = "No plan is awaiting approval"
 type pendingFrame struct {
 	seq   int
 	frame []byte
+	start []byte
 }
 
 // nonPendingMethods 是只做展示、不等待作答的 extension_ui_request 方法。
@@ -39,6 +43,8 @@ var nonPendingMethods = map[string]bool{
 }
 
 type uiHead struct {
+	ToolName    string            `json:"toolName"`
+	ToolCallID  string            `json:"toolCallId"`
 	Type        string            `json:"type"`
 	ID          string            `json:"id"`
 	Method      string            `json:"method"`
@@ -67,10 +73,17 @@ func (p *pendingUI) observeOut(frame []byte) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	switch h.Type {
+	case "tool_execution_start":
+		if h.ToolName == "ask" {
+			p.forms.Start(h.ToolCallID, frame)
+		}
+	case "tool_execution_end":
+		p.forms.End(h.ToolCallID)
 	case "extension_ui_request":
 		switch {
 		case h.Method == "cancel" && h.TargetID != "":
 			delete(p.reqs, h.TargetID)
+			p.forms.Resolve(h.TargetID)
 		case h.Method == "setStatus" || h.Method == "setWidget":
 			// 与控制面 / 客户端一致：空的 statusText / widgetLines 表示移除该 key
 			key, empty := h.Method+"\x00"+h.StatusKey, h.StatusText == ""
@@ -92,6 +105,9 @@ func (p *pendingUI) observeOut(frame []byte) {
 			}
 			p.seq++
 			p.reqs[h.ID] = pendingFrame{seq: p.seq, frame: frame}
+			if h.Method == "form" {
+				p.forms.Form(h.ID, frame)
+			}
 		}
 	case "plan_proposal":
 		p.plan = frame
@@ -117,6 +133,7 @@ func (p *pendingUI) observeIn(line []byte) {
 	switch h.Type {
 	case "extension_ui_response":
 		delete(p.reqs, h.ID)
+		p.forms.Resolve(h.ID)
 	case "plan_approval":
 		// 没有 id 的批准无法关联应答：保留提案（宁可多重放一次，由控制面按状态去重）。
 		if h.ID != "" {
@@ -133,7 +150,8 @@ func (p *pendingUI) replay() [][]byte {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	out := make([]pendingFrame, 0, len(p.reqs)+len(p.displays))
-	for _, f := range p.reqs {
+	for id, f := range p.reqs {
+		f.start = p.forms.StartFor(id)
 		out = append(out, f)
 	}
 	for _, f := range p.displays {
@@ -145,6 +163,9 @@ func (p *pendingUI) replay() [][]byte {
 		frames = append(frames, p.plan)
 	}
 	for _, f := range out {
+		if f.start != nil {
+			frames = append(frames, f.start)
+		}
 		frames = append(frames, f.frame)
 	}
 	return frames

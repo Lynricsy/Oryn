@@ -1650,6 +1650,11 @@ func (p *proc) readStdout(t *thread, r io.Reader) {
 			p.ui.observeOut(frame)
 		case "plan_proposal":
 			p.ui.observeOut(frame)
+		case "tool_execution_start", "tool_execution_end":
+			// 不为无关工具再次解码整份结果。
+			if bytes.Contains(frame, []byte(`"ask"`)) {
+				p.ui.observeOut(frame)
+			}
 		case omprpc.TypeResponse:
 			if p.ui.awaitingApproval(env.ID) {
 				p.ui.observeOut(frame)
