@@ -692,6 +692,16 @@ func (s *Service) resetLocked(ctx context.Context, t *thread, file string) error
 	rs := &resend{}
 	err := s.st.Tx(ctx, func(q *db.Queries) error {
 		if isMainFile(file) && s.results.Load() != nil {
+			// 上一轮重发只完成了一部分，旧序号和新序号已经混在一起；重启后也以库里的游标为准。
+			again, err := q.MainResending(ctx, t.id)
+			if err != nil {
+				return err
+			}
+			if again {
+				if err := q.ForgetResultBoundary(ctx, t.id); err != nil {
+					return err
+				}
+			}
 			row, err := q.ResultBounds(ctx, t.id)
 			if err != nil && !errors.Is(err, sql.ErrNoRows) {
 				return err

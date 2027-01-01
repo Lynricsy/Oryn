@@ -19,6 +19,7 @@ const listThreadResultsSQL = `SELECT r.thread_id, r.outcome, r.finished_at, r.ex
 FROM threads t INDEXED BY threads_result_inbox CROSS JOIN thread_results r ON r.thread_id=t.id
 WHERE t.kind='work' AND t.hidden=0 AND t.bot_only=0 AND t.archived_at IS NULL
   AND t.state='idle' AND t.unread=1 AND ` + publicResult + `
+  AND NOT EXISTS (SELECT 1 FROM entry_cursors c WHERE c.thread_id=t.id AND c.state=2 AND instr(c.file,'/')=0)
 ORDER BY r.finished_at DESC, r.thread_id LIMIT 500`
 
 // ResultSummary 是列表用的结论摘要，不含文件和会话正文。
@@ -73,6 +74,7 @@ func (s *Store) GetThreadResult(ctx context.Context, id string) (ResultDetail, e
 		r.changes_state IS 'pending', r.changes, r.files
 		FROM threads t LEFT JOIN thread_results r ON t.id=r.thread_id
 		WHERE t.id=? AND t.kind='work' AND t.hidden=0 AND
+		NOT EXISTS (SELECT 1 FROM entry_cursors c WHERE c.thread_id=t.id AND c.state=2 AND instr(c.file,'/')=0) AND
 		(`+publicResult+` OR (r.thread_id IS NULL AND t.state='idle'))`, id).Scan(
 		&leaf, &r.Outcome, &r.FinishedAt, &from, &end, &r.FromTurn, &r.ToTurn, &r.ChangesPending, &r.Changes, &r.Files)
 	if err != nil {
