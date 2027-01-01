@@ -599,6 +599,8 @@ export interface MarkdownEmbedImage {
 	title?: string;
 	solo: boolean;
 	live: boolean;
+	/** 在屏幕外也马上载入 */
+	eager?: boolean;
 }
 
 export interface MarkdownEmbedAtom {
@@ -606,6 +608,7 @@ export interface MarkdownEmbedAtom {
 	name: string;
 	solo: boolean;
 	live: boolean;
+	eager?: boolean;
 }
 
 /** 文件位置（`src/foo.ts:42`，见 `refs.ts`）。 */

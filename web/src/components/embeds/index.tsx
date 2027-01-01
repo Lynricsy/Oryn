@@ -72,7 +72,7 @@ export function markdownEmbeds(env: EmbedEnv): MarkdownEmbeds {
 					return undefined;
 			}
 		},
-		image({ target, alt, title, solo, live }) {
+		image({ target, alt, title, solo, live, eager }) {
 			const t = classifyTarget(target);
 			if (t.kind === "local") {
 				if (t.media)
@@ -86,6 +86,7 @@ export function markdownEmbeds(env: EmbedEnv): MarkdownEmbeds {
 							title={title}
 							solo={solo}
 							live={live}
+							eager={eager}
 						/>
 					);
 				return (
@@ -126,8 +127,10 @@ export function markdownEmbeds(env: EmbedEnv): MarkdownEmbeds {
 				return <CoreRef url={t.url} text={alt} solo={solo && !live} />;
 			return undefined;
 		},
-		atom({ name, solo, live }) {
-			return <AtomRef env={env} name={name} solo={solo} live={live} />;
+		atom({ name, solo, live, eager }) {
+			return (
+				<AtomRef env={env} name={name} solo={solo} live={live} eager={eager} />
+			);
 		},
 		location({ path, line, text, live }) {
 			return (

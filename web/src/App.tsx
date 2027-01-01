@@ -8,6 +8,7 @@ import { PasteConfirmHost } from "./components/terminal/PasteConfirm";
 import { AnnotatorHost } from "./components/ui/AnnotatorHost";
 import { ConfirmHost } from "./components/ui/ConfirmHost";
 import { ContextMenuHost } from "./components/ui/ContextMenu";
+import { PictureViewerHost } from "./components/ui/PictureViewerHost";
 import { botPath, PRIMARY_BOT_ID } from "./lib/bots";
 import { quickHost } from "./lib/quick-host";
 import { movedRowPath } from "./lib/settings-index";
@@ -328,6 +329,7 @@ export function App(): ReactNode {
 				</HostIntents>
 				<ContextMenuHost />
 				<AnnotatorHost />
+				<PictureViewerHost />
 				<ConfirmHost />
 				<PasteConfirmHost />
 				<ShareSheetFallback />

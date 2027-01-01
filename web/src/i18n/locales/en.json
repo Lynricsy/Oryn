@@ -2302,7 +2302,7 @@
 		"selectPlaceholder": "Select an option…",
 		"formProgress": "{{answered}}/{{total}} answered",
 		"imageLoadFailed": "Failed to load image",
-		"imageZoomHint": "Click to zoom",
+		"viewPicture": "View full size: {{name}}",
 		"timeLeft": "{{s}}s",
 		"gate": {
 			"head": "Needs your approval",

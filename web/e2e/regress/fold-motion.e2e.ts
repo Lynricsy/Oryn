@@ -467,29 +467,28 @@ test("自己点着收起思考，收完以后状态行才撤走：底下还有�
 		provider: "anthropic",
 		model: "claude-sonnet-5",
 	});
-	await page.evaluate(
-		async ({ id, message }) => {
-			const mock = (globalThis as unknown as { __orynMock: Mock }).__orynMock;
-			const state = (state: string) =>
+	const turn = (state: "working" | "idle", message: object) =>
+		page.evaluate(
+			({ id, state, message }) => {
+				const mock = (globalThis as unknown as { __orynMock: Mock }).__orynMock;
+				if (state === "working") mock.frame(id, { type: "agent_start" });
+				mock.appendEntry(id, { ...message, timestamp: Date.now() });
+				if (state === "idle") mock.frame(id, { type: "agent_end" });
 				mock.upsertThread({
 					...mock.threads.get(id),
 					state,
 					lastMessageAt: Date.now(),
 				});
-			state("working");
-			mock.appendEntry(id, {
-				role: "user",
-				content: [{ type: "text", text: "看看" }],
-				timestamp: Date.now(),
-			});
-			mock.frame(id, { type: "agent_start" });
-			await window.fold.wait(300);
-			mock.appendEntry(id, { ...message, timestamp: Date.now() });
-			mock.frame(id, { type: "agent_end" });
-			state("idle");
-		},
-		{ id: WORK, message: answer("两处都已调整。") },
-	);
+			},
+			{ id: WORK, state, message },
+		);
+	await turn("working", {
+		role: "user",
+		content: [{ type: "text", text: "看看" }],
+	});
+	// 推送按下一帧合批：帧来得晚时，开始和结束会落进同一批，页面就没有过「工作中」，也就没有「已完成」
+	await expect(page.locator('[data-status="working"]')).toBeVisible();
+	await turn("idle", answer("两处都已调整。"));
 	await expect(page.locator('[data-status="done"]')).toBeVisible();
 	const head = transcript(page).locator(THINK).last();
 	await expect(head).toHaveAttribute("aria-expanded", "false");

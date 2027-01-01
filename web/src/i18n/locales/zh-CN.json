@@ -2302,7 +2302,7 @@
 		"selectPlaceholder": "请选择…",
 		"formProgress": "已填 {{answered}}/{{total}}",
 		"imageLoadFailed": "图片加载失败",
-		"imageZoomHint": "点击查看大图",
+		"viewPicture": "查看大图：{{name}}",
 		"timeLeft": "{{s}} 秒",
 		"gate": {
 			"head": "要你批准",

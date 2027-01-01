@@ -22,7 +22,7 @@ import { Link } from "react-router";
 import type { ThreadState } from "../../api/client";
 import { assistantFileContentUrl } from "../../api/library-queries";
 import { turnAnswers } from "../../lib/answers";
-import { allPictured, optionParts, PICTURE_TILES } from "../../lib/ask-refs";
+import { optionParts } from "../../lib/ask-refs";
 import { useAssetUrls } from "../../lib/asset-urls";
 import { asyncFrameOf, withJobFrame } from "../../lib/async-jobs";
 import {
@@ -134,6 +134,7 @@ import { FileRef } from "../embeds/FileRef";
 import { Markdown } from "../markdown/Markdown";
 import { ReportReview } from "../review/ReportReview";
 import { ReviewNow } from "../review/ReviewNow";
+import { useOptionTiles } from "../thread/AskPicture";
 import { AskRecord } from "../thread/AskRecord";
 import {
 	AskProse,
@@ -1415,6 +1416,51 @@ function ExchangeBadge({
 	);
 }
 
+/** 当时的全部选项，选中的标出来；排法同作答时。 */
+function AskedOptions({
+	options,
+	q,
+}: {
+	options: readonly AskedOption[];
+	q: OrynQuestion;
+}): ReactNode {
+	const parts = options.map((o) =>
+		optionParts([{ kind: "text", text: o.label }], o.description),
+	);
+	const tiles = useOptionTiles(parts, "tv-ask-opts");
+	return (
+		<ul {...tiles} className={`tv-vars m-0 list-none p-0 ${tiles.className}`}>
+			{options.map((o, i) => {
+				const on = q.selected.includes(o.label);
+				const { text, media } = parts[i] as (typeof parts)[number];
+				return (
+					<li
+						key={o.label}
+						data-selected={on || undefined}
+						className={askOptionClass(on)}
+					>
+						<AskMark
+							kind={q.selected.length > 1 ? "multi" : "single"}
+							on={on}
+						/>
+						<span className="tv-ask-opt-text">
+							<span>
+								<RichContent nodes={text} option />
+								{o.description && (
+									<span className="tv-ask-hint">
+										<RichText text={o.description} option />
+									</span>
+								)}
+							</span>
+							<OptionMedia media={media} className="py-1" />
+						</span>
+					</li>
+				);
+			})}
+		</ul>
+	);
+}
+
 /** 提问卡的原问题、当时的全部选项与主人的回答；选项取自对话里的 `ask_owner` 调用，记录没加载到时只列选中的。 */
 function QuestionResult({ id, q }: { id: string; q: OrynQuestion }): ReactNode {
 	const ctx = useTranscriptContext();
@@ -1423,10 +1469,6 @@ function QuestionResult({ id, q }: { id: string; q: OrynQuestion }): ReactNode {
 		() => askedOptions(entries, id) ?? q.selected.map((label) => ({ label })),
 		[entries, id, q.selected],
 	);
-	const parts = options.map((o: AskedOption) =>
-		optionParts([{ kind: "text", text: o.label }]),
-	);
-	const tiled = allPictured(parts);
 	return (
 		<AskScope
 			threadId={ctx.threadId}
@@ -1440,38 +1482,7 @@ function QuestionResult({ id, q }: { id: string; q: OrynQuestion }): ReactNode {
 				className="flex min-w-0 flex-col gap-1.5 break-words text-sm"
 			>
 				<AskProse text={q.question} />
-				{options.length > 0 && (
-					<ul
-						data-ask-tiles={tiled ? "" : undefined}
-						className={`tv-vars ${tiled ? `m-0 list-none p-0 ${PICTURE_TILES}` : "tv-ask-opts"}`}
-					>
-						{options.map((o: AskedOption, i) => {
-							const on = q.selected.includes(o.label);
-							const { text, media } = parts[i] as (typeof parts)[number];
-							return (
-								<li
-									key={o.label}
-									data-selected={on || undefined}
-									className={askOptionClass(on)}
-								>
-									<AskMark
-										kind={q.selected.length > 1 ? "multi" : "single"}
-										on={on}
-									/>
-									<span className="tv-ask-opt-text">
-										<RichContent nodes={text} option />
-										{o.description && (
-											<span className="tv-ask-hint">
-												<RichText text={o.description} option />
-											</span>
-										)}
-										<OptionMedia media={media} className="py-1" />
-									</span>
-								</li>
-							);
-						})}
-					</ul>
-				)}
+				{options.length > 0 && <AskedOptions options={options} q={q} />}
 				{q.text && (
 					<div className="whitespace-pre-wrap font-medium text-fg">
 						{q.text}
