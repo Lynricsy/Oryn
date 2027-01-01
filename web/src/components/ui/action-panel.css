@@ -265,6 +265,12 @@
 	height: 1px;
 	background: var(--act-line);
 }
+.act:not([data-menu]) .act-item[data-act="row"][data-bare] {
+	padding-left: 16px;
+}
+.act:not([data-menu]) .act-item[data-act="row"][data-bare]::before {
+	left: 16px;
+}
 .act-item[data-act="row"] .act-name {
 	flex: 1 1 auto;
 	min-width: 0;
@@ -480,9 +486,9 @@
 	.act:not([data-menu]) .act-item[data-act="tile"] {
 		flex-direction: row;
 		justify-content: flex-start;
-		gap: 14px;
+		gap: 12px;
 		min-height: 52px;
-		padding: 7px 14px;
+		padding: 7px 14px 7px 11px;
 		border-radius: 0;
 		background: none;
 		box-shadow: none;
@@ -497,8 +503,17 @@
 		flex: 1;
 		min-width: 0;
 	}
-	.act:not([data-menu]) .act-item[data-act="tile"] .act-pic {
-		width: 28px;
+	/* 排成行就和下面的行一个样：图标一样有底，字对在一条线上 */
+	.act:not([data-menu])
+		.act-item[data-act="tile"]
+		:is(.act-pic:not(:has(.switch)), .act-glyph) {
+		width: 32px;
+		height: 32px;
+		border-radius: 10px;
+		background: var(--act-tile);
+	}
+	.act[data-long]:not([data-menu]) .act-item[data-act="tile"] {
+		min-height: 48px;
 	}
 	.act:not([data-menu]) .act-item[data-switch] .act-pic {
 		order: 3;
@@ -506,13 +521,12 @@
 	}
 	.act:not([data-menu]) .act-item[data-switch] .act-glyph {
 		display: grid;
-		width: 28px;
 		place-items: center;
 	}
 	.act:not([data-menu]) .act-item[data-act="tile"] + .act-item::before {
 		content: "";
 		position: absolute;
-		inset: 0 0 auto 56px;
+		inset: 0 0 auto 55px;
 		height: 1px;
 		background: var(--act-line);
 	}

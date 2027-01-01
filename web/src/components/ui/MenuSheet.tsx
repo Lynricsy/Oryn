@@ -3,8 +3,8 @@ import { type ReactNode, useState } from "react";
 import { useBackClose } from "../../lib/back-guard";
 import { ActionPanel, ActionSheet, type PanelAction } from "./ActionPanel";
 import { Icon } from "./icons";
-import { layoutPanel, type PanelSpec } from "./menu-panel";
-import { type MenuItem, menuSections } from "./primitives";
+import { blocksOf, layoutPanel, type PanelSpec } from "./menu-panel";
+import type { MenuItem } from "./primitives";
 
 function actionOf(item: MenuItem, into: (key: string) => void): PanelAction {
 	const nested = item.children !== undefined;
@@ -85,9 +85,10 @@ export function MenuSheet({
 							<div className="act-base act-note">{page.note}</div>
 						)
 					}
-					groups={menuSections(page.children ?? [], (i) => i.section).map(
-						(s) => ({ label: s.section, items: s.rows.map((r) => act(r.row)) }),
-					)}
+					groups={blocksOf(page.children ?? []).map((g) => ({
+						label: g.label,
+						items: g.items.map((i) => act(spec.row?.(page.key, i) ?? i)),
+					}))}
 				/>
 			) : (
 				<ActionPanel

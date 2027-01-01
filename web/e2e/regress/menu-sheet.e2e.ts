@@ -131,6 +131,8 @@ test("返回键：先退回第一页，再关面板，侧栏还开着", async ({
 		});
 	await sheet(page).locator("[data-menu-key=snooze]").click();
 	await expect(sheet(page).getByRole("heading")).toHaveText("稍后提醒");
+	// 没有图标的行不画空底座
+	await expect(sheet(page).locator(".act-tile:empty")).toHaveCount(0);
 	await page.goBack();
 	await expect(sheet(page).locator("[data-menu-key=snooze]")).toBeVisible();
 	await page.goBack();

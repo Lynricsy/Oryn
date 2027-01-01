@@ -1,6 +1,6 @@
 /** 菜单项摆进手机操作面板：一项都不能丢，也不能出现两次。 */
 import { describe, expect, it } from "vitest";
-import { layoutPanel } from "./menu-panel";
+import { blocksOf, layoutPanel } from "./menu-panel";
 import type { MenuItem } from "./primitives";
 
 const item = (key: string, over: Partial<MenuItem> = {}): MenuItem => ({
@@ -62,6 +62,21 @@ describe("layoutPanel", () => {
 			"s2",
 		]);
 		expect(l.groups.map((g) => g.label)).toEqual(["来源", "依据"]);
+	});
+
+	it("没有小标题的挨在一起算一块，分隔线和小标题另起一块", () => {
+		const got = blocksOf([
+			item("1h"),
+			item("3h"),
+			item("clear", { divider: true }),
+			item("web", { section: "来源" }),
+			item("doc", { section: "来源" }),
+		]);
+		expect(got.map((g) => [g.label, g.items.map((i) => i.key)])).toEqual([
+			[undefined, ["1h", "3h"]],
+			[undefined, ["clear"]],
+			["来源", ["web", "doc"]],
+		]);
 	});
 
 	it("已经写在抬头里的说明不再列", () => {

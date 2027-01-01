@@ -5,6 +5,7 @@ import type { Thread } from "../../api/client";
 import { useProjects } from "../../api/queries";
 import { useSpaces } from "../../api/space-queries";
 import { threadBotId } from "../../lib/bots";
+import { hueVar, THREAD_HUE } from "../../lib/thread-color";
 import { parseTitleCard } from "../../lib/title";
 import { useBotName } from "../assistant/bot-name";
 import { ThreadFace } from "../rail/thread-face";
@@ -60,5 +61,19 @@ export function threadPanel(thread: Thread, t: TFunction): PanelSpec {
 			["snooze", "rename", "labels", "color", "fork"],
 			["open", "openNewTab", "link", "systemShare"],
 		],
+		row: (page, item) => {
+			if (page !== "color") return item;
+			const hue = THREAD_HUE[item.key];
+			return {
+				...item,
+				leading: (
+					<span
+						className={`h-3.5 w-3.5 rounded-full ${hue === undefined ? "border-[1.5px] border-current opacity-50" : "thread-mark"}`}
+						style={hue === undefined ? undefined : hueVar(hue)}
+					/>
+				),
+				checked: (thread.color || "none") === item.key,
+			};
+		},
 	};
 }

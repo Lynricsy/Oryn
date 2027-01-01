@@ -125,6 +125,7 @@ function Item({
 			data-danger={a.danger || undefined}
 			data-switch={isSwitch || undefined}
 			data-why={a.why ? "" : undefined}
+			data-bare={glyph || a.leading ? undefined : ""}
 			{...(menu
 				? {
 						role: isSwitch
@@ -155,11 +156,10 @@ function Item({
 				<span className="act-name">{a.card}</span>
 			) : (
 				<>
-					{a.leading && !a.busy ? (
-						a.leading
-					) : (
-						<span className="act-tile">{glyph}</span>
-					)}
+					{a.leading && !a.busy
+						? a.leading
+						: // 没有图标的行（如「1 小时」）不画空底座
+							glyph && <span className="act-tile">{glyph}</span>}
 					<span className="act-name">{a.label}</span>
 					{a.value && <span className="act-value">{a.value}</span>}
 					{toggle}

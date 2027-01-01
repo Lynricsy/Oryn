@@ -40,9 +40,8 @@ export function artifactPanel(a: ArtifactCardData, t: TFunction): PanelSpec {
 		picture: <Thumb artifact={a} />,
 		tiles: ["share", "export", "rename", "history"],
 		groups: [
-			["open", "page", "browser", "reload"],
+			["open", "page", "browser", "reload", "thread"],
 			["systemShare", "png", "upload"],
-			["thread"],
 		],
 	};
 }

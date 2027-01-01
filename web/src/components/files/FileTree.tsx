@@ -325,18 +325,23 @@ export function FileTree({
 			const dir = !entry || isDirEntry(entry);
 			const path = entry?.path ?? rootPath;
 			const at = path.lastIndexOf("/");
+			const parent = path.slice(0, at) || "/";
+			// 所在文件夹从根算起；就在根下的不写，根自己写全路径
+			const where = entry
+				? [
+						dir ? "" : formatBytes(entry.size),
+						parent === rootPath
+							? ""
+							: parent.startsWith(`${rootPath}/`)
+								? parent.slice(rootPath.length + 1)
+								: parent,
+					]
+						.filter(Boolean)
+						.join(" · ")
+				: path;
 			return {
 				title: path.slice(at + 1) || path,
-				sub: (
-					<>
-						{entry && !dir && (
-							<span className="shrink-0">{formatBytes(entry.size)} ·</span>
-						)}
-						<span className="truncate">
-							{entry ? path.slice(0, at) || "/" : path}
-						</span>
-					</>
-				),
+				sub: where && <span className="truncate">{where}</span>,
 				picture: (
 					<span data-plain="">
 						<FileTypeIcon

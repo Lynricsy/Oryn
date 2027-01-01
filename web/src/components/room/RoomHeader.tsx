@@ -114,14 +114,16 @@ export function RoomHeader({
 	const panel = (): PanelSpec => ({
 		title: room.name,
 		sub: (
-			<>
-				<span className="shrink-0">
-					{t(archived ? "rooms.archivedBadge" : "actionPanel.members", {
+			<span className="truncate">
+				{[
+					t(archived ? "rooms.archivedBadge" : "actionPanel.members", {
 						count: active,
-					})}
-				</span>
-				{room.topic && <span className="truncate">· {room.topic}</span>}
-			</>
+					}),
+					room.topic,
+				]
+					.filter(Boolean)
+					.join(" · ")}
+			</span>
 		),
 		picture: <MemberStack members={room.members.slice(0, 2)} size={26} />,
 		tiles: ["board", "rename", "members"],
