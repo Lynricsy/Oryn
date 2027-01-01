@@ -1,0 +1,142 @@
+diff --git a/lib/index.js b/lib/index.js
+index f35c322f0df760c91d3605625ca209a5758845a0..5bced4d8d346734cb4db4c8ca0ccb1326b7c41ee 100644
+--- a/lib/index.js
++++ b/lib/index.js
+@@ -10,6 +10,92 @@ import {ok as assert} from 'devlop'
+ import {unicodePunctuation, unicodeWhitespace} from 'micromark-util-character'
+ import {findAndReplace} from 'mdast-util-find-and-replace'
+ 
++/**
++ * Same as matching `/(?<!before)head…tail/g`, without a lookbehind: Safari
++ * before 16.4 fails to parse a file that has one.
++ * Blocked starts skip the whole run of `before` characters, so it stays linear.
++ *
++ * @param {RegExp} before
++ *   Single character that may not come before a match.
++ * @param {RegExp} head
++ *   Start of the pattern; its flags are used.
++ * @param {RegExp} tail
++ *   Rest of the pattern.
++ * @param {string} needs
++ *   Text that every match has.
++ * @returns {RegExp}
++ *   Expression for `findAndReplace`, which uses `global`, `lastIndex`, `exec`.
++ */
++function notAfter(before, head, tail, needs) {
++  const run = new RegExp('(?:' + before.source + ')+', head.flags + 'y')
++  const start = new RegExp(head.source, head.flags + 'g')
++  const whole = new RegExp(
++    '(?:' + head.source + ')(?:' + tail.source + ')',
++    head.flags + 'y'
++  )
++  const find = {
++    global: true,
++    lastIndex: 0,
++    /** @param {string} value */
++    exec(value) {
++      let at = find.lastIndex
++      find.lastIndex = 0
++      if (!value.includes(needs, at)) return null
++      for (;;) {
++        start.lastIndex = at
++        const found = start.exec(value)
++        if (!found) return null
++        const index = found.index
++        if (index === 0 || runEnd(value, index - 1) === index - 1) {
++          whole.lastIndex = index
++          const match = whole.exec(value)
++          if (match) {
++            find.lastIndex = whole.lastIndex
++            return match
++          }
++        }
++        at = runEnd(value, index) + 1
++      }
++    }
++  }
++
++  return /** @type {any} */ (find)
++
++  /**
++   * @param {string} value
++   * @param {number} from
++   */
++  function runEnd(value, from) {
++    run.lastIndex = from
++    return run.test(value) ? run.lastIndex : from
++  }
++}
++
++const url = notAfter(
++  /[\da-z]/,
++  /(https?:\/\/|www(?=\.))/i,
++  /([\w-]*\.[\w\-.]*)([^\t\n\r ]*)/,
++  '.'
++)
++const xmpp = notAfter(
++  /[\w+\-.@]/,
++  /xmpp:/,
++  /([\w+\-.]+)@([\w-]+(?:\.[\w-]+)+)(\/(?:[\w\-/]|\.(?=[\dA-Za-z]))*)?/,
++  '@'
++)
++const mailto = notAfter(
++  /[\w+\-.@]/,
++  /mailto:/,
++  /([\w+\-.]+)@([\w-]+(?:\.[\w-]+)+)/,
++  '@'
++)
++const email = notAfter(
++  /[\w+\-.]/,
++  /(?=[\w+\-.])/,
++  /([\w+\-.]+)@([\w-]+(?:\.[\w-]+)+)/,
++  '@'
++)
++
+ /** @type {ConstructName} */
+ const inConstruct = 'phrasing'
+ /** @type {Array<ConstructName>} */
+@@ -150,19 +236,10 @@ function transformGfmAutolinkLiterals(tree) {
+   findAndReplace(
+     tree,
+     [
+-      [
+-        /(?<![\da-z])(https?:\/\/|www(?=\.))([\w-]*\.[\w\-.]*)([^\t\n\r ]*)/gi,
+-        findUrl
+-      ],
+-      [
+-        /(?<![\w+\-.@])xmpp:([\w+\-.]+)@([\w-]+(?:\.[\w-]+)+)(\/(?:[\w\-/]|\.(?=[\dA-Za-z]))*)?/g,
+-        findXmpp
+-      ],
+-      [/(?<![\w+\-.@])mailto:([\w+\-.]+)@([\w-]+(?:\.[\w-]+)+)/g, findMailto],
+-      [
+-        /(?<![\w+\-.]|(?:^|[^\d@A-Za-z])(?:mailto|xmpp):)([\w+\-.]+)@([\w-]+(?:\.[\w-]+)+)/g,
+-        findEmail
+-      ]
++      [url, findUrl],
++      [xmpp, findXmpp],
++      [mailto, findMailto],
++      [email, findEmail]
+     ],
+     {ignore: ['link', 'linkReference']}
+   )
+@@ -232,11 +309,18 @@ function findUrl(_, protocol, domain, path, match) {
+  *   Local part.
+  * @param {string} label
+  *   Domain.
++ * @param {RegExpMatchObject} match
++ *   Match object.
+  * @returns {Link | false}
+  *   Link, or `false` if not an email.
+  */
+-function findEmail(_, atext, label) {
+-  if (/[\d\-_]$/.test(label)) {
++function findEmail(_, atext, label, match) {
++  if (
++    /[\d\-_]$/.test(label) ||
++    /(?:^|[^\d@A-Za-z])(?:mailto|xmpp):$/.test(
++      match.input.slice(Math.max(0, match.index - 8), match.index)
++    )
++  ) {
+     return false
+   }
+ 
