@@ -98,7 +98,11 @@ printf '密钥环：通过\n'
 
 # 等宽字体：monospace（含中文语言环境）落到 JetBrains Maple Mono，它同时带中文与 Nerd 字形。
 for pattern in monospace 'monospace:lang=zh-cn'; do
-	[[ "$(fc-match -f '%{family[0]}' "$pattern")" == "JetBrains Maple Mono" ]]
+	family="$(fc-match -f '%{family[0]}' "$pattern")"
+	if [[ "$family" != "JetBrains Maple Mono" ]]; then
+		printf '等宽字体匹配失败：%s 期望 JetBrains Maple Mono，实际为 %s\n' "$pattern" "$family" >&2
+		exit 1
+	fi
 done
 [[ "$(fc-list ':charset=4e2d e0a0' family)" == *'JetBrains Maple Mono'* ]]
 # 交互 shell：提示符与窗口标题不带 user@主机名，PROMPT_COMMAND 的其它项保留。
