@@ -193,15 +193,17 @@ export function AskList({
 						: (enter?.() ?? { className: "" });
 				return (
 					<li key={id} {...motion} inert={e.leaving} aria-hidden={e.leaving}>
-						{/* 间隔放在里面，收起时一起收掉，不会最后跳一下 */}
-						<div className="pb-2.5">
-							<AskItem
-								entry={e}
-								list={list}
-								now={now}
-								where={where}
-								{...(onLater ? { onLater: () => onLater(e) } : {})}
-							/>
+						{/* 间隔放在里面再隔一层，收起时才收得到 0，不会最后跳一下 */}
+						<div>
+							<div className="pb-2.5">
+								<AskItem
+									entry={e}
+									list={list}
+									now={now}
+									where={where}
+									{...(onLater ? { onLater: () => onLater(e) } : {})}
+								/>
+							</div>
 						</div>
 					</li>
 				);

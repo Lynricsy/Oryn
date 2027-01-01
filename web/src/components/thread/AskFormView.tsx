@@ -312,7 +312,7 @@ function ChoiceFieldView({
 			// 用键盘换到这一题时焦点落在这里，数字键随即可用
 			tabIndex={-1}
 			aria-invalid={error ? true : undefined}
-			className="m-0 flex flex-col border-0 p-0 outline-none"
+			className="m-0 flex min-w-0 flex-col border-0 p-0 outline-none"
 		>
 			{!sectionTitleUsed && field.label.length > 0 && (
 				<legend className="w-full p-0">

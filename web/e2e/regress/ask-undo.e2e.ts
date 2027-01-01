@@ -349,3 +349,82 @@ test("减少动效：圈换成数字，往下数", async ({ page }) => {
 	await expect(left).toHaveText(/^[32]$/);
 	await expect(left).toHaveText("1");
 });
+
+/** 把排在最前的线程提问换成 agent 真发来的那种表单。 */
+async function asForm(page: Page) {
+	const url = "/src/state/notifications.ts";
+	await page.evaluate(async (url) => {
+		const { notificationsStore } = await import(url);
+		const option = (v: string) =>
+			`<label><input type="radio" name="pick" value="${v}"> ${v}</label>`;
+		const html = `<form><fieldset><legend>图片缓存放本机，还是放对象存储？</legend>${["放本机", "放对象存储", "两边都放"].map(option).join("")}</fieldset></form>`;
+		notificationsStore.setState({
+			items: notificationsStore
+				.getState()
+				.items.map((n: { id: string; kind: string; resolvedAt?: number }) =>
+					n.kind === "input" && n.resolvedAt === undefined
+						? {
+								...n,
+								quickAnswer: undefined,
+								request: {
+									type: "extension_ui_request",
+									id: `form-${n.id}`,
+									method: "form",
+									askTool: true,
+									html,
+								},
+							}
+						: n,
+				),
+		});
+	}, url);
+}
+
+for (const [name, width, height, font] of [
+	["横屏", 844, 390, ""],
+	["键盘弹起那么矮", 390, 460, ""],
+	["320 宽大字号", 320, 568, "22px"],
+] as const)
+	test(`快速作答里的表单（${name}）：只滚中间，「提交」一直露着，右边不切`, async ({
+		page,
+	}) => {
+		test.skip(test.info().project.name !== "touch", "手机");
+		await inbox(page);
+		await asForm(page);
+		await page.getByRole("button", { name: "侧边栏", exact: true }).click();
+		await page
+			.locator("button", { hasText: "件等你" })
+			.filter({ visible: true })
+			.first()
+			.click();
+		await page.setViewportSize({ width, height });
+		if (font)
+			await page.evaluate((f) => {
+				document.documentElement.style.fontSize = f;
+			}, font);
+		// 弹窗里第一件不一定是线程提问：跳到表单那件
+		const form = panel(page).getByTestId("ask-form");
+		for (let i = 0; i < 20 && !(await form.isVisible()); i++) {
+			await page.locator("[data-quick-skip]").click({ timeout: 3000 });
+			await page.waitForTimeout(600);
+		}
+		await expect(form).toBeVisible();
+		await page.waitForTimeout(500);
+		const at = (l: Locator) =>
+			l.evaluate((e) => {
+				const r = e.getBoundingClientRect();
+				const box = (
+					e.closest("[data-quick-panel]") as Element
+				).getBoundingClientRect();
+				return {
+					below: Math.round(r.bottom - Math.min(box.bottom, innerHeight)),
+					right: Math.round(box.right - r.right),
+				};
+			});
+		expect(
+			(await at(form.getByRole("button", { name: /^提交/ }))).below,
+		).toBeLessThanOrEqual(0);
+		expect(
+			(await at(form.locator("label").first())).right,
+		).toBeGreaterThanOrEqual(16);
+	});

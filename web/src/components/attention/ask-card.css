@@ -10,6 +10,10 @@
 .ask-card [data-ask-body] > * {
 	flex-shrink: 0;
 }
+/* 表单自己滚中间、留着底栏，由它来收 */
+.ask-card [data-ask-body] > [data-ask-form] {
+	flex-shrink: 1;
+}
 .ask-swap {
 	animation: ask-in 220ms var(--ease) both;
 }

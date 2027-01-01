@@ -234,8 +234,10 @@ export function AskCard({
 	};
 	const later = onLater && !fitsHome(view) ? onLater : undefined;
 	// 表单自己带着底栏，下面不再空一截
+	// 表单自己滚中间、留着底栏；外面再滚一层，矮屏上「提交」就看不见了
+	const form = ask.is === "form";
 	const end =
-		ask.is === "form" && !reason && !view.footnotes
+		form && !reason && !view.footnotes
 			? "pb-0"
 			: note && !later
 				? "pb-1"
@@ -282,7 +284,7 @@ export function AskCard({
 				ref={body}
 				data-ask-body=""
 				inert={over}
-				className={`flex min-h-0 min-w-0 flex-col gap-3.5 ${dialog ? "overflow-y-auto overscroll-contain pt-1.5" : "pt-0.5"} ${pad} ${end} ${dim}`}
+				className={`flex min-h-0 min-w-0 flex-col gap-3.5 ${dialog ? (form ? "pt-1.5" : "overflow-y-auto overscroll-contain pt-1.5") : "pt-0.5"} ${pad} ${end} ${dim}`}
 			>
 				<Scoped entry={entry} view={view}>
 					{view.title &&
@@ -351,7 +353,7 @@ export function AskCard({
 								/>
 							)}
 							{ask.is === "form" && (
-								<div className="-mx-4 flex min-h-0 flex-col">
+								<div data-ask-form="" className="-mx-4 flex min-h-0 flex-col">
 									<AskFormBody
 										threadId={entry.threadId}
 										req={ask.req}
