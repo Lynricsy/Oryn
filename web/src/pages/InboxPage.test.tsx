@@ -68,6 +68,7 @@ describe("收件箱页", () => {
 	let questions: MockServer["ownerQuestions"];
 
 	beforeEach(() => {
+		notificationsStore.setState({ loaded: true });
 		const server = new MockServer();
 		// Space 协调者的提问另有测试（components/space/OwnerQuestions.test.tsx）
 		questions = server.ownerQuestions;
@@ -184,7 +185,7 @@ describe("收件箱页", () => {
 		expect(result.current).toHaveLength(1);
 	});
 
-	it("按状态分节，等你的排最前；行带意图行与派生来源，点行进线程；切到按项目并记住", async () => {
+	it("按状态分节，等你的排最前；在跑的写正在做什么，做完的就地点开；切到按项目并记住", async () => {
 		const oryn = projects[0];
 		indexStore.getState().setAll(
 			[
@@ -206,16 +207,22 @@ describe("收件箱页", () => {
 			1,
 		);
 		mount();
-		expect(sections()).toEqual(["you", "ready", "running"]);
+		await waitFor(() =>
+			expect(sections()).toEqual(["you", "ready", "running"]),
+		);
 		// 等你的只写成卡，不另占一行
 		expect(cards().map((c) => c.dataset.askCard)).toEqual(["thread:wait"]);
 		expect(document.querySelector('[data-inbox-row="wait"]')).toBeNull();
 		const done = document.querySelector(
 			'[data-inbox-row="done"]',
 		) as HTMLElement;
-		expect(done).toHaveAttribute("href", "/t/done");
-		expect(done).toHaveTextContent("派生自「父线程」");
-		await waitFor(() => expect(done).toHaveTextContent(oryn?.name ?? ""));
+		// 做完的就地点开，不直接跳走；里面有去对话的链接
+		fireEvent.click(within(done).getByRole("button", { name: "done" }));
+		expect(
+			within(done.closest("li") as HTMLElement).getByRole("link", {
+				name: "打开对话",
+			}),
+		).toHaveAttribute("href", "/t/done");
 		const run = document.querySelector('[data-inbox-row="run"]') as HTMLElement;
 		expect(
 			within(run).getByText("读 socket.ts", {

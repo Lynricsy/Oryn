@@ -204,13 +204,17 @@ export function getGitDiff(
 	);
 }
 
-/** 只读本轮首尾快照，不传当前视图的基线或范围。未指定文件时列出净改动。 */
+/**
+ * 只读本轮首尾快照，不传当前视图的基线或范围。未指定文件时列出净改动。
+ * `from` 是更早的一轮：从它开始的那份算到 `turn` 结束的那份。
+ */
 export function getSnapshotDiff(
 	turn: string,
 	target: GitRepo,
 	file?: Pick<GitFileChange, "path" | "oldPath">,
 	signal?: AbortSignal,
 	context?: number,
+	from?: string,
 ): Promise<GitSnapshotDiff> {
 	return unwrap(
 		api.GET("/api/v1/orbs/{id}/git/snapshot-diff", {
@@ -220,6 +224,7 @@ export function getSnapshotDiff(
 					thread: target.threadId,
 					...repoQuery(target),
 					turn,
+					from,
 					path: file?.path,
 					oldPath: file?.oldPath,
 					context,

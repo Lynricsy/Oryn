@@ -527,6 +527,56 @@ export async function patchThread(
 	return thread;
 }
 
+/** 同时发出去的标已读请求数。 */
+const MARK_AT_ONCE = 8;
+
+/**
+ * 一批线程一起标已读或未读。几百条时逐条改会让列表重画几百次，所以先整批改本地，再分几路发请求；没成的改回去。
+ * 只有一条时等服务端答应了再改。`done` 是标成的，`error` 是第一个失败的原因。
+ */
+export async function markThreads(
+	ids: readonly string[],
+	unread: boolean,
+): Promise<{ done: string[]; error?: unknown }> {
+	const set = (list: readonly string[], to: boolean) => {
+		const { threads, patch, rev } = indexStore.getState();
+		patch(
+			list.flatMap((id) => {
+				const t = threads[id];
+				return t ? [{ ...t, unread: to }] : [];
+			}),
+			[],
+			rev,
+		);
+	};
+	const many = ids.length > 1;
+	if (many) set(ids, unread);
+	const done: string[] = [];
+	const failed: string[] = [];
+	let error: unknown;
+	const left = [...ids];
+	const work = async () => {
+		for (let id = left.shift(); id !== undefined; id = left.shift())
+			try {
+				if (many)
+					await unwrap(
+						api.PATCH("/api/v1/threads/{id}", {
+							params: { path: { id } },
+							body: { unread },
+						}),
+					);
+				else await patchThread(id, { unread });
+				done.push(id);
+			} catch (e) {
+				error ??= e;
+				failed.push(id);
+			}
+	};
+	await Promise.all(Array.from({ length: MARK_AT_ONCE }, work));
+	if (many && failed.length > 0) set(failed, !unread);
+	return error === undefined ? { done } : { done, error };
+}
+
 /** 结果会改变模式开关状态、需要随后对账的命令。 */
 const MODE_COMMANDS: Record<string, true> = {
 	set_plan_mode: true,

@@ -1,14 +1,16 @@
 /**
  * 列表条目的进出（收件箱的行、「Bot 等你的」卡片）：离开的条目再留 LEAVE_MS，带 `leaving` 播收起动画（`.inbox-leave`）、留在原位；
  * 新到的条目（上一次提交里没有这个键）记入 `arrived`，ARRIVE_MS 内带 `.inbox-arrive`。
- * 离场记录按键唯一：同键回来就撤销离场并取消计时器，再次离开换成新记录与新计时器（旧回调已被清掉，删不到新一轮）。
+ * 离场记录按键唯一：同键回来就撤销离场，再次离开记到新一批的计时器上（旧的到点时认不出它，删不到新一轮）。
  * 计时器只在键回来或卸载时清：`items` 随时间重算（如每分钟的 `now`），不能因此取消收起。
  * 首次挂载不算新到（首次出场由页面自己负责）。`keyOf` 与 `order` 须是稳定的函数（模块级），它们不进依赖。
  */
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 /** 离开的条目收起的时长，与 index.css 的 `.inbox-leave` 一致。 */
 export const LEAVE_MS = 180;
+/** 动画晚一两帧才起步：到点再多留一会儿，收到底了才拿掉，不然最后几像素会跳一下。 */
+const LEAVE_SLACK_MS = 60;
 /** 新到的条目保留 `.inbox-arrive` 的时长（≥ 动画 220ms）：期间重渲染不会摘掉类名把动画截断。 */
 export const ARRIVE_MS = 300;
 
@@ -21,6 +23,7 @@ export function useListPresence<T extends object>(
 	order: (a: T, b: T) => number,
 ): { live: Leaving<T>[]; arrived: ReadonlySet<string> } {
 	const prev = useRef<readonly T[] | null>(null);
+	// 键 → 它所在那一批的计时器：一起离开的一起拿掉，几百条只重画一次
 	const timers = useRef(new Map<string, number>());
 	const arrivals = useRef(new Map<string, number>());
 	const [gone, setGone] = useState<ReadonlyMap<string, T>>(() => new Map());
@@ -36,17 +39,15 @@ export function useListPresence<T extends object>(
 	const arrived = new Set<string>();
 	for (const [k, at] of arrivals.current)
 		if (t0 - at < ARRIVE_MS) arrived.add(k);
+	// 画面更新前就记下离开的：晚一步，下一次渲染会先少掉它们一帧
 	// biome-ignore lint/correctness/useExhaustiveDependencies: keyOf 是稳定的模块级函数
-	useEffect(() => {
+	useLayoutEffect(() => {
 		const keep = new Set(items.map(keyOf));
 		for (const [k, at] of arrivals.current)
 			if (!keep.has(k) || Date.now() - at >= ARRIVE_MS)
 				arrivals.current.delete(k);
-		for (const [k, t] of timers.current)
-			if (keep.has(k)) {
-				clearTimeout(t);
-				timers.current.delete(k);
-			}
+		for (const k of timers.current.keys())
+			if (keep.has(k)) timers.current.delete(k);
 		const left = (prev.current ?? []).filter((i) => !keep.has(keyOf(i)));
 		prev.current = items;
 		setGone((g) => {
@@ -62,22 +63,20 @@ export function useListPresence<T extends object>(
 			}
 			return next ?? g;
 		});
-		for (const i of left) {
-			const k = keyOf(i);
-			clearTimeout(timers.current.get(k));
-			timers.current.set(
-				k,
-				window.setTimeout(() => {
-					timers.current.delete(k);
-					setGone((g) => {
-						if (!g.has(k)) return g;
-						const next = new Map(g);
-						next.delete(k);
-						return next;
-					});
-				}, LEAVE_MS),
-			);
-		}
+		if (left.length === 0) return;
+		const batch = window.setTimeout(() => {
+			// 中途回来过的不归这一批管：它的记录已经撤掉，或换成了后一批的
+			const over = left
+				.map(keyOf)
+				.filter((k) => timers.current.get(k) === batch);
+			for (const k of over) timers.current.delete(k);
+			setGone((g) => {
+				const next = new Map(g);
+				for (const k of over) next.delete(k);
+				return next.size === g.size ? g : next;
+			});
+		}, LEAVE_MS + LEAVE_SLACK_MS);
+		for (const i of left) timers.current.set(keyOf(i), batch);
 	}, [items]);
 	useEffect(() => {
 		const pending = timers.current;
@@ -88,7 +87,11 @@ export function useListPresence<T extends object>(
 	// biome-ignore lint/correctness/useExhaustiveDependencies: keyOf / order 是稳定的模块级函数
 	const live = useMemo(() => {
 		const keep = new Set(items.map(keyOf));
-		const leaving = [...gone.entries()]
+		const away = new Map(gone);
+		// 刚离开的这一次渲染就留在原处：少渲染一次，那一行会被拆掉重建，做到一半的动画也断了
+		for (const i of prev.current ?? [])
+			if (!keep.has(keyOf(i))) away.set(keyOf(i), i);
+		const leaving = [...away.entries()]
 			.filter(([k]) => !keep.has(k))
 			.map(([, i]) => ({ ...i, leaving: true }));
 		if (leaving.length === 0) return [...items];

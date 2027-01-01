@@ -165,6 +165,8 @@ export function useMarkdownEmbeds({
 	threadCwd,
 	readOnly,
 	openArtifact,
+	openFile,
+	passive,
 }: {
 	entries: readonly Entry[];
 	entryId?: string;
@@ -179,6 +181,10 @@ export function useMarkdownEmbeds({
 	threadCwd?: string;
 	readOnly: boolean;
 	openArtifact?(id: string): void;
+	/** 见 `EmbedEnv.openFile`；要求引用稳定 */
+	openFile?(path: string, line?: number): void;
+	/** 见 `EmbedEnv.passive` */
+	passive?: boolean;
 }): MarkdownEmbeds {
 	const wantsAtoms = MAYBE_ATOM.test(text);
 	const atoms: AtomTable = useMemo(
@@ -207,6 +213,8 @@ export function useMarkdownEmbeds({
 				compact,
 				atoms,
 				openArtifact,
+				openFile,
+				passive,
 			}),
 		[
 			threadId,
@@ -219,6 +227,8 @@ export function useMarkdownEmbeds({
 			compact,
 			atoms,
 			openArtifact,
+			openFile,
+			passive,
 		],
 	);
 }
