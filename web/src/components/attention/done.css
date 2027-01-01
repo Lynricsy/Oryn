@@ -1,0 +1,28 @@
+/* 做完的活：点开的内容淡入；不做高度动画，长结论会抖 */
+.done-open {
+	animation: done-open 200ms var(--ease) both;
+}
+@keyframes done-open {
+	from {
+		opacity: 0;
+		translate: 0 -4px;
+	}
+}
+/* 贴顶时内容从行头下面渐隐着滑过去。正文自己在上面留了同样高的空，没滚动时盖不到字 */
+.done-stick::before {
+	content: "";
+	position: absolute;
+	inset: 100% 0 auto;
+	height: 12px;
+	background: linear-gradient(var(--raised), transparent);
+	pointer-events: none;
+}
+/* 看完的一下：填实，轻轻弹一下 */
+.done-seal {
+	animation: done-seal 220ms var(--ease-spring) both;
+}
+@keyframes done-seal {
+	from {
+		scale: 0.82;
+	}
+}

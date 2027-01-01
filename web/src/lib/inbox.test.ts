@@ -53,6 +53,21 @@ function queueOf(
 afterEach(() => localStorage.clear());
 
 describe("收件箱分类", () => {
+	it("做完换人查：查着、退回重改着算运行中，查完才算做完", () => {
+		const review = (state: "checking" | "fixing" | "passed" | "accepted") =>
+			inboxStateOf(
+				th("r", {
+					unread: true,
+					review: { enabled: true, state, backs: 0, items: 0, changedAt: NOW },
+				}),
+				NOW,
+			);
+		expect(review("checking")).toBe("running");
+		expect(review("fixing")).toBe("running");
+		expect(review("passed")).toBe("ready");
+		expect(review("accepted")).toBe("ready");
+	});
+
 	it("四种状态；空闲已读不列；准备环境算运行中", () => {
 		expect(inboxStateOf(th("a", { state: "awaiting_input" }), NOW)).toBe("you");
 		expect(inboxStateOf(th("b", { unread: true }), NOW)).toBe("ready");

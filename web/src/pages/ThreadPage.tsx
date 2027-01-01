@@ -949,6 +949,8 @@ export function ThreadScreen({
 		dockRef,
 		trayRef,
 		dockH,
+		statusOn,
+		measure,
 		foldedH,
 		line,
 		folded,
@@ -970,6 +972,8 @@ export function ThreadScreen({
 	// 主线平时没有状态行，只在卡片收起时用它写在等什么、点了放回来
 	const statusShown =
 		(!mainline || (folded && deciding)) && !rewind.active && status.shown;
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 状态行出现、撤走时量一次
+	useLayoutEffect(measure, [statusShown, measure]);
 	// omp 带回草稿（会话树跳转、set_editor_text）时展开，免得字填进了看不见的输入框
 	const editorText = useThread(threadId, (s) => s.editorText);
 	useEffect(() => {
@@ -1178,6 +1182,7 @@ export function ThreadScreen({
 															(rewind.active ? 32 : finding ? FIND_BAR_H : 0)
 														}
 														insetBottom={dockH + 16}
+														dockLine={statusOn}
 														onReadDirection={onReadDirection}
 														onAtBottom={setAtBottom}
 														latestRef={latestRef}

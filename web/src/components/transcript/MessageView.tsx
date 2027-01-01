@@ -12,6 +12,7 @@ import {
 	useCallback,
 	useContext,
 	useEffect,
+	useId,
 	useMemo,
 	useRef,
 	useState,
@@ -1540,6 +1541,7 @@ const ThinkingBlock = memo(function ThinkingBlock({
 	// 自动态（没点过、没批量展开）：开合只跟着是否在思考走；收起动画期间也保持限高窗口，不先撑开再缩
 	const auto = userOpen === null && !expand.expanded;
 	const open = userOpen ?? (expand.expanded || streaming);
+	const foldKey = useId();
 	// 展开体收起时先缩回再卸载（留白用 padding，高度过渡才包含上下留白）
 	const body = useExpand<HTMLDivElement>(open);
 	const shownText = useSmoothText(text, streaming);
@@ -1568,6 +1570,7 @@ const ThinkingBlock = memo(function ThinkingBlock({
 			<button
 				type="button"
 				className="group/think flex h-7 w-full min-w-0 items-center gap-2 rounded-md pr-[11px] text-left text-[12.5px] text-muted hover:text-fg"
+				data-fold-key={foldKey}
 				onClick={() => setUserOpen(!open)}
 				aria-expanded={open}
 			>
@@ -2328,7 +2331,9 @@ export const AssistantText = memo(function AssistantText({
 		threadId: ctx.threadId,
 		threadCwd,
 		readOnly: ctx.readOnly === true,
+		passive: ctx.passive,
 		openArtifact: ctx.openArtifact,
+		openFile: ctx.openFile,
 	});
 	const segs = useMemo(() => splitDrafts(shown), [shown]);
 	if (!segs.some((s) => s.type === "draft"))
