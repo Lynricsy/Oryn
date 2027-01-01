@@ -369,6 +369,10 @@ describe("快答浮层", () => {
 		await shows("thread:b");
 		expect(prev()).toHaveTextContent("你选了：本机");
 		expect(dialog()).toHaveTextContent("第 2 ");
+		// 连点的第二下不会把再前一件也撤回来
+		undo();
+		await ripe();
+		expect(dialog()).toHaveTextContent("第 2 ");
 		undo();
 		await shows("thread:a");
 		expect(prev()).toBeNull();

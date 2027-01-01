@@ -102,7 +102,13 @@ export class MockHeldAnswers {
 		};
 		this.rows.set(id, { a, body });
 		this.host.changed(this.view(a));
-		setTimeout(() => void this.send(id), HOLD_MS);
+		// 按日期到点：浏览器用例会把页面的日期拨慢，好让慢机器也来得及点「撤回」
+		const due = () => {
+			const left = a.sendAt - Date.now();
+			if (left > 0) setTimeout(due, left);
+			else void this.send(id);
+		};
+		due();
 		return Response.json(this.view(a));
 	}
 
