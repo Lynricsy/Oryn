@@ -328,6 +328,50 @@ for (const kind of ["wide", "tall"] as const)
 		);
 	});
 
+test("答完等撤回时：没选的那个选项不再有悬停的样子，撤回后照常", async ({
+	page,
+	isMobile,
+}) => {
+	test.skip(isMobile, "悬停只在电脑上有");
+	await slowDate(page);
+	await seed(page, "wide", "coordinator");
+	await page.goto("/inbox");
+	const card = inboxCard(page);
+	await expect(view(page, "照旧展开")).toBeAttached();
+	await page.waitForTimeout(900);
+	const box = card.locator("[data-ask-block]").last();
+	const look = async () => {
+		await page.mouse.move(2, 2);
+		await page.waitForTimeout(300);
+		const style = () =>
+			box.evaluate((e) => {
+				const s = getComputedStyle(e);
+				return [s.backgroundColor, s.borderTopColor];
+			});
+		const before = await style();
+		await box.scrollIntoViewIfNeeded();
+		await box.locator("img").hover();
+		await page.waitForTimeout(300);
+		return { before, over: await style() };
+	};
+	const live = await look();
+	expect(live.over).not.toEqual(live.before);
+	await card.locator("[data-ask-option]").first().click();
+	await expect(card.locator("[data-ask-undo]")).toBeVisible();
+	const rest = await look();
+	expect(rest.over).toEqual(rest.before);
+	// 放大镜照旧亮起来
+	expect(
+		await box
+			.locator(".ask-pic-open > span")
+			.evaluate((e) => getComputedStyle(e).opacity),
+	).toBe("1");
+	await card.locator("[data-ask-undo]").click();
+	await page.waitForTimeout(600);
+	const again = await look();
+	expect(again.over).not.toEqual(again.before);
+});
+
 /** 「撤回」整个在屏幕里、没压在手势条上、点得到。 */
 const reachable = (undo: Locator, lift: number) =>
 	undo.evaluate((e, lift) => {
