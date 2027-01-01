@@ -11,7 +11,7 @@ import type { Schemas, Thread } from "../api/client";
 import i18n from "../i18n";
 import type { ExtensionUiRequest, ExtensionUiRequestOf } from "../omp/types";
 import { isOwnerQuestion } from "../state/ask-drafts";
-import { assistantThreadPath, botComputerPath } from "./bots";
+import { assistantThreadPath, botAskPath } from "./bots";
 import { type ConfirmCard, parseConfirmCard } from "./confirm-card";
 import { isDesktopAsk, parseDesktopAsk } from "./desktop-ask";
 import { formatBytes, formatRelative } from "./format";
@@ -55,7 +55,7 @@ export function waitingHref(
 	w: AttentionWaiting,
 	thread: Thread | undefined,
 ): string {
-	if (w.kind === "desktop_ask") return botComputerPath(w.botId);
+	if (w.kind === "desktop_ask") return botAskPath(w.botId);
 	if (w.kind === "worker") return `/t/${w.threadId}`;
 	const path = thread
 		? assistantThreadPath(thread)

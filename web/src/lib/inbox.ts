@@ -12,7 +12,8 @@ import {
 	waitingHref,
 	waitingKey,
 } from "./attention";
-import { assistantThreadPath } from "./bots";
+import { assistantThreadPath, deskAskPath } from "./bots";
+import { isDesktopAsk } from "./desktop-ask";
 import { isCoordinatorThread } from "./thread-kind";
 
 /** 本地作答和服务端确认都会撤掉这条通知的答题入口。 */
@@ -328,6 +329,16 @@ export function waitingEntryHref(
 		return `${path}?question=${e.question.id}`;
 	}
 	return e.card ? waitingHref(e.card, thread) : `/t/${e.threadId}`;
+}
+
+/** 卡上的主按钮去哪：等在桌面上的直接到桌面，其余同 {@link waitingEntryHref}。 */
+export function waitingActHref(
+	e: WaitingEntry,
+	threads: Readonly<Record<string, Thread>>,
+): string {
+	return !e.card && isDesktopAsk(e.input)
+		? deskAskPath(e.threadId, threads[e.threadId])
+		: waitingEntryHref(e, threads);
 }
 
 /**

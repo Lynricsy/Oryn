@@ -22,12 +22,14 @@ import {
 	useState,
 } from "react";
 import { useTranslation } from "react-i18next";
+import { useNavigate } from "react-router";
 import {
 	openAuthorizeUrl,
 	useAuthorizeMcpOAuthServer,
 } from "../../api/mcp-oauth-queries";
 import i18n from "../../i18n";
 import { levelOf } from "../../lib/approval-level";
+import { deskAskPath } from "../../lib/bots";
 import {
 	cardTitle,
 	confirmLevel,
@@ -58,6 +60,7 @@ import {
 import { useAskDraft } from "../../state/ask-drafts";
 import { sendAskAnswer, useAskSend } from "../../state/ask-send";
 import { frameAt } from "../../state/message-builder";
+import { indexStore } from "../../state/stores";
 import { uiStore } from "../../state/ui";
 import { Markdown } from "../markdown/Markdown";
 import { noticeBodyFormat } from "../transcript/NoticeLine";
@@ -178,10 +181,12 @@ export function SelectBody({
 
 /** agent 的 `desktop_ask_user`：原因、提示与「完成 / 跳过 / 打开桌面」（作答值仍是原文选项）。 */
 function DesktopAskBody({
+	threadId,
 	req,
 	reason,
 	answer,
 }: {
+	threadId: string;
 	req: ExtensionUiRequestOf<"select">;
 	reason: string;
 	answer: Answer;
@@ -189,6 +194,15 @@ function DesktopAskBody({
 	const { t } = useTranslation();
 	const reply = (value: string) =>
 		answer({ type: "extension_ui_response", id: req.id, value });
+	const navigate = useNavigate();
+	const outside = use(OutsideContext) !== null;
+	// 桌面就在这条线程的右侧栏里；Bot 的在它的电脑里，旁边打开的线程要先到它自己那页
+	const open = () => {
+		const thread = indexStore.getState().threads[threadId];
+		if (outside || thread?.kind === "assistant")
+			navigate(deskAskPath(threadId, thread));
+		else uiStore.getState().openPanel("desktop");
+	};
 	return (
 		<div data-testid="desktop-ask-card" className="flex min-h-0 flex-col gap-2">
 			<CardScroll inset className="flex flex-col gap-2">
@@ -207,12 +221,7 @@ function DesktopAskBody({
 				<Button size="sm" onClick={() => reply(DESKTOP_ASK_SKIP)}>
 					{t("deskPanel.control.skip")}
 				</Button>
-				<Button
-					size="sm"
-					variant="ghost"
-					icon="monitor"
-					onClick={() => uiStore.getState().openPanel("desktop")}
-				>
+				<Button size="sm" variant="ghost" icon="monitor" onClick={open}>
 					{t("deskPanel.control.openDesktop")}
 				</Button>
 			</div>
@@ -727,7 +736,12 @@ export function UiRequestCard({
 					}
 				/>
 			) : desk ? (
-				<DesktopAskBody req={req} reason={desk.reason} answer={answer} />
+				<DesktopAskBody
+					threadId={threadId}
+					req={req}
+					reason={desk.reason}
+					answer={answer}
+				/>
 			) : (
 				<SelectBody req={req} lead={lead} answer={answer} />
 			);

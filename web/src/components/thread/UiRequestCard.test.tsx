@@ -6,11 +6,16 @@ import {
 	waitFor,
 	within,
 } from "@testing-library/react";
+import { MemoryRouter, useLocation } from "react-router";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { formatDateTime, formatShortDateTime } from "../../lib/format";
 import type { ExtensionUiRequest } from "../../omp/types";
 import { sendAskAnswer } from "../../state/ask-send";
-import { getThreadStore, resetThreadStores } from "../../state/stores";
+import {
+	getThreadStore,
+	indexStore,
+	resetThreadStores,
+} from "../../state/stores";
 import { uiStore } from "../../state/ui";
 import { OutsideContext } from "./ApprovalFooter";
 import { UiRequestCard } from "./UiRequestCard";
@@ -31,11 +36,18 @@ const RULE = [
 	"Use `bun install`.",
 ].join("\n");
 
+function Where() {
+	const { pathname, search } = useLocation();
+	return <output>{pathname + search}</output>;
+}
+
 function card(req: ExtensionUiRequest) {
 	return render(
-		<QueryClientProvider client={new QueryClient()}>
-			<UiRequestCard threadId="T-ui" req={req} queued={0} />
-		</QueryClientProvider>,
+		<MemoryRouter>
+			<QueryClientProvider client={new QueryClient()}>
+				<UiRequestCard threadId="T-ui" req={req} queued={0} />
+			</QueryClientProvider>
+		</MemoryRouter>,
 	);
 }
 
@@ -207,6 +219,48 @@ describe("UiRequestCard：/omfg 保存位置的中文映射（M12.2）", () => {
 });
 
 describe("UiRequestCard：desktop_ask_user", () => {
+	it.each([
+		{
+			name: "旁边打开的线程：到它自己那页的桌面",
+			outside: "/t/T-ui",
+			thread: { kind: "thread" },
+			want: "/t/T-ui?desktop=1",
+		},
+		{
+			name: "Bot 的对话：到它的电脑",
+			outside: null,
+			thread: { kind: "assistant", botId: "bot_r" },
+			want: "/assistant/b/bot_r?computer=1&ask=1",
+		},
+	])("「打开桌面」$name", ({ outside, thread, want }) => {
+		const before = indexStore.getState().threads;
+		onTestFinished(() => indexStore.setState({ threads: before }));
+		indexStore.setState({
+			threads: { "T-ui": { id: "T-ui", ...thread } as never },
+		});
+		render(
+			<MemoryRouter>
+				<QueryClientProvider client={new QueryClient()}>
+					<OutsideContext value={outside}>
+						<UiRequestCard
+							threadId="T-ui"
+							req={{
+								type: "extension_ui_request",
+								id: "d2",
+								method: "select",
+								title: "需要你操作桌面（登录）：登录 GitHub",
+								options: ["完成", "跳过"],
+							}}
+							queued={0}
+						/>
+					</OutsideContext>
+				</QueryClientProvider>
+				<Where />
+			</MemoryRouter>,
+		);
+		fireEvent.click(screen.getByRole("button", { name: "打开桌面" }));
+		expect(screen.getByRole("status")).toHaveTextContent(want);
+	});
 	it("按约定的标题画成桌面卡片：事项进标题、原因进正文，作答回传原文选项；「打开桌面」切到 Desktop 面板", () => {
 		vi.mocked(sendAskAnswer).mockClear();
 		const { container } = card({

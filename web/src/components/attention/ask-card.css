@@ -134,13 +134,19 @@
 	.ask-acts {
 		flex-wrap: wrap-reverse;
 	}
-	.ask-acts > button:not(.ask-more) {
-		flex: 1 1 calc(50% - 4px);
-		min-width: max-content;
+	.ask-acts > :is(button, a):not(.ask-more) {
+		flex: 1 1 0;
+		/* 一行放得下就不折；字号放大到整行都不够时才折，不超出卡片 */
+		min-width: fit-content;
 		max-width: 100%;
+		white-space: normal;
 		min-height: 40px;
 		height: auto;
 		padding-inline: 8px;
+	}
+	/* 要做的排在最后，比旁边的宽 */
+	.ask-acts > :last-child:not(:only-child) {
+		flex-grow: 1.6;
 	}
 	.ask-more {
 		width: 100%;

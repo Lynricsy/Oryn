@@ -9,7 +9,14 @@
  * - 没有电脑、不用电脑、绑定的那台已不在时，没有标签，只有一句话和一个动作。
  * - 状态取 `GET bots/{id}/computer`，实时状态取 WS 推送的 orb；刷新失败时在标签下面写明并给重试，已读到的照常显示。
  */
-import { type ReactNode, useCallback, useMemo, useRef, useState } from "react";
+import {
+	type ReactNode,
+	useCallback,
+	useLayoutEffect,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate } from "react-router";
 import {
@@ -22,7 +29,12 @@ import { useLiveOrbs, useOrbs } from "../../api/queries";
 import { botSettingsPath, PRIMARY_BOT_ID } from "../../lib/bots";
 import { copyToClipboard } from "../../lib/clipboard";
 import { confirmAction } from "../../lib/confirm";
-import { MAIN_SCREEN, type OrbScreen } from "../../lib/desktop-screens";
+import { deriveDesktopControl } from "../../lib/desktop-ask";
+import {
+	MAIN_SCREEN,
+	type OrbScreen,
+	screenDesktop,
+} from "../../lib/desktop-screens";
 import { orbFileSource } from "../../lib/file-source";
 import { isPhone, turnTo } from "../../lib/landscape";
 import { focusKeys } from "../../lib/roving";
@@ -37,6 +49,7 @@ import { OrbDesktop } from "../desktop/DesktopPanel";
 import { ScreenSwitcher } from "../desktop/ScreenSwitcher";
 import { FileBrowser } from "../files/FileBrowser";
 import { RailLayer } from "../rail/RailLayer";
+import { useAskEndedToast } from "../thread/desk-entry";
 import { Icon, type IconName } from "../ui/icons";
 import { OrbBead } from "../ui/OrbBead";
 import {
@@ -144,6 +157,21 @@ export default function ComputerLayer({
 		view.screen && screens?.some((s) => s.id === view.screen)
 			? view.screen
 			: ownScreen;
+	// 从「等你的」进来：停在桌面；那件事已经结束就说一声，免得对着一块没有请求的桌面
+	const ended = useAskEndedToast();
+	const known = computer !== undefined && (!orbId || orb !== undefined);
+	const asking =
+		orb?.state === "ready" &&
+		deriveDesktopControl(screenDesktop(orb, ownScreen)?.control).ask !==
+			undefined;
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 只在进来和数据到齐时判一次
+	useLayoutEffect(() => {
+		if (!view.ask) return;
+		setTab("desktop");
+		if (!known) return;
+		if (!asking) ended();
+		onView({ ...view, ask: false });
+	}, [view.ask, known]);
 	const refocus = useRef(false);
 	const selectScreen = (id: string) =>
 		onView({ ...view, screen: id === ownScreen ? null : id });

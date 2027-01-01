@@ -538,7 +538,10 @@ function RailLayout({
 									shown={sideShown}
 									chrome={!tabbed}
 									computer={computer}
-									onComputer={setComputer}
+									onComputer={(next) => {
+										setComputer(next);
+										if (next === null && computer?.direct) showChat();
+									}}
 									onChat={showChat}
 									onMessage={() => {
 										showChat();
