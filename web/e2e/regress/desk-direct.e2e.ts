@@ -321,7 +321,8 @@ test("卡片底部的按钮在 320 宽也不折行，要做的比旁边的宽", 
 			expect(box, lng).toHaveLength(2);
 			expect(yes?.w, lng).toBeGreaterThan((no?.w ?? 0) + 20);
 			for (const b of box) {
-				expect(b.h, lng).toBeCloseTo(40, 1);
+				// 量出来会带 40.00006 这样的浮点误差
+				expect(Math.abs(b.h - 40), lng).toBeLessThanOrEqual(0.01);
 				expect(b.lines, lng).toBe(1);
 				expect(b.inside, lng).toBe(true);
 			}
