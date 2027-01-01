@@ -84,7 +84,7 @@ Oryn 现在与系统分享的接触面只有一处：Android 能收 `ACTION_SEND
 - 新扩展需要：Apple 门户新 App ID + 描述文件 + 新 secret（仿 `IOS_NSE_MOBILE_PROVISION`）+ 签名脚本（仿 `ci/ios-nse.sh`）+ `mobile.yml` 的产物断言与 IPA 校验；加 App Group 需重新导出主包描述文件。
 - `INSendMessageIntent` 已在 `Shared/PushContent.swift` 的 `makeCommunicationContent` 里构造并 `donate`，但只有 incoming 方向。
 - iOS 的 `listen` 没有 `Event::Share` 分支；`IosNative::share_ack` / `toast` 是空函数。没有 `UIActivityViewController`、`NSUserActivity`、Associated Domains。
-- 最低 iOS 15.0；CI 用 Xcode 27 / SDK 27.1。CI 的模拟器作业不驱动系统分享面板，只能断言扩展在包里；扩展被调起、App Group 与钥匙串组在开发期用 x86Sim 验（见下文「x86Sim」），Handoff 与真实签名只能 TestFlight 真机。
+- 最低 iOS 16.4（2027-01 由 15.0 调高，更旧的不再支持；App 的 `minimumSystemVersion` 随下次发 App 改）；CI 用 Xcode 27 / SDK 27.1。CI 的模拟器作业不驱动系统分享面板，只能断言扩展在包里；扩展被调起、App Group 与钥匙串组在开发期用 x86Sim 验（见下文「x86Sim」），Handoff 与真实签名只能 TestFlight 真机。
 
 ### 桌面现状（已核对）
 

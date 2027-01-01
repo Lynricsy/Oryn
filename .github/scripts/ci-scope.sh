@@ -74,6 +74,7 @@ launcher=(
 	web/vite.config.ts
 	web/vite.csp.ts
 	web/vite.phosphor.ts
+	web/vite.target.ts
 	web/vite.text-scale.ts
 	web/tsconfig.json
 	web/package.json
