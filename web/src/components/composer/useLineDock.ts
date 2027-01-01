@@ -27,6 +27,10 @@ export interface LineDock {
 	trayRef: RefObject<HTMLDivElement | null>;
 	/** 转录底部留白用的高度（含软键盘内边距） */
 	dockH: number;
+	/** 量 `dockH` 那一刻状态行在不在 */
+	statusOn: boolean;
+	/** 状态行出现、撤走的同一次提交里就量，不等 ResizeObserver */
+	measure: () => void;
 	/** 往上翻时坞的实际高度，只给「回到底部」定位用；没折过为 0 */
 	foldedH: number;
 	line: boolean;
@@ -62,6 +66,7 @@ export function useLineDock({
 	const dockRef = useRef<HTMLDivElement>(null);
 	const trayRef = useRef<HTMLDivElement>(null);
 	const [dockH, setDockH] = useState(0);
+	const [statusOn, setStatusOn] = useState(false);
 	const [foldedH, setFoldedH] = useState(0);
 	const [writing, setWriting] = useState(false);
 	const [wantFold, setFold] = useState(false);
@@ -77,7 +82,10 @@ export function useLineDock({
 		if (!el || tray?.hasAttribute("data-shrinking")) return;
 		trayH.current = tray?.offsetHeight ?? 0;
 		if (foldedRef.current) setFoldedH(el.offsetHeight);
-		else setDockH(el.offsetHeight);
+		else {
+			setDockH(el.offsetHeight);
+			setStatusOn(el.querySelector("[data-status-line]") !== null);
+		}
 	}, []);
 	useLayoutEffect(() => {
 		const el = dockRef.current;
@@ -212,6 +220,8 @@ export function useLineDock({
 		dockRef,
 		trayRef,
 		dockH,
+		statusOn,
+		measure,
 		foldedH,
 		line,
 		folded,
