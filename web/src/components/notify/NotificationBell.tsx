@@ -236,7 +236,7 @@ export function NotificationBell({
 				// 只标有没有新通知：等你的件数只写在收件箱入口
 				<span
 					aria-hidden
-					className={`pointer-events-none absolute h-2 w-2 rounded-full bg-accent ${phone ? "top-2.5 right-2.5" : "top-0.5 right-0.5"}`}
+					className={`pointer-events-none absolute h-2 w-2 rounded-full bg-accent ${phone ? "top-[calc(50%-11px)] left-[calc(50%+3px)]" : "top-0.5 right-0.5"}`}
 				/>
 			)}
 			{open &&

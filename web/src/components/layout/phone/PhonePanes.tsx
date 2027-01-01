@@ -510,7 +510,7 @@ const RoomLine = memo(function RoomLine({
 				className="ps-line"
 			>
 				<span className="ps-pic">
-					<MemberStack members={room.members} size={24} />
+					<MemberStack members={room.members} size={20} />
 					{busy && (
 						<span
 							role="img"

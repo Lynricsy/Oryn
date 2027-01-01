@@ -72,7 +72,7 @@
 	font-weight: 620;
 	color: var(--text-muted);
 }
-.ps-grp > h3 button {
+.ps-grp > h3 :is(button, a) {
 	display: grid;
 	place-items: center;
 	width: 44px;
@@ -81,7 +81,7 @@
 	border-radius: 99px;
 	color: var(--text-muted);
 }
-.ps-grp > h3 button:active {
+.ps-grp > h3 :is(button, a):active {
 	background: var(--ps-press);
 }
 
@@ -299,7 +299,6 @@
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
-	text-wrap: pretty;
 	font-size: 0.8125rem;
 	line-height: 1.35;
 	color: var(--text-muted);
@@ -310,6 +309,7 @@
 	-webkit-box-orient: vertical;
 	-webkit-line-clamp: 2;
 	white-space: normal;
+	text-wrap-style: pretty;
 }
 .ps-mid[data-st="awaiting_input"] .ps-tx {
 	color: var(--text);
@@ -880,6 +880,16 @@
 .ps-bot > .ps-row {
 	flex: 1;
 	min-width: 0;
+}
+.ps-bot > .ps-ch {
+	margin-right: 6px;
+}
+/* 箭头在右边占了位置，时间不用再留右边距 */
+.ps-bot .ps-line {
+	padding-right: 4px;
+}
+.ps-two > .ps-row + *::before {
+	content: none;
 }
 
 /* ---------- 底栏：自己是实的，四周都是列表，外面这层不接点按 ---------- */

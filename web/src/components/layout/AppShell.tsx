@@ -117,6 +117,7 @@ import { Button, Spinner } from "../ui/primitives";
 import { ToastLayer } from "../ui/ToastLayer";
 import { Toasts } from "../ui/Toasts";
 import { PhoneSidebar } from "./phone/PhoneSidebar";
+import { useLandColumns } from "./phone/use-land-columns";
 import { Rail } from "./Rail";
 import { ShellDialogs } from "./ShellDialogs";
 import { Sidebar } from "./Sidebar";
@@ -432,10 +433,12 @@ function Shell(): ReactNode {
 	const engaged = useNativeSinkEngaged();
 	const page = sink && !engaged;
 	// 手机横过来：左边一列，画法同竖屏
-	const land = usePhone() && bp === "medium" && !drawerMode;
+	const phone = usePhone();
+	const land = phone && bp !== "compact" && !drawerMode;
 	// 下沉模式只有 SinkLayout 负责开合，壳和 Outlet 不应随卡片一起重渲染。
 	const sidebarOpen = useUi((s) => drawerMode && s.sidebarOpen);
 	const shown = useSidebarShown(!sink);
+	useLandColumns(land, location.pathname, shown);
 	// iPhone Duo 竖栏（合上的外屏、横放的内屏）：分区底栏竖排在系统给的一侧
 	const rail = useRail() !== null;
 	useAppActions();
