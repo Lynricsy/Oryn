@@ -72,6 +72,42 @@ function popMark(then?: () => void) {
 
 /** 同意离开之后等历史记录退完的上限；前面没有页面可退时，过后恢复拦截。 */
 const LEAVE_MS = 1000;
+/** 正在顶替侧栏下面那一页：这一步退的是侧栏自己的标记，侧栏不收。 */
+let swapping = false;
+export const isSwappingPage = (): boolean => swapping;
+
+/**
+ * 正在看的东西已经没有了（线程删掉了）：用 `to` 顶替这一页，返回不再落到它上面。
+ * 侧栏开着时那一页压在侧栏的标记下面：退一步、换掉、再把标记压回去，侧栏一直开着。
+ */
+export function replaceGonePage(
+	navigate: (to: string, opts: { replace: true }) => void,
+	to: string,
+): void {
+	if (!sidebarOnTop()) {
+		navigate(to, { replace: true });
+		return;
+	}
+	swapping = true;
+	const land = () => {
+		clearTimeout(late);
+		window.removeEventListener("popstate", land);
+		// 排在路由自己的处理之后
+		setTimeout(() => {
+			navigate(to, { replace: true });
+			window.history.pushState(
+				{ ...(window.history.state ?? {}), [SIDEBAR_MARK]: true },
+				"",
+			);
+			swapping = false;
+		});
+	};
+	// 浏览器没真的退（前面没有记录、被别的导航顶掉）：照样换页，不让返回键一直收不了侧栏
+	const late = setTimeout(land, 1000);
+	window.addEventListener("popstate", land);
+	window.history.back();
+}
+
 /** 主人已同意离开、正在退历史：期间的后退谁都不拦。又开始拦新内容时作废。 */
 let leaving: ReturnType<typeof setTimeout> | null = null;
 

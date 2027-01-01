@@ -176,7 +176,12 @@ function Body({ onDone, heading }: { onDone: () => void; heading: boolean }) {
 	);
 }
 
-export function NotificationBell(): ReactNode {
+/** `phone`：手机整页侧栏顶上的那个，44 见方。 */
+export function NotificationBell({
+	phone = false,
+}: {
+	phone?: boolean;
+}): ReactNode {
 	const { t } = useTranslation();
 	const bp = useBreakpoint();
 	const compact = bp === "compact";
@@ -224,14 +229,14 @@ export function NotificationBell(): ReactNode {
 				label={label}
 				aria-expanded={open}
 				aria-haspopup="dialog"
-				className={open ? "bg-active text-fg" : ""}
+				className={`${open ? "bg-active text-fg" : ""} ${phone ? "ps-ib" : ""}`}
 				onClick={() => setOpen((v) => !v)}
 			/>
 			{unread > 0 && (
 				// 只标有没有新通知：等你的件数只写在收件箱入口
 				<span
 					aria-hidden
-					className="pointer-events-none absolute top-0.5 right-0.5 h-2 w-2 rounded-full bg-accent"
+					className={`pointer-events-none absolute h-2 w-2 rounded-full bg-accent ${phone ? "top-[calc(50%-11px)] left-[calc(50%+3px)]" : "top-0.5 right-0.5"}`}
 				/>
 			)}
 			{open &&
