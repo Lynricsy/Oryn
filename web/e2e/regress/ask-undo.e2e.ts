@@ -19,13 +19,23 @@ const undo = (at: Locator) => at.locator("[data-ask-undo]");
 /** 刚换上来的按钮（「撤回」、撤回后换回来的、「再答一次」）450 毫秒内不接点击 */
 const ripe = (page: Page) => page.waitForTimeout(500);
 
-/** 页面的日期走慢十倍：三秒变三十秒，慢机器也来得及撤回。要看到点送出的用例不用它。 */
+/** 页面的日期走慢十倍：三秒变三十秒，慢机器也来得及撤回。要看到点送出的，做完再 `skipAhead`。 */
 const slowDate = (page: Page) =>
 	page.addInitScript(() => {
 		const real = Date.now.bind(Date);
 		const from = real();
-		Date.now = () => Math.round(from + (real() - from) / 10);
+		let extra = 0;
+		Date.now = () => Math.round(from + (real() - from) / 10 + extra);
+		Object.assign(window, {
+			skipAhead: (ms: number) => {
+				extra += ms;
+			},
+		});
 	});
+const skipAhead = (page: Page, ms: number) =>
+	page.evaluate((ms) => {
+		(window as unknown as { skipAhead: (ms: number) => void }).skipAhead(ms);
+	}, ms);
 
 /**
  * 「撤回」一出现（一没了）就把页面的计时停住，返回让它接着走的办法：连点的第二下总落在刚换上来那一刻，
@@ -60,6 +70,7 @@ const places = (page: Page) =>
 test("答完不长高、下面不动；撤回后选过的还亮着，再点同一个又送出去", async ({
 	page,
 }) => {
+	await slowDate(page);
 	await inbox(page);
 	const first = cards(page).first();
 	const before = await places(page);
@@ -95,9 +106,8 @@ test("答完不长高、下面不动；撤回后选过的还亮着，再点同�
 	await options(first).first().click();
 	await expect(undo(first)).toBeVisible();
 	// 到点送到了才收走
-	await expect(first.locator("[data-ask-body]")).toHaveText(next ?? "", {
-		timeout: 6000,
-	});
+	await skipAhead(page, 3000);
+	await expect(first.locator("[data-ask-body]")).toHaveText(next ?? "");
 });
 
 for (const [scene, name] of [
@@ -442,11 +452,16 @@ test("快速作答：上一件浮在弹窗外沿，撤回就回到那件，正�
 	const count = page.locator("[data-quick-count]");
 	await answer(page);
 	await expect(strip(page)).toHaveAttribute("data-quick-prev", "outside");
-	// 出场动画放完再量
-	await ripe(page);
 	// 弹窗可能还在长高：两个要同一刻量
-	const gap = await panel(page).evaluate((e) => {
+	const gap = await panel(page).evaluate(async (e) => {
 		const above = document.querySelector("[data-quick-prev]");
+		// 出场动画放完再量，它是从下面移上来的
+		const moving = above?.parentElement?.getAnimations({ subtree: true }) ?? [];
+		await Promise.all(
+			moving
+				.filter((a) => a.effect?.getComputedTiming().endTime !== Infinity)
+				.map((a) => a.finished),
+		);
 		return (
 			e.getBoundingClientRect().top -
 			(above?.getBoundingClientRect().bottom ?? Number.NaN)
@@ -517,6 +532,7 @@ test("快速作答：手机上下一件高很多，外沿那条放哪一开始�
 	page,
 }) => {
 	test.skip(!test.info().project.use.hasTouch, "只有手机贴着底边往上长");
+	await slowDate(page);
 	for (const [height, at] of [
 		[480, "inside"],
 		[520, "inside"],
@@ -540,11 +556,12 @@ test("快速作答：手机上下一件高很多，外沿那条放哪一开始�
 			look();
 		});
 		await answer(page);
-		await page.waitForTimeout(800);
 		// 下一件真的高很多，这条才测得到东西
-		expect(await panel(page).evaluate((e) => e.offsetHeight)).toBeGreaterThan(
-			before + 60,
-		);
+		await expect
+			.poll(() => panel(page).evaluate((e) => e.offsetHeight))
+			.toBeGreaterThan(before + 60);
+		// 长到位再收
+		await page.waitForTimeout(500);
 		const seen = await page.evaluate(
 			() => (window as unknown as { seen: string[] }).seen,
 		);
@@ -554,6 +571,7 @@ test("快速作答：手机上下一件高很多，外沿那条放哪一开始�
 
 test("快速作答：键盘走得到外沿那条，回车撤回，弹窗不关", async ({ page }) => {
 	test.skip(test.info().project.name !== "desktop", "键盘");
+	await slowDate(page);
 	await quick(page);
 	await answer(page);
 	await page.keyboard.press("Tab");
@@ -566,6 +584,7 @@ test("快速作答：键盘走得到外沿那条，回车撤回，弹窗不关",
 test("快速作答：3 秒内关掉弹窗，外沿那条一起走，答案照常送出", async ({
 	page,
 }) => {
+	await slowDate(page);
 	await quick(page);
 	await answer(page);
 	await page.keyboard.press("Escape");
@@ -579,6 +598,7 @@ test("快速作答：3 秒内按手机返回，只关弹窗，外沿那条一起
 	page,
 }) => {
 	test.skip(test.info().project.name !== "touch", "手机");
+	await slowDate(page);
 	await quick(page);
 	const total = await cards(page).count();
 	await answer(page);
@@ -587,6 +607,7 @@ test("快速作答：3 秒内按手机返回，只关弹窗，外沿那条一起
 	await expect(strip(page)).toHaveCount(0);
 	await expect(page).toHaveURL(/\/inbox$/);
 	await expect(undo(cards(page).first())).toBeVisible();
+	await skipAhead(page, 3000);
 	await expect(cards(page)).toHaveCount(total - 1, { timeout: 15_000 });
 });
 
@@ -609,6 +630,7 @@ for (const [name, width, height, font] of [
 		page,
 	}) => {
 		test.skip(test.info().project.name !== "touch", "手机");
+		await slowDate(page);
 		await quick(page);
 		await page.setViewportSize({ width, height });
 		if (font)
@@ -647,11 +669,13 @@ for (const [name, width, height, font] of [
 
 test("减少动效：圈换成数字，往下数", async ({ page }) => {
 	await page.emulateMedia({ reducedMotion: "reduce" });
+	await slowDate(page);
 	await inbox(page);
 	const first = cards(page).first();
 	await options(first).first().click();
 	const left = first.locator("[data-undo-left]");
-	await expect(left).toHaveText(/^[32]$/);
+	await expect(left).toHaveText("3");
+	await skipAhead(page, 2300);
 	await expect(left).toHaveText("1");
 });
 
