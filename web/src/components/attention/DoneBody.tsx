@@ -1,4 +1,5 @@
 /** 做完的一条点开以后：完整结论、检查的人怎么说、PR、改过的文件，和回一句。全部一层到底，不再套折叠。 */
+import type { TFunction } from "i18next";
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
@@ -18,18 +19,29 @@ import { MoodFace, useFaceOf } from "../review/who";
 import { Badge } from "../ui/data";
 import { FileTypeIcon } from "../ui/FileTypeIcon";
 import { Icon } from "../ui/icons";
-import { Button } from "../ui/primitives";
+import { Button, buttonClass } from "../ui/primitives";
 import { LoadError } from "../ui/QueryState";
 
 /** 改过的文件先列几个。 */
-const FILES = 6;
+const FILES = 10;
+/** 结论下面的几块：同一种底，同样的间距。 */
+const BLOCK = "min-w-0 rounded-md bg-fg/[0.045] px-3 py-2.5";
 const BARS = ["94%", "88%", "46%"];
 
-/** 增减行数；没删就不写减号那半。 */
+/** 「9 个文件」，列不全时写「至少」。 */
+export const filesText = (
+	c: Schemas["ThreadResultChanges"],
+	t: TFunction,
+): string =>
+	t(c.atLeast ? "inbox.done.filesAtLeast" : "inbox.done.files", {
+		count: c.files,
+	});
+
+/** 增减行数；是零的那半不写。 */
 export function Lines({ add, del }: { add: number; del: number }): ReactNode {
 	return (
 		<span className="inline-flex shrink-0 gap-1 tabular-nums">
-			<span className="text-ok">+{add}</span>
+			{(add > 0 || del === 0) && <span className="text-ok">+{add}</span>}
 			{del > 0 && <span className="text-err">−{del}</span>}
 		</span>
 	);
@@ -49,9 +61,14 @@ function Checked({ thread }: { thread: Thread }): ReactNode {
 		model: review.model,
 	});
 	return (
-		<div data-done-check={review.state} className="-ml-1 flex min-w-0 gap-2">
-			<MoodFace face={face} size={22} mood={open > 0 ? "alert" : "ok"} />
-			<div className="min-w-0 flex-1 pt-[3px] text-sm">
+		<div
+			data-done-review={review.state}
+			className={`flex min-w-0 gap-2 ${BLOCK} ${open > 0 ? "bg-warn/10!" : ""}`}
+		>
+			<span className="-my-1 -ml-1 shrink-0">
+				<MoodFace face={face} size={22} mood={open > 0 ? "alert" : "ok"} />
+			</span>
+			<div className="min-w-0 flex-1 text-[13px] leading-5">
 				<p className={`m-0 ${open > 0 ? "text-warn-ink" : "text-muted"}`}>
 					{open > 0
 						? t("inbox.done.openBy", { name: face.name, count: open })
@@ -89,7 +106,7 @@ function PullLine({ pull }: { pull: Schemas["ThreadPull"] }): ReactNode {
 			target="_blank"
 			rel="noreferrer"
 			data-done-pull={pull.number}
-			className="-mx-2 flex min-h-8 min-w-0 items-center gap-2 rounded-md px-2 text-[13px] transition-colors duration-150 pointer-coarse:min-h-11 hover:bg-hover"
+			className={`flex items-center gap-2 text-[13px] transition-colors duration-150 pointer-coarse:min-h-11 hover:bg-fg/[0.08] ${BLOCK}`}
 		>
 			<Icon
 				name={prIcon(pull)}
@@ -135,7 +152,16 @@ function Files({
 		all || files.length <= FILES + 1 ? files : files.slice(0, FILES);
 	const unlisted = (detail.changes?.files ?? 0) - files.length;
 	return (
-		<div data-done-files="">
+		<div data-done-files="" className={BLOCK}>
+			{detail.changes && (
+				<p className="m-0 mb-1 flex items-center gap-2 font-medium text-muted text-xs tabular-nums">
+					{filesText(detail.changes, t)}
+					<Lines
+						add={detail.changes.additions}
+						del={detail.changes.deletions}
+					/>
+				</p>
+			)}
 			<ul className="-mx-2 m-0 list-none p-0">
 				{shown.map((f) => {
 					const at = f.path.lastIndexOf("/") + 1;
@@ -144,7 +170,7 @@ function Files({
 							<Link
 								to={workThreadPath(thread)}
 								title={f.mount ? `${f.mount}/${f.path}` : f.path}
-								className="flex min-h-8 min-w-0 items-center gap-2 rounded-md px-2 text-[13px] transition-colors duration-150 pointer-coarse:min-h-11 hover:bg-hover"
+								className="flex min-h-7 min-w-0 items-center gap-2 rounded-sm px-2 text-[13px] transition-colors duration-150 pointer-coarse:min-h-9 hover:bg-fg/[0.08]"
 							>
 								<FileTypeIcon name={f.path} size={16} />
 								<span className="flex min-w-0 flex-1">
@@ -190,10 +216,12 @@ function Files({
 export function DoneBody({
 	thread,
 	onSeen,
+	onArchive,
 	onReplied,
 }: {
 	thread: Thread;
 	onSeen: () => void;
+	onArchive: () => void;
 	onReplied: () => void;
 }): ReactNode {
 	const { t } = useTranslation();
@@ -231,33 +259,39 @@ export function DoneBody({
 					))}
 				</div>
 			)}
-			<Checked thread={thread} />
-			{(thread.pulls?.length ?? 0) > 0 && (
-				<div>
-					{thread.pulls?.map((p) => (
-						<PullLine key={`${p.repo}#${p.number}`} pull={p} />
-					))}
-				</div>
-			)}
-			{detail && <Files thread={thread} detail={detail} />}
+			<div className="flex min-w-0 flex-col gap-2 empty:hidden">
+				<Checked thread={thread} />
+				{thread.pulls?.map((p) => (
+					<PullLine key={`${p.repo}#${p.number}`} pull={p} />
+				))}
+				{detail && <Files thread={thread} detail={detail} />}
+			</div>
 			<WorkerAppend
 				inline
 				threadId={thread.id}
 				placeholder={t("inbox.done.goOn")}
 				onSent={onReplied}
 			/>
-			<div className="flex items-center gap-2">
+			<div className="flex flex-wrap items-center gap-2">
 				<Link
 					to={workThreadPath(thread)}
-					className="tap mr-auto inline-flex min-h-8 items-center font-medium text-muted text-sm transition-colors duration-150 pointer-coarse:min-h-11 hover:text-fg"
+					className={`${buttonClass("secondary")} pointer-coarse:h-11`}
 				>
 					{t("inbox.done.openThread")}
 				</Link>
 				<Button
+					icon="archive"
+					className="pointer-coarse:h-11 sm:mr-auto"
+					onClick={onArchive}
+				>
+					{t("thread.archive")}
+				</Button>
+				<Button
 					variant="primary"
 					icon="check"
 					data-done-seen=""
-					className="pointer-coarse:h-11"
+					// 手机上占满剩下的宽度；字大到换行时自成一行
+					className="flex-1 pointer-coarse:h-11 sm:flex-none"
 					onClick={onSeen}
 				>
 					{t("inbox.done.seen")}

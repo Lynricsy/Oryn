@@ -383,7 +383,7 @@
 		},
 		"forkOf": "From “{{title}}”",
 		"empty": "Nothing needs you",
-		"emptyHint": "Threads that are waiting for input, finished but unread, errored, or running show up here, along with cards your bots are waiting on.",
+		"emptyHint": "Threads that need you, are done, hit an error, or are running show up here.",
 		"pending_one": "waiting for you",
 		"pending_other": "waiting for you",
 		"allClear": "Nothing is waiting for you",
@@ -417,8 +417,6 @@
 			"seenMany_other": "{{count}} marked as seen",
 			"putBack": "Undo",
 			"groupAll": "Mark these",
-			"more_one": "{{count}} more",
-			"more_other": "{{count}} more",
 			"files_one": "{{count}} file",
 			"files_other": "{{count}} files",
 			"filesAtLeast": "At least {{count}} files",
@@ -436,7 +434,12 @@
 			"goOn": "Ask for changes",
 			"openThread": "Open thread",
 			"replied": "{{name}} is back on it",
-			"noResult": "No conclusion was left"
+			"noResult": "No conclusion was left",
+			"days": {
+				"today": "Today",
+				"yesterday": "Yesterday",
+				"earlier": "Earlier"
+			}
 		}
 	},
 	"attention": {

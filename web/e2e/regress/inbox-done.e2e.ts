@@ -79,3 +79,26 @@ test("读到底点「看完了」：回到点开前的位置，下一条补上�
 	await page.getByRole("button", { name: "放回去" }).click();
 	await expect(page.locator(`[data-done-row="${a}"]`)).toBeVisible();
 });
+
+test("标看完时那一行原地收起，中间没有一帧先消失再冒出来", async ({ page }) => {
+	const [a] = await open(page);
+	await page.evaluate((id) => {
+		const seen: boolean[] = [];
+		Object.assign(window, { __seen: seen });
+		const tick = () => {
+			seen.push(document.querySelector(`[data-done-row="${id}"]`) !== null);
+			requestAnimationFrame(tick);
+		};
+		requestAnimationFrame(tick);
+	}, a);
+	await page
+		.locator(`[data-done-row="${a}"]`)
+		.getByRole("button", { name: "看完了" })
+		.click();
+	await expect(page.locator(`[data-done-row="${a}"]`)).toHaveCount(0);
+	await page.waitForTimeout(300);
+	const seen = await page.evaluate(
+		() => (window as unknown as { __seen: boolean[] }).__seen,
+	);
+	expect(seen.slice(seen.indexOf(false))).not.toContain(true);
+});

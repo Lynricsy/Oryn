@@ -1,10 +1,10 @@
-/** 收件箱「做完了」：按谁派的分组，多的时候每组先露几件，要留意的排在前面。 */
+/** 收件箱「做完了」：按谁派的分组，前几件写完整，其余缩成一行，要留意的排在最前。 */
 import type { Thread } from "../api/client";
 
-/** 每组先露几件。 */
-export const DONE_PEEK = 3;
-/** 总共不超过这么多件时全部列出。 */
-export const DONE_ALL = 8;
+/** 每块前几件完整写三行，其余缩成一行。 */
+export const DONE_FULL = 3;
+/** 一块超过这么多件时，缩成一行的按天隔开，能一次看完一天的。 */
+export const DONE_LONG = 30;
 
 /** 谁派的：主人自己开的，某个 Space，或某个 Bot。 */
 export type DoneFrom =
@@ -26,7 +26,7 @@ export const leftOpen = (t: Pick<Thread, "review">): number =>
 export const pullFailing = (t: Pick<Thread, "pulls">): boolean =>
 	(t.pulls ?? []).some((p) => p.state === "open" && p.checks === "failure");
 
-/** 要主人留意：排在最前，多的时候也不收起来。 */
+/** 要主人留意：排在最前，总是写完整。 */
 export const needsLook = (t: Pick<Thread, "review" | "pulls">): boolean =>
 	leftOpen(t) > 0 || pullFailing(t);
 
@@ -61,18 +61,25 @@ export function groupDone<T extends Item>(items: readonly T[]): DoneGroup<T>[] {
 	);
 }
 
-/** 先露出来的几件；正在收起的不占名额，要留意的和点开的那条总在。 */
-export function peekDone<T extends Item>(
-	items: readonly T[],
-	open: string | null,
-): T[] {
-	let left = DONE_PEEK;
-	return items.filter((i) => {
-		if (i.leaving) return left > 0;
-		if (left > 0) {
-			left--;
-			return true;
-		}
-		return i.thread.id === open || needsLook(i.thread);
-	});
+/** 缩成一行的几件：前几件和要留意的写完整。正在收起的不占名额，后一件随即补上。 */
+export function briefDone(items: readonly Item[]): ReadonlySet<string> {
+	let left = DONE_FULL;
+	const brief = new Set<string>();
+	for (const i of items) {
+		const full = left > 0 || needsLook(i.thread);
+		if (!i.leaving) left--;
+		if (!full) brief.add(i.thread.id);
+	}
+	return brief;
+}
+
+export type DoneDay = "today" | "yesterday" | "earlier";
+
+/** 按本地日历算是哪天做完的。 */
+export function doneDay(at: number, now: number): DoneDay {
+	const midnight = new Date(now);
+	midnight.setHours(0, 0, 0, 0);
+	if (at >= midnight.getTime()) return "today";
+	midnight.setDate(midnight.getDate() - 1);
+	return at >= midnight.getTime() ? "yesterday" : "earlier";
 }

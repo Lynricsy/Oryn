@@ -1,6 +1,7 @@
 /**
  * mock 后端「做完的活」：`thread-results` 与 `threads/{id}/result`，口径同 orynd（协议「做完的活」）。`MockServer.handleFetch` 调
- * `handle`，不归这里的请求返回 null。`localStorage["oryn.mock.done"] = "many"` 时放进几十条做完没看的线程。
+ * `handle`，不归这里的请求返回 null。`localStorage["oryn.mock.done"]` 放进做完没看的线程：`many` 几十条，`long` 其中一块三十多件、跨三天，`edge` 结论特别长、
+ * 没留结论、没说话就停下。
  */
 import type { Schemas, Thread } from "../api/client";
 import { M44_IDS, projects, spaces } from "./fixtures";
@@ -148,7 +149,7 @@ const ROWS: Row[] = [
 			],
 			[
 				"Nahida",
-				"🐛 MIDNIGHT: 统计页用例零点前后必红",
+				"🐛 NIGHT: 统计页用例零点前后必红",
 				"用例拿真实时间算昨天，改成固定在白天。",
 				102,
 				[1, 8, 12],
@@ -318,6 +319,65 @@ const ROWS: Row[] = [
 	),
 ];
 
+const LONG_SAID: [string, string][] = [
+	["🧷 PIN: 置顶的线程换设备后顺序不变", "顺序跟着账号存，两台设备实测一致。"],
+	["🔔 BELL: 同一件事不再响两次", "手机和电脑都在时只在电脑上响。"],
+	[
+		"🪪 NAME: role 改名后旧消息也跟着变",
+		"旧消息存的是 role 编号，显示时取现在的名字。",
+	],
+	["📐 WRAP: 长路径在手机上不撑破", "从斜杠处断行，复制出来还是一整段。"],
+	["🧵 FORK: 派生线程带上原来的附件", "附件按引用带过去，没有多占空间。"],
+	["🌙 DARK: 深色下代码块的边看不清", "加深一档底色，描了一圈细边。"],
+	["⏱️ CRON: 错过的定时补跑一次", "停机期间错过几次也只补最近一次。"],
+];
+
+/** 一块三十多件，跨三天。 */
+const LONG: Row[] = Array.from({ length: 22 }, (_, i): Row => {
+	const [title, say] = LONG_SAID[i % LONG_SAID.length] as [string, string];
+	return {
+		from: "iter",
+		role: ["Mare", "Cyrene", "Nahida", "Hyacinthia"][i % 4] as string,
+		title,
+		say,
+		ago: 9 * 60 + i * 130,
+		diff: [1 + (i % 7), 18 + i * 9, (i * 5) % 40],
+	};
+});
+
+/** 不寻常的几种：结论特别长、没留结论、没说话就停下。 */
+const EDGE: Row[] = [
+	{
+		from: "own",
+		role: "Mare",
+		title: "📖 AUDIT: 把提问、审批、通知三条路径从头核对一遍",
+		say: "三条路径都走通了，发现 4 处和文档不一致，改了 3 处，剩下 1 处要你定。",
+		ago: 4,
+		diff: [3, 64, 20],
+		more: Array.from(
+			{ length: 9 },
+			(_, i) =>
+				`\n\n### ${i + 1}. ${["网页作答", "通知按钮", "锁屏", "Telegram", "重启之后", "断网重连", "两台设备同时答", "过期", "撤回"][i]}\n\n从点下去到 agent 收到逐步看过，真跑了 20 次，没有丢也没有重复。慢网下按钮会转圈，直到服务端回了才打勾；超过 20 秒没有回音时写明「不知道收到没有」，不会假装成功。\n\n- 相关代码在 \`internal/threads/uideliver.go\`，用例盖住了正常、超时和进程退出三种。\n- 和文档不一致的地方已经按代码改了文档。`,
+		).join(""),
+	},
+	{
+		from: "own",
+		role: "Nahida",
+		title: "🧯 TIDY: 清理没人用的导出",
+		say: "",
+		ago: 12,
+		diff: [5, 0, 143],
+	},
+	{
+		from: "own",
+		role: "Cyrene",
+		title: "🖼️ SHOT: 重拍发版说明的配图",
+		say: "",
+		ago: 20,
+		stopped: true,
+	},
+];
+
 const SPACE = {
 	iter: "spc_01JD0000000000000000ITER01",
 	release: "spc_01JD0000000000000000RE1EA5",
@@ -376,14 +436,17 @@ export class MockThreadResults {
 
 	constructor(threads: Map<string, Thread>, host: Host) {
 		this.threads = threads;
-		if (
-			typeof localStorage !== "undefined" &&
-			localStorage.getItem("oryn.mock.done") === "many"
-		)
-			this.seed(host);
+		const scene =
+			typeof localStorage === "undefined"
+				? null
+				: localStorage.getItem("oryn.mock.done");
+		const rows = { many: ROWS, long: [...ROWS, ...LONG], edge: EDGE }[
+			scene ?? ""
+		];
+		if (rows) this.seed(rows, host);
 	}
 
-	private seed({ addSpace, setFace }: Host) {
+	private seed(rows: readonly Row[], { addSpace, setFace }: Host) {
 		setFace("Nahida", { avatarIcon: "🌿" });
 		const now = Date.now();
 		const base = spaces[0] as Schemas["Space"];
@@ -401,7 +464,7 @@ export class MockThreadResults {
 			icon: "🚀",
 			threadId: "T-0193a1b2-0000-7000-8000-00000000d002",
 		});
-		ROWS.forEach((r, i) => {
+		rows.forEach((r, i) => {
 			const id = `T-0193a1b2-0000-7000-8000-0000000d1${String(i).padStart(3, "0")}`;
 			const at = now - r.ago * MIN;
 			this.threads.set(id, {

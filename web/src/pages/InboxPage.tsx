@@ -19,6 +19,7 @@ import {
 import { useBotName } from "../components/assistant/bot-name";
 import { AskList, useAskItems } from "../components/attention/AskList";
 import {
+	DONE_PANEL,
 	DoneGroups,
 	DoneRow,
 	useMarkSeen,
@@ -44,6 +45,7 @@ import { LoadError, Skeleton } from "../components/ui/QueryState";
 import { diskLowTitle } from "../lib/attention";
 import { workThreadPath } from "../lib/bots";
 import { useContextTarget } from "../lib/context-menu/registry";
+import { briefDone } from "../lib/done-work";
 import { formatRelative } from "../lib/format";
 import {
 	activityOf,
@@ -203,7 +205,7 @@ export function InboxPage(): ReactNode {
 					style: { "--i": order++ } as CSSProperties,
 				}
 			: { className: "" };
-	const row = (item: LiveItem) => {
+	const row = (item: LiveItem, brief = false, when?: string) => {
 		const key = itemKey(item);
 		const motion = item.leaving
 			? { className: "inbox-leave" }
@@ -215,6 +217,8 @@ export function InboxPage(): ReactNode {
 				<DoneRow
 					key={key}
 					item={item}
+					brief={brief}
+					when={when}
 					motion={motion}
 					result={results.get(item.thread.id)}
 					preview={previewOf(item, previews, t)}
@@ -224,6 +228,7 @@ export function InboxPage(): ReactNode {
 					open={opened === item.thread.id}
 					onOpen={(open) => setOpened(open ? item.thread.id : null)}
 					onSeen={onSeen}
+					onArchive={onArchive}
 				/>
 			);
 		return (
@@ -421,7 +426,7 @@ export function InboxPage(): ReactNode {
 												{t(`inbox.sections.${g.state}`)}
 											</>
 										}
-										count={g.items.length}
+										count={g.items.filter((i) => !i.leaving).length}
 										action={
 											g.state === "ready" && g.items.length > 1 ? (
 												<button
@@ -429,7 +434,7 @@ export function InboxPage(): ReactNode {
 													data-inbox-read-all=""
 													className="shrink-0 rounded-md px-2 py-1 font-medium text-2xs text-faint transition-colors duration-150 hover:bg-hover hover:text-fg"
 													onClick={() =>
-														onSeen(
+														void onSeen(
 															g.items
 																.filter((i) => !i.leaving)
 																.map((i) => i.thread),
@@ -447,14 +452,26 @@ export function InboxPage(): ReactNode {
 												row={row}
 												onSeen={onSeen}
 												open={opened}
+												now={now}
 											/>
 										) : (
-											<ul className={PANEL}>{g.items.map(row)}</ul>
+											<ul className={PANEL}>{g.items.map((i) => row(i))}</ul>
 										)}
 									</InboxSection>
 								))
 							: groupByProject(shown).map((g) => {
 									const p = projectOf(g.projectId);
+									const brief = briefDone(
+										g.items.filter((i) => i.state === "ready"),
+									);
+									// 组内仍按状态排；做完的里面，写完整的在前
+									const lined = [...g.items].sort(
+										(a, b) =>
+											INBOX_ORDER.indexOf(a.state) -
+												INBOX_ORDER.indexOf(b.state) ||
+											Number(brief.has(a.thread.id)) -
+												Number(brief.has(b.thread.id)),
+									);
 									const name = g.projectId
 										? (p?.name ?? g.projectId)
 										: t("sidebar.noProject");
@@ -482,9 +499,11 @@ export function InboxPage(): ReactNode {
 													<span className="min-w-0 truncate">{name}</span>
 												</>
 											}
-											count={g.items.length}
+											count={g.items.filter((i) => !i.leaving).length}
 										>
-											<ul className={PANEL}>{g.items.map(row)}</ul>
+											<ul className={DONE_PANEL}>
+												{lined.map((i) => row(i, brief.has(i.thread.id)))}
+											</ul>
 										</InboxSection>
 									);
 								})}
@@ -568,7 +587,8 @@ function InboxSummary({
 			<div
 				role="group"
 				aria-label={t("inbox.filter")}
-				className="flex flex-wrap items-center gap-1.5"
+				// 手机上一行横滑，两端渐隐盖在留白上；宽屏够放就不滑
+				className="relative -mx-4 -my-1 flex scroll-smooth items-center gap-1.5 overflow-x-auto px-4 py-1 [mask-image:linear-gradient(to_right,transparent,black_1rem,black_calc(100%-1.5rem),transparent)] [scrollbar-width:none] sm:mx-0 sm:flex-wrap sm:px-0 sm:[mask-image:none]"
 			>
 				<button
 					type="button"
@@ -584,7 +604,15 @@ function InboxSummary({
 						type="button"
 						data-inbox-filter={s}
 						aria-pressed={only === s}
-						onClick={() => onFilter(only === s ? null : s)}
+						onClick={(e) => {
+							onFilter(only === s ? null : s);
+							// 手机上把选中的挪到中间；只滚这一排，不带动页面
+							const chip = e.currentTarget;
+							const strip = chip.parentElement;
+							if (strip)
+								strip.scrollLeft =
+									chip.offsetLeft - (strip.clientWidth - chip.offsetWidth) / 2;
+						}}
 						className={chip(only === s)}
 					>
 						<ThreadStateIcon state={SECTION_GLYPH[s]} size={12} />

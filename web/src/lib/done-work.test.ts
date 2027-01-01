@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Thread } from "../api/client";
-import { groupDone, peekDone } from "./done-work";
+import { briefDone, doneDay, groupDone } from "./done-work";
 
 const item = (id: string, p: Partial<Thread> = {}, leaving = false) => ({
 	thread: { id, ...p } as Thread,
@@ -62,7 +62,7 @@ describe("做完的按谁派的分块", () => {
 		]);
 	});
 
-	it("先露三件：正在收起的不占名额，后一件随即补上；点开的那条总在", () => {
+	it("前三件写完整，其余缩成一行；正在收起的不占名额，后一件随即补上", () => {
 		const list = [
 			item("a", {}, true),
 			item("b"),
@@ -71,24 +71,29 @@ describe("做完的按谁派的分块", () => {
 			item("e"),
 			item("f"),
 		];
-		expect(ids(peekDone(list, null))).toEqual(["a", "b", "c", "d"]);
-		expect(ids(peekDone(list, "f"))).toEqual(["a", "b", "c", "d", "f"]);
+		expect([...briefDone(list)]).toEqual(["e", "f"]);
+		expect([...briefDone(list.slice(1))]).toEqual(["e", "f"]);
 	});
 
-	it("要留意的超过三件也都露着，只收起其余的", () => {
-		const list = [
-			...Array.from({ length: 6 }, (_, i) => item(`plain${i}`)),
+	it("要留意的超过三件也都写完整", () => {
+		const [g] = groupDone([
+			item("plain1"),
+			item("plain2"),
 			item("red1", pull("open", "failure")),
 			item("open1", accepted(1)),
 			item("red2", pull("open", "failure")),
 			item("open2", accepted(3)),
-		];
-		const [g] = groupDone(list);
-		expect(ids(peekDone(g?.items ?? [], null))).toEqual([
-			"red1",
-			"open1",
-			"red2",
-			"open2",
 		]);
+		expect([...briefDone(g?.items ?? [])]).toEqual(["plain1", "plain2"]);
+	});
+
+	it("按本地日历分今天、昨天、更早", () => {
+		const at = (d: number, h: number, m = 0) =>
+			new Date(2026, 0, d, h, m).getTime();
+		const now = at(10, 0, 30);
+		expect(doneDay(at(10, 0), now)).toBe("today");
+		expect(doneDay(at(9, 23, 59), now)).toBe("yesterday");
+		expect(doneDay(at(9, 0), now)).toBe("yesterday");
+		expect(doneDay(at(8, 23, 59), now)).toBe("earlier");
 	});
 });

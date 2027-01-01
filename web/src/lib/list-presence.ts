@@ -5,7 +5,7 @@
  * 计时器只在键回来或卸载时清：`items` 随时间重算（如每分钟的 `now`），不能因此取消收起。
  * 首次挂载不算新到（首次出场由页面自己负责）。`keyOf` 与 `order` 须是稳定的函数（模块级），它们不进依赖。
  */
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 /** 离开的条目收起的时长，与 index.css 的 `.inbox-leave` 一致。 */
 export const LEAVE_MS = 180;
@@ -36,8 +36,9 @@ export function useListPresence<T extends object>(
 	const arrived = new Set<string>();
 	for (const [k, at] of arrivals.current)
 		if (t0 - at < ARRIVE_MS) arrived.add(k);
+	// 画面更新前就把离开的补回来：晚一步会先画出一帧「已经没了」，再冒出来收起
 	// biome-ignore lint/correctness/useExhaustiveDependencies: keyOf 是稳定的模块级函数
-	useEffect(() => {
+	useLayoutEffect(() => {
 		const keep = new Set(items.map(keyOf));
 		for (const [k, at] of arrivals.current)
 			if (!keep.has(k) || Date.now() - at >= ARRIVE_MS)
