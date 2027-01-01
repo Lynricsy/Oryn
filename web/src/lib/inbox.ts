@@ -13,6 +13,7 @@ import {
 	waitingKey,
 } from "./attention";
 import { assistantThreadPath } from "./bots";
+import { shownState } from "./review";
 import { isCoordinatorThread } from "./thread-kind";
 
 /** 本地作答和服务端确认都会撤掉这条通知的答题入口。 */
