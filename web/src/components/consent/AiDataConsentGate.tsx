@@ -208,6 +208,7 @@ function IosConsentDialog({
 		return (
 			<Dialog
 				open
+				gate
 				wrapTitle
 				title={t("aiConsent.loadErrorTitle")}
 				footer={
@@ -234,6 +235,7 @@ function IosConsentDialog({
 		return (
 			<Dialog
 				open
+				gate
 				wrapTitle
 				title={t("aiConsent.declinedTitle")}
 				footer={
@@ -252,6 +254,7 @@ function IosConsentDialog({
 	return (
 		<Dialog
 			open
+			gate
 			wide
 			wrapTitle
 			title={t("aiConsent.title")}

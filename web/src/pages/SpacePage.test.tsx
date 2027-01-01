@@ -88,8 +88,12 @@ beforeEach(() => {
 	);
 });
 
-afterEach(() => {
+afterEach(async () => {
 	cleanup();
+	// 卸载时守卫在退自己那条历史：退完再进下一条，不然那一步会落到下一条的页面上
+	await vi.waitFor(() =>
+		expect(window.history.state?.orynBackGuard).toBeUndefined(),
+	);
 	vi.unstubAllGlobals();
 	window.innerWidth = initialWidth;
 	localStorage.clear();
