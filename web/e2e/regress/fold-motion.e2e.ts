@@ -45,10 +45,16 @@ async function installProbe(page: Page) {
 				requestAnimationFrame(loop);
 			};
 			requestAnimationFrame(loop);
+			// 慢机器上几百毫秒也画不出几帧：按录到的帧数等，不只看时间
+			const until = async (count: number) => {
+				while (frames.length < count) await wait(20);
+			};
 			await wait(60);
+			await until(1);
 			frames.splice(0, frames.length - 1);
 			act?.();
 			await wait(ms);
+			await until(6);
 			on = false;
 			ro.disconnect();
 			box.remove();
@@ -88,6 +94,7 @@ async function installProbe(page: Page) {
 				if (at === "end") wheel(list.scrollHeight);
 				else wheel(el.getBoundingClientRect().top - at);
 				await wait(60);
+				await new Promise(requestAnimationFrame);
 			}
 			await wait(250);
 			const top = el.getBoundingClientRect().top;
@@ -199,7 +206,8 @@ for (const [name, at] of [
 			}
 			return out;
 		}, at);
-		expect(shots.length).toBeGreaterThan(6);
+		// 贴着底时只有落在屏幕里的那几张能量：720 高的窗口放得下三张，各开合一次
+		expect(shots.length).toBeGreaterThanOrEqual(6);
 		expect(bad(shots)).toEqual([]);
 	});
 
