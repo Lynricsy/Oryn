@@ -7614,6 +7614,7 @@
 			"designSource": "This element comes from design source files; ask the agent to change it in the conversation",
 			"text": "Text",
 			"textTooLong": "Text can't be longer than {{max}} characters",
+			"sourceMissing": "couldn't read this element's full text",
 			"textUnavailable": "Couldn't read this element's full text; only its style can be changed",
 			"color": "Color",
 			"background": "Background",

@@ -14,14 +14,19 @@
  * 只有跟随最新版本、不在回收站、且元素带本次响应源码标记（`src` 非空）时可编辑，否则显示原因。
  */
 
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import {
+	type ReactNode,
+	useEffect,
+	useLayoutEffect,
+	useRef,
+	useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 import {
 	type PageSelection,
 	type ParentMessageBody,
 	SELECTION_TEXT_CHARS,
 } from "../../../sandbox/runtime/messages";
-import { fetchArtifactFileBytes } from "../../api/artifact-queries";
 import {
 	EDITABLE_PROPS,
 	type EditableProp,
@@ -29,7 +34,6 @@ import {
 	expandHex,
 	MAX_EDIT_TEXT_RUNES,
 	panelStyle,
-	sourceTextAt,
 	validEditText,
 	validStyleValue,
 } from "../../lib/artifacts/editable";
@@ -45,7 +49,7 @@ import {
 	TextInput,
 	tabClass,
 } from "../ui/primitives";
-import { decodeEntities, mergeTyped } from "./edit-landed";
+import { mergeTyped } from "./edit-landed";
 import {
 	awaitsReply,
 	contentOf,
@@ -53,9 +57,14 @@ import {
 	type ElementChange,
 	type ElementEdit,
 	type ElementRef,
+	earlyText,
+	failureOf,
+	fetchSource,
 	isEditing,
+	landEarly,
 	leaveElement,
 	moveEdit,
+	openEarly,
 	rebase,
 	recheckLost,
 	refOf,
@@ -64,6 +73,7 @@ import {
 	unsavedChange,
 	useElementEdits,
 	watchElementEdits,
+	writeEarly,
 	writeElement,
 } from "./element-edits";
 
@@ -128,7 +138,7 @@ export function EditPanel({
 }: EditPanelProps): ReactNode {
 	const { t } = useTranslation();
 	const { edits, saved } = useElementEdits(artifactId);
-	const unsaved = edits.filter((e) => e.failed);
+	const unsaved = edits.filter((e) => failureOf(e));
 	const saving = edits.some((e) => e.queued || e.sending);
 	useEffect(() => watchElementEdits(artifactId), [artifactId]);
 	// 上次打开面板时留下的「已保存」不再显示
@@ -285,9 +295,9 @@ function UnsavedItem({
 	onDiscard(): void;
 }): ReactNode {
 	const { t } = useTranslation();
-	const { el, failed } = item;
+	const { el } = item;
 	const { text, style } = contentOf(item);
-	const error = failed?.error;
+	const error = failureOf(item)?.error;
 	return (
 		<li className="flex min-w-0 flex-col gap-1.5">
 			<p className="break-words text-err">
@@ -336,8 +346,8 @@ function UnsavedItem({
 }
 
 type TextState =
-	/** 正在取原文；`typed` 是这期间写的 */
-	| { kind: "loading"; typed: string | undefined }
+	/** 原文还没取到，先显示页面给的摘录；这期间写的字见 {@link earlyText} */
+	| { kind: "excerpt" }
 	| { kind: "ready"; value: string }
 	| { kind: "unavailable" };
 
@@ -372,15 +382,29 @@ function ElementFormGate(props: ElementFormProps): ReactNode {
 	);
 }
 
-/** 原文还没取到时写的字，按元素记：取到后并进原文；面板这时重建也接得上。 */
-const early = new Map<string, string>();
-
-const earlyKey = (artifactId: string, at: ElementRef) =>
-	[artifactId, at.version, at.path, at.offset].join("\n");
-
 /** 页面回报的文字可能不全。 */
 const isPartial = (sel: PageSelection) =>
 	sel.textCut === true || [...sel.text].length >= SELECTION_TEXT_CHARS;
+
+/** 框里的内容换成 `value` 之后，光标与选区放回哪里。 */
+interface Caret {
+	value: string;
+	range: [number, number, "forward" | "backward" | "none"];
+}
+
+/** 内容马上要换成 `value`，按 `at` 换算现在的光标与选区；焦点不在框里的不用管。 */
+function caretFor(
+	box: HTMLTextAreaElement | null,
+	value: string,
+	at: (position: number) => number,
+): Caret | null {
+	if (!box || document.activeElement !== box) return null;
+	const { selectionStart, selectionEnd, selectionDirection } = box;
+	return {
+		value,
+		range: [at(selectionStart), at(selectionEnd), selectionDirection],
+	};
+}
 
 /** 一个元素的编辑表单；换元素 = 换 key 重建（卸载时把没保存的改动立即保存到原来的元素）。 */
 function ElementForm({
@@ -399,24 +423,34 @@ function ElementForm({
 	const [raw, setRaw] = useState(() =>
 		initialRaw(selection.style, initial.change?.style),
 	);
-	const key = earlyKey(artifactId, initial.at);
 	const [text, setText] = useState<TextState>(() =>
 		!selection.textOnly
 			? { kind: "unavailable" }
 			: initial.change?.text !== undefined
 				? { kind: "ready", value: initial.change.text }
-				: { kind: "loading", typed: early.get(key) },
+				: { kind: "excerpt" },
 	);
+	const early = earlyText(artifactId, initial.at);
+	const partial = isPartial(selection);
 	const composing = useRef(false);
+	const box = useRef<HTMLTextAreaElement>(null);
+	const caret = useRef<Caret | null>(null);
+	/** 上屏之后过一拍才为 `false`：输入法收尾时还会自己挪光标。 */
+	const held = useRef(false);
+	const release = useRef(0);
+	const [released, setReleased] = useState(0);
 	const tooLong = text.kind === "ready" && !validEditText(text.value);
 	const live = useRef({ post, el });
 	live.current = { post, el };
 
 	// 卸载（换元素、关面板）时立即保存刚打的字
-	useEffect(
-		() => () => leaveElement(artifactId, live.current.el),
-		[artifactId],
-	);
+	useEffect(() => {
+		openEarly(artifactId, initial.at);
+		return () => {
+			clearTimeout(release.current);
+			leaveElement(artifactId, live.current.el);
+		};
+	}, [artifactId, initial]);
 
 	// 帧重载后页面重新选中同一元素：它显示的是已保存的版本，把还没落成版本的改动重新预览上去
 	useEffect(() => {
@@ -425,43 +459,57 @@ function ElementForm({
 		preview(cur.post, unsavedChange(artifactId, cur.el) ?? {});
 	}, [artifactId, selection]);
 
+	useLayoutEffect(() => {
+		const el = box.current;
+		if (!caret.current || el?.value !== caret.current.value) return;
+		el.setSelectionRange(...caret.current.range);
+		caret.current = null;
+	});
+
 	// 文字框要填完整的原文（页面回报的只是前 120 个字符的摘录）；只在建表单时读一次，之后以框里的字为准
-	const loading = text.kind === "loading";
+	const waiting = text.kind === "excerpt";
 	useEffect(() => {
-		if (!loading) return;
+		if (!waiting) return;
 		let alive = true;
-		const { version, path, offset, tag } = initial.at;
-		fetchArtifactFileBytes(artifactId, version, path).then(
-			(bytes) => {
-				const src = sourceTextAt(bytes, offset, tag);
-				if (src === null) {
-					if (alive) setText({ kind: "unavailable" });
+		// 已经写了字的由下面那段并进原文
+		const untouched = () => alive && !earlyText(artifactId, initial.at);
+		fetchSource(artifactId, initial.at).then(
+			(source) => {
+				if (!untouched()) return;
+				if (source === null) {
+					setText({ kind: "unavailable" });
 					return;
 				}
-				const now = live.current;
-				const source = decodeEntities(src);
-				const typed = early.get(key);
-				early.delete(key);
-				let value = unsavedChange(artifactId, now.el)?.text ?? source;
-				if (typed !== undefined) {
-					value = mergeTyped(source, initial.excerpt, typed);
-					// 组字中的拼音等上屏再存
-					if (!composing.current || !alive)
-						writeElement(artifactId, now.el, { text: value });
-					if (validEditText(value)) preview(now.post, { text: value });
-					// 已经换到别的元素：和离开时一样立即保存
-					if (!alive) leaveElement(artifactId, now.el);
-				}
-				if (alive) setText({ kind: "ready", value });
+				const { excerpt } = initial;
+				const { text, at } = mergeTyped(source, excerpt, excerpt);
+				caret.current = caretFor(
+					box.current,
+					source,
+					text === source ? at : (p) => p,
+				);
+				setText({ kind: "ready", value: source });
 			},
 			() => {
-				if (alive) setText({ kind: "unavailable" });
+				// 摘录是全的就照样能写，写的时候会再取一次
+				if (untouched() && partial) setText({ kind: "unavailable" });
 			},
 		);
 		return () => {
 			alive = false;
 		};
-	}, [artifactId, initial, key, loading]);
+	}, [artifactId, initial, waiting, partial]);
+
+	// 原文到了，把早写的字并进去；正在组字时换掉框里的内容会打断输入法，等上屏
+	useEffect(() => {
+		void released;
+		if (!early || early.source === null || held.current) return;
+		const merged = landEarly(artifactId, initial.at);
+		if (!merged) return;
+		caret.current = caretFor(box.current, merged.text, merged.at);
+		setText({ kind: "ready", value: merged.text });
+		if (validEditText(merged.text))
+			preview(live.current.post, { text: merged.text });
+	}, [artifactId, initial, early, released]);
 
 	const change = (prop: EditableProp, value: string) => {
 		setRaw((r) => ({ ...r, [prop]: value }));
@@ -473,9 +521,8 @@ function ElementForm({
 	};
 
 	const changeText = (value: string) => {
-		if (loading) {
-			early.set(key, value);
-			setText({ kind: "loading", typed: value });
+		if (early || waiting) {
+			writeEarly(artifactId, initial.at, initial.excerpt, value);
 			return;
 		}
 		setText({ kind: "ready", value });
@@ -554,23 +601,31 @@ function ElementForm({
 						data-testid="edit-text"
 						rows={3}
 						// 摘录不全的长文字等原文来了才能写；全的先写着，不然点进来接着打的字会丢
-						disabled={
-							text.kind === "unavailable" || (loading && isPartial(selection))
-						}
+						ref={box}
+						disabled={!early && text.kind !== "ready" && !(waiting && !partial)}
 						value={
-							text.kind === "ready"
+							early?.text ??
+							(text.kind === "ready"
 								? text.value
-								: ((loading ? text.typed : undefined) ?? selection.text)
+								: (unsavedChange(artifactId, initial.at)?.text ??
+									selection.text))
 						}
 						aria-invalid={tooLong || undefined}
 						onChange={(e) => changeText(e.target.value)}
-						onCompositionStart={() => {
+						onCompositionStart={(e) => {
 							composing.current = true;
-							writeElement(artifactId, el, {});
+							held.current = true;
+							clearTimeout(release.current);
+							if (early || waiting) changeText(e.currentTarget.value);
+							else writeElement(artifactId, el, {});
 						}}
 						onCompositionEnd={(e) => {
 							composing.current = false;
 							changeText(e.currentTarget.value);
+							release.current = window.setTimeout(() => {
+								held.current = false;
+								setReleased((n) => n + 1);
+							});
 						}}
 						className="resize-y font-sans"
 					/>

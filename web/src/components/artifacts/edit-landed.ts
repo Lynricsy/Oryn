@@ -24,25 +24,25 @@ export function decodeEntities(raw: string): string {
 
 /**
  * 原文没取到时对着页面摘录（空白已折叠）写的字并进原文：只换写过的那一段，别处的空白照旧。
- * 原文与摘录对不上时以写的为准。
+ * 原文与摘录对不上时以写的为准。`at` 把写的文字里的位置（光标、选区）换成并好之后的位置。
  */
 export function mergeTyped(
 	source: string,
 	excerpt: string,
 	typed: string,
-): string {
+): { text: string; at(position: number): number } {
 	// 摘录每个字在原文里的起点，末尾再加一个终点
-	const at: number[] = [];
+	const from: number[] = [];
 	let folded = "";
 	for (const m of source.matchAll(/\s+|\S/gu)) {
 		const space = /\s/.test(m[0]);
 		if (space && (folded === "" || m.index + m[0].length === source.length))
 			continue;
-		for (let i = 0; i < (space ? 1 : m[0].length); i++) at.push(m.index + i);
+		for (let i = 0; i < (space ? 1 : m[0].length); i++) from.push(m.index + i);
 		folded += space ? " " : m[0];
 	}
-	if (folded !== excerpt) return typed;
-	at.push(source.trimEnd().length);
+	if (folded !== excerpt) return { text: typed, at: (p) => p };
+	from.push(source.trimEnd().length);
 	const most = Math.min(excerpt.length, typed.length);
 	let head = 0;
 	while (head < most && excerpt[head] === typed[head]) head++;
@@ -52,11 +52,19 @@ export function mergeTyped(
 		excerpt[excerpt.length - 1 - tail] === typed[typed.length - 1 - tail]
 	)
 		tail++;
-	return (
-		source.slice(0, at[head]) +
-		typed.slice(head, typed.length - tail) +
-		source.slice(at[excerpt.length - tail])
-	);
+	const before = source.slice(0, from[head]);
+	const written = typed.slice(head, typed.length - tail);
+	const rest = from[excerpt.length - tail] ?? source.length;
+	return {
+		text: before + written + source.slice(rest),
+		at: (p) => {
+			if (p < head) return from[p] ?? 0;
+			const past = p - (typed.length - tail);
+			if (past <= 0) return before.length + p - head;
+			const now = from[excerpt.length - tail + past] ?? source.length;
+			return before.length + written.length + now - rest;
+		},
+	};
 }
 
 /** 起始标签的 style 里这几项是不是都已是要写的值（按浏览器解析后的写法比较）。 */

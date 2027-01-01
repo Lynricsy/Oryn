@@ -65,20 +65,40 @@ it("改文字：按解码后的内容比；别处也变了就不算", async () =
 it("对着摘录写的字并进原文：只换写过的那一段，别处的换行与缩进照旧", () => {
 	const source = "\n  第一行\n  第二行 😀  \n";
 	const excerpt = "第一行 第二行 😀";
-	expect(mergeTyped(source, excerpt, excerpt)).toBe(source);
-	expect(mergeTyped(source, excerpt, `${excerpt}尾`)).toBe(
+	const merged = (...args: Parameters<typeof mergeTyped>) =>
+		mergeTyped(...args).text;
+	expect(merged(source, excerpt, excerpt)).toBe(source);
+	expect(merged(source, excerpt, `${excerpt}尾`)).toBe(
 		"\n  第一行\n  第二行 😀尾  \n",
 	);
-	expect(mergeTyped(source, excerpt, "头第一行 第二行 😀")).toBe(
+	expect(merged(source, excerpt, "头第一行 第二行 😀")).toBe(
 		"\n  头第一行\n  第二行 😀  \n",
 	);
-	expect(mergeTyped(source, excerpt, "第一行 第二行")).toBe(
+	expect(merged(source, excerpt, "第一行 第二行")).toBe(
 		"\n  第一行\n  第二行  \n",
 	);
-	expect(mergeTyped(source, excerpt, "")).toBe("\n    \n");
+	expect(merged(source, excerpt, "")).toBe("\n    \n");
 	// 重复的字：改的是哪一个分不清，结果一样
-	expect(mergeTyped("aa\naa", "aa aa", "aa aaa")).toBe("aa\naaa");
+	expect(merged("aa\naa", "aa aa", "aa aaa")).toBe("aa\naaa");
 	// 空的元素、与原文对不上的
-	expect(mergeTyped("", "", "新")).toBe("新");
-	expect(mergeTyped("别的", excerpt, "写的")).toBe("写的");
+	expect(merged("", "", "新")).toBe("新");
+	expect(merged("别的", excerpt, "写的")).toBe("写的");
+});
+
+it("并进原文后，光标还在原来那个字旁边", () => {
+	const source = "\n  第一行\n    第二行\n";
+	const excerpt = "第一行 第二行";
+	/** 写成 `typed`（`|` 是光标），并好后光标在哪。 */
+	const caret = (typed: string, from = source) => {
+		const p = typed.indexOf("|");
+		const { text, at } = mergeTyped(from, excerpt, typed.replace("|", ""));
+		return `${text.slice(0, at(p))}|${text.slice(at(p))}`;
+	};
+	expect(caret("第一|行 第二行")).toBe("\n  第一|行\n    第二行\n");
+	expect(caret("第一行| 第二行")).toBe("\n  第一行|\n    第二行\n");
+	expect(caret("第一行 第新|二行")).toBe("\n  第一行\n    第新|二行\n");
+	expect(caret("第一行新 第二|行")).toBe("\n  第一行新\n    第二|行\n");
+	expect(caret("第一行 第二行|")).toBe("\n  第一行\n    第二行|\n");
+	expect(caret("第一| 第二行")).toBe("\n  第一|\n    第二行\n");
+	expect(caret("写|的", "别的")).toBe("写|的");
 });
