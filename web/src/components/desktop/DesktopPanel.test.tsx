@@ -370,6 +370,36 @@ describe("DesktopPanel 连接", () => {
 		);
 	});
 
+	it("box 停着时唤醒一定被拒：只给去 Boxes 页的入口", () => {
+		const { threadId } = setup(READY);
+		mount(threadId);
+		push({ box: true, state: "stopped", stateChangedAt: 99 });
+		const cover = screen.getByTestId("desktop-asleep");
+		expect(cover).toHaveTextContent(i18n.t("boxes.off"));
+		expect(within(cover).queryByRole("button")).toBeNull();
+		expect(within(cover).getByTestId("box-start-link")).toHaveAttribute(
+			"href",
+			"/boxes",
+		);
+	});
+
+	it("没启动起来、从没上报过桌面：给原因和「重试」，不说没有桌面", () => {
+		const { threadId } = setup(READY);
+		mount(threadId);
+		push({
+			state: "failed",
+			desktop: undefined,
+			failureReason: "docker: no space left on device",
+			stateChangedAt: 99,
+		});
+		const card = screen.getByTestId("info-start-failed");
+		expect(card).toHaveTextContent("no space left on device");
+		expect(
+			within(card).getByRole("button", { name: i18n.t("env.retry") }),
+		).toBeEnabled();
+		expect(screen.queryByText(i18n.t("deskPanel.unsupported"))).toBeNull();
+	});
+
 	it("意外断开按 1/2/5 秒重试三次，之后显示「重新连接」；点它再连", () => {
 		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 		const { threadId } = setup(READY);

@@ -8995,7 +8995,6 @@
 		"unsupportedHint": "它的镜像早于桌面功能。新建一个线程即可使用 Desktop 面板。",
 		"asleep": "桌面休眠了",
 		"wake": "唤醒",
-		"orbFailed": "orb 没能启动，原因和重试按钮在线程顶部的错误提示里。",
 		"orbStarting": "orb {{state}}，就绪后自动连接桌面…",
 		"displayStarting": "桌面正在启动…",
 		"screenStarting": "正在启动这块屏…",

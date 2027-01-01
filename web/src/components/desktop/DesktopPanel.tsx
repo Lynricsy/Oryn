@@ -54,6 +54,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
+import { useBoxOfOrb } from "../../api/box-queries";
 import type { Orb, Schemas } from "../../api/client";
 import {
 	useBrowserProfiles,
@@ -86,6 +87,8 @@ import { useBreakpoint, useCoarsePointer } from "../../lib/viewport";
 import { answerUi, wakeThread } from "../../state/actions";
 import { useIndex } from "../../state/stores";
 import { uiStore, useDesktopScale, useUi } from "../../state/ui";
+import { BoxStartLink } from "../boxes/BoxStartLink";
+import { StartFailed } from "../thread/StartFailed";
 import { useOrbOf } from "../thread/ThreadHeader";
 import { ActionPanel, ActionSheet, type PanelAction } from "../ui/ActionPanel";
 import { Callout } from "../ui/data";
@@ -182,10 +185,13 @@ function OrbCover({
 	orb,
 	onWake,
 	standalone,
+	start,
 }: {
 	orb: Orb;
 	onWake: () => Promise<unknown>;
-	/** 不在线程里（Bot 的电脑）：启动失败的原因和「唤醒」就写在这里 */
+	/** 代替「唤醒」的入口（box 只由 Boxes 页启停） */
+	start?: ReactNode;
+	/** 不在线程里（Bot 的电脑）；线程里启动失败由 `StartFailed` 说 */
 	standalone: boolean;
 }): ReactNode {
 	const { t } = useTranslation();
@@ -218,9 +224,13 @@ function OrbCover({
 		return (
 			<StageCover testId="desktop-asleep">
 				<p className="font-semibold text-[17px]">
-					{standalone ? t(`orbState.${state}`) : t("deskPanel.asleep")}
+					{start
+						? t("boxes.off")
+						: standalone
+							? t(`orbState.${state}`)
+							: t("deskPanel.asleep")}
 				</p>
-				{wake}
+				{start ?? wake}
 			</StageCover>
 		);
 	if (state === "failed")
@@ -228,11 +238,9 @@ function OrbCover({
 			<StageCover testId="desktop-failed">
 				<OrbBead state={state} size={32} />
 				<p className="line-clamp-4 max-w-xs text-sm [overflow-wrap:anywhere]">
-					{standalone
-						? orb.failureReason || t("botSide.computerState.failed")
-						: t("deskPanel.orbFailed")}
+					{orb.failureReason || t("botSide.computerState.failed")}
 				</p>
-				{standalone && wake}
+				{wake}
 			</StageCover>
 		);
 	return (
@@ -1152,6 +1160,7 @@ function DesktopView({
 					orb={orb}
 					onWake={onWake}
 					standalone={rail.computer === true}
+					start={rail.start}
 				/>
 			) : showClosed ? (
 				<StageCover testId="desktop-closed">
@@ -1899,6 +1908,8 @@ export interface DesktopRail {
 	onBig?: (big: boolean) => void;
 	/** Bot 的电脑：控件多一行，放大后仍排在画面下面 */
 	computer?: boolean;
+	/** 停着时代替「唤醒」的入口 */
+	start?: ReactNode;
 	/** 换屏的那一排（共享电脑） */
 	screens?: ReactNode;
 	/** 手机「更多」面板的标题：哪条线程、谁的电脑 */
@@ -1993,6 +2004,15 @@ export default function DesktopPanel({
 	}, []);
 	const raw = useIndex((s) => s.threads[threadId]?.title);
 	const title = parseTitleCard(raw ?? "").text || t("thread.untitled");
+	const boxOff = orb?.box === true && orb.state === "stopped";
+	const box = useBoxOfOrb(boxOff ? orb.id : undefined);
+	// 没启动起来的 orb 可能从没上报过桌面，不能说成「没有桌面」
+	if (orb?.state === "failed")
+		return (
+			<div className="h-full overflow-y-auto p-2.5">
+				<StartFailed threadId={threadId} orb={orb} />
+			</div>
+		);
 	return (
 		<OrbDesktop
 			orb={orb}
@@ -2006,7 +2026,12 @@ export default function DesktopPanel({
 			}
 			onBack={big ? () => setBig(false) : undefined}
 			onImmersive={onImmersive}
-			rail={{ fill: big, onBig: setBig, title }}
+			rail={{
+				fill: big,
+				onBig: setBig,
+				title,
+				start: boxOff ? <BoxStartLink box={box} /> : undefined,
+			}}
 		/>
 	);
 }

@@ -8995,7 +8995,6 @@
 		"unsupportedHint": "Its image predates the desktop. Start a new thread to use the Desktop panel.",
 		"asleep": "Desktop is asleep",
 		"wake": "Wake",
-		"orbFailed": "The orb failed to start. See the error banner at the top of the thread for the reason and a retry button.",
 		"orbStarting": "Orb is {{state}}; the desktop connects when it is ready…",
 		"displayStarting": "Desktop is starting…",
 		"screenStarting": "Starting this screen…",
