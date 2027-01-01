@@ -832,6 +832,60 @@ test("正往底下滑时有往上翻的操作、对话没动：自己滑的那�
 	await expect.poll(() => fromEnd(page)).toBeLessThanOrEqual(1);
 });
 
+test("页面正往底下滑时按下鼠标：先停住，松开还在原来的东西上，之后接着跟", async ({
+	page,
+}) => {
+	await open(page, WORK, false);
+	await scroller(page).evaluate(async (el) => {
+		const box = document.createElement("div");
+		[...el.querySelectorAll("[data-index]")].at(-1)?.append(box);
+		const w = globalThis as unknown as {
+			seen: [string, EventTarget, number][];
+		};
+		w.seen = [];
+		for (const type of ["pointerdown", "pointerup", "click"])
+			document.addEventListener(
+				type,
+				(e) => {
+					w.seen.push([type, e.target as EventTarget, el.scrollTop]);
+					// 只看落在谁身上：真点开了东西会停在那里，不再跟
+					if (type === "click") e.stopPropagation();
+				},
+				true,
+			);
+		const from = el.scrollTop;
+		let left = 90;
+		const grow = () => {
+			box.style.height = `${box.offsetHeight + 30}px`;
+			if (--left > 0) requestAnimationFrame(grow);
+		};
+		grow();
+		while (el.scrollTop < from + 60)
+			await new Promise((done) => requestAnimationFrame(done));
+	});
+	const spot = await scroller(page).boundingBox();
+	if (!spot) throw new Error("没有对话");
+	await page.mouse.move(spot.x + spot.width / 2, spot.y + 300);
+	await page.mouse.down();
+	await page.waitForTimeout(250);
+	await page.mouse.up();
+	const got = await page.evaluate(() => {
+		const { seen } = globalThis as unknown as {
+			seen: [string, EventTarget, number][];
+		};
+		const [down, up, click] = seen;
+		return {
+			types: seen.map(([type]) => type),
+			same: down?.[1] === up?.[1] && up?.[1] === click?.[1],
+			slid: Math.abs((up?.[2] ?? 0) - (down?.[2] ?? 0)),
+		};
+	});
+	expect(got.types).toEqual(["pointerdown", "pointerup", "click"]);
+	expect(got.slid, "按着时还在滑").toBeLessThanOrEqual(1);
+	expect(got.same, "按下和松开不在同一个东西上").toBe(true);
+	await expect.poll(() => fromEnd(page)).toBeLessThanOrEqual(1);
+});
+
 test("快速往上翻过没量过的长行：每一步都接得上，不多走不少走", async ({
 	page,
 	isMobile,
