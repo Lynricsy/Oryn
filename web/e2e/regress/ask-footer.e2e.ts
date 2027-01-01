@@ -1232,15 +1232,21 @@ for (const [what, rest] of Object.entries(STILL))
 			const row = card.locator(
 				"[data-approval-step] button:not([data-approval-scope] button)",
 			);
+			// 按下去所有按钮都会缩到 98% 再弹回：等这段放完再量，只看位置
 			const boxes = () =>
-				row.evaluateAll((all) =>
-					all.map((b) => {
+				row.evaluateAll(async (all) => {
+					for (;;) {
+						const moving = all.flatMap((b) => b.getAnimations());
+						if (moving.length === 0) break;
+						await Promise.allSettled(moving.map((a) => a.finished));
+					}
+					return all.map((b) => {
 						const r = b.getBoundingClientRect();
 						return [r.x, r.y, r.width, r.height].map(
 							(n) => Math.round(n * 2) / 2,
 						);
-					}),
-				);
+					});
+				});
 			const inside = () =>
 				row.evaluateAll((all) =>
 					all.every((b) => {
