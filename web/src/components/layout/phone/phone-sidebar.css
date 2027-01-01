@@ -1,0 +1,834 @@
+/*
+ * 手机侧栏（整页）：按空间、项目分块，一行一个大图标，底栏浮在列表上面。
+ * 字号用 rem 跟系统字号走，点按区用 px。底栏四周都是列表：不渐隐、不垫底色，底栏自己是实的。
+ */
+.ps {
+	--ps-gut: 16px;
+	--ps-card: var(--panel);
+	--ps-soft: color-mix(in oklab, var(--text) 6%, transparent);
+	--ps-hair: color-mix(in oklab, var(--text) 8%, transparent);
+	--ps-press: color-mix(in oklab, var(--text) 6%, transparent);
+	/* 图标角标外面那圈，和它所在的底同色 */
+	--ps-ring: var(--ps-card);
+	--ps-ease: cubic-bezier(0.22, 0.8, 0.24, 1);
+}
+@media (width <= 360px) {
+	.ps {
+		--ps-gut: 12px;
+	}
+}
+
+/* ---------- 滚动区 ---------- */
+.ps-scroll {
+	flex: 1;
+	min-height: 0;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	scrollbar-width: none;
+	mask: linear-gradient(#0000, #000 10px);
+}
+.ps-scroll::-webkit-scrollbar {
+	display: none;
+}
+/* 滑到底时最后一块停在底栏上面 12 */
+.ps-pane {
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+	padding: 12px var(--ps-gut)
+		calc(var(--ps-nav, 0px) + max(var(--safe-bottom), 12px));
+}
+
+/* ---------- 块 ---------- */
+.ps-bl {
+	position: relative;
+	overflow: hidden;
+	border-radius: 22px;
+	background: var(--ps-card);
+	box-shadow:
+		0 0 0 0.5px var(--ps-hair),
+		0 1px 2px rgb(10 30 40 / 0.035);
+}
+.ps-grp {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+}
+.ps-grp + .ps-grp {
+	margin-top: 8px;
+}
+.ps-grp > h3 {
+	display: flex;
+	align-items: center;
+	min-height: 22px;
+	padding: 0 4px 0 14px;
+	font-size: 0.8125rem;
+	font-weight: 620;
+	color: var(--text-muted);
+}
+.ps-grp > h3 button {
+	display: grid;
+	place-items: center;
+	width: 44px;
+	height: 44px;
+	margin: -11px -4px -11px auto;
+	border-radius: 99px;
+	color: var(--text-muted);
+}
+.ps-grp > h3 button:active {
+	background: var(--ps-press);
+}
+
+/* ---------- 一行 ---------- */
+.ps-row {
+	position: relative;
+}
+.ps-row + .ps-row::before,
+.ps-in > .ps-row::before,
+.ps-fold .ps-row::before,
+.ps-inbox + .ps-row::before,
+.ps-more + .ps-more::before,
+.ps-simple + .ps-simple::before {
+	content: "";
+	position: absolute;
+	z-index: 1;
+	top: 0;
+	left: 70px;
+	right: 14px;
+	height: 0.5px;
+	background: var(--ps-hair);
+}
+.ps-more {
+	position: relative;
+}
+.ps-line {
+	position: relative;
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	width: 100%;
+	min-height: 62px;
+	padding: 10px 14px;
+	text-align: left;
+	transition: background-color 0.14s;
+}
+.ps-line:active {
+	background: var(--ps-press);
+}
+.ps-line > .ps-pic {
+	transition: scale 0.18s var(--ps-ease);
+}
+.ps-line:active > .ps-pic {
+	scale: 0.93;
+}
+.ps-row:has(> div > .ps-line[aria-current]),
+.ps-row:has(> .ps-line[aria-current]) {
+	--ps-ring: color-mix(in oklab, var(--brand) 8%, var(--ps-card));
+	background: var(--ps-ring);
+}
+.ps-line:focus-visible,
+.ps-hm:focus-visible,
+.ps-simple:focus-visible,
+.ps-rest:focus-visible {
+	outline-offset: -3px;
+	border-radius: 14px;
+}
+.ps-row[data-flash] {
+	animation: ps-flash 1.4s var(--ps-ease);
+}
+@keyframes ps-flash {
+	0%,
+	55% {
+		background: color-mix(in oklab, var(--brand) 17%, var(--ps-card));
+	}
+}
+
+/* 圆的是人，方的是事 */
+.ps-pic {
+	flex: none;
+	position: relative;
+	display: grid;
+	justify-items: center;
+	width: 44px;
+}
+.ps-tile,
+.ps-face {
+	flex: none;
+	position: relative;
+	display: grid;
+	place-items: center;
+	width: var(--s, 44px);
+	height: var(--s, 44px);
+	line-height: 1;
+	color: var(--text-muted);
+}
+.ps-tile {
+	border-radius: calc(var(--s, 44px) * 0.3);
+	background: var(--ps-soft);
+}
+.ps-tile[data-glyph]::before {
+	content: attr(data-glyph);
+	font-size: calc(var(--s, 44px) * 0.54);
+}
+.ps-tile[data-hue] {
+	background: oklch(0.885 0.075 var(--h));
+}
+:root[data-theme="dark"] .ps-tile[data-hue] {
+	background: oklch(0.36 0.075 var(--h));
+}
+.ps-face[data-hue] {
+	border-radius: 99px;
+	corner-shape: round;
+	box-shadow:
+		0 0 0 2px var(--ps-ring),
+		0 0 0 3.5px oklch(0.72 0.13 var(--h));
+}
+.ps-corner {
+	position: absolute;
+	right: -4px;
+	bottom: -4px;
+	display: grid;
+	place-items: center;
+	width: 19px;
+	height: 19px;
+	border-radius: 99px;
+	corner-shape: round;
+	box-shadow: 0 0 0 2.5px var(--ps-ring);
+	background: var(--ps-card);
+}
+.ps-corner i::before {
+	content: attr(data-mark);
+	display: block;
+	font-size: 12px;
+	font-style: normal;
+	font-weight: 750;
+	line-height: 1;
+}
+.ps-corner[data-st="awaiting_input"] {
+	background: var(--brand);
+	color: var(--brand-fg);
+}
+.ps-corner[data-st="error"] {
+	background: var(--bad);
+	color: #fff;
+}
+:root[data-theme="dark"] .ps-corner[data-st="error"] {
+	color: #1b0b0a;
+}
+.ps-corner:is([data-st="working"], [data-st="provisioning"]) {
+	background: var(--ps-ring);
+}
+.ps-corner svg {
+	width: 17px;
+	height: 17px;
+	fill: none;
+	stroke-width: 2.2;
+	stroke-linecap: round;
+	animation: ps-spin 1.1s linear infinite;
+}
+.ps-corner circle {
+	stroke: color-mix(in oklab, var(--brand) 24%, transparent);
+}
+.ps-corner path {
+	stroke: var(--brand);
+}
+@keyframes ps-spin {
+	to {
+		rotate: 360deg;
+	}
+}
+
+.ps-mid {
+	flex: 1;
+	min-width: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+}
+.ps-l1,
+.ps-l2 {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+}
+.ps-l2 {
+	min-height: 1.15rem;
+}
+.ps-ti {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-size: 0.9688rem;
+	line-height: 1.35;
+	font-weight: 520;
+}
+.ps-mid[data-new] .ps-ti {
+	font-weight: 680;
+}
+.ps-time::before {
+	content: attr(data-time);
+}
+.ps-time {
+	flex: none;
+	font-size: 0.75rem;
+	font-variant-numeric: tabular-nums;
+	color: var(--text-faint);
+}
+.ps-mid[data-new] .ps-time {
+	color: var(--accent-ink);
+}
+.ps-mid[data-st="awaiting_input"] .ps-time {
+	color: var(--caution-ink);
+	font-weight: 560;
+}
+.ps-tx[data-say]::before {
+	content: attr(data-say);
+}
+.ps-tx {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	text-wrap: pretty;
+	font-size: 0.8125rem;
+	line-height: 1.35;
+	color: var(--text-muted);
+}
+/* 在等什么、为什么停下：给两行，不点开也看得懂 */
+.ps-mid:is([data-st="awaiting_input"], [data-st="error"]) .ps-tx {
+	display: -webkit-box;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 2;
+	white-space: normal;
+}
+.ps-mid[data-st="awaiting_input"] .ps-tx {
+	color: var(--text);
+}
+.ps-mid[data-st="error"] .ps-tx {
+	color: var(--bad-ink);
+}
+.ps-tag::before {
+	content: attr(data-name);
+}
+.ps-tag {
+	flex: none;
+	max-width: 6.5em;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	padding: 0 6px;
+	border-radius: 6px;
+	background: var(--ps-soft);
+	font-size: 0.6875rem;
+	line-height: 1.5;
+	color: var(--text-muted);
+}
+.ps-marks {
+	flex: none;
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	color: var(--text-faint);
+}
+.ps-marks:empty {
+	display: none;
+}
+.ps-mark {
+	position: relative;
+	display: inline-flex;
+	align-items: center;
+	gap: 2px;
+}
+.ps-mark[data-n]::after {
+	content: attr(data-n);
+	font-size: 0.6875rem;
+	font-variant-numeric: tabular-nums;
+}
+.ps-mark[data-bad] {
+	color: var(--bad);
+}
+.ps-mark[data-off]::before {
+	content: "";
+	position: absolute;
+	top: 50%;
+	left: 0;
+	right: 0;
+	height: 1.5px;
+	background: currentColor;
+	rotate: 45deg;
+}
+.ps-dot {
+	flex: none;
+	display: block;
+	width: 9px;
+	height: 9px;
+	border-radius: 99px;
+	corner-shape: round;
+	background: var(--brand);
+}
+
+/* ---------- 等你的 ---------- */
+.ps-inbox {
+	display: flex;
+	align-items: stretch;
+	min-height: 52px;
+}
+.ps-inbox > * {
+	display: flex;
+	align-items: center;
+	gap: 11px;
+	min-height: 52px;
+	padding: 9px 14px;
+	transition: background-color 0.14s;
+}
+.ps-inbox > button {
+	flex: 1;
+	min-width: 0;
+	text-align: left;
+}
+.ps-inbox > button b {
+	flex: 1;
+	min-width: 0;
+	font-size: 1rem;
+	font-weight: 620;
+}
+.ps-inbox > a {
+	flex: none;
+	gap: 3px;
+	font-size: 0.8125rem;
+	font-weight: 560;
+	color: var(--text-muted);
+}
+.ps-inbox > a:only-child {
+	flex: 1;
+	gap: 12px;
+	font-size: 0.9375rem;
+	font-weight: 500;
+	color: var(--text);
+}
+.ps-inbox > a:only-child > span:not(.ps-sic) {
+	flex: 1;
+}
+.ps-inbox > a svg:last-child {
+	color: var(--text-faint);
+}
+.ps-inbox > *:active {
+	background: var(--ps-press);
+}
+.ps-bl[data-asks] > .ps-inbox {
+	background: color-mix(in oklab, var(--brand) 13%, var(--ps-card));
+	color: var(--accent-ink);
+}
+.ps-bl[data-asks] > .ps-inbox > a,
+.ps-bl[data-asks] > .ps-inbox > a svg {
+	color: inherit;
+}
+.ps-stack {
+	display: inline-flex;
+}
+.ps-stack > * {
+	display: grid;
+	border-radius: 99px;
+	corner-shape: round;
+	box-shadow: 0 0 0 2px
+		color-mix(in oklab, var(--brand) 13%, var(--ps-card));
+}
+.ps-stack > * + * {
+	margin-left: -7px;
+}
+
+/* ---------- 块头 ---------- */
+/* 左边一整块是名字，底下那排数各自能点，右边圆钮只管展开 */
+.ps-hd {
+	position: relative;
+	display: grid;
+	grid-template: calc(13.6px + 1.4rem) auto / minmax(0, 1fr) 60px;
+	min-height: 80px;
+}
+.ps-hm {
+	grid-area: 1 / 1 / 3 / 2;
+	display: flex;
+	align-items: flex-start;
+	gap: 12px;
+	min-width: 0;
+	padding: 16px 0 10px 14px;
+	text-align: left;
+	transition: background-color 0.14s;
+}
+.ps-hm:not(a, [aria-expanded]) {
+	cursor: default;
+}
+.ps-hm:is(a, [aria-expanded]):active {
+	background: var(--ps-press);
+}
+.ps-hm > b {
+	flex: 1;
+	min-width: 0;
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	margin-top: -1px;
+	font-size: 1.0625rem;
+	line-height: 1.3;
+	font-weight: 680;
+	letter-spacing: -0.005em;
+}
+.ps-hm > b > span {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.ps-hm > b > svg {
+	flex: none;
+	color: var(--text-faint);
+}
+.ps-big {
+	flex: none;
+	position: relative;
+	display: grid;
+}
+.ps-big > .ps-dot {
+	position: absolute;
+	top: -3px;
+	right: -3px;
+	width: 11px;
+	height: 11px;
+	box-shadow: 0 0 0 2.5px var(--ps-card);
+}
+.ps-jumps,
+.ps-jn {
+	grid-area: 2 / 1;
+	align-self: start;
+	justify-self: start;
+	margin-left: 70px;
+	pointer-events: none;
+}
+.ps-jn {
+	padding-top: 12px;
+	font-size: 0.8125rem;
+	line-height: 1.3;
+	color: var(--text-muted);
+}
+.ps-jumps {
+	display: flex;
+	justify-self: stretch;
+	gap: 6px;
+}
+.ps-jumps button {
+	pointer-events: auto;
+	flex: none;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	min-width: 44px;
+	height: 44px;
+	transition: scale 0.14s;
+}
+.ps-jumps button:active {
+	scale: 0.95;
+}
+.ps-jumps s {
+	display: inline-flex;
+	align-items: center;
+	height: max(22px, 1.375rem);
+	padding: 0 8px;
+	border-radius: 7px;
+	background: var(--ps-soft);
+	font-size: 0.75rem;
+	font-weight: 600;
+	font-variant-numeric: tabular-nums;
+	text-decoration: none;
+	white-space: nowrap;
+	color: var(--text-muted);
+}
+/* 一行放不下：标签挨着排两行，点按区仍往上下外侧伸 */
+.ps-jumps[data-two] {
+	flex-wrap: wrap;
+	gap: 4px;
+	padding: 11px 0 12px;
+}
+.ps-jumps[data-two] button {
+	position: relative;
+	height: max(22px, 1.375rem);
+}
+.ps-jumps[data-two] button::after {
+	content: "";
+	position: absolute;
+	inset: -2px;
+}
+.ps-jumps [data-k="wait"] s {
+	color: var(--accent-ink);
+	background: color-mix(in oklab, var(--brand) 13%, transparent);
+}
+.ps-jumps [data-k="err"] s {
+	color: var(--bad-ink);
+	background: color-mix(in oklab, var(--bad) 12%, transparent);
+}
+.ps-ch {
+	grid-area: 1 / 2 / 3 / 3;
+	display: grid;
+	place-items: center;
+	color: var(--text-muted);
+}
+.ps-ch i {
+	display: grid;
+	place-items: center;
+	width: 32px;
+	height: 32px;
+	border-radius: 99px;
+	corner-shape: round;
+	background: var(--ps-soft);
+	transition: background-color 0.14s;
+}
+.ps-ch:active i {
+	background: color-mix(in oklab, var(--text) 14%, transparent);
+}
+.ps-ch svg {
+	transition: rotate 0.26s var(--ps-ease);
+}
+.ps-ch[aria-expanded="true"] svg {
+	rotate: 180deg;
+}
+
+/* ---------- 展开收起 ---------- */
+.ps-fold {
+	display: grid;
+	grid-template-rows: 0fr;
+	transition: grid-template-rows 0.28s var(--ps-ease);
+}
+.ps-fold[data-open] {
+	grid-template-rows: 1fr;
+}
+.ps-fold > div {
+	min-height: 0;
+	overflow: hidden;
+}
+.ps-rest {
+	position: relative;
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	width: 100%;
+	min-height: 48px;
+	padding: 6px 14px;
+	text-align: left;
+	font-size: 0.8125rem;
+	font-weight: 560;
+	color: var(--text-muted);
+	box-shadow: inset 0 0.5px var(--ps-hair);
+}
+.ps-rest:active {
+	background: var(--ps-press);
+}
+.ps-minis {
+	flex: none;
+	display: flex;
+	justify-content: center;
+	width: 44px;
+}
+.ps-minis > * {
+	box-shadow: 0 0 0 2px var(--ps-card);
+}
+.ps-minis > .ps-face {
+	border-radius: 99px;
+	corner-shape: round;
+}
+.ps-minis > .ps-tile {
+	background: color-mix(in oklab, var(--text) 7%, var(--ps-card));
+}
+.ps-minis > * + * {
+	margin-left: -4px;
+}
+.ps-runs {
+	padding-bottom: 6px;
+}
+.ps-all {
+	display: flex;
+	align-items: center;
+	gap: 3px;
+	min-height: 44px;
+	padding-left: 70px;
+	font-size: 0.75rem;
+	color: var(--text-faint);
+}
+
+/* ---------- 一行一个入口 ---------- */
+.ps-simple {
+	position: relative;
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	width: 100%;
+	min-height: 50px;
+	padding: 7px 14px;
+	text-align: left;
+	font-size: 0.9375rem;
+	transition: background-color 0.14s;
+}
+.ps-simple:active {
+	background: var(--ps-press);
+}
+.ps-simple[aria-current] {
+	background: color-mix(in oklab, var(--brand) 8%, var(--ps-card));
+}
+.ps-simple em {
+	font-size: 0.8125rem;
+	font-style: normal;
+	color: var(--text-faint);
+}
+.ps-simple > svg {
+	flex: none;
+	color: var(--text-faint);
+}
+.ps-sic {
+	flex: none;
+	display: grid;
+	place-items: center;
+	width: 44px;
+	color: var(--text-muted);
+}
+.ps-name {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-weight: 500;
+}
+.ps-two {
+	position: relative;
+	display: flex;
+	align-items: center;
+}
+.ps-two > .ps-simple {
+	flex: 1;
+	min-width: 0;
+}
+.ps-txt {
+	flex: none;
+	display: grid;
+	place-items: center;
+	min-width: 48px;
+	min-height: 50px;
+	padding: 0 14px;
+	font-size: 0.8125rem;
+	font-weight: 560;
+	color: var(--accent-ink);
+}
+.ps-txt:active {
+	background: var(--ps-press);
+}
+.ps-none-line {
+	padding: 4px 14px 12px 70px;
+}
+.ps-empty {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 12px;
+	padding: 72px 0 40px;
+}
+.ps-empty a {
+	display: grid;
+	place-items: center;
+	min-height: 44px;
+	padding: 0 22px;
+	border-radius: 99px;
+	corner-shape: round;
+	background: var(--brand);
+	color: var(--brand-fg);
+	font-size: 0.9375rem;
+	font-weight: 600;
+}
+.ps-empty a:active {
+	scale: 0.97;
+}
+
+/* ---------- 顶上一行 ---------- */
+.ps-top {
+	position: relative;
+	z-index: 3;
+	flex: none;
+	display: flex;
+	align-items: center;
+	gap: 2px;
+	min-height: 48px;
+	padding: 2px 10px 2px var(--ps-gut);
+}
+.ps-ib {
+	flex: none;
+	display: grid;
+	place-items: center;
+	width: 44px;
+	height: 44px;
+	border-radius: 99px;
+	corner-shape: round;
+	transition:
+		background-color 0.14s,
+		scale 0.14s;
+}
+.ps-ib:active {
+	background: var(--ps-press);
+	scale: 0.94;
+}
+.ps-new {
+	position: relative;
+	z-index: 0;
+	color: var(--ink-fg);
+}
+.ps-new::before {
+	content: "";
+	position: absolute;
+	inset: 4px;
+	z-index: -1;
+	border-radius: 12px;
+	background: var(--ink);
+}
+.ps-new:active {
+	background: none;
+}
+/* 回到刚才那段对话：它的图加「对话」两个字 */
+.ps-ret {
+	position: relative;
+	z-index: 0;
+	flex: none;
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	height: 44px;
+	margin-left: 8px;
+	padding: 0 8px 0 7px;
+	font-size: 0.875rem;
+	font-weight: 580;
+	white-space: nowrap;
+	transition: scale 0.14s;
+}
+.ps-ret::before {
+	content: "";
+	position: absolute;
+	inset: 4px 0;
+	z-index: -1;
+	border-radius: 12px;
+	background: var(--ps-card);
+	box-shadow:
+		0 0 0 0.5px var(--ps-hair),
+		0 1px 2px rgb(10 30 40 / 0.06);
+}
+.ps-ret:active {
+	scale: 0.95;
+}
+.ps-ret > svg {
+	margin-left: -2px;
+	color: var(--text-faint);
+}
+
+/* ---------- 减少动效：跟全站设置走 ---------- */
+:root[data-motion="reduced"] .ps-row[data-flash] {
+	animation: none;
+	background: color-mix(in oklab, var(--brand) 17%, var(--ps-card));
+}
