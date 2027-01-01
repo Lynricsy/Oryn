@@ -7,7 +7,7 @@ import { expect, type Page, test } from "@playwright/test";
 const THREAD = "T-0193a1b2-0000-7000-8000-00000000a001";
 const ROOM = "room_01JDROOMLAUNCH000000000001";
 
-const sheet = (page: Page) => page.locator(".float-sheet");
+const sheet = (page: Page) => page.locator(".float-sheet:not([data-ghost] *)");
 
 async function hold(page: Page, selector: string) {
 	const el = page.locator(selector).filter({ visible: true }).first();

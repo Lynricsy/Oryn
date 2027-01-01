@@ -184,7 +184,7 @@ test("手机上从侧栏打开、展开成宽屏再合上：返回不换页，�
 	}
 });
 
-test("在线程里删掉它自己：跳走以后再按返回，没有空的一步", async ({ page }) => {
+test("在线程里删掉它自己：跳走以后，返回不多出一步", async ({ page }) => {
 	await visit(page, `/t/${THREAD}`);
 	await page.getByTestId("transcript").waitFor();
 	await ui(page, "sidebar");
@@ -194,6 +194,16 @@ test("在线程里删掉它自己：跳走以后再按返回，没有空的一�
 	await page.getByTestId("confirm-ok").click();
 	await expect(page).not.toHaveURL(new RegExp(THREAD));
 	await expect(dialog(page)).toHaveCount(0);
+	await page.waitForTimeout(400);
+	// 退回原来那页、收侧栏、离开，各一次：确认框自己压的那条没留下
+	for (let n = 0; n < 2; n++) {
+		await page.evaluate(() => history.back());
+		await page.waitForTimeout(400);
+		await expect(page).toHaveURL(new RegExp(THREAD));
+	}
+	expect(await ui(page, "open")).toBe(false);
+	await page.evaluate(() => history.back());
+	await expect(page).toHaveURL(/\/projects$/);
 });
 
 test("付款正在提交：返回不关也不换页，交完自己收", async ({ page }) => {
