@@ -1908,10 +1908,7 @@ export const ToolCard = memo(function ToolCard({
 		interrupted:
 			!result && !running && ctx.interruptedTools?.has(toolCallId) === true,
 		// 生成的媒体是成果，回合结束后也直接显示
-		defaultOpen:
-			expand.expanded ||
-			// 画的图在那一行下面就露着，不用展开
-			(work?.kind === "inline" && name !== "generate_image"),
+		defaultOpen: expand.expanded || work?.kind === "inline",
 		tookMs: tookOf(entryResult, calledAt),
 		waiting,
 		expandEpoch: expand.epoch,

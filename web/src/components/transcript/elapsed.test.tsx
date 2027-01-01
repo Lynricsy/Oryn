@@ -70,7 +70,7 @@ function show() {
 	);
 	return {
 		...view,
-		time: () => view.container.querySelector(".tv-elapsed")?.textContent,
+		time: () => view.container.querySelector(".sp-clock")?.textContent,
 	};
 }
 
@@ -89,16 +89,16 @@ describe("运行中的工具卡", () => {
 	it("开始 5 分钟后才打开：从 5:00 走起；重连、切走再回来不归零", () => {
 		open(start(NOW - 5 * MIN));
 		const first = show();
-		expect(first.time()).toBe("5:00");
+		expect(first.time()).toBe("5 分钟");
 		act(() => void vi.advanceTimersByTime(10_000));
-		expect(first.time()).toBe("5:10");
+		expect(first.time()).toBe("5 分 10 秒");
 		open(start(NOW - 5 * MIN));
-		expect(first.time()).toBe("5:10");
+		expect(first.time()).toBe("5 分 10 秒");
 		first.unmount();
 		resetThreadStores();
 		act(() => void vi.advanceTimersByTime(20_000));
 		open(start(NOW - 5 * MIN));
-		expect(show().time()).toBe("5:30");
+		expect(show().time()).toBe("5 分 30 秒");
 	});
 
 	it.each([
@@ -108,12 +108,12 @@ describe("运行中的工具卡", () => {
 		noteServerDate(new Date(NOW - skew).toUTCString(), NOW, NOW);
 		open(start(NOW - skew - 5 * MIN));
 		// `Date` 头只精确到秒，允许差 1 秒
-		expect(["4:59", "5:00", "5:01"]).toContain(show().time());
+		expect(["4 分 59 秒", "5 分钟", "5 分 1 秒"]).toContain(show().time());
 	});
 
-	it("服务端时刻比本机略晚：显示 0 秒，不出负数", () => {
+	it("服务端时刻比本机略晚：从 1 秒起，不出负数", () => {
 		open(start(NOW + 400));
-		expect(show().time()).toBe("0s");
+		expect(show().time()).toBe("1 秒");
 	});
 
 	it("不知道何时开始：照样显示运行中，用对话里那次调用的时刻；说不准就不显示时长", () => {
@@ -136,7 +136,7 @@ describe("运行中的工具卡", () => {
 		act(() =>
 			getThreadStore(T).setState({ entries: [entry(["c1"])] } as never),
 		);
-		expect(card.time()).toBe("2:00");
+		expect(card.time()).toBe("2 分钟");
 		act(() =>
 			getThreadStore(T).setState({ entries: [entry(["c0", "c1"])] } as never),
 		);

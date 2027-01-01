@@ -54,8 +54,6 @@ import { TranscriptContext } from "./context";
 import { Foldable } from "./Foldable";
 import { MD_SIZE } from "./NoticeLine";
 
-/** 与 Core 一致：顾问卡片默认展示前 3 条，超出时可点击展开全部。 */
-const COLLAPSED_ADVISOR_NOTES = 3;
 /** 与 Core 一致：迟到诊断默认预览前 5 行。 */
 const COLLAPSED_DIAGNOSTICS = 5;
 
@@ -206,15 +204,8 @@ function AdvisorCardFull({
 	parsed: ParsedAdvisorMessage;
 }): ReactNode {
 	const { t } = useTranslation();
-	const [expanded, setExpanded] = useState(false);
 	const look = ADVISOR_LOOK[parsed.worstRank];
 	const soleNote = parsed.notes.length === 1 ? parsed.notes[0] : undefined;
-	const collapsible = parsed.notes.length > COLLAPSED_ADVISOR_NOTES;
-	const visibleNotes =
-		collapsible && !expanded
-			? parsed.notes.slice(0, COLLAPSED_ADVISOR_NOTES)
-			: parsed.notes;
-	const hiddenCount = parsed.notes.length - visibleNotes.length;
 	const title = parsed.soleSource ?? t("transcript.advisor.title");
 	const ariaLabel = parsed.soleSource
 		? `${parsed.soleSource} · ${t("transcript.advisor.title")}`
@@ -268,85 +259,61 @@ function AdvisorCardFull({
 			{soleNote ? (
 				<div className="px-3.5 py-2.5">
 					<div className={`border-l-2 pl-3 ${look.rail}`}>
-						<Foldable
-							lines={soleNote.note.split("\n").length}
-							testId="advisor-note-body"
-							toggleClassName="-ml-1.5 pt-1"
-						>
+						<div data-testid="advisor-note-body">
 							<div className={`min-w-0 text-fg ${MD_SIZE}`}>
 								<Markdown text={soleNote.note} />
 							</div>
-						</Foldable>
+						</div>
 					</div>
 				</div>
 			) : (
-				<>
-					<ul className="divide-y divide-border/60">
-						{visibleNotes.map((note, idx) => {
-							const itemLook = ADVISOR_LOOK[note.rank];
-							const showMeta =
-								(parsed.mixedSources && note.source) ||
-								note.turnsAgo !== undefined;
-							return (
-								<li
-									// biome-ignore lint/suspicious/noArrayIndexKey: 顾问建议批次内无独立稳定 id
-									key={idx}
-									data-testid="advisor-note"
-									data-rank={note.rank}
-									className="flex min-w-0 items-start gap-2.5 px-3.5 py-2.5"
+				<ul className="divide-y divide-border/60">
+					{parsed.notes.map((note, idx) => {
+						const itemLook = ADVISOR_LOOK[note.rank];
+						const showMeta =
+							(parsed.mixedSources && note.source) ||
+							note.turnsAgo !== undefined;
+						return (
+							<li
+								// biome-ignore lint/suspicious/noArrayIndexKey: 顾问建议批次内无独立稳定 id
+								key={idx}
+								data-testid="advisor-note"
+								data-rank={note.rank}
+								className="flex min-w-0 items-start gap-2.5 px-3.5 py-2.5"
+							>
+								<span
+									role="img"
+									aria-label={t(`transcript.advisor.rank.${note.rank}`)}
+									title={t(`transcript.advisor.rank.${note.rank}`)}
+									className={`mt-0.5 inline-grid size-5 shrink-0 place-items-center rounded-xs ${itemLook.chip}`}
 								>
-									<span
-										role="img"
-										aria-label={t(`transcript.advisor.rank.${note.rank}`)}
-										title={t(`transcript.advisor.rank.${note.rank}`)}
-										className={`mt-0.5 inline-grid size-5 shrink-0 place-items-center rounded-xs ${itemLook.chip}`}
-									>
-										<Icon name={itemLook.icon} size={12} aria-hidden />
-									</span>
-									<div className="min-w-0 flex-1">
-										{showMeta && (
-											<div className="mb-1 flex flex-wrap items-center gap-1.5 text-2xs text-faint">
-												{parsed.mixedSources && note.source && (
-													<span className="rounded bg-inset px-1.5 py-0.5 font-mono text-muted">
-														{note.source}
-													</span>
-												)}
-												{note.turnsAgo !== undefined && (
-													<span className="tabular-nums">
-														{t("transcript.advisor.turnsAgo", {
-															count: note.turnsAgo,
-														})}
-													</span>
-												)}
-											</div>
-										)}
-										<div className={`min-w-0 text-fg ${MD_SIZE}`}>
-											<Markdown text={note.note} />
+									<Icon name={itemLook.icon} size={12} aria-hidden />
+								</span>
+								<div className="min-w-0 flex-1">
+									{showMeta && (
+										<div className="mb-1 flex flex-wrap items-center gap-1.5 text-2xs text-faint">
+											{parsed.mixedSources && note.source && (
+												<span className="rounded bg-inset px-1.5 py-0.5 font-mono text-muted">
+													{note.source}
+												</span>
+											)}
+											{note.turnsAgo !== undefined && (
+												<span className="tabular-nums">
+													{t("transcript.advisor.turnsAgo", {
+														count: note.turnsAgo,
+													})}
+												</span>
+											)}
 										</div>
+									)}
+									<div className={`min-w-0 text-fg ${MD_SIZE}`}>
+										<Markdown text={note.note} />
 									</div>
-								</li>
-							);
-						})}
-					</ul>
-					{collapsible && (
-						<button
-							type="button"
-							aria-expanded={expanded}
-							onClick={() => setExpanded((v) => !v)}
-							className="flex w-full items-center justify-center gap-1.5 border-border/70 border-t bg-inset/30 px-3 py-1.5 font-medium text-muted text-xs transition-colors duration-150 hover:bg-hover/60 hover:text-fg"
-						>
-							<Icon
-								name="chevronRight"
-								size={12}
-								aria-hidden
-								className={`text-faint transition-transform duration-150 ${expanded ? "rotate-90" : ""}`}
-							/>
-							{expanded
-								? t("transcript.advisor.collapse")
-								: t("transcript.advisor.showMore", { count: hiddenCount })}
-						</button>
-					)}
-				</>
+								</div>
+							</li>
+						);
+					})}
+				</ul>
 			)}
 		</section>
 	);

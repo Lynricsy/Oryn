@@ -64,15 +64,21 @@ describe("AdvisorCard 与自定义消息渲染", () => {
 				'<advisory severity="concern" guidance="weigh, don\'t blindly obey">\n构建脚本第 42 行漏掉了错误检查 `set -e`。\n</advisory>',
 		};
 		renderInTranscript(<MessageView message={msg} live={false} />);
+		// 合着一行，点一下看全文
+		const row = screen.getByRole("button", { name: /构建脚本第 42 行/ });
+		expect(row).toHaveAttribute("data-rank", "concern");
+		fireEvent.click(row);
 		const card = screen.getByTestId("advisor-card");
 		expect(card.getAttribute("data-severity")).toBe("concern");
-		expect(screen.getByText(/构建脚本第 42 行漏掉了错误检查/)).toBeTruthy();
-		expect(screen.getByText("set -e")).toBeTruthy();
+		expect(
+			within(card).getByText(/构建脚本第 42 行漏掉了错误检查/),
+		).toBeTruthy();
+		expect(within(card).getByText("set -e")).toBeTruthy();
 		// 不应把原始 <advisory> 标签漏到页面里
 		expect(card.textContent).not.toContain("<advisory");
 	});
 
-	it("多条 advisor 消息按最重严重度着色、展示分级计数与多顾问来源，超过 3 条默认折叠并可展开", () => {
+	it("多条 advisor 消息按最重严重度着色、展示分级计数与多顾问来源，点开一次给全", () => {
 		const msg: JsonRecord = {
 			role: "custom",
 			customType: "advisor",
@@ -105,20 +111,12 @@ describe("AdvisorCard 与自定义消息渲染", () => {
 			},
 		};
 		renderInTranscript(<MessageView message={msg} live={false} />);
+		fireEvent.click(screen.getByRole("button", { name: /直接拼接 SQL/ }));
 		const card = screen.getByTestId("advisor-card");
 		expect(card.getAttribute("data-severity")).toBe("blocker");
-		// 默认显示前 3 条，第 4 条收起
-		expect(screen.getAllByTestId("advisor-note")).toHaveLength(3);
-		expect(screen.queryByText("第四条折叠的建议正文")).toBeNull();
+		expect(screen.getAllByTestId("advisor-note")).toHaveLength(4);
 		// 多来源时展示顾问名
 		expect(screen.getAllByText("security").length).toBeGreaterThanOrEqual(1);
-		// 点击展开后显示第 4 条
-		const toggle = screen.getByRole("button", {
-			name: /展开其余 1 条建议|Show 1 more note/,
-		});
-		fireEvent.click(toggle);
-		expect(screen.getAllByTestId("advisor-note")).toHaveLength(4);
-		expect(screen.getByText("第四条折叠的建议正文")).toBeTruthy();
 		expect(screen.getByText("perf")).toBeTruthy();
 	});
 

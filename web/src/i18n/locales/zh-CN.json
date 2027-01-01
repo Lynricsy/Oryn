@@ -1586,10 +1586,7 @@
 				"note_other": "{{count}} 批注"
 			},
 			"turnsAgo_one": "{{count}} 轮前",
-			"turnsAgo_other": "{{count}} 轮前",
-			"showMore_one": "展开其余 {{count}} 条建议",
-			"showMore_other": "展开其余 {{count}} 条建议",
-			"collapse": "收起建议"
+			"turnsAgo_other": "{{count}} 轮前"
 		},
 		"handoff": "会话交接",
 		"handoffEmpty": "（无交接摘要内容）",

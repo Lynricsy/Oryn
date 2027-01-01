@@ -3,13 +3,15 @@ import { type ReactNode, useContext, useMemo } from "react";
 import { DiffNum } from "../../components/changes/DiffNum";
 import { TranscriptContext } from "../../components/transcript/context";
 import { FileTypeIcon } from "../../components/ui/FileTypeIcon";
+import i18n from "../../i18n";
+import { elapsedSince } from "../../lib/server-clock";
 import { toolFacts } from "../facts";
 import { useLiveNow } from "../parts";
 import { viewOf } from "../registry";
 import { RecoveredContext } from "../step-context";
 import { askPreview } from "../tools/ask";
 import { jobsOf } from "../tools/job";
-import { detailsRecord, str } from "../util";
+import { detailsRecord, num, str } from "../util";
 import { Chev } from "./Chev";
 import { StepFace, TestFace } from "./faces";
 import { fileHead } from "./file";
@@ -67,6 +69,19 @@ function Reading({ p, kind }: { p: StepProps; kind: StepKind }): ReactNode {
 		kind !== "edit" &&
 		kind !== "todo" &&
 		testsOf(p.renderProps) === null;
+	// 几项没过已经写在标题后面，这里只补退出码
+	const code = num(detailsRecord(result)?.exitCode);
+	if (p.open && kind === "test" && !full && code !== null && code !== 0)
+		return (
+			<>
+				<span className="sp-num sp-own">
+					<span className="tv-meta-err">
+						{i18n.t("toolRender.lens.exit", { code })}
+					</span>
+				</span>
+				{lasted}
+			</>
+		);
 	if ((own || full) && p.renderer.Meta)
 		return (
 			<>
@@ -191,7 +206,9 @@ function State({
 export function Clock({ since }: { since: number }): ReactNode {
 	const now = useLiveNow(true);
 	return (
-		<span className="sp-clock">{spell(Math.max(1_000, now - since))}</span>
+		<span className="sp-clock">
+			{spell(Math.max(1_000, elapsedSince(since, now)))}
+		</span>
 	);
 }
 
@@ -250,7 +267,9 @@ export function Step(given: StepProps): ReactNode {
 	);
 	const took =
 		tookOf(p) ??
-		(p.startedAt !== undefined ? Date.now() - p.startedAt : undefined);
+		(p.startedAt !== undefined
+			? elapsedSince(p.startedAt, Date.now())
+			: undefined);
 	const title = intent ?? (p.mcp ? mcpTitle(p.mcp.tool) : nameOf(p));
 	const file = useMemo(
 		() => fileHead(name, args, result, intent),

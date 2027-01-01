@@ -13,7 +13,7 @@ import { useTranslation } from "react-i18next";
 import { Icon, type IconName } from "../../components/ui/icons";
 import { asyncFrameOf } from "../../lib/async-jobs";
 import { formatClock, formatDuration } from "../../lib/format";
-import { ShowAllLines } from "../all-lines";
+import { ClipContext } from "../Clip";
 import { SmartText } from "../generic";
 import {
 	Badge,
@@ -617,7 +617,8 @@ function LogTail({ text }: { text: string }): ReactNode {
 		() => replaceTabs(stripAnsi(text)).replace(/\n+$/, "").split("\n"),
 		[text],
 	);
-	const all = useContext(ShowAllLines);
+	// 整段铺开时才给全：原因在末尾，先露末尾
+	const all = useContext(ClipContext).all;
 	const collapsible = !all && lines.length > LOG_LINES + 1;
 	const hidden = collapsible && !expanded ? lines.length - LOG_LINES : 0;
 	return (

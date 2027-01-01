@@ -56,8 +56,9 @@ describe("bash 读数（T08）", () => {
 		);
 		const meta = container.querySelector(".sp-read");
 		expect(meta?.querySelector(".tv-meta-err")).toHaveTextContent("退出码 1");
-		expect(meta).toHaveTextContent("1 项失败");
-		expect(meta?.querySelector(".tv-meta-ok")).toHaveTextContent("5 项通过");
+		const head = container.querySelector(".sp-head");
+		expect(head).toHaveTextContent("1 项没过");
+		expect(head).toHaveTextContent("5 项通过");
 	});
 
 	it("截断后看不到汇总行：不拿可见部分数出来的数充当读数", () => {

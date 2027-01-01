@@ -1586,10 +1586,7 @@
 				"note_other": "{{count}} notes"
 			},
 			"turnsAgo_one": "{{count}} turn ago",
-			"turnsAgo_other": "{{count}} turns ago",
-			"showMore_one": "Show {{count}} more note",
-			"showMore_other": "Show {{count}} more notes",
-			"collapse": "Show fewer"
+			"turnsAgo_other": "{{count}} turns ago"
 		},
 		"handoff": "Handed off",
 		"handoffEmpty": "(No handoff content)",

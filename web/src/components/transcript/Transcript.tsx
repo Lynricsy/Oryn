@@ -15,6 +15,7 @@ import {
 	type Virtualizer,
 } from "@tanstack/react-virtual";
 import {
+	type CSSProperties,
 	memo,
 	type ReactNode,
 	type RefObject,
