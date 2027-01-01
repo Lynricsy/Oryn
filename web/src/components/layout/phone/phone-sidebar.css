@@ -49,6 +49,8 @@
 /* ---------- 块 ---------- */
 .ps-bl {
 	position: relative;
+	/* 展开一块时只重排这一块 */
+	contain: layout style;
 	overflow: hidden;
 	border-radius: 22px;
 	background: var(--ps-card);
