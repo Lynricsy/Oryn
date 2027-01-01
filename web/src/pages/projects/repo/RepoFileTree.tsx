@@ -89,7 +89,6 @@ export function RepoFileTree({
 				expanded={expanded}
 				selectedPath={path}
 				caps={CAPS}
-				filterable={false}
 				onToggle={(e) =>
 					setShown((s) => ({
 						...s,

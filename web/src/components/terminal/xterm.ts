@@ -120,6 +120,7 @@ class XtermTerm implements TermLike {
 		});
 		this.term.onData((d) => handlers.onInput(d));
 		this.term.onBinary((d) => handlers.onInput(d));
+		this.term.onTitleChange((title) => handlers.onTitle?.(title));
 		this.term.attachCustomKeyEventHandler((ev) => {
 			if (ev.type !== "keydown") return true;
 			// 终端动作（如搜索）的键：xterm 不处理也不拦截，冒泡给动作注册表

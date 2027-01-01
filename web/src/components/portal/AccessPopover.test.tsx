@@ -37,7 +37,8 @@ function mount(p: Schemas["OrbPortal"]) {
 }
 
 const button = (name: string) => screen.getByRole("button", { name });
-const openPopover = () => fireEvent.click(button(i18n.t("portal.access")));
+const trigger = () => screen.getByTestId(/^portal-(public|private)$/);
+const openPopover = () => fireEvent.click(trigger());
 const dur = (d: Schemas["PortalShareDuration"]) =>
 	i18n.t(`portal.duration.${d}`);
 /** 让 mutation 的请求与回调落地。 */
@@ -161,11 +162,11 @@ describe("AccessPopover", () => {
 		);
 	});
 
-	it("桌面弹层：打开时焦点移到第一个时长；Tab 到别的按钮后 Esc 关闭，焦点还给齿轮按钮", () => {
+	it("桌面弹层：打开时焦点移到第一个时长；Tab 到别的按钮后 Esc 关闭，焦点还给触发按钮", () => {
 		mount(portal());
-		const trigger = button(i18n.t("portal.access"));
-		trigger.focus();
-		fireEvent.click(trigger);
+		const opener = trigger();
+		opener.focus();
+		fireEvent.click(opener);
 		const dialog = screen.getByRole("dialog");
 		expect(document.activeElement).toBe(
 			button(i18n.t("portal.publishFor", { d: dur("1h") })),
@@ -174,7 +175,7 @@ describe("AccessPopover", () => {
 		other.focus();
 		fireEvent.keyDown(other, { key: "Escape" });
 		expect(dialog).not.toBeInTheDocument();
-		expect(document.activeElement).toBe(trigger);
+		expect(document.activeElement).toBe(opener);
 	});
 
 	it("Esc 时焦点已在弹层外：关闭但不抢焦点", () => {

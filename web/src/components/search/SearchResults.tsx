@@ -64,7 +64,7 @@ export const SearchResults = memo(function SearchResults({
 								if (!selected) onActive(i);
 							}}
 							onClick={() => onOpen(f.path, m.line)}
-							className={`flex min-h-8 w-full items-baseline gap-2.5 rounded-md px-2 py-1 text-left font-mono text-xs ${selected ? "bg-hover" : ""}`}
+							className={`flex h-8 w-full items-center gap-2.5 rounded-md px-2 text-left pointer-coarse:h-10 font-mono text-xs ${selected ? "bg-hover" : ""}`}
 						>
 							<span className="min-w-8 shrink-0 text-right text-faint tabular-nums">
 								{m.line}

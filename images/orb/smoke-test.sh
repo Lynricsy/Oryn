@@ -105,6 +105,12 @@ done
 shell="$(TERM=xterm-256color bash -lic 'printf "%s\n" "$PS1"; declare -p PROMPT_COMMAND' 2>/dev/null)"
 [[ "$shell" == *'\w'* && "$shell" != *'\h'* && "$shell" != *'%s@%s'* ]]
 [[ "$shell" == *__oryn_title* && "$shell" == *__systemd_osc_context_precmdline* ]]
+# 命令开始时标题是命令行（终端标签用）。
+title="$(printf 'sleep 0 # tab-title\nexit\n' | TERM=xterm-256color bash -li 2>&1 | cat -v)"
+[[ "$title" == *'^[]0;sleep 0 # tab-title^G'* ]]
+# 没记进历史的命令不写成上一条。
+title="$(printf 'HISTCONTROL=ignorespace\n sleep 0\nexit\n' | TERM=xterm-256color bash -li 2>&1 | cat -v)"
+[[ "$(grep -o ']0;HISTCONTROL=ignorespace^G' <<<"$title" | wc -l)" == 1 ]]
 printf '等宽字体 / 交互提示符：通过\n'
 
 # BlackArch 源：排在官方源之后，keyring 与同步库已就位；镜像里不留 pacman 本地私钥。

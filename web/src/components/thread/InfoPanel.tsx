@@ -35,7 +35,6 @@ import { compactionHint } from "../../lib/compaction-boundaries";
 import { confirmAction } from "../../lib/confirm";
 import { type ContextPart, categoryParts } from "../../lib/context-segments";
 import { clearSent } from "../../lib/dialog-draft";
-import { lostReasonKey } from "../../lib/env-banner";
 import {
 	cpuShare,
 	formatBytes,
@@ -60,7 +59,6 @@ import {
 	swapFailKey,
 	swapStageKey,
 } from "../../lib/orb-swap";
-import { threadFailureText } from "../../lib/thread-failure";
 import { isCoordinatorThread } from "../../lib/thread-kind";
 import {
 	archiveFailLabel,
@@ -100,7 +98,6 @@ import { DockerBadge } from "../ui/OrbBadges";
 import { OrbEmblem } from "../ui/OrbEmblem";
 import {
 	Button,
-	Dialog,
 	ErrorText,
 	IconButton,
 	Menu,
@@ -146,7 +143,7 @@ import {
 } from "./ServicesSection";
 import { SessionFilesRow } from "./SessionFiles";
 import { SshSection } from "./SshSection";
-import { StartFix } from "./StartFix";
+import { StartFailed } from "./StartFailed";
 import { SubagentFace } from "./SubagentFace";
 import { SubagentLayer } from "./SubagentLayer";
 import { SettledFold, useSettled } from "./settle";
@@ -887,100 +884,6 @@ function WorkspaceSection({
 				</div>
 			)}
 		</InfoBlock>
-	);
-}
-
-/**
- * orb 没能启动：大字说出了什么事、一句原因，下面重试（给哪个按钮见 `StartFix`）；
- * 「日志」看服务端给的原文，「机器」点开规格与环境。
- */
-function StartFailed({
-	threadId,
-	orb,
-	opened,
-	onOpen,
-	children,
-}: {
-	threadId: string;
-	orb: Orb;
-	opened: boolean;
-	onOpen: () => void;
-	/** 换 orb、内存紧张等提示行 */
-	children: ReactNode;
-}) {
-	const { t } = useTranslation();
-	const [log, setLog] = useState(false);
-	const thread = useThread(threadId, (s) => s.thread?.error);
-	const raw = orb.failureReason ?? "";
-	const lost = lostReasonKey(raw);
-	const why =
-		(thread?.kind === "orb_failed" && threadFailureText(t, thread)) ||
-		(lost ? t(lost, { detail: "" }) : raw.split("\n")[0]);
-	return (
-		<section
-			data-testid="info-start-failed"
-			className="rounded-lg bg-err/8 p-3.5"
-		>
-			<div className="flex gap-3">
-				<OrbEmblem
-					state="failed"
-					size={52}
-					cpu={[]}
-					label={t("orbState.failed")}
-					className="-ml-1 shrink-0"
-				/>
-				<div className="min-w-0 flex-1">
-					<h3 className="font-semibold text-xl leading-7 tracking-tight">
-						{t("panel.startFailed")}
-					</h3>
-					<p className="m-0 mt-0.5 text-muted text-sm leading-5 [overflow-wrap:anywhere]">
-						{why || t("env.noReason")}
-					</p>
-					<div className="mt-3 flex flex-wrap items-center gap-2">
-						<StartFix
-							threadId={threadId}
-							orb={orb}
-							variant="accent"
-							icon="refresh"
-						/>
-						{raw && (
-							<Button variant="ghost" onClick={() => setLog(true)}>
-								{t("env.log")}
-							</Button>
-						)}
-						<Button
-							variant="ghost"
-							title={orb.id}
-							aria-haspopup="true"
-							aria-expanded={opened}
-							data-testid="info-machine-open"
-							className="-mr-2 ml-auto"
-							onClick={onOpen}
-						>
-							{t("panel.machine")}
-							<Icon
-								name="chevronRight"
-								size={12}
-								aria-hidden
-								className="text-faint"
-							/>
-						</Button>
-					</div>
-					<div className="mt-1.5 -mb-1.5">{children}</div>
-				</div>
-			</div>
-			{log && (
-				<Dialog
-					open
-					title={t("panel.startFailed")}
-					onClose={() => setLog(false)}
-				>
-					<pre className="m-0 whitespace-pre-wrap font-mono text-xs leading-5 [overflow-wrap:anywhere]">
-						{raw}
-					</pre>
-				</Dialog>
-			)}
-		</section>
 	);
 }
 
@@ -2245,9 +2148,10 @@ function InfoDetails({
 						onClick={() => uiStore.getState().open({ kind: "report", report })}
 					/>
 				))}
-				<LinkedReposSection threadId={threadId} />
 				<CapabilitiesRow threadId={threadId} />
 				{orb && <ConfigCopiesRow threadId={threadId} />}
+				{/* 只有一个仓库时占满一行，放最后才不把两列隔断 */}
+				<LinkedReposSection threadId={threadId} />
 			</InfoCells>
 		</>
 	);

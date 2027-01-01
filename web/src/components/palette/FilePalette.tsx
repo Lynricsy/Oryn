@@ -92,7 +92,7 @@ export function fileRows(
 }
 
 /** 输入 → Core 的提及 token：带空格、冒号等的查询用引号写法，免得被当成别的作用域。 */
-function fileToken(query: string): string {
+export function fileToken(query: string): string {
 	return /^[\w./~@+-]*$/.test(query)
 		? `@${query}`
 		: `@"${query.replaceAll('"', "")}`;

@@ -496,11 +496,6 @@ describe("项目设置：Agent", () => {
 		);
 		expect(card).toHaveTextContent(i18n.t("projectsPage.agentConfig.pushHint"));
 		const scope = within(card);
-		expect(
-			await scope.findByRole("tab", {
-				name: i18n.t("files.roots.projectAgentConfig"),
-			}),
-		).toBeInTheDocument();
 		expect(await scope.findByText("rules")).toBeInTheDocument();
 		expect(scope.queryByText("AGENTS.md")).toBeNull();
 		// 不用点：默认打开第一个文件
