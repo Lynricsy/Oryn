@@ -17,7 +17,36 @@
 .ask-swap {
 	animation: ask-in 220ms var(--ease) both;
 }
-/* 中间能滚的：在「你选了…」那条上面淡出，不齐刷刷切断一行字 */
+/* 「你选了…」那条走的范围：卡片头以下到卡片底。卡片比屏幕高时它停在屏幕最底下，范围到头就跟着卡片走 */
+.ask-answered-track {
+	position: absolute;
+	inset: min(4rem, calc(100% - 4.5rem)) 0 0;
+	display: flex;
+	flex-direction: column;
+	justify-content: flex-end;
+	overflow: clip;
+	border-bottom-right-radius: inherit;
+	border-bottom-left-radius: inherit;
+	pointer-events: none;
+}
+/* 滚动容器的底部内边距已经让开了手势条和键盘，`bottom: 0` 就停在它们上面 */
+.ask-answered {
+	position: sticky;
+	bottom: 0;
+	flex-shrink: 0;
+	pointer-events: auto;
+}
+/* 停着时下面让出来的那一截也盖住；落回卡片底时在范围外，裁掉了 */
+@supports (overflow: clip) {
+	.ask-answered::after {
+		content: "";
+		position: absolute;
+		inset: 100% 0 auto;
+		height: max(var(--safe-bottom), var(--kb-inset));
+		background: var(--panel);
+	}
+}
+/* 能滚上来看的：在那条上面淡出，不齐刷刷切断一行字 */
 .ask-answered[data-fade]::before {
 	content: "";
 	position: absolute;

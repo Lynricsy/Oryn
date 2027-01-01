@@ -320,6 +320,50 @@ test("旧服务端：直接送，从头到尾没有「撤回」", async ({ page 
 	await expect(page.locator("html")).not.toHaveAttribute("data-saw-undo");
 });
 
+test("手机首页：卡片底在屏幕外时答，「撤回」也在屏幕里、手势条上面", async ({
+	page,
+}) => {
+	test.skip(!test.info().project.use.hasTouch, "电脑首页没有这一块");
+	await slowDate(page);
+	await inbox(page, "slow");
+	await page.goto("/");
+	const card = page
+		.locator("[data-home-waiting] [data-ask-card]")
+		.filter({ has: page.locator("[data-ask-option]") })
+		.first();
+	await expect(card).toBeVisible();
+	await page.waitForTimeout(900);
+	await page.evaluate(() => {
+		document.documentElement.style.setProperty("--host-safe-bottom", "34px");
+	});
+	// 让第一个选项刚好露全，卡片底在外面
+	const box = await options(card).first().boundingBox();
+	if (!box) throw new Error("没有选项");
+	await page.setViewportSize({
+		width: 390,
+		height: Math.round(box.y + box.height + 20),
+	});
+	await page.waitForTimeout(300);
+	const seen = () =>
+		card.evaluate((e) => e.getBoundingClientRect().bottom - innerHeight);
+	expect(await seen()).toBeGreaterThan(20);
+	await options(card).first().click();
+	await expect(undo(card)).toBeVisible();
+	await ripe(page);
+	expect(
+		await undo(card).evaluate((e) => {
+			const r = e.getBoundingClientRect();
+			const hit = document.elementFromPoint(
+				r.left + r.width / 2,
+				r.top + r.height / 2,
+			);
+			return r.bottom <= innerHeight - 34 && e.contains(hit);
+		}),
+	).toBe(true);
+	await undo(card).click();
+	await expect(undo(card)).toHaveCount(0);
+});
+
 test("连点撤回：手机首页也一样", async ({ page }) => {
 	test.skip(!test.info().project.use.hasTouch, "电脑首页没有这一块");
 	await slowDate(page);

@@ -326,6 +326,115 @@ for (const kind of ["wide", "tall"] as const)
 		);
 	});
 
+/** 「撤回」整个在屏幕里、没压在手势条上、点得到。 */
+const reachable = (undo: Locator, lift: number) =>
+	undo.evaluate((e, lift) => {
+		const r = e.getBoundingClientRect();
+		const hit = document.elementFromPoint(
+			r.left + r.width / 2,
+			r.top + r.height / 2,
+		);
+		return r.top >= 0 && r.bottom <= innerHeight - lift && e.contains(hit);
+	}, lift);
+
+test("卡片比屏幕高：答完「撤回」就在屏幕里，滚到卡片底落回原位", async ({
+	page,
+	isMobile,
+}) => {
+	const lift = isMobile ? 34 : 0;
+	await page.setViewportSize(
+		isMobile ? { width: 390, height: 620 } : { width: 1280, height: 720 },
+	);
+	await slowDate(page);
+	await seed(page, "wide", "coordinator");
+	await page.goto("/inbox");
+	await page.evaluate((lift) => {
+		document.documentElement.style.setProperty(
+			"--host-safe-bottom",
+			`${lift}px`,
+		);
+	}, lift);
+	const card = inboxCard(page);
+	await expect(view(page, "照旧展开")).toBeAttached();
+	await page.waitForTimeout(900);
+	const option = card.locator("[data-ask-option]").first();
+	await option.scrollIntoViewIfNeeded();
+	const look = () =>
+		card.evaluate((e) => {
+			let pane = e.parentElement;
+			while (pane && !/auto|scroll/.test(getComputedStyle(pane).overflowY))
+				pane = pane.parentElement;
+			const bar = e.querySelector("[data-ask-settled]");
+			const r = e.getBoundingClientRect();
+			return {
+				height: r.height,
+				over: r.bottom - innerHeight,
+				top: pane?.scrollTop,
+				rest: bar ? r.bottom - bar.getBoundingClientRect().bottom : null,
+				fade: bar?.hasAttribute("data-fade"),
+				hidden: [...e.querySelectorAll("[data-ask-body] *")].filter(
+					(x) => getComputedStyle(x).visibility === "hidden",
+				).length,
+			};
+		});
+	const before = await look();
+	// 卡片底真的在屏幕外
+	expect(before.over).toBeGreaterThan(60);
+	// 键盘答的：焦点过去时也不带着页面滚
+	await option.focus();
+	await page.keyboard.press("Enter");
+	const undo = card.locator("[data-ask-undo]");
+	await expect(undo).toBeFocused();
+	await page.waitForTimeout(500);
+	expect(await reachable(undo, lift)).toBe(true);
+	const during = await look();
+	expect(during).toMatchObject({
+		height: before.height,
+		top: before.top,
+		fade: true,
+		hidden: 0,
+	});
+	// 滚到卡片底：落回原位，不再淡出
+	await card.evaluate((e) => {
+		e.scrollIntoView({ block: "end" });
+		// 手势条那一截也滚过去
+		e.closest("[data-inbox-scroll]")?.scrollBy(0, 40);
+	});
+	await expect.poll(async () => (await look()).fade).toBe(false);
+	const landed = await look();
+	expect(landed.rest).toBeLessThanOrEqual(1.5);
+	expect(landed.height).toBe(before.height);
+	// 只露出卡片头一点：不硬留在屏幕上
+	await card.evaluate((e) => {
+		let pane = e.parentElement;
+		while (pane && !/auto|scroll/.test(getComputedStyle(pane).overflowY))
+			pane = pane.parentElement;
+		const room = document.createElement("div");
+		room.style.height = "1200px";
+		pane?.prepend(room);
+		if (pane)
+			pane.scrollTop +=
+				e.getBoundingClientRect().top -
+				(pane.getBoundingClientRect().bottom - 90);
+	});
+	expect(
+		await undo.evaluate((e) => e.getBoundingClientRect().bottom > innerHeight),
+	).toBe(true);
+	await card.evaluate((e) => e.scrollIntoView({ block: "start" }));
+	await page.waitForTimeout(200);
+	expect(await reachable(undo, lift)).toBe(true);
+	// 软键盘弹着：让到键盘上面
+	await page.evaluate(() =>
+		document.documentElement.style.setProperty("--kb-inset", "240px"),
+	);
+	expect(await reachable(undo, 240)).toBe(true);
+	await page.evaluate(() =>
+		document.documentElement.style.setProperty("--kb-inset", "0px"),
+	);
+	await undo.click();
+	await expect(undo).toHaveCount(0);
+});
+
 test("快速作答：答完正看着图，到了三秒也不换下一件、不抢焦点；关掉灯箱才换", async ({
 	page,
 	isMobile,

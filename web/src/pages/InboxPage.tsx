@@ -502,6 +502,8 @@ export function InboxPage(): ReactNode {
 			<div
 				data-inbox-scroll=""
 				className={`min-h-0 flex-1 overflow-y-auto ${PAGE_PAD}`}
+				// 就地写字时键盘盖住下半截：内容和停在底边的「撤回」都让出来
+				style={{ paddingBottom: "max(var(--safe-bottom), var(--kb-inset))" }}
 			>
 				<PageTop>{groupControl}</PageTop>
 				{(attention.error || questionList.error) && (

@@ -163,15 +163,30 @@ export function Tick(): ReactNode {
 	);
 }
 
+function scrollerOf(el: Element): Element | null {
+	let at = el.parentElement;
+	while (at && !/auto|scroll/.test(getComputedStyle(at).overflowY))
+		at = at.parentElement;
+	return at;
+}
+
 const WHOLE =
 	"[data-ask-block], [data-ask-option], [data-ask-option-media], .ask-pic, button, label";
 
-/** 被盖住一截的整个不见，不留半行字、半个框、半张图。 */
+/**
+ * 被盖住一截的整个不见，不留半行字、半个框、半张图。能滚上来看的不藏，在那条上面淡出：里面能滚的，
+ * 和卡片比屏幕高、那条停在半截的（滚到卡片底再照前面的来）。
+ */
 function useHideUnder(bar: RefObject<HTMLElement | null>): void {
 	useLayoutEffect(() => {
 		const el = bar.current;
-		const body = el?.parentElement?.querySelector("[data-ask-body]");
-		if (!el || !body) return;
+		const card = el?.closest("[data-ask-card]");
+		const body = card?.querySelector("[data-ask-body]");
+		if (!el || !card || !body) return;
+		const midway = () =>
+			card.getBoundingClientRect().bottom - el.getBoundingClientRect().bottom >
+			2;
+		let stopped = false;
 		let hidden: HTMLElement[] = [];
 		const show = () => {
 			for (const x of hidden) x.style.visibility = "";
@@ -179,6 +194,9 @@ function useHideUnder(bar: RefObject<HTMLElement | null>): void {
 		};
 		const hide = () => {
 			show();
+			stopped = midway();
+			el.toggleAttribute("data-fade", stopped);
+			if (stopped) return;
 			const top = el.getBoundingClientRect().top;
 			const under = (x: Element) => x.getBoundingClientRect().bottom > top + 1;
 			// 里面能滚的本来就露半截，还能滚上来看：不藏，在那条上面淡出
@@ -198,18 +216,31 @@ function useHideUnder(bar: RefObject<HTMLElement | null>): void {
 		hide();
 		// 图晚到把卡撑高、长内容滚动以后，盖住的就不是原来那些了
 		body.addEventListener("scroll", hide, { passive: true });
+		const pane = scrollerOf(card);
+		const land = () => {
+			if (midway() !== stopped) hide();
+		};
+		pane?.addEventListener("scroll", land, { passive: true });
+		// 出场时是从下面移上来的，到位了再算一次
+		el.addEventListener("animationend", hide);
 		const ro =
 			typeof ResizeObserver === "undefined" ? null : new ResizeObserver(hide);
 		ro?.observe(body);
+		if (pane) ro?.observe(pane);
 		return () => {
 			ro?.disconnect();
 			body.removeEventListener("scroll", hide);
+			pane?.removeEventListener("scroll", land);
+			el.removeEventListener("animationend", hide);
 			show();
 		};
 	}, [bar]);
 }
 
-/** 盖在卡片最底下的一条：答了什么，和撤回。卡片的高度不变，下面的卡不动。 */
+/**
+ * 盖在卡片最底下的一条：答了什么，和撤回。卡片的高度不变，下面的卡不动。
+ * 卡片底边在屏幕外时停在看得见的这一段的最底下，滚到卡片底落回原位；卡片只露出头一点时不硬留。
+ */
 export function AnsweredBar({
 	text,
 	held,
@@ -227,17 +258,19 @@ export function AnsweredBar({
 	// 读屏只在答完时念一次，倒数不念
 	const [first] = useState(undoable);
 	return (
-		<div
-			ref={ref}
-			data-ask-settled=""
-			className={`ask-swap ask-answered absolute inset-x-0 bottom-0 flex items-center gap-2.5 rounded-b-[inherit] bg-panel font-medium text-fg text-sm ${className}`}
-		>
-			<Tick />
-			<p role="status" className="m-0 min-w-0 flex-1 truncate">
-				{text}
-				{first && <span className="sr-only">{t("attention.held.can")}</span>}
-			</p>
-			{held && undoable && <Undo held={held} />}
+		<div className="ask-answered-track">
+			<div
+				ref={ref}
+				data-ask-settled=""
+				className={`ask-swap ask-answered flex items-center gap-2.5 bg-panel font-medium text-fg text-sm ${className}`}
+			>
+				<Tick />
+				<p role="status" className="m-0 min-w-0 flex-1 truncate">
+					{text}
+					{first && <span className="sr-only">{t("attention.held.can")}</span>}
+				</p>
+				{held && undoable && <Undo held={held} />}
+			</div>
 		</div>
 	);
 }
