@@ -388,7 +388,7 @@ func (s *Service) PrepareHeldQuestion(ctx context.Context, threadID, id string, 
 		return nil, false, err
 	}
 	body, err = json.Marshal(a)
-	return body, row.ExpiresAt-s.nowMs() < (5*time.Second).Milliseconds(), err
+	return body, row.ExpiresAt-s.nowMs() < (5 * time.Second).Milliseconds(), err
 }
 
 // DeliverHeldQuestion 交付已经认领的回答，不等自己的暂存。失败时由暂存服务按返回的原因结算。
