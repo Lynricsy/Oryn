@@ -10,6 +10,7 @@ import type { TFunction } from "i18next";
 import type { Schemas } from "../api/client";
 import type { OwnerQuestionReply } from "../api/owner-question-queries";
 import { baseName, toolLabel } from "../components/thread/approval-title";
+import { wipeNote } from "../components/thread/WorkspaceDeletionNote";
 import i18n from "../i18n";
 import type {
 	AskQuestion,
@@ -51,6 +52,7 @@ import {
 	sessionSubject,
 	type ToolApproval,
 } from "./tool-approval";
+import type { WorkspaceDeletion } from "./workspace-deletion";
 
 /** 一次作答交给谁。 */
 export type Reply =
@@ -74,6 +76,8 @@ export type Exhibit =
 	| { is: "when"; time?: string; rule: string; prompt?: string }
 	| { is: "money"; value: string; currency: string }
 	| { is: "command"; text: string }
+	/** 要整个删掉的目录，和在哪台机器 */
+	| { is: "wipe"; wipe: WorkspaceDeletion }
 	| { is: "code"; text: string; lang: string | null }
 	| { is: "edit"; approval: ToolApproval }
 	| { is: "diff"; diff: ConfirmCardDiff }
@@ -583,6 +587,10 @@ function prettyArgs(args: string): { text: string; lang: string | null } {
 /** 工具审批要做什么；是谁在做写在头像旁边，这里不带名字。 */
 export function approvalHeading(a: ToolApproval, t: TFunction): string {
 	const [first] = a.paths;
+	if (a.wipe)
+		return a.wipe.dirs.length > 1
+			? t("attention.ask.title.wipes", { count: a.wipe.dirs.length })
+			: t("attention.ask.title.wipe");
 	switch (a.kind) {
 		case "command":
 			return t("attention.ask.title.command");
@@ -609,6 +617,7 @@ function approvalView(
 	reply: (value: string) => Reply | undefined,
 ): AskView {
 	const exhibits: Exhibit[] = [];
+	if (a.wipe) exhibits.push({ is: "wipe", wipe: a.wipe });
 	if (a.paths.length > 0 && !a.edit)
 		exhibits.push({ is: "paths", paths: a.paths });
 	if (a.source)
@@ -621,14 +630,19 @@ function approvalView(
 	if (a.detail) exhibits.push({ is: "code", text: a.detail, lang: null });
 	const why = a.why;
 	return {
-		mark: a.edit
-			? "edit"
-			: a.source?.lang === "bash" || a.why?.code === "critical"
-				? "command"
-				: "settings",
+		mark: a.wipe
+			? "delete"
+			: a.edit
+				? "edit"
+				: a.source?.lang === "bash" || a.why?.code === "critical"
+					? "command"
+					: "settings",
 		title: approvalHeading(a, t),
 		...(a.intent ? { says: a.intent } : {}),
 		exhibits,
+		...(a.wipe?.dirs.length
+			? { note: { text: wipeNote(a.wipe, t), tone: "err" as const } }
+			: {}),
 		...(why
 			? {
 					note: {

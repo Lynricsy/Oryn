@@ -24,6 +24,7 @@ import { dropAskDraft } from "../../state/ask-drafts";
 import { useIndex } from "../../state/stores";
 import { AskFormBody } from "../thread/AskFormView";
 import { AskProse, AskScope } from "../thread/AskRich";
+import { WorkspaceDeletionNote } from "../thread/WorkspaceDeletionNote";
 import { Icon, type IconName } from "../ui/icons";
 import { Button, ErrorText } from "../ui/primitives";
 import { AskQuestions, AskText } from "./AskAnswer";
@@ -173,6 +174,7 @@ export function AskCard({
 	};
 	const later = onLater && !fitsHome(view) ? onLater : undefined;
 	const line = askLine(view);
+	const wipe = view.exhibits.find((e) => e.is === "wipe")?.wipe;
 	return (
 		<article
 			data-ask-card={entry.key}
@@ -230,6 +232,8 @@ export function AskCard({
 									{t("attention.ask.count", { count: line.count })}
 								</p>
 							)}
+							{/* 删的是哪个目录、在哪台机器：不点开也看得到 */}
+							{wipe && <WorkspaceDeletionNote wipe={wipe} />}
 							<Glance view={view} />
 							<Button
 								className={`self-start ${ASK_BUTTON} max-sm:w-full`}
@@ -567,7 +571,7 @@ function Scoped({
 
 /** 首页上先看一眼是什么：命令、路径的头两行。 */
 function Glance({ view }: { view: AskView }): ReactNode {
-	const first = view.exhibits[0];
+	const first = view.exhibits.find((e) => e.is !== "wipe");
 	const text =
 		first?.is === "command" || first?.is === "code" || first?.is === "text"
 			? first.text

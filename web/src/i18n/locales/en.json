@@ -554,7 +554,9 @@
 				"read": "Read {{name}}",
 				"tool": "Use {{tool}}",
 				"connect": "Connect {{name}}",
-				"deleteThread": "Delete this thread"
+				"deleteThread": "Delete this thread",
+				"wipe": "Delete an entire folder",
+				"wipes": "Delete {{count}} folders"
 			},
 			"note": {
 				"schedule_delete": "Can't be undone. Its run history is deleted too",
@@ -2127,7 +2129,9 @@
 				"edits_other": "{{who}} wants to edit {{count}} files",
 				"read": "{{who}} wants to read {{name}}",
 				"search": "{{who}} wants to search files",
-				"tool": "{{who}} wants to use {{name}}"
+				"tool": "{{who}} wants to use {{name}}",
+				"wipe": "{{who}} wants to delete {{name}} entirely",
+				"wipes": "{{who}} wants to delete {{count}} folders"
 			},
 			"why": {
 				"critical": "Matches a dangerous command rule. It may not be reversible.",
@@ -2165,6 +2169,14 @@
 			"noteSent": {
 				"failed": "Your reason was sent, but the denial wasn’t: {{reason}}. Try again.",
 				"unsure": "Your reason was sent, but the denial couldn’t be confirmed: {{reason}}. Trying again checks the last result first."
+			},
+			"wipe": {
+				"dirs": "Folders to delete",
+				"own": "Its own computer",
+				"shared": "Shared computer",
+				"self": "This assistant's computer",
+				"noBackup": "Oryn has no backup",
+				"noBackupUnsure": "Oryn has no backup, and could not tell whether this is a repository"
 			}
 		},
 		"declineAsk": "Skip question",

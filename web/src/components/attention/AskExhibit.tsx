@@ -14,6 +14,7 @@ import { useIndex } from "../../state/stores";
 import { editRenderer } from "../../tool-render/tools/edit";
 import { languageFromPath } from "../../tool-render/util";
 import { ShellCommand } from "../thread/ShellCommand";
+import { WorkspaceDeletionNote } from "../thread/WorkspaceDeletionNote";
 import { Avatar, Badge, BrandMark } from "../ui/data";
 import { Icon } from "../ui/icons";
 
@@ -73,6 +74,8 @@ export function AskExhibit({ show }: { show: Exhibit }): ReactNode {
 					</span>
 				</div>
 			);
+		case "wipe":
+			return <WorkspaceDeletionNote wipe={show.wipe} backup={false} />;
 		case "command":
 			return (
 				<div data-ask-long="" className={`px-3.5 py-3 ${LONG} ${BOX}`}>

@@ -27,6 +27,7 @@ import { ApprovalFooter, OutsideContext } from "./ApprovalFooter";
 import { Incomplete } from "./ApprovalParams";
 import { toolLabel } from "./approval-title";
 import { ShellCommand } from "./ShellCommand";
+import { WorkspaceDeletionNote } from "./WorkspaceDeletionNote";
 
 const KIND_ICON: Record<ToolApproval["kind"], IconName> = {
 	command: "terminal",
@@ -188,6 +189,7 @@ export function ToolApprovalBody({
 		>
 			<CardScroll inset>
 				<div className="flex flex-col gap-2.5">
+					{a.wipe && <WorkspaceDeletionNote wipe={a.wipe} />}
 					{a.why && <Why why={a.why} />}
 					{a.paths.length > 0 && !a.edit && (
 						<ul className="m-0 flex list-none flex-col gap-0.5 p-0 font-mono text-fg text-xs">
