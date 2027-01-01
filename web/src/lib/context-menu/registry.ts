@@ -4,6 +4,7 @@
  * 同一元素可挂多份 spec（如宿主登记的工具卡菜单与卡片自己登记的 Spotlight 组），按挂上的先后收集。
  */
 import { useCallback, useRef } from "react";
+import type { PanelSpec } from "../../components/ui/menu-panel";
 import { anchorOf } from "./selection";
 import { selectionGroups } from "./selection-groups";
 import type { ContextRequest, ContextTargetSpec, MenuGroup } from "./types";
@@ -48,6 +49,8 @@ export function resolveAskThread(from: Element | null): string | null {
 export function resolveContext(base: Omit<ContextRequest, "askThreadId">): {
 	groups: MenuGroup[];
 	suppress: boolean;
+	/** 最里面那个有菜单的对象的面板 */
+	panel?: PanelSpec | undefined;
 } {
 	const req: ContextRequest = {
 		...base,
@@ -75,10 +78,14 @@ export function resolveContext(base: Omit<ContextRequest, "askThreadId">): {
 			});
 	}
 	let objects: MenuGroup[] = [];
+	let panel: PanelSpec | undefined;
 	for (const spec of specsFrom(req.target)) {
 		const got = spec.items?.(req);
 		if (got === "suppress") return { groups: [], suppress: true };
-		if (got) objects.push(...got);
+		if (got) {
+			if (objects.length === 0) panel = spec.panel?.(req);
+			objects.push(...got);
+		}
 	}
 	// 用户此刻操作的是选区：对象组只留链接与图片这类和选区并存的
 	if (selection.length > 0)
@@ -90,5 +97,9 @@ export function resolveContext(base: Omit<ContextRequest, "askThreadId">): {
 		seen.add(g.key);
 		groups.push(g);
 	}
-	return { groups, suppress: false };
+	return {
+		groups,
+		suppress: false,
+		...(selection.length === 0 && { panel }),
+	};
 }

@@ -24,6 +24,7 @@ import { CoordinatorHeader } from "../thread/CoordinatorHeader";
 import { Badge } from "../ui/data";
 import { ROUND_GLASS, ROUND_GLASS_HIDDEN } from "../ui/glass";
 import { Icon } from "../ui/icons";
+import type { PanelSpec } from "../ui/menu-panel";
 import { IconButton, Menu } from "../ui/primitives";
 import { MemberAvatar, MemberStack } from "./members";
 import type { RoomActions } from "./RoomDialogs";
@@ -110,6 +111,23 @@ export function RoomHeader({
 	const archived = room.archivedAt !== undefined;
 	const board = room.boardVersion;
 	const active = room.members.filter((m) => m.active).length;
+	const panel = (): PanelSpec => ({
+		title: room.name,
+		sub: (
+			<span className="truncate">
+				{[
+					t(archived ? "rooms.archivedBadge" : "actionPanel.members", {
+						count: active,
+					}),
+					room.topic,
+				]
+					.filter(Boolean)
+					.join(" · ")}
+			</span>
+		),
+		picture: <MemberStack members={room.members.slice(0, 2)} size={26} />,
+		tiles: ["board", "rename", "members"],
+	});
 	if (compact)
 		return (
 			<CompactHeader
@@ -164,6 +182,7 @@ export function RoomHeader({
 					],
 					[actions.archive],
 				]}
+				panel={panel}
 				native={() => ({
 					meta: [
 						...(archived ? [{ text: t("rooms.archivedBadge") }] : []),
@@ -242,6 +261,7 @@ export function RoomHeader({
 								<IconButton {...p} icon="more" label={t("rooms.settings")} />
 							)}
 							items={[...actions.edit, actions.archive]}
+							sheet={panel}
 						/>
 						<RailToggle
 							open={false}

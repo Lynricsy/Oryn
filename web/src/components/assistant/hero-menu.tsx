@@ -5,12 +5,16 @@ import { useNavigate } from "react-router";
 import { createAssistantConversation } from "../../api/space-queries";
 import { botSettingsPath } from "../../lib/bots";
 import { intentGeneration } from "../../lib/intent";
+import { useIndex } from "../../state/stores";
 import { uiStore, useUi } from "../../state/ui";
 import { useModelName, useThinkingOptions } from "../composer/ComposerMeta";
 import { runTrayCommand } from "../thread/ModeBar";
+import { AssistantAvatar } from "../ui/IdentityAvatar";
 import { ModelLogo } from "../ui/ModelLogo";
+import type { PanelSpec } from "../ui/menu-panel";
 import type { MenuItem } from "../ui/primitives";
 import { LevelGlyph } from "../ui/ThinkingDial";
+import { useBotName } from "./bot-name";
 
 export function useHeroMenu({
 	threadId,
@@ -20,7 +24,7 @@ export function useHeroMenu({
 	threadId: string;
 	botId: string;
 	available: boolean;
-}): { items: MenuItem[]; error: unknown } {
+}): { items: MenuItem[]; sheet: () => PanelSpec; error: unknown } {
 	const { t } = useTranslation();
 	const navigate = useNavigate();
 	const { model, short } = useModelName(threadId);
@@ -92,5 +96,14 @@ export function useHeroMenu({
 			onSelect: () => navigate(botSettingsPath(botId)),
 		},
 	];
-	return { items, error };
+	const name = useBotName(botId);
+	const state = useIndex((s) => s.threads[threadId]?.state);
+	const sheet = (): PanelSpec => ({
+		title: name,
+		sub: state && <span>{t(`threadState.${state}`)}</span>,
+		picture: <AssistantAvatar botId={botId} size={40} shape="circle" />,
+		tiles: ["process", "new", "settings"],
+		groups: [["model", "thinking"]],
+	});
+	return { items, sheet, error };
 }

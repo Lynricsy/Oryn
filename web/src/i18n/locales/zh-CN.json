@@ -627,6 +627,13 @@
 	"botBranch": {
 		"backToMain": "回到 {{name}} 的主线"
 	},
+	"actionPanel": {
+		"quote": "引用",
+		"mute": "静音",
+		"unmute": "取消静音",
+		"members_one": "{{count}} 个成员",
+		"members_other": "{{count}} 个成员"
+	},
 	"botHero": {
 		"menu": "{{name}} 的菜单",
 		"working": "正在工作",

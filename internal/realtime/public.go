@@ -620,6 +620,11 @@ func (h *Hub) OwnerQuestionsChanged(threadID string) {
 	h.toAll(apigen.WsServerOwnerQuestionsChanged{Type: apigen.WsServerOwnerQuestionsChangedTypeOwnerQuestionsChanged, ThreadID: threadID})
 }
 
+// ThreadResultChanged 只通知私有连接，分享观众不订阅收件箱。
+func (h *Hub) ThreadResultChanged(threadID string) {
+	h.toAll(apigen.WsServerThreadResultChanged{Type: apigen.WsServerThreadResultChangedTypeThreadResultChanged, ThreadID: threadID})
+}
+
 // ProjectLinksChanged 实现 links.Config.Changed：某个项目的关联变了（M53），广播给全部私有连接。
 func (h *Hub) ProjectLinksChanged(projectID string) {
 	h.toAll(apigen.WsServerProjectLinksChanged{Type: apigen.WsServerProjectLinksChangedTypeProjectLinksChanged, ProjectID: projectID})

@@ -200,6 +200,26 @@ export const ScheduleCard = memo(function ScheduleCard({
 				<span className="relative z-10 flex shrink-0 items-center gap-1.5">
 					<Menu
 						items={menu}
+						sheet={() => ({
+							title,
+							sub: (
+								<span className="whitespace-normal">
+									{[
+										s.selfInitiated
+											? t("automation.selfInitiated")
+											: s.createdBy === "agent"
+												? t("automation.byAgent")
+												: "",
+										describeSchedule(s, t),
+									]
+										.filter(Boolean)
+										.join(" · ")}
+								</span>
+							),
+							picture: <ScheduleSource s={s} face={40} />,
+							tiles: ["run", "runs", "edit", "thread"],
+							told: ["byAgent", "selfInitiated"],
+						})}
 						trigger={(p) => (
 							<IconButton
 								icon="more"

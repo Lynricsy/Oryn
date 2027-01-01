@@ -177,11 +177,18 @@ type snapshotIndex struct {
 	turns []snapshotTurn
 }
 
-func (idx snapshotIndex) find(turn string) *snapshotTurn {
+func (idx snapshotIndex) position(turn string) int {
 	for i := range idx.turns {
 		if idx.turns[i].Turn == turn {
-			return &idx.turns[i]
+			return i
 		}
+	}
+	return -1
+}
+
+func (idx snapshotIndex) find(turn string) *snapshotTurn {
+	if i := idx.position(turn); i >= 0 {
+		return &idx.turns[i]
 	}
 	return nil
 }
@@ -497,7 +504,10 @@ func (r *Runtime) snapshotRange(ctx context.Context, top, turn string) (gitRange
 	if err != nil {
 		return gitRange{}, snapshotError(ctx)
 	}
-	s := idx.find(turn)
+	return r.checkedSnapshot(ctx, top, idx.find(turn))
+}
+
+func (r *Runtime) checkedSnapshot(ctx context.Context, top string, s *snapshotTurn) (gitRange, string) {
 	switch {
 	case s == nil:
 		return gitRange{}, "missing"
@@ -509,7 +519,7 @@ func (r *Runtime) snapshotRange(ctx context.Context, top, turn string) (gitRange
 		return gitRange{}, "misaligned"
 	}
 	// 不从孤立引用重组一轮。一次读取两端，确认它们都是直接指向记录中对应树的引用。
-	prefix := snapshotPrefix + turn + "/"
+	prefix := snapshotPrefix + s.Turn + "/"
 	out, truncated, err := r.gitOK(ctx, top, nil, 4096, "--no-replace-objects", "for-each-ref", "--sort=refname", "--format=%(refname) %(objecttype) %(objectname) %(symref)", prefix)
 	if err != nil || truncated {
 		return gitRange{}, snapshotError(ctx)

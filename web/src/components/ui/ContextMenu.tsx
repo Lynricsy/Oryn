@@ -2,7 +2,8 @@
  * 统一上下文菜单的宿主：读 `lib/context-menu/store`，渲染到 body。
  * - 浮动菜单（默认）：玻璃面板，按触发点定位并夹在视口内；不移动 DOM 焦点到菜单项（鼠标触发时保住选区高亮），
  *   用高亮下标 + `aria-activedescendant` 表示当前项，键盘在 document 捕获阶段处理。
- * - 底部动作面板（compact 屏且由触屏长按触发）：模态，背景 inert。
+ * - 手机上长按、对象给了 `panel` 的：浮起来的操作面板（`MenuSheet`）。
+ * - 底部动作面板（compact 屏且由触屏长按触发，其余对象）：模态，背景 inert。
  * 子菜单只支持一级：浮动菜单里悬停父项（或点击、→、Enter）即在父项旁弹出子面板，在父项之间移动时稍作停顿再切换，
  * 让指针能斜着移进子面板；底部动作面板没有悬停，沿用原地换页（顶部「返回」）。
  */
@@ -26,6 +27,7 @@ import {
 import { onToastClose, pushModal } from "../../lib/modal";
 import { useBreakpoint } from "../../lib/viewport";
 import { Icon } from "./icons";
+import { MenuSheet } from "./MenuSheet";
 import {
 	type MenuItem,
 	MenuNote,
@@ -48,6 +50,16 @@ export function ContextMenuHost(): ReactNode {
 	});
 	if (seq.current.menu !== menu) seq.current = { menu, n: seq.current.n + 1 };
 	if (!menu) return null;
+	if (menu.panel)
+		return (
+			<MenuSheet
+				key={seq.current.n}
+				testId="context-sheet"
+				items={menu.groups.flatMap((g) => g.items)}
+				spec={menu.panel}
+				onClose={() => closeContextMenu()}
+			/>
+		);
 	return createPortal(
 		<MenuBody
 			key={seq.current.n}
