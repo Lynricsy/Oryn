@@ -168,12 +168,12 @@ func TestRunnerHelloFeatures(t *testing.T) {
 	t.Run("git", func(t *testing.T) {
 		f := newRunnerHome(t)
 		startRunnerRT(t, f, nil)
-		assert.Equal(t, []string{"fs", "attachments", "metrics", "memory", "omphome-apply", "browser-relay", "entries-flush", "git", "ssh"}, helloOf(t, f.cp).Features)
+		assert.Equal(t, []string{"fs", "attachments", "metrics", "memory", "omphome-apply", "browser-relay", "entries-flush", "git", "snapshot-range", "ssh"}, helloOf(t, f.cp).Features)
 	})
 	t.Run("terminal", func(t *testing.T) {
 		f := newRunnerHome(t)
 		startRunnerRT(t, f, func(c *Config) { c.Runner.Terminal = true })
-		assert.Equal(t, []string{"fs", "attachments", "metrics", "memory", "omphome-apply", "browser-relay", "entries-flush", "git", "terminal", "ssh"}, helloOf(t, f.cp).Features)
+		assert.Equal(t, []string{"fs", "attachments", "metrics", "memory", "omphome-apply", "browser-relay", "entries-flush", "git", "snapshot-range", "terminal", "ssh"}, helloOf(t, f.cp).Features)
 	})
 	t.Run("no git", func(t *testing.T) {
 		f := newRunnerHome(t)

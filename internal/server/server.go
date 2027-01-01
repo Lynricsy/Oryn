@@ -885,6 +885,9 @@ func (s *Server) init(ctx context.Context) error {
 	}, s.Store, s.Orbs, s.Notify)
 	s.GitHub.SetSampler(s.Stats)
 	s.Threads.AddObserver(s.Stats)
+	if err := s.Threads.StartResults(ctx, notify.ResultExcerpt, s.Stats.ResultChanges, s.Hub.ThreadResultChanged, crosscheck.BackTagPrefix); err != nil {
+		return err
+	}
 	// M24：项目仓库的控制面裸镜像。git 不可用不是错误（仓库浏览停用）；担保主机拉取沿用进程的代理变量
 	maxBytes, minFreeBytes, maxLFSCacheBytes := repoLimits(live.Repos)
 	if s.Repos, err = repos.New(repos.Config{

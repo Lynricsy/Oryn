@@ -436,6 +436,9 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 			}
 			if leafJumped {
 				var err error
+				if _, err = q.DropThreadResult(ctx, t.id); err != nil {
+					return err
+				}
 				if rev, err = q.BumpTranscriptRev(ctx, t.id); err != nil {
 					return err
 				}
@@ -808,6 +811,11 @@ func (s *Service) rewriteTranscriptLocked(ctx context.Context, t *thread, file s
 		if roleChanged, err = syncRole(ctx, q, t.id, leaf); err != nil {
 			return err
 		}
+		if !eqPtr(leaf, t.leaf) {
+			if _, err = q.DropThreadResult(ctx, t.id); err != nil {
+				return err
+			}
+		}
 		rev, err = q.BumpTranscriptRev(ctx, t.id)
 		return err
 	})
@@ -822,6 +830,9 @@ func (s *Service) rewriteTranscriptLocked(ctx context.Context, t *thread, file s
 // 调用方持有 t.mu。
 func (s *Service) announceTranscriptLocked(ctx context.Context, t *thread, leaf *string, rev int64, roleChanged bool) {
 	leafChanged := !eqPtr(leaf, t.leaf)
+	if leafChanged {
+		s.resultBranchChanged(t)
+	}
 	t.trailSeqs = nil
 	t.leaf, t.transcriptRev = leaf, rev
 	s.out().TranscriptReset(t.id, rev)
@@ -847,6 +858,11 @@ func (s *Service) switchLeafLocked(ctx context.Context, t *thread, leaf *string,
 	var rev int64
 	var roleChanged bool
 	write := func(q *db.Queries) error {
+		if moved {
+			if _, err := q.DropThreadResult(ctx, t.id); err != nil {
+				return err
+			}
+		}
 		if err := q.SetThreadLeaf(ctx, db.SetThreadLeafParams{LeafEntryID: leaf, ID: t.id}); err != nil {
 			return err
 		}
@@ -864,6 +880,9 @@ func (s *Service) switchLeafLocked(ctx context.Context, t *thread, leaf *string,
 			return err
 		})
 		if err == nil {
+			if eqPtr(leaf, t.leaf) {
+				s.resultBranchChanged(t)
+			}
 			s.announceTranscriptLocked(ctx, t, leaf, rev, roleChanged)
 			return
 		}
@@ -873,6 +892,8 @@ func (s *Service) switchLeafLocked(ctx context.Context, t *thread, leaf *string,
 	t.leaf = leaf
 	if err := s.st.Tx(ctx, write); err != nil {
 		slog.Warn("threads: 写入叶子失败", "thread", t.id, "err", err)
+	} else if moved {
+		s.resultBranchChanged(t)
 	}
 	s.publish(ctx, t.id)
 }

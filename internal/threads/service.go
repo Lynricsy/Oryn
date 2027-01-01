@@ -124,6 +124,7 @@ type Attachments interface {
 
 // Service 是线程服务。
 type Service struct {
+	results atomic.Pointer[resultWorker]
 	// arrivals 记着找一次投递时读到了哪里（见 arrival.go）。
 	arrivalMu sync.Mutex
 	arrivals  map[string]*arrivalScan
@@ -496,6 +497,7 @@ type thread struct {
 	unread               bool
 	// stateUnsaved 非零表示 state（及 unread）还没写进库，值是进入该状态的时间（毫秒）；由 retrySaveState 补写。
 	stateUnsaved int64
+	result       resultActivity
 	leaf         *string
 	lastSeq      int64
 	// 仅缓存上一次尾窗命中的来源序号（不留消息正文）。主文件条目或叶子变化时在锁内失效。
@@ -957,6 +959,7 @@ func newThread(row db.Thread) *thread {
 		t.live.AgentReady()
 	}
 	t.transcriptRev = row.TranscriptRev
+	t.result.recovered = row.State == StateWorking || row.State == StateAwaitingInput
 	switch row.State {
 	case StateWorking:
 		// 重启前回合正在进行：agent_start 已在重启前送达、不会重放。先按库里的状态保持 working，
@@ -1143,6 +1146,11 @@ func (s *Service) recompute(ctx context.Context, t *thread) bool {
 	if markUnread {
 		t.unread = true
 	}
+	ev := StateEvent{ThreadID: t.id, Prev: prev, State: st, Quiet: silent, Auto: t.autoOnly, CardsOnly: t.cardsOnlyLocked(),
+		OriginBot: t.originBot, AdvisorWait: t.advisor.waiting}
+	if r := s.results.Load(); r != nil && t.kind == KindWork && !t.hidden && !t.main {
+		t.result.transition(ev, t.lastSeq)
+	}
 	if err := s.saveState(ctx, t, now, markUnread || t.stateUnsaved != 0); err != nil {
 		slog.Warn("threads: 写入线程状态失败，稍后补写", "thread", t.id, "state", st, "err", err)
 		if t.stateUnsaved == 0 {
@@ -1152,8 +1160,6 @@ func (s *Service) recompute(ctx context.Context, t *thread) bool {
 	} else {
 		t.stateUnsaved = 0
 	}
-	ev := StateEvent{ThreadID: t.id, Prev: prev, State: st, Quiet: silent, Auto: t.autoOnly, CardsOnly: t.cardsOnlyLocked(),
-		OriginBot: t.originBot, AdvisorWait: t.advisor.waiting}
 	if st == StateError {
 		ev.Reason = s.errorReason(ctx, t)
 		// 原因只是 prompt_result 报错：线程未失败、orb 不是 failed、agent 重启未耗尽（契约 C1）
@@ -1174,15 +1180,33 @@ func (s *Service) recompute(ctx context.Context, t *thread) bool {
 // 「已 idle 却未记未读」的中间态。调用方持有 t.mu。
 func (s *Service) saveState(ctx context.Context, t *thread, at int64, unread bool) error {
 	p := db.SetThreadStateParams{State: t.state, StateChangedAt: at, ID: t.id}
-	if !unread {
+	if !unread && t.result.pending == nil {
 		return s.st.Q.SetThreadState(ctx, p)
 	}
-	return s.st.Tx(ctx, func(q *db.Queries) error {
+	var changed bool
+	err := s.st.Tx(ctx, func(q *db.Queries) error {
 		if err := q.SetThreadState(ctx, p); err != nil {
 			return err
 		}
-		return q.SetThreadUnread(ctx, db.SetThreadUnreadParams{Unread: t.unread, ID: t.id})
+		if unread {
+			if err := q.SetThreadUnread(ctx, db.SetThreadUnreadParams{Unread: t.unread, ID: t.id}); err != nil {
+				return err
+			}
+		}
+		if t.result.pending != nil {
+			var err error
+			changed, err = t.result.pending(ctx, q, at)
+			return err
+		}
+		return nil
 	})
+	if err == nil && t.result.pending != nil {
+		t.result.pending = nil
+		if changed {
+			s.results.Load().invalidate(t.id)
+		}
+	}
+	return err
 }
 
 // stateRetryEvery 是补写线程状态的间隔。

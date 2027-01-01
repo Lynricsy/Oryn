@@ -1,6 +1,7 @@
 package orbdrt
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -64,6 +65,8 @@ func TestGitDiffQueryValidation(t *testing.T) {
 	}
 	for _, q := range []url.Values{
 		{}, {"turn": {"../x"}}, {"turn": {strings.Repeat("a", 129)}}, {"turn": {"abc", "xyz"}},
+		{"turn": {"abc"}, "from": {""}}, {"turn": {"abc"}, "from": {"../x"}},
+		{"turn": {"abc"}, "from": {strings.Repeat("a", 129)}}, {"turn": {"abc"}, "from": {"x", "y"}},
 		{"turn": {"abc"}, "root": {rt.home}, "mount": {"lib"}},
 		{"turn": {"abc"}, "path": {""}}, {"turn": {"abc"}, "path": {"../x"}},
 		{"turn": {"abc"}, "oldPath": {"old"}}, {"turn": {"abc"}, "path": {"p"}, "oldPath": {"../x"}},
@@ -147,6 +150,80 @@ func TestGitSnapshotDiff(t *testing.T) {
 	require.NoError(t, rt.saveSnapshot(t.Context(), mount, "same", "end", end, "", turnNote{}))
 	empty := snapshotDiffOf(t, o, url.Values{"turn": {"same"}, "root": {mount}})
 	assert.Equal(t, apigen.GitSnapshotDiff{Available: true, Files: &[]apigen.GitFileChange{}, Truncated: new(false)}, empty)
+}
+
+// 经 Runner 的授权目录和真实 Git 引用回看。轮次按拍摄顺序，不按名字排。
+func TestGitSnapshotRange(t *testing.T) {
+	f := newRunnerHome(t)
+	f.initRepo(t)
+	startRunnerRT(t, f, nil)
+	o := newOrbHTTP(t, f.cp, f.rt)
+	wd := map[string]string{WorkdirHeader: f.work}
+	read := func(q url.Values) apigen.GitSnapshotDiff {
+		t.Helper()
+		res, body := o.do(http.MethodGet, "/git/snapshot-diff", q, nil, wd)
+		require.Equal(t, http.StatusOK, res.StatusCode, string(body))
+		var d apigen.GitSnapshotDiff
+		require.NoError(t, json.Unmarshal(body, &d))
+		return d
+	}
+	git := func(args ...string) string { return rgit(t, f.work, args...) }
+	tree := git("write-tree")
+	var journal strings.Builder
+	for i, turn := range []string{"z", "middle", "a"} {
+		at := int64(i+1) * 100
+		save := func(phase string, ms int64) {
+			t.Helper()
+			note := turnNote{thread: thread1, head: &headMark{At: ms * 1e6}}
+			require.NoError(t, f.rt.saveSnapshot(t.Context(), f.work, turn, phase, tree, "", note))
+		}
+		save("start", at)
+		path := filepath.Join(f.work, turn+".txt")
+		writeFile(t, path, turn+"\n")
+		writeFile(t, filepath.Join(f.work, "README.md"), turn+"\n")
+		record := func(p string) {
+			fmt.Fprintf(&journal, "{\"type\":\"change\",\"at\":%d,\"path\":%q}\n", at+1, p)
+		}
+		record(path)
+		if turn != "a" { // 前两轮都记过，最后一轮没记。
+			record(filepath.Join(f.work, "README.md"))
+		}
+		git("add", "-A")
+		tree = git("write-tree")
+		save("end", at+2)
+	}
+	writeFile(t, filepath.Join(f.home, ".oryn", "threads", thread1, "s1", commitJournal), journal.String())
+	writeFile(t, filepath.Join(f.work, "README.md"), "later\n")
+
+	q := url.Values{"from": {"z"}, "turn": {"a"}}
+	d := read(q)
+	require.True(t, d.Available)
+	require.NotNil(t, d.Files)
+	require.Len(t, *d.Files, 4)
+	assert.ElementsMatch(t, []string{"z.txt", "middle.txt", "a.txt", "README.md"}, d.ByAgent)
+	q.Set("path", "README.md")
+	file := read(q)
+	require.NotNil(t, file.Diff)
+	assert.Contains(t, file.Diff.Patch, "\n-hi\n+a\n")
+	q.Del("path")
+	one := read(url.Values{"turn": {"a"}})
+	require.NotNil(t, one.Files)
+	assert.Len(t, *one.Files, 2)
+	assert.Equal(t, []string{"a.txt"}, one.ByAgent)
+	assert.Equal(t, one, read(url.Values{"turn": {"a"}, "from": {"a"}}))
+	res, body := o.do(http.MethodGet, "/git/snapshot-diff", url.Values{"from": {"a"}, "turn": {"z"}}, nil, wd)
+	assert.Equal(t, "invalid_request", o.errCode(res, body, http.StatusBadRequest))
+
+	// 即使直接用于 diff 的两棵树都还在，两轮各自的另一条引用也必须匹配。
+	for _, ref := range []string{"refs/oryn/turns/z/end", "refs/oryn/turns/a/start"} {
+		original := git("rev-parse", ref)
+		git("update-ref", ref, tree)
+		assert.Equal(t, apigen.GitSnapshotDiff{Reason: new(apigen.GitSnapshotReason("misaligned"))}, read(q), ref)
+		git("update-ref", ref, original)
+	}
+	require.NoError(t, f.rt.saveSnapshot(t.Context(), f.work, "late", "start", tree, "", turnNote{}))
+	assert.Equal(t, apigen.GitSnapshotDiff{Reason: new(apigen.GitSnapshotIncomplete)}, read(url.Values{"from": {"z"}, "turn": {"late"}}))
+	assert.Equal(t, apigen.GitSnapshotDiff{Reason: new(apigen.GitSnapshotMissing)}, read(url.Values{"from": {"gone"}, "turn": {"a"}}))
 }
 
 func TestGitSnapshotDiffFileLimit(t *testing.T) {
