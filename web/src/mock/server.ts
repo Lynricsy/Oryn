@@ -1422,6 +1422,8 @@ export class MockServer {
 		setFace: (role, face) => {
 			this.roleAvatars[role] = face;
 		},
+		changed: (threadId) =>
+			this.broadcast({ type: "thread_result.changed", threadId }),
 	});
 	/** 子 agent 头像（`agent_avatars`）：行存在 = 设了头像。 */
 	agentAvatars: Record<string, Schemas["AvatarIdentity"]> = {};

@@ -338,3 +338,72 @@ for (const by of ["state", "project"] as const)
 		await page.waitForTimeout(1500);
 		expect(await tops()).toEqual(first);
 	});
+
+test("没有结论的照常列出；结论晚几秒到，行不长高，下面的不挪", async ({
+	page,
+}) => {
+	await page.addInitScript(() => {
+		localStorage.setItem("oryn.mock.done", "late");
+		localStorage.setItem("oryn.debug", "1");
+	});
+	await page.goto("/inbox");
+	const rows = page.locator("[data-done-row]");
+	await expect(rows).toHaveCount(6);
+	const row = (title: string) => rows.filter({ hasText: title });
+	// 认不出归属的用通知的正文；没有正文的、通知还是上一轮的，只留标题和谁做的
+	await expect(row("三条偶发失败").locator("[data-inbox-preview]")).toHaveText(
+		/各跑 200 次没有再红/,
+	);
+	for (const bare of ["升级编辑器组件", "每小时看一眼构建"]) {
+		await expect(row(bare).locator("[data-inbox-preview]")).toHaveCount(0);
+		await expect(row(bare).locator("[data-done-changes]")).toHaveCount(0);
+	}
+	await page.waitForTimeout(900);
+	// 每一帧都量：全部行的上下边，和有没有哪一帧把字清空过
+	await page.evaluate(() => {
+		const seen: string[] = [];
+		const w = window as unknown as { __seen: string[]; __blank: number };
+		w.__seen = seen;
+		w.__blank = 0;
+		const tick = () => {
+			const now = [...document.querySelectorAll<HTMLElement>("[data-done-row]")]
+				.map((el) => {
+					const r = el.getBoundingClientRect();
+					return `${Math.round(r.top)}-${Math.round(r.bottom)}`;
+				})
+				.join(" ");
+			if (seen.at(-1) !== now) seen.push(now);
+			const menu = [...document.querySelectorAll("[data-done-row]")].find((x) =>
+				x.textContent?.includes("手机长按菜单收短"),
+			);
+			if (!menu?.querySelector("[data-inbox-preview]")?.textContent)
+				w.__blank++;
+			requestAnimationFrame(tick);
+		};
+		tick();
+		(
+			globalThis as unknown as {
+				__orynMock: { threadResults: { release(): void } };
+			}
+		).__orynMock.threadResults.release();
+	});
+	await expect(row("接口加缓存").locator("[data-inbox-preview]")).toHaveText(
+		/命中时 4 毫秒返回/,
+	);
+	await expect(
+		row("手机长按菜单").locator("[data-done-changes]"),
+	).toBeVisible();
+	await page.waitForTimeout(500);
+	const { seen, blank } = await page.evaluate(() => {
+		const w = window as unknown as { __seen: string[]; __blank: number };
+		return { seen: w.__seen, blank: w.__blank };
+	});
+	expect(seen).toHaveLength(1);
+	expect(blank).toBe(0);
+	// 什么都没留下的，点开也能去对话
+	await row("升级编辑器组件").locator("button[aria-expanded]").first().click();
+	await expect(
+		row("升级编辑器组件").getByRole("link", { name: "打开对话" }),
+	).toBeVisible();
+	await expect(row("升级编辑器组件").getByRole("alert")).toHaveCount(0);
+});

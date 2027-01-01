@@ -68,6 +68,7 @@ describe("收件箱页", () => {
 	let questions: MockServer["ownerQuestions"];
 
 	beforeEach(() => {
+		notificationsStore.setState({ loaded: true });
 		const server = new MockServer();
 		// Space 协调者的提问另有测试（components/space/OwnerQuestions.test.tsx）
 		questions = server.ownerQuestions;

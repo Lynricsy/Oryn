@@ -381,6 +381,9 @@ function DayHead({
 	);
 }
 
+/** 这么久以内做完的，结论可能还在路上。 */
+const FRESH_MS = 15_000;
+
 /** 一行里要回到页面去做的事。 */
 export interface RowActs {
 	open(thread: Thread, open: boolean): void;
@@ -506,6 +509,23 @@ export const DoneRow = memo(function DoneRow({
 	const say = result ? result.excerpt : preview;
 	const changes = result?.changes;
 	const unresolved = leftOpen(thread);
+	// 结论常比「做完了」晚几秒。画出来时还没有的，到了也不让这一行长高：刚做完的先留出两行，
+	// 早就做完的不超过当时画了几行。点开或缩成一行以后重新算
+	const words = useRef<HTMLParagraphElement>(null);
+	const slot = useRef<{ lines: number } | null>(null);
+	if (!small && !on && !slot.current && !result)
+		slot.current = {
+			lines: Date.now() - thread.stateChangedAt < FRESH_MS ? 2 : 0,
+		};
+	const kept = small || on ? null : slot.current;
+	useLayoutEffect(() => {
+		if (small || on) slot.current = null;
+		else if (!result && slot.current && slot.current.lines < 2 && words.current)
+			slot.current.lines = Math.round(
+				heightOf(words.current) /
+					Number.parseFloat(getComputedStyle(words.current).lineHeight),
+			);
+	});
 	const pull = thread.pulls?.[0];
 	// 点开前这一行在屏幕上的高度；点开后按它对齐，别的那条同时收起也不挪动
 	const clickedAt = useRef<number | null>(null);
@@ -603,16 +623,22 @@ export const DoneRow = memo(function DoneRow({
 								{time}
 							</div>
 							<div ref={more}>
-								{!on && say && (
+								{!on &&
+								(kept && result ? kept.lines > 0 : say || kept?.lines) ? (
 									<p
+										ref={words}
 										data-inbox-preview=""
-										className="m-0 mt-0.5 line-clamp-2 break-words text-muted text-sm leading-[1.45]"
+										className={`m-0 mt-0.5 break-words text-muted text-sm leading-[1.45] ${
+											kept && result && kept.lines === 1
+												? "line-clamp-1"
+												: "line-clamp-2"
+										} ${kept?.lines === 2 ? "min-h-[2.9em]" : ""}`}
 									>
 										{say}
 									</p>
-								)}
+								) : null}
 								<div
-									className={`flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 text-faint text-xs ${on ? "mt-0.5" : "mt-1.5"}`}
+									className={`flex min-w-0 items-center gap-x-2.5 gap-y-1 text-faint text-xs ${on ? "mt-0.5" : "mt-1.5"} ${kept ? "overflow-hidden" : "flex-wrap"}`}
 								>
 									<span className="max-w-full truncate font-medium text-muted">
 										{face.name}

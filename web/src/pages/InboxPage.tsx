@@ -92,6 +92,8 @@ const PANEL =
 
 /** 首次进入的依次出场在这之后不再播（最多 12 档 × 40ms + 260ms，见 index.css 的 `.inbox-intro`）。 */
 const INTRO_MS = 800;
+/** 进来时最多等通知清单这么久。 */
+const NOTES_MS = 1500;
 
 /** 正点开看着的一条；`letGo` = 主人自己让它走的，不再留住。 */
 interface Opened {
@@ -154,8 +156,8 @@ type LiveItem = InboxItem & { leaving?: boolean };
 /** 一行的出场 / 离场：动效类名与出场序号（`--i`）。 */
 type Motion = { className: string; style?: CSSProperties };
 
-/** 每个线程最近的 done / error 通知正文，作行内预览。 */
-type Previews = Map<string, { done?: string; error?: string }>;
+/** 每个线程最近的 done / error 通知正文，作行内预览；`doneAt` 是那条完成通知的时间。 */
+type Previews = Map<string, { done?: string; doneAt?: number; error?: string }>;
 
 function previewsOf(items: readonly AppNotification[]): Previews {
 	const out: Previews = new Map();
@@ -163,7 +165,10 @@ function previewsOf(items: readonly AppNotification[]): Previews {
 	for (const n of items) {
 		if (!n.threadId || (n.kind !== "done" && n.kind !== "error")) continue;
 		const slot = out.get(n.threadId) ?? {};
-		if (n.body && slot[n.kind] === undefined) slot[n.kind] = n.body;
+		if (n.body && slot[n.kind] === undefined) {
+			slot[n.kind] = n.body;
+			if (n.kind === "done") slot.doneAt = n.createdAt;
+		}
 		out.set(n.threadId, slot);
 	}
 	return out;
@@ -174,6 +179,7 @@ export function InboxPage(): ReactNode {
 	const bp = useBreakpoint();
 	const threads = useIndex((s) => s.threads);
 	const notifications = useNotifications((s) => s.items);
+	const notesLoaded = useNotifications((s) => s.loaded);
 	const projects = useProjects();
 	const attention = useAttention();
 	const queue = useWaitingQueue();
@@ -289,7 +295,19 @@ export function InboxPage(): ReactNode {
 			),
 		).size > 1;
 	// 结论比线程晚到：先画就会一条条长高、把下面顶走。等它到了一起出来，下面的分节也先不画
-	const waiting = resultsPending && counts.ready > 0;
+	// 没有结论的要拿通知的正文顶上，也等它一会儿；它读失败时不会有结果，所以不一直等
+	const [patient, setPatient] = useState(true);
+	useEffect(() => {
+		const t = setTimeout(() => setPatient(false), NOTES_MS);
+		return () => clearTimeout(t);
+	}, []);
+	const waiting =
+		counts.ready > 0 &&
+		(resultsPending ||
+			(patient &&
+				!notesLoaded &&
+				supported &&
+				items.some((i) => i.state === "ready" && !results.has(i.thread.id))));
 	// 出场序号：摘要是 0，之后分节标题与行按渲染顺序递增
 	let order = 1;
 	const enter = (): { className: string; style?: CSSProperties } =>
@@ -612,7 +630,9 @@ function previewOf(
 ): string | undefined {
 	const { thread } = item;
 	const n = previews.get(thread.id);
-	if (item.state === "ready") return n?.done;
+	// 比最后一次交代还早的是上一轮的话：停下或没吭声就结束的不拿它顶上
+	if (item.state === "ready")
+		return (n?.doneAt ?? 0) >= (thread.lastPromptAt ?? 0) ? n?.done : undefined;
 	if (item.state === "stopped") return thread.error?.reason || n?.error;
 	if (thread.state === "idle" && thread.review)
 		return thread.review.activity || nowText(t, thread.review);

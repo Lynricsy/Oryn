@@ -3,8 +3,10 @@
  * `handle`，不归这里的请求返回 null。`localStorage["oryn.mock.done"]` 放进做完没看的线程：`many` 几十条，`long` 其中一块三十多件、跨三天，`edge` 结论特别长、
  * 没留结论、没说话就停下。
  */
+
 import type { Schemas, Thread } from "../api/client";
 import { M44_IDS, projects, spaces } from "./fixtures";
+import { addDoneNote } from "./notify";
 
 type Result = Schemas["ThreadResult"];
 type Detail = Schemas["ThreadResultDetail"];
@@ -13,6 +15,11 @@ type File = Schemas["ThreadResultFile"];
 const MIN = 60_000;
 
 interface Row {
+	/** 清单里先没有结论：`late` 等 `release()` 才到，`never` 一直没有 */
+	missing?: "late" | "never";
+	/** 完成通知的正文；`old` 是上一轮留下的那条 */
+	note?: string;
+	old?: boolean;
 	from: "own" | "iter" | "release" | "researcher";
 	role: string;
 	title: string;
@@ -378,6 +385,56 @@ const EDGE: Row[] = [
 	},
 ];
 
+/** 没有结论的几种：还在路上的、认不出归属的、连通知都没有的、没吭声就结束而通知还是上一轮的。 */
+const LATE: Row[] = [
+	{
+		from: "own",
+		role: "Mare",
+		title: "⚡ CACHE: 线程列表的接口加缓存",
+		say: "列表接口加了两层缓存，命中时 4 毫秒返回；改名、归档和新消息都会让它失效，重启后从库里重建，不会读到旧的。",
+		missing: "late",
+		ago: 0.03,
+		diff: [4, 86, 12],
+	},
+	{
+		from: "own",
+		role: "Cyrene",
+		title: "🧪 TEST: 三条偶发失败的用例改稳",
+		say: "三条都改成等事件，不再等时间；各跑 200 次没有再红。",
+		note: "三条都改成等事件，不再等时间；各跑 200 次没有再红。",
+		missing: "never",
+		ago: 34,
+	},
+	{
+		from: "own",
+		role: "Nahida",
+		title: "📦 DEPS: 升级编辑器组件",
+		say: "",
+		missing: "never",
+		ago: 52,
+	},
+	{
+		from: "iter",
+		role: "Hyacinthia",
+		title: "🎛️ MENU: 手机长按菜单收短",
+		say: "手机长按菜单从 11 项收到 6 项，其余放进「更多」；归档和删除仍在最后，红字不变，横屏也放得下，键盘弹出时菜单会自己让开。",
+		note: "手机长按菜单从 11 项收到 6 项。",
+		missing: "late",
+		ago: 41,
+		diff: [3, 40, 28],
+	},
+	{
+		from: "iter",
+		role: "Mare",
+		title: "🩺 WATCH: 每小时看一眼构建",
+		say: "",
+		note: "上一轮说的话",
+		old: true,
+		missing: "never",
+		ago: 58,
+	},
+];
+
 const SPACE = {
 	iter: "spc_01JD0000000000000000ITER01",
 	release: "spc_01JD0000000000000000RE1EA5",
@@ -426,6 +483,7 @@ function filesOf(row: Row): File[] {
 interface Host {
 	addSpace(s: Schemas["Space"]): void;
 	setFace(role: string, face: Schemas["AvatarIdentity"]): void;
+	changed(threadId: string): void;
 }
 
 export class MockThreadResults {
@@ -433,17 +491,31 @@ export class MockThreadResults {
 	private readonly details = new Map<string, Detail>();
 	private readonly checks = new Map<string, Schemas["ThreadCheck"][]>();
 	private readonly threads: Map<string, Thread>;
+	private readonly host: Host;
+	private late: Result[] = [];
 
 	constructor(threads: Map<string, Thread>, host: Host) {
 		this.threads = threads;
+		this.host = host;
 		const scene =
 			typeof localStorage === "undefined"
 				? null
 				: localStorage.getItem("oryn.mock.done");
-		const rows = { many: ROWS, long: [...ROWS, ...LONG], edge: EDGE }[
-			scene ?? ""
-		];
+		const rows = {
+			many: ROWS,
+			long: [...ROWS, ...LONG],
+			edge: EDGE,
+			late: LATE,
+		}[scene ?? ""];
 		if (rows) this.seed(rows, host);
+	}
+
+	/** 还在路上的结论到了。 */
+	release(): void {
+		for (const r of this.late.splice(0)) {
+			this.results.set(r.threadId, r);
+			this.host.changed(r.threadId);
+		}
 	}
 
 	private seed(rows: readonly Row[], { addSpace, setFace }: Host) {
@@ -479,6 +551,7 @@ export class MockThreadResults {
 				createdAt: at - 40 * MIN,
 				updatedAt: at,
 				lastMessageAt: at,
+				lastPromptAt: at - (r.ago < 1 ? 1 : 30) * MIN,
 				projectId: projects[0]?.id,
 				modelRole: r.role,
 				orbId: "orb-01jcz8m3w4x5y6z7a8b9c0d1f2",
@@ -547,13 +620,17 @@ export class MockThreadResults {
 				deletions: r.diff[2],
 			};
 			const rest = { changesPending: false, ...(changes ? { changes } : {}) };
-			this.results.set(id, {
+			if (r.note) addDoneNote(id, r.note, r.old ? at - 60 * MIN : at);
+			const result: Result = {
 				threadId: id,
 				outcome,
 				finishedAt: at,
 				excerpt: r.say,
 				...rest,
-			});
+			};
+			if (!r.missing) this.results.set(id, result);
+			else if (r.missing === "late") this.late.push(result);
+			if (r.missing === "never" && !r.say) return;
 			this.details.set(id, {
 				threadId: id,
 				outcome,

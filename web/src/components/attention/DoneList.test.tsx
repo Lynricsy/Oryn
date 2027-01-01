@@ -29,6 +29,8 @@ let server: MockServer;
 let missing: RegExp | null = null;
 /** 清单里一条记录都没有：上线前就做完、对话也取不出话的 */
 let unrecorded = false;
+/** 通知清单读到了没有 */
+let notesLoaded = true;
 /** 结论清单先压住不回 */
 let hold: Promise<void> | null = null;
 let release: () => void = () => {};
@@ -58,6 +60,8 @@ async function mount(scene = "many"): Promise<void> {
 		},
 	);
 	indexStore.getState().setAll([...server.threads.values()], 1);
+	// 通知清单平时由外壳读
+	notificationsStore.setState({ loaded: notesLoaded });
 	await page();
 }
 
@@ -74,8 +78,12 @@ async function page(): Promise<void> {
 		</QueryClientProvider>,
 	);
 	// 结论取到之前不画
-	await waitFor(() =>
-		expect(document.querySelector('[data-inbox-state="ready"]')).not.toBeNull(),
+	await waitFor(
+		() =>
+			expect(
+				document.querySelector('[data-inbox-state="ready"]'),
+			).not.toBeNull(),
+		{ timeout: 3000 },
 	);
 }
 
@@ -91,6 +99,7 @@ afterEach(() => {
 	localStorage.clear();
 	missing = null;
 	unrecorded = false;
+	notesLoaded = true;
 	hold = null;
 	clearKeptDrafts();
 });
@@ -454,6 +463,15 @@ describe("收件箱：做完的活", () => {
 		openRow(id);
 		expect(await within(row(id)).findByText("只留下了这句通知")).toBeVisible();
 		expect(within(row(id)).queryByRole("alert")).toBeNull();
+	});
+
+	it("没有结论的等一下通知的正文；通知一直读不到也照样画出来", async () => {
+		unrecorded = true;
+		notesLoaded = false;
+		const shown = mount();
+		await act(() => new Promise((ok) => setTimeout(ok, 500)));
+		expect(document.querySelector("[data-done-row]")).toBeNull();
+		await shown;
 	});
 
 	it("停下时没说话的：不拿上一轮的完成通知顶上", async () => {

@@ -412,15 +412,9 @@ export function DoneBody({
 					<p className="m-0 whitespace-pre-wrap text-fg text-sm leading-relaxed">
 						{said}
 					</p>
-				) : (
-					<p className="m-0 text-muted text-sm">
-						{t(
-							detail?.outcome === "stopped"
-								? "inbox.done.silent"
-								: "inbox.done.noResult",
-						)}
-					</p>
-				)
+				) : detail?.outcome === "stopped" ? (
+					<p className="m-0 text-muted text-sm">{t("inbox.done.silent")}</p>
+				) : null
 			) : query.error ? (
 				<LoadError query={query} />
 			) : (
