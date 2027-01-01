@@ -13,6 +13,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/store/storetest"
 )
 
 // historyRepo 造一段有合入的历史（时间依次递增一小时，末两次在第二天）：
@@ -54,6 +56,69 @@ func historyRepo(t *testing.T, bare string) map[string]string {
 	merge("M2", "gh", "Merge pull request #9 from acme/gh\n\nfeat: 加上 c")
 	gitCmd(t, "", "-C", dir, "push", "-q", "origin", "main")
 	return shas
+}
+
+func TestPullThreadsMatchesWholeRepo(t *testing.T) {
+	e := newTestEnv(t, nil, nil, nil)
+	pid := e.project(t, "")
+	prj := db.Project{ID: pid, GithubRepoID: new(int64(42))}
+	a, b, deleted := e.thread(t, pid), e.thread(t, pid), e.thread(t, pid)
+	a, b = max(a, b), min(a, b) // 同时关联时，应选后插入但编号较小的 b。
+	e.exec(t, `UPDATE threads SET archived_at = 1, title = '归档' WHERE id = ?`, a)
+	e.exec(t, `INSERT INTO thread_pulls (thread_id, repo_id, number, linked_at, unlinked) VALUES
+ 		(?1,42,7,3,0), (?2,42,7,4,0), (?3,42,7,1,0),
+ 		(?1,42,8,2,0), (?2,42,8,2,0),
+ 		(?1,42,9,1,1), (?2,42,9,2,0), (?1,43,9,1,0),
+ 		(?1,42,10,1,1), (?3,42,11,1,0),
+ 		(?2,42,40000,1,0), (?1,42,40001,1,0)`, a, b, deleted)
+	e.exec(t, `DELETE FROM threads WHERE id = ?`, deleted)
+
+	// 用原来的整仓查询作对照。请求超过 SQLite 单条语句的参数上限，首尾都有命中，另有一个未请求的 PR。
+	numbers := map[int64]bool{}
+	for n := int64(1); n <= 40000; n++ {
+		numbers[n] = true
+	}
+	ctx := t.Context()
+	rows, err := e.st.ReadDB.QueryContext(ctx, `SELECT tp.number, tp.thread_id, t.title
+ 		FROM thread_pulls tp JOIN threads t ON t.id = tp.thread_id
+ 		WHERE tp.repo_id = ? AND tp.unlinked = 0 ORDER BY tp.linked_at, tp.thread_id`, *prj.GithubRepoID)
+	require.NoError(t, err)
+	defer rows.Close()
+	want := map[int64]apigen.ProjectRepoThreadLink{}
+	for rows.Next() {
+		var n int64
+		link := apigen.ProjectRepoThreadLink{Source: apigen.RepoThreadPull}
+		require.NoError(t, rows.Scan(&n, &link.ID, &link.Title))
+		if _, ok := want[n]; !ok && numbers[n] {
+			want[n] = link
+		}
+	}
+	require.NoError(t, rows.Err())
+	require.Len(t, want, 4)
+	require.Equal(t, want, e.svc.pullThreads(ctx, prj, numbers))
+
+	// 分支头可以预填 PR；标题里的编号优先。同一 PR 出现多次，归属相同。
+	commits := []apigen.ProjectRepoCommit{
+		{Sha: "a", Pull: new(7)}, {Sha: "b", Pull: new(7), Subject: "fix (#9)"}, {Sha: "c", Subject: "Merge pull request #7 from a/b"},
+	}
+	e.svc.attribute(ctx, prj, commits)
+	for i, n := range []int64{7, 9, 7} {
+		require.Equal(t, new(want[n]), commits[i].Thread)
+	}
+}
+
+func TestPullThreadsSkipsUnneededReads(t *testing.T) {
+	e := newTestEnv(t, nil, nil, nil)
+	pid := e.project(t, "")
+	thread := e.thread(t, pid)
+	e.exec(t, `INSERT INTO repo_commit_threads (project_id, sha, thread_id, source, linked_at) VALUES (?, 'a', ?, 'push', 1)`, pid, thread)
+	reads := storetest.WatchReads(e.st)
+	commits := []apigen.ProjectRepoCommit{{Sha: "a", Subject: "fix (#7)"}, {Sha: "b"}}
+	e.svc.attribute(t.Context(), db.Project{ID: pid, GithubRepoID: new(int64(42))}, commits)
+	require.Equal(t, new(7), commits[0].Pull)
+	require.NotNil(t, commits[0].Thread)
+	require.Equal(t, thread, commits[0].Thread.ID)
+	require.NotContains(t, reads.Names(), "ListRepoPullThreads")
 }
 
 func TestCommitHistory(t *testing.T) {

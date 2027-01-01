@@ -93,7 +93,7 @@ ORDER BY number;
 -- name: ListRepoPullThreads :many
 SELECT tp.number, tp.thread_id, t.title
 FROM thread_pulls tp JOIN threads t ON t.id = tp.thread_id
-WHERE tp.repo_id = @repo_id AND tp.unlinked = 0
+WHERE tp.repo_id = @repo_id AND tp.unlinked = 0 AND tp.number IN (sqlc.slice('numbers'))
 ORDER BY tp.linked_at, tp.thread_id;
 
 -- Main-session model source trail of several threads, oldest first. Explicit type IN (...) matches partial index entries_main_model.
