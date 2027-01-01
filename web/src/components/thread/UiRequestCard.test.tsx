@@ -20,6 +20,12 @@ import { uiStore } from "../../state/ui";
 import { OutsideContext } from "./ApprovalFooter";
 import { UiRequestCard } from "./UiRequestCard";
 
+const quick = vi.hoisted(() => ({ host: null as object | null }));
+vi.mock("../../lib/quick-host", () => ({
+	get quickHost() {
+		return quick.host;
+	},
+}));
 vi.mock("../../state/ask-send", async (importOriginal) => ({
 	...(await importOriginal<Record<string, unknown>>()),
 	sendAskAnswer: vi.fn(),
@@ -232,9 +238,20 @@ describe("UiRequestCard：desktop_ask_user", () => {
 			thread: { kind: "assistant", botId: "bot_r" },
 			want: "/assistant/b/bot_r?computer=1&ask=1",
 		},
-	])("「打开桌面」$name", ({ outside, thread, want }) => {
+		{
+			name: "快速提问小窗里没有右侧栏：交给主窗口打开",
+			outside: null,
+			thread: { kind: "thread" },
+			host: {},
+			want: "/t/T-ui?desktop=1",
+		},
+	])("「打开桌面」$name", ({ outside, thread, host, want }) => {
 		const before = indexStore.getState().threads;
-		onTestFinished(() => indexStore.setState({ threads: before }));
+		quick.host = host ?? null;
+		onTestFinished(() => {
+			indexStore.setState({ threads: before });
+			quick.host = null;
+		});
 		indexStore.setState({
 			threads: { "T-ui": { id: "T-ui", ...thread } as never },
 		});

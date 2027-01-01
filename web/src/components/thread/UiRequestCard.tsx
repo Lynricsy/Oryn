@@ -47,6 +47,7 @@ import {
 import { useFocusUnlessTyping } from "../../lib/focus";
 import { gateHeading, parseGateCard } from "../../lib/gate-card";
 import { splitConfirmRule } from "../../lib/omfg-rule";
+import { quickHost } from "../../lib/quick-host";
 import { elapsedSince } from "../../lib/server-clock";
 import type {
 	ExtensionUiRequest,
@@ -196,10 +197,11 @@ function DesktopAskBody({
 		answer({ type: "extension_ui_response", id: req.id, value });
 	const navigate = useNavigate();
 	const outside = use(OutsideContext) !== null;
-	// 桌面就在这条线程的右侧栏里；Bot 的在它的电脑里，旁边打开的线程要先到它自己那页
+	// 桌面就在这条线程的右侧栏里；Bot 的在它的电脑里，旁边打开的线程要先到它自己那页，
+	// 快速提问小窗没有右侧栏，由主窗口打开（见 QuickPage 的 QuickEscape）
 	const open = () => {
 		const thread = indexStore.getState().threads[threadId];
-		if (outside || thread?.kind === "assistant")
+		if (quickHost || outside || thread?.kind === "assistant")
 			navigate(deskAskPath(threadId, thread));
 		else uiStore.getState().openPanel("desktop");
 	};
