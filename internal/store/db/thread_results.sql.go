@@ -83,20 +83,36 @@ func (q *Queries) EndResultActivity(ctx context.Context, arg EndResultActivityPa
 const moveResultBoundary = `-- name: MoveResultBoundary :exec
 UPDATE thread_results SET
  from_seq=CASE WHEN from_seq=?1 THEN ?2 ELSE from_seq END,
- end_seq=CASE WHEN end_seq=?1 THEN ?2 ELSE end_seq END,
- active_from=CASE WHEN active_from=?1 THEN ?2 ELSE active_from END,
- collect_from=CASE WHEN collect_from=?1 THEN ?2 ELSE collect_from END
-WHERE thread_id=?3 AND (from_seq=?1 OR end_seq=?1 OR active_from=?1 OR collect_from=?1)
+ end_seq=CASE WHEN end_seq=?3 THEN ?4 ELSE end_seq END,
+ active_from=CASE WHEN active_from=CAST(?5 AS INTEGER) THEN CAST(?6 AS INTEGER) ELSE active_from END,
+ collect_from=CASE WHEN collect_from=CAST(?7 AS INTEGER) THEN CAST(?8 AS INTEGER) ELSE collect_from END
+WHERE thread_id=?9
 `
 
 type MoveResultBoundaryParams struct {
-	OldSeq   int64  `json:"oldSeq"`
-	NewSeq   int64  `json:"newSeq"`
-	ThreadID string `json:"threadId"`
+	OldFrom    int64  `json:"oldFrom"`
+	NewFrom    int64  `json:"newFrom"`
+	OldEnd     int64  `json:"oldEnd"`
+	NewEnd     int64  `json:"newEnd"`
+	OldActive  int64  `json:"oldActive"`
+	NewActive  int64  `json:"newActive"`
+	OldCollect int64  `json:"oldCollect"`
+	NewCollect int64  `json:"newCollect"`
+	ThreadID   string `json:"threadId"`
 }
 
 func (q *Queries) MoveResultBoundary(ctx context.Context, arg MoveResultBoundaryParams) error {
-	_, err := q.db.ExecContext(ctx, moveResultBoundary, arg.OldSeq, arg.NewSeq, arg.ThreadID)
+	_, err := q.db.ExecContext(ctx, moveResultBoundary,
+		arg.OldFrom,
+		arg.NewFrom,
+		arg.OldEnd,
+		arg.NewEnd,
+		arg.OldActive,
+		arg.NewActive,
+		arg.OldCollect,
+		arg.NewCollect,
+		arg.ThreadID,
+	)
 	return err
 }
 
@@ -130,4 +146,27 @@ WHERE thread_id=? AND active_from IS NOT NULL
 func (q *Queries) ResetResultBranch(ctx context.Context, threadID string) error {
 	_, err := q.db.ExecContext(ctx, resetResultBranch, threadID)
 	return err
+}
+
+const resultBounds = `-- name: ResultBounds :one
+SELECT from_seq,end_seq,active_from,collect_from FROM thread_results WHERE thread_id=?
+`
+
+type ResultBoundsRow struct {
+	FromSeq     int64  `json:"fromSeq"`
+	EndSeq      int64  `json:"endSeq"`
+	ActiveFrom  *int64 `json:"activeFrom"`
+	CollectFrom *int64 `json:"collectFrom"`
+}
+
+func (q *Queries) ResultBounds(ctx context.Context, threadID string) (ResultBoundsRow, error) {
+	row := q.db.QueryRowContext(ctx, resultBounds, threadID)
+	var i ResultBoundsRow
+	err := row.Scan(
+		&i.FromSeq,
+		&i.EndSeq,
+		&i.ActiveFrom,
+		&i.CollectFrom,
+	)
+	return i, err
 }
