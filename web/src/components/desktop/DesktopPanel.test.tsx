@@ -383,6 +383,23 @@ describe("DesktopPanel 连接", () => {
 		);
 	});
 
+	it.each([
+		[{ box: true, state: "stopped" }, "desktop-asleep", "boxes.off"],
+		[{ state: "stopped" }, "desktop-asleep", "deskPanel.asleep"],
+		[{ state: "spawning" }, "desktop-starting", "orbState.spawning"],
+	] as const)(
+		"机器没在跑、从没上报过桌面 %j：说停着或在启动，不说没有桌面",
+		(patch, cover, text) => {
+			const { threadId } = setup(READY);
+			mount(threadId);
+			push({ ...patch, desktop: undefined, stateChangedAt: 99 });
+			expect(screen.getByTestId(cover)).toHaveTextContent(i18n.t(text));
+			expect(screen.queryByText(i18n.t("deskPanel.unsupported"))).toBeNull();
+			if ("box" in patch)
+				expect(screen.getByTestId("box-start-link")).toBeInTheDocument();
+		},
+	);
+
 	it("没启动起来、从没上报过桌面：给原因和「重试」，不说没有桌面", () => {
 		const { threadId } = setup(READY);
 		mount(threadId);

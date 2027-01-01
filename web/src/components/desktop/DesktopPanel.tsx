@@ -1950,7 +1950,8 @@ export function OrbDesktop({
 				{!rail.computer && t("deskPanel.orbGoneHint")}
 			</EmptyState>
 		);
-	if (!orb.desktop)
+	// 机器在跑却没上报过才是没有桌面；没在跑的只是还不知道，照说停着或在启动
+	if (!orb.desktop && orb.state === "ready")
 		return (
 			<EmptyState icon="monitor" title={t("deskPanel.unsupported")}>
 				{!rail.computer && t("deskPanel.unsupportedHint")}
