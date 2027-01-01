@@ -159,10 +159,12 @@ test("宽图载入前后选项不动；竖图改成并排的那一下点了不�
 	await page.goto("/inbox");
 	const second = inboxCard(page).locator('[data-ask-option="2"]');
 	await expect(second).toBeVisible();
-	// 离卡片顶边多远：卡片上面的列表可能还在长
+	// 离卡片顶边多远：卡片上面的列表可能还在长。选项区入场时从下面 8 像素处移上来，走完再量
 	const offset = () =>
-		second.evaluate((el) => {
+		second.evaluate(async (el) => {
 			const card = el.closest("[data-ask-card]");
+			const entering = el.closest(".ask-swap")?.getAnimations() ?? [];
+			await Promise.all(entering.map((a) => a.finished));
 			return (
 				el.getBoundingClientRect().top -
 				(card?.getBoundingClientRect().top ?? 0)
