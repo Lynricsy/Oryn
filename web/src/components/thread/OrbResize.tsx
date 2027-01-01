@@ -87,12 +87,17 @@ export function OrbResizeCard({
 	);
 }
 
-function PendingCard({ orb, resize }: { orb: Orb; resize: OrbResize }) {
+export type ResizeDecision = "approve" | "decline";
+
+/** 批准或不换：对话里的卡与收件箱共用。返回有没有结掉；没成的原因在 `decide.error`。 */
+export function useResizeDecision() {
 	const { t } = useTranslation();
 	const decide = useDecideOrbResize();
-	// 成功后等 orb 推送把卡片收走，期间也不能再点
-	const busy = decide.isPending || decide.isSuccess;
-	const submit = async (decision: "approve" | "decline") => {
+	const submit = async (
+		orb: Orb,
+		resize: OrbResize,
+		decision: ResizeDecision,
+	): Promise<boolean> => {
 		try {
 			const res = await decide.mutateAsync({ orb, resize, decision });
 			if (res.state === "failed")
@@ -103,18 +108,28 @@ function PendingCard({ orb, resize }: { orb: Orb; resize: OrbResize }) {
 						reason: res.error || t("orbResize.noReason"),
 					}),
 				});
+			return true;
 		} catch (e) {
 			// 卡片会随刷新消失，结果用轻提示说明；其它错误留在卡片里
-			if (!alreadyHandled(e)) return;
+			if (!alreadyHandled(e)) return false;
 			showToast({
 				text: t(
 					orbReplaced(e) ? "orbResize.orbReplaced" : "orbResize.alreadyHandled",
 				),
 			});
 			void refreshOrb(orb.id).catch(() => undefined);
+			return true;
 		}
 	};
-	const pick = (decision: "approve" | "decline") =>
+	return { decide, submit };
+}
+
+function PendingCard({ orb, resize }: { orb: Orb; resize: OrbResize }) {
+	const { t } = useTranslation();
+	const { decide, submit } = useResizeDecision();
+	// 成功后等 orb 推送把卡片收走，期间也不能再点
+	const busy = decide.isPending || decide.isSuccess;
+	const pick = (decision: ResizeDecision) =>
 		busy && decide.variables?.decision === decision && <Spinner size={12} />;
 	return (
 		<RequestFrame
@@ -151,14 +166,17 @@ function PendingCard({ orb, resize }: { orb: Orb; resize: OrbResize }) {
 						<ErrorText error={decide.error} />
 					</div>
 				)}
-				<Button pending={busy} onClick={() => void submit("decline")}>
+				<Button
+					pending={busy}
+					onClick={() => void submit(orb, resize, "decline")}
+				>
 					{pick("decline")}
 					{t("orbResize.decline")}
 				</Button>
 				<Button
 					variant="accent"
 					pending={busy}
-					onClick={() => void submit("approve")}
+					onClick={() => void submit(orb, resize, "approve")}
 				>
 					{pick("approve")}
 					{t("orbResize.approve")}

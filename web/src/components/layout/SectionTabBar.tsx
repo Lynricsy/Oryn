@@ -54,6 +54,7 @@ import { formatCombo } from "../../lib/shortcuts";
 import { followPlacement } from "../../lib/viewport";
 import { useConnection, useIndex } from "../../state/stores";
 import { uiStore } from "../../state/ui";
+import { useWaitingQueue } from "../attention/waiting-queue";
 import { StatusDot } from "../ui/data";
 import { Icon, type IconName } from "../ui/icons";
 import {
@@ -88,6 +89,9 @@ export function tabBarHeight(
 
 type Frame = NativeTabBarSpec["frame"];
 
+const TAB_DOT =
+	"absolute -top-0.5 -right-1 h-[7px] w-[7px] rounded-full bg-accent ring-2 ring-[var(--panel)]";
+
 /** 保留两位小数：亚像素抖动不算矩形变了。 */
 const round2 = (v: number) => Math.round(v * 100) / 100;
 
@@ -103,6 +107,11 @@ export function useSectionTabs() {
 		}
 		return false;
 	});
+	// 收件箱那一行在「线程」「Bot」两个分区里；看不到它的分区才在「线程」上点小点
+	const waiting =
+		useWaitingQueue().length > 0 &&
+		section !== "threads" &&
+		section !== "assistant";
 	const labels = useMemo<Record<SectionId, string>>(
 		() => ({
 			threads: t(SECTION_LABEL_KEYS.threads),
@@ -119,6 +128,7 @@ export function useSectionTabs() {
 		/** 「更多」上状态点的色调（连接不是 open 时显示）。 */
 		connTone: conn === "unauthorized" ? ("err" as const) : ("warn" as const),
 		assistantUnread,
+		waiting,
 	};
 }
 
@@ -150,7 +160,8 @@ export function SectionTabBar({
 	safeBottom?: boolean;
 }): ReactNode {
 	const { t } = useTranslation();
-	const { section, labels, conn, connTone, assistantUnread } = useSectionTabs();
+	const { section, labels, conn, connTone, assistantUnread, waiting } =
+		useSectionTabs();
 	const rail = tone === "rail";
 	const map = useKeymap();
 	const tap = useSectionTap(rail);
@@ -231,10 +242,21 @@ export function SectionTabBar({
 				dark: paint.dark,
 				accent: paint.accent,
 				assistant: { image: null, glyph: null, unread: assistantUnread },
+				waiting,
 				conn: conn === "open" ? null : connTone,
 			}),
 		);
-	}, [sink, frame, paint, labels, section, assistantUnread, conn, connTone]);
+	}, [
+		sink,
+		frame,
+		paint,
+		labels,
+		section,
+		assistantUnread,
+		waiting,
+		conn,
+		connTone,
+	]);
 
 	// 离开手机布局、壳的加载 / 错误页：撤掉原生栏
 	useEffect(
@@ -323,12 +345,20 @@ export function SectionTabBar({
 										weight={on ? "fill" : "regular"}
 										aria-hidden
 									/>
+									{key === "threads" && waiting && (
+										<span
+											role="img"
+											data-testid="tabbar-waiting"
+											aria-label={t("attention.tab")}
+											className={TAB_DOT}
+										/>
+									)}
 									{key === "assistant" && assistantUnread && (
 										<span
 											role="img"
 											data-testid="tabbar-unread"
 											aria-label={t("sidebar.unread")}
-											className="absolute -top-0.5 -right-1 h-[7px] w-[7px] rounded-full bg-accent ring-2 ring-[var(--panel)]"
+											className={TAB_DOT}
 										/>
 									)}
 									{key === "more" && conn !== "open" && (

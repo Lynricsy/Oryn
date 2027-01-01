@@ -1,0 +1,600 @@
+/**
+ * 等主人的一件事：谁、从哪段对话来的、要做什么、点了会怎样、按钮。收件箱、手机首页、快速作答用的是同一张。
+ * 头像那行、后果那句和按钮一直露着，只滚中间。内容见 `lib/ask-view.ts`。
+ */
+import {
+	type ReactNode,
+	type RefObject,
+	useLayoutEffect,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
+import { useTranslation } from "react-i18next";
+import { Link } from "react-router";
+import {
+	type AskMark,
+	type AskView,
+	askLine,
+	askViewOf,
+} from "../../lib/ask-view";
+import { type WaitingEntry, waitingEntryHref } from "../../lib/inbox";
+import { plainSnippet } from "../../lib/plain-snippet";
+import { dropAskDraft } from "../../state/ask-drafts";
+import { useIndex } from "../../state/stores";
+import { AskFormBody } from "../thread/AskFormView";
+import { AskProse, AskScope } from "../thread/AskRich";
+import { Icon, type IconName } from "../ui/icons";
+import { Button, ErrorText } from "../ui/primitives";
+import { AskQuestions, AskText } from "./AskAnswer";
+import { AskExhibit } from "./AskExhibit";
+import { ASK_BUTTON, AskKey, AskVerdict } from "./AskVerdict";
+import { useAskSend } from "./ask-reply";
+import { AskFace, useAskWho } from "./ask-who";
+import "./ask-card.css";
+import { Waited } from "./Waited";
+
+/** 长内容下面还有几行没露出来，按折行以后的算；框里滚、外面滚都算。 */
+function useLinesLeft(
+	body: RefObject<HTMLDivElement | null>,
+	full: boolean,
+): number {
+	const [left, setLeft] = useState(0);
+	useLayoutEffect(() => {
+		const box = body.current;
+		if (!box || full) return setLeft(0);
+		const blocks = [...box.querySelectorAll<HTMLElement>("[data-ask-long]")];
+		if (blocks.length === 0) return;
+		const count = () =>
+			setLeft(
+				blocks.reduce((sum, el) => {
+					const css = getComputedStyle(el);
+					const line = Number.parseFloat(css.lineHeight) || 20;
+					const hidden =
+						el.scrollHeight -
+						el.scrollTop -
+						el.clientHeight -
+						Number.parseFloat(css.paddingBottom || "0");
+					return sum + Math.max(0, Math.round(hidden / line));
+				}, 0),
+			);
+		count();
+		const ro =
+			typeof ResizeObserver === "undefined" ? null : new ResizeObserver(count);
+		for (const el of blocks) {
+			ro?.observe(el);
+			el.addEventListener("scroll", count, { passive: true });
+		}
+		// 等宽字体后到，折行会变，框的大小却不变
+		document.fonts?.addEventListener("loadingdone", count);
+		void document.fonts?.ready.then(count);
+		return () => {
+			ro?.disconnect();
+			for (const el of blocks) el.removeEventListener("scroll", count);
+			document.fonts?.removeEventListener("loadingdone", count);
+		};
+	}, [body, full]);
+	return left;
+}
+
+/** 办完的那一行。 */
+export function AskSettled({
+	text,
+	className = "",
+}: {
+	text: string;
+	className?: string;
+}): ReactNode {
+	return (
+		<div
+			role="status"
+			data-ask-settled=""
+			className={`ask-swap flex min-h-[60px] shrink-0 items-center gap-2.5 font-medium text-fg text-sm ${className}`}
+		>
+			<svg
+				viewBox="0 0 16 16"
+				width="18"
+				height="18"
+				fill="none"
+				stroke="currentColor"
+				strokeWidth="1.8"
+				strokeLinecap="round"
+				strokeLinejoin="round"
+				aria-hidden="true"
+				className="shrink-0 text-ok"
+			>
+				<path className="ask-check" d="M3 8.5 6.5 12 13 4.5" />
+			</svg>
+			<span className="min-w-0 truncate">{text}</span>
+		</div>
+	);
+}
+
+export function AskCard({
+	entry,
+	now,
+	where,
+	corner,
+	settled,
+	footer,
+	onSending,
+	onSettled,
+	onOpen,
+	onLater,
+}: {
+	entry: WaitingEntry;
+	/** 等待时长的基准（分钟钟） */
+	now: number;
+	where: "page" | "home" | "dialog";
+	/** 抬头右边（弹窗只有一件时的关闭） */
+	corner?: ReactNode;
+	/** 已经办完的那句；有了就不能再点 */
+	settled?: string | undefined;
+	/** 代替按钮（别处答掉了） */
+	footer?: ReactNode;
+	/** 开始交、没交上去 */
+	onSending?: (on: boolean) => void;
+	/** `text` 是办完写的那句；`elsewhere` 别处先答了 */
+	onSettled: (text: string, elsewhere: boolean) => void;
+	/** 弹窗里点去对话：要先收起弹窗 */
+	onOpen?: () => void;
+	/** 首页放不下的：点开弹窗再答 */
+	onLater?: () => void;
+}): ReactNode {
+	const { t } = useTranslation();
+	const view = useMemo(() => askViewOf(entry, t, now), [entry, t, now]);
+	const { name, from } = useAskWho(entry);
+	const threads = useIndex((s) => s.threads);
+	const href = waitingEntryHref(entry, threads);
+	const { busy, failed, send: deliver } = useAskSend(entry);
+	const body = useRef<HTMLDivElement>(null);
+	const [full, setFull] = useState(false);
+	const [more, setMore] = useState(false);
+	const lines = useLinesLeft(body, full);
+	const dialog = where === "dialog";
+	const pad = dialog ? "px-5" : "px-4";
+	const over = settled !== undefined || footer !== undefined;
+	const dim = `transition-opacity duration-200 ${over ? "opacity-45" : ""}`;
+	const { body: ask, note, detail } = view;
+	const send = (reply: Parameters<typeof deliver>[0], done: string) => {
+		// 办完了、别处答掉了的卡还留在眼前，怎么点都不再交
+		if (over) return;
+		onSending?.(true);
+		void deliver(reply).then((result) => {
+			if (result === "failed") return onSending?.(false);
+			// 交上去了，写过的不再留着（不然刷新时还问要不要保存）
+			if (result === "done" && ask.is !== "act" && ask.is !== "go")
+				dropAskDraft(
+					entry.threadId,
+					ask.is === "questions" ? ask.reqId : ask.req.id,
+				);
+			onSettled(done, result === "elsewhere");
+		});
+	};
+	const later = onLater && !fitsHome(view) ? onLater : undefined;
+	const line = askLine(view);
+	return (
+		<article
+			data-ask-card={entry.key}
+			data-where={where}
+			data-full={full ? "" : undefined}
+			aria-label={`${name}：${plainSnippet(line.text).text}`}
+			className={`ask-card flex min-h-0 min-w-0 flex-col ${dialog ? "[--ask-title:1.125rem]" : "rounded-lg border border-border bg-panel shadow-xs [--ask-title:1rem]"}`}
+		>
+			<header
+				className={`flex min-w-0 shrink-0 items-center gap-3 pb-2.5 ${pad} ${dialog ? "pt-4" : "pt-3.5"} ${dim}`}
+			>
+				<span className="relative shrink-0">
+					<AskFace entry={entry} size={dialog ? 40 : 32} />
+					{view.mark && <Mark view={view} big={dialog} />}
+				</span>
+				<div className="min-w-0 flex-1 leading-tight">
+					<p className="m-0 flex min-w-0 items-baseline gap-3">
+						<span className="min-w-0 flex-1 truncate font-semibold text-fg text-sm">
+							{name}
+						</span>
+						<Waited
+							since={entry.since}
+							now={now}
+							className="shrink-0 text-xs"
+						/>
+					</p>
+					<From href={href} text={from} {...(onOpen ? { onOpen } : {})} />
+				</div>
+				{corner}
+			</header>
+			<div
+				ref={body}
+				data-ask-body=""
+				inert={over}
+				className={`flex min-h-0 min-w-0 flex-col gap-3.5 ${dialog ? "overflow-y-auto overscroll-contain pt-1.5" : "pt-0.5"} ${pad} ${note && !later ? "pb-1" : dialog ? "pb-4" : "pb-3.5"} ${dim}`}
+			>
+				<Scoped entry={entry} view={view}>
+					{view.title &&
+						(view.prose ? (
+							<AskProse heading text={view.title} />
+						) : (
+							<h3 className="m-0 whitespace-pre-wrap text-pretty break-words font-semibold text-[length:var(--ask-title)] text-fg leading-snug">
+								{view.title}
+							</h3>
+						))}
+					{later ? (
+						<>
+							{!view.title && line.text && (
+								<p className="m-0 line-clamp-3 break-words font-semibold text-[length:var(--ask-title)] text-fg leading-snug">
+									{plainSnippet(line.text).text}
+								</p>
+							)}
+							{line.count > 1 && (
+								<p className="-mt-2 m-0 text-muted text-xs tabular-nums">
+									{t("attention.ask.count", { count: line.count })}
+								</p>
+							)}
+							<Glance view={view} />
+							<Button
+								className={`self-start ${ASK_BUTTON} max-sm:w-full`}
+								onClick={later}
+							>
+								{t(
+									ask.is === "act"
+										? "attention.ask.review"
+										: "attention.ask.answer",
+								)}
+							</Button>
+						</>
+					) : (
+						<>
+							{view.says && (
+								<p className="-mt-2 m-0 whitespace-pre-wrap break-words text-muted text-sm leading-normal">
+									{t("attention.ask.says", { text: view.says })}
+								</p>
+							)}
+							{view.exhibits.map((show, i) => (
+								<AskExhibit
+									// biome-ignore lint/suspicious/noArrayIndexKey: 一张卡里的次序固定
+									key={i}
+									show={show}
+								/>
+							))}
+							{ask.is === "questions" && (
+								<AskQuestions
+									threadId={entry.threadId}
+									ask={ask}
+									busy={busy !== null}
+									send={send}
+								/>
+							)}
+							{ask.is === "text" && (
+								<AskText
+									threadId={entry.threadId}
+									body={ask}
+									title={view.title}
+									busy={busy !== null}
+									send={send}
+								/>
+							)}
+							{ask.is === "form" && (
+								<div className="-mx-4 flex min-h-0 flex-col">
+									<AskFormBody
+										threadId={entry.threadId}
+										req={ask.req}
+										answer={(response) =>
+											send({ via: "ui", response }, t("attention.ask.sent"))
+										}
+									/>
+								</div>
+							)}
+							{view.footnote && (
+								<p
+									className={`-mt-1 m-0 text-xs ${view.expired ? "text-err" : "text-faint"}`}
+								>
+									{view.footnote}
+								</p>
+							)}
+							{detail && more && (
+								<div className="ask-swap border-border border-t pt-3.5 text-xs leading-relaxed">
+									{detail.facts.length > 0 && (
+										<dl className="m-0 grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5">
+											{detail.facts.map((f) => (
+												<div key={f.label} className="contents">
+													<dt className="text-faint">{f.label}</dt>
+													<dd className="m-0 min-w-0 whitespace-pre-wrap text-muted [overflow-wrap:anywhere]">
+														{f.value}
+													</dd>
+												</div>
+											))}
+										</dl>
+									)}
+									{detail.code && (
+										<pre className="m-0 mt-2.5 whitespace-pre-wrap rounded-sm bg-[var(--ask-box)] px-3 py-2 font-mono text-muted [overflow-wrap:anywhere]">
+											{detail.code}
+										</pre>
+									)}
+								</div>
+							)}
+						</>
+					)}
+				</Scoped>
+			</div>
+			{!later && lines > 0 && !over && (
+				<div className="pointer-events-none relative z-10 h-0 shrink-0">
+					<button
+						type="button"
+						data-ask-lines=""
+						onClick={(e) => {
+							// 这个按钮点了就没了，焦点先交回弹窗，不然后面的按键没人接
+							e.currentTarget
+								.closest<HTMLElement>("[role=dialog]")
+								?.focus({ preventScroll: true });
+							setFull(true);
+						}}
+						className={`ask-swap tap pointer-events-auto absolute left-1/2 inline-flex h-7 -translate-x-1/2 items-center gap-1 whitespace-nowrap rounded-full bg-panel px-3 font-medium text-fg text-xs tabular-nums shadow-sm ring-1 ring-border-strong transition-[background-color,scale] duration-150 hover:bg-raised active:scale-[0.97] ${note ? "bottom-1.5" : "bottom-5"}`}
+					>
+						{t("attention.ask.lines", { count: lines })}
+						<Icon name="chevronDown" size={11} aria-hidden />
+					</button>
+				</div>
+			)}
+			{!later && (note || detail || view.incomplete) && (
+				<div
+					className={`flex shrink-0 items-start gap-3 pt-3 ${pad} ${dialog ? "pb-4" : "pb-3"} ${dim}`}
+				>
+					<div className="flex min-w-0 flex-1 flex-col gap-1 font-medium text-sm leading-normal">
+						{note && (
+							<p
+								data-ask-note={note.tone}
+								className={`m-0 flex items-start gap-2 ${note.tone === "err" ? "text-err" : "text-warn-ink"}`}
+							>
+								<Icon
+									name="alert"
+									size={15}
+									aria-hidden
+									className="mt-[3px] shrink-0"
+								/>
+								<span className="min-w-0 break-words">{note.text}</span>
+							</p>
+						)}
+						{view.incomplete && (
+							<p
+								data-ask-incomplete={view.incomplete}
+								className="m-0 flex items-start gap-2 text-warn-ink"
+							>
+								<Icon
+									name="alert"
+									size={15}
+									aria-hidden
+									className="mt-[3px] shrink-0"
+								/>
+								<span className="min-w-0">
+									{t(
+										view.incomplete === "deny"
+											? "ui.gate.argsTruncated"
+											: "ui.approval.incomplete",
+									)}
+									{view.incomplete === "thread" && (
+										<Go
+											href={href}
+											className="ml-1.5 underline underline-offset-2 hover:text-fg"
+											{...(onOpen ? { onOpen } : {})}
+										>
+											{t("ui.approval.openThread")}
+										</Go>
+									)}
+								</span>
+							</p>
+						)}
+					</div>
+					{detail && (
+						<button
+							type="button"
+							aria-expanded={more}
+							onClick={() => setMore((v) => !v)}
+							className="tap inline-flex shrink-0 items-center gap-1 rounded-sm text-muted text-sm leading-normal transition-colors duration-150 hover:text-fg"
+						>
+							{t("attention.ask.detail")}
+							<Icon
+								name="chevronDown"
+								size={11}
+								aria-hidden
+								className={`transition-transform duration-200 ${more ? "rotate-180" : ""}`}
+							/>
+						</button>
+					)}
+				</div>
+			)}
+			{settled !== undefined ? (
+				<AskSettled text={settled} className={pad} />
+			) : footer !== undefined ? (
+				footer
+			) : (
+				!later &&
+				(ask.is === "act" || ask.is === "go" || failed) && (
+					<footer
+						className={`flex shrink-0 flex-wrap items-center justify-end gap-2 border-border/70 border-t ${pad} ${dialog ? "py-4" : "py-3"}`}
+					>
+						{failed && (
+							<div className="w-full">
+								<ErrorText error={failed.error} />
+							</div>
+						)}
+						{ask.is === "act" && (
+							<AskVerdict
+								act={ask}
+								busy={busy}
+								retry={failed?.reply}
+								send={send}
+							/>
+						)}
+						{ask.is === "go" && (
+							<div className="ask-acts flex w-full justify-end gap-2">
+								{ask.no && (
+									<Button
+										className={ASK_BUTTON}
+										busy={busy !== null}
+										onClick={() => ask.no && send(ask.no.reply, ask.no.denied)}
+									>
+										{ask.no.label}
+									</Button>
+								)}
+								<Go
+									href={href}
+									main
+									className="tap inline-flex h-8 items-center justify-center gap-1 rounded-md bg-accent px-3.5 font-medium text-accent-fg text-sm transition-[background-color,scale] duration-150 hover:brightness-105 active:scale-[0.985] max-sm:h-10 max-sm:flex-1 max-sm:rounded-full"
+									{...(onOpen ? { onOpen } : {})}
+								>
+									{ask.label}
+									<AskKey on>↵</AskKey>
+								</Go>
+							</div>
+						)}
+					</footer>
+				)
+			)}
+		</article>
+	);
+}
+
+const MARK_ICON: Record<AskMark, IconName> = {
+	delete: "trash",
+	pay: "wallet",
+	publish: "globe",
+	command: "terminal",
+	edit: "edit",
+	schedule: "calendar",
+	settings: "sliders",
+	send: "paperPlane",
+	connect: "plugs",
+	desk: "monitor",
+	size: "cpu",
+};
+
+/** 头像角上的小标：一眼看出是哪类事；颜色跟着按钮的轻重。 */
+function Mark({ view, big }: { view: AskView; big: boolean }): ReactNode {
+	const twice = view.body.is === "act" ? view.body.twice : undefined;
+	const tone =
+		twice === "red"
+			? "bg-err text-panel"
+			: twice === "amber"
+				? "bg-warn text-panel"
+				: "bg-ink text-panel";
+	return (
+		<span
+			aria-hidden
+			data-ask-mark={view.mark}
+			className={`-right-1 -bottom-1 absolute grid place-items-center rounded-full ring-2 ring-[var(--panel)] ${big ? "h-[18px] w-[18px]" : "h-4 w-4"} ${tone}`}
+		>
+			{view.mark && <Icon name={MARK_ICON[view.mark]} size={big ? 11 : 10} />}
+		</span>
+	);
+}
+
+/** 来自哪段对话：点开就去那里。 */
+function From({
+	href,
+	text,
+	onOpen,
+}: {
+	href: string;
+	text: string;
+	onOpen?: () => void;
+}): ReactNode {
+	return (
+		<Go
+			href={href}
+			className="tap mt-1 block max-w-full truncate rounded-xs text-left text-muted text-xs transition-colors duration-150 hover:text-fg"
+			{...(onOpen ? { onOpen } : {})}
+		>
+			{text}
+		</Go>
+	);
+}
+
+/** 去对话：列表里是链接；弹窗里先收起再走。 */
+function Go({
+	href,
+	className,
+	main = false,
+	onOpen,
+	children,
+}: {
+	href: string;
+	className: string;
+	/** 这张卡的主要动作，回车就是它 */
+	main?: boolean;
+	onOpen?: () => void;
+	children: ReactNode;
+}): ReactNode {
+	const mark = main ? { "data-ask-main": "" } : {};
+	return onOpen ? (
+		<button type="button" {...mark} className={className} onClick={onOpen}>
+			{children}
+		</button>
+	) : (
+		<Link to={href} {...mark} className={className}>
+			{children}
+		</Link>
+	);
+}
+
+/** 题目里的引用（图片、文件）要按那段对话取。 */
+function Scoped({
+	entry,
+	view,
+	children,
+}: {
+	entry: WaitingEntry;
+	view: AskView;
+	children: ReactNode;
+}): ReactNode {
+	const { body } = view;
+	return body.is === "questions" ? (
+		<AskScope
+			threadId={entry.threadId}
+			text={JSON.stringify(body.questions)}
+			libraryOnly={entry.question !== undefined}
+		>
+			{children}
+		</AskScope>
+	) : (
+		children
+	);
+}
+
+/** 首页上先看一眼是什么：命令、路径的头两行。 */
+function Glance({ view }: { view: AskView }): ReactNode {
+	const first = view.exhibits[0];
+	const text =
+		first?.is === "command" || first?.is === "code" || first?.is === "text"
+			? first.text
+			: first?.is === "paths"
+				? first.paths.join("\n")
+				: "";
+	if (!text) return null;
+	return (
+		<div className="rounded-md bg-[var(--ask-box)] px-3 py-2">
+			<p
+				className={`m-0 line-clamp-2 whitespace-pre-wrap text-muted text-xs leading-relaxed [overflow-wrap:anywhere] ${first?.is === "text" ? "" : "font-mono"}`}
+			>
+				{text}
+			</p>
+		</div>
+	);
+}
+
+/** 首页上能就地答的：只有一题、点选项就答，题目和选项都不长。其余点开再答。 */
+const HOME_CHARS = 120;
+export function fitsHome(view: AskView): boolean {
+	const { body } = view;
+	if (body.is === "go") return true;
+	if (body.is !== "questions" || body.questions.length !== 1) return false;
+	const q = body.questions[0];
+	return (
+		q !== undefined &&
+		!q.multi &&
+		q.options.length > 0 &&
+		q.options.length <= 4 &&
+		q.question.length <= HOME_CHARS &&
+		q.question.split("\n").length <= 3 &&
+		q.options.every((o) => !o.preview && o.label.length <= 40)
+	);
+}

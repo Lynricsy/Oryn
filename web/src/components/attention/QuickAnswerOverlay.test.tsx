@@ -1,11 +1,11 @@
 /**
  * 快答浮层（T05）与等待队列的应用级接线（T10、T19）：T60「审代码时两条线程待答、手机先答一条」——另一端作答后原处
- * 说明、不自动换卡，怎么按都不提交，点「下一条」才换；数字键作答且按键、点按都不落到新卡；输入法组字中的回车不响应；Esc 还焦点；预览不发 focus、不标已读；标题计数。
+ * 说明、不自动换卡，怎么按都不提交，点「下一件」才换；数字键作答且按键、点按都不落到新卡；要点两次的不接回车；
+ * 输入法组字中的回车不响应；Esc 还焦点；预览不发 focus、不标已读；标题计数。
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
 	act,
-	cleanup,
 	fireEvent,
 	render,
 	screen,
@@ -31,6 +31,7 @@ import {
 	openQuickAnswer,
 	QuickAnswerHost,
 } from "./QuickAnswerOverlay";
+import { answeredStore } from "./waiting-queue";
 
 const NOW = Date.now();
 
@@ -61,9 +62,10 @@ function input(id: string, threadId: string, waitedMin: number) {
 		deliveries: [],
 		quickAnswer: {
 			question: `问题 ${threadId}`,
+			ask: true,
 			options: [
-				{ i: 0, label: "允许", role: "yes" },
-				{ i: 1, label: "拒绝", role: "no" },
+				{ i: 0, label: "本机" },
+				{ i: 1, label: "服务器" },
 			],
 		},
 	} satisfies Schemas["Notification"];
@@ -148,6 +150,7 @@ beforeEach(() => {
 
 afterEach(() => {
 	act(() => closeQuickAnswer());
+	answeredStore.setState(new Set(), true);
 	waiting = [];
 	answerGate = null;
 	resolved = false;
@@ -159,6 +162,12 @@ afterEach(() => {
 });
 
 const card = () => document.querySelector("[data-quick-card]");
+/** 答完要停一下给人看结果，再换下一件 */
+const shows = (key: string) =>
+	waitFor(() => expect(card()?.getAttribute("data-quick-card")).toBe(key), {
+		timeout: 3000,
+	});
+const option = () => screen.getByRole("button", { name: /^本机/ });
 const dialog = () => screen.getByRole("dialog");
 const gone = () => document.querySelector("[data-quick-gone]");
 const elsewhere = (id: string) =>
@@ -168,6 +177,9 @@ const press = (key: string, init: KeyboardEventInit = {}) => {
 	fireEvent.keyDown(document.activeElement ?? dialog(), { key, code, ...init });
 	fireEvent.keyUp(document.activeElement ?? dialog(), { key, code });
 };
+/** 刚出现的审批先不接点击（上一张的按钮正好换到手指下面）：把时间拨过去 */
+const ripe = () =>
+	vi.spyOn(performance, "now").mockReturnValue(performance.now() + 1000);
 /** 提交是异步的：留出请求发出的时间再断言没有发 */
 const settle = () => act(() => new Promise((r) => setTimeout(r, 30)));
 /** 真的鼠标 / 触屏点按（`detail` 为连击次数；键盘与读屏的激活为 0） */
@@ -177,24 +189,23 @@ const tap = (el: Element, detail = 1) => {
 };
 
 describe("快答浮层", () => {
-	it("另一端答掉当前一条：原处说明、不换成下一张审批，按键与点击都不提交；点「下一条」后才能作答", async () => {
+	it("另一端答掉当前一条：原处说明、不换成下一张审批，按键与点击都不提交；点「下一件」后才能作答", async () => {
 		const focus = vi.spyOn(realtime, "focus");
 		mount();
 		act(() => openQuickAnswer());
 		// 等得最久的在前
 		expect(card()?.getAttribute("data-quick-card")).toBe("thread:a");
-		expect(dialog()).toHaveTextContent("第 1 / 2 项");
-		const oldYes = screen.getByRole("button", { name: "是" });
+		expect(dialog()).toHaveTextContent("第 1 / 2 件");
+		const oldYes = option();
 		// 手机先答了 a：WS notifications.resolved 先到，线程状态还没变
 		elsewhere("n-a");
 		expect(card()).toBeNull();
 		expect(gone()).toHaveTextContent("线程 a");
-		expect(gone()).toHaveTextContent("已在别处作答");
+		expect(gone()).toHaveTextContent("这件不用答了");
 		press("1");
 		press("Enter");
 		press("1", { repeat: true });
 		fireEvent.click(oldYes, { detail: 1 });
-		expect(screen.queryByRole("button", { name: "是" })).toBeNull();
 		await settle();
 		// 晚几秒再按也一样：不靠冷却时间
 		vi.spyOn(performance, "now").mockReturnValue(performance.now() + 60_000);
@@ -208,9 +219,11 @@ describe("快答浮层", () => {
 		expect(reads).toBe(0);
 		expect(screen.getByTestId("where")).toHaveTextContent("/inbox");
 
-		tap(screen.getByRole("button", { name: "下一条" }));
+		tap(screen.getByRole("button", { name: "下一件" }));
 		expect(card()?.getAttribute("data-quick-card")).toBe("thread:b");
-		expect(dialog()).toHaveTextContent("第 1 / 1 项");
+		// 只剩这一件：不写第几件，也没有「先跳过」
+		expect(dialog()).not.toHaveTextContent("第 1");
+		expect(screen.queryByRole("button", { name: "先跳过" })).toBeNull();
 		press("1");
 		await waitFor(() => expect(answers).toEqual(["n-b"]));
 	});
@@ -236,13 +249,13 @@ describe("快答浮层", () => {
 		elsewhere("n-b");
 		press("1");
 		expect(gone()).toHaveTextContent("线程 a");
-		tap(screen.getByRole("button", { name: "下一条" }));
+		tap(screen.getByRole("button", { name: "下一件" }));
 		expect(card()?.getAttribute("data-quick-card")).toBe("thread:c");
 		elsewhere("n-c");
 		press("1");
 		await settle();
 		expect(gone()).toHaveTextContent("线程 c");
-		expect(screen.queryByRole("button", { name: "下一条" })).toBeNull();
+		expect(screen.queryByRole("button", { name: "下一件" })).toBeNull();
 		expect(answers).toEqual([]);
 	});
 
@@ -288,32 +301,30 @@ describe("快答浮层", () => {
 		// 手指已按在浮层上，这时上一张的回执到了、换成 b
 		fireEvent.pointerDown(dialog());
 		await act(async () => release());
-		await waitFor(() =>
-			expect(card()?.getAttribute("data-quick-card")).toBe("thread:b"),
-		);
-		fireEvent.click(screen.getByRole("button", { name: "是" }), { detail: 1 });
+		await shows("thread:b");
+		fireEvent.click(option(), { detail: 1 });
 		await settle();
 		expect(answers).toEqual(["n-a"]);
-		tap(screen.getByRole("button", { name: "是" }));
+		tap(option());
 		await waitFor(() => expect(answers).toEqual(["n-a", "n-b"]));
 	});
 
-	it("双击「下一条」：第二下落在新卡的选项上也不作答", async () => {
+	it("双击「下一件」：第二下落在新卡的选项上也不作答", async () => {
 		mount();
 		act(() => openQuickAnswer());
 		elsewhere("n-a");
-		tap(screen.getByRole("button", { name: "下一条" }), 1);
-		tap(screen.getByRole("button", { name: "是" }), 2);
+		tap(screen.getByRole("button", { name: "下一件" }), 1);
+		tap(option(), 2);
 		await settle();
 		expect(answers).toEqual([]);
-		tap(screen.getByRole("button", { name: "是" }), 1);
+		tap(option(), 1);
 		await waitFor(() => expect(answers).toEqual(["n-b"]));
 	});
 
 	it("按着时卡被别处答掉，松开落在遮罩上：浮层不关", () => {
 		mount();
 		act(() => openQuickAnswer());
-		fireEvent.pointerDown(screen.getByRole("button", { name: "是" }));
+		fireEvent.pointerDown(option());
 		elsewhere("n-a");
 		const scrim = dialog().parentElement?.firstElementChild as HTMLElement;
 		fireEvent.click(scrim, { detail: 1 });
@@ -380,30 +391,12 @@ describe("快答浮层", () => {
 		},
 	);
 
-	it("触屏没有数字键与 Esc：不写按键提示", () => {
-		mount();
-		act(() => openQuickAnswer());
-		expect(dialog()).toHaveTextContent("Esc 关闭");
-		cleanup();
-		vi.stubGlobal("matchMedia", (q: string) => ({
-			matches: q.includes("coarse"),
-			addEventListener: () => undefined,
-			removeEventListener: () => undefined,
-		}));
-		mount();
-		act(() => openQuickAnswer());
-		expect(dialog()).not.toHaveTextContent("Esc 关闭");
-		expect(card()).not.toBeNull();
-	});
-
-	it("数字键作答，答完显示下一条；上一张卡按着的键不落到新卡，松开后才接受", async () => {
+	it("数字键作答，答完显示下一件；上一张卡按着的键不落到新卡，松开后才接受", async () => {
 		mount();
 		act(() => openQuickAnswer());
 		const el = dialog();
 		fireEvent.keyDown(el, { key: "1", code: "Digit1" });
-		await waitFor(() =>
-			expect(card()?.getAttribute("data-quick-card")).toBe("thread:b"),
-		);
+		await shows("thread:b");
 		expect(answers).toEqual(["n-a"]);
 		// 还没松开：再来一次按下（含自动重复）都不算
 		fireEvent.keyDown(dialog(), { key: "1", code: "Digit1" });
@@ -417,19 +410,97 @@ describe("快答浮层", () => {
 		await waitFor(() => expect(answers).toEqual(["n-a", "n-b"]));
 	});
 
-	it("输入法组字中的回车不响应；普通回车去处理（跳到该线程）", () => {
+	/** 只有「是 / 否」的一件：审批、确认 */
+	const decide = (high = false) =>
+		notificationsStore.setState({
+			items: [
+				{
+					...input("n-a", "a", 20),
+					quickAnswer: {
+						question: "发布这一版",
+						...(high ? { high } : {}),
+						options: [
+							{ i: 0, label: "Yes", role: "yes" },
+							{ i: 1, label: "No", role: "no" },
+						],
+					},
+				},
+				input("n-b", "b", 5),
+			],
+			loaded: true,
+		});
+
+	it("输入法组字中的回车不响应；普通回车就是主要的那个按钮，点一次", async () => {
+		decide();
 		mount();
 		act(() => openQuickAnswer());
 		fireEvent.keyDown(dialog(), { key: "Enter", isComposing: true });
 		fireEvent.keyDown(dialog(), { key: "Enter", keyCode: 229 });
-		expect(screen.getByTestId("where")).toHaveTextContent("/inbox");
-		expect(screen.queryByRole("dialog")).not.toBeNull();
-		fireEvent.keyDown(dialog(), { key: "Enter" });
-		expect(screen.getByTestId("where")).toHaveTextContent("/t/a");
-		expect(screen.queryByRole("dialog")).toBeNull();
+		await settle();
+		expect(answers).toEqual([]);
+		ripe();
+		press("Enter");
+		await waitFor(() => expect(answers).toEqual(["n-a"]));
+		await waitFor(() => expect(dialog()).toHaveTextContent("允许了"));
+		// 停着给人看结果的时候再按，不会再交一次
+		press("Enter");
+		await shows("thread:b");
+		expect(answers).toEqual(["n-a"]);
 	});
 
-	it("工作线程的桌面请求（登录）只给「去电脑上操作」：数字键与按钮都不能替用户点「完成」", async () => {
+	it("自己写一句：拼音组字时按回车是上屏，不发出去；写完再按才发，只发一次", async () => {
+		mount();
+		act(() => openQuickAnswer());
+		ripe();
+		tap(screen.getByRole("button", { name: "说别的" }));
+		const box = await screen.findByRole("textbox", { name: "说别的" });
+		fireEvent.compositionStart(box);
+		fireEvent.change(box, { target: { value: "xian fang" } });
+		fireEvent.keyDown(box, { key: "Enter", isComposing: true, keyCode: 229 });
+		fireEvent.compositionEnd(box);
+		fireEvent.change(box, { target: { value: "先放着" } });
+		// WebKit 在上屏之后还会补发一次
+		fireEvent.keyDown(box, { key: "Enter", keyCode: 229 });
+		await settle();
+		expect(answers).toEqual([]);
+		expect(box).toHaveValue("先放着");
+		await waitFor(() => {
+			fireEvent.keyDown(box, { key: "Enter", keyCode: 13 });
+			expect(answers).toEqual(["n-a"]);
+		});
+		fireEvent.keyDown(box, { key: "Enter", keyCode: 13 });
+		await settle();
+		expect(answers).toEqual(["n-a"]);
+	});
+
+	it("高风险点两次：第一下只变字，紧接着的第二下不算，回车怎么按都不批准", async () => {
+		decide(true);
+		mount();
+		act(() => openQuickAnswer());
+		const t0 = performance.now();
+		const clock = vi.spyOn(performance, "now").mockReturnValue(t0 + 1000);
+		const yes = () =>
+			document.querySelector('[data-approval="approve"]') as HTMLElement;
+		press("Enter");
+		tap(yes());
+		expect(yes()).toHaveAttribute("data-twice", "amber");
+		clock.mockReturnValue(t0 + 1200);
+		tap(yes());
+		await settle();
+		expect(answers).toEqual([]);
+		// 焦点在按钮上时，浏览器会把回车当点击：要拦下
+		clock.mockReturnValue(t0 + 2200);
+		yes().focus();
+		expect(fireEvent.keyDown(yes(), { key: "Enter", code: "Enter" })).toBe(
+			false,
+		);
+		await settle();
+		expect(answers).toEqual([]);
+		tap(yes());
+		await waitFor(() => expect(answers).toEqual(["n-a"]));
+	});
+
+	it("工作线程的桌面请求（登录）只给「去桌面上操作」：数字键与按钮都不能替用户点「完成」", async () => {
 		indexStore.getState().setAll([th("a", 20)], 1);
 		notificationsStore.setState({
 			items: [{ ...input("n-a", "a", 20), quickAnswer: DESKTOP_QUICK }],
@@ -438,16 +509,16 @@ describe("快答浮层", () => {
 		mount();
 		act(() => openQuickAnswer());
 		expect(card()?.getAttribute("data-quick-card")).toBe("thread:a");
-		expect(screen.queryByRole("group")).toBeNull();
+		expect(document.querySelector("[data-ask-option]")).toBeNull();
 		expect(screen.queryByRole("button", { name: /完成/ })).toBeNull();
 		fireEvent.keyDown(dialog(), { key: "1", code: "Digit1" });
 		await act(() => new Promise((r) => setTimeout(r, 30)));
 		expect(answers).toEqual([]);
-		fireEvent.click(screen.getByRole("button", { name: /去电脑上操作/ }));
+		fireEvent.click(screen.getByRole("button", { name: /去桌面上操作/ }));
 		expect(screen.getByTestId("where")).toHaveTextContent("/t/a");
 	});
 
-	it("Bot 的桌面请求（不论卡的种类）只给「去处理」，普通 Bot 提问照常数字键作答", async () => {
+	it("Bot 的桌面请求（不论卡的种类）只给去它的电脑，普通 Bot 提问照常数字键作答", async () => {
 		indexStore.getState().setAll([], 1);
 		notificationsStore.setState({ items: [], loaded: true });
 		const ask = (
@@ -485,17 +556,17 @@ describe("快答浮层", () => {
 		act(() => openQuickAnswer());
 		for (const key of ["desktop_ask:req-desk", "ask:req-desk2"]) {
 			expect(card()?.getAttribute("data-quick-card")).toBe(key);
-			expect(screen.queryByRole("group")).toBeNull();
+			expect(document.querySelector("[data-ask-option]")).toBeNull();
 			fireEvent.keyDown(dialog(), { key: "1", code: "Digit1" });
 			fireEvent.keyUp(dialog(), { key: "1", code: "Digit1" });
-			fireEvent.click(screen.getByRole("button", { name: "跳过" }));
+			fireEvent.click(screen.getByRole("button", { name: "先跳过" }));
 		}
 		expect(card()?.getAttribute("data-quick-card")).toBe("ask:req-plain");
 		fireEvent.keyDown(dialog(), { key: "1", code: "Digit1" });
 		await waitFor(() => expect(answers).toEqual(["n-plain"]));
 	});
 
-	it("助手的确认卡：标题和首页同一句；批准前看得到时间、请求、提示词全文；卡面没写全的附原文，认不出的照原文", async () => {
+	it("助手的确认卡：批准前看得到时间和提示词全文；接口请求收在「详情」；看不全的写明，认不出的照原文", async () => {
 		indexStore.getState().setAll([], 1);
 		notificationsStore.setState({ items: [], unread: 0 });
 		const long = Array.from({ length: 60 }, (_, i) => `第 ${i} 行`).join("\n");
@@ -556,35 +627,34 @@ describe("快答浮层", () => {
 		mount();
 		await waitFor(() => expect(document.title).toBe("(5) Oryn"));
 		act(() => openQuickAnswer());
-		const partial = () => document.querySelector("[data-quick-partial]");
-		expect(screen.getByRole("heading")).toHaveTextContent(
-			"新建定时「检查备份」",
-		);
-		// 弹窗标题已写要建哪个定时，正文只留时间
-		expect(
-			screen.getByText(`${formatDateTime(at)} 运行一次`),
-		).toBeInTheDocument();
+		const title = () => card()?.querySelector("h3")?.textContent;
+		const cut = () => document.querySelector("[data-ask-incomplete]");
+		const skip = () =>
+			fireEvent.click(screen.getByRole("button", { name: "先跳过" }));
+		expect(title()).toBe("新建定时「检查备份」");
+		const [day, time] = [formatDateTime(at), /\d{1,2}:\d{2}/];
+		expect(card()).toHaveTextContent(time.exec(day)?.[0] ?? "没有时间");
 		expect(card()).toHaveTextContent("第 59 行");
 		expect(card()).not.toHaveTextContent(/The assistant wants|Do create/);
-		expect(partial()).toBeNull();
-		fireEvent.click(screen.getByRole("button", { name: "跳过" }));
-		expect(screen.getByRole("heading").textContent).toBe("删除线程 · 旧清单");
+		expect(cut()).toBeNull();
+		skip();
+		expect(title()).toBe("删除线程 · 旧清单");
+		expect(card()).not.toHaveTextContent("DELETE /api");
+		fireEvent.click(screen.getByRole("button", { name: "详情" }));
 		expect(card()).toHaveTextContent("DELETE /api/v1/threads/T-0193a1b2-0000");
-		expect(partial()).not.toBeNull();
-		fireEvent.click(screen.getByRole("button", { name: "跳过" }));
+		// 对话以外照样能批，只写明内容不完整
+		expect(cut()).not.toBeNull();
+		expect(document.querySelector('[data-approval="approve"]')).toBeEnabled();
+		skip();
 		expect(card()).toHaveTextContent("The assistant wants to other.");
-		expect(partial()).not.toBeNull();
-		fireEvent.click(screen.getByRole("button", { name: "跳过" }));
-		expect(screen.getByRole("heading")).toHaveTextContent(
-			"删除定时「检查备份」",
-		);
-		expect(card()).toHaveTextContent("The assistant wants to drop (sch_A).");
-		expect(card()).not.toHaveTextContent("Do drop");
-		fireEvent.click(screen.getByRole("button", { name: "跳过" }));
+		skip();
+		expect(title()).toBe("删除定时「检查备份」");
+		expect(card()).toHaveTextContent("删了找不回来");
+		skip();
 		expect(card()).toHaveTextContent("The assistant wants to future (id_9).");
 	});
 
-	it("同一线程两个待答请求，另一端答掉新的那个：线程不出列，点「下一条」后作答旧的那个", async () => {
+	it("同一线程两个待答请求，另一端答掉新的那个：线程不出列，点「下一件」后作答旧的那个", async () => {
 		indexStore.getState().setAll([th("a", 20)], 1);
 		notificationsStore.setState({
 			items: [input("n-a2", "a", 5), input("n-a1", "a", 20)],
@@ -592,11 +662,10 @@ describe("快答浮层", () => {
 		});
 		mount();
 		act(() => openQuickAnswer());
-		expect(dialog()).toHaveTextContent("第 1 / 1 项");
 		elsewhere("n-a2");
 		press("1");
 		expect(card()).toBeNull();
-		fireEvent.click(screen.getByRole("button", { name: "下一条" }));
+		fireEvent.click(screen.getByRole("button", { name: "下一件" }));
 		expect(card()?.getAttribute("data-quick-card")).toBe("thread:a");
 		expect(document.title).toBe("(1) Oryn");
 		fireEvent.keyDown(dialog(), { key: "1", code: "Digit1" });
@@ -611,85 +680,75 @@ describe("快答浮层", () => {
 		fireEvent.keyDown(dialog(), { key: "1", code: "Digit1" });
 		fireEvent.keyUp(dialog(), { key: "1", code: "Digit1" });
 		await waitFor(() => expect(answers).toEqual(["n-a"]));
-		const skip = () => screen.getByRole("button", { name: "跳过" });
+		const skip = () => screen.getByRole("button", { name: "先跳过" });
 		fireEvent.click(skip());
 		expect(card()?.getAttribute("data-quick-card")).toBe("thread:b");
 		fireEvent.click(skip());
+		// 都跳过了：从列出来的里面点回 a
+		tap(screen.getByRole("button", { name: /问题 a/ }));
 		expect(card()?.getAttribute("data-quick-card")).toBe("thread:a");
 		// 重新挂载的卡仍显示提交中：按钮禁用，数字键与点按都不再提交
-		expect(screen.getByRole("button", { name: "是" })).toHaveAttribute(
-			"aria-busy",
-			"true",
-		);
+		expect(option()).toBeDisabled();
 		fireEvent.keyDown(dialog(), { key: "1", code: "Digit1" });
-		fireEvent.click(screen.getByRole("button", { name: "是" }));
+		fireEvent.click(option());
 		await act(() => new Promise((r) => setTimeout(r, 30)));
 		expect(answers).toEqual(["n-a"]);
 		await act(async () => release());
-		await waitFor(() =>
-			expect(card()?.getAttribute("data-quick-card")).toBe("thread:b"),
-		);
+		await shows("thread:b");
 	});
 
-	it("长按回车作答：换卡后按着的回车（含自动重复）不打开下一张卡，也不激活新卡的按钮；松开后才响应", async () => {
+	it("长按回车批准：换卡后按着的回车（含自动重复）不落到下一张，松开后才响应", async () => {
+		decide();
+		notificationsStore.setState((st) => ({
+			items: st.items.map((n) => ({
+				...n,
+				quickAnswer: st.items.find((x) => x.id === "n-a")?.quickAnswer,
+			})),
+		}));
 		mount();
 		act(() => openQuickAnswer());
-		const yes = screen.getByRole("button", { name: "是" });
-		yes.focus();
-		// 回车在按钮上：浏览器的键盘激活即点击
-		expect(fireEvent.keyDown(yes, { key: "Enter", code: "Enter" })).toBe(true);
-		fireEvent.click(yes);
-		await waitFor(() =>
-			expect(card()?.getAttribute("data-quick-card")).toBe("thread:b"),
-		);
+		ripe();
+		fireEvent.keyDown(dialog(), { key: "Enter", code: "Enter" });
+		await shows("thread:b");
 		expect(answers).toEqual(["n-a"]);
-		// 焦点回到浮层，回车还按着
 		fireEvent.keyDown(dialog(), { key: "Enter", code: "Enter", repeat: true });
 		fireEvent.keyDown(dialog(), { key: "Enter", code: "Enter" });
-		expect(screen.getByTestId("where")).toHaveTextContent("/inbox");
-		const yesB = screen.getByRole("button", { name: "是" });
-		expect(
-			fireEvent.keyDown(yesB, { key: "Enter", code: "Enter", repeat: true }),
-		).toBe(false);
+		await settle();
+		expect(answers).toEqual(["n-a"]);
 		fireEvent.keyUp(dialog(), { key: "Enter", code: "Enter" });
-		fireEvent.keyDown(dialog(), { key: "Enter", code: "Enter" });
-		expect(screen.getByTestId("where")).toHaveTextContent("/t/b");
+		ripe();
+		press("Enter");
+		await waitFor(() => expect(answers).toEqual(["n-a", "n-b"]));
 	});
 
-	it("长审批：问题正文在独立的可聚焦滚动区里，选项与底部操作不在其中；Tab 在浮层内循环", () => {
-		const long = Array.from({ length: 80 }, (_, i) => `rm -rf /tmp/x${i}`).join(
-			"\n",
-		);
-		notificationsStore.setState({
-			items: [
-				{
-					...input("n-a", "a", 20),
-					quickAnswer: { ...input("n-a", "a", 20).quickAnswer, question: long },
-				},
-				input("n-b", "b", 5),
-			],
-			loaded: true,
-		});
+	it("Tab 在浮层内循环，不跑到页面上的草稿框", () => {
 		mount();
 		act(() => openQuickAnswer());
-		const scroller = document.querySelector<HTMLElement>("[data-quick-scroll]");
-		expect(scroller?.textContent).toContain("rm -rf /tmp/x79");
-		expect(scroller?.tabIndex).toBe(0);
-		const group = screen.getByRole("group");
-		expect(scroller?.contains(group)).toBe(false);
-		const go = screen.getByRole("button", { name: /去处理/ });
-		expect(scroller?.contains(go)).toBe(false);
-		// 最后一个可聚焦元素上按 Tab 回到浮层里的第一个，不跑到页面上的草稿框
-		go.focus();
-		fireEvent.keyDown(go, { key: "Tab", code: "Tab" });
-		expect(dialog().contains(document.activeElement)).toBe(true);
-		expect(document.activeElement).not.toBe(go);
-		fireEvent.keyDown(document.activeElement as HTMLElement, {
+		const all = [...dialog().querySelectorAll<HTMLElement>("button, a[href]")];
+		const last = all.at(-1) as HTMLElement;
+		last.focus();
+		fireEvent.keyDown(last, { key: "Tab", code: "Tab" });
+		expect(document.activeElement).toBe(all[0]);
+		fireEvent.keyDown(all[0] as HTMLElement, {
 			key: "Tab",
 			code: "Tab",
 			shiftKey: true,
 		});
-		expect(document.activeElement).toBe(go);
+		expect(document.activeElement).toBe(last);
+	});
+
+	it("走到头：跳过的列出来，点哪件就从哪件接着答；都答完写件数", async () => {
+		mount();
+		act(() => openQuickAnswer());
+		fireEvent.click(screen.getByRole("button", { name: "先跳过" }));
+		press("1");
+		await waitFor(
+			() => expect(dialog()).toHaveTextContent("答了 1 件，1 件留着"),
+			{ timeout: 3000 },
+		);
+		expect(answers).toEqual(["n-b"]);
+		tap(screen.getByRole("button", { name: /问题 a/ }));
+		await shows("thread:a");
 	});
 
 	it("开着浮层时换了页（提示里的「打开」）：浮层关掉，不盖在新页面上", () => {
@@ -752,7 +811,7 @@ describe("快答浮层", () => {
 			const focused = document.activeElement as Element;
 			expect(dialog()).toContainElement(focused as HTMLElement);
 			fireEvent.keyDown(focused, { key: "Enter", code: "Enter", repeat: true });
-			tap(screen.getByRole("button", { name: "是" }), 2);
+			tap(option(), 2);
 			await settle();
 			expect(answers).toEqual([]);
 			expect(screen.getByTestId("where")).toHaveTextContent("/inbox");

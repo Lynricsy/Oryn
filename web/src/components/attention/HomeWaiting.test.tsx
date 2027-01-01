@@ -1,6 +1,13 @@
-/** 手机首页的待处理：能就地回答的只有普通提问；审批只给进去看；最多三件；列表刚变过时不接点击；没有就不占地方。 */
+/** 手机首页的待处理：选一个就答的就地答；审批和长问题点开弹窗再看；最多三件；列表刚变过时不接点击；没有就不占地方。 */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import {
+	act,
+	fireEvent,
+	render,
+	screen,
+	waitFor,
+	within,
+} from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { attentionKeys } from "../../api/attention-queries";
@@ -9,6 +16,8 @@ import i18n from "../../i18n";
 import { notificationsStore } from "../../state/notifications";
 import { indexStore } from "../../state/stores";
 import { HomeWaiting } from "./HomeWaiting";
+import { closeQuickAnswer, QuickAnswerHost } from "./QuickAnswerOverlay";
+import { answeredStore } from "./waiting-queue";
 
 const NOW = Date.now();
 type Quick = Schemas["NotificationQuickAnswer"];
@@ -81,6 +90,7 @@ afterEach(() => {
 	vi.unstubAllGlobals();
 	indexStore.setState({ threads: {} });
 	notificationsStore.setState({ items: [] });
+	answeredStore.setState(new Set(), true);
 });
 
 function show(
@@ -103,37 +113,45 @@ function show(
 		<QueryClientProvider client={client}>
 			<MemoryRouter>
 				<HomeWaiting />
+				<QuickAnswerHost />
 			</MemoryRouter>
 		</QueryClientProvider>,
 	);
 }
 const rows = () => screen.getAllByRole("listitem");
-const REVIEW = /查看并决定|Review and decide/;
+const REVIEW = "看内容";
 
-it("普通提问就地回答；审批没有允许按钮，只能进去看", async () => {
-	show([th("a", 9), th("b", 5)], [note("a", 9, APPROVE), note("b", 5, ASK)]);
-	const [approve, ask] = rows() as [HTMLElement, HTMLElement];
-	expect(within(approve).queryAllByRole("button")).toEqual([]);
+it("普通提问就地回答，答完写一句再收起；审批这里没有允许按钮，点开弹窗从这一件看起", async () => {
+	show([th("a", 9), th("b", 5)], [note("a", 9, ASK), note("b", 5, APPROVE)]);
+	const [ask, approve] = rows() as [HTMLElement, HTMLElement];
+	expect(approve.querySelector('[data-approval="approve"]')).toBeNull();
 	expect(approve).toHaveTextContent("rm -rf build");
-	expect(within(approve).getByRole("link", { name: REVIEW })).toHaveAttribute(
-		"href",
-		"/t/a",
-	);
 	await act(async () => {
-		fireEvent.click(within(ask).getByRole("button", { name: "Redis" }));
+		fireEvent.click(within(ask).getByRole("button", { name: /^Redis/ }));
 	});
-	expect(answers).toEqual([{ id: "n-b", option: 1 }]);
-	expect(rows()).toHaveLength(1);
+	expect(answers).toEqual([{ id: "n-a", option: 1 }]);
+	expect(rows()[0]).toHaveTextContent("你选了：Redis");
+	await waitFor(() => expect(rows()).toHaveLength(1), { timeout: 3000 });
+	clock += 1000;
+	fireEvent.click(screen.getByRole("button", { name: REVIEW }));
+	expect(
+		document
+			.querySelector("[data-quick-card]")
+			?.getAttribute("data-quick-card"),
+	).toBe("thread:b");
+	act(() => closeQuickAnswer());
 });
 
-it("最后一件答完，这一块立刻消失，不等线程状态跟上", () => {
+it("别处答掉最后一件，这一块收起，不等线程状态跟上", async () => {
 	const { container } = show([th("a", 9)], [note("a", 9, ASK)]);
 	expect(rows()).toHaveLength(1);
 	act(() => notificationsStore.getState().onResolved(["n-a"], NOW));
-	expect(container).toBeEmptyDOMElement();
+	await waitFor(() =>
+		expect(container.querySelector("[data-home-waiting]")).toBeNull(),
+	);
 });
 
-it("说不全的长问题、带是否角色的确认都不给按钮", () => {
+it("很长的问题、带是否角色的确认都不在这里答", () => {
 	show(
 		[th("a", 9), th("b", 5)],
 		[
@@ -147,8 +165,32 @@ it("说不全的长问题、带是否角色的确认都不给按钮", () => {
 			}),
 		],
 	);
-	expect(screen.getAllByRole("link", { name: REVIEW })).toHaveLength(2);
-	expect(screen.queryByRole("button", { name: "SQLite" })).toBeNull();
+	expect(screen.getByRole("button", { name: "去回答" })).toBeVisible();
+	expect(screen.getByRole("button", { name: REVIEW })).toBeVisible();
+	expect(screen.queryByRole("button", { name: /^SQLite/ })).toBeNull();
+});
+
+it("几题连着问：写第一题和共几题", () => {
+	show(
+		[th("a", 9)],
+		[
+			{
+				...note("a", 9, ASK),
+				quickAnswer: undefined,
+				request: {
+					type: "extension_ui_request",
+					id: "ui-1",
+					method: "ask",
+					questions: [
+						{ id: "x", question: "缓存放哪一层？", options: [] },
+						{ id: "y", question: "多久过期？", options: [] },
+					],
+				},
+			} as Schemas["Notification"],
+		],
+	);
+	expect(rows()[0]).toHaveTextContent("缓存放哪一层？");
+	expect(rows()[0]).toHaveTextContent("共 2 题");
 });
 
 it("最多三件：等得最久的在前，未读的出错排在后面，其余去收件箱", () => {
@@ -164,11 +206,11 @@ it("最多三件：等得最久的在前，未读的出错排在后面，其余�
 		],
 		[note("a", 3, ASK), note("b", 8, ASK)],
 	);
-	expect(rows().map((r) => r.querySelector("span")?.textContent)).toEqual([
-		"线程 b",
-		"线程 a",
-		"线程 e1",
-	]);
+	const all = rows();
+	expect(all).toHaveLength(3);
+	expect(all[0]).toHaveTextContent("线程 b");
+	expect(all[1]).toHaveTextContent("线程 a");
+	expect(all[2]).toHaveTextContent("线程 e1");
 	expect(
 		screen.getByRole("link", {
 			name: i18n.t("attention.home.all"),
@@ -179,7 +221,8 @@ it("最多三件：等得最久的在前，未读的出错排在后面，其余�
 it("上一件刚在别处答掉、按钮换了位置：这一下不算数", async () => {
 	show([th("a", 9), th("b", 5)], [note("a", 9, ASK), note("b", 5, ASK)]);
 	act(() => notificationsStore.getState().onResolved(["n-a"], NOW));
-	const redis = () => screen.getByRole("button", { name: "Redis" });
+	const redis = () =>
+		screen.getAllByRole("button", { name: /^Redis/ }).at(-1) as HTMLElement;
 	await act(async () => {
 		fireEvent.click(redis());
 	});

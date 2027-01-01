@@ -517,7 +517,7 @@ test("收件箱：指针停在长选项上，整页照常往下滚", async ({ pa
 		}),
 	);
 	await page.goto("/inbox");
-	const card = page.locator("[data-attention-card]", {
+	const card = page.locator("[data-ask-card]", {
 		has: page.getByText("第 14 项", { exact: true }),
 	});
 	const first = card.getByText("第 1 项", { exact: true });

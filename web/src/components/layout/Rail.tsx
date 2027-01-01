@@ -74,6 +74,7 @@ export function Rail(): ReactNode {
 							glyph: null,
 							unread: tabs.assistantUnread,
 						},
+						waiting: tabs.waiting,
 						conn: tabs.conn === "open" ? null : tabs.connTone,
 					}),
 					selected: tabs.section,

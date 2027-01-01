@@ -29,10 +29,12 @@ import type { Schemas, Thread, ThreadState } from "../../api/client";
 import { qk, useArchivedThreads, useProjects } from "../../api/queries";
 import { useSchedules } from "../../api/schedule-queries";
 import { type Space, useSpaces } from "../../api/space-queries";
+import { askedLine } from "../../lib/ask-view";
 import { workThreadPath } from "../../lib/bots";
 import { useContextTarget } from "../../lib/context-menu/registry";
 import { formatRelative } from "../../lib/format";
 import { activityOf, promptedAt, waitingInputOf } from "../../lib/inbox";
+import { plainSnippet } from "../../lib/plain-snippet";
 import { subagentPath } from "../../lib/subagent-path";
 import { hueVar, threadHue } from "../../lib/thread-color";
 import { threadFailure } from "../../lib/thread-failure";
@@ -49,8 +51,8 @@ import { useNotifications } from "../../state/notifications";
 import { openShellDialog } from "../../state/shell-dialog";
 import { TAIL_ENTRIES, useIndex } from "../../state/stores";
 import { uiStore, useUi } from "../../state/ui";
+import { InboxEntry } from "../attention/InboxEntry";
 import { Waited } from "../attention/Waited";
-import { useWaitingQueue } from "../attention/waiting-queue";
 import { useThreadFace } from "../rail/thread-face";
 import { useSpaceWaiting } from "../space/space-waiting";
 import { approvalLine } from "../thread/approval-title";
@@ -69,7 +71,6 @@ import {
 	closeOnCompact,
 	Group,
 	GroupIcon,
-	NAV_ROW,
 	PANE_SCROLL,
 	PaneLinks,
 	PaneLinksContext,
@@ -413,8 +414,10 @@ export const ThreadRow = memo(function ThreadRow({
 	const input = useNotifications((s) =>
 		waiting ? waitingInputOf(s.items, thread) : undefined,
 	);
+	const asked = input ? askedLine(input) : null;
 	const question =
 		input &&
+		!asked &&
 		(approvalLine(input.quickAnswer?.question, input.body, t) ??
 			(input.body || input.quickAnswer?.question));
 	const rawKids = childMap?.get(thread.id);
@@ -537,8 +540,13 @@ export const ThreadRow = memo(function ThreadRow({
 						className="-mt-1.5 flex min-w-0 items-center gap-2 pb-1.5 pl-[22px] font-normal text-2xs"
 					>
 						<span className="min-w-0 flex-1 truncate text-muted">
-							{question}
+							{asked ? plainSnippet(asked.text).text : question}
 						</span>
+						{asked && asked.count > 1 && (
+							<span className="shrink-0 text-faint tabular-nums">
+								{t("attention.ask.count", { count: asked.count })}
+							</span>
+						)}
 						<Waited
 							since={thread.stateChangedAt}
 							now={now ?? Date.now()}
@@ -1082,33 +1090,6 @@ const SpaceRow = memo(function SpaceRow({
 		</div>
 	);
 });
-
-/**
- * 收件箱入口（搜索框下的固定行，手机下沉侧栏同样可见）：只写有几件在等你（`useWaitingQueue`）。做完没看的与出错的不算，在收件箱里分节看。
- */
-function InboxEntry(): ReactNode {
-	const { t } = useTranslation();
-	const you = useWaitingQueue().length;
-	return (
-		<NavLink
-			to="/inbox"
-			data-testid="inbox-entry"
-			aria-label={
-				you > 0 ? t("attention.entryLabel", { count: you }) : undefined
-			}
-			onClick={closeOnCompact}
-			className={NAV_ROW}
-		>
-			<Icon name="tray" size={14} aria-hidden className="shrink-0 text-muted" />
-			<span className="min-w-0 flex-1 truncate">{t("inbox.title")}</span>
-			{you > 0 && (
-				<span className="shrink-0 font-medium text-2xs text-accent-ink tabular-nums">
-					{t("inbox.waiting", { count: you })}
-				</span>
-			)}
-		</NavLink>
-	);
-}
 
 /** 置顶的两组：在等你回答的，和出错停下的。 */
 const NEEDS_YOU = [

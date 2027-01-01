@@ -38,13 +38,15 @@ export interface TabBarSpecInput {
 	accent: string | null;
 	/** 助手项的图标：协议允许 PNG base64 或单个字形，都没有用 sparkles（Bots 分区的底栏与竖栏现在都不传，固定 sparkles）。 */
 	assistant: { image: string | null; glyph: string | null; unread: boolean };
+	/** 有事在等主人，而眼前的分区里看不到收件箱那一行：「线程」项点小点。 */
+	waiting: boolean;
 	/** 「更多」上的连接状态点；连接正常为 null。 */
 	conn: "warn" | "err" | null;
 }
 
 /** 按 SECTION_ORDER 生成四项（原生底栏与原生竖栏共用）；没有角标的项不带 `badge` 键。 */
 export function buildTabItems(
-	i: Pick<TabBarSpecInput, "labels" | "assistant" | "conn">,
+	i: Pick<TabBarSpecInput, "labels" | "assistant" | "waiting" | "conn">,
 ): NativeTabBarSpec["items"] {
 	return SECTION_ORDER.map((id): NativeTabBarSpec["items"][number] => {
 		let icon: NativeTabBarSpec["items"][number]["icon"] = {
@@ -55,7 +57,8 @@ export function buildTabItems(
 			if (i.assistant.image) icon = { image: i.assistant.image };
 			else if (i.assistant.glyph) icon = { glyph: i.assistant.glyph };
 			if (i.assistant.unread) badge = "accent";
-		} else if (id === "more") badge = i.conn;
+		} else if (id === "threads") badge = i.waiting ? "accent" : null;
+		else if (id === "more") badge = i.conn;
 		const item = { id, label: i.labels[id], icon };
 		return badge ? { ...item, badge } : item;
 	});

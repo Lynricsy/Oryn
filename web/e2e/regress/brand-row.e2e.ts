@@ -1,6 +1,6 @@
 /**
- * 侧栏顶上那一行：标志、「快速作答」、铃铛、收起、新建互不相压，也都在侧栏里。
- * macOS 的红绿灯占掉左边一截，放不下时「快速作答」只留图标。位置 jsdom 量不出来。
+ * 侧栏顶上那一行：标志、铃铛、收起、新建互不相压，也都在侧栏里（macOS 的红绿灯占掉左边一截）；
+ * 收件箱那一行的入口与「N 件等你」也一样。位置 jsdom 量不出来。
  */
 import { expect, type Page, test } from "@playwright/test";
 import { chromeShell } from "../../scripts/fake-host";
@@ -21,6 +21,11 @@ const measure = (page: Page) =>
 		return {
 			nav: span(nav),
 			items: [mark, ...row.querySelectorAll("button")].map(span),
+			inbox: [
+				...nav.querySelectorAll(
+					'[data-testid="inbox-entry"], [data-testid="inbox-waiting"]',
+				),
+			].map(span),
 		};
 	});
 
@@ -55,25 +60,27 @@ for (const [name, shell] of SHELLS)
 			for (const width of [1366, 900]) {
 				await page.setViewportSize({ width, height: 768 });
 				await page.goto(`/t/${THREAD}`);
-				const pill = page.locator("[data-waiting-pill]");
+				const pill = page.getByTestId("inbox-waiting");
 				await expect(pill).toBeVisible();
 				await page.evaluate(() => document.fonts.ready);
 				await expect(async () => {
 					const m = await measure(page);
-					expect(m?.items).toHaveLength(5);
-					for (const [i, [left, right]] of (m?.items ?? []).entries()) {
-						const before = m?.items[i - 1]?.[1] ?? m?.nav[0] ?? 0;
-						expect(left, `第 ${i} 个的左边，${width}`).toBeGreaterThanOrEqual(
-							before,
-						);
-						expect(right - left, `第 ${i} 个的宽，${width}`).toBeGreaterThan(
-							23.5,
-						);
-						expect(right).toBeLessThanOrEqual(m?.nav[1] ?? 0);
-					}
+					expect(m?.items).toHaveLength(4);
+					expect(m?.inbox).toHaveLength(2);
+					for (const line of [m?.items ?? [], m?.inbox ?? []])
+						for (const [i, [left, right]] of line.entries()) {
+							const before = line[i - 1]?.[1] ?? m?.nav[0] ?? 0;
+							expect(left, `第 ${i} 个的左边，${width}`).toBeGreaterThanOrEqual(
+								before,
+							);
+							expect(right - left, `第 ${i} 个的宽，${width}`).toBeGreaterThan(
+								23.5,
+							);
+							expect(right).toBeLessThanOrEqual(m?.nav[1] ?? 0);
+						}
 				}).toPass({ timeout: 5000 });
 				await expect(pill).toHaveAccessibleName(
-					lang === "en" ? "Quick answer" : "快速作答",
+					lang === "en" ? /^Answer \d+/ : /^答 \d+ 件等你的$/,
 				);
 				await pill.click();
 				await expect(page.getByRole("dialog")).toBeVisible();

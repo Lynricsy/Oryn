@@ -79,6 +79,7 @@ it("重复的定时写成「每天 9:00 运行」：时区和本机不同才写�
 				tz,
 				facts: [],
 				paramsTruncated: false,
+				fullTextUnavailable: false,
 			},
 			i18n.t,
 			String,

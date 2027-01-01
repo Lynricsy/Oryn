@@ -90,10 +90,10 @@ test("侧栏进内容搜索、点结果：抽屉收起，目标行看得见", as
 test("侧栏里点「N 件等你」去处理：抽屉收起", async ({ page, isMobile }) => {
 	await openThread(page, isMobile);
 	const from = page.url();
-	await page.locator("[data-waiting-pill]").click();
-	const go = page.locator("[data-quick-go]");
+	await page.getByTestId("inbox-waiting").click();
+	const go = page.locator("[data-quick-card] header button").first();
 	// 排在最前的可能就是当前线程，翻到别的那张
-	await page.getByRole("button", { name: "跳过" }).click();
+	await page.locator("[data-quick-skip]").click();
 	await go.click();
 	await expect(page).not.toHaveURL(from);
 	await expectPage(page, /./, isMobile);

@@ -18,8 +18,7 @@
  * + 有成员在想时的中性忙碌标记 + 未读点或相对时间；标题行带「新建房间」（对话框：选 2–6 个 Bot）；末尾折叠组「已归档的房间」展开才拉取。
  * 至少有 2 个未归档的 Bot、或已经有房间时才出现。
  * 主线行与各对话行（含已归档）都有右键菜单（`assistantRowGroups`）；归档一律走侧栏宿主的 `archive`，行归档后即卸载，不能用行自己的。
- * 顶部（滚动区之外，同线程分区的收件箱入口）：所有 Bot 合计有等你的事（`useAttention()` 的 `waiting`，含派出的线程）时一行
- * 「N 件等你」→ `/inbox`；没有时不显示。
+ * 顶部（滚动区之外）是收件箱那一行，与线程分区同一个（`InboxEntry`）。
  */
 import { useQueryClient } from "@tanstack/react-query";
 import {
@@ -34,7 +33,7 @@ import {
 	useState,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { Link, NavLink, useLocation, useNavigate } from "react-router";
+import { Link, useLocation, useNavigate } from "react-router";
 import { type Bot, ensureBotMain, useBots } from "../../api/bot-queries";
 import type { Thread } from "../../api/client";
 import { useCoordinatorStatus } from "../../api/coordinator-queries";
@@ -72,7 +71,7 @@ import { openShellDialog } from "../../state/shell-dialog";
 import { useIndex } from "../../state/stores";
 import { AssistantMark } from "../assistant/AssistantMark";
 import { useBotName } from "../assistant/bot-name";
-import { useWaitingQueue } from "../attention/waiting-queue";
+import { InboxEntry } from "../attention/InboxEntry";
 import { MemberStack } from "../room/members";
 import { assistantRowGroups } from "../thread/thread-row-menu";
 
@@ -645,34 +644,6 @@ const BotWorkers = memo(function BotWorkers({
 	);
 });
 
-/** 「N 件等你」：与线程分区收件箱入口的「等你的」同一个数，链到收件箱；N 为 0 时不渲染。写法同线程分区的收件箱入口（数字已在文案里，不再加计数签）。 */
-function AttentionEntry(): ReactNode {
-	const { t } = useTranslation();
-	const count = useWaitingQueue().length;
-	if (count === 0) return null;
-	return (
-		<div className="focus-inset shrink-0 px-2 pb-1">
-			<NavLink
-				to="/inbox"
-				data-testid="attention-entry"
-				aria-label={t("attention.entryLabel", { count })}
-				onClick={closeOnCompact}
-				className={NAV_ROW}
-			>
-				<Icon
-					name="tray"
-					size={14}
-					aria-hidden
-					className="shrink-0 text-muted"
-				/>
-				<span className="min-w-0 flex-1 truncate">
-					{t("attention.entry", { count })}
-				</span>
-			</NavLink>
-		</div>
-	);
-}
-
 export const AssistantPane = memo(function AssistantPane({
 	active = true,
 }: {
@@ -754,7 +725,9 @@ export const AssistantPane = memo(function AssistantPane({
 	};
 	return (
 		<PaneLinks>
-			<AttentionEntry />
+			<div className="focus-inset shrink-0 px-2 pb-1">
+				<InboxEntry />
+			</div>
 			<BotStrip current={botId} unread={unread} enabled={visited} />
 			<div
 				ref={scroller}
