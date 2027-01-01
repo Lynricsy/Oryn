@@ -33,6 +33,18 @@ export interface ConfirmCardDiff {
 export interface ConfirmCard {
 	kind: string;
 	object?: string;
+	/** 接口的 `operationId`；不是接口操作、旧控制面的卡没有 */
+	op?: string;
+	/** 对谁做：查得到名字才有 `name` */
+	target?: { kind: string; id?: string; name?: string };
+	/** 出卡时数到的影响；没有就是没数，不等于 0 */
+	effect?: { count: number; unit: string; samples: string[] };
+	/** `none` 找不回来；`30d` 30 天内能恢复；`restore` 能从设置恢复；没有就是不知道 */
+	recover?: string;
+	/** Bot 填的金额，不是支付宝核实过的 */
+	amount?: { value: string; currency: string };
+	/** 对话里也没有全文 */
+	fullTextUnavailable: boolean;
 	/** 涉及的时刻（UTC 毫秒），如一次性定时的触发时间 */
 	at?: number;
 	/** 重复定时的规则（cron 或间隔） */
@@ -56,6 +68,33 @@ const str = (v: unknown): string | undefined =>
 	typeof v === "string" && v !== "" ? v : undefined;
 const ms = (v: unknown): number | undefined =>
 	typeof v === "number" && Number.isFinite(v) && v > 0 ? v : undefined;
+
+function parseEffect(v: unknown): ConfirmCard["effect"] {
+	if (!isObj(v) || typeof v.count !== "number") return undefined;
+	const unit = str(v.unit);
+	return unit
+		? {
+				count: v.count,
+				unit,
+				samples: Array.isArray(v.samples)
+					? v.samples.filter((s) => typeof s === "string")
+					: [],
+			}
+		: undefined;
+}
+
+function parseTarget(v: unknown): ConfirmCard["target"] {
+	const kind = isObj(v) ? str(v.kind) : undefined;
+	return isObj(v) && kind
+		? { kind, id: str(v.id), name: str(v.name) }
+		: undefined;
+}
+
+function parseAmount(v: unknown): ConfirmCard["amount"] {
+	const value = isObj(v) ? str(v.value) : undefined;
+	const currency = isObj(v) ? str(v.currency) : undefined;
+	return value && currency ? { value, currency } : undefined;
+}
 
 function parseDiff(v: unknown): ConfirmCardDiff | undefined {
 	if (!isObj(v)) return undefined;
@@ -108,6 +147,12 @@ export function parseConfirmCard(req: ExtensionUiRequest): ConfirmCard | null {
 	return {
 		kind,
 		object: str(c.object),
+		op: str(c.op),
+		target: parseTarget(c.target),
+		effect: parseEffect(c.effect),
+		recover: str(c.recover),
+		amount: parseAmount(c.amount),
+		fullTextUnavailable: c.fullTextUnavailable === true,
 		at: ms(c.at),
 		repeat: str(c.repeat),
 		tz: str(c.tz),
@@ -197,6 +242,12 @@ export function describeCard(
 	}
 	return line;
 }
+
+/** 卡面给的不是全文，对话里也没有。 */
+export const cutShort = (card: ConfirmCard): boolean =>
+	card.fullTextUnavailable ||
+	card.paramsTruncated ||
+	card.diff?.omitted === true;
 
 /** 出卡原因里要格外当心的（`internal/coord/confirm_card.go` 的 `reason*`）：删除、付款、对外公开与凭据、全局 Agent 配置。 */
 const HIGH_REASONS: ReadonlySet<string> = new Set([

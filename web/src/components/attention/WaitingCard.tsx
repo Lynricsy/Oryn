@@ -1,16 +1,13 @@
 /**
- * 「Bot 等你的」紧凑卡（M48）：收件箱的「Bot 等你的」节与 Bot 主线右栏共用，只靠 props 工作（不读收件箱页状态）。
- * 宽度从右栏的 288px 到收件箱 `max-w-3xl` 的一列都能放下。
+ * Bot 主线右栏里「等你的」紧凑卡（M48），只靠 props 工作。收件箱、手机首页和快速作答用的是 `AskCard`。
  * - 卡面：Bot 头像 + 名字（`showBot`）+ 卡的动作、已等多久（`Waited`：越久越接近 warn 色）；标题与摘要。
  * - 作答区（`lib/attention.ts` 的 `waitingAnswerOf`）：帧原文是 confirm / select / 守门人卡时复用输入坞卡片的 body，
  *   作答走 `answerUi(threadId, response)`（WS `ui.response`，不要求已订阅该线程），送达之前卡留着、不能再点；
- *   只有一触作答时复用收件箱的一触作答；
+ *   只有一触作答时用 `QuickAnswer`；
  *   其余给「去处理」深链（对话 / 它的电脑 / 线程页）。
- * - 作答送达后卡先行离场（`WaitingList` 记在本地），不等 `attention.changed` 回来；服务端过一会儿仍列着（作答没生效）就重新显示。
- * - `WaitingList` 的进出沿用收件箱的写法（`useListPresence`：新到淡入、离开收起）。
  */
 import type { TFunction } from "i18next";
-import { type ReactNode, useEffect, useMemo, useState } from "react";
+import { type ReactNode, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import i18n from "../../i18n";
@@ -24,7 +21,6 @@ import {
 } from "../../lib/attention";
 import { parseConfirmCard } from "../../lib/confirm-card";
 import { gateHeading, gateTitleLine } from "../../lib/gate-card";
-import { useListPresence } from "../../lib/list-presence";
 import { parseTitleCard } from "../../lib/title";
 import { parseToolApproval } from "../../lib/tool-approval";
 import type { ExtensionUiResponse } from "../../omp/types";
@@ -274,78 +270,5 @@ export function WaitingCard({
 				)}
 			</article>
 		</OutsideContext>
-	);
-}
-
-/** 本地「已作答」记录的有效期：服务端过了这么久仍列着这张卡（作答没生效）就重新显示。 */
-const ANSWERED_HIDE_MS = 10_000;
-
-/** 与服务端同序（挂出早的在前），离开的卡插回原位用。 */
-function byCreated(a: AttentionWaiting, b: AttentionWaiting): number {
-	return (
-		a.createdAt - b.createdAt || waitingKey(a).localeCompare(waitingKey(b))
-	);
-}
-
-export interface WaitingListProps {
-	/** 要列的卡（调用方自己筛：收件箱与右栏都不列 worker，见 `botCards`） */
-	items: readonly AttentionWaiting[];
-	now: number;
-	showBot?: boolean;
-	className?: string;
-}
-
-/** 紧凑卡列表：作答后先行离场；进出动画同收件箱。 */
-export function WaitingList({
-	items,
-	now,
-	showBot = true,
-	className = "",
-}: WaitingListProps): ReactNode {
-	const [answered, setAnswered] = useState<ReadonlyMap<string, number>>(
-		() => new Map(),
-	);
-	// 服务端不再列出的卡清掉本地记录；过了有效期仍列着的重新显示
-	useEffect(() => {
-		setAnswered((m) => {
-			if (m.size === 0) return m;
-			const listed = new Set(items.map(waitingKey));
-			const at = Date.now();
-			const next = new Map(
-				[...m].filter(([k, t]) => listed.has(k) && at - t < ANSWERED_HIDE_MS),
-			);
-			return next.size === m.size ? m : next;
-		});
-	}, [items]);
-	const shown = useMemo(
-		() => items.filter((w) => !answered.has(waitingKey(w))),
-		[items, answered],
-	);
-	const { live, arrived } = useListPresence(shown, waitingKey, byCreated);
-	return (
-		<ul data-attention-list="" className={`flex flex-col gap-2.5 ${className}`}>
-			{live.map((w) => {
-				const k = waitingKey(w);
-				return (
-					<li
-						key={k}
-						className={
-							w.leaving ? "inbox-leave" : arrived.has(k) ? "inbox-arrive" : ""
-						}
-						inert={w.leaving}
-						aria-hidden={w.leaving}
-					>
-						<WaitingCard
-							item={w}
-							now={now}
-							showBot={showBot}
-							onAnswered={() =>
-								setAnswered((m) => new Map(m).set(k, Date.now()))
-							}
-						/>
-					</li>
-				);
-			})}
-		</ul>
 	);
 }

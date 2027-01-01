@@ -88,11 +88,9 @@ describe("输入法组字时来了审批", () => {
 		const overlay = screen.getByRole("dialog", {
 			name: i18n.t("attention.quick.title"),
 		});
-		act(() =>
-			within(overlay)
-				.getByRole("button", { name: i18n.t("common.yes") })
-				.focus(),
-		);
+		act(() => within(overlay).getByRole("button", { name: /^允许/ }).focus());
+		// 刚出现的审批先不接点击
+		await clock.advance(500);
 
 		pressKey("Enter", COMPOSING_ENTER);
 		pressKey("Enter", WEBKIT_LATE_ENTER);

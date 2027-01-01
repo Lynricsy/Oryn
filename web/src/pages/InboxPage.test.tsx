@@ -1,6 +1,6 @@
 /**
  * 收件箱页：分节顺序与行内容取实时索引；分组方式切换并存 localStorage；空状态。项目名走 mock 后端。
- * M48 的 attention 聚合缺省桩成空（`attention = EMPTY`），只有「Bot 等你的 / 接下来」的用例改为 null 走 mock 后端的夹具。
+ * M48 的 attention 聚合缺省桩成空（`attention = EMPTY`），只有「等你的 / 接下来」的用例改为 null 走 mock 后端的夹具。
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
@@ -15,7 +15,10 @@ import {
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Orb, Thread } from "../api/client";
-import { useWaitingQueue } from "../components/attention/waiting-queue";
+import {
+	answeredStore,
+	useWaitingQueue,
+} from "../components/attention/waiting-queue";
 import { ownerQuestions, projects } from "../mock/fixtures";
 import { resetNotifyMock } from "../mock/notify";
 import { MockServer } from "../mock/server";
@@ -52,6 +55,11 @@ const sections = () =>
 		(s) => s.dataset.inboxSection,
 	);
 
+/** 等主人的卡，按先后 */
+const cards = () => [
+	...document.querySelectorAll<HTMLElement>("[data-ask-card]"),
+];
+
 const EMPTY = { waiting: [], running: {}, upcoming: [] };
 
 describe("收件箱页", () => {
@@ -82,6 +90,7 @@ describe("收件箱页", () => {
 		vi.unstubAllGlobals();
 		indexStore.getState().setAll([], 0);
 		notificationsStore.setState({ items: [] });
+		answeredStore.setState(new Set(), true);
 		localStorage.clear();
 		resetNotifyMock();
 	});
@@ -99,7 +108,7 @@ describe("收件箱页", () => {
 		);
 	}
 
-	it("Space 协调者的提问按排版显示：链接单独能点，图片不自动加载，整行打开 Space", async () => {
+	it("Space 协调者的提问按排版显示：链接单独能点，图片不自动加载；选项和写别的都在这里，来处能点到 Space", async () => {
 		const q = ownerQuestions[1];
 		if (!q) throw new Error("夹具缺少提问");
 		questions.open.push({
@@ -110,7 +119,7 @@ describe("收件箱页", () => {
 		mount();
 		const link = await screen.findByRole("link", { name: "说明" });
 		expect(link).toHaveAttribute("href", "https://x.dev/n");
-		const row = link.closest("li") as HTMLElement;
+		const row = link.closest("article") as HTMLElement;
 		expect(row.textContent).not.toMatch(/[`[\]]/);
 		expect(row.querySelector("img")).toBeNull();
 		expect(
@@ -118,9 +127,13 @@ describe("收件箱页", () => {
 				.getAllByRole("link")
 				.map((a) => a.getAttribute("href")),
 		).toContain(`/space/${q.spaceId}?question=${q.id}`);
+		expect(row.querySelectorAll("[data-ask-option]")).toHaveLength(
+			q.options.length,
+		);
+		expect(within(row).getByRole("button", { name: "不用答了" })).toBeVisible();
 	});
 
-	it("agent 申请换配置：线程静音、没停下也列出理由并带到线程，计进等你的数；归档或已处理的不列", async () => {
+	it("agent 申请换配置：线程静音、没停下也列出理由，就地能定，计进等你的数；归档或已处理的不列", async () => {
 		const orb = (id: string, threadId: string, state: "pending" | "applying") =>
 			({
 				id,
@@ -156,9 +169,10 @@ describe("收件箱页", () => {
 		])
 			indexStore.getState().upsertOrb(o);
 		mount();
-		const reason = await screen.findByText("链接阶段内存不够");
-		const row = reason.closest("a") as HTMLElement;
-		expect(row).toHaveAttribute("href", "/t/build");
+		const reason = await screen.findByText(/它说：链接阶段内存不够/);
+		const row = reason.closest("article") as HTMLElement;
+		expect(within(row).getByRole("link")).toHaveAttribute("href", "/t/build");
+		expect(row.querySelector('[data-approval="approve"]')).toBeEnabled();
 		expect(row).toHaveTextContent("跑构建");
 		expect(row).toHaveTextContent(/medium.*large/);
 		const qc = new QueryClient();
@@ -170,7 +184,7 @@ describe("收件箱页", () => {
 		expect(result.current).toHaveLength(1);
 	});
 
-	it("按状态分节，行带意图行与派生来源，点行进线程；切到按项目并记住", async () => {
+	it("按状态分节，等你的排最前；行带意图行与派生来源，点行进线程；切到按项目并记住", async () => {
 		const oryn = projects[0];
 		indexStore.getState().setAll(
 			[
@@ -180,24 +194,28 @@ describe("收件箱页", () => {
 					activity: "读 socket.ts",
 					projectId: oryn?.id,
 				}),
-				th("wait", {
-					state: "awaiting_input",
+				th("wait", { state: "awaiting_input", projectId: oryn?.id }),
+				th("done", {
+					unread: true,
+					lastMessageAt: NOW - 60_000,
 					parentThreadId: "parent",
 					projectId: oryn?.id,
 				}),
-				th("done", { unread: true, lastMessageAt: NOW - 60_000 }),
 				th("err", { state: "error", archivedAt: NOW }),
 			],
 			1,
 		);
 		mount();
 		expect(sections()).toEqual(["you", "ready", "running"]);
-		const wait = document.querySelector(
-			'[data-inbox-row="wait"]',
+		// 等你的只写成卡，不另占一行
+		expect(cards().map((c) => c.dataset.askCard)).toEqual(["thread:wait"]);
+		expect(document.querySelector('[data-inbox-row="wait"]')).toBeNull();
+		const done = document.querySelector(
+			'[data-inbox-row="done"]',
 		) as HTMLElement;
-		expect(wait).toHaveAttribute("href", "/t/wait");
-		expect(wait).toHaveTextContent("派生自「父线程」");
-		await waitFor(() => expect(wait).toHaveTextContent(oryn?.name ?? ""));
+		expect(done).toHaveAttribute("href", "/t/done");
+		expect(done).toHaveTextContent("派生自「父线程」");
+		await waitFor(() => expect(done).toHaveTextContent(oryn?.name ?? ""));
 		const run = document.querySelector('[data-inbox-row="run"]') as HTMLElement;
 		expect(
 			within(run).getByText("读 socket.ts", {
@@ -213,7 +231,7 @@ describe("收件箱页", () => {
 			"aria-pressed",
 			"true",
 		);
-		expect(sections()).toEqual([oryn?.id, "_none"]);
+		expect(sections()).toEqual(["you", oryn?.id]);
 		expect(localStorage.getItem("oryn.inbox.groupBy")).toBe("project");
 	});
 
@@ -300,9 +318,8 @@ describe("收件箱页", () => {
 		mount();
 		const preview = (id: string) =>
 			document.querySelector(`[data-inbox-row="${id}"] [data-inbox-preview]`);
-		// 提问原文纯文本：反引号不当标记解析
-		expect(preview("wait")).toHaveTextContent("允许执行 `rm -rf dist`？");
-		expect(preview("wait")).not.toHaveTextContent("已经答过");
+		expect(cards()[0]).toHaveTextContent("允许执行 `rm -rf dist`？");
+		expect(cards()[0]).not.toHaveTextContent("已经答过");
 		// 认不出原因（没有 cause）：原文；认得出：一句人话 + 抽出的镜像名，原文仍在
 		expect(preview("err")).toHaveTextContent("omp exited with status 1");
 		expect(preview("pull")).toHaveTextContent(
@@ -372,8 +389,9 @@ describe("收件箱页", () => {
 		notificationsStore.setState({ items: [desktop] });
 		indexStore.getState().setAll([th("wait", { state: "awaiting_input" })], 1);
 		mount();
-		expect(screen.queryByRole("button", { name: /^(完成|跳过)$/ })).toBeNull();
-		expect(screen.getByRole("link", { name: /登录 GitHub/ })).toHaveAttribute(
+		expect(cards()).toHaveLength(1);
+		expect(screen.queryByRole("button", { name: /^(完成|跳过)/ })).toBeNull();
+		expect(screen.getByRole("link", { name: /去桌面上操作/ })).toHaveAttribute(
 			"href",
 			"/t/wait",
 		);
@@ -417,7 +435,9 @@ describe("收件箱页", () => {
 			mount();
 			const card = await screen.findByRole("article");
 			expect(within(card).queryByRole("button")).toBeNull();
-			expect(within(card).getByRole("link")).toHaveAttribute(
+			expect(
+				within(card).getByRole("link", { name: /去电脑上操作/ }),
+			).toHaveAttribute(
 				"href",
 				kind === "desktop_ask"
 					? "/assistant/b/bot_primary?computer=1"
@@ -433,70 +453,132 @@ describe("收件箱页", () => {
 		});
 		indexStore.getState().setAll([th("wait", { state: "awaiting_input" })], 1);
 		mount();
-		fireEvent.click(screen.getByRole("button", { name: "允许" }));
+		fireEvent.click(screen.getByRole("button", { name: /^允许/ }));
 		expect(await screen.findByRole("alert")).toHaveTextContent("打开线程");
 		expect(notificationsStore.getState().items[0]?.resolvedAt).toBeUndefined();
 	});
 
-	it("可一触作答：审批原文纯文本显示；作答后按钮消失；409 时提示并换成同线程更早的未决提问；WS 解决事件同样撤掉", async () => {
+	it("就地答掉：命令原样显示；答完写一句、件数当场减，再换成同线程更早的未决提问；别处先答了（409）也不再交", async () => {
 		// mock 后端里两条带 quickAnswer 的 input 通知：…04（Docker 审批）与 …05（侧栏折叠）
 		const q2 = "Command: echo `rm -rf /tmp/x`\n允许？";
+		const both = [
+			ask("ntf_01JD0000000000000000000004", NOW - 60_000, q2),
+			ask("ntf_01JD0000000000000000000005", NOW - 120_000, "更早的提问？"),
+		];
 		// 线程状态在通知之后才变（agent 断线重放同一请求）：通知仍有效
-		notificationsStore.setState({
-			items: [
-				ask("ntf_01JD0000000000000000000004", NOW - 60_000, q2),
-				ask("ntf_01JD0000000000000000000005", NOW - 120_000, "更早的提问？"),
-			],
-		});
+		notificationsStore.setState({ items: both });
 		indexStore
 			.getState()
 			.setAll(
-				[th("wait", { state: "awaiting_input", stateChangedAt: NOW })],
+				[
+					th("wait", { state: "awaiting_input", stateChangedAt: NOW }),
+					th("other", { state: "awaiting_input", stateChangedAt: NOW - 1 }),
+				],
 				1,
 			);
 		mount();
-		const quick = () =>
-			document.querySelector("[data-inbox-quick]") as HTMLElement | null;
+		const big = () =>
+			document.querySelector("[data-inbox-summary] .tabular-nums");
+		const mine = () =>
+			cards().find((c) => c.dataset.askCard === "thread:wait") as HTMLElement;
+		expect(big()).toHaveTextContent("2");
 		// 反引号原样保留：显示的就是会执行的命令
-		expect(quick()?.querySelector("[data-inbox-question]")?.textContent).toBe(
-			q2,
+		expect(mine().querySelector("h3")?.textContent).toBe(q2);
+		fireEvent.click(within(mine()).getByRole("button", { name: /^允许/ }));
+		await waitFor(() =>
+			expect(mine().querySelector("[data-ask-settled]")).toHaveTextContent(
+				"你选了：允许",
+			),
 		);
-		fireEvent.click(
-			within(quick() as HTMLElement).getByRole("button", { name: "允许" }),
-		);
-		// 作答成功：这条记为已解决，换成更早的未决提问
-		await waitFor(() => expect(quick()).toHaveTextContent("更早的提问？"));
+		// 结果还在眼前时，同一条线程的下一问先不叠出来
+		expect(
+			document.querySelectorAll('[data-ask-card="thread:wait"]'),
+		).toHaveLength(1);
 		expect(
 			notificationsStore
 				.getState()
 				.items.find((n) => n.id === "ntf_01JD0000000000000000000004")
 				?.quickAnswer,
 		).toBeUndefined();
+		await waitFor(() => expect(mine()).toHaveTextContent("更早的提问？"), {
+			timeout: 3000,
+		});
 
-		// 本地还当它未决、后端已解决：409 → 提示并撤掉，露出下一条
-		act(() =>
-			notificationsStore.setState({
-				items: [
-					ask("ntf_01JD0000000000000000000004", NOW - 60_000, q2),
-					ask("ntf_01JD0000000000000000000005", NOW - 120_000, "更早的提问？"),
-				],
-			}),
+		// 本地还当它未决、后端已解决：409 → 提示，不留在眼前等第二次
+		act(() => {
+			answeredStore.setState(new Set(), true);
+			notificationsStore.setState({ items: both });
+		});
+		await waitFor(() =>
+			expect(mine().querySelector("h3")?.textContent).toBe(q2),
 		);
-		fireEvent.click(
-			within(quick() as HTMLElement).getByRole("button", { name: "拒绝" }),
+		await new Promise((r) => setTimeout(r, 500));
+		fireEvent.click(within(mine()).getByRole("button", { name: /^拒绝/ }));
+		await waitFor(() =>
+			expect(toastsStore.getState().toasts.map((x) => x.text)).toContain(
+				"已在别处作答",
+			),
 		);
-		await waitFor(() => expect(quick()).toHaveTextContent("更早的提问？"));
-		expect(toastsStore.getState().toasts.map((x) => x.text)).toContain(
-			"已在别处作答",
-		);
+	});
 
-		// WS notifications.resolved：最后一条也撤掉
-		act(() =>
-			notificationsStore
-				.getState()
-				.onResolved(["ntf_01JD0000000000000000000005"], NOW),
-		);
-		expect(quick()).toBeNull();
+	it("高风险在这里点两次，第一下不送达；普通的点一次", async () => {
+		const confirm = (id: string, card: object) => ({
+			kind: "confirm",
+			botId: "bot_primary",
+			threadId: "bt",
+			requestId: id,
+			title: id,
+			summary: "",
+			createdAt: NOW,
+			request: {
+				type: "extension_ui_request",
+				id,
+				method: "confirm",
+				title: id,
+				message: "",
+				oryn: { action: "x", card },
+			},
+		});
+		attention = {
+			...EMPTY,
+			waiting: [
+				confirm("del", {
+					kind: "api_call",
+					op: "deleteThread",
+					object: "删除线程 · 旧清单",
+					recover: "none",
+					reason: "api_sensitive",
+				}),
+				confirm("new", {
+					kind: "schedule_create",
+					object: "巡检",
+					repeat: "0 9 * * *",
+					reason: "unattended",
+				}),
+			],
+		};
+		const send = vi.spyOn(realtime, "answerUi").mockResolvedValue();
+		mount();
+		await screen.findByText("删除线程 · 旧清单");
+		const clock = vi.spyOn(performance, "now");
+		const at = performance.now() + 10_000;
+		const yes = (key: string) =>
+			cards()
+				.find((c) => c.dataset.askCard === `confirm:${key}`)
+				?.querySelector('[data-approval="approve"]') as HTMLElement;
+		clock.mockReturnValue(at);
+		fireEvent.click(yes("del"));
+		clock.mockReturnValue(at + 200);
+		fireEvent.click(yes("del"));
+		expect(send).not.toHaveBeenCalled();
+		clock.mockReturnValue(at + 900);
+		fireEvent.click(yes("del"));
+		await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+		clock.mockReturnValue(at + 20_000);
+		fireEvent.click(yes("new"));
+		await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+		clock.mockRestore();
+		send.mockRestore();
 	});
 
 	it("进出动效：同一线程回到某节时再次淡入；快速来回切换不留重复的离场行", async () => {
@@ -512,7 +594,7 @@ describe("收件箱页", () => {
 			act(() => indexStore.getState().upsertThread(th("x", { state })));
 		const rowsIn = (section: string) =>
 			document.querySelectorAll(
-				`[data-inbox-section="${section}"] [data-inbox-row="x"]`,
+				`[data-inbox-section="${section}"] :is([data-inbox-row="x"], [data-ask-card="thread:x"])`,
 			);
 		const li = (section: string) => rowsIn(section)[0]?.closest("li");
 		indexStore.getState().setAll([th("x", { state: "working" })], 1);
@@ -541,67 +623,49 @@ describe("收件箱页", () => {
 		errors.mockRestore();
 	});
 
-	it("「Bot 等你的」紧跟「等你处理」、不列 worker；末尾是「接下来」与「在等的事件」；摘要计入 Bot 卡；派出的线程行带 Bot 头像", async () => {
+	it("线程、Bot、协调者写成同一种卡，按等了多久排，不列 worker；末尾是「接下来」与「在等的事件」；只能去别处办的给链接", async () => {
 		attention = null;
-		indexStore
-			.getState()
-			.setAll(
-				[th("wait", { state: "awaiting_input", originBotId: "bot_primary" })],
-				1,
-			);
+		const q = ownerQuestions[1];
+		if (!q) throw new Error("夹具缺少提问");
+		questions.open.push(q);
+		indexStore.getState().setAll([th("wait", { state: "awaiting_input" })], 1);
 		mount();
 		await waitFor(() =>
-			expect(sections()).toEqual(["you", "bots", "upcoming", "events"]),
+			expect(sections()).toEqual(["you", "upcoming", "events"]),
 		);
-		const cards = [
-			...document.querySelectorAll<HTMLElement>("[data-attention-card]"),
-		];
-		const kinds = cards.map((c) => c.dataset.attentionKind);
-		expect(kinds).not.toContain("worker");
-		expect(new Set(kinds)).toEqual(
-			new Set(["confirm", "gate", "gate_queued", "ask", "desktop_ask"]),
+		await waitFor(() =>
+			expect(
+				cards().some((c) => c.dataset.askCard?.startsWith("question:")),
+			).toBe(true),
 		);
-		// 待处理数 = 1 个等你的线程 + Bot 卡
+		const kinds = new Set(cards().map((c) => c.dataset.askCard?.split(":")[0]));
+		expect(kinds).toEqual(
+			new Set([
+				"thread",
+				"question",
+				"confirm",
+				"gate",
+				"gate_queued",
+				"ask",
+				"desktop_ask",
+			]),
+		);
 		expect(
 			document.querySelector("[data-inbox-summary] .tabular-nums"),
-		).toHaveTextContent(String(1 + cards.length));
-		expect(
-			document.querySelector('[data-inbox-row="wait"] [data-inbox-bot]'),
-		).toHaveAttribute("data-inbox-bot", "bot_primary");
+		).toHaveTextContent(String(cards().length));
+		const of = (kind: string) =>
+			cards().find((c) =>
+				c.dataset.askCard?.startsWith(`${kind}:`),
+			) as HTMLElement;
 		// 排队的守门人卡、电脑屏上的请求只给深链
-		const queued = cards.find((c) => c.dataset.attentionKind === "gate_queued");
 		expect(
-			queued?.querySelector("[data-attention-link]")?.getAttribute("href"),
+			within(of("gate_queued"))
+				.getByRole("link", { name: /打开对话/ })
+				.getAttribute("href"),
 		).toMatch(/^\/assistant\//);
-		const desk = cards.find((c) => c.dataset.attentionKind === "desktop_ask");
 		expect(
-			desk?.querySelector("[data-attention-link]")?.getAttribute("href"),
-		).toBe("/assistant/b/bot_primary?computer=1");
-		// 确认卡就地作答：送达后先行离场
-		const send = vi.spyOn(realtime, "answerUi").mockResolvedValue();
-		const confirms = () =>
-			document.querySelectorAll('[data-attention-kind="confirm"]').length;
-		const before = confirms();
-		const confirm = cards.find(
-			(c) => c.dataset.attentionKind === "confirm",
-		) as HTMLElement;
-		const clock = vi
-			.spyOn(performance, "now")
-			.mockReturnValue(performance.now() + 10_000);
-		fireEvent.click(
-			confirm.querySelector('[data-approval="approve"]') as HTMLElement,
-		);
-		const sure = confirm.querySelector<HTMLElement>('[data-approval="sure"]');
-		clock.mockReturnValue(performance.now() + 10_000);
-		if (sure) fireEvent.click(sure);
-		clock.mockRestore();
-		expect(send).toHaveBeenCalledWith(
-			expect.any(String),
-			expect.objectContaining({ confirmed: true }),
-			expect.any(String),
-		);
-		await waitFor(() => expect(confirms()).toBe(before - 1));
-		send.mockRestore();
+			within(of("desktop_ask")).getByRole("link", { name: /去电脑上操作/ }),
+		).toHaveAttribute("href", "/assistant/b/bot_primary?computer=1");
 		// 「在等的事件」按事件生成文案
 		expect(
 			document.querySelector('[data-inbox-section="events"]'),

@@ -157,7 +157,14 @@ export class MockAttention {
 				createdAt: now - 20 * 60_000,
 				card: {
 					kind: "api_call",
+					op: "deleteThread",
 					object: "删除线程 · 旧的发布检查清单",
+					target: {
+						kind: "thread",
+						name: "旧的发布检查清单",
+						id: M9_IDS.run3,
+					},
+					recover: "none",
 					reason: "api_sensitive",
 					facts: [
 						{
@@ -210,7 +217,6 @@ export class MockAttention {
 							value: "PUT /api/v1/agent-config/files/mcp.json",
 						},
 					],
-					params: '{\n  "body": "<196 bytes>",\n  "path": "mcp.json"\n}',
 					diff: {
 						path: "mcp.json",
 						unified:

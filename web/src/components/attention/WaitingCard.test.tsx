@@ -18,7 +18,7 @@ import { resetNotifyMock } from "../../mock/notify";
 import { MockServer } from "../../mock/server";
 import { OmpCommandError, realtime } from "../../realtime/socket";
 import { toastsStore } from "../../state/toasts";
-import { WaitingCard, WaitingList } from "./WaitingCard";
+import { WaitingCard } from "./WaitingCard";
 
 const NOW = Date.now();
 
@@ -303,31 +303,5 @@ describe("WaitingCard", () => {
 		expect(
 			within(desk as HTMLElement).getByRole("link", { name: /去电脑上操作/ }),
 		).toHaveAttribute("href", "/assistant/b/bot_r?computer=1");
-	});
-});
-
-describe("WaitingList", () => {
-	it("作答后先行离场（不等服务端刷新）；服务端不再列出后本地记录清掉", async () => {
-		vi.spyOn(realtime, "answerUi").mockResolvedValue();
-		const other = w({ requestId: "ui-2", title: "另一张" });
-		const { rerender } = mount(
-			<WaitingList items={[select, other]} now={NOW} />,
-		);
-		await act(async () =>
-			fireEvent.click(screen.getByRole("button", { name: "只看托管版" })),
-		);
-		await waitFor(() =>
-			expect(document.querySelectorAll("[data-attention-card]")).toHaveLength(
-				1,
-			),
-		);
-		rerender(
-			<QueryClientProvider client={new QueryClient()}>
-				<MemoryRouter>
-					<WaitingList items={[other]} now={NOW} />
-				</MemoryRouter>
-			</QueryClientProvider>,
-		);
-		expect(document.querySelectorAll("[data-attention-card]")).toHaveLength(1);
 	});
 });

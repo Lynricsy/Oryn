@@ -44,6 +44,7 @@ const INPUT: TabBarSpecInput = {
 	dark: false,
 	accent: "#2f6fed",
 	assistant: { image: null, glyph: "🦊", unread: true },
+	waiting: false,
 	conn: "warn",
 };
 

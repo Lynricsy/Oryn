@@ -214,6 +214,7 @@ import { User } from "@phosphor-icons/react/dist/csr/User";
 import { UsersThree } from "@phosphor-icons/react/dist/csr/UsersThree";
 import { Vibrate } from "@phosphor-icons/react/dist/csr/Vibrate";
 import { VideoCamera } from "@phosphor-icons/react/dist/csr/VideoCamera";
+import { Wallet } from "@phosphor-icons/react/dist/csr/Wallet";
 import { WarningCircle } from "@phosphor-icons/react/dist/csr/WarningCircle";
 import { WarningOctagon } from "@phosphor-icons/react/dist/csr/WarningOctagon";
 import { Waveform } from "@phosphor-icons/react/dist/csr/Waveform";
@@ -406,6 +407,7 @@ const ICONS = {
 	laptop: Laptop,
 	/** runner 离线（M11b） */
 	plugs: Plugs,
+	wallet: Wallet,
 	/** 收件箱（跨线程的待处理列表） */
 	tray: Tray,
 	/** 侧栏「需要你」分组：等待输入或出错的线程 */

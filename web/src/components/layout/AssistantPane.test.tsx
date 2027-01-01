@@ -245,7 +245,7 @@ describe("AssistantPane", () => {
 		expect(screen.queryByText("W-1")).toBeNull();
 	});
 
-	it("顶部「N 件等你」：有等你的才显示，链到收件箱", async () => {
+	it("顶部的收件箱一行：和线程分区同一个，有等你的才写件数", async () => {
 		const w = (threadId: string) => ({
 			kind: "worker",
 			botId: "bot_primary",
@@ -266,9 +266,11 @@ describe("AssistantPane", () => {
 			snoozedUntil: undefined,
 		});
 		const { unmount } = mount();
-		const entry = await screen.findByTestId("attention-entry");
+		const entry = await screen.findByTestId("inbox-entry");
 		expect(entry).toHaveAttribute("href", "/inbox");
-		await waitFor(() => expect(entry).toHaveTextContent("2 件等你"));
+		await waitFor(() =>
+			expect(screen.getByTestId("inbox-waiting")).toHaveTextContent("2 件等你"),
+		);
 		// 在滚动区之外（同线程分区的收件箱入口）
 		expect(pane().contains(entry)).toBe(false);
 		unmount();
@@ -276,7 +278,8 @@ describe("AssistantPane", () => {
 		indexStore.getState().setAll([], 1);
 		mount();
 		await waitFor(() => expect(newButton()).toBeEnabled());
-		expect(screen.queryByTestId("attention-entry")).toBeNull();
+		expect(screen.getByTestId("inbox-entry")).toBeVisible();
+		expect(screen.queryByTestId("inbox-waiting")).toBeNull();
 	});
 
 	it("只列未归档的助手对话、最近活动在前；链接文字只等于标题；未读的带未读点", () => {

@@ -120,6 +120,18 @@ describe("SectionTabBar", () => {
 		expect(tab("more").title).toBe("更多（Ctrl+4）");
 	});
 
+	it("「线程」上的小点：看不到收件箱那一行的分区、且有事等你时才有", () => {
+		mount("/projects/p1");
+		const dot = () => within(tab("threads")).queryByTestId("tabbar-waiting");
+		expect(dot()).toBeNull();
+		act(() =>
+			indexStore.getState().setAll([th("T-w", { state: "awaiting_input" })], 2),
+		);
+		expect(dot()).not.toBeNull();
+		fireEvent.click(tab("threads"));
+		expect(dot()).toBeNull();
+	});
+
 	it("点击导航到该分区记住的路径，选中项与底板随之移动", () => {
 		uiStore.setState({
 			sectionPaths: {

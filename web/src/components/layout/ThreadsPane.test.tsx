@@ -687,7 +687,9 @@ describe("线程分区（M9 / M9.6）", () => {
 		// 出错的不算在等你的数里
 		expect(threads.some((i) => i.state === "stopped")).toBe(true);
 		await waitFor(() =>
-			expect(entry).toHaveAccessibleName(`收件箱，${you} 件等你`),
+			expect(screen.getByTestId("inbox-waiting")).toHaveAccessibleName(
+				`答 ${you} 件等你的`,
+			),
 		);
 	});
 

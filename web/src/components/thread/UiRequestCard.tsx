@@ -32,6 +32,7 @@ import {
 	cardTitle,
 	confirmLevel,
 	confirmVerb,
+	cutShort,
 	parseConfirmCard,
 	requestArgs,
 } from "../../lib/confirm-card";
@@ -235,8 +236,7 @@ export function ConfirmBody({
 	const params = useParams(
 		card ? (requestArgs(card) ?? card.params) : undefined,
 	);
-	const incomplete =
-		card?.paramsTruncated === true || card?.diff?.omitted === true;
+	const incomplete = card !== null && cutShort(card);
 	// 对话里也没有全文，只能拒绝；对话以外照样能批，写明内容不完整（主人定的）
 	const blocked = use(OutsideContext) === null && incomplete;
 	// /omfg 的 confirm 在 message 尾部拼着候选规则全文：拆出来用规则卡展示
