@@ -16,14 +16,13 @@ class FakeRfb extends EventTarget {
 	background = "";
 	qualityLevel = 6;
 	compressionLevel = 2;
-	// noVNC 内部字段（holdRemoteSize 读写）
-	_fbWidth = 1280;
-	_fbHeight = 800;
+	// noVNC 内部字段：pointer 直接发消息用
 	_sock = { sock: true };
-	_screenID = 7;
-	_screenFlags = 0;
-	_supportsSetDesktopSize = true;
-	static messages = { setDesktopSize: vi.fn() };
+	_clipboardServerCapabilitiesActions = { [1 << 28]: true };
+	static messages = {
+		pointerEvent: vi.fn(),
+		extendedClipboardProvide: vi.fn(),
+	};
 	readonly target: HTMLElement;
 	readonly channel: unknown;
 	readonly options: unknown;
@@ -214,6 +213,26 @@ describe("openDesktopSession", () => {
 		expect(rfb.clipboardPasteFrom).not.toHaveBeenCalledWith("只看中");
 	});
 
+	it("paste 马上把内容交给远端（之后变成只看也粘贴得到）；offer 等远端来取", async () => {
+		const { s, rfb } = await connected();
+		const { messages } = FakeRfb;
+		const provided = vi.spyOn(messages, "extendedClipboardProvide");
+		s.paste("原来的");
+		expect(provided.mock.calls).toEqual([[rfb._sock, [1], ["原来的"]]]);
+
+		provided.mockClear();
+		let taken = false;
+		void s.offer("你好")?.then(() => {
+			taken = true;
+		});
+		expect(rfb.clipboardPasteFrom).toHaveBeenLastCalledWith("你好");
+		await Promise.resolve();
+		expect(provided).not.toHaveBeenCalled();
+		expect(taken).toBe(false);
+		s.setViewOnly(true);
+		expect(s.offer("只看中")).toBeNull();
+	});
+
 	it("剪贴板事件转成 onClipboard；断开带上 WebSocket 的关闭码", async () => {
 		const { onClipboard, onStatus, rfb, ws } = await connected();
 		rfb.dispatchEvent(
@@ -267,80 +286,26 @@ describe("openDesktopSession", () => {
 	});
 });
 
-describe("holdRemoteSize（触屏操作期间临时跟随）", () => {
-	const setSize = FakeRfb.messages.setDesktopSize;
-	beforeEach(() => setSize.mockClear());
+describe("pointer（触屏当触控板用）", () => {
+	const send = FakeRfb.messages.pointerEvent;
+	beforeEach(() => send.mockClear());
 
-	it("开启时记下远端分辨率；先退出跟随再关闭 → 请求还原到记下的分辨率", async () => {
+	it("连上且能操作时按远端坐标直接发；仅观看、断开后不发", async () => {
 		const { s, rfb } = await connected();
-		s.setScale("fit");
+		s.setViewOnly(false);
+		s.pointer(10, 20, 1);
+		// 还没连上：发出去会写坏握手
+		expect(send).not.toHaveBeenCalled();
 		rfb.dispatchEvent(new CustomEvent("connect"));
-		s.setScale("follow");
-		s.holdRemoteSize(true);
-		// 远端按手机尺寸改了分辨率
-		rfb._fbWidth = 390;
-		rfb._fbHeight = 700;
-		s.setScale("fit");
-		s.holdRemoteSize(false);
-		expect(rfb.resizeSession).toBe(false);
-		expect(setSize).toHaveBeenCalledWith(rfb._sock, 1280, 800, 7, 0);
-	});
-
-	it("连上之前开启：在连上时记下", async () => {
-		const { s } = open();
-		s.setScale("follow");
-		s.holdRemoteSize(true);
-		await vi.waitFor(() => expect(rfbs).toHaveLength(1));
-		const rfb = rfbs[0] as FakeRfb;
-		rfb._fbWidth = 1440;
-		rfb._fbHeight = 900;
-		rfb.dispatchEvent(new CustomEvent("connect"));
-		rfb._fbWidth = 390;
-		s.setScale("fit");
-		s.holdRemoteSize(false);
-		expect(setSize).toHaveBeenCalledWith(rfb._sock, 1440, 900, 7, 0);
-	});
-
-	it("关闭时仍在跟随（用户把偏好改成了跟随）就不还原；分辨率没变也不发", async () => {
-		const { s, rfb } = await connected();
-		rfb.dispatchEvent(new CustomEvent("connect"));
-		s.holdRemoteSize(true);
-		rfb._fbWidth = 390;
-		s.holdRemoteSize(false);
-		expect(setSize).not.toHaveBeenCalled();
-		rfb._fbWidth = 1280;
-		s.setScale("fit");
-		s.holdRemoteSize(true);
-		s.holdRemoteSize(false);
-		expect(setSize).not.toHaveBeenCalled();
-	});
-
-	it("记着分辨率时关闭会话：断开前停止跟随并还原", async () => {
-		const { s, rfb } = await connected();
-		s.setScale("fit");
-		rfb.dispatchEvent(new CustomEvent("connect"));
-		s.setScale("follow");
-		s.holdRemoteSize(true);
-		rfb._fbWidth = 390;
-		rfb._fbHeight = 700;
-		s.close();
-		expect(rfb.resizeSession).toBe(false);
-		expect(setSize).toHaveBeenCalledWith(rfb._sock, 1280, 800, 7, 0);
-		expect(setSize.mock.invocationCallOrder[0]).toBeLessThan(
-			rfb.disconnect.mock.invocationCallOrder[0] ?? 0,
+		s.pointer(640, 400, 1);
+		expect(send.mock.calls).toEqual([[rfb._sock, 640, 400, 1]]);
+		s.setViewOnly(true);
+		s.pointer(1, 1, 0);
+		s.setViewOnly(false);
+		rfb.dispatchEvent(
+			new CustomEvent("disconnect", { detail: { clean: false } }),
 		);
-	});
-
-	it("服务端不支持改分辨率：不发", async () => {
-		const { s, rfb } = await connected();
-		rfb._supportsSetDesktopSize = false;
-		s.setScale("fit");
-		rfb.dispatchEvent(new CustomEvent("connect"));
-		s.setScale("follow");
-		s.holdRemoteSize(true);
-		rfb._fbWidth = 390;
-		s.setScale("fit");
-		s.holdRemoteSize(false);
-		expect(setSize).not.toHaveBeenCalled();
+		s.pointer(2, 2, 0);
+		expect(send).toHaveBeenCalledTimes(1);
 	});
 });

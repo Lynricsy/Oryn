@@ -690,7 +690,7 @@ export const RightPanel = memo(function RightPanel({
 	else if (preview || besideId !== null) previewOnly.current = true;
 	// 手机：不常驻标签条，用右上角视图菜单切换
 	const viewMenu = peer && bp === "compact";
-	// iOS 悬浮页头：返回、面板名与视图菜单交给它；桌面面板铺满整屏时由它自己那份登记
+	// iOS 悬浮页头：返回、面板名与视图菜单交给它
 	const nativePage = useNativePage() && viewMenu;
 	const [immersive, setImmersive] = useState(false);
 	// 提醒点只由视图菜单画：`useTabDots` 同一屏只能有一处调用
@@ -765,7 +765,7 @@ export const RightPanel = memo(function RightPanel({
 				data-rail-cover={viewMenu && !nativePage ? "" : undefined}
 				aria-label={t("rightPanel.label")}
 			>
-				{!immersive && nativeHeader}
+				{nativeHeader}
 				{!nativePage && viewMenu && (
 					<RailPageHead
 						onBack={back}
@@ -784,52 +784,57 @@ export const RightPanel = memo(function RightPanel({
 						/>
 					</RailPageHead>
 				)}
-				{!nativePage && !viewMenu && (
-					<div
-						// 标签条这一行在窗口最上面：桌面 App 里空白处可拖动窗口
-						data-window-drag={
-							peer || sides.left || sides.right ? "" : undefined
-						}
-						className={`flex shrink-0 gap-1 border-border border-b pr-2 ${peer ? "h-12 items-center pl-2 sm:pl-3" : "items-start pt-1.5 pb-[5px] pl-2 [&>button]:mt-0.5"}`}
-					>
-						<ChromeLead />
-						{peer && (
-							<IconButton
-								icon="menu"
-								label={t("nav.sidebar")}
-								data-sidebar-toggle=""
-								onClick={() => uiStore.getState().toggleSidebar()}
-							/>
-						)}
-						<ThreadTabStrip
-							threadId={threadId}
-							tabs={tabs}
-							shown={shown}
-							stacked={!peer}
-							onSelect={(id) =>
-								peer
-									? uiStore.getState().setThreadTab(id)
-									: id !== "agent" && uiStore.getState().setPanelTab(id)
+				{/* 桌面放大时画面铺满，不要这一条；窗口按钮在这一条上时留着 */}
+				{!nativePage &&
+					!viewMenu &&
+					(!immersive || sides.left || sides.right) && (
+						<div
+							// 标签条这一行在窗口最上面：桌面 App 里空白处可拖动窗口
+							data-window-drag={
+								peer || sides.left || sides.right ? "" : undefined
 							}
-							// 信息标签下不显示「最大化」（IconButton 32px + 间距 4px），按它在时的宽度判断；
-							// Artifacts 标签的最大化在查看器工具条上，标签条不重复放
-							reserve={
-								canMax && (shown === "info" || shown === "artifacts") ? 36 : 0
-							}
-						/>
-						{canMax && shown !== "info" && shown !== "artifacts" && (
-							<IconButton
-								icon={max ? "minimize" : "maximize"}
-								size={14}
-								label={max ? t("rightPanel.restore") : t("rightPanel.maximize")}
-								active={max}
-								onClick={() => uiStore.getState().togglePanelMax()}
+							className={`flex shrink-0 gap-1 border-border border-b pr-2 ${peer ? "h-12 items-center pl-2 sm:pl-3" : "items-start pt-1.5 pb-[5px] pl-2 [&>button]:mt-0.5"}`}
+						>
+							<ChromeLead />
+							{peer && (
+								<IconButton
+									icon="menu"
+									label={t("nav.sidebar")}
+									data-sidebar-toggle=""
+									onClick={() => uiStore.getState().toggleSidebar()}
+								/>
+							)}
+							<ThreadTabStrip
+								threadId={threadId}
+								tabs={tabs}
+								shown={shown}
+								stacked={!peer}
+								onSelect={(id) =>
+									peer
+										? uiStore.getState().setThreadTab(id)
+										: id !== "agent" && uiStore.getState().setPanelTab(id)
+								}
+								// 信息标签下不显示「最大化」（IconButton 32px + 间距 4px），按它在时的宽度判断；
+								// Artifacts 标签的最大化在查看器工具条上，标签条不重复放
+								reserve={
+									canMax && (shown === "info" || shown === "artifacts") ? 36 : 0
+								}
 							/>
-						)}
-						{onClose && !peer && <RailCollapse onClose={onClose} />}
-						<ChromeTail />
-					</div>
-				)}
+							{canMax && shown !== "info" && shown !== "artifacts" && (
+								<IconButton
+									icon={max ? "minimize" : "maximize"}
+									size={14}
+									label={
+										max ? t("rightPanel.restore") : t("rightPanel.maximize")
+									}
+									active={max}
+									onClick={() => uiStore.getState().togglePanelMax()}
+								/>
+							)}
+							{onClose && !peer && <RailCollapse onClose={onClose} />}
+							<ChromeTail />
+						</div>
+					)}
 				<div className="relative min-h-0 flex-1">
 					{preview && orbId && (
 						<div className="absolute inset-0 z-20 bg-panel">
@@ -896,19 +901,7 @@ export const RightPanel = memo(function RightPanel({
 									{shown === "desktop" && (
 										<DesktopPanel
 											threadId={threadId}
-											orbId={orbId}
-											pageHeader={nativeHeader || undefined}
 											onImmersive={setImmersive}
-											// 手机上桌面面板铺满整屏、自带页头，视图菜单放进它的页头
-											viewMenu={
-												viewMenu && (
-													<ThreadViewMenu
-														threadId={threadId}
-														tabs={tabs}
-														shown={shown}
-													/>
-												)
-											}
 										/>
 									)}
 								</Suspense>

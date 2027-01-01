@@ -37,7 +37,7 @@ vi.mock("./session", () => ({
 			h,
 			setViewOnly: vi.fn(),
 			setScale: vi.fn(),
-			holdRemoteSize: vi.fn(),
+			pointer: vi.fn(),
 			setFocusOnClick: vi.fn(),
 			paste: vi.fn(),
 			sendKey: vi.fn(),

@@ -598,7 +598,6 @@
 			"review": "看内容",
 			"answer": "去回答",
 			"wider": "以后都允许",
-			"again": "再点一次，{{action}}",
 			"retry": "再试一次",
 			"count_one": "共 {{count}} 题",
 			"count_other": "共 {{count}} 题",
@@ -2111,11 +2110,8 @@
 			"notePlaceholder": "告诉 agent 改怎么做",
 			"denyWithNote": "拒绝并说明",
 			"more": "更多",
-			"ellipsis": "{{action}}…",
 			"run": "运行",
 			"allow": "允许",
-			"sureRun": "确认运行",
-			"sureAllow": "确认允许",
 			"readAll": "看全文",
 			"hidden_one": "还有 {{count}} 行没显示",
 			"hidden_other": "还有 {{count}} 行没显示",
@@ -2145,16 +2141,13 @@
 			},
 			"verb": {
 				"delete": {
-					"ask": "删除",
-					"sure": "确认删除"
+					"ask": "删除"
 				},
 				"pay": {
-					"ask": "付款",
-					"sure": "确认付款"
+					"ask": "付款"
 				},
 				"allow": {
-					"ask": "允许",
-					"sure": "确认允许"
+					"ask": "允许"
 				}
 			},
 			"grant": {
@@ -2307,8 +2300,7 @@
 			"option": {
 				"approve": "批准",
 				"remember": "批准并记住",
-				"deny": "拒绝",
-				"sure": "确认批准"
+				"deny": "拒绝"
 			},
 			"rememberQuote": "「{{text}}」",
 			"rememberSchedule": "只对这个定时生效",
@@ -2344,7 +2336,11 @@
 			}
 		},
 		"tipOf": "「{{name}}」的说明",
-		"tip": "说明"
+		"tip": "说明",
+		"twice": {
+			"again": "再点一次，{{action}}",
+			"tap": "再点一次"
+		}
 	},
 	"ttsrRule": {
 		"kind": "TTSR 规则",
@@ -9146,10 +9142,8 @@
 		"orbGoneHint": "桌面随 orb 一起删除了。新建线程会得到一台新的 orb。",
 		"unsupported": "这台 orb 没有桌面",
 		"unsupportedHint": "它的镜像早于桌面功能。新建一个线程即可使用 Desktop 面板。",
-		"asleep": "orb 已休眠",
-		"asleepHint": "浏览器和标签页都原样保留。唤醒后桌面会自动连上。",
+		"asleep": "桌面休眠了",
 		"wake": "唤醒",
-		"orbFailed": "orb 没能启动，原因和重试按钮在线程顶部的错误提示里。",
 		"orbStarting": "orb {{state}}，就绪后自动连接桌面…",
 		"displayStarting": "桌面正在启动…",
 		"screenStarting": "正在启动这块屏…",
@@ -9158,17 +9152,15 @@
 		"browserStarting": "浏览器正在启动…",
 		"startBrowser": "启动浏览器",
 		"stopBrowser": "关闭浏览器",
+		"stopLose": "打开的网页不会恢复",
+		"stopAction": "关闭",
 		"reconnect": "重新连接",
 		"more": "更多",
-		"back": "返回对话",
 		"apps": "应用",
 		"fullscreen": "全屏",
 		"exitFullscreen": "退出全屏（Esc）",
-		"expand": "展开",
-		"collapse": "收起",
-		"toWatch": "切换为仅观看（不发送键鼠）",
-		"toControl": "切换为可控制",
 		"watching": "仅观看",
+		"watchLocked": "先点「{{action}}」才能改",
 		"dock": {
 			"label": "桌面任务栏",
 			"runningName": "{{name}}（运行中）",
@@ -9181,11 +9173,7 @@
 			"takeConfirmBody": "Agent 正在工作，桌面暂时只能观看。接管后它的浏览器操作会暂停，直到你交还。"
 		},
 		"control": {
-			"agentTitle": "Agent 正在操作桌面",
-			"agentHint": "现在只能观看。接管后 agent 的浏览器操作会暂停，直到你交还。",
-			"agentPill": "Agent 正在操作",
-			"workingTitle": "Agent 工作中",
-			"workingHint": "它随时可能操作桌面，现在只能观看。接管后 agent 的浏览器操作会暂停，直到你交还。",
+			"agentPill": "Agent 在操作",
 			"workingPill": "Agent 工作中",
 			"take": "接管",
 			"userTitle": "你在操作桌面",
@@ -9193,6 +9181,7 @@
 			"release": "交还",
 			"askTitle": "需要你在桌面上{{kind}}",
 			"askHint": "直接在桌面上输入，不要把密码或验证码发到聊天里。",
+			"askHintShort": "不要把密码或验证码发到聊天里",
 			"done": "完成",
 			"skip": "跳过",
 			"openDesktop": "打开桌面",
@@ -9203,7 +9192,26 @@
 				"other": "操作"
 			},
 			"idle": "没人在操作",
-			"userPaused": "Agent 的浏览器操作已暂停"
+			"userPaused": "Agent 的浏览器操作已暂停",
+			"waiting": {
+				"sign_in": "等你登录",
+				"code": "等你输验证码",
+				"check": "等你验证",
+				"other": "等你操作"
+			},
+			"waitingBy": {
+				"sign_in": "{{name}} · 等你登录",
+				"code": "{{name}} · 等你输验证码",
+				"check": "{{name}} · 等你验证",
+				"other": "{{name}} · 等你操作"
+			},
+			"mine": {
+				"sign_in": "我来登录",
+				"code": "我来输入",
+				"check": "我来验证",
+				"other": "我来操作"
+			},
+			"userShort": "你在操作"
 		},
 		"stage": "远端桌面",
 		"stageHint": "按 Enter 开始操作桌面；操作中单独按一下 Ctrl+Alt 交还键盘",
@@ -9226,10 +9234,10 @@
 			"deletedHint": "桌面随 orb 一起删除了。",
 			"full": "观看者已满",
 			"fullHint": "每台 orb 最多 8 个窗口同时打开桌面。关掉其它窗口里的 Desktop 面板后重新连接。",
-			"lost": "连不上桌面",
+			"lost": "桌面断开了",
 			"unreachableHint": "orb 里的显示服务没有响应，通常几秒内会自动恢复。稍后点「重新连接」。",
 			"unavailableHint": "orb 暂时不可用（休眠或正在唤醒）。等它就绪后点「重新连接」。",
-			"networkHint": "连接中断，已自动重试 3 次。检查网络后点「重新连接」。",
+			"networkHint": "试了 3 次没连上",
 			"screenOutdated": "这台电脑还不支持分屏",
 			"screenOutdatedHint": "它的 orbd 版本较旧，只有一块屏。重置电脑或等它更新后再看这块屏。"
 		},
@@ -9250,8 +9258,7 @@
 			"empty": "在桌面里复制的文字会出现在这里。",
 			"toDesktop": "发送到桌面",
 			"send": "发送到桌面",
-			"pasteHint": "发送后在桌面里按 Ctrl+V 粘贴。",
-			"sent": "已发送，在桌面里按 Ctrl+V 粘贴。",
+			"sent": "已发到桌面，按 Ctrl+V 粘贴",
 			"copyLocal": "复制到本机",
 			"manualNote": "剪贴板不会自动同步。焦点在桌面上时按 Ctrl/⌘+V 会在桌面里粘贴，本机剪贴板里有新复制的文字时先把它发过去；桌面里复制的文字，点「复制到本机」才会写入本机剪贴板。"
 		},
@@ -9259,7 +9266,7 @@
 			"label": "浏览器 Profile：{{name}}",
 			"noProfile": "无 Profile",
 			"none": "不使用 Profile",
-			"inUse": "使用中",
+			"inUse": "别的线程在用",
 			"save": "立即保存",
 			"manage": "管理 Profile…",
 			"new": "新建 Profile…",
@@ -9269,7 +9276,7 @@
 			"switchNoneTitle": "不再使用 Profile「{{name}}」？"
 		},
 		"card": {
-			"manage": "管理",
+			"edit": "编辑",
 			"sites_one": "已登录 {{count}} 个站点（约）",
 			"sites_other": "已登录 {{count}} 个站点（约）",
 			"noSites": "未登录任何站点",
@@ -9341,7 +9348,14 @@
 			"readonlyHint": "用最近一次保存的版本；这里的改动不会保存。",
 			"takeover": "接管",
 			"takeoverHint": "先保存对方的登录态再转到这里；对方转为只读。"
-		}
+		},
+		"shrink": "收回",
+		"enlarge": "放大画面",
+		"zoom": "缩放",
+		"times": "{{n}} 倍",
+		"keyboard": "键盘",
+		"landscape": "横屏",
+		"portrait": "竖屏"
 	},
 	"browserProfiles": {
 		"title": "浏览器 Profile",
@@ -9368,9 +9382,9 @@
 		"emptyHint": "存着浏览器登录态，多个线程可以共用；同一时间只有一台 orb 能写回",
 		"add": "新建",
 		"more": "{{name}} 的更多操作",
-		"manage": "管理",
-		"manageNamed": "管理「{{name}}」",
-		"manageTitle": "管理 Profile",
+		"manage": "编辑",
+		"manageNamed": "编辑「{{name}}」",
+		"manageTitle": "编辑 Profile",
 		"color": "头像颜色",
 		"colorAuto": "自动",
 		"agentSelectable": "允许 Agent 选用",

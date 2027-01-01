@@ -5,7 +5,8 @@ import { mockApprovals } from "../../mock/approvals";
 import type { ExtensionUiRequest } from "../../omp/types";
 import { sendAskAnswer } from "../../state/ask-send";
 import { getThreadStore } from "../../state/stores";
-import { ARM_MS, OutsideContext } from "./ApprovalFooter";
+import { SETTLE_MS } from "../ui/twice";
+import { OutsideContext } from "./ApprovalFooter";
 import { UiRequestCard } from "./UiRequestCard";
 
 vi.mock("../../state/ask-send", async (importOriginal) => ({
@@ -15,16 +16,23 @@ vi.mock("../../state/ask-send", async (importOriginal) => ({
 
 let now = 0;
 const settle = () => {
-	now += ARM_MS + 1;
+	// 也够两下之间要隔的半秒
+	now += SETTLE_MS + 100;
 };
 const click = (name: string) =>
 	fireEvent.click(screen.getByRole("button", { name }));
+/** 按钮眼下写着的字：点第二下才出来的那份叠在同一处，不算 */
+const words = (b: Element) => {
+	const copy = b.cloneNode(true) as Element;
+	for (const el of copy.querySelectorAll('[aria-hidden="true"]')) el.remove();
+	return copy.textContent;
+};
 /** 能按的动作；「无法判断」的说明也是按钮，不算 */
 const names = () =>
 	screen
 		.getAllByRole("button")
 		.filter((b) => !b.hasAttribute("aria-expanded"))
-		.map((b) => b.textContent);
+		.map(words);
 const frame = (text: string, id = "a1") => {
 	const [a] = mockApprovals(text);
 	return {
@@ -80,39 +88,36 @@ describe("工具审批卡", () => {
 		expect(sent()).toEqual([["T-tool", reply("Approve", "a2")]]);
 	});
 
-	it("高风险：第一下只到第二步，焦点在「返回」，连点与按住回车都不批准", () => {
+	it("高风险：第一下只变字，焦点留在它上面；隔够时间的第二下才批准", () => {
 		mount(frame("审批 高风险"));
 		expect(screen.getByText("高风险")).toBeVisible();
 		expect(
 			screen.getByText("命中危险命令规则，运行后可能无法恢复。"),
 		).toBeVisible();
 		settle();
-		click("运行…");
-		expect(names()).toEqual(["返回", "确认运行"]);
-		expect(screen.getByRole("button", { name: "返回" })).toHaveFocus();
-		click("确认运行");
+		click("运行");
+		expect(names()).toEqual(["拒绝", "说明原因", "再点一次，运行"]);
+		expect(
+			screen.getByRole("button", { name: "再点一次，运行" }),
+		).toHaveFocus();
+		click("再点一次，运行");
 		expect(sent()).toEqual([]);
 		settle();
-		const sure = screen.getByRole("button", { name: "确认运行" });
-		// 按住不放的回车：浏览器只有在按下没被拦时才变成点击
-		expect(fireEvent.keyDown(sure, { key: "Enter", repeat: true })).toBe(false);
-		fireEvent.keyDown(sure, { key: "Escape" });
-		expect(names()).toContain("运行…");
-		settle();
-		click("运行…");
-		settle();
-		click("确认运行");
+		click("再点一次，运行");
 		expect(sent()).toEqual([["T-tool", reply("Approve")]]);
 	});
 
-	it("本会话都允许：先写明范围，再确认一次", () => {
+	it("本会话都允许：先写明范围，再点一次", () => {
 		mount(frame("审批"));
 		settle();
 		click("本会话都允许");
 		expect(sent()).toEqual([]);
 		expect(screen.getByText("本会话里 bash 都不再问。")).toBeVisible();
+		expect(
+			screen.getByRole("button", { name: "再点一次，本会话都允许" }),
+		).toHaveAccessibleDescription("本会话里 bash 都不再问。");
 		settle();
-		click("本会话都允许");
+		click("再点一次，本会话都允许");
 		expect(sent()).toEqual([
 			["T-tool", reply("Approve bash for this session")],
 		]);
@@ -180,14 +185,11 @@ describe("工具审批卡", () => {
 		} as ExtensionUiRequest);
 		settle();
 		click("更多");
-		settle();
 		click("以后都允许");
+		expect(sent()).toEqual([]);
 		expect(
 			screen.getByText("以后所有对话里，对同一个对象的同类操作都不再问。"),
 		).toBeVisible();
-		settle();
-		click("返回");
-		settle();
 		click("允许");
 		expect(sent()).toEqual([["T-tool", reply("Approve Once")]]);
 	});

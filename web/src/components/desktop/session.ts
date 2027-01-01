@@ -20,13 +20,17 @@ export interface DesktopSession {
 	setViewOnly(v: boolean): void;
 	setScale(mode: DesktopScale): void;
 	/**
-	 * 记住远端分辨率（触屏上用户操作桌面期间临时切「跟随」，见 DesktopPanel）：开启时（未连上则在连上时）记下远端当前分辨率，
-	 * 关闭或会话关闭时请求远端回到它。调用方先 {@link setScale} 再调它：开启时 RFB 的改尺寸请求还没得到应答，记下的仍是原分辨率；
-	 * 关闭时已退出跟随，RFB 不会又按容器尺寸改回去（仍在跟随就不还原）。
+	 * 直接发一次指针状态：远端像素坐标与按键位（1 左、4 右、8 / 16 / 32 / 64 滚轮上下左右）。
+	 * 触屏把手指当触控板用（见 touchpad.ts），不走 noVNC 自带的「点哪里按哪里」。
 	 */
-	holdRemoteSize(on: boolean): void;
-	/** 把文本写进远端剪贴板；只看或 RFB 未建好时不发（noVNC 会静默丢弃）并返回 false */
+	pointer(x: number, y: number, mask: number): void;
+	/**
+	 * 把文本写进远端剪贴板；只看或 RFB 未建好时不发（noVNC 会静默丢弃）并返回 false。
+	 * 内容马上交过去，不等远端来取：变成只看之后 noVNC 不再应答，那时才有人粘贴就是空的。
+	 */
 	paste(text: string): boolean;
+	/** 同上，但等远端来取时才给：有程序来取（在粘贴）就完成，一直没来也会完成，不让人干等。发不出去时返回 null */
+	offer(text: string): Promise<void> | null;
 	/** `down` 省略 = 按下再抬起 */
 	sendKey(keysym: number, down?: boolean): void;
 	focus(): void;
@@ -35,33 +39,46 @@ export interface DesktopSession {
 	close(): void;
 }
 
-/**
- * noVNC 1.7 的内部字段与消息：包只导出 RFB 类，当前帧缓冲尺寸与「请求远端改分辨率」都不在公开 API 里
- * （RFB 自己只按容器尺寸请求）。还原接管前的分辨率只能直接发同一条 SetDesktopSize 消息；版本锁在 1.7.0。
- */
-interface RfbInternals {
-	_fbWidth: number;
-	_fbHeight: number;
-	_sock: unknown;
-	_screenID: number;
-	_screenFlags: number;
-	_supportsSetDesktopSize: boolean;
+/** 等远端来取剪贴板的上限 */
+const TAKEN_MS = 1500;
+
+/** noVNC 扩展剪贴板的格式与动作（core/rfb.js 里的同名常量没有导出） */
+const CLIP_TEXT = 1;
+const CLIP_PROVIDE = 1 << 28;
+
+/** noVNC 1.7 的内部字段；版本锁在 1.7.0。 */
+interface RfbInside {
+	_sock: object;
+	_clipboardServerCapabilitiesActions?: Record<number, boolean>;
 }
+
+/** noVNC 1.7 没有公开的指针接口：直接发同一条 PointerEvent 消息；版本锁在 1.7.0。 */
 type RfbMessages = {
 	messages: {
-		setDesktopSize(
-			sock: unknown,
-			width: number,
-			height: number,
-			id: number,
-			flags: number,
-		): void;
+		pointerEvent(sock: unknown, x: number, y: number, mask: number): void;
+		extendedClipboardProvide(sock: object, ...rest: unknown[]): void;
 	};
 };
+
+/** 各条连接在等「剪贴板被取走」的人 */
+const takers = new WeakMap<object, () => void>();
+let watching = false;
+/** noVNC 收到远端来取时自己应答，不发事件：在它应答的那一步听一下。 */
+function watchTaken({ messages }: RfbMessages) {
+	if (watching) return;
+	watching = true;
+	const provide = messages.extendedClipboardProvide;
+	messages.extendedClipboardProvide = (sock, ...rest) => {
+		provide.call(messages, sock, ...rest);
+		takers.get(sock)?.();
+	};
+}
 
 export interface DesktopHandlers {
 	onStatus(s: DesktopStatus, closeCode?: number): void;
 	onClipboard(text: string): void;
+	/** 远端分辨率：连上时一次，之后每次变化 */
+	onSize?(width: number, height: number): void;
 }
 
 /** 桌面 WS 地址（与 `/api/v1/ws` 同源同协议）；非 main 屏带 `screen`。 */
@@ -109,33 +126,16 @@ export function openDesktopSession(
 	let viewOnly = false;
 	let focusOnClick = true;
 	let scale: DesktopScale = "follow";
-	// holdRemoteSize 开着；restore = 要还原的远端分辨率
-	let hold = false;
-	let restore: { w: number; h: number } | null = null;
 	let rfbClass: RfbMessages | null = null;
-	const remember = (r: RFB) => {
-		const i = r as unknown as RfbInternals;
-		restore = i._fbWidth > 0 ? { w: i._fbWidth, h: i._fbHeight } : null;
-	};
-	const giveBack = (r: RFB) => {
-		const size = restore;
-		restore = null;
-		if (r.resizeSession) return;
-		const i = r as unknown as RfbInternals;
-		if (
-			!size ||
-			!rfbClass ||
-			!i._supportsSetDesktopSize ||
-			(size.w === i._fbWidth && size.h === i._fbHeight)
-		)
-			return;
-		rfbClass.messages.setDesktopSize(
-			i._sock,
-			size.w,
-			size.h,
-			i._screenID,
-			i._screenFlags,
-		);
+	let sizes: MutationObserver | null = null;
+	/** 画布的像素尺寸就是远端分辨率（不裁剪） */
+	const watchSize = () => {
+		const c = target.querySelector("canvas");
+		if (!c || !h.onSize) return;
+		const tell = () => h.onSize?.(c.width, c.height);
+		sizes = new MutationObserver(tell);
+		sizes.observe(c, { attributeFilter: ["width", "height"] });
+		tell();
 	};
 	let live = false;
 	const emit = (s: DesktopStatus, code?: number) => {
@@ -160,16 +160,16 @@ export function openDesktopSession(
 			const r = new Rfb(target, ws, { shared: true });
 			rfb = r;
 			rfbClass = Rfb as unknown as RfbMessages;
+			watchTaken(rfbClass);
 			r.focusOnClick = focusOnClick;
-			// 与远端根窗口底色（orbd 的 desktopBackground = 浅色 --panel）、舞台底色一致：适应模式的留边不显出色块
-			r.background = "var(--panel)";
+			// 适应模式的留边透出舞台自己的底色
+			r.background = "transparent";
 			r.viewOnly = viewOnly;
 			if (quality !== undefined) r.qualityLevel = quality;
 			applyScale(r, scale);
-			// 连上时帧缓冲尺寸已知；跟随模式的改尺寸请求要等服务端声明支持（连上之后）才发，这时记下的仍是原分辨率
 			r.addEventListener("connect", () => {
 				live = true;
-				if (hold) remember(r);
+				watchSize();
 				// 握手完到第一帧还隔一个来回，这时画布是空的：画面到了才算连上，之前一直是「正在连接」
 				const until = Date.now() + FIRST_FRAME_MS;
 				const wait = () => {
@@ -182,6 +182,7 @@ export function openDesktopSession(
 			r.addEventListener("disconnect", () => {
 				live = false;
 				rfb = null;
+				sizes?.disconnect();
 				emit("closed", code);
 			});
 			r.addEventListener("clipboard", (e) => {
@@ -203,17 +204,33 @@ export function openDesktopSession(
 			scale = mode;
 			if (rfb) applyScale(rfb, mode);
 		},
-		holdRemoteSize(on) {
-			if (on === hold) return;
-			hold = on;
-			if (!rfb || !live) return;
-			if (on) remember(rfb);
-			else giveBack(rfb);
+		pointer(x, y, mask) {
+			if (!rfb || !live || viewOnly) return;
+			const { _sock: sock } = rfb as unknown as { _sock: unknown };
+			rfbClass?.messages.pointerEvent(sock, x, y, mask);
 		},
 		paste(text) {
 			if (!rfb || viewOnly) return false;
 			rfb.clipboardPasteFrom(text);
+			const { _sock, _clipboardServerCapabilitiesActions: can } =
+				rfb as unknown as RfbInside;
+			if (can?.[CLIP_PROVIDE])
+				rfbClass?.messages.extendedClipboardProvide(_sock, [CLIP_TEXT], [text]);
 			return true;
+		},
+		offer(text) {
+			if (!rfb || viewOnly) return null;
+			const { _sock: sock } = rfb as unknown as RfbInside;
+			rfb.clipboardPasteFrom(text);
+			return new Promise((resolve) => {
+				const done = () => {
+					clearTimeout(timer);
+					if (takers.get(sock) === done) takers.delete(sock);
+					resolve();
+				};
+				const timer = setTimeout(done, TAKEN_MS);
+				takers.set(sock, done);
+			});
 		},
 		sendKey(keysym, down) {
 			if (!rfb || viewOnly) return;
@@ -232,11 +249,6 @@ export function openDesktopSession(
 			closed = true;
 			const r = rfb;
 			rfb = null;
-			// 记着远端分辨率时离开（返回、换屏、卸载）：断开前还原，不再按容器尺寸跟随
-			if (r && live && hold) {
-				r.resizeSession = false;
-				giveBack(r);
-			}
 			r?.disconnect();
 		},
 	};
@@ -362,16 +374,18 @@ function mockSession(
 			}
 		});
 		h.onStatus("connected");
+		h.onSize?.(MOCK_W, MOCK_H);
 		// 浏览器开着时给一条桌面剪贴板，弹层截图能看到「复制到本机」
 		if (shown) h.onClipboard("https://github.com/Lynricsy/Oryn/pull/42");
 	});
 	return {
 		setViewOnly() {},
 		setScale() {},
-		holdRemoteSize() {},
+		pointer() {},
 		paste() {
 			return true;
 		},
+		offer: () => Promise.resolve(),
 		sendKey() {},
 		focus() {
 			canvas.focus();

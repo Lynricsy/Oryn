@@ -75,6 +75,7 @@ import { CurrencyDollar } from "@phosphor-icons/react/dist/csr/CurrencyDollar";
 import { Cursor } from "@phosphor-icons/react/dist/csr/Cursor";
 import { Database } from "@phosphor-icons/react/dist/csr/Database";
 import { DeviceMobile } from "@phosphor-icons/react/dist/csr/DeviceMobile";
+import { DeviceRotate } from "@phosphor-icons/react/dist/csr/DeviceRotate";
 import { Devices } from "@phosphor-icons/react/dist/csr/Devices";
 import { DotsThree } from "@phosphor-icons/react/dist/csr/DotsThree";
 import { DownloadSimple } from "@phosphor-icons/react/dist/csr/DownloadSimple";
@@ -279,6 +280,7 @@ const ICONS = {
 	/** 访问令牌；密钥用 `key` */
 	idCard: IdentificationCard,
 	device: Devices,
+	deviceRotate: DeviceRotate,
 	file: File,
 	info: Info,
 	message: ChatCircle,

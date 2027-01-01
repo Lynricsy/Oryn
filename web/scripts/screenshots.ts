@@ -1978,7 +1978,11 @@ const SCREENS: Screen[] = [
 		name: "desktop-clipboard",
 		prepare: async ({ page }) => {
 			await openDesktop(page, DESKTOP_THREADS.connected);
-			await page.getByRole("button", { name: "剪贴板", exact: true }).click();
+			const more = page
+				.locator("[data-testid=desktop-panel]")
+				.getByRole("button", { name: "更多", exact: true });
+			await more.click();
+			await page.getByText("剪贴板", { exact: true }).click();
 			await page
 				.locator("[data-testid=desktop-clipboard]")
 				.waitFor({ timeout: 10_000 });
@@ -1991,6 +1995,7 @@ const SCREENS: Screen[] = [
 		touch: true,
 		prepare: async ({ page }) => {
 			await openDesktop(page, DESKTOP_THREADS.connected);
+			await page.locator("[data-testid=desktop-enlarge-button]").click();
 			await page.locator("[data-testid=desktop-keyboard]").click();
 			await page
 				.locator("[data-testid=desktop-softkeys]")

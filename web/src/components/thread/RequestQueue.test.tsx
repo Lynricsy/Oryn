@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mockApprovals } from "../../mock/approvals";
 import type { ExtensionUiRequest } from "../../omp/types";
 import { sendAskAnswer } from "../../state/ask-send";
-import { ARM_MS } from "./ApprovalFooter";
+import { SETTLE_MS } from "../ui/twice";
 import { RequestQueue } from "./RequestQueue";
 
 vi.mock("../../state/ask-send", async (importOriginal) => ({
@@ -15,7 +15,8 @@ vi.mock("../../state/ask-send", async (importOriginal) => ({
 
 let now = 0;
 const settle = () => {
-	now += ARM_MS + 1;
+	// 也够两下之间要隔的半秒
+	now += SETTLE_MS + 100;
 };
 const command = (n: number, high = false): ExtensionUiRequest => {
 	const [a] = mockApprovals(high ? "高风险" : "审批");
@@ -77,12 +78,14 @@ describe("几件一起等", () => {
 		settle();
 		pick(2);
 		settle();
-		click("运行…");
-		expect(screen.getByRole("button", { name: "确认运行" })).toBeVisible();
+		click("运行");
+		expect(
+			screen.getByRole("button", { name: "再点一次，运行" }),
+		).toBeVisible();
 		rerender(queue(command(2, true), command(3), command(5)));
 		expect(current()).toBe("echo 2");
 		settle();
-		click("确认运行");
+		click("再点一次，运行");
 		expect(sent()).toEqual([["r2", "Approve"]]);
 	});
 

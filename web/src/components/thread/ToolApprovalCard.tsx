@@ -227,7 +227,6 @@ export function ToolApprovalBody({
 				onNote={(text) => notes?.set(id, text)}
 				level={a.level}
 				approve={t(run ? "ui.approval.run" : "ui.approval.allow")}
-				sure={t(run ? "ui.approval.sureRun" : "ui.approval.sureAllow")}
 				onApprove={() => answer(a.approve)}
 				onDeny={(said) => answer(a.deny, said)}
 				note={note}
