@@ -187,6 +187,13 @@ export function InboxPage(): ReactNode {
 	const attention = useAttention();
 	const queue = useWaitingQueue();
 	const asks = useAskItems(queue);
+	// 没送出去的，别的设备上答的、刷新前答的：不知道问的什么，单独列
+	const records = useHeldAnswers();
+	const dismissed = useDismissedHeld();
+	const unsent = useMemo(
+		() => leftovers(records.values(), queue, dismissed).filter((h) => !h.mine),
+		[records, queue, dismissed],
+	);
 	const questionList = useOwnerQuestionsQuery();
 	const upcoming = attention.data?.upcoming;
 	const diskLow = attention.data?.diskLow;
@@ -375,8 +382,14 @@ export function InboxPage(): ReactNode {
 	};
 	// 等主人的：工作线程、Bot、协调者和换配置的申请写成同一种卡，按等了多久排，两种分组下都在最前
 	const askSection = () =>
-		asks.items.length > 0 && (only === null || only === "you") ? (
+		asks.items.length + unsent.length > 0 &&
+		(only === null || only === "you") ? (
 			<section data-inbox-section="you" aria-label={t("inbox.sections.you")}>
+				{unsent.map((h) => (
+					<div key={h.answer.id} className="pb-2.5">
+						<HeldElsewhere held={h} />
+					</div>
+				))}
 				<AskList
 					list={asks}
 					now={now}
@@ -502,7 +515,7 @@ export function InboxPage(): ReactNode {
 					</div>
 				)}
 				{diskNotice && <div className={`${PAGE_LIST} mb-6`}>{diskNotice}</div>}
-				{live.length === 0 && asks.items.length === 0 ? (
+				{live.length === 0 && asks.items.length + unsent.length === 0 ? (
 					<>
 						{/* 两份清单都读到了才能说「空」 */}
 						{attention.data && questionList.data ? (

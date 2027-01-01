@@ -195,6 +195,22 @@ export function AnsweredBar({
 	const ref = useRef<HTMLDivElement>(null);
 	const undoable = useHeldPhase(held) === "undoable";
 	useHideUnder(ref);
+	// 刚点的那个按钮不能用了：键盘的焦点交给「撤回」，撤回以后再交还给选过的那个
+	useLayoutEffect(() => {
+		const card = ref.current?.parentElement;
+		if (!card?.contains(document.activeElement)) return;
+		ref.current
+			?.querySelector<HTMLElement>("[data-ask-undo]")
+			?.focus({ preventScroll: true });
+		return () => {
+			if (!card.contains(document.activeElement) && document.hasFocus())
+				card
+					.querySelector<HTMLElement>(
+						"[data-ask-picked], [data-ask-option], textarea",
+					)
+					?.focus({ preventScroll: true });
+		};
+	}, []);
 	// 读屏只在答完时念一次，倒数不念
 	const [first] = useState(undoable);
 	return (

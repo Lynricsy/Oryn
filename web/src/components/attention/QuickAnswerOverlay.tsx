@@ -6,6 +6,7 @@
  * - 换卡只有两条路：主人自己答完或跳过后显示下一件；这件在别处作答、撤回或过期（`notifications.resolved`、线程离开等你状态、
  *   作答得到 409）时**不换**，原处说明它已失效、什么都不提交，点「下一件」才换。否则正要按给旧卡的「1」会落到新卡上。
  *   同一线程来了新请求也不顶掉正在看的那张。
+ * - 还能撤回的那件换走以后，浮在弹窗上沿外面，放不下时收进来；撤回就回到那一件，正在写的这件草稿留着。
  * - 答完停 {@link HOLD_MS} 看清结果再换；走到头写答了几件、留着几件。只有一件时不写第几件，答完直接收起。
  * - 预览不算已读：不发 focus、不标已读（在场推送据 focus 判断）。
  * - 键盘：Esc 关闭并把焦点还给唤出前的元素；Tab 在浮层内循环；数字键选选项，不批准任何东西；回车是这张卡的主要动作，
@@ -19,6 +20,8 @@ import {
 	type KeyboardEvent as ReactKeyboardEvent,
 	type MouseEvent as ReactMouseEvent,
 	type ReactNode,
+	type Ref,
+	type RefObject,
 	useEffect,
 	useLayoutEffect,
 	useMemo,
@@ -33,6 +36,7 @@ import { createStore } from "zustand/vanilla";
 import { useRegisterActions } from "../../lib/actions";
 import { askLine, askViewOf } from "../../lib/ask-view";
 import { useSharedClock } from "../../lib/clock";
+import { type Held, heldOf, phaseOf } from "../../lib/held";
 import { isImeKeyEvent } from "../../lib/ime";
 import {
 	cardId,
@@ -46,6 +50,7 @@ import {
 import { leaveThen } from "../../lib/leave-page";
 import { overlayRoot, pushModal, trapTab } from "../../lib/modal";
 import { plainSnippet } from "../../lib/plain-snippet";
+import { type UndoResult, useHeldAnswers } from "../../state/held-answers";
 import { useNotifications } from "../../state/notifications";
 import { indexStore, useIndex } from "../../state/stores";
 import { closeOnCompact } from "../layout/pane-parts";
@@ -54,10 +59,13 @@ import { Button, IconButton } from "../ui/primitives";
 import { AskCard } from "./AskCard";
 import { ASK_BUTTON, AskKey, HOLD_MS } from "./AskVerdict";
 import { AskFace, useWhoKeys } from "./ask-who";
+import { Undo, useHeldPhase } from "./Held";
 import { useAnswering } from "./QuickAnswer";
 import { useWaitingQueue } from "./waiting-queue";
 
 /** 换下一件时旧的先淡出 */
+/** 外沿那条离弹窗、离屏幕顶多远 */
+const STRIP_GAP = 8;
 const OUT_MS = 130;
 
 interface OverlayState {
@@ -199,8 +207,13 @@ export function QuickAnswerOverlay({
 	const [mine, setMine] = useState<readonly WaitingEntry[]>([]);
 	/** 中途在别处没了的件数 */
 	const [lost, setLost] = useState(0);
-	/** 刚答完、停着给人看结果的那张 */
-	const [held, setHeld] = useState<{ card: WaitingEntry; text: string }>();
+	/** 刚答完、停着给人看结果的那张；`stored` 是服务端存着、还能撤回的 */
+	const [held, setHeld] = useState<{
+		card: WaitingEntry;
+		text: string;
+		stored?: boolean;
+	}>();
+	const records = useHeldAnswers();
 	const [leaving, setLeaving] = useState(false);
 	const visible = useMemo(
 		() => queue.filter((e) => !skipped.has(cardId(e))),
@@ -240,7 +253,12 @@ export function QuickAnswerOverlay({
 	const shown = current ?? card;
 	const following = nextAfter(visible, shown);
 	const id = shown ? cardId(shown) : "end";
-	const passed = skipped.size + mine.length;
+	// 撤回了的、没送成的又回到清单里，不算答过
+	const answered = useMemo(() => {
+		const back = new Set(queue.map(cardId));
+		return mine.filter((e) => !back.has(cardId(e)));
+	}, [mine, queue]);
+	const passed = skipped.size + answered.length;
 	const rest =
 		visible.filter((e) => !shown || cardId(e) !== id).length + (shown ? 1 : 0);
 	const total = passed + rest;
@@ -357,15 +375,54 @@ export function QuickAnswerOverlay({
 				: s,
 		);
 	};
+	const stored = held?.stored ? heldOf(records.values(), held.card) : undefined;
+	const until = stored?.until;
 	useEffect(() => {
 		if (!held) return;
-		const out = setTimeout(() => setLeaving(true), HOLD_MS);
-		const done = setTimeout(() => finish.current(), HOLD_MS + OUT_MS);
+		// 只有这一件时，等到不能撤回了再收起
+		const wait =
+			one && until !== undefined
+				? Math.max(HOLD_MS, until - Date.now())
+				: HOLD_MS;
+		const out = setTimeout(() => setLeaving(true), wait);
+		const done = setTimeout(() => finish.current(), wait + OUT_MS);
 		return () => {
 			clearTimeout(out);
 			clearTimeout(done);
 		};
-	}, [held]);
+	}, [held, one, until]);
+	// 停着的时候撤回了、没送成：这张卡接着答
+	const state = stored?.answer.state;
+	if (held && (state === "undone" || state === "failed")) {
+		setHeld(undefined);
+		setLeaving(false);
+	}
+
+	/** 前面答过的里，最后一件还能撤回的：浮在弹窗上沿外面。它撤回了，再前一件还来得及就轮到那件。 */
+	const prev = held
+		? undefined
+		: answered
+				.toReversed()
+				.map((e) => heldOf(records.values(), e))
+				.find((h) => h && phaseOf(h, Date.now()) === "undoable");
+	const strip = useHeldPhase(prev) === "undoable" ? prev : undefined;
+	const back = (r: UndoResult, entry: WaitingEntry | undefined) => {
+		if (r !== "undone" || !entry) return;
+		setLeaving(false);
+		setSlot({ card: entry, advance: false });
+	};
+	const panel = useRef<HTMLDivElement>(null);
+	const stripRef = useRef<HTMLDivElement>(null);
+	const inside = useNoRoomAbove(panel, stripRef, strip?.answer.id);
+	const bar = strip?.mine && (
+		<PreviousAnswer
+			key={strip.answer.id}
+			ref={stripRef}
+			held={strip}
+			inside={inside}
+			onDone={(r) => back(r, strip.mine?.entry)}
+		/>
+	);
 
 	// 高度跟着内容走，换卡时平滑过去
 	const [height, setHeight] = useState<number>();
@@ -458,6 +515,7 @@ export function QuickAnswerOverlay({
 				onMouseDown={(e) => e.preventDefault()}
 				onClick={onClose}
 			/>
+			{/* 外沿那条也算弹窗里的：Tab、读屏走得到，点它不算点外面 */}
 			<div
 				ref={ref}
 				role="dialog"
@@ -467,94 +525,179 @@ export function QuickAnswerOverlay({
 				data-quick-overlay=""
 				data-leave-free=""
 				onKeyDown={onKeyDown}
-				// 手机上四周留 8 的缝，角和屏幕同心（`.dc-*`）
-				className="pop-in dc-tl dc-tr dc-bl dc-br relative w-full overflow-hidden rounded-xl bg-panel shadow-lg outline-none ring-1 ring-[var(--glass-line)] transition-[height] duration-[260ms] ease-[var(--ease)] [--dc-gap:8px] [--dc-r:var(--r-xl)] sm:max-w-lg sm:[--dc-gap:100vmax]"
-				style={height === undefined ? undefined : { height }}
+				className="pop-in relative w-full outline-none sm:max-w-lg"
 			>
+				{!inside && bar}
 				<div
-					ref={inner}
-					className="flex max-h-[calc(88dvh-var(--kb-inset))] flex-col pb-[max(0px,calc(var(--safe-bottom)-0.5rem))] sm:max-h-[78dvh] sm:pb-0"
+					ref={panel}
+					data-quick-panel=""
+					// 手机上四周留 8 的缝，角和屏幕同心（`.dc-*`）
+					className="dc-tl dc-tr dc-bl dc-br relative w-full overflow-hidden rounded-xl bg-panel shadow-lg ring-1 ring-[var(--glass-line)] transition-[height] duration-[260ms] ease-[var(--ease)] [--dc-gap:8px] [--dc-r:var(--r-xl)] sm:[--dc-gap:100vmax]"
+					style={height === undefined ? undefined : { height }}
 				>
-					{shown && !one && (
-						<div className="flex shrink-0 items-center gap-3 pt-3.5 pr-4 pl-5">
-							<span
-								data-quick-count=""
-								aria-live="polite"
-								className="shrink-0 text-muted text-xs tabular-nums"
-							>
-								{t("attention.quick.count", { i: at, n: total })}
-							</span>
-							<span
-								aria-hidden
-								className="h-1 flex-1 overflow-hidden rounded-full bg-fg/8"
-							>
+					<div
+						ref={inner}
+						className="flex max-h-[calc(88dvh-var(--kb-inset))] flex-col pb-[max(0px,calc(var(--safe-bottom)-0.5rem))] sm:max-h-[78dvh] sm:pb-0"
+					>
+						{shown && !one && (
+							<div className="flex shrink-0 items-center gap-3 pt-3.5 pr-4 pl-5">
 								<span
-									className="block h-full origin-left rounded-full bg-accent transition-transform duration-[360ms] ease-[var(--ease)]"
-									style={{ transform: `scaleX(${at / total})` }}
-								/>
-							</span>
-							{!gone && (
-								<button
-									type="button"
-									data-quick-skip=""
-									disabled={settled}
-									onClick={skip}
-									className="tap shrink-0 rounded-sm font-medium text-muted text-sm transition-colors duration-150 hover:text-fg disabled:opacity-40"
+									data-quick-count=""
+									aria-live="polite"
+									className="shrink-0 text-muted text-xs tabular-nums"
 								>
-									{t("attention.quick.skip")}
-								</button>
-							)}
-							{shut}
-						</div>
-					)}
-					{shown ? (
-						<div
-							key={id}
-							data-quick-card={gone ? undefined : shown.key}
-							data-quick-gone={gone ? "" : undefined}
-							className={`flex min-h-0 flex-col ${leaving ? "opacity-0 transition-opacity duration-[130ms]" : "ask-next"}`}
-						>
-							<AskCard
-								entry={shown}
+									{t("attention.quick.count", { i: at, n: total })}
+								</span>
+								<span
+									aria-hidden
+									className="h-1 flex-1 overflow-hidden rounded-full bg-fg/8"
+								>
+									<span
+										className="block h-full origin-left rounded-full bg-accent transition-transform duration-[360ms] ease-[var(--ease)]"
+										style={{ transform: `scaleX(${at / total})` }}
+									/>
+								</span>
+								{!gone && (
+									<button
+										type="button"
+										data-quick-skip=""
+										disabled={settled}
+										onClick={skip}
+										className="tap shrink-0 rounded-sm font-medium text-muted text-sm transition-colors duration-150 hover:text-fg disabled:opacity-40"
+									>
+										{t("attention.quick.skip")}
+									</button>
+								)}
+								{shut}
+							</div>
+						)}
+						{inside && bar}
+						{shown ? (
+							<div
+								key={id}
+								data-quick-card={gone ? undefined : shown.key}
+								data-quick-gone={gone ? "" : undefined}
+								className={`flex min-h-0 flex-col ${leaving ? "opacity-0 transition-opacity duration-[130ms]" : "ask-next"}`}
+							>
+								<AskCard
+									entry={shown}
+									now={now}
+									where="dialog"
+									{...(one ? { corner: shut } : {})}
+									settled={settled ? held.text : undefined}
+									{...(gone
+										? {
+												footer: (
+													<Gone
+														next={following !== undefined}
+														onNext={dropGone}
+													/>
+												),
+											}
+										: {})}
+									onOpen={leave}
+									onHeld={() => {
+										setHeld({ card: shown, text: "", stored: true });
+										// 选项不能点了，焦点留在弹窗上，按键才接得住
+										ref.current?.focus({ preventScroll: true });
+									}}
+									onSettled={(text, elsewhere) => {
+										// 得到 409 是别处先答了：不换卡，原处说明
+										if (!elsewhere) setHeld({ card: shown, text });
+									}}
+								/>
+							</div>
+						) : (
+							<End
+								mine={answered}
+								left={queue}
+								lost={lost}
 								now={now}
-								where="dialog"
-								{...(one ? { corner: shut } : {})}
-								settled={settled ? held.text : undefined}
-								{...(gone
-									? {
-											footer: (
-												<Gone
-													next={following !== undefined}
-													onNext={dropGone}
-												/>
-											),
-										}
-									: {})}
-								onOpen={leave}
-								onSettled={(text, elsewhere) => {
-									// 得到 409 是别处先答了：不换卡，原处说明
-									if (!elsewhere) setHeld({ card: shown, text });
+								onAgain={(e) => {
+									setSkipped(new Set());
+									setSlot({ card: e, advance: false });
 								}}
+								onClose={onClose}
+								go={leave}
 							/>
-						</div>
-					) : (
-						<End
-							mine={mine}
-							left={queue}
-							lost={lost}
-							now={now}
-							onAgain={(e) => {
-								setSkipped(new Set());
-								setSlot({ card: e, advance: false });
-							}}
-							onClose={onClose}
-							go={leave}
-						/>
-					)}
+						)}
+					</div>
 				</div>
 			</div>
 		</div>,
 		root,
+	);
+}
+
+/** 弹窗上面放不放得下那一条：键盘弹起、横屏、字很大、内容很高时放不下，就收进弹窗里。 */
+function useNoRoomAbove(
+	panel: RefObject<HTMLElement | null>,
+	strip: RefObject<HTMLElement | null>,
+	id: string | undefined,
+): boolean {
+	const [inside, setInside] = useState(false);
+	useLayoutEffect(() => {
+		const box = panel.current;
+		if (!id || !box || typeof ResizeObserver === "undefined") return;
+		const check = () => {
+			const el = strip.current;
+			if (!el) return;
+			// `scroll-margin-top` 只用来读出刘海那一截有多高
+			const notch =
+				Number.parseFloat(getComputedStyle(el).scrollMarginTop) || 0;
+			setInside(
+				box.getBoundingClientRect().top <
+					el.offsetHeight + STRIP_GAP * 2 + notch,
+			);
+		};
+		check();
+		const ro = new ResizeObserver(check);
+		ro.observe(box);
+		window.addEventListener("resize", check);
+		window.visualViewport?.addEventListener("resize", check);
+		return () => {
+			ro.disconnect();
+			window.removeEventListener("resize", check);
+			window.visualViewport?.removeEventListener("resize", check);
+		};
+	}, [panel, strip, id]);
+	return inside;
+}
+
+/** 上一件答了什么，和撤回。 */
+function PreviousAnswer({
+	held,
+	inside,
+	onDone,
+	ref,
+}: {
+	held: Held;
+	/** 上面放不下，收在弹窗里 */
+	inside: boolean;
+	onDone: (r: UndoResult) => void;
+	ref: Ref<HTMLDivElement>;
+}): ReactNode {
+	const { t } = useTranslation();
+	const { mine } = held;
+	if (!mine) return null;
+	const pill = (
+		<section
+			ref={ref}
+			aria-label={t("attention.held.prev")}
+			data-quick-prev={inside ? "inside" : "outside"}
+			className={`pointer-events-auto flex min-w-0 max-w-full scroll-mt-[var(--safe-top)] items-center gap-2.5 rounded-full py-1.5 pr-1.5 pl-3.5 font-medium text-fg text-sm ${inside ? "bg-inset" : "bg-panel shadow-lg ring-1 ring-[var(--glass-line)]"}`}
+		>
+			<AskFace entry={mine.entry} size={20} />
+			<span className="min-w-0 flex-1 truncate">{mine.said}</span>
+			<Undo held={held} onDone={onDone} />
+		</section>
+	);
+	return (
+		<div
+			className={`ask-swap flex ${inside ? "mx-4 mt-2.5 shrink-0 [&>*]:flex-1" : "pointer-events-none absolute inset-x-0 bottom-full mb-2 justify-center"}`}
+		>
+			{pill}
+		</div>
 	);
 }
 

@@ -209,6 +209,7 @@ function Fields({
 								<button
 									type="button"
 									data-ask-option={i + 1}
+									data-ask-picked={on ? "" : undefined}
 									disabled={busy}
 									aria-pressed={q.multi || collects ? on : undefined}
 									onClick={() => {
