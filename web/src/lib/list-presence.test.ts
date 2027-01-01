@@ -2,28 +2,31 @@ import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { LEAVE_MS, useListPresence } from "./list-presence";
 
-/** 眼前这一帧的时刻；页面卡住时它不走，计时器照走 */
-let frame = 1000;
+/** 收起的动画还在走；页面卡住时它晚走，计时器照走 */
+let folding = true;
 let hidden = false;
 
 beforeEach(() => {
-	frame = 1000;
+	folding = true;
 	hidden = false;
 	vi.useFakeTimers();
-	Object.defineProperty(document, "timeline", {
+	Object.defineProperty(document, "getAnimations", {
 		configurable: true,
-		value: {
-			get currentTime() {
-				return frame;
+		value: () => [
+			{ id: "", animationName: "spin", playState: "running" },
+			{
+				id: "",
+				animationName: "inbox-leave",
+				playState: folding ? "running" : "finished",
 			},
-		},
+		],
 	});
 	vi.spyOn(document, "hidden", "get").mockImplementation(() => hidden);
 });
 
 afterEach(() => {
 	cleanup();
-	Reflect.deleteProperty(document, "timeline");
+	Reflect.deleteProperty(document, "getAnimations");
 	vi.useRealTimers();
 	vi.restoreAllMocks();
 });
@@ -41,48 +44,32 @@ function leave() {
 }
 const wait = (ms: number) => act(() => vi.advanceTimersByTime(ms));
 
-it("页面卡住：到点了画面还停在收起途中，那一行先留着；画完收起的最后一帧才拿掉", () => {
+it("页面卡住，到点了还没收完：那一行先留着，收完才拿掉", () => {
 	const shown = leave();
-	frame += LEAVE_MS / 2;
 	wait(1000);
 	expect(shown()).toEqual(["a", "b"]);
-	frame += LEAVE_MS;
+	folding = false;
 	wait(50);
 	expect(shown()).toEqual(["b"]);
 });
 
-it("页面卡在收起刚画出来的那一两帧：动画真走起来才起算，收完才拿掉", () => {
+it("按时收完：到点就拿掉，别的动画不算", () => {
 	const shown = leave();
-	frame += LEAVE_MS;
-	wait(20);
-	frame += LEAVE_MS;
-	wait(20);
-	frame += LEAVE_MS * 0.7;
-	wait(LEAVE_MS + 100);
+	wait(LEAVE_MS);
 	expect(shown()).toEqual(["a", "b"]);
-	frame += LEAVE_MS * 0.3;
-	wait(50);
+	folding = false;
+	wait(100);
 	expect(shown()).toEqual(["b"]);
 });
 
 it("页面在后台：没有帧可等，到点就拿掉", () => {
 	hidden = true;
 	const shown = leave();
-	wait(LEAVE_MS);
-	expect(shown()).toEqual(["a", "b"]);
-	wait(200);
-	expect(shown()).toEqual(["b"]);
-});
-
-it("在后台开始收、回到前台才到点：到点就拿掉", () => {
-	hidden = true;
-	const shown = leave();
-	hidden = false;
 	wait(LEAVE_MS + 100);
 	expect(shown()).toEqual(["b"]);
 });
 
-it("画面一直不往前走：再等一秒也拿掉，不会一直留着", () => {
+it("一直收不完：再等一秒也拿掉，不会一直留着", () => {
 	const shown = leave();
 	wait(1000);
 	expect(shown()).toEqual(["a", "b"]);
@@ -91,10 +78,17 @@ it("画面一直不往前走：再等一秒也拿掉，不会一直留着", () =
 	expect(vi.getTimerCount()).toBe(0);
 });
 
-it("等那一帧的时候卸载：不再等", () => {
+it("等它收完的时候卸载：不再等", () => {
 	leave();
 	wait(LEAVE_MS + 100);
 	expect(vi.getTimerCount()).toBe(1);
 	cleanup();
 	expect(vi.getTimerCount()).toBe(0);
+});
+
+it("浏览器问不了动画：到点就拿掉", () => {
+	Reflect.deleteProperty(document, "getAnimations");
+	const shown = leave();
+	wait(LEAVE_MS + 100);
+	expect(shown()).toEqual(["b"]);
 });

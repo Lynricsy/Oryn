@@ -1624,6 +1624,8 @@ export const Transcript = memo(function Transcript({
 	const intentUntil = useRef(0);
 	// 往下翻的意图（只用于报告阅读方向，不影响跟随）
 	const forwardUntil = useRef(0);
+	/** 鼠标正按在对话里：滑着的页面先停住，否则按下和松开落在不同的东西上，不算点击 */
+	const pressing = useRef(false);
 	const dragging = useRef(false);
 	const touchY = useRef<number | null>(null);
 	// 手指在往上翻：按着时一直算，松手后再算 INTENT_MS。画面卡住时滚动事件晚到，intentUntil 可能早过了
@@ -1692,6 +1694,8 @@ export const Transcript = memo(function Transcript({
 	}, [deferOverscan]);
 	// 收起一步、状态行撤走之后下面不够补：正在看的不动，底下先留白。新内容先填这块，翻到看不见它时撤掉
 	const [slack, setSlack] = useState(0);
+	/** 正在收、排版还没变矮的那些，一共多高 */
+	const folding = useRef(0);
 	const [dockWas, setDockWas] = useState({ insetBottom, dockLine });
 	if (dockWas.insetBottom !== insetBottom || dockWas.dockLine !== dockLine) {
 		setDockWas({ insetBottom, dockLine });
@@ -1701,15 +1705,15 @@ export const Transcript = memo(function Transcript({
 		// 删草稿、收起别的也会让输入坞变矮，那些照常贴底
 		const gone = dockWas.dockLine && !dockLine;
 		if (el && gone && shrunk > 0 && shrunk <= DOCK_LINE) {
-			const rest = el.scrollHeight - el.clientHeight - el.scrollTop;
+			// 正在收的那些马上也要变矮，它们的高度不能算作富余
+			const rest =
+				el.scrollHeight - el.clientHeight - el.scrollTop - folding.current;
 			const short = Math.min(el.scrollTop, shrunk - rest);
 			if (short > 0) setSlack(slack + Math.ceil(short));
 		}
 	}
 	const slackNow = useRef(0);
 	slackNow.current = slack;
-	/** 正在收、排版还没变矮的那些，一共多高 */
-	const folding = useRef(0);
 	/** 开合之前正贴着底跟随，之后主人没自己滚过 */
 	const followed = useRef(false);
 	/** 主人点开、还没合上的那几张。正看着，新内容再多也不能把它们推走 */
@@ -1881,6 +1885,8 @@ export const Transcript = memo(function Transcript({
 				pullBack();
 				return;
 			}
+			// 松开时会补上
+			if (mode === "follow" && pressing.current) return;
 			if (
 				mode === "follow" &&
 				pulling.current &&
@@ -1924,6 +1930,7 @@ export const Transcript = memo(function Transcript({
 					!stick.current ||
 					hold.current ||
 					touching.current ||
+					pressing.current ||
 					dragging.current
 				)
 					return;
@@ -2223,8 +2230,10 @@ export const Transcript = memo(function Transcript({
 			// 离底不远也算翻开了：只有往下翻回来或真到了底才重新跟随，否则内容一长又被拉下去
 			if (max - top <= 1 || (delta > 1 && !leaving)) stick.current = true;
 			else if (leaving) stick.current = false;
-		} else if (leaving || now < intentUntil.current) stick.current = false;
-		else if (stick.current && !hold.current) scrollToEnd("follow");
+		} else if (leaving || (delta < 0 && now < intentUntil.current)) {
+			// 没往上走就不算翻开：往底下滑着时来了滚轮，随后这次滚动是自己滑的那一步
+			stick.current = false;
+		} else if (stick.current && !hold.current) scrollToEnd("follow");
 		// 主人自己往上翻、留白已经看不见了：撤掉。还没收完时总高是旧的，先减去
 		if (
 			!foldAnchor.current &&
@@ -2365,9 +2374,18 @@ export const Transcript = memo(function Transcript({
 		const onPointerDown = (e: PointerEvent) => {
 			// 直接按在滚动容器上（而不是某一行里）= 拖滚动条
 			if (e.target === el) dragging.current = true;
+			else if (e.pointerType === "mouse" && e.button === 0 && !e.ctrlKey)
+				pressing.current = true;
 		};
 		const onPointerUp = () => {
 			dragging.current = false;
+			if (!pressing.current) return;
+			pressing.current = false;
+			// 等这次点击派发完：点开了东西就停在那里，不再跟
+			requestAnimationFrame(() => {
+				if (stick.current && !hold.current && !foldAnchor.current)
+					scrollToEnd("follow");
+			});
 		};
 		const passive = { passive: true };
 		el.addEventListener("wheel", onWheel, passive);
@@ -2380,6 +2398,9 @@ export const Transcript = memo(function Transcript({
 		el.addEventListener("pointerdown", onPointerDown);
 		window.addEventListener("pointerup", onPointerUp);
 		window.addEventListener("pointercancel", onPointerUp);
+		// 按住链接、图片拖走时 WebKit 只发 dragend；按着切走窗口的，松开在别处
+		window.addEventListener("dragend", onPointerUp);
+		window.addEventListener("blur", onPointerUp);
 		return () => {
 			el.removeEventListener("wheel", onWheel);
 			window.removeEventListener("keydown", onPageKey);
@@ -2390,6 +2411,8 @@ export const Transcript = memo(function Transcript({
 			el.removeEventListener("pointerdown", onPointerDown);
 			window.removeEventListener("pointerup", onPointerUp);
 			window.removeEventListener("pointercancel", onPointerUp);
+			window.removeEventListener("dragend", onPointerUp);
+			window.removeEventListener("blur", onPointerUp);
 		};
 	}, [scrollToEnd]);
 
