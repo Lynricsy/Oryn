@@ -18,7 +18,11 @@ import {
 	askLine,
 	askViewOf,
 } from "../../lib/ask-view";
-import { type WaitingEntry, waitingEntryHref } from "../../lib/inbox";
+import {
+	type WaitingEntry,
+	waitingActHref,
+	waitingEntryHref,
+} from "../../lib/inbox";
 import { plainSnippet } from "../../lib/plain-snippet";
 import { dropAskDraft } from "../../state/ask-drafts";
 import { useIndex } from "../../state/stores";
@@ -138,7 +142,7 @@ export function AskCard({
 	/** `text` 是办完写的那句；`elsewhere` 别处先答了 */
 	onSettled: (text: string, elsewhere: boolean) => void;
 	/** 弹窗里点去对话：要先收起弹窗 */
-	onOpen?: () => void;
+	onOpen?: (href: string) => void;
 	/** 首页放不下的：点开弹窗再答 */
 	onLater?: () => void;
 }): ReactNode {
@@ -446,9 +450,9 @@ export function AskCard({
 									</Button>
 								)}
 								<Go
-									href={href}
+									href={waitingActHref(entry, threads)}
 									main
-									className="tap inline-flex h-8 items-center justify-center gap-1 rounded-md bg-accent px-3.5 font-medium text-accent-fg text-sm transition-[background-color,scale] duration-150 hover:brightness-105 active:scale-[0.985] max-sm:h-10 max-sm:flex-1 max-sm:rounded-full"
+									className="tap inline-flex h-8 items-center justify-center gap-1 rounded-md bg-accent px-3.5 font-medium text-accent-fg text-sm transition-[background-color,scale] duration-150 hover:brightness-105 active:scale-[0.985] max-sm:rounded-full"
 									{...(onOpen ? { onOpen } : {})}
 								>
 									{ask.label}
@@ -505,7 +509,7 @@ function From({
 }: {
 	href: string;
 	text: string;
-	onOpen?: () => void;
+	onOpen?: (href: string) => void;
 }): ReactNode {
 	return (
 		<Go
@@ -530,12 +534,17 @@ function Go({
 	className: string;
 	/** 这张卡的主要动作，回车就是它 */
 	main?: boolean;
-	onOpen?: () => void;
+	onOpen?: (href: string) => void;
 	children: ReactNode;
 }): ReactNode {
 	const mark = main ? { "data-ask-main": "" } : {};
 	return onOpen ? (
-		<button type="button" {...mark} className={className} onClick={onOpen}>
+		<button
+			type="button"
+			{...mark}
+			className={className}
+			onClick={() => onOpen(href)}
+		>
 			{children}
 		</button>
 	) : (

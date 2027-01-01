@@ -9,9 +9,17 @@
  * - 没有电脑、不用电脑、绑定的那台已不在时，没有标签，只有一句话和一个动作。
  * - 状态取 `GET bots/{id}/computer`，实时状态取 WS 推送的 orb；刷新失败时在标签下面写明并给重试，已读到的照常显示。
  */
-import { type ReactNode, useCallback, useMemo, useRef, useState } from "react";
+import {
+	type ReactNode,
+	useCallback,
+	useLayoutEffect,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate } from "react-router";
+import { useAttention } from "../../api/attention-queries";
 import {
 	bindingChoice,
 	useBotComputer,
@@ -19,10 +27,16 @@ import {
 } from "../../api/bot-queries";
 import type { Orb, OrbState } from "../../api/client";
 import { useLiveOrbs, useOrbs } from "../../api/queries";
+import { mayBeDesktopAsk } from "../../lib/attention";
 import { botSettingsPath, PRIMARY_BOT_ID } from "../../lib/bots";
 import { copyToClipboard } from "../../lib/clipboard";
 import { confirmAction } from "../../lib/confirm";
-import { MAIN_SCREEN, type OrbScreen } from "../../lib/desktop-screens";
+import { deriveDesktopControl } from "../../lib/desktop-ask";
+import {
+	MAIN_SCREEN,
+	type OrbScreen,
+	screenDesktop,
+} from "../../lib/desktop-screens";
 import { orbFileSource } from "../../lib/file-source";
 import { isPhone, turnTo } from "../../lib/landscape";
 import { focusKeys } from "../../lib/roving";
@@ -37,6 +51,7 @@ import { OrbDesktop } from "../desktop/DesktopPanel";
 import { ScreenSwitcher } from "../desktop/ScreenSwitcher";
 import { FileBrowser } from "../files/FileBrowser";
 import { RailLayer } from "../rail/RailLayer";
+import { useAskEndedToast } from "../thread/desk-entry";
 import { Icon, type IconName } from "../ui/icons";
 import { OrbBead } from "../ui/OrbBead";
 import {
@@ -144,6 +159,37 @@ export default function ComputerLayer({
 		view.screen && screens?.some((s) => s.id === view.screen)
 			? view.screen
 			: ownScreen;
+	// 从「等你的」进来：停在桌面；那件事已经结束就说一声，免得对着一块没有请求的桌面。
+	// 结没结束只看「等你的」清单：电脑停着、屏上的状态晚到时，请求都还在。清单进来时重新读一次，没读到不下结论
+	const ended = useAskEndedToast();
+	const attention = useAttention(botId, view.ask === true);
+	const [listed, setListed] = useState(false);
+	const still = attention.data?.waiting.some(mayBeDesktopAsk);
+	const asking =
+		orb?.state === "ready" &&
+		deriveDesktopControl(screenDesktop(orb, ownScreen)?.control).ask !==
+			undefined;
+	const { refetch } = attention;
+	useLayoutEffect(() => {
+		if (!view.ask) return;
+		setTab("desktop");
+		setListed(false);
+		let live = true;
+		void refetch().then((r) => {
+			if (live && r.isSuccess) setListed(true);
+		});
+		return () => {
+			live = false;
+		};
+	}, [view.ask, refetch]);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 提示与换页的写法每次渲染都是新的，只看数据
+	useLayoutEffect(() => {
+		if (!view.ask) return;
+		const over = listed && still === false;
+		if (!asking && !over) return;
+		if (!asking) ended();
+		onView({ ...view, ask: false });
+	}, [view.ask, asking, listed, still]);
 	const refocus = useRef(false);
 	const selectScreen = (id: string) =>
 		onView({ ...view, screen: id === ownScreen ? null : id });

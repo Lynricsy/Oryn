@@ -389,7 +389,7 @@ describe("收件箱页", () => {
 		"跳过",
 	]);
 
-	it("旧通知里的桌面请求只链接到工作线程，不显示完成或跳过", () => {
+	it("旧通知里的桌面请求直接去工作线程的桌面，不显示完成或跳过", () => {
 		notificationsStore.setState({ items: [desktop] });
 		indexStore.getState().setAll([th("wait", { state: "awaiting_input" })], 1);
 		mount();
@@ -397,7 +397,7 @@ describe("收件箱页", () => {
 		expect(screen.queryByRole("button", { name: /^(完成|跳过)/ })).toBeNull();
 		expect(screen.getByRole("link", { name: /去桌面上操作/ })).toHaveAttribute(
 			"href",
-			"/t/wait",
+			"/t/wait?desktop=1",
 		);
 	});
 
@@ -444,7 +444,7 @@ describe("收件箱页", () => {
 			).toHaveAttribute(
 				"href",
 				kind === "desktop_ask"
-					? "/assistant/b/bot_primary?computer=1"
+					? "/assistant/b/bot_primary?computer=1&ask=1"
 					: "/assistant/bt",
 			);
 		},
@@ -669,7 +669,7 @@ describe("收件箱页", () => {
 		).toMatch(/^\/assistant\//);
 		expect(
 			within(of("desktop_ask")).getByRole("link", { name: /去电脑上操作/ }),
-		).toHaveAttribute("href", "/assistant/b/bot_primary?computer=1");
+		).toHaveAttribute("href", "/assistant/b/bot_primary?computer=1&ask=1");
 		// 「在等的事件」按事件生成文案
 		expect(
 			document.querySelector('[data-inbox-section="events"]'),

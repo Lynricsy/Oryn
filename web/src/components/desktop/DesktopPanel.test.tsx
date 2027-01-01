@@ -1848,7 +1848,7 @@ describe("OrbDesktop 按屏（M45）", () => {
 		);
 	});
 
-	it("Bot 右侧栏里：谁在操作写成一行，不出横幅；请求写原因，「完成」作答并交还", async () => {
+	it("Bot 右侧栏里：请求是画面上面那张登录卡，「完成」作答并交还", async () => {
 		const answer = vi.fn(async () => true);
 		render(
 			view(
@@ -1869,11 +1869,14 @@ describe("OrbDesktop 按屏（M45）", () => {
 				{ rail: { fill: false, computer: true }, onAnswerAsk: answer },
 			),
 		);
-		expect(screen.queryByTestId("desktop-ask")).toBeNull();
-		const who = screen.getByTestId("desktop-who");
-		expect(who).toHaveTextContent("登录 GitHub 测试号");
+		const ask = screen.getByTestId("desktop-ask");
+		expect(ask).toHaveTextContent("登录 GitHub 测试号");
+		// 同一件事只写一遍
+		expect(screen.getByTestId("desktop-who")).not.toHaveTextContent(
+			"登录 GitHub 测试号",
+		);
 		fireEvent.click(
-			within(who).getByRole("button", {
+			within(ask).getByRole("button", {
 				name: i18n.t("deskPanel.control.done"),
 			}),
 		);

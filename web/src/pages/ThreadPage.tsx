@@ -67,6 +67,7 @@ import {
 	PlanProposalDialog,
 	ThreadDialogs,
 } from "../components/thread/Dialogs";
+import { useDeskEntry } from "../components/thread/desk-entry";
 import { EnvBanner } from "../components/thread/EnvBanner";
 import { FindBar } from "../components/thread/FindBar";
 import { useThreadFleet } from "../components/thread/fleet-hooks";
@@ -708,6 +709,8 @@ export function ThreadScreen({
 		};
 	}, [threadId]);
 
+	// 排在上面那段之后：它把窄屏切回对话，这里再切到桌面
+	useDeskEntry(threadId, !coordinator && !hidden);
 	const rewind = useRewindMode({
 		threadId,
 		entries,

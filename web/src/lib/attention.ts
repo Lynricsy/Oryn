@@ -11,7 +11,7 @@ import type { Schemas, Thread } from "../api/client";
 import i18n from "../i18n";
 import type { ExtensionUiRequest, ExtensionUiRequestOf } from "../omp/types";
 import { isOwnerQuestion } from "../state/ask-drafts";
-import { assistantThreadPath, botComputerPath } from "./bots";
+import { assistantThreadPath, botAskPath } from "./bots";
 import { type ConfirmCard, parseConfirmCard } from "./confirm-card";
 import { isDesktopAsk, parseDesktopAsk } from "./desktop-ask";
 import { formatBytes, formatRelative } from "./format";
@@ -55,7 +55,7 @@ export function waitingHref(
 	w: AttentionWaiting,
 	thread: Thread | undefined,
 ): string {
-	if (w.kind === "desktop_ask") return botComputerPath(w.botId);
+	if (w.kind === "desktop_ask") return botAskPath(w.botId);
 	if (w.kind === "worker") return `/t/${w.threadId}`;
 	const path = thread
 		? assistantThreadPath(thread)
@@ -64,6 +64,20 @@ export function waitingHref(
 	return w.requestId && isOwnerQuestion(w.requestId)
 		? `${path}?question=${w.requestId}`
 		: path;
+}
+
+/**
+ * 这一件是不是（或可能是）等在桌面上的。电脑停着时屏上没有控制状态，同一件事改按对话里的请求列出；
+ * 控制面刚重启时拿不到请求原文，说不准的也算，免得说成已经结束。
+ */
+export function mayBeDesktopAsk(w: AttentionWaiting): boolean {
+	if (isDesktopAsk(w)) return true;
+	if (w.kind !== "ask") return false;
+	const req = requestOf(w);
+	if (!req) return true;
+	return (
+		req.method === "select" && parseDesktopAsk(req.title, req.options) !== null
+	);
 }
 
 /** 请求地址收在详情里，两张卡只差它时看着一样。 */

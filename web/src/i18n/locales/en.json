@@ -624,6 +624,7 @@
 			"desk": "Go to the desktop",
 			"skipDesk": "Don't do it",
 			"skippedDesk": "Not done",
+			"deskEnded": "This request has already ended",
 			"open": "Open conversation",
 			"stuck": "Waiting for you",
 			"detail": "Details",

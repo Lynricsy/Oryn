@@ -330,9 +330,6 @@ export function QuickAnswerOverlay({
 			closeOnCompact();
 			navigate(to);
 		});
-	const open = () => {
-		if (shown) leave(hrefOf(shown));
-	};
 	const advance = () => setSlot({ card: shown, advance: true });
 	const skip = () => {
 		if (!shown) return;
@@ -533,7 +530,7 @@ export function QuickAnswerOverlay({
 											),
 										}
 									: {})}
-								onOpen={open}
+								onOpen={leave}
 								onSettled={(text, elsewhere) => {
 									// 得到 409 是别处先答了：不换卡，原处说明
 									if (!elsewhere) setHeld({ card: shown, text });
