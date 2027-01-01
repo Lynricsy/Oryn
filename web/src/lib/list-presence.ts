@@ -23,6 +23,9 @@ const frameTime = (): number => {
 	return typeof t === "number" ? t : Number.POSITIVE_INFINITY;
 };
 
+/** 等画面走到收起的最后一帧，最多再等这么久 */
+const FRAME_WAIT_MS = 1000;
+
 export type Leaving<T> = T & { leaving?: boolean };
 
 export function useListPresence<T extends object>(
@@ -34,6 +37,7 @@ export function useListPresence<T extends object>(
 	const prev = useRef<readonly T[] | null>(null);
 	// 键 → 它所在那一批的计时器：一起离开的一起拿掉，几百条只重画一次
 	const timers = useRef(new Map<string, number>());
+	const frames = useRef(new Set<number>());
 	const arrivals = useRef(new Map<string, number>());
 	const [gone, setGone] = useState<ReadonlyMap<string, T>>(() => new Map());
 	// 渲染时就要知道谁是新到的（它的第一帧就得带动效类）；对照的是上一次提交的条目
@@ -86,21 +90,31 @@ export function useListPresence<T extends object>(
 				return next.size === g.size ? g : next;
 			});
 		};
-		// 画出来的那一帧已经收到底了才拿掉
-		const check = () => {
-			if (frameTime() < from + LEAVE_MS) requestAnimationFrame(check);
-			else drop();
-		};
 		const batch = window.setTimeout(() => {
-			if (frameTime() === Number.POSITIVE_INFINITY) drop();
-			else requestAnimationFrame(check);
+			// 在后台开始收的没有起点可比
+			if (!Number.isFinite(from) || !Number.isFinite(frameTime()))
+				return drop();
+			const until = performance.now() + FRAME_WAIT_MS;
+			// 画出来的那一帧已经收到底了才拿掉
+			const wait = () => {
+				const id = requestAnimationFrame(() => {
+					frames.current.delete(id);
+					if (frameTime() < from + LEAVE_MS && performance.now() < until)
+						wait();
+					else drop();
+				});
+				frames.current.add(id);
+			};
+			wait();
 		}, LEAVE_MS + LEAVE_SLACK_MS);
 		for (const i of left) timers.current.set(keyOf(i), batch);
 	}, [items]);
 	useEffect(() => {
 		const pending = timers.current;
+		const waiting = frames.current;
 		return () => {
 			for (const t of pending.values()) clearTimeout(t);
+			for (const id of waiting) cancelAnimationFrame(id);
 		};
 	}, []);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: keyOf / order 是稳定的模块级函数

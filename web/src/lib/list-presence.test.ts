@@ -59,3 +59,28 @@ it("页面在后台：没有帧可等，到点就拿掉", () => {
 	wait(200);
 	expect(shown()).toEqual(["b"]);
 });
+
+it("在后台开始收、回到前台才到点：到点就拿掉", () => {
+	hidden = true;
+	const shown = leave();
+	hidden = false;
+	wait(LEAVE_MS + 100);
+	expect(shown()).toEqual(["b"]);
+});
+
+it("画面一直不往前走：再等一秒也拿掉，不会一直留着", () => {
+	const shown = leave();
+	wait(1000);
+	expect(shown()).toEqual(["a", "b"]);
+	wait(400);
+	expect(shown()).toEqual(["b"]);
+	expect(vi.getTimerCount()).toBe(0);
+});
+
+it("等那一帧的时候卸载：不再等", () => {
+	leave();
+	wait(LEAVE_MS + 100);
+	expect(vi.getTimerCount()).toBe(1);
+	cleanup();
+	expect(vi.getTimerCount()).toBe(0);
+});
