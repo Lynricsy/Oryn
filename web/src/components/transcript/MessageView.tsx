@@ -1439,12 +1439,14 @@ function AskedOptions({
 							on={on}
 						/>
 						<span className="tv-ask-opt-text">
-							<RichContent nodes={text} option />
-							{o.description && (
-								<span className="tv-ask-hint">
-									<RichText text={o.description} option />
-								</span>
-							)}
+							<span>
+								<RichContent nodes={text} option />
+								{o.description && (
+									<span className="tv-ask-hint">
+										<RichText text={o.description} option />
+									</span>
+								)}
+							</span>
 							<OptionMedia media={media} className="py-1" />
 						</span>
 					</li>

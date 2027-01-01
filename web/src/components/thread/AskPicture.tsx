@@ -244,7 +244,7 @@ export function AskPicture({
 export function useOptionTiles(
 	parts: readonly { media: readonly AskToken[] }[],
 	rows: string,
-): { className: string; "data-ask-tiles": "" | undefined } {
+): { className: string; "data-ask-tiles": "" | "beside" | undefined } {
 	const scope = useContext(PictureScopeContext);
 	const tiled = allPictured(parts);
 	const beside = useSyncExternalStore(subscribe, () => {
@@ -260,6 +260,6 @@ export function useOptionTiles(
 	});
 	return {
 		className: beside ? PICTURE_TILES : rows,
-		"data-ask-tiles": tiled ? "" : undefined,
+		"data-ask-tiles": beside ? "beside" : tiled ? "" : undefined,
 	};
 }

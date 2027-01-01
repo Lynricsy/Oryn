@@ -93,6 +93,22 @@
 	outline: 2px solid var(--ring);
 	outline-offset: 2px;
 }
+/* 并排时几个选项的文字长短不一：文字都从顶上开始，图的上沿仍对齐 */
+[data-ask-tiles="beside"] > *,
+[data-ask-tiles="beside"] > .tv-ask-opt > .tv-ask-opt-text {
+	display: flex;
+	flex-direction: column;
+}
+[data-ask-tiles="beside"] > .tv-ask-opt {
+	flex-direction: row;
+	align-items: stretch;
+}
+[data-ask-tiles="beside"] [data-ask-option] {
+	align-items: flex-start;
+}
+[data-ask-tiles="beside"] [data-ask-option-media] {
+	margin-top: auto;
+}
 /* 答完后的记录：带图的选项占满一行，图才放得大 */
 .tv-ask-opts > .tv-ask-opt:has([data-ask-option-media]) {
 	width: 100%;

@@ -133,8 +133,19 @@ test("宽图一行一张，竖图并排", async ({ page }) => {
 			.locator("img")
 			.evaluateAll((all) => all.map((img) => img.getBoundingClientRect()));
 		if (!a || !b) throw new Error("没有图");
-		if (kind === "tall") expect(b.top).toBeLessThan(a.bottom);
-		else {
+		if (kind === "tall") {
+			expect(b.top).toBeLessThan(a.bottom);
+			// 一边有说明一边没有：图的上沿、标题都在一条线上
+			expect(Math.abs(a.top - b.top)).toBeLessThan(0.5);
+			const titles = await Promise.all(
+				["收成一行", "照旧展开"].map((text) =>
+					card.getByText(text, { exact: true }).boundingBox(),
+				),
+			);
+			expect(Math.abs((titles[0]?.y ?? 0) - (titles[1]?.y ?? 99))).toBeLessThan(
+				0.5,
+			);
+		} else {
 			expect(b.top).toBeGreaterThan(a.bottom);
 			const box = await card.boundingBox();
 			expect(a.width).toBeGreaterThan((box?.width ?? 0) * 0.8);
