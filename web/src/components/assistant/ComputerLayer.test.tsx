@@ -615,6 +615,9 @@ describe("从「等你的」进来", () => {
 		failing = null;
 		enter();
 		await waitFor(() => expect(ended()).toBe(true));
-		expect(screen.getByTestId("search").textContent).toBe("?computer=1");
+		// 先提示，地址下一拍才改
+		await waitFor(() =>
+			expect(screen.getByTestId("search").textContent).toBe("?computer=1"),
+		);
 	});
 });

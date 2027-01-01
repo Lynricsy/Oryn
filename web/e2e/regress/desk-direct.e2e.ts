@@ -4,7 +4,8 @@
  */
 import { expect, type Locator, type Page, test } from "@playwright/test";
 
-const THREAD = "T-0193a1b2-0000-7000-8000-00000000a001";
+/** 有桌面、对话还空着的一条：这里只看去不去得了桌面，不等长对话画完 */
+const THREAD = "T-0193a1b2-0000-7000-8000-00000000a003";
 const MAIN = "T-0193a1b2-0000-7000-8000-00000000b011";
 const REASON = "登录 GitHub 测试号";
 
@@ -70,8 +71,20 @@ const mainButton = (page: Page) =>
 		.first();
 
 /** 列表刚变过的那一会儿不接点击（免得点错），过了再点 */
+/** 先让开发服务器把要去的那一页编好（正式包里是现成的）：慢机器上第一次编译就要几秒，不该算进点击之后的等待。 */
+const warm = (page: Page) =>
+	page.evaluate(async () => {
+		for (const path of [
+			"/src/pages/ThreadPage.tsx",
+			"/src/components/thread/RightPanel.tsx",
+			"/src/components/desktop/DesktopPanel.tsx",
+		])
+			await import(path as string);
+	});
+
 const press = async (page: Page) => {
 	await mainButton(page).waitFor();
+	await warm(page);
 	await page.waitForTimeout(600);
 	await mainButton(page).click();
 };
