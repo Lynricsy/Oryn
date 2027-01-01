@@ -89,7 +89,7 @@ export function OrbResizeCard({
 
 export type ResizeDecision = "approve" | "decline";
 
-/** 批准或不换：对话里的卡与收件箱共用。返回有没有结掉；没成的原因在 `decide.error`。 */
+/** 批准或不换：对话里的卡与收件箱共用。`elsewhere` = 别处先答了或环境已更换，这次没有收下；没成的原因在 `decide.error`。 */
 export function useResizeDecision() {
 	const { t } = useTranslation();
 	const decide = useDecideOrbResize();
@@ -97,7 +97,7 @@ export function useResizeDecision() {
 		orb: Orb,
 		resize: OrbResize,
 		decision: ResizeDecision,
-	): Promise<boolean> => {
+	): Promise<"done" | "elsewhere" | "failed"> => {
 		try {
 			const res = await decide.mutateAsync({ orb, resize, decision });
 			if (res.state === "failed")
@@ -108,17 +108,17 @@ export function useResizeDecision() {
 						reason: res.error || t("orbResize.noReason"),
 					}),
 				});
-			return true;
+			return "done";
 		} catch (e) {
 			// 卡片会随刷新消失，结果用轻提示说明；其它错误留在卡片里
-			if (!alreadyHandled(e)) return false;
+			if (!alreadyHandled(e)) return "failed";
 			showToast({
 				text: t(
 					orbReplaced(e) ? "orbResize.orbReplaced" : "orbResize.alreadyHandled",
 				),
 			});
 			void refreshOrb(orb.id).catch(() => undefined);
-			return true;
+			return "elsewhere";
 		}
 	};
 	return { decide, submit };

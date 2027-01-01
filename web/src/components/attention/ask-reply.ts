@@ -67,10 +67,8 @@ export function useAskSend(entry: WaitingEntry): AskSend {
 				await question.mutateAsync(reply.reply);
 				return "done";
 			case "resize":
-				return orb &&
-					entry.resize &&
-					(await resize.submit(orb, entry.resize, reply.decision))
-					? "done"
+				return orb && entry.resize
+					? resize.submit(orb, entry.resize, reply.decision)
 					: "failed";
 		}
 	};
