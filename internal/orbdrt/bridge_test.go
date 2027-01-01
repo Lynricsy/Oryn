@@ -481,7 +481,7 @@ func TestGitEgressSkipsNoProxyHosts(t *testing.T) {
 func TestRealOmpStartupDialog(t *testing.T) {
 	bin := coretest.Omp(t, "../..")
 	cp := newFakeCP(t)
-	rt := startRuntime(t, cp, func(c *Config) {
+	rt, stop := startStoppableRuntime(t, cp, func(c *Config) {
 		c.AgentBin = bin
 		c.InitTimeout = 90 * time.Second
 		c.RestartDelays = []time.Duration{}
@@ -497,8 +497,31 @@ export default function (pi: ExtensionAPI) {
 	});
 }
 `), 0o644))
+	// omp 的 daemon 脱离 agent 进程组，在自己的运行目录启动，空闲后才退出。
+	// 先停掉启动方，再等本次测试的 daemon 退出，避免它在 TempDir 清理期间重建日志目录。
+	daemonDir := filepath.Join(rt.home, ".omp", "run", "daemon")
+	t.Cleanup(func() {
+		stop()
+		run, err := os.Stat(daemonDir)
+		if os.IsNotExist(err) {
+			return // agent 在启动 daemon 前就已停止
+		}
+		require.NoError(t, err)
+		dirs, err := filepath.Glob("/proc/[0-9]*/cwd")
+		require.NoError(t, err)
+		for _, dir := range dirs {
+			if cwd, err := os.Stat(dir); err == nil && os.SameFile(cwd, run) {
+				require.Eventually(t, func() bool {
+					cwd, err := os.Stat(dir)
+					return os.IsNotExist(err) || err == nil && !os.SameFile(cwd, run)
+				}, 15*time.Second, 50*time.Millisecond, "omp daemon 未退出：%s", dir)
+			}
+		}
+	})
 	const thread = "T-realomp"
-	startAgent(t, cp, thread, nil)
+	startAgent(t, cp, thread, map[string]string{
+		"OMP_DAEMON_DIR": daemonDir, "OMP_DAEMON_TCP": "", "OMP_DAEMON_IDLE_GRACE_MS": "",
+	})
 	st := waitAgentStream(t, cp)
 	fr := readFrames(st)
 	frames := fr.frameWith(t, "startup select", func(f json.RawMessage) bool {
