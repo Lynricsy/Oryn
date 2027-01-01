@@ -32,6 +32,7 @@ import {
 } from "../../lib/host";
 import { useIntentKey, useIntentNavigation } from "../../lib/intent";
 import { useUnsaved } from "../../lib/leave-page";
+import { nativeSink } from "../../lib/native-sink";
 import { applyRail } from "../../lib/rail";
 import { realtime } from "../../realtime/socket";
 import { notificationsStore } from "../../state/notifications";
@@ -1129,21 +1130,26 @@ describe("手机下沉式侧栏（compact）", () => {
 		expect(screen.getByTestId("sink-content")).toHaveAttribute("inert");
 	});
 
-	it("390 宽：底栏（玻璃胶囊）在下沉侧栏层里、不在卡片里；点别的分区侧栏保持打开，再点已选中的收起", () => {
+	it("390 宽：底栏在侧栏层里、不在卡片里；翻分区只换侧栏，底下那页不动；收起再打开回到所在页面的分区", async () => {
 		window.innerWidth = 390;
 		setup();
+		const path = window.location.pathname;
 		const bar = screen.getByTestId("section-tabbar");
 		expect(screen.getByTestId("sink-sidebar")).toContainElement(bar);
 		expect(screen.getByTestId("sink-card")).not.toContainElement(bar);
-		expect(bar.dataset.tone).toBe("glass");
 		expect(screen.queryByTestId("sidebar-footer")).toBeNull();
 		act(() => uiStore.getState().setSidebar(true));
 		const more = bar.querySelector<HTMLElement>('[data-tab="more"]');
 		fireEvent.click(more as HTMLElement);
 		expect(uiStore.getState().sidebarOpen).toBe(true);
 		expect(more).toHaveAttribute("aria-current", "true");
+		expect(window.location.pathname).toBe(path);
+		// 再点当前这项是回到最上面，不收侧栏
 		fireEvent.click(more as HTMLElement);
+		expect(uiStore.getState().sidebarOpen).toBe(true);
+		fireEvent.click(screen.getByTestId("sidebar-back"));
 		expect(uiStore.getState().sidebarOpen).toBe(false);
+		await waitFor(() => expect(more).not.toHaveAttribute("aria-current"));
 	});
 
 	it("iPhone Duo 竖栏：开关侧栏、页头操作与分区底栏都在竖栏里，不在卡片与侧栏层；页面不重挂载，竖栏撤掉后各回原位", () => {
@@ -1183,7 +1189,6 @@ describe("手机下沉式侧栏（compact）", () => {
 		expect(screen.queryByTestId("rail")).toBeNull();
 		expect(screen.getByTestId("sink-card")).toContainElement(more());
 		const back = screen.getByTestId("section-tabbar");
-		expect(back.dataset.tone).toBe("glass");
 		expect(screen.getByTestId("sink-sidebar")).toContainElement(back);
 		expect(pageMounts).toBe(1);
 	});
@@ -1324,6 +1329,16 @@ describe("手机下沉式侧栏（compact）", () => {
 			screen
 				.getByTestId("rail")
 				.querySelector<HTMLElement>('[data-tab="assistant"]') as HTMLElement;
+		// 整页侧栏（没有原生跟随滑动）：只翻侧栏，页面不动
+		fireEvent.click(assistant());
+		expect(uiStore.getState().sidebarOpen).toBe(true);
+		expect(where()).toBe("/t/T-1");
+		fireEvent.click(assistant());
+		expect(uiStore.getState().sidebarOpen).toBe(false);
+		act(() => uiStore.getState().setPhoneSection(null));
+		await new Promise((r) => setTimeout(r, 50));
+		// 原生跟随滑动的 App：页面跟着走
+		const engaged = vi.spyOn(nativeSink, "engaged").mockReturnValue(true);
 		fireEvent.click(assistant());
 		await waitFor(() => expect(where()).toBe("/assistant/A-1"));
 		expect(uiStore.getState().sidebarOpen).toBe(true);
@@ -1334,6 +1349,7 @@ describe("手机下沉式侧栏（compact）", () => {
 		await waitFor(() => expect(where()).toBe("/t/T-1"));
 		expect(uiStore.getState().sidebarOpen).toBe(false);
 		act(() => applyRail(document.documentElement, null));
+		engaged.mockRestore();
 	});
 });
 

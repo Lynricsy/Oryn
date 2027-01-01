@@ -24,6 +24,11 @@ const dialog = (page: Page) =>
 	page
 		.locator("[role=dialog][aria-modal=true]:not([data-ghost] *)")
 		.filter({ visible: true });
+const sidebarOpen = async () => {
+	const m = await import("/src/state/ui.ts" as string);
+	return m.uiStore.getState().sidebarOpen as boolean;
+};
+
 /** 顶上没有拦后退的标记，也没有开着的对话框 */
 const settled = (page: Page) =>
 	expect
@@ -335,7 +340,9 @@ test("手机上从侧栏打开、展开成宽屏再合上：返回不换页，�
 	}
 });
 
-test("在线程里删掉它自己：跳走以后，返回不多出一步", async ({ page }) => {
+test("在侧栏里删掉正在看的线程：侧栏还开着，返回收侧栏，再返回离开，不落到已删的页", async ({
+	page,
+}) => {
 	await visit(page, `/t/${THREAD}`);
 	await page.getByTestId("transcript").waitFor();
 	await ui(page, "sidebar");
@@ -346,13 +353,11 @@ test("在线程里删掉它自己：跳走以后，返回不多出一步", async
 	await expect(page).not.toHaveURL(new RegExp(THREAD));
 	await expect(dialog(page)).toHaveCount(0);
 	await page.waitForTimeout(400);
-	// 退回原来那页、收侧栏、离开，各一次：确认框自己压的那条没留下
-	for (let n = 0; n < 2; n++) {
-		await page.evaluate(() => history.back());
-		await page.waitForTimeout(400);
-		await expect(page).toHaveURL(new RegExp(THREAD));
-	}
-	expect(await ui(page, "open")).toBe(false);
+	const home = page.url();
+	expect(await page.evaluate(sidebarOpen)).toBe(true);
+	await page.evaluate(() => history.back());
+	await expect.poll(() => page.evaluate(sidebarOpen)).toBe(false);
+	expect(page.url()).toBe(home);
 	await page.evaluate(() => history.back());
 	await expect(page).toHaveURL(/\/projects$/);
 });

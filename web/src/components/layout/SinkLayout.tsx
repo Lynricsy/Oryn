@@ -22,6 +22,8 @@
  * - iOS 原生底栏（`lib/native-tab-bar.ts`）浮在 WebView 之上，右缘由原生按根滚动裁到卡片左缘（侧栏列表一直画到屏幕底边，
  *   玻璃折射它）。这里只在侧栏打开且静止时定时探测底栏位置是否被菜单、弹层、软键盘盖住（`setCovered`，盖住时原生隐藏、
  *   网页胶囊顶上）。
+ * - `page`（浏览器、安卓、没有原生跟随的 iOS）：侧栏占满整页，对话整张滑到屏幕外，没有露出的那一条，也没有圆角与投影；
+ *   往左滑、返回键、Esc、侧栏顶上的「对话」都回到刚才那段对话。底下那页一直挂着，滚动位置与没发的字都在。
  * - `sink = false`（medium / expanded / 双段）：同一棵元素树退化成普通外框——根换成 `frame` 类名，侧栏层换成 `aside`，
  *   卡片与内容两层包装改为 `display: contents`，手势、历史标记、焦点、原生跟随全部停用。`children` 在 React 树里的位置
  *   不随断点变化，折叠屏折叠 / 展开跨 600px 时应用壳的 `<main>` 不重挂载（焦点、滚动位置、页内状态都留着）。
@@ -34,6 +36,7 @@ import {
 	useRef,
 } from "react";
 import { useTranslation } from "react-i18next";
+import { isSwappingPage } from "../../lib/back-guard";
 import { isImeKeyEvent } from "../../lib/ime";
 import { SIDEBAR_MARK } from "../../lib/intent";
 import { useReducedMotion } from "../../lib/motion";
@@ -63,6 +66,8 @@ const DOMINANT = 1.5;
 /** 起手点在这些元素里时不接管：它们自己要横滑、拖选或编辑（代码块、表格、终端、同级标签条、输入框）。 */
 const OWN_GESTURE =
 	'pre, table, input, textarea, select, [contenteditable]:not([contenteditable="false"]), .cm-editor, .xterm, [data-testid="terminal-view"], [data-testid="thread-tabs"], [role="tablist"]';
+/** 整页侧栏里自己要横滑、拖选的地方。 */
+const PAGE_OWN = "input, textarea, [data-own-swipe]";
 /** 会弹出软键盘的元素：触屏上关闭侧栏时不把焦点还原到它们。 */
 const TEXT_ENTRY =
 	'input, textarea, [contenteditable]:not([contenteditable="false"])';
@@ -138,6 +143,7 @@ function glide(card: HTMLElement): () => void {
 
 export function SinkLayout({
 	sink = true,
+	page = false,
 	sidebar,
 	aside,
 	frame,
@@ -145,6 +151,8 @@ export function SinkLayout({
 }: {
 	/** false = 普通外框：只渲染 `aside` 与 `children`，下沉侧栏的行为全部停用。 */
 	sink?: boolean;
+	/** 侧栏占满整页：打开时对话整张滑出屏幕，不再露一条；在侧栏上往左滑回对话。 */
+	page?: boolean;
 	/** 下沉侧栏层的内容（只在 `sink` 时渲染）。 */
 	sidebar: ReactNode;
 	/** 普通外框时排在内容之前的部分（列侧栏、悬浮抽屉）。 */
@@ -161,6 +169,7 @@ export function SinkLayout({
 	const scrollRef = useRef<SinkScroll | null>(null);
 	const cardRef = useRef<HTMLDivElement>(null);
 	const sideRef = useRef<HTMLDivElement>(null);
+	const rootRef = useRef<HTMLDivElement>(null);
 	const restore = useRef<HTMLElement | null>(null);
 	const gliding = useRef<(() => void) | null>(null);
 	const settled = useRef(open);
@@ -190,6 +199,7 @@ export function SinkLayout({
 	useEffect(() => {
 		if (!sink) return;
 		const onPop = () => {
+			if (isSwappingPage()) return;
 			if (openRef.current) {
 				if (!marked()) uiStore.getState().setSidebar(false);
 				return;
@@ -220,6 +230,16 @@ export function SinkLayout({
 			gliding.current = glide(card);
 		}
 	}, [open, reduce, native, sink]);
+
+	// 收起（或离开手机布局）后，侧栏回到所在页面的分区；等它滑出屏幕再换
+	useEffect(() => {
+		if (open) return;
+		const timer = setTimeout(
+			() => uiStore.getState().setPhoneSection(null),
+			GLIDE_MS,
+		);
+		return () => clearTimeout(timer);
+	}, [open]);
 
 	// 焦点：打开时移入侧栏，关闭后还原
 	useLayoutEffect(() => {
@@ -373,7 +393,10 @@ export function SinkLayout({
 	// 触摸手势（非原生模式）：跟手写 --sink-p，松手吸附
 	useEffect(() => {
 		const card = cardRef.current;
-		if (!sink || !card || native) return;
+		const root = rootRef.current;
+		if (!sink || !card || !root || native) return;
+		// 整页侧栏打开时卡片在屏幕外，往左滑回对话的手势起在侧栏上
+		const pad = page ? root : card;
 		let start: {
 			x: number;
 			y: number;
@@ -390,6 +413,7 @@ export function SinkLayout({
 			if (!dragging) return;
 			dragging = false;
 			card.removeAttribute("data-dragging");
+			sideRef.current?.removeAttribute("data-dragging");
 			card.style.removeProperty("--sink-p");
 			// 状态变更由布局副作用启动吸附；仅原位回弹需要在这里启动。
 			const next = settleSink(progress, last.v);
@@ -434,6 +458,17 @@ export function SinkLayout({
 					start = null;
 					return;
 				}
+				// 整页侧栏里起手：要横向明显占优且往左；要横滑的地方让给它自己
+				if (page && start.p === 1) {
+					if (
+						dx >= 0 ||
+						Math.abs(dx) < Math.abs(dy) * DOMINANT ||
+						start.target?.closest(PAGE_OWN)
+					) {
+						start = null;
+						return;
+					}
+				}
 				if (mid) {
 					const sel = window.getSelection?.();
 					if ((sel && !sel.isCollapsed) || blocksSwipe(start.target, card)) {
@@ -452,6 +487,7 @@ export function SinkLayout({
 				gliding.current?.();
 				gliding.current = null;
 				card.setAttribute("data-dragging", "");
+				sideRef.current?.setAttribute("data-dragging", "");
 				card.setAttribute("data-moving", "");
 			}
 			e.preventDefault();
@@ -463,30 +499,33 @@ export function SinkLayout({
 			progress = next;
 			card.style.setProperty("--sink-p", String(progress));
 		};
-		card.addEventListener("touchstart", onStart, { passive: true });
-		card.addEventListener("touchmove", onMove, { passive: false });
-		card.addEventListener("touchend", end);
-		card.addEventListener("touchcancel", end);
+		pad.addEventListener("touchstart", onStart, { passive: true });
+		pad.addEventListener("touchmove", onMove, { passive: false });
+		pad.addEventListener("touchend", end);
+		pad.addEventListener("touchcancel", end);
 		return () => {
-			card.removeEventListener("touchstart", onStart);
-			card.removeEventListener("touchmove", onMove);
-			card.removeEventListener("touchend", end);
-			card.removeEventListener("touchcancel", end);
+			pad.removeEventListener("touchstart", onStart);
+			pad.removeEventListener("touchmove", onMove);
+			pad.removeEventListener("touchend", end);
+			pad.removeEventListener("touchcancel", end);
 			// 手势没等到 touchend / touchcancel 就被打断（折叠屏展开退出下沉模式、转入原生滚动）：卡片元素留着，
 			// 清掉拖动标记与进度，否则回来时 .sink-card 读到旧进度卡在半开；不走 end()，打断不提交开合
 			if (dragging) {
 				card.removeAttribute("data-dragging");
+				sideRef.current?.removeAttribute("data-dragging");
 				card.style.removeProperty("--sink-p");
 			}
 			gliding.current?.();
 			gliding.current = null;
 			card.removeAttribute("data-moving");
 		};
-	}, [native, sink, reduce]);
+	}, [native, sink, reduce, page]);
 
 	// 两种模式的元素树逐层同构（根 → 卡片 → 内容 → children），只换类名与属性：children 不随断点重挂载
 	return (
 		<div
+			ref={rootRef}
+			data-page={sink && page ? "" : undefined}
 			className={
 				sink ? "sink-root relative h-dvh w-full overflow-hidden text-fg" : frame
 			}
@@ -498,6 +537,7 @@ export function SinkLayout({
 					tabIndex={-1}
 					inert={!open}
 					data-testid="sink-sidebar"
+					data-open={open ? "" : undefined}
 					// isolate：栏内带 z-index 的元素（fork 树引导线）不得越过上层卡片
 					className="sink-sidebar absolute inset-y-0 left-0 isolate flex w-[var(--sink-w)] flex-col outline-none"
 				>
@@ -509,6 +549,7 @@ export function SinkLayout({
 			<div
 				ref={cardRef}
 				data-testid={sink ? "sink-card" : undefined}
+				data-page={sink && page ? "" : undefined}
 				data-open={sink && open ? "" : undefined}
 				data-instant={sink && reduce ? "" : undefined}
 				className={sink ? "sink-card absolute inset-0 flex" : "contents"}
@@ -538,7 +579,7 @@ export function SinkLayout({
 						className="sink-edge pointer-events-none absolute inset-0 z-[69]"
 					/>
 				)}
-				{sink && open && (
+				{sink && open && !page && (
 					// 露出的卡片条：轻点关闭（拖动由卡片上的触摸手势处理）
 					<button
 						type="button"

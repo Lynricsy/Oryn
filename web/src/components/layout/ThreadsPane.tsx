@@ -81,6 +81,7 @@ import {
 	useNow,
 	usePaneLink,
 } from "./pane-parts";
+import { PHONE_DEPTH, PhoneLine, PhoneLook } from "./phone/PhoneLine";
 import { ReviewBranch, ReviewMark } from "./ReviewBranch";
 
 type Project = Schemas["Project"];
@@ -163,7 +164,7 @@ const STATE_RANK: Record<ThreadState, number> = {
 	idle: 0,
 };
 
-function needsYou(state: ThreadState): boolean {
+export function needsYou(state: ThreadState): boolean {
 	return state === "awaiting_input" || state === "error";
 }
 
@@ -318,11 +319,14 @@ export function groupThreads(
 function ThreadLink({
 	thread,
 	depth,
+	phone,
 	t,
 	children,
 }: {
 	thread: Thread;
 	depth: number;
+	/** 手机侧栏的大行 */
+	phone: boolean;
 	t: TFunction;
 	children: ReactNode;
 }) {
@@ -350,8 +354,12 @@ function ThreadLink({
 				realtime.prefetchThread(thread.id, { tail: TAIL_ENTRIES });
 			}}
 			onFocus={preloadThreadPage}
-			className={`sb-row relative flex flex-col rounded-lg pr-2 text-sm transition-colors duration-150 ${isActive ? "bg-[var(--sb-sel)] font-medium text-fg" : `${depth ? "text-muted" : "text-fg"} hover:bg-[var(--sb-hover)] hover:text-fg`}`}
-			style={{ paddingLeft: `${0.5 + depth}rem` }}
+			{...(phone
+				? { className: "ps-line" }
+				: {
+						className: `sb-row relative flex flex-col rounded-lg pr-2 text-sm transition-colors duration-150 ${isActive ? "bg-[var(--sb-sel)] font-medium text-fg" : `${depth ? "text-muted" : "text-fg"} hover:bg-[var(--sb-hover)] hover:text-fg`}`,
+						style: { paddingLeft: `${0.5 + depth}rem` },
+					})}
 		>
 			{children}
 		</a>
@@ -387,9 +395,12 @@ export const ThreadRow = memo(function ThreadRow({
 	time,
 	project,
 	inbox,
+	ask,
 }: {
 	/** 在「需要你」里：只写问题，不挂审查行 */
 	inbox?: boolean;
+	/** 已经知道它在问什么；缺省从通知里找 */
+	ask?: string;
 	thread: Thread;
 	/** 父线程 id → 子线程；每一层都从这里取，fork 再 fork 的后代逐级缩进 */
 	childMap?: ReadonlyMap<string, Thread[]>;
@@ -434,140 +445,166 @@ export const ThreadRow = memo(function ThreadRow({
 		rawKids && rawKids.length > 0
 			? rollupState(thread, childMap, new Set(ancestors))
 			: thread.state;
+	const phone = useContext(PhoneLook) && depth === 0;
+	/** 挂在下面的子 agent、子线程从哪里缩进：手机的大行按它的图标对齐 */
+	const under = phone ? PHONE_DEPTH : depth;
+	const asking = !waiting
+		? undefined
+		: asked
+			? plainSnippet(asked.text).text
+			: question || (ask && plainSnippet(ask).text);
+	const row = phone ? (
+		<ThreadLink thread={thread} depth={depth} phone t={t}>
+			<PhoneLine
+				thread={thread}
+				title={title}
+				icon={card.icon}
+				state={displayState}
+				say={asking || failure || undefined}
+				more={asked && asked.count > 1 ? asked.count : undefined}
+				activity={activity}
+				now={now ?? Date.now()}
+				time={time}
+				project={project}
+			/>
+		</ThreadLink>
+	) : null;
 	const branch = (
 		<>
-			<ThreadLink thread={thread} depth={depth} t={t}>
-				{hue !== undefined && (
-					<span
-						aria-hidden
-						className="thread-mark absolute top-2 left-0.5 h-4 w-[3px] rounded-full"
-						style={hueVar(hue)}
-					/>
-				)}
-				<span className="flex h-8 items-center gap-2">
-					<ThreadStateIcon
-						state={displayState}
-						size={14}
-						work={thread}
-						// 上卷到子孙的出错时不是自身的原因；只有自身出错才看自身的 error（崩溃 → 「上一轮异常结束」）
-						error={thread.state === "error" ? thread.error : undefined}
-					/>
-					{card.icon ? (
-						<CardGlyph icon={card.icon} />
-					) : (
-						<RowFace thread={thread} />
-					)}
-					<span
-						className={`min-w-0 flex-1 truncate ${thread.unread ? "font-medium text-fg" : ""}`}
-					>
-						{title}
-					</span>
-					{project && <ProjectMark name={project.name} icon={project.icon} />}
-					{thread.review?.state === "passed" && (
-						<ReviewMark review={thread.review} />
-					)}
-					{thread.schedule?.enabled && (
-						// 线程内定时：只是一个无文字的时钟图标（不进链接的 textContent）
-						<span
-							role="img"
-							data-schedule=""
-							aria-label={t("sidebar.scheduled")}
-							title={t("sidebar.scheduled")}
-							className="inline-flex shrink-0 text-faint"
-						>
-							<Icon name="clock" size={12} aria-hidden />
-						</span>
-					)}
-					{thread.pulls?.length ? (
-						// 关联的 GitHub PR（M14）：打开的 PR 有 CI 失败时错误色；全部已合并时用合并图标
-						<span
-							role="img"
-							data-pr=""
-							aria-label={t("sidebar.pullRequest")}
-							title={t("sidebar.pullRequest")}
-							className={`inline-flex shrink-0 ${thread.pulls.some((p) => p.checks === "failure" && p.state === "open") ? "text-err" : "text-faint"}`}
-						>
-							<Icon
-								name={
-									thread.pulls.every((p) => p.state === "merged")
-										? "merge"
-										: "pullRequest"
-								}
-								size={12}
-								aria-hidden
-							/>
-						</span>
-					) : null}
-					{thread.childCount ? (
-						<span
-							data-count={`${thread.childDoneCount ?? 0}/${thread.childCount}`}
-							className="inline-flex h-[18px] shrink-0 items-center gap-0.5 rounded-sm border border-fg/12 pr-1.5 pl-1 font-semibold text-2xs text-muted tabular-nums leading-none after:content-[attr(data-count)]"
-						>
-							<Icon name="fork" size={11} aria-hidden />
-						</span>
-					) : thread.unread ? null : (
+			{row ?? (
+				<ThreadLink thread={thread} depth={depth} phone={false} t={t}>
+					{hue !== undefined && (
 						<span
 							aria-hidden
-							data-time={time ?? formatRelative(activityOf(thread), now)}
-							className="shrink-0 font-normal text-2xs text-faint tabular-nums after:content-[attr(data-time)]"
+							className="thread-mark absolute top-2 left-0.5 h-4 w-[3px] rounded-full"
+							style={hueVar(hue)}
 						/>
 					)}
-					{thread.unread && (
+					<span className="flex h-8 items-center gap-2">
+						<ThreadStateIcon
+							state={displayState}
+							size={14}
+							work={thread}
+							// 上卷到子孙的出错时不是自身的原因；只有自身出错才看自身的 error（崩溃 → 「上一轮异常结束」）
+							error={thread.state === "error" ? thread.error : undefined}
+						/>
+						{card.icon ? (
+							<CardGlyph icon={card.icon} />
+						) : (
+							<RowFace thread={thread} />
+						)}
 						<span
-							role="img"
-							className="mr-0.5 h-[7px] w-[7px] shrink-0 rounded-full bg-accent ring-[3px] ring-accent/20"
-							aria-label={t("sidebar.unread")}
-						/>
-					)}
-				</span>
-				{activity && (
-					<span
-						aria-hidden
-						data-activity={activity}
-						className="-mt-1.5 truncate pb-1.5 pl-[22px] font-normal text-2xs text-faint after:content-[attr(data-activity)]"
-					/>
-				)}
-				{failure && (
-					<span
-						data-failure=""
-						title={thread.error?.reason || failure}
-						className="-mt-1.5 truncate pb-1.5 pl-[22px] font-normal text-2xs text-err"
-					>
-						{failure}
-					</span>
-				)}
-				{waiting && (
-					<span
-						data-waiting-for=""
-						className="-mt-1.5 flex min-w-0 items-center gap-2 pb-1.5 pl-[22px] font-normal text-2xs"
-					>
-						<span className="min-w-0 flex-1 truncate text-muted">
-							{asked ? plainSnippet(asked.text).text : question}
+							className={`min-w-0 flex-1 truncate ${thread.unread ? "font-medium text-fg" : ""}`}
+						>
+							{title}
 						</span>
-						{asked && asked.count > 1 && (
-							<span className="shrink-0 text-faint tabular-nums">
-								{t("attention.ask.count", { count: asked.count })}
+						{project && <ProjectMark name={project.name} icon={project.icon} />}
+						{thread.review?.state === "passed" && (
+							<ReviewMark review={thread.review} />
+						)}
+						{thread.schedule?.enabled && (
+							// 线程内定时：只是一个无文字的时钟图标（不进链接的 textContent）
+							<span
+								role="img"
+								data-schedule=""
+								aria-label={t("sidebar.scheduled")}
+								title={t("sidebar.scheduled")}
+								className="inline-flex shrink-0 text-faint"
+							>
+								<Icon name="clock" size={12} aria-hidden />
 							</span>
 						)}
-						<Waited
-							since={thread.stateChangedAt}
-							now={now ?? Date.now()}
-							className="shrink-0"
-						/>
+						{thread.pulls?.length ? (
+							// 关联的 GitHub PR（M14）：打开的 PR 有 CI 失败时错误色；全部已合并时用合并图标
+							<span
+								role="img"
+								data-pr=""
+								aria-label={t("sidebar.pullRequest")}
+								title={t("sidebar.pullRequest")}
+								className={`inline-flex shrink-0 ${thread.pulls.some((p) => p.checks === "failure" && p.state === "open") ? "text-err" : "text-faint"}`}
+							>
+								<Icon
+									name={
+										thread.pulls.every((p) => p.state === "merged")
+											? "merge"
+											: "pullRequest"
+									}
+									size={12}
+									aria-hidden
+								/>
+							</span>
+						) : null}
+						{thread.childCount ? (
+							<span
+								data-count={`${thread.childDoneCount ?? 0}/${thread.childCount}`}
+								className="inline-flex h-[18px] shrink-0 items-center gap-0.5 rounded-sm border border-fg/12 pr-1.5 pl-1 font-semibold text-2xs text-muted tabular-nums leading-none after:content-[attr(data-count)]"
+							>
+								<Icon name="fork" size={11} aria-hidden />
+							</span>
+						) : thread.unread ? null : (
+							<span
+								aria-hidden
+								data-time={time ?? formatRelative(activityOf(thread), now)}
+								className="shrink-0 font-normal text-2xs text-faint tabular-nums after:content-[attr(data-time)]"
+							/>
+						)}
+						{thread.unread && (
+							<span
+								role="img"
+								className="mr-0.5 h-[7px] w-[7px] shrink-0 rounded-full bg-accent ring-[3px] ring-accent/20"
+								aria-label={t("sidebar.unread")}
+							/>
+						)}
 					</span>
-				)}
-			</ThreadLink>
+					{activity && (
+						<span
+							aria-hidden
+							data-activity={activity}
+							className="-mt-1.5 truncate pb-1.5 pl-[22px] font-normal text-2xs text-faint after:content-[attr(data-activity)]"
+						/>
+					)}
+					{failure && (
+						<span
+							data-failure=""
+							title={thread.error?.reason || failure}
+							className="-mt-1.5 truncate pb-1.5 pl-[22px] font-normal text-2xs text-err"
+						>
+							{failure}
+						</span>
+					)}
+					{waiting && (
+						<span
+							data-waiting-for=""
+							className="-mt-1.5 flex min-w-0 items-center gap-2 pb-1.5 pl-[22px] font-normal text-2xs"
+						>
+							<span className="min-w-0 flex-1 truncate text-muted">
+								{asking}
+							</span>
+							{asked && asked.count > 1 && (
+								<span className="shrink-0 text-faint tabular-nums">
+									{t("attention.ask.count", { count: asked.count })}
+								</span>
+							)}
+							<Waited
+								since={thread.stateChangedAt}
+								now={now ?? Date.now()}
+								className="shrink-0"
+							/>
+						</span>
+					)}
+				</ThreadLink>
+			)}
 			{!inbox && (
 				<ReviewBranch
 					thread={thread}
-					depth={depth}
+					depth={under}
 					more={Boolean(thread.subagents?.length || kids?.length)}
 				/>
 			)}
 			{thread.subagents?.map((sub, i, subs) => (
 				<TreeBranch
 					key={`sa:${sub.id}`}
-					left={`calc(${0.5 + depth}rem + 6px)`}
+					left={`calc(${0.5 + under}rem + 6px)`}
 					width="calc(1rem - 9px)"
 					last={i === subs.length - 1 && !kids?.length}
 					center
@@ -576,7 +613,7 @@ export const ThreadRow = memo(function ThreadRow({
 						threadId={thread.id}
 						threadPath={workThreadPath(thread)}
 						sub={sub}
-						depth={depth + 1}
+						depth={under + 1}
 					/>
 				</TreeBranch>
 			))}
@@ -584,14 +621,14 @@ export const ThreadRow = memo(function ThreadRow({
 				<TreeBranch
 					key={c.id}
 					// 竖线落在父行状态图标的中线上
-					left={`calc(${0.5 + depth}rem + 6px)`}
+					left={`calc(${0.5 + under}rem + 6px)`}
 					width="calc(1rem - 9px)"
 					last={i === siblings.length - 1}
 				>
 					<ThreadRow
 						thread={c}
 						childMap={childMap?.has(c.id) ? childMap : undefined}
-						depth={depth + 1}
+						depth={under + 1}
 						ancestors={childMap?.has(c.id) ? seen : undefined}
 						now={now}
 					/>
@@ -736,7 +773,7 @@ const ArchivedGroup = memo(function ArchivedGroup({ now }: { now: number }) {
 	);
 });
 
-interface RowsProps {
+export interface RowsProps {
 	childMap: ReadonlyMap<string, Thread[]>;
 	now: number;
 	/** 缩进层级（同 `ThreadRow`） */
@@ -745,7 +782,7 @@ interface RowsProps {
 	projectOf?: (thread: Thread) => Project | undefined;
 }
 
-function ThreadRows({
+export function ThreadRows({
 	threads,
 	childMap,
 	now,
@@ -1103,7 +1140,7 @@ const NEEDS_YOU = [
 	{ state: "error", title: "inbox.sections.stopped", icon: "alert" },
 ] as const;
 
-function inThreadsPane(th: Thread) {
+export function inThreadsPane(th: Thread) {
 	return th.kind !== "assistant" || Boolean(th.projectId);
 }
 
@@ -1121,14 +1158,8 @@ export const ThreadsPane = memo(function ThreadsPane({
 	);
 });
 
-const ThreadList = memo(function ThreadList({
-	threads,
-	now,
-}: {
-	threads: Record<string, Thread>;
-	now: number;
-}) {
-	const { t } = useTranslation();
+/** 线程列表的分组与要用到的名字；宽屏的列表和手机的块都由它画。 */
+export function useThreadGroups(threads: Record<string, Thread>, now: number) {
 	const projects = useProjects();
 	const threadValues = useMemo(() => Object.values(threads), [threads]);
 	// 项目变更没有实时推送：服务端会把带卡片的自动标题图标写进尚无图标的项目，
@@ -1176,6 +1207,43 @@ const ThreadList = memo(function ThreadList({
 		() => new Map((projects.data?.projects ?? []).map((p) => [p.id, p])),
 		[projects.data],
 	);
+	const empty = useMemo(
+		() =>
+			!threadValues.some(
+				(th) => !isCoordinatorThread(th) && !th.archivedAt && !th.botOnly,
+			),
+		[threadValues],
+	);
+	return {
+		projects,
+		spacesQuery,
+		spaces,
+		threadValues,
+		groups,
+		stackNames,
+		projectsById,
+		empty,
+	};
+}
+
+const ThreadList = memo(function ThreadList({
+	threads,
+	now,
+}: {
+	threads: Record<string, Thread>;
+	now: number;
+}) {
+	const { t } = useTranslation();
+	const {
+		projects,
+		spacesQuery,
+		spaces,
+		threadValues,
+		groups,
+		stackNames,
+		projectsById,
+		empty,
+	} = useThreadGroups(threads, now);
 	const projectHead = (id: string | null) => {
 		if (!id)
 			return {
@@ -1186,14 +1254,6 @@ const ThreadList = memo(function ThreadList({
 		const name = p?.name ?? id;
 		return { name, icon: <ProjectBadge name={name} icon={p?.icon} /> };
 	};
-	const empty = useMemo(
-		() =>
-			!threadValues.some(
-				(th) => !isCoordinatorThread(th) && !th.archivedAt && !th.botOnly,
-			),
-		[threadValues],
-	);
-
 	return (
 		<>
 			<div className="focus-inset shrink-0 px-2 pb-1">
