@@ -29,6 +29,24 @@ func TestPendingAskRecovery(t *testing.T) {
 	}
 }
 
+func TestPendingAskCancelledBeforeStart(t *testing.T) {
+	var p pendingUI
+	p.observeOut([]byte(`{"type":"extension_ui_request","id":"a","method":"form","html":"A"}`))
+	p.observeOut([]byte(`{"type":"extension_ui_request","method":"cancel","targetId":"a"}`))
+	b := []byte(`{"type":"extension_ui_request","id":"b","method":"form","html":"A"}`)
+	p.observeOut(b)
+	p.observeOut([]byte(`{"type":"tool_execution_start","toolName":"ask","toolCallId":"one","args":{"html":"A"}}`))
+	assert.Equal(t, [][]byte{b}, p.replay(), "不能把 a 的迟到调用作为 b 的来源重放")
+
+	p.observeIn([]byte(`{"type":"extension_ui_response","id":"b"}`))
+	p.messageEnd([]byte(`{"type":"message_end","message":{"role":"assistant","content":[{"type":"toolCall","name":"ask","id":"two"}]}}`))
+	c := []byte(`{"type":"extension_ui_request","id":"c","method":"form","html":"A"}`)
+	next := []byte(`{"type":"tool_execution_start","toolName":"ask","toolCallId":"two","args":{"html":"A"}}`)
+	p.observeOut(c)
+	p.observeOut(next)
+	assert.Equal(t, [][]byte{next, c}, p.replay())
+}
+
 func TestPendingUIReplay(t *testing.T) {
 	var p pendingUI
 	p.observeOut([]byte(`{"type":"extension_ui_request","id":"a","method":"select"}`))

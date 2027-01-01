@@ -509,6 +509,7 @@ func (l *Live) noteAsks(frame json.RawMessage) {
 		return
 	}
 	l.asks = nil
+	l.forms.NextBatch()
 	l.batch++
 	for _, c := range f.Message.Content {
 		if c.Type == "toolCall" && c.Name == askTool {

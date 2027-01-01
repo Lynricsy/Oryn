@@ -5,8 +5,9 @@ import "encoding/json"
 // AskForms 关联当前进程的 ask 调用和待答表单。两种帧的 id 不共用，不能按先后猜。
 // 由 agent 流和控制面各自在原来的锁下维护，断线重放和在线识别用同一规则。
 type AskForms struct {
-	forms map[string]string
-	calls map[string]askCall
+	forms     map[string]string
+	calls     map[string]askCall
+	ambiguous map[string]bool // 本批有同文表单在配对前结束，迟到的开始帧归属不明。
 }
 
 type askCall struct {
@@ -46,7 +47,7 @@ func (a *AskForms) Start(id string, frame json.RawMessage) string {
 		return ""
 	}
 	var v struct{ Args struct{ HTML string } }
-	if json.Unmarshal(frame, &v) != nil || v.Args.HTML == "" {
+	if json.Unmarshal(frame, &v) != nil || v.Args.HTML == "" || a.ambiguous[v.Args.HTML] {
 		return ""
 	}
 	if a.calls == nil {
@@ -57,6 +58,9 @@ func (a *AskForms) Start(id string, frame json.RawMessage) string {
 }
 
 func (a *AskForms) match(html string) string {
+	if a.ambiguous[html] {
+		return ""
+	}
 	var request, call string
 	for id, h := range a.forms {
 		if h == html {
@@ -100,11 +104,44 @@ func (a *AskForms) Resolve(id string) {
 	if id == "" {
 		return
 	}
+	html, ok := a.forms[id]
+	if !ok {
+		return
+	}
 	delete(a.forms, id)
 	for call, c := range a.calls {
 		if c.request == id {
 			delete(a.calls, call)
+			return
 		}
+	}
+	if a.ambiguous == nil {
+		a.ambiguous = make(map[string]bool)
+	}
+	a.ambiguous[html] = true
+}
+
+// NextBatch 只在下一条 assistant 消息完成时调用。工具结果和其他扩展消息不换批。
+func (a *AskForms) NextBatch() {
+	if len(a.ambiguous) == 0 {
+		return
+	}
+	for id, c := range a.calls {
+		if c.request == "" && a.ambiguous[c.html] {
+			delete(a.calls, id)
+		}
+	}
+	a.ambiguous = nil
+}
+
+// MessageEnd 供未解析消息内容的 orbd 使用；通常没有歧义，不必解码正文。
+func (a *AskForms) MessageEnd(frame json.RawMessage) {
+	if len(a.ambiguous) == 0 {
+		return
+	}
+	var m struct{ Message struct{ Role string } }
+	if json.Unmarshal(frame, &m) == nil && m.Message.Role == "assistant" {
+		a.NextBatch()
 	}
 }
 

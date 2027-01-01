@@ -64,6 +64,12 @@ func (p *pendingUI) awaitingApproval(id string) bool {
 	return p.approvals[id]
 }
 
+func (p *pendingUI) messageEnd(frame []byte) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.forms.MessageEnd(frame)
+}
+
 // observeOut 处理影响重放的 omp 帧。解码器交出帧的所有权后，重放槽与 outbox 共享只读帧体。
 func (p *pendingUI) observeOut(frame []byte) {
 	var h uiHead

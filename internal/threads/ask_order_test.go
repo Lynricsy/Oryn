@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/Lynricsy/Oryn/internal/agentlink"
 	"github.com/stretchr/testify/require"
 )
 
@@ -48,6 +49,42 @@ func TestAskReplayKeepsSingleTool(t *testing.T) {
 	require.Len(t, last, 2)
 	require.False(t, last[1].Ask)
 	require.Len(t, f.s.PendingRequests()[th.id], 1)
+}
+
+func TestAskReplayCrossesAck(t *testing.T) {
+	const form = `{"type":"extension_ui_request","method":"form","id":"ui-1","html":"A"}`
+	for _, mode := range []string{"replay-first", "ack-first", "cmdRx"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newFixture(t, Config{})
+			orb := f.orb("ready")
+			th := f.thread(orb, StateIdle)
+			o := &recObserver{}
+			f.s.AddObserver(o)
+			sc := &answerScene{fixture: f, l: newAgentLink(f, orb), th: th}
+			sc.attach("b.1", 0, 1)
+			f.agentStatus(th, "ready")
+			f.frame(th, form)
+			result := f.answerAsync(th, "key-first", `{"type":"extension_ui_response","id":"ui-1","data":{"x":"a"}}`)
+			rx, _ := sc.readAnswer()
+			require.True(t, f.hasUI(th, "ui-1"), "仅写出不是受理")
+			if mode == "replay-first" {
+				f.frame(th, form)
+			}
+			if mode == "cmdRx" {
+				sc.cut()
+				sc.attach("b.1", rx, 2)
+			} else {
+				writeLine(t, sc.st, string(agentlink.EncodeAck(rx)))
+			}
+			require.Empty(t, answerCode(t, result))
+			if mode != "replay-first" {
+				f.frame(th, form)
+			}
+			require.False(t, f.hasUI(th, "ui-1"))
+			require.Len(t, o.snapshot().inputs, 1)
+			require.Equal(t, []string{"ui-1"}, o.snapshot().resolved)
+		})
+	}
 }
 
 func TestAskReplayAfterAnswer(t *testing.T) {
@@ -102,6 +139,11 @@ func TestAskFrameOrder(t *testing.T) {
 		{"请求在先", []string{req("a", "A"), start("one", "A"), start("one", "A")}, []string{"a"}, false},
 		{"开始在先", []string{start("one", "A"), req("a", "A")}, nil, true},
 		{"中间取消", []string{req("a", "A"), cancel, start("one", "A")}, nil, false},
+		{"取消后同文新请求先到", []string{req("a", "A"), cancel, req("b", "A"), start("one", "A")}, nil, false},
+		{"取消后旧开始先到", []string{req("a", "A"), cancel, start("one", "A"), req("b", "A")}, nil, false},
+		{"取消不影响另一问", []string{req("a", "A"), cancel, req("b", "B"), start("two", "B")}, []string{"b"}, false},
+		{"工具结果不换批", []string{req("a", "A"), cancel, `{"type":"message_end","message":{"role":"toolResult"}}`, req("b", "A"), start("one", "A")}, nil, false},
+		{"下一批同文可以认", []string{req("a", "A"), cancel, start("one", "A"), `{"type":"message_end","message":{"role":"assistant","content":[{"type":"toolCall","name":"ask","id":"two"}]}}`, req("b", "A"), start("two", "A")}, []string{"b"}, false},
 		{"两问和扩展", []string{req("a", "A"), req("b", "B"), req("ext", "form"), start("two", "B"), start("one", "A")}, []string{"b", "a"}, false},
 		{"同文不猜", []string{req("a", "A"), req("b", "A"), start("one", "A")}, nil, false},
 		{"子任务进展不是父调用", []string{req("a", "A"), `{"type":"subagent_progress","payload":{"progress":{"id":"child","event":` + start("one", "A") + `}}}`}, nil, false},
