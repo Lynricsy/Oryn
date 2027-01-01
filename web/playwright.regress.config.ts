@@ -17,6 +17,7 @@ const chromium = process.env.CHROMIUM ?? "/usr/bin/chromium";
 const WEBKIT = [
 	"artifact-pick.e2e.ts",
 	"ask-footer.e2e.ts",
+	"ask-undo.e2e.ts",
 	"brand-row.e2e.ts",
 	"fold-motion.e2e.ts",
 	"follow-end.e2e.ts",

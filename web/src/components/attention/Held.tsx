@@ -173,7 +173,8 @@ function useHideUnder(bar: RefObject<HTMLElement | null>): void {
 		const hidden: HTMLElement[] = [];
 		for (const x of body.querySelectorAll<HTMLElement>("*")) {
 			const whole =
-				x.hasAttribute("data-ask-block") || x.childElementCount === 0;
+				x.matches("[data-ask-block], [data-ask-option], button, label") ||
+				x.childElementCount === 0;
 			if (!whole || x.getBoundingClientRect().bottom <= top + 1) continue;
 			x.style.visibility = "hidden";
 			hidden.push(x);
@@ -221,7 +222,7 @@ export function AnsweredBar({
 		<div
 			ref={ref}
 			data-ask-settled=""
-			className={`ask-swap absolute inset-x-0 bottom-0 flex min-h-[60px] items-center gap-2.5 rounded-b-[inherit] bg-panel font-medium text-fg text-sm ${className}`}
+			className={`ask-swap absolute inset-x-0 bottom-0 flex items-center gap-2.5 rounded-b-[inherit] bg-panel font-medium text-fg text-sm ${className}`}
 		>
 			<Tick />
 			<p role="status" className="m-0 min-w-0 flex-1 truncate">

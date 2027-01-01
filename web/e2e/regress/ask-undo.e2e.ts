@@ -112,6 +112,104 @@ test("连点选项：第二下不算撤回", async ({ page }) => {
 	await expect(undo(first)).toBeVisible();
 });
 
+test("盖上去的那条不压到选项：选项的框要么完整，要么整个不见", async ({
+	page,
+}) => {
+	await inbox(page, "slow");
+	// 一题没有底栏的、一题带「不用答了」的、一题选项多的
+	for (const text of ["定价对比", "已归档的运行", "历次运行"]) {
+		const card = cards(page).filter({ hasText: text }).first();
+		const tall = await card.evaluate((e) => e.offsetHeight);
+		await options(card).first().click();
+		await expect(undo(card)).toBeVisible();
+		// 出场动画放完再量
+		await ripe(page);
+		const cut = await card.evaluate((e) => {
+			const bar = e.querySelector("[data-ask-settled]");
+			const top = bar?.getBoundingClientRect().top ?? 0;
+			return [...e.querySelectorAll("[data-ask-option]")]
+				.filter((x) => getComputedStyle(x).visibility === "visible")
+				.map((x) => x.getBoundingClientRect().bottom - top)
+				.filter((over) => over > 0.5);
+		});
+		expect(cut).toEqual([]);
+		expect(await card.evaluate((e) => e.offsetHeight)).toBe(tall);
+		await undo(card).click();
+		await expect(undo(card)).toHaveCount(0);
+		await ripe(page);
+	}
+});
+
+/**
+ * 「撤回」一没了就把页面的钟停住，返回让它接着走的办法：第二下总落在刚换回来那一刻，
+ * 不看这台机器快慢（慢机器上点一下就要几百毫秒）。
+ */
+async function stopClockAtUndo(page: Page) {
+	await page.evaluate(() => {
+		const watch = new MutationObserver(() => {
+			if (document.querySelector("[data-ask-undo]")) return;
+			watch.disconnect();
+			const at = performance.now();
+			performance.now = () => at;
+		});
+		watch.observe(document.body, { childList: true, subtree: true });
+	});
+	return () =>
+		page.evaluate(() => {
+			Reflect.deleteProperty(performance, "now");
+		});
+}
+
+/** 撤回后紧接着的第二下：落在换回来的「不用答了」上也不算。 */
+async function undoTwice(page: Page, card: Locator, by: "pointer" | "enter") {
+	const decline = card.getByRole("button", { name: "不用答了" });
+	const box = await decline.boundingBox();
+	if (!box) throw new Error("没有「不用答了」");
+	const at = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+	await options(card).first().click();
+	await expect(undo(card)).toBeVisible();
+	await ripe(page);
+	const go = await stopClockAtUndo(page);
+	await undo(card).click();
+	await expect(undo(card)).toHaveCount(0);
+	if (by === "enter") {
+		await decline.focus();
+		await page.keyboard.press("Enter");
+	} else if (test.info().project.use.hasTouch)
+		await page.touchscreen.tap(at.x, at.y);
+	else await page.mouse.click(at.x, at.y);
+	await page.waitForTimeout(600);
+	// 没送出去：还是原来那张，能接着答
+	await expect(card.locator("[data-ask-settled]")).toHaveCount(0);
+	await expect(options(card).first()).toHaveAttribute("data-ask-picked", "");
+	// 缓过来以后照常能点
+	await go();
+	await ripe(page);
+	await decline.click();
+	await expect(card.locator("[data-ask-settled]")).toHaveCount(1);
+}
+
+for (const by of ["pointer", "enter"] as const) {
+	const name = by === "enter" ? "回车" : "点按";
+	test(`连点撤回（${name}）：收件箱里第二下不算「不用答了」`, async ({
+		page,
+	}) => {
+		await inbox(page, "slow");
+		const card = cards(page)
+			.filter({ has: page.getByRole("button", { name: "不用答了" }) })
+			.filter({ has: page.locator("[data-ask-option]") })
+			.first();
+		const key = await card
+			.locator("[data-ask-card]")
+			.getAttribute("data-ask-card");
+		await undoTwice(
+			page,
+			page.locator(`[data-inbox-section="you"] [data-ask-card="${key}"]`),
+			by,
+		);
+	});
+}
+
 test("没送成：用写过期时间的那一行说，卡片不长高，能再送一次", async ({
 	page,
 }) => {
@@ -170,6 +268,34 @@ test("旧服务端：直接送，从头到尾没有「撤回」", async ({ page 
 	await options(cards(page).first()).first().click();
 	await expect(cards(page)).toHaveCount(total - 1, { timeout: 4000 });
 	await expect(page.locator("html")).not.toHaveAttribute("data-saw-undo");
+});
+
+test("连点撤回：手机首页也一样", async ({ page }) => {
+	test.skip(!test.info().project.use.hasTouch, "电脑首页没有这一块");
+	await inbox(page, "slow");
+	await page.goto("/");
+	const card = page
+		.locator("[data-home-waiting] li")
+		.filter({ has: page.locator("[data-ask-option]") })
+		.first();
+	await expect(card).toBeVisible();
+	const key = await card
+		.locator("[data-ask-card]")
+		.getAttribute("data-ask-card");
+	const at = page.locator(`[data-home-waiting] [data-ask-card="${key}"]`);
+	await page.waitForTimeout(900);
+	await options(at).first().click();
+	await expect(undo(at)).toBeVisible();
+	await ripe(page);
+	await stopClockAtUndo(page);
+	await undo(at).click();
+	await expect(undo(at)).toHaveCount(0);
+	const last = await options(at).last().boundingBox();
+	if (!last) throw new Error("没有选项");
+	await page.touchscreen.tap(last.x + 40, last.y + last.height / 2);
+	await page.waitForTimeout(600);
+	await expect(at.locator("[data-ask-settled]")).toHaveCount(0);
+	await expect(options(at).first()).toHaveAttribute("data-ask-picked", "");
 });
 
 /** 让某条通知先没有选项（「打开对话」），再由服务端补上同一条；返回补上的那一下。 */
@@ -299,6 +425,85 @@ test("快速作答：上一件浮在弹窗外沿，撤回就回到那件，正�
 	);
 	await page.locator("[data-quick-skip]").click();
 	await expect(panel(page).getByRole("textbox")).toHaveValue("写到一半");
+});
+
+for (const by of ["pointer", "enter"] as const)
+	test(`快速作答：连点撤回（${by === "enter" ? "回车" : "点按"}），第二下不落在换回来的那张上`, async ({
+		page,
+	}) => {
+		await quick(page);
+		const count = page.locator("[data-quick-count]");
+		const first = await options(panel(page)).last().boundingBox();
+		if (!first) throw new Error("没有选项");
+		await answer(page);
+		await expect(count).toContainText("第 2 ");
+		await ripe(page);
+		const go = await stopClockAtUndo(page);
+		if (by === "enter") {
+			await undo(strip(page)).focus();
+			await page.keyboard.press("Enter");
+			await expect(count).toContainText("第 1 ");
+			await options(panel(page)).last().focus();
+			await page.keyboard.press("Enter");
+		} else {
+			await undo(strip(page)).click();
+			await expect(count).toContainText("第 1 ");
+			const { x, y } = { x: first.x + 40, y: first.y + first.height / 2 };
+			if (test.info().project.use.hasTouch) await page.touchscreen.tap(x, y);
+			else await page.mouse.click(x, y);
+		}
+		await page.waitForTimeout(600);
+		await expect(count).toContainText("第 1 ");
+		await expect(strip(page)).toHaveCount(0);
+		await expect(options(panel(page)).first()).toHaveAttribute(
+			"data-ask-picked",
+			"",
+		);
+		await go();
+		await ripe(page);
+		await options(panel(page)).last().click();
+		await expect(strip(page)).toBeVisible();
+		// 撤回过的那件再答，仍只算一件
+		await expect(count).toContainText("第 2 ");
+	});
+
+test("快速作答：手机上下一件高很多，外沿那条放哪一开始就定好，不出屏、不中途跳进弹窗", async ({
+	page,
+}) => {
+	test.skip(!test.info().project.use.hasTouch, "只有手机贴着底边往上长");
+	for (const [height, at] of [
+		[480, "inside"],
+		[520, "inside"],
+		[560, "outside"],
+		[844, "outside"],
+	] as const) {
+		await page.setViewportSize({ width: 390, height });
+		await quick(page);
+		const before = await panel(page).evaluate((e) => e.offsetHeight);
+		await page.evaluate(() => {
+			const seen: string[] = [];
+			Object.assign(window, { seen });
+			const look = () => {
+				const e = document.querySelector<HTMLElement>("[data-quick-prev]");
+				if (e) {
+					const off = e.getBoundingClientRect().top < 0 ? " 出屏" : "";
+					seen.push(`${e.dataset.quickPrev}${off}`);
+				}
+				requestAnimationFrame(look);
+			};
+			look();
+		});
+		await answer(page);
+		await page.waitForTimeout(800);
+		// 下一件真的高很多，这条才测得到东西
+		expect(await panel(page).evaluate((e) => e.offsetHeight)).toBeGreaterThan(
+			before + 60,
+		);
+		const seen = await page.evaluate(
+			() => (window as unknown as { seen: string[] }).seen,
+		);
+		expect([...new Set(seen)], `屏高 ${height}`).toEqual([at]);
+	}
 });
 
 test("快速作答：键盘走得到外沿那条，回车撤回，弹窗不关", async ({ page }) => {

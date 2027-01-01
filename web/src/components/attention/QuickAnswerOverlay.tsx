@@ -57,6 +57,7 @@ import { indexStore, useIndex } from "../../state/stores";
 import { closeOnCompact } from "../layout/pane-parts";
 import { Icon } from "../ui/icons";
 import { Button, IconButton } from "../ui/primitives";
+import { SETTLE_MS } from "../ui/twice";
 import { AskCard } from "./AskCard";
 import { ASK_BUTTON, AskKey, HOLD_MS } from "./AskVerdict";
 import { AskFace, useWhoKeys } from "./ask-who";
@@ -64,9 +65,9 @@ import { Undo, useHeldPhase } from "./Held";
 import { useAnswering } from "./QuickAnswer";
 import { useWaitingQueue } from "./waiting-queue";
 
-/** 换下一件时旧的先淡出 */
 /** 外沿那条离弹窗、离屏幕顶多远 */
 const STRIP_GAP = 8;
+/** 换下一件时旧的先淡出 */
 const OUT_MS = 130;
 
 interface OverlayState {
@@ -322,8 +323,16 @@ export function QuickAnswerOverlay({
 		};
 	}, []);
 
+	// 刚从外沿那条撤回：手机连点不一定记成双击，键盘也没有按下的位置，按时间再拦一道
+	const undone = useRef(Number.NEGATIVE_INFINITY);
+
 	/** 指针的换卡保护：按下与松开之间换了卡（触屏的点按落在松开时那个位置上的按钮），或双击的后几下落到了新卡上。 */
 	const onClickCapture = (e: ReactMouseEvent<HTMLDivElement>) => {
+		if (performance.now() - undone.current < SETTLE_MS) {
+			e.preventDefault();
+			e.stopPropagation();
+			return;
+		}
 		// 键盘与辅助技术的激活没有按下的过程，键盘由 onKeyDown 把关
 		if (e.detail === 0) return;
 		const down = pressed.current;
@@ -372,7 +381,11 @@ export function QuickAnswerOverlay({
 		setLeaving(false);
 		setHeld(undefined);
 		if (one) return onClose();
-		setMine((m) => [...m, held.card]);
+		// 撤回后再答的是同一件，只算一次
+		setMine((m) => [
+			...m.filter((e) => cardId(e) !== cardId(held.card)),
+			held.card,
+		]);
 		// 提交途中已经点了「先跳过」：那张照记答过，不动眼前的
 		setSlot((s) =>
 			s.card && cardId(s.card) === cardId(held.card)
@@ -414,11 +427,18 @@ export function QuickAnswerOverlay({
 	const back = (r: UndoResult, entry: WaitingEntry | undefined) => {
 		if (r !== "undone" || !entry) return;
 		setLeaving(false);
+		undone.current = performance.now();
 		setSlot({ card: entry, advance: false });
 	};
 	const panel = useRef<HTMLDivElement>(null);
 	const stripRef = useRef<HTMLDivElement>(null);
-	const inside = useNoRoomAbove(panel, inner, stripRef, strip?.answer.id);
+	const inside = useNoRoomAbove(
+		hostRef,
+		panel,
+		inner,
+		stripRef,
+		strip?.answer.id,
+	);
 	const bar = strip?.mine && (
 		<PreviousAnswer
 			key={strip.answer.id}
@@ -509,7 +529,6 @@ export function QuickAnswerOverlay({
 			ref={hostRef}
 			// 含遮罩：换成矮一截的卡后，松开的位置可能已在遮罩上，不能把浮层关掉
 			onClickCapture={onClickCapture}
-			data-quick-overlay=""
 			className="fixed inset-0 z-50 flex items-end justify-center px-2 pt-2 pb-[calc(0.5rem+var(--kb-inset))] sm:items-start sm:px-3 sm:pt-[max(11vh,calc(var(--safe-top)+1rem))] sm:pb-[max(1rem,var(--safe-bottom))]"
 		>
 			<button
@@ -642,6 +661,8 @@ export function QuickAnswerOverlay({
 
 /** 弹窗上面放不放得下那一条：键盘弹起、横屏、字很大、内容很高时放不下，就收进弹窗里。 */
 function useNoRoomAbove(
+	/** 弹窗贴哪边由它定：手机贴底，电脑贴顶 */
+	host: RefObject<HTMLElement | null>,
 	panel: RefObject<HTMLElement | null>,
 	/** 弹窗里的内容：弹窗的高度是慢慢变过去的，按它算才是最后的高度 */
 	inner: RefObject<HTMLElement | null>,
@@ -652,14 +673,14 @@ function useNoRoomAbove(
 	useLayoutEffect(() => {
 		const box = panel.current;
 		const body = inner.current;
-		const overlay = box?.closest("[data-quick-overlay]");
+		const overlay = host.current;
 		if (!id || !box || !body || !overlay) return;
 		if (typeof ResizeObserver === "undefined") return;
 		const check = () => {
 			const el = strip.current;
 			if (!el) return;
 			const at = box.getBoundingClientRect();
-			// 手机上贴着底边往上长，电脑上顶边不动
+			// 手机上贴着底边往上长，电脑上顶边不动。已经收进去的连它一起算，不会来回换
 			const top = getComputedStyle(overlay).alignItems.includes("end")
 				? at.bottom - body.offsetHeight
 				: at.top;
@@ -679,7 +700,7 @@ function useNoRoomAbove(
 			window.removeEventListener("resize", check);
 			window.visualViewport?.removeEventListener("resize", check);
 		};
-	}, [panel, inner, strip, id]);
+	}, [host, panel, inner, strip, id]);
 	return inside;
 }
 

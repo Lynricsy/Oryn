@@ -263,8 +263,21 @@ function AskItem({
 		(phase === "sending" || held.answer.state === "failed");
 	const box = useRef<HTMLDivElement>(null);
 	useShrink(box, row);
+	// 一行和整张卡之间刚换过：「再答一次」连点的第二下不能落在选项上
+	const swapped = useRef({ row, at: Number.NEGATIVE_INFINITY });
+	useLayoutEffect(() => {
+		if (swapped.current.row !== row)
+			swapped.current = { row, at: performance.now() };
+	}, [row]);
 	return (
-		<div ref={box}>
+		<div
+			ref={box}
+			onClickCapture={(e) => {
+				if (performance.now() - swapped.current.at >= SETTLE_MS) return;
+				e.preventDefault();
+				e.stopPropagation();
+			}}
+		>
 			{row ? (
 				<HeldRow
 					held={held}

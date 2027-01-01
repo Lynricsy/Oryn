@@ -131,21 +131,25 @@ function formSaid(
 
 /**
  * 卡还是这张，答法变了（服务端晚一步才认出这是提问，「打开对话」换成选项）：刚换上的 {@link SETTLE_MS} 内不接点击，
- * 本来要点「打开对话」的那一下不能算成作答。
+ * 本来要点「打开对话」的那一下不能算成作答。撤回、没送成时按钮从「撤回」底下换回来，也一样：连点的第二下不能落在
+ * 「不用答了」上。
  */
 function useSwap(
 	card: RefObject<HTMLElement | null>,
 	kind: string,
+	/** 底栏正被答了什么的那一条盖着 */
+	covered: boolean,
 	onSwap: ((card: HTMLElement, by: number) => void) | undefined,
 ): (e: MouseEvent) => void {
 	const at = useRef(Number.NEGATIVE_INFINITY);
-	const last = useRef({ kind, height: 0 });
+	const last = useRef({ kind, covered, height: 0 });
 	// 每次提交都记下高度，换的那一次才知道高了多少
 	useLayoutEffect(() => {
 		const el = card.current;
 		if (!el) return;
 		const before = last.current;
-		last.current = { kind, height: el.offsetHeight };
+		last.current = { kind, covered, height: el.offsetHeight };
+		if (before.covered && !covered) at.current = performance.now();
 		if (before.kind === kind) return;
 		at.current = performance.now();
 		onSwap?.(el, last.current.height - before.height);
@@ -238,8 +242,7 @@ export function AskCard({
 		});
 	};
 	const later = onLater && !fitsHome(view) ? onLater : undefined;
-	// 表单自己带着底栏，下面不再空一截
-	// 表单自己滚中间、留着底栏；外面再滚一层，矮屏上「提交」就看不见了
+	// 表单自己滚中间、自己带底栏：外面不再滚一层（矮屏上「提交」会看不见），下面也不再空一截
 	const form = ask.is === "form";
 	const end =
 		form && !reason && !view.footnotes
@@ -249,10 +252,12 @@ export function AskCard({
 				: dialog
 					? "pb-4"
 					: "pb-3.5";
+	// 盖上去的那条和原来的按钮一样高、在同一行，不压到上面的选项
+	const row = form ? "py-2.5" : dialog ? "pt-1 pb-4" : "pt-1 pb-3.5";
 	const line = askLine(view);
 	const wipe = view.exhibits.find((e) => e.is === "wipe")?.wipe;
 	const card = useRef<HTMLElement>(null);
-	const swap = useSwap(card, ask.is, onSwap);
+	const swap = useSwap(card, ask.is, waiting !== undefined, onSwap);
 	return (
 		<article
 			ref={card}
@@ -514,13 +519,13 @@ export function AskCard({
 					key={waiting.answer.id}
 					text={waiting.mine?.said ?? settled ?? ""}
 					held={waiting}
-					className={pad}
+					className={`${pad} ${row}`}
 				/>
 			) : settled !== undefined ? (
 				ask.is === "act" || ask.is === "go" ? (
 					<AskSettled text={settled} className={pad} />
 				) : (
-					<AnsweredBar text={settled} className={pad} />
+					<AnsweredBar text={settled} className={`${pad} ${row}`} />
 				)
 			) : footer !== undefined ? (
 				footer
