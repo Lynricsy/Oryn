@@ -197,7 +197,7 @@ it.each([
 	);
 	expect(v.footnotes).toHaveLength(2);
 	expect(v.footnotes?.[0]?.expired).toBe(expired);
-	expect(v.footnotes?.[0]?.text).toContain(expired ? "已过期" : "前");
+	expect(v.footnotes?.[0]?.text).toContain(expired ? "作废了" : "前批准有效");
 	expect(v.footnotes?.[1]?.text).toContain("还剩 400 条");
 	// 过期后没有批准按钮
 	expect(v.body.is === "act" && v.body.approve !== undefined).toBe(!expired);
