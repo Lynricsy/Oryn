@@ -407,3 +407,57 @@ test("从 Bot 侧栏打开建议：返回关建议，侧栏还在", async ({ pag
 	await expect(row).toBeHidden();
 	await expect(page).toHaveURL(/bot_primary$/);
 });
+
+test("收件箱「做完了」长按出面板：返回只关面板，列表不动，点开着的那条还开着", async ({
+	page,
+}) => {
+	await page.addInitScript(() =>
+		localStorage.setItem("oryn.mock.done", "many"),
+	);
+	await page.goto("/projects");
+	await page.goto("/inbox");
+	await page.locator("[data-inbox-filter=ready]").click();
+	const rows = page.locator("[data-done-row]");
+	await expect(rows.nth(1)).toBeVisible();
+	const [a, b] = await rows.evaluateAll((els) =>
+		els.map((el) => el.getAttribute("data-done-row") ?? ""),
+	);
+	const toggle = page.locator(
+		`[data-done-row="${a}"] [data-inbox-row] button[aria-expanded]`,
+	);
+	await page.waitForTimeout(900);
+	await toggle.click();
+	await expect(page.locator("[data-done-reply] .md")).toBeVisible();
+	const scroll = page.locator("[data-inbox-scroll]");
+	// 点开的那条滚出去一截，长按的是下面那条
+	await page.locator(`[data-done-row="${b}"]`).evaluate((row) => {
+		const box = row.closest("[data-inbox-scroll]");
+		if (box) box.scrollTop += row.getBoundingClientRect().top - 300;
+	});
+	const at = await scroll.evaluate((el) => el.scrollTop);
+	expect(at).toBeGreaterThan(0);
+	const same = async () => {
+		await expect(toggle).toHaveAttribute("aria-expanded", "true");
+		await expect(page).toHaveURL(/\/inbox/);
+		expect(
+			Math.abs((await scroll.evaluate((el) => el.scrollTop)) - at),
+		).toBeLessThanOrEqual(1);
+	};
+	for (let i = 0; i < 2; i++) {
+		await hold(page, `[data-done-row="${b}"] [data-inbox-row]`);
+		await page.waitForTimeout(300);
+		await page.goBack();
+		await expect(sheet(page)).toHaveCount(0);
+		await settled(page);
+		await same();
+	}
+	// 面板里再开对话框：返回也只关对话框
+	await hold(page, `[data-done-row="${b}"] [data-inbox-row]`);
+	await sheet(page).locator("[data-menu-key=rename]").click();
+	await expect(dialog(page)).toHaveCount(1);
+	await page.waitForTimeout(300);
+	await page.goBack();
+	await expect(dialog(page)).toHaveCount(0);
+	await settled(page);
+	await same();
+});
