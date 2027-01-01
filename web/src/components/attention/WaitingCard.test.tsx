@@ -302,6 +302,6 @@ describe("WaitingCard", () => {
 		);
 		expect(
 			within(desk as HTMLElement).getByRole("link", { name: /去电脑上操作/ }),
-		).toHaveAttribute("href", "/assistant/b/bot_r?computer=1");
+		).toHaveAttribute("href", "/assistant/b/bot_r?computer=1&ask=1");
 	});
 });

@@ -125,13 +125,19 @@
 	.ask-acts {
 		flex-wrap: wrap-reverse;
 	}
-	.ask-acts > button:not(.ask-more) {
-		flex: 1 1 calc(50% - 4px);
-		min-width: max-content;
+	.ask-acts > :is(button, a):not(.ask-more) {
+		flex: 1 1 0;
+		/* 一行放得下就不折；字号放大到整行都不够时才折，不超出卡片 */
+		min-width: fit-content;
 		max-width: 100%;
+		white-space: normal;
 		min-height: 40px;
 		height: auto;
 		padding-inline: 8px;
+	}
+	/* 要做的比旁边的宽。按标记选，不按位置：点两次的按钮后面还跟着一句给读屏的话 */
+	.ask-acts > :is(button, a):is([data-ask-main], [data-approval="approve"]) {
+		flex-grow: 1.6;
 	}
 	.ask-more {
 		width: 100%;

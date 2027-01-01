@@ -12,15 +12,26 @@ export interface ComputerView {
 	/** 看哪块屏；`null` 是这个 Bot 自己的 */
 	screen: string | null;
 	big: boolean;
+	/** 来处理电脑屏上等着你的那件事，还没确认它在不在 */
+	ask?: boolean;
+	/** 是从那件事直接进来的：窄屏上返回直接到对话，不先停在右侧栏 */
+	direct?: boolean;
 }
 
 const PARAM = "computer";
 const SCREEN = "screen";
+const ASK = "ask";
 
 function readView(search: string): ComputerView | null {
 	const p = new URLSearchParams(search);
 	const v = p.get(PARAM);
-	return v === null ? null : { screen: p.get(SCREEN), big: v === "full" };
+	return v === null
+		? null
+		: {
+				screen: p.get(SCREEN),
+				big: v === "full",
+				...(p.has(ASK) && { ask: true, direct: true }),
+			};
 }
 
 export function useComputerView({
@@ -58,10 +69,12 @@ export function useComputerView({
 		if (p.has(PARAM)) {
 			p.delete(PARAM);
 			p.delete(SCREEN);
+			p.delete(ASK);
 		}
 		if (beside && view) {
 			p.set(PARAM, view.big ? "full" : "1");
 			if (view.screen) p.set(SCREEN, view.screen);
+			if (view.ask) p.set(ASK, "1");
 		}
 		const next = p.toString();
 		if (next === new URLSearchParams(search).toString()) return;

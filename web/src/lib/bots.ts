@@ -79,6 +79,23 @@ export function botComputerPath(botId: string): string {
 	return `${botPath(botId)}?computer=1`;
 }
 
+/** 该 Bot 电脑屏上等着你的那件事：同上，请求已经结束时会说一声。 */
+export function botAskPath(botId: string): string {
+	return `${botComputerPath(botId)}&ask=1`;
+}
+
+/** 见 `components/thread/desk-entry`。 */
+export const DESKTOP_PARAM = "desktop";
+
+/** 线程桌面上等着你的那件事：打开线程并直接露出桌面。Bot 自己的对话没有桌面，去它的电脑。 */
+export function deskAskPath(
+	threadId: string,
+	thread: Thread | undefined,
+): string {
+	if (thread?.kind === "assistant") return botAskPath(threadBotId(thread));
+	return `${thread ? workThreadPath(thread) : `/t/${threadId}`}?${DESKTOP_PARAM}=1`;
+}
+
 /** 某个 Bot 的设置详情地址。 */
 export function botSettingsPath(botId: string): string {
 	return `/settings/bots/${encodeURIComponent(botId)}`;

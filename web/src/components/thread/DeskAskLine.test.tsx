@@ -7,6 +7,7 @@ import {
 	render,
 	screen,
 } from "@testing-library/react";
+import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import "../../i18n";
 import type { Orb } from "../../api/client";
@@ -40,22 +41,24 @@ function mount(beside: boolean, reported: Orb) {
 	getThreadStore(ID).setState({ orb: reported });
 	return render(
 		<QueryClientProvider client={new QueryClient()}>
-			<div data-desk-ask="r1">
-				<button type="button">我来登录</button>
-			</div>
-			<DeskBesideContext.Provider value={beside}>
-				<UiRequestCard
-					threadId={ID}
-					req={{
-						type: "extension_ui_request",
-						id: "r1",
-						method: "select",
-						title: `需要你操作桌面（登录）：${REASON}`,
-						options: ["完成", "跳过"],
-					}}
-					queued={0}
-				/>
-			</DeskBesideContext.Provider>
+			<MemoryRouter>
+				<div data-desk-ask="r1">
+					<button type="button">我来登录</button>
+				</div>
+				<DeskBesideContext.Provider value={beside}>
+					<UiRequestCard
+						threadId={ID}
+						req={{
+							type: "extension_ui_request",
+							id: "r1",
+							method: "select",
+							title: `需要你操作桌面（登录）：${REASON}`,
+							options: ["完成", "跳过"],
+						}}
+						queued={0}
+					/>
+				</DeskBesideContext.Provider>
+			</MemoryRouter>
 		</QueryClientProvider>,
 	);
 }

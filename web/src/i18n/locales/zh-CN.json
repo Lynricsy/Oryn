@@ -592,6 +592,7 @@
 			"desk": "去桌面上操作",
 			"skipDesk": "不做了",
 			"skippedDesk": "没做",
+			"deskEnded": "这个请求已经结束",
 			"open": "打开对话",
 			"stuck": "在等你",
 			"detail": "详情",
