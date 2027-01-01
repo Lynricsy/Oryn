@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import i18n from "../../i18n";
 import type { AttentionWaiting } from "../../lib/attention";
 import type { ExtensionUiRequest } from "../../omp/types";
-import { waitingHeading } from "../attention/WaitingCard";
+import { waitingHeading, waitingObject } from "../attention/WaitingCard";
 import { approvalLine } from "./approval-title";
 import { requestHeading } from "./UiRequestCard";
 
@@ -78,5 +78,32 @@ describe("守门人卡的标题按界面语言写", () => {
 			"想在 Oryn 外操作：Email the report It goes to a new address.",
 		);
 		expect(approvalLine(undefined, "选哪个？", t)).toBeNull();
+	});
+
+	it("Bot 侧栏收着的一行：写要做什么，不露 Core 的英文首行", () => {
+		const t = i18n.getFixedT("zh-CN");
+		const title =
+			'Allow tool: computer_bash\nReason: Critical pattern detected\nWorkspace deletion: 要删除共享电脑上的 "/home/user/workspace/my app" 吗？Oryn 没有备份。\nArguments:\n{\n  "command": "rm -rf ~/workspace/my\\\\ app"\n}';
+		const req = {
+			type: "extension_ui_request" as const,
+			id: "r",
+			method: "select" as const,
+			title,
+			options: ["Approve", "Deny"],
+		};
+		expect(
+			waitingObject(
+				{
+					kind: "ask",
+					botId: "bot_primary",
+					threadId: "T-1",
+					title,
+					summary: "",
+					createdAt: 1,
+				},
+				{ kind: "select", req },
+				t,
+			),
+		).toBe("想删除整个 my app 目录");
 	});
 });

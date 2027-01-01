@@ -9,6 +9,10 @@
  */
 import type { ExtensionUiRequest } from "../omp/types";
 import { isRecord } from "../tool-render/util";
+import {
+	parseWorkspaceDeletion,
+	type WorkspaceDeletion,
+} from "./workspace-deletion";
 
 export type ApprovalLevel = "high" | "unknown" | "mid" | "low";
 
@@ -23,6 +27,8 @@ export interface ToolApproval {
 	tool: string;
 	kind: "command" | "edit" | "read" | "mcp" | "code" | "other";
 	level: ApprovalLevel;
+	/** 会删掉整个工作区或仓库；有它时不再写 `why` */
+	wipe?: WorkspaceDeletion;
 	/** 主人要知道的那句原因；其余英文原因原样放在 `raw` */
 	why?:
 		| { code: "critical" }
@@ -56,7 +62,20 @@ const CLAUSE =
 const CRITICAL_CLAUSE = /^ {2}\? .*\(critical pattern\)$/m;
 /** 只列目录、读文件、搜内容；其余工具不在这里就是认不出 */
 const READ_TOOLS = new Set(["read", "grep", "glob", "find", "ast_grep"]);
+const ARGUMENTS = "Arguments:\n";
+/** 跑命令的三个工具；Core 只给它们核对要删的目录（同 `internal/uiprompt` 的 `workspaceDeletion`） */
+const SHELL_TOOLS = new Set(["bash", "terminal", "computer_bash"]);
+const WIPE = "Workspace deletion: ";
 const EDIT_TOOLS = new Set(["edit", "apply_patch", "write"]);
+
+function parseRecord(json: string): Record<string, unknown> | null {
+	try {
+		const v: unknown = JSON.parse(json);
+		return isRecord(v) ? v : null;
+	} catch {
+		return null;
+	}
+}
 
 /** Core 截断长字符串的写法。 */
 function truncated(text: string): string {
@@ -115,6 +134,10 @@ export function parseToolApproval(
 	// 固定行只在最前面：命令正文里就算有「Reason:」也不会被当成原因
 	if (rest[0]?.startsWith("Origin: ")) rest.shift();
 	if (rest[0]?.startsWith("Reason: ")) reason = rest.shift()?.slice(8);
+	const wipe =
+		reason === CRITICAL && SHELL_TOOLS.has(tool) && rest[0]?.startsWith(WIPE)
+			? parseWorkspaceDeletion(rest.shift()?.slice(WIPE.length) ?? "")
+			: undefined;
 	let detail = rest.join("\n").trimEnd();
 	const args =
 		call && call.name === tool && isRecord(call.args) ? call.args : null;
@@ -133,6 +156,8 @@ export function parseToolApproval(
 	let paths: string[] = [];
 	let edit: Record<string, unknown> | undefined;
 	const command = str(args?.command);
+	/** 提示里的参数自带的意图 */
+	let said: string | undefined;
 	if (tool === "bash") {
 		if (command) {
 			if (
@@ -150,6 +175,45 @@ export function parseToolApproval(
 			}
 		} else if (complete && detail.startsWith("Command: "))
 			replace(detail, detail.slice("Command: ".length), "bash");
+	} else if (tool === "terminal") {
+		// 前面可能有一行「Terminal: 哪个终端」，后面可能有遮住的密码、按键
+		const at = /^Terminal: .*\n(?=Command: )/.exec(detail)?.[0] ?? "";
+		const tail = /(?:\nPassword: ••••••)?$/.exec(detail)?.[0] ?? "";
+		const before = detail;
+		detail = detail.slice(at.length);
+		const taken = command
+			? replace(`Command: ${truncated(command)}`.trimEnd(), command, "bash")
+			: complete &&
+				detail.startsWith("Command: ") &&
+				replace(
+					detail.slice(0, detail.length - tail.length),
+					detail.slice("Command: ".length, detail.length - tail.length),
+					"bash",
+				);
+		detail = taken ? `${at}${detail}`.trimEnd() : before;
+	} else if (tool === "computer_bash") {
+		const shown = detail.startsWith(ARGUMENTS)
+			? detail.slice(ARGUMENTS.length)
+			: "";
+		// 提示里的 JSON 是全的就用它；被截断时，和对话里的参数逐字对得上才用对话里的
+		const full =
+			shown && complete
+				? parseRecord(shown)
+				: args && shown === truncated(JSON.stringify(args, null, 2))
+					? args
+					: null;
+		const text = str(full?.command);
+		if (full && text) {
+			const { command: _, i, ...others } = full;
+			source = { text, lang: "bash" };
+			said = str(i);
+			detail = Object.entries(others)
+				.map(
+					([k, v]) => `${k}: ${typeof v === "string" ? v : JSON.stringify(v)}`,
+				)
+				.join("\n");
+			complete = true;
+		}
 	} else if (tool === "write") {
 		const m = /^Path: (.*)\nContent:(?:\n|$)/.exec(`${detail}\n`);
 		const path = m?.[1];
@@ -196,8 +260,7 @@ export function parseToolApproval(
 	}
 
 	// 参数本身就看得出是参数，不留 Core 的英文小标题
-	if (detail.startsWith("Arguments:\n"))
-		detail = detail.slice("Arguments:\n".length);
+	if (detail.startsWith(ARGUMENTS)) detail = detail.slice(ARGUMENTS.length);
 
 	const critical = reason === CRITICAL || criticalClause;
 	const folder = reason?.startsWith("Restricted folder: ")
@@ -221,7 +284,7 @@ export function parseToolApproval(
 		tool,
 		kind: mcp
 			? "mcp"
-			: tool === "bash"
+			: tool === "bash" || (SHELL_TOOLS.has(tool) && source)
 				? "command"
 				: tool === "eval"
 					? "code"
@@ -236,16 +299,19 @@ export function parseToolApproval(
 				: reason === undefined && complete && (safeEdit || safeRead)
 					? "low"
 					: "unknown",
-		why: critical
-			? { code: "critical" }
-			: folder
-				? { code: "folder", text: folder }
-				: rule
-					? { code: "rule", text: rule }
-					: reason
-						? { code: "raw", text: reason }
-						: undefined,
-		intent: call?.intent ?? str(args?.i),
+		...(wipe ? { wipe } : {}),
+		why: wipe
+			? undefined
+			: critical
+				? { code: "critical" }
+				: folder
+					? { code: "folder", text: folder }
+					: rule
+						? { code: "rule", text: rule }
+						: reason
+							? { code: "raw", text: reason }
+							: undefined,
+		intent: call?.intent ?? str(args?.i) ?? said,
 		source,
 		paths,
 		edit,

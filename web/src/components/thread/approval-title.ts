@@ -27,6 +27,11 @@ export function approvalTitle(
 ): string {
 	const who = name ?? t("ui.approval.agent");
 	const [first] = a.paths;
+	const gone = a.wipe?.dirs ?? [];
+	if (gone.length > 1)
+		return t("ui.approval.title.wipes", { who, count: gone.length });
+	if (gone[0])
+		return t("ui.approval.title.wipe", { who, name: baseName(gone[0]) });
 	switch (a.kind) {
 		case "command":
 			return t("ui.approval.title.command", { who });
@@ -68,6 +73,10 @@ export function approvalLine(
 		? raw
 		: raw
 				.replace(/ (?=Reason: )/, "\n")
+				.replace(
+					/(Reason: Critical pattern detected) (?=Workspace deletion: )/,
+					"$1\n",
+				)
 				.replace(/ (?=(?:Command|Path|File|Language|Arguments): )/, "\n")
 				.replace(/ Content: /, "\nContent:\n");
 	const a = parseToolApproval({
@@ -78,7 +87,8 @@ export function approvalLine(
 		options: ["Approve", "Deny"],
 	});
 	if (!a) return null;
-	const command = a.kind === "command" && commandOf(a);
+	// 要删整个目录的，说删哪个，不写命令
+	const command = a.kind === "command" && !a.wipe?.dirs.length && commandOf(a);
 	const line = command
 		? t("ui.approval.runs", { text: command })
 		: approvalTitle(a, t, "").trim();

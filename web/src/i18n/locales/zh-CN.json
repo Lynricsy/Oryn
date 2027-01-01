@@ -554,7 +554,9 @@
 				"read": "看 {{name}}",
 				"tool": "用 {{tool}}",
 				"connect": "连接 {{name}}",
-				"deleteThread": "删除这条线程"
+				"deleteThread": "删除这条线程",
+				"wipe": "删除整个目录",
+				"wipes": "删除 {{count}} 个目录"
 			},
 			"note": {
 				"schedule_delete": "删了找不回来，跑过的记录也一起删",
@@ -2131,7 +2133,9 @@
 				"edits_other": "{{who}} 想改 {{count}} 个文件",
 				"read": "{{who}} 想读 {{name}}",
 				"search": "{{who}} 想查找文件",
-				"tool": "{{who}} 想用 {{name}}"
+				"tool": "{{who}} 想用 {{name}}",
+				"wipe": "{{who}} 想删除整个 {{name}} 目录",
+				"wipes": "{{who}} 想删除 {{count}} 个目录"
 			},
 			"why": {
 				"critical": "命中危险命令规则，运行后可能无法恢复。",
@@ -2172,6 +2176,14 @@
 			"noteSent": {
 				"failed": "说明已经送到，但拒绝没有送达：{{reason}}。请再点一次。",
 				"unsure": "说明已经送到，没能确认拒绝有没有生效：{{reason}}。再点一次会先核对上次的结果。"
+			},
+			"wipe": {
+				"dirs": "要删的目录",
+				"own": "独立电脑",
+				"shared": "共享电脑",
+				"self": "当前助手的电脑",
+				"noBackup": "Oryn 没有备份",
+				"noBackupUnsure": "Oryn 没有备份，也没能确认这是不是仓库"
 			}
 		},
 		"declineAsk": "不回答",
