@@ -306,7 +306,7 @@
 		"projectThreads_one": "{{count}} thread",
 		"projectThreads_other": "{{count}} threads",
 		"profileAppearance": "Profile and appearance",
-		"needsYou": "Needs you",
+		"waitingThreads": "Waiting threads",
 		"moreThreads_one": "{{count}} more thread",
 		"moreThreads_other": "{{count}} more threads",
 		"showFewer": "Show fewer"
@@ -376,7 +376,7 @@
 		"byState": "By state",
 		"byProject": "By project",
 		"sections": {
-			"you": "Needs you",
+			"you": "Waiting for you",
 			"ready": "Done, unread",
 			"stopped": "Errored",
 			"running": "Running"
@@ -384,9 +384,9 @@
 		"forkOf": "From “{{title}}”",
 		"empty": "Nothing needs you",
 		"emptyHint": "Threads that are waiting for input, finished but unread, errored, or running show up here, along with cards your bots are waiting on.",
-		"pending_one": "item needs you",
-		"pending_other": "items need you",
-		"allClear": "Nothing needs you right now",
+		"pending_one": "waiting for you",
+		"pending_other": "waiting for you",
+		"allClear": "Nothing is waiting for you",
 		"filter": "Filter by state",
 		"all": "All",
 		"reply": "Reply",
@@ -408,11 +408,8 @@
 			"agent_start_failed": "The agent couldn't start",
 			"machine_lost": "The original environment can't be found"
 		},
-		"entryJoin": ", ",
 		"waiting_one": "{{count}} waiting",
-		"waiting_other": "{{count}} waiting",
-		"news_one": "{{count}} new",
-		"news_other": "{{count}} new"
+		"waiting_other": "{{count}} waiting"
 	},
 	"attention": {
 		"botSection": "Bots waiting on you",

@@ -1,6 +1,6 @@
 /**
  * 跨线程原地快答浮层（T05）与等待队列的应用级接线（T10、T19）。
- * - 队列：`lib/inbox.ts` 的 `waitingQueue`（等待输入的工作线程 + Bot 卡，等得最久的在前）。
+ * - 队列：`waiting-queue.ts` 的 `useWaitingQueue`，和收件箱、首页、侧栏同一份，等得最久的在前。协调者的提问与换配置申请在这里只给「去处理」。
  * - 唤出：动作「快答」（默认 ⇧⌘Y）或侧栏铃铛旁的「N 件等你」胶囊；不自动弹出，不切路由，原页面的滚动与草稿不受影响。
  * - 一次显示一项：可一触作答的复用 `QuickAnswer`（数字键 n 选第 n 个选项）；复杂审批、守门人、桌面请求（登录、验证码、
  *   桌面接管等 `desktop_ask_user`，不论来自工作线程还是 Bot）与没有快答的线程只给「去处理」（跳回原页面）：桌面请求的
@@ -33,7 +33,6 @@ import { useTranslation } from "react-i18next";
 import { useLocation, useNavigate } from "react-router";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
-import { useAttention } from "../../api/attention-queries";
 import { useRegisterActions } from "../../lib/actions";
 import {
 	type AttentionQuickAnswer,
@@ -54,15 +53,15 @@ import {
 	nextWaiting,
 	type WaitingEntry,
 	waitingEntryHref,
-	waitingQueue,
 } from "../../lib/inbox";
 import { leaveThen } from "../../lib/leave-page";
 import { overlayRoot, pushModal, trapTab } from "../../lib/modal";
+import { plainSnippet } from "../../lib/plain-snippet";
 import { parseTitleCard } from "../../lib/title";
 import { isApprovalText } from "../../lib/tool-approval";
 import { useCoarsePointer } from "../../lib/viewport";
 import { useNotifications } from "../../state/notifications";
-import { indexStore, useIndex } from "../../state/stores";
+import { indexStore } from "../../state/stores";
 import { closeOnCompact } from "../layout/pane-parts";
 import { approvalLine } from "../thread/approval-title";
 import { ConfirmCardView, useCardExpired } from "../thread/ConfirmCardView";
@@ -71,6 +70,7 @@ import { Button, IconButton } from "../ui/primitives";
 import { QuickAnswerBody, useAnswering, useQuickAnswer } from "./QuickAnswer";
 import { Waited } from "./Waited";
 import { waitingActionKey, waitingObject } from "./WaitingCard";
+import { useWaitingQueue } from "./waiting-queue";
 
 interface OverlayState {
 	open: boolean;
@@ -95,19 +95,6 @@ export function openQuickAnswer(): void {
 export function closeQuickAnswer(): void {
 	// 焦点在浮层卸载时归还：在那之前背后的页面还是 inert，聚焦不了
 	overlayStore.setState({ open: false });
-}
-
-/** 等你作答的队列（见 `waitingQueue`）：随线程索引、Bot 卡、通知与分钟钟更新。 */
-export function useWaitingQueue(): WaitingEntry[] {
-	const threads = useIndex((s) => s.threads);
-	const notifications = useNotifications((s) => s.items);
-	const waiting = useAttention().data?.waiting;
-	const now = useSharedClock(60_000);
-	return useMemo(
-		() =>
-			waitingQueue(Object.values(threads), waiting ?? [], notifications, now),
-		[threads, waiting, notifications, now],
-	);
 }
 
 /** 标签页标题「(N) Oryn」与 PWA 角标；N 为 0 时去掉前缀、清掉角标。 */
@@ -613,9 +600,17 @@ export function QuickAnswerOverlay({
 	);
 }
 
+/** 提问的正文：去掉排版记号的一段。 */
+export function questionText(e: WaitingEntry): string | undefined {
+	return e.question && plainSnippet(e.question.question).text;
+}
+
 export function titleOf(e: WaitingEntry, t: TFunction): string {
-	if (!e.card)
-		return parseTitleCard(e.thread?.title ?? "").text || t("thread.untitled");
+	if (e.question) return questionText(e)?.split("\n", 1)[0] ?? "";
+	if (!e.card) {
+		const thread = e.thread ?? indexStore.getState().threads[e.threadId];
+		return parseTitleCard(thread?.title ?? "").text || t("thread.untitled");
+	}
 	// 确认卡写要动的对象，和首页、右侧栏同一句，不用帧里的标题
 	const mode = waitingAnswerOf(e.card);
 	return mode.kind === "confirm"
@@ -724,7 +719,13 @@ function EntryBody({
 }): ReactNode {
 	const { t } = useTranslation();
 	const title = titleOf(entry, t);
-	const body = entry.card ? entry.card.summary : (entry.input?.body ?? "");
+	const body = entry.card
+		? entry.card.summary
+		: entry.resize
+			? entry.resize.reason
+			: (questionText(entry)?.split("\n").slice(1).join("\n").trim() ??
+				entry.input?.body ??
+				"");
 	const preview = approvalLine(undefined, body, t) ?? body;
 	const confirm = useMemo(
 		() => (quick ? confirmCardOf(entry) : null),
@@ -744,12 +745,14 @@ function EntryBody({
 				</h3>
 				<Waited since={entry.since} now={now} className="shrink-0 text-2xs" />
 			</div>
-			{(entry.card || desktop) && (
+			{(entry.card || entry.resize || desktop) && (
 				<p className="-mt-1 m-0 shrink-0 truncate text-muted text-xs">
 					{t(
 						entry.card
 							? waitingActionKey(entry.card)
-							: "attention.action.desktop_ask",
+							: entry.resize
+								? "orbResize.inboxSection"
+								: "attention.action.desktop_ask",
 					)}
 				</p>
 			)}
