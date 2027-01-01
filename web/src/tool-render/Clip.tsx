@@ -20,7 +20,7 @@ import {
 } from "react";
 import { HoldRowContext } from "../components/transcript/turn-tail";
 import { useRevealOpen } from "../lib/reveal-open";
-import { keepRoom, scrollerOf } from "../lib/use-expand";
+import { keepRoom } from "../lib/use-expand";
 import { PaintLines, ShowAllLines } from "./all-lines";
 import { say } from "./steps/say";
 
@@ -147,8 +147,6 @@ export function Clip({
 	const box = useRef<HTMLDivElement>(null);
 	const inner = useRef<HTMLDivElement>(null);
 	const rest = useRef(0);
-	/** 查找滚到了哪里：铺开后把那一段留在原处 */
-	const found = useRef(0);
 	const [all, setAll] = useState(false);
 	const [cut, setCut] = useState<Cut | null>(null);
 
@@ -190,11 +188,6 @@ export function Clip({
 		if (!el || !body) return;
 		if (all) {
 			el.style.maxHeight = "";
-			if (found.current > 0) {
-				const scroller = scrollerOf(el);
-				if (scroller) scroller.scrollTop += found.current;
-				found.current = 0;
-			}
 			return;
 		}
 		void beat;
@@ -300,13 +293,13 @@ export function Clip({
 				data-below={!all && cut && cut.below > 0 ? "" : undefined}
 				onScroll={(e) => {
 					if (e.target !== e.currentTarget || all || !cut) return;
-					const at = e.currentTarget.scrollTop;
-					if (Math.abs(at - rest.current) < 2) return;
-					found.current = at;
+					if (Math.abs(e.currentTarget.scrollTop - rest.current) < 2) return;
+					// 页内查找滚过来的：按住整段内容现在的位置，铺开后那一行还在眼前
+					hold(`clip-in:${id}`, true);
 					setAll(true);
 				}}
 			>
-				<div ref={inner} className="cl-in">
+				<div ref={inner} className="cl-in" data-fold-key={`clip-in:${id}`}>
 					<ShowAllLines value>
 						<PaintLines.Provider
 							value={all || !cut ? Number.POSITIVE_INFINITY : PAINT_FIRST}

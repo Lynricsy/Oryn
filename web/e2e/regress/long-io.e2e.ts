@@ -146,6 +146,25 @@ test("看全部在原处铺开：露着的那几行不动，标题吸顶，随�
 	expect(await topOf(head)).toBeLessThan(page.viewportSize()?.height ?? 0);
 });
 
+test("页内查找滚到没露出来的那一行：自动铺开，停在那里", async ({ page }) => {
+	await open(page);
+	const [id = ""] = await push(page, [LONG["2000 行输出"] as Call]);
+	const c = card(page, id);
+	await toggle(c);
+	// 浏览器的页内查找会把命中的那一段滚进眼前，用例里没法打开查找条，就照它滚的那一下来
+	const line = c.locator(".tv-chunk", { hasText: "step 1200 2026" });
+	await line.evaluate((el) => el.scrollIntoView({ block: "start" }));
+	await expect(c.locator('.cl-more[data-side="shut"]')).toBeAttached();
+	await expect
+		.poll(() =>
+			line.evaluate((el) => {
+				const at = el.getBoundingClientRect().top;
+				return at > 0 && at < innerHeight - 100;
+			}),
+		)
+		.toBe(true);
+});
+
 test("收回一屏：按钮停在原处", async ({ page }) => {
 	await open(page);
 	const [id = ""] = await push(page, [
