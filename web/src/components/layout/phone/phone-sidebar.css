@@ -222,10 +222,16 @@
 :root[data-theme="dark"] .ps-corner[data-st="error"] {
 	color: #1b0b0a;
 }
-.ps-corner:is([data-st="working"], [data-st="provisioning"]) {
+.ps-corner:is([data-st="working"], [data-st="provisioning"], [data-st="push"]) {
 	background: var(--ps-ring);
 }
-.ps-corner svg {
+.ps-corner[data-st="push"] {
+	color: var(--text-faint);
+}
+.ps-corner[data-work="push"] {
+	color: var(--caution-ink);
+}
+.ps-spin {
 	width: 17px;
 	height: 17px;
 	fill: none;
@@ -233,10 +239,10 @@
 	stroke-linecap: round;
 	animation: ps-spin 1.1s linear infinite;
 }
-.ps-corner circle {
+.ps-spin circle {
 	stroke: color-mix(in oklab, var(--brand) 24%, transparent);
 }
-.ps-corner path {
+.ps-spin path {
 	stroke: var(--brand);
 }
 @keyframes ps-spin {

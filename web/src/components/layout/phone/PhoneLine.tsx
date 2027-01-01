@@ -15,9 +15,11 @@ import type { Schemas, Thread, ThreadState } from "../../../api/client";
 import { formatRelative, formatUptime } from "../../../lib/format";
 import { activityOf } from "../../../lib/inbox";
 import { threadHue } from "../../../lib/thread-color";
+import { workAlert, workStateDetails } from "../../../lib/work-state";
 import { useThreadFace } from "../../rail/thread-face";
 import { IdentityAvatar } from "../../ui/IdentityAvatar";
 import { Icon, type IconName } from "../../ui/icons";
+import { threadStateLabel } from "../../ui/primitives";
 import { ReviewMark } from "../ReviewBranch";
 
 /** 这棵树画在手机侧栏里：最外层的线程行换成大行。 */
@@ -26,23 +28,43 @@ export const PhoneLook = createContext(false);
 /** 子行的缩进：引导线对着大图标的中线（行内边距 14px + 图标半宽 22px）。 */
 export const PHONE_DEPTH = 1.375;
 
-/** 图标角上的状态。空闲不标。 */
-export function Corner({ state }: { state: ThreadState }): ReactNode {
+/** 图标角上的状态。空闲不标；空闲但有东西还没推送时是上传图标。 */
+export function Corner({
+	state,
+	thread,
+}: {
+	state: ThreadState;
+	/** 给了才看推送状态与出错的原因 */
+	thread?: Thread;
+}): ReactNode {
 	const { t } = useTranslation();
+	const push = thread ? workAlert(state, thread) : null;
+	if (push && thread)
+		return (
+			<span
+				role="img"
+				className="ps-corner"
+				data-st="push"
+				data-work={push}
+				aria-label={workStateDetails(t, thread)}
+			>
+				<Icon name="upload" size={13} aria-hidden />
+			</span>
+		);
 	if (state === "idle") return null;
 	return (
 		<span
 			role="img"
 			className="ps-corner"
 			data-st={state}
-			aria-label={t(`threadState.${state}`)}
+			aria-label={threadStateLabel(t, state, thread?.error)}
 		>
 			{state === "awaiting_input" ? (
 				<i data-mark="?" />
 			) : state === "error" ? (
 				<i data-mark="!" />
 			) : (
-				<svg viewBox="0 0 16 16" aria-hidden="true">
+				<svg className="ps-spin" viewBox="0 0 16 16" aria-hidden="true">
 					<circle cx="8" cy="8" r="5.2" />
 					<path d="M8 2.8a5.2 5.2 0 0 1 5.2 5.2" />
 				</svg>
@@ -209,7 +231,7 @@ export function PhoneLine({
 		<>
 			<span className="ps-pic">
 				<ThreadPic thread={thread} {...(icon ? { icon } : {})} />
-				<Corner state={state} />
+				<Corner state={state} thread={thread} />
 			</span>
 			<span
 				className="ps-mid"

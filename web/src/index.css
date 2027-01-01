@@ -1634,6 +1634,12 @@ main.pt-safe[data-safe-bleed] {
 		translate: calc(100% * var(--sink-p)) 0;
 		transition-duration: 320ms;
 	}
+	/* 滑动时和侧栏分得开；停下就撤，不在屏幕边上留一道 */
+	.sink-root[data-page] .sink-card[data-moving] {
+		box-shadow:
+			0 0 0 0.5px var(--line),
+			var(--sh-xl);
+	}
 	.sink-root[data-page] .sink-edge {
 		display: none;
 	}
