@@ -6,6 +6,7 @@ import { useProjects, useProviders } from "../../api/queries";
 import type { Exhibit } from "../../lib/ask-view";
 import { formatBytes, formatOrbSpec, formatRelative } from "../../lib/format";
 import { useHighlighted } from "../../lib/highlight";
+import { urlHost } from "../../lib/url-host";
 import { workAlertOf, workStateSummary } from "../../lib/work-state";
 import { DiffBlock, ShowAllLines } from "../../tool-render/parts";
 import { ThreadFace } from "../rail/thread-face";
@@ -303,7 +304,7 @@ function Sheet({ id, version }: { id: string; version: number }): ReactNode {
 
 /** Oryn 连到哪个服务：两块牌子和中间一段线，下面是它的地址。 */
 function Connect({ name, url }: { name: string; url: string }): ReactNode {
-	const host = URL.canParse(url) ? new URL(url).host : url;
+	const host = urlHost(url);
 	const tile =
 		"grid h-11 w-11 shrink-0 place-items-center rounded-md bg-panel shadow-sm ring-1 ring-border";
 	return (

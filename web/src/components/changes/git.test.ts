@@ -1,8 +1,14 @@
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MAIN_THREAD } from "../../mock/fixtures";
 import { resetOrbFs } from "../../mock/orbfs";
 import { MockServer } from "../../mock/server";
-import { type GitTarget, getGitDiff, getSnapshotDiff } from "./git";
+import {
+	type GitTarget,
+	getGitDiff,
+	getGitStatus,
+	getSnapshotDiff,
+	requestSignal,
+} from "./git";
 
 let server: MockServer;
 let target: GitTarget;
@@ -110,5 +116,50 @@ it("快照不可用返回原因，参数错误和未就绪分别拒绝请求", a
 	await expect(getSnapshotDiff(turn, target)).rejects.toMatchObject({
 		status: 409,
 		code: "orb_not_ready",
+	});
+});
+
+/** iOS 16.4–17.3 没有 `AbortSignal.any`。 */
+describe("请求信号：没有 AbortSignal.any 时", () => {
+	const native = Object.getOwnPropertyDescriptor(AbortSignal, "any");
+	beforeEach(() => {
+		Reflect.deleteProperty(AbortSignal, "any");
+	});
+	afterEach(() => {
+		if (native) Object.defineProperty(AbortSignal, "any", native);
+		vi.restoreAllMocks();
+	});
+
+	it("带取消信号的请求照常发出", async () => {
+		const status = await getGitStatus(
+			target,
+			false,
+			new AbortController().signal,
+		);
+		expect(status.files.length).toBeGreaterThan(0);
+	});
+
+	it("调用方取消、请求超时各自保留原因", () => {
+		const timer = new AbortController();
+		vi.spyOn(AbortSignal, "timeout").mockReturnValue(timer.signal);
+
+		const caller = new AbortController();
+		const cancelled = requestSignal(caller.signal);
+		const timedOut = requestSignal(new AbortController().signal);
+		expect(cancelled.aborted).toBe(false);
+
+		caller.abort();
+		expect(cancelled.reason).toMatchObject({ name: "AbortError" });
+		expect(timedOut.aborted).toBe(false);
+
+		timer.abort(new DOMException("timed out", "TimeoutError"));
+		expect(timedOut.reason).toMatchObject({ name: "TimeoutError" });
+		expect(cancelled.reason).toMatchObject({ name: "AbortError" });
+	});
+
+	it("传进来时已经取消：立刻是取消状态", () => {
+		expect(requestSignal(AbortSignal.abort()).reason).toMatchObject({
+			name: "AbortError",
+		});
 	});
 });

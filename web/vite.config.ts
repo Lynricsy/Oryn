@@ -92,6 +92,15 @@ const PDFJS_WORKER = fileURLToPath(
 	),
 );
 
+const PDF_COMPAT = fileURLToPath(
+	new URL("./src/lib/artifacts/office/pdf-compat.js", import.meta.url),
+);
+
+/** pdf.js 的 worker，前面接上旧 Safari 缺的接口（worker 是单独的全局环境，主线程补的用不上）。 */
+function pdfWorkerSource(): string {
+	return `${readFileSync(PDF_COMPAT, "utf8")}\n${readFileSync(PDFJS_WORKER, "utf8")}`;
+}
+
 /** 要发布的 `@silurus/ooxml` 文件（相对 dist/ 的路径）。 */
 function ooxmlFiles(): string[] {
 	const files: string[] = [];
@@ -127,7 +136,7 @@ function officeAssets(): Plugin {
 						? "application/wasm"
 						: "text/javascript; charset=utf-8",
 				);
-				res.end(readFileSync(full));
+				res.end(full === PDFJS_WORKER ? pdfWorkerSource() : readFileSync(full));
 			});
 		},
 		generateBundle() {
@@ -140,7 +149,7 @@ function officeAssets(): Plugin {
 			this.emitFile({
 				type: "asset",
 				fileName: "pdfjs/pdf.worker.min.mjs",
-				source: readFileSync(PDFJS_WORKER),
+				source: pdfWorkerSource(),
 			});
 		},
 	};
