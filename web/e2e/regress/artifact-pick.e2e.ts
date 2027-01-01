@@ -168,7 +168,11 @@ test.describe("点中后原文还没取到就点进文字框写", () => {
 				},
 			});
 		});
-		await hit(page, third);
+		// WebKit 触屏点普通文字不补 click，选择模式收不到，先用鼠标选中；
+		// 待办 ptd_01MB9S20PXQ9QW75KZTXEGACXA 修好后换回 `hit`
+		if (test.info().project.name === "webkit-touch")
+			await page.mouse.click(...third);
+		else await hit(page, third);
 		await expect(field(page)).toHaveValue("第三条 第二行");
 		const box = await field(page).boundingBox();
 		if (!box) throw new Error("没有文字框");
