@@ -54,12 +54,18 @@
 	var paper = dark ? "#10161a" : "#fafdfe";
 	var ink = dark ? "#e7ecef" : "#121a1e";
 
+	// 脚本在 <head> 里，先藏掉启动画面、铺好底色：提示要等 body 才能插，晚一帧也不会闪一下启动画面
+	var hide = document.createElement("style");
+	hide.textContent = "#boot-splash{display:none!important}";
+	document.head.appendChild(hide);
+	root.style.background = paper;
+
 	function show() {
 		var box = document.createElement("div");
 		box.id = "engine-outdated";
 		box.setAttribute("role", "alert");
 		box.lang = zh ? "zh-CN" : "en";
-		// 盖在启动画面上面；整页居中
+		// 整页居中
 		box.style.cssText =
 			"position:fixed;top:0;right:0;bottom:0;left:0;z-index:2147483647;" +
 			"display:flex;flex-direction:column;align-items:center;justify-content:center;" +
@@ -80,12 +86,11 @@
 		text.appendChild(document.createTextNode(hint[zh ? 0 : 1]));
 		box.appendChild(text);
 		document.body.appendChild(box);
-		root.style.background = paper;
 		var bar = document.querySelector('meta[name="theme-color"]');
 		if (bar) bar.setAttribute("content", paper);
 	}
 
-	// 脚本在 <head> 里：body 一插入就放上提示，赶在首帧之前，不先闪一下启动画面
+	// body 一插入就放上，不等主模块下载完
 	if (document.body) return show();
 	var watch = new MutationObserver(function () {
 		if (!document.body) return;

@@ -105,6 +105,11 @@ async function open({
 
 const notice = (doc: Document) => doc.getElementById("engine-outdated");
 
+const splashShown = (doc: Document) => {
+	const splash = doc.getElementById("boot-splash") as HTMLElement;
+	return doc.defaultView?.getComputedStyle(splash).display !== "none";
+};
+
 describe("系统太旧的提示", () => {
 	it.each<[string, Device, string]>([
 		["iPhone", { ua: UA.iphone, touch: 5 }, "请升级到 iOS 16.4 或更新的系统"],
@@ -122,9 +127,11 @@ describe("系统太旧的提示", () => {
 			"Please update to iOS 16.4 or later",
 		],
 	])("%s：只说这台设备该升级什么", async (_, device, text) => {
-		const box = notice(await open(device));
+		const doc = await open(device);
+		const box = notice(doc);
 		expect(box?.textContent).toBe(text);
 		expect(box?.querySelector("svg")).not.toBeNull();
+		expect(splashShown(doc)).toBe(false);
 	});
 
 	it("跟随 App 里选的深浅色", async () => {
@@ -137,6 +144,7 @@ describe("系统太旧的提示", () => {
 	it("认得向后断言的引擎：页面里什么都不加", async () => {
 		const doc = await open({ old: false, ua: UA.iphone });
 		expect(notice(doc)).toBeNull();
+		expect(splashShown(doc)).toBe(true);
 		expect([...doc.body.children].map((e) => e.id || e.tagName)).toEqual([
 			"root",
 			"boot-splash",
