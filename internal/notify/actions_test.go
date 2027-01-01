@@ -347,6 +347,65 @@ func TestAnswer(t *testing.T) {
 	assert.ErrorIs(t, err, ErrNotFound)
 }
 
+func TestPrepareHeldNotification(t *testing.T) {
+	f := newFixture(t)
+	id := f.thread("t")
+	ask := f.inputNotification(id, "pick", json.RawMessage(`{"type":"extension_ui_request","id":"pick","method":"ask",
+		"questions":[{"id":"q","question":"选哪个？","options":[{"label":"甲"},{"label":"乙"}]}]}`))
+	first, text := 0, "1"
+	tid, resp, err := f.s.PrepareHeldNotification(f.ctx, ask.ID, &first, nil)
+	require.NoError(t, err)
+	assert.Equal(t, id, tid)
+	assert.JSONEq(t, `{"type":"extension_ui_response","id":"pick","answers":[{"id":"q","selectedOptions":["甲"]}]}`, string(resp))
+
+	// 四个选项的提问不能用通知按钮答，但能自己写；「1」不是第一项。
+	many := f.inputNotification(id, "r1", asks["ask"])
+	tid, resp, err = f.s.PrepareHeldNotification(f.ctx, many.ID, nil, &text)
+	require.NoError(t, err)
+	assert.Equal(t, id, tid)
+	assert.JSONEq(t, `{"type":"extension_ui_response","id":"r1","answers":[{"id":"q","selectedOptions":[],"customInput":"1"}]}`, string(resp))
+	_, _, err = f.s.PrepareHeldNotification(f.ctx, many.ID, &first, nil)
+	assert.ErrorIs(t, err, errNotAnswerable)
+
+	var te *threads.Error
+	_, _, err = f.s.PrepareHeldNotification(f.ctx, ask.ID, nil, nil)
+	require.ErrorAs(t, err, &te)
+	assert.Equal(t, "invalid_request", te.Code)
+	_, _, err = f.s.PrepareHeldNotification(f.ctx, ask.ID, &first, &text)
+	require.ErrorAs(t, err, &te)
+	assert.Equal(t, "invalid_request", te.Code)
+
+	outside, blank := 2, " \n"
+	_, _, err = f.s.PrepareHeldNotification(f.ctx, ask.ID, &outside, nil)
+	assert.ErrorIs(t, err, errInvalidOption)
+	_, _, err = f.s.PrepareHeldNotification(f.ctx, ask.ID, nil, &blank)
+	assert.ErrorIs(t, err, errInvalidText)
+	f.s.InputResolved(id, "pick")
+	f.flush()
+	_, _, err = f.s.PrepareHeldNotification(f.ctx, ask.ID, &first, nil)
+	assert.ErrorIs(t, err, errInputResolved)
+	assert.Empty(t, f.th.UICalls(), "准备应答不能提前送出")
+}
+
+func TestPrepareHeldNotificationRejectsApproval(t *testing.T) {
+	f := newFixture(t)
+	id := f.thread("t")
+	approval := frame(map[string]any{"method": "select", "title": "Allow tool: bash\nCommand: ls", "options": []string{"Approve", "Deny"}})
+	n := f.inputNotification(id, "r1", approval)
+	first := 0
+	_, resp, err := f.s.PrepareHeldNotification(f.ctx, n.ID, &first, nil)
+	assert.ErrorIs(t, err, errNotAnswerable)
+	assert.Nil(t, resp)
+	assert.Empty(t, f.th.UICalls())
+
+	// 审批仍能通过原来的通知按钮直接答。
+	_, err = f.s.Answer(f.ctx, n.ID, first)
+	require.NoError(t, err)
+	calls := f.th.UICalls()
+	require.Len(t, calls, 1)
+	assert.JSONEq(t, `{"type":"extension_ui_response","id":"r1","value":"Approve"}`, string(calls[0].Frame))
+}
+
 // API 列表上的 quickAnswer：可一触作答的未决 input 带完整问题与选项（不受推送正文上限约束）；
 // 已解决、文字输入与非 input 不带；请求解决时广播 notifications.resolved（站内作答按钮据此消失）。
 func TestQuickAnswerAPI(t *testing.T) {

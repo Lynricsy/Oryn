@@ -734,6 +734,9 @@ func (s *Server) init(ctx context.Context) error {
 	s.Threads.SetSendOutcomes(s.Notify.SendOutcomes)
 	s.Threads.SetCoordinator(s.Coord)
 	s.Threads.AddObserver(s.Notify)
+	if err := s.Threads.StartHeldAnswers(box, s.Coord, s.Notify, s.Hub.HeldAnswerChanged); err != nil {
+		return err
+	}
 	s.Threads.AddObserver(s.Schedules)
 	s.Threads.AddObserver(s.Coord)
 	// M26：后台研究（研究员对话由 coord 实现 research.Host；研究运行的回合终态经 Observer 回来）

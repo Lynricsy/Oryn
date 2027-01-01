@@ -279,25 +279,50 @@ func (s *Service) openInput(ctx context.Context, id string, answerable func(json
 // 通知的状态见 openInput；不是可一触作答的 → 422 not_answerable；序号越界 → 400 invalid_option；
 // 线程服务的其它错误原样返回。成功时返回请求所在的线程 id。
 func (s *Service) Answer(ctx context.Context, id string, option int) (string, error) {
-	n, err := s.openInput(ctx, id, func(f json.RawMessage) bool { _, ok := quickChoice(f); return ok })
+	threadID, resp, err := s.prepareOption(ctx, id, option, false)
 	if err != nil {
 		return "", err
 	}
-	frame := json.RawMessage(*n.Request)
-	c, _ := quickChoice(frame)
+	return s.respond(ctx, threadID, resp)
+}
+
+// PrepareHeldNotification 只把通知作答转成线程应答帧，不送出。与直接作答不同，能一触批准的审批也不能暂存。
+func (s *Service) PrepareHeldNotification(ctx context.Context, id string, option *int, text *string) (string, json.RawMessage, error) {
+	if (option == nil) == (text == nil) {
+		return "", nil, &threads.Error{Code: "invalid_request", Message: "option 与 text 要恰好给一个"}
+	}
+	if text != nil {
+		return s.prepareWritten(ctx, id, *text)
+	}
+	return s.prepareOption(ctx, id, *option, true)
+}
+
+func (s *Service) prepareOption(ctx context.Context, id string, option int, questionsOnly bool) (string, json.RawMessage, error) {
+	var c uiprompt.Choice
+	n, err := s.openInput(ctx, id, func(f json.RawMessage) bool {
+		if questionsOnly && !uiprompt.IsQuestion(f) {
+			return false
+		}
+		var ok bool
+		c, ok = quickChoice(f)
+		return ok
+	})
+	if err != nil {
+		return "", nil, err
+	}
 	if option < 0 || option >= len(c.Options) || c.Grants(option) {
-		return "", errInvalidOption
+		return "", nil, errInvalidOption
 	}
 	if same, err := s.unclear(ctx, n, c, requestWindow, wholeText); err != nil {
-		return "", err
+		return "", nil, err
 	} else if same {
-		return "", errNotAnswerable
+		return "", nil, errNotAnswerable
 	}
-	resp, err := uiprompt.AnswerOption(frame, option)
+	resp, err := uiprompt.AnswerOption(json.RawMessage(*n.Request), option)
 	if err != nil {
-		return "", errNotAnswerable
+		return "", nil, errNotAnswerable
 	}
-	return s.respond(ctx, *n.ThreadID, resp)
+	return *n.ThreadID, resp, nil
 }
 
 // maxWritten 是自己写的回答的字数上限，和提问卡一样。
@@ -306,18 +331,26 @@ const maxWritten = 4000
 // AnswerWritten 以主人写的一段文字作答 agent 的提问（只有一题、能写字的）：选项多于三个、选项太长的也能这样答。
 // 审批与确认不收文字 → 422 not_answerable；空白或过长 → 400 invalid_text；其余同 Answer。
 func (s *Service) AnswerWritten(ctx context.Context, id, text string) (string, error) {
-	if strings.TrimSpace(text) == "" || utf8Len(text) > maxWritten {
-		return "", errInvalidText
-	}
-	n, err := s.openInput(ctx, id, uiprompt.IsQuestion)
+	threadID, resp, err := s.prepareWritten(ctx, id, text)
 	if err != nil {
 		return "", err
 	}
+	return s.respond(ctx, threadID, resp)
+}
+
+func (s *Service) prepareWritten(ctx context.Context, id, text string) (string, json.RawMessage, error) {
+	if strings.TrimSpace(text) == "" || utf8Len(text) > maxWritten {
+		return "", nil, errInvalidText
+	}
+	n, err := s.openInput(ctx, id, uiprompt.IsQuestion)
+	if err != nil {
+		return "", nil, err
+	}
 	resp, err := uiprompt.AnswerWritten(json.RawMessage(*n.Request), text)
 	if err != nil {
-		return "", errNotAnswerable
+		return "", nil, errNotAnswerable
 	}
-	return s.respond(ctx, *n.ThreadID, resp)
+	return *n.ThreadID, resp, nil
 }
 
 // respond 把应答交给线程服务，成功时返回线程 id。

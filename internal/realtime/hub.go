@@ -561,6 +561,30 @@ func (c *conn) fail(err error, threadID *string, id string) {
 	c.sendError(code, msg, threadID, id)
 }
 
+func (c *conn) command(ctx context.Context, m clientMsg, tid string) {
+	clientID := m.ID
+	run := c.h.svc.CommandKeyed
+	if m.Check {
+		run = c.h.svc.CheckCommand
+	}
+	err := run(threads.WithConn(ctx, c.id), tid, m.Key, m.Frame, func(resp json.RawMessage) {
+		if clientID != "" {
+			if r, err := omprpc.SetID(resp, clientID); err == nil {
+				resp = r
+			}
+		}
+		c.send(map[string]any{"type": "res", "threadId": tid, "id": clientID, "response": resp})
+	})
+	if err != nil {
+		c.fail(err, m.ThreadID, clientID)
+		var te *threads.Error
+		if errors.As(err, &te) && te.Code == threads.CodeTurnRequired {
+			// 旧网页不显示带 id 的停止错误。
+			c.sendError(te.Code, te.Message, nil, "")
+		}
+	}
+}
+
 func (c *conn) handle(m clientMsg) {
 	tid := ""
 	if m.ThreadID != nil {
@@ -615,26 +639,11 @@ func (c *conn) handle(m clientMsg) {
 		if !needThread() {
 			return
 		}
-		clientID := m.ID
-		run := c.h.svc.CommandKeyed
-		if m.Check {
-			run = c.h.svc.CheckCommand
-		}
-		err := run(threads.WithConn(c.ctx, c.id), tid, m.Key, m.Frame, func(resp json.RawMessage) {
-			if clientID != "" {
-				if r, err := omprpc.SetID(resp, clientID); err == nil {
-					resp = r
-				}
-			}
-			c.send(map[string]any{"type": "res", "threadId": tid, "id": clientID, "response": resp})
-		})
-		if err != nil {
-			c.fail(err, m.ThreadID, clientID)
-			var te *threads.Error
-			if errors.As(err, &te) && te.Code == threads.CodeTurnRequired {
-				// 旧网页不显示停止命令的失败，但会显示不带 id 的错误：另发一条，免得用户以为停了
-				c.sendError(te.Code, te.Message, nil, "")
-			}
+		ctx, pending := c.h.svc.PrepareHeldCommand(c.ctx, tid, m.Frame)
+		if pending && !m.Check {
+			go c.command(ctx, m, tid)
+		} else {
+			c.command(ctx, m, tid)
 		}
 	case "stop.confirm":
 		if !needThread() {

@@ -124,7 +124,8 @@ type Attachments interface {
 
 // Service 是线程服务。
 type Service struct {
-	results atomic.Pointer[resultWorker]
+	heldAnswers atomic.Pointer[heldQueue]
+	results     atomic.Pointer[resultWorker]
 	// arrivals 记着找一次投递时读到了哪里（见 arrival.go）。
 	arrivalMu sync.Mutex
 	arrivals  map[string]*arrivalScan

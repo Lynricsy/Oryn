@@ -318,7 +318,7 @@ func (s *Service) withdrawQuestion(ctx context.Context, c toolCtx) (any, string,
 	if err != nil {
 		return nil, summary, err
 	}
-	if err := s.settleQuestion(ctx, row, questionWithdrawn, nil, "", a.Reason); err != nil {
+	if err := s.settleQuestion(ctx, row, questionWithdrawn, questionAnswer{}, a.Reason, ""); err != nil {
 		return nil, summary, err
 	}
 	return map[string]any{"status": questionWithdrawn, "questionId": row.ID}, summary, nil
@@ -346,40 +346,107 @@ func (s *Service) OwnerQuestions(ctx context.Context) ([]apigen.OwnerQuestion, e
 	return out, nil
 }
 
-// AnswerQuestion 记下主人对一张卡的回答并把它送回协调对话。调用方必须已经核对过是主人本人的客户端。
-func (s *Service) AnswerQuestion(ctx context.Context, threadID, id string, selected []int, text string) (err error) {
-	defer func() { s.auditOwnerQuestion(ctx, threadID, id, apigen.ActionAnswerQuestion, err) }()
-	row, err := s.openQuestion(ctx, id, threadID)
-	if err != nil {
-		return err
+type questionAnswer struct {
+	Selected []int  `json:"selected"`
+	Text     string `json:"text"`
+}
+
+func (a *questionAnswer) normalize(row db.OwnerQuestion) error {
+	a.Text = strings.TrimSpace(a.Text)
+	if len(a.Selected) > 1 {
+		a.Selected = slices.Compact(slices.Sorted(slices.Values(a.Selected)))
+	}
+	switch {
+	case len(a.Selected) == 0 && a.Text == "":
+		return errf(CodeInvalid, "选一项，或写下回答")
+	case utf8.RuneCountInString(a.Text) > questionAnswerMax:
+		return errf(CodeInvalid, "回答最多 %d 个字符", questionAnswerMax)
+	case len(a.Selected) > 1 && !row.Multi:
+		return errf(CodeInvalid, "这个问题只能选一项")
+	case len(a.Selected) == 0:
+		a.Selected = []int{}
+		return nil
 	}
 	var opts []questionOption
 	if err := json.Unmarshal([]byte(row.Options), &opts); err != nil {
 		return err
 	}
-	text = strings.TrimSpace(text)
-	selected = slices.Compact(slices.Sorted(slices.Values(selected)))
-	switch {
-	case len(selected) == 0 && text == "":
-		return errf(CodeInvalid, "选一项，或写下回答")
-	case utf8.RuneCountInString(text) > questionAnswerMax:
-		return errf(CodeInvalid, "回答最多 %d 个字符", questionAnswerMax)
-	case len(selected) > 1 && !row.Multi:
-		return errf(CodeInvalid, "这个问题只能选一项")
-	case len(selected) > 0 && (selected[0] < 0 || selected[len(selected)-1] >= len(opts)):
+	if a.Selected[0] < 0 || a.Selected[len(a.Selected)-1] >= len(opts) {
 		return errf(CodeInvalid, "没有这个选项")
 	}
-	return s.settleQuestion(ctx, row, questionAnswered, selected, text, "")
+	return nil
+}
+
+// PrepareHeldQuestion 只校验并归一回答。卡片还剩不到 5 秒时不留撤回窗口。
+func (s *Service) PrepareHeldQuestion(ctx context.Context, threadID, id string, selected []int, text string) (body []byte, immediate bool, err error) {
+	row, err := s.openQuestion(ctx, id, threadID)
+	if err != nil {
+		return nil, false, err
+	}
+	a := questionAnswer{Selected: selected, Text: text}
+	if err := a.normalize(row); err != nil {
+		return nil, false, err
+	}
+	body, err = json.Marshal(a)
+	return body, row.ExpiresAt-s.nowMs() < (5*time.Second).Milliseconds(), err
+}
+
+// DeliverHeldQuestion 交付已经认领的回答，不等自己的暂存。失败时由暂存服务按返回的原因结算。
+func (s *Service) DeliverHeldQuestion(ctx context.Context, threadID, id, heldID string, body []byte) (reason apigen.HeldAnswerReason, err error) {
+	defer func() { s.auditOwnerQuestion(ctx, threadID, id, apigen.ActionAnswerQuestion, err) }()
+	row, err := s.openQuestion(ctx, id, threadID)
+	if err == nil {
+		var a questionAnswer
+		if heldID == "" || json.Unmarshal(body, &a) != nil {
+			return apigen.HeldAnswerUndelivered, errf(CodeInvalid, "invalid held question answer")
+		}
+		err = s.settleQuestion(ctx, row, questionAnswered, a, "", heldID)
+	}
+	if err == nil {
+		return "", nil
+	}
+	switch errCode(err) {
+	case CodeQuestionAnswered, CodeQuestionDismissed:
+		return apigen.HeldAnswerAnswered, err
+	case CodeQuestionWithdrawn:
+		return apigen.HeldAnswerWithdrawn, err
+	case CodeQuestionExpired, CodeNotFound:
+		return apigen.HeldAnswerExpired, err
+	case CodeQuestionClosed:
+		return apigen.HeldAnswerStopped, err
+	}
+	return apigen.HeldAnswerUndelivered, err
+}
+
+// AnswerQuestion 记下主人对一张卡的回答并把它送回协调对话。调用方必须已经核对过是主人本人的客户端。
+func (s *Service) AnswerQuestion(ctx context.Context, threadID, id string, selected []int, text string) (err error) {
+	defer func() { s.auditOwnerQuestion(ctx, threadID, id, apigen.ActionAnswerQuestion, err) }()
+	return s.directQuestion(ctx, threadID, id, questionAnswered, questionAnswer{Selected: selected, Text: text})
 }
 
 // DismissQuestion 记下主人不回答这张卡。调用方必须已经核对过是主人本人的客户端。
 func (s *Service) DismissQuestion(ctx context.Context, threadID, id string) (err error) {
 	defer func() { s.auditOwnerQuestion(ctx, threadID, id, apigen.ActionDismissQuestion, err) }()
-	row, err := s.openQuestion(ctx, id, threadID)
-	if err != nil {
-		return err
+	return s.directQuestion(ctx, threadID, id, questionDismissed, questionAnswer{})
+}
+
+var errQuestionHeld = errors.New("question has a held answer")
+
+func (s *Service) directQuestion(ctx context.Context, threadID, id, state string, a questionAnswer) error {
+	for {
+		if err := s.th.AwaitHeld(ctx, threadID, id); err != nil {
+			return err
+		}
+		row, err := s.openQuestion(ctx, id, threadID)
+		if err != nil {
+			return err
+		}
+		// 从 AwaitHeld 到结卡之间又有人暂存：先退出写事务，等它有结局后重新核对卡片。
+		err = s.settleQuestion(ctx, row, state, a, "", "")
+		if !errors.Is(err, errQuestionHeld) {
+			return err
+		}
 	}
-	return s.settleQuestion(ctx, row, questionDismissed, nil, "", "")
 }
 
 // auditOwnerQuestion 记一次主人的作答（origin = owner）；答案内容不进操作记录。对话或卡片不存在时没有可记的对象。
@@ -421,7 +488,7 @@ func (s *Service) openQuestion(ctx context.Context, id, threadID string) (db.Own
 	default:
 		return row, nil
 	}
-	if err := s.settleQuestion(ctx, row, end, nil, "", ""); err != nil {
+	if err := s.settleQuestion(ctx, row, end, questionAnswer{}, "", ""); err != nil {
 		return db.OwnerQuestion{}, err
 	}
 	return db.OwnerQuestion{}, settledQuestion(end)
@@ -443,45 +510,83 @@ func settledQuestion(state string) error {
 }
 
 // settleQuestion 把 row 从 pending 结到 state：终态、答案与要送回的消息在一条更新里写下。已被别人先结掉时返回对应的错误。
-func (s *Service) settleQuestion(ctx context.Context, row db.OwnerQuestion, state string, selected []int, text, reason string) error {
-	if selected == nil {
-		selected = []int{}
-	}
-	sel, err := json.Marshal(selected)
-	if err != nil {
-		return err
-	}
-	var msg *string
-	// 协调者自己撤回的，工具结果已经告诉它了
-	if state != questionWithdrawn {
-		m, err := questionMessage(row, state, selected, text)
+func (s *Service) settleQuestion(ctx context.Context, row db.OwnerQuestion, state string, a questionAnswer, reason, heldID string) error {
+	p := db.SettleOwnerQuestionParams{ID: row.ID, State: state, Reason: reason, Selected: "[]"}
+	if state == questionAnswered {
+		if err := a.normalize(row); err != nil {
+			return err
+		}
+		sel, err := json.Marshal(a.Selected)
 		if err != nil {
 			return err
 		}
-		msg = &m
+		p.Selected, p.Answer = string(sel), a.Text
 	}
-	now := s.nowMs()
-	n, err := s.st.Q.SettleOwnerQuestion(ctx, db.SettleOwnerQuestionParams{
-		ID: row.ID, State: state, Selected: string(sel), Answer: text, Reason: reason, SettledAt: &now, Message: msg,
+	// 协调者自己撤回的，工具结果已经告诉它了。
+	if state != questionWithdrawn {
+		m, err := questionMessage(row, state, a.Selected, a.Text)
+		if err != nil {
+			return err
+		}
+		p.Message = &m
+	}
+	err := s.st.Tx(ctx, func(q *db.Queries) error {
+		now := s.nowMs()
+		p.SettledAt = &now
+		// 只有主人的操作和暂存互斥；撤回、过期、归档都可以先结卡。
+		if state == questionAnswered || state == questionDismissed {
+			active, err := q.OpenHeldAnswer(ctx, db.OpenHeldAnswerParams{ThreadID: row.ThreadID, RequestID: row.ID})
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+			if active != heldID {
+				return errQuestionHeld
+			}
+			// 等写连接时也可能刚好到期，不能把过期的答案写进消息。
+			if row.ExpiresAt <= now {
+				msg, err := questionMessage(row, questionExpired, nil, "")
+				if err != nil {
+					return err
+				}
+				p.State, p.Message, p.Selected, p.Answer = questionExpired, &msg, "[]", ""
+			}
+		}
+		n, err := q.SettleOwnerQuestion(ctx, p)
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			cur, err := q.GetOwnerQuestion(ctx, row.ID)
+			if errors.Is(err, sql.ErrNoRows) {
+				return errf(CodeNotFound, "no such question in this conversation")
+			}
+			if err != nil {
+				return err
+			}
+			return settledQuestion(cur.State)
+		}
+		if heldID != "" && p.State == questionAnswered {
+			n, err := q.MarkHeldAnswerSent(ctx, db.MarkHeldAnswerSentParams{ID: heldID, SettledAt: &now})
+			if err != nil {
+				return err
+			}
+			if n == 0 {
+				return errors.New("held answer is not sending")
+			}
+		}
+		return nil
 	})
 	if err != nil {
 		return err
-	}
-	if n == 0 {
-		cur, err := s.st.Q.GetOwnerQuestion(ctx, row.ID)
-		if errors.Is(err, sql.ErrNoRows) {
-			return errf(CodeNotFound, "no such question in this conversation")
-		}
-		if err != nil {
-			return err
-		}
-		return settledQuestion(cur.State)
 	}
 	s.noteQuestions(row.ThreadID)
 	if s.ownerNotices != nil {
 		s.ownerNotices.QuestionSettled(row.ThreadID, row.ID)
 	}
 	s.kick()
+	if p.State != state {
+		return settledQuestion(p.State)
+	}
 	return nil
 }
 

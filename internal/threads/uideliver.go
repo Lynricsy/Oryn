@@ -84,8 +84,9 @@ func (s *Service) CheckUIResponse(ctx context.Context, threadID, key string, fra
 type uiDelivery struct {
 	id, key string
 	// frame 原样交给 agent 流，orbd 确认读入时按它的首字节地址对上命令日志里的那一行。
-	frame []byte
-	sent  bool
+	frame        []byte
+	sent         bool
+	firstAttempt bool // 从 held 首次认领的作答，重放时没等到请求就确定没有交过。
 	// waking 表示还没等到环境就绪；deadline 是环境就绪之后等 agent 流的截止时间，从就绪（登记时已就绪则从登记）算起。
 	waking   bool
 	deadline time.Time
@@ -214,6 +215,10 @@ func (s *Service) failAnswersLocked(t *thread) {
 func (s *Service) reconcileAnswersLocked(t *thread) {
 	for _, d := range t.answering {
 		if !t.live.HasUI(d.id) {
+			if d.firstAttempt && !d.sent {
+				s.settleAnswerLocked(t, d, ErrUIExpired)
+				continue
+			}
 			t.answered.doubt(d.id)
 			s.settleAnswerLocked(t, d, errAnswerUnconfirmed())
 		}

@@ -2581,6 +2581,17 @@ func (s *Service) command(ctx context.Context, threadID string, frame json.RawMe
 			return nil, err
 		}
 	}
+	if h := s.heldAnswers.Load(); origin == originUser && h != nil {
+		if abortCommands[cmdType] {
+			if err := h.stop(ctx, threadID); err != nil {
+				return nil, err
+			}
+		} else if messageCommands[cmdType] {
+			if err := h.flush(ctx, threadID); err != nil {
+				return nil, err
+			}
+		}
+	}
 	if id := deniesOf(frame); id != "" {
 		t.mu.Lock()
 		open := t.awaitsAnswerLocked(id)
@@ -3555,6 +3566,10 @@ func noWait(context.Context) error { return nil }
 // key 是这次作答的幂等键（可为空）：客户端没等到回执时用同一个键重发，途中的并入同一次，已受理的照样返回 nil，不再下发；
 // 被别的作答答掉返回 ErrUIResolved。
 func (s *Service) UIResponseKeyed(ctx context.Context, threadID, key string, frame json.RawMessage) (wait func(context.Context) error, err error) {
+	return s.uiResponse(ctx, threadID, key, frame, false, false)
+}
+
+func (s *Service) uiResponse(ctx context.Context, threadID, key string, frame json.RawMessage, delivering, replay bool) (wait func(context.Context) error, err error) {
 	if key != "" && !keyPattern.MatchString(key) {
 		return nil, errf("invalid", "key must be 8-64 characters of [A-Za-z0-9_-]")
 	}
@@ -3572,6 +3587,22 @@ func (s *Service) UIResponseKeyed(ctx context.Context, threadID, key string, fra
 	}
 	t.mu.Lock()
 	isUI := typ == "extension_ui_response"
+	if h := s.heldAnswers.Load(); h != nil && isUI && !delivering {
+		if receipt := h.pending(threadID, id); receipt != nil {
+			t.mu.Unlock()
+			// WS 读循环只登记；等待和重新竞争在调用方的送达协程中进行。
+			return func(ctx context.Context) error {
+				if err := receipt.wait(ctx); err != nil {
+					return err
+				}
+				next, err := s.UIResponseKeyed(ctx, threadID, key, frame)
+				if err != nil {
+					return err
+				}
+				return next(ctx)
+			}, nil
+		}
+	}
 	if d := t.answering[id]; isUI && d != nil {
 		mine := d.same(key, frame)
 		t.mu.Unlock()
@@ -3618,6 +3649,7 @@ func (s *Service) UIResponseKeyed(ctx context.Context, threadID, key string, fra
 	switch {
 	case isUI:
 		d := s.holdAnswerLocked(t, id, key, frame)
+		d.firstAttempt = delivering && !replay
 		if live && !d.sent && t.live.HasUI(id) && !t.agent.closed() {
 			s.settleAnswerLocked(t, d, errf("agent_busy", "agent stream busy"))
 		}
