@@ -716,8 +716,6 @@
 
 .tv-jobout {
 	margin: 0;
-	max-height: 200px;
-	overflow-y: auto;
 	font-size: 11px;
 	line-height: 1.45;
 	color: var(--tv-muted);
@@ -1739,8 +1737,6 @@
 
 .tv-rawreport > pre {
 	margin: 6px 0 0;
-	max-height: 240px;
-	overflow: auto;
 	font-size: 11px;
 	line-height: 1.5;
 	color: var(--tv-faint);

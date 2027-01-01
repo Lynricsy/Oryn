@@ -36,12 +36,10 @@
 }
 
 :root .tv-body {
-	max-height: min(60vh, 520px);
 	margin: 2px 0 10px var(--lead);
 	border: 1px solid var(--line);
 	background: var(--panel);
 	border-radius: 10px;
-	overflow-y: auto;
 }
 :root .tv-sec {
 	padding: 8px 12px;
