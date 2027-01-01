@@ -107,8 +107,13 @@ const watch = (page: Page) =>
 
 type Input = "滚轮" | "触控板" | "手指";
 /** 慢慢往上翻 `far`；返回实际翻的距离 */
-async function up(page: Page, input: Input, far: number, hold = 0) {
-	const step = input === "触控板" ? 2 : 8;
+async function up(
+	page: Page,
+	input: Input,
+	far: number,
+	hold = 0,
+	step = input === "触控板" ? 2 : 8,
+) {
 	const steps = Math.ceil(far / step);
 	if (input === "手指")
 		await scroller(page).evaluate(
@@ -247,6 +252,33 @@ for (const input of ["滚轮", "触控板", "手指"] as const) {
 		expect(await pulled(), "被往下拉了").toBeLessThan(3);
 		await page.getByRole("button", { name: "回到底部" }).click();
 		await following(page);
+	});
+
+	if (input === "滚轮") continue;
+	test(`${input}每下只翻 3 像素，内容每帧长 30 像素：照样停住，不被拉回`, async ({
+		page,
+		isMobile,
+	}) => {
+		skip(isMobile);
+		await open(page, WORK, false);
+		await scroller(page).evaluate((el) => {
+			const box = document.createElement("div");
+			[...el.querySelectorAll("[data-index]")].at(-1)?.append(box);
+			let left = 240;
+			const grow = () => {
+				box.style.height = `${box.offsetHeight + 30}px`;
+				if (--left > 0) requestAnimationFrame(grow);
+			};
+			grow();
+		});
+		await following(page);
+		const pulled = await pullWatch(page);
+		await up(page, input, 42, 0, 3);
+		await expect(page.getByRole("button", { name: "回到底部" })).toBeVisible();
+		const { top } = await place(page);
+		await grows(page, 600);
+		expect(await pulled(), "被往下拉了").toBeLessThan(3);
+		expect((await place(page)).top).toBeCloseTo(top, -1);
 	});
 }
 
