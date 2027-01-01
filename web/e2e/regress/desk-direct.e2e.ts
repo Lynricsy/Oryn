@@ -167,45 +167,68 @@ test("正停在这条线程上从快速作答点过去：照样露出桌面，�
 	await expect(page.getByTestId("desktop-ask-card")).toBeVisible();
 });
 
-test("Bot 电脑屏上的请求：直接到「助手的电脑」里的登录卡", async ({
-	page,
-	isMobile,
-}) => {
-	await page.goto("/inbox");
-	const act = page
-		.locator("[data-ask-main]")
-		.filter({ hasText: "去电脑上操作" });
-	await act.waitFor();
-	// 先有一台在跑的电脑，屏上挂着这件事
-	await page.evaluate(
-		async ([threadId, reason]) => {
-			const load = (path: string) => import(path as string);
-			const { mockServer } = await load("/src/mock/index.ts");
-			await fetch("/api/v1/bots/bot_primary/computer/wake", { method: "POST" });
-			const slot = mockServer.assistant.sharedComputer;
-			for (let i = 0; i < 50 && !slot.orbId; i++)
-				await new Promise((r) => setTimeout(r, 100));
-			mockServer.desktop.setAsk(slot.orbId, {
-				threadId,
-				requestId: "bot1",
-				kind: "sign_in",
-				reason,
-			});
-		},
-		[MAIN, REASON] as const,
-	);
-	await act.click();
-	const ask = page.getByTestId("desktop-ask").filter({ visible: true });
-	await expect(ask).toContainText(REASON);
-	await expect(ask.getByRole("button", { name: "我来登录" })).toBeVisible();
-	await expect(page.getByText("这个请求已经结束")).toHaveCount(0);
-	if (!isMobile) return;
-	await page.goBack();
-	await expect(ask).toHaveCount(0);
-	await expect(page.getByTestId("dock-tray").first()).toBeVisible();
-	await page.goBack();
-	await expect(page).toHaveURL(/\/inbox$/);
-});
+/** Bot 的对话留几条：空的只看去不去得了电脑，几句的确认有对话时也一样。整段长对话在慢机器上光画就要几秒，不放进来 */
+for (const [talk, keep] of [
+	["空对话", 0],
+	["有几句对话", 6],
+] as const)
+	test(`Bot 电脑屏上的请求：直接到「助手的电脑」里的登录卡（${talk}）`, async ({
+		page,
+		isMobile,
+	}) => {
+		await page.goto("/inbox");
+		const act = page
+			.locator("[data-ask-main]")
+			.filter({ hasText: "去电脑上操作" });
+		await act.waitFor();
+		// 先有一台在跑的电脑，屏上挂着这件事
+		await page.evaluate(
+			async ([threadId, reason, keep]) => {
+				const load = (path: string) => import(path as string);
+				const { mockServer } = await load("/src/mock/index.ts");
+				mockServer.entries.set(
+					threadId,
+					mockServer.entries.get(threadId).slice(0, keep),
+				);
+				await fetch("/api/v1/bots/bot_primary/computer/wake", {
+					method: "POST",
+				});
+				const slot = mockServer.assistant.sharedComputer;
+				for (let i = 0; i < 50 && !slot.orbId; i++)
+					await new Promise((r) => setTimeout(r, 100));
+				mockServer.desktop.setAsk(slot.orbId, {
+					threadId,
+					requestId: "bot1",
+					kind: "sign_in",
+					reason,
+				});
+				// 先让开发服务器把要去的页面和电脑那一层编好，不算进点击之后的等待
+				await load("/src/pages/AssistantPage.tsx");
+				await load("/src/components/assistant/ComputerLayer.tsx");
+			},
+			[MAIN, REASON, keep] as const,
+		);
+		// 列表刚变过的 450 毫秒内产品有意不接点击（SETTLE_MS，免得点到刚换上来的那张），等过了再点
+		await page.waitForTimeout(600);
+		await act.click();
+		const ask = page.getByTestId("desktop-ask").filter({ visible: true });
+		await expect(ask).toContainText(REASON);
+		await expect(ask.getByRole("button", { name: "我来登录" })).toBeVisible();
+		await expect(page.getByText("这个请求已经结束")).toHaveCount(0);
+		// 宽屏上对话就在电脑旁边，手机上返回一步才看得到
+		const said = page.locator("[data-entry-id]").filter({ visible: true });
+		const talkShown = async () => {
+			if (keep > 0) await expect(said.first()).toBeVisible();
+			else await expect(said).toHaveCount(0);
+		};
+		if (!isMobile) return talkShown();
+		await page.goBack();
+		await expect(ask).toHaveCount(0);
+		await expect(page.getByTestId("dock-tray").first()).toBeVisible();
+		await talkShown();
+		await page.goBack();
+		await expect(page).toHaveURL(/\/inbox$/);
+	});
 
 test("请求已经结束、机器已经删了、线程没了：都落到说得清的地方", async ({
 	page,
