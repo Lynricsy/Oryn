@@ -13,6 +13,8 @@ CREATE TABLE thread_results (
     changes TEXT,
     files TEXT,
     active_from INTEGER,
+    active_after TEXT,
+    collect_after TEXT,
     active_auto BOOLEAN NOT NULL DEFAULT 0,
     collect_at INTEGER,
     collect_from INTEGER,

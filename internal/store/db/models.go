@@ -2648,6 +2648,8 @@ type ThreadResult struct {
 	Changes      *string `json:"changes"`
 	Files        *string `json:"files"`
 	ActiveFrom   *int64  `json:"activeFrom"`
+	ActiveAfter  *string `json:"activeAfter"`
+	CollectAfter *string `json:"collectAfter"`
 	ActiveAuto   bool    `json:"activeAuto"`
 	CollectAt    *int64  `json:"collectAt"`
 	CollectFrom  *int64  `json:"collectFrom"`

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/orbs"
 	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/transcript"
@@ -38,6 +39,27 @@ func (a *resultActivity) frame(h *frameHead, frame []byte) {
 }
 
 func (a *resultActivity) transition(ev StateEvent, cursor int64) {
+	// 上一次写状态失败时先补做它的边界，再在同一个事务里推进到当前状态。
+	previous := a.pending
+	a.pending = nil
+	defer func() {
+		if previous == nil {
+			return
+		}
+		next := a.pending
+		if next == nil {
+			a.pending = previous
+			return
+		}
+		a.pending = func(ctx context.Context, q *db.Queries, at int64) (bool, error) {
+			changed, err := previous(ctx, q, at)
+			if err != nil {
+				return false, err
+			}
+			more, err := next(ctx, q, at)
+			return changed || more, err
+		}
+	}()
 	id := ev.ThreadID
 	switch {
 	case ev.State == StateError:
@@ -68,15 +90,22 @@ func (a *resultActivity) transition(ev StateEvent, cursor int64) {
 			if ev.Quiet {
 				return false, q.QuietResultActivity(ctx, id)
 			}
-			p.At = &at
+			p.At = at
 			n, err := q.EndResultActivity(ctx, p)
 			return n > 0, err
 		}
 	}
 }
 
+func resetResultBranch(ctx context.Context, q *db.Queries, id string) error {
+	if err := q.DeleteInactiveResult(ctx, id); err != nil {
+		return err
+	}
+	return q.ResetResultBranch(ctx, id)
+}
+
 func (s *Service) resultBranchChanged(t *thread) {
-	t.result = resultActivity{}
+	t.result.assistant, t.result.expected = "", ""
 	if w := s.results.Load(); w != nil {
 		w.invalidate(t.id)
 	}
@@ -84,17 +113,19 @@ func (s *Service) resultBranchChanged(t *thread) {
 
 type resultSampler func(context.Context, string, string, string) (*apigen.ThreadResultChanges, []apigen.ThreadResultFile)
 type resultWorker struct {
-	s       *Service
-	excerpt func(string) string
-	sample  resultSampler
-	changed func(string)
-	backTag string
-	mu      sync.Mutex
-	jobs    map[string]resultJob
-	waiting map[string]chan struct{}
-	running map[string]context.CancelFunc
-	wake    chan struct{}
-	diffs   chan resultDiff
+	s          *Service
+	excerpt    func(string) string
+	sample     resultSampler
+	changed    func(string)
+	backTag    string
+	mu         sync.Mutex
+	jobs       map[string]resultJob
+	waiting    map[string]chan struct{}
+	cancelRead map[string]context.CancelFunc
+	advisors   map[string]time.Time
+	running    map[string]context.CancelFunc
+	wake       chan struct{}
+	diffs      chan resultDiff
 }
 type resultJob struct{ recover, advisor bool }
 type resultDiff struct {
@@ -105,6 +136,8 @@ type resultDiff struct {
 // StartResults 在开放客户端连接前调用。重启时只补上次事务已登记的收尾，不用旧转录猜测换叶、出错或静默的活动。
 func (s *Service) StartResults(ctx context.Context, excerpt func(string) string, sample resultSampler, changed func(string), backTag string) error {
 	w := &resultWorker{s: s, excerpt: excerpt, sample: sample, changed: changed, backTag: backTag, jobs: make(map[string]resultJob), waiting: make(map[string]chan struct{}), running: make(map[string]context.CancelFunc), wake: make(chan struct{}, 2), diffs: make(chan resultDiff, 128)}
+	w.advisors = make(map[string]time.Time)
+	w.cancelRead = make(map[string]context.CancelFunc)
 	if _, err := s.st.DB.ExecContext(ctx, `UPDATE thread_results SET changes_state='none' WHERE changes_state='pending'`); err != nil {
 		return err
 	}
@@ -139,6 +172,7 @@ func (w *resultWorker) TurnEnded(TurnEvent)          {}
 func (w *resultWorker) StateChanged(ev StateEvent) {
 	if ev.State == StateWorking || ev.State == StateError {
 		w.mu.Lock()
+		delete(w.advisors, ev.ThreadID)
 		if cancel := w.running[ev.ThreadID]; cancel != nil {
 			delete(w.running, ev.ThreadID)
 			cancel()
@@ -149,6 +183,13 @@ func (w *resultWorker) StateChanged(ev StateEvent) {
 func (w *resultWorker) EntriesAppended(id string) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if deadline, ok := w.advisors[id]; ok {
+		if time.Now().Before(deadline) {
+			w.enqueueLocked(id, resultJob{advisor: true})
+		} else {
+			delete(w.advisors, id)
+		}
+	}
 	if c := w.waiting[id]; c != nil {
 		select {
 		case c <- struct{}{}:
@@ -156,9 +197,25 @@ func (w *resultWorker) EntriesAppended(id string) {
 		}
 	}
 }
-func (w *resultWorker) AdvisorsSettled(id string) { w.enqueue(id, resultJob{advisor: true}) }
+func (w *resultWorker) AdvisorsSettled(id string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	now := time.Now()
+	for thread, deadline := range w.advisors {
+		if !now.Before(deadline) {
+			delete(w.advisors, thread)
+		}
+	}
+	// 未配置顾问的首轮也会收到此事件，不能占着两个收集 worker 等待。
+	w.advisors[id] = now.Add(5 * time.Second)
+	w.enqueueLocked(id, resultJob{advisor: true})
+}
 func (w *resultWorker) invalidate(id string) {
 	w.mu.Lock()
+	// 新的结束事务已经替换游标，旧任务可能永远等不到自己的末条，不能让新任务等到超时。
+	if cancel := w.cancelRead[id]; cancel != nil {
+		cancel()
+	}
 	if cancel := w.running[id]; cancel != nil {
 		delete(w.running, id)
 		cancel()
@@ -170,9 +227,15 @@ func (w *resultWorker) invalidate(id string) {
 func (w *resultWorker) enqueue(id string, j resultJob) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if _, ok := w.jobs[id]; !ok || !j.advisor {
-		w.jobs[id] = j
+	w.enqueueLocked(id, j)
+}
+
+func (w *resultWorker) enqueueLocked(id string, j resultJob) {
+	if queued, ok := w.jobs[id]; ok {
+		j.advisor = j.advisor || queued.advisor
+		j.recover = j.recover || queued.recover
 	}
+	w.jobs[id] = j
 	select {
 	case w.wake <- struct{}{}:
 	default:
@@ -202,11 +265,15 @@ func (w *resultWorker) collectLoop(ctx context.Context) {
 			}
 			c := make(chan struct{}, 1)
 			w.waiting[id] = c
+			read, cancel := context.WithCancel(ctx)
+			w.cancelRead[id] = cancel
 			w.mu.Unlock()
-			if err := w.collect(ctx, id, job, c); err != nil && ctx.Err() == nil && !errors.Is(err, sql.ErrNoRows) {
+			if err := w.collect(read, id, job, c); err != nil && read.Err() == nil && !errors.Is(err, sql.ErrNoRows) {
 				slog.Warn("读取工作结论失败", "thread", id, "err", err)
 			}
+			cancel()
 			w.mu.Lock()
+			delete(w.cancelRead, id)
 			delete(w.waiting, id)
 			w.mu.Unlock()
 		}
@@ -217,36 +284,37 @@ func (w *resultWorker) collect(ctx context.Context, id string, job resultJob, ap
 	st := w.s.st
 	var at, from int64
 	var stop, check bool
-	var expected, orb string
-	if job.advisor {
+	var expected, orb, after string
+	err := st.ReadDB.QueryRowContext(ctx, `SELECT collect_at,collect_from,stopped,check_quiet,coalesce(expected,''),coalesce(t.orb_id,''),coalesce(collect_after,'') FROM thread_results r JOIN threads t ON t.id=r.thread_id WHERE thread_id=? AND changes_state='collecting'`, id).Scan(&at, &from, &stop, &check, &expected, &orb, &after)
+	if job.advisor && errors.Is(err, sql.ErrNoRows) {
 		return w.supplement(ctx, id)
 	}
-	err := st.ReadDB.QueryRowContext(ctx, `SELECT collect_at,collect_from,stopped,check_quiet,coalesce(expected,''),coalesce(t.orb_id,'') FROM thread_results r JOIN threads t ON t.id=r.thread_id WHERE thread_id=? AND changes_state='collecting'`, id).Scan(&at, &from, &stop, &check, &expected, &orb)
 	if err != nil {
 		return err
+	}
+	if job.advisor {
+		defer w.enqueue(id, resultJob{advisor: true})
 	}
 	wait, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	var a store.Activity
 	var end int64
 	var leaf *string
-	// 有提交帧时直接按 entryId 确认；没有时才需要主动追平。不能持线程锁等待 orbd 回调。
-	flushed := false
+	// 有明确的末条提交帧就按索引等它入库，等待时不反复解析整段活动。
 	for {
-		t, err := st.Reader().GetThread(ctx, id)
-		if err != nil {
-			return err
+		current, legacy := job.recover && from < 0, false
+		if expected == "" && !current && !stop && orb != "" {
+			current, err = w.s.orbs.FlushEntries(wait, orb, id)
+			legacy = errors.Is(err, orbs.ErrOrbdOutdated)
+			current = current && err == nil
 		}
-		end, leaf = t.LastSeq, t.LeafEntryID
-		a, err = store.ReadActivity(ctx, st.Reader(), id, max(from, 0), end, t.LeafEntryID)
-		if err != nil {
-			return err
-		}
-		if from < 0 && job.recover && (a.LastUserSeq == 0 || a.LastAssistantID == "") {
-			return w.finishUnknown(ctx, id, at, false)
-		}
-		if expected != "" && a.LastAssistantID == expected || expected == "" && (stop || a.LastAssistantID != "" && (flushed || job.recover)) {
-			break
+		if legacy {
+			select {
+			case <-appended:
+				continue
+			case <-time.After(200 * time.Millisecond):
+			case <-wait.Done():
+			}
 		}
 		if wait.Err() != nil {
 			if ctx.Err() != nil {
@@ -254,19 +322,40 @@ func (w *resultWorker) collect(ctx context.Context, id string, job resultJob, ap
 			}
 			return w.finishUnknown(ctx, id, at, false)
 		}
-		if !flushed && orb != "" && wait.Err() == nil {
-			flushed = true
-			current, _ := w.s.orbs.FlushEntries(wait, orb, id)
-			if current || expected == "" {
-				continue
+		// 迟到的上一轮答复必须先从这次活动里扣除；找不到这条边界就不猜。
+		if after != "" {
+			var seq int64
+			err = st.ReadDB.QueryRowContext(wait, `SELECT seq FROM entries WHERE thread_id=? AND entry_id=? AND instr(file,'/')=0`, id, after).Scan(&seq)
+			if err == nil {
+				from, after = max(from, seq), ""
+			} else if !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+		}
+		if expected != "" {
+			var present bool
+			if err := st.ReadDB.QueryRowContext(wait, `SELECT EXISTS(SELECT 1 FROM entries WHERE thread_id=? AND entry_id=? AND instr(file,'/')=0)`, id, expected).Scan(&present); err != nil {
+				return err
+			}
+			current = present
+		}
+		if after == "" && (current || legacy || stop && expected == "") {
+			cursor, err := st.Reader().GetThreadEntryCursor(wait, id)
+			if err != nil {
+				return err
+			}
+			end, leaf = cursor.LastSeq, cursor.LeafEntryID
+			a, err = store.ReadActivity(wait, st.Reader(), id, max(from, 0), end, leaf)
+			if err != nil {
+				return err
+			}
+			if expected != "" && a.LastAssistantID == expected || expected == "" && (stop || current || legacy && a.LastFinished) {
+				break
 			}
 		}
 		select {
 		case <-appended:
 		case <-wait.Done():
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
 			return w.finishUnknown(ctx, id, at, false)
 		}
 	}
@@ -345,15 +434,18 @@ func (w *resultWorker) supplement(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	t, err := st.Reader().GetThread(ctx, id)
-	if err != nil || t.LastSeq <= end {
+	cursor, err := st.Reader().GetThreadEntryCursor(ctx, id)
+	if err != nil || cursor.LastSeq <= end {
 		return err
 	}
-	a, err := store.ReadActivity(ctx, st.Reader(), id, from, t.LastSeq, t.LeafEntryID)
-	if err != nil || a.LastUserSeq > end {
+	a, err := store.ReadActivity(ctx, st.Reader(), id, from, cursor.LastSeq, cursor.LeafEntryID)
+	if err != nil || a.LastUserSeq > end || len(a.Replies) == 0 {
 		return err
 	}
-	res, err := st.DB.ExecContext(ctx, `UPDATE thread_results SET end_seq=?,excerpt=? WHERE thread_id=? AND finished_at=? AND end_seq=? AND active_from IS NULL AND collect_at IS NULL`, t.LastSeq, w.summary(a), id, at, end)
+	if tail := a.Replies[len(a.Replies)-1]; tail.Seq <= end || !tail.Supplement {
+		return nil
+	}
+	res, err := st.DB.ExecContext(ctx, `UPDATE thread_results SET end_seq=?,excerpt=? WHERE thread_id=? AND finished_at=? AND end_seq=? AND active_from IS NULL AND collect_at IS NULL`, cursor.LastSeq, w.summary(a), id, at, end)
 	if err == nil {
 		if n, _ := res.RowsAffected(); n > 0 {
 			w.changed(id)

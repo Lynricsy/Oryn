@@ -3,19 +3,39 @@ INSERT INTO thread_results(thread_id,outcome,finished_at,from_seq,end_seq,excerp
 VALUES (@thread_id,'completed',0,0,0,'','tracking',@cursor,@automated)
 ON CONFLICT(thread_id) DO UPDATE SET
  active_from=COALESCE(active_from,CASE WHEN excluded.active_from<0 AND finished_at>0 THEN from_seq ELSE excluded.active_from END),
+ active_after=CASE WHEN active_from IS NOT NULL THEN active_after WHEN excluded.active_from>=0 THEN expected END,
  active_auto=CASE WHEN active_from IS NULL THEN excluded.active_auto ELSE active_auto END,
  changes_state=CASE WHEN changes_state='pending' THEN 'none' ELSE changes_state END;
 
 -- name: EndResultActivity :execrows
-UPDATE thread_results SET changes_state='collecting', collect_at=@at, collect_from=active_from, active_from=NULL,
+UPDATE thread_results SET changes_state='collecting', collect_at=max(CAST(@at AS INTEGER),finished_at+1,coalesce(collect_at,0)+1),
+ collect_from=active_from, collect_after=active_after, active_from=NULL, active_after=NULL,
  expected=@expected, stopped=@stopped, check_quiet=active_auto AND CAST(@recovering AS INTEGER)
 WHERE thread_id=@thread_id AND active_from IS NOT NULL;
 
 -- name: QuietResultActivity :exec
-UPDATE thread_results SET active_from=NULL WHERE thread_id=?;
+UPDATE thread_results SET active_from=NULL,active_after=NULL WHERE thread_id=?;
 
 -- name: DropThreadResult :execrows
 DELETE FROM thread_results WHERE thread_id=?;
+
+-- Invalidate the published result without discarding a running activity.
+-- name: ResetResultBranch :exec
+UPDATE thread_results SET changes_state='tracking',finished_at=0,excerpt='',from_seq=0,end_seq=0,
+ from_turn=NULL,to_turn=NULL,changes=NULL,files=NULL,collect_at=NULL,collect_from=NULL,expected=NULL,
+ active_after=NULL,collect_after=NULL
+WHERE thread_id=? AND active_from IS NOT NULL;
+
+-- name: DeleteInactiveResult :exec
+DELETE FROM thread_results WHERE thread_id=? AND active_from IS NULL;
+
+-- name: MoveResultBoundary :exec
+UPDATE thread_results SET
+ from_seq=CASE WHEN from_seq=@old_seq THEN @new_seq ELSE from_seq END,
+ end_seq=CASE WHEN end_seq=@old_seq THEN @new_seq ELSE end_seq END,
+ active_from=CASE WHEN active_from=@old_seq THEN @new_seq ELSE active_from END,
+ collect_from=CASE WHEN collect_from=@old_seq THEN @new_seq ELSE collect_from END
+WHERE thread_id=@thread_id AND (from_seq=@old_seq OR end_seq=@old_seq OR active_from=@old_seq OR collect_from=@old_seq);
 
 -- name: PruneThreadResults :exec
 DELETE FROM thread_results WHERE finished_at < @before AND active_from IS NULL AND collect_at IS NULL AND
