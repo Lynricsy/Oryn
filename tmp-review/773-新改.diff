@@ -1,0 +1,123 @@
+diff --git a/web/src/components/thread/ShellCommand.plain.test.tsx b/web/src/components/thread/ShellCommand.plain.test.tsx
+new file mode 100644
+index 000000000..18f7d401f
+--- /dev/null
++++ b/web/src/components/thread/ShellCommand.plain.test.tsx
+@@ -0,0 +1,19 @@
++import { render } from "@testing-library/react";
++import { expect, it, vi } from "vitest";
++import { ensureLanguage } from "../../lib/highlight";
++import { ShellCommand } from "./ShellCommand";
++
++// 单独一个文件：highlight.js 的语言表全局一份，别的用例登记过就试不出来
++vi.mock("../../lib/shell-grammar", () => {
++	throw new SyntaxError("Invalid regular expression: invalid group specifier");
++});
++
++it("上色的规则取不到（旧 Safari 不认里面的写法）：照样看得到整条命令，只是没有颜色", async () => {
++	expect(await ensureLanguage("oryn-command")).toBe(false);
++	// 别的语言不受影响
++	expect(await ensureLanguage("bash")).toBe(true);
++	const command = "git push origin --delete x";
++	render(<ShellCommand command={command} />);
++	expect(document.querySelector("[data-command]")?.textContent).toBe(command);
++	expect(document.querySelector("[class^=hljs]")).toBeNull();
++});
+diff --git a/web/src/components/thread/ShellCommand.test.tsx b/web/src/components/thread/ShellCommand.test.tsx
+new file mode 100644
+index 000000000..6c0d7f016
+--- /dev/null
++++ b/web/src/components/thread/ShellCommand.test.tsx
+@@ -0,0 +1,37 @@
++import { cleanup, render } from "@testing-library/react";
++import { type ReactNode, useLayoutEffect } from "react";
++import { afterEach, expect, it } from "vitest";
++import { ensureLanguage } from "../../lib/highlight";
++import { ShellCommand } from "./ShellCommand";
++
++afterEach(cleanup);
++
++const text = () => document.querySelector("[data-command]")?.textContent;
++
++const painted: (string | null | undefined)[] = [];
++
++/** 排在命令后面：每次提交后、浏览器画之前读一遍 */
++function Probe(): ReactNode {
++	useLayoutEffect(() => {
++		painted.push(text());
++	});
++	return null;
++}
++
++it("换命令、点「看全文」：每次画到屏幕上的都是当前这条，不会先闪上一条", async () => {
++	await ensureLanguage("oryn-command");
++	painted.length = 0;
++	const show = (command: string, shown?: number) => (
++		<>
++			<ShellCommand command={command} shown={shown} />
++			<Probe />
++		</>
++	);
++	const first = "git push origin --delete release/0.4.1";
++	const second = "rm -rf build\npython - <<'E'\nprint(1)\nE\ngit status";
++	const { rerender } = render(show(first));
++	expect(document.querySelector(".hljs-title")?.textContent).toBe("git");
++	rerender(show(second, 12));
++	rerender(show(second));
++	expect(painted).toEqual([first, "rm -rf build", second]);
++});
+diff --git a/web/src/lib/highlight.ts b/web/src/lib/highlight.ts
+index 3d22ca4bc..cd40cfba7 100644
+--- a/web/src/lib/highlight.ts
++++ b/web/src/lib/highlight.ts
+@@ -5,7 +5,6 @@
+  */
+ import type { HLJSApi, LanguageFn } from "highlight.js";
+ import { useEffect, useMemo, useState } from "react";
+-import { withNames } from "./shell-grammar";
+ 
+ type LangLoader = () => Promise<{ default: LanguageFn }>;
+ 
+@@ -49,9 +48,11 @@ const LOADERS: Record<string, LangLoader> = {
+ 	ocaml: () => import("highlight.js/lib/languages/ocaml"),
+ 	/** 等主人批的命令：比 bash 多认命令名和参数（`shell-grammar.ts`） */
+ 	"oryn-command": () =>
+-		import("highlight.js/lib/languages/bash").then((m) => ({
+-			default: withNames(m.default),
+-		})),
++		// 规则里有旧 Safari（16.4 以前）不认的写法：单独一块、用到才取，取不成就没有颜色
++		Promise.all([
++			import("highlight.js/lib/languages/bash"),
++			import("./shell-grammar"),
++		]).then(([bash, { withNames }]) => ({ default: withNames(bash.default) })),
+ 	perl: () => import("highlight.js/lib/languages/perl"),
+ 	pgsql: () => import("highlight.js/lib/languages/pgsql"),
+ 	php: () => import("highlight.js/lib/languages/php"),
+diff --git a/web/src/lib/shell-layout.ts b/web/src/lib/shell-layout.ts
+index e04cf1272..9a31f04ed 100644
+--- a/web/src/lib/shell-layout.ts
++++ b/web/src/lib/shell-layout.ts
+@@ -9,8 +9,8 @@ export interface ShellSegment {
+ 	shell: boolean;
+ }
+ 
+-const HEREDOC =
+-	/(?<!<)<<(-?)(?!<)[ \t]*(?:'([^'\n]+)'|"([^"\n]+)"|\\?([\w.-]+))/g;
++/** 连着的 `<` 整串取下来，正好两个才算：不用向后断言，旧 Safari 一见到就整个文件不认。 */
++const HEREDOC = /(<+)(-?)[ \t]*(?:'([^'\n]+)'|"([^"\n]+)"|\\?([\w.-]+))/g;
+ 
+ /**
+  * `<<'E'` 下一行到结束标记（含）是别的语言，不按 shell 上色。各段首尾相接就是原文。
+@@ -32,9 +32,10 @@ export function shellSegments(command: string): ShellSegment[] {
+ 	for (let i = 0; i < lines.length; i++) {
+ 		let at = i + 1;
+ 		for (const m of (lines[i] ?? "").matchAll(HEREDOC)) {
+-			const word = m[2] ?? m[3] ?? m[4];
++			if (m[1]?.length !== 2) continue;
++			const word = m[3] ?? m[4] ?? m[5];
+ 			const end = lines.findIndex(
+-				(l, k) => k >= at && (m[1] ? l.replace(/^\t+/, "") : l) === word,
++				(l, k) => k >= at && (m[2] ? l.replace(/^\t+/, "") : l) === word,
+ 			);
+ 			if (end < 0) continue;
+ 			push(at, true);

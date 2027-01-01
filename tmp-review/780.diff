@@ -1,0 +1,879 @@
+diff --git a/docs/design/web-guidelines.md b/docs/design/web-guidelines.md
+index c19a20753..339b7a899 100644
+--- a/docs/design/web-guidelines.md
++++ b/docs/design/web-guidelines.md
+@@ -43,6 +43,7 @@ M3.5 重设计之后的长期约定，目的是防止后续开发让设计变差
+   - 轻重只看可靠的字段（Core 的原因、守门人的底线与警示、确认卡的原因码），不猜，也不改变要不要问。高风险标红、点两次；认不出会改什么的写「无法判断」，点一次、按钮不突出；其余不标。没命中危险规则不等于安全，不能写成低风险。
+   - 防误触：卡片刚出现、换成下一件后 450 毫秒内不接点击，按住回车不连发；数字键与输入框里的回车不批准任何东西。点两次的按钮留在原地变成「再点一次，运行」：两次至少隔半秒，4 秒不点复原，Esc 取消，换了一件就清掉，不接回车（主人定的）。「拒绝」一直在左边，什么时候点都是拒绝。
+   - 点第一下前后，按钮和旁边的东西都不挪：两种字叠在一格里，宽度先留够。范围更大的选项（本会话都允许、批准并记住）写明范围再点一次；有几种时点「更多」列出来，每行写着自己的范围。说明和列表在对话里往上长、在对话以外往下长，都不推按钮。点两次只用 `ui/twice`，别另写一份。
++  - 删整个工作区（Core 的 `Workspace deletion:` 行）用 `WorkspaceDeletionNote`，各处共用：目录名最大，上级路径和机器名小一号，代替「命中高危命令规则」，两句不都写。只认头部那一行，认不出句式就原样显示，不能丢。
+   - 超过 7 行先看全文才能批准；工具审批被截断又取不到全文的只能拒绝。助手确认卡看不全（参数被截断、配置改动太大没附上）也一样，对话里只能拒绝。
+   - 以上只管对话里的卡。**收件箱、手机首页和快速作答**用另一张卡（`attention/AskCard.tsx`）：内容直接摊开，不要求先看全文，没显示全的写明并能打开对话看全文。会丢东西、花钱、公开、命中高危规则的点两次（红），后果算不出来的和改全局配置的也点两次（琥珀），其余点一次（主人定的，`lib/ask-view.ts` 的 `twice`）。两次之间至少隔半秒，4 秒不点复原；要点两次的不接回车。长内容没看到底时，回车先翻到底。
+   - **通知、Bot 侧栏、Space 侧栏和 Telegram 一点就批**（主人定的）：不要第二下，但要标「高风险」，没显示全的写明。几件一起等、分不清批的是哪一件时仍打开对话。
+diff --git a/docs/features.md b/docs/features.md
+index d11f84d83..5065ebec3 100644
+--- a/docs/features.md
++++ b/docs/features.md
+@@ -241,6 +241,7 @@ HTML 类内容放进不执行脚本、不发网络请求的沙箱帧。
+ - **审批卡**：先写后果，再给命令或改动原文。命中危险规则的标「高风险」，要点两次：第一下按钮在原地变成「再点一次，运行」，4 秒不点就复原，随时能点「拒绝」；认不出会改什么的标「无法判断」。命令按语法上色，折行时参数整块换到下一行，折下来的部分往里缩、带一条淡竖线；夹在里面的 Python 之类按纯文本。要写的文件和配置改动也按文件类型上色。长内容看过全文才能批准，可以附说明拒绝。几件一起等时左边列出全部，先处理哪件都行。
+   - **删整个工作区前先问**（需配套新版 Oryn Core）：Runner 和助手、Bot 的电脑没有工作区留存。即使放手跑或本会话已允许，直接用 `rm` 递归删除整个工作区、仓库或它们的上级时，仍须逐次批准。没人回答就等，取消不会执行。普通 orb 线程、子 agent 和定时任务不增加这道审批。
+   - 保护 `~/workspace`、其中的 `repo`、`linked/<名>`、直属带 `.git` 文件或目录的仓库，以及 Runner 线程的工作目录、工作树和当前 Git 根。电脑上查不清直属目录是不是仓库时也会问。能识别 `cd ~/workspace && rm -rf *`、`cd .. && rm -rf repo` 和 `rm -rf .`。清理 `web`、`dist`、`node_modules`、临时目录和别处自己克隆的仓库不触发；如果删的是 Runner 工作根本身，仍会问。
++  - 收件箱、手机首页、快速作答、对话和 Bot 侧栏的卡上写明要删哪个目录、在哪台机器、Oryn 没有备份；命令在下面照常上色。除了 Bot 侧栏，都要点两次。
+   - 这只防手滑，不是文件系统隔离。只认能直接算出路径的命令（包括 `~`、`$HOME`、`$PWD`），不跟踪自定义变量、命令替换、复杂分支和子 shell、符号链接或脚本里的删除，也不拦 `find -delete`、`xargs rm`、Python、`git clean`、`mv`。Runner 会检查 `cd build; rm -rf *` 或换行连接时的目录是否存在，不存在就按原目录判断；助手和 Bot 的电脑不额外检查 `cd` 能否成功，切目录失败后仍在原目录执行的删除可能漏报。审批后不会跟踪目录变化。
+ - **信息栏**：线程右侧栏的第一个标签，按「现在要看什么」排。最上面一行是机器：状态、CPU 和内存，服务或初始化失败时写在它上面，能直接重启、看日志；点开是曲线、服务、规格、环境、浏览器 Profile 和 SSH 主机。启动失败时这里换成红卡，写出原因，能重试、看日志，也能点「机器」更换大小；box 不在这里重试，去它自己的页面。换走时留下的旧环境单独一行，点开能重新查找、查看文件和删除，删完才消失。下面依次是待办（正在做的那条最大，做完的收起）、这一轮改了几个文件（点开到「改动」看这一轮）、子 agent、后台任务和沙箱。
+   - **子 agent**：每行写谁在做、正在做什么、用了多久。点开看它最近几步和最后说的话，在跑的能追加一句、停下，左边的对话不动。
+diff --git a/web/src/components/attention/AskCard.tsx b/web/src/components/attention/AskCard.tsx
+index d2868e262..5588be240 100644
+--- a/web/src/components/attention/AskCard.tsx
++++ b/web/src/components/attention/AskCard.tsx
+@@ -24,6 +24,7 @@ import { dropAskDraft } from "../../state/ask-drafts";
+ import { useIndex } from "../../state/stores";
+ import { AskFormBody } from "../thread/AskFormView";
+ import { AskProse, AskScope } from "../thread/AskRich";
++import { WorkspaceDeletionNote } from "../thread/WorkspaceDeletionNote";
+ import { Icon, type IconName } from "../ui/icons";
+ import { Button, ErrorText } from "../ui/primitives";
+ import { AskQuestions, AskText } from "./AskAnswer";
+@@ -173,6 +174,7 @@ export function AskCard({
+ 	};
+ 	const later = onLater && !fitsHome(view) ? onLater : undefined;
+ 	const line = askLine(view);
++	const wipe = view.exhibits.find((e) => e.is === "wipe")?.wipe;
+ 	return (
+ 		<article
+ 			data-ask-card={entry.key}
+@@ -230,6 +232,8 @@ export function AskCard({
+ 									{t("attention.ask.count", { count: line.count })}
+ 								</p>
+ 							)}
++							{/* 删的是哪个目录、在哪台机器：不点开也看得到 */}
++							{wipe && <WorkspaceDeletionNote wipe={wipe} />}
+ 							<Glance view={view} />
+ 							<Button
+ 								className={`self-start ${ASK_BUTTON} max-sm:w-full`}
+@@ -567,7 +571,7 @@ function Scoped({
+ 
+ /** 首页上先看一眼是什么：命令、路径的头两行。 */
+ function Glance({ view }: { view: AskView }): ReactNode {
+-	const first = view.exhibits[0];
++	const first = view.exhibits.find((e) => e.is !== "wipe");
+ 	const text =
+ 		first?.is === "command" || first?.is === "code" || first?.is === "text"
+ 			? first.text
+diff --git a/web/src/components/attention/AskExhibit.tsx b/web/src/components/attention/AskExhibit.tsx
+index ca394b802..d5b2a9ffb 100644
+--- a/web/src/components/attention/AskExhibit.tsx
++++ b/web/src/components/attention/AskExhibit.tsx
+@@ -14,6 +14,7 @@ import { useIndex } from "../../state/stores";
+ import { editRenderer } from "../../tool-render/tools/edit";
+ import { languageFromPath } from "../../tool-render/util";
+ import { ShellCommand } from "../thread/ShellCommand";
++import { WorkspaceDeletionNote } from "../thread/WorkspaceDeletionNote";
+ import { Avatar, Badge, BrandMark } from "../ui/data";
+ import { Icon } from "../ui/icons";
+ 
+@@ -73,6 +74,8 @@ export function AskExhibit({ show }: { show: Exhibit }): ReactNode {
+ 					</span>
+ 				</div>
+ 			);
++		case "wipe":
++			return <WorkspaceDeletionNote wipe={show.wipe} backup={false} />;
+ 		case "command":
+ 			return (
+ 				<div data-ask-long="" className={`px-3.5 py-3 ${LONG} ${BOX}`}>
+diff --git a/web/src/components/attention/WaitingCard.tsx b/web/src/components/attention/WaitingCard.tsx
+index 8a05041cc..1695dc165 100644
+--- a/web/src/components/attention/WaitingCard.tsx
++++ b/web/src/components/attention/WaitingCard.tsx
+@@ -28,7 +28,7 @@ import { answerUi } from "../../state/actions";
+ import { useIndex } from "../../state/stores";
+ import { useBotName } from "../assistant/bot-name";
+ import { LevelBadge, OutsideContext } from "../thread/ApprovalFooter";
+-import { approvalTitle } from "../thread/approval-title";
++import { approvalLine, approvalTitle } from "../thread/approval-title";
+ import { useAsker } from "../thread/asker";
+ import { GateReviewBody } from "../thread/GateReviewCard";
+ import { ToolApprovalBody } from "../thread/ToolApprovalCard";
+@@ -101,7 +101,10 @@ export function waitingObject(
+ 		return t(key as "assistant.card.kind.api_call", {
+ 			object: card?.object ?? "",
+ 		});
+-	return waitingHeading(item, mode, t).head;
++	// 工具审批的标题首行是 Core 的固定英文，列表里写成一句
++	const line =
++		mode.kind === "select" ? approvalLine(mode.req.title, undefined, t) : null;
++	return line ?? waitingHeading(item, mode, t).head;
+ }
+ 
+ export function WaitingCard({
+diff --git a/web/src/components/thread/ToolApprovalCard.tsx b/web/src/components/thread/ToolApprovalCard.tsx
+index 2a44cd660..62d08f0f0 100644
+--- a/web/src/components/thread/ToolApprovalCard.tsx
++++ b/web/src/components/thread/ToolApprovalCard.tsx
+@@ -27,6 +27,7 @@ import { ApprovalFooter, OutsideContext } from "./ApprovalFooter";
+ import { Incomplete } from "./ApprovalParams";
+ import { toolLabel } from "./approval-title";
+ import { ShellCommand } from "./ShellCommand";
++import { WorkspaceDeletionNote } from "./WorkspaceDeletionNote";
+ 
+ const KIND_ICON: Record<ToolApproval["kind"], IconName> = {
+ 	command: "terminal",
+@@ -188,6 +189,7 @@ export function ToolApprovalBody({
+ 		>
+ 			<CardScroll inset>
+ 				<div className="flex flex-col gap-2.5">
++					{a.wipe && <WorkspaceDeletionNote wipe={a.wipe} />}
+ 					{a.why && <Why why={a.why} />}
+ 					{a.paths.length > 0 && !a.edit && (
+ 						<ul className="m-0 flex list-none flex-col gap-0.5 p-0 font-mono text-fg text-xs">
+diff --git a/web/src/components/thread/WorkspaceDeletionNote.tsx b/web/src/components/thread/WorkspaceDeletionNote.tsx
+new file mode 100644
+index 000000000..a807a84c0
+--- /dev/null
++++ b/web/src/components/thread/WorkspaceDeletionNote.tsx
+@@ -0,0 +1,121 @@
++/**
++ * 要删掉整个工作区或仓库：哪个目录、在哪台机器。收件箱、快速作答、对话和 Bot 侧栏的审批卡共用。
++ * 认不出写法时照 Core 的原句显示。
++ */
++import type { TFunction } from "i18next";
++import type { ReactNode } from "react";
++import { useTranslation } from "react-i18next";
++import type {
++	DeletionMachine,
++	WorkspaceDeletion,
++} from "../../lib/workspace-deletion";
++import { Icon } from "../ui/icons";
++
++export function WorkspaceDeletionNote({
++	wipe,
++	backup = true,
++}: {
++	wipe: WorkspaceDeletion;
++	/** 写不写「没有备份」；卡上另有一行写后果时不重复 */
++	backup?: boolean;
++}): ReactNode {
++	const { t } = useTranslation();
++	const { dirs, machine } = wipe;
++	if (!machine)
++		return (
++			<p
++				data-approval-wipe=""
++				className="m-0 rounded-md bg-err/7 px-3.5 py-3 font-medium text-fg text-sm leading-relaxed ring-1 ring-err/25 ring-inset [overflow-wrap:anywhere]"
++			>
++				{wipe.text}
++			</p>
++		);
++	const on = machineName(machine, t);
++	return (
++		<div
++			data-approval-wipe=""
++			className="overflow-hidden rounded-md bg-err/7 ring-1 ring-err/25 ring-inset"
++		>
++			<ul
++				aria-label={t("ui.approval.wipe.dirs")}
++				className="m-0 flex list-none flex-col gap-3 px-3.5 py-3"
++			>
++				{dirs.map((dir) => {
++					const at = dir.replace(/\/+$/, "").lastIndexOf("/") + 1;
++					return (
++						<li key={dir} className="flex min-w-0 items-center gap-3">
++							<span
++								aria-hidden
++								className="grid h-9 w-9 shrink-0 place-items-center rounded-sm bg-err/13 text-err"
++							>
++								<Icon name="folder" size={18} />
++							</span>
++							{/* 上级在前、名字在后，合起来就是完整路径 */}
++							<span className="flex min-w-0 flex-col font-mono [overflow-wrap:anywhere]">
++								<span className="text-muted text-xs leading-snug">
++									{dir.slice(0, at)}
++								</span>
++								<span className="font-semibold text-base text-fg leading-snug">
++									{dir.slice(at)}
++								</span>
++							</span>
++						</li>
++					);
++				})}
++			</ul>
++			<div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 border-err/15 border-t px-3.5 py-2 text-sm">
++				<span
++					data-approval-machine={machine.is}
++					className="flex min-w-0 items-center gap-2"
++				>
++					<Icon
++						name={machine.is === "runner" ? "device" : "monitor"}
++						size={15}
++						aria-hidden
++						className="shrink-0 text-muted"
++					/>
++					<span className="flex min-w-0 flex-wrap items-baseline gap-x-2">
++						<span className="font-medium text-fg">{on.kind}</span>
++						{on.name && (
++							<span className="min-w-0 font-mono text-muted text-xs [overflow-wrap:anywhere]">
++								{on.name}
++							</span>
++						)}
++					</span>
++				</span>
++				{backup && (
++					<span
++						className={`font-medium text-err text-xs ${wipe.unsure ? "sm:ml-auto" : "ml-auto"}`}
++					>
++						{wipeNote(wipe, t)}
++					</span>
++				)}
++			</div>
++		</div>
++	);
++}
++
++function machineName(
++	m: DeletionMachine,
++	t: TFunction,
++): { kind: string; name?: string } {
++	switch (m.is) {
++		case "runner":
++			return { kind: "Runner", name: m.name };
++		case "own":
++			return { kind: t("ui.approval.wipe.own"), name: m.name };
++		case "other":
++			return { kind: m.name };
++		default:
++			return { kind: t(`ui.approval.wipe.${m.is}`) };
++	}
++}
++
++/** 后果那句。 */
++export function wipeNote(wipe: WorkspaceDeletion, t: TFunction): string {
++	return t(
++		wipe.unsure
++			? "ui.approval.wipe.noBackupUnsure"
++			: "ui.approval.wipe.noBackup",
++	);
++}
+diff --git a/web/src/components/thread/approval-title.test.ts b/web/src/components/thread/approval-title.test.ts
+index 22c047e2a..f450a1fce 100644
+--- a/web/src/components/thread/approval-title.test.ts
++++ b/web/src/components/thread/approval-title.test.ts
+@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
+ import i18n from "../../i18n";
+ import type { AttentionWaiting } from "../../lib/attention";
+ import type { ExtensionUiRequest } from "../../omp/types";
+-import { waitingHeading } from "../attention/WaitingCard";
++import { waitingHeading, waitingObject } from "../attention/WaitingCard";
+ import { approvalLine } from "./approval-title";
+ import { requestHeading } from "./UiRequestCard";
+ 
+@@ -79,4 +79,31 @@ describe("守门人卡的标题按界面语言写", () => {
+ 		);
+ 		expect(approvalLine(undefined, "选哪个？", t)).toBeNull();
+ 	});
++
++	it("Bot 侧栏收着的一行：写要做什么，不露 Core 的英文首行", () => {
++		const t = i18n.getFixedT("zh-CN");
++		const title =
++			'Allow tool: computer_bash\nReason: Critical pattern detected\nWorkspace deletion: 要删除共享电脑上的 "/home/user/workspace/my app" 吗？Oryn 没有备份。\nArguments:\n{\n  "command": "rm -rf ~/workspace/my\\\\ app"\n}';
++		const req = {
++			type: "extension_ui_request" as const,
++			id: "r",
++			method: "select" as const,
++			title,
++			options: ["Approve", "Deny"],
++		};
++		expect(
++			waitingObject(
++				{
++					kind: "ask",
++					botId: "bot_primary",
++					threadId: "T-1",
++					title,
++					summary: "",
++					createdAt: 1,
++				},
++				{ kind: "select", req },
++				t,
++			),
++		).toBe("想删除整个 my app 目录");
++	});
+ });
+diff --git a/web/src/components/thread/approval-title.ts b/web/src/components/thread/approval-title.ts
+index 790d1d143..19a0fdf57 100644
+--- a/web/src/components/thread/approval-title.ts
++++ b/web/src/components/thread/approval-title.ts
+@@ -27,6 +27,11 @@ export function approvalTitle(
+ ): string {
+ 	const who = name ?? t("ui.approval.agent");
+ 	const [first] = a.paths;
++	const gone = a.wipe?.dirs ?? [];
++	if (gone.length > 1)
++		return t("ui.approval.title.wipes", { who, count: gone.length });
++	if (gone[0])
++		return t("ui.approval.title.wipe", { who, name: baseName(gone[0]) });
+ 	switch (a.kind) {
+ 		case "command":
+ 			return t("ui.approval.title.command", { who });
+@@ -68,6 +73,10 @@ export function approvalLine(
+ 		? raw
+ 		: raw
+ 				.replace(/ (?=Reason: )/, "\n")
++				.replace(
++					/(Reason: Critical pattern detected) (?=Workspace deletion: )/,
++					"$1\n",
++				)
+ 				.replace(/ (?=(?:Command|Path|File|Language|Arguments): )/, "\n")
+ 				.replace(/ Content: /, "\nContent:\n");
+ 	const a = parseToolApproval({
+@@ -78,7 +87,8 @@ export function approvalLine(
+ 		options: ["Approve", "Deny"],
+ 	});
+ 	if (!a) return null;
+-	const command = a.kind === "command" && commandOf(a);
++	// 要删整个目录的，说删哪个，不写命令
++	const command = a.kind === "command" && !a.wipe?.dirs.length && commandOf(a);
+ 	const line = command
+ 		? t("ui.approval.runs", { text: command })
+ 		: approvalTitle(a, t, "").trim();
+diff --git a/web/src/i18n/locales/en.json b/web/src/i18n/locales/en.json
+index aa79240ee..84c783f70 100644
+--- a/web/src/i18n/locales/en.json
++++ b/web/src/i18n/locales/en.json
+@@ -554,7 +554,9 @@
+ 				"read": "Read {{name}}",
+ 				"tool": "Use {{tool}}",
+ 				"connect": "Connect {{name}}",
+-				"deleteThread": "Delete this thread"
++				"deleteThread": "Delete this thread",
++				"wipe": "Delete an entire folder",
++				"wipes": "Delete {{count}} folders"
+ 			},
+ 			"note": {
+ 				"schedule_delete": "Can't be undone. Its run history is deleted too",
+@@ -2127,7 +2129,9 @@
+ 				"edits_other": "{{who}} wants to edit {{count}} files",
+ 				"read": "{{who}} wants to read {{name}}",
+ 				"search": "{{who}} wants to search files",
+-				"tool": "{{who}} wants to use {{name}}"
++				"tool": "{{who}} wants to use {{name}}",
++				"wipe": "{{who}} wants to delete {{name}} entirely",
++				"wipes": "{{who}} wants to delete {{count}} folders"
+ 			},
+ 			"why": {
+ 				"critical": "Matches a dangerous command rule. It may not be reversible.",
+@@ -2165,6 +2169,14 @@
+ 			"noteSent": {
+ 				"failed": "Your reason was sent, but the denial wasn’t: {{reason}}. Try again.",
+ 				"unsure": "Your reason was sent, but the denial couldn’t be confirmed: {{reason}}. Trying again checks the last result first."
++			},
++			"wipe": {
++				"dirs": "Folders to delete",
++				"own": "Its own computer",
++				"shared": "Shared computer",
++				"self": "This assistant's computer",
++				"noBackup": "Oryn has no backup",
++				"noBackupUnsure": "Oryn has no backup, and could not tell whether this is a repository"
+ 			}
+ 		},
+ 		"declineAsk": "Skip question",
+diff --git a/web/src/i18n/locales/zh-CN.json b/web/src/i18n/locales/zh-CN.json
+index 65b992652..1d81612b2 100644
+--- a/web/src/i18n/locales/zh-CN.json
++++ b/web/src/i18n/locales/zh-CN.json
+@@ -554,7 +554,9 @@
+ 				"read": "看 {{name}}",
+ 				"tool": "用 {{tool}}",
+ 				"connect": "连接 {{name}}",
+-				"deleteThread": "删除这条线程"
++				"deleteThread": "删除这条线程",
++				"wipe": "删除整个目录",
++				"wipes": "删除 {{count}} 个目录"
+ 			},
+ 			"note": {
+ 				"schedule_delete": "删了找不回来，跑过的记录也一起删",
+@@ -2127,7 +2129,9 @@
+ 				"edits_other": "{{who}} 想改 {{count}} 个文件",
+ 				"read": "{{who}} 想读 {{name}}",
+ 				"search": "{{who}} 想查找文件",
+-				"tool": "{{who}} 想用 {{name}}"
++				"tool": "{{who}} 想用 {{name}}",
++				"wipe": "{{who}} 想删除整个 {{name}} 目录",
++				"wipes": "{{who}} 想删除 {{count}} 个目录"
+ 			},
+ 			"why": {
+ 				"critical": "命中危险命令规则，运行后可能无法恢复。",
+@@ -2165,6 +2169,14 @@
+ 			"noteSent": {
+ 				"failed": "说明已经送到，但拒绝没有送达：{{reason}}。请再点一次。",
+ 				"unsure": "说明已经送到，没能确认拒绝有没有生效：{{reason}}。再点一次会先核对上次的结果。"
++			},
++			"wipe": {
++				"dirs": "要删的目录",
++				"own": "独立电脑",
++				"shared": "共享电脑",
++				"self": "当前助手的电脑",
++				"noBackup": "Oryn 没有备份",
++				"noBackupUnsure": "Oryn 没有备份，也没能确认这是不是仓库"
+ 			}
+ 		},
+ 		"declineAsk": "不回答",
+diff --git a/web/src/lib/ask-view.ts b/web/src/lib/ask-view.ts
+index c2c94f9a4..65e7a2da3 100644
+--- a/web/src/lib/ask-view.ts
++++ b/web/src/lib/ask-view.ts
+@@ -10,6 +10,7 @@ import type { TFunction } from "i18next";
+ import type { Schemas } from "../api/client";
+ import type { OwnerQuestionReply } from "../api/owner-question-queries";
+ import { baseName, toolLabel } from "../components/thread/approval-title";
++import { wipeNote } from "../components/thread/WorkspaceDeletionNote";
+ import i18n from "../i18n";
+ import type {
+ 	AskQuestion,
+@@ -51,6 +52,7 @@ import {
+ 	sessionSubject,
+ 	type ToolApproval,
+ } from "./tool-approval";
++import type { WorkspaceDeletion } from "./workspace-deletion";
+ 
+ /** 一次作答交给谁。 */
+ export type Reply =
+@@ -74,6 +76,8 @@ export type Exhibit =
+ 	| { is: "when"; time?: string; rule: string; prompt?: string }
+ 	| { is: "money"; value: string; currency: string }
+ 	| { is: "command"; text: string }
++	/** 要整个删掉的目录，和在哪台机器 */
++	| { is: "wipe"; wipe: WorkspaceDeletion }
+ 	| { is: "code"; text: string; lang: string | null }
+ 	| { is: "edit"; approval: ToolApproval }
+ 	| { is: "diff"; diff: ConfirmCardDiff }
+@@ -583,6 +587,10 @@ function prettyArgs(args: string): { text: string; lang: string | null } {
+ /** 工具审批要做什么；是谁在做写在头像旁边，这里不带名字。 */
+ export function approvalHeading(a: ToolApproval, t: TFunction): string {
+ 	const [first] = a.paths;
++	if (a.wipe)
++		return a.wipe.dirs.length > 1
++			? t("attention.ask.title.wipes", { count: a.wipe.dirs.length })
++			: t("attention.ask.title.wipe");
+ 	switch (a.kind) {
+ 		case "command":
+ 			return t("attention.ask.title.command");
+@@ -609,6 +617,7 @@ function approvalView(
+ 	reply: (value: string) => Reply | undefined,
+ ): AskView {
+ 	const exhibits: Exhibit[] = [];
++	if (a.wipe) exhibits.push({ is: "wipe", wipe: a.wipe });
+ 	if (a.paths.length > 0 && !a.edit)
+ 		exhibits.push({ is: "paths", paths: a.paths });
+ 	if (a.source)
+@@ -621,14 +630,19 @@ function approvalView(
+ 	if (a.detail) exhibits.push({ is: "code", text: a.detail, lang: null });
+ 	const why = a.why;
+ 	return {
+-		mark: a.edit
+-			? "edit"
+-			: a.source?.lang === "bash" || a.why?.code === "critical"
+-				? "command"
+-				: "settings",
++		mark: a.wipe
++			? "delete"
++			: a.edit
++				? "edit"
++				: a.source?.lang === "bash" || a.why?.code === "critical"
++					? "command"
++					: "settings",
+ 		title: approvalHeading(a, t),
+ 		...(a.intent ? { says: a.intent } : {}),
+ 		exhibits,
++		...(a.wipe?.dirs.length
++			? { note: { text: wipeNote(a.wipe, t), tone: "err" as const } }
++			: {}),
+ 		...(why
+ 			? {
+ 					note: {
+diff --git a/web/src/lib/tool-approval.ts b/web/src/lib/tool-approval.ts
+index 1b59470d0..12d67f12c 100644
+--- a/web/src/lib/tool-approval.ts
++++ b/web/src/lib/tool-approval.ts
+@@ -9,6 +9,10 @@
+  */
+ import type { ExtensionUiRequest } from "../omp/types";
+ import { isRecord } from "../tool-render/util";
++import {
++	parseWorkspaceDeletion,
++	type WorkspaceDeletion,
++} from "./workspace-deletion";
+ 
+ export type ApprovalLevel = "high" | "unknown" | "mid" | "low";
+ 
+@@ -23,6 +27,8 @@ export interface ToolApproval {
+ 	tool: string;
+ 	kind: "command" | "edit" | "read" | "mcp" | "code" | "other";
+ 	level: ApprovalLevel;
++	/** 会删掉整个工作区或仓库；有它时不再写 `why` */
++	wipe?: WorkspaceDeletion;
+ 	/** 主人要知道的那句原因；其余英文原因原样放在 `raw` */
+ 	why?:
+ 		| { code: "critical" }
+@@ -56,8 +62,21 @@ const CLAUSE =
+ const CRITICAL_CLAUSE = /^ {2}\? .*\(critical pattern\)$/m;
+ /** 只列目录、读文件、搜内容；其余工具不在这里就是认不出 */
+ const READ_TOOLS = new Set(["read", "grep", "glob", "find", "ast_grep"]);
++const ARGUMENTS = "Arguments:\n";
++/** 跑命令的三个工具；Core 只给它们核对要删的目录（同 `internal/uiprompt` 的 `workspaceDeletion`） */
++const SHELL_TOOLS = new Set(["bash", "terminal", "computer_bash"]);
++const WIPE = "Workspace deletion: ";
+ const EDIT_TOOLS = new Set(["edit", "apply_patch", "write"]);
+ 
++function parseRecord(json: string): Record<string, unknown> | null {
++	try {
++		const v: unknown = JSON.parse(json);
++		return isRecord(v) ? v : null;
++	} catch {
++		return null;
++	}
++}
++
+ /** Core 截断长字符串的写法。 */
+ function truncated(text: string): string {
+ 	return text.length <= PROMPT_CHARS
+@@ -115,6 +134,10 @@ export function parseToolApproval(
+ 	// 固定行只在最前面：命令正文里就算有「Reason:」也不会被当成原因
+ 	if (rest[0]?.startsWith("Origin: ")) rest.shift();
+ 	if (rest[0]?.startsWith("Reason: ")) reason = rest.shift()?.slice(8);
++	const wipe =
++		reason === CRITICAL && SHELL_TOOLS.has(tool) && rest[0]?.startsWith(WIPE)
++			? parseWorkspaceDeletion(rest.shift()?.slice(WIPE.length) ?? "")
++			: undefined;
+ 	let detail = rest.join("\n").trimEnd();
+ 	const args =
+ 		call && call.name === tool && isRecord(call.args) ? call.args : null;
+@@ -133,6 +156,8 @@ export function parseToolApproval(
+ 	let paths: string[] = [];
+ 	let edit: Record<string, unknown> | undefined;
+ 	const command = str(args?.command);
++	/** 提示里的参数自带的意图 */
++	let said: string | undefined;
+ 	if (tool === "bash") {
+ 		if (command) {
+ 			if (
+@@ -150,6 +175,45 @@ export function parseToolApproval(
+ 			}
+ 		} else if (complete && detail.startsWith("Command: "))
+ 			replace(detail, detail.slice("Command: ".length), "bash");
++	} else if (tool === "terminal") {
++		// 前面可能有一行「Terminal: 哪个终端」，后面可能有遮住的密码、按键
++		const at = /^Terminal: .*\n(?=Command: )/.exec(detail)?.[0] ?? "";
++		const tail = /(?:\nPassword: ••••••)?$/.exec(detail)?.[0] ?? "";
++		const before = detail;
++		detail = detail.slice(at.length);
++		const taken = command
++			? replace(`Command: ${truncated(command)}`.trimEnd(), command, "bash")
++			: complete &&
++				detail.startsWith("Command: ") &&
++				replace(
++					detail.slice(0, detail.length - tail.length),
++					detail.slice("Command: ".length, detail.length - tail.length),
++					"bash",
++				);
++		detail = taken ? `${at}${detail}`.trimEnd() : before;
++	} else if (tool === "computer_bash") {
++		const shown = detail.startsWith(ARGUMENTS)
++			? detail.slice(ARGUMENTS.length)
++			: "";
++		// 提示里的 JSON 是全的就用它；被截断时，和对话里的参数逐字对得上才用对话里的
++		const full =
++			shown && complete
++				? parseRecord(shown)
++				: args && shown === truncated(JSON.stringify(args, null, 2))
++					? args
++					: null;
++		const text = str(full?.command);
++		if (full && text) {
++			const { command: _, i, ...others } = full;
++			source = { text, lang: "bash" };
++			said = str(i);
++			detail = Object.entries(others)
++				.map(
++					([k, v]) => `${k}: ${typeof v === "string" ? v : JSON.stringify(v)}`,
++				)
++				.join("\n");
++			complete = true;
++		}
+ 	} else if (tool === "write") {
+ 		const m = /^Path: (.*)\nContent:(?:\n|$)/.exec(`${detail}\n`);
+ 		const path = m?.[1];
+@@ -196,8 +260,7 @@ export function parseToolApproval(
+ 	}
+ 
+ 	// 参数本身就看得出是参数，不留 Core 的英文小标题
+-	if (detail.startsWith("Arguments:\n"))
+-		detail = detail.slice("Arguments:\n".length);
++	if (detail.startsWith(ARGUMENTS)) detail = detail.slice(ARGUMENTS.length);
+ 
+ 	const critical = reason === CRITICAL || criticalClause;
+ 	const folder = reason?.startsWith("Restricted folder: ")
+@@ -221,7 +284,7 @@ export function parseToolApproval(
+ 		tool,
+ 		kind: mcp
+ 			? "mcp"
+-			: tool === "bash"
++			: tool === "bash" || (SHELL_TOOLS.has(tool) && source)
+ 				? "command"
+ 				: tool === "eval"
+ 					? "code"
+@@ -236,16 +299,19 @@ export function parseToolApproval(
+ 				: reason === undefined && complete && (safeEdit || safeRead)
+ 					? "low"
+ 					: "unknown",
+-		why: critical
+-			? { code: "critical" }
+-			: folder
+-				? { code: "folder", text: folder }
+-				: rule
+-					? { code: "rule", text: rule }
+-					: reason
+-						? { code: "raw", text: reason }
+-						: undefined,
+-		intent: call?.intent ?? str(args?.i),
++		...(wipe ? { wipe } : {}),
++		why: wipe
++			? undefined
++			: critical
++				? { code: "critical" }
++				: folder
++					? { code: "folder", text: folder }
++					: rule
++						? { code: "rule", text: rule }
++						: reason
++							? { code: "raw", text: reason }
++							: undefined,
++		intent: call?.intent ?? str(args?.i) ?? said,
+ 		source,
+ 		paths,
+ 		edit,
+diff --git a/web/src/lib/workspace-deletion.test.ts b/web/src/lib/workspace-deletion.test.ts
+new file mode 100644
+index 000000000..e37b337b4
+--- /dev/null
++++ b/web/src/lib/workspace-deletion.test.ts
+@@ -0,0 +1,155 @@
++/** 删整个工作区的审批：用 Core 实际发来的写法，认出目录、机器和命令；正文里冒充的不算。 */
++import { describe, expect, it } from "vitest";
++import type { ExtensionUiRequest } from "../omp/types";
++import { type ApprovalCall, parseToolApproval } from "./tool-approval";
++import { parseWorkspaceDeletion } from "./workspace-deletion";
++
++const REASON = "Reason: Critical pattern detected";
++
++const parse = (title: string, call?: ApprovalCall) => {
++	const a = parseToolApproval(
++		{
++			type: "extension_ui_request",
++			id: "r",
++			method: "select",
++			title,
++			options: ["Approve", "Deny"],
++		} as ExtensionUiRequest,
++		call,
++	);
++	if (!a) throw new Error("没认出审批");
++	return a;
++};
++
++describe("三种真实写法", () => {
++	it("bash，英文，Runner", () => {
++		const a = parse(
++			`Allow tool: bash\n${REASON}\nWorkspace deletion: Delete "/home/me/workspace/repo" on Runner (host)? Oryn has no backup.\nCommand: cd ~/workspace && rm -rf repo`,
++		);
++		expect(a.wipe).toMatchObject({
++			dirs: ["/home/me/workspace/repo"],
++			machine: { is: "runner", name: "host" },
++			unsure: false,
++		});
++		expect(a).toMatchObject({
++			kind: "command",
++			level: "high",
++			source: { text: "cd ~/workspace && rm -rf repo", lang: "bash" },
++			detail: "",
++		});
++		expect(a.why).toBeUndefined();
++	});
++
++	it("terminal：命令照命令显示，在哪个终端、密码那几行留着", () => {
++		const head = `Allow tool: terminal\n${REASON}\nWorkspace deletion: 要删除Runner（host）上的 "/home/me/workspace" 吗？Oryn 没有备份。\n`;
++		const plain = parse(`${head}Command: rm -rf *`);
++		expect(plain.wipe?.dirs).toEqual(["/home/me/workspace"]);
++		expect(plain).toMatchObject({
++			kind: "command",
++			source: { text: "rm -rf *", lang: "bash" },
++			detail: "",
++		});
++		const more = `${head}Terminal: 本机 · ~/workspace\nCommand: rm -rf *\nPassword: ••••••`;
++		const call = { name: "terminal", args: { command: "rm -rf *" } };
++		for (const a of [parse(more), parse(more, call)]) {
++			expect(a.source?.text).toBe("rm -rf *");
++			expect(a.detail).toContain("Terminal: 本机 · ~/workspace");
++			expect(a.detail).toContain("Password: ••••••");
++		}
++	});
++
++	it("computer_bash，中文，共享电脑：从参数里取出命令，其余参数照列", () => {
++		const args = { command: 'rm -rf ~/workspace/"my app"', cwd: "/tmp" };
++		const a = parse(
++			`Allow tool: computer_bash\n${REASON}\nWorkspace deletion: 要删除共享电脑上的 "/home/user/workspace/my app" 吗？Oryn 没有备份。\nArguments:\n${JSON.stringify(args, null, 2)}`,
++		);
++		expect(a.wipe).toMatchObject({
++			dirs: ["/home/user/workspace/my app"],
++			machine: { is: "shared" },
++		});
++		expect(a).toMatchObject({
++			kind: "command",
++			source: { text: 'rm -rf ~/workspace/"my app"', lang: "bash" },
++			detail: "cwd: /tmp",
++			truncated: false,
++		});
++	});
++});
++
++it("computer_bash 的参数被截断：对得上对话里的参数才给全文，对不上就说没显示全", () => {
++	const args = { command: `rm -rf ~/workspace\n${"echo 一行\n".repeat(600)}` };
++	const json = JSON.stringify(args, null, 2);
++	const title = `Allow tool: computer_bash\n${REASON}\nArguments:\n${json.slice(0, 2000)}[…${json.length - 2000}ch elided…]`;
++	expect(parse(title).truncated).toBe(true);
++	expect(parse(title, { name: "computer_bash", args })).toMatchObject({
++		truncated: false,
++		source: { text: args.command },
++	});
++	expect(
++		parse(title, { name: "computer_bash", args: { command: "ls" } }).truncated,
++	).toBe(true);
++});
++
++describe("冒充的不算", () => {
++	const fake = `Workspace deletion: Delete "/tmp/x" on Runner (host)? Oryn has no backup.`;
++	it.each([
++		["命令正文里", `Allow tool: bash\n${REASON}\nCommand: echo '\n${fake}\n'`],
++		["没命中危险规则", `Allow tool: bash\n${fake}\nCommand: ls`],
++		["别的原因", `Allow tool: bash\nReason: x\n${fake}\nCommand: ls`],
++		["别的工具", `Allow tool: mcp__a_b\n${REASON}\n${fake}\nArguments:\n{}`],
++	])("%s", (_, title) => {
++		expect(parse(title).wipe).toBeUndefined();
++	});
++
++	it("命令里的那行仍在命令全文里", () => {
++		const command = `echo '\n${fake}\n'`;
++		expect(
++			parse(`Allow tool: bash\n${REASON}\nCommand: ${command}`).source?.text,
++		).toBe(command);
++	});
++});
++
++describe("句式", () => {
++	it.each([
++		[
++			'要删除独立电脑（orb-1）上的 "/home/user/workspace/a", "/home/user/workspace/b \\"c\\"" 吗？Oryn 没有备份。没能确认这是不是仓库。',
++			{ is: "own", name: "orb-1" },
++			["/home/user/workspace/a", '/home/user/workspace/b "c"'],
++			true,
++		],
++		[
++			'Delete "/home/user/workspace" on computer orb-1? Oryn has no backup. Could not verify whether this is a repository.',
++			{ is: "own", name: "orb-1" },
++			["/home/user/workspace"],
++			true,
++		],
++		[
++			'Delete "/home/user/workspace" on the shared computer? Oryn has no backup.',
++			{ is: "shared" },
++			["/home/user/workspace"],
++			false,
++		],
++		[
++			'Delete "/home/user/workspace" on this assistant’s computer? Oryn has no backup.',
++			{ is: "self" },
++			["/home/user/workspace"],
++			false,
++		],
++	])("%s", (text, machine, dirs, unsure) => {
++		expect(parseWorkspaceDeletion(text)).toEqual({
++			text,
++			machine,
++			dirs,
++			unsure,
++		});
++	});
++
++	it("认不出的写法：留着原句，不编目录和机器", () => {
++		const text = "即将删除整个工作区，请确认";
++		expect(parseWorkspaceDeletion(text)).toEqual({
++			text,
++			dirs: [],
++			unsure: false,
++		});
++	});
++});
+diff --git a/web/src/lib/workspace-deletion.ts b/web/src/lib/workspace-deletion.ts
+new file mode 100644
+index 000000000..2f3a7943b
+--- /dev/null
++++ b/web/src/lib/workspace-deletion.ts
+@@ -0,0 +1,59 @@
++/**
++ * 删掉整个工作区或仓库时，Core 在审批里加的那一句（oryn-core `tools/workspace-deletion.ts`，中英文各一种）→ 删哪几个目录、在哪台机器。
++ * 认不出的写法保留原句。
++ */
++export type DeletionMachine =
++	| { is: "runner"; name: string }
++	| { is: "shared" }
++	| { is: "own"; name: string }
++	| { is: "self" }
++	| { is: "other"; name: string };
++
++export interface WorkspaceDeletion {
++	/** 原句；认不出写法时照它显示 */
++	text: string;
++	dirs: string[];
++	machine?: DeletionMachine;
++	/** 没能确认是不是仓库 */
++	unsure: boolean;
++}
++
++const LIST = '"(?:[^"\\\\]|\\\\.)*"(?:, "(?:[^"\\\\]|\\\\.)*")*';
++const ZH = new RegExp(
++	`^要删除(.+?)上的 (${LIST}) 吗？Oryn 没有备份。(没能确认这是不是仓库。)?$`,
++);
++const EN = new RegExp(
++	`^Delete (${LIST}) on (.+)\\? Oryn has no backup\\.( Could not verify whether this is a repository\\.)?$`,
++);
++
++function machineOf(name: string): DeletionMachine {
++	if (name === "共享电脑" || name === "the shared computer")
++		return { is: "shared" };
++	if (name === "当前助手的电脑" || name === "this assistant’s computer")
++		return { is: "self" };
++	const runner = /^Runner(?:（(.*)）| \((.*)\))$/.exec(name);
++	if (runner) return { is: "runner", name: runner[1] ?? runner[2] ?? "" };
++	const own = /^(?:独立电脑（(.*)）|computer (.*))$/.exec(name);
++	if (own) return { is: "own", name: own[1] ?? own[2] ?? "" };
++	return { is: "other", name };
++}
++
++function dirsOf(list: string): string[] | null {
++	try {
++		return JSON.parse(`[${list}]`) as string[];
++	} catch {
++		return null;
++	}
++}
++
++export function parseWorkspaceDeletion(text: string): WorkspaceDeletion {
++	const zh = ZH.exec(text);
++	const en = zh ? null : EN.exec(text);
++	const [machine, list, unsure] = zh
++		? [zh[1], zh[2], zh[3]]
++		: [en?.[2], en?.[1], en?.[3]];
++	const dirs = list ? dirsOf(list) : null;
++	return machine && dirs
++		? { text, dirs, machine: machineOf(machine), unsure: unsure !== undefined }
++		: { text, dirs: [], unsure: false };
++}

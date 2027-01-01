@@ -1,0 +1,159 @@
+diff --git a/web/src/components/attention/AskCard.test.tsx b/web/src/components/attention/AskCard.test.tsx
+new file mode 100644
+index 000000000..017136691
+--- /dev/null
++++ b/web/src/components/attention/AskCard.test.tsx
+@@ -0,0 +1,93 @@
++/** 换配置那张卡：这次批准真的收下了才写「同意换成……」，别处先处理了就照实说。 */
++import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
++import {
++	act,
++	fireEvent,
++	render,
++	screen,
++	waitFor,
++} from "@testing-library/react";
++import { MemoryRouter } from "react-router";
++import { afterEach, beforeEach, expect, it, vi } from "vitest";
++import type { Schemas } from "../../api/client";
++import "../../i18n";
++import { makeOrb } from "../../mock/fixtures";
++import { indexStore } from "../../state/stores";
++import { toastsStore } from "../../state/toasts";
++import { AskCard } from "./AskCard";
++
++const T = "T-0193a1b2-0000-7000-8000-0000000006a1";
++const ORB = "orb-01jcz8m3w4x5y6z7a8b9c0rsz1";
++const resize: Schemas["OrbResize"] = {
++	id: "rsz_01JD50RESIZE00000000000001",
++	orbId: ORB,
++	threadId: T,
++	fromType: "medium",
++	toType: "large",
++	reason: "内存不够",
++	state: "pending",
++	mode: "live",
++	createdAt: 0,
++};
++const orb = { ...makeOrb(ORB, [T]), resize };
++
++beforeEach(() => act(() => indexStore.getState().upsertOrb(orb)));
++afterEach(() => {
++	vi.restoreAllMocks();
++	toastsStore.setState({ toasts: [] });
++});
++
++const json = (body: unknown, status = 200) =>
++	new Response(JSON.stringify(body), {
++		status,
++		headers: { "Content-Type": "application/json" },
++	});
++
++it.each([
++	[
++		"收下了",
++		() => json({ ...resize, state: "applying" }),
++		["同意换成 large", false],
++	],
++	[
++		"别处先处理了",
++		() => json({ code: "resize_not_pending", message: "x" }, 409),
++		["同意换成 large", true],
++	],
++	[
++		"环境已经换了",
++		() => json({ code: "resize_orb_replaced", message: "x" }, 409),
++		["同意换成 large", true],
++	],
++	["没送到", () => json({ code: "internal", message: "x" }, 500), null],
++] as const)("批准换配置：%s", async (_, reply, want) => {
++	vi.spyOn(globalThis, "fetch").mockImplementation(async (input) =>
++		(input as Request).method === "POST" ? reply() : json({}, 404),
++	);
++	const settled = vi.fn();
++	render(
++		<QueryClientProvider
++			client={
++				new QueryClient({ defaultOptions: { queries: { retry: false } } })
++			}
++		>
++			<MemoryRouter>
++				<AskCard
++					entry={{ key: `resize:${resize.id}`, threadId: T, since: 0, resize }}
++					now={0}
++					where="page"
++					onSettled={settled}
++				/>
++			</MemoryRouter>
++		</QueryClientProvider>,
++	);
++	vi.spyOn(performance, "now").mockReturnValue(performance.now() + 1000);
++	fireEvent.click(
++		document.querySelector('[data-approval="approve"]') as HTMLElement,
++	);
++	if (want) await waitFor(() => expect(settled).toHaveBeenCalledWith(...want));
++	else {
++		await screen.findByRole("alert");
++		expect(settled).not.toHaveBeenCalled();
++	}
++});
+diff --git a/web/src/components/attention/ask-reply.ts b/web/src/components/attention/ask-reply.ts
+index c9d909fe7..55e78da99 100644
+--- a/web/src/components/attention/ask-reply.ts
++++ b/web/src/components/attention/ask-reply.ts
+@@ -67,10 +67,8 @@ export function useAskSend(entry: WaitingEntry): AskSend {
+ 				await question.mutateAsync(reply.reply);
+ 				return "done";
+ 			case "resize":
+-				return orb &&
+-					entry.resize &&
+-					(await resize.submit(orb, entry.resize, reply.decision))
+-					? "done"
++				return orb && entry.resize
++					? resize.submit(orb, entry.resize, reply.decision)
+ 					: "failed";
+ 		}
+ 	};
+diff --git a/web/src/components/thread/OrbResize.tsx b/web/src/components/thread/OrbResize.tsx
+index 1c8023fb6..e393e8fd9 100644
+--- a/web/src/components/thread/OrbResize.tsx
++++ b/web/src/components/thread/OrbResize.tsx
+@@ -89,7 +89,7 @@ export function OrbResizeCard({
+ 
+ export type ResizeDecision = "approve" | "decline";
+ 
+-/** 批准或不换：对话里的卡与收件箱共用。返回有没有结掉；没成的原因在 `decide.error`。 */
++/** 批准或不换：对话里的卡与收件箱共用。`elsewhere` = 别处先答了或环境已更换，这次没有收下；没成的原因在 `decide.error`。 */
+ export function useResizeDecision() {
+ 	const { t } = useTranslation();
+ 	const decide = useDecideOrbResize();
+@@ -97,7 +97,7 @@ export function useResizeDecision() {
+ 		orb: Orb,
+ 		resize: OrbResize,
+ 		decision: ResizeDecision,
+-	): Promise<boolean> => {
++	): Promise<"done" | "elsewhere" | "failed"> => {
+ 		try {
+ 			const res = await decide.mutateAsync({ orb, resize, decision });
+ 			if (res.state === "failed")
+@@ -108,17 +108,17 @@ export function useResizeDecision() {
+ 						reason: res.error || t("orbResize.noReason"),
+ 					}),
+ 				});
+-			return true;
++			return "done";
+ 		} catch (e) {
+ 			// 卡片会随刷新消失，结果用轻提示说明；其它错误留在卡片里
+-			if (!alreadyHandled(e)) return false;
++			if (!alreadyHandled(e)) return "failed";
+ 			showToast({
+ 				text: t(
+ 					orbReplaced(e) ? "orbResize.orbReplaced" : "orbResize.alreadyHandled",
+ 				),
+ 			});
+ 			void refreshOrb(orb.id).catch(() => undefined);
+-			return true;
++			return "elsewhere";
+ 		}
+ 	};
+ 	return { decide, submit };

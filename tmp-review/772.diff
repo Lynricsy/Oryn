@@ -1,0 +1,2293 @@
+diff --git a/docs/design/web-guidelines.md b/docs/design/web-guidelines.md
+index 9f23aa68d..d9395fc87 100644
+--- a/docs/design/web-guidelines.md
++++ b/docs/design/web-guidelines.md
+@@ -42,7 +42,7 @@ M3.5 重设计之后的长期约定，目的是防止后续开发让设计变差
+   - 顺序：谁想做什么、它写的意图；后果；原文；底栏。拒绝在左，批准在右；审批没有选项列表和数字键，与提问一眼分得开。
+   - 轻重只看可靠的字段（Core 的原因、守门人的底线与警示、确认卡的原因码），不猜，也不改变要不要问。高风险标红、点两次；认不出会改什么的写「无法判断」，点一次、按钮不突出；其余不标。没命中危险规则不等于安全，不能写成低风险。
+   - 防误触：卡片刚出现、换成下一件、换到第二步后 450 毫秒内不接点击，按住回车不连发；第二步「返回」占住原来「拒绝」的位置，第一次点的地方空着；数字键与输入框里的回车不批准任何东西；范围更大的选项（本会话都允许、批准并记住）写明范围再确认一次。
+-  - 超过 7 行先看全文才能批准；工具审批被截断又取不到全文的只能拒绝。助手确认卡看不全时写明「内容不完整」，可批可拒。
++  - 超过 7 行先看全文才能批准；工具审批被截断又取不到全文的只能拒绝。助手确认卡看不全（参数被截断、配置改动太大没附上）也一样，对话里只能拒绝。
+   - 以上防误触只管对话里的卡。**通知、收件箱、Bot 侧栏和 Telegram 一点就批**（主人定的）：不要第二下，也不要求先看全文，但要标「高风险」，没显示全的写明并能打开对话看全文。几件一起等、分不清批的是哪一件时仍打开对话。
+   - 拒绝可以附说明：先送说明、再交拒绝，agent 不会抢在说明之前接着做。
+   - **几件一起等**（`RequestQueue`）：左边列出全部、右边专心看一件；窄处列表收成一行「第 1 件，共 4 件」，点开再选。选中的按 id 记，别的件处理掉或又来新的都不换走；换到另一件，按钮重新防误触。不提供成批批准。处理完一件后焦点落在列表里，不落在批准按钮上。
+diff --git a/docs/features.md b/docs/features.md
+index b4ee0cc22..2ab9f4284 100644
+--- a/docs/features.md
++++ b/docs/features.md
+@@ -95,7 +95,7 @@ orb 是线程的执行环境，不是要用户挑选或清理的资源：
+ - **总量上限**：全部备份合计不超过 `workspace.archive_max_total_gb`（默认 200 GB，0 = 不限）。达到上限时不再回收、不唤醒，保留原 orb；导出后才发现超出时放弃这份备份。
+ - **前提**：验收需要沙箱：控制面开启沙箱且至少一个在线 provider 提供沙箱能力，否则不回收（「没有可用的沙箱做删盘前验收」）。
+ - **管理员看用量**：「设置 → 回收与存储」的「工作区回收」一组下方是「备份用量」行：已用 / 上限、备份份数、等待释放的环境数，以及最近的失败原因（备份总量已达上限、没有可用的沙箱、导出失败、验收不一致、有内容保存不了、保存期间有人使用等）。
+-- **磁盘快满时提醒**：Oryn 的数据盘剩余不足 5% 或 1 GB 时，收件箱多一条「服务器空间」，「设置 → 回收与存储」最上面也有同样的提醒；空间恢复后两处自动消失。只提醒，不限制使用。
++- **磁盘快满时提醒**：Oryn 的数据盘剩余不足 5% 或 1 GB 时，收件箱最上面多一条提醒，「设置 → 回收与存储」最上面也有同样的提醒；空间恢复后两处自动消失。只提醒，不限制使用。
+ 
+ **恢复**：工作区已保存的线程不是只读的。线程顶部是不可关闭的「已保存环境，发消息即恢复」，信息面板显示保存时间、大小、保留到何时（或「跟随线程保留」）与「立即恢复」。
+ 
+@@ -250,7 +250,7 @@ HTML 类内容放进不执行脚本、不发网络请求的沙箱帧。
+ - **提问写到一半不会丢**：单条、分步与表单提问的回答都留着，切换线程、后退、旋转屏幕或断线重连后接着填。回答里可能有密码、验证码，所以只留在当前页面的内存里，不写进浏览器存储，也不同步；刷新或关闭页面前会先问。提问在别处作答、被撤回或过期时，会说明是哪一条，写过的文字可以复制或丢弃。
+ - **Bot 等你的**：「等你处理」之后单列各个 Bot 在等你的卡片：确认卡、守门人卡（含排在后面的）、它在对话里问你的问题、等你在它电脑上操作的请求。确认卡、守门人卡和简单的选择题可以就地作答，其余点「去处理」跳到那段对话或它的电脑。卡片在别处答了会自动消失。Bot 派出的线程在等你时照常列在「等你处理」里，行上写着是哪个 Bot 派出的。
+ - **接下来与在等的事件**：页面末尾列出交给 Bot 或 Bot 自己设的定时、主线提醒与跟进话题（按时间，如「明天 9:00」），以及在等 GitHub 事件的触发规则（如「等 owner/repo 有新 PR」，带上次运行）。点定时打开定时设置，点触发规则到项目的 GitHub 设置，点跟进话题打开跟进清单。最后是各个 Bot 巡视出的[建议](#巡视与建议)，可以就地「开始」或「不要了」。
+-- **计数**：顶部待处理数、「等你处理」胶囊与侧栏收件箱角标都算上 Bot 的卡片。
++- **计数**：顶上的大数字、「等你」胶囊与侧栏收件箱那一行都算上 Bot 的卡片。
+ - **出错说人话**：出错原因先归类成一句人话（镜像拉取被拒、找不到镜像、容器命令非零退出、连接超时等）并带上镜像名、退出码等小签，原文降为一行等宽小字。
+ - **命令面板 `Ctrl/⌘ K`**：跳转线程、项目、Space、Artifacts、设置与常用操作，并对全部对话正文做全文搜索（SQLite FTS5 trigram 索引，中文无需分词；fork 拷贝的同一条消息只计一次，命中后直接定位到该条消息）。
+ - **打开文件 `Ctrl/⌘ Shift 1`**：在工作线程里用，候选与输入框的 `@` 文件提及相同，标明主仓库或关联仓库，可以带 `:行号`。上下移动时右栏临时预览，回车才打开，Esc 恢复右栏原来的内容；右栏的文件有未保存的改动时不预览。手机上从文件面板的按钮进入，选中后在文件面板打开。
+@@ -765,7 +765,7 @@ orb 的磁盘可能整个丢失。每轮结束后，Oryn 把只在 orb 里有的
+ 
+ Bot 在等你什么、派出去的活在哪、接下来会发生什么，集中在几处看（M48）。这些都是只读的汇总：卡片还是原来那张，在哪儿答都一样。
+ 
+-- **N 件等你**：侧栏的收件箱一行写两个数：「N 件等你」（在等你回答的线程、Bot 的卡片、协调者的提问）与「N 个新结果」（已完成未读、出错的线程），同一件事只算一次；助手分区顶部显示同一个「N 件等你」。铃铛只用红点表示有新通知。
++- **N 件等你**：侧栏的收件箱一行、收件箱顶上的大数字、手机首页、快速作答、标签页标题和应用角标写的是同一个数：在等你回答的线程、Bot 的卡片、协调者与 Bot 的提问、换配置申请，同一件事只算一次，几题连着问也算一件。出错的和做完没看的在收件箱里各数各的；服务器磁盘快满只在收件箱最上面提醒，不算数。铃铛只用红点表示有新通知。
+ - **它派出的**：侧栏里当前 Bot 的主线行下面直接挂着一棵小树，列出这个 Bot 派出的线程：它在对话里开的、这些线程再开的子线程与 fork、交给它或它自己设的定时开的、交给它的 GitHub 触发开的。在等你、出错、在跑的排在前面，全部显示；其余最多 3 条，点树末尾的「再显示 N 个」展开。你自己开的、Space 协调者派的线程不算。这些线程照样出现在「线程」分区里。
+ - **派出的线程默认不发通知**：Bot 和 Space 协调者派出的线程，完成、出错或要你回答时都不推送、不弹提示，由派出它的一方收到回报后告诉你。在等你的照样列在收件箱里。想直接收某条线程的通知，在它的菜单里点「开启通知」，或让 Bot 派线程时开着通知。它们设的定时开出的线程不受影响。
+ - **收件箱**：跨 Bot 的「Bot 等你的」「接下来」「在等的事件」，见[收件箱与命令面板](#收件箱与命令面板)。
+diff --git a/docs/protocol.md b/docs/protocol.md
+index e668affcf..be214ce3a 100644
+--- a/docs/protocol.md
++++ b/docs/protocol.md
+@@ -495,7 +495,7 @@ Sec-Fetch-Site 不存在：
+ |`DELETE /api/v1/published-files/{id}`|`revokePublishedFile`|—|`204`|
+ |`GET /api/v1/notifications`|`listNotifications`|`limit?`（默认 50，≤100）、`before?`（ms）|`NotificationList{notifications, unread}`|
+ |`POST /api/v1/notifications/read`|`markNotificationsRead`|`NotificationsReadRequest{id? \| threadId?}`（都省略 = 全部；都给 → 400 `invalid_request`）|`204`；随后广播 `notifications.read`|
+-|`POST /api/v1/notifications/{id}/answer`|`answerNotification`|`NotificationAnswerRequest{option}`（选项序号，即推送载荷 `actions[].i`；缺省 → 400 `invalid_request`）|`200 NotificationAnswerResult{threadId}`；404 `not_found`；422 `not_answerable`（不是可一触作答的 input）；400 `invalid_option`（越界）；409 `input_resolved`（已在别处作答或已取消）。鉴权同其它 `/api/v1`（Cookie + `X-Oryn-CSRF` 或设备 Bearer）。见下文「推送上的作答按钮」|
++|`POST /api/v1/notifications/{id}/answer`|`answerNotification`|`NotificationAnswerRequest{option? \| text?}`，恰好给一个，否则 400 `invalid_request`。`option` 是选项序号，即推送载荷 `actions[].i`；`text` 是主人自己写的回答（最多 4000 字），只用于 agent 的提问，原样交上去，写「1」不当成选第一项；空白或过长 → 400 `invalid_text`|`200 NotificationAnswerResult{threadId}`；404 `not_found`；422 `not_answerable`（不是可一触作答的 input）；400 `invalid_option`（越界）；409 `input_resolved`（已在别处作答或已取消）。鉴权同其它 `/api/v1`（Cookie + `X-Oryn-CSRF` 或设备 Bearer）。见下文「推送上的作答按钮」|
+ |`GET /api/v1/notification-channels`|`listNotificationChannels`|—|`NotificationChannelList{channels}`|
+ |`POST /api/v1/notification-channels`|`createNotificationChannel`|`NotificationChannelInput`|`201 NotificationChannel`|
+ |`PATCH /api/v1/notification-channels/{id}`|`updateNotificationChannel`|`NotificationChannelPatch`|`NotificationChannel`|
+@@ -595,6 +595,7 @@ Web 端由 `components/layout/UiOpenHost.tsx` 处理：先按主 Bot 主线再
+ - 设备点按钮 → `POST /api/v1/notifications/{id}/answer {option}`；与 `ui.response` 同一条先到先得路径（`threads.UIResponse`）。不在载荷里放任何凭据：Web 用会话 Cookie，Android 用设备令牌。
+ - **通知文字的语言**：服务端写的通知标题与正文（预算、定时、GitHub、换配置、后台研究、确认卡）在生成时按全局语言设置（`GET /api/v1/settings/language`）取中文或英文，站内、系统推送与第三方渠道同一份；改语言不改写已有通知。确认卡帧的 `title` / `message` 同样如此，中文标题与网页卡片是同一句，不含内部操作名。
+ - **去掉排版符号**：`ask` / `askDialog` 与 Space 提问卡的通知正文、推送正文转成纯文本；工具审批（`select` / `confirm`）的文字原样保留。
++- 提问原文：`GET notifications` 与 WS `notification` 里，未解决的 agent 提问（`ask` / `askDialog` / `input` / `editor`，以及 ask 工具的表单）带 `request`，即原始 `extension_ui_request`；几题连着问、多选、带说明的选项据此就地作答（WS `ui.response`）。审批与确认不带，超过 64 KiB 的省略。只给应用内的清单：推送载荷与 Telegram 不带它，主人的回答也不写进通知。
+ - 站内作答：`GET notifications` 与 WS `notification` 里，可一触作答且未解决的 `input` 带 `quickAnswer: {question, options: [{i, label, role?}], markdown?, ask?}`（判定同上，但不受 300 字符上限约束：站内显示完整问题），收件箱在「等你处理」的行内显示问题（`markdown: true` 是 agent 的提问（`ask` / `askDialog`），按排版显示；其余按原文纯文本，审批看到的就是会执行的命令；`ask: true` 是核对过的 `ask` 工具提问，答案只交给 agent，手机首页只给这种提问就地作答，审批与确认要点进去看）与选项按钮，同样调 `POST …/answer`。收件箱取线程最新一条未解决的 input 通知；解决状态由 WS `notifications.resolved` 与本页作答结果维护（成功或 409 `input_resolved` 都记为已解决，409 另弹「已在别处作答」），同一线程还有更早的未决提问时行内换成它。不拿线程的 `stateChangedAt` 比较：agent 断线重放同一请求时状态时间会变，而通知按 `(thread_id, request_id)` 去重、发出时间不变。
+ - 撤回：请求作答或取消（`InputResolved`）时，对**带按钮**且投递状态为 `sent` 的推送订阅尽力发一条 `{"v":1,"kind":"withdraw","id","tag"}`（不重试、不落投递行；Web Push 不设 `Topic`，免得在推送服务里顶掉同线程尚未送达的通知；`Urgency: normal`）。推送刚发出时请求恰好被作答（那时投递还没记成 `sent`）由发送方送达后复查补发。Apple 端点（Safari 不显示按钮、且每条推送都必须弹出通知）不发撤回。没有按钮的推送不撤回。设备只撤 `tag` 上仍显示着同一 `id` 的那一条：Android 直接取消；Service Worker 换成静默的「已在别处作答」（推送事件结束时必须留有可见通知，否则 Chrome 会弹「此网站已在后台更新」），已作答的替换版不再改动。
+ - 作答结果：Service Worker 以同 tag 的通知替换原通知（已作答 / 已在别处作答 / 失败时原文 + 一行错误并保留按钮），不打开窗口；按钮数超过浏览器的 `Notification.maxActions` 时一个都不显示。Android 见 [mobile.md](mobile.md)「在通知上作答」。
+@@ -3412,7 +3413,7 @@ omp 的空闲压缩（`compaction.idleEnabled`，Core 19.5 起缺省开；上下
+ |`facts`|`[{key, value, code?, nums?}]`（`nums` 是译文里要填的数），键名语言包 `assistant.card.fact.<key>`；带 `code` 时值取 `assistant.card.value.<key>.<code>`（策略表的英文说明以 operationId 作代码，归档 Bot 的说明是 `archive_bot`，头像是 `image` / `cleared` 或角色 id），没有译文时显示 `value`；`status` / `newStatus` / `mode` / `createdBy` 的值是枚举，按语言包翻译|
+ |`params`|参数、提示词或技能全文（打码后，最多 65536 字）；空时没有「详情」|
+ |`summaryTruncated`、`paramsTruncated`|前者表示通知摘要不全；后者表示对话里的参数或键值也不全|
+-|`fullTextUnavailable`|参数被截断或配置改动 `diff.omitted`，对话里也没有全文。`NotificationQuickAnswer` 同名字段与 `partial` 区分：只在 `partial` 且对话有全文时提示去看全文。交互约定：收件箱、通知和 Telegram 仍能批，注明「内容不完整」；对话里取不到全文时只允许拒绝。当前服务端只加标记，不改变批准权限，界面限制另行接入|
++|`fullTextUnavailable`|参数被截断或配置改动 `diff.omitted`，对话里也没有全文。`NotificationQuickAnswer` 同名字段与 `partial` 区分：只在 `partial` 且对话有全文时提示去看全文。交互约定：收件箱、通知和 Telegram 仍能批，注明「内容不完整」；对话里取不到全文时只允许拒绝。服务端只加标记，不改变批准权限；对话里只能拒绝由界面做|
+ |`deadline`|批准截止（UTC 毫秒），见下|
+ |`diff`|改全局 Agent 配置单个文件（`putAgentConfigFile` / `deleteAgentConfigFile`）时的前后对比：`{path, unified, created?, deleted?, omitted?, beforeBytes, afterBytes}`。`unified` 是带 `@@` 分段头、3 行上下文的统一 diff；JSON 文件逐键、其余文本按「键: 值」行把键名含 token / secret / password / authorization / cookie / credential / 以 key 结尾的值换成 `***`，改动前后同一位置的值变了时写 `*** (changed)`，变量引用（`${NAME}`）原样；行内 `Bearer` / `Basic` 凭据抹掉。单个文件超过 256 KiB 或不是 UTF-8 时 `omitted`，只给字节数|
+ 
+diff --git a/internal/api/notifications.go b/internal/api/notifications.go
+index 33288b4c3..46f7035da 100644
+--- a/internal/api/notifications.go
++++ b/internal/api/notifications.go
+@@ -94,25 +94,32 @@ func (s *Server) MarkNotificationsRead(w http.ResponseWriter, r *http.Request) {
+ 	w.WriteHeader(http.StatusNoContent)
+ }
+ 
+-// AnswerNotification 对应 `POST notifications/{id}/answer`：推送通知上的操作按钮以一个选项作答待答请求。
+-// 缺 `option` → 400（不能把空请求体当成选第一个选项，例如「批准」）。
++// AnswerNotification 对应 `POST notifications/{id}/answer`：以一个选项，或主人写的一段文字，作答待答请求。
++// `option` 与 `text` 恰好给一个，否则 400（不能把空请求体当成选第一个选项，例如「批准」）。
+ func (s *Server) AnswerNotification(w http.ResponseWriter, r *http.Request, id apigen.NotificationIDPath) {
+ 	svc, ok := s.notifySvc(w)
+ 	if !ok {
+ 		return
+ 	}
+ 	var req struct {
+-		Option *int `json:"option"`
++		Option *int    `json:"option"`
++		Text   *string `json:"text"`
+ 	}
+ 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBody)).Decode(&req); err != nil {
+ 		WriteError(w, http.StatusBadRequest, "invalid_request", "请求体不是有效 JSON: "+err.Error())
+ 		return
+ 	}
+-	if req.Option == nil {
+-		WriteError(w, http.StatusBadRequest, "invalid_request", "缺少 option")
++	if (req.Option == nil) == (req.Text == nil) {
++		WriteError(w, http.StatusBadRequest, "invalid_request", "option 与 text 要恰好给一个")
+ 		return
+ 	}
+-	threadID, err := svc.Answer(r.Context(), id, *req.Option)
++	var threadID string
++	var err error
++	if req.Text != nil {
++		threadID, err = svc.AnswerWritten(r.Context(), id, *req.Text)
++	} else {
++		threadID, err = svc.Answer(r.Context(), id, *req.Option)
++	}
+ 	var te *threads.Error
+ 	switch {
+ 	case err == nil:
+diff --git a/internal/api/notifications_test.go b/internal/api/notifications_test.go
+index fdd9a35e9..e823a755a 100644
+--- a/internal/api/notifications_test.go
++++ b/internal/api/notifications_test.go
+@@ -410,6 +410,12 @@ func TestAnswerNotificationAPI(t *testing.T) {
+ 	st, code, _ := answer(n, map[string]any{})
+ 	assert.Equal(t, 400, st, "缺 option 不能当成选第一个")
+ 	assert.Equal(t, "invalid_request", code)
++	st, code, _ = answer(n, map[string]any{"option": 0, "text": "Approve"})
++	assert.Equal(t, 400, st, "选项和文字只能给一个")
++	assert.Equal(t, "invalid_request", code)
++	st, code, _ = answer(n, map[string]any{"text": "Approve"})
++	assert.Equal(t, 422, st, "审批不收文字")
++	assert.Equal(t, "not_answerable", code)
+ 	st, code, _ = answer(n, map[string]int{"option": 2})
+ 	assert.Equal(t, 400, st)
+ 	assert.Equal(t, "invalid_option", code)
+@@ -444,4 +450,8 @@ func TestAnswerNotificationAPI(t *testing.T) {
+ 	assert.Equal(t, 404, st)
+ 	assert.Equal(t, "not_found", code)
+ 	assert.Len(t, th.frames, 1)
++
++	st, _, b = answer(insert("input", "r5", `{"type":"extension_ui_request","id":"r5","method":"input","title":"名字？"}`), map[string]any{"text": "酒狐"})
++	require.Equal(t, 200, st, string(b))
++	assert.Equal(t, `{"type":"extension_ui_response","id":"r5","value":"酒狐"}`, th.frames[1])
+ }
+diff --git a/internal/apigen/apigen.gen.go b/internal/apigen/apigen.gen.go
+index f0cc44132..1d6fb39c1 100644
+--- a/internal/apigen/apigen.gen.go
++++ b/internal/apigen/apigen.gen.go
+@@ -18991,6 +18991,11 @@ type Notification struct {
+ 	// ReadAt UTC 毫秒时间戳
+ 	ReadAt *TimestampMs `json:"readAt,omitempty"`
+ 
++	// Request 仅未解决、属于线程的 agent 提问（`ask` / `askDialog` / `input` / `editor`，以及 ask 工具的表单）：原始 `extension_ui_request`，
++	// 几题连着问、多选、带说明的选项都能据此在对话以外作答（WS `ui.response`，不要求订阅该线程）。审批与确认不带；超过 64 KiB 的省略，
++	// 只能打开对话。
++	Request *OmpFrame `json:"request,omitempty"`
++
+ 	// ResolvedAt 仅 `input`：请求已被作答 / 取消 / 随 agent 重启消失
+ 	ResolvedAt *TimestampMs `json:"resolvedAt,omitempty"`
+ 
+@@ -19002,10 +19007,13 @@ type Notification struct {
+ 	URL string `json:"url"`
+ }
+ 
+-// NotificationAnswerRequest defines model for NotificationAnswerRequest.
++// NotificationAnswerRequest `option` 与 `text` 恰好给一个
+ type NotificationAnswerRequest struct {
+ 	// Option 选项序号（从 0 起），即推送载荷 `actions[].i`
+-	Option int `json:"option"`
++	Option *int `json:"option,omitempty"`
++
++	// Text 主人自己写的回答
++	Text *string `json:"text,omitempty"`
+ }
+ 
+ // NotificationAnswerResult defines model for NotificationAnswerResult.
+@@ -35860,7 +35868,7 @@ type ServerInterface interface {
+ 	// MarkNotificationsRead 标记已读（`id` 只标一条、`threadId` 只标该线程、都省略 = 全部）；随后向所有连接广播 `notifications.read`
+ 	// (POST /api/v1/notifications/read)
+ 	MarkNotificationsRead(w http.ResponseWriter, r *http.Request)
+-	// AnswerNotification 以一个选项作答 input 通知对应的待答请求（推送通知上的操作按钮）
++	// AnswerNotification 以一个选项或一段文字作答 input 通知对应的待答请求（推送通知上的操作按钮、对话以外的作答）
+ 	// (POST /api/v1/notifications/{id}/answer)
+ 	AnswerNotification(w http.ResponseWriter, r *http.Request, id NotificationIDPath)
+ 	// ListOrbs orb 列表
+@@ -38956,7 +38964,7 @@ func (_ Unimplemented) MarkNotificationsRead(w http.ResponseWriter, r *http.Requ
+ 	w.WriteHeader(http.StatusNotImplemented)
+ }
+ 
+-// AnswerNotification 以一个选项作答 input 通知对应的待答请求（推送通知上的操作按钮）
++// AnswerNotification 以一个选项或一段文字作答 input 通知对应的待答请求（推送通知上的操作按钮、对话以外的作答）
+ // (POST /api/v1/notifications/{id}/answer)
+ func (_ Unimplemented) AnswerNotification(w http.ResponseWriter, r *http.Request, id NotificationIDPath) {
+ 	w.WriteHeader(http.StatusNotImplemented)
+diff --git a/internal/coord/userdocs/guide/threads/inbox.md b/internal/coord/userdocs/guide/threads/inbox.md
+index 9bfbcf62a..c70c6fdb3 100644
+--- a/internal/coord/userdocs/guide/threads/inbox.md
++++ b/internal/coord/userdocs/guide/threads/inbox.md
+@@ -8,22 +8,22 @@
+ 
+ ## 看哪些线程在等你
+ 
+-侧栏的「需要你」汇总等待输入或出错的线程，子线程的状态上卷到父线程那一行。
++侧栏最上面的「等你的线程」列出在等你回答的线程，「出错」列出停下的线程，子线程的状态上卷到父线程那一行。
+ 
+-点进收件箱（地址 `/inbox`，也可以在命令面板里选「打开收件箱」），顶部是大号的待处理数（「项待你处理」）与按状态筛选的胶囊。分节按紧急程度排列：
++点进收件箱（地址 `/inbox`，也可以在命令面板里选「打开收件箱」），顶部写着几件在等你，下面是按状态筛选的胶囊。侧栏、手机首页、快速作答和标签页标题写的是同一个数：在等你回答的线程、Bot 的卡片、协调者的提问和换配置申请，一件事只算一次，出错和做完没看的不算在内。分节按紧急程度排列：
+ 
+-1. 「等你处理」
++1. 「等你的线程」，下面接着换配置申请、提问和 Bot 的卡片
+ 2. 「出错」
+ 3. 「已完成未读」
+ 4. 「运行中」
+ 
+-［截图：收件箱：顶部是 4 项待你处理与状态筛选胶囊，「等你处理」分节的两行在问题下方列出选项按钮，「已完成未读」分节列出完成摘要］
++［截图：收件箱：顶部是 4 件等你与状态筛选胶囊，「等你的线程」分节的两行在问题下方列出选项按钮，「已完成未读」分节列出完成摘要］
+ 
+ 每行写明它在等你什么：未作答的问题原文、完成摘要、出错原因或当前意图。从别的线程分叉出来的线程标出「派生自「…」」。
+ 
+ - 页头的「分组方式」在「按状态」与「按项目」之间切换，选择保存在本机。顶部的状态筛选只在本页生效。
+ - 点「去回复」打开线程。「已完成未读」与「出错」的行在悬停时可以「标为已读」或归档（没有悬停的设备上不显示，在线程页照样能做）；「已完成未读」分节上有「全部标为已读」。
+-- Oryn 服务器的数据盘剩余不足 5% 或 1 GB 时，多一节「服务器空间」，提醒你清理或扩容；清到 7% 且 1.5 GB 以上后自动消失。
++- Oryn 服务器的数据盘剩余不足 5% 或 1 GB 时，最上面多一条提醒，点它去清理或扩容；清到 7% 且 1.5 GB 以上后自动消失。
+ - 空闲且已读的线程不列出；每节内按最后活动时间排列，新的在前。
+ 
+ ## 在收件箱里一键作答
+diff --git a/internal/coord/userdocs/start/tour.md b/internal/coord/userdocs/start/tour.md
+index b2b3eab31..43c59bcdb 100644
+--- a/internal/coord/userdocs/start/tour.md
++++ b/internal/coord/userdocs/start/tour.md
+@@ -6,7 +6,7 @@ Oryn Web 界面的侧栏分区、线程页三栏、右面板页签、命令面
+ 
+ *本页回答：界面的每个区域是干什么的，要找的东西在哪里？*
+ 
+-［截图：宽屏线程页的三栏：左侧侧栏是收件箱、需要你、空间、已置顶与按项目分组的线程，底部是线程、全局助手、项目、更多四个分区；中间是转录与输入框；右侧是信息面板，显示环境状态、CPU、内存、上下文、待办与服务、环境、浏览器 Profile、能力、SSH 主机入口行。］
++［截图：宽屏线程页的三栏：左侧侧栏是收件箱、等你的线程、空间、已置顶与按项目分组的线程，底部是线程、全局助手、项目、更多四个分区；中间是转录与输入框；右侧是信息面板，显示环境状态、CPU、内存、上下文、待办与服务、环境、浏览器 Profile、能力、SSH 主机入口行。］
+ 
+ 宽屏下的线程页分三栏：左边是按项目组织的线程树，中间是对话，右边是这台环境的一切，包括资源曲线、上下文构成、待办、Git 改动、文件、终端、Portal、远程桌面与 Artifacts。
+ 
+@@ -16,7 +16,7 @@ Oryn Web 界面的侧栏分区、线程页三栏、右面板页签、命令面
+ 
+ | 分区 | 内容 |
+ |---|---|
+-| 线程 | 「收件箱」入口；之后依次是「需要你」「空间」「已置顶」、按项目分组的活跃线程、「72 小时未活动」（可「全部归档」）、「稍后提醒」与「已归档」。「需要你」汇总等待输入或出错的线程，空时不显示 |
++| 线程 | 「收件箱」入口；之后依次是「等你的线程」「出错」「空间」「已置顶」、按项目分组的活跃线程、「72 小时未活动」（可「全部归档」）、「稍后提醒」与「已归档」。「等你的线程」列在等你回答的，「出错」列停下的，空时不显示 |
+ | 全局助手 | 最上面是置顶的主线，其下是「助手的电脑」与「新对话」，再往下是助手的对话列表和「已归档」 |
+ | 项目 | 首行「总览」，行尾的 `+` 新建项目；其后每个未归档项目一行，显示名称、线程数与最近活跃时间 |
+ | 更多 | 连接断开时出现的连接状态行、「切换明暗」，然后是五个入口：「设置」，以及「概览」组里的「统计」「Artifacts」「Boxes」「Provider 总览」 |
+diff --git a/internal/notify/actions.go b/internal/notify/actions.go
+index 1a64f17de..4c5b7503f 100644
+--- a/internal/notify/actions.go
++++ b/internal/notify/actions.go
+@@ -44,6 +44,8 @@ var (
+ 	errInputExpired = &Error{Status: http.StatusConflict, Code: "input_expired", Message: "request expired or was withdrawn; nothing was executed"}
+ 	// errInvalidOption 是 400 invalid_option：选项序号越界。
+ 	errInvalidOption = &Error{Status: http.StatusBadRequest, Code: "invalid_option", Message: "option out of range"}
++	// errInvalidText 是 400 invalid_text：没写字，或超过 maxWritten。
++	errInvalidText = &Error{Status: http.StatusBadRequest, Code: "invalid_text", Message: "answer text is empty or too long"}
+ )
+ 
+ // quickChoice 判断请求能否用通知按钮作答：uiprompt.SingleChoice 认可、2–3 个选项、每个选项是不超过
+@@ -169,6 +171,22 @@ func QuickAnswer(n db.Notification) *apigen.NotificationQuickAnswer {
+ 	return q
+ }
+ 
++// maxQuestionFrame 是随通知带出去的提问原文上限；更长的（表单里嵌了图）只能打开对话答。
++const maxQuestionFrame = 64 << 10
++
++// questionFrame 是 API 通知上的 `request`：没答的提问原文，几题连着问、多选、选项很多的也能在对话以外答。审批不带，它的内容在 quickAnswer 里。
++func questionFrame(n db.Notification) *apigen.OmpFrame {
++	if n.Kind != KindInput || n.ResolvedAt != nil || n.ThreadID == nil || n.Request == nil || len(*n.Request) > maxQuestionFrame {
++		return nil
++	}
++	raw := json.RawMessage(*n.Request)
++	var f apigen.OmpFrame
++	if !uiprompt.IsQuestion(raw) || json.Unmarshal(raw, &f) != nil {
++		return nil
++	}
++	return &f
++}
++
+ // withdrawPayload 是撤回消息 `{"v":1,"kind":"withdraw","id","tag"}`：设备只在 tag 上仍显示着同一 id 的通知时撤掉它，
+ // 同一线程后来的通知不受影响。
+ func withdrawPayload(notificationID, tag string) ([]byte, error) {
+@@ -234,31 +252,38 @@ func sameHead(a, b uiprompt.Choice, window int) bool {
+ // wholeText：站内显示全文。
+ func wholeText(_ json.RawMessage, c uiprompt.Choice) string { return c.Text }
+ 
+-// Answer 以第 option 个选项（从 0 起）作答一条 input 通知对应的待答请求（推送通知上的操作按钮）。
+-// 通知不存在 → 404 not_found；不是可一触作答的 input → 422 not_answerable；序号越界 → 400 invalid_option；
+-// 已在别处作答或取消 → 409 input_resolved；线程服务的其它错误原样返回。成功时返回请求所在的线程 id。
+-func (s *Service) Answer(ctx context.Context, id string, option int) (string, error) {
++// openInput 取一条还没答的 input 通知。不存在 → 404 not_found；不是待答请求 → 422 not_answerable；已在别处作答或取消 → 409 input_resolved，
++// 没人答就过期 → 409 input_expired。
++func (s *Service) openInput(ctx context.Context, id string, answerable func(json.RawMessage) bool) (db.Notification, error) {
+ 	n, err := s.st.Q.GetNotification(ctx, id)
+ 	if errors.Is(err, sql.ErrNoRows) {
+-		return "", ErrNotFound
++		return n, ErrNotFound
+ 	}
+ 	if err != nil {
+-		return "", err
++		return n, err
+ 	}
+-	if n.Kind != KindInput || n.ThreadID == nil || n.Request == nil {
+-		return "", errNotAnswerable
+-	}
+-	frame := json.RawMessage(*n.Request)
+-	c, ok := quickChoice(frame)
+-	if !ok {
+-		return "", errNotAnswerable
++	if n.Kind != KindInput || n.ThreadID == nil || n.Request == nil || !answerable(json.RawMessage(*n.Request)) {
++		return n, errNotAnswerable
+ 	}
+ 	if n.ResolvedAt != nil {
+ 		if s.expired(ctx, n) {
+-			return "", errInputExpired
++			return n, errInputExpired
+ 		}
+-		return "", errInputResolved
++		return n, errInputResolved
++	}
++	return n, nil
++}
++
++// Answer 以第 option 个选项（从 0 起）作答一条 input 通知对应的待答请求（推送通知上的操作按钮）。
++// 通知的状态见 openInput；不是可一触作答的 → 422 not_answerable；序号越界 → 400 invalid_option；
++// 线程服务的其它错误原样返回。成功时返回请求所在的线程 id。
++func (s *Service) Answer(ctx context.Context, id string, option int) (string, error) {
++	n, err := s.openInput(ctx, id, func(f json.RawMessage) bool { _, ok := quickChoice(f); return ok })
++	if err != nil {
++		return "", err
+ 	}
++	frame := json.RawMessage(*n.Request)
++	c, _ := quickChoice(frame)
+ 	if option < 0 || option >= len(c.Options) || c.Grants(option) {
+ 		return "", errInvalidOption
+ 	}
+@@ -271,9 +296,34 @@ func (s *Service) Answer(ctx context.Context, id string, option int) (string, er
+ 	if err != nil {
+ 		return "", errNotAnswerable
+ 	}
+-	switch err := s.th.UIResponse(ctx, *n.ThreadID, resp); {
++	return s.respond(ctx, *n.ThreadID, resp)
++}
++
++// maxWritten 是自己写的回答的字数上限，和提问卡一样。
++const maxWritten = 4000
++
++// AnswerWritten 以主人写的一段文字作答 agent 的提问（只有一题、能写字的）：选项多于三个、选项太长的也能这样答。
++// 审批与确认不收文字 → 422 not_answerable；空白或过长 → 400 invalid_text；其余同 Answer。
++func (s *Service) AnswerWritten(ctx context.Context, id, text string) (string, error) {
++	if strings.TrimSpace(text) == "" || utf8Len(text) > maxWritten {
++		return "", errInvalidText
++	}
++	n, err := s.openInput(ctx, id, uiprompt.IsQuestion)
++	if err != nil {
++		return "", err
++	}
++	resp, err := uiprompt.AnswerWritten(json.RawMessage(*n.Request), text)
++	if err != nil {
++		return "", errNotAnswerable
++	}
++	return s.respond(ctx, *n.ThreadID, resp)
++}
++
++// respond 把应答交给线程服务，成功时返回线程 id。
++func (s *Service) respond(ctx context.Context, threadID string, resp json.RawMessage) (string, error) {
++	switch err := s.th.UIResponse(ctx, threadID, resp); {
+ 	case err == nil:
+-		return *n.ThreadID, nil
++		return threadID, nil
+ 	case errors.Is(err, threads.ErrUIResolved):
+ 		return "", errInputResolved
+ 	case errors.Is(err, threads.ErrUIExpired):
+diff --git a/internal/notify/actions_test.go b/internal/notify/actions_test.go
+index be072f8df..58eff63f8 100644
+--- a/internal/notify/actions_test.go
++++ b/internal/notify/actions_test.go
+@@ -5,8 +5,10 @@ import (
+ 	"errors"
+ 	"fmt"
+ 	"io"
++	"maps"
+ 	"net/http"
+ 	"net/http/httptest"
++	"slices"
+ 	"strings"
+ 	"sync"
+ 	"testing"
+@@ -369,6 +371,114 @@ func TestQuickAnswerAPI(t *testing.T) {
+ 	}
+ }
+ 
++// asks 是对话以外按原文作答用得到的几种提问，正文里的 `只在原文里` 不该出现在推送里。
++var asks = map[string]json.RawMessage{
++	"ask": frame(map[string]any{"id": "ask", "method": "ask", "questions": []any{map[string]any{"id": "q", "question": "用哪种？",
++		"options": []any{map[string]any{"label": "甲", "description": "只在原文里"}, map[string]any{"label": "乙"}, map[string]any{"label": "丙"}, map[string]any{"label": "丁"}}}}}),
++	"many": frame(map[string]any{"id": "many", "method": "askDialog", "questions": []any{
++		map[string]any{"id": "a", "question": "第一题", "options": []any{map[string]any{"label": "只在原文里"}}},
++		map[string]any{"id": "b", "question": "第二题", "multi": true, "options": []any{}}}}),
++	"secret": frame(map[string]any{"id": "secret", "method": "input", "title": "填部署密钥", "secret": true, "placeholder": "只在原文里"}),
++}
++
++// 自己写的回答原样交上去：写「1」不当成选第一项，选项多于三个的提问也能答。审批、多题与要密码的不收。
++func TestAnswerWritten(t *testing.T) {
++	f := newFixture(t)
++	id := f.thread("t")
++	n := f.inputNotification(id, "ask", asks["ask"])
++	code := func(id, text string) string {
++		t.Helper()
++		_, err := f.s.AnswerWritten(f.ctx, id, text)
++		var ne *Error
++		require.ErrorAs(t, err, &ne)
++		return ne.Code
++	}
++	assert.Equal(t, "invalid_text", code(n.ID, " \n "))
++	assert.Equal(t, "invalid_text", code(n.ID, strings.Repeat("长", maxWritten+1)))
++	assert.Empty(t, f.th.UICalls())
++
++	tid, err := f.s.AnswerWritten(f.ctx, n.ID, "1")
++	require.NoError(t, err)
++	assert.Equal(t, id, tid)
++	require.Len(t, f.th.UICalls(), 1)
++	assert.JSONEq(t, `{"type":"extension_ui_response","id":"r1","answers":[{"id":"q","selectedOptions":[],"customInput":"1"}]}`, string(f.th.UICalls()[0].Frame))
++
++	for req, fr := range map[string]json.RawMessage{
++		"many": asks["many"], "secret": asks["secret"], "sel": uiFrame("sel"),
++		"confirm": frame(map[string]any{"id": "confirm", "method": "confirm", "title": "Overwrite?"}),
++	} {
++		assert.Equal(t, "not_answerable", code(f.inputNotification(id, req, fr).ID, "是"), req)
++	}
++	f.s.InputResolved(id, "ask")
++	f.flush()
++	assert.Equal(t, "input_resolved", code(n.ID, "晚了"))
++	assert.Len(t, f.th.UICalls(), 1)
++	_, err = f.s.AnswerWritten(f.ctx, "ntf_missing", "x")
++	assert.ErrorIs(t, err, ErrNotFound)
++}
++
++// 提问原文只给应用内的清单：审批不带（内容在 quickAnswer 里）、太长的不带，答完就没有；主人写的字哪里都不留。
++func TestQuestionFrame(t *testing.T) {
++	f := newFixture(t)
++	id := f.thread("t")
++	for req, fr := range asks {
++		f.inputNotification(id, req, fr)
++	}
++	f.inputNotification(id, "sel", uiFrame("sel"))
++	form := map[string]any{"id": "form", "method": "form", "html": "<input name=a>"}
++	f.inputNotification(id, "form", frame(form))
++	f.inputNotification(id, "huge", frame(map[string]any{"id": "huge", "method": "input", "title": strings.Repeat("x", maxQuestionFrame)}))
++	f.s.InputRequested(threads.InputEvent{ThreadID: id, RequestID: "form2", Frame: frame(form), Ask: true})
++	f.flush()
++	carried := func() map[string]string {
++		list, err := f.s.List(f.ctx, 50, 0, false)
++		require.NoError(t, err)
++		out := map[string]string{}
++		for i, n := range list.Notifications {
++			if n.Request != nil {
++				b, err := json.Marshal(n.Request)
++				require.NoError(t, err)
++				out[*f.notifications()[i].RequestID] = string(b)
++			}
++		}
++		return out
++	}
++	got := carried()
++	assert.ElementsMatch(t, []string{"ask", "many", "secret", "form2"}, slices.Collect(maps.Keys(got)))
++	for req, fr := range asks {
++		assert.JSONEq(t, string(fr), got[req])
++	}
++
++	for _, n := range f.notifications() {
++		if *n.RequestID == "ask" {
++			_, err := f.s.AnswerWritten(f.ctx, n.ID, "主人写的密钥")
++			require.NoError(t, err)
++		}
++	}
++	f.s.InputResolved(id, "ask")
++	f.flush()
++	assert.NotContains(t, carried(), "ask")
++	for _, n := range f.notifications() {
++		row, err := json.Marshal(n)
++		require.NoError(t, err)
++		assert.NotContains(t, string(row), "主人写的密钥")
++	}
++}
++
++// 推到手机和浏览器的内容不带提问原文：键就这几个，长度上限照旧。
++func TestPushOmitsQuestionFrame(t *testing.T) {
++	for name, fr := range asks {
++		b, err := pushPayload(Message{NotificationID: "ntf_1", ThreadID: "t_1", Kind: KindInput, Title: "线程", Body: "摘要", Request: fr})
++		require.NoError(t, err)
++		var p map[string]any
++		require.NoError(t, json.Unmarshal(b, &p))
++		assert.Subset(t, []string{"v", "id", "kind", "title", "body", "url", "tag", "ts", "avatar", "actions"}, slices.Collect(maps.Keys(p)), name)
++		assert.NotContains(t, string(b), "只在原文里", name)
++		assert.Equal(t, "摘要", p["body"], name)
++		assert.NotContains(t, p, "actions", name)
++	}
++}
++
+ type pushRecorder struct {
+ 	srv  *httptest.Server
+ 	reqs chan pushReq
+diff --git a/internal/notify/notify.go b/internal/notify/notify.go
+index ba943eab9..658c5847b 100644
+--- a/internal/notify/notify.go
++++ b/internal/notify/notify.go
+@@ -1199,7 +1199,7 @@ func notificationAPI(n db.Notification, dels []db.NotificationDelivery, names ma
+ 	out := apigen.Notification{
+ 		ID: n.ID, Kind: apigen.NotificationKind(n.Kind), Title: n.Title, Body: n.Body, CreatedAt: n.CreatedAt,
+ 		ThreadID: n.ThreadID, ReadAt: n.ReadAt, ResolvedAt: n.ResolvedAt, Deliveries: make([]apigen.NotificationDelivery, 0, len(dels)),
+-		QuickAnswer: QuickAnswer(n), Avatar: avatar, URL: url,
++		QuickAnswer: QuickAnswer(n), Request: questionFrame(n), Avatar: avatar, URL: url,
+ 	}
+ 	out.QuestionIds = questionIDs(n)
+ 	for _, d := range dels {
+diff --git a/internal/uiprompt/uiprompt.go b/internal/uiprompt/uiprompt.go
+index dde0bacc1..c81c35525 100644
+--- a/internal/uiprompt/uiprompt.go
++++ b/internal/uiprompt/uiprompt.go
+@@ -925,6 +925,34 @@ func trimLines(s string) string {
+ 	return strings.Trim(strings.Join(lines, "\n"), "\n")
+ }
+ 
++// IsQuestion 报告帧是不是 agent 的提问（选项、文字或表单），而不是要主人点头的审批。表单只认控制面标过 AskTool 的。
++func IsQuestion(frame json.RawMessage) bool {
++	r := parse(frame, Labels{}).req
++	if r.Type != "extension_ui_request" {
++		return false
++	}
++	switch r.Method {
++	case "ask", "askDialog", "input", "editor":
++		return true
++	case "form":
++		return r.AskTool
++	}
++	return false
++}
++
++// AnswerWritten 以主人自己写的一段文字作答，原样交上去：写「1」或「是」也不当成选了哪一项（那是 AnswerText 给聊天软件用的）。
++// 不收文字的请求（审批、多题、多选等）返回 ErrUnsupported，空白返回 ErrNeedOption。
++func AnswerWritten(frame json.RawMessage, text string) (json.RawMessage, error) {
++	pl := parse(frame, Labels{})
++	if !pl.prompt.Supported || !pl.prompt.FreeText || pl.answer == nil {
++		return nil, ErrUnsupported
++	}
++	if strings.TrimSpace(text) == "" {
++		return nil, ErrNeedOption
++	}
++	return respond(pl.req.ID, pl.answer(-1, text))
++}
++
+ // AnswerOption 以第 i 个选项（从 0 起）作答，返回应答帧。
+ func AnswerOption(frame json.RawMessage, i int) (json.RawMessage, error) {
+ 	pl := parse(frame, Labels{})
+diff --git a/schema/openapi.yaml b/schema/openapi.yaml
+index d185807e4..e70f8b381 100644
+--- a/schema/openapi.yaml
++++ b/schema/openapi.yaml
+@@ -7031,9 +7031,12 @@ paths:
+     post:
+       tags: [notifications]
+       operationId: answerNotification
+-      summary: 以一个选项作答 input 通知对应的待答请求（推送通知上的操作按钮）
++      summary: 以一个选项或一段文字作答 input 通知对应的待答请求（推送通知上的操作按钮、对话以外的作答）
+       description: |
+-        只接受可一触作答的请求：单选 `select`、`confirm`、单个单选题的 `ask` / `askDialog`，2–3 个不超过 24 字符的单行选项；
++        `option` 与 `text` 恰好给一个，否则 400 `invalid_request`。
++        `text` 是主人自己写的回答，只用于 agent 的提问（只有一题、不是多选的 `ask` / `askDialog` / 表单，以及非密码的文字输入），原样交上去，
++        写「1」也不当成选了第一项；选项多于三个或太长的提问也能这样答。空白或超过 4000 字 → 400 `invalid_text`；审批与确认 → 422 `not_answerable`。
++        `option` 只接受可一触作答的请求：单选 `select`、`confirm`、单个单选题的 `ask` / `askDialog`，2–3 个不超过 24 字符的单行选项；
+         与推送载荷里 `actions` 的判定相同（载荷另要求完整问题不超过 300 字符）。作答走与 `ui.response` 相同的先到先得路径。
+         通知不存在 → 404 `not_found`；不是可一触作答的 input（done / error / 计划审批 / 文字输入 / 表单 / 多选等）→ 422 `not_answerable`；
+         `option` 越界 → 400 `invalid_option`；已在别处作答 → 409 `input_resolved`；
+@@ -28684,6 +28687,13 @@ components:
+             仅未解决、属于线程、可一触作答的 `input`（判定同 `POST notifications/{id}/answer`）：完整问题与选项，
+             客户端可就地以选项作答。不受推送正文 300 字符上限约束（站内能显示完整问题）。
+             请求在别处作答后已加载的列表不会收到更新：客户端应结合线程状态判断是否仍待作答，作答得 409 时按错误码提示已在别处作答或已过期。
++        request:
++          allOf:
++            - $ref: '#/components/schemas/OmpFrame'
++          description: |
++            仅未解决、属于线程的 agent 提问（`ask` / `askDialog` / `input` / `editor`，以及 ask 工具的表单）：原始 `extension_ui_request`，
++            几题连着问、多选、带说明的选项都能据此在对话以外作答（WS `ui.response`，不要求订阅该线程）。审批与确认不带；超过 64 KiB 的省略，
++            只能打开对话。
+         avatar:
+           allOf:
+             - $ref: '#/components/schemas/NotificationAvatar'
+@@ -28822,13 +28832,17 @@ components:
+           description: 只标这一条（没有线程的通知按 id 已读）；不存在或已读同样回 204
+     NotificationAnswerRequest:
+       type: object
+-      required: [option]
++      description: '`option` 与 `text` 恰好给一个'
+       properties:
+         option:
+           type: integer
+           minimum: 0
+           maximum: 2
+           description: 选项序号（从 0 起），即推送载荷 `actions[].i`
++        text:
++          type: string
++          maxLength: 4000
++          description: 主人自己写的回答
+     NotificationAnswerResult:
+       type: object
+       required: [threadId]
+diff --git a/web/src/api/schema.d.ts b/web/src/api/schema.d.ts
+index 4e4608215..a16013901 100644
+--- a/web/src/api/schema.d.ts
++++ b/web/src/api/schema.d.ts
+@@ -6076,8 +6076,11 @@ export interface paths {
+         get?: never;
+         put?: never;
+         /**
+-         * 以一个选项作答 input 通知对应的待答请求（推送通知上的操作按钮）
+-         * @description 只接受可一触作答的请求：单选 `select`、`confirm`、单个单选题的 `ask` / `askDialog`，2–3 个不超过 24 字符的单行选项；
++         * 以一个选项或一段文字作答 input 通知对应的待答请求（推送通知上的操作按钮、对话以外的作答）
++         * @description `option` 与 `text` 恰好给一个，否则 400 `invalid_request`。
++         *     `text` 是主人自己写的回答，只用于 agent 的提问（只有一题、不是多选的 `ask` / `askDialog` / 表单，以及非密码的文字输入），原样交上去，
++         *     写「1」也不当成选了第一项；选项多于三个或太长的提问也能这样答。空白或超过 4000 字 → 400 `invalid_text`；审批与确认 → 422 `not_answerable`。
++         *     `option` 只接受可一触作答的请求：单选 `select`、`confirm`、单个单选题的 `ask` / `askDialog`，2–3 个不超过 24 字符的单行选项；
+          *     与推送载荷里 `actions` 的判定相同（载荷另要求完整问题不超过 300 字符）。作答走与 `ui.response` 相同的先到先得路径。
+          *     通知不存在 → 404 `not_found`；不是可一触作答的 input（done / error / 计划审批 / 文字输入 / 表单 / 多选等）→ 422 `not_answerable`；
+          *     `option` 越界 → 400 `invalid_option`；已在别处作答 → 409 `input_resolved`；
+@@ -22773,6 +22776,12 @@ export interface components {
+              *     请求在别处作答后已加载的列表不会收到更新：客户端应结合线程状态判断是否仍待作答，作答得 409 时按错误码提示已在别处作答或已过期。
+              */
+             quickAnswer?: components["schemas"]["NotificationQuickAnswer"];
++            /**
++             * @description 仅未解决、属于线程的 agent 提问（`ask` / `askDialog` / `input` / `editor`，以及 ask 工具的表单）：原始 `extension_ui_request`，
++             *     几题连着问、多选、带说明的选项都能据此在对话以外作答（WS `ui.response`，不要求订阅该线程）。审批与确认不带；超过 64 KiB 的省略，
++             *     只能打开对话。
++             */
++            request?: components["schemas"]["OmpFrame"];
+             /** @description 通知发送者头像元数据：普通线程取线程标题卡图标与线程色；全局助手主线与助手线程取全局助手头像；无线程系统通知取系统默认 */
+             avatar?: components["schemas"]["NotificationAvatar"];
+         };
+@@ -22869,9 +22878,12 @@ export interface components {
+             /** @description 只标这一条（没有线程的通知按 id 已读）；不存在或已读同样回 204 */
+             id?: components["schemas"]["NotificationId"];
+         };
++        /** @description `option` 与 `text` 恰好给一个 */
+         NotificationAnswerRequest: {
+             /** @description 选项序号（从 0 起），即推送载荷 `actions[].i` */
+-            option: number;
++            option?: number;
++            /** @description 主人自己写的回答 */
++            text?: string;
+         };
+         NotificationAnswerResult: {
+             /** @description 被作答请求所在的线程 */
+diff --git a/web/src/components/attention/HomeWaiting.tsx b/web/src/components/attention/HomeWaiting.tsx
+index 70e4f6fd9..ba753d23f 100644
+--- a/web/src/components/attention/HomeWaiting.tsx
++++ b/web/src/components/attention/HomeWaiting.tsx
+@@ -34,7 +34,7 @@ import { threadFailure } from "../../lib/thread-failure";
+ import { parseTitleCard } from "../../lib/title";
+ import { useIndex } from "../../state/stores";
+ import { useBotName } from "../assistant/bot-name";
+-import { useInboxOnly } from "../layout/inbox-counts";
++import { useAskerName } from "../space/question-asker";
+ import { approvalLine } from "../thread/approval-title";
+ import { Icon } from "../ui/icons";
+ import { ErrorText } from "../ui/primitives";
+@@ -42,12 +42,13 @@ import { QuickOptions, useQuickAnswer } from "./QuickAnswer";
+ import {
+ 	cardId,
+ 	openQuickAnswer,
++	questionText,
+ 	quickOf,
+ 	titleOf,
+-	useWaitingQueue,
+ } from "./QuickAnswerOverlay";
+ import { Waited } from "./Waited";
+ import { waitingActionKey, waitingObject } from "./WaitingCard";
++import { useWaitingQueue } from "./waiting-queue";
+ 
+ const MAX = 3;
+ const SETTLE_MS = 450;
+@@ -78,7 +79,6 @@ export function HomeWaiting(): ReactNode {
+ 	const queue = useWaitingQueue();
+ 	const threads = useIndex((s) => s.threads);
+ 	const now = useSharedClock(60_000);
+-	const elsewhere = useInboxOnly();
+ 	// 看过的旧错误不再占首页，收件箱里仍在
+ 	const failed = useMemo(
+ 		() =>
+@@ -97,8 +97,7 @@ export function HomeWaiting(): ReactNode {
+ 		last.current = shown;
+ 		changedAt.current = performance.now();
+ 	}, [shown]);
+-	// 按队列计数：别处刚答掉的已经不在里面，不等线程状态跟上
+-	const you = queue.length + elsewhere;
++	const you = queue.length;
+ 	const total = you + failed.length;
+ 	if (total === 0) return null;
+ 	const settle = (e: MouseEvent) => {
+@@ -186,6 +185,7 @@ function Entry({
+ 	const quick = quickOf(entry)?.quick;
+ 	const { card } = entry;
+ 	const botName = useBotName(card?.botId ?? "", card !== undefined);
++	const asker = useAskerName(entry.question);
+ 	const mode = card && waitingAnswerOf(card);
+ 	const raw =
+ 		// 确认卡按卡面写，和右侧栏同一句，不用帧里的英文标题与说明
+@@ -193,6 +193,8 @@ function Entry({
+ 		approvalLine(quick?.question, entry.input?.body, t) ||
+ 		quick?.question ||
+ 		entry.input?.body ||
++		questionText(entry) ||
++		entry.resize?.reason ||
+ 		(card
+ 			? [gateTitleLine(card.title, t) ?? card.title, card.summary]
+ 					.filter(Boolean)
+@@ -203,7 +205,11 @@ function Entry({
+ 	return (
+ 		<Row
+ 			title={
+-				card ? `${botName} · ${t(waitingActionKey(card))}` : titleOf(entry, t)
++				card
++					? `${botName} · ${t(waitingActionKey(card))}`
++					: entry.question
++						? asker
++						: titleOf(entry, t)
+ 			}
+ 			when={<Waited since={entry.since} now={now} />}
+ 		>
+diff --git a/web/src/components/attention/QuickAnswer.tsx b/web/src/components/attention/QuickAnswer.tsx
+index d6a7b92d4..0850e3242 100644
+--- a/web/src/components/attention/QuickAnswer.tsx
++++ b/web/src/components/attention/QuickAnswer.tsx
+@@ -283,7 +283,8 @@ export function QuickAnswerBody({
+ 					<Icon name="alert" size={13} aria-hidden className="mt-px shrink-0" />
+ 					<span>
+ 						{t("ui.approval.incomplete")}
+-						{href && (
++						{/* 确认卡的参数被截断时，对话里也没有全文 */}
++						{href && !quick.fullTextUnavailable && (
+ 							<Link
+ 								to={href}
+ 								className="ml-1.5 underline underline-offset-2 hover:text-fg"
+diff --git a/web/src/components/attention/QuickAnswerOverlay.tsx b/web/src/components/attention/QuickAnswerOverlay.tsx
+index f2b2926bd..fc0424da2 100644
+--- a/web/src/components/attention/QuickAnswerOverlay.tsx
++++ b/web/src/components/attention/QuickAnswerOverlay.tsx
+@@ -1,6 +1,6 @@
+ /**
+  * 跨线程原地快答浮层（T05）与等待队列的应用级接线（T10、T19）。
+- * - 队列：`lib/inbox.ts` 的 `waitingQueue`（等待输入的工作线程 + Bot 卡，等得最久的在前）。
++ * - 队列：`waiting-queue.ts` 的 `useWaitingQueue`，和收件箱、首页、侧栏同一份，等得最久的在前。协调者的提问与换配置申请在这里只给「去处理」。
+  * - 唤出：动作「快答」（默认 ⇧⌘Y）或侧栏铃铛旁的「N 件等你」胶囊；不自动弹出，不切路由，原页面的滚动与草稿不受影响。
+  * - 一次显示一项：可一触作答的复用 `QuickAnswer`（数字键 n 选第 n 个选项）；复杂审批、守门人、桌面请求（登录、验证码、
+  *   桌面接管等 `desktop_ask_user`，不论来自工作线程还是 Bot）与没有快答的线程只给「去处理」（跳回原页面）：桌面请求的
+@@ -33,7 +33,6 @@ import { useTranslation } from "react-i18next";
+ import { useLocation, useNavigate } from "react-router";
+ import { useStore } from "zustand";
+ import { createStore } from "zustand/vanilla";
+-import { useAttention } from "../../api/attention-queries";
+ import { useRegisterActions } from "../../lib/actions";
+ import {
+ 	type AttentionQuickAnswer,
+@@ -54,15 +53,15 @@ import {
+ 	nextWaiting,
+ 	type WaitingEntry,
+ 	waitingEntryHref,
+-	waitingQueue,
+ } from "../../lib/inbox";
+ import { leaveThen } from "../../lib/leave-page";
+ import { overlayRoot, pushModal, trapTab } from "../../lib/modal";
++import { plainSnippet } from "../../lib/plain-snippet";
+ import { parseTitleCard } from "../../lib/title";
+ import { isApprovalText } from "../../lib/tool-approval";
+ import { useCoarsePointer } from "../../lib/viewport";
+ import { useNotifications } from "../../state/notifications";
+-import { indexStore, useIndex } from "../../state/stores";
++import { indexStore } from "../../state/stores";
+ import { closeOnCompact } from "../layout/pane-parts";
+ import { approvalLine } from "../thread/approval-title";
+ import { ConfirmCardView, useCardExpired } from "../thread/ConfirmCardView";
+@@ -71,6 +70,7 @@ import { Button, IconButton } from "../ui/primitives";
+ import { QuickAnswerBody, useAnswering, useQuickAnswer } from "./QuickAnswer";
+ import { Waited } from "./Waited";
+ import { waitingActionKey, waitingObject } from "./WaitingCard";
++import { useWaitingQueue } from "./waiting-queue";
+ 
+ interface OverlayState {
+ 	open: boolean;
+@@ -97,19 +97,6 @@ export function closeQuickAnswer(): void {
+ 	overlayStore.setState({ open: false });
+ }
+ 
+-/** 等你作答的队列（见 `waitingQueue`）：随线程索引、Bot 卡、通知与分钟钟更新。 */
+-export function useWaitingQueue(): WaitingEntry[] {
+-	const threads = useIndex((s) => s.threads);
+-	const notifications = useNotifications((s) => s.items);
+-	const waiting = useAttention().data?.waiting;
+-	const now = useSharedClock(60_000);
+-	return useMemo(
+-		() =>
+-			waitingQueue(Object.values(threads), waiting ?? [], notifications, now),
+-		[threads, waiting, notifications, now],
+-	);
+-}
+-
+ /** 标签页标题「(N) Oryn」与 PWA 角标；N 为 0 时去掉前缀、清掉角标。 */
+ export function useWaitingTitle(n: number): void {
+ 	useEffect(() => {
+@@ -613,9 +600,17 @@ export function QuickAnswerOverlay({
+ 	);
+ }
+ 
++/** 提问的正文：去掉排版记号的一段。 */
++export function questionText(e: WaitingEntry): string | undefined {
++	return e.question && plainSnippet(e.question.question).text;
++}
++
+ export function titleOf(e: WaitingEntry, t: TFunction): string {
+-	if (!e.card)
+-		return parseTitleCard(e.thread?.title ?? "").text || t("thread.untitled");
++	if (e.question) return questionText(e)?.split("\n", 1)[0] ?? "";
++	if (!e.card) {
++		const thread = e.thread ?? indexStore.getState().threads[e.threadId];
++		return parseTitleCard(thread?.title ?? "").text || t("thread.untitled");
++	}
+ 	// 确认卡写要动的对象，和首页、右侧栏同一句，不用帧里的标题
+ 	const mode = waitingAnswerOf(e.card);
+ 	return mode.kind === "confirm"
+@@ -724,7 +719,13 @@ function EntryBody({
+ }): ReactNode {
+ 	const { t } = useTranslation();
+ 	const title = titleOf(entry, t);
+-	const body = entry.card ? entry.card.summary : (entry.input?.body ?? "");
++	const body = entry.card
++		? entry.card.summary
++		: entry.resize
++			? entry.resize.reason
++			: (questionText(entry)?.split("\n").slice(1).join("\n").trim() ??
++				entry.input?.body ??
++				"");
+ 	const preview = approvalLine(undefined, body, t) ?? body;
+ 	const confirm = useMemo(
+ 		() => (quick ? confirmCardOf(entry) : null),
+@@ -744,12 +745,14 @@ function EntryBody({
+ 				</h3>
+ 				<Waited since={entry.since} now={now} className="shrink-0 text-2xs" />
+ 			</div>
+-			{(entry.card || desktop) && (
++			{(entry.card || entry.resize || desktop) && (
+ 				<p className="-mt-1 m-0 shrink-0 truncate text-muted text-xs">
+ 					{t(
+ 						entry.card
+ 							? waitingActionKey(entry.card)
+-							: "attention.action.desktop_ask",
++							: entry.resize
++								? "orbResize.inboxSection"
++								: "attention.action.desktop_ask",
+ 					)}
+ 				</p>
+ 			)}
+diff --git a/web/src/components/attention/WaitingCard.test.tsx b/web/src/components/attention/WaitingCard.test.tsx
+index b5aef4947..6f30d4364 100644
+--- a/web/src/components/attention/WaitingCard.test.tsx
++++ b/web/src/components/attention/WaitingCard.test.tsx
+@@ -173,32 +173,42 @@ describe("WaitingCard", () => {
+ 		},
+ 	);
+ 
+-	it("通知里的确认：标高风险、写明没显示全并能打开对话，批准按钮照样在", () => {
+-		mount(
+-			<WaitingCard
+-				item={w({
+-					kind: "worker",
+-					threadId: "T-9",
+-					notificationId: "ntf_1",
+-					quickAnswer: {
+-						question: "改配置 config.yml？",
+-						high: true,
+-						partial: true,
+-						options: [
+-							{ i: 0, label: "Yes", role: "yes" },
+-							{ i: 1, label: "No", role: "no" },
+-						],
+-					},
+-				})}
+-				now={NOW}
+-			/>,
+-		);
+-		expect(screen.getByText("高风险")).toBeVisible();
+-		expect(
+-			screen.getByRole("link", { name: "打开对话看全文" }),
+-		).toHaveAttribute("href", "/t/T-9");
+-		expect(screen.getByRole("button", { name: "是" })).toBeEnabled();
+-	});
++	it.each([
++		["对话里有全文，能打开去看", undefined, "/t/T-9"],
++		["对话里也没有，不指过去", true, undefined],
++	])(
++		"通知里的确认：标高风险、写明没显示全，批准按钮照样在；%s",
++		(_, fullTextUnavailable, href) => {
++			mount(
++				<WaitingCard
++					item={w({
++						kind: "worker",
++						threadId: "T-9",
++						notificationId: "ntf_1",
++						quickAnswer: {
++							question: "改配置 config.yml？",
++							high: true,
++							partial: true,
++							fullTextUnavailable,
++							options: [
++								{ i: 0, label: "Yes", role: "yes" },
++								{ i: 1, label: "No", role: "no" },
++							],
++						},
++					})}
++					now={NOW}
++				/>,
++			);
++			expect(screen.getByText("高风险")).toBeVisible();
++			expect(screen.getByText(/内容不完整/)).toBeVisible();
++			expect(
++				screen
++					.queryByRole("link", { name: "打开对话看全文" })
++					?.getAttribute("href"),
++			).toBe(href);
++			expect(screen.getByRole("button", { name: "是" })).toBeEnabled();
++		},
++	);
+ 
+ 	it("通知里的工具审批：按审批卡排，点一次就把那条通知的「Approve」交回去", async () => {
+ 		const sent: unknown[] = [];
+diff --git a/web/src/components/attention/waiting-queue.ts b/web/src/components/attention/waiting-queue.ts
+new file mode 100644
+index 000000000..ee920cc15
+--- /dev/null
++++ b/web/src/components/attention/waiting-queue.ts
+@@ -0,0 +1,37 @@
++/**
++ * 「等你的」只有这一份清单：收件箱、手机首页、快速作答列的是它，侧栏、标签页标题与角标写的是它的件数。
++ * 出错、做完没看的各数各的，不进来；服务器磁盘快满没有谁在等，也不算。规则见 `lib/inbox.ts` 的 `waitingQueue`。
++ */
++import { useMemo } from "react";
++import { useAttention } from "../../api/attention-queries";
++import type { Schemas } from "../../api/client";
++import { useOwnerQuestions } from "../../api/owner-question-queries";
++import { useSharedClock } from "../../lib/clock";
++import { type WaitingEntry, waitingQueue } from "../../lib/inbox";
++import { useNotifications } from "../../state/notifications";
++import { useIndex } from "../../state/stores";
++
++const NONE: readonly Schemas["AttentionWaiting"][] = [];
++
++export function useWaitingQueue(): readonly WaitingEntry[] {
++	const threads = useIndex((s) => s.threads);
++	const orbs = useIndex((s) => s.orbs);
++	const notifications = useNotifications((s) => s.items);
++	const waiting = useAttention().data?.waiting ?? NONE;
++	const questions = useOwnerQuestions();
++	const now = useSharedClock(60_000);
++	return useMemo(
++		() =>
++			waitingQueue(
++				{
++					threads,
++					waiting,
++					questions,
++					resizes: Object.values(orbs).flatMap((o) => o.resize ?? []),
++				},
++				notifications,
++				now,
++			),
++		[threads, orbs, waiting, questions, notifications, now],
++	);
++}
+diff --git a/web/src/components/layout/AssistantPane.tsx b/web/src/components/layout/AssistantPane.tsx
+index 773868c60..0bc1835ca 100644
+--- a/web/src/components/layout/AssistantPane.tsx
++++ b/web/src/components/layout/AssistantPane.tsx
+@@ -72,6 +72,7 @@ import { openShellDialog } from "../../state/shell-dialog";
+ import { useIndex } from "../../state/stores";
+ import { AssistantMark } from "../assistant/AssistantMark";
+ import { useBotName } from "../assistant/bot-name";
++import { useWaitingQueue } from "../attention/waiting-queue";
+ import { MemberStack } from "../room/members";
+ import { assistantRowGroups } from "../thread/thread-row-menu";
+ 
+@@ -81,7 +82,6 @@ import { Icon } from "../ui/icons";
+ import { describeError, IconButton, ThreadStateIcon } from "../ui/primitives";
+ import { EmptyLine } from "../ui/QueryState";
+ import { hoverCard } from "./hover-card/target";
+-import { useInboxCounts } from "./inbox-counts";
+ import {
+ 	CardGlyph,
+ 	closeOnCompact,
+@@ -648,7 +648,7 @@ const BotWorkers = memo(function BotWorkers({
+ /** 「N 件等你」：与线程分区收件箱入口的「等你的」同一个数，链到收件箱；N 为 0 时不渲染。写法同线程分区的收件箱入口（数字已在文案里，不再加计数签）。 */
+ function AttentionEntry(): ReactNode {
+ 	const { t } = useTranslation();
+-	const count = useInboxCounts().you;
++	const count = useWaitingQueue().length;
+ 	if (count === 0) return null;
+ 	return (
+ 		<div className="focus-inset shrink-0 px-2 pb-1">
+diff --git a/web/src/components/layout/ThreadsPane.test.tsx b/web/src/components/layout/ThreadsPane.test.tsx
+index 1374c9884..df57a05d0 100644
+--- a/web/src/components/layout/ThreadsPane.test.tsx
++++ b/web/src/components/layout/ThreadsPane.test.tsx
+@@ -20,7 +20,7 @@ import { botCards } from "../../lib/attention";
+ import { confirmStore } from "../../lib/confirm";
+ import { installContextMenu } from "../../lib/context-menu/dispatch";
+ import { closeContextMenu } from "../../lib/context-menu/store";
+-import { inboxCounts } from "../../lib/inbox";
++import { inboxItems } from "../../lib/inbox";
+ import { parseTitleCard } from "../../lib/title";
+ import {
+ 	threads as fixtureThreads,
+@@ -365,13 +365,13 @@ describe("线程分区（M9 / M9.6）", () => {
+ 		);
+ 	}
+ 
+-	it("同一线程在「需要你」和项目里同步选中，折叠再展开仍选中", () => {
++	it("同一线程在「等你的线程」和项目里同步选中，折叠再展开仍选中", () => {
+ 		indexStore.getState().setAll([th("ask", { state: "awaiting_input" })], 1);
+ 		mount();
+ 		fireEvent.click(screen.getAllByText("ask")[0] as HTMLElement);
+ 		const selected = () => screen.getAllByRole("link", { current: "page" });
+ 		expect(selected()).toHaveLength(2);
+-		const fold = screen.getByRole("button", { name: /需要你/ });
++		const fold = screen.getByRole("button", { name: /等你的线程/ });
+ 		fireEvent.click(fold);
+ 		expect(selected()).toHaveLength(1);
+ 		fireEvent.click(fold);
+@@ -640,27 +640,34 @@ describe("线程分区（M9 / M9.6）", () => {
+ 		expect(within(stack()).queryAllByRole("link")).toEqual([]);
+ 	});
+ 
+-	it("「需要你」分组在最上、子线程平铺；父行状态图标上卷；收件箱入口角标（计入 Bot 卡）", async () => {
++	it("等你的线程与出错的两组在最上、子线程平铺；父行状态图标上卷；收件箱入口写几件在等你（计入 Bot 卡与提问）", async () => {
+ 		mount();
+-		const group = screen
+-			.getByRole("button", { name: /需要你/ })
+-			.closest("div.mb-2") as HTMLElement;
+-		const hrefs = within(group)
+-			.getAllByRole("link")
+-			.map((a) => a.getAttribute("href"));
+-		// 等待输入在前（置顶线程与 Space 派生的线程），出错在后（含孙线程与工作区恢复失败的线程，M39）
+-		expect(hrefs).toEqual(
++		const group = (name: string) =>
++			screen.getByRole("button", { name }).closest("div.mb-2") as HTMLElement;
++		const hrefs = (g: HTMLElement) =>
++			within(g)
++				.getAllByRole("link")
++				.map((a) => a.getAttribute("href"));
++		// 标题上没有数：这里只列线程，和收件箱的件数对不上
++		const asking = group("等你的线程");
++		const failed = group("出错");
++		// 含置顶线程与 Space 派生的线程
++		expect(hrefs(asking)).toEqual(
++			[M9_IDS.spaceNeedsYou, "T-0193a1b2-0000-7000-8000-00000000a004"].map(
++				(id) => `/t/${id}`,
++			),
++		);
++		// 含孙线程与工作区恢复失败的线程（M39）
++		expect(hrefs(failed)).toEqual(
+ 			[
+-				M9_IDS.spaceNeedsYou,
+-				"T-0193a1b2-0000-7000-8000-00000000a004",
+ 				"T-0193a1b2-0000-7000-8000-00000000a0f1",
+ 				"T-0193a1b2-0000-7000-8000-00000000a005",
+ 				M39_IDS.restoreFailed,
+ 			].map((id) => `/t/${id}`),
+ 		);
+-		// 分组排在空间分组之前
++		// 排在空间分组之前
+ 		const scroll = screen.getByTestId("threads-scroll");
+-		expect(scroll.firstElementChild).toBe(group);
++		expect([...scroll.children].slice(0, 2)).toEqual([asking, failed]);
+ 		// 孙线程出错 → 主线程（祖父）行在项目分组里显示出错
+ 		const main = within(scroll)
+ 			.getAllByRole("link")
+@@ -672,15 +679,15 @@ describe("线程分区（M9 / M9.6）", () => {
+ 		expect(entry).toHaveAttribute("href", "/inbox");
+ 		const cards = botCards(server.attention.snapshot("").waiting).length;
+ 		expect(cards).toBeGreaterThan(0);
+-		const { you, news } = inboxCounts(
+-			fixtureThreads.filter((t) => !t.archivedAt),
+-			Date.now(),
+-			cards + server.ownerQuestions.open.length,
+-		);
++		const threads = inboxItems(fixtureThreads, Date.now());
++		const you =
++			threads.filter((i) => i.state === "you").length +
++			cards +
++			server.ownerQuestions.open.length;
++		// 出错的不算在等你的数里
++		expect(threads.some((i) => i.state === "stopped")).toBe(true);
+ 		await waitFor(() =>
+-			expect(entry).toHaveAccessibleName(
+-				`收件箱，${you} 件等你，${news} 个新结果`,
+-			),
++			expect(entry).toHaveAccessibleName(`收件箱，${you} 件等你`),
+ 		);
+ 	});
+ 
+diff --git a/web/src/components/layout/ThreadsPane.tsx b/web/src/components/layout/ThreadsPane.tsx
+index 4ac48aa0f..51c2ae21f 100644
+--- a/web/src/components/layout/ThreadsPane.tsx
++++ b/web/src/components/layout/ThreadsPane.tsx
+@@ -50,6 +50,7 @@ import { openShellDialog } from "../../state/shell-dialog";
+ import { TAIL_ENTRIES, useIndex } from "../../state/stores";
+ import { uiStore, useUi } from "../../state/ui";
+ import { Waited } from "../attention/Waited";
++import { useWaitingQueue } from "../attention/waiting-queue";
+ import { useThreadFace } from "../rail/thread-face";
+ import { useSpaceWaiting } from "../space/space-waiting";
+ import { approvalLine } from "../thread/approval-title";
+@@ -62,7 +63,6 @@ import { Icon } from "../ui/icons";
+ import { IconButton, ThreadStateIcon } from "../ui/primitives";
+ import { EmptyLine } from "../ui/QueryState";
+ import { hoverCard } from "./hover-card/target";
+-import { useInboxCounts } from "./inbox-counts";
+ import {
+ 	CardGlyph,
+ 	CountPill,
+@@ -1084,26 +1084,17 @@ const SpaceRow = memo(function SpaceRow({
+ });
+ 
+ /**
+- * 收件箱入口（搜索框下的固定行，手机下沉侧栏同样可见）：侧栏里唯一写数字的待办，分「等你的」与「新结果」（已完成未读、出错），
+- * 一件事只算在一边（见 `useInboxCounts`）。
++ * 收件箱入口（搜索框下的固定行，手机下沉侧栏同样可见）：只写有几件在等你（`useWaitingQueue`）。做完没看的与出错的不算，在收件箱里分节看。
+  */
+ function InboxEntry(): ReactNode {
+ 	const { t } = useTranslation();
+-	const { you, news } = useInboxCounts();
++	const you = useWaitingQueue().length;
+ 	return (
+ 		<NavLink
+ 			to="/inbox"
+ 			data-testid="inbox-entry"
+ 			aria-label={
+-				you + news > 0
+-					? [
+-							t("inbox.title"),
+-							you > 0 && t("inbox.waiting", { count: you }),
+-							news > 0 && t("inbox.news", { count: news }),
+-						]
+-							.filter(Boolean)
+-							.join(t("inbox.entryJoin"))
+-					: undefined
++				you > 0 ? t("attention.entryLabel", { count: you }) : undefined
+ 			}
+ 			onClick={closeOnCompact}
+ 			className={NAV_ROW}
+@@ -1115,15 +1106,20 @@ function InboxEntry(): ReactNode {
+ 					{t("inbox.waiting", { count: you })}
+ 				</span>
+ 			)}
+-			{news > 0 && (
+-				<span className="shrink-0 font-normal text-2xs text-muted tabular-nums">
+-					{t("inbox.news", { count: news })}
+-				</span>
+-			)}
+ 		</NavLink>
+ 	);
+ }
+ 
++/** 置顶的两组：在等你回答的，和出错停下的。 */
++const NEEDS_YOU = [
++	{
++		state: "awaiting_input",
++		title: "sidebar.waitingThreads",
++		icon: "handPalm",
++	},
++	{ state: "error", title: "inbox.sections.stopped", icon: "alert" },
++] as const;
++
+ function inThreadsPane(th: Thread) {
+ 	return th.kind !== "assistant" || Boolean(th.projectId);
+ }
+@@ -1221,19 +1217,25 @@ const ThreadList = memo(function ThreadList({
+ 				<InboxEntry />
+ 			</div>
+ 			<div data-testid="threads-scroll" className={PANE_SCROLL}>
+-				{groups.needsYou.length > 0 && (
+-					<Group
+-						title={t("sidebar.needsYou")}
+-						icon={<GroupIcon name="handPalm" />}
+-						count={groups.needsYou.length}
+-					>
+-						{() =>
+-							groups.needsYou.map((th) => (
+-								<ThreadRow key={th.id} thread={th} now={now} inbox />
+-							))
+-						}
+-					</Group>
+-				)}
++				{/* 只列线程，和收件箱的件数对不上，所以不写数 */}
++				{NEEDS_YOU.map(({ state, title, icon }) => {
++					const list = groups.needsYou.filter((th) => th.state === state);
++					return (
++						list.length > 0 && (
++							<Group
++								key={state}
++								title={t(title)}
++								icon={<GroupIcon name={icon} />}
++							>
++								{() =>
++									list.map((th) => (
++										<ThreadRow key={th.id} thread={th} now={now} inbox />
++									))
++								}
++							</Group>
++						)
++					);
++				})}
+ 				<SpacesGroup
+ 					spaces={spaces ?? []}
+ 					threads={threads}
+diff --git a/web/src/components/layout/inbox-counts.ts b/web/src/components/layout/inbox-counts.ts
+deleted file mode 100644
+index 85772e615..000000000
+--- a/web/src/components/layout/inbox-counts.ts
++++ /dev/null
+@@ -1,49 +0,0 @@
+-import { useMemo } from "react";
+-import { useAttention } from "../../api/attention-queries";
+-import type { Schemas, Thread } from "../../api/client";
+-import { useOwnerQuestions } from "../../api/owner-question-queries";
+-import { botCards } from "../../lib/attention";
+-import { type InboxCounts, inboxCounts } from "../../lib/inbox";
+-import { useIndex } from "../../state/stores";
+-import { useNow } from "./pane-parts";
+-
+-/** agent 申请换 orb 配置、还等主人批准的一条，与提出它的线程。 */
+-export interface PendingResize {
+-	resize: Schemas["OrbResize"];
+-	thread: Thread;
+-}
+-
+-/** 全部等批准的换配置申请，先申请的在前。申请挂在 orb 上，不改线程状态，所以在这里单独列出。 */
+-export function usePendingResizes(): readonly PendingResize[] {
+-	const orbs = useIndex((s) => s.orbs);
+-	const threads = useIndex((s) => s.threads);
+-	return useMemo(() => {
+-		const out: PendingResize[] = [];
+-		for (const { resize } of Object.values(orbs)) {
+-			if (resize?.state !== "pending") continue;
+-			const thread = threads[resize.threadId];
+-			if (thread && !thread.archivedAt) out.push({ resize, thread });
+-		}
+-		return out.sort((a, b) => a.resize.createdAt - b.resize.createdAt);
+-	}, [orbs, threads]);
+-}
+-
+-/** 只在收件箱里处理的几类：协调者的提问、换配置申请、服务器磁盘快满。 */
+-export function useInboxOnly(): number {
+-	const diskLow = useAttention().data?.diskLow;
+-	return (
+-		(diskLow ? 1 : 0) + useOwnerQuestions().length + usePendingResizes().length
+-	);
+-}
+-
+-/** 收件箱的两个数，线程分区与助手分区的入口共用。等你的 = 等待回答的线程 + Bot 的卡 + 协调者的提问 + 换配置申请 + 服务器磁盘快满。 */
+-export function useInboxCounts(): InboxCounts {
+-	const threads = useIndex((s) => s.threads);
+-	const now = useNow();
+-	const attention = useAttention().data;
+-	const cards = botCards(attention?.waiting ?? []).length + useInboxOnly();
+-	return useMemo(
+-		() => inboxCounts(Object.values(threads), now, cards),
+-		[threads, now, cards],
+-	);
+-}
+diff --git a/web/src/components/space/question-asker.ts b/web/src/components/space/question-asker.ts
+new file mode 100644
+index 000000000..197dd6d1c
+--- /dev/null
++++ b/web/src/components/space/question-asker.ts
+@@ -0,0 +1,18 @@
++import type { OwnerQuestion } from "../../api/owner-question-queries";
++import { useSpaces } from "../../api/space-queries";
++import { PRIMARY_BOT_ID, threadBotId } from "../../lib/bots";
++import { useIndex } from "../../state/stores";
++import { useBotName } from "../assistant/bot-name";
++
++/** 提问的人叫什么：Space 协调者写 Space 名，其余写 Bot 名。 */
++export function useAskerName(q: OwnerQuestion | undefined): string {
++	const spaces = useSpaces().data?.spaces;
++	const thread = useIndex((s) => (q ? s.threads[q.threadId] : undefined));
++	const bot = useBotName(
++		thread ? threadBotId(thread) : PRIMARY_BOT_ID,
++		q !== undefined && !q.spaceId,
++	);
++	return q?.spaceId
++		? (spaces?.find((s) => s.id === q.spaceId)?.name ?? "")
++		: bot;
++}
+diff --git a/web/src/components/thread/UiRequestCard.test.tsx b/web/src/components/thread/UiRequestCard.test.tsx
+index 8299bdb54..b7514ced6 100644
+--- a/web/src/components/thread/UiRequestCard.test.tsx
++++ b/web/src/components/thread/UiRequestCard.test.tsx
+@@ -12,6 +12,7 @@ import type { ExtensionUiRequest } from "../../omp/types";
+ import { sendAskAnswer } from "../../state/ask-send";
+ import { getThreadStore, resetThreadStores } from "../../state/stores";
+ import { uiStore } from "../../state/ui";
++import { OutsideContext } from "./ApprovalFooter";
+ import { UiRequestCard } from "./UiRequestCard";
+ 
+ vi.mock("../../state/ask-send", async (importOriginal) => ({
+@@ -280,14 +281,27 @@ describe("UiRequestCard：助手的确认卡（M19）", () => {
+ 			"改动太大只有字节数",
+ 			{ kind: "config_put", diff: { path: "config.yml", omitted: true } },
+ 		],
+-	])("%s：写明内容不完整，仍可以批准或拒绝", (_, c) => {
++	])("%s：对话里只能拒绝；对话以外照样能批，写明内容不完整", (_, c) => {
+ 		const req = {
+ 			...base,
+ 			id: "cfm_cut",
+ 			oryn: { action: "write_skill", card: c },
+ 		};
+-		card(req);
++		const { unmount } = card(req);
++		expect(screen.getByText("内容不完整，只能拒绝。")).toBeVisible();
++		expect(screen.getByRole("button", { name: "拒绝" })).toBeVisible();
++		expect(screen.queryByRole("button", { name: /允许|修改/ })).toBeNull();
++		unmount();
++		render(
++			<QueryClientProvider client={new QueryClient()}>
++				<OutsideContext value="/t/T-ui">
++					<UiRequestCard threadId="T-ui" req={req} queued={0} />
++				</OutsideContext>
++			</QueryClientProvider>,
++		);
+ 		expect(screen.getByText("内容不完整。")).toBeVisible();
++		// 对话里也没有全文，不引主人过去看
++		expect(screen.queryByRole("link", { name: "打开对话看全文" })).toBeNull();
+ 		expect(screen.getByRole("button", { name: "拒绝" })).toBeVisible();
+ 		vi.spyOn(performance, "now").mockReturnValue(1e9);
+ 		fireEvent.click(screen.getByRole("button", { name: /允许|修改/ }));
+diff --git a/web/src/components/thread/UiRequestCard.tsx b/web/src/components/thread/UiRequestCard.tsx
+index ccc13408f..7cefc248d 100644
+--- a/web/src/components/thread/UiRequestCard.tsx
++++ b/web/src/components/thread/UiRequestCard.tsx
+@@ -15,6 +15,7 @@ import {
+ 	createContext,
+ 	type ReactNode,
+ 	type RefObject,
++	use,
+ 	useContext,
+ 	useEffect,
+ 	useRef,
+@@ -64,7 +65,7 @@ import { Badge } from "../ui/data";
+ import { IdentityAvatar } from "../ui/IdentityAvatar";
+ import { Icon, type IconName } from "../ui/icons";
+ import { Button, TextArea, TextInput } from "../ui/primitives";
+-import { ApprovalFooter, LevelBadge } from "./ApprovalFooter";
++import { ApprovalFooter, LevelBadge, OutsideContext } from "./ApprovalFooter";
+ import { Incomplete, useParams } from "./ApprovalParams";
+ import { AskBody, AskStepper, OPTION, OPTION_IDLE } from "./AskBody";
+ import { AskFormBody } from "./AskFormView";
+@@ -236,6 +237,8 @@ export function ConfirmBody({
+ 	);
+ 	const incomplete =
+ 		card?.paramsTruncated === true || card?.diff?.omitted === true;
++	// 对话里也没有全文，只能拒绝；对话以外照样能批，写明内容不完整（主人定的）
++	const blocked = use(OutsideContext) === null && incomplete;
+ 	// /omfg 的 confirm 在 message 尾部拼着候选规则全文：拆出来用规则卡展示
+ 	const ruled = card ? null : splitConfirmRule(req.message);
+ 	const level = card ? confirmLevel(card) : "mid";
+@@ -259,7 +262,7 @@ export function ConfirmBody({
+ 							{ruled ? ruled.message : req.message}
+ 						</p>
+ 					)}
+-					{incomplete && <Incomplete />}
++					{incomplete && <Incomplete denyOnly={blocked} />}
+ 					{ruled && (
+ 						<div className="max-h-48 overflow-y-auto rounded-md border border-border bg-panel/60 px-3 py-2.5">
+ 							<RuleCard rule={ruled.rule} />
+@@ -271,6 +274,7 @@ export function ConfirmBody({
+ 				armKey={params.unread ? `${req.id}:unread` : req.id}
+ 				onReadAll={params.unread ? () => params.setOpen(true) : undefined}
+ 				level={level}
++				blocked={blocked}
+ 				deny={card ? undefined : t("common.no")}
+ 				approve={verb ? t(`ui.approval.verb.${verb}.ask`) : t("common.yes")}
+ 				sure={t(`ui.approval.verb.${verb ?? "allow"}.sure`)}
+diff --git a/web/src/i18n/locales/en.json b/web/src/i18n/locales/en.json
+index d7c195d55..3391a11e1 100644
+--- a/web/src/i18n/locales/en.json
++++ b/web/src/i18n/locales/en.json
+@@ -306,7 +306,7 @@
+ 		"projectThreads_one": "{{count}} thread",
+ 		"projectThreads_other": "{{count}} threads",
+ 		"profileAppearance": "Profile and appearance",
+-		"needsYou": "Needs you",
++		"waitingThreads": "Waiting threads",
+ 		"moreThreads_one": "{{count}} more thread",
+ 		"moreThreads_other": "{{count}} more threads",
+ 		"showFewer": "Show fewer"
+@@ -376,7 +376,7 @@
+ 		"byState": "By state",
+ 		"byProject": "By project",
+ 		"sections": {
+-			"you": "Needs you",
++			"you": "Waiting for you",
+ 			"ready": "Done, unread",
+ 			"stopped": "Errored",
+ 			"running": "Running"
+@@ -384,9 +384,9 @@
+ 		"forkOf": "From “{{title}}”",
+ 		"empty": "Nothing needs you",
+ 		"emptyHint": "Threads that are waiting for input, finished but unread, errored, or running show up here, along with cards your bots are waiting on.",
+-		"pending_one": "item needs you",
+-		"pending_other": "items need you",
+-		"allClear": "Nothing needs you right now",
++		"pending_one": "waiting for you",
++		"pending_other": "waiting for you",
++		"allClear": "Nothing is waiting for you",
+ 		"filter": "Filter by state",
+ 		"all": "All",
+ 		"reply": "Reply",
+@@ -408,11 +408,8 @@
+ 			"agent_start_failed": "The agent couldn't start",
+ 			"machine_lost": "The original environment can't be found"
+ 		},
+-		"entryJoin": ", ",
+ 		"waiting_one": "{{count}} waiting",
+-		"waiting_other": "{{count}} waiting",
+-		"news_one": "{{count}} new",
+-		"news_other": "{{count}} new"
++		"waiting_other": "{{count}} waiting"
+ 	},
+ 	"attention": {
+ 		"botSection": "Bots waiting on you",
+diff --git a/web/src/i18n/locales/zh-CN.json b/web/src/i18n/locales/zh-CN.json
+index 6e5af181c..078f56563 100644
+--- a/web/src/i18n/locales/zh-CN.json
++++ b/web/src/i18n/locales/zh-CN.json
+@@ -306,7 +306,7 @@
+ 		"projectThreads_one": "{{count}} 个线程",
+ 		"projectThreads_other": "{{count}} 个线程",
+ 		"profileAppearance": "个人资料与外观",
+-		"needsYou": "需要你",
++		"waitingThreads": "等你的线程",
+ 		"moreThreads_one": "还有 {{count}} 个线程",
+ 		"moreThreads_other": "还有 {{count}} 个线程",
+ 		"showFewer": "收起"
+@@ -376,7 +376,7 @@
+ 		"byState": "按状态",
+ 		"byProject": "按项目",
+ 		"sections": {
+-			"you": "等你处理",
++			"you": "等你",
+ 			"ready": "已完成未读",
+ 			"stopped": "出错",
+ 			"running": "运行中"
+@@ -384,9 +384,9 @@
+ 		"forkOf": "派生自「{{title}}」",
+ 		"empty": "没有需要你处理的",
+ 		"emptyHint": "等待输入、已完成未读、出错和运行中的线程，以及 Bot 等你处理的卡片，会出现在这里。",
+-		"pending_one": "项待你处理",
+-		"pending_other": "项待你处理",
+-		"allClear": "暂时没有要你处理的",
++		"pending_one": "件等你",
++		"pending_other": "件等你",
++		"allClear": "没有等你的",
+ 		"filter": "按状态筛选",
+ 		"all": "全部",
+ 		"reply": "去回复",
+@@ -408,11 +408,8 @@
+ 			"agent_start_failed": "agent 没能启动",
+ 			"machine_lost": "原来的环境已经找不到"
+ 		},
+-		"entryJoin": "，",
+ 		"waiting_one": "{{count}} 件等你",
+-		"waiting_other": "{{count}} 件等你",
+-		"news_one": "{{count}} 个新结果",
+-		"news_other": "{{count}} 个新结果"
++		"waiting_other": "{{count}} 件等你"
+ 	},
+ 	"attention": {
+ 		"botSection": "Bot 等你的",
+diff --git a/web/src/lib/inbox.test.ts b/web/src/lib/inbox.test.ts
+index 5ef52a0ee..0bf92062d 100644
+--- a/web/src/lib/inbox.test.ts
++++ b/web/src/lib/inbox.test.ts
+@@ -6,13 +6,13 @@ import {
+ 	groupByProject,
+ 	groupByState,
+ 	INBOX_GROUP_KEY,
+-	inboxCounts,
+ 	inboxItems,
+ 	inboxStateOf,
+ 	loadInboxGroupBy,
+ 	nextWaiting,
+ 	saveInboxGroupBy,
+ 	type WaitingEntry,
++	waitingEntryHref,
+ 	waitingInputOf,
+ 	waitingQueue,
+ } from "./inbox";
+@@ -36,6 +36,20 @@ function th(id: string, p: Partial<Thread> = {}): Thread {
+ 	};
+ }
+ 
++/** 只有线程与 Bot 卡的清单 */
++function queueOf(
++	threads: readonly Thread[],
++	waiting: readonly AttentionWaiting[],
++	items: Parameters<typeof waitingQueue>[1],
++	now: number,
++) {
++	return waitingQueue(
++		{ threads: Object.fromEntries(threads.map((t) => [t.id, t])), waiting },
++		items,
++		now,
++	);
++}
++
+ afterEach(() => localStorage.clear());
+ 
+ describe("收件箱分类", () => {
+@@ -130,27 +144,6 @@ describe("收件箱分类", () => {
+ 		]);
+ 	});
+ 
+-	it("等你的与新结果各算各的：一件事只在一边，运行中与被排除的不算", () => {
+-		expect(
+-			inboxCounts(
+-				[
+-					th("a", { state: "awaiting_input" }),
+-					th("b", { unread: true }),
+-					th("c", { state: "error" }),
+-					th("d", { state: "working" }),
+-					th("e", { state: "error", archivedAt: NOW }),
+-					th("f", { state: "error", snoozedUntil: NOW + 1 }),
+-					th("g"),
+-				],
+-				NOW,
+-				0,
+-			),
+-		).toEqual({ you: 1, news: 2 });
+-		expect(inboxCounts([th("a", { state: "awaiting_input" })], NOW, 2)).toEqual(
+-			{ you: 3, news: 0 },
+-		);
+-	});
+-
+ 	it("分组方式存 localStorage，非法值回落按状态", () => {
+ 		expect(loadInboxGroupBy()).toBe("state");
+ 		saveInboxGroupBy("project");
+@@ -161,7 +154,7 @@ describe("收件箱分类", () => {
+ });
+ 
+ describe("等你作答的队列", () => {
+-	type Note = Parameters<typeof waitingQueue>[2][number];
++	type Note = Parameters<typeof waitingQueue>[1][number];
+ 	const input = (
+ 		id: string,
+ 		threadId: string,
+@@ -193,7 +186,7 @@ describe("等你作答的队列", () => {
+ 	});
+ 
+ 	it("等得最久的在前：线程按进入等待的时刻、Bot 卡按挂出时刻混排；worker 卡、稍后提醒、协调对话不列", () => {
+-		const q = waitingQueue(
++		const q = queueOf(
+ 			[
+ 				th("new", { state: "awaiting_input", stateChangedAt: NOW - 60_000 }),
+ 				th("old", {
+@@ -226,12 +219,72 @@ describe("等你作答的队列", () => {
+ 		]);
+ 	});
+ 
++	it("协调者的提问与没批的换配置申请各算一件，和线程一起按等得最久排；批过的、归档线程的不算", () => {
++		const resize = (
++			id: string,
++			threadId: string,
++			p: Partial<Schemas["OrbResize"]> = {},
++		): Schemas["OrbResize"] => ({
++			id,
++			orbId: `orb-${id}`,
++			threadId,
++			fromType: "medium",
++			toType: "large",
++			reason: "",
++			state: "pending",
++			mode: "swap",
++			createdAt: NOW - 20_000,
++			...p,
++		});
++		const threads = {
++			a: th("a", { state: "awaiting_input", stateChangedAt: NOW - 10_000 }),
++			gone: th("gone", { archivedAt: NOW }),
++		};
++		const q = waitingQueue(
++			{
++				threads,
++				questions: [
++					{
++						id: "asq_1",
++						threadId: "chat",
++						spaceId: "spc_1",
++						question: "先做哪个？",
++						options: [],
++						multi: false,
++						createdAt: NOW - 30_000,
++						expiresAt: NOW + 1,
++					},
++				],
++				resizes: [
++					resize("r1", "a"),
++					resize("r2", "a", { state: "applied" }),
++					resize("r3", "gone"),
++				],
++			},
++			[],
++			NOW,
++		);
++		expect(q.map((e) => e.key)).toEqual([
++			"question:asq_1",
++			"resize:r1",
++			"thread:a",
++		]);
++		const href = (e: WaitingEntry) => waitingEntryHref(e, threads);
++		expect(q.map(href)).toEqual([
++			"/space/spc_1?question=asq_1",
++			"/t/a",
++			"/t/a",
++		]);
++		// 已经在提问的那个对话里：下一个不是它自己
++		expect(nextWaiting(q, "/space/spc_1", href)?.threadId).toBe("a");
++	});
++
+ 	it("这次等待的问题已在别处作答就出列（不等线程状态推送）；上一轮已解决的通知不影响新一轮等待", () => {
+ 		const threads = [
+ 			th("a", { state: "awaiting_input", stateChangedAt: NOW - 120_000 }),
+ 			th("b", { state: "awaiting_input", stateChangedAt: NOW - 60_000 }),
+ 		];
+-		const q = waitingQueue(
++		const q = queueOf(
+ 			threads,
+ 			[card("A-1", NOW - 5_000, { notificationId: "n-card" })],
+ 			[
+@@ -259,12 +312,12 @@ describe("等你作答的队列", () => {
+ 			input("n-a2", "a", { createdAt: NOW - 30_000, resolvedAt: NOW }),
+ 			input("n-a1", "a", { createdAt: NOW - 120_000 }),
+ 		];
+-		const q = waitingQueue([t], [], items, NOW);
++		const q = queueOf([t], [], items, NOW);
+ 		expect(q.map((e) => [e.key, e.input?.id])).toEqual([["thread:a", "n-a1"]]);
+ 		expect(waitingInputOf(items, t)?.id).toBe("n-a1");
+ 		// 两个都答掉才出列
+ 		const all = [items[0] as Note, { ...(items[1] as Note), resolvedAt: NOW }];
+-		expect(waitingQueue([t], [], all, NOW)).toEqual([]);
++		expect(queueOf([t], [], all, NOW)).toEqual([]);
+ 	});
+ 
+ 	it("上一问题刚解决、几秒内进入新一轮等待而新通知还没建出：不被上一条已解决的通知压掉；新通知到了就带上它", () => {
+@@ -276,13 +329,11 @@ describe("等你作答的队列", () => {
+ 			createdAt: NOW - 8_000,
+ 			resolvedAt: NOW - 5_000,
+ 		});
+-		const q = waitingQueue([t], [], [old], NOW);
++		const q = queueOf([t], [], [old], NOW);
+ 		expect(q.map((e) => e.key)).toEqual(["thread:a"]);
+ 		expect(q[0]?.input).toBeUndefined();
+ 		const fresh = input("n-new", "a", { createdAt: NOW - 1_000 });
+-		expect(waitingQueue([t], [], [fresh, old], NOW)[0]?.input?.id).toBe(
+-			"n-new",
+-		);
++		expect(queueOf([t], [], [fresh, old], NOW)[0]?.input?.id).toBe("n-new");
+ 	});
+ 
+ 	it("线程带这次等待的未解决 input 通知（最新一条）", () => {
+@@ -294,7 +345,7 @@ describe("等你作答的队列", () => {
+ 			input("n2", "a"),
+ 			input("n1", "a", { createdAt: NOW - 50_000 }),
+ 		];
+-		expect(waitingQueue([t], [], items, NOW)[0]?.input?.id).toBe("n2");
++		expect(queueOf([t], [], items, NOW)[0]?.input?.id).toBe("n2");
+ 		expect(waitingInputOf(items, t)?.id).toBe("n2");
+ 		expect(
+ 			waitingInputOf([input("n3", "a", { resolvedAt: NOW })], t),
+@@ -302,7 +353,7 @@ describe("等你作答的队列", () => {
+ 	});
+ 
+ 	it("下一个：当前落点之后循环，同一落点的其余项跳过；不在任何一项上时取等得最久的", () => {
+-		const q = waitingQueue(
++		const q = queueOf(
+ 			[
+ 				th("a", { state: "awaiting_input", stateChangedAt: NOW - 3_000 }),
+ 				th("b", { state: "awaiting_input", stateChangedAt: NOW - 2_000 }),
+@@ -362,7 +413,7 @@ describe("同一线程同时等着几件审批", () => {
+ 		const two = [ask("n2", edit, true), ask("n1", edit, true)];
+ 		expect(answerableOutside(two, thread, 2)).toBe(false);
+ 		expect(
+-			waitingQueue([thread], [], two, NOW)[0]?.input?.quickAnswer,
++			queueOf([thread], [], two, NOW)[0]?.input?.quickAnswer,
+ 		).toBeUndefined();
+ 	});
+ 
+diff --git a/web/src/lib/inbox.ts b/web/src/lib/inbox.ts
+index d82d45e3a..8a59bd3fe 100644
+--- a/web/src/lib/inbox.ts
++++ b/web/src/lib/inbox.ts
+@@ -4,7 +4,7 @@
+  * 四种状态：you = 等待输入；ready = 空闲且未读（做完了还没看）；stopped = 出错；running = 工作中 / 准备环境中。
+  * 空闲且已读的线程不列出。fork / 协调者派生的子线程各自按自己的状态分类（不并入父线程）。
+  */
+-import type { Thread } from "../api/client";
++import type { Schemas, Thread } from "../api/client";
+ import type { AppNotification as Notification } from "../state/notifications";
+ import {
+ 	type AttentionWaiting,
+@@ -12,6 +12,7 @@ import {
+ 	waitingHref,
+ 	waitingKey,
+ } from "./attention";
++import { assistantThreadPath } from "./bots";
+ import { isCoordinatorThread } from "./thread-kind";
+ 
+ /** 本地作答和服务端确认都会撤掉这条通知的答题入口。 */
+@@ -150,44 +151,26 @@ export function groupByProject<T extends InboxItem>(
+ 	}));
+ }
+ 
+-/** 侧栏收件箱入口的两个数，互不重叠：`you` 等你的，`news` 已完成未读与出错。运行中的不算。 */
+-export interface InboxCounts {
+-	you: number;
+-	news: number;
+-}
+-
+-/** `cards`：线程之外等你的（Bot 的卡、协调者的提问）。 */
+-export function inboxCounts(
+-	threads: readonly Thread[],
+-	now: number,
+-	cards: number,
+-): InboxCounts {
+-	const n = { you: cards, news: 0 };
+-	for (const t of threads) {
+-		const s = inboxStateOf(t, now);
+-		if (s === "you") n.you++;
+-		else if (s === "ready" || s === "stopped") n.news++;
+-	}
+-	return n;
+-}
+-
+ /**
+- * 等你作答的一项（快答浮层、「下一个等我的线程」、标签页标题计数共用）：等待输入的工作线程，或 Bot 卡（不含 worker，
+- * worker 本身就是这里列到的工作线程）。
++ * 在等你的一件事：等待输入的工作线程、Bot 卡（不含 worker，worker 本身就是这里列到的工作线程）、协调者或 Bot 的提问、
++ * 换配置申请。`thread` / `card` / `question` / `resize` 恰好有一个。
+  */
+ export interface WaitingEntry {
+-	/** 跨刷新不变的键：工作线程为 `thread:<id>`，Bot 卡同 `waitingKey` */
++	/** 跨刷新不变的键：`thread:<id>`、`question:<id>`、`resize:<id>`，Bot 卡同 `waitingKey` */
+ 	key: string;
+ 	threadId: string;
+ 	/**
+-	 * 等待起点，取服务端时间：工作线程取 `Thread.stateChangedAt`（进入 awaiting_input 的时刻），
+-	 * Bot 卡取 `AttentionWaiting.createdAt`（卡挂出的时刻）。
++	 * 等待起点，取服务端时间：工作线程取 `Thread.stateChangedAt`（进入 awaiting_input 的时刻），其余取挂出的时刻。
+ 	 */
+ 	since: number;
+ 	/** 工作线程 */
+ 	thread?: Thread;
+ 	/** Bot 卡 */
+ 	card?: AttentionWaiting;
++	/** 协调者或 Bot 用 `ask_owner` 提的问题 */
++	question?: Schemas["OwnerQuestion"];
++	/** agent 申请换 orb 配置 */
++	resize?: Schemas["OrbResize"];
+ 	/**
+ 	 * 工作线程这次等待的未解决 input 通知中最新的一条（一触作答与「在等什么」的来源）。同一线程可有几个待答请求并存，
+ 	 * 答掉一个后这里换成下一个；通知 store 只有最近 50 条，取不到（或新一轮的通知还没建出）时省略。
+@@ -195,6 +178,14 @@ export interface WaitingEntry {
+ 	input?: Notification;
+ }
+ 
++/** 清单的几个来源。 */
++export interface WaitingSources {
++	threads: Readonly<Record<string, Thread>>;
++	waiting?: readonly AttentionWaiting[];
++	questions?: readonly Schemas["OwnerQuestion"][];
++	resizes?: readonly Schemas["OrbResize"][];
++}
++
+ /**
+  * 通知与线程状态之间允许的先后差：input 通知与线程进入 awaiting_input 由服务端在同一时刻前后产生，
+  * 未解决的通知建得早于这个差的算上一轮遗留的。
+@@ -240,13 +231,12 @@ function answeredElsewhere(
+ }
+ 
+ /**
+- * 等你作答的队列：等得最久的在前（`since` 升序，同时刻按键）。每个工作线程一项（带这次等待最新的未解决请求），
+- * 计数口径同收件箱角标。另一端已经作答时（WS `notifications.resolved` 可能早于线程状态的 index.patch 到达）立即出列：
+- * 工作线程这次等待的请求都已解决（见 `answeredElsewhere`）、Bot 卡的通知已解决，都不再列。
++ * 在等你的清单：等得最久的在前（`since` 升序，同时刻按键）。每个工作线程一项（带这次等待最新的未解决请求），几题连着问也只算一件。
++ * 另一端已经作答时（WS `notifications.resolved` 可能早于线程状态的 index.patch 到达）立即出列：工作线程这次等待的请求都已
++ * 解决（见 `answeredElsewhere`）、Bot 卡的通知已解决，都不再列。换配置申请挂在 orb 上，不改线程状态，所以单独成一件。
+  */
+ export function waitingQueue(
+-	threads: readonly Thread[],
+-	waiting: readonly AttentionWaiting[],
++	{ threads, waiting = [], questions = [], resizes = [] }: WaitingSources,
+ 	notifications: readonly Notification[],
+ 	now: number,
+ ): WaitingEntry[] {
+@@ -258,7 +248,7 @@ export function waitingQueue(
+ 		else inputs.set(n.threadId, [n]);
+ 	}
+ 	const out: WaitingEntry[] = [];
+-	for (const thread of threads) {
++	for (const thread of Object.values(threads)) {
+ 		if (inboxStateOf(thread, now) !== "you") continue;
+ 		const mine = inputs.get(thread.id) ?? [];
+ 		const current = waitingInputOf(mine, thread);
+@@ -286,17 +276,41 @@ export function waitingQueue(
+ 			card,
+ 		});
+ 	}
++	for (const question of questions)
++		out.push({
++			key: `question:${question.id}`,
++			threadId: question.threadId,
++			since: question.createdAt,
++			question,
++		});
++	for (const resize of resizes) {
++		const thread = threads[resize.threadId];
++		if (resize.state === "pending" && thread && !thread.archivedAt)
++			out.push({
++				key: `resize:${resize.id}`,
++				threadId: resize.threadId,
++				since: resize.createdAt,
++				resize,
++			});
++	}
+ 	return out.sort((a, b) => a.since - b.since || a.key.localeCompare(b.key));
+ }
+ 
+-/** 一项的落点：工作线程到线程页，Bot 卡同卡片的「去处理」。 */
++/** 一项的落点：提问卡停在它那一张，Bot 卡同卡片的「去处理」，其余到线程页。 */
+ export function waitingEntryHref(
+ 	e: WaitingEntry,
+ 	threads: Readonly<Record<string, Thread>>,
+ ): string {
+-	return e.card
+-		? waitingHref(e.card, threads[e.card.threadId])
+-		: `/t/${e.threadId}`;
++	const thread = threads[e.threadId];
++	if (e.question) {
++		const path = e.question.spaceId
++			? `/space/${e.question.spaceId}`
++			: thread
++				? assistantThreadPath(thread)
++				: `/assistant/${encodeURIComponent(e.threadId)}`;
++		return `${path}?question=${e.question.id}`;
++	}
++	return e.card ? waitingHref(e.card, thread) : `/t/${e.threadId}`;
+ }
+ 
+ /**
+@@ -311,8 +325,9 @@ export function nextWaiting(
+ ): WaitingEntry | null {
+ 	const places = new Map<string, WaitingEntry>();
+ 	for (const e of queue) {
+-		const href = hrefOf(e);
+-		if (!places.has(href)) places.set(href, e);
++		// 提问卡的地址带着是哪一张，落点仍是那个对话
++		const [place = ""] = hrefOf(e).split("?");
++		if (!places.has(place)) places.set(place, e);
+ 	}
+ 	const hrefs = [...places.keys()];
+ 	const at = hrefs.indexOf(current);
+diff --git a/web/src/pages/HomePage.tsx b/web/src/pages/HomePage.tsx
+index 3a38983d7..0430fb0d2 100644
+--- a/web/src/pages/HomePage.tsx
++++ b/web/src/pages/HomePage.tsx
+@@ -50,6 +50,7 @@ import {
+ import { hasOrbProvider, hasRunner, useModelGate } from "../api/setup-needs";
+ import { createAssistantConversation } from "../api/space-queries";
+ import { HomeWaiting } from "../components/attention/HomeWaiting";
++import { useWaitingQueue } from "../components/attention/waiting-queue";
+ import { BoxOptions } from "../components/boxes/BoxOptions";
+ import { boxLabel } from "../components/boxes/box-model";
+ import {
+@@ -65,7 +66,6 @@ import {
+ 	useDraftAttachments,
+ 	useDraftSync,
+ } from "../components/composer/useDraftAttachments";
+-import { useInboxCounts } from "../components/layout/inbox-counts";
+ import { SetupGuide } from "../components/SetupNeeds";
+ import { useRegisterActions } from "../lib/actions";
+ 
+@@ -321,7 +321,7 @@ export function HomePage(): ReactNode {
+ 	const navigate = useNavigate();
+ 	const bp = useBreakpoint();
+ 	const compact = bp === "compact";
+-	const { you } = useInboxCounts();
++	const you = useWaitingQueue().length;
+ 	const sidebarToggle = useSidebarToggleShown();
+ 	// 桌面 App 无系统标题栏：首页是最右侧（侧栏没展开时也是最左侧）的表面，页头承载窗口控件
+ 	const chrome = useChromeSides();
+diff --git a/web/src/pages/InboxPage.test.tsx b/web/src/pages/InboxPage.test.tsx
+index b5fed72ba..cca873918 100644
+--- a/web/src/pages/InboxPage.test.tsx
++++ b/web/src/pages/InboxPage.test.tsx
+@@ -15,7 +15,7 @@ import {
+ import { MemoryRouter } from "react-router";
+ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+ import type { Orb, Thread } from "../api/client";
+-import { useInboxCounts } from "../components/layout/inbox-counts";
++import { useWaitingQueue } from "../components/attention/waiting-queue";
+ import { ownerQuestions, projects } from "../mock/fixtures";
+ import { resetNotifyMock } from "../mock/notify";
+ import { MockServer } from "../mock/server";
+@@ -162,12 +162,12 @@ describe("收件箱页", () => {
+ 		expect(row).toHaveTextContent("跑构建");
+ 		expect(row).toHaveTextContent(/medium.*large/);
+ 		const qc = new QueryClient();
+-		const { result } = renderHook(() => useInboxCounts(), {
++		const { result } = renderHook(() => useWaitingQueue(), {
+ 			wrapper: ({ children }) => (
+ 				<QueryClientProvider client={qc}>{children}</QueryClientProvider>
+ 			),
+ 		});
+-		expect(result.current.you).toBe(1);
++		expect(result.current).toHaveLength(1);
+ 	});
+ 
+ 	it("按状态分节，行带意图行与派生来源，点行进线程；切到按项目并记住", async () => {
+@@ -379,7 +379,7 @@ describe("收件箱页", () => {
+ 		);
+ 	});
+ 
+-	it("服务器磁盘快满：单独一节，空间恢复后消失", async () => {
++	it("服务器磁盘快满：在最上面提醒，不算有事等你；空间恢复后消失", async () => {
+ 		attention = {
+ 			...EMPTY,
+ 			diskLow: { freeBytes: 21_474_836_480, totalBytes: 536_870_912_000 },
+@@ -388,7 +388,7 @@ describe("收件箱页", () => {
+ 		expect(
+ 			await screen.findByRole("link", { name: /服务器磁盘只剩 20.0 GB/ }),
+ 		).toHaveAttribute("href", "/settings/server");
+-		expect(screen.queryByTestId("inbox-empty")).toBeNull();
++		expect(await screen.findByTestId("inbox-empty")).toBeVisible();
+ 		unmount();
+ 		attention = EMPTY;
+ 		mount();
+diff --git a/web/src/pages/InboxPage.tsx b/web/src/pages/InboxPage.tsx
+index ea4fcf3c1..f48b8ac12 100644
+--- a/web/src/pages/InboxPage.tsx
++++ b/web/src/pages/InboxPage.tsx
+@@ -1,15 +1,16 @@
+ /**
+  * 收件箱 `/inbox`：跨线程的「需要你」分诊台，数据取实时线程索引与通知 store（随 index.patch / WS 通知变化，不另拉接口）。
+  * 分类规则见 `lib/inbox.ts`：等你处理 → 出错 → 已完成未读 → 运行中（按紧急程度），节内按最后活动新的在前；空闲且已读的不列。
+- * 页面自上而下：摘要（待处理数 + 状态筛选胶囊，筛选只在本页生效）→ 分节。页头的分段按钮切换「按状态 / 按项目」分组，选择存 localStorage。
++ * 页面自上而下：服务器磁盘快满的提醒（没有谁在等，不算数）→ 摘要（几件在等你 + 状态筛选胶囊，筛选只在本页生效）→ 分节。
++ * 大数字与侧栏、首页、标签页标题是同一份清单的件数（`useWaitingQueue`）；出错、做完没看的只在胶囊和分节上各写各的。页头的分段按钮切换「按状态 / 按项目」分组，选择存 localStorage。
+  * 每行写明它在等你什么：等你处理 = 最近一条未作答的 `input` 通知正文（问题原文）；已完成未读 = 最近的 `done` 通知正文；
+  * 出错 = `thread.error.reason`，没有时取最近的 `error` 通知；运行中 = 当前意图（`activity`）。通知 store 只有最近 50 条，取不到就不显示预览。
+  * 按状态分组时「等你处理」是独立卡片（主角），其余各节是一块面板列表；按项目分组时每个项目一块面板。
+  * 已完成未读与出错的行悬停时可标为已读 / 归档；无悬停的设备不显示（线程页照样能做）。
+  * M48：「等你处理」之后是「Bot 等你的」（跨 Bot 的确认卡 / 守门人卡 / 待答请求，`useAttention()` 的 `waiting` 去掉 worker——
+  * Bot 派出的工作线程本来就在「等你处理」节里，行上带派出它的 Bot 小头像）；页面末尾是「接下来」（定时、研究话题）与
+- * 「在等的事件」（GitHub 触发），不进 `INBOX_ORDER`、不受筛选影响。摘要的待处理数、「等你处理」胶囊与空态都计入 Bot 卡。
+- * agent 申请换 orb 配置（`usePendingResizes`）也算等你处理，单独一节，点行进线程批准；服务器磁盘快满（`diskLow`）同样单独一节。
++ * 「在等的事件」（GitHub 触发），不进 `INBOX_ORDER`、不受筛选影响。
++ * agent 申请换 orb 配置也算等你，单独一节，点行进线程批准。
+  * 页头与项目页、设置页同形：可拖动、按需放 ChromeLead / 侧栏开关 / 窗口控件。
+  */
+ 
+@@ -26,18 +27,14 @@ import { useTranslation } from "react-i18next";
+ import { Link, useNavigate } from "react-router";
+ import { useAttention } from "../api/attention-queries";
+ import type { Project, Thread, ThreadState } from "../api/client";
+-import {
+-	type OwnerQuestion,
+-	useOwnerQuestions,
+-	useOwnerQuestionsQuery,
+-} from "../api/owner-question-queries";
++import { useOwnerQuestionsQuery } from "../api/owner-question-queries";
+ import { useProjects } from "../api/queries";
+ import { type Space, useSpaces } from "../api/space-queries";
+ import { useBotName } from "../components/assistant/bot-name";
+ import { QuickAnswer } from "../components/attention/QuickAnswer";
+ import { UpcomingList } from "../components/attention/UpcomingList";
+ import { WaitingList } from "../components/attention/WaitingCard";
+-import { usePendingResizes } from "../components/layout/inbox-counts";
++import { useWaitingQueue } from "../components/attention/waiting-queue";
+ import { PageHeader, PageTop } from "../components/layout/PageHeader";
+ import { PAGE_LIST, PAGE_PAD } from "../components/layout/page-width";
+ import { CountPill, useNow } from "../components/layout/pane-parts";
+@@ -56,13 +53,8 @@ import {
+ 	tabClass,
+ } from "../components/ui/primitives";
+ import { LoadError, Skeleton } from "../components/ui/QueryState";
+-import { botCards, diskLowTitle } from "../lib/attention";
+-import {
+-	assistantThreadPath,
+-	PRIMARY_BOT_ID,
+-	threadBotId,
+-	workThreadPath,
+-} from "../lib/bots";
++import { diskLowTitle } from "../lib/attention";
++import { PRIMARY_BOT_ID, threadBotId, workThreadPath } from "../lib/bots";
+ import { useContextTarget } from "../lib/context-menu/registry";
+ import { isDesktopAsk } from "../lib/desktop-ask";
+ import { formatRelative } from "../lib/format";
+@@ -79,6 +71,8 @@ import {
+ 	loadInboxGroupBy,
+ 	saveInboxGroupBy,
+ 	unclear,
++	type WaitingEntry,
++	waitingEntryHref,
+ } from "../lib/inbox";
+ import { useListPresence } from "../lib/list-presence";
+ import { plainError } from "../lib/model-error";
+@@ -147,22 +141,20 @@ function previewsOf(items: readonly AppNotification[]): Previews {
+ 
+ /** 一条待答的提问：整行打开提问的对话，问题按排版显示，其中的链接单独能点。 */
+ function QuestionRow({
++	entry,
+ 	q,
+ 	space,
+ }: {
+-	q: OwnerQuestion;
++	entry: WaitingEntry;
++	q: NonNullable<WaitingEntry["question"]>;
+ 	space: Space | undefined;
+ }): ReactNode {
+ 	const { t } = useTranslation();
+-	const thread = useIndex((s) => s.threads[q.threadId]);
++	const threads = useIndex((s) => s.threads);
++	const thread = threads[q.threadId];
+ 	const botId = q.spaceId || !thread ? PRIMARY_BOT_ID : threadBotId(thread);
+ 	const bot = useBotName(botId, !q.spaceId);
+-	const path = q.spaceId
+-		? `/space/${q.spaceId}`
+-		: thread
+-			? assistantThreadPath(thread)
+-			: `/assistant/${encodeURIComponent(q.threadId)}`;
+-	const home = `${path}?question=${q.id}`;
++	const home = waitingEntryHref(entry, threads);
+ 	return (
+ 		<li>
+ 			{/* 链接铺满整行，问题里的链接浮在它上面 */}
+@@ -208,12 +200,16 @@ export function InboxPage(): ReactNode {
+ 	const projects = useProjects();
+ 	const spaces = useSpaces();
+ 	const attention = useAttention();
+-	const bots = useMemo(
+-		() => botCards(attention.data?.waiting ?? []),
+-		[attention.data],
++	const queue = useWaitingQueue();
++	const { bots, questions, resizes, asking } = useMemo(
++		() => ({
++			bots: queue.flatMap((e) => e.card ?? []),
++			questions: queue.filter((e) => e.question),
++			resizes: queue.filter((e) => e.resize),
++			asking: new Set(queue.flatMap((e) => e.thread?.id ?? [])),
++		}),
++		[queue],
+ 	);
+-	const questions = useOwnerQuestions();
+-	const resizes = usePendingResizes();
+ 	const questionList = useOwnerQuestionsQuery();
+ 	const upcoming = attention.data?.upcoming;
+ 	const diskLow = attention.data?.diskLow;
+@@ -234,8 +230,12 @@ export function InboxPage(): ReactNode {
+ 			showToast({ text: describeError(e, t), tone: "err" }),
+ 		);
+ 	const items = useMemo(
+-		() => inboxItems(Object.values(threads), now),
+-		[threads, now],
++		// 别处刚答掉的，线程状态还没跟上也不再列
++		() =>
++			inboxItems(Object.values(threads), now).filter(
++				(i) => i.state !== "you" || asking.has(i.thread.id),
++			),
++		[threads, now, asking],
+ 	);
+ 	// 进出：离开的条目再留一会儿播收起动画，新到的条目淡入（见 lib/list-presence.ts）；计数与筛选仍按真实条目
+ 	const { live, arrived } = useListPresence(items, itemKey, byActivity);
+@@ -248,17 +248,14 @@ export function InboxPage(): ReactNode {
+ 	const previews = useMemo(() => previewsOf(notifications), [notifications]);
+ 	const counts = useMemo(() => {
+ 		const c: Record<InboxState, number> = {
+-			you: 0,
++			you: queue.length,
+ 			ready: 0,
+ 			stopped: 0,
+ 			running: 0,
+ 		};
+-		for (const i of items) c[i.state]++;
+-		// Bot 卡与 Space 协调者的提问同样是「等你处理」（worker 已在线程里算过）
+-		c.you +=
+-			bots.length + questions.length + resizes.length + (diskLow ? 1 : 0);
++		for (const i of items) if (i.state !== "you") c[i.state]++;
+ 		return c;
+-	}, [items, bots.length, questions.length, resizes.length, diskLow]);
++	}, [items, queue.length]);
+ 	// 筛选的那一类清空了（实时变化）就回到全部
+ 	const only = filter && counts[filter] > 0 ? filter : null;
+ 	const shown = only ? live.filter((i) => i.state === only) : live;
+@@ -313,40 +310,31 @@ export function InboxPage(): ReactNode {
+ 	// 「Bot 等你的」：只在不筛选或筛「等你处理」时出现；按状态分组时紧跟「等你处理」，否则在最前
+ 	const botSection = () => (
+ 		<>
+-			{diskSection()}
+ 			{resizeSection()}
+ 			{questionSection()}
+ 			{botCardSection()}
+ 		</>
+ 	);
+ 	// 服务器数据盘快满：空间恢复后自动消失
+-	const diskSection = () =>
+-		diskLow && (only === null || only === "you") ? (
+-			<InboxSection
+-				key="_disk"
+-				id="disk"
+-				motion={enter()}
+-				head={
+-					<>
+-						<Icon name="alert" size={14} aria-hidden className="shrink-0" />
+-						{t("attention.disk.section")}
+-					</>
+-				}
+-				count={1}
+-			>
+-				<div className={PANEL}>
+-					<Link
+-						to="/settings/server"
+-						className="flex min-w-0 flex-col gap-0.5 px-4 py-3 transition-colors duration-150 hover:bg-hover"
+-					>
+-						<span className="text-sm">{diskLowTitle(diskLow, t)}</span>
+-						<span className="text-muted text-xs">
+-							{t("attention.disk.body")}
+-						</span>
+-					</Link>
+-				</div>
+-			</InboxSection>
+-		) : null;
++	const diskNotice = diskLow && (
++		<Link
++			to="/settings/server"
++			data-inbox-disk=""
++			className="flex min-w-0 items-start gap-2.5 rounded-lg bg-warn/10 px-3.5 py-3 text-warn-ink transition-colors duration-150 hover:bg-warn/15"
++		>
++			<Icon name="alert" size={15} aria-hidden className="mt-0.5 shrink-0" />
++			<span className="flex min-w-0 flex-1 flex-col gap-0.5">
++				<span className="font-medium text-sm">{diskLowTitle(diskLow, t)}</span>
++				<span className="text-xs">{t("attention.disk.body")}</span>
++			</span>
++			<Icon
++				name="chevronRight"
++				size={13}
++				aria-hidden
++				className="mt-1 shrink-0"
++			/>
++		</Link>
++	);
+ 	// agent 申请换 orb 配置：换前换后的规格与理由要看全再批，所以在线程的卡片里批准，这里列出并带过去
+ 	const resizeSection = () =>
+ 		resizes.length > 0 && (only === null || only === "you") ? (
+@@ -363,23 +351,24 @@ export function InboxPage(): ReactNode {
+ 				count={resizes.length}
+ 			>
+ 				<ul className={PANEL}>
+-					{resizes.map(({ resize, thread }) => (
+-						<li key={resize.id}>
++					{resizes.map(({ key, resize, threadId }) => (
++						<li key={key}>
+ 							<Link
+-								to={`/t/${thread.id}`}
++								to={`/t/${threadId}`}
+ 								className="flex min-w-0 flex-col gap-0.5 px-4 py-3 transition-colors duration-150 hover:bg-hover"
+ 							>
+ 								<span className="text-sm">
+ 									{t("orbResize.inboxChange", {
+-										from: resize.fromType,
+-										to: resize.toType,
++										from: resize?.fromType,
++										to: resize?.toType,
+ 									})}
+ 								</span>
+ 								<span className="line-clamp-2 text-muted text-xs [overflow-wrap:anywhere]">
+-									{resize.reason}
++									{resize?.reason}
+ 								</span>
+ 								<span className="truncate text-faint text-xs">
+-									{parseTitleCard(thread.title).text || t("thread.untitled")}
++									{parseTitleCard(threads[threadId]?.title ?? "").text ||
++										t("thread.untitled")}
+ 								</span>
+ 							</Link>
+ 						</li>
+@@ -403,13 +392,19 @@ export function InboxPage(): ReactNode {
+ 				count={questions.length}
+ 			>
+ 				<ul className={PANEL}>
+-					{questions.map((q) => (
+-						<QuestionRow
+-							key={q.id}
+-							q={q}
+-							space={spaces.data?.spaces.find((s) => s.id === q.spaceId)}
+-						/>
+-					))}
++					{questions.map(
++						(e) =>
++							e.question && (
++								<QuestionRow
++									key={e.key}
++									entry={e}
++									q={e.question}
++									space={spaces.data?.spaces.find(
++										(s) => s.id === e.question?.spaceId,
++									)}
++								/>
++							),
++					)}
+ 				</ul>
+ 			</InboxSection>
+ 		) : null;
+@@ -518,11 +513,8 @@ export function InboxPage(): ReactNode {
+ 						<LoadError query={questionList} />
+ 					</div>
+ 				)}
+-				{live.length === 0 &&
+-				bots.length === 0 &&
+-				questions.length === 0 &&
+-				resizes.length === 0 &&
+-				!diskLow ? (
++				{diskNotice && <div className={`${PAGE_LIST} mb-6`}>{diskNotice}</div>}
++				{live.length === 0 && queue.length === 0 ? (
+ 					<>
+ 						{/* 两份清单都读到了才能说「空」 */}
+ 						{attention.data && questionList.data ? (
+@@ -573,7 +565,12 @@ export function InboxPage(): ReactNode {
+ 														state={SECTION_GLYPH[g.state]}
+ 														size={14}
+ 													/>
+-													{t(`inbox.sections.${g.state}`)}
++													{/* 提问和 Bot 的卡另成几节，这一节只有线程 */}
++													{t(
++														g.state === "you"
++															? "sidebar.waitingThreads"
++															: `inbox.sections.${g.state}`,
++													)}
+ 												</>
+ 											}
+ 											count={g.items.length}
+@@ -690,7 +687,7 @@ function previewOf(
+ }
+ 
+ /**
+- * 摘要：大号待处理数（等你处理（含 Bot 卡）+ 已完成未读 + 出错，与侧栏入口角标同口径）+ 状态筛选胶囊。
++ * 摘要：几件在等你（与侧栏、首页同一个数）+ 状态筛选胶囊，出错与做完没看的各数各的，「全部」不写数。
+  * 再点一次已选的胶囊或点「全部」取消筛选。
+  */
+ function InboxSummary({
+@@ -711,8 +708,7 @@ function InboxSummary({
+ 	complete: boolean;
+ }): ReactNode {
+ 	const { t } = useTranslation();
+-	const pending = counts.you + counts.ready + counts.stopped;
+-	const total = pending + counts.running;
++	const pending = counts.you;
+ 	const chip = (on: boolean) =>
+ 		`inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border px-2.5 font-medium text-xs transition-colors duration-150 ${on ? "border-transparent bg-ink text-ink-fg" : "border-border bg-panel text-muted hover:bg-hover hover:text-fg"}`;
+ 	const chipCount = (on: boolean) =>
+@@ -727,7 +723,7 @@ function InboxSummary({
+ 				<p className="flex items-baseline gap-2.5">
+ 					<span
+ 						key={pending}
+-						className={`font-semibold text-[2.5rem] leading-none tracking-tight tabular-nums ${counts.you > 0 ? "text-accent-ink" : "text-fg"} ${intro ? "" : "inbox-pop"}`}
++						className={`font-semibold text-[2.5rem] text-accent-ink leading-none tracking-tight tabular-nums ${intro ? "" : "inbox-pop"}`}
+ 					>
+ 						{pending}
+ 					</span>
+@@ -755,7 +751,6 @@ function InboxSummary({
+ 					className={chip(only === null)}
+ 				>
+ 					{t("inbox.all")}
+-					<span className={chipCount(only === null)}>{total}</span>
+ 				</button>
+ 				{INBOX_ORDER.filter((s) => counts[s] > 0).map((s) => (
+ 					<button

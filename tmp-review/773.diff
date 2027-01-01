@@ -1,0 +1,662 @@
+diff --git a/docs/design/web-guidelines.md b/docs/design/web-guidelines.md
+index 9f23aa68d..696b976f8 100644
+--- a/docs/design/web-guidelines.md
++++ b/docs/design/web-guidelines.md
+@@ -125,7 +125,7 @@ M3.5 重设计之后的长期约定，目的是防止后续开发让设计变差
+ - **自动重试**（`retry-errors.ts`）：恢复了的失败不用红色，连续几次并成一行淡色说明，点开看原文；没恢复的连续失败只留最后一条。
+ - **对话正文里的尖括号是文字**（`lib/markdown/literal-tags.ts`）：`<T>`、`<div>` 按字面显示，只认 `kbd` / `mark` / `sub` / `sup` / `br`。本来就带 HTML 的正文（GitHub 评论、网页、README）给 `Markdown` 传 `html` 或 `document`，解析后照常清洗。图片一律直接显示（`ChatImage`，不带来源地址，加载失败时写明）。
+ - **失败的输出先给结尾**：`Output` 在 `error` 时收起态显示开头 3 行与最后几行；展开后限高、在内部滚动，收起按钮留在视口里。
+-- 代码形态的内容一律带高亮语言：文件内容按路径（`languageFromPath`），diff 用 `DiffBlock` 并给 `lang`（git patch 按 `+++ b/<path>` 逐文件取），命令用 `CommandLine`（bash），grep / ast_grep 结果用 `SearchOutput`（按文件头逐文件取语言），JSON 用 `json`。高亮先整段做再截取折叠预览，跨行注释、字符串不会断色。
++- 代码形态的内容一律带高亮语言：文件内容按路径（`languageFromPath`），diff 用 `DiffBlock` 并给 `lang`（git patch 按 `+++ b/<path>` 逐文件取），工具卡里的命令用 `CommandLine`（bash），等主人批的命令用 `ShellCommand`（多认命令名和参数，折行时参数不拆开、折下来的部分有竖线），grep / ast_grep 结果用 `SearchOutput`（按文件头逐文件取语言），JSON 用 `json`。高亮先整段做再截取折叠预览，跨行注释、字符串不会断色。
+ - bash 卡片的输入段默认显示 omp 的 **Pseudo 视图**（Python 风格、带执行状态与变量值），可切回原始命令。数据是 omp 原生 `ShellVisualization` 渲染的 `details.orynPseudo`：运行中由 Oryn Core 在转发 `tool_execution_update` 时补上（随执行轨迹每次变化更新，正在执行的行行首标 `›`、其余行弱化），最终结果由 orb 扩展（`oryn-orb.ts`）在 `tool_result` 里写入。Runner（用户自己的 omp）只有最终结果有；旧会话或 omp 关了 `display.shellVisualization` 时只有原始命令。
+ - 模型名一律通过 `lib/model-brand.ts` 的 `shortModelName` / `modelBrand` 显示为短名，全名放进 `title`。同一个模型全站只有一种写法：头像 → 品牌 logo → 淡色短名。例外是统计页：表格与图例写完整的模型名（几家都有「5」，只剩数字分不清），窄屏图例才缩短。
+ - 成本只显示 `$0.24`，不再加美元图标。
+diff --git a/docs/features.md b/docs/features.md
+index b4ee0cc22..a1f4420fb 100644
+--- a/docs/features.md
++++ b/docs/features.md
+@@ -237,7 +237,7 @@ HTML 类内容放进不执行脚本、不发网络请求的沙箱帧。
+ - **多问题分步回答**：Agent 一次问两个及以上问题时，线程里的提问卡一步显示一题，顶部有进度条；最后一页汇总全部回答，点某一项可以回去改，改完回到汇总，确认后一次提交。
+ - **数字键答提问**：桌面上输入框空着时，数字键 1–9 直接选中提问的选项，回车确认；多题时逐题往下，最后再按一次提交。焦点在提问卡、对话正文或空白处也一样。接着打别的字会把数字补回输入框并撤回选择；已有草稿、输入法组字、卡片刚弹出时照常打字。工具审批、确认与守门人卡不接数字键。
+ - **在旁边打开线程**：点对话里的线程卡或线程链接，那条线程在右边打开，左边的对话、阅读位置和没发的草稿都不动。普通线程、Space 协调者和 Bot 的对话都一样。右边看得到谁在做、做到哪、最近说了什么、改了哪些文件，能回答提问、追加一句、停下，也能从右上角整页打开。左上角返回后，右侧栏还是原来的样子。手机上盖住整页，返回还在原来的位置。按住 Ctrl 或 ⌘ 点照旧在新标签页打开。
+-- **审批卡**：先写后果，再给命令或改动原文。命中危险规则的标「高风险」，要在卡里点两次；认不出会改什么的标「无法判断」。长内容看过全文才能批准，可以附说明拒绝。几件一起等时左边列出全部，先处理哪件都行。
++- **审批卡**：先写后果，再给命令或改动原文。命中危险规则的标「高风险」，要在卡里点两次；认不出会改什么的标「无法判断」。命令按语法上色，折行时参数整块换到下一行，折下来的部分往里缩、带一条淡竖线；夹在里面的 Python 之类按纯文本。要写的文件和配置改动也按文件类型上色。长内容看过全文才能批准，可以附说明拒绝。几件一起等时左边列出全部，先处理哪件都行。
+ - **信息栏**：线程右侧栏的第一个标签，按「现在要看什么」排。最上面一行是机器：状态、CPU 和内存，服务或初始化失败时写在它上面，能直接重启、看日志；点开是曲线、服务、规格、环境、浏览器 Profile 和 SSH 主机。启动失败时这里换成红卡，写出原因，能重试、看日志，也能点「机器」更换大小；box 不在这里重试，去它自己的页面。换走时留下的旧环境单独一行，点开能重新查找、查看文件和删除，删完才消失。下面依次是待办（正在做的那条最大，做完的收起）、这一轮改了几个文件（点开到「改动」看这一轮）、子 agent、后台任务和沙箱。
+   - **子 agent**：每行写谁在做、正在做什么、用了多久。点开看它最近几步和最后说的话，在跑的能追加一句、停下，左边的对话不动。
+   - **上下文**：一行写占了多少，点开看由哪些内容组成，也能直接压缩。
+diff --git a/web/src/components/thread/ConfirmCardView.tsx b/web/src/components/thread/ConfirmCardView.tsx
+index d5769074c..7edafafdf 100644
+--- a/web/src/components/thread/ConfirmCardView.tsx
++++ b/web/src/components/thread/ConfirmCardView.tsx
+@@ -19,6 +19,7 @@ import {
+ } from "../../lib/format";
+ import { DiffBlock, ShowAllLines, useLiveNow } from "../../tool-render/parts";
+ import "../../tool-render/tool-render.css";
++import { languageFromPath } from "../../tool-render/util";
+ import { InfoTip } from "../ui/InfoTip";
+ import { Icon } from "../ui/icons";
+ import { ApprovalParams, type Params } from "./ApprovalParams";
+@@ -151,6 +152,7 @@ export function ConfirmCardView({
+ 										REDACTED_CHANGED,
+ 										`*** ${t("assistant.card.diff.changed")}`,
+ 									)}
++									lang={languageFromPath(diff.path)}
+ 									maxLines={40}
+ 								/>
+ 							</ShowAllLines>
+diff --git a/web/src/components/thread/ShellCommand.plain.test.tsx b/web/src/components/thread/ShellCommand.plain.test.tsx
+new file mode 100644
+index 000000000..18f7d401f
+--- /dev/null
++++ b/web/src/components/thread/ShellCommand.plain.test.tsx
+@@ -0,0 +1,19 @@
++import { render } from "@testing-library/react";
++import { expect, it, vi } from "vitest";
++import { ensureLanguage } from "../../lib/highlight";
++import { ShellCommand } from "./ShellCommand";
++
++// 单独一个文件：highlight.js 的语言表全局一份，别的用例登记过就试不出来
++vi.mock("../../lib/shell-grammar", () => {
++	throw new SyntaxError("Invalid regular expression: invalid group specifier");
++});
++
++it("上色的规则取不到（旧 Safari 不认里面的写法）：照样看得到整条命令，只是没有颜色", async () => {
++	expect(await ensureLanguage("oryn-command")).toBe(false);
++	// 别的语言不受影响
++	expect(await ensureLanguage("bash")).toBe(true);
++	const command = "git push origin --delete x";
++	render(<ShellCommand command={command} />);
++	expect(document.querySelector("[data-command]")?.textContent).toBe(command);
++	expect(document.querySelector("[class^=hljs]")).toBeNull();
++});
+diff --git a/web/src/components/thread/ShellCommand.test.tsx b/web/src/components/thread/ShellCommand.test.tsx
+new file mode 100644
+index 000000000..6c0d7f016
+--- /dev/null
++++ b/web/src/components/thread/ShellCommand.test.tsx
+@@ -0,0 +1,37 @@
++import { cleanup, render } from "@testing-library/react";
++import { type ReactNode, useLayoutEffect } from "react";
++import { afterEach, expect, it } from "vitest";
++import { ensureLanguage } from "../../lib/highlight";
++import { ShellCommand } from "./ShellCommand";
++
++afterEach(cleanup);
++
++const text = () => document.querySelector("[data-command]")?.textContent;
++
++const painted: (string | null | undefined)[] = [];
++
++/** 排在命令后面：每次提交后、浏览器画之前读一遍 */
++function Probe(): ReactNode {
++	useLayoutEffect(() => {
++		painted.push(text());
++	});
++	return null;
++}
++
++it("换命令、点「看全文」：每次画到屏幕上的都是当前这条，不会先闪上一条", async () => {
++	await ensureLanguage("oryn-command");
++	painted.length = 0;
++	const show = (command: string, shown?: number) => (
++		<>
++			<ShellCommand command={command} shown={shown} />
++			<Probe />
++		</>
++	);
++	const first = "git push origin --delete release/0.4.1";
++	const second = "rm -rf build\npython - <<'E'\nprint(1)\nE\ngit status";
++	const { rerender } = render(show(first));
++	expect(document.querySelector(".hljs-title")?.textContent).toBe("git");
++	rerender(show(second, 12));
++	rerender(show(second));
++	expect(painted).toEqual([first, "rm -rf build", second]);
++});
+diff --git a/web/src/components/thread/ShellCommand.tsx b/web/src/components/thread/ShellCommand.tsx
+new file mode 100644
+index 000000000..05927e7ca
+--- /dev/null
++++ b/web/src/components/thread/ShellCommand.tsx
+@@ -0,0 +1,70 @@
++/**
++ * 等主人批的一条命令：`$` 加上色的原文，长行折行、不横向滚动。只在空格处断；折下来的部分往里缩，左边一条淡竖线，
++ * 和新的一行分得开。颜色没加载好时排版完全一样，只差颜色。复制出来和原文一字不差。
++ * 对话里的工具卡另有自己的样子（`tool-render/parts.tsx` 的 `CommandLine`）。
++ */
++import { type CSSProperties, type ReactNode, useMemo } from "react";
++import { useHighlightedLines } from "../../lib/highlight";
++import {
++	clipSegments,
++	escapeHtml,
++	indentOf,
++	keepWords,
++	shellSegments,
++} from "../../lib/shell-layout";
++import "./shell-command.css";
++
++export function ShellCommand({
++	command,
++	shown = command.length,
++}: {
++	command: string;
++	/** 只露出前几个字（收着时） */
++	shown?: number;
++}): ReactNode {
++	const parts = useMemo(
++		() => clipSegments(shellSegments(command), shown),
++		[command, shown],
++	);
++	return (
++		<div className="flex gap-2 font-mono text-xs leading-relaxed">
++			<span className="shrink-0 select-none text-accent-ink">$</span>
++			<code data-command="" className="min-w-0 flex-1">
++				{parts.map((p, i) => (
++					// biome-ignore lint/suspicious/noArrayIndexKey: 各段按次序拼成一条命令，没有自己的身份
++					<Lines key={i} text={p.text} shell={p.shell} />
++				))}
++			</code>
++		</div>
++	);
++}
++
++function Lines({ text, shell }: { text: string; shell: boolean }): ReactNode {
++	const colored = useHighlightedLines(
++		shell ? text : "",
++		shell ? "oryn-command" : null,
++	);
++	const lines = useMemo(() => {
++		const raw = text.split("\n");
++		// 一段以换行结尾：后面那个空行属于下一段
++		const last = raw.at(-1) === "" ? raw.length - 1 : raw.length;
++		return raw.slice(0, last).map((line, i) => ({
++			indent: indentOf(line),
++			html: `${keepWords(line, colored?.[i] ?? escapeHtml(line))}${i < raw.length - 1 ? "\n" : ""}`,
++		}));
++	}, [text, colored]);
++	return lines.map((l, i) => (
++		<span
++			// biome-ignore lint/suspicious/noArrayIndexKey: 行没有自己的身份
++			key={i}
++			className="cmd-line"
++			style={
++				l.indent > 0
++					? ({ "--cmd-lead": `${l.indent}ch` } as CSSProperties)
++					: undefined
++			}
++			// biome-ignore lint/security/noDangerouslySetInnerHtml: 内容由 highlight.js 或 `escapeHtml` 转义过
++			dangerouslySetInnerHTML={{ __html: l.html }}
++		/>
++	));
++}
+diff --git a/web/src/components/thread/ToolApprovalCard.test.tsx b/web/src/components/thread/ToolApprovalCard.test.tsx
+index 28d9aae5b..14d7d7e8e 100644
+--- a/web/src/components/thread/ToolApprovalCard.test.tsx
++++ b/web/src/components/thread/ToolApprovalCard.test.tsx
+@@ -143,7 +143,14 @@ describe("工具审批卡", () => {
+ 		expect(screen.getByText(/还有 \d+ 行没显示/)).toBeVisible();
+ 		expect(names()).toEqual(["拒绝", "说明原因", "看全文"]);
+ 		act(() => click("看全文"));
+-		expect(screen.getByText(/git status --short/)).toBeVisible();
++		// 一行里有几个标签，按整条命令核对
++		expect(
++			screen.getByText(
++				(_, el) =>
++					el?.hasAttribute("data-command") === true &&
++					/git status --short/.test(el.textContent ?? ""),
++			),
++		).toBeVisible();
+ 		expect(names()).toContain("运行");
+ 	});
+ 
+diff --git a/web/src/components/thread/ToolApprovalCard.tsx b/web/src/components/thread/ToolApprovalCard.tsx
+index d2c9ecbe9..e33f55488 100644
+--- a/web/src/components/thread/ToolApprovalCard.tsx
++++ b/web/src/components/thread/ToolApprovalCard.tsx
+@@ -4,6 +4,7 @@
+  */
+ import { createContext, type ReactNode, use, useMemo, useState } from "react";
+ import { useTranslation } from "react-i18next";
++import { useHighlighted } from "../../lib/highlight";
+ import {
+ 	type ApprovalCall,
+ 	foldSource,
+@@ -16,15 +17,16 @@ import {
+ import type { ExtensionUiRequest } from "../../omp/types";
+ import { useThread } from "../../state/stores";
+ import { messageOf } from "../../state/thread-reducer";
+-import { CommandLine, ShowAllLines } from "../../tool-render/parts";
++import { ShowAllLines } from "../../tool-render/parts";
+ import "../../tool-render/tool-render.css";
+ import { editRenderer } from "../../tool-render/tools/edit";
+-import { isRecord } from "../../tool-render/util";
++import { isRecord, languageFromPath } from "../../tool-render/util";
+ import { CardScroll } from "../ui/CardScroll";
+ import type { IconName } from "../ui/icons";
+ import { ApprovalFooter, OutsideContext } from "./ApprovalFooter";
+ import { Incomplete } from "./ApprovalParams";
+ import { toolLabel } from "./approval-title";
++import { ShellCommand } from "./ShellCommand";
+ 
+ const KIND_ICON: Record<ToolApproval["kind"], IconName> = {
+ 	command: "terminal",
+@@ -107,6 +109,37 @@ function Why({ why }: { why: NonNullable<ToolApproval["why"]> }): ReactNode {
+ 	);
+ }
+ 
++/** 要执行的命令、代码，或要写进文件的内容；`shown` 是眼下露出来的前一段。 */
++function Source({
++	approval: { source, paths },
++	shown,
++}: {
++	approval: ToolApproval;
++	shown: string;
++}): ReactNode {
++	const command = source?.lang === "bash";
++	const [path = ""] = paths;
++	const html = useHighlighted(
++		command ? "" : shown,
++		command ? null : (source?.lang ?? languageFromPath(path)),
++	);
++	if (source && command)
++		return (
++			<div className="rounded-lg bg-inset px-3 py-2.5">
++				<ShellCommand command={source.text} shown={shown.length} />
++			</div>
++		);
++	return html === null ? (
++		<pre className={PRE}>{shown}</pre>
++	) : (
++		<pre
++			className={PRE}
++			// biome-ignore lint/security/noDangerouslySetInnerHtml: 内容由 highlight.js 转义过
++			dangerouslySetInnerHTML={{ __html: html }}
++		/>
++	);
++}
++
+ /** 几件一起等时各件写了一半的说明（请求 id → 文字）：换到别的件再回来还在。 */
+ export const NoteDraftsContext = createContext<Map<string, string> | null>(
+ 	null,
+@@ -165,21 +198,7 @@ export function ToolApprovalBody({
+ 							))}
+ 						</ul>
+ 					)}
+-					{text !== undefined && (
+-						// `.tv-card` 只为提供命令行的配色变量
+-						<div
+-							className="tv-card"
+-							style={{ border: 0, background: "transparent" }}
+-						>
+-							{a.source?.lang === "bash" ? (
+-								<div className="rounded-lg bg-inset px-3 py-2.5">
+-									<CommandLine command={text} />
+-								</div>
+-							) : (
+-								<pre className={PRE}>{text}</pre>
+-							)}
+-						</div>
+-					)}
++					{text !== undefined && <Source approval={a} shown={text} />}
+ 					{hidden > 0 && (
+ 						<p className="m-0 text-faint text-xs">
+ 							{t("ui.approval.hidden", { count: hidden })}
+diff --git a/web/src/components/thread/shell-command.css b/web/src/components/thread/shell-command.css
+new file mode 100644
+index 000000000..784441f3f
+--- /dev/null
++++ b/web/src/components/thread/shell-command.css
+@@ -0,0 +1,30 @@
++/* 一行一块。折下来的部分比自己的缩进再往里 3 格；左边的淡竖线从第二排画起，多减半个像素，只有一排时才不会剩一个点 */
++.cmd-line {
++	display: block;
++	padding-left: calc(var(--cmd-lead, 0ch) + 3ch);
++	text-indent: calc(var(--cmd-lead, 0ch) * -1 - 3ch);
++	tab-size: 4;
++	white-space: pre-wrap;
++	overflow-wrap: anywhere;
++	background:
++		linear-gradient(
++			color-mix(in oklab, currentColor 30%, transparent),
++			color-mix(in oklab, currentColor 30%, transparent)
++		)
++		no-repeat calc(var(--cmd-lead, 0ch) + 1ch) 100% / 1px
++		calc(100% - 1lh - 0.5px);
++}
++
++/* 中间不断开的一块；比一行还长才从里面断 */
++.cmd-word {
++	display: inline-block;
++	max-width: 100%;
++	text-indent: 0;
++	vertical-align: top;
++}
++
++.cmd-word-head {
++	max-width: calc(100% + 3ch);
++	padding-left: 3ch;
++	text-indent: -3ch;
++}
+diff --git a/web/src/lib/highlight.ts b/web/src/lib/highlight.ts
+index f2ebaad2c..cd40cfba7 100644
+--- a/web/src/lib/highlight.ts
++++ b/web/src/lib/highlight.ts
+@@ -46,6 +46,13 @@ const LOADERS: Record<string, LangLoader> = {
+ 	nix: () => import("highlight.js/lib/languages/nix"),
+ 	objectivec: () => import("highlight.js/lib/languages/objectivec"),
+ 	ocaml: () => import("highlight.js/lib/languages/ocaml"),
++	/** 等主人批的命令：比 bash 多认命令名和参数（`shell-grammar.ts`） */
++	"oryn-command": () =>
++		// 规则里有旧 Safari（16.4 以前）不认的写法：单独一块、用到才取，取不成就没有颜色
++		Promise.all([
++			import("highlight.js/lib/languages/bash"),
++			import("./shell-grammar"),
++		]).then(([bash, { withNames }]) => ({ default: withNames(bash.default) })),
+ 	perl: () => import("highlight.js/lib/languages/perl"),
+ 	pgsql: () => import("highlight.js/lib/languages/pgsql"),
+ 	php: () => import("highlight.js/lib/languages/php"),
+diff --git a/web/src/lib/shell-grammar.ts b/web/src/lib/shell-grammar.ts
+new file mode 100644
+index 000000000..c6526313f
+--- /dev/null
++++ b/web/src/lib/shell-grammar.ts
+@@ -0,0 +1,34 @@
++/**
++ * highlight.js 的 bash 只认内建命令和关键字，`git`、`gh` 和参数都是一片黑。这里在它的规则上补两类：命令名（一条命令的
++ * 第一个词）和参数（`-x`、`--xxx`）。颜色仍是全站的 `--syn-*`，只为好读，不表示安全或危险。
++ */
++import type { LanguageFn, Mode } from "highlight.js";
++
++/** 不是命令名的：关键字，和 bash 规则自己会上色的内建命令。 */
++const RESERVED =
++	"(?:if|then|else|elif|fi|for|while|until|in|do|done|case|esac|function|select|time|echo|cd|set|export|test|read|printf|source|exit|return|local|unset|shift|trap|eval|exec|wait|true|false)";
++/**
++ * 命令开头：行首（不是上一行用 `\` 接下来的）、管道与连接符之后、`do` / `then` / `sudo` 这类词之后。
++ * 回看的空白都有上限：不封顶时一大串空格会算得很慢。
++ */
++const START = String.raw`(?:(?<=(?:^|[\n;|&(])[ \t]{0,40})(?<!\\\n[ \t]{0,40})|(?<=(?:^|[\s;|&(])(?:if|then|else|elif|do|while|until|sudo|env|exec|time|nohup)[ \t]{1,8}))`;
++
++const NAME: Mode = {
++	scope: "title",
++	begin: new RegExp(
++		String.raw`${START}(?!${RESERVED}(?![\w./-]))[\w.~/][\w.~/+-]*(?![\w=(]|\+=|\[)`,
++	),
++	relevance: 0,
++};
++const FLAG: Mode = {
++	scope: "type",
++	begin: /(?<=\s)--?[A-Za-z][\w-]*/,
++	relevance: 0,
++};
++
++export function withNames(bash: LanguageFn): LanguageFn {
++	return (hljs) => {
++		const lang = bash(hljs);
++		return { ...lang, contains: [NAME, FLAG, ...lang.contains] };
++	};
++}
+diff --git a/web/src/lib/shell-layout.test.ts b/web/src/lib/shell-layout.test.ts
+new file mode 100644
+index 000000000..9f97aa2aa
+--- /dev/null
++++ b/web/src/lib/shell-layout.test.ts
+@@ -0,0 +1,126 @@
++import { describe, expect, it } from "vitest";
++import { ensureLanguage, highlightLinesSync } from "./highlight";
++import {
++	clipSegments,
++	escapeHtml,
++	indentOf,
++	keepWords,
++	shellSegments,
++} from "./shell-layout";
++
++const text = (html: string) => {
++	const el = document.createElement("div");
++	el.innerHTML = html;
++	return el;
++};
++const words = (html: string) =>
++	[...text(html).querySelectorAll(".cmd-word")].map((e) => e.textContent);
++
++describe("命令折行", () => {
++	it("参数、路径整块换行；纯字母的词和中文照常；字一个不多一个不少", () => {
++		const line = `  git grep -v "a b" origin/main && echo 备份-完成 > a<b>&amp;`;
++		const html = keepWords(line, escapeHtml(line));
++		expect(words(html)).toEqual([
++			"-v",
++			'"a',
++			'b"',
++			"origin/main",
++			"&&",
++			"a<b>&amp;",
++		]);
++		expect(text(html).textContent).toBe(line);
++	});
++
++	it("打头的一块另有类名，长到要从中间断时也往里缩", () => {
++		const html = keepWords("  ./run.sh ./b", "  ./run.sh ./b");
++		expect(
++			[...text(html).querySelectorAll(".cmd-word-head")].map(
++				(e) => e.textContent,
++			),
++		).toEqual(["./run.sh"]);
++	});
++
++	it("上过色的标签跨过一块的边界，颜色和字都不丢", async () => {
++		await ensureLanguage("oryn-command");
++		const line = `git commit -m "修好 origin/main 的提示" --no-verify "$FILE".bak`;
++		const [colored = ""] = highlightLinesSync(line, "oryn-command") ?? [];
++		const el = text(keepWords(line, colored));
++		expect(el.textContent).toBe(line);
++		expect(el.querySelector(".hljs-title")?.textContent).toBe("git");
++		expect(
++			[...el.querySelectorAll(".hljs-type")].map((e) => e.textContent),
++		).toEqual(["-m", "--no-verify"]);
++		expect(
++			[...el.querySelectorAll(".hljs-string")]
++				.map((e) => e.textContent)
++				.join(""),
++		).toBe(`"修好 origin/main 的提示""$FILE"`);
++	});
++
++	it("缩进按格算，制表符补到 4 的倍数，太深的封顶", () => {
++		expect(["a", "  a", "\ta", " \ta", " ".repeat(40)].map(indentOf)).toEqual([
++			0, 2, 4, 4, 12,
++		]);
++	});
++});
++
++describe("夹在命令里的别的语言", () => {
++	const PY = "python - <<'E'\nfor x in y:\n  pass\nE\ngit status";
++
++	it("从下一行到结束标记不当 shell；拼起来就是原文", () => {
++		expect(shellSegments(PY)).toEqual([
++			{ text: "python - <<'E'\n", shell: true },
++			{ text: "for x in y:\n  pass\nE\n", shell: false },
++			{ text: "git status", shell: true },
++		]);
++	});
++
++	it.each([
++		["没写完的", "cat <<EOF\nabc"],
++		["移位", "echo $((1 << n))\necho n"],
++		["三个箭头", "cat <<< word\nword"],
++	])("%s 仍当 shell", (_, command) => {
++		const got = shellSegments(command);
++		expect(got.every((s) => s.shell)).toBe(true);
++		expect(got.map((s) => s.text).join("")).toBe(command);
++	});
++
++	it("`<<-` 的结束标记可以缩进；一行两段各找各的", () => {
++		expect(shellSegments("cat <<-A\n\tx\n\tA\nls").map((s) => s.shell)).toEqual(
++			[true, false, true],
++		);
++		expect(
++			shellSegments("diff <<A <<B\n1\nA\n2\nB").map((s) => s.text),
++		).toEqual(["diff <<A <<B\n", "1\nA\n", "2\nB"]);
++	});
++
++	it("收着时截在别的语言中间，仍不当 shell", () => {
++		const cut = clipSegments(shellSegments(PY), "python - <<'E'\nfor x".length);
++		expect(cut.at(-1)).toEqual({ text: "for x", shell: false });
++	});
++});
++
++describe("命令名和参数的颜色", () => {
++	const names = (command: string) => {
++		const el = text(
++			(highlightLinesSync(command, "oryn-command") ?? []).join("\n"),
++		);
++		return [...el.querySelectorAll(".hljs-title")].map((e) => e.textContent);
++	};
++
++	it("每条命令的第一个词；内建命令、赋值和参数不算", async () => {
++		await ensureLanguage("oryn-command");
++		expect(
++			names(
++				"cd x && git push | tee a\nfor l in a; do gh pr view $l; done\nA=1\nsudo rm -rf b\nnpm \\\n  install",
++			),
++		).toEqual(["git", "tee", "gh", "sudo", "rm", "npm"]);
++	});
++
++	it("一大串空格不会算得很慢", async () => {
++		await ensureLanguage("oryn-command");
++		const at = performance.now();
++		highlightLinesSync(`git${" ".repeat(60_000)}x`, "oryn-command");
++		expect(performance.now() - at).toBeLessThan(1000);
++	});
++});
+diff --git a/web/src/lib/shell-layout.ts b/web/src/lib/shell-layout.ts
+new file mode 100644
+index 000000000..9a31f04ed
+--- /dev/null
++++ b/web/src/lib/shell-layout.ts
+@@ -0,0 +1,128 @@
++/**
++ * 一条命令怎么排：哪几行是 shell、哪几行是夹在里面的别的语言，折行时哪些字不拆开。
++ * 只加标签，不加字符：复制出来和原文一字不差。
++ */
++
++export interface ShellSegment {
++	text: string;
++	/** 按 shell 高亮；false = 照纯文本显示 */
++	shell: boolean;
++}
++
++/** 连着的 `<` 整串取下来，正好两个才算：不用向后断言，旧 Safari 一见到就整个文件不认。 */
++const HEREDOC = /(<+)(-?)[ \t]*(?:'([^'\n]+)'|"([^"\n]+)"|\\?([\w.-]+))/g;
++
++/**
++ * `<<'E'` 下一行到结束标记（含）是别的语言，不按 shell 上色。各段首尾相接就是原文。
++ * 找不到结束标记的（移位运算、写在引号里的 `<<`）仍当 shell。
++ */
++export function shellSegments(command: string): ShellSegment[] {
++	if (!command.includes("<<")) return [{ text: command, shell: true }];
++	const lines = command.split("\n");
++	const out: ShellSegment[] = [];
++	let from = 0;
++	const push = (to: number, shell: boolean) => {
++		if (to > from)
++			out.push({
++				text: `${lines.slice(from, to).join("\n")}${to < lines.length ? "\n" : ""}`,
++				shell,
++			});
++		from = Math.max(from, to);
++	};
++	for (let i = 0; i < lines.length; i++) {
++		let at = i + 1;
++		for (const m of (lines[i] ?? "").matchAll(HEREDOC)) {
++			if (m[1]?.length !== 2) continue;
++			const word = m[3] ?? m[4] ?? m[5];
++			const end = lines.findIndex(
++				(l, k) => k >= at && (m[2] ? l.replace(/^\t+/, "") : l) === word,
++			);
++			if (end < 0) continue;
++			push(at, true);
++			push(end + 1, false);
++			at = end + 1;
++		}
++		i = at - 1;
++	}
++	push(lines.length, true);
++	return out;
++}
++
++/** 只要前 `length` 个字。先按整条命令分段再截，截在别的语言中间也不会被当成 shell。 */
++export function clipSegments(
++	segments: readonly ShellSegment[],
++	length: number,
++): ShellSegment[] {
++	const out: ShellSegment[] = [];
++	let left = length;
++	for (const s of segments) {
++		if (left <= 0) break;
++		out.push(s.text.length > left ? { ...s, text: s.text.slice(0, left) } : s);
++		left -= s.text.length;
++	}
++	return out;
++}
++
++const ESCAPES: Record<string, string> = {
++	"&": "&amp;",
++	"<": "&lt;",
++	">": "&gt;",
++	'"': "&quot;",
++	"'": "&#x27;",
++};
++
++export function escapeHtml(text: string): string {
++	return text.replace(/[&<>"']/g, (c) => ESCAPES[c] ?? c);
++}
++
++const TOKEN = /<\/?span[^>]*>|&(?:#x?[\da-f]+|[a-z]+);|[\s\S]/gi;
++/** 连着的可见 ASCII；中文本来就能在字间断，不算进来 */
++const RUN = /[!-~]+/g;
++
++/**
++ * 把一行（`text` 与它转义或高亮过的 `html`）里会被拆开的块包成 `.cmd-word`：只在空格处断，`--delete`、`origin/main` 整块
++ * 换行，比一行还长的才从中间断。纯字母的词浏览器本来就不拆，不包。高亮的标签可以跨块。
++ */
++export function keepWords(text: string, html: string): string {
++	const lead = text.search(/\S/);
++	const words = new Map<number, number>();
++	for (const m of text.matchAll(RUN))
++		if (/\W/.test(m[0]) && m[0].length > 1)
++			words.set(m.index, m.index + m[0].length);
++	if (words.size === 0) return html;
++	const open: string[] = [];
++	const shut = () => "</span>".repeat(open.length);
++	let out = "";
++	let pos = 0;
++	let end = -1;
++	for (const [tok] of html.matchAll(TOKEN)) {
++		if (tok.length > 1 && tok.startsWith("<")) {
++			if (tok === "</span>") open.pop();
++			else open.push(tok);
++			out += tok;
++			continue;
++		}
++		const to = words.get(pos);
++		if (to !== undefined) {
++			end = to;
++			// 打头的那块太长、要从中间断时，断下来的也往里缩
++			out += `${shut()}<span class="${pos === lead ? "cmd-word cmd-word-head" : "cmd-word"}">${open.join("")}`;
++		}
++		out += tok;
++		pos++;
++		if (pos === end) out += `${shut()}</span>${open.join("")}`;
++	}
++	// 颜色正好在块边上开始或结束时会留下空标签
++	return out.replace(/<span[^>]*><\/span>/g, "");
++}
++
++/** 这一行自己缩进了几格（制表符按 4 格）。太深的按 12 格算，窄屏上折下来的部分还要有地方写。 */
++export function indentOf(line: string): number {
++	let n = 0;
++	for (const c of line) {
++		if (c === "\t") n += 4 - (n % 4);
++		else if (c === " ") n++;
++		else break;
++	}
++	return Math.min(n, 12);
++}
