@@ -156,6 +156,14 @@ export function dropAskDraft(threadId: string, reqId: string): void {
 		store.setState({ [threadId]: list.filter((d) => d.reqId !== reqId) });
 }
 
+/** 写着的那份，没有时为 undefined。 */
+export function askDraftOf(
+	threadId: string,
+	reqId: string,
+): AskDraft | undefined {
+	return store.getState()[threadId]?.find((d) => d.reqId === reqId);
+}
+
 /** 提交过、没确认收下的那次。 */
 export function askSentOf(threadId: string, reqId: string): AskDraft["sent"] {
 	return store.getState()[threadId]?.find((d) => d.reqId === reqId)?.sent;

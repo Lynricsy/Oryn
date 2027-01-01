@@ -662,7 +662,26 @@
 			"notDone": "That didn't go through. Try again"
 		},
 		"tab": "Something is waiting for you",
-		"many": "999+ waiting"
+		"many": "999+ waiting",
+		"held": {
+			"undo": "Undo",
+			"can": ", you can undo for 3 seconds",
+			"late": "Already sent, too late to undo",
+			"unknown": "Couldn't connect. Not sure if it was undone",
+			"wrote": "You wrote: {{text}}",
+			"sep": ", ",
+			"sending": "Sending",
+			"failed": "Not delivered",
+			"retry": "Send again",
+			"maybe": "The last one may have arrived",
+			"unsure": "May not have arrived",
+			"again": "Answer again",
+			"stopped": "Stopped, not sent",
+			"expired": "Expired, not sent",
+			"withdrawn": "Question withdrawn, not sent",
+			"dismiss": "Got it",
+			"prev": "Previous"
+		}
 	},
 	"botBranch": {
 		"backToMain": "Back to {{name}}'s main thread"

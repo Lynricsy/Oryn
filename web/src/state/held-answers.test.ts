@@ -12,6 +12,11 @@ import {
 
 const NOW = 1_000_000;
 const body = { question: { id: "oqs_1", threadId: "T-1", selected: [0] } };
+const MINE = {
+	entry: { key: "question:oqs_1", threadId: "T-1", since: 0 },
+	said: "你选了：不算",
+	reply: { via: "question" as const, reply: { selected: [0], text: "" } },
+};
 const answer = (p: Partial<HeldAnswer> = {}): HeldAnswer => ({
 	id: "hla_1",
 	key: "k",
@@ -95,7 +100,7 @@ async function mount() {
 const hold = async (b = body) => {
 	let r: unknown;
 	await act(async () => {
-		r = await holdAnswer("question:oqs_1", b, "不算");
+		r = await holdAnswer(MINE, b);
 	});
 	return r;
 };
@@ -116,10 +121,13 @@ describe("提交", () => {
 			await new Promise((r) => setTimeout(r, 1200));
 			return json(answer({ key, remainingMs: 2950 }));
 		};
-		const done = holdAnswer("question:oqs_1", body, "不算");
+		const done = holdAnswer(MINE, body);
 		await act(() => vi.advanceTimersByTimeAsync(1200));
 		expect(await done).toEqual({ is: "held", id: "hla_1" });
-		expect(only(view)).toMatchObject({ until: NOW + 3000, label: "不算" });
+		expect(only(view)).toMatchObject({
+			until: NOW + 3000,
+			mine: { said: "你选了：不算" },
+		});
 	});
 
 	it("「正在送」的推送比应答先到：迟到的应答不会把撤回变回来", async () => {
@@ -140,7 +148,7 @@ describe("提交", () => {
 			throw new TypeError("network");
 		};
 		expect(await hold()).toEqual({ is: "held", id: "hla_1" });
-		expect(only(view)?.label).toBe("不算");
+		expect(only(view)?.mine?.said).toBe("你选了：不算");
 	});
 
 	it("没存下：同样的内容再交用原来的键，改了内容换新键", async () => {

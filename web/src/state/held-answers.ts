@@ -13,12 +13,14 @@ import { ApiError, api, unwrap } from "../api/client";
 import {
 	type Held,
 	type HeldAnswer,
+	type HeldMine,
 	type HoldBody,
 	isActive,
 	latest,
 	outdated,
 	undoUntil,
 } from "../lib/held";
+import { cardId } from "../lib/inbox";
 import { commandKey, type RealtimeClient, realtime } from "../realtime/socket";
 import { askSentOf, markAskSent, settleAskDraft } from "./ask-drafts";
 
@@ -38,9 +40,8 @@ const store = createStore<State>(() => ({
 
 /** 这台设备交过、还没有结局的，按幂等键。 */
 interface Attempt {
-	card: string;
+	mine: HeldMine;
 	content: string;
-	label: string;
 	started: number;
 }
 const attempts = new Map<string, Attempt>();
@@ -72,12 +73,12 @@ function settleDraft(a: HeldAnswer, mine: boolean): void {
 function merge(a: HeldAnswer, received: number): Held {
 	const prev = store.getState().records.get(a.id);
 	if (prev && outdated(a, prev.answer)) return prev;
-	const mine = attempts.get(a.key);
-	const label = prev?.label ?? mine?.label;
+	const attempt = attempts.get(a.key);
+	const mine = prev?.mine ?? attempt?.mine;
 	const next: Held = {
 		answer: a,
-		until: undoUntil(a, received, mine?.started, prev?.until),
-		...(label === undefined ? {} : { label }),
+		until: undoUntil(a, received, attempt?.started, prev?.until),
+		...(mine ? { mine } : {}),
 	};
 	write((m) => m.set(a.id, next));
 	settleDraft(a, mine !== undefined);
@@ -129,19 +130,18 @@ function resultOf(h: Held): HoldResult {
 const recordOf = (key: string): Held | undefined =>
 	[...store.getState().records.values()].find((h) => h.answer.key === key);
 
-/** `card` 是哪张卡（`cardId`）；`label` 是选了、写了什么，用来在撤回那条上说明。 */
 export async function holdAnswer(
-	card: string,
+	mine: HeldMine,
 	body: HoldBody,
-	label: string,
 ): Promise<HoldResult> {
 	if (store.getState().supported === false) return { is: "direct" };
 	const content = JSON.stringify(body);
 	const again = [...attempts].find(
-		([, a]) => a.card === card && a.content === content,
+		([, a]) =>
+			cardId(a.mine.entry) === cardId(mine.entry) && a.content === content,
 	);
 	const key = again?.[0] ?? commandKey();
-	attempts.set(key, { card, content, label, started: Date.now() });
+	attempts.set(key, { mine, content, started: Date.now() });
 	try {
 		const a = await unwrap(
 			api.POST("/api/v1/held-answers", { body: { key, ...body } }),
@@ -149,7 +149,7 @@ export async function holdAnswer(
 		store.setState({ supported: true });
 		return resultOf(merge(a, Date.now()));
 	} catch (e) {
-		return refused(card, key, e);
+		return refused(cardId(mine.entry), key, e);
 	}
 }
 
@@ -180,7 +180,8 @@ async function refused(
 		attempts.delete(key);
 		// 改过内容再交：先前那份没等到应答，其实存下了，以它为准
 		for (const [other, a] of attempts) {
-			const stored = a.card === card ? recordOf(other) : undefined;
+			const stored =
+				cardId(a.mine.entry) === card ? recordOf(other) : undefined;
 			if (stored) return resultOf(stored);
 		}
 		return { is: "elsewhere", expired: false };
@@ -214,6 +215,34 @@ export function settling(records: ReadonlyMap<string, Held>): HeldAnswer[] {
 	return latest(records.values())
 		.map((h) => h.answer)
 		.filter((a) => isActive(a) || a.state === "sent");
+}
+
+/** 没送出去的那些，主人看过、关掉了的。服务端留 24 小时，刷新后不再冒出来。 */
+const DISMISSED = "oryn.heldDismissed";
+
+function loadDismissed(): ReadonlySet<string> {
+	try {
+		const raw: unknown = JSON.parse(localStorage.getItem(DISMISSED) ?? "[]");
+		return new Set(Array.isArray(raw) ? raw.map(String) : []);
+	} catch {
+		return new Set();
+	}
+}
+
+const dismissed = createStore<ReadonlySet<string>>(loadDismissed);
+
+export function dismissHeld(id: string): void {
+	const next = new Set([...dismissed.getState(), id].slice(-200));
+	dismissed.setState(next, true);
+	try {
+		localStorage.setItem(DISMISSED, JSON.stringify([...next]));
+	} catch {
+		// 隐私模式：只在这一页里记着
+	}
+}
+
+export function useDismissedHeld(): ReadonlySet<string> {
+	return useStore(dismissed);
 }
 
 /** 会话结束时调用，见 `ask-session.ts`。 */

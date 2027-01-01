@@ -4,7 +4,7 @@
  */
 import type { Schemas } from "../api/client";
 import type { AskBody, Reply } from "./ask-view";
-import { requestOf, type WaitingEntry } from "./inbox";
+import { cardId, requestOf, type WaitingEntry } from "./inbox";
 
 export type HeldAnswer = Schemas["HeldAnswer"];
 /** 一次作答的内容：答的是哪个提问、答了什么 */
@@ -20,8 +20,15 @@ export interface Held {
 	answer: HeldAnswer;
 	/** 到这一刻（本机时钟）就不再给撤回 */
 	until: number;
-	/** 在这台设备上答的：选了、写了什么。刷新后、别的设备答的没有 */
-	label?: string;
+	/** 在这台设备上答的。刷新后、别的设备答的没有 */
+	mine?: HeldMine;
+}
+
+export interface HeldMine {
+	entry: WaitingEntry;
+	/** 「你选了：不算」 */
+	said: string;
+	reply: Reply;
 }
 
 const RANK: Record<HeldAnswer["state"], number> = {
@@ -141,6 +148,19 @@ export function latest(all: Iterable<Held>): Held[] {
 		if (!other || other.answer.heldAt <= h.answer.heldAt) by.set(key, h);
 	}
 	return [...by.values()];
+}
+
+/** 这张卡最近一次的回答，没答过时没有。 */
+export function heldOf(
+	records: Iterable<Held>,
+	e: WaitingEntry,
+): Held | undefined {
+	const id = cardId(e);
+	return latest(records).find(
+		(h) =>
+			(h.mine !== undefined && cardId(h.mine.entry) === id) ||
+			answers(h.answer, e),
+	);
 }
 
 /**

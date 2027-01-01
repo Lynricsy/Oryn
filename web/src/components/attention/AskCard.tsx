@@ -18,6 +18,7 @@ import {
 	askLine,
 	askViewOf,
 } from "../../lib/ask-view";
+import { type HeldMine, heldOf, isActive } from "../../lib/held";
 import {
 	type WaitingEntry,
 	waitingActHref,
@@ -25,18 +26,20 @@ import {
 } from "../../lib/inbox";
 import { plainSnippet } from "../../lib/plain-snippet";
 import { dropAskDraft } from "../../state/ask-drafts";
+import { useHeldAnswers } from "../../state/held-answers";
 import { useIndex } from "../../state/stores";
 import { AskFormBody } from "../thread/AskFormView";
 import { AskProse, AskScope } from "../thread/AskRich";
 import { WorkspaceDeletionNote } from "../thread/WorkspaceDeletionNote";
 import { Icon, type IconName } from "../ui/icons";
 import { Button, ErrorText } from "../ui/primitives";
-import { AskQuestions, AskText } from "./AskAnswer";
+import { type AskAnswerSend, AskQuestions, AskText } from "./AskAnswer";
 import { AskExhibit } from "./AskExhibit";
 import { ASK_BUTTON, AskKey, AskVerdict } from "./AskVerdict";
 import { useAskSend } from "./ask-reply";
 import { AskFace, useAskWho } from "./ask-who";
 import "./ask-card.css";
+import { AnsweredBar, Tick } from "./Held";
 import { Waited } from "./Waited";
 
 /** 长内容下面还有几行没露出来，按折行以后的算；框里滚、外面滚都算。 */
@@ -96,20 +99,7 @@ export function AskSettled({
 			data-ask-settled=""
 			className={`ask-swap flex min-h-[60px] shrink-0 items-center gap-2.5 font-medium text-fg text-sm ${className}`}
 		>
-			<svg
-				viewBox="0 0 16 16"
-				width="18"
-				height="18"
-				fill="none"
-				stroke="currentColor"
-				strokeWidth="1.8"
-				strokeLinecap="round"
-				strokeLinejoin="round"
-				aria-hidden="true"
-				className="shrink-0 text-ok"
-			>
-				<path className="ask-check" d="M3 8.5 6.5 12 13 4.5" />
-			</svg>
+			<Tick />
 			<span className="min-w-0 truncate">{text}</span>
 		</div>
 	);
@@ -122,8 +112,10 @@ export function AskCard({
 	corner,
 	settled,
 	footer,
+	lost,
 	onSending,
 	onSettled,
+	onHeld,
 	onOpen,
 	onLater,
 }: {
@@ -137,10 +129,14 @@ export function AskCard({
 	settled?: string | undefined;
 	/** 代替按钮（别处答掉了） */
 	footer?: ReactNode;
+	/** 提问已经不在了，答了作为消息发给它 */
+	lost?: boolean;
 	/** 开始交、没交上去 */
 	onSending?: (on: boolean) => void;
 	/** `text` 是办完写的那句；`elsewhere` 别处先答了 */
 	onSettled: (text: string, elsewhere: boolean) => void;
+	/** 服务端存下了，还能撤回 */
+	onHeld?: () => void;
 	/** 弹窗里点去对话：要先收起弹窗 */
 	onOpen?: (href: string) => void;
 	/** 首页放不下的：点开弹窗再答 */
@@ -151,22 +147,28 @@ export function AskCard({
 	const { name, from } = useAskWho(entry);
 	const threads = useIndex((s) => s.threads);
 	const href = waitingEntryHref(entry, threads);
-	const { busy, failed, send: deliver } = useAskSend(entry);
+	const { body: ask, note, detail } = view;
+	const { busy, failed, send: deliver } = useAskSend(entry, ask, lost);
+	const records = useHeldAnswers();
+	const held = useMemo(() => heldOf(records.values(), entry), [records, entry]);
+	const waiting = held && isActive(held.answer) ? held : undefined;
+	const reason = held?.answer.state === "failed" ? held.answer.reason : null;
 	const body = useRef<HTMLDivElement>(null);
 	const [full, setFull] = useState(false);
 	const [more, setMore] = useState(false);
 	const lines = useLinesLeft(body, full);
 	const dialog = where === "dialog";
 	const pad = dialog ? "px-5" : "px-4";
-	const over = settled !== undefined || footer !== undefined;
+	const over =
+		settled !== undefined || footer !== undefined || waiting !== undefined;
 	const dim = `transition-opacity duration-200 ${over ? "opacity-45" : ""}`;
-	const { body: ask, note, detail } = view;
-	const send = (reply: Parameters<typeof deliver>[0], done: string) => {
+	const send: AskAnswerSend = (reply, done, said = done) => {
 		// 办完了、别处答掉了的卡还留在眼前，怎么点都不再交
 		if (over) return;
 		onSending?.(true);
-		void deliver(reply).then((result) => {
+		void deliver(reply, said).then((result) => {
 			if (result === "failed") return onSending?.(false);
+			if (result === "held") return onHeld?.();
 			// 交上去了，写过的不再留着（不然刷新时还问要不要保存）
 			if (result === "done" && ask.is !== "act" && ask.is !== "go")
 				dropAskDraft(
@@ -185,7 +187,7 @@ export function AskCard({
 			data-where={where}
 			data-full={full ? "" : undefined}
 			aria-label={`${name}：${plainSnippet(line.text).text}`}
-			className={`ask-card flex min-h-0 min-w-0 flex-col ${dialog ? "[--ask-title:1.125rem]" : "rounded-lg border border-border bg-panel shadow-xs [--ask-title:1rem]"}`}
+			className={`ask-card relative flex min-h-0 min-w-0 flex-col ${dialog ? "[--ask-title:1.125rem]" : "rounded-lg border border-border bg-panel shadow-xs [--ask-title:1rem]"}`}
 		>
 			<header
 				className={`flex min-w-0 shrink-0 items-center gap-3 pb-2.5 ${pad} ${dialog ? "pt-4" : "pt-3.5"} ${dim}`}
@@ -292,17 +294,35 @@ export function AskCard({
 									/>
 								</div>
 							)}
-							{view.footnotes && (
-								<div className="-mt-1 flex flex-col gap-1 text-xs">
-									{view.footnotes.map((f) => (
-										<p
-											key={f.text}
-											className={`m-0 ${f.expired ? "text-err" : "text-faint"}`}
-										>
-											{f.text}
-										</p>
-									))}
-								</div>
+							{reason === "undelivered" || reason === "unconfirmed" ? (
+								<Again
+									unsure={reason === "unconfirmed"}
+									retry={
+										// 点了就答的那种；要先选好再交的，它自己有提交按钮
+										held?.mine &&
+										ask.is === "questions" &&
+										ask.questions.length === 1 &&
+										!ask.questions[0]?.multi &&
+										reason === "undelivered"
+											? held.mine
+											: undefined
+									}
+									busy={busy !== null}
+									send={send}
+								/>
+							) : (
+								view.footnotes && (
+									<div className="-mt-1 flex flex-col gap-1 text-xs">
+										{view.footnotes.map((f) => (
+											<p
+												key={f.text}
+												className={`m-0 ${f.expired ? "text-err" : "text-faint"}`}
+											>
+												{f.text}
+											</p>
+										))}
+									</div>
+								)
 							)}
 							{detail && more && (
 								<div className="ask-swap border-border border-t pt-3.5 text-xs leading-relaxed">
@@ -415,8 +435,19 @@ export function AskCard({
 					)}
 				</div>
 			)}
-			{settled !== undefined ? (
-				<AskSettled text={settled} className={pad} />
+			{waiting ? (
+				<AnsweredBar
+					key={waiting.answer.id}
+					text={waiting.mine?.said ?? settled ?? ""}
+					held={waiting}
+					className={pad}
+				/>
+			) : settled !== undefined ? (
+				ask.is === "act" || ask.is === "go" ? (
+					<AskSettled text={settled} className={pad} />
+				) : (
+					<AnsweredBar text={settled} className={pad} />
+				)
 			) : footer !== undefined ? (
 				footer
 			) : (
@@ -464,6 +495,43 @@ export function AskCard({
 				)
 			)}
 		</article>
+	);
+}
+
+/** 上次没送到，或不确定送到没有。写在原来写几时过期的那一行，卡片不长高。 */
+function Again({
+	unsure,
+	retry,
+	busy,
+	send,
+}: {
+	unsure: boolean;
+	/** 原样再送一次 */
+	retry: HeldMine | undefined;
+	busy: boolean;
+	send: AskAnswerSend;
+}): ReactNode {
+	const { t } = useTranslation();
+	return (
+		<p
+			data-ask-again={unsure ? "unsure" : "failed"}
+			className={`-mt-1 m-0 flex items-center gap-1.5 text-xs ${unsure ? "text-warn-ink" : "text-err"}`}
+		>
+			<Icon name="alert" size={12} aria-hidden className="shrink-0" />
+			<span role="status">
+				{t(unsure ? "attention.held.maybe" : "attention.held.failed")}
+			</span>
+			{retry && (
+				<button
+					type="button"
+					disabled={busy}
+					onClick={() => send(retry.reply, retry.said, retry.said)}
+					className="tap relative ml-1 rounded-xs font-medium text-accent-ink underline-offset-2 before:absolute before:-inset-x-3 before:-inset-y-3.5 hover:underline disabled:opacity-50"
+				>
+					{t("attention.held.retry")}
+				</button>
+			)}
+		</p>
 	);
 }
 
