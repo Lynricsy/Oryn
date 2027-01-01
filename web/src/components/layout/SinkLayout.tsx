@@ -347,7 +347,8 @@ export function SinkLayout({
 			markMoving(card, openRef.current);
 			s.scrolled();
 		};
-		const onTouch = (e: TouchEvent) => s.touch(e.touches.length > 0);
+		const onTouch = (e: TouchEvent) =>
+			s.touch(e.touches.length > 0, e.type === "touchcancel");
 		const onResize = () => jump(here());
 		const opts = { passive: true };
 		window.addEventListener("scroll", onScroll, opts);

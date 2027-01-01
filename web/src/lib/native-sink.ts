@@ -68,6 +68,8 @@ export function latest<T>(
 export const NATIVE_SINK = true;
 /** 根滚动静止多久（毫秒）算停稳并提交到 `sidebarOpen`。 */
 export const SINK_REST_MS = 100;
+/** 原生接管手势（touchcancel）后等第一条滚动的时限：网页忙时会晚到，这时按「没动」提交，随后到的滑动会被当成外来位移拉回。 */
+export const SINK_CANCEL_MS = 2000;
 /** 等原生程序化开合到位的最长时间；超时则请求原生一步落位。 */
 export const SINK_REQUEST_MS = 1000;
 
@@ -175,8 +177,8 @@ export interface SinkScrollEnv {
 export interface SinkScroll {
 	/** 根滚动的 scroll 事件。 */
 	scrolled(): void;
-	/** 触点按下 / 全部抬起。 */
-	touch(down: boolean): void;
+	/** 触点按下 / 全部抬起；`taken` = 不是抬起，是原生接管了这次手势（touchcancel）。 */
+	touch(down: boolean, taken?: boolean): void;
 	/** 本页要求开合（按钮、Esc、返回键、选线程等引起的 `sidebarOpen` 变化）。 */
 	request(to: SinkRest, smooth: boolean): void;
 	dispose(): void;
@@ -246,12 +248,13 @@ export function createSinkScroll(
 			}
 			arm(SINK_REST_MS);
 		},
-		touch(down) {
+		touch(down, taken = false) {
 			touching = down;
 			if (down) {
 				free = true;
 				drop();
-			} else arm(SINK_REST_MS);
+			} else
+				arm(taken && env.rest() === committed ? SINK_CANCEL_MS : SINK_REST_MS);
 		},
 		request(to, smooth) {
 			// 已在目标位且已提交时不动；但有在途目标（另一端的动画还没起步或正在走）时照发，让原生停掉旧动画

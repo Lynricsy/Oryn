@@ -4,6 +4,7 @@ import type { NativeSinkHost } from "./host";
 import {
 	createNativeSink,
 	createSinkScroll,
+	SINK_CANCEL_MS,
 	SINK_REQUEST_MS,
 	SINK_REST_MS,
 	type SinkRest,
@@ -196,6 +197,36 @@ describe("createSinkScroll", () => {
 		scroll("closed");
 		vi.advanceTimersByTime(SINK_REST_MS);
 		expect(commit.mock.calls).toEqual([["closed"]]);
+	});
+
+	it("T4a 原生接管拖动（touchcancel）后，网页忙、滚动晚到：不拉回，按手指滑到的那端提交", () => {
+		const { s, pull, commit, scroll } = setup("open");
+		s.touch(true);
+		s.touch(false, true);
+		vi.advanceTimersByTime(1500);
+		expect(commit).not.toHaveBeenCalled();
+		scroll("closed");
+		expect(pull).not.toHaveBeenCalled();
+		vi.advanceTimersByTime(SINK_REST_MS);
+		expect(commit.mock.calls).toEqual([["closed"]]);
+	});
+
+	it("T4b 接管的是上下滑，根一直没动：过了时限照旧守着，外来位移立即拉回", () => {
+		const { s, pull, scroll } = setup("open");
+		s.touch(true);
+		s.touch(false, true);
+		vi.advanceTimersByTime(SINK_CANCEL_MS);
+		scroll("closed");
+		expect(pull).toHaveBeenCalledWith("open");
+	});
+
+	it("T4c 点一下（touchend）之后的外来位移（焦点带起的滚动）仍立即拉回", () => {
+		const { s, pull, scroll } = setup("closed");
+		s.touch(true);
+		s.touch(false);
+		vi.advanceTimersByTime(SINK_REST_MS);
+		scroll("open");
+		expect(pull).toHaveBeenCalledWith("closed");
 	});
 
 	it("T5 按住停在 open：不提交；抬起后 SINK_REST_MS 提交", () => {
