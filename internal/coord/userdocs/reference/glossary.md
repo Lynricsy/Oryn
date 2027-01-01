@@ -41,7 +41,7 @@
 | 入站 Webhook | 项目级定时任务的一个地址，外部系统 POST 一次就运行一次 | [入站 Webhook](skill://oryn-docs/guide/automation/webhooks.md) |
 | 设备令牌 | 一台已配对设备的 API 凭据，前缀 `odt_`，以 `Authorization: Bearer` 发送 | [令牌、设备与单向信任](skill://oryn-docs/security/tokens-trust.md) |
 | 视图 | Agent 在对话里给出的可交互界面（表单、按钮、表格、图表、HTML 小工具等），你的操作回到 Agent | [视图](skill://oryn-docs/guide/artifacts/views.md) |
-| 收件箱 | `/inbox` 分诊台，按紧急程度列出等你处理、出错、已完成未读与运行中的线程 | [收件箱](skill://oryn-docs/guide/threads/inbox.md) |
+| 收件箱 | `/inbox` 分诊台，按紧急程度列出等你处理、出错、做完没看与运行中的线程 | [收件箱](skill://oryn-docs/guide/threads/inbox.md) |
 | 受管服务 | 环境里由守护进程监督的长期进程，在 `.oryn/services.yaml` 里声明，或用 `oryn orb service start --command` 临时建立 | [受管服务与 Portal 预览](skill://oryn-docs/guide/workbench/portal-services.md) |
 | 思考档位 | 模型的推理强度，可以随角色设定，也可以在首屏直接指定 | [模型角色与思考档位](skill://oryn-docs/guide/agent/roles.md) |
 | 停机 | 冻结超时后环境转为停机，磁盘状态完整保留；唤醒要冷启动 | [环境如何随线程生灭](skill://oryn-docs/guide/environments/lifecycle.md) |
