@@ -5,6 +5,7 @@
  *   消除直接打开 `/t/:id` 等懒加载路由时的 300–450ms 二次串行瀑布；
  * - 侧栏、底栏与首页在悬停 / 聚焦 / 开始输入时提前预热目标页面分块，点击即开。
  */
+import type ComputerLayer from "../components/assistant/ComputerLayer";
 
 const loaded = new Set<string>();
 function once<T>(key: string, loader: () => Promise<T>): () => Promise<T> {
@@ -17,15 +18,28 @@ function once<T>(key: string, loader: () => Promise<T>): () => Promise<T> {
 export const loadThreadPage = () => import("../pages/ThreadPage");
 export const loadSubagentPage = () => import("../pages/SubagentPage");
 export const loadSpacePage = () => import("../pages/SpacePage");
+const importComputer = () => import("../components/assistant/ComputerLayer");
+let early: Promise<{ default: typeof ComputerLayer }> | undefined;
+/**
+ * 电脑那一层；有提前下的就接着用。脚本没下成（浏览器报 TypeError）再下一次；样式没下成不能再下：
+ * Vite 把失败过的样式也当作处理过，再来一次会画出没有样式的界面，所以把错误交出去，由错误边界请主人重新加载。
+ */
+export const loadComputerLayer = () =>
+	early?.catch((error) => {
+		if (error instanceof TypeError) return importComputer();
+		throw error;
+	}) ?? importComputer();
 /**
  * 点「去电脑上操作」进来的（`lib/bots` 的 `botAskPath`）一定要用电脑那一层：和页面一起下，不等页面画出来才开始。
- * 只在已经往那里去时才下；没下成不影响进页面，画到那里会再下一次。
+ * 只在已经往那里去时才下，没下成不影响进页面。
  */
 export const loadAssistantPage = () => {
 	const page = import("../pages/AssistantPage");
 	const to = new URLSearchParams(window.location.search);
-	if (to.has("computer") && to.has("ask"))
-		import("../components/assistant/ComputerLayer").catch(() => {});
+	if (!early && to.has("computer") && to.has("ask")) {
+		early = importComputer();
+		early.catch(() => {});
+	}
 	return page;
 };
 export const loadRoomPage = () => import("../pages/RoomPage");

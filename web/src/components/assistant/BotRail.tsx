@@ -32,6 +32,7 @@ import {
 } from "../../lib/bots";
 import { useIntentKey } from "../../lib/intent";
 import { RECAP_ANCHOR } from "../../lib/recap";
+import { loadComputerLayer } from "../../routes/preload";
 import { useKeptDraft } from "../../state/kept-drafts";
 import { useIndex, useThread } from "../../state/stores";
 import { uiStore } from "../../state/ui";
@@ -74,7 +75,7 @@ import { WorkerLayer } from "./WorkerLayer";
 import { workerLive, workerTitle } from "./WorkerRow";
 
 /** 桌面连接（noVNC）只在点开电脑时加载。 */
-const ComputerLayer = lazy(() => import("./ComputerLayer"));
+const ComputerLayer = lazy(loadComputerLayer);
 
 /** 挂在对话输入框上的待答卡种类（并排时已经在左边）。 */
 const IN_DOCK: Partial<Record<AttentionWaiting["kind"], true>> = {
