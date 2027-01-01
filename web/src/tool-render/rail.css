@@ -336,6 +336,12 @@
 	display: contents;
 }
 
+/* 视图、图片这些不是工具卡的块也占满一行，不被内容撑宽或压扁 */
+:where(.nt-item:not(.nt-read) > [data-block] > *) {
+	flex: 1 1 100%;
+	min-width: 0;
+}
+
 :root .tx-row .nt-item .tv-card:not(.tv-body .tv-card) {
 	position: relative;
 	flex: 1 1 100%;

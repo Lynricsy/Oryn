@@ -5,7 +5,9 @@
 import { expect, type Page, test } from "@playwright/test";
 
 const WORK = "T-0193a1b2-0000-7000-8000-00000000a001";
-const HEADS = ".sp-head, .group\\/think";
+const HEADS = ".sp-head";
+const TOOL = ".sp-head:not([data-kind=think])";
+const THINK = ".sp-head[data-kind=think]";
 
 // WebKit 在 CI 上全靠软件绘制，2 倍屏一帧要两三百毫秒，开合途中只量得到一两帧
 test.use({ deviceScaleFactor: 1 });
@@ -212,7 +214,7 @@ async function steps(page: Page) {
 		.locator("[data-fold-key] button[aria-expanded=false]")
 		.last()
 		.click();
-	await expect(transcript(page).locator(".sp-head")).toHaveCount(5);
+	await expect(transcript(page).locator(TOOL)).toHaveCount(5);
 	await installProbe(page);
 }
 
@@ -228,8 +230,8 @@ for (const [name, at, from, to] of [
 	["贴着底", "end", 0, 99],
 ] as const)
 	for (const [what, kind] of [
-		["工具卡", ".sp-head"],
-		["思考", ".group\\/think"],
+		["工具卡", TOOL],
+		["思考", THINK],
 	] as const)
 		test(`${name}点开、收起${what}：点的那一行不动，下面的不回头`, async ({
 			page,
@@ -261,6 +263,8 @@ test("紧挨着的几张连着收：最上面那张不动，后面的只往上�
 		const { heads, place, record, wait } = window.fold;
 		const four = heads().slice(0, 4);
 		for (const el of four) {
+			// 改文件的默认就开着
+			if (el.getAttribute("aria-expanded") === "true") continue;
 			el.click();
 			await wait(350);
 		}
@@ -404,7 +408,7 @@ test("收起途中状态行正好撤走：点的那一行也不动", async ({ pa
 	const got = await page.evaluate(async () => {
 		const { heads, place, record } = window.fold;
 		const el = heads().findLast((x) =>
-			x.matches(".group\\/think"),
+			x.matches(".sp-head[data-kind=think]"),
 		) as HTMLElement;
 		const line = () => document.querySelector("[data-status-line]");
 		el.click();
@@ -432,7 +436,7 @@ test("收起途中状态行正好撤走：点的那一行也不动", async ({ pa
 	expect(got.moved).toBeLessThanOrEqual(1);
 });
 
-test("跑着时点开一段：后面的思考自己收起、再来几屏，点开的不被推走", async ({
+test("跑着时点开一步：后面的思考自己收起、再来几屏，点开的不被推走", async ({
 	page,
 }) => {
 	await installProbe(page);
@@ -442,14 +446,14 @@ test("跑着时点开一段：后面的思考自己收起、再来几屏，点�
 		const line = () =>
 			[
 				...list.querySelectorAll<HTMLElement>(
-					"[data-fold-key] .group\\/seg[aria-expanded=false]",
+					".sp-head:not([data-kind=think])[aria-expanded=false]",
 				),
 			].at(-1);
 		// 正贴着底、有一段思考开着时点：它随后自己收起，跟随就在那时错误地接上。
 		// 在页面里等、等到就点：隔一趟再来取，这一行可能已经换掉了
 		const ready = () =>
 			list.scrollHeight - list.scrollTop - list.clientHeight <= 40 &&
-			list.querySelector(".group\\/think[aria-expanded=true]");
+			list.querySelector(".sp-head[data-kind=think][data-state=run]");
 		const end = performance.now() + 20_000;
 		while (!(line() && ready()) && performance.now() < end)
 			await new Promise(requestAnimationFrame);
@@ -534,8 +538,8 @@ test("手机上一行行删草稿：对话照常贴着输入框，不一行行�
 });
 
 for (const [what, kind] of [
-	["工具卡", ".sp-head"],
-	["思考", ".group\\/think"],
+	["工具卡", TOOL],
+	["思考", THINK],
 ] as const)
 	test(`减少动态效果时直接切换，贴着底的每一行${what}都不动`, async ({
 		page,
@@ -543,7 +547,11 @@ for (const [what, kind] of [
 		await page.emulateMedia({ reducedMotion: "reduce" });
 		await steps(page);
 		const shots = await page.evaluate(async (kind) => {
-			const { heads, place, toggle } = window.fold;
+			const { heads, place, toggle, wait } = window.fold;
+			// 改文件的默认开着，很高：先合上，贴着底时才看得到好几行
+			for (const el of heads())
+				if (el.getAttribute("aria-expanded") === "true") el.click();
+			await wait(100);
 			const out: Shot[] = [];
 			for (const el of heads().filter((x) => x.matches(kind)))
 				for (let i = 0; i < 2; i++)
