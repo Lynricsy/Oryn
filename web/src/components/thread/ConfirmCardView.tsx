@@ -19,6 +19,7 @@ import {
 } from "../../lib/format";
 import { DiffBlock, ShowAllLines, useLiveNow } from "../../tool-render/parts";
 import "../../tool-render/tool-render.css";
+import { languageFromPath } from "../../tool-render/util";
 import { InfoTip } from "../ui/InfoTip";
 import { Icon } from "../ui/icons";
 import { ApprovalParams, type Params } from "./ApprovalParams";
@@ -151,6 +152,7 @@ export function ConfirmCardView({
 										REDACTED_CHANGED,
 										`*** ${t("assistant.card.diff.changed")}`,
 									)}
+									lang={languageFromPath(diff.path)}
 									maxLines={40}
 								/>
 							</ShowAllLines>

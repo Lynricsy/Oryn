@@ -3,7 +3,15 @@
  * 复制与新窗口、外部改端口时历史重置，以及没有模板 / orb 时的空态。
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import {
+	act,
+	cleanup,
+	fireEvent,
+	render,
+	screen,
+	within,
+} from "@testing-library/react";
+import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Orb, Schemas, Thread } from "../../api/client";
 import i18n from "../../i18n";
@@ -62,7 +70,9 @@ function mount(threadId: string) {
 	});
 	return render(
 		<QueryClientProvider client={client}>
-			<PortalPanel threadId={threadId} />
+			<MemoryRouter>
+				<PortalPanel threadId={threadId} />
+			</MemoryRouter>
 		</QueryClientProvider>,
 	);
 }
@@ -81,8 +91,16 @@ afterEach(() => {
 	vi.restoreAllMocks();
 });
 
+/** 「更多」里的一项；测试环境没有宽度，后退也收在里面 */
+function moreItem(key: "portal.back" | "portal.forward" | "portal.copyUrl") {
+	const name = i18n.t(key);
+	if (!screen.queryByRole("menuitem", { name }))
+		fireEvent.click(button(i18n.t("portal.more")));
+	return screen.getByRole("menuitem", { name });
+}
+
 describe("PortalPanel", () => {
-	it("iframe 经 /__oryn/login 打开首个链接；沙箱不含 allow-top-navigation；胶囊显示主机名与路径", () => {
+	it("iframe 经 /__oryn/login 打开首个链接；沙箱不含 allow-top-navigation；悬停服务看主机名，地址栏是路径", () => {
 		const { threadId } = setup([web()]);
 		mount(threadId);
 		expect(src()).toBe(nextOf("/"));
@@ -102,8 +120,9 @@ describe("PortalPanel", () => {
 		expect(frame()).toHaveAttribute("allow", "clipboard-write; fullscreen");
 		expect(frame().getAttribute("allow")).not.toContain("clipboard-read");
 		expect(frame()).toHaveAttribute("title", "Portal：web");
-		expect(screen.getByTestId("portal-host")).toHaveTextContent(
-			"t-3f9a1c0b7e2d-p5173.orb.example.com",
+		expect(screen.getByTestId("portal-service")).toHaveAttribute(
+			"title",
+			expect.stringContaining("t-3f9a1c0b7e2d-p5173.orb.example.com"),
 		);
 		expect(screen.getByRole("textbox", { name: "路径" })).toHaveValue("/");
 		// 未公开：锁
@@ -114,30 +133,28 @@ describe("PortalPanel", () => {
 	it("工具条历史：回车入栈，后退 / 前进在栈内移动，刷新以同一地址重建 iframe", () => {
 		const { threadId } = setup([web()]);
 		mount(threadId);
-		const back = button(i18n.t("portal.back"));
-		const forward = button(i18n.t("portal.forward"));
-		expect(back).toBeDisabled();
-		expect(forward).toBeDisabled();
+		expect(moreItem("portal.back")).toBeDisabled();
+		expect(moreItem("portal.forward")).toBeDisabled();
 
 		const input = screen.getByRole("textbox", { name: "路径" });
 		fireEvent.change(input, { target: { value: "about?tab=2" } });
 		fireEvent.submit(input);
 		expect(src()).toBe(nextOf("/about?tab=2"));
 		expect(input).toHaveValue("/about?tab=2");
-		expect(back).toBeEnabled();
+		expect(moreItem("portal.back")).toBeEnabled();
 
-		fireEvent.click(back);
+		fireEvent.click(moreItem("portal.back"));
 		expect(src()).toBe(nextOf("/"));
-		expect(forward).toBeEnabled();
-		fireEvent.click(forward);
+		expect(moreItem("portal.forward")).toBeEnabled();
+		fireEvent.click(moreItem("portal.forward"));
 		expect(src()).toBe(nextOf("/about?tab=2"));
 
 		// 后退后再导航：前进分支被截断
-		fireEvent.click(back);
+		fireEvent.click(moreItem("portal.back"));
 		fireEvent.change(input, { target: { value: "/x" } });
 		fireEvent.submit(input);
-		expect(forward).toBeDisabled();
-		fireEvent.click(back);
+		expect(moreItem("portal.forward")).toBeDisabled();
+		fireEvent.click(moreItem("portal.back"));
 		expect(src()).toBe(nextOf("/"));
 
 		const before = frame();
@@ -169,25 +186,26 @@ describe("PortalPanel", () => {
 			},
 		]);
 		mount(threadId);
-		fireEvent.click(button(i18n.t("portal.links")));
-		fireEvent.click(screen.getByRole("menuitem", { name: /Docs/ }));
+		fireEvent.click(button(i18n.t("portal.links", { name: "web" })));
+		fireEvent.click(screen.getByRole("menuitemradio", { name: /Docs/ }));
 		expect(src()).toBe(nextOf("/docs"));
 		expect(frame()).toHaveAttribute("title", "Portal：Docs");
 
 		// folder 是子菜单
-		fireEvent.click(button(i18n.t("portal.links")));
+		fireEvent.click(button(i18n.t("portal.links", { name: "web" })));
 		fireEvent.click(screen.getByRole("menuitem", { name: /API/ }));
-		fireEvent.click(screen.getByRole("menuitem", { name: /Swagger/ }));
+		fireEvent.click(screen.getByRole("menuitemradio", { name: /Swagger/ }));
 		expect(src()).toBe(
 			"https://t-3f9a1c0b7e2d-p8080.orb.example.com/__oryn/login?next=%2Fswagger",
 		);
 		expect(uiStore.getState().portalPort[threadId]).toBe(8080);
-		expect(screen.getByTestId("portal-host")).toHaveTextContent(
-			"t-3f9a1c0b7e2d-p8080.orb.example.com",
+		expect(screen.getByTestId("portal-service")).toHaveAttribute(
+			"title",
+			expect.stringContaining("t-3f9a1c0b7e2d-p8080.orb.example.com"),
 		);
 
 		// 后退跨端口：端口跟着回去
-		fireEvent.click(button(i18n.t("portal.back")));
+		fireEvent.click(moreItem("portal.back"));
 		expect(src()).toBe(nextOf("/docs"));
 		expect(uiStore.getState().portalPort[threadId]).toBe(5173);
 	});
@@ -196,7 +214,9 @@ describe("PortalPanel", () => {
 		const { threadId } = setup([web([{ title: "web", path: "/" }])]);
 		mount(threadId);
 		expect(
-			screen.queryByRole("button", { name: i18n.t("portal.links") }),
+			screen.queryByRole("button", {
+				name: i18n.t("portal.links", { name: "web" }),
+			}),
 		).toBeNull();
 	});
 
@@ -213,7 +233,7 @@ describe("PortalPanel", () => {
 		expect(src()).toBe(
 			"https://t-3f9a1c0b7e2d-p8080.orb.example.com/__oryn/login?next=%2Fv1",
 		);
-		expect(button(i18n.t("portal.back"))).toBeDisabled();
+		expect(moreItem("portal.back")).toBeDisabled();
 	});
 
 	it("复制不带 /__oryn/login 的公开地址；新窗口打开 iframe 同一地址", async () => {
@@ -228,21 +248,98 @@ describe("PortalPanel", () => {
 		const input = screen.getByRole("textbox", { name: "路径" });
 		fireEvent.change(input, { target: { value: "/docs" } });
 		fireEvent.submit(input);
+		const copy = moreItem("portal.copyUrl");
 		await act(async () => {
-			fireEvent.click(button(i18n.t("portal.copyUrl")));
+			fireEvent.click(copy);
 		});
 		expect(writeText).toHaveBeenCalledWith(`${HOST}/docs`);
-		fireEvent.click(button(i18n.t("portal.openNew")));
+		fireEvent.click(button(i18n.t("portal.open")));
 		expect(open).toHaveBeenCalledWith(nextOf("/docs"), "_blank", "noopener");
 	});
 
-	it("公开中：胶囊显示地球与剩余时间；已过期按未公开显示", () => {
+	const withService = (
+		status: Schemas["OrbServiceStatus"],
+		state: Orb["state"] = "ready",
+	) => {
+		const { threadId, orbId } = setup([web()], { state });
+		const orb = indexStore.getState().orbs[orbId];
+		if (!orb) throw new Error("no orb");
+		const set = (next: Schemas["OrbServiceStatus"]) =>
+			indexStore.getState().upsertOrb({
+				...orb,
+				services: [
+					{
+						name: "web",
+						source: "file",
+						command: "vite",
+						status: next,
+						restarts: 0,
+						exitCode: 1,
+						links: [],
+					},
+				],
+			});
+		set(status);
+		mount(threadId);
+		return { orbId, set };
+	};
+
+	it("服务失败：不加载网页，说出退出码；重启后等它起来再加载", async () => {
+		const post = vi.fn(async (_: Request) => Response.json({ name: "web" }));
+		vi.stubGlobal("fetch", post);
+		const { orbId, set } = withService("failed");
+		expect(screen.queryByTestId("portal-frame")).toBeNull();
+		expect(screen.getByTestId("portal-down")).toHaveTextContent("退出码 1");
+		await act(async () => {
+			fireEvent.click(button(i18n.t("panel.restart")));
+		});
+		expect(post.mock.calls[0]?.[0].url).toContain(
+			`/api/v1/orbs/${orbId}/services/web/restart`,
+		);
+		act(() => set("starting"));
+		expect(screen.getByTestId("portal-down")).toHaveTextContent("web 正在启动");
+		act(() => set("running"));
+		expect(frame()).toBeInTheDocument();
+	});
+
+	it("探测没过的服务照常加载；orb 没在运行时不看服务状态，由请求唤醒它", () => {
+		withService("unhealthy");
+		expect(frame()).toBeInTheDocument();
+		cleanup();
+		withService("stopped", "frozen");
+		expect(frame()).toBeInTheDocument();
+	});
+
+	it("orb 没启动起来：不加载网页，给原因和「重试」；停着的 box 只给去 Boxes 页的入口", async () => {
+		const failed = setup([web()], { state: "failed" });
+		mount(failed.threadId);
+		expect(screen.queryByTestId("portal-frame")).toBeNull();
+		expect(
+			within(screen.getByTestId("info-start-failed")).getByRole("button", {
+				name: i18n.t("env.retry"),
+			}),
+		).toBeInTheDocument();
+		cleanup();
+		const off = setup([web()], { state: "stopped" });
+		const orb = indexStore.getState().orbs[off.orbId] as Orb;
+		indexStore.getState().upsertOrb({ ...orb, box: true });
+		mount(off.threadId);
+		expect(screen.queryByTestId("portal-frame")).toBeNull();
+		expect(await screen.findByTestId("box-start-link")).toHaveAttribute(
+			"href",
+			"/boxes",
+		);
+	});
+
+	it("公开中写到几点；已过期按未公开显示", () => {
 		const now = Date.now();
 		const { threadId } = setup([
 			{ ...web(), public: { expiresAt: now + 2 * 3_600_000 + 60_000 } },
 		]);
 		mount(threadId);
-		expect(screen.getByTestId("portal-public")).toHaveTextContent("2");
+		expect(screen.getByTestId("portal-public")).toHaveAccessibleName(
+			/公开到 .*\d/,
+		);
 		const expired = setup([{ ...web(), public: { expiresAt: now - 1 } }]);
 		mount(expired.threadId);
 		expect(screen.getByTestId("portal-private")).toBeInTheDocument();

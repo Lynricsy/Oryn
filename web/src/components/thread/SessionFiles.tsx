@@ -10,7 +10,7 @@ import { useTranslation } from "react-i18next";
 import { api, unwrap } from "../../api/client";
 import { formatBytes } from "../../lib/format";
 import { useThread } from "../../state/stores";
-import { InfoLink, InfoRow, InfoTag, useInfoLayer } from "./info-parts";
+import { InfoFact, InfoRow, InfoTag, useInfoLayer } from "./info-parts";
 import { useOrbOf } from "./ThreadHeader";
 
 const key = (threadId: string) =>
@@ -59,16 +59,16 @@ export function SessionFilesRow({ threadId }: { threadId: string }): ReactNode {
 	const missing = data.missing ?? 0;
 	if (!failed && missing === 0)
 		return (
-			<InfoLink
-				icon="fileText"
-				title={t("sessionFiles.row")}
+			<InfoFact
+				label={t("sessionFiles.row")}
 				testId="session-files-row"
 				hint={`${t("sessionFiles.count", {
 					count: data.files,
 					size: formatBytes(data.bytes),
 				})}。${t("sessionFiles.hint")}`}
-				status={pending === "saving" ? t("sessionFiles.saving") : data.files}
-			/>
+			>
+				{pending === "saving" ? t("sessionFiles.saving") : data.files}
+			</InfoFact>
 		);
 	return (
 		<InfoRow

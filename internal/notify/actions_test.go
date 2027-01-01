@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -366,6 +368,114 @@ func TestQuickAnswerAPI(t *testing.T) {
 		default: // 文字输入、已解决
 			assert.Nil(t, q, body)
 		}
+	}
+}
+
+// asks 是对话以外按原文作答用得到的几种提问，正文里的 `只在原文里` 不该出现在推送里。
+var asks = map[string]json.RawMessage{
+	"ask": frame(map[string]any{"id": "ask", "method": "ask", "questions": []any{map[string]any{"id": "q", "question": "用哪种？",
+		"options": []any{map[string]any{"label": "甲", "description": "只在原文里"}, map[string]any{"label": "乙"}, map[string]any{"label": "丙"}, map[string]any{"label": "丁"}}}}}),
+	"many": frame(map[string]any{"id": "many", "method": "askDialog", "questions": []any{
+		map[string]any{"id": "a", "question": "第一题", "options": []any{map[string]any{"label": "只在原文里"}}},
+		map[string]any{"id": "b", "question": "第二题", "multi": true, "options": []any{}}}}),
+	"secret": frame(map[string]any{"id": "secret", "method": "input", "title": "填部署密钥", "secret": true, "placeholder": "只在原文里"}),
+}
+
+// 自己写的回答原样交上去：写「1」不当成选第一项，选项多于三个的提问也能答。审批、多题与要密码的不收。
+func TestAnswerWritten(t *testing.T) {
+	f := newFixture(t)
+	id := f.thread("t")
+	n := f.inputNotification(id, "ask", asks["ask"])
+	code := func(id, text string) string {
+		t.Helper()
+		_, err := f.s.AnswerWritten(f.ctx, id, text)
+		var ne *Error
+		require.ErrorAs(t, err, &ne)
+		return ne.Code
+	}
+	assert.Equal(t, "invalid_text", code(n.ID, " \n "))
+	assert.Equal(t, "invalid_text", code(n.ID, strings.Repeat("长", maxWritten+1)))
+	assert.Empty(t, f.th.UICalls())
+
+	tid, err := f.s.AnswerWritten(f.ctx, n.ID, "1")
+	require.NoError(t, err)
+	assert.Equal(t, id, tid)
+	require.Len(t, f.th.UICalls(), 1)
+	assert.JSONEq(t, `{"type":"extension_ui_response","id":"r1","answers":[{"id":"q","selectedOptions":[],"customInput":"1"}]}`, string(f.th.UICalls()[0].Frame))
+
+	for req, fr := range map[string]json.RawMessage{
+		"many": asks["many"], "secret": asks["secret"], "sel": uiFrame("sel"),
+		"confirm": frame(map[string]any{"id": "confirm", "method": "confirm", "title": "Overwrite?"}),
+	} {
+		assert.Equal(t, "not_answerable", code(f.inputNotification(id, req, fr).ID, "是"), req)
+	}
+	f.s.InputResolved(id, "ask")
+	f.flush()
+	assert.Equal(t, "input_resolved", code(n.ID, "晚了"))
+	assert.Len(t, f.th.UICalls(), 1)
+	_, err = f.s.AnswerWritten(f.ctx, "ntf_missing", "x")
+	assert.ErrorIs(t, err, ErrNotFound)
+}
+
+// 提问原文只给应用内的清单：审批不带（内容在 quickAnswer 里）、太长的不带，答完就没有；主人写的字哪里都不留。
+func TestQuestionFrame(t *testing.T) {
+	f := newFixture(t)
+	id := f.thread("t")
+	for req, fr := range asks {
+		f.inputNotification(id, req, fr)
+	}
+	f.inputNotification(id, "sel", uiFrame("sel"))
+	form := map[string]any{"id": "form", "method": "form", "html": "<input name=a>"}
+	f.inputNotification(id, "form", frame(form))
+	f.inputNotification(id, "huge", frame(map[string]any{"id": "huge", "method": "input", "title": strings.Repeat("x", maxQuestionFrame)}))
+	f.s.InputRequested(threads.InputEvent{ThreadID: id, RequestID: "form2", Frame: frame(form), Ask: true})
+	f.flush()
+	carried := func() map[string]string {
+		list, err := f.s.List(f.ctx, 50, 0, false)
+		require.NoError(t, err)
+		out := map[string]string{}
+		for i, n := range list.Notifications {
+			if n.Request != nil {
+				b, err := json.Marshal(n.Request)
+				require.NoError(t, err)
+				out[*f.notifications()[i].RequestID] = string(b)
+			}
+		}
+		return out
+	}
+	got := carried()
+	assert.ElementsMatch(t, []string{"ask", "many", "secret", "form2"}, slices.Collect(maps.Keys(got)))
+	for req, fr := range asks {
+		assert.JSONEq(t, string(fr), got[req])
+	}
+
+	for _, n := range f.notifications() {
+		if *n.RequestID == "ask" {
+			_, err := f.s.AnswerWritten(f.ctx, n.ID, "主人写的密钥")
+			require.NoError(t, err)
+		}
+	}
+	f.s.InputResolved(id, "ask")
+	f.flush()
+	assert.NotContains(t, carried(), "ask")
+	for _, n := range f.notifications() {
+		row, err := json.Marshal(n)
+		require.NoError(t, err)
+		assert.NotContains(t, string(row), "主人写的密钥")
+	}
+}
+
+// 推到手机和浏览器的内容不带提问原文：键就这几个，长度上限照旧。
+func TestPushOmitsQuestionFrame(t *testing.T) {
+	for name, fr := range asks {
+		b, err := pushPayload(Message{NotificationID: "ntf_1", ThreadID: "t_1", Kind: KindInput, Title: "线程", Body: "摘要", Request: fr})
+		require.NoError(t, err)
+		var p map[string]any
+		require.NoError(t, json.Unmarshal(b, &p))
+		assert.Subset(t, []string{"v", "id", "kind", "title", "body", "url", "tag", "ts", "avatar", "actions"}, slices.Collect(maps.Keys(p)), name)
+		assert.NotContains(t, string(b), "只在原文里", name)
+		assert.Equal(t, "摘要", p["body"], name)
+		assert.NotContains(t, p, "actions", name)
 	}
 }
 

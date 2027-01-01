@@ -21,9 +21,8 @@ import {
 	parentPath,
 } from "../../lib/file-source";
 import { formatBytes } from "../../lib/format";
-import { Badge, ListRow, Meter, type Tone } from "../ui/data";
+import { Badge, Meter, type Tone } from "../ui/data";
 import { FileTypeIcon } from "../ui/FileTypeIcon";
-import { Icon } from "../ui/icons";
 import {
 	Button,
 	Checkbox,
@@ -321,78 +320,92 @@ export function UploadQueue({ uploads }: { uploads: Uploads }): ReactNode {
 	const applyAllId = useId();
 	const { items, conflict } = uploads;
 	if (items.length === 0) return null;
-	const pending = items.filter((i) => !FINISHED[i.status]).length;
+	const finished = items.filter((i) => FINISHED[i.status]).length;
 	return (
 		<div className="border-border border-t bg-raised/60">
-			<div className="flex h-9 items-center gap-2 px-3 text-xs">
-				<Icon name="upload" size={13} className="shrink-0 text-faint" />
-				<span className="min-w-0 flex-1 truncate font-medium text-muted">
-					{t("files.upload.title", { pending, total: items.length })}
-				</span>
-				<Button size="sm" variant="ghost" onClick={uploads.clearFinished}>
-					{t("files.upload.clear")}
-				</Button>
-			</div>
-			<ul className="max-h-48 overflow-y-auto px-1 pb-1">
-				{items.map((it) => (
-					<li key={it.id}>
-						<ListRow
-							leading={
-								<FileTypeIcon
-									name={it.file.name}
-									mime={it.file.type}
-									size={15}
-								/>
-							}
-							title={
-								<span
-									className="min-w-0 truncate font-mono text-xs"
-									title={it.path}
-								>
-									{it.file.name}
-								</span>
-							}
-							meta={
-								<>
-									<span className="tabular-nums">
-										{it.status === "uploading"
-											? `${formatBytes(it.sent)} / ${formatBytes(it.file.size)}`
-											: formatBytes(it.file.size)}
+			{items.length > 1 && (
+				<div className="flex h-8 items-center gap-2 pt-1 pr-1.5 pl-3.5 text-muted text-xs pointer-coarse:h-10">
+					<span className="min-w-0 flex-1 truncate tabular-nums">
+						{t("files.upload.title", { finished, total: items.length })}
+					</span>
+					{finished > 0 && (
+						<Button
+							size="sm"
+							variant="ghost"
+							className="pointer-coarse:h-10"
+							onClick={uploads.clearFinished}
+						>
+							{t("files.upload.clear")}
+						</Button>
+					)}
+				</div>
+			)}
+			<ul className="max-h-48 overflow-y-auto py-1">
+				{items.map((it) => {
+					const uploading = it.status === "uploading";
+					const size = it.file.size || 1;
+					return (
+						<li
+							key={it.id}
+							className="flex min-h-11 items-center gap-2.5 py-1 pr-1.5 pl-3.5"
+						>
+							<FileTypeIcon name={it.file.name} mime={it.file.type} size={16} />
+							<div className="min-w-0 flex-1">
+								<div className="flex items-center gap-2 text-[13px]">
+									<span
+										className="min-w-0 flex-1 truncate font-medium text-fg"
+										title={it.path}
+									>
+										{it.file.name}
 									</span>
-									{it.error && (
-										<span className="min-w-0 truncate text-err">
-											{it.error}
+									{uploading ? (
+										<span
+											className="shrink-0 text-muted text-xs tabular-nums"
+											title={`${formatBytes(it.sent)} / ${formatBytes(it.file.size)}`}
+										>
+											{Math.min(100, Math.floor((it.sent / size) * 100))}%
 										</span>
-									)}
-								</>
-							}
-							trailing={
-								<>
-									{it.status === "uploading" ? (
-										<Meter
-											value={it.sent}
-											max={it.file.size || 1}
-											tone="accent"
-											label={it.file.name}
-											className="w-20"
-										/>
 									) : (
 										<Badge tone={STATUS_TONE[it.status]} title={it.error}>
 											{t(`files.upload.status.${it.status}`)}
 										</Badge>
 									)}
-									{!FINISHED[it.status] && (
-										<IconButton
-											icon="close"
-											label={t("common.cancel")}
-											onClick={() => uploads.cancel(it.id)}
-										/>
-									)}
-								</>
-							}
-						/>
-					</li>
-				))}
+								</div>
+								{uploading && (
+									<Meter
+										value={it.sent}
+										max={size}
+										tone="accent"
+										label={it.file.name}
+										track="bg-fg/12"
+										className="mt-1.5"
+									/>
+								)}
+								{it.error && (
+									<p className="m-0 truncate text-err text-xs" title={it.error}>
+										{it.error}
+									</p>
+								)}
+							</div>
+							{FINISHED[it.status] ? (
+								// 几个一起传时用上面的「清除」；只有一个时没有那一行
+								items.length === 1 && (
+									<IconButton
+										icon="close"
+										label={t("files.upload.clear")}
+										onClick={uploads.clearFinished}
+									/>
+								)
+							) : (
+								<IconButton
+									icon="close"
+									label={t("common.cancel")}
+									onClick={() => uploads.cancel(it.id)}
+								/>
+							)}
+						</li>
+					);
+				})}
 			</ul>
 			<Dialog
 				open={conflict !== null}

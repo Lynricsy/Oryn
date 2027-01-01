@@ -760,8 +760,11 @@ async function T9() {
 	const tree = page.locator("[role=tree]");
 	await tree.waitFor({ timeout: 60_000 });
 	// 根切到「工作区」
-	const ws = page.getByRole("tab", { name: "工作区" });
-	if (await ws.count()) await ws.click();
+	const at = page.getByRole("button", { name: /^换位置/ });
+	if ((await at.count()) && !(await at.textContent())?.includes("工作区")) {
+		await at.click();
+		await page.getByRole("menuitemradio", { name: "工作区" }).click();
+	}
 	const readme = page.locator(`[role=treeitem][data-path="${REPO}/README.md"]`);
 	await readme.waitFor({ timeout: 30_000 });
 	await readme.click();

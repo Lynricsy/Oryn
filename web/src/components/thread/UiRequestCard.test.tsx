@@ -12,6 +12,7 @@ import type { ExtensionUiRequest } from "../../omp/types";
 import { sendAskAnswer } from "../../state/ask-send";
 import { getThreadStore, resetThreadStores } from "../../state/stores";
 import { uiStore } from "../../state/ui";
+import { OutsideContext } from "./ApprovalFooter";
 import { UiRequestCard } from "./UiRequestCard";
 
 vi.mock("../../state/ask-send", async (importOriginal) => ({
@@ -280,14 +281,27 @@ describe("UiRequestCard：助手的确认卡（M19）", () => {
 			"改动太大只有字节数",
 			{ kind: "config_put", diff: { path: "config.yml", omitted: true } },
 		],
-	])("%s：写明内容不完整，仍可以批准或拒绝", (_, c) => {
+	])("%s：对话里只能拒绝；对话以外照样能批，写明内容不完整", (_, c) => {
 		const req = {
 			...base,
 			id: "cfm_cut",
 			oryn: { action: "write_skill", card: c },
 		};
-		card(req);
+		const { unmount } = card(req);
+		expect(screen.getByText("内容不完整，只能拒绝。")).toBeVisible();
+		expect(screen.getByRole("button", { name: "拒绝" })).toBeVisible();
+		expect(screen.queryByRole("button", { name: /允许|修改/ })).toBeNull();
+		unmount();
+		render(
+			<QueryClientProvider client={new QueryClient()}>
+				<OutsideContext value="/t/T-ui">
+					<UiRequestCard threadId="T-ui" req={req} queued={0} />
+				</OutsideContext>
+			</QueryClientProvider>,
+		);
 		expect(screen.getByText("内容不完整。")).toBeVisible();
+		// 对话里也没有全文，不引主人过去看
+		expect(screen.queryByRole("link", { name: "打开对话看全文" })).toBeNull();
 		expect(screen.getByRole("button", { name: "拒绝" })).toBeVisible();
 		vi.spyOn(performance, "now").mockReturnValue(1e9);
 		fireEvent.click(screen.getByRole("button", { name: /允许|修改/ }));

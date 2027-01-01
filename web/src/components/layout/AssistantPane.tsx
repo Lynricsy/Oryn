@@ -72,6 +72,7 @@ import { openShellDialog } from "../../state/shell-dialog";
 import { useIndex } from "../../state/stores";
 import { AssistantMark } from "../assistant/AssistantMark";
 import { useBotName } from "../assistant/bot-name";
+import { useWaitingQueue } from "../attention/waiting-queue";
 import { MemberStack } from "../room/members";
 import { assistantRowGroups } from "../thread/thread-row-menu";
 
@@ -81,7 +82,6 @@ import { Icon } from "../ui/icons";
 import { describeError, IconButton, ThreadStateIcon } from "../ui/primitives";
 import { EmptyLine } from "../ui/QueryState";
 import { hoverCard } from "./hover-card/target";
-import { useInboxCounts } from "./inbox-counts";
 import {
 	CardGlyph,
 	closeOnCompact,
@@ -648,7 +648,7 @@ const BotWorkers = memo(function BotWorkers({
 /** 「N 件等你」：与线程分区收件箱入口的「等你的」同一个数，链到收件箱；N 为 0 时不渲染。写法同线程分区的收件箱入口（数字已在文案里，不再加计数签）。 */
 function AttentionEntry(): ReactNode {
 	const { t } = useTranslation();
-	const count = useInboxCounts().you;
+	const count = useWaitingQueue().length;
 	if (count === 0) return null;
 	return (
 		<div className="focus-inset shrink-0 px-2 pb-1">

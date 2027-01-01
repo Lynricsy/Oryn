@@ -159,6 +159,12 @@ async function openMenu(name: string) {
 	return screen.getByRole("menu");
 }
 
+/** 点「添加」里的一项 */
+function add(key: string): void {
+	fireEvent.click(screen.getByRole("button", { name: t("files.actions.add") }));
+	fireEvent.click(screen.getByRole("menuitem", { name: t(key) }));
+}
+
 describe("FileBrowser", () => {
 	beforeEach(() => {
 		localStorage.clear();
@@ -167,28 +173,29 @@ describe("FileBrowser", () => {
 		mem.files.set("/r/a.txt", { text: "alpha", v: 1 });
 	});
 
-	it("手机上新建、上传与刷新收进一个菜单，把标题行让给仓库名", async () => {
-		vi.stubGlobal("innerWidth", 390);
-		fireEvent(window, new Event("resize"));
-		try {
-			setup();
-			await screen.findByText("a.txt");
-			const newFile = t("files.actions.newFile");
-			expect(screen.queryByRole("button", { name: newFile })).toBeNull();
-			fireEvent.click(
-				screen.getByRole("button", { name: t("files.actions.menu") }),
-			);
-			expect(
-				screen.getByRole("menuitem", { name: t("files.actions.refresh") }),
-			).toBeInTheDocument();
-			fireEvent.click(screen.getByRole("menuitem", { name: newFile }));
-			expect(
-				within(screen.getByRole("dialog")).getByRole("textbox"),
-			).toBeInTheDocument();
-		} finally {
-			vi.unstubAllGlobals();
-			fireEvent(window, new Event("resize"));
-		}
+	it("没有文件：说一句并给「上传」；有了文件就不显示", async () => {
+		mem.files.clear();
+		setup();
+		expect(await screen.findByText(t("files.emptyRoot"))).toBeInTheDocument();
+		expect(
+			screen.getByRole("button", { name: t("files.actions.upload") }),
+		).toBeInTheDocument();
+		mem.files.set("/r/a.txt", { text: "alpha", v: 1 });
+		add("files.actions.refresh");
+		await screen.findByText("a.txt");
+		expect(screen.queryByText(t("files.emptyRoot"))).toBeNull();
+	});
+
+	it("搜文件：没有仓库搜索的来源只筛已读到的目录；Esc 清空", async () => {
+		mem.files.set("/r/b.txt", { text: "b", v: 1 });
+		setup();
+		await screen.findByText("a.txt");
+		const box = screen.getByRole("searchbox");
+		fireEvent.change(box, { target: { value: "B.T" } });
+		expect(screen.queryByText("a.txt")).toBeNull();
+		expect(screen.getByRole("treeitem")).toHaveAccessibleName("b.txt");
+		fireEvent.keyDown(box, { key: "Escape" });
+		expect(screen.getByText("a.txt")).toBeInTheDocument();
 	});
 
 	it("openFirst：没选过文件时打开根目录里第一个，选过的不被顶掉", async () => {
@@ -225,9 +232,7 @@ describe("FileBrowser", () => {
 		const write = vi.spyOn(mem.src, "write");
 		setup();
 		await screen.findByText("a.txt");
-		fireEvent.click(
-			screen.getByRole("button", { name: t("files.actions.newFile") }),
-		);
+		add("files.actions.newFile");
 		const dialog = screen.getByRole("dialog");
 		fireEvent.change(within(dialog).getByRole("textbox"), {
 			target: { value: "notes.md" },
@@ -247,9 +252,7 @@ describe("FileBrowser", () => {
 	it("新建文件重名：显示 exists 错误，不覆盖已有内容", async () => {
 		setup();
 		await screen.findByText("a.txt");
-		fireEvent.click(
-			screen.getByRole("button", { name: t("files.actions.newFile") }),
-		);
+		add("files.actions.newFile");
 		const dialog = screen.getByRole("dialog");
 		fireEvent.change(within(dialog).getByRole("textbox"), {
 			target: { value: "a.txt" },
@@ -264,9 +267,7 @@ describe("FileBrowser", () => {
 	it("名称含 .. 时禁止提交", async () => {
 		setup();
 		await screen.findByText("a.txt");
-		fireEvent.click(
-			screen.getByRole("button", { name: t("files.actions.newFolder") }),
-		);
+		add("files.actions.newFolder");
 		const dialog = screen.getByRole("dialog");
 		fireEvent.change(within(dialog).getByRole("textbox"), {
 			target: { value: "../x" },
@@ -717,9 +718,7 @@ describe("FileBrowser 过期的目录应答", () => {
 		// 第一次加载挂起；刷新发出第二次请求并先返回新列表
 		await screen.findByRole("tree");
 		mem.files.set("/r/new.txt", { text: "n", v: 1 });
-		fireEvent.click(
-			screen.getByRole("button", { name: t("files.actions.refresh") }),
-		);
+		add("files.actions.refresh");
 		expect(await screen.findByText("new.txt")).toBeInTheDocument();
 		mem.files.delete("/r/new.txt");
 		first.resolve();
@@ -812,12 +811,9 @@ describe("FileBrowser 只读来源（停机 orb 的预览）", () => {
 		const write = vi.spyOn(src, "write");
 		render(<FileBrowser sources={[src]} storageKey="ro" />);
 		await screen.findByText("a.txt");
-		for (const key of [
-			"files.actions.newFile",
-			"files.actions.newFolder",
-			"files.actions.upload",
-		])
-			expect(screen.queryByRole("button", { name: t(key) })).toBeNull();
+		expect(
+			screen.queryByRole("button", { name: t("files.actions.add") }),
+		).toBeNull();
 		expect(
 			screen.getByRole("button", { name: t("files.actions.refresh") }),
 		).toBeInTheDocument();

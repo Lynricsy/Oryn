@@ -50,6 +50,7 @@ import {
 import { hasOrbProvider, hasRunner, useModelGate } from "../api/setup-needs";
 import { createAssistantConversation } from "../api/space-queries";
 import { HomeWaiting } from "../components/attention/HomeWaiting";
+import { useWaitingQueue } from "../components/attention/waiting-queue";
 import { BoxOptions } from "../components/boxes/BoxOptions";
 import { boxLabel } from "../components/boxes/box-model";
 import {
@@ -65,7 +66,6 @@ import {
 	useDraftAttachments,
 	useDraftSync,
 } from "../components/composer/useDraftAttachments";
-import { useInboxCounts } from "../components/layout/inbox-counts";
 import { SetupGuide } from "../components/SetupNeeds";
 import { useRegisterActions } from "../lib/actions";
 
@@ -321,7 +321,7 @@ export function HomePage(): ReactNode {
 	const navigate = useNavigate();
 	const bp = useBreakpoint();
 	const compact = bp === "compact";
-	const { you } = useInboxCounts();
+	const you = useWaitingQueue().length;
 	const sidebarToggle = useSidebarToggleShown();
 	// 桌面 App 无系统标题栏：首页是最右侧（侧栏没展开时也是最左侧）的表面，页头承载窗口控件
 	const chrome = useChromeSides();
