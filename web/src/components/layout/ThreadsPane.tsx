@@ -66,6 +66,7 @@ import { Icon } from "../ui/icons";
 import { IconButton, ThreadStateIcon } from "../ui/primitives";
 import { EmptyLine } from "../ui/QueryState";
 import { hoverCard } from "./hover-card/target";
+import { PHONE_DEPTH, PhoneLine, PhoneLook } from "./phone/PhoneLine";
 import {
 	CardGlyph,
 	CountPill,
@@ -163,7 +164,7 @@ const STATE_RANK: Record<ThreadState, number> = {
 	idle: 0,
 };
 
-function needsYou(state: ThreadState): boolean {
+export function needsYou(state: ThreadState): boolean {
 	return state === "awaiting_input" || state === "error";
 }
 
@@ -318,11 +319,14 @@ export function groupThreads(
 function ThreadLink({
 	thread,
 	depth,
+	phone,
 	t,
 	children,
 }: {
 	thread: Thread;
 	depth: number;
+	/** 手机侧栏的大行 */
+	phone: boolean;
 	t: TFunction;
 	children: ReactNode;
 }) {
@@ -350,8 +354,12 @@ function ThreadLink({
 				realtime.prefetchThread(thread.id, { tail: TAIL_ENTRIES });
 			}}
 			onFocus={preloadThreadPage}
-			className={`sb-row relative flex flex-col rounded-lg pr-2 text-sm transition-colors duration-150 ${isActive ? "bg-[var(--sb-sel)] font-medium text-fg" : `${depth ? "text-muted" : "text-fg"} hover:bg-[var(--sb-hover)] hover:text-fg`}`}
-			style={{ paddingLeft: `${0.5 + depth}rem` }}
+			{...(phone
+				? { className: "ps-line" }
+				: {
+						className: `sb-row relative flex flex-col rounded-lg pr-2 text-sm transition-colors duration-150 ${isActive ? "bg-[var(--sb-sel)] font-medium text-fg" : `${depth ? "text-muted" : "text-fg"} hover:bg-[var(--sb-hover)] hover:text-fg`}`,
+						style: { paddingLeft: `${0.5 + depth}rem` },
+					})}
 		>
 			{children}
 		</a>
@@ -434,9 +442,34 @@ export const ThreadRow = memo(function ThreadRow({
 		rawKids && rawKids.length > 0
 			? rollupState(thread, childMap, new Set(ancestors))
 			: thread.state;
+	const phone = useContext(PhoneLook) && depth === 0;
+	/** 挂在下面的子 agent、子线程从哪里缩进：手机的大行按它的图标对齐 */
+	const under = phone ? PHONE_DEPTH : depth;
+	const asking = waiting
+		? asked
+			? plainSnippet(asked.text).text
+			: question
+		: undefined;
+	const row = phone ? (
+		<ThreadLink thread={thread} depth={depth} phone t={t}>
+			<PhoneLine
+				thread={thread}
+				title={title}
+				icon={card.icon}
+				state={displayState}
+				say={asking || failure || undefined}
+				more={asked && asked.count > 1 ? asked.count : undefined}
+				activity={activity}
+				now={now ?? Date.now()}
+				time={time}
+				project={project}
+			/>
+		</ThreadLink>
+	) : null;
 	const branch = (
 		<>
-			<ThreadLink thread={thread} depth={depth} t={t}>
+			{row ?? (
+			<ThreadLink thread={thread} depth={depth} phone={false} t={t}>
 				{hue !== undefined && (
 					<span
 						aria-hidden
@@ -541,9 +574,7 @@ export const ThreadRow = memo(function ThreadRow({
 						data-waiting-for=""
 						className="-mt-1.5 flex min-w-0 items-center gap-2 pb-1.5 pl-[22px] font-normal text-2xs"
 					>
-						<span className="min-w-0 flex-1 truncate text-muted">
-							{asked ? plainSnippet(asked.text).text : question}
-						</span>
+						<span className="min-w-0 flex-1 truncate text-muted">{asking}</span>
 						{asked && asked.count > 1 && (
 							<span className="shrink-0 text-faint tabular-nums">
 								{t("attention.ask.count", { count: asked.count })}
@@ -557,17 +588,18 @@ export const ThreadRow = memo(function ThreadRow({
 					</span>
 				)}
 			</ThreadLink>
+			)}
 			{!inbox && (
 				<ReviewBranch
 					thread={thread}
-					depth={depth}
+					depth={under}
 					more={Boolean(thread.subagents?.length || kids?.length)}
 				/>
 			)}
 			{thread.subagents?.map((sub, i, subs) => (
 				<TreeBranch
 					key={`sa:${sub.id}`}
-					left={`calc(${0.5 + depth}rem + 6px)`}
+					left={`calc(${0.5 + under}rem + 6px)`}
 					width="calc(1rem - 9px)"
 					last={i === subs.length - 1 && !kids?.length}
 					center
@@ -576,7 +608,7 @@ export const ThreadRow = memo(function ThreadRow({
 						threadId={thread.id}
 						threadPath={workThreadPath(thread)}
 						sub={sub}
-						depth={depth + 1}
+						depth={under + 1}
 					/>
 				</TreeBranch>
 			))}
@@ -584,14 +616,14 @@ export const ThreadRow = memo(function ThreadRow({
 				<TreeBranch
 					key={c.id}
 					// 竖线落在父行状态图标的中线上
-					left={`calc(${0.5 + depth}rem + 6px)`}
+					left={`calc(${0.5 + under}rem + 6px)`}
 					width="calc(1rem - 9px)"
 					last={i === siblings.length - 1}
 				>
 					<ThreadRow
 						thread={c}
 						childMap={childMap?.has(c.id) ? childMap : undefined}
-						depth={depth + 1}
+						depth={under + 1}
 						ancestors={childMap?.has(c.id) ? seen : undefined}
 						now={now}
 					/>
@@ -736,7 +768,7 @@ const ArchivedGroup = memo(function ArchivedGroup({ now }: { now: number }) {
 	);
 });
 
-interface RowsProps {
+export interface RowsProps {
 	childMap: ReadonlyMap<string, Thread[]>;
 	now: number;
 	/** 缩进层级（同 `ThreadRow`） */
@@ -745,7 +777,7 @@ interface RowsProps {
 	projectOf?: (thread: Thread) => Project | undefined;
 }
 
-function ThreadRows({
+export function ThreadRows({
 	threads,
 	childMap,
 	now,
@@ -1103,7 +1135,7 @@ const NEEDS_YOU = [
 	{ state: "error", title: "inbox.sections.stopped", icon: "alert" },
 ] as const;
 
-function inThreadsPane(th: Thread) {
+export function inThreadsPane(th: Thread) {
 	return th.kind !== "assistant" || Boolean(th.projectId);
 }
 
@@ -1121,14 +1153,8 @@ export const ThreadsPane = memo(function ThreadsPane({
 	);
 });
 
-const ThreadList = memo(function ThreadList({
-	threads,
-	now,
-}: {
-	threads: Record<string, Thread>;
-	now: number;
-}) {
-	const { t } = useTranslation();
+/** 线程列表的分组与要用到的名字；宽屏的列表和手机的块都由它画。 */
+export function useThreadGroups(threads: Record<string, Thread>, now: number) {
 	const projects = useProjects();
 	const threadValues = useMemo(() => Object.values(threads), [threads]);
 	// 项目变更没有实时推送：服务端会把带卡片的自动标题图标写进尚无图标的项目，
@@ -1176,6 +1202,43 @@ const ThreadList = memo(function ThreadList({
 		() => new Map((projects.data?.projects ?? []).map((p) => [p.id, p])),
 		[projects.data],
 	);
+	const empty = useMemo(
+		() =>
+			!threadValues.some(
+				(th) => !isCoordinatorThread(th) && !th.archivedAt && !th.botOnly,
+			),
+		[threadValues],
+	);
+	return {
+		projects,
+		spacesQuery,
+		spaces,
+		threadValues,
+		groups,
+		stackNames,
+		projectsById,
+		empty,
+	};
+}
+
+const ThreadList = memo(function ThreadList({
+	threads,
+	now,
+}: {
+	threads: Record<string, Thread>;
+	now: number;
+}) {
+	const { t } = useTranslation();
+	const {
+		projects,
+		spacesQuery,
+		spaces,
+		threadValues,
+		groups,
+		stackNames,
+		projectsById,
+		empty,
+	} = useThreadGroups(threads, now);
 	const projectHead = (id: string | null) => {
 		if (!id)
 			return {
@@ -1186,14 +1249,6 @@ const ThreadList = memo(function ThreadList({
 		const name = p?.name ?? id;
 		return { name, icon: <ProjectBadge name={name} icon={p?.icon} /> };
 	};
-	const empty = useMemo(
-		() =>
-			!threadValues.some(
-				(th) => !isCoordinatorThread(th) && !th.archivedAt && !th.botOnly,
-			),
-		[threadValues],
-	);
-
 	return (
 		<>
 			<div className="focus-inset shrink-0 px-2 pb-1">
