@@ -238,8 +238,6 @@ func TestWebhookFailures(t *testing.T) {
 
 func TestWebhookQueueFull(t *testing.T) {
 	e := newHookEnv(t, 0)
-	var changed atomic.Int32
-	e.svc.cfg.Changed = func(string) { changed.Add(1) }
 	recv := newHookReceiver(t, func(w http.ResponseWriter, _ *http.Request) {
 		time.Sleep(300 * time.Millisecond)
 		w.WriteHeader(http.StatusNoContent)
