@@ -73,6 +73,7 @@ import { AssistantMark } from "../assistant/AssistantMark";
 import { useBotName } from "../assistant/bot-name";
 import { InboxEntry } from "../attention/InboxEntry";
 import { MemberStack } from "../room/members";
+import { threadPanel } from "../thread/thread-panel";
 import { assistantRowGroups } from "../thread/thread-row-menu";
 
 import { AvatarTile } from "../ui/AvatarTile";
@@ -113,6 +114,7 @@ function useRowMenu(thread: Thread, archive: Archive, to: string) {
 				refreshArchived: () =>
 					void qc.invalidateQueries({ queryKey: archivedAssistantKey }),
 			}),
+		panel: () => threadPanel(thread, t),
 	});
 	return { ctxRef, anchor: link.anchor, isActive: link.isActive, t };
 }

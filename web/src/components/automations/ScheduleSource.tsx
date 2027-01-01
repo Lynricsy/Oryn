@@ -15,9 +15,16 @@ import { ProjectBadge, TitleGlyph } from "../ui/data";
 import { AssistantAvatar } from "../ui/IdentityAvatar";
 import { Icon } from "../ui/icons";
 
-const SIZE = 20;
-
-export function ScheduleSource({ s }: { s: Schedule }): ReactNode {
+export function ScheduleSource({
+	s,
+	face,
+}: {
+	s: Schedule;
+	/** 只要图标，按这个大小 */
+	face?: number;
+}): ReactNode {
+	const SIZE = face ?? 20;
+	const mark = face ? 20 : 16;
 	const { t } = useTranslation();
 	const projects = useProjects();
 	const spaces = useSpaces();
@@ -51,16 +58,18 @@ export function ScheduleSource({ s }: { s: Schedule }): ReactNode {
 		icon = card.icon ? (
 			<TitleGlyph icon={card.icon} size={SIZE} />
 		) : (
-			<Icon name="message" size={16} className="shrink-0 text-muted" />
+			<Icon name="message" size={mark} className="shrink-0 text-muted" />
 		);
 		name = card.text || t("thread.untitled");
 	} else if (project) {
 		icon = <ProjectBadge name={project.name} icon={project.icon} size={SIZE} />;
 		name = project.name;
 	} else {
-		icon = <Icon name="folder" size={16} className="shrink-0 text-faint" />;
+		icon = <Icon name="folder" size={mark} className="shrink-0 text-faint" />;
 		name = t("sidebar.noProject");
 	}
+	if (face)
+		return bot || space || project ? icon : <span data-plain="">{icon}</span>;
 	return (
 		<span
 			data-testid="schedule-source"

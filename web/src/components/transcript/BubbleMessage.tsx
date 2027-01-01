@@ -35,6 +35,7 @@ import type { BubbleCard, BubbleFailed, BubbleSay } from "./bubble-rows";
 import { useTranscriptContext } from "./context";
 import { AssistantText, ToolCard, TypingDots } from "./MessageView";
 import type { SayMeta } from "./mainline";
+import { messagePanel } from "./message-panel";
 import { MD_SIZE } from "./NoticeLine";
 import { revealInProcess } from "./process-view";
 
@@ -351,8 +352,12 @@ function sourceItems(
 export function BotBubble({ row }: { row: BubbleSay }): ReactNode {
 	const { t, i18n } = useTranslation();
 	const items = useBubbleMenu(row);
+	const { threadId } = useTranscriptContext();
+	const panel = () =>
+		messagePanel({ threadId, by: "agent", text: row.text, t });
 	const ctxRef = useContextTarget<HTMLDivElement>({
 		items: () => (row.live ? null : [{ key: "message", items }]),
+		panel,
 	});
 	// 图片语法没写完之前不露出半截标记
 	const pendingMedia =
@@ -399,6 +404,7 @@ export function BotBubble({ row }: { row: BubbleSay }): ReactNode {
 					align="left"
 					side="top"
 					items={items}
+					sheet={panel}
 					trigger={(p) => (
 						<button
 							type="button"

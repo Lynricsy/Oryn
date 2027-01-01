@@ -142,6 +142,46 @@ export function useBackGuard(
 	}, []);
 }
 
+/**
+ * 盖在页面上的浮层：挂着的时候返回键先关它，不动下面的页。总是另压一条自己的标记：下面可能有别的守卫（手机上盖住对话的侧栏）
+ * 在用栈顶那条，共用的话返回会连它一起关。`onBack` 返回 true 表示只退了浮层里的一页，还开着，接着拦。
+ */
+export function useBackClose(onBack: () => boolean): void {
+	const live = useRef(onBack);
+	live.current = onBack;
+	useEffect(() => {
+		let id: number | null = null;
+		const arm = () => {
+			const top = topMark();
+			// 栈顶是没人用的标记（刚撤下、还没弹掉的自己）就接着用，不越压越多
+			if (top !== null && !holders.has(top)) id = top;
+			else {
+				id = Math.random();
+				push(id);
+			}
+			hold(id, 1);
+		};
+		arm();
+		const onPop = () => {
+			if (id === null || topMark() === id) return;
+			hold(id, -1);
+			id = null;
+			if (live.current()) arm();
+		};
+		// 捕获：先于下面那层的守卫，让它看到的栈顶已经是自己的
+		window.addEventListener("popstate", onPop, true);
+		return () => {
+			window.removeEventListener("popstate", onPop, true);
+			const held = id;
+			if (held === null) return;
+			hold(held, -1);
+			queueMicrotask(() => {
+				if (topMark() === held && !holders.has(held)) popMark();
+			});
+		};
+	}, []);
+}
+
 /** 主人已同意离开：栈顶是标记就先弹掉（期间不拦），再执行 `run` 里的跳转。 */
 export function passBackMark(run: () => void): void {
 	if (topMark() === null) {
