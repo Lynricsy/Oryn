@@ -83,6 +83,7 @@ import { remarkRefs } from "./refs";
 import { DIRECTIVE_DIV, MATH_RE, markdownSchema } from "./schema";
 import { MarkdownSourceContext, MdTable } from "./Table";
 import { MarkdownTextProvider, useMarkdownText } from "./text";
+import "./mermaid-compat";
 import "./markdown.css";
 
 type PluggableList = NonNullable<Options["remarkPlugins"]>;

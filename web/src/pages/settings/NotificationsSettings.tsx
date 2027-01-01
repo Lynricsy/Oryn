@@ -94,6 +94,7 @@ import {
 	subscribePush,
 	unsubscribePush,
 } from "../../lib/push";
+import { urlHost } from "../../lib/url-host";
 import {
 	notificationsStore,
 	useNotifications,
@@ -372,9 +373,7 @@ function DeviceCard() {
 									tip={
 										s.kind === "gateway" &&
 										t("notifySettings.device.viaGateway", {
-											host: URL.canParse(s.endpoint)
-												? new URL(s.endpoint).host
-												: s.endpoint,
+											host: urlHost(s.endpoint),
 										})
 									}
 									tipName={uaSummary(s.userAgent)}

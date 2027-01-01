@@ -10,6 +10,10 @@ iOS App 与桌面、Android 客户端共用一套 Tauri 2 工程：App 本身只
 >
 > iOS App 目前只经 TestFlight 内部测试分发，尚未完成真机验收。没有公开的下载渠道。
 
+## 系统要求
+
+iOS 16.4 或 iPadOS 16.4 及以上，更旧的系统不再支持，界面打不开。停在 iOS 15 的设备（例如 iPhone 6s、iPhone 7、第一代 iPhone SE）用不了。
+
 ## 已有的界面与功能
 
 - **iOS 26 原生界面**：线程页头（侧栏钮、标题胶囊、视图钮）与底栏是原生 Liquid Glass 控件，底栏是系统 `UITabBar`，随下沉式侧栏的卡片开合；视图菜单是系统菜单。

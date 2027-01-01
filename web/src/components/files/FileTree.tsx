@@ -315,6 +315,47 @@ export function FileTree({
 				? groupsFor(null)
 				: null;
 		},
+		panel: (req) => {
+			const i = index.get(
+				req.target
+					.closest('[role="treeitem"][data-path]')
+					?.getAttribute("data-path") ?? "",
+			);
+			const entry = i === undefined ? undefined : visible[i]?.entry;
+			const dir = !entry || isDirEntry(entry);
+			const path = entry?.path ?? rootPath;
+			const at = path.lastIndexOf("/");
+			const parent = path.slice(0, at) || "/";
+			// 所在文件夹从根算起；就在根下的不写，根自己写全路径
+			const where = entry
+				? [
+						dir ? "" : formatBytes(entry.size),
+						parent === rootPath
+							? ""
+							: parent.startsWith(`${rootPath}/`)
+								? parent.slice(rootPath.length + 1)
+								: parent,
+					]
+						.filter(Boolean)
+						.join(" · ")
+				: path;
+			return {
+				title: path.slice(at + 1) || path,
+				sub: where && <span className="truncate">{where}</span>,
+				picture: (
+					<span data-plain="">
+						<FileTypeIcon
+							name={entry?.name ?? path}
+							kind={dir ? "dir" : entry.type === "symlink" ? "symlink" : "file"}
+							size={24}
+						/>
+					</span>
+				),
+				tiles: dir
+					? ["newFile", "newFolder", "upload", "rename"]
+					: ["download", "share", "copyPath", "rename"],
+			};
+		},
 	});
 
 	const activate = (e: FileEntry) => (isDirEntry(e) ? onToggle(e) : onOpen(e));

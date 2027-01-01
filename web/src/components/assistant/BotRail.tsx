@@ -341,6 +341,7 @@ export function BotRail({
 									align="left"
 									side="bottom"
 									items={heroMenu.items}
+									sheet={heroMenu.sheet}
 									trigger={(p) => (
 										<button
 											type="button"

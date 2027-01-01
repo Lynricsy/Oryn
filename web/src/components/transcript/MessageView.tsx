@@ -173,6 +173,7 @@ import { Foldable } from "./Foldable";
 import { useFleetMentions } from "./fleet";
 import { BackgroundToolView, JobEventMessage } from "./JobEvents";
 import { mediaWorkOf } from "./media-work";
+import { messagePanel } from "./message-panel";
 import { MD_SIZE } from "./NoticeLine";
 import { useOrynSender } from "./oryn-sender";
 import type { ModelRetry } from "./retry-errors";
@@ -603,6 +604,7 @@ function MessageMenu({
 	entryId,
 	copyText,
 	rewindable,
+	by = "agent",
 	extra,
 	className = "",
 	chrome = "",
@@ -613,6 +615,8 @@ function MessageMenu({
 	copyText: () => string;
 	/** 见 `messageMenuItems` */
 	rewindable?: boolean;
+	/** 谁说的 */
+	by?: "user" | "agent";
 	/** 接在消息操作后面的项 */
 	extra?: readonly MenuItem[];
 	/** 追加到外包元素上的定位类（例如回合中间消息右上角的浮动槽位）。 */
@@ -662,6 +666,9 @@ function MessageMenu({
 					</button>
 				)}
 				items={items}
+				sheet={() =>
+					messagePanel({ threadId: ctx.threadId, by, text: copyText(), t })
+				}
 			/>
 		</div>
 	);
@@ -1118,6 +1125,7 @@ function UserMessage({
 	});
 	const menu = (
 		<MessageMenu
+			by="user"
 			entryId={entryId}
 			copyText={() => shown}
 			rewindable={rewindable}

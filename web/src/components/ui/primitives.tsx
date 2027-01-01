@@ -24,6 +24,7 @@ import { ApiError, type Schemas, type ThreadState } from "../../api/client";
 import { diagnoseFailure, type Failure } from "../../lib/action-error";
 import { confirmDiscard } from "../../lib/dialog-draft";
 import { isImeKeyEvent } from "../../lib/ime";
+import { isPhone } from "../../lib/landscape";
 import { holdsLongEdit } from "../../lib/leave-page";
 import {
 	focusablesIn,
@@ -46,6 +47,8 @@ import {
 } from "../../lib/work-state";
 import { Floating } from "./Floating";
 import { Icon, type IconName } from "./icons";
+import { MenuSheet } from "./MenuSheet";
+import type { PanelSpec } from "./menu-panel";
 import { OrbBead } from "./OrbBead";
 
 type Variant = "primary" | "accent" | "secondary" | "soft" | "ghost" | "danger";
@@ -558,6 +561,8 @@ export interface MenuItem {
 	card?: ReactNode;
 	/** 单选菜单项：给出时为 `menuitemradio`，选中项右侧打勾 */
 	checked?: boolean;
+	/** 开关现在开没开：手机的操作面板里画成开关，点了不关面板；下拉里自己用 `hint` 打勾 */
+	on?: boolean;
 	danger?: boolean;
 	disabled?: boolean;
 	onSelect?: () => void;
@@ -655,6 +660,7 @@ const MENU_ITEMS = '[role^="menuitem"]';
  * `header`：顶层菜单项之上的一块内容（如 Profile 菜单的头部卡片），只在顶层显示；其中的按钮或链接被点击后菜单关闭、
  * 焦点回到触发钮（同选中菜单项）。`footer`：菜单项之下的一段说明（不可点，只在顶层显示）。
  * `panel`：菜单里不是一列项目，而是自己排版的一组操作（{@link ActionPanel}），取代 `items`。
+ * `sheet`：手机上不贴着按钮弹，改成浮起来的操作面板，项目仍是同一份 `items`；打开时才求值。
  * `className` 加在根元素上（默认是块级的 relative 容器）。
  * 键盘：↑ ↓ Home End 在菜单项间移动，→ 进子菜单，← 返回；用键盘打开时焦点直接落到第一项，用鼠标打开时按 ↓ 进入。
  */
@@ -662,6 +668,7 @@ export function Menu({
 	trigger,
 	items = [],
 	panel,
+	sheet,
 	align = "right",
 	side = "bottom",
 	header,
@@ -677,6 +684,7 @@ export function Menu({
 	items?: MenuItem[];
 	/** `close`：关掉菜单并把焦点还给触发钮 */
 	panel?: (close: () => void) => ReactNode;
+	sheet?: () => PanelSpec;
 	align?: "left" | "right";
 	side?: "top" | "bottom";
 	header?: ReactNode;
@@ -685,6 +693,8 @@ export function Menu({
 	onOpenChange?: (open: boolean) => void;
 }) {
 	const [open, setOpen] = useState(false);
+	// 打开那一刻定下：开着时转屏不换样子
+	const [asSheet, setAsSheet] = useState(false);
 	const onOpenChangeRef = useRef(onOpenChange);
 	onOpenChangeRef.current = onOpenChange;
 	const told = useRef(open);
@@ -696,7 +706,7 @@ export function Menu({
 	const [sub, setSub] = useState<string | null>(null);
 	const ref = useRef<HTMLDivElement>(null);
 	useEffect(() => {
-		if (!open) return;
+		if (!open || asSheet) return;
 		const onDown = (e: MouseEvent) => {
 			if (
 				ref.current &&
@@ -719,7 +729,7 @@ export function Menu({
 			document.removeEventListener("mousedown", onDown);
 			window.removeEventListener("keydown", onKey, true);
 		};
-	}, [open]);
+	}, [open, asSheet]);
 	const enter = () =>
 		ref.current
 			?.querySelector<HTMLElement>(`${MENU_ITEMS}:not(:disabled)`)
@@ -744,7 +754,7 @@ export function Menu({
 		shownSub.current = sub;
 	}, [sub]);
 	const onMenuKey = (e: ReactKeyboardEvent<HTMLDivElement>) => {
-		if (!open || isImeKeyEvent(e.nativeEvent)) return;
+		if (!open || asSheet || isImeKeyEvent(e.nativeEvent)) return;
 		const at = e.target as HTMLElement;
 		if (at.matches("input, textarea")) return;
 		const key = at.closest<HTMLElement>("[data-menu-key]")?.dataset.menuKey;
@@ -770,13 +780,21 @@ export function Menu({
 		<div ref={ref} className={`relative ${className}`} onKeyDown={onMenuKey}>
 			{trigger({
 				onClick: () => {
+					setAsSheet(sheet !== undefined && isPhone());
 					setOpen((v) => !v);
 					setSub(null);
 				},
 				"aria-expanded": open,
 				"aria-haspopup": "menu",
 			})}
-			{open && (
+			{open && asSheet && sheet && (
+				<MenuSheet
+					items={items}
+					spec={sheet()}
+					onClose={() => setOpen(false)}
+				/>
+			)}
+			{open && !asSheet && (
 				<Floating
 					role="menu"
 					side={side}

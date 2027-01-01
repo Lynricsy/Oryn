@@ -281,6 +281,9 @@ export const ModeStrip = memo(function ModeStrip({
 		hint: m.on ? (
 			<Icon name="check" size={13} weight="bold" className="text-accent" />
 		) : undefined,
+		// 目标要先填内容，不是拨一下就开
+		...(m.key !== "goal" && { on: m.on }),
+		title: m.title,
 		onSelect: m.onClick,
 	}));
 
@@ -310,6 +313,11 @@ export const ModeStrip = memo(function ModeStrip({
 					side="top"
 					align="left"
 					items={items}
+					sheet={() => ({
+						title: t("mode.more"),
+						tiles: ["plan", "vibe", "precise", "loop"],
+						groups: [["goal", "prewalk"], ["pause"]],
+					})}
 					trigger={(p) => (
 						<button
 							type="button"

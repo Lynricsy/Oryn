@@ -35,6 +35,7 @@ import { PageHeader, PageTop } from "../components/layout/PageHeader";
 import { PAGE_LIST, PAGE_PAD } from "../components/layout/page-width";
 import { CountPill, useNow } from "../components/layout/pane-parts";
 import { useArchiveThread } from "../components/thread/ArchiveDialog";
+import { threadPanel } from "../components/thread/thread-panel";
 import { threadRowGroups } from "../components/thread/thread-row-menu";
 import { ProjectBadge, Sheet, TitleGlyph } from "../components/ui/data";
 import { AssistantAvatar } from "../components/ui/IdentityAvatar";
@@ -816,6 +817,7 @@ function InboxRow({
 				navigate,
 				t,
 			}),
+		panel: () => threadPanel(item.thread, t),
 	});
 	const { thread, state } = item;
 	const tcard = parseTitleCard(thread.title);
