@@ -13,6 +13,7 @@ import { useRoom } from "../../../api/room-queries";
 import { useSpaces } from "../../../api/space-queries";
 import { useCurrentBotId } from "../../../lib/bots";
 import { motionAllowed } from "../../../lib/motion";
+import { useRail } from "../../../lib/rail";
 import { SECTION_ORDER, type SectionId } from "../../../lib/sections";
 import { parseTitleCard } from "../../../lib/title";
 import { useIndex } from "../../../state/stores";
@@ -145,7 +146,7 @@ function PhoneNav({ land }: { land: boolean }): ReactNode {
 		if (key === selected) {
 			el.closest(".ps")
 				?.querySelector("[data-active] [data-ps-scroll]")
-				?.scrollTo({
+				?.scrollTo?.({
 					top: 0,
 					behavior: motionAllowed() ? "smooth" : "instant",
 				});
@@ -209,9 +210,12 @@ export const PhoneSidebar = memo(function PhoneSidebar({
 }): ReactNode {
 	const { t } = useTranslation();
 	const navigate = useNavigate();
+	// iPhone Duo 的竖栏里已经有这四项
+	const rail = useRail() !== null;
 	return (
 		<nav
 			className="ps"
+			data-rail={rail ? "" : undefined}
 			data-land={land ? "" : undefined}
 			aria-label={t("nav.sidebar")}
 		>
@@ -258,7 +262,7 @@ export const PhoneSidebar = memo(function PhoneSidebar({
 				</header>
 				<SectionPanes phone />
 			</div>
-			<PhoneNav land={land} />
+			{!rail && <PhoneNav land={land} />}
 		</nav>
 	);
 });

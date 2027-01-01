@@ -7,7 +7,7 @@
 	display: flex;
 	flex-direction: column;
 	height: 100%;
-	padding-top: var(--safe-top);
+	padding: var(--safe-top) var(--safe-right) 0 var(--safe-left);
 	--ps-nb: max(calc(var(--safe-bottom) - 8px), 12px);
 	--ps-nav: 62px;
 	--ps-gut: 16px;
@@ -981,10 +981,17 @@
 	transition: translate 0.3s var(--ps-ease);
 }
 
+.ps[data-rail] {
+	--ps-nav: 0px;
+}
+.ps[data-rail] .ps-main {
+	margin-left: 0;
+}
+
 /* ---------- 横屏：左边一列，底栏竖着 ---------- */
 .ps[data-land] {
 	flex-direction: row;
-	padding-top: 0;
+	padding: 0;
 	--ps-nav: 0px;
 	--ps-nb: 0px;
 }

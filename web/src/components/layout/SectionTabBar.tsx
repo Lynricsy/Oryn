@@ -31,6 +31,7 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import { useTranslation } from "react-i18next";
+import { useLocation } from "react-router";
 import {
 	actionById,
 	effectiveCombos,
@@ -49,15 +50,17 @@ import {
 	SECTION_LABEL_KEYS,
 	SECTION_ORDER,
 	type SectionId,
+	sectionOf,
 } from "../../lib/sections";
 import { formatCombo } from "../../lib/shortcuts";
 import { followPlacement } from "../../lib/viewport";
 import { useConnection, useIndex } from "../../state/stores";
-import { uiStore } from "../../state/ui";
+import { uiStore, useUi } from "../../state/ui";
 import { useWaitingQueue } from "../attention/waiting-queue";
 import { StatusDot } from "../ui/data";
 import { Icon, type IconName } from "../ui/icons";
 import {
+	isPageSidebar,
 	isSinkLayout,
 	preloadSection,
 	SectionPreview,
@@ -139,8 +142,17 @@ export function useSectionTabs() {
  */
 export function useSectionTap(rail: boolean): (key: SectionId) => void {
 	const switchSection = useSwitchSection();
+	const { pathname } = useLocation();
 	return useCallback(
 		(key: SectionId) => {
+			if (rail && isPageSidebar()) {
+				const ui = uiStore.getState();
+				const at = ui.phoneSection ?? sectionOf(pathname);
+				if (ui.sidebarOpen && at === key) return ui.setSidebar(false);
+				ui.setPhoneSection(key);
+				ui.setSidebar(true);
+				return;
+			}
 			if (rail && isSinkLayout() && !uiStore.getState().sidebarOpen) {
 				flushSync(() => uiStore.getState().setSidebar(true));
 				switchSection(key);
@@ -148,7 +160,7 @@ export function useSectionTap(rail: boolean): (key: SectionId) => void {
 			}
 			switchSection(key, { toggleSink: true });
 		},
-		[rail, switchSection],
+		[rail, switchSection, pathname],
 	);
 }
 
@@ -165,7 +177,9 @@ export function SectionTabBar({
 	const rail = tone === "rail";
 	const map = useKeymap();
 	const tap = useSectionTap(rail);
-	const selected = useContext(SectionPreview) ?? section;
+	const picked = useUi((s) => s.phoneSection);
+	const preview = useContext(SectionPreview);
+	const selected = picked ?? preview ?? section;
 	const index = SECTION_ORDER.indexOf(selected);
 	// 浏览器与 Android 没有原生底栏，不读布局、取色或订阅尺寸变化。
 	const sink = tone === "glass" && hasNativeTabBar;

@@ -12,6 +12,7 @@ import {
 	useRef,
 } from "react";
 import { useLocation, useNavigate } from "react-router";
+import { nativeSink } from "../../lib/native-sink";
 import {
 	pathOnly,
 	type SectionId,
@@ -48,6 +49,11 @@ export function isSinkLayout(): boolean {
 		breakpointFor(window.innerWidth) === "compact" &&
 		readSegments(window) === null
 	);
+}
+
+/** 手机整页侧栏：翻分区只换侧栏，底下那页不动。原生跟随滑动的 iOS App 仍是露一条的侧栏。 */
+export function isPageSidebar(): boolean {
+	return isSinkLayout() && !nativeSink.engaged();
 }
 
 export function useSection(): SectionId {

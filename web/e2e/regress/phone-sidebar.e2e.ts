@@ -1,0 +1,187 @@
+/**
+ * 手机的整页侧栏：占满整页、翻分区不动底下的对话、三条路回去都还在原处、底栏四周是列表、点数字跳过去看得见。
+ * 位置、手势、真实历史 jsdom 测不出来。
+ */
+import { expect, type Page, test } from "@playwright/test";
+
+const THREAD = "T-0193a1b2-0000-7000-8000-00000000a001";
+
+test.beforeEach(({ hasTouch }) => {
+	test.skip(!hasTouch, "只管手机");
+});
+
+const card = (page: Page) => page.getByTestId("sink-card");
+const left = (page: Page) =>
+	card(page).evaluate((el) => Math.round(el.getBoundingClientRect().left));
+const scroller = (page: Page) => page.locator("[data-active] [data-ps-scroll]");
+
+async function swipe(page: Page, from: number, to: number, y = 420) {
+	const c = await page.context().newCDPSession(page);
+	const at = (x: number) => [{ x, y }];
+	await c.send("Input.dispatchTouchEvent", {
+		type: "touchStart",
+		touchPoints: at(from),
+	});
+	for (let i = 1; i <= 8; i++)
+		await c.send("Input.dispatchTouchEvent", {
+			type: "touchMove",
+			touchPoints: at(from + ((to - from) * i) / 8),
+		});
+	await c.send("Input.dispatchTouchEvent", {
+		type: "touchEnd",
+		touchPoints: [],
+	});
+}
+
+const shown = async (page: Page, open: boolean) => {
+	const width = page.viewportSize()?.width ?? 0;
+	await expect.poll(() => left(page)).toBe(open ? width : 0);
+};
+
+async function openSide(page: Page) {
+	await page.getByRole("button", { name: "侧边栏", exact: true }).click();
+	await shown(page, true);
+}
+
+test("翻分区不换底下的页；「对话」、左滑、返回键回去都在原处，没发的字还在", async ({
+	page,
+}) => {
+	await page.goto("/projects");
+	await page.goto(`/t/${THREAD}`);
+	const box = page.getByTestId("transcript");
+	await box.waitFor();
+	const input = page.getByRole("textbox").last();
+	await input.fill("写到一半的话");
+	// 往上翻一段，不停在底部
+	await box.evaluate((el) => {
+		el.scrollTop -= 400;
+	});
+	const at = () => box.evaluate((el) => Math.round(el.scrollTop));
+	await openSide(page);
+	const before = await at();
+	const ways = [
+		() => page.getByTestId("sidebar-back").click(),
+		() => swipe(page, 340, 60),
+		() => page.goBack(),
+	];
+	for (const [i, back] of ways.entries()) {
+		if (i > 0) await openSide(page);
+		await page.locator('[data-tab="projects"]').click();
+		await expect(page.getByTestId("sidebar-projects")).toBeVisible();
+		await back();
+		await shown(page, false);
+		await expect(page).toHaveURL(new RegExp(THREAD));
+		await expect(input).toHaveValue("写到一半的话");
+		expect(Math.abs((await at()) - before)).toBeLessThanOrEqual(1);
+	}
+	// 开合三次没有多留历史：再按一次就离开
+	await page.goBack();
+	await expect(page).toHaveURL(/\/projects$/);
+});
+
+test("四个分区各记各的滚动位置", async ({ page }) => {
+	await page.goto("/");
+	await openSide(page);
+	const y = await scroller(page).evaluate((el) => {
+		el.scrollTop = 260;
+		return el.scrollTop;
+	});
+	expect(y).toBeGreaterThan(0);
+	for (const key of ["assistant", "projects", "more", "threads"])
+		await page.locator(`[data-tab="${key}"]`).click();
+	await expect
+		.poll(() => scroller(page).evaluate((el) => el.scrollTop))
+		.toBe(y);
+	// 再点一次当前这项回到最上面
+	await page.locator('[data-tab="threads"]').click();
+	await expect
+		.poll(() => scroller(page).evaluate((el) => el.scrollTop))
+		.toBe(0);
+});
+
+test("底栏四周点到的是列表，滑到底时最后一块整个在底栏上面", async ({
+	page,
+}) => {
+	await page.goto("/");
+	await openSide(page);
+	const around = await page.evaluate(() => {
+		const bar = document
+			.querySelector("[data-tabbar-slot]")
+			?.getBoundingClientRect();
+		if (!bar) return null;
+		const list = (x: number, y: number) =>
+			!!document.elementFromPoint(x, y)?.closest("[data-ps-scroll]");
+		return {
+			left: list(bar.left / 2, bar.top + 20),
+			right: list((bar.right + innerWidth) / 2, bar.top + 20),
+			below: list(innerWidth / 2, (bar.bottom + innerHeight) / 2),
+			self: !list(innerWidth / 2, bar.top + 20),
+		};
+	});
+	expect(around).toEqual({ left: true, right: true, below: true, self: true });
+	for (const key of ["threads", "assistant"]) {
+		await page.locator(`[data-tab="${key}"]`).click();
+		await expect
+			.poll(() =>
+				scroller(page).evaluate((el) => {
+					el.scrollTop = el.scrollHeight;
+					const last = el.querySelector(".ps-pane")?.lastElementChild;
+					const bar = document.querySelector("[data-tabbar-slot]");
+					if (!last || !bar) return -1;
+					return Math.round(
+						bar.getBoundingClientRect().top -
+							last.getBoundingClientRect().bottom,
+					);
+				}),
+			)
+			.toBe(12);
+	}
+});
+
+test("点块头上的数字：跳到那条，停在底栏上面看得见", async ({ page }) => {
+	await page.goto("/");
+	await openSide(page);
+	const jump = page.locator(".ps-jumps button").last();
+	await jump.scrollIntoViewIfNeeded();
+	await jump.click();
+	const lit = page.locator("[data-flash]").first();
+	await expect(lit).toBeVisible();
+	await expect
+		.poll(() =>
+			lit.evaluate((el) => {
+				const r = el.getBoundingClientRect();
+				const bar = document
+					.querySelector("[data-tabbar-slot]")
+					?.getBoundingClientRect();
+				return r.top >= 48 && !!bar && r.bottom <= bar.top;
+			}),
+		)
+		.toBe(true);
+});
+
+test("横过来：侧栏和右侧栏后打开的那个留下，对话不被挤成一条", async ({
+	page,
+}) => {
+	await page.setViewportSize({ width: 844, height: 390 });
+	await page.goto(`/t/${THREAD}`);
+	await page.getByTestId("transcript").waitFor();
+	const ui = (fn: "side" | "panel") =>
+		page.evaluate(async (fn) => {
+			const m = await import("/src/state/ui.ts" as string);
+			const s = m.uiStore.getState();
+			if (fn === "panel") s.setPanel(true);
+			else s.toggleSidebar();
+		}, fn);
+	const width = () =>
+		page
+			.getByTestId("transcript")
+			.evaluate((el) => el.getBoundingClientRect().width);
+	const nav = page.getByRole("navigation", { name: "侧边栏" });
+	await expect(nav).toBeVisible();
+	await ui("panel");
+	await expect(page.locator("[data-sidebar=collapsed]")).toHaveCount(1);
+	await expect.poll(width).toBeGreaterThan(300);
+	await ui("side");
+	await expect(page.locator("[data-sidebar=shown]")).toHaveCount(1);
+	await expect.poll(width).toBeGreaterThan(300);
+});
