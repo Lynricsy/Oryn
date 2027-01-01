@@ -8,6 +8,7 @@
  * - `confirm`：第一下原地换成一句后果和「取消 / 动作」，再点动作才执行。
  */
 import {
+	type CSSProperties,
 	type ReactNode,
 	type PointerEvent as ReactPointerEvent,
 	useEffect,
@@ -49,7 +50,18 @@ export interface PanelAction {
 	danger?: boolean;
 	/** 点了面板不关（进下一层，或就地看结果） */
 	stay?: boolean;
+	/** 整行自己排版（网页来源的图标、标题与域名），取代图标与文字 */
+	card?: ReactNode;
+	attrs?: Record<`data-${string}`, string> | undefined;
 }
+
+/** 一块：给 `label` 时上面有一行小标题 */
+export type PanelGroup =
+	| PanelAction[]
+	| { label: string | undefined; items: PanelAction[] };
+
+const itemsOf = (g: PanelGroup): PanelAction[] =>
+	Array.isArray(g) ? g : g.items;
 
 interface Place {
 	/** 在下拉菜单里：各项是 menuitem */
@@ -108,6 +120,7 @@ function Item({
 			ref={ref}
 			type="button"
 			data-testid={`${place.testId}-${a.key}`}
+			{...a.attrs}
 			data-act={kind}
 			data-danger={a.danger || undefined}
 			data-switch={isSwitch || undefined}
@@ -138,6 +151,8 @@ function Item({
 					{toggle && <span className="act-glyph">{glyph}</span>}
 					<span className="act-name">{a.label}</span>
 				</>
+			) : a.card ? (
+				<span className="act-name">{a.card}</span>
 			) : (
 				<>
 					{a.leading && !a.busy ? (
@@ -277,7 +292,7 @@ export function ActionPanel({
 	lead?: ReactNode;
 	hero?: ReactNode;
 	tiles?: PanelAction[];
-	groups?: PanelAction[][];
+	groups?: PanelGroup[];
 	tail?: PanelAction | undefined;
 	menu?: boolean;
 	/** 各项 `data-testid` 的前缀 */
@@ -295,12 +310,16 @@ export function ActionPanel({
 	};
 	const why =
 		asked &&
-		[...tiles, ...groups.flat(), ...(tail ? [tail] : [])].find(
+		[...tiles, ...groups.flatMap(itemsOf), ...(tail ? [tail] : [])].find(
 			(a) => a.key === asked.key,
 		)?.why;
-	const shown = groups.filter((g) => g.length > 0);
+	const shown = groups.filter((g) => itemsOf(g).length > 0);
 	return (
-		<div className="act" data-menu={menu || undefined}>
+		<div
+			className="act"
+			data-menu={menu || undefined}
+			data-long={shown.flatMap(itemsOf).length > 7 || undefined}
+		>
 			{lead}
 			<div
 				className="act-top"
@@ -310,9 +329,8 @@ export function ActionPanel({
 				{tiles.length > 0 && (
 					<div
 						className="act-tiles"
-						style={{
-							gridTemplateColumns: `repeat(${tiles.length}, minmax(0, 1fr))`,
-						}}
+						data-n={tiles.length}
+						style={{ "--n": tiles.length } as CSSProperties}
 					>
 						{tiles.map((a) => (
 							<Item key={a.key} action={a} kind="tile" place={place} />
@@ -322,13 +340,27 @@ export function ActionPanel({
 			</div>
 			{shown.length > 0 && (
 				<div className="act-groups">
-					{shown.map((g) => (
-						<div key={g[0]?.key} className="act-base">
-							{g.map((a) => (
-								<Item key={a.key} action={a} kind="row" place={place} />
-							))}
-						</div>
-					))}
+					{shown.map((g) => {
+						const rows = itemsOf(g);
+						const base = (
+							<div key={rows[0]?.key} className="act-base">
+								{rows.map((a) => (
+									<Item key={a.key} action={a} kind="row" place={place} />
+								))}
+							</div>
+						);
+						const label = Array.isArray(g) ? undefined : g.label;
+						return label ? (
+							<section key={rows[0]?.key} aria-label={label}>
+								<p aria-hidden className="act-label">
+									{label}
+								</p>
+								{base}
+							</section>
+						) : (
+							base
+						);
+					})}
 				</div>
 			)}
 			{tail && (
@@ -388,6 +420,7 @@ export function ActionSheet({
 	onClose,
 	title,
 	sub,
+	picture,
 	page = "",
 	depth = 0,
 	onBack,
@@ -398,6 +431,8 @@ export function ActionSheet({
 	onClose: () => void;
 	title: string;
 	sub?: ReactNode;
+	/** 标题左边的头像或图标：这些操作是对谁的；翻到里面的一页时让给返回 */
+	picture?: ReactNode;
 	/** 翻到里面的哪一页、第几层；往里翻从右边滑进来，返回从左边 */
 	page?: string;
 	depth?: number;
@@ -418,7 +453,13 @@ export function ActionSheet({
 		panel.dataset.at = window.matchMedia?.("(min-width: 640px)").matches
 			? "middle"
 			: "bottom";
-		return () => slideAway(host);
+		// 手指点开的：焦点停在标题上（读屏先读出是对谁操作），第一格不平白带着焦点框
+		head.current?.querySelector("h2")?.focus({ preventScroll: true });
+		// 等这次提交完：真摘下了才滑走（原地重新挂载的不算）
+		return () =>
+			queueMicrotask(() => {
+				if (!panel.isConnected) slideAway(host);
+			});
 	}, [open]);
 	const body = useRef<HTMLDivElement>(null);
 	const seen = useRef<{ page: string; depth: number; height: number } | null>(
@@ -507,6 +548,11 @@ export function ActionSheet({
 					onPointerCancel={(e) => drop(e, true)}
 				>
 					<span aria-hidden className="fs-grab" />
+					{picture && !onBack && (
+						<span aria-hidden className="fs-pic">
+							{picture}
+						</span>
+					)}
 					{onBack && (
 						<button
 							type="button"
@@ -522,12 +568,12 @@ export function ActionSheet({
 					<div className="min-w-0 flex-1">
 						<h2
 							tabIndex={-1}
-							className="truncate font-semibold text-base text-fg outline-none"
+							className={`${picture ? "line-clamp-2 text-pretty break-words leading-snug" : "truncate"} font-semibold text-base text-fg outline-none`}
 						>
 							{title}
 						</h2>
 						{sub && (
-							<div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-muted text-xs">
+							<div className="mt-0.5 flex min-w-0 items-center gap-1.5 truncate text-muted text-xs">
 								{sub}
 							</div>
 						)}

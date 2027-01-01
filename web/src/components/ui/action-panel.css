@@ -100,6 +100,25 @@
 		display: none;
 	}
 }
+/* 标题左边的头像或图标：图片自己是圆是方就是圆是方，没有底的图标垫一块 */
+.fs-pic {
+	display: grid;
+	flex: none;
+	place-items: center;
+	min-width: 40px;
+	height: 40px;
+}
+.fs-pic > [data-plain] {
+	display: grid;
+	place-items: center;
+	width: 40px;
+	height: 40px;
+	border-radius: 12px;
+	background: var(--act-base);
+	box-shadow: 0 0 0 0.5px color-mix(in oklab, var(--text) 6%, transparent);
+	color: var(--text-muted);
+	font-size: 20px;
+}
 .fs-round {
 	display: grid;
 	flex: none;
@@ -173,7 +192,21 @@
 }
 .act-tiles {
 	display: grid;
+	grid-template-columns: repeat(var(--n), minmax(0, 1fr));
 	gap: 10px;
+}
+.act-label {
+	margin: 2px 0 6px 14px;
+	color: var(--text-muted);
+	font-size: 0.75rem;
+	font-weight: 550;
+}
+.act-note {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	padding: 11px 14px;
+	font-size: 0.8125rem;
 }
 .act-item {
 	position: relative;
@@ -220,6 +253,10 @@
 	min-height: 52px;
 	padding: 7px 14px 7px 11px;
 	font-size: 0.9375rem;
+}
+/* 行多的面板收紧一点，最后那条「删除」不用滚就看得见 */
+.act[data-long] .act-item[data-act="row"] {
+	min-height: 48px;
 }
 .act-item[data-act="row"] + .act-item[data-act="row"]::before {
 	content: "";
@@ -419,6 +456,15 @@
 	/* 有一组只剩一行时不分两列，免得空出半边 */
 	.float-sheet .act-groups:has(> .act-base > :only-child) {
 		grid-template-columns: 1fr;
+	}
+}
+/* 窄屏四格放不下一个词：两排两格 */
+@container (max-width: 19.5rem) {
+	.act-tiles[data-n="4"] {
+		grid-template-columns: 1fr 1fr;
+	}
+	.act-tiles[data-n="4"] .act-item {
+		min-height: 74px;
 	}
 }
 /* 字大、一格放不下一个词：格子排成行 */

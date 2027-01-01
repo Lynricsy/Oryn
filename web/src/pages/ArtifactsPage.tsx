@@ -32,6 +32,7 @@ import { useProjects } from "../api/queries";
 import { ArtifactCard } from "../components/artifacts/ArtifactCard";
 import { ImportDialog } from "../components/artifacts/ArtifactDialogs";
 import { ArtifactMenu } from "../components/artifacts/ArtifactMenu";
+import { artifactPanel } from "../components/artifacts/artifact-panel";
 import {
 	type ArtifactsView,
 	clearFilters,
@@ -237,11 +238,13 @@ function CardCell({
 	action?: ReactNode;
 }): ReactNode {
 	const itemsRef = useRef<(() => MenuItem[]) | null>(null);
+	const { t } = useTranslation();
 	const ctxRef = useContextTarget<HTMLLIElement>({
 		items: () => {
 			const items = itemsRef.current?.() ?? [];
 			return items.length ? [{ key: "artifact", items }] : null;
 		},
+		panel: () => artifactPanel(artifact, t),
 	});
 	// 菜单弹层进顶层（ui/Floating），不受格子层叠影响；按钮底座不能带 backdrop-filter，否则它成了 Backdrop Root，菜单的模糊只取得到底座内部
 	return (

@@ -2,6 +2,7 @@
  * 统一上下文菜单（右键 / 菜单键 / 长按）的共用类型。登记见 `registry.ts`，分发见 `dispatch.ts`，
  * 渲染见 `components/ui/ContextMenu.tsx`。
  */
+import type { PanelSpec } from "../../components/ui/menu-panel";
 import type { MenuItem } from "../../components/ui/primitives";
 
 export type ContextTrigger = "mouse" | "keyboard" | "touch";
@@ -87,6 +88,8 @@ export type ProviderResult = MenuGroup[] | "suppress" | null;
 export interface ContextTargetSpec {
 	/** 这个元素自己的菜单组；"suppress" = 不弹菜单也不放行原生菜单 */
 	items?(req: ContextRequest): ProviderResult;
+	/** 手机上长按时做成底部面板：对谁操作、哪几项做大格子。不给就还是一列 */
+	panel?(req: ContextRequest): PanelSpec | undefined;
 	/** 认领落在这个元素里的 DOM 选区；定义了它（即使返回 null）外层就不再认领 */
 	selection?(sel: DomSelection, req: ContextRequest): SelectionContext | null;
 	/** 这个子树里 AI 动作归哪个线程；null = 明确禁用 */

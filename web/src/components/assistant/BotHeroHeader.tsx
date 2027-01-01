@@ -138,7 +138,7 @@ export function BotHeroHeader({
 	const side = useContext(HeroSideContext);
 	const name = useBotName(botId);
 	const thread = useIndex((s) => s.threads[threadId]);
-	const { items, error } = useHeroMenu({ threadId, botId, available });
+	const { items, sheet, error } = useHeroMenu({ threadId, botId, available });
 	// 宽屏右侧栏开着时头像和名字都在那边，这里不再画一遍
 	const showHero = !(side?.open && wide);
 	// 原生页头：只有本份在显示、壳收名字胶囊与工具胶囊时才登记（lib/native-header.ts）
@@ -342,6 +342,7 @@ export function BotHeroHeader({
 						align="left"
 						side="bottom"
 						items={items}
+						sheet={sheet}
 						trigger={(p) => (
 							<button
 								type="button"

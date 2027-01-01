@@ -39,6 +39,7 @@ import {
 } from "../ui/primitives";
 import { DeleteDialog, PurgeDialog, RenameDialog } from "./ArtifactDialogs";
 import { exportRaw, useExportLeaves } from "./artifact-exports";
+import { artifactPanel } from "./artifact-panel";
 import { MockupDialog } from "./MockupDialog";
 import { ArtifactShareDialog } from "./SharePopover";
 export type ArtifactMenuPlace = "card" | "viewer" | "trash";
@@ -386,6 +387,7 @@ export function ArtifactMenu({
 			<Menu
 				align={align}
 				items={items}
+				sheet={() => artifactPanel(a, t)}
 				trigger={(p) => (
 					<IconButton
 						icon="more"

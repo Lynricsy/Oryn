@@ -56,6 +56,7 @@ import { Waited } from "../attention/Waited";
 import { useThreadFace } from "../rail/thread-face";
 import { useSpaceWaiting } from "../space/space-waiting";
 import { approvalLine } from "../thread/approval-title";
+import { threadPanel } from "../thread/thread-panel";
 import { threadRowGroups } from "../thread/thread-row-menu";
 import { AgentAvatar, agentStateLabel } from "../transcript/AgentAvatar";
 import type { AgentVisualState } from "../ui/AgentStatusAvatar";
@@ -331,6 +332,7 @@ function ThreadLink({
 	const { anchor, links, isActive } = usePaneLink(to, true);
 	const ctxRef = useContextTarget<HTMLAnchorElement>({
 		items: () => threadRowGroups(thread, { to, navigate: links.navigate, t }),
+		panel: () => threadPanel(thread, t),
 	});
 	return (
 		<a

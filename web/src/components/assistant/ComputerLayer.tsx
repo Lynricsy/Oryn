@@ -52,6 +52,7 @@ import { ScreenSwitcher } from "../desktop/ScreenSwitcher";
 import { FileBrowser } from "../files/FileBrowser";
 import { RailLayer } from "../rail/RailLayer";
 import { useAskEndedToast } from "../thread/desk-entry";
+import { AssistantAvatar } from "../ui/IdentityAvatar";
 import { Icon, type IconName } from "../ui/icons";
 import { OrbBead } from "../ui/OrbBead";
 import {
@@ -524,6 +525,14 @@ export default function ComputerLayer({
 					{orbId && (
 						<Menu
 							items={menuItems}
+							sheet={() => ({
+								title,
+								sub: stateLine,
+								picture: (
+									<AssistantAvatar botId={botId} size={40} shape="circle" />
+								),
+								tiles: ["copy", "settings"],
+							})}
 							trigger={(p) => (
 								<IconButton
 									{...p}
