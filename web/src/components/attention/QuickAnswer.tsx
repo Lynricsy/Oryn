@@ -11,7 +11,7 @@ import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
-import { ApiError, api, unwrap } from "../../api/client";
+import { ApiError, api, type Schemas, unwrap } from "../../api/client";
 import type { AttentionQuickAnswer } from "../../lib/attention";
 import { gateLine } from "../../lib/gate-card";
 import {
@@ -35,8 +35,16 @@ export interface QuickAnswerState {
 	/** 正在提交的选项 */
 	busy: number | null;
 	error: unknown;
-	pick(option: number): Promise<void>;
+	pick(option: number): Promise<QuickResult>;
+	/** 自己写的一句，只用于 agent 的提问 */
+	write(text: string): Promise<QuickResult>;
 }
+
+/** `done` 交上去了；`elsewhere` 别处先答了或已过期；`failed` 没交上去，卡留着 */
+export type QuickResult = "done" | "elsewhere" | "failed";
+
+/** 写字作答时记在 `submitting` 里的序号 */
+const WRITTEN = -1;
 
 /** 正在提交的作答：通知 id → 选项（见文件头）。 */
 const submitting = createStore<ReadonlyMap<string, number>>(() => new Map());
@@ -61,9 +69,11 @@ export function useQuickAnswer(
 	const { t } = useTranslation();
 	const busy = useStore(submitting, (s) => s.get(id) ?? null);
 	const [error, setError] = useState<unknown>(null);
-	const pick = async (option: number) => {
-		if (submitting.getState().has(id)) return;
-		setSubmitting(id, option);
+	const submit = async (
+		body: Schemas["NotificationAnswerRequest"],
+	): Promise<QuickResult> => {
+		if (submitting.getState().has(id)) return "failed";
+		setSubmitting(id, body.option ?? WRITTEN);
 		setError(null);
 		// HTTP 回执可能晚于下一轮等待，不能到回执时才取轮次，也不能用客户端时钟代替服务端时间。
 		const threadId = notificationsStore
@@ -79,7 +89,7 @@ export function useQuickAnswer(
 			await unwrap(
 				api.POST("/api/v1/notifications/{id}/answer", {
 					params: { path: { id } },
-					body: { option },
+					body,
 				}),
 			);
 		} catch (e) {
@@ -99,15 +109,21 @@ export function useQuickAnswer(
 						? t("inbox.openToAnswer")
 						: e,
 				);
-				return;
+				return "failed";
 			}
 		} finally {
 			setSubmitting(id, null);
 		}
 		notificationsStore.getState().onResolved([id], { localAnswerFor });
 		onDone?.(elsewhere);
+		return elsewhere ? "elsewhere" : "done";
 	};
-	return { busy, error, pick };
+	return {
+		busy,
+		error,
+		pick: (option) => submit({ option }),
+		write: (text) => submit({ text }),
+	};
 }
 
 /** 「阿橘想运行一条命令」，带谁的头像。 */
@@ -156,56 +172,8 @@ export function QuickAnswer({
 	/** 作答成功或已在别处作答 */
 	onDone?: () => void;
 }): ReactNode {
-	const state = useQuickAnswer(id, onDone);
-	return (
-		<QuickAnswerBody
-			threadId={threadId}
-			quick={quick}
-			state={state}
-			href={href}
-			className={className}
-		/>
-	);
-}
-
-/** 工具审批按审批卡的样子排，不露出 Core 的英文提示；认不全时为 null，照原文显示。 */
-function approvalOf(quick: AttentionQuickAnswer): ToolApproval | null {
-	if (!isApprovalText(quick.question)) return null;
-	return parseToolApproval({
-		type: "extension_ui_request",
-		id: "",
-		method: "select",
-		title: quick.question,
-		options: quick.options.map((o) => o.label),
-	});
-}
-
-export function QuickAnswerBody({
-	threadId,
-	quick,
-	state: { busy, error, pick },
-	href,
-	className = "",
-	hotkeys = false,
-	scrollable = false,
-	detail,
-}: {
-	threadId: string;
-	quick: AttentionQuickAnswer;
-	state: QuickAnswerState;
-	/** 代替问题原文的完整内容（确认卡的卡面） */
-	detail?: ReactNode;
-	href?: string;
-	className?: string;
-	/** 选项前标出数字键（快答浮层：第 n 个选项按 n） */
-	hotkeys?: boolean;
-	/**
-	 * 外层限高时问题独立滚动、选项始终可见（快答浮层）：问题区可聚焦，键盘也能滚动。
-	 * 站内快答不限问题长度（审批里的多行命令），不能让正文把选项推出视口。
-	 */
-	scrollable?: boolean;
-}): ReactNode {
 	const { t } = useTranslation();
+	const { busy, error, pick } = useQuickAnswer(id, onDone);
 	const approval = useMemo(() => approvalOf(quick), [quick]);
 	if (approval)
 		return (
@@ -245,24 +213,14 @@ export function QuickAnswerBody({
 					<LevelBadge level="high" />
 				</span>
 			)}
-			<div
-				data-quick-scroll={scrollable ? "" : undefined}
-				tabIndex={scrollable ? 0 : undefined}
-				className={`flex items-start gap-2 rounded-md bg-panel px-3 py-2 text-fg text-sm ${scrollable ? "min-h-0 overflow-y-auto overscroll-contain" : ""}`}
-			>
-				{!detail && (
-					<Icon
-						name="question"
-						size={13}
-						aria-hidden
-						className="mt-[3px] shrink-0 text-accent-ink"
-					/>
-				)}
-				{detail ? (
-					<div data-inbox-question="" className="min-w-0 flex-1">
-						{detail}
-					</div>
-				) : quick.markdown ? (
+			<div className="flex items-start gap-2 rounded-md bg-panel px-3 py-2 text-fg text-sm">
+				<Icon
+					name="question"
+					size={13}
+					aria-hidden
+					className="mt-[3px] shrink-0 text-accent-ink"
+				/>
+				{quick.markdown ? (
 					<div data-inbox-question="" className="min-w-0">
 						<Markdown text={quick.question} />
 					</div>
@@ -295,39 +253,13 @@ export function QuickAnswerBody({
 					</span>
 				</p>
 			)}
-			<QuickOptions
-				quick={quick}
-				busy={busy}
-				pick={pick}
-				hotkeys={hotkeys && !isApprovalText(quick.question)}
-			/>
-			<ErrorText error={error} />
-		</div>
-	);
-}
-
-/** 一组作答按钮（收件箱、快答浮层与手机首页共用）。 */
-export function QuickOptions({
-	quick,
-	busy,
-	pick,
-	hotkeys = false,
-}: {
-	quick: AttentionQuickAnswer;
-	busy: QuickAnswerState["busy"];
-	pick: QuickAnswerState["pick"];
-	hotkeys?: boolean;
-}): ReactNode {
-	const { t } = useTranslation();
-	return (
-		<>
 			{/* biome-ignore lint/a11y/useSemanticElements: 一组作答按钮，不是表单字段集 */}
 			<div
 				role="group"
 				aria-label={t("inbox.answer")}
 				className="flex shrink-0 flex-wrap items-center gap-1.5"
 			>
-				{quick.options.map((o, n) => (
+				{quick.options.map((o) => (
 					<Button
 						key={o.i}
 						variant={
@@ -341,20 +273,25 @@ export function QuickOptions({
 						disabled={busy !== null}
 						onClick={() => void pick(o.i)}
 					>
-						{hotkeys && busy !== o.i && (
-							<kbd
-								aria-hidden
-								className="rounded-sm border border-current/25 px-1 font-sans text-2xs tabular-nums leading-none opacity-70"
-							>
-								{n + 1}
-							</kbd>
-						)}
 						{o.role
 							? t(o.role === "yes" ? "common.yes" : "common.no")
 							: o.label}
 					</Button>
 				))}
 			</div>
-		</>
+			<ErrorText error={error} />
+		</div>
 	);
+}
+
+/** 工具审批按审批卡的样子排，不露出 Core 的英文提示；认不全时为 null，照原文显示。 */
+function approvalOf(quick: AttentionQuickAnswer): ToolApproval | null {
+	if (!isApprovalText(quick.question)) return null;
+	return parseToolApproval({
+		type: "extension_ui_request",
+		id: "",
+		method: "select",
+		title: quick.question,
+		options: quick.options.map((o) => o.label),
+	});
 }

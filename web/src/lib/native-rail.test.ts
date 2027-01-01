@@ -55,6 +55,7 @@ const INPUT: RailSpecInput = {
 				more: "更多",
 			},
 			assistant: { image: null, glyph: "🦊", unread: true },
+			waiting: false,
 			conn: null,
 		}),
 		selected: "threads",

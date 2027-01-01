@@ -252,7 +252,7 @@ describe("ProfileMenu", () => {
 		);
 		expect(
 			within(card).getByRole("button", {
-				name: i18n.t("deskPanel.card.manage"),
+				name: i18n.t("deskPanel.card.edit"),
 			}),
 		).toBeInTheDocument();
 		// 菜单项依次：各 Profile、不使用、新建、立即保存、管理
@@ -294,7 +294,7 @@ describe("ProfileMenu", () => {
 		const card = await openMenu();
 		fireEvent.click(
 			within(card).getByRole("button", {
-				name: i18n.t("deskPanel.card.manage"),
+				name: i18n.t("deskPanel.card.edit"),
 			}),
 		);
 		const dialog = await screen.findByRole("dialog", {

@@ -6380,13 +6380,13 @@ Only what you post with say_in_room (room "<短 id>") is seen by the room; your 
   - 作答发出后卡先行离场，不等 `attention.changed`；服务端过一会儿仍列着（作答没生效）就重新显示。
   - 「接下来」的时间：已过或一小时内写相对时间，今天 / 明天写「明天 9:00」，一周内写星期几，再远写月 / 日。
 - **收件箱** `/inbox`：
-  - 「等你处理」之后是「Bot 等你的」节（`WaitingCard`：Bot 头像与名字、卡的动作、相对时间、标题与摘要、作答区；进出动画同收件箱行）。只在不筛选或筛「等你处理」时出现；按项目分组时在最前。
+  - 「等你处理」节是一列 `AskCard`（`AskList.tsx`）：`useWaitingQueue()` 给出的线程、Bot 卡、提问与换配置申请，等得最久的在前；手机首页取前 3 件，快速作答一次一件，都是同一张卡。卡面由 `lib/ask-view.ts` 的 `askViewOf` 算出，作答由 `ask-reply.ts` 的 `useAskSend` 分发。答完原地留一句决定再收起（只写「同意……了」：送达时 Bot 还没开始做）；作答没生效、服务端仍列着就重新显示。按项目分组时这一节照样在最前。
   - 页尾两节，不进 `INBOX_ORDER`、不受筛选影响：「接下来」（定时与研究话题，按时间）、「在等的事件」（GitHub 触发，「等 owner/repo 有新 PR」+ 上次运行与次数）。点定时打开定时对话框（主线提醒与线程内定时按线程），点触发到项目设置的 GitHub 页，点研究话题或「管理」打开跟进对话框。
   - Bot 派出的工作线程在行说明里写派出它的 Bot（小头像 + 名字，悬停「由 X 派出」）。
   - 摘要的待处理数、「等你处理」胶囊与空态都计入 Bot 卡；`inboxStateOf` 不变。英文 `inbox.pending` 从「thread(s) need(s) you」改为「item(s) need(s) you」，空态说明加上 Bot 的卡片。
-  - 侧栏收件箱入口的角标 `inboxBadgeCount(threads, now, botCards)` = 等你处理 + 已完成未读 + 出错的线程数 + Bot 卡数。托盘 `host-status` 口径不变。
+  - 侧栏收件箱那一行（`InboxEntry.tsx`，线程与 Bot 两个分区共用）是两个目标：左边去 `/inbox`，右边的头像与「N 件等你」打开快速作答；N 为 0 时只剩左边。不在这两个分区时，「线程」页签上有小点（iOS 原生页签栏用 `badge`）。托盘 `host-status` 口径不变。
 - **助手分区侧栏**：
-  - 顶部（滚动区之外）在所有 Bot 合计的 `waiting` 非空时一行「N 件等你」→ `/inbox`。这里的 N 含 worker，与收件箱 Bot 节不同（那里 worker 计在线程节）。
+  - 顶部（滚动区之外）是同线程分区的收件箱一行，N 是同一个数。
   - 当前 Bot 的主线行下面直接挂「它派出的」子树（不设分组标题，引导线同线程分区的子线程树 `TreeBranch`；没有主线行时平铺），再下是电脑行：`originBotId` 是它的未归档工作线程（`lib/bot-workers.ts`），行复用线程分区的 `ThreadRow`（不带子线程树）。活的（等你 > 出错 > 工作中 > 准备中，同状态按最后一次提示，不随 agent 干活换位）全显示，其余按最近活动最多 3 条，末尾分支「再显示 N 个」。没有 worker 时整棵树不渲染。`revealBotWorkers(botId)` 让侧栏露出、切到该 Bot 并把这棵树滚进可视区。
 - **设置 → Bot → 某个 Bot**：电脑卡之后是只读的「能碰到什么」卡（`BotReachCard`）：
   - 顺序：电脑与工具（绑定、屏、借用的 Profile、技能、记忆、可折叠的工具组）→ 凭据与外部服务（密钥写「能调用、拿不到值」，env 模式另列「电脑上读得到值」，不用电脑的 Bot 写「碰不到」；GitHub；SSH，不用电脑时写连不上；联网，注明不管电脑；MCP）→ 守门人（档位、限额、规则条数）→ 两栏说明（「代码强制」与「只写在提示词里」）。
@@ -7655,7 +7655,7 @@ Space 协调者的 `abort_thread {threadId, reason}`（M56；全局助手的同�
 
 - **ctl `orb.resize`**（orbd → orynd，由 agent 工具 `request_orb_resize` 发出）：`LinkCtlOrbResizeParams{threadId, type?, reason?}` → `LinkCtlOrbResizeResult{current, types, canRequest?, larger?, largerLive?, resize?}`。省略 `type` 只列配置，并给出这个线程现在能不能申请、比现在更大的一档（带了 `pressure` 时这些资源都要更多；能就地换的优先，取最小的）与它能否就地生效。全自动与不可信线程 → `forbidden`；这台 orb 已有待批准的申请 → `resize_pending`；每线程 3 条 / 小时 → `rate_limited`。热换不支持的 orb（runner、box、沙箱等）同样不支持。
 - **批准只经上面的接口**，全局助手的策略表里是 deny。orb 里的一切都由 agent 控制，不能在 orb 里弹框确认。
-- **主人在哪里看到**：待批准的申请计入「等你」的数，在收件箱单独一节，点开到线程里批准。通知按待答提问的规则：静音线程只写进列表、不弹不推送，其余照常推送。
+- **主人在哪里看到**：待批准的申请计入「等你」的数，在收件箱、手机首页和快速作答里就地批准（写明从多大换到多大），也能点开到线程里批准。通知按待答提问的规则：静音线程只写进列表、不弹不推送，其余照常推送。
 - **`mode`**：`live` = 就地生效；`swap` = 转为一次 `swapOrb`（申请 `state = swapped`，不自动换回）。能就地调整的条件：provider 声明 `capabilities.resize`，前后两种类型都有 CPU 与内存上限，`features` 相同。`swapOrb` 被拒时申请保持 `pending`。
 - **结果**以自动化消息送给申请的线程，正在回合中时为 steer。
 - **自动恢复**：每分钟检查 `applied` 的申请，只在 orb 冻结或停机、并且那次冻结 / 停机晚于生效时刻之后恢复。冻结经静止闸门确认，看的是整台 orb，不是单个线程。占用放不下时保持现在的配置，原因写进 `error`，下一轮再试。连续调整多次时恢复到最初的类型。规格已经是原类型、申请却还是 `applied` 的（恢复途中控制面重启）直接记为 `restored`。不会冻结的 orb 由主人用 `restore` 恢复。

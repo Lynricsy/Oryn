@@ -178,6 +178,20 @@ export interface WaitingEntry {
 	input?: Notification;
 }
 
+/** 这件事等的请求：工作线程为最新的未解决通知，Bot 卡为它的通知；通知还没到或已滚出列表时没有。 */
+export function requestOf(e: WaitingEntry): string | undefined {
+	return e.input?.id ?? e.card?.notificationId;
+}
+
+/**
+ * 一张卡的身份：同一线程换了一个待答请求（通知 id 变了：几个请求并存时答掉一个、新一轮的提问）算新卡；没有请求 id 时
+ * 按等待起点，再次进入等待算新卡。
+ */
+export function cardId(e: WaitingEntry): string {
+	const req = requestOf(e);
+	return req ? `${e.key}#${req}` : `${e.key}@${e.since}`;
+}
+
 /** 清单的几个来源。 */
 export interface WaitingSources {
 	threads: Readonly<Record<string, Thread>>;
@@ -251,7 +265,10 @@ export function waitingQueue(
 	for (const thread of Object.values(threads)) {
 		if (inboxStateOf(thread, now) !== "you") continue;
 		const mine = inputs.get(thread.id) ?? [];
-		const current = waitingInputOf(mine, thread);
+		// agent 断线重连后重放同一请求：线程的等待重新计时，通知按请求去重、时间不变。配不上这次等待时取最近一条没答的
+		//（请求一结束服务端就把它记为已解决，真过期了作答会被拒）
+		const current =
+			waitingInputOf(mine, thread) ?? mine.find((n) => !inputAnswered(n));
 		if (!current && answeredElsewhere(mine, thread)) continue;
 		out.push({
 			key: `thread:${thread.id}`,

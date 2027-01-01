@@ -251,10 +251,18 @@ function Token({
 	}
 }
 
-/** 纯文字的题干：按 Markdown 排，引用同上。 */
-export function AskProse({ text }: { text: string }): ReactNode {
+/** 纯文字的题干：按 Markdown 排，引用同上。`heading` 时当一张卡的标题，字号由外面的 `--ask-title` 定。 */
+export function AskProse({
+	text,
+	heading = false,
+}: {
+	text: string;
+	heading?: boolean;
+}): ReactNode {
 	return (
-		<div className="min-w-0 [&_.md]:text-sm! [&_.md]:leading-relaxed!">
+		<div
+			className={`min-w-0 ${heading ? "[&_.md]:font-semibold [&_.md]:text-[length:var(--ask-title)]! [&_.md]:leading-snug! [&_.md>*+*]:font-normal [&_.md>*+*]:text-muted [&_.md>*+*]:text-sm" : "[&_.md]:text-sm! [&_.md]:leading-relaxed!"}`}
+		>
 			<Markdown text={text} embeds={useAskEmbeds()} />
 		</div>
 	);

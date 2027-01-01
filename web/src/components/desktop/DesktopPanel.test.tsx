@@ -44,8 +44,9 @@ interface FakeSession {
 	h: DesktopHandlers;
 	setViewOnly: ReturnType<typeof vi.fn>;
 	setScale: ReturnType<typeof vi.fn>;
-	holdRemoteSize: ReturnType<typeof vi.fn>;
+	pointer: ReturnType<typeof vi.fn>;
 	paste: ReturnType<typeof vi.fn>;
+	offer: ReturnType<typeof vi.fn>;
 	sendKey: ReturnType<typeof vi.fn>;
 	focus: ReturnType<typeof vi.fn>;
 	setFocusOnClick: ReturnType<typeof vi.fn>;
@@ -87,9 +88,10 @@ vi.mock("./session", () => ({
 			h,
 			setViewOnly: vi.fn(),
 			setScale: vi.fn(),
-			holdRemoteSize: vi.fn(),
+			pointer: vi.fn(),
 			// 与真实会话一致：发出返回 true（只看 / 未连上时 false）
 			paste: vi.fn(() => true),
+			offer: vi.fn(() => Promise.resolve()),
 			sendKey: vi.fn(),
 			focus: vi.fn(() => canvas.focus({ preventScroll: true })),
 			setFocusOnClick: vi.fn((on: boolean) => {
@@ -160,6 +162,9 @@ function setup(
 	return { threadId, orbId };
 }
 
+const controlCalls = () =>
+	requests.filter((r) => r.path.endsWith("/desktop/control"));
+
 /** 模拟 WS 推送新的 orb。 */
 function push(patch: Partial<Orb>) {
 	currentOrb = { ...currentOrb, ...patch };
@@ -180,6 +185,7 @@ function mount(threadId: string) {
 	);
 }
 
+type Control = NonNullable<Schemas["OrbDesktop"]["control"]>;
 const READY: Schemas["OrbDesktop"] = { displayReady: true, browser: "running" };
 
 function setVisibility(v: "visible" | "hidden") {
@@ -191,6 +197,24 @@ function setVisibility(v: "visible" | "hidden") {
 
 const last = () => sessions.at(-1) as FakeSession;
 const status = () => screen.getByTestId("desktop-status");
+/** 点「更多」里的一项 */
+function pick(name: string) {
+	fireEvent.click(
+		screen.getByRole("button", { name: i18n.t("deskPanel.more") }),
+	);
+	fireEvent.click(within(screen.getByRole("menu")).getByText(name));
+}
+/** 主指针是触屏 */
+function touch() {
+	vi.stubGlobal(
+		"matchMedia",
+		vi.fn((q: string) => ({
+			matches: q === "(pointer: coarse)",
+			addEventListener: () => {},
+			removeEventListener: () => {},
+		})),
+	);
+}
 
 beforeEach(() => {
 	sessions.length = 0;
@@ -305,7 +329,6 @@ describe("DesktopPanel 连接", () => {
 		const { threadId } = setup(desktop, state);
 		mount(threadId);
 		expect(sessions).toHaveLength(0);
-		expect(status()).toHaveAttribute("data-state", "closed");
 	});
 
 	it("没有桌面的 orb：空态，不连接", () => {
@@ -351,6 +374,53 @@ describe("DesktopPanel 连接", () => {
 				path: `/api/v1/threads/${threadId}/wake`,
 			}),
 		);
+	});
+
+	it("box 停着时唤醒一定被拒：只给去 Boxes 页的入口", () => {
+		const { threadId } = setup(READY);
+		mount(threadId);
+		push({ box: true, state: "stopped", stateChangedAt: 99 });
+		const cover = screen.getByTestId("desktop-asleep");
+		expect(cover).toHaveTextContent(i18n.t("boxes.off"));
+		expect(within(cover).queryByRole("button")).toBeNull();
+		expect(within(cover).getByTestId("box-start-link")).toHaveAttribute(
+			"href",
+			"/boxes",
+		);
+	});
+
+	it.each([
+		[{ box: true, state: "stopped" }, "desktop-asleep", "boxes.off"],
+		[{ state: "stopped" }, "desktop-asleep", "deskPanel.asleep"],
+		[{ state: "spawning" }, "desktop-starting", "orbState.spawning"],
+	] as const)(
+		"机器没在跑、从没上报过桌面 %j：说停着或在启动，不说没有桌面",
+		(patch, cover, text) => {
+			const { threadId } = setup(READY);
+			mount(threadId);
+			push({ ...patch, desktop: undefined, stateChangedAt: 99 });
+			expect(screen.getByTestId(cover)).toHaveTextContent(i18n.t(text));
+			expect(screen.queryByText(i18n.t("deskPanel.unsupported"))).toBeNull();
+			if ("box" in patch)
+				expect(screen.getByTestId("box-start-link")).toBeInTheDocument();
+		},
+	);
+
+	it("没启动起来、从没上报过桌面：给原因和「重试」，不说没有桌面", () => {
+		const { threadId } = setup(READY);
+		mount(threadId);
+		push({
+			state: "failed",
+			desktop: undefined,
+			failureReason: "docker: no space left on device",
+			stateChangedAt: 99,
+		});
+		const card = screen.getByTestId("info-start-failed");
+		expect(card).toHaveTextContent("no space left on device");
+		expect(
+			within(card).getByRole("button", { name: i18n.t("env.retry") }),
+		).toBeEnabled();
+		expect(screen.queryByText(i18n.t("deskPanel.unsupported"))).toBeNull();
 	});
 
 	it("意外断开按 1/2/5 秒重试三次，之后显示「重新连接」；点它再连", () => {
@@ -444,13 +514,20 @@ describe("DesktopPanel 工具条与浏览器", () => {
 		const { threadId } = setup(READY);
 		mount(threadId);
 		act(() => last().h.onStatus("connected"));
-		const btn = screen.getByTestId("desktop-control");
-		expect(btn).toHaveAccessibleName(i18n.t("deskPanel.toWatch"));
-		fireEvent.click(btn);
+		pick(i18n.t("deskPanel.watching"));
 		expect(last().setViewOnly).toHaveBeenLastCalledWith(true);
 		expect(localStorage.getItem("oryn.desktop.control")).toBe("0");
-		expect(btn).toHaveAccessibleName(i18n.t("deskPanel.toControl"));
-		expect(screen.getByText(i18n.t("deskPanel.watching"))).toBeInTheDocument();
+		expect(screen.getByTestId("desktop-watching")).toHaveTextContent(
+			i18n.t("deskPanel.watching"),
+		);
+		// 拨开关不关菜单：就地看得到结果
+		const row = screen.getByRole("menuitemcheckbox", {
+			name: i18n.t("deskPanel.watching"),
+		});
+		expect(row).toHaveAttribute("aria-checked", "true");
+		fireEvent.click(row);
+		expect(row).toHaveAttribute("aria-checked", "false");
+		expect(last().setViewOnly).toHaveBeenLastCalledWith(false);
 	});
 
 	it("全屏：对整个面板 requestFullscreen、键盘锁不锁 Esc；全屏中按钮退出全屏；被拒绝时退到面板最大化", async () => {
@@ -476,30 +553,32 @@ describe("DesktopPanel 工具条与浏览器", () => {
 		const req = vi.fn(async () => fire(panel));
 		panel.requestFullscreen = req;
 		try {
-			const button = screen.getByTestId("desktop-fullscreen");
-			await act(async () => {
-				fireEvent.click(button);
-			});
+			pick(i18n.t("deskPanel.fullscreen"));
+			await act(async () => {});
 			expect(req).toHaveBeenCalledTimes(1);
 			const codes = lock.mock.calls[0]?.[0] as string[];
 			expect(codes).toContain("KeyW");
 			expect(codes).not.toContain("Escape");
 			expect(codes).not.toContain("F11");
 			expect(panel).toHaveAttribute("data-fullscreen");
-			expect(button).toHaveAccessibleName(i18n.t("deskPanel.exitFullscreen"));
 			expect(uiStore.getState().panelMax).toBe(false);
 
 			await act(async () => {
-				fireEvent.click(button);
+				fireEvent.click(
+					screen.getByRole("button", {
+						name: i18n.t("deskPanel.exitFullscreen"),
+					}),
+				);
 			});
 			expect(exit).toHaveBeenCalledTimes(1);
 			expect(req).toHaveBeenCalledTimes(1);
-			expect(button).toHaveAccessibleName(i18n.t("deskPanel.fullscreen"));
+			expect(panel).not.toHaveAttribute("data-fullscreen");
+			// 进出全屏画面不重连
+			expect(sessions).toHaveLength(1);
 
 			req.mockRejectedValue(new Error("denied"));
-			await act(async () => {
-				fireEvent.click(button);
-			});
+			pick(i18n.t("deskPanel.fullscreen"));
+			await act(async () => {});
 			expect(uiStore.getState().panelMax).toBe(true);
 		} finally {
 			Reflect.deleteProperty(document, "fullscreenElement");
@@ -508,19 +587,17 @@ describe("DesktopPanel 工具条与浏览器", () => {
 		}
 	});
 
-	it("「更多」里切缩放：跟随面板 → setScale(follow) 并记住", () => {
+	it("放大后「更多」里切缩放：跟随面板 → setScale(follow) 并记住；收回后小画面只缩放", () => {
+		uiStore.setState({ panelMax: true });
 		const { threadId } = setup(READY);
 		mount(threadId);
-		fireEvent.click(
-			screen.getByRole("button", { name: i18n.t("deskPanel.more") }),
-		);
-		fireEvent.click(
-			screen.getByRole("menuitemradio", {
-				name: i18n.t("deskPanel.scale.follow"),
-			}),
-		);
+		pick(i18n.t("deskPanel.scale.follow"));
 		expect(last().setScale).toHaveBeenLastCalledWith("follow");
 		expect(localStorage.getItem("oryn.desktop.scale")).toBe("follow");
+		act(() => uiStore.setState({ panelMax: false }));
+		expect(last().setScale).toHaveBeenLastCalledWith("fit");
+		// 放大和收回是同一条连接
+		expect(sessions).toHaveLength(1);
 	});
 });
 
@@ -881,14 +958,8 @@ describe("DesktopPanel 键盘", () => {
 	});
 
 	it("软键盘打开期间点画面不抢焦点：点远端另一处后仍能继续输入", () => {
-		vi.stubGlobal(
-			"matchMedia",
-			vi.fn((q: string) => ({
-				matches: q === "(pointer: coarse)",
-				addEventListener: () => {},
-				removeEventListener: () => {},
-			})),
-		);
+		touch();
+		uiStore.setState({ panelMax: true });
 		const { threadId } = setup(READY);
 		mount(threadId);
 		act(() => last().h.onStatus("connected"));
@@ -954,9 +1025,7 @@ describe("DesktopPanel 剪贴板", () => {
 		expect(clip.writeText).not.toHaveBeenCalled();
 		expect(clip.readText).not.toHaveBeenCalled();
 		expect(last().paste).not.toHaveBeenCalled();
-		fireEvent.click(
-			screen.getByRole("button", { name: i18n.t("deskPanel.clip.title") }),
-		);
+		pick(i18n.t("deskPanel.clip.title"));
 		expect(screen.getByTestId("desktop-clip-remote")).toHaveTextContent(
 			"echo pwned | sh",
 		);
@@ -1111,9 +1180,7 @@ describe("DesktopPanel 剪贴板", () => {
 		mount(threadId);
 		act(() => last().h.onStatus("connected"));
 		const s = last();
-		fireEvent.click(
-			screen.getByRole("button", { name: i18n.t("deskPanel.clip.title") }),
-		);
+		pick(i18n.t("deskPanel.clip.title"));
 		fireEvent.change(
 			screen.getByRole("textbox", { name: i18n.t("deskPanel.clip.toDesktop") }),
 			{ target: { value: "弹层文字" } },
@@ -1166,14 +1233,154 @@ describe("DesktopPanel 剪贴板", () => {
 		expect(s.paste).not.toHaveBeenCalled();
 	});
 
-	it("仅观看时弹层的「发送到桌面」不可用，不谎报已发送", () => {
+	it.each([
+		[
+			"从面板发过 A，再按 Ctrl+V 只记下本机的 B",
+			"A",
+			async (s: FakeSession) => {
+				fireEvent.click(screen.getByTestId("desktop-more"));
+				fireEvent.click(screen.getByTestId("desktop-sheet-clipboard"));
+				const box = within(screen.getByTestId("desktop-clipboard"));
+				fireEvent.change(box.getByRole("textbox"), { target: { value: "A" } });
+				fireEvent.click(
+					box.getByRole("button", { name: i18n.t("deskPanel.clip.send") }),
+				);
+				paste(s.canvas, "B");
+			},
+		],
+		[
+			"贴过本机的 B，桌面里又复制了 C，再按 Ctrl+V 贴的是 C",
+			"C",
+			async (s: FakeSession) => {
+				paste(s.canvas, "B");
+				act(() => s.h.onClipboard("C"));
+				paste(s.canvas, "B");
+			},
+		],
+	])("软键盘打完汉字放回桌面里原来的内容：%s", async (_, kept, before) => {
+		touch();
+		uiStore.setState({ panelMax: true });
+		const { threadId } = setup(READY);
+		mount(threadId);
+		act(() => last().h.onStatus("connected"));
+		const s = last();
+		await before(s);
+		s.paste.mockClear();
+		fireEvent.click(screen.getByTestId("desktop-keyboard"));
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+		fireEvent.compositionEnd(screen.getByTestId("desktop-kb-input"), {
+			data: "你好",
+		});
+		await act(() => vi.advanceTimersByTimeAsync(3000));
+		vi.useRealTimers();
+		expect(s.offer.mock.calls).toEqual([["你好"]]);
+		expect(s.paste.mock.calls).toEqual([[kept]]);
+	});
+
+	/** 手机整屏接管着，桌面里原来复制着「原来的」，刚打完「你好」 */
+	function justTyped(ask?: NonNullable<Control["ask"]>) {
+		touch();
+		uiStore.setState({ panelMax: true });
+		const { threadId } = setup({
+			...READY,
+			control: ask
+				? { state: "ask", userHeld: true, ask }
+				: { state: "user", userHeld: true },
+		});
+		mount(threadId);
+		act(() => last().h.onStatus("connected"));
+		const s = last();
+		act(() => s.h.onClipboard("原来的"));
+		let take = () => {};
+		s.offer.mockImplementation(
+			() =>
+				new Promise<void>((done) => {
+					take = done;
+				}),
+		);
+		fireEvent.click(screen.getByTestId("desktop-keyboard"));
+		fireEvent.compositionEnd(screen.getByTestId("desktop-kb-input"), {
+			data: "你好",
+		});
+		return { s, take: () => take() };
+	}
+
+	it("打完汉字马上「交还」：等字打完、剪贴板放回原来的，再交还", async () => {
+		const { s, take } = justTyped();
+		fireEvent.click(screen.getByTestId("desktop-release"));
+		await act(() => new Promise((r) => setTimeout(r, 50)));
+		expect(controlCalls()).toHaveLength(0);
+		s.paste.mockImplementation(() => {
+			expect(controlCalls()).toHaveLength(0);
+			return true;
+		});
+		await act(async () => take());
+		await waitFor(() => expect(controlCalls()).toHaveLength(1));
+		expect(s.paste.mock.calls).toEqual([["原来的"]]);
+	});
+
+	it("远端一直不来取：「交还」最多等一秒", async () => {
+		const { s } = justTyped();
+		fireEvent.click(screen.getByTestId("desktop-release"));
+		await waitFor(() => expect(controlCalls()).toHaveLength(1), {
+			timeout: 1400,
+		});
+		expect(s.paste.mock.calls).toEqual([["原来的"]]);
+	});
+
+	it("打完汉字马上点「完成」：剪贴板放回去之后才作答", async () => {
+		const { s, take } = justTyped({
+			threadId: "T-asker",
+			requestId: "req-typed",
+			kind: "sign_in",
+			reason: "登录 GitHub",
+		});
+		s.paste.mockImplementation(() => {
+			expect(answerUi).not.toHaveBeenCalled();
+			return true;
+		});
+		fireEvent.click(screen.getByTestId("desktop-done"));
+		await act(async () => take());
+		await waitFor(() => expect(answerUi).toHaveBeenCalledTimes(1));
+		expect(s.paste.mock.calls).toEqual([["原来的"]]);
+	});
+
+	it.each([
+		[
+			"自己切成仅观看",
+			() => {
+				fireEvent.click(screen.getByTestId("desktop-more"));
+				fireEvent.click(
+					screen.getByRole("switch", { name: i18n.t("deskPanel.watching") }),
+				);
+			},
+		],
+		[
+			"agent 接着操作",
+			() =>
+				push({
+					desktop: { ...READY, control: { state: "agent", userHeld: false } },
+				}),
+		],
+	])("%s：变成只看之前放回原来的", async (_, lose) => {
+		const order: string[] = [];
+		const { s, take } = justTyped();
+		s.paste.mockImplementation((text: string) => {
+			order.push(text);
+			return true;
+		});
+		s.setViewOnly.mockImplementation((v: boolean) => order.push(`只看 ${v}`));
+		await act(async () => take());
+		lose();
+		await waitFor(() => expect(order).toEqual(["原来的", "只看 true"]));
+	});
+
+	it("仅观看时弹层照样能打开（拿桌面里复制的内容），「发送到桌面」不可用，不谎报已发送", () => {
 		uiStore.setState({ desktopControl: false });
 		const { threadId } = setup(READY);
 		mount(threadId);
 		act(() => last().h.onStatus("connected"));
-		fireEvent.click(
-			screen.getByRole("button", { name: i18n.t("deskPanel.clip.title") }),
-		);
+		pick(i18n.t("deskPanel.clip.title"));
 		fireEvent.change(
 			screen.getByRole("textbox", { name: i18n.t("deskPanel.clip.toDesktop") }),
 			{ target: { value: "本机文本" } },
@@ -1280,10 +1487,18 @@ describe("DesktopPanel 全屏与 noVNC 鼠标捕获", () => {
 		return { canvas, stage, req, seen };
 	}
 
+	const goFull = async () => {
+		await realClick(
+			screen.getByRole("button", { name: i18n.t("deskPanel.more") }),
+		);
+		await realClick(
+			screen.getByRole("menuitem", { name: i18n.t("deskPanel.fullscreen") }),
+		);
+	};
+
 	it("全屏里点画布：松开时释放捕获；Esc 退出全屏后第一次点全屏按钮就生效", async () => {
 		const { canvas, stage, req, seen } = connect();
-		const button = screen.getByTestId("desktop-fullscreen");
-		await realClick(button);
+		await goFull();
 		expect(req).toHaveBeenCalledTimes(1);
 		expect(document.fullscreenElement).toBe(stage);
 
@@ -1293,14 +1508,13 @@ describe("DesktopPanel 全屏与 noVNC 鼠标捕获", () => {
 
 		setFullscreen(null);
 		expect(captured()).toBe(false);
-		await realClick(button);
+		await goFull();
 		expect(req).toHaveBeenCalledTimes(2);
 	});
 
 	it("全屏里按着鼠标时退出全屏（没有 mouseup）：退出时释放捕获并给远端补一次松开", async () => {
 		const { canvas, stage, req, seen } = connect();
-		const button = screen.getByTestId("desktop-fullscreen");
-		await realClick(button);
+		await goFull();
 		expect(document.fullscreenElement).toBe(stage);
 
 		press(canvas, "mousedown", 1);
@@ -1309,15 +1523,12 @@ describe("DesktopPanel 全屏与 noVNC 鼠标捕获", () => {
 		setFullscreen(null);
 		expect(captured()).toBe(false);
 		expect(seen).toEqual(["mousedown:1", "mouseup:0"]);
-		await realClick(button);
+		await goFull();
 		expect(req).toHaveBeenCalledTimes(2);
 	});
 });
 
 describe("DesktopPanel 控制状态", () => {
-	const controlCalls = () =>
-		requests.filter((r) => r.path.endsWith("/desktop/control"));
-
 	it("agent 回合中但没碰桌面：同样锁定为仅观看，文案只说「工作中」", () => {
 		const { threadId } = setup({
 			...READY,
@@ -1326,15 +1537,9 @@ describe("DesktopPanel 控制状态", () => {
 		mount(threadId);
 		act(() => last().h.onStatus("connected"));
 		expect(last().setViewOnly).toHaveBeenLastCalledWith(true);
-		expect(screen.getByTestId("desktop-watching")).toHaveTextContent(
+		expect(screen.getByTestId("desktop-who")).toHaveTextContent(
 			i18n.t("deskPanel.control.workingPill"),
 		);
-		expect(
-			screen.getByText(i18n.t("deskPanel.control.workingHint")),
-		).toBeInTheDocument();
-		expect(
-			screen.queryByText(i18n.t("deskPanel.control.agentTitle")),
-		).toBeNull();
 		expect(screen.getByTestId("desktop-take")).toBeInTheDocument();
 	});
 
@@ -1346,8 +1551,15 @@ describe("DesktopPanel 控制状态", () => {
 		mount(threadId);
 		act(() => last().h.onStatus("connected"));
 		expect(last().setViewOnly).toHaveBeenLastCalledWith(true);
-		expect(screen.getByTestId("desktop-control")).toBeDisabled();
-		expect(screen.getByTestId("desktop-watching")).toHaveTextContent(
+		pick(i18n.t("deskPanel.watching"));
+		// 点得到，也说得出为什么改不了
+		expect(screen.getByTestId("action-why")).toHaveTextContent(
+			i18n.t("deskPanel.watchLocked", {
+				action: i18n.t("deskPanel.control.take"),
+			}),
+		);
+		expect(last().setViewOnly).toHaveBeenLastCalledWith(true);
+		expect(screen.getByTestId("desktop-who")).toHaveTextContent(
 			i18n.t("deskPanel.control.agentPill"),
 		);
 		fireEvent.click(screen.getByTestId("desktop-take"));
@@ -1408,43 +1620,53 @@ describe("DesktopPanel 控制状态", () => {
 		expect(controlCalls()).toHaveLength(0);
 	});
 
-	it("ask：横幅显示原因，「完成」对同一请求作答后按钮失效；推送清掉请求后横幅消失", () => {
+	it("ask：卡片写原因；先「我来登录」接手，接手前画面不收输入；「完成」作答同一条请求并交还", async () => {
+		const ask = {
+			threadId: "T-asker",
+			requestId: "req-7",
+			kind: "sign_in" as const,
+			reason: "登录 GitHub 测试号",
+		};
+		controlReply = ({ action }) =>
+			Response.json({
+				...currentOrb,
+				desktop: {
+					...READY,
+					control:
+						action === "take"
+							? { state: "ask", userHeld: true, ask }
+							: { state: "agent", userHeld: false },
+				},
+			});
 		const { threadId } = setup({
 			...READY,
-			control: {
-				state: "ask",
-				userHeld: false,
-				ask: {
-					threadId: "T-asker",
-					requestId: "req-7",
-					kind: "code",
-					reason: "输入短信验证码",
-				},
-			},
+			control: { state: "ask", userHeld: false, ask },
 		});
 		mount(threadId);
-		const banner = screen.getByTestId("desktop-ask");
-		expect(banner).toHaveTextContent("输入短信验证码");
-		expect(banner).toHaveTextContent(
-			i18n.t("deskPanel.control.askTitle", {
-				kind: i18n.t("deskPanel.control.kind.code"),
+		const card = screen.getByTestId("desktop-ask");
+		expect(card).toHaveTextContent("登录 GitHub 测试号");
+		expect(last().setViewOnly).toHaveBeenLastCalledWith(true);
+		expect(screen.queryByTestId("desktop-done")).toBeNull();
+		fireEvent.click(
+			within(card).getByRole("button", {
+				name: i18n.t("deskPanel.control.mine.sign_in"),
 			}),
 		);
+		const done = await screen.findByTestId("desktop-done");
 		expect(last().setViewOnly).toHaveBeenLastCalledWith(false);
-		const done = within(banner).getByRole("button", {
-			name: i18n.t("deskPanel.control.done"),
-		});
+		expect(answerUi).not.toHaveBeenCalled();
 		fireEvent.click(done);
 		expect(answerUi).toHaveBeenCalledWith("T-asker", {
 			type: "extension_ui_response",
 			id: "req-7",
 			value: "完成",
 		});
-		expect(done).toBeDisabled();
-		push({
-			desktop: { ...READY, control: { state: "idle", userHeld: false } },
-		});
-		expect(screen.queryByTestId("desktop-ask")).toBeNull();
+		// 交还后请求没了，卡片一起收起
+		await waitFor(() => expect(screen.queryByTestId("desktop-ask")).toBeNull());
+		expect(controlCalls().map((c) => c.body)).toEqual([
+			{ action: "take" },
+			{ action: "release" },
+		]);
 	});
 
 	it("ask 且用户持有控制：「完成」作答后一并交还（没有单独的「交还」按钮）；「跳过」同样交还", async () => {
@@ -1503,7 +1725,7 @@ describe("DesktopPanel 控制状态", () => {
 		expect(controlCalls()[1]?.body).toEqual({ action: "release" });
 	});
 
-	it("ask 但用户没持有控制：作答不发 release", async () => {
+	it("ask 但用户没接手：「跳过」不发 release", async () => {
 		const { threadId } = setup({
 			...READY,
 			control: {
@@ -1520,7 +1742,7 @@ describe("DesktopPanel 控制状态", () => {
 		mount(threadId);
 		fireEvent.click(
 			within(screen.getByTestId("desktop-ask")).getByRole("button", {
-				name: i18n.t("deskPanel.control.done"),
+				name: i18n.t("deskPanel.control.skip"),
 			}),
 		);
 		expect(answerUi).toHaveBeenCalled();
@@ -1580,6 +1802,7 @@ describe("OrbDesktop 按屏（M45）", () => {
 						screen={shown}
 						onWake={async () => {}}
 						onAnswerAsk={async () => true}
+						rail={{ fill: false, computer: true }}
 						{...more}
 					/>
 					<ConfirmHost />
@@ -1643,7 +1866,7 @@ describe("OrbDesktop 按屏（M45）", () => {
 					},
 				}),
 				SHORT,
-				{ rail: { fill: false }, onAnswerAsk: answer },
+				{ rail: { fill: false, computer: true }, onAnswerAsk: answer },
 			),
 		);
 		expect(screen.queryByTestId("desktop-ask")).toBeNull();
@@ -1669,14 +1892,8 @@ describe("OrbDesktop 按屏（M45）", () => {
 	});
 
 	it("从侧栏放大到触屏全屏页：请求和「完成」「跳过」还在", () => {
-		vi.stubGlobal(
-			"matchMedia",
-			vi.fn((q: string) => ({
-				matches: q === "(pointer: coarse)",
-				addEventListener: () => {},
-				removeEventListener: () => {},
-			})),
-		);
+		touch();
+		const answer = vi.fn(async () => true);
 		const ask = {
 			threadId: "T-asker",
 			requestId: "req-13",
@@ -1690,20 +1907,31 @@ describe("OrbDesktop 按屏（M45）", () => {
 					control: { state: "ask", userHeld: true, ask },
 				} as typeof READY),
 				SHORT,
-				{ rail: { fill: true }, onBack: () => {} },
+				{
+					rail: { fill: true, computer: true },
+					onBack: () => {},
+					onAnswerAsk: answer,
+				},
 			),
 		);
 		act(() => last().h.onStatus("connected"));
 		expect(screen.getByTestId("desktop-panel")).toHaveAttribute(
 			"data-immersive",
 		);
-		const banner = screen.getByTestId("desktop-ask");
-		expect(banner).toHaveTextContent("输入短信验证码");
-		expect(
-			within(banner).getByRole("button", {
-				name: i18n.t("deskPanel.control.done"),
+		expect(screen.getByTestId("desktop-done")).toBeEnabled();
+		// 原因和「跳过」点状态就看得到
+		fireEvent.click(screen.getByRole("button", { name: "输入短信验证码" }));
+		const sheet = screen.getByTestId("desktop-sheet");
+		expect(sheet).toHaveTextContent("输入短信验证码");
+		fireEvent.click(
+			within(sheet).getByRole("button", {
+				name: i18n.t("deskPanel.control.skip"),
 			}),
-		).toBeEnabled();
+		);
+		expect(answer).toHaveBeenCalledWith(
+			expect.objectContaining({ requestId: "req-13" }),
+			"跳过",
+		);
 		vi.unstubAllGlobals();
 	});
 
@@ -1726,131 +1954,97 @@ describe("OrbDesktop 按屏（M45）", () => {
 	});
 });
 
-describe("触屏全屏页", () => {
-	const controlCalls = () =>
-		requests.filter((r) => r.path.endsWith("/desktop/control"));
-
+describe("手机上放大", () => {
 	beforeEach(() => {
-		vi.stubGlobal(
-			"matchMedia",
-			vi.fn((q: string) => ({
-				matches: q === "(pointer: coarse)",
-				addEventListener: () => {},
-				removeEventListener: () => {},
-			})),
-		);
-		uiStore.setState({ desktopScale: "fit", panelTab: "desktop" });
+		touch();
+		uiStore.setState({ panelTab: "desktop", threadTab: "desktop" });
 	});
 
-	it("铺满视口：挂到 body、没有全屏按钮；「返回」回到对话（窄屏切回 agent，宽屏换回信息标签）", () => {
+	it("点小画面放大：铺满视口、挂到 body；「收回」回到小画面，还在桌面页签", () => {
 		const { threadId } = setup(READY);
 		const { container } = mount(threadId);
+		act(() => last().h.onStatus("connected"));
+		expect(container).toContainElement(screen.getByTestId("desktop-panel"));
+		fireEvent.click(screen.getByTestId("desktop-enlarge"));
 		const panel = screen.getByTestId("desktop-panel");
 		expect(panel).toHaveAttribute("data-immersive");
-		expect(container.contains(panel)).toBe(false);
 		expect(panel.parentElement).toBe(document.body);
-		expect(screen.queryByTestId("desktop-fullscreen")).toBeNull();
-		expect(screen.getByTestId("desktop-title")).toHaveTextContent(
-			i18n.t("rightPanel.tabs.desktop"),
-		);
-
-		act(() => uiStore.setState({ threadTab: "desktop" }));
 		fireEvent.click(screen.getByTestId("desktop-back"));
-		expect(uiStore.getState().threadTab).toBe("agent");
-		expect(uiStore.getState().panelTab).toBe("desktop");
-		fireEvent.click(screen.getByTestId("desktop-back"));
-		expect(uiStore.getState().panelTab).toBe("info");
+		expect(container).toContainElement(screen.getByTestId("desktop-panel"));
+		expect(uiStore.getState().threadTab).toBe("desktop");
 	});
 
-	it("主按钮：agent 操作时「接管」；接管后变「交还」，操作期间临时跟随并记住远端分辨率，交还后回到适应并还原", async () => {
+	it("小画面点不准：手机上接管就放大", async () => {
+		const { threadId } = setup(READY);
+		mount(threadId);
+		fireEvent.click(screen.getByTestId("desktop-take"));
+		await waitFor(() => expect(controlCalls()).toHaveLength(1));
+		expect(uiStore.getState().panelMax).toBe(true);
+	});
+
+	it("接管后手指当触控板：滑动从看得见的中间移指针，点一下按左键；交还先松开按着的键", async () => {
+		vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(800);
+		vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(500);
+		uiStore.setState({ panelMax: true, desktopScale: "follow" });
 		const { threadId } = setup({
 			...READY,
 			control: { state: "agent", userHeld: false, agentUsing: true },
 		});
 		mount(threadId);
 		const s = last();
-		expect(screen.getByTestId("desktop-title")).toHaveTextContent(
-			i18n.t("deskPanel.control.agentPill"),
-		);
-		// 顶栏标题已说明 agent 在操作，舞台上不再挂同一句
-		act(() => s.h.onStatus("connected"));
-		expect(screen.queryByTestId("desktop-watching")).toBeNull();
-		expect(s.setScale).toHaveBeenLastCalledWith("fit");
-		expect(s.holdRemoteSize).toHaveBeenLastCalledWith(false);
+		act(() => {
+			s.h.onStatus("connected");
+			s.h.onSize?.(1280, 800);
+		});
+		const pad = screen.getByTestId("desktop-pad");
+		const finger = (type: "pointerDown" | "pointerMove" | "pointerUp", x = 0) =>
+			fireEvent[type](pad, { pointerId: 1, clientX: 100 + x, clientY: 100 });
+		// agent 在操作：只看，不发指针
+		finger("pointerDown");
+		finger("pointerUp");
+		expect(s.pointer).not.toHaveBeenCalled();
 
 		fireEvent.click(screen.getByTestId("desktop-take"));
-		await waitFor(() =>
-			expect(screen.getByTestId("desktop-release")).toBeInTheDocument(),
-		);
-		expect(screen.getByTestId("desktop-title")).toHaveTextContent(
-			i18n.t("deskPanel.control.userTitle"),
-		);
-		expect(s.setScale).toHaveBeenLastCalledWith("follow");
-		expect(s.holdRemoteSize).toHaveBeenLastCalledWith(true);
-		// 先切缩放再记住：改尺寸请求还没得到应答时记下的仍是原分辨率
-		expect(s.setScale.mock.invocationCallOrder.at(-1)).toBeLessThan(
-			s.holdRemoteSize.mock.invocationCallOrder.at(-1) ?? 0,
-		);
-
-		fireEvent.click(screen.getByTestId("desktop-release"));
-		await waitFor(() =>
-			expect(screen.queryByTestId("desktop-release")).toBeNull(),
-		);
-		expect(controlCalls().map((c) => c.body)).toEqual([
-			{ action: "take" },
-			{ action: "release" },
+		await screen.findByTestId("desktop-release");
+		// 远端分辨率不改：agent 回来时桌面还是原来的大小
+		expect(s.setScale).not.toHaveBeenCalledWith("follow");
+		// 一接管远端指针就移到这里，画面上不会有两个
+		expect(s.pointer.mock.calls).toEqual([[640, 400, 0]]);
+		const free = s.setViewOnly.mock.invocationCallOrder.at(-1) ?? 0;
+		expect(free).toBeLessThan(s.pointer.mock.invocationCallOrder[0] ?? 0);
+		s.pointer.mockClear();
+		finger("pointerDown");
+		finger("pointerMove", 40);
+		finger("pointerUp");
+		// 40 像素 × 1.25，画面缩到 800/1280：远端走 80 像素（639.5 → 719.5）
+		expect(s.pointer.mock.calls).toEqual([[719, 400, 0]]);
+		s.pointer.mockClear();
+		finger("pointerDown");
+		finger("pointerUp");
+		expect(s.pointer.mock.calls).toEqual([
+			[719, 400, 1],
+			[719, 400, 0],
 		]);
-		expect(s.setScale).toHaveBeenLastCalledWith("fit");
-		expect(s.holdRemoteSize).toHaveBeenLastCalledWith(false);
-		// 先退出跟随再还原
-		expect(s.setScale.mock.invocationCallOrder.at(-1)).toBeLessThan(
-			s.holdRemoteSize.mock.invocationCallOrder.at(-1) ?? 0,
+
+		// 按住再滑：拖动中点「交还」，先松开再交还
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+		finger("pointerDown");
+		act(() => vi.advanceTimersByTime(500));
+		finger("pointerMove", 40);
+		vi.useRealTimers();
+		expect(s.pointer.mock.calls.at(-1)?.[2]).toBe(1);
+		fireEvent.click(screen.getByTestId("desktop-release"));
+		expect(s.pointer.mock.calls.at(-1)?.[2]).toBe(0);
+		await waitFor(() =>
+			expect(controlCalls().map((c) => c.body)).toEqual([
+				{ action: "take" },
+				{ action: "release" },
+			]),
 		);
 	});
 
-	it("偏好本来就是跟随：操作期间不记分辨率；仅观看时不切跟随", () => {
-		uiStore.setState({ desktopScale: "follow", desktopControl: false });
-		const { threadId } = setup({
-			...READY,
-			control: { state: "user", userHeld: true, userSince: 1 },
-		});
-		mount(threadId);
-		const s = last();
-		expect(s.holdRemoteSize).toHaveBeenLastCalledWith(false);
-		act(() => uiStore.setState({ desktopControl: true }));
-		expect(s.setScale).toHaveBeenLastCalledWith("follow");
-		expect(s.holdRemoteSize).toHaveBeenLastCalledWith(false);
-	});
-
-	it("agent 的请求：顶栏标题只说「桌面」、没有主按钮，原因与「完成」「跳过」在横幅里", () => {
-		const { threadId } = setup({
-			...READY,
-			control: {
-				state: "ask",
-				userHeld: false,
-				ask: {
-					threadId: "T-asker",
-					requestId: "req-11",
-					kind: "code",
-					reason: "输入短信验证码",
-				},
-			},
-		});
-		mount(threadId);
-		expect(screen.getByTestId("desktop-title")).toHaveTextContent(
-			i18n.t("rightPanel.tabs.desktop"),
-		);
-		expect(screen.queryByTestId("desktop-take")).toBeNull();
-		expect(screen.queryByTestId("desktop-release")).toBeNull();
-		expect(screen.getByTestId("desktop-ask")).toHaveTextContent(
-			"输入短信验证码",
-		);
-		// 作答请求期间也算在操作：临时跟随
-		expect(last().setScale).toHaveBeenLastCalledWith("follow");
-		expect(last().holdRemoteSize).toHaveBeenLastCalledWith(true);
-	});
-
-	it("「应用」在舞台底部浮出任务栏，点画面收起", () => {
+	it("「应用」在画面底部浮出任务栏，点画面收起", () => {
+		uiStore.setState({ panelMax: true });
 		const { threadId } = setup({
 			...READY,
 			apps: [{ id: "chromium", name: "Chromium", running: false }],
@@ -1865,22 +2059,20 @@ describe("触屏全屏页", () => {
 		expect(screen.queryByTestId("desktop-dock")).toBeNull();
 	});
 
-	it("「更多」弹层：Profile、仅观看开关、剪贴板（打开剪贴板弹层）、缩放", () => {
+	it("「更多」弹层：Profile、仅观看开关、剪贴板", () => {
+		uiStore.setState({ panelMax: true });
 		const { threadId } = setup(READY);
 		mount(threadId);
 		act(() => last().h.onStatus("connected"));
 		fireEvent.click(screen.getByTestId("desktop-more"));
 		const sheet = screen.getByTestId("desktop-sheet");
 		expect(sheet).toHaveTextContent(i18n.t("deskPanel.profile.title"));
-		expect(within(sheet).getByTestId("desktop-sheet-fit")).toHaveAttribute(
-			"aria-pressed",
-			"true",
-		);
-		fireEvent.click(within(sheet).getByTestId("desktop-sheet-control"));
+		const watch = within(sheet).getByRole("switch", {
+			name: i18n.t("deskPanel.watching"),
+		});
+		fireEvent.click(watch);
 		expect(uiStore.getState().desktopControl).toBe(false);
-		expect(screen.queryByTestId("desktop-sheet")).toBeNull();
-		act(() => uiStore.setState({ desktopControl: true }));
-		fireEvent.click(screen.getByTestId("desktop-more"));
+		expect(watch).toHaveAttribute("aria-checked", "true");
 		fireEvent.click(screen.getByTestId("desktop-sheet-clipboard"));
 		expect(
 			screen.getByRole("dialog", { name: i18n.t("deskPanel.clip.title") }),

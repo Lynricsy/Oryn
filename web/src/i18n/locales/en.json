@@ -436,8 +436,6 @@
 		"sentUnsure": "Could not confirm whether your answer was delivered: {{reason}}.",
 		"entry_one": "{{count}} waiting for you",
 		"entry_other": "{{count}} waiting for you",
-		"entryLabel_one": "Inbox, {{count}} item waiting for you",
-		"entryLabel_other": "Inbox, {{count}} items waiting for you",
 		"botBadge": "Started by {{name}}",
 		"trigger": {
 			"issue_opened": "Waiting for a new issue in {{repo}}",
@@ -457,26 +455,172 @@
 			"menu_one": "Sidebar, {{count}} waiting for you",
 			"menu_other": "Sidebar, {{count}} waiting for you",
 			"failed": "Failed conversations",
-			"count_one": "{{count}}",
-			"count_other": "{{count}}",
 			"each": "One by one",
-			"all": "See all",
-			"review": "Review and decide"
+			"all": "See all"
 		},
 		"quick": {
 			"title": "Waiting for you",
+			"open_one": "Answer {{count}} waiting",
+			"open_other": "Answer {{count}} waiting",
 			"count": "{{i}} of {{n}}",
-			"pill_one": "{{count}} waiting",
-			"pill_other": "{{count}} waiting",
-			"empty": "Nothing is waiting for you.",
-			"hint": "Enter to open · Esc to close",
-			"hintQuick": "Number keys answer · Esc to close",
-			"skip": "Skip",
-			"gone": "This one was answered elsewhere, withdrawn or expired. Nothing you press will be sent.",
+			"skip": "Skip for now",
 			"next": "Next",
-			"hintGone": "Number keys and Enter are off · Esc to close",
-			"open": "Quick answer"
-		}
+			"gone": "No answer needed. It was handled elsewhere or expired",
+			"allDone_one": "{{count}} answered",
+			"allDone_other": "All {{count}} answered",
+			"cleared": "All handled",
+			"allLeft_one": "{{count}} left for later",
+			"allLeft_other": "All {{count}} left for later",
+			"someLeft": "{{n}} answered, {{k}} left",
+			"moreLeft_one": "{{count}} more",
+			"moreLeft_other": "{{count}} more",
+			"stopped_one": "{{count}} stopped",
+			"stopped_other": "{{count}} stopped",
+			"enough": "Done for now",
+			"again_one": "Answer {{count}} left",
+			"again_other": "Answer {{count}} left",
+			"ready_one": "See {{count}} finished",
+			"ready_other": "See {{count}} finished"
+		},
+		"ask": {
+			"act": {
+				"allow": {
+					"yes": "Allow",
+					"no": "Don't allow",
+					"done": "Allowed",
+					"denied": "Not allowed"
+				},
+				"once": {
+					"yes": "Allow once",
+					"no": "Deny",
+					"done": "Allowed",
+					"denied": "Denied"
+				},
+				"delete": {
+					"yes": "Delete",
+					"no": "Keep it",
+					"done": "Deletion approved",
+					"denied": "Kept"
+				},
+				"pay": {
+					"yes": "Pay",
+					"no": "Don't pay",
+					"done": "Payment approved",
+					"denied": "Not paid"
+				},
+				"publish": {
+					"yes": "Make public",
+					"no": "Not now",
+					"done": "Publishing approved",
+					"denied": "Kept private"
+				},
+				"change": {
+					"yes": "Change it",
+					"no": "Leave as is",
+					"done": "Change approved",
+					"denied": "Not changed"
+				},
+				"schedule": {
+					"yes": "Create it",
+					"no": "Don't create",
+					"done": "Schedule approved",
+					"denied": "Not created"
+				},
+				"clear": {
+					"yes_one": "Clear {{count}} to-do",
+					"yes_other": "Clear {{count}} to-dos",
+					"no": "Keep them",
+					"done_one": "Approved clearing {{count}} to-do",
+					"done_other": "Approved clearing {{count}} to-dos",
+					"denied": "Kept them all"
+				},
+				"resize": {
+					"yes": "Switch to {{type}}",
+					"no": "Don't switch",
+					"done": "Switch to {{type}} approved",
+					"denied": "Not switched"
+				}
+			},
+			"title": {
+				"clearTodos": "Clear completed to-dos in {{name}}",
+				"publish": "Make “{{name}}” public",
+				"resize": "Switch to a bigger environment",
+				"command": "Run a command",
+				"code": "Run some code",
+				"edit": "Edit {{name}}",
+				"edits_one": "Edit {{count}} file",
+				"edits_other": "Edit {{count}} files",
+				"editUnknown": "Edit files",
+				"read": "Read {{name}}",
+				"tool": "Use {{tool}}",
+				"connect": "Connect {{name}}",
+				"deleteThread": "Delete this thread"
+			},
+			"note": {
+				"schedule_delete": "Can't be undone. Its run history is deleted too",
+				"gone": "Can't be undone",
+				"days30": "Can be restored for 30 days",
+				"restore": "Can be restored later",
+				"pay": "Pays right away. It filled in the amount; Alipay decides what is charged",
+				"payPlain": "Pays right away. Alipay decides what is charged",
+				"publish": "No sign-in needed to view",
+				"publishCode": "Anyone with the access code can view it without signing in",
+				"everywhere": "Affects every conversation",
+				"scheduleThread": "Each run sends a message to that conversation and uses some quota",
+				"scheduleNew": "Each run starts a new thread and uses some quota",
+				"unclear": "Effects unclear. Check the details first",
+				"gate": "The gatekeeper says it can't be taken back once sent",
+				"critical": "Matches a high-risk command rule",
+				"swap": "Background processes stop and /tmp is cleared",
+				"scheduleThreadOnce": "Sends one message to that conversation when it's time, using some quota",
+				"scheduleNewOnce": "Starts one new thread when it's time, using some quota"
+			},
+			"says": "It says: {{text}}",
+			"and": "; ",
+			"why": "Why it asks",
+			"op": "Operation",
+			"rule": "Rule",
+			"tz": "Time zone",
+			"tool": "Tool",
+			"reviewer": "Review",
+			"changed": "{{gone}} were cleared elsewhere, {{left}} left",
+			"connect": "Go authorize",
+			"notConnect": "Don't connect",
+			"notConnected": "Not connected",
+			"desk": "Go to the desktop",
+			"skipDesk": "Don't do it",
+			"skippedDesk": "Not done",
+			"open": "Open conversation",
+			"stuck": "Waiting for you",
+			"detail": "Details",
+			"review": "See what it is",
+			"answer": "Answer",
+			"wider": "Always allow",
+			"again": "Tap again to {{action}}",
+			"retry": "Try again",
+			"count_one": "{{count}} question",
+			"count_other": "{{count}} questions",
+			"lines_one": "{{count}} more line",
+			"lines_other": "{{count}} more lines",
+			"coordinator": "Coordinator",
+			"chat": "Chat with you",
+			"other": "Something else",
+			"send": "Send",
+			"sent": "Sent",
+			"chose": "You chose: {{label}}",
+			"answeredAll_one": "{{count}} question answered",
+			"answeredAll_other": "All {{count}} questions answered",
+			"pickN_one": "Choose this one",
+			"pickN_other": "Choose these {{count}}",
+			"dismissed": "Not answered. It will decide",
+			"fill": "Done",
+			"filled": "Filled in",
+			"show": "Show",
+			"hide": "Hide",
+			"notDone": "That didn't go through. Try again"
+		},
+		"tab": "Something is waiting for you",
+		"many": "999+ waiting"
 	},
 	"botBranch": {
 		"backToMain": "Back to {{name}}'s main thread"
@@ -8990,10 +9134,8 @@
 		"orbGoneHint": "The desktop was deleted with the orb. Start a new thread to get a new orb.",
 		"unsupported": "This orb has no desktop",
 		"unsupportedHint": "Its image predates the desktop. Start a new thread to use the Desktop panel.",
-		"asleep": "The orb is asleep",
-		"asleepHint": "The browser and its tabs are kept as they were. The desktop reconnects after waking.",
+		"asleep": "Desktop is asleep",
 		"wake": "Wake",
-		"orbFailed": "The orb failed to start. See the error banner at the top of the thread for the reason and a retry button.",
 		"orbStarting": "Orb is {{state}}; the desktop connects when it is ready…",
 		"displayStarting": "Desktop is starting…",
 		"screenStarting": "Starting this screen…",
@@ -9002,17 +9144,15 @@
 		"browserStarting": "Starting the browser…",
 		"startBrowser": "Start browser",
 		"stopBrowser": "Close browser",
+		"stopLose": "Open pages won’t come back",
+		"stopAction": "Close",
 		"reconnect": "Reconnect",
 		"more": "More",
-		"back": "Back to chat",
 		"apps": "Apps",
 		"fullscreen": "Full screen",
 		"exitFullscreen": "Exit full screen (Esc)",
-		"expand": "More",
-		"collapse": "Less",
-		"toWatch": "Switch to view only (no keyboard or mouse)",
-		"toControl": "Switch to control",
 		"watching": "View only",
+		"watchLocked": "Choose “{{action}}” first",
 		"dock": {
 			"label": "Desktop taskbar",
 			"runningName": "{{name}} (running)",
@@ -9025,11 +9165,7 @@
 			"takeConfirmBody": "The agent is working, so the desktop is view-only for now. Taking over pauses its browser actions until you hand control back."
 		},
 		"control": {
-			"agentTitle": "The agent is using the desktop",
-			"agentHint": "You can only watch for now. Taking over pauses the agent's browser actions until you hand control back.",
 			"agentPill": "Agent in control",
-			"workingTitle": "The agent is working",
-			"workingHint": "It may use the desktop at any moment, so you can only watch for now. Taking over pauses the agent's browser actions until you hand control back.",
 			"workingPill": "Agent working",
 			"take": "Take over",
 			"userTitle": "You have control of the desktop",
@@ -9037,6 +9173,7 @@
 			"release": "Hand back",
 			"askTitle": "Needed on the desktop: {{kind}}",
 			"askHint": "Type it on the desktop. Don't send passwords or codes in chat.",
+			"askHintShort": "Don't send passwords or codes in chat",
 			"done": "Done",
 			"skip": "Skip",
 			"openDesktop": "Open desktop",
@@ -9047,7 +9184,26 @@
 				"other": "take a step"
 			},
 			"idle": "Nobody is using it",
-			"userPaused": "The agent's browser is paused"
+			"userPaused": "The agent's browser is paused",
+			"waiting": {
+				"sign_in": "Needs sign-in",
+				"code": "Needs a code",
+				"check": "Needs a check",
+				"other": "Needs you"
+			},
+			"waitingBy": {
+				"sign_in": "{{name}} needs you to sign in",
+				"code": "{{name}} needs a code",
+				"check": "{{name}} needs you to verify",
+				"other": "{{name}} needs you"
+			},
+			"mine": {
+				"sign_in": "Sign in",
+				"code": "Enter code",
+				"check": "Verify",
+				"other": "Take over"
+			},
+			"userShort": "You’re in control"
 		},
 		"stage": "Remote desktop",
 		"stageHint": "Press Enter to control the desktop; press Ctrl+Alt on its own to release the keyboard",
@@ -9070,10 +9226,10 @@
 			"deletedHint": "The desktop was deleted with the orb.",
 			"full": "Too many viewers",
 			"fullHint": "Up to 8 windows can view an orb’s desktop at once. Close the Desktop panel elsewhere, then reconnect.",
-			"lost": "Can’t reach the desktop",
+			"lost": "Desktop disconnected",
 			"unreachableHint": "The display server in the orb did not respond; it usually recovers within seconds. Reconnect shortly.",
 			"unavailableHint": "The orb is unavailable (asleep or waking). Reconnect once it is ready.",
-			"networkHint": "The connection dropped and 3 automatic retries failed. Check your network, then reconnect.",
+			"networkHint": "Tried 3 times",
 			"screenOutdated": "This computer doesn't support separate screens yet",
 			"screenOutdatedHint": "Its orbd is older and has only one screen. Reset the computer or wait for it to update, then open this screen again."
 		},
@@ -9094,8 +9250,7 @@
 			"empty": "Text copied on the desktop shows up here.",
 			"toDesktop": "Send to the desktop",
 			"send": "Send to desktop",
-			"pasteHint": "After sending, press Ctrl+V on the desktop.",
-			"sent": "Sent. Press Ctrl+V on the desktop to paste.",
+			"sent": "Sent. Press Ctrl+V on the desktop",
 			"copyLocal": "Copy to this device",
 			"manualNote": "The clipboard never syncs on its own. With the desktop focused, Ctrl/⌘+V pastes on the desktop, sending your clipboard first only when it holds newly copied text; text copied on the desktop reaches your clipboard only when you click “Copy to this device”."
 		},
@@ -9103,7 +9258,7 @@
 			"label": "Browser profile: {{name}}",
 			"noProfile": "No profile",
 			"none": "Don’t use a profile",
-			"inUse": "In use",
+			"inUse": "In another thread",
 			"save": "Save now",
 			"manage": "Manage profiles…",
 			"new": "New profile…",
@@ -9113,7 +9268,7 @@
 			"switchNoneTitle": "Stop using profile “{{name}}”?"
 		},
 		"card": {
-			"manage": "Manage",
+			"edit": "Edit",
 			"sites_one": "Signed in to about {{count}} site",
 			"sites_other": "Signed in to about {{count}} sites",
 			"noSites": "Not signed in to any site",
@@ -9185,7 +9340,14 @@
 			"readonlyHint": "Uses the last saved version; changes made here won’t be saved.",
 			"takeover": "Take over",
 			"takeoverHint": "Saves the other thread’s sign-in state first, then moves it here; the other thread becomes read-only."
-		}
+		},
+		"shrink": "Exit",
+		"enlarge": "Enlarge",
+		"zoom": "Zoom",
+		"times": "{{n}}×",
+		"keyboard": "Keys",
+		"landscape": "Rotate",
+		"portrait": "Upright"
 	},
 	"browserProfiles": {
 		"title": "Browser profiles",
@@ -9212,9 +9374,9 @@
 		"emptyHint": "Holds browser sign-ins that threads can share. Only one orb can save to it at a time.",
 		"add": "New",
 		"more": "More actions for {{name}}",
-		"manage": "Manage",
-		"manageNamed": "Manage “{{name}}”",
-		"manageTitle": "Manage profile",
+		"manage": "Edit",
+		"manageNamed": "Edit “{{name}}”",
+		"manageTitle": "Edit profile",
 		"color": "Avatar color",
 		"colorAuto": "Auto",
 		"agentSelectable": "Let agents use it",

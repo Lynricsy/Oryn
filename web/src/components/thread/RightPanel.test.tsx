@@ -15,7 +15,6 @@ import {
 	render,
 	screen,
 	waitFor,
-	within,
 } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { MemoryRouter } from "react-router";
@@ -746,7 +745,7 @@ describe("RightPanel peer（手机视图菜单）", () => {
 		uiStore.setState({ threadTab: "agent" });
 	});
 
-	it("桌面面板铺满整屏时，它的页头里也能直接换到别的面板", async () => {
+	it("桌面不放大时照常嵌在面板里，页头的视图菜单能换到别的面板", async () => {
 		vi.stubGlobal("matchMedia", (q: string) => ({
 			matches: q === "(pointer: coarse)",
 			addEventListener: () => {},
@@ -755,8 +754,10 @@ describe("RightPanel peer（手机视图菜单）", () => {
 		deskThread("T-rpDeskMenu", { displayReady: false, browser: "stopped" });
 		uiStore.getState().setThreadTab("desktop");
 		render(withQuery(<RightPanel threadId="T-rpDeskMenu" peer />));
-		const desk = await screen.findByTestId("desktop-panel");
-		fireEvent.click(within(desk).getByTestId("thread-view-menu"));
+		expect(await screen.findByTestId("desktop-panel")).not.toHaveAttribute(
+			"data-immersive",
+		);
+		fireEvent.click(screen.getByTestId("thread-view-menu"));
 		fireEvent.click(
 			screen.getByRole("menuitemradio", {
 				name: i18n.t("rightPanel.tabs.terminal"),
@@ -890,7 +891,7 @@ describe("RightPanel peer（iOS 悬浮页头）", () => {
 		expect(uiStore.getState().threadTab).toBe("agent");
 	});
 
-	it("桌面面板铺满整屏：只有一份页头，在全屏页最上面，仍登记着原生页头", async () => {
+	it("桌面不放大时：只有一份页头，登记着原生页头", async () => {
 		vi.stubGlobal("matchMedia", (q: string) => ({
 			matches: q === "(pointer: coarse)",
 			addEventListener: () => {},
@@ -899,10 +900,8 @@ describe("RightPanel peer（iOS 悬浮页头）", () => {
 		deskThread("T-rpDeskNative", { displayReady: false, browser: "stopped" });
 		uiStore.getState().setThreadTab("desktop");
 		mount("T-rpDeskNative");
-		const desk = await screen.findByTestId("desktop-panel");
+		await screen.findByTestId("desktop-panel");
 		expect(screen.getAllByTestId("page-header")).toHaveLength(1);
-		expect(within(desk).getByTestId("page-header")).toBeInTheDocument();
-		expect(within(desk).queryByTestId("desktop-back")).toBeNull();
 		expect((part("title") as HeaderParts["title"]).text).toBe(
 			i18n.t("rightPanel.tabs.desktop"),
 		);

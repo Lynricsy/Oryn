@@ -75,6 +75,7 @@ import { CurrencyDollar } from "@phosphor-icons/react/dist/csr/CurrencyDollar";
 import { Cursor } from "@phosphor-icons/react/dist/csr/Cursor";
 import { Database } from "@phosphor-icons/react/dist/csr/Database";
 import { DeviceMobile } from "@phosphor-icons/react/dist/csr/DeviceMobile";
+import { DeviceRotate } from "@phosphor-icons/react/dist/csr/DeviceRotate";
 import { Devices } from "@phosphor-icons/react/dist/csr/Devices";
 import { DotsThree } from "@phosphor-icons/react/dist/csr/DotsThree";
 import { DownloadSimple } from "@phosphor-icons/react/dist/csr/DownloadSimple";
@@ -214,6 +215,7 @@ import { User } from "@phosphor-icons/react/dist/csr/User";
 import { UsersThree } from "@phosphor-icons/react/dist/csr/UsersThree";
 import { Vibrate } from "@phosphor-icons/react/dist/csr/Vibrate";
 import { VideoCamera } from "@phosphor-icons/react/dist/csr/VideoCamera";
+import { Wallet } from "@phosphor-icons/react/dist/csr/Wallet";
 import { WarningCircle } from "@phosphor-icons/react/dist/csr/WarningCircle";
 import { WarningOctagon } from "@phosphor-icons/react/dist/csr/WarningOctagon";
 import { Waveform } from "@phosphor-icons/react/dist/csr/Waveform";
@@ -278,6 +280,7 @@ const ICONS = {
 	/** 访问令牌；密钥用 `key` */
 	idCard: IdentificationCard,
 	device: Devices,
+	deviceRotate: DeviceRotate,
 	file: File,
 	info: Info,
 	message: ChatCircle,
@@ -406,6 +409,7 @@ const ICONS = {
 	laptop: Laptop,
 	/** runner 离线（M11b） */
 	plugs: Plugs,
+	wallet: Wallet,
 	/** 收件箱（跨线程的待处理列表） */
 	tray: Tray,
 	/** 侧栏「需要你」分组：等待输入或出错的线程 */

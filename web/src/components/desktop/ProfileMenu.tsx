@@ -52,13 +52,16 @@ const EGRESS_ERRORS = [
 ] as const;
 
 /** 出口错误的文案：已知错误码走 i18n，其余用 orbd 上报的说明。 */
-function egressErrorText(e: Schemas["OrbDesktopProxyError"], t: TFunction) {
+export function egressErrorText(
+	e: Schemas["OrbDesktopProxyError"],
+	t: TFunction,
+) {
 	const known = EGRESS_ERRORS.find((c) => c === e.code);
 	return known ? t(`deskPanel.egress.errors.${known}`) : e.message || e.code;
 }
 
 /** 当前有效出口的名字：代理名，或「直连」；代理已被删掉时（失败关闭）给「代理已不存在」。 */
-function egressName(p: Egress, t: TFunction): string {
+export function egressName(p: Egress, t: TFunction): string {
 	if (p.effective.mode !== "proxy") return t("deskPanel.egress.direct");
 	return p.effective.proxyName ?? t("deskPanel.egress.missing");
 }
@@ -262,23 +265,14 @@ function ProfileCard({
 			</div>
 			{profile && (
 				<Button size="sm" variant="secondary" onClick={onManage}>
-					{t("deskPanel.card.manage")}
+					{t("deskPanel.card.edit")}
 				</Button>
 			)}
 		</div>
 	);
 }
 
-export function ProfileMenu({
-	orbId,
-	current,
-	proxy,
-	browserRunning,
-	choice,
-	onSave,
-	saving,
-	iconOnly = false,
-}: {
+export interface ProfileMenuProps {
 	orbId: string;
 	current: OrbDesktopProfile | undefined;
 	/** 桌面 Chromium 的出口（`OrbDesktop.proxy`）；控制面不支持时缺省，不显示出口一项 */
@@ -287,9 +281,18 @@ export function ProfileMenu({
 	choice: OrbProfileChoice;
 	onSave: () => void;
 	saving: boolean;
-	/** 触发钮只有头像，名字在悬停提示里 */
-	iconOnly?: boolean;
-}): ReactNode {
+}
+
+/** 各项操作与它们的对话框：电脑上的菜单与手机面板里翻开的那一页（`ProfilePages`）用同一份。 */
+export function useProfileActions({
+	orbId,
+	current,
+	proxy,
+	browserRunning,
+	choice,
+	onSave,
+	saving,
+}: ProfileMenuProps) {
 	const { t } = useTranslation();
 	const navigate = useNavigate();
 	const profiles = useBrowserProfiles();
@@ -408,7 +411,7 @@ export function ProfileMenu({
 				],
 			}
 		: null;
-	const items: MenuItem[] = [
+	const profileItems: MenuItem[] = [
 		...retryItem(profiles),
 		...list.map((p): MenuItem => {
 			const other = p.holder && p.holder.orbId !== orbId ? p.holder : null;
@@ -448,6 +451,8 @@ export function ProfileMenu({
 				);
 			},
 		},
+	];
+	const opItems: MenuItem[] = [
 		{
 			key: "new",
 			label: t("deskPanel.menu.new"),
@@ -473,19 +478,62 @@ export function ProfileMenu({
 			onSelect: () => navigate("/settings/web-logins"),
 		},
 	];
+	return {
+		list,
+		listed,
+		profileItems,
+		opItems,
+		/** 当前 Profile 能就地改名、换颜色（清单里有它时） */
+		manage: listed ? () => setDialog("manage") : undefined,
+		dialogs: (
+			<>
+				{dialog === "create" && (
+					<ProfileCreateDialog
+						onClose={() => setDialog(null)}
+						// 新建的 Profile 没人持有：照常走切换确认后直接选用
+						onCreated={(p) =>
+							void switchTo(
+								t("deskPanel.menu.switchTitle", { name: p.name }),
+								() => void choice.apply(p.id),
+							)
+						}
+					/>
+				)}
+				{dialog === "manage" && listed && (
+					<ProfileManageDialog
+						profile={listed}
+						onClose={() => setDialog(null)}
+					/>
+				)}
+			</>
+		),
+	};
+}
+
+export function ProfileMenu({
+	iconOnly = false,
+	...props
+}: ProfileMenuProps & {
+	/** 触发钮只有头像，名字在悬停提示里 */
+	iconOnly?: boolean;
+}): ReactNode {
+	const { t } = useTranslation();
+	const { current, proxy, choice } = props;
+	const { listed, profileItems, opItems, manage, dialogs } =
+		useProfileActions(props);
 	const label = current?.name ?? t("deskPanel.menu.noProfile");
 	return (
 		<>
 			<Menu
 				align="left"
 				className="min-w-0 shrink"
-				items={items}
+				items={[...profileItems, ...opItems]}
 				header={
 					<>
 						<ProfileCard
 							current={current}
 							profile={listed}
-							onManage={() => setDialog("manage")}
+							onManage={() => manage?.()}
 						/>
 						{proxy && <EgressLine proxy={proxy} />}
 					</>
@@ -528,21 +576,7 @@ export function ProfileMenu({
 					</button>
 				)}
 			/>
-			{dialog === "create" && (
-				<ProfileCreateDialog
-					onClose={() => setDialog(null)}
-					// 新建的 Profile 没人持有：照常走切换确认后直接选用
-					onCreated={(p) =>
-						void switchTo(
-							t("deskPanel.menu.switchTitle", { name: p.name }),
-							() => void choice.apply(p.id),
-						)
-					}
-				/>
-			)}
-			{dialog === "manage" && listed && (
-				<ProfileManageDialog profile={listed} onClose={() => setDialog(null)} />
-			)}
+			{dialogs}
 		</>
 	);
 }

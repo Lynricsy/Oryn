@@ -233,7 +233,7 @@ describe("分步填写的键盘", () => {
 			"fetch",
 			async (req: RequestInfo | URL, init?: RequestInit) => {
 				const r = req instanceof Request ? req : new Request(req, init);
-				posts.push(new URL(r.url).pathname);
+				if (r.method === "POST") posts.push(new URL(r.url).pathname);
 				return Response.json({ threadId: "x" });
 			},
 		);

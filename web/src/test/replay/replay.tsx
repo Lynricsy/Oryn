@@ -16,6 +16,7 @@ import {
 	closeQuickAnswer,
 	QuickAnswerHost,
 } from "../../components/attention/QuickAnswerOverlay";
+import { answeredStore } from "../../components/attention/waiting-queue";
 import { ThreadPage } from "../../pages/ThreadPage";
 import { realtime } from "../../realtime/socket";
 import { resetComposerDrafts } from "../../state/composer-drafts";
@@ -190,6 +191,7 @@ export async function replay(
 /** 收起一次回放：卸载、断开连接、还原全局状态。 */
 export function endReplay(clock: ReplayClock) {
 	act(() => closeQuickAnswer());
+	answeredStore.setState(new Set(), true);
 	cleanup();
 	realtime.close();
 	layout?.restore();

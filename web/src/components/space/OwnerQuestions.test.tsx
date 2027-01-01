@@ -102,6 +102,18 @@ function Waiting() {
 
 const submit = () => i18n.t("common.submit");
 
+/** 收件箱里问这句话的那张卡，来处带到哪里 */
+async function inboxLink(question: string): Promise<string | null> {
+	const card = await waitFor(() => {
+		const found = [
+			...document.querySelectorAll<HTMLElement>("[data-ask-card]"),
+		].find((c) => c.textContent?.includes(question));
+		if (!found) throw new Error(`收件箱里没有「${question}」`);
+		return found;
+	});
+	return within(card).getAllByRole("link")[0]?.getAttribute("href") ?? null;
+}
+
 describe("OwnerQuestions", () => {
 	it("推荐项不预选；提交带卡片 id，只结这一张；另一个打开的页面同步撤掉", async () => {
 		const a = openPage();
@@ -412,8 +424,7 @@ describe("OwnerQuestions", () => {
 		openPage(<Waiting />);
 		expect(await screen.findByText("算进等你")).toBeTruthy();
 		openPage(<InboxPage />);
-		const link = await screen.findByRole("link", { name: /挑一张草稿/ });
-		expect(link.getAttribute("href")).toMatch(
+		expect(await inboxLink("挑一张草稿")).toMatch(
 			new RegExp(`^/assistant/.+\\?question=${choice}$`),
 		);
 	});
@@ -518,8 +529,7 @@ describe("OwnerQuestions", () => {
 
 	it("收件箱列出待答的提问并带到 Space 页", async () => {
 		openPage(<InboxPage />);
-		const link = await screen.findByRole("link", { name: /要用什么标题/ });
-		expect(link.getAttribute("href")).toMatch(
+		expect(await inboxLink("要用什么标题")).toMatch(
 			new RegExp(`^/space/${M9_IDS.space}\\?question=oqs_`),
 		);
 	});
