@@ -14,6 +14,15 @@ const LEAVE_SLACK_MS = 60;
 /** 新到的条目保留 `.inbox-arrive` 的时长（≥ 动画 220ms）：期间重渲染不会摘掉类名把动画截断。 */
 export const ARRIVE_MS = 300;
 
+/**
+ * 眼前这一帧的时刻。页面卡住时，计时器到点了画面可能还停在卡住之前：收起的那行没收完就拿掉，下面的会跳一下。
+ * 没有时间线（单测）或页面在后台时没有帧可等。
+ */
+const frameTime = (): number => {
+	const t = document.hidden ? null : document.timeline?.currentTime;
+	return typeof t === "number" ? t : Number.POSITIVE_INFINITY;
+};
+
 export type Leaving<T> = T & { leaving?: boolean };
 
 export function useListPresence<T extends object>(
@@ -64,7 +73,8 @@ export function useListPresence<T extends object>(
 			return next ?? g;
 		});
 		if (left.length === 0) return;
-		const batch = window.setTimeout(() => {
+		const from = frameTime();
+		const drop = () => {
 			// 中途回来过的不归这一批管：它的记录已经撤掉，或换成了后一批的
 			const over = left
 				.map(keyOf)
@@ -75,6 +85,15 @@ export function useListPresence<T extends object>(
 				for (const k of over) next.delete(k);
 				return next.size === g.size ? g : next;
 			});
+		};
+		// 画出来的那一帧已经收到底了才拿掉
+		const check = () => {
+			if (frameTime() < from + LEAVE_MS) requestAnimationFrame(check);
+			else drop();
+		};
+		const batch = window.setTimeout(() => {
+			if (frameTime() === Number.POSITIVE_INFINITY) drop();
+			else requestAnimationFrame(check);
 		}, LEAVE_MS + LEAVE_SLACK_MS);
 		for (const i of left) timers.current.set(keyOf(i), batch);
 	}, [items]);
