@@ -377,7 +377,7 @@
 		"byProject": "By project",
 		"sections": {
 			"you": "Waiting for you",
-			"ready": "Done, unread",
+			"ready": "Done",
 			"stopped": "Errored",
 			"running": "Running"
 		},
@@ -391,7 +391,7 @@
 		"all": "All",
 		"reply": "Reply",
 		"markRead": "Mark as read",
-		"markAllRead": "Mark all as read",
+		"markAllRead": "Mark all as seen",
 		"answer": "Answer",
 		"answeredElsewhere": "Already answered elsewhere",
 		"openToAnswer": "You can’t answer this request here. Open the thread to respond.",
@@ -409,7 +409,35 @@
 			"machine_lost": "The original environment can't be found"
 		},
 		"waiting_one": "{{count}} waiting",
-		"waiting_other": "{{count}} waiting"
+		"waiting_other": "{{count}} waiting",
+		"done": {
+			"own": "Started by you",
+			"seen": "Mark as seen",
+			"seenMany_one": "{{count}} marked as seen",
+			"seenMany_other": "{{count}} marked as seen",
+			"putBack": "Undo",
+			"groupAll": "Mark these",
+			"more_one": "{{count}} more",
+			"more_other": "{{count}} more",
+			"files_one": "{{count}} file",
+			"files_other": "{{count}} files",
+			"filesAtLeast": "At least {{count}} files",
+			"moreFiles_one": "{{count}} more file",
+			"moreFiles_other": "{{count}} more files",
+			"unlisted_one": "{{count}} more not listed",
+			"unlisted_other": "{{count}} more not listed",
+			"open_one": "{{count}} unresolved point",
+			"open_other": "{{count}} unresolved points",
+			"openBy_one": "{{count}} point from {{name}} is unresolved",
+			"openBy_other": "{{count}} points from {{name}} are unresolved",
+			"checksFailed": "Checks failed",
+			"stopped": "Stopped early",
+			"silent": "Stopped before saying anything",
+			"goOn": "Ask for changes",
+			"openThread": "Open thread",
+			"replied": "{{name}} is back on it",
+			"noResult": "No conclusion was left"
+		}
 	},
 	"attention": {
 		"botSection": "Bots waiting on you",

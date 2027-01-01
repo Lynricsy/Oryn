@@ -154,6 +154,7 @@ import { redact, SHARE_RULES, scanFiles } from "./share-scan";
 import { MockSsh } from "./ssh";
 import { handleStatsFetch } from "./stats";
 import { MockSubagents } from "./subagents";
+import { MockThreadResults } from "./thread-results";
 import { MockUsage } from "./usage";
 import { WithheldModel } from "./withheld-model";
 import { MockWorkItems } from "./workitems";
@@ -1415,6 +1416,13 @@ export class MockServer {
 	roleAvatars: Record<string, Schemas["AvatarIdentity"]> = {
 		...MOCK_ROLE_AVATARS,
 	};
+	/** 做完的活。 */
+	readonly threadResults = new MockThreadResults(this.threads, {
+		addSpace: (s) => this.automation.spaces.push(s),
+		setFace: (role, face) => {
+			this.roleAvatars[role] = face;
+		},
+	});
 	/** 子 agent 头像（`agent_avatars`）：行存在 = 设了头像。 */
 	agentAvatars: Record<string, Schemas["AvatarIdentity"]> = {};
 	/** 新对话输入框偏好（`owner.new_thread_target`）。 */
@@ -3406,6 +3414,8 @@ export class MockServer {
 		}
 		const questionsRes = await this.ownerQuestions.handle(p, m, body);
 		if (questionsRes) return questionsRes;
+		const resultRes = this.threadResults.handle(p, m);
+		if (resultRes) return resultRes;
 		const todosRes = await this.projectTodos.handle(p, m, body);
 		if (todosRes) return todosRes;
 		const linksRes = await this.projectLinks.handle(p, m, body);

@@ -11,8 +11,17 @@ import { useAttention } from "../api/attention-queries";
 import type { Project, Thread, ThreadState } from "../api/client";
 import { useOwnerQuestionsQuery } from "../api/owner-question-queries";
 import { useProjects } from "../api/queries";
+import {
+	useRealtimeThreadResultsSync,
+	useThreadResults,
+} from "../api/thread-result-queries";
 import { useBotName } from "../components/assistant/bot-name";
 import { AskList, useAskItems } from "../components/attention/AskList";
+import {
+	DoneGroups,
+	DoneRow,
+	useMarkSeen,
+} from "../components/attention/DoneList";
 import { UpcomingList } from "../components/attention/UpcomingList";
 import { useWaitingQueue } from "../components/attention/waiting-queue";
 import { PageHeader, PageTop } from "../components/layout/PageHeader";
@@ -147,6 +156,11 @@ export function InboxPage(): ReactNode {
 		return () => clearTimeout(t);
 	}, []);
 	const previews = useMemo(() => previewsOf(notifications), [notifications]);
+	useRealtimeThreadResultsSync();
+	const results = useThreadResults();
+	// 做完的一次只点开一条
+	const [opened, setOpened] = useState<string | null>(null);
+	const onSeen = useMarkSeen();
 	const counts = useMemo(() => {
 		const c: Record<InboxState, number> = {
 			you: queue.length,
@@ -171,6 +185,13 @@ export function InboxPage(): ReactNode {
 		setGroupBy(v);
 		saveInboxGroupBy(v);
 	};
+	// 做完的都在同一个项目里时，行里不重复写它
+	const manyProjects =
+		new Set(
+			items.flatMap((i) =>
+				i.state === "ready" && i.thread.projectId ? [i.thread.projectId] : [],
+			),
+		).size > 1;
 	// 出场序号：摘要是 0，之后分节标题与行按渲染顺序递增
 	let order = 1;
 	const enter = (): { className: string; style?: CSSProperties } =>
@@ -187,6 +208,22 @@ export function InboxPage(): ReactNode {
 			: intro
 				? enter()
 				: { className: arrived.has(key) ? "inbox-arrive" : "" };
+		if (item.state === "ready")
+			return (
+				<DoneRow
+					key={key}
+					item={item}
+					motion={motion}
+					result={results.get(item.thread.id)}
+					preview={previewOf(item, previews)}
+					project={manyProjects ? projectOf(item.thread.projectId) : undefined}
+					showFrom={groupBy === "project"}
+					now={now}
+					open={opened === item.thread.id}
+					onOpen={(open) => setOpened(open ? item.thread.id : null)}
+					onSeen={onSeen}
+				/>
+			);
 		return (
 			<InboxRow
 				key={key}
@@ -386,20 +423,29 @@ export function InboxPage(): ReactNode {
 													type="button"
 													data-inbox-read-all=""
 													className="shrink-0 rounded-md px-2 py-1 font-medium text-2xs text-faint transition-colors duration-150 hover:bg-hover hover:text-fg"
-													onClick={() => {
-														for (const i of g.items)
-															if (!i.leaving)
-																void patchThread(i.thread.id, {
-																	unread: false,
-																});
-													}}
+													onClick={() =>
+														onSeen(
+															g.items
+																.filter((i) => !i.leaving)
+																.map((i) => i.thread),
+														)
+													}
 												>
 													{t("inbox.markAllRead")}
 												</button>
 											) : undefined
 										}
 									>
-										<ul className={PANEL}>{g.items.map(row)}</ul>
+										{g.state === "ready" ? (
+											<DoneGroups
+												items={g.items}
+												row={row}
+												onSeen={onSeen}
+												open={opened}
+											/>
+										) : (
+											<ul className={PANEL}>{g.items.map(row)}</ul>
+										)}
 									</InboxSection>
 								))
 							: groupByProject(shown).map((g) => {
@@ -629,8 +675,8 @@ function InboxRow({
 		parent && !isCoordinatorThread(parent)
 			? parseTitleCard(parent.title).text || t("thread.untitled")
 			: undefined;
-	// 已完成未读与出错的行可以就地清掉；运行中不该打断
-	const triage = state === "ready" || state === "stopped";
+	// 出错的行可以就地清掉；运行中不该打断
+	const triage = state === "stopped";
 	return (
 		// 动效类在外层 li（离开时它是单行 grid，0fr 收起高度）
 		<li

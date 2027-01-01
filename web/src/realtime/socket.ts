@@ -609,6 +609,21 @@ export class RealtimeClient {
 		for (const cb of [...this.ownerQuestionsListeners]) cb();
 	}
 
+	/** 「做完的」记录变更的监听者：收到 `thread_result.changed` 与每次连接建立时调用。 */
+	private readonly threadResultListeners = new Set<() => void>();
+
+	/** 订阅「某条线程最近一次做完的记录可能变了」。返回取消订阅。 */
+	onThreadResultChanged(cb: () => void): () => void {
+		this.threadResultListeners.add(cb);
+		return () => {
+			this.threadResultListeners.delete(cb);
+		};
+	}
+
+	private emitThreadResultChanged() {
+		for (const cb of [...this.threadResultListeners]) cb();
+	}
+
 	/** 项目待办变更的监听者：收到 `project_todos.changed`（带项目 id）与每次连接建立时（null = 全部项目）调用。 */
 	private readonly projectTodosListeners = new Set<
 		(projectId: string | null) => void
@@ -1239,6 +1254,7 @@ export class RealtimeClient {
 				this.emitProjectTodosChanged(null);
 				this.emitSpaceNotesChanged(null);
 				this.emitOwnerQuestionsChanged();
+				this.emitThreadResultChanged();
 				this.emitProjectLinksChanged(null);
 				this.emitBoxesChanged();
 				this.emitAssistantIdentityChanged(null);
@@ -2022,6 +2038,9 @@ export class RealtimeClient {
 				return;
 			case "owner_questions.changed":
 				this.emitOwnerQuestionsChanged();
+				return;
+			case "thread_result.changed":
+				this.emitThreadResultChanged();
 				return;
 			case "project_todos.changed":
 				this.emitProjectTodosChanged(msg.projectId);

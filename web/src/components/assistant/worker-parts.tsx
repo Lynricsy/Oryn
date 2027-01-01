@@ -254,9 +254,15 @@ export function isInView(threadId: string): boolean {
 export function WorkerAppend({
 	threadId,
 	onSent,
+	placeholder,
+	inline = false,
 }: {
 	threadId: string;
 	onSent: (text: string) => void;
+	/** 缺省是「追加一句」 */
+	placeholder?: string;
+	/** 放在内容中间，不是贴在底边的一条 */
+	inline?: boolean;
 }): ReactNode {
 	const { t } = useTranslation();
 	const key = `worker:${threadId}`;
@@ -347,7 +353,11 @@ export function WorkerAppend({
 	};
 	return (
 		<div
-			className={`shrink-0 border-border border-t px-3 pt-2.5 ${ownInset ? "pb-[max(var(--safe-bottom),calc(var(--kb-inset)+0.625rem))]" : "pb-2.5"}`}
+			className={
+				inline
+					? "shrink-0"
+					: `shrink-0 border-border border-t px-3 pt-2.5 ${ownInset ? "pb-[max(var(--safe-bottom),calc(var(--kb-inset)+0.625rem))]" : "pb-2.5"}`
+			}
 		>
 			{error !== undefined && (
 				<p
@@ -369,8 +379,12 @@ export function WorkerAppend({
 					data-draft-kept=""
 					value={text}
 					disabled={dead}
-					aria-label={t("rail.thread.append")}
-					placeholder={t(dead ? "rail.thread.dead" : "rail.thread.append")}
+					aria-label={placeholder ?? t("rail.thread.append")}
+					placeholder={
+						dead
+							? t("rail.thread.dead")
+							: (placeholder ?? t("rail.thread.append"))
+					}
 					className={`${composerInputClass(false, "px-1.5 py-1.5", "min-h-8")} disabled:cursor-not-allowed`}
 					onChange={(e) => {
 						setText(e.target.value);
