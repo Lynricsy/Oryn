@@ -40,6 +40,8 @@ let posts: { path: string; body: unknown }[];
 let override: (url: URL) => Response | Promise<Response> | undefined;
 
 beforeEach(() => {
+	// 钉在当天下午：刚过零点时「今天」太短，页面不和昨天比；跑到一半换天，页面与用例算出的区间也会差一天
+	vi.setSystemTime(new Date().setHours(14, 37, 0, 0));
 	urls = [];
 	posts = [];
 	override = () => undefined;
@@ -85,6 +87,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+	vi.useRealTimers();
 	vi.unstubAllGlobals();
 });
 
@@ -244,7 +247,7 @@ describe("StatsPage 用量", () => {
 		).toHaveLength(1);
 	});
 
-	/** 合计写死成这两个花费：前后两段都有 token，刚过零点跑也有得比 */
+	/** 合计写死成这两个花费：前后两段都有 token，一定有得比 */
 	const totals =
 		(cost: number, before: number) =>
 		(url: URL): Response | undefined => {
@@ -840,17 +843,10 @@ describe("StatsPage Orb 与产出", () => {
 		);
 	});
 
-	it("产出：比的前一段同样长，今天只比到同一时刻", async ({
-		onTestFinished,
-	}) => {
-		// 避开零点的空窗口；对照日必须有交付，否则页面不会显示变化率。
-		const today = new Date(Date.now());
-		const now = vi
-			.spyOn(Date, "now")
-			.mockReturnValue(today.setHours(14, 37, 0, 0));
-		onTestFinished(() => now.mockRestore());
-		const yesterday = new Date(today);
-		yesterday.setDate(today.getDate() - 1);
+	it("产出：比的前一段同样长，今天只比到同一时刻", async () => {
+		// 对照日必须有交付，否则页面不会显示变化率。
+		const yesterday = new Date();
+		yesterday.setDate(yesterday.getDate() - 1);
 		const from = new Date(yesterday).setHours(0, 0, 0, 0);
 		override = (url) => {
 			if (
