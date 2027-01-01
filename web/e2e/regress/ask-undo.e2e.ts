@@ -1,0 +1,274 @@
+/** 答完 3 秒内能撤回：卡片不长高、下面不动；撤回、没送成、不确定、停下；快速作答里上一件浮在弹窗外沿。 */
+import { expect, type Locator, type Page, test } from "@playwright/test";
+
+/** `held` 是 mock 送出时的情况，见 `src/mock/held-answers.ts`。 */
+async function inbox(page: Page, held = "") {
+	await page.addInitScript(
+		(s) => localStorage.setItem("oryn.mock.held", s),
+		held,
+	);
+	await page.goto("/inbox");
+	await expect(cards(page).nth(2)).toBeVisible();
+	// 首次进入的依次出场放完再量
+	await page.waitForTimeout(900);
+}
+
+const cards = (page: Page) => page.locator('[data-inbox-section="you"] li');
+const options = (at: Locator) => at.locator("[data-ask-option]");
+const undo = (at: Locator) => at.locator("[data-ask-undo]");
+/** 盖在按钮上的「撤回」刚出现时不接点击（连点） */
+const ripe = (page: Page) => page.waitForTimeout(500);
+
+/** 前三张卡各在哪、多高。 */
+const places = (page: Page) =>
+	cards(page).evaluateAll((els) =>
+		els.slice(0, 3).map((e) => {
+			const r = e.getBoundingClientRect();
+			return [Math.round(r.top), Math.round(r.height)];
+		}),
+	);
+
+test("答完不长高、下面不动；撤回后选过的还亮着，再点同一个又送出去", async ({
+	page,
+}) => {
+	await inbox(page);
+	const first = cards(page).first();
+	const before = await places(page);
+	const next = await cards(page)
+		.nth(1)
+		.locator("[data-ask-body]")
+		.textContent();
+	await options(first).first().click();
+	await expect(undo(first)).toBeVisible();
+	expect(await places(page)).toEqual(before);
+	// 盖住的那几行整行不见，不露半截
+	const cut = await first.evaluate((li) => {
+		const bar = li.querySelector("[data-ask-settled]");
+		const top = bar?.getBoundingClientRect().top ?? 0;
+		return [...li.querySelectorAll("[data-ask-body] *")]
+			.filter((e) => e.childElementCount === 0 && e.textContent)
+			.filter((e) => {
+				const r = e.getBoundingClientRect();
+				const seen = getComputedStyle(e).visibility === "visible";
+				return seen && r.height > 0 && r.bottom > top + 1;
+			})
+			.map((e) => e.textContent);
+	});
+	expect(cut).toEqual([]);
+
+	await ripe(page);
+	await undo(first).click();
+	await expect(undo(first)).toHaveCount(0);
+	expect(await places(page)).toEqual(before);
+	await expect(options(first).first()).toHaveAttribute("data-ask-picked", "");
+
+	await options(first).first().click();
+	await expect(undo(first)).toBeVisible();
+	// 到点送到了才收走
+	await expect(first.locator("[data-ask-body]")).toHaveText(next ?? "", {
+		timeout: 6000,
+	});
+});
+
+test("连点选项：第二下不算撤回", async ({ page }) => {
+	await inbox(page);
+	const first = cards(page).first();
+	const at = await options(first).last().boundingBox();
+	if (!at) throw new Error("没有选项");
+	const [x, y] = [at.x + at.width - 40, at.y + at.height / 2];
+	await page.mouse.click(x, y);
+	await expect(undo(first)).toBeVisible();
+	await page.mouse.click(x, y);
+	await page.waitForTimeout(300);
+	await expect(undo(first)).toBeVisible();
+});
+
+test("没送成：用写过期时间的那一行说，卡片不长高，能再送一次", async ({
+	page,
+}) => {
+	await inbox(page, "undelivered");
+	const card = cards(page).nth(1);
+	const height = async () => (await card.boundingBox())?.height;
+	const before = await height();
+	await expect(card).toContainText("过期");
+	await options(card).first().click();
+	await expect(card.getByRole("button", { name: "再送一次" })).toBeVisible({
+		timeout: 6000,
+	});
+	expect(await height()).toBe(before);
+	await expect(card).not.toContainText("过期");
+	await card.getByRole("button", { name: "再送一次" }).click();
+	await expect(undo(card)).toBeVisible();
+});
+
+test("不确定送到没有：缩成一行；再答一次时写明上次的可能已经送到", async ({
+	page,
+}) => {
+	await inbox(page, "unconfirmed");
+	await options(cards(page).first()).first().click();
+	const row = page.locator('[data-held-row="unconfirmed"]');
+	await expect(row).toContainText("不确定送到没有", { timeout: 6000 });
+	await expect(row.getByRole("link", { name: "打开对话" })).toBeVisible();
+	await row.getByRole("button", { name: "再答一次" }).click();
+	await expect(row).toHaveCount(0);
+	const first = cards(page).first();
+	await expect(first).toContainText("上次的可能已经送到");
+	await expect(options(first).first()).toHaveAttribute("data-ask-picked", "");
+});
+
+test("对方停下了：说没有送出，收得掉", async ({ page }) => {
+	await inbox(page, "stopped");
+	await options(cards(page).first()).first().click();
+	const row = page.locator('[data-held-row="stopped"]');
+	await expect(row).toContainText("停下了，没有送出", { timeout: 6000 });
+	await row.getByRole("button").click();
+	await expect(row).toHaveCount(0);
+});
+
+test("旧服务端：直接送，从头到尾没有「撤回」", async ({ page }) => {
+	await page.addInitScript(() => {
+		new MutationObserver(() => {
+			if (document.querySelector("[data-ask-undo]"))
+				document.documentElement.dataset.sawUndo = "";
+		}).observe(document, { childList: true, subtree: true });
+	});
+	await inbox(page, "old");
+	const total = await cards(page).count();
+	await options(cards(page).first()).first().click();
+	await expect(cards(page)).toHaveCount(total - 1, { timeout: 4000 });
+	await expect(page.locator("html")).not.toHaveAttribute("data-saw-undo");
+});
+
+const panel = (page: Page) => page.locator("[data-quick-panel]");
+const strip = (page: Page) => page.locator("[data-quick-prev]");
+
+async function quick(page: Page) {
+	await inbox(page, "slow");
+	if ((page.viewportSize()?.width ?? 0) < 768)
+		await page.getByRole("button", { name: "侧边栏", exact: true }).click();
+	await page
+		.locator("button", { hasText: "件等你" })
+		.filter({ visible: true })
+		.first()
+		.click();
+	await expect(options(panel(page)).first()).toBeVisible();
+	await page.waitForTimeout(400);
+}
+
+/** 答掉眼前这件，等换成下一件。 */
+async function answer(page: Page) {
+	await options(panel(page)).first().click();
+	await expect(strip(page)).toBeVisible();
+}
+
+test("快速作答：上一件浮在弹窗外沿，撤回就回到那件，正在写的留着", async ({
+	page,
+}) => {
+	await quick(page);
+	const count = page.locator("[data-quick-count]");
+	await answer(page);
+	await expect(strip(page)).toHaveAttribute("data-quick-prev", "outside");
+	// 弹窗可能还在长高：两个要同一刻量
+	const gap = await panel(page).evaluate((e) => {
+		const above = document.querySelector("[data-quick-prev]");
+		return (
+			e.getBoundingClientRect().top -
+			(above?.getBoundingClientRect().bottom ?? Number.NaN)
+		);
+	});
+	expect(gap).toBeGreaterThan(0);
+	await expect(count).toContainText("第 2 ");
+
+	await panel(page).getByRole("button", { name: "说别的" }).click();
+	await panel(page).getByRole("textbox").fill("写到一半");
+	// 点那条上的字不算点外面
+	await strip(page).click({ position: { x: 40, y: 20 } });
+	await expect(panel(page)).toBeVisible();
+	await undo(strip(page)).click();
+	await expect(count).toContainText("第 1 ");
+	await expect(strip(page)).toHaveCount(0);
+	await expect(options(panel(page)).first()).toHaveAttribute(
+		"data-ask-picked",
+		"",
+	);
+	await page.locator("[data-quick-skip]").click();
+	await expect(panel(page).getByRole("textbox")).toHaveValue("写到一半");
+});
+
+test("快速作答：键盘走得到外沿那条，回车撤回，弹窗不关", async ({ page }) => {
+	test.skip(test.info().project.name !== "desktop", "键盘");
+	await quick(page);
+	await answer(page);
+	await page.keyboard.press("Tab");
+	await expect(undo(strip(page))).toBeFocused();
+	await page.keyboard.press("Enter");
+	await expect(page.locator("[data-quick-count]")).toContainText("第 1 ");
+	await expect(panel(page)).toBeVisible();
+});
+
+test("快速作答：3 秒内关掉弹窗，外沿那条一起走，答案照常送出", async ({
+	page,
+}) => {
+	await quick(page);
+	await answer(page);
+	await page.keyboard.press("Escape");
+	await expect(panel(page)).toHaveCount(0);
+	await expect(strip(page)).toHaveCount(0);
+	// 收件箱里那张还在原处，能接着撤回
+	await expect(undo(cards(page).first())).toBeVisible();
+});
+
+for (const [name, width, height, font] of [
+	["横屏", 844, 390, ""],
+	["键盘弹起那么矮", 390, 460, ""],
+	["320 宽大字号", 320, 568, "22px"],
+] as const)
+	test(`快速作答放不下时收进弹窗（${name}）：不出屏，不盖「先跳过」和关闭`, async ({
+		page,
+	}) => {
+		test.skip(test.info().project.name !== "touch", "手机");
+		await quick(page);
+		await page.setViewportSize({ width, height });
+		if (font)
+			await page.evaluate((f) => {
+				document.documentElement.style.fontSize = f;
+			}, font);
+		await page.waitForTimeout(400);
+		await answer(page);
+		await expect(strip(page)).toHaveAttribute("data-quick-prev", "inside");
+		// 弹窗长到位再量
+		await page.waitForTimeout(300);
+		for (const at of [
+			undo(strip(page)),
+			page.locator("[data-quick-skip]"),
+			panel(page).getByRole("button", { name: "关闭" }),
+		]) {
+			const hit = await at.evaluate((e) => {
+				const r = e.getBoundingClientRect();
+				const to = document.elementFromPoint(
+					r.left + r.width / 2,
+					r.top + r.height / 2,
+				);
+				return (
+					e.contains(to) &&
+					r.left >= 0 &&
+					r.top >= 0 &&
+					r.right <= innerWidth &&
+					r.bottom <= innerHeight
+				);
+			});
+			expect(hit).toBe(true);
+		}
+		await undo(strip(page)).click();
+		await expect(page.locator("[data-quick-count]")).toContainText("第 1 ");
+	});
+
+test("减少动效：圈换成数字，往下数", async ({ page }) => {
+	await page.emulateMedia({ reducedMotion: "reduce" });
+	await inbox(page);
+	const first = cards(page).first();
+	await options(first).first().click();
+	const left = first.locator("[data-undo-left]");
+	await expect(left).toHaveText(/^[32]$/);
+	await expect(left).toHaveText("1");
+});

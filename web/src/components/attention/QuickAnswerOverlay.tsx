@@ -413,7 +413,7 @@ export function QuickAnswerOverlay({
 	};
 	const panel = useRef<HTMLDivElement>(null);
 	const stripRef = useRef<HTMLDivElement>(null);
-	const inside = useNoRoomAbove(panel, stripRef, strip?.answer.id);
+	const inside = useNoRoomAbove(panel, inner, stripRef, strip?.answer.id);
 	const bar = strip?.mine && (
 		<PreviousAnswer
 			key={strip.answer.id}
@@ -504,6 +504,7 @@ export function QuickAnswerOverlay({
 			ref={hostRef}
 			// 含遮罩：换成矮一截的卡后，松开的位置可能已在遮罩上，不能把浮层关掉
 			onClickCapture={onClickCapture}
+			data-quick-overlay=""
 			className="fixed inset-0 z-50 flex items-end justify-center px-2 pt-2 pb-[calc(0.5rem+var(--kb-inset))] sm:items-start sm:px-3 sm:pt-[max(11vh,calc(var(--safe-top)+1rem))] sm:pb-[max(1rem,var(--safe-bottom))]"
 		>
 			<button
@@ -632,27 +633,35 @@ export function QuickAnswerOverlay({
 /** 弹窗上面放不放得下那一条：键盘弹起、横屏、字很大、内容很高时放不下，就收进弹窗里。 */
 function useNoRoomAbove(
 	panel: RefObject<HTMLElement | null>,
+	/** 弹窗里的内容：弹窗的高度是慢慢变过去的，按它算才是最后的高度 */
+	inner: RefObject<HTMLElement | null>,
 	strip: RefObject<HTMLElement | null>,
 	id: string | undefined,
 ): boolean {
 	const [inside, setInside] = useState(false);
 	useLayoutEffect(() => {
 		const box = panel.current;
-		if (!id || !box || typeof ResizeObserver === "undefined") return;
+		const body = inner.current;
+		const overlay = box?.closest("[data-quick-overlay]");
+		if (!id || !box || !body || !overlay) return;
+		if (typeof ResizeObserver === "undefined") return;
 		const check = () => {
 			const el = strip.current;
 			if (!el) return;
+			const at = box.getBoundingClientRect();
+			// 手机上贴着底边往上长，电脑上顶边不动
+			const top = getComputedStyle(overlay).alignItems.includes("end")
+				? at.bottom - body.offsetHeight
+				: at.top;
 			// `scroll-margin-top` 只用来读出刘海那一截有多高
 			const notch =
 				Number.parseFloat(getComputedStyle(el).scrollMarginTop) || 0;
-			setInside(
-				box.getBoundingClientRect().top <
-					el.offsetHeight + STRIP_GAP * 2 + notch,
-			);
+			setInside(top < el.offsetHeight + STRIP_GAP * 2 + notch);
 		};
 		check();
 		const ro = new ResizeObserver(check);
 		ro.observe(box);
+		ro.observe(body);
 		window.addEventListener("resize", check);
 		window.visualViewport?.addEventListener("resize", check);
 		return () => {
@@ -660,7 +669,7 @@ function useNoRoomAbove(
 			window.removeEventListener("resize", check);
 			window.visualViewport?.removeEventListener("resize", check);
 		};
-	}, [panel, strip, id]);
+	}, [panel, inner, strip, id]);
 	return inside;
 }
 
@@ -685,11 +694,15 @@ function PreviousAnswer({
 			ref={ref}
 			aria-label={t("attention.held.prev")}
 			data-quick-prev={inside ? "inside" : "outside"}
-			className={`pointer-events-auto flex min-w-0 max-w-full scroll-mt-[var(--safe-top)] items-center gap-2.5 rounded-full py-1.5 pr-1.5 pl-3.5 font-medium text-fg text-sm ${inside ? "bg-inset" : "bg-panel shadow-lg ring-1 ring-[var(--glass-line)]"}`}
+			className={`pointer-events-auto flex min-w-0 max-w-full scroll-mt-[var(--safe-top)] items-center gap-2.5 py-1.5 pr-1.5 pl-3.5 font-medium text-fg text-sm ${inside ? "rounded-[26px] bg-inset" : "rounded-full bg-panel shadow-lg ring-1 ring-[var(--glass-line)]"}`}
 		>
 			<AskFace entry={mine.entry} size={20} />
-			<span className="min-w-0 flex-1 truncate">{mine.said}</span>
-			<Undo held={held} onDone={onDone} />
+			<span
+				className={`min-w-0 flex-1 ${inside ? "line-clamp-3 leading-snug" : "truncate"}`}
+			>
+				{mine.said}
+			</span>
+			<Undo held={held} onDone={onDone} covers={false} />
 		</section>
 	);
 	return (

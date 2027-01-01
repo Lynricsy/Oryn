@@ -106,19 +106,23 @@ function Countdown({ until }: { until: number }): ReactNode {
 	);
 }
 
-/** 刚出现的 {@link SETTLE_MS} 内不接点击：它正好盖在刚点过的按钮上，连点的第二下不能当成撤回。 */
+/** 盖在刚点过的按钮上的，刚出现的 {@link SETTLE_MS} 内不接点击：连点的第二下不能当成撤回。 */
 export function Undo({
 	held,
 	onDone,
+	covers = true,
 }: {
 	held: Held;
 	onDone?: (r: UndoResult) => void;
+	/** 盖在卡片的按钮上 */
+	covers?: boolean;
 }): ReactNode {
 	const { t } = useTranslation();
 	const [busy, setBusy] = useState(false);
 	const born = useRef(performance.now());
 	const undo = async () => {
-		if (busy || performance.now() - born.current < SETTLE_MS) return;
+		if (busy) return;
+		if (covers && performance.now() - born.current < SETTLE_MS) return;
 		setBusy(true);
 		const r = await undoHeldAnswer(held.answer.id);
 		setBusy(false);
