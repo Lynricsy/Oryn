@@ -1,0 +1,10 @@
+/* 点两次的按钮：第一下后底色从满到空退完，就是还能点第二下的时间 */
+.twice-drain {
+	transform-origin: left;
+	animation: twice-drain linear both;
+}
+@keyframes twice-drain {
+	to {
+		transform: scaleX(0);
+	}
+}

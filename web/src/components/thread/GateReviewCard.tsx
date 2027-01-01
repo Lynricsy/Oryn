@@ -281,7 +281,6 @@ export function GateReviewBody({
 				onReadAll={params.unread ? () => params.setOpen(true) : undefined}
 				level={gateLevel(card)}
 				approve={t("ui.gate.option.approve")}
-				sure={t("ui.gate.option.sure")}
 				blocked={!approve}
 				onApprove={() => approve && answer(approve)}
 				onDeny={() => answer(deny)}
