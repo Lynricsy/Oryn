@@ -79,13 +79,12 @@ export function keepOrder<G extends { key: string }>(
 
 /**
  * 这份结论是不是这一轮的。对话文件整份重发时，已经显示过的结论会暂时取不到：同一轮的先留着，不让它闪没；
- * 之后又交代过别的、或没写几时做完的（从对话里现取的）就不算了。
+ * 之后又交代过别的就不算了。
  */
 export const sameRound = (
-	r: { finishedAt?: number },
+	r: { finishedAt: number },
 	t: Pick<Thread, "lastPromptAt">,
-): boolean =>
-	r.finishedAt !== undefined && r.finishedAt >= (t.lastPromptAt ?? 0);
+): boolean => r.finishedAt >= (t.lastPromptAt ?? 0);
 
 /** 点开看着的那条为什么不算「做完没看」了。 */
 export type HeldWhy = "running" | "waiting" | "error" | "archived" | "seen";

@@ -18,12 +18,7 @@ import {
 	useThreadResult,
 } from "../../api/thread-result-queries";
 import { workThreadPath } from "../../lib/bots";
-import {
-	canArchive,
-	type HeldWhy,
-	leftOpen,
-	sameRound,
-} from "../../lib/done-work";
+import { canArchive, type HeldWhy, leftOpen } from "../../lib/done-work";
 import { useWorkerSubscription } from "../assistant/WorkerAsk";
 import { Bar, WorkerAppend } from "../assistant/worker-parts";
 import { Preview } from "../changes/TurnChangesCard";
@@ -378,14 +373,22 @@ export function DoneBody({
 	useWorkerSubscription(thread.id);
 	const query = useThreadResult(thread.id);
 	// 正读着时又开始跑、出错，记录会作废：留着已经取到的，不让字从眼前消失
-	const kept = useRef<ThreadResultDetail | null>(null);
+	// 记下那时最后一次交代的时间，用来认是不是同一轮
+	const kept = useRef<{
+		detail: ThreadResultDetail;
+		asked: number | undefined;
+	} | null>(null);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 只在取到的那一刻记；交代了新的以后不能把新时间贴到旧结论上
 	useEffect(() => {
-		if (query.data) kept.current = query.data;
+		if (query.data)
+			kept.current = { detail: query.data, asked: thread.lastPromptAt };
 	}, [query.data]);
 	const last = kept.current;
 	const detail =
 		query.data ??
-		(last && (held || sameRound(last, thread)) ? last : query.data);
+		(last && (held || last.asked === thread.lastPromptAt)
+			? last.detail
+			: query.data);
 	// 没有这次的记录才看完成通知；有记录时通知里可能是上一轮的话
 	const said = result ? result.excerpt : preview;
 	const waiting = result?.excerpt ? (

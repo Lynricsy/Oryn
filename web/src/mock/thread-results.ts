@@ -663,7 +663,8 @@ export class MockThreadResults {
 			this.details.set(id, {
 				threadId: id,
 				outcome,
-				finishedAt: at,
+				// 没有记录的从对话里现取，不知道几时做完
+				...(r.missing === "never" ? {} : { finishedAt: at }),
 				replies: [
 					{ entryId: `e${i}`, text: r.say + (r.more ?? ""), supplement: false },
 				],
