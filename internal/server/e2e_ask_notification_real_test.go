@@ -3,6 +3,8 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"path/filepath"
+	"syscall"
 	"testing"
 	"time"
 
@@ -11,8 +13,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// 不靠切换到线程页补数据：第一条实时通知就能发起暂存和撤回。
-func TestRealOmpAskNotification(t *testing.T) {
+func realAskNotification(t *testing.T) (*stopRig, apigen.Notification) {
+	t.Helper()
 	r := newStopRig(t)
 	w := r.dial()
 	w.send(map[string]any{"type": "sub", "threadId": r.id})
@@ -36,6 +38,13 @@ func TestRealOmpAskNotification(t *testing.T) {
 	r.rest("GET", "/api/v1/notifications", nil, &list, 200)
 	require.Equal(t, n.ID, list.Notifications[0].ID)
 	require.Equal(t, n.QuickAnswer, list.Notifications[0].QuickAnswer)
+	return r, n
+}
+
+// 不靠切换到线程页补数据：第一条实时通知就能发起暂存和撤回。
+func TestRealOmpAskNotification(t *testing.T) {
+	r, n := realAskNotification(t)
+	var list apigen.NotificationList
 	// 复用同一份控制面数据，orbd 与等待作答的 omp 保持运行。
 	r.restart()
 	require.Eventually(t, func() bool {
@@ -53,6 +62,54 @@ func TestRealOmpAskNotification(t *testing.T) {
 	r.rest("POST", "/api/v1/held-answers/"+held.ID+"/undo", nil, &held, 200)
 	require.Equal(t, apigen.HeldAnswerUndone, held.State)
 	require.Len(t, r.srv.Threads.PendingRequests()[r.id], 1)
+	r.rest("POST", "/api/v1/notifications/"+n.ID+"/answer", map[string]any{"option": 1}, nil, 200)
+	r.idle()
+}
+
+func TestRealOmpAskReplayAfterUndelivered(t *testing.T) {
+	r, n := realAskNotification(t)
+	th := r.waitThread(r.id, 30*time.Second, func(v threadView) bool { return v.State == "awaiting_input" })
+	var req struct{ ID string }
+	require.NoError(t, json.Unmarshal(r.srv.Threads.PendingRequests()[r.id][0], &req))
+
+	// 让 orbd 无法读取这次作答，重启控制面丢掉尚未交付的命令。
+	pid := procOf(t, r.stack, th.OrbID, filepath.Join(binDir, "orbd"))
+	require.NoError(t, syscall.Kill(pid, syscall.SIGSTOP))
+	defer func() {
+		if pid != 0 {
+			_ = syscall.Kill(pid, syscall.SIGCONT)
+		}
+	}()
+	waitStopped(t, pid)
+	r.srv.Orbs.Kick(th.OrbID, "test")
+	require.Eventually(t, func() bool { _, up := r.srv.Orbs.Ctl(th.OrbID); return !up }, 10*time.Second, 10*time.Millisecond)
+	frame, _ := json.Marshal(map[string]any{"type": "extension_ui_response", "id": req.ID, "data": map[string]string{"x": "jia"}})
+	_, err := r.srv.Threads.UIResponseKeyed(t.Context(), r.id, "undelivered-ask", frame)
+	require.NoError(t, err)
+	r.restart()
+	require.NoError(t, syscall.Kill(pid, syscall.SIGCONT))
+	pid = 0
+	require.Eventually(t, func() bool {
+		pending := r.srv.Threads.PendingRequests()[r.id]
+		if len(pending) != 1 {
+			return false
+		}
+		var got struct{ ID string }
+		return json.Unmarshal(pending[0], &got) == nil && got.ID == req.ID
+	}, 30*time.Second, 20*time.Millisecond)
+	r.coreSettled()
+	var list apigen.NotificationList
+	r.rest("GET", "/api/v1/notifications", nil, &list, 200)
+	var open []apigen.Notification
+	for _, item := range list.Notifications {
+		if item.ThreadID != nil && *item.ThreadID == r.id && item.Kind == "input" && item.ResolvedAt == nil {
+			open = append(open, item)
+		}
+	}
+	require.Len(t, open, 1)
+	require.Equal(t, n.ID, open[0].ID)
+	require.NotNil(t, open[0].Request)
+	require.Equal(t, n.QuickAnswer, open[0].QuickAnswer)
 	r.rest("POST", "/api/v1/notifications/"+n.ID+"/answer", map[string]any{"option": 1}, nil, 200)
 	r.idle()
 }
