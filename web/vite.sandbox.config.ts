@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { defineConfig, type Plugin } from "vite";
+import { rejectLookbehind } from "./vite.lookbehind.ts";
 import { stripUnusedPhosphorWeights } from "./vite.phosphor.ts";
 
 // 沙箱资源：运行在 artifact 页面（不可信、不透明源）里的脚本，由 orynd 内联或按固定名字提供，所以文件名不带哈希。
@@ -80,7 +81,7 @@ export default defineConfig(({ mode }) => {
 	if (viewer)
 		return {
 			publicDir: false,
-			plugins: [stripUnusedPhosphorWeights()],
+			plugins: [stripUnusedPhosphorWeights(), rejectLookbehind()],
 			// 库模式不替换 process.env；React 要按生产版本打包
 			define: { "process.env.NODE_ENV": JSON.stringify("production") },
 			build: {
@@ -101,7 +102,7 @@ export default defineConfig(({ mode }) => {
 	if (!target) throw new Error(`未知的沙箱构建入口：${mode}`);
 	return {
 		publicDir: false,
-		plugins: mode === "view" ? [viewLibAssets()] : [],
+		plugins: [rejectLookbehind(), mode === "view" && viewLibAssets()],
 		build: {
 			outDir: "dist",
 			emptyOutDir: false,

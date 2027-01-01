@@ -35,7 +35,7 @@ CI 入口：
 cd web && bun run check && bun run test && bun run build
 ```
 
-`check` 同时运行 Biome 与 TypeScript。预算文字的对比度回归覆盖 6 个主题色的明暗两套主题，要求至少达到 4.5:1。
+`check` 同时运行 Biome 与 TypeScript。`build` 另外拦下正则的向后断言（`(?<=…)`、`(?<!…)`）：iOS 16.4 以前不认，首屏文件里有一处页面就打不开。查的是打包后的模块，源码与第三方包都算，改法见 `web/src/lib/not-after.ts`。预算文字的对比度回归覆盖 6 个主题色的明暗两套主题，要求至少达到 4.5:1。
 
 ## 内置用户文档
 
