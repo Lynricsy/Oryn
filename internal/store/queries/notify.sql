@@ -115,6 +115,10 @@ RETURNING id;
 SELECT * FROM notifications
 WHERE thread_id = CAST(@thread_id AS TEXT) AND request_id = CAST(@request_id AS TEXT) AND resolved_at IS NULL;
 
+-- name: MarkAskNotification :execrows
+UPDATE notifications SET request = @marked
+WHERE id = @id AND thread_id IS NOT NULL AND kind = 'input' AND resolved_at IS NULL AND request = @original;
+
 -- The unresolved requests of a thread.
 -- name: ListOpenNotificationRequests :many
 SELECT id, CAST(request AS TEXT) AS request FROM notifications
