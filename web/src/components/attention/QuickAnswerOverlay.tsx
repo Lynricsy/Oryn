@@ -54,6 +54,7 @@ import { plainSnippet } from "../../lib/plain-snippet";
 import { type UndoResult, useHeldAnswers } from "../../state/held-answers";
 import { useNotifications } from "../../state/notifications";
 import { indexStore, useIndex } from "../../state/stores";
+import { picturesStore } from "../../state/viewing-pictures";
 import { closeOnCompact } from "../layout/pane-parts";
 import { Icon } from "../ui/icons";
 import { Button, IconButton } from "../ui/primitives";
@@ -286,7 +287,8 @@ export function QuickAnswerOverlay({
 		idRef.current = face;
 		armed.current = pressedKeys.current.size === 0 ? face : null;
 		// 换了一件：刚点过的按钮不留焦点，不然按回车会把下一件也跳掉；要写字的由它自己的输入框接走
-		ref.current?.focus({ preventScroll: true });
+		if (!picturesStore.getState().session)
+			ref.current?.focus({ preventScroll: true });
 	}, [face]);
 	// 最近一次按下时、以及这串连击的第一下时显示的卡
 	const pressed = useRef<string | null>(null);
@@ -395,8 +397,11 @@ export function QuickAnswerOverlay({
 	};
 	const stored = held?.stored ? heldOf(records.values(), held.card) : undefined;
 	const until = stored?.until;
+	// 正在看图：先不换，关掉灯箱再接着
+	const viewing = useStore(picturesStore, (s) => s.session !== null);
 	useEffect(() => {
 		if (!held) return;
+		if (viewing) return setLeaving(false);
 		// 只有这一件时，等到不能撤回了再收起
 		const wait =
 			one && until !== undefined
@@ -408,7 +413,7 @@ export function QuickAnswerOverlay({
 			clearTimeout(out);
 			clearTimeout(done);
 		};
-	}, [held, one, until]);
+	}, [held, one, until, viewing]);
 	// 停着的时候撤回了、没送成：这张卡接着答
 	const state = stored?.answer.state;
 	if (held && (state === "undone" || state === "failed")) {
@@ -506,7 +511,7 @@ export function QuickAnswerOverlay({
 		}
 		if (/^[1-9]$/.test(e.key) && ready) {
 			const option = ref.current?.querySelector<HTMLElement>(
-				`[data-ask-body]:not([inert]) [data-ask-option="${e.key}"]`,
+				`[data-ask-option="${e.key}"]:not([inert])`,
 			);
 			if (!option) return;
 			e.preventDefault();

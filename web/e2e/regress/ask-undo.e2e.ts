@@ -176,6 +176,26 @@ test("盖上去的那条不压到选项：选项的框要么完整，要么整�
 	}
 });
 
+test("键盘：答完焦点到「撤回」，回车撤回后回到选过的那个；按住回车不会自己撤", async ({
+	page,
+}) => {
+	test.skip(!!test.info().project.use.hasTouch, "键盘");
+	await slowDate(page);
+	await inbox(page, "slow");
+	const card = cards(page).filter({ hasText: "已归档的运行" }).first();
+	await options(card).last().focus();
+	await page.keyboard.down("Enter");
+	await expect(undo(card)).toBeFocused();
+	await ripe(page);
+	for (let i = 0; i < 3; i++) await page.keyboard.down("Enter");
+	await page.waitForTimeout(300);
+	await expect(undo(card)).toBeFocused();
+	await page.keyboard.up("Enter");
+	await page.keyboard.press("Enter");
+	await expect(undo(card)).toHaveCount(0);
+	await expect(options(card).last()).toBeFocused();
+});
+
 /** 撤回后紧接着的第二下：落在换回来的「不用答了」上也不算。 */
 async function undoTwice(page: Page, card: Locator, by: "pointer" | "enter") {
 	const decline = card.getByRole("button", { name: "不用答了" });

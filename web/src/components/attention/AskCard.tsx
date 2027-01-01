@@ -4,6 +4,7 @@
  */
 import type { TFunction } from "i18next";
 import {
+	type FocusEvent,
 	type MouseEvent,
 	type ReactNode,
 	type RefObject,
@@ -31,6 +32,7 @@ import { plainSnippet } from "../../lib/plain-snippet";
 import { dropAskDraft } from "../../state/ask-drafts";
 import { useHeldAnswers } from "../../state/held-answers";
 import { useIndex } from "../../state/stores";
+import { picturesStore } from "../../state/viewing-pictures";
 import { AskFormBody, type AskPicked } from "../thread/AskFormView";
 import { AskProse, AskScope } from "../thread/AskRich";
 import { WorkspaceDeletionNote } from "../thread/WorkspaceDeletionNote";
@@ -161,6 +163,68 @@ function useSwap(
 	};
 }
 
+const CONTROLS =
+	"a, button, input, textarea, select, label, iframe, summary, [tabindex], [contenteditable]";
+
+/** 答完了（还能撤回也算）：卡里的都不能再点、不能再写，只有图还能点开看。 */
+function useAtRest(body: RefObject<HTMLElement | null>, over: boolean): void {
+	useLayoutEffect(() => {
+		const el = body.current;
+		if (!over || !el) return;
+		const still = new Set<Element>();
+		const rest = () => {
+			for (const x of el.querySelectorAll(CONTROLS)) {
+				// 带图的选项整块留着，点它由 `onClickCapture` 拦
+				if (x.closest(".ask-pic") || x.querySelector(".ask-pic")) continue;
+				if (x.hasAttribute("inert")) continue;
+				x.setAttribute("inert", "");
+				still.add(x);
+			}
+		};
+		rest();
+		const watch = new MutationObserver(rest);
+		watch.observe(el, { childList: true, subtree: true });
+		return () => {
+			watch.disconnect();
+			for (const x of still) x.removeAttribute("inert");
+		};
+	}, [body, over]);
+}
+
+/**
+ * 用键盘答的：刚按的那个不能用了，焦点交给「撤回」；撤回以后交还给选过的那个。
+ * 焦点已经去了别处、或正开着灯箱的，不动它。
+ */
+function useFocusUndo(
+	card: RefObject<HTMLElement | null>,
+	covered: boolean,
+): { onFocus: () => void; onBlur: (e: FocusEvent) => void } {
+	const own = useRef(false);
+	const was = useRef(covered);
+	useLayoutEffect(() => {
+		const el = card.current;
+		if (!el || was.current === covered) return;
+		was.current = covered;
+		const at = document.activeElement;
+		const lost = at === document.body || (covered && el.contains(at));
+		if (!own.current || !lost || picturesStore.getState().session) return;
+		el.querySelector<HTMLElement>(
+			covered
+				? "[data-ask-undo]"
+				: "[data-ask-picked], input:checked, [data-ask-option], textarea",
+		)?.focus({ preventScroll: true });
+	}, [card, covered]);
+	return {
+		onFocus: () => {
+			own.current = true;
+		},
+		// 按钮停用、拿掉时也会失焦，那时没有去处
+		onBlur: (e) => {
+			if (e.relatedTarget) own.current = false;
+		},
+	};
+}
+
 export function AskCard({
 	entry,
 	now,
@@ -258,10 +322,22 @@ export function AskCard({
 	const wipe = view.exhibits.find((e) => e.is === "wipe")?.wipe;
 	const card = useRef<HTMLElement>(null);
 	const swap = useSwap(card, ask.is, waiting !== undefined, onSwap);
+	useAtRest(body, over);
+	const focus = useFocusUndo(card, waiting !== undefined);
 	return (
 		<article
 			ref={card}
+			{...focus}
 			onClickCapture={swap}
+			// 按住回车不放：答了又撤、撤了又答
+			onKeyDownCapture={(e) => {
+				if (
+					e.repeat &&
+					e.key === "Enter" &&
+					(e.target as Element).closest("button, a")
+				)
+					e.preventDefault();
+			}}
 			data-ask-card={entry.key}
 			data-where={where}
 			data-full={full ? "" : undefined}
@@ -293,7 +369,11 @@ export function AskCard({
 			<div
 				ref={body}
 				data-ask-body=""
-				inert={over}
+				onClickCapture={(e) => {
+					if (!over || (e.target as Element).closest(".ask-pic")) return;
+					e.preventDefault();
+					e.stopPropagation();
+				}}
 				className={`flex min-h-0 min-w-0 flex-col gap-3.5 ${dialog ? (form ? "pt-1.5" : "overflow-y-auto overscroll-contain pt-1.5") : "pt-0.5"} ${pad} ${end} ${dim}`}
 			>
 				<Scoped entry={entry} view={view}>

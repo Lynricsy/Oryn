@@ -163,24 +163,40 @@ export function Tick(): ReactNode {
 	);
 }
 
-/** 被盖住一截的整个不见，不留半行字、半个框。 */
+const WHOLE =
+	"[data-ask-block], [data-ask-option], [data-ask-option-media], .ask-pic, button, label";
+
+/** 被盖住一截的整个不见，不留半行字、半个框、半张图。 */
 function useHideUnder(bar: RefObject<HTMLElement | null>): void {
 	useLayoutEffect(() => {
 		const el = bar.current;
 		const body = el?.parentElement?.querySelector("[data-ask-body]");
 		if (!el || !body) return;
-		const top = el.getBoundingClientRect().top;
-		const hidden: HTMLElement[] = [];
-		for (const x of body.querySelectorAll<HTMLElement>("*")) {
-			const whole =
-				x.matches("[data-ask-block], [data-ask-option], button, label") ||
-				x.childElementCount === 0;
-			if (!whole || x.getBoundingClientRect().bottom <= top + 1) continue;
-			x.style.visibility = "hidden";
-			hidden.push(x);
-		}
-		return () => {
+		let hidden: HTMLElement[] = [];
+		const show = () => {
 			for (const x of hidden) x.style.visibility = "";
+			hidden = [];
+		};
+		const hide = () => {
+			show();
+			const top = el.getBoundingClientRect().top;
+			for (const x of body.querySelectorAll<HTMLElement>("*")) {
+				const whole = x.matches(WHOLE) || x.childElementCount === 0;
+				if (!whole || x.getBoundingClientRect().bottom <= top + 1) continue;
+				x.style.visibility = "hidden";
+				hidden.push(x);
+			}
+		};
+		hide();
+		// 图晚到把卡撑高、长内容滚动以后，盖住的就不是原来那些了
+		body.addEventListener("scroll", hide, { passive: true });
+		const ro =
+			typeof ResizeObserver === "undefined" ? null : new ResizeObserver(hide);
+		ro?.observe(body);
+		return () => {
+			ro?.disconnect();
+			body.removeEventListener("scroll", hide);
+			show();
 		};
 	}, [bar]);
 }
@@ -200,22 +216,6 @@ export function AnsweredBar({
 	const ref = useRef<HTMLDivElement>(null);
 	const undoable = useHeldPhase(held) === "undoable";
 	useHideUnder(ref);
-	// 刚点的那个按钮不能用了：键盘的焦点交给「撤回」，撤回以后再交还给选过的那个
-	useLayoutEffect(() => {
-		const card = ref.current?.parentElement;
-		if (!card?.contains(document.activeElement)) return;
-		ref.current
-			?.querySelector<HTMLElement>("[data-ask-undo]")
-			?.focus({ preventScroll: true });
-		return () => {
-			if (!card.contains(document.activeElement) && document.hasFocus())
-				card
-					.querySelector<HTMLElement>(
-						"[data-ask-picked], [data-ask-option], textarea",
-					)
-					?.focus({ preventScroll: true });
-		};
-	}, []);
 	// 读屏只在答完时念一次，倒数不念
 	const [first] = useState(undoable);
 	return (

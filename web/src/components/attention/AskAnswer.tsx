@@ -10,12 +10,13 @@ import {
 	useState,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { allPictured, optionParts } from "../../lib/ask-refs";
+import { optionParts } from "../../lib/ask-refs";
 import type { Answered, AskBody, Questions, Reply } from "../../lib/ask-view";
 import { useImeComposition } from "../../lib/ime";
 import type { AskQuestion } from "../../omp/types";
 import { useAskDraft } from "../../state/ask-drafts";
 import { fieldOf, toggleOption } from "../thread/AskBody";
+import { useOptionTiles } from "../thread/AskPicture";
 import {
 	AskProse,
 	OptionMedia,
@@ -182,9 +183,9 @@ function Fields({
 			area.current?.focus({ preventScroll: true });
 	}, [say, open]);
 	const parts = q.options.map((o) =>
-		optionParts([{ kind: "text", text: o.label }]),
+		optionParts([{ kind: "text", text: o.label }], o.description),
 	);
-	const tiled = allPictured(parts);
+	const tiles = useOptionTiles(parts, "flex flex-col gap-2");
 	// 单选点了就答；多选、正在写字的先选上，再交
 	const collects = q.multi === true || say;
 	const ready = value.selected.length > 0 || value.text.trim() !== "";
@@ -192,11 +193,7 @@ function Fields({
 		<div className="ask-swap flex min-w-0 flex-col gap-3">
 			{q.options.length > 0 && (
 				// biome-ignore lint/a11y/useSemanticElements: 一组作答按钮，不是表单字段集
-				<div
-					role="group"
-					aria-label={t("inbox.answer")}
-					className={tiled ? "grid grid-cols-2 gap-2.5" : "flex flex-col gap-2"}
-				>
+				<div role="group" aria-label={t("inbox.answer")} {...tiles}>
 					{q.options.map((o, i) => {
 						const on = value.selected.includes(o.label);
 						const part = parts[i] as (typeof parts)[number];

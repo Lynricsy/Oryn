@@ -22,6 +22,7 @@ import { TranscriptContext } from "../transcript/context";
 import { AttachmentChips, MessageView } from "../transcript/MessageView";
 import { AnnotatorHost } from "./AnnotatorHost";
 import { ImageViewer } from "./ImageViewer";
+import { PictureViewerHost } from "./PictureViewerHost";
 
 const { load } = vi.hoisted(() => ({ load: vi.fn() }));
 vi.mock("../composer/image-annotate", async (orig) => ({
@@ -152,6 +153,7 @@ it.each(Object.entries(ENTRIES))(
 						<Route path="t/:threadId" element={entry()} />
 					</Routes>
 					<AnnotatorHost />
+					<PictureViewerHost />
 				</MemoryRouter>
 			</QueryClientProvider>,
 		);
@@ -166,6 +168,7 @@ it.each(Object.entries(ENTRIES))(
 				if (!el) throw new Error("没有图");
 				return el;
 			});
+			fireEvent.load(img);
 			fireEvent.click(img);
 		}
 		fireEvent.click(

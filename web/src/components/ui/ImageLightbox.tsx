@@ -23,6 +23,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
+import { useLayerBack } from "../../lib/back-guard";
 import type { ChatImageOrigin } from "../../lib/chat-image-origin";
 import {
 	canCopyImage,
@@ -238,6 +239,8 @@ export function ImageLightbox({
 		}
 	}, [natural, fitted, zoomTo]);
 
+	// 手机上按返回：只关灯箱，下面的卡片、对话框都还在
+	useLayerBack(current !== undefined, onClose);
 	useLightboxLayer(
 		hostRef,
 		dialogRef,
