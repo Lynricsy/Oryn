@@ -12,6 +12,12 @@
 
 ［截图：macOS 上的 Oryn 桌面 App：左上角是系统红绿灯，与侧栏品牌行同一行，主窗口显示线程页与右侧信息面板］
 
+## 系统要求
+
+macOS 13.3 及以上。App 的界面用系统自带的 WebKit 显示，只能随 macOS 升级，单独更新 Safari 没有用。
+
+更旧的 macOS 可以用 Chrome 111 或 Firefox 114 及以上打开网页版，见[网页版的系统要求](skill://oryn-docs/guide/clients/web.md#系统要求)。
+
 ## 安装
 
 从 [GitHub Releases](https://github.com/Lynricsy/Oryn/releases) 的 `v<版本>` 下载。服务端、桌面与移动 App 在同一个 Release 里；`0.1.0` 及更早的预发布在 `desktop-v<版本>`。App 的界面来自所连服务器，桌面端没有改动的版本不附安装包，Release 说明末尾的「客户端」一节会写明去哪个版本下载。
@@ -115,6 +121,7 @@ App 启动进入 Web 界面后检查一次更新，之后每 6 小时检查一�
 
 - 每个更新包都用 App 内置的公钥校验签名，校验失败就不安装。
 - 预发布版本（tag 带后缀，如 `v0.2.0-rc.1`）不进入更新通道。
+- 更新前不检查 macOS 版本。系统低于 13.3 时不要更新：新版会替换掉旧版，但系统不让打开。已经更新了的，升级 macOS，或改用网页版。
 - Linux 的更新包只提供 AppImage。用 deb / rpm 安装的，请下载新包后用系统包管理器升级。
 
 ## 已知限制

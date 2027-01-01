@@ -31,7 +31,7 @@
       "icons/icon.ico"
     ],
     "macOS": {
-      "minimumSystemVersion": "12.0"
+      "minimumSystemVersion": "13.3"
     },
     "android": {
       "minSdkVersion": 33

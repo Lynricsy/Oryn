@@ -543,7 +543,7 @@ fn prepare_file_dialog(w: &WebviewWindow) {
             return;
         }
         let app = NSApplication::sharedApplication(mtm);
-        // 兼容 macOS 12、13，activate 自 14 起可用。
+        // 兼容 macOS 13，activate 自 14 起可用。
         #[allow(deprecated)]
         app.activateIgnoringOtherApps(true);
         // IPC 可能在 runModal 的嵌套事件循环里才到。将已出现的选择器带到小窗所在的空间。
