@@ -107,8 +107,13 @@ const watch = (page: Page) =>
 
 type Input = "滚轮" | "触控板" | "手指";
 /** 慢慢往上翻 `far`；返回实际翻的距离 */
-async function up(page: Page, input: Input, far: number, hold = 0) {
-	const step = input === "触控板" ? 2 : 8;
+async function up(
+	page: Page,
+	input: Input,
+	far: number,
+	hold = 0,
+	step = input === "触控板" ? 2 : 8,
+) {
 	const steps = Math.ceil(far / step);
 	if (input === "手指")
 		await scroller(page).evaluate(
@@ -247,6 +252,33 @@ for (const input of ["滚轮", "触控板", "手指"] as const) {
 		expect(await pulled(), "被往下拉了").toBeLessThan(3);
 		await page.getByRole("button", { name: "回到底部" }).click();
 		await following(page);
+	});
+
+	if (input === "滚轮") continue;
+	test(`${input}每下只翻 3 像素，内容每帧长 30 像素：照样停住，不被拉回`, async ({
+		page,
+		isMobile,
+	}) => {
+		skip(isMobile);
+		await open(page, WORK, false);
+		await scroller(page).evaluate((el) => {
+			const box = document.createElement("div");
+			[...el.querySelectorAll("[data-index]")].at(-1)?.append(box);
+			let left = 240;
+			const grow = () => {
+				box.style.height = `${box.offsetHeight + 30}px`;
+				if (--left > 0) requestAnimationFrame(grow);
+			};
+			grow();
+		});
+		await following(page);
+		const pulled = await pullWatch(page);
+		await up(page, input, 42, 0, 3);
+		await expect(page.getByRole("button", { name: "回到底部" })).toBeVisible();
+		const { top } = await place(page);
+		await grows(page, 600);
+		expect(await pulled(), "被往下拉了").toBeLessThan(3);
+		expect((await place(page)).top).toBeCloseTo(top, -1);
 	});
 }
 
@@ -764,6 +796,139 @@ test("往上翻的操作没让对话动：过后不等新内容也回到底", as
 		[...el.querySelectorAll("[data-index]")].at(-1)?.append(box);
 	});
 	await expect.poll(() => fromEnd(page)).toBeGreaterThan(100);
+	await expect.poll(() => fromEnd(page)).toBeLessThanOrEqual(1);
+});
+
+test("正往底下滑时有往上翻的操作、对话没动：自己滑的那一步不算翻走", async ({
+	page,
+	isMobile,
+}) => {
+	test.skip(isMobile, "电脑上的操作");
+	await open(page, WORK, false);
+	await scroller(page).evaluate(async (el) => {
+		const row = [...el.querySelectorAll("[data-index]")].at(-1);
+		const grow = (px: number) => {
+			const box = document.createElement("div");
+			box.style.height = `${px}px`;
+			row?.append(box);
+		};
+		// 两帧之间：这一帧滑行写过位置，它的滚动事件还没派发
+		const between = () =>
+			new Promise<void>((done) =>
+				requestAnimationFrame(() => {
+					const { port1, port2 } = new MessageChannel();
+					port1.onmessage = () => done();
+					port2.postMessage(0);
+				}),
+			);
+		grow(300);
+		const from = el.scrollTop;
+		for (let i = 0; i < 120 && el.scrollTop <= from + 1; i++) await between();
+		if (el.scrollTop <= from + 1) throw new Error("没有往底下滑");
+		el.dispatchEvent(new WheelEvent("wheel", { deltaY: -80 }));
+		grow(200);
+	});
+	await expect.poll(() => fromEnd(page)).toBeGreaterThan(100);
+	await expect.poll(() => fromEnd(page)).toBeLessThanOrEqual(1);
+});
+
+test("页面正往底下滑时按下鼠标：先停住，松开还在原来的东西上，之后接着跟", async ({
+	page,
+}) => {
+	await open(page, WORK, false);
+	await scroller(page).evaluate(async (el) => {
+		const box = document.createElement("div");
+		[...el.querySelectorAll("[data-index]")].at(-1)?.append(box);
+		const w = globalThis as unknown as {
+			seen: [string, EventTarget, number][];
+		};
+		w.seen = [];
+		for (const type of ["pointerdown", "pointerup", "click"])
+			document.addEventListener(
+				type,
+				(e) => {
+					w.seen.push([type, e.target as EventTarget, el.scrollTop]);
+					// 只看落在谁身上：真点开了东西会停在那里，不再跟
+					if (type === "click") e.stopPropagation();
+				},
+				true,
+			);
+		const from = el.scrollTop;
+		// 一直长到松开鼠标：按帧数算的话，慢机器上松开后还要长十几秒
+		const grow = () => {
+			box.style.height = `${box.offsetHeight + 30}px`;
+			if (!w.seen.some(([type]) => type === "pointerup"))
+				requestAnimationFrame(grow);
+		};
+		grow();
+		while (el.scrollTop < from + 60)
+			await new Promise((done) => requestAnimationFrame(done));
+	});
+	const spot = await scroller(page).boundingBox();
+	if (!spot) throw new Error("没有对话");
+	await page.mouse.move(spot.x + spot.width / 2, spot.y + 300);
+	await page.mouse.down();
+	await page.waitForTimeout(250);
+	await page.mouse.up();
+	const got = await page.evaluate(() => {
+		const { seen } = globalThis as unknown as {
+			seen: [string, EventTarget, number][];
+		};
+		const [down, up, click] = seen;
+		return {
+			types: seen.map(([type]) => type),
+			same: down?.[1] === up?.[1] && up?.[1] === click?.[1],
+			slid: Math.abs((up?.[2] ?? 0) - (down?.[2] ?? 0)),
+		};
+	});
+	expect(got.types).toEqual(["pointerdown", "pointerup", "click"]);
+	expect(got.slid, "按着时还在滑").toBeLessThanOrEqual(1);
+	expect(got.same, "按下和松开不在同一个东西上").toBe(true);
+	await expect.poll(() => fromEnd(page)).toBeLessThanOrEqual(1);
+});
+
+test("按住链接拖一下再放开：之后来了新内容照常跟着", async ({
+	page,
+	isMobile,
+}) => {
+	test.skip(isMobile, "手机上没有鼠标拖动");
+	await open(page, WORK, false);
+	await scroller(page).evaluate((el) => {
+		const link = document.createElement("a");
+		link.href = "#";
+		link.textContent = "拖我";
+		link.id = "drag-me";
+		// 固定在屏幕上：挂在行里的话，按下前页面挪一下就按不中了
+		link.style.cssText = "position:fixed;left:50%;top:40%;z-index:99";
+		el.append(link);
+	});
+	await expect.poll(() => fromEnd(page)).toBeLessThanOrEqual(1);
+	const spot = await page.locator("#drag-me").boundingBox();
+	if (!spot) throw new Error("没有链接");
+	await page.evaluate(() => {
+		const w = globalThis as unknown as { dragged?: boolean };
+		window.addEventListener("dragend", () => {
+			w.dragged = true;
+		});
+	});
+	const x = spot.x + spot.width / 2;
+	const y = spot.y + spot.height / 2;
+	await page.mouse.move(x, y);
+	await page.mouse.down();
+	await page.mouse.move(x + 40, y - 120, { steps: 6 });
+	await page.mouse.up();
+	await page.waitForFunction(
+		() => (globalThis as unknown as { dragged?: boolean }).dragged,
+	);
+	await scroller(page).evaluate(async (el) => {
+		const was = el.scrollHeight;
+		const box = document.createElement("div");
+		box.style.height = "300px";
+		[...el.querySelectorAll("[data-index]")].at(-1)?.append(box);
+		// 等对话真的变高，不然量到的是还没长出来时的底
+		while (el.scrollHeight < was + 300)
+			await new Promise((done) => requestAnimationFrame(done));
+	});
 	await expect.poll(() => fromEnd(page)).toBeLessThanOrEqual(1);
 });
 
