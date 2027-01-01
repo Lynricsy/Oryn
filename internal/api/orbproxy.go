@@ -164,7 +164,15 @@ func (s *Server) proxyOrb(w http.ResponseWriter, r *http.Request, orbID, upstrea
 	if opt.feature != "" {
 		feature = opt.feature
 	}
+	// 旧 orbd 会忽略 from，把最后一轮的改动当成整段返回。
+	if upstream == "/git/snapshot-diff" && q.Has("from") {
+		feature = "snapshot-range"
+	}
 	if err := svc.EnsureUsable(clientCtx, orbID, feature, !opt.bg, orbWakeWait); err != nil {
+		if feature == "snapshot-range" && errors.Is(err, orbs.ErrOrbdOutdated) {
+			WriteError(w, http.StatusConflict, "orb_too_old", "该环境不支持跨轮查看改动")
+			return
+		}
 		writeOrbHTTPErr(w, err, opt.bg)
 		return
 	}

@@ -1567,6 +1567,9 @@ func (s *Service) onFrame(ctx context.Context, t *thread, orbID string, line []b
 		frame = stampFrame(frame, h, s.now())
 	}
 	t.check.noteFrame(env.Type, t.live.working)
+	if h != nil && s.results.Load() != nil && t.kind == KindWork {
+		t.result.frame(h, frame)
+	}
 	eff := t.live.applyFrame(frame, h)
 	s.turnFrameLocked(t, env.Type, line)
 	switch env.Type {
@@ -1636,6 +1639,7 @@ func (s *Service) onFrame(ctx context.Context, t *thread, orbID string, line []b
 		if notStarted {
 			s.notStartedLocked(t, env)
 		} else if t.voidedLocked(line) {
+			t.result.stopped = true
 			dropInputLocked(t, env.ID)
 			s.settledLocked(ctx, t)
 		}
@@ -2115,6 +2119,9 @@ func (s *Service) dispatchLocked(t *thread, frame []byte) {
 		p.sent, p.on = true, t.agent
 		auto = p.origin == originAuto && !p.ownerReply
 		if p.origin == originAuto && messageCommands[h.Type] {
+			if r := s.results.Load(); r != nil && strings.HasPrefix(p.tag, r.backTag) {
+				t.result.extend = true
+			}
 			// 自动化消息开启（或并入）的这段活动：宿主工具调用记为 auto 来源
 			t.autoActive = true
 		}

@@ -19,6 +19,11 @@ func (r *Runtime) handleGitSnapshotDiff(w http.ResponseWriter, req *http.Request
 		writeErr(w, badRequest("invalid turn"))
 		return
 	}
+	from := q.Get("from")
+	if q.Has("from") && (len(q["from"]) != 1 || !validSnapshotTurn(from)) {
+		writeErr(w, badRequest("invalid from"))
+		return
+	}
 	opts, err := parseDiffOptions(q, true)
 	if err != nil {
 		writeErr(w, err)
@@ -47,7 +52,31 @@ func (r *Runtime) handleGitSnapshotDiff(w http.ResponseWriter, req *http.Request
 		unavailable(apigen.GitSnapshotMissing)
 		return
 	}
-	rng, reason := r.snapshotRange(ctx, loc.top, turn)
+	// 先后顺序、两端引用和写入归属都以同一份索引为准。
+	idx, err := r.readSnapshotIndex(ctx, loc.top)
+	if err != nil {
+		unavailable(apigen.GitSnapshotReason(snapshotError(ctx)))
+		return
+	}
+	last := idx.position(turn)
+	first := last
+	if from != "" && from != turn {
+		first = idx.position(from)
+	}
+	if first < 0 || last < 0 {
+		unavailable(apigen.GitSnapshotMissing)
+		return
+	}
+	if first > last {
+		writeErr(w, badRequest("from is after turn"))
+		return
+	}
+	rng, reason := r.checkedSnapshot(ctx, loc.top, &idx.turns[first])
+	if reason == "" && first != last {
+		var end gitRange
+		end, reason = r.checkedSnapshot(ctx, loc.top, &idx.turns[last])
+		rng.to = end.to
+	}
 	if reason != "" {
 		unavailable(apigen.GitSnapshotReason(reason))
 		return
@@ -59,11 +88,18 @@ func (r *Runtime) handleGitSnapshotDiff(w http.ResponseWriter, req *http.Request
 			return
 		}
 		res := apigen.GitSnapshotDiff{Available: true, Files: &files, Truncated: &truncated}
-		if idx, err := r.readSnapshotIndex(ctx, loc.top); err == nil {
-			wrote := r.agentWrote(loc.top, idx.find(turn))[turn]
+		if len(files) > 0 {
+			turns := make([]*snapshotTurn, last-first+1)
+			for i := range turns {
+				turns[i] = &idx.turns[first+i]
+			}
+			wrote := r.agentWrote(loc.top, turns...)
 			for _, f := range files {
-				if wrote[f.Path] || (f.OldPath != nil && wrote[*f.OldPath]) {
-					res.ByAgent = append(res.ByAgent, f.Path)
+				for _, paths := range wrote {
+					if paths[f.Path] || (f.OldPath != nil && paths[*f.OldPath]) {
+						res.ByAgent = append(res.ByAgent, f.Path)
+						break
+					}
 				}
 			}
 		}
