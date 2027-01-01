@@ -164,6 +164,27 @@ describe("FrameLink：选择模式就绪之前挡住帧", () => {
 		expect(frame.inert).toBe(false);
 	});
 
+	it("换页面期间转交的点选：没有应答的那次加载完补发，前一次的应答不算它的", async () => {
+		const { frame, link, post, load, fromPage } = setup();
+		load();
+		link.post(SELECT);
+		fromPage(scroll);
+		frame.setAttribute("src", "about:blank#next");
+		await Promise.resolve();
+		link.pick(1, 2);
+		link.pick(3, 4);
+		fromPage({ kind: "select", selection: null, at: { x: 1, y: 2 } });
+		const picks = (msgs: Record<string, unknown>[]) =>
+			msgs.filter((m) => m.kind === "select-pick");
+		expect(picks(load())).toMatchObject([{ x: 3, y: 4 }]);
+		fromPage({ kind: "select", selection: null, at: { x: 3, y: 4 } });
+		expect(picks(load())).toEqual([]);
+		link.post({ ...SELECT, mode: null });
+		post.mockClear();
+		link.pick(5, 6);
+		expect(post).not.toHaveBeenCalled();
+	});
+
 	it("让画布帧整页刷新时同样挡住，直到刷新后的页面就绪", () => {
 		const { frame, link, load, fromPage } = setup();
 		load();

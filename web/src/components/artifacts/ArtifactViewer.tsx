@@ -519,7 +519,8 @@ export function ArtifactViewer({
 		if (src === undefined || selectionRef.current !== selection) return;
 		if (src !== null)
 			post?.({ kind: "select-source", src, restore: page.version });
-		else if (!isEditing(artifactId, el)) setSelection(null);
+		else if (!isEditing(artifactId, el))
+			setSelection((now) => (now === selection ? null : now));
 	};
 
 	const { draft } = comment;
