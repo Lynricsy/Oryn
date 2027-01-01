@@ -18,6 +18,7 @@ const WEBKIT = [
 	"artifact-pick.e2e.ts",
 	"ask-footer.e2e.ts",
 	"brand-row.e2e.ts",
+	"fold-motion.e2e.ts",
 	"follow-end.e2e.ts",
 	"home-send.e2e.ts",
 	"rail-ask.e2e.ts",
