@@ -124,7 +124,7 @@ function Reading({ p, kind }: { p: StepProps; kind: StepKind }): ReactNode {
 	}
 	if (kind === "search" && p.status === "ok") {
 		const h = hitsOf(p.renderProps);
-		if (h.count === 0 || (h.count === null && !h.files))
+		if (h.count === 0 || (h.count === null && h.files === 0))
 			return <span className="sp-num">{say("noHits")}</span>;
 		return (
 			<span className="sp-num">

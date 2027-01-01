@@ -40,7 +40,7 @@ import {
 import { elapsedSince } from "../lib/server-clock";
 import { escapeHtml } from "../lib/shell-layout";
 import { imageRefOf, useImageSources } from "../lib/svg-image";
-import { PaintLines, ShowAllLines } from "./all-lines";
+import { FirstRows, PaintLines, ShowAllLines } from "./all-lines";
 import { LogLines } from "./LogLines";
 import { TightDiff } from "./step-context";
 import type { ToolRenderHost, ToolResultImage, ToolResultLike } from "./types";
@@ -374,7 +374,7 @@ export function Output({
 }
 
 /** 几千行的内容按这么多行一块：看不见的块不排版、不绘制。 */
-const CHUNK = 100;
+const CHUNK = 50;
 
 /** 一行大约占几格：全角算两格。跳过不画的块也要撑到最长行那么宽，横向滚动条才是对的。 */
 const WIDE =
@@ -434,16 +434,24 @@ function Chunks({
 /** 一行行的代码：几千行时分块画，平时照原样。 */
 function chunked(
 	rows: readonly CodeRow[],
+	/** 先只画两头各这么多行，见 `FirstRows` */
+	first: number,
 	draw: (row: CodeRow, i: number) => ReactNode,
 ): ReactNode {
-	if (rows.length <= CHUNK * 3) return rows.map(draw);
+	if (rows.length <= CHUNK * 2) return rows.map(draw);
 	const cols = colsOf(rows.map((r) => r.text)) + 10;
 	const out: ReactNode[] = [];
 	for (let at = 0; at < rows.length; at += CHUNK) {
 		const part = rows.slice(at, at + CHUNK);
+		const style = chunkStyle(part.length, cols);
+		const now = at < first || at + CHUNK > rows.length - first;
 		out.push(
-			<div key={at} className="tv-chunk" style={chunkStyle(part.length, cols)}>
-				{part.map((r, k) => draw(r, at + k))}
+			<div
+				key={at}
+				className="tv-chunk"
+				style={now ? style : { ...style, height: `${part.length}lh` }}
+			>
+				{now && part.map((r, k) => draw(r, at + k))}
 			</div>,
 		);
 	}
@@ -546,10 +554,32 @@ export function jsonText(text: string): string | null {
 	const trimmed = text.trim();
 	if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) return null;
 	try {
-		return JSON.stringify(JSON.parse(trimmed), null, 2);
+		JSON.parse(trimmed);
 	} catch {
 		return null;
 	}
+	return layJson(trimmed);
+}
+
+/** 合法的 JSON 排成多行：只动空白，数字、转义、重复的键都照原文（`JSON.parse` 再写回去会改掉大整数）。 */
+function layJson(src: string): string {
+	const out: string[] = [];
+	let depth = 0;
+	const line = () => `\n${"  ".repeat(depth)}`;
+	const tokens = src.match(/"(?:[^"\\]|\\.)*"|[{}[\],:]|[^\s{}[\],:"]+/g) ?? [];
+	tokens.forEach((tok, i) => {
+		if (tok === "{" || tok === "[") {
+			depth++;
+			const next = tokens[i + 1];
+			out.push(tok, next === "}" || next === "]" ? "" : line());
+		} else if (tok === "}" || tok === "]") {
+			depth--;
+			const prev = tokens[i - 1];
+			out.push(prev === "{" || prev === "[" ? tok : line() + tok);
+		} else if (tok === ",") out.push(tok, line());
+		else out.push(tok === ":" ? ": " : tok);
+	});
+	return out.join("");
 }
 
 /** 结果文本：JSON 时格式化并按 JSON 高亮，否则原样（出错时按错误样式）。宿主工具与 artifact 工具共用。 */
@@ -578,6 +608,24 @@ export function ResultImages({
 function markTall(img: HTMLImageElement): void {
 	const { naturalWidth: w, naturalHeight: h } = img;
 	img.toggleAttribute("data-tall", h > 320 && w * 2 < h);
+}
+
+/** 一行里的小图，只看个大概，不能点。图片可能是站内、分享页的引用，地址和大图一样解析。 */
+export function Shots({
+	images,
+}: {
+	images: readonly ToolResultImage[];
+}): ReactNode {
+	const assets = useAssetUrls();
+	const sources = useImageSources(
+		images.map((img) => imageRefOf(img, assets.blob)),
+	);
+	return sources.map(
+		(src, i) =>
+			src && (
+				<img key={i} className="ro-shot" src={src} alt="" loading="lazy" />
+			),
+	);
 }
 
 /** 一组图片，点开进看图器；`thumbs` 为真时是一行小图，横向滚动。 */
@@ -1557,7 +1605,8 @@ export function CodeLines({
 	);
 	const overflowKey = `${shown.length}:${expanded ? 1 : 0}:${ready}`;
 	const ref = useOverflowX<HTMLDivElement>(overflowKey);
-	useHitMarks(ref, hitRe, `${shown.length}:${ready}`);
+	const first = useContext(FirstRows);
+	useHitMarks(ref, hitRe, `${shown.length}:${ready}:${first}`);
 	const withSigns =
 		signs ?? rows.some((r) => r.kind === "add" || r.kind === "del");
 	// 没有一行带行号时不画行号栏（模式、补丁正文这类片段）
@@ -1572,7 +1621,7 @@ export function CodeLines({
 				className={`tv-cl tv-scroll-x${withSigns ? " tv-cl--signs" : ""}${width === 0 ? " tv-cl--nonum" : ""}`}
 				style={{ "--tv-cl-w": `${width}ch` } as CSSProperties}
 			>
-				{chunked(shown, (row, i) => {
+				{chunked(shown, first, (row, i) => {
 					const code = html[i];
 					return (
 						<div

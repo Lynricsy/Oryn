@@ -23,6 +23,7 @@ import {
 import { formatDuration } from "../../lib/format";
 import { callJobs } from "../../state/jobs";
 import type { JsonRecord } from "../../state/message-builder";
+import { Clip } from "../../tool-render/Clip";
 import { lastLines, spell } from "../../tool-render/steps/info";
 import { Tile } from "../../tool-render/steps/tile";
 import { ToolView, type ToolViewProps } from "../../tool-render/ToolView";
@@ -159,14 +160,18 @@ function ResultText({
 		return <p className="m-0 text-faint text-xs">{t("jobs.event.noOutput")}</p>;
 	if (markdown)
 		return (
-			<div className="max-h-96 overflow-auto text-sm">
-				<Markdown text={text} />
-			</div>
+			<Clip kind="out">
+				<div className="text-sm">
+					<Markdown text={text} />
+				</div>
+			</Clip>
 		);
 	return (
-		<pre className="m-0 max-h-72 overflow-auto whitespace-pre-wrap break-words font-mono text-fg text-xs leading-relaxed">
-			{text}
-		</pre>
+		<Clip kind="out" from="tail">
+			<pre className="tv-pre m-0 overflow-x-auto whitespace-pre font-mono text-fg text-xs leading-relaxed">
+				{text}
+			</pre>
+		</Clip>
 	);
 }
 

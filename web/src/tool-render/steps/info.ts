@@ -1,7 +1,7 @@
 /** 一步工具调用「说的是什么」。只截取参数和结果里有的，不归纳、不猜。 */
 
 import { toolFacts } from "../facts";
-import { errorLines, wallTime } from "../glance";
+import { CODE, errorLines, wallTime } from "../glance";
 import { testReadout } from "../lens";
 import { parseDiff, parseGrouped, tightRows } from "../parts";
 import { bashLens } from "../registry";
@@ -272,6 +272,9 @@ export interface Hits {
 	/** 找的范围 */
 	where: string;
 }
+/** 各个搜索工具说「没有」的写法 */
+const NONE = /^\s*(?:no |0 |nothing )/i;
+
 export function hitsOf({ name, args, result }: ToolRenderProps): Hits {
 	const d = detailsRecord(result);
 	const q = args.pattern ?? args.pat ?? args.query ?? args.symbol;
@@ -290,10 +293,14 @@ export function hitsOf({ name, args, result }: ToolRenderProps): Hits {
 			: text
 					.split("\n")
 					.map((x) => x.trim())
-					.filter((x) => x && !/\s/.test(x) && /[./]/.test(x));
+					.filter((x) => x && !/\s/.test(x) && /\w/.test(x));
 		return {
 			count: null,
-			files: num(d?.fileCount) ?? files.length,
+			files:
+				num(d?.fileCount) ??
+				(files.length > 0 || NONE.test(text) || !text.trim()
+					? files.length
+					: null),
 			shown: [],
 			rest: files,
 			query,
@@ -302,7 +309,18 @@ export function hitsOf({ name, args, result }: ToolRenderProps): Hits {
 		};
 	}
 	const { groups } = parseGrouped(str(d?.displayContent) ?? text);
-	const named = groups.filter((g) => g.path);
+	// 只搜一个文件时，输出里不写文件名
+	const only = paths.length === 1 ? (str(paths[0]) ?? "") : "";
+	const named = groups
+		.map((g) => (g.path ? g : { ...g, path: only }))
+		.filter((g) => g.path);
+	const found = groups.reduce(
+		(n, g) => n + g.rows.filter((r) => r.kind === "hit").length,
+		0,
+	);
+	// 一行也没认出来、又没说没有：说不准，不写「没有」
+	const known =
+		!!result && (found > 0 || NONE.test(text) || text.trim() === "");
 	const shown: Hits["shown"] = [];
 	// 先各文件取一条，不够再从第一个文件补
 	for (let round = 0; round < 2 && shown.length < 2; round++)
@@ -319,15 +337,8 @@ export function hitsOf({ name, args, result }: ToolRenderProps): Hits {
 			re = null;
 		}
 	return {
-		count:
-			num(d?.matchCount) ??
-			(result
-				? named.reduce(
-						(n, g) => n + g.rows.filter((r) => r.kind === "hit").length,
-						0,
-					)
-				: null),
-		files: num(d?.fileCount) ?? (result ? named.length : null),
+		count: num(d?.matchCount) ?? (known ? found : null),
+		files: num(d?.fileCount) ?? (known ? named.length : null),
 		shown,
 		rest: named
 			.map((g) => g.path)
@@ -336,57 +347,6 @@ export function hitsOf({ name, args, result }: ToolRenderProps): Hits {
 		re,
 		where: whereOf(paths),
 	};
-}
-
-export interface Hunk {
-	from: number | null;
-	rows: string[];
-}
-export interface Change {
-	path: string;
-	hunks: Hunk[];
-	added: number;
-	removed: number;
-	rejected: boolean;
-	isNew: boolean;
-}
-/** 把差异拆成一处一处：每处只留增删行和前面一行上下文。 */
-export function changesOf({ name, args, result }: ToolRenderProps): Change[] {
-	return (toolFacts({ name, args, result }).changes ?? []).map((c) => {
-		const rows = c.diff
-			? c.diff
-					.split("\n")
-					.filter((l) => !/^(?:---|\+\+\+) /.test(l) && l.trim())
-			: (c.content ?? "").split("\n").map((l, i) => `+${i + 1}|${l}`);
-		const hunks: Hunk[] = [];
-		let cur: Hunk | null = null;
-		let before: string | null = null;
-		for (const l of rows) {
-			if (!/^[+-]/.test(l)) {
-				if (cur) hunks.push(cur);
-				cur = null;
-				before = /^@@/.test(l) || !/\d/.test(l) ? null : l;
-				continue;
-			}
-			if (!cur) {
-				const no = /^[+-]\s*(\d+)[|:]/.exec(l)?.[1];
-				cur = {
-					from: no ? Number(no) : c.firstChangedLine,
-					rows: before ? [before] : [],
-				};
-			}
-			cur.rows.push(l);
-		}
-		if (cur) hunks.push(cur);
-		return {
-			path: c.path,
-			hunks,
-			added: rows.filter((l) => l.startsWith("+")).length,
-			removed: rows.filter((l) => l.startsWith("-")).length,
-			rejected: (c as { rejected?: boolean }).rejected === true,
-			isNew: !c.diff && c.content !== undefined,
-		};
-	});
 }
 
 export interface Plan {
@@ -438,13 +398,26 @@ export function verdictOf(
 	return { name: short(name), want: short(want), got: short(got) };
 }
 
+/** 只说「有错」、没说是什么错：退出码、总数、「还有几个」 */
+const HOLLOW_ERR =
+	/^(?:exit(?:ed)?(?: status| code| with code)?:? ?-?\d+|.*\bexited with (?:exit )?(?:code|status) \d+\.?|(?:found )?\d+ (?:errors?|issues?|problems?)\b.*|[-*]? ?\(?(?:and )?\d+ more\b.*|\* [\w-]+: \d+|make(?:\[\d+\])?: \*\*\* .*)$/i;
+
+/** 检查工具逐条报的：`文件:行:列: 说明`；说明另起一行、前面带叉的取那一行 */
+const AT_LINE = /^\S+\.\w+:\d+(?::\d+)?:?\s+\S/;
+const CROSSED = /^[✖×✗]\s+(\S.*)$/;
+
 /** 认得出是报错的那几行 */
 const errorsOf = (from: ToolResultLike | undefined): string[] => [
 	...new Set(
 		errorLines(from)
 			.map((l) => plainError(l).replace(/^FAIL\s+/, ""))
 			// 光秃秃的 FAIL、「unknown,」这种代码碎片不是一句话
-			.filter((l) => l && !/^(?:FAIL|["'\w.]+[,;({])$/.test(l.trim())),
+			.filter(
+				(l) =>
+					l &&
+					!/^(?:FAIL|["'\w.]+[,;({])$/.test(l.trim()) &&
+					!HOLLOW_ERR.test(l.trim()),
+			),
 	),
 ];
 
@@ -461,12 +434,17 @@ export function failLines(
 		: result;
 	const known = errorsOf(from);
 	if (known.length > 0) return known.slice(0, 1);
+	const all = lastLines(resultTextOf(from), 200).map((l) => l.trim());
+	const crossed = all.map((l) => CROSSED.exec(l)?.[1]).find(Boolean);
+	const at = crossed ?? all.find((l) => AT_LINE.test(l) && !CODE.test(l));
+	if (at) return [at];
 	const tail = lastLines(resultTextOf(from), 12)
 		.map((l) => l.replace(/[⎯─━]{3,}/g, "").trim())
 		.filter(
 			(l) =>
 				/[\p{L}\p{N}]/u.test(l) &&
 				!/^[\w ]+:$/.test(l) &&
+				!HOLLOW_ERR.test(l) &&
 				!/^\(no output/i.test(l),
 		);
 	// 命令行工具自己报的错：「程序: 错误码: 说明」
@@ -538,10 +516,15 @@ export function spell(ms: number): string {
 
 /** 只读的查看命令：每一段都是才算，认不出的算「跑」。 */
 const LOOK_CMD =
-	/^(?:cat|sed\s+-n|grep|rg|ls|find|fd|head|tail|wc|tree|stat|file|jq|awk|diff|pwd|which|git\s+(?:log|show|diff|status|blame|branch|grep|rev-parse|ls-files|merge-tree|tag\s+(?:--contains|-l|--list))|gh\s+(?:pr|run|issue)\s+(?:view|list|diff|checks))\b/;
+	/^(?:cat|sed\s+-n|grep|rg|ls|find|fd|head|tail|wc|tree|stat|file|jq|awk|diff|pwd|which|git\s+(?:log|show|diff|status|blame|branch(?=\s*$|(?:\s+(?:-[arv]+|--(?:all|remotes|list|show-current|contains|merged|no-merged|sort|format)\b\S*))+)|grep|rev-parse|ls-files|merge-tree|tag\s+(?:--contains|-l|--list))|gh\s+(?:pr|run|issue)\s+(?:view|list|diff|checks))\b/;
+/** 查看用的程序也能改东西、跑别的程序：带了这些写法就不算看 */
+const LOOK_ACTS =
+	/\s-(?:delete|exec|execdir|ok|okdir|fprintf?|fls)\b|\bfd\b.*\s(?:-[xX]\b|--exec)|\bsed\s+(?:\S+\s+)*(?:-[a-zA-Z]*i|--in-place)|\s--output\b|\bgit\s+branch\b.*\s(?:-[dDmMcCfu]\b|--(?:delete|move|copy|force|edit-description|set-upstream|unset-upstream))/;
 export function looksOnly(args: unknown): boolean {
 	const raw = isRecord(args) ? args.command : undefined;
 	if (typeof raw !== "string") return false;
+	// 里面还套着别的命令，或 sed、awk 自己写文件：说不准
+	if (/\$\(|`|\bsystem\s*\(|\/[gpI\d]*w\s+\S/.test(raw)) return false;
 	// 引号里的内容不是命令
 	const cmd = raw.replace(/"(?:\\.|[^"\\])*"|'[^']*'/g, "Q");
 	const parts = cmd
@@ -550,7 +533,7 @@ export function looksOnly(args: unknown): boolean {
 		.filter((x) => x && !/^(?:cd|echo|true|sort|uniq|cut|tr)\b/.test(x));
 	return (
 		parts.length > 0 &&
-		parts.every((x) => LOOK_CMD.test(x)) &&
+		parts.every((x) => LOOK_CMD.test(x) && !LOOK_ACTS.test(x)) &&
 		!/(?:^|[^0-9&>])>{1,2}\s*(?!\/dev\/null|&)\S/.test(cmd)
 	);
 }
@@ -613,6 +596,7 @@ export const argWord = (k: string): string => named("arg", ALIAS[k] ?? k) ?? k;
 
 /** 命令自己没报错，但它最后一行说没过。 */
 export const tailFailed = (p: StepProps): boolean =>
+	actOf(str(p.renderProps.args.command) ?? "") === "test" &&
 	lastLines(p.job?.output || resultTextOf(p.renderProps.result), 1).some(
 		saysFailed,
 	);
@@ -629,7 +613,7 @@ const whereOf = (paths: readonly unknown[]): string =>
 	paths
 		.flatMap((x) => (str(x) ? [str(x) as string] : []))
 		.slice(0, 2)
-		.join("、");
+		.join(say("listSep"));
 
 /* ------------------------------------------------------------------ 收紧 */
 
@@ -780,19 +764,24 @@ export function opensAlone(props: ToolRenderProps): boolean {
 /** 参数对象不会改，算过一次就记着：流式时每来一段都要重新对一遍 */
 const KEYS = new WeakMap<object, string>();
 
-/** 同一件事：同一条命令（不管怎么截输出）、同一个文件、同样的参数。 */
+/** 同一件事：同一个目录里的同一条命令（不管怎么截输出）、同样的文件、同样的参数。 */
 function sameAs(name: string, args: Record<string, unknown>): string {
 	let key = KEYS.get(args);
 	if (key === undefined) {
 		const cmd = str(args.command);
-		key = SETS.edit.has(name)
-			? `edit ${toolFacts({ name, args, result: undefined }).files.join()}`
-			: cmd
-				? cmd
-						.replace(/^\s*(?:cd\s+[^\s;&]+\s*(?:&&|;|\n)\s*)+/, "")
-						.replace(/\s*(?:2>&1)?\s*\|\s*(?:tail|head|grep)\b[^|]*$/, "")
-						.trim()
-				: `${name} ${JSON.stringify({ ...args, i: undefined })}`;
+		const files = SETS.edit.has(name)
+			? toolFacts({ name, args, result: undefined }).files
+			: [];
+		if (files.length > 0) key = `edit ${files.join()}`;
+		else if (cmd) {
+			const cd = /^\s*(?:cd\s+[^\s;&]+\s*(?:&&|;|\n)\s*)+/.exec(cmd)?.[0] ?? "";
+			const dirs = [...cd.matchAll(/cd\s+([^\s;&]+)/g)].map((m) => m[1]);
+			const bare = cmd
+				.slice(cd.length)
+				.replace(/\s*(?:2>&1)?\s*\|\s*(?:tail|head|grep)\b[^|]*$/, "")
+				.trim();
+			key = [str(args.cwd) ?? "", ...dirs, bare].join("\n");
+		} else key = `${name} ${JSON.stringify({ ...args, i: undefined })}`;
 		KEYS.set(args, key);
 	}
 	return key;
@@ -813,6 +802,10 @@ export function recoveredIn(
 			if (!isRecord(result) || !isRecord(args)) continue;
 			if (result.isError !== true && failed.size === 0) continue;
 			const key = sameAs(name, args);
+			// 改同样的文件也可能是两件事：没成的紧接着又改一次才算重来，中间改过别的就说不准了
+			if (key.startsWith("edit "))
+				for (const k of failed.keys())
+					if (k !== key && k.startsWith("edit ")) failed.delete(k);
 			const before = failed.get(key) ?? [];
 			if (result.isError === true) failed.set(key, [...before, id]);
 			else {

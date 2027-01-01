@@ -117,6 +117,7 @@ import {
 	ResultImages,
 } from "../../tool-render/parts";
 import { type ReadCall, ReadStack } from "../../tool-render/ReadStack";
+import { OnSheet } from "../../tool-render/step-context";
 import { looksOnly } from "../../tool-render/steps/info";
 import { Thought, type ThoughtPart } from "../../tool-render/steps/Thought";
 import { ToolView, type ToolViewProps } from "../../tool-render/ToolView";
@@ -1658,6 +1659,7 @@ export const ToolCard = memo(function ToolCard({
 	// Rewind 模式 Ctrl+O 可批量展开
 	const expand = useToolsExpand();
 	const live = liveFromStore ?? ctx.liveTools?.[toolCallId];
+	const sheet = useContext(OnSheet);
 	const entryResult = ctx.toolResults.get(toolCallId);
 	const toolName = live?.toolName ?? name;
 	// 转入后台的调用：结果是转入那一刻的快照，跟着任务返回后推来的帧走（只限卡片跟帧的工具，见 withJobFrame）
@@ -1699,7 +1701,7 @@ export const ToolCard = memo(function ToolCard({
 	const ctxRef = useContextTarget<HTMLDivElement>({
 		items: (req) => {
 			const subject = toolSubject(toolName, toolArgs);
-			const output = resultTextOf(result);
+			const output = sheet?.output ?? resultTextOf(result);
 			const items: MenuItem[] = [];
 			if (subject)
 				items.push({
@@ -1738,8 +1740,14 @@ export const ToolCard = memo(function ToolCard({
 			const el = cardRef.current;
 			if (threadId && el) {
 				const busy = sideAskBusy(threadId);
-				const r = el.getBoundingClientRect();
+				// 纸片外面那层不占位置，量里面那张
+				const box = el.getBoundingClientRect();
+				const r =
+					box.width > 0
+						? box
+						: (el.firstElementChild?.getBoundingClientRect() ?? box);
 				const entryId =
+					el.closest<HTMLElement>("[data-from]")?.dataset.from ??
 					el.closest("[data-index]")?.getAttribute("data-entry-id") ??
 					undefined;
 				items.push({
@@ -2313,13 +2321,18 @@ const fileOf = (args: unknown): string =>
  * 一叠文件之间想过的不拆开这一叠：按先后并成一行，放在它上面。
  * 没公开的没有内容可看，同一段步骤里的并成一行，放在第一次想的地方；说话前想的算到后面那一段。
  */
-function layNote(blocks: ReactNode[], kinds: NoteMeta[]): ReactNode[] {
+function layNote(
+	blocks: ReactNode[],
+	kinds: NoteMeta[],
+	/** 批量展开时不叠：每次读取各是一张开着的卡 */
+	piles: boolean,
+): ReactNode[] {
 	const out: ReactNode[] = [];
 	let group: (ReactNode | ThoughtPart[])[] = [];
 	/** 这一段里没公开的 */
 	let hidden: ThoughtPart[] | null = null;
 	const thought = (at: number, parts: readonly ThoughtPart[]) => (
-		<Thought key={`t${at}`} id={`${out.length}-${at}`} parts={parts} />
+		<Thought key={`t${at}`} parts={parts} />
 	);
 	const flush = () => {
 		const only = group.length === 1 && group[0] === hidden;
@@ -2379,7 +2392,7 @@ function layNote(blocks: ReactNode[], kinds: NoteMeta[]): ReactNode[] {
 		const one = reads.every(
 			(r) => !r.run && fileOf(r.args) === fileOf(reads[0]?.args),
 		);
-		if (!one && (reads.length > 2 || reads.some((r) => !r.run))) {
+		if (piles && !one && (reads.length > 2 || reads.some((r) => !r.run))) {
 			think(i, between);
 			group.push(<ReadStack key={`r${reads[0]?.id}`} calls={reads} />);
 			i = end;
@@ -2455,6 +2468,12 @@ export function TypingDots(): ReactNode {
  */
 const STEP_SLOT =
 	"absolute z-10 top-[var(--float-y,-12px)] right-[var(--float-x,0px)]";
+/** 指着的那一步是从哪条消息并过来的；这一行自己的没有标 */
+const fromOf = (at: Element): string | undefined =>
+	(
+		at.closest<HTMLElement>("[data-from]") ??
+		at.closest(".nt-item")?.querySelector<HTMLElement>("[data-from]")
+	)?.dataset.from;
 const followStep = (e: React.PointerEvent<HTMLDivElement>) => {
 	const box = e.currentTarget;
 	const at = e.target as Element;
@@ -2524,13 +2543,16 @@ function AssistantMessage({
 		typeof message.timestamp === "number" ? message.timestamp : undefined;
 	// 回合末尾的消息由脚注承载整回合菜单；其余已结束的消息各自带一个菜单
 	const ownMenu = !live && !turn;
+	const expand = useToolsExpand();
+	/** 菜单跟着指的那一步：并过来的步骤操作它自己那条消息 */
+	const [aimed, setAimed] = useState<string>();
 	const TailSlot = useContext(TurnTailContext);
 	const ctxRef = useContextTarget<HTMLDivElement>({
-		items: () => [
+		items: (req) => [
 			{
 				key: "message",
 				items: messageMenuItems({
-					entryId,
+					entryId: fromOf(req.target) ?? entryId,
 					copyText: () => textOfContent(content),
 					copyLabel: t("contextMenu.copyMessage"),
 					quoteText: () => textOfContent(content),
@@ -2557,6 +2579,7 @@ function AssistantMessage({
 		const kind = blockKind(b);
 		if (kind === null || !isRecord(b)) return;
 		const key = `${i}-${String(b.type)}`;
+		const from = typeof b.from === "string" ? b.from : undefined;
 		// 在途消息的最后一块，且还没收到它的 `*_end`：思考块据此展开 / 合上，正文据此显示光标
 		const streaming = live && i === lastIdx && !endedBlocks?.includes(i);
 		// 步骤进了同一组，组的上下由样式给；这里只管正文段之间
@@ -2615,6 +2638,7 @@ function AssistantMessage({
 							typeof b.id === "string" && {
 								read: {
 									id: b.id,
+									from,
 									run: b.name === "bash",
 									args: b.arguments,
 									intent:
@@ -2631,6 +2655,7 @@ function AssistantMessage({
 								text: "",
 								hidden: true,
 								tokens: Number(b.tokens) || 0,
+								from,
 							},
 						}
 					: b.type === "thinking" && !isProgressUpdate(b) && !isNarration(b)
@@ -2638,6 +2663,7 @@ function AssistantMessage({
 								kind: "think",
 								thought: {
 									text: String(b.thinking ?? ""),
+									from,
 									streaming,
 									ms: thoughtMsOf(b, message, i, thinkingClock?.[i]),
 									since: thinkingClock?.[i]?.start,
@@ -2653,6 +2679,7 @@ function AssistantMessage({
 				}
 				// 助手正文里的表格可伸出正文列（宽度按转录行，见 .md-wide）
 				data-block={kind}
+				data-from={from}
 				data-first={blocks.length === 0 ? "" : undefined}
 				className={
 					b.type === "text"
@@ -2681,18 +2708,26 @@ function AssistantMessage({
 			className="group/msg relative outline-none"
 			tabIndex={ownMenu ? -1 : undefined}
 			data-quote-scope=""
-			{...(ownMenu && { onPointerOver: followStep, onPointerLeave: leaveStep })}
+			{...(ownMenu && {
+				onPointerOver: (e: React.PointerEvent<HTMLDivElement>) => {
+					followStep(e);
+					const at = e.target as Element;
+					// 移到菜单上时还是刚才那一步
+					if (!at.closest(".group\\/mm")) setAimed(fromOf(at));
+				},
+				onPointerLeave: leaveStep,
+			})}
 		>
 			{ownMenu && (
 				<MessageMenu
-					entryId={entryId}
+					entryId={aimed ?? entryId}
 					copyText={() => textOfContent(content)}
 					touchVisible={false}
 					className={STEP_SLOT}
 					chrome={FLOAT_CHROME}
 				/>
 			)}
-			{layNote(blocks, kinds)}
+			{layNote(blocks, kinds, !expand.expanded)}
 			{/* 流式中还没有可见块（空 content，或只有空的 text / thinking 块）：接力回合开始时的三点，直到首个可见块 */}
 			{live && blocks.length === 0 && <TypingDots />}
 			{(stop === "error" ||

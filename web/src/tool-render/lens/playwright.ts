@@ -11,6 +11,7 @@ const CASE = new RegExp(
 	`^\\s*([✓✔✘x×-])\\s+\\d+ ${WHAT}(?: \\([\\d.]+m?[smh]\\))?$`,
 );
 const BLOCK = new RegExp(`^ {2}\\d+\\) ${WHAT}[ ─]*$`);
+const LISTED = new RegExp(`^ {4}${WHAT}[ ─]*$`);
 const TOTAL =
 	/^ {2}(\d+) (passed|failed|flaky|skipped|interrupted)(?: \([\d.]+m?[smh]\))?$/;
 /** 只剩汇总时（前面被筛掉了）认带用时的这一行：别的运行器不这么写 */
@@ -22,6 +23,9 @@ export function parsePlaywright(text: string): TestsLens | null {
 	let recognized = false;
 	const blocks: LensSnippet[] = [];
 	const marked = new Map<string, LensSnippet>();
+	/** 汇总里「N flaky」下面列的：重试后过了，不算没过 */
+	const passedLater = new Set<string>();
+	let inFlaky = false;
 	let open: { head: LensSnippet; lines: string[] } | null = null;
 	const close = () => {
 		if (open) blocks.push({ ...open.head, text: snippetText(open.lines) });
@@ -31,6 +35,7 @@ export function parsePlaywright(text: string): TestsLens | null {
 		const total = TOTAL.exec(line);
 		if (total) {
 			close();
+			inFlaky = total[2] === "flaky";
 			recognized ||= TIMED.test(line);
 			summary ??= zeroCounts();
 			const n = Number(total[1]);
@@ -71,6 +76,8 @@ export function parsePlaywright(text: string): TestsLens | null {
 			}
 			continue;
 		}
+		const later = inFlaky ? LISTED.exec(line) : null;
+		if (later) passedLater.add(`${later[1]}:${later[2]} ${later[4]}`);
 		if (open) (open as { lines: string[] }).lines.push(line);
 	}
 	close();
@@ -80,6 +87,14 @@ export function parsePlaywright(text: string): TestsLens | null {
 		format: "playwright",
 		summary,
 		seen,
-		failures: blocks.length > 0 ? blocks : [...marked.values()],
+		failures:
+			(summary as TestCounts | null)?.failed === 0
+				? []
+				: (blocks.length > 0 ? blocks : [...marked.values()]).filter(
+						(f) =>
+							!passedLater.has(
+								`${f.location?.path}:${f.location?.line} ${f.title}`,
+							),
+					),
 	};
 }

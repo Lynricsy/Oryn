@@ -92,7 +92,6 @@ import { FileImage } from "@phosphor-icons/react/dist/csr/FileImage";
 import { FilePlus } from "@phosphor-icons/react/dist/csr/FilePlus";
 import { FileText } from "@phosphor-icons/react/dist/csr/FileText";
 import { Fire } from "@phosphor-icons/react/dist/csr/Fire";
-import { Flask } from "@phosphor-icons/react/dist/csr/Flask";
 import { FlipHorizontal } from "@phosphor-icons/react/dist/csr/FlipHorizontal";
 import { Folder } from "@phosphor-icons/react/dist/csr/Folder";
 import { FolderMinus } from "@phosphor-icons/react/dist/csr/FolderMinus";
@@ -476,7 +475,6 @@ const ICONS = {
 	newspaper: Newspaper,
 	signIn: SignIn,
 	signOut: SignOut,
-	flask: Flask,
 	hammer: Hammer,
 	footprints: Footprints,
 	folderMinus: FolderMinus,

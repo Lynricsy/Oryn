@@ -2,18 +2,10 @@
 
 import { type ReactNode, useMemo } from "react";
 import { ThreadCard } from "../../components/space/ThreadCard";
-import { Icon } from "../../components/ui/icons";
-import i18n from "../../i18n";
 import { Clip } from "../Clip";
 import { PictureStrip } from "../parts";
 import { outcomeOf, type RosterRow } from "../registry";
-import {
-	detailsRecord,
-	isRecord,
-	resultImagesOf,
-	resultTextOf,
-	str,
-} from "../util";
+import { detailsRecord, resultImagesOf, resultTextOf, str } from "../util";
 import {
 	baseOf,
 	failLines,
@@ -22,7 +14,7 @@ import {
 	testsOf,
 	verdictOf,
 } from "./info";
-import { named, say } from "./say";
+import { say } from "./say";
 
 /** 点画面任何一处都等于点卡头；键盘走卡头的按钮。 */
 function Board({
@@ -122,21 +114,31 @@ function ImageFace({ p }: { p: StepProps }): ReactNode {
 	const { name, args, result } = p.renderProps;
 	const images = useMemo(() => resultImagesOf(result), [result]);
 	const url = str(detailsRecord(result)?.url) ?? str(args.url);
+	const browser = str(detailsRecord(result)?.browser);
 	if (images.length === 0) return null;
 	return (
 		<Board p={p} className="fx-photo">
-			{url && /^(?:browser|puppeteer)$/.test(name) && <Address url={url} />}
+			{url && /^(?:browser|puppeteer)$/.test(name) && (
+				<Address url={url} browser={browser} />
+			)}
 			<PictureStrip images={images} />
 		</Board>
 	);
 }
 
-const Address = ({ url }: { url: string }) => (
+const Address = ({ url, browser }: { url: string; browser: string | null }) => (
 	<div className="fx-address">
 		<i aria-hidden="true" />
 		<i aria-hidden="true" />
 		<i aria-hidden="true" />
-		<span>{url.replace(/^https?:\/\//, "")}</span>
+		{/^https?:\/\//.test(url) ? (
+			<a href={url} target="_blank" rel="noreferrer">
+				{url.replace(/^https?:\/\//, "")}
+			</a>
+		) : (
+			<span>{url}</span>
+		)}
+		{browser && <em>{browser}</em>}
 	</div>
 );
 
@@ -171,65 +173,6 @@ function ThreadFaceBoard({ p }: { p: StepProps }): ReactNode {
 	);
 }
 
-/* ------------------------------------------------------------------ 记忆 */
-
-function MemoryFace({ p }: { p: StepProps }): ReactNode {
-	const { name, args, result } = p.renderProps;
-	const items = Array.isArray(args.items) ? args.items : [];
-	const quotes =
-		name === "retain"
-			? items.map((x) => (isRecord(x) ? (str(x.content) ?? "") : ""))
-			: resultTextOf(result)
-					.split("\n")
-					.map((l) => l.trim())
-					.filter((l) => /^(?:[-*]|\d+\.)\s/.test(l))
-					.map((l) => l.replace(/^(?:[-*]|\d+\.)\s+/, ""));
-	const shown = quotes.filter(Boolean);
-	if (shown.length === 0) return null;
-	const why = str(args.query);
-	return (
-		<Board p={p} className="fx-memory">
-			{why && (
-				<div className="fx-query">
-					<Icon name="search" size={13} />
-					<code>{why}</code>
-				</div>
-			)}
-			<div className="fx-notes">
-				{shown.map((q) => {
-					const m =
-						/^(.*?)\s*(?:\[(\w+)\])?\s*(?:\((\d{4})-(\d\d)-(\d\d)[^)]*\))?$/.exec(
-							q,
-						);
-					const kind = m?.[2] && named("memory", m[2]);
-					return (
-						<blockquote key={q}>
-							<p>{m?.[1] ?? q}</p>
-							<footer>
-								{kind && <b>{kind}</b>}
-								{m?.[3] && (
-									<span>
-										{say("savedOn", {
-											date: new Date(
-												Number(m[3]),
-												Number(m[4]) - 1,
-												Number(m[5]),
-											).toLocaleDateString(i18n.language, {
-												dateStyle: "long",
-											}),
-										})}
-									</span>
-								)}
-								{name === "retain" && <span>{say("savedNow")}</span>}
-							</footer>
-						</blockquote>
-					);
-				})}
-			</div>
-		</Board>
-	);
-}
-
 /* ------------------------------------------------------------------ 其余 */
 
 /** 点开时放在原卡上面的画面；没有的直接是原卡。 */
@@ -247,9 +190,12 @@ export function StepFace({
 			return p.status === "ok" ? <ImageFace p={p} /> : null;
 		case "thread":
 			return p.status === "ok" ? <ThreadFaceBoard p={p} /> : null;
-		case "memory":
-			return p.status === "ok" ? <MemoryFace p={p} /> : null;
 		default:
-			return null;
+			// 标题写的是人话，真正调的是哪个方法在这里
+			return p.mcp ? (
+				<Board p={p} className="fx-origin">
+					<code>{`${p.mcp.server} / ${p.mcp.tool}`}</code>
+				</Board>
+			) : null;
 	}
 }

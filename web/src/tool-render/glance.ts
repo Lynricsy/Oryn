@@ -20,7 +20,7 @@ const ERR_HEAD =
 const ERR_SAYS =
 	/\b(?:not found|no such file|permission denied|did not match|connection refused|timed out|cannot find)\b|没写进去|不存在/i;
 /** 像源码的行：多半是搜索结果里碰巧带了这些字。 */
-const CODE =
+export const CODE =
 	/[;{}]\s*$|=>|^\s*(?:\/\/|\*|const |let |return |if |func )|^\S*\d+[:-]\s*(?:\/\/|const |if |return |func )/;
 
 export const isErrorLine = (l: string): boolean =>

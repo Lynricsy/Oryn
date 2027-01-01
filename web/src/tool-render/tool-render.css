@@ -85,33 +85,6 @@
 
 /* ---- header ---- */
 
-.tv-head {
-	display: flex;
-	align-items: center;
-	gap: 10px;
-	width: 100%;
-	min-height: 38px;
-	padding: 0 10px 0 7px;
-	background: none;
-	border: 0;
-	font: inherit;
-	color: inherit;
-	text-align: left;
-	cursor: pointer;
-	touch-action: manipulation;
-	-webkit-tap-highlight-color: transparent;
-	transition: background-color 150ms var(--ease, ease);
-}
-
-.tv-head:hover {
-	background: color-mix(in oklab, var(--tv-hover) 55%, var(--tv-panel));
-}
-
-.tv-head:focus-visible {
-	outline: 2px solid var(--tv-ring);
-	outline-offset: -2px;
-}
-
 /* 展开体顶部一条发丝线隔开头部：画在展开体上，收起动画期间随它一起缩走 */
 .tv-body {
 	border-top: 1px solid var(--tv-border);
@@ -150,14 +123,6 @@
 	--tv-cat: var(--cat-agent, var(--tv-muted));
 }
 
-.tv-status {
-	display: inline-grid;
-	place-items: center;
-	flex: none;
-	width: 14px;
-	height: 14px;
-}
-
 .tv-status--ok {
 	color: var(--tv-ok);
 }
@@ -191,17 +156,6 @@
 	border: 1.5px solid color-mix(in oklab, var(--tv-faint) 40%, transparent);
 	border-top-color: var(--tv-accent);
 	animation: tv-rot 0.7s linear infinite;
-}
-
-.tv-name {
-	position: relative;
-	top: -0.5px;
-	flex: none;
-	font-family: var(--tv-sans);
-	font-size: 12.5px;
-	line-height: 20px;
-	font-weight: 640;
-	color: var(--tv-fg);
 }
 
 /* 摘要：各渲染器拼出的片段（路径、模式、徽标……）是这里的 flex 子项，
@@ -302,39 +256,6 @@
 }
 
 /* 手机上群发又有没确认又有没发出：摘要整个让出来，再不够缩工具名，条数不截断 */
-@media (max-width: 480px) {
-	.tv-head:has(.tv-send-both) {
-		gap: 6px;
-	}
-
-	.tv-head:has(.tv-send-both) > .tv-sum {
-		display: none;
-	}
-
-	.tv-head:has(.tv-send-both) > .tv-name {
-		flex: 1 1 0;
-		min-width: 0;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-	}
-}
-
-.tv-chev {
-	display: inline-grid;
-	place-items: center;
-	flex: none;
-	color: var(--tv-ghost);
-	transition: rotate 150ms var(--ease, ease);
-}
-
-.tv-head:hover .tv-chev {
-	color: var(--tv-faint);
-}
-
-.tv-head[aria-expanded="true"] .tv-chev {
-	rotate: 90deg;
-}
 
 /* ---- body ---- */
 
@@ -545,26 +466,12 @@
 
 /* ---- 折叠行里的覆盖（须排在原子样式之后） ---- */
 
-.tv-card--error .tv-name {
-	color: var(--tv-err);
-}
-
 .tv-sum > .tv-badge,
 .tv-sum > .tv-badges {
 	flex-shrink: 0;
 }
 
 /* 折叠行保持灰度：路径与模式不再用正文色/强调色，accent 徽标退成中性徽标 */
-.tv-head .tv-path,
-.tv-head .tv-pattern {
-	color: var(--tv-muted);
-}
-
-.tv-head .tv-badge--accent {
-	background: var(--tv-inset);
-	box-shadow: inset 0 0 0 1px var(--tv-border);
-	color: var(--tv-muted);
-}
 
 /* agent 头像 + 其后的 agent 名徽标或子 agent id（task 卡片）：头像外框含外圈留白，靠负边距收回，不撑高行 */
 .tv-agent {
@@ -1219,10 +1126,6 @@
 
 .tv-sec--calls .tv-card {
 	border-radius: var(--r-md, 8px);
-}
-
-.tv-sec--calls .tv-head {
-	min-height: 32px;
 }
 
 /* 嵌套卡没有自己的文本输出（写进了脚本 stdout，见外层输出段）：不出「没有输出」的空井 */
@@ -6475,10 +6378,6 @@ button.tv-term-row:hover {
 	background: var(--tv-err);
 }
 
-.tv-head .tv-rec-dot {
-	background: color-mix(in oklab, var(--tv-err) 70%, var(--tv-faint));
-}
-
 .tv-rec-stop {
 	border-radius: 1.5px;
 	background: var(--tv-faint);
@@ -7369,11 +7268,6 @@ button.tv-term-row:hover {
 :where(:root[data-motion="reduce"]) {
 	.tv-spin {
 		animation: none;
-	}
-
-	/* biome-ignore lint/style/noDescendingSpecificity: 减少动效 / 透明的覆盖只写在 :where 下，权重与原规则相同，不与带状态的选择器争同一属性 */
-	.tv-chev {
-		transition: none;
 	}
 
 	.tv-job--running .tv-job-dot::after {

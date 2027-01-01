@@ -176,6 +176,16 @@ export const ToolView = memo(function ToolView(
 		},
 		[hostRootRef, spotlightRef],
 	);
+	const sheet = useContext(OnSheet);
+	if (sheet?.body !== undefined)
+		return (
+			<>
+				<div ref={rootRef} className="rs-host">
+					{sheet.body}
+				</div>
+				{spotlight.sheet}
+			</>
+		);
 	if (renderer.Inline)
 		return (
 			<>
@@ -239,6 +249,7 @@ function ToolCardChrome({
 	commands: readonly ToolCommand[];
 }): ReactNode {
 	const { t } = useTranslation();
+	const ownId = useId();
 	// 用户点过头部后以用户为准；否则跟随宿主给的 defaultOpen。expandEpoch 变化时清掉手动覆写。
 	const [userOpen, setUserOpen] = useState<boolean | null>(null);
 	const [prevEpoch, setPrevEpoch] = useState(props.expandEpoch);
@@ -253,7 +264,7 @@ function ToolCardChrome({
 		[renderProps.name, renderProps.args, renderProps.result],
 	);
 	const auto = alone || props.defaultOpen === true;
-	const onSheet = useContext(OnSheet);
+	const onSheet = useContext(OnSheet) !== null;
 	const open = onSheet || (userOpen ?? auto);
 	// 自己开着的编辑收短上下文；人点开的给全。收起途中不换，免得高度跳
 	const tight =
@@ -287,6 +298,10 @@ function ToolCardChrome({
 		folded !== null,
 	);
 
+	// 脚本里的调用不单独记输出，输出在外面那张卡里；这里再写一句「没有内容」就错了
+	const outside =
+		props.commandIndex !== undefined &&
+		(mcp !== null || !isRecord(props.result?.details));
 	const job = props.job;
 	// orbd 给悬挂调用补的结果（`details.orynInterrupted`）、主人按中断停下的调用也是 isError：按「已中断」显示，不当普通失败
 	const resultDetails = props.result?.details;
@@ -343,7 +358,7 @@ function ToolCardChrome({
 			className={`tv-card${isError ? " tv-card--error" : ""}${status === "int" ? " tv-card--interrupted" : ""}${status === "run" ? " tv-card--running" : ""}`}
 		>
 			<Step
-				id={props.toolCallId ?? ""}
+				id={props.toolCallId ?? ownId}
 				renderer={renderer}
 				renderProps={renderProps}
 				intent={intent}
@@ -393,7 +408,7 @@ function ToolCardChrome({
 							<Output text={props.partial} variant="log" />
 						</ToolSection>
 					)}
-					{renderer.Result && (
+					{renderer.Result && !outside && (
 						<ToolSection
 							kind="out"
 							label={t("toolRender.output")}
@@ -509,6 +524,8 @@ function ToolCommandsSection({
 								partialResult={
 									live ? { content: [], details: c.inner } : undefined
 								}
+								// 点开外面这张就看得到底，不用再点一次
+								defaultOpen
 								expandEpoch={expandEpoch}
 								host={host}
 							/>

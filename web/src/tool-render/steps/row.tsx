@@ -15,7 +15,7 @@ import { parseTitleCard } from "../../lib/title";
 import { keepRoom } from "../../lib/use-expand";
 import { useIndex } from "../../state/stores";
 import { toolFacts } from "../facts";
-import { SiteMark } from "../parts";
+import { Shots, SiteMark } from "../parts";
 import {
 	AgentTag,
 	rosterOf,
@@ -24,6 +24,7 @@ import {
 	viewOf,
 } from "../registry";
 import { askPreview } from "../tools/ask";
+import { ciFailed } from "../tools/github-ci";
 import { jobsOf } from "../tools/job";
 import { runningStep, StepText } from "../tools/pseudo";
 import {
@@ -451,14 +452,7 @@ export function RowObject({
 			if (code && !url)
 				return (
 					<>
-						{shots.slice(0, 1).map((s) => (
-							<img
-								key="s"
-								className="ro-shot"
-								src={`data:${s.mimeType};base64,${s.data}`}
-								alt=""
-							/>
-						))}
+						<Shots images={shots.slice(0, 1)} />
 						<code className="ro-cmd">
 							<Tint text={code.trim().split("\n")[0] ?? ""} as="code" />
 						</code>
@@ -466,14 +460,7 @@ export function RowObject({
 				);
 			return (
 				<>
-					{shots.slice(0, 4).map((s, i) => (
-						<img
-							key={i}
-							className="ro-shot"
-							src={`data:${s.mimeType};base64,${s.data}`}
-							alt=""
-						/>
-					))}
+					<Shots images={shots.slice(0, 4)} />
 					{url ? (
 						<span className="ro-url">
 							<span>{url.replace(/^https?:\/\//, "")}</span>
@@ -634,6 +621,13 @@ export function errorPeek(
 	output?: string,
 ): string[] {
 	const { result } = p.renderProps;
+	const ci = p.renderProps.name === "github_ci_wait" ? ciFailed(result) : null;
+	if (ci)
+		return [
+			ci.length > 0
+				? say("notPassed", { what: ci.join(say("listSep")) })
+				: say("waitFailed"),
+		];
 	// 等来的失败、子 agent 的失败：原因在它们自己的记录里
 	const from =
 		kind === "wait"
@@ -643,6 +637,6 @@ export function errorPeek(
 			: kind === "agent"
 				? taskDetails(p.renderProps).results.map((r) => str(r.error) ?? "")
 				: null;
-	const said = (from ?? []).flatMap((t) => lastLines(t, 1)).slice(0, 3);
-	return said.length > 0 ? said.slice(0, 1) : failLines(result, output);
+	const said = (from ?? []).find((t) => t.trim());
+	return failLines(result, said || output);
 }

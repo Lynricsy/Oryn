@@ -7,7 +7,7 @@
 import {
 	type ReactNode,
 	useCallback,
-	useContext,
+	useId,
 	useLayoutEffect,
 	useRef,
 	useState,
@@ -18,7 +18,6 @@ import { useToolsExpand } from "../../components/transcript/tools-expand";
 import { formatTokens } from "../../lib/format";
 import { useExpand } from "../../lib/use-expand";
 import { Clip } from "../Clip";
-import { OnSheet } from "../step-context";
 import { Chev } from "./Chev";
 import { spell } from "./info";
 import { Clock, walk } from "./Step";
@@ -34,6 +33,8 @@ export interface ThoughtPart {
 	streaming?: boolean;
 	/** 正在想：从什么时候开始的 */
 	since?: number | undefined;
+	/** 从后面哪条消息并过来的 */
+	from?: string | undefined;
 }
 
 /** 开头一句：小标题、或第一句话。 */
@@ -91,13 +92,11 @@ function Full({ parts }: { parts: readonly ThoughtPart[] }): ReactNode {
 }
 
 export function Thought({
-	id,
 	parts,
 }: {
-	id: string;
 	parts: readonly ThoughtPart[];
 }): ReactNode {
-	const onSheet = useContext(OnSheet);
+	const id = useId();
 	const [userOpen, setUserOpen] = useState<boolean | null>(null);
 	const expand = useToolsExpand();
 	const [epoch, setEpoch] = useState(expand.epoch);
@@ -109,7 +108,7 @@ export function Thought({
 	const live = last?.streaming === true && last.text !== "";
 	const empty = parts.every((p) => p.text === "");
 	const tokens = parts.reduce((sum, p) => sum + (p.tokens ?? 0), 0);
-	const open = !empty && (onSheet || (userOpen ?? expand.expanded));
+	const open = !empty && (userOpen ?? expand.expanded);
 	const card = useRef<HTMLDivElement>(null);
 	const body = useExpand<HTMLDivElement>(open || live, card, 6);
 	// 收起时里面还是刚才那副样子：看全文的收全文，正在想的收那几行
@@ -122,7 +121,7 @@ export function Thought({
 		undefined,
 	);
 	return (
-		<div className="nt-item" data-thought="">
+		<div className="nt-item" data-thought="" data-from={last?.from}>
 			<div data-block="proc">
 				<div
 					ref={card}

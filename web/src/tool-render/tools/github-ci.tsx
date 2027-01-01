@@ -823,7 +823,16 @@ export const githubCiWaitRenderer: ToolRenderer = {
 	Input: WaitInput,
 	Result: WaitResult,
 	livePartial: true,
+	// 等到了结果、结果是没过：和别的没成一样标出来
+	outcome: ({ result }) => (ciFailed(result) ? "failed" : null),
 };
+
+/** 没过的检查叫什么；过了、还没跑完、认不出结果时为空。 */
+export function ciFailed(result: ToolRenderProps["result"]): string[] | null {
+	const view = result && waitViewOf(result);
+	if (!view || outcomeOf(view) !== "failure") return null;
+	return view.failures.map((f) => f.name);
+}
 
 // ---- github_ci_ack ----
 

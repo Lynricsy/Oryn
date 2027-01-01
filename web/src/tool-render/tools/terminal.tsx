@@ -231,7 +231,7 @@ function Input({ args, result, host }: ToolRenderProps): ReactNode {
 		<>
 			{/* 折叠行只是摘要（会被截断、压成一行），展开体始终给出完整命令与发送内容 */}
 			{command && <CommandLine command={command} />}
-			{text && <Output text={text} maxLines={8} variant="log" />}
+			{text && <Output text={text} maxLines={8} variant="code" />}
 			{(id ||
 				key ||
 				sshHost ||

@@ -74,19 +74,26 @@ export function createStepMerge(): (
 	/** 回合首行、挂脚注的行：自己占一行 */
 	apart: (i: number) => boolean,
 ) => MergedRows {
+	/** 自己占一行的、并到别处的：后者多带编号，分开记 */
 	const stamped = new WeakMap<JsonRecord, JsonRecord>();
+	const moved = new WeakMap<JsonRecord, JsonRecord>();
 	const merged = new WeakMap<
 		JsonRecord,
 		{ parts: JsonRecord[]; message: JsonRecord }
 	>();
-	const stampOf = (message: JsonRecord): JsonRecord => {
-		let out = stamped.get(message);
+	/** `from`：并到别的消息里的，每块带上自己那条的编号，菜单才操作得到它 */
+	const stampOf = (message: JsonRecord, from?: string): JsonRecord => {
+		const kept = from ? moved : stamped;
+		let out = kept.get(message);
 		if (!out) {
+			const content = stamp(message, message.content as unknown[]);
 			out = {
 				...message,
-				content: stamp(message, message.content as unknown[]),
+				content: from
+					? content.map((b) => (isRecord(b) ? { ...b, from } : b))
+					: content,
 			};
-			stamped.set(message, out);
+			kept.set(message, out);
 		}
 		return out;
 	};
@@ -97,6 +104,7 @@ export function createStepMerge(): (
 		let head = -1;
 		let size = 0;
 		let parts: JsonRecord[] = [];
+		let froms: (string | undefined)[] = [];
 		const close = () => {
 			const row = next[head];
 			const [first] = parts;
@@ -108,7 +116,7 @@ export function createStepMerge(): (
 				)
 					next[head] = { ...row, message: was.message };
 				else {
-					const own = parts.map(stampOf);
+					const own = parts.map((m, k) => stampOf(m, froms[k]));
 					const message =
 						own.length === 1
 							? (own[0] as JsonRecord)
@@ -124,6 +132,7 @@ export function createStepMerge(): (
 			head = -1;
 			size = 0;
 			parts = [];
+			froms = [];
 		};
 		for (let i = 0; i < rows.length; i++) {
 			if (gone.has(i)) continue;
@@ -149,12 +158,14 @@ export function createStepMerge(): (
 				(size < MOST_BLOCKS || clings(content[0]));
 			if (joins) {
 				parts.push(row.message);
+				froms.push(row.entryId);
 				gone.add(i);
 				into.set(i, head);
 			} else {
 				close();
 				head = i;
 				parts = [row.message];
+				froms = [undefined];
 			}
 			size += content.length;
 			// 说完的答复后面不再接步骤

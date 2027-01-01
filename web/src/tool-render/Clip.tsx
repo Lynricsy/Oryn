@@ -9,6 +9,7 @@
 import {
 	createContext,
 	type ReactNode,
+	startTransition,
 	useCallback,
 	useContext,
 	useEffect,
@@ -20,8 +21,8 @@ import {
 } from "react";
 import { HoldRowContext } from "../components/transcript/turn-tail";
 import { useRevealOpen } from "../lib/reveal-open";
-import { keepRoom } from "../lib/use-expand";
-import { PaintLines, ShowAllLines } from "./all-lines";
+import { keepRoom, OPEN_MS } from "../lib/use-expand";
+import { FirstRows, PaintLines, ShowAllLines } from "./all-lines";
 import { say } from "./steps/say";
 
 /** 里面自己也有收着的东西（命令里整段的正文）时，跟着一起铺开。 */
@@ -31,6 +32,7 @@ export const ClipContext = createContext<{ all: boolean; spread: () => void }>({
 });
 
 const PAINT_FIRST = 80;
+const CHUNK_FIRST = 50;
 
 /** 命令最多露八行 */
 const IN_MAX = 168;
@@ -149,6 +151,15 @@ export function Clip({
 	const rest = useRef(0);
 	const [all, setAll] = useState(false);
 	const [cut, setCut] = useState<Cut | null>(null);
+	/** 展开走完了：把刚才没画的补上 */
+	const [settled, setSettled] = useState(false);
+	useEffect(() => {
+		const id = setTimeout(
+			() => startTransition(() => setSettled(true)),
+			OPEN_MS + 80,
+		);
+		return () => clearTimeout(id);
+	}, []);
 
 	const measure = useCallback(() => {
 		const el = box.current;
@@ -302,11 +313,19 @@ export function Clip({
 				<div ref={inner} className="cl-in" data-fold-key={`clip-in:${id}`}>
 					<ShowAllLines value>
 						<PaintLines.Provider
-							value={all || !cut ? Number.POSITIVE_INFINITY : PAINT_FIRST}
+							value={
+								all || (settled && !cut)
+									? Number.POSITIVE_INFINITY
+									: PAINT_FIRST
+							}
 						>
-							<ClipContext.Provider value={inside}>
-								{children}
-							</ClipContext.Provider>
+							<FirstRows.Provider
+								value={all || settled ? Number.POSITIVE_INFINITY : CHUNK_FIRST}
+							>
+								<ClipContext.Provider value={inside}>
+									{children}
+								</ClipContext.Provider>
+							</FirstRows.Provider>
 						</PaintLines.Provider>
 					</ShowAllLines>
 				</div>

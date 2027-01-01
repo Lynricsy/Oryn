@@ -317,9 +317,6 @@
 }
 
 /* 话是主线：比步骤重一档 */
-:root .tx-row[data-proc] [data-block="prose"] .md {
-	font-weight: 460;
-}
 
 :root [data-quote-scope] > .nt-group:last-child {
 	margin-bottom: 8px;
@@ -1024,19 +1021,11 @@
 
 /* 画面里有的，原卡里不再来一遍 */
 :root [data-kind="image"] > .fx-photo + .tv-body .tv-imgs,
-:root .tv-card[data-tool="browser"] > .fx-photo + .tv-body,
-:root .fx-memory + .tv-body {
+:root .tv-card[data-tool="browser"] > .fx-photo + .tv-body .tv-br-frame {
 	display: none;
 }
 
-:root .nt-item .tv-card[data-tool="browser"] > .fx-photo,
-:root .nt-item .tv-card > .fx-memory {
-	margin-bottom: 12px;
-	border-radius: 12px;
-	overflow: hidden;
-}
-
-:root .nt-item .tv-card > :is(.fx-memory, .fx-thread, .fx-test:not(.sp-peek)) {
+:root .nt-item .tv-card > :is(.fx-thread, .fx-test:not(.sp-peek)) {
 	padding: 12px;
 }
 
@@ -1345,20 +1334,6 @@
 	mask-image: linear-gradient(to bottom, transparent, black 26px);
 }
 
-.th-more {
-	display: block;
-	min-height: 28px;
-	margin-top: 4px;
-	font: 400 12.5px / 20px var(--font-sans);
-	color: var(--nt-faint);
-	cursor: pointer;
-	transition: color 140ms;
-}
-
-.th-more:is(:hover, :focus-visible) {
-	color: var(--nt-quiet);
-}
-
 /* ================================================================ 通知：图标落在瓷片那一列 */
 :root .tl-note {
 	gap: 13px;
@@ -1370,40 +1345,6 @@
 	flex: none;
 	place-items: center;
 	width: var(--tile);
-}
-
-:root .tx-row[data-proc] [data-testid="job-event"] {
-	overflow: visible;
-}
-
-:root
-	.tx-row[data-proc]
-	[data-testid="job-event"]
-	> :is(button, div:first-child) {
-	gap: 13px;
-	min-height: var(--row-h);
-	padding: 0 8px 0 0;
-	border-radius: 9px;
-}
-
-:root
-	.tx-row[data-proc]
-	[data-testid="job-event"]
-	> :is(button, div:first-child)
-	> span:nth-child(2) {
-	flex: none;
-	font-size: 13.5px;
-	font-weight: 460;
-	color: color-mix(in oklab, var(--text) 88%, transparent);
-}
-
-:root
-	.tx-row[data-proc]
-	[data-testid="job-event"]
-	> :is(button, div:first-child)
-	> span:nth-child(3) {
-	font-family: var(--tv-sans, inherit);
-	font-size: 13px;
 }
 
 /* ================================================================ 手机 */

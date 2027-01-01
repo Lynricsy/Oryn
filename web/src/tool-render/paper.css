@@ -25,6 +25,17 @@
 	position: relative;
 }
 
+/* 纸片外面套着原来那张卡（右键菜单在它上面）：不占位置 */
+.rs-slot,
+.rs-slot > [data-block],
+.rs-slot .rs-host {
+	display: contents;
+}
+
+.rs-slot .rs-host ~ * {
+	display: none;
+}
+
 .rs-paper {
 	position: absolute;
 	top: 0;
@@ -424,7 +435,7 @@ button.rs-paper[data-hidden] {
 	outline: none;
 }
 
-.rs-scroll > :is(.tv-out, .tv-cl) {
+.rs-host > :is(.tv-out, .tv-cl) {
 	margin: 0;
 	font-family: var(--tv-mono);
 	border: 0;
@@ -433,8 +444,8 @@ button.rs-paper[data-hidden] {
 	overflow: visible;
 }
 
-.rs-scroll > .tv-cl,
-.rs-scroll > .tv-out .tv-cl {
+.rs-host > .tv-cl,
+.rs-host > .tv-out .tv-cl {
 	padding: 10px 0 24px;
 	font-size: 12.5px;
 	line-height: 21px;
@@ -545,14 +556,24 @@ button.rs-paper[data-hidden] {
 	color: var(--nt-quiet);
 }
 
-:root [data-testid="job-event"] > :first-child > span:nth-child(3) {
-	visibility: hidden;
-}
-
 .rs-path b > i {
 	margin-left: 8px;
 	font-size: 12px;
 	font-style: normal;
 	font-weight: 400;
 	color: var(--nt-faint);
+}
+
+/* 大纸代码下面的说明：续读、截断、冲突 */
+.rs-host > :is(.rs-about, .tv-fnotes, .tv-read-conflicts) {
+	margin: 0 16px 14px;
+}
+
+.rs-about {
+	font-size: 12px;
+	color: var(--nt-faint);
+}
+
+.rs-name em[data-bad] {
+	color: var(--tv-err);
 }

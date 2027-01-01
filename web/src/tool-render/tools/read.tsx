@@ -539,19 +539,6 @@ function Result({ args, result, running, host }: ToolRenderProps): ReactNode {
 	const transcript = info.multiple ? null : parseTranscript(sel, text);
 	// 转写里的 `[…]` 不是续读提示
 	const split = splitReadText(transcript ? "" : text);
-	const suffixNote =
-		info.suffixFrom && info.suffixTo
-			? t("toolRender.read.suffix", {
-					from: info.suffixFrom,
-					to: info.suffixTo,
-				})
-			: null;
-	// 按后缀纠正路径的提示已由上面的说明替代
-	const notes = split.notes.filter(
-		(n) => !(suffixNote && n.startsWith("Path '")),
-	);
-	const truncNotes = notes.filter((n) => /^Showing |truncated|elided/i.test(n));
-	const infoNotes = notes.filter((n) => !truncNotes.includes(n));
 
 	let body: ReactNode;
 	if (transcript) {
@@ -597,15 +584,71 @@ function Result({ args, result, running, host }: ToolRenderProps): ReactNode {
 	return (
 		<>
 			{head}
-			{suffixNote && <FootNotes notes={[suffixNote]} />}
+			{info.suffixFrom && info.suffixTo && (
+				<FootNotes
+					notes={[
+						t("toolRender.read.suffix", {
+							from: info.suffixFrom,
+							to: info.suffixTo,
+						}),
+					]}
+				/>
+			)}
 			{body}
-			<FootNotes notes={infoNotes} />
+			<ReadRemarks split={split} info={info} />
+		</>
+	);
+}
+
+/** 正文之后工具补的话：续读提示、截断、冲突。 */
+function ReadRemarks({
+	split,
+	info,
+}: {
+	split: ReturnType<typeof splitReadText>;
+	info: ReadInfo;
+}): ReactNode {
+	// 按后缀纠正路径的提示已在正文前面说过
+	const notes = split.notes.filter(
+		(n) => !(info.suffixFrom && info.suffixTo && n.startsWith("Path '")),
+	);
+	const truncNotes = notes.filter((n) => /^Showing |truncated|elided/i.test(n));
+	return (
+		<>
+			<FootNotes notes={notes.filter((n) => !truncNotes.includes(n))} />
 			<FootNotes notes={truncNotes} tone="warn" />
 			{split.conflicts && (
 				<div className="tv-read-conflicts">
 					<Output text={split.conflicts} maxLines={8} variant="plain" bare />
 				</div>
 			)}
+		</>
+	);
+}
+
+/** 大纸上的同一份说明：合了几次读取就各写各的。 */
+export function ReadNotes({
+	path,
+	results,
+}: {
+	path: string;
+	results: readonly ToolResultLike[];
+}): ReactNode {
+	const infos = results.map((r) => ({
+		split: splitReadText(resultTextOf(r)),
+		info: readInfo(r),
+	}));
+	const main = infos.find(({ info }) => info.fileSize !== null) ?? infos[0];
+	return (
+		<>
+			{main && (
+				<div className="rs-about">
+					<HeadAside lang={languageFromPath(path)} info={main.info} />
+				</div>
+			)}
+			{infos.map((x, i) => (
+				<ReadRemarks key={i} {...x} />
+			))}
 		</>
 	);
 }
@@ -623,6 +666,8 @@ export interface ReadPaper {
 	folder: boolean;
 	/** 只要了其中一段 */
 	partial: boolean;
+	conflicts: number;
+	truncated: boolean;
 }
 export function readPaper(
 	args: unknown,
@@ -643,9 +688,7 @@ export function readPaper(
 	const rows =
 		!result || result.isError || images.length > 0
 			? []
-			: info.display
-				? displayRows(info.display)
-				: bodyRows(splitReadText(text).body, a.from ?? 1, info.rowPrefixes);
+			: readRows(isRecord(args) ? args : {}, result, info);
 	return {
 		path,
 		rows,
@@ -655,5 +698,7 @@ export function readPaper(
 		plain,
 		folder: info.isDirectory,
 		partial: a.sel !== null && a.sel !== "raw",
+		conflicts: info.conflictCount,
+		truncated: info.truncated,
 	};
 }
