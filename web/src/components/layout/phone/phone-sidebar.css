@@ -1041,6 +1041,14 @@
 	min-width: 0;
 	margin-left: 60px;
 }
+.ps[data-land] .ps-inbox > button {
+	gap: 8px;
+	padding-right: 0;
+	white-space: nowrap;
+}
+.ps[data-land] .ps-inbox > a {
+	padding-left: 8px;
+}
 .ps[data-land] .ps-nav {
 	inset: 8px auto 8px 6px;
 	width: 54px;

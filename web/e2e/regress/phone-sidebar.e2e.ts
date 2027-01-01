@@ -39,7 +39,8 @@ const shown = async (page: Page, open: boolean) => {
 };
 
 async function openSide(page: Page) {
-	await page.getByRole("button", { name: "侧边栏", exact: true }).click();
+	// 首页有等你的事时，这颗按钮的名字会带上件数
+	await page.locator("main [data-sidebar-toggle]").click();
 	await shown(page, true);
 }
 
@@ -184,4 +185,25 @@ test("横过来：侧栏和右侧栏后打开的那个留下，对话不被挤�
 	await ui("side");
 	await expect(page.locator("[data-sidebar=shown]")).toHaveCount(1);
 	await expect.poll(width).toBeGreaterThan(300);
+});
+
+test("横过来：左边一列收得起、再打得开，底下那页不动", async ({ page }) => {
+	for (const size of [
+		{ width: 952, height: 440 },
+		{ width: 700, height: 360 },
+	]) {
+		await page.setViewportSize(size);
+		await page.goto(`/t/${THREAD}`);
+		const column = page.locator(".ps[data-land]");
+		const header = page.locator("[data-sidebar-toggle]:not(.ps-ib):visible");
+		await page.getByTestId("transcript").waitFor();
+		// 左列收着时页头才有开关
+		if (await header.count()) await header.first().click();
+		await expect(column).toBeInViewport();
+		await column.getByRole("button", { name: "收起侧边栏" }).click();
+		await expect(column).not.toBeInViewport();
+		await header.first().click();
+		await expect(column).toBeInViewport();
+		expect(new URL(page.url()).pathname).toBe(`/t/${THREAD}`);
+	}
 });
