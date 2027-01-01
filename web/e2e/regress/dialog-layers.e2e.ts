@@ -156,6 +156,123 @@ test("定时写了一半：返回先问，按返回等于留下，字还在；�
 	await expect(page).toHaveURL(/\/projects$/);
 });
 
+// 浏览器按系统返回时会跳过「主人没碰过就压进去」的历史，测试里的返回不受这条规矩管，照它跳过去的结果来走
+test("返回被浏览器多跳了几步：对话框和字都还在，也不新压历史", async ({
+	page,
+}) => {
+	// 前一页要在同一次打开里：整页重新加载的，跳回去就不是这个页面了
+	await visit(page, "/projects");
+	await ui(page, "sidebar");
+	await page.waitForTimeout(500);
+	await page
+		.getByTestId("section-tabbar")
+		.getByRole("button", { name: "更多" })
+		.click();
+	await page.locator('a[href="/automations"]:visible').click();
+	await expect(page).toHaveURL(/\/automations$/);
+	await page.locator("article[data-schedule] h3 button").first().click();
+	const text = dialog(page).getByRole("textbox").last();
+	await text.fill("改到一半的内容");
+	const length = await page.evaluate(() => history.length);
+	for (let i = 0; i < 2; i++) {
+		// 一步跳过这一整页，落到「项目」
+		await page.evaluate(() => history.go(-2));
+		await expect(dialog(page)).toHaveCount(2);
+		await expect(page).toHaveURL(/\/automations$/);
+		await page.evaluate(() => history.go(-2));
+		await expect(dialog(page)).toHaveCount(1);
+		await expect(text).toHaveValue("改到一半的内容");
+		await expect(page).toHaveURL(/\/automations$/);
+		expect(await page.evaluate(() => history.length)).toBe(length);
+	}
+});
+
+test("浏览器有 CloseWatcher：系统返回只关最上面一层，Esc 不多关一层", async ({
+	page,
+}) => {
+	// 系统返回在这里按不出来：把浏览器会叫响的那个记下来，照它的规矩（同一组一起响，后建的先响）叫
+	await page.addInitScript(() => {
+		const live: { onclose: (() => void) | null }[] = [];
+		class Watcher {
+			onclose: (() => void) | null = null;
+			constructor() {
+				live.push(this);
+			}
+			destroy() {
+				const at = live.indexOf(this);
+				if (at >= 0) live.splice(at, 1);
+			}
+		}
+		Object.assign(window, {
+			CloseWatcher: Watcher,
+			systemBack: () => {
+				for (const w of live.splice(0).reverse()) w.onclose?.();
+			},
+		});
+	});
+	const back = () =>
+		page.evaluate(() =>
+			(window as unknown as { systemBack: () => void }).systemBack(),
+		);
+	await visit(page, "/automations");
+	await page.locator("article[data-schedule] h3 button").first().click();
+	const text = dialog(page).getByRole("textbox").last();
+	await text.fill("改到一半的内容");
+	for (let i = 0; i < 2; i++) {
+		await back();
+		await expect(dialog(page)).toHaveCount(2);
+		await back();
+		await expect(dialog(page)).toHaveCount(1);
+		await expect(text).toHaveValue("改到一半的内容");
+	}
+	await back();
+	await page.getByTestId("confirm-ok").click();
+	await expect(dialog(page)).toHaveCount(0);
+	await settled(page);
+	await page.goBack();
+	await expect(page).toHaveURL(/\/projects$/);
+});
+
+test("首次使用的同意框关不掉：返回照旧离开这一页，到了别的页框还在", async ({
+	page,
+}) => {
+	await page.addInitScript(() => {
+		Object.assign(window, {
+			__ORYN_HOST__: { kind: "tauri", platform: "ios", bridge: 6 },
+			__TAURI_INTERNALS__: {
+				invoke: async (cmd: string) => {
+					if (/^host_(header|tab_bar|sink)_/.test(cmd))
+						throw new Error("native chrome off");
+					return cmd === "host_ready" ? { bridge: 6, visible: true } : null;
+				},
+			},
+		});
+	});
+	await page.goto("/settings");
+	await page.locator('a[href="/settings/privacy"]:visible').click();
+	await page.getByRole("button", { name: "撤回同意" }).first().click();
+	await page.getByTestId("confirm-ok").click();
+	const gate = page.getByRole("dialog", {
+		name: "AI 功能会把你的数据发给这些服务",
+	});
+	await expect(gate).toBeVisible();
+	await expect(dialog(page)).toHaveCount(1);
+	await settled(page);
+	await page.goBack();
+	await expect(page).toHaveURL(/\/settings$/);
+	await expect(gate).toBeVisible();
+	await gate.getByRole("button", { name: "不同意" }).click();
+	const declined = page.getByRole("dialog", {
+		name: "不同意就无法使用 AI 功能",
+	});
+	await expect(declined).toBeVisible();
+	await page.goForward();
+	await expect(page).toHaveURL(/\/settings\/privacy$/);
+	await page.goBack();
+	await expect(page).toHaveURL(/\/settings$/);
+	await expect(declined).toBeVisible();
+});
+
 test("手机上从侧栏打开、展开成宽屏再合上：返回不换页，问过才关，字还在", async ({
 	page,
 }) => {
@@ -171,8 +288,8 @@ test("手机上从侧栏打开、展开成宽屏再合上：返回不换页，�
 		await page.waitForTimeout(600);
 		await page.evaluate(() => history.back());
 		await page.waitForTimeout(400);
-		// 开合过后，侧栏自己压的那条在最上面：第一次退掉的是它，再退才问
-		if (i > 0) {
+		// 刚展开成宽屏时，侧栏留下的那条在最上面：第一次退掉的是它，再退才问
+		if (i === 1) {
 			await expect(goal).toHaveValue("展开也不能丢的目标");
 			await page.evaluate(() => history.back());
 		}

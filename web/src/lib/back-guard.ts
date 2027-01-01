@@ -215,8 +215,8 @@ function onLayerPop(e: PopStateEvent) {
 		if (recall) endRecall(top);
 		return;
 	}
-	// 不是主人按的：侧栏收起时带走了它，或已同意离开这一页
-	if (leaving || sidebarLeaving()) {
+	// 不是主人按的：侧栏收起时带走了它（只认同一页上的，更早的页也会留着侧栏的标记），或已同意离开这一页
+	if (leaving || (sidebarLeaving() && depth() === top.at)) {
 		for (const layer of layers) {
 			if (layer.id === null || layer.closed) continue;
 			hold(layer.id, -1);
@@ -232,6 +232,11 @@ function onLayerPop(e: PopStateEvent) {
 	}, RECALL_MS);
 	window.history.forward();
 }
+
+// 模块加载时就挂上，排在路由前面：`popstate` 直接派给 window，Chromium 按注册先后调用，用捕获也插不到前面。
+// 晚了路由已经换页，对话框和写的字都卸掉了。没有对话框开着时什么都不做。在 Node 里导入（构建与单测）时没有 window。
+if (typeof window !== "undefined")
+	window.addEventListener("popstate", onLayerPop);
 
 interface Watcher {
 	onclose: (() => void) | null;
@@ -292,18 +297,14 @@ export function useLayerBack(active: boolean, onBack: () => void): void {
 		};
 		// 刚关掉的那层正在退自己的标记：等退完再压，不然会被那一步带走
 		if (!popping) armLayer(layer);
-		// 捕获：先于路由、侧栏和页面的守卫
-		if (layers.length === 0) {
-			window.addEventListener("popstate", onLayerPop, true);
+		if (layers.length === 0)
 			window.addEventListener("keydown", noteEscape, true);
-		}
 		layers.push(layer);
 		const unwatch = watchBack(layer);
 		return () => {
 			unwatch();
 			layers.splice(layers.indexOf(layer), 1);
 			if (layers.length === 0) {
-				window.removeEventListener("popstate", onLayerPop, true);
 				window.removeEventListener("keydown", noteEscape, true);
 				if (recall) clearTimeout(recall);
 				recall = null;
