@@ -36,6 +36,17 @@ func (f *fixture) say(threadID string, steps ...string) {
 	}
 }
 
+func TestDonePushProse(t *testing.T) {
+	f := newFixture(t)
+	id := f.thread("断点续传")
+	f.say(id, "user", "![对比图](p.png)\n\n已支持 `Range`。", "advisor", "```mermaid\nflowchart LR\nA --> B\n```\n\n还有 [说明](notes.md)。")
+	f.done(id)
+	ns := f.notifications()
+	require.Len(t, ns, 1)
+	t.Logf("推送：%s", ns[0].Body)
+	require.Equal(t, "已支持 Range。\n补充：还有 说明。", ns[0].Body)
+}
+
 // 完成通知先写结论，再注明顾问提醒后的补充；结论很长时两者都在，总长不超。
 func TestDoneBodyKeepsConclusion(t *testing.T) {
 	long := strings.Repeat("改了一处。", 200)
