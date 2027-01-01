@@ -180,9 +180,17 @@ function useHideUnder(bar: RefObject<HTMLElement | null>): void {
 		const hide = () => {
 			show();
 			const top = el.getBoundingClientRect().top;
+			const under = (x: Element) => x.getBoundingClientRect().bottom > top + 1;
+			// 里面能滚的本来就露半截，还能滚上来看：不藏，在那条上面淡出
+			const panes = [body, ...body.querySelectorAll("*")].filter(
+				(x) =>
+					x.scrollHeight > x.clientHeight + 2 &&
+					/auto|scroll/.test(getComputedStyle(x).overflowY),
+			);
+			el.toggleAttribute("data-fade", panes.some(under));
 			for (const x of body.querySelectorAll<HTMLElement>("*")) {
 				const whole = x.matches(WHOLE) || x.childElementCount === 0;
-				if (!whole || x.getBoundingClientRect().bottom <= top + 1) continue;
+				if (!whole || !under(x) || panes.some((p) => p.contains(x))) continue;
 				x.style.visibility = "hidden";
 				hidden.push(x);
 			}
@@ -222,7 +230,7 @@ export function AnsweredBar({
 		<div
 			ref={ref}
 			data-ask-settled=""
-			className={`ask-swap absolute inset-x-0 bottom-0 flex items-center gap-2.5 rounded-b-[inherit] bg-panel font-medium text-fg text-sm ${className}`}
+			className={`ask-swap ask-answered absolute inset-x-0 bottom-0 flex items-center gap-2.5 rounded-b-[inherit] bg-panel font-medium text-fg text-sm ${className}`}
 		>
 			<Tick />
 			<p role="status" className="m-0 min-w-0 flex-1 truncate">

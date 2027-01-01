@@ -17,6 +17,15 @@
 .ask-swap {
 	animation: ask-in 220ms var(--ease) both;
 }
+/* 中间能滚的：在「你选了…」那条上面淡出，不齐刷刷切断一行字 */
+.ask-answered[data-fade]::before {
+	content: "";
+	position: absolute;
+	inset: auto 0 100%;
+	height: 32px;
+	pointer-events: none;
+	background: linear-gradient(to top, var(--panel), transparent);
+}
 @keyframes ask-in {
 	from {
 		opacity: 0;

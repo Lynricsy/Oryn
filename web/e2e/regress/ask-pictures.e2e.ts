@@ -286,6 +286,9 @@ for (const kind of ["wide", "tall"] as const)
 		await card.locator("[data-ask-option]").first().click();
 		const undo = card.locator("[data-ask-undo]");
 		await expect(undo).toBeVisible();
+		await expect(card.locator("[data-ask-settled] [role=status]")).toHaveText(
+			/^你选了：收成一行(?!.*library)/,
+		);
 		gate.resolve();
 		await expect(view(page, "照旧展开")).toBeAttached();
 		await page.waitForTimeout(600);

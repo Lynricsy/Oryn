@@ -10,7 +10,7 @@ import {
 	useState,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { optionParts } from "../../lib/ask-refs";
+import { optionName, optionParts } from "../../lib/ask-refs";
 import type { Answered, AskBody, Questions, Reply } from "../../lib/ask-view";
 import { useImeComposition } from "../../lib/ime";
 import type { AskQuestion } from "../../omp/types";
@@ -96,14 +96,16 @@ export function AskQuestions({
 			total > 1
 				? t("attention.ask.answeredAll", { count: total })
 				: first && !q.multi
-					? t("attention.ask.chose", { label: first })
+					? t("attention.ask.chose", { label: optionName(first) })
 					: t("attention.ask.sent"),
 			total > 1
 				? t("attention.ask.answeredAll", { count: total })
 				: over.text.trim()
 					? t("attention.held.wrote", { text: over.text.trim() })
 					: t("attention.ask.chose", {
-							label: over.selected.join(t("attention.held.sep")),
+							label: over.selected
+								.map(optionName)
+								.join(t("attention.held.sep")),
 						}),
 		);
 	};

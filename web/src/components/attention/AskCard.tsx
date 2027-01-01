@@ -15,6 +15,7 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
+import { optionName } from "../../lib/ask-refs";
 import {
 	type AskMark,
 	type AskView,
@@ -124,7 +125,7 @@ function formSaid(
 		return [all, all];
 	}
 	const chose = t("attention.ask.chose", {
-		label: labels.join(t("attention.held.sep")),
+		label: labels.map(optionName).join(t("attention.held.sep")),
 	});
 	if (text) return [sent, t("attention.held.wrote", { text })];
 	if (labels.length === 0) return [sent, sent];
@@ -208,11 +209,12 @@ function useFocusUndo(
 		const at = document.activeElement;
 		const lost = at === document.body || (covered && el.contains(at));
 		if (!own.current || !lost || picturesStore.getState().session) return;
-		el.querySelector<HTMLElement>(
-			covered
-				? "[data-ask-undo]"
-				: "[data-ask-picked], input:checked, [data-ask-option], textarea",
-		)?.focus({ preventScroll: true });
+		const to = covered
+			? ["[data-ask-undo]"]
+			: ["[data-ask-picked], input:checked", "[data-ask-option], textarea"];
+		to.map((x) => el.querySelector<HTMLElement>(x))
+			.find(Boolean)
+			?.focus({ preventScroll: true });
 	}, [card, covered]);
 	return {
 		onFocus: () => {
