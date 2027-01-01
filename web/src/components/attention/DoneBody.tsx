@@ -18,7 +18,7 @@ import {
 	useThreadResult,
 } from "../../api/thread-result-queries";
 import { workThreadPath } from "../../lib/bots";
-import { type HeldWhy, leftOpen } from "../../lib/done-work";
+import { canArchive, type HeldWhy, leftOpen } from "../../lib/done-work";
 import { useWorkerSubscription } from "../assistant/WorkerAsk";
 import { Bar, WorkerAppend } from "../assistant/worker-parts";
 import { Preview } from "../changes/TurnChangesCard";
@@ -390,9 +390,6 @@ export function DoneBody({
 			))}
 		</div>
 	);
-	// 归档不会停下正在跑的活，归了档它还在跑，做完也看不见；在等回答的一样。要归档去对话里
-	const archivable =
-		held !== "archived" && held !== "running" && held !== "waiting";
 	const replies = detail?.replies.filter((r) => r.text.trim()) ?? [];
 	return (
 		<div className="done-open flex min-w-0 flex-col gap-4">
@@ -453,7 +450,7 @@ export function DoneBody({
 				>
 					{t("inbox.done.openThread")}
 				</Link>
-				{archivable && (
+				{canArchive(held) && (
 					<Button
 						icon="archive"
 						className="pointer-coarse:h-11"

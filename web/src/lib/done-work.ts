@@ -87,6 +87,10 @@ export function heldWhy(t: Thread): HeldWhy {
 	return shownState(t.state, t.review) === "idle" ? "seen" : "running";
 }
 
+/** 归档不会停下正在跑的活，归了档它还在跑，做完也看不见；在等回答的一样。这两种要归档去对话里。 */
+export const canArchive = (held: HeldWhy | undefined): boolean =>
+	held !== "running" && held !== "waiting" && held !== "archived";
+
 /**
  * 缩成一行的几件：前几件和要留意的写完整。正在收起的不占名额，后一件随即补上；
  * 它自己保持收起前的样子（`was` 是上一次缩成一行的），不在收起时变高变矮。

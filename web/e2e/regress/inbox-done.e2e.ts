@@ -416,3 +416,136 @@ test("没有结论的照常列出；结论晚几秒到，行不长高，下面�
 	).toBeVisible();
 	await expect(row("升级编辑器组件").getByRole("alert")).toHaveCount(0);
 });
+
+test.describe("长按一条", () => {
+	const sheet = (page: Page) => page.locator(".float-sheet");
+	const item = (page: Page, name: string) =>
+		sheet(page).getByRole("button", { name, exact: true });
+	const line = (page: Page, id: string) =>
+		page.locator(`[data-done-row="${id}"]`);
+	const count = async (page: Page) =>
+		Number(
+			await page
+				.locator("[data-inbox-filter=ready]")
+				.textContent()
+				.then((s) => s?.replace(/\D/g, "")),
+		);
+
+	async function hold(page: Page, id: string) {
+		const r = await line(page, id).locator("[data-inbox-row]").boundingBox();
+		if (!r) throw new Error("没有位置");
+		const at = { x: r.x + 120, y: r.y + 14 };
+		const cdp = await page.context().newCDPSession(page);
+		await cdp.send("Input.dispatchTouchEvent", {
+			type: "touchStart",
+			touchPoints: [at],
+		});
+		await sheet(page).waitFor();
+		await cdp.send("Input.dispatchTouchEvent", {
+			type: "touchEnd",
+			touchPoints: [],
+		});
+		await cdp.detach();
+		await page.waitForTimeout(350);
+	}
+
+	const close = async (page: Page) => {
+		await page.keyboard.press("Escape");
+		await expect(sheet(page)).toHaveCount(0);
+	};
+
+	/** 第二块里：写完整的第一件和缩成一行的第一件 */
+	async function start(page: Page) {
+		await open(page);
+		const group = page.locator("[data-done-group]").nth(1);
+		await group.evaluate((el) => el.scrollIntoView());
+		await page.waitForTimeout(100);
+		const id = async (sel: string) =>
+			(await group.locator(sel).first().getAttribute("data-done-row")) ?? "";
+		return {
+			full: await id("[data-done-row]:not([data-brief])"),
+			brief: await id("[data-done-row][data-brief]"),
+		};
+	}
+
+	test.beforeEach(({ isMobile }) => {
+		test.skip(!isMobile, "电脑上是右键菜单");
+	});
+
+	for (const kind of ["full", "brief", "opened"] as const)
+		for (const act of ["标为已读", "归档"])
+			test(`${{ full: "三行的", brief: "一行的", opened: "点开着的" }[kind]}：面板出来时列表不动，点「${act}」收走这一条`, async ({
+				page,
+			}) => {
+				const ids = await start(page);
+				const id = kind === "brief" ? ids.brief : ids.full;
+				if (kind === "opened") {
+					await toggle(page, id).click();
+					await expect(page.locator("[data-done-reply] .md")).toBeVisible();
+				}
+				const n = await count(page);
+				const places = () =>
+					page
+						.locator("[data-done-row]")
+						.evaluateAll((els) =>
+							els.map((e) => Math.round(e.getBoundingClientRect().top)),
+						);
+				const before = await places();
+				await hold(page, id);
+				expect(await places()).toEqual(before);
+				if (kind !== "opened") await watch(page);
+				// 关掉再开一次：焦点还给顶上的筛选时，列表也不回顶
+				await close(page);
+				expect(await places()).toEqual(before);
+				await hold(page, id);
+				await item(page, act).click();
+				await expect(line(page, id)).toHaveCount(0);
+				await expect.poll(() => count(page)).toBe(n - 1);
+				await expect(sheet(page)).toHaveCount(0);
+				await page.waitForTimeout(300);
+				if (kind !== "opened")
+					expect(await pushedDown(page)).toBeLessThanOrEqual(1);
+			});
+
+	test("留在原处的：又开始跑、在等回答时面板和底下都不给「归档」，在别处看过的照旧给", async ({
+		page,
+	}) => {
+		await page.addInitScript(() => localStorage.setItem("oryn.debug", "1"));
+		const { full: id } = await start(page);
+		await toggle(page, id).click();
+		await expect(page.locator("[data-done-seen]")).toBeVisible();
+		for (const [change, why, given] of [
+			[{ state: "working" }, "又开始跑了", 0],
+			[{ state: "awaiting_input" }, "在等你回答", 0],
+			[{ state: "idle", unread: false }, "已标为看过", 1],
+		] as const) {
+			await page.evaluate(
+				([id, change]) => {
+					const { __orynMock: m } = globalThis as unknown as {
+						__orynMock: {
+							threads: Map<string, object>;
+							broadcast(m: object): void;
+							rev: number;
+						};
+					};
+					const t = { ...m.threads.get(id), ...change };
+					m.threads.set(id, t);
+					m.broadcast({
+						type: "index.patch",
+						rev: ++m.rev,
+						upsert: [t],
+						remove: [],
+					});
+				},
+				[id, change] as const,
+			);
+			await expect(line(page, id).getByText(why)).toBeVisible();
+			await expect(
+				line(page, id).getByRole("button", { name: "归档", exact: true }),
+			).toHaveCount(given);
+			await hold(page, id);
+			await expect(item(page, "归档")).toHaveCount(given);
+			await close(page);
+		}
+	});
+});

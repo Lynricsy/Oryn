@@ -18,6 +18,7 @@ import type { ThreadResult } from "../../api/thread-result-queries";
 import { botPath, PRIMARY_BOT_ID, workThreadPath } from "../../lib/bots";
 import { useContextTarget } from "../../lib/context-menu/registry";
 import {
+	canArchive,
 	DONE_LONG,
 	type DoneDay,
 	type DoneFrom,
@@ -42,11 +43,12 @@ import { showToast } from "../../state/toasts";
 import { useBotName } from "../assistant/bot-name";
 import { prIcon, prStatusText } from "../github/PrChip";
 import { ThreadFace, useThreadFace } from "../rail/thread-face";
+import { threadPanel } from "../thread/thread-panel";
 import { threadRowGroups } from "../thread/thread-row-menu";
 import { Badge, ProjectBadge } from "../ui/data";
 import { AssistantAvatar } from "../ui/IdentityAvatar";
 import { Icon } from "../ui/icons";
-import { describeError } from "../ui/primitives";
+import { describeError, type MenuItem } from "../ui/primitives";
 import { UserAvatar } from "../ui/UserAvatar";
 import { DoneBody, filesText, Lines } from "./DoneBody";
 import { useBlocks } from "./use-blocks";
@@ -305,19 +307,19 @@ function settle(
 
 const heightOf = (el: Element) => el.getBoundingClientRect().height;
 
-/** 这一条离开时从当下的高度收到底，连同行间那条线。 */
+/** 这一条离开时从当下的高度（连同行间那条线）收到底。 */
 function useFold(ref: RefObject<HTMLElement | null>, leaving: boolean): void {
 	useLayoutEffect(() => {
 		const el = ref.current;
 		if (!leaving || !el) return;
 		const height = `${heightOf(el)}px`;
-		const line = getComputedStyle(el).borderBottomWidth || "0px";
 		// 画面更新前再动手：几百条一起走时先量完所有的高度，不然每量一条都要重新排一遍版
 		queueMicrotask(() =>
 			settle(
 				el,
 				[
-					{ height, borderBottomWidth: line, opacity: 1, overflow: "clip" },
+					// 行间那条线一开始就去掉：边框不足 1 像素也占 1 像素，收到底时会把下面的行顶一下
+					{ height, borderBottomWidth: "0px", opacity: 1, overflow: "clip" },
 					{
 						height: "0px",
 						borderBottomWidth: "0px",
@@ -502,7 +504,22 @@ export const DoneRow = memo(function DoneRow({
 	};
 	const ctxRef = useContextTarget<HTMLDivElement>({
 		items: () =>
-			threadRowGroups(thread, { to: workThreadPath(thread), navigate, t }),
+			// 看完和归档走这一行自己的：点开着的也当场收走，计数和动画与点圆钩一样
+			threadRowGroups(thread, { to: workThreadPath(thread), navigate, t }).map(
+				(g) => ({
+					...g,
+					items: g.items.flatMap((i): MenuItem[] => {
+						if (i.key === "unread" && thread.unread)
+							return [{ ...i, onSelect: () => void acts.seen([thread]) }];
+						if (i.key === "archive" && !thread.archivedAt)
+							return canArchive(item.held)
+								? [{ ...i, onSelect: () => acts.archive(thread) }]
+								: [];
+						return [i];
+					}),
+				}),
+			),
+		panel: () => threadPanel(thread, t),
 	});
 	const title = parseTitleCard(thread.title).text || t("thread.untitled");
 	// 有这次的记录就只认它：停下时没说话的，完成通知里留着的是上一轮的话
