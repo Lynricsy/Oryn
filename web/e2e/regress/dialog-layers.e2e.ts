@@ -21,7 +21,9 @@ const ui = (page: Page, act: "sidebar" | "files" | "open") =>
 
 const sheet = (page: Page) => page.locator(".float-sheet:not([data-ghost] *)");
 const dialog = (page: Page) =>
-	page.locator("[role=dialog]:not([data-ghost] *)").filter({ visible: true });
+	page
+		.locator("[role=dialog][aria-modal=true]:not([data-ghost] *)")
+		.filter({ visible: true });
 /** 顶上没有拦后退的标记，也没有开着的对话框 */
 const settled = (page: Page) =>
 	expect
@@ -192,4 +194,63 @@ test("在线程里删掉它自己：跳走以后再按返回，没有空的一�
 	await page.getByTestId("confirm-ok").click();
 	await expect(page).not.toHaveURL(new RegExp(THREAD));
 	await expect(dialog(page)).toHaveCount(0);
+});
+
+test("付款正在提交：返回不关也不换页，交完自己收", async ({ page }) => {
+	await visit(page, "/settings/payments");
+	await page.getByRole("button", { name: "安装" }).first().click();
+	// 把提交压住，等返回按过了再放
+	await page.evaluate(() => {
+		const send = window.fetch;
+		const w = window as unknown as { release: () => void };
+		const held = new Promise<void>((done) => {
+			w.release = done;
+		});
+		window.fetch = async (input, init) => {
+			const url = input instanceof Request ? input.url : String(input);
+			if (url.includes("alipay/wallet")) await held;
+			return send(input, init);
+		};
+	});
+	const bind = page.getByRole("button", { name: "输入授权码" });
+	await expect(bind).toBeEnabled({ timeout: 20_000 });
+	await bind.click();
+	await dialog(page).getByRole("textbox").fill("123456");
+	const submit = dialog(page).getByRole("button", { name: "提交" });
+	await submit.click();
+	await expect(submit).toBeDisabled();
+	for (let i = 0; i < 2; i++) {
+		await page.evaluate(() => history.back());
+		await page.waitForTimeout(300);
+		await expect(dialog(page)).toHaveCount(1);
+		await expect(page).toHaveURL(/\/settings\/payments$/);
+	}
+	await page.evaluate(() =>
+		(window as unknown as { release: () => void }).release(),
+	);
+	await expect(dialog(page)).toHaveCount(0);
+	await settled(page);
+	await page.goBack();
+	await expect(page).toHaveURL(/\/projects$/);
+});
+
+test("从 Bot 侧栏打开建议：返回关建议，侧栏还在", async ({ page }) => {
+	await visit(page, "/assistant/b/bot_primary");
+	await page
+		.getByRole("button", { name: /打开侧栏/ })
+		.first()
+		.click();
+	const row = page
+		.locator("button")
+		.filter({ hasText: "webapp#142", visible: true })
+		.first();
+	await row.click();
+	await expect(dialog(page)).toHaveCount(1);
+	await page.waitForTimeout(300);
+	await page.goBack();
+	await expect(dialog(page)).toHaveCount(0);
+	await expect(row).toBeVisible();
+	await page.goBack();
+	await expect(row).toBeHidden();
+	await expect(page).toHaveURL(/bot_primary$/);
 });
