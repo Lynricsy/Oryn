@@ -121,6 +121,19 @@ func (l observerList) InputRequested(ev InputEvent) {
 	}
 }
 
+// 不重发 InputRequested：协调者已经收到过这次提问。
+func (s *Service) askRecognizedLocked(t *thread, id string) {
+	if _, host := t.hostUI[id]; host {
+		return
+	}
+	ev := InputEvent{ThreadID: t.id, RequestID: id, Frame: t.live.pendingUI[id].frame, Ask: true}
+	for _, o := range *s.obs.Load() {
+		if a, ok := o.(interface{ AskRecognized(InputEvent) }); ok {
+			a.AskRecognized(ev)
+		}
+	}
+}
+
 func (l observerList) InputResolved(threadID, requestID string) {
 	l.inputResolved(threadID, requestID, "")
 }

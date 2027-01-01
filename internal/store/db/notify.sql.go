@@ -841,6 +841,25 @@ func (q *Queries) MarkAllNotificationsRead(ctx context.Context, now int64) (int6
 	return result.RowsAffected()
 }
 
+const markAskNotification = `-- name: MarkAskNotification :execrows
+UPDATE notifications SET request = ?1
+WHERE id = ?2 AND thread_id IS NOT NULL AND kind = 'input' AND resolved_at IS NULL AND request = ?3
+`
+
+type MarkAskNotificationParams struct {
+	Marked   *string `json:"marked"`
+	ID       string  `json:"id"`
+	Original *string `json:"original"`
+}
+
+func (q *Queries) MarkAskNotification(ctx context.Context, arg MarkAskNotificationParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, markAskNotification, arg.Marked, arg.ID, arg.Original)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const markNotificationRead = `-- name: MarkNotificationRead :execrows
 UPDATE notifications SET read_at = CAST(?1 AS INTEGER) WHERE id = ?2 AND read_at IS NULL
 `
