@@ -309,7 +309,31 @@
 		"waitingThreads": "等你的线程",
 		"moreThreads_one": "还有 {{count}} 个线程",
 		"moreThreads_other": "还有 {{count}} 个线程",
-		"showFewer": "收起"
+		"showFewer": "收起",
+		"n": {
+			"wait": "{{count}} 等你",
+			"err": "{{count}} 出错",
+			"run": "{{count}} 在跑",
+			"new": "{{count}} 没看",
+			"push": "{{count}} 条没推送"
+		},
+		"jumpTo": "跳到{{label}}",
+		"restCount": "其余 {{count}} 条",
+		"threadCount_one": "{{count}} 条",
+		"threadCount_other": "{{count}} 条",
+		"moreAsks": "还有 {{count}} 件",
+		"noThreadsHere": "没有线程",
+		"ranTimes_one": "跑过 {{count}} 次",
+		"ranTimes_other": "跑过 {{count}} 次",
+		"muted": "已静音",
+		"childrenDone": "派出 {{count}} 条，做完 {{done}} 条",
+		"backTo": "回到「{{name}}」",
+		"backPage": "回到刚才的页面",
+		"chat": "对话",
+		"back": "返回",
+		"newThreadShort": "新线程",
+		"waited": "已等 {{d}}",
+		"asking": "在等你回答"
 	},
 	"hoverCard": {
 		"project": "项目",

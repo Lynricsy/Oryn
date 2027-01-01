@@ -520,6 +520,7 @@ export function ActionSheet({
 	};
 	return (
 		<Dialog
+			onBackKey={onBack && (() => leave(onBack))}
 			open={open}
 			onClose={onClose}
 			title={title}

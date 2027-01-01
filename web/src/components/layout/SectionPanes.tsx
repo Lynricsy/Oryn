@@ -18,19 +18,28 @@ import {
 	SECTION_ORDER,
 	type SectionId,
 } from "../../lib/sections";
+import { useUi } from "../../state/ui";
 import { AssistantPane } from "./AssistantPane";
 import { HoverCardHost } from "./hover-card/HoverCardHost";
 import { MorePane } from "./MorePane";
 import { ProjectsPane } from "./ProjectsPane";
+import {
+	PhoneBotsPane,
+	PhoneMorePane,
+	PhoneProjectsPane,
+} from "./phone/PhonePanes";
+import { PhoneThreadsPane } from "./phone/PhoneThreads";
 import { ThreadsPane } from "./ThreadsPane";
 import { SectionPreview, useSection } from "./useSection";
 
 const Pane = memo(function Pane({
 	id,
 	active,
+	phone,
 }: {
 	id: SectionId;
 	active: boolean;
+	phone: boolean;
 }): ReactNode {
 	// 助手侧栏还承接跨区的「展开并滚入视野」操作，不能等切换完才订阅它。
 	const reveal = useBotWorkersReveal();
@@ -38,6 +47,18 @@ const Pane = memo(function Pane({
 	if (!visited) {
 		if (!active && !(id === "assistant" && reveal)) return null;
 		setVisited(true);
+	}
+	if (phone) {
+		switch (id) {
+			case "threads":
+				return <PhoneThreadsPane active={active} />;
+			case "assistant":
+				return <PhoneBotsPane active={active} />;
+			case "projects":
+				return <PhoneProjectsPane active={active} />;
+			case "more":
+				return <PhoneMorePane active={active} />;
+		}
 	}
 	switch (id) {
 		case "threads":
@@ -51,10 +72,17 @@ const Pane = memo(function Pane({
 	}
 });
 
-export function SectionPanes(): ReactNode {
+/** `phone`：手机整页侧栏的画法（按块、大图标）。 */
+export function SectionPanes({
+	phone = false,
+}: {
+	phone?: boolean;
+}): ReactNode {
 	const { t } = useTranslation();
 	const section = useSection();
-	const selected = useContext(SectionPreview) ?? section;
+	const picked = useUi((s) => s.phoneSection);
+	const preview = useContext(SectionPreview);
+	const selected = picked ?? preview ?? section;
 	return (
 		<HoverCardHost
 			data-testid="section-panes"
@@ -79,7 +107,7 @@ export function SectionPanes(): ReactNode {
 							aria-label={t(SECTION_LABEL_KEYS[id])}
 							className="section-pane flex min-w-0 flex-col"
 						>
-							<Pane id={id} active={id === section} />
+							<Pane id={id} active={id === (picked ?? section)} phone={phone} />
 						</section>
 					);
 				})}

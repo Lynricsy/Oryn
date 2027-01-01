@@ -1254,6 +1254,7 @@ export const Transcript = memo(function Transcript({
 			cancelJump();
 			if (top === null) return;
 			if (!auto) {
+				tapped.current = key;
 				if (foldOpen(key)) opened.current.delete(key);
 				else opened.current.add(key);
 			}
@@ -1551,6 +1552,10 @@ export const Transcript = memo(function Transcript({
 	const resume = useRef(false);
 	/** 收起以后内容有多高：长过它才算来了新内容，才接着跟 */
 	const calmH = useRef(0);
+	/** 正在收的是主人自己点的：他看着那一行，没有新内容就不动。自己收起的（想完了、跑完了）收完就接着跟 */
+	const byHand = useRef(false);
+	/** 主人刚点的那一行 */
+	const tapped = useRef<string | null>(null);
 	/** 返回还剩多少留白 */
 	const trimSlack = useRef((_grow: number): number => 0);
 	const virtualizer = useVirtualizer({
@@ -1836,9 +1841,13 @@ export const Transcript = memo(function Transcript({
 		if (next !== slackNow.current) setSlack(next);
 		if (!resume.current || folding.current > 0) return next;
 		const bare = content - insetRef.current;
+		const grown = bare - calmH.current;
 		calmH.current = Math.min(calmH.current, bare);
-		// 不到半行的差别是取整，不是新内容
-		if (next > 0 || bare - calmH.current < 8) return next;
+		if (next > 0) return next;
+		// 不到半行的差别是取整，不是新内容。底下还有没露出来的，也接着跟：新内容和收起挤在同一次更新里时，收起那一刻的
+		// 高度已经算上了它；还没收完这一轮就停了，过程收成一行，总高反而变矮。等「又长高」就再也等不到
+		const below = need < -1 && (!byHand.current || grown <= -8);
+		if (grown < 8 && !below) return next;
 		resume.current = false;
 		foldAnchor.current = null;
 		stick.current = true;
@@ -1922,14 +1931,13 @@ export const Transcript = memo(function Transcript({
 					e.preventDefault();
 					// 没人点、自己收的（想完了、命令跑完了）：正跟着底时也先按住这一行，不然会追着留白把整段推上去；
 					// 新内容把留白填满以后接着跟
-					if (stick.current) {
-						const head =
-							frame.querySelector<HTMLElement>("[data-fold-key]") ??
-							frame.parentElement?.querySelector<HTMLElement>(
-								"[data-fold-key]",
-							);
-						if (head?.dataset.foldKey) holdFold(head.dataset.foldKey, true);
-					}
+					const key = (
+						frame.querySelector<HTMLElement>("[data-fold-key]") ??
+						frame.parentElement?.querySelector<HTMLElement>("[data-fold-key]")
+					)?.dataset.foldKey;
+					if (stick.current && key) holdFold(key, true);
+					byHand.current = key !== undefined && key === tapped.current;
+					tapped.current = null;
 					folding.current += delta;
 					resume.current =
 						followed.current && ![...opened.current].some(foldOpen);
