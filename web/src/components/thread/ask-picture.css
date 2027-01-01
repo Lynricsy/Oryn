@@ -1,0 +1,120 @@
+/*
+ * 提问卡里的图（AskPicture）。载入前按宽图留位置；框的比例不跟着图变，同一种形状的图载入后不顶走下面的选项。
+ * data-shape：wait 还没载入，wide / tall 横竖，small / strip 小图与长条照原样，none 读不到。
+ */
+.ask-pic {
+	--pic-width: 100%;
+	--pic-ratio: 16 / 10;
+	--pic-height: min(28rem, 60dvh);
+	position: relative;
+	display: block;
+	flex: 1 0 100%;
+	min-width: 0;
+	max-width: 100%;
+}
+.ask-pic[data-shape="tall"] {
+	--pic-ratio: 1 / 2;
+	flex: 1 1 8rem;
+	max-width: 13rem;
+}
+/* 输入框上方的卡片矮，里面自己滚：一张图不超过滚动区，不滚也看得全 */
+[data-card-scroll] .ask-pic {
+	--pic-height: min(28rem, 36dvh);
+}
+[data-ask-tiles] .ask-pic[data-shape="tall"] {
+	max-width: none;
+}
+.ask-pic:is([data-shape="small"], [data-shape="strip"]) {
+	--pic-width: auto;
+	--pic-ratio: auto;
+	flex: 0 1 auto;
+	width: fit-content;
+}
+.ask-pic :is(.md-embed-block > img, .ask-pic-img, [data-pending]) {
+	box-sizing: border-box;
+	display: block;
+	width: var(--pic-width);
+	height: auto;
+	max-width: 100%;
+	max-height: var(--pic-height);
+	aspect-ratio: var(--pic-ratio);
+	object-fit: scale-down;
+	border: 1px solid var(--line);
+	border-radius: var(--r-sm);
+	background: var(--bg-inset);
+}
+.ask-pic
+	:is(.md-embed-block > img, .ask-pic-img):is(
+		[src^="data:image/svg"],
+		[src*=".svg"]
+	) {
+	object-fit: contain;
+}
+.ask-pic [data-pending] {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+}
+.ask-pic:is(
+		[data-shape="wide"],
+		[data-shape="tall"],
+		[data-shape="small"],
+		[data-shape="strip"]
+	)
+	:is(img, [role="img"]) {
+	cursor: zoom-in;
+}
+/* 盖在图上的按钮只给键盘和读屏：点按落在图上，长按、右键仍是图自己的菜单 */
+.ask-pic-open {
+	position: absolute;
+	inset: 0;
+	display: flex;
+	align-items: flex-end;
+	justify-content: flex-end;
+	padding: 6px;
+	border-radius: var(--r-sm);
+	pointer-events: none;
+}
+.ask-pic-open > span {
+	display: grid;
+	place-items: center;
+	width: 20px;
+	height: 20px;
+	border-radius: 6px;
+	background: color-mix(in oklab, var(--panel) 72%, transparent);
+	color: var(--text-muted);
+	opacity: 0.7;
+	transition: opacity 150ms var(--ease);
+}
+.ask-pic:hover .ask-pic-open > span {
+	opacity: 1;
+}
+.ask-pic-open:focus-visible {
+	outline: 2px solid var(--ring);
+	outline-offset: 2px;
+}
+/* 并排时几个选项的文字长短不一：文字都从顶上开始，图的上沿仍对齐 */
+[data-ask-tiles="beside"] > *,
+[data-ask-tiles="beside"] > .tv-ask-opt > .tv-ask-opt-text {
+	display: flex;
+	flex-direction: column;
+}
+[data-ask-tiles="beside"] > .tv-ask-opt {
+	flex-direction: row;
+}
+[data-ask-tiles="beside"] > .tv-ask-opt > .tv-ask-opt-text {
+	align-self: stretch;
+}
+[data-ask-tiles="beside"] [data-ask-option] {
+	align-items: flex-start;
+}
+[data-ask-tiles="beside"] [data-ask-option-media] {
+	margin-top: auto;
+}
+/* 答完后的记录：带图的选项占满一行，图才放得大 */
+.tv-ask-opts > .tv-ask-opt:has([data-ask-option-media]) {
+	width: 100%;
+}
+.tv-ask-opt:has([data-ask-option-media]) > .tv-ask-opt-text {
+	flex: 1;
+}
