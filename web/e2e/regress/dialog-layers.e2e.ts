@@ -218,14 +218,22 @@ test("浏览器有 CloseWatcher：系统返回只关最上面一层，Esc 不多
 		page.evaluate(() =>
 			(window as unknown as { systemBack: () => void }).systemBack(),
 		);
+	// 按 Esc 时浏览器也会叫响它
+	await page.addInitScript(() => {
+		addEventListener("keydown", (e) => {
+			if (e.key === "Escape")
+				(window as unknown as { systemBack: () => void }).systemBack();
+		});
+	});
 	await visit(page, "/automations");
 	await page.locator("article[data-schedule] h3 button").first().click();
 	const text = dialog(page).getByRole("textbox").last();
 	await text.fill("改到一半的内容");
-	for (let i = 0; i < 2; i++) {
-		await back();
+	for (const step of [back, () => page.keyboard.press("Escape")]) {
+		await step();
 		await expect(dialog(page)).toHaveCount(2);
-		await back();
+		await page.waitForTimeout(200);
+		await step();
 		await expect(dialog(page)).toHaveCount(1);
 		await expect(text).toHaveValue("改到一半的内容");
 	}
