@@ -1,6 +1,6 @@
 /** 公开作品的卡：缩略图只认要公开的那一版，别的版本顶上来的不显示。 */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, waitFor } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import "../../i18n";
 import { AskExhibit } from "./AskExhibit";
@@ -46,4 +46,28 @@ it.each([
 	await new Promise((r) => setTimeout(r, 20));
 	expect(v.img()).toBeNull();
 	expect(v.icon()).not.toBeNull();
+});
+
+it("连服务：没有 URL.canParse（Safari 17 以前）也写出主机名，地址解析不了时写原文", () => {
+	// jsdom 环境的 URL 从父类继承 canParse，删不掉，用 undefined 遮住
+	vi.stubGlobal(
+		"URL",
+		class extends URL {
+			static override canParse = undefined as never;
+		},
+	);
+	render(
+		<QueryClientProvider client={new QueryClient()}>
+			<AskExhibit
+				show={{
+					is: "link",
+					name: "Linear",
+					url: "https://mcp.linear.app/mcp",
+				}}
+			/>
+			<AskExhibit show={{ is: "link", name: "坏地址", url: "not a url" }} />
+		</QueryClientProvider>,
+	);
+	expect(screen.getByText("mcp.linear.app")).toBeInTheDocument();
+	expect(screen.getByText("not a url")).toBeInTheDocument();
 });

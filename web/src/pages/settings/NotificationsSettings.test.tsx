@@ -491,7 +491,14 @@ describe("NotificationsSettings 此设备", () => {
 		);
 	});
 
-	it("官方推送网关的订阅：说明里写明网关主机名", async () => {
+	it("官方推送网关的订阅：说明里写明网关主机名（没有 URL.canParse 的 Safari 16 也不报错）", async () => {
+		// jsdom 环境的 URL 从父类继承 canParse，删不掉，用 undefined 遮住
+		vi.stubGlobal(
+			"URL",
+			class extends URL {
+				static override canParse = undefined as never;
+			},
+		);
 		mount();
 		const remove = await screen.findAllByRole("button", { name: "移除订阅" });
 		const tips = remove.flatMap((b) =>
