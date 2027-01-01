@@ -60,6 +60,7 @@ import { PRIMARY_BOT_ID } from "../../lib/bots";
 import { confirmAction } from "../../lib/confirm";
 import { useSettle } from "../../lib/dialog-draft";
 import { formatDateTime } from "../../lib/format";
+import { usePhone } from "../../lib/landscape";
 import { modelSelector } from "../../lib/model-picker";
 import { rovingKeys } from "../../lib/roving";
 import {
@@ -851,7 +852,8 @@ function ScheduleForm({
 		)
 			onClose();
 	};
-	useBackGuard(guarded, () => void leave());
+	// 手机上由对话框自己接返回
+	useBackGuard(!usePhone() && guarded, () => void leave());
 	/** 丢弃草稿，以最新定义重建表单。 */
 	const reload = () => {
 		const fresh = initialState(existing, target);

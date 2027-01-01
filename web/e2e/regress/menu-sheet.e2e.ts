@@ -156,3 +156,37 @@ test("从面板去别的页，返回一次就回来", async ({ page }) => {
 	await page.goBack();
 	await expect(page).toHaveURL(/\/artifacts$/);
 });
+
+for (const [key, title] of [
+	["rename", "改名"],
+	["labels", "标签"],
+	["delete", /^删除线程/],
+] as const)
+	test(`从面板点「${key}」开的对话框，不会被面板收掉时退的那步历史带走`, async ({
+		page,
+	}) => {
+		await holdThread(page);
+		await sheet(page).locator(`[data-menu-key=${key}]`).click();
+		await expect(sheet(page)).toHaveCount(0);
+		// 等面板那条标记弹完
+		await page.waitForTimeout(500);
+		await expect(
+			page.getByRole("dialog").getByRole("heading", { name: title }),
+		).toBeVisible();
+	});
+
+test("从面板去别的页来回两遍：再按一次返回就离开，不留空的一步", async ({
+	page,
+}) => {
+	await page.goto("/projects");
+	await page.goto("/artifacts");
+	for (let i = 0; i < 2; i++) {
+		await page.getByTestId("artifact-menu").first().click();
+		await sheet(page).locator("[data-menu-key=history]").click();
+		await expect(page).toHaveURL(/history=1/);
+		await page.goBack();
+		await expect(page).toHaveURL(/\/artifacts$/);
+	}
+	await page.goBack();
+	await expect(page).toHaveURL(/\/projects$/);
+});

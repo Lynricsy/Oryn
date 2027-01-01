@@ -3,6 +3,7 @@
  * 全局同时只有一个；新的请求会先把还开着的那个按取消结算。宿主见 `components/ui/ConfirmHost.tsx`（挂在 App 根上）。
  */
 import { createStore } from "zustand/vanilla";
+import { closeTopLayer } from "./back-guard";
 
 export interface ConfirmRequest {
 	/** 问句，作对话框标题（可换行） */
@@ -25,7 +26,8 @@ export const confirmStore = createStore<{ pending: PendingConfirm | null }>(
 
 export function confirmAction(request: ConfirmRequest): Promise<boolean> {
 	return new Promise((resolve) => {
-		settleConfirm(false);
+		// 换一件事问：对话框没关，历史不动
+		confirmStore.getState().pending?.resolve(false);
 		confirmStore.setState({ pending: { ...request, resolve } });
 	});
 }
@@ -35,5 +37,6 @@ export function settleConfirm(ok: boolean): void {
 	const pending = confirmStore.getState().pending;
 	if (!pending) return;
 	confirmStore.setState({ pending: null });
-	pending.resolve(ok);
+	// 结果要等它的历史标记退完再给：接下来可能跳走，或下面那层接着退
+	closeTopLayer(() => pending.resolve(ok));
 }

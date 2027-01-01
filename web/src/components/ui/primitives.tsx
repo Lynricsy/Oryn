@@ -22,6 +22,7 @@ import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { ApiError, type Schemas, type ThreadState } from "../../api/client";
 import { diagnoseFailure, type Failure } from "../../lib/action-error";
+import { useLayerBack } from "../../lib/back-guard";
 import { confirmDiscard } from "../../lib/dialog-draft";
 import { isImeKeyEvent } from "../../lib/ime";
 import { isPhone } from "../../lib/landscape";
@@ -358,6 +359,7 @@ export function Dialog({
 	bodyTestId,
 	float,
 	unsaved,
+	onBackKey,
 }: {
 	open: boolean;
 	onClose?: () => void;
@@ -387,6 +389,8 @@ export function Dialog({
 	 * 正文里另有自己状态的部分（不算进这个值的）要自己标 `data-unsaved`。
 	 */
 	unsaved?: boolean;
+	/** 手机上按返回键时做什么（如先退回对话框里的上一页）；不给就和右上角关闭一样 */
+	onBackKey?: (() => void) | undefined;
 }) {
 	const { t } = useTranslation();
 	const hostRef = useRef<HTMLDivElement>(null);
@@ -409,6 +413,17 @@ export function Dialog({
 	onCloseRef.current = onClose;
 	const requestCloseRef = useRef(requestClose);
 	requestCloseRef.current = requestClose;
+	useLayerBack(open, () => {
+		// 里面还开着菜单：先收菜单
+		if (hostRef.current?.querySelector("[data-floating]:popover-open")) {
+			hostRef.current.dispatchEvent(
+				new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+			);
+			return;
+		}
+		if (onBackKey) onBackKey();
+		else requestCloseRef.current();
+	});
 	// 触发者要在提交之前取：内容里的 autoFocus 在子元素提交时就抢走焦点，早于下面的 layout effect。
 	// 打开那次渲染里记下（关闭时清掉），对话框随打开才挂载（`open` 恒为 true）也成立。
 	const openerRef = useRef<HTMLElement | null | undefined>(undefined);

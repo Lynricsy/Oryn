@@ -1,6 +1,5 @@
 /** 手机上的操作面板（打开时才挂载）：把一份菜单项按 `PanelSpec` 摆进浮起来的底座；子菜单在面板里翻页。返回键先退一页，再关面板。 */
 import { type ReactNode, useState } from "react";
-import { useBackClose } from "../../lib/back-guard";
 import { ActionPanel, ActionSheet, type PanelAction } from "./ActionPanel";
 import { Icon } from "./icons";
 import { blocksOf, layoutPanel, type PanelSpec } from "./menu-panel";
@@ -57,11 +56,6 @@ export function MenuSheet({
 	// 只存 key：翻进去以后这一页的内容仍跟着最新的菜单项走
 	const [sub, setSub] = useState<string | null>(null);
 	const page = items.find((i) => i.key === sub && i.children);
-	useBackClose(() => {
-		if (page) setSub(null);
-		else onClose();
-		return page !== undefined;
-	});
 	const act = (i: MenuItem) => actionOf(i, setSub);
 	const { tiles, groups, tail } = layoutPanel(items, spec);
 	return (

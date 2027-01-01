@@ -23,6 +23,7 @@ import {
 import { useBackGuard } from "../../lib/back-guard";
 import { roomPath } from "../../lib/bots";
 import { confirmDiscard, sameDraft, useSettle } from "../../lib/dialog-draft";
+import { usePhone } from "../../lib/landscape";
 import { showToast } from "../../state/toasts";
 import { closeOnCompact } from "../layout/pane-parts";
 import { AssistantAvatar } from "../ui/IdentityAvatar";
@@ -186,7 +187,8 @@ export function CreateRoomDialog({
 		if (create.isPending) return;
 		if (!dirty || (await confirmDiscard(t))) close();
 	};
-	useBackGuard(guarded, () => void leave());
+	// 手机上由对话框自己接返回
+	useBackGuard(!usePhone() && guarded, () => void leave());
 	const submit = () => {
 		if (!valid || create.isPending) return;
 		create.mutate(

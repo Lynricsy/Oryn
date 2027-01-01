@@ -49,6 +49,27 @@ export function isPhone(): boolean {
 	);
 }
 
+/** 共用一个监听：各处在同一次更新里一起换，拦返回的从页面守卫交给对话框时中间不空着。 */
+const phoneWatchers = new Set<() => void>();
+const phoneChanged = () => {
+	for (const cb of phoneWatchers) cb();
+};
+
+function watchPhone(cb: () => void): () => void {
+	if (phoneWatchers.size === 0) window.addEventListener("resize", phoneChanged);
+	phoneWatchers.add(cb);
+	return () => {
+		phoneWatchers.delete(cb);
+		if (phoneWatchers.size === 0)
+			window.removeEventListener("resize", phoneChanged);
+	};
+}
+
+/** 同 {@link isPhone}，窗口大小变了（折叠屏开合）跟着变。 */
+export function usePhone(): boolean {
+	return useSyncExternalStore(watchPhone, isPhone, () => false);
+}
+
 /** 还给系统：解开方向，退出由 {@link turnTo} 进的全屏。 */
 export function turnBack() {
 	if (!canTurn()) return;

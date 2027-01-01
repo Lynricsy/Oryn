@@ -1,0 +1,195 @@
+/**
+ * 手机上开着对话框时按返回：只关最上面那一层，下面的侧栏、文件页和当前页都不动；没保存的先问；正在提交的不动；
+ * 一层一层退，没有空按。用真的浏览器历史走。
+ */
+import { expect, type Page, test } from "@playwright/test";
+
+const THREAD = "T-0193a1b2-0000-7000-8000-00000000a001";
+
+test.beforeEach(({ hasTouch }) => {
+	test.skip(!hasTouch, "只管手机");
+});
+
+const ui = (page: Page, act: "sidebar" | "files" | "open") =>
+	page.evaluate(async (a) => {
+		const m = await import("/src/state/ui.ts" as string);
+		const s = m.uiStore.getState();
+		if (a === "sidebar") s.toggleSidebar();
+		if (a === "files") s.openPanel("files");
+		return m.uiStore.getState().sidebarOpen as boolean;
+	}, act);
+
+const sheet = (page: Page) => page.locator(".float-sheet:not([data-ghost] *)");
+const dialog = (page: Page) =>
+	page.locator("[role=dialog]:not([data-ghost] *)").filter({ visible: true });
+/** 顶上没有拦后退的标记，也没有开着的对话框 */
+const settled = (page: Page) =>
+	expect
+		.poll(() => page.evaluate(() => history.state?.orynBackGuard ?? null))
+		.toBeNull();
+
+async function hold(page: Page, selector: string) {
+	const el = page.locator(selector).filter({ visible: true }).first();
+	await el.scrollIntoViewIfNeeded();
+	const box = await el.boundingBox();
+	if (!box) throw new Error(`${selector} 不可见`);
+	const cdp = await page.context().newCDPSession(page);
+	const touchPoints = [
+		{ x: box.x + Math.min(box.width / 2, 90), y: box.y + box.height / 2 },
+	];
+	await cdp.send("Input.dispatchTouchEvent", {
+		type: "touchStart",
+		touchPoints,
+	});
+	await sheet(page).waitFor();
+	await cdp.send("Input.dispatchTouchEvent", {
+		type: "touchEnd",
+		touchPoints: [],
+	});
+	await cdp.detach();
+}
+
+/** 先到「项目」，再到要测的页：退过头就会落回「项目」。 */
+async function visit(page: Page, url: string) {
+	await page.goto("/projects");
+	await page.goto(url);
+}
+
+test("从侧栏长按改名：返回关对话框，再返回收侧栏，再返回才离开", async ({
+	page,
+}) => {
+	await visit(page, "/");
+	await page
+		.locator(`a[href="/t/${THREAD}"]`)
+		.first()
+		.waitFor({ state: "attached" });
+	await ui(page, "sidebar");
+	await page.waitForTimeout(500);
+	for (const key of ["rename", "labels", "delete"]) {
+		await hold(page, `a[href="/t/${THREAD}"]`);
+		await sheet(page).locator(`[data-menu-key=${key}]`).click();
+		await expect(sheet(page)).toHaveCount(0);
+		await expect(dialog(page)).toHaveCount(1);
+		await page.waitForTimeout(300);
+		await page.goBack();
+		await expect(dialog(page)).toHaveCount(0);
+		await settled(page);
+		expect(await ui(page, "open")).toBe(true);
+	}
+	await page.goBack();
+	await expect.poll(() => ui(page, "open")).toBe(false);
+	await expect(page).toHaveURL(/\/$/);
+	await page.goBack();
+	await expect(page).toHaveURL(/\/projects$/);
+});
+
+test("文件页里重命名、删除：返回只关对话框，文件页还在", async ({ page }) => {
+	await visit(page, `/t/${THREAD}`);
+	await page.getByTestId("transcript").waitFor();
+	await ui(page, "files");
+	const row = '[role=treeitem][data-path$="README.md"]';
+	for (const key of ["rename", "delete"]) {
+		await hold(page, row);
+		await sheet(page).locator(`[data-menu-key=${key}]`).click();
+		await expect(dialog(page)).toHaveCount(1);
+		await page.waitForTimeout(300);
+		await page.goBack();
+		await expect(dialog(page)).toHaveCount(0);
+		await page.waitForTimeout(300);
+		await expect(page.locator(row).filter({ visible: true })).toHaveCount(1);
+	}
+	await page.goBack();
+	await expect(page.locator(row).filter({ visible: true })).toHaveCount(0);
+	await expect(page).toHaveURL(new RegExp(THREAD));
+	await page.goBack();
+	await expect(page).toHaveURL(/\/projects$/);
+});
+
+test("来回开关几次不积历史：再按一次就离开", async ({ page }) => {
+	await visit(page, "/artifacts");
+	const length = () => page.evaluate(() => history.length);
+	let first = 0;
+	for (let i = 0; i < 3; i++) {
+		await page.getByTestId("artifact-menu").first().click();
+		await sheet(page).locator("[data-menu-key=rename]").click();
+		await expect(
+			dialog(page).getByRole("heading", { name: "重命名 Artifact" }),
+		).toBeVisible();
+		await page.waitForTimeout(200);
+		if (i % 2) await dialog(page).getByRole("button", { name: "取消" }).click();
+		else await page.goBack();
+		await expect(dialog(page)).toHaveCount(0);
+		await settled(page);
+		await expect(page).toHaveURL(/\/artifacts$/);
+		first ||= await length();
+		expect(await length()).toBe(first);
+	}
+	await page.goBack();
+	await expect(page).toHaveURL(/\/projects$/);
+});
+
+test("定时写了一半：返回先问，按返回等于留下，字还在；选丢弃才关", async ({
+	page,
+}) => {
+	await visit(page, "/automations");
+	await page.locator("article[data-schedule] h3 button").first().click();
+	const text = dialog(page).getByRole("textbox").last();
+	await text.fill("改到一半的内容");
+	for (let i = 0; i < 2; i++) {
+		await page.goBack();
+		await expect(dialog(page)).toHaveCount(2);
+		await page.waitForTimeout(200);
+		// 确认框也是一层：返回 = 留下
+		await page.goBack();
+		await expect(dialog(page)).toHaveCount(1);
+		await expect(text).toHaveValue("改到一半的内容");
+		await page.waitForTimeout(300);
+	}
+	await page.goBack();
+	await page.getByTestId("confirm-ok").click();
+	await expect(dialog(page)).toHaveCount(0);
+	await settled(page);
+	await expect(page).toHaveURL(/\/automations$/);
+	await page.goBack();
+	await expect(page).toHaveURL(/\/projects$/);
+});
+
+test("手机上从侧栏打开、展开成宽屏再合上：返回不换页，问过才关，字还在", async ({
+	page,
+}) => {
+	await visit(page, "/");
+	await ui(page, "sidebar");
+	await page.waitForTimeout(500);
+	await page.getByRole("button", { name: "新建空间" }).click();
+	const goal = page.getByRole("textbox", { name: /^目标/ });
+	await goal.fill("展开也不能丢的目标");
+	const asked = page.getByRole("dialog", { name: "放弃没保存的内容？" });
+	for (const [i, width] of [390, 1000, 390].entries()) {
+		await page.setViewportSize({ width, height: 844 });
+		await page.waitForTimeout(600);
+		await page.evaluate(() => history.back());
+		await page.waitForTimeout(400);
+		// 开合过后，侧栏自己压的那条在最上面：第一次退掉的是它，再退才问
+		if (i > 0) {
+			await expect(goal).toHaveValue("展开也不能丢的目标");
+			await page.evaluate(() => history.back());
+		}
+		await asked.getByRole("button", { name: "取消" }).click();
+		await expect(asked).toHaveCount(0);
+		await expect(goal).toHaveValue("展开也不能丢的目标");
+		await expect(page).toHaveURL(/\/$/);
+		await page.waitForTimeout(300);
+	}
+});
+
+test("在线程里删掉它自己：跳走以后再按返回，没有空的一步", async ({ page }) => {
+	await visit(page, `/t/${THREAD}`);
+	await page.getByTestId("transcript").waitFor();
+	await ui(page, "sidebar");
+	await page.waitForTimeout(500);
+	await hold(page, `a[href="/t/${THREAD}"]`);
+	await sheet(page).locator("[data-menu-key=delete]").click();
+	await page.getByTestId("confirm-ok").click();
+	await expect(page).not.toHaveURL(new RegExp(THREAD));
+	await expect(dialog(page)).toHaveCount(0);
+});
