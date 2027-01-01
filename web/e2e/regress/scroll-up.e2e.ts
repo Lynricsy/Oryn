@@ -854,10 +854,11 @@ test("页面正往底下滑时按下鼠标：先停住，松开还在原来的�
 				true,
 			);
 		const from = el.scrollTop;
-		let left = 90;
+		// 一直长到松开鼠标：按帧数算的话，慢机器上松开后还要长十几秒
 		const grow = () => {
 			box.style.height = `${box.offsetHeight + 30}px`;
-			if (--left > 0) requestAnimationFrame(grow);
+			if (!w.seen.some(([type]) => type === "pointerup"))
+				requestAnimationFrame(grow);
 		};
 		grow();
 		while (el.scrollTop < from + 60)
