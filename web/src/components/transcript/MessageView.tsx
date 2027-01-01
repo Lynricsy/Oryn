@@ -2320,7 +2320,9 @@ export const AssistantText = memo(function AssistantText({
 		threadId: ctx.threadId,
 		threadCwd,
 		readOnly: ctx.readOnly === true,
+		passive: ctx.passive,
 		openArtifact: ctx.openArtifact,
+		openFile: ctx.openFile,
 	});
 	const segs = useMemo(() => splitDrafts(shown), [shown]);
 	if (!segs.some((s) => s.type === "draft"))

@@ -14,9 +14,11 @@ import {
 } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Thread } from "../../api/client";
 import { MockServer } from "../../mock/server";
 import { InboxPage } from "../../pages/InboxPage";
 import { realtime } from "../../realtime/socket";
+import { clearKeptDrafts } from "../../state/kept-drafts";
 import { notificationsStore } from "../../state/notifications";
 import { dropThreadStore, indexStore } from "../../state/stores";
 import { toastsStore } from "../../state/toasts";
@@ -25,8 +27,11 @@ const ITER = "space:spc_01JD0000000000000000ITER01";
 
 let server: MockServer;
 let missing: RegExp | null = null;
+/** 结论清单先压住不回 */
+let hold: Promise<void> | null = null;
+let release: () => void = () => {};
 
-function mount(scene = "many"): void {
+async function mount(scene = "many"): Promise<void> {
 	localStorage.setItem("oryn.mock.done", scene);
 	server = new MockServer();
 	server.ownerQuestions.open.length = 0;
@@ -39,6 +44,7 @@ function mount(scene = "many"): void {
 					{ code: "not_found", message: "no such endpoint" },
 					{ status: 404 },
 				);
+			if (hold && req.url.endsWith("/thread-results")) await hold;
 			if (req.url.includes("/api/v1/assistant/attention"))
 				return Response.json({ waiting: [], running: {}, upcoming: [] });
 			return (
@@ -47,10 +53,10 @@ function mount(scene = "many"): void {
 		},
 	);
 	indexStore.getState().setAll([...server.threads.values()], 1);
-	page();
+	await page();
 }
 
-function page(): void {
+async function page(): Promise<void> {
 	render(
 		<QueryClientProvider
 			client={
@@ -61,6 +67,10 @@ function page(): void {
 				<InboxPage />
 			</MemoryRouter>
 		</QueryClientProvider>,
+	);
+	// 结论取到之前不画
+	await waitFor(() =>
+		expect(document.querySelector('[data-inbox-state="ready"]')).not.toBeNull(),
 	);
 }
 
@@ -75,6 +85,8 @@ afterEach(() => {
 	toastsStore.setState({ toasts: [] });
 	localStorage.clear();
 	missing = null;
+	hold = null;
+	clearKeptDrafts();
 });
 
 const group = (key: string) => {
@@ -100,8 +112,8 @@ const seenKey = (id: string) =>
 const unread = (id: string) => indexStore.getState().threads[id]?.unread;
 
 describe("收件箱：做完的活", () => {
-	it("按谁派的分块，自己开的在最前；每块前三件写完整，其余一行，一件都不藏", () => {
-		mount();
+	it("按谁派的分块，自己开的在最前；每块前三件写完整，其余一行，一件都不藏", async () => {
+		await mount();
 		const groups = [
 			...document.querySelectorAll<HTMLElement>("[data-done-group]"),
 		];
@@ -121,7 +133,7 @@ describe("收件箱：做完的活", () => {
 					.getState()
 					.upsertThread({ ...t, lastMessageAt: Date.now() + 60_000 });
 		});
-		page();
+		await page();
 		expect(
 			[...document.querySelectorAll<HTMLElement>("[data-done-group]")]
 				.map((g) => g.dataset.doneGroup)
@@ -129,8 +141,8 @@ describe("收件箱：做完的活", () => {
 		).toEqual(["own", ITER]);
 	});
 
-	it("要留意的超过三件也都写完整，排在块内最前", () => {
-		mount();
+	it("要留意的超过三件也都写完整，排在块内最前", async () => {
+		await mount();
 		const ids = rows(group(ITER)).slice(8, 13).map(idOf);
 		act(() => {
 			for (const id of ids) {
@@ -156,7 +168,7 @@ describe("收件箱：做完的活", () => {
 	});
 
 	it("一块超过三十件按天隔开，仍然全都列出来；能一次看完一天的", async () => {
-		mount("long");
+		await mount("long");
 		const g = group(ITER);
 		const before = rows(g).length;
 		expect(before).toBeGreaterThan(30);
@@ -178,7 +190,7 @@ describe("收件箱：做完的活", () => {
 	});
 
 	it("标看完：撤掉这一条，后一件补成完整的；能放回原处", async () => {
-		mount();
+		await mount();
 		const before = rows(group(ITER)).map(idOf);
 		const [a = "", , , d = ""] = before;
 		expect(row(d).dataset.brief).toBe("true");
@@ -195,7 +207,7 @@ describe("收件箱：做完的活", () => {
 	});
 
 	it("整块看完只动这一块，一次放得回去", async () => {
-		mount();
+		await mount();
 		const own = rows(group("own")).map(idOf);
 		const ids = rows(group(ITER)).map(idOf);
 		const head = group(ITER).firstElementChild as HTMLElement;
@@ -210,7 +222,7 @@ describe("收件箱：做完的活", () => {
 	});
 
 	it("点开后能归档，归档的离开收件箱", async () => {
-		mount();
+		await mount();
 		const id = idOf(rows(group(ITER))[0]);
 		openRow(id);
 		fireEvent.click(within(row(id)).getByRole("button", { name: "归档" }));
@@ -224,7 +236,7 @@ describe("收件箱：做完的活", () => {
 
 	it("回一句：拼音组字时的回车不发，组完再按才发一次", async () => {
 		const cmd = vi.spyOn(realtime, "cmd").mockResolvedValue({} as never);
-		mount();
+		await mount();
 		const id = idOf(rows(group(ITER))[0]);
 		openRow(id);
 		const input = within(row(id)).getByPlaceholderText("让它接着改");
@@ -245,8 +257,8 @@ describe("收件箱：做完的活", () => {
 		await waitFor(() => expect(sent()).toBe(1));
 	});
 
-	it("写了一半的话，收起、换一条、离开这一页再回来都还在", () => {
-		mount();
+	it("写了一半的话，收起、换一条、离开这一页再回来都还在", async () => {
+		await mount();
 		const [a = "", b = ""] = rows(group(ITER)).map(idOf);
 		const field = (id: string) =>
 			within(row(id)).getByPlaceholderText<HTMLTextAreaElement>("让它接着改");
@@ -259,13 +271,13 @@ describe("收件箱：做完的活", () => {
 		openRow(a);
 		expect(field(a).value).toBe("写了一半");
 		cleanup();
-		page();
+		await page();
 		openRow(a);
 		expect(field(a).value).toBe("写了一半");
 	});
 
 	it("键盘和读屏：念得出是哪一条；展开后焦点还在标题上，标完落到下一条", async () => {
-		mount();
+		await mount();
 		const before = rows(group(ITER)).map(idOf);
 		const [a = "", b = "", , , brief = ""] = before;
 		expect(await screen.findByRole("region", { name: "Oryn借鉴、迭代" })).toBe(
@@ -292,9 +304,131 @@ describe("收件箱：做完的活", () => {
 		expect(seenKey(b)).toHaveFocus();
 	});
 
+	/** 点开第一件并写上半句 */
+	async function reading(text = "写了一半") {
+		await mount();
+		const id = idOf(rows(group(ITER))[0]);
+		openRow(id);
+		await within(row(id)).findByPlaceholderText("让它接着改");
+		const field = () =>
+			within(row(id)).getByPlaceholderText<HTMLTextAreaElement>("让它接着改");
+		fireEvent.change(field(), { target: { value: text } });
+		return { id, field };
+	}
+	const elsewhere = (id: string, p: Partial<Thread>) =>
+		act(() => {
+			const t = indexStore.getState().threads[id];
+			if (t) indexStore.getState().upsertThread({ ...t, ...p });
+		});
+
+	it.each<[string, Partial<Thread>]>([
+		["又开始跑了", { state: "working", lastMessageAt: Date.now() + 1000 }],
+		["已标为看过", { unread: false }],
+		["在等你回答", { state: "awaiting_input" }],
+		["已归档", { archivedAt: 1 }],
+	])("正读着的那条不被收走：%s", async (why, change) => {
+		const { id, field } = await reading();
+		const before = rows(group(ITER)).map(idOf);
+		const el = field();
+		el.focus();
+		elsewhere(id, change);
+		// 位置、输入框和写了一半的话都没动，也不在别的分节里重复列出来
+		expect(rows(group(ITER)).map(idOf)).toEqual(before);
+		expect(field()).toBe(el);
+		expect(el).toHaveFocus();
+		expect(el.value).toBe("写了一半");
+		expect(within(row(id)).getByRole("status")).toHaveTextContent(why);
+		expect(document.querySelectorAll(`[data-inbox-row="${id}"]`)).toHaveLength(
+			1,
+		);
+		// 主人自己收起，才离开
+		fireEvent.click(within(row(id)).getByRole("button", { name: "收起" }));
+		await waitFor(() =>
+			expect(document.querySelector(`[data-done-row="${id}"]`)).toBeNull(),
+		);
+	});
+
+	it("别处的变动来过又做完了：还是同一条，标记撤掉", async () => {
+		const { id, field } = await reading();
+		elsewhere(id, { state: "working" });
+		elsewhere(id, { state: "idle", lastMessageAt: Date.now() + 5000 });
+		expect(within(row(id)).queryByText("又开始跑了")).toBeNull();
+		expect(field().value).toBe("写了一半");
+		expect(idOf(rows(group(ITER))[0])).toBe(id);
+	});
+
+	it("主人自己点看完、发出回复的，照样当场收走", async () => {
+		const cmd = vi.spyOn(realtime, "cmd").mockResolvedValue({} as never);
+		const { id, field } = await reading("接着改");
+		fireEvent.keyDown(field(), { key: "Enter" });
+		elsewhere(id, { state: "working" });
+		await waitFor(() =>
+			expect(document.querySelector(`[data-done-row="${id}"]`)).toBeNull(),
+		);
+		expect(cmd).toHaveBeenCalled();
+		const next = idOf(rows(group(ITER))[0]);
+		openRow(next);
+		fireEvent.click(within(row(next)).getByRole("button", { name: "看完了" }));
+		await waitFor(() =>
+			expect(document.querySelector(`[data-done-row="${next}"]`)).toBeNull(),
+		);
+	});
+
+	it("回复没发出去：这条留着，话也在", async () => {
+		vi.spyOn(realtime, "cmd").mockRejectedValue(new Error("断了"));
+		const { id, field } = await reading("接着改");
+		fireEvent.keyDown(field(), { key: "Enter" });
+		expect(await within(row(id)).findByText("断了")).toBeVisible();
+		elsewhere(id, { state: "working" });
+		expect(field().value).toBe("接着改");
+		expect(within(row(id)).getByRole("status")).toHaveTextContent("又开始跑了");
+	});
+
+	it("点一个文件，就在它下面看这次的改动", async () => {
+		await mount();
+		const id = idOf(rows(group("own"))[0]);
+		openRow(id);
+		const file = await waitFor(() => {
+			const el = row(id).querySelector<HTMLElement>("[data-done-file]");
+			if (!el) throw new Error("文件还没列出来");
+			return el;
+		});
+		fireEvent.click(file);
+		expect(file).toHaveAttribute("aria-expanded", "true");
+		const diff = await waitFor(() => {
+			const el = file.parentElement?.querySelector("[data-card-preview]");
+			if (!el?.textContent?.includes("regroup")) throw new Error("还没取到");
+			return el;
+		});
+		expect(diff).toBeVisible();
+		fireEvent.click(file);
+		expect(row(id).querySelector("[data-card-preview]")).toBeNull();
+	});
+
+	it("结论取到之前先不画做完的那节，也不画它下面的", async () => {
+		hold = new Promise<void>((r) => {
+			release = r;
+		});
+		const mounted = mount();
+		await waitFor(() =>
+			expect(
+				document.querySelector('[data-inbox-section="stopped"]'),
+			).not.toBeNull(),
+		);
+		expect(document.querySelector('[data-inbox-section="ready"]')).toBeNull();
+		expect(document.querySelector('[data-inbox-section="running"]')).toBeNull();
+		release();
+		await mounted;
+		expect(
+			document.querySelector('[data-inbox-section="running"]'),
+		).not.toBeNull();
+		for (const r of rows(group(ITER)).slice(0, 3))
+			expect(r.querySelector("[data-inbox-preview]")).not.toBeNull();
+	});
+
 	it("什么都没留下的线程：写完成通知的正文，不报错", async () => {
 		missing = /\/threads\/[^/]+\/result$/;
-		mount();
+		await mount();
 		const id = idOf(rows(group(ITER))[0]);
 		act(() =>
 			notificationsStore.setState({
@@ -317,7 +451,7 @@ describe("收件箱：做完的活", () => {
 
 	it("控制面还没有这个接口：照旧版的样子，一行一条，点了进对话，仍能标已读和归档", async () => {
 		missing = /\/thread-results$/;
-		mount();
+		await mount();
 		await waitFor(() =>
 			expect(document.querySelector("[data-done-group]")).toBeNull(),
 		);

@@ -145,15 +145,37 @@ const check = (page: Page, id: string) =>
 		.locator(`[data-done-row="${id}"] [data-done-check]`)
 		.evaluate((el) => (el as HTMLElement).click());
 
-for (const scene of ["many", "long"])
-	test(`标看完时下面的行只往上走，连着点几条也一样（${scene}）`, async ({
+for (const [scene, by] of [
+	["many", "state"],
+	["long", "state"],
+	["many", "project"],
+	["long", "project"],
+] as const)
+	test(`标看完时下面的行只往上走，连着点几条也一样（${scene}，按${by === "state" ? "状态" : "项目"}）`, async ({
 		page,
 	}) => {
+		await page.addInitScript(
+			(v) => localStorage.setItem("oryn.inbox.groupBy", v),
+			by,
+		);
 		await open(page, scene);
-		const group = page.locator("[data-done-group]").nth(1);
-		const ids = await group
-			.locator("[data-done-row]")
-			.evaluateAll((els) => els.map((e) => e.getAttribute("data-done-row")));
+		const group =
+			by === "state"
+				? page.locator("[data-done-group]").nth(1)
+				: page
+						.locator("[data-inbox-section]")
+						.filter({ has: page.locator("[data-done-row]") })
+						.first();
+		// 写完整的最后三件，和紧接着缩成一行的三件
+		const ids = await group.locator("[data-done-row]").evaluateAll((els) => {
+			const at = els.findIndex((e) => e.hasAttribute("data-brief"));
+			return els
+				.slice(at - 3, at + 3)
+				.map((e) => e.getAttribute("data-done-row"));
+		});
+		await expect(page.locator("[data-done-group]")).toHaveCount(
+			by === "state" ? 4 : 0,
+		);
 		const [a, b, c, d, e, f] = ids as string[];
 		if (!a || !b || !c || !d || !e || !f) throw new Error("这一块不够长");
 		const row = (id: string) => page.locator(`[data-done-row="${id}"]`);

@@ -254,11 +254,14 @@ export function isInView(threadId: string): boolean {
 export function WorkerAppend({
 	threadId,
 	onSent,
+	onSending,
 	placeholder,
 	inline = false,
 }: {
 	threadId: string;
 	onSent: (text: string) => void;
+	/** 开始发是 true，没发出去是 false */
+	onSending?: (on: boolean) => void;
 	/** 缺省是「追加一句」 */
 	placeholder?: string;
 	/** 放在内容中间，不是贴在底边的一条 */
@@ -300,6 +303,7 @@ export function WorkerAppend({
 			const s = getThreadStore(threadId).getState();
 			const mine: Outgoing = {};
 			setOutgoing(mine);
+			onSending?.(true);
 			/** 记下结果；会话已经结束（记录清掉了）时返回假。 */
 			const settle = (next: Outgoing | null) => {
 				let kept = false;
@@ -333,6 +337,7 @@ export function WorkerAppend({
 					agentQueryable(s) ? undefined : SWAP_HOLD_TIMEOUT_MS,
 				);
 			} catch (e) {
+				onSending?.(false);
 				// 服务端已把它退回线程的输入框：这里不再留一份
 				if (e instanceof OmpCommandError && e.code === "send_returned") {
 					if (settle(null)) tell(e);

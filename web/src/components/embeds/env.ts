@@ -13,6 +13,7 @@ import { FILE_ID_RE } from "../../lib/attachments";
 import { fileNameOf, resolveLocalPath } from "../../lib/embed-target";
 import { orbFileSource } from "../../lib/file-source";
 import { threadOrb, threadOrbFileUrl } from "../../lib/thread-orb";
+import { uiStore } from "../../state/ui";
 import type { AtomTable } from "./atoms";
 
 export type EntryEmbed = Schemas["EntryEmbed"];
@@ -40,6 +41,22 @@ export interface EmbedEnv {
 	atoms: AtomTable;
 	/** 打开 artifact（线程页右面板）；不给时 artifact 卡片走站内路由 */
 	openArtifact?(id: string): void;
+	/** 在文件面板打开；不给时打开所在线程页的文件面板 */
+	openFile?(path: string, line?: number): void;
+	/** 不为了读文件叫醒环境：环境没醒时当作读不到 */
+	passive?: boolean;
+}
+
+export function openEnvFile(env: EmbedEnv, path: string, line?: number): void {
+	const at: [path: string, line?: number] =
+		line === undefined ? [path] : [path, line];
+	if (env.openFile) env.openFile(...at);
+	else uiStore.getState().openFile(env.threadId, ...at);
+}
+
+/** 环境还在、只是没醒，而这里又不叫醒它。 */
+export function keptAsleep(env: EmbedEnv): boolean {
+	return env.passive === true && threadOrb(env.threadId)?.canPreview === false;
 }
 
 /** 快照：`target` 与 agent 写的原始目标精确相等。 */
@@ -95,7 +112,10 @@ export function useLocalFile(
 	const known =
 		(snapName && paths.find((p) => fileNameOf(p) === snapName)) || library;
 	const direct = resolveLocalPath(paths[0] ?? "", env.cwd);
-	const orb = enabled && !env.readOnly ? threadOrb(env.threadId) : null;
+	const orb =
+		enabled && !env.readOnly && !keptAsleep(env)
+			? threadOrb(env.threadId)
+			: null;
 	// 视频后台预览前的路径解析也不能唤醒环境。冻结时用能直接解析的第一种写法。
 	const canProbe = orb !== null && (!video || orb.canPreview);
 	const needRoot = canProbe && direct === null;

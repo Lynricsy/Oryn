@@ -206,7 +206,9 @@ describe("收件箱页", () => {
 			1,
 		);
 		mount();
-		expect(sections()).toEqual(["you", "ready", "running"]);
+		await waitFor(() =>
+			expect(sections()).toEqual(["you", "ready", "running"]),
+		);
 		// 等你的只写成卡，不另占一行
 		expect(cards().map((c) => c.dataset.askCard)).toEqual(["thread:wait"]);
 		expect(document.querySelector('[data-inbox-row="wait"]')).toBeNull();

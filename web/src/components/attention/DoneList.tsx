@@ -17,13 +17,13 @@ import type { ThreadResult } from "../../api/thread-result-queries";
 import { botPath, PRIMARY_BOT_ID, workThreadPath } from "../../lib/bots";
 import { useContextTarget } from "../../lib/context-menu/registry";
 import {
-	briefDone,
 	DONE_LONG,
 	type DoneDay,
 	type DoneFrom,
 	doneDay,
 	doneFrom,
 	groupDone,
+	type HeldWhy,
 	leftOpen,
 	pullFailing,
 } from "../../lib/done-work";
@@ -48,9 +48,14 @@ import { Icon } from "../ui/icons";
 import { describeError } from "../ui/primitives";
 import { UserAvatar } from "../ui/UserAvatar";
 import { DoneBody, filesText, Lines } from "./DoneBody";
+import { useBlocks } from "./use-blocks";
 import "./done.css";
 
-export type DoneItem = InboxItem & { leaving?: boolean };
+export type DoneItem = InboxItem & {
+	leaving?: boolean;
+	/** 已经不算做完没看的了，因为正开着才留在原处 */
+	held?: HeldWhy;
+};
 type Motion = { className: string; style?: CSSProperties };
 
 /** 圆角裁切用 clip 而不是 hidden：点开的那条行头要能贴住页面顶边（负的 top 抵掉 `PAGE_PAD` 的上边距，多 1 像素盖住小数位的缝）。 */
@@ -175,26 +180,20 @@ export function DoneGroups({
 	now: number;
 }): ReactNode {
 	const { t, i18n } = useTranslation();
-	// 这次打开期间各块的先后；看完的也留着位置，放回去还在原处
-	const order = useRef<readonly string[]>([]);
-	const groups = groupDone(items, order.current);
-	const was = useRef<ReadonlySet<string>>(new Set());
+	const { blocks: groups, brief } = useBlocks(
+		(seen) => groupDone(items, seen),
+		(g) => g.items,
+	);
 	// 按天隔开以后，看到只剩三十件也不中途换排法
 	const longs = useRef(new Set<string>());
-	const briefs = groups.map((g) => briefDone(g.items, was.current));
 	useLayoutEffect(() => {
-		was.current = new Set(briefs.flatMap((b) => [...b]));
-		const known = order.current;
-		const fresh = groups.map((g) => g.key).filter((k) => !known.includes(k));
-		if (fresh.length > 0) order.current = [...fresh, ...known];
 		for (const g of groups)
 			if (g.items.length > DONE_LONG) longs.current.add(g.key);
 	});
 	return (
 		<div className="flex flex-col gap-4">
-			{groups.map((g, at) => {
-				const here = g.items.filter((i) => !i.leaving);
-				const brief = briefs[at] ?? new Set<string>();
+			{groups.map((g) => {
+				const here = g.items.filter(live);
 				const long = here.length > DONE_LONG || longs.current.has(g.key);
 				const full = g.items.filter((i) => !brief.has(i.thread.id));
 				const rest = g.items.filter((i) => brief.has(i.thread.id));
@@ -208,14 +207,14 @@ export function DoneGroups({
 					: [];
 				const head = groups.length > 1 || g.from.kind !== "own";
 				const all = (threads: readonly DoneItem[], label: string) => {
-					const live = threads.filter((i) => !i.leaving).map((i) => i.thread);
+					const list = threads.filter(live).map((i) => i.thread);
 					return (
-						live.length > 1 && (
+						list.length > 1 && (
 							<button
 								type="button"
 								data-done-all={label}
 								className={QUIET}
-								onClick={() => void onSeen(live)}
+								onClick={() => void onSeen(list)}
 							>
 								{t("inbox.done.groupAll")}
 							</button>
@@ -260,7 +259,7 @@ export function DoneGroups({
 									>
 										{t(`inbox.done.days.${d.day}`)}
 										<span className="mr-auto text-faint tabular-nums">
-											{d.items.filter((i) => !i.leaving).length}
+											{d.items.filter(live).length}
 										</span>
 										{all(d.items, d.day)}
 									</DayHead>,
@@ -284,6 +283,9 @@ export function DoneGroups({
 		</div>
 	);
 }
+
+/** 真正还没看的：不算正在收起的，和因为开着才留下的。 */
+export const live = (i: DoneItem): boolean => !i.leaving && !i.held;
 
 const DAYS = ["today", "yesterday", "earlier"] as const;
 
@@ -395,6 +397,7 @@ export function DoneRow({
 	open,
 	onOpen,
 	onSeen,
+	onSending,
 	onArchive,
 }: {
 	item: DoneItem;
@@ -414,6 +417,8 @@ export function DoneRow({
 	open: boolean;
 	onOpen: (open: boolean) => void;
 	onSeen: MarkSeen;
+	/** 回一句：开始发是 true，没发出去是 false */
+	onSending: (on: boolean) => void;
 	onArchive: (thread: Thread) => void;
 }): ReactNode {
 	const { t } = useTranslation();
@@ -503,7 +508,7 @@ export function DoneRow({
 	}, [on]);
 	const time = (
 		<time className="shrink-0 text-2xs text-faint tabular-nums">
-			{when ?? formatRelative(result?.finishedAt ?? activityOf(thread), now)}
+			{when ?? formatRelative(activityOf(thread), now)}
 		</time>
 	);
 	const titleClass =
@@ -594,6 +599,13 @@ export function DoneRow({
 											</span>
 										)
 									)}
+									{item.held && (
+										<span role="status" className="inline-flex">
+											<Badge tone={item.held === "error" ? "err" : "accent"}>
+												{t(`inbox.done.held.${item.held}`)}
+											</Badge>
+										</span>
+									)}
 									{/* 点开后这几样在下面各有一块，行头不再写 */}
 									{!on && changes && changes.files > 0 && (
 										<span
@@ -660,8 +672,12 @@ export function DoneRow({
 					<div className="px-3.5 pt-3 pb-3.5 sm:pr-4 sm:pl-[60px]">
 						<DoneBody
 							thread={thread}
+							result={result}
 							preview={preview}
+							held={item.held}
 							onSeen={press}
+							onClose={toggle}
+							onSending={onSending}
 							onArchive={() => onArchive(thread)}
 							onReplied={() =>
 								showToast({

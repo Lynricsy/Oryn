@@ -29,8 +29,10 @@ const noneIf404 = (e: unknown): null => {
 export function useThreadResults(): {
 	results: ReadonlyMap<string, ThreadResult>;
 	supported: boolean;
+	/** 第一次还没取到：先别画，不然取到时每条会长高一截。取失败过就不等了 */
+	pending: boolean;
 } {
-	const { data } = useQuery({
+	const { data, isPending, failureCount } = useQuery({
 		queryKey: KEY,
 		queryFn: () => unwrap(api.GET("/api/v1/thread-results")).catch(noneIf404),
 	});
@@ -40,8 +42,9 @@ export function useThreadResults(): {
 				? new Map(data.results.map((r) => [r.threadId, r] as const))
 				: NONE,
 			supported: data !== null,
+			pending: isPending && failureCount === 0,
 		}),
-		[data],
+		[data, isPending, failureCount],
 	);
 }
 

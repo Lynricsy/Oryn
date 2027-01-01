@@ -1,5 +1,6 @@
 /** 收件箱「做完了」：按谁派的分组，前几件写完整，其余缩成一行，要留意的排在最前。 */
 import type { Thread } from "../api/client";
+import { shownState } from "./review";
 
 /** 每块前几件完整写三行，其余缩成一行。 */
 export const DONE_FULL = 3;
@@ -62,10 +63,28 @@ export function groupDone<T extends Item>(
 		g.items.sort(
 			(a, b) => Number(needsLook(b.thread)) - Number(needsLook(a.thread)),
 		);
+	return keepOrder(out, seen, (g) => g.from.kind === "own");
+}
+
+/** 见过的块照原来的先后，新来的排在它们前面；`first` 的总在最前。 */
+export function keepOrder<G extends { key: string }>(
+	groups: readonly G[],
+	seen: readonly string[],
+	first: (g: G) => boolean = () => false,
+): G[] {
 	// 没见过的是 -1，在见过的前面
-	const place = (g: DoneGroup<T>) =>
-		g.from.kind === "own" ? -2 : seen.indexOf(g.key);
-	return out.sort((a, b) => place(a) - place(b));
+	const place = (g: G) => (first(g) ? -2 : seen.indexOf(g.key));
+	return [...groups].sort((a, b) => place(a) - place(b));
+}
+
+/** 点开看着的那条为什么不算「做完没看」了。 */
+export type HeldWhy = "running" | "waiting" | "error" | "archived" | "seen";
+
+export function heldWhy(t: Thread): HeldWhy {
+	if (t.archivedAt) return "archived";
+	if (t.state === "error") return "error";
+	if (t.state === "awaiting_input") return "waiting";
+	return shownState(t.state, t.review) === "idle" ? "seen" : "running";
 }
 
 /**

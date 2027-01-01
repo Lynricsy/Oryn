@@ -416,6 +416,15 @@
 			"seenOne": "看完了：{{title}}",
 			"seenMany_one": "看完了 {{count}} 件",
 			"seenMany_other": "看完了 {{count}} 件",
+			"asleep": "环境休眠了，在这里看不了这处改动；打开对话会叫醒它",
+			"held": {
+				"running": "又开始跑了",
+				"waiting": "在等你回答",
+				"error": "出错了",
+				"archived": "已归档",
+				"seen": "已标为看过"
+			},
+			"close": "收起",
 			"putBack": "放回去",
 			"groupAll": "都看完了",
 			"files_one": "{{count}} 个文件",
@@ -13998,6 +14007,7 @@
 		}
 	},
 	"embed": {
+		"asleep": "{{name}}（环境休眠了，打开对话能看）",
 		"unavailable": "不可用",
 		"unavailableNote": "（不可用）",
 		"sourceThread": "来自",

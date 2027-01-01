@@ -562,9 +562,43 @@ export class MockThreadResults {
 					{ entryId: `e${i}`, text: r.say + (r.more ?? ""), supplement: false },
 				],
 				...rest,
-				...(changes ? { files: filesOf(r) } : {}),
+				...(changes
+					? { files: filesOf(r), range: { from: `u${i}a`, to: `u${i}b` } }
+					: {}),
 			});
 		});
+	}
+
+	/** 某个文件在这次活动首尾的差别（`git/snapshot-diff` 带 `from` 的），按清单里的增减行数编一段。 */
+	diffOf({ pathname, searchParams: query }: URL): Response | null {
+		if (!/\/git\/snapshot-diff$/.test(pathname) || !query.has("from"))
+			return null;
+		const path = query.get("path") ?? "";
+		const d = this.details.get(query.get("thread") ?? "");
+		const f = d?.files?.find(
+			(x) => x.path === path && (x.mount ?? null) === query.get("mount"),
+		);
+		if (!f || d?.range?.to !== query.get("turn"))
+			return Response.json({
+				available: false,
+				reason: "missing",
+			} satisfies Schemas["GitSnapshotDiff"]);
+		const [add, del] = [f.additions ?? 0, f.deletions ?? 0];
+		const line = (i: number) =>
+			`\tconst part${i} = groupOf(threads[${i}], known);`;
+		const patch = [
+			`--- a/${path}`,
+			`+++ b/${path}`,
+			`@@ -12,${del + 2} +12,${add + 2} @@`,
+			" export function regroup(threads: readonly Thread[]) {",
+			...Array.from({ length: del }, (_, i) => `-${line(i)}`),
+			...Array.from({ length: add }, (_, i) => `+${line(i + del)}`),
+			" }",
+		].join("\n");
+		return Response.json({
+			available: true,
+			diff: { path, kind: "text", patch, truncated: false },
+		} satisfies Schemas["GitSnapshotDiff"]);
 	}
 
 	/** `p` 是去掉 `/api/v1/` 的路径。 */

@@ -10,10 +10,9 @@ import { useTranslation } from "react-i18next";
 import { fileGlyph } from "../../lib/composer-glyphs";
 import { fileNameOf, resolveLocalPath } from "../../lib/embed-target";
 import { threadOrb } from "../../lib/thread-orb";
-import { uiStore } from "../../state/ui";
 import { FleetChip, FleetContext, resolveRun } from "../transcript/fleet";
 import { CoreRef } from "./CoreRef";
-import type { EmbedEnv } from "./env";
+import { type EmbedEnv, openEnvFile } from "./env";
 import { RefPill } from "./RefParts";
 
 export function LocationRef({
@@ -47,11 +46,7 @@ export function LocationRef({
 				clickable ? `${full}\n${t("markdown.openAtLine", { line })}` : full
 			}
 			tone="file"
-			onOpen={
-				clickable
-					? () => uiStore.getState().openFile(env.threadId, abs, line)
-					: undefined
-			}
+			onOpen={clickable ? () => openEnvFile(env, abs, line) : undefined}
 		/>
 	);
 }

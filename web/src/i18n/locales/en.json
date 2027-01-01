@@ -416,6 +416,15 @@
 			"seenOne": "Done with {{title}}",
 			"seenMany_one": "{{count}} marked as seen",
 			"seenMany_other": "{{count}} marked as seen",
+			"asleep": "The environment is asleep, so this change can’t be shown here. Opening the chat wakes it.",
+			"held": {
+				"running": "Running again",
+				"waiting": "Waiting for you",
+				"error": "Errored",
+				"archived": "Archived",
+				"seen": "Already marked as seen"
+			},
+			"close": "Close",
 			"putBack": "Undo",
 			"groupAll": "Mark these",
 			"files_one": "{{count}} file",
@@ -13998,6 +14007,7 @@
 		}
 	},
 	"embed": {
+		"asleep": "{{name}} (environment asleep, open the chat to view)",
 		"unavailable": "Unavailable",
 		"unavailableNote": "(unavailable)",
 		"sourceThread": "From",
