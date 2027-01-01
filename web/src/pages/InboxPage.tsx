@@ -356,7 +356,10 @@ export function InboxPage(): ReactNode {
 					],
 				}}
 			/>
-			<div className={`min-h-0 flex-1 overflow-y-auto ${PAGE_PAD}`}>
+			<div
+				data-inbox-scroll=""
+				className={`min-h-0 flex-1 overflow-y-auto ${PAGE_PAD}`}
+			>
 				<PageTop>{groupControl}</PageTop>
 				{(attention.error || questionList.error) && (
 					<div className={`${PAGE_LIST} mb-6 flex flex-col gap-2`}>

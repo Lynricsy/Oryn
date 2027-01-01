@@ -1,7 +1,13 @@
 /**
  * 收件箱「做完了」：按谁派的分成几块，块头是那个 Space 或 Bot 自己的头像；一条一行看结论，点开就地看全文、回一句，看完收起。
  */
-import { type CSSProperties, type ReactNode, useRef, useState } from "react";
+import {
+	type CSSProperties,
+	type ReactNode,
+	useLayoutEffect,
+	useRef,
+	useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate } from "react-router";
 import type { Project, Thread } from "../../api/client";
@@ -216,14 +222,27 @@ export function DoneRow({
 	const changes = result?.changes;
 	const unresolved = leftOpen(thread);
 	const pull = thread.pulls?.[0];
+	// 点开前这一行在屏幕上的高度；点开后按它对齐，别的那条同时收起也不挪动
+	const clickedAt = useRef<number | null>(null);
 	const toggle = () => {
+		clickedAt.current = on
+			? null
+			: (li.current?.getBoundingClientRect().top ?? null);
 		onOpen(!on);
-		// 收起长结论后，这一行可能已经滚到上面去了
-		if (on)
-			requestAnimationFrame(() =>
-				li.current?.scrollIntoView({ block: "nearest" }),
-			);
 	};
+	// 收起、看完、换一条点开，都回到点开前的滚动位置。放在清理里：先于新点开那条的对齐
+	useLayoutEffect(() => {
+		const row = li.current;
+		const pane = row?.closest<HTMLElement>("[data-inbox-scroll]");
+		if (!on || !row || !pane) return;
+		if (clickedAt.current !== null)
+			pane.scrollTop += row.getBoundingClientRect().top - clickedAt.current;
+		const before = pane.scrollTop;
+		return () => {
+			pane.scrollTop = before;
+		};
+	}, [on]);
+
 	return (
 		<li
 			ref={li}
