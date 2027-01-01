@@ -363,8 +363,11 @@ func (s *Service) reopenToolsLocked(t *thread) {
 				continue
 			}
 			frame, _ := json.Marshal(map[string]any{"type": "tool_execution_start", "toolCallId": c.ID, "toolName": c.Name, "args": c.Args})
-			t.live.applyFrame(frame, decodeLiveFrame(frame))
+			eff := t.live.applyFrame(frame, decodeLiveFrame(frame))
 			s.out().Frame(t.id, frame)
+			if eff.askRecognized != "" {
+				s.askRecognizedLocked(t, eff.askRecognized)
+			}
 		}
 		return
 	}

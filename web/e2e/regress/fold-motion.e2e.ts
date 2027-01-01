@@ -7,6 +7,9 @@ import { expect, type Page, test } from "@playwright/test";
 const WORK = "T-0193a1b2-0000-7000-8000-00000000a001";
 const HEADS = ".tv-head, .group\\/think";
 
+// WebKit 在 CI 上全靠软件绘制，2 倍屏一帧要两三百毫秒，开合途中只量得到一两帧
+test.use({ deviceScaleFactor: 1 });
+
 interface Shot {
 	title: string;
 	/** 点的那一行离开原处最远多少 */
@@ -25,11 +28,16 @@ async function installProbe(page: Page) {
 		);
 		if (!list) throw new Error("没有转录");
 		const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
+		const frame = () => new Promise(requestAnimationFrame);
 		const record = async (
 			read: () => number[],
 			ms: number,
 			act?: () => void,
+			/** 给了就等到它成立，最多等 `ms` */
+			enough?: () => boolean,
 		) => {
+			// 要量的东西不在时当场报错：在下面的回调里报，只会一帧都记不下来，一直等
+			read();
 			const frames: number[][] = [];
 			const box = document.createElement("i");
 			box.style.cssText =
@@ -53,7 +61,10 @@ async function installProbe(page: Page) {
 			await until(1);
 			frames.splice(0, frames.length - 1);
 			act?.();
-			await wait(ms);
+			if (enough) {
+				const end = performance.now() + ms;
+				while (!enough() && performance.now() < end) await wait(50);
+			} else await wait(ms);
 			await until(6);
 			on = false;
 			ro.disconnect();
@@ -90,13 +101,27 @@ async function installProbe(page: Page) {
 			list.scrollTop += dy;
 		};
 		const place = async (el: HTMLElement, at: number | "end") => {
-			for (let i = 0; i < 6; i++) {
+			// 上一次开合还在动就先等它走完
+			while (
+				list
+					.getAnimations({ subtree: true })
+					.some(
+						(a) =>
+							a.playState === "running" &&
+							Number.isFinite(a.effect?.getComputedTiming().endTime),
+					)
+			)
+				await frame();
+			// 摆到位、连着几帧不动就够了
+			let was = Number.NaN;
+			for (let i = 0, still = 0; i < 20 && still < 3; i++) {
 				if (at === "end") wheel(list.scrollHeight);
 				else wheel(el.getBoundingClientRect().top - at);
-				await wait(60);
-				await new Promise(requestAnimationFrame);
+				await frame();
+				const now = el.getBoundingClientRect().top;
+				still = Math.abs(now - was) < 0.5 ? still + 1 : 0;
+				was = now;
 			}
-			await wait(250);
 			const top = el.getBoundingClientRect().top;
 			return top > 50 && top < innerHeight - 200;
 		};
@@ -146,6 +171,7 @@ interface Probe {
 		read: () => number[],
 		ms: number,
 		act?: () => void,
+		enough?: () => boolean,
 	): Promise<number[][]>;
 	heads(): HTMLElement[];
 	place(el: HTMLElement, at: number | "end"): Promise<boolean>;
@@ -161,7 +187,14 @@ const bad = (shots: Shot[]) =>
 	shots.filter((s) => s.moved > 1 || s.back > 1 || s.squeeze > 1);
 
 const transcript = (page: Page) => page.getByTestId("transcript");
-const say = async (page: Page, text: string) => {
+/** 模拟回合默认按真人看得清的节奏走，这里只要它的结果 */
+const say = async (page: Page, text: string, delay = 1) => {
+	await page.waitForFunction(() => "__orynMock" in globalThis);
+	await page.evaluate((ms) => {
+		(
+			globalThis as unknown as { __orynMock: { delay: number } }
+		).__orynMock.delay = ms;
+	}, delay);
 	await page.getByRole("textbox").first().fill(text);
 	await page.getByRole("button", { name: "发送" }).first().click();
 };
@@ -184,13 +217,15 @@ async function steps(page: Page) {
 }
 
 test.beforeEach(async ({ page }) => {
+	await page.addInitScript(() => localStorage.setItem("oryn.debug", "1"));
 	await page.goto(`/t/${WORK}`);
 	await expect(transcript(page).locator("[data-index]").first()).toBeAttached();
 });
 
-for (const [name, at] of [
-	["中段", 300],
-	["贴着底", "end"],
+for (const [name, at, from, to] of [
+	["中段", 300, 0, 3],
+	["中段（第四张起）", 300, 3, 99],
+	["贴着底", "end", 0, 99],
 ] as const)
 	for (const [what, kind] of [
 		["工具卡", ".tv-head"],
@@ -201,20 +236,19 @@ for (const [name, at] of [
 		}) => {
 			await steps(page);
 			const shots = await page.evaluate(
-				async ([at, kind]) => {
+				async ([at, kind, from, to]) => {
 					const { heads, place, toggle } = window.fold;
 					const out: Shot[] = [];
-					for (let i = 0; i < heads().length; i++) {
-						const el = heads()[i] as HTMLElement;
-						if (!el.matches(kind)) continue;
-						if (!(await place(el, at))) continue;
-						out.push(await toggle(el));
-						if (!(await place(el, at))) continue;
-						out.push(await toggle(el));
+					for (let i = from; i < to; i++) {
+						const el = heads().filter((x) => x.matches(kind))[i];
+						if (!el) break;
+						for (let twice = 0; twice < 2; twice++)
+							if (await place(el, at)) out.push(await toggle(el));
+							else break;
 					}
 					return out;
 				},
-				[at, kind] as const,
+				[at, kind, from, to] as const,
 			);
 			// 贴着底时只有落在屏幕里的那几张能量，至少各开合一次
 			expect(shots.length).toBeGreaterThanOrEqual(2);
@@ -309,12 +343,21 @@ test("停下以后底下撤走一行：答复不动，接着往外写时照样�
 			"[data-testid=latest-copy]",
 		);
 		if (!answer) throw new Error("没有答复");
+		// 撤走以后再看一会儿
+		let gone = 0;
 		return window.fold.record(
 			() => [
 				answer.getBoundingClientRect().top,
 				document.querySelector("[data-status-line]") ? 1 : 0,
 			],
-			6000,
+			20_000,
+			undefined,
+			() => {
+				gone ||= document.querySelector("[data-status-line]")
+					? 0
+					: performance.now();
+				return gone > 0 && performance.now() - gone > 600;
+			},
 		);
 	});
 	// 停下那一刻的折叠与贴底先走完
@@ -335,27 +378,89 @@ test("停下以后底下撤走一行：答复不动，接着往外写时照样�
 		.toBeLessThanOrEqual(1);
 });
 
+test("收起途中状态行正好撤走：点的那一行也不动", async ({ page, isMobile }) => {
+	test.skip(!isMobile, "电脑上状态行和常用语同一行高，输入坞不变");
+	// 状态行停几秒才撤：截住它的计时，收到一半时再放
+	await page.addInitScript(() => {
+		const later: (() => void)[] = [];
+		const real = window.setTimeout.bind(window);
+		Object.assign(window, {
+			setTimeout: (fn: () => void, ms?: number, ...rest: unknown[]) => {
+				if (ms !== undefined && ms >= 3000 && ms < 8000) {
+					later.push(fn);
+					return 0;
+				}
+				return real(fn, ms, ...rest);
+			},
+			dropStatus: () => {
+				for (const fn of later.splice(0)) fn();
+			},
+		});
+	});
+	await page.reload();
+	await steps(page);
+	// 写着草稿时常用语不出来，状态行一撤输入坞就矮一行
+	await page.getByRole("textbox").first().fill("写到一半的下一句");
+	const got = await page.evaluate(async () => {
+		const { heads, place, record } = window.fold;
+		const el = heads().findLast((x) =>
+			x.matches(".group\\/think"),
+		) as HTMLElement;
+		const line = () => document.querySelector("[data-status-line]");
+		el.click();
+		await place(el, "end");
+		const before = line() !== null;
+		const frames = await record(
+			() => [el.getBoundingClientRect().top],
+			900,
+			() => {
+				el.click();
+				requestAnimationFrame(() =>
+					(window as unknown as { dropStatus(): void }).dropStatus(),
+				);
+			},
+		);
+		const y = frames.map((f) => f[0] as number);
+		return {
+			before,
+			after: line() !== null,
+			moved: Math.max(...y) - Math.min(...y),
+		};
+	});
+	expect(got.before).toBe(true);
+	expect(got.after).toBe(false);
+	expect(got.moved).toBeLessThanOrEqual(1);
+});
+
 test("跑着时点开一段：后面的思考自己收起、再来几屏，点开的不被推走", async ({
 	page,
 }) => {
-	await say(page, "长回合 18 步");
-	const line = transcript(page).locator(
-		"[data-fold-key][aria-expanded=false].group\\/seg, [data-fold-key] .group\\/seg[aria-expanded=false]",
-	);
-	await expect(line.last()).toBeVisible({ timeout: 20_000 });
 	await installProbe(page);
+	await say(page, "长回合 18 步", 45);
 	const got = await page.evaluate(async () => {
 		const { list, record } = window.fold;
-		const el = [
-			...list.querySelectorAll<HTMLElement>(
-				".group\\/seg[aria-expanded=false]",
-			),
-		].at(-1) as HTMLElement;
+		const line = () =>
+			[
+				...list.querySelectorAll<HTMLElement>(
+					"[data-fold-key] .group\\/seg[aria-expanded=false]",
+				),
+			].at(-1);
+		// 正贴着底、有一段思考开着时点：它随后自己收起，跟随就在那时错误地接上。
+		// 在页面里等、等到就点：隔一趟再来取，这一行可能已经换掉了
+		const ready = () =>
+			list.scrollHeight - list.scrollTop - list.clientHeight <= 40 &&
+			list.querySelector(".group\\/think[aria-expanded=true]");
+		const end = performance.now() + 20_000;
+		while (!(line() && ready()) && performance.now() < end)
+			await new Promise(requestAnimationFrame);
+		const at = line();
+		if (!at || !ready()) throw new Error("没等到贴着底、思考开着");
 		const from = list.scrollHeight;
 		const frames = await record(
-			() => [el.getBoundingClientRect().top],
+			() => [at.getBoundingClientRect().top],
 			12_000,
-			() => el.click(),
+			() => at.click(),
+			() => list.scrollHeight - from > list.clientHeight * 1.05,
 		);
 		const y = frames.map((f) => f[0] as number);
 		return {
@@ -428,23 +533,26 @@ test("手机上一行行删草稿：对话照常贴着输入框，不一行行�
 	expect(left).toEqual([0, 0, 0, 0, 0]);
 });
 
-test("减少动态效果时直接切换，贴着底的每一行（含思考）都不动", async ({
-	page,
-}) => {
-	await page.emulateMedia({ reducedMotion: "reduce" });
-	await steps(page);
-	const shots = await page.evaluate(async () => {
-		const { heads, place, toggle } = window.fold;
-		const out: Shot[] = [];
-		for (const el of heads())
-			for (let i = 0; i < 2; i++)
-				if (await place(el, "end")) out.push(await toggle(el));
-		return out;
+for (const [what, kind] of [
+	["工具卡", ".tv-head"],
+	["思考", ".group\\/think"],
+] as const)
+	test(`减少动态效果时直接切换，贴着底的每一行${what}都不动`, async ({
+		page,
+	}) => {
+		await page.emulateMedia({ reducedMotion: "reduce" });
+		await steps(page);
+		const shots = await page.evaluate(async (kind) => {
+			const { heads, place, toggle } = window.fold;
+			const out: Shot[] = [];
+			for (const el of heads().filter((x) => x.matches(kind)))
+				for (let i = 0; i < 2; i++)
+					if (await place(el, "end")) out.push(await toggle(el));
+			return out;
+		}, kind);
+		expect(shots.length).toBeGreaterThanOrEqual(3);
+		expect(shots.filter((s) => s.moved > 1)).toEqual([]);
 	});
-	expect(shots.some((s) => s.title.startsWith("思考"))).toBe(true);
-	expect(shots.length).toBeGreaterThanOrEqual(6);
-	expect(shots.filter((s) => s.moved > 1)).toEqual([]);
-});
 
 test("右栏收着时，里面开着的那一层不会自己露出来", async ({
 	page,
