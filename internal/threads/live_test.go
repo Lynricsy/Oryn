@@ -301,6 +301,7 @@ func TestLiveFromAsk(t *testing.T) {
 		b, _ := json.Marshal(map[string]any{"type": "tool_execution_start", "toolCallId": id, "toolName": tool, "args": map[string]any{"html": html}})
 		return b
 	}
+	l.ApplyFrame(form(html))
 	assert.False(t, l.fromAsk(form(html)))
 	l.ApplyFrame(start("c0", "ratchet"))
 	assert.False(t, l.fromAsk(form(html)))
