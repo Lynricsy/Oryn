@@ -36,6 +36,7 @@ import {
 	useRef,
 } from "react";
 import { useTranslation } from "react-i18next";
+import { isSwappingPage } from "../../lib/back-guard";
 import { isImeKeyEvent } from "../../lib/ime";
 import { SIDEBAR_MARK } from "../../lib/intent";
 import { useReducedMotion } from "../../lib/motion";
@@ -198,6 +199,7 @@ export function SinkLayout({
 	useEffect(() => {
 		if (!sink) return;
 		const onPop = () => {
+			if (isSwappingPage()) return;
 			if (openRef.current) {
 				if (!marked()) uiStore.getState().setSidebar(false);
 				return;

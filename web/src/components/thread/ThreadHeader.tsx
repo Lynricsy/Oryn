@@ -16,6 +16,7 @@ import type { Orb, Schemas } from "../../api/client";
 import { useForgetMemoryThread } from "../../api/memory-queries";
 import { useProjects } from "../../api/queries";
 import { useSpaces } from "../../api/space-queries";
+import { replaceGonePage } from "../../lib/back-guard";
 import { threadHomePath } from "../../lib/bots";
 import { confirmAction } from "../../lib/confirm";
 import { copyWithToast } from "../../lib/context-menu/selection-groups";
@@ -616,7 +617,8 @@ export function useThreadActions(threadId: string): {
 					const from = location.pathname;
 					await deleteThread(threadId);
 					// 等的时候去了别处：不带走，只说一声
-					if (location.pathname === from) navigate(threadHomePath(thread));
+					if (location.pathname === from)
+						replaceGonePage(navigate, threadHomePath(thread));
 					else showToast({ text: t("thread.deleted", { title }) });
 				})();
 			},
