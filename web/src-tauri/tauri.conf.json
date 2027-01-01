@@ -37,7 +37,7 @@
       "minSdkVersion": 33
     },
     "iOS": {
-      "minimumSystemVersion": "15.0",
+      "minimumSystemVersion": "16.4",
       "developmentTeam": "XDPWT9ABRD",
       "template": "src-tauri/ios/project.yml"
     }
