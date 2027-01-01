@@ -52,13 +52,13 @@ type heldQueue struct {
 	changed       func(apigen.HeldAnswer)
 	mu            sync.Mutex
 	open          map[heldKey]*heldReceipt
-	commands      map[string][]func()
+	commands      map[string]*ownerCommands
 	wake          chan struct{}
 }
 
 func (s *Service) StartHeldAnswers(box *secrets.Box, questions HeldQuestions, notifications HeldNotifications, changed func(apigen.HeldAnswer)) error {
 	h := &heldQueue{s: s, box: box, questions: questions, notifications: notifications, changed: changed, open: map[heldKey]*heldReceipt{}, wake: make(chan struct{}, 1)}
-	h.commands = make(map[string][]func())
+	h.commands = make(map[string]*ownerCommands)
 	rows, err := s.st.Reader().ActiveHeldAnswers(s.ctx)
 	if err != nil {
 		return err
@@ -106,6 +106,11 @@ func (h *heldQueue) receipts(thread string) []*heldReceipt {
 	return out
 }
 
+type ownerCommands struct {
+	pending   []func()
+	interrupt chan struct{} // 一次停止只打断排在它前面的消息等待，不打断命令受理。
+}
+
 // DispatchOwnerCommand 只有确实需要等的线程才排队。回答送达后，前一条命令仍可能尚未交给 agent；
 // 因而队列为空且最后一条已受理才能恢复同步路径。多台设备共享同一条队列。
 func (s *Service) DispatchOwnerCommand(ctx context.Context, thread string, frame json.RawMessage, run func(context.Context)) {
@@ -120,50 +125,67 @@ func (s *Service) DispatchOwnerCommand(ctx context.Context, thread string, frame
 		return
 	}
 	h.mu.Lock()
-	queue, busy := h.commands[thread]
-	if !busy {
+	q := h.commands[thread]
+	if q == nil {
 		for k := range h.open {
 			if k.thread == thread {
-				busy = true
+				q = &ownerCommands{}
+				h.commands[thread] = q
 				break
 			}
 		}
 	}
-	if !busy {
+	if q == nil {
 		h.mu.Unlock()
-		run(context.WithValue(ctx, heldBeforeCommand{}, true))
+		// 已确认无等待项；不能让稍后新来的暂存卡住连接读循环。
+		run(context.WithValue(ctx, heldBeforeCommand{}, (<-chan struct{})(nil)))
 		return
 	}
-	h.commands[thread] = append(queue, func() { run(ctx) })
+	if abortCommands[typ] {
+		if q.interrupt != nil {
+			close(q.interrupt)
+			q.interrupt = nil
+		}
+	} else if q.interrupt == nil {
+		q.interrupt = make(chan struct{})
+	}
+	// 已经读入的命令由服务负责，关页只丢弃应答；连接身份仍由 WS 入口逐条绑定。
+	runCtx := context.WithValue(s.ctx, heldBeforeCommand{}, (<-chan struct{})(q.interrupt))
+	q.pending = append(q.pending, func() { run(runCtx) })
+	start := len(q.pending) == 1
 	h.mu.Unlock()
-	if len(queue) != 0 {
+	if !start {
 		return
 	}
 	s.go_(func(worker context.Context) {
+		h.mu.Lock()
+		defer h.mu.Unlock()
 		for worker.Err() == nil {
-			h.mu.Lock()
-			first := h.commands[thread][0]
+			first := q.pending[0]
 			h.mu.Unlock()
 			first()
 			h.mu.Lock()
-			q := h.commands[thread]
-			q[0] = nil
-			if len(q) == 1 {
-				delete(h.commands, thread)
-				h.mu.Unlock()
-				return
+			q.pending[0] = nil
+			q.pending = q.pending[1:]
+			if len(q.pending) == 0 {
+				break
 			}
-			h.commands[thread] = q[1:]
-			h.mu.Unlock()
 		}
+		delete(h.commands, thread)
 	})
 }
 
 type heldBeforeCommand struct{}
 
 func (h *heldQueue) flush(ctx context.Context, thread string) error {
-	if ctx.Value(heldBeforeCommand{}) != nil {
+	interrupt, prepared := ctx.Value(heldBeforeCommand{}).(<-chan struct{})
+	if prepared && interrupt == nil {
 		return nil
+	}
+	select {
+	case <-interrupt:
+		return nil
+	default:
 	}
 	pending := h.receipts(thread)
 	if len(pending) == 0 {
@@ -174,8 +196,12 @@ func (h *heldQueue) flush(ctx context.Context, thread string) error {
 	}
 	h.signal()
 	for _, r := range pending {
-		if err := r.wait(ctx); err != nil {
-			return err
+		select {
+		case <-interrupt:
+			return nil
+		case <-r.done:
+		case <-ctx.Done():
+			return ctx.Err()
 		}
 	}
 	return nil
