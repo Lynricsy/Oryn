@@ -609,19 +609,21 @@ export class RealtimeClient {
 		for (const cb of [...this.ownerQuestionsListeners]) cb();
 	}
 
-	/** 「做完的」记录变更的监听者：收到 `thread_result.changed` 与每次连接建立时调用。 */
-	private readonly threadResultListeners = new Set<() => void>();
+	/** 「做完的」记录变更的监听者：收到 `thread_result.changed`（带线程 id）与每次连接建立时（null）调用。 */
+	private readonly threadResultListeners = new Set<
+		(threadId: string | null) => void
+	>();
 
-	/** 订阅「某条线程最近一次做完的记录可能变了」。返回取消订阅。 */
-	onThreadResultChanged(cb: () => void): () => void {
+	/** 订阅「某条线程最近一次做完的记录变了」；连接（重新）建立时以 null 通知（可能漏了）。返回取消订阅。 */
+	onThreadResultChanged(cb: (threadId: string | null) => void): () => void {
 		this.threadResultListeners.add(cb);
 		return () => {
 			this.threadResultListeners.delete(cb);
 		};
 	}
 
-	private emitThreadResultChanged() {
-		for (const cb of [...this.threadResultListeners]) cb();
+	private emitThreadResultChanged(threadId: string | null) {
+		for (const cb of [...this.threadResultListeners]) cb(threadId);
 	}
 
 	/** 暂存的回答变了一条的监听者：收到 `held_answer.changed` 时调用。 */
@@ -1277,7 +1279,7 @@ export class RealtimeClient {
 				this.emitProjectTodosChanged(null);
 				this.emitSpaceNotesChanged(null);
 				this.emitOwnerQuestionsChanged();
-				this.emitThreadResultChanged();
+				this.emitThreadResultChanged(null);
 				for (const cb of [...this.heldAnswersStaleListeners]) cb();
 				this.emitProjectLinksChanged(null);
 				this.emitBoxesChanged();
@@ -2067,7 +2069,7 @@ export class RealtimeClient {
 				for (const cb of [...this.heldAnswerListeners]) cb(msg.answer);
 				return;
 			case "thread_result.changed":
-				this.emitThreadResultChanged();
+				this.emitThreadResultChanged(msg.threadId);
 				return;
 			case "project_todos.changed":
 				this.emitProjectTodosChanged(msg.projectId);
