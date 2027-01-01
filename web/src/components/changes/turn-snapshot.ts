@@ -378,7 +378,8 @@ export interface TurnSnapshot {
 
 /** 请求出错时对应的原因；不是已知情况时为 null（按错误本身显示）。 */
 function errorReason(e: unknown): Unavailable | null {
-	if (isOrbdOutdated(e)) return "outdated";
+	if (isOrbdOutdated(e) || (e instanceof ApiError && e.code === "orb_too_old"))
+		return "outdated";
 	return e instanceof ApiError && e.code === "orb_not_ready"
 		? "not_ready"
 		: null;
@@ -386,6 +387,34 @@ function errorReason(e: unknown): Unavailable | null {
 
 function reasonText(reason: Unavailable, t: TFunction): string {
 	return t(`runReview.compare.reason.${reason}`);
+}
+
+/** 一次活动（可能好几轮）里单个文件的首尾 diff；不唤醒环境，取不到时抛出写好的原因。 */
+export async function loadRangeDiff(
+	range: { from: string; to: string },
+	target: GitRepo,
+	file: Pick<GitFileChange, "path" | "oldPath">,
+	signal: AbortSignal,
+	t: TFunction,
+): Promise<GitFileDiff> {
+	const r = await getSnapshotDiff(
+		range.to,
+		target,
+		file,
+		signal,
+		undefined,
+		range.from === range.to ? undefined : range.from,
+	).catch((e: unknown) => {
+		const reason = errorReason(e);
+		throw reason === "not_ready"
+			? new Error(t("inbox.done.asleep"))
+			: reason
+				? new Error(reasonText(reason, t))
+				: e;
+	});
+	if (!r.available || !r.diff)
+		throw new Error(reasonText(r.reason ?? "missing", t));
+	return r.diff;
 }
 
 /** 等结束快照拍完的询问间隔；通常不到一秒就好，头两次问得勤一点。 */

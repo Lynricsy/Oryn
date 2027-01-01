@@ -377,13 +377,13 @@
 		"byProject": "按项目",
 		"sections": {
 			"you": "等你",
-			"ready": "已完成未读",
+			"ready": "做完了",
 			"stopped": "出错",
 			"running": "运行中"
 		},
 		"forkOf": "派生自「{{title}}」",
 		"empty": "没有需要你处理的",
-		"emptyHint": "等待输入、已完成未读、出错和运行中的线程，以及 Bot 等你处理的卡片，会出现在这里。",
+		"emptyHint": "等你的、做完的、出错的和正在跑的，都会出现在这里。",
 		"pending_one": "件等你",
 		"pending_other": "件等你",
 		"allClear": "没有等你的",
@@ -391,7 +391,7 @@
 		"all": "全部",
 		"reply": "去回复",
 		"markRead": "标为已读",
-		"markAllRead": "全部标为已读",
+		"markAllRead": "全都看完了",
 		"answer": "作答",
 		"answeredElsewhere": "已在别处作答",
 		"openToAnswer": "此请求不能一触作答，请打开线程处理。",
@@ -409,7 +409,47 @@
 			"machine_lost": "原来的环境已经找不到"
 		},
 		"waiting_one": "{{count}} 件等你",
-		"waiting_other": "{{count}} 件等你"
+		"waiting_other": "{{count}} 件等你",
+		"done": {
+			"own": "你开的",
+			"seen": "看完了",
+			"seenOne": "看完了：{{title}}",
+			"seenMany_one": "看完了 {{count}} 件",
+			"seenMany_other": "看完了 {{count}} 件",
+			"asleep": "环境休眠了，醒来后才能看具体改了什么",
+			"held": {
+				"running": "又开始跑了",
+				"waiting": "在等你回答",
+				"error": "出错了",
+				"archived": "已归档",
+				"seen": "已标为看过"
+			},
+			"close": "收起",
+			"putBack": "放回去",
+			"groupAll": "都看完了",
+			"files_one": "{{count}} 个文件",
+			"files_other": "{{count}} 个文件",
+			"filesAtLeast": "至少 {{count}} 个文件",
+			"moreFiles_one": "还有 {{count}} 个文件",
+			"moreFiles_other": "还有 {{count}} 个文件",
+			"unlisted_one": "另有 {{count}} 个没列出",
+			"unlisted_other": "另有 {{count}} 个没列出",
+			"open_one": "还有 {{count}} 处没谈拢",
+			"open_other": "还有 {{count}} 处没谈拢",
+			"openBy_one": "{{name}} 提的还有 {{count}} 处没改",
+			"openBy_other": "{{name}} 提的还有 {{count}} 处没改",
+			"checksFailed": "检查没过",
+			"stopped": "中途停下",
+			"silent": "停下时还没说什么",
+			"goOn": "让它接着改",
+			"openThread": "打开对话",
+			"replied": "{{name}} 接着做了",
+			"days": {
+				"today": "今天",
+				"yesterday": "昨天",
+				"earlier": "更早"
+			}
+		}
 	},
 	"attention": {
 		"botSection": "Bot 等你的",
@@ -13973,6 +14013,7 @@
 		}
 	},
 	"embed": {
+		"asleep": "{{name}}（环境休眠了，打开对话能看）",
 		"unavailable": "不可用",
 		"unavailableNote": "（不可用）",
 		"sourceThread": "来自",
