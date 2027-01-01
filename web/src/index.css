@@ -405,11 +405,13 @@ body {
 	--sink-w: 100vw;
 	width: calc(var(--sink-w) + 100vw);
 	overflow: clip;
+	isolation: isolate;
 }
 :root[data-sink-native] .sink-sidebar {
 	position: fixed;
 	translate: none;
 	transition: none;
+	background: var(--bg);
 }
 :root[data-sink-native] .sink-card {
 	left: var(--sink-w);
@@ -417,6 +419,11 @@ body {
 	width: 100vw;
 	--sink-p: 0;
 	transition: none;
+}
+/* 侧栏停稳时卡片垫在它底下，图层一直是画好的（SinkLayout 的 markMoving） */
+:root[data-sink-native] .sink-card[data-parked] {
+	--sink-p: -1;
+	z-index: -1;
 }
 
 @utility pt-safe {

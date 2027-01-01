@@ -628,6 +628,30 @@ describe("iOS 根滚动模式", () => {
 		expect(card()).not.toHaveAttribute("data-dragging");
 	});
 
+	it("侧栏停稳：卡片停到侧栏底下；请求收起时不动，根滚动真的动了才放回；退出原生模式时撤掉", () => {
+		ns.engaged = true;
+		rootScroll(390);
+		const { unmount } = mount();
+		const el = card();
+		expect(el).not.toHaveAttribute("data-parked");
+		act(() => uiStore.getState().setSidebar(true));
+		rootScroll(200);
+		fireEvent.scroll(window);
+		expect(el).not.toHaveAttribute("data-parked");
+		rootScroll(0);
+		fireEvent.scroll(window);
+		expect(el).toHaveAttribute("data-parked");
+		act(() => uiStore.getState().setSidebar(false));
+		expect(el).toHaveAttribute("data-parked");
+		rootScroll(30);
+		fireEvent.scroll(window);
+		expect(el).not.toHaveAttribute("data-parked");
+		rootScroll(0);
+		fireEvent.scroll(window);
+		unmount();
+		expect(el).not.toHaveAttribute("data-parked");
+	});
+
 	it("减少动效：sidebarOpen 变真时请求原生一步落位（不带动画），网页自己不滚", () => {
 		vi.stubGlobal("matchMedia", (q: string) => ({
 			matches: q === "(prefers-reduced-motion: reduce)",

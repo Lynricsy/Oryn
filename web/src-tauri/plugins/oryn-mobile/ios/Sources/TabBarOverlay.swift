@@ -27,6 +27,11 @@ final class TabBarOverlay: NSObject, UITabBarDelegate {
   /// iOS 26 的 UITabBar 把玻璃胶囊画在自己边界内左右各缩进这么多（模拟器实测 21pt）；
   /// 底栏左右各放出这么多，看得见的胶囊才与网页胶囊同宽（四项撑满侧栏）。
   static let platterInset: CGFloat = 21
+  /// 胶囊里左右各让出这么多，余下的四项等分；图标中心离胶囊顶边这么远（都是模拟器实测）。
+  static let itemsInset: CGFloat = 10.5
+  static let iconCenterY: CGFloat = 23
+  /// 未读、断线的小点：系统角标的圆点有 18pt，会压住图标，所以自己画，和网页底栏一样大。
+  static let dotSize: CGFloat = 8
   /// 让开遮挡后淡回的时长（= 网页 `UNCOVER_MS`）。
   static let fadeIn: TimeInterval = 0.12
 
@@ -35,6 +40,7 @@ final class TabBarOverlay: NSObject, UITabBarDelegate {
   private weak var webview: WKWebView?
   private let onTap: (String) -> Void
   private var spec: TabBarSpec?
+  private var dots: [UIView] = []
   /// 已解码的头像：项 id → (base64, 图)；base64 没变就不重新解码。
   private var avatars: [String: (String, UIImage)] = [:]
   /// 底栏在 WebView 坐标里的矩形（高度取系统的）。
@@ -94,17 +100,32 @@ final class TabBarOverlay: NSObject, UITabBarDelegate {
       item.image = image
       item.selectedImage = selected
       item.accessibilityLabel = s.label
-      if let kind = s.badge {
-        // 空串 = 不带数字的小圆点
-        item.badgeValue = ""
-        item.badgeColor = kind == "err" ? .systemRed : kind == "warn" ? .systemOrange : accent
-      } else {
-        item.badgeValue = nil
-      }
     }
     if !sameIds { bar.setItems(items, animated: false) }
     let target = next.items.firstIndex { $0.id == next.selected }.map { items[$0] }
     if bar.selectedItem !== target { bar.selectedItem = target }
+  }
+
+  /// 有角标的项在图标右上角放一个小点。底栏摆好之后调用：位置按胶囊宽度算。
+  private func layoutDots() {
+    dots.forEach { $0.removeFromSuperview() }
+    dots = []
+    guard let spec, let items = bar.items, items.count == spec.items.count, !items.isEmpty else { return }
+    let accent = hexUIColor(spec.accent) ?? .tintColor
+    let step = (slot.width - Self.itemsInset * 2) / CGFloat(items.count)
+    for (i, s) in spec.items.enumerated() {
+      guard let kind = s.badge else { continue }
+      let icon = items[i].image?.size ?? CGSize(width: 22, height: 22)
+      let dot = UIView(frame: CGRect(x: 0, y: 0, width: Self.dotSize, height: Self.dotSize))
+      dot.center = CGPoint(
+        x: slot.minX + Self.itemsInset + step * (CGFloat(i) + 0.5) + icon.width / 2 + 1,
+        y: Self.slop + Self.iconCenterY - icon.height / 2 + 1)
+      dot.layer.cornerRadius = Self.dotSize / 2
+      dot.backgroundColor = kind == "err" ? .systemRed : kind == "warn" ? .systemOrange : accent
+      dot.isUserInteractionEnabled = false
+      clip.addSubview(dot)
+      dots.append(dot)
+    }
   }
 
   /// 未选中 / 选中两张图：SF Symbol（选中用 .fill 变体，没有就同一张）、圆形头像、带底色的单个字形。
@@ -155,6 +176,7 @@ final class TabBarOverlay: NSObject, UITabBarDelegate {
     if bar.frame != inClip { bar.frame = inClip }
     clip.touchRect = CGRect(x: slot.minX, y: 0, width: slot.width, height: slot.height + Self.slop * 2)
     clip.frame = clipFrame(edge)
+    layoutDots()
     updateTouch()
   }
 

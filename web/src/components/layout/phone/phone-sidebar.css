@@ -38,9 +38,10 @@
 .ps-scroll::-webkit-scrollbar {
 	display: none;
 }
-/* iOS 原生底栏收不到手势条那一截的触摸：停在它上面，不像网页那样往下压 8 */
+/* iOS 原生底栏收不到手势条那一截的触摸：停在它上面，不像网页那样往下压 8。系统画的胶囊比给它的位置高 11，留白跟着加 */
 :root[data-sink-native] .ps {
 	--ps-nb: max(var(--safe-bottom), 12px);
+	--ps-nav: 73px;
 }
 /* 滑到底时最后一块停在底栏上面 12 */
 .ps-pane {
