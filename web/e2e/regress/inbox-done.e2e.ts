@@ -12,7 +12,7 @@ const rowTop = (page: Page, id: string) =>
 		.locator(`[data-done-row="${id}"]`)
 		.evaluate((el) => el.getBoundingClientRect().top);
 const toggle = (page: Page, id: string) =>
-	page.locator(`[data-done-row="${id}"] button[aria-expanded]`);
+	page.locator(`[data-done-row="${id}"] [data-inbox-row] button[aria-expanded]`);
 
 /** 把第一条滚到屏幕中间，返回前两条的 id。 */
 async function open(page: Page, scene = "many"): Promise<[string, string]> {
@@ -295,3 +295,44 @@ test("只用键盘：回车点开和收起，标完焦点落到下一条，一�
 	await expect(page.locator(`[data-done-row="${b}"]`)).toHaveCount(0);
 	await expect(page.locator("[data-done-check]:focus")).toHaveCount(1);
 });
+
+for (const by of ["state", "project"] as const)
+	test(`结论晚到一秒：画出来以后哪一行都不再挪（按${by === "state" ? "状态" : "项目"}）`, async ({
+		page,
+	}) => {
+		await page.addInitScript((v) => {
+			localStorage.setItem("oryn.inbox.groupBy", v);
+			localStorage.setItem("oryn.mock.done", "many");
+			// 模拟接口在页面里应答，不经过网络，所以在这里压住
+			let mock: { handleFetch(r: Request): Promise<Response | null> };
+			Object.defineProperty(globalThis, "__orynMock", {
+				configurable: true,
+				get: () => mock,
+				set: (m: typeof mock) => {
+					mock = m;
+					const ask = m.handleFetch.bind(m);
+					m.handleFetch = async (r) => {
+						if (r.url.endsWith("/thread-results"))
+							await new Promise((ok) => setTimeout(ok, 1000));
+						return ask(r);
+					};
+				},
+			});
+		}, by);
+		await page.addInitScript(() => localStorage.setItem("oryn.debug", "1"));
+		await page.goto("/inbox");
+		await expect(page.locator("[data-inbox-summary]")).toBeVisible();
+		await expect(page.locator("[data-done-row]")).toHaveCount(0);
+		await expect(page.locator("[data-done-row]").first()).toBeVisible();
+		const tops = () =>
+			page.evaluate(() =>
+				[
+					...document.querySelectorAll<HTMLElement>(
+						"[data-inbox-section], [data-done-row]",
+					),
+				].map((el) => el.offsetTop + el.offsetHeight),
+			);
+		const first = await tops();
+		await page.waitForTimeout(1500);
+		expect(await tops()).toEqual(first);
+	});
