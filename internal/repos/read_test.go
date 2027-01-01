@@ -524,6 +524,8 @@ func TestReadThreadLinks(t *testing.T) {
 	// 首次绑定后先等无编号镜像重建，再验证 GitHub 项目反查一次并缓存。
 	e.exec(t, `UPDATE projects SET github_repo_id = 42 WHERE id = ?`, pid)
 	require.Equal(t, StateReady, e.settle(t, pid).State)
+	// fly 先关闭 done 再发最后一次变更通知。等它退出后再换回调，只统计下面的反查。
+	e.svc.wg.Wait()
 	gh.pulls[one] = pulled
 	told := 0
 	e.svc.cfg.Changed = func(string) { told++ }
