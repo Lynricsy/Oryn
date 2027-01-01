@@ -1509,6 +1509,22 @@ func (e *eventQueue) run(ctx context.Context, fn func(context.Context, OrbEvent)
 	}
 }
 
+// ReconcileOrbHeldAnswers 在主人停下 box 的事务提交后唤醒暂存回答的等待者；不依赖随后是否有实际停机事件。
+func (s *Service) ReconcileOrbHeldAnswers(orbID string) {
+	h := s.heldAnswers.Load()
+	if h == nil {
+		return
+	}
+	ids, err := s.st.Reader().ListThreadIDsByOrb(s.ctx, &orbID)
+	if err != nil {
+		slog.Warn("threads: 读取停机环境线程失败", "orb", orbID, "err", err)
+		return
+	}
+	for _, id := range ids {
+		h.reconcile(id)
+	}
+}
+
 func (s *Service) handleOrbEvent(ctx context.Context, ev OrbEvent) {
 	if ev.Kind == OrbEventLinkedRepos {
 		// 只有挂载清单或状态变化：线程状态不受影响，重推该 orb 上各线程（linkedRepos 随之更新）
@@ -1547,6 +1563,10 @@ func (s *Service) handleOrbEvent(ctx context.Context, ev OrbEvent) {
 			maintenance = n != 0
 		}
 		if !s.applyOrbState(ev.OrbID, ev.To, ev.Seq, maintenance) {
+			if ev.To == orbs.StateStopping {
+				// 状态已过时，停机事务写下的回答结局仍然有效。
+				s.ReconcileOrbHeldAnswers(ev.OrbID)
+			}
 			slog.Debug("threads: 丢弃过时的 orb 状态事件", "orb", ev.OrbID, "to", ev.To, "seq", ev.Seq)
 			return
 		}
@@ -1580,10 +1600,17 @@ func (s *Service) handleOrbEvent(ctx context.Context, ev OrbEvent) {
 	s.out().Orb(s.orbAPI(ctx, o))
 	// 进入或离开 failed 时 Thread.error 随之出现 / 消失，即使线程状态本身没变（例如原本就是 error）也要推送
 	failedEdge := ev.Kind == OrbEventState && (ev.To == orbStateFailed || ev.From == orbStateFailed)
+	var stopped *heldQueue
+	if ev.Kind == OrbEventState && ev.To == orbs.StateStopping {
+		stopped = s.heldAnswers.Load()
+	}
 	// M39 回收的删盘窗口里暂持了消息的线程：deleted 事件把它们与 orb 解绑后启动恢复（全部线程都解绑之后，恢复才能以
 	// orb 为单位带上全部线程）
 	var restore []*thread
 	for _, r := range rows {
+		if stopped != nil {
+			stopped.reconcile(r.ID)
+		}
 		t, err := s.get(ctx, r.ID)
 		if err != nil {
 			continue

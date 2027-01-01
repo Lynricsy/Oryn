@@ -29,8 +29,9 @@ type HeldNotifications interface {
 
 type heldKey struct{ thread, request string }
 type heldReceipt struct {
-	id   string
-	done chan struct{}
+	id         string
+	done       chan struct{}
+	registered chan struct{} // 提交后的 held 广播须先于定时器的 sending 广播。
 }
 
 func (r *heldReceipt) wait(ctx context.Context) error {
@@ -42,7 +43,7 @@ func (r *heldReceipt) wait(ctx context.Context) error {
 	}
 }
 
-// open 只保存等待信号，仲裁和重启恢复以库为准。锁序为 thread.mu → mu → 写事务，送达与等待都不持锁。
+// open 只保存等待信号，仲裁和重启恢复以库为准。mu 不跨数据库操作、送达或等待。
 type heldQueue struct {
 	s             *Service
 	box           *secrets.Box
@@ -51,17 +52,19 @@ type heldQueue struct {
 	changed       func(apigen.HeldAnswer)
 	mu            sync.Mutex
 	open          map[heldKey]*heldReceipt
+	commands      map[string][]func()
 	wake          chan struct{}
 }
 
 func (s *Service) StartHeldAnswers(box *secrets.Box, questions HeldQuestions, notifications HeldNotifications, changed func(apigen.HeldAnswer)) error {
 	h := &heldQueue{s: s, box: box, questions: questions, notifications: notifications, changed: changed, open: map[heldKey]*heldReceipt{}, wake: make(chan struct{}, 1)}
+	h.commands = make(map[string][]func())
 	rows, err := s.st.Reader().ActiveHeldAnswers(s.ctx)
 	if err != nil {
 		return err
 	}
 	for _, r := range rows {
-		h.open[heldKey{r.ThreadID, r.RequestID}] = &heldReceipt{r.ID, make(chan struct{})}
+		h.open[heldKey{r.ThreadID, r.RequestID}] = &heldReceipt{id: r.ID, done: make(chan struct{})}
 	}
 	s.heldAnswers.Store(h)
 	for _, r := range rows {
@@ -103,27 +106,66 @@ func (h *heldQueue) receipts(thread string) []*heldReceipt {
 	return out
 }
 
-// PrepareHeldCommand 在 WS 分派命令时截取等待集合，避免从判定到执行之间新暂存的回答堵住读循环。
-func (s *Service) PrepareHeldCommand(ctx context.Context, thread string, frame json.RawMessage) (context.Context, bool) {
+// DispatchOwnerCommand 只有确实需要等的线程才排队。回答送达后，前一条命令仍可能尚未交给 agent；
+// 因而队列为空且最后一条已受理才能恢复同步路径。多台设备共享同一条队列。
+func (s *Service) DispatchOwnerCommand(ctx context.Context, thread string, frame json.RawMessage, run func(context.Context)) {
 	h := s.heldAnswers.Load()
 	if h == nil {
-		return ctx, false
+		run(ctx)
+		return
 	}
 	typ, _, ok := frameHeader(frame)
-	if !ok || !messageCommands[typ] {
-		return ctx, false
+	if !ok || !messageCommands[typ] && !abortCommands[typ] {
+		run(ctx)
+		return
 	}
-	pending := h.receipts(thread)
-	return context.WithValue(ctx, heldBeforeCommand{}, pending), len(pending) != 0
+	h.mu.Lock()
+	queue, busy := h.commands[thread]
+	if !busy {
+		for k := range h.open {
+			if k.thread == thread {
+				busy = true
+				break
+			}
+		}
+	}
+	if !busy {
+		h.mu.Unlock()
+		run(context.WithValue(ctx, heldBeforeCommand{}, true))
+		return
+	}
+	h.commands[thread] = append(queue, func() { run(ctx) })
+	h.mu.Unlock()
+	if len(queue) != 0 {
+		return
+	}
+	s.go_(func(worker context.Context) {
+		for worker.Err() == nil {
+			h.mu.Lock()
+			first := h.commands[thread][0]
+			h.mu.Unlock()
+			first()
+			h.mu.Lock()
+			q := h.commands[thread]
+			q[0] = nil
+			if len(q) == 1 {
+				delete(h.commands, thread)
+				h.mu.Unlock()
+				return
+			}
+			h.commands[thread] = q[1:]
+			h.mu.Unlock()
+		}
+	})
 }
 
 type heldBeforeCommand struct{}
 
 func (h *heldQueue) flush(ctx context.Context, thread string) error {
-	pending, prepared := ctx.Value(heldBeforeCommand{}).([]*heldReceipt)
-	if !prepared {
-		pending = h.receipts(thread)
+	if ctx.Value(heldBeforeCommand{}) != nil {
+		return nil
 	}
+	pending := h.receipts(thread)
 	if len(pending) == 0 {
 		return nil
 	}
@@ -154,7 +196,12 @@ func (h *heldQueue) reconcile(thread string) {
 	}
 }
 func (h *heldQueue) finish(id string) {
-	row, err := h.s.st.Reader().GetHeldAnswer(h.s.ctx, id)
+	var row db.HeldAnswer
+	err := retryStore(h.s.ctx, 0, func() error {
+		var err error
+		row, err = h.s.st.Reader().GetHeldAnswer(h.s.ctx, id)
+		return err
+	})
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if errors.Is(err, sql.ErrNoRows) {
@@ -380,8 +427,10 @@ func (h *heldQueue) insert(ctx context.Context, p *db.InsertHeldAnswerParams, im
 		}
 		*immediate = len(req.Timeout) > 0
 	}
-	h.mu.Lock()
-	defer h.mu.Unlock()
+	k := heldKey{p.ThreadID, p.RequestID}
+	r := &heldReceipt{id: p.ID, done: make(chan struct{}), registered: make(chan struct{})}
+	defer close(r.registered)
+	registered := false
 	err := h.s.st.Tx(ctx, func(q *db.Queries) error {
 		th, err := q.GetThread(ctx, p.ThreadID)
 		if err != nil {
@@ -415,18 +464,31 @@ func (h *heldQueue) insert(ctx context.Context, p *db.InsertHeldAnswerParams, im
 		if n == 0 {
 			return errf("answer_held", "这个问题已经有一份等待送出的回答")
 		}
+		// 写入成功后、提交可见前登记。不能在等唯一写连接时拿住所有线程的锁。
+		h.mu.Lock()
+		if prev := h.open[k]; prev != nil {
+			close(prev.done)
+		}
+		h.open[k] = r
+		registered = true
+		h.mu.Unlock()
 		return nil
 	})
-	if err != nil {
+	if !registered {
 		return nil, err
 	}
-	k := heldKey{p.ThreadID, p.RequestID}
-	if prev := h.open[k]; prev != nil {
-		close(prev.done)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if err != nil {
+		if h.open[k] == r {
+			delete(h.open, k)
+			close(r.done)
+		}
+		return nil, err
 	}
-	r := &heldReceipt{p.ID, make(chan struct{})}
-	h.open[k] = r
-	h.publish(db.HeldAnswer{ID: p.ID, ThreadID: p.ThreadID, RequestID: p.RequestID, NotificationID: p.NotificationID, Key: p.Key, State: "held", HeldAt: p.HeldAt, SendAt: p.SendAt})
+	if h.open[k] == r {
+		h.publish(db.HeldAnswer{ID: p.ID, ThreadID: p.ThreadID, RequestID: p.RequestID, NotificationID: p.NotificationID, Key: p.Key, State: "held", HeldAt: p.HeldAt, SendAt: p.SendAt})
+	}
 	return r, nil
 }
 
@@ -470,26 +532,39 @@ func (h *heldQueue) run(ctx context.Context) {
 }
 func (h *heldQueue) send(id string, replay bool) {
 	h.s.go_(func(ctx context.Context) {
-		r, err := h.s.st.Reader().GetHeldAnswer(ctx, id)
+		var r db.HeldAnswer
+		err := retryStore(ctx, 0, func() error {
+			var err error
+			r, err = h.s.st.Reader().GetHeldAnswer(ctx, id)
+			return err
+		})
 		if err != nil || r.State != "sending" {
 			h.finish(id)
 			return
 		}
-		h.mu.Lock()
+		if receipt := h.pending(r.ThreadID, r.RequestID); receipt != nil && receipt.registered != nil {
+			select {
+			case <-receipt.registered:
+			case <-ctx.Done():
+				return
+			}
+		}
 		h.publish(r)
-		h.mu.Unlock()
 		reason := h.deliver(ctx, r, replay)
 		if ctx.Err() != nil {
 			return
 		}
+		// 送达只执行一次；数据库忙只重写回执。提问卡已在结卡事务里写过 sent。
 		now := h.s.now()
-		if reason != "" {
-			_, err = h.s.st.Q.FailHeldAnswer(ctx, db.FailHeldAnswerParams{ID: id, Reason: new(string(reason)), SettledAt: &now})
-		} else if r.Kind == "ui" {
-			_, err = h.s.st.Q.MarkHeldAnswerSent(ctx, db.MarkHeldAnswerSentParams{ID: id, SettledAt: &now})
-		}
-		if err != nil {
-			slog.Warn("记录暂存作答结果失败", "id", id)
+		if err := retryStore(ctx, 0, func() error {
+			var err error
+			if reason != "" {
+				_, err = h.s.st.Q.FailHeldAnswer(ctx, db.FailHeldAnswerParams{ID: id, Reason: new(string(reason)), SettledAt: &now})
+			} else if r.Kind == "ui" {
+				_, err = h.s.st.Q.MarkHeldAnswerSent(ctx, db.MarkHeldAnswerSentParams{ID: id, SettledAt: &now})
+			}
+			return err
+		}); err != nil {
 			return
 		}
 		h.finish(id)
@@ -498,7 +573,12 @@ func (h *heldQueue) send(id string, replay bool) {
 
 func (h *heldQueue) deliver(ctx context.Context, r db.HeldAnswer, replay bool) apigen.HeldAnswerReason {
 	if r.Kind == "ui" && replay {
-		ok, err := h.s.st.Reader().HeldUIReceipt(ctx, db.HeldUIReceiptParams{ThreadID: r.ThreadID, Key: answerKeyPrefix + r.Key, Tag: r.RequestID})
+		var ok bool
+		err := retryStore(ctx, 0, func() error {
+			var err error
+			ok, err = h.s.st.Reader().HeldUIReceipt(ctx, db.HeldUIReceiptParams{ThreadID: r.ThreadID, Key: answerKeyPrefix + r.Key, Tag: r.RequestID})
+			return err
+		})
 		if err != nil {
 			return apigen.HeldAnswerUnconfirmed
 		}

@@ -288,6 +288,21 @@ func (q *Queries) StopHeldAnswers(ctx context.Context, arg StopHeldAnswersParams
 	return items, nil
 }
 
+const stopOrbHeldAnswers = `-- name: StopOrbHeldAnswers :exec
+UPDATE held_answers SET state='failed',body_enc=NULL,settled_at=?1,reason='stopped'
+WHERE thread_id IN (SELECT id FROM threads WHERE orb_id=?2) AND state='held'
+`
+
+type StopOrbHeldAnswersParams struct {
+	SettledAt *int64  `json:"settledAt"`
+	OrbID     *string `json:"orbId"`
+}
+
+func (q *Queries) StopOrbHeldAnswers(ctx context.Context, arg StopOrbHeldAnswersParams) error {
+	_, err := q.db.ExecContext(ctx, stopOrbHeldAnswers, arg.SettledAt, arg.OrbID)
+	return err
+}
+
 const undoHeldAnswer = `-- name: UndoHeldAnswer :execrows
 UPDATE held_answers SET state='undone',body_enc=NULL,settled_at=?1 WHERE id=?2 AND state='held'
 `

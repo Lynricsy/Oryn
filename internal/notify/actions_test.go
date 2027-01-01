@@ -1,6 +1,7 @@
 package notify
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -288,6 +290,61 @@ func TestPushUnclear(t *testing.T) {
 		assert.Empty(t, acts)
 		assert.Contains(t, body, text(locale, "partial"))
 	}
+}
+
+type waitingAnswerThreads struct {
+	*fakeThreads
+	threadID string
+	entered  chan struct{}
+	release  chan struct{}
+}
+
+func (w *waitingAnswerThreads) UIResponse(ctx context.Context, threadID string, frame json.RawMessage) error {
+	if threadID == w.threadID {
+		close(w.entered)
+		select {
+		case <-w.release:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return w.fakeThreads.UIResponse(ctx, threadID, frame)
+}
+
+func TestAnswerWhileAnotherThreadWaits(t *testing.T) {
+	f := newFixture(t)
+	a, b := f.thread("a"), f.thread("b")
+	first := f.inputNotification(a, "r1", uiFrame("r1"))
+	second := f.inputNotification(b, "r2", uiFrame("r2"))
+	w := &waitingAnswerThreads{f.th, a, make(chan struct{}), make(chan struct{})}
+	f.s.th = w
+
+	// 两次独立的通知按钮请求，第一条在等线程确认，不应拖住另一条。
+	ctx, cancel := context.WithTimeout(f.ctx, 2*time.Second)
+	defer cancel()
+	one := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/v1/notifications/"+first.ID+"/answer", nil)
+	two := httptest.NewRequest(http.MethodPost, "/api/v1/notifications/"+second.ID+"/answer", nil)
+	done := make(chan error, 1)
+	go func() {
+		_, err := f.s.Answer(one.Context(), first.ID, 1)
+		done <- err
+	}()
+	select {
+	case <-w.entered:
+	case err := <-done:
+		t.Fatalf("first answer did not reach UIResponse: %v", err)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	tid, err := f.s.Answer(two.Context(), second.ID, 1)
+	close(w.release)
+	require.NoError(t, <-done)
+	require.NoError(t, err)
+	assert.Equal(t, b, tid)
+	calls := f.th.UICalls()
+	require.Len(t, calls, 2)
+	assert.JSONEq(t, `{"type":"extension_ui_response","id":"r2","value":"B"}`, string(calls[0].Frame))
+	assert.JSONEq(t, `{"type":"extension_ui_response","id":"r1","value":"B"}`, string(calls[1].Frame))
 }
 
 func TestAnswer(t *testing.T) {

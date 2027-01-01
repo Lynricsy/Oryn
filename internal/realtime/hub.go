@@ -639,11 +639,12 @@ func (c *conn) handle(m clientMsg) {
 		if !needThread() {
 			return
 		}
-		ctx, pending := c.h.svc.PrepareHeldCommand(c.ctx, tid, m.Frame)
-		if pending && !m.Check {
-			go c.command(ctx, m, tid)
+		if m.Check {
+			c.command(c.ctx, m, tid)
 		} else {
-			c.command(ctx, m, tid)
+			c.h.svc.DispatchOwnerCommand(c.ctx, tid, m.Frame, func(ctx context.Context) {
+				c.command(ctx, m, tid)
+			})
 		}
 	case "stop.confirm":
 		if !needThread() {

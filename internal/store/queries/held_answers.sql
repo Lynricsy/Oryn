@@ -27,6 +27,10 @@ UPDATE held_answers SET state='failed',body_enc=NULL,settled_at=@settled_at,reas
 -- name: StopHeldAnswers :many
 UPDATE held_answers SET state='failed',body_enc=NULL,settled_at=@settled_at,reason='stopped' WHERE thread_id=@thread_id AND state='held' RETURNING id;
 
+-- name: StopOrbHeldAnswers :exec
+UPDATE held_answers SET state='failed',body_enc=NULL,settled_at=@settled_at,reason='stopped'
+WHERE thread_id IN (SELECT id FROM threads WHERE orb_id=@orb_id) AND state='held';
+
 -- name: SendHeldNow :exec
 UPDATE held_answers SET send_at=@send_at WHERE thread_id=@thread_id AND state='held' AND send_at>@send_at;
 
