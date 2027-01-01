@@ -7383,6 +7383,71 @@ paths:
       responses:
         '204': { description: 已忽略 }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/held-answers:
+    get:
+      tags: [threads]
+      operationId: listHeldAnswers
+      summary: 暂存的回答与最近的结局
+      description: |
+        还没送出的（`held`、`sending`）全部都列，另带 24 小时内的结局，新的在前，最多 200 条。不含答案内容。
+        客户端启动与 WS 每次重新 open 后取一次，其间靠 `held_answer.changed` 更新。
+      responses:
+        '200':
+          description: 暂存的回答
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/HeldAnswerList' }
+        default: { $ref: '#/components/responses/Error' }
+    post:
+      tags: [threads]
+      operationId: holdAnswer
+      summary: 回答一个提问，3 秒后送出，其间能撤回
+      description: |
+        只收主人本人的网页会话或设备，助手、访问令牌与恢复会话 → 403 `forbidden`。返回时答案已经加密落库，客户端断线、退出都照常送出。
+        同一个 `key` 重复提交返回原来那一条，不重新计时，也不看内容。
+
+        - 提问不存在 → 404 `not_found`；内容不合法与直接作答的接口相同（400 `invalid_request` / `invalid_option` / `invalid_text`）。
+        - 已经有另一个 `key` 的回答在等着送出 → 409 `answer_held`。
+        - 已在别处答过 → 409 `input_resolved`（提问卡是 `question_answered` 等，见 `answerOwnerQuestion`）；已过期 → 409 `input_expired` / `question_expired`。
+        - 审批、确认、带密钥或密码的回答 → 422 `not_undoable`：什么都没存，客户端改走直接作答。
+        - 自带时限的提问、5 秒内过期的提问卡：不等，当场送出，返回时 `state` 已是结局。
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/HoldAnswerRequest' }
+      responses:
+        '200':
+          description: 已存好（或同一个 `key` 的原来那一条）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/HeldAnswer' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/held-answers/{id}/undo:
+    parameters:
+      - { $ref: '#/components/parameters/HeldAnswerIdPath' }
+    post:
+      tags: [threads]
+      operationId: undoHeldAnswer
+      summary: 撤回还没送出的回答
+      description: |
+        权限同 `holdAnswer`。总是返回这一条现在的样子，成不成看 `state`：`undone` 撤回了（重复撤回也是它），
+        `sending` / `sent` 已经晚了，`failed` 没送出去。不存在或已清理 → 404 `not_found`。
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      responses:
+        '200':
+          description: 这一条现在的样子
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/HeldAnswer' }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/spaces/{id}:
     parameters:
       - { $ref: '#/components/parameters/SpaceIdPath' }
@@ -15083,6 +15148,11 @@ components:
       in: path
       required: true
       schema: { $ref: '#/components/schemas/OwnerQuestionId' }
+    HeldAnswerIdPath:
+      name: id
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/HeldAnswerId' }
     SpaceIdPath:
       name: id
       in: path
@@ -15339,6 +15409,10 @@ components:
       type: string
       pattern: '^oqs_[0-9A-Z]{26}$'
       description: '`oqs_<ulid>`'
+    HeldAnswerId:
+      type: string
+      pattern: '^hla_[0-9A-Z]{26}$'
+      description: '`hla_<ulid>`'
     SpaceId:
       type: string
       pattern: '^spc_[0-9A-Z]{26}$'
@@ -26234,6 +26308,85 @@ components:
         questions:
           type: array
           items: { $ref: '#/components/schemas/OwnerQuestion' }
+    HoldAnswerRequest:
+      type: object
+      required: [key]
+      description: '`notification`、`ui`、`question` 恰好给一个，说的是答哪一个提问'
+      properties:
+        key:
+          type: string
+          pattern: '^[A-Za-z0-9_-]{8,64}$'
+          description: 客户端给这一次作答取的幂等键；撤回后再答要换新的
+        notification:
+          type: object
+          required: [id]
+          description: 收件箱按通知作答，规则同 `answerNotification`（`option` 与 `text` 恰好给一个）
+          properties:
+            id: { $ref: '#/components/schemas/NotificationId' }
+            option: { type: integer, minimum: 0, maximum: 2 }
+            text: { type: string, maxLength: 4000 }
+        ui:
+          type: object
+          required: [threadId, response]
+          description: 按线程里的请求作答（几题连着问、表单），规则同 WS 的 `ui.response`
+          properties:
+            threadId: { $ref: '#/components/schemas/ThreadId' }
+            response:
+              type: object
+              additionalProperties: true
+              description: 完整的 `extension_ui_response` 帧，不超过 64 KiB
+        question:
+          type: object
+          required: [id, threadId]
+          description: 协调者与 Bot 的提问卡，规则同 `answerOwnerQuestion`
+          properties:
+            id: { $ref: '#/components/schemas/OwnerQuestionId' }
+            threadId: { $ref: '#/components/schemas/ThreadId' }
+            selected:
+              type: array
+              maxItems: 8
+              items: { type: integer, minimum: 0 }
+            text: { type: string, maxLength: 4000 }
+    HeldAnswerState:
+      type: string
+      enum: [held, sending, sent, undone, failed]
+      x-enum-varnames: [HeldAnswerHeld, HeldAnswerSending, HeldAnswerSent, HeldAnswerUndone, HeldAnswerFailed]
+      description: |
+        `held` 存好了，还能撤回；`sending` 正在交给 agent，撤不回；结局：`sent` 对方收下了，`undone` 撤回了，`failed` 没送出去
+    HeldAnswerReason:
+      type: string
+      enum: [expired, stopped, withdrawn, answered, undelivered, unconfirmed]
+      x-enum-varnames: [HeldAnswerExpired, HeldAnswerStopped, HeldAnswerWithdrawn, HeldAnswerAnswered, HeldAnswerUndelivered, HeldAnswerUnconfirmed]
+      description: |
+        没送出去的缘由：`expired` 提问过期或 agent 不等了；`stopped` 那条线程停了或归档了；`withdrawn` 提问的人自己撤回了；
+        `answered` 在别处答过了；`undelivered` 确定没送到，提问还在，可以再答；`unconfirmed` 送了但不知道收没收下
+    HeldAnswer:
+      type: object
+      required: [id, key, threadId, requestId, state, heldAt, sendAt, remainingMs]
+      description: 一条暂存的回答，不含内容
+      properties:
+        id: { $ref: '#/components/schemas/HeldAnswerId' }
+        key: { type: string, description: 提交时的幂等键；客户端据此认出是不是自己答的 }
+        threadId: { $ref: '#/components/schemas/ThreadId' }
+        requestId: { type: string, description: 提问在线程里的请求 id；提问卡是 `oqs_…` }
+        notificationId: { $ref: '#/components/schemas/NotificationId' }
+        state: { $ref: '#/components/schemas/HeldAnswerState' }
+        reason: { $ref: '#/components/schemas/HeldAnswerReason' }
+        heldAt: { $ref: '#/components/schemas/TimestampMs' }
+        sendAt: { $ref: '#/components/schemas/TimestampMs' }
+        remainingMs:
+          type: integer
+          minimum: 0
+          description: 发出应答时还剩多少毫秒能撤回；提交设备取请求发出起 3 秒和收到应答起倒数的较早截止时间，其他设备以撤回应答为准。不是 `held` 时为 0
+        settledAt: { $ref: '#/components/schemas/TimestampMs' }
+    HeldAnswerList:
+      type: object
+      required: [answers]
+      properties:
+        answers:
+          type: array
+          maxItems: 200
+          items: { $ref: '#/components/schemas/HeldAnswer' }
     ThreadResultOutcome:
       type: string
       enum: [completed, stopped]
@@ -29843,6 +29996,7 @@ components:
         - $ref: '#/components/schemas/WsServerProjectTodosChanged'
         - $ref: '#/components/schemas/WsServerSpaceNotesChanged'
         - $ref: '#/components/schemas/WsServerOwnerQuestionsChanged'
+        - $ref: '#/components/schemas/WsServerHeldAnswerChanged'
         - $ref: '#/components/schemas/WsServerThreadResultChanged'
         - $ref: '#/components/schemas/WsServerProjectLinksChanged'
         - $ref: '#/components/schemas/WsServerWorkItemsChanged'
@@ -29899,6 +30053,7 @@ components:
           project_todos.changed: '#/components/schemas/WsServerProjectTodosChanged'
           space_notes.changed: '#/components/schemas/WsServerSpaceNotesChanged'
           owner_questions.changed: '#/components/schemas/WsServerOwnerQuestionsChanged'
+          held_answer.changed: '#/components/schemas/WsServerHeldAnswerChanged'
           thread_result.changed: '#/components/schemas/WsServerThreadResultChanged'
           project_links.changed: '#/components/schemas/WsServerProjectLinksChanged'
           work_items.changed: '#/components/schemas/WsServerWorkItemsChanged'
@@ -30404,6 +30559,13 @@ components:
       properties:
         type: { type: string, enum: [owner_questions.changed], x-enum-varnames: [WsServerOwnerQuestionsChangedTypeOwnerQuestionsChanged] }
         threadId: { $ref: '#/components/schemas/ThreadId' }
+    WsServerHeldAnswerChanged:
+      type: object
+      description: 一条暂存的回答变了（存好、正在送、送到、撤回、没送出去）；发给全部私有连接，不发给分享的观众。WS 每次重新 open 后用 `listHeldAnswers` 对一次
+      required: [type, answer]
+      properties:
+        type: { type: string, enum: [held_answer.changed], x-enum-varnames: [WsServerHeldAnswerChangedTypeHeldAnswerChanged] }
+        answer: { $ref: '#/components/schemas/HeldAnswer' }
     WsServerThreadResultChanged:
       type: object
       description: 某条线程最近一次做完的记录变了（记下结论、取到改动、作废）；发给全部私有连接。客户端让摘要列表失效（合并 1 秒内的），WS 每次重新 open 后失效一次

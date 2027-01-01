@@ -273,6 +273,10 @@ func TestPublicStream(t *testing.T) {
 	e.waitState(th.ID, threads.StateIdle)
 
 	// 通知只到私有连接
+	e.hub.ThreadResultChanged(th.ID)
+	e.hub.HeldAnswerChanged(apigen.HeldAnswer{ThreadID: th.ID, ID: "hla_test", State: apigen.HeldAnswerHeld})
+	a.next(func(m msg) bool { return m.Type == "thread_result.changed" })
+	a.next(func(m msg) bool { return m.Type == "held_answer.changed" })
 	e.hub.Notification(apigen.Notification{ID: "ntf_1", Kind: apigen.NotificationKindDone, Title: "t", URL: "/t/x", Deliveries: []apigen.NotificationDelivery{}})
 	e.hub.NotificationsRead("", "")
 	e.hub.NotificationsRead("", "ntf_x")
@@ -300,6 +304,8 @@ func TestPublicStream(t *testing.T) {
 	assert.Contains(t, types, "frame")
 	assert.NotContains(t, types, "notification", "匿名连接收不到通知")
 	assert.NotContains(t, types, "notifications.read", "匿名连接收不到已读广播")
+	assert.NotContains(t, types, "thread_result.changed")
+	assert.NotContains(t, types, "held_answer.changed")
 
 	// 已撤销的分享不再接受连接
 	_, resp, err := dialPublic(t, pub, "share=shr_1&thread="+th.ID)

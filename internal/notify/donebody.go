@@ -59,7 +59,7 @@ func (s *Service) doneText(ctx context.Context, answers []transcript.Answer) str
 	}
 	var notes []string
 	add := func(a transcript.Answer, label string) {
-		if t := plainOneLine(a.Text, maxPushBody); t != "" {
+		if t := cutRunes(strings.Join(conclusionLines(a.Text), " "), maxPushBody); t != "" {
 			notes = append(notes, label+t)
 		}
 	}
@@ -69,18 +69,19 @@ func (s *Service) doneText(ctx context.Context, answers []transcript.Answer) str
 	for _, a := range slices.Backward(answers[:lead]) {
 		add(a, s.st.OwnerText(ctx, "之前：", "Earlier: "))
 	}
+	lines := conclusionLines(answers[lead].Text)
 	if len(notes) == 0 {
-		return plainSummary(answers[lead].Text, maxPushBody)
+		return truncateLines(lines, maxPushBody)
 	}
 	// 其余各段合起来至多占一半，每段都分得到；结论用剩下的。各段都已是一行纯文本
 	tail := strings.ReplaceAll(transcript.JoinTexts(notes, maxPushBody/2), "\n\n", "\n")
-	return strings.TrimPrefix(plainSummary(answers[lead].Text, maxPushBody-utf8.RuneCountInString(tail)-1)+"\n"+tail, "\n")
+	return strings.TrimPrefix(truncateLines(lines, maxPushBody-utf8.RuneCountInString(tail)-1)+"\n"+tail, "\n")
 }
 
 // doneBody 给出完成通知的正文：总结已成功且依据的仍是这几段答复时用总结，否则用确定性摘要。
 func (s *Service) doneBody(ctx context.Context, answers []transcript.Answer, job *summaryJob) string {
 	if job != nil && job.finished() && job.text != "" && job.source == answersSource(answers) {
-		return plainSummary(job.text, maxPushBody)
+		return truncateLines(conclusionLines(job.text), maxPushBody)
 	}
 	return s.doneText(ctx, answers)
 }

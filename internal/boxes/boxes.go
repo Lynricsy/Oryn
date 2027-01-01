@@ -123,6 +123,8 @@ type Config struct {
 	Box *secrets.Box
 	// Changed 在 box 相关的任何变化之后调用（防抖 250ms；→ Hub.BoxesChanged）；nil = 不通知。
 	Changed func()
+	// OwnerStopped 在主人停机的期望状态与暂存回答结局一并提交后通知线程服务；实际停机可能要等对账。
+	OwnerStopped func(orbID string)
 	// DropApp 断开该 app 的匿名连接；nil = 没有 portal 数据面。
 	DropApp func(app string)
 	// Now 是时钟；默认 time.Now。
@@ -518,9 +520,17 @@ func (s *Service) setDesired(ctx context.Context, ref, desired string, by Actor)
 	if desired == desiredStopped {
 		kind = apigen.BoxActivityStopped
 	}
+	// desired_by 不区分主人、助手和 agent，所以要在这里按发起者判断，不能等到对账时再看。
+	ownerStop := desired == desiredStopped && by.Kind == ActorOwner
 	err = s.st.Tx(ctx, func(q *db.Queries) error {
-		if _, err := q.SetBoxDesired(ctx, db.SetBoxDesiredParams{Desired: desired, DesiredBy: byOwner, DesiredAt: s.now().UnixMilli(), ID: b.ID}); err != nil {
+		now := s.now().UnixMilli()
+		if _, err := q.SetBoxDesired(ctx, db.SetBoxDesiredParams{Desired: desired, DesiredBy: byOwner, DesiredAt: now, ID: b.ID}); err != nil {
 			return err
+		}
+		if ownerStop {
+			if err := q.StopOrbHeldAnswers(ctx, db.StopOrbHeldAnswersParams{OrbID: &b.OrbID, SettledAt: &now}); err != nil {
+				return err
+			}
 		}
 		if b.Desired == desired {
 			return nil
@@ -529,6 +539,9 @@ func (s *Service) setDesired(ctx context.Context, ref, desired string, by Actor)
 	})
 	if err != nil {
 		return apigen.Box{}, err
+	}
+	if ownerStop && s.cfg.OwnerStopped != nil {
+		s.cfg.OwnerStopped(b.OrbID)
 	}
 	if desired == desiredRunning {
 		// 主人手动启动：不等 failed 的重试间隔
