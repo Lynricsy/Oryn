@@ -46,6 +46,13 @@ const LOADERS: Record<string, LangLoader> = {
 	nix: () => import("highlight.js/lib/languages/nix"),
 	objectivec: () => import("highlight.js/lib/languages/objectivec"),
 	ocaml: () => import("highlight.js/lib/languages/ocaml"),
+	/** 等主人批的命令：比 bash 多认命令名和参数（`shell-grammar.ts`） */
+	"oryn-command": () =>
+		// 规则里有旧 Safari（16.4 以前）不认的写法：单独一块、用到才取，取不成就没有颜色
+		Promise.all([
+			import("highlight.js/lib/languages/bash"),
+			import("./shell-grammar"),
+		]).then(([bash, { withNames }]) => ({ default: withNames(bash.default) })),
 	perl: () => import("highlight.js/lib/languages/perl"),
 	pgsql: () => import("highlight.js/lib/languages/pgsql"),
 	php: () => import("highlight.js/lib/languages/php"),

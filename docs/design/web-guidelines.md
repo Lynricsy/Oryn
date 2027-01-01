@@ -125,7 +125,7 @@ M3.5 重设计之后的长期约定，目的是防止后续开发让设计变差
 - **自动重试**（`retry-errors.ts`）：恢复了的失败不用红色，连续几次并成一行淡色说明，点开看原文；没恢复的连续失败只留最后一条。
 - **对话正文里的尖括号是文字**（`lib/markdown/literal-tags.ts`）：`<T>`、`<div>` 按字面显示，只认 `kbd` / `mark` / `sub` / `sup` / `br`。本来就带 HTML 的正文（GitHub 评论、网页、README）给 `Markdown` 传 `html` 或 `document`，解析后照常清洗。图片一律直接显示（`ChatImage`，不带来源地址，加载失败时写明）。
 - **失败的输出先给结尾**：`Output` 在 `error` 时收起态显示开头 3 行与最后几行；展开后限高、在内部滚动，收起按钮留在视口里。
-- 代码形态的内容一律带高亮语言：文件内容按路径（`languageFromPath`），diff 用 `DiffBlock` 并给 `lang`（git patch 按 `+++ b/<path>` 逐文件取），命令用 `CommandLine`（bash），grep / ast_grep 结果用 `SearchOutput`（按文件头逐文件取语言），JSON 用 `json`。高亮先整段做再截取折叠预览，跨行注释、字符串不会断色。
+- 代码形态的内容一律带高亮语言：文件内容按路径（`languageFromPath`），diff 用 `DiffBlock` 并给 `lang`（git patch 按 `+++ b/<path>` 逐文件取），工具卡里的命令用 `CommandLine`（bash），等主人批的命令用 `ShellCommand`（多认命令名和参数，折行时参数不拆开、折下来的部分有竖线），grep / ast_grep 结果用 `SearchOutput`（按文件头逐文件取语言），JSON 用 `json`。高亮先整段做再截取折叠预览，跨行注释、字符串不会断色。
 - bash 卡片的输入段默认显示 omp 的 **Pseudo 视图**（Python 风格、带执行状态与变量值），可切回原始命令。数据是 omp 原生 `ShellVisualization` 渲染的 `details.orynPseudo`：运行中由 Oryn Core 在转发 `tool_execution_update` 时补上（随执行轨迹每次变化更新，正在执行的行行首标 `›`、其余行弱化），最终结果由 orb 扩展（`oryn-orb.ts`）在 `tool_result` 里写入。Runner（用户自己的 omp）只有最终结果有；旧会话或 omp 关了 `display.shellVisualization` 时只有原始命令。
 - 模型名一律通过 `lib/model-brand.ts` 的 `shortModelName` / `modelBrand` 显示为短名，全名放进 `title`。同一个模型全站只有一种写法：头像 → 品牌 logo → 淡色短名。例外是统计页：表格与图例写完整的模型名（几家都有「5」，只剩数字分不清），窄屏图例才缩短。
 - 成本只显示 `$0.24`，不再加美元图标。

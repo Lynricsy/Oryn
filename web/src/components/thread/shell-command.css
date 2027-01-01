@@ -1,0 +1,30 @@
+/* 一行一块。折下来的部分比自己的缩进再往里 3 格；左边的淡竖线从第二排画起，多减半个像素，只有一排时才不会剩一个点 */
+.cmd-line {
+	display: block;
+	padding-left: calc(var(--cmd-lead, 0ch) + 3ch);
+	text-indent: calc(var(--cmd-lead, 0ch) * -1 - 3ch);
+	tab-size: 4;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	background:
+		linear-gradient(
+			color-mix(in oklab, currentColor 30%, transparent),
+			color-mix(in oklab, currentColor 30%, transparent)
+		)
+		no-repeat calc(var(--cmd-lead, 0ch) + 1ch) 100% / 1px
+		calc(100% - 1lh - 0.5px);
+}
+
+/* 中间不断开的一块；比一行还长才从里面断 */
+.cmd-word {
+	display: inline-block;
+	max-width: 100%;
+	text-indent: 0;
+	vertical-align: top;
+}
+
+.cmd-word-head {
+	max-width: calc(100% + 3ch);
+	padding-left: 3ch;
+	text-indent: -3ch;
+}
