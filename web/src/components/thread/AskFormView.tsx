@@ -87,7 +87,12 @@ import {
 } from "./AskRich";
 import { AskSecretPanel } from "./AskSecretPanel";
 
-type Answer = (response: ExtensionUiResponse, message?: string) => void;
+type Answer = (
+	response: ExtensionUiResponse,
+	message?: string,
+	/** 表单答了什么；取消时没有 */
+	picked?: AskPicked,
+) => void;
 
 /** 打开「插入密钥」：选好的引用写进这一题输入框的选区。没有提供时（表单不是 agent 的提问）不给按钮。 */
 const InsertSecretContext = createContext<
@@ -657,6 +662,35 @@ function draftFieldOf(
 	};
 }
 
+/** 答了几题；只有一题时带上选的、写的。密码不带。 */
+export interface AskPicked {
+	count: number;
+	labels: string[];
+	text: string;
+}
+
+function pickedOf(doc: AskFormDoc, values: AskFormValues): AskPicked {
+	const count = doc.fields.filter((f) =>
+		isFieldAnswered(f, values[f.name]),
+	).length;
+	const [only, ...more] = doc.fields;
+	const value = only && values[only.name];
+	if (!value || more.length > 0) return { count, labels: [], text: "" };
+	if (only.kind === "text")
+		return {
+			count,
+			labels: [],
+			text: only.type === "password" ? "" : value.text.trim(),
+		};
+	return {
+		count,
+		labels: only.options
+			.filter((o) => !value.otherActive && value.selected.includes(o.value))
+			.map((o) => o.plainLabel),
+		text: only.multi || value.otherActive ? value.text.trim() : "",
+	};
+}
+
 /** 交互式 `ask` / `form` 主体：独立滚动正文 + 固定底栏。 */
 export function AskFormBody({
 	threadId,
@@ -747,6 +781,7 @@ export function AskFormBody({
 				? { type: "extension_ui_response", id: req.id, data: formData }
 				: { type: "extension_ui_response", id: req.id, formData },
 			message,
+			pickedOf(doc, values),
 		);
 	};
 

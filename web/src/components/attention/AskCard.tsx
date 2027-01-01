@@ -2,6 +2,7 @@
  * 等主人的一件事：谁、从哪段对话来的、要做什么、点了会怎样、按钮。收件箱、手机首页、快速作答用的是同一张。
  * 头像那行、后果那句和按钮一直露着，只滚中间。内容见 `lib/ask-view.ts`。
  */
+import type { TFunction } from "i18next";
 import {
 	type MouseEvent,
 	type ReactNode,
@@ -29,7 +30,7 @@ import { plainSnippet } from "../../lib/plain-snippet";
 import { dropAskDraft } from "../../state/ask-drafts";
 import { useHeldAnswers } from "../../state/held-answers";
 import { useIndex } from "../../state/stores";
-import { AskFormBody } from "../thread/AskFormView";
+import { AskFormBody, type AskPicked } from "../thread/AskFormView";
 import { AskProse, AskScope } from "../thread/AskRich";
 import { WorkspaceDeletionNote } from "../thread/WorkspaceDeletionNote";
 import { Icon, type IconName } from "../ui/icons";
@@ -105,6 +106,26 @@ export function AskSettled({
 			<span className="min-w-0 truncate">{text}</span>
 		</div>
 	);
+}
+
+/** 表单答完写的两句：送出去以后的，和还能撤回时的（写出选了、写了什么）。 */
+function formSaid(
+	picked: AskPicked | undefined,
+	t: TFunction,
+): [done: string, said: string] {
+	const sent = t("attention.ask.sent");
+	if (!picked) return [sent, sent];
+	const { count, labels, text } = picked;
+	if (count > 1) {
+		const all = t("attention.ask.answeredAll", { count });
+		return [all, all];
+	}
+	const chose = t("attention.ask.chose", {
+		label: labels.join(t("attention.held.sep")),
+	});
+	if (text) return [sent, t("attention.held.wrote", { text })];
+	if (labels.length === 0) return [sent, sent];
+	return [labels.length === 1 ? chose : sent, chose];
 }
 
 /**
@@ -212,6 +233,15 @@ export function AskCard({
 		});
 	};
 	const later = onLater && !fitsHome(view) ? onLater : undefined;
+	// 表单自己带着底栏，下面不再空一截
+	const end =
+		ask.is === "form" && !reason && !view.footnotes
+			? "pb-0"
+			: note && !later
+				? "pb-1"
+				: dialog
+					? "pb-4"
+					: "pb-3.5";
 	const line = askLine(view);
 	const wipe = view.exhibits.find((e) => e.is === "wipe")?.wipe;
 	const card = useRef<HTMLElement>(null);
@@ -252,7 +282,7 @@ export function AskCard({
 				ref={body}
 				data-ask-body=""
 				inert={over}
-				className={`flex min-h-0 min-w-0 flex-col gap-3.5 ${dialog ? "overflow-y-auto overscroll-contain pt-1.5" : "pt-0.5"} ${pad} ${note && !later ? "pb-1" : dialog ? "pb-4" : "pb-3.5"} ${dim}`}
+				className={`flex min-h-0 min-w-0 flex-col gap-3.5 ${dialog ? "overflow-y-auto overscroll-contain pt-1.5" : "pt-0.5"} ${pad} ${end} ${dim}`}
 			>
 				<Scoped entry={entry} view={view}>
 					{view.title &&
@@ -325,8 +355,8 @@ export function AskCard({
 									<AskFormBody
 										threadId={entry.threadId}
 										req={ask.req}
-										answer={(response) =>
-											send({ via: "ui", response }, t("attention.ask.sent"))
+										answer={(response, _, picked) =>
+											send({ via: "ui", response }, ...formSaid(picked, t))
 										}
 									/>
 								</div>

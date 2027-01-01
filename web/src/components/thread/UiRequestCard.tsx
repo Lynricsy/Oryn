@@ -789,7 +789,13 @@ export function UiRequestCard({
 			);
 			break;
 		case "form":
-			body = <AskFormBody threadId={threadId} req={req} answer={answer} />;
+			body = (
+				<AskFormBody
+					threadId={threadId}
+					req={req}
+					answer={(r, message) => answer(r, message)}
+				/>
+			);
 			break;
 		default:
 			return null;

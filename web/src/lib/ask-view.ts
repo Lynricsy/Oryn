@@ -18,6 +18,11 @@ import type {
 	ExtensionUiRequestOf,
 	ExtensionUiResponse,
 } from "../omp/types";
+import {
+	askFormTitle,
+	normalizeRpcFormSections,
+	parseAskHtml,
+} from "./ask-form";
 import { type AttentionQuickAnswer, waitingAnswerOf } from "./attention";
 import {
 	type ConfirmCard,
@@ -1057,11 +1062,23 @@ export function askViewOf(e: WaitingEntry, t: TFunction, now: number): AskView {
 	return goView(n?.body?.split("\n", 1)[0] || t("attention.ask.stuck"), open);
 }
 
+/** 表单的题干在表单自己里面，卡上不另写标题；缩成一行、读屏时要说得出是哪个问题。 */
+function formTitle(req: ExtensionUiRequestOf<"form">): string {
+	const doc =
+		"html" in req
+			? parseAskHtml(req.html)
+			: normalizeRpcFormSections(req.sections);
+	return doc ? askFormTitle(doc) : "";
+}
+
 /** 列表里的一行：有几题的写第一题。 */
 export function askLine(v: AskView): { text: string; count: number } {
 	const questions = v.body.is === "questions" ? v.body.questions : [];
 	return {
-		text: v.title || questions[0]?.question || "",
+		text:
+			v.title ||
+			questions[0]?.question ||
+			(v.body.is === "form" ? formTitle(v.body.req) : ""),
 		count: questions.length,
 	};
 }
