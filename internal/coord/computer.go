@@ -587,6 +587,10 @@ func (s *Service) computerDefs(ctx context.Context, key string) []apigen.OmpFram
 		}
 		desc, _ := d["description"].(string)
 		c["name"] = computerToolPrefix + d["name"].(string)
+		if d["name"] == "bash" {
+			// 审批发生在转发前。用现有标签区分共享电脑和 Bot 绑定的独立电脑，不让模型传机器名。
+			c["label"] = "computer_bash · " + key
+		}
 		c["description"] = computerDescPrefix + desc
 		out = append(out, c)
 	}

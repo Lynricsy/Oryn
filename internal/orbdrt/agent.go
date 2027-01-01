@@ -988,6 +988,14 @@ func (r *Runtime) agentEnv(cwd, threadID string, extra map[string]string) map[st
 	for k, v := range extra {
 		env[k] = v
 	}
+	// 删除审批以实际线程根为准，不能被登录环境或下发的环境变量切换成另一类机器。
+	if r.runner != nil {
+		env["ORYN_RUNNER"] = "1"
+		env["ORYN_RUNNER_WORKDIR"] = cwd
+	} else {
+		delete(env, "ORYN_RUNNER")
+		delete(env, "ORYN_RUNNER_WORKDIR")
+	}
 	r.applyManagedStencil(env)
 	return env
 }
