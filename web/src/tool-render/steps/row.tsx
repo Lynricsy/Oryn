@@ -16,13 +16,7 @@ import { keepRoom } from "../../lib/use-expand";
 import { useIndex } from "../../state/stores";
 import { toolFacts } from "../facts";
 import { Shots, SiteMark } from "../parts";
-import {
-	AgentTag,
-	rosterOf,
-	taskDetails,
-	taskItems,
-	viewOf,
-} from "../registry";
+import { AgentTag, rosterOf, taskDetails, taskItems } from "../registry";
 import { askPreview } from "../tools/ask";
 import { ciFailed } from "../tools/github-ci";
 import { jobsOf } from "../tools/job";
@@ -416,27 +410,8 @@ export function RowObject({
 		case "wait":
 			return <Waited p={p} />;
 		case "web": {
-			if (name === "web_search") {
-				const hosts = [
-					...new Set(
-						viewOf(detailsRecord(result))
-							?.sources.filter((s) => s.url)
-							.map((s) => s.host),
-					),
-				];
-				return (
-					<>
-						<Query text={str(args.query) ?? ""} />
-						{hosts.length > 0 && (
-							<span className="ro-sites">
-								{hosts.slice(0, 4).map((h) => (
-									<Site key={h} host={h} />
-								))}
-							</span>
-						)}
-					</>
-				);
-			}
+			// 来源的图标和个数在右边的读数里
+			if (name === "web_search") return <Query text={str(args.query) ?? ""} />;
 			const url = str(args.url) ?? "";
 			return (
 				<span className="ro-url">

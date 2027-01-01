@@ -808,8 +808,7 @@
 }
 
 .ro-who,
-.ro-url,
-.ro-sites {
+.ro-url {
 	display: inline-flex;
 	gap: 6px;
 	align-items: center;
@@ -844,15 +843,6 @@
 [data-theme="dark"] .ro-site {
 	color: oklch(0.88 0.08 var(--h));
 	background: oklch(0.38 0.07 var(--h));
-}
-.sp-obj > .ro-sites {
-	flex: none;
-	gap: 0;
-	overflow: visible;
-}
-
-.ro-sites i + i {
-	margin-left: -4px;
 }
 
 .ro-url {
