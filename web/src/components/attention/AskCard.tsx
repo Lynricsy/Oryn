@@ -206,7 +206,11 @@ export function AskCard({
 	const { busy, failed, send: deliver } = useAskSend(entry, ask, lost);
 	const records = useHeldAnswers();
 	const held = useMemo(() => heldOf(records.values(), entry), [records, entry]);
-	const waiting = held && isActive(held.answer) ? held : undefined;
+	// 送到了也留着答的那一行，和卡片一起收走，不先换回按钮
+	const waiting =
+		held && (isActive(held.answer) || held.answer.state === "sent")
+			? held
+			: undefined;
 	const reason = held?.answer.state === "failed" ? held.answer.reason : null;
 	const body = useRef<HTMLDivElement>(null);
 	const [full, setFull] = useState(false);

@@ -247,7 +247,12 @@ function AskItem({
 	const threads = useIndex((s) => s.threads);
 	const records = useHeldAnswers();
 	const held = useMemo(() => heldOf(records.values(), entry), [records, entry]);
-	const phase = useHeldPhase(held && isActive(held.answer) ? held : undefined);
+	const live = useHeldPhase(held && isActive(held.answer) ? held : undefined);
+	// 送到了：保持收走前的样子，缩成一行的不再变回整张卡
+	const last = useRef(live);
+	if (live) last.current = live;
+	const phase =
+		live ?? (held?.answer.state === "sent" ? last.current : undefined);
 	// 不确定送到没有的，提问多半还在等：先缩成一行让他去对话里看，点了「再答一次」才摊开，免得顺手又送一份
 	const unsure =
 		held?.answer.state === "failed" && held.answer.reason === "unconfirmed";

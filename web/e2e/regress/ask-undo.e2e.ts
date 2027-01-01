@@ -70,6 +70,35 @@ test("答完不长高、下面不动；撤回后选过的还亮着，再点同�
 	});
 });
 
+for (const [scene, name] of [
+	["", "送得快"],
+	["slow", "送得慢、缩成一行"],
+] as const)
+	test(`送到后带着答的那一行收走，不先换回按钮（${name}）`, async ({
+		page,
+	}) => {
+		await inbox(page, scene);
+		const first = cards(page).first();
+		const total = await cards(page).count();
+		await options(first).first().click();
+		await expect(undo(first)).toBeVisible();
+		// 从答完起逐帧看这一张：一直写着答了什么，直到它被拿掉
+		const bare = await first.evaluate(
+			(li) =>
+				new Promise<number>((done) => {
+					let n = 0;
+					const tick = () => {
+						if (!li.isConnected) return done(n);
+						if (!li.querySelector("[data-ask-settled], [data-held-row]")) n++;
+						requestAnimationFrame(tick);
+					};
+					tick();
+				}),
+		);
+		expect(bare).toBe(0);
+		await expect(cards(page)).toHaveCount(total - 1);
+	});
+
 test("连点选项：第二下不算撤回", async ({ page }) => {
 	await inbox(page);
 	const first = cards(page).first();
