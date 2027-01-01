@@ -7,6 +7,7 @@ import {
 	type ReactNode,
 	type RefObject,
 	useCallback,
+	useId,
 	useLayoutEffect,
 	useMemo,
 	useRef,
@@ -369,6 +370,7 @@ function ToolCardChrome({
 	const { t } = useTranslation();
 	// 用户点过头部后以用户为准；否则跟随宿主给的 defaultOpen。expandEpoch 变化时清掉手动覆写。
 	const [userOpen, setUserOpen] = useState<boolean | null>(null);
+	const foldKey = useId();
 	const [prevEpoch, setPrevEpoch] = useState(props.expandEpoch);
 	if (props.expandEpoch !== prevEpoch) {
 		setPrevEpoch(props.expandEpoch);
@@ -474,6 +476,7 @@ function ToolCardChrome({
 			<button
 				type="button"
 				className="tv-head"
+				data-fold-key={foldKey}
 				data-ctx-touch=""
 				aria-expanded={open}
 				onClick={() => setUserOpen(!open)}
@@ -712,6 +715,7 @@ function FoldedInput({
 }): ReactNode {
 	const { t } = useTranslation();
 	const [open, setOpen] = useState(false);
+	const foldKey = useId();
 	const body = useExpand<HTMLDivElement>(open, cardRef);
 	return (
 		<section className="tv-sec--folded" aria-label={t("toolRender.input")}>
@@ -719,6 +723,7 @@ function FoldedInput({
 				<button
 					type="button"
 					className="tv-folded"
+					data-fold-key={foldKey}
 					aria-expanded={open}
 					onClick={() => setOpen(!open)}
 				>
