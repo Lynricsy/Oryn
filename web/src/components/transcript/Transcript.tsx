@@ -2223,8 +2223,10 @@ export const Transcript = memo(function Transcript({
 			// 离底不远也算翻开了：只有往下翻回来或真到了底才重新跟随，否则内容一长又被拉下去
 			if (max - top <= 1 || (delta > 1 && !leaving)) stick.current = true;
 			else if (leaving) stick.current = false;
-		} else if (leaving || now < intentUntil.current) stick.current = false;
-		else if (stick.current && !hold.current) scrollToEnd("follow");
+		} else if (leaving || (delta < 0 && now < intentUntil.current)) {
+			// 没往上走就不算翻开：往底下滑着时来了滚轮，随后这次滚动是自己滑的那一步
+			stick.current = false;
+		} else if (stick.current && !hold.current) scrollToEnd("follow");
 		// 主人自己往上翻、留白已经看不见了：撤掉。还没收完时总高是旧的，先减去
 		if (
 			!foldAnchor.current &&

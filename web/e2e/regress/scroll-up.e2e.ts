@@ -767,6 +767,39 @@ test("往上翻的操作没让对话动：过后不等新内容也回到底", as
 	await expect.poll(() => fromEnd(page)).toBeLessThanOrEqual(1);
 });
 
+test("正往底下滑时有往上翻的操作、对话没动：自己滑的那一步不算翻走", async ({
+	page,
+	isMobile,
+}) => {
+	test.skip(isMobile, "电脑上的操作");
+	await open(page, WORK, false);
+	await scroller(page).evaluate(async (el) => {
+		const row = [...el.querySelectorAll("[data-index]")].at(-1);
+		const grow = (px: number) => {
+			const box = document.createElement("div");
+			box.style.height = `${px}px`;
+			row?.append(box);
+		};
+		// 两帧之间：这一帧滑行写过位置，它的滚动事件还没派发
+		const between = () =>
+			new Promise<void>((done) =>
+				requestAnimationFrame(() => {
+					const { port1, port2 } = new MessageChannel();
+					port1.onmessage = () => done();
+					port2.postMessage(0);
+				}),
+			);
+		grow(300);
+		const from = el.scrollTop;
+		for (let i = 0; i < 120 && el.scrollTop <= from + 1; i++) await between();
+		if (el.scrollTop <= from + 1) throw new Error("没有往底下滑");
+		el.dispatchEvent(new WheelEvent("wheel", { deltaY: -80 }));
+		grow(200);
+	});
+	await expect.poll(() => fromEnd(page)).toBeGreaterThan(100);
+	await expect.poll(() => fromEnd(page)).toBeLessThanOrEqual(1);
+});
+
 test("快速往上翻过没量过的长行：每一步都接得上，不多走不少走", async ({
 	page,
 	isMobile,
