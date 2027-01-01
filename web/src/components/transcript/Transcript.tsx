@@ -2398,6 +2398,9 @@ export const Transcript = memo(function Transcript({
 		el.addEventListener("pointerdown", onPointerDown);
 		window.addEventListener("pointerup", onPointerUp);
 		window.addEventListener("pointercancel", onPointerUp);
+		// 按住链接、图片拖走时 WebKit 只发 dragend；按着切走窗口的，松开在别处
+		window.addEventListener("dragend", onPointerUp);
+		window.addEventListener("blur", onPointerUp);
 		return () => {
 			el.removeEventListener("wheel", onWheel);
 			window.removeEventListener("keydown", onPageKey);
@@ -2408,6 +2411,8 @@ export const Transcript = memo(function Transcript({
 			el.removeEventListener("pointerdown", onPointerDown);
 			window.removeEventListener("pointerup", onPointerUp);
 			window.removeEventListener("pointercancel", onPointerUp);
+			window.removeEventListener("dragend", onPointerUp);
+			window.removeEventListener("blur", onPointerUp);
 		};
 	}, [scrollToEnd]);
 

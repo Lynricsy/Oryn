@@ -887,6 +887,51 @@ test("页面正往底下滑时按下鼠标：先停住，松开还在原来的�
 	await expect.poll(() => fromEnd(page)).toBeLessThanOrEqual(1);
 });
 
+test("按住链接拖一下再放开：之后来了新内容照常跟着", async ({
+	page,
+	isMobile,
+}) => {
+	test.skip(isMobile, "手机上没有鼠标拖动");
+	await open(page, WORK, false);
+	await scroller(page).evaluate((el) => {
+		const link = document.createElement("a");
+		link.href = "#";
+		link.textContent = "拖我";
+		link.id = "drag-me";
+		// 固定在屏幕上：挂在行里的话，按下前页面挪一下就按不中了
+		link.style.cssText = "position:fixed;left:50%;top:40%;z-index:99";
+		el.append(link);
+	});
+	await expect.poll(() => fromEnd(page)).toBeLessThanOrEqual(1);
+	const spot = await page.locator("#drag-me").boundingBox();
+	if (!spot) throw new Error("没有链接");
+	await page.evaluate(() => {
+		const w = globalThis as unknown as { dragged?: boolean };
+		window.addEventListener("dragend", () => {
+			w.dragged = true;
+		});
+	});
+	const x = spot.x + spot.width / 2;
+	const y = spot.y + spot.height / 2;
+	await page.mouse.move(x, y);
+	await page.mouse.down();
+	await page.mouse.move(x + 40, y - 120, { steps: 6 });
+	await page.mouse.up();
+	await page.waitForFunction(
+		() => (globalThis as unknown as { dragged?: boolean }).dragged,
+	);
+	await scroller(page).evaluate(async (el) => {
+		const was = el.scrollHeight;
+		const box = document.createElement("div");
+		box.style.height = "300px";
+		[...el.querySelectorAll("[data-index]")].at(-1)?.append(box);
+		// 等对话真的变高，不然量到的是还没长出来时的底
+		while (el.scrollHeight < was + 300)
+			await new Promise((done) => requestAnimationFrame(done));
+	});
+	await expect.poll(() => fromEnd(page)).toBeLessThanOrEqual(1);
+});
+
 test("快速往上翻过没量过的长行：每一步都接得上，不多走不少走", async ({
 	page,
 	isMobile,
