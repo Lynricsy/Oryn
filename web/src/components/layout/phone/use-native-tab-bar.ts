@@ -18,6 +18,7 @@ import type { useSectionTabs } from "../SectionTabBar";
 
 type Frame = NativeTabBarSpec["frame"];
 
+/** 保留两位小数：亚像素抖动不算矩形变了。 */
 const round2 = (v: number) => Math.round(v * 100) / 100;
 
 /** 返回原生底栏此刻是否看得见（网页底栏要让位）。`slot` 是网页底栏，`ink` 是强调色的隐藏探针。 */

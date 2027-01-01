@@ -58,8 +58,6 @@ export function tabBarHeight(safeBottom: boolean): string {
 const TAB_DOT =
 	"absolute -top-0.5 -right-1 h-[7px] w-[7px] rounded-full bg-accent ring-2 ring-[var(--panel)]";
 
-/** 保留两位小数：亚像素抖动不算矩形变了。 */
-
 /** 底栏四项的数据（网页底栏、原生底栏、原生竖栏共用）。 */
 export function useSectionTabs() {
 	const { t } = useTranslation();

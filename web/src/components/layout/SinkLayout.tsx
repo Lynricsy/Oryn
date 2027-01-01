@@ -102,12 +102,21 @@ function marked(): boolean {
 /**
  * 原生模式：卡片离开关闭位而 store 还是关着（拖动、程序化开合途中）时带 `data-dragging`，显示边线与投影。
  * 侧栏停稳时带 `data-parked`：卡片停到侧栏底下，不留在屏幕外。WebKit 会丢掉屏幕外的图层，而开合由原生先滑，
- * 网页来不及重画，页面就会没有底色、和侧栏叠着滑进来。根滚动一动（卡片已露出）才放回原位。
+ * 网页来不及重画，页面就会没有底色、和侧栏叠着滑进来。手指拖开时根滚动一动（卡片已露出）就放回原位；
+ * 由网页发起的收起先放回、画出来（`afterPaint`），原生才起步。
  */
 function markMoving(card: HTMLElement, open: boolean) {
 	const rest = sinkRest(window);
 	card.toggleAttribute("data-dragging", !open && rest !== "closed");
-	card.toggleAttribute("data-parked", rest === "open");
+	card.toggleAttribute("data-parked", open && rest === "open");
+}
+
+/** 眼下的改动画出来之后调一次 `cb`：第一帧回调排在这次绘制之前，第二帧回调时它已经交给系统。返回取消。 */
+function afterPaint(cb: () => void): () => void {
+	let id = requestAnimationFrame(() => {
+		id = requestAnimationFrame(cb);
+	});
+	return () => cancelAnimationFrame(id);
 }
 
 /** 过渡时长（index.css `.sink-card` 的 translate 320ms）加余量：没等到 transitionend（没有实际位移）也按时撤标记。 */
@@ -333,6 +342,7 @@ export function SinkLayout({
 				rest: () => sinkRest(window),
 				scrollTo: (to, smooth) => nativeSink.show(to === "open", smooth),
 				pull: jump,
+				drawn: afterPaint,
 				setTimeout: (cb, ms) => window.setTimeout(cb, ms),
 				clearTimeout: (id) => window.clearTimeout(id),
 			},

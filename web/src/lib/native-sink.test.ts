@@ -132,11 +132,24 @@ describe("createSinkScroll", () => {
 		const scrollTo = vi.fn();
 		const pull = vi.fn();
 		const commit = vi.fn();
+		/** 等着「画出来」的那一步；`draw()` = 网页画完了这一帧。 */
+		let drawn: (() => void) | null = null;
+		const draw = () => {
+			const cb = drawn;
+			drawn = null;
+			cb?.();
+		};
 		const s = createSinkScroll(
 			{
 				rest: () => state.rest,
 				scrollTo,
 				pull,
+				drawn: (cb) => {
+					drawn = cb;
+					return () => {
+						drawn = null;
+					};
+				},
 				setTimeout: (cb, ms) => setTimeout(cb, ms) as unknown as number,
 				clearTimeout: (id) => clearTimeout(id),
 			},
@@ -148,7 +161,7 @@ describe("createSinkScroll", () => {
 			state.rest = rest;
 			s.scrolled();
 		};
-		return { s, state, scrollTo, pull, commit, scroll };
+		return { s, state, scrollTo, pull, commit, scroll, draw };
 	}
 
 	it("T1 按下、滚到 open、抬起：静止 SINK_REST_MS 后提交 open 恰一次", () => {
@@ -239,6 +252,33 @@ describe("createSinkScroll", () => {
 		vi.advanceTimersByTime(SINK_REST_MS);
 		expect(commit.mock.calls).toEqual([["open"]]);
 	});
+
+	it("T5a 请求收起：页面画好之前原生不起步，等多久都不兜底；画好才滑", () => {
+		const { s, scrollTo, commit, scroll, draw } = setup("open");
+		s.request("closed", true);
+		vi.advanceTimersByTime(SINK_REQUEST_MS * 2);
+		expect(scrollTo).not.toHaveBeenCalled();
+		draw();
+		expect(scrollTo.mock.calls).toEqual([["closed", true]]);
+		vi.advanceTimersByTime(SINK_REQUEST_MS);
+		expect(scrollTo).toHaveBeenLastCalledWith("closed", false);
+		scroll("closed");
+		vi.advanceTimersByTime(SINK_REST_MS);
+		expect(commit.mock.calls).toEqual([["closed"]]);
+	});
+
+	it.each(["按下手指", "又要求打开", "卸载"])(
+		"T5b 收起还在等画面时%s：这次收起作废，不会晚到",
+		(how) => {
+			const { s, scrollTo, draw } = setup("open");
+			s.request("closed", true);
+			if (how === "按下手指") s.touch(true);
+			else if (how === "又要求打开") s.request("open", true);
+			else s.dispose();
+			draw();
+			expect(scrollTo).not.toHaveBeenCalledWith("closed", expect.anything());
+		},
+	);
 
 	it("T6 已在目标位且已提交的 request：不调 scrollTo", () => {
 		const { s, scrollTo, commit } = setup("closed");

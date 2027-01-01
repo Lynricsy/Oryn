@@ -170,6 +170,8 @@ export interface SinkScrollEnv {
 	scrollTo(to: SinkRest, smooth: boolean): void;
 	/** 将非本页引起的位移立即拉回已提交的静止位。 */
 	pull(to: SinkRest): void;
+	/** 网页把眼下的样子画出来之后调一次 `cb`；返回取消。 */
+	drawn(cb: () => void): () => void;
 	setTimeout(cb: () => void, ms: number): number;
 	clearTimeout(id: number): void;
 }
@@ -193,6 +195,7 @@ export interface SinkScroll {
  * 主线程忙时原生动画可能晚起步、scroll 事件可能隔一百多毫秒才来一条，这时按静止提交会把开合反过来。
  * 等满 SINK_REQUEST_MS 仍未到位就再发一次一步落位（经原生，也是异步的），只发一次，之后继续等：App 卡住时原生可能好几秒
  * 后才动（CI 见过 7.2 秒），那时放弃目的地、按没动过的位置提交，会把主人刚点开的侧栏关回去。
+ * 请求收起时先等网页画出放回原位的卡片（`drawn`）再让原生起步：原生一帧都不等，网页忙时页面会落在原生页头和底栏后面。
  */
 export function createSinkScroll(
 	env: SinkScrollEnv,
@@ -206,6 +209,8 @@ export function createSinkScroll(
 	let timer: number | null = null;
 	/** 本页请求的截止定时器：独立于静止定时器（后者每条 scroll 事件都重排，不能当期限用）。 */
 	let deadline: number | null = null;
+	/** 收起还在等画面：取消它。 */
+	let undraw: (() => void) | null = null;
 	const arm = (ms: number) => {
 		if (timer !== null) env.clearTimeout(timer);
 		timer = env.setTimeout(settle, ms);
@@ -213,6 +218,8 @@ export function createSinkScroll(
 	/** 目的地作废：到位提交、手指接管、被新请求替换、卸载。 */
 	const drop = () => {
 		target = null;
+		undraw?.();
+		undraw = null;
 		if (deadline !== null) env.clearTimeout(deadline);
 		deadline = null;
 	};
@@ -262,8 +269,14 @@ export function createSinkScroll(
 			drop();
 			free = true;
 			target = to;
-			deadline = env.setTimeout(expire, SINK_REQUEST_MS);
-			env.scrollTo(to, smooth);
+			const go = () => {
+				undraw = null;
+				deadline = env.setTimeout(expire, SINK_REQUEST_MS);
+				env.scrollTo(to, smooth);
+			};
+			// 不在打开位：页面已经露出来、画着了
+			if (to === "closed" && env.rest() === "open") undraw = env.drawn(go);
+			else go();
 			arm(SINK_REST_MS);
 		},
 		dispose() {
