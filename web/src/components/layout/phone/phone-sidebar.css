@@ -1,3 +1,4 @@
+/* biome-ignore-all lint/style/noDescendingSpecificity: 按部件分段写，状态和窄屏的覆盖跟在各自部件后面，不争同一属性 */
 /*
  * 手机侧栏（整页）：按空间、项目分块，一行一个大图标，底栏浮在列表上面。
  * 字号用 rem 跟系统字号走，点按区用 px。底栏四周都是列表：不渐隐、不垫底色，底栏自己是实的。
@@ -514,7 +515,7 @@
 	pointer-events: none;
 }
 .ps-jn {
-	padding-top: 12px;
+	padding: 12px 0 10px;
 	font-size: 0.8125rem;
 	line-height: 1.3;
 	color: var(--text-muted);
@@ -561,10 +562,14 @@
 	position: relative;
 	height: max(22px, 1.375rem);
 }
+/* 两行看起来挨着，点按的地方往外伸：上面那行往上，下面那行往下 */
 .ps-jumps[data-two] button::after {
 	content: "";
 	position: absolute;
-	inset: -2px;
+	inset: -11px -3px -2px;
+}
+.ps-jumps[data-two] button[data-low]::after {
+	inset: -2px -3px -12px;
 }
 .ps-jumps [data-k="wait"] s {
 	color: var(--accent-ink);
@@ -612,6 +617,7 @@
 .ps-fold > div {
 	min-height: 0;
 	overflow: hidden;
+	contain: layout paint style;
 }
 .ps-rest {
 	position: relative;

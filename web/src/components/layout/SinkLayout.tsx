@@ -411,6 +411,7 @@ export function SinkLayout({
 			if (!dragging) return;
 			dragging = false;
 			card.removeAttribute("data-dragging");
+			sideRef.current?.removeAttribute("data-dragging");
 			card.style.removeProperty("--sink-p");
 			// 状态变更由布局副作用启动吸附；仅原位回弹需要在这里启动。
 			const next = settleSink(progress, last.v);
@@ -484,6 +485,7 @@ export function SinkLayout({
 				gliding.current?.();
 				gliding.current = null;
 				card.setAttribute("data-dragging", "");
+				sideRef.current?.setAttribute("data-dragging", "");
 				card.setAttribute("data-moving", "");
 			}
 			e.preventDefault();
@@ -508,6 +510,7 @@ export function SinkLayout({
 			// 清掉拖动标记与进度，否则回来时 .sink-card 读到旧进度卡在半开；不走 end()，打断不提交开合
 			if (dragging) {
 				card.removeAttribute("data-dragging");
+				sideRef.current?.removeAttribute("data-dragging");
 				card.style.removeProperty("--sink-p");
 			}
 			gliding.current?.();
@@ -532,6 +535,7 @@ export function SinkLayout({
 					tabIndex={-1}
 					inert={!open}
 					data-testid="sink-sidebar"
+					data-open={open ? "" : undefined}
 					// isolate：栏内带 z-index 的元素（fork 树引导线）不得越过上层卡片
 					className="sink-sidebar absolute inset-y-0 left-0 isolate flex w-[var(--sink-w)] flex-col outline-none"
 				>

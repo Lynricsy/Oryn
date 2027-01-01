@@ -1605,17 +1605,12 @@ main.pt-safe[data-safe-bleed] {
 		display: none;
 	}
 	.sink-root[data-page] .sink-sidebar {
-		visibility: hidden;
+		will-change: translate;
 		translate: -22% 0;
-		transition:
-			translate 320ms var(--ease),
-			visibility 0s 320ms;
+		transition: translate 320ms var(--ease);
 	}
-	.sink-root[data-page]:has(> .sink-card:is([data-open], [data-dragging]))
-		.sink-sidebar {
-		visibility: visible;
+	.sink-root[data-page] .sink-sidebar:is([data-open], [data-dragging]) {
 		translate: 0 0;
-		transition-delay: 0s;
 	}
 	.sink-card[data-dragging],
 	.sink-card[data-instant] {

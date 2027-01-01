@@ -226,15 +226,22 @@ function Jumps({
 			el.removeAttribute("data-two");
 			const over = el.scrollWidth > el.clientWidth + 1;
 			if (over) el.setAttribute("data-two", "");
+			const first = el.firstElementChild as HTMLElement | null;
+			for (const b of el.children)
+				b.toggleAttribute(
+					"data-low",
+					over && (b as HTMLElement).offsetTop > (first?.offsetTop ?? 0) + 4,
+				);
 			setTwo(over);
 		};
 		measure();
 		if (typeof ResizeObserver === "undefined") return;
-		let width = el.clientWidth;
+		let size = `${el.clientWidth}x${el.clientHeight}`;
 		const ro = new ResizeObserver(() => {
-			if (el.clientWidth === width) return;
-			width = el.clientWidth;
+			// 宽度变了，或字号变了（高度跟着变）
+			if (`${el.clientWidth}x${el.clientHeight}` === size) return;
 			measure();
+			size = `${el.clientWidth}x${el.clientHeight}`;
 		});
 		ro.observe(el);
 		return () => ro.disconnect();
