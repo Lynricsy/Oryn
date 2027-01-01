@@ -35,7 +35,7 @@ import {
 	formatShortDateTime,
 } from "../../lib/format";
 import { activityOf, type InboxItem } from "../../lib/inbox";
-import { LEAVE_MS } from "../../lib/list-presence";
+import { LEAVE_ANIMATION, LEAVE_MS } from "../../lib/list-presence";
 import { reducedMotion } from "../../lib/motion";
 import { parseTitleCard } from "../../lib/title";
 import { markThreads } from "../../state/actions";
@@ -327,7 +327,7 @@ function useFold(ref: RefObject<HTMLElement | null>, leaving: boolean): void {
 						overflow: "clip",
 					},
 				],
-				{ fill: "both" },
+				{ fill: "both", id: LEAVE_ANIMATION },
 			),
 		);
 	}, [ref, leaving]);

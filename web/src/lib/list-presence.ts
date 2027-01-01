@@ -14,17 +14,24 @@ const LEAVE_SLACK_MS = 60;
 /** 新到的条目保留 `.inbox-arrive` 的时长（≥ 动画 220ms）：期间重渲染不会摘掉类名把动画截断。 */
 export const ARRIVE_MS = 300;
 
-/**
- * 眼前这一帧的时刻。页面卡住时，计时器到点了画面可能还停在卡住之前：收起的那行没收完就拿掉，下面的会跳一下。
- * 没有时间线（单测）或页面在后台时没有帧可等。
- */
-const frameTime = (): number => {
-	const t = document.hidden ? null : document.timeline?.currentTime;
-	return typeof t === "number" ? t : Number.POSITIVE_INFINITY;
-};
+/** 收起动画的名字：CSS 的 `.inbox-leave`，和用脚本收的（`animate` 带上这个 id）。 */
+export const LEAVE_ANIMATION = "inbox-leave";
 
-/** 等画面走到收起的最后一帧，最多再等这么久 */
-const FRAME_WAIT_MS = 1000;
+/**
+ * 还有行没收完。页面正忙时动画会晚几帧才走起来，计时器到点了它可能还在半路：直接问浏览器，不按时间猜。
+ * 浏览器不支持时当作收完了。
+ */
+const folding = (): boolean =>
+	document.getAnimations?.().some(
+		(a) =>
+			a.playState === "running" &&
+			// CSS 动画没有 id，只有名字
+			(a.id === LEAVE_ANIMATION ||
+				("animationName" in a && a.animationName === LEAVE_ANIMATION)),
+	) ?? false;
+
+/** 等它收完，最多再等这么久 */
+const FOLD_WAIT_MS = 1000;
 
 export type Leaving<T> = T & { leaving?: boolean };
 
@@ -77,21 +84,6 @@ export function useListPresence<T extends object>(
 			return next ?? g;
 		});
 		if (left.length === 0) return;
-		// 动画要等第一帧交给合成器才开始走，页面可能正卡在这中间：起点取再下一帧的时刻，不取现在的
-		const behind = !Number.isFinite(frameTime());
-		let from = Number.POSITIVE_INFINITY;
-		const after = (run: () => void) => {
-			const id = requestAnimationFrame(() => {
-				frames.current.delete(id);
-				run();
-			});
-			frames.current.add(id);
-		};
-		after(() =>
-			after(() => {
-				from = frameTime();
-			}),
-		);
 		const drop = () => {
 			// 中途回来过的不归这一批管：它的记录已经撤掉，或换成了后一批的
 			const over = left
@@ -105,16 +97,22 @@ export function useListPresence<T extends object>(
 			});
 		};
 		const batch = window.setTimeout(() => {
-			// 在后台开始收的没有起点可比
-			if (behind || !Number.isFinite(frameTime())) return drop();
-			const until = performance.now() + FRAME_WAIT_MS;
-			// 画出来的那一帧已经收到底了才拿掉
-			const check = () => {
-				if (frameTime() < from + LEAVE_MS && performance.now() < until)
-					after(check);
-				else drop();
+			const until = performance.now() + FOLD_WAIT_MS;
+			const after = (run: () => void) => {
+				const id = requestAnimationFrame(() => {
+					frames.current.delete(id);
+					run();
+				});
+				frames.current.add(id);
 			};
-			after(check);
+			const check = () => {
+				// 在后台没有帧可等
+				if (document.hidden) drop();
+				else if (folding() && performance.now() < until) after(check);
+				// 收到底的那一帧先画出来
+				else after(drop);
+			};
+			check();
 		}, LEAVE_MS + LEAVE_SLACK_MS);
 		for (const i of left) timers.current.set(keyOf(i), batch);
 	}, [items]);
