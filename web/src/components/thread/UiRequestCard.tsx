@@ -15,6 +15,7 @@ import {
 	createContext,
 	type ReactNode,
 	type RefObject,
+	use,
 	useContext,
 	useEffect,
 	useRef,
@@ -64,7 +65,7 @@ import { Badge } from "../ui/data";
 import { IdentityAvatar } from "../ui/IdentityAvatar";
 import { Icon, type IconName } from "../ui/icons";
 import { Button, TextArea, TextInput } from "../ui/primitives";
-import { ApprovalFooter, LevelBadge } from "./ApprovalFooter";
+import { ApprovalFooter, LevelBadge, OutsideContext } from "./ApprovalFooter";
 import { Incomplete, useParams } from "./ApprovalParams";
 import { AskBody, AskStepper, OPTION, OPTION_IDLE } from "./AskBody";
 import { AskFormBody } from "./AskFormView";
@@ -237,6 +238,8 @@ export function ConfirmBody({
 	);
 	const incomplete =
 		card?.paramsTruncated === true || card?.diff?.omitted === true;
+	// 对话里也没有全文，只能拒绝；对话以外照样能批，写明内容不完整（主人定的）
+	const blocked = use(OutsideContext) === null && incomplete;
 	// /omfg 的 confirm 在 message 尾部拼着候选规则全文：拆出来用规则卡展示
 	const ruled = card ? null : splitConfirmRule(req.message);
 	const level = card ? confirmLevel(card) : "mid";
@@ -260,7 +263,7 @@ export function ConfirmBody({
 							{ruled ? ruled.message : req.message}
 						</p>
 					)}
-					{incomplete && <Incomplete />}
+					{incomplete && <Incomplete denyOnly={blocked} />}
 					{ruled && (
 						<div className="max-h-48 overflow-y-auto rounded-md border border-border bg-panel/60 px-3 py-2.5">
 							<RuleCard rule={ruled.rule} />
@@ -272,6 +275,7 @@ export function ConfirmBody({
 				armKey={params.unread ? `${req.id}:unread` : req.id}
 				onReadAll={params.unread ? () => params.setOpen(true) : undefined}
 				level={level}
+				blocked={blocked}
 				deny={card ? undefined : t("common.no")}
 				approve={verb ? t(`ui.approval.verb.${verb}.ask`) : t("common.yes")}
 				sure={t(`ui.approval.verb.${verb ?? "allow"}.sure`)}

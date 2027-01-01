@@ -18991,6 +18991,11 @@ type Notification struct {
 	// ReadAt UTC 毫秒时间戳
 	ReadAt *TimestampMs `json:"readAt,omitempty"`
 
+	// Request 仅未解决、属于线程的 agent 提问（`ask` / `askDialog` / `input` / `editor`，以及 ask 工具的表单）：原始 `extension_ui_request`，
+	// 几题连着问、多选、带说明的选项都能据此在对话以外作答（WS `ui.response`，不要求订阅该线程）。审批与确认不带；超过 64 KiB 的省略，
+	// 只能打开对话。
+	Request *OmpFrame `json:"request,omitempty"`
+
 	// ResolvedAt 仅 `input`：请求已被作答 / 取消 / 随 agent 重启消失
 	ResolvedAt *TimestampMs `json:"resolvedAt,omitempty"`
 
@@ -19002,10 +19007,13 @@ type Notification struct {
 	URL string `json:"url"`
 }
 
-// NotificationAnswerRequest defines model for NotificationAnswerRequest.
+// NotificationAnswerRequest `option` 与 `text` 恰好给一个
 type NotificationAnswerRequest struct {
 	// Option 选项序号（从 0 起），即推送载荷 `actions[].i`
-	Option int `json:"option"`
+	Option *int `json:"option,omitempty"`
+
+	// Text 主人自己写的回答
+	Text *string `json:"text,omitempty"`
 }
 
 // NotificationAnswerResult defines model for NotificationAnswerResult.
@@ -35860,7 +35868,7 @@ type ServerInterface interface {
 	// MarkNotificationsRead 标记已读（`id` 只标一条、`threadId` 只标该线程、都省略 = 全部）；随后向所有连接广播 `notifications.read`
 	// (POST /api/v1/notifications/read)
 	MarkNotificationsRead(w http.ResponseWriter, r *http.Request)
-	// AnswerNotification 以一个选项作答 input 通知对应的待答请求（推送通知上的操作按钮）
+	// AnswerNotification 以一个选项或一段文字作答 input 通知对应的待答请求（推送通知上的操作按钮、对话以外的作答）
 	// (POST /api/v1/notifications/{id}/answer)
 	AnswerNotification(w http.ResponseWriter, r *http.Request, id NotificationIDPath)
 	// ListOrbs orb 列表
@@ -38956,7 +38964,7 @@ func (_ Unimplemented) MarkNotificationsRead(w http.ResponseWriter, r *http.Requ
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// AnswerNotification 以一个选项作答 input 通知对应的待答请求（推送通知上的操作按钮）
+// AnswerNotification 以一个选项或一段文字作答 input 通知对应的待答请求（推送通知上的操作按钮、对话以外的作答）
 // (POST /api/v1/notifications/{id}/answer)
 func (_ Unimplemented) AnswerNotification(w http.ResponseWriter, r *http.Request, id NotificationIDPath) {
 	w.WriteHeader(http.StatusNotImplemented)

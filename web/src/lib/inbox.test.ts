@@ -6,13 +6,13 @@ import {
 	groupByProject,
 	groupByState,
 	INBOX_GROUP_KEY,
-	inboxCounts,
 	inboxItems,
 	inboxStateOf,
 	loadInboxGroupBy,
 	nextWaiting,
 	saveInboxGroupBy,
 	type WaitingEntry,
+	waitingEntryHref,
 	waitingInputOf,
 	waitingQueue,
 } from "./inbox";
@@ -34,6 +34,20 @@ function th(id: string, p: Partial<Thread> = {}): Thread {
 		lastMessageAt: NOW,
 		...p,
 	};
+}
+
+/** 只有线程与 Bot 卡的清单 */
+function queueOf(
+	threads: readonly Thread[],
+	waiting: readonly AttentionWaiting[],
+	items: Parameters<typeof waitingQueue>[1],
+	now: number,
+) {
+	return waitingQueue(
+		{ threads: Object.fromEntries(threads.map((t) => [t.id, t])), waiting },
+		items,
+		now,
+	);
 }
 
 afterEach(() => localStorage.clear());
@@ -130,27 +144,6 @@ describe("收件箱分类", () => {
 		]);
 	});
 
-	it("等你的与新结果各算各的：一件事只在一边，运行中与被排除的不算", () => {
-		expect(
-			inboxCounts(
-				[
-					th("a", { state: "awaiting_input" }),
-					th("b", { unread: true }),
-					th("c", { state: "error" }),
-					th("d", { state: "working" }),
-					th("e", { state: "error", archivedAt: NOW }),
-					th("f", { state: "error", snoozedUntil: NOW + 1 }),
-					th("g"),
-				],
-				NOW,
-				0,
-			),
-		).toEqual({ you: 1, news: 2 });
-		expect(inboxCounts([th("a", { state: "awaiting_input" })], NOW, 2)).toEqual(
-			{ you: 3, news: 0 },
-		);
-	});
-
 	it("分组方式存 localStorage，非法值回落按状态", () => {
 		expect(loadInboxGroupBy()).toBe("state");
 		saveInboxGroupBy("project");
@@ -161,7 +154,7 @@ describe("收件箱分类", () => {
 });
 
 describe("等你作答的队列", () => {
-	type Note = Parameters<typeof waitingQueue>[2][number];
+	type Note = Parameters<typeof waitingQueue>[1][number];
 	const input = (
 		id: string,
 		threadId: string,
@@ -193,7 +186,7 @@ describe("等你作答的队列", () => {
 	});
 
 	it("等得最久的在前：线程按进入等待的时刻、Bot 卡按挂出时刻混排；worker 卡、稍后提醒、协调对话不列", () => {
-		const q = waitingQueue(
+		const q = queueOf(
 			[
 				th("new", { state: "awaiting_input", stateChangedAt: NOW - 60_000 }),
 				th("old", {
@@ -226,12 +219,72 @@ describe("等你作答的队列", () => {
 		]);
 	});
 
+	it("协调者的提问与没批的换配置申请各算一件，和线程一起按等得最久排；批过的、归档线程的不算", () => {
+		const resize = (
+			id: string,
+			threadId: string,
+			p: Partial<Schemas["OrbResize"]> = {},
+		): Schemas["OrbResize"] => ({
+			id,
+			orbId: `orb-${id}`,
+			threadId,
+			fromType: "medium",
+			toType: "large",
+			reason: "",
+			state: "pending",
+			mode: "swap",
+			createdAt: NOW - 20_000,
+			...p,
+		});
+		const threads = {
+			a: th("a", { state: "awaiting_input", stateChangedAt: NOW - 10_000 }),
+			gone: th("gone", { archivedAt: NOW }),
+		};
+		const q = waitingQueue(
+			{
+				threads,
+				questions: [
+					{
+						id: "asq_1",
+						threadId: "chat",
+						spaceId: "spc_1",
+						question: "先做哪个？",
+						options: [],
+						multi: false,
+						createdAt: NOW - 30_000,
+						expiresAt: NOW + 1,
+					},
+				],
+				resizes: [
+					resize("r1", "a"),
+					resize("r2", "a", { state: "applied" }),
+					resize("r3", "gone"),
+				],
+			},
+			[],
+			NOW,
+		);
+		expect(q.map((e) => e.key)).toEqual([
+			"question:asq_1",
+			"resize:r1",
+			"thread:a",
+		]);
+		const href = (e: WaitingEntry) => waitingEntryHref(e, threads);
+		expect(q.map(href)).toEqual([
+			"/space/spc_1?question=asq_1",
+			"/t/a",
+			"/t/a",
+		]);
+		// 已经在提问的那个对话里：下一个不是它自己
+		expect(nextWaiting(q, "/space/spc_1", href)?.threadId).toBe("a");
+	});
+
 	it("这次等待的问题已在别处作答就出列（不等线程状态推送）；上一轮已解决的通知不影响新一轮等待", () => {
 		const threads = [
 			th("a", { state: "awaiting_input", stateChangedAt: NOW - 120_000 }),
 			th("b", { state: "awaiting_input", stateChangedAt: NOW - 60_000 }),
 		];
-		const q = waitingQueue(
+		const q = queueOf(
 			threads,
 			[card("A-1", NOW - 5_000, { notificationId: "n-card" })],
 			[
@@ -259,12 +312,12 @@ describe("等你作答的队列", () => {
 			input("n-a2", "a", { createdAt: NOW - 30_000, resolvedAt: NOW }),
 			input("n-a1", "a", { createdAt: NOW - 120_000 }),
 		];
-		const q = waitingQueue([t], [], items, NOW);
+		const q = queueOf([t], [], items, NOW);
 		expect(q.map((e) => [e.key, e.input?.id])).toEqual([["thread:a", "n-a1"]]);
 		expect(waitingInputOf(items, t)?.id).toBe("n-a1");
 		// 两个都答掉才出列
 		const all = [items[0] as Note, { ...(items[1] as Note), resolvedAt: NOW }];
-		expect(waitingQueue([t], [], all, NOW)).toEqual([]);
+		expect(queueOf([t], [], all, NOW)).toEqual([]);
 	});
 
 	it("上一问题刚解决、几秒内进入新一轮等待而新通知还没建出：不被上一条已解决的通知压掉；新通知到了就带上它", () => {
@@ -276,13 +329,11 @@ describe("等你作答的队列", () => {
 			createdAt: NOW - 8_000,
 			resolvedAt: NOW - 5_000,
 		});
-		const q = waitingQueue([t], [], [old], NOW);
+		const q = queueOf([t], [], [old], NOW);
 		expect(q.map((e) => e.key)).toEqual(["thread:a"]);
 		expect(q[0]?.input).toBeUndefined();
 		const fresh = input("n-new", "a", { createdAt: NOW - 1_000 });
-		expect(waitingQueue([t], [], [fresh, old], NOW)[0]?.input?.id).toBe(
-			"n-new",
-		);
+		expect(queueOf([t], [], [fresh, old], NOW)[0]?.input?.id).toBe("n-new");
 	});
 
 	it("线程带这次等待的未解决 input 通知（最新一条）", () => {
@@ -294,7 +345,7 @@ describe("等你作答的队列", () => {
 			input("n2", "a"),
 			input("n1", "a", { createdAt: NOW - 50_000 }),
 		];
-		expect(waitingQueue([t], [], items, NOW)[0]?.input?.id).toBe("n2");
+		expect(queueOf([t], [], items, NOW)[0]?.input?.id).toBe("n2");
 		expect(waitingInputOf(items, t)?.id).toBe("n2");
 		expect(
 			waitingInputOf([input("n3", "a", { resolvedAt: NOW })], t),
@@ -302,7 +353,7 @@ describe("等你作答的队列", () => {
 	});
 
 	it("下一个：当前落点之后循环，同一落点的其余项跳过；不在任何一项上时取等得最久的", () => {
-		const q = waitingQueue(
+		const q = queueOf(
 			[
 				th("a", { state: "awaiting_input", stateChangedAt: NOW - 3_000 }),
 				th("b", { state: "awaiting_input", stateChangedAt: NOW - 2_000 }),
@@ -362,7 +413,7 @@ describe("同一线程同时等着几件审批", () => {
 		const two = [ask("n2", edit, true), ask("n1", edit, true)];
 		expect(answerableOutside(two, thread, 2)).toBe(false);
 		expect(
-			waitingQueue([thread], [], two, NOW)[0]?.input?.quickAnswer,
+			queueOf([thread], [], two, NOW)[0]?.input?.quickAnswer,
 		).toBeUndefined();
 	});
 

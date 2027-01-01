@@ -94,25 +94,32 @@ func (s *Server) MarkNotificationsRead(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// AnswerNotification 对应 `POST notifications/{id}/answer`：推送通知上的操作按钮以一个选项作答待答请求。
-// 缺 `option` → 400（不能把空请求体当成选第一个选项，例如「批准」）。
+// AnswerNotification 对应 `POST notifications/{id}/answer`：以一个选项，或主人写的一段文字，作答待答请求。
+// `option` 与 `text` 恰好给一个，否则 400（不能把空请求体当成选第一个选项，例如「批准」）。
 func (s *Server) AnswerNotification(w http.ResponseWriter, r *http.Request, id apigen.NotificationIDPath) {
 	svc, ok := s.notifySvc(w)
 	if !ok {
 		return
 	}
 	var req struct {
-		Option *int `json:"option"`
+		Option *int    `json:"option"`
+		Text   *string `json:"text"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBody)).Decode(&req); err != nil {
 		WriteError(w, http.StatusBadRequest, "invalid_request", "请求体不是有效 JSON: "+err.Error())
 		return
 	}
-	if req.Option == nil {
-		WriteError(w, http.StatusBadRequest, "invalid_request", "缺少 option")
+	if (req.Option == nil) == (req.Text == nil) {
+		WriteError(w, http.StatusBadRequest, "invalid_request", "option 与 text 要恰好给一个")
 		return
 	}
-	threadID, err := svc.Answer(r.Context(), id, *req.Option)
+	var threadID string
+	var err error
+	if req.Text != nil {
+		threadID, err = svc.AnswerWritten(r.Context(), id, *req.Text)
+	} else {
+		threadID, err = svc.Answer(r.Context(), id, *req.Option)
+	}
 	var te *threads.Error
 	switch {
 	case err == nil:

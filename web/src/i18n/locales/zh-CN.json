@@ -306,7 +306,7 @@
 		"projectThreads_one": "{{count}} 个线程",
 		"projectThreads_other": "{{count}} 个线程",
 		"profileAppearance": "个人资料与外观",
-		"needsYou": "需要你",
+		"waitingThreads": "等你的线程",
 		"moreThreads_one": "还有 {{count}} 个线程",
 		"moreThreads_other": "还有 {{count}} 个线程",
 		"showFewer": "收起"
@@ -376,7 +376,7 @@
 		"byState": "按状态",
 		"byProject": "按项目",
 		"sections": {
-			"you": "等你处理",
+			"you": "等你",
 			"ready": "已完成未读",
 			"stopped": "出错",
 			"running": "运行中"
@@ -384,9 +384,9 @@
 		"forkOf": "派生自「{{title}}」",
 		"empty": "没有需要你处理的",
 		"emptyHint": "等待输入、已完成未读、出错和运行中的线程，以及 Bot 等你处理的卡片，会出现在这里。",
-		"pending_one": "项待你处理",
-		"pending_other": "项待你处理",
-		"allClear": "暂时没有要你处理的",
+		"pending_one": "件等你",
+		"pending_other": "件等你",
+		"allClear": "没有等你的",
 		"filter": "按状态筛选",
 		"all": "全部",
 		"reply": "去回复",
@@ -408,11 +408,8 @@
 			"agent_start_failed": "agent 没能启动",
 			"machine_lost": "原来的环境已经找不到"
 		},
-		"entryJoin": "，",
 		"waiting_one": "{{count}} 件等你",
-		"waiting_other": "{{count}} 件等你",
-		"news_one": "{{count}} 个新结果",
-		"news_other": "{{count}} 个新结果"
+		"waiting_other": "{{count}} 件等你"
 	},
 	"attention": {
 		"botSection": "Bot 等你的",

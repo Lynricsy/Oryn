@@ -4,6 +4,7 @@
  */
 import { createContext, type ReactNode, use, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useHighlighted } from "../../lib/highlight";
 import {
 	type ApprovalCall,
 	foldSource,
@@ -16,15 +17,16 @@ import {
 import type { ExtensionUiRequest } from "../../omp/types";
 import { useThread } from "../../state/stores";
 import { messageOf } from "../../state/thread-reducer";
-import { CommandLine, ShowAllLines } from "../../tool-render/parts";
+import { ShowAllLines } from "../../tool-render/parts";
 import "../../tool-render/tool-render.css";
 import { editRenderer } from "../../tool-render/tools/edit";
-import { isRecord } from "../../tool-render/util";
+import { isRecord, languageFromPath } from "../../tool-render/util";
 import { CardScroll } from "../ui/CardScroll";
 import type { IconName } from "../ui/icons";
 import { ApprovalFooter, OutsideContext } from "./ApprovalFooter";
 import { Incomplete } from "./ApprovalParams";
 import { toolLabel } from "./approval-title";
+import { ShellCommand } from "./ShellCommand";
 
 const KIND_ICON: Record<ToolApproval["kind"], IconName> = {
 	command: "terminal",
@@ -107,6 +109,37 @@ function Why({ why }: { why: NonNullable<ToolApproval["why"]> }): ReactNode {
 	);
 }
 
+/** 要执行的命令、代码，或要写进文件的内容；`shown` 是眼下露出来的前一段。 */
+function Source({
+	approval: { source, paths },
+	shown,
+}: {
+	approval: ToolApproval;
+	shown: string;
+}): ReactNode {
+	const command = source?.lang === "bash";
+	const [path = ""] = paths;
+	const html = useHighlighted(
+		command ? "" : shown,
+		command ? null : (source?.lang ?? languageFromPath(path)),
+	);
+	if (source && command)
+		return (
+			<div className="rounded-lg bg-inset px-3 py-2.5">
+				<ShellCommand command={source.text} shown={shown.length} />
+			</div>
+		);
+	return html === null ? (
+		<pre className={PRE}>{shown}</pre>
+	) : (
+		<pre
+			className={PRE}
+			// biome-ignore lint/security/noDangerouslySetInnerHtml: 内容由 highlight.js 转义过
+			dangerouslySetInnerHTML={{ __html: html }}
+		/>
+	);
+}
+
 /** 几件一起等时各件写了一半的说明（请求 id → 文字）：换到别的件再回来还在。 */
 export const NoteDraftsContext = createContext<Map<string, string> | null>(
 	null,
@@ -165,21 +198,7 @@ export function ToolApprovalBody({
 							))}
 						</ul>
 					)}
-					{text !== undefined && (
-						// `.tv-card` 只为提供命令行的配色变量
-						<div
-							className="tv-card"
-							style={{ border: 0, background: "transparent" }}
-						>
-							{a.source?.lang === "bash" ? (
-								<div className="rounded-lg bg-inset px-3 py-2.5">
-									<CommandLine command={text} />
-								</div>
-							) : (
-								<pre className={PRE}>{text}</pre>
-							)}
-						</div>
-					)}
+					{text !== undefined && <Source approval={a} shown={text} />}
 					{hidden > 0 && (
 						<p className="m-0 text-faint text-xs">
 							{t("ui.approval.hidden", { count: hidden })}

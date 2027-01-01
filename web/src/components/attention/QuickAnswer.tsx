@@ -283,7 +283,8 @@ export function QuickAnswerBody({
 					<Icon name="alert" size={13} aria-hidden className="mt-px shrink-0" />
 					<span>
 						{t("ui.approval.incomplete")}
-						{href && (
+						{/* 确认卡的参数被截断时，对话里也没有全文 */}
+						{href && !quick.fullTextUnavailable && (
 							<Link
 								to={href}
 								className="ml-1.5 underline underline-offset-2 hover:text-fg"

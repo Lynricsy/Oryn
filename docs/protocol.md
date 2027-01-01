@@ -495,7 +495,7 @@ Sec-Fetch-Site 不存在：
 |`DELETE /api/v1/published-files/{id}`|`revokePublishedFile`|—|`204`|
 |`GET /api/v1/notifications`|`listNotifications`|`limit?`（默认 50，≤100）、`before?`（ms）|`NotificationList{notifications, unread}`|
 |`POST /api/v1/notifications/read`|`markNotificationsRead`|`NotificationsReadRequest{id? \| threadId?}`（都省略 = 全部；都给 → 400 `invalid_request`）|`204`；随后广播 `notifications.read`|
-|`POST /api/v1/notifications/{id}/answer`|`answerNotification`|`NotificationAnswerRequest{option}`（选项序号，即推送载荷 `actions[].i`；缺省 → 400 `invalid_request`）|`200 NotificationAnswerResult{threadId}`；404 `not_found`；422 `not_answerable`（不是可一触作答的 input）；400 `invalid_option`（越界）；409 `input_resolved`（已在别处作答或已取消）。鉴权同其它 `/api/v1`（Cookie + `X-Oryn-CSRF` 或设备 Bearer）。见下文「推送上的作答按钮」|
+|`POST /api/v1/notifications/{id}/answer`|`answerNotification`|`NotificationAnswerRequest{option? \| text?}`，恰好给一个，否则 400 `invalid_request`。`option` 是选项序号，即推送载荷 `actions[].i`；`text` 是主人自己写的回答（最多 4000 字），只用于 agent 的提问，原样交上去，写「1」不当成选第一项；空白或过长 → 400 `invalid_text`|`200 NotificationAnswerResult{threadId}`；404 `not_found`；422 `not_answerable`（不是可一触作答的 input）；400 `invalid_option`（越界）；409 `input_resolved`（已在别处作答或已取消）。鉴权同其它 `/api/v1`（Cookie + `X-Oryn-CSRF` 或设备 Bearer）。见下文「推送上的作答按钮」|
 |`GET /api/v1/notification-channels`|`listNotificationChannels`|—|`NotificationChannelList{channels}`|
 |`POST /api/v1/notification-channels`|`createNotificationChannel`|`NotificationChannelInput`|`201 NotificationChannel`|
 |`PATCH /api/v1/notification-channels/{id}`|`updateNotificationChannel`|`NotificationChannelPatch`|`NotificationChannel`|
@@ -595,6 +595,7 @@ Web 端由 `components/layout/UiOpenHost.tsx` 处理：先按主 Bot 主线再�
 - 设备点按钮 → `POST /api/v1/notifications/{id}/answer {option}`；与 `ui.response` 同一条先到先得路径（`threads.UIResponse`）。不在载荷里放任何凭据：Web 用会话 Cookie，Android 用设备令牌。
 - **通知文字的语言**：服务端写的通知标题与正文（预算、定时、GitHub、换配置、后台研究、确认卡）在生成时按全局语言设置（`GET /api/v1/settings/language`）取中文或英文，站内、系统推送与第三方渠道同一份；改语言不改写已有通知。确认卡帧的 `title` / `message` 同样如此，中文标题与网页卡片是同一句，不含内部操作名。
 - **去掉排版符号**：`ask` / `askDialog` 与 Space 提问卡的通知正文、推送正文转成纯文本；工具审批（`select` / `confirm`）的文字原样保留。
+- 提问原文：`GET notifications` 与 WS `notification` 里，未解决的 agent 提问（`ask` / `askDialog` / `input` / `editor`，以及 ask 工具的表单）带 `request`，即原始 `extension_ui_request`；几题连着问、多选、带说明的选项据此就地作答（WS `ui.response`）。审批与确认不带，超过 64 KiB 的省略。只给应用内的清单：推送载荷与 Telegram 不带它，主人的回答也不写进通知。
 - 站内作答：`GET notifications` 与 WS `notification` 里，可一触作答且未解决的 `input` 带 `quickAnswer: {question, options: [{i, label, role?}], markdown?, ask?}`（判定同上，但不受 300 字符上限约束：站内显示完整问题），收件箱在「等你处理」的行内显示问题（`markdown: true` 是 agent 的提问（`ask` / `askDialog`），按排版显示；其余按原文纯文本，审批看到的就是会执行的命令；`ask: true` 是核对过的 `ask` 工具提问，答案只交给 agent，手机首页只给这种提问就地作答，审批与确认要点进去看）与选项按钮，同样调 `POST …/answer`。收件箱取线程最新一条未解决的 input 通知；解决状态由 WS `notifications.resolved` 与本页作答结果维护（成功或 409 `input_resolved` 都记为已解决，409 另弹「已在别处作答」），同一线程还有更早的未决提问时行内换成它。不拿线程的 `stateChangedAt` 比较：agent 断线重放同一请求时状态时间会变，而通知按 `(thread_id, request_id)` 去重、发出时间不变。
 - 撤回：请求作答或取消（`InputResolved`）时，对**带按钮**且投递状态为 `sent` 的推送订阅尽力发一条 `{"v":1,"kind":"withdraw","id","tag"}`（不重试、不落投递行；Web Push 不设 `Topic`，免得在推送服务里顶掉同线程尚未送达的通知；`Urgency: normal`）。推送刚发出时请求恰好被作答（那时投递还没记成 `sent`）由发送方送达后复查补发。Apple 端点（Safari 不显示按钮、且每条推送都必须弹出通知）不发撤回。没有按钮的推送不撤回。设备只撤 `tag` 上仍显示着同一 `id` 的那一条：Android 直接取消；Service Worker 换成静默的「已在别处作答」（推送事件结束时必须留有可见通知，否则 Chrome 会弹「此网站已在后台更新」），已作答的替换版不再改动。
 - 作答结果：Service Worker 以同 tag 的通知替换原通知（已作答 / 已在别处作答 / 失败时原文 + 一行错误并保留按钮），不打开窗口；按钮数超过浏览器的 `Notification.maxActions` 时一个都不显示。Android 见 [mobile.md](mobile.md)「在通知上作答」。
@@ -3412,7 +3413,7 @@ omp 的空闲压缩（`compaction.idleEnabled`，Core 19.5 起缺省开；上下
 |`facts`|`[{key, value, code?, nums?}]`（`nums` 是译文里要填的数），键名语言包 `assistant.card.fact.<key>`；带 `code` 时值取 `assistant.card.value.<key>.<code>`（策略表的英文说明以 operationId 作代码，归档 Bot 的说明是 `archive_bot`，头像是 `image` / `cleared` 或角色 id），没有译文时显示 `value`；`status` / `newStatus` / `mode` / `createdBy` 的值是枚举，按语言包翻译|
 |`params`|参数、提示词或技能全文（打码后，最多 65536 字）；空时没有「详情」|
 |`summaryTruncated`、`paramsTruncated`|前者表示通知摘要不全；后者表示对话里的参数或键值也不全|
-|`fullTextUnavailable`|参数被截断或配置改动 `diff.omitted`，对话里也没有全文。`NotificationQuickAnswer` 同名字段与 `partial` 区分：只在 `partial` 且对话有全文时提示去看全文。交互约定：收件箱、通知和 Telegram 仍能批，注明「内容不完整」；对话里取不到全文时只允许拒绝。当前服务端只加标记，不改变批准权限，界面限制另行接入|
+|`fullTextUnavailable`|参数被截断或配置改动 `diff.omitted`，对话里也没有全文。`NotificationQuickAnswer` 同名字段与 `partial` 区分：只在 `partial` 且对话有全文时提示去看全文。交互约定：收件箱、通知和 Telegram 仍能批，注明「内容不完整」；对话里取不到全文时只允许拒绝。服务端只加标记，不改变批准权限；对话里只能拒绝由界面做|
 |`deadline`|批准截止（UTC 毫秒），见下|
 |`diff`|改全局 Agent 配置单个文件（`putAgentConfigFile` / `deleteAgentConfigFile`）时的前后对比：`{path, unified, created?, deleted?, omitted?, beforeBytes, afterBytes}`。`unified` 是带 `@@` 分段头、3 行上下文的统一 diff；JSON 文件逐键、其余文本按「键: 值」行把键名含 token / secret / password / authorization / cookie / credential / 以 key 结尾的值换成 `***`，改动前后同一位置的值变了时写 `*** (changed)`，变量引用（`${NAME}`）原样；行内 `Bearer` / `Basic` 凭据抹掉。单个文件超过 256 KiB 或不是 UTF-8 时 `omitted`，只给字节数|
 

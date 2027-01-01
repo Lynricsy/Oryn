@@ -20,7 +20,7 @@ import { botCards } from "../../lib/attention";
 import { confirmStore } from "../../lib/confirm";
 import { installContextMenu } from "../../lib/context-menu/dispatch";
 import { closeContextMenu } from "../../lib/context-menu/store";
-import { inboxCounts } from "../../lib/inbox";
+import { inboxItems } from "../../lib/inbox";
 import { parseTitleCard } from "../../lib/title";
 import {
 	threads as fixtureThreads,
@@ -365,13 +365,13 @@ describe("线程分区（M9 / M9.6）", () => {
 		);
 	}
 
-	it("同一线程在「需要你」和项目里同步选中，折叠再展开仍选中", () => {
+	it("同一线程在「等你的线程」和项目里同步选中，折叠再展开仍选中", () => {
 		indexStore.getState().setAll([th("ask", { state: "awaiting_input" })], 1);
 		mount();
 		fireEvent.click(screen.getAllByText("ask")[0] as HTMLElement);
 		const selected = () => screen.getAllByRole("link", { current: "page" });
 		expect(selected()).toHaveLength(2);
-		const fold = screen.getByRole("button", { name: /需要你/ });
+		const fold = screen.getByRole("button", { name: /等你的线程/ });
 		fireEvent.click(fold);
 		expect(selected()).toHaveLength(1);
 		fireEvent.click(fold);
@@ -640,27 +640,34 @@ describe("线程分区（M9 / M9.6）", () => {
 		expect(within(stack()).queryAllByRole("link")).toEqual([]);
 	});
 
-	it("「需要你」分组在最上、子线程平铺；父行状态图标上卷；收件箱入口角标（计入 Bot 卡）", async () => {
+	it("等你的线程与出错的两组在最上、子线程平铺；父行状态图标上卷；收件箱入口写几件在等你（计入 Bot 卡与提问）", async () => {
 		mount();
-		const group = screen
-			.getByRole("button", { name: /需要你/ })
-			.closest("div.mb-2") as HTMLElement;
-		const hrefs = within(group)
-			.getAllByRole("link")
-			.map((a) => a.getAttribute("href"));
-		// 等待输入在前（置顶线程与 Space 派生的线程），出错在后（含孙线程与工作区恢复失败的线程，M39）
-		expect(hrefs).toEqual(
+		const group = (name: string) =>
+			screen.getByRole("button", { name }).closest("div.mb-2") as HTMLElement;
+		const hrefs = (g: HTMLElement) =>
+			within(g)
+				.getAllByRole("link")
+				.map((a) => a.getAttribute("href"));
+		// 标题上没有数：这里只列线程，和收件箱的件数对不上
+		const asking = group("等你的线程");
+		const failed = group("出错");
+		// 含置顶线程与 Space 派生的线程
+		expect(hrefs(asking)).toEqual(
+			[M9_IDS.spaceNeedsYou, "T-0193a1b2-0000-7000-8000-00000000a004"].map(
+				(id) => `/t/${id}`,
+			),
+		);
+		// 含孙线程与工作区恢复失败的线程（M39）
+		expect(hrefs(failed)).toEqual(
 			[
-				M9_IDS.spaceNeedsYou,
-				"T-0193a1b2-0000-7000-8000-00000000a004",
 				"T-0193a1b2-0000-7000-8000-00000000a0f1",
 				"T-0193a1b2-0000-7000-8000-00000000a005",
 				M39_IDS.restoreFailed,
 			].map((id) => `/t/${id}`),
 		);
-		// 分组排在空间分组之前
+		// 排在空间分组之前
 		const scroll = screen.getByTestId("threads-scroll");
-		expect(scroll.firstElementChild).toBe(group);
+		expect([...scroll.children].slice(0, 2)).toEqual([asking, failed]);
 		// 孙线程出错 → 主线程（祖父）行在项目分组里显示出错
 		const main = within(scroll)
 			.getAllByRole("link")
@@ -672,15 +679,15 @@ describe("线程分区（M9 / M9.6）", () => {
 		expect(entry).toHaveAttribute("href", "/inbox");
 		const cards = botCards(server.attention.snapshot("").waiting).length;
 		expect(cards).toBeGreaterThan(0);
-		const { you, news } = inboxCounts(
-			fixtureThreads.filter((t) => !t.archivedAt),
-			Date.now(),
-			cards + server.ownerQuestions.open.length,
-		);
+		const threads = inboxItems(fixtureThreads, Date.now());
+		const you =
+			threads.filter((i) => i.state === "you").length +
+			cards +
+			server.ownerQuestions.open.length;
+		// 出错的不算在等你的数里
+		expect(threads.some((i) => i.state === "stopped")).toBe(true);
 		await waitFor(() =>
-			expect(entry).toHaveAccessibleName(
-				`收件箱，${you} 件等你，${news} 个新结果`,
-			),
+			expect(entry).toHaveAccessibleName(`收件箱，${you} 件等你`),
 		);
 	});
 
