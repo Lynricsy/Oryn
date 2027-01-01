@@ -426,11 +426,10 @@ body {
 	z-index: -1;
 }
 /*
- * 途中挂一个看不出来的位移动画：WebKit 会丢掉屏幕外图层的内容，只有正在做位移动画的例外，不留住就会缺着字滑进来。
- * 减少动效时动画只走一下，靠伸进屏幕的这 0.02px 留住大部分。
+ * 网页发起的收起，途中挂一个看不出来的位移动画：WebKit 会丢掉屏幕外图层的内容，只有正在做位移动画的例外，不留住就会缺着字滑进来。
+ * 减少动效时动画只走一下，靠伸进屏幕的这 0.02px 留住大部分。手指拖动时不能挂：侧栏会偏到一边。
  */
-:root[data-sink-native]
-	.sink-card:is([data-dragging], [data-open]:not([data-parked])) {
+:root[data-sink-native] .sink-card[data-leaving] {
 	translate: -0.02px 0;
 	animation: sink-hold 10s linear infinite;
 }

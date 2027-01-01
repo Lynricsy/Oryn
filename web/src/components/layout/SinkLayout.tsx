@@ -102,13 +102,17 @@ function marked(): boolean {
 /**
  * 原生模式：卡片离开关闭位而 store 还是关着（拖动、程序化开合途中）时带 `data-dragging`，显示边线与投影。
  * 侧栏停稳时带 `data-parked`：卡片停到侧栏底下，不留在屏幕外。WebKit 会丢掉屏幕外的图层，而开合由原生先滑，
- * 网页来不及重画，页面就会没有底色、和侧栏叠着滑进来。手指拖开时根滚动一动（卡片已露出）就放回原位；
- * 由网页发起的收起先放回、画出来（`afterPaint`），原生才起步。
+ * 网页来不及重画，页面就会没有底色、和侧栏叠着滑进来。手指拖开时根滚动一动（卡片已露出）就放回原位。
+ * 由网页发起的收起（`data-leaving`，到关闭位才撤）先放回、画出来（`afterPaint`），原生才起步。
  */
 function markMoving(card: HTMLElement, open: boolean) {
 	const rest = sinkRest(window);
 	card.toggleAttribute("data-dragging", !open && rest !== "closed");
-	card.toggleAttribute("data-parked", open && rest === "open");
+	if (rest === "closed") card.removeAttribute("data-leaving");
+	card.toggleAttribute(
+		"data-parked",
+		rest === "open" && !card.hasAttribute("data-leaving"),
+	);
 }
 
 /** 眼下的改动画出来之后调一次 `cb`：第一帧回调排在这次绘制之前，第二帧回调时它已经交给系统。返回取消。 */
@@ -376,6 +380,7 @@ export function SinkLayout({
 			scrollRef.current = null;
 			card.removeAttribute("data-dragging");
 			card.removeAttribute("data-parked");
+			card.removeAttribute("data-leaving");
 			root.removeAttribute("data-sink-native");
 			setMinScale(false);
 			window.history.scrollRestoration = restoration;
@@ -386,8 +391,11 @@ export function SinkLayout({
 	// sidebarOpen 由别处改变（按钮、Esc、返回键、选线程）：请求滚到对应一端；根滚动自己提交的变化在这里是空操作
 	useLayoutEffect(() => {
 		if (!sink || !native) return;
+		const card = cardRef.current;
 		scrollRef.current?.request(open ? "open" : "closed", !reduce);
-		if (cardRef.current) markMoving(cardRef.current, open);
+		if (!card) return;
+		card.toggleAttribute("data-leaving", !open && sinkRest(window) === "open");
+		markMoving(card, open);
 	}, [open, reduce, native, sink]);
 
 	// 触摸手势（非原生模式）：跟手写 --sink-p，松手吸附

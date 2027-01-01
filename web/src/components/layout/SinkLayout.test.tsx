@@ -645,6 +645,7 @@ describe("iOS 根滚动模式", () => {
 		expect(el).toHaveAttribute("data-parked");
 		rootScroll(30);
 		fireEvent.scroll(window);
+		expect(el).not.toHaveAttribute("data-leaving");
 		expect(el).not.toHaveAttribute("data-parked");
 		rootScroll(0);
 		fireEvent.scroll(window);
@@ -671,6 +672,12 @@ describe("iOS 根滚动模式", () => {
 		expect(ns.sink.show).not.toHaveBeenCalled();
 		frames.splice(0).forEach((cb) => void cb(16));
 		expect(ns.sink.show).toHaveBeenCalledExactlyOnceWith(false, true);
+		rootScroll(200);
+		fireEvent.scroll(window);
+		expect(card()).toHaveAttribute("data-leaving");
+		rootScroll(390);
+		fireEvent.scroll(window);
+		expect(card()).not.toHaveAttribute("data-leaving");
 		raf.mockRestore();
 	});
 
