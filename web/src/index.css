@@ -1593,25 +1593,6 @@ main.pt-safe[data-safe-bleed] {
 	.sink-card[data-open] {
 		--sink-p: 1;
 	}
-	/* 整页侧栏：对话整张滑出去，侧栏跟着挪一点；没有露出的那条，也就没有圆角 */
-	.sink-root[data-page] {
-		--sink-w: 100%;
-	}
-	.sink-root[data-page] .sink-card {
-		translate: calc(100% * var(--sink-p)) 0;
-		transition-duration: 320ms;
-	}
-	.sink-root[data-page] .sink-edge {
-		display: none;
-	}
-	.sink-root[data-page] .sink-sidebar {
-		will-change: translate;
-		translate: -22% 0;
-		transition: translate 320ms var(--ease);
-	}
-	.sink-root[data-page] .sink-sidebar:is([data-open], [data-dragging]) {
-		translate: 0 0;
-	}
 	.sink-card[data-dragging],
 	.sink-card[data-instant] {
 		transition: none;
@@ -1644,6 +1625,25 @@ main.pt-safe[data-safe-bleed] {
 		box-shadow:
 			0 0 0 1px var(--line),
 			var(--sh-xl);
+	}
+	/* 整页侧栏：对话整张滑出去，侧栏跟着挪一点；没有露出的那条，也就没有圆角 */
+	.sink-root[data-page] {
+		--sink-w: 100%;
+	}
+	.sink-root[data-page] .sink-card {
+		translate: calc(100% * var(--sink-p)) 0;
+		transition-duration: 320ms;
+	}
+	.sink-root[data-page] .sink-edge {
+		display: none;
+	}
+	.sink-root[data-page] .sink-sidebar {
+		will-change: translate;
+		translate: -22% 0;
+		transition: translate 320ms var(--ease);
+	}
+	.sink-root[data-page] .sink-sidebar:is([data-open], [data-dragging]) {
+		translate: 0 0;
 	}
 	/* 名字色相方块（头像、项目徽标）：比中性色饱和一档 */
 	.avatar {

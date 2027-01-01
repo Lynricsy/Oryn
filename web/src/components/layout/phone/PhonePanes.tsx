@@ -99,22 +99,20 @@ function Words({
 	state?: Thread["state"];
 }): ReactNode {
 	const { t } = useTranslation();
+	const dot = unread && (
+		<span role="img" aria-label={t("sidebar.unread")} className="ps-dot" />
+	);
 	return (
 		<span className="ps-mid" data-st={state} data-new={unread ? "" : undefined}>
 			<span className="ps-l1">
 				<span className="ps-ti">{title}</span>
 				{time && <span aria-hidden className="ps-time" data-time={time} />}
+				{!say && dot}
 			</span>
-			{(say || unread) && (
+			{say && (
 				<span className="ps-l2">
-					<span aria-hidden className="ps-tx" data-say={say ?? ""} />
-					{unread && (
-						<span
-							role="img"
-							aria-label={t("sidebar.unread")}
-							className="ps-dot"
-						/>
-					)}
+					<span aria-hidden className="ps-tx" data-say={say} />
+					{dot}
 				</span>
 			)}
 		</span>
