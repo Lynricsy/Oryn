@@ -26,6 +26,10 @@ export const leftOpen = (t: Pick<Thread, "review">): number =>
 export const pullFailing = (t: Pick<Thread, "pulls">): boolean =>
 	(t.pulls ?? []).some((p) => p.state === "open" && p.checks === "failure");
 
+/** 要主人留意：排在最前，多的时候也不收起来。 */
+export const needsLook = (t: Pick<Thread, "review" | "pulls">): boolean =>
+	leftOpen(t) > 0 || pullFailing(t);
+
 interface Item {
 	thread: Thread;
 	leaving?: boolean;
@@ -47,16 +51,17 @@ export function groupDone<T extends Item>(items: readonly T[]): DoneGroup<T>[] {
 		if (g) g.items.push(item);
 		else groups.set(key, { key, from, items: [item] });
 	}
-	const look = (i: T) =>
-		leftOpen(i.thread) > 0 || pullFailing(i.thread) ? 0 : 1;
 	const out = [...groups.values()];
-	for (const g of out) g.items.sort((a, b) => look(a) - look(b));
+	for (const g of out)
+		g.items.sort(
+			(a, b) => Number(needsLook(b.thread)) - Number(needsLook(a.thread)),
+		);
 	return out.sort(
 		(a, b) => Number(b.from.kind === "own") - Number(a.from.kind === "own"),
 	);
 }
 
-/** 先露出来的几件；正在收起的不占名额，点开的那条总在。 */
+/** 先露出来的几件；正在收起的不占名额，要留意的和点开的那条总在。 */
 export function peekDone<T extends Item>(
 	items: readonly T[],
 	open: string | null,
@@ -68,6 +73,6 @@ export function peekDone<T extends Item>(
 			left--;
 			return true;
 		}
-		return i.thread.id === open;
+		return i.thread.id === open || needsLook(i.thread);
 	});
 }

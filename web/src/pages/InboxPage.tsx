@@ -1,3 +1,4 @@
+import type { TFunction } from "i18next";
 import {
 	type CSSProperties,
 	type ReactNode,
@@ -58,6 +59,7 @@ import {
 } from "../lib/inbox";
 import { useListPresence } from "../lib/list-presence";
 import { plainError } from "../lib/model-error";
+import { nowText, shownState } from "../lib/review";
 import { isCoordinatorThread } from "../lib/thread-kind";
 import { parseTitleCard } from "../lib/title";
 import { useBreakpoint } from "../lib/viewport";
@@ -215,7 +217,7 @@ export function InboxPage(): ReactNode {
 					item={item}
 					motion={motion}
 					result={results.get(item.thread.id)}
-					preview={previewOf(item, previews)}
+					preview={previewOf(item, previews, t)}
 					project={manyProjects ? projectOf(item.thread.projectId) : undefined}
 					showFrom={groupBy === "project"}
 					now={now}
@@ -235,7 +237,7 @@ export function InboxPage(): ReactNode {
 						? threads[item.thread.parentThreadId]
 						: undefined
 				}
-				preview={previewOf(item, previews)}
+				preview={previewOf(item, previews, t)}
 				showState={groupBy === "project"}
 				now={now}
 				onArchive={onArchive}
@@ -493,11 +495,17 @@ export function InboxPage(): ReactNode {
 }
 
 /** 行内预览：做完的写最后一句，出错的写原因，在跑的写正在做什么。 */
-function previewOf(item: InboxItem, previews: Previews): string | undefined {
+function previewOf(
+	item: InboxItem,
+	previews: Previews,
+	t: TFunction,
+): string | undefined {
 	const { thread } = item;
 	const n = previews.get(thread.id);
 	if (item.state === "ready") return n?.done;
 	if (item.state === "stopped") return thread.error?.reason || n?.error;
+	if (thread.state === "idle" && thread.review)
+		return thread.review.activity || nowText(t, thread.review);
 	return thread.state === "working" ? thread.activity : undefined;
 }
 
@@ -696,7 +704,7 @@ function InboxRow({
 				>
 					<span className="mt-[3px] inline-flex">
 						<ThreadStateIcon
-							state={thread.state}
+							state={shownState(thread.state, thread.review)}
 							size={14}
 							error={thread.error}
 						/>
