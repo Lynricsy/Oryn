@@ -16,6 +16,26 @@ import (
 	"github.com/Lynricsy/Oryn/internal/transcript"
 )
 
+// 重写时始终在旧序号中比较，取不晚于原边界且保留下来的最近一条主会话记录。
+type resultBoundary struct{ original, nearest, mapped int64 }
+
+// retryStore 只重试幂等的数据库步骤。已发给 agent 的作答不能随写库失败重发。
+func retryStore(ctx context.Context, attempts int, fn func() error) error {
+	delay := 50 * time.Millisecond
+	for i := 1; ; i++ {
+		err := fn()
+		if err == nil || errors.Is(err, sql.ErrNoRows) || ctx.Err() != nil || i == attempts {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(delay):
+		}
+		delay = min(2*delay, 2*time.Second)
+	}
+}
+
 // 只在状态事务里记边界。转录经另一条流到达，不能把此刻的 lastSeq 当成答复的结尾。
 type resultActivity struct {
 	recovered, extend, stopped bool
@@ -268,8 +288,16 @@ func (w *resultWorker) collectLoop(ctx context.Context) {
 			read, cancel := context.WithCancel(ctx)
 			w.cancelRead[id] = cancel
 			w.mu.Unlock()
-			if err := w.collect(read, id, job, c); err != nil && read.Err() == nil && !errors.Is(err, sql.ErrNoRows) {
+			var at int64
+			err := retryStore(read, 5, func() error { return w.collect(read, id, job, c, &at) })
+			if err != nil && read.Err() == nil && !errors.Is(err, sql.ErrNoRows) {
 				slog.Warn("读取工作结论失败", "thread", id, "err", err)
+				// 结论不可靠时不回退到旧答复。顾问补写失败不影响原结论。
+				if at != 0 {
+					w.abandon(read, id, at)
+				} else if !job.advisor {
+					w.abandon(read, id, 0)
+				}
 			}
 			cancel()
 			w.mu.Lock()
@@ -280,7 +308,24 @@ func (w *resultWorker) collectLoop(ctx context.Context) {
 	}
 }
 
-func (w *resultWorker) collect(ctx context.Context, id string, job resultJob, appended <-chan struct{}) error {
+func (w *resultWorker) abandon(ctx context.Context, id string, at int64) {
+	// 写盘本身不可用时保持退避，直到能记下终态；不能丢任务，也不占用收集队列。
+	finish := func() error {
+		if at == 0 {
+			if err := w.s.st.ReadDB.QueryRowContext(ctx, `SELECT collect_at FROM thread_results WHERE thread_id=? AND changes_state='collecting'`, id).Scan(&at); err != nil {
+				return err
+			}
+		}
+		return w.finishUnknown(ctx, id, at, false)
+	}
+	if err := finish(); err != nil && at != 0 && ctx.Err() == nil {
+		w.s.go_(func(ctx context.Context) {
+			_ = retryStore(ctx, 0, func() error { return w.finishUnknown(ctx, id, at, false) })
+		})
+	}
+}
+
+func (w *resultWorker) collect(ctx context.Context, id string, job resultJob, appended <-chan struct{}, generation *int64) error {
 	st := w.s.st
 	var at, from int64
 	var stop, check bool
@@ -292,9 +337,7 @@ func (w *resultWorker) collect(ctx context.Context, id string, job resultJob, ap
 	if err != nil {
 		return err
 	}
-	if job.advisor {
-		defer w.enqueue(id, resultJob{advisor: true})
-	}
+	*generation = at
 	wait, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	var a store.Activity
@@ -397,6 +440,9 @@ func (w *resultWorker) collect(ctx context.Context, id string, job resultJob, ap
 		return nil
 	}
 	w.changed(id)
+	if job.advisor {
+		w.enqueue(id, resultJob{advisor: true})
+	}
 	if state == "pending" {
 		select {
 		case w.diffs <- resultDiff{id, a.FromTurn, a.ToTurn, at}:
@@ -485,8 +531,13 @@ func (w *resultWorker) diff(ctx context.Context, j resultDiff) error {
 		w.mu.Unlock()
 	}()
 	var ok int
-	if err := w.s.st.ReadDB.QueryRowContext(ctx, `SELECT 1 FROM thread_results WHERE thread_id=? AND finished_at=? AND changes_state='pending'`, j.id, j.at).Scan(&ok); err != nil {
-		return err
+	if err := retryStore(work, 5, func() error {
+		return w.s.st.ReadDB.QueryRowContext(work, `SELECT 1 FROM thread_results WHERE thread_id=? AND finished_at=? AND changes_state='pending'`, j.id, j.at).Scan(&ok)
+	}); err != nil {
+		if errors.Is(err, sql.ErrNoRows) || work.Err() != nil {
+			return nil
+		}
+		return w.saveDiff(ctx, j, nil, nil)
 	}
 	changes, files := w.sample(work, j.id, j.from, j.to)
 	if work.Err() != nil {
@@ -508,11 +559,28 @@ func (w *resultWorker) saveDiff(ctx context.Context, j resultDiff, changes *apig
 		}
 		totals, paths, state = new(string(b)), new(string(f)), "ready"
 	}
-	res, err := w.s.st.DB.ExecContext(ctx, `UPDATE thread_results SET changes_state=?,changes=?,files=? WHERE thread_id=? AND finished_at=? AND changes_state='pending' AND active_from IS NULL`, state, totals, paths, j.id, j.at)
-	if err == nil {
-		if n, _ := res.RowsAffected(); n > 0 {
-			w.changed(j.id)
+	save := func() error {
+		res, err := w.s.st.DB.ExecContext(ctx, `UPDATE thread_results SET changes_state=?,changes=?,files=? WHERE thread_id=? AND finished_at=? AND changes_state='pending' AND active_from IS NULL`, state, totals, paths, j.id, j.at)
+		if err == nil {
+			if n, _ := res.RowsAffected(); n > 0 {
+				w.changed(j.id)
+			}
 		}
+		return err
 	}
-	return err
+	if err := retryStore(ctx, 5, save); err != nil && ctx.Err() == nil {
+		w.s.go_(func(ctx context.Context) {
+			_ = retryStore(ctx, 0, func() error {
+				res, err := w.s.st.DB.ExecContext(ctx, `UPDATE thread_results SET changes_state='none' WHERE thread_id=? AND finished_at=? AND changes_state='pending'`, j.id, j.at)
+				if err == nil {
+					if n, _ := res.RowsAffected(); n > 0 {
+						w.changed(j.id)
+					}
+				}
+				return err
+			})
+		})
+		return err
+	}
+	return ctx.Err()
 }

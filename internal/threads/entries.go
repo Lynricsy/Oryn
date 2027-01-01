@@ -51,10 +51,11 @@ type entryFile struct{ threadID, file string }
 
 // resend 是一个文件进行中的整文件重发。
 type resend struct {
-	seq    int64         // 本次重发里最后一条的 seq：文件里排在后面的条目 seq 必须更大
-	done   bool          // 已收到 reset_done，只差收尾
-	retry  time.Duration // 收尾失败后当前的重做间隔；0 = 还没排过
-	nudged bool          // 这个间隔内已因新内容入库提前试过一次
+	bounds [4]resultBoundary // 重发前的四个游标；可能落在子会话或即将删除的条目上。
+	seq    int64             // 本次重发里最后一条的 seq：文件里排在后面的条目 seq 必须更大
+	done   bool              // 已收到 reset_done，只差收尾
+	retry  time.Duration     // 收尾失败后当前的重做间隔；0 = 还没排过
+	nudged bool              // 这个间隔内已因新内容入库提前试过一次
 }
 
 // verification 是一个文件进行中的核对：tailer 从 0 重读文件，逐条与库里比较，不写库。
@@ -292,9 +293,11 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 	// 只记录实际需要推送的行和序号，提交后再组装 Entry，不在写事务中复制整批解析结果。
 	out := make([]ingested, 0, len(parsed))
 	var billed []db.InsertUsageBillingParams
+	var bounds [4]resultBoundary
 	err := s.st.BatchTx(ctx, len(parsed), func(q *db.Queries) error {
 		if resending != nil {
 			resentSeq = resending.seq
+			bounds = resending.bounds
 		}
 		for i := range parsed {
 			pe := &parsed[i]
@@ -327,10 +330,11 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 			if err != nil {
 				return err
 			}
-			if moved && main && s.results.Load() != nil {
-				// 重发时在前面插入一行，后面的同名条目也会换序号，叶子 id 却可能不变。
-				if err := q.MoveResultBoundary(ctx, db.MoveResultBoundaryParams{ThreadID: t.id, OldSeq: previous, NewSeq: seq}); err != nil {
-					return err
+			if moved && main {
+				for i, b := range bounds {
+					if previous <= b.original && previous > b.nearest {
+						bounds[i].nearest, bounds[i].mapped = previous, seq
+					}
 				}
 			}
 			resentSeq = seq
@@ -431,6 +435,18 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 				}
 			}
 		}
+		if resending != nil && main && bounds != resending.bounds {
+			// 第一批重发可能让起点和终点暂时落在同一行，下一批要分别推进。
+			old := resending.bounds
+			if err := q.MoveResultBoundary(ctx, db.MoveResultBoundaryParams{
+				ThreadID: t.id, OldFrom: old[0].mapped, NewFrom: bounds[0].mapped,
+				OldEnd: old[1].mapped, NewEnd: bounds[1].mapped,
+				OldActive: old[2].mapped, NewActive: bounds[2].mapped,
+				OldCollect: old[3].mapped, NewCollect: bounds[3].mapped,
+			}); err != nil {
+				return err
+			}
+		}
 		if len(out) > 0 && main {
 			if err := q.SetThreadLeaf(ctx, db.SetThreadLeafParams{LeafEntryID: leaf, ID: t.id}); err != nil {
 				return err
@@ -463,6 +479,7 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 	}
 	if resending != nil {
 		resending.seq = resentSeq
+		resending.bounds = bounds
 	}
 	// 同一 ID 可原位覆盖父链、类型或正文，不能只靠 lastSeq / transcriptRev 判新旧。
 	if main && len(parsed) > 0 {
@@ -672,7 +689,19 @@ func (s *Service) redoResetLocked(ctx context.Context, t *thread, file string) e
 
 // resetLocked 把文件的现有条目标为 stale、游标归零并记下「重发未完成」（持有 t.mu）。旧条目留到 reset_done 才删。
 func (s *Service) resetLocked(ctx context.Context, t *thread, file string) error {
+	rs := &resend{}
 	err := s.st.Tx(ctx, func(q *db.Queries) error {
+		if isMainFile(file) && s.results.Load() != nil {
+			row, err := q.ResultBounds(ctx, t.id)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+			for i, v := range []*int64{&row.FromSeq, &row.EndSeq, row.ActiveFrom, row.CollectFrom} {
+				if v != nil {
+					rs.bounds[i] = resultBoundary{original: *v, mapped: *v}
+				}
+			}
+		}
 		if _, err := q.MarkEntriesStale(ctx, db.MarkEntriesStaleParams{ThreadID: t.id, File: file}); err != nil {
 			return err
 		}
@@ -681,7 +710,7 @@ func (s *Service) resetLocked(ctx context.Context, t *thread, file string) error
 	if err != nil {
 		return err
 	}
-	t.resetting[file] = &resend{}
+	t.resetting[file] = rs
 	delete(t.verifying, file)
 	s.mu.Lock()
 	delete(s.resetOwed, entryFile{t.id, file})

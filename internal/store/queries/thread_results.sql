@@ -29,13 +29,16 @@ WHERE thread_id=? AND active_from IS NOT NULL;
 -- name: DeleteInactiveResult :exec
 DELETE FROM thread_results WHERE thread_id=? AND active_from IS NULL;
 
+-- name: ResultBounds :one
+SELECT from_seq,end_seq,active_from,collect_from FROM thread_results WHERE thread_id=?;
+
 -- name: MoveResultBoundary :exec
 UPDATE thread_results SET
- from_seq=CASE WHEN from_seq=@old_seq THEN @new_seq ELSE from_seq END,
- end_seq=CASE WHEN end_seq=@old_seq THEN @new_seq ELSE end_seq END,
- active_from=CASE WHEN active_from=@old_seq THEN @new_seq ELSE active_from END,
- collect_from=CASE WHEN collect_from=@old_seq THEN @new_seq ELSE collect_from END
-WHERE thread_id=@thread_id AND (from_seq=@old_seq OR end_seq=@old_seq OR active_from=@old_seq OR collect_from=@old_seq);
+ from_seq=CASE WHEN from_seq=@old_from THEN @new_from ELSE from_seq END,
+ end_seq=CASE WHEN end_seq=@old_end THEN @new_end ELSE end_seq END,
+ active_from=CASE WHEN active_from=CAST(@old_active AS INTEGER) THEN CAST(@new_active AS INTEGER) ELSE active_from END,
+ collect_from=CASE WHEN collect_from=CAST(@old_collect AS INTEGER) THEN CAST(@new_collect AS INTEGER) ELSE collect_from END
+WHERE thread_id=@thread_id;
 
 -- name: PruneThreadResults :exec
 DELETE FROM thread_results WHERE finished_at < @before AND active_from IS NULL AND collect_at IS NULL AND
