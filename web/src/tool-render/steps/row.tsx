@@ -629,14 +629,22 @@ export function errorPeek(
 				: say("waitFailed"),
 		];
 	// 等来的失败、子 agent 的失败：原因在它们自己的记录里
-	const from =
+	const given =
 		kind === "wait"
-			? jobsOf(detailsRecord(result))
-					.filter((j) => j.status === "failed" || saysFailed(jobSay(j)))
-					.map((j) => j.errorText || j.resultText)
+			? jobsOf(detailsRecord(result)).filter(
+					(j) => j.status === "failed" || saysFailed(jobSay(j)),
+				)
 			: kind === "agent"
-				? taskDetails(p.renderProps).results.map((r) => str(r.error) ?? "")
-				: null;
-	const said = (from ?? []).find((t) => t.trim());
+				? taskDetails(p.renderProps).results.map((r) => ({
+						errorText: str(r.error) ?? "",
+						resultText: "",
+					}))
+				: [];
+	// 单独给出的报错，开头那句就是原因；后面是细项
+	const told = given
+		.flatMap((j) => (j.errorText ?? "").split("\n"))
+		.find((l) => l.trim());
+	if (told) return [plainError(told.trim())];
+	const said = given.find((j) => j.resultText?.trim())?.resultText;
 	return failLines(result, said || output);
 }
