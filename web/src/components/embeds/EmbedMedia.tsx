@@ -62,6 +62,7 @@ export function MediaPlaceholder({
 	return (
 		<span
 			data-embed-media="missing"
+			data-pending={unavailable ? undefined : ""}
 			className="md-embed-missing"
 			title={unavailable ? t("embed.unavailableAt", { path: hint }) : hint}
 		>
@@ -104,6 +105,7 @@ export function EmbedMedia({
 	title,
 	solo,
 	live,
+	eager = false,
 }: {
 	env: EmbedEnv;
 	/** agent 写的原始目标（快照按它对号） */
@@ -114,6 +116,8 @@ export function EmbedMedia({
 	title?: string;
 	solo: boolean;
 	live: boolean;
+	/** 图片在屏幕外也马上载入 */
+	eager?: boolean | undefined;
 }): ReactNode {
 	const { t } = useTranslation();
 	const assets = useAssetUrls();
@@ -185,7 +189,7 @@ export function EmbedMedia({
 						alt={alt}
 						title={title}
 						data-filename={source.kind === "local" ? name : undefined}
-						loading="lazy"
+						loading={eager ? "eager" : "lazy"}
 						referrerPolicy="no-referrer"
 						onError={onError}
 					/>

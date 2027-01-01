@@ -72,12 +72,21 @@ describe("提问文字里的引用", () => {
 				{ kind: "text", text: "，见 $$IMG2$$" },
 			],
 			media: [
-				{ kind: "image", src: "a.png", alt: "图" },
-				{ kind: "atom", name: "IMG2" },
+				{ kind: "image", src: "a.png", alt: "图", option: "左栏 ，见 IMG2" },
+				{ kind: "atom", name: "IMG2", option: "左栏 ，见 IMG2" },
 			],
 		});
 		expect(
 			optionParts([{ kind: "image", src: "a.png", alt: "顶栏" }]).text,
 		).toEqual([{ kind: "text", text: "顶栏" }]);
+	});
+
+	it("选项说明里的图片也排出来，标题用选项的名字", () => {
+		expect(
+			optionParts(
+				[{ kind: "text", text: "甲 — 收成一行" }],
+				"和现在一样 ![展开](b.png)",
+			).media,
+		).toEqual([{ kind: "image", src: "b.png", alt: "展开", option: "甲" }]);
 	});
 });
