@@ -351,7 +351,12 @@ function seats(
 	}
 	// 到最低那张纸的底边为止，再留一点影子；下一行自己带着行间的空
 	const low = at.reduce((m, s) => Math.max(m, s.y), 0);
-	return { at, height: Math.ceil(low + h + 8) };
+	return {
+		at,
+		height: Math.ceil(low + h + 8),
+		/** 最底下那一排有几张 */
+		last: n - (rows - 1) * per,
+	};
 }
 
 /**
@@ -483,6 +488,8 @@ export function ReadStack({
 		onShut: useCallback(() => setLeaving(null), []),
 	});
 
+	/** 矮的纸，和底下还压着一排的纸 */
+	const bareAt = (i: number) => runs || i < desk.at.length - desk.last;
 	const show = (key: string) => {
 		fold();
 		setLeaving(activeKey);
@@ -593,6 +600,7 @@ export function ReadStack({
 								paper={p}
 								index={i}
 								hidden={hidden}
+								bare={bareAt(i)}
 								style={{
 									width: w,
 									height: h,
@@ -615,6 +623,7 @@ export function ReadStack({
 							<Sheet
 								key={p.key}
 								seat={i}
+								bare={bareAt(i)}
 								paper={p}
 								from={(going && open ? tab(i) : desk.at[i]) as Seat}
 								size={{ w, h }}
@@ -677,9 +686,11 @@ function PaperCard({
 	paper,
 	index,
 	hidden,
+	bare,
 	style,
 	onOpen,
 }: {
+	bare: boolean;
 	paper: Paper;
 	index: number;
 	hidden: boolean;
@@ -709,7 +720,7 @@ function PaperCard({
 			data-calls={paper.calls.join(" ")}
 			onClick={onOpen}
 		>
-			<PaperFace paper={paper} />
+			<PaperFace paper={paper} bare={bare} />
 		</button>
 	);
 	return (
@@ -781,10 +792,18 @@ const shownRows = (p: Paper) => {
 };
 
 /** 纸面：名字在上，底下是读到的内容缩小后的样子。 */
-const PaperFace = memo(function PaperFace({ paper }: { paper: Paper }) {
+const PaperFace = memo(function PaperFace({
+	paper,
+	bare,
+}: {
+	paper: Paper;
+	/** 底下只够半行：内容不露，免得像没裁干净 */
+	bare: boolean;
+}) {
 	const error = failedOf(paper);
 	const image = paper.reads.find((r) => r.images.length > 0);
 	const rows = useMemo(() => shownRows(paper).slice(0, 13), [paper]);
+	const named = paper.intents.length > 0 || (paper.run?.more ?? 0) > 0;
 	const { t } = useTranslation();
 	if (paper.run)
 		return (
@@ -810,7 +829,8 @@ const PaperFace = memo(function PaperFace({ paper }: { paper: Paper }) {
 					</span>
 				)}
 				<span className="rs-mini" aria-hidden="true">
-					{paper.run.lines.length > 0 ? (
+					{bare && named && paper.run.lines.length > 0 ? null : paper.run.lines
+							.length > 0 ? (
 						<CodeLines
 							rows={paper.run.lines.map((l) => ({
 								kind: "ctx" as const,
@@ -865,7 +885,7 @@ const PaperFace = memo(function PaperFace({ paper }: { paper: Paper }) {
 					<span className="rs-blank">{say("readFailed")}</span>
 				) : image ? (
 					<Shots images={image.images.slice(0, 1)} />
-				) : rows.length > 0 ? (
+				) : bare && named && rows.length > 0 ? null : rows.length > 0 ? (
 					<CodeLines
 						rows={rows}
 						lang={languageFromPath(paper.path)}
@@ -955,7 +975,9 @@ function Sheet({
 	onBack,
 	onFit,
 	seat,
+	bare,
 }: {
+	bare: boolean;
 	/** 正往回收时又点它：接着放大 */
 	onBack: () => void;
 	/** 第几张：收到一半就回到它自己那一层 */
@@ -1183,7 +1205,7 @@ function Sheet({
 				data-run={paper.run ? "" : undefined}
 				style={{ width: size.w, height: size.h }}
 			>
-				<PaperFace paper={paper} />
+				<PaperFace paper={paper} bare={bare} />
 			</div>
 			<div
 				ref={inner}
