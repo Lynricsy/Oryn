@@ -1,4 +1,4 @@
-// PDF：pdf.js（legacy 构建，自带垫片，兼容 WebKit）在 worker 里解析，主线程逐页画到 canvas。内容不可信：不渲染注释层与
+// PDF：pdf.js（legacy 构建，自带垫片，缺的两个在 pdf-compat.js 里补）在 worker 里解析，主线程逐页画到 canvas。内容不可信：不渲染注释层与
 // 表单层（链接、表单控件、内嵌脚本都不生效，注释外观仍画在 canvas 上），不启用 XFA；只叠一层透明文本层供选中复制。
 // worker、CMap、标准字体、图像解码 wasm、ICC 配置文件都取自 OfficeAssets.pdfjs，不访问外部网络。
 // 普通视图按需渲染：只有进入视口附近（上下各一屏）的页才取页对象、画 canvas、建文本层，离开后释放画布。
@@ -46,6 +46,7 @@ import type {
 	OfficeViewProps,
 	ViewerAnchor,
 } from "./types";
+import "./pdf-compat.js";
 import "./office.css";
 
 /** 缩放档位（相对 PDF 实际尺寸，1 = 100%）；放大 / 缩小在相邻档位间跳。 */
