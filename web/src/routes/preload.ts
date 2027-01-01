@@ -17,7 +17,17 @@ function once<T>(key: string, loader: () => Promise<T>): () => Promise<T> {
 export const loadThreadPage = () => import("../pages/ThreadPage");
 export const loadSubagentPage = () => import("../pages/SubagentPage");
 export const loadSpacePage = () => import("../pages/SpacePage");
-export const loadAssistantPage = () => import("../pages/AssistantPage");
+/**
+ * 点「去电脑上操作」进来的（`lib/bots` 的 `botAskPath`）一定要用电脑那一层：和页面一起下，不等页面画出来才开始。
+ * 只在已经往那里去时才下；没下成不影响进页面，画到那里会再下一次。
+ */
+export const loadAssistantPage = () => {
+	const page = import("../pages/AssistantPage");
+	const to = new URLSearchParams(window.location.search);
+	if (to.has("computer") && to.has("ask"))
+		import("../components/assistant/ComputerLayer").catch(() => {});
+	return page;
+};
 export const loadRoomPage = () => import("../pages/RoomPage");
 export const loadProjectsOverviewPage = () =>
 	import("../pages/projects/ProjectsOverviewPage");
