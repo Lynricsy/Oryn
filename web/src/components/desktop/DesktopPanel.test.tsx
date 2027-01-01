@@ -46,6 +46,7 @@ interface FakeSession {
 	setScale: ReturnType<typeof vi.fn>;
 	pointer: ReturnType<typeof vi.fn>;
 	paste: ReturnType<typeof vi.fn>;
+	taken: () => Promise<void>;
 	sendKey: ReturnType<typeof vi.fn>;
 	focus: ReturnType<typeof vi.fn>;
 	setFocusOnClick: ReturnType<typeof vi.fn>;
@@ -90,6 +91,7 @@ vi.mock("./session", () => ({
 			pointer: vi.fn(),
 			// 与真实会话一致：发出返回 true（只看 / 未连上时 false）
 			paste: vi.fn(() => true),
+			taken: () => Promise.resolve(),
 			sendKey: vi.fn(),
 			focus: vi.fn(() => canvas.focus({ preventScroll: true })),
 			setFocusOnClick: vi.fn((on: boolean) => {
@@ -1225,6 +1227,49 @@ describe("DesktopPanel 剪贴板", () => {
 		expect(s.novncKeys).toEqual(["v"]);
 		paste(s.canvas, "本机文本");
 		expect(s.paste).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		[
+			"从面板发过 A，再按 Ctrl+V 只记下本机的 B",
+			"A",
+			async (s: FakeSession) => {
+				fireEvent.click(screen.getByTestId("desktop-more"));
+				fireEvent.click(screen.getByTestId("desktop-sheet-clipboard"));
+				const box = within(screen.getByTestId("desktop-clipboard"));
+				fireEvent.change(box.getByRole("textbox"), { target: { value: "A" } });
+				fireEvent.click(
+					box.getByRole("button", { name: i18n.t("deskPanel.clip.send") }),
+				);
+				paste(s.canvas, "B");
+			},
+		],
+		[
+			"贴过本机的 B，桌面里又复制了 C，再按 Ctrl+V 贴的是 C",
+			"C",
+			async (s: FakeSession) => {
+				paste(s.canvas, "B");
+				act(() => s.h.onClipboard("C"));
+				paste(s.canvas, "B");
+			},
+		],
+	])("软键盘打完汉字放回桌面里原来的内容：%s", async (_, kept, before) => {
+		touch();
+		uiStore.setState({ panelMax: true });
+		const { threadId } = setup(READY);
+		mount(threadId);
+		act(() => last().h.onStatus("connected"));
+		const s = last();
+		await before(s);
+		s.paste.mockClear();
+		fireEvent.click(screen.getByTestId("desktop-keyboard"));
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+		fireEvent.compositionEnd(screen.getByTestId("desktop-kb-input"), {
+			data: "你好",
+		});
+		await act(() => vi.advanceTimersByTimeAsync(3000));
+		vi.useRealTimers();
+		expect(s.paste.mock.calls).toEqual([["你好"], [kept]]);
 	});
 
 	it("仅观看时弹层照样能打开（拿桌面里复制的内容），「发送到桌面」不可用，不谎报已发送", () => {

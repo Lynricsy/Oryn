@@ -819,10 +819,12 @@ function DesktopView({
 			if (!s) return;
 			const clip = localClip.current;
 			if (clip.hold) clip.hold = false;
-			else if (text && text !== clip.seen && !s.paste(text)) return;
+			else if (text && text !== clip.seen) {
+				if (!s.paste(text)) return;
+				remoteText.current = text;
+				typer.forget();
+			}
 			clip.seen = text;
-			if (text) remoteText.current = text;
-			typer.forget();
 			// Ctrl+V：远端已按着 Ctrl，补发 V 完成粘贴；
 			// ⌘+V：⌘ 在远端是 Alt，先松开它再按 Ctrl+V；没有快捷键：完整按一次 Ctrl+V
 			const key = pasteKey;
