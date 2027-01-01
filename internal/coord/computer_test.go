@@ -372,6 +372,7 @@ func TestComputerToolCache(t *testing.T) {
 	}
 	require.NotNil(t, bash)
 	assert.Equal(t, "[On your computer] Run a command.", bash["description"])
+	assert.Equal(t, "computer_bash · shared", bash["label"])
 	assert.Equal(t, map[string]any{"type": "object"}, bash["parameters"])
 	names = compToolNames(prof.Tools)
 	assert.Contains(t, names, "computer_read")

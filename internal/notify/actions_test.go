@@ -134,6 +134,28 @@ func (f *fixture) inputNotification(threadID, requestID string, fr json.RawMessa
 	return db.Notification{}
 }
 
+func TestWorkspaceDeletionNotification(t *testing.T) {
+	f := newFixture(t)
+	id := f.thread("审批")
+	const warning = `要删除共享电脑上的 "/home/user/workspace" 吗？Oryn 没有备份。`
+	const detail = "Arguments:\n  command: rm -rf ~/workspace"
+	const title = "Allow tool: computer_bash\nReason: Critical pattern detected\nWorkspace deletion: " + warning + "\n" + detail
+	req := frame(map[string]any{"method": "select", "title": title, "options": []string{"Approve", "Deny"}})
+	n := f.inputNotification(id, "r1", req)
+	assert.Equal(t, warning, n.Body, "收件箱一句话")
+	quick := QuickAnswer(n)
+	require.NotNil(t, quick)
+	assert.Equal(t, title, quick.Question, "快答协议保留头部，交网页按固定行识别")
+	assert.NotNil(t, quick.High)
+	m := Message{Kind: KindInput, ThreadID: id, Request: req, Locale: "zh-CN"}
+	_, body, ok := pushActions(m)
+	require.True(t, ok)
+	assert.Equal(t, text("zh-CN", "highRisk")+"\n"+warning+"\n"+detail, body)
+	msg, _ := telegramText(m)
+	assert.Contains(t, msg, body)
+	assert.NotContains(t, msg, "Workspace deletion:")
+}
+
 func TestQuickChoiceDesktopAsk(t *testing.T) {
 	both := []string{"完成", "跳过"}
 	for _, tc := range []struct {
