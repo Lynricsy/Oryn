@@ -417,8 +417,8 @@ export function Dialog({
 	const requestCloseRef = useRef(requestClose);
 	requestCloseRef.current = requestClose;
 	useLayerBack(open && !gate, () => {
-		// 里面还开着菜单：先收菜单
-		if (hostRef.current?.querySelector("[data-floating]:popover-open")) {
+		// 里面还开着菜单（开着才挂载）：先收菜单
+		if (hostRef.current?.querySelector("[data-floating]")) {
 			hostRef.current.dispatchEvent(
 				new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
 			);

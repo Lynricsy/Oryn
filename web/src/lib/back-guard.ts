@@ -262,24 +262,25 @@ function noteEscape(e: KeyboardEvent) {
 /**
  * 安卓 Chrome 把系统返回先交给 `CloseWatcher`，不动历史。只靠历史标记不够：Chrome 在主人没碰屏幕时只让页面拦一次，
  * 接着再按就整页跳过，前一页不是 Oryn 时写的字就没了。
- * 每个只响一次：还开着就马上续上。没碰过屏幕时浏览器会把几层并成一组一起响，只有最上面那层算数。
+ * 只响一次，还开着就马上续上。几层共用一个：一层一个的话，没碰过屏幕时浏览器会并成一组一起响，按一次关两层。
  */
-function watchBack(layer: Layer): () => void {
+let watcher: Watcher | null = null;
+
+function watchBack() {
 	const CloseWatcher = globalThis.CloseWatcher;
-	if (!CloseWatcher) return () => {};
-	let current: Watcher;
-	const watch = () => {
-		current = new CloseWatcher();
-		current.onclose = () => {
-			watch();
-			if (!escaping && layers.at(-1) === layer && !layer.closed) layer.back();
-		};
+	if (!CloseWatcher) return;
+	watcher = new CloseWatcher();
+	watcher.onclose = () => {
+		watchBack();
+		if (!escaping) layers.findLast((l) => !l.closed)?.back();
 	};
-	watch();
-	return () => {
-		current.onclose = null;
-		current.destroy();
-	};
+}
+
+function unwatchBack() {
+	if (!watcher) return;
+	watcher.onclose = null;
+	watcher.destroy();
+	watcher = null;
 }
 
 /** 手机上的对话框：开着的时候返回键（安卓返回、边缘滑动、浏览器后退）只走它自己的关闭，不动下面的侧栏和页面。 */
@@ -297,14 +298,15 @@ export function useLayerBack(active: boolean, onBack: () => void): void {
 		};
 		// 刚关掉的那层正在退自己的标记：等退完再压，不然会被那一步带走
 		if (!popping) armLayer(layer);
-		if (layers.length === 0)
+		if (layers.length === 0) {
 			window.addEventListener("keydown", noteEscape, true);
+			watchBack();
+		}
 		layers.push(layer);
-		const unwatch = watchBack(layer);
 		return () => {
-			unwatch();
 			layers.splice(layers.indexOf(layer), 1);
 			if (layers.length === 0) {
+				unwatchBack();
 				window.removeEventListener("keydown", noteEscape, true);
 				if (recall) clearTimeout(recall);
 				recall = null;
