@@ -2,6 +2,7 @@ package relayquota_test
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"io"
 	"log"
@@ -21,6 +22,8 @@ import (
 	"github.com/Lynricsy/Oryn/internal/relayquota"
 	"github.com/Lynricsy/Oryn/internal/secrets"
 	"github.com/Lynricsy/Oryn/internal/store"
+	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/store/storetest"
 )
 
 type hit struct{ path, auth string }
@@ -65,6 +68,7 @@ func (r *relay) seen() []hit {
 type env struct {
 	t     *testing.T
 	s     *relayquota.Service
+	st    *store.Store
 	vault *secrets.Vault
 	mu    sync.Mutex
 	yml   string
@@ -79,12 +83,11 @@ func (e *env) skip(d time.Duration) {
 }
 
 func newEnv(t *testing.T) *env {
-	st, err := store.Open(context.Background(), t.TempDir())
-	require.NoError(t, err)
+	st := storetest.Open(t, context.Background(), t.TempDir())
 	t.Cleanup(func() { _ = st.Close() })
 	box, err := secrets.New(make([]byte, 32))
 	require.NoError(t, err)
-	e := &env{t: t, vault: secrets.NewVault(st, box), now: time.Now()}
+	e := &env{t: t, st: st, vault: secrets.NewVault(st, box), now: time.Now()}
 	e.s = relayquota.New(relayquota.Config{Store: st, Vault: e.vault,
 		Models: func() ([]byte, error) { e.mu.Lock(); defer e.mu.Unlock(); return []byte(e.yml), nil },
 		Now:    func() time.Time { e.mu.Lock(); defer e.mu.Unlock(); return e.now }})
@@ -571,19 +574,148 @@ func TestRetriesFirstFailure(t *testing.T) {
 	assert.Equal(t, apigen.RelayQuotaContract, e.settled("p").Reading.Source)
 }
 
+// 列表按名称组装。查第一个供应商的令牌时，让第二个供应商的后台读取先完成。
+type duringTokenRead struct {
+	*sql.DB
+	run func()
+}
+
+func (d duringTokenRead) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
+	if len(args) == 1 && args[0] == "quota/a/token" {
+		d.run()
+	}
+	return d.DB.QueryRowContext(ctx, query, args...)
+}
+
+func TestListDoesNotReportEmptyReadingAsFinished(t *testing.T) {
+	ctx := t.Context()
+	e, r := newEnv(t), newRelay(t)
+	e.models("providers:\n  a: {baseUrl: " + r.URL + "/a}\n  p: {baseUrl: " + r.URL + "}\n")
+	_, err := e.s.Put(ctx, "a", apigen.RelayQuotaUpdate{Mode: apigen.RelayQuotaOff})
+	require.NoError(t, err)
+	r.say("/v1/quotas", oneAccount)
+	e.st.ReadQ = db.New(duringTokenRead{e.st.ReadDB, sync.OnceFunc(func() {
+		q, ok, err := e.s.One(ctx, "p", true)
+		require.NoError(t, err)
+		require.True(t, ok)
+		require.Len(t, q.Reading.Accounts, 1)
+	})})
+	list, err := e.s.List(ctx, false)
+	require.NoError(t, err)
+	require.Len(t, list.Providers, 2)
+	assert.False(t, list.Providers[0].Checking)
+	p := list.Providers[1]
+	require.Equal(t, "p", p.Provider)
+	require.True(t, p.Checking, "返回的是启动检查前的快照，页面仍需轮询")
+	got := e.settled("p")
+	require.Len(t, got.Reading.Accounts, 1)
+	assert.Equal(t, "a@example.com", got.Reading.Accounts[0].Name)
+}
+
+const codexUsage = `{"upstream_limits":[{"limit_type":"credits","limit_window":"5h","max_value":10,"current_value":4,"reset_at":"2027-01-01T00:00:00Z"}]}`
+
 // codex-lb 的读数里没有账号名：供应商改名后，选过的模型还对得上。
 func TestRenameKeepsCodexLBBinding(t *testing.T) {
 	ctx := context.Background()
 	e, r := newEnv(t), newRelay(t)
-	r.say("/v1/usage", `{"upstream_limits":[{"limit_type":"credits","limit_window":"5h","max_value":10,"current_value":4,"reset_at":"2027-01-01T00:00:00Z"}]}`)
+	r.say("/v1/usage", codexUsage)
 	e.models("providers:\n  p: {baseUrl: " + r.URL + "}\n")
-	key := e.settled("p").Reading.Accounts[0].Key
+	first := e.settled("p")
+	require.Len(t, first.Reading.Accounts, 1)
+	key := first.Reading.Accounts[0].Key
 	_, err := e.s.Put(ctx, "p", apigen.RelayQuotaUpdate{Mode: apigen.RelayQuotaAuto, Bindings: apigen.RelayQuotaBindings{key: {"model:m"}}})
 	require.NoError(t, err)
 	e.models("providers:\n  renamed: {baseUrl: " + r.URL + "}\n")
 	e.skip(time.Hour)
 	q := e.settled("renamed")
+	require.Len(t, q.Reading.Accounts, 1)
+	assert.Equal(t, key, q.Reading.Accounts[0].Key)
 	assert.Equal(t, []string{"model:m"}, q.Bindings[q.Reading.Accounts[0].Key])
+}
+
+// 主人改名时旧名的请求还在途中。它的回包不能重建旧行，否则改回原名时会丢掉绑定。
+func TestRenameDuringRefreshKeepsBinding(t *testing.T) {
+	ctx := t.Context()
+	e, r := newEnv(t), newRelay(t)
+	r.say("/v1/usage", codexUsage)
+	original := "providers:\n  p: {baseUrl: " + r.URL + "}\n"
+	e.models(original)
+	first := e.settled("p")
+	require.Len(t, first.Reading.Accounts, 1)
+	key := first.Reading.Accounts[0].Key
+	bindings := apigen.RelayQuotaBindings{key: {"model:m"}}
+	_, err := e.s.Put(ctx, "p", apigen.RelayQuotaUpdate{Mode: apigen.RelayQuotaAuto, Bindings: bindings})
+	require.NoError(t, err)
+	e.settled("p")
+	e.skip(time.Minute)
+
+	check := func(name string) {
+		t.Helper()
+		q, ok, err := e.s.One(ctx, name, false)
+		require.NoError(t, err)
+		require.True(t, ok)
+		require.Len(t, q.Reading.Accounts, 1)
+		assert.Equal(t, key, q.Reading.Accounts[0].Key)
+		assert.Equal(t, bindings, q.Bindings)
+	}
+	q := renameDuringRefresh(t, e, r, func() { check("renamed") })
+	assert.Equal(t, bindings, q.Bindings)
+	assert.Len(t, q.Reading.Accounts, 1)
+	e.models(original)
+	check("p")
+}
+
+// 首次刷新还没有可随改名迁移的读数。新名暂时没有账号时，页面必须知道还要再查。
+func TestRenameDuringFirstRefreshKeepsChecking(t *testing.T) {
+	e, r := newEnv(t), newRelay(t)
+	e.models("providers:\n  p: {baseUrl: " + r.URL + "}\n")
+	q := renameDuringRefresh(t, e, r, nil)
+	require.Empty(t, q.Reading.Accounts)
+	require.True(t, q.Checking, "首读期间改名，不能以空账号结束轮询")
+	got := e.settled("renamed")
+	require.Len(t, got.Reading.Accounts, 1)
+	assert.Equal(t, "renamed", got.Reading.Accounts[0].Name)
+	assert.Equal(t, []hit{{"/v1/quotas", ""}, {"/v1/usage", ""}}, r.seen(), "同地址的读数应复用，不重复请求反代")
+}
+
+func renameDuringRefresh(t *testing.T, e *env, r *relay, beforeReply func()) apigen.RelayQuota {
+	t.Helper()
+	ctx := t.Context()
+	asked, release := make(chan struct{}), make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(release) })
+	defer unblock()
+	r.mu.Lock()
+	r.reply["/v1/usage"] = func(w http.ResponseWriter) {
+		close(asked)
+		<-release
+		_, _ = w.Write([]byte(codexUsage))
+	}
+	r.mu.Unlock()
+	done := make(chan error, 1)
+	var refreshed apigen.RelayQuotaList
+	go func() {
+		var err error
+		refreshed, err = e.s.List(ctx, true)
+		done <- err
+	}()
+	select {
+	case <-asked:
+	case err := <-done:
+		t.Fatalf("刷新没有请求用量：%v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("没有收到刷新请求")
+	}
+	r.say("/v1/usage", codexUsage)
+	e.models("providers:\n  renamed: {baseUrl: " + r.URL + "}\n")
+	e.s.Reconcile(ctx)
+	if beforeReply != nil {
+		beforeReply()
+	}
+	unblock()
+	require.NoError(t, <-done)
+	require.Len(t, refreshed.Providers, 1)
+	require.Equal(t, "renamed", refreshed.Providers[0].Provider)
+	return refreshed.Providers[0]
 }
 
 // 自己写接口的人改一次试一次：改好以后马上再试，要看到新的结果。
