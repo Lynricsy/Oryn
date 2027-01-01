@@ -92,6 +92,7 @@
 	width: 36px;
 	height: 5px;
 	border-radius: 9px;
+	corner-shape: round;
 	background: color-mix(in oklab, var(--text) 20%, transparent);
 }
 @media (min-width: 640px) {

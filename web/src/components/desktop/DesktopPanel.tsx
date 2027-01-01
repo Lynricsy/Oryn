@@ -174,7 +174,7 @@ function StageCover({
 	return (
 		<div
 			data-testid={testId}
-			className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2.5 overflow-hidden bg-[#0b0e12]/65 p-4 text-center text-white"
+			className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2.5 overflow-hidden bg-[#0b0e12]/70 p-4 backdrop-blur-[6px] text-center text-white"
 		>
 			{children}
 		</div>
@@ -1208,6 +1208,7 @@ function DesktopView({
 
 	const softKeyboard = kbOpen && control && (
 		<SoftKeyboard
+			dark={immersive}
 			onKey={(sym, down) => sessionRef.current?.sendKey(sym, down)}
 		/>
 	);
@@ -2031,7 +2032,7 @@ export default function DesktopPanel({
 				fill: big,
 				onBig: setBig,
 				title,
-				start: boxOff ? <BoxStartLink box={box} /> : undefined,
+				start: boxOff ? <BoxStartLink box={box} accent /> : undefined,
 			}}
 		/>
 	);

@@ -9051,10 +9051,10 @@
 				"other": "等你操作"
 			},
 			"waitingBy": {
-				"sign_in": "{{name}} 在等你登录",
-				"code": "{{name}} 在等你输验证码",
-				"check": "{{name}} 在等你验证",
-				"other": "{{name}} 在等你操作"
+				"sign_in": "{{name}} · 等你登录",
+				"code": "{{name}} · 等你输验证码",
+				"check": "{{name}} · 等你验证",
+				"other": "{{name}} · 等你操作"
 			},
 			"mine": {
 				"sign_in": "我来登录",

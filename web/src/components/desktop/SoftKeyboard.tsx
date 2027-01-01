@@ -34,12 +34,26 @@ const ARROWS: Record<string, number> = {
 	Tab: KEYSYM.Tab,
 };
 
+/** 平时和按住的修饰键 */
+const KEY = {
+	up: "bg-active/70 text-fg active:bg-active",
+	held: "bg-fg text-panel",
+};
+const KEY_DARK = {
+	up: "bg-white/12 text-white/85 active:bg-white/25",
+	held: "bg-white text-[#0b0e12]",
+};
+
 export function SoftKeyboard({
 	onKey,
+	dark = false,
 }: {
 	/** `down` 省略 = 按下再抬起 */
 	onKey: (keysym: number, down?: boolean) => void;
+	/** 手机放大后的整屏：控件两种主题都是黑底白字 */
+	dark?: boolean;
 }): ReactNode {
+	const tone = dark ? KEY_DARK : KEY;
 	const { t } = useTranslation();
 	const ref = useRef<HTMLTextAreaElement>(null);
 	const [mods, setMods] = useState<Record<Mod, boolean>>({
@@ -133,13 +147,13 @@ export function SoftKeyboard({
 	};
 
 	const keyClass =
-		"inline-flex h-8 min-w-9 shrink-0 select-none items-center justify-center rounded-md border border-border bg-raised px-2 font-mono text-muted text-xs transition-colors duration-150 active:bg-active";
+		"tap inline-flex h-9 min-w-10 shrink-0 select-none items-center justify-center rounded-md px-2.5 font-mono text-xs transition-[background-color,color,scale] duration-150 active:scale-95";
 	const key = (label: string, sym: number, aria: string) => (
 		<button
 			key={label}
 			type="button"
 			aria-label={aria}
-			className={keyClass}
+			className={`${keyClass} ${tone.up}`}
 			onPointerDown={(e) => e.preventDefault()}
 			onClick={() => {
 				pressRef.current(sym);
@@ -155,7 +169,7 @@ export function SoftKeyboard({
 			type="button"
 			aria-pressed={mods[m]}
 			aria-label={t(`deskPanel.kb.${m}`)}
-			className={`${keyClass} ${mods[m] ? "border-border-strong bg-active text-fg" : ""}`}
+			className={`${keyClass} ${mods[m] ? tone.held : tone.up}`}
 			onPointerDown={(e) => e.preventDefault()}
 			onClick={() => {
 				const next = { ...modsRef.current, [m]: !modsRef.current[m] };
@@ -171,7 +185,7 @@ export function SoftKeyboard({
 	return (
 		<div
 			data-testid="desktop-softkeys"
-			className="relative flex shrink-0 items-center gap-1 overflow-x-auto border-border border-t px-2 py-1.5 [scrollbar-width:none]"
+			className={`relative flex shrink-0 items-center gap-1 overflow-x-auto px-2 [scrollbar-width:none] ${dark ? "py-1" : "border-border border-t py-1.5"}`}
 		>
 			<textarea
 				ref={ref}

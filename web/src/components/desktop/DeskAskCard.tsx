@@ -47,9 +47,9 @@ export function DeskAskCard({
 	const name = useAsker(ask.threadId)?.name;
 	return (
 		<div {...rest} className={`@container shrink-0 ${className}`}>
-			<div className="flex flex-col gap-3 rounded-[20px] bg-[var(--act-base,var(--panel))] p-3 shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--accent)_38%,transparent)] @lg:flex-row @lg:items-center">
-				<div className="flex min-w-0 flex-1 items-center gap-3">
-					<AskFace threadId={ask.threadId} size={36} />
+			<div className="flex flex-col gap-3 rounded-[20px] bg-[var(--act-base,var(--panel))] p-[13px] shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--accent)_38%,transparent)] @lg:flex-row @lg:items-center">
+				<div className="flex min-w-0 flex-1 items-center gap-[13px]">
+					<AskFace threadId={ask.threadId} size={40} />
 					<div className="min-w-0 flex-1">
 						<div
 							className="line-clamp-3 font-semibold text-fg text-sm [overflow-wrap:anywhere]"
