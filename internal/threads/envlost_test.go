@@ -193,6 +193,28 @@ func TestControlPlaneRestartReopensRunningTool(t *testing.T) {
 	assert.Empty(t, frames())
 }
 
+func TestOrbStopReleasesHeldWaiter(t *testing.T) {
+	for _, stale := range []bool{false, true} {
+		f, th, a, _ := heldScene(t)
+		_, err := f.s.HoldAnswer(f.ctx, heldInput(t, th.id, "answer-key"))
+		require.NoError(t, err)
+		r := f.s.heldAnswers.Load().pending(th.id, "ui-1")
+		require.NotNil(t, r)
+		require.NoError(t, f.st.Q.StopOrbHeldAnswers(f.ctx, db.StopOrbHeldAnswersParams{OrbID: &th.orbID, SettledAt: new(f.s.now())}))
+		if stale {
+			// 较新的状态已先到；旧事件不能改回缓存，但仍要让等回执的人看到停机事务的结局。
+			f.s.applyOrbState(th.orbID, "ready", 10, false)
+		}
+		f.s.handleOrbEvent(f.ctx, OrbEvent{OrbID: th.orbID, Kind: OrbEventState, From: "ready", To: "stopping", Seq: 9})
+		select {
+		case <-r.done:
+		default:
+			t.Fatalf("停机后仍在等待暂存回答，过时事件=%t", stale)
+		}
+		require.Zero(t, heldCount(a))
+	}
+}
+
 // 环境被强行停掉或删掉、没有 exited：结算恰好一次，线程不再显示运行中，迟到的 exited 不再结算。
 func TestOrbGoneSettlesOnce(t *testing.T) {
 	for _, state := range []string{orbStateStopped, orbStateDeleted} {

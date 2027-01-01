@@ -620,6 +620,11 @@ func (h *Hub) OwnerQuestionsChanged(threadID string) {
 	h.toAll(apigen.WsServerOwnerQuestionsChanged{Type: apigen.WsServerOwnerQuestionsChangedTypeOwnerQuestionsChanged, ThreadID: threadID})
 }
 
+// HeldAnswerChanged 不带答案内容，不发给分享观众。
+func (h *Hub) HeldAnswerChanged(answer apigen.HeldAnswer) {
+	h.toAll(apigen.WsServerHeldAnswerChanged{Type: "held_answer.changed", Answer: answer})
+}
+
 // ThreadResultChanged 只通知私有连接，分享观众不订阅收件箱。
 func (h *Hub) ThreadResultChanged(threadID string) {
 	h.toAll(apigen.WsServerThreadResultChanged{Type: apigen.WsServerThreadResultChangedTypeThreadResultChanged, ThreadID: threadID})

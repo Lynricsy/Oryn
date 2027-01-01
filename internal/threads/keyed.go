@@ -188,7 +188,7 @@ func (k *keyedCmds) forget(key string) {
 // 首次下发被同步拒绝时重发按新命令处理。下发的帧带 orynKey，Core 据此去重（控制面重启后重发也不会执行两次）。
 // 只读查询只在在途时合并（客户端每次重连都会重发还没应答的查询；大会话的 get_subagent_messages 一份几十 MB，
 // 叠上几份会撑爆 omp 的输出）：应答不保留，帧不带 orynKey，免得 Core 重放旧结果。
-// ctx 随发起的连接结束；reply 为 nil 表示没有人等应答。
+// 排队等待暂存作答的命令用服务上下文，断线不撤销已经收下的消息。reply 为 nil 表示没有人等应答。
 // 返回 nil 即表示这个 key 的命令已被受理（postThreadMessage 据此回 202）。
 func (s *Service) CommandKeyed(ctx context.Context, threadID, key string, frame json.RawMessage, reply func(json.RawMessage)) error {
 	if strings.HasPrefix(key, keylessPrefix) || strings.HasPrefix(key, keptKeyPrefix) || strings.HasPrefix(key, TelegramKeyPrefix) {

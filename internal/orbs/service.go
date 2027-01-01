@@ -1435,9 +1435,19 @@ func (s *Service) freezeTx(ctx context.Context, orbID, reason string, guard func
 // stopTx 提交 from → stopping（不发布）。ready → stopping 之后由 afterStop 先 shutdown 再入队 pause{stop}；
 // frozen → stopping 在同一事务里入队 spawn 解冻，link 恢复后再 shutdown 与 pause{stop}（见 onJobFinished）。
 func (s *Service) stopTx(ctx context.Context, orbID, from, reason string, guard func(db.Orb) bool) (*change, error) {
-	opts := transitionOpts{guard: guard}
-	if from == StateFrozen {
-		opts.then, opts.spawnJob = s.spawnIn, true
+	opts := transitionOpts{guard: guard, spawnJob: from == StateFrozen}
+	if reason == "manual" || opts.spawnJob {
+		opts.then = func(t *txn) error {
+			if reason == "manual" {
+				if err := t.q.StopOrbHeldAnswers(t.ctx, db.StopOrbHeldAnswersParams{OrbID: &orbID, SettledAt: &t.now}); err != nil {
+					return err
+				}
+			}
+			if from == StateFrozen {
+				return s.spawnIn(t)
+			}
+			return nil
+		}
 	}
 	return s.transitionTx(ctx, orbID, from, StateStopping, map[string]any{"reason": reason}, opts)
 }
