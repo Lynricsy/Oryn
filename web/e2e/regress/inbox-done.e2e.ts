@@ -56,7 +56,8 @@ test("读着一条时点开下一条：点的那条留在手指底下", async ({
 	const [a, b] = await open(page);
 	await toggle(page, a).click();
 	await expect(page.locator("[data-done-seen]")).toBeVisible();
-	await expect(page.locator("[data-done-reply]")).toBeVisible();
+	// 正文的部件是点开才取的，换上之前先写着摘要：等它画好再量
+	await expect(page.locator("[data-done-reply] .md")).toBeVisible();
 	// 留够余量：离页首太近时，上面收起后没有可滚的了，对不齐是正常的
 	await scrollTo(page, (await top(page)) + (await rowTop(page, b)) - 200);
 	const at = await rowTop(page, b);

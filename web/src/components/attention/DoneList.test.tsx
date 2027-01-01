@@ -336,12 +336,17 @@ describe("收件箱：做完的活", () => {
 			if (t) indexStore.getState().upsertThread({ ...t, ...p });
 		});
 
-	it.each<[string, Partial<Thread>]>([
-		["又开始跑了", { state: "working", lastMessageAt: Date.now() + 1000 }],
-		["已标为看过", { unread: false }],
-		["在等你回答", { state: "awaiting_input" }],
-		["已归档", { archivedAt: 1 }],
-	])("正读着的那条不被收走：%s", async (why, change) => {
+	it.each<[string, boolean, Partial<Thread>]>([
+		// 归档不会停下正在跑的活，这几种不在这里给
+		[
+			"又开始跑了",
+			false,
+			{ state: "working", lastMessageAt: Date.now() + 1000 },
+		],
+		["已标为看过", true, { unread: false }],
+		["在等你回答", false, { state: "awaiting_input" }],
+		["已归档", false, { archivedAt: 1 }],
+	])("正读着的那条不被收走：%s", async (why, archivable, change) => {
 		const { id, field } = await reading();
 		const before = rows(group(ITER)).map(idOf);
 		const el = field();
@@ -353,6 +358,9 @@ describe("收件箱：做完的活", () => {
 		expect(el).toHaveFocus();
 		expect(el.value).toBe("写了一半");
 		expect(within(row(id)).getByRole("status")).toHaveTextContent(why);
+		expect(
+			within(row(id)).queryByRole("button", { name: "归档" }) !== null,
+		).toBe(archivable);
 		expect(document.querySelectorAll(`[data-inbox-row="${id}"]`)).toHaveLength(
 			1,
 		);

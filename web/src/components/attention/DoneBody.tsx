@@ -390,6 +390,9 @@ export function DoneBody({
 			))}
 		</div>
 	);
+	// 归档不会停下正在跑的活，归了档它还在跑，做完也看不见；在等回答的一样。要归档去对话里
+	const archivable =
+		held !== "archived" && held !== "running" && held !== "waiting";
 	const replies = detail?.replies.filter((r) => r.text.trim()) ?? [];
 	return (
 		<div className="done-open flex min-w-0 flex-col gap-4">
@@ -450,10 +453,10 @@ export function DoneBody({
 				>
 					{t("inbox.done.openThread")}
 				</Link>
-				{held !== "archived" && (
+				{archivable && (
 					<Button
 						icon="archive"
-						className="pointer-coarse:h-11 sm:mr-auto"
+						className="pointer-coarse:h-11"
 						onClick={onArchive}
 					>
 						{t("thread.archive")}
@@ -464,7 +467,7 @@ export function DoneBody({
 					icon={held ? "chevronUp" : "check"}
 					data-done-seen=""
 					// 手机上占满剩下的宽度；字大到换行时自成一行
-					className="flex-1 pointer-coarse:h-11 sm:flex-none"
+					className="flex-1 pointer-coarse:h-11 sm:ml-auto sm:flex-none"
 					onClick={held ? onClose : onSeen}
 				>
 					{t(held ? "inbox.done.close" : "inbox.done.seen")}
