@@ -77,7 +77,14 @@ export function useListPresence<T extends object>(
 			return next ?? g;
 		});
 		if (left.length === 0) return;
-		const from = frameTime();
+		// 动画从下一帧才开始走，页面可能正卡在这中间：起点取那一帧的时刻，不取现在的
+		const behind = !Number.isFinite(frameTime());
+		let from = Number.POSITIVE_INFINITY;
+		const first = requestAnimationFrame(() => {
+			frames.current.delete(first);
+			from = frameTime();
+		});
+		frames.current.add(first);
 		const drop = () => {
 			// 中途回来过的不归这一批管：它的记录已经撤掉，或换成了后一批的
 			const over = left
@@ -92,8 +99,7 @@ export function useListPresence<T extends object>(
 		};
 		const batch = window.setTimeout(() => {
 			// 在后台开始收的没有起点可比
-			if (!Number.isFinite(from) || !Number.isFinite(frameTime()))
-				return drop();
+			if (behind || !Number.isFinite(frameTime())) return drop();
 			const until = performance.now() + FRAME_WAIT_MS;
 			// 画出来的那一帧已经收到底了才拿掉
 			const wait = () => {
