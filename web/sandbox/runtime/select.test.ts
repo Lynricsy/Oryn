@@ -315,12 +315,17 @@ describe("选择与评论模式", () => {
 
 	it("select-pick 与 select-point 用坐标驱动，只在模式开启时生效", () => {
 		let hit: Element | null = null;
-		const { posted, deliver, el } = setup(CONFIG, () => hit);
+		const { posted, deliver, el, flushFrame } = setup(CONFIG, () => hit);
 		hit = el("bold");
 		deliver({ kind: "select-pick", x: 1, y: 2 });
 		expect(posted).not.toHaveBeenCalled();
 		deliver({ kind: "select-mode", mode: "comment", accent: "" });
 		deliver({ kind: "select-point", x: 1, y: 2 });
+		deliver({ kind: "select-pick", x: 3, y: 4 });
+		// 页面没加载完、也没画出来：用户看着的还是上一个页面
+		expect(selects(posted)).toEqual([]);
+		flushFrame();
+		flushFrame();
 		deliver({ kind: "select-pick", x: 3, y: 4 });
 		expect(selects(posted)).toMatchObject([
 			{ selection: { src: 210, tag: "b" }, at: { x: 3, y: 4 } },

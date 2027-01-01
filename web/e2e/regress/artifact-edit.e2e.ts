@@ -3,7 +3,6 @@
  * 焦点、布局与输入法，jsdom 测不出来）。
  */
 import { expect, type Page, test } from "@playwright/test";
-import { frameClickable } from "./artifact-frame";
 
 const HTML = `<!doctype html>
 <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"></head><body>
@@ -80,9 +79,8 @@ const source = (page: Page) =>
 		(window as unknown as { readSource(): Promise<string> }).readSource(),
 	);
 
-/** 点第 `n` 条；触屏视口下轻触。先等帧能收到点击。 */
+/** 点第 `n` 条；触屏视口下轻触。页面正在换也不用等：点击不会丢。 */
 async function hit(page: Page, n: number) {
-	await frameClickable(page);
 	const item = items(page).nth(n);
 	if (test.info().project.use.hasTouch) await item.tap();
 	else await item.click();

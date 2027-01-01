@@ -52,6 +52,8 @@ export class FrameLink {
 	private loaded = false;
 	private guarded = false;
 	private focused = false;
+	// 转给页面、还没收到应答的点选：页面正好换掉时会丢，加载完补发
+	private pending: { x: number; y: number } | null = null;
 	private readonly onGuard?: (on: boolean) => void;
 	private readonly srcObserver = new MutationObserver(() => {
 		this.loaded = false;
@@ -62,6 +64,14 @@ export class FrameLink {
 		if (!win || event.source !== win) return;
 		const msg = parsePageMessage(event.data);
 		if (!msg || msg.channel !== this.channel) return;
+		// 加载完之前的 `ready` 是 `pick` 提前打招呼引来的，可能还是旧页面的；加载完会再收到一次
+		if (msg.kind === "ready" && !this.loaded) return;
+		if (
+			msg.kind === "select" &&
+			msg.at?.x === this.pending?.x &&
+			msg.at?.y === this.pending?.y
+		)
+			this.pending = null;
 		// 用户在页面里点选的元素也算「最近一次的选中」，重载后照样重新选中它
 		if (msg.kind === "select" && !msg.located) {
 			const src = msg.selection?.src ?? null;
@@ -87,6 +97,8 @@ export class FrameLink {
 		if (this.source && this.restoreSource) this.send(this.source);
 		if (this.guarded) this.send({ kind: "keep-scroll" });
 		for (const cb of [...this.loadHandlers]) cb();
+		// 点的时候还看着旧页面：滚动位置恢复之后同一处才是那个元素
+		if (this.pending) this.send({ kind: "select-pick", ...this.pending });
 	};
 
 	/**
@@ -128,6 +140,21 @@ export class FrameLink {
 		}
 	}
 
+	/**
+	 * 选择模式下点在帧上、帧却没收到的点击（帧被挡住，或新页面还没画出来）：按帧视口坐标转给页面选取。
+	 * 换页面期间立即问当前的页面，旧页面还在时选中的就是眼前那个元素；没有应答的等加载完再选。
+	 */
+	pick(x: number, y: number): void {
+		if (!this.mode?.mode) return;
+		this.pending = { x, y };
+		if (this.guarded) this.focused = true;
+		if (!this.loaded) {
+			this.send({ kind: "hello" });
+			this.send(this.mode);
+		}
+		this.send({ kind: "select-pick", x, y });
+	}
+
 	private guard(): void {
 		if (this.guarded || !this.mode?.mode) return;
 		this.guarded = true;
@@ -151,7 +178,10 @@ export class FrameLink {
 			case "select-mode":
 				this.mode = body;
 				// 关掉模式时页面清掉选中，重载后也不再恢复
-				if (body.mode === null) this.source = null;
+				if (body.mode === null) {
+					this.source = null;
+					this.pending = null;
+				}
 				break;
 			case "select-pins":
 				this.pins = body;
