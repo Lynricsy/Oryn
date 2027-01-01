@@ -374,6 +374,8 @@ type Service struct {
 
 	// omp 是 omp 配置立即下发（M13，见 apply.go；受 mu 保护，nil = 未开启）。
 	omp *ompApplier
+	// 订阅方可能比下发器先初始化，受 mu 保护，只追加。
+	ompSubs []func(ApplyReport)
 }
 
 // QuiesceFunc 是冻结 / 停机闸门（Threads 提供）：持有该 orb 全部线程的锁，确认全部 settled、无待发命令、
