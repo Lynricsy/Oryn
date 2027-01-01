@@ -37,6 +37,20 @@ for (const count of [1, 2])
 			[THREAD, count] as const,
 		);
 		await page.goto(`/t/${THREAD}`);
+		await page.getByAltText("第 1 张").waitFor();
+		await page.evaluate(() => {
+			const places = new Set<string>();
+			Object.assign(window, { places: () => [...places] });
+			const look = () => {
+				const img = document.querySelector("[data-testid=lightbox-stage] img");
+				if (img && getComputedStyle(img).opacity === "1") {
+					const { top, height } = img.getBoundingClientRect();
+					places.add(`${Math.round(top)} ${Math.round(height)}`);
+				}
+				requestAnimationFrame(look);
+			};
+			look();
+		});
 		await page.getByAltText("第 1 张").click();
 		const stage = page.getByTestId("lightbox-stage");
 		const image = stage.locator("img");
@@ -62,6 +76,9 @@ for (const count of [1, 2])
 		expect(fit.above).toBeGreaterThan(0);
 		// 居中在两条工具条之间
 		expect(Math.abs(fit.above - fit.below)).toBeLessThanOrEqual(1);
+		// 一露出来就在这个位置、是这个大小，不滑也不缩
+		await page.waitForTimeout(300);
+		expect(await page.evaluate("places()")).toHaveLength(1);
 		for (let i = 0; i < 4; i++) await page.keyboard.press("+");
 		await expect.poll(async () => (await room()).top).toBeLessThan(0);
 		await expect.poll(async () => (await room()).past).toBeGreaterThan(0);

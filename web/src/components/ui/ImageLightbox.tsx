@@ -97,9 +97,11 @@ export function ImageLightbox({
 	const [backdrop, setBackdrop] = useState<BackdropMode>("dark");
 	const [hudVisible, setHudVisible] = useState(true);
 	const [natural, setNatural] = useState<{ w: number; h: number } | null>(null);
-	// 上下工具条的高度；图居中在它们之间，离舞台正中差 `middle`
-	const [bars, setBars] = useState({ top: 0, bottom: 0 });
-	const middle = (bars.top - bars.bottom) / 2;
+	// 上下工具条的高度，`null` = 还没量；图居中在它们之间，离舞台正中差 `middle`
+	const [bars, setBars] = useState<{ top: number; bottom: number } | null>(
+		null,
+	);
+	const middle = bars ? (bars.top - bars.bottom) / 2 : 0;
 	// 适应窗口时图片可占的最大区域，由舞台里的隐形量尺测出
 	const [fitBox, setFitBox] = useState<{ w: number; h: number } | null>(null);
 	const [loading, setLoading] = useState(true);
@@ -186,7 +188,7 @@ export function ImageLightbox({
 				footer.offsetHeight -
 				Number.parseFloat(getComputedStyle(footer).paddingTop);
 			setBars((prev) =>
-				prev.top === top && prev.bottom === bottom ? prev : { top, bottom },
+				prev?.top === top && prev.bottom === bottom ? prev : { top, bottom },
 			);
 		};
 		measure();
@@ -197,9 +199,11 @@ export function ImageLightbox({
 	}, []);
 
 	// 量尺随窗口尺寸与工具条变化；不支持 ResizeObserver 的环境（jsdom）退回 transform 缩放
-	useEffect(() => {
+	const barsKnown = bars !== null;
+	useLayoutEffect(() => {
 		const box = fitBoxRef.current;
-		if (!box || typeof ResizeObserver === "undefined") return;
+		// 先量工具条再定图的大小，都赶在图露出来之前：晚了图会当着人缩一下
+		if (!barsKnown || !box || typeof ResizeObserver === "undefined") return;
 		const measure = () => {
 			const w = box.clientWidth;
 			const h = box.clientHeight;
@@ -211,7 +215,7 @@ export function ImageLightbox({
 		const observer = new ResizeObserver(measure);
 		observer.observe(box);
 		return () => observer.disconnect();
-	}, []);
+	}, [barsKnown]);
 
 	// 适应窗口时的显示尺寸：等比缩进量尺区域，不放大超过原始像素
 	const fitted = useMemo(() => {
@@ -722,7 +726,7 @@ export function ImageLightbox({
 								setLoading(false);
 								setFailed(true);
 							}}
-							className={`block shrink-0 rounded-sm object-contain shadow-[0_20px_60px_rgba(0,0,0,0.55)] will-change-transform ${
+							className={`relative block shrink-0 rounded-sm object-contain shadow-[0_20px_60px_rgba(0,0,0,0.55)] will-change-transform ${
 								fitted
 									? "max-h-none max-w-none"
 									: `max-w-[calc(100vw-2rem)] sm:max-w-[calc(100vw-6rem)] ${
@@ -738,13 +742,16 @@ export function ImageLightbox({
 							style={
 								fitted
 									? {
+											// 不放进 transform：那里带过渡，打开时图会滑一下
+											top: middle,
 											// 缩放落在布局尺寸上：浏览器按实际显示尺寸栅格化，放大后不会拉伸低分辨率位图
 											width: `${fitted.w * zoom}px`,
 											height: `${fitted.h * zoom}px`,
-											transform: `translate3d(${pan.x + swipeOffset.x}px, ${pan.y + swipeOffset.y + middle}px, 0) rotate(${rotation}deg) scale(${flipH ? -1 : 1}, 1)`,
+											transform: `translate3d(${pan.x + swipeOffset.x}px, ${pan.y + swipeOffset.y}px, 0) rotate(${rotation}deg) scale(${flipH ? -1 : 1}, 1)`,
 										}
 									: {
-											transform: `translate3d(${pan.x + swipeOffset.x}px, ${pan.y + swipeOffset.y + middle}px, 0) rotate(${rotation}deg) scale(${flipH ? -zoom : zoom}, ${zoom})`,
+											top: middle,
+											transform: `translate3d(${pan.x + swipeOffset.x}px, ${pan.y + swipeOffset.y}px, 0) rotate(${rotation}deg) scale(${flipH ? -zoom : zoom}, ${zoom})`,
 										}
 							}
 						/>
@@ -755,7 +762,10 @@ export function ImageLightbox({
 						ref={fitBoxRef}
 						aria-hidden
 						className="pointer-events-none invisible absolute w-[calc(100vw-2rem)] sm:w-[calc(100vw-6rem)]"
-						style={{ top: bars.top + FIT_GAP, bottom: bars.bottom + FIT_GAP }}
+						style={{
+							top: (bars?.top ?? 0) + FIT_GAP,
+							bottom: (bars?.bottom ?? 0) + FIT_GAP,
+						}}
 					/>
 
 					{/* 多图左右切换箭头 */}
