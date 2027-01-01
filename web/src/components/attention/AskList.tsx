@@ -15,7 +15,7 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { askLine, askViewOf } from "../../lib/ask-view";
-import { heldOf, isActive, leftovers } from "../../lib/held";
+import { type Held, heldOf, isActive, leftovers } from "../../lib/held";
 import { cardId, type WaitingEntry, waitingEntryHref } from "../../lib/inbox";
 import { type Leaving, useListPresence } from "../../lib/list-presence";
 import { motionAllowed } from "../../lib/motion";
@@ -51,6 +51,22 @@ export interface AskItems {
 	/** 不确定送到没有、主人要再答一次的，按卡 */
 	again: ReadonlySet<string>;
 	reopen(entry: WaitingEntry): void;
+	/** 没送出去、要单独说一声的，新的在前 */
+	unsent: readonly Held[];
+}
+
+/** 没送出去、要单独说一声的。归档的线程是主人收起来的，不再提。 */
+function useLeftovers(queue: readonly WaitingEntry[]): Held[] {
+	const records = useHeldAnswers();
+	const dismissed = useDismissedHeld();
+	const threads = useIndex((s) => s.threads);
+	return useMemo(
+		() =>
+			leftovers(records.values(), queue, dismissed).filter(
+				({ answer }) => !threads[answer.threadId]?.archivedAt,
+			),
+		[records, queue, dismissed, threads],
+	);
 }
 
 /** 排在最前的 `max` 张；刚答完的先占着原来的位置。 */
@@ -92,13 +108,13 @@ export function useAskItems(
 		setAgain((s) => new Set(s).add(cardId(entry)));
 	}, []);
 	const records = useHeldAnswers();
-	const dismissed = useDismissedHeld();
+	const unsent = useLeftovers(queue);
 	const waiting = useMemo(() => new Set(queue.map(cardId)), [queue]);
 	const shown = useMemo(() => {
 		// 这台设备上答的，送到之前、没送出去没关掉的，都留在原处
 		const own = [
 			...[...records.values()].filter((h) => isActive(h.answer)),
-			...leftovers(records.values(), queue, dismissed),
+			...unsent,
 		].flatMap((h) => h.mine?.entry ?? []);
 		const held = [
 			...new Map(
@@ -114,7 +130,7 @@ export function useAskItems(
 		return [...held, ...queue.filter((e) => !keys.has(e.key))]
 			.sort(order)
 			.slice(0, max);
-	}, [queue, waiting, settled, records, dismissed, max]);
+	}, [queue, waiting, settled, records, unsent, max]);
 	const { live, arrived } = useListPresence(shown, cardId, order);
 	return {
 		items: live,
@@ -126,6 +142,7 @@ export function useAskItems(
 		waiting,
 		again,
 		reopen,
+		unsent,
 	};
 }
 
@@ -229,7 +246,10 @@ function AskItem({
 	const records = useHeldAnswers();
 	const held = useMemo(() => heldOf(records.values(), entry), [records, entry]);
 	const phase = useHeldPhase(held && isActive(held.answer) ? held : undefined);
-	const open = waiting.has(id) || again.has(id);
+	// 不确定送到没有的，提问多半还在等：先缩成一行让他去对话里看，点了「再答一次」才摊开，免得顺手又送一份
+	const unsure =
+		held?.answer.state === "failed" && held.answer.reason === "unconfirmed";
+	const open = again.has(id) || (waiting.has(id) && !unsure);
 	const row =
 		held !== undefined &&
 		!open &&

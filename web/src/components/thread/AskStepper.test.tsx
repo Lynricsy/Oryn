@@ -280,9 +280,7 @@ describe("分步填写的键盘", () => {
 		await act(async () => {});
 		expect(posts).toEqual([]);
 		digit(overlay, 1);
-		await waitFor(() =>
-			expect(posts).toEqual(["/api/v1/held-answers"]),
-		);
+		await waitFor(() => expect(posts).toEqual(["/api/v1/held-answers"]));
 		expect(radio("SQLite")).not.toBeChecked();
 		expect(radio("Postgres")).toBeChecked();
 	});

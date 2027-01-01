@@ -56,7 +56,6 @@ import { workThreadPath } from "../lib/bots";
 import { useContextTarget } from "../lib/context-menu/registry";
 import { heldWhy, keepOrder, needsLook, sameRound } from "../lib/done-work";
 import { formatRelative } from "../lib/format";
-import { leftovers } from "../lib/held";
 import {
 	activityOf,
 	groupByProject,
@@ -77,7 +76,6 @@ import { isCoordinatorThread } from "../lib/thread-kind";
 import { parseTitleCard } from "../lib/title";
 import { useBreakpoint } from "../lib/viewport";
 import { patchThread } from "../state/actions";
-import { useDismissedHeld, useHeldAnswers } from "../state/held-answers";
 import { type AppNotification, useNotifications } from "../state/notifications";
 import { indexStore, useIndex } from "../state/stores";
 import { showToast } from "../state/toasts";
@@ -191,12 +189,7 @@ export function InboxPage(): ReactNode {
 	const queue = useWaitingQueue();
 	const asks = useAskItems(queue);
 	// 没送出去的，别的设备上答的、刷新前答的：不知道问的什么，单独列
-	const records = useHeldAnswers();
-	const dismissed = useDismissedHeld();
-	const unsent = useMemo(
-		() => leftovers(records.values(), queue, dismissed).filter((h) => !h.mine),
-		[records, queue, dismissed],
-	);
+	const unsent = asks.unsent.filter((h) => !h.mine);
 	const questionList = useOwnerQuestionsQuery();
 	const upcoming = attention.data?.upcoming;
 	const diskLow = attention.data?.diskLow;

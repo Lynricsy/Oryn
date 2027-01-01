@@ -101,20 +101,24 @@ test("没送成：用写过期时间的那一行说，卡片不长高，能再�
 	await expect(undo(card)).toBeVisible();
 });
 
-test("不确定送到没有：缩成一行；再答一次时写明上次的可能已经送到", async ({
-	page,
-}) => {
-	await inbox(page, "unconfirmed");
-	await options(cards(page).first()).first().click();
-	const row = page.locator('[data-held-row="unconfirmed"]');
-	await expect(row).toContainText("不确定送到没有", { timeout: 6000 });
-	await expect(row.getByRole("link", { name: "打开对话" })).toBeVisible();
-	await row.getByRole("button", { name: "再答一次" }).click();
-	await expect(row).toHaveCount(0);
-	const first = cards(page).first();
-	await expect(first).toContainText("上次的可能已经送到");
-	await expect(options(first).first()).toHaveAttribute("data-ask-picked", "");
-});
+for (const [scene, name] of [
+	["unconfirmed", "提问不在了"],
+	["unasked", "提问还在等"],
+] as const)
+	test(`不确定送到没有（${name}）：缩成一行；再答一次时写明上次的可能已经送到`, async ({
+		page,
+	}) => {
+		await inbox(page, scene);
+		await options(cards(page).first()).first().click();
+		const row = page.locator('[data-held-row="unconfirmed"]');
+		await expect(row).toContainText("不确定送到没有", { timeout: 6000 });
+		await expect(row.getByRole("link", { name: "打开对话" })).toBeVisible();
+		await row.getByRole("button", { name: "再答一次" }).click();
+		await expect(row).toHaveCount(0);
+		const first = cards(page).first();
+		await expect(first).toContainText("上次的可能已经送到");
+		await expect(options(first).first()).toHaveAttribute("data-ask-picked", "");
+	});
 
 test("对方停下了：说没有送出，收得掉", async ({ page }) => {
 	await inbox(page, "stopped");

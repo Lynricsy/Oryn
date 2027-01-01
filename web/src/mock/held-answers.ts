@@ -1,7 +1,7 @@
 /**
  * mock 后端的暂存回答（同 orynd `internal/threads/heldanswers.go`）：存下后 3 秒送出，其间能撤回，每次变化推送
  * `held_answer.changed`。`localStorage["oryn.mock.held"]` 选送出时的情况：`slow` 环境睡着、要等一阵；`undelivered`、
- * `unconfirmed`、`stopped`、`expired` 没送成；`old` 是没有这组接口的旧控制面。
+ * `unconfirmed`、`stopped`、`expired` 没送成；`unasked` 是不确定送到没有、提问也还在等；`old` 是没有这组接口的旧控制面。
  */
 import type { Schemas } from "../api/client";
 
@@ -118,9 +118,11 @@ export class MockHeldAnswers {
 		const { scene } = this;
 		this.set(id, { state: "sending" });
 		if (scene === "slow") await new Promise((r) => setTimeout(r, WAKE_MS));
-		const reason = FAILS.find((r) => r === scene);
+		// `unasked`：不确定送到没有，而提问还在等（服务重启时的样子）
+		const waiting = scene === "unasked";
+		const reason = waiting ? "unconfirmed" : FAILS.find((r) => r === scene);
 		// 停下、过期的那几种，提问也不在了
-		if (reason !== "undelivered") await this.host.deliver(row.body);
+		if (reason !== "undelivered" && !waiting) await this.host.deliver(row.body);
 		this.set(id, {
 			...(reason ? { state: "failed", reason } : { state: "sent" }),
 			settledAt: Date.now(),
