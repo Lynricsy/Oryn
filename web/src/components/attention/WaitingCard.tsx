@@ -28,7 +28,7 @@ import { answerUi } from "../../state/actions";
 import { useIndex } from "../../state/stores";
 import { useBotName } from "../assistant/bot-name";
 import { LevelBadge, OutsideContext } from "../thread/ApprovalFooter";
-import { approvalTitle } from "../thread/approval-title";
+import { approvalLine, approvalTitle } from "../thread/approval-title";
 import { useAsker } from "../thread/asker";
 import { GateReviewBody } from "../thread/GateReviewCard";
 import { ToolApprovalBody } from "../thread/ToolApprovalCard";
@@ -101,7 +101,10 @@ export function waitingObject(
 		return t(key as "assistant.card.kind.api_call", {
 			object: card?.object ?? "",
 		});
-	return waitingHeading(item, mode, t).head;
+	// 工具审批的标题首行是 Core 的固定英文，列表里写成一句
+	const line =
+		mode.kind === "select" ? approvalLine(mode.req.title, undefined, t) : null;
+	return line ?? waitingHeading(item, mode, t).head;
 }
 
 export function WaitingCard({

@@ -554,7 +554,9 @@
 				"read": "看 {{name}}",
 				"tool": "用 {{tool}}",
 				"connect": "连接 {{name}}",
-				"deleteThread": "删除这条线程"
+				"deleteThread": "删除这条线程",
+				"wipe": "删除整个目录",
+				"wipes": "删除 {{count}} 个目录"
 			},
 			"note": {
 				"schedule_delete": "删了找不回来，跑过的记录也一起删",
@@ -597,7 +599,6 @@
 			"review": "看内容",
 			"answer": "去回答",
 			"wider": "以后都允许",
-			"again": "再点一次，{{action}}",
 			"retry": "再试一次",
 			"count_one": "共 {{count}} 题",
 			"count_other": "共 {{count}} 题",
@@ -2110,11 +2111,8 @@
 			"notePlaceholder": "告诉 agent 改怎么做",
 			"denyWithNote": "拒绝并说明",
 			"more": "更多",
-			"ellipsis": "{{action}}…",
 			"run": "运行",
 			"allow": "允许",
-			"sureRun": "确认运行",
-			"sureAllow": "确认允许",
 			"readAll": "看全文",
 			"hidden_one": "还有 {{count}} 行没显示",
 			"hidden_other": "还有 {{count}} 行没显示",
@@ -2132,7 +2130,9 @@
 				"edits_other": "{{who}} 想改 {{count}} 个文件",
 				"read": "{{who}} 想读 {{name}}",
 				"search": "{{who}} 想查找文件",
-				"tool": "{{who}} 想用 {{name}}"
+				"tool": "{{who}} 想用 {{name}}",
+				"wipe": "{{who}} 想删除整个 {{name}} 目录",
+				"wipes": "{{who}} 想删除 {{count}} 个目录"
 			},
 			"why": {
 				"critical": "命中危险命令规则，运行后可能无法恢复。",
@@ -2142,16 +2142,13 @@
 			},
 			"verb": {
 				"delete": {
-					"ask": "删除",
-					"sure": "确认删除"
+					"ask": "删除"
 				},
 				"pay": {
-					"ask": "付款",
-					"sure": "确认付款"
+					"ask": "付款"
 				},
 				"allow": {
-					"ask": "允许",
-					"sure": "确认允许"
+					"ask": "允许"
 				}
 			},
 			"grant": {
@@ -2173,6 +2170,14 @@
 			"noteSent": {
 				"failed": "说明已经送到，但拒绝没有送达：{{reason}}。请再点一次。",
 				"unsure": "说明已经送到，没能确认拒绝有没有生效：{{reason}}。再点一次会先核对上次的结果。"
+			},
+			"wipe": {
+				"dirs": "要删的目录",
+				"own": "独立电脑",
+				"shared": "共享电脑",
+				"self": "当前助手的电脑",
+				"noBackup": "Oryn 没有备份",
+				"noBackupUnsure": "Oryn 没有备份，也没能确认这是不是仓库"
 			}
 		},
 		"declineAsk": "不回答",
@@ -2296,8 +2301,7 @@
 			"option": {
 				"approve": "批准",
 				"remember": "批准并记住",
-				"deny": "拒绝",
-				"sure": "确认批准"
+				"deny": "拒绝"
 			},
 			"rememberQuote": "「{{text}}」",
 			"rememberSchedule": "只对这个定时生效",
@@ -2333,7 +2337,11 @@
 			}
 		},
 		"tipOf": "「{{name}}」的说明",
-		"tip": "说明"
+		"tip": "说明",
+		"twice": {
+			"again": "再点一次，{{action}}",
+			"tap": "再点一次"
+		}
 	},
 	"ttsrRule": {
 		"kind": "TTSR 规则",

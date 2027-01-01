@@ -554,7 +554,9 @@
 				"read": "Read {{name}}",
 				"tool": "Use {{tool}}",
 				"connect": "Connect {{name}}",
-				"deleteThread": "Delete this thread"
+				"deleteThread": "Delete this thread",
+				"wipe": "Delete an entire folder",
+				"wipes": "Delete {{count}} folders"
 			},
 			"note": {
 				"schedule_delete": "Can't be undone. Its run history is deleted too",
@@ -597,7 +599,6 @@
 			"review": "See what it is",
 			"answer": "Answer",
 			"wider": "Always allow",
-			"again": "Tap again to {{action}}",
 			"retry": "Try again",
 			"count_one": "{{count}} question",
 			"count_other": "{{count}} questions",
@@ -2110,11 +2111,8 @@
 			"notePlaceholder": "Tell the agent what to do instead",
 			"denyWithNote": "Deny with reason",
 			"more": "More",
-			"ellipsis": "{{action}}…",
 			"run": "Run",
 			"allow": "Allow",
-			"sureRun": "Run it",
-			"sureAllow": "Allow it",
 			"readAll": "Show all",
 			"hidden_one": "{{count}} more line",
 			"hidden_other": "{{count}} more lines",
@@ -2132,7 +2130,9 @@
 				"edits_other": "{{who}} wants to edit {{count}} files",
 				"read": "{{who}} wants to read {{name}}",
 				"search": "{{who}} wants to search files",
-				"tool": "{{who}} wants to use {{name}}"
+				"tool": "{{who}} wants to use {{name}}",
+				"wipe": "{{who}} wants to delete {{name}} entirely",
+				"wipes": "{{who}} wants to delete {{count}} folders"
 			},
 			"why": {
 				"critical": "Matches a dangerous command rule. It may not be reversible.",
@@ -2142,16 +2142,13 @@
 			},
 			"verb": {
 				"delete": {
-					"ask": "Delete",
-					"sure": "Delete it"
+					"ask": "Delete"
 				},
 				"pay": {
-					"ask": "Pay",
-					"sure": "Pay now"
+					"ask": "Pay"
 				},
 				"allow": {
-					"ask": "Allow",
-					"sure": "Allow it"
+					"ask": "Allow"
 				}
 			},
 			"grant": {
@@ -2173,6 +2170,14 @@
 			"noteSent": {
 				"failed": "Your reason was sent, but the denial wasn’t: {{reason}}. Try again.",
 				"unsure": "Your reason was sent, but the denial couldn’t be confirmed: {{reason}}. Trying again checks the last result first."
+			},
+			"wipe": {
+				"dirs": "Folders to delete",
+				"own": "Its own computer",
+				"shared": "Shared computer",
+				"self": "This assistant's computer",
+				"noBackup": "Oryn has no backup",
+				"noBackupUnsure": "Oryn has no backup, and could not tell whether this is a repository"
 			}
 		},
 		"declineAsk": "Skip question",
@@ -2296,8 +2301,7 @@
 			"option": {
 				"approve": "Approve",
 				"remember": "Approve and remember",
-				"deny": "Deny",
-				"sure": "Approve it"
+				"deny": "Deny"
 			},
 			"rememberQuote": "“{{text}}”",
 			"rememberSchedule": "Only for this schedule",
@@ -2333,7 +2337,11 @@
 			}
 		},
 		"tipOf": "About {{name}}",
-		"tip": "More info"
+		"tip": "More info",
+		"twice": {
+			"again": "Tap again to {{action}}",
+			"tap": "Tap again"
+		}
 	},
 	"ttsrRule": {
 		"kind": "TTSR rule",

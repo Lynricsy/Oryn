@@ -15,8 +15,9 @@ import {
 import { useTranslation } from "react-i18next";
 import { cardId, type WaitingEntry } from "../../lib/inbox";
 import { type Leaving, useListPresence } from "../../lib/list-presence";
+import { SETTLE_MS } from "../ui/twice";
 import { AskCard } from "./AskCard";
-import { HOLD_MS, SETTLE_MS } from "./AskVerdict";
+import { HOLD_MS } from "./AskVerdict";
 
 const order = (a: WaitingEntry, b: WaitingEntry) =>
 	a.since - b.since || a.key.localeCompare(b.key);

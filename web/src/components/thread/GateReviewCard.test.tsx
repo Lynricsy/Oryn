@@ -2,7 +2,7 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ExtensionUiRequest } from "../../omp/types";
 import { sendAskAnswer } from "../../state/ask-send";
-import { ARM_MS } from "./ApprovalFooter";
+import { SETTLE_MS } from "../ui/twice";
 import { UiRequestCard } from "./UiRequestCard";
 
 vi.mock("../../state/ask-send", async (importOriginal) => ({
@@ -44,17 +44,21 @@ function card(req: ExtensionUiRequest) {
 	return render(<UiRequestCard threadId="T-gate" req={req} queued={0} />);
 }
 
+/** 按钮眼下写着的字：点第二下才出来的那份叠在同一处，不算 */
+const words = (b: Element) => {
+	const copy = b.cloneNode(true) as Element;
+	for (const el of copy.querySelectorAll('[aria-hidden="true"]')) el.remove();
+	return copy.textContent;
+};
 const names = () =>
-	Array.from(
-		document.querySelectorAll("[data-approval-step] button"),
-		(b) => b.textContent,
-	);
+	Array.from(document.querySelectorAll("[data-approval-step] button"), words);
 const click = (name: string) =>
 	fireEvent.click(screen.getByRole("button", { name }));
 /** 过了防误触的那一小段时间 */
 let now = 0;
 const settle = () => {
-	now += ARM_MS + 1;
+	// 也够两下之间要隔的半秒
+	now += SETTLE_MS + 100;
 };
 
 describe("UiRequestCard：守门人卡（M42）", () => {
@@ -90,11 +94,10 @@ describe("UiRequestCard：守门人卡（M42）", () => {
 		expect(sendAskAnswer).not.toHaveBeenCalled();
 		expect(screen.getByRole("dialog")).toHaveTextContent(`「${REMEMBER}」`);
 		expect(screen.getByRole("dialog")).toHaveTextContent("只对这个定时生效");
+		expect(names()).toEqual(["拒绝", "再点一次", "批准"]);
 		settle();
-		click("批准并记住");
+		click("再点一次，批准并记住");
 		answered(REMEMBER);
-		click("返回");
-		settle();
 		click("拒绝");
 		answered("Deny");
 	});
@@ -127,10 +130,10 @@ describe("UiRequestCard：守门人卡（M42）", () => {
 		expect(screen.getByText("底线：付款或签约")).toBeVisible();
 		expect(screen.getByText("高风险")).toBeVisible();
 		settle();
-		click("批准…");
+		click("批准");
 		expect(sendAskAnswer).not.toHaveBeenCalled();
 		settle();
-		click("确认批准");
+		click("再点一次，批准");
 		answered("Approve once");
 	});
 
