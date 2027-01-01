@@ -22,6 +22,7 @@ const HTML = `<form><fieldset><legend>${QUESTION}</legend>${OPTIONS.map(
 interface MockProbe {
 	pendingUi: Map<string, object[]>;
 	ownerQuestions: { open: object[] };
+	languageSettings: { language: string | null };
 }
 
 /** 页内 mock 一建好就只留下这几条待答；不给就不改 mock 自带的。 */
@@ -36,6 +37,9 @@ const seed = (page: Page, threadId: string, ...reqs: object[]) =>
 				get: () => mock,
 				set: (m: MockProbe) => {
 					mock = m;
+					// 演示数据里全局语言是中文，会盖掉用例写进浏览器的
+					const language = localStorage.getItem("oryn.language");
+					if (language) m.languageSettings = { language };
 					if (pending.length === 0) return;
 					if (to === space || "threadId" in (pending[0] ?? {}))
 						m.ownerQuestions.open.splice(
@@ -214,7 +218,7 @@ test("守门人：窗口只有 340 高，拒绝、看全文和批准不用滚就
 	await check("看全文");
 	await card.getByRole("button", { name: "看全文" }).click();
 	await check("拒绝");
-	await check("批准…");
+	await check("批准");
 });
 
 /** 滚轮一格格往下滚，直到这一处整个露出来、点得到；滚不到就一直是 false */
@@ -811,35 +815,30 @@ test("审批的按钮排成几行、草稿又长：整块滚时标题栏一行�
 	await page.goto(`/t/${WORK}`);
 	const tray = page.getByTestId("dock-tray");
 	const card = tray.getByRole("dialog");
-	// 卡片刚出现的一小会儿不接点击，防误触
-	await expect(async () => {
-		await card.getByRole("button", { name: "更多" }).click();
-		await expect(card.getByRole("button", { name: "返回" })).toBeVisible({
-			timeout: 300,
-		});
-	}).toPass();
+	const more = card.getByRole("button", { name: "更多", exact: true });
+	/** 展开或收起「更多」，不滚动；卡片刚出现的一小会儿不接点击，防误触 */
+	const list = (open: boolean) =>
+		expect(async () => {
+			if ((await more.getAttribute("aria-expanded")) !== String(open))
+				await more.evaluate((el) => (el as HTMLElement).click());
+			await expect(more).toHaveAttribute("aria-expanded", String(open), {
+				timeout: 300,
+			});
+		}).toPass();
+	await list(true);
 	await page
 		.getByRole("textbox", { name: "消息" })
 		.fill(LINES.slice(0, 12).join("\n"));
 	await expect(tray).toHaveAttribute("data-cramped", "");
 	expect(await coveredByHead(tray)).toEqual([]);
 
-	// 停在原处换按钮，没有滚动：一行按钮刚好没碰到标题，点「更多」长高叠上去就垫底，返回再撤掉
+	// 停在原处展开、收起，没有滚动：一行按钮刚好没碰到标题，点「更多」长高叠上去就垫底，收起再撤掉
 	const foot = card.locator("[data-card-scroll] ~ *").first();
 	const padded = () =>
 		foot.evaluate(
 			(el) => getComputedStyle(el).backgroundColor !== "rgba(0, 0, 0, 0)",
 		);
-	const swap = (name: string, then: string) =>
-		expect(async () => {
-			await card
-				.getByRole("button", { name, exact: true })
-				.evaluate((el) => (el as HTMLElement).click());
-			await expect(
-				card.getByRole("button", { name: then, exact: true }),
-			).toBeAttached({ timeout: 300 });
-		}).toPass();
-	await swap("返回", "更多");
+	await list(false);
 	await tray.locator("> .dock-body").evaluate((el) => {
 		el.scrollTop = 0;
 		const top = el.querySelector("[data-card-scroll] ~ *");
@@ -849,9 +848,9 @@ test("审批的按钮排成几行、草稿又长：整块滚时标题栏一行�
 			top.getBoundingClientRect().top - head.getBoundingClientRect().bottom - 8;
 	});
 	await expect.poll(padded).toBe(false);
-	await swap("更多", "返回");
+	await list(true);
 	await expect.poll(padded).toBe(true);
-	await swap("返回", "更多");
+	await list(false);
 	await expect.poll(padded).toBe(false);
 	// 窗口矮一点，卡片跟着矮，按钮也会叠上去；同样没有滚动
 	await page.setViewportSize({ width: 853, height: 313 });
@@ -1183,3 +1182,132 @@ test("手机横屏弹出键盘时往上翻：卡片收起后不留空白，输�
 		)
 		.toBe("");
 });
+
+const STILL = {
+	"高风险，旁边有「本会话都允许」": {
+		title:
+			"Allow tool: write\nReason: Restricted folder: ~/keys\nPath: ~/keys/deploy.env\nContent:\nTOKEN=1",
+		options: ["Approve", "Approve write for this session", "Deny"],
+	},
+	命中危险命令规则: {
+		title:
+			"Allow tool: bash\nReason: Critical pattern detected\nCommand: rm -rf ~/build",
+		options: ["Approve", "Deny"],
+	},
+	几种范围: {
+		title: "Allow tool: bash\nCommand: bun run test",
+		options: [
+			"Approve Once",
+			"Approve bash for this session",
+			"Always Approve",
+			"Deny",
+		],
+	},
+};
+for (const [what, rest] of Object.entries(STILL))
+	for (const [language, scale] of [
+		["zh-CN", 1],
+		["zh-CN", 1.5],
+		["en", 1],
+		["en", 1.5],
+	] as const)
+		test(`审批点第一下，按钮都不挪（${what}，${language}，文字 ${scale * 100}%）`, async ({
+			page,
+		}) => {
+			await seed(page, WORK, { ...ui("select", rest), approval: true });
+			// 字号要在页面排版之前就定下，跟主人在设置里调大的一样
+			await page.addInitScript(
+				([l, k]) => {
+					localStorage.setItem("oryn.language", l);
+					// 只留这一件：排着别的时卡头会多一截，和这里量的无关
+					localStorage.removeItem("oryn.mock.resize");
+					const sheet = new CSSStyleSheet();
+					sheet.replaceSync(`html { --text-scale: ${k} !important }`);
+					document.adoptedStyleSheets = [sheet];
+				},
+				[language, scale] as const,
+			);
+			await page.goto(`/t/${WORK}`);
+			const card = page.getByTestId("dock-tray").getByRole("dialog");
+			const row = card.locator(
+				"[data-approval-step] button:not([data-approval-scope] button)",
+			);
+			const boxes = () =>
+				row.evaluateAll((all) =>
+					all.map((b) => {
+						const r = b.getBoundingClientRect();
+						return [r.x, r.y, r.width, r.height].map(
+							(n) => Math.round(n * 2) / 2,
+						);
+					}),
+				);
+			const inside = () =>
+				row.evaluateAll((all) =>
+					all.every((b) => {
+						const r = b.getBoundingClientRect();
+						const c = b.closest("[role=dialog]")?.getBoundingClientRect();
+						// 字有没有伸出按钮
+						const range = document.createRange();
+						range.selectNodeContents(b);
+						const text = range.getBoundingClientRect();
+						return (
+							c !== undefined &&
+							r.left >= c.left &&
+							r.right <= c.right &&
+							text.left >= r.left &&
+							text.right <= r.right &&
+							text.top >= r.top - 1 &&
+							text.bottom <= r.bottom + 1
+						);
+					}),
+				);
+			await expect(row.first()).toHaveText(language === "en" ? "Deny" : "拒绝");
+			await expect(row.first()).toHaveCSS("font-size", `${13 * scale}px`);
+			// 刚打开时页面还在排，卡片也不接点击：等按钮停稳、整行都在屏幕里再量
+			let before: number[][] = [];
+			await expect
+				.poll(
+					async () => {
+						const last = before;
+						before = await boxes();
+						return (
+							JSON.stringify(last) === JSON.stringify(before) &&
+							before.every(
+								([, y = 0, , h = 0]) =>
+									y + h <= (page.viewportSize()?.height ?? 0),
+							)
+						);
+					},
+					{ intervals: [500], timeout: 8000 },
+				)
+				.toBe(true);
+			expect(await inside()).toBe(true);
+			const count = await row.count();
+			let tried = 0;
+			// 除了「拒绝」「说明原因」，每个都点第一下看一遍
+			for (let i = 2; i < count; i++) {
+				const wide = (await row.nth(i).getAttribute("aria-expanded")) !== null;
+				if (!wide && !(await row.nth(i).locator("[aria-hidden=true]").count()))
+					continue; // 点一次就批的
+				await row.nth(i).click();
+				tried++;
+				expect(await boxes()).toEqual(before);
+				if (wide) {
+					const first = card.locator("[data-approval-scope] button").first();
+					const was = await first.boundingBox();
+					await first.click();
+					await expect(first).toHaveAccessibleName(
+						language === "en" ? /^Tap again to / : /^再点一次，/,
+					);
+					expect(await first.boundingBox()).toEqual(was);
+					expect(await boxes()).toEqual(before);
+				}
+				await page.waitForTimeout(250);
+				expect(await boxes()).toEqual(before);
+				expect(await inside()).toBe(true);
+			}
+			expect(tried).toBe(
+				what === "命中危险命令规则" || what === "几种范围" ? 1 : 2,
+			);
+			await expect(card).toBeVisible();
+		});

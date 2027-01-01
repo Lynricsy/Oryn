@@ -1,37 +1,20 @@
 /**
  * 要拿主意的那两个按钮：不做在左，做在右，写的是动作，不写「是 / 否」。
- * 实心的点一次就生效；描边浅底的要点两次（`Act.twice`）：第一下变成「再点一次，……」，{@link ARM_MS} 不点复原，
- * {@link GAP_MS} 以内的第二下不算。要点两次的不接回车；没办成再试也一样点两次。
+ * 实心的点一次就生效；描边浅底的要点两次（`Act.twice`，见 `ui/twice`），没办成再试也一样点两次。
  * 卡刚出现的 {@link SETTLE_MS} 内不接点击：上一张答掉后按钮正好换到手指下面。
  */
-import {
-	type MouseEvent,
-	type ReactNode,
-	useEffect,
-	useRef,
-	useState,
-} from "react";
+import { type MouseEvent, type ReactNode, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { Act, Reply } from "../../lib/ask-view";
 import { Icon } from "../ui/icons";
 import { Button } from "../ui/primitives";
+import { SETTLE_MS, TwiceButton, TwiceRow, useTwice } from "../ui/twice";
 
-export const ARM_MS = 4000;
-const GAP_MS = 500;
-export const SETTLE_MS = 450;
 /** 答完停多久给人看结果，再换下一件或收起 */
 export const HOLD_MS = 760;
 
-const TWICE = {
-	red: {
-		button: "border-err/40! bg-err/6! text-err! hover:bg-err/11!",
-		drain: "bg-err/14",
-	},
-	amber: {
-		button: "border-warn/60! bg-warn/8! text-warn-ink! hover:bg-warn/15!",
-		drain: "bg-warn/22",
-	},
-} as const;
+/** 批准那个按钮在 `useTwice` 里的名字 */
+const APPROVE = "approve";
 
 /** 手机上按钮高 40、两头全圆，两个撑满一行。 */
 export const ASK_BUTTON = "max-sm:h-10 max-sm:rounded-full max-sm:px-4";
@@ -69,36 +52,12 @@ export function AskVerdict({
 	send: (reply: Reply, done: string) => void;
 }): ReactNode {
 	const { t } = useTranslation();
-	const [armed, setArmed] = useState(0);
 	const [wide, setWide] = useState(false);
 	const shown = useRef(performance.now());
 	// 眼前的条数变了：第一下不算数，看清新的再点
-	const { yes } = act;
-	useEffect(() => {
-		void yes;
-		setArmed(0);
-	}, [yes]);
-	useEffect(() => {
-		if (!armed) return;
-		const timer = setTimeout(() => setArmed(0), ARM_MS);
-		return () => clearTimeout(timer);
-	}, [armed]);
+	const { armed, tap } = useTwice(act.yes);
 	const { approve } = act;
 	const again = retry !== undefined && same(retry, approve);
-	// 没办成再来也一样：要点两次的还是两次，不接回车
-	const two = act.twice ? TWICE[act.twice] : undefined;
-	const press = () => {
-		if (!approve) return;
-		if (two && !armed) {
-			navigator.vibrate?.(8);
-			setArmed(performance.now());
-			return;
-		}
-		if (two && performance.now() - armed < GAP_MS) return;
-		setArmed(0);
-		navigator.vibrate?.(14);
-		send(approve, act.done);
-	};
 	const settle = (e: MouseEvent) => {
 		if (performance.now() - shown.current >= SETTLE_MS) return;
 		e.preventDefault();
@@ -109,17 +68,18 @@ export function AskVerdict({
 			{wide && act.more.length > 0 && (
 				<ul className="ask-swap m-0 flex list-none flex-col gap-2 p-0">
 					{act.more.map((m) => (
-						<Wider
+						<TwiceRow
 							key={m.key}
+							armed={armed === m.key}
 							label={m.label}
 							scope={m.scope}
 							disabled={busy !== null}
-							onSure={() => send(m.reply, act.done)}
+							onTap={() => tap(m.key, () => send(m.reply, act.done))}
 						/>
 					))}
 				</ul>
 			)}
-			<div className="ask-acts flex w-full items-center justify-end gap-2">
+			<div className="ask-acts relative flex w-full items-center justify-end gap-2">
 				{approve && act.more.length > 0 && (
 					<button
 						type="button"
@@ -145,112 +105,41 @@ export function AskVerdict({
 				>
 					{act.no}
 				</Button>
-				{approve && (
-					<Button
-						data-approval="approve"
-						data-ask-main={two ? undefined : ""}
-						data-twice={two ? act.twice : undefined}
-						variant={two ? "secondary" : "accent"}
-						disabled={busy !== null && !same(busy, approve)}
-						busy={same(busy, approve)}
-						className={`relative overflow-hidden ${ASK_BUTTON} ${two?.button ?? ""}`}
-						// 第一下以后焦点就在它上面，回车会触发浏览器自带的点击：要点两次的只认点按和空格
-						onKeyDown={
-							two
-								? (e) => {
-										if (e.key === "Enter") e.preventDefault();
-									}
-								: undefined
-						}
-						onClick={press}
-					>
-						{armed > 0 && two && (
-							<span
-								aria-hidden
-								className={`ask-drain absolute inset-0 ${two.drain}`}
-								style={{ animationDuration: `${ARM_MS}ms` }}
-							/>
-						)}
-						{/* 两种字叠在一格里，按钮不跟着变宽 */}
-						<span className="relative grid">
-							<span
-								aria-hidden={armed > 0}
-								className={`col-start-1 row-start-1 inline-flex items-center justify-center transition-opacity duration-150 ${armed ? "opacity-0" : ""}`}
-							>
-								{again ? t("attention.ask.retry") : act.yes}
-								{!two && <AskKey on>↵</AskKey>}
-							</span>
-							{two && (
-								<span
-									aria-hidden={armed === 0}
-									className={`col-start-1 row-start-1 text-center transition-opacity duration-150 ${armed ? "" : "opacity-0"}`}
-								>
-									{t("attention.ask.again", { action: lower(act.yes) })}
-								</span>
-							)}
-						</span>
-					</Button>
-				)}
+				{approve &&
+					(act.twice ? (
+						<TwiceButton
+							data-approval="approve"
+							data-twice={act.twice}
+							tone={act.twice}
+							armed={armed === APPROVE}
+							label={again ? t("attention.ask.retry") : act.yes}
+							action={act.yes}
+							disabled={busy !== null && !same(busy, approve)}
+							busy={same(busy, approve)}
+							className={ASK_BUTTON}
+							onTap={() => tap(APPROVE, () => send(approve, act.done))}
+						/>
+					) : (
+						<Button
+							data-approval="approve"
+							data-ask-main=""
+							variant="accent"
+							disabled={busy !== null && !same(busy, approve)}
+							busy={same(busy, approve)}
+							className={ASK_BUTTON}
+							onClick={() => {
+								navigator.vibrate?.(14);
+								send(approve, act.done);
+							}}
+						>
+							{again ? t("attention.ask.retry") : act.yes}
+							<AskKey on>↵</AskKey>
+						</Button>
+					))}
 			</div>
 		</div>
 	);
 }
 
-/** 接在「再点一次，」后面：英文首字母小写。 */
-const lower = (text: string) => text.charAt(0).toLowerCase() + text.slice(1);
-
 const same = (a: Reply | null | undefined, b: Reply | undefined): boolean =>
 	a != null && b !== undefined && JSON.stringify(a) === JSON.stringify(b);
-
-/** 范围更大的批准（以后都不问）：写清管到哪，也点两次。 */
-function Wider({
-	label,
-	scope,
-	disabled,
-	onSure,
-}: {
-	label: string;
-	scope: string;
-	disabled: boolean;
-	onSure: () => void;
-}): ReactNode {
-	const { t } = useTranslation();
-	const [armed, setArmed] = useState(0);
-	useEffect(() => {
-		if (!armed) return;
-		const timer = setTimeout(() => setArmed(0), ARM_MS);
-		return () => clearTimeout(timer);
-	}, [armed]);
-	return (
-		<li>
-			<button
-				type="button"
-				disabled={disabled}
-				onKeyDown={(e) => {
-					if (e.key === "Enter") e.preventDefault();
-				}}
-				onClick={() => {
-					if (!armed) return setArmed(performance.now());
-					if (performance.now() - armed >= GAP_MS) onSure();
-				}}
-				className={`relative flex min-h-11 w-full flex-col justify-center gap-0.5 overflow-hidden rounded-md border px-3.5 py-2 text-left text-sm transition-colors duration-150 ${armed ? TWICE.amber.button : "border-border hover:bg-hover"}`}
-			>
-				{armed > 0 && (
-					<span
-						aria-hidden
-						className={`ask-drain absolute inset-0 ${TWICE.amber.drain}`}
-						style={{ animationDuration: `${ARM_MS}ms` }}
-					/>
-				)}
-				<span className="relative font-medium">
-					{armed ? t("attention.ask.again", { action: lower(label) }) : label}
-				</span>
-				{scope && (
-					<span className="relative whitespace-pre-wrap break-words text-muted text-xs">
-						{scope}
-					</span>
-				)}
-			</button>
-		</li>
-	);
-}
