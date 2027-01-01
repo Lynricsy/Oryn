@@ -91,7 +91,6 @@ type ompApplier struct {
 
 	mu     sync.Mutex
 	timers map[string]*time.Timer // 层（"" = 全局，否则项目 id）→ 防抖定时器
-	subs   []func(ApplyReport)
 	// requested / applied：每层已接受的写入次数与已下发完成时覆盖到的次数；requested > applied 即「待下发」。
 	requested, applied map[string]uint64
 	last               map[string]OmpApplyState // 每层最近一次下发的结果
@@ -148,13 +147,11 @@ func (s *Service) EnableOmpApply(cfg OmpApplyConfig) error {
 	return nil
 }
 
-// OnOmpApplied 注册下发完成的回调（在下发的后台协程里同步调用）。
+// OnOmpApplied 注册下发完成的回调（在下发的后台协程里同步调用），可早于 EnableOmpApply。
 func (s *Service) OnOmpApplied(fn func(ApplyReport)) {
-	if a := s.ompApplier(); a != nil {
-		a.mu.Lock()
-		a.subs = append(a.subs, fn)
-		a.mu.Unlock()
-	}
+	s.mu.Lock()
+	s.ompSubs = append(s.ompSubs, fn)
+	s.mu.Unlock()
 }
 
 func (s *Service) ompApplier() *ompApplier {
@@ -320,9 +317,9 @@ func (s *Service) applyLayerLocked(ctx context.Context, a *ompApplier, projectID
 	if err := a.save(projectID, files); err != nil {
 		slog.Warn("orbs: 记录已下发的 omp 配置失败", "project", projectID, "err", err)
 	}
-	a.mu.Lock()
-	subs := slices.Clone(a.subs)
-	a.mu.Unlock()
+	s.mu.Lock()
+	subs := s.ompSubs
+	s.mu.Unlock()
 	for _, fn := range subs {
 		fn(rep)
 	}
