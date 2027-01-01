@@ -121,10 +121,30 @@ export const DIFF_CONTEXT_MAX = 200;
 /** 单次 git 请求的上限；超时以 `TimeoutError` 结束（服务端 45s 后回 504）。 */
 export const GIT_REQUEST_TIMEOUT_MS = 30_000;
 
+/**
+ * 调用方的取消信号叠加超时：谁先结束就以谁的原因结束（`AbortError` / `TimeoutError`）。
+ * 不用 `AbortSignal.any`：Safari 17.4 才有，缺了它改动面板与文件面板都打不开。
+ */
+function withTimeout(signal: AbortSignal | undefined, ms: number): AbortSignal {
+	const timeout = AbortSignal.timeout(ms);
+	if (!signal) return timeout;
+	const ctl = new AbortController();
+	for (const source of [signal, timeout]) {
+		if (source.aborted) {
+			ctl.abort(source.reason);
+			break;
+		}
+		source.addEventListener("abort", () => ctl.abort(source.reason), {
+			once: true,
+			signal: ctl.signal,
+		});
+	}
+	return ctl.signal;
+}
+
 /** 调用方的取消信号（面板卸载）叠加请求超时。 */
 export function requestSignal(signal?: AbortSignal): AbortSignal {
-	const timeout = AbortSignal.timeout(GIT_REQUEST_TIMEOUT_MS);
-	return signal ? AbortSignal.any([signal, timeout]) : timeout;
+	return withTimeout(signal, GIT_REQUEST_TIMEOUT_MS);
 }
 
 /** 请求被取消或超时（而不是服务端报错）。 */
@@ -269,8 +289,7 @@ function undoParams({ orbId, threadId }: UndoTarget) {
 }
 
 function undoSignal(signal?: AbortSignal): AbortSignal {
-	const timeout = AbortSignal.timeout(UNDO_REQUEST_TIMEOUT_MS);
-	return signal ? AbortSignal.any([signal, timeout]) : timeout;
+	return withTimeout(signal, UNDO_REQUEST_TIMEOUT_MS);
 }
 
 /** 有快照的各轮与还没恢复的撤回；`undos` 为真时只要后者。不唤醒 orb。 */

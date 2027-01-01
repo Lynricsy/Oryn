@@ -1,5 +1,5 @@
 /**
- * 退化路径：没有 Popover API 的 WebKit（tauri.conf.json 支持 iOS 15 / macOS 12，showPopover 到 Safari 17 才有）。
+ * 退化路径：没有 Popover API 的 WebKit（最低支持 iOS / Safari 16.4，showPopover 到 Safari 17 才有）。
  * ui/Floating 在这里退回 fixed + z-60、留在原层叠树里；挑「对话框里」「隔离的托盘里」「手机下沉卡片里」三种最容易出事的位置验证。
  * 手机上首页模型选择走 Dialog、线程标题菜单不是 Floating，这两项只在桌面跑；手机改测下沉卡片平移时的执行位置下拉。
  */
