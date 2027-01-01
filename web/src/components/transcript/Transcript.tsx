@@ -1705,7 +1705,9 @@ export const Transcript = memo(function Transcript({
 		// 删草稿、收起别的也会让输入坞变矮，那些照常贴底
 		const gone = dockWas.dockLine && !dockLine;
 		if (el && gone && shrunk > 0 && shrunk <= DOCK_LINE) {
-			const rest = el.scrollHeight - el.clientHeight - el.scrollTop;
+			// 正在收的那些马上也要变矮，它们的高度不能算作富余
+			const rest =
+				el.scrollHeight - el.clientHeight - el.scrollTop - folding.current;
 			const short = Math.min(el.scrollTop, shrunk - rest);
 			if (short > 0) setSlack(slack + Math.ceil(short));
 		}
