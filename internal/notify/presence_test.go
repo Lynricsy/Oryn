@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/auth"
 	"github.com/Lynricsy/Oryn/internal/realtime"
 	"github.com/Lynricsy/Oryn/internal/store/db"
@@ -146,6 +147,30 @@ func TestPresenceStateChanges(t *testing.T) {
 			assert.Len(t, f.notifications(), 1)
 		})
 	}
+}
+
+func TestResultReadRetractsNotification(t *testing.T) {
+	f := newFixture(t)
+	id := f.thread("完成")
+	o, err := threadstest.NewOrbs(f.st, "", t.TempDir())
+	require.NoError(t, err)
+	defer o.Close()
+	th := threads.New(threads.Config{}, f.st, o)
+	defer th.Close()
+	th.AddObserver(f.s)
+	f.done(id)
+	require.Len(t, f.notifications(), 1)
+	for _, unread := range []bool{false, true} {
+		_, err := th.Patch(f.ctx, id, apigen.ThreadPatch{Unread: &unread})
+		require.NoError(t, err)
+		f.flush()
+		ns := f.notifications()
+		require.Len(t, ns, 1)
+		require.NotNil(t, ns[0].ReadAt)
+		require.Equal(t, []string{id}, f.out.Reads())
+	}
+	require.Equal(t, "完成 这里", ResultExcerpt("**完成**\n\n[这里](https://example.org)"))
+	require.Len(t, []rune(ResultExcerpt(strings.Repeat("字", 501))), 400)
 }
 
 type presenceTicket struct{}

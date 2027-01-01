@@ -403,6 +403,9 @@ func (s *Service) eventLoop(ctx context.Context) {
 
 // cleanup 删除超过保留期的通知，并重新装载未读集合。
 func (s *Service) cleanup(ctx context.Context) {
+	if err := s.st.Q.PruneThreadResults(ctx, s.cfg.Now().Add(-retention).UnixMilli()); err != nil {
+		slog.Warn("清理过期工作结论失败", "err", err)
+	}
 	n, err := s.st.Q.DeleteNotificationsBefore(ctx, s.cfg.Now().Add(-retention).UnixMilli())
 	if err != nil {
 		slog.Warn("notify: 清理过期通知失败", "err", err)

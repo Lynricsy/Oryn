@@ -440,6 +440,31 @@ func TestOrbTurnUndoProxy(t *testing.T) {
 	assert.Empty(t, e.seen)
 }
 
+func TestOrbGitSnapshotRangeProxy(t *testing.T) {
+	e := newServicesEnv(t)
+	handle := func(w http.ResponseWriter, r *http.Request) {
+		e.seen <- r.URL.RequestURI()
+		WriteJSON(w, http.StatusOK, apigen.GitSnapshotDiff{Reason: new(apigen.GitSnapshotMissing)})
+	}
+	old := e.readyOrbWith(handle, "fs", "git")
+	base := "/api/v1/orbs/" + old + "/git/snapshot-diff?turn=b"
+	for _, id := range []string{old, e.readyOrbWith(handle, "fs")} {
+		res, body := e.do(http.MethodGet, "/api/v1/orbs/"+id+"/git/snapshot-diff?turn=b&from=a")
+		require.Equal(t, http.StatusConflict, res.StatusCode, string(body))
+		assert.Equal(t, "orb_too_old", errCode(t, body))
+		assert.Empty(t, e.seen, "旧 orbd 会忽略 from，不能转发")
+	}
+	res, body := e.do(http.MethodGet, base)
+	require.Equal(t, http.StatusOK, res.StatusCode, string(body))
+	assert.Equal(t, "/git/snapshot-diff?turn=b", <-e.seen)
+
+	orb := e.readyOrbWith(handle, "fs", "git", "snapshot-range")
+	res, body = e.do(http.MethodGet, "/api/v1/orbs/"+orb+"/git/snapshot-diff?turn=b&from=a&path=file")
+	require.Equal(t, http.StatusOK, res.StatusCode, string(body))
+	assert.JSONEq(t, `{"available":false,"reason":"missing"}`, string(body))
+	assert.Equal(t, "/git/snapshot-diff?from=a&path=file&turn=b", <-e.seen)
+}
+
 func TestOrbGitDiffProxy(t *testing.T) {
 	e := newServicesEnv(t)
 	ctx := t.Context()

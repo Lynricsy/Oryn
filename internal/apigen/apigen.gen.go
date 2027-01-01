@@ -7751,6 +7751,54 @@ func (e ThreadRefStatus) Valid() bool {
 	}
 }
 
+// Defines values for ThreadResultFileStatus.
+const (
+	ThreadResultFileAdded      ThreadResultFileStatus = "added"
+	ThreadResultFileCopied     ThreadResultFileStatus = "copied"
+	ThreadResultFileDeleted    ThreadResultFileStatus = "deleted"
+	ThreadResultFileModified   ThreadResultFileStatus = "modified"
+	ThreadResultFileRenamed    ThreadResultFileStatus = "renamed"
+	ThreadResultFileTypechange ThreadResultFileStatus = "typechange"
+)
+
+// Valid indicates whether the value is a known member of the ThreadResultFileStatus enum.
+func (e ThreadResultFileStatus) Valid() bool {
+	switch e {
+	case ThreadResultFileAdded:
+		return true
+	case ThreadResultFileCopied:
+		return true
+	case ThreadResultFileDeleted:
+		return true
+	case ThreadResultFileModified:
+		return true
+	case ThreadResultFileRenamed:
+		return true
+	case ThreadResultFileTypechange:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ThreadResultOutcome.
+const (
+	ThreadResultCompleted ThreadResultOutcome = "completed"
+	ThreadResultStopped   ThreadResultOutcome = "stopped"
+)
+
+// Valid indicates whether the value is a known member of the ThreadResultOutcome enum.
+func (e ThreadResultOutcome) Valid() bool {
+	switch e {
+	case ThreadResultCompleted:
+		return true
+	case ThreadResultStopped:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ThreadReviewReason.
 const (
 	ThreadReviewReasonAgent       ThreadReviewReason = "agent"
@@ -9758,6 +9806,21 @@ const (
 func (e WsServerTermResizedType) Valid() bool {
 	switch e {
 	case TermResized:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for WsServerThreadResultChangedType.
+const (
+	WsServerThreadResultChangedTypeThreadResultChanged WsServerThreadResultChangedType = "thread_result.changed"
+)
+
+// Valid indicates whether the value is a known member of the WsServerThreadResultChangedType enum.
+func (e WsServerThreadResultChangedType) Valid() bool {
+	switch e {
+	case WsServerThreadResultChangedTypeThreadResultChanged:
 		return true
 	default:
 		return false
@@ -26439,6 +26502,109 @@ type ThreadRefsResolveResult struct {
 	Refs []ThreadRef `json:"refs"`
 }
 
+// ThreadResult defines model for ThreadResult.
+type ThreadResult struct {
+	// Changes 这次活动的净改动，主仓库与关联仓库合计；没改文件时三项都是 0
+	Changes *ThreadResultChanges `json:"changes,omitempty"`
+
+	// ChangesPending 还在取改动。为假而没有 `changes` 就是取不到，界面不留空位、不写「未知」
+	ChangesPending bool `json:"changesPending"`
+
+	// Excerpt 结论开头的纯文本（去掉 Markdown 标记、压成一段，最多 400 字符）；没说话就停下的为空串
+	Excerpt string `json:"excerpt"`
+
+	// FinishedAt UTC 毫秒时间戳
+	FinishedAt TimestampMs `json:"finishedAt"`
+
+	// Outcome `completed` 自己做完；`stopped` 被停下（包括还在准备就停下）。保留本次活动里已经说完的答复和能确认的改动
+	Outcome ThreadResultOutcome `json:"outcome"`
+
+	// ThreadID `T-<uuidv7>`
+	//
+	// Example: T-01932f6e-8d1a-7c3b-9f2e-0123456789ab
+	ThreadID ThreadID `json:"threadId"`
+}
+
+// ThreadResultChanges 这次活动的净改动，主仓库与关联仓库合计；没改文件时三项都是 0
+type ThreadResultChanges struct {
+	// Additions 新增行数；二进制与过大的文件不计
+	Additions int `json:"additions"`
+
+	// AtLeast 某个仓库改动的文件多到列不全，三项都是下限；否则省略
+	AtLeast   *bool `json:"atLeast,omitempty"`
+	Deletions int   `json:"deletions"`
+	Files     int   `json:"files"`
+}
+
+// ThreadResultDetail defines model for ThreadResultDetail.
+type ThreadResultDetail struct {
+	// Changes 这次活动的净改动，主仓库与关联仓库合计；没改文件时三项都是 0
+	Changes *ThreadResultChanges `json:"changes,omitempty"`
+
+	// ChangesPending 同 `ThreadResult`
+	ChangesPending bool `json:"changesPending"`
+
+	// Files 改过的文件，主仓库在前，仓库内按路径排；最多 500 个，少于 `changes.files` 就是没存全。取不到改动时省略
+	Files []ThreadResultFile `json:"files,omitempty"`
+
+	// FinishedAt 没有记录、从对话里现取的省略
+	FinishedAt *TimestampMs `json:"finishedAt,omitempty"`
+
+	// Outcome `completed` 自己做完；`stopped` 被停下（包括还在准备就停下）。保留本次活动里已经说完的答复和能确认的改动
+	Outcome ThreadResultOutcome `json:"outcome"`
+
+	// Range 环境醒着时看某个文件的具体改动：`getOrbGitSnapshotDiff` 的 `from` 与 `turn`。`from` 与 `to` 相同时不必带 `from`
+	Range *struct {
+		From string `json:"from"`
+		To   string `json:"to"`
+	} `json:"range,omitempty"`
+
+	// Replies 这次活动里说完的答复，按时间顺序，全文
+	Replies []ThreadResultReply `json:"replies"`
+
+	// ThreadID `T-<uuidv7>`
+	//
+	// Example: T-01932f6e-8d1a-7c3b-9f2e-0123456789ab
+	ThreadID ThreadID `json:"threadId"`
+}
+
+// ThreadResultFile defines model for ThreadResultFile.
+type ThreadResultFile struct {
+	Additions *int `json:"additions,omitempty"`
+	Binary    bool `json:"binary"`
+	Deletions *int `json:"deletions,omitempty"`
+
+	// Mount 关联仓库的挂载名；主仓库省略
+	Mount   *string `json:"mount,omitempty"`
+	OldPath *string `json:"oldPath,omitempty"`
+
+	// Path 仓库内相对路径
+	Path   string                 `json:"path"`
+	Status ThreadResultFileStatus `json:"status"`
+}
+
+// ThreadResultFileStatus defines model for ThreadResultFile.Status.
+type ThreadResultFileStatus string
+
+// ThreadResultList defines model for ThreadResultList.
+type ThreadResultList struct {
+	Results []ThreadResult `json:"results"`
+}
+
+// ThreadResultOutcome `completed` 自己做完；`stopped` 被停下（包括还在准备就停下）。保留本次活动里已经说完的答复和能确认的改动
+type ThreadResultOutcome string
+
+// ThreadResultReply defines model for ThreadResultReply.
+type ThreadResultReply struct {
+	EntryID string `json:"entryId"`
+
+	// Supplement 结论之后的补充（如顾问提醒后追加的一句）
+	Supplement bool `json:"supplement"`
+
+	// Text Markdown 原文，不截断
+	Text string `json:"text"`
+}
+
 // ThreadReview defines model for ThreadReview.
 type ThreadReview struct {
 	// Activity `checking`：查的那边正在做什么
@@ -28585,6 +28751,18 @@ type WsServerTermResized struct {
 // WsServerTermResizedType defines model for WsServerTermResized.Type.
 type WsServerTermResizedType string
 
+// WsServerThreadResultChanged 某条线程最近一次做完的记录变了（记下结论、取到改动、作废）；发给全部私有连接。客户端让摘要列表失效（合并 1 秒内的），WS 每次重新 open 后失效一次
+type WsServerThreadResultChanged struct {
+	// ThreadID `T-<uuidv7>`
+	//
+	// Example: T-01932f6e-8d1a-7c3b-9f2e-0123456789ab
+	ThreadID ThreadID                        `json:"threadId"`
+	Type     WsServerThreadResultChangedType `json:"type"`
+}
+
+// WsServerThreadResultChangedType defines model for WsServerThreadResultChanged.Type.
+type WsServerThreadResultChangedType string
+
 // WsServerThreadSnapshot `sub` 后的首条消息
 type WsServerThreadSnapshot struct {
 	// Agent 线程实时缓冲（只含未被条目覆盖的部分）
@@ -29751,6 +29929,10 @@ type GetOrbGitSnapshotDiffParams struct {
 
 	// Turn 本轮首条用户消息的 entryId
 	Turn string `form:"turn" json:"turn"`
+
+	// From 从更早的哪一轮算起（那一轮首条用户消息的 entryId），比较它的起拍树与 `turn` 的收拍树；省略 = 只看 `turn` 这一轮。
+	// 排在 `turn` 之后 → 400。需要 orbd 有 hello 特性 `snapshot-range`，没有 → 409 `orb_too_old`
+	From *string `form:"from,omitempty" json:"from,omitempty"`
 
 	// Path 仓库内相对路径；省略时列出改动文件，提供时返回该文件的 diff
 	Path *string `form:"path,omitempty" json:"path,omitempty"`
@@ -34304,6 +34486,40 @@ func (t *WsServerMessage) MergeWsServerOwnerQuestionsChanged(v WsServerOwnerQues
 	return err
 }
 
+// AsWsServerThreadResultChanged returns the union data inside the WsServerMessage as a WsServerThreadResultChanged
+func (t WsServerMessage) AsWsServerThreadResultChanged() (WsServerThreadResultChanged, error) {
+	var body WsServerThreadResultChanged
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromWsServerThreadResultChanged overwrites any union data inside the WsServerMessage as the provided WsServerThreadResultChanged
+func (t *WsServerMessage) FromWsServerThreadResultChanged(v WsServerThreadResultChanged) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"thread_result.changed"}`))
+	t.union = b
+	return err
+}
+
+// MergeWsServerThreadResultChanged performs a merge with any union data inside the WsServerMessage, using the provided WsServerThreadResultChanged
+func (t *WsServerMessage) MergeWsServerThreadResultChanged(v WsServerThreadResultChanged) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"thread_result.changed"}`))
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
 // AsWsServerProjectLinksChanged returns the union data inside the WsServerMessage as a WsServerProjectLinksChanged
 func (t WsServerMessage) AsWsServerProjectLinksChanged() (WsServerProjectLinksChanged, error) {
 	var body WsServerProjectLinksChanged
@@ -34788,6 +35004,8 @@ func (t WsServerMessage) ValueByDiscriminator() (interface{}, error) {
 		return t.AsWsServerTermResized()
 	case "thread.snapshot":
 		return t.AsWsServerThreadSnapshot()
+	case "thread_result.changed":
+		return t.AsWsServerThreadResultChanged()
 	case "transcript.reset":
 		return t.AsWsServerTranscriptReset()
 	case "ui.resolved":
@@ -36798,6 +37016,9 @@ type ServerInterface interface {
 	// ExportUsageRecords 用量明细导出（CSV，每个请求一行；单次 ≤500000 行，超出 → 400 `range_too_large`）
 	// (GET /api/v1/stats/usage/records)
 	ExportUsageRecords(w http.ResponseWriter, r *http.Request, params ExportUsageRecordsParams)
+	// ListThreadResults 做完、还没看的线程各做了什么
+	// (GET /api/v1/thread-results)
+	ListThreadResults(w http.ResponseWriter, r *http.Request)
 	// ListThreads 线程列表
 	// (GET /api/v1/threads)
 	ListThreads(w http.ResponseWriter, r *http.Request, params ListThreadsParams)
@@ -36945,6 +37166,9 @@ type ServerInterface interface {
 	// ResolveThreadRefs 按该线程的可见性批量解析 agent 回复里的 `oryn://` 控制面引用（M51）
 	// (POST /api/v1/threads/{id}/refs/resolve)
 	ResolveThreadRefs(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
+	// GetThreadResult 最近一次做完的完整结论与改过的文件
+	// (GET /api/v1/threads/{id}/result)
+	GetThreadResult(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
 	// GetThreadReview 这件事做和查的每一步，带用时与花费
 	// (GET /api/v1/threads/{id}/review)
 	GetThreadReview(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
@@ -40824,6 +41048,12 @@ func (_ Unimplemented) ExportUsageRecords(w http.ResponseWriter, r *http.Request
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// ListThreadResults 做完、还没看的线程各做了什么
+// (GET /api/v1/thread-results)
+func (_ Unimplemented) ListThreadResults(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // ListThreads 线程列表
 // (GET /api/v1/threads)
 func (_ Unimplemented) ListThreads(w http.ResponseWriter, r *http.Request, params ListThreadsParams) {
@@ -41115,6 +41345,12 @@ func (_ Unimplemented) GetThreadOutline(w http.ResponseWriter, r *http.Request, 
 // ResolveThreadRefs 按该线程的可见性批量解析 agent 回复里的 `oryn://` 控制面引用（M51）
 // (POST /api/v1/threads/{id}/refs/resolve)
 func (_ Unimplemented) ResolveThreadRefs(w http.ResponseWriter, r *http.Request, id ThreadIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetThreadResult 最近一次做完的完整结论与改过的文件
+// (GET /api/v1/threads/{id}/result)
+func (_ Unimplemented) GetThreadResult(w http.ResponseWriter, r *http.Request, id ThreadIDPath) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -51282,6 +51518,19 @@ func (siw *ServerInterfaceWrapper) GetOrbGitSnapshotDiff(w http.ResponseWriter, 
 		return
 	}
 
+	// ------------- Optional query parameter "from" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "from", r.URL.Query(), &params.From, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "from"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "from", Err: err})
+		}
+		return
+	}
+
 	// ------------- Optional query parameter "path" -------------
 
 	err = runtime.BindQueryParameterWithOptions("form", true, false, "path", r.URL.Query(), &params.Path, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
@@ -60400,6 +60649,20 @@ func (siw *ServerInterfaceWrapper) ExportUsageRecords(w http.ResponseWriter, r *
 	handler.ServeHTTP(w, r)
 }
 
+// ListThreadResults operation middleware
+func (siw *ServerInterfaceWrapper) ListThreadResults(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListThreadResults(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListThreads operation middleware
 func (siw *ServerInterfaceWrapper) ListThreads(w http.ResponseWriter, r *http.Request) {
 
@@ -62336,6 +62599,32 @@ func (siw *ServerInterfaceWrapper) ResolveThreadRefs(w http.ResponseWriter, r *h
 	handler.ServeHTTP(w, r)
 }
 
+// GetThreadResult operation middleware
+func (siw *ServerInterfaceWrapper) GetThreadResult(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ThreadIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetThreadResult(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetThreadReview operation middleware
 func (siw *ServerInterfaceWrapper) GetThreadReview(w http.ResponseWriter, r *http.Request) {
 
@@ -63882,6 +64171,12 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/threads/{id}/export", wrapper.ExportThread)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/thread-results", wrapper.ListThreadResults)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/threads/{id}/result", wrapper.GetThreadResult)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/threads/{id}/checks", wrapper.ListThreadChecks)

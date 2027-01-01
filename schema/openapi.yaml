@@ -3026,6 +3026,38 @@ paths:
               schema: { $ref: '#/components/schemas/ThreadExportConflict' }
         default: { $ref: '#/components/responses/Error' }
 
+  /api/v1/thread-results:
+    get:
+      tags: [threads]
+      operationId: listThreadResults
+      summary: 做完、还没看的线程各做了什么
+      description: |
+        收件箱「做完的」一次取回：空闲、未读、没归档的工作线程，每条最近一次做完的摘要，新的在前，最多 500 条。
+        不唤醒环境，不读对话条目。没有记录的线程（上线前做完的、刚做完还没记好的）不在列表里。
+      responses:
+        '200':
+          description: 摘要
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ThreadResultList' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/threads/{id}/result:
+    parameters:
+      - { $ref: '#/components/parameters/ThreadIdPath' }
+    get:
+      tags: [threads]
+      operationId: getThreadResult
+      summary: 最近一次做完的完整结论与改过的文件
+      description: |
+        不唤醒环境。有记录时按记录取，线程又开始跑或正在等主人回答时给的是上一次做完的结论；没有记录而线程空闲时从当前分支取最后一轮的答复，不带 `changes` 与 `files`。
+        两样都没有（从没做完过、正在跑、不是工作线程）→ 404 `no_result`。
+      responses:
+        '200':
+          description: 结论与改动
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ThreadResultDetail' }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/threads/{id}/checks:
     parameters:
       - { $ref: '#/components/parameters/ThreadIdPath' }
@@ -3889,6 +3921,12 @@ paths:
           in: query
           required: true
           description: 本轮首条用户消息的 entryId
+          schema: { type: string, pattern: '^[a-zA-Z0-9_-]{1,128}$' }
+        - name: from
+          in: query
+          description: |
+            从更早的哪一轮算起（那一轮首条用户消息的 entryId），比较它的起拍树与 `turn` 的收拍树；省略 = 只看 `turn` 这一轮。
+            排在 `turn` 之后 → 400。需要 orbd 有 hello 特性 `snapshot-range`，没有 → 409 `orb_too_old`
           schema: { type: string, pattern: '^[a-zA-Z0-9_-]{1,128}$' }
         - name: path
           in: query
@@ -26196,6 +26234,91 @@ components:
         questions:
           type: array
           items: { $ref: '#/components/schemas/OwnerQuestion' }
+    ThreadResultOutcome:
+      type: string
+      enum: [completed, stopped]
+      x-enum-varnames: [ThreadResultCompleted, ThreadResultStopped]
+      description: '`completed` 自己做完；`stopped` 被停下（包括还在准备就停下）。保留本次活动里已经说完的答复和能确认的改动'
+    ThreadResultChanges:
+      type: object
+      required: [files, additions, deletions]
+      description: 这次活动的净改动，主仓库与关联仓库合计；没改文件时三项都是 0
+      properties:
+        files: { type: integer }
+        additions: { type: integer, description: 新增行数；二进制与过大的文件不计 }
+        deletions: { type: integer }
+        atLeast: { type: boolean, description: 某个仓库改动的文件多到列不全，三项都是下限；否则省略 }
+    ThreadResult:
+      type: object
+      required: [threadId, outcome, finishedAt, excerpt, changesPending]
+      properties:
+        threadId: { $ref: '#/components/schemas/ThreadId' }
+        outcome: { $ref: '#/components/schemas/ThreadResultOutcome' }
+        finishedAt: { $ref: '#/components/schemas/TimestampMs' }
+        excerpt:
+          type: string
+          description: 结论开头的纯文本（去掉 Markdown 标记、压成一段，最多 400 字符）；没说话就停下的为空串
+        changes: { $ref: '#/components/schemas/ThreadResultChanges' }
+        changesPending:
+          type: boolean
+          description: 还在取改动。为假而没有 `changes` 就是取不到，界面不留空位、不写「未知」
+    ThreadResultList:
+      type: object
+      required: [results]
+      properties:
+        results:
+          type: array
+          maxItems: 500
+          items: { $ref: '#/components/schemas/ThreadResult' }
+    ThreadResultReply:
+      type: object
+      required: [entryId, text, supplement]
+      properties:
+        entryId: { type: string }
+        text: { type: string, description: Markdown 原文，不截断 }
+        supplement: { type: boolean, description: 结论之后的补充（如顾问提醒后追加的一句） }
+    ThreadResultFile:
+      type: object
+      required: [path, status, binary]
+      properties:
+        mount: { type: string, description: 关联仓库的挂载名；主仓库省略 }
+        path: { type: string, description: 仓库内相对路径 }
+        oldPath: { type: string }
+        status:
+          type: string
+          enum: [added, modified, deleted, renamed, copied, typechange]
+          x-enum-varnames: [ThreadResultFileAdded, ThreadResultFileModified, ThreadResultFileDeleted, ThreadResultFileRenamed, ThreadResultFileCopied, ThreadResultFileTypechange]
+        additions: { type: integer }
+        deletions: { type: integer }
+        binary: { type: boolean }
+    ThreadResultDetail:
+      type: object
+      required: [threadId, outcome, replies, changesPending]
+      properties:
+        threadId: { $ref: '#/components/schemas/ThreadId' }
+        outcome: { $ref: '#/components/schemas/ThreadResultOutcome' }
+        finishedAt:
+          allOf:
+            - $ref: '#/components/schemas/TimestampMs'
+          description: 没有记录、从对话里现取的省略
+        replies:
+          type: array
+          description: 这次活动里说完的答复，按时间顺序，全文
+          items: { $ref: '#/components/schemas/ThreadResultReply' }
+        changes: { $ref: '#/components/schemas/ThreadResultChanges' }
+        changesPending: { type: boolean, description: 同 `ThreadResult` }
+        files:
+          type: array
+          maxItems: 500
+          description: 改过的文件，主仓库在前，仓库内按路径排；最多 500 个，少于 `changes.files` 就是没存全。取不到改动时省略
+          items: { $ref: '#/components/schemas/ThreadResultFile' }
+        range:
+          type: object
+          required: [from, to]
+          description: 环境醒着时看某个文件的具体改动：`getOrbGitSnapshotDiff` 的 `from` 与 `turn`。`from` 与 `to` 相同时不必带 `from`
+          properties:
+            from: { type: string }
+            to: { type: string }
     OwnerQuestionAnswer:
       type: object
       required: [threadId]
@@ -29720,6 +29843,7 @@ components:
         - $ref: '#/components/schemas/WsServerProjectTodosChanged'
         - $ref: '#/components/schemas/WsServerSpaceNotesChanged'
         - $ref: '#/components/schemas/WsServerOwnerQuestionsChanged'
+        - $ref: '#/components/schemas/WsServerThreadResultChanged'
         - $ref: '#/components/schemas/WsServerProjectLinksChanged'
         - $ref: '#/components/schemas/WsServerWorkItemsChanged'
         - $ref: '#/components/schemas/WsServerMainTurnTitle'
@@ -29775,6 +29899,7 @@ components:
           project_todos.changed: '#/components/schemas/WsServerProjectTodosChanged'
           space_notes.changed: '#/components/schemas/WsServerSpaceNotesChanged'
           owner_questions.changed: '#/components/schemas/WsServerOwnerQuestionsChanged'
+          thread_result.changed: '#/components/schemas/WsServerThreadResultChanged'
           project_links.changed: '#/components/schemas/WsServerProjectLinksChanged'
           work_items.changed: '#/components/schemas/WsServerWorkItemsChanged'
           main.turn_title: '#/components/schemas/WsServerMainTurnTitle'
@@ -30278,6 +30403,13 @@ components:
       required: [type, threadId]
       properties:
         type: { type: string, enum: [owner_questions.changed], x-enum-varnames: [WsServerOwnerQuestionsChangedTypeOwnerQuestionsChanged] }
+        threadId: { $ref: '#/components/schemas/ThreadId' }
+    WsServerThreadResultChanged:
+      type: object
+      description: 某条线程最近一次做完的记录变了（记下结论、取到改动、作废）；发给全部私有连接。客户端让摘要列表失效（合并 1 秒内的），WS 每次重新 open 后失效一次
+      required: [type, threadId]
+      properties:
+        type: { type: string, enum: [thread_result.changed], x-enum-varnames: [WsServerThreadResultChangedTypeThreadResultChanged] }
         threadId: { $ref: '#/components/schemas/ThreadId' }
     WsServerProjectLinksChanged:
       type: object

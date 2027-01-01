@@ -2635,6 +2635,29 @@ type ThreadReport struct {
 	ReportedAt  *int64 `json:"reportedAt"`
 }
 
+type ThreadResult struct {
+	ThreadID     string  `json:"threadId"`
+	Outcome      string  `json:"outcome"`
+	FinishedAt   int64   `json:"finishedAt"`
+	FromSeq      int64   `json:"fromSeq"`
+	EndSeq       int64   `json:"endSeq"`
+	FromTurn     *string `json:"fromTurn"`
+	ToTurn       *string `json:"toTurn"`
+	Excerpt      string  `json:"excerpt"`
+	ChangesState string  `json:"changesState"`
+	Changes      *string `json:"changes"`
+	Files        *string `json:"files"`
+	ActiveFrom   *int64  `json:"activeFrom"`
+	ActiveAfter  *string `json:"activeAfter"`
+	CollectAfter *string `json:"collectAfter"`
+	ActiveAuto   bool    `json:"activeAuto"`
+	CollectAt    *int64  `json:"collectAt"`
+	CollectFrom  *int64  `json:"collectFrom"`
+	Expected     *string `json:"expected"`
+	Stopped      bool    `json:"stopped"`
+	CheckQuiet   bool    `json:"checkQuiet"`
+}
+
 type ThreadReview struct {
 	ThreadID      string `json:"threadId"`
 	Enabled       bool   `json:"enabled"`
