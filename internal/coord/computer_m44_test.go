@@ -60,6 +60,13 @@ func TestComputerBindingResolve(t *testing.T) {
 	assert.Equal(t, "orb_comp", got, "主 Bot 仍用共享电脑")
 	assert.Equal(t, 2, m.count(string(apigen.MethodComputerStart)), "工具定义按电脑各取一次")
 	require.False(t, e.call(conv, "computer_bash", `{"command":"id"}`, true).IsError, "独立电脑的工具定义已缓存")
+	var label any
+	for _, d := range e.c.computerDefs(e.ctx, own) {
+		if d["name"] == "computer_bash" {
+			label = d["label"]
+		}
+	}
+	assert.Equal(t, "computer_bash · "+own, label)
 
 	_, err = e.c.SetComputerBinding(e.ctx, b.ID, bots.ComputerNone)
 	require.NoError(t, err)

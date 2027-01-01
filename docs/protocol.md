@@ -2364,6 +2364,9 @@ Docker 与 Firecracker 的 orb 一直用建它时镜像里的 orbd，唤醒不�
 
 - 请求头 `X-Oryn-Workdir`：控制面经 `fs` 流转发文件 / 改动请求时，若请求带 `thread` 且该线程有 `cwd`，就以此头把工作目录转给 orbd。runner 形态必填：缺失 → 400 `workdir_required`；不在 `--dir` 或已登记 worktree 之内 → 403 `dir_not_served`；否则路径范围（`userPath` 等）、`/fs/roots` 与 git 面板的缺省根都改为该目录（`..` 与符号链接逃逸被拒）。普通 orb 不变（范围仍是 `$HOME`）。`.oryn` 的写保护仍按真实 `$HOME`。
 - runner 形态：`/sync/*`、`/services/*` 回 404。
+- Runner 启动线程时在登录环境和线程环境之后写 `ORYN_RUNNER=1`、`ORYN_RUNNER_WORKDIR=<线程 cwd>`；普通 orb 不传这两个标识。Core 据此保护工作根，工作树和当前 Git 根按工作目录及上级覆盖。
+- 助手和 Bot 的 `computer_bash` 定义用已有 `label` 携带 `computer_bash · shared` 或 `computer_bash · <独立电脑 id>`，供删除审批标明机器。对 `~/workspace` 下未知的直属目录，主会话通过已启用的 `computer_read` 发只读检查（独立调用编号，参数 `{"orynWorkspaceRepos":["目录名"]}`）。电脑执行器按 `read` 权限只检查各目录的 `.git` 文件或目录，不执行 shell，按原顺序回 `details.repositories` 布尔数组。超时、权限不足、旧执行器不识别或结果无效，都按未确认发起审批；只有批准后才转发原命令。
+- `bash`、`terminal`、`computer_bash` 的整目录删除审批在 `Reason: Critical pattern detected` 后、命令或参数前固定有一行 `Workspace deletion: <本地化提示>`。通知摘要只显示提示，推送与 Telegram 另附命令或参数；原始帧和 `quickAnswer.question` 保留头部供客户端识别，不能从正文提取同名前缀。
 
 ### REST（C3）
 

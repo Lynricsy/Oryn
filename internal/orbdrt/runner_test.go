@@ -403,7 +403,10 @@ func TestRunnerAgentStartCwd(t *testing.T) {
 	start := func(cwd, sessionDir string) error {
 		return f.cp.call(t, "agent.start", apigen.LinkCtlAgentStartParams{
 			ThreadID: thread1, Cwd: cwd, SessionDir: sessionDir,
-			Env: map[string]string{"FAKEOMP_DUMP_DIR": dump, "PI_CONFIG_DIR": ".omp", "ORYN_ISOLATE_USER_SOURCES": "0"}, InitFrames: initFrames(thread1),
+			Env: map[string]string{
+				"FAKEOMP_DUMP_DIR": dump, "PI_CONFIG_DIR": ".omp", "ORYN_ISOLATE_USER_SOURCES": "0",
+				"ORYN_RUNNER": "0", "ORYN_RUNNER_WORKDIR": f.outside,
+			}, InitFrames: initFrames(thread1),
 		}, nil)
 	}
 	assert.Equal(t, CodeDirNotServed, ctlCode(start("", "")))
@@ -430,6 +433,7 @@ func TestRunnerAgentStartCwd(t *testing.T) {
 	assert.Equal(t, 1, strings.Count(strings.Join(rec.Args, "\x00"), "\x00-e\x00"), "只加载一个扩展")
 	assert.Equal(t, orbsock.RunnerPath(f.home), rec.Env["ORYN_ARTIFACT_SOCK"])
 	assert.Equal(t, "1", rec.Env["ORYN_RUNNER"])
+	assert.Equal(t, f.work, rec.Env["ORYN_RUNNER_WORKDIR"])
 	assert.Equal(t, f.home, rec.Env["HOME"])
 	for _, k := range []string{"ORYN_ORB", "ORYN_ORB_ID", "ORYN_RUNNER_TOKEN", "ORYN_ORB_TOKEN", "PI_CODING_AGENT_DIR", "PI_PROFILE"} {
 		envtest.Absent(t, rec.Env, k)

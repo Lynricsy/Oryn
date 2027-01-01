@@ -141,6 +141,9 @@ func parse(frame json.RawMessage, l Labels) plan {
 	switch r.Method {
 	case "select":
 		pl.prompt = Prompt{Title: oneLine(r.Title), Options: r.Options, Supported: true}
+		if warning, detail, ok := workspaceDeletion(r.Title); ok {
+			pl.prompt.Title, pl.prompt.Body = warning, detail
+		}
 		pl.answer = func(opt int, _ string) any { return valueAnswer{r.Options[opt]} }
 	case "confirm":
 		if l.Yes == "" {
@@ -695,6 +698,28 @@ func partialApproval(text string) bool {
 }
 
 const toolApproval = "Allow tool: "
+
+// 只认紧跟在高风险原因之后的固定行。命令、参数、终端输出中同名的行仍是原文。
+func workspaceDeletion(title string) (warning, detail string, ok bool) {
+	head, rest, ok := strings.Cut(title, "\n")
+	if !ok || (head != "Allow tool: bash" && head != "Allow tool: terminal" && head != "Allow tool: computer_bash") {
+		return "", "", false
+	}
+	rest, ok = strings.CutPrefix(rest, "Reason: Critical pattern detected\nWorkspace deletion: ")
+	if !ok {
+		return "", "", false
+	}
+	warning, detail, ok = strings.Cut(rest, "\n")
+	return warning, detail, ok && warning != ""
+}
+
+// DisplayText 用于纯文本通知；站内快答保留 Text 原文供网页识别审批和区分命令。
+func (c Choice) DisplayText() string {
+	if warning, detail, ok := workspaceDeletion(c.Text); ok {
+		return warning + "\n" + detail
+	}
+	return c.Text
+}
 
 // Approval 报告请求是要主人点头的（工具审批、确认、守门人卡），不是选择题。
 func (c Choice) Approval() bool {
