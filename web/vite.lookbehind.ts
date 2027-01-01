@@ -11,7 +11,7 @@ const LOOKBEHIND = /\(\?<[=!]/;
 
 /** 只在运行时拼、并且认不得时有退路或只影响自己那个功能的；字面量不在放行之列。 */
 const RUNTIME_OK = [
-	// 构造失败时退回不带断言的写法
+	// 构造失败时退回不带断言的写法（marked 的判断见 `keepMarkedProbe`）
 	/\/node_modules\/(?:yaml|marked)\//,
 	// 只在导出 Word、画 elk 布局的 mermaid 图时用到
 	/\/node_modules\/(?:docx|elkjs|mermaid)\//,
@@ -42,6 +42,31 @@ export function findLookbehind(code: string): "literal" | "string" | null {
 		stack.push(...Object.values(node));
 	}
 	return found;
+}
+
+/**
+ * `marked` 先试着构造一个向后断言，不行就用旧写法；但压缩器认为 `!!new RegExp(…)` 恒为真，把判断折叠成了 `true`，
+ * 旧 Safari 上改写草稿的编辑器因此加载失败。换成要真正执行才有结果的写法。
+ */
+export function keepMarkedProbe(): Plugin {
+	const probe = 'return!!new RegExp("(?<=1)(?<!1)")';
+	return {
+		name: "oryn-keep-marked-probe",
+		apply: "build",
+		transform(code, id) {
+			if (!/\/node_modules\/marked\/lib\/marked\.esm\.js$/.test(id))
+				return null;
+			if (!code.includes(probe))
+				this.error("marked 判断向后断言的写法变了，核对后更新 keepMarkedProbe");
+			return {
+				code: code.replace(
+					probe,
+					'return new RegExp("(?<=1)(?<!1)").test("1")===!1',
+				),
+				map: null,
+			};
+		},
+	};
 }
 
 export function rejectLookbehind(): Plugin {
