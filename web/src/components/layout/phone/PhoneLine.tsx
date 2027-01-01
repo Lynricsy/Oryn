@@ -223,15 +223,15 @@ export function PhoneLine({
 	const { t, i18n } = useTranslation();
 	const face = useThreadFace(thread);
 	const waits = thread.state === "awaiting_input";
+	const d = formatUptime(
+		Math.max(0, now - thread.stateChangedAt),
+		i18n.language,
+	);
+	const long = t("attention.waited", { d });
 	const when =
 		time ??
 		(waits
-			? t("sidebar.waited", {
-					d: formatUptime(
-						Math.max(0, now - thread.stateChangedAt),
-						i18n.language,
-					),
-				})
+			? t("sidebar.waited", { d })
 			: formatRelative(activityOf(thread), now));
 	return (
 		<>
@@ -246,15 +246,21 @@ export function PhoneLine({
 			>
 				<span className="ps-l1">
 					<span className="ps-ti">{title}</span>
-					<span aria-hidden className="ps-time" data-time={when} />
+					<span
+						aria-hidden
+						className="ps-time"
+						data-time={when}
+						{...(waits ? { title: long } : {})}
+					/>
+					{waits && <span className="sr-only">{long}</span>}
 				</span>
 				<span className="ps-l2">
-					{say ? (
+					{say || waits ? (
 						<span
 							className="ps-tx"
 							{...(waits ? { "data-waiting-for": "" } : { "data-failure": "" })}
 						>
-							{say}
+							{say || t("sidebar.asking")}
 						</span>
 					) : (
 						<span
@@ -313,10 +319,13 @@ export function Rest({
 	open,
 	label,
 	minis,
+	push,
 	onToggle,
 }: {
 	open: boolean;
 	label: string;
+	/** 收着的里面有几条还没推送 */
+	push?: string;
 	minis?: ReactNode;
 	onToggle: () => void;
 }): ReactNode {
@@ -333,6 +342,12 @@ export function Rest({
 			</span>
 			{label}
 			<Icon name={open ? "chevronUp" : "chevronDown"} size={14} aria-hidden />
+			{push && (
+				<span className="ps-held">
+					<Icon name="upload" size={13} aria-hidden />
+					{push}
+				</span>
+			)}
 		</button>
 	);
 }

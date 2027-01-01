@@ -585,6 +585,10 @@
 	color: var(--accent-ink);
 	background: color-mix(in oklab, var(--brand) 13%, transparent);
 }
+.ps-jumps [data-k="push"] s {
+	color: var(--caution-ink);
+	background: color-mix(in oklab, var(--caution) 14%, transparent);
+}
 .ps-jumps [data-k="err"] s {
 	color: var(--bad-ink);
 	background: color-mix(in oklab, var(--bad) 12%, transparent);
@@ -645,6 +649,14 @@
 }
 .ps-rest:active {
 	background: var(--ps-press);
+}
+.ps-held {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	margin-left: auto;
+	font-weight: 600;
+	color: var(--caution-ink);
 }
 .ps-minis {
 	flex: none;
@@ -861,14 +873,22 @@
 	gap: 9px;
 	min-width: 0;
 }
-.ps-logo b {
-	font: 600 1.4375rem / 1 var(--font-display);
-	letter-spacing: -0.01em;
+/* 放不下时整个字标换到第二行，被裁掉，只剩图标 */
+.ps-logo {
+	flex-wrap: wrap;
+	align-content: flex-start;
+	height: 2.5rem;
+	overflow: hidden;
 }
-@media (width <= 22.5rem) {
-	.ps-logo b {
-		display: none;
-	}
+.ps-logo::before {
+	content: "";
+	width: 0;
+	height: 2.5rem;
+	margin-right: -9px;
+}
+.ps-logo b {
+	font-size: 1.5rem;
+	line-height: 1.6;
 }
 .ps-chip {
 	display: grid;
@@ -1008,24 +1028,26 @@
 .ps[data-land] {
 	flex-direction: row;
 	padding: 0;
+	--ps-gut: 8px;
 	--ps-nav: 0px;
 	--ps-nb: 0px;
 }
+/* 宽度省给右边的对话 */
 .ps[data-land] .ps-main {
 	min-width: 0;
-	margin-left: 66px;
+	margin-left: 60px;
 }
 .ps[data-land] .ps-nav {
-	inset: 8px auto 8px 8px;
-	width: 58px;
+	inset: 8px auto 8px 6px;
+	width: 54px;
 }
 .ps[data-land] .ps-bar {
 	grid-template: repeat(4, 1fr) / 1fr;
 	height: 100%;
-	border-radius: 29px;
+	border-radius: 27px;
 }
 .ps[data-land] .ps-bar button {
-	border-radius: 24px;
+	border-radius: 22px;
 }
 .ps[data-land] .ps-bar b {
 	font-size: 10px;
@@ -1039,7 +1061,7 @@
 }
 
 /* ---------- 减少动效：跟全站设置走 ---------- */
-:root[data-motion="reduced"] .ps-row[data-flash] {
+:root[data-motion="reduce"] .ps-row[data-flash] {
 	animation: none;
 	background: color-mix(in oklab, var(--brand) 17%, var(--ps-card));
 }

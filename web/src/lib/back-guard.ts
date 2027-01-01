@@ -89,21 +89,22 @@ export function replaceGonePage(
 		return;
 	}
 	swapping = true;
-	window.addEventListener(
-		"popstate",
-		() => {
-			// 排在路由自己的处理之后
-			setTimeout(() => {
-				navigate(to, { replace: true });
-				window.history.pushState(
-					{ ...(window.history.state ?? {}), [SIDEBAR_MARK]: true },
-					"",
-				);
-				swapping = false;
-			});
-		},
-		{ once: true },
-	);
+	const land = () => {
+		clearTimeout(late);
+		window.removeEventListener("popstate", land);
+		// 排在路由自己的处理之后
+		setTimeout(() => {
+			navigate(to, { replace: true });
+			window.history.pushState(
+				{ ...(window.history.state ?? {}), [SIDEBAR_MARK]: true },
+				"",
+			);
+			swapping = false;
+		});
+	};
+	// 浏览器没真的退（前面没有记录、被别的导航顶掉）：照样换页，不让返回键一直收不了侧栏
+	const late = setTimeout(land, 1000);
+	window.addEventListener("popstate", land);
 	window.history.back();
 }
 

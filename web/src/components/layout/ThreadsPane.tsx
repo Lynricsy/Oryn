@@ -395,9 +395,12 @@ export const ThreadRow = memo(function ThreadRow({
 	time,
 	project,
 	inbox,
+	ask,
 }: {
 	/** 在「需要你」里：只写问题，不挂审查行 */
 	inbox?: boolean;
+	/** 已经知道它在问什么；缺省从通知里找 */
+	ask?: string;
 	thread: Thread;
 	/** 父线程 id → 子线程；每一层都从这里取，fork 再 fork 的后代逐级缩进 */
 	childMap?: ReadonlyMap<string, Thread[]>;
@@ -445,11 +448,11 @@ export const ThreadRow = memo(function ThreadRow({
 	const phone = useContext(PhoneLook) && depth === 0;
 	/** 挂在下面的子 agent、子线程从哪里缩进：手机的大行按它的图标对齐 */
 	const under = phone ? PHONE_DEPTH : depth;
-	const asking = waiting
-		? asked
+	const asking = !waiting
+		? undefined
+		: asked
 			? plainSnippet(asked.text).text
-			: question
-		: undefined;
+			: question || (ask && plainSnippet(ask).text);
 	const row = phone ? (
 		<ThreadLink thread={thread} depth={depth} phone t={t}>
 			<PhoneLine

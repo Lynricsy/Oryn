@@ -314,7 +314,8 @@
 			"wait": "{{count}} waiting",
 			"err": "{{count}} failed",
 			"run": "{{count}} running",
-			"new": "{{count}} new"
+			"new": "{{count}} new",
+			"push": "{{count}} unpushed"
 		},
 		"jumpTo": "Go to {{label}}",
 		"restCount": "{{count}} more",
@@ -331,7 +332,8 @@
 		"chat": "Chat",
 		"back": "Back",
 		"newThreadShort": "New",
-		"waited": "{{d}}"
+		"waited": "{{d}}",
+		"asking": "Waiting for your answer"
 	},
 	"hoverCard": {
 		"project": "Project",

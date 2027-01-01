@@ -9,7 +9,6 @@ import {
 	type ReactNode,
 	type RefObject,
 	useCallback,
-	useContext,
 	useLayoutEffect,
 	useMemo,
 	useRef,
@@ -30,12 +29,12 @@ import {
 } from "../../../lib/inbox";
 import { motionAllowed } from "../../../lib/motion";
 import { plainSnippet } from "../../../lib/plain-snippet";
-import { isCoordinatorThread } from "../../../lib/thread-kind";
 import { parseTitleCard } from "../../../lib/title";
+import { workAlert } from "../../../lib/work-state";
 import { archiveThreads } from "../../../state/archive";
 import { openShellDialog } from "../../../state/shell-dialog";
 import { useIndex } from "../../../state/stores";
-import { uiStore, useUi } from "../../../state/ui";
+import { uiStore, useSidebarShown, useUi } from "../../../state/ui";
 import { AskFace, useAskWho, useWhoKeys } from "../../attention/ask-who";
 import { openQuickAnswer } from "../../attention/QuickAnswerOverlay";
 import { useWaitingQueue } from "../../attention/waiting-queue";
@@ -94,6 +93,7 @@ const AskRow = memo(function AskRow({
 	const who = useAskWho(entry);
 	const href = useIndex((s) => waitingEntryHref(entry, s.threads));
 	const say = askLine(askViewOf(entry, t, now)).text;
+	const d = formatUptime(Math.max(0, now - entry.since), i18n.language);
 	return (
 		<div className="ps-row" data-row={entry.key}>
 			<Link to={href} className="ps-line" onClick={closeOnCompact}>
@@ -107,10 +107,10 @@ const AskRow = memo(function AskRow({
 						<span
 							aria-hidden
 							className="ps-time"
-							data-time={t("sidebar.waited", {
-								d: formatUptime(Math.max(0, now - entry.since), i18n.language),
-							})}
+							data-time={t("sidebar.waited", { d })}
+							title={t("attention.waited", { d })}
 						/>
+						<span className="sr-only">{t("attention.waited", { d })}</span>
 					</span>
 					<span className="ps-l2">
 						<span className="ps-tx" data-waiting-for="">
@@ -179,7 +179,14 @@ export function PhoneInbox({
 				shown.map((e) =>
 					e.thread ? (
 						<div key={e.key} className="ps-row" data-row={e.thread.id}>
-							<ThreadRow thread={e.thread} now={now} inbox />
+							<ThreadRow
+								thread={e.thread}
+								now={now}
+								inbox
+								{...(e.input
+									? { ask: askLine(askViewOf(e, t, now)).text }
+									: {})}
+							/>
 						</div>
 					) : (
 						<AskRow key={e.key} entry={e} now={now} />
@@ -199,7 +206,7 @@ export function PhoneInbox({
 // ---------- 块 ----------
 
 interface Jump {
-	key: "wait" | "err" | "run" | "new";
+	key: "wait" | "err" | "run" | "new" | "push";
 	label: string;
 	ids: readonly string[];
 }
@@ -212,7 +219,7 @@ function Jumps({
 }: {
 	list: readonly Jump[];
 	total: number;
-	onJump: (ids: readonly string[], inside: boolean) => void;
+	onJump: (to: Jump) => void;
 }): ReactNode {
 	const { t } = useTranslation();
 	const box = useRef<HTMLSpanElement>(null);
@@ -262,7 +269,7 @@ function Jumps({
 					type="button"
 					data-k={j.key}
 					aria-label={t("sidebar.jumpTo", { label: j.label })}
-					onClick={() => onJump(j.ids, j.key === "run" || j.key === "new")}
+					onClick={() => onJump(j)}
 				>
 					<s>{j.label}</s>
 				</button>
@@ -372,6 +379,28 @@ const PHONE_RUN_DEPTH = 3.5;
 
 type JumpTo = (ids: readonly string[], block?: string) => void;
 
+/** 空闲了，有提交还没推送。 */
+const unpushed = (th: Thread) => workAlert(th.state, th) === "push";
+
+/**
+ * 侧栏开着时，已经露出来的行不收回、不换位置，开着的块也不自己合上：主人正在翻，手底下的行不能没了。下次打开时重排。
+ */
+function useSteady() {
+	const shown = useSidebarShown();
+	const kept = useRef({
+		/** 露出来过的 */
+		rows: new Set<string>(),
+		/** 块里全部线程，按打开时的先后 */
+		order: new Set<string>(),
+		open: false,
+		shown,
+	});
+	if (shown && !kept.current.shown)
+		kept.current = { rows: new Set(), order: new Set(), open: false, shown };
+	kept.current.shown = shown;
+	return { kept: kept.current, shown };
+}
+
 /** 一块：头上是图标、名字、几件事的数和展开的箭头，下面是线程。有协调者的，点名字进空间；没有的点名字也是展开、收起。 */
 function Block({
 	id,
@@ -383,7 +412,6 @@ function Block({
 	waiting,
 	errors,
 	stackNames,
-	byId,
 	childMap,
 	now,
 	projectOf,
@@ -399,7 +427,6 @@ function Block({
 	waiting: { count: number; ids: readonly string[] };
 	errors: readonly string[];
 	stackNames: ReadonlyMap<string, string>;
-	byId: Readonly<Record<string, Thread>>;
 	childMap: SidebarGroups["children"];
 	now: number;
 	projectOf?: (th: Thread) => Project | undefined;
@@ -412,14 +439,34 @@ function Block({
 	const more = useUi((s) => Boolean(s.expandedSections[id]));
 	const threads = section?.threads ?? [];
 	const stacks = section?.stacks ?? [];
+	const { kept, shown } = useSteady();
 	// 等你的和出错的已经列在最上面
-	const own = threads.filter((th) => !needsYou(th.state));
-	const first = own.filter(
-		(th) => live(th, rollupState(th, childMap)) || th.id === openId,
+	const listed = threads.filter(
+		(th) => !needsYou(th.state) || kept.rows.has(th.id),
 	);
-	const later = own.filter((th) => !first.includes(th));
+	const byId = new Map(listed.map((th) => [th.id, th]));
+	const own = [
+		...[...kept.order].flatMap((key) => byId.get(key) ?? []),
+		...listed.filter((th) => !kept.order.has(th.id)),
+	];
+	const first = own.filter(
+		(th) =>
+			kept.rows.has(th.id) ||
+			// 「其余」已经点开：新开始跑的留在原处，不往上搬
+			(!more && live(th, rollupState(th, childMap))) ||
+			th.id === openId,
+	);
+	const rest = own.filter((th) => !first.includes(th));
+	const held = rest.filter(unpushed);
+	const later = [...held, ...rest.filter((th) => !held.includes(th))];
+	const flat = first.length === 0 || later.length <= 1;
 	const busyStacks = stacks.some((s) => s.threads.some((th) => live(th)));
-	const open = set ?? (first.length > 0 || busyStacks);
+	const open = set ?? (first.length > 0 || busyStacks || kept.open);
+	if (shown && open) {
+		kept.open = true;
+		for (const th of own) kept.order.add(th.id);
+		for (const th of flat ? own : first) kept.rows.add(th.id);
+	}
 	const some = own.length + stacks.length > 0;
 	const running = own.filter((th) => th.state === "working");
 	const unseen = own.filter((th) => th.unread && th.state === "idle");
@@ -443,6 +490,14 @@ function Block({
 		"sidebar.n.new",
 		unseen.length,
 		unseen.map((th) => th.id),
+	);
+	// 开着时写在「其余 N 条」那行
+	const away = open ? [] : own.filter(unpushed);
+	add(
+		"push",
+		"sidebar.n.push",
+		away.length,
+		away.map((th) => th.id),
 	);
 	const toggle = () => uiStore.getState().setBlock(id, !open);
 	const row = (th: Thread) => (
@@ -473,7 +528,6 @@ function Block({
 			</b>
 		</>
 	);
-	void byId;
 	return (
 		<section
 			className="ps-bl"
@@ -503,7 +557,12 @@ function Block({
 				<Jumps
 					list={jumps}
 					total={threads.length + stacks.length}
-					onJump={(ids, inside) => onJump(ids, inside ? id : undefined)}
+					onJump={({ key, ids }) => {
+						// 没推送的平时收在「其余」里
+						if (key === "push" && !flat && !more)
+							uiStore.getState().toggleSectionRows(id);
+						onJump(ids, key === "wait" || key === "err" ? undefined : id);
+					}}
 				/>
 				{some && (
 					<button
@@ -535,7 +594,7 @@ function Block({
 							</div>
 						))}
 						{first.map(row)}
-						{first.length === 0 || later.length <= 1 ? (
+						{flat ? (
 							later.map(row)
 						) : (
 							<>
@@ -547,6 +606,9 @@ function Block({
 											? t("sidebar.showFewer")
 											: t("sidebar.restCount", { count: later.length })
 									}
+									{...(held.length > 0 && !more
+										? { push: t("sidebar.n.push", { count: held.length }) }
+										: {})}
 									minis={later.slice(0, 2).map((th) => {
 										const { icon } = parseTitleCard(th.title);
 										return (
@@ -784,7 +846,6 @@ const Blocks = memo(function Blocks({
 	const pinned = groups.pinned.filter((th) => !needsYou(th.state));
 	const shared = {
 		stackNames,
-		byId: threads,
 		childMap: groups.children,
 		now,
 		onJump: jump,
@@ -933,5 +994,3 @@ const Blocks = memo(function Blocks({
 		</div>
 	);
 });
-
-export { isCoordinatorThread, useContext };

@@ -210,6 +210,8 @@ export const PhoneSidebar = memo(function PhoneSidebar({
 }): ReactNode {
 	const { t } = useTranslation();
 	const navigate = useNavigate();
+	// 正停在新建页：右边那颗「新线程」去的就是这里，不再放「＋」
+	const fresh = useLocation().pathname === "/" && !land;
 	// iPhone Duo 的竖栏里已经有这四项
 	const rail = useRail() !== null;
 	return (
@@ -223,7 +225,7 @@ export const PhoneSidebar = memo(function PhoneSidebar({
 				<header className="ps-top">
 					<span className="ps-logo">
 						<BrandMark size={22} />
-						<b>Oryn</b>
+						<b className="wordmark">Oryn</b>
 					</span>
 					<button
 						type="button"
@@ -235,17 +237,19 @@ export const PhoneSidebar = memo(function PhoneSidebar({
 						<Icon name="search" size={21} aria-hidden />
 					</button>
 					<NotificationBell phone />
-					<button
-						type="button"
-						className="ps-ib ps-new"
-						aria-label={t("sidebar.newThread")}
-						onClick={() => {
-							close();
-							navigate("/");
-						}}
-					>
-						<Icon name="plus" size={20} aria-hidden />
-					</button>
+					{!fresh && (
+						<button
+							type="button"
+							className="ps-ib ps-new"
+							aria-label={t("sidebar.newThread")}
+							onClick={() => {
+								close();
+								navigate("/");
+							}}
+						>
+							<Icon name="plus" size={20} aria-hidden />
+						</button>
+					)}
 					{land ? (
 						<button
 							type="button"

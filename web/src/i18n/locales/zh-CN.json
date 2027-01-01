@@ -314,7 +314,8 @@
 			"wait": "{{count}} 等你",
 			"err": "{{count}} 出错",
 			"run": "{{count}} 在跑",
-			"new": "{{count}} 没看"
+			"new": "{{count}} 没看",
+			"push": "{{count}} 条没推送"
 		},
 		"jumpTo": "跳到{{label}}",
 		"restCount": "其余 {{count}} 条",
@@ -331,7 +332,8 @@
 		"chat": "对话",
 		"back": "返回",
 		"newThreadShort": "新线程",
-		"waited": "已等 {{d}}"
+		"waited": "已等 {{d}}",
+		"asking": "在等你回答"
 	},
 	"hoverCard": {
 		"project": "项目",

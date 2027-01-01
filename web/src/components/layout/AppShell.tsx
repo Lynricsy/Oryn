@@ -688,11 +688,11 @@ function Shell(): ReactNode {
 				<div
 					inert={!shown}
 					data-sidebar={shown ? "shown" : "collapsed"}
-					className={`h-full shrink-0 max-[600px]:hidden transition-[width,margin-right] duration-[260ms] ease-out ${shown ? `${land ? "w-[calc(24rem+max(0.5rem,var(--safe-left)))]" : "w-64 lg:w-72"} ${expanded ? "mr-2" : ""}` : "mr-0 w-0"}`}
+					className={`h-full shrink-0 max-[600px]:hidden transition-[width,margin-right] duration-[260ms] ease-out ${shown ? `${land ? "w-[calc(19rem+max(0.5rem,var(--safe-left)))]" : "w-64 lg:w-72"} ${expanded ? "mr-2" : ""}` : "mr-0 w-0"}`}
 				>
 					{/* 只动 translate、不动 opacity（opacity<1 会让玻璃的模糊在收起途中失效，见下面抽屉的注释）；多移出左侧外边距（含左安全区），完全藏住 */}
 					<div
-						className={`h-full transition-[translate] duration-[260ms] ease-out ${land ? "w-[calc(24rem+max(0.5rem,var(--safe-left)))]" : "w-64 lg:w-72"} ${
+						className={`h-full transition-[translate] duration-[260ms] ease-out ${land ? "w-[calc(19rem+max(0.5rem,var(--safe-left)))]" : "w-64 lg:w-72"} ${
 							expanded
 								? ""
 								: "pt-[max(0.5rem,var(--safe-top))] pr-2 pb-[max(0.5rem,var(--safe-bottom))] pl-[max(0.5rem,var(--safe-left))]"
