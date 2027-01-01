@@ -432,6 +432,70 @@ test("收起途中状态行正好撤走：点的那一行也不动", async ({ pa
 	expect(got.moved).toBeLessThanOrEqual(1);
 });
 
+test("思考还没收完，这一轮就停下了：答复照样贴着底，「已完成」按时撤走", async ({
+	page,
+}) => {
+	// 慢的机器上收起要走好几秒：回合停下、过程收成一行时，前面的思考还在收
+	await page.evaluate(() => {
+		const animate = Element.prototype.animate;
+		Element.prototype.animate = function (...args) {
+			const run = animate.apply(this, args);
+			run.playbackRate = 0.03;
+			return run;
+		};
+	});
+	await page.waitForFunction(() => "__orynMock" in globalThis);
+	await page.evaluate(() => {
+		interface Mock {
+			runLongTurn(id: string): Promise<void>;
+			runToolSteps(id: string, steps: unknown[], ask: boolean): Promise<void>;
+			runTextReply(id: string, text: string): Promise<void>;
+		}
+		const mock = (globalThis as unknown as { __orynMock: Mock }).__orynMock;
+		const step = (thinking: string, lines: number) => ({
+			thinking,
+			name: "bash",
+			args: {
+				command: Array.from({ length: lines }, (_, i) => `echo ${i}`).join(
+					"\n",
+				),
+				i: "跑检查",
+			},
+			result: {
+				content: [{ type: "text", text: "ok" }],
+				details: { exitCode: 0 },
+			},
+		});
+		mock.runLongTurn = async (id) => {
+			await mock.runToolSteps(
+				id,
+				[step("先看退避。", 4), step("再看补拉。", 1), step("最后看测试。", 1)],
+				false,
+			);
+			await mock.runTextReply(
+				id,
+				[1, 2, 3, 4].map((n) => `答复第 ${n} 段：两处都已调整。`).join("\n\n"),
+			);
+		};
+	});
+	await say(page, "长回合", 10);
+	await expect(transcript(page)).toContainText("答复第 4 段", {
+		timeout: 20_000,
+	});
+	await expect
+		.poll(
+			() =>
+				transcript(page).evaluate((el) =>
+					Math.abs(el.scrollHeight - el.scrollTop - el.clientHeight),
+				),
+			{ timeout: 15_000 },
+		)
+		.toBeLessThanOrEqual(1);
+	await expect(page.locator('[data-status="done"]')).toHaveCount(0, {
+		timeout: 10_000,
+	});
+});
+
 test("跑着时点开一段：后面的思考自己收起、再来几屏，点开的不被推走", async ({
 	page,
 }) => {
