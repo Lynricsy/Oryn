@@ -216,6 +216,42 @@ describe("EditPanel", () => {
 		expect(screen.getByTestId("edit-status").textContent).toBe("");
 	});
 
+	it("原文还没取到就写：写的并进原文再保存，原文里的换行照旧", async () => {
+		const p = sel({
+			src: offsetOf("<p"),
+			tag: "p",
+			text: "很长的一段 & 文字 第二行",
+			textOnly: true,
+		});
+		panel({ selection: p });
+		const text = screen.getByTestId<HTMLTextAreaElement>("edit-text");
+		expect(text.disabled).toBe(false);
+		fireEvent.change(text, {
+			target: { value: "很长的一段 & 文字 第二行，接着写" },
+		});
+		await act(() => vi.advanceTimersByTimeAsync(0));
+		expect(text.value).toBe("很长的一段 & 文字\n第二行，接着写");
+		await idle();
+		expect(editBodies).toMatchObject([
+			{ text: "很长的一段 & 文字\n第二行，接着写" },
+		]);
+	});
+
+	it("页面给的文字可能不全时，取到原文才能写", async () => {
+		const p = sel({
+			src: offsetOf("<p"),
+			tag: "p",
+			text: "很长的一段",
+			textCut: true,
+			textOnly: true,
+		});
+		panel({ selection: p });
+		const text = screen.getByTestId<HTMLTextAreaElement>("edit-text");
+		expect(text.disabled).toBe(true);
+		await act(() => vi.advanceTimersByTimeAsync(0));
+		expect(text.disabled).toBe(false);
+	});
+
 	it("文字框填完整原文（解码实体）；改文字预览并随样式一起保存", async () => {
 		const p = sel({
 			src: offsetOf("<p"),
@@ -225,9 +261,7 @@ describe("EditPanel", () => {
 		});
 		panel({ selection: p });
 		const text = screen.getByTestId("edit-text") as HTMLTextAreaElement;
-		expect(text.disabled).toBe(true);
 		await act(() => vi.advanceTimersByTimeAsync(0));
-		expect(text.disabled).toBe(false);
 		expect(text.value).toBe("很长的一段 & 文字\n第二行");
 
 		fireEvent.change(text, { target: { value: "新文字 <b>" } });
@@ -277,11 +311,37 @@ describe("EditPanel", () => {
 		);
 	});
 
+	it("原文还没取到就写、面板这时重建：写的字在新面板里，取到后照存", async () => {
+		const title = sel({ textOnly: true });
+		const { rerender, props } = panel({ selection: title });
+		const field = () => screen.getByTestId<HTMLTextAreaElement>("edit-text");
+		fireEvent.change(field(), { target: { value: "标题，刚写的" } });
+		rerender(<EditPanel key="new" {...props} selection={title} />);
+		expect(field().value).toBe("标题，刚写的");
+		await idle();
+		expect(field().value).toBe("标题，刚写的");
+		expect(editBodies.map((b) => b.text)).toEqual(["标题，刚写的"]);
+	});
+
+	it("原文还没取到就写、随即换到别的元素：照样存进原来那个", async () => {
+		const title = sel({ textOnly: true });
+		const { rerender, props } = panel({ selection: title });
+		fireEvent.change(screen.getByTestId("edit-text"), {
+			target: { value: "标题，刚写的" },
+		});
+		const other = sel({ src: offsetOf("<p"), tag: "p" });
+		rerender(<EditPanel {...props} selection={other} />);
+		await idle();
+		expect(editBodies.map((b) => [b.offset, b.text])).toEqual([
+			[title.src, "标题，刚写的"],
+		]);
+	});
+
 	it("新面板先挂上、旧面板才卸载：刚打的字在新面板里", async () => {
 		const title = sel({ textOnly: true });
 		const { rerender, props } = panel({ selection: title });
 		const field = () => screen.getByTestId<HTMLTextAreaElement>("edit-text");
-		await vi.waitFor(() => expect(field()).toBeEnabled());
+		await act(() => vi.advanceTimersByTimeAsync(0));
 		fireEvent.change(field(), { target: { value: "标题，刚写的" } });
 		fireEvent.change(screen.getByTestId("edit-color"), {
 			target: { value: "#ff0000" },

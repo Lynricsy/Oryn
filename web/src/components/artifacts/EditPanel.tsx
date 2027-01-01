@@ -16,9 +16,10 @@
 
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import type {
-	PageSelection,
-	ParentMessageBody,
+import {
+	type PageSelection,
+	type ParentMessageBody,
+	SELECTION_TEXT_CHARS,
 } from "../../../sandbox/runtime/messages";
 import { fetchArtifactFileBytes } from "../../api/artifact-queries";
 import {
@@ -44,7 +45,7 @@ import {
 	TextInput,
 	tabClass,
 } from "../ui/primitives";
-import { decodeEntities } from "./edit-landed";
+import { decodeEntities, mergeTyped } from "./edit-landed";
 import {
 	awaitsReply,
 	contentOf,
@@ -335,7 +336,8 @@ function UnsavedItem({
 }
 
 type TextState =
-	| { kind: "loading" }
+	/** 正在取原文；`typed` 是这期间写的 */
+	| { kind: "loading"; typed: string | undefined }
 	| { kind: "ready"; value: string }
 	| { kind: "unavailable" };
 
@@ -370,6 +372,16 @@ function ElementFormGate(props: ElementFormProps): ReactNode {
 	);
 }
 
+/** 原文还没取到时写的字，按元素记：取到后并进原文；面板这时重建也接得上。 */
+const early = new Map<string, string>();
+
+const earlyKey = (artifactId: string, at: ElementRef) =>
+	[artifactId, at.version, at.path, at.offset].join("\n");
+
+/** 页面回报的文字可能不全。 */
+const isPartial = (sel: PageSelection) =>
+	sel.textCut === true || [...sel.text].length >= SELECTION_TEXT_CHARS;
+
 /** 一个元素的编辑表单；换元素 = 换 key 重建（卸载时把没保存的改动立即保存到原来的元素）。 */
 function ElementForm({
 	artifactId,
@@ -382,16 +394,18 @@ function ElementForm({
 	const [initial] = useState(() => ({
 		at: rebase(artifactId, el),
 		change: unsavedChange(artifactId, el),
+		excerpt: selection.text,
 	}));
 	const [raw, setRaw] = useState(() =>
 		initialRaw(selection.style, initial.change?.style),
 	);
+	const key = earlyKey(artifactId, initial.at);
 	const [text, setText] = useState<TextState>(() =>
 		!selection.textOnly
 			? { kind: "unavailable" }
 			: initial.change?.text !== undefined
 				? { kind: "ready", value: initial.change.text }
-				: { kind: "loading" },
+				: { kind: "loading", typed: early.get(key) },
 	);
 	const composing = useRef(false);
 	const tooLong = text.kind === "ready" && !validEditText(text.value);
@@ -419,13 +433,26 @@ function ElementForm({
 		const { version, path, offset, tag } = initial.at;
 		fetchArtifactFileBytes(artifactId, version, path).then(
 			(bytes) => {
-				if (!alive) return;
 				const src = sourceTextAt(bytes, offset, tag);
-				setText(
-					src === null
-						? { kind: "unavailable" }
-						: { kind: "ready", value: decodeEntities(src) },
-				);
+				if (src === null) {
+					if (alive) setText({ kind: "unavailable" });
+					return;
+				}
+				const now = live.current;
+				const source = decodeEntities(src);
+				const typed = early.get(key);
+				early.delete(key);
+				let value = unsavedChange(artifactId, now.el)?.text ?? source;
+				if (typed !== undefined) {
+					value = mergeTyped(source, initial.excerpt, typed);
+					// 组字中的拼音等上屏再存
+					if (!composing.current || !alive)
+						writeElement(artifactId, now.el, { text: value });
+					if (validEditText(value)) preview(now.post, { text: value });
+					// 已经换到别的元素：和离开时一样立即保存
+					if (!alive) leaveElement(artifactId, now.el);
+				}
+				if (alive) setText({ kind: "ready", value });
 			},
 			() => {
 				if (alive) setText({ kind: "unavailable" });
@@ -434,7 +461,7 @@ function ElementForm({
 		return () => {
 			alive = false;
 		};
-	}, [artifactId, initial, loading]);
+	}, [artifactId, initial, key, loading]);
 
 	const change = (prop: EditableProp, value: string) => {
 		setRaw((r) => ({ ...r, [prop]: value }));
@@ -446,6 +473,11 @@ function ElementForm({
 	};
 
 	const changeText = (value: string) => {
+		if (loading) {
+			early.set(key, value);
+			setText({ kind: "loading", typed: value });
+			return;
+		}
 		setText({ kind: "ready", value });
 		// 组字中的拼音不是要保存的内容，等上屏
 		if (!composing.current) writeElement(artifactId, el, { text: value });
@@ -521,8 +553,15 @@ function ElementForm({
 					<TextArea
 						data-testid="edit-text"
 						rows={3}
-						disabled={text.kind !== "ready"}
-						value={text.kind === "ready" ? text.value : selection.text}
+						// 摘录不全的长文字等原文来了才能写；全的先写着，不然点进来接着打的字会丢
+						disabled={
+							text.kind === "unavailable" || (loading && isPartial(selection))
+						}
+						value={
+							text.kind === "ready"
+								? text.value
+								: ((loading ? text.typed : undefined) ?? selection.text)
+						}
 						aria-invalid={tooLong || undefined}
 						onChange={(e) => changeText(e.target.value)}
 						onCompositionStart={() => {

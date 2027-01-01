@@ -140,6 +140,40 @@ for (const cause of ["自己改的存上了", "对面改了内容"])
 		await expect(field(page)).toHaveValue("第三条前后");
 	});
 
+test("点中第 3 条后原文还没取到就点进文字框接着打：字都留下并存上", async ({
+	page,
+}) => {
+	const doc = await open(page);
+	const third = await pointOf(page, 2);
+	await page.evaluate(() => {
+		const real = window.fetch;
+		const gate = Promise.withResolvers<void>();
+		window.fetch = async (...args) => {
+			const url = args[0] instanceof Request ? args[0].url : String(args[0]);
+			// 面板按版本取原文
+			if (url.includes("version=")) await gate.promise;
+			return real(...args);
+		};
+		Object.assign(window, { letSource: gate.resolve });
+	});
+	await hit(page, third);
+	await expect(field(page)).toHaveValue("第三条");
+	const box = await field(page).boundingBox();
+	if (!box) throw new Error("没有文字框");
+	await hit(page, [box.x + box.width / 2, box.y + 20]);
+	await expect(field(page)).toBeFocused();
+	await page.keyboard.press("End");
+	await page.keyboard.type("前");
+	await page.evaluate("letSource()");
+	await page.keyboard.type("后");
+	await expect(field(page)).toHaveValue("第三条前后");
+	await expect(field(page)).toBeFocused();
+	await expect
+		.poll(doc.source)
+		.toBe(html(false).replace("第三条", "第三条前后"));
+	await expect(field(page)).toHaveValue("第三条前后");
+});
+
 test("滚动过的页面，新页面还收不到消息时点第 3 条：滚回原处后选中第 3 条", async ({
 	page,
 }) => {
