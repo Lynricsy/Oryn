@@ -30,6 +30,7 @@ import {
 	useMarkSeen,
 	useRowActs,
 } from "../components/attention/DoneList";
+import { HeldElsewhere } from "../components/attention/Held";
 import { UpcomingList } from "../components/attention/UpcomingList";
 import { useBlocks } from "../components/attention/use-blocks";
 import { useWaitingQueue } from "../components/attention/waiting-queue";
@@ -55,6 +56,7 @@ import { workThreadPath } from "../lib/bots";
 import { useContextTarget } from "../lib/context-menu/registry";
 import { heldWhy, keepOrder, needsLook, sameRound } from "../lib/done-work";
 import { formatRelative } from "../lib/format";
+import { leftovers } from "../lib/held";
 import {
 	activityOf,
 	groupByProject,
@@ -75,6 +77,7 @@ import { isCoordinatorThread } from "../lib/thread-kind";
 import { parseTitleCard } from "../lib/title";
 import { useBreakpoint } from "../lib/viewport";
 import { patchThread } from "../state/actions";
+import { useDismissedHeld, useHeldAnswers } from "../state/held-answers";
 import { type AppNotification, useNotifications } from "../state/notifications";
 import { indexStore, useIndex } from "../state/stores";
 import { showToast } from "../state/toasts";
