@@ -8,21 +8,23 @@
  */
 import type { Data, PhrasingContent } from "mdast";
 import type { Node } from "unist";
+import { NotAfter } from "../../lib/not-after";
 
 const SEGMENT = "[A-Za-z0-9_.@+-]+";
 const NUMBER = "\\d{1,7}";
 const LOCATION_RE = new RegExp(
 	`^((?:\\/|(?:\\.\\.?\\/)+|~\\/)?${SEGMENT}(?:\\/${SEGMENT})*):(${NUMBER})(?::(${NUMBER})|(?:[-–](${NUMBER}))?(?:,${NUMBER}(?:[-–]${NUMBER})?)*)`,
 );
-const LOCATION_SCAN_RE = new RegExp(
-	`(?<![A-Za-z0-9_.@+~/\\\\:-])(?:\\/|(?:\\.\\.?\\/)+|~\\/)?${SEGMENT}(?:\\/${SEGMENT})*:\\d`,
-	"g",
-);
+/** 一串连着的路径字符：位置只能从它的开头起，中间起的不成词 */
+const LOCATION_RUN_RE = /[A-Za-z0-9_.@+~/\\:-]+/g;
 /** 位置之后不能紧跟的字符（会把它读成更长的词） */
 const RIGHT_STOP_RE = /[A-Za-z0-9_@+~/\\-]/;
 const EXTENSION_RE = /^[^.].*\.[A-Za-z][A-Za-z0-9]{0,11}$/;
-const PROC_RE =
-	/(?<![\w/])(agent|proc):\/\/([A-Za-z0-9_.-]+)(?:\/[A-Za-z0-9_.-]+)*/g;
+const PROC = new NotAfter(
+	/[\w/]/,
+	/(agent|proc):\/\//,
+	/([A-Za-z0-9_.-]+)(?:\/[A-Za-z0-9_.-]+)*/,
+);
 
 export interface Location {
 	path: string;
@@ -101,7 +103,7 @@ interface Hit {
 function hitsIn(value: string): Hit[] {
 	const hits: Hit[] = [];
 	if (value.includes("://"))
-		for (const m of value.matchAll(PROC_RE))
+		for (const m of PROC.matchAll(value))
 			hits.push({
 				at: m.index,
 				length: m[0].length,
@@ -115,8 +117,8 @@ function hitsIn(value: string): Hit[] {
 				},
 			});
 	if (/:\d/.test(value))
-		for (const m of value.matchAll(LOCATION_SCAN_RE)) {
-			if (/^www\./i.test(value.slice(m.index))) continue;
+		for (const m of value.matchAll(LOCATION_RUN_RE)) {
+			if (!/:\d/.test(m[0]) || /^www\./i.test(m[0])) continue;
 			const loc = locationAt(value.slice(m.index));
 			if (!loc) continue;
 			const { length, ...parsed } = loc;

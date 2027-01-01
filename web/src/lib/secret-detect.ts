@@ -8,6 +8,8 @@
  * 紧贴在中文里的密钥照样认得出（{@link detectEmbeddedTokens}）。
  */
 
+import { NotAfter } from "./not-after";
+
 /** 密钥 id 的合法形状（与 Core 的 `SECRET_ID_RE` 一致）。 */
 export const SECRET_ID_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 
@@ -35,51 +37,62 @@ const SECRET_ENV_PATTERNS =
  * 连接串里的密码：`scheme://user:密码@`。各段有长度上限、scheme 有左边界：在几 MB 的单行里也只是线性扫描
  * （否则每个位置都把后面整段吞下再回退，粘贴大段日志会卡死页面）。
  */
-const CONNECTION_URL_PASSWORD_RE =
-	/^(?<![a-z0-9+.-])[a-z][a-z0-9+.-]{0,31}:\/\/[^/:@?#\s]{0,256}:([^/?#\s]{1,256})@/i;
+const URL_PASSWORD = new NotAfter(
+	/[a-z0-9+.-]/,
+	/[a-z][a-z0-9+.-]{0,31}:\/\//i,
+	/[^/:@?#\s]{0,256}:([^/?#\s]{1,256})@/,
+);
 
 /** 常见服务商 token（同 pi-ai 的 `SENSITIVE_TOKEN_RE`）。 */
-const SENSITIVE_TOKEN_SOURCE =
-	"(?<![a-zA-Z0-9_*-])(gh[opusr]_[a-zA-Z0-9_*]{36,}|github_pat_[a-zA-Z0-9_*]{36,}|glpat-[a-zA-Z0-9_*-]{20,}|sk-proj-[a-zA-Z0-9_*-]{36,}|sk-ant-[a-zA-Z0-9_*-]{36,}|sk-[a-zA-Z0-9_*-]{48,})(?![a-zA-Z0-9_*-])";
+const SENSITIVE_TOKEN = new NotAfter(
+	/[a-zA-Z0-9_*-]/,
+	/(?=gh[opusr]_|github_pat_|glpat-|sk-)/i,
+	/(?:gh[opusr]_[a-zA-Z0-9_*]{36,}|github_pat_[a-zA-Z0-9_*]{36,}|glpat-[a-zA-Z0-9_*-]{20,}|sk-proj-[a-zA-Z0-9_*-]{36,}|sk-ant-[a-zA-Z0-9_*-]{36,}|sk-[a-zA-Z0-9_*-]{48,})(?![a-zA-Z0-9_*-])/,
+);
 
-const B = "(?<![A-Za-z0-9_-])"; // 左边界
-const E = "(?![A-Za-z0-9_-])"; // 右边界
+/** `head` 前后都不能紧挨着 `[A-Za-z0-9_-]` 的 token。 */
+const token = (head: RegExp, rest: RegExp) =>
+	new NotAfter(
+		/[A-Za-z0-9_-]/,
+		head,
+		new RegExp(`${rest.source}(?![A-Za-z0-9_-])`),
+	);
 
 /** PEM 私钥块：BEGIN 行、正文、配对的 END 行整块。正文不跨下一个 BEGIN：重复的 BEGIN 行不会让每一个都扫到文末。 */
-const PEM_PRIVATE_KEY_SOURCE =
-	"-----BEGIN [A-Z ]{0,40}PRIVATE KEY-----(?:(?!-----BEGIN )[\\s\\S])*?-----END [A-Z ]{0,40}PRIVATE KEY-----";
+const PEM_PRIVATE_KEY_RE =
+	/-----BEGIN [A-Z ]{0,40}PRIVATE KEY-----(?:(?!-----BEGIN )[\s\S])*?-----END [A-Z ]{0,40}PRIVATE KEY-----/g;
+/** `Bearer ` 之后的值在第 1 组，整条只取下前缀：上一个值的结尾可以正好是下一个的 `Bearer`。 */
+const BEARER_RE = /\bBearer (?=([A-Za-z0-9._~+/=-]{20,})(?![A-Za-z0-9_-]))/gi;
 
 /** 厂商前缀锚定的凭据形状；没有泛化的关键字 / 熵规则（`token_expiry_seconds` 这类标识符不能误报）。 */
 const CREDENTIAL_PATTERNS: readonly {
 	name: string;
-	source: string;
-	flags?: string;
+	pattern: NotAfter | RegExp;
 }[] = [
-	{ name: "Credential", source: SENSITIVE_TOKEN_SOURCE, flags: "i" },
-	{ name: "AWSAccessKey", source: `${B}(?:AKIA|ASIA)[A-Z0-9]{16}${E}` },
-	{ name: "GoogleAPIKey", source: `${B}AIza[A-Za-z0-9_-]{30,}${E}` },
-	{ name: "SlackToken", source: `${B}xox[abprs]-[A-Za-z0-9-]{10,}${E}` },
-	{ name: "NpmToken", source: `${B}npm_[A-Za-z0-9]{30,}${E}` },
+	{ name: "Credential", pattern: SENSITIVE_TOKEN },
+	{ name: "AWSAccessKey", pattern: token(/AKIA|ASIA/, /[A-Z0-9]{16}/) },
+	{ name: "GoogleAPIKey", pattern: token(/AIza/, /[A-Za-z0-9_-]{30,}/) },
+	{ name: "SlackToken", pattern: token(/xox[abprs]-/, /[A-Za-z0-9-]{10,}/) },
+	{ name: "NpmToken", pattern: token(/npm_/, /[A-Za-z0-9]{30,}/) },
 	{
 		name: "StripeKey",
-		source: `${B}(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{20,}${E}`,
+		pattern: token(/(?:sk|rk)_(?:live|test)_/, /[A-Za-z0-9]{20,}/),
 	},
-	{ name: "StripeWebhookSecret", source: `${B}whsec_[A-Za-z0-9]{20,}${E}` },
-	{ name: "HuggingFaceToken", source: `${B}hf_[A-Za-z0-9]{30,}${E}` },
+	{ name: "StripeWebhookSecret", pattern: token(/whsec_/, /[A-Za-z0-9]{20,}/) },
+	{ name: "HuggingFaceToken", pattern: token(/hf_/, /[A-Za-z0-9]{30,}/) },
 	{
 		name: "SendGridKey",
-		source: `${B}SG\\.[A-Za-z0-9_-]{22}\\.[A-Za-z0-9_-]{43}${E}`,
+		pattern: token(/SG\./, /[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}/),
 	},
 	{
 		name: "JWT",
-		source: `${B}eyJ[A-Za-z0-9_-]{10,}\\.eyJ[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}${E}`,
+		pattern: token(
+			/eyJ/,
+			/[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/,
+		),
 	},
-	{
-		name: "BearerToken",
-		source: `(?<=\\bBearer )[A-Za-z0-9._~+/=-]{20,}${E}`,
-		flags: "i",
-	},
-	{ name: "PrivateKey", source: PEM_PRIVATE_KEY_SOURCE },
+	{ name: "BearerToken", pattern: BEARER_RE },
+	{ name: "PrivateKey", pattern: PEM_PRIVATE_KEY_RE },
 ];
 
 /** 密钥种类（界面上按 i18n 的 `composerPaste.secret.kinds.<种类>` 显示；`env` 直接显示变量名）。 */
@@ -158,14 +171,6 @@ export interface DetectedSecretSpan {
 	readonly suggestedName?: string;
 }
 
-const PATTERNS = CREDENTIAL_PATTERNS.map((pattern) => ({
-	name: pattern.name,
-	regex: new RegExp(pattern.source, `${pattern.flags ?? ""}g`),
-}));
-const URL_PASSWORD_RE = new RegExp(
-	CONNECTION_URL_PASSWORD_RE.source.slice(1),
-	"dgi",
-);
 const ENV_ASSIGNMENT_RE =
 	/(?:^|[\s;,])(?:export\s+)?([A-Z][A-Z0-9_]*)\s*=\s*(?:"([^"\n]{8,})"|'([^'\n]{8,})'|([^\s"'`;#]{8,}))/dg;
 const PLACEHOLDER_RE = /^\$\$[\s\S]*\$\$$/;
@@ -199,14 +204,18 @@ const PRIORITY = {
 /** 找出粘贴文本里的疑似密钥（按位置排序、互不重叠）。 */
 export function detectPastedSecrets(text: string): DetectedSecretSpan[] {
 	const spans: DetectedSecretSpan[] = [];
-	for (const { name, regex } of PATTERNS) {
-		for (const match of text.matchAll(regex)) {
-			const value = match[0];
+	for (const { name, pattern } of CREDENTIAL_PATTERNS) {
+		for (const match of pattern instanceof NotAfter
+			? pattern.matchAll(text)
+			: text.matchAll(pattern)) {
+			const value = match[1] ?? match[0];
+			const start =
+				match[1] === undefined ? match.index : match.index + match[0].length;
 			const secretKind = PATTERN_KIND[name] ?? credentialKind(value);
 			const label = SECRET_KIND_LABEL[secretKind];
 			spans.push({
-				start: match.index,
-				end: match.index + value.length,
+				start,
+				end: start + value.length,
 				value,
 				kind: "pattern",
 				secretKind,
@@ -215,14 +224,15 @@ export function detectPastedSecrets(text: string): DetectedSecretSpan[] {
 			});
 		}
 	}
-	for (const match of text.matchAll(URL_PASSWORD_RE)) {
+	for (const match of URL_PASSWORD.matchAll(text)) {
 		const value = match[1];
-		const range = match.indices?.[1];
-		if (value === undefined || !range || value.length < 8) continue;
+		if (value === undefined || value.length < 8) continue;
+		// 规则以「密码@」收尾
+		const end = match.index + match[0].length - 1;
 		const scheme = match[0].slice(0, match[0].indexOf(":"));
 		spans.push({
-			start: range[0],
-			end: range[1],
+			start: end - value.length,
+			end,
 			value,
 			kind: "url-password",
 			secretKind: "urlPassword",

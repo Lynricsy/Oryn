@@ -37,6 +37,7 @@ import {
 	type TokenTable,
 } from "../../lib/composer-tokens";
 import { isImeKeyEvent } from "../../lib/ime";
+import { NotAfter } from "../../lib/not-after";
 import { TOKEN_PILL_SHAPE, tokenTone } from "../../lib/token-style";
 
 type GitHubRef = Schemas["GitHubRef"];
@@ -44,8 +45,11 @@ type GitHubRef = Schemas["GitHubRef"];
 const TOKEN_RE = /(?:^|[^\x21-\x7e]|["'`(<=])#([^\s#]{0,50})$/;
 const DEBOUNCE_MS = 200;
 /** 输入框里要画底色的引用：整词的 `issue://[host/][owner/repo/]N` / `pr://…` */
-const REF_URL_RE =
-	/(?<![\w/:])(?:issue|pr):\/\/(?:[\w.-]+\/){0,3}[1-9]\d*(?![\w/])/g;
+const REF_URL = new NotAfter(
+	/[\w/:]/,
+	/(?:issue|pr):\/\//,
+	/(?:[\w.-]+\/){0,3}[1-9]\d*(?![\w/])/,
+);
 /** 与占位覆盖层一致的药丸（Git 类提及的色调，见 `lib/token-style.ts`） */
 const PILL = `${TOKEN_PILL_SHAPE} ${tokenTone("mention", "vcs").bg} text-transparent`;
 
@@ -229,7 +233,7 @@ export const RefHighlight = memo(function RefHighlight({
 		if (!text.includes("://")) return null;
 		const out: ReactNode[] = [];
 		let last = 0;
-		for (const m of text.matchAll(REF_URL_RE)) {
+		for (const m of REF_URL.matchAll(text)) {
 			out.push(
 				text.slice(last, m.index),
 				<mark key={m.index} data-ref-url={m[0]} className={PILL}>

@@ -118,12 +118,14 @@ export function snippet(text: string, max = 80): string {
 	return chars.length <= max ? flat : `${chars.slice(0, max).join("")}…`;
 }
 
-/** 围栏代码块与行内代码：里面的 `@`、链接和待办都不算（同服务端 `maskCode`）。 */
+/** 围栏代码块与行内代码：里面的 `@`、链接和待办都不算（同服务端 `maskCode`）。没闭合的一串反引号整串取下（第 3 组），照原样留着。 */
 const CODE_RE =
-	/(?:^|\n)[ \t]*(`{3,}|~{3,})[^\n]*(?:\n[\s\S]*?(?:\n[ \t]*\1[^\n]*|$)|$)|(?<!`)(`+)(?!`)(?:(?!\n[ \t]*\n)[\s\S])*?(?<!`)\2(?!`)/g;
+	/(?:^|\n)[ \t]*(`{3,}|~{3,})[^\n]*(?:\n[\s\S]*?(?:\n[ \t]*\1[^\n]*|$)|$)|(`+)(?!`)(?:(?!\n[ \t]*\n)[^`]|(?!\2(?!`))`+(?!`))*?\2(?!`)|(`+)/g;
 
 const maskCode = (text: string) =>
-	text.replace(CODE_RE, (m) => (m.startsWith("\n") ? "\n " : " "));
+	text.replace(CODE_RE, (m, _fence, _inline, open?: string) =>
+		open ? m : m.startsWith("\n") ? "\n " : " ",
+	);
 
 const EVERYONE_WORDS = ["所有人", "everyone", "all"];
 /** 名字里太常见、不当别名的词。 */

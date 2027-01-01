@@ -406,7 +406,7 @@ export function compileRewindFilter(query: string): RegExp[] {
 	return words.map((word) => {
 		const escaped = word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 		return LATIN_WORD_RE.test(word)
-			? new RegExp(`(?<![\\p{L}\\p{N}_])${escaped}(?![\\p{L}\\p{N}_])`, "u")
+			? new RegExp(`(?:^|[^\\p{L}\\p{N}_])${escaped}(?![\\p{L}\\p{N}_])`, "u")
 			: new RegExp(escaped, "u");
 	});
 }

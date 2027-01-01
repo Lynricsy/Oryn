@@ -4,6 +4,7 @@
  * 链接、代码、公式与内嵌 HTML 里不切（反引号包住的名字按代码显示，与 omp 的 md marks 一致）。
  * 整词：前后都不是 `[\w-]`（中文紧挨着也算整词）。
  */
+import { NotAfter } from "../../lib/not-after";
 
 /** 插件只碰这几个字段（mdast 节点的子集）。 */
 interface MdNode {
@@ -32,19 +33,19 @@ const SKIP: Record<string, true> = {
 };
 
 /** 名字的整词匹配（长名优先）；没有名字时为 null。 */
-export function mentionPattern(names: readonly string[]): RegExp | null {
+function mentionPattern(names: readonly string[]): NotAfter | null {
 	if (names.length === 0) return null;
 	const alt = [...names]
 		.sort((a, b) => b.length - a.length)
 		.map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
 		.join("|");
-	return new RegExp(`(?<![\\w-])(?:${alt})(?![\\w-])`, "g");
+	return new NotAfter(/[\w-]/, new RegExp(alt), /(?![\w-])/);
 }
 
-function splitText(value: string, re: RegExp): MdNode[] | null {
+function splitText(value: string, pattern: NotAfter): MdNode[] | null {
 	let out: MdNode[] | null = null;
 	let last = 0;
-	for (const m of value.matchAll(re)) {
+	for (const m of pattern.matchAll(value)) {
 		out ??= [];
 		if (m.index > last)
 			out.push({ type: "text", value: value.slice(last, m.index) });
@@ -60,21 +61,21 @@ function splitText(value: string, re: RegExp): MdNode[] | null {
 	return out;
 }
 
-function walk(node: MdNode, re: RegExp): void {
+function walk(node: MdNode, pattern: NotAfter): void {
 	const kids = node.children;
 	if (!kids) return;
 	let out: MdNode[] | null = null;
 	for (const [i, child] of kids.entries()) {
 		const parts =
 			child.type === "text" && typeof child.value === "string"
-				? splitText(child.value, re)
+				? splitText(child.value, pattern)
 				: null;
 		if (parts) {
 			out ??= kids.slice(0, i);
 			out.push(...parts);
 			continue;
 		}
-		if (!SKIP[child.type]) walk(child, re);
+		if (!SKIP[child.type]) walk(child, pattern);
 		out?.push(child);
 	}
 	if (out) node.children = out;
@@ -82,8 +83,8 @@ function walk(node: MdNode, re: RegExp): void {
 
 /** remark 插件：`[remarkMentions, { names }]`。 */
 export function remarkMentions(options: { names: readonly string[] }) {
-	const re = mentionPattern(options.names);
+	const pattern = mentionPattern(options.names);
 	return (tree: MdNode) => {
-		if (re) walk(tree, re);
+		if (pattern) walk(tree, pattern);
 	};
 }

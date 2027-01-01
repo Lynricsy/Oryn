@@ -76,11 +76,15 @@ function strings(value: unknown): string[] {
 		: [];
 }
 
+/** 与 `termsPattern` 里不含其它文字的词对应：这类词只从词首匹配 */
+const LATIN_TERM_RE = /^[\p{Script=Latin}\p{N}_-]+$/iu;
+const WORD_CHAR_RE = /^[\p{Script=Latin}\p{N}]$/iu;
+const WORD_TAIL_RE = /[\p{Script=Latin}\p{N}]*/iuy;
+
 /**
  * 摘要里要加粗的查询词：输入查询与实际搜过的查询按空白拆开，去掉引号、`site:` 一类指令、
  * `-排除词` 与 OR/AND，至少两个字符；按长度从长到短，长词先匹配。没有可用的词时返回 null。
- * 拉丁字母的词只从词首匹配、并加粗到词尾（`resume` 命中整个 `resumed`，不命中 `presume`）；
- * 中日韩等不以空格分词的文字按子串匹配。
+ * 这里只找词本身出现的位置，词首与词尾由 `termHits` 处理。
  */
 function termsPattern(queries: readonly string[]): RegExp | null {
 	const seen = new Set<string>();
@@ -102,28 +106,53 @@ function termsPattern(queries: readonly string[]): RegExp | null {
 	const words = [...seen]
 		.sort((a, b) => b.length - a.length)
 		.slice(0, 12)
-		.map((w) => {
-			const escaped = w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-			return /^[\p{Script=Latin}\p{N}_-]+$/u.test(w)
-				? `(?<![\\p{Script=Latin}\\p{N}])${escaped}[\\p{Script=Latin}\\p{N}]*`
-				: escaped;
-		});
-	return new RegExp(`(${words.join("|")})`, "giu");
+		.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+	return new RegExp(words.join("|"), "giu");
+}
+
+/**
+ * 命中的区间。拉丁字母的词只从词首匹配、并加粗到词尾（`resume` 命中整个 `resumed`，不命中 `presume`）；
+ * 中日韩等不以空格分词的文字按子串匹配。
+ */
+function* termHits(
+	text: string,
+	pattern: RegExp,
+): Generator<[start: number, end: number]> {
+	pattern.lastIndex = 0;
+	for (let m = pattern.exec(text); m; m = pattern.exec(text)) {
+		const start = m.index;
+		if (LATIN_TERM_RE.test(m[0])) {
+			const before = [...text.slice(Math.max(0, start - 2), start)].pop();
+			if (before !== undefined && WORD_CHAR_RE.test(before)) {
+				// 词中间的不算，从下一个字接着找
+				pattern.lastIndex =
+					start + ((text.codePointAt(start) ?? 0) > 0xffff ? 2 : 1);
+				continue;
+			}
+			WORD_TAIL_RE.lastIndex = pattern.lastIndex;
+			WORD_TAIL_RE.test(text);
+			pattern.lastIndex = WORD_TAIL_RE.lastIndex;
+		}
+		yield [start, pattern.lastIndex];
+	}
 }
 
 /** 摘要按查询词切段，命中的段加粗。 */
 function highlighted(text: string, pattern: RegExp | null): ReactNode {
 	if (!pattern) return text;
-	// split 带捕获组：奇数位是命中的词
-	return text.split(pattern).map((part, i) =>
-		i % 2 === 1 ? (
-			<b key={i} className="tv-ws-hit">
-				{part}
-			</b>
-		) : (
-			part
-		),
-	);
+	const parts: ReactNode[] = [];
+	let last = 0;
+	for (const [start, end] of termHits(text, pattern)) {
+		parts.push(
+			text.slice(last, start),
+			<b key={start} className="tv-ws-hit">
+				{text.slice(start, end)}
+			</b>,
+		);
+		last = end;
+	}
+	parts.push(text.slice(last));
+	return parts;
 }
 
 /** 来源的时效：`ageSeconds` 按界面语言写成相对时间，否则原样用 `publishedDate`。 */

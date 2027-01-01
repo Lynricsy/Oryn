@@ -70,7 +70,7 @@ const VALUE_FLAGS =
 const NOT_CHECKING =
 	/^(?:install|install-deps|init|format|codegen|help|migrate|open|server|show-report|uninstall|--collect-only|--co|--dry-run|--help|--init|--list|--listTests|--showConfig|--version|-h|-V)$/;
 /** 管道、分号、换行、后台、替换：退出码不一定是检查自己的，不据此说通过没通过。 */
-const UNRELIABLE = /[|;`\n]|\$\(|(?<!&)&(?!&)/;
+const UNRELIABLE = /[|;`\n]|\$\(|(?:^|[^&])&(?!&)/;
 
 /** 一段命令是不是检查；任务名必须就在运行器该放任务的位置上（`npm install vitest` 不是检查）。 */
 function checkIn(words: readonly string[]): string | null {

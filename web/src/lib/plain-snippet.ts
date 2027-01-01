@@ -1,10 +1,15 @@
+import { NotAfter } from "./not-after";
 import type { TextRange } from "./palette-match";
 
 const CODE = /(`+)([^`\n]+)\1/g;
 /** 链接与图片：地址可能在片段结尾被截断 */
 const LINK = /(!?\[)([^\]\n]*)(\]\([^)\s]*(?:\)|$))/g;
-const STRONG = /(?:\*\*|~~)(?=\S)|(?<=\S)(?:\*\*|~~)/g;
-const EMPHASIS = /(?<![\w*])\*(?=[\p{L}\p{N}])[^*\n]*[^\s*]\*(?![\w*.])/gu;
+const STRONG = /\*\*|~~/g;
+const EMPHASIS = new NotAfter(
+	/[\w*]/,
+	/\*(?=[\p{L}\p{N}])/u,
+	/[^*\n]*[^\s*]\*(?![\w*.])/u,
+);
 const LINE_HEAD = /^[ \t]*(?:#{1,6}[ \t]+|>[ \t]?|\*[ \t]+)/gm;
 
 /**
@@ -26,11 +31,11 @@ export function plainSnippet(
 		drop(end - tick, end);
 	}
 	// 行内代码里的星号、方括号是内容
-	const outside = (re: RegExp) =>
-		[...text.matchAll(re)].filter(
+	const outside = (matches: Iterable<RegExpExecArray>) =>
+		[...matches].filter(
 			(m) => !code.some((c) => m.index >= c.start && m.index < c.end),
 		);
-	for (const m of outside(LINK)) {
+	for (const m of outside(text.matchAll(LINK))) {
 		const end = m.index + m[0].length;
 		const target = end - (m[3]?.length ?? 0);
 		// 命中的就是链接地址：整个链接照原样，看得出为什么搜到
@@ -38,12 +43,18 @@ export function plainSnippet(
 		drop(m.index, m.index + (m[1]?.length ?? 0));
 		drop(target, end);
 	}
-	for (const m of outside(EMPHASIS)) {
+	for (const m of outside(EMPHASIS.matchAll(text))) {
 		const end = m.index + m[0].length;
 		drop(m.index, m.index + 1);
 		drop(end - 1, end);
 	}
-	for (const m of [...outside(STRONG), ...outside(LINE_HEAD)])
+	for (const m of outside(text.matchAll(STRONG))) {
+		const end = m.index + 2;
+		// 两边都空着的不是记号
+		if (/\S/.test(text.charAt(m.index - 1) + text.charAt(end)))
+			drop(m.index, end);
+	}
+	for (const m of outside(text.matchAll(LINE_HEAD)))
 		drop(m.index, m.index + m[0].length);
 	let out = "";
 	const pos = new Uint32Array(text.length + 1);
