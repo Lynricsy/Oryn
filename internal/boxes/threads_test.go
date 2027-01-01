@@ -30,6 +30,43 @@ func (e *env) app(boxID, name, root string, source, live bool) {
 	}
 }
 
+func TestBoxOwnerStopSettlesHeldAnswers(t *testing.T) {
+	e := newEnv(t, at("2026-11-20T12:00:00Z"))
+	for _, actor := range []string{ActorAgent, ActorAssistant, ActorOwner} {
+		t.Run(actor, func(t *testing.T) {
+			b := e.box(actor, orbs.StateReady)
+			_, err := e.st.DB.Exec(`INSERT INTO threads(id,orb_id,state_changed_at,session_dir,created_at,updated_at)
+				VALUES (?,?,1,'d',1,1)`, actor, b.OrbID)
+			require.NoError(t, err)
+			_, err = e.st.DB.Exec(`INSERT INTO held_answers(id,thread_id,kind,request_id,key,state,body_enc,held_at,send_at)
+				VALUES (?,?,'ui','r',?,'held',x'01',1,3001)`, actor, actor, actor)
+			require.NoError(t, err)
+			var notified string
+			e.s.cfg.OwnerStopped = func(id string) {
+				row, err := e.st.Reader().GetHeldAnswer(e.ctx, actor)
+				require.NoError(t, err)
+				require.Equal(t, "failed", row.State, "唤醒前必须已提交")
+				notified = id
+			}
+			_, err = e.s.Stop(e.ctx, b.ID, Actor{Kind: actor, ThreadID: actor})
+			require.NoError(t, err)
+			row, err := e.st.Q.GetHeldAnswer(e.ctx, actor)
+			require.NoError(t, err)
+			if actor == ActorOwner {
+				require.Equal(t, b.OrbID, notified)
+				require.Equal(t, "failed", row.State)
+				require.Equal(t, new("stopped"), row.Reason)
+				require.Nil(t, row.BodyEnc)
+				require.Equal(t, new(e.row(actor).DesiredAt), row.SettledAt)
+			} else {
+				require.Empty(t, notified)
+				require.Equal(t, "held", row.State)
+				require.Equal(t, []byte{1}, row.BodyEnc)
+			}
+		})
+	}
+}
+
 func TestThreadTarget(t *testing.T) {
 	e := newEnv(t, at("2026-11-20T12:00:00Z"))
 	b := e.box("b1", orbs.StateReady)

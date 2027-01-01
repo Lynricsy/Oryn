@@ -1035,6 +1035,22 @@ type HealthSync struct {
 	SyncedAt int64  `json:"syncedAt"`
 }
 
+type HeldAnswer struct {
+	ID             string  `json:"id"`
+	ThreadID       string  `json:"threadId"`
+	Kind           string  `json:"kind"`
+	RequestID      string  `json:"requestId"`
+	NotificationID *string `json:"notificationId"`
+	Key            string  `json:"key"`
+	State          string  `json:"state"`
+	Reason         *string `json:"reason"`
+	BodyEnc        []byte  `json:"bodyEnc"`
+	Attempted      bool    `json:"attempted"`
+	HeldAt         int64   `json:"heldAt"`
+	SendAt         int64   `json:"sendAt"`
+	SettledAt      *int64  `json:"settledAt"`
+}
+
 type HomeComposerConflict struct {
 	ThreadID  string `json:"threadId"`
 	ID        string `json:"id"`

@@ -32,6 +32,25 @@ func TestPlainSummaryMarkdown(t *testing.T) {
 	}
 }
 
+func TestResultExcerptProse(t *testing.T) {
+	const table = "| 名字 | 断点续传 |\n|---|---|\n| 甲 | 支持 |"
+	for _, c := range []struct{ name, md, want string }{
+		{"流程图居中", "滚到底再取。\n\n![改完的首页](home.png)\n\n```mermaid\nflowchart LR\nA --> B\n```\n\n改的是 `src/list.ts`。", "滚到底再取。 改的是 src/list.ts。"},
+		{"仅代码块", "```bash\ngo test ./...\ngo vet ./...\n```", "go test ./... …"},
+		{"开头图片", "![原界面](a.png) 见 [上线说明](release.md)。", "见 上线说明。"},
+		{"表格接正文", table + "\n\n断线后从上次的位置继续。", "断线后从上次的位置继续。"},
+		{"仅表格", table, "名字 · 断点续传 甲 · 支持"},
+		{"仅图片", "![完成截图](ok.png)", "完成截图"},
+		{"带链接的图片", "[![图预览](p.png)](full.png)\n\n修好了。", "修好了。"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			got := ResultExcerpt(c.md)
+			t.Logf("摘要：%s", got)
+			assert.Equal(t, c.want, got)
+		})
+	}
+}
+
 func TestPlainSummaryTruncatesByLine(t *testing.T) {
 	long := strings.Repeat("长", 50)
 	cases := []struct {
