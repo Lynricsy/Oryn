@@ -14,7 +14,7 @@ import {
 	useRef,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { allPictured, optionParts, PICTURE_TILES } from "../../lib/ask-refs";
+import { optionParts } from "../../lib/ask-refs";
 import { useImeComposition } from "../../lib/ime";
 import type {
 	AskQuestion,
@@ -27,6 +27,7 @@ import { CardScroll } from "../ui/CardScroll";
 import { Badge } from "../ui/data";
 import { Icon } from "../ui/icons";
 import { Button, Checkbox, Kbd, Radio, TextInput } from "../ui/primitives";
+import { useOptionTiles } from "./AskPicture";
 import { AskProse, OptionMedia, RichContent, RichText } from "./AskRich";
 
 /** 选项行：细描边半透明底，选中时强调色描边 + 浅强调底。 */
@@ -139,9 +140,9 @@ export function QuestionBlock({
 	// 题目 id 只在一次提问内唯一：同页两张卡的单选若同名，浏览器会当成一组互相取消
 	const group = useId();
 	const parts = q.options.map((opt) =>
-		optionParts([{ kind: "text", text: opt.label }]),
+		optionParts([{ kind: "text", text: opt.label }], opt.description),
 	);
-	const tiled = allPictured(parts);
+	const tiles = useOptionTiles(parts, "contents");
 	return (
 		<fieldset className="m-0 flex min-w-0 flex-col gap-1.5 border-0 p-0">
 			{q.header && (
@@ -155,10 +156,7 @@ export function QuestionBlock({
 				<AskProse text={q.question} />
 			</legend>
 			{lead}
-			<div
-				data-ask-tiles={tiled ? "" : undefined}
-				className={tiled ? PICTURE_TILES : "contents"}
-			>
+			<div {...tiles}>
 				{q.options.map((opt, i) => {
 					const checked = value.selected.includes(opt.label);
 					const Control = q.multi ? Checkbox : Radio;
@@ -206,10 +204,7 @@ export function QuestionBlock({
 									</span>
 								)}
 							</label>
-							<OptionMedia
-								media={media}
-								className={tiled ? "px-3 pb-3" : "pr-3 pb-2.5 pl-9"}
-							/>
+							<OptionMedia media={media} className="px-3 pb-3" />
 						</div>
 					);
 				})}
