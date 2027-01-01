@@ -23,6 +23,7 @@ import {
 	useMounted,
 	useSettle,
 } from "../../lib/dialog-draft";
+import { usePhone } from "../../lib/landscape";
 import { showToast } from "../../state/toasts";
 import { closeOnCompact } from "../layout/pane-parts";
 import { BadgeIconPicker } from "../settings/BadgeIconPicker";
@@ -89,7 +90,8 @@ export function SpaceDialog({
 		)
 			onClose();
 	};
-	useBackGuard(guarded, () => void leave());
+	// 手机上由对话框自己接返回
+	useBackGuard(!usePhone() && guarded, () => void leave());
 	const navigation = useNavigationType();
 	// 换到了别的 Space。一次后退多步会越过上面的标记，那时由 `leave` 去问，问完之前对话框留着；
 	// 其余跳转离开前已经确认过（`lib/leave-page.ts`），或没有改动，直接关掉
