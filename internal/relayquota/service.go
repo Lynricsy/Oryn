@@ -76,10 +76,11 @@ type Service struct {
 	slots  chan struct{}
 	saveMu sync.Mutex // 串行化「读一行、改一行」
 
+	flights map[string]chan struct{} // 供应商 → 正在取；由 saveMu 保护，和读数一起取快照
+
 	mu       sync.Mutex
-	flights  map[string]chan struct{} // 供应商 → 正在取
-	cached   map[string]cachedAnswer  // 地址与令牌 → 最近一次的返回
-	waits    map[string]time.Time     // 供应商 → 对方要求的下次最早时刻
+	cached   map[string]cachedAnswer // 地址与令牌 → 最近一次的返回
+	waits    map[string]time.Time    // 供应商 → 对方要求的下次最早时刻
 	observed map[string]*observed
 	// edits 数每个供应商的来源改过几次：取的途中改了，取回来的就作废
 	edits map[string]int
@@ -141,16 +142,16 @@ func (s *Service) providers(ctx context.Context) (map[string]provider, error) {
 
 // Reconcile 让存着的设置跟上 models.yml：改名的带过去，删掉的连同令牌一起删。models.yml 改动后调用；读不出来时什么都不做。
 func (s *Service) Reconcile(ctx context.Context) {
+	s.saveMu.Lock()
+	defer s.saveMu.Unlock()
 	if ps, err := s.providers(ctx); err == nil {
-		if _, err := s.reconcile(ctx, ps); err != nil {
+		if _, err := s.reconcileLocked(ctx, ps); err != nil {
 			slog.Warn("反代额度的设置没能跟上 models.yml", "err", err)
 		}
 	}
 }
 
-func (s *Service) reconcile(ctx context.Context, ps map[string]provider) (map[string]db.RelayQuota, error) {
-	s.saveMu.Lock()
-	defer s.saveMu.Unlock()
+func (s *Service) reconcileLocked(ctx context.Context, ps map[string]provider) (map[string]db.RelayQuota, error) {
 	list, err := s.cfg.Store.Reader().ListRelayQuotas(ctx)
 	if err != nil {
 		return nil, err
@@ -189,6 +190,12 @@ func (s *Service) reconcile(ctx context.Context, ps map[string]provider) (map[st
 		}
 		for _, key := range old {
 			delete(rows, key)
+		}
+	}
+	// 包括第一次取、还没有落库的供应商。改名或删除后，旧请求不能再建一条没有绑定的旧名记录。
+	for key := range s.flights {
+		if _, ok := ps[key]; !ok {
+			delete(s.flights, key)
 		}
 	}
 	return rows, nil
@@ -232,72 +239,102 @@ func tokenName(provider string) string { return "quota/" + provider + "/token" }
 
 // List 返回各供应商的额度。refresh 为真时先重读再返回，否则到时间的在后台重读（那几个 Checking 为真）。
 func (s *Service) List(ctx context.Context, refresh bool) (apigen.RelayQuotaList, error) {
-	ps, err := s.providers(ctx)
-	if err != nil {
-		return apigen.RelayQuotaList{Providers: []apigen.RelayQuota{}}, err
-	}
-	return s.list(ctx, ps, refresh, func(string) bool { return true })
+	out, _, err := s.list(ctx, nil, refresh)
+	return out, err
 }
 
 // One 返回一个供应商的额度，refresh 同 List。configured 为假表示 models.yml 里没写它。
 func (s *Service) One(ctx context.Context, key string, refresh bool) (q apigen.RelayQuota, configured bool, err error) {
-	ps, err := s.providers(ctx)
-	if err != nil {
-		return q, false, err
-	}
-	if _, configured = ps[key]; !configured {
-		return q, false, nil
-	}
-	out, err := s.list(ctx, ps, refresh, func(k string) bool { return k == key })
+	out, configured, err := s.list(ctx, &key, refresh)
 	if err == nil && len(out.Providers) > 0 {
 		q = out.Providers[0]
 	}
-	return q, true, err
+	return q, configured, err
 }
 
-func (s *Service) list(ctx context.Context, ps map[string]provider, refresh bool, want func(key string) bool) (apigen.RelayQuotaList, error) {
-	out := apigen.RelayQuotaList{Providers: []apigen.RelayQuota{}}
-	rows, err := s.reconcile(ctx, ps)
+type checkMode int
+
+const (
+	cachedOnly checkMode = iota // 等待主动刷新后只读结果
+	background
+	requested
+)
+
+type snapshot struct {
+	providers map[string]provider
+	rows      map[string]db.RelayQuota
+	checking  map[string]chan struct{}
+}
+
+// 读数和检查状态必须来自同一时刻。否则后台可能在组装列表时完成，页面拿到旧的空读数却不再轮询。
+func (s *Service) snapshot(ctx context.Context, only *string, check checkMode) (snapshot, bool, error) {
+	s.saveMu.Lock()
+	defer s.saveMu.Unlock()
+	ps, err := s.providers(ctx)
 	if err != nil {
-		return out, err
+		return snapshot{}, false, err
 	}
-	age := every
-	if refresh {
-		age = atLeast
-	}
-	var waiting []chan struct{}
-	maps.DeleteFunc(ps, func(k string, p provider) bool { return p.BaseURL == "" || !want(k) })
-	for key, p := range ps {
-		if s.due(p, rows[key], age, refresh) {
-			waiting = append(waiting, s.start(p))
+	if only != nil {
+		if _, ok := ps[*only]; !ok {
+			return snapshot{}, false, nil
 		}
 	}
-	if refresh && len(waiting) > 0 {
-		for _, ch := range waiting {
+	rows, err := s.reconcileLocked(ctx, ps)
+	if err != nil {
+		return snapshot{}, true, err
+	}
+	snap := snapshot{providers: ps, rows: rows, checking: map[string]chan struct{}{}}
+	for key, p := range ps {
+		if p.BaseURL == "" || only != nil && key != *only {
+			delete(ps, key)
+			continue
+		}
+		if check != cachedOnly && s.due(p, rows[key], check == requested) {
+			s.start(p)
+		}
+		if ch := s.flights[key]; ch != nil {
+			snap.checking[key] = ch
+		}
+	}
+	return snap, true, nil
+}
+
+func (s *Service) list(ctx context.Context, only *string, refresh bool) (apigen.RelayQuotaList, bool, error) {
+	out := apigen.RelayQuotaList{Providers: []apigen.RelayQuota{}}
+	check := background
+	if refresh {
+		check = requested
+	}
+	snap, configured, err := s.snapshot(ctx, only, check)
+	if err != nil || !configured {
+		return out, configured, err
+	}
+	if refresh && len(snap.checking) > 0 {
+		for _, ch := range snap.checking {
 			select {
 			case <-ch:
 			case <-ctx.Done():
-				return out, ctx.Err()
+				return out, true, ctx.Err()
 			}
 		}
-		for key := range ps {
-			if rows[key], err = s.row(ctx, key); err != nil {
-				return out, err
-			}
+		// 等待期间可能已改名。重新按当前配置读快照，不按旧名拼空行，也不再发请求。
+		snap, configured, err = s.snapshot(ctx, only, cachedOnly)
+		if err != nil || !configured {
+			return out, configured, err
 		}
 	}
-	for _, key := range slices.Sorted(maps.Keys(ps)) {
-		q, err := s.view(ctx, ps[key], rows[key])
+	for _, key := range slices.Sorted(maps.Keys(snap.providers)) {
+		q, err := s.view(ctx, snap.providers[key], snap.rows[key], snap.checking[key] != nil)
 		if err != nil {
-			return out, err
+			return out, true, err
 		}
 		out.Providers = append(out.Providers, q)
 	}
-	return out, nil
+	return out, true, nil
 }
 
 // due 判断要不要现在去取。没认出来源的只在配置变了、主人点了刷新（asked）、或上次只是暂时没连上时再认，不反复打扰对方。
-func (s *Service) due(p provider, r db.RelayQuota, age time.Duration, asked bool) bool {
+func (s *Service) due(p provider, r db.RelayQuota, asked bool) bool {
 	mode := modeOf(r)
 	if silent(p, mode) || revoked(r) {
 		return false
@@ -308,6 +345,10 @@ func (s *Service) due(p provider, r db.RelayQuota, age time.Duration, asked bool
 	if got := readingOf(r); !asked && mode == apigen.RelayQuotaAuto && got.Source != apigen.RelayQuotaContract && got.Source != apigen.RelayQuotaCodexLB && !passing(got.Error) {
 		return false
 	}
+	age := every
+	if asked {
+		age = atLeast
+	}
 	now := s.cfg.Now()
 	s.mu.Lock()
 	wait := s.waits[p.Key]
@@ -315,21 +356,22 @@ func (s *Service) due(p provider, r db.RelayQuota, age time.Duration, asked bool
 	return now.Sub(time.UnixMilli(r.TriedAt)) >= age && !now.Before(wait)
 }
 
-// start 在后台取一次，同一个供应商同时只有一次。
-func (s *Service) start(p provider) chan struct{} {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if ch := s.flights[p.Key]; ch != nil {
-		return ch
+// start 在后台取一次，同一个供应商同时只有一次。调用方持有 saveMu。
+func (s *Service) start(p provider) {
+	key := p.Key
+	if s.flights[key] != nil {
+		return
 	}
 	ch := make(chan struct{})
-	s.flights[p.Key] = ch
+	s.flights[key] = ch
 	go func() {
 		defer func() {
-			s.mu.Lock()
-			delete(s.flights, p.Key)
-			s.mu.Unlock()
+			s.saveMu.Lock()
+			if s.flights[key] == ch {
+				delete(s.flights, key)
+			}
 			close(ch)
+			s.saveMu.Unlock()
 		}()
 		select {
 		case s.slots <- struct{}{}:
@@ -338,12 +380,12 @@ func (s *Service) start(p provider) chan struct{} {
 			return
 		}
 		for {
-			edited, err := s.read(s.ctx, p)
+			edited, err := s.read(s.ctx, p, ch)
 			if edited {
 				var ps map[string]provider
 				if ps, err = s.providers(s.ctx); err == nil {
 					var ok bool
-					if p, ok = ps[p.Key]; ok {
+					if p, ok = ps[key]; ok {
 						continue
 					}
 				}
@@ -354,12 +396,15 @@ func (s *Service) start(p provider) chan struct{} {
 			return
 		}
 	}()
-	return ch
 }
 
 // read 取一次并存下。取的途中主人改了来源时不存，edited 为真：要按新的设置再取。
-func (s *Service) read(ctx context.Context, p provider) (edited bool, err error) {
+func (s *Service) read(ctx context.Context, p provider, ch chan struct{}) (edited bool, err error) {
 	s.saveMu.Lock()
+	if s.flights[p.Key] != ch {
+		s.saveMu.Unlock()
+		return false, nil
+	}
 	edit := s.edits[p.Key]
 	r, err := s.row(ctx, p.Key)
 	s.saveMu.Unlock()
@@ -384,6 +429,9 @@ func (s *Service) read(ctx context.Context, p provider) (edited bool, err error)
 
 	s.saveMu.Lock()
 	defer s.saveMu.Unlock()
+	if s.flights[p.Key] != ch {
+		return false, nil
+	}
 	if s.edits[p.Key] != edit {
 		return true, nil
 	}
@@ -679,7 +727,7 @@ func readingOf(r db.RelayQuota) apigen.RelayQuotaReading {
 	return out
 }
 
-func (s *Service) view(ctx context.Context, p provider, r db.RelayQuota) (apigen.RelayQuota, error) {
+func (s *Service) view(ctx context.Context, p provider, r db.RelayQuota, checking bool) (apigen.RelayQuota, error) {
 	q := apigen.RelayQuota{Provider: p.Key, Host: hostOf(p.BaseURL), Origin: origin(p.BaseURL), Mode: modeOf(r), URL: r.Url, Bindings: apigen.RelayQuotaBindings{}, Reading: readingOf(r)}
 	if _ = json.Unmarshal([]byte(r.Bindings), &q.Bindings); q.Bindings == nil {
 		q.Bindings = apigen.RelayQuotaBindings{}
@@ -696,9 +744,7 @@ func (s *Service) view(ctx context.Context, p provider, r db.RelayQuota) (apigen
 		}
 		s.mu.Unlock()
 	}
-	s.mu.Lock()
-	q.Checking = s.flights[p.Key] != nil
-	s.mu.Unlock()
+	q.Checking = checking
 	_, _, ok, err := s.cfg.Vault.Get(ctx, tokenName(p.Key))
 	if err != nil && store.ReadFailed(err) {
 		return q, err
@@ -749,12 +795,17 @@ func (s *Service) Try(ctx context.Context, key string, in apigen.RelayQuotaTry) 
 
 // Put 保存一个供应商的设置，并开始按新设置读取。
 func (s *Service) Put(ctx context.Context, key string, in apigen.RelayQuotaUpdate) (apigen.RelayQuota, error) {
+	token := strings.TrimSpace(val(in.Token))
+	confirm := in.Mode == apigen.RelayQuotaSub2API && token != ""
+	if !confirm {
+		s.saveMu.Lock()
+		defer s.saveMu.Unlock()
+	}
 	ps, err := s.providers(ctx)
 	if err != nil {
 		return apigen.RelayQuota{}, err
 	}
-	p, ok := ps[key]
-	if !ok || p.BaseURL == "" {
+	if ps[key].BaseURL == "" {
 		return apigen.RelayQuota{}, ErrNotFound
 	}
 	if err := checkBindings(in.Bindings); err != nil {
@@ -775,28 +826,36 @@ func (s *Service) Put(ctx context.Context, key string, in apigen.RelayQuotaUpdat
 	default:
 		return apigen.RelayQuota{}, invalid("不认识的来源")
 	}
-	if v := strings.TrimSpace(val(in.Token)); in.Mode == apigen.RelayQuotaSub2API && v != "" {
-		if _, err := confirmScoped(ctx, raw, v); err != nil {
+	if confirm {
+		// 不持锁访问反代。确认权限期间可能改名，不能用旧配置把绑定迁回去。
+		if _, err := confirmScoped(ctx, raw, token); err != nil {
 			return apigen.RelayQuota{}, &RefusedError{Code: err.Code}
 		}
+		s.saveMu.Lock()
+		defer s.saveMu.Unlock()
+		ps, err = s.providers(ctx)
+		if err != nil {
+			return apigen.RelayQuota{}, err
+		}
+		if ps[key].BaseURL == "" {
+			return apigen.RelayQuota{}, ErrNotFound
+		}
 	}
-	if _, err := s.reconcile(ctx, ps); err != nil {
+	p := ps[key]
+	if _, err := s.reconcileLocked(ctx, ps); err != nil {
 		return apigen.RelayQuota{}, err
 	}
-	s.saveMu.Lock()
-	defer s.saveMu.Unlock()
 	old, err := s.row(ctx, key)
 	if err != nil {
 		return apigen.RelayQuota{}, err
 	}
 	switch {
-	case raw != "" && in.Token != nil && strings.TrimSpace(*in.Token) != "":
-		v := strings.TrimSpace(*in.Token)
-		if len(v) > 8192 {
+	case raw != "" && token != "":
+		if len(token) > 8192 {
 			return apigen.RelayQuota{}, invalid("令牌太长")
 		}
 		u, _ := url.Parse(raw)
-		if _, err := s.cfg.Vault.Put(ctx, tokenName(key), secrets.ModeProxy, v, []string{u.Hostname()}); err != nil {
+		if _, err := s.cfg.Vault.Put(ctx, tokenName(key), secrets.ModeProxy, token, []string{u.Hostname()}); err != nil {
 			return apigen.RelayQuota{}, err
 		}
 	case raw == "" || in.Token != nil || in.Mode != modeOf(old) || origin(raw) != origin(old.Url):
@@ -824,10 +883,10 @@ func (s *Service) Put(ctx context.Context, key string, in apigen.RelayQuotaUpdat
 	if err != nil {
 		return apigen.RelayQuota{}, err
 	}
-	if s.due(p, r, every, false) {
+	if s.due(p, r, false) {
 		s.start(p)
 	}
-	return s.view(ctx, p, r)
+	return s.view(ctx, p, r, s.flights[key] != nil)
 }
 
 // address 校验主人填的地址；sub2api 的收成根地址。
@@ -896,6 +955,8 @@ func (s *Service) saveObserved(key string) error {
 	if !ok || s.ctx.Err() != nil {
 		return nil
 	}
+	s.saveMu.Lock()
+	defer s.saveMu.Unlock()
 	ps, err := s.providers(s.ctx)
 	if err != nil {
 		return err
@@ -904,8 +965,6 @@ func (s *Service) saveObserved(key string) error {
 	if !ok {
 		return nil // 供应商已经删了
 	}
-	s.saveMu.Lock()
-	defer s.saveMu.Unlock()
 	r, err := s.row(s.ctx, key)
 	if err != nil {
 		return err
