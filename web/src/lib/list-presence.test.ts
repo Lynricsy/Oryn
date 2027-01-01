@@ -51,9 +51,11 @@ it("页面卡住：到点了画面还停在收起途中，那一行先留着；�
 	expect(shown()).toEqual(["b"]);
 });
 
-it("页面卡在收起画出第一帧之前：从那一帧起算，收完才拿掉", () => {
+it("页面卡在收起刚画出来的那一两帧：动画真走起来才起算，收完才拿掉", () => {
 	const shown = leave();
-	frame += LEAVE_MS * 0.7;
+	frame += LEAVE_MS;
+	wait(20);
+	frame += LEAVE_MS;
 	wait(20);
 	frame += LEAVE_MS * 0.7;
 	wait(LEAVE_MS + 100);

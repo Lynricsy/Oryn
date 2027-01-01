@@ -77,14 +77,21 @@ export function useListPresence<T extends object>(
 			return next ?? g;
 		});
 		if (left.length === 0) return;
-		// 动画从下一帧才开始走，页面可能正卡在这中间：起点取那一帧的时刻，不取现在的
+		// 动画要等第一帧交给合成器才开始走，页面可能正卡在这中间：起点取再下一帧的时刻，不取现在的
 		const behind = !Number.isFinite(frameTime());
 		let from = Number.POSITIVE_INFINITY;
-		const first = requestAnimationFrame(() => {
-			frames.current.delete(first);
-			from = frameTime();
-		});
-		frames.current.add(first);
+		const after = (run: () => void) => {
+			const id = requestAnimationFrame(() => {
+				frames.current.delete(id);
+				run();
+			});
+			frames.current.add(id);
+		};
+		after(() =>
+			after(() => {
+				from = frameTime();
+			}),
+		);
 		const drop = () => {
 			// 中途回来过的不归这一批管：它的记录已经撤掉，或换成了后一批的
 			const over = left
@@ -102,16 +109,12 @@ export function useListPresence<T extends object>(
 			if (behind || !Number.isFinite(frameTime())) return drop();
 			const until = performance.now() + FRAME_WAIT_MS;
 			// 画出来的那一帧已经收到底了才拿掉
-			const wait = () => {
-				const id = requestAnimationFrame(() => {
-					frames.current.delete(id);
-					if (frameTime() < from + LEAVE_MS && performance.now() < until)
-						wait();
-					else drop();
-				});
-				frames.current.add(id);
+			const check = () => {
+				if (frameTime() < from + LEAVE_MS && performance.now() < until)
+					after(check);
+				else drop();
 			};
-			wait();
+			after(check);
 		}, LEAVE_MS + LEAVE_SLACK_MS);
 		for (const i of left) timers.current.set(keyOf(i), batch);
 	}, [items]);
