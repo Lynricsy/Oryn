@@ -301,6 +301,7 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 			var old []byte
 			var released []factRef
 			moved := false
+			var previous int64
 			if resending != nil {
 				e, err := q.GetEntry(ctx, db.GetEntryParams{ThreadID: t.id, File: p.File, EntryID: pe.EntryID})
 				switch {
@@ -315,7 +316,7 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 					if err := q.DeleteEntryAt(ctx, db.DeleteEntryAtParams{ThreadID: t.id, Seq: e.Seq}); err != nil {
 						return err
 					}
-					moved = true
+					moved, previous = true, e.Seq
 				default:
 					old = e.Payload
 				}
@@ -325,6 +326,12 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 			})
 			if err != nil {
 				return err
+			}
+			if moved && main && s.results.Load() != nil {
+				// 重发时在前面插入一行，后面的同名条目也会换序号，叶子 id 却可能不变。
+				if err := q.MoveResultBoundary(ctx, db.MoveResultBoundaryParams{ThreadID: t.id, OldSeq: previous, NewSeq: seq}); err != nil {
+					return err
+				}
 			}
 			resentSeq = seq
 			isNew := seq > prevLast
@@ -436,7 +443,7 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 			}
 			if leafJumped {
 				var err error
-				if _, err = q.DropThreadResult(ctx, t.id); err != nil {
+				if err = resetResultBranch(ctx, q, t.id); err != nil {
 					return err
 				}
 				if rev, err = q.BumpTranscriptRev(ctx, t.id); err != nil {
@@ -812,7 +819,7 @@ func (s *Service) rewriteTranscriptLocked(ctx context.Context, t *thread, file s
 			return err
 		}
 		if !eqPtr(leaf, t.leaf) {
-			if _, err = q.DropThreadResult(ctx, t.id); err != nil {
+			if err = resetResultBranch(ctx, q, t.id); err != nil {
 				return err
 			}
 		}
@@ -859,7 +866,7 @@ func (s *Service) switchLeafLocked(ctx context.Context, t *thread, leaf *string,
 	var roleChanged bool
 	write := func(q *db.Queries) error {
 		if moved {
-			if _, err := q.DropThreadResult(ctx, t.id); err != nil {
+			if err := resetResultBranch(ctx, q, t.id); err != nil {
 				return err
 			}
 		}

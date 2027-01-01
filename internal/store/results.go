@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"math"
 	"slices"
+	"strings"
 
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/transcript"
@@ -111,6 +112,7 @@ type Activity struct {
 	LastUserID        string
 	LastAssistantID   string
 	LastAssistantText string
+	LastFinished      bool // 最后一条消息是说完的答复，而非报错、过程消息或新的输入
 }
 
 // ReadActivity 在当前分支上只读 (fromSeq, endSeq] 的答复。叶子可能在 endSeq 之后，必须先选分支再截范围。
@@ -118,13 +120,10 @@ func ReadActivity(ctx context.Context, q *db.Queries, threadID string, fromSeq, 
 	if fromSeq >= endSeq {
 		return Activity{}, nil
 	}
-	links, err := MainBranchLinks(ctx, q, threadID, math.MaxInt64)
+	seqs, err := activitySeqs(ctx, q, threadID, fromSeq, endSeq, leaf)
 	if err != nil {
 		return Activity{}, err
 	}
-	seqs := transcript.BranchSeqs(links, leaf, func(e *transcript.Entry) bool {
-		return e.Seq > fromSeq && e.Seq <= endSeq && (e.Type == "message" || e.Type == "custom_message" || e.Type == "reset_boundary")
-	})
 	var a activityReader
 	for batch := range slices.Chunk(seqs, 64) {
 		rows, err := q.ListEntriesBySeqs(ctx, db.ListEntriesBySeqsParams{ThreadID: threadID, Seqs: batch})
@@ -149,6 +148,59 @@ func ReadActivity(ctx context.Context, q *db.Queries, threadID string, fromSeq, 
 		a.FromTurn, a.ToTurn = "", ""
 	}
 	return a.Activity, nil
+}
+
+func activitySeqs(ctx context.Context, q *db.Queries, threadID string, from, end int64, leaf *string) ([]int64, error) {
+	keep := func(e *transcript.Entry) bool {
+		return e.Seq > from && e.Seq <= end && (e.Type == "message" || e.Type == "custom_message" || e.Type == "reset_boundary")
+	}
+	full := func() ([]int64, error) {
+		links, err := MainBranchLinks(ctx, q, threadID, math.MaxInt64)
+		if err != nil {
+			return nil, err
+		}
+		return transcript.BranchSeqs(links, leaf, keep), nil
+	}
+	if from <= 0 || leaf == nil || *leaf == "" {
+		return full()
+	}
+	// 常见的追加只查起点以后的链路，不能在 end 截断：明确的叶子可能更晚才出现。
+	rows, err := q.ListOwnerMemoryEntryHeads(ctx, db.ListOwnerMemoryEntryHeadsParams{ThreadID: threadID, AfterSeq: from, Lim: -1})
+	if err != nil {
+		return nil, err
+	}
+	links := make([]transcript.Entry, 0, len(rows))
+	candidates := 0
+	found := false
+	for _, r := range rows {
+		if found && r.Seq > end {
+			break
+		}
+		if !transcript.IsMainFile(r.File) || strings.HasPrefix(r.EntryID, "__") {
+			continue
+		}
+		if len(links) > 0 && r.File != links[0].File {
+			// 多文件的拼接顺序由各自的首条决定，不能以窗口内首次出现为准。
+			return full()
+		}
+		e := transcript.Entry{Seq: r.Seq, File: r.File, EntryID: r.EntryID, ParentID: r.ParentID, Type: r.Type}
+		links = append(links, e)
+		if keep(&e) {
+			candidates++
+		}
+		found = found || r.EntryID == *leaf
+	}
+	if candidates == 0 {
+		return nil, nil
+	}
+	if found {
+		// 窗口内所有候选都已沿叶子找到，继续向前即使绕回窗口也不会再增加消息。
+		// 否则不能假定父条目一定先入库；范围外的旧条目可能指回其中一条。
+		if seqs := transcript.BranchSeqs(links, leaf, keep); len(seqs) == candidates {
+			return seqs, nil
+		}
+	}
+	return full()
 }
 
 type activityReader struct {
@@ -176,8 +228,12 @@ func (a *activityReader) add(e transcript.Entry) {
 		Attribution string `json:"attribution"`
 	}
 	if e.Type != "reset_boundary" && json.Unmarshal(e.Payload, &h) != nil {
-		a.uncertain = true
+		a.uncertain, a.LastFinished = true, false
 		return
+	}
+	// 顾问的状态提示不唤醒模型，不能盖掉之前的答复。
+	if e.Type != "custom_message" || h.CustomType != transcript.AdvisorStatusCustomType || h.Attribution == "user" {
+		a.LastFinished = false
 	}
 	if e.Type == "reset_boundary" || e.Type == "custom_message" && h.CustomType == "skill-prompt" {
 		a.flush()
@@ -214,7 +270,9 @@ func (a *activityReader) add(e transcript.Entry) {
 		}
 		m, _ := transcript.ParseMessage(e)
 		a.LastAssistantID, a.LastAssistantText, a.Aborted = e.EntryID, m.Text, m.StopReason == "aborted"
-		a.said = a.said || transcript.IsAnswer(m)
+		answer := transcript.IsAnswer(m)
+		a.said = a.said || answer
+		a.LastFinished = answer && m.StopReason != "error" && !m.IsError && len(m.ToolCalls) == 0
 	}
 	a.tracker.AddEntry(e)
 }

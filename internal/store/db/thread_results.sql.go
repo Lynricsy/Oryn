@@ -14,6 +14,7 @@ INSERT INTO thread_results(thread_id,outcome,finished_at,from_seq,end_seq,excerp
 VALUES (?1,'completed',0,0,0,'','tracking',?2,?3)
 ON CONFLICT(thread_id) DO UPDATE SET
  active_from=COALESCE(active_from,CASE WHEN excluded.active_from<0 AND finished_at>0 THEN from_seq ELSE excluded.active_from END),
+ active_after=CASE WHEN active_from IS NOT NULL THEN active_after WHEN excluded.active_from>=0 THEN expected END,
  active_auto=CASE WHEN active_from IS NULL THEN excluded.active_auto ELSE active_auto END,
  changes_state=CASE WHEN changes_state='pending' THEN 'none' ELSE changes_state END
 `
@@ -26,6 +27,15 @@ type BeginResultActivityParams struct {
 
 func (q *Queries) BeginResultActivity(ctx context.Context, arg BeginResultActivityParams) error {
 	_, err := q.db.ExecContext(ctx, beginResultActivity, arg.ThreadID, arg.Cursor, arg.Automated)
+	return err
+}
+
+const deleteInactiveResult = `-- name: DeleteInactiveResult :exec
+DELETE FROM thread_results WHERE thread_id=? AND active_from IS NULL
+`
+
+func (q *Queries) DeleteInactiveResult(ctx context.Context, threadID string) error {
+	_, err := q.db.ExecContext(ctx, deleteInactiveResult, threadID)
 	return err
 }
 
@@ -42,13 +52,14 @@ func (q *Queries) DropThreadResult(ctx context.Context, threadID string) (int64,
 }
 
 const endResultActivity = `-- name: EndResultActivity :execrows
-UPDATE thread_results SET changes_state='collecting', collect_at=?1, collect_from=active_from, active_from=NULL,
+UPDATE thread_results SET changes_state='collecting', collect_at=max(CAST(?1 AS INTEGER),finished_at+1,coalesce(collect_at,0)+1),
+ collect_from=active_from, collect_after=active_after, active_from=NULL, active_after=NULL,
  expected=?2, stopped=?3, check_quiet=active_auto AND CAST(?4 AS INTEGER)
 WHERE thread_id=?5 AND active_from IS NOT NULL
 `
 
 type EndResultActivityParams struct {
-	At         *int64  `json:"at"`
+	At         int64   `json:"at"`
 	Expected   *string `json:"expected"`
 	Stopped    bool    `json:"stopped"`
 	Recovering int64   `json:"recovering"`
@@ -69,6 +80,26 @@ func (q *Queries) EndResultActivity(ctx context.Context, arg EndResultActivityPa
 	return result.RowsAffected()
 }
 
+const moveResultBoundary = `-- name: MoveResultBoundary :exec
+UPDATE thread_results SET
+ from_seq=CASE WHEN from_seq=?1 THEN ?2 ELSE from_seq END,
+ end_seq=CASE WHEN end_seq=?1 THEN ?2 ELSE end_seq END,
+ active_from=CASE WHEN active_from=?1 THEN ?2 ELSE active_from END,
+ collect_from=CASE WHEN collect_from=?1 THEN ?2 ELSE collect_from END
+WHERE thread_id=?3 AND (from_seq=?1 OR end_seq=?1 OR active_from=?1 OR collect_from=?1)
+`
+
+type MoveResultBoundaryParams struct {
+	OldSeq   int64  `json:"oldSeq"`
+	NewSeq   int64  `json:"newSeq"`
+	ThreadID string `json:"threadId"`
+}
+
+func (q *Queries) MoveResultBoundary(ctx context.Context, arg MoveResultBoundaryParams) error {
+	_, err := q.db.ExecContext(ctx, moveResultBoundary, arg.OldSeq, arg.NewSeq, arg.ThreadID)
+	return err
+}
+
 const pruneThreadResults = `-- name: PruneThreadResults :exec
 DELETE FROM thread_results WHERE finished_at < ?1 AND active_from IS NULL AND collect_at IS NULL AND
  EXISTS (SELECT 1 FROM threads WHERE id=thread_id AND (unread=0 OR archived_at IS NOT NULL))
@@ -80,10 +111,23 @@ func (q *Queries) PruneThreadResults(ctx context.Context, before int64) error {
 }
 
 const quietResultActivity = `-- name: QuietResultActivity :exec
-UPDATE thread_results SET active_from=NULL WHERE thread_id=?
+UPDATE thread_results SET active_from=NULL,active_after=NULL WHERE thread_id=?
 `
 
 func (q *Queries) QuietResultActivity(ctx context.Context, threadID string) error {
 	_, err := q.db.ExecContext(ctx, quietResultActivity, threadID)
+	return err
+}
+
+const resetResultBranch = `-- name: ResetResultBranch :exec
+UPDATE thread_results SET changes_state='tracking',finished_at=0,excerpt='',from_seq=0,end_seq=0,
+ from_turn=NULL,to_turn=NULL,changes=NULL,files=NULL,collect_at=NULL,collect_from=NULL,expected=NULL,
+ active_after=NULL,collect_after=NULL
+WHERE thread_id=? AND active_from IS NOT NULL
+`
+
+// Invalidate the published result without discarding a running activity.
+func (q *Queries) ResetResultBranch(ctx context.Context, threadID string) error {
+	_, err := q.db.ExecContext(ctx, resetResultBranch, threadID)
 	return err
 }
