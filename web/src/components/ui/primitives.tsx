@@ -360,6 +360,7 @@ export function Dialog({
 	float,
 	unsaved,
 	onBackKey,
+	gate = false,
 }: {
 	open: boolean;
 	onClose?: () => void;
@@ -391,6 +392,8 @@ export function Dialog({
 	unsaved?: boolean;
 	/** 手机上按返回键时做什么（如先退回对话框里的上一页）；不给就和右上角关闭一样 */
 	onBackKey?: (() => void) | undefined;
+	/** 一直关不掉、必须选一个的门（不是正在提交）：返回键照旧离开下面那一页，不把人困住；门在下一页还在 */
+	gate?: boolean;
 }) {
 	const { t } = useTranslation();
 	const hostRef = useRef<HTMLDivElement>(null);
@@ -413,7 +416,7 @@ export function Dialog({
 	onCloseRef.current = onClose;
 	const requestCloseRef = useRef(requestClose);
 	requestCloseRef.current = requestClose;
-	useLayerBack(open, () => {
+	useLayerBack(open && !gate, () => {
 		// 里面还开着菜单：先收菜单
 		if (hostRef.current?.querySelector("[data-floating]:popover-open")) {
 			hostRef.current.dispatchEvent(

@@ -151,10 +151,13 @@ function sidebarLeaving(): boolean {
 	return sidebarOnTop() && !uiStore.getState().sidebarOpen;
 }
 
-/** 一层对话框压的标记；`closed`：已由 {@link closeTopLayer} 退掉，不再接返回。 */
+/** 一层对话框用的标记；`closed`：已由 {@link closeTopLayer} 收掉，不再接返回。 */
 interface Layer {
 	id: number | null;
+	/** 标记在第几条历史上 */
+	at: number;
 	closed: boolean;
+	back: () => void;
 }
 
 /** 刚关掉的对话框马上要弹的标记：已经没有守卫在用，但不是残留，{@link useSkipStaleMark} 不能也退一步。 */
@@ -163,61 +166,153 @@ const retiring = new Set<number>();
 /** 此刻开着的对话框，后开的在后面。 */
 const layers: Layer[] = [];
 
+function armLayer(layer: Layer) {
+	if (sidebarLeaving()) return;
+	const top = topMark();
+	// 叠几层都共用最下面那层的一条（它是主人点开时压的）；刚关掉、还没弹的也接着用。
+	// 按返回弹出来的确认框要是自己再压一条，主人没碰过屏幕，浏览器下次返回就把整页一起跳过
+	if (
+		top !== null &&
+		(retiring.has(top) || layers.some((l) => l.id === top && !l.closed))
+	)
+		layer.id = top;
+	else {
+		layer.id = Math.random();
+		push(layer.id);
+	}
+	hold(layer.id, 1);
+	layer.at = depth();
+}
+
+/** 前进没有落点（标记被同页的跳转改写掉）时多久改为重新压一条。 */
+const RECALL_MS = 1000;
+/** 主人按了返回，正在前进回最上面那层自己的标记；到了再关。 */
+let recall: ReturnType<typeof setTimeout> | null = null;
+
+function endRecall(layer: Layer) {
+	if (recall) clearTimeout(recall);
+	recall = null;
+	byHistory = true;
+	setTimeout(() => {
+		byHistory = false;
+	});
+	layer.back();
+}
+
 /**
- * 手机上的对话框：开着的时候返回键（安卓返回、边缘滑动、浏览器后退）只走它自己的关闭，不动下面的侧栏和页面。
- * 每层压一条自己的标记。返回弹掉它时先补回去再调用 `onBack`：要先问、正在提交、不能关的都还在原处；真关了，卸载时再弹掉。
+ * 返回弹掉了对话框的标记：先前进回去，再走最上面那层自己的关闭。要先问、正在提交的都还在原处；全关了，卸载时再弹掉。
+ * 用前进而不是重新压一条：浏览器按系统返回时会跳过「主人没碰过就压进去」的历史，连着按两次就离开这一页、写的字也没了。
+ * 落到了更早的页也一步步走回来；在这里拦住，下面的路由、侧栏和页面守卫都看不到这一段。
  */
+function onLayerPop(e: PopStateEvent) {
+	for (const layer of layers) if (layer.id === null) armLayer(layer);
+	// 自己在退刚关掉的那层，不是主人按的
+	if (popping) return;
+	const top = layers.findLast((l) => l.id !== null && !l.closed);
+	// 退掉的是盖在上面的另一页
+	if (!top || depth() > top.at) return;
+	if (topMark() === top.id) {
+		if (recall) endRecall(top);
+		return;
+	}
+	// 不是主人按的：侧栏收起时带走了它，或已同意离开这一页
+	if (leaving || sidebarLeaving()) {
+		for (const layer of layers) {
+			if (layer.id === null || layer.closed) continue;
+			hold(layer.id, -1);
+			layer.id = null;
+		}
+		return;
+	}
+	e.stopImmediatePropagation();
+	if (recall) clearTimeout(recall);
+	recall = setTimeout(() => {
+		if (top.id !== null) push(top.id);
+		endRecall(top);
+	}, RECALL_MS);
+	window.history.forward();
+}
+
+interface Watcher {
+	onclose: (() => void) | null;
+	destroy: () => void;
+}
+
+declare global {
+	/** 安卓 Chrome 126 起；TypeScript 的 DOM 类型里还没有 */
+	var CloseWatcher: (new () => Watcher) | undefined;
+}
+
+/** 正在派发 Esc：浏览器也会拿它触发 `CloseWatcher`，但菜单、对话框各有自己的 Esc 处理，不再关第二次。 */
+let escaping = false;
+
+function noteEscape(e: KeyboardEvent) {
+	if (e.key !== "Escape") return;
+	escaping = true;
+	setTimeout(() => {
+		escaping = false;
+	});
+}
+
+/**
+ * 安卓 Chrome 把系统返回先交给 `CloseWatcher`，不动历史。只靠历史标记不够：Chrome 在主人没碰屏幕时只让页面拦一次，
+ * 接着再按就整页跳过，前一页不是 Oryn 时写的字就没了。
+ * 每个只响一次：还开着就马上续上。没碰过屏幕时浏览器会把几层并成一组一起响，只有最上面那层算数。
+ */
+function watchBack(layer: Layer): () => void {
+	const CloseWatcher = globalThis.CloseWatcher;
+	if (!CloseWatcher) return () => {};
+	let current: Watcher;
+	const watch = () => {
+		current = new CloseWatcher();
+		current.onclose = () => {
+			watch();
+			if (!escaping && layers.at(-1) === layer && !layer.closed) layer.back();
+		};
+	};
+	watch();
+	return () => {
+		current.onclose = null;
+		current.destroy();
+	};
+}
+
+/** 手机上的对话框：开着的时候返回键（安卓返回、边缘滑动、浏览器后退）只走它自己的关闭，不动下面的侧栏和页面。 */
 export function useLayerBack(active: boolean, onBack: () => void): void {
 	const live = useRef(onBack);
 	live.current = onBack;
 	const on = usePhone() && active;
 	useEffect(() => {
 		if (!on) return;
-		const layer: Layer = { id: null, closed: false };
-		let at = 0;
-		const arm = () => {
-			const top = topMark();
-			// 栈顶是没人用的标记（刚关掉、还没弹的那层）就接着用，不越压越多
-			if (top !== null && !holders.has(top)) layer.id = top;
-			else {
-				layer.id = Math.random();
-				push(layer.id);
-			}
-			hold(layer.id, 1);
-			at = depth();
+		const layer: Layer = {
+			id: null,
+			at: 0,
+			closed: false,
+			back: () => live.current(),
 		};
-		if (!popping && !sidebarLeaving()) arm();
+		// 刚关掉的那层正在退自己的标记：等退完再压，不然会被那一步带走
+		if (!popping) armLayer(layer);
+		// 捕获：先于路由、侧栏和页面的守卫
+		if (layers.length === 0) {
+			window.addEventListener("popstate", onLayerPop, true);
+			window.addEventListener("keydown", noteEscape, true);
+		}
 		layers.push(layer);
-		const onPop = () => {
-			if (layer.closed) return;
-			const { id } = layer;
-			if (id === null) {
-				if (!sidebarLeaving()) arm();
-				return;
-			}
-			// 退掉的是上面那层，或盖在上面的另一页
-			if (topMark() === id || depth() > at) return;
-			// 不是主人按的：侧栏收起时带走了它，或已同意离开这一页
-			if (leaving || sidebarLeaving()) {
-				hold(id, -1);
-				layer.id = null;
-				return;
-			}
-			push(id);
-			byHistory = true;
-			setTimeout(() => {
-				byHistory = false;
-			});
-			live.current();
-		};
-		// 捕获：先于下面那层页面的守卫，让它看到的栈顶已经补回来
-		window.addEventListener("popstate", onPop, true);
+		const unwatch = watchBack(layer);
 		return () => {
-			window.removeEventListener("popstate", onPop, true);
+			unwatch();
 			layers.splice(layers.indexOf(layer), 1);
+			if (layers.length === 0) {
+				window.removeEventListener("popstate", onLayerPop, true);
+				window.removeEventListener("keydown", noteEscape, true);
+				if (recall) clearTimeout(recall);
+				recall = null;
+			}
 			const held = layer.id;
 			if (held === null || layer.closed) return;
 			hold(held, -1);
+			// 下面还有一层在用
+			if (holders.has(held)) return;
 			// 关掉后紧跟着跳去别处的先跳：标记被新的一页盖住就留着，由 {@link useSkipStaleMark} 跳过
 			retiring.add(held);
 			setTimeout(() => {
@@ -229,8 +324,8 @@ export function useLayerBack(active: boolean, onBack: () => void): void {
 }
 
 /**
- * 关掉最上面那层对话框之后做 `then`：先把它的标记退完，`then` 里的跳转、或下面那层接着退历史，不会和这一步抢先后。
- * 没有标记（电脑上）就马上做。
+ * 关掉最上面那层对话框之后做 `then`：先把标记退完，`then` 里的跳转不会和这一步抢先后。
+ * 没有标记（电脑上）、或下面那层还在用，就马上做。
  */
 export function closeTopLayer(then: () => void): void {
 	const layer = layers.at(-1);
@@ -240,7 +335,8 @@ export function closeTopLayer(then: () => void): void {
 	}
 	layer.closed = true;
 	hold(layer.id, -1);
-	popMark(then);
+	if (holders.has(layer.id)) then();
+	else popMark(then);
 }
 
 /** 主人已同意离开：栈顶是标记就先弹掉（期间不拦），再执行 `run` 里的跳转。 */
