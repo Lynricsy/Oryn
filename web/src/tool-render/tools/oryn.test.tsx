@@ -124,7 +124,7 @@ describe("宿主工具渲染器", () => {
 		);
 		expect(container).toHaveTextContent("补截图");
 		expect(container).toHaveTextContent("先做汇总状态");
-		expect(container).toHaveTextContent("steer");
+		expect(container).toHaveTextContent("插话");
 	});
 
 	it("答复另一个 Space：参数里没有收件方时按结果显示，并标出是答复", () => {
@@ -140,7 +140,7 @@ describe("宿主工具渲染器", () => {
 		);
 		expect(container).toHaveTextContent("补截图");
 		expect(container).toHaveTextContent("答复");
-		expect(container).toHaveTextContent("需要答复");
+		expect(container).toHaveTextContent("等回复");
 	});
 
 	it("M19：发给 Space 的消息显示 Space 名；线程工具的摘要把线程 id 显示成标题", () => {
@@ -246,7 +246,9 @@ describe("宿主工具渲染器", () => {
 			expect(container).toHaveTextContent("发给 3 条线程");
 			expect(container).toHaveTextContent("文案简短自然一些");
 			expect(container).not.toHaveTextContent("没发出");
-			expect(container.querySelector(".tv-status--ok")).not.toBeNull();
+			expect(
+				container.querySelector('.tl-tile[data-state="ok"]'),
+			).not.toBeNull();
 			rerender(
 				<ToolView
 					name="send_message"
@@ -261,7 +263,9 @@ describe("宿主工具渲染器", () => {
 				/>,
 			);
 			expect(container).toHaveTextContent("发给 1 条，2 条没发出");
-			expect(container.querySelector(".tv-status--part")).not.toBeNull();
+			expect(
+				container.querySelector('.tl-tile[data-state="part"]'),
+			).not.toBeNull();
 		});
 
 		it("没确认送达的算在发给里、另写几条并用提醒色，不算没发出", () => {
@@ -279,13 +283,15 @@ describe("宿主工具渲染器", () => {
 				/>
 			);
 			const { container, rerender } = wrap(view("sent", "unconfirmed", "sent"));
-			const meta = () => container.querySelector(".tv-meta");
+			const meta = () => container.querySelector(".sp-num");
 			expect(meta()).toHaveTextContent(/^发给 3 条，1 条没确认$/);
 			expect(container.querySelector(".tv-meta-warn")).toHaveTextContent(
 				"1 条没确认",
 			);
 			expect(container.querySelector(".tv-meta-err")).toBeNull();
-			expect(container.querySelector(".tv-status--part")).not.toBeNull();
+			expect(
+				container.querySelector('.tl-tile[data-state="part"]'),
+			).not.toBeNull();
 			expect(rowOf(container, "T-b")).toHaveTextContent("没确认送达");
 			expect(rowOf(container, "T-b")?.previousElementSibling).toBeNull();
 
@@ -300,7 +306,9 @@ describe("宿主工具渲染器", () => {
 
 			rerender(view("unconfirmed", "unconfirmed", "unconfirmed"));
 			expect(meta()).toHaveTextContent(/^发给 3 条，3 条没确认$/);
-			expect(container.querySelector(".tv-status--part")).not.toBeNull();
+			expect(
+				container.querySelector('.tl-tile[data-state="part"]'),
+			).not.toBeNull();
 		});
 
 		it("单发没确认送达也看得出来", () => {
@@ -318,7 +326,9 @@ describe("宿主工具渲染器", () => {
 			expect(container.querySelector(".tv-meta-warn")).toHaveTextContent(
 				"没确认送达",
 			);
-			expect(container.querySelector(".tv-status--part")).not.toBeNull();
+			expect(
+				container.querySelector('.tl-tile[data-state="part"]'),
+			).not.toBeNull();
 		});
 
 		it("展开后有正文全文、各自的补充与送达情况，没发出的在前，能点进线程", () => {
@@ -423,7 +433,9 @@ describe("宿主工具渲染器", () => {
 			);
 			expect(container).toHaveTextContent("3 条没发出");
 			expect(container).not.toHaveTextContent("发给");
-			expect(container.querySelector(".tv-status--err")).not.toBeNull();
+			expect(
+				container.querySelector('.tl-tile[data-state="err"]'),
+			).not.toBeNull();
 			expect(container).toHaveTextContent("nothing was sent: retry later");
 			expect(rowOf(container, "T-a")).toHaveTextContent("被限流");
 			expect(container).not.toHaveTextContent('"results"');

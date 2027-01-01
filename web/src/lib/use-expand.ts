@@ -1,5 +1,5 @@
 /**
- * 开合过渡（工具卡、思考块）。动画期间只动合成层属性：主线程不重排、不重渲染、不重绘下方的行。
+ * 开合过渡（工具卡、思考块、读文件的大纸）。动画期间只动合成层属性：主线程不重排、不重渲染、不重绘下方的行。
  * - 排版一次到位：打开时立即按完整高度排版；收起时排版保持到动画结束，再卸载展开体。
  * - 视觉用 FLIP 补回差值：记尚未露出的高度为 s（打开 Δ→0，收起 0→Δ，Δ 是外框开、合两种高度的差），
  *   外框（frame，默认是展开体本身）用 clip-path 从底边裁掉 s，外框之后的内容（滚动容器以内逐层的后续兄弟，
@@ -14,12 +14,12 @@
 import { type RefObject, useLayoutEffect, useRef, useState } from "react";
 import { motionAllowed } from "./motion";
 
-const OPEN_MS = 300;
-const CLOSE_MS = 220;
-const FOLD_EASE = "cubic-bezier(0.32, 0.72, 0.12, 1)";
+export const OPEN_MS = 300;
+export const CLOSE_MS = 220;
+export const FOLD_EASE = "cubic-bezier(0.32, 0.72, 0.12, 1)";
 
 /** 动画从第一帧就走开：点下去马上看得见在动，不先停一帧。 */
-const HEAD_START = 16;
+export const HEAD_START = 16;
 
 /** 收起前向滚动容器要留白；接手的容器调 `preventDefault()`。`delta` 是将要变矮多少。 */
 export const ROOM_EVENT = "oryn:fold-room";
@@ -45,12 +45,12 @@ function askRoom(frame: HTMLElement, delta: number): (() => void) | null {
 }
 
 /** 不做动画、内容一下变矮 `delta` 时：同样先要到留白，点的那一行不跟着动。 */
-function keepRoom(frame: HTMLElement, delta: number): void {
+export function keepRoom(frame: HTMLElement, delta: number): void {
 	const release = askRoom(frame, delta);
 	if (release) requestAnimationFrame(release);
 }
 
-interface FoldRun {
+export interface FoldRun {
 	anims: Animation[];
 	/** 读当前进度用的动画。 */
 	driver: Animation;
@@ -59,19 +59,19 @@ interface FoldRun {
 	release: (() => void) | null;
 }
 
-function cancelFold(run: { current: FoldRun | null }): void {
+export function cancelFold(run: { current: FoldRun | null }): void {
 	for (const a of run.current?.anims ?? []) a.cancel();
 	run.current?.release?.();
 	run.current = null;
 }
 
 /** 当前尚未露出的高度：进度已含缓动（getComputedTiming 的 progress 是缓动后的值）。 */
-function hiddenNow(run: FoldRun): number {
+export function hiddenNow(run: FoldRun): number {
 	const p = run.driver.effect?.getComputedTiming().progress;
 	return p == null ? run.to : run.from + (run.to - run.from) * p;
 }
 
-function scrollerOf(el: HTMLElement): HTMLElement | null {
+export function scrollerOf(el: HTMLElement): HTMLElement | null {
 	for (let p = el.parentElement; p; p = p.parentElement) {
 		const y = getComputedStyle(p).overflowY;
 		if (y === "auto" || y === "scroll") return p;
@@ -115,20 +115,25 @@ function neighbours(
  * 外框的排版高度已经定好，把「尚未露出的高度」从 `from` 走到 `to`：裁外框、平移后面的内容。
  * 两个都可以为负：换成更矮的内容时排版先变矮，后面的从下方滑上来。收起走完停在终点，由调用方在卸载的同一帧撤掉。
  */
-function playFold({
+export function playFold({
 	frame,
 	body,
 	closing,
 	from,
 	to,
+	bleed,
+	clip = true,
 	onDone,
 }: {
 	closing: boolean;
 	frame: HTMLElement;
 	/** 随开合渐变的那一块 */
-	body: HTMLElement;
+	body?: HTMLElement | undefined;
 	from: number;
 	to: number;
+	/** 外框没有自己的底和圆角：四周留出阴影，底边多留几像素给连到下一行的线 */
+	bleed?: number | undefined;
+	clip?: boolean;
 	onDone: () => void;
 }): FoldRun {
 	const scroller = scrollerOf(frame);
@@ -163,20 +168,37 @@ function playFold({
 		view,
 		Math.max(Math.abs(from), Math.abs(to)),
 	);
-	const radius = getComputedStyle(frame).borderRadius || "0px";
-	const cut = (s: number) => `inset(0 0 ${Math.max(0, s)}px 0 round ${radius})`;
-	const driver = frame.animate(
-		[{ clipPath: cut(from) }, { clipPath: cut(to) }],
-		timing,
-	);
-	const span = Math.max(1, from, to);
-	const anims = [
-		driver,
-		body.animate(
-			[{ opacity: 1 - Math.max(0, from) / span }, { opacity: closing ? 0 : 1 }],
+	let driver: Animation;
+	if (clip) {
+		const radius = getComputedStyle(frame).borderRadius || "0px";
+		const cut = (s: number) =>
+			bleed === undefined
+				? `inset(0 0 ${Math.max(0, s)}px 0 round ${radius})`
+				: `inset(-40px -40px ${s - bleed}px -40px)`;
+		driver = frame.animate(
+			[{ clipPath: cut(from) }, { clipPath: cut(to) }],
 			timing,
-		),
-	];
+		);
+	} else {
+		// 外框不裁（大纸的影子要露着），只把左边那根线截到后面内容跟前
+		const cut = (s: number) => `inset(0 0 ${Math.max(0, s)}px 0)`;
+		driver = frame.animate([{ clipPath: cut(from) }, { clipPath: cut(to) }], {
+			...timing,
+			pseudoElement: "::after",
+		});
+	}
+	const anims = [driver];
+	const span = Math.max(1, from, to);
+	if (body)
+		anims.push(
+			body.animate(
+				[
+					{ opacity: 1 - Math.max(0, from) / span },
+					{ opacity: closing ? 0 : 1 },
+				],
+				timing,
+			),
+		);
 	if (k > 0) {
 		anims.push(shift(frame, lift(from), lift(to)));
 		for (const el of before) anims.push(shift(el, lift(from), lift(to)));
@@ -224,16 +246,17 @@ function fullHeight(frame: HTMLElement, body: HTMLElement): number {
 export function useExpand<T extends HTMLElement>(
 	open: boolean,
 	frameRef?: RefObject<HTMLElement | null>,
-): { shown: boolean; ref: RefObject<T | null> } {
+	bleed?: number,
+): { shown: boolean; closing: boolean; ref: RefObject<T | null> } {
 	const ref = useRef<T | null>(null);
 	const run = useRef<FoldRun | null>(null);
+	/** 没有外框时展开体所在的那一格：直接切换时它已经卸载了，靠这格去要留白 */
+	const host = useRef<HTMLElement | null>(null);
 	const [prevOpen, setPrevOpen] = useState(open);
 	// 收起动画进行中：展开体仍挂着，动画结束才卸载
 	const [closing, setClosing] = useState(false);
 	/** 切换前外框的高度：这次提交还没动到排版 */
 	const height = useRef(0);
-	/** 没有外框时展开体所在的那一格：直接切换时它已经卸载了，靠这格去要留白 */
-	const host = useRef<HTMLElement | null>(null);
 	/** 上一次算出的开合高度差：中途反向时两种样子都没法再量，沿用它 */
 	const last = useRef(0);
 	if (open !== prevOpen) {
@@ -297,6 +320,7 @@ export function useExpand<T extends HTMLElement>(
 			closing: !open,
 			from: resumeFrom ?? (open ? delta : 0),
 			to: open ? 0 : delta,
+			bleed,
 			onDone: () => {
 				if (run.current !== current) return;
 				if (open) cancelFold(run);
@@ -304,7 +328,7 @@ export function useExpand<T extends HTMLElement>(
 			},
 		});
 		run.current = current;
-	}, [open, frameRef]);
+	}, [open, frameRef, bleed]);
 
-	return { shown, ref };
+	return { shown, closing, ref };
 }

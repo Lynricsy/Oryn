@@ -106,7 +106,6 @@ import {
 	ThreadHeader,
 } from "../components/thread/ThreadHeader";
 import { UiRequestCard } from "../components/thread/UiRequestCard";
-import { ToolsExpandContext } from "../components/transcript/active-tools";
 import {
 	TranscriptContext,
 	type TranscriptContextValue,
@@ -121,6 +120,7 @@ import {
 	TokenEnvContext,
 	useTokenEnv,
 } from "../components/transcript/token-env";
+import { ToolsExpandContext } from "../components/transcript/tools-expand";
 import { TurnTailContext } from "../components/transcript/turn-tail";
 import { WorkingFooter } from "../components/transcript/WorkingFooter";
 import { Sheet } from "../components/ui/data";

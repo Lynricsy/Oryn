@@ -168,6 +168,18 @@ export function baseToolName(name: string): string {
 	return isComputerTool(name) ? name.slice(COMPUTER_PREFIX.length) : name;
 }
 
+// 摘要用的取数函数从这里转出，免得和工具文件互相引用
+export { bashLens } from "./tools/bash";
+export {
+	AgentTag,
+	outcomeOf,
+	type RosterRow,
+	rosterOf,
+	taskDetails,
+	taskItems,
+} from "./tools/task";
+export { viewOf } from "./tools/web-search";
+
 export function resolveToolRenderer(name: string): ToolRenderer {
 	const base = baseToolName(name);
 	return (

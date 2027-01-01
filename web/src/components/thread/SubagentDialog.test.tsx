@@ -214,10 +214,10 @@ describe("SubagentDialog", () => {
 			liveToolOrder: ["call_0"],
 		});
 		await screen.findByText("子 agent 的回答");
-		const head = document.querySelector(".tv-card .tv-head");
+		const head = document.querySelector(".tv-card .sp-head");
 		expect(head).toHaveTextContent("bash");
 		expect(head).not.toHaveTextContent("task");
-		expect(head?.querySelector(".tv-status--ok")).not.toBeNull();
+		expect(head?.querySelector('.tl-tile[data-state="ok"]')).not.toBeNull();
 	});
 
 	it("没有入库转录且 agent 在线：向 agent 拉取", async () => {

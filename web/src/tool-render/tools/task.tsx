@@ -136,7 +136,7 @@ const AVATAR_INLINE = 14;
  * agent 头像（M13 R12）+ 其后的内容（agent 名徽标或子 agent id）。头像由宿主渲染（站内读 agent 头像设置，
  * 分享页读公开身份）；宿主不提供时只用该 agent 的默认字形。参数卡没有运行状态，用 `unknown`。
  */
-function AgentTag({
+export function AgentTag({
 	agent,
 	state,
 	host,
@@ -147,7 +147,7 @@ function AgentTag({
 	state: AgentVisualState;
 	host?: ToolRenderHost;
 	size?: number;
-	children: ReactNode;
+	children?: ReactNode;
 }): ReactNode {
 	const { t } = useTranslation();
 	const label = agentStateLabel(t, state);
@@ -181,7 +181,7 @@ function ModelName({ model }: { model: string }): ReactNode {
 }
 
 /** 当前这次调用的结构化结果：结束后是 result，运行中是 partial。 */
-function taskDetails(props: ToolRenderProps): {
+export function taskDetails(props: ToolRenderProps): {
 	results: Record<string, unknown>[];
 	progress: Record<string, unknown>[];
 	totalMs: number | null;

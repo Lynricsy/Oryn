@@ -611,3 +611,49 @@ function Result({ args, result, running, host }: ToolRenderProps): ReactNode {
 }
 
 export const readRenderer: ToolRenderer = { Summary, Meta, Result };
+
+/** 一次读取落在纸片上的内容。`rows` 是读到的行；`plain` 为假时交给原来的展开内容画。 */
+export interface ReadPaper {
+	path: string;
+	rows: CodeRow[];
+	totalLines: number | null;
+	images: ReturnType<typeof resultImagesOf>;
+	error: string | null;
+	plain: boolean;
+	folder: boolean;
+	/** 只要了其中一段 */
+	partial: boolean;
+}
+export function readPaper(
+	args: unknown,
+	result: ToolResultLike | undefined,
+): ReadPaper {
+	const a = readArgs(isRecord(args) ? args : {});
+	const info = readInfo(result);
+	const text = result ? resultTextOf(result) : "";
+	const images = resultImagesOf(result);
+	const path = info.resolvedPath ?? a.path;
+	const plain =
+		!isMediaPath(path) &&
+		!info.multiple &&
+		!info.isDirectory &&
+		info.url === null &&
+		!/^[a-z]+:\/\//.test(a.path) &&
+		parseTranscript(a.sel, text) === null;
+	const rows =
+		!result || result.isError || images.length > 0
+			? []
+			: info.display
+				? displayRows(info.display)
+				: bodyRows(splitReadText(text).body, a.from ?? 1, info.rowPrefixes);
+	return {
+		path,
+		rows,
+		totalLines: info.totalLines,
+		images,
+		error: result?.isError ? text : null,
+		plain,
+		folder: info.isDirectory,
+		partial: a.sel !== null && a.sel !== "raw",
+	};
+}

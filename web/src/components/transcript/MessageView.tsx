@@ -5,6 +5,7 @@
 import type { TFunction } from "i18next";
 import {
 	type ComponentProps,
+	isValidElement,
 	lazy,
 	memo,
 	type ReactNode,
@@ -12,7 +13,6 @@ import {
 	useCallback,
 	useContext,
 	useEffect,
-	useId,
 	useMemo,
 	useRef,
 	useState,
@@ -84,8 +84,8 @@ import { imageRefOf, isSvg, useImageSources } from "../../lib/svg-image";
 import { isCoordinatorThread } from "../../lib/thread-kind";
 import { threadOrbFileUrl, threadVideoPreviewUrl } from "../../lib/thread-orb";
 import { parseTitleCard } from "../../lib/title";
+import { callIdOf } from "../../lib/tool-approval";
 import { shipText } from "../../lib/turn-ship";
-import { useExpand } from "../../lib/use-expand";
 import { userSource } from "../../lib/user-tokens";
 import { parseViewReceipt, type ViewAnswer } from "../../lib/view/answer";
 import { VIEW_TOOL_HTML, VIEW_TOOL_UI } from "../../lib/view/spec";
@@ -116,6 +116,9 @@ import {
 	Output,
 	ResultImages,
 } from "../../tool-render/parts";
+import { type ReadCall, ReadStack } from "../../tool-render/ReadStack";
+import { looksOnly } from "../../tool-render/steps/info";
+import { Thought, type ThoughtPart } from "../../tool-render/steps/Thought";
 import { ToolView, type ToolViewProps } from "../../tool-render/ToolView";
 import { AskMark, askOptionClass } from "../../tool-render/tools/ask";
 import type {
@@ -160,7 +163,6 @@ import { UserAvatar } from "../ui/UserAvatar";
 import { AgentAvatar } from "./AgentAvatar";
 import { AgentElapsed } from "./AgentElapsed";
 import { AutoCard } from "./AutoCard";
-import { useToolCallActive, useToolsExpand } from "./active-tools";
 import { CompactionCard } from "./CompactionLine";
 import { renderKnownCustomMessage } from "./CustomMessages";
 import {
@@ -185,6 +187,7 @@ import {
 	isProgressUpdate,
 	presentNarrationAsAnswer,
 } from "./thinking-presentation";
+import { useToolsExpand } from "./tools-expand";
 import type { LatestTurn } from "./turn-fold";
 import { type TurnTail, TurnTailContext } from "./turn-tail";
 import { UserText } from "./UserText";
@@ -654,6 +657,7 @@ function MessageMenu({
 				trigger={(p) => (
 					<button
 						type="button"
+						data-more=""
 						className={`tap inline-grid h-6 w-6 place-items-center rounded-md text-ghost opacity-0 transition-opacity duration-150 hover:bg-hover hover:text-fg group-focus-within/mm:opacity-100 group-hover/msg:opacity-100 ${touchVisible ? "pointer-coarse:opacity-100" : "group-focus-within/msg:opacity-100"} ${chrome}`}
 						aria-label={t("transcript.messageActions")}
 						{...p}
@@ -1477,134 +1481,18 @@ function QuestionResult({ id, q }: { id: string; q: OrynQuestion }): ReactNode {
 	);
 }
 
-/** 思考块文本压成一行预览：去掉标题、加粗与行内代码的 Markdown 记号，完成后取开头，流式中取末尾。 */
-function thinkingPreview(text: string, streaming: boolean): string {
-	const flat = text
-		.replace(/^#{1,6}\s+/gm, "")
-		.replace(/\*\*|__|`/g, "")
-		.replace(/\s+/g, " ")
-		.trim();
-	if (flat.length <= 240) return flat;
-	return streaming ? `…${flat.slice(-240)}` : flat.slice(0, 240);
+/** 想了多久：块上记的最准；没有时在途消息用起止时刻，入库的读回构建器记下的时长。 */
+function thoughtMsOf(
+	block: JsonRecord,
+	message: JsonRecord,
+	at: number,
+	span: ThinkingSpan | undefined,
+): number | undefined {
+	if (typeof block.duration === "number") return block.duration;
+	if (span?.end !== undefined) return span.end - span.start;
+	const key = thinkingDurationKey(message, at);
+	return key ? readThinkingDuration(key) : undefined;
 }
-
-/** 「思考了 N 秒」：不足 1 秒记 1 秒，满一分钟起写分秒。 */
-function thoughtForLabel(t: TFunction, ms: number): string {
-	const total = Math.max(1, Math.round(ms / 1000));
-	return total < 60
-		? t("transcript.thoughtForSeconds", { count: total })
-		: t("transcript.thoughtForMinutes", {
-				minutes: Math.floor(total / 60),
-				seconds: total % 60,
-			});
-}
-
-/** 思考中自动展开的窗口最多露出的高度（px，约 8 行）：只看最近的思路，不把整段推进转录。 */
-const THINK_TAIL_H = 160;
-
-/**
- * 思考块：思考中自动展开、文字平滑显现；展开窗口限高，始终滚在最新一行（顶部渐隐表示上面还有）。
- * 思考结束（下一块开始或回合结束）自动合上，高度缩回为一行。用户点过以用户为准；Rewind 的 Ctrl+O 批量展开为全文。
- */
-const ThinkingBlock = memo(function ThinkingBlock({
-	text,
-	streaming,
-	recordedMs,
-	durationKey,
-	span,
-}: {
-	text: string;
-	streaming: boolean;
-	/** agent 自己记在块上的思考时长（ms）；流式期间与旧 Core 没有。 */
-	recordedMs?: number;
-	/** 思考时长的记录键（见 thinking-duration.ts）；消息没有时间戳时没有。 */
-	durationKey?: string;
-	/** 在途消息里这一块的起止时刻。 */
-	span?: ThinkingSpan;
-}) {
-	const { t } = useTranslation();
-	// 块上记的最准，换设备也有；没有时在途消息用起止时刻，入库的条目按同一个键读回构建器记下的时长
-	const thoughtMs =
-		recordedMs ??
-		(span?.end !== undefined
-			? span.end - span.start
-			: durationKey
-				? readThinkingDuration(durationKey)
-				: undefined);
-	const expand = useToolsExpand();
-	const [userOpen, setUserOpen] = useState<boolean | null>(null);
-	const [prevEpoch, setPrevEpoch] = useState(expand.epoch);
-	if (expand.epoch !== prevEpoch) {
-		setPrevEpoch(expand.epoch);
-		setUserOpen(null);
-	}
-	// 自动态（没点过、没批量展开）：开合只跟着是否在思考走；收起动画期间也保持限高窗口，不先撑开再缩
-	const auto = userOpen === null && !expand.expanded;
-	const open = userOpen ?? (expand.expanded || streaming);
-	const foldKey = useId();
-	// 展开体收起时先缩回再卸载（留白用 padding，高度过渡才包含上下留白）
-	const body = useExpand<HTMLDivElement>(open);
-	const shownText = useSmoothText(text, streaming);
-	const [clipped, setClipped] = useState(false);
-	const clippedRef = useRef(false);
-	clippedRef.current = clipped;
-	// 限高窗口跟住最新一行（用 rAF 合并滚动与测高，避免每次流式增量同步触发布局抖动）
-	// biome-ignore lint/correctness/useExhaustiveDependencies: 文字变长即需要重新贴底
-	useEffect(() => {
-		const el = body.ref.current;
-		if (!auto || !el) {
-			if (clippedRef.current) setClipped(false);
-			return;
-		}
-		const raf = requestAnimationFrame(() => {
-			const node = body.ref.current;
-			if (!node) return;
-			const nextClipped = node.scrollHeight > node.clientHeight + 1;
-			if (nextClipped !== clippedRef.current) setClipped(nextClipped);
-			node.scrollTop = node.scrollHeight;
-		});
-		return () => cancelAnimationFrame(raf);
-	}, [auto, shownText, body.shown]);
-	return (
-		<div>
-			<button
-				type="button"
-				className="group/think flex h-7 w-full min-w-0 items-center gap-2 rounded-md pr-[11px] text-left text-[12.5px] text-muted hover:text-fg"
-				data-fold-key={foldKey}
-				onClick={() => setUserOpen(!open)}
-				aria-expanded={open}
-			>
-				<Icon name="brain" size={14} className="shrink-0 text-faint" />
-				<span className="shrink-0 whitespace-nowrap">
-					{streaming
-						? t("transcript.thinkingLive")
-						: thoughtMs !== undefined
-							? thoughtForLabel(t, thoughtMs)
-							: t("transcript.thinking")}
-				</span>
-				<span className="min-w-0 flex-1 truncate text-faint italic">
-					{open ? "" : thinkingPreview(text, streaming)}
-				</span>
-				<Icon
-					name="chevronRight"
-					size={12}
-					className={`shrink-0 text-ghost transition-transform duration-200 group-hover/think:text-faint ${open ? "rotate-90" : ""}`}
-				/>
-			</button>
-			{body.shown && (
-				<div
-					ref={body.ref}
-					data-ask-scope="thinking"
-					className={`break-words pt-0.5 pb-1.5 pl-[22px] text-muted [&_.md]:text-xs! [&_.md]:leading-relaxed! ${auto ? "scroll-smooth overflow-hidden motion-reduce:scroll-auto" : ""} ${clipped ? "[mask-image:linear-gradient(to_bottom,transparent,black_2rem)]" : ""} ${streaming ? "think-caret" : ""}`}
-					style={auto ? { maxHeight: THINK_TAIL_H } : undefined}
-				>
-					{/* 思考由模型写成 Markdown（OpenAI 的推理摘要以 **小标题** 分段） */}
-					<Markdown text={shownText} streaming={streaming} />
-				</div>
-			)}
-		</div>
-	);
-});
 
 /**
  * 进度更新（Anthropic `thinking.display: "updates"`）：模型在工具调用之间写给用户的进展，
@@ -1716,6 +1604,31 @@ function soleCallAt(
 	return undefined;
 }
 
+/** 设计稿：结果落盘的时刻减去调用发出的时刻。 */
+function tookOf(result: unknown, from: number | undefined): number | undefined {
+	const at = isRecord(result) ? result.timestamp : undefined;
+	return typeof at === "number" && from !== undefined && at > from
+		? at - from
+		: undefined;
+}
+
+/** 这次调用正停着等主人：批准，或回答。 */
+function useWaitingOn(
+	threadId: string,
+	callId: string,
+	running: boolean,
+): "approval" | "answer" | null {
+	return useThread(threadId, (s) => {
+		const req = running && s.pendingUi.find((r) => callIdOf(r) === callId);
+		if (!req) return null;
+		return req.method === "ask" ||
+			req.method === "askDialog" ||
+			req.method === "form"
+			? "answer"
+			: "approval";
+	});
+}
+
 /** 工具卡片：调用参数来自 toolCall 块（或实时帧），结果来自 toolResult 条目（或 tool_execution_end）。 */
 export const ToolCard = memo(function ToolCard({
 	toolCallId,
@@ -1723,7 +1636,10 @@ export const ToolCard = memo(function ToolCard({
 	args,
 	intent,
 	streamingArgs,
+	calledAt,
 }: {
+	/** 这批调用发出的时刻 */
+	calledAt?: number;
 	toolCallId: string;
 	name: string;
 	args?: unknown;
@@ -1739,8 +1655,7 @@ export const ToolCard = memo(function ToolCard({
 	const liveFromStore = useThread(ctx.threadId, (s) =>
 		ctx.readOnly || ctx.subSession ? undefined : s.liveTools[toolCallId],
 	);
-	// 当前一批调用默认展开，模型开始下一批或回合结束时收起（见 active-tools.ts）；Rewind 模式 Ctrl+O 可批量展开
-	const active = useToolCallActive(toolCallId);
+	// Rewind 模式 Ctrl+O 可批量展开
 	const expand = useToolsExpand();
 	const live = liveFromStore ?? ctx.liveTools?.[toolCallId];
 	const entryResult = ctx.toolResults.get(toolCallId);
@@ -1754,6 +1669,11 @@ export const ToolCard = memo(function ToolCard({
 	}, [entryResult, live?.ended, live?.result, live?.jobFrame, toolName]);
 	const running =
 		!result && (Boolean(live && !live.ended) || streamingArgs === true);
+	const waiting = useWaitingOn(
+		ctx.threadId,
+		toolCallId,
+		running && !ctx.subSession && !ctx.readOnly,
+	);
 	const startedAt = useThread(
 		ctx.threadId,
 		(s) =>
@@ -1988,7 +1908,12 @@ export const ToolCard = memo(function ToolCard({
 		interrupted:
 			!result && !running && ctx.interruptedTools?.has(toolCallId) === true,
 		// 生成的媒体是成果，回合结束后也直接显示
-		defaultOpen: active || expand.expanded || work?.kind === "inline",
+		defaultOpen:
+			expand.expanded ||
+			// 画的图在那一行下面就露着，不用展开
+			(work?.kind === "inline" && name !== "generate_image"),
+		tookMs: tookOf(entryResult, calledAt),
+		waiting,
 		expandEpoch: expand.epoch,
 		intent: intent ?? live?.intent,
 		partial,
@@ -2237,12 +2162,11 @@ function TurnMeta({
 }
 
 /**
- * 转录的纵向节奏只有两档（数值取自 D 稿）：连续的过程块（思考行、工具卡）之间 `GAP_PROC`（D 稿
- * `.tools` 的 gap 6px），正文与过程块之间、以及正文段与正文段之间 `GAP_FLOW`（D 稿工具组下方 12px）。
+ * 转录的纵向节奏：连着的步骤之间没有空，靠连线接成一组；正文与步骤之间、以及正文段与正文段之间 `GAP_FLOW`。
  * 消息内的块与虚拟列表的相邻行（Transcript 按行首行尾的块类型给行加上边距）用同一套规则。
  */
-export const GAP_PROC = 6;
-export const GAP_FLOW = 12;
+export const GAP_PROC = 0;
+export const GAP_FLOW = 10;
 
 /** 块在节奏里的类别：过程行或正文。 */
 export type FlowKind = "proc" | "prose";
@@ -2374,6 +2298,123 @@ export const AssistantText = memo(function AssistantText({
 	);
 });
 
+type NoteKind = "say" | "think" | "step";
+interface NoteMeta {
+	kind: NoteKind;
+	/** 一段思考 */
+	thought?: ThoughtPart;
+	/** 读文件的调用：连着的叠成一堆 */
+	read?: Omit<ReadCall, "full">;
+}
+
+/** 读的是哪个文件，不管要了哪几行 */
+const fileOf = (args: unknown): string =>
+	isRecord(args) ? String(args.path ?? "").replace(/:[\d,+:raw-]+$/, "") : "";
+
+/**
+ * 话单独放；连着的步骤一组，思考单独占一行。
+ * 一叠文件之间想过的不拆开这一叠：按先后并成一行，放在它上面。
+ * 没公开的没有内容可看，同一段步骤里的并成一行，放在第一次想的地方；说话前想的算到后面那一段。
+ */
+function layNote(blocks: ReactNode[], kinds: NoteMeta[]): ReactNode[] {
+	const out: ReactNode[] = [];
+	let group: (ReactNode | ThoughtPart[])[] = [];
+	/** 这一段里没公开的 */
+	let hidden: ThoughtPart[] | null = null;
+	const thought = (at: number, parts: readonly ThoughtPart[]) => (
+		<Thought key={`t${at}`} id={`${out.length}-${at}`} parts={parts} />
+	);
+	const flush = () => {
+		const only = group.length === 1 && group[0] === hidden;
+		if (group.length === 0 || only) return;
+		const nodes = group.map((g, i) =>
+			Array.isArray(g) ? thought(-1 - i, g) : g,
+		);
+		out.push(
+			<div
+				key={`g${out.length}`}
+				className="nt-group"
+				data-lead={out.length === 0 ? "" : undefined}
+			>
+				{nodes}
+			</div>,
+		);
+		group = [];
+		hidden = null;
+	};
+	const think = (at: number, parts: ThoughtPart[]) => {
+		const seen = parts.filter((p) => !p.hidden);
+		const gone = parts.filter((p) => p.hidden);
+		if (gone.length > 0) {
+			if (!hidden) {
+				hidden = [];
+				group.push(hidden);
+			}
+			hidden.push(...gone);
+		}
+		if (seen.length > 0) group.push(thought(at, seen));
+	};
+	for (let i = 0; i < blocks.length; i++) {
+		const kind = kinds[i]?.kind;
+		if (kind === "say") {
+			flush();
+			out.push(blocks[i]);
+			continue;
+		}
+		const reads: ReadCall[] = [];
+		const between: ThoughtPart[] = [];
+		let waiting: ThoughtPart[] = [];
+		let end = i;
+		for (let at = i; at < blocks.length; at++) {
+			const m = kinds[at];
+			if (m?.thought) {
+				waiting.push(m.thought);
+				continue;
+			}
+			if (!m?.read) break;
+			reads.push({ ...m.read, full: blocks[at] });
+			between.push(...waiting);
+			waiting = [];
+			end = at;
+		}
+		// 一两条查看命令就是一两句话，三条起才成堆；夹着读文件的照样成堆
+		// 只读了一个文件：和别的步骤一样占一行，不摆纸
+		const one = reads.every(
+			(r) => !r.run && fileOf(r.args) === fileOf(reads[0]?.args),
+		);
+		if (!one && (reads.length > 2 || reads.some((r) => !r.run))) {
+			think(i, between);
+			group.push(<ReadStack key={`r${reads[0]?.id}`} calls={reads} />);
+			i = end;
+			continue;
+		}
+		if (kind === "think") {
+			const parts: ThoughtPart[] = [];
+			const from = i;
+			for (; kinds[i]?.thought; i++)
+				parts.push(kinds[i]?.thought as ThoughtPart);
+			i--;
+			think(from, parts);
+			continue;
+		}
+		const block = blocks[i];
+		group.push(
+			<div key={isValidElement(block) ? block.key : i} className="nt-item">
+				{block}
+			</div>,
+		);
+	}
+	flush();
+	// 说完就结束了，后面没有步骤可并：放在话的前面
+	if (hidden)
+		out.unshift(
+			<div key="gh" className="nt-group" data-lead="">
+				{thought(-1, hidden)}
+			</div>,
+		);
+	return out;
+}
+
 /**
  * 助手消息的一个内容块。流式中新出现的块（思考、正文、工具卡）挂载时淡入上移（`.tx-enter`）；
  * 是否入场在挂载时定下，之后的重渲染不会重播或打断它。
@@ -2412,10 +2453,39 @@ export function TypingDots(): ReactNode {
 }
 
 /**
- * 回合中间的助手消息自己的操作菜单：浮在消息右上角（压在上方间距与首块右上角），带底色描边，
- * 只在悬停 / 聚焦时显现——左侧不再留头像列，菜单不占正文宽度。槽位只管定位，底色描边画在按钮上随它显隐。
+ * 回合中间的助手消息自己的操作菜单：带底色描边，只在悬停 / 聚焦时显现——左侧不再留头像列，菜单不占正文宽度。
+ * 指着哪一步就放进哪一步，在读数左边，不压住字；指着说的话时浮在右上角。槽位只管定位，底色描边画在按钮上随它显隐。
  */
-const FLOAT_SLOT = "absolute -top-3 right-0 z-10";
+const STEP_SLOT =
+	"absolute z-10 top-[var(--float-y,-12px)] right-[var(--float-x,0px)]";
+const followStep = (e: React.PointerEvent<HTMLDivElement>) => {
+	const box = e.currentTarget;
+	const at = e.target as Element;
+	if (at.closest(".group\\/mm")) return;
+	const item = at.closest<HTMLElement>(".nt-item");
+	for (const x of box.querySelectorAll("[data-hot]"))
+		if (x !== item) x.removeAttribute("data-hot");
+	const row = item?.querySelector<HTMLElement>(".sp-head");
+	if (!item || !row) {
+		box.style.removeProperty("--float-y");
+		box.style.removeProperty("--float-x");
+		return;
+	}
+	const from = box.getBoundingClientRect();
+	const y = row.getBoundingClientRect().top - from.top;
+	const read = row.querySelector<HTMLElement>(".sp-read");
+	const edge =
+		read && read.offsetWidth > 0
+			? read.getBoundingClientRect().left
+			: from.right - 20;
+	box.style.setProperty("--float-y", `${y + row.offsetHeight / 2 - 12}px`);
+	box.style.setProperty("--float-x", `${from.right - edge + 8}px`);
+	item.dataset.hot = "";
+};
+const leaveStep = (e: React.PointerEvent<HTMLDivElement>) => {
+	for (const x of e.currentTarget.querySelectorAll("[data-hot]"))
+		x.removeAttribute("data-hot");
+};
 const FLOAT_CHROME = "border border-border bg-panel shadow-xs";
 
 function AssistantMessage({
@@ -2475,6 +2545,8 @@ function AssistantMessage({
 	});
 	let prev: FlowKind | null = null;
 	const blocks: ReactNode[] = [];
+	/** 每块是说话、思考还是步骤：连着的步骤放进同一组 */
+	const kinds: NoteMeta[] = [];
 	let opening = reacts === true;
 	content.forEach((raw, i) => {
 		let b = raw;
@@ -2490,7 +2562,8 @@ function AssistantMessage({
 		const key = `${i}-${String(b.type)}`;
 		// 在途消息的最后一块，且还没收到它的 `*_end`：思考块据此展开 / 合上，正文据此显示光标
 		const streaming = live && i === lastIdx && !endedBlocks?.includes(i);
-		const marginTop = prev === null ? 0 : flowGap(prev, kind);
+		// 步骤进了同一组，组的上下由样式给；这里只管正文段之间
+		const marginTop = prev === "prose" && kind === "prose" ? GAP_FLOW : 0;
 		prev = kind;
 		let node: ReactNode;
 		switch (b.type) {
@@ -2506,25 +2579,13 @@ function AssistantMessage({
 				);
 				break;
 			case "thinking":
+				// 思考由 layNote 排：几条并成一行、挂在连线上
 				node = isProgressUpdate(b) ? (
 					<ProgressUpdate text={String(b.thinking)} streaming={streaming} />
-				) : (
-					<ThinkingBlock
-						text={String(b.thinking)}
-						streaming={streaming}
-						recordedMs={typeof b.duration === "number" ? b.duration : undefined}
-						durationKey={thinkingDurationKey(message, i)}
-						span={thinkingClock?.[i]}
-					/>
-				);
+				) : null;
 				break;
 			case "redactedThinking":
-				node = (
-					<div className="flex h-7 items-center gap-2 text-faint text-xs italic">
-						<Icon name="brain" size={14} className="shrink-0" />
-						{t("transcript.redactedThinking")}
-					</div>
-				);
+				node = null;
 				break;
 			case "toolCall":
 				node = (
@@ -2534,12 +2595,59 @@ function AssistantMessage({
 						args={b.arguments}
 						intent={typeof b.intent === "string" ? b.intent : undefined}
 						streamingArgs={streaming}
+						calledAt={
+							// 从别的消息并进来的，按它自己那条消息的时间算
+							typeof b.calledAt === "number"
+								? b.calledAt
+								: typeof message.completedAt === "number"
+									? message.completedAt
+									: undefined
+						}
 					/>
 				);
 				break;
 			default:
 				node = <Images content={[b]} />;
 		}
+		kinds.push(
+			b.type === "toolCall"
+				? {
+						kind: "step",
+						...((b.name === "read" ||
+							(b.name === "bash" && looksOnly(b.arguments))) &&
+							typeof b.id === "string" && {
+								read: {
+									id: b.id,
+									run: b.name === "bash",
+									args: b.arguments,
+									intent:
+										isRecord(b.arguments) && typeof b.arguments.i === "string"
+											? b.arguments.i
+											: undefined,
+								},
+							}),
+					}
+				: b.type === "redactedThinking"
+					? {
+							kind: "think",
+							thought: {
+								text: "",
+								hidden: true,
+								tokens: Number(b.tokens) || 0,
+							},
+						}
+					: b.type === "thinking" && !isProgressUpdate(b) && !isNarration(b)
+						? {
+								kind: "think",
+								thought: {
+									text: String(b.thinking ?? ""),
+									streaming,
+									ms: thoughtMsOf(b, message, i, thinkingClock?.[i]),
+									since: thinkingClock?.[i]?.start,
+								},
+							}
+						: { kind: "say" },
+		);
 		blocks.push(
 			<FlowBlock
 				enter={live}
@@ -2547,6 +2655,8 @@ function AssistantMessage({
 					b.type === "toolCall" && typeof b.id === "string" && b.id ? b.id : key
 				}
 				// 助手正文里的表格可伸出正文列（宽度按转录行，见 .md-wide）
+				data-block={kind}
+				data-first={blocks.length === 0 ? "" : undefined}
 				className={
 					b.type === "text"
 						? `md-wide${streaming ? " stream-caret" : ""}`
@@ -2574,17 +2684,18 @@ function AssistantMessage({
 			className="group/msg relative outline-none"
 			tabIndex={ownMenu ? -1 : undefined}
 			data-quote-scope=""
+			{...(ownMenu && { onPointerOver: followStep, onPointerLeave: leaveStep })}
 		>
 			{ownMenu && (
 				<MessageMenu
 					entryId={entryId}
 					copyText={() => textOfContent(content)}
 					touchVisible={false}
-					className={FLOAT_SLOT}
+					className={STEP_SLOT}
 					chrome={FLOAT_CHROME}
 				/>
 			)}
-			{blocks}
+			{layNote(blocks, kinds)}
 			{/* 流式中还没有可见块（空 content，或只有空的 text / thinking 块）：接力回合开始时的三点，直到首个可见块 */}
 			{live && blocks.length === 0 && <TypingDots />}
 			{(stop === "error" ||

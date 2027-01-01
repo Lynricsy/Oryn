@@ -7,6 +7,7 @@ import { useTranslation } from "react-i18next";
 import { useHighlighted } from "../../lib/highlight";
 import {
 	type ApprovalCall,
+	callIdOf,
 	foldSource,
 	grantOf,
 	parseToolApproval,
@@ -43,13 +44,6 @@ export function approvalIcon(a: ToolApproval): IconName {
 }
 
 const NO_CALL = undefined;
-
-/** 审批帧对应的那次工具调用；旧 Core 不带。 */
-export function callIdOf(req: ExtensionUiRequest): string | undefined {
-	return "toolCallId" in req && typeof req.toolCallId === "string"
-		? req.toolCallId
-		: undefined;
-}
 
 /** 按审批帧的 `toolCallId` 从对话里取那次调用；参数以助手消息里的为准，运行帧补意图。 */
 export function useApprovalCall(

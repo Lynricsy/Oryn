@@ -1578,7 +1578,7 @@
 	font-variant-numeric: tabular-nums;
 }
 
-.tv-jobrow-sub > * + *::before {
+.tv-jobrow-sub > :not(:first-child)::before {
 	content: "·";
 	margin-right: 6px;
 	color: var(--tv-ghost);
@@ -2206,7 +2206,7 @@ a.tv-ws-cite:hover .tv-ws-cite-title {
 	font-variant-numeric: tabular-nums;
 }
 
-.tv-ws-foot > * + *::before {
+.tv-ws-foot > :not(:first-child)::before {
 	content: "·";
 	margin-right: 10px;
 	color: var(--tv-ghost);

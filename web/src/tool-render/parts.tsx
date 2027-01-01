@@ -2,6 +2,7 @@
  * Shared UI primitives for tool renderers. Every renderer composes these
  * instead of inventing new CSS — see tool-render.css for the `tv-` classes.
  */
+
 import {
 	type CSSProperties,
 	createContext,
@@ -16,6 +17,14 @@ import {
 	useState,
 } from "react";
 import { useTranslation } from "react-i18next";
+import { setDiffSplit, useDiffSplit } from "../components/changes/diff-view";
+import type { PatchLine } from "../components/changes/FileDiff";
+import { changePairs, displayRows } from "../components/changes/patch-layout";
+import {
+	WORD_DIFF_BATCH_CELLS,
+	wordDiff,
+} from "../components/changes/word-diff";
+import { useWidthAtLeast } from "../components/files/hooks";
 import { Markdown } from "../components/markdown/Markdown";
 import { ChatImage } from "../components/ui/ChatImage";
 import { FileTypeIcon } from "../components/ui/FileTypeIcon";
@@ -31,6 +40,8 @@ import {
 } from "../lib/highlight";
 import { elapsedSince } from "../lib/server-clock";
 import { imageRefOf, useImageSources } from "../lib/svg-image";
+import { LogLines } from "./LogLines";
+import { TightDiff } from "./step-context";
 import type { ToolRenderHost, ToolResultImage, ToolResultLike } from "./types";
 import {
 	formatElapsed,
@@ -270,9 +281,10 @@ export function Output({
 	bare,
 }: OutputProps): ReactNode {
 	const [expanded, setExpanded] = useState(false);
+	// 没成的留着命令自带的颜色，由 LogLines 去画
 	const clean = useMemo(
-		() => replaceTabs(stripAnsi(text)).replace(/\n+$/, ""),
-		[text],
+		() => replaceTabs(error ? text : stripAnsi(text)).replace(/\n+$/, ""),
+		[text, error],
 	);
 	const lines = useMemo(() => clean.split("\n"), [clean]);
 	const head = error ? ERROR_HEAD_LINES : maxLines;
@@ -316,13 +328,13 @@ export function Output({
 				/>
 			) : (
 				<pre ref={scrollRef} className={classes.join(" ")}>
-					{shown}
+					{error ? <LogLines text={shown} /> : shown}
 				</pre>
 			)}
 			{toggle}
 			{folded && error && (
 				<pre className={classes.join(" ")}>
-					{lines.slice(-maxLines).join("\n")}
+					<LogLines text={lines.slice(-maxLines).join("\n")} />
 				</pre>
 			)}
 		</div>
@@ -1254,6 +1266,8 @@ export interface CodeRow {
 	no?: number | null;
 	text: string;
 	count?: number;
+	/** 省略的这几行手头就有，点一下能补回来。 */
+	more?: boolean;
 	/** 弱化显示（read 在所选范围外补的上下文行）。 */
 	dim?: boolean;
 }
@@ -1400,8 +1414,11 @@ export function CodeLines({
 	maxLines = 14,
 	signs,
 	hitRe,
+	onMore,
 }: {
 	rows: readonly CodeRow[];
+	/** 点了能补回来的省略行。 */
+	onMore?: () => void;
 	lang?: string | null;
 	maxLines?: number;
 	/** 是否画增删标记列；缺省时有增删行才画。 */
@@ -1459,6 +1476,14 @@ export function CodeLines({
 									className="tv-cl-code"
 									dangerouslySetInnerHTML={{ __html: code || " " }}
 								/>
+							) : row.more && onMore ? (
+								<button
+									type="button"
+									className="tv-cl-code tv-cl-more"
+									onClick={onMore}
+								>
+									{t("toolRender.files.gap", { count: row.count })}
+								</button>
 							) : (
 								<span className="tv-cl-code">
 									{row.kind === "gap"
@@ -1585,7 +1610,289 @@ export function DiffBlock({
 	maxLines?: number;
 }): ReactNode {
 	const rows = useMemo(() => parseDiff(diff), [diff]);
-	return <CodeLines rows={rows} lang={lang} maxLines={maxLines} signs />;
+	const tight = useContext(TightDiff);
+	const [all, setAll] = useState(false);
+	const shown = useMemo(
+		() => (tight && !all ? tightRows(rows) : rows),
+		[tight, all, rows],
+	);
+	const host = useRef<HTMLDivElement>(null);
+	const wide = useWidthAtLeast(host, SPLIT_MIN, SPLIT_MIN);
+	const prefer = useDiffSplit();
+	// 只有新增或只有删除时，另一半是空的：照旧单栏
+	const both =
+		rows.some((r) => r.kind === "add") && rows.some((r) => r.kind === "del");
+	const more = () => setAll(true);
+	return (
+		<div ref={host} className="df-host">
+			{both && wide && <SplitToggle />}
+			{both && wide && prefer ? (
+				<SplitLines
+					rows={shown}
+					lang={lang}
+					maxLines={maxLines}
+					onMore={more}
+				/>
+			) : (
+				<CodeLines
+					rows={shown}
+					lang={lang}
+					maxLines={maxLines}
+					signs
+					onMore={more}
+				/>
+			)}
+		</div>
+	);
+}
+
+/** 两边各放得下四十来个字才并排。 */
+const SPLIT_MIN = 560;
+
+function SplitToggle(): ReactNode {
+	const { t } = useTranslation();
+	const on = useDiffSplit();
+	const label = t(on ? "toolRender.step.unified" : "toolRender.step.split");
+	return (
+		<button
+			type="button"
+			className="df-toggle"
+			aria-pressed={on}
+			aria-label={label}
+			title={label}
+			onClick={() => setDiffSplit(!on)}
+		>
+			<Icon name="columns" size={14} />
+		</button>
+	);
+}
+
+/** 代码里改动的字符区间用 CSS 自定义高亮标出：不拆开语法高亮的 span。 */
+function wordHighlight(name: string): Highlight | null {
+	if (
+		typeof Highlight === "undefined" ||
+		typeof CSS === "undefined" ||
+		!("highlights" in CSS)
+	)
+		return null;
+	let hl = CSS.highlights.get(name);
+	if (!hl) {
+		hl = new Highlight();
+		CSS.highlights.set(name, hl);
+	}
+	return hl;
+}
+
+/** 左旧右新。同一处改动逐行对齐，少的一边留空；长行在自己那一栏里折行；行内改了哪几个字另外标亮。 */
+function SplitLines({
+	rows,
+	lang,
+	maxLines,
+	onMore,
+}: {
+	rows: readonly CodeRow[];
+	lang?: string | null | undefined;
+	maxLines: number;
+	onMore: () => void;
+}): ReactNode {
+	const { t } = useTranslation();
+	const [expanded, setExpanded] = useState(false);
+	const ready = useLanguagesReady([lang]);
+	const lines = useMemo<PatchLine[]>(() => {
+		let shift = 0;
+		return rows.map((r) => {
+			const no = r.no ?? undefined;
+			if (r.kind === "add") shift++;
+			if (r.kind === "del") shift--;
+			return r.kind === "add"
+				? { kind: "add", new: no }
+				: r.kind === "del"
+					? { kind: "del", old: no }
+					: r.kind === "ctx"
+						? {
+								kind: "context",
+								new: no,
+								old: no === undefined ? undefined : no - shift,
+							}
+						: { kind: "hunk" };
+		}) as PatchLine[];
+	}, [rows]);
+	const laid = useMemo(() => displayRows(lines, true), [lines]);
+	const over = laid.length > maxLines + 1;
+	const shown = over && !expanded ? laid.slice(0, maxLines) : laid;
+	// biome-ignore lint/correctness/useExhaustiveDependencies: ready 用于在语言加载后重算
+	const html = useMemo(() => highlightRows(rows, lang), [rows, lang, ready]);
+	const width = Math.max(
+		2,
+		...rows.map((r) => (r.no == null ? 0 : String(r.no).length)),
+	);
+	const ref = useRef<HTMLDivElement>(null);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 画出来的行变了就要重新标
+	useEffect(() => {
+		const root = ref.current;
+		const marks = {
+			del: wordHighlight("tv-word-del"),
+			add: wordHighlight("tv-word-add"),
+		};
+		if (!root || !marks.del || !marks.add) return;
+		const made: [Highlight, Range][] = [];
+		const budget = { left: WORD_DIFF_BATCH_CELLS, deferred: false };
+		for (const [d, a] of changePairs(lines)) {
+			if (lines[d]?.kind !== "del") continue;
+			const diff = wordDiff(rows[d]?.text ?? "", rows[a]?.text ?? "", budget);
+			if (!diff) continue;
+			for (const [i, side] of [
+				[d, "del"],
+				[a, "add"],
+			] as const) {
+				const el = root.querySelector(`[data-i="${i}"] .df-code`);
+				const hl = marks[side];
+				if (!el || !hl) continue;
+				const nodes: Text[] = [];
+				const starts: number[] = [];
+				let at = 0;
+				const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+				for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+					nodes.push(n as Text);
+					starts.push(at);
+					at += n.nodeValue?.length ?? 0;
+				}
+				for (const [from, to] of diff[side]) {
+					const x = locateText(nodes, starts, from);
+					const y = locateText(nodes, starts, to);
+					if (!x || !y) continue;
+					const range = document.createRange();
+					range.setStart(x[0], Math.min(x[1], x[0].length));
+					range.setEnd(y[0], Math.min(y[1], y[0].length));
+					hl.add(range);
+					made.push([hl, range]);
+				}
+			}
+		}
+		return () => {
+			for (const [hl, r] of made) hl.delete(r);
+		};
+	}, [lines, rows, html, shown.length]);
+	const cell = (i: number | null, side: "old" | "new") => {
+		if (i === null) return <div className="df-cell" data-void="" />;
+		const row = rows[i];
+		const code = html[i];
+		const no = side === "old" ? lines[i]?.old : lines[i]?.new;
+		return (
+			<div
+				className="df-cell"
+				data-i={i}
+				data-kind={row?.kind}
+				data-side={side}
+			>
+				<span className="df-no">{no ?? ""}</span>
+				{code != null ? (
+					<span
+						className="df-code"
+						dangerouslySetInnerHTML={{ __html: code || " " }}
+					/>
+				) : (
+					<span className="df-code">{row?.text || " "}</span>
+				)}
+			</div>
+		);
+	};
+	return (
+		<div className="tv-out">
+			<div
+				ref={ref}
+				className="df-split"
+				style={{ "--df-w": `${width}ch` } as CSSProperties}
+				// 从一侧开始拖选时，另一侧不进选区
+				onPointerDown={(e) => {
+					const side = (e.target as Element)
+						.closest("[data-side]")
+						?.getAttribute("data-side");
+					if (side) e.currentTarget.dataset.pick = side;
+					else delete e.currentTarget.dataset.pick;
+				}}
+			>
+				{shown.map((r, k) => {
+					if (r.kind === "pair")
+						return (
+							<div className="df-pair" key={k}>
+								{cell(r.left, "old")}
+								{cell(r.right, "new")}
+							</div>
+						);
+					if (r.kind !== "line") return null;
+					const row = rows[r.row];
+					const text =
+						row?.kind === "gap"
+							? row.count
+								? t("toolRender.files.gap", { count: row.count })
+								: "⋯"
+							: row?.text;
+					return (
+						<div className="df-wide" key={k}>
+							{row?.more ? (
+								<button type="button" className="tv-cl-more" onClick={onMore}>
+									{text}
+								</button>
+							) : (
+								text
+							)}
+						</div>
+					);
+				})}
+			</div>
+			{over && (
+				<ExpandToggle
+					expanded={expanded}
+					hidden={laid.length - maxLines}
+					onToggle={() => setExpanded((v) => !v)}
+				/>
+			)}
+		</div>
+	);
+}
+
+/**
+ * 每处改动上下各留一行，再远的收成一行「省略 N 行」。开头结尾的收掉不另占行；
+ * 中间没有省略行时，才在末尾留一行，保证总有地方能点开。
+ */
+export function tightRows(rows: readonly CodeRow[]): CodeRow[] {
+	const near = (i: number) =>
+		[rows[i - 1], rows[i + 1]].some(
+			(r) => r?.kind === "add" || r?.kind === "del",
+		);
+	const out: CodeRow[] = [];
+	let cut = 0;
+	let edge = 0;
+	let inside = false;
+	const flush = () => {
+		if (cut === 0) return;
+		const last = out.at(-1);
+		if (last?.kind === "gap" && last.count)
+			out[out.length - 1] = { ...last, count: last.count + cut, more: true };
+		else out.push({ kind: "gap", text: "", count: cut, more: true });
+		inside = true;
+		cut = 0;
+	};
+	rows.forEach((r, i) => {
+		if (r.kind === "ctx" && !near(i)) {
+			if (out.length === 0) edge++;
+			else cut++;
+			return;
+		}
+		if (r.kind === "gap" && r.count && cut > 0) {
+			out.push({ ...r, count: r.count + cut, more: true });
+			inside = true;
+			cut = 0;
+			return;
+		}
+		flush();
+		out.push(r);
+	});
+	edge += cut;
+	if (edge > 0 && !inside)
+		out.push({ kind: "gap", text: "", count: edge, more: true });
+	return out;
 }
 
 /** 逐文件分组的结果里的一个文件：路径、头部附注（ast_edit 的 `2 replacements`）与它的行。 */

@@ -163,7 +163,44 @@ function AdvisorRankPill({
 	);
 }
 
-export function AdvisorCard({
+/** 顾问的话和工具调用同一级，一行，点一下看全文。 */
+export function AdvisorCard(props: {
+	parsed: ParsedAdvisorMessage;
+	live?: boolean;
+}): ReactNode {
+	const { t } = useTranslation();
+	const [open, setOpen] = useState(false);
+	const { parsed } = props;
+	return (
+		<>
+			<button
+				type="button"
+				className="tl-note"
+				data-rank={parsed.notes[0]?.rank}
+				aria-expanded={open}
+				onClick={() => setOpen(!open)}
+			>
+				<span className="tl-note-icon">
+					<Icon name="alert" size={12} />
+				</span>
+				<span className="tl-note-who">{t("transcript.advisor.title")}</span>
+				<span className="tl-note-text">
+					{open
+						? ""
+						: parsed.notes.map((n) => n.note.replace(/[`*]/g, "")).join(" · ")}
+				</span>
+				<Icon name="chevronRight" size={11} />
+			</button>
+			{open && (
+				<div className="tl-note-body">
+					<AdvisorCardFull {...props} />
+				</div>
+			)}
+		</>
+	);
+}
+
+function AdvisorCardFull({
 	parsed,
 }: {
 	parsed: ParsedAdvisorMessage;

@@ -1158,7 +1158,7 @@ describe("助手头像闪烁", () => {
 			user(1),
 			call,
 		]);
-		const head = () => container.querySelector(".tv-head");
+		const head = () => container.querySelector(".sp-head");
 		expect(head()).toHaveAttribute("aria-expanded", "true");
 		const thread = (state: Thread["state"]) => ({
 			threads: { [ctx.threadId]: { id: ctx.threadId, state } as Thread },
@@ -1195,7 +1195,7 @@ describe("助手头像闪烁", () => {
 			user(1),
 			call,
 		]);
-		const head = () => container.querySelector(".tv-head");
+		const head = () => container.querySelector(".sp-head");
 		expect(head()).toHaveAttribute("aria-expanded", "true");
 		rerenderRows([user(1)], rewind);
 		expect(head()).toBeNull();
@@ -1486,7 +1486,7 @@ describe("贴底跟随", () => {
 			}),
 		);
 	const heads = (el: HTMLElement) =>
-		[...el.querySelectorAll(".tv-head")].map((h) =>
+		[...el.querySelectorAll(".sp-head")].map((h) =>
 			h.getAttribute("aria-expanded"),
 		);
 

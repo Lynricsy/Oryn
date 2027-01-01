@@ -3,7 +3,6 @@ import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Icon } from "../../components/ui/icons";
 import { asyncFrameOf } from "../../lib/async-jobs";
-import { formatDuration } from "../../lib/format";
 import { revealTerminal } from "../../state/terminals";
 import { toolFacts } from "../facts";
 import { commandHint, lensWindow, parseLens, testReadout } from "../lens";
@@ -67,8 +66,10 @@ function PtyBadge({ running }: { running?: boolean }): ReactNode {
 
 function Summary({ args, result }: ToolRenderProps): ReactNode {
 	const command = args.command === undefined ? "…" : str(args.command);
+	// 开头换目录的那一截对看懂没帮助，先让出来
+	const shown = command?.replace(/^(\s*cd [^;&|\n]+(?:;|&&|\n)\s*)+/, "");
 	if (command === null) return <InvalidArg what="command" />;
-	const text = truncate(normalizeWs(command) || "…", 80);
+	const text = truncate(normalizeWs(shown || command) || "…", 160);
 	return result?.isError ? (
 		<span className="tv-err-text">{text}</span>
 	) : (
@@ -356,7 +357,7 @@ function Input({ args, result, partial, running }: ToolRenderProps): ReactNode {
 const LENS_CACHE = new WeakMap<ToolResultLike, BashLens | null>();
 
 /** 命令透镜：按输出内容识别格式；认不出时 null（输出段退回原文）。 */
-function bashLens(
+export function bashLens(
 	args: Record<string, unknown>,
 	result: ToolResultLike | undefined,
 ): BashLens | null {
@@ -425,7 +426,6 @@ function Meta({ name, args, result, running }: ToolRenderProps): ReactNode {
 		);
 	const details = detailsRecord(result);
 	const exitCode = toolFacts({ name, args, result, running }).counts.exitCode;
-	const wallTimeMs = num(details?.wallTimeMs);
 	// 脚本里执行过的工具命令（嵌套卡片在展开体里）：收起时也看得出这段脚本调了几次工具
 	const calls = toolCommandsOf(details).filter((c) => c.mode === "execute");
 	const lensed = bashLens(args, result);
@@ -455,7 +455,6 @@ function Meta({ name, args, result, running }: ToolRenderProps): ReactNode {
 					{t("toolRender.meta.passed", { count: tests.passed })}
 				</span>
 			)}
-			{wallTimeMs !== null && <span>{formatDuration(wallTimeMs)}</span>}
 		</>
 	);
 }

@@ -23,13 +23,15 @@ import {
 import { formatDuration } from "../../lib/format";
 import { callJobs } from "../../state/jobs";
 import type { JsonRecord } from "../../state/message-builder";
+import { lastLines, spell } from "../../tool-render/steps/info";
+import { Tile } from "../../tool-render/steps/tile";
 import { ToolView, type ToolViewProps } from "../../tool-render/ToolView";
 import { Markdown } from "../markdown/Markdown";
 import { JOB_STATUS_LOOK, JOB_TONE_TEXT } from "../thread/job-parts";
 import { openJob, openJobOfEntry, useThreadJobs } from "../thread/jobs-hooks";
 import { CopyButton } from "../ui/CopyButton";
 import type { Tone } from "../ui/data";
-import { Icon, type IconName } from "../ui/icons";
+import { Icon } from "../ui/icons";
 import { TranscriptContext } from "./context";
 
 /** 转入后台的工具卡：把线程任务视图里这次调用的任务交给卡片。 */
@@ -62,25 +64,27 @@ export function BackgroundToolView({
 	);
 }
 
-const TONE_BOX: Record<Tone, string> = {
-	neutral: "bg-inset text-muted",
-	accent: "bg-accent-soft text-accent",
-	ok: "bg-ok/12 text-ok",
-	warn: "bg-warn/15 text-warn",
-	err: "bg-err/10 text-err",
-	frost: "bg-frost/12 text-frost",
-};
+/** 一句结论：子 agent 取回报的第一句，命令取最后一行。 */
+function gist(text: string, agent: boolean): string | undefined {
+	if (!agent) return lastLines(text, 1)[0];
+	return text
+		.split("\n")
+		.map((l) => l.replace(/[*`_]/g, "").trim())
+		.find((l) => l.length > 6 && !/^(?:#|<|\||-{3})/.test(l))
+		?.replace(/^(?:[-•]|\d+\.)\s*/, "");
+}
 
-/** 事件行外壳：一行头部（图标方块 + 标题 + 等宽细节 + 读数）；有正文时整行可点开。 */
+/** 事件行外壳：一行头部（瓷片 + 标题 + 一句结论 + 读数）；有正文时整行可点开。 */
 function EventShell({
-	icon,
 	tone,
 	title,
 	detail,
 	meta,
+	agent = false,
 	children,
 }: {
-	icon: IconName;
+	/** 子 agent 的回报 */
+	agent?: boolean;
 	tone: Tone;
 	title: string;
 	detail?: string | null;
@@ -90,12 +94,11 @@ function EventShell({
 	const [open, setOpen] = useState(false);
 	const head = (
 		<>
-			<span
-				aria-hidden
-				className={`grid h-[22px] w-[22px] shrink-0 place-items-center rounded-sm ${TONE_BOX[tone]}`}
-			>
-				<Icon name={icon} size={13} />
-			</span>
+			<Tile
+				glyph={agent ? "agent" : "term"}
+				hue={agent ? "agent" : "plain"}
+				state={tone === "err" ? "err" : "ok"}
+			/>
 			<span className="min-w-0 truncate font-semibold text-[12.5px] text-fg">
 				{title}
 			</span>
@@ -246,11 +249,11 @@ function JobResultEvent({
 		const look = JOB_STATUS_LOOK[first.status];
 		return (
 			<EventShell
-				icon={look.icon}
 				tone={look.tone}
 				title={jobTitle(t, first)}
-				detail={first.type === "task" ? null : first.label}
-				meta={first.durationMs !== null && formatDuration(first.durationMs)}
+				agent={first.type === "task"}
+				detail={gist(first.result, first.type === "task")}
+				meta={first.durationMs !== null && spell(first.durationMs)}
 			>
 				<ResultText text={first.result} markdown={first.type === "task"} />
 				<JobActions
@@ -264,7 +267,6 @@ function JobResultEvent({
 	const failed = jobs.filter((j) => j.status === "failed").length;
 	return (
 		<EventShell
-			icon={failed > 0 ? "xCircle" : "checkCircle"}
 			tone={failed > 0 ? "err" : "ok"}
 			title={t("jobs.event.many", { count: jobs.length })}
 			detail={jobs.map((j) => j.jobId).join(" · ")}
@@ -325,7 +327,6 @@ function NotifyEvent({
 	const total = report.lines.length + report.omitted;
 	return (
 		<EventShell
-			icon="bell"
 			tone="neutral"
 			title={t(
 				report.kind === "service"
@@ -365,7 +366,6 @@ function DaemonExitEvent({ exit }: { exit: DaemonExit }): ReactNode {
 	const failed = exit.exitCode !== null && exit.exitCode !== 0;
 	return (
 		<EventShell
-			icon="terminal"
 			tone={failed ? "err" : "neutral"}
 			title={t("jobs.event.daemon", { name: exit.name })}
 			detail={exit.state}

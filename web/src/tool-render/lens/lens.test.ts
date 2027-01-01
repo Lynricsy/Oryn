@@ -15,6 +15,7 @@ import gitStatusShort from "./fixtures/git-status-short.txt?raw";
 import goTest from "./fixtures/go-test.txt?raw";
 import goTestBuild from "./fixtures/go-test-build.txt?raw";
 import goTestV from "./fixtures/go-test-v.txt?raw";
+import playwright from "./fixtures/playwright.txt?raw";
 import pytest from "./fixtures/pytest.txt?raw";
 import tsc from "./fixtures/tsc.txt?raw";
 import tscPretty from "./fixtures/tsc-pretty.txt?raw";
@@ -69,6 +70,35 @@ function verdictOf(lens: TestsLens, truncated: LensTruncation | null) {
 		verdict: testVerdict(lens, truncated, true),
 	};
 }
+
+describe("Playwright", () => {
+	it("汇总行给计数，失败块给标题、位置与原文", () => {
+		const { lens, truncated } = testsOf(playwright);
+		expect(lens.format).toBe("playwright");
+		expect(lens.summary).toEqual({ passed: 2, failed: 1, skipped: 1 });
+		expect(lens.failures).toHaveLength(1);
+		expect(lens.failures[0]?.title).toMatch(/^页面正往底下滑时按下鼠标/);
+		expect(lens.failures[0]?.location).toEqual({
+			path: "e2e/regress/scroll-up.e2e.ts",
+			line: 835,
+			column: 1,
+		});
+		expect(lens.failures[0]?.text).toContain("Received:    30");
+		expect(verdictOf(lens, truncated).verdict).toBe("failed");
+	});
+
+	it("筛过的输出：只剩没过的几条和汇总，照样数得对", () => {
+		const { lens } = testsOf(
+			"  ✘  16 [webkit-desktop] › e2e/a.e2e.ts:10:1 › 甲 (1.2s)\n  15 failed\n  5 passed (1.0m)",
+		);
+		expect(lens.summary).toEqual({ passed: 5, failed: 15, skipped: 0 });
+		expect(lens.failures.map((f) => f.title)).toEqual(["甲"]);
+	});
+
+	it("普通输出里的「2 passed」不认", () => {
+		expect(parseLens("检查 2 passed\n  2 passed", null)).toBeNull();
+	});
+});
 
 describe("Vitest", () => {
 	it("汇总行给计数，失败块给用例名、位置与片段，RUN 行给根目录", () => {

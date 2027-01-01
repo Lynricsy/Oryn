@@ -5,7 +5,7 @@
 import { expect, type Page, test } from "@playwright/test";
 
 const WORK = "T-0193a1b2-0000-7000-8000-00000000a001";
-const HEADS = ".tv-head, .group\\/think";
+const HEADS = ".sp-head, .group\\/think";
 
 // WebKit 在 CI 上全靠软件绘制，2 倍屏一帧要两三百毫秒，开合途中只量得到一两帧
 test.use({ deviceScaleFactor: 1 });
@@ -212,7 +212,7 @@ async function steps(page: Page) {
 		.locator("[data-fold-key] button[aria-expanded=false]")
 		.last()
 		.click();
-	await expect(transcript(page).locator(".tv-head")).toHaveCount(5);
+	await expect(transcript(page).locator(".sp-head")).toHaveCount(5);
 	await installProbe(page);
 }
 
@@ -228,7 +228,7 @@ for (const [name, at, from, to] of [
 	["贴着底", "end", 0, 99],
 ] as const)
 	for (const [what, kind] of [
-		["工具卡", ".tv-head"],
+		["工具卡", ".sp-head"],
 		["思考", ".group\\/think"],
 	] as const)
 		test(`${name}点开、收起${what}：点的那一行不动，下面的不回头`, async ({
@@ -306,7 +306,7 @@ test("收到一半又点开：从当前的样子接着走，点的那一行不�
 	await steps(page);
 	const got = await page.evaluate(async () => {
 		const { heads, place, record, wait } = window.fold;
-		const el = heads().findLast((x) => x.matches(".tv-head")) as HTMLElement;
+		const el = heads().findLast((x) => x.matches(".sp-head")) as HTMLElement;
 		el.click();
 		await wait(400);
 		await place(el, "end");
@@ -534,7 +534,7 @@ test("手机上一行行删草稿：对话照常贴着输入框，不一行行�
 });
 
 for (const [what, kind] of [
-	["工具卡", ".tv-head"],
+	["工具卡", ".sp-head"],
 	["思考", ".group\\/think"],
 ] as const)
 	test(`减少动态效果时直接切换，贴着底的每一行${what}都不动`, async ({
