@@ -1215,6 +1215,8 @@
 .tv-chunk {
 	display: block;
 	content-visibility: auto;
+	/* 没排版的块按行数占位；排过的记住真实高度 */
+	contain-intrinsic-height: auto calc(var(--rows) * 1lh);
 }
 
 /* 铺开的卡：标题吸顶，随时能收 */
