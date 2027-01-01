@@ -116,6 +116,18 @@ test("临时预览的文件盖住桌面时对话里是整张卡，关掉预览�
 	await preview(null);
 	await expect(page.getByTestId("desktop-ask-line")).toBeVisible();
 	await expect(page.getByTestId("desktop-ask-card")).toHaveCount(0);
+
+	// 卡上的「打开桌面」要真的露出桌面，不能还被预览盖着
+	await preview("README.md");
+	await page
+		.getByTestId("desktop-ask-card")
+		.getByRole("button", { name: "打开桌面" })
+		.click();
+	await expect(page.getByTestId("desktop-ask-line")).toBeVisible();
+	await page.getByTestId("desktop-ask-line").click();
+	await expect(
+		page.getByTestId("desktop-ask").getByRole("button").first(),
+	).toBeFocused();
 });
 
 test("英文大字号放不下一行时，按钮整组换到下一行并和状态左对齐；任务栏还能滑的那边渐隐", async ({

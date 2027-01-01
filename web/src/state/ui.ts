@@ -489,7 +489,9 @@ function panelTarget(s: UiState, panelTab: PanelTab) {
 	return {
 		sidebarOpen: s.sidebarOpen && !sidebarCovers(),
 		panelOpen: true,
+		// 这两样盖在面板上面，不收掉就看不到要去的那一页
 		beside: null,
+		filePreview: null,
 		panelTab,
 		threadTab:
 			s.threadTab !== "agent" || threadLayout() === "tabs"
@@ -789,7 +791,6 @@ export const uiStore = createStore<UiState>((set, get) => ({
 				...panelTarget(s, "files"),
 				fileSel: { ...s.fileSel, [threadId]: sel },
 				fileOrigin: origin ? { ...origins, [threadId]: origin } : origins,
-				filePreview: null,
 			};
 		});
 	},
