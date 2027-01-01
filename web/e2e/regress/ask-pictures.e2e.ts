@@ -291,6 +291,8 @@ for (const kind of ["wide", "tall"] as const)
 		);
 		gate.resolve();
 		await expect(view(page, "照旧展开")).toBeAttached();
+		// 卡片比屏幕高时先滚到底：停在半截的另有用例
+		await card.evaluate((e) => e.scrollIntoView({ block: "end" }));
 		await page.waitForTimeout(600);
 		expect(await cut(card)).toEqual([]);
 

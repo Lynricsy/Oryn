@@ -168,7 +168,8 @@ test("盖上去的那条不压到选项：选项的框要么完整，要么整�
 		const tall = await card.evaluate((e) => e.offsetHeight);
 		await options(card).first().click();
 		await expect(undo(card)).toBeVisible();
-		// 出场动画放完再量
+		// 卡片底露出来、出场动画放完再量：停在半截的另有用例
+		await card.evaluate((e) => e.scrollIntoView({ block: "end" }));
 		await ripe(page);
 		const cut = await card.evaluate((e) => {
 			const bar = e.querySelector("[data-ask-settled]");
