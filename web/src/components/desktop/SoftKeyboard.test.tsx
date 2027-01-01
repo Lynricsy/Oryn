@@ -10,9 +10,10 @@ import { SoftKeyboard } from "./SoftKeyboard";
 
 function setup() {
 	const onKey = vi.fn();
-	render(<SoftKeyboard onKey={onKey} />);
+	const onText = vi.fn();
+	render(<SoftKeyboard onKey={onKey} onText={onText} />);
 	const input = screen.getByTestId("desktop-kb-input") as HTMLTextAreaElement;
-	return { onKey, input };
+	return { onKey, onText, input };
 }
 
 function beforeInput(
@@ -41,11 +42,16 @@ describe("SoftKeyboard", () => {
 		expect(input.value).toBe(" ");
 	});
 
-	it("insertText 逐字符发 keysym（中文走 Unicode keysym），并阻止默认、复位哨兵", () => {
-		const { onKey, input } = setup();
-		const ev = beforeInput(input, "insertText", "a中");
+	it("insertText：有键可按的逐字符发 keysym，带汉字、表情的整段交出去；阻止默认、复位哨兵", () => {
+		const { onKey, onText, input } = setup();
+		const ev = beforeInput(input, "insertText", "a~");
 		expect(ev.defaultPrevented).toBe(true);
-		expect(onKey.mock.calls).toEqual([[0x61], [0x01000000 + 0x4e2d]]);
+		expect(onKey.mock.calls).toEqual([[0x61], [0x7e]]);
+		expect(onText).not.toHaveBeenCalled();
+		onKey.mockClear();
+		beforeInput(input, "insertText", "用 v2 😀");
+		expect(onText.mock.calls).toEqual([["用 v2 😀"]]);
+		expect(onKey).not.toHaveBeenCalled();
 		expect(input.value).toBe(" ");
 	});
 
@@ -62,12 +68,13 @@ describe("SoftKeyboard", () => {
 	});
 
 	it("组合输入期间不发，compositionend 发最终文本", () => {
-		const { onKey, input } = setup();
+		const { onKey, onText, input } = setup();
 		beforeInput(input, "insertCompositionText", "n", { isComposing: true });
 		beforeInput(input, "insertCompositionText", "ni", { isComposing: true });
-		expect(onKey).not.toHaveBeenCalled();
+		expect(onText).not.toHaveBeenCalled();
 		fireEvent.compositionEnd(input, { data: "你" });
-		expect(onKey.mock.calls).toEqual([[0x01000000 + 0x4f60]]);
+		expect(onText.mock.calls).toEqual([["你"]]);
+		expect(onKey).not.toHaveBeenCalled();
 		expect(input.value).toBe(" ");
 	});
 

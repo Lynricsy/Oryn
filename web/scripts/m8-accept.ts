@@ -1344,8 +1344,11 @@ async function B5() {
 		300,
 	);
 	check(true, "控制模式输入 → 标题 typed:abc");
-	const ctl = page.locator("[data-testid=desktop-control]");
-	await ctl.click();
+	const toggle = async () => {
+		await page.locator(DESK_MORE).click();
+		await page.locator("[data-testid=desktop-control]").click();
+	};
+	await toggle();
 	await page
 		.getByText("仅观看", { exact: true })
 		.first()
@@ -1360,7 +1363,7 @@ async function B5() {
 		300,
 	);
 	check(true, "观看期间 2 秒内标题保持 typed:abc");
-	await ctl.click();
+	await toggle();
 	await focusCanvas(page);
 	await page.keyboard.type("d");
 	await waitFor(
@@ -2001,6 +2004,7 @@ async function B16() {
 			`canvas CSS 宽 ${s?.cssWidth.toFixed(0)} ≤ 容器 ${sw}`,
 		);
 		await clickRemote(page, th.orb, siteId, "#i", true);
+		await page.locator("[data-testid=desktop-enlarge-button]").click();
 		await page.locator("[data-testid=desktop-keyboard]").click();
 		const active = await waitFor(
 			"软键盘输入框获得焦点",
@@ -2456,6 +2460,9 @@ async function appSurface(x: XEnv): Promise<Surface> {
 	};
 }
 
+/** 桌面面板的「更多」菜单 */
+const DESK_MORE =
+	"[data-testid=desktop-panel] button[aria-haspopup=menu][aria-label='更多']";
 const sel = (s: string) => `document.querySelector(${JSON.stringify(s)})`;
 
 /** 元素中心的视口坐标（不可见为 null）。 */
@@ -2632,7 +2639,9 @@ async function xEnterFullscreen(
 	await s.eval(
 		`(() => { const p = Element.prototype; if (!p.__m8rf) { p.__m8rf = p.requestFullscreen; p.requestFullscreen = function (...a) { window.__m8fs = "pending"; const r = p.__m8rf.apply(this, a); r.then(() => { window.__m8fs = "ok"; }, (e) => { window.__m8fs = "rejected: " + e; }); return r; }; } window.__m8fs = "not-called"; window.__m8ev = []; if (!window.__m8evOn) { window.__m8evOn = true; for (const t of ["pointerdown", "mousedown", "mouseup", "click"]) addEventListener(t, (e) => { const el = e.target; window.__m8ev.push(t + ":" + (el?.id || el?.dataset?.testid || el?.getAttribute?.("aria-label") || el?.tagName)); }, true); } return true; })()`,
 	);
-	await xclick(x, s, sel("[data-testid=desktop-fullscreen]"), "全屏按钮");
+	await xclick(x, s, sel(DESK_MORE), "更多");
+	await Bun.sleep(300);
+	await xclick(x, s, sel("[data-testid=desktop-fullscreen]"), "全屏");
 	const id = await waitFor(
 		`${s.name}：进入全屏`,
 		() => s.eval<string | null>(FS_ID),
@@ -2836,6 +2845,7 @@ async function b17Headless() {
 		page.evaluate(
 			() => (window as unknown as { __m8Kb: string[] }).__m8Kb ?? [],
 		);
+	await page.locator(DESK_MORE).click();
 	await page.locator("[data-testid=desktop-fullscreen]").click();
 	const id = await waitFor("进入全屏", fsId, 5_000, 100);
 	check(id === "desktop-panel", `fullscreenElement = ${id}`);
@@ -2867,9 +2877,9 @@ async function b17Headless() {
 		check(true, "退出全屏后调用了 navigator.keyboard.unlock");
 	}
 	await page
-		.locator("[data-testid=desktop-fullscreen]")
+		.locator("[data-testid=desktop-panel]:not([data-fullscreen])")
 		.waitFor({ state: "visible", timeout: 5_000 });
-	check(true, "退出后全屏按钮可见，面板回到正常布局");
+	check(true, "退出后面板回到正常布局");
 }
 
 /** 线程 T 的 orb 里：浏览器在跑、站点页打开并开始数 Escape。 */
@@ -2904,8 +2914,11 @@ async function b17App() {
 			"没有键盘锁：短按 Esc 即退出全屏（Esc 由 WebKit 处理，用户不会被困）",
 		);
 	check(
-		!!(await rectOf(s, sel("[data-testid=desktop-fullscreen]"))),
-		"退出后全屏按钮可见，面板回到正常布局",
+		!!(await rectOf(
+			s,
+			sel("[data-testid=desktop-panel]:not([data-fullscreen])"),
+		)),
+		"退出后面板回到正常布局",
 	);
 	await trayRoundTrip(x, s, th.orb, siteId);
 }
@@ -2937,10 +2950,11 @@ async function trayRoundTrip(x: XEnv, s: Surface, orb: string, siteId: string) {
 		`全屏中隐藏到托盘再唤出：窗口不是全屏（${wm.trim()}）`,
 	);
 	check(
-		(await s.eval<string | null>(
-			`document.querySelector("[data-testid=desktop-fullscreen]")?.getAttribute("aria-label") ?? null`,
-		)) === "全屏",
-		"唤出后全屏按钮回到「全屏」（面板退出了全屏布局）",
+		!!(await rectOf(
+			s,
+			sel("[data-testid=desktop-panel]:not([data-fullscreen])"),
+		)),
+		"唤出后面板退出了全屏布局",
 	);
 }
 

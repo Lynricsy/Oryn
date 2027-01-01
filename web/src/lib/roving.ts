@@ -23,7 +23,8 @@ export function moveFocus(
 	const step = vertical && /Left|Right/.test(e.key) ? undefined : STEP[e.key];
 	if (step === undefined && e.key !== "Home" && e.key !== "End") return null;
 	const list = [...root.querySelectorAll<HTMLElement>(selector)].filter(
-		(el) => !el.matches(":disabled, [aria-disabled=true]"),
+		// 点不动但会说原因的（`data-why`）也要走得到
+		(el) => !el.matches(":disabled, [aria-disabled=true]:not([data-why])"),
 	);
 	const n = list.length;
 	if (n === 0) return null;

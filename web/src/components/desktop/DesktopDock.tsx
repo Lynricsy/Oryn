@@ -20,6 +20,7 @@ import {
 	Fragment,
 	type KeyboardEvent,
 	type ReactNode,
+	type RefObject,
 	useEffect,
 	useRef,
 	useState,
@@ -53,6 +54,33 @@ function appIconUrl(orbId: string, screen: string, appId: string): string {
 	return screen === MAIN_SCREEN
 		? base
 		: `${base}?screen=${encodeURIComponent(screen)}`;
+}
+
+/** 横向滚动的一排：哪边还有没露出来的就标上 `data-more-start` / `data-more-end`，样式据此在那一边渐隐。 */
+function useScrollEdges(count: number): RefObject<HTMLDivElement | null> {
+	const ref = useRef<HTMLDivElement>(null);
+	useEffect(() => {
+		const el = ref.current;
+		if (!el || count === 0) return;
+		const mark = () => {
+			const left = el.scrollLeft;
+			const rest = el.scrollWidth - el.clientWidth - left;
+			el.toggleAttribute("data-more-start", left > 1);
+			el.toggleAttribute("data-more-end", rest > 1);
+		};
+		mark();
+		if (typeof ResizeObserver === "undefined") return;
+		const ro = new ResizeObserver(mark);
+		ro.observe(el);
+		// 字号变了，这一排自己的宽度不一定变
+		for (const child of el.children) ro.observe(child);
+		el.addEventListener("scroll", mark, { passive: true });
+		return () => {
+			ro.disconnect();
+			el.removeEventListener("scroll", mark);
+		};
+	}, [count]);
+	return ref;
 }
 
 function slotsOf(desktop: Orb["desktop"]): Slot[] {
@@ -227,7 +255,6 @@ export function DesktopDock({
 	controlLocked,
 	onTakeOver,
 	onError,
-	placement = "bottom",
 	onAction,
 }: {
 	orbId: string;
@@ -241,8 +268,6 @@ export function DesktopDock({
 	onTakeOver: () => Promise<void>;
 	/** 操作出错时给出错误（面板显示在横幅区），每次操作开始时以 `null` 清除 */
 	onError: (error: unknown) => void;
-	/** 舞台下方单独一行，或嵌进顶部工具条 */
-	placement?: "bottom" | "toolbar";
 	/** 一次启动或窗口操作成功之后（触屏全屏页据此收起浮出的任务栏） */
 	onAction?: () => void;
 }): ReactNode {
@@ -276,6 +301,8 @@ export function DesktopDock({
 		document.addEventListener("mousedown", onDown);
 		return () => document.removeEventListener("mousedown", onDown);
 	}, [menu]);
+
+	const row = useScrollEdges(slots.length);
 
 	if (slots.length === 0) return null;
 
@@ -351,58 +378,54 @@ export function DesktopDock({
 			: t("deskPanel.dock.others")
 		: "";
 
-	const inToolbar = placement === "toolbar";
-
 	return (
 		<div
 			data-testid="desktop-dock"
-			data-placement={placement}
-			className={
-				inToolbar
-					? "flex min-w-0 shrink justify-center"
-					: "flex shrink-0 justify-center px-2 pb-2"
-			}
+			className="flex shrink-0 justify-center px-2 pb-2"
 		>
-			<div
-				role="toolbar"
-				aria-label={t("deskPanel.dock.label")}
-				aria-orientation="horizontal"
-				onKeyDown={onToolbarKey}
-				className={`focus-inset flex max-w-full items-center gap-1 overflow-x-auto rounded-full [scrollbar-width:none] ${inToolbar ? "h-9" : "h-11 border border-border bg-panel px-1 shadow-xs"}`}
-			>
-				{slots.map((slot, i) => (
-					<Fragment key={slot.key}>
-						{slot.kind === "other" && (
-							<span
-								aria-hidden
-								className="mx-0.5 h-5 w-px shrink-0 bg-border"
+			<div className="flex h-11 max-w-full overflow-hidden rounded-full border border-border bg-panel shadow-xs">
+				<div
+					ref={row}
+					role="toolbar"
+					aria-label={t("deskPanel.dock.label")}
+					aria-orientation="horizontal"
+					onKeyDown={onToolbarKey}
+					className="desk-dock focus-inset flex min-w-0 items-center gap-1 overflow-x-auto px-1 [scrollbar-width:none]"
+				>
+					{slots.map((slot, i) => (
+						<Fragment key={slot.key}>
+							{slot.kind === "other" && (
+								<span
+									aria-hidden
+									className="mx-0.5 h-5 w-px shrink-0 bg-border"
+								/>
+							)}
+							<DockButton
+								slot={slot}
+								iconUrl={(appId) => appIconUrl(orbId, screen, appId)}
+								size={iconSize}
+								focusable={i === current}
+								expanded={menu === slot.key}
+								onPress={() => press(slot)}
+								onMenu={() => openMenu(slot.key)}
+								onFocus={() => setFocusIdx(i)}
+								buttonRef={(el) => {
+									if (el) buttons.current.set(slot.key, el);
+									else buttons.current.delete(slot.key);
+								}}
 							/>
-						)}
-						<DockButton
-							slot={slot}
-							iconUrl={(appId) => appIconUrl(orbId, screen, appId)}
-							size={iconSize}
-							focusable={i === current}
-							expanded={menu === slot.key}
-							onPress={() => press(slot)}
-							onMenu={() => openMenu(slot.key)}
-							onFocus={() => setFocusIdx(i)}
-							buttonRef={(el) => {
-								if (el) buttons.current.set(slot.key, el);
-								else buttons.current.delete(slot.key);
-							}}
-						/>
-					</Fragment>
-				))}
+						</Fragment>
+					))}
+				</div>
 			</div>
 			{open && (
 				<Floating
 					key={open.key}
 					ref={menuRef}
 					anchor={anchor}
-					side={inToolbar ? "bottom" : "top"}
-					// 锚点是胶囊里的图标：再让出胶囊的内边距与描边，菜单与任务栏之间留 8px；嵌在工具条里时没有胶囊
-					gap={inToolbar ? 8 : 12}
+					side="top"
+					// 锚点是胶囊里的图标：再让出胶囊的内边距与描边，菜单与任务栏之间留 8px
+					gap={12}
 					role="menu"
 					aria-label={openName}
 					data-testid="desktop-dock-menu"

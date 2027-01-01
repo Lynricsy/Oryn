@@ -26,18 +26,31 @@ export function ClipboardBody({
 	remoteText,
 	onSend,
 	disabled = false,
+	based = false,
 }: {
 	remoteText: string | null;
 	/** 返回是否真的发出；false 时不提示「已发送」 */
 	onSend: (text: string) => boolean;
 	disabled?: boolean;
+	/** 放在手机浮起的面板里：两段各有自己的底座 */
+	based?: boolean;
 }): ReactNode {
 	const { t } = useTranslation();
 	const [draft, setDraft] = useState("");
 	const [sent, setSent] = useState(false);
+	/** 发出去之后提示一次，过一会儿收起 */
+	const [told, setTold] = useState(false);
+	useEffect(() => {
+		if (!told) return;
+		const timer = setTimeout(() => setTold(false), 4000);
+		return () => clearTimeout(timer);
+	}, [told]);
 	return (
-		<div className="flex flex-col gap-3" data-testid="desktop-clipboard">
-			<section>
+		<div
+			className={`flex flex-col ${based ? "gap-2.5" : "gap-3"}`}
+			data-testid="desktop-clipboard"
+		>
+			<section className={based ? "act-base p-3.5" : undefined}>
 				<div className="mb-1 flex items-center justify-between gap-2">
 					<h3 className="font-medium text-2xs text-faint">
 						{t("deskPanel.clip.fromDesktop")}
@@ -61,39 +74,49 @@ export function ClipboardBody({
 					<EmptyLine>{t("deskPanel.clip.empty")}</EmptyLine>
 				)}
 			</section>
-			<section>
+			<section className={based ? "act-base p-3.5" : undefined}>
 				<h3 className="mb-1 font-medium text-2xs text-faint">
 					{t("deskPanel.clip.toDesktop")}
 				</h3>
 				<TextArea
 					rows={3}
 					aria-label={t("deskPanel.clip.toDesktop")}
+					// 已经发到桌面的不算没保存：关掉时不用再问
+					data-draft-kept={sent ? "" : undefined}
 					value={draft}
 					onChange={(e) => {
 						setDraft(e.target.value);
 						setSent(false);
+						setTold(false);
 					}}
 				/>
 				<div className="mt-1.5 flex items-center justify-between gap-2">
 					<span className="text-faint text-xs" role="status">
-						{sent ? t("deskPanel.clip.sent") : t("deskPanel.clip.pasteHint")}
+						{told && (
+							<span className="act-told">{t("deskPanel.clip.sent")}</span>
+						)}
 					</span>
 					<Button
-						size="sm"
+						size={based ? "md" : "sm"}
 						variant="primary"
+						className={based ? "act-btn" : ""}
 						icon="send"
 						disabled={disabled || !draft}
 						onClick={() => {
-							setSent(onSend(draft));
+							const ok = onSend(draft);
+							setSent(ok);
+							setTold(ok);
 						}}
 					>
 						{t("deskPanel.clip.send")}
 					</Button>
 				</div>
 			</section>
-			<p className="border-border border-t pt-3 text-faint text-xs">
-				{t("deskPanel.clip.manualNote")}
-			</p>
+			{!based && (
+				<p className="border-border border-t pt-3 text-faint text-xs">
+					{t("deskPanel.clip.manualNote")}
+				</p>
+			)}
 		</div>
 	);
 }

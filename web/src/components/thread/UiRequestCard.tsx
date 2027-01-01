@@ -75,6 +75,7 @@ import { AskSendStatus } from "./AskSendStatus";
 import { approvalTitle } from "./approval-title";
 import { type Asker, useAsker } from "./asker";
 import { ConfirmCardView, useCardExpired } from "./ConfirmCardView";
+import { DeskAskLine, useDeskAskBeside } from "./DeskAskLine";
 import { GateReviewBody } from "./GateReviewCard";
 import { usePendingResizeCount } from "./OrbResize";
 import { RuleCard } from "./RuleCard";
@@ -658,6 +659,7 @@ export function UiRequestCard({
 				}));
 	const send = useAskSend(threadId, req.id);
 	const sending = send !== undefined && send.error === undefined;
+	const beside = useDeskAskBeside(threadId, req.id);
 	const timeout =
 		"timeout" in req && typeof req.timeout === "number"
 			? req.timeout
@@ -777,6 +779,9 @@ export function UiRequestCard({
 		default:
 			return null;
 	}
+	// 没送达的留着整张，原因和「重试」在卡里
+	if (desk && beside && send?.error === undefined)
+		return <DeskAskLine reqId={req.id} reason={desk.reason} />;
 	const frame = (title: string, asker?: Asker | null) => (
 		<RequestFrame
 			head={title}

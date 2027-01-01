@@ -24,6 +24,7 @@ import { copyToClipboard } from "../../lib/clipboard";
 import { confirmAction } from "../../lib/confirm";
 import { MAIN_SCREEN, type OrbScreen } from "../../lib/desktop-screens";
 import { orbFileSource } from "../../lib/file-source";
+import { isPhone, turnTo } from "../../lib/landscape";
 import { focusKeys } from "../../lib/roving";
 import { answerUi } from "../../state/actions";
 import { showToast } from "../../state/toasts";
@@ -154,9 +155,12 @@ export default function ComputerLayer({
 	const pending = action.isPending ? action.variables : undefined;
 	// 手机上放大是桌面自己的全屏页，只有桌面有
 	const { big } = view;
-	const page = big && !compact;
+	const phone = compact || isPhone();
+	const page = big && !phone;
 	const setBig = (next: boolean) => {
-		if (next && compact) setTab("desktop");
+		if (next && phone) setTab("desktop");
+		// 在点击里请求：进全屏需要用户手势
+		if (next && isPhone()) void turnTo("landscape");
 		onView({ ...view, big: next });
 	};
 	const onBack = useCallback(
@@ -292,9 +296,12 @@ export default function ComputerLayer({
 								value,
 							})
 						}
-						onBack={big && compact ? () => setBig(false) : undefined}
+						onBack={big && phone ? () => setBig(false) : undefined}
 						rail={{
+							computer: true,
+							title: name,
 							fill: big,
+							onBig: setBig,
 							screens: screens && (
 								<ScreenSwitcher
 									orb={orb}

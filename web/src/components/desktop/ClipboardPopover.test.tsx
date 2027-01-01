@@ -60,6 +60,29 @@ describe("ClipboardBody", () => {
 		);
 	});
 
+	it("平时不写怎么粘贴；发出去后提示一次，过一会儿自己收起", () => {
+		vi.useFakeTimers();
+		try {
+			render(<ClipboardBody remoteText={null} onSend={() => true} />);
+			const status = screen.getByRole("status");
+			expect(status).toBeEmptyDOMElement();
+			fireEvent.change(
+				screen.getByRole("textbox", {
+					name: i18n.t("deskPanel.clip.toDesktop"),
+				}),
+				{ target: { value: "内容" } },
+			);
+			fireEvent.click(
+				screen.getByRole("button", { name: i18n.t("deskPanel.clip.send") }),
+			);
+			expect(status).toHaveTextContent(i18n.t("deskPanel.clip.sent"));
+			act(() => vi.advanceTimersByTime(4000));
+			expect(status).toBeEmptyDOMElement();
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it("显示最近一次桌面剪贴板内容，只有点「复制到本机」才写本机剪贴板；没有内容时给说明", async () => {
 		const { rerender } = render(
 			<ClipboardBody remoteText={null} onSend={vi.fn()} />,

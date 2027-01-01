@@ -7,6 +7,7 @@ export const KEYSYM = {
 	Escape: 0xff1b,
 	Control_L: 0xffe3,
 	Alt_L: 0xffe9,
+	Shift_L: 0xffe1,
 	Left: 0xff51,
 	Up: 0xff52,
 	Right: 0xff53,
