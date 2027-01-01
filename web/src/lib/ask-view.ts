@@ -861,6 +861,55 @@ function quickView(
 	};
 }
 
+/** 短到一眼看完、点选项就答的：只有一题，题目和选项都不长。手机首页只就地列这种，其余点开再答。 */
+const SHORT_CHARS = 120;
+export function fitsHome(view: AskView): boolean {
+	const { body } = view;
+	if (body.is === "go") return true;
+	if (body.is !== "questions" || body.questions.length !== 1) return false;
+	const q = body.questions[0];
+	return (
+		q !== undefined &&
+		!q.multi &&
+		q.options.length > 0 &&
+		q.options.length <= 4 &&
+		q.question.length <= SHORT_CHARS &&
+		q.question.split("\n").length <= 3 &&
+		q.options.every((o) => !o.preview && o.label.length <= 40)
+	);
+}
+
+/**
+ * agent 用表单提的单选题。`quick.ask` 说明服务端逐字核过：题目和选项一字不少（带图、链接、表格的不给）。短的点一下
+ * 就答；长的仍用表单，排版才在。
+ */
+function tapView(
+	id: string,
+	quick: AttentionQuickAnswer | undefined,
+	req: ExtensionUiRequest | undefined,
+	t: TFunction,
+): AskView | null {
+	if (!quick?.ask || req?.method !== "form") return null;
+	const view = quickView(id, quick, t);
+	if (view.body.is !== "questions" || !fitsHome(view)) return null;
+	return {
+		...view,
+		body: {
+			...view.body,
+			// 和表单上的「不回答」一样：让它自己定
+			dismiss: {
+				via: "ui",
+				response: {
+					type: "extension_ui_response",
+					id: req.id,
+					cancelled: true,
+					...(req.declinable ? {} : { timedOut: true }),
+				},
+			},
+		},
+	};
+}
+
 const MCP_ACTION = "request_mcp_authorization";
 const isMcp = (req: ExtensionUiRequest) =>
 	"oryn" in req &&
@@ -1042,6 +1091,11 @@ export function askViewOf(e: WaitingEntry, t: TFunction, now: number): AskView {
 			typeof req.id === "string"
 				? questionView(req)
 				: null;
+		const tap =
+			asked &&
+			mode.kind === "quick" &&
+			tapView(mode.notificationId, mode.quick, req, t);
+		if (tap) return tap;
 		if (asked) return asked;
 		if (mode.kind === "quick")
 			return quickView(mode.notificationId, mode.quick, t);
@@ -1055,8 +1109,10 @@ export function askViewOf(e: WaitingEntry, t: TFunction, now: number): AskView {
 			n?.request as unknown as ExtensionUiRequest | undefined,
 			t,
 		);
-	const asked =
-		n?.request && questionView(n.request as unknown as ExtensionUiRequest);
+	const req = n?.request as unknown as ExtensionUiRequest | undefined;
+	const tap = n && tapView(n.id, n.quickAnswer, req, t);
+	if (tap) return tap;
+	const asked = req && questionView(req);
 	if (asked) return asked;
 	if (n?.quickAnswer) return quickView(n.id, n.quickAnswer, t);
 	return goView(n?.body?.split("\n", 1)[0] || t("attention.ask.stuck"), open);

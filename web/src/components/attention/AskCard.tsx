@@ -19,6 +19,7 @@ import {
 	type AskView,
 	askLine,
 	askViewOf,
+	fitsHome,
 } from "../../lib/ask-view";
 import { type HeldMine, heldOf, isActive } from "../../lib/held";
 import {
@@ -733,23 +734,5 @@ function Glance({ view }: { view: AskView }): ReactNode {
 				{text}
 			</p>
 		</div>
-	);
-}
-
-/** 首页上能就地答的：只有一题、点选项就答，题目和选项都不长。其余点开再答。 */
-const HOME_CHARS = 120;
-export function fitsHome(view: AskView): boolean {
-	const { body } = view;
-	if (body.is === "go") return true;
-	if (body.is !== "questions" || body.questions.length !== 1) return false;
-	const q = body.questions[0];
-	return (
-		q !== undefined &&
-		!q.multi &&
-		q.options.length > 0 &&
-		q.options.length <= 4 &&
-		q.question.length <= HOME_CHARS &&
-		q.question.split("\n").length <= 3 &&
-		q.options.every((o) => !o.preview && o.label.length <= 40)
 	);
 }

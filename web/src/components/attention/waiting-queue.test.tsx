@@ -125,3 +125,45 @@ it("同一条线程还有别的请求在等：换成那一件，不跟着消失"
 	push({});
 	expect(now()).toEqual(["n2"]);
 });
+
+it("刚停下来问：内容没到先不列，到了当场列；一直没到，过几秒也列", async () => {
+	vi.useFakeTimers({ now: NOW + 1_000 });
+	try {
+		const wait = (since: number) =>
+			indexStore.setState((s) => ({
+				threads: {
+					...s.threads,
+					"T-1": { ...s.threads["T-1"], stateChangedAt: since } as Thread,
+				},
+			}));
+		wait(NOW + 1_000);
+		const now = await queue([]);
+		expect(now()).toEqual([]);
+		act(() => vi.advanceTimersByTime(2_000));
+		expect(now()).toEqual([]);
+		act(() =>
+			notificationsStore.setState({
+				items: [{ ...input("n1", "r1"), createdAt: NOW + 3_000 }] as never,
+			}),
+		);
+		expect(now()).toEqual(["n1"]);
+		act(() => {
+			notificationsStore.setState({ items: [] });
+			wait(NOW + 3_000);
+		});
+		expect(now()).toEqual([]);
+		act(() => vi.advanceTimersByTime(4_000));
+		expect(now()).toEqual([undefined]);
+	} finally {
+		vi.useRealTimers();
+	}
+});
+
+it("刷新页面时早就在等、又没有内容的：当场列", async () => {
+	indexStore.setState((s) => ({
+		threads: {
+			"T-1": { ...s.threads["T-1"], stateChangedAt: NOW - 60_000 } as Thread,
+		},
+	}));
+	expect((await queue([]))()).toEqual([undefined]);
+});
