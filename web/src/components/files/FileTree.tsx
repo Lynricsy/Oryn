@@ -4,7 +4,7 @@
  * 支持把文件拖到目录行（放进该目录）或空白处（放进当前根）。
  * 键盘按 WAI-ARIA tree 模式：整棵树一个 Tab 停靠点（roving tabindex），
  * ↑↓ 移动、→ 展开 / 进入首个子项、← 收起 / 回到父目录、Home / End 首尾、Enter / Space 打开或展开。
- * 顶部的文件名过滤框在已加载的目录里找名称含关键字的项，自动展开其祖先；名称匹配的目录展开后显示全部子项。
+ * 给了 `query` 时在已加载的目录里找名称含关键字的项，自动展开其祖先；名称匹配的目录展开后显示全部子项。
  * Git 标记（已改 / 新增 / 未跟踪 / 冲突，见 `git-marks`）与「未保存」圆点是两种标记，互不混用。
  */
 import {
@@ -25,19 +25,13 @@ import { openContextMenu } from "../../lib/context-menu/store";
 import type { MenuGroup } from "../../lib/context-menu/types";
 import { type FileEntry, isDirEntry, isWithin } from "../../lib/file-source";
 import { formatBytes } from "../../lib/format";
-import { isImeKeyEvent } from "../../lib/ime";
 import { SHARE_MAX_BYTES } from "../../lib/share-sheet";
-import { STATUS_LETTER, STATUS_TONE } from "../changes/git";
+import { Badge, type Tone } from "../ui/data";
 import { FileTypeIcon } from "../ui/FileTypeIcon";
 import { Icon, type IconName } from "../ui/icons";
-import {
-	describeError,
-	IconButton,
-	Spinner,
-	TextInput,
-} from "../ui/primitives";
+import { describeError, IconButton, Spinner } from "../ui/primitives";
 import { EmptyLine, Skeleton } from "../ui/QueryState";
-import { type GitMarks, MARK_STATUS } from "./git-marks";
+import type { GitMark, GitMarks } from "./git-marks";
 
 export type DirState =
 	| { status: "loading" }
@@ -100,6 +94,14 @@ export function actionsFor(
 	}
 	return out;
 }
+
+/** Git 标记的颜色：改过的与未跟踪的分得开，冲突最重。 */
+const MARK_TONE: Record<GitMark, Tone> = {
+	modified: "warn",
+	added: "ok",
+	untracked: "ok",
+	conflicted: "err",
+};
 
 const ACTION_ICON: Record<FileAction, IconName> = {
 	newFile: "filePlus",
@@ -223,7 +225,7 @@ export function FileTree({
 	dirtyPaths = [],
 	gitMarks = null,
 	caps,
-	filterable = true,
+	query = "",
 	onToggle,
 	onRetry,
 	onOpen,
@@ -239,8 +241,8 @@ export function FileTree({
 	/** 当前根所在仓库的 Git 标记；没有（不在仓库、非 orb 来源）时为 null */
 	gitMarks?: GitMarks | null;
 	caps: TreeCaps;
-	/** 顶部带文件名过滤框；页面自己有找文件的入口时关掉 */
-	filterable?: boolean;
+	/** 只留名称含它的项（已加载的目录里） */
+	query?: string;
 	onToggle(entry: FileEntry): void;
 	/** 目录没读到：重新读取它 */
 	onRetry(dir: string): void;
@@ -252,7 +254,6 @@ export function FileTree({
 	const [dropTarget, setDropTarget] = useState<string | null>(null);
 	const [focusPath, setFocusPath] = useState<string | null>(null);
 	const rows = useRef(new Map<string, HTMLDivElement>());
-	const [query, setQuery] = useState("");
 	const filter = useMemo(
 		() => filterTree(rootPath, dirs, query),
 		[rootPath, dirs, query],
@@ -397,7 +398,7 @@ export function FileTree({
 					<Skeleton variant="text" count={6} />
 				</div>
 			) : (
-				<div className="py-1" style={{ paddingLeft: 8 + depth * 14 }}>
+				<div className="py-1" style={{ paddingLeft: 10 + depth * 18 }}>
 					<Spinner size={12} />
 				</div>
 			);
@@ -406,7 +407,7 @@ export function FileTree({
 				<div
 					role="alert"
 					className="flex items-start gap-2 py-1 pr-2 text-err text-xs"
-					style={{ paddingLeft: 8 + depth * 14 }}
+					style={{ paddingLeft: 10 + depth * 18 }}
 				>
 					<span className="min-w-0 flex-1 break-words">
 						{describeError(st.error, t)}
@@ -423,7 +424,7 @@ export function FileTree({
 		const entries = shownEntries(st.entries, filter, free);
 		if (entries.length === 0)
 			return (
-				<div style={{ paddingLeft: 8 + depth * 14 }}>
+				<div style={{ paddingLeft: 10 + depth * 18 }}>
 					<EmptyLine>
 						{t(
 							filter && depth === 0 ? "review.filter.empty" : "files.emptyDir",
@@ -437,7 +438,7 @@ export function FileTree({
 				{st.entries.length >= LIST_LIMIT && (
 					<p
 						className="py-1 text-warn text-xs"
-						style={{ paddingLeft: 8 + depth * 14 }}
+						style={{ paddingLeft: 10 + depth * 18 }}
 					>
 						{t("files.listTruncated", { n: LIST_LIMIT })}
 					</p>
@@ -454,7 +455,7 @@ export function FileTree({
 		const dir = isDirEntry(e);
 		const open = dir && Boolean(expanded[e.path] || filter?.open.has(e.path));
 		const mark = dir ? undefined : gitMarks?.files.get(e.path);
-		const dirMarked = dir && gitMarks?.dirs.has(e.path);
+		const changed = dir && !open ? gitMarks?.dirs.get(e.path) : undefined;
 		const selected = selectedPath === e.path;
 		const item = visible[index.get(e.path) ?? -1];
 		const tabIndex = tabbable === e.path ? 0 : -1;
@@ -475,8 +476,8 @@ export function FileTree({
 					aria-setsize={item?.setsize}
 					tabIndex={tabIndex}
 					data-path={e.path}
-					className={`group flex h-7 cursor-pointer select-none items-center gap-1.5 rounded-sm pr-1 text-sm transition-colors duration-150 ${selected ? "bg-hover font-medium text-fg" : "text-fg hover:bg-hover/60"} ${dropTarget === e.path ? "ring-1 ring-accent ring-inset" : ""}`}
-					style={{ paddingLeft: 4 + depth * 14 }}
+					className={`group flex min-h-8 cursor-pointer select-none items-center gap-1.5 rounded-md py-0.5 pr-1 text-[13.5px] pointer-coarse:min-h-[42px] pointer-coarse:text-[15px] transition-colors duration-150 ${selected ? "bg-hover font-medium text-fg" : "text-fg hover:bg-hover/60"} ${dropTarget === e.path ? "ring-1 ring-accent ring-inset" : ""}`}
+					style={{ paddingLeft: 6 + depth * 18 }}
 					onClick={() => {
 						setFocusPath(e.path);
 						activate(e);
@@ -495,9 +496,9 @@ export function FileTree({
 						name={e.name}
 						kind={dir ? "dir" : e.type === "symlink" ? "symlink" : "file"}
 						open={open}
-						size={15}
+						size={18}
 					/>
-					<span className="min-w-0 flex-1 truncate">
+					<span className="line-clamp-3 min-w-0 leading-[1.35] [overflow-wrap:anywhere]">
 						{e.name}
 						{e.type === "symlink" && (
 							<span className="font-normal text-faint text-xs">{` → ${e.target ?? ""}`}</span>
@@ -517,32 +518,37 @@ export function FileTree({
 							data-git={mark}
 							aria-label={t(`review.git.${mark}`)}
 							title={t(`review.git.${mark}`)}
-							className={`inline-grid h-4 w-4 shrink-0 place-items-center rounded font-mono font-semibold text-2xs ${STATUS_TONE[MARK_STATUS[mark]]}`}
+							className="shrink-0"
 						>
-							{STATUS_LETTER[MARK_STATUS[mark]]}
+							<Badge tone={MARK_TONE[mark]}>{t(`files.git.${mark}`)}</Badge>
 						</span>
 					)}
-					{dirMarked && (
+					{changed !== undefined && (
 						<span
 							role="img"
 							data-git="dir"
-							aria-label={t("review.git.dir")}
-							title={t("review.git.dir")}
-							className="mx-1 h-1.5 w-1.5 shrink-0 rounded-sm bg-warn"
-						/>
+							aria-label={t("files.git.dirLabel", { count: changed })}
+							title={t("files.git.dirLabel", { count: changed })}
+							className="shrink-0"
+						>
+							<Badge tone="warn">
+								{t("files.git.dir", { count: changed })}
+							</Badge>
+						</span>
 					)}
 					{!dir && (
-						<span className="shrink-0 font-normal text-2xs text-faint tabular-nums">
+						<span className="ml-auto shrink-0 pl-1 font-normal text-faint text-xs tabular-nums">
 							{formatBytes(e.size)}
 						</span>
 					)}
 					<IconButton
 						icon="more"
 						box="xs"
+						data-dir={dir ? "" : undefined}
 						tabIndex={tabIndex}
 						label={t("files.actions.more", { name: e.name })}
 						// 行悬停时已是 bg-hover，按钮再深一档才看得出
-						className="opacity-60 hover:bg-active! focus-visible:opacity-100 group-hover:opacity-100"
+						className="data-dir:ml-auto opacity-0 hover:bg-active! focus-visible:opacity-100 group-hover:opacity-100 group-focus-visible:opacity-100 pointer-coarse:opacity-60"
 						onClick={(ev) => {
 							ev.stopPropagation();
 							const r = ev.currentTarget.getBoundingClientRect();
@@ -562,7 +568,7 @@ export function FileTree({
 				</div>
 				{open && (
 					// biome-ignore lint/a11y/useSemanticElements: WAI-ARIA tree 的子项分组，不是表单字段集
-					<div role="group">
+					<div role="group" className={filter ? undefined : "rail-drop"}>
 						{renderDir(e.path, depth + 1, freeBelow(e, filter, free))}
 					</div>
 				)}
@@ -571,38 +577,14 @@ export function FileTree({
 	};
 
 	return (
-		<>
-			{filterable && (
-				<div className="sticky top-0 z-10 bg-[color-mix(in_oklab,var(--panel)_94%,transparent)] px-1 pt-1">
-					<TextInput
-						type="search"
-						aria-label={t("review.filter.label")}
-						placeholder={t("review.filter.placeholder")}
-						spellCheck={false}
-						autoCapitalize="off"
-						autoCorrect="off"
-						value={query}
-						onChange={(ev) => setQuery(ev.target.value)}
-						onKeyDown={(ev) => {
-							if (isImeKeyEvent(ev.nativeEvent)) return;
-							if (ev.key === "Escape" && query) {
-								ev.stopPropagation();
-								setQuery("");
-							}
-						}}
-						className="h-7 w-full py-0 text-xs"
-					/>
-				</div>
-			)}
-			<div
-				ref={treeRef}
-				role="tree"
-				aria-label={rootPath || "/"}
-				className={`focus-inset min-h-full p-1 pb-8 ${dropTarget === rootPath ? "bg-accent/5 ring-1 ring-accent ring-inset" : ""}`}
-				{...dropProps(rootPath)}
-			>
-				{renderDir(rootPath, 0)}
-			</div>
-		</>
+		<div
+			ref={treeRef}
+			role="tree"
+			aria-label={rootPath || "/"}
+			className={`focus-inset min-h-full p-1 pb-8 ${dropTarget === rootPath ? "bg-accent/5 ring-1 ring-accent ring-inset" : ""}`}
+			{...dropProps(rootPath)}
+		>
+			{renderDir(rootPath, 0)}
+		</div>
 	);
 }

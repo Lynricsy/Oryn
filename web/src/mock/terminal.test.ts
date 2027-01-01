@@ -69,7 +69,7 @@ describe("mock 终端", () => {
 		expect(snap.seq).toBe(total);
 		expect(outs.at(-1)?.seq).toBe(total);
 		expect(snap.data).toBe(outs.map((o) => o.data).join(""));
-		expect(snap.data).toContain("hi\r\nfake$ ");
+		expect(snap.data).toMatch(/hi\r\n.*fake\$ $/);
 		// b 没开 term.watch：收得到 terminal_opened，收不到输出
 		expect(b.outputs()).toEqual([]);
 		expect(

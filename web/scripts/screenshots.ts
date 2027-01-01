@@ -1126,7 +1126,7 @@ async function openTerminal(page: Page) {
 	const view = page.locator("[data-testid=terminal-view]");
 	await page.waitForTimeout(800);
 	if ((await page.locator("[data-terminal-tab]").count()) === 0)
-		await page.getByRole("button", { name: "新建终端", exact: true }).click();
+		await page.getByRole("button", { name: "新终端", exact: true }).click();
 	await view.first().waitFor({ timeout: 15_000 });
 	await view.first().click();
 	await page.keyboard.type("echo hi", { delay: 10 });
@@ -1814,7 +1814,7 @@ const SCREENS: Screen[] = [
 		name: "portal-access",
 		prepare: async ({ page }) => {
 			await openPortal(page);
-			await page.getByRole("button", { name: "访问权限", exact: true }).click();
+			await page.getByTestId(/^portal-(public|private)$/).click();
 			await page
 				.locator("[data-testid=portal-access][data-state=private]")
 				.waitFor({ timeout: 10_000 });
@@ -1828,7 +1828,7 @@ const SCREENS: Screen[] = [
 		name: "portal-access-public",
 		prepare: async ({ page }) => {
 			await openPortal(page);
-			await page.getByRole("button", { name: "访问权限", exact: true }).click();
+			await page.getByTestId(/^portal-(public|private)$/).click();
 			await page
 				.getByRole("button", { name: "公开 1 天", exact: true })
 				.click();

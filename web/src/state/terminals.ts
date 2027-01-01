@@ -87,6 +87,8 @@ export interface TermSearchResults {
 export interface TermHandlers {
 	onInput(data: string): void;
 	onFocus(): void;
+	/** 窗口标题变了（OSC 0 / 2；写入快照时也会重放）。 */
+	onTitle?(title: string): void;
 }
 
 export type TermFactory = (handlers: TermHandlers) => TermLike;
@@ -148,6 +150,8 @@ export interface ThreadTerminalsState {
 	error: string | null;
 	/** 任一终端需要注意（Terminal 标签上的注意点）。 */
 	attention: boolean;
+	/** 终端里的 shell 或程序设的窗口标题（OSC 0 / 2）；没设过的不在里面。 */
+	titles: Record<string, string>;
 }
 
 const DEFAULT_COLS = 100;
@@ -175,6 +179,7 @@ function emptyState(): ThreadTerminalsState {
 		syncing: false,
 		error: null,
 		attention: false,
+		titles: {},
 	};
 }
 
@@ -319,6 +324,11 @@ export class TerminalHub {
 			s.term = this.factory({
 				onInput: (data) => this.input(threadId, id, data),
 				onFocus: () => this.claimSize(threadId, id),
+				onTitle: (title) => {
+					const { titles } = r.store.getState();
+					if (titles[id] !== title)
+						r.store.setState({ titles: { ...titles, [id]: title } });
+				},
 			});
 		}
 		return s;

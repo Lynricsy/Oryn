@@ -1224,7 +1224,7 @@ async function R18() {
 		.waitFor({ timeout: 5_000 })
 		.then(() => true)
 		.catch(() => false);
-	if (!has) await p.getByRole("button", { name: "新建终端" }).first().click();
+	if (!has) await p.getByRole("button", { name: "新终端" }).first().click();
 	await xterm.waitFor({ timeout: 15_000 });
 	await waitFor(
 		"终端有输出",

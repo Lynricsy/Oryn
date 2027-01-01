@@ -495,7 +495,7 @@ async function P4() {
 		timeout: 60_000,
 	});
 	check(true, "iframe 内看到目录列表");
-	const pill = await page.locator("[data-testid=portal-host]").textContent();
+	const pill = await page.getByTestId("portal-service").getAttribute("title");
 	check(!!pill?.includes(`t-${CODE}-p`), `URL 胶囊「${pill?.trim()}」`);
 	const sandbox =
 		(await page
@@ -614,20 +614,20 @@ async function P6() {
 /** 经链接菜单切到某端口（多个 portal 时菜单项提示 `:<端口>`）。 */
 async function selectPort(page: Page, port: number) {
 	await openPortalTab(page);
-	const host = await page.locator("[data-testid=portal-host]").textContent();
+	const host = await page.getByTestId("portal-service").getAttribute("title");
 	if (host?.includes(`-p${port}.`)) return;
-	await page.getByRole("button", { name: "链接", exact: true }).click();
+	await page.getByTestId("portal-service").click();
 	await page
-		.getByRole("menuitem")
+		.getByRole("menuitemradio")
 		.filter({ hasText: `:${port}` })
 		.first()
 		.click();
 	await waitFor(
 		`地址栏切到 :${port}`,
 		async () =>
-			(await page.locator("[data-testid=portal-host]").textContent())?.includes(
-				`-p${port}.`,
-			),
+			(
+				await page.getByTestId("portal-service").getAttribute("title")
+			)?.includes(`-p${port}.`),
 		10_000,
 	);
 }
@@ -637,7 +637,7 @@ async function shareViaUI(page: Page, port: number, label: string) {
 	await selectPort(page, port);
 	const dlg = page.getByRole("dialog", { name: `端口 ${port} 的访问权限` });
 	if (!(await dlg.isVisible().catch(() => false)))
-		await page.getByRole("button", { name: "访问权限" }).click();
+		await page.getByTestId(/^portal-(public|private)$/).click();
 	await dlg.getByRole("button", { name: label }).click();
 	const confirm = dlg.getByRole("button", { name: "确认公开" });
 	if (await confirm.isVisible().catch(() => false)) await confirm.click();

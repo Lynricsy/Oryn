@@ -6859,6 +6859,7 @@
 		"noUrl": "portal_domain is not configured, so apps have no URL.",
 		"openBox": "Open this box",
 		"goPage": "Go to Boxes",
+		"off": "This box is stopped",
 		"startOnPage": "Start it on the Boxes page",
 		"state": {
 			"starting": "Starting",
@@ -7738,19 +7739,16 @@
 		"title": "Terminals",
 		"newShell": "New terminal",
 		"close": "Close terminal",
-		"empty": "No terminals.",
+		"empty": "No terminals yet",
 		"opening": "Opening terminal…",
-		"offline": "The orb is not running",
-		"offlineHint": "The orb is {{state}}. Wake it to use its terminals.",
-		"orbFailed": "The orb failed: {{reason}}",
+		"offline": "The machine is stopped",
 		"orbStarting": "The orb is {{state}}…",
 		"agentStarting": "Waiting for the agent to start…",
 		"orbGone": "This thread's orb has been deleted; terminals are unavailable.",
 		"wake": "Wake",
-		"exited": "Process exited with code {{code}}.",
-		"killed": "Process was killed.",
-		"lost": "The terminal process ended when the agent restarted.",
-		"reopenHere": "New terminal in this folder",
+		"exited": "{{name}} exited with an error",
+		"killed": "{{name}} was killed",
+		"lost": "{{name}} ended when the agent restarted",
 		"search": {
 			"action": "Search terminal",
 			"placeholder": "Search terminal output",
@@ -7779,7 +7777,6 @@
 			"unsafeHint": "This terminal hasn’t turned on bracketed paste, so every newline would run the line before it. Insert only accepts a single line: edit the text down to one line, or click Run to run it.",
 			"emptyHint": "Nothing to insert."
 		},
-		"dismiss": "Close",
 		"syncFailed": "Terminal sync failed: {{message}}",
 		"needsInput": "waiting for input",
 		"keyBar": "Terminal keys",
@@ -7792,7 +7789,9 @@
 			"background": "background",
 			"session": "session"
 		},
-		"searchProject": "Search in project"
+		"searchProject": "Search in project",
+		"ended": "{{name}} finished",
+		"exitCode": "Exit code {{code}}"
 	},
 	"files": {
 		"roots": {
@@ -7802,17 +7801,19 @@
 			"projectAgentConfig": "Project agent config",
 			"fsRoot": "Root",
 			"repo": "Repository",
-			"linked": "Linked repository"
+			"linked": "Linked repository",
+			"switch": "Switch location, now {{name}}"
 		},
 		"orbDeleted": "The orb has been deleted; only the agent config is available.",
 		"agentConfigSaved": "Saved. Agent config applies to new orbs and on the next wake.",
 		"waking": "Waking the orb…",
 		"offline": {
-			"banner": "The orb is stopped: browsing read-only without waking it.",
-			"wake": "Wake to edit",
+			"banner": "The machine is stopped. View only.",
+			"wake": "Wake",
 			"indexing": "Reading the stopped orb's file index…",
 			"unsupported": "This orb's node can't preview a stopped orb. Wake it to browse files.",
-			"providerUnavailable": "The node is offline, so the stopped orb can't be read right now."
+			"providerUnavailable": "The node is offline, so the stopped orb can't be read right now.",
+			"searched": "Machine is off. Only searched folders you’ve opened"
 		},
 		"outdated": "This orb was created by an older version and has no file panel. Start a new thread to use it.",
 		"retry": "Retry",
@@ -7835,8 +7836,8 @@
 			"copyPath": "Copy path",
 			"toArtifact": "Convert to artifact",
 			"refresh": "Refresh",
-			"menu": "New, upload and refresh",
-			"more": "Actions for {{name}}"
+			"more": "Actions for {{name}}",
+			"add": "Add"
 		},
 		"dialog": {
 			"newFileTitle": "New file",
@@ -7861,7 +7862,8 @@
 			"binaryInfo": "{{mime}} · {{size}}",
 			"discard": "Discard changes",
 			"draftStale": "This file changed on disk after you started editing. Saving will ask whether to overwrite.",
-			"tooLargeToPreview": "Larger than {{max}}; not previewed in the browser"
+			"tooLargeToPreview": "Larger than {{max}}; not previewed in the browser",
+			"copyPath": "Copy full path"
 		},
 		"preview": {
 			"crashed": "The preview failed. Switch to the source view or download the file.",
@@ -8036,8 +8038,8 @@
 			"reload": "Reload"
 		},
 		"upload": {
-			"title": "Uploads: {{pending}} in progress / {{total}} total",
-			"clear": "Clear finished",
+			"title": "{{finished}} of {{total}} uploaded",
+			"clear": "Clear",
 			"tooLarge": "Larger than the {{max}} per-file limit",
 			"tooMany": "At most 2000 files per upload; {{n}} more were not added",
 			"conflictTitle": "File already exists",
@@ -8055,7 +8057,30 @@
 				"rejected": "Rejected",
 				"cancelled": "Cancelled"
 			}
-		}
+		},
+		"git": {
+			"modified": "Edited",
+			"added": "New",
+			"untracked": "New",
+			"conflicted": "Conflict",
+			"dir": "{{count}} edited",
+			"dirLabel_one": "{{count}} changed file inside",
+			"dirLabel_other": "{{count}} changed files inside"
+		},
+		"find": {
+			"label": "Search files",
+			"clear": "Clear",
+			"by": "Search in",
+			"name": "Names",
+			"text": "Contents",
+			"results": "Search results",
+			"count_one": "{{count}} result",
+			"count_other": "{{count}} results",
+			"countMore": "First {{count}}",
+			"more": "More options",
+			"empty": "No matches for “{{q}}”"
+		},
+		"emptyRoot": "No files here yet"
 	},
 	"changes": {
 		"repo": {
@@ -8240,11 +8265,11 @@
 		"forward": "Forward",
 		"reload": "Reload",
 		"path": "Path",
-		"links": "Links",
+		"links": "Switch service, now {{name}}",
 		"copyUrl": "Copy link",
 		"openNew": "Open in new window",
-		"access": "Access",
-		"private": "Only you can access this",
+		"access": "Who can open it: {{who}}",
+		"private": "Only you",
 		"publicUntil": "Public until {{at}}",
 		"frameTitle": "Portal: {{title}}",
 		"disabledTitle": "Portal isn't enabled",
@@ -8270,7 +8295,16 @@
 			"3h": "3 hours",
 			"1d": "1 day",
 			"7d": "7 days"
-		}
+		},
+		"open": "Open",
+		"more": "More",
+		"log": "View log",
+		"stopped": "{{name}} isn’t running",
+		"start": "Start",
+		"failed": "{{name}} didn’t start",
+		"starting": "Starting {{name}}",
+		"restarting": "Restarting {{name}}",
+		"publicShort": "Public"
 	},
 	"procTop": {
 		"title": {

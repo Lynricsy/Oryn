@@ -3905,6 +3905,10 @@ section[data-settings-row] {
 .xterm {
 	--vscode-scrollbar-shadow: transparent;
 }
+/* xterm 自带的黑底会从画面右侧和底部的小数像素处漏出一条线；底色已由它里面的滚动层画 */
+.oryn-term .xterm .xterm-viewport {
+	background-color: transparent;
+}
 .xterm .xterm-scrollable-element > .scrollbar > .slider {
 	box-sizing: border-box;
 	border: 4px solid transparent;

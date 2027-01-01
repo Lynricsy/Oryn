@@ -1,8 +1,14 @@
 /** 上传队列随宿主卸载终止：进行中的上传收到 abort，挂起的 mkdir 之后不再入队 / 写入。 */
-import { act, renderHook } from "@testing-library/react";
+import { act, render, renderHook, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import i18n from "../../i18n";
 import type { FileSource, WriteOptions } from "../../lib/file-source";
-import { batchFromFiles, useUploads } from "./UploadQueue";
+import {
+	batchFromFiles,
+	type UploadItem,
+	UploadQueue,
+	useUploads,
+} from "./UploadQueue";
 
 function deferred<T>() {
 	let resolve!: (v: T) => void;
@@ -83,5 +89,55 @@ describe("useUploads 卸载", () => {
 		await act(() => done);
 		expect(mkdir).toHaveBeenCalledTimes(1);
 		expect(write).not.toHaveBeenCalled();
+	});
+});
+
+describe("上传条", () => {
+	const item = (
+		id: number,
+		status: UploadItem["status"],
+		sent = 0,
+	): UploadItem => ({
+		id,
+		path: `/r/${id}.bin`,
+		file: new File([new Uint8Array(200)], `${id}.bin`),
+		source: source({}),
+		status,
+		sent,
+		overwrite: false,
+	});
+	const show = (items: UploadItem[]) => (
+		<UploadQueue
+			uploads={{
+				items,
+				enqueue: async () => {},
+				cancel: () => {},
+				clearFinished: () => {},
+				conflict: null,
+				resolveConflict: () => {},
+			}}
+		/>
+	);
+	const clear = () =>
+		screen.queryByRole("button", { name: i18n.t("files.upload.clear") });
+	const total = (finished: number, n: number) =>
+		screen.queryByText(i18n.t("files.upload.title", { finished, total: n }));
+
+	it("一个文件只有一行；几个才写总数，有传完的才能清除", () => {
+		const view = render(show([item(1, "uploading", 125)]));
+		expect(screen.getByText("62%")).toBeInTheDocument();
+		expect(total(0, 1)).toBeNull();
+		expect(clear()).toBeNull();
+
+		view.rerender(show([item(1, "uploading", 125), item(2, "queued")]));
+		expect(total(0, 2)).toBeInTheDocument();
+		expect(clear()).toBeNull();
+
+		view.rerender(show([item(1, "done"), item(2, "uploading")]));
+		expect(total(1, 2)).toBeInTheDocument();
+		expect(clear()).toBeInTheDocument();
+
+		view.rerender(show([item(1, "done")]));
+		expect(clear()).toBeInTheDocument();
 	});
 });
