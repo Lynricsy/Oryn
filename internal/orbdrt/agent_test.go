@@ -184,13 +184,17 @@ func TestAgentStartLanguageEnv(t *testing.T) {
 	require.NoError(t, cp.call(t, "agent.start", apigen.LinkCtlAgentStartParams{
 		ThreadID:   thread1,
 		SessionDir: "~/.oryn/threads/" + thread1,
-		Env:        map[string]string{"FAKEOMP_DUMP_DIR": dump, "ORYN_LANGUAGE": "en"},
+		Env: map[string]string{
+			"FAKEOMP_DUMP_DIR": dump, "ORYN_LANGUAGE": "en", "ORYN_RUNNER": "1", "ORYN_RUNNER_WORKDIR": "/",
+		},
 		InitFrames: []apigen.OmpFrame{{"type": "open_session", "sessionDir": "~/.oryn/threads/" + thread1}},
 		Language:   &lang,
 	}, &res))
 	cp.waitNotif(t, 0, "agent.status", statusIs(thread1, "ready"))
 	rec := setupDump(t, dump, thread1)
 	assert.Equal(t, "zh-CN", rec.Env["ORYN_LANGUAGE"])
+	envtest.Absent(t, rec.Env, "ORYN_RUNNER")
+	envtest.Absent(t, rec.Env, "ORYN_RUNNER_WORKDIR")
 
 	// 未传 language 时，p.Env 中试图伪造的 ORYN_LANGUAGE 必须被清除
 	const threadNoLang = "T-01932f6e-8d1a-7c3b-9f2e-0123456789c3"

@@ -75,11 +75,12 @@ func approvalText(locale string, c uiprompt.Choice, limit int) string {
 	if c.High {
 		head = text(locale, "highRisk") + "\n"
 	}
-	if c.Partial || utf8Len(head+c.Text) > limit {
+	content := c.DisplayText()
+	if c.Partial || utf8Len(head+content) > limit {
 		tail = "\n" + text(locale, "partial")
 	}
 	// 先按原文截断再换语言：露出多少内容不随语言变，`unclear` 要靠它分辨两件是不是写得一样
-	body := gateText(locale, truncate(c.Text, max(limit-utf8Len(head+tail), 1)))
+	body := gateText(locale, truncate(content, max(limit-utf8Len(head+tail), 1)))
 	if tail != "" && c.Cut {
 		tail = "\n" + text(locale, "incomplete")
 	}
@@ -209,7 +210,7 @@ func applePush(endpoint string) bool {
 // 网页的 lib/inbox.ts 按同样的规则不列按钮。
 func (s *Service) unclear(ctx context.Context, n db.Notification, c uiprompt.Choice, window int, seen func(json.RawMessage, uiprompt.Choice) string) (bool, error) {
 	mine := seen(json.RawMessage(*n.Request), c)
-	partial := c.Partial || !strings.Contains(mine, strings.TrimPrefix(c.Text, uiprompt.GateTitle))
+	partial := c.Partial || !strings.Contains(mine, strings.TrimPrefix(c.DisplayText(), uiprompt.GateTitle))
 	if !partial && c.Request == "" {
 		return false, nil
 	}

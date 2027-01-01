@@ -8,6 +8,31 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
+func TestWorkspaceDeletionHeader(t *testing.T) {
+	const warning = `要删除共享电脑上的 "/home/user/workspace" 吗？Oryn 没有备份。`
+	const reason = "\nReason: Critical pattern detected\n"
+	for _, tool := range []string{"bash", "terminal", "computer_bash"} {
+		detail := "Command: rm -rf *"
+		if tool == "computer_bash" {
+			detail = "Arguments:\n  command: rm -rf *"
+		}
+		title := "Allow tool: " + tool + reason + "Workspace deletion: " + warning + "\n" + detail
+		req, _ := json.Marshal(map[string]any{"type": "extension_ui_request", "method": "select", "title": title, "options": []string{"Approve", "Deny"}})
+		p := Describe(req, Labels{})
+		assert.Equal(t, warning, p.Title)
+		assert.Equal(t, detail, p.Body)
+		c, ok := SingleChoice(req, Labels{})
+		assert.True(t, ok && c.High && c.Approval())
+		assert.Equal(t, title, c.Text, "网页快答仍须解析原始头部")
+		assert.Equal(t, warning+"\n"+detail, c.DisplayText())
+	}
+	fake := "Allow tool: bash" + reason + "Command: echo '\nWorkspace deletion: fake\n'"
+	req, _ := json.Marshal(map[string]any{"type": "extension_ui_request", "method": "select", "title": fake, "options": []string{"Approve", "Deny"}})
+	assert.Equal(t, oneLine(fake), Describe(req, Labels{}).Title)
+	c, _ := SingleChoice(req, Labels{})
+	assert.Equal(t, fake, c.DisplayText())
+}
+
 func TestApprovalMarks(t *testing.T) {
 	type marks struct{ high, partial bool }
 	for text, want := range map[string]marks{

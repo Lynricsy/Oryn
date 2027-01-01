@@ -245,11 +245,12 @@ func TestLFSServerRejects(t *testing.T) {
 	assert.Equal(t, http.StatusMethodNotAllowed, w.Code)
 
 	// 磁盘保护
-	e.svc.cfg.MinFreeBytes = 1 << 62
+	cfg := e.svc.cfg
+	e.svc.SetLimits(cfg.MaxBytes, 1<<62, cfg.MaxLFSCacheBytes)
 	w = e.put(p.OID, "abc")
 	assert.Equal(t, http.StatusInsufficientStorage, w.Code)
 	assert.NoFileExists(t, e.objPath(p.OID))
-	e.svc.cfg.MinFreeBytes = 0
+	e.svc.SetLimits(cfg.MaxBytes, cfg.MinFreeBytes, cfg.MaxLFSCacheBytes)
 
 	// 归档后只读：upload batch 与 PUT 403，下载照常
 	require.Equal(t, http.StatusOK, e.put(p.OID, "abc").Code)

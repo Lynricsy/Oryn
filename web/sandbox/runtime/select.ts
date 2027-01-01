@@ -147,6 +147,15 @@ export function installSelection(
 	let scheduled = false;
 	// 这次加载以来用户点选过：父页面之后才到的「恢复选中」不再生效
 	let picked = false;
+	// 正按着、还没松手的地方
+	let press: { target: EventTarget | null; x: number; y: number } | null = null;
+	// 画出来之前，用户看着的还是上一个页面
+	let painted = false;
+	dom.frame(() =>
+		dom.frame(() => {
+			painted = true;
+		}),
+	);
 
 	const observer = new dom.MutationObserver(() => {
 		index = null;
@@ -411,6 +420,30 @@ export function installSelection(
 		redraw();
 	};
 
+	const endPress = () => {
+		press = null;
+	};
+	win.addEventListener(
+		"pointerdown",
+		(event: Event) => {
+			if (mode === null) return;
+			const e = event as MouseEvent;
+			press = {
+				target: dom.target(e),
+				x: dom.clientX(e),
+				y: dom.clientY(e),
+			};
+		},
+		true,
+	);
+	win.addEventListener("pointercancel", endPress, true);
+	win.addEventListener("pointerup", endPress, true);
+	// 按着时页面被换掉：松手归了别的页面，凑不成一次点击，就当点了按下的地方。
+	// 等到 `pagehide` 就晚了：Chromium 那时发出的消息认不出来源，父页面不收
+	win.addEventListener("beforeunload", () => {
+		if (press && mode !== null) pick(press.target, press.x, press.y);
+	});
+
 	const swallow = (event: Event) => {
 		if (mode === null) return;
 		dom.preventDefault(event);
@@ -470,6 +503,8 @@ export function installSelection(
 					setHover(null);
 					break;
 				case "select-pick":
+					// 加载完父页面会补发
+					if (!painted && doc.readyState !== "complete") break;
 					if (mode !== null)
 						pick(dom.elementFromPoint(msg.x, msg.y), msg.x, msg.y);
 					break;

@@ -197,15 +197,11 @@ RUN --mount=type=secret,id=gh_token \
 # fontconfig 把 monospace 指向它，xfce4-terminal、代码编辑器（VSCodium，或派生镜像里的 VS Code）的编辑器与终端、mousepad、Chromium 网页里的等宽文本都用它。
 # 选 NF-XX-NL-HT 版：带 Nerd 字形；不缩窄中文，保持 2:1 列对齐；不带连字，截图里的 != 仍是两个字符，agent 看屏幕不会误读；
 # 带 hinting，Xvnc 1280x800 这种低分辨率下更清楚。只装常规、粗体、斜体、粗斜体四个字重（约 74MB）。
-# 与上面 fetch 同一种做法：取上游最新发行版，按 GitHub 发布的摘要校验。
+# 1.2304.80 缺少「一」「人」等汉字，fontconfig 不再认作支持 zh-cn。升级时一起更新版本和压缩包摘要，并跑中文匹配冒烟。
 RUN --mount=type=bind,source=oryn-monospace.conf,target=/tmp/oryn-monospace.conf \
-    --mount=type=secret,id=gh_token \
-    auth=() \
- && if [ -s /run/secrets/gh_token ]; then auth=(-H "Authorization: Bearer $(cat /run/secrets/gh_token)"); fi \
- && release="$(curl -fsSL "${auth[@]}" https://api.github.com/repos/SpaceTimee/Fusion-JetBrainsMapleMono/releases/latest)" \
- && asset=JetBrainsMapleMono-NF-XX-NL-HT.zip \
- && url="$(jq -er --arg n "$asset" '.assets[] | select(.name == $n) | .browser_download_url' <<< "$release")" \
- && sha="$(jq -er --arg n "$asset" '.assets[] | select(.name == $n) | .digest | select(startswith("sha256:")) | ltrimstr("sha256:")' <<< "$release")" \
+    ver=1.2304.79 \
+ && sha=6d5b1c6c29f2218be9ffb182a255cf05f640c826863331dce200f4c502cb9060 \
+ && url="https://github.com/SpaceTimee/Fusion-JetBrainsMapleMono/releases/download/${ver}/JetBrainsMapleMono-NF-XX-NL-HT.zip" \
  && curl -fsSLo /tmp/jbmm.zip "$url" && echo "$sha  /tmp/jbmm.zip" | sha256sum -c - \
  && unzip -q -j /tmp/jbmm.zip -d /usr/share/fonts/jetbrains-maple-mono JetBrainsMapleMono-{Regular,Bold,Italic,BoldItalic}.ttf \
  && unzip -q -j /tmp/jbmm.zip -d /usr/share/licenses/jetbrains-maple-mono LICENSE.txt \
@@ -213,7 +209,7 @@ RUN --mount=type=bind,source=oryn-monospace.conf,target=/tmp/oryn-monospace.conf
  && install -m 0644 /tmp/oryn-monospace.conf /etc/fonts/conf.d/55-oryn-monospace.conf \
  && fc-cache -f \
  && [[ "$(fc-match -f '%{family[0]}' monospace)" == "JetBrains Maple Mono" ]] \
- && printf 'jetbrains-maple-mono %s\n' "$(jq -er .tag_name <<< "$release")" >> /usr/local/share/oryn/upstream-versions.txt
+ && printf 'jetbrains-maple-mono %s\n' "$ver" >> /usr/local/share/oryn/upstream-versions.txt
 
 # 桌面应用清单（M25）：orbd 读 /usr/local/share/oryn/desktop-apps.json 上报任务栏应用，图标取自各应用自带的文件，
 # 由 desktop-icons.sh 解析后复制到 /usr/local/share/oryn/desktop-icons/ 并回写清单的 icon 字段；找不到图标就构建失败。
