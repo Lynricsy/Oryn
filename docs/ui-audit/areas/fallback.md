@@ -1,6 +1,6 @@
 # 区域：fallback（无 Popover API 的退化路径）
 
-spec：`web/e2e/ui-audit/fallback.e2e.ts`。`tauri.conf.json` 支持 iOS 15 / macOS 12，`showPopover` 到 Safari 17 才有；用例在页面加载前删掉 `HTMLElement.prototype.showPopover`，让 `ui/Floating` 走 `fixed + z-60` 的退化路径。
+spec：`web/e2e/ui-audit/fallback.e2e.ts`。最低支持 iOS / Safari 16.4，`showPopover` 到 Safari 17 才有；用例在页面加载前删掉 `HTMLElement.prototype.showPopover`，让 `ui/Floating` 走 `fixed + z-60` 的退化路径。
 
 ## 清单
 

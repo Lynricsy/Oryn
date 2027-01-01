@@ -124,6 +124,8 @@ type Attachments interface {
 
 // Service 是线程服务。
 type Service struct {
+	heldAnswers atomic.Pointer[heldQueue]
+	results     atomic.Pointer[resultWorker]
 	// arrivals 记着找一次投递时读到了哪里（见 arrival.go）。
 	arrivalMu sync.Mutex
 	arrivals  map[string]*arrivalScan
@@ -496,6 +498,7 @@ type thread struct {
 	unread               bool
 	// stateUnsaved 非零表示 state（及 unread）还没写进库，值是进入该状态的时间（毫秒）；由 retrySaveState 补写。
 	stateUnsaved int64
+	result       resultActivity
 	leaf         *string
 	lastSeq      int64
 	// 仅缓存上一次尾窗命中的来源序号（不留消息正文）。主文件条目或叶子变化时在锁内失效。
@@ -957,6 +960,7 @@ func newThread(row db.Thread) *thread {
 		t.live.AgentReady()
 	}
 	t.transcriptRev = row.TranscriptRev
+	t.result.recovered = row.State == StateWorking || row.State == StateAwaitingInput
 	switch row.State {
 	case StateWorking:
 		// 重启前回合正在进行：agent_start 已在重启前送达、不会重放。先按库里的状态保持 working，
@@ -1143,6 +1147,11 @@ func (s *Service) recompute(ctx context.Context, t *thread) bool {
 	if markUnread {
 		t.unread = true
 	}
+	ev := StateEvent{ThreadID: t.id, Prev: prev, State: st, Quiet: silent, Auto: t.autoOnly, CardsOnly: t.cardsOnlyLocked(),
+		OriginBot: t.originBot, AdvisorWait: t.advisor.waiting}
+	if r := s.results.Load(); r != nil && t.kind == KindWork && !t.hidden && !t.main {
+		t.result.transition(ev, t.lastSeq)
+	}
 	if err := s.saveState(ctx, t, now, markUnread || t.stateUnsaved != 0); err != nil {
 		slog.Warn("threads: 写入线程状态失败，稍后补写", "thread", t.id, "state", st, "err", err)
 		if t.stateUnsaved == 0 {
@@ -1152,8 +1161,6 @@ func (s *Service) recompute(ctx context.Context, t *thread) bool {
 	} else {
 		t.stateUnsaved = 0
 	}
-	ev := StateEvent{ThreadID: t.id, Prev: prev, State: st, Quiet: silent, Auto: t.autoOnly, CardsOnly: t.cardsOnlyLocked(),
-		OriginBot: t.originBot, AdvisorWait: t.advisor.waiting}
 	if st == StateError {
 		ev.Reason = s.errorReason(ctx, t)
 		// 原因只是 prompt_result 报错：线程未失败、orb 不是 failed、agent 重启未耗尽（契约 C1）
@@ -1174,15 +1181,33 @@ func (s *Service) recompute(ctx context.Context, t *thread) bool {
 // 「已 idle 却未记未读」的中间态。调用方持有 t.mu。
 func (s *Service) saveState(ctx context.Context, t *thread, at int64, unread bool) error {
 	p := db.SetThreadStateParams{State: t.state, StateChangedAt: at, ID: t.id}
-	if !unread {
+	if !unread && t.result.pending == nil {
 		return s.st.Q.SetThreadState(ctx, p)
 	}
-	return s.st.Tx(ctx, func(q *db.Queries) error {
+	var changed bool
+	err := s.st.Tx(ctx, func(q *db.Queries) error {
 		if err := q.SetThreadState(ctx, p); err != nil {
 			return err
 		}
-		return q.SetThreadUnread(ctx, db.SetThreadUnreadParams{Unread: t.unread, ID: t.id})
+		if unread {
+			if err := q.SetThreadUnread(ctx, db.SetThreadUnreadParams{Unread: t.unread, ID: t.id}); err != nil {
+				return err
+			}
+		}
+		if t.result.pending != nil {
+			var err error
+			changed, err = t.result.pending(ctx, q, at)
+			return err
+		}
+		return nil
 	})
+	if err == nil && t.result.pending != nil {
+		t.result.pending = nil
+		if changed {
+			s.results.Load().invalidate(t.id)
+		}
+	}
+	return err
 }
 
 // stateRetryEvery 是补写线程状态的间隔。
@@ -1484,6 +1509,22 @@ func (e *eventQueue) run(ctx context.Context, fn func(context.Context, OrbEvent)
 	}
 }
 
+// ReconcileOrbHeldAnswers 在主人停下 box 的事务提交后唤醒暂存回答的等待者；不依赖随后是否有实际停机事件。
+func (s *Service) ReconcileOrbHeldAnswers(orbID string) {
+	h := s.heldAnswers.Load()
+	if h == nil {
+		return
+	}
+	ids, err := s.st.Reader().ListThreadIDsByOrb(s.ctx, &orbID)
+	if err != nil {
+		slog.Warn("threads: 读取停机环境线程失败", "orb", orbID, "err", err)
+		return
+	}
+	for _, id := range ids {
+		h.reconcile(id)
+	}
+}
+
 func (s *Service) handleOrbEvent(ctx context.Context, ev OrbEvent) {
 	if ev.Kind == OrbEventLinkedRepos {
 		// 只有挂载清单或状态变化：线程状态不受影响，重推该 orb 上各线程（linkedRepos 随之更新）
@@ -1522,6 +1563,10 @@ func (s *Service) handleOrbEvent(ctx context.Context, ev OrbEvent) {
 			maintenance = n != 0
 		}
 		if !s.applyOrbState(ev.OrbID, ev.To, ev.Seq, maintenance) {
+			if ev.To == orbs.StateStopping {
+				// 状态已过时，停机事务写下的回答结局仍然有效。
+				s.ReconcileOrbHeldAnswers(ev.OrbID)
+			}
 			slog.Debug("threads: 丢弃过时的 orb 状态事件", "orb", ev.OrbID, "to", ev.To, "seq", ev.Seq)
 			return
 		}
@@ -1555,10 +1600,17 @@ func (s *Service) handleOrbEvent(ctx context.Context, ev OrbEvent) {
 	s.out().Orb(s.orbAPI(ctx, o))
 	// 进入或离开 failed 时 Thread.error 随之出现 / 消失，即使线程状态本身没变（例如原本就是 error）也要推送
 	failedEdge := ev.Kind == OrbEventState && (ev.To == orbStateFailed || ev.From == orbStateFailed)
+	var stopped *heldQueue
+	if ev.Kind == OrbEventState && ev.To == orbs.StateStopping {
+		stopped = s.heldAnswers.Load()
+	}
 	// M39 回收的删盘窗口里暂持了消息的线程：deleted 事件把它们与 orb 解绑后启动恢复（全部线程都解绑之后，恢复才能以
 	// orb 为单位带上全部线程）
 	var restore []*thread
 	for _, r := range rows {
+		if stopped != nil {
+			stopped.reconcile(r.ID)
+		}
 		t, err := s.get(ctx, r.ID)
 		if err != nil {
 			continue

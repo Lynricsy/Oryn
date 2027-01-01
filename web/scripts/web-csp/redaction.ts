@@ -1468,7 +1468,11 @@ export function redactionScenarios(): Scenario[] {
 				await row.scrollIntoViewIfNeeded();
 				if (!a.touch) await row.hover();
 				await row.getByRole("button", { name: "消息操作" }).first().click();
-				await a.page.getByRole("menuitem", { name: "回到这里编辑" }).click();
+				// 电脑上是下拉菜单的一项，手机上是操作面板里的按钮
+				await a.page
+					.getByRole("menuitem", { name: "回到这里编辑" })
+					.or(a.page.getByRole("button", { name: "回到这里编辑" }))
+					.click();
 				await synced(a, thread, [NAME, "cat.png", "dog.png"]);
 				await open(a, NAME);
 				await a.page

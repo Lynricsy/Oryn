@@ -30,12 +30,16 @@ const minTailRunes = 12
 
 // plainSummary 把 Markdown 转成多行纯文本并按行截断到至多 maxRunes 个字符（被截断时以 "…" 结尾）。
 func plainSummary(md string, maxRunes int) string {
+	return truncateLines(plainLines(md), maxRunes)
+}
+
+func truncateLines(lines []string, maxRunes int) string {
 	if maxRunes <= 0 {
 		return ""
 	}
 	var b strings.Builder
 	n := 0
-	for i, l := range plainLines(md) {
+	for i, l := range lines {
 		sep := min(i, 1)
 		r := utf8.RuneCountInString(l)
 		if n+sep+r <= maxRunes {
@@ -56,6 +60,11 @@ func plainSummary(md string, maxRunes int) string {
 		return endWithEllipsis(b.String(), maxRunes)
 	}
 	return b.String()
+}
+
+// ResultExcerpt 把完成通知里的结论压成收件箱的一行。
+func ResultExcerpt(md string) string {
+	return strings.ReplaceAll(truncateLines(conclusionLines(md), 400), "\n", " ")
 }
 
 // Plain 把 agent 写的 Markdown 提问转成纯文本，不截断。
@@ -103,18 +112,34 @@ func endWithEllipsis(s string, maxRunes int) string {
 
 // plainLines 返回 Markdown 的纯文本行（每行已折叠空白、去掉空行）。
 func plainLines(md string) []string {
+	return renderLines(md, false)
+}
+
+// 只有完成结论优先取正文；提问、主线消息和 GitHub 事件仍原样转纯文本。
+func conclusionLines(md string) []string {
+	return renderLines(md, true)
+}
+
+func renderLines(md string, prose bool) []string {
 	if strings.TrimSpace(md) == "" {
 		return nil
 	}
 	src := []byte(md)
-	w := plainWriter{src: src}
-	w.block(mdParser.Parse(gmtext.NewReader(src)), "")
+	root := mdParser.Parse(gmtext.NewReader(src))
+	w := plainWriter{src: src, prose: prose}
+	w.block(root, "")
+	if prose && len(w.lines) == 0 {
+		// 整篇只有图表或代码时，在同一棵树上按原规则取摘要。
+		w.prose = false
+		w.block(root, "")
+	}
 	return w.lines
 }
 
 type plainWriter struct {
 	src   []byte
 	lines []string
+	prose bool
 }
 
 // emit 把一段可能含换行的文字按行加入结果；prefix 只加在第一行非空行前（列表标记）。
@@ -135,7 +160,9 @@ func (w *plainWriter) block(n ast.Node, prefix string) {
 	case *ast.Paragraph, *ast.TextBlock, *ast.Heading:
 		w.emit(w.inline(n), prefix)
 	case *ast.FencedCodeBlock, *ast.CodeBlock:
-		w.code(n, prefix)
+		if !w.prose {
+			w.code(n, prefix)
+		}
 	case *ast.HTMLBlock, *ast.ThematicBreak:
 	case *ast.List:
 		num := n.Start
@@ -148,6 +175,9 @@ func (w *plainWriter) block(n ast.Node, prefix string) {
 			w.children(item, marker)
 		}
 	case *east.Table:
+		if w.prose {
+			return
+		}
 		for row := n.FirstChild(); row != nil; row = row.NextSibling() {
 			var cells []string
 			for c := row.FirstChild(); c != nil; c = c.NextSibling() {
@@ -223,6 +253,9 @@ func (w *plainWriter) inlineTo(b *strings.Builder, n ast.Node) {
 		case *ast.AutoLink:
 			b.WriteString(strings.TrimPrefix(string(c.Label(w.src)), "oryn://"))
 		case *ast.Image:
+			if w.prose {
+				continue
+			}
 			alt := strings.TrimSpace(w.inline(c))
 			if alt == "" {
 				alt = targetName(string(c.Destination))
@@ -231,6 +264,9 @@ func (w *plainWriter) inlineTo(b *strings.Builder, n ast.Node) {
 		case *ast.Link:
 			label := w.inline(c)
 			if strings.TrimSpace(label) == "" {
+				if w.prose && c.HasChildren() {
+					continue // 只有图片的链接不应留下目标地址。
+				}
 				label = string(c.Destination)
 			}
 			b.WriteString(label)

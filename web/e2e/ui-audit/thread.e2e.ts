@@ -557,7 +557,10 @@ overlay(
 		const msg = p.locator("[data-testid=transcript] [data-role=user]").first();
 		await msg.hover();
 		await msg.getByRole("button", { name: "消息操作" }).first().click();
-		await p.getByRole("menuitem", { name: "加标签" }).click();
+		await p
+			.getByRole("menuitem", { name: "加标签" })
+			.or(p.getByRole("button", { name: "加标签" }))
+			.click();
 	},
 	{ noReopen: true },
 );

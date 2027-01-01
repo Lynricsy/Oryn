@@ -1035,6 +1035,22 @@ type HealthSync struct {
 	SyncedAt int64  `json:"syncedAt"`
 }
 
+type HeldAnswer struct {
+	ID             string  `json:"id"`
+	ThreadID       string  `json:"threadId"`
+	Kind           string  `json:"kind"`
+	RequestID      string  `json:"requestId"`
+	NotificationID *string `json:"notificationId"`
+	Key            string  `json:"key"`
+	State          string  `json:"state"`
+	Reason         *string `json:"reason"`
+	BodyEnc        []byte  `json:"bodyEnc"`
+	Attempted      bool    `json:"attempted"`
+	HeldAt         int64   `json:"heldAt"`
+	SendAt         int64   `json:"sendAt"`
+	SettledAt      *int64  `json:"settledAt"`
+}
+
 type HomeComposerConflict struct {
 	ThreadID  string `json:"threadId"`
 	ID        string `json:"id"`
@@ -2633,6 +2649,29 @@ type ThreadReport struct {
 	Unconfirmed int64  `json:"unconfirmed"`
 	NoteKey     string `json:"noteKey"`
 	ReportedAt  *int64 `json:"reportedAt"`
+}
+
+type ThreadResult struct {
+	ThreadID     string  `json:"threadId"`
+	Outcome      string  `json:"outcome"`
+	FinishedAt   int64   `json:"finishedAt"`
+	FromSeq      int64   `json:"fromSeq"`
+	EndSeq       int64   `json:"endSeq"`
+	FromTurn     *string `json:"fromTurn"`
+	ToTurn       *string `json:"toTurn"`
+	Excerpt      string  `json:"excerpt"`
+	ChangesState string  `json:"changesState"`
+	Changes      *string `json:"changes"`
+	Files        *string `json:"files"`
+	ActiveFrom   *int64  `json:"activeFrom"`
+	ActiveAfter  *string `json:"activeAfter"`
+	CollectAfter *string `json:"collectAfter"`
+	ActiveAuto   bool    `json:"activeAuto"`
+	CollectAt    *int64  `json:"collectAt"`
+	CollectFrom  *int64  `json:"collectFrom"`
+	Expected     *string `json:"expected"`
+	Stopped      bool    `json:"stopped"`
+	CheckQuiet   bool    `json:"checkQuiet"`
 }
 
 type ThreadReview struct {

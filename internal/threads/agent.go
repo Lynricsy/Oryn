@@ -1567,6 +1567,9 @@ func (s *Service) onFrame(ctx context.Context, t *thread, orbID string, line []b
 		frame = stampFrame(frame, h, s.now())
 	}
 	t.check.noteFrame(env.Type, t.live.working)
+	if h != nil && s.results.Load() != nil && t.kind == KindWork {
+		t.result.frame(h, frame)
+	}
 	eff := t.live.applyFrame(frame, h)
 	s.turnFrameLocked(t, env.Type, line)
 	switch env.Type {
@@ -1636,6 +1639,7 @@ func (s *Service) onFrame(ctx context.Context, t *thread, orbID string, line []b
 		if notStarted {
 			s.notStartedLocked(t, env)
 		} else if t.voidedLocked(line) {
+			t.result.stopped = true
 			dropInputLocked(t, env.ID)
 			s.settledLocked(ctx, t)
 		}
@@ -2115,6 +2119,9 @@ func (s *Service) dispatchLocked(t *thread, frame []byte) {
 		p.sent, p.on = true, t.agent
 		auto = p.origin == originAuto && !p.ownerReply
 		if p.origin == originAuto && messageCommands[h.Type] {
+			if r := s.results.Load(); r != nil && strings.HasPrefix(p.tag, r.backTag) {
+				t.result.extend = true
+			}
 			// 自动化消息开启（或并入）的这段活动：宿主工具调用记为 auto 来源
 			t.autoActive = true
 		}
@@ -2572,6 +2579,17 @@ func (s *Service) command(ctx context.Context, threadID string, frame json.RawMe
 		t.mu.Unlock()
 		if err != nil {
 			return nil, err
+		}
+	}
+	if h := s.heldAnswers.Load(); origin == originUser && h != nil {
+		if abortCommands[cmdType] {
+			if err := h.stop(ctx, threadID); err != nil {
+				return nil, err
+			}
+		} else if messageCommands[cmdType] {
+			if err := h.flush(ctx, threadID); err != nil {
+				return nil, err
+			}
 		}
 	}
 	if id := deniesOf(frame); id != "" {
@@ -3548,6 +3566,10 @@ func noWait(context.Context) error { return nil }
 // key 是这次作答的幂等键（可为空）：客户端没等到回执时用同一个键重发，途中的并入同一次，已受理的照样返回 nil，不再下发；
 // 被别的作答答掉返回 ErrUIResolved。
 func (s *Service) UIResponseKeyed(ctx context.Context, threadID, key string, frame json.RawMessage) (wait func(context.Context) error, err error) {
+	return s.uiResponse(ctx, threadID, key, frame, "", false)
+}
+
+func (s *Service) uiResponse(ctx context.Context, threadID, key string, frame json.RawMessage, heldID string, replay bool) (wait func(context.Context) error, err error) {
 	if key != "" && !keyPattern.MatchString(key) {
 		return nil, errf("invalid", "key must be 8-64 characters of [A-Za-z0-9_-]")
 	}
@@ -3565,6 +3587,22 @@ func (s *Service) UIResponseKeyed(ctx context.Context, threadID, key string, fra
 	}
 	t.mu.Lock()
 	isUI := typ == "extension_ui_response"
+	if h := s.heldAnswers.Load(); h != nil && isUI && heldID == "" {
+		if receipt := h.pending(threadID, id); receipt != nil {
+			t.mu.Unlock()
+			// WS 读循环只登记；等待和重新竞争在调用方的送达协程中进行。
+			return func(ctx context.Context) error {
+				if err := receipt.wait(ctx); err != nil {
+					return err
+				}
+				next, err := s.UIResponseKeyed(ctx, threadID, key, frame)
+				if err != nil {
+					return err
+				}
+				return next(ctx)
+			}, nil
+		}
+	}
 	if d := t.answering[id]; isUI && d != nil {
 		mine := d.same(key, frame)
 		t.mu.Unlock()
@@ -3610,8 +3648,8 @@ func (s *Service) UIResponseKeyed(ctx context.Context, threadID, key string, fra
 	wait = noWait
 	switch {
 	case isUI:
-		d := s.holdAnswerLocked(t, id, key, frame)
-		if live && !d.sent && t.live.HasUI(id) && !t.agent.closed() {
+		d := s.holdAnswerLocked(t, id, key, frame, heldID, replay)
+		if live && !d.sent && t.answering[id] == d && t.live.HasUI(id) && !t.agent.closed() {
 			s.settleAnswerLocked(t, d, errf("agent_busy", "agent stream busy"))
 		}
 		wait = d.wait

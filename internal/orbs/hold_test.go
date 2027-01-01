@@ -94,6 +94,62 @@ func TestHoldTargetAwaitsImport(t *testing.T) {
 	assert.Equal(t, "resume.run", ms[len(ms)-1])
 }
 
+func TestOwnerStopSettlesOrbHeldAnswers(t *testing.T) {
+	ctx := t.Context()
+	for _, tc := range []struct {
+		name, from, mode string
+		owner, stop      bool
+	}{
+		{"ready", StateReady, PauseStop, true, true},
+		{"frozen", StateFrozen, PauseStop, true, true},
+		{"freeze", StateReady, PauseFreeze, true, false},
+		{"system", StateReady, PauseStop, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := newBare(t, nil)
+			o, other := b.orb(tc.from, 1), b.orb(StateReady, 1)
+			_, err := b.st.DB.Exec(`INSERT INTO threads(id,orb_id,state_changed_at,session_dir,created_at,updated_at)
+				VALUES ('a',?,1,'a',1,1),('b',?,1,'b',1,1),('c',?,1,'c',1,1)`, o.ID, o.ID, other.ID)
+			require.NoError(t, err)
+			_, err = b.st.DB.Exec(`INSERT INTO held_answers(id,thread_id,kind,request_id,key,state,body_enc,held_at,send_at,settled_at) VALUES
+				('a','a','ui','1','a','held',x'01',1,3001,NULL),
+				('b','b','question','2','b','held',x'02',1,3001,NULL),
+				('c','c','ui','3','c','held',x'03',1,3001,NULL),
+				('sending','a','ui','4','d','sending',x'04',1,2,NULL),
+				('sent','a','ui','5','e','sent',NULL,1,2,3)`)
+			require.NoError(t, err)
+			get := func(id string) db.HeldAnswer {
+				r, err := b.st.Q.GetHeldAnswer(ctx, id)
+				require.NoError(t, err)
+				return r
+			}
+			before := []db.HeldAnswer{get("a"), get("b"), get("c"), get("sending"), get("sent")}
+			pause := b.svc.Pause
+			if tc.owner {
+				pause = b.svc.PauseByOwner
+			}
+			if tc.stop {
+				_, err = b.st.DB.Exec(`CREATE TRIGGER fail_stop BEFORE INSERT ON orb_events BEGIN SELECT RAISE(ABORT,'stop failed'); END`)
+				require.NoError(t, err)
+				require.ErrorContains(t, pause(ctx, o.ID, tc.mode), "stop failed")
+				require.Equal(t, tc.from, b.state(o.ID))
+				require.Equal(t, before[0], get("a"))
+				_, err = b.st.DB.Exec(`DROP TRIGGER fail_stop`)
+				require.NoError(t, err)
+			}
+			require.NoError(t, pause(ctx, o.ID, tc.mode))
+			cur, err := b.st.Q.GetOrb(ctx, o.ID)
+			require.NoError(t, err)
+			for _, want := range before {
+				if tc.stop && want.ThreadID != "c" && want.State == "held" {
+					want.State, want.BodyEnc, want.Reason, want.SettledAt = "failed", nil, new("stopped"), &cur.StateChangedAt
+				}
+				assert.Equal(t, want, get(want.ID), want.ID)
+			}
+		})
+	}
+}
+
 // 续投重启前的消息时只有主人自己停的 orb 才不叫醒：保存工作区与系统发起的停机都不算。
 func TestOnlyManualPauseCountsAsOwner(t *testing.T) {
 	ctx := context.Background()

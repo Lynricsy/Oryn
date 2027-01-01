@@ -6,6 +6,17 @@
 
 浏览器是 Oryn 唯一不需要安装的客户端，也是唯一能使用 Passkey 的客户端：桌面 App、手机 App 与 `oryn` CLI 都要在浏览器里批准后才能接入。服务器必须走 HTTPS。桌面与移动 App 配对后加载的也是服务器上的同一套 Web 界面，所以本页的设置在各客户端里位置相同。
 
+## 系统要求
+
+| 浏览器 | 最低版本 |
+|---|---|
+| Safari（Mac） | 16.4 |
+| iPhone、iPad 上的所有浏览器 | iOS 16.4、iPadOS 16.4 |
+| Chrome、Edge | 111 |
+| Firefox | 114 |
+
+iPhone 和 iPad 上的浏览器都用系统自带的引擎，换浏览器没有用，要升级系统。Safari 与 iOS 低于 16.4 时，页面只显示一句升级提示；匿名分享页也一样。
+
 ## 首次登录
 
 服务器第一次启动、还没有所有者时，管理员从控制面日志里取得形如 `https://oryn.example.com/setup#token=ost_…` 的初始化链接（见[启动与初始化](skill://oryn-docs/admin/install/first-start.md)）。在浏览器里打开它：

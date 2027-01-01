@@ -27,7 +27,7 @@ scope mobile "$ios duo=false download=true" -- web/src-tauri/src/download.rs
 scope mobile "$ios duo=false download=false" -- "$sources/PushRegistrar.swift"
 scope mobile "$ios duo=true download=true" -- "$sources/SinkFollow.swift" "$sources/ShareSheet.swift"
 scope mobile "$ios duo=true download=true" -- web/src-tauri/src/webview.rs
-for f in web/src/launcher/main.tsx web/src/lib/host.ts web/package.json web/bun.lock web/vite.config.ts web/src-tauri/tauri.conf.json web/src-tauri/Cargo.lock .github/workflows/mobile.yml; do
+for f in web/src/launcher/main.tsx web/src/lib/host.ts web/package.json web/bun.lock web/vite.config.ts web/vite.target.ts web/src-tauri/tauri.conf.json web/src-tauri/Cargo.lock .github/workflows/mobile.yml; do
 	scope mobile "$android $ios" -- "$f"
 done
 scope ci 'go=true web=false probe=true' -- internal/api/server.go

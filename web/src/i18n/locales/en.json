@@ -592,6 +592,7 @@
 			"desk": "Go to the desktop",
 			"skipDesk": "Don't do it",
 			"skippedDesk": "Not done",
+			"deskEnded": "This request has already ended",
 			"open": "Open conversation",
 			"stuck": "Waiting for you",
 			"detail": "Details",
@@ -625,6 +626,13 @@
 	},
 	"botBranch": {
 		"backToMain": "Back to {{name}}'s main thread"
+	},
+	"actionPanel": {
+		"quote": "Quote",
+		"mute": "Mute",
+		"unmute": "Unmute",
+		"members_one": "{{count}} member",
+		"members_other": "{{count}} members"
 	},
 	"botHero": {
 		"menu": "{{name}} menu",

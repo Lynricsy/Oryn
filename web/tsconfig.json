@@ -29,6 +29,7 @@
 		"vite.sandbox.config.ts",
 		"vite.csp.ts",
 		"vite.phosphor.ts",
+		"vite.target.ts",
 		"vite.text-scale.ts"
 	]
 }

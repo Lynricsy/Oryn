@@ -153,6 +153,9 @@ func buildAPIPolicy() map[string]opPolicy {
 		"previewUndoThreadConfigCopyApply", "undoThreadConfigCopyApplyPartly")
 	// 会话附属文件的原文与旁问记录同样可能含密钥
 	set("threads", opDeny, deny(denyHuman), "readThreadSessionFile", "listThreadKeptBtw")
+	// 摘要和完整结论都直接取自线程原文。
+	set("threads", opDeny, deny(denyHuman), "listThreadResults", "getThreadResult")
+	set("threads", opDeny, deny(denyHuman), "listHeldAnswers", "holdAnswer", "undoHeldAnswer")
 	// 没推送代码的留存含差异原文；放回与删除只由主人决定
 	set("threads", opDeny, deny(denyHuman), "getThreadKeptCode", "deleteThreadKeptCode", "restoreThreadKeptCode")
 	// M38 对外线程 API：只接受访问令牌主体，助手用 create_thread 与线程工具

@@ -8,6 +8,7 @@ import {
 	botCards,
 	formatUpcoming,
 	markUnclear,
+	mayBeDesktopAsk,
 	waitingAnswerOf,
 	waitingHref,
 	waitingKey,
@@ -152,11 +153,11 @@ describe("attention 规则", () => {
 
 	it("深链：电脑屏上的请求到它的电脑、worker 到线程页、其余到对话（专职 Bot 的主线是它的落地页）", () => {
 		expect(waitingHref(w({ kind: "desktop_ask" }), undefined)).toBe(
-			"/assistant/b/bot_primary?computer=1",
+			"/assistant/b/bot_primary?computer=1&ask=1",
 		);
 		expect(
 			waitingHref(w({ kind: "desktop_ask", botId: "bot_r" }), undefined),
-		).toBe("/assistant/b/bot_r?computer=1");
+		).toBe("/assistant/b/bot_r?computer=1&ask=1");
 		expect(waitingHref(w({ kind: "worker", threadId: "T-9" }), undefined)).toBe(
 			"/t/T-9",
 		);
@@ -165,6 +166,29 @@ describe("attention 规则", () => {
 		expect(waitingHref(w({ threadId: "R-main" }), main)).toBe(
 			"/assistant/b/bot_r",
 		);
+	});
+
+	it("是不是等在桌面上的：电脑停着时按对话里的请求列出，拿不到原文的说不准也算", () => {
+		const req = (title: string, options: string[]) =>
+			w({
+				request: {
+					type: "extension_ui_request",
+					id: "r",
+					method: "select",
+					title,
+					options,
+				},
+			});
+		expect(mayBeDesktopAsk(w({ kind: "desktop_ask" }))).toBe(true);
+		expect(
+			mayBeDesktopAsk(
+				req("需要你操作桌面（登录）：登录 GitHub", ["完成", "跳过"]),
+			),
+		).toBe(true);
+		expect(mayBeDesktopAsk(w({}))).toBe(true);
+		expect(mayBeDesktopAsk(req("用哪个分支？", ["main", "dev"]))).toBe(false);
+		expect(mayBeDesktopAsk(w({ kind: "confirm" }))).toBe(false);
+		expect(mayBeDesktopAsk(w({ kind: "worker" }))).toBe(false);
 	});
 
 	it("作答方式：confirm / select / 守门人卡就地作答，其次一触作答，其余深链", () => {

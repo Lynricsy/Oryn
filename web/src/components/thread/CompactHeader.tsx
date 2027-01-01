@@ -20,6 +20,7 @@ import {
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate } from "react-router";
 import type { NativeIcon, NativeMark, NativeSeg } from "../../lib/host";
+import { isPhone } from "../../lib/landscape";
 import {
 	avatarHex,
 	findMenuItem,
@@ -48,6 +49,8 @@ import {
 	ROUND_GLASS_HIDDEN,
 } from "../ui/glass";
 import { Icon, type IconName } from "../ui/icons";
+import { MenuSheet } from "../ui/MenuSheet";
+import type { PanelSpec } from "../ui/menu-panel";
 import type { MenuItem } from "../ui/primitives";
 
 /** 标题菜单开合的过渡时长（ms）。 */
@@ -106,6 +109,7 @@ export function CompactHeader({
 	quick = [],
 	status = [],
 	groups = [],
+	panel,
 	native: nativeContent,
 	tools = [],
 	trailing,
@@ -138,6 +142,8 @@ export function CompactHeader({
 	quick?: MenuItem[];
 	status?: Row[];
 	groups?: MenuItem[][];
+	/** 手机上点标题不展开标题菜单，改成浮起来的操作面板（项目仍是上面那几组） */
+	panel?: () => PanelSpec;
 	/** 原生页头的内容；`theme` 为 null 时调色板还没读到 */
 	native?: (env: {
 		dark: boolean;
@@ -160,7 +166,8 @@ export function CompactHeader({
 		setMenuFor(id);
 		setOpen(false);
 	}
-	const menu = usePresence(open, MENU_MS);
+	const [asPanel, setAsPanel] = useState(false);
+	const menu = usePresence(open && !asPanel, MENU_MS);
 	const headerRef = useRef<HTMLElement>(null);
 	const leadRef = useRef<HTMLButtonElement>(null);
 	const capsuleRef = useRef<HTMLButtonElement>(null);
@@ -337,7 +344,10 @@ export function CompactHeader({
 							aria-expanded={open}
 							{...(native && { "aria-hidden": true, tabIndex: -1 })}
 							title={title}
-							onClick={() => setOpen((v) => !v)}
+							onClick={() => {
+								setAsPanel(panel !== undefined && isPhone());
+								setOpen((v) => !v);
+							}}
 							className={`${native ? "opacity-0" : "glass"} relative flex h-[46px] w-full flex-col items-center justify-center rounded-full px-4 transition-[scale] duration-150 active:scale-[0.98]`}
 						>
 							<span className="flex max-w-full items-center gap-1.5 font-semibold text-[15px] leading-5 tracking-tight">
@@ -364,6 +374,14 @@ export function CompactHeader({
 							)}
 						</button>
 					</h1>
+				)}
+				{open && asPanel && panel && (
+					<MenuSheet
+						testId="title-menu"
+						items={[...quick, ...status, ...groups.flat()]}
+						spec={panel()}
+						onClose={() => setOpen(false)}
+					/>
 				)}
 				{menu.mounted && title !== undefined && (
 					<TitleMenu

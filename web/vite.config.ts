@@ -6,6 +6,7 @@ import react from "@vitejs/plugin-react";
 import { defaultAllowedOrigins, defineConfig, type Plugin } from "vite";
 import { productionCsp } from "./vite.csp.ts";
 import { stripUnusedPhosphorWeights } from "./vite.phosphor.ts";
+import { BUILD_TARGET } from "./vite.target.ts";
 import { textScale } from "./vite.text-scale.ts";
 
 // 配置文件在 Node 里运行；项目不装 Node 类型，只声明这里用到的环境变量
@@ -92,6 +93,15 @@ const PDFJS_WORKER = fileURLToPath(
 	),
 );
 
+const PDF_COMPAT = fileURLToPath(
+	new URL("./src/lib/artifacts/office/pdf-compat.js", import.meta.url),
+);
+
+/** pdf.js 的 worker，前面接上旧 Safari 缺的接口（worker 是单独的全局环境，主线程补的用不上）。 */
+function pdfWorkerSource(): string {
+	return `${readFileSync(PDF_COMPAT, "utf8")}\n${readFileSync(PDFJS_WORKER, "utf8")}`;
+}
+
 /** 要发布的 `@silurus/ooxml` 文件（相对 dist/ 的路径）。 */
 function ooxmlFiles(): string[] {
 	const files: string[] = [];
@@ -127,7 +137,7 @@ function officeAssets(): Plugin {
 						? "application/wasm"
 						: "text/javascript; charset=utf-8",
 				);
-				res.end(readFileSync(full));
+				res.end(full === PDFJS_WORKER ? pdfWorkerSource() : readFileSync(full));
 			});
 		},
 		generateBundle() {
@@ -140,7 +150,7 @@ function officeAssets(): Plugin {
 			this.emitFile({
 				type: "asset",
 				fileName: "pdfjs/pdf.worker.min.mjs",
-				source: readFileSync(PDFJS_WORKER),
+				source: pdfWorkerSource(),
 			});
 		},
 	};
@@ -178,7 +188,7 @@ function katexAssets(): Plugin {
 	};
 }
 
-// 生产 Web：把首屏提示附在已有的同步主题脚本上，不增加阻塞请求。内容散列使再次启动不必等 theme-init.js 的 304。
+// 生产 Web：把系统太旧的提示与首屏提示附在已有的同步主题脚本上，不增加阻塞请求。内容散列使再次启动不必等 theme-init.js 的 304。
 function bootAssets(): Plugin {
 	return {
 		name: "oryn-boot-assets",
@@ -187,7 +197,11 @@ function bootAssets(): Plugin {
 		generateBundle(_, bundle) {
 			const html = bundle["index.html"];
 			if (html?.type !== "asset") return;
-			const source = ["./public/theme-init.js", "./scripts/boot-start.js"]
+			const source = [
+				"./public/theme-init.js",
+				"./scripts/engine-check.js",
+				"./scripts/boot-start.js",
+			]
 				.map((path) => readFileSync(new URL(path, import.meta.url), "utf8"))
 				.join("\n");
 			const ref = this.emitFile({ type: "asset", name: "startup.js", source });
@@ -249,6 +263,7 @@ export default defineConfig(({ mode }) => ({
 	build:
 		mode === "launcher"
 			? {
+					target: BUILD_TARGET,
 					outDir: "dist-launcher",
 					emptyOutDir: true,
 					// 托盘面板（Windows / macOS，src/tray）与连接页一起内置
@@ -257,6 +272,7 @@ export default defineConfig(({ mode }) => ({
 					},
 				}
 			: {
+					target: BUILD_TARGET,
 					// 超过 500KB 的只有按需加载的分块：mermaid 子图（elk、cytoscape 等）与文件预览的解码器，
 					// 最大的是内联了 libheif WASM 的 HEIC 解码（约 3.2MB），只在打开 .heic 时加载，不在首屏
 					chunkSizeWarningLimit: 3300,

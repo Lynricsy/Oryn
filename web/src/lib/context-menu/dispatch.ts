@@ -5,6 +5,7 @@
  * 注意不拿 `scroll` 当取消信号：转录贴底跟随每个流式增量都会改 scrollTop。
  */
 import { host } from "../host";
+import { isPhone } from "../landscape";
 import { resolveContext } from "./registry";
 import { hitsSelection, readDomSelection } from "./selection";
 import { openContextMenu } from "./store";
@@ -156,7 +157,7 @@ export function installContextMenu(): () => void {
 			target,
 			timer: setTimeout(() => {
 				press = null;
-				const { groups } = resolveContext({
+				const { groups, panel } = resolveContext({
 					trigger: "touch",
 					x,
 					y,
@@ -166,7 +167,14 @@ export function installContextMenu(): () => void {
 				if (groups.length === 0) return;
 				document.getSelection()?.removeAllRanges();
 				navigator.vibrate?.(8);
-				openContextMenu({ groups, x, y, trigger: "touch", restoreFocus: null });
+				openContextMenu({
+					groups,
+					x,
+					y,
+					trigger: "touch",
+					restoreFocus: null,
+					...(isPhone() && { panel }),
+				});
 				swallowClick = true;
 			}, LONG_PRESS_MS),
 		};

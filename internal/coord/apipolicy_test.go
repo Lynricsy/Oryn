@@ -95,6 +95,14 @@ func TestAPIPolicyComplete(t *testing.T) {
 			t.Errorf("%s: ConfirmWhen 只用于 write 且必须有 ConfirmNote", op)
 		}
 	}
+	// 结论摘要和正文都可能含有未经清洗的私密内容。
+	allowed := AllowedAPIOps()
+	assert.NotContains(t, allowed, "listThreadResults")
+	assert.NotContains(t, allowed, "getThreadResult")
+	// 尚未送出的回答只对主人可见，助手不能代答或撤回。
+	assert.NotContains(t, allowed, "listHeldAnswers")
+	assert.NotContains(t, allowed, "holdAnswer")
+	assert.NotContains(t, allowed, "undoHeldAnswer")
 	// M42：对外类 write 操作过守门人
 	slices.Sort(reviewed)
 	assert.Equal(t, []string{"createGitHubTrigger", "publishArtifact", "replayGitHubDelivery", "testNotificationChannel",

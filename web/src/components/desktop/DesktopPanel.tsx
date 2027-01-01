@@ -503,7 +503,9 @@ function DesktopView({
 	const mustTake = asking !== undefined && !ctl.userHeld;
 	// agent 操作期间强制仅观看；其余时候按本地的「可控制 / 仅观看」偏好
 	const control =
-		controlPref && !ctl.locked && !(mustTake && (inThread || immersive));
+		controlPref &&
+		!ctl.locked &&
+		!(mustTake && (inThread || immersive || !rail.fill));
 	const ctlMut = useOrbDesktopControl(orb.id, screen);
 	const [answered, setAnswered] = useState<string | null>(null);
 	const scale = useDesktopScale();
@@ -1617,37 +1619,50 @@ function DesktopView({
 		/>
 	);
 
+	const actButton = (
+		<Button
+			size={coarse ? "md" : "sm"}
+			variant={act.main && (over || mustTake || asking) ? "accent" : "soft"}
+			icon={act.icon}
+			data-testid={`desktop-${act.key}`}
+			className="shrink-0 pointer-coarse:h-10"
+			busy={actBusy}
+			title={mustTake ? t("deskPanel.control.askHint") : undefined}
+			onClick={() => {
+				act.run();
+				// 小画面点不准：手机上接手就放大
+				if (coarse && act.key === "take") rail.onBig?.(true);
+			}}
+		>
+			{act.label}
+		</Button>
+	);
+	const skip = asking && (
+		<Button
+			size={coarse ? "md" : "sm"}
+			variant="ghost"
+			className="shrink-0 pointer-coarse:h-10"
+			disabled={actBusy}
+			onClick={() => void answerAsk(DESKTOP_ASK_SKIP)}
+		>
+			{t("deskPanel.control.skip")}
+		</Button>
+	);
+	/** 侧栏里（线程的桌面、Bot 的电脑）排在画面上面的登录卡 */
+	const askCard = asking && thumb && !over && (
+		<DeskAskCard
+			ask={asking}
+			mine={ctl.userHeld}
+			data-testid="desktop-ask"
+			data-desk-ask={asking.requestId}
+			className="rail-drop m-3"
+		>
+			{actButton}
+			{skip}
+		</DeskAskCard>
+	);
 	if (inThread) {
 		const ready = orb.state === "ready";
-		const actButton = (
-			<Button
-				size={coarse ? "md" : "sm"}
-				variant={act.main && (over || mustTake || asking) ? "accent" : "soft"}
-				icon={act.icon}
-				data-testid={`desktop-${act.key}`}
-				className="shrink-0 pointer-coarse:h-10"
-				busy={actBusy}
-				title={mustTake ? t("deskPanel.control.askHint") : undefined}
-				onClick={() => {
-					act.run();
-					// 小画面点不准：手机上接手就放大
-					if (coarse && act.key === "take") rail.onBig?.(true);
-				}}
-			>
-				{act.label}
-			</Button>
-		);
-		const skip = asking && (
-			<Button
-				size={coarse ? "md" : "sm"}
-				variant="ghost"
-				className="shrink-0 pointer-coarse:h-10"
-				disabled={actBusy}
-				onClick={() => void answerAsk(DESKTOP_ASK_SKIP)}
-			>
-				{t("deskPanel.control.skip")}
-			</Button>
-		);
 		const whoLine = (
 			<span
 				data-testid="desktop-who"
@@ -1690,18 +1705,7 @@ function DesktopView({
 						: undefined
 				}
 			>
-				{asking && !over && !fs && (
-					<DeskAskCard
-						ask={asking}
-						mine={ctl.userHeld}
-						data-testid="desktop-ask"
-						data-desk-ask={asking.requestId}
-						className="rail-drop m-3"
-					>
-						{actButton}
-						{skip}
-					</DeskAskCard>
-				)}
+				{askCard}
 				<div
 					className={
 						over || fs ? "min-h-0 flex-1" : "relative aspect-[16/10] shrink-0"
@@ -1818,11 +1822,12 @@ function DesktopView({
 	}
 
 	const ready = orb.state === "ready";
-	const line = asking
-		? asking.reason
-		: ctl.state === "user"
-			? t("deskPanel.control.userTitle")
-			: who;
+	const line =
+		asking && !thumb
+			? asking.reason
+			: ctl.state === "user"
+				? t("deskPanel.control.userTitle")
+				: who;
 	// Bot 的电脑：小屏里换行往下排，铺满时并成画面下面的一行：两种只换样式，连接不重建
 	return (
 		<div
@@ -1834,6 +1839,7 @@ function DesktopView({
 			// 窄屏时外层已经让出软键盘
 			style={expanded ? { paddingBottom: "var(--kb-inset, 0px)" } : undefined}
 		>
+			{askCard}
 			<div
 				className={
 					thumb
@@ -1879,7 +1885,8 @@ function DesktopView({
 					<div
 						data-testid="desktop-who"
 						data-state={ctl.state}
-						className={`flex min-w-0 items-center gap-2 ${thumb ? "min-h-8 pr-3 pl-4" : "order-3 justify-end"}`}
+						// 还没接手时登录卡上已经写着在等什么
+						className={`flex min-w-0 items-center gap-2 ${askCard && !ctl.userHeld ? "sr-only" : thumb ? "min-h-8 pr-3 pl-4" : "order-3 justify-end"}`}
 					>
 						<span
 							data-testid="desktop-status"
@@ -1907,7 +1914,7 @@ function DesktopView({
 								</div>
 							)}
 						</div>
-						{asking ? (
+						{asking && thumb ? null : asking ? (
 							<>
 								<Button
 									size="sm"

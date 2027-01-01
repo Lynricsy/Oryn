@@ -624,6 +624,9 @@ func (s *Service) boxThreadsChanged() {
 
 // threadRetired 通知线程已归档或删除（M30：销毁它名下的沙箱；Config.ThreadRetired 为 nil 时无操作）。
 func (s *Service) threadRetired(id string, deleted bool) {
+	if h := s.heldAnswers.Load(); h != nil {
+		h.reconcile(id)
+	}
 	if s.cfg.ThreadRetired != nil {
 		s.cfg.ThreadRetired(id, deleted)
 	}
@@ -1075,6 +1078,11 @@ func (s *Service) patch(ctx context.Context, id string, p apigen.ThreadPatch, ma
 		}
 	}
 	err = s.st.Tx(ctx, func(q *db.Queries) error {
+		if m.ArchivedAt != nil && row.ArchivedAt == nil && s.heldAnswers.Load() != nil {
+			if _, err := q.StopHeldAnswers(ctx, db.StopHeldAnswersParams{ThreadID: id, SettledAt: &now}); err != nil {
+				return err
+			}
+		}
 		if _, err := q.UpdateThreadMeta(ctx, m); err != nil {
 			return err
 		}
@@ -1129,6 +1137,9 @@ func (s *Service) patch(ctx context.Context, id string, p apigen.ThreadPatch, ma
 	if err == nil {
 		t.unread = m.Unread
 		t.archivedAt = m.ArchivedAt
+		if p.Unread != nil && !*p.Unread {
+			s.observer().Seen(id)
+		}
 		if back.item.first != nil {
 			s.finishArchivedFirstLocked(t, &back)
 			s.syncWaitingLocked(t)
@@ -1236,6 +1247,13 @@ func (s *Service) DeleteSpaceThread(ctx context.Context, id string, inTx func(q 
 func (s *Service) deleteThread(ctx context.Context, t *thread, inTx func(q *db.Queries) error) error {
 	id := t.id
 	t.mu.Lock()
+	// 停 agent 和分批清条目都可能超过撤回窗口，不能等最后的级联删除。
+	if h := s.heldAnswers.Load(); h != nil {
+		if err := h.stop(ctx, id); err != nil {
+			t.mu.Unlock()
+			return err
+		}
+	}
 	orbID := t.orbID
 	if t.agent != nil {
 		t.agent.close()
