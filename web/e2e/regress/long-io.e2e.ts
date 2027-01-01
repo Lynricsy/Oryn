@@ -335,14 +335,17 @@ test("跑完撤掉那三行：正在看的位置不动", async ({ page }) => {
 	const c = card(page, id);
 	await expect(c.locator(".sp-tail")).toBeVisible();
 	const head = c.locator(".sp-head").first();
-	// 位置稳下来再量
+	// 滑到底、不再动了再量
 	let last = -1;
 	await expect
 		.poll(async () => {
 			const at = await topOf(head);
 			const still = at === last;
 			last = at;
-			return still;
+			const left = await page
+				.getByTestId("transcript")
+				.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight);
+			return still && left <= 1;
 		})
 		.toBe(true);
 	await finish(page, id, "done");

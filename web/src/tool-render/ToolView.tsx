@@ -301,7 +301,7 @@ function ToolCardChrome({
 	// 脚本里的调用不单独记输出，输出在外面那张卡里；这里再写一句「没有内容」就错了
 	const outside =
 		props.commandIndex !== undefined &&
-		(mcp !== null || !isRecord(props.result?.details));
+		(mcp !== null || !isRecord((props.result ?? props.partialResult)?.details));
 	const job = props.job;
 	// orbd 给悬挂调用补的结果（`details.orynInterrupted`）、主人按中断停下的调用也是 isError：按「已中断」显示，不当普通失败
 	const resultDetails = props.result?.details;

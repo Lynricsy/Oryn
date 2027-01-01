@@ -95,6 +95,14 @@ describe("Playwright", () => {
 		expect(lens.failures.map((f) => f.title)).toEqual(["甲"]);
 	});
 
+	it("同一条用例只在另一个浏览器上重试后过了：没过的那条还列着", () => {
+		const at = "e2e/a.e2e.ts:10:1 › 甲";
+		const { lens } = testsOf(
+			`  1) [chromium] › ${at} ───\n    Error: 甲坏了\n  2) [webkit] › ${at} ───\n    Error: 偶发\n  1 failed\n    [chromium] › ${at} ───\n  1 flaky\n    [webkit] › ${at} ───\n  5 passed (1.0m)`,
+		);
+		expect(lens.failures.map((f) => f.text.trim())).toEqual(["Error: 甲坏了"]);
+	});
+
 	it("普通输出里的「2 passed」不认", () => {
 		expect(parseLens("检查 2 passed\n  2 passed", null)).toBeNull();
 	});

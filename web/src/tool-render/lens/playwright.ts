@@ -12,6 +12,9 @@ const CASE = new RegExp(
 );
 const BLOCK = new RegExp(`^ {2}\\d+\\) ${WHAT}[ ─]*$`);
 const LISTED = new RegExp(`^ {4}${WHAT}[ ─]*$`);
+/** 哪个浏览器项目的哪条用例：同一条在别的项目上重试过了，不等于这里也过了 */
+const keyOf = (line: string, file = "", l = "", title = "") =>
+	`${/\[[^\]]+\] › /.exec(line)?.[0] ?? ""}${file}:${l} ${title}`;
 const TOTAL =
 	/^ {2}(\d+) (passed|failed|flaky|skipped|interrupted)(?: \([\d.]+m?[smh]\))?$/;
 /** 只剩汇总时（前面被筛掉了）认带用时的这一行：别的运行器不这么写 */
@@ -22,13 +25,17 @@ export function parsePlaywright(text: string): TestsLens | null {
 	let summary: TestCounts | null = null;
 	let recognized = false;
 	const blocks: LensSnippet[] = [];
+	const keys = new Map<LensSnippet, string>();
 	const marked = new Map<string, LensSnippet>();
 	/** 汇总里「N flaky」下面列的：重试后过了，不算没过 */
 	const passedLater = new Set<string>();
 	let inFlaky = false;
 	let open: { head: LensSnippet; lines: string[] } | null = null;
 	const close = () => {
-		if (open) blocks.push({ ...open.head, text: snippetText(open.lines) });
+		if (open) {
+			open.head.text = snippetText(open.lines);
+			blocks.push(open.head);
+		}
 		open = null;
 	};
 	for (const line of splitLines(text)) {
@@ -58,6 +65,7 @@ export function parsePlaywright(text: string): TestsLens | null {
 				},
 				lines: [],
 			};
+			keys.set(open.head, keyOf(line, block[1], block[2], block[4]));
 			continue;
 		}
 		const one = CASE.exec(line);
@@ -68,16 +76,15 @@ export function parsePlaywright(text: string): TestsLens | null {
 			else if (sign === "-") seen.skipped++;
 			else {
 				seen.failed++;
-				marked.set(`${file}:${l} ${title}`, {
-					title,
-					location: location(file, l, c),
-					text: "",
-				});
+				const key = keyOf(line, file, l, title);
+				const snippet = { title, location: location(file, l, c), text: "" };
+				marked.set(key, snippet);
+				keys.set(snippet, key);
 			}
 			continue;
 		}
 		const later = inFlaky ? LISTED.exec(line) : null;
-		if (later) passedLater.add(`${later[1]}:${later[2]} ${later[4]}`);
+		if (later) passedLater.add(keyOf(line, later[1], later[2], later[4]));
 		if (open) (open as { lines: string[] }).lines.push(line);
 	}
 	close();
@@ -91,10 +98,7 @@ export function parsePlaywright(text: string): TestsLens | null {
 			(summary as TestCounts | null)?.failed === 0
 				? []
 				: (blocks.length > 0 ? blocks : [...marked.values()]).filter(
-						(f) =>
-							!passedLater.has(
-								`${f.location?.path}:${f.location?.line} ${f.title}`,
-							),
+						(f) => !passedLater.has(keys.get(f) ?? ""),
 					),
 	};
 }

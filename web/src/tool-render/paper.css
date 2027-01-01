@@ -28,7 +28,8 @@
 /* 纸片外面套着原来那张卡（右键菜单在它上面）：不占位置 */
 .rs-slot,
 .rs-slot > [data-block],
-.rs-slot .rs-host {
+.rs-slot .rs-host,
+.rs-inner > .rs-host {
 	display: contents;
 }
 

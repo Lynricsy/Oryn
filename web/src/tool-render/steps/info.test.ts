@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { jsonText } from "../parts";
-import { failLines, looksOnly, recoveredIn } from "./info";
+import type { ToolResultLike } from "../types";
+import { actOf, failLines, looksOnly, recoveredIn } from "./info";
 
 const text = (t: string, isError = true) => ({
 	content: [{ type: "text" as const, text: t }],
@@ -19,9 +20,11 @@ describe("looksOnly", () => {
 		"find . -name '*.tmp' -delete",
 		"sed -n -i '1p' a.ts",
 		"cat a.ts > b.ts",
-	])("会改东西的不算：%s", (command) =>
-		expect(looksOnly({ command })).toBe(false),
-	);
+		"cat a.ts | sort -o b.ts",
+	])("会改东西的不算：%s", (command) => {
+		expect(looksOnly({ command })).toBe(false);
+		expect(actOf(command)).not.toBe("look");
+	});
 });
 
 describe("recoveredIn", () => {
@@ -45,6 +48,41 @@ describe("recoveredIn", () => {
 					bash("a", "cd web && npm test"),
 					bash("b", "cd web && npm test | tail -5"),
 				],
+				["a"],
+			),
+		]).toEqual(["a"]);
+	});
+	it("管道吞了退出码、输出还写着没过的，不算过了", () => {
+		const out: Record<string, ToolResultLike> = {
+			a: text("boom", true),
+			b: text("Tests  2 failed | 5 passed (7)", false),
+		};
+		expect(
+			recoveredIn(
+				[{ calls: [bash("a", "npm test"), bash("b", "npm test | tail -5")] }],
+				(id) => out[id],
+			).size,
+		).toBe(0);
+	});
+	it("同一个文件改两处：写的对得上才算重来", () => {
+		const edit = (id: string, next: string) => ({
+			id,
+			name: "edit",
+			args: { path: "a.ts", old_text: "const wait = 1;", new_text: next },
+		});
+		const other = {
+			id: "b",
+			name: "edit",
+			args: {
+				path: "a.ts",
+				old_text: "function other() {",
+				new_text: "function renamed() {",
+			},
+		};
+		expect(run([edit("a", "const wait = 2;"), other], ["a"]).size).toBe(0);
+		expect([
+			...run(
+				[edit("a", "const wait = 2;"), other, edit("c", "const wait = 2;")],
 				["a"],
 			),
 		]).toEqual(["a"]);
@@ -77,6 +115,8 @@ describe("failLines", () => {
 			'src/realtime/socket.ts:61:7 lint/correctness/noUnusedVariables  ━━━━━━━━━━\n  ✖ This variable attempt is unused.\n\nFound 1 error.\nerror: script "lint" exited with code 1',
 			"This variable attempt is unused.",
 		],
+		["1 error: missing dependency", "missing dependency"],
+		["Found 3 errors.", "Found 3 errors."],
 	])("说得出原因：%#", (out, why) => {
 		expect(failLines(text(out)).join()).toContain(why);
 	});

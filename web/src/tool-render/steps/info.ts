@@ -400,7 +400,9 @@ export function verdictOf(
 
 /** 只说「有错」、没说是什么错：退出码、总数、「还有几个」 */
 const HOLLOW_ERR =
-	/^(?:exit(?:ed)?(?: status| code| with code)?:? ?-?\d+|.*\bexited with (?:exit )?(?:code|status) \d+\.?|(?:found )?\d+ (?:errors?|issues?|problems?)\b.*|[-*]? ?\(?(?:and )?\d+ more\b.*|\* [\w-]+: \d+|make(?:\[\d+\])?: \*\*\* .*)$/i;
+	/^(?:exit(?:ed)?(?: status| code| with code)?:? ?-?\d+|.*\bexited with (?:exit )?(?:code|status) \d+\.?|(?:found )?\d+ (?:errors?|issues?|problems?)\b(?!\s*:\s*\S).*|[-*]? ?\(?(?:and )?\d+ more\b.*|\* [\w-]+: \d+|make(?:\[\d+\])?: \*\*\* .*)$/i;
+/** 只有总数的那种，别的都没有时也比「没有输出」强 */
+const TOTAL_ERR = /\b\d+ (?:errors?|issues?|problems?)\b/i;
 
 /** 检查工具逐条报的：`文件:行:列: 说明`；说明另起一行、前面带叉的取那一行 */
 const AT_LINE = /^\S+\.\w+:\d+(?::\d+)?:?\s+\S/;
@@ -453,9 +455,9 @@ export function failLines(
 	// 只剩一句总数：行里已经有了，说清楚缺的是什么
 	if (/^Tests?\s+\d+ failed/.test(tail.at(-1) ?? "")) return [say("unlisted")];
 	const code = num(detailsRecord(result)?.exitCode) ?? null;
-	const last = tail.at(-1);
+	const last = tail.at(-1) ?? all.findLast((l) => TOTAL_ERR.test(l));
 	// 总共就一句：它就是原因
-	if (last && code === null && tail.length === 1) return [last];
+	if (last && code === null && tail.length <= 1) return [last];
 	// 最后一行不一定是原因，照实写成「最后一行」
 	if (code === null)
 		return [last ? say("lastLine", { line: last }) : say("noOutput")];
@@ -520,6 +522,8 @@ const LOOK_CMD =
 /** 查看用的程序也能改东西、跑别的程序：带了这些写法就不算看 */
 const LOOK_ACTS =
 	/\s-(?:delete|exec|execdir|ok|okdir|fprintf?|fls)\b|\bfd\b.*\s(?:-[xX]\b|--exec)|\bsed\s+(?:\S+\s+)*(?:-[a-zA-Z]*i|--in-place)|\s--output\b|\bgit\s+branch\b.*\s(?:-[dDmMcCfu]\b|--(?:delete|move|copy|force|edit-description|set-upstream|unset-upstream))/;
+/** 排序后写进文件 */
+const SORT_WRITES = /\bsort\b[^|;&\n]*\s(?:-[a-zA-Z]*o|--output)\b/;
 export function looksOnly(args: unknown): boolean {
 	const raw = isRecord(args) ? args.command : undefined;
 	if (typeof raw !== "string") return false;
@@ -527,6 +531,7 @@ export function looksOnly(args: unknown): boolean {
 	if (/\$\(|`|\bsystem\s*\(|\/[gpI\d]*w\s+\S/.test(raw)) return false;
 	// 引号里的内容不是命令
 	const cmd = raw.replace(/"(?:\\.|[^"\\])*"|'[^']*'/g, "Q");
+	if (SORT_WRITES.test(cmd)) return false;
 	const parts = cmd
 		.split(/&&|\|\||[;|\n]/)
 		.map((x) => x.trim())
@@ -705,7 +710,10 @@ export function actOf(raw: string): Act | null {
 			.replace(/^(?:\w+=\S*\s+)+/, "")
 			.replace(/^git\s+(?:-[Cc]\s+\S+\s+)+/, "git ")
 			.replace(/\s*[)}]$/, "");
-		if (pipes.some((x) => /^\s*(?:ba|z)?sh\b|^\s*(?:sudo|tee|xargs)\b/.test(x)))
+		if (
+			pipes.some((x) => /^\s*(?:ba|z)?sh\b|^\s*(?:sudo|tee|xargs)\b/.test(x)) ||
+			SORT_WRITES.test(part)
+		)
 			unknown = true;
 		if (!head || SKIP.test(head) || head.includes("HEREDOC")) continue;
 		if (GLANCE.test(head)) {
@@ -716,6 +724,7 @@ export function actOf(raw: string): Act | null {
 		if (act) found.add(act);
 		else if (
 			LOOK_CMD.test(head) &&
+			!LOOK_ACTS.test(head) &&
 			!/(?:^|[^0-9&>])>{1,2}\s*(?!\/dev\/null|\/(?:var\/)?tmp\/|&)\S/.test(part)
 		)
 			found.add("look");
@@ -787,6 +796,50 @@ function sameAs(name: string, args: Record<string, unknown>): string {
 	return key;
 }
 
+/** 一次编辑写了哪些行：去掉路径、标记和太短的。 */
+function linesIn(args: Record<string, unknown>): Set<string> {
+	const { files } = toolFacts({ name: "edit", args, result: undefined });
+	const out = new Set<string>();
+	const walk = (v: unknown): void => {
+		if (typeof v === "string") {
+			for (const line of v.split("\n")) {
+				const l = line.replace(/^[+-]/, "").trim();
+				if (
+					l.length >= 4 &&
+					!/^(?:@@|\*\*\*|---|\+\+)/.test(l) &&
+					!files.some((f) => l.includes(f))
+				)
+					out.add(l);
+			}
+		} else if (Array.isArray(v)) v.forEach(walk);
+		else if (isRecord(v))
+			for (const [k, x] of Object.entries(v)) if (k !== "i") walk(x);
+	};
+	walk(args);
+	return out;
+}
+
+/** 改的是同一处：没成的那次写的行，后来这次至少有一半。对不上就当是另一处。 */
+function redoes(
+	failed: Record<string, unknown>,
+	later: Record<string, unknown>,
+): boolean {
+	const want = linesIn(failed);
+	if (want.size === 0) return false;
+	const got = linesIn(later);
+	let shared = 0;
+	for (const l of want) if (got.has(l)) shared++;
+	return shared * 2 >= want.size;
+}
+
+/** 管道会吞掉退出码：输出末尾还写着有几项没过，就不算过了。 */
+const stillFails = (result: ToolResultLike): boolean =>
+	lastLines(resultTextOf(result), 6).some(
+		(l) =>
+			saysFailed(l) ||
+			/\b[1-9]\d* (?:failed|failing|failures?|errors?)\b/i.test(l),
+	);
+
 /** 没成、但同一轮里后来同样的事做成了的那些调用。 */
 export function recoveredIn(
 	rounds: readonly {
@@ -796,22 +849,32 @@ export function recoveredIn(
 ): Set<string> {
 	const out = new Set<string>();
 	for (const { calls } of rounds) {
-		const failed = new Map<string, string[]>();
+		const failed = new Map<
+			string,
+			{ id: string; args: Record<string, unknown> }[]
+		>();
 		for (const { id, name, args } of calls) {
 			const result = resultOf(id);
 			if (!isRecord(result) || !isRecord(args)) continue;
 			if (result.isError !== true && failed.size === 0) continue;
 			const key = sameAs(name, args);
-			// 改同样的文件也可能是两件事：没成的紧接着又改一次才算重来，中间改过别的就说不准了
-			if (key.startsWith("edit "))
-				for (const k of failed.keys())
-					if (k !== key && k.startsWith("edit ")) failed.delete(k);
 			const before = failed.get(key) ?? [];
-			if (result.isError === true) failed.set(key, [...before, id]);
-			else {
-				for (const was of before) out.add(was);
-				failed.delete(key);
+			if (result.isError === true) {
+				failed.set(key, [...before, { id, args }]);
+				continue;
 			}
+			if (
+				before.length === 0 ||
+				(args.command && stillFails(result as unknown as ToolResultLike))
+			)
+				continue;
+			// 同一个文件也可能是改两处：写的对得上才算重来
+			const rest = key.startsWith("edit ")
+				? before.filter((was) => !redoes(was.args, args))
+				: [];
+			for (const was of before) if (!rest.includes(was)) out.add(was.id);
+			if (rest.length > 0) failed.set(key, rest);
+			else failed.delete(key);
 		}
 	}
 	return out;

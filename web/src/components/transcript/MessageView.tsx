@@ -1758,8 +1758,8 @@ export const ToolCard = memo(function ToolCard({
 						? box
 						: (el.firstElementChild?.getBoundingClientRect() ?? box);
 				const entryId =
-					el.closest<HTMLElement>("[data-from]")?.dataset.from ??
-					el.closest("[data-index]")?.getAttribute("data-entry-id") ??
+					el.closest<HTMLElement>("[data-from]")?.dataset.from ||
+					el.closest("[data-index]")?.getAttribute("data-entry-id") ||
 					undefined;
 				items.push({
 					key: "explain",
@@ -2479,12 +2479,12 @@ export function TypingDots(): ReactNode {
  */
 const STEP_SLOT =
 	"absolute z-10 top-[var(--float-y,-12px)] right-[var(--float-x,0px)]";
-/** 指着的那一步是从哪条消息并过来的；这一行自己的没有标 */
+/** 指着的那一步是从哪条消息并过来的；这一行自己的没有标，纸堆里标成空的 */
 const fromOf = (at: Element): string | undefined =>
 	(
 		at.closest<HTMLElement>("[data-from]") ??
 		at.closest(".nt-item")?.querySelector<HTMLElement>("[data-from]")
-	)?.dataset.from;
+	)?.dataset.from || undefined;
 const followStep = (box: HTMLElement, at: Element) => {
 	if (at.closest(".group\\/mm")) return;
 	const item = at.closest<HTMLElement>(".nt-item");

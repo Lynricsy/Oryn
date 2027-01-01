@@ -17,6 +17,7 @@ import {
 	useState,
 } from "react";
 import { useTranslation } from "react-i18next";
+import { useShallow } from "zustand/react/shallow";
 import { useTranscriptContext } from "../components/transcript/context";
 import { toolResultLike } from "../components/transcript/MessageView";
 import { CopyButton } from "../components/ui/CopyButton";
@@ -44,9 +45,15 @@ import { denialOf, failLines, filesOfCmd } from "./steps/info";
 import { say } from "./steps/say";
 import { Tile } from "./steps/tile";
 import { useWholeFile } from "./steps/whole-file";
-import { ReadNotes, type ReadPaper, readPaper } from "./tools/read";
+import {
+	ReadCaption,
+	ReadNotes,
+	type ReadPaper,
+	readPaper,
+} from "./tools/read";
 import type { ToolResultLike } from "./types";
 import {
+	isAbortedResult,
 	isRecord,
 	languageFromPath,
 	replaceTabs,
@@ -71,7 +78,7 @@ interface CallState {
 	result: ToolResultLike | undefined;
 	/** 还没跑完时已有的输出 */
 	partial: string;
-	/** 没有结果也不会再来：被中断了 */
+	/** 被中断了：没有结果也不会再来，或结果是中断时补的 */
 	cut: boolean;
 	/** 在等主人批准 */
 	asks: boolean;
@@ -83,6 +90,8 @@ interface Paper {
 	key: string;
 	/** 是哪几次调用 */
 	calls: string[];
+	/** 从后面哪条消息并过来的；空的是这一行自己的 */
+	from: string;
 	path: string;
 	base: string;
 	dir: string;
@@ -127,13 +136,14 @@ function gather(
 	stateOf: (id: string) => CallState,
 ): Paper[] {
 	const all: Paper[] = [];
-	/** 同一个文件的几段合在一张上：键是路径 */
-	const open = new Map<string, Paper>();
+	/** 同一个文件的几段合在一张上：键是路径；`seen` 是这张上已经读到的行 */
+	const open = new Map<string, { paper: Paper; seen: Map<number, string> }>();
 	for (const c of calls) {
 		const { result, partial, cut, asks, trimmed } = stateOf(c.id);
 		const base = {
 			key: c.id,
 			calls: [c.id],
+			from: c.from ?? "",
 			pending: !result && !cut,
 			asks,
 			cut,
@@ -164,8 +174,8 @@ function gather(
 								!/^\[(?:exit code|took|shell|next call)/.test(l),
 						)
 						.slice(0, 12),
-					why: result?.isError === true ? failLines(result) : [],
-					failed: result?.isError === true,
+					why: result?.isError === true && !cut ? failLines(result) : [],
+					failed: result?.isError === true && !cut,
 					file: files[0] ?? "",
 					more: Math.max(0, files.length - 1),
 				},
@@ -177,13 +187,15 @@ function gather(
 		// 没读到的、图片目录、两次读到的同一行不一样：各是一张，谁也不盖住谁
 		const joins =
 			read.plain &&
-			!read.error &&
+			read.error === null &&
 			read.images.length === 0 &&
 			read.conflicts === 0 &&
 			!cut &&
 			!trimmed;
-		const old = joins ? open.get(path) : undefined;
-		if (old && agrees(old, read)) {
+		const was = joins ? open.get(path) : undefined;
+		if (was && agrees(was.seen, read)) {
+			const old = was.paper;
+			note(was.seen, read);
 			old.reads.push(read);
 			old.calls.push(c.id);
 			if (result) old.results.push(result);
@@ -202,12 +214,12 @@ function gather(
 			intents: c.intent ? [c.intent] : [],
 			folder: read.folder,
 			...(result &&
-				!read.error &&
+				read.error === null &&
 				read.images.length === 0 &&
 				!read.plain && { other: true }),
 		};
 		all.push(paper);
-		if (joins) open.set(path, paper);
+		if (joins) open.set(path, { paper, seen: note(new Map(), read) });
 	}
 	// 同一叠里有重名的，都带上一级目录
 	const paths = all.map((p) => p.run?.file || p.path);
@@ -217,39 +229,45 @@ function gather(
 }
 
 /** 已经读到的行，这一次读到的还是同样的字。 */
-function agrees(paper: Paper, read: ReadPaper): boolean {
-	const seen = new Map<number, string>();
-	for (const r of paper.reads)
-		for (const row of r.rows) if (row.no != null) seen.set(row.no, row.text);
-	return read.rows.every((row) => {
+const agrees = (seen: ReadonlyMap<number, string>, read: ReadPaper): boolean =>
+	read.rows.every((row) => {
 		const was = row.no == null ? undefined : seen.get(row.no);
 		return was === undefined || same(was, row.text);
 	});
+
+function note(seen: Map<number, string>, read: ReadPaper) {
+	for (const row of read.rows) if (row.no != null) seen.set(row.no, row.text);
+	return seen;
 }
 
-const NO_LIVE: Record<string, LiveTool> = {};
+const NONE: never[] = [];
 
 /** 每次调用此刻怎样：结果还没入对话时看在途的那份；没人会再补结果的算中断。 */
 function useCallStates(calls: readonly ReadCall[]): (id: string) => CallState {
 	const ctx = useTranscriptContext();
 	const own = !ctx.readOnly && !ctx.subSession;
-	const left = calls.filter((c) => !ctx.toolResults.has(c.id));
-	// 都有结果了就不再跟着在途的工具重画
-	const live =
-		useThread(ctx.threadId, (s) =>
-			own && left.some((c) => s.liveTools[c.id]) ? s.liveTools : undefined,
-		) ??
-		ctx.liveTools ??
-		NO_LIVE;
-	const asking = useThread(ctx.threadId, (s) => {
-		if (!own || left.length === 0) return undefined;
-		return s.pendingUi
-			.map(callIdOf)
-			.find((id) => left.some((c) => c.id === id));
-	});
+	const left = useMemo(
+		() => calls.filter((c) => !ctx.toolResults.has(c.id)).map((c) => c.id),
+		[calls, ctx.toolResults],
+	);
+	// 只跟着这一堆里还没结果的那几次重画，别的工具在出输出时不动
+	const mine = useThread(
+		ctx.threadId,
+		useShallow((s): readonly (LiveTool | undefined)[] =>
+			own && left.length > 0 ? left.map((id) => s.liveTools[id]) : NONE,
+		),
+	);
+	const asking = useThread(
+		ctx.threadId,
+		useShallow((s): readonly (string | undefined)[] =>
+			own && left.length > 0
+				? s.pendingUi.map(callIdOf).filter((id) => id && left.includes(id))
+				: NONE,
+		),
+	);
 	return useCallback(
 		(id) => {
-			const at = live[id];
+			const at = mine[left.indexOf(id)] ?? ctx.liveTools?.[id];
 			const base = ctx.toolResults.get(id) ?? (at?.ended ? at.result : null);
 			const found = toolResultLike(base);
 			const result =
@@ -259,15 +277,24 @@ function useCallStates(calls: readonly ReadCall[]): (id: string) => CallState {
 			return {
 				result,
 				partial: result ? "" : resultTextOf(toolResultLike(at?.partialResult)),
-				cut:
-					!result &&
-					(!at || at.ended) &&
-					ctx.interruptedTools?.has(id) === true,
-				asks: !result && asking === id,
+				cut: result
+					? isAbortedResult(result) ||
+						(isRecord(result.details) &&
+							result.details.orynInterrupted === true)
+					: (!at || at.ended) && ctx.interruptedTools?.has(id) === true,
+				asks: !result && asking.includes(id),
 				trimmed: ctx.sessionFiles?.spotlight?.has(id) === true,
 			};
 		},
-		[live, asking, ctx.toolResults, ctx.interruptedTools, ctx.sessionFiles],
+		[
+			mine,
+			left,
+			asking,
+			ctx.liveTools,
+			ctx.toolResults,
+			ctx.interruptedTools,
+			ctx.sessionFiles,
+		],
 	);
 }
 
@@ -408,8 +435,15 @@ export function ReadStack({
 	const stateOf = useCallStates(calls);
 	const papers = useMemo(() => gather(calls, stateOf), [calls, stateOf]);
 	const [box, width] = useWidth();
-	const [active, setActive] = useState<number | null>(null);
-	const [leaving, setLeaving] = useState<number | null>(null);
+	// 记的是哪一张，不是第几张：读着读着会多出一张来
+	const [activeKey, setActive] = useState<string | null>(null);
+	const [leavingKey, setLeaving] = useState<string | null>(null);
+	const indexOf = (key: string | null): number | null => {
+		const i = key === null ? -1 : papers.findIndex((p) => p.key === key);
+		return i < 0 ? null : i;
+	};
+	const active = indexOf(activeKey);
+	const leaving = indexOf(leavingKey);
 	const phone = width > 0 && width < 520;
 	const runs = papers.every((p) => p.run);
 	const w = phone ? 166 : 188;
@@ -426,14 +460,17 @@ export function ReadStack({
 			),
 		[papers.length, width, w, h, runs],
 	);
-	/** 内容短的，纸就小：键是第几张 */
-	const [fit, setFit] = useState<Record<number, number>>({});
+	/** 内容短的，纸就小：键是哪一张 */
+	const [fit, setFit] = useState<Record<string, number>>({});
 	const most = Math.min(
 		phone ? 440 : 460,
 		typeof window === "undefined" ? 460 : Math.round(window.innerHeight * 0.58),
 	);
 	const sheetOf = (i: number | null) =>
-		Math.min(most, (i === null ? undefined : fit[i]) ?? most);
+		Math.min(
+			most,
+			fit[(i === null ? undefined : papers[i]?.key) ?? ""] ?? most,
+		);
 	const others = papers.length > 1 ? TAB : 0;
 	const open = active !== null;
 	/** 收起的那一段时间里，桌面还留着大纸的高度 */
@@ -446,22 +483,29 @@ export function ReadStack({
 		onShut: useCallback(() => setLeaving(null), []),
 	});
 
-	const close = useCallback(() => {
-		if (active === null) return;
+	const show = (key: string) => {
 		fold();
-		setLeaving(active);
+		setLeaving(activeKey);
+		setActive(key);
+	};
+	const close = useCallback(() => {
+		if (activeKey === null) return;
+		fold();
+		setLeaving(activeKey);
 		setActive(null);
-		back.current = active;
-	}, [active, fold]);
+		back.current = activeKey;
+	}, [activeKey, fold]);
 	// 那张纸重新露出来以后才接得住焦点
-	const back = useRef<number | null>(null);
+	const back = useRef<string | null>(null);
 	useEffect(() => {
-		if (leaving !== null || active !== null || back.current === null) return;
+		if (leavingKey !== null || activeKey !== null || back.current === null)
+			return;
+		const i = papers.findIndex((p) => p.key === back.current);
 		box.current?.parentElement
-			?.querySelector<HTMLElement>(`button[data-paper="${back.current}"]`)
+			?.querySelector<HTMLElement>(`button[data-paper="${i}"]`)
 			?.focus({ preventScroll: true });
 		back.current = null;
-	}, [leaving, active, box]);
+	}, [leavingKey, activeKey, papers, box]);
 
 	/** 点开后其余纸片排在后面，只露一条名字。 */
 	const tab = (i: number): Seat => {
@@ -559,11 +603,7 @@ export function ReadStack({
 									"--see": `${Math.max(64, Math.min(w, seen(i)) - 26)}px`,
 									"--i": i,
 								}}
-								onOpen={() => {
-									fold();
-									setLeaving(active);
-									setActive(i);
-								}}
+								onOpen={() => show(p.key)}
 							/>
 						);
 					})}
@@ -580,16 +620,12 @@ export function ReadStack({
 								size={{ w, h }}
 								box={{ w: width, h: sheetOf(i), top: others }}
 								onFit={(h) =>
-									setFit((f) => (f[i] === h ? f : { ...f, [i]: h }))
+									setFit((f) => (f[p.key] === h ? f : { ...f, [p.key]: h }))
 								}
 								going={going}
-								onGone={() => setLeaving((v) => (v === i ? null : v))}
+								onGone={() => setLeaving((v) => (v === p.key ? null : v))}
 								onClose={close}
-								onBack={() => {
-									fold();
-									setLeaving(active);
-									setActive(i);
-								}}
+								onBack={() => show(p.key)}
 							/>
 						);
 					})}
@@ -597,17 +633,14 @@ export function ReadStack({
 				{/* 纸面放不下报错：没成的那几张，各在纸堆下面说一句，点它就打开那张 */}
 				{onDesk === null &&
 					papers.map(
-						(p, i) =>
+						(p) =>
 							failedOf(p) && (
 								<button
 									type="button"
 									className="rs-said"
 									key={p.key}
-									onClick={() => {
-										fold();
-										setLeaving(active);
-										setActive(i);
-									}}
+									data-from={p.from}
+									onClick={() => show(p.key)}
 								>
 									<b>{p.base}</b>
 									<span>{whyOf(p)}</span>
@@ -666,11 +699,13 @@ function PaperCard({
 			data-hidden={hidden ? "" : undefined}
 			style={style as CSSProperties}
 			title={paper.path}
-			aria-label={
-				error
-					? `${paper.path}${say("commaSep")}${say(paper.run ? "cmdFailed" : "readFailed")}`
-					: paper.path
-			}
+			aria-label={[
+				paper.path,
+				paper.reads.some((r) => r.transcript) && say("transcript"),
+				error && say(paper.run ? "cmdFailed" : "readFailed"),
+			]
+				.filter(Boolean)
+				.join(say("commaSep"))}
 			data-calls={paper.calls.join(" ")}
 			onClick={onOpen}
 		>
@@ -678,7 +713,7 @@ function PaperCard({
 		</button>
 	);
 	return (
-		<div className="rs-slot">
+		<div className="rs-slot" data-from={paper.from}>
 			<OnSheet.Provider value={{ body: card, output: outputOf(paper) }}>
 				{paper.full}
 			</OnSheet.Provider>
@@ -694,7 +729,9 @@ const conflictsOf = (p: Paper): number =>
 	p.reads.reduce((n, r) => n + r.conflicts, 0);
 
 const failedOf = (p: Paper) =>
-	p.run ? p.run.failed : p.reads.length > 0 && p.reads.every((r) => r.error);
+	p.run
+		? p.run.failed
+		: !p.cut && p.reads.length > 0 && p.reads.every((r) => r.error !== null);
 
 /** 被拦下的读：谁拦的、为什么；不是被拦下的为空 */
 function heldOf(p: Paper): string {
@@ -939,6 +976,8 @@ function Sheet({
 	const [focus, setFocus] = useState(false);
 	const { t } = useTranslation();
 	const error = failedOf(paper);
+	/** 读不到、被中断时工具说的话 */
+	const said = error || paper.cut ? paper.reads[0]?.error : null;
 	const image = paper.reads.find((r) => r.images.length > 0);
 	const full = useWholeFile(
 		// 说明文字、图片、命令都没有「全文」可取
@@ -1131,6 +1170,7 @@ function Sheet({
 			data-focus={focus ? "" : undefined}
 			data-going={going ? "" : undefined}
 			data-whole={text.whole ? "" : undefined}
+			data-from={paper.from}
 			aria-label={paper.path}
 			style={{ height: box.h, top: box.top }}
 			onClick={going ? onBack : undefined}
@@ -1150,66 +1190,84 @@ function Sheet({
 				className="rs-inner"
 				style={{ width: box.w, height: box.h }}
 			>
-				<header className="rs-head">
-					{error ? (
-						<Icon name="xCircle" size={17} className="rs-bad" />
-					) : paper.run && !paper.run.file ? (
-						<Icon name="terminal" size={17} />
-					) : (
-						<FileTypeIcon name={paper.run?.file || paper.base} size={17} />
-					)}
-					<span className="rs-path" title={paper.path}>
-						<b>
-							{paper.base}
-							{paper.run && paper.run.more > 0 && (
-								<i>{say("more", { count: paper.run.more })}</i>
-							)}
-						</b>
-						<span>{paper.intents[0] ?? paper.dir}</span>
-					</span>
-					{!error && !image && !paper.run && !paper.other && (
-						<span className="rs-spans">
-							{conflictsOf(paper) > 0 && (
-								<span className="tv-meta-err">
-									{t("toolRender.read.conflicts", {
-										count: conflictsOf(paper),
-									})}
+				<OnSheet.Provider
+					value={{
+						output: outputOf(paper),
+						body: (
+							<header className="rs-head">
+								{error ? (
+									<Icon name="xCircle" size={17} className="rs-bad" />
+								) : paper.run && !paper.run.file ? (
+									<Icon name="terminal" size={17} />
+								) : (
+									<FileTypeIcon
+										name={paper.run?.file || paper.base}
+										size={17}
+									/>
+								)}
+								<span className="rs-path" title={paper.path}>
+									<b>
+										{paper.base}
+										{paper.run && paper.run.more > 0 && (
+											<i>{say("more", { count: paper.run.more })}</i>
+										)}
+									</b>
+									<span>{paper.intents[0] ?? paper.dir}</span>
 								</span>
-							)}
-							{paper.reads.some((r) => r.truncated) && (
-								<span className="tv-meta-warn">
-									{t("toolRender.read.truncated")}
-								</span>
-							)}
-							{text.whole ? (
-								<span>{say("wholeFile")}</span>
-							) : (
-								text.spans.slice(0, 4).map(([a, b]) => (
-									<button type="button" key={a} onClick={() => goTo(a, true)}>
-										{a === b ? say("line", { a }) : say("lineRange", { a, b })}
-									</button>
-								))
-							)}
-						</span>
-					)}
-					{!error && !image && !paper.run && !paper.other && (
-						<CopyButton
-							text={text.rows
-								.filter((r) => r.kind !== "gap" && !r.dim)
-								.map((r) => r.text)
-								.join("\n")}
-							ariaLabel={say("copyRead")}
-						/>
-					)}
-					<button
-						type="button"
-						className="rs-close"
-						aria-label={say("close")}
-						onClick={onClose}
-					>
-						<Icon name="close" size={15} />
-					</button>
-				</header>
+								{!error && !image && !paper.run && !paper.other && (
+									<span className="rs-spans">
+										{conflictsOf(paper) > 0 && (
+											<span className="tv-meta-err">
+												{t("toolRender.read.conflicts", {
+													count: conflictsOf(paper),
+												})}
+											</span>
+										)}
+										{paper.reads.some((r) => r.truncated) && (
+											<span className="tv-meta-warn">
+												{t("toolRender.read.truncated")}
+											</span>
+										)}
+										{text.whole ? (
+											<span>{say("wholeFile")}</span>
+										) : (
+											text.spans.slice(0, 4).map(([a, b]) => (
+												<button
+													type="button"
+													key={a}
+													onClick={() => goTo(a, true)}
+												>
+													{a === b
+														? say("line", { a })
+														: say("lineRange", { a, b })}
+												</button>
+											))
+										)}
+									</span>
+								)}
+								{!error && !image && !paper.run && !paper.other && (
+									<CopyButton
+										text={text.rows
+											.filter((r) => r.kind !== "gap" && !r.dim)
+											.map((r) => r.text)
+											.join("\n")}
+										ariaLabel={say("copyRead")}
+									/>
+								)}
+								<button
+									type="button"
+									className="rs-close"
+									aria-label={say("close")}
+									onClick={onClose}
+								>
+									<Icon name="close" size={15} />
+								</button>
+							</header>
+						),
+					}}
+				>
+					{paper.full}
+				</OnSheet.Provider>
 				{text.note && !error && !image && !paper.run && !paper.other && (
 					<p className="rs-note">{text.note}</p>
 				)}
@@ -1225,25 +1283,27 @@ function Sheet({
 						<OnSheet.Provider
 							value={{
 								output: outputOf(paper),
-								body: error ? (
-									<p className="rs-error">{paper.reads[0]?.error}</p>
-								) : (
-									<>
-										{image ? (
-											<div className="rs-photo">
-												<PictureStrip images={image.images} />
-											</div>
-										) : (
-											<SheetCode
-												rows={shown}
-												lang={languageFromPath(paper.path)}
-											/>
-										)}
-										{ready && (
-											<ReadNotes path={paper.path} results={paper.results} />
-										)}
-									</>
-								),
+								body:
+									typeof said === "string" ? (
+										<p className="rs-error">{said || say("readFailed")}</p>
+									) : (
+										<>
+											{image ? (
+												<div className="rs-photo">
+													<PictureStrip images={image.images} />
+													<ReadCaption results={paper.results} />
+												</div>
+											) : (
+												<SheetCode
+													rows={shown}
+													lang={languageFromPath(paper.path)}
+												/>
+											)}
+											{ready && (
+												<ReadNotes path={paper.path} results={paper.results} />
+											)}
+										</>
+									),
 							}}
 						>
 							{paper.full}

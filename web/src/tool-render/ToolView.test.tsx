@@ -923,6 +923,43 @@ describe("Core 19.1+ bash 工具命令（details.toolCommands）卡片解包", (
 		);
 	});
 
+	it("脚本里最后一次还在跑：它自己出的输出照样露着", () => {
+		const inner = { output: "跑到第三步" };
+		render(
+			<ToolView
+				name="bash"
+				args={{ command: "make; sandbox_exec sbx 'go test'" }}
+				running
+				partialResult={{
+					content: [],
+					details: {
+						toolCommands: [
+							{
+								tool: "notify",
+								mode: "execute",
+								exitCode: 0,
+								index: 0,
+								args: {},
+							},
+							{
+								tool: "sandbox_exec",
+								mode: "execute",
+								exitCode: 0,
+								index: 1,
+								args: { id: "sbx", command: "go test" },
+								inner,
+							},
+						],
+					},
+				}}
+				defaultOpen
+			/>,
+		);
+		expect(screen.getByRole("region", { name: "工具调用" })).toHaveTextContent(
+			"跑到第三步",
+		);
+	});
+
 	it("多条派发：每次执行一张嵌套卡（各自成败），help 合成一行", () => {
 		const { container } = render(
 			<ToolView

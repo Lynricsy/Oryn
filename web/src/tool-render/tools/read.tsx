@@ -4,7 +4,7 @@
  * 图片是缩略图，网址正文按 Markdown 渲染，录音的转写是带时间的逐句文字。头部读数是读到的行数（只读了一段时写 `12 / 340 行`）、
  * 冲突数与截断。结果形状见 oryn-core `tui/src/tools/read.ts`（`ReadToolDetails`）。
  */
-import { type ReactNode, useContext, useState } from "react";
+import { Fragment, type ReactNode, useContext, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { FileTypeIcon } from "../../components/ui/FileTypeIcon";
 import { formatBytes } from "../../lib/format";
@@ -544,18 +544,11 @@ function Result({ args, result, running, host }: ToolRenderProps): ReactNode {
 	if (transcript) {
 		body = <TranscriptBody transcript={transcript} />;
 	} else if (resultImagesOf(result).length > 0 || hasResultMedia(result)) {
-		// `Read image file [image/png]` 只留类型，其后的尺寸等说明照录；音视频的说明行（`Video: …`、
-		// `Attached for native video_read …`）照录成一行，写给模型的转写用法不显示
-		const caption = text
-			.split("\n")
-			.map((l) => l.trim().replace(/^Read (?:image|SVG) file \[(.+?)\]/, "$1"))
-			.filter((l) => l && !l.startsWith("For timestamped speech only, "))
-			.join(" · ");
 		body = (
 			<>
 				<ResultImages result={result} />
 				<ResultMedia result={result} path={info.resolvedPath} host={host} />
-				{caption && <div className="tv-read-caption">{caption}</div>}
+				<ReadCaption results={[result]} />
 			</>
 		);
 	} else if (info.kind === "url" || /^URL: /.test(text)) {
@@ -584,20 +577,44 @@ function Result({ args, result, running, host }: ToolRenderProps): ReactNode {
 	return (
 		<>
 			{head}
-			{info.suffixFrom && info.suffixTo && (
-				<FootNotes
-					notes={[
-						t("toolRender.read.suffix", {
-							from: info.suffixFrom,
-							to: info.suffixTo,
-						}),
-					]}
-				/>
-			)}
+			<Corrected info={info} />
 			{body}
 			<ReadRemarks split={split} info={info} />
 		</>
 	);
+}
+
+/** 给的路径不全，工具按后缀找到了另一个：说清实际读的是哪个。 */
+function Corrected({ info }: { info: ReadInfo }): ReactNode {
+	const { t } = useTranslation();
+	if (!info.suffixFrom || !info.suffixTo) return null;
+	return (
+		<FootNotes
+			notes={[
+				t("toolRender.read.suffix", {
+					from: info.suffixFrom,
+					to: info.suffixTo,
+				}),
+			]}
+		/>
+	);
+}
+
+/**
+ * 图片、音视频下面那一行：`Read image file [image/png]` 只留类型，其后的尺寸等说明照录；音视频的说明行
+ * （`Video: …`、`Attached for native video_read …`）照录成一行，写给模型的转写用法不显示
+ */
+export function ReadCaption({
+	results,
+}: {
+	results: readonly ToolResultLike[];
+}): ReactNode {
+	const caption = results
+		.flatMap((r) => resultTextOf(r).split("\n"))
+		.map((l) => l.trim().replace(/^Read (?:image|SVG) file \[(.+?)\]/, "$1"))
+		.filter((l) => l && !l.startsWith("For timestamped speech only, "))
+		.join(" · ");
+	return caption ? <div className="tv-read-caption">{caption}</div> : null;
 }
 
 /** 正文之后工具补的话：续读提示、截断、冲突。 */
@@ -647,7 +664,10 @@ export function ReadNotes({
 				</div>
 			)}
 			{infos.map((x, i) => (
-				<ReadRemarks key={i} {...x} />
+				<Fragment key={i}>
+					<Corrected info={x.info} />
+					<ReadRemarks {...x} />
+				</Fragment>
 			))}
 		</>
 	);
@@ -663,6 +683,8 @@ export interface ReadPaper {
 	images: ReturnType<typeof resultImagesOf>;
 	error: string | null;
 	plain: boolean;
+	/** 是录音、录像的转写，不是文件本身 */
+	transcript: boolean;
 	folder: boolean;
 	/** 只要了其中一段 */
 	partial: boolean;
@@ -678,13 +700,14 @@ export function readPaper(
 	const text = result ? resultTextOf(result) : "";
 	const images = resultImagesOf(result);
 	const path = info.resolvedPath ?? a.path;
+	const transcript = parseTranscript(a.sel, text) !== null;
 	const plain =
 		!isMediaPath(path) &&
 		!info.multiple &&
 		!info.isDirectory &&
 		info.url === null &&
 		!/^[a-z]+:\/\//.test(a.path) &&
-		parseTranscript(a.sel, text) === null;
+		!transcript;
 	const rows =
 		!result || result.isError || images.length > 0
 			? []
@@ -696,6 +719,7 @@ export function readPaper(
 		images,
 		error: result?.isError ? text : null,
 		plain,
+		transcript,
 		folder: info.isDirectory,
 		partial: a.sel !== null && a.sel !== "raw",
 		conflicts: info.conflictCount,
