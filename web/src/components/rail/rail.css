@@ -233,10 +233,6 @@ button.rail-line:hover {
 		opacity: 0;
 	}
 }
-:is(.rail, [data-rail-cover]):has(> .rail-layer) > :not(.rail-layer),
-.rail-layer:has(~ .rail-layer) {
-	visibility: hidden;
-}
 .rail-layer {
 	position: absolute;
 	inset: 0;
@@ -244,6 +240,20 @@ button.rail-line:hover {
 	display: flex;
 	flex-direction: column;
 	animation: rail-layer-in 0.24s cubic-bezier(0.22, 0.9, 0.3, 1);
+}
+/* 经变量转一道：`:has(…) > :not(…)` 的主体不限类名，整个应用里每插入一个元素都要重算全部样式 */
+:is(.rail, [data-rail-cover]):has(> .rail-layer) {
+	--rail-under: hidden;
+}
+:is(.rail, [data-rail-cover]) > * {
+	visibility: var(--rail-under, inherit);
+}
+:is(.rail, [data-rail-cover]) > .rail-layer {
+	--rail-under: initial;
+	visibility: visible;
+}
+:is(.rail, [data-rail-cover]) > .rail-layer:has(~ .rail-layer) {
+	visibility: hidden;
 }
 @keyframes rail-layer-in {
 	from {

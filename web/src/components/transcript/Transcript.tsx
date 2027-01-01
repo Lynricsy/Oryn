@@ -52,6 +52,11 @@ import {
 	trailOf,
 } from "../../lib/turn-role";
 import { shipText } from "../../lib/turn-ship";
+import {
+	ROOM_DONE_EVENT,
+	ROOM_EVENT,
+	type RoomEvent,
+} from "../../lib/use-expand";
 import { parseViewReceipt } from "../../lib/view/answer";
 import { useBreakpoint, useCoarsePointer } from "../../lib/viewport";
 import { patchComposerDraft } from "../../state/composer-drafts";
@@ -198,6 +203,8 @@ const ENTER_STAGGER_MS = 90;
 const EARLIER_H = 44;
 /** 视口上下各多挂几行（虚拟列表 overscan），滚动时边缘不露白。 */
 const OVERSCAN = 6;
+/** 输入坞撤走一行（手机上的状态行）的高度，留一点余量 */
+const DOCK_LINE = 48;
 const ESTIMATED_ROW_HEIGHT = 96;
 /** 定位条目后描边的时长与寻找工具卡的最多帧数。 */
 const REVEAL_MS = 2400;
@@ -1326,7 +1333,15 @@ export const Transcript = memo(function Transcript({
 			const top = foldLineTop(key);
 			cancelJump();
 			if (top === null) return;
-			foldAnchor.current = { key, top };
+			// 几张一起在收：按住最上面那一行。下面的正在往上补，按住它会把上面的推下去
+			if (
+				folding.current === 0 ||
+				!foldAnchor.current ||
+				top < foldAnchor.current.top
+			)
+				foldAnchor.current = { key, top };
+			followed.current ||= stick.current;
+			resume.current = false;
 			stick.current = false;
 			// 点按本身不是滚动：空格激活折叠行时冒泡上来的「往下翻」不算主人接手
 			intentUntil.current = 0;
@@ -1654,6 +1669,30 @@ export const Transcript = memo(function Transcript({
 		const frame = requestAnimationFrame(() => setOverscanDone(true));
 		return () => cancelAnimationFrame(frame);
 	}, [deferOverscan]);
+	// 收起一步、状态行撤走之后下面不够补：正在看的不动，底下先留白。新内容先填这块，翻到看不见它时撤掉
+	const [slack, setSlack] = useState(0);
+	const [dockWas, setDockWas] = useState(insetBottom);
+	if (dockWas !== insetBottom) {
+		setDockWas(insetBottom);
+		const shrunk = dockWas - insetBottom;
+		const el = scrollRef.current;
+		// 手机上停下来时状态行撤走：对话不跟着往下掉，空出的那一行留着。同一次提交里就补上，浏览器来不及夹回
+		if (el && shrunk > 0 && shrunk <= DOCK_LINE) {
+			const rest = el.scrollHeight - el.clientHeight - el.scrollTop;
+			const short = Math.min(el.scrollTop, shrunk - rest);
+			if (short > 0) setSlack(slack + Math.ceil(short));
+		}
+	}
+	const slackNow = useRef(0);
+	slackNow.current = slack;
+	/** 正在收、排版还没变矮的那些，一共多高 */
+	const folding = useRef(0);
+	/** 开合之前正贴着底跟随，之后主人没自己滚过 */
+	const followed = useRef(false);
+	/** 收起留了白：新内容填满以后接着跟。又点开一张就不跟，免得把刚点的那一行推走 */
+	const resume = useRef(false);
+	/** 返回还剩多少留白 */
+	const trimSlack = useRef((_grow: number): number => 0);
 	const virtualizer = useVirtualizer({
 		count,
 		...(initialRect && { initialRect }),
@@ -1672,7 +1711,7 @@ export const Transcript = memo(function Transcript({
 		},
 		overscan: deferOverscan ? (initialRect ? 1 : 0) : OVERSCAN,
 		paddingStart: insetTop + (hasEarlier ? EARLIER_H : 0),
-		paddingEnd: insetBottom,
+		paddingEnd: insetBottom + slack,
 		getItemKey,
 		directDomUpdates: true,
 		directDomUpdatesMode: "position",
@@ -1916,6 +1955,28 @@ export const Transcript = memo(function Transcript({
 		},
 		[scrollToEnd],
 	);
+	// 留白的量：让现在的滚动位置刚好还在范围内。`delta` 是马上要变矮的高度；0 表示只减不加
+	trimSlack.current = (delta) => {
+		const el = scrollRef.current;
+		if (!el) return 0;
+		const content = virtualizer.getTotalSize() - slackNow.current;
+		const need =
+			el.scrollTop <= 0
+				? 0
+				: Math.ceil(
+						el.scrollTop + el.clientHeight - (content - folding.current),
+					);
+		const next = Math.max(
+			0,
+			delta > 0 ? need : Math.min(slackNow.current, need),
+		);
+		if (next !== slackNow.current) setSlack(next);
+		if (next > 0 || folding.current > 0 || !resume.current) return next;
+		resume.current = false;
+		foldAnchor.current = null;
+		stick.current = true;
+		return next;
+	};
 	const contentRef = useRef<HTMLDivElement>(null);
 	// 内层尺寸容器：总高由虚拟列表直接写（directDomUpdates）
 	const setContentEl = useCallback(
@@ -1969,8 +2030,49 @@ export const Transcript = memo(function Transcript({
 			scrollRef.current = el;
 			ctxRef(el);
 			syncVeilIdle(el);
+			// 点开、收起一张卡：那一行留在原处，内容从它下面长出
+			el?.addEventListener(
+				"click",
+				(e) => {
+					const row = (e.target as Element).closest<HTMLElement>(
+						"button[data-fold-key]",
+					);
+					if (row?.dataset.foldKey) holdFold(row.dataset.foldKey);
+				},
+				true,
+			);
+			el?.addEventListener(ROOM_EVENT, (e) => {
+				const { delta, frame } = (e as RoomEvent).detail;
+				e.preventDefault();
+				// 没人点、自己收的（想完了、命令跑完了）：正跟着底时也先按住这一行，不然会追着留白把整段推上去；
+				// 新内容把留白填满以后接着跟
+				if (stick.current) {
+					const head =
+						frame.querySelector<HTMLElement>("[data-fold-key]") ??
+						frame.parentElement?.querySelector<HTMLElement>("[data-fold-key]");
+					if (head?.dataset.foldKey) holdFold(head.dataset.foldKey);
+				}
+				folding.current += delta;
+				resume.current = followed.current;
+				trimSlack.current(delta);
+			});
+			el?.addEventListener(ROOM_DONE_EVENT, (e) => {
+				const { delta, frame } = (e as RoomEvent).detail;
+				// 排版刚变：马上重新量这一行，后面的行同一帧到位；等 ResizeObserver 会晚一帧，下面的先弹回去再上来
+				const row = frame.closest<HTMLElement>("[data-index]");
+				if (row)
+					virtualizer.resizeItem(Number(row.dataset.index), row.offsetHeight);
+				// 总高隔一帧才写完，之后再算留白
+				requestAnimationFrame(() =>
+					requestAnimationFrame(() => {
+						folding.current -= delta;
+						if (trimSlack.current(0) === 0 && stick.current && !hold.current)
+							scrollToEnd("follow");
+					}),
+				);
+			});
 		},
-		[ctxRef, syncVeilIdle],
+		[ctxRef, syncVeilIdle, holdFold, virtualizer, scrollToEnd],
 	);
 	// 手机与触屏：系统选区菜单盖在选区附近，入口改放在输入坞上方
 	const bp = useBreakpoint();
@@ -2043,9 +2145,11 @@ export const Transcript = memo(function Transcript({
 				now < forwardUntil.current ||
 				dragging.current ||
 				touching.current
-			)
+			) {
 				foldAnchor.current = null;
-			else keepFoldAnchor();
+				followed.current = false;
+				resume.current = false;
+			} else keepFoldAnchor();
 		}
 		if (
 			jumpTween.current !== 0 &&
@@ -2065,6 +2169,14 @@ export const Transcript = memo(function Transcript({
 			else if (leaving) stick.current = false;
 		} else if (leaving || now < intentUntil.current) stick.current = false;
 		else if (stick.current && !hold.current) scrollToEnd("follow");
+		// 主人自己往上翻、留白已经看不见了：撤掉。还没收完时总高是旧的，先减去
+		if (
+			!foldAnchor.current &&
+			slackNow.current > 0 &&
+			max - folding.current - top >= slackNow.current
+		) {
+			setSlack(0);
+		}
 		setAtBottom(stick.current || bottom);
 		markReading();
 		if (
@@ -2229,12 +2341,15 @@ export const Transcript = memo(function Transcript({
 	// 输入坞变高（多行输入、软键盘）直接贴底：滑动的那几帧里最新内容会被输入坞盖住
 	onResize.current = () => {
 		const el = scrollRef.current;
+		const spare = slackNow.current > 0 ? trimSlack.current(0) : 0;
 		if (foldAnchor.current && el) {
 			keepFoldAnchor();
 			// 位置没变就没有滚动事件：展开后离了底，由这里亮出「回到底部」
 			setAtBottom(el.scrollHeight - el.scrollTop - el.clientHeight < 48);
-		} else if (stick.current && !hold.current && !rewind) scrollToEnd("follow");
-		else if (!stick.current && el) {
+		} else if (stick.current && !hold.current && !rewind) {
+			// 长出来的先填留白，没填满就不用动
+			if (spare === 0) scrollToEnd("follow");
+		} else if (!stick.current && el) {
 			lastMax.current = el.scrollHeight - el.clientHeight;
 			setAtBottom(lastMax.current - el.scrollTop < 48);
 			markReading();
@@ -2252,10 +2367,11 @@ export const Transcript = memo(function Transcript({
 	insetRef.current = insetBottom;
 	// biome-ignore lint/correctness/useExhaustiveDependencies: items 与 insetBottom 变化即需要重新贴底
 	useLayoutEffect(() => {
-		const docked = lastInset.current !== insetBottom;
+		const shrunk = lastInset.current - insetBottom;
 		lastInset.current = insetBottom;
-		if (stick.current && !hold.current && !rewind)
-			scrollToEnd(docked ? "snap" : "follow");
+		if (!stick.current || hold.current || rewind) return;
+		if (slackNow.current > 0 && trimSlack.current(0) > 0) return;
+		scrollToEnd(shrunk === 0 ? "follow" : "snap");
 	}, [items, insetBottom, scrollToEnd, rewind]);
 
 	// 向前翻页（顶部按钮、往上翻到顶附近、定位早于窗口的条目）：退出跟随，条目并入后阅读位置不动（见下）
@@ -2317,6 +2433,9 @@ export const Transcript = memo(function Transcript({
 			cancelSeek.current();
 			stick.current = true;
 			foldAnchor.current = null;
+			followed.current = false;
+			resume.current = false;
+			setSlack(0);
 			intentUntil.current = 0;
 			pulling.current = false;
 			pullUntil.current = 0;
@@ -2434,7 +2553,11 @@ export const Transcript = memo(function Transcript({
 				seq !== undefined &&
 					start !== null &&
 					view &&
-					virtualizer.getTotalSize() - insetRef.current - start > view
+					virtualizer.getTotalSize() -
+						insetRef.current -
+						slackNow.current -
+						start >
+						view
 					? seq
 					: null,
 			);
