@@ -219,6 +219,24 @@ test("快速作答弹窗：Esc 只关灯箱，灯箱里的数字键不作答", a
 	await expect.poll(() => unanswered(page)).toBe(0);
 });
 
+test("手机上按返回只关灯箱：人还在收件箱，没作答", async ({
+	page,
+	isMobile,
+}) => {
+	test.skip(!isMobile, "返回键只在手机上管灯箱");
+	await seed(page, "tall", "coordinator");
+	await page.goto("/projects");
+	await page.goto("/inbox");
+	await expect(view(page, "照旧展开")).toBeAttached();
+	await inboxCard(page).locator("img").first().tap();
+	await expect(viewer(page, "收成一行")).toBeVisible();
+	await page.goBack();
+	await expect(viewer(page, "收成一行")).toHaveCount(0);
+	await expect(page).toHaveURL(/\/inbox$/);
+	await expect(view(page, "收成一行")).toBeFocused();
+	expect(await unanswered(page)).toBe(1);
+});
+
 test("工作线程的提问：键盘聚焦到图，回车打开；选项没选、没交", async ({
 	page,
 	isMobile,
