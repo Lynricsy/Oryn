@@ -1028,6 +1028,10 @@
 .ps[data-land] {
 	flex-direction: row;
 	padding: 0;
+	/* 列表跟着面板的圆角裁 */
+	overflow: clip;
+	border-radius: inherit;
+	corner-shape: inherit;
 	--ps-gut: 8px;
 	--ps-nav: 0px;
 	--ps-nb: 0px;

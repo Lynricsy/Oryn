@@ -394,9 +394,17 @@ function useSteady() {
 		order: new Set<string>(),
 		open: false,
 		shown,
+		/** 第几次打开 */
+		visit: 0,
 	});
 	if (shown && !kept.current.shown)
-		kept.current = { rows: new Set(), order: new Set(), open: false, shown };
+		kept.current = {
+			rows: new Set(),
+			order: new Set(),
+			open: false,
+			shown,
+			visit: kept.current.visit + 1,
+		};
 	kept.current.shown = shown;
 	return { kept: kept.current, shown };
 }
@@ -436,10 +444,12 @@ function Block({
 	const openId = useMatch({ path: "/t/:id", end: false })?.params.id;
 	const link = usePaneLink(space ? `/space/${space.id}` : "/");
 	const set = useUi((s) => s.openBlocks[id]);
-	const more = useUi((s) => Boolean(s.expandedSections[id]));
 	const threads = section?.threads ?? [];
 	const stacks = section?.stacks ?? [];
 	const { kept, shown } = useSteady();
+	// 「其余」点开只管这一次打开：下次回来先看在跑的
+	const [moreAt, setMoreAt] = useState(-1);
+	const more = moreAt === kept.visit;
 	// 等你的和出错的已经列在最上面
 	const listed = threads.filter(
 		(th) => !needsYou(th.state) || kept.rows.has(th.id),
@@ -559,8 +569,7 @@ function Block({
 					total={threads.length + stacks.length}
 					onJump={({ key, ids }) => {
 						// 没推送的平时收在「其余」里
-						if (key === "push" && !flat && !more)
-							uiStore.getState().toggleSectionRows(id);
+						if (key === "push" && !flat) setMoreAt(kept.visit);
 						onJump(ids, key === "wait" || key === "err" ? undefined : id);
 					}}
 				/>
@@ -598,7 +607,10 @@ function Block({
 							later.map(row)
 						) : (
 							<>
-								<Fold open={more}>{() => later.map(row)}</Fold>
+								{/* 换一次打开就换一个，不在滑进来时演收起 */}
+								<Fold key={kept.visit} open={more}>
+									{() => later.map(row)}
+								</Fold>
 								<Rest
 									open={more}
 									label={
@@ -620,7 +632,7 @@ function Block({
 											/>
 										);
 									})}
-									onToggle={() => uiStore.getState().toggleSectionRows(id)}
+									onToggle={() => setMoreAt(more ? -1 : kept.visit)}
 								/>
 							</>
 						)}

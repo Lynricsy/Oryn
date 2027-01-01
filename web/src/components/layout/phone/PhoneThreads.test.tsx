@@ -98,11 +98,46 @@ it("「其余」点开着时，里面开始跑的一条不往上搬", () => {
 	put(th("a", { state: "working" }), th("b"), th("c"), th("d"));
 	show();
 	side(true);
-	act(() => uiStore.getState().toggleSectionRows("project:"));
+	act(() => screen.getByText("其余 3 条").click());
 	const before = rows();
 	expect(before).toHaveLength(4);
 	put(th(before[2] as string, { state: "working" }));
 	expect(rows()).toEqual(before);
+});
+
+it("「其余」点开过，里面一条开始跑：关侧栏再开，它排最前，其余的能点开也能收回去", () => {
+	put(th("a", { state: "working" }), th("b"), th("c"), th("d"));
+	show();
+	side(true);
+	act(() => screen.getByText("其余 3 条").click());
+	const runs = rows().at(-1) as string;
+	put(th("a"), th(runs, { state: "working" }));
+	side(false);
+	side(true);
+	expect(rows()).toEqual([runs]);
+	act(() => screen.getByText("其余 3 条").click());
+	expect(rows()).toHaveLength(4);
+	expect(rows()[0]).toBe(runs);
+	act(() => screen.getByText("收起").click());
+	expect(rows()[0]).toBe(runs);
+	expect(screen.getByText("其余 3 条")).toBeTruthy();
+});
+
+it("「其余」点开过，再打开时都停了：整块照常全列出来", () => {
+	put(th("a", { state: "working" }), th("b"), th("c"));
+	show();
+	act(() => uiStore.getState().setBlock("project:", true));
+	side(true);
+	act(() => screen.getByText("其余 2 条").click());
+	side(false);
+	put(th("a"));
+	side(true);
+	expect(rows()).toHaveLength(3);
+	put(th("c", { state: "working" }));
+	expect(rows()).toHaveLength(3);
+	side(false);
+	side(true);
+	expect(rows()).toEqual(["c"]);
 });
 
 it("没推送的：收着的写在「其余」那行，点开排最前；整块合着写在块头，点了露出来", async () => {
