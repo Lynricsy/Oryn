@@ -413,6 +413,7 @@
 		"done": {
 			"own": "你开的",
 			"seen": "看完了",
+			"seenOne": "看完了：{{title}}",
 			"seenMany_one": "看完了 {{count}} 件",
 			"seenMany_other": "看完了 {{count}} 件",
 			"putBack": "放回去",

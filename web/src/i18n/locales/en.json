@@ -413,6 +413,7 @@
 		"done": {
 			"own": "Started by you",
 			"seen": "Mark as seen",
+			"seenOne": "Done with {{title}}",
 			"seenMany_one": "{{count}} marked as seen",
 			"seenMany_other": "{{count}} marked as seen",
 			"putBack": "Undo",

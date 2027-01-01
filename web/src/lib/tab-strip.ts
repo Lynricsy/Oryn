@@ -13,7 +13,9 @@ export function revealSelectedTab(strip: HTMLElement): void {
 	else if (r.right > s.right) strip.scrollLeft += r.right - s.right;
 }
 
-/** 藏起来的那一个至少露出这么多，才看得出还能滑（两端各有 16 像素渐隐）。 */
+/** 两端渐隐的宽度；选中的那个不落在里面。 */
+const FADE = 16;
+/** 藏起来的那一个至少露出这么多，才看得出还能滑。 */
 const PEEK = 28;
 
 /**
@@ -38,14 +40,19 @@ export function revealChip(strip: HTMLElement, chip: HTMLElement): void {
 			(!after || x + view - after[0] >= PEEK)
 		);
 	};
-	let best: number | null = null;
-	for (let x = 0; x <= max; x++)
-		if (
-			left >= x &&
-			right <= x + view &&
-			hints(x) &&
-			(best === null || Math.abs(x - now) < Math.abs(best - now))
-		)
-			best = x;
-	strip.scrollLeft = best ?? left - (view - chip.offsetWidth) / 2;
+	const nearest = (edge: number) => {
+		let best: number | null = null;
+		for (let x = 0; x <= max; x++)
+			if (
+				(x === 0 || left >= x + edge) &&
+				(x === max || right <= x + view - edge) &&
+				hints(x) &&
+				(best === null || Math.abs(x - now) < Math.abs(best - now))
+			)
+				best = x;
+		return best;
+	};
+	// 两样顾不全时，宁可选中的边上淡一点，也要看得出还有
+	strip.scrollLeft =
+		nearest(FADE) ?? nearest(0) ?? left - (view - chip.offsetWidth) / 2;
 }

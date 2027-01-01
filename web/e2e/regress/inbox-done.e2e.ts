@@ -159,6 +159,7 @@ for (const scene of ["many", "long"])
 		const row = (id: string) => page.locator(`[data-done-row="${id}"]`);
 		await group.evaluate((el) => el.scrollIntoView());
 		await expect(row(d)).toHaveAttribute("data-brief", "true");
+		const at = await top(page);
 		await watch(page);
 
 		await check(page, a);
@@ -176,6 +177,8 @@ for (const scene of ["many", "long"])
 		await page.waitForTimeout(300);
 		await expect(row(f)).not.toHaveAttribute("data-brief", "true");
 		expect(await pushedDown(page)).toBeLessThanOrEqual(1);
+		// 浏览器没有为了按住下面的行去改滚动位置
+		expect(await top(page)).toBe(at);
 	});
 
 test("手机上选哪个筛选，两头都看得出还有没有", async ({ page, isMobile }) => {
@@ -207,4 +210,66 @@ test("手机上选哪个筛选，两头都看得出还有没有", async ({ page,
 			if (cut.right !== null)
 				expect.soft(cut.right, `${at}，右边`).toBeGreaterThanOrEqual(20);
 		}
+});
+
+test("320 宽、字放到最大：不横向撑破，钩和底部按钮都点得到", async ({
+	page,
+	isMobile,
+}) => {
+	test.skip(!isMobile, "手机的事");
+	await page.addInitScript(() =>
+		localStorage.setItem("oryn.theme", JSON.stringify({ textScale: 150 })),
+	);
+	await page.setViewportSize({ width: 320, height: 640 });
+	const [, b] = await open(page);
+	const pane = page.locator("[data-inbox-scroll]");
+	const fits = () =>
+		pane.evaluate((el) => {
+			const box = el.getBoundingClientRect();
+			const out = [
+				...el.querySelectorAll("[data-done-group] button, [data-done-group] a"),
+			].filter((x) => {
+				const r = x.getBoundingClientRect();
+				return r.width > 0 && (r.left < box.left || r.right > box.right + 0.5);
+			});
+			return { over: el.scrollWidth - el.clientWidth, out: out.length };
+		});
+	expect(await fits()).toEqual({ over: 0, out: 0 });
+	await toggle(page, b).click();
+	await expect(page.locator("[data-done-files]")).toBeVisible();
+	expect(await fits()).toEqual({ over: 0, out: 0 });
+	for (const k of [
+		page.locator("[data-done-check]").first(),
+		page.locator("[data-done-seen]"),
+		page.getByRole("button", { name: "归档", exact: true }),
+	]) {
+		const r = await k.boundingBox();
+		expect(r?.height).toBeGreaterThanOrEqual(44);
+		expect(r?.width).toBeGreaterThanOrEqual(44);
+	}
+});
+
+test("只用键盘：回车点开和收起，标完焦点落到下一条，一路标下去", async ({
+	page,
+	isMobile,
+}) => {
+	test.skip(isMobile, "键盘的事");
+	const [a, b] = await open(page);
+	await toggle(page, a).focus();
+	await page.keyboard.press("Enter");
+	await expect(toggle(page, a)).toHaveAttribute("aria-expanded", "true");
+	await expect(toggle(page, a)).toBeFocused();
+	await page.keyboard.press("Enter");
+	await expect(toggle(page, a)).toHaveAttribute("aria-expanded", "false");
+	await page.keyboard.press("Tab");
+	const key = (id: string) =>
+		page.locator(`[data-done-row="${id}"] [data-done-check]`);
+	await expect(key(a)).toBeFocused();
+	await page.keyboard.press("Enter");
+	await expect(key(b)).toBeFocused();
+	await expect(page.locator(`[data-done-row="${a}"]`)).toHaveCount(0);
+	await expect(key(b)).toBeFocused();
+	await page.keyboard.press("Enter");
+	await expect(page.locator(`[data-done-row="${b}"]`)).toHaveCount(0);
+	await expect(page.locator("[data-done-check]:focus")).toHaveCount(1);
 });

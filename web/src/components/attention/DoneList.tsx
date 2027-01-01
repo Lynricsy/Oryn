@@ -126,10 +126,12 @@ function FromHead({ from }: { from: DoneFrom }): ReactNode {
 
 /** 「看完了」：一圈细边的小圆钮，按下填实，到这一行收起为止。 */
 function SeenKey({
+	title,
 	small = false,
 	sealed,
 	onPress,
 }: {
+	title: string;
 	small?: boolean;
 	/** 已经按下或正在收起 */
 	sealed: boolean;
@@ -140,7 +142,7 @@ function SeenKey({
 		<button
 			type="button"
 			data-done-check=""
-			aria-label={t("inbox.done.seen")}
+			aria-label={t("inbox.done.seenOne", { title })}
 			title={t("inbox.done.seen")}
 			onClick={onPress}
 			className={`group/seen relative z-10 grid shrink-0 place-items-center self-center rounded-full outline-none pointer-coarse:h-11 pointer-coarse:w-11 ${small ? "h-8 w-9" : "h-9 w-9"}`}
@@ -188,29 +190,8 @@ export function DoneGroups({
 		for (const g of groups)
 			if (g.items.length > DONE_LONG) longs.current.add(g.key);
 	});
-	// 收起期间不让浏览器替我们改滚动位置：它会按住下面的行，把上面的拉下来，手指底下就不是下一条了。
-	// 下一次滚动时才恢复：早了它会拿收起前记的位置来补，滚动之后它才重新记
-	const leaving = items.some((i) => i.leaving);
-	const list = useRef<HTMLDivElement>(null);
-	const busy = useRef(false);
-	useLayoutEffect(() => {
-		const pane = list.current?.closest<HTMLElement>("[data-inbox-scroll]");
-		if (!leaving || !pane) return;
-		busy.current = true;
-		pane.style.overflowAnchor = "none";
-		return () => {
-			busy.current = false;
-			pane.addEventListener(
-				"scroll",
-				() => {
-					if (!busy.current) pane.style.overflowAnchor = "";
-				},
-				{ once: true, passive: true },
-			);
-		};
-	}, [leaving]);
 	return (
-		<div ref={list} className="flex flex-col gap-4">
+		<div className="flex flex-col gap-4">
 			{groups.map((g, at) => {
 				const here = g.items.filter((i) => !i.leaving);
 				const brief = briefs[at] ?? new Set<string>();
@@ -242,7 +223,12 @@ export function DoneGroups({
 					);
 				};
 				return (
-					<div key={g.key} data-done-group={g.key} className={DONE_PANEL}>
+					<section
+						key={g.key}
+						data-done-group={g.key}
+						aria-labelledby={head ? `done-${g.key}` : undefined}
+						className={DONE_PANEL}
+					>
 						{head && (
 							<div
 								className={`flex min-h-11 items-center gap-2 py-1 pr-2 pl-3.5 ${
@@ -252,7 +238,9 @@ export function DoneGroups({
 										: "sticky -top-[calc(var(--spacing)*4+1px)] z-20 bg-panel sm:-top-[calc(var(--spacing)*6+1px)]"
 								}`}
 							>
-								<FromHead from={g.from} />
+								<span id={`done-${g.key}`} className="flex min-w-0">
+									<FromHead from={g.from} />
+								</span>
 								<span className="mr-auto shrink-0 font-medium text-faint text-xs tabular-nums">
 									{here.length}
 								</span>
@@ -290,7 +278,7 @@ export function DoneGroups({
 								]),
 							]}
 						</ul>
-					</div>
+					</section>
 				);
 			})}
 		</div>
@@ -458,6 +446,19 @@ export function DoneRow({
 	const [pressed, setPressed] = useState(false);
 	const press = () => {
 		setPressed(true);
+		// 键盘标完接着落在下一条上；这一条马上收走，留着焦点会掉到页面开头
+		const row = li.current;
+		if (row?.contains(document.activeElement)) {
+			const rows = Array.from(
+				row
+					.closest("[data-inbox-scroll]")
+					?.querySelectorAll<HTMLElement>("[data-done-row]:not([inert])") ?? [],
+			);
+			const at = rows.indexOf(row);
+			(rows[at + 1] ?? rows[at - 1])
+				?.querySelector<HTMLElement>("[data-done-check]")
+				?.focus({ preventScroll: true });
+		}
 		void onSeen([thread]).finally(() => setPressed(false));
 	};
 	const ctxRef = useContextTarget<HTMLDivElement>({
@@ -475,8 +476,19 @@ export function DoneRow({
 		clickedAt.current = on
 			? null
 			: (li.current?.getBoundingClientRect().top ?? null);
+		refocus.current = true;
 		onOpen(!on);
 	};
+	// 一行和三行的标题是两个按钮，换过去时把焦点带上
+	const refocus = useRef(false);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 开合之后才看
+	useLayoutEffect(() => {
+		if (refocus.current)
+			li.current
+				?.querySelector<HTMLElement>("button[aria-expanded]")
+				?.focus({ preventScroll: true });
+		refocus.current = false;
+	}, [on]);
 	// 收起、看完、换一条点开，都回到点开前的滚动位置。放在清理里：先于新点开那条的对齐
 	useLayoutEffect(() => {
 		const row = li.current;
@@ -637,6 +649,7 @@ export function DoneRow({
 						</span>
 					) : (
 						<SeenKey
+							title={title}
 							small={small}
 							sealed={pressed || item.leaving === true}
 							onPress={press}
@@ -647,6 +660,7 @@ export function DoneRow({
 					<div className="px-3.5 pt-3 pb-3.5 sm:pr-4 sm:pl-[60px]">
 						<DoneBody
 							thread={thread}
+							preview={preview}
 							onSeen={press}
 							onArchive={() => onArchive(thread)}
 							onReplied={() =>

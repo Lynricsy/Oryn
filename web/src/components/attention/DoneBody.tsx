@@ -215,11 +215,14 @@ function Files({
 
 export function DoneBody({
 	thread,
+	preview,
 	onSeen,
 	onArchive,
 	onReplied,
 }: {
 	thread: Thread;
+	/** 没有记录时写完成通知的正文 */
+	preview: string | undefined;
 	onSeen: () => void;
 	onArchive: () => void;
 	onReplied: () => void;
@@ -231,7 +234,7 @@ export function DoneBody({
 	const replies = detail?.replies.filter((r) => r.text.trim()) ?? [];
 	return (
 		<div className="done-open flex min-w-0 flex-col gap-4">
-			{detail ? (
+			{detail !== undefined ? (
 				replies.length > 0 ? (
 					<div
 						data-done-reply=""
@@ -241,10 +244,14 @@ export function DoneBody({
 							<Markdown key={r.entryId} text={r.text} />
 						))}
 					</div>
+				) : !detail && preview ? (
+					<p className="m-0 whitespace-pre-wrap text-fg text-sm leading-relaxed">
+						{preview}
+					</p>
 				) : (
 					<p className="m-0 text-muted text-sm">
 						{t(
-							detail.outcome === "stopped"
+							detail?.outcome === "stopped"
 								? "inbox.done.silent"
 								: "inbox.done.noResult",
 						)}

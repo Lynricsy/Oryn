@@ -162,7 +162,7 @@ export function InboxPage(): ReactNode {
 	}, []);
 	const previews = useMemo(() => previewsOf(notifications), [notifications]);
 	useRealtimeThreadResultsSync();
-	const results = useThreadResults();
+	const { results, supported } = useThreadResults();
 	// 做完的一次只点开一条
 	const [opened, setOpened] = useState<string | null>(null);
 	const onSeen = useMarkSeen();
@@ -213,7 +213,7 @@ export function InboxPage(): ReactNode {
 			: intro
 				? enter()
 				: { className: arrived.has(key) ? "inbox-arrive" : "" };
-		if (item.state === "ready")
+		if (item.state === "ready" && supported)
 			return (
 				<DoneRow
 					key={key}
@@ -447,7 +447,7 @@ export function InboxPage(): ReactNode {
 											) : undefined
 										}
 									>
-										{g.state === "ready" ? (
+										{g.state === "ready" && supported ? (
 											<DoneGroups
 												items={g.items}
 												row={row}
@@ -463,7 +463,7 @@ export function InboxPage(): ReactNode {
 							: groupByProject(shown).map((g) => {
 									const p = projectOf(g.projectId);
 									const brief = briefDone(
-										g.items.filter((i) => i.state === "ready"),
+										g.items.filter((i) => i.state === "ready" && supported),
 									);
 									// 组内仍按状态排；做完的里面，写完整的在前
 									const lined = [...g.items].sort(
@@ -590,7 +590,7 @@ function InboxSummary({
 				data-inbox-filters=""
 				aria-label={t("inbox.filter")}
 				// 手机上一行横滑，两端渐隐盖在留白上；宽屏够放就不滑
-				className="relative -mx-4 -my-1 flex scroll-smooth items-center gap-1 overflow-x-auto px-4 py-1 [mask-image:linear-gradient(to_right,transparent,black_1rem,black_calc(100%-1.5rem),transparent)] [scrollbar-width:none] sm:mx-0 sm:flex-wrap sm:gap-1.5 sm:px-0 sm:[mask-image:none]"
+				className="relative -mx-4 -my-1 flex scroll-smooth items-center gap-1 overflow-x-auto px-4 py-1 [mask-image:linear-gradient(to_right,transparent,black_1rem,black_calc(100%-1rem),transparent)] [scrollbar-width:none] sm:mx-0 sm:flex-wrap sm:gap-1.5 sm:px-0 sm:[mask-image:none]"
 			>
 				<button
 					type="button"
@@ -717,8 +717,8 @@ function InboxRow({
 		parent && !isCoordinatorThread(parent)
 			? parseTitleCard(parent.title).text || t("thread.untitled")
 			: undefined;
-	// 出错的行可以就地清掉；运行中不该打断
-	const triage = state === "stopped";
+	// 出错的行可以就地清掉（旧控制面上做完的也是这一行）；运行中不该打断
+	const triage = state === "stopped" || state === "ready";
 	return (
 		// 动效类在外层 li（离开时它是单行 grid，0fr 收起高度）
 		<li

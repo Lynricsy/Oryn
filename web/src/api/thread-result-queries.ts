@@ -5,7 +5,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo } from "react";
 import { type RealtimeClient, realtime } from "../realtime/socket";
-import { api, type Schemas, unwrap } from "./client";
+import { ApiError, api, type Schemas, unwrap } from "./client";
 import { invalidateRealtime } from "./realtime-sync";
 
 export type ThreadResult = Schemas["ThreadResult"];
@@ -17,20 +17,35 @@ const NONE: ReadonlyMap<string, ThreadResult> = new Map();
 /** 几条线程差不多同时做完时只重取一次。 */
 const SETTLE_MS = 1000;
 
-/** 未看的线程各做了什么，按线程 id；没读到或没有记录的不在里面。 */
-export function useThreadResults(): ReadonlyMap<string, ThreadResult> {
+const noneIf404 = (e: unknown): null => {
+	if (e instanceof ApiError && e.status === 404) return null;
+	throw e;
+};
+
+/**
+ * 未看的线程各做了什么，按线程 id；没读到或没有记录的不在里面。
+ * 控制面还没有这个接口时 `supported` 为假，收件箱照旧版的样子显示。
+ */
+export function useThreadResults(): {
+	results: ReadonlyMap<string, ThreadResult>;
+	supported: boolean;
+} {
 	const { data } = useQuery({
 		queryKey: KEY,
-		queryFn: () => unwrap(api.GET("/api/v1/thread-results")),
+		queryFn: () => unwrap(api.GET("/api/v1/thread-results")).catch(noneIf404),
 	});
 	return useMemo(
-		() =>
-			data ? new Map(data.results.map((r) => [r.threadId, r] as const)) : NONE,
+		() => ({
+			results: data
+				? new Map(data.results.map((r) => [r.threadId, r] as const))
+				: NONE,
+			supported: data !== null,
+		}),
 		[data],
 	);
 }
 
-/** 一条线程的完整结论与改过的文件。 */
+/** 一条线程的完整结论与改过的文件；什么都没留下时是 null。 */
 export function useThreadResult(threadId: string) {
 	return useQuery({
 		queryKey: [...KEY, threadId],
@@ -39,7 +54,7 @@ export function useThreadResult(threadId: string) {
 				api.GET("/api/v1/threads/{id}/result", {
 					params: { path: { id: threadId } },
 				}),
-			),
+			).catch(noneIf404),
 	});
 }
 
