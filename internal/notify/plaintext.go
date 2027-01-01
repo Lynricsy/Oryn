@@ -58,6 +58,11 @@ func plainSummary(md string, maxRunes int) string {
 	return b.String()
 }
 
+// ResultExcerpt 把完成通知里的结论压成收件箱的一行。
+func ResultExcerpt(md string) string {
+	return strings.Join(strings.Fields(plainSummary(md, 400)), " ")
+}
+
 // Plain 把 agent 写的 Markdown 提问转成纯文本，不截断。
 func Plain(md string) string { return strings.Join(plainLines(md), "\n") }
 

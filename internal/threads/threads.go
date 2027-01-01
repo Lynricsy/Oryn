@@ -1129,6 +1129,9 @@ func (s *Service) patch(ctx context.Context, id string, p apigen.ThreadPatch, ma
 	if err == nil {
 		t.unread = m.Unread
 		t.archivedAt = m.ArchivedAt
+		if p.Unread != nil && !*p.Unread {
+			s.observer().Seen(id)
+		}
 		if back.item.first != nil {
 			s.finishArchivedFirstLocked(t, &back)
 			s.syncWaitingLocked(t)

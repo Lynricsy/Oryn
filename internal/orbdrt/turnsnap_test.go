@@ -53,6 +53,12 @@ func TestTurnSnapshotBarrier(t *testing.T) {
 			require.NotNil(t, res.Diff)
 			require.Contains(t, res.Diff.Patch, "\n-"+tc.from+"\n+"+tc.to+"\n")
 		}
+		q.Set("from", "first")
+		q.Set("turn", "steer")
+		span := snapshotDiffOf(t, o, q)
+		require.NotNil(t, span.Diff)
+		require.Contains(t, span.Diff.Patch, "\n-"+repo.initial+"\n+three\n")
+		q.Del("from")
 		q.Del("path")
 		for _, turn := range []string{"overrun", "late"} {
 			q.Set("turn", turn)
