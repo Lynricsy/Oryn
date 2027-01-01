@@ -649,6 +649,38 @@ func TestRenameDuringRefreshKeepsBinding(t *testing.T) {
 	e.settled("p")
 	e.skip(time.Minute)
 
+	check := func(name string) {
+		t.Helper()
+		q, ok, err := e.s.One(ctx, name, false)
+		require.NoError(t, err)
+		require.True(t, ok)
+		require.Len(t, q.Reading.Accounts, 1)
+		assert.Equal(t, key, q.Reading.Accounts[0].Key)
+		assert.Equal(t, bindings, q.Bindings)
+	}
+	q := renameDuringRefresh(t, e, r, func() { check("renamed") })
+	assert.Equal(t, bindings, q.Bindings)
+	assert.Len(t, q.Reading.Accounts, 1)
+	e.models(original)
+	check("p")
+}
+
+// 首次刷新还没有可随改名迁移的读数。新名暂时没有账号时，页面必须知道还要再查。
+func TestRenameDuringFirstRefreshKeepsChecking(t *testing.T) {
+	e, r := newEnv(t), newRelay(t)
+	e.models("providers:\n  p: {baseUrl: " + r.URL + "}\n")
+	q := renameDuringRefresh(t, e, r, nil)
+	require.Empty(t, q.Reading.Accounts)
+	require.True(t, q.Checking, "首读期间改名，不能以空账号结束轮询")
+	got := e.settled("renamed")
+	require.Len(t, got.Reading.Accounts, 1)
+	assert.Equal(t, "renamed", got.Reading.Accounts[0].Name)
+	assert.Equal(t, []hit{{"/v1/quotas", ""}, {"/v1/usage", ""}}, r.seen(), "同地址的读数应复用，不重复请求反代")
+}
+
+func renameDuringRefresh(t *testing.T, e *env, r *relay, beforeReply func()) apigen.RelayQuota {
+	t.Helper()
+	ctx := t.Context()
 	asked, release := make(chan struct{}), make(chan struct{})
 	unblock := sync.OnceFunc(func() { close(release) })
 	defer unblock()
@@ -673,26 +705,17 @@ func TestRenameDuringRefreshKeepsBinding(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("没有收到刷新请求")
 	}
+	r.say("/v1/usage", codexUsage)
 	e.models("providers:\n  renamed: {baseUrl: " + r.URL + "}\n")
 	e.s.Reconcile(ctx)
-	check := func(name string) {
-		t.Helper()
-		q, ok, err := e.s.One(ctx, name, false)
-		require.NoError(t, err)
-		require.True(t, ok)
-		require.Len(t, q.Reading.Accounts, 1)
-		assert.Equal(t, key, q.Reading.Accounts[0].Key)
-		assert.Equal(t, bindings, q.Bindings)
+	if beforeReply != nil {
+		beforeReply()
 	}
-	check("renamed")
 	unblock()
 	require.NoError(t, <-done)
 	require.Len(t, refreshed.Providers, 1)
-	assert.Equal(t, "renamed", refreshed.Providers[0].Provider)
-	assert.Equal(t, bindings, refreshed.Providers[0].Bindings)
-	assert.Len(t, refreshed.Providers[0].Reading.Accounts, 1)
-	e.models(original)
-	check("p")
+	require.Equal(t, "renamed", refreshed.Providers[0].Provider)
+	return refreshed.Providers[0]
 }
 
 // 自己写接口的人改一次试一次：改好以后马上再试，要看到新的结果。

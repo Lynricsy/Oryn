@@ -252,14 +252,6 @@ func (s *Service) One(ctx context.Context, key string, refresh bool) (q apigen.R
 	return q, configured, err
 }
 
-type checkMode int
-
-const (
-	cachedOnly checkMode = iota // 等待主动刷新后只读结果
-	background
-	requested
-)
-
 type snapshot struct {
 	providers map[string]provider
 	rows      map[string]db.RelayQuota
@@ -267,7 +259,7 @@ type snapshot struct {
 }
 
 // 读数和检查状态必须来自同一时刻。否则后台可能在组装列表时完成，页面拿到旧的空读数却不再轮询。
-func (s *Service) snapshot(ctx context.Context, only *string, check checkMode) (snapshot, bool, error) {
+func (s *Service) snapshot(ctx context.Context, only *string, refresh bool) (snapshot, bool, error) {
 	s.saveMu.Lock()
 	defer s.saveMu.Unlock()
 	ps, err := s.providers(ctx)
@@ -289,7 +281,7 @@ func (s *Service) snapshot(ctx context.Context, only *string, check checkMode) (
 			delete(ps, key)
 			continue
 		}
-		if check != cachedOnly && s.due(p, rows[key], check == requested) {
+		if s.due(p, rows[key], refresh) {
 			s.start(p)
 		}
 		if ch := s.flights[key]; ch != nil {
@@ -301,11 +293,7 @@ func (s *Service) snapshot(ctx context.Context, only *string, check checkMode) (
 
 func (s *Service) list(ctx context.Context, only *string, refresh bool) (apigen.RelayQuotaList, bool, error) {
 	out := apigen.RelayQuotaList{Providers: []apigen.RelayQuota{}}
-	check := background
-	if refresh {
-		check = requested
-	}
-	snap, configured, err := s.snapshot(ctx, only, check)
+	snap, configured, err := s.snapshot(ctx, only, refresh)
 	if err != nil || !configured {
 		return out, configured, err
 	}
@@ -317,8 +305,8 @@ func (s *Service) list(ctx context.Context, only *string, refresh bool) (apigen.
 				return out, true, ctx.Err()
 			}
 		}
-		// 等待期间可能已改名。重新按当前配置读快照，不按旧名拼空行，也不再发请求。
-		snap, configured, err = s.snapshot(ctx, only, cachedOnly)
+		// 等待期间可能已改名。按普通列表再取快照：刚读完的不重读，没有读数的新名在后台查。
+		snap, configured, err = s.snapshot(ctx, only, false)
 		if err != nil || !configured {
 			return out, configured, err
 		}
