@@ -2554,6 +2554,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/thread-results": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 做完、还没看的线程各做了什么
+         * @description 收件箱「做完的」一次取回：空闲、未读、没归档的工作线程，每条最近一次做完的摘要，新的在前，最多 500 条。
+         *     不唤醒环境，不读对话条目。没有记录的线程（上线前做完的、刚做完还没记好的）不在列表里。
+         */
+        get: operations["listThreadResults"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/threads/{id}/result": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 最近一次做完的完整结论与改过的文件
+         * @description 不唤醒环境。有记录时按记录取，线程又开始跑了也照给；没有记录而线程空闲时从当前分支取最后一轮的答复，不带 `changes` 与 `files`。
+         *     两样都没有（从没做完过、正在跑、不是工作线程）→ 404 `no_result`。
+         */
+        get: operations["getThreadResult"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/threads/{id}/checks": {
         parameters: {
             query?: never;
@@ -6343,6 +6387,61 @@ export interface paths {
          * @description 权限与错误码同 `answerOwnerQuestion`。协调者会收到「主人忽略了，没有答案」。
          */
         post: operations["dismissOwnerQuestion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/held-answers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 暂存的回答与最近的结局
+         * @description 还没送出的（`held`、`sending`）全部都列，另带 24 小时内的结局，新的在前，最多 200 条。不含答案内容。
+         *     客户端启动与 WS 每次重新 open 后取一次，其间靠 `held_answer.changed` 更新。
+         */
+        get: operations["listHeldAnswers"];
+        put?: never;
+        /**
+         * 回答一个提问，3 秒后送出，其间能撤回
+         * @description 只收主人本人的网页会话或设备，助手、访问令牌与恢复会话 → 403 `forbidden`。返回时答案已经加密落库，客户端断线、退出都照常送出。
+         *     同一个 `key` 重复提交返回原来那一条，不重新计时，也不看内容。
+         *
+         *     - 提问不存在 → 404 `not_found`；内容不合法与直接作答的接口相同（400 `invalid_request` / `invalid_option` / `invalid_text`）。
+         *     - 已经有另一个 `key` 的回答在等着送出 → 409 `answer_held`。
+         *     - 已在别处答过 → 409 `input_resolved`（提问卡是 `question_answered` 等，见 `answerOwnerQuestion`）；已过期 → 409 `input_expired` / `question_expired`。
+         *     - 审批、确认、带密钥或密码的回答 → 422 `not_undoable`：什么都没存，客户端改走直接作答。
+         *     - 自带时限的提问、5 秒内过期的提问卡：不等，当场送出，返回时 `state` 已是结局。
+         */
+        post: operations["holdAnswer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/held-answers/{id}/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["HeldAnswerIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 撤回还没送出的回答
+         * @description 权限同 `holdAnswer`。总是返回这一条现在的样子，成不成看 `state`：`undone` 撤回了（重复撤回也是它），
+         *     `sending` / `sent` 已经晚了，`failed` 没送出去。不存在或已清理 → 404 `not_found`。
+         */
+        post: operations["undoHeldAnswer"];
         delete?: never;
         options?: never;
         head?: never;
@@ -12705,6 +12804,8 @@ export interface components {
         BrowserProxyId: string;
         /** @description `oqs_<ulid>` */
         OwnerQuestionId: string;
+        /** @description `hla_<ulid>` */
+        HeldAnswerId: string;
         /** @description `spc_<ulid>`（M9） */
         SpaceId: string;
         /** @description `sch_<ulid>`（M9） */
@@ -20891,6 +20992,127 @@ export interface components {
         OwnerQuestionList: {
             questions: components["schemas"]["OwnerQuestion"][];
         };
+        /** @description `notification`、`ui`、`question` 恰好给一个，说的是答哪一个提问 */
+        HoldAnswerRequest: {
+            /** @description 客户端给这一次作答取的幂等键；撤回后再答要换新的 */
+            key: string;
+            /** @description 收件箱按通知作答，规则同 `answerNotification`（`option` 与 `text` 恰好给一个） */
+            notification?: {
+                id: components["schemas"]["NotificationId"];
+                option?: number;
+                text?: string;
+            };
+            /** @description 按线程里的请求作答（几题连着问、表单），规则同 WS 的 `ui.response` */
+            ui?: {
+                threadId: components["schemas"]["ThreadId"];
+                /** @description 完整的 `extension_ui_response` 帧，不超过 64 KiB */
+                response: {
+                    [key: string]: unknown;
+                };
+            };
+            /** @description 协调者与 Bot 的提问卡，规则同 `answerOwnerQuestion` */
+            question?: {
+                id: components["schemas"]["OwnerQuestionId"];
+                threadId: components["schemas"]["ThreadId"];
+                selected?: number[];
+                text?: string;
+            };
+        };
+        /**
+         * @description `held` 存好了，还能撤回；`sending` 正在交给 agent，撤不回；结局：`sent` 对方收下了，`undone` 撤回了，`failed` 没送出去
+         * @enum {string}
+         */
+        HeldAnswerState: "held" | "sending" | "sent" | "undone" | "failed";
+        /**
+         * @description 没送出去的缘由：`expired` 提问过期或 agent 不等了；`stopped` 那条线程停了或归档了；`withdrawn` 提问的人自己撤回了；
+         *     `answered` 在别处答过了；`undelivered` 确定没送到，提问还在，可以再答；`unconfirmed` 送了但不知道收没收下
+         * @enum {string}
+         */
+        HeldAnswerReason: "expired" | "stopped" | "withdrawn" | "answered" | "undelivered" | "unconfirmed";
+        /** @description 一条暂存的回答，不含内容 */
+        HeldAnswer: {
+            id: components["schemas"]["HeldAnswerId"];
+            /** @description 提交时的幂等键；客户端据此认出是不是自己答的 */
+            key: string;
+            threadId: components["schemas"]["ThreadId"];
+            /** @description 提问在线程里的请求 id；提问卡是 `oqs_…` */
+            requestId: string;
+            notificationId?: components["schemas"]["NotificationId"];
+            state: components["schemas"]["HeldAnswerState"];
+            reason?: components["schemas"]["HeldAnswerReason"];
+            heldAt: components["schemas"]["TimestampMs"];
+            sendAt: components["schemas"]["TimestampMs"];
+            /** @description 发出这份应答时还剩多少毫秒能撤回；倒计时用它，不拿 `sendAt` 和本机时钟比。不是 `held` 时为 0 */
+            remainingMs: number;
+            settledAt?: components["schemas"]["TimestampMs"];
+        };
+        HeldAnswerList: {
+            answers: components["schemas"]["HeldAnswer"][];
+        };
+        /**
+         * @description `completed` 自己做完；`stopped` 做到一半被停下
+         * @enum {string}
+         */
+        ThreadResultOutcome: "completed" | "stopped";
+        /** @description 这次活动的净改动，主仓库与关联仓库合计；没改文件时三项都是 0 */
+        ThreadResultChanges: {
+            files: number;
+            /** @description 新增行数；二进制与过大的文件不计 */
+            additions: number;
+            deletions: number;
+            /** @description 某个仓库改动的文件多到列不全，三项都是下限；否则省略 */
+            atLeast?: boolean;
+        };
+        ThreadResult: {
+            threadId: components["schemas"]["ThreadId"];
+            outcome: components["schemas"]["ThreadResultOutcome"];
+            finishedAt: components["schemas"]["TimestampMs"];
+            /** @description 结论开头的纯文本（去掉 Markdown 标记、压成一段，最多 400 字符）；没说话就停下的为空串 */
+            excerpt: string;
+            changes?: components["schemas"]["ThreadResultChanges"];
+            /** @description 还在取改动。为假而没有 `changes` 就是取不到，界面不留空位、不写「未知」 */
+            changesPending: boolean;
+        };
+        ThreadResultList: {
+            results: components["schemas"]["ThreadResult"][];
+        };
+        ThreadResultReply: {
+            entryId: string;
+            /** @description Markdown 原文，不截断 */
+            text: string;
+            /** @description 结论之后的补充（如顾问提醒后追加的一句） */
+            supplement: boolean;
+        };
+        ThreadResultFile: {
+            /** @description 关联仓库的挂载名；主仓库省略 */
+            mount?: string;
+            /** @description 仓库内相对路径 */
+            path: string;
+            oldPath?: string;
+            /** @enum {string} */
+            status: "added" | "modified" | "deleted" | "renamed" | "copied" | "typechange";
+            additions?: number;
+            deletions?: number;
+            binary: boolean;
+        };
+        ThreadResultDetail: {
+            threadId: components["schemas"]["ThreadId"];
+            outcome: components["schemas"]["ThreadResultOutcome"];
+            /** @description 没有记录、从对话里现取的省略 */
+            finishedAt?: components["schemas"]["TimestampMs"];
+            /** @description 这次活动里说完的答复，按时间顺序，全文 */
+            replies: components["schemas"]["ThreadResultReply"][];
+            changes?: components["schemas"]["ThreadResultChanges"];
+            /** @description 同 `ThreadResult` */
+            changesPending: boolean;
+            /** @description 改过的文件，主仓库在前，仓库内按路径排；最多 500 个，少于 `changes.files` 就是没存全。取不到改动时省略 */
+            files?: components["schemas"]["ThreadResultFile"][];
+            /** @description 环境醒着时看某个文件的具体改动：`getOrbGitSnapshotDiff` 的 `from` 与 `turn`。`from` 与 `to` 相同时不必带 `from` */
+            range?: {
+                from: string;
+                to: string;
+            };
+        };
         OwnerQuestionAnswer: {
             threadId: components["schemas"]["ThreadId"];
             /** @description 选中项的下标 */
@@ -23628,7 +23850,7 @@ export interface components {
             roomId: components["schemas"]["RoomId"];
         };
         /** @description 服务端 → 客户端 WS 消息 */
-        WsServerMessage: components["schemas"]["WsServerIndex"] | components["schemas"]["WsServerIndexPatch"] | components["schemas"]["WsServerThreadSnapshot"] | components["schemas"]["WsServerEntries"] | components["schemas"]["WsServerFrame"] | components["schemas"]["WsServerRes"] | components["schemas"]["WsServerUiResolved"] | components["schemas"]["WsServerLiveReset"] | components["schemas"]["WsServerTranscriptReset"] | components["schemas"]["WsServerPlanResolved"] | components["schemas"]["WsServerAgentWaiting"] | components["schemas"]["WsServerAgentStatus"] | components["schemas"]["WsServerAgentTurn"] | components["schemas"]["WsServerStopTicket"] | components["schemas"]["WsServerOrb"] | components["schemas"]["WsServerError"] | components["schemas"]["WsServerPong"] | components["schemas"]["WsServerTermLagged"] | components["schemas"]["WsServerTermResized"] | components["schemas"]["WsServerUiOpen"] | components["schemas"]["WsServerNotification"] | components["schemas"]["WsServerNotificationsRead"] | components["schemas"]["WsServerNotificationsResolved"] | components["schemas"]["WsServerSchedulesChanged"] | components["schemas"]["WsServerGitHubChanged"] | components["schemas"]["WsServerSshChanged"] | components["schemas"]["WsServerComposerChanged"] | components["schemas"]["WsServerComposerDraft"] | components["schemas"]["WsServerAssistantIdentityChanged"] | components["schemas"]["WsServerAssistantGateChanged"] | components["schemas"]["WsServerBotsChanged"] | components["schemas"]["WsServerCharactersChanged"] | components["schemas"]["WsServerAttentionChanged"] | components["schemas"]["WsServerRoomsChanged"] | components["schemas"]["WsServerRoomMessage"] | components["schemas"]["WsServerBoxesChanged"] | components["schemas"]["WsServerSandboxesChanged"] | components["schemas"]["WsServerProjectRepoChanged"] | components["schemas"]["WsServerProjectTodosChanged"] | components["schemas"]["WsServerSpaceNotesChanged"] | components["schemas"]["WsServerOwnerQuestionsChanged"] | components["schemas"]["WsServerProjectLinksChanged"] | components["schemas"]["WsServerWorkItemsChanged"] | components["schemas"]["WsServerMainTurnTitle"] | components["schemas"]["WsServerArtifactsChanged"] | components["schemas"]["WsServerArtifactVersion"] | components["schemas"]["WsServerArtifactActivity"] | components["schemas"]["WsServerArtifactComments"] | components["schemas"]["WsServerArtifactCanvas"] | components["schemas"]["WsServerArtifactConsent"] | components["schemas"]["WsServerBrowserRelayState"] | components["schemas"]["WsServerBrowserRelayClients"];
+        WsServerMessage: components["schemas"]["WsServerIndex"] | components["schemas"]["WsServerIndexPatch"] | components["schemas"]["WsServerThreadSnapshot"] | components["schemas"]["WsServerEntries"] | components["schemas"]["WsServerFrame"] | components["schemas"]["WsServerRes"] | components["schemas"]["WsServerUiResolved"] | components["schemas"]["WsServerLiveReset"] | components["schemas"]["WsServerTranscriptReset"] | components["schemas"]["WsServerPlanResolved"] | components["schemas"]["WsServerAgentWaiting"] | components["schemas"]["WsServerAgentStatus"] | components["schemas"]["WsServerAgentTurn"] | components["schemas"]["WsServerStopTicket"] | components["schemas"]["WsServerOrb"] | components["schemas"]["WsServerError"] | components["schemas"]["WsServerPong"] | components["schemas"]["WsServerTermLagged"] | components["schemas"]["WsServerTermResized"] | components["schemas"]["WsServerUiOpen"] | components["schemas"]["WsServerNotification"] | components["schemas"]["WsServerNotificationsRead"] | components["schemas"]["WsServerNotificationsResolved"] | components["schemas"]["WsServerSchedulesChanged"] | components["schemas"]["WsServerGitHubChanged"] | components["schemas"]["WsServerSshChanged"] | components["schemas"]["WsServerComposerChanged"] | components["schemas"]["WsServerComposerDraft"] | components["schemas"]["WsServerAssistantIdentityChanged"] | components["schemas"]["WsServerAssistantGateChanged"] | components["schemas"]["WsServerBotsChanged"] | components["schemas"]["WsServerCharactersChanged"] | components["schemas"]["WsServerAttentionChanged"] | components["schemas"]["WsServerRoomsChanged"] | components["schemas"]["WsServerRoomMessage"] | components["schemas"]["WsServerBoxesChanged"] | components["schemas"]["WsServerSandboxesChanged"] | components["schemas"]["WsServerProjectRepoChanged"] | components["schemas"]["WsServerProjectTodosChanged"] | components["schemas"]["WsServerSpaceNotesChanged"] | components["schemas"]["WsServerOwnerQuestionsChanged"] | components["schemas"]["WsServerHeldAnswerChanged"] | components["schemas"]["WsServerThreadResultChanged"] | components["schemas"]["WsServerProjectLinksChanged"] | components["schemas"]["WsServerWorkItemsChanged"] | components["schemas"]["WsServerMainTurnTitle"] | components["schemas"]["WsServerArtifactsChanged"] | components["schemas"]["WsServerArtifactVersion"] | components["schemas"]["WsServerArtifactActivity"] | components["schemas"]["WsServerArtifactComments"] | components["schemas"]["WsServerArtifactCanvas"] | components["schemas"]["WsServerArtifactConsent"] | components["schemas"]["WsServerBrowserRelayState"] | components["schemas"]["WsServerBrowserRelayClients"];
         /** @description 线程摘要全量（连接建立后首条） */
         WsServerIndex: {
             /**
@@ -24158,6 +24380,24 @@ export interface components {
              * @enum {string}
              */
             type: "owner_questions.changed";
+            threadId: components["schemas"]["ThreadId"];
+        };
+        /** @description 一条暂存的回答变了（存好、正在送、送到、撤回、没送出去）；发给全部私有连接，不发给分享的观众。WS 每次重新 open 后用 `listHeldAnswers` 对一次 */
+        WsServerHeldAnswerChanged: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "held_answer.changed";
+            answer: components["schemas"]["HeldAnswer"];
+        };
+        /** @description 某条线程最近一次做完的记录变了（记下结论、取到改动、作废）；发给全部私有连接。客户端让摘要列表失效（合并 1 秒内的），WS 每次重新 open 后失效一次 */
+        WsServerThreadResultChanged: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "thread_result.changed";
             threadId: components["schemas"]["ThreadId"];
         };
         /** @description M53：项目的关联变了（新建、修改、删除）；关联两端的项目各发一条，发给全部私有连接。客户端让该项目的关联查询失效，WS 每次重新 open 后整体失效一次 */
@@ -26615,6 +26855,7 @@ export interface components {
         OrbDesktopWindowIdPath: components["schemas"]["OrbDesktopWindowId"];
         OrbDesktopWindowActionPath: components["schemas"]["OrbDesktopWindowAction"];
         OwnerQuestionIdPath: components["schemas"]["OwnerQuestionId"];
+        HeldAnswerIdPath: components["schemas"]["HeldAnswerId"];
         SpaceIdPath: components["schemas"]["SpaceId"];
         ScheduleIdPath: components["schemas"]["ScheduleId"];
         GitHubIdentitySlotPath: components["schemas"]["GitHubIdentitySlot"];
@@ -30239,6 +30480,50 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    listThreadResults: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 摘要 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThreadResultList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getThreadResult: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 结论与改动 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThreadResultDetail"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     listThreadChecks: {
         parameters: {
             query?: never;
@@ -31430,6 +31715,11 @@ export interface operations {
                 mount?: components["parameters"]["GitMountQuery"];
                 /** @description 本轮首条用户消息的 entryId */
                 turn: string;
+                /**
+                 * @description 从更早的哪一轮算起（那一轮首条用户消息的 entryId），比较它的起拍树与 `turn` 的收拍树；省略 = 只看 `turn` 这一轮。
+                 *     排在 `turn` 之后 → 400。需要 orbd 有 hello 特性 `snapshot-range`，没有 → 409 `orb_too_old`
+                 */
+                from?: string;
                 /** @description 仓库内相对路径；省略时列出改动文件，提供时返回该文件的 diff */
                 path?: string;
                 /** @description 重命名 / 复制前的路径（`GitFileChange.oldPath`） */
@@ -35752,6 +36042,75 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listHeldAnswers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 暂存的回答 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HeldAnswerList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    holdAnswer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HoldAnswerRequest"];
+            };
+        };
+        responses: {
+            /** @description 已存好（或同一个 `key` 的原来那一条） */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HeldAnswer"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    undoHeldAnswer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["HeldAnswerIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 这一条现在的样子 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HeldAnswer"];
+                };
             };
             default: components["responses"]["Error"];
         };
