@@ -417,6 +417,51 @@ test("没有结论的照常列出；结论晚几秒到，行不长高，下面�
 	await expect(row("升级编辑器组件").getByRole("alert")).toHaveCount(0);
 });
 
+test("对话重发时结论暂时取不到：行不变样，点开看着的字也还在", async ({
+	page,
+}) => {
+	await page.addInitScript(() => localStorage.setItem("oryn.debug", "1"));
+	const [a] = await open(page);
+	await toggle(page, a).click();
+	const reply = page.locator("[data-done-reply] .md");
+	await expect(reply).toBeVisible();
+	const resend = (on: boolean) =>
+		page.evaluate((on) => {
+			const { threadResults } = (
+				globalThis as unknown as {
+					__orynMock: {
+						threadResults: { withdraw(): void; release(): void };
+					};
+				}
+			).__orynMock;
+			if (on) threadResults.withdraw();
+			else threadResults.release();
+		}, on);
+	const look = () =>
+		page
+			.locator("[data-done-row]")
+			.evaluateAll((els) =>
+				els.map(
+					(e) =>
+						`${Math.round(e.getBoundingClientRect().top)} ${e.textContent}`,
+				),
+			);
+	await page.waitForTimeout(600);
+	const before = await look();
+	await resend(true);
+	// 一秒后合并着重取
+	for (let i = 0; i < 8; i++) {
+		await page.waitForTimeout(250);
+		expect(await look()).toEqual(before);
+	}
+	await resend(false);
+	for (let i = 0; i < 8; i++) {
+		await page.waitForTimeout(250);
+		expect(await look()).toEqual(before);
+	}
+	await expect(reply).toBeVisible();
+});
+
 test.describe("长按一条", () => {
 	const sheet = (page: Page) => page.locator(".float-sheet");
 	const item = (page: Page, name: string) =>

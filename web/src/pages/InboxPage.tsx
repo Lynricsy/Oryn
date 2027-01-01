@@ -4,6 +4,7 @@ import {
 	type ReactNode,
 	useEffect,
 	useMemo,
+	useRef,
 	useState,
 } from "react";
 import { useTranslation } from "react-i18next";
@@ -13,6 +14,7 @@ import type { Project, Thread, ThreadState } from "../api/client";
 import { useOwnerQuestionsQuery } from "../api/owner-question-queries";
 import { useProjects } from "../api/queries";
 import {
+	type ThreadResult,
 	useRealtimeThreadResultsSync,
 	useThreadResults,
 } from "../api/thread-result-queries";
@@ -51,7 +53,7 @@ import { LoadError, Skeleton } from "../components/ui/QueryState";
 import { diskLowTitle } from "../lib/attention";
 import { workThreadPath } from "../lib/bots";
 import { useContextTarget } from "../lib/context-menu/registry";
-import { heldWhy, keepOrder, needsLook } from "../lib/done-work";
+import { heldWhy, keepOrder, needsLook, sameRound } from "../lib/done-work";
 import { formatRelative } from "../lib/format";
 import {
 	activityOf,
@@ -208,6 +210,8 @@ export function InboxPage(): ReactNode {
 		});
 	};
 	const { results, supported, pending: resultsPending } = useThreadResults();
+	// 显示过的结论：同一轮里暂时取不到时接着显示
+	const seenResults = useRef(new Map<string, ThreadResult>());
 	// 做完的一次只点开一条。点开时记下当时的样子：开着的不因为别处的变动换位置或被收走
 	const [opened, setOpened] = useState<Opened | null>(null);
 	const items = useMemo(
@@ -318,6 +322,15 @@ export function InboxPage(): ReactNode {
 					style: { "--i": order++ } as CSSProperties,
 				}
 			: { className: "" };
+	const resultOf = (thread: Thread): ThreadResult | undefined => {
+		const r = results.get(thread.id);
+		if (r) {
+			seenResults.current.set(thread.id, r);
+			return r;
+		}
+		const last = seenResults.current.get(thread.id);
+		return last && sameRound(last, thread) ? last : undefined;
+	};
 	const row = (item: LiveItem, brief = false, when?: string) => {
 		const key = itemKey(item);
 		const motion = item.leaving
@@ -333,7 +346,7 @@ export function InboxPage(): ReactNode {
 					brief={brief}
 					when={when}
 					motion={motion}
-					result={results.get(item.thread.id)}
+					result={resultOf(item.thread)}
 					preview={previewOf(item, previews, t)}
 					project={manyProjects ? projectOf(item.thread.projectId) : undefined}
 					showFrom={groupBy === "project"}

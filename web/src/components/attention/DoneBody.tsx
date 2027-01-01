@@ -18,7 +18,12 @@ import {
 	useThreadResult,
 } from "../../api/thread-result-queries";
 import { workThreadPath } from "../../lib/bots";
-import { canArchive, type HeldWhy, leftOpen } from "../../lib/done-work";
+import {
+	canArchive,
+	type HeldWhy,
+	leftOpen,
+	sameRound,
+} from "../../lib/done-work";
 import { useWorkerSubscription } from "../assistant/WorkerAsk";
 import { Bar, WorkerAppend } from "../assistant/worker-parts";
 import { Preview } from "../changes/TurnChangesCard";
@@ -377,8 +382,10 @@ export function DoneBody({
 	useEffect(() => {
 		if (query.data) kept.current = query.data;
 	}, [query.data]);
+	const last = kept.current;
 	const detail =
-		query.data ?? (held && kept.current ? kept.current : query.data);
+		query.data ??
+		(last && (held || sameRound(last, thread)) ? last : query.data);
 	// 没有这次的记录才看完成通知；有记录时通知里可能是上一轮的话
 	const said = result ? result.excerpt : preview;
 	const waiting = result?.excerpt ? (

@@ -512,6 +512,7 @@ export class MockThreadResults {
 	private readonly threads: Map<string, Thread>;
 	private readonly host: Host;
 	private late: Result[] = [];
+	private resending = false;
 
 	constructor(threads: Map<string, Thread>, host: Host) {
 		this.threads = threads;
@@ -529,8 +530,17 @@ export class MockThreadResults {
 		if (rows) this.seed(rows, host);
 	}
 
+	/** 对话文件整份重发：结论暂时取不到，`release()` 以后再出来。 */
+	withdraw(): void {
+		this.resending = true;
+		this.late.push(...this.results.values());
+		this.results.clear();
+		for (const r of this.late) this.host.changed(r.threadId);
+	}
+
 	/** 还在路上的结论到了。 */
 	release(): void {
+		this.resending = false;
 		for (const r of this.late.splice(0)) {
 			this.results.set(r.threadId, r);
 			this.host.changed(r.threadId);
@@ -715,7 +725,7 @@ export class MockThreadResults {
 		const id = /^threads\/([^/]+)\/result$/.exec(p)?.[1];
 		if (!id) return null;
 		const detail = this.details.get(id);
-		return detail
+		return detail && !this.resending
 			? Response.json(detail)
 			: Response.json(
 					{ code: "no_result", message: "no_result" },
