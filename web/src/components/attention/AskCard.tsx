@@ -3,6 +3,7 @@
  * 头像那行、后果那句和按钮一直露着，只滚中间。内容见 `lib/ask-view.ts`。
  */
 import {
+	type MouseEvent,
 	type ReactNode,
 	type RefObject,
 	useLayoutEffect,
@@ -33,6 +34,7 @@ import { AskProse, AskScope } from "../thread/AskRich";
 import { WorkspaceDeletionNote } from "../thread/WorkspaceDeletionNote";
 import { Icon, type IconName } from "../ui/icons";
 import { Button, ErrorText } from "../ui/primitives";
+import { SETTLE_MS } from "../ui/twice";
 import { type AskAnswerSend, AskQuestions, AskText } from "./AskAnswer";
 import { AskExhibit } from "./AskExhibit";
 import { ASK_BUTTON, AskKey, AskVerdict } from "./AskVerdict";
@@ -105,6 +107,34 @@ export function AskSettled({
 	);
 }
 
+/**
+ * 卡还是这张，答法变了（服务端晚一步才认出这是提问，「打开对话」换成选项）：刚换上的 {@link SETTLE_MS} 内不接点击，
+ * 本来要点「打开对话」的那一下不能算成作答。
+ */
+function useSwap(
+	card: RefObject<HTMLElement | null>,
+	kind: string,
+	onSwap: ((card: HTMLElement, by: number) => void) | undefined,
+): (e: MouseEvent) => void {
+	const at = useRef(Number.NEGATIVE_INFINITY);
+	const last = useRef({ kind, height: 0 });
+	// 每次提交都记下高度，换的那一次才知道高了多少
+	useLayoutEffect(() => {
+		const el = card.current;
+		if (!el) return;
+		const before = last.current;
+		last.current = { kind, height: el.offsetHeight };
+		if (before.kind === kind) return;
+		at.current = performance.now();
+		onSwap?.(el, last.current.height - before.height);
+	});
+	return (e) => {
+		if (performance.now() - at.current >= SETTLE_MS) return;
+		e.preventDefault();
+		e.stopPropagation();
+	};
+}
+
 export function AskCard({
 	entry,
 	now,
@@ -118,6 +148,7 @@ export function AskCard({
 	onHeld,
 	onOpen,
 	onLater,
+	onSwap,
 }: {
 	entry: WaitingEntry;
 	/** 等待时长的基准（分钟钟） */
@@ -141,6 +172,8 @@ export function AskCard({
 	onOpen?: (href: string) => void;
 	/** 首页放不下的：点开弹窗再答 */
 	onLater?: () => void;
+	/** 在原处换了答法，高了多少（见 {@link useSwap}） */
+	onSwap?: (card: HTMLElement, by: number) => void;
 }): ReactNode {
 	const { t } = useTranslation();
 	const view = useMemo(() => askViewOf(entry, t, now), [entry, t, now]);
@@ -181,8 +214,12 @@ export function AskCard({
 	const later = onLater && !fitsHome(view) ? onLater : undefined;
 	const line = askLine(view);
 	const wipe = view.exhibits.find((e) => e.is === "wipe")?.wipe;
+	const card = useRef<HTMLElement>(null);
+	const swap = useSwap(card, ask.is, onSwap);
 	return (
 		<article
+			ref={card}
+			onClickCapture={swap}
 			data-ask-card={entry.key}
 			data-where={where}
 			data-full={full ? "" : undefined}

@@ -597,6 +597,11 @@ export function QuickAnswerOverlay({
 											}
 										: {})}
 									onOpen={leave}
+									onSwap={() => {
+										// 焦点在换掉的那个按钮上时会落空，按键就没人接了
+										if (document.activeElement === document.body)
+											ref.current?.focus({ preventScroll: true });
+									}}
 									onHeld={() => {
 										setHeld({ card: shown, text: "", stored: true });
 										// 选项不能点了，焦点留在弹窗上，按键才接得住

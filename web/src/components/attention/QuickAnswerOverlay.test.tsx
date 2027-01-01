@@ -21,6 +21,7 @@ import { formatDateTime } from "../../lib/format";
 import { installEditTracking, leaveThen } from "../../lib/leave-page";
 import type { ExtensionUiRequestOf } from "../../omp/types";
 import { realtime } from "../../realtime/socket";
+import { clearAskDrafts } from "../../state/ask-drafts";
 import { clearHeldAnswers } from "../../state/held-answers";
 import { notificationsStore } from "../../state/notifications";
 import { indexStore } from "../../state/stores";
@@ -179,6 +180,7 @@ afterEach(() => {
 	answerGate = null;
 	held = null;
 	clearHeldAnswers();
+	clearAskDrafts();
 	resolved = false;
 	indexStore.getState().setAll([], 0);
 	notificationsStore.setState({ items: [], unread: 0, toasts: [] });
@@ -294,6 +296,48 @@ describe("快答浮层", () => {
 		press("1");
 		await settle();
 		expect(answers).toEqual(["n-a"]);
+	});
+
+	it("服务端晚一步才认出是提问：原处从「打开对话」换成选项，焦点不丢；刚换上的不接点击", async () => {
+		const full = { ...input("n-a", "a", 20), readAt: undefined };
+		const { quickAnswer: _q, readAt: _r, ...bare } = full;
+		notificationsStore.setState({ items: [bare], loaded: true, unread: 1 });
+		mount();
+		act(() => openQuickAnswer());
+		const go = within(dialog()).getByRole("button", { name: /打开对话/ });
+		go.focus();
+		act(() =>
+			notificationsStore.getState().onNotification({
+				...bare,
+				quickAnswer: full.quickAnswer,
+			}),
+		);
+		expect(card()?.getAttribute("data-quick-card")).toBe("thread:a");
+		expect(option()).toBeVisible();
+		expect(dialog()).toHaveFocus();
+		// 本来要点「打开对话」的那一下、那一下回车
+		tap(option());
+		press("1");
+		await settle();
+		expect(answers).toEqual([]);
+		ripe();
+		press("1");
+		await waitFor(() => expect(answers).toEqual(["n-a"]));
+	});
+
+	it("同一条内容没变又来一次：写到一半的字、焦点都在", () => {
+		const n = input("n-a", "a", 20);
+		notificationsStore.setState({ items: [n], loaded: true });
+		mount();
+		act(() => openQuickAnswer());
+		fireEvent.click(screen.getByRole("button", { name: "说别的" }));
+		const box = within(dialog()).getByRole("textbox");
+		box.focus();
+		fireEvent.change(box, { target: { value: "写到一半" } });
+		act(() => notificationsStore.getState().onNotification({ ...n }));
+		expect(within(dialog()).getByRole("textbox")).toBe(box);
+		expect(box).toHaveFocus();
+		expect(box).toHaveValue("写到一半");
 	});
 
 	it("连答两件：外沿那条是刚答的；撤回它就回到那件，再前一件还来得及就轮到它", async () => {

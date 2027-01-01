@@ -193,6 +193,21 @@ export function AskList({
 	);
 }
 
+/** 上面那张卡在原处变高时，正在写的、鼠标或手指底下的那一处留在原位：把多出来的滚上去。 */
+function keepPlace(card: HTMLElement, by: number): void {
+	const typing = document.activeElement;
+	const at = typing?.matches("textarea, input")
+		? typing
+		: [...document.querySelectorAll(":hover")].at(-1);
+	const below = Node.DOCUMENT_POSITION_FOLLOWING;
+	if (!at || card.contains(at)) return;
+	if (!(card.compareDocumentPosition(at) & below)) return;
+	let pane = card.parentElement;
+	while (pane && !/auto|scroll/.test(getComputedStyle(pane).overflowY))
+		pane = pane.parentElement;
+	if (pane?.contains(at)) pane.scrollTop += by;
+}
+
 /** 一张卡；答了还没送到、没送出去的缩成一行。 */
 function AskItem({
 	entry,
@@ -238,6 +253,7 @@ function AskItem({
 					where={where}
 					settled={settled.get(id)?.text}
 					lost={!waiting.has(id) && again.has(id)}
+					onSwap={keepPlace}
 					onSending={(on) => (on ? hold(entry) : release(entry))}
 					onHeld={() => release(entry)}
 					onSettled={(text, elsewhere) => {

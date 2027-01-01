@@ -139,6 +139,79 @@ test("旧服务端：直接送，从头到尾没有「撤回」", async ({ page 
 	await expect(page.locator("html")).not.toHaveAttribute("data-saw-undo");
 });
 
+/** 让某条通知先没有选项（「打开对话」），再由服务端补上同一条；返回补上的那一下。 */
+async function lateAsk(page: Page, thread: string) {
+	const url = "/src/state/notifications.ts";
+	await page.evaluate(
+		async ([url, thread]) => {
+			const { notificationsStore } = await import(/* @vite-ignore */ url);
+			const { items } = notificationsStore.getState();
+			const full = items.find(
+				(n: { threadId?: string; resolvedAt?: number }) =>
+					n.threadId === thread && n.resolvedAt === undefined,
+			);
+			const { quickAnswer: _q, request: _r, ...bare } = full;
+			notificationsStore.setState({
+				items: items.map((n: unknown) => (n === full ? bare : n)),
+			});
+			addEventListener(
+				"late-ask",
+				() => notificationsStore.getState().onNotification(full),
+				{ once: true },
+			);
+		},
+		[url, thread] as const,
+	);
+	return () =>
+		page.evaluate(() => {
+			dispatchEvent(new Event("late-ask"));
+		});
+}
+
+test("上面那张在原处换成选项：下面正写着的卡不被顶走，字和焦点都在", async ({
+	page,
+}) => {
+	await inbox(page);
+	// 一张工作线程的提问，和它后面一张能写字的
+	const all = await page.locator("[data-ask-card]").evaluateAll((els) =>
+		els.map((e) => ({
+			key: e.getAttribute("data-ask-card") ?? "",
+			write: [...e.querySelectorAll("button")].some(
+				(b) => b.textContent === "说别的",
+			),
+			pick: !!e.querySelector("[data-ask-option]"),
+		})),
+	);
+	const at = all.findIndex((c) => c.key.startsWith("thread:") && c.pick);
+	const next = all.findIndex((c, i) => i > at && c.write);
+	expect(at).toBeGreaterThanOrEqual(0);
+	expect(next).toBeGreaterThan(at);
+	const upper = page.locator(`[data-ask-card="${all[at]?.key}"]`);
+	const lower = page.locator(`[data-ask-card="${all[next]?.key}"]`);
+	const fill = await lateAsk(page, all[at]?.key.slice("thread:".length) ?? "");
+	await expect(
+		upper
+			.getByRole("button", { name: "打开对话" })
+			.or(upper.getByRole("link", { name: "打开对话" })),
+	).toBeVisible();
+	await lower.getByRole("button", { name: "说别的" }).click();
+	const box = lower.getByRole("textbox");
+	await box.fill("写到一半");
+	await box.evaluate((e) => e.scrollIntoView({ block: "center" }));
+	await page.waitForTimeout(600);
+	const top = async () => Math.round((await box.boundingBox())?.y ?? -1);
+	const [before, tall] = [
+		await top(),
+		(await upper.boundingBox())?.height ?? 0,
+	];
+	await fill();
+	await expect(options(upper).first()).toBeAttached();
+	expect((await upper.boundingBox())?.height ?? 0).toBeGreaterThan(tall);
+	expect(Math.abs((await top()) - before)).toBeLessThanOrEqual(1);
+	await expect(box).toBeFocused();
+	await expect(box).toHaveValue("写到一半");
+});
+
 const panel = (page: Page) => page.locator("[data-quick-panel]");
 const strip = (page: Page) => page.locator("[data-quick-prev]");
 
