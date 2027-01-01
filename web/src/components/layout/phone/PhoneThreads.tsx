@@ -107,7 +107,7 @@ const AskRow = memo(function AskRow({
 						<span
 							aria-hidden
 							className="ps-time"
-							data-time={t("attention.waited", {
+							data-time={t("sidebar.waited", {
 								d: formatUptime(Math.max(0, now - entry.since), i18n.language),
 							})}
 						/>

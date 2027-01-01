@@ -330,7 +330,8 @@
 		"backPage": "Back to the last page",
 		"chat": "Chat",
 		"back": "Back",
-		"newThreadShort": "New"
+		"newThreadShort": "New",
+		"waited": "{{d}}"
 	},
 	"hoverCard": {
 		"project": "Project",

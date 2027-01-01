@@ -330,7 +330,8 @@
 		"backPage": "回到刚才的页面",
 		"chat": "对话",
 		"back": "返回",
-		"newThreadShort": "新线程"
+		"newThreadShort": "新线程",
+		"waited": "已等 {{d}}"
 	},
 	"hoverCard": {
 		"project": "项目",

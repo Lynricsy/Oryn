@@ -64,10 +64,16 @@ export function Corner({
 			) : state === "error" ? (
 				<i data-mark="!" />
 			) : (
-				<svg className="ps-spin" viewBox="0 0 16 16" aria-hidden="true">
-					<circle cx="8" cy="8" r="5.2" />
-					<path d="M8 2.8a5.2 5.2 0 0 1 5.2 5.2" />
-				</svg>
+				<span className="ps-run">
+					<svg
+						className="animate-spin will-change-transform"
+						viewBox="0 0 16 16"
+						aria-hidden="true"
+					>
+						<circle cx="8" cy="8" r="5.2" />
+						<path d="M8 2.8a5.2 5.2 0 0 1 5.2 5.2" />
+					</svg>
+				</span>
 			)}
 		</span>
 	);
@@ -220,7 +226,7 @@ export function PhoneLine({
 	const when =
 		time ??
 		(waits
-			? t("attention.waited", {
+			? t("sidebar.waited", {
 					d: formatUptime(
 						Math.max(0, now - thread.stateChangedAt),
 						i18n.language,

@@ -231,24 +231,26 @@
 .ps-corner[data-work="push"] {
 	color: var(--caution-ink);
 }
-.ps-spin {
+/* 划出屏幕的转圈停下：几十条在跑时每个转圈各占一层，滑动会掉帧 */
+.ps-run {
+	display: block;
+	width: 17px;
+	height: 17px;
+	content-visibility: auto;
+}
+.ps-run svg {
+	display: block;
 	width: 17px;
 	height: 17px;
 	fill: none;
 	stroke-width: 2.2;
 	stroke-linecap: round;
-	animation: ps-spin 1.1s linear infinite;
 }
-.ps-spin circle {
+.ps-run circle {
 	stroke: color-mix(in oklab, var(--brand) 24%, transparent);
 }
-.ps-spin path {
+.ps-run path {
 	stroke: var(--brand);
-}
-@keyframes ps-spin {
-	to {
-		rotate: 360deg;
-	}
 }
 
 .ps-mid {
