@@ -23,9 +23,14 @@ import {
 } from "../../lib/embed-target";
 import { loadSvg } from "../../lib/svg-image";
 import { threadVideoPreviewUrl } from "../../lib/thread-orb";
-import { uiStore } from "../../state/ui";
 import { Icon, type IconName } from "../ui/icons";
-import { type EmbedEnv, snapshotOf, useLocalFile } from "./env";
+import {
+	type EmbedEnv,
+	keptAsleep,
+	openEnvFile,
+	snapshotOf,
+	useLocalFile,
+} from "./env";
 import { SourceNote } from "./SourceNote";
 import { VideoPlayer } from "./VideoPlayer";
 
@@ -110,6 +115,7 @@ export function EmbedMedia({
 	solo: boolean;
 	live: boolean;
 }): ReactNode {
+	const { t } = useTranslation();
 	const assets = useAssetUrls();
 	const snap = source.kind === "local" ? snapshotOf(env, target) : undefined;
 	const libraryUrl = snap ? undefined : env.libraryUrl?.(target);
@@ -149,6 +155,15 @@ export function EmbedMedia({
 			/>
 		);
 	if (!src && env.libraryOnly) return <MediaBlocked kind={kind} label={alt} />;
+	if (!src && source.kind === "local" && keptAsleep(env))
+		return (
+			<MediaPlaceholder
+				kind={kind}
+				name={t("embed.asleep", { name })}
+				hint={raw}
+				unavailable={false}
+			/>
+		);
 	if (!src || (failed === src && kind === "image"))
 		return <MediaPlaceholder kind={kind} name={name} hint={raw} unavailable />;
 	const wrap = solo ? "md-embed md-embed-block" : "md-embed";
@@ -157,7 +172,7 @@ export function EmbedMedia({
 	// 本地文件放不了时的出路：在文件面板打开（只读页与没有路径时不给）
 	const openFile =
 		source.kind === "local" && !env.readOnly && !library && file.path
-			? () => uiStore.getState().openFile(env.threadId, file.path ?? "")
+			? () => openEnvFile(env, file.path ?? "")
 			: undefined;
 	return (
 		<span className={wrap} data-embed-media={kind}>

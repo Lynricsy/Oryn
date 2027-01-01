@@ -99,6 +99,10 @@ func TestAPIPolicyComplete(t *testing.T) {
 	allowed := AllowedAPIOps()
 	assert.NotContains(t, allowed, "listThreadResults")
 	assert.NotContains(t, allowed, "getThreadResult")
+	// 尚未送出的回答只对主人可见，助手不能代答或撤回。
+	assert.NotContains(t, allowed, "listHeldAnswers")
+	assert.NotContains(t, allowed, "holdAnswer")
+	assert.NotContains(t, allowed, "undoHeldAnswer")
 	// M42：对外类 write 操作过守门人
 	slices.Sort(reviewed)
 	assert.Equal(t, []string{"createGitHubTrigger", "publishArtifact", "replayGitHubDelivery", "testNotificationChannel",
