@@ -1045,6 +1045,7 @@ type HeldAnswer struct {
 	State          string  `json:"state"`
 	Reason         *string `json:"reason"`
 	BodyEnc        []byte  `json:"bodyEnc"`
+	Attempted      bool    `json:"attempted"`
 	HeldAt         int64   `json:"heldAt"`
 	SendAt         int64   `json:"sendAt"`
 	SettledAt      *int64  `json:"settledAt"`

@@ -1247,6 +1247,13 @@ func (s *Service) DeleteSpaceThread(ctx context.Context, id string, inTx func(q 
 func (s *Service) deleteThread(ctx context.Context, t *thread, inTx func(q *db.Queries) error) error {
 	id := t.id
 	t.mu.Lock()
+	// 停 agent 和分批清条目都可能超过撤回窗口，不能等最后的级联删除。
+	if h := s.heldAnswers.Load(); h != nil {
+		if err := h.stop(ctx, id); err != nil {
+			t.mu.Unlock()
+			return err
+		}
+	}
 	orbID := t.orbID
 	if t.agent != nil {
 		t.agent.close()

@@ -395,6 +395,9 @@ func (h *heldQueue) insert(ctx context.Context, p *db.InsertHeldAnswerParams, im
 		}
 		t.mu.Lock()
 		defer t.mu.Unlock()
+		if t.deleting {
+			return nil, ErrNotFound
+		}
 		slot, ok := t.live.pendingUI[p.RequestID]
 		if !ok {
 			if t.answered.ended(p.RequestID) {
@@ -585,6 +588,9 @@ func (h *heldQueue) deliver(ctx context.Context, r db.HeldAnswer, replay bool) a
 		if ok {
 			return ""
 		}
+		if r.Attempted {
+			return apigen.HeldAnswerUnconfirmed
+		}
 	}
 	if h.box == nil {
 		return apigen.HeldAnswerUndelivered
@@ -603,7 +609,7 @@ func (h *heldQueue) deliver(ctx context.Context, r db.HeldAnswer, replay bool) a
 		}
 		return reason
 	}
-	wait, err := h.s.uiResponse(ctx, r.ThreadID, r.Key, body, true, replay)
+	wait, err := h.s.uiResponse(ctx, r.ThreadID, r.Key, body, r.ID, replay)
 	submitted := err == nil
 	if submitted {
 		err = wait(ctx)

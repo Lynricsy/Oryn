@@ -93,7 +93,7 @@ func (q *Queries) FailHeldAnswer(ctx context.Context, arg FailHeldAnswerParams) 
 }
 
 const getHeldAnswer = `-- name: GetHeldAnswer :one
-SELECT id, thread_id, kind, request_id, notification_id, "key", state, reason, body_enc, held_at, send_at, settled_at FROM held_answers WHERE id=?
+SELECT id, thread_id, kind, request_id, notification_id, "key", state, reason, body_enc, attempted, held_at, send_at, settled_at FROM held_answers WHERE id=?
 `
 
 func (q *Queries) GetHeldAnswer(ctx context.Context, id string) (HeldAnswer, error) {
@@ -109,6 +109,7 @@ func (q *Queries) GetHeldAnswer(ctx context.Context, id string) (HeldAnswer, err
 		&i.State,
 		&i.Reason,
 		&i.BodyEnc,
+		&i.Attempted,
 		&i.HeldAt,
 		&i.SendAt,
 		&i.SettledAt,
@@ -117,7 +118,7 @@ func (q *Queries) GetHeldAnswer(ctx context.Context, id string) (HeldAnswer, err
 }
 
 const heldAnswerByKey = `-- name: HeldAnswerByKey :one
-SELECT id, thread_id, kind, request_id, notification_id, "key", state, reason, body_enc, held_at, send_at, settled_at FROM held_answers WHERE key=?
+SELECT id, thread_id, kind, request_id, notification_id, "key", state, reason, body_enc, attempted, held_at, send_at, settled_at FROM held_answers WHERE key=?
 `
 
 func (q *Queries) HeldAnswerByKey(ctx context.Context, key string) (HeldAnswer, error) {
@@ -133,6 +134,7 @@ func (q *Queries) HeldAnswerByKey(ctx context.Context, key string) (HeldAnswer, 
 		&i.State,
 		&i.Reason,
 		&i.BodyEnc,
+		&i.Attempted,
 		&i.HeldAt,
 		&i.SendAt,
 		&i.SettledAt,
@@ -204,6 +206,18 @@ type MarkHeldAnswerSentParams struct {
 
 func (q *Queries) MarkHeldAnswerSent(ctx context.Context, arg MarkHeldAnswerSentParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, markHeldAnswerSent, arg.SettledAt, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const markHeldAttempt = `-- name: MarkHeldAttempt :execrows
+UPDATE held_answers SET attempted=1 WHERE id=? AND state='sending' AND attempted=0
+`
+
+func (q *Queries) MarkHeldAttempt(ctx context.Context, id string) (int64, error) {
+	result, err := q.db.ExecContext(ctx, markHeldAttempt, id)
 	if err != nil {
 		return 0, err
 	}

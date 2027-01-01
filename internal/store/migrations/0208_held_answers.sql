@@ -10,6 +10,8 @@ CREATE TABLE held_answers (
     state TEXT NOT NULL CHECK(state IN ('held','sending','sent','undone','failed')),
     reason TEXT,
     body_enc BLOB,
+    -- 写进 agent 流前先提交；重启后没有回执也不冒险再送。
+    attempted BOOLEAN NOT NULL DEFAULT 0,
     held_at INTEGER NOT NULL,
     send_at INTEGER NOT NULL,
     settled_at INTEGER,

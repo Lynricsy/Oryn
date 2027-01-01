@@ -38,6 +38,62 @@ func (g *heldOrderGate) AbortReclaim(ctx context.Context, orbID string) bool {
 	return g.Service.AbortReclaim(ctx, orbID)
 }
 
+func TestHeldOwnerStopOverWS(t *testing.T) {
+	for _, source := range []string{"thread", "sidebar", "force", "delete"} {
+		t.Run(source, func(t *testing.T) {
+			var options []string
+			if source == "force" {
+				options = []string{"FAKEOMP_LEGACY_CORE=1"}
+			}
+			e := newEnv(t, options...)
+			box, err := secrets.New(make([]byte, 32))
+			require.NoError(t, err)
+			require.NoError(t, e.svc.StartHeldAnswers(box, nil, nil, nil))
+			script := filepath.Join(t.TempDir(), "input.jsonl")
+			require.NoError(t, os.WriteFile(script, []byte(`{"ask":{"method":"input","title":"提问"}}`), 0600))
+			th, err := e.svc.Create(t.Context(), threads.CreateParams{Prompt: "fakeomp:script " + script})
+			require.NoError(t, err)
+			e.waitState(th.ID, "awaiting_input")
+			s := &stopEnv{env: e, th: th.ID, a: e.dial("owner")}
+			if source == "thread" {
+				s.a.send(map[string]any{"type": "sub", "threadId": th.ID})
+			}
+			turn := s.running("")
+			var ask struct{ ID string }
+			require.NoError(t, json.Unmarshal(e.svc.PendingRequests()[th.ID][0], &ask))
+			var req apigen.HoldAnswerRequest
+			raw, _ := json.Marshal(map[string]any{"key": "answer-123", "ui": map[string]any{"threadId": th.ID, "response": map[string]any{"type": "extension_ui_response", "id": ask.ID, "value": "不会送出"}}})
+			require.NoError(t, json.Unmarshal(raw, &req))
+			held, err := e.svc.HoldAnswer(t.Context(), req)
+			require.NoError(t, err)
+			if source == "delete" {
+				require.NoError(t, e.svc.Delete(t.Context(), th.ID))
+				items, err := e.svc.ListHeldAnswers(t.Context())
+				require.NoError(t, err)
+				require.Empty(t, items)
+				return
+			}
+			frame := abortFrame(turn.ID)
+			if source == "force" {
+				s.a.send(map[string]any{"type": "stop.confirm", "threadId": th.ID, "id": "confirm", "turn": turn.ID})
+				ticket := s.a.next(func(m msg) bool { return m.ID == "confirm" })
+				var confirmed apigen.WsServerStopTicket
+				require.NoError(t, json.Unmarshal(ticket.raw, &confirmed))
+				require.NotEmpty(t, confirmed.Ticket)
+				frame["orynForce"] = confirmed.Ticket
+				items, err := e.svc.ListHeldAnswers(t.Context())
+				require.NoError(t, err)
+				require.Equal(t, apigen.HeldAnswerHeld, items[0].State)
+			}
+			require.Empty(t, s.outcome(s.a, s.cmd(s.a, "", frame)))
+			got, err := e.svc.UndoHeldAnswer(t.Context(), held.ID)
+			require.NoError(t, err)
+			require.Equal(t, apigen.HeldAnswerFailed, got.State)
+			require.Equal(t, new(apigen.HeldAnswerStopped), got.Reason)
+		})
+	}
+}
+
 func TestHeldCommandOrderOverWebSocket(t *testing.T) {
 	for _, tc := range []string{"ABC", "abort", "two-connections"} {
 		t.Run(tc, func(t *testing.T) {

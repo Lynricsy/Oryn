@@ -1,3 +1,6 @@
+-- name: MarkHeldAttempt :execrows
+UPDATE held_answers SET attempted=1 WHERE id=? AND state='sending' AND attempted=0;
+
 -- name: MarkHeldAnswerSent :execrows
 UPDATE held_answers SET state='sent',settled_at=@settled_at,body_enc=NULL WHERE id=@id AND state='sending';
 

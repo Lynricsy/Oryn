@@ -3566,10 +3566,10 @@ func noWait(context.Context) error { return nil }
 // key 是这次作答的幂等键（可为空）：客户端没等到回执时用同一个键重发，途中的并入同一次，已受理的照样返回 nil，不再下发；
 // 被别的作答答掉返回 ErrUIResolved。
 func (s *Service) UIResponseKeyed(ctx context.Context, threadID, key string, frame json.RawMessage) (wait func(context.Context) error, err error) {
-	return s.uiResponse(ctx, threadID, key, frame, false, false)
+	return s.uiResponse(ctx, threadID, key, frame, "", false)
 }
 
-func (s *Service) uiResponse(ctx context.Context, threadID, key string, frame json.RawMessage, delivering, replay bool) (wait func(context.Context) error, err error) {
+func (s *Service) uiResponse(ctx context.Context, threadID, key string, frame json.RawMessage, heldID string, replay bool) (wait func(context.Context) error, err error) {
 	if key != "" && !keyPattern.MatchString(key) {
 		return nil, errf("invalid", "key must be 8-64 characters of [A-Za-z0-9_-]")
 	}
@@ -3587,7 +3587,7 @@ func (s *Service) uiResponse(ctx context.Context, threadID, key string, frame js
 	}
 	t.mu.Lock()
 	isUI := typ == "extension_ui_response"
-	if h := s.heldAnswers.Load(); h != nil && isUI && !delivering {
+	if h := s.heldAnswers.Load(); h != nil && isUI && heldID == "" {
 		if receipt := h.pending(threadID, id); receipt != nil {
 			t.mu.Unlock()
 			// WS 读循环只登记；等待和重新竞争在调用方的送达协程中进行。
@@ -3648,9 +3648,8 @@ func (s *Service) uiResponse(ctx context.Context, threadID, key string, frame js
 	wait = noWait
 	switch {
 	case isUI:
-		d := s.holdAnswerLocked(t, id, key, frame)
-		d.firstAttempt = delivering && !replay
-		if live && !d.sent && t.live.HasUI(id) && !t.agent.closed() {
+		d := s.holdAnswerLocked(t, id, key, frame, heldID, replay)
+		if live && !d.sent && t.answering[id] == d && t.live.HasUI(id) && !t.agent.closed() {
 			s.settleAnswerLocked(t, d, errf("agent_busy", "agent stream busy"))
 		}
 		wait = d.wait
