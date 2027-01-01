@@ -233,10 +233,6 @@ button.rail-line:hover {
 		opacity: 0;
 	}
 }
-:is(.rail, [data-rail-cover]):has(> .rail-layer) > :not(.rail-layer),
-.rail-layer:has(~ .rail-layer) {
-	visibility: hidden;
-}
 .rail-layer {
 	position: absolute;
 	inset: 0;
@@ -244,6 +240,24 @@ button.rail-line:hover {
 	display: flex;
 	flex-direction: column;
 	animation: rail-layer-in 0.24s cubic-bezier(0.22, 0.9, 0.3, 1);
+}
+/* 经变量转一道：`:has(…) > :not(…)` 的主体不限类名，整个应用里每插入一个元素都要重算全部样式 */
+:is(.rail, [data-rail-cover]):has(> .rail-layer) {
+	--rail-under: hidden;
+}
+/* 放在 base 层：没盖住时让得开直接子元素上的 `invisible` 这类工具类 */
+@layer base {
+	:is(.rail, [data-rail-cover]) > * {
+		visibility: var(--rail-under, inherit);
+	}
+}
+:is(.rail, [data-rail-cover]) > .rail-layer {
+	--rail-under: initial;
+	/* 跟着外面：侧栏收着、外面又盖了一层时不自己露出来 */
+	visibility: inherit;
+}
+:is(.rail, [data-rail-cover]) > .rail-layer:has(~ .rail-layer) {
+	visibility: hidden;
 }
 @keyframes rail-layer-in {
 	from {

@@ -2488,10 +2488,11 @@ main.pt-safe[data-safe-bleed] {
 		box-shadow: inset 0 0 0 1px var(--view-tray-edge);
 	}
 	/* 托盘里的行间发丝线 */
-	.view-rows > * + * {
+	/* 用 :not(:first-child) 而不是「* + *」：后者会让整页每插入一个元素都重算全部样式 */
+	.view-rows > :where(:not(:first-child)) {
 		border-top: 1px solid var(--line);
 	}
-	.view-tray .view-tray .view-rows > * + * {
+	.view-tray .view-tray .view-rows > :where(:not(:first-child)) {
 		border-top-color: var(--view-edge);
 	}
 	/* 标题前的图标章：一枚自带浅渐变与细边的小方块 */
