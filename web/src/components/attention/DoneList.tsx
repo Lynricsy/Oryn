@@ -510,7 +510,7 @@ export const DoneRow = memo(function DoneRow({
 	const changes = result?.changes;
 	const unresolved = leftOpen(thread);
 	// 结论常比「做完了」晚几秒。画出来时还没有的，到了也不让这一行长高：刚做完的先留出两行，
-	// 早就做完的不超过当时画了几行。点开或缩成一行以后重新算
+	// 早就做完的不超过当时画了几行，一行都没有时写进「谁做的」那行的空处。点开或缩成一行以后重新算
 	const words = useRef<HTMLParagraphElement>(null);
 	const slot = useRef<{ lines: number } | null>(null);
 	if (!small && !on && !slot.current && !result)
@@ -638,7 +638,7 @@ export const DoneRow = memo(function DoneRow({
 									</p>
 								) : null}
 								<div
-									className={`flex min-w-0 items-center gap-x-2.5 gap-y-1 text-faint text-xs ${on ? "mt-0.5" : "mt-1.5"} ${kept ? "overflow-hidden" : "flex-wrap"}`}
+									className={`flex min-w-0 items-center gap-x-2.5 gap-y-1 text-faint text-xs ${on ? "mt-0.5" : "mt-1.5"} ${kept ? "min-h-5 overflow-hidden" : "flex-wrap"}`}
 								>
 									<span className="max-w-full truncate font-medium text-muted">
 										{face.name}
@@ -704,6 +704,15 @@ export const DoneRow = memo(function DoneRow({
 									)}
 									{result?.outcome === "stopped" && (
 										<Badge>{t("inbox.done.stopped")}</Badge>
+									)}
+									{kept?.lines === 0 && result && say && (
+										<span
+											data-inbox-preview=""
+											title={say}
+											className="min-w-0 flex-1 truncate text-muted"
+										>
+											{say}
+										</span>
 									)}
 								</div>
 							</div>

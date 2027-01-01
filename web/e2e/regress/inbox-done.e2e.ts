@@ -348,7 +348,7 @@ test("没有结论的照常列出；结论晚几秒到，行不长高，下面�
 	});
 	await page.goto("/inbox");
 	const rows = page.locator("[data-done-row]");
-	await expect(rows).toHaveCount(6);
+	await expect(rows).toHaveCount(8);
 	const row = (title: string) => rows.filter({ hasText: title });
 	// 认不出归属的用通知的正文；没有正文的、通知还是上一轮的，只留标题和谁做的
 	await expect(row("三条偶发失败").locator("[data-inbox-preview]")).toHaveText(
@@ -393,6 +393,14 @@ test("没有结论的照常列出；结论晚几秒到，行不长高，下面�
 	await expect(
 		row("手机长按菜单").locator("[data-done-changes]"),
 	).toBeVisible();
+	// 当时一个字都没有的，写进「谁做的」那行；中途停下的标签也不撑高
+	await expect(row("旧链接都转到").locator("[data-inbox-preview]")).toHaveText(
+		/查过 46 个入口/,
+	);
+	await expect(
+		row("旧链接都转到").locator("[data-inbox-preview]"),
+	).toBeVisible();
+	await expect(row("多跑一遍冒烟").getByText("中途停下")).toBeVisible();
 	await page.waitForTimeout(500);
 	const { seen, blank } = await page.evaluate(() => {
 		const w = window as unknown as { __seen: string[]; __blank: number };
