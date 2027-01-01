@@ -102,7 +102,11 @@ it("按钮写现在还剩几条，少了的另写一句；出卡时的英文不�
 		{ remaining: 400 },
 	);
 	expect(v.body).toMatchObject({ yes: "清除 400 条", no: "不清" });
-	expect(v.footnote).toContain("40");
+	expect(v.footnotes?.map((f) => f.text)).toEqual([
+		"刚才别处清了 40 条，还剩 400 条",
+	]);
+	// 送达时 Bot 才刚拿到批准，不能写成已经清完
+	expect(v.body).toMatchObject({ done: "同意清除 400 条" });
 	expect(JSON.stringify(v)).not.toMatch(/raw english|Allow the assistant/);
 });
 
@@ -174,4 +178,27 @@ it("定时的后果：只跑一次的不写「每次」", () => {
 		confirm({ kind: "schedule_create", ...face }).note?.text;
 	expect(note({ at: NOW })).not.toContain("每次");
 	expect(note({ repeat: "0 9 * * 1", tz: "Asia/Shanghai" })).toContain("每次");
+});
+
+it.each([
+	["没过期", 60_000, false],
+	["过期了", -60_000, true],
+])("截止和「别处清了几条」两句都写：%s", (_, ahead, expired) => {
+	const v = confirm(
+		{
+			kind: "api_call",
+			op: "clearDoneProjectTodos",
+			target: { kind: "project", id: "prj_1", name: "Oryn" },
+			effect: { count: 440, unit: "todo", samples: [] },
+			recover: "none",
+			deadline: NOW + ahead,
+		},
+		{ remaining: 400 },
+	);
+	expect(v.footnotes).toHaveLength(2);
+	expect(v.footnotes?.[0]?.expired).toBe(expired);
+	expect(v.footnotes?.[0]?.text).toContain(expired ? "已过期" : "前");
+	expect(v.footnotes?.[1]?.text).toContain("还剩 400 条");
+	// 过期后没有批准按钮
+	expect(v.body.is === "act" && v.body.approve !== undefined).toBe(!expired);
 });

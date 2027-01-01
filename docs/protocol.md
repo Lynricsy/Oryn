@@ -6377,7 +6377,7 @@ Only what you post with say_in_room (room "<短 id>") is seen by the room; your 
   - 作答发出后卡先行离场，不等 `attention.changed`；服务端过一会儿仍列着（作答没生效）就重新显示。
   - 「接下来」的时间：已过或一小时内写相对时间，今天 / 明天写「明天 9:00」，一周内写星期几，再远写月 / 日。
 - **收件箱** `/inbox`：
-  - 「等你处理」节是一列 `AskCard`（`AskList.tsx`）：`useWaitingQueue()` 给出的线程、Bot 卡、提问与换配置申请，等得最久的在前；手机首页取前 3 件，快速作答一次一件，都是同一张卡。卡面由 `lib/ask-view.ts` 的 `askViewOf` 算出，作答由 `ask-reply.ts` 的 `useAskSend` 分发。答完原地留一句结果再收起；作答没生效、服务端仍列着就重新显示。按项目分组时这一节照样在最前。
+  - 「等你处理」节是一列 `AskCard`（`AskList.tsx`）：`useWaitingQueue()` 给出的线程、Bot 卡、提问与换配置申请，等得最久的在前；手机首页取前 3 件，快速作答一次一件，都是同一张卡。卡面由 `lib/ask-view.ts` 的 `askViewOf` 算出，作答由 `ask-reply.ts` 的 `useAskSend` 分发。答完原地留一句决定再收起（只写「同意……了」：送达时 Bot 还没开始做）；作答没生效、服务端仍列着就重新显示。按项目分组时这一节照样在最前。
   - 页尾两节，不进 `INBOX_ORDER`、不受筛选影响：「接下来」（定时与研究话题，按时间）、「在等的事件」（GitHub 触发，「等 owner/repo 有新 PR」+ 上次运行与次数）。点定时打开定时对话框（主线提醒与线程内定时按线程），点触发到项目设置的 GitHub 页，点研究话题或「管理」打开跟进对话框。
   - Bot 派出的工作线程在行说明里写派出它的 Bot（小头像 + 名字，悬停「由 X 派出」）。
   - 摘要的待处理数、「等你处理」胶囊与空态都计入 Bot 卡；`inboxStateOf` 不变。英文 `inbox.pending` 从「thread(s) need(s) you」改为「item(s) need(s) you」，空态说明加上 Bot 的卡片。

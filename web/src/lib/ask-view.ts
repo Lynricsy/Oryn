@@ -163,13 +163,11 @@ export interface AskView {
 	says?: string;
 	exhibits: Exhibit[];
 	note?: { text: string; tone: "err" | "warn" };
-	/** 一行小字：批准的截止等 */
-	footnote?: string;
+	/** 小字，各占一行：批准的截止、等着的时候变了多少 */
+	footnotes?: { text: string; expired?: boolean }[];
 	/** 内容不完整：`thread` 打开对话能看到；`none` 对话里也没有；`deny` 看不全，只能拒绝 */
 	incomplete?: "thread" | "none" | "deny";
 	detail?: { facts: Fact[]; code?: string };
-	/** 过了批准的截止 */
-	expired?: boolean;
 	body: AskBody;
 }
 
@@ -433,29 +431,27 @@ function confirmView(
 	const raw = card.facts.find((f) => f.key === "request")?.value;
 	const expired = card.deadline !== undefined && now >= card.deadline;
 	const count = card.effect?.count;
+	// 两句各说各的：截止（过了就不能批了）和等着的时候别处动过（按钮上已经是现在的数）
+	const footnotes: NonNullable<AskView["footnotes"]> = [];
+	if (card.deadline !== undefined)
+		footnotes.push({
+			text: t(
+				expired ? "assistant.card.deadlinePassed" : "assistant.card.deadline",
+				{ time: formatShortDateTime(card.deadline) },
+			),
+			expired,
+		});
+	if (count !== undefined && left !== undefined && left < count)
+		footnotes.push({
+			text: t("attention.ask.changed", { gone: count - left, left }),
+		});
 	return {
 		title: title ?? req.title,
 		...(says ? { says } : {}),
 		mark: confirmMark(card),
 		exhibits,
 		note: confirmNote(card, t),
-		...(card.deadline !== undefined
-			? {
-					expired,
-					footnote: t(
-						expired
-							? "assistant.card.deadlinePassed"
-							: "assistant.card.deadline",
-						{ time: formatShortDateTime(card.deadline) },
-					),
-				}
-			: {}),
-		// 等着的时候别处动过：按钮上已经是现在的数，写一句变了多少
-		...(count !== undefined && left !== undefined && left < count
-			? {
-					footnote: t("attention.ask.changed", { gone: count - left, left }),
-				}
-			: {}),
+		...(footnotes.length > 0 ? { footnotes } : {}),
 		...(cutShort(card) ? { incomplete: "none" as const } : {}),
 		...(aside.length > 0 || raw
 			? { detail: { facts: aside, ...(raw ? { code: raw } : {}) } }
@@ -940,9 +936,13 @@ export function askViewOf(e: WaitingEntry, t: TFunction, now: number): AskView {
 			title: q.question,
 			prose: true,
 			exhibits: [],
-			footnote: t("space.questions.expires", {
-				time: formatDateTime(q.expiresAt),
-			}),
+			footnotes: [
+				{
+					text: t("space.questions.expires", {
+						time: formatDateTime(q.expiresAt),
+					}),
+				},
+			],
 			body: {
 				is: "questions",
 				reqId: q.id,

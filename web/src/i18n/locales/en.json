@@ -499,7 +499,7 @@
 				"delete": {
 					"yes": "Delete",
 					"no": "Keep it",
-					"done": "Deleted",
+					"done": "Deletion approved",
 					"denied": "Kept"
 				},
 				"pay": {
@@ -511,33 +511,33 @@
 				"publish": {
 					"yes": "Make public",
 					"no": "Not now",
-					"done": "Now public",
+					"done": "Publishing approved",
 					"denied": "Kept private"
 				},
 				"change": {
 					"yes": "Change it",
 					"no": "Leave as is",
-					"done": "Changed",
+					"done": "Change approved",
 					"denied": "Not changed"
 				},
 				"schedule": {
 					"yes": "Create it",
 					"no": "Don't create",
-					"done": "Schedule created",
+					"done": "Schedule approved",
 					"denied": "Not created"
 				},
 				"clear": {
 					"yes_one": "Clear {{count}} to-do",
 					"yes_other": "Clear {{count}} to-dos",
 					"no": "Keep them",
-					"done_one": "Cleared {{count}} to-do",
-					"done_other": "Cleared {{count}} to-dos",
+					"done_one": "Approved clearing {{count}} to-do",
+					"done_other": "Approved clearing {{count}} to-dos",
 					"denied": "Kept them all"
 				},
 				"resize": {
 					"yes": "Switch to {{type}}",
 					"no": "Don't switch",
-					"done": "Switching to {{type}}",
+					"done": "Switch to {{type}} approved",
 					"denied": "Not switched"
 				}
 			},

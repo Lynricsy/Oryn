@@ -284,12 +284,17 @@ export function AskCard({
 									/>
 								</div>
 							)}
-							{view.footnote && (
-								<p
-									className={`-mt-1 m-0 text-xs ${view.expired ? "text-err" : "text-faint"}`}
-								>
-									{view.footnote}
-								</p>
+							{view.footnotes && (
+								<div className="-mt-1 flex flex-col gap-1 text-xs">
+									{view.footnotes.map((f) => (
+										<p
+											key={f.text}
+											className={`m-0 ${f.expired ? "text-err" : "text-faint"}`}
+										>
+											{f.text}
+										</p>
+									))}
+								</div>
 							)}
 							{detail && more && (
 								<div className="ask-swap border-border border-t pt-3.5 text-xs leading-relaxed">

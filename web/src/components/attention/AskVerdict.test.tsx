@@ -23,7 +23,7 @@ it.each([
 				is: "act",
 				yes: "删除",
 				no: "不删",
-				done: "删掉了",
+				done: "同意删除了",
 				denied: "没删",
 				approve,
 				deny,
@@ -43,5 +43,5 @@ it.each([
 		fireEvent.click(yes);
 		now += 1000;
 	}
-	expect(send).toHaveBeenCalledExactlyOnceWith(approve, "删掉了");
+	expect(send).toHaveBeenCalledExactlyOnceWith(approve, "同意删除了");
 });

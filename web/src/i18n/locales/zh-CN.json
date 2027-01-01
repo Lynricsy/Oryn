@@ -499,7 +499,7 @@
 				"delete": {
 					"yes": "删除",
 					"no": "不删",
-					"done": "删掉了",
+					"done": "同意删除了",
 					"denied": "没删"
 				},
 				"pay": {
@@ -511,33 +511,33 @@
 				"publish": {
 					"yes": "公开",
 					"no": "先不公开",
-					"done": "公开了",
+					"done": "同意公开了",
 					"denied": "没公开"
 				},
 				"change": {
 					"yes": "改成这样",
 					"no": "不改",
-					"done": "改好了",
+					"done": "同意修改了",
 					"denied": "没改"
 				},
 				"schedule": {
 					"yes": "建这个定时",
 					"no": "不建",
-					"done": "定时建好了",
+					"done": "同意建定时了",
 					"denied": "没建"
 				},
 				"clear": {
 					"yes_one": "清除 {{count}} 条",
 					"yes_other": "清除 {{count}} 条",
 					"no": "不清",
-					"done_one": "清除了 {{count}} 条",
-					"done_other": "清除了 {{count}} 条",
+					"done_one": "同意清除 {{count}} 条",
+					"done_other": "同意清除 {{count}} 条",
 					"denied": "没清，都留着"
 				},
 				"resize": {
 					"yes": "换成 {{type}}",
 					"no": "不换",
-					"done": "正在换成 {{type}}",
+					"done": "同意换成 {{type}}",
 					"denied": "没换"
 				}
 			},

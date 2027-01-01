@@ -1,5 +1,5 @@
 /** 卡中间摆出来的东西：要删的那几条、命令、前后对比、发给谁。要批的内容都在这里，不折叠。 */
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { artifactThumbnailUrl } from "../../api/artifact-queries";
 import { useProjects, useProviders } from "../../api/queries";
@@ -252,23 +252,47 @@ function Gone({ id, name }: { id: string; name: string }): ReactNode {
 	);
 }
 
-/** 作品的缩略图，像一张露出来的纸；取不到时是文件图标。 */
+/**
+ * 要公开的那一版的缩略图；没有就是文件图标。
+ * 接口没有这一版的图时会拿更早一版顶上，同样是 200；只有正好是这一版才带 `immutable`，批准前不能看错版本。
+ */
 function Sheet({ id, version }: { id: string; version: number }): ReactNode {
-	const [failed, setFailed] = useState(false);
+	const [src, setSrc] = useState<string | null>(null);
+	useEffect(() => {
+		const stop = new AbortController();
+		let url: string | undefined;
+		fetch(artifactThumbnailUrl(id, version), { signal: stop.signal })
+			.then(async (res) => {
+				if (!res.ok || !res.headers.get("cache-control")?.includes("immutable"))
+					return;
+				const blob = await res.blob();
+				if (stop.signal.aborted) return;
+				url = URL.createObjectURL(blob);
+				setSrc(url);
+			})
+			// 取不到就留着文件图标
+			.catch(() => {});
+		return () => {
+			stop.abort();
+			if (url) URL.revokeObjectURL(url);
+			setSrc(null);
+		};
+	}, [id, version]);
 	return (
 		<span
 			aria-hidden
+			data-ask-sheet=""
 			className="relative grid h-[68px] w-[104px] shrink-0 place-items-center overflow-hidden rounded-sm bg-panel text-ghost shadow-sm ring-1 ring-border"
 		>
-			<Icon name="fileText" size={24} />
-			{!failed && (
+			{src ? (
 				<img
-					src={artifactThumbnailUrl(id, version)}
+					src={src}
 					alt=""
 					draggable={false}
 					className="absolute inset-0 h-full w-full object-cover object-top"
-					onError={() => setFailed(true)}
 				/>
+			) : (
+				<Icon name="fileText" size={24} />
 			)}
 		</span>
 	);
