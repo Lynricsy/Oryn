@@ -50,6 +50,7 @@ import { openShellDialog } from "../../state/shell-dialog";
 import { TAIL_ENTRIES, useIndex } from "../../state/stores";
 import { uiStore, useUi } from "../../state/ui";
 import { Waited } from "../attention/Waited";
+import { useWaitingQueue } from "../attention/waiting-queue";
 import { useThreadFace } from "../rail/thread-face";
 import { useSpaceWaiting } from "../space/space-waiting";
 import { approvalLine } from "../thread/approval-title";
@@ -62,7 +63,6 @@ import { Icon } from "../ui/icons";
 import { IconButton, ThreadStateIcon } from "../ui/primitives";
 import { EmptyLine } from "../ui/QueryState";
 import { hoverCard } from "./hover-card/target";
-import { useInboxCounts } from "./inbox-counts";
 import {
 	CardGlyph,
 	CountPill,
@@ -1084,26 +1084,17 @@ const SpaceRow = memo(function SpaceRow({
 });
 
 /**
- * 收件箱入口（搜索框下的固定行，手机下沉侧栏同样可见）：侧栏里唯一写数字的待办，分「等你的」与「新结果」（已完成未读、出错），
- * 一件事只算在一边（见 `useInboxCounts`）。
+ * 收件箱入口（搜索框下的固定行，手机下沉侧栏同样可见）：只写有几件在等你（`useWaitingQueue`）。做完没看的与出错的不算，在收件箱里分节看。
  */
 function InboxEntry(): ReactNode {
 	const { t } = useTranslation();
-	const { you, news } = useInboxCounts();
+	const you = useWaitingQueue().length;
 	return (
 		<NavLink
 			to="/inbox"
 			data-testid="inbox-entry"
 			aria-label={
-				you + news > 0
-					? [
-							t("inbox.title"),
-							you > 0 && t("inbox.waiting", { count: you }),
-							news > 0 && t("inbox.news", { count: news }),
-						]
-							.filter(Boolean)
-							.join(t("inbox.entryJoin"))
-					: undefined
+				you > 0 ? t("attention.entryLabel", { count: you }) : undefined
 			}
 			onClick={closeOnCompact}
 			className={NAV_ROW}
@@ -1115,14 +1106,19 @@ function InboxEntry(): ReactNode {
 					{t("inbox.waiting", { count: you })}
 				</span>
 			)}
-			{news > 0 && (
-				<span className="shrink-0 font-normal text-2xs text-muted tabular-nums">
-					{t("inbox.news", { count: news })}
-				</span>
-			)}
 		</NavLink>
 	);
 }
+
+/** 置顶的两组：在等你回答的，和出错停下的。 */
+const NEEDS_YOU = [
+	{
+		state: "awaiting_input",
+		title: "sidebar.waitingThreads",
+		icon: "handPalm",
+	},
+	{ state: "error", title: "inbox.sections.stopped", icon: "alert" },
+] as const;
 
 function inThreadsPane(th: Thread) {
 	return th.kind !== "assistant" || Boolean(th.projectId);
@@ -1221,19 +1217,25 @@ const ThreadList = memo(function ThreadList({
 				<InboxEntry />
 			</div>
 			<div data-testid="threads-scroll" className={PANE_SCROLL}>
-				{groups.needsYou.length > 0 && (
-					<Group
-						title={t("sidebar.needsYou")}
-						icon={<GroupIcon name="handPalm" />}
-						count={groups.needsYou.length}
-					>
-						{() =>
-							groups.needsYou.map((th) => (
-								<ThreadRow key={th.id} thread={th} now={now} inbox />
-							))
-						}
-					</Group>
-				)}
+				{/* 只列线程，和收件箱的件数对不上，所以不写数 */}
+				{NEEDS_YOU.map(({ state, title, icon }) => {
+					const list = groups.needsYou.filter((th) => th.state === state);
+					return (
+						list.length > 0 && (
+							<Group
+								key={state}
+								title={t(title)}
+								icon={<GroupIcon name={icon} />}
+							>
+								{() =>
+									list.map((th) => (
+										<ThreadRow key={th.id} thread={th} now={now} inbox />
+									))
+								}
+							</Group>
+						)
+					);
+				})}
 				<SpacesGroup
 					spaces={spaces ?? []}
 					threads={threads}

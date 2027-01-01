@@ -6076,8 +6076,11 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * 以一个选项作答 input 通知对应的待答请求（推送通知上的操作按钮）
-         * @description 只接受可一触作答的请求：单选 `select`、`confirm`、单个单选题的 `ask` / `askDialog`，2–3 个不超过 24 字符的单行选项；
+         * 以一个选项或一段文字作答 input 通知对应的待答请求（推送通知上的操作按钮、对话以外的作答）
+         * @description `option` 与 `text` 恰好给一个，否则 400 `invalid_request`。
+         *     `text` 是主人自己写的回答，只用于 agent 的提问（只有一题、不是多选的 `ask` / `askDialog` / 表单，以及非密码的文字输入），原样交上去，
+         *     写「1」也不当成选了第一项；选项多于三个或太长的提问也能这样答。空白或超过 4000 字 → 400 `invalid_text`；审批与确认 → 422 `not_answerable`。
+         *     `option` 只接受可一触作答的请求：单选 `select`、`confirm`、单个单选题的 `ask` / `askDialog`，2–3 个不超过 24 字符的单行选项；
          *     与推送载荷里 `actions` 的判定相同（载荷另要求完整问题不超过 300 字符）。作答走与 `ui.response` 相同的先到先得路径。
          *     通知不存在 → 404 `not_found`；不是可一触作答的 input（done / error / 计划审批 / 文字输入 / 表单 / 多选等）→ 422 `not_answerable`；
          *     `option` 越界 → 400 `invalid_option`；已在别处作答 → 409 `input_resolved`；
@@ -22773,6 +22776,12 @@ export interface components {
              *     请求在别处作答后已加载的列表不会收到更新：客户端应结合线程状态判断是否仍待作答，作答得 409 时按错误码提示已在别处作答或已过期。
              */
             quickAnswer?: components["schemas"]["NotificationQuickAnswer"];
+            /**
+             * @description 仅未解决、属于线程的 agent 提问（`ask` / `askDialog` / `input` / `editor`，以及 ask 工具的表单）：原始 `extension_ui_request`，
+             *     几题连着问、多选、带说明的选项都能据此在对话以外作答（WS `ui.response`，不要求订阅该线程）。审批与确认不带；超过 64 KiB 的省略，
+             *     只能打开对话。
+             */
+            request?: components["schemas"]["OmpFrame"];
             /** @description 通知发送者头像元数据：普通线程取线程标题卡图标与线程色；全局助手主线与助手线程取全局助手头像；无线程系统通知取系统默认 */
             avatar?: components["schemas"]["NotificationAvatar"];
         };
@@ -22869,9 +22878,12 @@ export interface components {
             /** @description 只标这一条（没有线程的通知按 id 已读）；不存在或已读同样回 204 */
             id?: components["schemas"]["NotificationId"];
         };
+        /** @description `option` 与 `text` 恰好给一个 */
         NotificationAnswerRequest: {
             /** @description 选项序号（从 0 起），即推送载荷 `actions[].i` */
-            option: number;
+            option?: number;
+            /** @description 主人自己写的回答 */
+            text?: string;
         };
         NotificationAnswerResult: {
             /** @description 被作答请求所在的线程 */

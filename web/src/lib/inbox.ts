@@ -4,7 +4,7 @@
  * 四种状态：you = 等待输入；ready = 空闲且未读（做完了还没看）；stopped = 出错；running = 工作中 / 准备环境中。
  * 空闲且已读的线程不列出。fork / 协调者派生的子线程各自按自己的状态分类（不并入父线程）。
  */
-import type { Thread } from "../api/client";
+import type { Schemas, Thread } from "../api/client";
 import type { AppNotification as Notification } from "../state/notifications";
 import {
 	type AttentionWaiting,
@@ -12,6 +12,7 @@ import {
 	waitingHref,
 	waitingKey,
 } from "./attention";
+import { assistantThreadPath } from "./bots";
 import { isCoordinatorThread } from "./thread-kind";
 
 /** 本地作答和服务端确认都会撤掉这条通知的答题入口。 */
@@ -150,49 +151,39 @@ export function groupByProject<T extends InboxItem>(
 	}));
 }
 
-/** 侧栏收件箱入口的两个数，互不重叠：`you` 等你的，`news` 已完成未读与出错。运行中的不算。 */
-export interface InboxCounts {
-	you: number;
-	news: number;
-}
-
-/** `cards`：线程之外等你的（Bot 的卡、协调者的提问）。 */
-export function inboxCounts(
-	threads: readonly Thread[],
-	now: number,
-	cards: number,
-): InboxCounts {
-	const n = { you: cards, news: 0 };
-	for (const t of threads) {
-		const s = inboxStateOf(t, now);
-		if (s === "you") n.you++;
-		else if (s === "ready" || s === "stopped") n.news++;
-	}
-	return n;
-}
-
 /**
- * 等你作答的一项（快答浮层、「下一个等我的线程」、标签页标题计数共用）：等待输入的工作线程，或 Bot 卡（不含 worker，
- * worker 本身就是这里列到的工作线程）。
+ * 在等你的一件事：等待输入的工作线程、Bot 卡（不含 worker，worker 本身就是这里列到的工作线程）、协调者或 Bot 的提问、
+ * 换配置申请。`thread` / `card` / `question` / `resize` 恰好有一个。
  */
 export interface WaitingEntry {
-	/** 跨刷新不变的键：工作线程为 `thread:<id>`，Bot 卡同 `waitingKey` */
+	/** 跨刷新不变的键：`thread:<id>`、`question:<id>`、`resize:<id>`，Bot 卡同 `waitingKey` */
 	key: string;
 	threadId: string;
 	/**
-	 * 等待起点，取服务端时间：工作线程取 `Thread.stateChangedAt`（进入 awaiting_input 的时刻），
-	 * Bot 卡取 `AttentionWaiting.createdAt`（卡挂出的时刻）。
+	 * 等待起点，取服务端时间：工作线程取 `Thread.stateChangedAt`（进入 awaiting_input 的时刻），其余取挂出的时刻。
 	 */
 	since: number;
 	/** 工作线程 */
 	thread?: Thread;
 	/** Bot 卡 */
 	card?: AttentionWaiting;
+	/** 协调者或 Bot 用 `ask_owner` 提的问题 */
+	question?: Schemas["OwnerQuestion"];
+	/** agent 申请换 orb 配置 */
+	resize?: Schemas["OrbResize"];
 	/**
 	 * 工作线程这次等待的未解决 input 通知中最新的一条（一触作答与「在等什么」的来源）。同一线程可有几个待答请求并存，
 	 * 答掉一个后这里换成下一个；通知 store 只有最近 50 条，取不到（或新一轮的通知还没建出）时省略。
 	 */
 	input?: Notification;
+}
+
+/** 清单的几个来源。 */
+export interface WaitingSources {
+	threads: Readonly<Record<string, Thread>>;
+	waiting?: readonly AttentionWaiting[];
+	questions?: readonly Schemas["OwnerQuestion"][];
+	resizes?: readonly Schemas["OrbResize"][];
 }
 
 /**
@@ -240,13 +231,12 @@ function answeredElsewhere(
 }
 
 /**
- * 等你作答的队列：等得最久的在前（`since` 升序，同时刻按键）。每个工作线程一项（带这次等待最新的未解决请求），
- * 计数口径同收件箱角标。另一端已经作答时（WS `notifications.resolved` 可能早于线程状态的 index.patch 到达）立即出列：
- * 工作线程这次等待的请求都已解决（见 `answeredElsewhere`）、Bot 卡的通知已解决，都不再列。
+ * 在等你的清单：等得最久的在前（`since` 升序，同时刻按键）。每个工作线程一项（带这次等待最新的未解决请求），几题连着问也只算一件。
+ * 另一端已经作答时（WS `notifications.resolved` 可能早于线程状态的 index.patch 到达）立即出列：工作线程这次等待的请求都已
+ * 解决（见 `answeredElsewhere`）、Bot 卡的通知已解决，都不再列。换配置申请挂在 orb 上，不改线程状态，所以单独成一件。
  */
 export function waitingQueue(
-	threads: readonly Thread[],
-	waiting: readonly AttentionWaiting[],
+	{ threads, waiting = [], questions = [], resizes = [] }: WaitingSources,
 	notifications: readonly Notification[],
 	now: number,
 ): WaitingEntry[] {
@@ -258,7 +248,7 @@ export function waitingQueue(
 		else inputs.set(n.threadId, [n]);
 	}
 	const out: WaitingEntry[] = [];
-	for (const thread of threads) {
+	for (const thread of Object.values(threads)) {
 		if (inboxStateOf(thread, now) !== "you") continue;
 		const mine = inputs.get(thread.id) ?? [];
 		const current = waitingInputOf(mine, thread);
@@ -286,17 +276,41 @@ export function waitingQueue(
 			card,
 		});
 	}
+	for (const question of questions)
+		out.push({
+			key: `question:${question.id}`,
+			threadId: question.threadId,
+			since: question.createdAt,
+			question,
+		});
+	for (const resize of resizes) {
+		const thread = threads[resize.threadId];
+		if (resize.state === "pending" && thread && !thread.archivedAt)
+			out.push({
+				key: `resize:${resize.id}`,
+				threadId: resize.threadId,
+				since: resize.createdAt,
+				resize,
+			});
+	}
 	return out.sort((a, b) => a.since - b.since || a.key.localeCompare(b.key));
 }
 
-/** 一项的落点：工作线程到线程页，Bot 卡同卡片的「去处理」。 */
+/** 一项的落点：提问卡停在它那一张，Bot 卡同卡片的「去处理」，其余到线程页。 */
 export function waitingEntryHref(
 	e: WaitingEntry,
 	threads: Readonly<Record<string, Thread>>,
 ): string {
-	return e.card
-		? waitingHref(e.card, threads[e.card.threadId])
-		: `/t/${e.threadId}`;
+	const thread = threads[e.threadId];
+	if (e.question) {
+		const path = e.question.spaceId
+			? `/space/${e.question.spaceId}`
+			: thread
+				? assistantThreadPath(thread)
+				: `/assistant/${encodeURIComponent(e.threadId)}`;
+		return `${path}?question=${e.question.id}`;
+	}
+	return e.card ? waitingHref(e.card, thread) : `/t/${e.threadId}`;
 }
 
 /**
@@ -311,8 +325,9 @@ export function nextWaiting(
 ): WaitingEntry | null {
 	const places = new Map<string, WaitingEntry>();
 	for (const e of queue) {
-		const href = hrefOf(e);
-		if (!places.has(href)) places.set(href, e);
+		// 提问卡的地址带着是哪一张，落点仍是那个对话
+		const [place = ""] = hrefOf(e).split("?");
+		if (!places.has(place)) places.set(place, e);
 	}
 	const hrefs = [...places.keys()];
 	const at = hrefs.indexOf(current);
