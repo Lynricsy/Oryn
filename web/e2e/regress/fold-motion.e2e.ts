@@ -164,6 +164,13 @@ async function installProbe(page: Page) {
 	}, HEADS);
 }
 
+interface Mock {
+	threads: Map<string, Record<string, unknown>>;
+	upsertThread(thread: Record<string, unknown>): void;
+	appendEntry(id: string, message: unknown): string;
+	frame(id: string, event: unknown): void;
+}
+
 interface Probe {
 	list: HTMLElement;
 	wait(ms: number): Promise<void>;
@@ -378,10 +385,9 @@ test("停下以后底下撤走一行：答复不动，接着往外写时照样�
 		.toBeLessThanOrEqual(1);
 });
 
-test("收起途中状态行正好撤走：点的那一行也不动", async ({ page, isMobile }) => {
-	test.skip(!isMobile, "电脑上状态行和常用语同一行高，输入坞不变");
-	// 状态行停几秒才撤：截住它的计时，收到一半时再放
-	await page.addInitScript(() => {
+/** 状态行停几秒才撤：截住它的计时，用例说撤（`dropStatus`）才撤 */
+const holdStatus = (page: Page) =>
+	page.addInitScript(() => {
 		const later: (() => void)[] = [];
 		const real = window.setTimeout.bind(window);
 		Object.assign(window, {
@@ -397,6 +403,10 @@ test("收起途中状态行正好撤走：点的那一行也不动", async ({ pa
 			},
 		});
 	});
+
+test("收起途中状态行正好撤走：点的那一行也不动", async ({ page, isMobile }) => {
+	test.skip(!isMobile, "电脑上状态行和常用语同一行高，输入坞不变");
+	await holdStatus(page);
 	await page.reload();
 	await steps(page);
 	// 写着草稿时常用语不出来，状态行一撤输入坞就矮一行
@@ -430,6 +440,171 @@ test("收起途中状态行正好撤走：点的那一行也不动", async ({ pa
 	expect(got.before).toBe(true);
 	expect(got.after).toBe(false);
 	expect(got.moved).toBeLessThanOrEqual(1);
+});
+
+test("自己点着收起思考，收完以后状态行才撤走：底下还有没看到的，点的那一行也不动", async ({
+	page,
+}) => {
+	await holdStatus(page);
+	await page.reload();
+	await page.waitForFunction(() => "__orynMock" in globalThis);
+	await expect(transcript(page).locator("[data-index]").first()).toBeAttached();
+	await installProbe(page);
+	await page.getByRole("textbox").first().fill("写到一半的下一句");
+	// 一轮只有思考和答复：没有工具调用，停下后思考那一行还在
+	const answer = (text: string) => ({
+		role: "assistant",
+		content: [
+			{ type: "thinking", thinking: "先看退避，再看补拉。".repeat(12) },
+			{ type: "text", text },
+		],
+		stopReason: "stop",
+		api: "anthropic-messages",
+		provider: "anthropic",
+		model: "claude-sonnet-5",
+	});
+	await page.evaluate(
+		async ({ id, message }) => {
+			const mock = (globalThis as unknown as { __orynMock: Mock }).__orynMock;
+			const state = (state: string) =>
+				mock.upsertThread({
+					...mock.threads.get(id),
+					state,
+					lastMessageAt: Date.now(),
+				});
+			state("working");
+			mock.appendEntry(id, {
+				role: "user",
+				content: [{ type: "text", text: "看看" }],
+				timestamp: Date.now(),
+			});
+			mock.frame(id, { type: "agent_start" });
+			await window.fold.wait(300);
+			mock.appendEntry(id, { ...message, timestamp: Date.now() });
+			mock.frame(id, { type: "agent_end" });
+			state("idle");
+		},
+		{ id: WORK, message: answer("两处都已调整。") },
+	);
+	await expect(page.locator('[data-status="done"]')).toBeVisible();
+	const head = transcript(page).locator(".group\\/think").last();
+	await expect(head).toHaveAttribute("aria-expanded", "false");
+	await page.waitForTimeout(600);
+	await head.click();
+	await expect(head).toHaveAttribute("aria-expanded", "true");
+	// 点开着的时候又来了一段
+	await page.evaluate(
+		({ id, message }) =>
+			(globalThis as unknown as { __orynMock: Mock }).__orynMock.appendEntry(
+				id,
+				{ ...message, timestamp: Date.now() },
+			),
+		{
+			id: WORK,
+			message: {
+				...answer(""),
+				content: [
+					{
+						type: "text",
+						text: [1, 2, 3, 4, 5, 6, 7, 8]
+							.map((n) => `补充第 ${n} 段。`)
+							.join("\n\n"),
+					},
+				],
+			},
+		},
+	);
+	await expect(transcript(page)).toContainText("补充第 8 段");
+	const got = await page.evaluate(async () => {
+		const { heads, list, record, wait } = window.fold;
+		const el = heads().findLast((x) =>
+			x.matches(".group\\/think"),
+		) as HTMLElement;
+		const top = () => [el.getBoundingClientRect().top];
+		const line = () => document.querySelector("[data-status-line]") !== null;
+		const shut = await record(top, 700, () => el.click());
+		await wait(300);
+		const below = list.scrollHeight - list.scrollTop - list.clientHeight;
+		const before = line();
+		const gone = await record(top, 900, () =>
+			(window as unknown as { dropStatus(): void }).dropStatus(),
+		);
+		const y = [...shut, ...gone].map((f) => f[0] as number);
+		return {
+			open: el.getAttribute("aria-expanded"),
+			below,
+			line: [before, line()],
+			moved: Math.max(...y) - Math.min(...y),
+		};
+	});
+	expect(got.open).toBe("false");
+	expect(got.below).toBeGreaterThan(48);
+	expect(got.line).toEqual([true, false]);
+	expect(got.moved).toBeLessThanOrEqual(1);
+});
+
+test("思考还没收完，这一轮就停下了：答复照样贴着底，「已完成」按时撤走", async ({
+	page,
+}) => {
+	// 慢的机器上收起要走好几秒：回合停下、过程收成一行时，前面的思考还在收
+	await page.evaluate(() => {
+		const animate = Element.prototype.animate;
+		Element.prototype.animate = function (...args) {
+			const run = animate.apply(this, args);
+			run.playbackRate = 0.03;
+			return run;
+		};
+	});
+	await page.waitForFunction(() => "__orynMock" in globalThis);
+	await page.evaluate(() => {
+		interface Mock {
+			runLongTurn(id: string): Promise<void>;
+			runToolSteps(id: string, steps: unknown[], ask: boolean): Promise<void>;
+			runTextReply(id: string, text: string): Promise<void>;
+		}
+		const mock = (globalThis as unknown as { __orynMock: Mock }).__orynMock;
+		const step = (thinking: string, lines: number) => ({
+			thinking,
+			name: "bash",
+			args: {
+				command: Array.from({ length: lines }, (_, i) => `echo ${i}`).join(
+					"\n",
+				),
+				i: "跑检查",
+			},
+			result: {
+				content: [{ type: "text", text: "ok" }],
+				details: { exitCode: 0 },
+			},
+		});
+		mock.runLongTurn = async (id) => {
+			await mock.runToolSteps(
+				id,
+				[step("先看退避。", 4), step("再看补拉。", 1), step("最后看测试。", 1)],
+				false,
+			);
+			await mock.runTextReply(
+				id,
+				[1, 2, 3, 4].map((n) => `答复第 ${n} 段：两处都已调整。`).join("\n\n"),
+			);
+		};
+	});
+	await say(page, "长回合", 10);
+	await expect(transcript(page)).toContainText("答复第 4 段", {
+		timeout: 20_000,
+	});
+	await expect
+		.poll(
+			() =>
+				transcript(page).evaluate((el) =>
+					Math.abs(el.scrollHeight - el.scrollTop - el.clientHeight),
+				),
+			{ timeout: 15_000 },
+		)
+		.toBeLessThanOrEqual(1);
+	await expect(page.locator('[data-status="done"]')).toHaveCount(0, {
+		timeout: 10_000,
+	});
 });
 
 test("跑着时点开一段：后面的思考自己收起、再来几屏，点开的不被推走", async ({

@@ -14,6 +14,25 @@ const LEAVE_SLACK_MS = 60;
 /** 新到的条目保留 `.inbox-arrive` 的时长（≥ 动画 220ms）：期间重渲染不会摘掉类名把动画截断。 */
 export const ARRIVE_MS = 300;
 
+/** 收起动画的名字：CSS 的 `.inbox-leave`，和用脚本收的（`animate` 带上这个 id）。 */
+export const LEAVE_ANIMATION = "inbox-leave";
+
+/**
+ * 还有行没收完。页面正忙时动画会晚几帧才走起来，计时器到点了它可能还在半路：直接问浏览器，不按时间猜。
+ * 浏览器不支持时当作收完了。
+ */
+const folding = (): boolean =>
+	document.getAnimations?.().some(
+		(a) =>
+			a.playState === "running" &&
+			// CSS 动画没有 id，只有名字
+			(a.id === LEAVE_ANIMATION ||
+				("animationName" in a && a.animationName === LEAVE_ANIMATION)),
+	) ?? false;
+
+/** 等它收完，最多再等这么久 */
+const FOLD_WAIT_MS = 1000;
+
 export type Leaving<T> = T & { leaving?: boolean };
 
 export function useListPresence<T extends object>(
@@ -25,6 +44,7 @@ export function useListPresence<T extends object>(
 	const prev = useRef<readonly T[] | null>(null);
 	// 键 → 它所在那一批的计时器：一起离开的一起拿掉，几百条只重画一次
 	const timers = useRef(new Map<string, number>());
+	const frames = useRef(new Set<number>());
 	const arrivals = useRef(new Map<string, number>());
 	const [gone, setGone] = useState<ReadonlyMap<string, T>>(() => new Map());
 	// 渲染时就要知道谁是新到的（它的第一帧就得带动效类）；对照的是上一次提交的条目
@@ -64,7 +84,7 @@ export function useListPresence<T extends object>(
 			return next ?? g;
 		});
 		if (left.length === 0) return;
-		const batch = window.setTimeout(() => {
+		const drop = () => {
 			// 中途回来过的不归这一批管：它的记录已经撤掉，或换成了后一批的
 			const over = left
 				.map(keyOf)
@@ -75,13 +95,33 @@ export function useListPresence<T extends object>(
 				for (const k of over) next.delete(k);
 				return next.size === g.size ? g : next;
 			});
+		};
+		const batch = window.setTimeout(() => {
+			const until = performance.now() + FOLD_WAIT_MS;
+			const after = (run: () => void) => {
+				const id = requestAnimationFrame(() => {
+					frames.current.delete(id);
+					run();
+				});
+				frames.current.add(id);
+			};
+			const check = () => {
+				// 在后台没有帧可等
+				if (document.hidden) drop();
+				else if (folding() && performance.now() < until) after(check);
+				// 收到底的那一帧先画出来
+				else after(drop);
+			};
+			check();
 		}, LEAVE_MS + LEAVE_SLACK_MS);
 		for (const i of left) timers.current.set(keyOf(i), batch);
 	}, [items]);
 	useEffect(() => {
 		const pending = timers.current;
+		const waiting = frames.current;
 		return () => {
 			for (const t of pending.values()) clearTimeout(t);
+			for (const id of waiting) cancelAnimationFrame(id);
 		};
 	}, []);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: keyOf / order 是稳定的模块级函数
