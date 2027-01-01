@@ -46,10 +46,13 @@ const KEY_DARK = {
 
 export function SoftKeyboard({
 	onKey,
+	onText,
 	dark = false,
 }: {
 	/** `down` 省略 = 按下再抬起 */
 	onKey: (keysym: number, down?: boolean) => void;
+	/** 没有键可按的字（汉字、表情） */
+	onText: (text: string) => void;
 	/** 手机放大后的整屏：控件两种主题都是黑底白字 */
 	dark?: boolean;
 }): ReactNode {
@@ -65,6 +68,8 @@ export function SoftKeyboard({
 	modsRef.current = mods;
 	const onKeyRef = useRef(onKey);
 	onKeyRef.current = onKey;
+	const onTextRef = useRef(onText);
+	onTextRef.current = onText;
 
 	/** 发一个键：粘滞修饰键先按下、键按下抬起、修饰键逆序抬起，然后松开粘滞。 */
 	const pressRef = useRef((sym: number) => {
@@ -86,7 +91,8 @@ export function SoftKeyboard({
 			el.setSelectionRange(SENTINEL.length, SENTINEL.length);
 		};
 		const send = (text: string) => {
-			for (const c of text) pressRef.current(keysymOf(c));
+			if (/[^\n\r\t -~]/.test(text)) onTextRef.current(text);
+			else for (const c of text) pressRef.current(keysymOf(c));
 		};
 		const onBeforeInput = (e: Event) => {
 			const ev = e as InputEvent;

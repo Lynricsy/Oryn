@@ -26,6 +26,8 @@ export interface DesktopSession {
 	pointer(x: number, y: number, mask: number): void;
 	/** 把文本写进远端剪贴板；只看或 RFB 未建好时不发（noVNC 会静默丢弃）并返回 false */
 	paste(text: string): boolean;
+	/** 远端下一次来取剪贴板（有程序在粘贴）时完成；一直没来取也会完成，不让人干等 */
+	taken(): Promise<void>;
 	/** `down` 省略 = 按下再抬起 */
 	sendKey(keysym: number, down?: boolean): void;
 	focus(): void;
@@ -34,12 +36,30 @@ export interface DesktopSession {
 	close(): void;
 }
 
+/** 等远端来取剪贴板的上限 */
+const TAKEN_MS = 1500;
+
 /** noVNC 1.7 没有公开的指针接口：直接发同一条 PointerEvent 消息；版本锁在 1.7.0。 */
 type RfbMessages = {
 	messages: {
 		pointerEvent(sock: unknown, x: number, y: number, mask: number): void;
+		extendedClipboardProvide(sock: object, ...rest: unknown[]): void;
 	};
 };
+
+/** 各条连接在等「剪贴板被取走」的人 */
+const takers = new WeakMap<object, () => void>();
+let watching = false;
+/** noVNC 收到远端来取时自己应答，不发事件：在它应答的那一步听一下。 */
+function watchTaken({ messages }: RfbMessages) {
+	if (watching) return;
+	watching = true;
+	const provide = messages.extendedClipboardProvide;
+	messages.extendedClipboardProvide = (sock, ...rest) => {
+		provide.call(messages, sock, ...rest);
+		takers.get(sock)?.();
+	};
+}
 
 export interface DesktopHandlers {
 	onStatus(s: DesktopStatus, closeCode?: number): void;
@@ -127,6 +147,7 @@ export function openDesktopSession(
 			const r = new Rfb(target, ws, { shared: true });
 			rfb = r;
 			rfbClass = Rfb as unknown as RfbMessages;
+			watchTaken(rfbClass);
 			r.focusOnClick = focusOnClick;
 			// 适应模式的留边透出舞台自己的底色
 			r.background = "transparent";
@@ -179,6 +200,19 @@ export function openDesktopSession(
 			if (!rfb || viewOnly) return false;
 			rfb.clipboardPasteFrom(text);
 			return true;
+		},
+		taken() {
+			const sock = (rfb as unknown as { _sock: object } | null)?._sock;
+			if (!sock) return Promise.resolve();
+			return new Promise((resolve) => {
+				const done = () => {
+					clearTimeout(timer);
+					if (takers.get(sock) === done) takers.delete(sock);
+					resolve();
+				};
+				const timer = setTimeout(done, TAKEN_MS);
+				takers.set(sock, done);
+			});
 		},
 		sendKey(keysym, down) {
 			if (!rfb || viewOnly) return;
@@ -333,6 +367,7 @@ function mockSession(
 		paste() {
 			return true;
 		},
+		taken: () => Promise.resolve(),
 		sendKey() {},
 		focus() {
 			canvas.focus();

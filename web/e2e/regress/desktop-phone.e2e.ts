@@ -63,6 +63,28 @@ test("横着看得到整块桌面，两边的按钮不压在画面上；收回�
 	await expect(page.getByTestId("desktop-enlarge-button")).toBeVisible();
 });
 
+test("竖着放大、收回各放一段过渡；换走再回来不重放", async ({ page }) => {
+	await page.addInitScript(() => {
+		const w = window as unknown as { played: string[] };
+		w.played = [];
+		addEventListener("animationstart", (e) => {
+			if (e.animationName.startsWith("desk-")) w.played.push(e.animationName);
+		});
+	});
+	const played = () =>
+		page.evaluate(() => (window as unknown as { played: string[] }).played);
+	await open(page);
+	await expect.poll(played).toEqual(["desk-full-in"]);
+	await page.getByTestId("desktop-back").click();
+	await expect.poll(played).toEqual(["desk-full-in", "desk-small-in"]);
+	await page.getByTestId("rail-to-chat").first().click();
+	await page.getByTestId("thread-view-menu").first().click();
+	await page.locator("[data-view=desktop]").first().click();
+	await expect(page.getByTestId("desktop-enlarge-button")).toBeVisible();
+	await page.waitForTimeout(400);
+	expect(await played()).toEqual(["desk-full-in", "desk-small-in"]);
+});
+
 test("接管后双指张开放大，单指滑动时画面跟着指针走，指针一直看得见", async ({
 	page,
 }) => {

@@ -119,6 +119,7 @@ import {
 	type DesktopStatus,
 	openDesktopSession,
 } from "./session";
+import { Typer } from "./typer";
 import "./desktop.css";
 import "../rail/rail.css";
 
@@ -456,6 +457,7 @@ function DesktopView({
 	onAnswerAsk,
 	onBack,
 	onImmersive,
+	returned,
 	rail,
 }: {
 	orb: Orb;
@@ -474,6 +476,8 @@ function DesktopView({
 	onBack?: () => void;
 	/** 画面铺满、不要外面那份页头时为真（卸载或换回时为假） */
 	onImmersive?: (on: boolean) => void;
+	/** 刚从手机的整屏收回来 */
+	returned: boolean;
 	rail: DesktopRail;
 }): ReactNode {
 	const { t } = useTranslation();
@@ -536,6 +540,29 @@ function DesktopView({
 		seen: null,
 		hold: false,
 	});
+	/** 远端剪贴板里现在是什么（这条连接上知道的），软键盘借它贴汉字后还原 */
+	const remoteText = useRef<string | null>(null);
+	/** 当前窗口是终端，软键盘贴字时要换一个粘贴键 */
+	const inTerminal = useRef(false);
+	inTerminal.current =
+		desktop.windows?.find((w) => w.active)?.appId === "terminal";
+	const [typer] = useState(
+		() =>
+			new Typer({
+				key: (sym, down) => sessionRef.current?.sendKey(sym, down),
+				offer: (text) => {
+					const s = sessionRef.current;
+					if (!s) return null;
+					const taken = s.taken();
+					if (!s.paste(text)) return null;
+					// 下次按 Ctrl+V 要重新带上本机的内容
+					localClip.current.seen = null;
+					return taken;
+				},
+				clipboard: () => remoteText.current,
+				terminal: () => inTerminal.current,
+			}),
+	);
 	const [stageFocused, setStageFocused] = useState(false);
 	const hintId = useId();
 	const [notice, setNotice] = useState<string | null>(null);
@@ -639,7 +666,10 @@ function DesktopView({
 				},
 				// 只显示在弹层里；写本机剪贴板要用户点「复制到本机」
 				onClipboard: (text) => {
-					if (alive) setRemoteClip(text);
+					if (!alive) return;
+					setRemoteClip(text);
+					remoteText.current = text;
+					typer.forget();
 				},
 			},
 			screen,
@@ -649,9 +679,11 @@ function DesktopView({
 		s.setFocusOnClick(!prefs.current.kbActive);
 		// 新连接：Xvnc 已在上一条连接断开时释放了它发过去的剪贴板
 		localClip.current = { seen: null, hold: false };
+		remoteText.current = null;
 		sessionRef.current = s;
 		return () => {
 			alive = false;
+			typer.stop();
 			clearTimeout(timer);
 			s.close();
 			if (sessionRef.current === s) sessionRef.current = null;
@@ -789,6 +821,8 @@ function DesktopView({
 			if (clip.hold) clip.hold = false;
 			else if (text && text !== clip.seen && !s.paste(text)) return;
 			clip.seen = text;
+			if (text) remoteText.current = text;
+			typer.forget();
 			// Ctrl+V：远端已按着 Ctrl，补发 V 完成粘贴；
 			// ⌘+V：⌘ 在远端是 Alt，先松开它再按 Ctrl+V；没有快捷键：完整按一次 Ctrl+V
 			const key = pasteKey;
@@ -812,7 +846,7 @@ function DesktopView({
 			document.removeEventListener("beforepaste", onBeforePaste);
 			document.removeEventListener("paste", onPaste);
 		};
-	}, []);
+	}, [typer]);
 
 	// 记下是否全屏；全屏结束时释放键盘锁。全屏里 noVNC 的鼠标捕获收不回来（见 capture.ts）：
 	// 舞台上松开鼠标、退出全屏时兜底释放，免得退出后第一次点击被它的代理层吞掉
@@ -1065,7 +1099,11 @@ function DesktopView({
 
 	const sendClip = (text: string) => {
 		const sent = sessionRef.current?.paste(text) ?? false;
-		if (sent) localClip.current.hold = true;
+		if (sent) {
+			localClip.current.hold = true;
+			remoteText.current = text;
+			typer.forget();
+		}
 		return sent;
 	};
 	const clipDisabled = shownStatus !== "connected" || !control;
@@ -1209,7 +1247,8 @@ function DesktopView({
 	const softKeyboard = kbOpen && control && (
 		<SoftKeyboard
 			dark={immersive}
-			onKey={(sym, down) => sessionRef.current?.sendKey(sym, down)}
+			onKey={(sym, down) => typer.key(sym, down)}
+			onText={(text) => typer.text(text)}
 		/>
 	);
 
@@ -1623,7 +1662,7 @@ function DesktopView({
 				className={`desk flex flex-col ${over || fs ? "desk-dark relative h-full min-h-0" : "h-full min-h-0 overflow-y-auto bg-panel"}`}
 				data-testid="desktop-panel"
 				data-layout={over || fs ? "over" : "rail"}
-				data-moved={moved ? (over ? "big" : "small") : undefined}
+				data-moved={moved || returned ? (over ? "big" : "small") : undefined}
 				data-fullscreen={fs || undefined}
 				data-bars={(over || fs) && bars.away ? "away" : undefined}
 				onPointerMoveCapture={over || fs ? bars.onMove : undefined}
@@ -1770,7 +1809,7 @@ function DesktopView({
 	return (
 		<div
 			ref={rootRef}
-			className={`flex flex-col bg-panel ${thumb ? "" : "h-full min-h-0"}`}
+			className={`flex flex-col bg-panel ${returned ? "desk-back" : ""} ${thumb ? "" : "h-full min-h-0"}`}
 			data-testid="desktop-panel"
 			data-layout={thumb ? "rail" : "page"}
 			data-fullscreen={fs || undefined}
@@ -1945,6 +1984,13 @@ export function OrbDesktop({
 }): ReactNode {
 	const { t } = useTranslation();
 	const immersive = useCoarsePointer() && onBack !== undefined;
+	// 整屏和侧栏里是两份画面，收回时重新挂一份：在这里记下，让它和放大一样有过渡
+	const wasFull = useRef(immersive);
+	const [returned, setReturned] = useState(false);
+	if (wasFull.current !== immersive) {
+		wasFull.current = immersive;
+		setReturned(!immersive);
+	}
 	if (!orb || orb.state === "deleted")
 		return (
 			<EmptyState icon="monitor" title={t("deskPanel.orbGone")}>
@@ -1974,6 +2020,7 @@ export function OrbDesktop({
 			onAnswerAsk={onAnswerAsk}
 			onBack={immersive ? onBack : undefined}
 			onImmersive={onImmersive}
+			returned={returned}
 			rail={rail}
 		/>
 	);

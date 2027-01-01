@@ -75,11 +75,12 @@
 		transform: scale(0.96);
 	}
 }
-/* 电脑上放大、收回：同一块画面换大小，轻轻推一下 */
+/* 放大、收回：画面换了大小，轻轻推一下 */
 .desk[data-moved="big"] {
 	animation: desk-big-in 0.22s cubic-bezier(0.22, 0.9, 0.3, 1);
 }
-.desk[data-moved="small"] {
+.desk[data-moved="small"],
+.desk-back {
 	animation: desk-small-in 0.22s cubic-bezier(0.22, 0.9, 0.3, 1);
 }
 @keyframes desk-big-in {
