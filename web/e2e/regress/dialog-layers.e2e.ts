@@ -205,8 +205,12 @@ test("浏览器有 CloseWatcher：系统返回只关最上面一层，Esc 不多
 		}
 		Object.assign(window, {
 			CloseWatcher: Watcher,
-			systemBack: () => {
-				for (const w of live.splice(0).reverse()) w.onclose?.();
+			systemBack: async () => {
+				for (const w of live.splice(0).reverse()) {
+					w.onclose?.();
+					// 浏览器在两次回调之间会跑完微任务：先响的那层已经卸掉了
+					await new Promise((done) => setTimeout(done));
+				}
 			},
 		});
 	});
@@ -231,6 +235,28 @@ test("浏览器有 CloseWatcher：系统返回只关最上面一层，Esc 不多
 	await settled(page);
 	await page.goBack();
 	await expect(page).toHaveURL(/\/projects$/);
+});
+
+test("不认识 popover 的旧系统（iOS 16.4）：返回照样先问，再返回留下", async ({
+	page,
+}) => {
+	await page.addInitScript(() => {
+		Reflect.deleteProperty(HTMLElement.prototype, "showPopover");
+		const find = Element.prototype.querySelector;
+		Element.prototype.querySelector = function (this: Element, s: string) {
+			if (s.includes(":popover-open")) throw new SyntaxError(s);
+			return find.call(this, s);
+		};
+	});
+	await visit(page, "/automations");
+	await page.locator("article[data-schedule] h3 button").first().click();
+	const text = dialog(page).getByRole("textbox").last();
+	await text.fill("改到一半的内容");
+	await page.goBack();
+	await expect(dialog(page)).toHaveCount(2);
+	await page.goBack();
+	await expect(dialog(page)).toHaveCount(1);
+	await expect(text).toHaveValue("改到一半的内容");
 });
 
 test("首次使用的同意框关不掉：返回照旧离开这一页，到了别的页框还在", async ({
