@@ -1,8 +1,10 @@
+import type { TFunction } from "i18next";
 import {
 	type CSSProperties,
 	type ReactNode,
 	useEffect,
 	useMemo,
+	useRef,
 	useState,
 } from "react";
 import { useTranslation } from "react-i18next";
@@ -11,9 +13,25 @@ import { useAttention } from "../api/attention-queries";
 import type { Project, Thread, ThreadState } from "../api/client";
 import { useOwnerQuestionsQuery } from "../api/owner-question-queries";
 import { useProjects } from "../api/queries";
+import {
+	type ThreadResult,
+	useRealtimeThreadResultsSync,
+	useThreadResults,
+} from "../api/thread-result-queries";
 import { useBotName } from "../components/assistant/bot-name";
 import { AskList, useAskItems } from "../components/attention/AskList";
+import {
+	DONE_PANEL,
+	DoneGroups,
+	type DoneItem,
+	DoneRow,
+	live as liveItem,
+	type MarkSeen,
+	useMarkSeen,
+	useRowActs,
+} from "../components/attention/DoneList";
 import { UpcomingList } from "../components/attention/UpcomingList";
+import { useBlocks } from "../components/attention/use-blocks";
 import { useWaitingQueue } from "../components/attention/waiting-queue";
 import { PageHeader, PageTop } from "../components/layout/PageHeader";
 import { PAGE_LIST, PAGE_PAD } from "../components/layout/page-width";
@@ -35,6 +53,7 @@ import { LoadError, Skeleton } from "../components/ui/QueryState";
 import { diskLowTitle } from "../lib/attention";
 import { workThreadPath } from "../lib/bots";
 import { useContextTarget } from "../lib/context-menu/registry";
+import { heldWhy, keepOrder, needsLook, sameRound } from "../lib/done-work";
 import { formatRelative } from "../lib/format";
 import {
 	activityOf,
@@ -50,12 +69,14 @@ import {
 } from "../lib/inbox";
 import { useListPresence } from "../lib/list-presence";
 import { plainError } from "../lib/model-error";
+import { nowText, shownState } from "../lib/review";
+import { revealChip } from "../lib/tab-strip";
 import { isCoordinatorThread } from "../lib/thread-kind";
 import { parseTitleCard } from "../lib/title";
 import { useBreakpoint } from "../lib/viewport";
 import { patchThread } from "../state/actions";
 import { type AppNotification, useNotifications } from "../state/notifications";
-import { useIndex } from "../state/stores";
+import { indexStore, useIndex } from "../state/stores";
 import { showToast } from "../state/toasts";
 
 const GROUP_OPTIONS: readonly InboxGroupBy[] = ["state", "project"];
@@ -74,6 +95,54 @@ const PANEL =
 
 /** 首次进入的依次出场在这之后不再播（最多 12 档 × 40ms + 260ms，见 index.css 的 `.inbox-intro`）。 */
 const INTRO_MS = 800;
+/** 进来时最多等通知清单这么久。 */
+const NOTES_MS = 1500;
+
+/** 正点开看着的一条；`letGo` = 主人自己让它走的，不再留住。 */
+interface Opened {
+	/** 点开那一刻的线程 */
+	at: Thread;
+	letGo?: boolean;
+}
+
+/**
+ * 点开着的那条留在原处：期间又开始跑、在别处看过了、出错或归档，都等主人收起再走，正读的和写了一半的话不会不见。
+ * 排在点开时的位置；同一条线程别的分节里先不再列一次。
+ */
+function keepOpened(
+	items: readonly InboxItem[],
+	opened: Opened | null,
+	threads: Readonly<Record<string, Thread>>,
+): DoneItem[] {
+	if (!opened) return [...items];
+	const { at } = opened;
+	const lastMessageAt = activityOf(at);
+	const mine = items.find((i) => i.thread.id === at.id);
+	const now = threads[at.id];
+	const kept: DoneItem | undefined =
+		mine?.state === "ready"
+			? { ...mine, thread: { ...mine.thread, lastMessageAt } }
+			: now && !opened.letGo
+				? { thread: at, state: "ready", held: heldWhy(now) }
+				: undefined;
+	if (!kept) return [...items];
+	return [...items.filter((i) => i !== mine), kept].sort(byActivity);
+}
+
+/** 项目块：状态先后不变；做完的里面要留意的在前，和按状态分的块一个规矩。 */
+function projectBlock<T extends InboxItem>(g: {
+	projectId: string | null;
+	items: T[];
+}): { key: string; projectId: string | null; items: T[] } {
+	const rank = (i: T) =>
+		INBOX_ORDER.indexOf(i.state) * 2 +
+		(i.state === "ready" && !needsLook(i.thread) ? 1 : 0);
+	return {
+		key: g.projectId ?? "_none",
+		projectId: g.projectId,
+		items: [...g.items].sort((a, b) => rank(a) - rank(b)),
+	};
+}
 
 /** 行的键含状态：同一线程换了分节算旧的离开、新的加入，两处各播各的。 */
 function itemKey(i: InboxItem): string {
@@ -90,8 +159,8 @@ type LiveItem = InboxItem & { leaving?: boolean };
 /** 一行的出场 / 离场：动效类名与出场序号（`--i`）。 */
 type Motion = { className: string; style?: CSSProperties };
 
-/** 每个线程最近的 done / error 通知正文，作行内预览。 */
-type Previews = Map<string, { done?: string; error?: string }>;
+/** 每个线程最近的 done / error 通知正文，作行内预览；`doneAt` 是那条完成通知的时间。 */
+type Previews = Map<string, { done?: string; doneAt?: number; error?: string }>;
 
 function previewsOf(items: readonly AppNotification[]): Previews {
 	const out: Previews = new Map();
@@ -99,7 +168,10 @@ function previewsOf(items: readonly AppNotification[]): Previews {
 	for (const n of items) {
 		if (!n.threadId || (n.kind !== "done" && n.kind !== "error")) continue;
 		const slot = out.get(n.threadId) ?? {};
-		if (n.body && slot[n.kind] === undefined) slot[n.kind] = n.body;
+		if (n.body && slot[n.kind] === undefined) {
+			slot[n.kind] = n.body;
+			if (n.kind === "done") slot.doneAt = n.createdAt;
+		}
 		out.set(n.threadId, slot);
 	}
 	return out;
@@ -110,6 +182,7 @@ export function InboxPage(): ReactNode {
 	const bp = useBreakpoint();
 	const threads = useIndex((s) => s.threads);
 	const notifications = useNotifications((s) => s.items);
+	const notesLoaded = useNotifications((s) => s.loaded);
 	const projects = useProjects();
 	const attention = useAttention();
 	const queue = useWaitingQueue();
@@ -129,16 +202,38 @@ export function InboxPage(): ReactNode {
 	const [filter, setFilter] = useState<InboxState | null>(null);
 	// 归档走与线程页同一个入口：带 worktree 的线程先问是否一并移除工作树
 	const { archive, dialog: archiveDialog } = useArchiveThread();
-	const onArchive = (thread: Thread) =>
-		void archive(thread).catch((e: unknown) =>
-			showToast({ text: describeError(e, t), tone: "err" }),
-		);
+	const onArchive = (thread: Thread) => {
+		letGo(thread.id, true);
+		void archive(thread).catch((e: unknown) => {
+			letGo(thread.id, false);
+			showToast({ text: describeError(e, t), tone: "err" });
+		});
+	};
+	const { results, supported, pending: resultsPending } = useThreadResults();
+	// 显示过的结论：同一轮里暂时取不到时接着显示
+	const seenResults = useRef(new Map<string, ThreadResult>());
+	// 做完的一次只点开一条。点开时记下当时的样子：开着的不因为别处的变动换位置或被收走
+	const [opened, setOpened] = useState<Opened | null>(null);
 	const items = useMemo(
 		// 在等主人的只看 `queue`：那边写成卡，这里是其余的线程
 		() =>
-			inboxItems(Object.values(threads), now).filter((i) => i.state !== "you"),
-		[threads, now],
+			keepOpened(
+				inboxItems(Object.values(threads), now).filter(
+					(i) => i.state !== "you",
+				),
+				supported ? opened : null,
+				threads,
+			),
+		[threads, now, opened, supported],
 	);
+	// 主人自己点了看完、归档或发了话，这条离开之后才算关上
+	useEffect(() => {
+		if (
+			opened?.letGo &&
+			!items.some((i) => i.thread.id === opened.at.id && i.state === "ready")
+		)
+			setOpened(null);
+	}, [items, opened]);
 	// 进出：离开的条目再留一会儿播收起动画，新到的条目淡入（见 lib/list-presence.ts）；计数与筛选仍按真实条目
 	const { live, arrived } = useListPresence(items, itemKey, byActivity);
 	// 首次进入：摘要、分节、行按阅读顺序依次出场，只播一次
@@ -148,6 +243,23 @@ export function InboxPage(): ReactNode {
 		return () => clearTimeout(t);
 	}, []);
 	const previews = useMemo(() => previewsOf(notifications), [notifications]);
+	useRealtimeThreadResultsSync();
+	const letGo = (id: string, on: boolean) =>
+		setOpened((o) => (o?.at.id === id ? { ...o, letGo: on } : o));
+	const markSeen = useMarkSeen();
+	const onSeen: MarkSeen = async (list) => {
+		for (const x of list) letGo(x.id, true);
+		await markSeen(list);
+		// 没标上的还开着，照旧留住
+		for (const x of list)
+			if (indexStore.getState().threads[x.id]?.unread) letGo(x.id, false);
+	};
+	const acts = useRowActs({
+		open: (thread, on) => setOpened(on ? { at: thread } : null),
+		seen: onSeen,
+		sending: (thread, on) => letGo(thread.id, on),
+		archive: onArchive,
+	});
 	const counts = useMemo(() => {
 		const c: Record<InboxState, number> = {
 			you: queue.length,
@@ -155,12 +267,20 @@ export function InboxPage(): ReactNode {
 			stopped: 0,
 			running: 0,
 		};
-		for (const i of items) c[i.state]++;
+		for (const i of items) if (!i.held) c[i.state]++;
 		return c;
 	}, [items, queue.length]);
 	// 筛选的那一类清空了（实时变化）就回到全部
-	const only = filter && counts[filter] > 0 ? filter : null;
+	const only =
+		filter &&
+		(counts[filter] > 0 || items.some((i) => i.held && filter === "ready"))
+			? filter
+			: null;
 	const shown = only ? live.filter((i) => i.state === only) : live;
+	const { blocks, brief } = useBlocks(
+		(seen) => keepOrder(groupByProject(shown).map(projectBlock), seen),
+		(g) => g.items.filter((i) => i.state === "ready" && supported),
+	);
 	const projectsById = useMemo(() => {
 		const map = new Map<string, Project>();
 		for (const p of projects.data?.projects ?? []) map.set(p.id, p);
@@ -172,6 +292,27 @@ export function InboxPage(): ReactNode {
 		setGroupBy(v);
 		saveInboxGroupBy(v);
 	};
+	// 做完的都在同一个项目里时，行里不重复写它
+	const manyProjects =
+		new Set(
+			items.flatMap((i) =>
+				i.state === "ready" && i.thread.projectId ? [i.thread.projectId] : [],
+			),
+		).size > 1;
+	// 结论比线程晚到：先画就会一条条长高、把下面顶走。等它到了一起出来，下面的分节也先不画
+	// 没有结论的要拿通知的正文顶上，也等它一会儿；它读失败时不会有结果，所以不一直等
+	const [patient, setPatient] = useState(true);
+	useEffect(() => {
+		const t = setTimeout(() => setPatient(false), NOTES_MS);
+		return () => clearTimeout(t);
+	}, []);
+	const waiting =
+		counts.ready > 0 &&
+		(resultsPending ||
+			(patient &&
+				!notesLoaded &&
+				supported &&
+				items.some((i) => i.state === "ready" && !results.has(i.thread.id))));
 	// 出场序号：摘要是 0，之后分节标题与行按渲染顺序递增
 	let order = 1;
 	const enter = (): { className: string; style?: CSSProperties } =>
@@ -181,13 +322,39 @@ export function InboxPage(): ReactNode {
 					style: { "--i": order++ } as CSSProperties,
 				}
 			: { className: "" };
-	const row = (item: LiveItem) => {
+	const resultOf = (thread: Thread): ThreadResult | undefined => {
+		const r = results.get(thread.id);
+		if (r) {
+			seenResults.current.set(thread.id, r);
+			return r;
+		}
+		const last = seenResults.current.get(thread.id);
+		return last && sameRound(last, thread) ? last : undefined;
+	};
+	const row = (item: LiveItem, brief = false, when?: string) => {
 		const key = itemKey(item);
 		const motion = item.leaving
 			? { className: "inbox-leave" }
 			: intro
 				? enter()
 				: { className: arrived.has(key) ? "inbox-arrive" : "" };
+		if (item.state === "ready" && supported)
+			return (
+				<DoneRow
+					key={key}
+					item={item}
+					brief={brief}
+					when={when}
+					motion={motion}
+					result={resultOf(item.thread)}
+					preview={previewOf(item, previews, t)}
+					project={manyProjects ? projectOf(item.thread.projectId) : undefined}
+					showFrom={groupBy === "project"}
+					now={now}
+					open={opened?.at.id === item.thread.id}
+					acts={acts}
+				/>
+			);
 		return (
 			<InboxRow
 				key={key}
@@ -199,7 +366,7 @@ export function InboxPage(): ReactNode {
 						? threads[item.thread.parentThreadId]
 						: undefined
 				}
-				preview={previewOf(item, previews)}
+				preview={previewOf(item, previews, t)}
 				showState={groupBy === "project"}
 				now={now}
 				onArchive={onArchive}
@@ -273,7 +440,12 @@ export function InboxPage(): ReactNode {
 			)}
 		</>
 	);
-	const stateGroups = groupBy === "state" ? groupByState(shown) : [];
+	const stateGroups =
+		groupBy === "state"
+			? groupByState(shown).filter(
+					(g) => !waiting || g.state === "you" || g.state === "stopped",
+				)
+			: [];
 	const groupLabel = (o: InboxGroupBy) =>
 		t(o === "state" ? "inbox.byState" : "inbox.byProject");
 	const groupControl = (
@@ -318,7 +490,10 @@ export function InboxPage(): ReactNode {
 					],
 				}}
 			/>
-			<div className={`min-h-0 flex-1 overflow-y-auto ${PAGE_PAD}`}>
+			<div
+				data-inbox-scroll=""
+				className={`min-h-0 flex-1 overflow-y-auto ${PAGE_PAD}`}
+			>
 				<PageTop>{groupControl}</PageTop>
 				{(attention.error || questionList.error) && (
 					<div className={`${PAGE_LIST} mb-6 flex flex-col gap-2`}>
@@ -380,30 +555,38 @@ export function InboxPage(): ReactNode {
 												{t(`inbox.sections.${g.state}`)}
 											</>
 										}
-										count={g.items.length}
+										count={g.items.filter(liveItem).length}
 										action={
 											g.state === "ready" && g.items.length > 1 ? (
 												<button
 													type="button"
 													data-inbox-read-all=""
 													className="shrink-0 rounded-md px-2 py-1 font-medium text-2xs text-faint transition-colors duration-150 hover:bg-hover hover:text-fg"
-													onClick={() => {
-														for (const i of g.items)
-															if (!i.leaving)
-																void patchThread(i.thread.id, {
-																	unread: false,
-																});
-													}}
+													onClick={() =>
+														void onSeen(
+															g.items.filter(liveItem).map((i) => i.thread),
+														)
+													}
 												>
 													{t("inbox.markAllRead")}
 												</button>
 											) : undefined
 										}
 									>
-										<ul className={PANEL}>{g.items.map(row)}</ul>
+										{g.state === "ready" && supported ? (
+											<DoneGroups
+												items={g.items}
+												row={row}
+												onSeen={onSeen}
+												open={opened?.at.id ?? null}
+												now={now}
+											/>
+										) : (
+											<ul className={PANEL}>{g.items.map((i) => row(i))}</ul>
+										)}
 									</InboxSection>
 								))
-							: groupByProject(shown).map((g) => {
+							: (waiting ? [] : blocks).map((g) => {
 									const p = projectOf(g.projectId);
 									const name = g.projectId
 										? (p?.name ?? g.projectId)
@@ -432,13 +615,19 @@ export function InboxPage(): ReactNode {
 													<span className="min-w-0 truncate">{name}</span>
 												</>
 											}
-											count={g.items.length}
+											count={g.items.filter(liveItem).length}
 										>
-											<ul className={PANEL}>{g.items.map(row)}</ul>
+											<ul className={DONE_PANEL}>
+												{g.items.map((i) => row(i, brief.has(i.thread.id)))}
+											</ul>
 										</InboxSection>
 									);
 								})}
-						{upcomingSections()}
+						{waiting ? (
+							<Skeleton variant="rows" count={6} />
+						) : (
+							upcomingSections()
+						)}
 					</div>
 				)}
 			</div>
@@ -448,11 +637,19 @@ export function InboxPage(): ReactNode {
 }
 
 /** 行内预览：做完的写最后一句，出错的写原因，在跑的写正在做什么。 */
-function previewOf(item: InboxItem, previews: Previews): string | undefined {
+function previewOf(
+	item: InboxItem,
+	previews: Previews,
+	t: TFunction,
+): string | undefined {
 	const { thread } = item;
 	const n = previews.get(thread.id);
-	if (item.state === "ready") return n?.done;
+	// 比最后一次交代还早的是上一轮的话：停下或没吭声就结束的不拿它顶上
+	if (item.state === "ready")
+		return (n?.doneAt ?? 0) >= (thread.lastPromptAt ?? 0) ? n?.done : undefined;
 	if (item.state === "stopped") return thread.error?.reason || n?.error;
+	if (thread.state === "idle" && thread.review)
+		return thread.review.activity || nowText(t, thread.review);
 	return thread.state === "working" ? thread.activity : undefined;
 }
 
@@ -480,7 +677,7 @@ function InboxSummary({
 	const { t } = useTranslation();
 	const pending = counts.you;
 	const chip = (on: boolean) =>
-		`inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border px-2.5 font-medium text-xs transition-colors duration-150 ${on ? "border-transparent bg-ink text-ink-fg" : "border-border bg-panel text-muted hover:bg-hover hover:text-fg"}`;
+		`inline-flex h-7 shrink-0 items-center gap-1 rounded-full border px-2 font-medium text-xs transition-colors duration-150 sm:gap-1.5 sm:px-2.5 ${on ? "border-transparent bg-ink text-ink-fg" : "border-border bg-panel text-muted hover:bg-hover hover:text-fg"}`;
 	const chipCount = (on: boolean) =>
 		`tabular-nums ${on ? "opacity-70" : "text-faint"}`;
 	return (
@@ -511,13 +708,19 @@ function InboxSummary({
 			{/* biome-ignore lint/a11y/useSemanticElements: 筛选胶囊（aria-pressed），不是表单字段集 */}
 			<div
 				role="group"
+				data-inbox-filters=""
 				aria-label={t("inbox.filter")}
-				className="flex flex-wrap items-center gap-1.5"
+				// 手机上一行横滑，两端渐隐盖在留白上；宽屏够放就不滑
+				className="relative -mx-4 -my-1 flex scroll-smooth items-center gap-1 overflow-x-auto px-4 py-1 [mask-image:linear-gradient(to_right,transparent,black_1rem,black_calc(100%-1rem),transparent)] [scrollbar-width:none] sm:mx-0 sm:flex-wrap sm:gap-1.5 sm:px-0 sm:[mask-image:none]"
 			>
 				<button
 					type="button"
 					aria-pressed={only === null}
-					onClick={() => onFilter(null)}
+					onClick={(e) => {
+						onFilter(null);
+						const strip = e.currentTarget.parentElement;
+						if (strip) revealChip(strip, e.currentTarget);
+					}}
 					className={chip(only === null)}
 				>
 					{t("inbox.all")}
@@ -528,7 +731,12 @@ function InboxSummary({
 						type="button"
 						data-inbox-filter={s}
 						aria-pressed={only === s}
-						onClick={() => onFilter(only === s ? null : s)}
+						onClick={(e) => {
+							onFilter(only === s ? null : s);
+							// 手机上把选中的整个露出来；只滚这一排，不带动页面
+							const strip = e.currentTarget.parentElement;
+							if (strip) revealChip(strip, e.currentTarget);
+						}}
 						className={chip(only === s)}
 					>
 						<ThreadStateIcon state={SECTION_GLYPH[s]} size={12} />
@@ -631,8 +839,8 @@ function InboxRow({
 		parent && !isCoordinatorThread(parent)
 			? parseTitleCard(parent.title).text || t("thread.untitled")
 			: undefined;
-	// 已完成未读与出错的行可以就地清掉；运行中不该打断
-	const triage = state === "ready" || state === "stopped";
+	// 出错的行可以就地清掉（旧控制面上做完的也是这一行）；运行中不该打断
+	const triage = state === "stopped" || state === "ready";
 	return (
 		// 动效类在外层 li（离开时它是单行 grid，0fr 收起高度）
 		<li
@@ -652,7 +860,7 @@ function InboxRow({
 				>
 					<span className="mt-[3px] inline-flex">
 						<ThreadStateIcon
-							state={thread.state}
+							state={shownState(thread.state, thread.review)}
 							size={14}
 							error={thread.error}
 						/>

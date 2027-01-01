@@ -39,6 +39,10 @@ export interface TranscriptContextValue {
 	labelEntry(entryId: string): void;
 	/** 打开转录里 artifact 卡片指向的 artifact（线程页：右面板；协调对话没有面板：整页查看器）。不给时卡片不可点。 */
 	openArtifact?(id: string): void;
+	/** 在文件面板打开；不给时打开所在线程页的文件面板。 */
+	openFile?(path: string, line?: number): void;
+	/** 只是顺便看一眼（收件箱）：不为了读文件叫醒环境。 */
+	passive?: boolean;
 	/** Space 协调对话：回复里的媒体只来自本对话附件与共享文件，不活读。 */
 	spaceReply?: boolean;
 	/** 只读（分享页）：消息菜单只留「复制」，task 卡片不提供「查看转录」。 */

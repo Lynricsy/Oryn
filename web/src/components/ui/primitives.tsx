@@ -470,7 +470,8 @@ export function Dialog({
 			// 从提示层打开、下面还有模态：`release` 已把焦点交还那层模态，再拉回提示层的话模态自己的按键就不起作用了
 			if (modalHosts().length > 0 && previous?.closest(`[${OVER_MODAL}]`))
 				return;
-			if (previous?.isConnected) previous.focus();
+			// 打开前的焦点可能早已滚出屏幕（点过顶上的筛选再往下翻），还给它时不把列表拉回去
+			if (previous?.isConnected) previous.focus({ preventScroll: true });
 		};
 	}, [open]);
 	if (!open) return null;

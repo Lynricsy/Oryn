@@ -1,7 +1,7 @@
 /**
  * 收件箱（跨线程「需要你」）的分类规则：纯函数，侧栏入口的角标、`/inbox` 页面与测试共用。
  * 只看工作线程：已归档、协调对话（Space 聊天、助手对话）、尚未醒来的「稍后提醒」线程都不进收件箱。
- * 四种状态：you = 等待输入；ready = 空闲且未读（做完了还没看）；stopped = 出错；running = 工作中 / 准备环境中。
+ * 四种状态：you = 等待输入；ready = 空闲且未读（做完了还没看）；stopped = 出错；running = 工作中 / 准备环境中 / 做完了别人还在查。
  * 空闲且已读的线程不列出。fork / 协调者派生的子线程各自按自己的状态分类（不并入父线程）。
  */
 import type { Schemas, Thread } from "../api/client";
@@ -14,6 +14,7 @@ import {
 } from "./attention";
 import { assistantThreadPath, deskAskPath } from "./bots";
 import { isDesktopAsk } from "./desktop-ask";
+import { shownState } from "./review";
 import { isCoordinatorThread } from "./thread-kind";
 
 /** 本地作答和服务端确认都会撤掉这条通知的答题入口。 */
@@ -98,6 +99,8 @@ export function inboxStateOf(t: Thread, now: number): InboxState | null {
 		case "provisioning":
 			return "running";
 		case "idle":
+			// 做的那边停了、还在查或等着退回重改：这件事没完，不算做完
+			if (shownState(t.state, t.review) === "working") return "running";
 			return t.unread ? "ready" : null;
 	}
 }

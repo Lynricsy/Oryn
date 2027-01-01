@@ -79,23 +79,31 @@ export function formatDateTime(ts: number): string {
 	}).format(ts);
 }
 
-/** 时刻（时:分），按给定语言：时间线行尾、主线气泡悬停时显示。 */
-export function formatClock(at: number, lang: string): string {
-	return new Intl.DateTimeFormat(lang, {
-		hour: "numeric",
-		minute: "2-digit",
-	}).format(at);
+/** 长列表里每行都要的时间格式：实例留着用，语言或时区变了才重建（新建一个比格式化慢几十倍）。 */
+function keptFormat(
+	options: Intl.DateTimeFormatOptions,
+): (at: number, lang: string) => string {
+	let kept: { key: string; formatter: Intl.DateTimeFormat } | undefined;
+	return (at, lang) => {
+		const key = `${lang} ${new Date().getTimezoneOffset()}`;
+		if (kept?.key !== key)
+			kept = { key, formatter: new Intl.DateTimeFormat(lang, options) };
+		return kept.formatter.format(at);
+	};
 }
 
+/** 时刻（时:分），按给定语言：时间线行尾、主线气泡悬停时显示。 */
+export const formatClock = keptFormat({ hour: "numeric", minute: "2-digit" });
+
 /** 紧凑的月日 + 时分（如 `12/5 08:46`），窄行里的期限用；完整时间放悬停提示（`formatDateTime`）。 */
-export function formatShortDateTime(ts: number): string {
-	return new Intl.DateTimeFormat(i18n.language, {
-		month: "numeric",
-		day: "numeric",
-		hour: "2-digit",
-		minute: "2-digit",
-	}).format(ts);
-}
+export const formatShortDateTime = (ts: number): string =>
+	shortDateTime(ts, i18n.language);
+const shortDateTime = keptFormat({
+	month: "numeric",
+	day: "numeric",
+	hour: "2-digit",
+	minute: "2-digit",
+});
 
 /** 字节数：<1KiB 为 B，<1MiB 为 KB，<1GiB 为 MB（一位小数），否则 GB。 */
 export function formatBytes(n: number): string {

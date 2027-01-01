@@ -50,6 +50,25 @@ function error(status: number, code: string, message: string): Response {
 	return json({ code, message }, status);
 }
 
+/** 补一条完成通知（做完的活的演示用）。 */
+export function addDoneNote(
+	threadId: string,
+	body: string,
+	createdAt: number,
+): void {
+	state.notifications.push({
+		id: newId("ntf"),
+		kind: "done",
+		threadId,
+		title: "",
+		body,
+		url: `/t/${threadId}`,
+		createdAt,
+		deliveries: [],
+	});
+	state.notifications.sort((a, b) => b.createdAt - a.createdAt);
+}
+
 let seq = 0;
 function newId(prefix: string): string {
 	seq++;

@@ -13,9 +13,8 @@ import { fileNameOf } from "../../lib/embed-target";
 import { orbFileSource, parentPath } from "../../lib/file-source";
 import { formatBytes } from "../../lib/format";
 import { threadOrb } from "../../lib/thread-orb";
-import { uiStore } from "../../state/ui";
 import { Icon, type IconName } from "../ui/icons";
-import { type EmbedEnv, snapshotOf, useLocalFile } from "./env";
+import { type EmbedEnv, openEnvFile, snapshotOf, useLocalFile } from "./env";
 import { CARD_ACTION, RefCard, RefPill } from "./RefParts";
 import { SourceNote } from "./SourceNote";
 
@@ -69,7 +68,7 @@ export function FileRef({
 		snap && download
 			? () => setPreviewing(true)
 			: active && local && file.path && !file.pending
-				? () => uiStore.getState().openFile(env.threadId, file.path ?? "")
+				? () => openEnvFile(env, file.path ?? "")
 				: undefined;
 	const missing = snapshotOnly && !snap && !download && !live;
 	// Space 协调者的回复：触屏没有悬停提示，原因写在标签后面；与媒体同一句，不区分原因，也不写路径
