@@ -80,12 +80,38 @@ func (q *Queries) EndResultActivity(ctx context.Context, arg EndResultActivityPa
 	return result.RowsAffected()
 }
 
+const forgetResultBoundary = `-- name: ForgetResultBoundary :exec
+INSERT INTO thread_results(thread_id,outcome,finished_at,from_seq,end_seq,excerpt,changes_state)
+VALUES (?, 'completed',0,0,0,'','tracking')
+ON CONFLICT(thread_id) DO UPDATE SET
+ changes_state='tracking',finished_at=0,from_seq=0,end_seq=0,excerpt='',changes=NULL,files=NULL,
+ from_turn=NULL,to_turn=NULL,active_from=NULL,active_after=NULL,collect_from=NULL,collect_after=NULL,collect_at=NULL,expected=NULL
+`
+
+func (q *Queries) ForgetResultBoundary(ctx context.Context, threadID string) error {
+	_, err := q.db.ExecContext(ctx, forgetResultBoundary, threadID)
+	return err
+}
+
+const mainResending = `-- name: MainResending :one
+SELECT EXISTS(SELECT 1 FROM entry_cursors WHERE thread_id=? AND state=2 AND instr(file,'/')=0)
+`
+
+func (q *Queries) MainResending(ctx context.Context, threadID string) (bool, error) {
+	row := q.db.QueryRowContext(ctx, mainResending, threadID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const moveResultBoundary = `-- name: MoveResultBoundary :exec
 UPDATE thread_results SET
  from_seq=CASE WHEN from_seq=?1 THEN ?2 ELSE from_seq END,
  end_seq=CASE WHEN end_seq=?3 THEN ?4 ELSE end_seq END,
  active_from=CASE WHEN active_from=CAST(?5 AS INTEGER) THEN CAST(?6 AS INTEGER) ELSE active_from END,
- collect_from=CASE WHEN collect_from=CAST(?7 AS INTEGER) THEN CAST(?8 AS INTEGER) ELSE collect_from END
+ collect_from=CASE WHEN collect_from=CAST(?7 AS INTEGER) THEN CAST(?8 AS INTEGER)
+                   WHEN active_from IS NULL AND collect_from=CAST(?5 AS INTEGER) THEN CAST(?6 AS INTEGER)
+                   ELSE collect_from END
 WHERE thread_id=?9
 `
 

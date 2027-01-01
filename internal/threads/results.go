@@ -94,6 +94,13 @@ func (a *resultActivity) transition(ev StateEvent, cursor int64) {
 		}
 		a.extend = false
 		a.pending = func(ctx context.Context, q *db.Queries, _ int64) (bool, error) {
+			resending, err := q.MainResending(ctx, id)
+			if err != nil {
+				return false, err
+			}
+			if resending {
+				return true, q.ForgetResultBoundary(ctx, id)
+			}
 			return false, q.BeginResultActivity(ctx, db.BeginResultActivityParams{ThreadID: id, Cursor: &cursor, Automated: ev.Auto})
 		}
 	case ev.Settled() || (ev.Prev == StateAwaitingInput && ev.State == StateIdle):
@@ -310,7 +317,7 @@ func (w *resultWorker) collectLoop(ctx context.Context) {
 
 func (w *resultWorker) abandon(ctx context.Context, id string, at int64) {
 	// 写盘本身不可用时保持退避，直到能记下终态；不能丢任务，也不占用收集队列。
-	finish := func() error {
+	finish := func(ctx context.Context) error {
 		if at == 0 {
 			if err := w.s.st.ReadDB.QueryRowContext(ctx, `SELECT collect_at FROM thread_results WHERE thread_id=? AND changes_state='collecting'`, id).Scan(&at); err != nil {
 				return err
@@ -318,9 +325,9 @@ func (w *resultWorker) abandon(ctx context.Context, id string, at int64) {
 		}
 		return w.finishUnknown(ctx, id, at, false)
 	}
-	if err := finish(); err != nil && at != 0 && ctx.Err() == nil {
+	if err := finish(ctx); err != nil && !errors.Is(err, sql.ErrNoRows) && ctx.Err() == nil {
 		w.s.go_(func(ctx context.Context) {
-			_ = retryStore(ctx, 0, func() error { return w.finishUnknown(ctx, id, at, false) })
+			_ = retryStore(ctx, 0, func() error { return finish(ctx) })
 		})
 	}
 }
@@ -332,6 +339,9 @@ func (w *resultWorker) collect(ctx context.Context, id string, job resultJob, ap
 	var expected, orb, after string
 	err := st.ReadDB.QueryRowContext(ctx, `SELECT collect_at,collect_from,stopped,check_quiet,coalesce(expected,''),coalesce(t.orb_id,''),coalesce(collect_after,'') FROM thread_results r JOIN threads t ON t.id=r.thread_id WHERE thread_id=? AND changes_state='collecting'`, id).Scan(&at, &from, &stop, &check, &expected, &orb, &after)
 	if job.advisor && errors.Is(err, sql.ErrNoRows) {
+		if busy, e := st.Reader().MainResending(ctx, id); e != nil || busy {
+			return e
+		}
 		return w.supplement(ctx, id)
 	}
 	if err != nil {
@@ -341,10 +351,26 @@ func (w *resultWorker) collect(ctx context.Context, id string, job resultJob, ap
 	wait, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	var a store.Activity
-	var end int64
+	var end, rawFrom int64
 	var leaf *string
 	// 有明确的末条提交帧就按索引等它入库，等待时不反复解析整段活动。
 	for {
+		resending, err := st.Reader().MainResending(wait, id)
+		if err != nil {
+			return err
+		}
+		if resending {
+			select {
+			case <-appended:
+				continue
+			case <-wait.Done():
+				return w.finishUnknown(ctx, id, at, false)
+			}
+		}
+		// 重发中结束的活动可能已经从 active_from 挪到 collect_from 并再次换序号。
+		if err := st.ReadDB.QueryRowContext(wait, `SELECT collect_from,coalesce(collect_after,'') FROM thread_results WHERE thread_id=? AND collect_at=?`, id, at).Scan(&from, &after); err != nil {
+			return err
+		}
 		current, legacy := job.recover && from < 0, false
 		if expected == "" && !current && !stop && orb != "" {
 			current, err = w.s.orbs.FlushEntries(wait, orb, id)
@@ -365,6 +391,7 @@ func (w *resultWorker) collect(ctx context.Context, id string, job resultJob, ap
 			}
 			return w.finishUnknown(ctx, id, at, false)
 		}
+		rawFrom = from
 		// 迟到的上一轮答复必须先从这次活动里扣除；找不到这条边界就不猜。
 		if after != "" {
 			var seq int64
@@ -432,12 +459,12 @@ func (w *resultWorker) collect(ctx context.Context, id string, job resultJob, ap
 	}
 	res, err := st.DB.ExecContext(ctx, `UPDATE thread_results SET outcome=?,finished_at=?,from_seq=?,end_seq=?,excerpt=?,from_turn=nullif(?,''),to_turn=nullif(?,''),changes=NULL,files=NULL,
  changes_state=CASE WHEN active_from IS NOT NULL THEN 'none' ELSE ? END,collect_at=NULL,collect_from=NULL,expected=NULL,stopped=0,check_quiet=0
- WHERE thread_id=? AND collect_at=?`, outcome, at, from, end, w.summary(a), a.FromTurn, a.ToTurn, state, id, at)
+ WHERE thread_id=? AND collect_at=? AND collect_from=? AND NOT EXISTS (SELECT 1 FROM entry_cursors WHERE thread_id=? AND state=2 AND instr(file,'/')=0)`, outcome, at, from, end, w.summary(a), a.FromTurn, a.ToTurn, state, id, at, rawFrom, id)
 	if err != nil {
 		return err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
-		return nil
+		return errors.New("收集期间转录被重发或替换")
 	}
 	w.changed(id)
 	if job.advisor {

@@ -1,3 +1,13 @@
+-- name: MainResending :one
+SELECT EXISTS(SELECT 1 FROM entry_cursors WHERE thread_id=? AND state=2 AND instr(file,'/')=0);
+
+-- name: ForgetResultBoundary :exec
+INSERT INTO thread_results(thread_id,outcome,finished_at,from_seq,end_seq,excerpt,changes_state)
+VALUES (?, 'completed',0,0,0,'','tracking')
+ON CONFLICT(thread_id) DO UPDATE SET
+ changes_state='tracking',finished_at=0,from_seq=0,end_seq=0,excerpt='',changes=NULL,files=NULL,
+ from_turn=NULL,to_turn=NULL,active_from=NULL,active_after=NULL,collect_from=NULL,collect_after=NULL,collect_at=NULL,expected=NULL;
+
 -- name: BeginResultActivity :exec
 INSERT INTO thread_results(thread_id,outcome,finished_at,from_seq,end_seq,excerpt,changes_state,active_from,active_auto)
 VALUES (@thread_id,'completed',0,0,0,'','tracking',@cursor,@automated)
@@ -37,7 +47,9 @@ UPDATE thread_results SET
  from_seq=CASE WHEN from_seq=@old_from THEN @new_from ELSE from_seq END,
  end_seq=CASE WHEN end_seq=@old_end THEN @new_end ELSE end_seq END,
  active_from=CASE WHEN active_from=CAST(@old_active AS INTEGER) THEN CAST(@new_active AS INTEGER) ELSE active_from END,
- collect_from=CASE WHEN collect_from=CAST(@old_collect AS INTEGER) THEN CAST(@new_collect AS INTEGER) ELSE collect_from END
+ collect_from=CASE WHEN collect_from=CAST(@old_collect AS INTEGER) THEN CAST(@new_collect AS INTEGER)
+                   WHEN active_from IS NULL AND collect_from=CAST(@old_active AS INTEGER) THEN CAST(@new_active AS INTEGER)
+                   ELSE collect_from END
 WHERE thread_id=@thread_id;
 
 -- name: PruneThreadResults :exec
