@@ -10,6 +10,7 @@ import type { NavigateFunction } from "react-router";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import type { Thread } from "../../api/client";
+import { replaceGonePage } from "../../lib/back-guard";
 import { botPath, threadBotId, threadHomePath } from "../../lib/bots";
 import { confirmAction } from "../../lib/confirm";
 import { copyWithToast } from "../../lib/context-menu/selection-groups";
@@ -247,7 +248,7 @@ export function threadRowGroups(
 						run(async () => {
 							await deleteThread(id);
 							if (location.pathname === o.to)
-								o.navigate(threadHomePath(thread));
+								replaceGonePage(o.navigate, threadHomePath(thread));
 						})();
 					},
 				},
@@ -350,7 +351,7 @@ export function assistantRowGroups(
 							await deleteThread(id);
 							o.refreshArchived();
 							if (location.pathname === to)
-								o.navigate(landing, { replace: true });
+								replaceGonePage(o.navigate, landing);
 						})();
 					},
 				},

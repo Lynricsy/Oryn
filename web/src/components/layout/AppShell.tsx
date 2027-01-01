@@ -70,6 +70,7 @@ import {
 	onIntentStart,
 	useIntentNavigation,
 } from "../../lib/intent";
+import { usePhone } from "../../lib/landscape";
 import {
 	commitFocusedField,
 	confirmLeave,
@@ -78,6 +79,7 @@ import {
 	needsLeaveConfirm,
 	useHasRegisteredUnsaved,
 } from "../../lib/leave-page";
+import { useNativeSinkEngaged } from "../../lib/native-sink";
 import { usePresence } from "../../lib/presence";
 import { pushRegistration, registerServiceWorker } from "../../lib/push";
 import { useRail } from "../../lib/rail";
@@ -115,6 +117,8 @@ import { ActionError } from "../ui/ActionError";
 import { Button, Spinner } from "../ui/primitives";
 import { ToastLayer } from "../ui/ToastLayer";
 import { Toasts } from "../ui/Toasts";
+import { PhoneSidebar } from "./phone/PhoneSidebar";
+import { useLandColumns } from "./phone/use-land-columns";
 import { Rail } from "./Rail";
 import { ShellDialogs } from "./ShellDialogs";
 import { Sidebar } from "./Sidebar";
@@ -426,9 +430,16 @@ function Shell(): ReactNode {
 	const segments = useViewportSegments();
 	const drawerMode = segments !== null;
 	const sink = bp === "compact" && !drawerMode;
+	// 原生跟随滑动的 iOS App 仍是露一条的侧栏：那条缝、底栏的裁切都由壳里画，要和新壳一起换
+	const engaged = useNativeSinkEngaged();
+	const page = sink && !engaged;
+	// 手机横过来：左边一列，画法同竖屏
+	const phone = usePhone();
+	const land = phone && bp !== "compact" && !drawerMode;
 	// 下沉模式只有 SinkLayout 负责开合，壳和 Outlet 不应随卡片一起重渲染。
 	const sidebarOpen = useUi((s) => drawerMode && s.sidebarOpen);
 	const shown = useSidebarShown(!sink);
+	useLandColumns(land, location.pathname, shown);
 	// iPhone Duo 竖栏（合上的外屏、横放的内屏）：分区底栏竖排在系统给的一侧
 	const rail = useRail() !== null;
 	useAppActions();
@@ -680,11 +691,11 @@ function Shell(): ReactNode {
 				<div
 					inert={!shown}
 					data-sidebar={shown ? "shown" : "collapsed"}
-					className={`h-full shrink-0 max-[600px]:hidden transition-[width,margin-right] duration-[260ms] ease-out ${shown ? `w-64 lg:w-72 ${expanded ? "mr-2" : ""}` : "mr-0 w-0"}`}
+					className={`h-full shrink-0 max-[600px]:hidden transition-[width,margin-right] duration-[260ms] ease-out ${shown ? `${land ? "w-[calc(19rem+max(0.5rem,var(--safe-left)))]" : "w-64 lg:w-72"} ${expanded ? "mr-2" : ""}` : "mr-0 w-0"}`}
 				>
 					{/* 只动 translate、不动 opacity（opacity<1 会让玻璃的模糊在收起途中失效，见下面抽屉的注释）；多移出左侧外边距（含左安全区），完全藏住 */}
 					<div
-						className={`h-full w-64 transition-[translate] duration-[260ms] ease-out lg:w-72 ${
+						className={`h-full transition-[translate] duration-[260ms] ease-out ${land ? "w-[calc(19rem+max(0.5rem,var(--safe-left)))]" : "w-64 lg:w-72"} ${
 							expanded
 								? ""
 								: "pt-[max(0.5rem,var(--safe-top))] pr-2 pb-[max(0.5rem,var(--safe-bottom))] pl-[max(0.5rem,var(--safe-left))]"
@@ -697,7 +708,7 @@ function Shell(): ReactNode {
 							<div aria-hidden className="sidebar-wash">
 								<div className="sidebar-wash-bg shell-wash" />
 							</div>
-							<Sidebar />
+							{land ? <PhoneSidebar land /> : <Sidebar />}
 						</div>
 					</div>
 				</div>
@@ -733,7 +744,8 @@ function Shell(): ReactNode {
 		<>
 			<SinkLayout
 				sink={sink}
-				sidebar={<Sidebar sink />}
+				page={page}
+				sidebar={page ? <PhoneSidebar /> : <Sidebar sink />}
 				aside={aside}
 				// 双段时不留外边距：线程页按段的视口坐标分窗格
 				frame={`shell-wash flex h-dvh w-full overflow-hidden text-fg ${
