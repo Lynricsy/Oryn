@@ -662,6 +662,48 @@ describe("iOS 根滚动模式", () => {
 		raf.mockRestore();
 	});
 
+	it("收起还没起步时按住拖走：不再收起；只是点一下：照常收起", () => {
+		for (const [x, asked] of [
+			[300, 0],
+			[104, 1],
+		] as const) {
+			ns.sink.show.mockClear();
+			act(() => uiStore.getState().setSidebar(true));
+			rootScroll(0);
+			const frames = new Map<number, FrameRequestCallback>();
+			let frame = 0;
+			const raf = vi
+				.spyOn(window, "requestAnimationFrame")
+				.mockImplementation((cb) => {
+					frames.set(++frame, cb);
+					return frame;
+				});
+			const caf = vi
+				.spyOn(window, "cancelAnimationFrame")
+				.mockImplementation((id) => void frames.delete(id));
+			ns.engaged = true;
+			const view = mount();
+			ns.sink.show.mockClear();
+			act(() => uiStore.getState().setSidebar(false));
+			const at = (clientX: number) => [
+				{ identifier: 0, clientX, clientY: 200 },
+			];
+			fireEvent.touchStart(window, {
+				touches: at(100),
+				changedTouches: at(100),
+			});
+			fireEvent.touchEnd(window, { touches: [], changedTouches: at(x) });
+			for (const [id, cb] of frames) {
+				frames.delete(id);
+				cb(0);
+			}
+			expect(ns.sink.show).toHaveBeenCalledTimes(asked);
+			raf.mockRestore();
+			caf.mockRestore();
+			view.unmount();
+		}
+	});
+
 	it("网页发起的收起途中手指按下：撤掉途中的动画，拖回打开位后不留标记", () => {
 		vi.useFakeTimers();
 		ns.engaged = true;

@@ -179,8 +179,8 @@ export interface SinkScrollEnv {
 export interface SinkScroll {
 	/** 根滚动的 scroll 事件。 */
 	scrolled(): void;
-	/** 触点按下 / 全部抬起；`taken` = 不是抬起，是原生接管了这次手势（touchcancel）。 */
-	touch(down: boolean, taken?: boolean): void;
+	/** 触点按下 / 全部抬起；`taken` = 不是抬起，是原生接管了这次手势（touchcancel）；`moved` = 横着拖过，不是点一下。 */
+	touch(down: boolean, taken?: boolean, moved?: boolean): void;
 	/** 本页要求开合（按钮、Esc、返回键、选线程等引起的 `sidebarOpen` 变化）。 */
 	request(to: SinkRest, smooth: boolean): void;
 	dispose(): void;
@@ -258,7 +258,7 @@ export function createSinkScroll(
 			}
 			arm(SINK_REST_MS);
 		},
-		touch(down, taken = false) {
+		touch(down, taken = false, moved = false) {
 			touching = down;
 			if (down) {
 				free = true;
@@ -267,7 +267,7 @@ export function createSinkScroll(
 				return;
 			}
 			if (undraw) {
-				if (taken || env.rest() !== "open") drop();
+				if (taken || moved || env.rest() !== "open") drop();
 				else ready?.();
 			}
 			arm(taken && env.rest() === committed ? SINK_CANCEL_MS : SINK_REST_MS);

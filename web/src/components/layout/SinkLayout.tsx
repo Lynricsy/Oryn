@@ -117,6 +117,9 @@ function afterPaint(cb: () => void): () => void {
 	return () => cancelAnimationFrame(id);
 }
 
+/** 横着挪过这么多就是在拖，不是点一下。 */
+const TAP_SLOP = 10;
+
 /** 过渡时长（index.css `.sink-card` 的 translate 320ms）加余量：没等到 transitionend（没有实际位移）也按时撤标记。 */
 const GLIDE_MS = 400;
 
@@ -355,11 +358,18 @@ export function SinkLayout({
 			markMoving(card, openRef.current);
 			s.scrolled();
 		};
+		let startX = 0;
 		const onTouch = (e: TouchEvent) => {
+			const x = e.changedTouches?.[0]?.clientX ?? 0;
+			if (e.type === "touchstart") startX = x;
 			// 手指要接管：撤掉途中的动画，不然侧栏会偏；左缘那一丝留着
 			if (e.type === "touchstart" && card.hasAttribute("data-leaving"))
 				card.setAttribute("data-leaving", "held");
-			s.touch(e.touches.length > 0, e.type === "touchcancel");
+			s.touch(
+				e.touches.length > 0,
+				e.type === "touchcancel",
+				Math.abs(x - startX) > TAP_SLOP,
+			);
 		};
 		const onResize = () => jump(here());
 		const opts = { passive: true };
