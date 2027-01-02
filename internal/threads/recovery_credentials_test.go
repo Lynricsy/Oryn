@@ -242,5 +242,5 @@ func TestRecoveryLoginDecision(t *testing.T) {
 	require.Equal(t, apigen.LoginContinued, decide(apigen.LoginRecoveryContinue, pick(b))[0].Status)
 	l.now = *l.load(b).DueAt
 	l.step(b)
-	require.Equal(t, "quota", l.load(b).Reason)
+	require.Equal(t, "manual_continue", l.load(b).Reason)
 }

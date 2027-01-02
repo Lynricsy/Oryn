@@ -271,7 +271,6 @@ func (a *agentConn) close() {
 
 // pendingCmd 是已注入 id、等待应答的命令。
 type pendingCmd struct {
-	selectRecovery          *apigen.StopThreadRecoveryRequest
 	cmdType                 string
 	checkRecovery, tookOver bool
 	credentialProvider      string
@@ -3260,6 +3259,10 @@ func (s *Service) deliverAttachments(ctx context.Context, t *thread, ids []strin
 // waitAgentReady 等到线程的 agent 可接收命令且 orb 为 ready（在途投递使线程不静止，此后 orb 不会被冻结）。
 // agent 就绪 / 退出时经 readyWaiters 提前醒来；orb 状态变化（解冻）靠周期复查。
 func (s *Service) waitAgentReady(ctx context.Context, t *thread, timeout time.Duration) error {
+	return s.waitReady(ctx, t, timeout, false)
+}
+
+func (s *Service) waitReady(ctx context.Context, t *thread, timeout time.Duration, restore bool) error {
 	deadline := time.NewTimer(timeout)
 	defer deadline.Stop()
 	tick := time.NewTicker(200 * time.Millisecond)
@@ -3283,6 +3286,8 @@ func (s *Service) waitAgentReady(ctx context.Context, t *thread, timeout time.Du
 		t.mu.Lock()
 		st := s.orbState(t.orbID)
 		switch {
+		case restore && t.orbID == "" && t.restoring:
+			// 还原成功后会改绑并启动 agent，失败时 restoring 会撤销。
 		case t.orbID == "":
 			t.mu.Unlock()
 			return s.noOrbErr(ctx, t.id)

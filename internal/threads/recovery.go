@@ -203,9 +203,6 @@ func (s *Service) admitRecoveryLocked(ctx context.Context, t *thread, p *pending
 		// 已归档的卡不再受理任何主动操作。
 		return errf("archived", "thread is archived")
 	}
-	if p.selectRecovery != nil {
-		return s.reserveCardAction(ctx, t.id, p.selectRecovery, apigen.RecoveryChangeRole)
-	}
 	r, err := q.GetRecoveryCard(ctx, t.id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
@@ -272,6 +269,9 @@ func recoverySummary(r db.ThreadRecovery) *apigen.ThreadRecovery {
 	if r.Reason == "model_error" || r.Phase == "checking" && r.CheckAt == nil {
 		return nil
 	}
+	if r.WakeReason != nil && r.Phase == "waiting" && r.DueAt != nil {
+		r.Reason = "wake_failed"
+	}
 	v := &apigen.ThreadRecovery{ID: r.ID, EntryID: r.EntryID, Revision: r.Revision, Phase: apigen.ThreadRecoveryPhase(r.Phase), Reason: r.Reason,
 		Provider: r.Provider, Model: r.Model, Role: r.Role, Since: r.Since, ResumeAt: r.ResumeAt, CheckAt: r.CheckAt,
 		Attempt: int(r.Attempt), MaxAttempts: recoveryLimit, WakeAttempts: int(r.WakeAttempts), WakeReason: r.WakeReason}
@@ -282,9 +282,9 @@ func recoverySummary(r db.ThreadRecovery) *apigen.ThreadRecovery {
 	switch {
 	case r.Reason == "owner_took_over":
 		v.Actions = []apigen.ThreadRecoveryActions{}
-	case r.Reason == "disabled":
+	case r.Reason == "disabled" || r.Reason == "workspace_saved":
 		v.Actions = []apigen.ThreadRecoveryActions{apigen.RecoveryContinue, apigen.RecoveryChangeRole}
-	case r.Reason == "model_switching" || (r.Reason == "model_selected" || r.Reason == "manual_retry" || r.Reason == "manual_continue") && r.SentAt == nil:
+	case r.Reason == "model_waking" || r.Reason == "model_switching" || (r.Reason == "model_selected" || r.Reason == "manual_retry" || r.Reason == "manual_continue") && r.SentAt == nil:
 		v.Actions = []apigen.ThreadRecoveryActions{apigen.RecoveryStopWaiting}
 	case r.SentAt != nil && v.Phase == apigen.RecoveryResuming:
 		v.Actions = []apigen.ThreadRecoveryActions{}

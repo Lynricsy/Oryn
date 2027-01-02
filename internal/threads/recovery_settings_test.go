@@ -5,14 +5,54 @@ import (
 	"database/sql"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/config"
 	"github.com/Lynricsy/Oryn/internal/quota"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
+
+func TestRecoveryOffStaysParked(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		// 无读连接。即使过了整整一天也不应进入任何到期扫描，关闭服务仍能退出。
+		s := &Service{recoveryWake: make(chan struct{}, 1)}
+		s.recoveryOff.Store(true)
+		var scans atomic.Int32
+		w := &recoveryWorker{s: s, now: func() int64 { scans.Add(1); return time.Now().UnixMilli() }}
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan struct{})
+		go func() { defer close(done); w.run(ctx) }()
+		synctest.Wait()
+		time.Sleep(24 * time.Hour)
+		synctest.Wait()
+		cancel()
+		<-done
+		require.Zero(t, scans.Load())
+	})
+}
+
+func TestRecoveryDefaultReclaimAfterHorizon(t *testing.T) {
+	l := newRecoveryLab(t)
+	th, _, r := l.waiting()
+	l.setOrbState(th.orbID, "stopped")
+	now := l.now
+	_, err := l.st.DB.Exec(`UPDATE orbs SET created_at=?,last_agent_activity_at=? WHERE id=?`, now-(10*24*time.Hour).Milliseconds(), now-(8*24*time.Hour).Milliseconds(), th.orbID)
+	require.NoError(t, err)
+	require.NoError(t, l.st.Q.InsertOrbEvent(l.ctx, db.InsertOrbEventParams{OrbID: th.orbID, Ts: now - 100, FromState: "starting", ToState: "ready", Detail: "{}"}))
+	_, err = l.st.DB.Exec(`UPDATE threads SET last_message_at=? WHERE id=?`, now, th.id)
+	require.NoError(t, err)
+	candidates := func(at int64) []db.ListReclaimCandidatesRow {
+		rows, e := l.st.Reader().ListReclaimCandidates(l.ctx, db.ListReclaimCandidatesParams{Before: at - config.DefaultOrynd().Workspace.ReclaimAfter.D().Milliseconds()})
+		require.NoError(t, e)
+		return rows
+	}
+	require.Empty(t, candidates(r.Since+recoveryHorizon.Milliseconds()))
+	require.Equal(t, []db.ListReclaimCandidatesRow{{ID: th.orbID, LastActivity: now}}, candidates(now+(7*24*time.Hour).Milliseconds()))
+}
 
 func TestRecoverySettingsDefaultAndReenable(t *testing.T) {
 	f := newFixture(t, Config{})
