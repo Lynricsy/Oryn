@@ -1215,6 +1215,10 @@ describe("RealtimeClient", () => {
 				heardAt: 5_000,
 			});
 			clock.mockRestore();
+			// 切回前台从头重连时状态变回「连接中」，时刻不能丢；真连上才清
+			connectionStore.setState({ attempts: 0 });
+			client.retryNow();
+			expect(connectionStore.getState().heardAt).toBe(5_000);
 		});
 
 		it("一次 ping 之后整个心跳周期没有任何消息：放弃连接、显示重连并重建", async () => {

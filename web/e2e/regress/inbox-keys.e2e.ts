@@ -104,6 +104,7 @@ test("断线：写内容停在几分钟前，连上自己消失，卡片不挪",
 				connectionStore.setState({
 					status,
 					...(ago === undefined ? {} : { heardAt: Date.now() - ago }),
+					...(status === "open" ? { heardAt: undefined } : {}),
 				});
 			},
 			["/src/state/stores.ts", status, ago] as const,
@@ -114,6 +115,22 @@ test("断线：写内容停在几分钟前，连上自己消失，卡片不挪",
 	await expect(note).toHaveCount(0);
 	await expect(note).toHaveText(/内容停在\s*3\s*分钟前/);
 	expect(await tops()).toEqual(before);
+	// 切回前台、网络恢复会从头重连，状态在两个之间来回换：那句一直在
+	await page.evaluate(() => {
+		const w = window as unknown as { gone: number };
+		w.gone = 0;
+		new MutationObserver(() => {
+			if (!document.querySelector("[data-inbox-stale]")) w.gone++;
+		}).observe(document.body, { childList: true, subtree: true });
+	});
+	for (const s of ["connecting", "reconnecting", "connecting"]) {
+		await connect(s);
+		await page.waitForTimeout(200);
+	}
+	await expect(note).toHaveText(/内容停在\s*3\s*分钟前/);
+	expect(
+		await page.evaluate(() => (window as unknown as { gone: number }).gone),
+	).toBe(0);
 	await connect("open");
 	await expect(note).toHaveCount(0);
 	expect(await tops()).toEqual(before);

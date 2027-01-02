@@ -1055,7 +1055,7 @@ export class RealtimeClient {
 		}
 		// 没有 socket（在等票据、已挂起）时 teardown 不会跑，这里同样要清
 		this.resetEffects();
-		connectionStore.setState({ status: "idle" });
+		connectionStore.setState({ status: "idle", heardAt: undefined });
 	}
 
 	private bindVisibility(on: boolean) {
@@ -1172,6 +1172,11 @@ export class RealtimeClient {
 		this.subRetries.delete(threadId);
 	}
 
+	/** 没连着时页面停在哪一刻：按最后收到消息算，休眠后才发现断了的也不按发现的时刻。 */
+	private heard(): { heardAt?: number } {
+		return this.lastActivityAt > 0 ? { heardAt: this.lastActivityAt } : {};
+	}
+
 	private async open() {
 		const generation = this.generation;
 		this.opening = true;
@@ -1179,6 +1184,7 @@ export class RealtimeClient {
 		const attempts = connectionStore.getState().attempts;
 		connectionStore.setState({
 			status: attempts > 0 ? "reconnecting" : "connecting",
+			...this.heard(),
 		});
 		let ticket: string;
 		const ac = new AbortController();
@@ -1195,7 +1201,10 @@ export class RealtimeClient {
 			if (generation !== this.generation) return;
 			this.opening = false;
 			if (err instanceof ApiError && err.status === 401) {
-				connectionStore.setState({ status: "unauthorized" });
+				connectionStore.setState({
+					status: "unauthorized",
+					heardAt: undefined,
+				});
 				return;
 			}
 			this.scheduleReconnect(String(err));
@@ -1226,7 +1235,11 @@ export class RealtimeClient {
 			this.lastPingTickAt = this.lastActivityAt;
 			// 对外发布 open 之前先报在场，避免同步监听者发出的 focus 被按旧客户端处理。
 			this.sendPresence();
-			connectionStore.setState({ status: "open", lastError: undefined });
+			connectionStore.setState({
+				status: "open",
+				lastError: undefined,
+				heardAt: undefined,
+			});
 			this.stableTimer = setTimeout(() => {
 				this.stableTimer = undefined;
 				connectionStore.setState({ attempts: 0 });
@@ -1404,8 +1417,7 @@ export class RealtimeClient {
 			status: "reconnecting",
 			attempts: attempts + 1,
 			lastError: reason,
-			// 休眠后才发现断了：按最后收到消息的时刻算，不按发现的时刻
-			...(this.lastActivityAt > 0 ? { heardAt: this.lastActivityAt } : {}),
+			...this.heard(),
 		});
 		this.reconnectTimer = setTimeout(() => {
 			this.reconnectTimer = null;
