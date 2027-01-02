@@ -33,7 +33,12 @@ import { askedLine } from "../../lib/ask-view";
 import { workThreadPath } from "../../lib/bots";
 import { useContextTarget } from "../../lib/context-menu/registry";
 import { formatRelative } from "../../lib/format";
-import { activityOf, promptedAt, waitingInputOf } from "../../lib/inbox";
+import {
+	activityOf,
+	INACTIVE_MS,
+	promptedAt,
+	waitingInputOf,
+} from "../../lib/inbox";
 import { plainSnippet } from "../../lib/plain-snippet";
 import { subagentPath } from "../../lib/subagent-path";
 import { hueVar, threadHue } from "../../lib/thread-color";
@@ -86,8 +91,6 @@ import { ReviewBranch, ReviewMark } from "./ReviewBranch";
 
 type Project = Schemas["Project"];
 type ThreadSubagent = Schemas["ThreadSubagent"];
-
-const INACTIVE_MS = 72 * 3600_000;
 
 /** 项目分组（含无项目）与空间下的线程行超过这个数就自动折叠，只留最近的几行；只多出 1 行时直接全部显示。 */
 export const PROJECT_VISIBLE_ROWS = 8;
