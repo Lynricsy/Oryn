@@ -1307,15 +1307,13 @@ export const Transcript = memo(function Transcript({
 			el.scrollTop += top - anchor.top;
 	}, [foldLineTop]);
 	const holdFold = useCallback(
-		(key: string, auto = false) => {
+		(key: string) => {
 			const top = foldLineTop(key);
 			cancelJump();
 			if (top === null) return;
-			if (!auto) {
-				tapped.current = key;
-				if (foldOpen(key)) opened.current.delete(key);
-				else opened.current.add(key);
-			}
+			tapped.current = key;
+			if (foldOpen(key)) opened.current.delete(key);
+			else opened.current.add(key);
 			// 几张一起在收：按住最上面那一行。下面的正在往上补，按住它会把上面的推下去
 			if (
 				folding.current === 0 ||
@@ -1610,12 +1608,15 @@ export const Transcript = memo(function Transcript({
 	const resume = useRef(false);
 	/** 收起以后内容有多高：长过它才算来了新内容，才接着跟 */
 	const calmH = useRef(0);
+	/** 正在收的这些，是跟着底时自己收起的 */
+	const chasing = useRef(false);
 	/** 正在收的是主人自己点的：他看着那一行，没有新内容就不动。自己收起的（想完了、跑完了）收完就接着跟 */
 	const byHand = useRef(false);
 	/** 主人刚点的那一行 */
 	const tapped = useRef<string | null>(null);
 	/** 返回还剩多少留白 */
-	const trimSlack = useRef((_grow: number): number => 0);
+	const trimSlack = useRef((_grow: number, _now?: boolean): number => 0);
+	const trimLater = useRef(0);
 	const virtualizer = useVirtualizer({
 		count,
 		...(initialRect && { initialRect }),
@@ -1766,17 +1767,27 @@ export const Transcript = memo(function Transcript({
 		};
 		check();
 	}, []);
+	/** 离收完以后的底还有多远：留白、正在收的那截都不算内容 */
+	const toEnd = useCallback(
+		(el: HTMLElement) =>
+			el.scrollHeight -
+			slackNow.current -
+			folding.current -
+			el.clientHeight -
+			el.scrollTop,
+		[],
+	);
 	const scrollToEnd = useCallback(
 		(mode: "snap" | "follow" | "jump" = "snap") => {
 			const el = scrollRef.current;
 			if (!el) return;
 			const view = el.clientHeight;
-			const left = el.scrollHeight - view - el.scrollTop;
 			// 越过上限不算到位，也不能照常写（见 pullBack）
-			if (left < -1) {
+			if (el.scrollHeight - view - el.scrollTop < -1) {
 				pullBack();
 				return;
 			}
+			const left = toEnd(el);
 			// 松开时会补上
 			if (mode === "follow" && pressing.current) return;
 			if (
@@ -1801,12 +1812,12 @@ export const Transcript = memo(function Transcript({
 				cancelAnimationFrame(glide.current);
 				glide.current = 0;
 				pulling.current = false;
-				el.scrollTop = el.scrollHeight;
+				if (left > 0) el.scrollTop += Math.ceil(left);
 				wrote.current = el.scrollTop;
 				return;
 			}
 			if (left > view) {
-				el.scrollTop = el.scrollHeight - view * (1 + JUMP_LEAD);
+				el.scrollTop += left - view * JUMP_LEAD;
 				wrote.current = el.scrollTop;
 			}
 			if (glide.current) return;
@@ -1842,9 +1853,9 @@ export const Transcript = memo(function Transcript({
 					glide.current = requestAnimationFrame(tick);
 					return;
 				}
-				const rest = el.scrollHeight - el.clientHeight - el.scrollTop;
+				const rest = toEnd(el);
 				if (rest <= 0.5) {
-					if (rest < -1) pullBack();
+					if (el.scrollHeight - el.clientHeight - el.scrollTop < -1) pullBack();
 					// 内容长了又缩回原处时没有滚动事件，到底由这里报
 					else landedRef.current();
 					return;
@@ -1855,14 +1866,13 @@ export const Transcript = memo(function Transcript({
 				const step = rest * (1 - Math.exp(-dt / FOLLOW_TAU));
 				pulling.current = false;
 				// 每步至少 1px（小数滚动位置会被取整到设备像素，太小的步子走不动）
-				el.scrollTop =
-					rest - step < 1 ? el.scrollHeight : el.scrollTop + Math.max(1, step);
+				el.scrollTop += rest - step < 1 ? Math.ceil(rest) : Math.max(1, step);
 				wrote.current = el.scrollTop;
 				glide.current = requestAnimationFrame(tick);
 			};
 			glide.current = requestAnimationFrame(tick);
 		},
-		[mountedAt, pullBack],
+		[mountedAt, pullBack, toEnd],
 	);
 	useEffect(
 		() => () => {
@@ -1881,8 +1891,9 @@ export const Transcript = memo(function Transcript({
 		},
 		[scrollToEnd],
 	);
-	// 留白的量：让现在的滚动位置刚好还在范围内。`delta` 是马上要变矮的高度；0 表示只减不加
-	trimSlack.current = (delta) => {
+	// 留白的量：让现在的滚动位置刚好还在范围内。`delta` 是马上要变矮的高度；0 表示只减不加。
+	// 跟着底、还有东西在收时也补，最多补正在收的那么高：新行的高度先估后量，可能已经追过了收完以后的底
+	trimSlack.current = (delta, now = false) => {
 		const el = scrollRef.current;
 		if (!el) return 0;
 		const content = virtualizer.getTotalSize() - slackNow.current;
@@ -1894,9 +1905,20 @@ export const Transcript = memo(function Transcript({
 					);
 		const next = Math.max(
 			0,
-			delta > 0 ? need : Math.min(slackNow.current, need),
+			delta > 0
+				? need
+				: Math.min(
+						need,
+						Math.max(slackNow.current, chasing.current ? folding.current : 0),
+					),
 		);
-		if (next !== slackNow.current) setSlack(next);
+		if (next < slackNow.current && stick.current && !now) {
+			// 跟着底时不算留白（见 toEnd），晚一帧收走也不碍事：新行先按估的高度算，这一帧里量准了还会变矮
+			trimLater.current ||= requestAnimationFrame(() => {
+				trimLater.current = 0;
+				trimSlack.current(0, true);
+			});
+		} else if (next !== slackNow.current) setSlack(next);
 		if (!resume.current || folding.current > 0) return next;
 		const bare = content - insetRef.current;
 		const grown = bare - calmH.current;
@@ -1987,18 +2009,20 @@ export const Transcript = memo(function Transcript({
 				(e) => {
 					const { delta, frame } = (e as RoomEvent).detail;
 					e.preventDefault();
-					// 没人点、自己收的（想完了、命令跑完了）：正跟着底时也先按住这一行，不然会追着留白把整段推上去；
-					// 新内容把留白填满以后接着跟
 					const key = (
 						frame.querySelector<HTMLElement>("[data-fold-key]") ??
 						frame.parentElement?.querySelector<HTMLElement>("[data-fold-key]")
 					)?.dataset.foldKey;
-					if (stick.current && key) holdFold(key, true);
 					byHand.current = key !== undefined && key === tapped.current;
 					tapped.current = null;
 					folding.current += delta;
+					chasing.current = stick.current;
+					// 没人点、自己收的（想完了、命令跑完了），正跟着底：照常跟。变矮的那截先用留白垫着，画面不动，新内容
+					// 长过它才往上推（见 toEnd）。停下来的那些收完再接着跟
 					resume.current =
-						followed.current && ![...opened.current].some(foldOpen);
+						!stick.current &&
+						followed.current &&
+						![...opened.current].some(foldOpen);
 					calmH.current =
 						virtualizer.getTotalSize() -
 						slackNow.current -
@@ -2020,6 +2044,7 @@ export const Transcript = memo(function Transcript({
 					requestAnimationFrame(() =>
 						requestAnimationFrame(() => {
 							folding.current -= delta;
+							if (folding.current <= 0) chasing.current = false;
 							if (trimSlack.current(0) === 0 && stick.current && !hold.current)
 								scrollToEnd("follow");
 						}),
@@ -2142,6 +2167,7 @@ export const Transcript = memo(function Transcript({
 		) {
 			setSlack(0);
 		}
+		if (chasing.current) trimSlack.current(0);
 		setAtBottom(stick.current || bottom);
 		markReading();
 		if (
@@ -2321,7 +2347,9 @@ export const Transcript = memo(function Transcript({
 	onResize.current = () => {
 		const el = scrollRef.current;
 		const spare =
-			slackNow.current > 0 || resume.current ? trimSlack.current(0) : 0;
+			slackNow.current > 0 || folding.current > 0 || resume.current
+				? trimSlack.current(0)
+				: 0;
 		if (foldAnchor.current && el) {
 			keepFoldAnchor();
 			// 位置没变就没有滚动事件：展开后离了底，由这里亮出「回到底部」
