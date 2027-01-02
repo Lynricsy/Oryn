@@ -17,7 +17,7 @@ import (
 //
 // 停止请求必须带上发起时看到的回合标识（orynTurn），只对那个回合生效：上一条刚结束、排队的下一条刚开始时，或请求迟到、
 // 断线后补发时，都不会停到别的回合。核对分两层：控制面先比一次，帧里带着标识交给 Core，Core 在真正中止的同一刻再比一次
-// （oryn-core 的 modes/rpc/oryn-turn.ts）。没带标识的一律不执行，也不替它绑定当前回合。
+// （oryn-core 的 modes/rpc/oryn-turn.ts）。普通停止缺标识就拒绝；额度接续期间旧客户端的处理见 stopRecoveryLocked。
 //
 // 标识由 Core 发放（oryn_turn 帧、get_state.orynTurn）。旧 Core 不发，也不核对：控制面按同样的规则自己编一个，只用来告诉
 // 用户现在在跑哪一条；停止一律回 stop_unverifiable，由用户当场确认后换一张票强制停止（StopTicket）。强制停止只在换票的

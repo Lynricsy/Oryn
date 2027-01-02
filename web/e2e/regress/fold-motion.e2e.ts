@@ -615,6 +615,91 @@ test("思考还没收完，这一轮就停下了：答复照样贴着底，「�
 	});
 });
 
+/** 每一帧记：离底多远、滚到哪、有没有「回到底部」，加上 `watch` 那一行在屏幕上的位置。记到 `text` 出现或满 `ms` */
+const follow = (page: Page, ms: number, text: string, watch?: string) =>
+	page.evaluate(
+		async ({ ms, text, watch }) => {
+			const list = document.querySelector<HTMLElement>(
+				"[data-testid=transcript]",
+			);
+			if (!list) throw new Error("没有转录");
+			const at = watch
+				? list.querySelector(`[data-fold-key="${watch}"]`)
+				: undefined;
+			const frames: { left: number; top: number; jump: boolean; y: number }[] =
+				[];
+			const end = performance.now() + ms;
+			while (performance.now() < end) {
+				await new Promise(requestAnimationFrame);
+				// 说完、过程收成一行以后不在这里量
+				if (list.textContent?.includes(text) || !list.querySelector(".sp-head"))
+					break;
+				frames.push({
+					left: list.scrollHeight - list.scrollTop - list.clientHeight,
+					top: list.scrollTop,
+					jump: !!document.querySelector('[aria-label="回到底部"]'),
+					y: at?.getBoundingClientRect().top ?? 0,
+				});
+			}
+			return frames;
+		},
+		{ ms, text, watch },
+	);
+
+test("跟着底时思考、命令自己收起：一路跟着，不停住、不往回退、不闪「回到底部」", async ({
+	page,
+}) => {
+	await say(page, "长回合 18 步", 45);
+	await expect(transcript(page).locator(HEADS).first()).toBeVisible();
+	const frames = await follow(page, 40_000, "补了测试断言，检查通过");
+	expect(frames.length).toBeGreaterThan(20);
+	expect(frames.filter((f) => f.jump)).toHaveLength(0);
+	let back = 0;
+	let still = 0;
+	let longest = 0;
+	for (const [i, f] of frames.entries()) {
+		const was = frames[i - 1];
+		if (!was) continue;
+		back = Math.max(back, was.top - f.top);
+		// 正在收的那截（思考两行、命令三行）还占着排版，离底不到这么多不算落下
+		still = f.left > 90 && f.top === was.top ? still + 1 : 0;
+		longest = Math.max(longest, still);
+	}
+	expect(back).toBeLessThanOrEqual(1);
+	expect(longest).toBeLessThan(4);
+});
+
+test("往上翻着看时，底下的思考、命令自己收起：正在看的那一行不动", async ({
+	page,
+}) => {
+	await say(page, "长回合 18 步", 45);
+	await expect(transcript(page).locator(TOOL).nth(3)).toBeVisible();
+	// 翻离底部，停住不跟了再挑一行看着
+	await expect(async () => {
+		await transcript(page).evaluate((el) => {
+			el.dispatchEvent(
+				new WheelEvent("wheel", { deltaY: -200, bubbles: true }),
+			);
+			el.scrollTop -= 200;
+		});
+		await expect(page.getByLabel("回到底部")).toBeVisible({ timeout: 300 });
+	}).toPass();
+	const key = await transcript(page).evaluate((el) => {
+		const mid = el.getBoundingClientRect().top + el.clientHeight / 3;
+		const far = (x: Element) => Math.abs(x.getBoundingClientRect().top - mid);
+		return [
+			...el.querySelectorAll<HTMLElement>(".sp-head:not([data-kind=think])"),
+		].sort((a, b) => far(a) - far(b))[0]?.dataset.foldKey;
+	});
+	const height = () => transcript(page).evaluate((el) => el.scrollHeight);
+	const before = await height();
+	const frames = await follow(page, 9000, "补了测试断言，检查通过", key ?? "");
+	// 底下确实又来了几步
+	expect((await height()) - before).toBeGreaterThan(200);
+	const y = frames.map((f) => f.y);
+	expect(Math.max(...y) - Math.min(...y)).toBeLessThanOrEqual(1);
+});
+
 test("跑着时点开一步：后面的思考自己收起、再来几屏，点开的不被推走", async ({
 	page,
 }) => {

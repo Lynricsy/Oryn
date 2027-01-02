@@ -13,6 +13,7 @@ import { realtime } from "../../realtime/socket";
 import { answerUi, promptFrame } from "../../state/actions";
 import { answeredText, askDraftOf } from "../../state/ask-drafts";
 import { holdAnswer } from "../../state/held-answers";
+import { noteGone } from "../../state/notifications";
 import { indexStore, useIndex } from "../../state/stores";
 import { showToast } from "../../state/toasts";
 import { useResizeDecision } from "../thread/OrbResize";
@@ -110,6 +111,8 @@ export function useAskSend(
 		if (r.is === "failed") throw r.error;
 		if (r.is === "sent") return "done";
 		if (r.is !== "elsewhere") return r.is;
+		const request = requestOf(entry);
+		if (request) noteGone([request], r.expired ? "expired" : "answered");
 		showToast(
 			r.expired
 				? { text: t("ui.expired"), tone: "err" }

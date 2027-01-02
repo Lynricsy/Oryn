@@ -163,7 +163,8 @@ export function Tick(): ReactNode {
 	);
 }
 
-function scrollerOf(el: Element): Element | null {
+/** 它在哪个滚动区里。 */
+export function scrollerOf(el: Element): Element | null {
 	let at = el.parentElement;
 	while (at && !/auto|scroll/.test(getComputedStyle(at).overflowY))
 		at = at.parentElement;

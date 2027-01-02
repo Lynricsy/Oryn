@@ -197,7 +197,9 @@ func (q *Queries) GetReclaimBlock(ctx context.Context, orbID string) (WorkspaceA
 
 const getThreadArchive = `-- name: GetThreadArchive :one
 SELECT id, orb_id, state, size_bytes, ready_at, expires_at,
-       CAST(COALESCE(json_extract(CAST(manifest AS TEXT), '$.version'), 1) = 1 AS INTEGER) AS workspace_only FROM workspace_archives
+       CAST(CASE WHEN NOT json_valid(CAST(manifest AS TEXT)) THEN -1
+                 ELSE COALESCE(json_extract(CAST(manifest AS TEXT), '$.version'), 1) = 1 END AS INTEGER) AS workspace_only
+FROM workspace_archives
 WHERE id = ?1 AND deleted_at IS NULL
 `
 
@@ -211,7 +213,8 @@ type GetThreadArchiveRow struct {
 	WorkspaceOnly int64  `json:"workspaceOnly"`
 }
 
-// workspace_only: saved in the old format (manifest version 1), which holds the workspace's repositories and nothing else.
+// workspace_only: 1 for legacy archives (including NULL manifests), 0 for full archives,
+// -1 for malformed JSON. Only extract the version from a valid manifest.
 func (q *Queries) GetThreadArchive(ctx context.Context, id string) (GetThreadArchiveRow, error) {
 	row := q.db.QueryRowContext(ctx, getThreadArchive, id)
 	var i GetThreadArchiveRow
@@ -361,6 +364,42 @@ func (q *Queries) ListExpiredArchives(ctx context.Context, now int64) ([]Workspa
 	return items, nil
 }
 
+const listOrbRestoreSources = `-- name: ListOrbRestoreSources :many
+SELECT a.id, CAST(CASE WHEN NOT json_valid(CAST(a.manifest AS TEXT)) THEN -1
+                       ELSE COALESCE(json_extract(CAST(a.manifest AS TEXT), '$.version'), 1) = 1 END AS INTEGER) AS workspace_only
+FROM swap_ops s JOIN workspace_archives a ON a.id = s.archive_id
+WHERE s.to_orb_id = CAST(?1 AS TEXT) AND s.kind = 'restore' AND s.stage = 'done'
+`
+
+type ListOrbRestoreSourcesRow struct {
+	ID            string `json:"id"`
+	WorkspaceOnly int64  `json:"workspaceOnly"`
+}
+
+// Keep the archive id so a corrupt restore source can be reported once.
+func (q *Queries) ListOrbRestoreSources(ctx context.Context, orbID string) ([]ListOrbRestoreSourcesRow, error) {
+	rows, err := q.db.QueryContext(ctx, listOrbRestoreSources, orbID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListOrbRestoreSourcesRow{}
+	for rows.Next() {
+		var i ListOrbRestoreSourcesRow
+		if err := rows.Scan(&i.ID, &i.WorkspaceOnly); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRecentArchiveFailures = `-- name: ListRecentArchiveFailures :many
 SELECT id, orb_id, project_id, provider_id, type, github_identity, automation, untrusted, desktop_state, purpose, state, size_bytes, content_sha256, manifest, error_code, error, started_at, ready_at, expires_at, deleted_at, details FROM workspace_archives WHERE state = 'failed' ORDER BY started_at DESC, id DESC LIMIT ?1
 `
@@ -471,7 +510,9 @@ func (q *Queries) ListReclaimCandidates(ctx context.Context, arg ListReclaimCand
 
 const listThreadArchives = `-- name: ListThreadArchives :many
 SELECT id, orb_id, state, size_bytes, ready_at, expires_at,
-       CAST(COALESCE(json_extract(CAST(manifest AS TEXT), '$.version'), 1) = 1 AS INTEGER) AS workspace_only FROM workspace_archives
+       CAST(CASE WHEN NOT json_valid(CAST(manifest AS TEXT)) THEN -1
+                 ELSE COALESCE(json_extract(CAST(manifest AS TEXT), '$.version'), 1) = 1 END AS INTEGER) AS workspace_only
+FROM workspace_archives
 WHERE id IN (SELECT value FROM json_each(CAST(?1 AS TEXT))) AND deleted_at IS NULL
 `
 
@@ -604,22 +645,6 @@ func (q *Queries) OrbReclaimAt(ctx context.Context, orbID string) (int64, error)
 	var last_activity int64
 	err := row.Scan(&last_activity)
 	return last_activity, err
-}
-
-const orbRestoredWorkspaceOnly = `-- name: OrbRestoredWorkspaceOnly :one
-SELECT CAST(EXISTS (
-    SELECT 1 FROM swap_ops s JOIN workspace_archives a ON a.id = s.archive_id
-    WHERE s.to_orb_id = CAST(?1 AS TEXT) AND s.kind = 'restore' AND s.stage = 'done'
-      AND COALESCE(json_extract(CAST(a.manifest AS TEXT), '$.version'), 1) = 1
-) AS INTEGER) AS workspace_only
-`
-
-// Whether an orb was restored from an old-format backup (see workspace_only above).
-func (q *Queries) OrbRestoredWorkspaceOnly(ctx context.Context, orbID string) (int64, error) {
-	row := q.db.QueryRowContext(ctx, orbRestoredWorkspaceOnly, orbID)
-	var workspace_only int64
-	err := row.Scan(&workspace_only)
-	return workspace_only, err
 }
 
 const orbWorkspaceHold = `-- name: OrbWorkspaceHold :one

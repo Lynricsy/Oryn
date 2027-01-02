@@ -4,7 +4,7 @@
  */
 
 import { useQueryClient } from "@tanstack/react-query";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api, type Project, unwrap } from "../../api/client";
 import { qk } from "../../api/queries";
@@ -86,12 +86,12 @@ function RepoSourcePicker({
 }
 
 export function ProjectCreateForm({
-	inDialog = false,
+	frame,
 	onSaved,
 	onCancel,
 }: {
-	/** 放在对话框里：离开由对话框自己拦 */
-	inDialog?: boolean;
+	/** 放在对话框里：表单当正文、按钮当底栏，离开由对话框自己拦 */
+	frame?: (form: ReactNode, footer: ReactNode) => ReactNode;
 	onSaved: (project: Project) => void;
 	onCancel: () => void;
 }): ReactNode {
@@ -99,7 +99,7 @@ export function ProjectCreateForm({
 	const qc = useQueryClient();
 	const form = useFieldEdits(EMPTY_PROJECT);
 	const { value: f, set } = form;
-	useUnsaved(!inDialog && form.dirty);
+	useUnsaved(!frame && form.dirty);
 	const save = useAsync();
 	const mounted = useRef(false);
 	useEffect(() => {
@@ -109,9 +109,25 @@ export function ProjectCreateForm({
 		};
 	}, []);
 	const [source, setSource] = useState<RepoSource>("existing");
-	return (
+	const formId = useId();
+	const submit = (
+		<Button
+			type="submit"
+			form={formId}
+			variant="primary"
+			busy={save.busy}
+			disabled={!f.name.trim()}
+		>
+			{t("common.create")}
+		</Button>
+	);
+	const cancel = (
+		<Button onClick={() => leaveNow(onCancel)}>{t("common.cancel")}</Button>
+	);
+	const body = (
 		<form
-			data-draft-kept={inDialog ? undefined : ""}
+			id={formId}
+			data-draft-kept={frame ? undefined : ""}
 			onSubmit={async (e) => {
 				e.preventDefault();
 				let saved: Project | undefined;
@@ -190,18 +206,22 @@ export function ProjectCreateForm({
 					</div>
 				)}
 			</fieldset>
-			<div className="flex gap-2 pt-3">
-				<Button
-					type="submit"
-					variant="primary"
-					busy={save.busy}
-					disabled={!f.name.trim()}
-				>
-					{t("common.create")}
-				</Button>
-				<Button onClick={() => leaveNow(onCancel)}>{t("common.cancel")}</Button>
-			</div>
+			{!frame && (
+				<div className="flex gap-2 pt-3">
+					{submit}
+					{cancel}
+				</div>
+			)}
 			<ErrorText error={save.error} />
 		</form>
 	);
+	return frame
+		? frame(
+				body,
+				<>
+					{cancel}
+					{submit}
+				</>,
+			)
+		: body;
 }

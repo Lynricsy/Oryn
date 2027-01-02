@@ -1092,6 +1092,11 @@ func (s *Service) patch(ctx context.Context, id string, p apigen.ThreadPatch, ma
 		}
 	}
 	err = s.st.Tx(ctx, func(q *db.Queries) error {
+		if m.ArchivedAt != nil && row.ArchivedAt == nil && s.cfg.RecoveryQuota != nil {
+			if err := q.ForgetThreadRecovery(ctx, id); err != nil {
+				return err
+			}
+		}
 		if m.ArchivedAt != nil && row.ArchivedAt == nil && s.heldAnswers.Load() != nil {
 			if _, err := q.StopHeldAnswers(ctx, db.StopHeldAnswersParams{ThreadID: id, SettledAt: &now}); err != nil {
 				return err

@@ -423,6 +423,149 @@ func TestReviewSurvivesRestart(t *testing.T) {
 	e.review(ReviewPassed, "")
 }
 
+// 用真实的登记和对话记录逐步核对，不让后台轮询跨过等待中的临时状态。
+func (e *env) restartReview() {
+	e.s = New(e.st, e.th, e.orbs, e.note, nil)
+	e.s.limit.settle = 0
+	e.s.loadReviews(e.ctx)
+}
+
+func (e *env) stepReview() db.ThreadReview {
+	e.t.Helper()
+	require.NoError(e.t, e.s.step(e.ctx, e.thread))
+	r, err := e.st.Q.GetThreadReview(e.ctx, e.thread)
+	require.NoError(e.t, err)
+	return r
+}
+
+func (e *env) waitQuota() {
+	e.t.Helper()
+	now := time.Now().UnixMilli()
+	n, err := e.st.Q.RegisterThreadRecovery(e.ctx, db.RegisterThreadRecoveryParams{
+		ThreadID: e.thread, ID: "rec", File: "a.jsonl", EntryID: fmt.Sprintf("m%d", e.seq),
+		Phase: "waiting", Reason: "quota", Since: now, DueAt: new(now + 60000),
+	})
+	require.NoError(e.t, err)
+	require.EqualValues(e.t, 1, n)
+}
+
+type quotaThreads struct {
+	*fakeThreads
+	blocked threads.AutoMessage
+}
+
+func (f *quotaThreads) Deliver(_ context.Context, _ string, msg threads.AutoMessage, _ func(error)) (func() bool, error) {
+	f.blocked = msg
+	return nil, &threads.Error{Code: "quota_waiting", Message: "预计明早恢复"}
+}
+
+func reviewChanges(t *testing.T) *env {
+	t.Helper()
+	e := prepareEnv(t)
+	e.restartReview()
+	e.turnOn()
+	e.turn("加个导出", "stop")
+	require.Equal(t, ReviewWorking, e.stepReview().State)
+	require.Equal(t, ReviewChecking, e.stepReview().State)
+	c, err := e.s.latest(e.ctx, e.thread)
+	require.NoError(t, err)
+	require.NoError(t, e.s.finish(e.ctx, c.ID, db.FinishThreadCheckParams{State: StateChanges, Verdict: changesBody}))
+	return e
+}
+
+func TestReviewQuotaBlockedBack(t *testing.T) {
+	for name, owner := range map[string]bool{"自动恢复后补送": false, "主人接管后不补送": true} {
+		t.Run(name, func(t *testing.T) {
+			e := reviewChanges(t)
+			th := &quotaThreads{fakeThreads: e.th}
+			e.s.th = th
+			e.waitQuota()
+			r := e.stepReview()
+			require.NotEmpty(t, th.blocked.Key)
+			require.Equal(t, ReviewFixing, r.State)
+			require.EqualValues(t, 1, r.Backs)
+
+			e.restartReview()
+			e.state(threads.StateError)
+			require.Equal(t, r, e.stepReview())
+			e.state(threads.StateIdle)
+			require.Equal(t, r, e.stepReview())
+			require.Empty(t, e.th.delivered)
+
+			require.NoError(t, e.st.Q.ForgetThreadRecovery(e.ctx, e.thread))
+			if owner {
+				e.turn("我来改完了，请看现在的结果", "stop")
+				require.Equal(t, ReviewChecking, e.stepReview().State)
+				require.Empty(t, e.th.delivered)
+				return
+			}
+			// 自动 retry 只有答复，没有新的主人消息，也没收到退回。
+			e.say("assistant", "恢复成功", "stop")
+			require.Equal(t, r, e.stepReview())
+			require.Equal(t, r, e.stepReview())
+			require.Equal(t, []threads.AutoMessage{th.blocked}, e.th.delivered)
+			e.turn(th.blocked.Text, "stop")
+			require.Equal(t, ReviewChecking, e.stepReview().State)
+		})
+	}
+}
+
+func TestReviewQuotaAlreadySent(t *testing.T) {
+	e := reviewChanges(t)
+	require.Equal(t, ReviewFixing, e.stepReview().State)
+	require.Len(t, e.th.delivered, 1)
+	e.turn(e.th.delivered[0].Text, "error")
+	e.waitQuota()
+	e.restartReview()
+	require.Equal(t, ReviewFixing, e.stepReview().State)
+	require.NoError(t, e.st.Q.ForgetThreadRecovery(e.ctx, e.thread))
+	e.say("assistant", "改好了", "stop")
+	require.Equal(t, ReviewChecking, e.stepReview().State)
+	require.Len(t, e.th.delivered, 1)
+}
+
+func TestReviewQuotaEnds(t *testing.T) {
+	for _, reason := range []string{"signed_out", "timeout", "attempt_limit", "archived", "deleted"} {
+		t.Run(reason, func(t *testing.T) {
+			e := reviewChanges(t)
+			require.Equal(t, ReviewFixing, e.stepReview().State)
+			e.waitQuota()
+			switch reason {
+			case "archived":
+				_, err := e.st.DB.ExecContext(e.ctx, `UPDATE threads SET archived_at = 1 WHERE id = ?`, e.thread)
+				require.NoError(t, err)
+				require.Equal(t, ReviewStopped, e.stepReview().State)
+			case "deleted":
+				require.NoError(t, e.th.Delete(e.ctx, e.thread))
+				require.NoError(t, e.s.step(e.ctx, e.thread))
+				require.False(t, e.s.Holding(e.thread))
+			default:
+				n, err := e.st.Q.StopThreadRecovery(e.ctx, db.StopThreadRecoveryParams{ThreadID: e.thread, ID: "rec", Revision: 1, Reason: reason})
+				require.NoError(t, err)
+				require.EqualValues(t, 1, n)
+				r := e.stepReview()
+				require.Equal(t, ReviewAsking, r.State)
+				require.Equal(t, "broke", r.Reason)
+				require.Equal(t, reason, r.Detail)
+			}
+			require.Len(t, e.th.delivered, 1)
+		})
+	}
+}
+
+func TestReviewQuotaWaitsDuringWork(t *testing.T) {
+	e := prepareEnv(t)
+	e.restartReview()
+	e.turnOn()
+	e.turn("加个导出", "error")
+	e.waitQuota()
+	require.Equal(t, ReviewWorking, e.stepReview().State)
+	require.Equal(t, ReviewWorking, e.stepReview().State)
+	require.NoError(t, e.st.Q.ForgetThreadRecovery(e.ctx, e.thread))
+	e.say("assistant", "做好了", "stop")
+	require.Equal(t, ReviewChecking, e.stepReview().State)
+}
+
 // 角色背后就是做的那个模型（含别名）：不开环境，直接告诉主人。
 func TestReviewSameModelDoesNotStart(t *testing.T) {
 	e := newEnv(t)

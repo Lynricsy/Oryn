@@ -1963,6 +1963,7 @@ export class MockServer {
 				size,
 				sha256: "0".repeat(64),
 				createdAt: NOW - ago * 3_600_000,
+				...(i === 1 ? { inForks: true } : {}),
 			};
 			this.attachments.set(extra.id, { meta: extra, data: new Blob(["x"]) });
 		}
@@ -2603,6 +2604,7 @@ export class MockServer {
 					type: "notifications.resolved",
 					ids: [notificationId],
 					at,
+					reason: "answered",
 				});
 				const t = this.threads.get(id);
 				if (t?.state === "awaiting_input")
@@ -3796,6 +3798,32 @@ export class MockServer {
 				this.projectTodos.link(String(b.projectId), todoId, thread.id);
 			}
 			return res;
+		}
+		const stopRecovery = /^threads\/([^/]+)\/recovery\/stop$/.exec(p);
+		if (stopRecovery && m === "POST") {
+			const { id, revision } = await body();
+			const thread = this.threads.get(stopRecovery[1] ?? "");
+			if (!thread) return json({ code: "not_found", message: "thread" }, 404);
+			if (
+				typeof id !== "string" ||
+				!id ||
+				typeof revision !== "number" ||
+				!Number.isSafeInteger(revision) ||
+				revision < 1
+			)
+				return json(
+					{ code: "invalid_request", message: "等待标识或版本无效" },
+					400,
+				);
+			const { recovery, ...rest } = thread;
+			if (
+				!recovery?.actions.includes("stop_waiting") ||
+				id !== recovery.id ||
+				revision !== recovery.revision
+			)
+				return json({ code: "recovery_changed", message: "等待已变化" }, 409);
+			this.upsertThread(rest);
+			return new Response(null, { status: 204 });
 		}
 		const refsMatch = /^threads\/([^/]+)\/refs\/resolve$/.exec(p);
 		if (refsMatch && m === "POST") {

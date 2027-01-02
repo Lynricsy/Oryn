@@ -700,6 +700,9 @@ func (s *Service) flushKey(ctx context.Context, k outboxKey, now time.Time) {
 	switch {
 	case err == nil:
 		return
+	case errors.As(err, &te) && te.Code == threads.CodeQuotaWaiting:
+		// 事件仍在原队列，等额度不抵扣送达失败的重试次数。
+		s.releaseOutbox(sent)
 	case errors.As(err, &te) && (te.Code == "not_found" || te.Code == "archived"):
 		// 线程没了：丢弃
 		s.settleOutbox(ctx, k.threadID, sent, true)

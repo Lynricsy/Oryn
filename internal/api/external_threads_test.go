@@ -22,6 +22,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/auth"
 	"github.com/Lynricsy/Oryn/internal/config"
 	"github.com/Lynricsy/Oryn/internal/github"
+	"github.com/Lynricsy/Oryn/internal/quota"
 	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
@@ -92,6 +93,11 @@ func newExternalEnv(t *testing.T, opts ...func(*config.Orynd)) *extEnv {
 // newExternalEnvOrbs 同 newExternalEnv；wrap 非 nil 时线程服务用它包装后的 Orbs（记录建 orb 与认领预热池的参数）。
 func newExternalEnvOrbs(t *testing.T, wrap func(*store.Store, *threadstest.Orbs) threads.Orbs, opts ...func(*config.Orynd)) *extEnv {
 	t.Helper()
+	return newExternalEnvWithQuota(t, nil, wrap, opts...)
+}
+
+func newExternalEnvWithQuota(t *testing.T, qs *quota.Service, wrap func(*store.Store, *threadstest.Orbs) threads.Orbs, opts ...func(*config.Orynd)) *extEnv {
+	t.Helper()
 	ctx := context.Background()
 	dir := t.TempDir()
 	st, err := store.Open(ctx, filepath.Join(dir, "data"))
@@ -104,7 +110,7 @@ func newExternalEnvOrbs(t *testing.T, wrap func(*store.Store, *threadstest.Orbs)
 	if wrap != nil {
 		to = wrap(st, o)
 	}
-	th := threads.New(threads.Config{DataDir: filepath.Join(dir, "data")}, st, to)
+	th := threads.New(threads.Config{DataDir: filepath.Join(dir, "data"), RecoveryQuota: qs}, st, to)
 	gh := &agentSlot{}
 	th.SetGitHub(gh)
 	svc, err := auth.NewService(st, dir, h2PublicURL)
@@ -203,6 +209,20 @@ func auditsOf(rows []db.AccessTokenAudit, action string) []db.AccessTokenAudit {
 		}
 	}
 	return out
+}
+
+func TestExternalThreadQuotaWaiting(t *testing.T) {
+	e := newExternalEnvWithQuota(t, quota.New(quota.Config{}), nil)
+	_, secret := e.token("ci", extScopes)
+	th := e.create(secret, map[string]any{"message": "build"})
+	e.waitStatus(secret, th.ID, apigen.ExternalThreadCompleted)
+	_, err := e.st.DB.Exec(`INSERT INTO thread_recoveries(thread_id,id,file,entry_id,provider,model,phase,reason,since,due_at,resume_at)
+		VALUES (?,'r','s','failed','lab','m','waiting','quota',1,4102444800000,4102444800000)`, th.ID)
+	require.NoError(t, err)
+	r := e.do("POST", "/api/v1/external/threads/"+th.ID+"/messages", bearer(secret), map[string]any{"message": "again"})
+	require.Equal(t, http.StatusConflict, r.status, string(r.body))
+	require.Equal(t, "quota_waiting", r.code(t))
+	require.Contains(t, string(r.body), "2100-01-01T00:00:00Z")
 }
 
 // 端到端：建线程 → 轮询到 completed → 读消息拿到回复 → 追加消息 → 先回到 working 再回到 completed。

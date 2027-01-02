@@ -864,6 +864,7 @@ paths:
       summary: 向本令牌所建线程追加消息（作用域 `threads:write`）
       description: |
         以自动化身份投递（同定时任务：不清未读、支持 `[SILENT]`），正文包进不可信数据块。线程已归档或没有 orb → 409，队列已满 → 429 `queue_full`。
+        正在等额度时返回 409 `quota_waiting`，消息未受理；说明含预计接续时间（UTC）或「还没定」。
       security:
         - accessTokenBearer: []
       requestBody:
@@ -2253,6 +2254,26 @@ paths:
         - deviceBearer: []
       responses:
         '204': { description: 已删除 }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/threads/{id}/recovery/stop:
+    parameters:
+      - { $ref: '#/components/parameters/ThreadIdPath' }
+    post:
+      tags: [threads]
+      operationId: stopThreadRecovery
+      summary: 停止这一次额度等待，不唤醒环境或中断已经发出的回合
+      description: 仅主人的网页会话和设备。代次或版本变化、已经发出或不再等待时返回 409 recovery_changed，刷新后再操作。
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/StopThreadRecoveryRequest' }
+      responses:
+        '204': { description: 已停止等待 }
         default: { $ref: '#/components/responses/Error' }
   /api/v1/threads/{id}/entries:
     parameters:
@@ -24656,6 +24677,12 @@ components:
         parentSubagentId:
           type: string
           description: 嵌套派发时派出它的子 agent 的 id；根上省略
+    StopThreadRecoveryRequest:
+      type: object
+      required: [id, revision]
+      properties:
+        id: { type: string, minLength: 1, description: 当前 Thread.recovery.id }
+        revision: { type: integer, format: int64, minimum: 1, description: 当前 Thread.recovery.revision }
     ThreadRecovery:
       type: object
       description: |
@@ -28562,6 +28589,9 @@ components:
         publicUrl:
           type: string
           description: 已发布时的公开 URL（`<public_url>/f/<slug>/<文件名>`）；未发布省略
+        inForks:
+          type: boolean
+          description: 从这条线程分叉出去的线程（含已归档的）也在用它，删掉后那边也没了。只在列线程附件时给，没有时省略
     AttachmentList:
       type: object
       required: [attachments]

@@ -12118,8 +12118,11 @@ type Attachment struct {
 	CreatedAt TimestampMs `json:"createdAt"`
 
 	// ID `att_<ulid>`
-	ID   AttachmentID `json:"id"`
-	Mime string       `json:"mime"`
+	ID AttachmentID `json:"id"`
+
+	// InForks 从这条线程分叉出去的线程（含已归档的）也在用它，删掉后那边也没了。只在列线程附件时给，没有时省略
+	InForks *bool  `json:"inForks,omitempty"`
+	Mime    string `json:"mime"`
 
 	// Name 净化后的文件名（≤200 字节）
 	Name string `json:"name"`
@@ -26046,6 +26049,15 @@ type StatsRetention struct {
 	UsageMs int64 `json:"usageMs"`
 }
 
+// StopThreadRecoveryRequest defines model for StopThreadRecoveryRequest.
+type StopThreadRecoveryRequest struct {
+	// ID 当前 Thread.recovery.id
+	ID string `json:"id"`
+
+	// Revision 当前 Thread.recovery.revision
+	Revision int64 `json:"revision"`
+}
+
 // SubagentSteer 主人给子 agent 的一条插话
 type SubagentSteer struct {
 	CreatedAt int64 `json:"createdAt"`
@@ -31878,6 +31890,9 @@ type MountThreadLinkedRepoJSONRequestBody = MountLinkedRepoRequest
 // PostThreadMessageJSONRequestBody defines body for PostThreadMessage for application/json ContentType.
 type PostThreadMessageJSONRequestBody = PostThreadMessageRequest
 
+// StopThreadRecoveryJSONRequestBody defines body for StopThreadRecovery for application/json ContentType.
+type StopThreadRecoveryJSONRequestBody = StopThreadRecoveryRequest
+
 // ResolveThreadRefsJSONRequestBody defines body for ResolveThreadRefs for application/json ContentType.
 type ResolveThreadRefsJSONRequestBody = ThreadRefsResolveRequest
 
@@ -37523,6 +37538,9 @@ type ServerInterface interface {
 	// GetThreadOutline 一个线程里主人的每一次提问
 	// (GET /api/v1/threads/{id}/outline)
 	GetThreadOutline(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
+	// StopThreadRecovery 停止这一次额度等待，不唤醒环境或中断已经发出的回合
+	// (POST /api/v1/threads/{id}/recovery/stop)
+	StopThreadRecovery(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
 	// ResolveThreadRefs 按该线程的可见性批量解析 agent 回复里的 `oryn://` 控制面引用（M51）
 	// (POST /api/v1/threads/{id}/refs/resolve)
 	ResolveThreadRefs(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
@@ -41717,6 +41735,12 @@ func (_ Unimplemented) PostThreadMessage(w http.ResponseWriter, r *http.Request,
 // GetThreadOutline 一个线程里主人的每一次提问
 // (GET /api/v1/threads/{id}/outline)
 func (_ Unimplemented) GetThreadOutline(w http.ResponseWriter, r *http.Request, id ThreadIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// StopThreadRecovery 停止这一次额度等待，不唤醒环境或中断已经发出的回合
+// (POST /api/v1/threads/{id}/recovery/stop)
+func (_ Unimplemented) StopThreadRecovery(w http.ResponseWriter, r *http.Request, id ThreadIDPath) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -63018,6 +63042,32 @@ func (siw *ServerInterfaceWrapper) GetThreadOutline(w http.ResponseWriter, r *ht
 	handler.ServeHTTP(w, r)
 }
 
+// StopThreadRecovery operation middleware
+func (siw *ServerInterfaceWrapper) StopThreadRecovery(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ThreadIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.StopThreadRecovery(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ResolveThreadRefs operation middleware
 func (siw *ServerInterfaceWrapper) ResolveThreadRefs(w http.ResponseWriter, r *http.Request) {
 
@@ -64514,6 +64564,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Patch(options.BaseURL+"/api/v1/threads/{id}", wrapper.UpdateThread)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/threads/{id}/recovery/stop", wrapper.StopThreadRecovery)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/threads/{id}/entries", wrapper.ListThreadEntries)

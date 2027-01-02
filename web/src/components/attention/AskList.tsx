@@ -30,7 +30,9 @@ import { SETTLE_MS } from "../ui/twice";
 import { AskCard } from "./AskCard";
 import { HOLD_MS } from "./AskVerdict";
 import { AskFace } from "./ask-who";
+import { goneText } from "./gone-text";
 import { HeldRow, useHeldPhase } from "./Held";
+import { useAskKeys } from "./use-ask-keys";
 
 const order = (a: WaitingEntry, b: WaitingEntry) =>
 	a.since - b.since || a.key.localeCompare(b.key);
@@ -166,6 +168,8 @@ export function AskList({
 		.filter((e) => !e.leaving)
 		.map(cardId)
 		.join("|");
+	const box = useRef<HTMLUListElement>(null);
+	useAskKeys(box, where === "page");
 	const changedAt = useRef(Number.NEGATIVE_INFINITY);
 	const last = useRef(shown);
 	useLayoutEffect(() => {
@@ -180,6 +184,7 @@ export function AskList({
 	};
 	return (
 		<ul
+			ref={box}
 			data-ask-list=""
 			onClickCapture={guard}
 			className="m-0 flex list-none flex-col p-0"
@@ -299,7 +304,7 @@ function AskItem({
 					onSettled={(text, elsewhere) => {
 						// 作为消息再发过去了，不用再提醒
 						if (held?.answer.state === "failed") dismissHeld(held.answer.id);
-						settle(entry, elsewhere ? t("attention.quick.gone") : text);
+						settle(entry, elsewhere ? goneText(entry, t) : text);
 					}}
 					{...(onLater ? { onLater } : {})}
 				/>

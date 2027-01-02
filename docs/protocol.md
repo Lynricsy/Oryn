@@ -514,7 +514,7 @@ Sec-Fetch-Site 不存在：
 
 模型要点：
 
-- `ThreadShare{id, threadId, threadTitle, mode, slug, url, createdAt, findings, untilSeq?}`：`url = <public_url>/s/<slug>`；`untilSeq` 仅快照（创建时的 `threads.last_seq`）；`findings` = 主人看过清单、选择按原文公开的命中数（0 = 密钥全部遮住）。`Thread.publicShares`（未撤销分享数，0 时省略）与 `Attachment.publicUrl`（已发布时）为新增的可选字段。
+- `ThreadShare{id, threadId, threadTitle, mode, slug, url, createdAt, findings, untilSeq?}`：`url = <public_url>/s/<slug>`；`untilSeq` 仅快照（创建时的 `threads.last_seq`）；`findings` = 主人看过清单、选择按原文公开的命中数（0 = 密钥全部遮住）。`Thread.publicShares`（未撤销分享数，0 时省略）与 `Attachment.publicUrl`（已发布时）为新增的可选字段。`Attachment.inForks` 只在列线程附件时给：从这条线程分叉出去的线程（含已归档的）也在用它，删掉后那边也没了。
 - `ShareFinding{rule, seq, entryId, preview, count, secretName?, role?, tool?}`：`preview` 为脱敏片段（前 4 字符 + `…` + 后 2 字符，命中短于 12 字符只留前 2 字符）；标题与附件名的命中不对应条目，`entryId` 分别为 `__title__` 与 `attachment:<附件 id>`、`seq` 为 0；`ShareScan{findings ≤200, scanned, truncated}`。
 - `PublishedFile{id, attachmentId, threadId?, name, mime, size, url, createdAt}`：`url = <public_url>/f/<slug>/<encodeURIComponent(name)>`。
 - `Notification{id, kind, threadId?, title, body, url, createdAt, readAt?, resolvedAt?, deliveries[]}`：`url` 为站内路径 `/t/<threadId>`；`NotificationDelivery{target, channelId?, channelName?, status, attempts, at, error?}`，`at` 在 `pending` 时为下次尝试时间、其余为完成时间。
@@ -4157,9 +4157,11 @@ orynd 在 `<data_dir>/repos/<projectId>.git` 为每个有 `https://` 仓库地�
   - `select-loc {loc}`：选中 `data-oryn-loc` 匹配的第一个元素并回 `select`（找不到回 `selection: null`）。
   - `design-reload {}`：整页重新加载（热更不可用或对账后）。
   - `navigate {frame}`：帧内跳转至 `frame`（dev 帧 `./<frame>`，静态产物 `./<frame>.html`）。
+  - `replaced {on}`：对 `arrived` 的答复，早于 `hello`，页面不核对通道。`on` 为真表示这次加载换掉了一个看得见的旧页面，新页面在画面露出后约 50 毫秒之内不收点击和触摸；第一次打开、选择与评论模式下为假，立即可点。
 - 页 → 父：
   - `navigated {frame}`：当前显示的帧 id（带 `design` 的 `ready` 之后及每次帧内跳转后上报）。
   - `ready` 新增可选 `design: {frame, links:[id]}`（`frame` 匹配帧 id，`links` 上限 256 项）。
+  - `arrived {}`：新文档刚开始执行时发出，此时还不知道通道，`channel` 填 16 个 `0`；父页面只按来源窗口认它。
 - 实时帧（`LiveFrame`，经 portal 加载）的 `FrameLink` 发送 `postMessage` 时把 `targetOrigin` 设为该 portal 源（静态帧因不透明源仍为 `*`）。
 
 ### 存储与探针
@@ -7875,6 +7877,16 @@ agent 工作时主人发的消息，默认先在旁边回答、不打断主任�
 - 各供应商轮流取到期项，同一供应商和额度范围先接最早停下的一条。运行中已有模型成功应答时最多同时三条，晚到期也可加入；已答后等主人让出名额，静止且主会话追平后结清。半小时内又用完，下轮串行；连续三轮或累计等待一天就停。做到过新步骤且半小时后才又用完，重新计时、计次。
 - 接续前重新读取接收命令的进程状态，并等主会话文件追平。先落库后发送；控制面重启时已在跑的等结果，已出现活动的不会再投。确认静止、没有进展才允许同一键再补一次。补发仍无结果停在 `delivery_unknown`，不能把 `retried: true` 或 `idle` 当成功。上游已受理但没有记录可核对时，补发可能产生第二次请求费用。
 - `recovery.reason` 还可能是 `timeout`、`attempt_limit`、`manual_stop`、`archived`、`workspace_changed`、`budget`、`wake_failed`、`unsafe_retry`、`retry_refused` 或 `delivery_unknown`。`wakeReason` 只带分类，不带错误原文。
+
+### 停止等待与主人接管
+
+`POST /api/v1/threads/{id}/recovery/stop` 仅限主人网页会话和设备。按当前 `Thread.recovery` 传 `{id, revision}`，只在 `actions` 含 `stop_waiting` 时显示。成功返回 204，不启动环境；等待已换代、版本已变、已发出或已结束返回 409 `recovery_changed`，刷新后再决定。已发出的回合仍按原回合标识停止，旧卡不会中断新回合。
+
+发消息或插话在等暂存作答确认前先挡住自动接续，实际受理时才撤销旧等待。普通输入当场拒绝不撤，已受理的同键重发不再撤一次。接管后唤醒失败会提示还没发出去，留在原队列可取回。手动重试、换模型或角色、回退、切分支、压缩、交接都接管；新建独立会话不接管。归档（含标交付）和手动停机与撤销一起提交；取消归档、重新开机不恢复旧登记。闲置冻结和停机保留等待。
+
+主人停止先撤等待。标识过期时仍返回 `turn_changed` 或 `turn_ended`，不能中断新回合；刷新后再停当前回合。旧客户端没有标识的普通停止，仅在有等待且未开始执行时就地确认；已接上且 Core 能核验当前回合时带当前标识停止，其他情况沿用回合校验。`abort_and_prompt` 仍必须有合法回合才能发消息。
+
+非主人新输入在等待中不受理，返回 `quota_waiting` 和预计接续时间（UTC）或「还没定」，对外消息接口为 409。停下后允许新消息，但自动输入不会重置原起算时间或轮数，直到主人接管或确实完成一轮。GitHub 事件保留在原队列，换人查退回保留原轮次和消息键，终止后交主人决定。发给协调对话的回报不受工作线程限制。周期定时记本次跳过，不累计故障；一次性定时延期后再补一次，主人已接手做完则不重复。归档或等待最终停止会在定时记录写明原因，删除线程沿用级联清理；这些情况不单独发定时通知。
 
 ## 换人查
 

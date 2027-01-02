@@ -19,6 +19,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/link"
+	"github.com/Lynricsy/Oryn/internal/quota"
 	"github.com/Lynricsy/Oryn/internal/schedule"
 	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
@@ -85,6 +86,11 @@ type env struct {
 // 宿主工具直接调用即可。已有一台协调 orb。opts 在构造前改协调服务的配置。
 func newEnv(t *testing.T, hold bool, opts ...func(*Config)) *env {
 	t.Helper()
+	return newEnvWithRecovery(t, hold, nil, opts...)
+}
+
+func newEnvWithRecovery(t *testing.T, hold bool, qs *quota.Service, opts ...func(*Config)) *env {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	dir := t.TempDir()
 	st := storetest.Open(t, ctx, filepath.Join(dir, "data"))
@@ -93,7 +99,7 @@ func newEnv(t *testing.T, hold bool, opts ...func(*Config)) *env {
 	o.SetFeature("coordinator", true)
 	o.Hold(hold)
 	var sched *schedule.Service
-	th := threads.New(threads.Config{DataDir: filepath.Join(dir, "data"),
+	th := threads.New(threads.Config{DataDir: filepath.Join(dir, "data"), RecoveryQuota: qs,
 		SpaceMoved: func(ctx context.Context) { sched.ScopeChanged(ctx) }}, st, o) // 同 server.go 的装配
 	clk := &clock{t: time.Date(2026, 11, 14, 2, 0, 0, 0, time.UTC)}
 	sched = schedule.New(schedule.Config{Now: clk.Now}, st, th, nopSchedOrbs{}, nopNotifier{})
@@ -183,6 +189,30 @@ func (e *env) call(conv apigen.Thread, name, args string, owner bool) threads.Ho
 		c.SpaceID = *conv.SpaceID
 	}
 	return e.c.HostToolCall(e.ctx, c)
+}
+
+func TestQuotaWaitingPreservesReport(t *testing.T) {
+	e := newEnvWithRecovery(t, true, quota.New(quota.Config{}))
+	asst, target := e.assistant(), e.work("first")
+	send := func(text string) threads.HostToolResult {
+		return e.call(asst, ToolSendMessage, `{"threadId":"`+target.ID+`","message":"`+text+`"}`, true)
+	}
+	details(t, send("original"))
+	prev := e.report(target.ID)
+	_, err := e.st.DB.Exec(`INSERT INTO thread_recoveries(thread_id,id,file,entry_id,provider,model,phase,reason,since,due_at,resume_at)
+		VALUES (?,'r','s','failed','lab','m','waiting','quota',1,4102444800000,4102444800000)`, target.ID)
+	require.NoError(t, err)
+	next := send("follow-up")
+	require.True(t, next.IsError, next.Text)
+	require.Contains(t, next.Text, threads.CodeQuotaWaiting)
+	require.Contains(t, next.Text, "2100-01-01T00:00:00Z")
+	require.Equal(t, prev, e.report(target.ID))
+	require.NoError(t, e.st.Q.ForgetThreadRecovery(e.ctx, target.ID))
+	e.c.TurnEnded(threads.TurnEvent{ThreadID: target.ID, Tag: prev.Gen, Status: threads.TurnCompleted, Text: "original finished", HasText: true})
+	e.waitReport(target.ID)
+	got := e.sent()
+	require.Len(t, got, 1)
+	require.Contains(t, got[0], "original finished")
 }
 
 func (e *env) spaceChat(sp apigen.Space) apigen.Thread {

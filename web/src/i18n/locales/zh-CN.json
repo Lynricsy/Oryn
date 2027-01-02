@@ -418,6 +418,7 @@
 		"markAllRead": "全都看完了",
 		"answer": "作答",
 		"answeredElsewhere": "已在别处作答",
+		"stale": "连不上，内容停在{{ago}}",
 		"openToAnswer": "此请求不能一触作答，请打开线程处理。",
 		"exitCode": "退出码 {{code}}",
 		"cause": {
@@ -529,7 +530,12 @@
 			"count": "第 {{i}} / {{n}} 件",
 			"skip": "先跳过",
 			"next": "下一件",
-			"gone": "这件不用答了，别处答过或已经过期",
+			"gone": {
+				"plain": "这件不用答了",
+				"answered": "在别处答过了",
+				"expired": "过了时间，这件作废了",
+				"nothing_left": "别处已经清完了"
+			},
 			"allDone_one": "{{count}} 件答完了",
 			"allDone_other": "{{count}} 件都答完了",
 			"cleared": "都处理完了",
@@ -1908,6 +1914,7 @@
 		"label": "「{{title}}」的操作",
 		"runsOn": "运行在 {{name}}",
 		"envInfo": "查看环境信息",
+		"more": "更多",
 		"schedule": "定时",
 		"scheduleNext": "下次 {{when}}",
 		"publicLinks_one": "{{count}} 个公开链接有效",
@@ -2036,6 +2043,8 @@
 				"moreReviews_other": "另有 {{count}} 条未解决的意见未列出。"
 			}
 		},
+		"deleteForksLose": "从它分叉出去的线程也会看不到这些附件。",
+		"deleteForksMayLose": "如果有从它分叉出去的线程，那边也会看不到这些附件。",
 		"deleteConfirmBodyRunner": "对话和附件会删掉，找不回来。电脑上的文件不动，已经记进长期记忆的也不删。",
 		"deleteConfirmBodyMissing": "对话、附件和它独占的环境会一并删除，找不回来。已经记进长期记忆的不删。现在找不到这个环境，没法确认里面还有什么。",
 		"deleted": "已删除「{{title}}」"
@@ -8905,6 +8914,7 @@
 		"delete": "删除",
 		"deleteConfirm": "删除附件 {{name}}？",
 		"deleteThis": "删除这个附件？",
+		"deleteForksLose": "从这条线程分叉出去的也会看不到它。",
 		"deleteConfirmBodyPublic": "Oryn 里的这份会删掉，找不回来。orb 醒着时，里面的副本也一起删。公开链接马上失效。",
 		"deleteConfirmBody": "Oryn 里的这份会删掉，找不回来。orb 醒着时，里面的副本也一起删。",
 		"hint": "附件保存在 Oryn 中、随线程保留，不会进入仓库；删除线程时一并删除。",

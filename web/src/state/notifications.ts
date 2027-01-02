@@ -76,6 +76,11 @@ export type AppNotification = Schemas["Notification"] & {
 	localAnswerFor?: number | null;
 };
 
+/** 请求为什么不用答了：别处答过、过期、要清的已经清完。 */
+export type GoneWhy = NonNullable<
+	Schemas["WsServerNotificationsResolved"]["reason"]
+>;
+
 export const TOAST_MS = 6_000;
 const LIST_LIMIT = 50;
 const MAX_TOASTS = 3;
@@ -133,6 +138,8 @@ export interface NotificationsState {
 	items: AppNotification[];
 	unread: number;
 	toasts: AppNotification[];
+	/** 按通知 id 记着为什么不用答了；没说原因的不在里面 */
+	goneWhy: Readonly<Record<string, GoneWhy>>;
 	loaded: boolean;
 	/** 本浏览器已有有效的推送订阅（由设置页与启动检查写入）。 */
 	pushActive: boolean;
@@ -146,6 +153,7 @@ export interface NotificationsState {
 	onResolved(
 		ids: readonly string[],
 		resolution: number | { localAnswerFor: number | null },
+		why?: GoneWhy,
 	): void;
 	markRead(target?: ReadTarget): Promise<void>;
 	dismissToast(id: string): void;
@@ -164,6 +172,16 @@ export function setNotificationNavigator(
 	return () => {
 		if (navigateTo === fn) navigateTo = undefined;
 	};
+}
+
+/** 记下这些请求为什么不用答了。 */
+export function noteGone(ids: readonly string[], why: GoneWhy): void {
+	notificationsStore.setState((s) => ({
+		goneWhy: {
+			...s.goneWhy,
+			...Object.fromEntries(ids.map((id) => [id, why])),
+		},
+	}));
 }
 
 const toastTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -243,6 +261,7 @@ export const notificationsStore = createStore<NotificationsState>(
 			items: [],
 			unread: 0,
 			toasts: [],
+			goneWhy: {},
 			loaded: false,
 			pushActive: false,
 			load: async () => {
@@ -343,8 +362,9 @@ export const notificationsStore = createStore<NotificationsState>(
 				)
 					showSystemNotification(n);
 			},
-			onResolved: (ids, resolution) => {
+			onResolved: (ids, resolution, why) => {
 				readGeneration++;
+				if (why) noteGone(ids, why);
 				const hit = new Set(ids);
 				const patch =
 					typeof resolution === "number"

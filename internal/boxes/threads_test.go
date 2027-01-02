@@ -41,6 +41,9 @@ func TestBoxOwnerStopSettlesHeldAnswers(t *testing.T) {
 			_, err = e.st.DB.Exec(`INSERT INTO held_answers(id,thread_id,kind,request_id,key,state,body_enc,held_at,send_at)
 				VALUES (?,?,'ui','r',?,'held',x'01',1,3001)`, actor, actor, actor)
 			require.NoError(t, err)
+			_, err = e.st.DB.Exec(`INSERT INTO thread_recoveries(thread_id,id,file,entry_id,provider,model,phase,reason,since,due_at)
+				VALUES (?,'r','m','failed','lab','m','waiting','quota',1,2)`, actor)
+			require.NoError(t, err)
 			var notified string
 			e.s.cfg.OwnerStopped = func(id string) {
 				row, err := e.st.Reader().GetHeldAnswer(e.ctx, actor)
@@ -52,6 +55,9 @@ func TestBoxOwnerStopSettlesHeldAnswers(t *testing.T) {
 			require.NoError(t, err)
 			row, err := e.st.Q.GetHeldAnswer(e.ctx, actor)
 			require.NoError(t, err)
+			var pending bool
+			require.NoError(t, e.st.DB.QueryRow(`SELECT EXISTS (SELECT 1 FROM thread_recoveries WHERE thread_id=?)`, actor).Scan(&pending))
+			require.Equal(t, actor != ActorOwner, pending)
 			if actor == ActorOwner {
 				require.Equal(t, b.OrbID, notified)
 				require.Equal(t, "failed", row.State)

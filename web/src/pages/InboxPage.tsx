@@ -1,3 +1,4 @@
+import { useQueryClient } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
 import {
 	type CSSProperties,
@@ -31,6 +32,7 @@ import {
 	useRowActs,
 } from "../components/attention/DoneList";
 import { HeldElsewhere } from "../components/attention/Held";
+import { StaleNote, useStaleSince } from "../components/attention/StaleNote";
 import { UpcomingList } from "../components/attention/UpcomingList";
 import { useBlocks } from "../components/attention/use-blocks";
 import { useWaitingQueue } from "../components/attention/waiting-queue";
@@ -201,6 +203,15 @@ export function InboxPage(): ReactNode {
 		};
 	}, [upcoming]);
 	const now = useNow();
+	const staleSince = useStaleSince();
+	// 断线时已经写了内容是几分钟前的，旧内容还在的就不再各报一遍「没能刷新」
+	const failed = [
+		{ id: "attention", query: attention },
+		{ id: "questions", query: questionList },
+	].filter(
+		({ query }) =>
+			query.error && (staleSince === undefined || query.data === undefined),
+	);
 	const [groupBy, setGroupBy] = useState<InboxGroupBy>(loadInboxGroupBy);
 	const [filter, setFilter] = useState<InboxState | null>(null);
 	// 归档走与线程页同一个入口：带 worktree 的线程先问是否一并移除工作树
@@ -506,10 +517,11 @@ export function InboxPage(): ReactNode {
 				style={{ paddingBottom: "max(var(--safe-bottom), var(--kb-inset))" }}
 			>
 				<PageTop>{groupControl}</PageTop>
-				{(attention.error || questionList.error) && (
+				{failed.length > 0 && (
 					<div className={`${PAGE_LIST} mb-6 flex flex-col gap-2`}>
-						<LoadError query={attention} />
-						<LoadError query={questionList} />
+						{failed.map(({ id, query }) => (
+							<LoadError key={id} query={query} />
+						))}
 					</div>
 				)}
 				{diskNotice && <div className={`${PAGE_LIST} mb-6`}>{diskNotice}</div>}
@@ -524,7 +536,11 @@ export function InboxPage(): ReactNode {
 								}
 							>
 								<EmptyState icon="tray" title={t("inbox.empty")}>
-									{t("inbox.emptyHint")}
+									{staleSince === undefined ? (
+										t("inbox.emptyHint")
+									) : (
+										<StaleNote since={staleSince} />
+									)}
 								</EmptyState>
 							</div>
 						) : (
@@ -548,6 +564,14 @@ export function InboxPage(): ReactNode {
 							onFilter={setFilter}
 							motion={intro ? { className: "inbox-intro" } : { className: "" }}
 							intro={intro}
+							stale={
+								staleSince !== undefined && (
+									<StaleNote
+										since={staleSince}
+										className="ml-auto self-center"
+									/>
+								)
+							}
 							complete={!!attention.data && !!questionList.data}
 						/>
 						{askSection()}
@@ -674,6 +698,7 @@ function InboxSummary({
 	onFilter,
 	motion,
 	intro,
+	stale,
 	complete,
 }: {
 	counts: Record<InboxState, number>;
@@ -682,6 +707,8 @@ function InboxSummary({
 	motion: Motion;
 	/** 首次进入：数字不弹（之后换值时轻弹一下，交代「少了一项」） */
 	intro: boolean;
+	/** 断线时写内容停在几分钟前；和数字同一行，出现、消失都不挪下面的卡 */
+	stale: ReactNode;
 	/** 等你处理的几份清单都读到了；没有时不说「都处理完了」 */
 	complete: boolean;
 }): ReactNode {
@@ -705,14 +732,16 @@ function InboxSummary({
 					>
 						{pending}
 					</span>
-					<span className="font-medium text-base text-muted">
+					<span className="shrink-0 font-medium text-base text-muted">
 						{t("inbox.pending", { count: pending })}
 					</span>
+					{stale}
 				</p>
 			) : (
 				complete && (
-					<p className="font-semibold text-2xl tracking-tight">
+					<p className="flex items-baseline gap-2.5 font-semibold text-2xl tracking-tight">
 						{t("inbox.allClear")}
+						{stale}
 					</p>
 				)
 			)}
@@ -834,11 +863,13 @@ function InboxRow({
 }): ReactNode {
 	const { t } = useTranslation();
 	const navigate = useNavigate();
+	const queryClient = useQueryClient();
 	const ctxRef = useContextTarget<HTMLAnchorElement>({
 		items: () =>
 			threadRowGroups(item.thread, {
 				to: workThreadPath(item.thread),
 				navigate,
+				queryClient,
 				t,
 			}),
 		panel: () => threadPanel(item.thread, t),
