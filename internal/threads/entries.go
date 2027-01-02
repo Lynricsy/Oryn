@@ -414,6 +414,8 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 					next := orEmptyLeaf(pe.ActiveLeaf)
 					if !eqPtr(next, leaf) {
 						leafJumped = true
+						// 只看最后一次切换之后的新失败，批次边界不能改变是否登记。
+						latest, answered = nil, false
 						jumped = append(jumped, *next)
 					}
 					leaf = next
@@ -517,7 +519,8 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 	if checking != nil && !recoveryBusy(t) {
 		s.go_(func(ctx context.Context) {
 			r := db.ThreadRecovery{ThreadID: t.id, ID: checking.ID, Revision: 1, File: checking.File, EntryID: checking.EntryID, Provider: checking.Provider, Model: checking.Model, Since: checking.Since}
-			if err := s.checkInitialRecovery(ctx, t, r, s.now); err != nil && ctx.Err() == nil {
+			w := recoveryWorker{s: s, now: s.now}
+			if err := w.checkInitialRecovery(ctx, t, r); err != nil && ctx.Err() == nil {
 				slog.Warn("核对首次额度失败", "thread", t.id, "err", err)
 			}
 		})

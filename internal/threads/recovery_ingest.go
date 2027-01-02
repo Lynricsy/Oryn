@@ -18,10 +18,10 @@ func ingestRecovery(ctx context.Context, q *db.Queries, t *thread, file string, 
 		return nil, err
 	}
 	resuming := old.SentAt != nil && old.Phase == "resuming" && old.File == file && !input
-	if jumped {
-		if !resuming {
-			return nil, q.ForgetThreadRecovery(ctx, t.id)
-		}
+	if jumped && !resuming && last == nil {
+		return nil, q.ForgetThreadRecovery(ctx, t.id)
+	}
+	if jumped && resuming {
 		// 自动 retry 先移走失败边界。手动切换在 switchLeafLocked 撤销；这里不猜成功，更不能补发。
 		if err := q.MarkRecoveryActivity(ctx, t.id); err != nil {
 			return nil, err
@@ -34,16 +34,11 @@ func ingestRecovery(ctx context.Context, q *db.Queries, t *thread, file string, 
 		if err := q.MarkRecoveryAnswered(ctx, t.id); err != nil {
 			return nil, err
 		}
-		if !old.Serial {
-			if err := q.PrimeRecoveryGroup(ctx, db.PrimeRecoveryGroupParams{Provider: old.Provider, WindowScope: old.WindowScope, Now: now}); err != nil {
-				return nil, err
-			}
-		}
 	}
 	if !last.failedAssistant {
 		if resuming && last.Assistant {
 			var msg struct{ Message struct{ StopReason string } }
-			if json.Unmarshal(last.Payload, &msg) == nil && msg.Message.StopReason == "toolUse" {
+			if json.Unmarshal(last.Payload, &msg) == nil && msg.Message.StopReason == "toolUse" && t.state != StateAwaitingInput {
 				return nil, nil
 			}
 		}
@@ -55,6 +50,10 @@ func ingestRecovery(ctx context.Context, q *db.Queries, t *thread, file string, 
 	p := recoveryFailureParams(t, file, last, now)
 	if p == nil {
 		return nil, q.ForgetThreadRecovery(ctx, t.id)
+	}
+	// 一次自动接续内部可以连续退避多次，新的失败消息不能重置尚在核实的预算。
+	if !input && old.File == file && old.Phase == "checking" && old.Attempt > 0 && p.Phase == "checking" {
+		p.Attempt, p.Since, p.Serial = old.Attempt, old.Since, old.Serial
 	}
 	if resuming && p.Phase == "checking" && (now-*old.SentAt < (30*time.Minute).Milliseconds() || old.Progress != "answered" && !answered) {
 		p.Attempt, p.Since, p.Serial = old.Attempt, old.Since, true

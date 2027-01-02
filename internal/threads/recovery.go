@@ -92,10 +92,9 @@ func initialQuotaDecision(status apigen.QuotaStatus, since, now int64) db.Classi
 }
 
 // 失败条目和 checking 同事务落库。网络读取既不持线程锁，也不占写连接。
-func (s *Service) checkInitialRecovery(ctx context.Context, t *thread, r db.ThreadRecovery, now func() int64) error {
-	read, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-	status, err := s.cfg.RecoveryQuota.Status(read, r.Provider, r.Model)
+func (w *recoveryWorker) checkInitialRecovery(ctx context.Context, t *thread, r db.ThreadRecovery) error {
+	s, now := w.s, w.now
+	status, err := w.quota(ctx, r)
 	if err != nil {
 		_, saveErr := s.st.Q.DeferThreadRecovery(ctx, db.DeferThreadRecoveryParams{ThreadID: t.id, ID: r.ID, Revision: r.Revision, DueAt: new(now() + time.Minute.Milliseconds())})
 		return errors.Join(err, saveErr)

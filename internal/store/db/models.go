@@ -2653,7 +2653,6 @@ type ThreadRecovery struct {
 	SentAt       *int64  `json:"sentAt"`
 	ResentAt     *int64  `json:"resentAt"`
 	Progress     string  `json:"progress"`
-	Primed       bool    `json:"primed"`
 	Serial       bool    `json:"serial"`
 	WakeAttempts int64   `json:"wakeAttempts"`
 	WakeReason   *string `json:"wakeReason"`

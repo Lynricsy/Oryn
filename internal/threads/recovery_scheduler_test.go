@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -125,7 +126,7 @@ func (l *recoveryLab) load(th *thread) db.ThreadRecovery {
 	return r
 }
 func (w *recoveryWorker) step(ctx context.Context, id string) error {
-	r, err := w.prepare(ctx, id)
+	r, err := w.prepareFor(ctx, id, "")
 	if r == nil || err != nil {
 		return err
 	}
@@ -310,18 +311,185 @@ func TestRecoveryFirstFlight(t *testing.T) {
 	require.Equal(t, "queued", l.load(threads[3]).Phase)
 }
 
+func TestRecoveryLeafBatch(t *testing.T) {
+	const jump = `{"type":"custom","customType":"oryn-leaf","id":"mark","parentId":"failed","activeLeafId":"u"}`
+	const fail = `{"type":"message","id":"again","parentId":"u","message":{"role":"assistant","provider":"lab","model":"m","stopReason":"error","errorStatus":429}}`
+	for _, split := range []bool{false, true} {
+		t.Run(fmt.Sprintf("拆批=%t", split), func(t *testing.T) {
+			l := newRecoveryLab(t)
+			th, _, r := l.waiting()
+			l.frame(th, `{"type":"agent_start"}`)
+			c, err := l.st.Reader().GetEntryCursor(l.ctx, db.GetEntryCursorParams{ThreadID: th.id, File: r.File})
+			require.NoError(t, err)
+			if split {
+				_, end := l.appendLines(th, th.orbID, r.File, c.ByteOffset, jump)
+				_, err = l.st.Reader().GetThreadRecovery(l.ctx, th.id)
+				require.ErrorIs(t, err, sql.ErrNoRows)
+				l.appendLines(th, th.orbID, r.File, end, fail)
+			} else {
+				l.appendLines(th, th.orbID, r.File, c.ByteOffset, jump, fail)
+			}
+			require.Equal(t, "again", l.load(th).EntryID)
+		})
+	}
+}
+
+func TestRecoveryAnswered(t *testing.T) {
+	for _, tc := range []string{"稍后到期", "等主人", "静止已追平", "忙碌不空转"} {
+		t.Run(tc, func(t *testing.T) {
+			l := newRecoveryLab(t)
+			th, a, r := l.waiting()
+			l.dispatch(th, a)
+			c, err := l.st.Reader().GetEntryCursor(l.ctx, db.GetEntryCursorParams{ThreadID: th.id, File: r.File})
+			require.NoError(t, err)
+			l.appendLines(th, th.orbID, r.File, c.ByteOffset, `{"type":"message","id":"q","parentId":"failed","message":{"role":"assistant","stopReason":"toolUse"}}`)
+			l.now += time.Minute.Milliseconds()
+			switch tc {
+			case "稍后到期":
+				next, b, _ := l.waiting()
+				l.dispatch(next, b)
+			case "等主人":
+				th.mu.Lock()
+				th.state = StateAwaitingInput
+				th.live.working = true
+				th.mu.Unlock()
+				l.step(th)
+				_, err = l.st.Reader().GetThreadRecovery(l.ctx, th.id)
+				require.ErrorIs(t, err, sql.ErrNoRows)
+				require.Empty(t, sent(a))
+			case "静止已追平":
+				require.Empty(t, l.snapshot(th, a, readyRecoveryState))
+				_, err = l.st.Reader().GetThreadRecovery(l.ctx, th.id)
+				require.ErrorIs(t, err, sql.ErrNoRows)
+			case "忙碌不空转":
+				l.frame(th, `{"type":"agent_start"}`)
+				l.step(th)
+				require.GreaterOrEqual(t, *l.load(th).DueAt-l.now, (30 * time.Second).Milliseconds())
+			}
+		})
+	}
+}
+
+func (l *recoveryLab) runScheduler() {
+	ctx, cancel := context.WithCancel(l.ctx)
+	done := make(chan struct{})
+	go func() { defer close(done); l.w.run(ctx) }()
+	l.t.Cleanup(func() { cancel(); <-done })
+}
+
+func TestRecoveryIsolateProviders(t *testing.T) {
+	for _, n := range []int{1, 40} {
+		t.Run(fmt.Sprint(n), func(t *testing.T) {
+			l := newRecoveryLab(t)
+			for range n {
+				l.waiting()
+			}
+			_, err := l.st.DB.Exec(`UPDATE thread_recoveries SET provider='slow',since=since-1,due_at=due_at-1,phase='queued'`)
+			require.NoError(t, err)
+			fast, _, _ := l.waiting()
+			slowEntered, fastEntered := make(chan struct{}, 1), make(chan struct{}, 1)
+			l.s.cfg.RecoveryQuota = quota.New(quota.Config{Relay: func(ctx context.Context, p string, _ bool) (apigen.RelayQuota, bool, error) {
+				if p == "slow" {
+					select {
+					case slowEntered <- struct{}{}:
+					default:
+					}
+					<-ctx.Done()
+				} else {
+					select {
+					case fastEntered <- struct{}{}:
+					default:
+					}
+				}
+				return apigen.RelayQuota{}, false, errors.New("读数暂缺")
+			}})
+			l.runScheduler()
+			for _, ch := range []chan struct{}{slowEntered, fastEntered} {
+				select {
+				case <-ch:
+				case <-time.After(time.Second):
+					t.Fatal("另一供应商不应等待慢请求完成", fast.id)
+				}
+			}
+		})
+	}
+}
+
+func TestRecoveryOneReadingPerBatch(t *testing.T) {
+	l := newRecoveryLab(t)
+	var threads []*thread
+	for range 4 {
+		th, _, _ := l.waiting()
+		threads = append(threads, th)
+	}
+	var reads atomic.Int32
+	l.s.cfg.RecoveryQuota = quota.New(quota.Config{Relay: func(context.Context, string, bool) (apigen.RelayQuota, bool, error) {
+		reads.Add(1)
+		return apigen.RelayQuota{}, false, errors.New("读数暂缺")
+	}})
+	l.runScheduler()
+	require.Eventually(t, func() bool {
+		for _, th := range threads {
+			if *l.load(th).DueAt <= l.now {
+				return false
+			}
+		}
+		return true
+	}, time.Second, 5*time.Millisecond)
+	require.EqualValues(t, 1, reads.Load())
+}
+
+func TestRecoveryNoSlot(t *testing.T) {
+	l := newRecoveryLab(t)
+	first, a, _ := l.waiting()
+	l.dispatch(first, a)
+	next, b, _ := l.waiting()
+	var budgets, quotas int
+	l.w.budget = func(context.Context) (apigen.BudgetStatus, error) { budgets++; return apigen.BudgetStatus{}, nil }
+	l.s.cfg.RecoveryQuota = quota.New(quota.Config{Relay: func(context.Context, string, bool) (apigen.RelayQuota, bool, error) {
+		quotas++
+		return apigen.RelayQuota{}, false, errors.New("不应请求")
+	}})
+	l.step(next)
+	require.Zero(t, quotas)
+	require.Zero(t, budgets)
+	require.Empty(t, sent(b))
+	require.Equal(t, "queued", l.load(next).Phase)
+}
+
+func TestRecoveryOldestFirst(t *testing.T) {
+	l := newRecoveryLab(t)
+	older, a, _ := l.waiting()
+	newer, b, _ := l.waiting()
+	_, err := l.st.DB.Exec(`UPDATE thread_recoveries SET since=since-1000 WHERE thread_id=?`, older.id)
+	require.NoError(t, err)
+	_, err = l.st.DB.Exec(`UPDATE thread_recoveries SET due_at=due_at-100 WHERE thread_id=?`, newer.id)
+	require.NoError(t, err)
+	l.runScheduler()
+	select {
+	case <-a.out:
+	case <-b.out:
+		t.Fatal("刚推迟过扫描时间的老任务仍应先试")
+	case <-time.After(time.Second):
+		t.Fatal("没有投递")
+	}
+}
+
 func TestRecoveryWakeAttempts(t *testing.T) {
 	l := newRecoveryLab(t)
 	th, _, _ := l.waiting()
 	l.orbs.wakeErr = orbs.ErrRunnerOffline
-	for i := range 3 {
+	for i, d := range []time.Duration{time.Minute, 5 * time.Minute, 15 * time.Minute, 0} {
 		l.setOrbState(th.orbID, "stopped")
 		l.s.applyOrbState(th.orbID, "stopped", int64(i+1000), false)
 		l.step(th)
 		r := l.load(th)
 		require.EqualValues(t, i+1, r.WakeAttempts)
 		require.Zero(t, r.Attempt)
-		l.now += 600000
+		if d > 0 {
+			require.Equal(t, new(l.now+d.Milliseconds()), r.DueAt)
+			l.now = *r.DueAt
+		}
 	}
 	require.Equal(t, "stopped", l.load(th).Phase)
 	require.Equal(t, "runner_offline", *l.load(th).WakeReason)
