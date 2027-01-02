@@ -2607,6 +2607,7 @@ export class MockServer {
 					type: "notifications.resolved",
 					ids: [notificationId],
 					at,
+					reason: "answered",
 				});
 				const t = this.threads.get(id);
 				if (t?.state === "awaiting_input")

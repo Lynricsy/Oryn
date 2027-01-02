@@ -122,7 +122,7 @@ describe("另一端先作答", () => {
 
 		await r.until("手机答了第一件");
 		expect(quickCard()).toBeUndefined();
-		expect(overlay).toHaveTextContent(i18n.t("attention.quick.gone"));
+		expect(overlay).toHaveTextContent(i18n.t("attention.quick.gone.plain"));
 		expect(overlay).toContainElement(document.activeElement as HTMLElement);
 		pressKey("1");
 
