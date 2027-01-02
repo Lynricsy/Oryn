@@ -109,6 +109,7 @@ const STOPPED_AT_ONCE: Record<string, true> = {
 
 /** 主人让它马上接着做的几种，还没发给模型时也不说「还要等」 */
 const BY_OWNER: Record<string, true> = {
+	model_waking: true,
 	model_switching: true,
 	model_selected: true,
 	manual_retry: true,

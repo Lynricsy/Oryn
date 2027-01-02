@@ -87,6 +87,7 @@ describe("几点、还要等多久", () => {
 describe("卡上写什么、放哪两个按钮", () => {
 	it("主人让它马上做的不写倒计时，也不说额度恢复了", () => {
 		for (const reason of [
+			"model_waking",
 			"model_selected",
 			"manual_retry",
 			"manual_continue",
