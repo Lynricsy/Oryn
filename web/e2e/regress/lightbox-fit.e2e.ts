@@ -1,5 +1,6 @@
 /** 灯箱「适应窗口」：图完整地露在上下工具条之间；放大后仍能铺满，不被工具条的位置限制。 */
 import { expect, test } from "@playwright/test";
+import { wheelTo } from "./wheel-to";
 
 const THREAD = "T-0193a1b2-0000-7000-8000-00000000a001";
 
@@ -37,21 +38,26 @@ for (const count of [1, 2])
 			[THREAD, count] as const,
 		);
 		await page.goto(`/t/${THREAD}`);
-		await page.getByAltText("第 1 张").waitFor();
+		const shot = page.getByAltText("第 1 张");
+		await wheelTo(page, shot);
 		await page.evaluate(() => {
 			const places = new Set<string>();
-			Object.assign(window, { places: () => [...places] });
+			let first = 0;
+			let span = 0;
+			Object.assign(window, { places: () => [...places], span: () => span });
 			const look = () => {
 				const img = document.querySelector("[data-testid=lightbox-stage] img");
 				if (img && getComputedStyle(img).opacity === "1") {
 					const { top, height } = img.getBoundingClientRect();
 					places.add(`${Math.round(top)} ${Math.round(height)}`);
+					first ||= performance.now();
+					span = performance.now() - first;
 				}
 				requestAnimationFrame(look);
 			};
 			look();
 		});
-		await page.getByAltText("第 1 张").click();
+		await shot.click();
 		const stage = page.getByTestId("lightbox-stage");
 		const image = stage.locator("img");
 		await expect(image).toHaveCSS("opacity", "1");
@@ -77,7 +83,10 @@ for (const count of [1, 2])
 		// 居中在两条工具条之间
 		expect(Math.abs(fit.above - fit.below)).toBeLessThanOrEqual(1);
 		// 一露出来就在这个位置、是这个大小，不滑也不缩
-		await page.waitForTimeout(300);
+		// 按画出来的帧算够 300 毫秒：WebKit 慢的时候这么久可能一帧都没画
+		await expect
+			.poll(() => page.evaluate<number>("span()"))
+			.toBeGreaterThan(300);
 		expect(await page.evaluate("places()")).toHaveLength(1);
 		for (let i = 0; i < 4; i++) await page.keyboard.press("+");
 		await expect.poll(async () => (await room()).top).toBeLessThan(0);
