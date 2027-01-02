@@ -264,7 +264,23 @@ export const notificationsStore = createStore<NotificationsState>(
 			},
 			onNotification: (n) => {
 				const s = get();
-				if (s.items.some((x) => x.id === n.id)) return;
+				const old = s.items.find((x) => x.id === n.id);
+				if (old) {
+					// 同一条又来：服务端晚一步才认出这是提问，补上了原文和选项。原位换内容，不再提醒；已经答完的不动
+					if (old.resolvedAt !== undefined) return;
+					// 正在取的列表可能还是旧内容：取到后再取一次
+					readGeneration++;
+					const { readAt: _, ...fresh } = n;
+					const next: AppNotification = {
+						...fresh,
+						...(old.readAt === undefined ? {} : { readAt: old.readAt }),
+						...(old.localAnswerFor === undefined
+							? {}
+							: { localAnswerFor: old.localAnswerFor }),
+					};
+					set({ items: s.items.map((x) => (x === old ? next : x)) });
+					return;
+				}
 				for (const list of arrivedDuringLoad) list.push(n);
 				set({
 					items: [n, ...s.items].slice(0, LIST_LIMIT),

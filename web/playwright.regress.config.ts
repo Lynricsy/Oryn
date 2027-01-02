@@ -16,13 +16,16 @@ const chromium = process.env.CHROMIUM ?? "/usr/bin/chromium";
 /** 两种内核布局不同、都要跑的用例 */
 const WEBKIT = [
 	"artifact-pick.e2e.ts",
+	"artifact-tap.e2e.ts",
 	"ask-footer.e2e.ts",
+	"ask-undo.e2e.ts",
 	"ask-pictures.e2e.ts",
 	"brand-row.e2e.ts",
 	"computer-entry.e2e.ts",
 	"fold-motion.e2e.ts",
 	"follow-end.e2e.ts",
 	"home-send.e2e.ts",
+	"lightbox-fit.e2e.ts",
 	"rail-ask.e2e.ts",
 	"scroll-up.e2e.ts",
 	"touch-stall.e2e.ts",

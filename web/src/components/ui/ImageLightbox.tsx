@@ -17,6 +17,7 @@ import {
 	type ReactNode,
 	useCallback,
 	useEffect,
+	useLayoutEffect,
 	useMemo,
 	useRef,
 	useState,
@@ -60,6 +61,8 @@ export interface ImageLightboxProps {
 
 type BackdropMode = "dark" | "checker" | "light";
 
+/** 适应窗口时图与上下工具条的间隔 */
+const FIT_GAP = 12;
 const MIN_ZOOM = 0.25;
 const MAX_ZOOM = 8;
 const ZOOM_STEPS = [0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4, 6, 8];
@@ -94,6 +97,11 @@ export function ImageLightbox({
 	const [backdrop, setBackdrop] = useState<BackdropMode>("dark");
 	const [hudVisible, setHudVisible] = useState(true);
 	const [natural, setNatural] = useState<{ w: number; h: number } | null>(null);
+	// 上下工具条的高度，`null` = 还没量；图居中在它们之间，离舞台正中差 `middle`
+	const [bars, setBars] = useState<{ top: number; bottom: number } | null>(
+		null,
+	);
+	const middle = bars ? (bars.top - bars.bottom) / 2 : 0;
 	// 适应窗口时图片可占的最大区域，由舞台里的隐形量尺测出
 	const [fitBox, setFitBox] = useState<{ w: number; h: number } | null>(null);
 	const [loading, setLoading] = useState(true);
@@ -107,14 +115,16 @@ export function ImageLightbox({
 	const dialogRef = useRef<HTMLDivElement>(null);
 	const stageRef = useRef<HTMLDivElement>(null);
 	const fitBoxRef = useRef<HTMLDivElement>(null);
+	const headerRef = useRef<HTMLElement>(null);
+	const footerRef = useRef<HTMLElement>(null);
 	const imgRef = useRef<HTMLImageElement>(null);
 	const thumbRefs = useRef<Map<number, HTMLButtonElement>>(new Map());
 	const onCloseRef = useRef(onClose);
 	onCloseRef.current = onClose;
 
 	// 最新状态 ref 供非 React 原生事件（wheel / keydown）读取，避免频繁重绑监听
-	const viewRef = useRef({ zoom, pan, safeIndex, count });
-	viewRef.current = { zoom, pan, safeIndex, count };
+	const viewRef = useRef({ zoom, pan, safeIndex, count, middle });
+	viewRef.current = { zoom, pan, safeIndex, count, middle };
 
 	const resetTransform = useCallback(() => {
 		setZoom(1);
@@ -165,10 +175,35 @@ export function ImageLightbox({
 		}
 	}, [currentSrc, retryKey]);
 
-	// 量尺随窗口尺寸变化；不支持 ResizeObserver 的环境（jsdom）退回 transform 缩放
-	useEffect(() => {
+	// 上下工具条占的高度：张数、折行、手机安全区都会变；渐变的那段留白不算
+	useLayoutEffect(() => {
+		const header = headerRef.current;
+		const footer = footerRef.current;
+		if (!header || !footer || typeof ResizeObserver === "undefined") return;
+		const measure = () => {
+			const top =
+				header.offsetHeight -
+				Number.parseFloat(getComputedStyle(header).paddingBottom);
+			const bottom =
+				footer.offsetHeight -
+				Number.parseFloat(getComputedStyle(footer).paddingTop);
+			setBars((prev) =>
+				prev?.top === top && prev.bottom === bottom ? prev : { top, bottom },
+			);
+		};
+		measure();
+		const observer = new ResizeObserver(measure);
+		observer.observe(header);
+		observer.observe(footer);
+		return () => observer.disconnect();
+	}, []);
+
+	// 量尺随窗口尺寸与工具条变化；不支持 ResizeObserver 的环境（jsdom）退回 transform 缩放
+	const barsKnown = bars !== null;
+	useLayoutEffect(() => {
 		const box = fitBoxRef.current;
-		if (!box || typeof ResizeObserver === "undefined") return;
+		// 先量工具条再定图的大小，都赶在图露出来之前：晚了图会当着人缩一下
+		if (!barsKnown || !box || typeof ResizeObserver === "undefined") return;
 		const measure = () => {
 			const w = box.clientWidth;
 			const h = box.clientHeight;
@@ -180,7 +215,7 @@ export function ImageLightbox({
 		const observer = new ResizeObserver(measure);
 		observer.observe(box);
 		return () => observer.disconnect();
-	}, []);
+	}, [barsKnown]);
 
 	// 适应窗口时的显示尺寸：等比缩进量尺区域，不放大超过原始像素
 	const fitted = useMemo(() => {
@@ -301,7 +336,8 @@ export function ImageLightbox({
 			e.preventDefault();
 			const rect = stage.getBoundingClientRect();
 			const cx = e.clientX - (rect.left + rect.width / 2);
-			const cy = e.clientY - (rect.top + rect.height / 2);
+			const cy =
+				e.clientY - (rect.top + rect.height / 2 + viewRef.current.middle);
 			const factor = Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0022));
 			zoomTo(viewRef.current.zoom * factor, { cx, cy });
 		};
@@ -368,7 +404,9 @@ export function ImageLightbox({
 				pinchDist: Math.hypot(b.x - a.x, b.y - a.y) || 1,
 				pinchZoom: zoom,
 				pinchMidX: (a.x + b.x) / 2 - (rect.left + rect.width / 2),
-				pinchMidY: (a.y + b.y) / 2 - (rect.top + rect.height / 2),
+				pinchMidY:
+					(a.y + b.y) / 2 -
+					(rect.top + rect.height / 2 + viewRef.current.middle),
 			};
 			setInteracting(true);
 		} else if (pts.length === 1) {
@@ -484,7 +522,8 @@ export function ImageLightbox({
 		} else {
 			const rect = stage.getBoundingClientRect();
 			const cx = e.clientX - (rect.left + rect.width / 2);
-			const cy = e.clientY - (rect.top + rect.height / 2);
+			const cy =
+				e.clientY - (rect.top + rect.height / 2 + viewRef.current.middle);
 			const target =
 				natural && fitted && fitted.w > 0
 					? clamp(Math.max(2, natural.w / fitted.w), 1.5, 4)
@@ -568,6 +607,7 @@ export function ImageLightbox({
 				<ChromeBar />
 				{/* 顶部浮层：计数器、文件名/尺寸、复制/下载/关闭 */}
 				<header
+					ref={headerRef}
 					data-window-drag=""
 					className={`pointer-events-none absolute inset-x-0 top-0 z-20 flex items-center gap-3 bg-gradient-to-b from-black/70 via-black/35 to-transparent px-3 pt-[max(0.75rem,env(safe-area-inset-top))] pb-6 transition-opacity duration-200 sm:px-5 ${
 						hudVisible ? "opacity-100" : "opacity-0"
@@ -686,7 +726,7 @@ export function ImageLightbox({
 								setLoading(false);
 								setFailed(true);
 							}}
-							className={`block shrink-0 rounded-sm object-contain shadow-[0_20px_60px_rgba(0,0,0,0.55)] will-change-transform ${
+							className={`relative block shrink-0 rounded-sm object-contain shadow-[0_20px_60px_rgba(0,0,0,0.55)] will-change-transform ${
 								fitted
 									? "max-h-none max-w-none"
 									: `max-w-[calc(100vw-2rem)] sm:max-w-[calc(100vw-6rem)] ${
@@ -702,25 +742,30 @@ export function ImageLightbox({
 							style={
 								fitted
 									? {
+											// 不放进 transform：那里带过渡，打开时图会滑一下
+											top: middle,
 											// 缩放落在布局尺寸上：浏览器按实际显示尺寸栅格化，放大后不会拉伸低分辨率位图
 											width: `${fitted.w * zoom}px`,
 											height: `${fitted.h * zoom}px`,
 											transform: `translate3d(${pan.x + swipeOffset.x}px, ${pan.y + swipeOffset.y}px, 0) rotate(${rotation}deg) scale(${flipH ? -1 : 1}, 1)`,
 										}
 									: {
+											top: middle,
 											transform: `translate3d(${pan.x + swipeOffset.x}px, ${pan.y + swipeOffset.y}px, 0) rotate(${rotation}deg) scale(${flipH ? -zoom : zoom}, ${zoom})`,
 										}
 							}
 						/>
 					)}
 
-					{/* 适应窗口区域的隐形量尺，与上面未测出尺寸时的 max-w / max-h 一致 */}
+					{/* 适应窗口区域的隐形量尺：上下工具条之间 */}
 					<div
 						ref={fitBoxRef}
 						aria-hidden
-						className={`pointer-events-none invisible absolute w-[calc(100vw-2rem)] sm:w-[calc(100vw-6rem)] ${
-							count > 1 ? "h-[calc(100dvh-13.5rem)]" : "h-[calc(100dvh-9.5rem)]"
-						}`}
+						className="pointer-events-none invisible absolute w-[calc(100vw-2rem)] sm:w-[calc(100vw-6rem)]"
+						style={{
+							top: (bars?.top ?? 0) + FIT_GAP,
+							bottom: (bars?.bottom ?? 0) + FIT_GAP,
+						}}
 					/>
 
 					{/* 多图左右切换箭头 */}
@@ -762,6 +807,7 @@ export function ImageLightbox({
 
 				{/* 底部悬浮工具坞 + 多图缩略图胶片条 */}
 				<footer
+					ref={footerRef}
 					className={`pointer-events-none absolute inset-x-0 bottom-0 z-20 flex flex-col items-center gap-2.5 bg-gradient-to-t from-black/75 via-black/35 to-transparent px-3 pt-6 pb-[max(0.875rem,env(safe-area-inset-bottom))] transition-opacity duration-200 ${
 						hudVisible ? "opacity-100" : "opacity-0"
 					}`}
