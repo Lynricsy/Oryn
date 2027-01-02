@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { NO_CHANNEL } from "../../../sandbox/runtime/messages";
 import { FrameLink } from "./frame-link";
 
 const STYLE = {
@@ -209,5 +210,35 @@ describe("FrameLink：选择模式就绪之前挡住帧", () => {
 		link.post(SELECT);
 		link.dispose();
 		expect(frame.inert).toBe(false);
+	});
+});
+
+describe("新页面问是不是换掉了看得见的旧页面", () => {
+	const ask = ({ post, fromPage }: ReturnType<typeof setup>) => {
+		post.mockClear();
+		// 新页面还不知道通道号
+		fromPage({ kind: "arrived", channel: NO_CHANNEL });
+		return post.mock.calls.map((c) => c[0] as Record<string, unknown>);
+	};
+
+	it("第一次打开、页面自己跳转都答否；换版本的那一次答是", () => {
+		const t = setup();
+		expect(ask(t)).toMatchObject([{ kind: "replaced", on: false }]);
+		t.load();
+		t.link.replace();
+		// 问话可能晚于 `load` 才到
+		t.load();
+		expect(ask(t)).toMatchObject([{ kind: "replaced", on: true }]);
+		expect(ask(t)).toMatchObject([{ kind: "replaced", on: false }]);
+	});
+
+	it("选择与评论模式照旧由 `inert` 挡、由 `pick` 转交：答否", () => {
+		const t = setup();
+		t.link.post({ kind: "select-mode", mode: "comment", accent: "#000000" });
+		t.link.replace();
+		expect(ask(t)).toMatchObject([{ kind: "replaced", on: false }]);
+		t.link.post({ kind: "select-mode", mode: null, accent: "#000000" });
+		t.link.replace();
+		expect(ask(t)).toMatchObject([{ kind: "replaced", on: true }]);
 	});
 });

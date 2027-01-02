@@ -4155,9 +4155,11 @@ orynd 在 `<data_dir>/repos/<projectId>.git` 为每个有 `https://` 仓库地�
   - `select-loc {loc}`：选中 `data-oryn-loc` 匹配的第一个元素并回 `select`（找不到回 `selection: null`）。
   - `design-reload {}`：整页重新加载（热更不可用或对账后）。
   - `navigate {frame}`：帧内跳转至 `frame`（dev 帧 `./<frame>`，静态产物 `./<frame>.html`）。
+  - `replaced {on}`：对 `arrived` 的答复，早于 `hello`，页面不核对通道。`on` 为真表示这次加载换掉了一个看得见的旧页面，新页面在画面露出后约 50 毫秒之内不收点击和触摸；第一次打开、选择与评论模式下为假，立即可点。
 - 页 → 父：
   - `navigated {frame}`：当前显示的帧 id（带 `design` 的 `ready` 之后及每次帧内跳转后上报）。
   - `ready` 新增可选 `design: {frame, links:[id]}`（`frame` 匹配帧 id，`links` 上限 256 项）。
+  - `arrived {}`：新文档刚开始执行时发出，此时还不知道通道，`channel` 填 16 个 `0`；父页面只按来源窗口认它。
 - 实时帧（`LiveFrame`，经 portal 加载）的 `FrameLink` 发送 `postMessage` 时把 `targetOrigin` 设为该 portal 源（静态帧因不透明源仍为 `*`）。
 
 ### 存储与探针
