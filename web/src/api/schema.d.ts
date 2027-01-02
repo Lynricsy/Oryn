@@ -736,6 +736,7 @@ export interface paths {
         /**
          * 向本令牌所建线程追加消息（作用域 `threads:write`）
          * @description 以自动化身份投递（同定时任务：不清未读、支持 `[SILENT]`），正文包进不可信数据块。线程已归档或没有 orb → 409，队列已满 → 429 `queue_full`。
+         *     正在等额度时返回 409 `quota_waiting`，消息未受理；说明含预计接续时间（UTC）或「还没定」。
          */
         post: operations["postExternalThreadMessage"];
         delete?: never;

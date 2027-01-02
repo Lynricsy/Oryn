@@ -361,6 +361,30 @@ func (s *Service) fire(ctx context.Context, id string, now time.Time) error {
 		if archived {
 			adv.Enabled, adv.PausedReason, adv.NextRunAt = false, new(pausedArchived), nil
 		}
+		if sc.Mode == ModeThread {
+			previous, why, err := quotaDecision(ctx, q, sc, archived)
+			if err != nil {
+				return err
+			}
+			if why == threads.CodeQuotaWaiting {
+				status, reason = runSkipped, why
+				if sc.Kind == KindOnce {
+					adv.Enabled, adv.PausedReason, adv.NextRunAt = true, nil, new(nowMs+quotaRecheck.Milliseconds())
+				}
+			}
+			if previous != "" && why != "" {
+				// 只是复查上次等待；不重复记运行，也不推进次数和上次触发时间。
+				if why != threads.CodeQuotaWaiting {
+					if err := q.SetScheduleRunStatus(ctx, db.SetScheduleRunStatusParams{ID: previous, Status: runSkipped,
+						FinishedAt: &nowMs, Error: new("quota_stopped: " + why)}); err != nil {
+						return err
+					}
+				}
+				advanced = true
+				adv.LastRunAt, adv.RunCount = sc.LastRunAt, sc.RunCount
+				return q.AdvanceSchedule(ctx, adv)
+			}
+		}
 		if reason == reasonMissing {
 			last, err := q.ListScheduleRuns(ctx, db.ListScheduleRunsParams{ScheduleID: id, Limit: 1})
 			if err != nil {
@@ -608,6 +632,10 @@ func (s *Service) deliver(ctx context.Context, fp fireParams, text string) {
 		delete(s.pending, fp.runID)
 		s.dropOpenLocked(threadID, fp.runID)
 		s.mu.Unlock()
+		if te, ok := errors.AsType[*threads.Error](err); ok && te.Code == threads.CodeQuotaWaiting {
+			s.quotaRejected(ctx, fp)
+			return
+		}
 		s.deliveryFailed(ctx, fp.sc, threadID, fp.runID, errText(err))
 		return
 	}

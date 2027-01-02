@@ -613,6 +613,8 @@ type thread struct {
 	ingestedLeafJumps []ingestedLeafJump
 	// deliveries 是在途的附件投递数（命令在投递完成后才入队）：>0 时线程算 working、不静止。
 	deliveries int
+	// 主人来信正在等暂存回答或做受理检查；禁止抢先唤醒。WakeIf 持写事务，不能反向取线程锁。
+	recoveryHolds atomic.Int32
 	// steered 是 agent 已收下、子 agent 还没结束的插话（见 judgeSteeredLocked）。
 	steered []*outSend
 	// msgOrder 是已受理、尚未入队的消息命令（prompt / steer / follow_up / abort_and_prompt），按受理顺序排列：

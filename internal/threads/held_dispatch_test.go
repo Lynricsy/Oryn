@@ -69,9 +69,14 @@ func TestHeldOwnerTakesOverBeforeAck(t *testing.T) {
 	require.NoError(t, err)
 	cmd := sc.dispatch(sc.ctx, "a", "owner-b1", []byte(queuedB))
 	n, _ := sc.readAnswer()
-	var count int
-	require.NoError(t, sc.fixture.st.DB.QueryRow(`SELECT count(*) FROM thread_recoveries WHERE thread_id=?`, sc.th.id).Scan(&count))
-	require.Zero(t, count, "尚在等回答确认，自动重试就必须已经撤销")
+	// 受理还可能失败，但核对时已认领的自动接续也不能在回答确认前唤醒环境。
+	r, err := sc.fixture.st.Reader().GetThreadRecovery(sc.ctx, sc.th.id)
+	require.NoError(t, err)
+	sc.setOrb("frozen")
+	w := recoveryWorker{s: sc.s, now: sc.s.now}
+	require.NoError(t, w.dispatch(sc.ctx, r))
+	require.Empty(t, sc.orbs.wakes)
+	sc.setOrb("ready")
 	select {
 	case <-cmd:
 		t.Fatal("插话越过了暂存回答")
@@ -80,6 +85,9 @@ func TestHeldOwnerTakesOverBeforeAck(t *testing.T) {
 	writeLine(t, sc.st, string(agentlink.EncodeAck(n)))
 	require.NoError(t, <-cmd)
 	require.Equal(t, "B", messageOf(t, sc.nextOwnerFrame()))
+	var count int
+	require.NoError(t, sc.fixture.st.DB.QueryRow(`SELECT count(*) FROM thread_recoveries WHERE thread_id=?`, sc.th.id).Scan(&count))
+	require.Zero(t, count)
 }
 
 func TestHeldStopBypassesMissingAck(t *testing.T) {

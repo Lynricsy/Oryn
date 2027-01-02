@@ -18,6 +18,7 @@ import (
 // threadErrStatus 把线程服务的错误码映射为 HTTP 状态。
 var threadErrStatus = map[string]int{
 	threads.CodeRecoveryChanged: http.StatusConflict,
+	threads.CodeQuotaWaiting:    http.StatusConflict,
 	"not_found":                 http.StatusNotFound,
 	"attachment_not_found":      http.StatusNotFound,
 	"invalid":                   http.StatusBadRequest,

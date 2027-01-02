@@ -276,6 +276,14 @@ type env struct {
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
+	e := prepareEnv(t)
+	e.boot()
+	t.Cleanup(func() { e.stop() })
+	return e
+}
+
+func prepareEnv(t *testing.T) *env {
+	t.Helper()
 	ctx := t.Context()
 	st := storetest.Open(t, ctx, t.TempDir())
 	t.Cleanup(func() { _ = st.Close() })
@@ -286,8 +294,6 @@ func newEnv(t *testing.T) *env {
 		ID: e.thread, Kind: threads.KindWork, TitleSource: "auto", State: threads.StateIdle, OrbID: new("orb-work"), SessionDir: "x", CreatedAt: 1, UpdatedAt: 1,
 	}))
 	e.th.models, e.th.checker = map[string][]string{e.thread: {"claude-opus-5-6"}}, "gpt-6.3-astra"
-	e.boot()
-	t.Cleanup(func() { e.stop() })
 	return e
 }
 

@@ -649,13 +649,16 @@ func TestRecoveryStopAtDeadline(t *testing.T) {
 
 func TestRecoveryStopBound(t *testing.T) {
 	l := newRecoveryLab(t)
-	th, a, r := l.waiting()
+	th, a, _ := l.waiting()
 	g := &stopFixture{fixture: l.fixture, th: th, a: a}
 	g.coreTurn("fresh")
 	err := l.s.Command(l.ctx, th.id, []byte(`{"type":"abort","orynTurn":"stale"}`), noReply)
 	require.Equal(t, CodeTurnChanged, stopCode(err))
-	require.Equal(t, r.ID, l.load(th).ID)
+	_, err = l.st.Reader().GetThreadRecovery(l.ctx, th.id)
+	require.ErrorIs(t, err, sql.ErrNoRows)
+	require.Empty(t, sent(a))
 	require.NoError(t, l.s.Command(l.ctx, th.id, g.abort(), noReply))
+	require.Contains(t, recvFrame(t, a), `"orynTurn":"fresh"`)
 	_, err = l.st.Reader().GetThreadRecovery(l.ctx, th.id)
 	require.ErrorIs(t, err, sql.ErrNoRows)
 }

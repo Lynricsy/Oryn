@@ -271,7 +271,8 @@ func (a *agentConn) close() {
 
 // pendingCmd 是已注入 id、等待应答的命令。
 type pendingCmd struct {
-	cmdType string
+	cmdType                 string
+	checkRecovery, tookOver bool
 	// aside 为真表示这次写给 Core 的是旁问（asides.go）。
 	aside bool
 	// taggedSha 是带标签的投递写出时正文的摘要（见 markTaggedLocked）。
@@ -2192,6 +2193,9 @@ func (s *Service) enqueueLocked(t *thread, frame []byte, p *pendingCmd) error {
 	// 刷新停止期间旧 agent 不再接新命令；orb 冻结 / 停机 / 唤醒途中，旧流也可能失效。先排队，
 	// 等待可用的流，由 onReadyLocked 下发。fork copy 的 fork 还没成功时同样排队（见 sendForkLocked）。
 	if !t.stopping && t.agentReady() && !orbSuspended(s.orbState(t.orbID)) && !t.forkPending && t.forkEntry == "" && (!t.recalling || p != nil && p.recall) {
+		if err := s.admitRecoveryLocked(s.ctx, t, p, s.st.Q); err != nil {
+			return err
+		}
 		if p != nil {
 			t.pending[h.ID] = p
 		}
@@ -2215,6 +2219,9 @@ func (s *Service) enqueueLocked(t *thread, frame []byte, p *pendingCmd) error {
 	}
 	if len(t.queue) >= queueLimit {
 		return errf("queue_full", fmt.Sprintf("thread command queue is full (%d)", queueLimit))
+	}
+	if err := s.admitRecoveryLocked(s.ctx, t, p, s.st.Q); err != nil {
+		return err
 	}
 	if p != nil {
 		t.pending[h.ID] = p
@@ -2594,24 +2601,37 @@ func (s *Service) command(ctx context.Context, threadID string, frame json.RawMe
 	}
 	// 人和助手发起的停止只停带来的那个回合（同样先于认领）；控制面自己的中止不带标识
 	var stop *stopBind
-	if bound {
+	recoverable := s.cfg.RecoveryQuota != nil && t.kind == KindWork
+	checkRecovery := recoverable && !bound && replacesRecovery(cmdType)
+	if recoverable && messageCommands[cmdType] {
+		var m struct{ Message *string }
+		if json.Unmarshal(frame, &m) != nil || m.Message == nil {
+			return nil, errf(RouteInvalidFrame, "message must be a string")
+		}
+	}
+	if bound || recoverable && cmdType == cmdAbortRetry && origin == originUser {
 		t.mu.Lock()
-		stop, err = s.admitStopLocked(ctx, t, stopTurn, stopTicket)
-		if err == nil {
-			err = s.takeOverRecoveryLocked(ctx, t)
+		var onlyWait bool
+		if recoverable && origin == originUser {
+			onlyWait, err = s.stopRecoveryLocked(ctx, t, cmdType, &stopTurn, stopTicket)
+		}
+		if bound && !onlyWait && err == nil {
+			stop, err = s.admitStopLocked(ctx, t, stopTurn, stopTicket)
 		}
 		t.mu.Unlock()
 		if err != nil {
 			return nil, err
 		}
-	} else if s.cfg.RecoveryQuota != nil && replacesRecovery(cmdType) {
-		// 在等暂存答案确认之前撤掉旧登记，不能让到点的自动重试越过已到达的消息。
-		t.mu.Lock()
-		err = s.takeOverRecoveryLocked(ctx, t)
-		t.mu.Unlock()
-		if err != nil {
-			return nil, err
+		if onlyWait {
+			if reply != nil {
+				reply(sendOK(cmdType))
+			}
+			return nil, nil
 		}
+	} else if checkRecovery && origin == originUser {
+		// 等暂存回答时先挡住自动接续。真正受理才删登记，拒绝时只解除抢先保护。
+		t.recoveryHolds.Add(1)
+		defer t.recoveryHolds.Add(-1)
 	}
 	if h := s.heldAnswers.Load(); origin == originUser && h != nil {
 		if abortCommands[cmdType] {
@@ -2699,7 +2719,14 @@ func (s *Service) command(ctx context.Context, threadID string, frame json.RawMe
 	if !messageCommands[cmdType] || origin != originUser {
 		claim = nil
 	}
-	p := &pendingCmd{cmdType: cmdType, reply: reply, origin: origin, tag: auto.tag, ownerReply: auto.ownerReply, drafts: drafts, stop: stop}
+	p := &pendingCmd{cmdType: cmdType, reply: reply, origin: origin, tag: auto.tag, ownerReply: auto.ownerReply, drafts: drafts, stop: stop, checkRecovery: checkRecovery}
+	if checkRecovery {
+		defer func() {
+			if err == nil && p.tookOver {
+				s.Publish(s.ctx, t.id)
+			}
+		}()
+	}
 	send := newSend{key: key, frame: frame, attachments: ids, origin: origin, tag: auto.tag, peer: auto.peer, asideSteer: steers}
 	if claim != nil || key != "" {
 		// 同一版已发出 → 拒绝；主草稿仍是这一版 → 清空。正文与认领同一事务落库（见 outbox.go）。命令没能受理时一起撤销
@@ -2832,7 +2859,7 @@ func (s *Service) command(ctx context.Context, threadID string, frame json.RawMe
 		s.touchAgent(orbID)
 	}
 	if needWake {
-		s.wake(threadID, orbID)
+		s.wakeCommand(threadID, orbID, p)
 	}
 	return p, nil
 }
@@ -3010,7 +3037,7 @@ func (s *Service) commandWithAttachments(ctx context.Context, t *thread, frame [
 	t.mu.Unlock()
 	s.touchUser(orbID)
 	if needWake {
-		s.wake(t.id, orbID)
+		s.wakeCommand(t.id, orbID, p)
 	}
 	return nil
 }
@@ -3043,6 +3070,9 @@ func (t *thread) sendOrder(p *pendingCmd) int {
 func (s *Service) reserveMsgLocked(t *thread, p *pendingCmd, front bool) (*msgSlot, error) {
 	if !front && len(t.queue)+len(t.msgOrder) >= queueLimit {
 		return nil, errf("queue_full", fmt.Sprintf("thread command queue is full (%d)", queueLimit))
+	}
+	if err := s.admitRecoveryLocked(s.ctx, t, p, s.st.Q); err != nil {
+		return nil, err
 	}
 	sl := &msgSlot{p: p, front: front, order: t.sendOrder(p)}
 	if front {
@@ -3440,6 +3470,10 @@ func (s *Service) reconnectMCP(pick func(t *thread) []string) {
 
 // wake 唤醒线程所在 orb；orb 已就绪但 agent 未运行时直接启动 agent。调用方可能持有 t.mu，因此全部在后台进行。
 func (s *Service) wake(threadID, orbID string) {
+	s.wakeCommand(threadID, orbID, nil)
+}
+
+func (s *Service) wakeCommand(threadID, orbID string, p *pendingCmd) {
 	s.go_(func(ctx context.Context) {
 		s.abortReclaim(ctx, orbID) // M39：维护期间的唤醒取消回收（命令入口已同步取消过一次，这里兜住其余入口）
 		if s.orbState(orbID) == orbStateReady {
@@ -3449,7 +3483,17 @@ func (s *Service) wake(threadID, orbID string) {
 			}
 			// 断了线：可能连不回来了，让 orbs 过一会儿重新拉起
 		}
-		if err := s.orbs.Wake(ctx, orbID); errors.Is(err, orbs.ErrRunnerOffline) {
+		err := s.orbs.Wake(ctx, orbID)
+		if err != nil && p != nil && p.tookOver {
+			if t, e := s.get(ctx, threadID); e == nil {
+				t.mu.Lock()
+				if !p.sent && p.send != nil && p.send.openIn(t) && p.send.state == sendQueued {
+					s.warnOwner(t.id, "环境没能唤醒，消息还没发出去。仍在排队，可以取回。")
+				}
+				t.mu.Unlock()
+			}
+		}
+		if errors.Is(err, orbs.ErrRunnerOffline) {
 			// runner 离线：命令留在队列里，runner 重新接入（→ ready）时由 orb 事件触发启动并按序下发
 			slog.Debug("threads: runner 离线，命令排队等它重连", "thread", threadID, "orb", orbID)
 		} else if errors.Is(err, orbs.ErrBoxStopped) {
