@@ -114,6 +114,32 @@ export function useDragClose(
 	}, [on, panel]);
 }
 
+/** 键盘弹出、收起时弹窗要挪一大截：位置一步到位，看着是滑过去的。只动画位移，不逐帧排版。 */
+export function useKeyboardGlide(
+	panel: RefObject<HTMLElement | null>,
+	on: boolean,
+): void {
+	useEffect(() => {
+		const view = window.visualViewport;
+		const el = panel.current;
+		if (!on || !el || !view) return;
+		const bottom = () => el.offsetTop + el.offsetHeight;
+		let last = bottom();
+		// 让位的高度（`--kb-inset`）由更早装上的 lib/viewport.ts 在同一个事件里写好
+		const glide = () => {
+			const from = last - bottom();
+			last -= from;
+			if (Math.abs(from) < 40 || !atBottom() || !motionAllowed()) return;
+			el.animate?.(
+				[{ transform: `translateY(${from}px)` }, { transform: "none" }],
+				{ duration: 240, easing: EASE },
+			);
+		};
+		view.addEventListener("resize", glide);
+		return () => view.removeEventListener("resize", glide);
+	}, [on, panel]);
+}
+
 /** 记着弹窗里每个滚动区滚到哪：收起时节点已经摘下，量不到了 */
 export function trackScroll(panel: HTMLElement): {
 	tops: Map<Element, number>;
@@ -157,7 +183,8 @@ export function slideAway(
 	ghost.removeAttribute("data-dialog");
 	ghost.inert = true;
 	ghost.ariaHidden = "true";
-	ghost.dataset.ghost = "";
+	// 底下还有一层时，遮罩从第二层那种浅的开始退，不先闪黑一下
+	ghost.dataset.ghost = document.querySelector("[data-dialog]") ? "over" : "";
 	document.body.append(ghost);
 	for (const [i, el] of live.entries()) {
 		const top = tops.get(el);
@@ -174,7 +201,7 @@ export function slideAway(
 		],
 		{ duration: 180, easing: "ease-in", fill: "forwards" },
 	);
-	ghost.firstElementChild?.animate([{ opacity: 1 }, { opacity: 0 }], {
+	ghost.firstElementChild?.animate([{ opacity: 0 }], {
 		duration: 180,
 		fill: "forwards",
 	});

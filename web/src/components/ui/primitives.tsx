@@ -51,7 +51,13 @@ import { Icon, type IconName } from "./icons";
 import { MenuSheet } from "./MenuSheet";
 import type { PanelSpec } from "./menu-panel";
 import { OrbBead } from "./OrbBead";
-import { atBottom, slideAway, trackScroll, useDragClose } from "./sheet-motion";
+import {
+	atBottom,
+	slideAway,
+	trackScroll,
+	useDragClose,
+	useKeyboardGlide,
+} from "./sheet-motion";
 import "./float-box.css";
 
 type Variant = "primary" | "accent" | "secondary" | "soft" | "ghost" | "danger";
@@ -420,6 +426,7 @@ export function Dialog({
 	const requestCloseRef = useRef(requestClose);
 	requestCloseRef.current = requestClose;
 	useDragClose(panelRef, requestClose, open && !!onClose);
+	useKeyboardGlide(panelRef, open);
 	useLayerBack(open && !gate, () => {
 		// 里面还开着菜单（开着才挂载）：先收菜单
 		if (hostRef.current?.querySelector("[data-floating]")) {

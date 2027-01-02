@@ -62,6 +62,12 @@
 		transform: translateY(-12px) scale(0.94);
 		transform-origin: 50% 0;
 	}
+	/* 第二层只再压暗一点：两层全遮罩叠起来，深色下就全黑了，模糊两遍也白费力气 */
+	:is([data-dialog] ~ [data-dialog], [data-ghost="over"]) > :first-child {
+		opacity: 0.55;
+		-webkit-backdrop-filter: none;
+		backdrop-filter: none;
+	}
 }
 /* 居中的（电脑、平板、横着拿的手机）：在键盘上面的那块里居中，上下至少留 8 */
 @media (min-width: 640px) {
@@ -100,9 +106,31 @@
 		border-radius: var(--float-btn, 16px);
 		font-size: 0.875rem;
 	}
+	/* 内容还能往下滚：到底栏上边渐渐隐去，不硬切一刀。滚到底时盖着的是正文自己的留白 */
+	.float-foot:not(.border-t) {
+		position: relative;
+	}
+	.float-foot:not(.border-t)::before {
+		content: "";
+		position: absolute;
+		inset: -16px 0 auto;
+		height: 16px;
+		background: linear-gradient(transparent, var(--panel));
+		pointer-events: none;
+	}
+	/* 混在按钮旁边的开关和说明自己占一行，按钮在下面排齐 */
+	.float-foot > :not(button, a, [data-floating]) {
+		flex: 1 0 100%;
+	}
 	:root[data-float-fit]:not([data-kb]) .float-foot > :is(button, a) {
 		--sq-s: 1;
 		corner-shape: round;
+	}
+	/* 深色下纯白的一整条太刺眼 */
+	[data-theme="dark"]
+		.float-foot
+		> [data-variant="primary"]:not(:disabled, [data-dim]) {
+		background: color-mix(in oklab, var(--ink) 88%, var(--panel));
 	}
 	/* 看着 40，点得到 48 */
 	.float-foot > :is(button, a)::after {
