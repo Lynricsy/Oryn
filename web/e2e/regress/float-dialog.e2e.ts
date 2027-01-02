@@ -436,3 +436,77 @@ test("垫底跟遮罩一起淡入淡出；减少动效时直接出", async ({ pa
 	await page.getByRole("menuitem", { name: /改名/ }).first().waitFor();
 	expect(await dimAt60(page, false)).toEqual({ scrim: 1, base: 1 });
 });
+
+/** 之后这些写操作一律失败 */
+const failWrites = (page: Page, path: string) =>
+	page.evaluate((path) => {
+		const real = globalThis.fetch;
+		globalThis.fetch = async (input, init) => {
+			const req = new Request(input, init);
+			return req.method === "POST" && new URL(req.url).pathname.endsWith(path)
+				? new Response('{"code":"internal","message":"boom"}', {
+						status: 500,
+						headers: { "content-type": "application/json" },
+					})
+				: real(req);
+		};
+	}, path);
+
+/** 报错整条露在正文里，没被标题或底栏挡住 */
+async function seesAlert(page: Page) {
+	const alert = top(page).getByRole("alert").last();
+	await expect(alert).toBeVisible();
+	await expect
+		.poll(async () => {
+			const box = await alert.boundingBox();
+			const foot = await top(page).locator(".float-foot").boundingBox();
+			const head = await top(page).locator("h2").first().boundingBox();
+			if (!box || !foot || !head) return false;
+			return box.y >= head.y + head.height && box.y + box.height <= foot.y;
+		})
+		.toBe(true);
+}
+
+test("按钮在底栏，操作失败时报错滚到看得见的地方：目标、新建项目", async ({
+	page,
+}) => {
+	await page.setViewportSize({ width: 390, height: 560 });
+	await page.evaluate(async (file) => {
+		const { uiStore } = await import(file);
+		uiStore.getState().open({ kind: "goal" });
+	}, "/src/state/ui.ts");
+	await expect(top(page)).toBeVisible();
+	await still(page);
+	await top(page).locator("textarea").last().fill("把重连改成退避");
+	await page.evaluate(async (file) => {
+		const { realtime } = await import(file);
+		const real = realtime.cmd.bind(realtime);
+		realtime.cmd = (id: string, frame: { type: string }) =>
+			frame.type === "set_goal"
+				? Promise.reject(new Error("boom"))
+				: real(id, frame);
+	}, "/src/realtime/socket.ts");
+	await top(page)
+		.locator(".float-foot")
+		.getByRole("button", { name: /^(设定|替换)目标$/ })
+		.click();
+	await seesAlert(page);
+
+	await page.goto("/projects/prj_01JCZ00000000000000AGENT");
+	for (const name of ["新建线程", /oryn-core/, "新建项目"])
+		await page
+			.getByRole("button", { name })
+			.or(page.getByRole("option", { name }))
+			.and(page.locator(":visible:not([inert] *)"))
+			.last()
+			.click();
+	await expect(top(page)).toBeVisible();
+	await still(page);
+	await top(page).getByRole("textbox").first().fill("demo");
+	await failWrites(page, "/projects");
+	await top(page)
+		.locator(".float-foot")
+		.getByRole("button", { name: "创建" })
+		.click();
+	await seesAlert(page);
+});

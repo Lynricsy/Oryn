@@ -19,20 +19,26 @@ import { FileTypeIcon } from "../ui/FileTypeIcon";
 import { Icon } from "../ui/icons";
 import { OrbBead } from "../ui/OrbBead";
 
-const useFiles = (threadId: string): Attachment[] | undefined =>
-	useQuery({
-		queryKey: ["attachments", threadId],
-		queryFn: () => listThreadAttachments(threadId),
-	}).data;
-
 /** 谁在做、标题、带着什么 */
-export function ThreadArt({ id }: { id: string }): ReactNode {
+function ThreadArt({
+	id,
+	known,
+}: {
+	id: string;
+	/** 打开前已经取到的附件；没有时自己接着取 */
+	known: Attachment[] | undefined;
+}): ReactNode {
 	const { t } = useTranslation();
 	const thread = useIndex((s) => s.threads[id]);
 	const orb = useIndex((s) =>
 		thread?.orbId ? s.orbs[thread.orbId] : undefined,
 	);
-	const files = useFiles(id);
+	const later = useQuery({
+		queryKey: ["attachments", id],
+		queryFn: () => listThreadAttachments(id),
+		enabled: known === undefined,
+	}).data;
+	const files = known ?? later;
 	if (!thread) return null;
 	return (
 		<div className="flex items-center gap-3 rounded-lg bg-inset p-3">
@@ -61,24 +67,29 @@ export function ThreadArt({ id }: { id: string }): ReactNode {
 	);
 }
 
-/** 有分叉出去的线程还在用它的附件才说：那边的也会没 */
-function ForksLose({ id }: { id: string }): ReactNode {
-	const { t } = useTranslation();
-	return useFiles(id)?.some((a) => a.inForks) ? (
-		<span className="mt-2 block">{t("thread.deleteForksLose")}</span>
-	) : null;
-}
+/** 打开前最多等附件列表这么久 */
+const FILES_WAIT = 500;
 
-/** 删线程前问一句：会没的、不动的都写清（服务端见 internal/threads 的 `deleteThread`）。 */
-export function confirmDeleteThread(
+/**
+ * 删线程前问一句：会没的、不动的都写清（服务端见 internal/threads 的 `deleteThread`）。
+ * 有分叉出去的线程还在用它的附件才多说一句。这一句开了之后不再补：框会变高，「删除」跟着挪，容易点错。
+ */
+export async function confirmDeleteThread(
 	t: TFunction,
 	id: string,
 	title: string,
 ): Promise<boolean> {
+	const files = await Promise.race([
+		listThreadAttachments(id).catch(() => undefined),
+		new Promise<undefined>((done) => setTimeout(done, FILES_WAIT)),
+	]);
 	const orb = threadOrbNow(id);
 	return confirmAction({
 		title: t("thread.deleteConfirm", { title }),
-		art: { title: t("thread.deleteThis"), picture: <ThreadArt id={id} /> },
+		art: {
+			title: t("thread.deleteThis"),
+			picture: <ThreadArt id={id} known={files} />,
+		},
 		body: (
 			<>
 				{t(
@@ -88,7 +99,9 @@ export function confirmDeleteThread(
 							? "thread.deleteConfirmBodyMissing"
 							: "thread.deleteConfirmBody",
 				)}
-				<ForksLose id={id} />
+				{files?.some((a) => a.inForks) && (
+					<span className="mt-2 block">{t("thread.deleteForksLose")}</span>
+				)}
 			</>
 		),
 		action: t("common.delete"),

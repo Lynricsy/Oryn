@@ -43,12 +43,25 @@ it.each([
 		void confirmDeleteThread(i18n.t, "T-1", "重连");
 	});
 	await screen.findByText(/找不回来/);
-	await vi.waitFor(() =>
-		expect(listThreadAttachments).toHaveBeenCalledWith("T-1"),
-	);
-	// 等列表到了再数
-	await act(() => new Promise((done) => setTimeout(done, 20)));
 	expect(screen.queryAllByText(i18n.t("thread.deleteForksLose"))).toHaveLength(
 		said,
 	);
+});
+
+it.each([
+	["一直没回来", () => new Promise<Attachment[]>(() => undefined)],
+	["读取失败", () => Promise.reject(new Error("offline"))],
+])("附件列表%s：照常能删，不再补那一句", async (_, files) => {
+	vi.mocked(listThreadAttachments).mockImplementation(files);
+	render(
+		<QueryClientProvider client={new QueryClient()}>
+			<ConfirmHost />
+		</QueryClientProvider>,
+	);
+	await act(async () => {
+		void confirmDeleteThread(i18n.t, "T-1", "重连");
+	});
+	await screen.findByText(/找不回来/);
+	expect(screen.getByTestId("confirm-ok")).toBeEnabled();
+	expect(screen.queryByText(i18n.t("thread.deleteForksLose"))).toBeNull();
 });

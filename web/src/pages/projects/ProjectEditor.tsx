@@ -630,7 +630,11 @@ export function ProjectEditor({
 					{cancel}
 				</div>
 			)}
-			<ErrorText error={save.error} />
+			{!!save.error && (
+				<div className="sm:col-span-2">
+					<ErrorText error={save.error} />
+				</div>
+			)}
 		</form>
 	);
 	return frame
