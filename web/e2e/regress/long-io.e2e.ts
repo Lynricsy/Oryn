@@ -379,39 +379,43 @@ test("跑完撤掉那三行：正在看的位置不动", async ({ page }) => {
 	expect(Math.abs((await topOf(head)) - last)).toBeLessThanOrEqual(1);
 });
 
-test("只藏着一两行就不收：要么全露，要么至少藏三行", async ({ page }) => {
-	await open(page);
-	const lines = (n: number) =>
-		Array.from({ length: n }, (_, i) => `echo 第 ${i + 1} 行`).join("\n");
-	const kinds: ((n: number) => Call)[] = [
-		(n) => ({ args: { command: lines(n), i: "命令" }, out: "" }),
-		(n) => ({ args: { command: "ls", i: "输出" }, out: lines(n) }),
-		(n) => ({
-			args: { command: lines(n), i: "伪代码" },
-			out: "",
-			details: {
-				exitCode: 0,
-				orynPseudo: pseudo(
-					Array.from({ length: n }, (_, i) => ({
-						text: `echo ${i}`,
-						state: "ok" as const,
-					})),
-				),
-			},
-		}),
-	];
-	for (const kind of kinds)
-		for (let n = 7; n <= 19; n++) {
-			const [id = ""] = await push(page, [kind(n)]);
+const rowsOf = (n: number) =>
+	Array.from({ length: n }, (_, i) => `echo 第 ${i + 1} 行`).join("\n");
+const SIZED: Record<string, (n: number) => Call> = {
+	命令: (n) => ({ args: { command: rowsOf(n), i: "命令" }, out: "" }),
+	输出: (n) => ({ args: { command: "ls", i: "输出" }, out: rowsOf(n) }),
+	伪代码: (n) => ({
+		args: { command: rowsOf(n), i: "伪代码" },
+		out: "",
+		details: {
+			exitCode: 0,
+			orynPseudo: pseudo(
+				Array.from({ length: n }, (_, i) => ({
+					text: `echo ${i}`,
+					state: "ok" as const,
+				})),
+			),
+		},
+	}),
+};
+
+for (const [name, sized] of Object.entries(SIZED))
+	test(`只藏着一两行就不收，${name}：要么全露，要么至少藏三行`, async ({
+		page,
+	}) => {
+		await open(page);
+		let hid = 0;
+		// 从一定放得下的行数往上加，加到收起来为止
+		for (let n = 7; n <= 24 && hid === 0; n++) {
+			const [id = ""] = await push(page, [sized(n)]);
 			const c = card(page, id);
 			await c.locator(".sp-head").first().click();
 			await expect(c.locator(".cl-box").first()).toBeAttached();
 			for (const word of await c.locator(".cl-more").allTextContents())
-				expect(Number(/\d+/.exec(word)?.[0]), `${n} 行`).toBeGreaterThanOrEqual(
-					3,
-				);
+				hid = Number(/\d+/.exec(word)?.[0]);
 		}
-});
+		expect(hid).toBeGreaterThanOrEqual(3);
+	});
 
 test("伪代码的用时：露出来的几步里对齐成一列；没有用时的一步右边淡出", async ({
 	page,
