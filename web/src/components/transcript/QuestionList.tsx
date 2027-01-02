@@ -180,8 +180,15 @@ export function QuestionList({
 						</Button>
 					</div>
 				) : !shown ? (
-					<div className="flex justify-center py-8 text-muted">
-						<Spinner />
+					<div className="flex flex-1 flex-col items-center justify-center gap-2.5 pb-4 text-muted">
+						<Spinner size={18} />
+						{/* 一秒内读完就不出现；位置先占着，出现时转圈不挪 */}
+						<p
+							className="skeleton-in text-faint text-xs"
+							style={{ animationDelay: "1s" }}
+						>
+							{t("transcript.questions.reading")}
+						</p>
 					</div>
 				) : shown.length === 0 ? (
 					<p className="py-8 text-center text-muted text-sm">

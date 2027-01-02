@@ -190,3 +190,80 @@ test("切筛选：框不缩，筛选那一排不从手指底下挪走", async ({
 		expect(await place()).toEqual(before);
 	}
 });
+
+test("等得久才写「正在读」，写出来时转圈不挪；一秒内读完的不闪这句", async ({
+	page,
+	isMobile,
+}) => {
+	await page.goto(`/t/${THREAD}`);
+	await expect(page.locator("[data-index]").first()).toBeAttached();
+	await page.evaluate(() => {
+		const real = globalThis.fetch;
+		const box = { wait: 2_500, seen: [] as [number, boolean, number][] };
+		Object.assign(globalThis, { __read: box });
+		globalThis.fetch = async (input, init) => {
+			const req = new Request(input, init);
+			if (!new URL(req.url).pathname.endsWith("/outline")) return real(req);
+			const from = performance.now();
+			box.seen = [];
+			const look = () => {
+				const dialog = document.querySelector("[data-dialog] [role=dialog]");
+				const line = [...(dialog?.querySelectorAll("p") ?? [])].find((p) =>
+					p.textContent?.includes("正在读"),
+				);
+				const spin = line?.parentElement?.querySelector("[role=status]");
+				if (line && spin)
+					box.seen.push([
+						performance.now() - from,
+						getComputedStyle(line).visibility === "visible",
+						(spin as HTMLElement).offsetTop,
+					]);
+				if (performance.now() - from < box.wait + 200)
+					requestAnimationFrame(look);
+			};
+			look();
+			await new Promise((done) => setTimeout(done, box.wait));
+			return real(req);
+		};
+	});
+	const open = async () => {
+		if (isMobile)
+			await page
+				.getByTestId("compact-thread-header")
+				.getByTestId("thread-title")
+				.click();
+		else
+			await page
+				.getByRole("button", { name: /更多操作/ })
+				.first()
+				.click();
+		await page
+			.getByRole("menuitem", { name: /我的提问/ })
+			.first()
+			.click();
+		const dialog = page.getByRole("dialog").last();
+		await expect(dialog.getByRole("listitem").first()).toBeVisible();
+		return page.evaluate(() => {
+			const { __read } = globalThis as unknown as {
+				__read: { wait: number; seen: [number, boolean, number][] };
+			};
+			const { seen } = __read;
+			__read.wait = 500;
+			return seen;
+		});
+	};
+	const slow = await open();
+	expect(slow.filter(([at, shown]) => shown && at < 800)).toEqual([]);
+	expect(slow.some(([, shown]) => shown)).toBe(true);
+	expect(new Set(slow.map(([, , top]) => top)).size).toBe(1);
+	await page
+		.getByRole("dialog")
+		.last()
+		.getByRole("button", { name: "关闭" })
+		.first()
+		.click();
+	await expect(page.getByRole("dialog")).toHaveCount(0);
+	const fast = await open();
+	expect(fast.length).toBeGreaterThan(0);
+	expect(fast.some(([, shown]) => shown)).toBe(false);
+});

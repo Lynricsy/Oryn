@@ -1585,6 +1585,7 @@
 			"all": "全部",
 			"stopped": "没做完",
 			"edited": "有改动",
+			"reading": "对话很长，正在读",
 			"doing": "在做",
 			"empty": {
 				"all": "还没有提问",

@@ -1585,6 +1585,7 @@
 			"all": "All",
 			"stopped": "Not finished",
 			"edited": "Changed files",
+			"reading": "Long conversation, still reading",
 			"doing": "In progress",
 			"empty": {
 				"all": "No questions yet",
