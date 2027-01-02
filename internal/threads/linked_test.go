@@ -3,6 +3,7 @@ package threads
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -13,7 +14,9 @@ import (
 	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/links"
 	"github.com/Lynricsy/Oryn/internal/orbs"
+	"github.com/Lynricsy/Oryn/internal/secrets"
 	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/wsarchive"
 )
 
 // MountLinked 同 orbs.Service 写入 pending 的挂载行（不下发 linked.apply）；mountErr 非 nil 时直接返回它。
@@ -299,6 +302,65 @@ func TestIndexSharedArchiveLatestMove(t *testing.T) {
 	exec(`UPDATE swap_ops SET kind = 'transfer' WHERE id = 'c'`)
 	want.State = apigen.ThreadWorkspaceSaved
 	check()
+}
+
+// 清单损坏时仍能找到线程和挂载项目，不能把它当作可恢复的旧版工作区。
+func TestThreadListBrokenManifest(t *testing.T) {
+	f := newLinkedFixture(t)
+	src, dst := f.orb("ready"), f.orb("ready")
+	_, err := f.st.Q.InsertOrbRepo(f.ctx, db.InsertOrbRepoParams{OrbID: src, ProjectID: f.core, MountName: "core", CreatedAt: 1})
+	require.NoError(t, err)
+	bad := ids.New("wsa")
+	exec := func(query string, args ...any) {
+		t.Helper()
+		_, err := f.st.DB.ExecContext(f.ctx, query, args...)
+		require.NoError(t, err)
+	}
+	exec(`INSERT INTO workspace_archives(id,orb_id,provider_id,type,purpose,state,started_at,ready_at,manifest)
+		VALUES (?1,?2,'p','m','reclaim','ready',1,2,CAST('{"version":' AS BLOB)),
+		       ('ok',?2,'p','m','reclaim','ready',1,2,'{"version":2}')`, bad, src)
+	exec(`INSERT INTO threads(id,title,state_changed_at,session_dir,created_at,updated_at,archived_at,workspace_archive_id,project_id)
+		VALUES ('live','match',1,'d',1,1,NULL,?1,?2), ('old','match',1,'d',1,2,5,?1,?2), ('other','good',1,'d',1,3,NULL,'ok',?2)`, bad, f.main)
+	exec(`INSERT INTO swap_ops(id,kind,stage,to_orb_id,archive_id,target_provider,target_type,requested_by,created_at,updated_at,finished_at)
+		VALUES ('restore','restore','done',?,?,'p','m','owner',1,2,2)`, dst, bad)
+	logs := captureLogs(t)
+	rows, err := f.s.Index(f.ctx)
+	require.NoError(t, err)
+	require.Len(t, rows, 3)
+	for _, row := range rows {
+		if row.ID == "other" {
+			require.NotNil(t, row.Workspace)
+			assert.Equal(t, "ok", row.Workspace.ArchiveID)
+			assert.Nil(t, row.Workspace.WorkspaceOnly)
+		} else {
+			assert.Nil(t, row.Workspace)
+		}
+	}
+	for _, filter := range []ListFilter{{Q: "match"}, {Archived: new(true), Project: f.main}, {Archived: new(true), LinkedProject: f.core}} {
+		list, err := f.s.List(f.ctx, filter)
+		require.NoError(t, err)
+		require.Len(t, list, 1)
+		want := "live"
+		if filter.Archived != nil {
+			want = "old"
+		}
+		assert.Equal(t, want, list[0].ID)
+		assert.Nil(t, list[0].Workspace)
+		single, err := f.s.Get(f.ctx, want)
+		require.NoError(t, err)
+		assert.Equal(t, single, list[0])
+	}
+
+	dir := t.TempDir()
+	box, err := secrets.LoadOrCreate(dir)
+	require.NoError(t, err)
+	archives, err := wsarchive.New(wsarchive.Config{Dir: dir, Box: box}, f.st, nil)
+	require.NoError(t, err)
+	v := apigen.Orb{ID: dst}
+	archives.ApplyReclaim(f.ctx, &v)
+	assert.Nil(t, v.RestoredWorkspaceOnly)
+	assert.Equal(t, 1, strings.Count(logs(), bad))
+	assert.NotContains(t, logs(), "malformed JSON")
 }
 
 func idsOf(m map[string]apigen.Thread) []string {
