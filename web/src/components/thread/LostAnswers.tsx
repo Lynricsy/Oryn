@@ -127,6 +127,8 @@ export function LostAnswers({ threadId }: { threadId: string }): ReactNode {
 				.filter(
 					(d) =>
 						!isOwnerQuestion(d.reqId) &&
+						// 收件箱里答的，正等着送
+						!d.sent?.stored &&
 						!pending.some((r) => r.id === d.reqId) &&
 						!undelivered.some((u) => u.reqId === d.reqId) &&
 						!isAskSending(sends, threadId, d.reqId),

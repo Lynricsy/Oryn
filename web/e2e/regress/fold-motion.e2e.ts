@@ -374,8 +374,13 @@ test("停下以后底下撤走一行：答复不动，接着往外写时照样�
 	const y = calm.map((f) => f[0] as number);
 	expect(Math.max(...y) - Math.min(...y)).toBeLessThanOrEqual(1);
 
+	// 两轮的答复一字不差，等文字会认成上一轮的：给上一轮末尾的「复制」做个记号，等这一轮自己的出来
+	const copy = page.getByTestId("latest-copy");
+	await copy.evaluate((el) => el.setAttribute("data-last-turn", ""));
 	await say(page, "长回合");
-	await ended(page);
+	await expect(copy.and(page.locator(":not([data-last-turn])"))).toBeVisible({
+		timeout: 40_000,
+	});
 	await expect
 		.poll(() =>
 			transcript(page).evaluate((el) =>

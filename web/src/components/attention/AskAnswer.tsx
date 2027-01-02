@@ -10,7 +10,7 @@ import {
 	useState,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { optionParts } from "../../lib/ask-refs";
+import { optionName, optionParts } from "../../lib/ask-refs";
 import type { Answered, AskBody, Questions, Reply } from "../../lib/ask-view";
 import { useImeComposition } from "../../lib/ime";
 import type { AskQuestion } from "../../omp/types";
@@ -28,8 +28,8 @@ import { Icon } from "../ui/icons";
 import { Button, IconButton } from "../ui/primitives";
 import { ASK_BUTTON, AskKey } from "./AskVerdict";
 
-/** `done` 是办完显示的那句。 */
-export type AskAnswerSend = (reply: Reply, done: string) => void;
+/** `done` 是办完显示的那句；`said` 是还能撤回时写的，答了什么。 */
+export type AskAnswerSend = (reply: Reply, done: string, said?: string) => void;
 
 const PICK =
 	"flex min-h-11 min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-md px-3.5 py-2 text-left text-sm pointer-coarse:min-h-12";
@@ -96,8 +96,17 @@ export function AskQuestions({
 			total > 1
 				? t("attention.ask.answeredAll", { count: total })
 				: first && !q.multi
-					? t("attention.ask.chose", { label: first })
+					? t("attention.ask.chose", { label: optionName(first) })
 					: t("attention.ask.sent"),
+			total > 1
+				? t("attention.ask.answeredAll", { count: total })
+				: over.text.trim()
+					? t("attention.held.wrote", { text: over.text.trim() })
+					: t("attention.ask.chose", {
+							label: over.selected
+								.map(optionName)
+								.join(t("attention.held.sep")),
+						}),
 		);
 	};
 	return (
@@ -193,11 +202,13 @@ function Fields({
 						return (
 							<div
 								key={o.label}
+								data-ask-block=""
 								className={`${PICK_BOX} flex min-w-0 flex-col ${on ? "border-accent bg-accent-soft" : "border-border bg-panel hover:border-border-strong hover:bg-hover"} ${busy && !on ? "opacity-50" : ""}`}
 							>
 								<button
 									type="button"
 									data-ask-option={i + 1}
+									data-ask-picked={on ? "" : undefined}
 									disabled={busy}
 									aria-pressed={q.multi || collects ? on : undefined}
 									onClick={() => {
@@ -360,6 +371,7 @@ export function AskText({
 				response: { type: "extension_ui_response", id: req.id, value },
 			},
 			t(secret ? "attention.ask.filled" : "attention.ask.sent"),
+			t("attention.held.wrote", { text: value }),
 		);
 	const shared = {
 		ref: field,

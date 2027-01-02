@@ -1,0 +1,92 @@
+/* 项目主页（`[data-testid=project-home]` 是容器）：宽时左边线程、右边花费等小卡；窄时一列，配置失败排在线程前面。 */
+.ph-top {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	align-items: start;
+	gap: 1rem;
+}
+.ph-side {
+	display: flex;
+	flex-direction: column;
+	gap: 1rem;
+	min-width: 0;
+}
+@container (min-width: 48rem) {
+	.ph-top {
+		grid-template-columns: minmax(0, 1.75fr) minmax(0, 1fr);
+		grid-template-rows: auto 1fr;
+	}
+	.ph-threads {
+		grid-area: 1 / 1 / span 2;
+	}
+	.ph-alert {
+		grid-area: 1 / 2;
+	}
+	.ph-side {
+		grid-area: 1 / 2 / span 2;
+	}
+	.ph-alert ~ .ph-side {
+		grid-area: 2 / 2;
+	}
+}
+
+/* 线程卡：页面的主角，标题行大一号 */
+.ph-threads {
+	position: relative;
+	min-width: 0;
+	container-type: inline-size;
+}
+.ph-main > header {
+	height: 2.75rem;
+	color: var(--text);
+	font-size: 0.8125rem;
+}
+
+/* 行间的细线从文字那一列开始；指着的一行有底色，上下两条线让开 */
+.ph-item {
+	--ph-in: 2.625rem;
+	position: relative;
+}
+.ph-item-lg {
+	--ph-in: 3.5rem;
+}
+.ph-item + .ph-item::before {
+	content: "";
+	position: absolute;
+	inset: 0 0.5rem auto var(--ph-in);
+	border-top: 1px solid var(--border);
+	transition: opacity 150ms;
+}
+@media (hover: hover) {
+	.ph-item:hover::before,
+	.ph-item:hover + .ph-item::before {
+		opacity: 0;
+	}
+}
+
+.ph-time {
+	flex: none;
+	min-width: 4.25rem;
+	color: var(--text-faint);
+	font-size: 0.75rem;
+	line-height: 1rem;
+	text-align: right;
+	font-variant-numeric: tabular-nums;
+}
+/* 大行右边：宽时标签和时间并排，窄时叠起来，标题多留地方 */
+.ph-end {
+	display: flex;
+	flex: none;
+	align-items: center;
+	gap: 0.5rem;
+}
+@container (max-width: 32rem) {
+	.ph-end {
+		flex-direction: column-reverse;
+		align-items: flex-end;
+		gap: 0.25rem;
+	}
+	.ph-time {
+		min-width: 0;
+	}
+}
