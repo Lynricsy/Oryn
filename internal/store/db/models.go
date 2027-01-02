@@ -2631,6 +2631,31 @@ type ThreadPull struct {
 	CreatedViaEgress bool   `json:"createdViaEgress"`
 }
 
+type ThreadRecovery struct {
+	ThreadID     string  `json:"threadId"`
+	ID           string  `json:"id"`
+	Revision     int64   `json:"revision"`
+	File         string  `json:"file"`
+	EntryID      string  `json:"entryId"`
+	Provider     string  `json:"provider"`
+	Model        string  `json:"model"`
+	Role         *string `json:"role"`
+	Phase        string  `json:"phase"`
+	Reason       string  `json:"reason"`
+	Since        int64   `json:"since"`
+	WindowLabel  *string `json:"windowLabel"`
+	WindowMs     *int64  `json:"windowMs"`
+	WindowScope  *string `json:"windowScope"`
+	ResumeAt     *int64  `json:"resumeAt"`
+	CheckAt      *int64  `json:"checkAt"`
+	DueAt        *int64  `json:"dueAt"`
+	Attempt      int64   `json:"attempt"`
+	SentAt       *int64  `json:"sentAt"`
+	ResentAt     *int64  `json:"resentAt"`
+	WakeAttempts int64   `json:"wakeAttempts"`
+	WakeReason   *string `json:"wakeReason"`
+}
+
 type ThreadReplyGrant struct {
 	ThreadID   string `json:"threadId"`
 	ReplyTo    string `json:"replyTo"`

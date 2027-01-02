@@ -7790,6 +7790,63 @@ func (e ThreadPullState) Valid() bool {
 	}
 }
 
+// Defines values for ThreadRecoveryActions.
+const (
+	RecoveryChangeRole  ThreadRecoveryActions = "change_role"
+	RecoveryLogin       ThreadRecoveryActions = "login"
+	RecoveryRetry       ThreadRecoveryActions = "retry"
+	RecoverySettings    ThreadRecoveryActions = "settings"
+	RecoveryStopWaiting ThreadRecoveryActions = "stop_waiting"
+	RecoveryWait        ThreadRecoveryActions = "wait"
+)
+
+// Valid indicates whether the value is a known member of the ThreadRecoveryActions enum.
+func (e ThreadRecoveryActions) Valid() bool {
+	switch e {
+	case RecoveryChangeRole:
+		return true
+	case RecoveryLogin:
+		return true
+	case RecoveryRetry:
+		return true
+	case RecoverySettings:
+		return true
+	case RecoveryStopWaiting:
+		return true
+	case RecoveryWait:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ThreadRecoveryPhase.
+const (
+	RecoveryChecking ThreadRecoveryPhase = "checking"
+	RecoveryQueued   ThreadRecoveryPhase = "queued"
+	RecoveryResuming ThreadRecoveryPhase = "resuming"
+	RecoveryStopped  ThreadRecoveryPhase = "stopped"
+	RecoveryWaiting  ThreadRecoveryPhase = "waiting"
+)
+
+// Valid indicates whether the value is a known member of the ThreadRecoveryPhase enum.
+func (e ThreadRecoveryPhase) Valid() bool {
+	switch e {
+	case RecoveryChecking:
+		return true
+	case RecoveryQueued:
+		return true
+	case RecoveryResuming:
+		return true
+	case RecoveryStopped:
+		return true
+	case RecoveryWaiting:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ThreadRefStatus.
 const (
 	ThreadRefOk          ThreadRefStatus = "ok"
@@ -26163,6 +26220,10 @@ type Thread struct {
 	// Pulls 关联的 GitHub PR（M14）；没有则省略
 	Pulls []ThreadPull `json:"pulls,omitempty"`
 
+	// Recovery 工作线程当前的模型失败和恢复进度。等待不算完成、出错或等待主人作答。未启用或没有记录时整个字段省略。
+	// 同一次失败以 id 标识，进度变化时 revision 增加。展示用的窗口名不可转交模型。
+	Recovery *ThreadRecovery `json:"recovery,omitempty"`
+
 	// Review 做完换人查；从没开过时省略
 	Review *ThreadReview `json:"review,omitempty"`
 
@@ -26623,6 +26684,51 @@ type ThreadPullState string
 type ThreadPullPatch struct {
 	Listening bool `json:"listening"`
 }
+
+// ThreadRecovery 工作线程当前的模型失败和恢复进度。等待不算完成、出错或等待主人作答。未启用或没有记录时整个字段省略。
+// 同一次失败以 id 标识，进度变化时 revision 增加。展示用的窗口名不可转交模型。
+type ThreadRecovery struct {
+	// Actions 主人可选的操作，未识别的值忽略
+	Actions []ThreadRecoveryActions `json:"actions"`
+
+	// Attempt 已尝试的恢复轮数，重读额度和唤醒不计入
+	Attempt int `json:"attempt"`
+
+	// CheckAt UTC 毫秒时间戳
+	CheckAt *TimestampMs `json:"checkAt,omitempty"`
+
+	// GroupID 同一份额度的分组标识，不是账号名
+	GroupID     *string             `json:"groupId,omitempty"`
+	ID          string              `json:"id"`
+	MaxAttempts int                 `json:"maxAttempts"`
+	Model       string              `json:"model"`
+	Phase       ThreadRecoveryPhase `json:"phase"`
+	Provider    string              `json:"provider"`
+
+	// Reason quota 额度用完，quota_unknown 读数不确定，weekly 周窗，too_late 超过一天，no_reset 不知道恢复时间，
+	// signed_out 登录失效，unreadable 反代额度权限失效，balance 余额不足，model_error 其他模型失败，
+	// unsafe_retry 不能确认不会重放工具。未知值只提供 actions 明示的操作。
+	Reason string `json:"reason"`
+
+	// ResumeAt UTC 毫秒时间戳
+	ResumeAt *TimestampMs `json:"resumeAt,omitempty"`
+	Revision int64        `json:"revision"`
+	Role     *string      `json:"role,omitempty"`
+
+	// Since UTC 毫秒时间戳
+	Since        TimestampMs `json:"since"`
+	WakeAttempts int         `json:"wakeAttempts"`
+	WakeReason   *string     `json:"wakeReason,omitempty"`
+
+	// Window 用完的那个窗口。名字是供应商或反代写的，只当纯文本显示，不交给任何模型
+	Window *QuotaStatusWindow `json:"window,omitempty"`
+}
+
+// ThreadRecoveryActions defines model for ThreadRecovery.Actions.
+type ThreadRecoveryActions string
+
+// ThreadRecoveryPhase defines model for ThreadRecovery.Phase.
+type ThreadRecoveryPhase string
 
 // ThreadRef 一个 `oryn://` 引用的解析结果；`title` / `detail` 来自控制面数据（可能是 agent 或主人写的不可信文本）
 type ThreadRef struct {
