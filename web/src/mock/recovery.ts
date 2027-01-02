@@ -123,6 +123,11 @@ const SCENES: Record<string, (now: number) => Draft> = {
 		reason: "disabled",
 		actions: ["continue", "change_role"],
 	}),
+	model_waking: () => ({
+		phase: "waiting",
+		reason: "model_waking",
+		actions: ["stop_waiting"],
+	}),
 	workspace_saved: () => ({
 		phase: "stopped",
 		reason: "workspace_saved",

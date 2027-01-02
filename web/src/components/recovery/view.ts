@@ -130,6 +130,8 @@ function waiting(
 	const held = { left: "change_role" as const, leftHeld: true };
 	// 换了角色、手动重试、主动继续：不等额度，马上开工
 	const started = BY_OWNER[r.reason] === true;
+	// 换角色时环境还睡着：没醒、角色也没换成，不说「马上」
+	const asleep = r.reason === "model_waking";
 	if (r.phase === "resuming" || started)
 		return {
 			...base,
@@ -139,14 +141,14 @@ function waiting(
 					? "recovery.tag.switching"
 					: "recovery.tag.waking",
 			),
-			title: t("recovery.title.resuming"),
+			title: t(asleep ? "recovery.title.asleep" : "recovery.title.resuming"),
 			sub: started ? undefined : t("recovery.sub.back"),
 			...held,
 			right: "stop_waiting",
 			// 已经发给模型的停不掉等待，要停用输入框上的停止
 			rightHeld: !r.actions.includes("stop_waiting"),
-			line: t("recovery.line.resuming"),
-			short: t("recovery.short.resuming"),
+			line: asleep ? undefined : t("recovery.line.resuming"),
+			short: asleep ? undefined : t("recovery.short.resuming"),
 		};
 	if (r.phase === "queued")
 		return {

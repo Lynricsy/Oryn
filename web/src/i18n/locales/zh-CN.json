@@ -2529,6 +2529,7 @@
 			"retryAbout": "约{{pad}}{{when}} 再试",
 			"noTime": "时间还没定",
 			"queued": "轮到就接着做",
+			"asleep": "环境醒了就接着做",
 			"resuming": "马上接着做",
 			"noModel": "那个角色没有能用的模型",
 			"switchFailed": "角色没换成，再选一次",

@@ -2529,6 +2529,7 @@
 			"retryAbout": "Retrying {{when}}",
 			"noTime": "Time not set yet",
 			"queued": "Resumes in turn",
+			"asleep": "Resumes once awake",
 			"resuming": "Resuming now",
 			"noModel": "No model for that role",
 			"switchFailed": "Switch failed, try again",

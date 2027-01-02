@@ -87,7 +87,6 @@ describe("几点、还要等多久", () => {
 describe("卡上写什么、放哪两个按钮", () => {
 	it("主人让它马上做的不写倒计时，也不说额度恢复了", () => {
 		for (const reason of [
-			"model_waking",
 			"model_selected",
 			"manual_retry",
 			"manual_continue",
@@ -109,6 +108,17 @@ describe("卡上写什么、放哪两个按钮", () => {
 			expect(v.until).toBeUndefined();
 			expect(v.sub).toBeUndefined();
 		}
+	});
+
+	it("换角色时环境还没醒：不说马上，照样能停", () => {
+		const v = zh(make({ reason: "model_waking", actions: ["stop_waiting"] }));
+		expect(v).toMatchObject({
+			tag: "叫醒中",
+			title: "环境醒了就接着做",
+			right: "stop_waiting",
+			rightHeld: false,
+		});
+		expect(v.line).toBeUndefined();
 	});
 
 	it("没换成和换了没接上分开写，关掉自动接着做时给「继续」", () => {
