@@ -14794,6 +14794,7 @@
 		"listMoreOnly_one": "还有 {{count}} 份，其中 {{only}} 份只剩这份",
 		"listMoreOnly_other": "还有 {{count}} 份，其中 {{only}} 份只剩这份",
 		"listFailed": "没读到名单",
+		"listEmpty": "已经没有存着的代码了",
 		"listBody": "都还没推送。环境里还有一份，不受影响。",
 		"listBodyOnly": "都还没推送，环境里也没有了，删了找不回来。",
 		"listBodyMixed": "都还没推送。标着「只剩这份」的，删了找不回来。其余的，环境里还有一份。",

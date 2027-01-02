@@ -10,6 +10,7 @@ import { ThreadFace } from "../../../components/rail/thread-face";
 import { Badge } from "../../../components/ui/data";
 import { Icon } from "../../../components/ui/icons";
 import { formatRelative } from "../../../lib/format";
+import { parseTitleCard } from "../../../lib/title";
 
 function Row({ item }: { item: Schemas["KeptCodeItem"] }): ReactNode {
 	const { t } = useTranslation();
@@ -34,7 +35,9 @@ function Row({ item }: { item: Schemas["KeptCodeItem"] }): ReactNode {
 			)}
 			<div className="min-w-0">
 				<p className="truncate font-medium text-sm">
-					{item.thread?.title || item.path}
+					{item.thread
+						? parseTitleCard(item.thread.title).text || t("thread.untitled")
+						: item.path}
 				</p>
 				<p className="truncate text-muted text-xs">
 					<code className="font-mono">{item.branch ?? item.path}</code>
@@ -81,15 +84,14 @@ export function KeptCodeList({
 		retry: false,
 	});
 	const { items, more = 0, moreOnlyCopy = 0 } = list.data ?? {};
-	const body = list.isError
-		? "keptCode.deleteAllBody"
-		: !items
-			? "keptCode.listBodyMixed"
-			: items.every((x) => x.onlyCopy) && more === 0
-				? "keptCode.listBodyOnly"
-				: items.some((x) => x.onlyCopy) || moreOnlyCopy > 0
-					? "keptCode.listBodyMixed"
-					: "keptCode.listBody";
+	const shownOnly = items?.filter((x) => x.onlyCopy).length ?? 0;
+	// 没读完按最重的写；读出来是空的（刚在别处删掉了）就没有后果可写
+	let body: (typeof BODIES)[number] | undefined = "keptCode.listBodyMixed";
+	if (list.isError) body = "keptCode.deleteAllBody";
+	else if (items?.length === 0) body = undefined;
+	else if (items && shownOnly === items.length && moreOnlyCopy === more)
+		body = "keptCode.listBodyOnly";
+	else if (items && shownOnly + moreOnlyCopy === 0) body = "keptCode.listBody";
 	const rows = count > LIST_MAX ? LIST_MAX + 1 : count;
 	return (
 		<div className="flex flex-col gap-3" data-testid="kept-code-list">
@@ -99,9 +101,9 @@ export function KeptCodeList({
 					height: `min(calc(${rows} * 3.5rem + 2px), 20rem, 40dvh, var(--dialog-room))`,
 				}}
 			>
-				{list.isError ? (
+				{list.isError || items?.length === 0 ? (
 					<p className="grid h-full place-items-center text-muted text-sm">
-						{t("keptCode.listFailed")}
+						{t(list.isError ? "keptCode.listFailed" : "keptCode.listEmpty")}
 					</p>
 				) : (
 					<ul aria-busy={!items}>

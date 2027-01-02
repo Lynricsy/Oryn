@@ -63,7 +63,7 @@ describe("删除确认的名单", () => {
 					onlyCopy: true,
 					branch: "fix/a",
 					changeCount: 1,
-					thread: { id: "T-1", title: "改登录" },
+					thread: { id: "T-1", title: "🔧 FIX: 改登录" },
 				}),
 				item({ id: "kpr_2", commitCount: undefined, changeCount: undefined }),
 			],
@@ -73,6 +73,7 @@ describe("删除确认的名单", () => {
 		expect(says()).toBe(T("keptCode.listBodyMixed"));
 		const row = (await screen.findByText("改登录")).closest("li");
 		if (!row) throw new Error("没有这一行");
+		expect(row).not.toHaveTextContent("FIX");
 		expect(row).toHaveTextContent("fix/a");
 		expect(row).toHaveTextContent(T("keptCode.commits", { count: 2 }));
 		expect(row).toHaveTextContent(T("keptCode.changes", { count: 1 }));
@@ -92,6 +93,24 @@ describe("删除确认的名单", () => {
 		cleanup();
 		show({ items: [item({})], more: 0, moreOnlyCopy: 0 });
 		await waitFor(() => expect(says()).toBe(T("keptCode.listBody")));
+	});
+
+	it("没全列出来：剩下的也全是只剩这份才说环境里没有了", async () => {
+		const only = { items: [item({ onlyCopy: true })], more: 10 };
+		show({ ...only, moreOnlyCopy: 10 });
+		await waitFor(() => expect(says()).toBe(T("keptCode.listBodyOnly")));
+		cleanup();
+		show({ ...only, moreOnlyCopy: 9 });
+		await screen.findByText("workspace/repo", { selector: "p" });
+		expect(says()).toBe(T("keptCode.listBodyMixed"));
+	});
+
+	it("读出来是空的：写明已经没有了，不写后果", async () => {
+		show({ items: [], more: 0, moreOnlyCopy: 0 });
+		expect(
+			await screen.findByText(T("keptCode.listEmpty")),
+		).toBeInTheDocument();
+		expect(says()).toBe("");
 	});
 
 	it("名单读不到：只写后果", async () => {
