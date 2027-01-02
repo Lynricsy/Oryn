@@ -632,4 +632,5 @@ func TestProjectCodeList(t *testing.T) {
 	l := list()
 	assert.Len(t, l.Items, 50)
 	assert.Equal(t, 12, l.More)
+	assert.Equal(t, 12, l.MoreOnlyCopy)
 }

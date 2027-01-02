@@ -1,6 +1,6 @@
 /**
  * 「全部删除」确认框里的名单：会丢哪些没推送的代码，环境里已经没有的排在前面并标出来。
- * 读得慢不挡着按钮；读不到时只写后果。
+ * 读得慢不挡着按钮，所以高度一开始就按份数占好，读完、读不到时按钮都不挪；没读完之前按最重的写。
  */
 import { useQuery } from "@tanstack/react-query";
 import type { ReactNode } from "react";
@@ -9,7 +9,6 @@ import { api, type Schemas, unwrap } from "../../../api/client";
 import { ThreadFace } from "../../../components/rail/thread-face";
 import { Badge } from "../../../components/ui/data";
 import { Icon } from "../../../components/ui/icons";
-import { Skeleton } from "../../../components/ui/QueryState";
 import { formatRelative } from "../../../lib/format";
 
 function Row({ item }: { item: Schemas["KeptCodeItem"] }): ReactNode {
@@ -25,7 +24,7 @@ function Row({ item }: { item: Schemas["KeptCodeItem"] }): ReactNode {
 		.join(t("keptCode.separator"));
 	const unread = item.commitCount === undefined;
 	return (
-		<li className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2.5 py-2 not-first:border-border not-first:border-t">
+		<li className="grid grid-cols-[auto_minmax(0,1fr)_auto] h-14 items-center gap-x-2.5 not-first:border-border not-first:border-t">
 			{item.thread ? (
 				<ThreadFace thread={item.thread} size={30} />
 			) : (
@@ -51,12 +50,21 @@ function Row({ item }: { item: Schemas["KeptCodeItem"] }): ReactNode {
 	);
 }
 
+/** 服务端至多列这么多份 */
+const LIST_MAX = 50;
+const BODIES = [
+	"keptCode.listBody",
+	"keptCode.listBodyOnly",
+	"keptCode.listBodyMixed",
+	"keptCode.deleteAllBody",
+] as const;
+
 export function KeptCodeList({
 	projectId,
 	count,
 }: {
 	projectId: string;
-	/** 已知有几份：还没读到时按它占位 */
+	/** 已知有几份：高度按它占好 */
 	count: number;
 }): ReactNode {
 	const { t } = useTranslation();
@@ -72,34 +80,72 @@ export function KeptCodeList({
 		gcTime: 0,
 		retry: false,
 	});
-	const items = list.data?.items;
+	const { items, more = 0, moreOnlyCopy = 0 } = list.data ?? {};
+	const body = list.isError
+		? "keptCode.deleteAllBody"
+		: !items
+			? "keptCode.listBodyMixed"
+			: items.every((x) => x.onlyCopy) && more === 0
+				? "keptCode.listBodyOnly"
+				: items.some((x) => x.onlyCopy) || moreOnlyCopy > 0
+					? "keptCode.listBodyMixed"
+					: "keptCode.listBody";
+	const rows = count > LIST_MAX ? LIST_MAX + 1 : count;
 	return (
 		<div className="flex flex-col gap-3" data-testid="kept-code-list">
-			{!list.isError && (
-				<ul className="max-h-[min(20rem,40dvh)] overflow-y-auto overscroll-contain rounded-md border border-border bg-inset px-3">
-					{items ? (
-						items.map((x) => <Row key={x.id} item={x} />)
-					) : (
-						<li className="py-2">
-							<Skeleton variant="rows" count={Math.min(count, 3)} />
-						</li>
-					)}
-					{!!list.data?.more && (
-						<li className="border-border border-t py-2 text-muted text-xs">
-							{t("keptCode.listMore", { count: list.data.more })}
-						</li>
-					)}
-				</ul>
-			)}
-			<p className="text-muted text-sm">
-				{t(
-					list.isError
-						? "keptCode.deleteAllBody"
-						: items?.some((x) => x.onlyCopy)
-							? "keptCode.listBodyOnly"
-							: "keptCode.listBody",
+			<div
+				className="overflow-y-auto overscroll-contain rounded-md border border-border bg-inset px-3"
+				style={{
+					height: `min(calc(${rows} * 3.5rem + 2px), 20rem, 40dvh)`,
+				}}
+			>
+				{list.isError ? (
+					<p className="grid h-full place-items-center text-muted text-sm">
+						{t("keptCode.listFailed")}
+					</p>
+				) : (
+					<ul aria-busy={!items}>
+						{items
+							? items.map((x) => <Row key={x.id} item={x} />)
+							: Array.from({ length: Math.min(rows, 6) }, (_, i) => (
+									<li
+										// biome-ignore lint/suspicious/noArrayIndexKey: 占位行没有别的标识
+										key={i}
+										aria-hidden
+										className="flex h-14 items-center gap-2.5 not-first:border-border not-first:border-t"
+									>
+										<span className="skeleton size-[30px] rounded-xs" />
+										<span className="flex flex-1 flex-col gap-2">
+											<span className="skeleton h-3 w-3/5 rounded" />
+											<span className="skeleton h-3 w-2/5 rounded" />
+										</span>
+									</li>
+								))}
+						{more > 0 && (
+							<li className="flex h-14 items-center border-border border-t text-muted text-xs">
+								{moreOnlyCopy > 0
+									? t("keptCode.listMoreOnly", {
+											count: more,
+											only: moreOnlyCopy,
+										})
+									: t("keptCode.listMore", { count: more })}
+							</li>
+						)}
+					</ul>
 				)}
-			</p>
+			</div>
+			{/* 几种说法叠在一格里，行数按最长的占 */}
+			<div className="grid text-muted text-sm">
+				{BODIES.map((k) => (
+					<p
+						key={k}
+						className={`[grid-area:1/1] ${k === body ? "" : "invisible"}`}
+						aria-hidden={k !== body}
+					>
+						{t(k)}
+					</p>
+				))}
+			</div>
 		</div>
 	);
 }

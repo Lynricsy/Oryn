@@ -687,6 +687,11 @@ func (s *Service) ProjectCodeList(ctx context.Context, projectID string) (apigen
 	}
 	shown := all[:min(len(all), keptListMax)]
 	out.More = len(all) - len(shown)
+	for _, r := range all[len(shown):] {
+		if r.Away { // 放回过的也算进来：要分清得读整份清单
+			out.MoreOnlyCopy++
+		}
+	}
 	ids, away := make([]string, len(shown)), map[string]bool{}
 	for i, r := range shown {
 		ids[i], away[r.ID] = r.ID, r.Away

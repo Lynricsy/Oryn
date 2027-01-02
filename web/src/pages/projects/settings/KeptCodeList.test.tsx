@@ -1,6 +1,12 @@
-/** 「全部删除」确认框里的名单：只剩这份的标出来；读不到时只写后果，不挡着删。 */
+/** 「全部删除」确认框里的名单：只剩这份的标出来；没读完按最重的写；读不到时只写后果，不挡着删。 */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import {
+	cleanup,
+	render,
+	screen,
+	waitFor,
+	within,
+} from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Schemas } from "../../../api/client";
 import i18n from "../../../i18n";
@@ -32,6 +38,13 @@ function show(list: Schemas["KeptCodeList"] | null) {
 
 afterEach(() => vi.unstubAllGlobals());
 
+/** 名单下面此刻看得见的那句 */
+const says = () =>
+	[...screen.getByTestId("kept-code-list").querySelectorAll("p")]
+		.filter((p) => p.getAttribute("aria-hidden") === "false")
+		.map((p) => p.textContent)
+		.join();
+
 const item = (o: Partial<Schemas["KeptCodeItem"]>) => ({
 	id: "kpr_1",
 	path: "workspace/repo",
@@ -55,7 +68,9 @@ describe("删除确认的名单", () => {
 				item({ id: "kpr_2", commitCount: undefined, changeCount: undefined }),
 			],
 			more: 3,
+			moreOnlyCopy: 2,
 		});
+		expect(says()).toBe(T("keptCode.listBodyMixed"));
 		const row = (await screen.findByText("改登录")).closest("li");
 		if (!row) throw new Error("没有这一行");
 		expect(row).toHaveTextContent("fix/a");
@@ -66,16 +81,22 @@ describe("删除确认的名单", () => {
 		const other = screen.getByText("workspace/repo", { selector: "p" });
 		expect(other.closest("li")).toHaveTextContent(T("keptCode.unreadable"));
 		expect(
-			screen.getByText(T("keptCode.listMore", { count: 3 })),
+			screen.getByText(T("keptCode.listMoreOnly", { count: 3, only: 2 })),
 		).toBeInTheDocument();
-		expect(screen.getByText(T("keptCode.listBodyOnly"))).toBeInTheDocument();
+		expect(says()).toBe(T("keptCode.listBodyMixed"));
+	});
+
+	it("全都只剩这份、全都不是：各有各的说法", async () => {
+		show({ items: [item({ onlyCopy: true })], more: 0, moreOnlyCopy: 0 });
+		await waitFor(() => expect(says()).toBe(T("keptCode.listBodyOnly")));
+		cleanup();
+		show({ items: [item({})], more: 0, moreOnlyCopy: 0 });
+		await waitFor(() => expect(says()).toBe(T("keptCode.listBody")));
 	});
 
 	it("名单读不到：只写后果", async () => {
 		show(null);
-		expect(
-			await screen.findByText(T("keptCode.deleteAllBody")),
-		).toBeInTheDocument();
+		await waitFor(() => expect(says()).toBe(T("keptCode.deleteAllBody")));
 		expect(screen.queryByRole("list")).toBeNull();
 	});
 });

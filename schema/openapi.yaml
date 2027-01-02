@@ -32114,10 +32114,11 @@ components:
         bytes: { type: integer, format: int64 }
     KeptCodeList:
       type: object
-      required: [items, more]
+      required: [items, more, moreOnlyCopy]
       properties:
         items: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/KeptCodeItem' } }
         more: { type: integer, description: 没有列出来的份数 }
+        moreOnlyCopy: { type: integer, description: 没有列出来的里面，至多有几份是环境里已经没有的（换环境后放回过的也算在内） }
     KeptCodeItem:
       type: object
       required: [id, path, savedAt, onlyCopy]

@@ -1,7 +1,7 @@
 /**
  * 没推送的代码的留存（`GET threads/{id}/kept-code` 等）。
  * `localStorage["oryn.mock.keptCode"]`：缺省只有现在环境的一份；`back` 换过环境、全部放回；`choose` 有一个仓库要选；
- * `cleared` 同 `choose`，但冲突后来没了；`failed` 有一个没放回；`base` 依赖的提交取不到；`list_failed` 删除确认的名单读不到；其它值当作「还没存好」的原因（`unreachable`、`outdated`、`disk_full`、`failed_save`）。
+ * `cleared` 同 `choose`，但冲突后来没了；`failed` 有一个没放回；`base` 依赖的提交取不到；`list_failed` 删除确认的名单读不到，`many<份数>` 名单有这么多份、读得慢；其它值当作「还没存好」的原因（`unreachable`、`outdated`、`disk_full`、`failed_save`）。
  */
 import type { Schemas } from "../api/client";
 
@@ -113,7 +113,7 @@ export class MockKeptCode {
 		this.data = {
 			enabled: true,
 			repos: repos ?? [{ ...main, current: true }],
-			...(scene && scene !== "list_failed" && !repos
+			...(scene && !/^(list_failed|many\d+)$/.test(scene) && !repos
 				? {
 						pending: (scene === "failed_save"
 							? "failed"
@@ -129,48 +129,60 @@ export class MockKeptCode {
 		p: string,
 		body: () => Promise<unknown>,
 	): Promise<Response | null> {
+		const many = Number(
+			/^many(\d+)$/.exec(
+				localStorage.getItem("oryn.mock.keptCode") ?? "",
+			)?.[1] ?? 0,
+		);
 		if (/^projects\/[^/]+\/kept-code\/list$/.test(p)) {
 			const scene = localStorage.getItem("oryn.mock.keptCode");
+			// 慢一点，看得到读的时候
+			if (many || scene === "list_failed")
+				await new Promise((r) => setTimeout(r, 1500));
 			if (scene === "list_failed")
 				return Response.json(
 					{ code: "internal", message: "list failed" },
 					{ status: 500 },
 				);
 			const ago = (min: number) => Date.now() - min * 60_000;
+			const two: Schemas["KeptCodeItem"][] = [
+				{
+					id: "kpr_left",
+					path: "workspace/repo",
+					branch: "fix/reconnect",
+					commitCount: 5,
+					changeCount: 1,
+					savedAt: ago(6 * 24 * 60),
+					onlyCopy: true,
+					thread: {
+						id: "T-mock-left",
+						title: "重构 WebSocket 重连与 afterSeq 补齐",
+						agentRole: "reviewer",
+					},
+				},
+				{
+					id: "kpr_here",
+					path: "workspace/repo",
+					branch: "feat/login",
+					commitCount: 2,
+					changeCount: 2,
+					savedAt: ago(12),
+					onlyCopy: false,
+					thread: {
+						id: "T-mock",
+						title: "共用 orb 试另一种退避策略",
+						modelRole: "smol",
+					},
+				},
+			];
+			const items = Array.from({ length: Math.min(many || 2, 50) }, (_, i) => ({
+				...(two[i === 0 ? 0 : 1] as Schemas["KeptCodeItem"]),
+				id: `kpr_${i}`,
+			}));
 			return Response.json({
-				items: this.load().repos.length
-					? [
-							{
-								id: "kpr_left",
-								path: "workspace/repo",
-								branch: "fix/reconnect",
-								commitCount: 5,
-								changeCount: 1,
-								savedAt: ago(6 * 24 * 60),
-								onlyCopy: true,
-								thread: {
-									id: "T-mock-left",
-									title: "重构 WebSocket 重连与 afterSeq 补齐",
-									agentRole: "reviewer",
-								},
-							},
-							{
-								id: "kpr_here",
-								path: "workspace/repo",
-								branch: "feat/login",
-								commitCount: 2,
-								changeCount: 2,
-								savedAt: ago(12),
-								onlyCopy: false,
-								thread: {
-									id: "T-mock",
-									title: "共用 orb 试另一种退避策略",
-									modelRole: "smol",
-								},
-							},
-						]
-					: [],
-				more: 0,
+				items: this.load().repos.length ? items : [],
+				more: Math.max(0, many - 50),
+				moreOnlyCopy: many > 50 ? 3 : 0,
 			} satisfies Schemas["KeptCodeList"]);
 		}
 		if (/^projects\/[^/]+\/kept-code$/.test(p)) {
@@ -180,7 +192,7 @@ export class MockKeptCode {
 			}
 			const { repos } = this.load();
 			return Response.json({
-				repos: repos.length,
+				repos: repos.length && (many || repos.length),
 				bytes: repos.reduce((n, r) => n + r.bytes, 0),
 			});
 		}
