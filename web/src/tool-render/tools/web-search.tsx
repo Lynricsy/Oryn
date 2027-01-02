@@ -134,7 +134,9 @@ function ageOf(source: Record<string, unknown>): string {
 	return str(source.publishedDate) ?? "";
 }
 
-function viewOf(details: Record<string, unknown> | null): SearchView | null {
+export function viewOf(
+	details: Record<string, unknown> | null,
+): SearchView | null {
 	const response =
 		details && isRecord(details.response) ? details.response : null;
 	if (!details || !response) return null;

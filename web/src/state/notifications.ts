@@ -149,6 +149,8 @@ export interface NotificationsState {
 	): void;
 	markRead(target?: ReadTarget): Promise<void>;
 	dismissToast(id: string): void;
+	/** 先收着：弹出的停住计时；放出来时重新计时，期间已读、已解决的不再弹。 */
+	holdToasts(on: boolean): void;
 	setPushActive(on: boolean): void;
 }
 
@@ -165,6 +167,20 @@ export function setNotificationNavigator(
 }
 
 const toastTimers = new Map<string, ReturnType<typeof setTimeout>>();
+let toastsHeld = false;
+/** 露出来满 {@link TOAST_MS} 就收；收着的不计时。 */
+function timeToast(id: string): void {
+	clearTimeout(toastTimers.get(id));
+	if (toastsHeld) toastTimers.delete(id);
+	else
+		toastTimers.set(
+			id,
+			setTimeout(
+				() => notificationsStore.getState().dismissToast(id),
+				TOAST_MS,
+			),
+		);
+}
 /** 各个进行中的 `load()` 期间经 WS 到达的通知。 */
 const arrivedDuringLoad = new Set<AppNotification[]>();
 /** 每次已读（本地或其它设备）加一；`load()` 据此判断应答是否可能已过期。 */
@@ -291,10 +307,7 @@ export const notificationsStore = createStore<NotificationsState>(
 				if (host.isForeground()) {
 					if (viewingThreadOf(n)) return;
 					set({ toasts: [...get().toasts, n].slice(-MAX_TOASTS) });
-					toastTimers.set(
-						n.id,
-						setTimeout(() => get().dismissToast(n.id), TOAST_MS),
-					);
+					timeToast(n.id);
 					return;
 				}
 				if (host.kind === "tauri") {
@@ -382,6 +395,19 @@ export const notificationsStore = createStore<NotificationsState>(
 				clearTimeout(toastTimers.get(id));
 				toastTimers.delete(id);
 				set({ toasts: get().toasts.filter((n) => n.id !== id) });
+			},
+			holdToasts: (on) => {
+				if (on === toastsHeld) return;
+				toastsHeld = on;
+				if (!on) {
+					const done = new Set(
+						get()
+							.items.filter((n) => n.readAt || n.resolvedAt)
+							.map((n) => n.id),
+					);
+					set({ toasts: get().toasts.filter((n) => !done.has(n.id)) });
+				}
+				for (const n of get().toasts) timeToast(n.id);
 			},
 			setPushActive: (on) => set({ pushActive: on }),
 		};

@@ -300,13 +300,15 @@ test("只用键盘：回车点开和收起，标完焦点落到下一条，一�
 });
 
 for (const by of ["state", "project"] as const)
-	test(`结论晚到一秒：画出来以后哪一行都不再挪（按${by === "state" ? "状态" : "项目"}）`, async ({
+	test(`结论晚到：画出来以后哪一行都不再挪（按${by === "state" ? "状态" : "项目"}）`, async ({
 		page,
 	}) => {
 		await page.addInitScript((v) => {
 			localStorage.setItem("oryn.inbox.groupBy", v);
 			localStorage.setItem("oryn.mock.done", "many");
-			// 模拟接口在页面里应答，不经过网络，所以在这里压住
+			// 模拟接口在页面里应答，不经过网络，所以在这里压住，等用例放行
+			const gate = Promise.withResolvers<void>();
+			Object.assign(globalThis, { __releaseResults: gate.resolve });
 			let mock: { handleFetch(r: Request): Promise<Response | null> };
 			Object.defineProperty(globalThis, "__orynMock", {
 				configurable: true,
@@ -315,8 +317,7 @@ for (const by of ["state", "project"] as const)
 					mock = m;
 					const ask = m.handleFetch.bind(m);
 					m.handleFetch = async (r) => {
-						if (r.url.endsWith("/thread-results"))
-							await new Promise((ok) => setTimeout(ok, 1000));
+						if (r.url.endsWith("/thread-results")) await gate.promise;
 						return ask(r);
 					};
 				},
@@ -326,6 +327,18 @@ for (const by of ["state", "project"] as const)
 		await page.goto("/inbox");
 		await expect(page.locator("[data-inbox-summary]")).toBeVisible();
 		await expect(page.locator("[data-done-row]")).toHaveCount(0);
+		// 上面「等你」的卡自己也会变高矮：题目里的引用取到标题、重复的卡离场。等它们都完了再放行，下面量到的就只有结论
+		const asks = page.locator("[data-inbox-section=you]");
+		await expect(
+			asks.locator("a[data-embed-ref=oryn-thread]").first(),
+		).toBeVisible();
+		await expect(asks.locator("span[data-embed-ref]")).toHaveCount(0);
+		await expect(page.locator(".inbox-leave")).toHaveCount(0);
+		await page.evaluate(() =>
+			(
+				globalThis as unknown as { __releaseResults: () => void }
+			).__releaseResults(),
+		);
 		await expect(page.locator("[data-done-row]").first()).toBeVisible();
 		const tops = () =>
 			page.evaluate(() =>

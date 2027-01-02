@@ -107,6 +107,7 @@ import {
 import { EmptyLine, LoadError, Skeleton } from "../ui/QueryState";
 import { StructuredView } from "../ui/StructuredView";
 import { BtwDialog } from "./BtwDialog";
+import { FileArt } from "./ConfirmArt";
 import {
 	ContextBar,
 	ContextGauge,
@@ -1649,12 +1650,27 @@ function EntryLabelDialog({
 	onClose: () => void;
 }) {
 	const { t } = useTranslation();
+	const formId = useId();
 	const [label, setLabel] = useState("");
 	const [error, setError] = useState<unknown>(null);
 	return (
-		<Dialog open onClose={onClose} title={t("label.title")}>
+		<Dialog
+			open
+			onClose={onClose}
+			title={t("label.title")}
+			footer={
+				<>
+					<Button variant="ghost" onClick={onClose}>
+						{t("common.cancel")}
+					</Button>
+					<Button type="submit" form={formId} variant="primary">
+						{t("common.save")}
+					</Button>
+				</>
+			}
+		>
 			<form
-				className="flex gap-2"
+				id={formId}
 				onSubmit={async (e) => {
 					e.preventDefault();
 					try {
@@ -1676,9 +1692,6 @@ function EntryLabelDialog({
 					placeholder={t("label.placeholder")}
 					onChange={(e) => setLabel(e.target.value)}
 				/>
-				<Button type="submit" variant="primary">
-					{t("common.save")}
-				</Button>
 			</form>
 			<ErrorText error={error} />
 		</Dialog>
@@ -1696,13 +1709,33 @@ export function RenameDialog({
 	submit?: (title: string) => Promise<unknown>;
 }) {
 	const { t } = useTranslation();
+	const formId = useId();
 	const current = useThread(threadId, (s) => s.thread?.title ?? "");
 	const [title, setTitle] = useState(current);
 	const [error, setError] = useState<unknown>(null);
 	return (
-		<Dialog open onClose={onClose} title={t("thread.rename")}>
+		<Dialog
+			open
+			onClose={onClose}
+			title={t("thread.rename")}
+			footer={
+				<>
+					<Button variant="ghost" onClick={onClose}>
+						{t("common.cancel")}
+					</Button>
+					<Button
+						type="submit"
+						form={formId}
+						variant="primary"
+						disabled={!title.trim()}
+					>
+						{t("common.save")}
+					</Button>
+				</>
+			}
+		>
 			<form
-				className="flex gap-2"
+				id={formId}
 				onSubmit={async (e) => {
 					e.preventDefault();
 					try {
@@ -1716,11 +1749,13 @@ export function RenameDialog({
 				<TextInput
 					autoFocus
 					value={title}
+					// 全选，从头露出来（光标在末尾时长标题的开头会被卷走）
+					onFocus={(e) => {
+						const el = e.currentTarget;
+						el.setSelectionRange(0, el.value.length, "backward");
+					}}
 					onChange={(e) => setTitle(e.target.value)}
 				/>
-				<Button type="submit" variant="primary" disabled={!title.trim()}>
-					{t("common.save")}
-				</Button>
 			</form>
 			<ErrorText error={error} />
 		</Dialog>
@@ -1735,14 +1770,28 @@ export function LabelsDialog({
 	onClose: () => void;
 }) {
 	const { t } = useTranslation();
+	const formId = useId();
 	const current = useThread(threadId, (s) => s.thread?.labels) ?? NO_LABELS;
 	const [text, setText] = useState(current.join(", "));
 	const [error, setError] = useState<unknown>(null);
 	return (
-		<Dialog open onClose={onClose} title={t("thread.labels")}>
-			{/* 与改名、消息标签对话框一致：输入框与保存同一行，保存钮底边对齐输入框 */}
+		<Dialog
+			open
+			onClose={onClose}
+			title={t("thread.labels")}
+			footer={
+				<>
+					<Button variant="ghost" onClick={onClose}>
+						{t("common.cancel")}
+					</Button>
+					<Button type="submit" form={formId} variant="primary">
+						{t("common.save")}
+					</Button>
+				</>
+			}
+		>
 			<form
-				className="flex items-end gap-2"
+				id={formId}
 				onSubmit={async (e) => {
 					e.preventDefault();
 					const labels = text
@@ -1766,9 +1815,6 @@ export function LabelsDialog({
 						/>
 					</Field>
 				</div>
-				<Button type="submit" variant="primary">
-					{t("common.save")}
-				</Button>
 			</form>
 			<ErrorText error={error} />
 		</Dialog>
@@ -1927,7 +1973,17 @@ function AttachmentsDialog({
 													title: t("attachments.deleteConfirm", {
 														name: a.name,
 													}),
-													body: t("attachments.deleteConfirmBody"),
+													art: {
+														title: t("attachments.deleteThis"),
+														picture: <FileArt file={a} />,
+													},
+													body: t(
+														overview.data?.files.some(
+															(f) => f.attachmentId === a.id,
+														)
+															? "attachments.deleteConfirmBodyPublic"
+															: "attachments.deleteConfirmBody",
+													),
 													action: t("common.delete"),
 													danger: true,
 												}))

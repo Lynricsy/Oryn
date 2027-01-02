@@ -18,7 +18,7 @@ import { useTranslation } from "react-i18next";
 import type { Entry } from "../../api/client";
 import { isImeKeyEvent } from "../../lib/ime";
 import { showToast } from "../../state/toasts";
-import type { ToolsExpandState } from "../transcript/active-tools";
+import type { ToolsExpandState } from "../transcript/tools-expand";
 import { Icon } from "../ui/icons";
 import { Button, ErrorText, IconButton } from "../ui/primitives";
 import { rewindTo } from "./rewind";

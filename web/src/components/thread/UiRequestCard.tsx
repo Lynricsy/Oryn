@@ -49,6 +49,7 @@ import { gateHeading, parseGateCard } from "../../lib/gate-card";
 import { splitConfirmRule } from "../../lib/omfg-rule";
 import { quickHost } from "../../lib/quick-host";
 import { elapsedSince } from "../../lib/server-clock";
+import { callIdOf } from "../../lib/tool-approval";
 import type {
 	ExtensionUiRequest,
 	ExtensionUiRequestOf,
@@ -85,7 +86,6 @@ import { usePendingResizeCount } from "./OrbResize";
 import { RuleCard } from "./RuleCard";
 import {
 	approvalIcon,
-	callIdOf,
 	ToolApprovalBody,
 	useToolApproval,
 } from "./ToolApprovalCard";

@@ -151,7 +151,7 @@ describe("foldTurns", () => {
 		expect(fold?.trimmed.get(2)?.content).toEqual([]);
 	});
 
-	it("进行中的回合只展开当前这一批，之前的过程与其间的通知都收；只有一批时不折", () => {
+	it("进行中、还没说完一段答复的回合没有折叠行：几批、其间的通知都摊着", () => {
 		const rows: BubbleRow[] = [
 			user(1),
 			agent(2, [call("a")]),
@@ -161,14 +161,7 @@ describe("foldTurns", () => {
 			custom(6, "async-notify"),
 			agent(7, []),
 		];
-		const [fold] = foldTurns(rows, startsOf(rows), 1);
-		expect(fold?.live).toBe(true);
-		expect(fold?.endedAt).toBeUndefined();
-		// 当前这一批与它之后的通知、刚开始想的下一步保持展开
-		expect([...(fold?.trimmed.keys() ?? [])]).toEqual([1]);
-		expect(fold?.hidden).toEqual([2, 3]);
-		const first = rows.slice(0, 3);
-		expect(foldTurns(first, startsOf(first), 1)).toEqual([]);
+		expect(foldTurns(rows, startsOf(rows), 1)).toEqual([]);
 	});
 
 	it("过程里不写条目的压缩（Spotlight / Shake）与压缩记录一样收起，没压成的提示留着", () => {
@@ -285,7 +278,7 @@ describe("foldTurns", () => {
 		]);
 	});
 
-	it("还没并入助手消息的运行中工具行也算步数；进行中时连着的几行是同一批", () => {
+	it("还没并入助手消息的运行中工具行也算步数", () => {
 		const tools = Array.from(
 			{ length: 3 },
 			(_, i): BubbleRow => ({
@@ -302,10 +295,8 @@ describe("foldTurns", () => {
 			agent(3, [call("b")]),
 			...tools,
 		];
-		const [fold] = foldTurns(rows, startsOf(rows), 1);
+		const [fold] = foldTurns(rows, startsOf(rows));
 		expect(fold?.calls).toHaveLength(2 + 3);
-		expect(fold?.hidden).toEqual([]);
-		expect(fold?.trimmed.has(1)).toBe(true);
 	});
 
 	it("每个回合各自折叠，开始时间取各自前面的用户消息", () => {
@@ -357,7 +348,8 @@ describe("foldTurns：说完的答复与成果", () => {
 			agent(6, [call("b1")], { stopReason: "toolUse" }),
 		];
 		const [fold] = foldTurns(rows, startsOf(rows), 1);
-		expect(fold?.hidden).toEqual([3, 4]);
+		// 进行中的过程一直摊开；这份结论也没被收走
+		expect(fold?.hidden).toEqual([]);
 		expect(shownRows(fold)).toContain(2);
 	});
 
@@ -379,25 +371,6 @@ describe("foldTurns：说完的答复与成果", () => {
 				),
 			};
 		};
-
-		it("说完的答复不算进任何一段，也不当段落标题；前后各自成段", () => {
-			const rows = [
-				user(1),
-				agent(2, [...text("**先读**重连逻辑"), call("a")], use),
-				agent(3, [call("b")], use),
-				conclusion(4),
-				advisor(5),
-				agent(6, [call("c")], use),
-				agent(7, text("更正"), stop),
-			];
-			const [fold] = foldTurns(rows, startsOf(rows));
-			expect(
-				fold?.segments().map((s) => [s.note, s.rows, s.calls.map((c) => c.id)]),
-			).toEqual([
-				["先读重连逻辑", [1, 2], ["a", "b"]],
-				[undefined, [4, 5], ["c"]],
-			]);
-		});
 
 		it("只补一句更正：结论与更正都留着，更正记下它前面的顾问", () => {
 			const rows = [
@@ -508,21 +481,6 @@ describe("foldTurns：说完的答复与成果", () => {
 			),
 		];
 		expect(foldTurns(rows, startsOf(rows), 1)).toEqual([]);
-	});
-
-	it("主人往上翻着看时按住的那一批不收，新的批次接着往下长", () => {
-		const rows = [
-			user(1),
-			agent(2, [call("a")]),
-			agent(3, [call("b")]),
-			agent(4, [call("c")]),
-		];
-		const held = (tail?: string) =>
-			foldTurns(rows, startsOf(rows), 1, [], { tail })[0]?.hidden;
-		expect(held()).toEqual([2]);
-		expect(held("e3")).toEqual([]);
-		// 按住的那一行已经不在这一轮里：照常跟着最近一批
-		expect(held("e99")).toEqual([2]);
 	});
 
 	it("中途说明仍随过程收起", () => {

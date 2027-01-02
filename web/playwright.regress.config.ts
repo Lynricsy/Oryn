@@ -23,13 +23,18 @@ const WEBKIT = [
 	"ask-pictures.e2e.ts",
 	"brand-row.e2e.ts",
 	"computer-entry.e2e.ts",
+	"float-dialog.e2e.ts",
 	"fold-motion.e2e.ts",
 	"follow-end.e2e.ts",
 	"home-send.e2e.ts",
 	"lightbox-fit.e2e.ts",
+	"long-io.e2e.ts",
+	"project-settings.e2e.ts",
 	"rail-ask.e2e.ts",
 	"scroll-up.e2e.ts",
+	"step-head.e2e.ts",
 	"touch-stall.e2e.ts",
+	"toast-dialog.e2e.ts",
 ];
 const touch = {
 	viewport: { width: 390, height: 844 },

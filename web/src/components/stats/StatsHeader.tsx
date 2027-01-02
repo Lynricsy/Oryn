@@ -167,7 +167,7 @@ function RangePicker({
 						data-range={r}
 						aria-pressed={params.range === r}
 						onClick={() => pick(r)}
-						className={`${tabClass(params.range === r)} ${compact ? "h-8 flex-1 justify-center px-0!" : ""} ${params.range === r ? "bg-panel shadow-xs" : ""}`}
+						className={`${tabClass(params.range === r)} ${compact ? "h-8 flex-1 justify-center px-0!" : ""} ${params.range === r ? "bg-[var(--segment-on)] shadow-xs" : ""}`}
 					>
 						{t(`stats.range.${r}`)}
 					</button>

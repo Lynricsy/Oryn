@@ -229,8 +229,9 @@ export function ProjectShell({
 					menu: root && menu.length > 0 ? [menu] : [menu, up],
 				}}
 			/>
+			{/* relative：只给读屏的绝对定位元素（开关里的输入框）跟着这里滚，不然 Tab 到靠下的那个会把整页连页头推走 */}
 			<div
-				className={`min-h-0 flex-1 ${PAGE_PAD} ${fill ? "overflow-hidden" : "overflow-y-auto"}`}
+				className={`relative min-h-0 flex-1 ${PAGE_PAD} ${fill ? "overflow-hidden" : "pb-page! overflow-y-auto"}`}
 			>
 				{!fill && <PageTop />}
 				<div

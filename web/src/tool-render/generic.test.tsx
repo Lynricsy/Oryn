@@ -23,7 +23,7 @@ describe("通用渲染", () => {
 				defaultOpen
 			/>,
 		);
-		expect(container.querySelector(".tv-sum")).toHaveTextContent(
+		expect(container.querySelector(".sp-obj")).toHaveTextContent(
 			'service=web dryRun=false env={"name":"pr-1"}',
 		);
 		const input = container.querySelector(".tv-sec--in");
@@ -44,7 +44,7 @@ describe("通用渲染", () => {
 				defaultOpen
 			/>,
 		);
-		expect(container.querySelector(".tv-meta")).toHaveTextContent("2 项");
+		expect(container.querySelector(".sp-read")).toHaveTextContent("2 项");
 		const out = container.querySelector(".tv-sec--out");
 		// 第三层的 tags 收起
 		expect(out).not.toHaveTextContent("xxxx");

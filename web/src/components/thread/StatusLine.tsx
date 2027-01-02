@@ -26,7 +26,7 @@ import {
 import { useSharedClock } from "../../lib/clock";
 import { isSkillPromptCustomMessage } from "../../lib/custom-messages";
 import { elapsedSince } from "../../lib/server-clock";
-import { parseToolApproval } from "../../lib/tool-approval";
+import { callIdOf, parseToolApproval } from "../../lib/tool-approval";
 import type { ExtensionUiRequest } from "../../omp/types";
 import { realtime } from "../../realtime/socket";
 import { useThread } from "../../state/stores";
@@ -57,7 +57,7 @@ import {
 	useRunStatus,
 } from "./run-status";
 import { useOrbOf } from "./ThreadHeader";
-import { callIdOf, useToolApproval } from "./ToolApprovalCard";
+import { useToolApproval } from "./ToolApprovalCard";
 import { requestHeading } from "./UiRequestCard";
 
 /** 一句话至少停这么久，一闪而过的跳过 */

@@ -657,7 +657,7 @@ function ElementForm({
 								type="button"
 								aria-pressed={on}
 								data-testid={`edit-align-${a}`}
-								className={`${tabClass(on)} ${on ? "bg-panel shadow-xs" : ""}`}
+								className={`${tabClass(on)} ${on ? "bg-[var(--segment-on)] shadow-xs" : ""}`}
 								onClick={() => change("text-align", a)}
 							>
 								{t(`artifacts.edit.align_${a}`)}
