@@ -13,8 +13,10 @@ import {
 	type DeviceGeometry,
 	type EdgeInsets,
 	type Host,
+	type HostPlatform,
 	parseGeometry,
 } from "./host";
+import { ROUND_SCALE } from "./squircle-geometry";
 import { notifySafeAreaChange } from "./viewport";
 
 export const DEVICE_CORNER_VARS = {
@@ -56,16 +58,77 @@ export function applyDeviceCorners(root: HTMLElement, g: DeviceGeometry): void {
 	const r = viewportCornerRadii(g);
 	for (const k of Object.keys(DEVICE_CORNER_VARS) as (keyof CornerRadii)[])
 		root.style.setProperty(DEVICE_CORNER_VARS[k], `${Math.round(r[k])}px`);
-	// 离屏幕边 8 浮着的弹窗（ui/action-panel.css 的 `.float-sheet`）：半径减去缝宽，拐角处的缝才和直边一样宽。
-	// 直角屏、键盘或按键栏把底边顶上来时没有圆角可跟，用弹窗自己的。
-	const bottom = Math.min(r.bl, r.br);
-	if (bottom >= 20) {
-		root.style.setProperty("--float-r", `${Math.round(bottom - 8)}px`);
-		root.style.setProperty("--float-shape", "round");
-	} else {
-		root.style.removeProperty("--float-r");
-		root.style.removeProperty("--float-shape");
-	}
+}
+
+/** 弹窗离屏幕边多远 */
+const FLOAT_GAP = 8;
+/** 屏幕圆角比它小就当直角屏，没有曲线可跟 */
+const FLOAT_MIN_CORNER = 20;
+/** 底部安全区比它高就是按键栏（安卓三个键），弹窗停在按键栏上面，挨不着屏幕的角；与 float-box.css 的 `--lift` 同一条线 */
+const FLOAT_MAX_BAR = 40;
+/** 弹窗自己的角（没有屏幕的角可跟时）和全站一样是超椭圆 */
+const OWN_SHAPE = "superellipse(1.6)";
+
+export interface FloatCorner {
+	/** CSS 半径（px） */
+	radius: number;
+	shape: string;
+}
+
+/**
+ * 浮着的弹窗挨着屏幕角的那个角：沿整个拐角到屏幕边都是 {@link FLOAT_GAP} 宽。屏幕是什么曲线，弹窗就用什么曲线：
+ * - 安卓的屏幕角是圆弧，往里收 8 还是圆弧，半径正好少 8。
+ * - iPhone 的是连续曲线，往里收以后不再是同一族曲线：半径 1.26 ×（r − 8）的 superellipse(1.41) 贴得最近，
+ *   r 从 39 到 62 沿拐角和 8 最多差 0.2。不认 `corner-shape` 的系统组件用 1.01 ×（r − 8）的圆弧，最多差 0.5。
+ * 直角屏返回 null。
+ */
+export function floatCorner(
+	screen: number,
+	platform: HostPlatform | null,
+	shaped: boolean,
+): FloatCorner | null {
+	if (screen < FLOAT_MIN_CORNER) return null;
+	const inner = screen - FLOAT_GAP;
+	if (platform !== "ios") return { radius: inner, shape: "round" };
+	return shaped
+		? { radius: 1.26 * inner, shape: "superellipse(1.41)" }
+		: { radius: 1.01 * inner, shape: "round" };
+}
+
+/**
+ * 浮着的弹窗（ui/float-box.css）的圆角只在这里算，写到根元素：`--float-rl/rr` 左右两侧的半径、`--float-sl/sr` 曲线、
+ * `--float-side` 底部按钮离两边多远、`--float-btn` 按钮圆角；`data-float-fit` 表示在跟着屏幕走。
+ * 键盘弹出、按键栏、直角屏、浏览器里没有角可跟，全部清掉，弹窗用自己的 32。
+ */
+export function applyFloatCorners(
+	root: HTMLElement,
+	g: DeviceGeometry,
+	platform: HostPlatform | null,
+	shaped = typeof CSS !== "undefined" &&
+		CSS.supports?.("corner-shape", "superellipse(1.41)"),
+): void {
+	const r = viewportCornerRadii(g);
+	const onBar = (g.safeArea?.bottom ?? 0) > FLOAT_MAX_BAR;
+	const left = onBar ? null : floatCorner(r.bl, platform, shaped);
+	const right = onBar ? null : floatCorner(r.br, platform, shaped);
+	const fit = left || right;
+	root.toggleAttribute("data-float-fit", fit !== null);
+	const own = shaped ? "var(--r-xl)" : `calc(var(--r-xl) * ${ROUND_SCALE})`;
+	const vars: Record<string, string> = {
+		"--float-rl": left ? `${left.radius.toFixed(1)}px` : own,
+		"--float-rr": right ? `${right.radius.toFixed(1)}px` : own,
+		"--float-sl": left?.shape ?? OWN_SHAPE,
+		"--float-sr": right?.shape ?? OWN_SHAPE,
+		// 屏幕越圆，按钮越往里让，不然会伸进拐角
+		"--float-side": `${Math.max(16, Math.max(r.bl, r.br) - 40)}px`,
+		"--float-btn":
+			platform === "ios"
+				? "20px"
+				: `${Math.min(20, Math.max(12, Math.max(r.bl, r.br) - FLOAT_GAP - 16))}px`,
+	};
+	for (const [k, v] of Object.entries(vars))
+		if (fit) root.style.setProperty(k, v);
+		else root.style.removeProperty(k);
 }
 
 /** 把移动壳上报的系统安全区写到根元素 CSS 变量，并通知 `useSafeTop()` 刷新。 */
@@ -86,12 +149,14 @@ export function applyHostSafeArea(
 	if (changed) notifySafeAreaChange();
 }
 
-/** 同时应用屏幕同心圆角与宿主上报的系统安全区。 */
+/** 同时应用屏幕同心圆角、浮着的弹窗的圆角与宿主上报的系统安全区。 */
 export function applyDeviceGeometry(
 	root: HTMLElement,
 	g: DeviceGeometry,
+	platform: HostPlatform | null,
 ): void {
 	applyDeviceCorners(root, g);
+	applyFloatCorners(root, g, platform);
 	applyHostSafeArea(root, g.safeArea);
 }
 
@@ -103,14 +168,14 @@ export function installDeviceCorners(h: Host, root: HTMLElement): () => void {
 	let gotEvent = false;
 	const off = h.onInsets((g) => {
 		gotEvent = true;
-		applyDeviceGeometry(root, g);
+		applyDeviceGeometry(root, g, h.platform);
 	});
 	void mobile.info().then(
 		(info) => {
 			// 事件比初值新：已收到事件就不再用初值覆盖
 			if (!live || gotEvent) return;
 			const g = parseGeometry(info);
-			if (g) applyDeviceGeometry(root, g);
+			if (g) applyDeviceGeometry(root, g, h.platform);
 		},
 		() => undefined,
 	);

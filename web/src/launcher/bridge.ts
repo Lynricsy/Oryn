@@ -94,11 +94,15 @@ export function onInsets(cb: (g: DeviceGeometry) => void): () => void {
 	return () => window.removeEventListener(HOST_EVENT, listener);
 }
 
-/** 是否跑在移动壳里（壳注入的 `__ORYN_HOST__.platform` 为 android / ios）。 */
-export function isMobilePlatform(win: Window = window): boolean {
+/** 跑在哪个移动壳里（壳注入的 `__ORYN_HOST__.platform`）；电脑上为 null。 */
+export function mobilePlatform(win: Window = window): "android" | "ios" | null {
 	const p = win.__ORYN_HOST__?.platform;
-	return p === "android" || p === "ios";
+	return p === "android" || p === "ios" ? p : null;
 }
+
+/** 是否跑在移动壳里。 */
+export const isMobilePlatform = (win: Window = window): boolean =>
+	mobilePlatform(win) !== null;
 
 /** 能否扫码：移动平台，且有 barcode-scanner 的全局对象或能取到 invoke（桌面上没有该插件）。 */
 export function canScan(win: Window = window): boolean {

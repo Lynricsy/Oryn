@@ -502,7 +502,7 @@ function MenuBody({
 				ref={hostRef}
 				data-testid="context-sheet"
 				data-quote-affordance=""
-				className="fixed inset-0 z-50 flex items-end"
+				className="float-host fixed inset-0 z-50 flex items-end justify-center"
 			>
 				<button
 					type="button"
@@ -516,7 +516,7 @@ function MenuBody({
 					role="menu"
 					tabIndex={-1}
 					aria-activedescendant={parent ? subActiveId : mainActiveId}
-					className="pop-in relative max-h-[70dvh] w-full overflow-y-auto rounded-t-xl bg-panel p-2 pb-safe shadow-xl outline-none ring-1 ring-[var(--glass-line)]"
+					className="float-box relative overflow-y-auto bg-panel p-2 pb-(--float-foot,0.5rem) shadow-xl outline-none ring-1 ring-[var(--glass-line)]"
 				>
 					{parent ? (
 						<>

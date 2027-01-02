@@ -262,7 +262,7 @@ export default function ContentSearchDialog({
 			title={t("contentSearch.title")}
 			onClose={closeContentSearch}
 		>
-			<div className="flex h-[min(70dvh,40rem)] min-h-0 flex-col gap-2.5">
+			<div className="flex h-[min(70dvh,40rem,var(--dialog-room))] min-h-0 flex-col gap-2.5">
 				<SearchFields
 					form={form}
 					onEdit={(p) => editSearch(threadId, p)}
@@ -295,7 +295,7 @@ export default function ContentSearchDialog({
 					role="listbox"
 					aria-label={t("contentSearch.results")}
 					aria-busy={loading || waiting}
-					className={`-mx-2 min-h-0 flex-1 overflow-y-auto overscroll-contain pb-[var(--kb-inset)] ${fresh || message ? "" : "opacity-50"}`}
+					className={`-mx-2 min-h-0 flex-1 overflow-y-auto overscroll-contain ${fresh || message ? "" : "opacity-50"}`}
 				>
 					{message ? (
 						<p
