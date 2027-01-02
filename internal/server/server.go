@@ -469,7 +469,7 @@ func (s *Server) init(ctx context.Context) error {
 	// s.Hub 在后面才构造，回调晚绑定
 	s.Boxes = boxes.New(boxes.Config{
 		Base: base, Box: box,
-		OwnerStopped: func(id string) { s.Threads.ReconcileOrbHeldAnswers(id) },
+		OwnerStopped: func(id string) { s.Threads.ReconcileOwnerStop(id) },
 		Changed: func() {
 			if s.Hub != nil {
 				s.Hub.BoxesChanged()

@@ -2254,6 +2254,26 @@ paths:
       responses:
         '204': { description: 已删除 }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/threads/{id}/recovery/stop:
+    parameters:
+      - { $ref: '#/components/parameters/ThreadIdPath' }
+    post:
+      tags: [threads]
+      operationId: stopThreadRecovery
+      summary: 停止这一次额度等待，不唤醒环境或中断已经发出的回合
+      description: 仅主人的网页会话和设备。代次或版本变化、已经发出或不再等待时返回 409 recovery_changed，刷新后再操作。
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/StopThreadRecoveryRequest' }
+      responses:
+        '204': { description: 已停止等待 }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/threads/{id}/entries:
     parameters:
       - { $ref: '#/components/parameters/ThreadIdPath' }
@@ -24651,6 +24671,12 @@ components:
         parentSubagentId:
           type: string
           description: 嵌套派发时派出它的子 agent 的 id；根上省略
+    StopThreadRecoveryRequest:
+      type: object
+      required: [id, revision]
+      properties:
+        id: { type: string, minLength: 1, description: 当前 Thread.recovery.id }
+        revision: { type: integer, format: int64, minimum: 1, description: 当前 Thread.recovery.revision }
     ThreadRecovery:
       type: object
       description: |

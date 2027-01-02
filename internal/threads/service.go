@@ -1518,10 +1518,10 @@ func (e *eventQueue) run(ctx context.Context, fn func(context.Context, OrbEvent)
 	}
 }
 
-// ReconcileOrbHeldAnswers 在主人停下 box 的事务提交后唤醒暂存回答的等待者；不依赖随后是否有实际停机事件。
-func (s *Service) ReconcileOrbHeldAnswers(orbID string) {
+// ReconcileOwnerStop 停机提交后唤醒暂存回答的等待者、刷新额度等待，不依赖随后是否有状态变化。
+func (s *Service) ReconcileOwnerStop(orbID string) {
 	h := s.heldAnswers.Load()
-	if h == nil {
+	if h == nil && s.cfg.RecoveryQuota == nil {
 		return
 	}
 	ids, err := s.st.Reader().ListThreadIDsByOrb(s.ctx, &orbID)
@@ -1530,7 +1530,12 @@ func (s *Service) ReconcileOrbHeldAnswers(orbID string) {
 		return
 	}
 	for _, id := range ids {
-		h.reconcile(id)
+		if h != nil {
+			h.reconcile(id)
+		}
+		if s.cfg.RecoveryQuota != nil {
+			s.Publish(s.ctx, id)
+		}
 	}
 }
 
@@ -1574,7 +1579,7 @@ func (s *Service) handleOrbEvent(ctx context.Context, ev OrbEvent) {
 		if !s.applyOrbState(ev.OrbID, ev.To, ev.Seq, maintenance) {
 			if ev.To == orbs.StateStopping {
 				// 状态已过时，停机事务写下的回答结局仍然有效。
-				s.ReconcileOrbHeldAnswers(ev.OrbID)
+				s.ReconcileOwnerStop(ev.OrbID)
 			}
 			slog.Debug("threads: 丢弃过时的 orb 状态事件", "orb", ev.OrbID, "to", ev.To, "seq", ev.Seq)
 			return

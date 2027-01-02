@@ -134,6 +134,9 @@ func (s *Server) PauseOrb(w http.ResponseWriter, r *http.Request, id apigen.OrbI
 		writeOrbErr(w, err)
 		return
 	}
+	if req.Mode == apigen.Stop && s.Threads != nil && s.Threads.Service != nil {
+		s.Threads.Service.ReconcileOwnerStop(id)
+	}
 	s.writeOrb(w, r, id, http.StatusAccepted)
 }
 

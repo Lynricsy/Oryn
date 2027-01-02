@@ -20,8 +20,10 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/api"
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/auth"
 	"github.com/Lynricsy/Oryn/internal/config"
 	"github.com/Lynricsy/Oryn/internal/coord"
+	"github.com/Lynricsy/Oryn/internal/quota"
 	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
@@ -50,12 +52,18 @@ type threadsEnv struct {
 
 func newThreadsEnv(t *testing.T) *threadsEnv {
 	t.Helper()
+	return newThreadsEnvWith(t, threads.Config{})
+}
+
+func newThreadsEnvWith(t *testing.T, threadCfg threads.Config) *threadsEnv {
+	t.Helper()
 	dir := t.TempDir()
 	st, err := store.Open(context.Background(), filepath.Join(dir, "data"))
 	require.NoError(t, err)
 	orbs, err := threadstest.NewOrbs(st, fakeomp(t), filepath.Join(dir, "orbs"), "FAKEOMP_DELAY_MS=5")
 	require.NoError(t, err)
-	svc := threads.New(threads.Config{DataDir: filepath.Join(dir, "data")}, st, orbs)
+	threadCfg.DataDir = filepath.Join(dir, "data")
+	svc := threads.New(threadCfg, st, orbs)
 	cfg := config.DefaultOrynd()
 	cfg.DataDir = filepath.Join(dir, "data")
 	s := &api.Server{Deps: api.Deps{Config: cfg, Store: st}}
@@ -99,6 +107,41 @@ func (e *threadsEnv) do(method, path string, body any) (int, []byte) {
 	defer resp.Body.Close()
 	b, _ := io.ReadAll(resp.Body)
 	return resp.StatusCode, b
+}
+
+func TestStopThreadRecovery(t *testing.T) {
+	e := newThreadsEnvWith(t, threads.Config{RecoveryQuota: quota.New(quota.Config{})})
+	router := api.NewRouter(&api.Server{Threads: &api.ThreadsDeps{Service: e.svc}})
+	const id = "T-0193a1b2-0000-7000-8000-00000000a004"
+	_, err := e.st.DB.Exec(`INSERT INTO threads(id,state_changed_at,session_dir,created_at,updated_at) VALUES (?,1,'t',1,1)`, id)
+	require.NoError(t, err)
+	_, err = e.st.DB.Exec(`INSERT INTO thread_recoveries(thread_id,id,revision,file,entry_id,provider,model,phase,reason,since,due_at)
+		VALUES (?,'r',2,'m','failed','lab','m','resuming','quota',1,2)`, id)
+	require.NoError(t, err)
+	stop := func(p auth.Principal, body string, want int) {
+		t.Helper()
+		req := httptest.NewRequestWithContext(auth.WithPrincipal(t.Context(), p), "POST", "/api/v1/threads/"+id+"/recovery/stop", bytes.NewBufferString(body))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		require.Equal(t, want, w.Code, w.Body.String())
+	}
+	device := auth.Principal{Kind: auth.KindDevice, ID: "dev_x"}
+	const valid = `{"id":"r","revision":2}`
+	stop(auth.Principal{Kind: auth.KindAssistant}, valid, 403)
+	stop(auth.Principal{Kind: auth.KindWeb, Recovery: true}, valid, 403)
+	stop(device, `{"id":"r"}`, 400)
+	stop(device, `{"id":"old","revision":2}`, 409)
+	stop(device, `{"id":"r","revision":1}`, 409)
+	stop(device, valid, 204)
+	stop(device, valid, 409)
+	_, err = e.st.DB.Exec(`INSERT INTO thread_recoveries(thread_id,id,revision,file,entry_id,provider,model,phase,reason,since,due_at,sent_at)
+		VALUES (?,'r2',3,'m','failed','lab','m','resuming','quota',1,2,2)`, id)
+	require.NoError(t, err)
+	stop(device, `{"id":"r2","revision":3}`, 409)
+	row, err := e.st.Reader().GetThreadRecovery(t.Context(), id)
+	require.NoError(t, err)
+	require.Equal(t, "r2", row.ID)
 }
 
 func TestThreadsAPI(t *testing.T) {

@@ -7874,6 +7874,12 @@ agent 工作时主人发的消息，默认先在旁边回答、不打断主任�
 - 接续前重新读取接收命令的进程状态，并等主会话文件追平。先落库后发送；控制面重启时已在跑的等结果，已出现活动的不会再投。确认静止、没有进展才允许同一键再补一次。补发仍无结果停在 `delivery_unknown`，不能把 `retried: true` 或 `idle` 当成功。上游已受理但没有记录可核对时，补发可能产生第二次请求费用。
 - `recovery.reason` 还可能是 `timeout`、`attempt_limit`、`manual_stop`、`archived`、`workspace_changed`、`budget`、`wake_failed`、`unsafe_retry`、`retry_refused` 或 `delivery_unknown`。`wakeReason` 只带分类，不带错误原文。
 
+### 停止等待与主人接管
+
+`POST /api/v1/threads/{id}/recovery/stop` 仅限主人网页会话和设备。按当前 `Thread.recovery` 传 `{id, revision}`，只在 `actions` 含 `stop_waiting` 时显示。成功返回 204，不启动环境；等待已换代、版本已变、已发出或已结束返回 409 `recovery_changed`，刷新后再决定。已发出的回合仍按原回合标识停止，旧卡不会中断新回合。
+
+发消息或插话在等暂存作答确认前就撤销旧等待，不改变作答先于消息的顺序。有效停止、手动重试、换模型或角色、回退或切分支也会撤销。归档（含标交付）和手动停机与撤销一起提交；取消归档、重新开机不恢复旧登记。闲置冻结和停机保留等待。
+
 ## 换人查
 
 一个线程做完后，由另一个模型在一次性的环境里检查，给出「没问题」或「要改」；要改的自动退回去改，再查，至多退回两次，还不过就停下来等主人定。实现在 `internal/crosscheck`。每条线程单独打开，缺省不开。

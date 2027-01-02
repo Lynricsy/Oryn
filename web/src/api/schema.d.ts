@@ -1835,6 +1835,28 @@ export interface paths {
         patch: operations["updateThread"];
         trace?: never;
     };
+    "/api/v1/threads/{id}/recovery/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 停止这一次额度等待，不唤醒环境或中断已经发出的回合
+         * @description 仅主人的网页会话和设备。代次或版本变化、已经发出或不再等待时返回 409 recovery_changed，刷新后再操作。
+         */
+        post: operations["stopThreadRecovery"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/threads/{id}/entries": {
         parameters: {
             query?: never;
@@ -19823,6 +19845,15 @@ export interface components {
             /** @description 嵌套派发时派出它的子 agent 的 id；根上省略 */
             parentSubagentId?: string;
         };
+        StopThreadRecoveryRequest: {
+            /** @description 当前 Thread.recovery.id */
+            id: string;
+            /**
+             * Format: int64
+             * @description 当前 Thread.recovery.revision
+             */
+            revision: number;
+        };
         /**
          * @description 工作线程当前的模型失败和恢复进度。等待不算完成、出错或等待主人作答。未启用或没有记录时整个字段省略。
          *     同一次失败以 id 标识，进度变化时 revision 增加。展示用的窗口名不可转交模型。
@@ -29631,6 +29662,31 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["Thread"];
                 };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    stopThreadRecovery: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StopThreadRecoveryRequest"];
+            };
+        };
+        responses: {
+            /** @description 已停止等待 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             default: components["responses"]["Error"];
         };

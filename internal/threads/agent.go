@@ -2597,6 +2597,17 @@ func (s *Service) command(ctx context.Context, threadID string, frame json.RawMe
 	if bound {
 		t.mu.Lock()
 		stop, err = s.admitStopLocked(ctx, t, stopTurn, stopTicket)
+		if err == nil {
+			err = s.takeOverRecoveryLocked(ctx, t)
+		}
+		t.mu.Unlock()
+		if err != nil {
+			return nil, err
+		}
+	} else if s.cfg.RecoveryQuota != nil && replacesRecovery(cmdType) {
+		// 在等暂存答案确认之前撤掉旧登记，不能让到点的自动重试越过已到达的消息。
+		t.mu.Lock()
+		err = s.takeOverRecoveryLocked(ctx, t)
 		t.mu.Unlock()
 		if err != nil {
 			return nil, err

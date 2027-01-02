@@ -122,6 +122,58 @@ func (w *recoveryWorker) checkInitialRecovery(ctx context.Context, t *thread, r 
 	return err
 }
 
+const CodeRecoveryChanged = "recovery_changed"
+
+// StopWaitingRecovery 只撤掉主人眼前还没写出的那一轮，不把旧卡当作对当前回合的停止。
+func (s *Service) StopWaitingRecovery(ctx context.Context, id string, req apigen.StopThreadRecoveryRequest) error {
+	if s.cfg.RecoveryQuota == nil {
+		return ErrNotFound
+	}
+	t, err := s.get(ctx, id)
+	if err != nil {
+		return err
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	n, err := s.st.Q.StopWaitingRecovery(ctx, db.StopWaitingRecoveryParams{ThreadID: id, ID: req.ID, Revision: req.Revision})
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return errf(CodeRecoveryChanged, "等待已变化或已发出，请刷新后操作；正在执行的回合请使用停止")
+	}
+	s.publish(ctx, id)
+	return nil
+}
+
+// 接管与自动写出共用线程锁。重发已受理消息、过期的停止以及只读查询不走这里。
+func (s *Service) takeOverRecoveryLocked(ctx context.Context, t *thread) error {
+	if s.cfg.RecoveryQuota == nil || t.kind != KindWork {
+		return nil
+	}
+	_, err := s.st.Reader().GetThreadRecovery(ctx, t.id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if err := s.st.Q.ForgetThreadRecovery(ctx, t.id); err != nil {
+		return err
+	}
+	s.publish(ctx, t.id)
+	return nil
+}
+
+func replacesRecovery(typ string) bool {
+	switch typ {
+	case "oryn_select_model", "set_model", "cycle_model", "set_model_role", "apply_model_preset", "clear_model_preset",
+		"retry", "switch_leaf", "navigate_tree", "clear_context", "fresh":
+		return true
+	}
+	return messageCommands[typ]
+}
+
 // 控制面内部推送没有 HTTP 主体；有主体的 REST 调用只向主人返回反代提供的展示文字。
 func (s *Service) showRecovery(ctx context.Context) bool {
 	if s.cfg.RecoveryQuota == nil {
@@ -144,6 +196,8 @@ func recoverySummary(r db.ThreadRecovery) *apigen.ThreadRecovery {
 		v.GroupID = new(ids.Hash(fmt.Sprintf("%s\x00%d\x00%s", r.Provider, deref(r.WindowMs), deref(r.WindowScope))))
 	}
 	switch {
+	case r.SentAt != nil && v.Phase == apigen.RecoveryResuming:
+		v.Actions = []apigen.ThreadRecoveryActions{}
 	case v.Phase != apigen.RecoveryStopped:
 		v.Actions = []apigen.ThreadRecoveryActions{apigen.RecoveryStopWaiting, apigen.RecoveryChangeRole}
 	case r.Reason == "signed_out":
