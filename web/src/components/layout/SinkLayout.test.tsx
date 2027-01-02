@@ -662,6 +662,30 @@ describe("iOS 根滚动模式", () => {
 		raf.mockRestore();
 	});
 
+	it("网页发起的收起途中手指按下：撤掉途中的动画，拖回打开位后不留标记", () => {
+		vi.useFakeTimers();
+		ns.engaged = true;
+		rootScroll(390);
+		mount();
+		act(() => uiStore.getState().setSidebar(true));
+		rootScroll(0);
+		fireEvent.scroll(window);
+		act(() => vi.advanceTimersByTime(200));
+		act(() => uiStore.getState().setSidebar(false));
+		act(() => vi.advanceTimersByTime(50));
+		rootScroll(200);
+		fireEvent.scroll(window);
+		expect(card()).toHaveAttribute("data-leaving", "");
+		fireEvent.touchStart(window, { touches: [{ identifier: 0 }] });
+		expect(card()).toHaveAttribute("data-leaving", "held");
+		fireEvent.touchCancel(window, { touches: [] });
+		rootScroll(0);
+		fireEvent.scroll(window);
+		act(() => vi.advanceTimersByTime(200));
+		expect(uiStore.getState().sidebarOpen).toBe(true);
+		expect(card()).not.toHaveAttribute("data-leaving");
+	});
+
 	it("减少动效：sidebarOpen 变真时请求原生一步落位（不带动画），网页自己不滚", () => {
 		vi.stubGlobal("matchMedia", (q: string) => ({
 			matches: q === "(prefers-reduced-motion: reduce)",

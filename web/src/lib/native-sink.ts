@@ -209,8 +209,10 @@ export function createSinkScroll(
 	let timer: number | null = null;
 	/** 本页请求的截止定时器：独立于静止定时器（后者每条 scroll 事件都重排，不能当期限用）。 */
 	let deadline: number | null = null;
-	/** 收起还在等画面：取消它。 */
+	/** 收起还在等画面或等抬手，没让原生起步：取消它。 */
 	let undraw: (() => void) | null = null;
+	/** 画好时手指正按着：抬手后再起步。 */
+	let ready: (() => void) | null = null;
 	const arm = (ms: number) => {
 		if (timer !== null) env.clearTimeout(timer);
 		timer = env.setTimeout(settle, ms);
@@ -220,6 +222,7 @@ export function createSinkScroll(
 		target = null;
 		undraw?.();
 		undraw = null;
+		ready = null;
 		if (deadline !== null) env.clearTimeout(deadline);
 		deadline = null;
 	};
@@ -259,9 +262,15 @@ export function createSinkScroll(
 			touching = down;
 			if (down) {
 				free = true;
-				drop();
-			} else
-				arm(taken && env.rest() === committed ? SINK_CANCEL_MS : SINK_REST_MS);
+				// 收起还没起步时只是点一下不算数，拖走了才作废（抬手时看）
+				if (!undraw) drop();
+				return;
+			}
+			if (undraw) {
+				if (taken || env.rest() !== "open") drop();
+				else ready?.();
+			}
+			arm(taken && env.rest() === committed ? SINK_CANCEL_MS : SINK_REST_MS);
 		},
 		request(to, smooth) {
 			// 已在目标位且已提交时不动；但有在途目标（另一端的动画还没起步或正在走）时照发，让原生停掉旧动画
@@ -271,11 +280,16 @@ export function createSinkScroll(
 			target = to;
 			const go = () => {
 				undraw = null;
+				ready = null;
 				deadline = env.setTimeout(expire, SINK_REQUEST_MS);
 				env.scrollTo(to, smooth);
 			};
 			// 不在打开位：页面已经露出来、画着了
-			if (to === "closed" && env.rest() === "open") undraw = env.drawn(go);
+			if (to === "closed" && env.rest() === "open")
+				undraw = env.drawn(() => {
+					if (touching) ready = go;
+					else go();
+				});
 			else go();
 			arm(SINK_REST_MS);
 		},

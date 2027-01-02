@@ -101,7 +101,7 @@ function marked(): boolean {
 
 /**
  * 原生模式：卡片离开关闭位而 store 还是关着（拖动、程序化开合途中）时带 `data-dragging`，显示边线与投影。
- * 由网页发起的收起途中带 `data-leaving`，到关闭位才撤：留住屏幕外的内容（见 index.css），画好（`afterPaint`）原生才起步。
+ * 由网页发起的收起途中带 `data-leaving`（手指按下后是 `held`），到关闭位或重新打开才撤：留住屏幕外的内容（见 index.css），画好（`afterPaint`）原生才起步。
  */
 function markMoving(card: HTMLElement, open: boolean) {
 	const rest = sinkRest(window);
@@ -355,8 +355,12 @@ export function SinkLayout({
 			markMoving(card, openRef.current);
 			s.scrolled();
 		};
-		const onTouch = (e: TouchEvent) =>
+		const onTouch = (e: TouchEvent) => {
+			// 手指要接管：撤掉途中的动画，不然侧栏会偏；左缘那一丝留着
+			if (e.type === "touchstart" && card.hasAttribute("data-leaving"))
+				card.setAttribute("data-leaving", "held");
 			s.touch(e.touches.length > 0, e.type === "touchcancel");
+		};
 		const onResize = () => jump(here());
 		const opts = { passive: true };
 		window.addEventListener("scroll", onScroll, opts);

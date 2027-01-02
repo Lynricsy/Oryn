@@ -423,12 +423,12 @@ body {
 /*
  * 侧栏开着时卡片在屏幕右边外面，WebKit 会丢掉屏幕外图层的内容；而滑动由原生先走，网页来不及重画，页面就会缺着字、没有底色地进来。
  * 左缘伸进屏幕 0.02px（看不出来）就不会丢；右侧单独成层的小块仍会丢，所以网页发起的收起再挂一个同样看不出来的位移动画，
- * 正在做位移动画的图层整棵都留着。手指拖动时不能挂：侧栏会偏到一边。
+ * 正在做位移动画的图层整棵都留着。手指拖动时不能挂，按下就撤（`held`）：侧栏会偏到一边。
  */
 :root[data-sink-native] .sink-card:is([data-open], [data-leaving]) {
 	translate: -0.02px 0;
 }
-:root[data-sink-native] .sink-card[data-leaving] {
+:root[data-sink-native] .sink-card[data-leaving=""] {
 	animation: sink-hold 10s linear infinite;
 }
 @keyframes sink-hold {

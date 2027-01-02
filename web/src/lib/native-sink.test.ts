@@ -267,16 +267,37 @@ describe("createSinkScroll", () => {
 		expect(commit.mock.calls).toEqual([["closed"]]);
 	});
 
-	it.each(["按下手指", "又要求打开", "卸载"])(
+	it.each(["手指拖走", "又要求打开", "卸载"])(
 		"T5b 收起还在等画面时%s：这次收起作废，不会晚到",
 		(how) => {
 			const { s, scrollTo, draw } = setup("open");
 			s.request("closed", true);
-			if (how === "按下手指") s.touch(true);
-			else if (how === "又要求打开") s.request("open", true);
+			if (how === "手指拖走") {
+				s.touch(true);
+				s.touch(false, true);
+			} else if (how === "又要求打开") s.request("open", true);
 			else s.dispose();
 			draw();
 			expect(scrollTo).not.toHaveBeenCalledWith("closed", expect.anything());
+		},
+	);
+
+	it.each(["按着时画好", "抬起后才画好"])(
+		"T5c 收起还在等画面时又点了一下（%s）：抬手后照常收起",
+		(when) => {
+			const { s, scrollTo, commit, scroll, draw } = setup("open");
+			s.request("closed", true);
+			s.touch(true);
+			if (when === "按着时画好") draw();
+			expect(scrollTo).not.toHaveBeenCalled();
+			s.touch(false);
+			draw();
+			expect(scrollTo.mock.calls).toEqual([["closed", true]]);
+			vi.advanceTimersByTime(SINK_REST_MS);
+			expect(commit).not.toHaveBeenCalled();
+			scroll("closed");
+			vi.advanceTimersByTime(SINK_REST_MS);
+			expect(commit.mock.calls).toEqual([["closed"]]);
 		},
 	);
 
