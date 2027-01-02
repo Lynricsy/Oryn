@@ -805,7 +805,11 @@ export function GitHubTriggers({ project }: { project: Project }): ReactNode {
 				}
 			>
 				{triggers.isPending && <Skeleton variant="rows" count={2} />}
-				<LoadError query={triggers} />
+				{triggers.error && (
+					<div className="pt-2">
+						<LoadError query={triggers} />
+					</div>
+				)}
 				{triggers.isSuccess && list.length === 0 && (
 					<EmptyLine>{t("github.triggers.empty")}</EmptyLine>
 				)}

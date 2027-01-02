@@ -51,7 +51,7 @@ export function ProjectAgentConfig({
 			</p>
 			<section
 				aria-label={t("projectsPage.agentConfig.title")}
-				className="min-h-64 flex-1 overflow-hidden rounded-xl border border-border bg-panel"
+				className="min-h-64 flex-1 overflow-hidden rounded-lg border border-border bg-panel"
 			>
 				<FileBrowser
 					sources={sources}

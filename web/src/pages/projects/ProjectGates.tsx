@@ -121,7 +121,11 @@ export function ProjectGatesCard({ project }: { project: Project }): ReactNode {
 				>
 					{toggle("push", t("github.gates.pushTip"))}
 					{toggle("pr", t("github.gates.prTip"))}
-					<ErrorText error={flip.error} />
+					{flip.error && (
+						<div className="pb-2">
+							<ErrorText error={flip.error} />
+						</div>
+					)}
 					<Reveal open={open}>
 						<SettingGroup title={t("github.gates.steps")}>
 							{command("fixCmd")}
