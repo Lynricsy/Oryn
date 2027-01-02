@@ -20,7 +20,9 @@ func BenchmarkThreadList(b *testing.B) {
 		INSERT INTO projects(id,name,shallow_clone,created_at,updated_at) VALUES('project','test',1,1,1);
 		WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<500)
 		INSERT INTO workspace_archives(id,orb_id,provider_id,type,purpose,state,started_at,ready_at,manifest)
-		SELECT 'a'||i,'o','p','m','reclaim','ready',1,2,zeroblob(4096) FROM n WHERE i%10<>0;
+		-- JSON 外壳占 23 字节，补足为 4096 字节的清单。
+		SELECT 'a'||i,'o','p','m','reclaim','ready',1,2,CAST(printf('{"version":2,"data":"%04073d"}',i) AS BLOB)
+		FROM n WHERE i%10<>0;
 		WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<500)
 		INSERT INTO threads(id,title,title_source,state,state_changed_at,session_dir,created_at,updated_at,kind,archived_at,workspace_archive_id,project_id)
 		SELECT 't'||i,'thread '||i,'auto','idle',1,'d',i,i,'work',CASE WHEN i%10<>0 THEN i END,
