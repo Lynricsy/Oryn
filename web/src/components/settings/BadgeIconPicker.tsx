@@ -15,16 +15,21 @@ export function BadgeIconPicker({
 	name,
 	icon,
 	onChange,
+	hideLabel = false,
 }: {
 	label: string;
 	name: string;
 	icon?: string;
 	onChange: (icon: string | undefined) => void;
+	/** 和名字并排时不另写标题 */
+	hideLabel?: boolean;
 }): ReactNode {
 	const { t } = useTranslation();
 	return (
 		<div className="flex flex-col gap-1.5">
-			<span className="font-[550] text-[13px] text-fg">{label}</span>
+			{!hideLabel && (
+				<span className="font-[550] text-[13px] text-fg">{label}</span>
+			)}
 			<GlyphPicker
 				value={icon}
 				featured={FEATURED}

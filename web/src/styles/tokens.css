@@ -17,6 +17,8 @@
 	--inset: oklch(0.962 0.006 var(--tint-h));
 	--hover: oklch(0.935 0.008 var(--tint-h));
 	--active: oklch(0.91 0.01 var(--tint-h));
+	/* 分段按钮选中的那格：深色里 --panel 和槽底几乎一样，取更亮的一级 */
+	--segment-on: var(--panel);
 	--line: oklch(0.905 0.008 var(--tint-h));
 	--line-strong: oklch(0.84 0.01 var(--tint-h));
 	/* 开关、复选框、单选框没选中时的边界：对纸面与桌面底色 ≥ 3:1（分隔线仍用上面两档） */
@@ -145,6 +147,7 @@ body:has(> .theme-dark) > #window-controls,
 	--inset: oklch(0.165 0.01 var(--tint-h));
 	--hover: oklch(0.255 0.014 var(--tint-h));
 	--active: oklch(0.29 0.015 var(--tint-h));
+	--segment-on: var(--active);
 	--line: oklch(0.28 0.012 var(--tint-h));
 	--line-strong: oklch(0.36 0.014 var(--tint-h));
 	--control-line: oklch(0.52 0.014 var(--tint-h));

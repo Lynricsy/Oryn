@@ -62,7 +62,7 @@ export function ReviewPanel({ threadId }: { threadId: string }): ReactNode {
 							type="button"
 							aria-pressed={c === shown}
 							onClick={() => uiStore.getState().setReviewCheck(threadId, c.id)}
-							className={`flex h-7 flex-1 items-center justify-center gap-1.5 rounded-full text-xs ${c === shown ? "bg-panel font-medium shadow-xs" : "text-muted hover:text-fg"}`}
+							className={`flex h-7 flex-1 items-center justify-center gap-1.5 rounded-full text-xs ${c === shown ? "bg-[var(--segment-on)] font-medium shadow-xs" : "text-muted hover:text-fg"}`}
 						>
 							{t("crosscheck.nth", { n: k + 1 })}
 							<Verdict check={c} />
