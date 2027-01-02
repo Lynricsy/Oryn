@@ -278,7 +278,7 @@ function Retired({ list }: { list: readonly Snapshot[] }): ReactNode {
 	const [open, setOpen] = useState(false);
 	const id = useId();
 	return (
-		<div className="border-border border-t pt-1">
+		<div className="pt-1">
 			<button
 				type="button"
 				aria-expanded={open}
@@ -407,8 +407,15 @@ export function EnvNowCard({
 				)
 			}
 		>
-			<div data-testid="env-now" className="flex flex-col">
-				<div className="-mx-3 grid grid-cols-3 divide-x divide-border border-border border-b pb-1">
+			<ErrorText error={clear.error} />
+			<LoadError query={orbList} />
+			<LoadError query={snaps} />
+			{/* 块与块之间只有一条线，少哪块都不会挨成两条 */}
+			<div
+				data-testid="env-now"
+				className="flex flex-col divide-y divide-border"
+			>
+				<div className="-mx-3 grid grid-cols-3 divide-x divide-border pb-1">
 					<Cell
 						testId="env-setup"
 						label={t("envNow.setup")}
@@ -482,14 +489,11 @@ export function EnvNowCard({
 				{run && !run.ok && run.error && (
 					<p
 						data-testid="env-setup-error"
-						className="break-words border-border border-b py-2 text-err text-xs"
+						className="break-words py-2 text-err text-xs"
 					>
 						{run.error}
 					</p>
 				)}
-				<ErrorText error={clear.error} />
-				<LoadError query={orbList} />
-				<LoadError query={snaps} />
 				{rows.length > 0 && (
 					<ul data-testid="env-rows">
 						{rows.map((r) => (

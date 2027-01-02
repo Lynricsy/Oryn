@@ -422,6 +422,14 @@ body {
 @utility pb-safe {
 	padding-bottom: var(--safe-bottom);
 }
+/* 贴在页面滚动区底边的条（sticky）：滚动区离屏幕底已经隔着安全区，没弹键盘时不再加；弹出后补到键盘上沿，两份不叠加 */
+@utility bottom-keyboard {
+	bottom: max(
+		0px,
+		var(--kb-inset) -
+		max(env(safe-area-inset-bottom, 0px), var(--host-safe-bottom))
+	);
+}
 @utility pl-safe {
 	padding-left: var(--safe-left);
 }

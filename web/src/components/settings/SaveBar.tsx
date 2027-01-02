@@ -1,17 +1,19 @@
 /**
- * 保存条：表单改过才从卡底浮出来，写明改了哪几项；卡比窗口长时贴着窗口底边（手机弹出键盘时贴着键盘）。
+ * 保存条：表单改过才从卡底浮出来，写明改了哪几项；卡比窗口长时贴着窗口底边（手机上让开屏幕底部的横条，弹出键盘时贴着键盘）。
  * 放在 `<form>` 里、作为卡内最后一块；「保存」是提交按钮。没存成时不收，原因写在条里。
  */
 import { type ReactNode, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
+import { reducedMotion } from "../../lib/motion";
 import { usePresence } from "../../lib/presence";
 import { Button, ErrorText } from "../ui/primitives";
 
-const LEAVE_MS = 180;
+/** 比收放的过渡（180ms）长一点：卸下时高度已经回到 0 */
+const LEAVE_MS = 210;
 
 /** 加在有保存条的 `<form>` 上：里面的控件滚进视野时，底下给保存条（和手机键盘）留出位置。 */
 export const SAVE_BAR_ROOM =
-	"[&_:is(input,textarea,button)]:scroll-mb-[calc(5.5rem+var(--kb-inset))]";
+	"[&_:is(input,textarea,button)]:scroll-mb-[calc(5.5rem+max(var(--safe-bottom),var(--kb-inset)))]";
 
 export function SaveBar({
 	open,
@@ -49,7 +51,10 @@ export function SaveBar({
 				at !== document.body &&
 				bar.current?.closest("form")?.contains(at)
 			)
-				at.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
+				at.scrollIntoView?.({
+					block: "nearest",
+					behavior: reducedMotion() ? "auto" : "smooth",
+				});
 		}, LEAVE_MS);
 		return () => clearTimeout(timer);
 	}, [open]);
@@ -59,42 +64,44 @@ export function SaveBar({
 			ref={bar}
 			data-testid="save-bar"
 			inert={!open}
-			className={`sticky bottom-[var(--kb-inset)] z-10 -mx-3 -mb-3 grid transition-[grid-template-rows,opacity,translate] duration-180 ease-out motion-reduce:transition-none ${shown ? "grid-rows-[1fr]" : "translate-y-2 grid-rows-[0fr] opacity-0"}`}
+			className={`sticky bottom-keyboard z-10 -mx-3 grid transition-[grid-template-rows,margin-bottom,opacity,translate] duration-180 ease-out motion-reduce:transition-none ${shown ? "-mb-3 grid-rows-[1fr]" : "mb-0 translate-y-2 grid-rows-[0fr] opacity-0"}`}
 		>
-			{/* 收放时要裁；铺到卡边，阴影不会在卡里面被切出一道线 */}
-			<div className="min-h-0 overflow-hidden px-3 pt-3 pb-3">
-				<div className="flex flex-col gap-2 rounded-lg border border-border bg-raised py-2 pr-2 pl-3.5 shadow-md">
-					<div className="flex items-center gap-2.5">
-						<span
-							aria-hidden
-							className="size-2 shrink-0 rounded-full bg-warn"
-						/>
-						<div
-							role="status"
-							className="flex min-w-0 flex-1 flex-col sm:flex-row sm:items-baseline sm:gap-2"
-						>
-							<span className="shrink-0 font-medium text-sm">
-								{t("saveBar.unsaved")}
-							</span>
+			{/* 收放时要裁；浮出后铺到卡边，阴影不会在卡里面被切出一道线。留白放在再里面一层，高度才能从 0 起 */}
+			<div className="min-h-0 overflow-hidden">
+				<div className="p-3">
+					<div className="flex flex-col gap-2 rounded-lg border border-border bg-raised py-2 pr-2 pl-3.5 shadow-md">
+						<div className="flex items-center gap-2.5">
 							<span
-								className={`min-w-0 text-xs ${blocked ? "text-err" : "text-muted"}`}
+								aria-hidden
+								className="size-2 shrink-0 rounded-full bg-warn"
+							/>
+							<div
+								role="status"
+								className="flex min-w-0 flex-1 flex-col sm:flex-row sm:items-baseline sm:gap-2"
 							>
-								{blocked ?? last.current.join(t("saveBar.separator"))}
-							</span>
+								<span className="shrink-0 font-medium text-sm">
+									{t("saveBar.unsaved")}
+								</span>
+								<span
+									className={`min-w-0 text-xs ${blocked ? "text-err" : "text-muted"}`}
+								>
+									{blocked ?? last.current.join(t("saveBar.separator"))}
+								</span>
+							</div>
+							<Button variant="ghost" disabled={busy} onClick={onReset}>
+								{t("saveBar.reset")}
+							</Button>
+							<Button
+								type="submit"
+								variant="primary"
+								busy={busy}
+								disabled={disabled || !!blocked}
+							>
+								{t("common.save")}
+							</Button>
 						</div>
-						<Button variant="ghost" disabled={busy} onClick={onReset}>
-							{t("saveBar.reset")}
-						</Button>
-						<Button
-							type="submit"
-							variant="primary"
-							busy={busy}
-							disabled={disabled || !!blocked}
-						>
-							{t("common.save")}
-						</Button>
+						<ErrorText error={error} />
 					</div>
-					<ErrorText error={error} />
 				</div>
 			</div>
 		</div>

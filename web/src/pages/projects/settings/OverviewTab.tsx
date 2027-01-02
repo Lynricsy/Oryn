@@ -10,6 +10,7 @@ import { useNavigate } from "react-router";
 import { api, type Project, unwrap } from "../../../api/client";
 import { qk } from "../../../api/queries";
 import { useRepoStatus } from "../../../api/repo-queries";
+import { useGrowingInput } from "../../../components/composer/useGrowingInput";
 import { BadgeIconPicker } from "../../../components/settings/BadgeIconPicker";
 import { SettingRow } from "../../../components/settings/SettingRow";
 import { useAsync } from "../../../components/settings/useAsync";
@@ -271,6 +272,10 @@ function RepoRow({
 
 const SIGNATURES = ["global", "own"] as const;
 
+/** 介绍框靠 `field-sizing` 随内容长高；不认它的 Safari（26.2 之前）按内容量高。 */
+const CSS_GROWS =
+	globalThis.CSS?.supports?.("field-sizing", "content") ?? false;
+
 /** 图标在左，名称与介绍在右。 */
 function IdentityFields({
 	f,
@@ -280,6 +285,8 @@ function IdentityFields({
 	set: SetField;
 }): ReactNode {
 	const { t } = useTranslation();
+	const about = useRef<HTMLTextAreaElement>(null);
+	useGrowingInput(about, f.description ?? "", CSS_GROWS);
 	return (
 		<div className="flex items-start gap-2 pb-3">
 			<BadgeIconPicker
@@ -298,6 +305,7 @@ function IdentityFields({
 					onChange={(e) => set("name", e.target.value)}
 				/>
 				<TextArea
+					ref={about}
 					mono={false}
 					rows={1}
 					maxLength={200}
