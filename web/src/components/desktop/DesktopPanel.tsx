@@ -26,7 +26,7 @@
  * 桌面 → 本机只在弹层里点「复制到本机」时写入。不读、不写本机剪贴板的任何自动同步。
  * 舞台上的 Ctrl/⌘+V 总是在桌面里粘贴，但只在本机剪贴板的文字比上次粘贴时变了才先发过去：
  * 不然桌面里复制的内容、弹层刚发过去的文字，一按 Ctrl+V 就被本机剪贴板里的旧内容覆盖；本机剪贴板没有文字时也照常粘贴。
- * 新版桌面同屏重连沿用记录，避免旧文字覆盖桌面刚复制的图片。换屏或旧版桌面重连则重新记。
+ * 同一显示实例重连沿用记录，避免旧文字覆盖桌面刚复制的图片。显示重建、换屏或旧版重连则重新记。
  * 弹层「发送到桌面」之后的那一次 Ctrl/⌘+V 只记下本机剪贴板、不发送，粘贴的是弹层里的文字。
  *
  * 软键盘打开时临时按「适应」缩放，远端分辨率不随键盘高度抖动。
@@ -642,10 +642,11 @@ function DesktopView({
 			el,
 			orb.id,
 			{
-				onManagedClipboard: () => {
-					if (!alive) return;
-					managedScreen.current = frameKey;
-					if (previous === frameKey) localClip.current = previousClip;
+				onManagedClipboard: (displayId) => {
+					if (!alive || !displayId) return;
+					managedScreen.current = `${frameKey}/${displayId}`;
+					if (previous === managedScreen.current)
+						localClip.current = previousClip;
 				},
 				onStatus: (st, code) => {
 					if (!alive) return;
@@ -838,12 +839,22 @@ function DesktopView({
 		const onBeforePaste = (e: Event) => {
 			if (forDesktop(e)) e.preventDefault();
 		};
-		const onPaste = (e: ClipboardEvent) => {
+		const onPaste = async (e: ClipboardEvent) => {
 			if (!forDesktop(e)) return;
 			const text = e.clipboardData?.getData("text/plain") ?? "";
 			e.preventDefault();
 			const s = sessionRef.current;
 			if (!s) return;
+			let key = pasteKey;
+			pasteKey = "none";
+			// 刚打完字时，剪贴板还装着临时文字。归还和粘贴按键走同一条有序流。
+			const pending = managedScreen.current && typer.finish();
+			if (pending) {
+				await pending;
+				if (s !== sessionRef.current || !prefs.current.control) return;
+				// 等待期间修饰键可能已经松开，补发完整的 Ctrl+V。
+				if (key === "ctrl") key = "none";
+			}
 			const clip = localClip.current;
 			if (clip.hold) clip.hold = false;
 			else if (text && text !== clip.seen) {
@@ -854,8 +865,6 @@ function DesktopView({
 			clip.seen = text;
 			// Ctrl+V：远端已按着 Ctrl，补发 V 完成粘贴；
 			// ⌘+V：⌘ 在远端是 Alt，先松开它再按 Ctrl+V；没有快捷键：完整按一次 Ctrl+V
-			const key = pasteKey;
-			pasteKey = "none";
 			if (key === "ctrl") {
 				s.sendKey(keysymOf("v"));
 				return;

@@ -182,7 +182,7 @@ func TestDeskClipboard(t *testing.T) {
 		require.Len(t, read("TIMESTAMP"), 4)
 		require.Equal(t, "café汉字", string(read("UTF8_STRING")))
 	})
-	for _, mode := range []string{"拒绝某个格式", "文字取完后挂起", "完全无应答"} {
+	for _, mode := range []string{"拒绝某个格式", "文字取完后挂起", "完全无应答", "格式名无效"} {
 		t.Run(mode, func(t *testing.T) {
 			x, err := newSelection(sock)
 			require.NoError(t, err)
@@ -205,6 +205,9 @@ func TestDeskClipboard(t *testing.T) {
 					case x.targets:
 						var b [8]byte
 						xgb.Put32(b[:], uint32(html))
+						if mode == "格式名无效" {
+							xgb.Put32(b[:], 0xffffffff)
+						}
 						xgb.Put32(b[4:], uint32(text))
 						xproto.ChangeProperty(x.c, 0, r.Requestor, r.Property, xproto.AtomAtom, 32, 2, b[:])
 					case text:
@@ -242,6 +245,51 @@ func TestDeskClipboard(t *testing.T) {
 			require.Eventually(t, func() bool { return string(read("UTF8_STRING")) == "café中文\n换行" }, time.Second, 10*time.Millisecond)
 			require.Contains(t, logs.String(), "using VNC")
 			require.NotContains(t, logs.String(), "café")
+		})
+	})
+	t.Run("原窗口重新复制后归还不拦住后续输入", func(t *testing.T) {
+		x, err := newSelection(sock)
+		require.NoError(t, err)
+		defer x.c.Close()
+		require.NoError(t, x.conn.SetDeadline(time.Time{}))
+		text := x.atom("UTF8_STRING")
+		require.NoError(t, xproto.SetSelectionOwnerChecked(x.c, x.win, x.clipboard, 0).Check())
+		go func() {
+			content := "before"
+			for {
+				e, _ := x.c.WaitForEvent()
+				if e == nil {
+					return
+				}
+				if _, ok := e.(xproto.SelectionClearEvent); ok {
+					content = "new"
+					continue
+				}
+				r, ok := e.(xproto.SelectionRequestEvent)
+				if !ok {
+					continue
+				}
+				n := xproto.SelectionNotifyEvent{Time: r.Time, Requestor: r.Requestor, Selection: r.Selection, Target: r.Target, Property: r.Property}
+				switch r.Target {
+				case x.targets:
+					var b [4]byte
+					xgb.Put32(b[:], uint32(text))
+					xproto.ChangeProperty(x.c, 0, r.Requestor, r.Property, xproto.AtomAtom, 32, 1, b[:])
+				case text:
+					xproto.ChangeProperty(x.c, 0, r.Requestor, r.Property, text, 8, uint32(len(content)), []byte(content))
+				default:
+					n.Property = 0
+				}
+				xproto.SendEvent(x.c, false, r.Requestor, 0, string(n.Bytes()))
+			}
+		}()
+		run(func(in *deskInput) {
+			borrow(in)
+			require.NoError(t, xproto.SetSelectionOwnerChecked(x.c, x.win, x.clipboard, 0).Check())
+			start := time.Now()
+			require.NoError(t, in.command([]byte("restore")))
+			require.Less(t, time.Since(start), 200*time.Millisecond)
+			require.Equal(t, "new", string(read("UTF8_STRING")))
 		})
 	})
 	t.Run("已写通知但服务器尚未处理就关流", func(t *testing.T) {

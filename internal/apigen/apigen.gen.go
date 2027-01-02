@@ -18260,9 +18260,12 @@ type LinkDeskReply struct {
 	Clipboard *bool `json:"clipboard,omitempty"`
 
 	// Code `ok=false` 时：`display_unavailable`（显示未就绪）、`failed`（连 Xvnc 的 socket 失败，5s）、`screen_unavailable`（M45：屏幕 id 不合法或拉起失败）
-	Code    *string `json:"code,omitempty"`
-	Message *string `json:"message,omitempty"`
-	Ok      bool    `json:"ok"`
+	Code *string `json:"code,omitempty"`
+
+	// DisplayID 剪贴板协商时返回的显示实例标识，每次重建 Xvnc 后改变。
+	DisplayID *string `json:"displayId,omitempty"`
+	Message   *string `json:"message,omitempty"`
+	Ok        bool    `json:"ok"`
 }
 
 // LinkDesktopScreen 一块屏的状态（M45，`desktop.state` 的 `screens[]` 与本机 API `/desktop/screens*`）；字段含义同 `LinkCtlDesktopStateParams` 顶层同名字段

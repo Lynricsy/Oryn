@@ -22,7 +22,7 @@ func TestDesktopWSClipboard(t *testing.T) {
 	kind, data, err := c.Read(w.ctx)
 	require.NoError(t, err)
 	require.Equal(t, websocket.MessageText, kind)
-	require.Equal(t, "clipboard=1", string(data))
+	require.Equal(t, "clipboard=1:display-a", string(data))
 	require.NoError(t, c.Write(w.ctx, websocket.MessageText, []byte("save")))
 	require.NoError(t, c.Write(w.ctx, websocket.MessageBinary, []byte{6, 0}))
 	got := make([]byte, 14)

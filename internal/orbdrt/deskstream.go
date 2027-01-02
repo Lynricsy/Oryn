@@ -58,6 +58,9 @@ func (r *Runtime) serveDesk(st *link.Stream) {
 	reply := apigen.LinkDeskReply{Ok: true}
 	if st.Header.Clipboard {
 		reply.Clipboard = new(true)
+		d.mu.Lock()
+		reply.DisplayID = new(d.displayID)
+		d.mu.Unlock()
 		conn = &deskInput{Conn: conn, desk: d, sock: d.xSocket()}
 	}
 	if !r.writeReplyLine(st, reply) {

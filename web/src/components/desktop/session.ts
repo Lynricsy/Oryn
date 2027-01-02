@@ -84,7 +84,7 @@ function watchTaken({ messages }: RfbMessages) {
 }
 
 export interface DesktopHandlers {
-	onManagedClipboard?(): void;
+	onManagedClipboard?(displayId: string): void;
 	onStatus(s: DesktopStatus, closeCode?: number): void;
 	onClipboard(text: string): void;
 	/** 远端分辨率：连上时一次，之后每次变化 */
@@ -167,10 +167,11 @@ export function openDesktopSession(
 			ws.addEventListener(
 				"message",
 				(e) => {
-					if (e.data === "clipboard=1") {
+					const prefix = "clipboard=1:";
+					if (typeof e.data === "string" && e.data.startsWith(prefix)) {
 						e.stopImmediatePropagation();
 						managed = true;
-						h.onManagedClipboard?.();
+						h.onManagedClipboard?.(e.data.slice(prefix.length));
 					}
 				},
 				{ once: true },

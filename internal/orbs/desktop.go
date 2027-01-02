@@ -360,6 +360,7 @@ func (s *Service) SendProfileMode(ctx context.Context, orbID string, p apigen.Li
 type DeskConn struct {
 	net.Conn
 	Clipboard bool
+	DisplayID string
 }
 
 // DialDesk 在 orb 当前 link 上打开一条对接 screen 这块屏（空 = main）的 desk 流，读出 orbd 的应答行后返回该流。
@@ -427,7 +428,11 @@ func (s *Service) DialDesk(ctx context.Context, orbID, screen string, clipboard 
 		return nil, e
 	}
 	_ = st.SetReadDeadline(time.Time{})
-	return &DeskConn{Conn: st, Clipboard: clipboard && rep.Clipboard != nil && *rep.Clipboard}, nil
+	conn := &DeskConn{Conn: st, Clipboard: clipboard && rep.Clipboard != nil && *rep.Clipboard}
+	if conn.Clipboard && rep.DisplayID != nil {
+		conn.DisplayID = *rep.DisplayID
+	}
+	return conn, nil
 }
 
 // HolderView 返回使用 Profile 的 orb 的展示形态：线程（按创建时间）、代表线程（最早创建）及其标题、开始使用的时间。

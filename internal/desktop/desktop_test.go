@@ -283,7 +283,7 @@ func (f *fakeOrbs) DialDesk(_ context.Context, orbID, screen string, clipboard b
 	a, b := net.Pipe()
 	if peer != nil {
 		peer <- b
-		return &orbs.DeskConn{Conn: a, Clipboard: clipboard}, nil
+		return &orbs.DeskConn{Conn: a, Clipboard: clipboard, DisplayID: "display-a"}, nil
 	}
 	go func() {
 		defer b.Close()

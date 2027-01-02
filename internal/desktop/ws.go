@@ -135,7 +135,7 @@ func (s *Service) serveWS(w http.ResponseWriter, r *http.Request) {
 	defer stop()
 	if desk.Clipboard {
 		wctx, stop := context.WithTimeout(c.ctx, wsWriteTimeout)
-		err := c.ws.Write(wctx, websocket.MessageText, []byte("clipboard=1"))
+		err := c.ws.Write(wctx, websocket.MessageText, []byte("clipboard=1:"+desk.DisplayID))
 		stop()
 		if err != nil {
 			return

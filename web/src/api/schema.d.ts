@@ -24932,6 +24932,8 @@ export interface components {
         LinkDeskReply: {
             ok: boolean;
             clipboard?: boolean;
+            /** @description 剪贴板协商时返回的显示实例标识，每次重建 Xvnc 后改变。 */
+            displayId?: string;
             /** @description `ok=false` 时：`display_unavailable`（显示未就绪）、`failed`（连 Xvnc 的 socket 失败，5s）、`screen_unavailable`（M45：屏幕 id 不合法或拉起失败） */
             code?: string;
             message?: string;

@@ -201,6 +201,10 @@ func (x *selection) snapshot(d *desktop, l *clipLoan) {
 		seen[a] = true
 		r, err := xproto.GetAtomName(x.c, a).Reply()
 		if err != nil {
+			if _, badAtom := errors.AsType[xproto.AtomError](err); badAtom {
+				continue
+			}
+			l.fallback = true
 			return
 		}
 		switch strings.ToLower(r.Name) {

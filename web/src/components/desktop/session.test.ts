@@ -195,7 +195,9 @@ describe("openDesktopSession", () => {
 
 	it("新版桌面先备份再借用，归还时不拿网页缓存的纯文本覆盖桌面", async () => {
 		const { s, rfb, ws } = await connected();
-		ws.dispatchEvent(new MessageEvent("message", { data: "clipboard=1" }));
+		ws.dispatchEvent(
+			new MessageEvent("message", { data: "clipboard=1:display-a" }),
+		);
 		rfb.dispatchEvent(new CustomEvent("connect"));
 		const taken = s.offer("你好", "原文");
 		expect(ws.send).toHaveBeenCalledWith("save:原文");

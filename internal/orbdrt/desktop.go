@@ -3,6 +3,7 @@ package orbdrt
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -106,6 +107,7 @@ type desktop struct {
 	// display 是这块屏的 X 显示（main 恒为 :1；其余屏每次从 park 拉起时重新分配）。
 	display      string
 	displayReady bool
+	displayID    string // 每次 Xvnc 启动都不同，包括 orbd 自己重启的情况
 	xvncPid      int
 	browser      apigen.OrbBrowserStatus
 	proc         *browserProc
@@ -692,6 +694,7 @@ func (d *desktop) runDisplayOnce(ctx context.Context) {
 	d.setBackground(ctx, env)
 	d.mu.Lock()
 	d.displayGen++
+	d.displayID = rand.Text()
 	d.mu.Unlock()
 	d.setDisplayReady(true)
 	d.maybeResume()

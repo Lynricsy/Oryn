@@ -1228,7 +1228,7 @@ describe("DesktopPanel 剪贴板", () => {
 		const connect = () => {
 			const s = last();
 			act(() => {
-				s.h.onManagedClipboard?.();
+				s.h.onManagedClipboard?.("display-a");
 				s.h.onStatus("connected");
 			});
 			return s;
@@ -1246,6 +1246,57 @@ describe("DesktopPanel 剪贴板", () => {
 		expect(second.sendKey.mock.calls).toEqual([[0x76]]);
 		paste(second.canvas, "本机 B");
 		expect(second.paste).toHaveBeenCalledWith("本机 B");
+	});
+
+	it("显示重建后，同屏本机文字没变也要重新发送", () => {
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+		const { threadId } = setup(READY);
+		mount(threadId);
+		const first = last();
+		act(() => {
+			first.h.onManagedClipboard?.("display-a");
+			first.h.onStatus("connected");
+		});
+		paste(first.canvas, "本机 A");
+		act(() => first.h.onStatus("closed", 1006));
+		act(() => vi.advanceTimersByTime(RETRY_MS[0]));
+		const second = last();
+		act(() => {
+			second.h.onManagedClipboard?.("display-b");
+			second.h.onStatus("connected");
+		});
+		fireEvent.keyDown(second.canvas, { key: "v", code: "KeyV", ctrlKey: true });
+		paste(second.canvas, "本机 A");
+		expect(second.paste.mock.calls).toEqual([["本机 A"]]);
+		expect(second.sendKey.mock.calls).toEqual([[0x76]]);
+	});
+
+	it("刚打完汉字就按 Ctrl+V：先归还，再发 V，不重贴汉字", async () => {
+		touch();
+		uiStore.setState({ panelMax: true });
+		const { threadId } = setup(READY);
+		mount(threadId);
+		const s = last();
+		act(() => {
+			s.h.onManagedClipboard?.("display-a");
+			s.h.onStatus("connected");
+		});
+		paste(s.canvas, "本机 A");
+		act(() => s.h.onClipboard("桌面 B"));
+		fireEvent.click(screen.getByTestId("desktop-keyboard"));
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+		fireEvent.compositionEnd(screen.getByTestId("desktop-kb-input"), {
+			data: "你好",
+		});
+		await act(() => vi.advanceTimersByTimeAsync(100));
+		expect(s.offer).toHaveBeenCalled();
+		s.paste.mockClear();
+		s.sendKey.mockClear();
+		fireEvent.keyDown(s.canvas, { key: "v", code: "KeyV", ctrlKey: true });
+		paste(s.canvas, "本机 A");
+		expect(s.paste.mock.calls).toEqual([["桌面 B", true]]);
+		expect(s.sendKey.mock.calls).toEqual([[0x76]]);
+		expect(s.paste).toHaveBeenCalledBefore(s.sendKey);
 	});
 
 	it("仅观看时不截获 Ctrl+V，也不发送粘贴内容", () => {

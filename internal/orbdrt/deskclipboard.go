@@ -86,33 +86,33 @@ func (in *deskInput) finish() {
 	d.clipMu.Lock()
 	defer d.clipMu.Unlock()
 	if d.loan != nil && d.loan.in == in {
-		d.endLoan(true)
+		d.restoreLoan(true)
 	}
 }
 
-func (d *desktop) endLoan(restore bool) {
+func (d *desktop) forgetLoan() {
+	if d.loan != nil {
+		d.loan.timer.Stop()
+		d.loan = nil
+	}
+}
+
+func (d *desktop) restoreLoan(disconnecting bool) {
 	l := d.loan
-	if l == nil {
-		return
-	}
-	d.loan = nil
-	l.timer.Stop()
-	if !restore {
-		return
-	}
+	d.forgetLoan()
 	x, err := newSelection(l.in.sock)
 	if err != nil {
 		return
 	}
 	// RFB 和 X11 是两条 socket。写完通知紧接着断开时，Xvnc 可能还没处理；
-	// 只在仍是原持有者时等待。新复制、主动清空或达到 X 的截止时间就退出。
-	for {
+	// 只在断线且仍是原持有者时等待。正常归还不能因原窗口再次复制而阻塞输入。
+	for disconnecting && l.original != 0 {
 		owner, err := xproto.GetSelectionOwner(x.c, x.clipboard).Reply()
 		if err != nil || (owner.Owner != l.original && uint32(owner.Owner)&^x.mask != 0) {
 			x.c.Close()
 			return
 		}
-		if owner.Owner != l.original || l.original == 0 {
+		if owner.Owner != l.original {
 			break
 		}
 		time.Sleep(2 * time.Millisecond)
@@ -135,12 +135,12 @@ func (in *deskInput) command(cmd []byte) error {
 	switch {
 	case bytes.Equal(cmd, []byte("restore")):
 		if l := d.loan; l != nil && l.in == in {
-			d.endLoan(true)
+			d.restoreLoan(false)
 		}
 	case bytes.Equal(cmd, []byte("forget")):
-		d.endLoan(false)
+		d.forgetLoan()
 	case bytes.HasPrefix(cmd, []byte("put:")):
-		d.endLoan(false)
+		d.forgetLoan()
 		x, err := newSelection(in.sock)
 		if err == nil {
 			data := clipData{}
@@ -160,7 +160,7 @@ func (in *deskInput) command(cmd []byte) error {
 		defer x.c.Close()
 		l := d.loan
 		if l != nil && !x.vncOwns() {
-			d.endLoan(false)
+			d.forgetLoan()
 			l = nil
 		}
 		if l == nil {
@@ -181,7 +181,7 @@ func (in *deskInput) command(cmd []byte) error {
 			d.clipMu.Lock()
 			defer d.clipMu.Unlock()
 			if d.loan == l && l.timer == timer {
-				d.endLoan(true)
+				d.restoreLoan(false)
 			}
 		})
 		l.timer = timer
