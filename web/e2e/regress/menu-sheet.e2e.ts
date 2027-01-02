@@ -160,7 +160,7 @@ test("从面板去别的页，返回一次就回来", async ({ page }) => {
 for (const [key, title] of [
 	["rename", "改名"],
 	["labels", "标签"],
-	["delete", /^删除线程/],
+	["delete", "删除这条线程？"],
 ] as const)
 	test(`从面板点「${key}」开的对话框，不会被面板收掉时退的那步历史带走`, async ({
 		page,

@@ -126,14 +126,19 @@ test("剪贴板里写了没发：返回和往下拖都先问，取消后字还�
 	await page.getByRole("dialog").getByRole("button", { name: "返回" }).click();
 	await ask.getByRole("button", { name: "取消" }).click();
 	await expect(box).toHaveValue("一段要发到桌面的字");
+	const cdp = await page.context().newCDPSession(page);
+	const touch = (
+		type: "touchStart" | "touchMove" | "touchEnd",
+		touchPoints: { x: number; y: number }[],
+	) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints });
 	const pull = async () => {
 		const head = await page.locator(".fs-head").boundingBox();
 		if (!head) throw new Error("没有标题");
 		const x = head.x + head.width / 2;
-		await page.mouse.move(x, head.y + 10);
-		await page.mouse.down();
-		await page.mouse.move(x, head.y + 130, { steps: 6 });
-		await page.mouse.up();
+		await touch("touchStart", [{ x, y: head.y + 10 }]);
+		for (let i = 1; i <= 8; i++)
+			await touch("touchMove", [{ x, y: head.y + 10 + i * 18 }]);
+		await touch("touchEnd", []);
 	};
 	await pull();
 	await ask.getByRole("button", { name: "取消" }).click();

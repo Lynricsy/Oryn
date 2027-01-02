@@ -1,5 +1,5 @@
 /**
- * `confirmAction` 的宿主：用通用 Dialog 渲染当前确认请求。标题是问句、可换行；正文是后果说明；
+ * `confirmAction` 的宿主：用通用 Dialog 渲染当前确认请求。标题是问句、可换行；有图时图在标题下面；正文是后果说明；
  * 页脚「取消」与动作按钮，初始焦点在「取消」（误按 Enter 不会执行删除这类操作）。
  */
 import type { ReactNode } from "react";
@@ -16,11 +16,19 @@ export function ConfirmHost(): ReactNode {
 			open={pending !== null}
 			onClose={() => settleConfirm(false)}
 			title={pending?.title ?? ""}
+			header={
+				pending?.art && (
+					<h2 className="pt-0.5 font-semibold text-base text-fg tracking-tight">
+						{pending.art.title}
+					</h2>
+				)
+			}
+			confirm
 			wrapTitle
 			footer={
 				<>
 					<Button
-						variant="ghost"
+						variant="secondary"
 						data-testid="confirm-cancel"
 						autoFocus
 						onClick={() => settleConfirm(false)}
@@ -37,8 +45,11 @@ export function ConfirmHost(): ReactNode {
 				</>
 			}
 		>
+			{pending?.art && <div className="mb-3">{pending.art.picture}</div>}
 			{pending?.body && (
-				<p className="whitespace-pre-line text-muted text-sm">{pending.body}</p>
+				<p className="whitespace-pre-line text-pretty text-muted text-sm">
+					{pending.body}
+				</p>
 			)}
 		</Dialog>
 	);
