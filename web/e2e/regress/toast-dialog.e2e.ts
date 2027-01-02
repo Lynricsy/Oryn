@@ -215,3 +215,32 @@ for (const [name, path] of [
 		await page.waitForTimeout(300);
 		expect((await head()).covered).toEqual([]);
 	});
+
+for (const [path, ready] of [
+	["/inbox", "[data-inbox-summary]"],
+	["/assistant", "[data-tall-header]"],
+] as const)
+	test(`放在「页头下面」时真的在页头下面（${path}）`, async ({ page }) => {
+		await page.goto(path);
+		await expect(page.locator(ready).first()).toBeVisible();
+		await notify(page, "ntf_under");
+		await expect(toast(page)).toBeVisible();
+		const gap = await page.evaluate(() => {
+			const layer = document.querySelector<HTMLElement>(
+				"#toast-layer-notify section",
+			);
+			if (!layer) throw new Error("没有通知层");
+			layer.dataset.at = "under";
+			const heads = [...document.querySelectorAll("header")]
+				.map((h) => h.getBoundingClientRect())
+				.filter(
+					(r) => r.width > 200 && r.top >= 0 && r.top < 20 && r.height > 0,
+				);
+			return (
+				layer.getBoundingClientRect().top -
+				Math.max(...heads.map((r) => r.bottom))
+			);
+		});
+		expect(gap).toBeGreaterThanOrEqual(0);
+		expect(gap).toBeLessThan(24);
+	});
