@@ -328,7 +328,7 @@ function Preview({
 }): ReactNode {
 	const source = useMemo(() => libraryFileSource(file), [file]);
 	return (
-		<div className="-mx-5 h-[60dvh] min-h-72 border-border border-y">
+		<div className="-mx-(--dialog-x) h-[60dvh] min-h-72 border-border border-y">
 			<FileViewer
 				source={source}
 				path={file.name}

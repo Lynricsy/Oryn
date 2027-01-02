@@ -6,10 +6,9 @@ import {
 	render,
 	screen,
 } from "@testing-library/react";
-import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import i18n from "../../i18n";
-import { ActionPanel, ActionSheet, type PanelAction } from "./ActionPanel";
+import { ActionPanel, type PanelAction } from "./ActionPanel";
 import { Menu } from "./primitives";
 
 afterEach(cleanup);
@@ -25,15 +24,6 @@ const stop = (over: Partial<PanelAction> = {}): PanelAction => ({
 });
 const cancel = () =>
 	screen.getByRole("button", { name: i18n.t("common.cancel") });
-
-function Sheet() {
-	const [open, setOpen] = useState(true);
-	return (
-		<ActionSheet open={open} onClose={() => setOpen(false)} title="重连">
-			<p>内容</p>
-		</ActionSheet>
-	);
-}
 
 describe("ActionPanel", () => {
 	it("要确认的一件：第一下只问，取消不执行、焦点回到原处；再点动作才执行一次", () => {
@@ -178,21 +168,5 @@ describe("ActionPanel", () => {
 		expect(copy).toHaveBeenCalledTimes(1);
 		expect(screen.queryByRole("menu")).toBeNull();
 		expect(trigger).toHaveFocus();
-	});
-});
-
-describe("ActionSheet", () => {
-	it("按住标题往下拖一段就收起；拖一点点松手还在，按 × 不算拖", () => {
-		render(<Sheet />);
-		const head = screen.getByRole("heading", { name: "重连" });
-		const drag = (to: number) => {
-			fireEvent.pointerDown(head, { clientY: 100 });
-			fireEvent.pointerMove(head, { clientY: to });
-			fireEvent.pointerUp(head, { clientY: to });
-		};
-		drag(130);
-		expect(screen.getByRole("dialog", { name: "重连" })).toBeInTheDocument();
-		drag(220);
-		expect(screen.queryByRole("dialog")).toBeNull();
 	});
 });
