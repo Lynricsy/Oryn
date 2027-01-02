@@ -50,6 +50,9 @@ describe("ConfirmHost", () => {
 			});
 		};
 		await press(440);
+		await act(async () => {
+			fireEvent.keyDown(window, { key: "Escape" });
+		});
 		expect(done).not.toHaveBeenCalled();
 		await press(20);
 		expect(done).toHaveBeenCalledWith(true);

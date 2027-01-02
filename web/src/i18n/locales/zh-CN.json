@@ -7976,6 +7976,12 @@
 				"code": "拿到链接和访问码的人能打开。",
 				"public": "任何拿到链接的人都能打开。"
 			},
+			"change": {
+				"title": "把「{{title}}」从{{from}}改成{{to}}？",
+				"short": "改成{{to}}？",
+				"action": "改成{{to}}",
+				"unchecked": "没有重新检查密钥。"
+			},
 			"firstPublish": "已发布的页面是静态快照：页面的数据、读文件与提问能力不可用；它会从公共 CDN 加载脚本和字体。",
 			"publish": "发布",
 			"publishAnyway": "仍然发布",
@@ -9330,6 +9336,8 @@
 		"confirm": "公开「{{name}}」？",
 		"confirmThis": "公开这个附件？",
 		"confirmBody": "拿到链接的任何人都能下载。\n不会检查里面有没有密钥。",
+		"confirmFile": "公开这个文件？",
+		"confirmCopy": "公开的是现在这一份，之后再改不会跟着变。",
 		"unpublish": "撤回",
 		"unpublishConfirm": "确认撤回",
 		"copyUrl": "复制公开链接",

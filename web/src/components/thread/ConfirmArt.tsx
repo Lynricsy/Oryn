@@ -180,20 +180,45 @@ export function FilePic({
 /** 缩略图、名字、大小和日期 */
 export function FileArt({ file: a }: { file: Attachment }): ReactNode {
 	return (
-		<div className="flex items-center gap-3 rounded-lg bg-inset p-2.5">
+		<FileCard name={a.name} mime={a.mime} size={a.size} at={a.createdAt}>
 			<FilePic
 				file={a}
 				className="h-[72px] w-[104px] shrink-0 rounded-md bg-panel! shadow-[0_0_0_1px_var(--line)]"
 			/>
+		</FileCard>
+	);
+}
+
+/** 一个文件；不给缩略图时画它的类型图标 */
+export function FileCard({
+	name,
+	mime,
+	size,
+	at,
+	children,
+}: {
+	name: string;
+	mime?: string;
+	size: number;
+	at: number;
+	children?: ReactNode;
+}): ReactNode {
+	return (
+		<div className="flex items-center gap-3 rounded-lg bg-inset p-2.5">
+			{children ?? (
+				<span className="grid size-12 shrink-0 place-items-center rounded-md bg-panel shadow-[0_0_0_1px_var(--line)]">
+					<FileTypeIcon name={name} mime={mime} size={24} />
+				</span>
+			)}
 			<div className="min-w-0 flex-1">
 				<p className="line-clamp-2 break-all font-semibold text-[15px] text-fg leading-snug">
-					{a.name}
+					{name}
 				</p>
 				<p className="mt-1 flex items-center gap-1.5 text-muted text-xs tabular-nums">
-					<FileTypeIcon name={a.name} mime={a.mime} size={14} />
-					{formatBytes(a.size)}
+					{children && <FileTypeIcon name={name} mime={mime} size={14} />}
+					{formatBytes(size)}
 					<span className="text-faint">·</span>
-					{formatDateTime(a.createdAt)}
+					{formatDateTime(at)}
 				</p>
 			</div>
 		</div>

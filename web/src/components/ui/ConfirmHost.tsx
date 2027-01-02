@@ -16,7 +16,11 @@ export function ConfirmHost(): ReactNode {
 	return (
 		<Dialog
 			open={pending !== null}
-			onClose={() => settleConfirm(false)}
+			onClose={() => {
+				// 连点的第二下常落在框外：那不是取消，别让它一闪就没
+				if (pending?.settle && !settled) return;
+				settleConfirm(false);
+			}}
 			title={pending?.title ?? ""}
 			header={
 				pending?.art && (

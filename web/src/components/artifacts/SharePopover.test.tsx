@@ -1,5 +1,5 @@
 /**
- * SharePopover（M14 8.3）：未发布时选访问级别发布（首次发布提示只出现一次）、三种访问级别切换各发一次 `PUT`、
+ * SharePopover（M14 8.3）：未发布时选访问级别发布（首次发布提示只出现一次）、放宽访问级别先确认、切换各发一次 `PUT`、
  * 有访问码时复制的文本是两行、锁定警告、409 `secrets_found` 后勾选确认带 `acknowledgeFindings` 重发、
  * `pendingVersion` 的「查看并发布」；删除已发布的 artifact 弹确认框，默认带 `unpublish=true`。
  */
@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Schemas } from "../../api/client";
 import i18n from "../../i18n";
 import { dismissToast, toastsStore } from "../../state/toasts";
+import { ConfirmHost } from "../ui/ConfirmHost";
 import { ArtifactMenu } from "./ArtifactMenu";
 import { FIRST_PUBLISH_KEY, SharePanel } from "./SharePopover";
 
@@ -73,7 +74,10 @@ function wrap(node: ReactNode) {
 	const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	return render(
 		<QueryClientProvider client={qc}>
-			<MemoryRouter>{node}</MemoryRouter>
+			<MemoryRouter>
+				{node}
+				<ConfirmHost />
+			</MemoryRouter>
 		</QueryClientProvider>,
 	);
 }
@@ -193,23 +197,69 @@ describe("SharePanel", () => {
 		).not.toBeInTheDocument();
 	});
 
-	it("三种访问级别切换各发一次 PUT，地址不变", async () => {
+	/** 眼前这个确认框里点「改成……」 */
+	const agree = async () => {
+		const ok = await screen.findByTestId("confirm-ok");
+		await waitFor(() => expect(ok).toBeEnabled());
+		fireEvent.click(ok);
+	};
+	const on = (access: string) =>
+		screen.getByTestId(`share-access-${access}`).querySelector("input");
+
+	it("放宽先确认、改回私有直接改，各发一次 PUT；从访问码改成公开写明没重新查密钥", async () => {
 		pub = publication();
 		mountPanel();
 		await screen.findByTestId("share-url");
+		const unchecked = i18n.t("artifacts.share.change.unchecked");
 		for (const access of ["code", "public", "private"] as const) {
 			fireEvent.click(screen.getByTestId(`share-access-${access}`));
+			if (access !== "private") {
+				const box = await screen.findByRole("dialog");
+				if (access === "public") expect(box).toHaveTextContent(unchecked);
+				else expect(box).not.toHaveTextContent(unchecked);
+				await agree();
+			}
 			await waitFor(() => expect(puts.at(-1)).toEqual({ access }));
-			await waitFor(() =>
-				expect(
-					screen.getByTestId(`share-access-${access}`).querySelector("input"),
-				).toBeChecked(),
-			);
+			await waitFor(() => expect(on(access)).toBeChecked());
 		}
 		expect(puts).toHaveLength(3);
 		// 再点一次当前级别不发请求
 		fireEvent.click(screen.getByTestId("share-access-private"));
 		expect(puts).toHaveLength(3);
+	});
+
+	it("取消、没办成、查到密钥后取消：都停在原来那个", async () => {
+		pub = publication();
+		mountPanel();
+		await screen.findByTestId("share-url");
+		fireEvent.click(screen.getByTestId("share-access-public"));
+		fireEvent.click(await screen.findByTestId("confirm-cancel"));
+		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+		expect(puts).toEqual([]);
+		expect(on("private")).toBeChecked();
+
+		findings = true;
+		fireEvent.click(screen.getByTestId("share-access-public"));
+		await agree();
+		await screen.findByTestId("share-findings");
+		expect(on("private")).toBeChecked();
+		fireEvent.click(
+			screen.getByRole("button", { name: i18n.t("common.cancel") }),
+		);
+		expect(screen.queryByTestId("share-findings")).toBeNull();
+		expect(on("private")).toBeChecked();
+
+		findings = false;
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async () =>
+				Response.json({ code: "internal", message: "x" }, { status: 400 }),
+			),
+		);
+		fireEvent.click(screen.getByTestId("share-access-code"));
+		await agree();
+		expect(await screen.findByRole("alert")).toBeInTheDocument();
+		expect(on("private")).toBeChecked();
 	});
 
 	it("地址框默认省略协议与结尾斜杠，聚焦时显示全文", async () => {

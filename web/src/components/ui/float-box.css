@@ -124,7 +124,7 @@
 	.float-foot {
 		padding-bottom: var(--float-foot);
 	}
-	.float-foot > :is(button, a) {
+	:is(.float-foot, .float-pair) > :is(button, a) {
 		position: relative;
 		flex: 1 1 auto;
 		height: 40px;
@@ -159,13 +159,14 @@
 		background: color-mix(in oklab, var(--ink) 88%, var(--panel));
 	}
 	/* 看着 40，点得到 48 */
-	.float-foot > :is(button, a)::after {
+	:is(.float-foot, .float-pair) > :is(button, a)::after {
 		content: "";
 		position: absolute;
 		inset: -4px 0;
 	}
 	/* 不是主按钮的都垫同一块浅底：白底描边的一颗在白纸上太碎 */
-	.float-foot > :is([data-variant="secondary"], [data-variant="ghost"]) {
+	:is(.float-foot, .float-pair)
+		> :is([data-variant="secondary"], [data-variant="ghost"]) {
 		border-color: transparent;
 		background: color-mix(in oklab, var(--text) 6%, transparent);
 		box-shadow: none;

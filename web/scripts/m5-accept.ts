@@ -1638,6 +1638,7 @@ async function N7() {
 	);
 	await item.click({ button: "right" });
 	await page.getByRole("menuitem", { name: "发布为公开链接" }).click();
+	await page.getByTestId("confirm-ok").click();
 	await page
 		.getByRole("status")
 		.filter({ hasText: "已复制公开链接" })

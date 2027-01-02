@@ -86,7 +86,8 @@ export function RevealFindings({
 				title={t("share.reveal.title", { count, n })}
 				hint={t("share.reveal.hint")}
 			/>
-			<div className="flex flex-wrap justify-end gap-2">
+			{/* 手机上和底栏一样高的两格，放不下就上下两行 */}
+			<div className="float-pair flex flex-wrap justify-end gap-2 max-sm:gap-3">
 				<Button size="sm" disabled={pending} onClick={onKeep}>
 					{t("share.reveal.keep")}
 				</Button>

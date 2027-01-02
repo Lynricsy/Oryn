@@ -1972,6 +1972,7 @@ async function mockK39() {
 	);
 	note(`换成 ${c2}`);
 	await pop.locator("[data-testid=share-access-public]").click();
+	await p.getByTestId("confirm-ok").click();
 	const st = await waitFor(
 		"改成公开",
 		async () => {
@@ -5908,6 +5909,7 @@ async function realK39() {
 	const pop = p.locator("[data-testid=share-popover]");
 	await pop.locator("[data-testid=share-url]").waitFor({ timeout: 10_000 });
 	await pop.locator("[data-testid=share-access-code]").click();
+	await p.getByTestId("confirm-ok").click();
 	await pop.locator("[data-testid=share-code]").waitFor({ timeout: 10_000 });
 	expect((await publication(c.id))?.access === "code", "分享弹层里切回访问码");
 	await shot(p, "real-k39-share");

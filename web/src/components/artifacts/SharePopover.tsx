@@ -34,6 +34,7 @@ import {
 } from "../../api/artifact-queries";
 import type { ShareScan } from "../../api/share-queries";
 import { copyToClipboard } from "../../lib/clipboard";
+import { confirmAction, confirmStore } from "../../lib/confirm";
 import { copyWithToast } from "../../lib/context-menu/selection-groups";
 import { formatRelative } from "../../lib/format";
 import { isImeKeyEvent } from "../../lib/ime";
@@ -79,6 +80,48 @@ function firstPublishSeen(): boolean {
 	} catch {
 		return true;
 	}
+}
+
+/** 哪个 Artifact，从谁能打开改成谁能打开 */
+function AccessArt({
+	title,
+	from,
+	to,
+}: {
+	title: string;
+	from: ArtifactAccess;
+	to: ArtifactAccess;
+}): ReactNode {
+	const { t } = useTranslation();
+	const side = (v: ArtifactAccess, on: boolean) => (
+		<span
+			className={`inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-sm ${on ? "bg-warn/12 font-medium text-warn-ink" : "bg-panel text-muted"}`}
+		>
+			<Icon
+				name={ACCESS.find((a) => a.value === v)?.icon ?? "globe"}
+				size={14}
+				aria-hidden
+			/>
+			{t(`artifacts.share.access.${v}`)}
+		</span>
+	);
+	return (
+		<div className="flex flex-col gap-2.5 rounded-lg bg-inset p-3">
+			<p className="line-clamp-2 break-words font-semibold text-[15px] text-fg leading-snug">
+				{title}
+			</p>
+			<p className="flex items-center gap-2">
+				{side(from, false)}
+				<Icon
+					name="chevronRight"
+					size={14}
+					aria-hidden
+					className="text-faint"
+				/>
+				{side(to, true)}
+			</p>
+		</div>
+	);
 }
 
 function AccessChoice({
@@ -388,6 +431,31 @@ function PublishPanel({ artifact }: { artifact: ShareArtifact }): ReactNode {
 		}
 	};
 
+	/** 放宽或换成访问码先问一句；选中的一直是已生效的那个，取消、没办成都不会停在新的上 */
+	const change = async (from: ArtifactAccess, to: ArtifactAccess) => {
+		const name = t(`artifacts.share.access.${to}`);
+		if (
+			to !== "private" &&
+			!(await confirmAction({
+				title: t("artifacts.share.change.title", {
+					title: artifact.title,
+					from: t(`artifacts.share.access.${from}`),
+					to: name,
+				}),
+				art: {
+					title: t("artifacts.share.change.short", { to: name }),
+					picture: <AccessArt title={artifact.title} from={from} to={to} />,
+				},
+				// 从私有改会先查密钥；版本没变时从访问码改成公开，服务端不再查（internal/artifacts 的 Publish）
+				body: `${t(`artifacts.share.accessHint.${to}`)}${from === "code" ? `\n${t("artifacts.share.change.unchecked")}` : ""}`,
+				action: t("artifacts.share.change.action", { to: name }),
+				settle: true,
+			}))
+		)
+			return;
+		await send({ access: to });
+	};
+
 	if (!state.data)
 		return state.error ? (
 			<LoadError query={state} />
@@ -491,7 +559,7 @@ function PublishPanel({ artifact }: { artifact: ShareArtifact }): ReactNode {
 				value={pub.access}
 				disabled={busy || held !== null}
 				onChange={(access) => {
-					if (access !== pub.access) void send({ access });
+					if (access !== pub.access) void change(pub.access, access);
 				}}
 			/>
 			{pub.access === "code" && pub.code && (
@@ -675,6 +743,8 @@ export function SharePopover({
 	useEffect(() => {
 		if (compact) return;
 		const onDown = (e: MouseEvent) => {
+			// 上面开着确认框：点哪儿都归它
+			if (confirmStore.getState().pending) return;
 			const target = e.target as Node;
 			if (ref.current?.contains(target) || anchor.current?.contains(target))
 				return;
@@ -684,6 +754,7 @@ export function SharePopover({
 		};
 		const onKey = (e: KeyboardEvent) => {
 			if (e.key !== "Escape" || isImeKeyEvent(e)) return;
+			if (confirmStore.getState().pending) return;
 			e.stopPropagation();
 			onCloseRef.current();
 			anchor.current?.querySelector<HTMLElement>("button")?.focus();

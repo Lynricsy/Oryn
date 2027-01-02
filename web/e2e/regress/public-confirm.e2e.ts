@@ -1,5 +1,5 @@
 /**
- * 会公开出去的两处：从点第一下开始连点、连按回车，都不能公开。按钮换位置、弹窗滑进来以后手指底下是什么，
+ * 会公开出去的几处：从点第一下开始连点、连按回车，都不能公开。按钮换位置、弹窗滑进来以后手指底下是什么，
  * 只有真实浏览器量得出来。
  */
 import { expect, type Page, test } from "@playwright/test";
@@ -38,6 +38,13 @@ async function twice(
 	await press();
 	await page.waitForTimeout(gap);
 	await press();
+}
+
+/** 慢机器上第二下可能晚于 450 毫秒，落在框外就算取消：框还在才去点「取消」 */
+async function dismiss(page: Page) {
+	const cancel = page.getByTestId("confirm-cancel");
+	if (await cancel.isVisible()) await cancel.click();
+	await expect(cancel).toHaveCount(0);
 }
 
 const open = (page: Page, kind: "share" | "attachments") =>
@@ -155,9 +162,7 @@ for (const gap of [40, 200, 420])
 			);
 			await page.waitForTimeout(600);
 			expect(await counts(page)).toEqual(before);
-			const cancel = page.getByTestId("confirm-cancel");
-			if (await cancel.isVisible()) await cancel.click();
-			await expect(cancel).toHaveCount(0);
+			await dismiss(page);
 		}
 		// 手指正好落在刚弹出的「发布」上，也不算
 		await rows.first().click();
@@ -175,7 +180,6 @@ for (const gap of [40, 200, 420])
 		await (hasTouch ? page.touchscreen.tap(x, y) : page.mouse.click(x, y));
 		await page.waitForTimeout(700);
 		expect(await counts(page)).toEqual(before);
-		if (!(await ok.isVisible())) await rows.first().click();
 		const box = page.getByRole("dialog").last();
 		await expect(box).toContainText("拿到链接的任何人都能下载");
 		await expect(box).toContainText("不会检查里面有没有密钥");
@@ -184,3 +188,94 @@ for (const gap of [40, 200, 420])
 			.poll(async () => (await counts(page)).files)
 			.toBe(before.files + 1);
 	});
+
+test("orb 文件：菜单里点「发布为公开链接」先确认，连点两下不公开", async ({
+	page,
+	hasTouch,
+}) => {
+	const press = (x: number, y: number) =>
+		hasTouch ? page.touchscreen.tap(x, y) : page.mouse.click(x, y);
+	await page.evaluate(async () => {
+		const path = "/src/state/ui.ts";
+		(await import(path)).uiStore.getState().openPanel("files");
+	});
+	const before = await counts(page);
+	const ok = page.getByTestId("confirm-ok");
+	const ask = async (gap: number) => {
+		await page.getByRole("button", { name: "README.md 的操作" }).click();
+		const item = page.getByRole("menuitem", { name: "发布为公开链接" });
+		await item.waitFor();
+		await page.waitForTimeout(400);
+		const box = await item.boundingBox();
+		if (!box) throw new Error("没有菜单项");
+		const at = [box.x + box.width / 2, box.y + box.height / 2] as const;
+		await press(...at);
+		if (gap === 0) return;
+		await page.waitForTimeout(gap);
+		await press(...at);
+	};
+	for (const gap of [40, 200, 420]) {
+		await ask(gap);
+		await page.waitForTimeout(700);
+		expect(await counts(page)).toEqual(before);
+		await dismiss(page);
+	}
+	await ask(0);
+	await expect(page.getByRole("dialog").last()).toContainText(
+		"公开的是现在这一份",
+	);
+	await ok.click();
+	await expect
+		.poll(async () => (await counts(page)).files)
+		.toBe(before.files + 1);
+});
+
+test("Artifact 改谁能打开：连点两下不生效，取消后选项没变，改回私有不用问", async ({
+	page,
+	hasTouch,
+}) => {
+	await page.goto("/artifacts/art_01JDNADOC0000000000000000B");
+	await page.getByTestId("artifact-share").click();
+	await page.getByTestId("share-url").first().waitFor();
+	const access = () =>
+		page.evaluate(async () => {
+			const id = location.pathname.split("/").pop();
+			const r = await fetch(`/api/v1/artifacts/${id}/publication`);
+			return (await r.json()).publication.access as string;
+		});
+	const radio = (v: string) =>
+		page.getByTestId(`share-access-${v}`).locator("input");
+	const ok = page.getByTestId("confirm-ok");
+	const pick = async (v: string) => {
+		await page.getByTestId(`share-access-${v}`).click();
+		if (v !== "private") await ok.click();
+		await expect(radio(v)).toBeChecked();
+		await expect.poll(access).toBe(v);
+	};
+	await pick("private");
+	for (const [from, to] of [
+		["private", "code"],
+		["private", "public"],
+		["code", "public"],
+	] as const) {
+		if ((await access()) !== from) await pick(from);
+		for (const gap of [40, 200, 420]) {
+			await page.waitForTimeout(400);
+			const box = await page.getByTestId(`share-access-${to}`).boundingBox();
+			if (!box) throw new Error(`没有 ${to}`);
+			await twice(
+				page,
+				hasTouch,
+				box.x + box.width / 2,
+				box.y + box.height / 2,
+				gap,
+			);
+			await page.waitForTimeout(700);
+			expect(await access()).toBe(from);
+			await dismiss(page);
+			await expect(radio(from)).toBeChecked();
+		}
+	}
+	await pick("public");
+	await pick("private");
+});
