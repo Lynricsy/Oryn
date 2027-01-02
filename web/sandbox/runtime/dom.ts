@@ -56,6 +56,8 @@ export interface Dom {
 	clientX(self: MouseEvent): number;
 	clientY(self: MouseEvent): number;
 	relatedTarget(self: MouseEvent): EventTarget | null;
+	pointerType(self: PointerEvent): string;
+	isPrimary(self: PointerEvent): boolean;
 }
 
 // 沿原型链找到 `name` 的属性描述（getter 可能定义在更上层的原型上）
@@ -102,6 +104,7 @@ export function captureDom(win: Window): Dom {
 	const css = w.CSSStyleDeclaration.prototype;
 	const event = w.Event.prototype;
 	const mouse = w.MouseEvent.prototype;
+	const pointer = w.PointerEvent.prototype;
 	const list = w.NodeList.prototype;
 	const fromPoint = doc.elementFromPoint as
 		| ((x: number, y: number) => Element | null)
@@ -160,5 +163,7 @@ export function captureDom(win: Window): Dom {
 		clientX: getter(mouse, "clientX"),
 		clientY: getter(mouse, "clientY"),
 		relatedTarget: getter(mouse, "relatedTarget"),
+		pointerType: getter(pointer, "pointerType"),
+		isPrimary: getter(pointer, "isPrimary"),
 	};
 }
