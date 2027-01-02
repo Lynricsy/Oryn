@@ -2,7 +2,7 @@
  * 手机上的弹窗都浮着：离屏幕边一样宽，键盘开着时停在键盘上面，横过来也放得下；内容滚到顶再往下拖才收，没保存的先问；
  * 再开一层时下面那层往后退，底下的对话不动。jsdom 量不出尺寸、也没有触摸滚动，所以在真实浏览器里跑。
  */
-import { type CDPSession, expect, type Page, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
 
 const THREAD = "T-0193a1b2-0000-7000-8000-00000000a001";
 
@@ -60,24 +60,71 @@ const keyboard = (page: Page, height: number) =>
 		view.dispatchEvent(new Event("resize"));
 	}, height);
 
+/**
+ * 一根手指。Chromium 走 CDP 的真触摸（会带动原生滚动）；WebKit 没有这样的接口，往落点派发同样的事件：
+ * 弹窗自己接不接手、跟不跟着走、松手收不收，用的是同一套监听，只有原生滚动带不动。
+ */
+async function finger(page: Page, at: { x: number; y: number }) {
+	if (native(page)) {
+		const cdp = await page.context().newCDPSession(page);
+		const send = (type: "touchStart" | "touchMove" | "touchEnd", y?: number) =>
+			cdp.send("Input.dispatchTouchEvent", {
+				type,
+				touchPoints: y === undefined ? [] : [{ x: at.x, y }],
+			});
+		await send("touchStart", at.y);
+		return {
+			move: (y: number) => send("touchMove", y),
+			up: () => send("touchEnd"),
+			cancel: () =>
+				cdp.send("Input.dispatchTouchEvent", {
+					type: "touchCancel",
+					touchPoints: [],
+				}),
+		};
+	}
+	const target = await page.evaluateHandle(
+		({ x, y }) => document.elementFromPoint(x, y),
+		at,
+	);
+	const send = (type: string, y?: number) =>
+		target.evaluate(
+			(el, [name, clientX, clientY]) => {
+				const touches =
+					clientY === null ? [] : [{ clientX, clientY, identifier: 1 }];
+				el?.dispatchEvent(
+					Object.assign(new Event(name, { bubbles: true, cancelable: true }), {
+						touches,
+						targetTouches: touches,
+					}),
+				);
+			},
+			[type, at.x, y ?? null] as const,
+		);
+	await send("touchstart", at.y);
+	return {
+		move: (y: number) => send("touchmove", y),
+		up: () => send("touchend"),
+		cancel: () => send("touchcancel"),
+	};
+}
+
+const native = (page: Page) =>
+	page.context().browser()?.browserType().name() === "chromium";
+
 async function swipe(
-	cdp: CDPSession,
+	page: Page,
 	at: { x: number; y: number },
 	dy: number,
 	hold = 0,
 ) {
-	const send = (type: string, y: number | null) =>
-		cdp.send("Input.dispatchTouchEvent", {
-			type: type as "touchStart",
-			touchPoints: y === null ? [] : [{ x: at.x, y }],
-		});
-	await send("touchStart", at.y);
+	const touch = await finger(page, at);
 	for (let i = 1; i <= 12; i++) {
-		await send("touchMove", at.y + (dy * i) / 12);
+		await touch.move(at.y + (dy * i) / 12);
 		await new Promise((r) => setTimeout(r, 16));
 	}
 	if (hold) await new Promise((r) => setTimeout(r, hold));
-	await send("touchEnd", null);
+	await touch.up();
 }
 
 const middle = async (page: Page, selector?: string) => {
@@ -115,25 +162,28 @@ test("键盘弹出：弹窗停在键盘上面 8，输入框和保存都看得见
 		const r = await el.boundingBox();
 		expect((r?.y ?? 999) + (r?.height ?? 0)).toBeLessThan(844 - 336);
 	}
-	const cdp = await page.context().newCDPSession(page);
-	await cdp.send("Input.imeSetComposition", {
-		text: "zhong",
-		selectionStart: 5,
-		selectionEnd: 5,
-	});
-	await cdp.send("Input.dispatchKeyEvent", {
-		type: "rawKeyDown",
-		key: "Process",
-		code: "Enter",
-		windowsVirtualKeyCode: 229,
-	});
-	await expect(top(page)).toBeVisible();
-	expect(await gaps(page, 336)).toEqual(up);
-	await cdp.send("Input.insertText", { text: "中" });
-	await expect(input).toHaveValue(/中/);
+	// 模拟输入法只有 Chromium 的调试接口有
+	if (native(page)) {
+		const cdp = await page.context().newCDPSession(page);
+		await cdp.send("Input.imeSetComposition", {
+			text: "zhong",
+			selectionStart: 5,
+			selectionEnd: 5,
+		});
+		await cdp.send("Input.dispatchKeyEvent", {
+			type: "rawKeyDown",
+			key: "Process",
+			code: "Enter",
+			windowsVirtualKeyCode: 229,
+		});
+		await expect(top(page)).toBeVisible();
+		expect(await gaps(page, 336)).toEqual(up);
+		await cdp.send("Input.insertText", { text: "中" });
+		await expect(input).toHaveValue(/中/);
+	}
 
 	// 正在打字时往下拖，第一下只收键盘
-	await swipe(cdp, await middle(page), 200);
+	await swipe(page, await middle(page), 200);
 	await expect(input).not.toBeFocused();
 	await keyboard(page, 0);
 	await still(page);
@@ -146,11 +196,10 @@ test("往下拖：没拖够弹回去，拖够了才收；滚了一半的先滚�
 }) => {
 	await pick(page, /改名/);
 	const before = await gaps(page);
-	const cdp = await page.context().newCDPSession(page);
-	await swipe(cdp, await middle(page), 18, 400);
+	await swipe(page, await middle(page), 18, 400);
 	await still(page);
 	expect(await gaps(page)).toEqual(before);
-	await swipe(cdp, await middle(page), 190);
+	await swipe(page, await middle(page), 190);
 	await expect(top(page)).toHaveCount(0);
 
 	// 矮窗口里附件列表要滚
@@ -164,26 +213,25 @@ test("往下拖：没拖够弹回去，拖够了才收；滚了一半的先滚�
 	const box = await list.boundingBox();
 	if (!box) throw new Error("量不到");
 	const at = { x: box.x + 60, y: box.y + 30 };
-	await swipe(cdp, at, 200);
+	await swipe(page, at, 200);
 	await expect(top(page)).toBeVisible();
+	// 派发的事件带不动原生滚动：WebKit 上只看弹窗没被拖走，再自己滚回顶上
+	if (!native(page))
+		await list.evaluate((el) => {
+			el.scrollTop = 0;
+		});
 	await expect.poll(() => list.evaluate((el) => el.scrollTop)).toBe(0);
-	await swipe(cdp, at, 200);
+	await swipe(page, at, 200);
 	await expect(top(page)).toHaveCount(0);
 });
 
 /** 手指按着往下拖 120，弹窗跟着走了多少；松手前量 */
 async function pulled(page: Page, at: { x: number; y: number }) {
-	const cdp = await page.context().newCDPSession(page);
 	const from = (await gaps(page))[1] as number;
-	const send = (type: string, y: number | null) =>
-		cdp.send("Input.dispatchTouchEvent", {
-			type: type as "touchStart",
-			touchPoints: y === null ? [] : [{ x: at.x, y }],
-		});
-	await send("touchStart", at.y);
-	for (let i = 1; i <= 10; i++) await send("touchMove", at.y + i * 12);
+	const touch = await finger(page, at);
+	for (let i = 1; i <= 10; i++) await touch.move(at.y + i * 12);
 	const moved = ((await gaps(page))[1] as number) - from;
-	await send("touchCancel", null);
+	await touch.cancel();
 	await still(page);
 	return moved;
 }
@@ -282,8 +330,7 @@ test("写了没保存：拖到底先问，按「取消」还在、字没丢", as
 	await still(page);
 	const text = top(page).getByRole("textbox").first();
 	await text.fill("把重连改到 15 秒封顶");
-	const cdp = await page.context().newCDPSession(page);
-	await swipe(cdp, await middle(page), 260);
+	await swipe(page, await middle(page), 260);
 	await expect(page.getByTestId("confirm-ok")).toBeVisible();
 	await page.getByTestId("confirm-cancel").click();
 	await still(page);
@@ -326,8 +373,7 @@ test("减少动效：下面那层照样让开，但没有过渡", async ({ page 
 		document.documentElement.dataset.motion = "reduce";
 	});
 	await pick(page, /改名/);
-	const cdp = await page.context().newCDPSession(page);
-	await swipe(cdp, await middle(page), 190);
+	await swipe(page, await middle(page), 190);
 	await expect(page.locator("[data-ghost]")).toHaveCount(0);
 	await expect(top(page)).toHaveCount(0);
 });
