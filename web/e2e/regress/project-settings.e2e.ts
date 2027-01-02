@@ -3,6 +3,7 @@
  * 在窗口底边的框里打字时，条浮出来不盖住它。位置、贴边与收放过程 jsdom 测不出来。
  */
 import { expect, type Page, test } from "@playwright/test";
+import { notify } from "./notify";
 
 const SETTINGS = "/projects/prj_01JCZ0000000000000000ORYN/settings";
 const ENV = `${SETTINGS}/environment`;
@@ -359,6 +360,51 @@ test("手机点开文件铺满整屏，改了没存先问再退回，返回键�
 	await page.reload();
 	await expect(row).toBeVisible();
 	await expect(layer).toHaveCount(0);
+});
+
+test("手机整屏编辑时来了通知：竖着横着都不盖住返回和保存", async ({
+	page,
+	hasTouch,
+}) => {
+	test.skip(!hasTouch, "只有手机上整屏打开");
+	const upright = page.viewportSize();
+	if (!upright) throw new Error("没有视口");
+	await page.goto(AGENT);
+	await page.getByText("mcp.json", { exact: true }).click();
+	const layer = page.getByTestId("file-overlay");
+	await layer.locator(".cm-content").click();
+	await page.keyboard.type("x");
+	await notify(page, "ntf_file");
+	const toast = page.locator("#toast-layer-notify [role=status]").first();
+	await expect(toast).toBeVisible();
+	for (const size of [
+		upright,
+		{ width: upright.height, height: upright.width },
+	]) {
+		await page.setViewportSize(size);
+		await expect(layer).toBeVisible();
+		for (const name of ["返回", "保存"])
+			await layer.getByRole("button", { name, exact: false }).first().click({
+				trial: true,
+			});
+	}
+});
+
+test("电脑和平板窄一点：点文件在原处打开，不盖住整个窗口", async ({
+	page,
+	hasTouch,
+}) => {
+	test.skip(hasTouch, "手机另有整屏编辑");
+	for (const width of [1100, 900, 640]) {
+		await page.setViewportSize({ width, height: 800 });
+		await page.goto(AGENT);
+		await page.getByText("mcp.json", { exact: true }).first().click();
+		await expect(page.locator(".cm-content")).toBeVisible();
+		await expect(page.getByTestId("file-overlay")).toHaveCount(0);
+		await expect(
+			page.getByRole("combobox", { name: /^崩溃后自动续跑/ }),
+		).toBeVisible();
+	}
 });
 
 test("Agent 页跟着窗口高矮走：页面自己不滚，底下两项设置一直在", async ({

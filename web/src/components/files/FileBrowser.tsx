@@ -36,6 +36,7 @@ import {
 	parentPath,
 } from "../../lib/file-source";
 import { isImeKeyEvent } from "../../lib/ime";
+import { usePhone } from "../../lib/landscape";
 import { showToast } from "../../state/toasts";
 import { Icon } from "../ui/icons";
 import { ManualCopy } from "../ui/ManualCopy";
@@ -84,6 +85,8 @@ import {
 
 /** 左树右内容的最小容器宽度。 */
 export const SPLIT_MIN_WIDTH = 720;
+/** 占着整页的文件编辑：窄一点也左右分栏 */
+const PAGE_SPLIT_MIN_WIDTH = 600;
 
 interface Root {
 	key: string;
@@ -184,7 +187,7 @@ export function FileBrowser({
 	renderError?(error: unknown, retry: () => void): ReactNode;
 	/** 左树右内容时，没有选中的文件就打开根目录里的第一个 */
 	openFirst?: boolean;
-	/** 列表与内容分两级时，点开的文件铺满整屏（手机），有没保存的改动先问再退回；上次看的文件不自己弹出来 */
+	/** 占着整页：手机上点开的文件铺满整屏，有没保存的改动先问再退回，上次看的文件不自己弹出来；别的窄窗口早一点分栏 */
 	overlay?: boolean;
 	/** 外部请求打开的文件（绝对路径）；`n` 变化即重新处理一次；`line` 给出时以源码打开并跳到该行 */
 	openPath?: { path: string; n: number; line?: number };
@@ -199,7 +202,11 @@ export function FileBrowser({
 }): ReactNode {
 	const { t } = useTranslation();
 	const hostRef = useRef<HTMLDivElement>(null);
-	const split = useWidthAtLeast(hostRef, SPLIT_MIN_WIDTH, SPLIT_MIN_WIDTH);
+	const splitAt = overlay ? PAGE_SPLIT_MIN_WIDTH : SPLIT_MIN_WIDTH;
+	const wide = useWidthAtLeast(hostRef, splitAt, splitAt);
+	const phone = usePhone();
+	const cover = overlay && phone;
+	const split = wide && !cover;
 
 	const [sourceRoots, setSourceRoots] = useState<SourceRoots[] | null>(null);
 	const [wait, setWait] = useState<RetryWait | null>(null);
@@ -450,7 +457,7 @@ export function FileBrowser({
 	/** 列表和文件分两级时，点开、返回各放一段过渡；放完就摘掉，免得侧栏再露出来时重放 */
 	const [move, setMove] = useState("");
 	const go = (path: string | null) => {
-		if (!split && !overlay)
+		if (!split && !cover)
 			setMove(path === null ? "rail-return" : "rail-page-in");
 		select(path);
 	};
@@ -469,11 +476,13 @@ export function FileBrowser({
 	}, [first]);
 
 	const back = async () => {
-		if (overlay && dirty && source && selected) {
+		if (!cover) return go(null);
+		if (dirty && source && selected) {
 			if (!(await confirmDiscard(t))) return;
 			discardDraft(draftKey(source.id, selected));
 		}
-		go(null);
+		// 选中的先留着：滑出去的这一下里还要画它
+		setOpened(false);
 	};
 
 	const download = (path: string) => {
@@ -824,7 +833,7 @@ export function FileBrowser({
 						rootPath={rootPath}
 						dirs={dirs}
 						expanded={expanded}
-						selectedPath={selected}
+						selectedPath={cover ? null : selected}
 						dirtyPaths={draftPaths}
 						gitMarks={gitMarks}
 						caps={caps}
@@ -940,21 +949,23 @@ export function FileBrowser({
 	} else if (split) {
 		body = (
 			<div className="flex min-h-0 flex-1">
-				<div className="w-72 shrink-0 overflow-y-auto border-border border-r">
+				<div className="w-[min(18rem,40%)] shrink-0 overflow-y-auto border-border border-r">
 					{list}
 				</div>
 				<div className="min-w-0 flex-1">{viewer}</div>
 			</div>
 		);
-	} else if (overlay) {
+	} else if (cover) {
 		body = (
 			<>
 				<div className="min-h-0 flex-1 overflow-y-auto">{list}</div>
-				{opened && selected && (
-					<FileOverlay label={baseName(selected)} onBack={() => void back()}>
-						{viewer}
-					</FileOverlay>
-				)}
+				<FileOverlay
+					open={opened && selected !== null}
+					label={baseName(selected ?? "")}
+					onBack={() => void back()}
+				>
+					{viewer}
+				</FileOverlay>
 			</>
 		);
 	} else {
@@ -978,8 +989,8 @@ export function FileBrowser({
 	return (
 		<div ref={hostRef} className="flex h-full min-h-0 flex-col">
 			{/* 列表与内容分两级时，看文件的那一级自带返回和标题，不再压着这一条 */}
-			{(split || overlay || !selected) && header}
-			{(split || overlay || !selected) && stopped && !offlineMiss && (
+			{(split || cover || !selected) && header}
+			{(split || cover || !selected) && stopped && !offlineMiss && (
 				<p className="mx-2.5 mb-1.5 rounded-md bg-raised px-3 py-1.5 text-muted text-xs">
 					{q ? t("files.offline.searched") : t("files.offline.banner")}
 				</p>

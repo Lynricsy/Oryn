@@ -1,26 +1,8 @@
 /** 开着弹窗时来了通知：不盖住弹窗里能点的；放不下就先收着，关掉弹窗再出。整屏的层不收着，照常出。 */
 import { expect, type Page, test } from "@playwright/test";
+import { notify } from "./notify";
 
 const toast = (page: Page) => page.locator("#toast-layer-notify [role=status]");
-
-async function notify(page: Page, id: string) {
-	const url = "/src/state/notifications.ts";
-	await page.evaluate(
-		async ([url, id]) => {
-			const { notificationsStore } = await import(/* @vite-ignore */ url);
-			notificationsStore.getState().onNotification({
-				id,
-				kind: "done",
-				threadId: null,
-				title: "图片压缩做完了",
-				body: "首页小了一半",
-				url: "/inbox",
-				createdAt: Date.now(),
-			});
-		},
-		[url, id] as const,
-	);
-}
 
 async function quick(page: Page) {
 	await page.goto("/inbox");

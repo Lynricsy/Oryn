@@ -6,12 +6,16 @@ import { type ReactNode, useLayoutEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { useLayerBack } from "../../lib/back-guard";
 import { overlayRoot, pushModal, trapTab } from "../../lib/modal";
+import { usePresence } from "../../lib/presence";
 
 export function FileOverlay({
+	open,
 	label,
 	onBack,
 	children,
 }: {
+	/** 关掉时原样滑出去再卸下：`children` 在这期间还要在 */
+	open: boolean;
 	label: string;
 	onBack: () => void;
 	children: ReactNode;
@@ -19,16 +23,23 @@ export function FileOverlay({
 	const ref = useRef<HTMLDivElement>(null);
 	const root = useRef<HTMLElement | null>(null);
 	root.current ??= overlayRoot();
-	useLayoutEffect(() => (ref.current ? pushModal(ref.current) : undefined), []);
-	useLayerBack(true, onBack);
+	const { mounted } = usePresence(open, ref);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 挂上之后才有元素
+	useLayoutEffect(
+		() => (open && ref.current ? pushModal(ref.current) : undefined),
+		[open, mounted],
+	);
+	useLayerBack(open, onBack);
+	if (!mounted) return null;
 	return createPortal(
 		<div
 			ref={ref}
+			inert={!open}
 			role="dialog"
 			aria-modal="true"
 			aria-label={label}
 			data-testid="file-overlay"
-			className="rail-page-in fixed inset-0 z-50 flex flex-col bg-panel pt-safe pr-safe pb-keyboard pl-safe"
+			className={`${open ? "rail-page-in" : "rail-page-out"} fixed inset-0 z-50 flex flex-col bg-panel pt-safe pr-safe pb-keyboard pl-safe`}
 			onKeyDown={(e) => {
 				if (e.key === "Escape") {
 					if (e.defaultPrevented || e.nativeEvent.isComposing) return;
