@@ -289,9 +289,20 @@ export const notificationsStore = createStore<NotificationsState>(
 					return;
 				}
 				appliedLoad = request;
-				const ids = new Set(res.notifications.map((n) => n.id));
+				const ids = new Set<string>();
+				const known = get().goneWhy;
+				let reasons: Record<string, GoneWhy> | undefined;
+				for (const { id, resolvedReason } of res.notifications) {
+					ids.add(id);
+					// 断线时可能错过撤卡事件。和列表一起补上原因，缺省不抹掉实时消息。
+					if (resolvedReason && resolvedReason !== known[id]) {
+						reasons ??= { ...known };
+						reasons[id] = resolvedReason;
+					}
+				}
 				const extra = arrived.filter((n) => !ids.has(n.id));
 				set({
+					goneWhy: reasons ?? known,
 					items: [...extra, ...res.notifications].slice(0, LIST_LIMIT),
 					unread: res.unread + extra.filter((n) => !n.readAt).length,
 					loaded: true,

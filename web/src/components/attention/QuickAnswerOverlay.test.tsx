@@ -164,6 +164,16 @@ beforeEach(() => {
 		}
 		if (path === "/api/v1/assistant/attention")
 			return Response.json({ waiting, running: {}, upcoming: [] });
+		if (path === "/api/v1/notifications") {
+			const { quickAnswer: _, ...a } = input("n-a", "a", 20);
+			return Response.json({
+				notifications: [
+					input("n-b", "b", 5),
+					{ ...a, resolvedAt: NOW, resolvedReason: "answered" },
+				],
+				unread: 1,
+			});
+		}
 		if (path === "/api/v1/notifications/read") reads++;
 		return Response.json({ code: "not_found", message: "" }, { status: 404 });
 	});
@@ -302,6 +312,16 @@ describe("快答浮层", () => {
 			notificationsStore.getState().onResolved(["n-a"], Date.now(), why),
 		);
 		expect(gone()).toHaveTextContent(text);
+	});
+
+	it("断线时别处已答，重连只补拉通知也在原卡说明原因", async () => {
+		const { unmount } = mount();
+		act(() => openQuickAnswer());
+		expect(card()?.getAttribute("data-quick-card")).toBe("thread:a");
+		await act(() => notificationsStore.getState().load());
+		await waitFor(() => expect(gone()).toHaveTextContent("线程 a"));
+		expect(gone()).toHaveTextContent("在别处答过了");
+		unmount();
 	});
 
 	it("作答得到 409（别处先答了）：不自动换卡，接着按也不提交", async () => {
