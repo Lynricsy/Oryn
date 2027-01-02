@@ -23,6 +23,17 @@ const updated = (
 		[build, showCard] as const,
 	);
 
+/** 假装有一个附件正在传 */
+const uploading = (page: Page) =>
+	page.evaluate(async () => {
+		const at = "/src/state/live-attachments.ts";
+		const m = await import(/* @vite-ignore */ at);
+		m.liveAttachments("probe", false).items.setState(
+			[{ id: "x", status: "uploading" }],
+			true,
+		);
+	});
+
 /** 刚出来的一会儿不接点击，等过了再点 */
 async function tapRow(page: Page) {
 	await expect(row(page)).toBeInViewport();
@@ -202,14 +213,8 @@ test("附件还在传：先问，取消就什么都不动", async ({ page, hasTo
 	test.skip(hasTouch, "和宽度无关");
 	await open(page);
 	await updated(page);
-	await page.evaluate(async () => {
-		const at = "/src/state/live-attachments.ts";
-		const m = await import(/* @vite-ignore */ at);
-		m.liveAttachments("probe", false).items.setState(
-			[{ id: "x", status: "uploading" }],
-			true,
-		);
-	});
+	await uploading(page);
+
 	await page.mouse.move(900, 400);
 	await tapRow(page);
 	const ask = page.getByRole("dialog");
@@ -247,4 +252,21 @@ test("有没保存的内容：只问一次，浏览器不再问第二遍", async
 		ask.getByRole("button", { name: "刷新" }).click(),
 	]);
 	expect(again).toBe(0);
+});
+
+test("从小卡点刷新要先问时，小卡收走，取消后侧栏那一行还在", async ({
+	page,
+	hasTouch,
+}) => {
+	test.skip(!hasTouch, "手机上没保存的内容多半是从小卡看到提示");
+	await open(page);
+	await uploading(page);
+	await updated(page, "/assets/index-new.js", true);
+	await card(page).getByRole("button", { name: "刷新" }).click();
+	const ask = page.getByRole("dialog");
+	await expect(ask).toContainText("附件还没传完");
+	await expect(card(page)).toHaveCount(0);
+	await ask.getByRole("button", { name: "取消" }).click();
+	await page.locator("main [data-sidebar-toggle]").first().click();
+	await expect(row(page)).toBeInViewport();
 });

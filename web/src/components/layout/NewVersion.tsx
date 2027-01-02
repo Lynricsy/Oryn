@@ -185,7 +185,15 @@ export function NewVersionCard({
 			<span className="min-w-0 truncate font-medium text-fg text-sm">
 				{t("newVersion.title")}
 			</span>
-			<Button size="sm" className="ml-2" onClick={() => void reloadPage(t)}>
+			<Button
+				size="sm"
+				className="ml-2"
+				onClick={() => {
+					// 可能要先问一句，别让两个「刷新」同时露着
+					dismissBuildCard();
+					void reloadPage(t);
+				}}
+			>
 				{t("newVersion.reload")}
 			</Button>
 			<IconButton
