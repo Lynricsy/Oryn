@@ -32,9 +32,12 @@ export const TurnTailContext =
 
 /**
  * 展开收起之前调用：带 `data-fold-key={key}` 的那一行停在原处，内容往下长；贴底跟随也先停下。
+ * `auto`：开合的不是这一行自己（卡里的一段铺开、收短），不记成点开、收起了一张。
  * 没有转录宿主时什么也不做。
  */
-export const HoldRowContext = createContext<(key: string) => void>(() => {});
+export const HoldRowContext = createContext<
+	(key: string, auto?: boolean) => void
+>(() => {});
 
 /** 内容没变就给回同一个对象，历史行的 memo 不被打破。 */
 const cache = new WeakMap<TurnUsage, TurnTail>();

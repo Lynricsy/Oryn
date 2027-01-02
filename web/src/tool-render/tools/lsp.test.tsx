@@ -21,7 +21,7 @@ describe("lsp 卡片", () => {
 				defaultOpen
 			/>,
 		);
-		expect(container.querySelector(".tv-meta")?.textContent).toBe(
+		expect(container.querySelector(".sp-read")?.textContent).toBe(
 			"1 个错误1 个警告",
 		);
 		expect(
@@ -56,7 +56,7 @@ describe("lsp 卡片", () => {
 				defaultOpen
 			/>,
 		);
-		expect(container.querySelector(".tv-meta")?.textContent).toBe("2 处");
+		expect(container.querySelector(".sp-read")?.textContent).toBe("2 处");
 		expect(
 			[...container.querySelectorAll(".tv-fh-path")].map((p) => p.textContent),
 		).toEqual(["src/a.ts", "src/b.ts"]);

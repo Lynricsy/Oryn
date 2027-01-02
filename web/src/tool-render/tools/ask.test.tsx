@@ -60,7 +60,7 @@ describe("ask 卡片", () => {
 			"先做 Linux",
 		);
 		// 收起也看得到选了什么
-		expect(container.querySelector(".tv-meta")).toHaveTextContent(
+		expect(container.querySelector(".sp-read")).toHaveTextContent(
 			"删除 · macOS, Linux · 先做 Linux",
 		);
 	});
@@ -112,7 +112,7 @@ describe("ask 卡片", () => {
 				}}
 			/>,
 		);
-		const meta = container.querySelector(".tv-meta");
+		const meta = container.querySelector(".sp-read");
 		expect(meta).toHaveTextContent("已答 1 / 1");
 		expect(meta).not.toHaveTextContent("hunter2");
 	});
@@ -121,7 +121,7 @@ describe("ask 卡片", () => {
 		const { container } = render(
 			<ToolView name="ask" args={{ html: HTML }} running defaultOpen />,
 		);
-		expect(container.querySelector(".tv-meta .tv-ask-wait")).toHaveTextContent(
+		expect(container.querySelector(".sp-read .tv-ask-wait")).toHaveTextContent(
 			"等待作答",
 		);
 		expect(container.querySelector(".tv-ask-pending")).not.toBeNull();
@@ -152,7 +152,7 @@ describe("提问被消息结束", () => {
 			/>,
 		);
 		expect(container.querySelector(".tv-card--error")).toBeNull();
-		expect(container.querySelector(".tv-meta")).toHaveTextContent(
+		expect(container.querySelector(".sp-read")).toHaveTextContent(
 			"已用消息回答",
 		);
 		expect(container).not.toHaveTextContent("interrupted by message");
@@ -170,7 +170,7 @@ describe("提问被消息结束", () => {
 			/>,
 		);
 		expect(container.querySelector(".tv-card--error")).toBeNull();
-		expect(container.querySelector(".tv-meta")).toHaveTextContent(
+		expect(container.querySelector(".sp-read")).toHaveTextContent(
 			"被另一条消息打断",
 		);
 		fireEvent.click(getByRole("button", { name: "删除" }));

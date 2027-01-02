@@ -3551,7 +3551,7 @@ const ZOO_GROUPS: { text: string; calls: ZooCall[] }[] = [
 					url: "http://localhost:5173/t/demo",
 					viewport: { width: 1280, height: 800 },
 				},
-				text: "Opened tab main at http://localhost:5173/t/demo",
+				text: 'Opened tab "main" on chromium 140, titled "演示对话 · Oryn"',
 				details: {
 					action: "open",
 					name: "main",

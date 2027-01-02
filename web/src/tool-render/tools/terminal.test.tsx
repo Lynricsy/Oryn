@@ -40,7 +40,7 @@ describe("terminal 卡片", () => {
 				)}
 			/>,
 		);
-		expect(q(container, ".tv-meta .tv-meta-ok")).toHaveTextContent("退出码 0");
+		expect(q(container, ".sp-read .tv-meta-ok")).toHaveTextContent("退出码 0");
 		expect(q(container, ".tv-term-title")).toHaveTextContent("web-1 部署");
 		expect(q(container, ".tv-term-bar")).toHaveTextContent("ssh web-1");
 		expect(q(container, ".tv-term-bar")).toHaveTextContent("会话");
@@ -93,7 +93,7 @@ describe("terminal 卡片", () => {
 				)}
 			/>,
 		);
-		expect(q(container, ".tv-meta .tv-meta-err")).toHaveTextContent(
+		expect(q(container, ".sp-read .tv-meta-err")).toHaveTextContent(
 			"已退出 130",
 		);
 		expect(q(container, ".tv-kbd")).toHaveTextContent("Ctrl+C");
@@ -124,7 +124,7 @@ describe("terminal 卡片", () => {
 				result={result}
 			/>,
 		).container;
-		expect(q(live, ".tv-meta")).toHaveTextContent("2 个终端");
+		expect(q(live, ".sp-read")).toHaveTextContent("2 个终端");
 		expect(live.querySelectorAll("button.tv-term-row")).toHaveLength(2);
 		const shared = render(
 			<ToolView
@@ -162,7 +162,7 @@ describe("terminal 卡片", () => {
 				}}
 			/>,
 		);
-		expect(q(container, ".tv-meta")).toBeEmptyDOMElement();
+		expect(q(container, ".sp-num:not(:empty)")).toBeNull();
 		expect(q(container, ".tv-note--err")).toHaveTextContent(
 			"t1 is not a session you opened.",
 		);
@@ -180,6 +180,6 @@ describe("terminal 卡片", () => {
 		);
 		expect(q(container, ".tv-sec--in")).toHaveTextContent("make deploy");
 		expect(q(container, ".tv-sec--in .tv-term-open")).not.toBeNull();
-		expect(q(container, ".tv-sum")).toHaveTextContent("执行");
+		expect(q(container, ".sp-title")).toHaveTextContent("在终端运行");
 	});
 });

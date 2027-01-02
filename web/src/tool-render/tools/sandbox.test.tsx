@@ -45,13 +45,15 @@ describe("sandbox 卡片", () => {
 					exit: 0,
 					durationMs: 18_420,
 				})}
+				defaultOpen
 			/>,
 		);
-		const head = q(container, ".tv-head") ?? container;
-		expect(head).toHaveTextContent("cd ~/repo");
-		expect(head).not.toHaveTextContent("bun run test");
-		expect(q(container, ".tv-meta .tv-meta-ok")).toHaveTextContent("退出码 0");
-		expect(q(container, ".tv-meta")).toHaveTextContent("18s");
+		const head = q(container, ".sp-head") ?? container;
+		// 换目录那一句说明不了什么，露真正跑的
+		expect(head).toHaveTextContent("bun run test");
+		expect(head).not.toHaveTextContent("cd ~/repo");
+		expect(q(container, ".sp-read .tv-meta-ok")).toHaveTextContent("退出码 0");
+		expect(q(container, ".sp-read")).toHaveTextContent("18s");
 	});
 
 	it("exec 非零退出：读数为红色退出码，输出按错误样式", () => {
@@ -67,7 +69,7 @@ describe("sandbox 卡片", () => {
 				)}
 			/>,
 		);
-		expect(q(container, ".tv-meta .tv-meta-err")).toHaveTextContent("退出码 2");
+		expect(q(container, ".sp-read .tv-meta-err")).toHaveTextContent("退出码 2");
 		expect(container).toHaveTextContent("--- FAIL: TestX");
 		expect(q(container, ".tv-cmd")).toHaveTextContent("go test ./...");
 	});
@@ -82,10 +84,11 @@ describe("sandbox 卡片", () => {
 					sandbox: SBX,
 					jobId: "j1",
 				})}
+				defaultOpen
 			/>,
 		);
 		expect(container).toHaveTextContent("detach");
-		expect(q(container, ".tv-meta")).toHaveTextContent("作业 j1");
+		expect(q(container, ".sp-read")).toHaveTextContent("作业 j1");
 	});
 
 	it("cp：摘要是 source → dest，读数是文件数与字节数", () => {
@@ -107,7 +110,7 @@ describe("sandbox 卡片", () => {
 			/>,
 		);
 		expect(container).toHaveTextContent("/srv/repo → repo");
-		const meta = q(container, ".tv-meta");
+		const meta = q(container, ".sp-read");
 		expect(meta).toHaveTextContent("214 个文件");
 		expect(meta).toHaveTextContent("3.3 MB");
 		expect(meta).toHaveTextContent("跳过 2 项");
@@ -164,7 +167,7 @@ describe("sandbox 卡片", () => {
 				}}
 			/>,
 		);
-		expect(q(container, ".tv-head")).toHaveTextContent("sandbox_exec");
+		expect(q(container, ".sp-head")).toHaveAttribute("title", "sandbox_exec");
 		expect(container).toHaveTextContent("tick 2");
 	});
 });

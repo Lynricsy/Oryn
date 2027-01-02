@@ -108,21 +108,21 @@ beforeEach(() => {
 });
 afterEach(() => vi.restoreAllMocks());
 
-describe("思考了 N 秒", () => {
+describe("N 秒", () => {
 	it("流式看到起止两端就显示时长；在途行没来得及渲染就入库也能按同一键读回；别的模型的消息不串", () => {
 		let live = applyMessageUpdate(begin(), start(10_000));
 		live = applyMessageUpdate(live, DELTA);
 		live = applyMessageUpdate(live, end(17_200));
 		// 思考结束与入库在同一批帧里：在途行从没渲染过，入库的条目照样有时长
 		const { rerender, unmount } = render(committedView());
-		expect(head().textContent).toContain("思考了 7 秒");
+		expect(head().textContent).toContain("7 秒");
 
 		rerender(liveView(live));
-		expect(head().textContent).toContain("思考了 7 秒");
+		expect(head().textContent).toContain("7 秒");
 		unmount();
 
 		render(committedView("other-model"));
-		expect(head().textContent).not.toMatch(/思考了|思考中/);
+		expect(head().textContent).not.toMatch(/秒|正在想/);
 	});
 
 	it("批量应用帧时同样计时；满一分钟写分秒", () => {
@@ -133,7 +133,7 @@ describe("思考了 N 秒", () => {
 		]);
 		expect(live.thinkingClock?.[0]).toEqual({ start: 1_000, end: 66_000 });
 		render(liveView(live));
-		expect(head().textContent).toContain("思考了 1 分 5 秒");
+		expect(head().textContent).toContain("1 分 5 秒");
 	});
 
 	it("中途加入（没看到 thinking_start）时不推算，退回「思考」", () => {
@@ -143,13 +143,13 @@ describe("思考了 N 秒", () => {
 		);
 		expect(live.thinkingClock).toBeUndefined();
 		render(liveView(live));
-		expect(head().textContent).not.toMatch(/思考了|思考中/);
+		expect(head().textContent).not.toMatch(/秒|正在想/);
 	});
 
 	it("帧上没有时刻（Oryn 重启期间补来的）时不拿收到的时刻顶替", () => {
 		const live = applyMessageUpdateBatch(begin(), [start(), DELTA, end()]);
 		render(liveView(live));
-		expect(head().textContent).not.toMatch(/思考了|思考中/);
+		expect(head().textContent).not.toMatch(/秒|正在想/);
 	});
 
 	it("agent 记在块上的时长优先：换一台设备打开也有", () => {
@@ -164,7 +164,7 @@ describe("思考了 N 秒", () => {
 				<MessageView message={message} live={false} />
 			</TranscriptContext.Provider>,
 		);
-		expect(head().textContent).toContain("思考了 8 秒");
+		expect(head().textContent).toContain("8 秒");
 	});
 
 	it("记录持久化到 localStorage，超过上限淘汰最早的", () => {

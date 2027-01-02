@@ -7,6 +7,7 @@ import {
 	type ReactNode,
 	type RefObject,
 	useCallback,
+	useContext,
 	useId,
 	useLayoutEffect,
 	useMemo,
@@ -15,30 +16,20 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { CopyButton } from "../components/ui/CopyButton";
-import { Icon, type IconName } from "../components/ui/icons";
-import { CHARACTER_CARD_TOOLS } from "../lib/character-tools";
-import { HEALTH_CARD_TOOL } from "../lib/health-card";
 import { useExpand } from "../lib/use-expand";
-import { VIEW_TOOL_HTML, VIEW_TOOL_UI } from "../lib/view/spec";
-import { Elapsed } from "./parts";
-import {
-	baseToolName,
-	isComputerTool,
-	ownLookup,
-	resolveToolRenderer,
-} from "./registry";
+import { Clip } from "./Clip";
+import { Output } from "./parts";
+import { baseToolName, isComputerTool, resolveToolRenderer } from "./registry";
 import { type SpotlightSource, useSpotlightMenu } from "./SpotlightMenu";
-import { ARTIFACT_TOOLS, ARTIFACT_WRITE_TOOLS } from "./tools/artifact";
-import { GITHUB_CI_ACK_TOOL, GITHUB_CI_WAIT_TOOL } from "./tools/github-ci";
-import { SANDBOX_TOOLS } from "./tools/sandbox";
+import { OnSheet, TightDiff } from "./step-context";
+import { Chev } from "./steps/Chev";
+import { kindOf, opensAlone, tailsOut } from "./steps/info";
+import { Step } from "./steps/Step";
 import {
-	isMcpToolName,
 	mcpOrigin,
 	type ToolCommand,
 	toolCommandsOf,
 	unwrapXdevResult,
-	XDEV_DEVICE_TOOL,
-	XDEV_DOCS_TOOL,
 	xdevCardOf,
 } from "./tools/xdev";
 import type {
@@ -50,134 +41,11 @@ import type {
 } from "./types";
 import { isAbortedResult, isRecord, replaceTabs, stripAnsi } from "./util";
 import "./tool-render.css";
-
-/** 工具图标：键是 `registry.ts` 的注册名，同一渲染器的别名共用图标；未列出的名字用 wrench。 */
-export const TOOL_ICON: Record<string, IconName> = {
-	read: "fileText",
-	write: "filePlus",
-	edit: "edit",
-	apply_patch: "edit",
-	ast_edit: "code",
-	ast_grep: "search",
-	grep: "search",
-	search: "search",
-	glob: "folderOpen",
-	find: "folderOpen",
-	bash: "terminal",
-	terminal: "terminal",
-	eval: "code",
-	js: "code",
-	python: "code",
-	notebook: "code",
-	fetch: "globe",
-	web_search: "globe",
-	browser: "browser",
-	puppeteer: "browser",
-	task: "robot",
-	todo: "list",
-	ask: "message",
-	goal: "target",
-	github: "github",
-	[GITHUB_CI_WAIT_TOOL]: "github",
-	[GITHUB_CI_ACK_TOOL]: "github",
-	lsp: "code",
-	debug: "bug",
-	recall: "brain",
-	reflect: "brain",
-	retain: "brain",
-	generate_image: "image",
-	wait: "hourglass",
-	yield: "checkCircle",
-	resolve: "checkCircle",
-	reject: "checkCircle",
-	propose: "checkCircle",
-	report_tool_issue: "alert",
-	report_issue: "alert",
-	checkpoint: "snapshot",
-	rewind: "snapshot",
-	memory_edit: "brain",
-	tts: "megaphone",
-	security_scan: "lock",
-	ida: "cpu",
-	desktop_record: "videoCamera",
-	computer_record: "videoCamera",
-	video_read: "videoCamera",
-	[XDEV_DOCS_TOOL]: "info",
-	[XDEV_DEVICE_TOOL]: "device",
-	// 视图（M33）直出、不出卡片头部；图标只在其它列出工具的地方用到
-	[VIEW_TOOL_UI]: "views",
-	[VIEW_TOOL_HTML]: "appWindow",
-	[HEALTH_CARD_TOOL]: "heartbeat",
-	get_health_data: "heartbeat",
-};
-
-type ToolCat = "read" | "edit" | "exec" | "web" | "agent" | "other";
-
-/** 工具类别：只决定悬停或展开时工具小图标的低彩度色调（`--cat-*`），不表达状态。 */
-const TOOL_CAT: Record<string, ToolCat> = {
-	read: "read",
-	grep: "read",
-	search: "read",
-	ast_grep: "read",
-	glob: "read",
-	find: "read",
-	lsp: "read",
-	write: "edit",
-	edit: "edit",
-	apply_patch: "edit",
-	ast_edit: "edit",
-	bash: "exec",
-	terminal: "exec",
-	eval: "exec",
-	js: "exec",
-	python: "exec",
-	notebook: "exec",
-	debug: "exec",
-	fetch: "web",
-	web_search: "web",
-	browser: "web",
-	puppeteer: "web",
-	github: "web",
-	[GITHUB_CI_WAIT_TOOL]: "web",
-	[GITHUB_CI_ACK_TOOL]: "web",
-	task: "agent",
-	ask: "agent",
-	goal: "agent",
-	wait: "agent",
-	recall: "agent",
-	reflect: "agent",
-	retain: "agent",
-	yield: "agent",
-	resolve: "agent",
-	reject: "agent",
-	propose: "agent",
-	checkpoint: "agent",
-	rewind: "agent",
-	memory_edit: "agent",
-	security_scan: "exec",
-	ida: "exec",
-	tts: "exec",
-	video_read: "read",
-	[XDEV_DOCS_TOOL]: "read",
-	[VIEW_TOOL_UI]: "agent",
-	[VIEW_TOOL_HTML]: "agent",
-	[HEALTH_CARD_TOOL]: "agent",
-};
-
-for (const name of CHARACTER_CARD_TOOLS) {
-	TOOL_ICON[name] = "sparkle";
-	TOOL_CAT[name] = "agent";
-}
-// Artifacts 工具（M14）一律用 shapes 图标；会写入的归 edit，其余归 read
-for (const name of ARTIFACT_TOOLS) {
-	TOOL_ICON[name] = "shapes";
-	TOOL_CAT[name] = ARTIFACT_WRITE_TOOLS.includes(name) ? "edit" : "read";
-}
-// Agent 沙箱工具（M30）：在沙箱里跑命令、传文件，图标与类别同 bash
-for (const name of SANDBOX_TOOLS) {
-	TOOL_ICON[name] = "terminal";
-	TOOL_CAT[name] = "exec";
-}
+import "./base.css";
+import "./paper.css";
+import "./steps.css";
+import "./rail.css";
+import "./raised.css";
 
 /** omp 线路上工具参数里的意图字段名（原为 `@oh-my-pi/pi-wire` 的 INTENT_FIELD）。 */
 const INTENT_FIELD = "i";
@@ -199,8 +67,7 @@ export interface ToolViewProps {
 	/** 调用开始执行的时刻（epoch ms，实时视图才有）：运行中头部据此走表，渲染器也拿到它。 */
 	startedAt?: number;
 	/**
-	 * 默认是否展开：用户还没手动开合时跟随这个值（宿主据此让当前一批工具调用展开、之后收起），
-	 * 用户点过头部后以用户为准。
+	 * 宿主要求展开（成果、批量展开）；用户点过头部后以用户为准。
 	 */
 	defaultOpen?: boolean;
 	/** 递增时清除用户手动开合态，重新跟随 `defaultOpen`（如 Rewind 模式 Ctrl+O 批量切换）。 */
@@ -224,6 +91,10 @@ export interface ToolViewProps {
 	 * `details.orynInterrupted`（orbd 补的出错结果）时卡片自己认出，不必传。
 	 */
 	interrupted?: boolean;
+	/** 停着等主人：批准，或回答 */
+	waiting?: "approval" | "answer" | null;
+	/** 这次调用用了多久（毫秒） */
+	tookMs?: number;
 }
 
 function normalizeArgs(raw: unknown): {
@@ -305,6 +176,16 @@ export const ToolView = memo(function ToolView(
 		},
 		[hostRootRef, spotlightRef],
 	);
+	const sheet = useContext(OnSheet);
+	if (sheet?.body !== undefined)
+		return (
+			<>
+				<div ref={rootRef} className="rs-host">
+					{sheet.body}
+				</div>
+				{spotlight.sheet}
+			</>
+		);
 	if (renderer.Inline)
 		return (
 			<>
@@ -368,18 +249,38 @@ function ToolCardChrome({
 	commands: readonly ToolCommand[];
 }): ReactNode {
 	const { t } = useTranslation();
+	const ownId = useId();
 	// 用户点过头部后以用户为准；否则跟随宿主给的 defaultOpen。expandEpoch 变化时清掉手动覆写。
 	const [userOpen, setUserOpen] = useState<boolean | null>(null);
-	const foldKey = useId();
 	const [prevEpoch, setPrevEpoch] = useState(props.expandEpoch);
 	if (props.expandEpoch !== prevEpoch) {
 		setPrevEpoch(props.expandEpoch);
 		setUserOpen(null);
 	}
-	const open = userOpen ?? props.defaultOpen ?? false;
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 见下
+	const alone = useMemo(
+		() => opensAlone(renderProps),
+		// renderProps 每次都是新对象，只看会影响结果的三样
+		[renderProps.name, renderProps.args, renderProps.result],
+	);
+	const auto = alone || props.defaultOpen === true;
+	const onSheet = useContext(OnSheet) !== null;
+	const open = onSheet || (userOpen ?? auto);
+	// 自己开着的编辑收短上下文；人点开的给全。收起途中不换，免得高度跳
+	const tight =
+		alone && props.defaultOpen !== true && userOpen !== true && !onSheet;
 	// 展开体开合：卡片整体按裁切露出 / 收起，下方内容跟着平移（见 lib/use-expand）；收起动画期间仍挂着（aria-expanded 已经是收起）
 	const cardRef = useRef<HTMLDivElement | null>(null);
-	const body = useExpand<HTMLDivElement>(open, cardRef);
+	// 收起时先记下卡头多高：报错那一句叠在它下面淡入
+	useLayoutEffect(() => {
+		const card = cardRef.current;
+		if (!open && card)
+			card.style.setProperty(
+				"--head",
+				`${(card.firstElementChild as HTMLElement | null)?.offsetHeight ?? 0}px`,
+			);
+	}, [open]);
+	const body = useExpand<HTMLDivElement>(open, cardRef, 6);
 	// 助手的电脑（M19）：`computer_<x>` 的卡片与 `<x>` 相同（渲染器、图标、类别），头部多一个「电脑」小标
 	const computer = isComputerTool(wireName);
 	const name = renderProps.name;
@@ -397,6 +298,10 @@ function ToolCardChrome({
 		folded !== null,
 	);
 
+	// 脚本里的调用不单独记输出，输出在外面那张卡里；这里再写一句「没有内容」就错了
+	const outside =
+		props.commandIndex !== undefined &&
+		(mcp !== null || !isRecord((props.result ?? props.partialResult)?.details));
 	const job = props.job;
 	// orbd 给悬挂调用补的结果（`details.orynInterrupted`）、主人按中断停下的调用也是 isError：按「已中断」显示，不当普通失败
 	const resultDetails = props.result?.details;
@@ -424,33 +329,6 @@ function ToolCardChrome({
 						: props.result
 							? "ok"
 							: "pending";
-	// 先截取尾部窗口再剥离 ANSI，避免对几十 KB 的实时流式输出整串跑正则后才丢弃头部
-	const partial = useMemo(() => {
-		if (
-			!(
-				props.running &&
-				!props.result &&
-				props.partial &&
-				!(renderer.livePartial === true && renderProps.partial)
-			)
-		)
-			return "";
-		const raw =
-			props.partial.length > 4096 ? props.partial.slice(-4096) : props.partial;
-		const cleaned = stripAnsi(replaceTabs(raw));
-		return props.partial.length > 2048 || cleaned.length > 2048
-			? `…${cleaned.slice(-2048)}`
-			: cleaned;
-	}, [
-		props.running,
-		props.result,
-		props.partial,
-		renderer.livePartial,
-		renderProps.partial,
-	]);
-	// 这张卡在本次挂载里跑过：结束时结果图标弹出（历史卡片、重新挂载的卡片不播放）
-	const [ran, setRan] = useState(false);
-	if (status === "run" && !ran) setRan(true);
 	const jobOutput = useMemo(() => {
 		const raw = job?.output;
 		if (!raw) return "";
@@ -471,117 +349,53 @@ function ToolCardChrome({
 	return (
 		<div
 			ref={setCardRef}
+			data-open={body.shown ? "" : undefined}
+			data-closing={body.closing ? "" : undefined}
+			data-tool={name}
+			data-call={props.toolCallId}
+			data-kind={kindOf(renderProps, mcp !== null)}
+			data-status={status}
 			className={`tv-card${isError ? " tv-card--error" : ""}${status === "int" ? " tv-card--interrupted" : ""}${status === "run" ? " tv-card--running" : ""}`}
 		>
-			<button
-				type="button"
-				className="tv-head"
-				data-fold-key={foldKey}
-				data-ctx-touch=""
-				aria-expanded={open}
-				onClick={() => setUserOpen(!open)}
-				title={intent || undefined}
-			>
-				<span
-					className={`tv-cat tv-cat--${ownLookup(TOOL_CAT, name) ?? "other"}`}
-					aria-hidden="true"
-				>
-					<Icon
-						name={
-							ownLookup(TOOL_ICON, name) ??
-							(isMcpToolName(name) ? "plugs" : "wrench")
-						}
-						size={13}
-					/>
-				</span>
-				{mcp ? (
-					<span className="tv-name" title={label}>
-						<span className="tv-muted">{mcp.server} / </span>
-						{mcp.tool}
-					</span>
-				) : (
-					<span className="tv-name" title={computer ? wireName : undefined}>
-						{label}
-					</span>
-				)}
-				{computer && (
-					<span className="tv-badge" data-testid="tool-computer-badge">
-						{t("toolRender.computer")}
-					</span>
-				)}
-				{/* 头部说「为什么调用」（意图），收起、展开都一样；没有意图才显示参数摘要。完整参数在展开体的输入段 */}
-				<span className="tv-sum">
-					{intent ? (
-						<span className="tv-sum-intent">{intent}</span>
-					) : (
-						<renderer.Summary {...renderProps} />
-					)}
-				</span>
-				{renderer.Meta && (
-					<span className="tv-meta">
-						<renderer.Meta {...renderProps} />
-					</span>
-				)}
-				{/* 有成有败时读数已写明各几个，不再加一个笼统的「后台失败」 */}
-				{job && status !== "part" && (
-					<span
-						className={`tv-job tv-job--${job.status}`}
-						title={t("toolRender.job.title", { id: job.id })}
-					>
-						<span className="tv-job-dot" aria-hidden="true" />
-						{t(`toolRender.job.${job.status}`)}
-					</span>
-				)}
-				{status === "int" && (
-					<span
-						className="tv-badge tv-badge--warn"
-						data-testid="tool-interrupted"
-						title={t(
-							crashed ? "toolRender.interruptedHint" : "toolRender.abortedHint",
-						)}
-					>
-						{t("toolRender.interrupted")}
-					</span>
-				)}
-				{/* 调用本身在跑：已用时长每秒走动（CSS 延迟 1 秒才显现，瞬间完成的调用不闪一下） */}
-				{props.running && props.startedAt !== undefined && (
-					<Elapsed since={props.startedAt} className="tv-elapsed" />
-				)}
-				{status === "run" ? (
-					<span
-						role="status"
-						className="tv-spin"
-						aria-label={t("toolRender.running")}
-					/>
-				) : (
-					<span
-						className={`tv-status tv-status--${status}${ran ? " tv-status--settle" : ""}`}
-						aria-hidden="true"
-					>
-						<Icon
-							name={
-								status === "ok"
-									? "checkCircle"
-									: status === "err"
-										? "xCircle"
-										: status === "part"
-											? "alert"
-											: status === "int"
-												? "minusCircle"
-												: "circle"
-							}
-							size={14}
-						/>
-					</span>
-				)}
-				<span className="tv-chev" aria-hidden="true">
-					<Icon name="chevronRight" size={12} />
-				</span>
-			</button>
+			<Step
+				id={props.toolCallId ?? ownId}
+				renderer={renderer}
+				renderProps={renderProps}
+				intent={intent}
+				computer={computer}
+				mcp={mcp}
+				status={status}
+				job={job}
+				open={open}
+				closing={body.closing}
+				startedAt={props.running ? props.startedAt : undefined}
+				tookMs={props.tookMs}
+				waiting={props.waiting}
+				label={mcp ? `${mcp.server} / ${mcp.tool}` : label}
+				stopNote={
+					status === "int"
+						? t(
+								crashed
+									? "toolRender.interruptedHint"
+									: "toolRender.abortedHint",
+							)
+						: undefined
+				}
+				partial={props.partial ?? ""}
+				onToggle={() => setUserOpen(!open)}
+			/>
 			{body.shown && (
 				<div ref={body.ref} className="tv-body">
+					{/* 标题写的是人话，真正调的是哪个方法在这里 */}
+					{mcp && (
+						<code className="fx-origin">{`${mcp.server} / ${mcp.tool}`}</code>
+					)}
 					{renderer.Input && folded === null && (
-						<ToolSection kind="in" label={t("toolRender.input")}>
+						<ToolSection
+							kind="in"
+							label={t("toolRender.input")}
+							clip={!renderer.clipsInput}
+						>
 							<renderer.Input {...renderProps} />
 						</ToolSection>
 					)}
@@ -593,9 +407,20 @@ function ToolCardChrome({
 							host={props.host}
 						/>
 					)}
-					{renderer.Result && (
-						<ToolSection kind="out" label={t("toolRender.output")}>
-							<renderer.Result {...renderProps} />
+					{running && !renderer.livePartial && props.partial && (
+						<ToolSection kind="out" label={t("toolRender.output")} from="tail">
+							<Output text={props.partial} variant="log" />
+						</ToolSection>
+					)}
+					{renderer.Result && !outside && (
+						<ToolSection
+							kind="out"
+							label={t("toolRender.output")}
+							from={tailsOut(renderProps, isError) ? "tail" : "head"}
+						>
+							<TightDiff.Provider value={tight}>
+								<renderer.Result {...renderProps} />
+							</TightDiff.Provider>
 						</ToolSection>
 					)}
 					{renderer.Input && folded !== null && (
@@ -612,6 +437,10 @@ function ToolCardChrome({
 								<span className="tv-jobhead-label">
 									{t("toolRender.job.title", { id: job.id })}
 								</span>
+								<span className={`tv-job tv-job--${job.status}`}>
+									<span className="tv-job-dot" aria-hidden="true" />
+									{t(`toolRender.job.${job.status}`)}
+								</span>
 								{job.onOpen && (
 									<button
 										type="button"
@@ -619,16 +448,21 @@ function ToolCardChrome({
 										onClick={job.onOpen}
 									>
 										{t("toolRender.job.open")}
-										<Icon name="chevronRight" size={11} />
+										<Chev />
 									</button>
 								)}
 							</div>
-							{jobOutput && <pre className="tv-jobout">{jobOutput}</pre>}
+							{jobOutput && (
+								<Clip kind="out" from="tail">
+									<pre className="tv-pre tv-scroll-x tv-jobout">
+										{jobOutput}
+									</pre>
+								</Clip>
+							)}
 						</section>
 					)}
 				</div>
 			)}
-			{partial && <pre className="tv-partial">{partial}</pre>}
 		</div>
 	);
 }
@@ -660,45 +494,49 @@ function ToolCommandsSection({
 			className="tv-sec tv-sec--calls"
 			aria-label={t("toolRender.toolCommands.label")}
 		>
-			<div className="tv-sec-body">
-				{help.length > 0 && (
-					<div className="tv-calls-help">
-						<span>{t("toolRender.toolCommands.help")}</span>
-						{help.map((tool) => {
-							const mcp = mcpOrigin(tool, undefined);
-							return (
-								<code key={tool} className="tv-calls-helpname" title={tool}>
-									{mcp ? `${mcp.server} / ${mcp.tool}` : tool}
-								</code>
-							);
-						})}
-					</div>
-				)}
-				{commands.map((c, i) => {
-					if (c.mode !== "execute") return null;
-					const live = running && i === last;
-					const res: ToolResultLike = {
-						content: [],
-						details: c.inner,
-						isError: c.exitCode !== 0,
-					};
-					return (
-						<ToolView
-							key={c.index}
-							name={c.tool}
-							commandIndex={c.index}
-							args={c.args ?? {}}
-							result={live ? undefined : res}
-							running={live}
-							partialResult={
-								live ? { content: [], details: c.inner } : undefined
-							}
-							expandEpoch={expandEpoch}
-							host={host}
-						/>
-					);
-				})}
-			</div>
+			<Clip kind="out">
+				<div className="tv-sec-body">
+					{help.length > 0 && (
+						<div className="tv-calls-help">
+							<span>{t("toolRender.toolCommands.help")}</span>
+							{help.map((tool) => {
+								const mcp = mcpOrigin(tool, undefined);
+								return (
+									<code key={tool} className="tv-calls-helpname" title={tool}>
+										{mcp ? `${mcp.server} / ${mcp.tool}` : tool}
+									</code>
+								);
+							})}
+						</div>
+					)}
+					{commands.map((c, i) => {
+						if (c.mode !== "execute") return null;
+						const live = running && i === last;
+						const res: ToolResultLike = {
+							content: [],
+							details: c.inner,
+							isError: c.exitCode !== 0,
+						};
+						return (
+							<ToolView
+								key={c.index}
+								name={c.tool}
+								commandIndex={c.index}
+								args={c.args ?? {}}
+								result={live ? undefined : res}
+								running={live}
+								partialResult={
+									live ? { content: [], details: c.inner } : undefined
+								}
+								// 点开外面这张就看得到底，不用再点一次
+								defaultOpen
+								expandEpoch={expandEpoch}
+								host={host}
+							/>
+						);
+					})}
+				</div>
+			</Clip>
 		</section>
 	);
 }
@@ -716,7 +554,7 @@ function FoldedInput({
 	const { t } = useTranslation();
 	const [open, setOpen] = useState(false);
 	const foldKey = useId();
-	const body = useExpand<HTMLDivElement>(open, cardRef);
+	const body = useExpand<HTMLDivElement>(open, cardRef, 6);
 	return (
 		<section className="tv-sec--folded" aria-label={t("toolRender.input")}>
 			<div className="tv-folded-row">
@@ -728,7 +566,7 @@ function FoldedInput({
 					onClick={() => setOpen(!open)}
 				>
 					<span className="tv-folded-chev" aria-hidden="true">
-						<Icon name="chevronRight" size={11} />
+						<Chev />
 					</span>
 					{t("toolRender.edit.instructions")}
 				</button>
@@ -738,8 +576,10 @@ function FoldedInput({
 				/>
 			</div>
 			{body.shown && (
-				<div ref={body.ref} className="tv-sec-body tv-folded-body">
-					{children}
+				<div ref={body.ref} className="tv-folded-body">
+					<Clip kind="in">
+						<div className="tv-sec-body">{children}</div>
+					</Clip>
 				</div>
 			)}
 		</section>
@@ -783,15 +623,27 @@ function useHoldHeight(
 function ToolSection({
 	kind,
 	label,
+	from,
+	clip = true,
 	children,
 }: {
+	/** 里面自己管限高时不再套一层 */
+	clip?: boolean;
 	kind: "in" | "out";
 	label: string;
+	/** 太长时先露开头还是结尾 */
+	from?: "head" | "tail";
 	children: ReactNode;
 }): ReactNode {
 	return (
 		<section className={`tv-sec tv-sec--${kind}`} aria-label={label}>
-			<div className="tv-sec-body">{children}</div>
+			{clip ? (
+				<Clip kind={kind} from={from}>
+					<div className="tv-sec-body">{children}</div>
+				</Clip>
+			) : (
+				<div className="tv-sec-body">{children}</div>
+			)}
 		</section>
 	);
 }
