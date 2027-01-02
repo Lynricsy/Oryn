@@ -8,6 +8,7 @@
  * 归档旁有「归档为已交付」（Space 进度图的 Shipped）。
  */
 
+import { useQueryClient } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
 import { memo, type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -347,6 +348,7 @@ export function useThreadActions(threadId: string): {
 	archiveDialog: ReactNode;
 } {
 	const { t } = useTranslation();
+	const queryClient = useQueryClient();
 	const navigate = useNavigate();
 	const thread = useThread(threadId, (s) => s.thread);
 	const swapBlocked = swapBlock(useOrbOf(threadId));
@@ -602,7 +604,8 @@ export function useThreadActions(threadId: string): {
 			danger: true,
 			label: t("thread.delete"),
 			onSelect: async () => {
-				if (!(await confirmDeleteThread(t, threadId, title))) return;
+				if (!(await confirmDeleteThread(t, queryClient, threadId, title)))
+					return;
 				act(async () => {
 					const from = location.pathname;
 					await deleteThread(threadId);

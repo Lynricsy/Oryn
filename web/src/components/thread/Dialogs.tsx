@@ -407,6 +407,7 @@ export function ForkDialog({
 	onClose: () => void;
 }) {
 	const { t } = useTranslation();
+	const qc = useQueryClient();
 	const navigate = useNavigate();
 	const [env, setEnv] = useState<"share" | "copy">("share");
 	const orb = useOrbOf(threadId);
@@ -430,6 +431,10 @@ export function ForkDialog({
 							try {
 								const from = location.pathname;
 								const thread = await forkThread(threadId, env, entryId);
+								// 附件列表里标着哪些被分叉用着，刚多了一条
+								void qc.invalidateQueries({
+									queryKey: ["attachments", threadId],
+								});
 								// 等的时候关掉了对话框或去了别的页面：人已经在做别的，不带走，给个入口
 								if (!open.current || location.pathname !== from) {
 									if (open.current) onClose();
@@ -1354,10 +1359,61 @@ function GoalDialog({
 	const hasGoal = !!g?.objective && g.status !== "dropped";
 	const paused = hasGoal && g?.status === "paused";
 	const replacing = hasGoal && !!g?.enabled && g.status !== "complete";
+	/** 已有暂停目标或开启精确模式时，Core 不接受新目标 */
+	const blocked = paused || !!precise;
 	const used = g?.tokensUsed ?? 0;
 	const parsedBudget = Number(nextBudget);
 	return (
-		<Dialog open unsaved={dirty} onClose={leave} title={t("goal.title")}>
+		<Dialog
+			open
+			unsaved={dirty}
+			onClose={leave}
+			title={t("goal.title")}
+			footer={
+				goal.data !== undefined &&
+				!blocked && (
+					<>
+						{/* 引导式设定只在没有目标时可用（Core 对进行中的目标会拒绝） */}
+						{!replacing && (
+							<Button
+								pending={busy !== null}
+								onClick={() =>
+									void act(
+										"guided",
+										objective.trim()
+											? { type: "guided_goal", initial: objective.trim() }
+											: { type: "guided_goal" },
+									).then((ok) => ok && settle(objective))
+								}
+							>
+								{t("goal.guided")}
+							</Button>
+						)}
+						<Button
+							variant="primary"
+							pending={busy !== null}
+							disabled={!objective.trim()}
+							onClick={() =>
+								void act("set", {
+									type: "set_goal",
+									objective: objective.trim(),
+									...(budget ? { tokenBudget: Number(budget) } : {}),
+								}).then((ok) => {
+									if (!ok) return;
+									// 途中又改过的留着
+									settle(objective, () => {
+										setObjective("");
+										setBudget("");
+									});
+								})
+							}
+						>
+							{replacing ? t("goal.replace") : t("goal.set")}
+						</Button>
+					</>
+				)
+			}
+		>
 			{goal.isPending ? (
 				<ReportLoading label={t("goal.loading")} />
 			) : goal.isLoadingError ? (
@@ -1560,8 +1616,7 @@ function GoalDialog({
 					<ReportSection
 						title={replacing ? t("goal.replaceTitle") : t("goal.newTitle")}
 					>
-						{/* 已有暂停目标或开启精确模式时，Core 不接受新目标。 */}
-						{paused || precise ? (
+						{blocked ? (
 							<Callout tone="neutral" role="status">
 								{precise ? t("mode.exitPrecise") : t("goal.pausedBlocks")}
 							</Callout>
@@ -1589,45 +1644,6 @@ function GoalDialog({
 										{t("goal.replaceWarning")}
 									</Callout>
 								)}
-								<div className="flex flex-wrap gap-2">
-									<Button
-										variant="primary"
-										pending={busy !== null}
-										disabled={!objective.trim()}
-										onClick={() =>
-											void act("set", {
-												type: "set_goal",
-												objective: objective.trim(),
-												...(budget ? { tokenBudget: Number(budget) } : {}),
-											}).then((ok) => {
-												if (!ok) return;
-												// 途中又改过的留着
-												settle(objective, () => {
-													setObjective("");
-													setBudget("");
-												});
-											})
-										}
-									>
-										{replacing ? t("goal.replace") : t("goal.set")}
-									</Button>
-									{/* 引导式设定只在没有目标时可用（Core 对进行中的目标会拒绝） */}
-									{!replacing && (
-										<Button
-											pending={busy !== null}
-											onClick={() =>
-												void act(
-													"guided",
-													objective.trim()
-														? { type: "guided_goal", initial: objective.trim() }
-														: { type: "guided_goal" },
-												).then((ok) => ok && settle(objective))
-											}
-										>
-											{t("goal.guided")}
-										</Button>
-									)}
-								</div>
 								{failed("set", "guided")}
 							</div>
 						)}
@@ -1977,12 +1993,21 @@ function AttachmentsDialog({
 														title: t("attachments.deleteThis"),
 														picture: <FileArt file={a} />,
 													},
-													body: t(
-														overview.data?.files.some(
-															(f) => f.attachmentId === a.id,
-														)
-															? "attachments.deleteConfirmBodyPublic"
-															: "attachments.deleteConfirmBody",
+													body: (
+														<>
+															{t(
+																overview.data?.files.some(
+																	(f) => f.attachmentId === a.id,
+																)
+																	? "attachments.deleteConfirmBodyPublic"
+																	: "attachments.deleteConfirmBody",
+															)}
+															{a.inForks && (
+																<span className="mt-2 block">
+																	{t("attachments.deleteForksLose")}
+																</span>
+															)}
+														</>
 													),
 													action: t("common.delete"),
 													danger: true,

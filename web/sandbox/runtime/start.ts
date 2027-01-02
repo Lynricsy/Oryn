@@ -1,12 +1,14 @@
 // artifact 页面运行时：在页面自己的脚本之前、在不透明源的沙箱里执行。
 // 不 import `src/` 下任何依赖应用状态的模块；能共用的只有 `src/lib/artifacts/` 的纯函数与类型。
 
+import { installArrival } from "./arrival";
 import { createUse } from "./capabilities";
 import { captureDom } from "./dom";
 import {
 	type DesignFrameInfo,
 	fitsMessageLimit,
 	isVersion,
+	NO_CHANNEL,
 	type PageMessageBody,
 	PROTOCOL_VERSION,
 	parseDesignInfo,
@@ -160,10 +162,15 @@ export function install(win: Window, parent: Window, raw: unknown): void {
 	const viewer = config.viewer
 		? createViewerBridge(natives.freeze, send)
 		: null;
-	const selection =
-		config.runtime && !viewer
-			? installSelection(captureDom(win), config, send)
-			: null;
+	// 先于别的指针监听：换版本时挡下的点击，谁都不该看到
+	const dom = config.runtime ? captureDom(win) : null;
+	const arrival = dom && parent !== win ? installArrival(dom) : null;
+	if (arrival)
+		parent.postMessage(
+			{ v: PROTOCOL_VERSION, channel: NO_CHANNEL, kind: "arrived" },
+			"*",
+		);
+	const selection = dom && !viewer ? installSelection(dom, config, send) : null;
 
 	win.addEventListener(
 		"message",
@@ -171,6 +178,11 @@ export function install(win: Window, parent: Window, raw: unknown): void {
 			if (event.source !== parent) return;
 			const msg = parseParentMessage(event.data);
 			if (!msg) return;
+			if (msg.kind === "replaced") {
+				event.stopImmediatePropagation();
+				arrival?.(msg.on);
+				return;
+			}
 			if (channel === null) {
 				if (msg.kind !== "hello") return;
 				channel = msg.channel;

@@ -218,6 +218,7 @@ function DeleteSkillDialog({
 	return (
 		<Dialog
 			open
+			confirm
 			wrapTitle
 			onClose={onClose}
 			title={t("botSkills.deleteTitle", { name })}

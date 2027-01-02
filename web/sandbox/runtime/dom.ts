@@ -56,6 +56,7 @@ export interface Dom {
 	clientX(self: MouseEvent): number;
 	clientY(self: MouseEvent): number;
 	relatedTarget(self: MouseEvent): EventTarget | null;
+	detail(self: UIEvent): number;
 	pointerType(self: PointerEvent): string;
 	isPrimary(self: PointerEvent): boolean;
 }
@@ -163,6 +164,7 @@ export function captureDom(win: Window): Dom {
 		clientX: getter(mouse, "clientX"),
 		clientY: getter(mouse, "clientY"),
 		relatedTarget: getter(mouse, "relatedTarget"),
+		detail: getter(w.UIEvent.prototype, "detail"),
 		pointerType: getter(pointer, "pointerType"),
 		isPrimary: getter(pointer, "isPrimary"),
 	};

@@ -70,7 +70,7 @@ function CardView({ card }: { card: SideAskCard }): ReactNode {
 		? t("sideAsk.action.ask")
 		: parsed
 			? labelOf(parsed)
-			: "";
+			: t("btw.title");
 	const excerpt = card.compose?.text ?? parsed?.selected ?? "";
 	const latest = record ? latestTurn(record) : undefined;
 	const running = latest?.status === "running";
