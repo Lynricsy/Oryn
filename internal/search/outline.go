@@ -2,12 +2,18 @@ package search
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"log/slog"
 	"maps"
 	"math"
 	"strings"
+	"sync"
+	"time"
 	"unicode/utf8"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/transcript"
 )
@@ -20,21 +26,116 @@ const outlineFiles = 3
 
 // ThreadOutline 列出活动分支上主人的每一次提问，按 seq 升序。连着发的几条算一次，取第一条；别的线程、定时任务等
 // 自动发来的消息不算提问，也不出现在结果里。线程不存在时返回 sql.ErrNoRows。
+//
+// 要把整条对话读一遍，期限比搜索长。同一条线程、同一个位置同时来几个请求只读一遍；来要的都走了才停。
 func (s *Service) ThreadOutline(ctx context.Context, threadID string) (apigen.ThreadOutline, error) {
-	res := apigen.ThreadOutline{Turns: []apigen.ThreadOutlineTurn{}}
-	qctx, cancel := context.WithTimeout(ctx, s.timeout)
-	defer cancel()
-	rq := s.st.Reader()
-	head, err := rq.GetThreadEntryCursor(qctx, threadID)
+	head, err := s.st.Reader().GetThreadEntryCursor(ctx, threadID)
 	if err != nil {
-		return res, s.queryErr(ctx, qctx, err)
+		return apigen.ThreadOutline{}, err
 	}
-	links, err := s.st.MainBranchLinks(qctx, threadID, math.MaxInt64)
+	return s.outlines.get(ctx, outlineKey{threadID, head.LastSeq, deref(head.LeafEntryID)}, head.LeafEntryID)
+}
+
+// outlineTimeout 是读一遍对话目录的期限：几百 MB 的对话在慢盘上第一次要读十几秒。每页各占一次读连接，不一直占着。
+const outlineTimeout = 20 * time.Second
+
+// ErrOutlineTimeout 是对话太长，期限内没读完。
+var ErrOutlineTimeout = errors.New("outline timed out")
+
+// outlines 是正在读的对话目录。
+type outlines struct {
+	timeout time.Duration
+	read    func(ctx context.Context, threadID string, leaf *string) (apigen.ThreadOutline, error)
+	mu      sync.Mutex
+	runs    map[outlineKey]*outlineRun
+}
+
+// outlineKey 带上写到哪一条、停在哪条分支：之后又写了新条目的请求不能等旧的那一遍。
+type outlineKey struct {
+	thread string
+	seq    int64
+	leaf   string
+}
+
+type outlineRun struct {
+	done    chan struct{}
+	cancel  context.CancelFunc
+	waiting int
+	res     apigen.ThreadOutline
+	err     error
+}
+
+func newOutlines(st *store.Store) *outlines {
+	return &outlines{
+		timeout: outlineTimeout, runs: map[outlineKey]*outlineRun{},
+		read: func(ctx context.Context, threadID string, leaf *string) (apigen.ThreadOutline, error) {
+			return readOutline(ctx, st, threadID, leaf)
+		},
+	}
+}
+
+func (o *outlines) get(ctx context.Context, key outlineKey, leaf *string) (apigen.ThreadOutline, error) {
+	o.mu.Lock()
+	run := o.runs[key]
+	if run == nil {
+		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), o.timeout)
+		run = &outlineRun{done: make(chan struct{}), cancel: cancel}
+		o.runs[key] = run
+		go func() {
+			defer cancel()
+			run.res, run.err = o.scan(rctx, key.thread, leaf)
+			o.mu.Lock()
+			o.drop(key, run)
+			o.mu.Unlock()
+			close(run.done)
+		}()
+	}
+	run.waiting++
+	o.mu.Unlock()
+	select {
+	case <-run.done:
+		return run.res, run.err
+	case <-ctx.Done():
+		o.mu.Lock()
+		defer o.mu.Unlock()
+		if run.waiting--; run.waiting == 0 {
+			o.drop(key, run) // 停下的这一遍没有结果，后来的要重新读
+			run.cancel()
+		}
+		return apigen.ThreadOutline{}, ctx.Err()
+	}
+}
+
+// drop 在持有 mu 时调用。
+func (o *outlines) drop(key outlineKey, run *outlineRun) {
+	if o.runs[key] == run {
+		delete(o.runs, key)
+	}
+}
+
+func (o *outlines) scan(ctx context.Context, threadID string, leaf *string) (res apigen.ThreadOutline, err error) {
+	defer func() { // 不在请求自己的 goroutine 里，接口层的 recover 管不到
+		if p := recover(); p != nil {
+			err = fmt.Errorf("outline: panic: %v", p)
+		}
+	}()
+	res, err = o.read(ctx, threadID, leaf)
+	if err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		slog.Warn("search: 对话目录超过期限", "thread", threadID, "timeout", o.timeout, "err", err)
+		return res, ErrOutlineTimeout
+	}
+	return res, err
+}
+
+func readOutline(ctx context.Context, st *store.Store, threadID string, leaf *string) (apigen.ThreadOutline, error) {
+	res := apigen.ThreadOutline{Turns: []apigen.ThreadOutlineTurn{}}
+	rq := st.Reader()
+	links, err := st.MainBranchLinks(ctx, threadID, math.MaxInt64)
 	if err != nil {
-		return res, s.queryErr(ctx, qctx, err)
+		return res, err
 	}
 	branch := map[int64]struct{}{}
-	for _, e := range transcript.ActiveBranch(links, head.LeafEntryID) {
+	for _, e := range transcript.ActiveBranch(links, leaf) {
 		branch[e.Seq] = struct{}{}
 	}
 	asking := false
@@ -42,14 +143,14 @@ func (s *Service) ThreadOutline(ctx context.Context, threadID string) (apigen.Th
 	touched := map[string]struct{}{} // 这一轮改过的文件
 	var busy busyTime
 	for after := int64(0); ; {
-		rows, err := rq.ListThreadTalkPayloads(qctx, db.ListThreadTalkPayloadsParams{ThreadID: threadID, AfterSeq: after, Limit: findPage})
+		rows, err := rq.ListThreadTalkPayloads(ctx, db.ListThreadTalkPayloadsParams{ThreadID: threadID, AfterSeq: after, Limit: findPage})
 		if err != nil {
-			return res, s.queryErr(ctx, qctx, err)
+			return res, err
 		}
 		for _, r := range rows {
 			// 解析正文也算在期限里；调用方已经走了就停
-			if err := qctx.Err(); err != nil {
-				return res, s.queryErr(ctx, qctx, err)
+			if err := ctx.Err(); err != nil {
+				return res, err
 			}
 			after = r.Seq
 			if _, ok := branch[r.Seq]; !ok {
@@ -150,11 +251,11 @@ func (b *busyTime) step(m transcript.Talk, ts int64) (ms int64) {
 	return ms
 }
 
-func deref(p *int64) int64 {
-	if p == nil {
-		return 0
+func deref[T any](p *T) (v T) {
+	if p != nil {
+		v = *p
 	}
-	return *p
+	return v
 }
 
 func clip(s string, runes int) string {

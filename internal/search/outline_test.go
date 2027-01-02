@@ -84,9 +84,9 @@ func TestThreadOutline(t *testing.T) {
 
 	_, err = f.svc.ThreadOutline(f.ctx, "T-none")
 	require.ErrorIs(t, err, sql.ErrNoRows)
-	f.svc.timeout = time.Nanosecond
+	f.svc.outlines.timeout = time.Nanosecond
 	_, err = f.svc.ThreadOutline(context.Background(), "T-a")
-	require.ErrorIs(t, err, ErrTimeout)
+	require.ErrorIs(t, err, ErrOutlineTimeout)
 }
 
 // TestThreadOutlineFilesAndTime：改了哪些文件、干了多久。

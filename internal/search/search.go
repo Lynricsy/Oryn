@@ -57,11 +57,15 @@ type Service struct {
 	shortScan  int
 	candidates int
 	timeout    time.Duration
+	outlines   *outlines
 }
 
 // New 返回搜索服务。
 func New(st *store.Store) *Service {
-	return &Service{st: st, shortScan: shortScanBudget, candidates: scopeCandidates, timeout: queryTimeout}
+	return &Service{
+		st: st, shortScan: shortScanBudget, candidates: scopeCandidates, timeout: queryTimeout,
+		outlines: newOutlines(st),
+	}
 }
 
 // WithShortScan 返回全短词查询一页最多检查 n 条候选的搜索服务；默认值见 shortScanBudget。

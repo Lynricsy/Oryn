@@ -2,12 +2,12 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
 	act,
+	cleanup,
 	fireEvent,
 	render,
 	screen,
-	waitFor,
 } from "@testing-library/react";
-import { expect, it, vi } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 import { api } from "../../api/client";
 import type { AskSource } from "./asks";
 import { QuestionList } from "./QuestionList";
@@ -30,7 +30,7 @@ const SOURCE: AskSource = {
 	threadId: "T",
 	version: "1:0",
 	settled: "1",
-	live: false,
+	doing: undefined,
 };
 
 function mount(current: number | null, turns: OutlineTurn[] = TURNS) {
@@ -92,63 +92,119 @@ it("按天分组；一个文件写名字、几个写数量，用时写在时间�
 	vi.useRealTimers();
 });
 
-it("在做的那一问只写在做；停下后取到新结果才换，没取到留着已有的", async () => {
+const OLD = { ...TURNS[1], files: 1, paths: ["/r/a.ts"] };
+const DONE = { ...OLD, files: 2, paths: ["/r/a.ts", "/r/b.ts"] };
+const NEXT: OutlineTurn = { ...TURNS[0], entryId: "n", seq: 9, text: "又一问" };
+
+/** 目录接口由用例决定什么时候回、回什么；列表里先有第一版结果（做到 "1"） */
+function held(turns: OutlineTurn[]) {
 	const client = new QueryClient({
 		defaultOptions: { queries: { retry: false } },
 	});
-	const before = { ...TURNS[1], files: 1, paths: ["/r/a.ts"] };
-	const after = { ...before, files: 2, paths: ["/r/a.ts", "/r/b.ts"] };
 	client.setQueryData(["thread-questions", "T", "1:0"], {
-		turns: [TURNS[0], before],
+		turns,
 		settled: "1",
 	});
-	let answer = (_: unknown) => {};
-	const get = vi.spyOn(api, "GET").mockImplementation(
-		() =>
-			new Promise((done) => {
-				answer = done as typeof answer;
-			}) as never,
-	);
-	const view = (source: AskSource) => (
+	const waiting: ((answer: unknown) => void)[] = [];
+	const get = vi
+		.spyOn(api, "GET")
+		.mockImplementation(
+			() => new Promise((done) => waiting.push(done)) as never,
+		);
+	onTestFinished(() => get.mockRestore());
+	const answer = (body: object, status: number) =>
+		act(async () => {
+			waiting.shift()?.({ ...body, response: new Response(null, { status }) });
+			await new Promise((done) => setTimeout(done, 10));
+		});
+	const view = (at: Partial<AskSource>) => (
 		<QueryClientProvider client={client}>
 			<QuestionList
-				source={source}
+				source={{ ...SOURCE, ...at }}
 				current={null}
 				onPick={() => undefined}
 				onClose={() => undefined}
 			/>
 		</QueryClientProvider>
 	);
-	const last = () => screen.getAllByRole("listitem").at(-1);
-	const { rerender } = render(view({ ...SOURCE, live: true }));
-	expect(last()).toHaveTextContent("在做");
-	expect(last()).not.toHaveTextContent("a.ts");
+	const { rerender } = render(view({ doing: turns.at(-1)?.seq }));
+	return {
+		get,
+		at: (next: Partial<AskSource>) => rerender(view(next)),
+		ok: (next: OutlineTurn[]) => answer({ data: { turns: next } }, 200),
+		fail: () =>
+			answer({ error: { code: "outline_timeout", message: "x" } }, 503),
+		row: (text: string) =>
+			screen
+				.getAllByRole("listitem")
+				.find((x) => x.textContent?.includes(text)),
+	};
+}
+
+it("在做的只写在做，来多少消息都不重取；停下后取到才就地换", async () => {
+	const list = held([TURNS[0], OLD]);
+	expect(list.row("改成退避")).toHaveTextContent("在做");
+	expect(list.row("改成退避")).not.toHaveTextContent("a.ts");
 	expect(screen.getByRole("button", { name: /^有改动\s*0$/ })).toBeTruthy();
-	// 干活时来多少消息都不重取
-	rerender(view({ ...SOURCE, live: true }));
-	expect(get).not.toHaveBeenCalled();
-	// 停下：新结果没到之前仍写在做
-	rerender(view({ ...SOURCE, settled: "2" }));
-	expect(get).toHaveBeenCalledTimes(1);
-	expect(last()).toHaveTextContent("在做");
-	await act(async () =>
-		answer({
-			data: { turns: [TURNS[0], after] },
-			response: new Response(null, { status: 200 }),
-		}),
+	list.at({ doing: OLD.seq });
+	expect(list.get).not.toHaveBeenCalled();
+	list.at({ settled: "2" });
+	expect(list.get).toHaveBeenCalledTimes(1);
+	expect(list.row("改成退避")).toHaveTextContent("在做");
+	await list.ok([TURNS[0], DONE]);
+	expect(list.row("改成退避")).toHaveTextContent("2 个文件");
+	expect(list.row("改成退避")).not.toHaveTextContent("在做");
+});
+
+it("重取失败留着已有的；下一次停下重取时按这一次算，不先露旧结果", async () => {
+	const list = held([TURNS[0], OLD]);
+	list.at({ settled: "2" });
+	await list.fail();
+	expect(list.row("改成退避")).toHaveTextContent("a.ts");
+	// 接着又干了一阵再停下
+	list.at({ settled: "2", doing: OLD.seq });
+	const seen: string[] = [];
+	const watch = new MutationObserver(() =>
+		seen.push(list.row("改成退避")?.textContent ?? ""),
 	);
-	await waitFor(() => expect(last()).toHaveTextContent("2 个文件"));
-	expect(last()).not.toHaveTextContent("在做");
-	rerender(view({ ...SOURCE, settled: "3" }));
-	expect(last()).toHaveTextContent("在做");
-	await act(async () =>
-		answer({
-			error: { code: "internal", message: "x" },
-			response: new Response(null, { status: 500 }),
-		}),
-	);
-	await waitFor(() => expect(last()).not.toHaveTextContent("在做"));
-	expect(last()).toHaveTextContent("2 个文件");
-	expect(get).toHaveBeenCalledTimes(2);
-	get.mockRestore();
+	watch.observe(document.body, {
+		subtree: true,
+		childList: true,
+		characterData: true,
+	});
+	list.at({ settled: "3" });
+	expect(list.row("改成退避")).toHaveTextContent("在做");
+	await list.ok([TURNS[0], DONE]);
+	watch.disconnect();
+	expect(list.row("改成退避")).toHaveTextContent("2 个文件");
+	expect(seen.filter((x) => x.includes("a.ts"))).toEqual([]);
+});
+
+it("又发了一问：新目录没到、到了、没取到，上一问都写自己的结果", async () => {
+	for (const end of ["ok", "fail"] as const) {
+		const list = held([TURNS[0], OLD]);
+		list.at({ settled: "2" });
+		await list.ok([TURNS[0], DONE]);
+		const mine = () => {
+			expect(list.row("改成退避")).toHaveTextContent("2 个文件");
+			expect(list.row("改成退避")).not.toHaveTextContent("在做");
+		};
+		list.at({ settled: "3", doing: NEXT.seq });
+		mine();
+		expect(screen.queryByText("在做")).toBeNull();
+		await (end === "ok" ? list.ok([TURNS[0], DONE, NEXT]) : list.fail());
+		mine();
+		expect(screen.queryByText("在做") !== null).toBe(end === "ok");
+		cleanup();
+		vi.restoreAllMocks();
+	}
+});
+
+it("自动消息那一轮停下重取时，早做完的那一问不写在做", async () => {
+	const list = held([TURNS[0], OLD]);
+	list.at({ settled: "2" });
+	await list.ok([TURNS[0], DONE]);
+	list.at({ settled: "3" });
+	expect(list.get).toHaveBeenCalledTimes(2);
+	expect(list.row("改成退避")).toHaveTextContent("2 个文件");
 });

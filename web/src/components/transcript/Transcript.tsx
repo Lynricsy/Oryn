@@ -77,6 +77,7 @@ import { Spinner } from "../ui/primitives";
 import { CornerLevel } from "../ui/ThinkingDial";
 import { AdvisorFollowUp } from "./AdvisorFollowUp";
 import { AsideCard } from "./AsideCard";
+import { retryOutline } from "./asks";
 import {
 	BotBubble,
 	CardMessage,
@@ -2411,6 +2412,7 @@ export const Transcript = memo(function Transcript({
 			),
 		enabled: !readOnly && !rewind && windowStart > 0,
 		staleTime: Number.POSITIVE_INFINITY,
+		retry: retryOutline,
 		// 离开线程就丢：下次打开时可能已经换了分支、多了提问
 		gcTime: 0,
 	}).data?.turns;
@@ -2430,16 +2432,24 @@ export const Transcript = memo(function Transcript({
 	const lastUser = rows.findLast(
 		(x) => x.kind === "message" && x.message.role === "user",
 	);
-	const askLive = writing && lastUser !== undefined && isOwnerRow(lastUser);
+	const askDoing =
+		writing && (lastUser === undefined || isOwnerRow(lastUser))
+			? questions.findLast(isQuestion)?.seq
+			: undefined;
 	const stopped = useRef(lastSeq);
 	if (!writing) stopped.current = lastSeq;
 	const askSettled = `${questions.at(-1)?.seq}:${stopped.current}`;
 	const askSource = useMemo(
 		() =>
 			onQuestions
-				? { threadId, version: askVersion, settled: askSettled, live: askLive }
+				? {
+						threadId,
+						version: askVersion,
+						settled: askSettled,
+						doing: askDoing,
+					}
 				: undefined,
-		[onQuestions, threadId, askVersion, askSettled, askLive],
+		[onQuestions, threadId, askVersion, askSettled, askDoing],
 	);
 	// 短对话不用：够 4 问、够 3 屏才换上；换上之后内容缩短也不换回去，免得滚动条变来变去
 	const railFits =

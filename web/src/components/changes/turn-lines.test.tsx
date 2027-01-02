@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import type { Orb } from "../../api/client";
+import { retryQuery } from "../../lib/query-retry";
 import { getThreadStore } from "../../state/stores";
 import { listTurns } from "./git";
 import { useTurnLines } from "./turn-undo";
@@ -62,8 +63,11 @@ it("环境睡着：不问，也不叫醒", async () => {
 	expect(listTurns).not.toHaveBeenCalled();
 });
 
-it("没取到的下次打开再问；没有快照的记住，不再问", async () => {
-	const client = new QueryClient();
+it("没取到的这次不再试、下次打开再问；没有快照的记住，不再问", async () => {
+	// 和网页一样的默认重试
+	const client = new QueryClient({
+		defaultOptions: { queries: { retry: retryQuery } },
+	});
 	const asked: string[][] = [];
 	let down = true;
 	let late = false;
@@ -87,7 +91,9 @@ it("没取到的下次打开再问；没有快照的记住，不再问", async (
 	const open = async (n: number) => {
 		const view = mount("ready", client, ["a", "gone"]);
 		await waitFor(() => expect(asked.length).toBe(n));
-		await new Promise((done) => setTimeout(done, 20));
+		// 网页默认隔 1 秒、2 秒自动再试：等过头，证明这次真的不再发
+		await new Promise((done) => setTimeout(done, 3_300));
+		expect(asked.length).toBe(n);
 		const text = view.container.textContent;
 		view.unmount();
 		return text;
@@ -99,4 +105,4 @@ it("没取到的下次打开再问；没有快照的记住，不再问", async (
 	late = false;
 	expect(await open(3)).toBe("a+7gone");
 	expect(asked).toEqual([["a", "gone"], ["a", "gone"], ["a"]]);
-});
+}, 15_000);

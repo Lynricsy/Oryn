@@ -93,12 +93,15 @@ const GIT_TIMEOUT_MS = 30_000;
 const SLOW_MUTATION_TIMEOUT_MS = 360_000;
 /** 导出（Chromium 样机 / PDF / Bot / 记忆导出）与大文件读取的宽松超时。 */
 const LONG_READ_TIMEOUT_MS = 120_000;
+/** 对话目录：服务端自己 20 秒到期并说明原因，网页要等得比它久。 */
+const OUTLINE_TIMEOUT_MS = 25_000;
 /** bodyless `rawFetch`（如设置里的 agent-config 文本文件）的默认超时。 */
 const RAW_GET_TIMEOUT_MS = 30_000;
 
 const WS_TICKET_RE = /\/api\/v1\/ws-ticket(?:$|\?)/;
 const ORB_GIT_RE = /\/api\/v1\/orbs\/[^/]+\/git\//;
 const LONG_READ_RE = /\/(?:export(?:$|\?)|exports\/|file(?:$|\?)|blobs\/)/;
+const OUTLINE_RE = /\/api\/v1\/threads\/[^/]+\/outline(?:$|\?)/;
 const SLOW_MUTATION_RE =
 	/\/api\/v1\/(?:owner-memory\/curate|passwords\/onepassword\/install|orbs\/[^/]+\/git\/turn-undo(?:\/preview|\/restore)?)(?:$|\?)/;
 
@@ -108,6 +111,7 @@ function defaultTimeoutMs(method: string, url: string): number {
 		return SLOW_MUTATION_RE.test(url)
 			? SLOW_MUTATION_TIMEOUT_MS
 			: GIT_TIMEOUT_MS;
+	if (OUTLINE_RE.test(url)) return OUTLINE_TIMEOUT_MS;
 	if (!isMutation(method)) {
 		return LONG_READ_RE.test(url)
 			? LONG_READ_TIMEOUT_MS

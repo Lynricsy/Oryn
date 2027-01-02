@@ -5,8 +5,9 @@
 import { type UseQueryResult, useQuery } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
-import { api, type Schemas, unwrap } from "../../api/client";
+import { ApiError, api, type Schemas, unwrap } from "../../api/client";
 import { formatCount } from "../../lib/format";
+import { retryQuery } from "../../lib/query-retry";
 import type { GitTurn } from "../changes/git";
 import { useTurnLines } from "../changes/turn-undo";
 import { FileTypeIcon } from "../ui/FileTypeIcon";
@@ -21,8 +22,8 @@ export interface AskSource {
 	version: string;
 	/** 做到哪了：停下来、又发了一问才换，agent 干活时不变。换了就重取一次（要扫一遍整条对话，不能跟着每条消息取） */
 	settled: string;
-	/** 最后一问还在做 */
-	live: boolean;
+	/** 正在做的那一问自己的序号；没有在做的为 undefined */
+	doing: number | undefined;
 }
 
 type Asks = Schemas["ThreadOutline"] & {
@@ -30,43 +31,65 @@ type Asks = Schemas["ThreadOutline"] & {
 	settled: string;
 };
 
+/** 哪一次取失败的：请求可能由小卡和列表里的任意一个发起，结果两边都看得到 */
+const failedAt = new WeakMap<object, string>();
+
+/** 没读完的不自动再试：再读一遍又是一样久 */
+export const retryOutline = (failures: number, error: unknown): boolean =>
+	!(error instanceof ApiError && error.code === "outline_timeout") &&
+	!(error instanceof DOMException && error.name === "TimeoutError") &&
+	retryQuery(failures, error);
+
 /**
- * 每一问的结果。`doing` 是还在做的那一问的序号：刚停下、新结果还没取到时仍算在做，免得先闪一下旧的。
- * 重取失败时留着已有的。
+ * 每一问的结果。`doing` 是还在做的那一问的序号（结果里可能还没有它）：刚停下、新结果还没取到时仍算在做，
+ * 免得先闪一下旧的。重取失败时留着已有的。
  */
 export function useAskOutline(
 	source: AskSource | undefined,
 	enabled = true,
 ): UseQueryResult<Asks> & { doing: number | undefined } {
-	const { threadId = "", version = "", settled = "", live } = source ?? {};
+	const { threadId = "", version = "", settled = "", doing } = source ?? {};
 	const now = useRef(settled);
 	now.current = settled;
 	const on = enabled && source !== undefined;
-	const query = useQuery({
+	const query = useQuery<Asks>({
 		queryKey: ["thread-questions", threadId, version],
 		queryFn: async ({ signal }): Promise<Asks> => {
 			const at = now.current;
-			const got = await unwrap<Schemas["ThreadOutline"]>(
-				api.GET("/api/v1/threads/{id}/outline", {
-					params: { path: { id: threadId } },
-					signal,
-				}),
-			);
-			return { ...got, settled: at };
+			try {
+				const got = await unwrap<Schemas["ThreadOutline"]>(
+					api.GET("/api/v1/threads/{id}/outline", {
+						params: { path: { id: threadId } },
+						signal,
+					}),
+				);
+				return { ...got, settled: at };
+			} catch (error) {
+				if (error instanceof Error) failedAt.set(error, at);
+				throw error;
+			}
 		},
 		enabled: on,
 		staleTime: Number.POSITIVE_INFINITY,
 		gcTime: 0,
+		retry: retryOutline,
 	});
-	const { data, isError, refetch } = query;
+	const { data, error, isFetching, refetch } = query;
 	const old = data !== undefined && data.settled !== settled;
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 每次做到新的地方只取一次，失败了等下一次
 	useEffect(() => {
 		if (on && old) void refetch();
 	}, [on, old, settled, refetch]);
+	const ended = useRef(doing);
+	// 只接着刚停下的这一问：取到过结果、没在看的时候停下的都不算，免得把早做完的又写成在做
+	if (doing !== undefined) ended.current = doing;
+	else if (!old || !on) ended.current = undefined;
+	// 只看这一次：上一次失败过，这次还没取到时不算
+	const gaveUp =
+		error !== null && !isFetching && failedAt.get(error) === settled;
 	return {
 		...query,
-		doing: live || (old && !isError) ? data?.turns.at(-1)?.seq : undefined,
+		doing: doing ?? (old && !gaveUp ? ended.current : undefined),
 	};
 }
 

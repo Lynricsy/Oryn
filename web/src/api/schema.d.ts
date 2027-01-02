@@ -35258,7 +35258,7 @@ export interface operations {
                     "application/json": components["schemas"]["ThreadOutline"];
                 };
             };
-            /** @description `search_timeout`：超过服务端期限被中断（带 `Retry-After`），稍后重试 */
+            /** @description `outline_timeout`：对话太长，期限（20 秒）内没读完（带 `Retry-After`），再试一次会快得多 */
             503: {
                 headers: {
                     [name: string]: unknown;

@@ -3575,6 +3575,7 @@
 		"github_repo_unavailable": "The original repository may have moved. In Project settings → Overview, change the URL or pick a repository from GitHub and save.",
 		"github_org_restricted": "Your organization restricts access. Ask an admin to approve Oryn’s access to the repository.",
 		"github_sso_required": "This repository requires SSO. Authorize Oryn for SSO on GitHub.",
+		"outline_timeout": "This conversation is long and didn’t finish loading",
 		"rate_limited": "Too many attempts — please try again shortly",
 		"rate_limited_after": "Too many attempts — try again in {{s}}s",
 		"unauthorized": "Your session has expired — please sign in again",
