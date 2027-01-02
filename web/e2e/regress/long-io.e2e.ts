@@ -194,6 +194,8 @@ test("收回一屏：按钮停在原处", async ({ page }) => {
 	const first = c.locator(".tv-cmd");
 	const rest = c.locator('.cl-more[data-side="below"]');
 	await wheelTo(page, rest);
+	// 按钮有一点压在输入框下面时，Playwright 点之前自己会滚一下：先滚好再量
+	await rest.scrollIntoViewIfNeeded();
 	const before = await topOf(first);
 	await rest.click();
 	await expect.poll(async () => heightOf(c)).toBeGreaterThan(1500);
