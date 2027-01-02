@@ -378,7 +378,7 @@ describe("Spotlight 工具记录", () => {
 		// 卡片上不再直接显示记录
 		expect(screen.queryByText(/Spotlight/)).toBeNull();
 		expect(notice()).toHaveTextContent("节省 110");
-		fireEvent.click(screen.getByRole("button", { name: /read/ }));
+		fireEvent.click(screen.getByRole("button", { name: /读文件/ }));
 		const overview = card(notice());
 		expect(overview).toHaveTextContent("节省 110 token");
 		// 节省量 110 = 普通结果 130 − 实际 20，流向用同一基准

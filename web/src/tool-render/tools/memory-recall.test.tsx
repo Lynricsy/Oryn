@@ -27,7 +27,7 @@ describe("recall 卡片", () => {
 		expect(card?.querySelector(".tv-mem-date")).toHaveTextContent("2026-11-02");
 		expect(card?.querySelector(".tv-mem-id")).toHaveTextContent("m_42");
 		expect(card?.querySelector(".tv-mem-score")).toHaveTextContent("0.8");
-		expect(container.querySelector(".tv-meta")).toHaveTextContent("1 条");
+		expect(container.querySelector(".sp-read")).toHaveTextContent("1 条");
 	});
 
 	it("hindsight 格式：类型与日期", () => {
@@ -44,7 +44,7 @@ describe("recall 卡片", () => {
 
 	it("没有命中：头部警告读数 + 空状态", () => {
 		const { container } = recall("No relevant memories found.");
-		expect(container.querySelector(".tv-meta .tv-meta-warn")).toHaveTextContent(
+		expect(container.querySelector(".sp-read .tv-meta-warn")).toHaveTextContent(
 			"无命中",
 		);
 		expect(container.querySelector(".tv-mem")).toBeNull();

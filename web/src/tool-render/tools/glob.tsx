@@ -4,9 +4,11 @@
  * 按修改时间的顺序。头部读数：文件数；被上限截断、超时时警示。没有结果时给明确的空状态。
  * 结果形状见 oryn-core `tui/src/tools/glob.ts`（`GlobToolDetails`）。
  */
-import { type ReactNode, useState } from "react";
+
+import { type ReactNode, useContext, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { FileTypeIcon } from "../../components/ui/FileTypeIcon";
+import { ShowAllLines } from "../all-lines";
 import {
 	EmptyNote,
 	ErrorBlock,
@@ -127,9 +129,10 @@ const MAX_ROWS = 30;
 
 function PathTree({ paths }: { paths: string[] }): ReactNode {
 	const [expanded, setExpanded] = useState(false);
+	const all = useContext(ShowAllLines);
 	const groups = groupByDir(paths);
 	let budget =
-		expanded || paths.length <= MAX_ROWS + 4
+		all || expanded || paths.length <= MAX_ROWS + 4
 			? Number.POSITIVE_INFINITY
 			: MAX_ROWS;
 	const total = paths.length;
@@ -160,7 +163,7 @@ function PathTree({ paths }: { paths: string[] }): ReactNode {
 					</div>
 				);
 			})}
-			{total > MAX_ROWS + 4 && (
+			{!all && total > MAX_ROWS + 4 && (
 				<ExpandToggle
 					expanded={expanded}
 					hidden={total - MAX_ROWS}

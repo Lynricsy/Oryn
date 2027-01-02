@@ -84,6 +84,7 @@ beforeEach(() => {
 	vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600);
 	resetOrbFs();
 	localStorage.clear();
+	setDiffSplit(false);
 	reloadPage();
 	resetComposerDrafts();
 	override = null;

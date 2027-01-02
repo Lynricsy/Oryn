@@ -49,7 +49,7 @@ describe("read 的音视频结果", () => {
 		// 打开对话不取音频；已知时长先显示
 		expect(fetched).toEqual([]);
 		expect(document.body).toHaveTextContent("0:03");
-		expect(document.querySelector(".tv-meta")).toHaveTextContent("音频");
+		expect(document.querySelector(".sp-read")).toHaveTextContent("音频");
 		await act(async () => {
 			fireEvent.click(screen.getByRole("button", { name: "播放" }));
 		});
@@ -160,7 +160,7 @@ describe("read 的音视频结果", () => {
 		);
 		expect(video()).toHaveAttribute("preload", "none");
 		expect(video()).toHaveAttribute("poster", `/api/v1/blobs/${PNG_SHA}`);
-		expect(container.querySelector(".tv-meta")).toHaveTextContent("视频");
+		expect(container.querySelector(".sp-read")).toHaveTextContent("视频");
 		expect(document.body).toHaveTextContent("1:05 · 640×360 · 有声音");
 		fireEvent.error(video() as HTMLVideoElement);
 		expect(video()).toHaveAttribute("src", "/orb//work/clip.mp4");
@@ -229,9 +229,9 @@ describe("video_read 卡片", () => {
 		const { container } = render(
 			<ToolView name="video_read" args={args} result={result} defaultOpen />,
 		);
-		expect(container.querySelector(".tv-sum")).toHaveTextContent("vid_1");
-		expect(container.querySelector(".tv-sum")).toHaveTextContent("0:01–0:02.5");
-		expect(container.querySelector(".tv-meta")).toHaveTextContent("3 帧");
+		expect(container.querySelector(".sp-obj")).toHaveTextContent("vid_1");
+		expect(container.querySelector(".sp-obj")).toHaveTextContent("0:01–0:02.5");
+		expect(container.querySelector(".sp-read")).toHaveTextContent("3 帧");
 		await screen.findByText(/1 帧画面加载失败/);
 		const imgs = container.querySelectorAll("img.tv-img");
 		expect(imgs).toHaveLength(1);
@@ -320,7 +320,7 @@ describe("video_read 卡片", () => {
 				defaultOpen
 			/>,
 		);
-		expect(container.querySelector(".tv-sum")).toHaveTextContent("视频信息");
+		expect(container.querySelector(".sp-obj")).toHaveTextContent("视频信息");
 		const body = container.querySelector(".tv-body");
 		for (const s of ["1:05", "640×360", "29.97 fps", "无声"])
 			expect(body).toHaveTextContent(s);
@@ -338,6 +338,6 @@ describe("video_read 卡片", () => {
 				}}
 			/>,
 		);
-		expect(container.querySelector(".tv-sum")).toHaveTextContent("0:59.9–1:00");
+		expect(container.querySelector(".sp-obj")).toHaveTextContent("0:59.9–1:00");
 	});
 });

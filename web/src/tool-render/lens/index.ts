@@ -9,6 +9,7 @@ import { parseEslint } from "./eslint";
 import { parseGitLog } from "./git-log";
 import { parseGitStatus } from "./git-status";
 import { parseGoTest } from "./go";
+import { parsePlaywright } from "./playwright";
 import { parsePytest } from "./pytest";
 import { parseRust } from "./rust";
 import { splitLines } from "./text";
@@ -20,6 +21,7 @@ export * from "./types";
 
 const PARSERS: { hints: readonly string[]; parse: LensParser }[] = [
 	{ hints: ["vitest"], parse: parseVitest },
+	{ hints: ["playwright"], parse: parsePlaywright },
 	{ hints: ["bun"], parse: parseBun },
 	{ hints: ["pytest", "py.test"], parse: parsePytest },
 	{ hints: ["go"], parse: parseGoTest },

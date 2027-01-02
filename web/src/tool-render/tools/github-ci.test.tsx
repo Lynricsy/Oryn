@@ -118,8 +118,8 @@ describe("github_ci_wait 卡片", () => {
 				defaultOpen
 			/>,
 		);
-		expect(q(container, ".tv-sum")).toHaveTextContent("o/r#42");
-		expect(q(container, ".tv-meta")).toHaveTextContent("1/3");
+		expect(q(container, ".sp-obj")).toHaveTextContent("o/r#42");
+		expect(q(container, ".sp-read")).toHaveTextContent("1/3");
 		expect(
 			screen.getByRole("img", { name: "1/3 项检查已结束" }),
 		).toBeInTheDocument();
@@ -183,7 +183,7 @@ describe("github_ci_wait 卡片", () => {
 				defaultOpen
 			/>,
 		);
-		expect(q(container, ".tv-meta .tv-meta-ok")).toHaveTextContent("全部通过");
+		expect(q(container, ".sp-read .tv-meta-ok")).toHaveTextContent("全部通过");
 		expect(q(container, ".tv-ci-head")).toHaveTextContent("全部通过");
 		expect(q(container, ".tv-ci-counts")).toHaveTextContent("2 项通过");
 		expect(q(container, ".tv-ci-counts")).toHaveTextContent("1 项跳过");
@@ -227,7 +227,7 @@ describe("github_ci_wait 卡片", () => {
 				defaultOpen
 			/>,
 		);
-		expect(q(container, ".tv-meta .tv-meta-err")).toHaveTextContent("2 个失败");
+		expect(q(container, ".sp-read .tv-meta-err")).toHaveTextContent("2 个失败");
 		const rows = container.querySelectorAll(".tv-ci-check");
 		// Contract 的顺序之外再保证失败在前（稳定排序）
 		expect(rows[0]).toHaveTextContent("e2e");
@@ -298,7 +298,7 @@ describe("github_ci_wait 卡片", () => {
 				defaultOpen
 			/>,
 		);
-		expect(q(container, ".tv-meta .tv-meta-warn")).toHaveTextContent(
+		expect(q(container, ".sp-read .tv-meta-warn")).toHaveTextContent(
 			"等待超时",
 		);
 		expect(q(container, ".tv-note--warn")).toHaveTextContent(
@@ -354,7 +354,7 @@ describe("github_ci_wait 卡片", () => {
 				defaultOpen
 			/>,
 		);
-		expect(q(container, ".tv-meta")).toHaveTextContent("头提交已变");
+		expect(q(container, ".sp-read")).toHaveTextContent("头提交已变");
 		expect(q(container, ".tv-note")).toHaveTextContent("有新提交推上来");
 		rerender(
 			<ToolView
@@ -367,7 +367,7 @@ describe("github_ci_wait 卡片", () => {
 				defaultOpen
 			/>,
 		);
-		expect(q(container, ".tv-meta")).toHaveTextContent("PR 已合并");
+		expect(q(container, ".sp-read")).toHaveTextContent("PR 已合并");
 		expect(q(container, ".tv-note")).toHaveTextContent("PR 已合并，不再等待");
 	});
 
@@ -410,8 +410,8 @@ describe("github_ci_wait 卡片", () => {
 		expect(done.container.querySelector(".tv-body")).toHaveTextContent(
 			"CI passed for o/r#42.",
 		);
-		expect(q(done.container, ".tv-sum")).toHaveTextContent("当前 PR");
-		expect(q(done.container, ".tv-meta")?.textContent ?? "").toBe("");
+		expect(q(done.container, ".sp-obj")).toHaveTextContent("当前 PR");
+		expect(q(done.container, ".sp-read")?.textContent ?? "").toBe("");
 		done.unmount();
 
 		const live = render(
@@ -466,10 +466,10 @@ describe("github_ci_ack 卡片", () => {
 				defaultOpen
 			/>,
 		);
-		expect(q(container, ".tv-sum")).toHaveTextContent("#42");
-		expect(q(container, ".tv-sum")).toHaveTextContent("2 项检查");
-		expect(q(container, ".tv-meta .tv-meta-ok")).toHaveTextContent("记录 1 项");
-		expect(q(container, ".tv-meta .tv-meta-warn")).toHaveTextContent(
+		expect(q(container, ".sp-obj")).toHaveTextContent("#42");
+		expect(q(container, ".sp-obj")).toHaveTextContent("2 项检查");
+		expect(q(container, ".sp-read .tv-meta-ok")).toHaveTextContent("记录 1 项");
+		expect(q(container, ".sp-read .tv-meta-warn")).toHaveTextContent(
 			"忽略 1 项",
 		);
 		const [recorded, ignored] = container.querySelectorAll(".tv-ci-ack");
