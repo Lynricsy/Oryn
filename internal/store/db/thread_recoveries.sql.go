@@ -60,7 +60,7 @@ func (q *Queries) ForgetThreadRecovery(ctx context.Context, threadID string) err
 }
 
 const getThreadRecovery = `-- name: GetThreadRecovery :one
-SELECT thread_id, id, revision, file, entry_id, provider, model, role, phase, reason, since, window_label, window_ms, window_scope, resume_at, check_at, due_at, attempt, sent_at, resent_at, wake_attempts, wake_reason FROM thread_recoveries WHERE thread_id = ?
+SELECT thread_id, id, revision, file, entry_id, provider, model, role, phase, reason, since, window_label, window_ms, window_scope, resume_at, check_at, due_at, attempt, sent_at, resent_at, progress, primed, serial, wake_attempts, wake_reason FROM thread_recoveries WHERE thread_id = ?
 `
 
 func (q *Queries) GetThreadRecovery(ctx context.Context, threadID string) (ThreadRecovery, error) {
@@ -87,6 +87,9 @@ func (q *Queries) GetThreadRecovery(ctx context.Context, threadID string) (Threa
 		&i.Attempt,
 		&i.SentAt,
 		&i.ResentAt,
+		&i.Progress,
+		&i.Primed,
+		&i.Serial,
 		&i.WakeAttempts,
 		&i.WakeReason,
 	)
@@ -128,7 +131,7 @@ func (q *Queries) ListDueThreadRecoveries(ctx context.Context, arg ListDueThread
 }
 
 const listThreadRecoveries = `-- name: ListThreadRecoveries :many
-SELECT thread_id, id, revision, file, entry_id, provider, model, role, phase, reason, since, window_label, window_ms, window_scope, resume_at, check_at, due_at, attempt, sent_at, resent_at, wake_attempts, wake_reason FROM thread_recoveries WHERE thread_id IN (SELECT value FROM json_each(CAST(?1 AS TEXT)))
+SELECT thread_id, id, revision, file, entry_id, provider, model, role, phase, reason, since, window_label, window_ms, window_scope, resume_at, check_at, due_at, attempt, sent_at, resent_at, progress, primed, serial, wake_attempts, wake_reason FROM thread_recoveries WHERE thread_id IN (SELECT value FROM json_each(CAST(?1 AS TEXT)))
 `
 
 func (q *Queries) ListThreadRecoveries(ctx context.Context, ids string) ([]ThreadRecovery, error) {
@@ -161,6 +164,9 @@ func (q *Queries) ListThreadRecoveries(ctx context.Context, ids string) ([]Threa
 			&i.Attempt,
 			&i.SentAt,
 			&i.ResentAt,
+			&i.Progress,
+			&i.Primed,
+			&i.Serial,
 			&i.WakeAttempts,
 			&i.WakeReason,
 		); err != nil {
@@ -186,7 +192,7 @@ ON CONFLICT(thread_id) DO UPDATE SET
     provider=excluded.provider, model=excluded.model, role=excluded.role,
     phase=excluded.phase, reason=excluded.reason, since=excluded.since, due_at=excluded.due_at,
     window_label=NULL,window_ms=NULL,window_scope=NULL,resume_at=NULL,check_at=NULL,
-    attempt=0,sent_at=NULL,resent_at=NULL,wake_attempts=0,wake_reason=NULL
+    attempt=0,sent_at=NULL,resent_at=NULL,wake_attempts=0,wake_reason=NULL,progress='none',primed=0,serial=0
 WHERE thread_recoveries.file<>excluded.file OR thread_recoveries.entry_id<>excluded.entry_id
 `
 
