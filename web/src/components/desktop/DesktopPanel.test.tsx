@@ -1221,6 +1221,33 @@ describe("DesktopPanel 剪贴板", () => {
 		expect(second.sendKey.mock.calls).toEqual([[0x76]]);
 	});
 
+	it("新版同屏断线重连，本机文字没变的 Ctrl+V 仍粘贴桌面新复制的图片", () => {
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+		const { threadId } = setup(READY);
+		mount(threadId);
+		const connect = () => {
+			const s = last();
+			act(() => {
+				s.h.onManagedClipboard?.();
+				s.h.onStatus("connected");
+			});
+			return s;
+		};
+		const first = connect();
+		paste(first.canvas, "本机 A");
+		// 桌面内新复制的是图片，noVNC 不会发文字通知。
+		act(() => first.h.onStatus("closed", 1006));
+		act(() => vi.advanceTimersByTime(RETRY_MS[0]));
+		const second = connect();
+		expect(second).not.toBe(first);
+		fireEvent.keyDown(second.canvas, { key: "v", code: "KeyV", ctrlKey: true });
+		paste(second.canvas, "本机 A");
+		expect(second.paste).not.toHaveBeenCalled();
+		expect(second.sendKey.mock.calls).toEqual([[0x76]]);
+		paste(second.canvas, "本机 B");
+		expect(second.paste).toHaveBeenCalledWith("本机 B");
+	});
+
 	it("仅观看时不截获 Ctrl+V，也不发送粘贴内容", () => {
 		uiStore.setState({ desktopControl: false });
 		const { threadId } = setup(READY);

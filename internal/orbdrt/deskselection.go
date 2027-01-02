@@ -3,6 +3,8 @@ package orbdrt
 import (
 	"bytes"
 	"errors"
+	"net"
+	"slices"
 	"strings"
 	"time"
 
@@ -31,6 +33,9 @@ type clipData map[xproto.Atom]clipValue
 // 连接属于这次复制，寿命止于下一次复制或 X 服务器退出，与观看者无关。
 type selection struct {
 	c                        *xgb.Conn
+	conn                     net.Conn
+	timestamp                xproto.Atom
+	acquired                 xproto.Timestamp
 	sock                     string
 	win                      xproto.Window
 	clipboard, targets, incr xproto.Atom
@@ -38,8 +43,30 @@ type selection struct {
 	data                     clipData // 取得所有权后只读
 }
 
+const clipTimeout = 500 * time.Millisecond
+
+// X 的握手、同步请求和等应用交出所有格式共用一个截止时间。直接限制底层
+// socket，避免在服务器不应答时连 xgb 的优雅关闭也等不到。
+func dialClipboard(sock string, deadline time.Time) (*xgb.Conn, net.Conn, error) {
+	dialer := net.Dialer{Deadline: deadline}
+	nc, err := dialer.Dial("unix", sock)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := nc.SetDeadline(deadline); err != nil {
+		_ = nc.Close()
+		return nil, nil, err
+	}
+	c, err := xgb.NewConnNet(nc)
+	if err != nil {
+		_ = nc.Close()
+		return nil, nil, err
+	}
+	return c, nc, nil
+}
+
 func newSelection(sock string) (*selection, error) {
-	c, err := (&xwm{sock: sock}).dial()
+	c, nc, err := dialClipboard(sock, time.Now().Add(clipTimeout))
 	if err != nil {
 		return nil, err
 	}
@@ -53,11 +80,12 @@ func newSelection(sock string) (*selection, error) {
 		c.Close()
 		return nil, err
 	}
-	x := &selection{c: c, sock: sock, win: win, mask: s.ResourceIdMask}
+	x := &selection{c: c, conn: nc, sock: sock, win: win, mask: s.ResourceIdMask}
+	x.timestamp = x.atom("TIMESTAMP")
 	x.clipboard = x.atom("CLIPBOARD")
 	x.targets = x.atom("TARGETS")
 	x.incr = x.atom("INCR")
-	if x.clipboard == 0 || x.targets == 0 || x.incr == 0 {
+	if x.clipboard == 0 || x.targets == 0 || x.incr == 0 || x.timestamp == 0 {
 		c.Close()
 		return nil, errors.New("X clipboard unavailable")
 	}
@@ -137,60 +165,101 @@ func propertyEvent(e xgb.Event, win xproto.Window, atom xproto.Atom, state byte)
 	return ok && p.Window == win && p.Atom == atom && p.State == state
 }
 
-func (x *selection) snapshot(d *desktop) clipData {
-	// 同一个上限管住所有格式，遇到不应答的应用不能卡住键盘输入。
-	timer := time.AfterFunc(500*time.Millisecond, x.c.Close)
-	defer timer.Stop()
+// 先取纯文字，再取 PNG 等通用图像。程序列出的格式不保证都能转换；
+// 一种拒绝不影响其它格式，预算耗尽仍可交回已完整收到的部分。
+func (x *selection) snapshot(d *desktop, l *clipLoan) {
 	owner, err := xproto.GetSelectionOwner(x.c, x.clipboard).Reply()
 	if err != nil || owner.Owner == 0 || uint32(owner.Owner)&^x.mask == 0 {
-		return nil
+		return
 	}
+	l.original = owner.Owner
 	if h := d.held; h != nil && h.win == owner.Owner {
-		return h.data
+		l.data = h.data
+		return
 	}
-	read := func(target xproto.Atom, limit int) clipValue {
+	l.fallback = true
+	read := func(target xproto.Atom, limit int) (clipValue, error) {
 		v, err := x.read(target, limit)
 		if errors.Is(err, errClipLimit) {
-			d.log.Warn("desktop clipboard limit exceeded; skipping backup", "maxBytes", clipLimit, "maxTargets", 64)
+			d.log.Warn("desktop clipboard limit exceeded", "maxBytes", clipLimit, "maxTargets", 64)
 		}
-		return v
+		return v, err
 	}
-	p := read(x.targets, 64*4)
-	if p.typ != xproto.AtomAtom || p.format != 32 {
-		return nil
+	p, err := read(x.targets, 64*4)
+	if err != nil || p.typ != xproto.AtomAtom || p.format != 32 {
+		return
 	}
-	data := clipData{}
-	// 先检查所有标记，再向应用请求数据。元操作不是可持久提供的格式。
+	l.fallback = false
+	var text, images, others []xproto.Atom
 	targets := bytes.Join(p.parts, nil)
+	seen := map[xproto.Atom]bool{}
 	for i := 0; i < len(targets); i += 4 {
 		a := xproto.Atom(xgb.Get32(targets[i:]))
+		if seen[a] {
+			continue
+		}
+		seen[a] = true
 		r, err := xproto.GetAtomName(x.c, a).Reply()
 		if err != nil {
-			return nil
+			return
 		}
 		switch strings.ToLower(r.Name) {
 		case "x-kde-passwordmanagerhint", "application/x-kde-passwordmanagerhint", "application/x-keepassxc",
 			"application/x-secret", "application/x-password", "application/x-qt-windows-mime;value=\"excludeclipboardcontentfrommonitorprocessing\"":
-			return nil
+			return
 		case "targets", "timestamp", "multiple", "save_targets", "delete", "insert_selection", "insert_property", "length", "list_length":
 			continue
+		case "utf8_string", "text/plain;charset=utf-8", "text/plain", "text", "string", "compound_text", "text/plain;charset=utf-16":
+			text = append(text, a)
+		case "image/png":
+			images = append(images, a)
+		default:
+			others = append(others, a)
 		}
-		data[a] = clipValue{}
 	}
+	l.fallback = len(text) > 0
+	l.data = clipData{}
 	left := clipLimit
-	for a := range data {
-		v := read(a, left)
-		if v.typ == 0 {
-			return nil
+	for i, a := range slices.Concat(text, images, others) {
+		v, err := read(a, left)
+		if errors.Is(err, errClipLimit) {
+			break
+		}
+		if err != nil {
+			continue
+		}
+		if i < len(text) {
+			l.fallback = false
 		}
 		left -= v.size()
-		data[a] = v
+		l.data[a] = v
 	}
 	end, err := xproto.GetSelectionOwner(x.c, x.clipboard).Reply()
-	if err != nil || end.Owner != owner.Owner {
-		return nil
+	if err == nil && end.Owner != owner.Owner {
+		l.data = nil
+		l.fallback = false
 	}
-	return data
+}
+
+// Xvnc 的 STRING 和 TEXT 都返回类型 STRING，Latin-1 以外的码点各换成一个问号。
+func (x *selection) addText(data clipData, b []byte) {
+	utf8 := x.atom("UTF8_STRING")
+	text := clipValue{utf8, 8, [][]byte{b}}
+	data[utf8] = text
+	data[x.atom("text/plain;charset=utf-8")] = text
+	latin := b
+	if bytes.IndexFunc(b, func(r rune) bool { return r >= 128 }) >= 0 {
+		latin = make([]byte, 0, len(b))
+		for _, r := range string(b) {
+			if r > 255 {
+				r = '?'
+			}
+			latin = append(latin, byte(r))
+		}
+	}
+	legacy := clipValue{xproto.AtomString, 8, [][]byte{latin}}
+	data[xproto.AtomString] = legacy
+	data[x.atom("TEXT")] = legacy
 }
 
 // Xvnc 的选择窗口由 X 服务器自身分配（客户端号 0）。普通应用的窗口
@@ -201,6 +270,18 @@ func (x *selection) vncOwns() bool {
 }
 
 func (x *selection) claim(d *desktop, data clipData, restore bool) bool {
+	// 用属性事件取得 X 服务器时钟；TIMESTAMP 必须和这次取得所有权的时间相同。
+	xproto.ChangeProperty(x.c, xproto.PropModeReplace, x.win, x.timestamp, xproto.AtomInteger, 32, 0, nil)
+	for {
+		ev, _ := x.c.WaitForEvent()
+		if ev == nil {
+			return false
+		}
+		if p, ok := ev.(xproto.PropertyNotifyEvent); ok && p.Atom == x.timestamp {
+			x.acquired = p.Time
+			break
+		}
+	}
 	if restore {
 		// 检查到交接之间不许插入新复制。只做本机 X 请求，不在 grab 中等别的客户端。
 		xproto.GrabServer(x.c)
@@ -213,7 +294,9 @@ func (x *selection) claim(d *desktop, data clipData, restore bool) bool {
 		xproto.SetSelectionOwner(x.c, 0, x.clipboard, xproto.TimeCurrentTime)
 		return false
 	}
-	if err := xproto.SetSelectionOwnerChecked(x.c, x.win, x.clipboard, xproto.TimeCurrentTime).Check(); err != nil {
+	xproto.SetSelectionOwner(x.c, x.win, x.clipboard, x.acquired)
+	owner, err := xproto.GetSelectionOwner(x.c, x.clipboard).Reply()
+	if err != nil || owner.Owner != x.win || x.conn.SetDeadline(time.Time{}) != nil {
 		return false
 	}
 	x.data = data
@@ -235,9 +318,12 @@ func (x *selection) claim(d *desktop, data clipData, restore bool) bool {
 }
 
 func (x *selection) serve() {
-	targets := make([]byte, 4*(len(x.data)+1))
+	targets := make([]byte, 4*(len(x.data)+2))
 	xgb.Put32(targets, uint32(x.targets))
-	i := 4
+	xgb.Put32(targets[4:], uint32(x.timestamp))
+	var stamp [4]byte
+	xgb.Put32(stamp[:], uint32(x.acquired))
+	i := 8
 	for a := range x.data {
 		xgb.Put32(targets[i:], uint32(a))
 		i += 4
@@ -255,6 +341,9 @@ func (x *selection) serve() {
 			v, ok := x.data[r.Target]
 			if r.Target == x.targets {
 				v, ok = clipValue{xproto.AtomAtom, 32, [][]byte{targets}}, true
+			}
+			if r.Target == x.timestamp {
+				v, ok = clipValue{xproto.AtomInteger, 32, [][]byte{stamp[:]}}, true
 			}
 			if ok && r.Selection == x.clipboard && r.Owner == x.win {
 				n.Property = r.Property
@@ -295,13 +384,11 @@ func (x *selection) startTransfer(n xproto.SelectionNotifyEvent, v clipValue) bo
 	}
 	go func() {
 		defer func() { <-clipboardTransfers }()
-		c, err := (&xwm{sock: x.sock}).dial()
+		c, _, err := dialClipboard(x.sock, time.Now().Add(5*time.Second))
 		if err != nil {
 			return
 		}
 		defer c.Close()
-		timer := time.AfterFunc(5*time.Second, c.Close)
-		defer timer.Stop()
 		xproto.ChangeWindowAttributes(c, n.Requestor, xproto.CwEventMask, []uint32{xproto.EventMaskPropertyChange | xproto.EventMaskStructureNotify})
 		var size [4]byte
 		xgb.Put32(size[:], uint32(v.size()))

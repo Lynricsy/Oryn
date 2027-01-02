@@ -26,7 +26,7 @@
  * 桌面 → 本机只在弹层里点「复制到本机」时写入。不读、不写本机剪贴板的任何自动同步。
  * 舞台上的 Ctrl/⌘+V 总是在桌面里粘贴，但只在本机剪贴板的文字比上次粘贴时变了才先发过去：
  * 不然桌面里复制的内容、弹层刚发过去的文字，一按 Ctrl+V 就被本机剪贴板里的旧内容覆盖；本机剪贴板没有文字时也照常粘贴。
- * 这份记录跟着每条 VNC 连接（换屏、断线重连都重新记）：旧版桌面在连接断开时会释放 CLIPBOARD。
+ * 新版桌面同屏重连沿用记录，避免旧文字覆盖桌面刚复制的图片。换屏或旧版桌面重连则重新记。
  * 弹层「发送到桌面」之后的那一次 Ctrl/⌘+V 只记下本机剪贴板、不发送，粘贴的是弹层里的文字。
  *
  * 软键盘打开时临时按「适应」缩放，远端分辨率不随键盘高度抖动。
@@ -535,11 +535,12 @@ function DesktopView({
 	const attemptRef = useRef(0);
 	const [kbOpen, setKbOpen] = useState(false);
 	const [remoteClip, setRemoteClip] = useState<string | null>(null);
-	// 本机 → 桌面的去重（见文件头「剪贴板」），每条会话一份：seen = 这条连接上次粘贴时本机剪贴板里的文字；hold = 弹层刚发送过
+	// 本机 → 桌面的去重：seen = 上次粘贴时本机剪贴板里的文字；hold = 弹层刚发送过。
 	const localClip = useRef<{ seen: string | null; hold: boolean }>({
 		seen: null,
 		hold: false,
 	});
+	const managedScreen = useRef<string | null>(null);
 	/** 远端剪贴板里现在是什么（这条连接上知道的），软键盘借它贴汉字后还原 */
 	const remoteText = useRef<string | null>(null);
 	/** 当前窗口是终端，软键盘贴字时要换一个粘贴键 */
@@ -551,7 +552,8 @@ function DesktopView({
 			new Typer({
 				key: (sym, down) => sessionRef.current?.sendKey(sym, down),
 				offer: (text) => {
-					// 下次按 Ctrl+V 要重新带上本机的内容
+					if (managedScreen.current)
+						return sessionRef.current?.offer(text, remoteText.current) ?? null;
 					localClip.current.seen = null;
 					return sessionRef.current?.offer(text) ?? null;
 				},
@@ -633,10 +635,18 @@ function DesktopView({
 		if (!want || gaveUp || !el) return;
 		let alive = true;
 		let timer: ReturnType<typeof setTimeout> | undefined;
+		const previous = managedScreen.current;
+		const previousClip = localClip.current;
+		managedScreen.current = null;
 		const s = openDesktopSession(
 			el,
 			orb.id,
 			{
+				onManagedClipboard: () => {
+					if (!alive) return;
+					managedScreen.current = frameKey;
+					if (previous === frameKey) localClip.current = previousClip;
+				},
 				onStatus: (st, code) => {
 					if (!alive) return;
 					setStatus(st);

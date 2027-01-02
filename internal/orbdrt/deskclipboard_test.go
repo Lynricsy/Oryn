@@ -15,6 +15,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jezek/xgb"
+	"github.com/jezek/xgb/xproto"
 	"github.com/stretchr/testify/require"
 )
 
@@ -91,8 +93,8 @@ func TestDeskClipboard(t *testing.T) {
 	borrow := func(in *deskInput) {
 		t.Helper()
 		var stream bytes.Buffer
-		stream.Write([]byte{128, 0, 0, 4})
-		stream.WriteString("save")
+		stream.Write([]byte{128, 0, 0, 10})
+		stream.WriteString("save:cache")
 		stream.Write([]byte{0, 0, 0, 9, 6, 0, 0, 0, 0, 0, 0, 1, 'x'})
 		_, err := in.ReadFrom(&stream)
 		require.NoError(t, err)
@@ -155,17 +157,106 @@ func TestDeskClipboard(t *testing.T) {
 		})
 		require.Equal(t, "新的", string(read("UTF8_STRING")))
 	})
-	t.Run("密码和超限内容不留副本", func(t *testing.T) {
-		for _, data := range []map[string]string{
-			{"UTF8_STRING": "fixture", "x-kde-passwordManagerHint": "secret"},
-			{"UTF8_STRING": "preview", "text/html": strings.Repeat("a", clipLimit+1)},
-		} {
-			copyData(data)
-			run(borrow)
-			require.Eventually(t, func() bool { return read("UTF8_STRING") == nil }, time.Second, 5*time.Millisecond)
-		}
-		require.Equal(t, 1, strings.Count(logs.String(), "clipboard limit"))
+	t.Run("带密码标记的在连接还开着时就清空", func(t *testing.T) {
+		copyData(map[string]string{"UTF8_STRING": "fixture", "x-kde-passwordManagerHint": "secret"})
+		run(func(in *deskInput) {
+			borrow(in)
+			in.command([]byte("restore"))
+			require.Nil(t, read("UTF8_STRING"))
+		})
 		require.NotContains(t, logs.String(), "fixture")
+	})
+	t.Run("超大图片不挤掉已取到的文字", func(t *testing.T) {
+		copyData(map[string]string{"UTF8_STRING": "preview", "image/png": strings.Repeat("a", clipLimit+1)})
+		run(borrow)
+		require.Equal(t, "preview", string(read("UTF8_STRING")))
+		require.Nil(t, read("image/png"))
+		require.Equal(t, 1, strings.Count(logs.String(), "clipboard limit"))
 		require.NotContains(t, logs.String(), "preview")
+	})
+	t.Run("STRING 和 TEXT 是 Latin-1，时间戳可读", func(t *testing.T) {
+		run(func(in *deskInput) { in.command([]byte("put:café汉字")) })
+		for _, format := range []string{"STRING", "TEXT"} {
+			require.Equal(t, []byte("caf\xe9??"), read(format))
+		}
+		require.Len(t, read("TIMESTAMP"), 4)
+		require.Equal(t, "café汉字", string(read("UTF8_STRING")))
+	})
+	for _, mode := range []string{"拒绝某个格式", "文字取完后挂起", "完全无应答"} {
+		t.Run(mode, func(t *testing.T) {
+			x, err := newSelection(sock)
+			require.NoError(t, err)
+			require.NoError(t, x.conn.SetDeadline(time.Time{}))
+			defer x.c.Close()
+			text, html := x.atom("UTF8_STRING"), x.atom("text/html")
+			require.NoError(t, xproto.SetSelectionOwnerChecked(x.c, x.win, x.clipboard, 0).Check())
+			go func() {
+				for {
+					e, _ := x.c.WaitForEvent()
+					if e == nil {
+						return
+					}
+					r, ok := e.(xproto.SelectionRequestEvent)
+					if !ok || mode == "完全无应答" {
+						continue
+					}
+					n := xproto.SelectionNotifyEvent{Time: r.Time, Requestor: r.Requestor, Selection: r.Selection, Target: r.Target, Property: r.Property}
+					switch r.Target {
+					case x.targets:
+						var b [8]byte
+						xgb.Put32(b[:], uint32(html))
+						xgb.Put32(b[4:], uint32(text))
+						xproto.ChangeProperty(x.c, 0, r.Requestor, r.Property, xproto.AtomAtom, 32, 2, b[:])
+					case text:
+						xproto.ChangeProperty(x.c, 0, r.Requestor, r.Property, text, 8, 4, []byte("real"))
+					default:
+						if mode == "文字取完后挂起" {
+							continue
+						}
+						n.Property = 0
+					}
+					xproto.SendEvent(x.c, false, r.Requestor, 0, string(n.Bytes()))
+				}
+			}()
+			run(func(in *deskInput) {
+				borrow(in)
+				in.command([]byte("restore"))
+				want := "real"
+				if mode == "完全无应答" {
+					want = "cache"
+				}
+				require.Equal(t, want, string(read("UTF8_STRING")))
+			})
+		})
+	}
+	t.Run("X 握手无应答仍经 VNC 发送文字", func(t *testing.T) {
+		stuck := filepath.Join(t.TempDir(), "x")
+		ln, err := net.Listen("unix", stuck)
+		require.NoError(t, err)
+		defer ln.Close()
+		run(func(in *deskInput) {
+			in.sock = stuck
+			start := time.Now()
+			require.NoError(t, in.command([]byte("put:café中文\n换行")))
+			require.Less(t, time.Since(start), time.Second)
+			require.Eventually(t, func() bool { return string(read("UTF8_STRING")) == "café中文\n换行" }, time.Second, 10*time.Millisecond)
+			require.Contains(t, logs.String(), "using VNC")
+			require.NotContains(t, logs.String(), "café")
+		})
+	})
+	t.Run("已写通知但服务器尚未处理就关流", func(t *testing.T) {
+		copyData(map[string]string{"UTF8_STRING": "before"})
+		run(func(in *deskInput) {
+			in.command([]byte("save"))
+			// 刻意把服务器处理通知排在 finish 开始之后，而不是等读到临时内容再断。
+			result := make(chan error, 1)
+			time.AfterFunc(15*time.Millisecond, func() {
+				_, err := in.Write([]byte{6, 0, 0, 0, 0, 0, 0, 1, 'x'})
+				result <- err
+			})
+			in.finish()
+			require.NoError(t, <-result)
+		})
+		require.Eventually(t, func() bool { return string(read("UTF8_STRING")) == "before" }, time.Second, 5*time.Millisecond)
 	})
 }

@@ -30,7 +30,7 @@ export interface DesktopSession {
 	 */
 	paste(text: string | null, restore?: boolean): boolean;
 	/** 同上，但等远端来取时才给：有程序来取（在粘贴）就完成，一直没来也会完成，不让人干等。发不出去时返回 null */
-	offer(text: string): Promise<void> | null;
+	offer(text: string, cached?: string | null): Promise<void> | null;
 	/** `down` 省略 = 按下再抬起 */
 	sendKey(keysym: number, down?: boolean): void;
 	focus(): void;
@@ -45,6 +45,15 @@ const TAKEN_MS = 1500;
 /** noVNC 扩展剪贴板的格式与动作（core/rfb.js 里的同名常量没有导出） */
 const CLIP_TEXT = 1;
 const CLIP_PROVIDE = 1 << 28;
+
+/** 桌面 WS 每帧至多 1 MiB；短字符串不用实际编码就能判定。 */
+function fitsClipboardFrame(text: string, prefix: string) {
+	const limit = 1024 * 1024 - prefix.length;
+	return (
+		text.length <= limit / 3 ||
+		(text.length <= limit && new Blob([text]).size <= limit)
+	);
+}
 
 /** noVNC 1.7 的内部字段；版本锁在 1.7.0。 */
 interface RfbInside {
@@ -75,6 +84,7 @@ function watchTaken({ messages }: RfbMessages) {
 }
 
 export interface DesktopHandlers {
+	onManagedClipboard?(): void;
 	onStatus(s: DesktopStatus, closeCode?: number): void;
 	onClipboard(text: string): void;
 	/** 远端分辨率：连上时一次，之后每次变化 */
@@ -160,6 +170,7 @@ export function openDesktopSession(
 					if (e.data === "clipboard=1") {
 						e.stopImmediatePropagation();
 						managed = true;
+						h.onManagedClipboard?.();
 					}
 				},
 				{ once: true },
@@ -232,11 +243,7 @@ export function openDesktopSession(
 			if (managed && ws) {
 				if (ws.readyState !== WebSocket.OPEN) return false;
 				// 大段文字仍走 noVNC 的分块发送，不另存一份。
-				const limit = 1024 * 1024 - 4; // WS 单帧上限，扣除 put:
-				if (
-					text.length <= limit / 3 ||
-					(text.length <= limit && new Blob([text]).size <= limit)
-				) {
+				if (fitsClipboardFrame(text, "put:")) {
 					ws.send(`put:${text}`);
 					return true;
 				}
@@ -249,11 +256,16 @@ export function openDesktopSession(
 				rfbClass?.messages.extendedClipboardProvide(_sock, [CLIP_TEXT], [text]);
 			return true;
 		},
-		offer(text) {
+		offer(text, cached) {
 			if (!rfb || viewOnly) return null;
 			if (managed && ws) {
 				if (ws.readyState !== WebSocket.OPEN) return null;
-				ws.send("save");
+				// 断线时可能等不到 restore；只在借用前随帧带上旧版可还原的文字。
+				ws.send(
+					cached && fitsClipboardFrame(cached, "save:")
+						? `save:${cached}`
+						: "save",
+				);
 			}
 			const { _sock: sock } = rfb as unknown as RfbInside;
 			rfb.clipboardPasteFrom(text);

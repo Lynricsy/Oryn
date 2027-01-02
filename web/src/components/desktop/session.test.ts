@@ -197,8 +197,8 @@ describe("openDesktopSession", () => {
 		const { s, rfb, ws } = await connected();
 		ws.dispatchEvent(new MessageEvent("message", { data: "clipboard=1" }));
 		rfb.dispatchEvent(new CustomEvent("connect"));
-		const taken = s.offer("你好");
-		expect(ws.send).toHaveBeenCalledWith("save");
+		const taken = s.offer("你好", "原文");
+		expect(ws.send).toHaveBeenCalledWith("save:原文");
 		expect(rfb.clipboardPasteFrom).toHaveBeenCalledWith("你好");
 		FakeRfb.messages.extendedClipboardProvide(rfb._sock);
 		await taken;
