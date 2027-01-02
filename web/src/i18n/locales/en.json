@@ -1915,7 +1915,7 @@
 		"debug": "Debug panel",
 		"delete": "Delete thread",
 		"deleteConfirm": "Delete thread “{{title}}”?",
-		"deleteConfirmBody": "The conversation, its attachments and the environment only it uses are deleted for good.",
+		"deleteConfirmBody": "The conversation, its attachments and the environment only it uses are deleted for good. Anything already in long-term memory stays.",
 		"fork": "Fork",
 		"labels": "Labels",
 		"labelsHint": "Comma separated",
@@ -2026,7 +2026,8 @@
 				"moreReviews_other": "{{count}} more unresolved comments are not listed."
 			}
 		},
-		"deleteConfirmBodyMissing": "The conversation, its attachments and the environment only it uses are deleted for good. The environment can't be found right now, so there is no way to tell what it still holds.",
+		"deleteConfirmBodyRunner": "The conversation and its attachments are deleted for good. Files on the computer stay, and so does anything already in long-term memory.",
+		"deleteConfirmBodyMissing": "The conversation, its attachments and the environment only it uses are deleted for good. Anything already in long-term memory stays. The environment can't be found right now, so there is no way to tell what it still holds.",
 		"deleted": "Deleted “{{title}}”",
 		"deleteThis": "Delete this thread?"
 	},
@@ -8495,7 +8496,8 @@
 		"download": "Download",
 		"delete": "Delete",
 		"deleteConfirm": "Delete attachment {{name}}?",
-		"deleteConfirmBody": "It is removed from Oryn and the orb for good. Public links to it stop working.",
+		"deleteConfirmBodyPublic": "Oryn’s copy is deleted for good. If the orb is awake, the copy inside it goes too. Its public link stops working right away.",
+		"deleteConfirmBody": "Oryn’s copy is deleted for good. If the orb is awake, the copy inside it goes too.",
 		"hint": "Attachments are stored in Oryn with the thread and never enter the repository; they are deleted with the thread.",
 		"unsure": "Not sent for now: may be the same image as one you redacted. Review it to decide",
 		"unsureNotice": "{{names}} may be the same image as the one you just redacted, so it won't be sent for now. If it isn't, choose Review on the attachment strip and confirm",

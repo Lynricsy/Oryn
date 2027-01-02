@@ -502,7 +502,7 @@ function MenuBody({
 				ref={hostRef}
 				data-testid="context-sheet"
 				data-quote-affordance=""
-				className="fixed inset-0 z-50 flex items-end justify-center"
+				className="float-host fixed inset-0 z-50 flex items-end justify-center"
 			>
 				<button
 					type="button"

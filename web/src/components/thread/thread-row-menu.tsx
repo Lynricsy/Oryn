@@ -17,7 +17,6 @@ import { confirmAction } from "../../lib/confirm";
 import { copyWithToast } from "../../lib/context-menu/selection-groups";
 import type { MenuGroup } from "../../lib/context-menu/types";
 import { host } from "../../lib/host";
-import { threadOrbNow } from "../../lib/orb-swap";
 import { openShareSheet } from "../../lib/share-sheet";
 import { snoozeAt } from "../../lib/snooze";
 import { THREAD_COLORS } from "../../lib/thread-color";
@@ -28,7 +27,7 @@ import { getThreadStore } from "../../state/stores";
 import { showToast } from "../../state/toasts";
 import { closeOnCompact } from "../layout/pane-parts";
 import { describeError, type MenuItem } from "../ui/primitives";
-import { ThreadArt } from "./ConfirmArt";
+import { confirmDeleteThread } from "./ConfirmArt";
 
 // 线程菜单对话框按需加载，不把 ThreadHeader / Dialogs / ArchiveDialog 拉进冷启动入口
 const ArchiveDialog = lazy(() =>
@@ -232,23 +231,11 @@ export function threadRowGroups(
 					label: t("thread.delete"),
 					onSelect: async () => {
 						if (
-							!(await confirmAction({
-								title: t("thread.deleteConfirm", {
-									title:
-										parseTitleCard(thread.title).text || t("thread.untitled"),
-								}),
-								art: {
-									title: t("thread.deleteThis"),
-									picture: <ThreadArt id={id} />,
-								},
-								body: t(
-									threadOrbNow(id)?.missing
-										? "thread.deleteConfirmBodyMissing"
-										: "thread.deleteConfirmBody",
-								),
-								action: t("common.delete"),
-								danger: true,
-							}))
+							!(await confirmDeleteThread(
+								t,
+								id,
+								parseTitleCard(thread.title).text || t("thread.untitled"),
+							))
 						)
 							return;
 						run(async () => {

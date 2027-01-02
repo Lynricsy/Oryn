@@ -51,13 +51,7 @@ import { Icon, type IconName } from "./icons";
 import { MenuSheet } from "./MenuSheet";
 import type { PanelSpec } from "./menu-panel";
 import { OrbBead } from "./OrbBead";
-import {
-	atBottom,
-	slideAway,
-	trackScroll,
-	useDragClose,
-	useKeyboardGlide,
-} from "./sheet-motion";
+import { SlideAway, useDragClose, useKeyboardGlide } from "./sheet-motion";
 import "./float-box.css";
 
 type Variant = "primary" | "accent" | "secondary" | "soft" | "ghost" | "danger";
@@ -406,6 +400,8 @@ export function Dialog({
 }) {
 	const { t } = useTranslation();
 	const hostRef = useRef<HTMLDivElement>(null);
+	/** 同 `hostRef`，但卸下时不先清空（`SlideAway` 要用） */
+	const liveRef = useRef<HTMLDivElement>(null);
 	const panelRef = useRef<HTMLDivElement>(null);
 	const bodyRef = useRef<HTMLDivElement>(null);
 	const requestClose = () => {
@@ -425,7 +421,7 @@ export function Dialog({
 	onCloseRef.current = onClose;
 	const requestCloseRef = useRef(requestClose);
 	requestCloseRef.current = requestClose;
-	useDragClose(panelRef, requestClose, open && !!onClose);
+	useDragClose(panelRef, requestClose, open && !!onClose && !confirm);
 	useKeyboardGlide(panelRef, open);
 	useLayerBack(open && !gate, () => {
 		// 里面还开着菜单（开着才挂载）：先收菜单
@@ -459,8 +455,7 @@ export function Dialog({
 		const opener = openerRef.current;
 		const previous = opener && !host.contains(opener) ? opener : null;
 		const release = pushModal(host);
-		const bottom = atBottom();
-		const scrolls = trackScroll(panel);
+		liveRef.current = host;
 		// 内容里的 autoFocus 已生效则不动；否则聚焦正文第一个可聚焦元素，再退到面板本身
 		if (!panel.contains(document.activeElement)) {
 			const first =
@@ -480,26 +475,21 @@ export function Dialog({
 		return () => {
 			window.removeEventListener("keydown", onKey);
 			release();
-			scrolls.stop();
-			// 等这次提交完：真摘下了才滑走（原地重新挂载的不算）。电脑上的弹窗照旧直接收
-			if (bottom || isPanel)
-				queueMicrotask(() => {
-					if (!host.isConnected) slideAway(host, bottom, scrolls.tops);
-				});
 			// 从提示层打开、下面还有模态：`release` 已把焦点交还那层模态，再拉回提示层的话模态自己的按键就不起作用了
 			if (modalHosts().length > 0 && previous?.closest(`[${OVER_MODAL}]`))
 				return;
 			// 打开前的焦点可能早已滚出屏幕（点过顶上的筛选再往下翻），还给它时不把列表拉回去
 			if (previous?.isConnected) previous.focus({ preventScroll: true });
 		};
-	}, [open, isPanel]);
+	}, [open]);
 	if (!open) return null;
 	return createPortal(
 		<div
 			ref={hostRef}
 			data-dialog=""
-			className="fixed inset-0 z-50 flex items-end justify-center sm:items-center"
+			className="float-host fixed inset-0 z-50 flex items-end justify-center sm:items-center"
 		>
+			<SlideAway host={liveRef} always={isPanel} />
 			{onClose ? (
 				<button
 					type="button"
@@ -573,14 +563,14 @@ export function Dialog({
 					className={
 						isPanel
 							? "flex min-h-0 flex-1 flex-col"
-							: `min-h-0 flex-1 overflow-y-auto overscroll-contain px-(--dialog-x) ${divided ? "py-4" : `pt-1 ${footer ? "pb-2" : "pb-5"}`} ${footer ? "" : "max-sm:pb-[var(--float-foot,1rem)]"}`
+							: `min-h-0 flex-1 overflow-y-auto overscroll-contain px-(--dialog-x) ${divided ? "py-4" : `pt-1 ${footer ? "pb-2 max-sm:pb-4" : "pb-5 max-sm:pb-[var(--float-foot,1rem)]"}`}`
 					}
 				>
 					{children}
 				</div>
 				{footer && (
 					<div
-						className={`float-foot flex flex-wrap justify-end gap-2 px-(--dialog-x) pb-5 ${divided ? "border-border/70 border-t pt-4 max-sm:pt-3" : "pt-3"}`}
+						className={`float-foot flex flex-wrap justify-end gap-2 px-(--dialog-x) pb-5 ${divided ? "border-border/70 border-t pt-4 max-sm:pt-3" : "pt-3 max-sm:pt-1"}`}
 					>
 						{footer}
 					</div>

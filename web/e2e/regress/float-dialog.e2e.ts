@@ -171,6 +171,108 @@ test("往下拖：没拖够弹回去，拖够了才收；滚了一半的先滚�
 	await expect(top(page)).toHaveCount(0);
 });
 
+/** 手指按着往下拖 120，弹窗跟着走了多少；松手前量 */
+async function pulled(page: Page, at: { x: number; y: number }) {
+	const cdp = await page.context().newCDPSession(page);
+	const from = (await gaps(page))[1] as number;
+	const send = (type: string, y: number | null) =>
+		cdp.send("Input.dispatchTouchEvent", {
+			type: type as "touchStart",
+			touchPoints: y === null ? [] : [{ x: at.x, y }],
+		});
+	await send("touchStart", at.y);
+	for (let i = 1; i <= 10; i++) await send("touchMove", at.y + i * 12);
+	const moved = ((await gaps(page))[1] as number) - from;
+	await send("touchCancel", null);
+	await still(page);
+	return moved;
+}
+
+test("正在写的框里、选着字时、终端里往下拖，弹窗不动；确认框拖不走", async ({
+	page,
+}) => {
+	await pick(page, /改名/);
+	const input = top(page).getByRole("textbox");
+	await expect(input).toBeFocused();
+	expect(await pulled(page, await middle(page, "input"))).toBe(0);
+	await expect(input).toBeFocused();
+	expect(await pulled(page, await middle(page))).toBeGreaterThan(100);
+	await page.keyboard.press("Escape");
+	await expect(top(page)).toHaveCount(0);
+
+	await pick(page, /附件/);
+	await top(page)
+		.getByRole("listitem")
+		.first()
+		.evaluate((el) => getSelection()?.selectAllChildren(el));
+	expect(await pulled(page, await middle(page, "li"))).toBe(0);
+	await page.evaluate(() => getSelection()?.removeAllRanges());
+	expect(await pulled(page, await middle(page, "li"))).toBeGreaterThan(100);
+	await page.keyboard.press("Escape");
+	await expect(top(page)).toHaveCount(0);
+
+	await pick(page, /^删除/);
+	expect(await pulled(page, await middle(page))).toBe(0);
+
+	await page.goto("/projects/prj_01JCZ0000000000000000ORYN/settings/ssh");
+	await page.getByRole("button", { name: "staging-db 的操作" }).click();
+	await page.getByRole("menuitem", { name: "终端" }).click();
+	await expect(top(page).locator(".xterm-screen")).toBeVisible();
+	await expect(top(page)).toContainText("已连接 staging-db");
+	await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+	await still(page);
+	expect(await pulled(page, await middle(page, ".xterm-screen"))).toBe(0);
+	expect(await pulled(page, await middle(page))).toBeGreaterThan(100);
+});
+
+test("滚到底时，底栏上边的渐隐不盖住最后一行", async ({ page }) => {
+	await pick(page, /^分享|^公开链接/);
+	const room = await top(page).evaluate((el) => {
+		const foot = el.querySelector(".float-foot") as HTMLElement;
+		const body = foot.previousElementSibling as HTMLElement;
+		body.scrollTop = body.scrollHeight;
+		const last = Math.max(
+			...[...body.querySelectorAll("*")].map(
+				(e) => e.getBoundingClientRect().bottom,
+			),
+		);
+		const fade = Number.parseFloat(getComputedStyle(foot, "::before").height);
+		return foot.getBoundingClientRect().top - fade - last;
+	});
+	expect(room).toBeGreaterThan(-1);
+});
+
+test("收起那一下图片还在，不闪成裂图", async ({ page }) => {
+	await page.goto("/settings/account");
+	await page
+		.locator("input[type=file]")
+		.first()
+		.setInputFiles({
+			name: "a.png",
+			mimeType: "image/png",
+			buffer: await page.screenshot(),
+		});
+	await expect(top(page).locator("img").first()).toBeVisible();
+	await still(page);
+	const shown = page.evaluate(
+		() =>
+			new Promise<number[]>((done) => {
+				new MutationObserver((_, o) => {
+					const ghost = document.querySelector("[data-ghost]");
+					if (!ghost) return;
+					o.disconnect();
+					requestAnimationFrame(() =>
+						done([...ghost.querySelectorAll("img")].map((x) => x.naturalWidth)),
+					);
+				}).observe(document.body, { childList: true });
+			}),
+	);
+	await top(page).getByRole("button", { name: "取消" }).click();
+	const widths = await shown;
+	expect(widths.length).toBeGreaterThan(0);
+	expect(widths.every((w) => w > 0)).toBe(true);
+});
+
 test("写了没保存：拖到底先问，按「取消」还在、字没丢", async ({ page }) => {
 	await page.evaluate(async () => {
 		const m = await import("/src/state/ui.ts" as string);

@@ -14,6 +14,16 @@
 	--sq-s: 1;
 }
 @media (max-width: 639.98px) {
+	/* 缝里只露干净的页底：下面输入框、卡片的圆角和弹窗的圆角挨得太近，会从拐角透出一弯月牙。垫在遮罩下面，往上渐渐露出内容 */
+	.float-host:not(.float-host ~ .float-host)::before {
+		--clear: calc(92px + var(--safe-bottom));
+		content: "";
+		position: absolute;
+		inset: auto 0 var(--kb-inset, 0px);
+		height: calc(var(--clear) + 56px);
+		background: linear-gradient(to top, var(--bg) var(--clear), transparent);
+		pointer-events: none;
+	}
 	.float-box {
 		/* 底部横条（安全区不超过 40）：弹窗照样离屏幕底 8，里面让开；安卓三个键更高，整个弹窗抬到按键栏上面 */
 		--lift: clamp(0px, (var(--safe-bottom) - 40px) * 999, var(--safe-bottom));
@@ -106,7 +116,7 @@
 		border-radius: var(--float-btn, 16px);
 		font-size: 0.875rem;
 	}
-	/* 内容还能往下滚：到底栏上边渐渐隐去，不硬切一刀。滚到底时盖着的是正文自己的留白 */
+	/* 内容还能往下滚：到底栏上边渐渐隐去，不硬切一刀。和正文底下的留白一样高（`Dialog` 的 pb-4），滚到底时不盖内容 */
 	.float-foot:not(.border-t) {
 		position: relative;
 	}

@@ -25,7 +25,7 @@ import { host } from "../../lib/host";
 import { isDark, markHex } from "../../lib/native-header";
 import { openInAppUrl } from "../../lib/open-in-app";
 import { useShownOrb } from "../../lib/orb-status";
-import { swapBlock, threadOrbNow } from "../../lib/orb-swap";
+import { swapBlock } from "../../lib/orb-swap";
 import { useRail, useRailActions } from "../../lib/rail";
 import { openShareSheet } from "../../lib/share-sheet";
 import { snoozeAt } from "../../lib/snooze";
@@ -54,7 +54,7 @@ import { Icon } from "../ui/icons";
 import { OrbBead } from "../ui/OrbBead";
 import { IconButton, Menu, type MenuItem } from "../ui/primitives";
 import { useArchiveThread } from "./ArchiveDialog";
-import { ThreadArt } from "./ConfirmArt";
+import { confirmDeleteThread } from "./ConfirmArt";
 import { headerStatus, useRunStatus } from "./run-status";
 
 /** 页头背后渐进模糊纱的高度（px）：48px 页头 + 16px 渐隐，模糊在页头下沿之后 16px 内减到 0；转录顶部留白取同一个值。 */
@@ -602,23 +602,7 @@ export function useThreadActions(threadId: string): {
 			danger: true,
 			label: t("thread.delete"),
 			onSelect: async () => {
-				if (
-					!(await confirmAction({
-						title: t("thread.deleteConfirm", { title }),
-						art: {
-							title: t("thread.deleteThis"),
-							picture: <ThreadArt id={threadId} />,
-						},
-						body: t(
-							threadOrbNow(threadId)?.missing
-								? "thread.deleteConfirmBodyMissing"
-								: "thread.deleteConfirmBody",
-						),
-						action: t("common.delete"),
-						danger: true,
-					}))
-				)
-					return;
+				if (!(await confirmDeleteThread(t, threadId, title))) return;
 				act(async () => {
 					const from = location.pathname;
 					await deleteThread(threadId);

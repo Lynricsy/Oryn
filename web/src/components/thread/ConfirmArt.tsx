@@ -1,5 +1,6 @@
 /** 确认框里的主角：要删的就是这一件，看图就认得出，不用读标题里的一长串名字。 */
 import { useQuery } from "@tanstack/react-query";
+import type { TFunction } from "i18next";
 import { type ReactNode, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -7,7 +8,9 @@ import {
 	attachmentContentUrl,
 	listThreadAttachments,
 } from "../../lib/attachments";
+import { confirmAction } from "../../lib/confirm";
 import { formatBytes, formatDateTime, formatRelative } from "../../lib/format";
+import { threadOrbNow } from "../../lib/orb-swap";
 import { parseTitleCard } from "../../lib/title";
 import { useIndex } from "../../state/stores";
 import { ThreadFace } from "../rail/thread-face";
@@ -53,6 +56,28 @@ export function ThreadArt({ id }: { id: string }): ReactNode {
 			</div>
 		</div>
 	);
+}
+
+/** 删线程前问一句：会没的、不动的都写清（服务端见 internal/threads 的 `deleteThread`）。 */
+export function confirmDeleteThread(
+	t: TFunction,
+	id: string,
+	title: string,
+): Promise<boolean> {
+	const orb = threadOrbNow(id);
+	return confirmAction({
+		title: t("thread.deleteConfirm", { title }),
+		art: { title: t("thread.deleteThis"), picture: <ThreadArt id={id} /> },
+		body: t(
+			orb?.kind === "runner"
+				? "thread.deleteConfirmBodyRunner"
+				: orb?.missing
+					? "thread.deleteConfirmBodyMissing"
+					: "thread.deleteConfirmBody",
+		),
+		action: t("common.delete"),
+		danger: true,
+	});
 }
 
 /** 读开头这么多字节就够铺满缩略图 */

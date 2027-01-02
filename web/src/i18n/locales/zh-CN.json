@@ -1916,7 +1916,7 @@
 		"delete": "删除线程",
 		"deleteConfirm": "删除线程「{{title}}」？",
 		"deleteThis": "删除这条线程？",
-		"deleteConfirmBody": "对话、附件和它独占的环境会一并删除，找不回来。",
+		"deleteConfirmBody": "对话、附件和它独占的环境会一并删除，找不回来。已经记进长期记忆的不删。",
 		"fork": "分叉",
 		"labels": "标签",
 		"labelsHint": "用逗号分隔",
@@ -2027,7 +2027,8 @@
 				"moreReviews_other": "另有 {{count}} 条未解决的意见未列出。"
 			}
 		},
-		"deleteConfirmBodyMissing": "对话、附件和它独占的环境会一并删除，找不回来。现在找不到这个环境，没法确认里面还有什么。",
+		"deleteConfirmBodyRunner": "对话和附件会删掉，找不回来。电脑上的文件不动，已经记进长期记忆的也不删。",
+		"deleteConfirmBodyMissing": "对话、附件和它独占的环境会一并删除，找不回来。已经记进长期记忆的不删。现在找不到这个环境，没法确认里面还有什么。",
 		"deleted": "已删除「{{title}}」"
 	},
 	"color": {
@@ -8496,7 +8497,8 @@
 		"delete": "删除",
 		"deleteConfirm": "删除附件 {{name}}？",
 		"deleteThis": "删除这个附件？",
-		"deleteConfirmBody": "Oryn 和 orb 里的都会删掉，找不回来。公开链接也会失效。",
+		"deleteConfirmBodyPublic": "Oryn 里的这份会删掉，找不回来。orb 醒着时，里面的副本也一起删。公开链接马上失效。",
+		"deleteConfirmBody": "Oryn 里的这份会删掉，找不回来。orb 醒着时，里面的副本也一起删。",
 		"hint": "附件保存在 Oryn 中、随线程保留，不会进入仓库；删除线程时一并删除。",
 		"unsure": "先不发送：无法确认它和打过码的图是不是同一张。查看后决定",
 		"unsureNotice": "无法确认 {{names}} 和刚打码的图是不是同一张，先不发送。无关的话，在附件条上点「查看」确认",
