@@ -234,7 +234,7 @@ export function ProjectShell({
 			/>
 			<div
 				ref={scroller}
-				className={`min-h-0 flex-1 ${PAGE_PAD} ${fill ? "overflow-hidden" : "pb-page! overflow-y-auto"}`}
+				className={`min-h-0 flex-1 ${PAGE_PAD} pb-page! ${fill ? "overflow-hidden" : "overflow-y-auto"}`}
 			>
 				{!fill && <PageTop />}
 				<div

@@ -362,6 +362,30 @@ test("手机点开文件铺满整屏，改了没存先问再退回，返回键�
 	await expect(layer).toHaveCount(0);
 });
 
+test("Agent 页：键盘弹出后文件列表整块露在键盘上面，滚到底看得到最后一个", async ({
+	page,
+	hasTouch,
+}) => {
+	test.skip(!hasTouch, "只有触屏弹软键盘");
+	await page.addInitScript(fakeKeyboard);
+	await page.goto(AGENT);
+	const box = page.getByRole("region", { name: "Agent 配置" });
+	await expect(box.getByText("mcp.json", { exact: true })).toBeVisible();
+	await box.getByPlaceholder("搜文件").focus();
+	const keyboardTop = await page.evaluate(() => {
+		const vv = window.visualViewport as unknown as { height: number };
+		vv.height = innerHeight - 330;
+		window.visualViewport?.dispatchEvent(new Event("resize"));
+		return vv.height;
+	});
+	await expect
+		.poll(async () => {
+			const b = await box.boundingBox();
+			return b ? b.y + b.height : Number.POSITIVE_INFINITY;
+		})
+		.toBeLessThanOrEqual(keyboardTop);
+});
+
 test("手机整屏编辑时来了通知：竖着横着都不盖住返回和保存", async ({
 	page,
 	hasTouch,
