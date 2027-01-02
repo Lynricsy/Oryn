@@ -23,15 +23,17 @@ import {
 import { useTranslation } from "react-i18next";
 import { parseAttachmentBlock } from "../../lib/attachments";
 import { parseDraftEditsBlock } from "../../lib/draft-edits";
-import { formatShortDateTime } from "../../lib/format";
+import { formatShortDateTime, formatTook } from "../../lib/format";
 import { plainSnippet } from "../../lib/plain-snippet";
 import { splitAttBlocks, userSource } from "../../lib/user-tokens";
 import type { JsonRecord } from "../../state/message-builder";
+import { AskFiles, type AskSource, AskStopped, useAskOutline } from "./asks";
 import { textOfContent } from "./MessageView";
 import {
 	dragOffset,
 	isQuestion,
 	layoutRail,
+	type OutlineTurn,
 	posAt,
 	posOf,
 	RAIL_LEAD,
@@ -106,6 +108,8 @@ export function TurnRail({
 	onDragEnd,
 	onEnd,
 	onList,
+	asks,
+	writing = false,
 	handle,
 }: {
 	scrollRef: RefObject<HTMLDivElement | null>;
@@ -124,6 +128,10 @@ export function TurnRail({
 	onDragEnd: (movedUp: boolean) => void;
 	/** 回到最新并跟随 */
 	onEnd: () => void;
+	/** 从哪取每一问的结果；没有时（分享页）小卡只写提问 */
+	asks?: AskSource;
+	/** 最后一问还在做：不写它的结果 */
+	writing?: boolean;
 	/** 打开「我的提问」 */
 	onList?: () => void;
 	handle: RefObject<RailHandle | null>;
@@ -292,6 +300,18 @@ export function TurnRail({
 		setHover((h) => (h && h.turn !== turn ? { ...h, turn } : h));
 	}, [turns]);
 
+	// 靠近时就取，小卡出来时多半已经有了；正在写的最后一问不写结果
+	const outline = useAskOutline(asks ?? { threadId: "", version: "" }, {
+		enabled: asks !== undefined && near,
+		staleTime: 30_000,
+	}).data?.turns;
+	const results = useMemo(
+		() =>
+			new Map(
+				outline?.slice(0, writing ? -1 : undefined).map((x) => [x.seq, x]),
+			),
+		[outline, writing],
+	);
 	const questionOf = (i: number): string => {
 		const turn = turns[i];
 		if (!turn || !isQuestion(turn)) return t("transcript.rail.before");
@@ -567,6 +587,7 @@ export function TurnRail({
 			</div>
 			{hover && seg && (
 				<RailCard
+					threadId={asks?.threadId ?? ""}
 					y={hover.y}
 					railTop={insetTop}
 					railHeight={height}
@@ -577,6 +598,7 @@ export function TurnRail({
 						text: questionOf(i),
 						at: turns[i]?.message?.timestamp ?? turns[i]?.outline?.at,
 						stopped: turns[i]?.stopped === true,
+						ask: results.get(turns[i]?.seq ?? -1),
 					}))}
 				/>
 			)}
@@ -596,11 +618,13 @@ function cardRows(from: number, to: number, at: number): number[] {
 }
 
 function RailCard({
+	threadId,
 	y,
 	railTop,
 	railHeight,
 	rows,
 }: {
+	threadId: string;
 	y: number;
 	railTop: number;
 	railHeight: number;
@@ -611,9 +635,10 @@ function RailCard({
 		text: string;
 		at: unknown;
 		stopped: boolean;
+		ask: OutlineTurn | undefined;
 	}[];
 }): ReactNode {
-	const { t } = useTranslation();
+	const { t, i18n } = useTranslation();
 	const ref = useRef<HTMLDivElement>(null);
 	useLayoutEffect(() => {
 		const el = ref.current;
@@ -642,14 +667,12 @@ function RailCard({
 							{[
 								r.no === undefined ? "" : t("transcript.rail.no", { i: r.no }),
 								typeof r.at === "number" ? formatShortDateTime(r.at) : "",
+								r.ask?.tookMs === undefined
+									? ""
+									: formatTook(r.ask.tookMs, i18n.language),
 							]
 								.filter(Boolean)
 								.join(" · ")}
-							{r.stopped && (
-								<span className="ml-1.5 text-err">
-									{t("transcript.rail.stopped")}
-								</span>
-							)}
 						</span>
 					)}
 					<span
@@ -657,6 +680,15 @@ function RailCard({
 					>
 						{r.text}
 					</span>
+					{(r.on || single) && (r.stopped || r.ask?.edited) && (
+						<span className="flex flex-col gap-1 pt-1">
+							{r.stopped && <AskStopped why={r.ask?.stopped} />}
+							{r.ask?.edited && (
+								// 行数只用「我的提问」取过的：不为一次悬停去比内容
+								<AskFiles threadId={threadId} turn={r.ask} count={false} />
+							)}
+						</span>
+					)}
 				</div>
 			))}
 		</div>

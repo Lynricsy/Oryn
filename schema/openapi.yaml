@@ -3955,8 +3955,9 @@ paths:
           schema: { type: boolean }
         - name: lines
           in: query
-          description: 为真时另数每轮的行数、写出改得最多的文件；第一次比只数文件慢几倍，之后有缓存
-          schema: { type: boolean }
+          description: 另数这几轮（`GitTurn.turn`）的行数、写出改得最多的文件；第一次比只数文件慢几倍，之后有缓存，所以只要看得见的
+          explode: true
+          schema: { type: array, maxItems: 50, items: { type: string } }
       summary: 有工作区快照的各轮、撤不了的原因，与还没有恢复的撤回
       description: 不唤醒 orb，未就绪 → 409 `orb_not_ready`。orbd 没有 `turn-undo` 特性 → 409 `orbd_outdated`。
       responses:
@@ -28422,7 +28423,7 @@ components:
       properties:
         mount: { type: string }
         files: { type: integer, description: 净改动的文件数；快照不可用时为 0 }
-        additions: { type: integer, description: 净增的行数，二进制文件不算；只在 `lines` 为真且有改动时给，旧版 orbd 没有 }
+        additions: { type: integer, description: 净增的行数，二进制文件不算；只给 `lines` 点到、有改动的那几轮，旧版 orbd 没有 }
         deletions: { type: integer, description: 净删的行数，同上 }
         paths:
           type: array

@@ -23,6 +23,9 @@ import (
 // featureTurnUndo 是撤回一轮文件改动的 hello 特性（/git/turns、/git/turn-undo*）；runner 与协调宿主没有。
 const featureTurnUndo = "turn-undo"
 
+// 一次最多数这么多轮的行数：界面只要看得见的那几问
+const maxLineTurns = 50
+
 const maxUndoTurns = 200
 
 // undoTimeout 是预览与撤回里读工作区、算方案的上限；开始写入之后不再受它限制。
@@ -110,13 +113,9 @@ func (r *Runtime) gitTurns(req *http.Request) (apigen.GitTurnList, error) {
 	if err != nil {
 		return res, err
 	}
-	lines, err := boolQuery(req, "lines", false)
-	if err != nil {
-		return res, err
-	}
-	diffArgs := []string{"--name-only"}
-	if lines {
-		diffArgs = []string{"--raw", "--numstat"}
+	lines := req.URL.Query()["lines"]
+	if len(lines) > maxLineTurns {
+		return res, badRequest("too many lines")
 	}
 	var repos []turnRepo
 	if !undosOnly {
@@ -168,9 +167,9 @@ func (r *Runtime) gitTurns(req *http.Request) (apigen.GitTurnList, error) {
 				continue
 			}
 			g.Go(func() error {
-				key := s.Start + s.End
-				if lines {
-					key += "+"
+				key, diffArgs, withLines := s.Start+s.End, []string{"--name-only"}, slices.Contains(lines, c.turn)
+				if withLines {
+					key, diffArgs = key+"+", []string{"--raw", "--numstat"}
 				}
 				if n, ok := r.turnFiles.Load(key); ok { // 两棵树不会变，数过一次就够
 					c.repo = withMount(n.(apigen.GitTurnRepo), c.repo)
@@ -183,7 +182,7 @@ func (r *Runtime) gitTurns(req *http.Request) (apigen.GitTurnList, error) {
 					return nil
 				}
 				n := apigen.GitTurnRepo{}
-				if lines {
+				if withLines {
 					n = turnCounts(out)
 				} else {
 					n.Files = len(gitdiff.NULFields(out))

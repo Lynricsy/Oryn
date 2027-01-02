@@ -35,6 +35,7 @@ import {
 	type TurnUndoReason,
 	type TurnUndoRecord,
 	type TurnUndoRepo,
+	type UndoTarget,
 } from "./git";
 import {
 	hasToolCall,
@@ -105,6 +106,69 @@ export function useTurnList(
 		staleTime: 10_000,
 		retry: false,
 	});
+}
+
+/** 一次请求数几轮：小一点，先看到的先出来 */
+const LINES_BATCH = 8;
+const waiting = new Map<
+	string,
+	{ target: UndoTarget; turns: Map<string, (turn?: GitTurn) => void> }
+>();
+let counting = false;
+
+/** 攒着一批批数：每一问各自来要，不各发一个请求，也不同时发几个。 */
+function countLines(
+	target: UndoTarget,
+	turn: string,
+): Promise<GitTurn | undefined> {
+	return new Promise((resolve) => {
+		const key = `${target.orbId} ${target.threadId}`;
+		const queue = waiting.get(key) ?? { target, turns: new Map() };
+		waiting.set(key, queue);
+		queue.turns.set(turn, resolve);
+		if (counting) return;
+		counting = true;
+		setTimeout(() => void drainLines(), 30);
+	});
+}
+
+async function drainLines(): Promise<void> {
+	for (;;) {
+		const next = waiting.entries().next();
+		if (next.done) break;
+		const [key, { target, turns }] = next.value;
+		const batch = [...turns].slice(0, LINES_BATCH);
+		for (const [turn] of batch) turns.delete(turn);
+		if (turns.size === 0) waiting.delete(key);
+		// 拿不到就不写行数
+		const list = await listTurns(
+			target,
+			false,
+			undefined,
+			batch.map(([turn]) => turn),
+		).catch(() => undefined);
+		for (const [turn, resolve] of batch)
+			resolve(list?.turns.find((x) => x.turn === turn));
+	}
+	counting = false;
+}
+
+/** 一轮增减几行、改得最多的是哪几个文件；`enabled` 为假时只用已经取过的。没有时为 `null`。 */
+export function useTurnLines(
+	threadId: string,
+	turn: string,
+	enabled: boolean,
+): GitTurn | null | undefined {
+	const orb = useOrbOf(threadId);
+	const orbId = orb?.id;
+	return useQuery({
+		queryKey: [...turnsKey(orbId), threadId, "lines", turn],
+		queryFn: async () =>
+			(await countLines({ orbId: orbId as string, threadId }, turn)) ?? null,
+		enabled: enabled && canUndo(orb) && orb?.state === "ready",
+		staleTime: Number.POSITIVE_INFINITY,
+		retry: false,
+	}).data;
 }
 
 export function refreshTurns(client: QueryClient, orbId: string): void {

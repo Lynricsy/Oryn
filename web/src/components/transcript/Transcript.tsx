@@ -2590,6 +2590,11 @@ export const Transcript = memo(function Transcript({
 		const turns = railTurns(rows, rowKeyOf, isOwnerRow, writing, items);
 		return outline ? withOutline(turns, outline, windowStart) : turns;
 	}, [railMay, rows, items, writing, outline, windowStart]);
+	const askVersion = `${transcriptRev}:${branch.current.id}`;
+	const askSource = useMemo(
+		() => (onQuestions ? { threadId, version: askVersion } : undefined),
+		[onQuestions, threadId, askVersion],
+	);
 	// 短对话不用：够 4 问、够 3 屏才换上；换上之后内容缩短也不换回去，免得滚动条变来变去
 	const railFits =
 		questions.length - (isQuestion(questions[0]) ? 0 : 1) >= RAIL_MIN_TURNS;
@@ -3440,7 +3445,7 @@ export const Transcript = memo(function Transcript({
 				{questionsOpen && onQuestions && (
 					<QuestionList
 						threadId={threadId}
-						version={`${transcriptRev}:${branch.current.id}`}
+						version={askVersion}
 						current={rail.current?.seq() ?? null}
 						onPick={pickQuestion}
 						onClose={() => onQuestions(false)}
@@ -3460,6 +3465,8 @@ export const Transcript = memo(function Transcript({
 						onDragEnd={dragEnd}
 						onEnd={toNewest}
 						onList={openList}
+						asks={askSource}
+						writing={writing}
 						handle={rail}
 					/>
 				)}

@@ -15785,7 +15785,7 @@ type GitTurnList struct {
 
 // GitTurnRepo defines model for GitTurnRepo.
 type GitTurnRepo struct {
-	// Additions 净增的行数，二进制文件不算；只在 `lines` 为真且有改动时给，旧版 orbd 没有
+	// Additions 净增的行数，二进制文件不算；只给 `lines` 点到、有改动的那几轮，旧版 orbd 没有
 	Additions *int `json:"additions,omitempty"`
 
 	// Deletions 净删的行数，同上
@@ -30266,8 +30266,8 @@ type ListOrbGitTurnsParams struct {
 	// Undos 为真时只要撤回记录：`turns` 为空，不必逐轮比较快照
 	Undos *bool `form:"undos,omitempty" json:"undos,omitempty"`
 
-	// Lines 为真时另数每轮的行数、写出改得最多的文件；第一次比只数文件慢几倍，之后有缓存
-	Lines *bool `form:"lines,omitempty" json:"lines,omitempty"`
+	// Lines 另数这几轮（`GitTurn.turn`）的行数、写出改得最多的文件；第一次比只数文件慢几倍，之后有缓存，所以只要看得见的
+	Lines []string `form:"lines,omitempty" json:"lines,omitempty"`
 
 	// Thread 发起请求的线程（M11b）：须是该 orb 上的线程（否则 400 `invalid_request`）；该线程有工作目录（`Thread.cwd`）时，
 	// 控制面以请求头 `X-Oryn-Workdir` 把它转给 orbd，文件与改动的范围、`root` 的缺省值随之改为该目录。
@@ -52528,7 +52528,7 @@ func (siw *ServerInterfaceWrapper) ListOrbGitTurns(w http.ResponseWriter, r *htt
 
 	// ------------- Optional query parameter "lines" -------------
 
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "lines", r.URL.Query(), &params.Lines, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "lines", r.URL.Query(), &params.Lines, runtime.BindQueryParameterOptions{Type: "array", Format: ""})
 	if err != nil {
 		var requiredError *runtime.RequiredParameterError
 		if errors.As(err, &requiredError) {

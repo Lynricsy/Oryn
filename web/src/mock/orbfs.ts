@@ -1181,6 +1181,15 @@ async function handleTurnUndo(
 			repos: [repo(undefined, REPO), ...(core.items.length ? [core] : [])],
 		};
 	};
+	const counted = (turn: string, files: GitFile[]): S["GitTurnRepo"] =>
+		files.length && url.searchParams.getAll("lines").includes(turn)
+			? {
+					files: files.length,
+					additions: files.reduce((n, f) => n + (f.additions ?? 0), 0),
+					deletions: files.reduce((n, f) => n + (f.deletions ?? 0), 0),
+					paths: files.slice(0, 3).map((f) => f.path),
+				}
+			: { files: files.length };
 	if (op === "turns")
 		return json({
 			turns: url.searchParams.get("undos")
@@ -1191,9 +1200,9 @@ async function handleTurnUndo(
 							typeof saved === "string"
 								? [{ files: 0, reason: saved }]
 								: [
-										{ files: saved.main.length },
+										counted(turn, saved.main),
 										...(saved.core.length
-											? [{ mount: "oryn-core", files: saved.core.length }]
+											? [{ mount: "oryn-core", ...counted(turn, saved.core) }]
 											: []),
 									],
 					})),

@@ -41,6 +41,16 @@ export function formatUptime(ms: number, lang: string): string {
 	return ms < 60_000 ? `<${text}` : text;
 }
 
+/** 一次用时：不足一分钟写秒，往上同 `formatUptime`；不到半秒的按 1 秒写。 */
+export function formatTook(ms: number, lang: string): string {
+	if (ms >= 59_500) return formatUptime(Math.max(ms, 60_000), lang);
+	return new Intl.NumberFormat(lang, {
+		style: "unit",
+		unit: "second",
+		unitDisplay: "long",
+	}).format(Math.max(1, Math.round(ms / 1000)));
+}
+
 const UNITS: [Intl.RelativeTimeFormatUnit, number][] = [
 	["year", 365 * 24 * 3600_000],
 	["month", 30 * 24 * 3600_000],

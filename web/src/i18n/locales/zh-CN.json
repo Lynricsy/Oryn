@@ -1589,6 +1589,16 @@
 				"all": "还没有提问",
 				"stopped": "都做完了",
 				"edited": "没有改动"
+			},
+			"today": "今天",
+			"yesterday": "昨天",
+			"count_one": "{{count}} 问",
+			"count_other": "{{count}} 问",
+			"files_one": "{{count}} 个文件",
+			"files_other": "{{count}} 个文件",
+			"why": {
+				"error": "出错",
+				"aborted": "已中断"
 			}
 		},
 		"rail": {

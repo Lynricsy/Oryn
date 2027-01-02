@@ -22635,7 +22635,7 @@ export interface components {
             mount?: string;
             /** @description 净改动的文件数；快照不可用时为 0 */
             files: number;
-            /** @description 净增的行数，二进制文件不算；只在 `lines` 为真且有改动时给，旧版 orbd 没有 */
+            /** @description 净增的行数，二进制文件不算；只给 `lines` 点到、有改动的那几轮，旧版 orbd 没有 */
             additions?: number;
             /** @description 净删的行数，同上 */
             deletions?: number;
@@ -31773,8 +31773,8 @@ export interface operations {
                 thread?: components["parameters"]["OrbThreadQuery"];
                 /** @description 为真时只要撤回记录：`turns` 为空，不必逐轮比较快照 */
                 undos?: boolean;
-                /** @description 为真时另数每轮的行数、写出改得最多的文件；第一次比只数文件慢几倍，之后有缓存 */
-                lines?: boolean;
+                /** @description 另数这几轮（`GitTurn.turn`）的行数、写出改得最多的文件；第一次比只数文件慢几倍，之后有缓存，所以只要看得见的 */
+                lines?: string[];
             };
             header?: never;
             path: {
