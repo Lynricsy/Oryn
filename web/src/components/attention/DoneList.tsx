@@ -1,6 +1,7 @@
 /**
  * 收件箱「做完了」：按谁派的分成几块，块头是那个 Space 或 Bot 自己的头像；一条一行看结论，点开就地看全文、回一句，看完收起。
  */
+import { useQueryClient } from "@tanstack/react-query";
 import {
 	type CSSProperties,
 	memo,
@@ -502,23 +503,27 @@ export const DoneRow = memo(function DoneRow({
 		}
 		void acts.seen([thread]).finally(() => setPressed(false));
 	};
+	const queryClient = useQueryClient();
 	const ctxRef = useContextTarget<HTMLDivElement>({
 		items: () =>
 			// 看完和归档走这一行自己的：点开着的也当场收走，计数和动画与点圆钩一样
-			threadRowGroups(thread, { to: workThreadPath(thread), navigate, t }).map(
-				(g) => ({
-					...g,
-					items: g.items.flatMap((i): MenuItem[] => {
-						if (i.key === "unread" && thread.unread)
-							return [{ ...i, onSelect: () => void acts.seen([thread]) }];
-						if (i.key === "archive" && !thread.archivedAt)
-							return canArchive(item.held)
-								? [{ ...i, onSelect: () => acts.archive(thread) }]
-								: [];
-						return [i];
-					}),
+			threadRowGroups(thread, {
+				to: workThreadPath(thread),
+				navigate,
+				queryClient,
+				t,
+			}).map((g) => ({
+				...g,
+				items: g.items.flatMap((i): MenuItem[] => {
+					if (i.key === "unread" && thread.unread)
+						return [{ ...i, onSelect: () => void acts.seen([thread]) }];
+					if (i.key === "archive" && !thread.archivedAt)
+						return canArchive(item.held)
+							? [{ ...i, onSelect: () => acts.archive(thread) }]
+							: [];
+					return [i];
 				}),
-			),
+			})),
 		panel: () => threadPanel(thread, t),
 	});
 	const title = parseTitleCard(thread.title).text || t("thread.untitled");

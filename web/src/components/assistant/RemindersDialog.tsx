@@ -32,10 +32,14 @@ export function RemindersDialog({
 				title={t("mainline.reminders.title")}
 				footer={
 					<>
-						<Button icon="plus" onClick={() => setEditing("new")}>
+						<Button onClick={onClose}>{t("common.close")}</Button>
+						<Button
+							variant="primary"
+							icon="plus"
+							onClick={() => setEditing("new")}
+						>
 							{t("mainline.reminders.new")}
 						</Button>
-						<Button onClick={onClose}>{t("common.close")}</Button>
 					</>
 				}
 			>

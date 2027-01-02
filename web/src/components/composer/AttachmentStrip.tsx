@@ -149,21 +149,28 @@ function ReviewDialog({
 			title={t("attachments.review.title")}
 			onClose={onClose}
 			footer={
-				<div className="flex flex-wrap justify-end gap-2">
+				<>
+					{!onAnnotate && (
+						<Button autoFocus onClick={onClose}>
+							{t("common.close")}
+						</Button>
+					)}
 					<Button pending={busy} onClick={() => void confirm()}>
 						{t("attachments.review.confirm")}
 					</Button>
-					<Button
-						variant="primary"
-						autoFocus
-						onClick={() => {
-							onClose();
-							onAnnotate?.();
-						}}
-					>
-						{t(onAnnotate ? "attachments.review.redact" : "common.close")}
-					</Button>
-				</div>
+					{onAnnotate && (
+						<Button
+							variant="primary"
+							autoFocus
+							onClick={() => {
+								onClose();
+								onAnnotate();
+							}}
+						>
+							{t("attachments.review.redact")}
+						</Button>
+					)}
+				</>
 			}
 		>
 			<div className="flex flex-col gap-3">
