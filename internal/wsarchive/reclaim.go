@@ -247,10 +247,14 @@ func (s *Service) blocked(ctx context.Context, orbID string, since int64) *Failu
 
 // ApplyReclaim 填 Orb.reclaimAt、reclaimNoticeAt（reclaim_notice = 0 时不填）、reclaimBlocked 与 restoredWorkspaceOnly。
 func (s *Service) ApplyReclaim(ctx context.Context, v *apigen.Orb) {
-	if old, err := s.st.Reader().OrbRestoredWorkspaceOnly(ctx, v.ID); err != nil {
+	sources, err := s.st.Reader().ListOrbRestoreSources(ctx, v.ID)
+	if err != nil {
 		slog.Warn("读取 orb 的恢复来源失败", "orb", v.ID, "err", err)
-	} else if old != 0 {
-		v.RestoredWorkspaceOnly = new(true)
+	}
+	for _, source := range sources {
+		if old, ok := WorkspaceOnly(source.ID, source.WorkspaceOnly); ok && old {
+			v.RestoredWorkspaceOnly = new(true)
+		}
 	}
 	at, ok := s.ReclaimAt(ctx, v.ID)
 	if !ok {

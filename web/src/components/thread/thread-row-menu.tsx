@@ -5,6 +5,7 @@
  * 改名 / 标签 / fork 对话框的初值读线程 store，所以打开前先把线程摘要灌进去（与 `patchThread` 的做法相同）。
  */
 
+import type { QueryClient } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
 import { lazy, type ReactNode, Suspense } from "react";
 import type { NavigateFunction } from "react-router";
@@ -106,7 +107,12 @@ function openItems(o: {
 
 export function threadRowGroups(
 	thread: Thread,
-	o: { to: string; navigate: NavigateFunction; t: TFunction },
+	o: {
+		to: string;
+		navigate: NavigateFunction;
+		t: TFunction;
+		queryClient: QueryClient;
+	},
 ): MenuGroup[] {
 	const { t } = o;
 	const id = thread.id;
@@ -233,6 +239,7 @@ export function threadRowGroups(
 						if (
 							!(await confirmDeleteThread(
 								t,
+								o.queryClient,
 								id,
 								parseTitleCard(thread.title).text || t("thread.untitled"),
 							))

@@ -22,6 +22,15 @@ async function notify(page: Page, id: string) {
 	);
 }
 
+/** 来一条不会自己收走的：只看放在哪儿，不和停留的 6 秒抢时间（慢机器上换一页就要五秒多）。 */
+async function stay(page: Page, id: string) {
+	await page.evaluate(async (url) => {
+		const { notificationsStore } = await import(/* @vite-ignore */ url);
+		notificationsStore.getState().holdToasts(true);
+	}, "/src/state/notifications.ts");
+	await notify(page, id);
+}
+
 async function quick(page: Page) {
 	await page.goto("/inbox");
 	await expect(
@@ -167,4 +176,110 @@ test("滚出弹窗、看不见的不算：命令面板下面空着就放下面",
 	await notify(page, "ntf_palette");
 	await expect(toast(page)).toBeVisible();
 	expect((await toast(page).boundingBox())?.y).toBeGreaterThan(end);
+});
+
+/** 标题栏和里面能点的，被通知压住的有哪些；`gap` 是通知离它们的底边多远。 */
+const overHead = (page: Page, at?: "under") =>
+	page.evaluate((at) => {
+		const layer = document.querySelector<HTMLElement>(
+			"#toast-layer-notify section",
+		);
+		if (layer && at) layer.dataset.at = at;
+		const t = layer?.getBoundingClientRect();
+		if (!layer || !t) throw new Error("没有通知");
+		const head = [...document.querySelectorAll('[data-window-drag=""]')]
+			.filter((bar) => {
+				const r = bar.getBoundingClientRect();
+				return r.height > 0 && r.top < 40 && r.bottom > 0;
+			})
+			.flatMap((bar) => [
+				bar,
+				...bar.querySelectorAll("button, a[href], input"),
+			])
+			.map((e) => ({ e, r: e.getBoundingClientRect() }))
+			.filter(({ r }) => r.height > 0 && r.right > t.left && r.left < t.right);
+		return {
+			buttons: head.length - 1,
+			covered: head
+				.filter(({ r }) => r.bottom > t.top)
+				.map(({ e }) => e.getAttribute("aria-label") ?? e.textContent),
+			gap: t.top - Math.max(...head.map(({ r }) => r.bottom)),
+		};
+	}, at);
+
+const PAGES = [
+	["线程页", "/t/T-0193a1b2-0000-7000-8000-00000000a001", "textarea"],
+	["收件箱", "/inbox", "[data-inbox-summary]"],
+	["Bot", "/assistant", "[data-testid=bot-hero-avatar]"],
+	[
+		"Artifact",
+		"/artifacts/art_01JDNAVARIANTS000000000000",
+		'[role=toolbar][data-window-drag=""]',
+	],
+] as const;
+
+for (const [name, path, ready] of PAGES)
+	for (const turn of ["竖屏", "横屏"] as const)
+		test(`手机${turn}（${name}）：通知在整个页头下面，页头里能点的都不压`, async ({
+			page,
+		}) => {
+			test.skip(!test.info().project.use.hasTouch, "手机");
+			if (turn === "横屏")
+				await page.setViewportSize({ width: 844, height: 390 });
+			await page.goto(path);
+			await expect(page.locator(ready).first()).toBeVisible();
+			await stay(page, "ntf_head");
+			await expect(toast(page)).toBeVisible();
+			await page.waitForTimeout(600);
+			const seen = await overHead(page);
+			expect(seen.buttons).toBeGreaterThan(0);
+			expect(seen.covered).toEqual([]);
+			expect(seen.gap).toBeLessThan(12);
+		});
+
+test("手机横屏（Bot）：批准卡的「拒绝」「看全文」也不压", async ({ page }) => {
+	test.skip(!test.info().project.use.hasTouch, "手机");
+	await page.setViewportSize({ width: 844, height: 390 });
+	await page.goto("/assistant");
+	const keys = [/^拒绝/, /看全文/].map((name) =>
+		page.getByRole("button", { name }).first(),
+	);
+	for (const key of keys) await expect(key).toBeVisible();
+	await stay(page, "ntf_gate");
+	await expect(toast(page)).toBeVisible();
+	await page.waitForTimeout(600);
+	const end = await page
+		.locator("#toast-layer-notify section")
+		.evaluate((e) => e.getBoundingClientRect().bottom);
+	for (const key of keys)
+		expect((await key.boundingBox())?.y).toBeGreaterThan(end);
+});
+
+test("通知还露着时换到页头更高的页面，跟着往下让", async ({ page }) => {
+	test.skip(!test.info().project.use.hasTouch, "手机");
+	await page.goto("/inbox");
+	await expect(page.locator("[data-inbox-summary]")).toBeVisible();
+	await stay(page, "ntf_move");
+	await expect(toast(page)).toBeVisible();
+	await page.evaluate(() => {
+		history.pushState(null, "", "/assistant");
+		dispatchEvent(new PopStateEvent("popstate"));
+	});
+	await expect(page.locator("[data-testid=bot-hero-avatar]")).toBeVisible();
+	await expect.poll(async () => (await overHead(page)).covered).toEqual([]);
+	await expect(toast(page)).toBeVisible();
+});
+
+test("电脑上放在「页头下面」时也按真实的页头量", async ({ page }) => {
+	test.skip(!!test.info().project.use.hasTouch, "电脑");
+	for (const [, path, ready] of PAGES.slice(1)) {
+		await page.goto(path);
+		await expect(page.locator(ready).first()).toBeVisible();
+		await stay(page, "ntf_under");
+		await expect(toast(page)).toBeVisible();
+		await page.waitForTimeout(600);
+		const seen = await overHead(page, "under");
+		expect(seen.covered).toEqual([]);
+		expect(seen.gap).toBeLessThan(12);
+	}
 });

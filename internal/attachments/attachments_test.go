@@ -216,6 +216,32 @@ func TestDeliverBindsAndUploadsMissing(t *testing.T) {
 	assert.Equal(t, CodeOrbdOutdated, ae.Code)
 }
 
+// TestInForks：只列线程自己的、别的线程继承了的附件；那条线程删掉了就不算。
+func TestInForks(t *testing.T) {
+	s, st, _ := newSvc(t, &fakeOrb{})
+	ctx := context.Background()
+	for _, id := range []string{"T-a", "T-fork", "T-gone"} {
+		mkThread(t, st, id)
+	}
+	ids := map[string]string{}
+	for _, name := range []string{"kept.txt", "shared.txt", "gone.txt"} {
+		a, err := s.Upload(ctx, name, "T-a", strings.NewReader(name))
+		require.NoError(t, err)
+		ids[name] = a.ID
+	}
+	require.NoError(t, st.Q.GrantAttachment(ctx, db.GrantAttachmentParams{ThreadID: "T-fork", AttachmentID: ids["shared.txt"]}))
+	require.NoError(t, st.Q.GrantAttachment(ctx, db.GrantAttachmentParams{ThreadID: "T-gone", AttachmentID: ids["gone.txt"]}))
+	_, err := st.Q.DeleteThread(ctx, "T-gone")
+	require.NoError(t, err)
+
+	got, err := s.InForks(ctx, "T-a")
+	require.NoError(t, err)
+	assert.Equal(t, []string{ids["shared.txt"]}, got)
+	got, err = s.InForks(ctx, "T-fork")
+	require.NoError(t, err)
+	assert.Empty(t, got, "继承来的不是它的")
+}
+
 func TestGC(t *testing.T) {
 	s, st, dir := newSvc(t, &fakeOrb{})
 	ctx := context.Background()

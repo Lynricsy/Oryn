@@ -418,6 +418,7 @@
 		"markAllRead": "Mark all as seen",
 		"answer": "Answer",
 		"answeredElsewhere": "Already answered elsewhere",
+		"stale": "Offline. This is from {{ago}}",
 		"openToAnswer": "You can’t answer this request here. Open the thread to respond.",
 		"exitCode": "exit code {{code}}",
 		"cause": {
@@ -529,7 +530,12 @@
 			"count": "{{i}} of {{n}}",
 			"skip": "Skip for now",
 			"next": "Next",
-			"gone": "No answer needed. It was handled elsewhere or expired",
+			"gone": {
+				"plain": "No answer needed any more",
+				"answered": "Answered somewhere else",
+				"expired": "Too late, this one has expired",
+				"nothing_left": "Already cleared somewhere else"
+			},
 			"allDone_one": "{{count}} answered",
 			"allDone_other": "All {{count}} answered",
 			"cleared": "All handled",
@@ -2023,6 +2029,8 @@
 				"moreReviews_other": "{{count}} more unresolved comments are not listed."
 			}
 		},
+		"deleteForksLose": "Threads forked from it lose these attachments too.",
+		"deleteForksMayLose": "Any threads forked from it lose these attachments too.",
 		"deleteConfirmBodyRunner": "The conversation and its attachments are deleted for good. Files on the computer stay, and so does anything already in long-term memory.",
 		"deleteConfirmBodyMissing": "The conversation, its attachments and the environment only it uses are deleted for good. Anything already in long-term memory stays. The environment can't be found right now, so there is no way to tell what it still holds.",
 		"deleted": "Deleted “{{title}}”",
@@ -8891,6 +8899,7 @@
 		"download": "Download",
 		"delete": "Delete",
 		"deleteConfirm": "Delete attachment {{name}}?",
+		"deleteForksLose": "Threads forked from this one lose it too.",
 		"deleteConfirmBodyPublic": "Oryn’s copy is deleted for good. If the orb is awake, the copy inside it goes too. Its public link stops working right away.",
 		"deleteConfirmBody": "Oryn’s copy is deleted for good. If the orb is awake, the copy inside it goes too.",
 		"hint": "Attachments are stored in Oryn with the thread and never enter the repository; they are deleted with the thread.",

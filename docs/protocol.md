@@ -514,7 +514,7 @@ Sec-Fetch-Site 不存在：
 
 模型要点：
 
-- `ThreadShare{id, threadId, threadTitle, mode, slug, url, createdAt, findings, untilSeq?}`：`url = <public_url>/s/<slug>`；`untilSeq` 仅快照（创建时的 `threads.last_seq`）；`findings` = 主人看过清单、选择按原文公开的命中数（0 = 密钥全部遮住）。`Thread.publicShares`（未撤销分享数，0 时省略）与 `Attachment.publicUrl`（已发布时）为新增的可选字段。
+- `ThreadShare{id, threadId, threadTitle, mode, slug, url, createdAt, findings, untilSeq?}`：`url = <public_url>/s/<slug>`；`untilSeq` 仅快照（创建时的 `threads.last_seq`）；`findings` = 主人看过清单、选择按原文公开的命中数（0 = 密钥全部遮住）。`Thread.publicShares`（未撤销分享数，0 时省略）与 `Attachment.publicUrl`（已发布时）为新增的可选字段。`Attachment.inForks` 只在列线程附件时给：从这条线程分叉出去的线程（含已归档的）也在用它，删掉后那边也没了。
 - `ShareFinding{rule, seq, entryId, preview, count, secretName?, role?, tool?}`：`preview` 为脱敏片段（前 4 字符 + `…` + 后 2 字符，命中短于 12 字符只留前 2 字符）；标题与附件名的命中不对应条目，`entryId` 分别为 `__title__` 与 `attachment:<附件 id>`、`seq` 为 0；`ShareScan{findings ≤200, scanned, truncated}`。
 - `PublishedFile{id, attachmentId, threadId?, name, mime, size, url, createdAt}`：`url = <public_url>/f/<slug>/<encodeURIComponent(name)>`。
 - `Notification{id, kind, threadId?, title, body, url, createdAt, readAt?, resolvedAt?, deliveries[]}`：`url` 为站内路径 `/t/<threadId>`；`NotificationDelivery{target, channelId?, channelName?, status, attempts, at, error?}`，`at` 在 `pending` 时为下次尝试时间、其余为完成时间。
@@ -4155,9 +4155,11 @@ orynd 在 `<data_dir>/repos/<projectId>.git` 为每个有 `https://` 仓库地�
   - `select-loc {loc}`：选中 `data-oryn-loc` 匹配的第一个元素并回 `select`（找不到回 `selection: null`）。
   - `design-reload {}`：整页重新加载（热更不可用或对账后）。
   - `navigate {frame}`：帧内跳转至 `frame`（dev 帧 `./<frame>`，静态产物 `./<frame>.html`）。
+  - `replaced {on}`：对 `arrived` 的答复，早于 `hello`，页面不核对通道。`on` 为真表示这次加载换掉了一个看得见的旧页面，新页面在画面露出后约 50 毫秒之内不收点击和触摸；第一次打开、选择与评论模式下为假，立即可点。
 - 页 → 父：
   - `navigated {frame}`：当前显示的帧 id（带 `design` 的 `ready` 之后及每次帧内跳转后上报）。
   - `ready` 新增可选 `design: {frame, links:[id]}`（`frame` 匹配帧 id，`links` 上限 256 项）。
+  - `arrived {}`：新文档刚开始执行时发出，此时还不知道通道，`channel` 填 16 个 `0`；父页面只按来源窗口认它。
 - 实时帧（`LiveFrame`，经 portal 加载）的 `FrameLink` 发送 `postMessage` 时把 `targetOrigin` 设为该 portal 源（静态帧因不透明源仍为 `*`）。
 
 ### 存储与探针

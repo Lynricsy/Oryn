@@ -604,6 +604,8 @@ export function SheetMenu({
 					open
 					onClose={() => setDeleting(false)}
 					title={t("artifacts.canvas.sheets.deleteTitle", { name: sheet.name })}
+					confirm
+					wrapTitle
 					footer={
 						<>
 							<Button onClick={() => setDeleting(false)}>

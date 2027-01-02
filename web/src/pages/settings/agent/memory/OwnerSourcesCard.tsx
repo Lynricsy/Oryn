@@ -97,6 +97,7 @@ export function OwnerSourcesCard(): ReactNode {
 				open={target !== null}
 				onClose={() => setTarget(null)}
 				title={t("memoryPage.owner.sources.forgetTitle")}
+				confirm
 				footer={
 					<>
 						<Button variant="ghost" onClick={() => setTarget(null)}>

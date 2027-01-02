@@ -41,6 +41,8 @@ function setup(config: unknown = CONFIG) {
 	const scrollTo = vi.fn();
 	vi.spyOn(page, "scrollTo").mockImplementation(scrollTo);
 	install(page, parent, config);
+	// 一开头的 `arrived` 另测
+	posted.mockClear();
 	const deliver = (data: unknown, source: Window = parent) =>
 		page.dispatchEvent(new page.MessageEvent("message", { data, source }));
 	const click = (id: string) => {
@@ -197,6 +199,7 @@ describe("页面运行时", () => {
 			configurable: true,
 		});
 		install(page, parent, CONFIG);
+		posted.mockClear();
 		page.dispatchEvent(
 			new page.MessageEvent("message", {
 				data: { v: 1, channel: CHANNEL, kind: "hello" },

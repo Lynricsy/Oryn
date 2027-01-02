@@ -40,6 +40,11 @@ SELECT EXISTS (SELECT 1 FROM attachment_grants WHERE thread_id = @thread_id AND 
 -- name: ListAttachmentGrantees :many
 SELECT thread_id FROM attachment_grants WHERE attachment_id = @attachment_id ORDER BY thread_id;
 
+-- Attachments of a thread that its forks (archived ones too) still use: they lose them when it goes.
+-- name: ListAttachmentsInForks :many
+SELECT DISTINCT a.id FROM attachments AS a JOIN attachment_grants AS g ON g.attachment_id = a.id
+WHERE a.thread_id = CAST(@thread_id AS TEXT);
+
 -- name: DeleteAttachment :execrows
 DELETE FROM attachments WHERE id = @id;
 

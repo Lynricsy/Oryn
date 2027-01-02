@@ -11,15 +11,20 @@ VALUES (@id, @orb_id, sqlc.narg(project_id), @provider_id, @type, @github_identi
 -- name: GetWorkspaceArchive :one
 SELECT * FROM workspace_archives WHERE id = @id;
 
--- workspace_only: saved in the old format (manifest version 1), which holds the workspace's repositories and nothing else.
+-- workspace_only: 1 for legacy archives (including NULL manifests), 0 for full archives,
+-- -1 for malformed JSON. Only extract the version from a valid manifest.
 -- name: GetThreadArchive :one
 SELECT id, orb_id, state, size_bytes, ready_at, expires_at,
-       CAST(COALESCE(json_extract(CAST(manifest AS TEXT), '$.version'), 1) = 1 AS INTEGER) AS workspace_only FROM workspace_archives
+       CAST(CASE WHEN NOT json_valid(CAST(manifest AS TEXT)) THEN -1
+                 ELSE COALESCE(json_extract(CAST(manifest AS TEXT), '$.version'), 1) = 1 END AS INTEGER) AS workspace_only
+FROM workspace_archives
 WHERE id = @id AND deleted_at IS NULL;
 
 -- name: ListThreadArchives :many
 SELECT id, orb_id, state, size_bytes, ready_at, expires_at,
-       CAST(COALESCE(json_extract(CAST(manifest AS TEXT), '$.version'), 1) = 1 AS INTEGER) AS workspace_only FROM workspace_archives
+       CAST(CASE WHEN NOT json_valid(CAST(manifest AS TEXT)) THEN -1
+                 ELSE COALESCE(json_extract(CAST(manifest AS TEXT), '$.version'), 1) = 1 END AS INTEGER) AS workspace_only
+FROM workspace_archives
 WHERE id IN (SELECT value FROM json_each(CAST(@ids AS TEXT))) AND deleted_at IS NULL;
 
 -- Pick the latest move before checking its kind: a transfer supersedes an older restore.
@@ -156,13 +161,12 @@ SELECT * FROM (
     ORDER BY started_at DESC, id DESC LIMIT 1
 ) WHERE state = 'failed' AND error_code NOT IN ('user_activity', 'export_interrupted');
 
--- Whether an orb was restored from an old-format backup (see workspace_only above).
--- name: OrbRestoredWorkspaceOnly :one
-SELECT CAST(EXISTS (
-    SELECT 1 FROM swap_ops s JOIN workspace_archives a ON a.id = s.archive_id
-    WHERE s.to_orb_id = CAST(@orb_id AS TEXT) AND s.kind = 'restore' AND s.stage = 'done'
-      AND COALESCE(json_extract(CAST(a.manifest AS TEXT), '$.version'), 1) = 1
-) AS INTEGER) AS workspace_only;
+-- Keep the archive id so a corrupt restore source can be reported once.
+-- name: ListOrbRestoreSources :many
+SELECT a.id, CAST(CASE WHEN NOT json_valid(CAST(a.manifest AS TEXT)) THEN -1
+                       ELSE COALESCE(json_extract(CAST(a.manifest AS TEXT), '$.version'), 1) = 1 END AS INTEGER) AS workspace_only
+FROM swap_ops s JOIN workspace_archives a ON a.id = s.archive_id
+WHERE s.to_orb_id = CAST(@orb_id AS TEXT) AND s.kind = 'restore' AND s.stage = 'done';
 
 -- The newest failed archives (Usage's lastFailures), newest first.
 -- name: ListRecentArchiveFailures :many

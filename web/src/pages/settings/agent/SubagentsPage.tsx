@@ -554,9 +554,7 @@ export default function SubagentsPage(): ReactNode {
 					onClose={() => setOpen(null)}
 					title={t("agentPages.subagents.configure", { name: open })}
 					footer={
-						<Button variant="primary" onClick={() => setOpen(null)}>
-							{t("common.close")}
-						</Button>
+						<Button onClick={() => setOpen(null)}>{t("common.close")}</Button>
 					}
 				>
 					<div className="flex flex-col gap-4">

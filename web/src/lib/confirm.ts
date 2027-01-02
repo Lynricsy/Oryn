@@ -9,8 +9,8 @@ import { closeTopLayer } from "./back-guard";
 export interface ConfirmRequest {
 	/** 问句，作对话框标题（可换行） */
 	title: string;
-	/** 后果说明；没有就只显示标题 */
-	body?: string;
+	/** 后果说明；没有就只显示标题。要等数据才知道的那句自己渲染，不拖住弹窗 */
+	body?: ReactNode;
 	/** 确认按钮上的动作词（「删除」「归档」……），不用笼统的「确定」 */
 	action: string;
 	/** 删除、吊销、清除这类不可撤销的操作：确认按钮用危险样式 */
