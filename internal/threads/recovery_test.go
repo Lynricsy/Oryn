@@ -30,7 +30,7 @@ func TestRecoveryRegistration(t *testing.T) {
 	f := newFixture(t, Config{RecoveryQuota: qs})
 	orb := f.orb("ready")
 	th := f.thread(orb, StateIdle)
-	th.live.SetState(raw(`{"isSettled":true}`))
+	require.Empty(t, th.live.State, "登记时进程可以已经退出")
 	_, end := f.appendLines(th, orb, "main.jsonl", 0, sourceLine("r", "", slowSource), msgLine("u", "r", "user", 1), recoveryFailure)
 	select {
 	case <-ready:
@@ -65,6 +65,47 @@ func TestRecoveryRegistration(t *testing.T) {
 	f.appendLines(th, orb, "main.jsonl", end, msgLine("next", "exit", "user", 2))
 	_, err = f.st.Reader().GetThreadRecovery(f.ctx, th.id)
 	require.ErrorIs(t, err, sql.ErrNoRows)
+}
+
+func TestRecoveryUpgradeWhileWaiting(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		state json.RawMessage
+	}{
+		{"进程已退出", nil},
+		{"进程为旧版", raw(`{"isSettled":true}`)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			at := time.Now().Add(time.Hour).UnixMilli()
+			qs := quota.New(quota.Config{Logins: func(context.Context, bool) (apigen.ProviderLoginList, error) {
+				acct := apigen.ProviderLoginAccount{Type: "oauth", Quota: &apigen.ProviderLoginQuota{
+					FetchedAt: time.Now().UnixMilli(), Limits: []apigen.ProviderLoginLimit{{UsedFraction: new(1.0), ResetsAt: &at}},
+				}}
+				return apigen.ProviderLoginList{Providers: []apigen.ProviderLoginStatus{{Provider: "lab", Accounts: []apigen.ProviderLoginAccount{acct}}}}, nil
+			}})
+			f := newFixture(t, Config{RecoveryQuota: qs})
+			orb := f.orb("ready")
+			th := f.thread(orb, StateIdle)
+			th.live.SetState(tc.state)
+			f.appendLines(th, orb, "main.jsonl", 0, msgLine("start", "", "user", 1),
+				`{"type":"message","id":"a","parentId":"start","message":{"role":"assistant","stopReason":"toolUse","content":[{"type":"toolCall","id":"call"}]}}`,
+				`{"type":"message","id":"u","parentId":"a","message":{"role":"toolResult","toolCallId":"call","isError":true}}`, recoveryFailure)
+			var r db.ThreadRecovery
+			require.Eventually(t, func() bool {
+				var err error
+				r, err = f.st.Reader().GetThreadRecovery(f.ctx, th.id)
+				return err == nil && r.Phase != "checking"
+			}, 2*time.Second, 5*time.Millisecond)
+			require.Equal(t, "waiting", r.Phase)
+			require.Equal(t, &at, r.DueAt)
+			cmd, err := recoveryRetry(f.ctx, f.st.Reader(), r, raw(`{"isSettled":true}`))
+			require.NoError(t, err)
+			require.Empty(t, cmd)
+			cmd, err = recoveryRetry(f.ctx, f.st.Reader(), r, raw(`{"supportsRetryWithoutToolReplay":true}`))
+			require.NoError(t, err)
+			require.JSONEq(t, `{"type":"retry","replayTools":false}`, string(cmd))
+		})
+	}
 }
 
 func TestRecoveryDisabledOrSuperseded(t *testing.T) {

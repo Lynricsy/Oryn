@@ -107,12 +107,12 @@ func (s *Service) checkInitialRecovery(ctx context.Context, t *thread, in db.Reg
 	defer t.mu.Unlock()
 	if p.Phase == string(apigen.RecoveryWaiting) {
 		row := db.ThreadRecovery{ThreadID: t.id, File: in.File, EntryID: in.EntryID}
-		cmd, err := recoveryRetry(ctx, s.st.Reader(), row, t.live.State)
+		tail, err := recoveryTail(ctx, s.st.Reader(), row)
 		if err != nil {
 			slog.Warn("threads: 读取恢复位置失败", "thread", t.id, "err", err)
 			return
 		}
-		if cmd == nil {
+		if tail == retryUnknown {
 			p.Phase, p.Reason, p.DueAt, p.CheckAt = string(apigen.RecoveryStopped), "unsafe_retry", nil, nil
 		}
 	}
@@ -158,37 +158,56 @@ func recoverySummary(r db.ThreadRecovery) *apigen.ThreadRecovery {
 	return v
 }
 
-// recoveryRetry 必须在真正下发前拿当前进程的 get_state 重新调用；不缓存命令，不把上一进程的能力带到下一进程。
-// nil 表示分支已变或无法排除旧 Core 重放工具，不能自动投递。只顺着本文件的父链读，限制损坏记录的开销。
+type retryTail int
+
+const (
+	retryUnknown retryTail = iota
+	retrySafe
+	retryNeedsNoReplay
+)
+
+// 登记不依赖当时的进程。到点后重新核对父链，并且只信即将接收命令的进程的 get_state。
 func recoveryRetry(ctx context.Context, q *db.Queries, r db.ThreadRecovery, state json.RawMessage) (json.RawMessage, error) {
 	var caps map[string]json.RawMessage
 	if json.Unmarshal(state, &caps) != nil || caps == nil {
 		return nil, nil
 	}
-	canSkip := string(caps["supportsRetryWithoutToolReplay"]) == "true"
-	if rebuilding, err := q.MainResending(ctx, r.ThreadID); err != nil || rebuilding {
+	tail, err := recoveryTail(ctx, q, r)
+	if err != nil || tail == retryUnknown {
 		return nil, err
+	}
+	if string(caps["supportsRetryWithoutToolReplay"]) == "true" {
+		return json.RawMessage(`{"type":"retry","replayTools":false}`), nil
+	}
+	if tail == retrySafe {
+		return json.RawMessage(`{"type":"retry"}`), nil
+	}
+	return nil, nil
+}
+
+// 只顺着主文件的父链读，限制损坏记录的开销。失败工具仍须配对完整，不能靠新版能力绕过缺失记录。
+func recoveryTail(ctx context.Context, q *db.Queries, r db.ThreadRecovery) (retryTail, error) {
+	if rebuilding, err := q.MainResending(ctx, r.ThreadID); err != nil || rebuilding {
+		return retryUnknown, err
 	}
 	cursor, err := q.GetThreadEntryCursor(ctx, r.ThreadID)
 	if err != nil {
-		return nil, err
+		return retryUnknown, err
 	}
 	id := deref(cursor.LeafEntryID)
 	found := false
 	results := make(map[string]bool)
+	tail := retrySafe
 	for range 128 {
 		if id == "" {
-			return nil, nil
+			return retryUnknown, nil
 		}
 		e, err := q.GetEntry(ctx, db.GetEntryParams{ThreadID: r.ThreadID, File: r.File, EntryID: id})
 		if errors.Is(err, sql.ErrNoRows) {
-			return nil, nil
+			return retryUnknown, nil
 		}
-		if err != nil {
-			return nil, err
-		}
-		if e.Stale {
-			return nil, nil
+		if err != nil || e.Stale {
+			return retryUnknown, err
 		}
 		id = deref(e.ParentID)
 		if e.Type == "model_usage" {
@@ -203,7 +222,7 @@ func recoveryRetry(ctx context.Context, q *db.Queries, r db.ThreadRecovery, stat
 			}
 		}
 		if json.Unmarshal(e.Payload, &line) != nil {
-			return nil, nil
+			return retryUnknown, nil
 		}
 		if e.Type == "custom" {
 			switch line.CustomType {
@@ -212,15 +231,12 @@ func recoveryRetry(ctx context.Context, q *db.Queries, r db.ThreadRecovery, stat
 			}
 		}
 		if e.Type != "message" {
-			return nil, nil
+			return retryUnknown, nil
 		}
 		m := line.Message
 		if !found {
 			if e.EntryID != r.EntryID || m.Role != "assistant" || m.StopReason != "error" {
-				return nil, nil
-			}
-			if canSkip {
-				return json.RawMessage(`{"type":"retry","replayTools":false}`), nil
+				return retryUnknown, nil
 			}
 			found = true
 			continue
@@ -228,33 +244,40 @@ func recoveryRetry(ctx context.Context, q *db.Queries, r db.ThreadRecovery, stat
 		switch m.Role {
 		case "user":
 			if len(results) == 0 {
-				return json.RawMessage(`{"type":"retry"}`), nil
+				return tail, nil
 			}
 		case "toolResult":
-			if m.IsError == nil || *m.IsError || m.ToolCallID == "" || results[m.ToolCallID] {
-				return nil, nil
+			if m.IsError == nil || m.ToolCallID == "" || results[m.ToolCallID] {
+				return retryUnknown, nil
+			}
+			if *m.IsError {
+				tail = retryNeedsNoReplay
 			}
 			results[m.ToolCallID] = true
 			continue
 		case "assistant":
+			// 多次失败可能在同一个工具批次后留下连续的失败边界。
+			if len(results) == 0 && m.StopReason == "error" {
+				continue
+			}
 			var blocks []struct{ Type, ID string }
 			if len(results) == 0 || json.Unmarshal(m.Content, &blocks) != nil {
-				return nil, nil
+				return retryUnknown, nil
 			}
 			for _, b := range blocks {
 				if b.Type != "toolCall" {
 					continue
 				}
 				if !results[b.ID] {
-					return nil, nil
+					return retryUnknown, nil
 				}
 				delete(results, b.ID)
 			}
 			if len(results) == 0 {
-				return json.RawMessage(`{"type":"retry"}`), nil
+				return tail, nil
 			}
 		}
-		return nil, nil
+		return retryUnknown, nil
 	}
-	return nil, nil
+	return retryUnknown, nil
 }
