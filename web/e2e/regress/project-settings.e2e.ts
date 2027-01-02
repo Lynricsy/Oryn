@@ -221,6 +221,20 @@ test("不认 field-sizing 的浏览器：介绍有几行就露几行，改短了
 	expect((await size()).shown).toBeLessThan(40);
 });
 
+/** 浏览器里没有软键盘：换上高度可以改的视觉视口，走和真机一样的 resize */
+function fakeKeyboard() {
+	const vv = Object.assign(new EventTarget(), {
+		height: innerHeight,
+		width: innerWidth,
+		scale: 1,
+		offsetTop: 0,
+		offsetLeft: 0,
+		pageTop: 0,
+		pageLeft: 0,
+	});
+	Object.defineProperty(window, "visualViewport", { value: vv });
+}
+
 for (const [where, url, name] of [
 	["环境页的脚本", ENV, "初始化脚本"],
 	["GitHub 页的检查命令", ENV.replace("environment", "github"), "检查"],
@@ -230,19 +244,7 @@ for (const [where, url, name] of [
 		hasTouch,
 	}) => {
 		test.skip(!hasTouch, "只有触屏弹软键盘");
-		// Chromium 没有软键盘：换上高度可以改的视觉视口，走和真机一样的 resize
-		await page.addInitScript(() => {
-			const vv = Object.assign(new EventTarget(), {
-				height: innerHeight,
-				width: innerWidth,
-				scale: 1,
-				offsetTop: 0,
-				offsetLeft: 0,
-				pageTop: 0,
-				pageLeft: 0,
-			});
-			Object.defineProperty(window, "visualViewport", { value: vv });
-		});
+		await page.addInitScript(fakeKeyboard);
 		await page.goto(url);
 		const box = page.getByRole("textbox", { name, exact: true });
 		await expect(box).toBeVisible();
@@ -286,6 +288,33 @@ for (const [where, url, name] of [
 			expect(r.y).toBeGreaterThan(0);
 		}).toPass({ timeout: 5_000 });
 	});
+
+test("新建项目页：靠下的输入框在键盘弹出后滚上来，不被键盘的工具条压住", async ({
+	page,
+	hasTouch,
+}) => {
+	test.skip(!hasTouch, "只有触屏弹软键盘");
+	await page.addInitScript(fakeKeyboard);
+	await page.goto("/projects/new");
+	const box = page.getByLabel("基线分支");
+	await expect(box).toBeVisible();
+	await box.focus();
+	// 键盘上沿正好压在框的下沿：差一点点就会被盖住的那种
+	const before = await box.boundingBox();
+	if (!before) throw new Error("没有输入框");
+	const keyboardTop = Math.round(before.y + before.height - 1);
+	await page.evaluate((top) => {
+		const vv = window.visualViewport as unknown as { height: number };
+		vv.height = top;
+		window.visualViewport?.dispatchEvent(new Event("resize"));
+	}, keyboardTop);
+	await expect
+		.poll(async () => {
+			const b = await box.boundingBox();
+			return b ? keyboardTop - b.y - b.height : 0;
+		})
+		.toBeGreaterThanOrEqual(10);
+});
 
 const AGENT = ENV.replace("environment", "agent");
 

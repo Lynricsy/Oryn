@@ -4,7 +4,7 @@
  * 加载中、不存在与读取失败各有一屏。
  */
 import { useQueryClient } from "@tanstack/react-query";
-import { Fragment, type ReactNode } from "react";
+import { Fragment, type ReactNode, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate, useParams } from "react-router";
 import { api, type Project, unwrap } from "../../api/client";
@@ -33,6 +33,7 @@ import {
 } from "../../components/ui/primitives";
 import { LoadError, Skeleton } from "../../components/ui/QueryState";
 import { useNerdMask } from "../../lib/nerd-mask";
+import { useKeyboardReveal } from "../../lib/use-keyboard-reveal";
 import { useBreakpoint } from "../../lib/viewport";
 import { useProject } from "./useProject";
 
@@ -185,6 +186,8 @@ export function ProjectShell({
 	const { t } = useTranslation();
 	const navigate = useNavigate();
 	const bp = useBreakpoint();
+	const scroller = useRef<HTMLDivElement>(null);
+	useKeyboardReveal(scroller);
 	const mask = useNerdMask(project?.icon, useNativePage());
 	// 悬浮页头放不下面包屑：左钮回到上一级，各级都列在标题菜单里
 	const parents = [
@@ -230,6 +233,7 @@ export function ProjectShell({
 				}}
 			/>
 			<div
+				ref={scroller}
 				className={`min-h-0 flex-1 ${PAGE_PAD} ${fill ? "overflow-hidden" : "pb-page! overflow-y-auto"}`}
 			>
 				{!fill && <PageTop />}

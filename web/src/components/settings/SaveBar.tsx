@@ -11,9 +11,9 @@ import { Button, ErrorText } from "../ui/primitives";
 /** 浮出来的过渡（180ms）走完，再看有没有盖住正在写的框 */
 const OPENED_MS = 210;
 
-/** 加在有保存条的 `<form>` 上：里面的控件滚进视野时，底下给保存条（和手机键盘）留出位置。 */
+/** 加在有保存条的 `<form>` 上：里面的控件滚进视野时，底下给保存条留出位置（键盘由滚动区的 `pb-page` 让开）。 */
 export const SAVE_BAR_ROOM =
-	"[&_:is(input,textarea,button)]:scroll-mb-[calc(5.5rem+max(var(--safe-bottom),var(--kb-inset)))]";
+	"[&_:is(input,textarea,button)]:scroll-mb-[4.75rem]";
 
 export function SaveBar({
 	open,
