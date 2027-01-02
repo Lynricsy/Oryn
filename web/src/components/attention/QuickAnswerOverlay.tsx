@@ -62,6 +62,7 @@ import { SETTLE_MS } from "../ui/twice";
 import { AskCard } from "./AskCard";
 import { ASK_BUTTON, AskKey, HOLD_MS } from "./AskVerdict";
 import { AskFace, useWhoKeys } from "./ask-who";
+import { useGoneText } from "./gone-text";
 import { Undo, useHeldPhase } from "./Held";
 import { useAnswering } from "./QuickAnswer";
 import { useWaitingQueue } from "./waiting-queue";
@@ -619,6 +620,7 @@ export function QuickAnswerOverlay({
 										? {
 												footer: (
 													<Gone
+														entry={shown}
 														next={following !== undefined}
 														onNext={dropGone}
 													/>
@@ -751,9 +753,11 @@ function PreviousAnswer({
 }
 
 function Gone({
+	entry,
 	next,
 	onNext,
 }: {
+	entry: WaitingEntry;
 	next: boolean;
 	onNext: () => void;
 }): ReactNode {
@@ -764,7 +768,7 @@ function Gone({
 			className="ask-swap flex shrink-0 items-center gap-2 border-border/70 border-t px-5 py-4 text-muted text-sm"
 		>
 			<Icon name="checkCircle" size={15} aria-hidden className="shrink-0" />
-			<span className="min-w-0 flex-1">{t("attention.quick.gone")}</span>
+			<span className="min-w-0 flex-1">{useGoneText(entry)}</span>
 			{/* 不接回车：正要按给那张卡的回车不能算成「下一件」 */}
 			<Button data-quick-next="" className={ASK_BUTTON} onClick={onNext}>
 				{t(next ? "attention.quick.next" : "common.close")}

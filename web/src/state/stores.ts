@@ -55,6 +55,8 @@ export interface ConnectionState {
 	status: ConnectionStatus;
 	attempts: number;
 	lastError?: string;
+	/** 断开时最后一次收到服务端消息的时刻：页面上的内容停在这时 */
+	heardAt?: number;
 	/** 服务端 `error` 消息（非命令引起的），供全局提示。 */
 	errors: { key: number; code: string; message: string; threadId?: string }[];
 }

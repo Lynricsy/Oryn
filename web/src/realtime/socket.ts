@@ -1404,6 +1404,8 @@ export class RealtimeClient {
 			status: "reconnecting",
 			attempts: attempts + 1,
 			lastError: reason,
+			// 休眠后才发现断了：按最后收到消息的时刻算，不按发现的时刻
+			...(this.lastActivityAt > 0 ? { heardAt: this.lastActivityAt } : {}),
 		});
 		this.reconnectTimer = setTimeout(() => {
 			this.reconnectTimer = null;
@@ -2114,7 +2116,7 @@ export class RealtimeClient {
 					);
 				return;
 			case "notifications.resolved":
-				notificationsStore.getState().onResolved(msg.ids, msg.at);
+				notificationsStore.getState().onResolved(msg.ids, msg.at, msg.reason);
 				return;
 			case "error": {
 				if (msg.id) {

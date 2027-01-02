@@ -430,6 +430,7 @@ export function AskCard({
 							{ask.is === "questions" && (
 								<AskQuestions
 									threadId={entry.threadId}
+									eager={dialog}
 									ask={ask}
 									busy={busy !== null}
 									send={send}
@@ -438,6 +439,7 @@ export function AskCard({
 							{ask.is === "text" && (
 								<AskText
 									threadId={entry.threadId}
+									eager={dialog}
 									body={ask}
 									title={view.title}
 									busy={busy !== null}
