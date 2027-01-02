@@ -236,6 +236,10 @@
 		"downloaded": "Downloaded {{name}}",
 		"downloadFailed": "Couldn't download {{name}}"
 	},
+	"newVersion": {
+		"title": "New version",
+		"reload": "Reload"
+	},
 	"connection": {
 		"idle": "Not connected",
 		"connecting": "Connecting…",

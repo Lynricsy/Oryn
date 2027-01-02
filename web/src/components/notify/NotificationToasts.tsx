@@ -19,6 +19,8 @@ import {
 	readTargetOf,
 	useNotifications,
 } from "../../state/notifications";
+import { useWebBuild } from "../../state/web-build";
+import { NewVersionCard } from "../layout/NewVersion";
 import { Icon } from "../ui/icons";
 import { Button, IconButton } from "../ui/primitives";
 import { ToastLayer, useToastFocusReturn } from "../ui/ToastLayer";
@@ -90,9 +92,10 @@ export function NotificationToasts(): ReactNode {
 	const toasts = useNotifications((s) => s.toasts);
 	// 手机上放到页头（48px，Bot 的头像页头 88px）下面：横幅停留 6 秒，不能挡住返回、标题和视图按钮
 	const compact = useBreakpoint() === "compact";
+	const build = useWebBuild((s) => s.card);
 	return (
 		<ToastLayer id="toast-layer-notify">
-			{toasts.length > 0 && (
+			{(toasts.length > 0 || build) && (
 				<section
 					aria-label={t("notify.toastRegion")}
 					className={`pointer-events-none fixed ${compact ? "top-14 [--toast-gap:100vmax] [body:has([data-tall-header])_&]:top-24" : "top-3 [--toast-gap:0.75rem]"} right-3 z-[60] flex w-[min(22rem,calc(100vw-1.5rem))] flex-col gap-2 pt-safe pr-safe`}
@@ -100,6 +103,7 @@ export function NotificationToasts(): ReactNode {
 					{toasts.map((n) => (
 						<Toast key={n.id} n={n} />
 					))}
+					{build && <NewVersionCard />}
 				</section>
 			)}
 		</ToastLayer>

@@ -236,6 +236,10 @@
 		"downloaded": "已下载 {{name}}",
 		"downloadFailed": "{{name}} 下载失败"
 	},
+	"newVersion": {
+		"title": "有新版本",
+		"reload": "刷新"
+	},
 	"connection": {
 		"idle": "未连接",
 		"connecting": "正在连接…",

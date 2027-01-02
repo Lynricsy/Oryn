@@ -24,6 +24,7 @@ import { openPalette } from "../../palette/palette-state";
 import { MemberStack } from "../../room/members";
 import { BrandMark, ProjectBadge, StatusDot } from "../../ui/data";
 import { Icon } from "../../ui/icons";
+import { NewVersionRow } from "../NewVersion";
 import { SectionPanes } from "../SectionPanes";
 import { ICONS, useSectionTabs } from "../SectionTabBar";
 import { SectionPreview, useSwitchSection } from "../useSection";
@@ -265,6 +266,7 @@ export const PhoneSidebar = memo(function PhoneSidebar({
 						<BackTo />
 					)}
 				</header>
+				<NewVersionRow phone />
 				<SectionPanes phone />
 			</div>
 			{!rail && <PhoneNav land={land} />}
