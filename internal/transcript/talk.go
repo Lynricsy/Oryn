@@ -1,6 +1,7 @@
 package transcript
 
 import (
+	"cmp"
 	"encoding/json"
 	"regexp"
 	"strings"
@@ -16,12 +17,14 @@ type Talk struct {
 	Question string
 	// Chars 是正文字数，过程与工具调用不算；一条最多算 talkCharsMax。
 	Chars int
-	// EditCalls 是这条回复里改文件的工具调用，成没成功要看它们的结果。
-	EditCalls []string
+	// EditCalls 是这条回复里改文件的工具调用（id → 参数里的路径，补丁形式的没有），成没成功要看它们的结果。
+	EditCalls map[string]string
 	// ResultOf 是工具结果（Role 为 toolResult）对应的调用；Applied 为真表示预览过的改写已经应用。
 	ResultOf string
 	Failed   bool
 	Applied  bool
+	// Files 是结果里写明改动已经落地的文件；有的操作被拒、整体算失败时，落地的仍在内。
+	Files []string
 }
 
 // talkCharsMax 与 web/src/components/transcript/turn-rail.ts 的 TEXT_CAP 一致。
@@ -58,7 +61,10 @@ func TalkOf(e Entry) (t Talk, ok bool) {
 	}
 	m := p.Message
 	if m.Role == "toolResult" {
-		return Talk{Role: m.Role, ResultOf: m.ToolCallID, Failed: m.IsError, Applied: appliesPreview(m.Details, m.IsError)}, true
+		return Talk{
+			Role: m.Role, ResultOf: m.ToolCallID, Failed: m.IsError,
+			Applied: appliesPreview(m.Details, m.IsError), Files: landedFiles(m.Details, m.IsError),
+		}, true
 	}
 	if m.Role != "user" && m.Role != "assistant" {
 		return t, false
@@ -68,8 +74,11 @@ func TalkOf(e Entry) (t Talk, ok bool) {
 	t = Talk{Role: m.Role, StopReason: m.StopReason, Chars: min(utf8.RuneCountInString(text), talkCharsMax)}
 	if m.Role == "assistant" {
 		for _, b := range content {
-			if editsFile(b) {
-				t.EditCalls = append(t.EditCalls, b.ID)
+			if path, ok := editsFile(b); ok {
+				if t.EditCalls == nil {
+					t.EditCalls = map[string]string{}
+				}
+				t.EditCalls[b.ID] = path
 			}
 		}
 	}
@@ -183,21 +192,56 @@ func ownerQuestion(text string) string {
 	return strings.TrimSpace(attRE.ReplaceAllString(text, " "))
 }
 
-// editsFile 报告这个块是不是改文件的工具调用；write 也用来写 `agent://` 这类地址，那不算。ast_edit 只出预览，应用时另有结果（appliesPreview）。
-func editsFile(b block) bool {
-	if b.Type != "toolCall" {
-		return false
+// editsFile 报告这个块是不是改文件的工具调用，连同参数里的路径；write 也用来写 `agent://` 这类地址，那不算。ast_edit 只出预览，
+// 应用时另有结果（appliesPreview）。
+func editsFile(b block) (path string, ok bool) {
+	if b.Type != "toolCall" || b.Name != "edit" && b.Name != "write" {
+		return "", false
 	}
-	switch b.Name {
-	case "edit":
-		return true
-	case "write":
-		var a struct {
-			Path string `json:"path"`
+	var a struct {
+		Path string `json:"path"`
+	}
+	if json.Unmarshal(b.Arguments, &a) != nil || a.Path == "" || strings.Contains(a.Path, "://") {
+		return "", b.Name == "edit"
+	}
+	return a.Path, true
+}
+
+// landedFiles 取结果里已经落地的文件（移动算目标），口径同 web/src/tool-render/tools/edit.tsx 的 `editOutcome` 与 `landed`。
+func landedFiles(details json.RawMessage, failed bool) []string {
+	type outcome struct {
+		Path    string `json:"path"`
+		Move    string `json:"move"`
+		Op      string `json:"op"`
+		Diff    string `json:"diff"`
+		IsError bool   `json:"isError"`
+	}
+	var d struct {
+		outcome
+		ResolvedPath   string    `json:"resolvedPath"`
+		Rejected       string    `json:"rejected"`
+		PerFileResults []outcome `json:"perFileResults"`
+	}
+	if len(details) == 0 || json.Unmarshal(details, &d) != nil {
+		return nil
+	}
+	if d.ResolvedPath != "" && !failed {
+		return []string{d.ResolvedPath}
+	}
+	all := d.PerFileResults
+	if len(all) == 0 && (!failed || d.Rejected != "") {
+		d.IsError = false
+		all = []outcome{d.outcome}
+	}
+	var files []string
+	for _, f := range all {
+		path := cmp.Or(f.Move, f.Path)
+		landed := f.Diff != "" || f.Move != "" || f.Op == "create" || f.Op == "delete"
+		if path != "" && landed && !f.IsError && !strings.Contains(path, "://") {
+			files = append(files, path)
 		}
-		return json.Unmarshal(b.Arguments, &a) == nil && a.Path != "" && !strings.Contains(a.Path, "://")
 	}
-	return false
+	return files
 }
 
 // appliesPreview 报告这个结果是不是把 ast_edit 的预览写进了文件；经 `write xd://resolve` 调用时包在 xdev 里，经 bash 工具命令

@@ -1192,6 +1192,11 @@ func TestTurnUndoHTTP(t *testing.T) {
 	o.json(http.MethodGet, "/git/turns", nil, nil, http.StatusOK, &list)
 	require.Len(t, list.Turns, 3)
 	assert.Equal(t, []apigen.GitTurnRepo{{Files: 2}}, list.Turns[1].Repos)
+	for range 2 { // 第二次走缓存
+		var counted apigen.GitTurnList
+		o.json(http.MethodGet, "/git/turns", url.Values{"lines": {"true"}}, nil, http.StatusOK, &counted)
+		assert.Equal(t, []apigen.GitTurnRepo{{Files: 2, Additions: new(2), Deletions: new(0), Paths: []string{"mine.txt", "two.txt"}}}, counted.Turns[1].Repos)
+	}
 	require.Len(t, list.Undos, 1)
 	assert.Equal(t, "made.txt", list.Undos[0].Repos[0].Files[0].Path)
 
