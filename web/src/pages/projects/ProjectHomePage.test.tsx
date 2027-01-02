@@ -273,23 +273,16 @@ describe("项目主页：右边的小卡", () => {
 		expect(req).toContain(`project=${ORYN.id}`);
 	});
 
-	it("没花钱也没跑过：不显示近 7 天", async () => {
-		kit.usage = {
-			...kit.usage,
-			groupBy: "day",
-			total: usageStat("total", 0),
-		};
+	it("没花过钱：花费卡照样在，右栏不会先占位又撤掉", async () => {
+		kit.usage = { ...kit.usage, groupBy: "day", total: usageStat("total", 0) };
 		mount(`/projects/${ORYN.id}`);
-		await waitFor(() =>
-			expect(kit.reads.some((r) => r.startsWith("/api/v1/stats/usage"))).toBe(
-				true,
-			),
+		await screen.findByTestId("project-home");
+		const side = document.querySelector(".ph-side") as HTMLElement;
+		expect(side.childElementCount).toBe(1);
+		expect(await screen.findByTestId("project-spend")).toHaveTextContent(
+			"0 个回合",
 		);
-		await waitFor(() =>
-			expect(document.querySelector(".ph-side")?.childElementCount ?? -1).toBe(
-				0,
-			),
-		);
+		expect(side.childElementCount).toBe(1);
 	});
 
 	it("最近一次环境配置失败：排在线程前面，链到所在线程", async () => {

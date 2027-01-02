@@ -20,8 +20,8 @@ function CodeLink({ project }: { project: Project }): ReactNode {
 		<Link
 			to={`/projects/${project.id}/files`}
 			data-testid="project-code"
-			title={t("projectHome.openCode")}
-			className="tap inline-flex h-8 min-w-0 max-w-56 items-center gap-1.5 rounded-md bg-inset px-2.5 text-fg transition-colors duration-150 hover:bg-hover active:bg-active"
+			title={`${t("projectHome.openCode")}${branch ? ` · ${branch}` : ""}`}
+			className="tap inline-flex h-8 min-w-0 max-w-max grow basis-28 items-center gap-1.5 rounded-md bg-inset px-2.5 text-fg transition-colors duration-150 hover:bg-hover active:bg-active"
 		>
 			<Icon
 				name={branch ? "branch" : "code"}
@@ -30,7 +30,7 @@ function CodeLink({ project }: { project: Project }): ReactNode {
 				className="shrink-0 text-muted"
 			/>
 			<span
-				className={`min-w-0 truncate font-semibold text-sm ${branch ? "font-mono" : ""}`}
+				className={`min-w-0 max-w-44 truncate font-semibold text-sm ${branch ? "font-mono" : ""}`}
 			>
 				{branch || t("projectRepo.nav.files")}
 			</span>
@@ -46,6 +46,8 @@ function CodeLink({ project }: { project: Project }): ReactNode {
 
 export function ProjectIntro({ project }: { project: Project }): ReactNode {
 	const { t } = useTranslation();
+	const label = project.repoUrl ? repoLabel(project.repoUrl) : "";
+	const github = isGitHubRepo(project.repoUrl);
 	return (
 		<div className="flex flex-col gap-1.5">
 			{project.description && (
@@ -53,7 +55,7 @@ export function ProjectIntro({ project }: { project: Project }): ReactNode {
 			)}
 			<p
 				data-testid="project-repo"
-				className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-faint text-xs"
+				className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-faint text-xs"
 			>
 				{project.hosted ? (
 					<>
@@ -70,15 +72,22 @@ export function ProjectIntro({ project }: { project: Project }): ReactNode {
 					</>
 				) : project.repoUrl ? (
 					<>
-						<span className="inline-flex min-w-0 items-center gap-1">
+						<span
+							title={label}
+							className="inline-flex min-w-0 max-w-max grow basis-24 items-center gap-1"
+						>
 							<Icon
-								name={isGitHubRepo(project.repoUrl) ? "github" : "code"}
+								name={github ? "github" : "code"}
 								size={12}
 								aria-hidden
 								className="shrink-0"
 							/>
 							<span className="min-w-0 truncate font-mono">
-								{repoLabel(project.repoUrl)}
+								{/* 窄屏省掉前面的域名，图标已经说明是 GitHub */}
+								{github && (
+									<span className="hidden sm:inline">github.com/</span>
+								)}
+								{github ? label.replace(/^github\.com\//, "") : label}
 							</span>
 						</span>
 						<CodeLink project={project} />

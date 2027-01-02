@@ -11256,6 +11256,7 @@
 		"scheduledMore_other": "Scheduled, {{count}} more",
 		"scheduledHint_one": "{{count}} more run of this schedule is under All",
 		"scheduledHint_other": "{{count}} more runs of this schedule are under All",
+		"waited": "Waited {{d}}",
 		"openCode": "Browse code",
 		"week": "Last 7 days",
 		"turns_one": "{{count}} turn",

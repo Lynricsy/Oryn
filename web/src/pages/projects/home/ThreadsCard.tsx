@@ -120,7 +120,7 @@ function FocusRow({
 					)}
 					<span className="ph-time">
 						{kind === "wait"
-							? t("sidebar.waited", {
+							? t("projectHome.waited", {
 									d: formatUptime(
 										Math.max(0, now - (entry?.since ?? thread.stateChangedAt)),
 										i18n.language,

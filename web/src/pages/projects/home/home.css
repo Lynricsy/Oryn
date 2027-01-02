@@ -11,25 +11,22 @@
 	gap: 1rem;
 	min-width: 0;
 }
-.ph-side:empty {
-	display: none;
-}
 @container (min-width: 48rem) {
-	.ph-top:has(> .ph-side:not(:empty)) {
+	.ph-top {
 		grid-template-columns: minmax(0, 1.75fr) minmax(0, 1fr);
 		grid-template-rows: auto 1fr;
 	}
-	.ph-top:has(> .ph-side:not(:empty)) > .ph-threads {
+	.ph-threads {
 		grid-area: 1 / 1 / span 2;
 	}
-	.ph-top:has(> .ph-side:not(:empty)) > .ph-alert {
+	.ph-alert {
 		grid-area: 1 / 2;
 	}
-	.ph-top > .ph-side {
-		grid-area: 2 / 2;
-	}
-	.ph-top:not(:has(> .ph-alert)) > .ph-side {
+	.ph-side {
 		grid-area: 1 / 2 / span 2;
+	}
+	.ph-alert ~ .ph-side {
+		grid-area: 2 / 2;
 	}
 }
 

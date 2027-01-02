@@ -1,4 +1,5 @@
-/** 项目主页的「近 7 天」：花了多少、几个回合、每天一根柱子。整张点进按本项目筛好的统计页；没花钱也没跑过时不显示。 */
+/** 项目主页的「近 7 天」：花了多少、几个回合、每天一根柱子。整张点进按本项目筛好的统计页。
+ * 没花过钱也照样在，读的时候先占同样高的位置：宽屏的列数不会因为它来回变。 */
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
@@ -27,18 +28,15 @@ export function SpendCard({ project }: { project: Project }): ReactNode {
 	});
 	if (!q.data)
 		return (
-			<div className={SHELL}>
+			<div className={`${SHELL} min-h-[9.625rem]`}>
 				{q.isPending ? (
-					<div className="h-[7.75rem]">
-						<Skeleton variant="text" count={3} />
-					</div>
+					<Skeleton variant="text" count={3} />
 				) : (
 					<LoadError query={q} />
 				)}
 			</div>
 		);
 	const { total, groups } = q.data;
-	if (!(total.costUsd > 0 || total.turns > 0)) return null;
 	const days = groups.slice(-7);
 	const max = Math.max(...days.map((d) => d.costUsd), Number.MIN_VALUE);
 	const weekday = new Intl.DateTimeFormat(i18n.language, { weekday: "narrow" });
@@ -54,7 +52,9 @@ export function SpendCard({ project }: { project: Project }): ReactNode {
 					{t("projectHome.turns", { count: total.turns })}
 				</span>
 			</span>
-			<span className="font-semibold text-[26px] leading-9 tracking-tight tabular-nums">
+			<span
+				className={`font-semibold text-[26px] leading-9 tracking-tight tabular-nums ${total.costUsd > 0 ? "" : "text-faint"}`}
+			>
 				{formatCost(total.costUsd)}
 			</span>
 			<span aria-hidden className="mt-2 flex h-16 items-end gap-1.5">

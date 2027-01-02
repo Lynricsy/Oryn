@@ -11256,6 +11256,7 @@
 		"scheduledMore_other": "定时，另有 {{count}} 次",
 		"scheduledHint_one": "同一个定时还有 {{count}} 次没列在这里，在「全部」里",
 		"scheduledHint_other": "同一个定时还有 {{count}} 次没列在这里，在「全部」里",
+		"waited": "已等 {{d}}",
 		"openCode": "看代码",
 		"week": "近 7 天",
 		"turns_one": "{{count}} 个回合",
