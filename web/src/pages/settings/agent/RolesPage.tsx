@@ -657,16 +657,14 @@ function RoleDialog({
 						<Button
 							variant="danger"
 							icon="trash"
-							className="mr-auto"
+							className="mr-auto max-sm:order-last max-sm:mr-0"
 							disabled={!ready}
 							onClick={onDelete}
 						>
 							{t("agentPages.roles.delete")}
 						</Button>
 					)}
-					<Button variant="primary" onClick={onClose}>
-						{t("common.close")}
-					</Button>
+					<Button onClick={onClose}>{t("common.close")}</Button>
 				</>
 			}
 		>

@@ -1,3 +1,4 @@
+import { useQueryClient } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
 import {
 	type CSSProperties,
@@ -834,11 +835,13 @@ function InboxRow({
 }): ReactNode {
 	const { t } = useTranslation();
 	const navigate = useNavigate();
+	const queryClient = useQueryClient();
 	const ctxRef = useContextTarget<HTMLAnchorElement>({
 		items: () =>
 			threadRowGroups(item.thread, {
 				to: workThreadPath(item.thread),
 				navigate,
+				queryClient,
 				t,
 			}),
 		panel: () => threadPanel(item.thread, t),

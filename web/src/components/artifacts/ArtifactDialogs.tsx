@@ -138,6 +138,8 @@ export function PurgeDialog({
 			open
 			onClose={onClose}
 			title={t("artifacts.dialogs.purgeTitle", { title: artifact.title })}
+			confirm
+			wrapTitle
 			footer={
 				<>
 					<Button variant="ghost" onClick={onClose}>
@@ -189,6 +191,8 @@ export function DeleteDialog({
 			open
 			onClose={onClose}
 			title={t("artifacts.dialogs.deleteTitle", { title: artifact.title })}
+			confirm
+			wrapTitle
 			footer={
 				<>
 					<Button variant="ghost" onClick={onClose}>

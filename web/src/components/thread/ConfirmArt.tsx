@@ -1,5 +1,5 @@
 /** 确认框里的主角：要删的就是这一件，看图就认得出，不用读标题里的一长串名字。 */
-import { useQuery } from "@tanstack/react-query";
+import { type QueryClient, useQuery } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
 import { type ReactNode, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -19,17 +19,19 @@ import { FileTypeIcon } from "../ui/FileTypeIcon";
 import { Icon } from "../ui/icons";
 import { OrbBead } from "../ui/OrbBead";
 
+const filesQuery = (threadId: string) => ({
+	queryKey: ["attachments", threadId],
+	queryFn: () => listThreadAttachments(threadId),
+});
+
 /** 谁在做、标题、带着什么 */
-export function ThreadArt({ id }: { id: string }): ReactNode {
+function ThreadArt({ id }: { id: string }): ReactNode {
 	const { t } = useTranslation();
 	const thread = useIndex((s) => s.threads[id]);
 	const orb = useIndex((s) =>
 		thread?.orbId ? s.orbs[thread.orbId] : undefined,
 	);
-	const files = useQuery({
-		queryKey: ["attachments", id],
-		queryFn: () => listThreadAttachments(id),
-	}).data;
+	const files = useQuery({ ...filesQuery(id), staleTime: FILES_FRESH }).data;
 	if (!thread) return null;
 	return (
 		<div className="flex items-center gap-3 rounded-lg bg-inset p-3">
@@ -58,22 +60,55 @@ export function ThreadArt({ id }: { id: string }): ReactNode {
 	);
 }
 
-/** 删线程前问一句：会没的、不动的都写清（服务端见 internal/threads 的 `deleteThread`）。 */
-export function confirmDeleteThread(
+/** 打开前最多等附件列表这么久 */
+const FILES_WAIT = 200;
+/** 这么久之内取过的直接用 */
+const FILES_FRESH = 60_000;
+
+let asking = false;
+
+/**
+ * 删线程前问一句：会没的、不动的都写清（服务端见 internal/threads 的 `deleteThread`）。
+ * 有分叉出去的线程还在用它的附件才说那边也会没；来不及知道有没有就写成「如果有」。
+ * 框开了之后不再改：一变高「删除」就跟着挪，容易点错。
+ */
+export async function confirmDeleteThread(
 	t: TFunction,
+	client: QueryClient,
 	id: string,
 	title: string,
 ): Promise<boolean> {
+	// 等的时候又点了一次
+	if (asking) return false;
+	asking = true;
+	const files = await Promise.race([
+		client
+			.fetchQuery({ ...filesQuery(id), staleTime: FILES_FRESH })
+			.catch(() => undefined),
+		new Promise<undefined>((done) => setTimeout(done, FILES_WAIT)),
+	]);
+	asking = false;
+	const forks = files
+		? files.some((a) => a.inForks) && t("thread.deleteForksLose")
+		: t("thread.deleteForksMayLose");
 	const orb = threadOrbNow(id);
 	return confirmAction({
 		title: t("thread.deleteConfirm", { title }),
-		art: { title: t("thread.deleteThis"), picture: <ThreadArt id={id} /> },
-		body: t(
-			orb?.kind === "runner"
-				? "thread.deleteConfirmBodyRunner"
-				: orb?.missing
-					? "thread.deleteConfirmBodyMissing"
-					: "thread.deleteConfirmBody",
+		art: {
+			title: t("thread.deleteThis"),
+			picture: <ThreadArt id={id} />,
+		},
+		body: (
+			<>
+				{t(
+					orb?.kind === "runner"
+						? "thread.deleteConfirmBodyRunner"
+						: orb?.missing
+							? "thread.deleteConfirmBodyMissing"
+							: "thread.deleteConfirmBody",
+				)}
+				{forks && <span className="mt-2 block">{forks}</span>}
+			</>
 		),
 		action: t("common.delete"),
 		danger: true,

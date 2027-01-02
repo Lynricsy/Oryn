@@ -50,6 +50,8 @@ function setup(config: unknown = DEV) {
 	const posted = vi.fn();
 	vi.spyOn(parent, "postMessage").mockImplementation(posted);
 	install(page, parent, config);
+	// 一开头的 `arrived` 另测
+	posted.mockClear();
 	const deliver = (body: Record<string, unknown>) =>
 		page.dispatchEvent(
 			new page.MessageEvent("message", {

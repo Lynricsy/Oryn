@@ -337,8 +337,10 @@ function ThreadLink({
 	const to = workThreadPath(thread);
 	// 只认线程页本身：打开它的子 agent 整页（`/t/<id>/agent/…`）时选中的是那一行子 agent
 	const { anchor, links, isActive } = usePaneLink(to, true);
+	const queryClient = useQueryClient();
 	const ctxRef = useContextTarget<HTMLAnchorElement>({
-		items: () => threadRowGroups(thread, { to, navigate: links.navigate, t }),
+		items: () =>
+			threadRowGroups(thread, { to, navigate: links.navigate, queryClient, t }),
 		panel: () => threadPanel(thread, t),
 	});
 	return (
