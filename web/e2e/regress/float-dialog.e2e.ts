@@ -331,3 +331,62 @@ test("减少动效：下面那层照样让开，但没有过渡", async ({ page 
 	await expect(page.locator("[data-ghost]")).toHaveCount(0);
 	await expect(top(page)).toHaveCount(0);
 });
+
+/** 在页面里做一件事，紧接着把弹窗的动画停在 60 毫秒，量遮罩和垫底各露出多少 */
+const dimAt60 = (page: Page, ghost: boolean) =>
+	page.evaluate(async (closing) => {
+		const act = closing
+			? document.querySelector<HTMLElement>("[data-dialog] > button")
+			: [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].find(
+					(e) => /改名/.test(e.textContent ?? ""),
+				);
+		const find = () =>
+			document.querySelector<HTMLElement>(
+				closing ? "[data-ghost]" : "[data-dialog]:has([role=dialog] input)",
+			);
+		act?.click();
+		while (!find()) await new Promise(requestAnimationFrame);
+		const host = find() as HTMLElement;
+		for (const a of host.getAnimations({ subtree: true })) {
+			a.pause();
+			a.currentTime = 60;
+		}
+		const shown = (pseudo?: string) =>
+			Number(
+				getComputedStyle(
+					pseudo ? host : (host.firstElementChild as Element),
+					pseudo,
+				).opacity,
+			);
+		return { scrim: shown(), base: shown("::before") };
+	}, ghost);
+
+test("垫底跟遮罩一起淡入淡出；减少动效时直接出", async ({ page }) => {
+	const menu = () =>
+		page
+			.getByTestId("compact-thread-header")
+			.getByTestId("thread-title")
+			.click();
+	await menu();
+	await page.getByRole("menuitem", { name: /改名/ }).first().waitFor();
+	await still(page);
+	const open = await dimAt60(page, false);
+	expect(open.scrim).toBeCloseTo(1 / 3, 1);
+	expect(open.base).toBeCloseTo(open.scrim, 2);
+	await page.evaluate(() => {
+		for (const a of document.getAnimations())
+			if (a.playState === "paused") a.play();
+	});
+	await still(page);
+	const close = await dimAt60(page, true);
+	expect(close.scrim).toBeCloseTo(2 / 3, 1);
+	expect(close.base).toBeCloseTo(close.scrim, 2);
+	await still(page);
+
+	await page.evaluate(() => {
+		document.documentElement.dataset.motion = "reduce";
+	});
+	await menu();
+	await page.getByRole("menuitem", { name: /改名/ }).first().waitFor();
+	expect(await dimAt60(page, false)).toEqual({ scrim: 1, base: 1 });
+});

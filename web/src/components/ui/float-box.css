@@ -15,7 +15,8 @@
 }
 @media (max-width: 639.98px) {
 	/* 缝里只露干净的页底：下面输入框、卡片的圆角和弹窗的圆角挨得太近，会从拐角透出一弯月牙。垫在遮罩下面，往上渐渐露出内容 */
-	.float-host:not(.float-host ~ .float-host)::before {
+	.float-host:not(.float-host ~ .float-host)::before,
+	[data-ghost=""]::before {
 		--clear: calc(92px + var(--safe-bottom));
 		content: "";
 		position: absolute;
@@ -23,6 +24,15 @@
 		height: calc(var(--clear) + 56px);
 		background: linear-gradient(to top, var(--bg) var(--clear), transparent);
 		pointer-events: none;
+	}
+	/* 垫底和遮罩一起淡入；收起时跟影子的遮罩一起退（sheet-motion.ts），底下的内容不会跳出来 */
+	:where(:root:not([data-motion="reduce"])) .float-host > :first-child,
+	:where(:root:not([data-motion="reduce"]))
+		.float-host:not(.float-host ~ .float-host)::before {
+		animation: float-dim 0.18s linear;
+	}
+	[data-ghost=""]::before {
+		animation: float-dim 0.18s linear reverse forwards;
 	}
 	.float-box {
 		/* 底部横条（安全区不超过 40）：弹窗照样离屏幕底 8，里面让开；安卓三个键更高，整个弹窗抬到按键栏上面 */
@@ -91,6 +101,11 @@
 :root {
 	--float-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
 }
+@keyframes float-dim {
+	from {
+		opacity: 0;
+	}
+}
 @keyframes float-in {
 	from {
 		transform: translateY(40px);
@@ -123,7 +138,8 @@
 	.float-foot:not(.border-t)::before {
 		content: "";
 		position: absolute;
-		inset: -16px 0 auto;
+		/* 让开 1：再往外就盖到圆角外面，弹窗边上会露出一级台阶 */
+		inset: -16px 1px auto;
 		height: 16px;
 		background: linear-gradient(transparent, var(--panel));
 		pointer-events: none;
