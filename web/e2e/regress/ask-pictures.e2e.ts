@@ -3,6 +3,7 @@
  * 载入不顶走选项，排法变了的那一下不接点击。
  */
 import { expect, type Page, test } from "@playwright/test";
+import { wheelTo } from "./wheel-to";
 
 const id = (s: string) => `T-0193a1b2-0000-7000-8000-00000000${s}`;
 const WORK = id("a001");
@@ -297,7 +298,9 @@ test("答完的记录里竖图并排：圆点、标题、图的上沿都对齐",
 		});
 	}, SPACE);
 	await page.goto(`/t/${SPACE}`);
-	await page.getByText("你回答了提问").first().click();
+	const record = page.getByText("你回答了提问").first();
+	await wheelTo(page, record);
+	await record.click();
 	const options = page.locator('ul[data-ask-tiles="beside"] > li');
 	await expect(options).toHaveCount(3);
 	const [a, b] = await options.evaluateAll((all) =>
