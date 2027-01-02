@@ -87,6 +87,32 @@ function take(): Place | null {
 
 const place = typeof sessionStorage === "undefined" ? null : take();
 
+/** 主人一动就不再放：滚、点、打字（手机听写只有 `input`） */
+const TOUCHES = ["wheel", "touchstart", "pointerdown", "keydown", "input"];
+const waiting = new Set<() => void>();
+let left = false;
+
+function giveUp(): void {
+	if (!place) return;
+	left = true;
+	place.reading = {};
+	place.boxes = [];
+	for (const e of TOUCHES) window.removeEventListener(e, giveUp, true);
+	for (const tell of waiting) tell();
+}
+if (place)
+	for (const e of TOUCHES)
+		window.addEventListener(e, giveUp, { capture: true, passive: true });
+
+/** 主人已经自己动过，不用放了。 */
+export const placeLeft = (): boolean => left;
+
+/** 还没放回去主人就动了：通知一声。返回取消函数。 */
+export function onPlaceLeft(tell: () => void): () => void {
+	waiting.add(tell);
+	return () => waiting.delete(tell);
+}
+
 /** 刷新前这条对话停在哪里。外壳刚打开时会重新挂载，放回去了才用 `doneReading` 删。 */
 export function readingPlace(threadId: string): ReadingPlace | null {
 	if (!place || Date.now() - place.at > FRESH_MS) return null;
@@ -97,21 +123,12 @@ export function doneReading(threadId: string): void {
 	if (place) delete place.reading[threadId];
 }
 
-/** 把其余滚动区放回去：陆续加载到够高才滚，主人自己动了就停。返回取消函数。 */
+/** 把其余滚动区放回去：陆续加载到够高才滚。返回取消函数。 */
 export function restoreBoxes(): () => void {
 	if (!place?.boxes.length) return () => undefined;
 	const from = place;
 	const until = Date.now() + WAIT_MS;
-	const events = ["wheel", "touchstart", "pointerdown", "keydown"] as const;
 	let frame = 0;
-	const off = () => {
-		cancelAnimationFrame(frame);
-		for (const e of events) window.removeEventListener(e, stop, true);
-	};
-	const stop = () => {
-		from.boxes = [];
-		off();
-	};
 	const step = () => {
 		from.boxes = from.boxes.filter(({ at, top }) => {
 			const el = document.querySelector(at);
@@ -119,10 +136,9 @@ export function restoreBoxes(): () => void {
 			el.scrollTop = top;
 			return false;
 		});
-		if (from.boxes.length === 0 || Date.now() > until) stop();
-		else frame = requestAnimationFrame(step);
+		if (Date.now() > until) from.boxes = [];
+		if (from.boxes.length > 0) frame = requestAnimationFrame(step);
 	};
-	for (const e of events) window.addEventListener(e, stop, true);
 	frame = requestAnimationFrame(step);
-	return off;
+	return () => cancelAnimationFrame(frame);
 }

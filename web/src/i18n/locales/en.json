@@ -241,7 +241,7 @@
 		"reload": "Reload",
 		"ask": "Reload now?",
 		"breaks": {
-			"upload": "Your attachment is still uploading. Reloading stops it.",
+			"upload": "Files are still uploading. Reloading stops them.",
 			"unsaved": "Unsaved changes will be lost.",
 			"desktop": "You’re controlling the desktop. Reloading disconnects you for a few seconds."
 		}

@@ -3,7 +3,7 @@
  * 默认不安全：只有明确列出的页面、没有弹层、焦点不在输入处、没有改动过的内容时才可以自动换页，新增页面不登记就不会自动跳。
  * 判断只看 DOM 的通用特征（角色、可编辑元素、`data-*` 标记），不认具体组件：
  * - `data-draft-kept`：不必再按元素判断——内容存在页面之外（输入框草稿）、此刻与已保存的一致，或表单已用 `useUnsaved` 登记；
- * - `data-unsaved`：没有可编辑元素可看、换页就丢的状态（如上传中的附件）；
+ * - `data-unsaved`：没有可编辑元素可看、换页就丢的状态（上传中的附件写 `upload`）；
  * - `data-leave-free`：此刻里面没有会丢的内容的模态层（命令面板、快答浮层、没改过的编辑对话框），换页不用问。
  * 搜索框里的字不算内容；写请求成功后，已经随请求存下的字也不再算没保存。
  * 刷新、关页面用另一套判断（{@link losesOnUnload}）：只留在内存里的草稿此时也会丢，选项与单个短字段不算。
@@ -162,7 +162,7 @@ export function installEditTracking(): () => void {
 		if (text !== null) original.set(el, text);
 	};
 	const onBeforeUnload = (e: BeforeUnloadEvent) => {
-		// 启动时最先登记，别处登记的询问都排在它后面
+		// 外壳挂载时登记，别处都是有了内容才登记，排在它后面
 		if (agreed) {
 			agreed = false;
 			e.stopImmediatePropagation();
@@ -218,23 +218,36 @@ export function holdsLongEdit(root: Node): boolean {
 	return false;
 }
 
-const unloadChecks = new Set<() => boolean>();
+/** 刷新、关页面会丢的：没保存的内容，或没传完的文件（`data-unsaved="upload"`）。 */
+type Loss = "unsaved" | "upload";
+const unloadChecks = new Map<() => boolean, Loss>();
 
 /** 登记只留在内存里的内容：`holds` 返回 true 时，刷新、关页面前由浏览器询问。返回注销函数。 */
-export function holdsOnUnload(holds: () => boolean): () => void {
-	unloadChecks.add(holds);
+export function holdsOnUnload(
+	holds: () => boolean,
+	loss: Loss = "unsaved",
+): () => void {
+	unloadChecks.set(holds, loss);
 	return () => unloadChecks.delete(holds);
 }
 
-/** 刷新、关掉页面会丢内容。没有改动、已经保存的都不算。 */
-export function losesOnUnload(): boolean {
-	return (
-		hasRegisteredUnsaved() ||
-		[...unloadChecks].some((holds) => holds()) ||
-		document.querySelector("[data-unsaved]") !== null ||
-		holdsLongEdit(document)
-	);
-}
+const held = (loss: Loss): boolean =>
+	[...unloadChecks].some(([holds, kind]) => kind === loss && holds());
+
+/** 刷新、关掉页面会丢没保存的内容。没有改动、已经保存的、没传完的文件都不算。 */
+export const losesUnsaved = (): boolean =>
+	hasRegisteredUnsaved() ||
+	held("unsaved") ||
+	document.querySelector('[data-unsaved]:not([data-unsaved="upload"])') !==
+		null ||
+	holdsLongEdit(document);
+
+/** 刷新、关掉页面会中断上传。 */
+export const losesUpload = (): boolean =>
+	held("upload") || document.querySelector('[data-unsaved="upload"]') !== null;
+
+/** 刷新、关掉页面会丢东西。 */
+export const losesOnUnload = (): boolean => losesUnsaved() || losesUpload();
 
 /** 登记了「有没保存的改动」的表单；值为 true 的跟着查询参数走（开合记在里面的弹窗、标签里的表单），换掉查询参数也会丢。 */
 const registered = createStore<ReadonlyMap<symbol, boolean>>(() => new Map());

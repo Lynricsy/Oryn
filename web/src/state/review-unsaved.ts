@@ -7,9 +7,11 @@
  *
  * localStorage 写不进去时内容只在内存里：调用方按返回值提示，关闭页面前由浏览器询问。
  */
+
 import { useMemo } from "react";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
+import { holdsOnUnload } from "../lib/leave-page";
 import {
 	addReviewComment,
 	getReviewDraft,
@@ -88,6 +90,8 @@ export function getUnsavedComments(
 	}
 	return list;
 }
+
+holdsOnUnload(() => volatile.size > 0);
 
 function onBeforeUnload(e: BeforeUnloadEvent) {
 	e.preventDefault();

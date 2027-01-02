@@ -282,7 +282,7 @@ export function AttachmentStrip({
 							<li
 								key={it.key}
 								data-status={it.status}
-								data-unsaved={busy && !kept ? "" : undefined}
+								data-unsaved={busy && !kept ? "upload" : undefined}
 								className={`attachment-chip-in relative flex ${it.withheld ? "max-w-80" : "max-w-60"} items-center gap-2 rounded-lg border bg-panel py-1 pr-4.5 pl-1 text-xs shadow-xs ${
 									it.status === "error"
 										? "border-err/50"

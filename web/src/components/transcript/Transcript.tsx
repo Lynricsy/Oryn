@@ -46,6 +46,8 @@ import { motionAllowed } from "../../lib/motion";
 import {
 	doneReading,
 	keepsReading,
+	onPlaceLeft,
+	placeLeft,
 	type ReadingPlace,
 	readingPlace,
 } from "../../lib/reload-place";
@@ -2600,12 +2602,17 @@ export const Transcript = memo(function Transcript({
 		loadEarlier,
 		holdRow,
 	]);
-	// 主人点了刷新：回到刷新前顶上那一条，还没加载就先翻到；跟着最新的不用管
+	// 主人点了刷新：回到刷新前顶上那一条，还没加载就先翻到；跟着最新的不用管。翻到之前主人自己动了就算了
 	const [place, setPlace] = useState(() =>
 		readOnly ? null : readingPlace(threadId),
 	);
+	useEffect(
+		() => (place ? onPlaceLeft(() => setPlace(null)) : undefined),
+		[place],
+	);
 	useLayoutEffect(() => {
-		if (!place || rows.length === 0 || !virtualizer.scrollRect?.height) return;
+		if (!place || placeLeft()) return;
+		if (rows.length === 0 || !virtualizer.scrollRect?.height) return;
 		if (place.seq <= windowStart) {
 			if (!earlierFailed) {
 				if (!loadingEarlier) loadEarlier();
