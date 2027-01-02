@@ -85,33 +85,6 @@
 
 /* ---- header ---- */
 
-.tv-head {
-	display: flex;
-	align-items: center;
-	gap: 10px;
-	width: 100%;
-	min-height: 38px;
-	padding: 0 10px 0 7px;
-	background: none;
-	border: 0;
-	font: inherit;
-	color: inherit;
-	text-align: left;
-	cursor: pointer;
-	touch-action: manipulation;
-	-webkit-tap-highlight-color: transparent;
-	transition: background-color 150ms var(--ease, ease);
-}
-
-.tv-head:hover {
-	background: color-mix(in oklab, var(--tv-hover) 55%, var(--tv-panel));
-}
-
-.tv-head:focus-visible {
-	outline: 2px solid var(--tv-ring);
-	outline-offset: -2px;
-}
-
 /* 展开体顶部一条发丝线隔开头部：画在展开体上，收起动画期间随它一起缩走 */
 .tv-body {
 	border-top: 1px solid var(--tv-border);
@@ -150,14 +123,6 @@
 	--tv-cat: var(--cat-agent, var(--tv-muted));
 }
 
-.tv-status {
-	display: inline-grid;
-	place-items: center;
-	flex: none;
-	width: 14px;
-	height: 14px;
-}
-
 .tv-status--ok {
 	color: var(--tv-ok);
 }
@@ -191,17 +156,6 @@
 	border: 1.5px solid color-mix(in oklab, var(--tv-faint) 40%, transparent);
 	border-top-color: var(--tv-accent);
 	animation: tv-rot 0.7s linear infinite;
-}
-
-.tv-name {
-	position: relative;
-	top: -0.5px;
-	flex: none;
-	font-family: var(--tv-sans);
-	font-size: 12.5px;
-	line-height: 20px;
-	font-weight: 640;
-	color: var(--tv-fg);
 }
 
 /* 摘要：各渲染器拼出的片段（路径、模式、徽标……）是这里的 flex 子项，
@@ -301,41 +255,6 @@
 	}
 }
 
-/* 手机上群发又有没确认又有没发出：摘要整个让出来，再不够缩工具名，条数不截断 */
-@media (max-width: 480px) {
-	.tv-head:has(.tv-send-both) {
-		gap: 6px;
-	}
-
-	.tv-head:has(.tv-send-both) > .tv-sum {
-		display: none;
-	}
-
-	.tv-head:has(.tv-send-both) > .tv-name {
-		flex: 1 1 0;
-		min-width: 0;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-	}
-}
-
-.tv-chev {
-	display: inline-grid;
-	place-items: center;
-	flex: none;
-	color: var(--tv-ghost);
-	transition: rotate 150ms var(--ease, ease);
-}
-
-.tv-head:hover .tv-chev {
-	color: var(--tv-faint);
-}
-
-.tv-head[aria-expanded="true"] .tv-chev {
-	rotate: 90deg;
-}
-
 /* ---- body ---- */
 
 /* 展开体在卡内（头部下方一条发丝线）：输入、输出两段，不写段落标题。
@@ -354,7 +273,7 @@
 }
 
 /* 渲染器的这一段渲染为空：整段不出现 */
-.tv-sec:has(> .tv-sec-body:empty) {
+.tv-sec:has(> .tv-sec-body:empty, > .cl .tv-sec-body:empty) {
 	display: none;
 }
 
@@ -364,7 +283,9 @@
 }
 
 /* 输入段为空时，输出井直接接在头部的发丝线下，不再叠一条线 */
-.tv-body > .tv-sec--in:first-child:has(> .tv-sec-body:empty) + .tv-sec--out {
+.tv-body
+	> .tv-sec--in:first-child:has(> .tv-sec-body:empty, > .cl .tv-sec-body:empty)
+	+ .tv-sec--out {
 	border-top: 0;
 }
 
@@ -431,21 +352,6 @@
 	flex-direction: column;
 	gap: 8px;
 	min-width: 0;
-}
-
-.tv-partial {
-	margin: 0;
-	padding: 8px 12px;
-	border-top: 1px solid var(--tv-border);
-	background: var(--tv-inset);
-	font-size: 11px;
-	line-height: 1.45;
-	color: var(--tv-faint);
-	white-space: pre-wrap;
-	overflow-wrap: anywhere;
-	max-height: 160px;
-	overflow-y: auto;
-	animation: tv-rise 240ms var(--ease, ease);
 }
 
 /* 横向溢出的代码 / diff：被裁掉的一侧渐隐（parts.tsx 的 useOverflowX 写 data-overflow）。
@@ -558,25 +464,9 @@
 
 /* ---- 折叠行里的覆盖（须排在原子样式之后） ---- */
 
-.tv-card--error .tv-name {
-	color: var(--tv-err);
-}
-
 .tv-sum > .tv-badge,
 .tv-sum > .tv-badges {
 	flex-shrink: 0;
-}
-
-/* 折叠行保持灰度：路径与模式不再用正文色/强调色，accent 徽标退成中性徽标 */
-.tv-head .tv-path,
-.tv-head .tv-pattern {
-	color: var(--tv-muted);
-}
-
-.tv-head .tv-badge--accent {
-	background: var(--tv-inset);
-	box-shadow: inset 0 0 0 1px var(--tv-border);
-	color: var(--tv-muted);
 }
 
 /* agent 头像 + 其后的 agent 名徽标或子 agent id（task 卡片）：头像外框含外圈留白，靠负边距收回，不撑高行 */
@@ -729,8 +619,6 @@
 
 .tv-jobout {
 	margin: 0;
-	max-height: 200px;
-	overflow-y: auto;
 	font-size: 11px;
 	line-height: 1.45;
 	color: var(--tv-muted);
@@ -1073,17 +961,73 @@
 /* ---- bash 的 Pseudo 视图（omp 原生 ShellVisualization 的行：运行中由 Oryn Core、结束时由 orb 扩展写进 details.orynPseudo） ---- */
 
 .tv-pseudo {
-	display: flex;
-	flex-direction: column;
+	overflow-x: auto;
+	overflow-y: hidden;
+	font-family: var(--tv-mono);
 	font-size: 12px;
 	line-height: 1.6;
 }
 
-/* 每行按 depth 缩进（行内 style 给 padding），折行时悬挂到同一缩进；行首 2ch 留给失败的 × */
+/* 一步一行，放不下就横着滚；行首 2ch 留给没成的 ×、正在执行的 › */
+.tv-pseudo-in {
+	width: max-content;
+	min-width: 100%;
+}
+
 .tv-pseudo-row {
 	position: relative;
-	white-space: pre-wrap;
-	overflow-wrap: anywhere;
+	display: flex;
+	height: 1.6em;
+	white-space: pre;
+	tab-size: 2;
+}
+
+.tv-pseudo-line {
+	flex: none;
+	box-sizing: border-box;
+}
+
+/* 没有用时的一步再长，右边也是淡出去的 */
+.tv-pseudo-fade {
+	position: sticky;
+	right: 0;
+	flex: none;
+	width: 32px;
+	background: linear-gradient(
+		to right,
+		transparent,
+		var(--nt-card, var(--tv-panel))
+	);
+}
+
+.tv-pseudo-body[hidden] {
+	height: 0;
+}
+
+/* 一步再长，「100 行」也停在右边点得到 */
+.tv-pseudo-more {
+	position: sticky;
+	right: 0;
+	margin-left: 1.5ch;
+	padding: 0 6px;
+	border-radius: 5px;
+	background: color-mix(
+		in oklab,
+		var(--tv-fg) 6%,
+		var(--nt-card, var(--tv-panel))
+	);
+	font: 400 11px / 16px var(--tv-sans);
+	color: var(--tv-muted);
+	cursor: pointer;
+}
+
+.tv-pseudo-more:is(:hover, :focus-visible) {
+	color: var(--tv-fg);
+	background: color-mix(
+		in oklab,
+		var(--tv-fg) 10%,
+		var(--nt-card, var(--tv-panel))
+	);
 }
 
 .tv-pseudo-lead {
@@ -1125,6 +1069,19 @@
 	color: var(--tv-faint);
 }
 
+/* 一行再长，用时和退出码也停在右边看得见 */
+.tv-pseudo-meta {
+	position: sticky;
+	right: 0;
+	margin-left: 0;
+	padding: 0 0 0 36px;
+	background: linear-gradient(
+		to right,
+		transparent,
+		var(--nt-card, var(--tv-panel)) 26px
+	);
+}
+
 .tv-pseudo-meta--fail {
 	color: var(--tv-err);
 }
@@ -1133,8 +1090,42 @@
 	font-family: var(--tv-mono);
 }
 
-/* bash 输入段底部一行：参数徽标靠左，视图切换（Pseudo / 原始）靠右 */
-.tv-shellview-foot {
+/* 命令和切换按钮：电脑上并排，省一行；有参数徽标、或窄屏时按钮单独一行 */
+.tv-shell {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	min-width: 0;
+}
+
+@media (min-width: 641px) {
+	.tv-shell:has(> .tv-shellview-head):not(:has(.tv-badge)) {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) auto;
+		gap: 12px;
+		align-items: start;
+	}
+
+	.tv-shell:not(:has(.tv-badge)) > .tv-shellview-head {
+		grid-area: 1 / 2;
+	}
+
+	.tv-shell:not(:has(.tv-badge)) > .cl {
+		grid-area: 1 / 1;
+	}
+}
+
+.tv-cmd--whole {
+	overflow-x: auto;
+}
+
+.tv-cmd--whole .tv-cmd-text {
+	flex: none;
+	white-space: pre;
+}
+
+/* bash 输入段最上面一行：参数徽标靠左，视图切换（Pseudo / 原始）靠右 */
+.tv-shellview-head {
 	display: flex;
 	align-items: center;
 	gap: 8px;
@@ -1151,10 +1142,6 @@
 
 .tv-sec--calls .tv-card {
 	border-radius: var(--r-md, 8px);
-}
-
-.tv-sec--calls .tv-head {
-	min-height: 32px;
 }
 
 /* 嵌套卡没有自己的文本输出（写进了脚本 stdout，见外层输出段）：不出「没有输出」的空井 */
@@ -1578,7 +1565,7 @@
 	font-variant-numeric: tabular-nums;
 }
 
-.tv-jobrow-sub > * + *::before {
+.tv-jobrow-sub > :not(:first-child)::before {
 	content: "·";
 	margin-right: 6px;
 	color: var(--tv-ghost);
@@ -1669,8 +1656,6 @@
 
 .tv-rawreport > pre {
 	margin: 6px 0 0;
-	max-height: 240px;
-	overflow: auto;
 	font-size: 11px;
 	line-height: 1.5;
 	color: var(--tv-faint);
@@ -2206,7 +2191,7 @@ a.tv-ws-cite:hover .tv-ws-cite-title {
 	font-variant-numeric: tabular-nums;
 }
 
-.tv-ws-foot > * + *::before {
+.tv-ws-foot > :not(:first-child)::before {
 	content: "·";
 	margin-right: 10px;
 	color: var(--tv-ghost);
@@ -6409,10 +6394,6 @@ button.tv-term-row:hover {
 	background: var(--tv-err);
 }
 
-.tv-head .tv-rec-dot {
-	background: color-mix(in oklab, var(--tv-err) 70%, var(--tv-faint));
-}
-
 .tv-rec-stop {
 	border-radius: 1.5px;
 	background: var(--tv-faint);
@@ -7303,11 +7284,6 @@ button.tv-term-row:hover {
 :where(:root[data-motion="reduce"]) {
 	.tv-spin {
 		animation: none;
-	}
-
-	/* biome-ignore lint/style/noDescendingSpecificity: 减少动效 / 透明的覆盖只写在 :where 下，权重与原规则相同，不与带状态的选择器争同一属性 */
-	.tv-chev {
-		transition: none;
 	}
 
 	.tv-job--running .tv-job-dot::after {

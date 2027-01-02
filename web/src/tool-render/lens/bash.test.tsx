@@ -51,12 +51,14 @@ describe("bash 读数（T08）", () => {
 					" Test Files  1 failed | 3 passed (4)\n      Tests  1 failed | 5 passed (6)\n",
 					{ exitCode: 1, wallTimeMs: 2300 },
 				)}
+				defaultOpen
 			/>,
 		);
-		const meta = container.querySelector(".tv-meta");
+		const meta = container.querySelector(".sp-read");
 		expect(meta?.querySelector(".tv-meta-err")).toHaveTextContent("退出码 1");
-		expect(meta).toHaveTextContent("1 failed");
-		expect(meta?.querySelector(".tv-meta-ok")).toHaveTextContent("5 passed");
+		const head = container.querySelector(".sp-head");
+		expect(head).toHaveTextContent("1 项没过");
+		expect(head).toHaveTextContent("5 项通过");
 	});
 
 	it("截断后看不到汇总行：不拿可见部分数出来的数充当读数", () => {
@@ -70,7 +72,7 @@ describe("bash 读数（T08）", () => {
 				)}
 			/>,
 		);
-		expect(container.querySelector(".tv-meta")).not.toHaveTextContent("passed");
+		expect(container.querySelector(".sp-read")).not.toHaveTextContent("项通过");
 	});
 });
 
@@ -177,7 +179,7 @@ describe("bash 输出段的命令透镜（T11）", () => {
 				result={result(text, { exitCode: 0, ...details })}
 			/>,
 		);
-		expect(screen.getByText("example.com/shop/str")).toBeInTheDocument();
+		expect(screen.getByTitle("example.com/shop/str")).toBeInTheDocument();
 		expect(screen.queryByText("全部通过")).toBeNull();
 		expect(screen.getByText(/输出被截断/)).toBeInTheDocument();
 	});
@@ -200,7 +202,7 @@ describe("bash 输出段的命令透镜（T11）", () => {
 				result={result(ok, details)}
 			/>,
 		);
-		expect(screen.getByText("example.com/shop/str")).toBeInTheDocument();
+		expect(screen.getByTitle("example.com/shop/str")).toBeInTheDocument();
 		expect(screen.queryByText("全部通过") !== null).toBe(pass);
 	});
 

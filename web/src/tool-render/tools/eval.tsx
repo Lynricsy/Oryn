@@ -602,13 +602,13 @@ const TRACEBACK_RE = /(?:^|\n)Traceback \(most recent call last\):/;
 /** 出错单元格的输出：普通打印在前、traceback 单独成块（红）；认不出 traceback 时整段按错误显示。 */
 function ErrorOutput({ text }: { text: string }): ReactNode {
 	const tb = TRACEBACK_RE.exec(text);
-	if (!tb) return <Output text={text} maxLines={14} error />;
+	if (!tb) return <Output text={text} maxLines={14} error variant="log" />;
 	const at = tb.index + (tb[0].startsWith("\n") ? 1 : 0);
 	const before = text.slice(0, at).replace(/\s+$/, "");
 	return (
 		<>
-			{before && <Output text={before} maxLines={10} />}
-			<Output text={text.slice(at)} maxLines={14} error />
+			{before && <Output text={before} maxLines={10} variant="log" />}
+			<Output text={text.slice(at)} maxLines={14} error variant="log" />
 		</>
 	);
 }
@@ -622,6 +622,7 @@ function CellOutput({ cell }: { cell: DetailCell }): ReactNode {
 			<Output
 				key={`p${i}`}
 				text={part.text}
+				variant="log"
 				maxLines={12}
 				error={cell.status === "error"}
 			/>
@@ -774,18 +775,8 @@ function Summary({ name, args, result, partial }: ToolRenderProps): ReactNode {
 	);
 	const first = cells[0];
 	if (!first) return <span className="tv-muted">{argsDigest(args)}</span>;
-	const label =
-		first.title ||
-		normalizeWs(first.code.split("\n").find((l) => l.trim() !== "") ?? "");
-	const langs = [...new Set(cells.map((c) => LANG_NAME[c.lang] ?? c.lang))];
-	return (
-		<>
-			{label && <span>{truncate(label, 72)}</span>}
-			{langs.map((l) => (
-				<Badge key={l}>{l}</Badge>
-			))}
-		</>
-	);
+	// 标题已经写在动作里，这里给代码的开头
+	return <span>{truncate(normalizeWs(first.code.slice(0, 400)), 160)}</span>;
 }
 
 /**
@@ -809,7 +800,6 @@ function Meta({
 	const failed = cells.find((c) => c.status === "error");
 	const failedLabel = failed ? errorLabel(failed, t) : null;
 	const trunc = truncationOf(details);
-	const duration = cells.reduce((sum, c) => sum + (c.durationMs ?? 0), 0);
 	return (
 		<>
 			{total > 1 && states.length > 0 && (
@@ -832,7 +822,6 @@ function Meta({
 			{trunc && (
 				<span className="tv-meta-warn">{t("toolRender.eval.truncated")}</span>
 			)}
-			{finished && duration > 0 && <span>{formatDuration(duration)}</span>}
 		</>
 	);
 }
@@ -1067,7 +1056,7 @@ function Result({
 				{empty ? (
 					<span className="tv-nb-empty">{t("toolRender.eval.noOutput")}</span>
 				) : (
-					<ResultText result={current} maxLines={12} />
+					<ResultText result={current} maxLines={12} variant="log" />
 				)}
 			</>
 		);

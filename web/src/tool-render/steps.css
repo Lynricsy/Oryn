@@ -1,0 +1,175 @@
+/*
+ * 工具过程的区域，和每一类工具自己的画面。
+ * 各类画面在这里；瓷片、连线和一行的样子在 rail.css。
+ */
+:root {
+	--row: 30px;
+	--nt-size: 14px;
+	--nt-quiet: color-mix(in oklab, var(--text) 72%, transparent);
+	--nt-faint: color-mix(in oklab, var(--text) 58%, transparent);
+	--nt-hair: color-mix(in oklab, var(--text) 9%, transparent);
+	/* 点开后的卡：白底、细边、轻影，放在页面上 */
+	--nt-card: var(--nt-paper);
+	--nt-lift:
+		0 0 0 1px color-mix(in oklab, var(--text) 10%, transparent),
+		0 1px 2px oklch(var(--shadow-color) / 0.07),
+		0 6px 16px -8px oklch(var(--shadow-color) / 0.16);
+	--pad: 7px;
+	--sp-mono:
+		"JetBrains Mono Variable", "PingFang SC", "Microsoft YaHei", "Noto Sans SC",
+		"Noto Sans CJK SC", ui-monospace, monospace;
+	--sp-well: color-mix(in oklab, var(--text) 4%, var(--nt-paper));
+	--sp-good: color-mix(in oklab, var(--ok) 84%, var(--text));
+	--sp-bad: color-mix(in oklab, var(--err) 92%, var(--text));
+	--sp-warn: color-mix(in oklab, var(--warn) 62%, var(--text));
+}
+
+[data-theme="dark"]:root {
+	--nt-hair: color-mix(in oklab, var(--text) 11%, transparent);
+	--nt-card: color-mix(in oklab, var(--text) 7.5%, var(--panel));
+	--nt-lift:
+		0 0 0 1px color-mix(in oklab, #fff 11%, transparent),
+		inset 0 1px 0 rgb(255 255 255 / 0.05), 0 1px 2px rgb(0 0 0 / 0.5),
+		0 8px 20px -8px rgb(0 0 0 / 0.6);
+	--sp-well: color-mix(in oklab, #000 26%, var(--nt-paper));
+}
+
+/* ================================================================ 各类画面 */
+.sp-face {
+	font-family: var(--tv-sans);
+	font-size: 12.5px;
+	line-height: 19px;
+	color: var(--nt-quiet);
+	cursor: pointer;
+}
+
+.tv-card > .sp-face {
+	margin: 0 11px 11px;
+}
+
+/* ---------------- 图：主角，给足地方 */
+.fx-photo .tv-imgs {
+	display: grid;
+	gap: 8px;
+	margin: 0;
+}
+
+.fx-photo .tv-imgs:has(> :nth-child(2)) {
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.fx-photo .tv-imgs > *,
+.fx-photo .tv-imgs button {
+	display: block;
+	width: 100%;
+	max-width: 100%;
+	height: auto;
+	max-height: none;
+	margin: 0;
+	border: 0;
+	background: none;
+}
+
+.fx-photo .tv-imgs > * {
+	overflow: hidden;
+	border-radius: 10px;
+	background: var(--sp-well);
+	box-shadow: var(--nt-lift);
+}
+
+.fx-photo .tv-imgs img {
+	display: block;
+	width: 100%;
+	max-width: 100%;
+	height: auto;
+	max-height: 430px;
+	border: 0;
+	border-radius: 0;
+	object-fit: contain;
+	transition: transform 420ms var(--ease-out);
+}
+
+.fx-photo .tv-imgs > :hover img {
+	transform: scale(1.012);
+}
+
+.fx-address {
+	display: flex;
+	align-items: center;
+	gap: 5px;
+	padding: 7px 11px;
+	border-radius: 9px 9px 0 0;
+	background: var(--sp-well);
+	box-shadow: inset 0 0 0 1px var(--nt-hair);
+}
+
+.fx-address:last-child {
+	border-radius: 9px;
+}
+
+.fx-address i {
+	width: 7px;
+	height: 7px;
+	border-radius: 50%;
+	corner-shape: round;
+	background: color-mix(in oklab, var(--text) 17%, transparent);
+}
+
+.fx-address :is(span, a) {
+	flex: 1;
+	margin-left: 7px;
+	padding: 1px 10px;
+	border-radius: 999px;
+	background: var(--nt-paper);
+	color: var(--nt-quiet);
+	overflow-wrap: anywhere;
+}
+
+/* 网页截图贴着地址栏，像一扇开着的窗 */
+.fx-address + .tv-imgs > * {
+	border-radius: 0 0 9px 9px;
+}
+
+.fx-address + .tv-imgs:not(:has(> :nth-child(2))) img {
+	max-height: 340px;
+	object-fit: cover;
+	object-position: top;
+}
+
+/* ---------------- 子 agent：谁、在做什么 */
+
+.fx-thread,
+.fx-memory {
+	display: grid;
+	gap: 8px;
+}
+
+:is(.fx-thread, .fx-memory) blockquote {
+	display: -webkit-box;
+	margin: 0;
+	overflow: hidden;
+	font-size: 13px;
+	line-height: 20px;
+	color: color-mix(in oklab, var(--text) 84%, transparent);
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 2;
+}
+
+.fx-address a:hover {
+	color: var(--text);
+}
+
+.fx-address em {
+	flex: none;
+	margin-left: auto;
+	font-style: normal;
+	color: var(--nt-faint);
+}
+
+.fx-origin {
+	display: block;
+	padding: 9px 14px 0;
+	font: 400 12px / 18px var(--sp-mono);
+	color: var(--nt-faint);
+	overflow-wrap: anywhere;
+}

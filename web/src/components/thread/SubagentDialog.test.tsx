@@ -214,10 +214,10 @@ describe("SubagentDialog", () => {
 			liveToolOrder: ["call_0"],
 		});
 		await screen.findByText("子 agent 的回答");
-		const head = document.querySelector(".tv-card .tv-head");
-		expect(head).toHaveTextContent("bash");
-		expect(head).not.toHaveTextContent("task");
-		expect(head?.querySelector(".tv-status--ok")).not.toBeNull();
+		const head = document.querySelector(".tv-card .sp-head");
+		expect(head).toHaveAttribute("data-kind", "cmd");
+		expect(head).toHaveTextContent("ls web");
+		expect(head?.querySelector('.tl-tile[data-state="ok"]')).not.toBeNull();
 	});
 
 	it("没有入库转录且 agent 在线：向 agent 拉取", async () => {
@@ -485,9 +485,13 @@ describe("SubagentDialog", () => {
 			],
 		});
 		expect(await screen.findByText("开始分析代码")).toBeInTheDocument();
+		const row = screen.getByRole("button", {
+			name: /子 agent 漏检了空指针分支/,
+		});
+		fireEvent.click(row);
 		const card = await screen.findByTestId("advisor-card");
 		expect(card.getAttribute("data-severity")).toBe("concern");
-		expect(screen.getByText("子 agent 漏检了空指针分支")).toBeInTheDocument();
+		expect(card).toHaveTextContent("子 agent 漏检了空指针分支");
 		expect(screen.queryByText(/不应展示的隐藏注入/)).toBeNull();
 		expect(sentTypes()).not.toContain("get_subagent_messages");
 	});

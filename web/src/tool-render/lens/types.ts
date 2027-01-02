@@ -27,7 +27,7 @@ export interface TestCounts {
 	skipped: number;
 }
 
-export type TestFormat = "go" | "vitest" | "bun" | "pytest";
+export type TestFormat = "go" | "vitest" | "bun" | "pytest" | "playwright";
 
 export interface TestsLens {
 	kind: "tests";

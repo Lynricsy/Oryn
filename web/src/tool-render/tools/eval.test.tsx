@@ -61,11 +61,11 @@ describe("eval 卡片", () => {
 				)}
 			/>,
 		);
-		const dots = [...container.querySelectorAll(".tv-meta .tv-cell-dot")].map(
+		const dots = [...container.querySelectorAll(".sp-read .tv-cell-dot")].map(
 			(d) => d.className.replace("tv-cell-dot tv-cell-dot--", ""),
 		);
 		expect(dots).toEqual(["ok", "err", "idle"]);
-		expect(q(container, ".tv-meta .tv-meta-err")).toHaveTextContent(
+		expect(q(container, ".sp-read .tv-meta-err")).toHaveTextContent(
 			"#2 KeyError",
 		);
 		// 输入段 In [n]，输出段 Out [n]
@@ -123,7 +123,7 @@ describe("eval 卡片", () => {
 				])}
 			/>,
 		);
-		expect(q(container, ".tv-meta")).toHaveTextContent("1/3");
+		expect(q(container, ".sp-read")).toHaveTextContent("1/3");
 		const live = q(container, ".tv-nb-out--running");
 		expect(live).toHaveTextContent("运行中");
 		expect(live?.querySelector(".tv-nb-event--phase")).toHaveTextContent(
@@ -133,7 +133,7 @@ describe("eval 卡片", () => {
 			"~/latency.json",
 		);
 		expect(q(container, ".tv-nb-out--pending")).toHaveTextContent("等待");
-		expect(q(container, ".tv-partial")).toBeNull();
+		expect(q(container, ".sp-tail")).toBeNull();
 	});
 
 	it("单格无输出：给明确的空状态，读数给耗时，没有格头", () => {
@@ -153,7 +153,7 @@ describe("eval 卡片", () => {
 				])}
 			/>,
 		);
-		expect(q(container, ".tv-meta")).toHaveTextContent("4ms");
+		expect(q(container, ".sp-read")).toHaveTextContent("不到 1 秒");
 		expect(q(container, ".tv-cells-bar")).toBeNull();
 		expect(q(container, ".tv-sec--out")).toHaveTextContent("无输出");
 		expect(q(container, ".tv-nb-prompt")).toBeNull();
@@ -183,7 +183,7 @@ describe("eval 卡片", () => {
 				)}
 			/>,
 		);
-		expect(q(container, ".tv-meta .tv-meta-warn")).toHaveTextContent("已截断");
+		expect(q(container, ".sp-read .tv-meta-warn")).toHaveTextContent("已截断");
 		expect(q(container, ".tv-sec--out")).toHaveTextContent(
 			"显示末尾 2000 / 4210 行",
 		);
@@ -262,7 +262,7 @@ describe("eval 卡片", () => {
 		expect(container).toHaveTextContent("model.glb");
 		rerender(<ToolView {...props} result={{ ...partial, content: [image] }} />);
 		expect(q(container, "audio, video")).toBeNull();
-		expect(container.querySelectorAll("img.tv-img")).toHaveLength(1);
+		expect(container.querySelectorAll(".tv-body img.tv-img")).toHaveLength(1);
 		expect(container).toHaveTextContent("a.wav");
 		expect(container).toHaveTextContent("b.mp4");
 	});
@@ -326,7 +326,7 @@ describe("eval 卡片", () => {
 		const { container } = render(
 			<ToolView name="eval" args={{ language: "py" }} running defaultOpen />,
 		);
-		expect(q(container, ".tv-sum")).toHaveTextContent("py");
+		expect(q(container, ".sp-obj")).toHaveTextContent("py");
 		expect(q(container, ".tv-body")).not.toHaveTextContent("invalid");
 	});
 });

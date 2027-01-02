@@ -307,6 +307,26 @@ function legacyQuestionsHtml(questions: unknown): string | null {
 	return `<form>${fieldsets.join("")}</form>`;
 }
 
+/** 表单里有密码框：答案只在点开后由输出段按打码规则画，头部一概不写。 */
+const hasSecret = (args: Record<string, unknown>): boolean =>
+	/type\s*=\s*["']?password/i.test(formHtml(args) ?? "");
+
+/** 收起的那一行可以写出来的问答；有密码、没作答、被消息结束的都没有。 */
+export function askPreview(
+	props: ToolRenderProps,
+): { question: string; answer: string; total: number } | null {
+	if (askEndedBy(props.result) || hasSecret(props.args)) return null;
+	const answers = answersOf(detailsRecord(props.result));
+	const first = answers?.find((a) => a.answer !== "");
+	return first && answers
+		? {
+				question: first.question,
+				answer: normalizeWs(first.answer).replace(OTHER_RE, "$1"),
+				total: answers.length,
+			}
+		: null;
+}
+
 /** Answers from `result.details`; null when the result carries none (error, cancel, older sessions). */
 function answersOf(
 	details: Record<string, unknown> | null,
@@ -499,8 +519,7 @@ function Meta(props: ToolRenderProps): ReactNode {
 			</span>
 		);
 	const given = answers.filter((a) => a.answer !== "");
-	const secret = /type\s*=\s*["']?password/i.test(formHtml(props.args) ?? "");
-	if (secret || given.length === 0)
+	if (hasSecret(props.args) || given.length === 0)
 		return (
 			<span className={given.length > 0 ? "tv-meta-ok" : undefined}>
 				{t("toolRender.ask.answered", {

@@ -1,0 +1,221 @@
+/* biome-ignore-all lint/style/noDescendingSpecificity: 按「样子 → 状态」分节写，同一元素的先后与权重无关 */
+/* ---------------- 左右对照 */
+.df-host {
+	position: relative;
+}
+
+.df-split {
+	margin: 0 -12px;
+	font: 400 12px / 1.6 var(--tv-mono);
+}
+
+.df-pair {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+
+.df-cell {
+	display: flex;
+	gap: 10px;
+	min-width: 0;
+	padding-right: 10px;
+}
+
+.df-cell + .df-cell {
+	box-shadow: inset 1px 0 0 var(--nt-hair, var(--tv-border));
+}
+
+.df-no {
+	flex: none;
+	box-sizing: content-box;
+	width: var(--df-w);
+	padding-left: 12px;
+	font-variant-numeric: tabular-nums;
+	text-align: right;
+	color: var(--tv-faint);
+	user-select: none;
+}
+
+.df-code {
+	flex: 1 1 0;
+	min-width: 0;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+.df-cell[data-kind="del"] {
+	background-color: color-mix(in oklab, var(--tv-err) 10%, transparent);
+}
+
+.df-cell[data-kind="add"] {
+	background-color: color-mix(in oklab, var(--tv-ok) 11%, transparent);
+}
+
+.df-cell[data-kind="del"] .df-no {
+	color: color-mix(in oklab, var(--tv-err) 75%, var(--tv-faint));
+}
+
+.df-cell[data-kind="add"] .df-no {
+	color: color-mix(in oklab, var(--tv-ok) 75%, var(--tv-faint));
+}
+
+.df-split[data-pick="old"] [data-side="new"],
+.df-split[data-pick="new"] [data-side="old"] {
+	user-select: none;
+}
+
+::highlight(tv-word-del) {
+	background-color: color-mix(in oklab, var(--err) 26%, transparent);
+}
+
+::highlight(tv-word-add) {
+	background-color: color-mix(in oklab, var(--ok) 28%, transparent);
+}
+
+.df-wide {
+	padding: 0 12px;
+	font-family: var(--tv-sans);
+	font-size: 11.5px;
+	line-height: 20px;
+	color: var(--tv-faint);
+	border-block: 1px solid var(--nt-hair, var(--tv-border));
+}
+
+.df-toggle {
+	position: absolute;
+	top: -31px;
+	right: -6px;
+	z-index: 2;
+	display: grid;
+	place-items: center;
+	width: 26px;
+	height: 26px;
+	border-radius: 7px;
+	color: var(--nt-faint, var(--tv-faint));
+}
+
+/* 一张卡一个开关就够；改文件那张要让开「编辑指令」和复制 */
+.tv-fgroup:has(.df-toggle) ~ .tv-fgroup .df-toggle {
+	display: none;
+}
+
+.tv-body:has(> .tv-sec--folded) .tv-fgroup:first-child .df-toggle {
+	right: 106px;
+}
+
+.df-toggle:is(:hover, [aria-pressed="true"]) {
+	color: var(--text);
+}
+
+.df-toggle:hover {
+	background: color-mix(in oklab, var(--text) 6%, transparent);
+}
+
+.df-toggle:focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: -2px;
+}
+
+/* ---------------- 展开的卡是一张突起的纸：里面只分段，不再有凹下去的灰底。有含义的底色（增删、报错、当前行、选中）照旧 */
+:root
+	.nt-item
+	.tv-body
+	:is(
+		.tv-fh,
+		.tv-cl-row--gap,
+		.tv-cl-row--hunk,
+		.md-code,
+		.tv-term-bar,
+		.tv-sec--job,
+		.tv-addr,
+		.tv-ws-query,
+		.tv-gh-query,
+		.tv-mem-query,
+		.tv-mem--add,
+		.tv-ask-opt,
+		.tv-outcome--discard,
+		.tv-outcome--propose,
+		.tv-dbg-bar:not(.tv-dbg-bar--err),
+		.tv-note:not(.tv-note--err, .tv-note--warn)
+	) {
+	background: transparent;
+	box-shadow: none;
+}
+
+:root
+	.nt-item
+	.tv-body
+	:is(
+		.tv-addr,
+		.tv-ws-query,
+		.tv-gh-query,
+		.tv-mem-query,
+		.tv-note:not(.tv-note--err, .tv-note--warn)
+	) {
+	padding-inline: 0;
+	border-color: transparent;
+}
+
+:root .nt-item .tv-body .tv-sec--job {
+	border-top: 1px solid var(--nt-hair);
+}
+
+/* 双栏开关占着右上角：这一行的增减数字让开 */
+:root .tv-fgroup:has(.df-toggle) .tv-fh-aside {
+	padding-right: 24px;
+}
+
+/* 深色：卡里再放的小卡（来源、线程、播放条）比卡面亮一点，不是暗坑 */
+[data-theme="dark"] :root .nt-item .tv-body > *,
+[data-theme="dark"]:root .nt-item .tv-body > * {
+	--up: color-mix(in oklab, var(--text) 5%, var(--nt-card));
+	--panel: var(--up);
+	--color-panel: var(--up);
+	--tv-panel: var(--up);
+	--tv-inset: var(--up);
+}
+
+/* 下面接的是录像、作品，不是下一步：线不伸过去 */
+.nt-item:not(:last-child, :has(+ .nt-item .tl-tile))
+	:is(.tv-card, .nt-read)::after,
+.nt-item.nt-read:not(:last-child, :has(+ .nt-item .tl-tile))::after {
+	display: none;
+}
+
+.ro-skip {
+	flex: none;
+	color: var(--sp-warn);
+}
+:root .sp-read .sp-own .tv-meta-ok,
+:root .sp-read .sp-own .tv-meta-ok * {
+	color: var(--ok);
+}
+
+/* ---------------- 没成的输出：只有报错的行红，过了的绿 */
+:root .tv-pre--error {
+	color: color-mix(in oklab, var(--text) 84%, transparent);
+}
+
+[data-log="err"] {
+	color: var(--err);
+}
+
+[data-log="ok"] {
+	color: var(--ok);
+}
+
+[data-log="warn"] {
+	color: var(--sp-warn);
+}
+
+[data-log="info"] {
+	color: var(--accent-ink, var(--accent));
+}
+
+[data-log="dim"] {
+	color: var(--nt-faint);
+}
+
+[data-log="note"] {
+	color: color-mix(in oklab, oklch(0.6 0.19 310) 82%, var(--text));
+}
