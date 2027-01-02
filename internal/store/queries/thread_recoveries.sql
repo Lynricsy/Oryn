@@ -18,7 +18,7 @@ ON CONFLICT(thread_id) DO UPDATE SET
     provider=excluded.provider, model=excluded.model, role=excluded.role,
     phase=excluded.phase, reason=excluded.reason, since=excluded.since, due_at=excluded.due_at,
     window_label=NULL,window_ms=NULL,window_scope=NULL,resume_at=NULL,check_at=NULL,
-    attempt=0,sent_at=NULL,resent_at=NULL,wake_attempts=0,wake_reason=NULL,progress='none',primed=0,serial=0
+    attempt=0,sent_at=NULL,resent_at=NULL,wake_attempts=0,wake_reason=NULL,progress='none',serial=0
 WHERE thread_recoveries.file<>excluded.file OR thread_recoveries.entry_id<>excluded.entry_id;
 
 -- name: ClassifyThreadRecovery :execrows
