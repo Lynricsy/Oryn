@@ -62,7 +62,7 @@ import { SETTLE_MS } from "../ui/twice";
 import { AskCard } from "./AskCard";
 import { ASK_BUTTON, AskKey, HOLD_MS } from "./AskVerdict";
 import { AskFace, useWhoKeys } from "./ask-who";
-import { useGoneText } from "./gone-text";
+import { useGone } from "./gone-text";
 import { Undo, useHeldPhase } from "./Held";
 import { useAnswering } from "./QuickAnswer";
 import { useWaitingQueue } from "./waiting-queue";
@@ -762,13 +762,19 @@ function Gone({
 	onNext: () => void;
 }): ReactNode {
 	const { t } = useTranslation();
+	const { text, expired } = useGone(entry);
 	return (
 		<footer
 			role="status"
 			className="ask-swap flex shrink-0 items-center gap-2 border-border/70 border-t px-5 py-4 text-muted text-sm"
 		>
-			<Icon name="checkCircle" size={15} aria-hidden className="shrink-0" />
-			<span className="min-w-0 flex-1">{useGoneText(entry)}</span>
+			<Icon
+				name={expired ? "clock" : "checkCircle"}
+				size={15}
+				aria-hidden
+				className="shrink-0"
+			/>
+			<span className="min-w-0 flex-1">{text}</span>
 			{/* 不接回车：正要按给那张卡的回车不能算成「下一件」 */}
 			<Button data-quick-next="" className={ASK_BUTTON} onClick={onNext}>
 				{t(next ? "attention.quick.next" : "common.close")}

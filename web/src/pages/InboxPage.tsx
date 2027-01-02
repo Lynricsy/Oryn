@@ -731,7 +731,7 @@ function InboxSummary({
 					>
 						{pending}
 					</span>
-					<span className="font-medium text-base text-muted">
+					<span className="shrink-0 font-medium text-base text-muted">
 						{t("inbox.pending", { count: pending })}
 					</span>
 					{stale}

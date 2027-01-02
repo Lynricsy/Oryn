@@ -17,12 +17,13 @@ const whyOf = (
 ): GoneWhy | undefined => all[requestOf(entry) ?? ""];
 
 /** 原因可能比「没了」晚到一步，到了就换上。 */
-export function useGoneText(entry: WaitingEntry): string {
+export function useGone(entry: WaitingEntry): {
+	text: string;
+	expired: boolean;
+} {
 	const { t } = useTranslation();
-	return words(
-		t,
-		useNotifications((s) => whyOf(s.goneWhy, entry)),
-	);
+	const why = useNotifications((s) => whyOf(s.goneWhy, entry));
+	return { text: words(t, why), expired: why === "expired" };
 }
 
 export const goneText = (entry: WaitingEntry, t: TFunction): string =>
