@@ -85,6 +85,48 @@ describe("几点、还要等多久", () => {
 });
 
 describe("卡上写什么、放哪两个按钮", () => {
+	it("主人让它马上做的不写倒计时，也不说额度恢复了", () => {
+		for (const reason of [
+			"model_selected",
+			"manual_retry",
+			"manual_continue",
+		]) {
+			const v = zh(
+				make({
+					reason,
+					resumeAt: at(5, 15),
+					actions: ["stop_waiting"],
+				}),
+			);
+			expect(v).toMatchObject({
+				group: "wake",
+				title: "马上接着做",
+				leftHeld: true,
+				right: "stop_waiting",
+				rightHeld: false,
+			});
+			expect(v.until).toBeUndefined();
+			expect(v.sub).toBeUndefined();
+		}
+	});
+
+	it("没换成和换了没接上分开写，关掉自动接着做时给「继续」", () => {
+		const stop = (reason: string, actions: Recovery["actions"]) =>
+			zh(make({ phase: "stopped", reason, actions }));
+		expect(stop("model_switch_failed", ["change_role", "retry"]).tag).toBe(
+			"没换成",
+		);
+		expect(stop("model_start_failed", ["change_role", "retry"])).toMatchObject({
+			tag: "换好了",
+			title: "换了角色，没能接着做",
+		});
+		expect(stop("disabled", ["continue", "change_role"])).toMatchObject({
+			left: "change_role",
+			right: "continue",
+			tag: "自动接着做已关",
+		});
+	});
+
 	it("换过账号就不倒计时：时间是旧的", () => {
 		const v = zh(make({ reason: "credential_changed", resumeAt: at(5, 15) }));
 		expect(v).toMatchObject({
