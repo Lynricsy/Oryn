@@ -3458,7 +3458,8 @@ main.pt-safe[data-safe-bleed] {
 /*
  * 设置页：灰一档的底托住悬浮的分组卡片（深色主题的卡片自己抬亮，底仍用纸面）；页内开关打开时用主题色，开没开一眼能看出。
  */
-.settings-body {
+.settings-body,
+.project-settings {
 	--switch-on: var(--brand);
 	--switch-on-fg: var(--brand-fg);
 }

@@ -46,16 +46,16 @@ afterEach(() => {
 	vi.unstubAllGlobals();
 });
 
-it("关掉「保存没推送的代码」：只提交这一个字段，写明已有的怎么处理", async () => {
+it("关掉「保存没推送的代码」：只提交这一个字段，写明后果", async () => {
 	mount(page("environment"));
 	const toggle = await screen.findByRole("switch", {
 		name: "保存没推送的代码",
 	});
 	expect(toggle).toBeChecked();
-	expect(screen.getByTestId("keep-unpushed")).toHaveTextContent(
-		"已有的保留到你删除",
-	);
 	fireEvent.click(toggle);
+	expect(screen.getByTestId("keep-unpushed")).toHaveTextContent(
+		"环境没了就找不回来",
+	);
 	fireEvent.click(save());
 	await waitFor(() => expect(server().keepUnpushed).toBe(false));
 	expect(kit.writes.at(-1)?.body).toEqual({
@@ -110,12 +110,12 @@ describe("别处改了项目", () => {
 
 	it("同一字段两边都改：选用别处的，表单换成它，不再算没保存", async () => {
 		const { refetch } = mount(page("overview"));
-		type(await screen.findByLabelText(/^一句话简介/), "我写的");
+		type(await screen.findByLabelText("介绍"), "我写的");
 		elsewhere({ description: "别处写的" });
 		await act(refetch);
 		await waitFor(() => expect(conflicts()).toHaveLength(1));
 		pick("takeTheirs");
-		expect(screen.getByLabelText(/^一句话简介/)).toHaveValue("别处写的");
+		expect(screen.getByLabelText("介绍")).toHaveValue("别处写的");
 		expect(hasRegisteredUnsaved()).toBe(false);
 	});
 
@@ -126,7 +126,7 @@ describe("别处改了项目", () => {
 				: p,
 		);
 		const { refetch } = mount(page("overview"));
-		type(await screen.findByLabelText("提交者名字（覆盖）"), "B");
+		type(await screen.findByLabelText("名字"), "B");
 		elsewhere({ gitAuthorEmail: "c@x" });
 		await act(refetch);
 		await waitFor(() => expect(conflicts()).toHaveLength(1));

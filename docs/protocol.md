@@ -4665,7 +4665,7 @@ The block above was submitted by an external integration through an Oryn access 
   去重排序后至多 200 条，解析失败按空白名单处理，白名单不进项目配置哈希。修改只接受完整网页会话或全局助手（`requireUntrustedCredentialsEditor`），助手调用 `updateProject` 带了这个字段时走确认卡；写入后作废项目的出站策略缓存。
 - **setup 计划**（`orbs.DefaultSetup.plan`）：`orb.Untrusted` 时全局 env 密钥、项目环境变量、Git 主机（全局与项目）只取白名单里的名字，托管仓库条目照常（不带令牌）；渲染 omp-home 用 `NoEnvFallback`，模型密钥不以环境变量降级下发，模型只经出站代理 `/llm/` 访问；omp-home 与项目层配置里的 `mcp.json` 只保留白名单里的服务器（解析不了整个不下发）。`plan.Egress.Untrusted = true`，`Allow` 由白名单生成。可信 orb 的结果不受白名单影响。
 - **出站代理**（`egress.Policy.Untrusted` 与 `Allow egress.UntrustedAllow{SecretIDs, GitHosts, MCP, Memory}`）：模型路由上 provider 自己的 Key 照常注入；host-bound 占位符不在 `SecretIDs` 里时不替换、不转发，回 403 `untrusted_credential_denied`（JSON，同时带 Anthropic 与 OpenAI 的错误形状）；Git 令牌只给 `GitHosts` 里的主机，github.com 在 GitHub 集成开放时用 Agent 槽位照常；`/mcp/` 只放行 `MCP` 里的服务器（工作 orb 本没有 `/mcp/` 路由，这一层是纵深防御）；`/memory/` 要 `Memory`，否则 403 `untrusted_credential_denied`。
-- **界面**：项目设置「环境」末尾的「外部触发线程可用的凭据」卡片逐项勾选，默认全不勾。
+- **界面**：项目设置「环境」末尾的「外部触发的线程能用的凭据」卡片逐项勾选，默认全不勾。
 - **行为变化**（升级说明）：Webhook 运行与不可信档 GitHub 触发原先拿得到项目密钥、挂着项目默认 Profile，升级后都拿不到，需要的条目要到上面的卡片里显式允许；依赖登录态的 Webhook 自动化不再有主人的浏览器 Profile。
 
 ### 配置

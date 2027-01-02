@@ -10,16 +10,27 @@ import { useNavigate } from "react-router";
 import { api, type Project, unwrap } from "../../../api/client";
 import { qk } from "../../../api/queries";
 import { useRepoStatus } from "../../../api/repo-queries";
+import { BadgeIconPicker } from "../../../components/settings/BadgeIconPicker";
+import { SettingRow } from "../../../components/settings/SettingRow";
 import { useAsync } from "../../../components/settings/useAsync";
 import { Card } from "../../../components/ui/data";
-import { Button, ErrorText } from "../../../components/ui/primitives";
+import {
+	Button,
+	ErrorText,
+	TextArea,
+	TextInput,
+} from "../../../components/ui/primitives";
 import { LoadError } from "../../../components/ui/QueryState";
+import { Segmented } from "../../../components/ui/Segmented";
 import { confirmAction } from "../../../lib/confirm";
 import { formatBytes, formatRelative } from "../../../lib/format";
+import { isImeKeyEvent } from "../../../lib/ime";
 import { leaveNow } from "../../../lib/leave-page";
 import { RepoSyncText, useRepoSyncAction } from "../home/RepoSyncStatus";
-import { ProjectEditor } from "../ProjectEditor";
+import type { ProjectForm, SetField } from "../project-form";
+import { RepoPicker } from "../RepoPicker";
 import { HostedRepoCard } from "./HostedRepoCard";
+import { ProjectSectionForm, useProjectForm } from "./ProjectSectionForm";
 
 /** 危险操作的一行：标题与说明在左，按钮在右（窄屏换行）。 */
 function DangerRow({
@@ -35,7 +46,7 @@ function DangerRow({
 		<div className="flex flex-wrap items-center gap-x-4 gap-y-2 py-2">
 			<div className="flex min-w-0 flex-1 basis-60 flex-col gap-0.5">
 				<span className="font-medium text-sm">{title}</span>
-				<span className="text-faint text-xs">{hint}</span>
+				<span className="text-muted text-xs">{hint}</span>
 			</div>
 			{children}
 		</div>
@@ -172,7 +183,7 @@ function RepoMirrorCard({ project }: { project: Project }): ReactNode {
 		<div data-testid="project-repo-mirror">
 			<Card title={t("projectRepo.settings.title")} icon="branch">
 				<div className="flex flex-wrap items-center gap-x-4 gap-y-2 py-1">
-					<span className="min-w-0 flex-1 basis-60 text-muted text-sm">
+					<span className="min-w-0 flex-1 basis-40 text-muted text-sm">
 						{status?.state === "ready" &&
 						!status.syncing &&
 						status.syncedAt !== undefined ? (
@@ -201,21 +212,210 @@ function RepoMirrorCard({ project }: { project: Project }): ReactNode {
 	);
 }
 
-export function OverviewTab({ project }: { project: Project }): ReactNode {
+/** 仓库地址与「从 GitHub 选择」；托管项目不能改用外部仓库，不显示。 */
+function RepoRow({
+	project,
+	f,
+	set,
+}: {
+	project: Project;
+	f: ProjectForm;
+	set: SetField;
+}): ReactNode {
 	const { t } = useTranslation();
-	// 取消编辑 = 换 key 让表单还原为服务端值
-	const [rev, setRev] = useState(0);
+	// 绑定停了：说明原因，并要主人明确重选一次才带上新编号
+	const paused =
+		project.github?.repoId && !project.github.bound
+			? project.github.bindStatus
+			: undefined;
+	return (
+		<SettingRow
+			title={t("projectSettings.fields.repo")}
+			stack
+			note={
+				paused && (
+					<span className="text-warn-ink">
+						{paused === "not_found"
+							? t("github.project.moved")
+							: t(`errors.github_${paused}`)}
+					</span>
+				)
+			}
+		>
+			<div className="relative flex w-full min-w-0 items-center gap-1 max-sm:flex-wrap sm:w-[27rem] max-sm:[&>button]:-ml-2">
+				<TextInput
+					className="min-w-0 flex-1 font-mono max-sm:basis-full"
+					inputMode="url"
+					autoCapitalize="off"
+					autoCorrect="off"
+					spellCheck={false}
+					aria-label={t("projects.repoUrl")}
+					placeholder="https://github.com/…"
+					value={f.repoUrl ?? ""}
+					onChange={(e) => {
+						set("repoUrl", e.target.value || undefined);
+						if (f.confirmRepoId) set("confirmRepoId", undefined);
+					}}
+				/>
+				<RepoPicker
+					onPick={(r) => {
+						set("repoUrl", `https://github.com/${r.fullName}`);
+						if (paused) set("confirmRepoId", r.id);
+						if (!f.baseBranch) set("baseBranch", r.defaultBranch);
+					}}
+				/>
+			</div>
+		</SettingRow>
+	);
+}
+
+const SIGNATURES = ["global", "own"] as const;
+
+/** 图标在左，名称与介绍在右。 */
+function IdentityFields({
+	f,
+	set,
+}: {
+	f: ProjectForm;
+	set: SetField;
+}): ReactNode {
+	const { t } = useTranslation();
+	return (
+		<div className="flex items-start gap-2 pb-3">
+			<BadgeIconPicker
+				hideLabel
+				label={t("projects.icon")}
+				name={f.name}
+				icon={f.icon}
+				onChange={(icon) => set("icon", icon)}
+			/>
+			<div className="flex min-w-0 flex-1 flex-col gap-2">
+				<TextInput
+					required
+					className="h-10! font-semibold text-md!"
+					aria-label={t("projects.name")}
+					value={f.name}
+					onChange={(e) => set("name", e.target.value)}
+				/>
+				<TextArea
+					mono={false}
+					rows={1}
+					maxLength={200}
+					className="field-sizing-content resize-none"
+					aria-label={t("projectSettings.fields.description")}
+					placeholder={t("projectSettings.fields.descriptionHint")}
+					value={f.description ?? ""}
+					// 介绍是一段话：回车和单行输入框一样提交，粘进来的换行变成空格
+					onKeyDown={(e) => {
+						if (e.key !== "Enter" || isImeKeyEvent(e.nativeEvent)) return;
+						e.preventDefault();
+						e.currentTarget.form?.requestSubmit();
+					}}
+					onChange={(e) =>
+						set(
+							"description",
+							e.target.value.replace(/\s*\n\s*/g, " ") || undefined,
+						)
+					}
+				/>
+			</div>
+		</div>
+	);
+}
+
+function GeneralCard({ project }: { project: Project }): ReactNode {
+	const { t } = useTranslation();
+	const form = useProjectForm(project);
+	const { value: f, set } = form;
+	// 主人点过「单独设」还没填：没有值也先展开；没点过就看有没有设过，别处改了跟着变
+	const [opened, setOpened] = useState(false);
+	const own = opened || !!f.gitAuthorName || !!f.gitAuthorEmail;
+	const half = own && !(f.gitAuthorName?.trim() && f.gitAuthorEmail?.trim());
+	const setGit = (k: "gitAuthorName" | "gitAuthorEmail", v: string) => {
+		// 删空了再填也不收起来
+		setOpened(true);
+		set(k, v || undefined);
+	};
+	return (
+		<Card title={t("projectSettings.general")} icon="settings">
+			<ProjectSectionForm
+				section="overview"
+				project={project}
+				form={form}
+				blocked={
+					!f.name.trim()
+						? t("projectSettings.fields.nameRequired")
+						: half
+							? t("projectSettings.fields.signaturePair")
+							: undefined
+				}
+				onSettled={() => setOpened(false)}
+			>
+				<IdentityFields f={f} set={set} />
+				<div className="flex flex-col border-border border-t">
+					{!f.hosted && <RepoRow project={project} f={f} set={set} />}
+					<SettingRow title={t("projects.baseBranch")}>
+						<TextInput
+							className="w-36 font-mono sm:w-52"
+							autoCapitalize="off"
+							autoCorrect="off"
+							spellCheck={false}
+							aria-label={t("projects.baseBranch")}
+							placeholder="main"
+							value={f.baseBranch ?? ""}
+							onChange={(e) => set("baseBranch", e.target.value || undefined)}
+						/>
+					</SettingRow>
+					<SettingRow title={t("projectSettings.fields.signature")}>
+						<Segmented
+							label={t("projectSettings.fields.signature")}
+							attr="data-signature"
+							value={own ? "own" : "global"}
+							options={SIGNATURES}
+							onChange={(v) => {
+								setOpened(v === "own");
+								if (v === "own") return;
+								set("gitAuthorName", undefined);
+								set("gitAuthorEmail", undefined);
+							}}
+							text={(v) =>
+								t(
+									v === "own"
+										? "projectSettings.fields.signatureOwn"
+										: "projectSettings.fields.followGlobal",
+								)
+							}
+						/>
+					</SettingRow>
+				</div>
+				{own && (
+					<div className="grid gap-2 pb-2 sm:grid-cols-2">
+						<TextInput
+							autoComplete="off"
+							aria-label={t("projectSettings.fields.gitName")}
+							placeholder={t("projectSettings.fields.gitName")}
+							value={f.gitAuthorName ?? ""}
+							onChange={(e) => setGit("gitAuthorName", e.target.value)}
+						/>
+						<TextInput
+							type="email"
+							autoComplete="off"
+							aria-label={t("projectSettings.fields.gitEmail")}
+							placeholder={t("projectSettings.fields.gitEmail")}
+							value={f.gitAuthorEmail ?? ""}
+							onChange={(e) => setGit("gitAuthorEmail", e.target.value)}
+						/>
+					</div>
+				)}
+			</ProjectSectionForm>
+		</Card>
+	);
+}
+
+export function OverviewTab({ project }: { project: Project }): ReactNode {
 	return (
 		<>
-			<Card title={t("projectSettings.general")} icon="settings">
-				<ProjectEditor
-					key={rev}
-					section="overview"
-					project={project}
-					onSaved={() => undefined}
-					onCancel={() => setRev((r) => r + 1)}
-				/>
-			</Card>
+			<GeneralCard project={project} />
 			{project.repoUrl ? (
 				!project.github?.repoId || project.github.bound ? (
 					<RepoMirrorCard project={project} />

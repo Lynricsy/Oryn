@@ -7,12 +7,14 @@ import {
 	screen,
 	waitFor,
 } from "@testing-library/react";
+import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Project } from "../../api/client";
 import type { GitHubIdentity, GitHubStatus } from "../../api/github-queries";
 import i18n from "../../i18n";
-import { ProjectEditor } from "./ProjectEditor";
+import { ProjectCreateForm } from "./ProjectCreateForm";
 import type { GitHubRepo } from "./RepoPicker";
+import { OverviewTab } from "./settings/OverviewTab";
 
 const T = (k: string) => i18n.t(k as "common.copy");
 
@@ -80,12 +82,16 @@ function renderEditor(status: GitHubStatus, project?: Project) {
 				new QueryClient({ defaultOptions: { queries: { retry: false } } })
 			}
 		>
-			<ProjectEditor
-				section={project ? "overview" : "create"}
-				project={project}
-				onSaved={() => undefined}
-				onCancel={() => undefined}
-			/>
+			<MemoryRouter>
+				{project ? (
+					<OverviewTab project={project} />
+				) : (
+					<ProjectCreateForm
+						onSaved={() => undefined}
+						onCancel={() => undefined}
+					/>
+				)}
+			</MemoryRouter>
 		</QueryClientProvider>,
 	);
 }
@@ -136,7 +142,7 @@ describe("RepoPicker", () => {
 	it("暂停时明确选择同名仓库才会提交新编号，手动改地址不沿用选择", async () => {
 		paused("not_found");
 		expect(screen.getByText(T("github.project.moved"))).toBeVisible();
-		const save = screen.getByRole("button", { name: T("common.save") });
+		const save = () => screen.getByRole("button", { name: T("common.save") });
 		const pick = async () => {
 			fireEvent.click(
 				await screen.findByRole("button", {
@@ -148,7 +154,7 @@ describe("RepoPicker", () => {
 			);
 		};
 		await pick();
-		fireEvent.click(save);
+		fireEvent.click(save());
 		await waitFor(() =>
 			expect(patch).toHaveBeenCalledWith(
 				expect.objectContaining({ repoUrl, confirmRepoId: 42 }),
@@ -156,7 +162,7 @@ describe("RepoPicker", () => {
 		);
 		await pick();
 		fireEvent.change(repoInput(), { target: { value: `${repoUrl}-new` } });
-		fireEvent.click(save);
+		fireEvent.click(save());
 		await waitFor(() => expect(patch).toHaveBeenCalledTimes(2));
 		expect(patch.mock.calls[1]?.[0]).not.toHaveProperty("confirmRepoId");
 	});
