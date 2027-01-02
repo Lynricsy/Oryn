@@ -306,7 +306,8 @@ type abortData struct {
 
 // onceOnly 报告这条命令是不是只对发出的那一刻有效：强制停止与停掉重试隔着断线再送到，停的可能已是下一轮。
 func (p *pendingCmd) onceOnly() bool {
-	return p.stop != nil && p.stop.force || p.cmdType == cmdAbortRetry
+	// 自动恢复由持久记录核对后至多补发一次，流重连不能自行重排。
+	return p.stop != nil && p.stop.force || p.cmdType == cmdAbortRetry || p.cmdType == "retry" && p.origin == originAuto
 }
 
 // expireOnceLocked 处理重连时要重发的命令：只对当时有效的（onceOnly）不补发，换成一条 Core 不认识的命令——占住它在命令计数里的位置，
