@@ -431,6 +431,18 @@ func (s *Server) init(ctx context.Context) error {
 		}
 	}}, s.Store)
 	s.Threads.SetLinks(s.Links)
+	if s.Threads.RecoveryEnabled() {
+		if s.ProviderLogins != nil {
+			s.ProviderLogins.OnCredentials(s.Threads.RecoveryCredentials)
+		}
+		s.Vault.AfterPut = func(name string) {
+			if provider, ok := strings.CutPrefix(name, "omp/models/"); ok {
+				if provider, ok = strings.CutSuffix(provider, "/apiKey"); ok {
+					s.Threads.RecoveryCredentials(provider, true, false)
+				}
+			}
+		}
+	}
 	// M41：Bot 的身份与技能；M44 加专职 Bot 的列表变化与归档连带（主线、卡片、定时）。s.Hub、s.Coord 在后面才构造，回调晚绑定
 	identityChanged := func(botID string) {
 		if s.Hub != nil {
@@ -469,7 +481,7 @@ func (s *Server) init(ctx context.Context) error {
 	// s.Hub 在后面才构造，回调晚绑定
 	s.Boxes = boxes.New(boxes.Config{
 		Base: base, Box: box,
-		OwnerStopped: func(id string) { s.Threads.ReconcileOrbHeldAnswers(id) },
+		OwnerStopped: func(id string) { s.Threads.ReconcileOwnerStop(id) },
 		Changed: func() {
 			if s.Hub != nil {
 				s.Hub.BoxesChanged()

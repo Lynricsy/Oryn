@@ -94,6 +94,9 @@ func (s *Server) PutRelayQuota(w http.ResponseWriter, r *http.Request, provider 
 	var in apigen.RelayQuotaUpdate
 	if s.relayQuotaClient(w, r) && decodeJSON(w, r, &in) {
 		out, err := s.RelayQuotas.Put(r.Context(), provider, in)
+		if err == nil && s.Threads != nil && s.Threads.Service != nil {
+			s.Threads.Service.RecoveryCredentials(provider, true, false)
+		}
 		if err == nil && s.Quota != nil {
 			s.Quota.Catalog(r.Context()).MarkRelay(&out)
 		}

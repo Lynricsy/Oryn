@@ -601,13 +601,14 @@ func (s *Service) advance(ctx context.Context, r *db.ThreadReview) error {
 		}
 		return nil
 	}
+	if r.State == ReviewWorking || r.State == ReviewFixing {
+		return s.advanceWork(ctx, r, t)
+	}
 	now, err := s.since(ctx, r.ThreadID, r.Mark)
 	if err != nil {
 		return err
 	}
 	switch r.State {
-	case ReviewWorking, ReviewFixing:
-		return s.advanceWork(ctx, r, t, now)
 	case ReviewChecking:
 		return s.advanceCheck(ctx, r, t, now)
 	case ReviewAsking:
@@ -633,19 +634,36 @@ func (s *Service) advance(ctx context.Context, r *db.ThreadReview) error {
 }
 
 // advanceWork：做或改的那一轮停稳了没有，停在什么上。
-func (s *Service) advanceWork(ctx context.Context, r *db.ThreadReview, t db.Thread, now progress) error {
+func (s *Service) advanceWork(ctx context.Context, r *db.ThreadReview, t db.Thread) error {
 	rested, err := s.rested(ctx, t)
 	if err != nil || !rested {
 		return err
 	}
-	if t.State == threads.StateError {
-		closeWork(r, t, now.model, workBroke)
-		s.enter(r, ReviewAsking, reasonBroke, "")
-		r.Mark = now.tail
+	// 自动接续期间会暂时空闲或报错。等登记结束再读对话，避免拿恢复前的失败当成最终结果。
+	recovery, err := s.st.Reader().GetThreadRecovery(ctx, r.ThreadID)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if recovery.DueAt != nil {
 		return nil
 	}
-	switch now.how {
-	case workDone:
+	now, err := s.since(ctx, r.ThreadID, r.Mark)
+	if err != nil {
+		return err
+	}
+	switch {
+	case recovery.Phase == string(apigen.RecoveryStopped) || t.State == threads.StateError || now.how == workBroke:
+		closeWork(r, t, now.model, workBroke)
+		s.enter(r, ReviewAsking, reasonBroke, recovery.Reason)
+		r.Mark = now.tail
+	case now.how == workStopped:
+		closeWork(r, t, now.model, workStopped)
+		s.enter(r, ReviewStopped, "", "")
+		r.Mark = now.tail
+	case r.State == ReviewFixing && !now.sent && !now.spoke:
+		// 自动接续答完的仍是上一轮。退回还没到、主人也没接手，重启后仍按原 Key 补送。
+		return s.deliverBack(ctx, r)
+	case now.how == workDone:
 		closeWork(r, t, now.model, workDone)
 		if !r.Enabled {
 			s.enter(r, ReviewSkipped, "", "")
@@ -653,20 +671,6 @@ func (s *Service) advanceWork(ctx context.Context, r *db.ThreadReview, t db.Thre
 			return nil
 		}
 		return s.check(ctx, r, now.tail)
-	case workStopped:
-		closeWork(r, t, now.model, workStopped)
-		s.enter(r, ReviewStopped, "", "")
-		r.Mark = now.tail
-		return nil
-	case workBroke:
-		closeWork(r, t, now.model, workBroke)
-		s.enter(r, ReviewAsking, reasonBroke, "")
-		r.Mark = now.tail
-		return nil
-	}
-	if r.State == ReviewFixing && !now.sent {
-		// 退回去的话还没到对话里：控制面可能在记下这一步之后、送出之前退出了。同一个 Key 只会收一次
-		return s.deliverBack(ctx, r)
 	}
 	return nil
 }
@@ -825,6 +829,9 @@ func (s *Service) deliverBack(ctx context.Context, r *db.ThreadReview) error {
 		}
 	})
 	if te, ok := errors.AsType[*threads.Error](err); ok {
+		if te.Code == threads.CodeQuotaWaiting {
+			return nil // 没有受理，保留已经写下的退回次数和主人补的话
+		}
 		s.enter(r, ReviewAsking, reasonBroke, te.Message)
 		return nil
 	}

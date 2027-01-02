@@ -397,7 +397,7 @@ func (s *Service) message(ctx context.Context, n db.Notification, d db.Notificat
 	if m.ThreadID == "" { // 手机客户端只认不带参数的站内路径，否则点开只到首页
 		m.Link, m.Path = pathOnly(m.Link), pathOnly(m.Path)
 	}
-	if n.Request != nil {
+	if n.Kind == KindInput && n.Request != nil {
 		m.Request = json.RawMessage(*n.Request)
 	}
 	m.Avatar = avatars.resolve(ctx, n)

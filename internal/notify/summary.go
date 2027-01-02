@@ -103,6 +103,10 @@ func (s *Service) runSummary(ctx context.Context, threadID string, pt *pendingTi
 		if pt.doneWithheld(s.spaceOf(ctx, th).NotifyLevel) {
 			return
 		}
+		// 等待中的失败不是结论，不能把旧回复或错误交给摘要模型。
+		if r, err := currentRecovery(ctx, s.st.Reader(), threadID); err != nil || r.ID != "" && (r.Phase != "stopped" || r.Reason != "model_error") {
+			return
+		}
 		title = s.threadTitle(ctx, th)
 	}
 	answers, _ := s.lastAnswers(ctx, threadID)

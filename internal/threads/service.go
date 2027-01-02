@@ -147,12 +147,13 @@ type Service struct {
 	// rewrote 供测试在就绪流程重写完一条消息时改变外部状态；nil = 不通知。
 	rewrote func(key string)
 	// swapWaitsResize 供测试得知热换停下等配置调整；nil = 不通知。
-	swapWaitsResize func(orbID string)
-	cfg             Config
-	st              *store.Store
-	orbs            Orbs
-	sink            atomic.Pointer[sinkBox]
-	obs             atomic.Pointer[observerList]
+	swapWaitsResize  func(orbID string)
+	cfg              Config
+	st               *store.Store
+	orbs             Orbs
+	sink             atomic.Pointer[sinkBox]
+	obs              atomic.Pointer[observerList]
+	recoveryVersions sync.Map // threadID → 已通知的登记版本，防止每条普通消息都触发收尾
 	// Presence 由实时连接更新，通知服务与其他在场判定共用。
 	Presence Presence
 	// obsMu 串行化 AddObserver。
@@ -613,6 +614,8 @@ type thread struct {
 	ingestedLeafJumps []ingestedLeafJump
 	// deliveries 是在途的附件投递数（命令在投递完成后才入队）：>0 时线程算 working、不静止。
 	deliveries int
+	// 主人来信正在等暂存回答或做受理检查；禁止抢先唤醒。WakeIf 持写事务，不能反向取线程锁。
+	recoveryHolds atomic.Int32
 	// steered 是 agent 已收下、子 agent 还没结束的插话（见 judgeSteeredLocked）。
 	steered []*outSend
 	// msgOrder 是已受理、尚未入队的消息命令（prompt / steer / follow_up / abort_and_prompt），按受理顺序排列：
@@ -1153,7 +1156,7 @@ func (s *Service) recompute(ctx context.Context, t *thread) bool {
 	ev := StateEvent{ThreadID: t.id, Prev: prev, State: st, Quiet: silent, Auto: t.autoOnly, CardsOnly: t.cardsOnlyLocked(),
 		OriginBot: t.originBot, AdvisorWait: t.advisor.waiting}
 	if r := s.results.Load(); r != nil && t.kind == KindWork && !t.hidden && !t.main {
-		t.result.transition(ev, t.lastSeq)
+		t.result.transition(ev, t.lastSeq, s.RecoveryEnabled())
 	}
 	if err := s.saveState(ctx, t, now, markUnread || t.stateUnsaved != 0); err != nil {
 		slog.Warn("threads: 写入线程状态失败，稍后补写", "thread", t.id, "state", st, "err", err)
@@ -1278,7 +1281,28 @@ func (s *Service) publish(ctx context.Context, id string) {
 		return
 	}
 	s.out().IndexUpsert(api)
+	if s.RecoveryEnabled() && row.Kind == KindWork {
+		if r := api.Recovery; r != nil {
+			version := struct {
+				id  string
+				rev int64
+			}{r.ID, r.Revision}
+			if prev, _ := s.recoveryVersions.Swap(id, version); prev == version {
+				return
+			}
+		} else if _, known := s.recoveryVersions.LoadAndDelete(id); !known {
+			return
+		}
+		for _, o := range *s.obs.Load() {
+			if ro, ok := o.(interface{ RecoveryChanged(string) }); ok {
+				ro.RecoveryChanged(id)
+			}
+		}
+	}
 }
+
+// RecoveryEnabled 报告工作线程是否启用额度恢复，未启用时保持原有结算时序。
+func (s *Service) RecoveryEnabled() bool { return s.cfg.RecoveryQuota != nil }
 
 // publishParent 在子线程增删或跨越 idle 边界后推送父线程摘要（childCount / childDoneCount 随之更新）。
 // 持父线程锁调用 publish，与父线程自身的推送串行；调用方不得持有任何线程锁。parentID 为空或父线程已删时不推送。
@@ -1518,10 +1542,10 @@ func (e *eventQueue) run(ctx context.Context, fn func(context.Context, OrbEvent)
 	}
 }
 
-// ReconcileOrbHeldAnswers 在主人停下 box 的事务提交后唤醒暂存回答的等待者；不依赖随后是否有实际停机事件。
-func (s *Service) ReconcileOrbHeldAnswers(orbID string) {
+// ReconcileOwnerStop 停机提交后唤醒暂存回答的等待者、刷新额度等待，不依赖随后是否有状态变化。
+func (s *Service) ReconcileOwnerStop(orbID string) {
 	h := s.heldAnswers.Load()
-	if h == nil {
+	if h == nil && s.cfg.RecoveryQuota == nil {
 		return
 	}
 	ids, err := s.st.Reader().ListThreadIDsByOrb(s.ctx, &orbID)
@@ -1530,7 +1554,12 @@ func (s *Service) ReconcileOrbHeldAnswers(orbID string) {
 		return
 	}
 	for _, id := range ids {
-		h.reconcile(id)
+		if h != nil {
+			h.reconcile(id)
+		}
+		if s.cfg.RecoveryQuota != nil {
+			s.Publish(s.ctx, id)
+		}
 	}
 }
 
@@ -1574,7 +1603,7 @@ func (s *Service) handleOrbEvent(ctx context.Context, ev OrbEvent) {
 		if !s.applyOrbState(ev.OrbID, ev.To, ev.Seq, maintenance) {
 			if ev.To == orbs.StateStopping {
 				// 状态已过时，停机事务写下的回答结局仍然有效。
-				s.ReconcileOrbHeldAnswers(ev.OrbID)
+				s.ReconcileOwnerStop(ev.OrbID)
 			}
 			slog.Debug("threads: 丢弃过时的 orb 状态事件", "orb", ev.OrbID, "to", ev.To, "seq", ev.Seq)
 			return

@@ -537,6 +537,8 @@ func TestRecoveryRetryRetreatAndLimits(t *testing.T) {
 			require.EqualValues(t, tc.wantAttempt, row.Attempt)
 			if tc.reason == "attempt_limit" {
 				require.Equal(t, "attempt_limit", l.load(other).Reason)
+				require.NotNil(t, row.ResumeAt)
+				require.Equal(t, l.load(other).ResumeAt, row.ResumeAt, "最后一条和被它停下的同组只能产生一条提醒")
 				require.Nil(t, l.load(other).DueAt)
 			}
 			if tc.wantAttempt > 0 {
@@ -600,6 +602,83 @@ func TestRecoveryFirstFlightThenSuccess(t *testing.T) {
 	l.now += 120000
 	l.step(th)
 	require.Empty(t, sent(a))
+	_, err = l.st.Reader().GetThreadRecovery(l.ctx, th.id)
+	require.ErrorIs(t, err, sql.ErrNoRows)
+}
+
+func TestRecoveryTakeover(t *testing.T) {
+	for _, frame := range []string{
+		`{"type":"prompt","message":"new"}`, `{"type":"steer","message":"add"}`, `{"type":"follow_up","message":"later"}`,
+		`{"type":"retry"}`, `{"type":"switch_leaf","entryId":"u"}`, `{"type":"navigate_tree","targetId":"u"}`,
+		`{"type":"set_model","provider":"lab","modelId":"other"}`, `{"type":"set_model_role","role":"fast","modelId":"lab/other"}`, `{"type":"cycle_model"}`,
+		`{"type":"apply_model_preset","name":"fast"}`, `{"type":"clear_model_preset"}`,
+		`{"type":"oryn_select_model","role":"fast"}`, `{"type":"oryn_select_model","provider":"lab","modelId":"other"}`,
+	} {
+		t.Run(frame, func(t *testing.T) {
+			l := newRecoveryLab(t)
+			th, a, _ := l.waiting()
+			done := make(chan error, 1)
+			go func() { done <- l.w.step(l.ctx, th.id) }()
+			check := recvFrame(t, a)
+			require.Equal(t, []string{"get_state"}, typesOf([]string{check}))
+			require.NoError(t, l.s.Command(l.ctx, th.id, []byte(frame), noReply))
+			l.respond(th, check, true, readyRecoveryState)
+			require.NoError(t, <-done)
+			require.Equal(t, typesOf([]string{frame}), typesOf(sent(a)))
+			_, err := l.st.Reader().GetThreadRecovery(l.ctx, th.id)
+			require.ErrorIs(t, err, sql.ErrNoRows)
+		})
+	}
+}
+
+func TestRecoveryStopAtDeadline(t *testing.T) {
+	l := newRecoveryLab(t)
+	th, a, initial := l.waiting()
+	done := make(chan error, 1)
+	go func() { done <- l.w.step(l.ctx, th.id) }()
+	check := recvFrame(t, a)
+	require.Equal(t, []string{"get_state"}, typesOf([]string{check}))
+	current := l.load(th)
+	require.Greater(t, current.Revision, initial.Revision)
+	require.Error(t, l.s.StopWaitingRecovery(l.ctx, th.id, apigen.StopThreadRecoveryRequest{ID: initial.ID, Revision: initial.Revision}))
+	require.NoError(t, l.s.StopWaitingRecovery(l.ctx, th.id, apigen.StopThreadRecoveryRequest{ID: current.ID, Revision: current.Revision}))
+	l.respond(th, check, true, readyRecoveryState)
+	require.NoError(t, <-done)
+	require.Empty(t, sent(a))
+	_, err := l.st.Reader().GetThreadRecovery(l.ctx, th.id)
+	require.ErrorIs(t, err, sql.ErrNoRows)
+}
+
+func TestRecoveryStopBound(t *testing.T) {
+	l := newRecoveryLab(t)
+	th, a, _ := l.waiting()
+	g := &stopFixture{fixture: l.fixture, th: th, a: a}
+	g.coreTurn("fresh")
+	err := l.s.Command(l.ctx, th.id, []byte(`{"type":"abort","orynTurn":"stale"}`), noReply)
+	require.Equal(t, CodeTurnChanged, stopCode(err))
+	_, err = l.st.Reader().GetThreadRecovery(l.ctx, th.id)
+	require.ErrorIs(t, err, sql.ErrNoRows)
+	require.Empty(t, sent(a))
+	require.NoError(t, l.s.Command(l.ctx, th.id, g.abort(), noReply))
+	require.Contains(t, recvFrame(t, a), `"orynTurn":"fresh"`)
+	_, err = l.st.Reader().GetThreadRecovery(l.ctx, th.id)
+	require.ErrorIs(t, err, sql.ErrNoRows)
+}
+
+func TestRecoveryUnarchive(t *testing.T) {
+	l := newRecoveryLab(t)
+	th, _, r := l.waiting()
+	_, err := l.st.DB.Exec(`CREATE TRIGGER reject_archive BEFORE UPDATE OF archived_at ON threads BEGIN SELECT RAISE(ABORT,'archive failed'); END`)
+	require.NoError(t, err)
+	_, err = l.s.Patch(l.ctx, th.id, apigen.ThreadPatch{Archived: new(true)})
+	require.ErrorContains(t, err, "archive failed")
+	require.Equal(t, r.ID, l.load(th).ID)
+	_, err = l.st.DB.Exec(`DROP TRIGGER reject_archive`)
+	require.NoError(t, err)
+	for _, archive := range []bool{true, false} {
+		_, err = l.s.Patch(l.ctx, th.id, apigen.ThreadPatch{Archived: &archive})
+		require.NoError(t, err)
+	}
 	_, err = l.st.Reader().GetThreadRecovery(l.ctx, th.id)
 	require.ErrorIs(t, err, sql.ErrNoRows)
 }

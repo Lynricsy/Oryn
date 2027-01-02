@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/crosscheck"
@@ -17,21 +18,23 @@ import (
 
 // threadErrStatus 把线程服务的错误码映射为 HTTP 状态。
 var threadErrStatus = map[string]int{
-	"not_found":               http.StatusNotFound,
-	"attachment_not_found":    http.StatusNotFound,
-	"invalid":                 http.StatusBadRequest,
-	"invalid_frame":           http.StatusBadRequest,
-	"orb_create_failed":       http.StatusBadRequest,
-	"github_repo_unavailable": http.StatusConflict,
-	"github_org_restricted":   http.StatusConflict,
-	"github_sso_required":     http.StatusConflict,
-	"no_orb":                  http.StatusConflict,
-	"orb_unavailable":         http.StatusConflict,
-	"profile_not_found":       http.StatusNotFound,
-	"profile_in_use":          http.StatusConflict,
-	"queue_full":              http.StatusTooManyRequests,
-	"agent_error":             http.StatusBadGateway,
-	"timeout":                 http.StatusGatewayTimeout,
+	threads.CodeRecoveryChanged: http.StatusConflict,
+	threads.CodeQuotaWaiting:    http.StatusConflict,
+	"not_found":                 http.StatusNotFound,
+	"attachment_not_found":      http.StatusNotFound,
+	"invalid":                   http.StatusBadRequest,
+	"invalid_frame":             http.StatusBadRequest,
+	"orb_create_failed":         http.StatusBadRequest,
+	"github_repo_unavailable":   http.StatusConflict,
+	"github_org_restricted":     http.StatusConflict,
+	"github_sso_required":       http.StatusConflict,
+	"no_orb":                    http.StatusConflict,
+	"orb_unavailable":           http.StatusConflict,
+	"profile_not_found":         http.StatusNotFound,
+	"profile_in_use":            http.StatusConflict,
+	"queue_full":                http.StatusTooManyRequests,
+	"agent_error":               http.StatusBadGateway,
+	"timeout":                   http.StatusGatewayTimeout,
 	// M9
 	threads.CodeCoordinatorRestricted: http.StatusBadRequest,
 	"coordinator_unavailable":         http.StatusConflict,
@@ -381,6 +384,83 @@ func (s *Server) UpdateThread(w http.ResponseWriter, r *http.Request, id apigen.
 		return
 	}
 	WriteJSON(w, http.StatusOK, t)
+}
+
+// ListLoginRecoveries 只向主人列出本次授权后待选择的任务。
+func (s *Server) ListLoginRecoveries(w http.ResponseWriter, r *http.Request, params apigen.ListLoginRecoveriesParams) {
+	if !requireOwnerClient(w, r) {
+		return
+	}
+	svc, ok := s.threadsSvc(w)
+	if !ok {
+		return
+	}
+	if strings.TrimSpace(params.Provider) == "" {
+		WriteError(w, 400, "invalid_request", "provider")
+		return
+	}
+	out, err := svc.ListLoginRecoveries(r.Context(), params.Provider)
+	if err != nil {
+		writeThreadErr(w, err)
+		return
+	}
+	WriteJSON(w, 200, out)
+}
+
+func (s *Server) DecideLoginRecoveries(w http.ResponseWriter, r *http.Request) {
+	if !requireOwnerClient(w, r) {
+		return
+	}
+	svc, ok := s.threadsSvc(w)
+	if !ok {
+		return
+	}
+	var in apigen.LoginRecoveryDecision
+	if !decodeJSON(w, r, &in) {
+		return
+	}
+	if strings.TrimSpace(in.Provider) == "" || !in.Action.Valid() || len(in.Items) == 0 {
+		WriteError(w, 400, "invalid_request", "provider, action, items")
+		return
+	}
+	seen := make(map[string]bool, len(in.Items))
+	for _, item := range in.Items {
+		if item.ThreadID == "" || item.ID == "" || item.Revision < 1 || seen[item.ThreadID] {
+			WriteError(w, 400, "invalid_request", "items")
+			return
+		}
+		seen[item.ThreadID] = true
+	}
+	out, err := svc.DecideLoginRecoveries(r.Context(), in)
+	if err != nil {
+		writeThreadErr(w, err)
+		return
+	}
+	WriteJSON(w, 200, out)
+}
+
+// StopThreadRecovery 只撤销未发出的额度等待。
+func (s *Server) StopThreadRecovery(w http.ResponseWriter, r *http.Request, id apigen.ThreadIDPath) {
+	if !requireOwnerClient(w, r) {
+		return
+	}
+	svc, ok := s.threadsSvc(w)
+	if !ok {
+		return
+	}
+	var p apigen.StopThreadRecoveryRequest
+	if !decodeJSON(w, r, &p) {
+		return
+	}
+	if p.ID == "" || p.Revision < 1 {
+		WriteError(w, http.StatusBadRequest, "invalid_request", "缺少有效的等待标识或版本")
+		return
+	}
+	if err := svc.StopWaitingRecovery(r.Context(), id, p); err != nil {
+		writeThreadErr(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // DeleteThread 对应 `DELETE threads/{id}`。

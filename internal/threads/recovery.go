@@ -122,6 +122,116 @@ func (w *recoveryWorker) checkInitialRecovery(ctx context.Context, t *thread, r 
 	return err
 }
 
+const CodeRecoveryChanged = "recovery_changed"
+
+// CodeQuotaWaiting 表示工作线程还在等额度，自动消息未受理，原来的派发和恢复登记不变。
+const CodeQuotaWaiting = "quota_waiting"
+
+// StopWaitingRecovery 只撤掉主人眼前还没写出的那一轮，不把旧卡当作对当前回合的停止。
+func (s *Service) StopWaitingRecovery(ctx context.Context, id string, req apigen.StopThreadRecoveryRequest) error {
+	if s.cfg.RecoveryQuota == nil {
+		return ErrNotFound
+	}
+	t, err := s.get(ctx, id)
+	if err != nil {
+		return err
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	err = s.st.Tx(ctx, func(q *db.Queries) error {
+		n, err := q.StopWaitingRecovery(ctx, db.StopWaitingRecoveryParams{ThreadID: id, ID: req.ID, Revision: req.Revision})
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return errf(CodeRecoveryChanged, "等待已变化或已发出，请刷新后操作；正在执行的回合请使用停止")
+		}
+		return t.cancelWaitingResult(ctx, q)
+	})
+	if err != nil {
+		return err
+	}
+	s.publish(ctx, id)
+	return nil
+}
+
+// 和 web/src/lib/recovery-commands.json 的契约用例一起维护。先判整轮停止；子任务停止不影响主会话。
+func replacesRecovery(typ string) bool {
+	switch typ {
+	case "oryn_select_model", "set_model", "cycle_model", "set_model_role", "apply_model_preset", "clear_model_preset",
+		"switch_leaf", "navigate_tree", "clear_context", "fresh", "shake_context":
+		return true
+	}
+	return messageCommands[typ] || ownerTurnCommands[typ]
+}
+
+func quotaWaiting(r db.ThreadRecovery, now int64) error {
+	when := "还没定"
+	if r.ResumeAt != nil && *r.ResumeAt > now {
+		when = time.UnixMilli(*r.ResumeAt).UTC().Format(time.RFC3339)
+	}
+	return errf(CodeQuotaWaiting, "线程正在等额度，消息未受理。预计接着做的时间："+when)
+}
+
+// 受理边界：同步检查已通过，尚未排队或写出。自动输入不能抢占；主人取代这一代等待。
+// 一条消息从附件占位转到命令队列时不再做第二次，以免撤掉后来登记的新一轮。
+func (s *Service) admitRecoveryLocked(ctx context.Context, t *thread, p *pendingCmd, q *db.Queries) error {
+	if p == nil || !p.checkRecovery {
+		return nil
+	}
+	p.checkRecovery = false
+	if t.archivedAt != nil {
+		return errf("archived", "thread is archived")
+	}
+	r, err := q.GetThreadRecovery(ctx, t.id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if p.origin != originUser {
+		if r.DueAt != nil {
+			return quotaWaiting(r, s.now())
+		}
+		return nil
+	}
+	if err := s.cancelRecoveryLocked(ctx, t, q); err != nil {
+		return err
+	}
+	p.tookOver = true
+	return nil
+}
+
+// 主人点停先撤等待，再按原有回合或确认票核对。旧设备没有标识时，只允许绑定眼前
+// 这一轮接续的可核实标识，不能替普通停止猜回合，也不把过时的停止转给新回合。
+func (s *Service) stopRecoveryLocked(ctx context.Context, t *thread, typ string, turn *string, ticket string) (bool, error) {
+	r, err := s.st.Reader().GetThreadRecovery(ctx, t.id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if r.DueAt == nil {
+		return false, nil
+	}
+	if err := s.cancelRecoveryLocked(ctx, t, s.st.Q); err != nil {
+		return false, err
+	}
+	s.publish(ctx, t.id)
+	if *turn != "" || ticket != "" || typ == "abort_and_prompt" {
+		return false, nil
+	}
+	if t.turn.id == "" && !t.live.working && t.state != StateWorking && r.SentAt == nil {
+		return true, nil
+	}
+	if typ != cmdAbortRetry && t.turn.core && t.turn.id != "" {
+		*turn = t.turn.id
+	}
+	return false, nil
+}
+
 // 控制面内部推送没有 HTTP 主体；有主体的 REST 调用只向主人返回反代提供的展示文字。
 func (s *Service) showRecovery(ctx context.Context) bool {
 	if s.cfg.RecoveryQuota == nil {
@@ -144,10 +254,29 @@ func recoverySummary(r db.ThreadRecovery) *apigen.ThreadRecovery {
 		v.GroupID = new(ids.Hash(fmt.Sprintf("%s\x00%d\x00%s", r.Provider, deref(r.WindowMs), deref(r.WindowScope))))
 	}
 	switch {
+	case r.SentAt != nil && v.Phase == apigen.RecoveryResuming:
+		v.Actions = []apigen.ThreadRecoveryActions{}
+	case v.Phase == apigen.RecoveryResuming || v.Phase == apigen.RecoveryWaiting && r.Reason == "wake_failed":
+		v.Actions = []apigen.ThreadRecoveryActions{apigen.RecoveryStopWaiting}
+		if r.Reason == "wake_failed" {
+			v.CheckAt = r.DueAt
+		}
 	case v.Phase != apigen.RecoveryStopped:
 		v.Actions = []apigen.ThreadRecoveryActions{apigen.RecoveryStopWaiting, apigen.RecoveryChangeRole}
+	case r.Reason == "login_ready" || r.Reason == "login_dismissed":
+		v.Actions = []apigen.ThreadRecoveryActions{apigen.RecoveryContinue, apigen.RecoveryChangeRole}
 	case r.Reason == "signed_out":
 		v.Actions = []apigen.ThreadRecoveryActions{apigen.RecoveryLogin, apigen.RecoveryChangeRole}
+	case r.Reason == "budget":
+		v.Actions = []apigen.ThreadRecoveryActions{apigen.RecoveryViewBudget}
+	case r.Reason == "wake_failed" || r.Reason == "workspace_changed" || r.Reason == "manual_stop":
+		v.Actions = []apigen.ThreadRecoveryActions{apigen.RecoveryViewEnvironment}
+	case r.Reason == "unsafe_retry":
+		v.Actions = []apigen.ThreadRecoveryActions{apigen.RecoveryViewPrevious, apigen.RecoveryRetry}
+	case r.Reason == "delivery_unknown":
+		v.Actions = []apigen.ThreadRecoveryActions{apigen.RecoveryRetry}
+	case r.Reason == "archived":
+		v.Actions = []apigen.ThreadRecoveryActions{}
 	case r.Reason == "unreadable":
 		v.Actions = []apigen.ThreadRecoveryActions{apigen.RecoverySettings, apigen.RecoveryChangeRole}
 	case r.Reason == "weekly" || r.Reason == "too_late":

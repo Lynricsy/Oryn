@@ -51,6 +51,8 @@ type ProjectEntry struct {
 type Vault struct {
 	st  *store.Store
 	box *Box
+	// AfterPut 在开始服务前设置；全局密钥提交成功后只传名称，不传值。
+	AfterPut func(name string)
 }
 
 // NewVault 构造密钥库。
@@ -122,6 +124,9 @@ func (v *Vault) Put(ctx context.Context, name, mode, value string, hosts []strin
 	v.st.SecretsRev.Add(1)
 	if err != nil {
 		return Meta{}, err
+	}
+	if v.AfterPut != nil {
+		v.AfterPut(name)
 	}
 	return metaOf(row.ID, row.Name, row.Mode, row.Hosts, row.CreatedAt, row.UpdatedAt), nil
 }

@@ -18,7 +18,7 @@ const publicResult = `r.changes_state IN ('ready','none','pending')`
 const listThreadResultsSQL = `SELECT r.thread_id, r.outcome, r.finished_at, r.excerpt, r.changes_state='pending', r.changes
 FROM threads t INDEXED BY threads_result_inbox CROSS JOIN thread_results r ON r.thread_id=t.id
 WHERE t.kind='work' AND t.hidden=0 AND t.bot_only=0 AND t.archived_at IS NULL
-  AND t.state='idle' AND t.unread=1 AND ` + publicResult + `
+  AND t.state='idle' AND t.unread=1 AND r.active_from IS NULL AND ` + publicResult + `
   AND NOT EXISTS (SELECT 1 FROM entry_cursors c WHERE c.thread_id=t.id AND c.state=2 AND instr(c.file,'/')=0)
 ORDER BY r.finished_at DESC, r.thread_id LIMIT 500`
 
