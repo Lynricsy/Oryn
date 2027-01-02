@@ -12,6 +12,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/quota"
 	"github.com/Lynricsy/Oryn/internal/relayquota"
 	"github.com/Lynricsy/Oryn/internal/rooms"
+	"github.com/Lynricsy/Oryn/internal/rules"
 )
 
 // area 聚合各领域处理器的依赖。每个领域在自己的 server_<领域>.go 中定义 <领域>Deps，
@@ -72,6 +73,8 @@ type area struct {
 	BrowserRelay *BrowserRelayDeps
 	// Todos 是项目待办（projecttodos.go）；nil 时回 501。
 	Todos *TodosDeps
+	// Rules 是项目规矩；nil 时回 501。
+	Rules *rules.Service
 	// Links 是 M53 的项目关联（projectlinks.go）；nil 时回 501。
 	Links *LinksDeps
 	// WorkspaceArchives 是 M39 的工作区归档（备份用量、Orb.reclaimAt；workspace_archives.go）；nil 时用量接口回 501、

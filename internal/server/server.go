@@ -84,6 +84,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/repos"
 	"github.com/Lynricsy/Oryn/internal/research"
 	"github.com/Lynricsy/Oryn/internal/rooms"
+	"github.com/Lynricsy/Oryn/internal/rules"
 	"github.com/Lynricsy/Oryn/internal/runnerdist"
 	"github.com/Lynricsy/Oryn/internal/sandboxes"
 	"github.com/Lynricsy/Oryn/internal/schedule"
@@ -223,6 +224,8 @@ type Server struct {
 	SessionFiles *keep.Service
 	// Todos 是项目待办。
 	Todos *todos.Service
+	// Rules 是项目规矩。
+	Rules *rules.Service
 	// Links 是 M53 的项目关联。
 	Links *links.Service
 	// Bots 是 M41 的 Bot（主 Bot 即全局助手）
@@ -416,6 +419,7 @@ func (s *Server) init(ctx context.Context) error {
 		Swap:                threads.SwapConfig{RetainOld: cfg.Swap.RetainOld.D(), QuiesceTimeout: cfg.Swap.QuiesceTimeout.D(), ProbeTimeout: cfg.Swap.ProbeTimeout.D()},
 	}, s.Store, orbsAdapter{s.Orbs})
 	// 项目待办：s.Hub 在后面才构造，回调晚绑定
+	s.Rules = rules.New(s.Store, nil)
 	s.Todos = todos.New(todos.Config{Changed: func(id string) {
 		if s.Hub != nil {
 			s.Hub.ProjectTodosChanged(id)
@@ -718,6 +722,7 @@ func (s *Server) init(ctx context.Context) error {
 	// M49：事项（变化 → work_items.changed）
 	s.Coord.SetWorkItems(workitems.New(workitems.Config{Now: scheduleNow, Changed: s.Hub.WorkItemsChanged}, s.Store))
 	s.Coord.SetTodos(s.Todos)
+	s.Coord.SetRules(s.Rules)
 	s.Coord.SetQuestionsChanged(s.Hub.OwnerQuestionsChanged)
 	s.Coord.SetOwnerNotices(s.Notify)
 	s.Coord.SetBots(s.Bots)
@@ -1133,6 +1138,7 @@ func (s *Server) init(ctx context.Context) error {
 	s.API.ConfigCopies = s.ConfigCopies
 	s.API.SessionFiles = s.SessionFiles
 	s.API.Todos = &api.TodosDeps{Service: s.Todos}
+	s.API.Rules = s.Rules
 	s.API.Links = &api.LinksDeps{Service: s.Links}
 	// M47：Bot 导入导出。例程建成归 Bot 的定时，记忆写专职 Bot 的私有记忆；导入后广播 bots.changed、刷新相关 Bot 的对话
 	s.API.Bots = &api.BotsDeps{Service: s.Bots, Import: importer.New(importer.Config{
