@@ -695,9 +695,8 @@ test("手机上一行行删草稿：对话照常贴着输入框，不一行行�
 	const box = page.getByRole("textbox").first();
 	await box.click();
 	/** 最后一条底下到输入框托盘顶边还空多少 */
-	const gap = async () => {
-		await page.waitForTimeout(500);
-		return page.evaluate(() => {
+	const gap = () =>
+		page.evaluate(() => {
 			const row = [
 				...document.querySelectorAll("[data-testid=transcript] [data-index]"),
 			].at(-1);
@@ -707,15 +706,23 @@ test("手机上一行行删草稿：对话照常贴着输入框，不一行行�
 				dock.getBoundingClientRect().top - row.getBoundingClientRect().bottom,
 			);
 		});
-	};
 	await box.fill(lines.join("\n"));
-	const full = await gap();
-	const left: number[] = [];
+	// 慢机器上对话要好一会儿才从输入框底下让出来：让开了、连着两次一样才算停稳
+	let full = Number.NaN;
+	await expect
+		.poll(
+			async () => {
+				const was = full;
+				full = await gap();
+				return full > 0 && full === was;
+			},
+			{ intervals: [300] },
+		)
+		.toBe(true);
 	for (let n = lines.length - 1; n > 0; n--) {
 		await box.fill(lines.slice(0, n).join("\n"));
-		left.push((await gap()) - full);
+		await expect.poll(gap, { message: `删到 ${n} 行` }).toBe(full);
 	}
-	expect(left).toEqual([0, 0, 0, 0, 0]);
 });
 
 for (const [what, kind] of [
