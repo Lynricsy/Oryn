@@ -33,8 +33,16 @@ export function useSettle(
 				});
 			else if (from !== to) {
 				const dy = Math.max(-MAX, Math.min(MAX, from - to));
+				// 滑动时垫上卡片的底色，跳得远的压在上面：两行交错时字不会叠在一起
+				const on = {
+					backgroundColor: "var(--panel)",
+					zIndex: Math.abs(from - to) > row.offsetHeight * 1.5 ? 2 : 1,
+				};
 				row.animate(
-					[{ transform: `translateY(${dy}px)` }, { transform: "none" }],
+					[
+						{ ...on, transform: `translateY(${dy}px)` },
+						{ ...on, transform: "none" },
+					],
 					{ duration: 260, easing: EASE },
 				);
 			}
