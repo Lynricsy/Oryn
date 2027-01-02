@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"regexp"
 	"time"
 
@@ -93,37 +92,34 @@ func initialQuotaDecision(status apigen.QuotaStatus, since, now int64) db.Classi
 }
 
 // 失败条目和 checking 同事务落库。网络读取既不持线程锁，也不占写连接。
-func (s *Service) checkInitialRecovery(ctx context.Context, t *thread, in db.RegisterThreadRecoveryParams) {
-	status, err := s.cfg.RecoveryQuota.Status(ctx, in.Provider, in.Model)
+func (w *recoveryWorker) checkInitialRecovery(ctx context.Context, t *thread, r db.ThreadRecovery) error {
+	s, now := w.s, w.now
+	status, err := w.quota(ctx, r)
 	if err != nil {
-		if ctx.Err() == nil {
-			slog.Warn("threads: 额度读取失败，保留待核对记录", "thread", t.id, "err", err)
-		}
-		return
+		_, saveErr := s.st.Q.DeferThreadRecovery(ctx, db.DeferThreadRecoveryParams{ThreadID: t.id, ID: r.ID, Revision: r.Revision, DueAt: new(now() + time.Minute.Milliseconds())})
+		return errors.Join(err, saveErr)
 	}
-	p := initialQuotaDecision(status, in.Since, s.now())
-	p.ThreadID, p.ID, p.Revision = t.id, in.ID, 1
+	p := initialQuotaDecision(status, r.Since, now())
+	p.ThreadID, p.ID, p.Revision = t.id, r.ID, r.Revision
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if recoveryBusy(t) {
+		return nil
+	}
 	if p.Phase == string(apigen.RecoveryWaiting) {
-		row := db.ThreadRecovery{ThreadID: t.id, File: in.File, EntryID: in.EntryID}
-		tail, err := recoveryTail(ctx, s.st.Reader(), row)
+		tail, err := recoveryTail(ctx, s.st.Reader(), r)
 		if err != nil {
-			slog.Warn("threads: 读取恢复位置失败", "thread", t.id, "err", err)
-			return
+			return err
 		}
 		if tail == retryUnknown {
 			p.Phase, p.Reason, p.DueAt, p.CheckAt = string(apigen.RecoveryStopped), "unsafe_retry", nil, nil
 		}
 	}
 	n, err := s.st.Q.ClassifyThreadRecovery(ctx, p)
-	if err != nil {
-		slog.Warn("threads: 保存恢复状态失败", "thread", t.id, "err", err)
-		return
-	}
 	if n > 0 {
 		s.publish(ctx, t.id)
 	}
+	return err
 }
 
 // 控制面内部推送没有 HTTP 主体；有主体的 REST 调用只向主人返回反代提供的展示文字。
@@ -136,6 +132,10 @@ func (s *Service) showRecovery(ctx context.Context) bool {
 }
 
 func recoverySummary(r db.ThreadRecovery) *apigen.ThreadRecovery {
+	// 失败消息可以早于 Core 的内部退避和最终回复。尚未核实的候选不对外发布。
+	if r.Phase == "checking" && r.CheckAt == nil {
+		return nil
+	}
 	v := &apigen.ThreadRecovery{ID: r.ID, Revision: r.Revision, Phase: apigen.ThreadRecoveryPhase(r.Phase), Reason: r.Reason,
 		Provider: r.Provider, Model: r.Model, Role: r.Role, Since: r.Since, ResumeAt: r.ResumeAt, CheckAt: r.CheckAt,
 		Attempt: int(r.Attempt), MaxAttempts: recoveryLimit, WakeAttempts: int(r.WakeAttempts), WakeReason: r.WakeReason}
@@ -210,27 +210,23 @@ func recoveryTail(ctx context.Context, q *db.Queries, r db.ThreadRecovery) (retr
 			return retryUnknown, err
 		}
 		id = deref(e.ParentID)
-		if e.Type == "model_usage" {
-			continue
-		}
-		var line struct {
-			CustomType string
-			Message    struct {
-				Role, StopReason, ToolCallID string
-				IsError                      *bool
-				Content                      json.RawMessage
-			}
-		}
+		var line recoveryEntry
 		if json.Unmarshal(e.Payload, &line) != nil {
 			return retryUnknown, nil
 		}
-		if e.Type == "custom" {
-			switch line.CustomType {
-			case "session_exit", "session_activation", "committed-head", "tool_execution_start":
-				continue
+		switch line.kind(e.Type) {
+		case tailSkip:
+			continue
+		case tailContext:
+			// 压缩和分支摘要可能保留前面的工具批次，不能当作新的用户输入。
+			tail = retryNeedsNoReplay
+			continue
+		case tailStop:
+			return retryUnknown, nil
+		case tailUser:
+			if found && len(results) == 0 {
+				return tail, nil
 			}
-		}
-		if e.Type != "message" {
 			return retryUnknown, nil
 		}
 		m := line.Message
@@ -242,10 +238,6 @@ func recoveryTail(ctx context.Context, q *db.Queries, r db.ThreadRecovery) (retr
 			continue
 		}
 		switch m.Role {
-		case "user":
-			if len(results) == 0 {
-				return tail, nil
-			}
 		case "toolResult":
 			if m.IsError == nil || m.ToolCallID == "" || results[m.ToolCallID] {
 				return retryUnknown, nil

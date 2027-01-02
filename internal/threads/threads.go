@@ -940,7 +940,9 @@ func (s *Service) list(ctx context.Context, f ListFilter, includeBothArchived bo
 		}
 		api.Pulls = pulls[t.ID]
 		api.Review = reviews[t.ID]
-		api.Recovery = recoveries[t.ID]
+		if t.State != StateWorking {
+			api.Recovery = recoveries[t.ID]
+		}
 		api.GithubTask = tasks[t.ID]
 		if w, ok := works[workKey{t.ID, deref(t.ProjectID)}]; ok {
 			api.WorkState = workStateAPI(w)
