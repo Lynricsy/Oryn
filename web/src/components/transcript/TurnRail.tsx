@@ -103,6 +103,7 @@ export function TurnRail({
 	marks: markSource,
 	insetTop,
 	insetBottom,
+	trayTop,
 	onJump,
 	onDrag,
 	onDragEnd,
@@ -120,6 +121,8 @@ export function TurnRail({
 	marks: RailMarkSource;
 	insetTop: number;
 	insetBottom: number;
+	/** 输入框上沿离底多远 */
+	trayTop: number;
 	/** 跳到第几段；`keyboard` 时不留「回到刚才」 */
 	onJump: (turn: RailTurn, keyboard: boolean) => void;
 	/** 拖到这个滚动位置 */
@@ -591,6 +594,7 @@ export function TurnRail({
 					y={hover.y}
 					railTop={insetTop}
 					railHeight={height}
+					trayTop={trayTop}
 					rows={cardRows(seg.from, seg.to, hover.turn).map((i) => ({
 						key: turns[i]?.key ?? String(i),
 						on: i === hover.turn,
@@ -622,12 +626,14 @@ function RailCard({
 	y,
 	railTop,
 	railHeight,
+	trayTop,
 	rows,
 }: {
 	threadId: string;
 	y: number;
 	railTop: number;
 	railHeight: number;
+	trayTop: number;
 	rows: readonly {
 		key: string;
 		on: boolean;
@@ -644,7 +650,12 @@ function RailCard({
 		const el = ref.current;
 		if (!el) return;
 		const size = el.offsetHeight;
-		const top = Math.min(Math.max(0, y - size / 2), railHeight - size);
+		// 滚动条一直通到底，小卡不压到输入框底下
+		const room = Math.min(
+			railHeight,
+			(el.parentElement?.clientHeight ?? 0) - trayTop - 8 - railTop,
+		);
+		const top = Math.min(Math.max(0, y - size / 2), room - size);
 		el.style.top = `${railTop + Math.max(0, top)}px`;
 	});
 	const single = rows.length === 1;

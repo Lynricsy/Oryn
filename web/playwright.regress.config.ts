@@ -28,6 +28,7 @@ const WEBKIT = [
 	"home-send.e2e.ts",
 	"lightbox-fit.e2e.ts",
 	"project-settings.e2e.ts",
+	"questions.e2e.ts",
 	"rail-ask.e2e.ts",
 	"scroll-up.e2e.ts",
 	"touch-stall.e2e.ts",

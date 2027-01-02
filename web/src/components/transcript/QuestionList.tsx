@@ -30,8 +30,9 @@ const FILTERS = {
 type Filter = keyof typeof FILTERS;
 const FILTER_KEYS = ["all", "stopped", "edited"] as const;
 
-/** 不超过这么多字算「继续」「OK」这类 */
-const BRIEF = 8;
+/** 「继续」「再试一次」「continue」这类：不超过四个汉字，或八个字母 */
+const isBrief = (text: string) =>
+	[...text].reduce((n, c) => n + (c > "\u2e7f" ? 2 : 1), 0) <= 8;
 
 interface Day {
 	key: string;
@@ -57,9 +58,10 @@ function DayTitle({ at }: { at: number }): ReactNode {
 	if (key === dayKey(now.getTime())) return t("transcript.questions.today");
 	now.setDate(now.getDate() - 1);
 	if (key === dayKey(now.getTime())) return t("transcript.questions.yesterday");
-	const sameYear = new Date(at).getFullYear() === new Date().getFullYear();
+	// 半年以内看月日就知道是哪年
+	const far = Date.now() - at > 183 * 24 * 3600_000;
 	return new Intl.DateTimeFormat(i18n.language, {
-		...(sameYear ? {} : { year: "numeric" }),
+		...(far ? { year: "numeric" } : {}),
 		month: "short",
 		day: "numeric",
 		weekday: "short",
@@ -225,7 +227,7 @@ function AskRow({
 	const seen = useSeen(row, solo && turn.edited);
 	const result = turn.edited || turn.stopped !== undefined;
 	const text = turn.text || t("transcript.rail.noText");
-	const brief = !turn.text || [...turn.text].length <= BRIEF;
+	const brief = isBrief(turn.text);
 	const tone = result ? "lead" : brief ? "brief" : "talk";
 	const when = [
 		turn.at === undefined ? "" : formatClock(turn.at, i18n.language),
@@ -256,8 +258,8 @@ function AskRow({
 				<span className="flex w-full items-baseline gap-3">
 					<span
 						className={`line-clamp-2 min-w-0 break-words leading-snug ${
-							brief && !here
-								? "text-faint text-sm"
+							brief
+								? `text-sm ${result || here ? "text-fg" : "text-faint"}`
 								: result || here
 									? "font-semibold text-base text-fg"
 									: "text-muted text-sm"

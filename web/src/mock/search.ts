@@ -172,9 +172,18 @@ function outlineOf(entries: readonly Entry[]): Schemas["ThreadOutline"] {
 			if (b?.type !== "toolCall" || !/^(?:ast_)?edit$|^write$/.test(b.name))
 				continue;
 			last.edited = true;
-			const path = b.arguments?.path;
-			if (typeof path !== "string" || last.paths?.includes(path)) continue;
-			last.paths = [...(last.paths ?? []), path];
+			const { path, input } = b.arguments ?? {};
+			const named =
+				typeof input === "string"
+					? [
+							...input.matchAll(
+								/^(?:\[([^\]#\n]+)(?:#\w+)?\]|@@\W*open (.+))$/gm,
+							),
+						].map((m) => m[1] ?? m[2])
+					: [path];
+			last.paths = [
+				...new Set([...(last.paths ?? []), ...named.filter(Boolean)]),
+			];
 			last.files = last.paths.length;
 		}
 		const stop = message.stopReason;

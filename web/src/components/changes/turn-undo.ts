@@ -89,6 +89,8 @@ export function useOrbBusy(
 }
 
 const turnsKey = (orbId: string | undefined) => ["git-turns", orbId];
+/** 形状和清单不同（一轮一条），另立一个前缀：`patchUndos` 会改写清单那个前缀下的全部 */
+const linesKey = (orbId: string | undefined) => ["git-turn-lines", orbId];
 
 /** 各轮与撤回记录；`undos` 只要后者（便宜，转录里每一轮的标记都用它）。环境没在跑时不请求，也不唤醒它。 */
 export function useTurnList(
@@ -162,7 +164,7 @@ export function useTurnLines(
 	const orb = useOrbOf(threadId);
 	const orbId = orb?.id;
 	return useQuery({
-		queryKey: [...turnsKey(orbId), threadId, "lines", turn],
+		queryKey: [...linesKey(orbId), threadId, turn],
 		queryFn: async () =>
 			(await countLines({ orbId: orbId as string, threadId }, turn)) ?? null,
 		enabled: enabled && canUndo(orb) && orb?.state === "ready",
@@ -173,6 +175,7 @@ export function useTurnLines(
 
 export function refreshTurns(client: QueryClient, orbId: string): void {
 	void client.invalidateQueries({ queryKey: turnsKey(orbId) });
+	void client.invalidateQueries({ queryKey: linesKey(orbId) });
 }
 
 /**

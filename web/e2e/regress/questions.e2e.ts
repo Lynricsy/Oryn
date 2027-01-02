@@ -1,0 +1,112 @@
+/** 手机「我的提问」：行数后到、只数看得见的；补上时每一行的高度和位置都不动。jsdom 量不出尺寸，也没有可见性。 */
+import { expect, test } from "@playwright/test";
+
+const THREAD = "T-0193a1b2-0000-7000-8000-00000000a001";
+const ASKS = 60;
+
+test("行数后补：行高和位置不变；只问看得见的，往下翻再问后面的", async ({
+	page,
+	isMobile,
+}) => {
+	test.skip(!isMobile, "只管手机");
+	await page.goto(`/t/${THREAD}`);
+	const title = page
+		.getByTestId("compact-thread-header")
+		.getByTestId("thread-title");
+	await expect(title).toBeVisible();
+	await page.evaluate((n) => {
+		const ids = Array.from({ length: n }, (_, i) => `q${i}`);
+		const box = { asked: [] as string[][], open: () => undefined as unknown };
+		const gate = new Promise((done) => {
+			box.open = () => done(undefined);
+		});
+		Object.assign(globalThis, { __lines: box });
+		const json = (body: unknown) =>
+			new Response(JSON.stringify(body), {
+				headers: { "content-type": "application/json" },
+			});
+		const real = globalThis.fetch;
+		globalThis.fetch = async (input, init) => {
+			const req = new Request(input, init);
+			const url = new URL(req.url);
+			if (url.pathname.endsWith("/outline"))
+				return json({
+					turns: ids.map((entryId, i) => ({
+						entryId,
+						seq: i + 1,
+						at: Date.now() - (n - i) * 60_000,
+						text: `第 ${i + 1} 件：把重连改成退避，顺便补上测试`,
+						chars: 100,
+						edited: true,
+						files: 2,
+						paths: ["/r/src/socket.ts", "/r/src/backoff.ts"],
+						tookMs: 90_000,
+						...(i % 3 ? {} : { stopped: "error" }),
+					})),
+				});
+			if (!url.pathname.endsWith("/git/turns")) return real(req);
+			const lines = url.searchParams.getAll("lines");
+			if (lines.length) {
+				box.asked.push(lines);
+				await gate;
+			}
+			return json({
+				undos: [],
+				turns: ids.map((turn) => ({
+					turn,
+					repos: [
+						lines.includes(turn)
+							? {
+									files: 12,
+									additions: 12_345,
+									deletions: 678,
+									paths: ["a.go", "b.css", "c.md"],
+								}
+							: { files: 12 },
+					],
+				})),
+			});
+		};
+	}, ASKS);
+	const asked = () =>
+		page.evaluate(() =>
+			(
+				globalThis as unknown as { __lines: { asked: string[][] } }
+			).__lines.asked.flat(),
+		);
+	// 进页面时取过的逐轮清单还算新，过了期才会重取
+	await page.waitForTimeout(10_500);
+	await title.click();
+	await page
+		.getByRole("menuitem", { name: /我的提问/ })
+		.first()
+		.click();
+	const rows = page.getByRole("dialog").last().getByRole("listitem");
+	await expect(rows).toHaveCount(ASKS);
+	await expect.poll(async () => (await asked()).length).toBeGreaterThan(3);
+	const boxes = () =>
+		rows.evaluateAll((all) =>
+			all.slice(0, 12).map((e) => {
+				const r = e.getBoundingClientRect();
+				return [Math.round(r.top * 10) / 10, Math.round(r.height * 10) / 10];
+			}),
+		);
+	const before = await boxes();
+	await expect(rows.first()).toContainText("2 个文件");
+	await page.evaluate(() =>
+		(globalThis as unknown as { __lines: { open(): void } }).__lines.open(),
+	);
+	await expect(rows.first()).toContainText("12 个文件");
+	await expect(rows.first()).toContainText("+12,345");
+	expect(await boxes()).toEqual(before);
+
+	// 看不见的一问都没问；翻到底才问后面的，中间滑过去的不问
+	const first = await asked();
+	expect(Math.max(...first.map((x) => Number(x.slice(1))))).toBeLessThan(15);
+	await rows.last().evaluate((e) => e.scrollIntoView());
+	await expect(rows.last()).toContainText("+12,345");
+	const all = await asked();
+	expect(new Set(all).size).toBe(all.length);
+	expect(all).toContain(`q${ASKS - 1}`);
+	expect(all.length).toBeLessThan(35);
+});

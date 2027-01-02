@@ -10,10 +10,10 @@ describe("formatUptime", () => {
 });
 
 it("formatTook：不足一分钟写秒，59.5 秒起写分钟", () => {
-	expect(formatTook(200, "zh-CN")).toBe("1秒钟");
-	expect(formatTook(59_400, "zh-CN")).toBe("59秒钟");
+	expect(formatTook(200, "zh-CN")).toBe("1秒");
+	expect(formatTook(59_400, "zh-CN")).toBe("59秒");
 	expect(formatTook(59_600, "zh-CN")).toBe("1分钟");
-	expect(formatTook(22 * 60_000, "en")).toBe("22 minutes");
+	expect(formatTook(22 * 60_000, "en")).toBe("22 min");
 });
 
 describe("formatShort", () => {

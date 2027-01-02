@@ -3460,6 +3460,7 @@ export const Transcript = memo(function Transcript({
 						marks={railMarkSource}
 						insetTop={insetTop}
 						insetBottom={insetBottom}
+						trayTop={trayTop}
 						onJump={jumpToQuestion}
 						onDrag={dragTo}
 						onDragEnd={dragEnd}

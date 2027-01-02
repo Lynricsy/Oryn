@@ -3,8 +3,9 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { QuestionList } from "./QuestionList";
+import type { OutlineTurn } from "./turn-rail";
 
-const TURNS = [
+const TURNS: [OutlineTurn, OutlineTurn, OutlineTurn] = [
 	{ entryId: "a", seq: 1, text: "先看重连", chars: 10, edited: false },
 	{ entryId: "b", seq: 5, text: "改成退避", chars: 10, edited: true },
 	{
@@ -17,7 +18,7 @@ const TURNS = [
 	},
 ];
 
-function mount(current: number | null, turns = TURNS) {
+function mount(current: number | null, turns: OutlineTurn[] = TURNS) {
 	const client = new QueryClient({
 		defaultOptions: { queries: { staleTime: Number.POSITIVE_INFINITY } },
 	});
@@ -64,7 +65,7 @@ it("按天分组；一个文件写名字、几个写数量，用时写在时间�
 			tookMs: 6 * 60_000,
 		},
 		{ ...TURNS[2], at: at(2, 11), files: 3, paths: ["/a.ts", "/b.ts"] },
-	] as typeof TURNS);
+	]);
 	const days = screen.getAllByRole("heading", { level: 3 });
 	expect(days.map((x) => x.textContent)).toEqual(["昨天1 问", "今天2 问"]);
 	const rows = screen.getAllByRole("listitem").map((x) => x.textContent);
