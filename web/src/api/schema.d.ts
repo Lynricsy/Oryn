@@ -1351,6 +1351,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{id}/kept-code/list": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 「全部删除」会删掉的各份
+         * @description 环境里已经没有的在前，其余新存的在前。至多列 50 份，其余只给个数。
+         */
+        get: operations["listProjectKeptCode"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{id}/snapshots": {
         parameters: {
             query?: never;
@@ -25556,6 +25578,36 @@ export interface components {
             /** Format: int64 */
             bytes: number;
         };
+        KeptCodeList: {
+            items: components["schemas"]["KeptCodeItem"][];
+            /** @description 没有列出来的份数 */
+            more: number;
+            /** @description 没有列出来的里面，有几份是环境里已经没有的 */
+            moreOnlyCopy: number;
+        };
+        KeptCodeItem: {
+            id: string;
+            thread?: components["schemas"]["KeptCodeThread"];
+            /** @description 仓库相对家目录的路径 */
+            path: string;
+            /** @description 游离 HEAD、不是 git 仓库或内容损坏时省略 */
+            branch?: string;
+            /** @description 没推送的提交数；内容损坏时省略 */
+            commitCount?: number;
+            /** @description 没提交的改动数；内容损坏时省略 */
+            changeCount?: number;
+            savedAt: components["schemas"]["TimestampMs"];
+            /** @description 环境里已经没有这份代码，删掉就找不回来 */
+            onlyCopy: boolean;
+        };
+        /** @description 这一份是哪条线程的；线程已删除时 `KeptCodeItem.thread` 省略。role 各字段含义同 `Thread` */
+        KeptCodeThread: {
+            id: components["schemas"]["ThreadId"];
+            title: string;
+            agentRole?: string;
+            modelRole?: string;
+            modelRoleAlias?: string;
+        };
         KeptBtwHistory: {
             records: {
                 [key: string]: unknown;
@@ -28750,6 +28802,29 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listProjectKeptCode: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 各份的线程、分支与没推送的数量 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KeptCodeList"];
+                };
             };
             default: components["responses"]["Error"];
         };

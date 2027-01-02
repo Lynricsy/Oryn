@@ -565,3 +565,91 @@ func TestCodeRecloned(t *testing.T) {
 	require.NoError(t, e.syncRepos(apigen.OrbKeepRepo{Path: "work", Tag: "clean", Clean: true}))
 	assert.Zero(t, e.count("SELECT COUNT(*) FROM kept_repos"), "还是原来的仓库、全部推送了：照常删")
 }
+
+func shownIDs(l apigen.KeptCodeList) (ids []string) {
+	for _, v := range l.Items {
+		ids = append(ids, v.ID)
+	}
+	return ids
+}
+
+// 「全部删除」的名单：只剩这一份的在前，放回过的不算；解不开的、线程没了的照样列出来；多出来的只给个数，和真会删掉的份数对得上。
+func TestProjectCodeList(t *testing.T) {
+	e := newEnv(t)
+	ctx := t.Context()
+	e.exec(`INSERT INTO projects (id, name, created_at, updated_at) VALUES ('prj_1', 'p', 1, 1)`)
+	e.exec(`UPDATE orbs SET project_id = 'prj_1'`)
+	e.exec(`UPDATE threads SET project_id = 'prj_1', title = '改登录', agent_role = 'reviewer' WHERE id = '` + thrA + `'`)
+	e.exec(`DELETE FROM threads WHERE id = '` + thrB + `'`)
+	list := func() apigen.KeptCodeList {
+		t.Helper()
+		l, err := e.ProjectCodeList(ctx, "prj_1")
+		require.NoError(t, err)
+		n, _, err := e.ProjectCode(ctx, "prj_1")
+		require.NoError(t, err)
+		assert.Equal(t, n, len(l.Items)+l.More, "和真会删掉的对得上")
+		return l
+	}
+	paths := func() (out []string) {
+		for _, v := range list().Items {
+			p := v.Path
+			if v.OnlyCopy {
+				p += " 只剩这份"
+			}
+			out = append(out, p)
+		}
+		return out
+	}
+	assert.Empty(t, list().Items)
+
+	a, b := repo("gone", "1", "aaa"), repo("here", "1", "bbb")
+	a.Branch, a.CommitCount, a.ChangeCount = new("fix/a"), 5, 1
+	require.NoError(t, e.syncRepos(a, b))
+	e.exec(`UPDATE kept_repos SET saved_at = CASE path WHEN 'here' THEN 9 ELSE 5 END`)
+	assert.Equal(t, []string{"here", "gone"}, paths(), "环境里都还在：新存的在前")
+
+	require.NoError(t, e.syncRepos(b))
+	assert.Equal(t, []string{"gone 只剩这份", "here"}, paths())
+	got := list().Items[0]
+	assert.Equal(t, "fix/a", *got.Branch)
+	assert.Equal(t, []int{5, 1}, []int{*got.CommitCount, *got.ChangeCount})
+	require.NotNil(t, got.Thread, "没记下线程的按环境找")
+	assert.Equal(t, []string{thrA, "改登录", "reviewer"}, []string{got.Thread.ID, got.Thread.Title, *got.Thread.AgentRole})
+
+	// 换到新环境：留在旧环境的只剩这份，放回过的不算；线程仍按换环境的记录找到
+	e.moveTo("orb-2")
+	e.exec(`INSERT INTO swap_ops (id, kind, stage, from_orb_id, to_orb_id, target_provider, target_type, requested_by, created_at, updated_at, finished_at)
+		VALUES ('swp-1', 'renew', 'done', 'orb-1', 'orb-2', 'local', 'small', 'owner', 1, 1, 1)`)
+	e.exec(`INSERT INTO swap_op_threads (op_id, thread_id) VALUES ('swp-1', '` + thrA + `')`)
+	assert.Equal(t, []string{"here 只剩这份", "gone 只剩这份"}, paths())
+	e.exec(`UPDATE kept_repos SET restored_to = 'orb-2' WHERE path = 'here'`)
+	assert.Equal(t, []string{"gone 只剩这份", "here"}, paths())
+	assert.Equal(t, thrA, list().Items[1].Thread.ID)
+	e.exec(`UPDATE orbs SET state = 'deleted' WHERE id = 'orb-2'`)
+	assert.Equal(t, []string{"here 只剩这份", "gone 只剩这份"}, paths(), "放回的那个环境也删了")
+
+	e.exec(`UPDATE kept_repos SET meta = x'00' WHERE path = 'gone'`)
+	e.exec(`DELETE FROM threads`)
+	got = list().Items[1]
+	assert.Nil(t, got.CommitCount)
+	assert.Nil(t, got.Thread)
+
+	e.exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 60)
+		INSERT INTO kept_repos (id, orb_id, path, tag, meta, saved_at) SELECT 'kpr_z' || i, 'orb-1', 'x' || i, '1', x'00', i FROM n`)
+	l := list()
+	assert.Len(t, l.Items, 50)
+	assert.Equal(t, 12, l.More)
+	assert.Equal(t, 12, l.MoreOnlyCopy)
+
+	// 没列出来的里有放回过的：放回的环境还在就不算，也删了的照算
+	e.exec(`UPDATE orbs SET state = 'ready' WHERE id = 'orb-2'`)
+	rest := `id NOT IN (SELECT value FROM json_each('["` + strings.Join(shownIDs(l), `","`) + `"]'))`
+	e.exec(`UPDATE kept_repos SET restored_to = 'orb-2' WHERE id IN (SELECT id FROM kept_repos WHERE ` + rest + ` LIMIT 5)`)
+	assert.Equal(t, 7, list().MoreOnlyCopy)
+	e.exec(`UPDATE kept_repos SET restored_to = 'orb-2' WHERE ` + rest)
+	l = list()
+	assert.Equal(t, 12, l.More)
+	assert.Zero(t, l.MoreOnlyCopy, "全都放回过")
+	e.exec(`UPDATE orbs SET state = 'deleted' WHERE id = 'orb-2'`)
+	assert.Equal(t, 12, list().MoreOnlyCopy, "放回的那个环境也删了")
+}

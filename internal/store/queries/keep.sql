@@ -148,6 +148,39 @@ UPDATE projects SET keep_unpushed = @keep_unpushed, updated_at = @updated_at WHE
 SELECT r.id, CAST(COALESCE((SELECT SUM(b.size) FROM kept_repo_packs AS k JOIN kept_blobs AS b ON b.id = k.blob_id WHERE k.repo_id = r.id), 0) AS INTEGER) AS bytes
 FROM kept_repos AS r JOIN orbs AS o ON o.id = r.orb_id WHERE o.project_id = @project_id;
 
+-- What "delete all" would remove, without touching anything stored after meta: on a slow disk reading one of those
+-- columns walks the whole encrypted list of every row. away: the environment no longer has this repository, it was
+-- deleted, or its threads moved on (whether the code came back with them is in restored_to, read for the shown rows only).
+-- name: ListProjectKeptIDs :many
+SELECT r.id, CAST(
+    NOT EXISTS (SELECT 1 FROM kept_repos AS l WHERE l.orb_id = r.orb_id AND l.path = r.path AND l.gone_at IS NULL AND +l.id = r.id)
+    OR o.state = 'deleted'
+    OR r.orb_id IN (SELECT w.from_orb_id FROM swap_ops AS w WHERE w.kind = 'renew' AND w.stage = 'done' AND w.from_orb_id IS NOT NULL)
+AS BOOLEAN) AS away
+FROM kept_repos AS r JOIN orbs AS o ON o.id = r.orb_id WHERE o.project_id = @project_id
+ORDER BY away DESC, r.id DESC;
+
+-- name: GetKeptReposByID :many
+SELECT r.*, CAST(r.restored_to IS NOT NULL AND EXISTS (
+    SELECT 1 FROM orbs AS n WHERE n.id = r.restored_to AND n.state <> 'deleted') AS BOOLEAN) AS back
+FROM kept_repos AS r WHERE r.id IN (sqlc.slice('ids'));
+
+-- How many of these copies are not back in an environment that still exists (same test as back in GetKeptReposByID).
+-- restored_to is stored after meta, so every copy that was put back costs a walk over its list: only pass the rows that are away.
+-- name: CountKeptNotBack :one
+SELECT COUNT(*) FROM kept_repos AS r WHERE r.id IN (sqlc.slice('ids')) AND NOT (r.restored_to IS NOT NULL AND EXISTS (
+    SELECT 1 FROM orbs AS n WHERE n.id = r.restored_to AND n.state <> 'deleted'));
+
+-- The threads whose code an environment held: the ones on it now, and the ones that moved away from it.
+-- name: ListKeptOrbThreads :many
+SELECT t.orb_id AS orb_id, t.id FROM threads AS t WHERE t.orb_id IN (sqlc.slice('orbs'))
+UNION ALL
+SELECT s.from_orb_id, st.thread_id FROM swap_ops AS s JOIN swap_op_threads AS st ON st.op_id = s.id
+WHERE s.from_orb_id IN (sqlc.slice('left')) AND s.kind = 'renew' AND s.stage = 'done';
+
+-- name: ListKeptThreads :many
+SELECT id, title, agent_role, model_role, model_role_alias FROM threads WHERE id IN (sqlc.slice('ids'));
+
 -- Rows nobody can reach any more. Code of an environment that was left behind stays until it is back in the new one,
 -- even when the old environment is deleted first. An environment that was lost and left behind is not deleted with its
 -- threads, but its copies go with them. A repository that was already gone from its environment is not in that

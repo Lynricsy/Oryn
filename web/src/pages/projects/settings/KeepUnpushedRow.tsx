@@ -9,6 +9,7 @@ import { Button, ErrorText, Toggle } from "../../../components/ui/primitives";
 import { LoadError } from "../../../components/ui/QueryState";
 import { confirmAction } from "../../../lib/confirm";
 import { formatBytes } from "../../../lib/format";
+import { KeptCodeList } from "./KeptCodeList";
 
 const key = (projectId: string) =>
 	["projects", projectId, "kept-code"] as const;
@@ -77,7 +78,12 @@ export function KeepUnpushedRow({
 							if (
 								await confirmAction({
 									title: t("keptCode.deleteAllConfirm"),
-									body: t("keptCode.deleteAllBody"),
+									art: {
+										title: t("keptCode.deleteAllTitle"),
+										picture: (
+											<KeptCodeList projectId={projectId} count={kept.repos} />
+										),
+									},
 									action: t("keptCode.deleteAll"),
 									danger: true,
 								})

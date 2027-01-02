@@ -127,6 +127,20 @@ func (s *Server) GetProjectKeptCode(w http.ResponseWriter, r *http.Request, id a
 	WriteJSON(w, http.StatusOK, apigen.KeptCodeUsage{Repos: n, Bytes: bytes})
 }
 
+// ListProjectKeptCode 实现 GET /api/v1/projects/{id}/kept-code/list。
+func (s *Server) ListProjectKeptCode(w http.ResponseWriter, r *http.Request, id apigen.ProjectIDPath) {
+	svc, ok := s.projectKept(w, r, id)
+	if !ok {
+		return
+	}
+	out, err := svc.ProjectCodeList(r.Context(), id)
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	WriteJSON(w, http.StatusOK, out)
+}
+
 // DeleteProjectKeptCode 实现 DELETE /api/v1/projects/{id}/kept-code。
 func (s *Server) DeleteProjectKeptCode(w http.ResponseWriter, r *http.Request, id apigen.ProjectIDPath) {
 	svc, ok := s.projectKept(w, r, id)
