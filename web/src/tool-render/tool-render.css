@@ -976,9 +976,28 @@
 
 .tv-pseudo-row {
 	position: relative;
+	display: flex;
 	height: 1.6em;
 	white-space: pre;
 	tab-size: 2;
+}
+
+.tv-pseudo-line {
+	flex: none;
+	box-sizing: border-box;
+}
+
+/* 没有用时的一步再长，右边也是淡出去的 */
+.tv-pseudo-fade {
+	position: sticky;
+	right: 0;
+	flex: none;
+	width: 32px;
+	background: linear-gradient(
+		to right,
+		transparent,
+		var(--nt-card, var(--tv-panel))
+	);
 }
 
 .tv-pseudo-body[hidden] {

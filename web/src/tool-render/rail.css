@@ -1015,8 +1015,12 @@
 	border-radius: 12px 12px 0 0;
 }
 
-:root .tx-row .nt-item .tv-card > .sp-face + .tv-body {
-	border-top: 0;
+:root
+	.tx-row
+	.nt-item
+	.tv-card:not(.tv-body .tv-card)
+	> .sp-face:not(.sp-peek)
+	+ .tv-body {
 	border-radius: 0 0 12px 12px;
 }
 

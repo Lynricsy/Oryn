@@ -220,6 +220,17 @@ test("上下键：键盘走到标题上才换步骤，鼠标点过的照常滚�
 	const box = await page.getByTestId("transcript").boundingBox();
 	const at = await target.boundingBox();
 	expect(at?.y ?? -1).toBeGreaterThanOrEqual((box?.y ?? 0) - 1);
+	// 再往下走：新的一步停在输入框上面，不在它后面
+	const dock = page.locator("[data-status-line]").first();
+	for (let i = 5; i < ids.length; i++) {
+		await page.keyboard.press("ArrowDown");
+		const next = head(card(page, ids[i] ?? ""));
+		await expect(next).toBeFocused();
+		const row = await next.boundingBox();
+		const cover = await dock.boundingBox();
+		if (!row || !cover) throw new Error("没有这一步或没有输入框");
+		expect(row.y + row.height).toBeLessThanOrEqual(cover.y);
+	}
 	expect(await page.evaluate(() => document.scrollingElement?.scrollTop)).toBe(
 		0,
 	);
@@ -291,4 +302,105 @@ test("后台任务没成：瓷片上的角标不被卡边裁掉", async ({ page 
 		return box.bottom - el.clientTop - mark.getBoundingClientRect().bottom;
 	});
 	expect(spare).toBeGreaterThanOrEqual(0);
+});
+
+test("名册展开：裁在两个子 agent 之间，写还有几个", async ({ page }) => {
+	await open(page);
+	const [id = ""] = await push(page, [
+		{
+			name: "task",
+			args: {
+				tasks: ["A", "B", "C"].map((n) => ({ name: n, task: `查第 ${n} 处` })),
+			},
+			out: "三个都回来了",
+			details: {
+				results: ["A", "B", "C"].map((n, index) => ({
+					index,
+					id: n,
+					agent: "scout",
+					exitCode: 0,
+					output: Array.from(
+						{ length: 5 },
+						(_, i) => `- ${n} 的第 ${i + 1} 条`,
+					).join("\n"),
+				})),
+			},
+		},
+	]);
+	const c = card(page, id);
+	await head(c).click();
+	const box = c.locator(".tv-sec--out .cl-box");
+	await expect(c.locator('.cl-more[data-side="below"]')).toHaveText(
+		/^还有 [12] 个$/,
+	);
+	const half = await box.evaluate((el) => {
+		const end = el.getBoundingClientRect().bottom;
+		return [...el.querySelectorAll(".tv-subagent")].filter((a) => {
+			const r = a.getBoundingClientRect();
+			return r.top < end - 1 && r.bottom > end + 1;
+		}).length;
+	});
+	expect(half).toBe(0);
+});
+
+test("名册展开：任务正文和标题是同一句时不写两遍", async ({ page }) => {
+	const { c } = await crew(page);
+	await head(c).click();
+	await expect(
+		c.locator(".tv-sec--out").getByText("写单元测试", { exact: true }),
+	).toHaveCount(1);
+});
+
+test("没过的测试点开是一张卡：用例名不在上面另写一格", async ({ page }) => {
+	await open(page);
+	const [id = ""] = await push(page, [
+		{
+			args: { command: "go test ./...", i: "跑 Go 测试" },
+			isError: true,
+			out: "--- FAIL: TestGate (1.42s)\n    gate_test.go:118: want 409, got 200\nFAIL\nFAIL\tgithub.com/Lynricsy/Oryn/internal/gate\t1.423s\nFAIL",
+		},
+	]);
+	const c = card(page, id);
+	await head(c).click();
+	await expect(c.locator(".tv-lens-title")).toHaveText("TestGate");
+	await expect(c.locator(".sp-face")).toHaveCount(0);
+});
+
+test("手机上一个包一行：用时靠右对齐，包名留住最后一段，点开看全名", async ({
+	page,
+	isMobile,
+}) => {
+	test.skip(!isMobile, "电脑上放得下");
+	await open(page);
+	const [id = ""] = await push(page, [
+		{
+			args: { command: "go test ./...", i: "跑全部 Go 测试" },
+			out: [
+				"ok  \tgithub.com/Lynricsy/Oryn/internal/coord/apipolicy/generated/schema\t0.100s",
+				"ok  \tgithub.com/Lynricsy/Oryn/internal/gate\t12.345s",
+			].join("\n"),
+		},
+	]);
+	const c = card(page, id);
+	await head(c).click();
+	const rows = c.locator(".tv-lens-row");
+	await expect(rows).toHaveCount(2);
+	const at = () =>
+		rows.evaluateAll((all) =>
+			all.map((r) => {
+				const leaf = r.querySelector(".tv-lens-leaf");
+				return {
+					high: r.getBoundingClientRect().height,
+					end: r.lastElementChild?.getBoundingClientRect().right ?? 0,
+					whole: !!leaf && leaf.scrollWidth <= leaf.clientWidth + 1,
+				};
+			}),
+		);
+	const [a, b] = await at();
+	if (!a || !b) throw new Error("没有两行");
+	expect(Math.max(a.high, b.high)).toBeLessThan(26);
+	expect(Math.abs(a.end - b.end)).toBeLessThanOrEqual(1);
+	expect(a.whole && b.whole).toBe(true);
+	await rows.first().locator(".tv-lens-name").click();
+	await expect.poll(async () => (await at())[0]?.high).toBeGreaterThan(30);
 });

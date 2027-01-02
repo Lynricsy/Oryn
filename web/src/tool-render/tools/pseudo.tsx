@@ -232,6 +232,7 @@ function Row({
 	focus?: boolean;
 	children?: ReactNode;
 }): ReactNode {
+	const indent = `calc(${row.depth} * var(--step-in, 2ch) + 2ch)`;
 	return (
 		<div
 			className={[
@@ -243,41 +244,65 @@ function Row({
 				.filter(Boolean)
 				.join(" ")}
 			data-focus={focus ? "" : undefined}
-			style={{
-				paddingInlineStart: `calc(${row.depth} * var(--step-in, 2ch) + 2ch)`,
-			}}
+			style={{ paddingInlineStart: indent }}
 		>
 			<span className="tv-pseudo-lead" aria-hidden="true">
 				{failedAt(row) ? "×" : row.active ? "›" : ""}
 			</span>
-			<StepText row={row} />
-			{children}
-			{row.annotations.length > 0 && (
-				<span className="tv-pseudo-ann">
-					{"‹ "}
-					{row.annotations.map((a, k) => (
-						<span key={k}>
-							{k > 0 && " · "}
-							<span className="hljs-variable">{a.name}</span>
-							{" = "}
-							<span className="hljs-string">
-								{JSON.stringify(a.value)}
-								{a.truncated && "…"}
+			<span
+				className="tv-pseudo-line"
+				style={{ minWidth: `calc(var(--step-w, 0px) - ${indent})` }}
+			>
+				<StepText row={row} />
+				{children}
+				{row.annotations.length > 0 && (
+					<span className="tv-pseudo-ann">
+						{"‹ "}
+						{row.annotations.map((a, k) => (
+							<span key={k}>
+								{k > 0 && " · "}
+								<span className="hljs-variable">{a.name}</span>
+								{" = "}
+								<span className="hljs-string">
+									{JSON.stringify(a.value)}
+									{a.truncated && "…"}
+								</span>
 							</span>
-						</span>
-					))}
-					{" ›"}
-				</span>
-			)}
-			{row.meta && (
+						))}
+						{" ›"}
+					</span>
+				)}
+			</span>
+			{row.meta ? (
 				<span
 					className={`tv-pseudo-meta${row.state === "fail" ? " tv-pseudo-meta--fail" : ""}`}
 				>
 					{row.meta}
 				</span>
+			) : (
+				<span className="tv-pseudo-fade" aria-hidden="true" />
 			)}
 		</div>
 	);
+}
+
+/** 用时在露出来的这一段里对齐成一列，离最长的那条一个固定间距。 */
+export function alignTimes(
+	body: HTMLElement,
+	top: number,
+	bottom: number,
+): void {
+	const at = body.getBoundingClientRect().top;
+	body.style.removeProperty("--step-w");
+	let wide = 0;
+	for (const meta of body.querySelectorAll(".tv-pseudo-meta")) {
+		const line = meta.previousElementSibling as HTMLElement;
+		const r = line.getBoundingClientRect();
+		if (r.height === 0 || r.top - at < top - 1 || r.bottom - at > bottom + 1)
+			continue;
+		wide = Math.max(wide, line.offsetLeft + line.offsetWidth);
+	}
+	if (wide > 0) body.style.setProperty("--step-w", `${wide}px`);
 }
 
 /** 喂给这一步的正文。收着时也在页面里：浏览器自己的查找搜得到，搜到就铺开。 */

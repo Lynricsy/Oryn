@@ -7457,6 +7457,8 @@
 			"replied": "答复",
 			"wantsReply": "等回复",
 			"subSecond": "不到 1 秒",
+			"agentsAbove_one": "前面 {{count}} 个",
+			"agentsAbove_other": "前面 {{count}} 个",
 			"rowsAbove_one": "前面 {{count}} 行",
 			"rowsAbove_other": "前面 {{count}} 行",
 			"rowsBelow_one": "还有 {{count}} 行",

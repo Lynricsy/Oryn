@@ -179,7 +179,7 @@ describe("bash 输出段的命令透镜（T11）", () => {
 				result={result(text, { exitCode: 0, ...details })}
 			/>,
 		);
-		expect(screen.getByText("example.com/shop/str")).toBeInTheDocument();
+		expect(screen.getByTitle("example.com/shop/str")).toBeInTheDocument();
 		expect(screen.queryByText("全部通过")).toBeNull();
 		expect(screen.getByText(/输出被截断/)).toBeInTheDocument();
 	});
@@ -202,7 +202,7 @@ describe("bash 输出段的命令透镜（T11）", () => {
 				result={result(ok, details)}
 			/>,
 		);
-		expect(screen.getByText("example.com/shop/str")).toBeInTheDocument();
+		expect(screen.getByTitle("example.com/shop/str")).toBeInTheDocument();
 		expect(screen.queryByText("全部通过") !== null).toBe(pass);
 	});
 

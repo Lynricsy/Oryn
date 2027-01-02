@@ -378,3 +378,100 @@ test("跑完撤掉那三行：正在看的位置不动", async ({ page }) => {
 	await expect(c.locator(".sp-tail")).toHaveCount(0);
 	expect(Math.abs((await topOf(head)) - last)).toBeLessThanOrEqual(1);
 });
+
+test("只藏着一两行就不收：要么全露，要么至少藏三行", async ({ page }) => {
+	await open(page);
+	const lines = (n: number) =>
+		Array.from({ length: n }, (_, i) => `echo 第 ${i + 1} 行`).join("\n");
+	const kinds: ((n: number) => Call)[] = [
+		(n) => ({ args: { command: lines(n), i: "命令" }, out: "" }),
+		(n) => ({ args: { command: "ls", i: "输出" }, out: lines(n) }),
+		(n) => ({
+			args: { command: lines(n), i: "伪代码" },
+			out: "",
+			details: {
+				exitCode: 0,
+				orynPseudo: pseudo(
+					Array.from({ length: n }, (_, i) => ({
+						text: `echo ${i}`,
+						state: "ok" as const,
+					})),
+				),
+			},
+		}),
+	];
+	for (const kind of kinds)
+		for (let n = 7; n <= 19; n++) {
+			const [id = ""] = await push(page, [kind(n)]);
+			const c = card(page, id);
+			await c.locator(".sp-head").first().click();
+			await expect(c.locator(".cl-box").first()).toBeAttached();
+			for (const word of await c.locator(".cl-more").allTextContents())
+				expect(Number(/\d+/.exec(word)?.[0]), `${n} 行`).toBeGreaterThanOrEqual(
+					3,
+				);
+		}
+});
+
+test("伪代码的用时：露出来的几步里对齐成一列；没有用时的一步右边淡出", async ({
+	page,
+}) => {
+	await open(page);
+	const [id = ""] = await push(page, [
+		{
+			args: { command: "make all", i: "挨个跑" },
+			out: "",
+			details: {
+				exitCode: 0,
+				orynPseudo: pseudo([
+					{ text: "make a", state: "ok", meta: "12ms" },
+					{ text: "make build-everything", state: "ok", meta: "3.4s" },
+					{ text: "make b", state: "ok", meta: "120ms" },
+					{ text: `echo ${"很长的一步 ".repeat(30)}`, state: "ok" },
+					...Array.from({ length: 6 }, (_, i) => ({
+						text: `make c${i}`,
+						state: "ok" as const,
+						meta: "1ms",
+					})),
+					...Array.from({ length: 12 }, (_, i) => ({
+						text: `make 露不出来的第 ${i} 步，写得特别特别特别特别长`,
+						state: "ok" as const,
+						meta: "1ms",
+					})),
+				]),
+			},
+		},
+	]);
+	const c = card(page, id);
+	await toggle(c);
+	const got = await c.evaluate((el) => {
+		const rows = [...el.querySelectorAll(".tv-pseudo-row")].slice(0, 4);
+		const edge = el.querySelector(".tv-pseudo")?.getBoundingClientRect();
+		const end = document.createRange();
+		// 最长那条的字到哪里为止
+		const words = document.createTreeWalker(
+			rows[1] as Node,
+			NodeFilter.SHOW_TEXT,
+		);
+		for (let n = words.nextNode(); n; n = words.nextNode())
+			if (n.textContent?.includes("everything")) end.selectNodeContents(n);
+		return {
+			times: rows
+				.slice(0, 3)
+				.map(
+					(r) =>
+						r.querySelector(".tv-pseudo-meta")?.getBoundingClientRect().left ??
+						0,
+				),
+			longest: end.getBoundingClientRect().right,
+			fade:
+				(rows[3]?.querySelector(".tv-pseudo-fade")?.getBoundingClientRect()
+					.right ?? 0) - (edge?.right ?? 0),
+		};
+	});
+	expect(Math.max(...got.times) - Math.min(...got.times)).toBeLessThanOrEqual(
+		1,
+	);
+	expect(Math.abs((got.times[0] ?? 0) - got.longest)).toBeLessThanOrEqual(1);
+	expect(Math.abs(got.fade)).toBeLessThanOrEqual(1);
+});

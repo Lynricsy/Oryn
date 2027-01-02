@@ -29,7 +29,14 @@ import {
 	str,
 	truncate,
 } from "../util";
-import { failuresOf, focusOf, PseudoView, pseudoOf, stepsOf } from "./pseudo";
+import {
+	alignTimes,
+	failuresOf,
+	focusOf,
+	PseudoView,
+	pseudoOf,
+	stepsOf,
+} from "./pseudo";
 import { toolCommandsOf } from "./xdev";
 
 /** Values safe to show unquoted in a `NAME=value` shell prefix. */
@@ -143,6 +150,7 @@ function Input({ args, result, partial, running }: ToolRenderProps): ReactNode {
 					from="focus"
 					beat={`${focus}:${steps.length}`}
 					folds={steps.some((x) => x.body.length > 0)}
+					onWindow={alignTimes}
 					note={failed > 1 ? say("stepsFailed", { count: failed }) : undefined}
 				>
 					<PseudoView

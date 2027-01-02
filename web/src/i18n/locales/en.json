@@ -7457,6 +7457,8 @@
 			"replied": "Reply",
 			"wantsReply": "Wants a reply",
 			"subSecond": "under 1s",
+			"agentsAbove_one": "{{count}} above",
+			"agentsAbove_other": "{{count}} above",
 			"rowsAbove_one": "{{count}} line above",
 			"rowsAbove_other": "{{count}} lines above",
 			"rowsBelow_one": "{{count}} more line",

@@ -79,6 +79,8 @@ export function TestFace({
 			</Board>
 		);
 	}
+	// 下面的结果里已经逐条写了没过的用例：上面不再写一遍
+	if (n.names.length > 0) return null;
 	return (
 		<Board p={p} className="fx-test">
 			<Clip kind="in">
@@ -93,12 +95,6 @@ export function TestFace({
 						</dl>
 					</>
 				)}
-				{names.map((x) => (
-					<span key={x.name}>
-						{x.name}
-						{x.file && <em>{x.file}</em>}
-					</span>
-				))}
 				{why.map((l) => (
 					<span key={l}>{l}</span>
 				))}

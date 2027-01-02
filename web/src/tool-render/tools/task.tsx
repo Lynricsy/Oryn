@@ -445,7 +445,7 @@ function SubagentRow({
 							task?.isolated && t("toolRender.task.isolated"),
 						]}
 					/>
-					{task && <TaskBody task={task} />}
+					{task && <TaskBody task={task} title={label} />}
 					{children}
 				</>
 			)}
@@ -702,13 +702,23 @@ function Labeled({
 	);
 }
 
-/** 一个子 agent 的任务正文（或分步）与解空间。 */
-function TaskBody({ task }: { task: TaskItemView }): ReactNode {
+/** 一个子 agent 的任务正文（或分步）与解空间；正文和标题 `title` 是同一句时不再写。 */
+function TaskBody({
+	task,
+	title,
+}: {
+	task: TaskItemView;
+	title?: string | null;
+}): ReactNode {
 	const { t } = useTranslation();
-	if (!task.task && task.steps.length === 0 && !task.solutionSpace) return null;
+	const text =
+		title && task.task && normalizeWs(task.task) === normalizeWs(title)
+			? null
+			: task.task;
+	if (!text && task.steps.length === 0 && !task.solutionSpace) return null;
 	return (
 		<div className="tv-dispatch-body">
-			{task.task && <MarkdownBlock text={task.task} maxHeight={110} />}
+			{text && <MarkdownBlock text={text} maxHeight={110} />}
 			{task.steps.map((step, n) => (
 				<Labeled
 					key={n}
