@@ -21,6 +21,8 @@ import { formatDateTime } from "../../lib/format";
 import { installEditTracking, leaveThen } from "../../lib/leave-page";
 import type { ExtensionUiRequestOf } from "../../omp/types";
 import { realtime } from "../../realtime/socket";
+import { clearAskDrafts } from "../../state/ask-drafts";
+import { clearHeldAnswers } from "../../state/held-answers";
 import { notificationsStore } from "../../state/notifications";
 import { indexStore } from "../../state/stores";
 import { UiRequestCard } from "../thread/UiRequestCard";
@@ -78,6 +80,8 @@ let reads = 0;
 let resolved = false;
 /** Bot 卡（`GET assistant/attention`） */
 let waiting: Schemas["AttentionWaiting"][] = [];
+/** 服务端能暂存：记下存着的回答，按通知 id */
+let held: Map<string, Schemas["HeldAnswer"]> | null = null;
 /** 设了就让答题接口等它放行（慢网络） */
 let answerGate: Promise<void> | null = null;
 
@@ -136,6 +140,27 @@ beforeEach(() => {
 				);
 			return Response.json({ threadId: "x" });
 		}
+		const undone = /^\/api\/v1\/held-answers\/([^/]+)\/undo$/.exec(path);
+		const kept = undone?.[1] ? held?.get(undone[1]) : undefined;
+		if (kept)
+			return Response.json({ ...kept, state: "undone", remainingMs: 0 });
+		if (held && path === "/api/v1/held-answers" && r.method === "POST") {
+			const body = (await r.json()) as Schemas["HoldAnswerRequest"];
+			const id = body.notification?.id ?? "";
+			const answer: Schemas["HeldAnswer"] = {
+				id,
+				key: body.key,
+				threadId: id.replace("n-", ""),
+				requestId: id,
+				notificationId: id,
+				state: "held",
+				heldAt: NOW,
+				sendAt: NOW + 3000,
+				remainingMs: 3000,
+			};
+			held.set(id, answer);
+			return Response.json(answer);
+		}
 		if (path === "/api/v1/assistant/attention")
 			return Response.json({ waiting, running: {}, upcoming: [] });
 		if (path === "/api/v1/notifications/read") reads++;
@@ -153,6 +178,9 @@ afterEach(() => {
 	answeredStore.setState(new Set(), true);
 	waiting = [];
 	answerGate = null;
+	held = null;
+	clearHeldAnswers();
+	clearAskDrafts();
 	resolved = false;
 	indexStore.getState().setAll([], 0);
 	notificationsStore.setState({ items: [], unread: 0, toasts: [] });
@@ -268,6 +296,89 @@ describe("快答浮层", () => {
 		press("1");
 		await settle();
 		expect(answers).toEqual(["n-a"]);
+	});
+
+	it("服务端晚一步才认出是提问：原处从「打开对话」换成选项，焦点不丢；刚换上的不接点击", async () => {
+		const full = { ...input("n-a", "a", 20), readAt: undefined };
+		const { quickAnswer: _q, readAt: _r, ...bare } = full;
+		notificationsStore.setState({ items: [bare], loaded: true, unread: 1 });
+		mount();
+		act(() => openQuickAnswer());
+		const go = within(dialog()).getByRole("button", { name: /打开对话/ });
+		go.focus();
+		act(() =>
+			notificationsStore.getState().onNotification({
+				...bare,
+				quickAnswer: full.quickAnswer,
+			}),
+		);
+		expect(card()?.getAttribute("data-quick-card")).toBe("thread:a");
+		expect(option()).toBeVisible();
+		expect(dialog()).toHaveFocus();
+		// 本来要点「打开对话」的那一下、那一下回车
+		tap(option());
+		press("1");
+		await settle();
+		expect(answers).toEqual([]);
+		ripe();
+		press("1");
+		await waitFor(() => expect(answers).toEqual(["n-a"]));
+	});
+
+	it("同一条内容没变又来一次：写到一半的字、焦点都在", () => {
+		const n = input("n-a", "a", 20);
+		notificationsStore.setState({ items: [n], loaded: true });
+		mount();
+		act(() => openQuickAnswer());
+		fireEvent.click(screen.getByRole("button", { name: "说别的" }));
+		const box = within(dialog()).getByRole("textbox");
+		box.focus();
+		fireEvent.change(box, { target: { value: "写到一半" } });
+		act(() => notificationsStore.getState().onNotification({ ...n }));
+		expect(within(dialog()).getByRole("textbox")).toBe(box);
+		expect(box).toHaveFocus();
+		expect(box).toHaveValue("写到一半");
+	});
+
+	it("连答两件：外沿那条是刚答的；撤回它就回到那件，再前一件还来得及就轮到它", async () => {
+		held = new Map();
+		indexStore.getState().setAll([th("a", 20), th("b", 9), th("c", 5)], 1);
+		notificationsStore.setState({
+			items: [
+				input("n-c", "c", 5),
+				input("n-b", "b", 9),
+				input("n-a", "a", 20),
+			],
+			loaded: true,
+		});
+		// 时间停住：三秒不会在用例跑到一半时过完
+		vi.spyOn(Date, "now").mockReturnValue(NOW);
+		mount();
+		act(() => openQuickAnswer());
+		const prev = () => document.querySelector("[data-quick-prev]");
+		const undo = () =>
+			fireEvent.click(within(dialog()).getByRole("button", { name: /撤回/ }));
+		press("1");
+		await shows("thread:b");
+		expect(prev()).toHaveTextContent("你选了：本机");
+		press("2");
+		await shows("thread:c");
+		expect(prev()).toHaveTextContent("你选了：服务器");
+
+		undo();
+		await shows("thread:b");
+		expect(prev()).toHaveTextContent("你选了：本机");
+		expect(dialog()).toHaveTextContent("第 2 ");
+		// 连点的第二下不会把再前一件也撤回来
+		undo();
+		await ripe();
+		expect(dialog()).toHaveTextContent("第 2 ");
+		undo();
+		await shows("thread:a");
+		expect(prev()).toBeNull();
+		expect(dialog()).toHaveTextContent("第 1 ");
+		// 没有一件走了直接作答
+		expect(answers).toEqual([]);
 	});
 
 	it("同一线程来了新的审批：不顶掉正在看的那张，答的是原来那条", async () => {

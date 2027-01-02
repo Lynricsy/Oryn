@@ -228,3 +228,75 @@ test("横过来：点左列的分区只是看，不弹键盘；点「＋」才�
 	await column.locator(".ps-new").click();
 	await expect(box).toBeFocused();
 });
+
+for (const lang of ["zh-CN", "en"])
+	test(`「N 件等你」那行再窄也不贴着「收件箱」：放不下的头像不画半个，字不换行（${lang}）`, async ({
+		page,
+	}) => {
+		await page.addInitScript((language) => {
+			localStorage.setItem("oryn.language", language);
+			localStorage.setItem("oryn.debug", "1");
+			let mock: { languageSettings: unknown } | undefined;
+			Object.defineProperty(window, "__orynMock", {
+				get: () => mock,
+				set: (m) => {
+					m.languageSettings = { language };
+					mock = m;
+				},
+			});
+		}, lang);
+		for (const [width, height] of [
+			[320, 640],
+			[952, 440],
+			[700, 360],
+		] as const) {
+			await page.setViewportSize({ width, height });
+			await page.goto(`/t/${THREAD}`);
+			await page.getByTestId("transcript").waitFor();
+			const toggle = page.locator("main [data-sidebar-toggle]:visible").first();
+			if (await toggle.count()) await toggle.click();
+			const row = page.locator("[data-active] .ps-inbox");
+			await expect(row).toBeInViewport();
+			await expect(row).toContainText(lang === "en" ? "waiting" : "件等你");
+			// 量的是版式：件数和头像直接改成要看的几种
+			const seen = await row.evaluate((el) => {
+				const text = el.querySelector("b") as HTMLElement;
+				const stack = el.querySelector(".ps-stack") as HTMLElement;
+				const box = el.querySelector("a > span") as HTMLElement;
+				const word = text.textContent ?? "";
+				const all = [...stack.children];
+				return [3, 2, 1].flatMap((faces) => {
+					stack.replaceChildren(...all.slice(0, faces));
+					return ["1", "12", "123", "999+"].map((n) => {
+						text.textContent = word.replace(/^\d+/, n);
+						const at = text.getBoundingClientRect();
+						const top = stack.getBoundingClientRect().top;
+						const kept = [...stack.children]
+							.map((c) => c.getBoundingClientRect())
+							.filter((r) => r.top < top + 20);
+						return {
+							faces,
+							text: text.textContent,
+							kept: kept.length,
+							beside: at.left - Math.max(...kept.map((r) => r.right)),
+							gap: box.getBoundingClientRect().left - at.right,
+							cut: text.scrollWidth - text.clientWidth,
+							high: at.height,
+						};
+					});
+				});
+			});
+			for (const one of seen) {
+				const at = `${width} ${JSON.stringify(one)}`;
+				expect(one.gap, at).toBeGreaterThanOrEqual(12);
+				expect(one.kept, at).toBeGreaterThanOrEqual(1);
+				expect(one.beside, at).toBeGreaterThanOrEqual(7.9);
+				expect(one.beside, at).toBeLessThan(27);
+				expect(one.high, at).toBeLessThan(30);
+				// 最窄的横屏放不下 999+，只有它截
+				if (width > 700 || !one.text?.startsWith("999+"))
+					expect(one.cut, at).toBeLessThanOrEqual(0);
+			}
+			if (width < 400) expect(seen[1]?.kept, `${width}`).toBe(3);
+		}
+	});

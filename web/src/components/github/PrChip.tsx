@@ -19,7 +19,7 @@ import { PullDetailDialog } from "./PullDetailDialog";
 
 type ThreadPull = Schemas["ThreadPull"];
 
-/** 与 `ScheduleChip` 的胶囊同一串类名（项目主页的状态胶囊也用）。 */
+/** 与 `ScheduleChip` 的胶囊同一串类名。 */
 export const CHIP =
 	"inline-flex h-[26px] shrink-0 items-center gap-1.5 rounded-full border px-2 font-medium text-xs transition-colors duration-150";
 

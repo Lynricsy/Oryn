@@ -30,6 +30,7 @@ import {
 	useMarkSeen,
 	useRowActs,
 } from "../components/attention/DoneList";
+import { HeldElsewhere } from "../components/attention/Held";
 import { UpcomingList } from "../components/attention/UpcomingList";
 import { useBlocks } from "../components/attention/use-blocks";
 import { useWaitingQueue } from "../components/attention/waiting-queue";
@@ -187,6 +188,8 @@ export function InboxPage(): ReactNode {
 	const attention = useAttention();
 	const queue = useWaitingQueue();
 	const asks = useAskItems(queue);
+	// 没送出去的，别的设备上答的、刷新前答的：不知道问的什么，单独列
+	const unsent = asks.unsent.filter((h) => !h.mine);
 	const questionList = useOwnerQuestionsQuery();
 	const upcoming = attention.data?.upcoming;
 	const diskLow = attention.data?.diskLow;
@@ -375,8 +378,14 @@ export function InboxPage(): ReactNode {
 	};
 	// 等主人的：工作线程、Bot、协调者和换配置的申请写成同一种卡，按等了多久排，两种分组下都在最前
 	const askSection = () =>
-		asks.items.length > 0 && (only === null || only === "you") ? (
+		asks.items.length + unsent.length > 0 &&
+		(only === null || only === "you") ? (
 			<section data-inbox-section="you" aria-label={t("inbox.sections.you")}>
+				{unsent.map((h) => (
+					<div key={h.answer.id} className="pb-2.5">
+						<HeldElsewhere held={h} />
+					</div>
+				))}
 				<AskList
 					list={asks}
 					now={now}
@@ -493,6 +502,8 @@ export function InboxPage(): ReactNode {
 			<div
 				data-inbox-scroll=""
 				className={`min-h-0 flex-1 overflow-y-auto ${PAGE_PAD}`}
+				// 就地写字时键盘盖住下半截：内容和停在底边的「撤回」都让出来
+				style={{ paddingBottom: "max(var(--safe-bottom), var(--kb-inset))" }}
 			>
 				<PageTop>{groupControl}</PageTop>
 				{(attention.error || questionList.error) && (
@@ -502,7 +513,7 @@ export function InboxPage(): ReactNode {
 					</div>
 				)}
 				{diskNotice && <div className={`${PAGE_LIST} mb-6`}>{diskNotice}</div>}
-				{live.length === 0 && asks.items.length === 0 ? (
+				{live.length === 0 && asks.items.length + unsent.length === 0 ? (
 					<>
 						{/* 两份清单都读到了才能说「空」 */}
 						{attention.data && questionList.data ? (

@@ -264,7 +264,7 @@ export function FindBar({
 				e.key !== "Escape" ||
 				isImeKeyEvent(e) ||
 				el?.closest("input, textarea, select, [contenteditable]") ||
-				document.querySelector(":popover-open, [role=dialog]") ||
+				document.querySelector("[data-floating], [role=dialog]") ||
 				uiStore.getState().dialog ||
 				paneRef.current?.inert
 			)
