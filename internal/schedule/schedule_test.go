@@ -667,20 +667,43 @@ func TestThreadOverlapSkips(t *testing.T) {
 }
 
 func TestBrokenArchivePausesSchedule(t *testing.T) {
-	f := newFixture(t)
-	s := f.putThread(f.thread(), Input{Name: "nightly", Kind: KindEvery, Every: "1m", Prompt: "p"})
-	f.th.deliverErr = &threads.Error{Code: "workspace_archive_corrupt", Message: "cannot restore; do not retry"}
-	f.advanceTick(time.Minute)
-	f.advanceTick(time.Minute)
-	runs := f.runs(s.ID)
-	require.Len(t, runs, 1)
-	require.Equal(t, runFailed, runs[0].Status)
-	require.NotNil(t, runs[0].Error)
-	assert.Contains(t, *runs[0].Error, "workspace_archive_corrupt")
-	sc := f.sched(s.ID)
-	assert.False(t, sc.Enabled)
-	assert.EqualValues(t, 1, sc.Failures)
-	assert.Equal(t, new("failures"), sc.PausedReason)
+	for _, tc := range []struct {
+		lang, name string
+		once       bool
+		body       string
+	}{
+		{"zh-CN", "每日巡检", false, "定时「每日巡检」没有送达：工作区的存档坏了，恢复不了。这条定时已暂停。"},
+		{"en", "Daily check", false, `Schedule "Daily check" was not delivered because the workspace archive is damaged and cannot be restored. The schedule has been paused.`},
+		{"zh-CN", "巡检", true, "定时「巡检」没有送达：工作区的存档坏了，恢复不了。"},
+		{"en", "Check", true, `Schedule "Check" was not delivered because the workspace archive is damaged and cannot be restored.`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			require.NoError(t, f.st.Q.CreateOwner(f.ctx, db.CreateOwnerParams{DisplayName: "o", UserHandle: []byte("h"), CreatedAt: 1}))
+			_, err := f.st.Q.SetOwnerLanguage(f.ctx, tc.lang)
+			require.NoError(t, err)
+			in := Input{Name: tc.name, Kind: KindEvery, Every: "1m", Prompt: "p"}
+			wantReason := pausedFailures
+			if tc.once {
+				in.Kind, in.Every, in.At = KindOnce, "", new(f.clock.Now().Add(time.Minute).UnixMilli())
+				wantReason = pausedDone
+			}
+			th := f.thread()
+			s := f.putThread(th, in)
+			f.th.deliverErr = &threads.Error{Code: "workspace_archive_corrupt", Message: "cannot restore; do not retry"}
+			f.advanceTick(time.Minute)
+			f.advanceTick(time.Minute)
+			runs := f.runs(s.ID)
+			require.Len(t, runs, 1)
+			require.Equal(t, runFailed, runs[0].Status)
+			assert.Equal(t, new("workspace_archive_corrupt"), runs[0].Error)
+			sc := f.sched(s.ID)
+			assert.False(t, sc.Enabled)
+			assert.EqualValues(t, 1, sc.Failures)
+			assert.Equal(t, &wantReason, sc.PausedReason)
+			assert.Equal(t, []post{{threadID: th, body: tc.body}}, f.n.Posts())
+		})
+	}
 }
 
 func TestFailuresAutoPauseAndNotify(t *testing.T) {

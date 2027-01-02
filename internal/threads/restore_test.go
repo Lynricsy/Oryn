@@ -605,6 +605,32 @@ func (w *wsEnv) restoreFailed(thread, archiveID string, op db.SwapOp, code strin
 	assert.True(w.t, w.held(thread), "暂持的消息留在 startup_frames")
 }
 
+type windowArchives struct {
+	threads.WorkspaceArchives
+	err error
+}
+
+func (a windowArchives) Get(context.Context, string) (db.WorkspaceArchive, error) {
+	return db.WorkspaceArchive{State: "writing"}, a.err
+}
+
+func TestRestoreDeleteWindowKeepsUnconfirmedMessages(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+	}{{"查询失败", errors.New("read failed")}, {"还没就绪", nil}} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newWSEnv(t)
+			w.wsa = windowArchives{w.wa, tc.err}
+			w.restart()
+			id := w.newThread("")
+			w.deleteWindow(w.orbOf(id), id)
+			w.prompt(id, "暂存这句")
+			assert.True(t, w.held(id))
+		})
+	}
+}
+
 func TestBrokenArchiveRejectsBeforeRestore(t *testing.T) {
 	w := newWSEnv(t)
 	id := w.newThread("")

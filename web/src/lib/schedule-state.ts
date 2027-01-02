@@ -65,6 +65,21 @@ export function scheduleState(
 	return last === "skipped" ? "skipped" : "ok";
 }
 
+/** 存档损坏和连续失败都计入 failures，但前者第一次就暂停。 */
+export function archivePaused(s: Schedule): boolean {
+	return (
+		s.pausedReason === "failures" &&
+		s.lastRun?.error === "workspace_archive_corrupt"
+	);
+}
+
+export function pauseLabel(s: Schedule, t: TFunction): string {
+	if (archivePaused(s)) return t("schedule.archivePaused");
+	return s.pausedReason
+		? t(`schedule.pausedReason.${s.pausedReason}`)
+		: t("schedule.paused");
+}
+
 /** 要主人动手的：失败了，或停下来等他回答（说不准时也算，免得漏掉）。 */
 export function needsOwner(state: ScheduleState): boolean {
 	return state === "failed" || state === "need" || state === "open";
@@ -160,6 +175,7 @@ const REASONS = new Map<string, string>(
 			"thread_archived",
 			"thread_deleted",
 			"thread_error",
+			"workspace_archive_corrupt",
 		] as const
 	).map((c) => [c, `automation.reason.${c}`]),
 );

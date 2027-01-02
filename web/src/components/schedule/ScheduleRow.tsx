@@ -18,6 +18,7 @@ import {
 import { confirmAction } from "../../lib/confirm";
 import { formatRelative } from "../../lib/format";
 import { describeSchedule, gateCommandSummary } from "../../lib/schedule";
+import { pauseLabel } from "../../lib/schedule-state";
 import { parseTitleCard } from "../../lib/title";
 import { useIndex } from "../../state/stores";
 import { BotTag } from "../assistant/bot-options";
@@ -181,9 +182,7 @@ export function ScheduleRow({
 						<span>
 							{s.nextRunAt !== undefined
 								? t("automation.nextRun", { when: formatRelative(s.nextRunAt) })
-								: s.pausedReason
-									? t(`schedule.pausedReason.${s.pausedReason}`)
-									: t("schedule.paused")}
+								: pauseLabel(s, t)}
 						</span>
 					)}
 					{s.webhook && (

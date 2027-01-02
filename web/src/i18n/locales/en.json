@@ -10307,6 +10307,7 @@
 			"agent_exited": "Agent quit midway",
 			"deliver_timeout": "Message never reached the thread",
 			"environment_missing": "The thread's environment is gone",
+			"workspace_archive_corrupt": "The workspace archive is damaged and cannot be restored.",
 			"gate": "Gate said no need",
 			"github_agent_required": "GitHub Agent account not connected",
 			"interrupted": "Cut off by a server restart",
@@ -10498,6 +10499,7 @@
 		"pausedArchived": "The thread is archived, so this schedule is paused.",
 		"pausedBotArchived": "Its bot is archived, so this schedule is paused; it resumes when the bot is unarchived.",
 		"pausedOutOfScope": "The Space coordinator set this schedule. Its thread left that Space and its project, so it was paused and will not resume on its own. You can resume or delete it at any time; once the thread is back, the coordinator can resume it too. If you resume it before then, it becomes your own schedule.",
+		"archivePaused": "Archive damaged, schedule paused",
 		"autoPaused": "Paused after repeated failures",
 		"autoPausedHint": "{{n}} failures in a row. Check the errors in recent runs, then turn it back on.",
 		"pausedReason": {

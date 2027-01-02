@@ -2287,7 +2287,7 @@ Docker 与 Firecracker 的 orb 一直用建它时镜像里的 orbd，唤醒不�
 |助手的线程文件工具（`coord/filetools.go` 的 `fileTarget`）、ctl `thread.pull`（`onThreadPull`）|不触发恢复：`workspace_saved`（「工作区已保存，给线程发消息即可恢复」）；没有归档仍是 `no_orb`|
 |`POST /api/v1/threads/{id}/workspace/restore`|启动或加入恢复，返回那一次搬迁|
 
-存档清单无法解码时，发消息、唤醒和手动恢复在受理前返回 `workspace_archive_corrupt`（HTTP 409），不建环境、不改存档。刚写的消息留在输入框，对话仍可读。自动投递不重试：周期定时记失败并暂停，GitHub 回流结束该批投递并通知主人。
+存档清单无法解码时，发消息、唤醒和手动恢复在受理前返回 `workspace_archive_corrupt`（HTTP 409），不建环境、不改存档。刚写的消息留在输入框，对话仍可读。定时的 `ScheduleRun.error` 记这个码，周期定时立即暂停（`pausedReason = failures`），一次性定时仍为 `done`。GitHub 回流结束该批投递，同一线程只通知一次（控制面重启后可再通知）。
 
 其他恢复启动失败只记日志：消息已持久化，下一条消息或重试接口会再启动。归档不是 `ready`（已过期、被释放）或已没有线程挂在上面 → `no_orb`。
 
