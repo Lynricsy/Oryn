@@ -27,7 +27,7 @@ describe("MCP 卡片", () => {
 				defaultOpen
 			/>,
 		);
-		expect(container.querySelector(".tv-meta")).toHaveTextContent(
+		expect(container.querySelector(".sp-read")).toHaveTextContent(
 			"Scanning (3/10)",
 		);
 		const bars = container.querySelectorAll('[role="progressbar"]');
@@ -50,7 +50,7 @@ describe("MCP 卡片", () => {
 			/>,
 		);
 		expect(container.querySelector(".tv-mcp-bar--indet")).not.toBeNull();
-		expect(container.querySelector(".tv-meta")).toHaveTextContent("7");
+		expect(container.querySelector(".sp-read")).toHaveTextContent("7");
 	});
 
 	it("结束：JSON 数组给项数与可折叠树；非 JSON 文本按 Markdown；出错与空结果", () => {
@@ -62,7 +62,7 @@ describe("MCP 卡片", () => {
 				defaultOpen
 			/>,
 		);
-		expect(json.container.querySelector(".tv-meta")).toHaveTextContent("2 项");
+		expect(json.container.querySelector(".sp-read")).toHaveTextContent("2 项");
 		expect(json.container.querySelector(".tv-json")).not.toBeNull();
 		json.unmount();
 

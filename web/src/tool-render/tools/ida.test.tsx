@@ -65,15 +65,15 @@ describe("ida 渲染器", () => {
 
 	it("exec 折叠行：动作 + 代码首个非空行 + db；读数为输出行数，不展开正文", () => {
 		const { container } = card(EXEC_ARGS, { text: EXEC_TEXT, db: "server" });
-		expect(part(container, ".tv-name")?.textContent).toBe("xd://ida");
-		const sum = part(container, ".tv-sum");
+		expect(part(container, ".sp-head")?.getAttribute("title")).toBe("xd://ida");
+		const sum = part(container, ".sp-obj");
 		expect(sum?.textContent).toContain("exec");
 		expect(sum?.textContent).toContain("for ea, n in functions('crypt|aes'):");
 		expect(sum?.textContent).not.toContain("print(hex(ea), n)");
 		expect(sum?.querySelector(".tv-path")?.textContent).toBe(
 			"~/work/bin/server",
 		);
-		expect(part(container, ".tv-meta")?.textContent).toBe("2 行");
+		expect(part(container, ".sp-read")?.textContent).toBe("2 行");
 		expect(part(container, ".tv-body")).toBeNull();
 	});
 
@@ -110,7 +110,7 @@ describe("ida 渲染器", () => {
 			open: true,
 		});
 		expect(part(container, ".tv-card")?.className).toContain("tv-card--error");
-		expect(part(container, ".tv-meta .tv-meta-err")?.textContent).toBe(
+		expect(part(container, ".sp-read .tv-meta-err")?.textContent).toBe(
 			"NameError",
 		);
 		const err = part(container, ".tv-body .tv-pre--error");
@@ -131,7 +131,7 @@ describe("ida 渲染器", () => {
 			isError: true,
 			open: true,
 		});
-		expect(part(container, ".tv-meta")?.textContent).toBe("KeyboardInterrupt");
+		expect(part(container, ".sp-num")?.textContent).toBe("KeyboardInterrupt");
 		expect(part(container, ".tv-body .tv-pre--error")?.textContent).toBe(
 			"KeyboardInterrupt: interrupted (timeout or cancel)",
 		);
@@ -142,7 +142,7 @@ describe("ida 渲染器", () => {
 			text: "(no output)",
 			open: true,
 		});
-		expect(part(container, ".tv-meta")?.textContent).toBe("");
+		expect(part(container, ".sp-num:not(:empty)")).toBeNull();
 		expect(part(container, ".tv-body")?.textContent).toContain("无输出");
 		expect(part(container, ".tv-body")?.textContent).not.toContain(
 			"(no output)",
@@ -160,11 +160,11 @@ describe("ida 渲染器", () => {
 			{ running: true, open: true },
 		);
 		expect(screen.getByRole("status")).toBeInTheDocument();
-		const sum = part(container, ".tv-sum")?.textContent ?? "";
+		const sum = part(container, ".sp-obj")?.textContent ?? "";
 		expect(sum).toContain("rename");
 		expect(sum).toContain("sub_401000");
 		expect(sum).toContain("→ parse_header");
-		expect(part(container, ".tv-meta")?.textContent).toBe("");
+		expect(part(container, ".sp-num:not(:empty)")).toBeNull();
 		const kv = part(container, ".tv-body .tv-kv")?.textContent ?? "";
 		expect(kv).toContain("target");
 		expect(kv).toContain("sub_401000");
@@ -180,7 +180,7 @@ describe("ida 渲染器", () => {
 				open: true,
 			},
 		);
-		expect(part(container, ".tv-meta")?.textContent).toBe("0x401000");
+		expect(part(container, ".sp-read")?.textContent).toBe("0x401000");
 		const body = part(container, ".tv-body")?.textContent ?? "";
 		expect(body).toContain("原名");
 		expect(body).not.toContain("Renamed");
@@ -195,7 +195,7 @@ describe("ida 渲染器", () => {
 				open: true,
 			},
 		);
-		expect(part(container, ".tv-meta")?.textContent).toBe("0x401000");
+		expect(part(container, ".sp-read")?.textContent).toBe("0x401000");
 		const decls = [...container.querySelectorAll(".tv-body .tv-out")].find(
 			(el) => el.querySelector(".tv-out-title")?.textContent === "decl",
 		);
@@ -217,7 +217,7 @@ describe("ida 渲染器", () => {
 				open: true,
 			},
 		);
-		expect(part(container, ".tv-meta")?.textContent).toBe("2 个库");
+		expect(part(container, ".sp-read")?.textContent).toBe("2 个库");
 		const rows = [...container.querySelectorAll(".tv-body .tv-ida-db")];
 		expect(rows).toHaveLength(2);
 		expect(rows[0]?.querySelector(".tv-ida-module")?.textContent).toBe(
@@ -239,7 +239,7 @@ describe("ida 渲染器", () => {
 			{ action: "list" },
 			{ text: "No IDA databases open.", open: true },
 		);
-		expect(part(container, ".tv-meta")?.textContent).toBe("0 个库");
+		expect(part(container, ".sp-read")?.textContent).toBe("0 个库");
 		expect(part(container, ".tv-body .tv-ida-empty")?.textContent).toBe(
 			"没有打开的数据库",
 		);
@@ -262,7 +262,7 @@ describe("ida 渲染器", () => {
 				db: "server-1a2b",
 			},
 		);
-		expect(part(container, ".tv-meta .tv-meta-warn")?.textContent).toBe(
+		expect(part(container, ".sp-read .tv-meta-warn")?.textContent).toBe(
 			"已丢弃改动",
 		);
 	});
@@ -277,7 +277,7 @@ describe("ida 渲染器", () => {
 				open: true,
 			},
 		);
-		expect(part(container, ".tv-meta")?.textContent).toBe("");
+		expect(part(container, ".sp-num:not(:empty)")).toBeNull();
 		expect(part(container, ".tv-body .tv-pre--error")?.textContent).toBe(
 			"db not found: ./nope",
 		);

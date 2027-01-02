@@ -39,7 +39,7 @@ describe("browser 卡片", () => {
 		expect(input).toHaveTextContent("relay");
 		expect(input).toHaveTextContent("1280×800");
 		expect(input).toHaveTextContent('"wait_until": "load"');
-		expect(container.querySelector(".tv-meta")).toHaveTextContent("1280×800");
+		expect(container.querySelector(".sp-read")).toHaveTextContent("1280×800");
 		unmount();
 		render(
 			<ToolView
@@ -92,7 +92,7 @@ describe("browser 卡片", () => {
 		expect(container.querySelector(".tv-br-shots")).toHaveTextContent(
 			"/tmp/s.png",
 		);
-		expect(container.querySelector(".tv-meta")).toHaveTextContent("1 张截图");
+		expect(container.querySelector(".sp-read")).toHaveTextContent("1 张截图");
 	});
 
 	it("tabs：页面列表（标题、地址、标签页名），读数给页面数", () => {
@@ -114,7 +114,7 @@ describe("browser 卡片", () => {
 			/>,
 		);
 		expect(container.querySelectorAll(".tv-br-page")).toHaveLength(2);
-		expect(container.querySelector(".tv-meta")).toHaveTextContent("2 个页面");
+		expect(container.querySelector(".sp-read")).toHaveTextContent("2 个页面");
 		expect(screen.getByText("docs")).toBeInTheDocument();
 	});
 

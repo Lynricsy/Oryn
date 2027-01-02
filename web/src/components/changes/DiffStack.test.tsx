@@ -13,6 +13,7 @@ import { closeContextMenu } from "../../lib/context-menu/store";
 import { getComposerDraft } from "../../state/composer-drafts";
 import { ContextMenuHost } from "../ui/ContextMenu";
 import { type DiffGroup, DiffStack } from "./DiffStack";
+import { setDiffSplit } from "./diff-view";
 import type { GitFileChange, GitFileDiff } from "./git";
 
 const t = (k: string) => i18n.t(k as never) as unknown as string;
@@ -147,26 +148,35 @@ describe("连续审阅", () => {
 		expect(rows().querySelector("new, old")).toBeNull();
 	});
 
-	it("两个仓库里的同名文件：右键引用的是点中的那个仓库、那个文件的行", async () => {
-		const T = "T-diff-stack";
-		show(
-			[group("主仓库", [file("a.ts")]), group("oryn-core", [file("a.ts")])],
-			T,
-		);
-		await waitFor(() => expect(asked).toHaveLength(2));
-		const line = await waitFor(() => {
-			const el = rows().querySelector('[data-f="1"].tv-stack--add');
-			expect(el).not.toBeNull();
-			return el as HTMLElement;
-		});
-		fireEvent.contextMenu(line, { clientX: 5, clientY: 5 });
-		fireEvent.click(
-			await screen.findByRole("menuitem", { name: t("review.explainHere") }),
-		);
-		const text = getComposerDraft(T).insert?.text ?? "";
-		expect(text).toContain("oryn-core");
-		expect(text).toContain("a.ts");
-		expect(text).toContain('+const <new> = "a.ts";');
-		expect(text).toMatch(/@@ -\d+,0 \+8,1 @@/);
-	});
+	it.each([
+		["单栏", false],
+		["并排", true],
+	])(
+		"两个仓库里的同名文件（%s）：右键引用的是点中的那个仓库、那个文件的行",
+		async (_, split) => {
+			const T = `T-diff-stack-${split}`;
+			setDiffSplit(split);
+			show(
+				[group("主仓库", [file("a.ts")]), group("oryn-core", [file("a.ts")])],
+				T,
+			);
+			await waitFor(() => expect(asked).toHaveLength(2));
+			const line = await waitFor(() => {
+				const el = split
+					? rows().querySelector('[data-f="1"] [data-side="new"].tv-stack--add')
+					: rows().querySelector('[data-f="1"].tv-stack--add');
+				expect(el).not.toBeNull();
+				return el as HTMLElement;
+			});
+			fireEvent.contextMenu(line, { clientX: 5, clientY: 5 });
+			fireEvent.click(
+				await screen.findByRole("menuitem", { name: t("review.explainHere") }),
+			);
+			const text = getComposerDraft(T).insert?.text ?? "";
+			expect(text).toContain("oryn-core");
+			expect(text).toContain("a.ts");
+			expect(text).toContain('+const <new> = "a.ts";');
+			expect(text).toMatch(/@@ -\d+,0 \+8,1 @@/);
+		},
+	);
 });
