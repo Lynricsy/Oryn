@@ -22,6 +22,15 @@ async function notify(page: Page, id: string) {
 	);
 }
 
+/** 来一条不会自己收走的：只看放在哪儿，不和停留的 6 秒抢时间（慢机器上换一页就要五秒多）。 */
+async function stay(page: Page, id: string) {
+	await page.evaluate(async (url) => {
+		const { notificationsStore } = await import(/* @vite-ignore */ url);
+		notificationsStore.getState().holdToasts(true);
+	}, "/src/state/notifications.ts");
+	await notify(page, id);
+}
+
 async function quick(page: Page) {
 	await page.goto("/inbox");
 	await expect(
@@ -219,7 +228,7 @@ for (const [name, path, ready] of PAGES)
 				await page.setViewportSize({ width: 844, height: 390 });
 			await page.goto(path);
 			await expect(page.locator(ready).first()).toBeVisible();
-			await notify(page, "ntf_head");
+			await stay(page, "ntf_head");
 			await expect(toast(page)).toBeVisible();
 			await page.waitForTimeout(600);
 			const seen = await overHead(page);
@@ -236,7 +245,7 @@ test("手机横屏（Bot）：批准卡的「拒绝」「看全文」也不压",
 		page.getByRole("button", { name }).first(),
 	);
 	for (const key of keys) await expect(key).toBeVisible();
-	await notify(page, "ntf_gate");
+	await stay(page, "ntf_gate");
 	await expect(toast(page)).toBeVisible();
 	await page.waitForTimeout(600);
 	const end = await page
@@ -250,7 +259,7 @@ test("通知还露着时换到页头更高的页面，跟着往下让", async ({
 	test.skip(!test.info().project.use.hasTouch, "手机");
 	await page.goto("/inbox");
 	await expect(page.locator("[data-inbox-summary]")).toBeVisible();
-	await notify(page, "ntf_move");
+	await stay(page, "ntf_move");
 	await expect(toast(page)).toBeVisible();
 	await page.evaluate(() => {
 		history.pushState(null, "", "/assistant");
@@ -266,7 +275,7 @@ test("电脑上放在「页头下面」时也按真实的页头量", async ({ pa
 	for (const [, path, ready] of PAGES.slice(1)) {
 		await page.goto(path);
 		await expect(page.locator(ready).first()).toBeVisible();
-		await notify(page, "ntf_under");
+		await stay(page, "ntf_under");
 		await expect(toast(page)).toBeVisible();
 		await page.waitForTimeout(600);
 		const seen = await overHead(page, "under");
