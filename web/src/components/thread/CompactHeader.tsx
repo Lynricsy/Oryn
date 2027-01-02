@@ -530,9 +530,9 @@ function TitleMenu({
 			aria-label={t("titleMenu.label", { title: label })}
 			data-testid="title-menu"
 			onKeyDown={onKeyDown}
-			// 与标题胶囊等宽、挂在它正下方；最高到屏幕一半多一点，其余滚动。
+			// 与标题胶囊等宽、挂在它正下方；放不下时滚动。
 			// 开合只动位移与缩放、收起时直接隐藏：opacity < 1 会让菜单里的玻璃模糊被截断
-			className={`title-menu absolute inset-x-0 top-full z-10 mt-1.5 max-h-[min(30rem,calc(100dvh-8rem))] origin-top overflow-y-auto overscroll-contain rounded-[22px] p-1.5 transition-[scale,translate] duration-150 ease-[var(--ease)] ${shown ? "translate-y-0 scale-100" : "invisible -translate-y-1 scale-95"}`}
+			className={`title-menu absolute inset-x-0 top-full z-10 mt-1.5 flex max-h-[calc(100dvh-5.75rem-env(safe-area-inset-top))] origin-top flex-col gap-1.5 overflow-y-auto overscroll-contain rounded-[22px] p-1.5 transition-[scale,translate] duration-150 ease-[var(--ease)] ${shown ? "translate-y-0 scale-100" : "invisible -translate-y-1 scale-95"}`}
 		>
 			{page ? (
 				<>
@@ -545,15 +545,18 @@ function TitleMenu({
 						<Icon name="back" size={14} />
 						<span className="truncate">{page.label}</span>
 					</button>
-					<Rule />
-					{page.children?.map((item) => (
-						<MenuRow key={item.key} item={item} onChoose={choose} />
+					{blocks(page.children ?? []).map((group) => (
+						<div key={group[0]?.key} className="tm-block">
+							{group.map((item) => (
+								<MenuRow key={item.key} item={item} onChoose={choose} />
+							))}
+						</div>
 					))}
 				</>
 			) : (
 				<>
 					{quick.length > 0 && (
-						<div className="grid grid-cols-3 gap-0.5 pb-1">
+						<div className="grid grid-cols-3 gap-1.5">
 							{quick.map((item) => (
 								<button
 									key={item.key}
@@ -562,7 +565,7 @@ function TitleMenu({
 									data-menu-key={item.key}
 									disabled={item.disabled}
 									onClick={() => choose(item)}
-									className={`flex flex-col items-center gap-1 rounded-[14px] px-1 pt-2 pb-1.5 text-xs transition-colors duration-150 hover:bg-hover active:bg-active disabled:opacity-40 ${item.danger ? "text-err" : "text-fg"}`}
+									className={`tm-block flex min-h-16 flex-col items-center justify-center gap-1.5 px-1 font-medium text-xs transition-[scale] duration-150 active:scale-96 disabled:opacity-40 ${item.danger ? "text-err" : "text-fg"}`}
 								>
 									{item.icon && <Icon name={item.icon} size={18} />}
 									<span className="max-w-full truncate">{item.label}</span>
@@ -572,10 +575,7 @@ function TitleMenu({
 					)}
 					{status.length > 0 && (
 						// 当前状态自成一块浅底，与下面的「操作」分开扫读
-						<div
-							data-testid="title-menu-status"
-							className="my-1 rounded-[14px] bg-[color-mix(in_oklab,var(--text)_4%,transparent)]"
-						>
+						<div data-testid="title-menu-status" className="tm-block">
 							{status.map((item) => (
 								<MenuRow key={item.key} item={item} onChoose={choose} />
 							))}
@@ -583,9 +583,9 @@ function TitleMenu({
 					)}
 					{groups
 						.filter((g) => g.length > 0)
-						.map((group, i) => (
-							<div key={group[0]?.key}>
-								{(i > 0 || quick.length > 0 || status.length > 0) && <Rule />}
+						.flatMap(dangerApart)
+						.map((group) => (
+							<div key={group[0]?.key} className="tm-block">
 								{group.map((item) => (
 									<MenuRow key={item.key} item={item} onChoose={choose} />
 								))}
@@ -597,9 +597,22 @@ function TitleMenu({
 	);
 }
 
-function Rule(): ReactNode {
-	return <hr className="mx-2.5 my-1 border-[var(--glass-line)]" />;
+/** 子页按 `divider` 分块 */
+function blocks(items: readonly MenuItem[]): MenuItem[][] {
+	const out: MenuItem[][] = [];
+	for (const item of items) {
+		const last = out.at(-1);
+		if (last && !item.divider) last.push(item);
+		else out.push([item]);
+	}
+	return out;
 }
+
+/** 会删除的那一件单独占一块 */
+const dangerApart = (group: MenuItem[]): MenuItem[][] =>
+	[group.filter((x) => !x.danger), group.filter((x) => x.danger)].filter(
+		(g) => g.length > 0,
+	);
 
 function MenuRow({
 	item,
@@ -618,7 +631,7 @@ function MenuRow({
 			data-menu-key={item.key}
 			disabled={item.disabled}
 			onClick={() => onChoose(item)}
-			className={`flex min-h-10 w-full items-center gap-2.5 rounded-[12px] px-2.5 py-1.5 text-left text-sm transition-colors duration-150 hover:bg-hover active:bg-active disabled:opacity-40 ${item.danger ? "text-err" : "text-fg"}`}
+			className={`relative flex min-h-10 w-full items-center gap-3 px-3 py-1.5 text-left text-sm transition-colors duration-150 hover:bg-hover active:bg-active disabled:opacity-40 ${item.danger ? "font-medium text-err" : "text-fg"}`}
 		>
 			<span
 				aria-hidden
