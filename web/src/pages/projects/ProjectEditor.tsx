@@ -8,7 +8,7 @@
  */
 import { useQueryClient } from "@tanstack/react-query";
 import type { ParseKeys } from "i18next";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api, type Project, type Schemas, unwrap } from "../../api/client";
 import { qk, useBrowserProfiles, useProviders } from "../../api/queries";
@@ -501,7 +501,7 @@ export function ProjectEditor({
 	section,
 	project,
 	lastSetup,
-	inDialog = false,
+	frame,
 	onSaved,
 	onCancel,
 }: {
@@ -510,8 +510,8 @@ export function ProjectEditor({
 	project?: Project;
 	/** 「环境」分组的「仓库内脚本：有 / 无」 */
 	lastSetup?: SetupRun;
-	/** 放在对话框里：离开由对话框自己拦 */
-	inDialog?: boolean;
+	/** 放在对话框里：表单当正文、按钮当底栏，离开由对话框自己拦 */
+	frame?: (form: ReactNode, footer: ReactNode) => ReactNode;
 	onSaved: (project: Project) => void;
 	onCancel: () => void;
 }): ReactNode {
@@ -522,7 +522,7 @@ export function ProjectEditor({
 		FIELD_GROUPS,
 	);
 	const { value: f, set } = form;
-	useUnsaved(!inDialog && form.dirty);
+	useUnsaved(!frame && form.dirty);
 	const save = useAsync();
 	const mounted = useRef(false);
 	useEffect(() => {
@@ -542,10 +542,26 @@ export function ProjectEditor({
 		section !== "overview" ||
 		!f.gitAuthorName?.trim() === !f.gitAuthorEmail?.trim();
 	const nameOk = section === "environment" || !!f.name.trim();
-	return (
+	const formId = useId();
+	const submit = (
+		<Button
+			type="submit"
+			form={formId}
+			variant="primary"
+			busy={save.busy}
+			disabled={!nameOk || !gitPairOk || form.conflicts.length > 0}
+		>
+			{section === "create" ? t("common.create") : t("common.save")}
+		</Button>
+	);
+	const cancel = (
+		<Button onClick={() => leaveNow(onCancel)}>{t("common.cancel")}</Button>
+	);
+	const body = (
 		<form
+			id={formId}
 			className="grid gap-3 sm:grid-cols-2"
-			data-draft-kept={inDialog ? undefined : ""}
+			data-draft-kept={frame ? undefined : ""}
 			onSubmit={async (e) => {
 				e.preventDefault();
 				let saved: Project | undefined;
@@ -608,18 +624,22 @@ export function ProjectEditor({
 					</div>
 				)}
 			</fieldset>
-			<div className="flex gap-2 sm:col-span-2">
-				<Button
-					type="submit"
-					variant="primary"
-					busy={save.busy}
-					disabled={!nameOk || !gitPairOk || form.conflicts.length > 0}
-				>
-					{section === "create" ? t("common.create") : t("common.save")}
-				</Button>
-				<Button onClick={() => leaveNow(onCancel)}>{t("common.cancel")}</Button>
-			</div>
+			{!frame && (
+				<div className="flex gap-2 sm:col-span-2">
+					{submit}
+					{cancel}
+				</div>
+			)}
 			<ErrorText error={save.error} />
 		</form>
 	);
+	return frame
+		? frame(
+				body,
+				<>
+					{cancel}
+					{submit}
+				</>,
+			)
+		: body;
 }
