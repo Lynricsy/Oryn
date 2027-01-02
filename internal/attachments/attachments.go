@@ -348,6 +348,11 @@ func (s *Service) List(ctx context.Context, threadID string) ([]db.Attachment, e
 	return s.st.Q.ListUsableAttachments(ctx, threadID)
 }
 
+// InForks 列出线程自己的附件里，分叉出去的线程也在用的那些。
+func (s *Service) InForks(ctx context.Context, threadID string) ([]string, error) {
+	return s.st.Q.ListAttachmentsInForks(ctx, threadID)
+}
+
 // Delete 删除附件的行与文件；已绑定且所在 orb 可用时尽力删除 orb 内的投递副本（不唤醒）。
 func (s *Service) Delete(ctx context.Context, id string) error {
 	a, err := s.Get(ctx, id)

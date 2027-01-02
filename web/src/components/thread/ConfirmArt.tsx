@@ -19,6 +19,12 @@ import { FileTypeIcon } from "../ui/FileTypeIcon";
 import { Icon } from "../ui/icons";
 import { OrbBead } from "../ui/OrbBead";
 
+const useFiles = (threadId: string): Attachment[] | undefined =>
+	useQuery({
+		queryKey: ["attachments", threadId],
+		queryFn: () => listThreadAttachments(threadId),
+	}).data;
+
 /** 谁在做、标题、带着什么 */
 export function ThreadArt({ id }: { id: string }): ReactNode {
 	const { t } = useTranslation();
@@ -26,10 +32,7 @@ export function ThreadArt({ id }: { id: string }): ReactNode {
 	const orb = useIndex((s) =>
 		thread?.orbId ? s.orbs[thread.orbId] : undefined,
 	);
-	const files = useQuery({
-		queryKey: ["attachments", id],
-		queryFn: () => listThreadAttachments(id),
-	}).data;
+	const files = useFiles(id);
 	if (!thread) return null;
 	return (
 		<div className="flex items-center gap-3 rounded-lg bg-inset p-3">
@@ -58,6 +61,14 @@ export function ThreadArt({ id }: { id: string }): ReactNode {
 	);
 }
 
+/** 有分叉出去的线程还在用它的附件才说：那边的也会没 */
+function ForksLose({ id }: { id: string }): ReactNode {
+	const { t } = useTranslation();
+	return useFiles(id)?.some((a) => a.inForks) ? (
+		<span className="mt-2 block">{t("thread.deleteForksLose")}</span>
+	) : null;
+}
+
 /** 删线程前问一句：会没的、不动的都写清（服务端见 internal/threads 的 `deleteThread`）。 */
 export function confirmDeleteThread(
 	t: TFunction,
@@ -68,12 +79,17 @@ export function confirmDeleteThread(
 	return confirmAction({
 		title: t("thread.deleteConfirm", { title }),
 		art: { title: t("thread.deleteThis"), picture: <ThreadArt id={id} /> },
-		body: t(
-			orb?.kind === "runner"
-				? "thread.deleteConfirmBodyRunner"
-				: orb?.missing
-					? "thread.deleteConfirmBodyMissing"
-					: "thread.deleteConfirmBody",
+		body: (
+			<>
+				{t(
+					orb?.kind === "runner"
+						? "thread.deleteConfirmBodyRunner"
+						: orb?.missing
+							? "thread.deleteConfirmBodyMissing"
+							: "thread.deleteConfirmBody",
+				)}
+				<ForksLose id={id} />
+			</>
 		),
 		action: t("common.delete"),
 		danger: true,

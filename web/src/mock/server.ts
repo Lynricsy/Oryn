@@ -1931,6 +1931,7 @@ export class MockServer {
 				size,
 				sha256: "0".repeat(64),
 				createdAt: NOW - ago * 3_600_000,
+				...(i === 1 ? { inForks: true } : {}),
 			};
 			this.attachments.set(extra.id, { meta: extra, data: new Blob(["x"]) });
 		}
