@@ -1,7 +1,7 @@
 /**
  * 没推送的代码的留存（`GET threads/{id}/kept-code` 等）。
  * `localStorage["oryn.mock.keptCode"]`：缺省只有现在环境的一份；`back` 换过环境、全部放回；`choose` 有一个仓库要选；
- * `cleared` 同 `choose`，但冲突后来没了；`failed` 有一个没放回；`base` 依赖的提交取不到；其它值当作「还没存好」的原因（`unreachable`、`outdated`、`disk_full`、`failed_save`）。
+ * `cleared` 同 `choose`，但冲突后来没了；`failed` 有一个没放回；`base` 依赖的提交取不到；`list_failed` 删除确认的名单读不到；其它值当作「还没存好」的原因（`unreachable`、`outdated`、`disk_full`、`failed_save`）。
  */
 import type { Schemas } from "../api/client";
 
@@ -113,7 +113,7 @@ export class MockKeptCode {
 		this.data = {
 			enabled: true,
 			repos: repos ?? [{ ...main, current: true }],
-			...(scene && !repos
+			...(scene && scene !== "list_failed" && !repos
 				? {
 						pending: (scene === "failed_save"
 							? "failed"
@@ -129,6 +129,50 @@ export class MockKeptCode {
 		p: string,
 		body: () => Promise<unknown>,
 	): Promise<Response | null> {
+		if (/^projects\/[^/]+\/kept-code\/list$/.test(p)) {
+			const scene = localStorage.getItem("oryn.mock.keptCode");
+			if (scene === "list_failed")
+				return Response.json(
+					{ code: "internal", message: "list failed" },
+					{ status: 500 },
+				);
+			const ago = (min: number) => Date.now() - min * 60_000;
+			return Response.json({
+				items: this.load().repos.length
+					? [
+							{
+								id: "kpr_left",
+								path: "workspace/repo",
+								branch: "fix/reconnect",
+								commitCount: 5,
+								changeCount: 1,
+								savedAt: ago(6 * 24 * 60),
+								onlyCopy: true,
+								thread: {
+									id: "T-mock-left",
+									title: "重构 WebSocket 重连与 afterSeq 补齐",
+									agentRole: "reviewer",
+								},
+							},
+							{
+								id: "kpr_here",
+								path: "workspace/repo",
+								branch: "feat/login",
+								commitCount: 2,
+								changeCount: 2,
+								savedAt: ago(12),
+								onlyCopy: false,
+								thread: {
+									id: "T-mock",
+									title: "共用 orb 试另一种退避策略",
+									modelRole: "smol",
+								},
+							},
+						]
+					: [],
+				more: 0,
+			} satisfies Schemas["KeptCodeList"]);
+		}
 		if (/^projects\/[^/]+\/kept-code$/.test(p)) {
 			if (m === "DELETE") {
 				this.data = { enabled: true, repos: [] };
