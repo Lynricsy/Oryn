@@ -226,7 +226,7 @@ func (s *Service) threadAPI(ctx context.Context, t *db.GetThreadIndexRow) (apige
 	out := threadSummary((*db.ListThreadSummariesRow)(t), labels)
 	out.PortalURLTemplate = s.portalTemplate(t.ID)
 	out.Error = s.threadError(ctx, t.ID, t.State, t.OrbID, map[string]*apigen.ThreadError{})
-	if s.showRecovery(ctx) {
+	if t.State != StateWorking && s.showRecovery(ctx) {
 		if r, err := q.GetThreadRecovery(ctx, t.ID); err == nil {
 			out.Recovery = recoverySummary(r)
 		} else if !errors.Is(err, sql.ErrNoRows) {

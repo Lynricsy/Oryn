@@ -295,7 +295,9 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 	var billed []db.InsertUsageBillingParams
 	var bounds [4]resultBoundary
 	var latest *ParsedEntry
+	var newInput, answered bool
 	var checking *db.RegisterThreadRecoveryParams
+	var groupStopped []string
 	trackRecovery := s.cfg.RecoveryQuota != nil && main && resending == nil && t.kind == KindWork && !t.hidden && !t.main && t.archivedAt == nil
 	err := s.st.BatchTx(ctx, len(parsed), func(q *db.Queries) error {
 		if resending != nil {
@@ -412,6 +414,8 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 					next := orEmptyLeaf(pe.ActiveLeaf)
 					if !eqPtr(next, leaf) {
 						leafJumped = true
+						// 只看最后一次切换之后的新失败，批次边界不能改变是否登记。
+						latest, answered = nil, false
 						jumped = append(jumped, *next)
 					}
 					leaf = next
@@ -428,7 +432,11 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 			}
 			if isNew && (pe.Type == "message" || ownerSkill) {
 				if trackRecovery && !synthetic && !pe.OffBranch {
-					latest = pe
+					newInput = newInput || pe.TurnTS != nil || ownerSkill
+					answered = answered || pe.Assistant && !pe.failedAssistant
+					if pe.Assistant || pe.TurnTS != nil || ownerSkill {
+						latest = pe
+					}
 				}
 				ts := now
 				if pe.TS != nil {
@@ -473,20 +481,11 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 				}
 			}
 		}
-		// 只登记新写入主会话的最后一条失败。重发历史、切回旧分支或仅有辅助记账行都不能启动旧任务。
 		if trackRecovery && (latest != nil || leafJumped) {
-			var reg *db.RegisterThreadRecoveryParams
-			if !leafJumped && latest.failedAssistant {
-				reg = recoveryFailureParams(t, p.File, latest, now)
-			}
-			if reg == nil {
-				if err := q.ForgetThreadRecovery(ctx, t.id); err != nil {
-					return err
-				}
-			} else if n, err := q.RegisterThreadRecovery(ctx, *reg); err != nil {
+			var err error
+			checking, err = ingestRecovery(ctx, q, t, p.File, latest, leafJumped, newInput, answered, now, &groupStopped)
+			if err != nil {
 				return err
-			} else if n > 0 && reg.Phase == string(apigen.RecoveryChecking) {
-				checking = reg
 			}
 		}
 		if lastMsg != nil {
@@ -510,8 +509,21 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 	if s.afterIngestCommit != nil {
 		s.afterIngestCommit()
 	}
-	if checking != nil {
-		s.go_(func(ctx context.Context) { s.checkInitialRecovery(ctx, t, *checking) })
+	if len(groupStopped) > 0 {
+		s.go_(func(ctx context.Context) {
+			for _, id := range groupStopped {
+				s.publishParent(ctx, id)
+			}
+		})
+	}
+	if checking != nil && !recoveryBusy(t) {
+		s.go_(func(ctx context.Context) {
+			r := db.ThreadRecovery{ThreadID: t.id, ID: checking.ID, Revision: 1, File: checking.File, EntryID: checking.EntryID, Provider: checking.Provider, Model: checking.Model, Since: checking.Since}
+			w := recoveryWorker{s: s, now: s.now}
+			if err := w.checkInitialRecovery(ctx, t, r); err != nil && ctx.Err() == nil {
+				slog.Warn("核对首次额度失败", "thread", t.id, "err", err)
+			}
+		})
 	}
 	s.writeBilling(ctx, orbID, billed)
 

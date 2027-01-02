@@ -1184,13 +1184,19 @@ func (s *Service) recompute(ctx context.Context, t *thread) bool {
 // 「已 idle 却未记未读」的中间态。调用方持有 t.mu。
 func (s *Service) saveState(ctx context.Context, t *thread, at int64, unread bool) error {
 	p := db.SetThreadStateParams{State: t.state, StateChangedAt: at, ID: t.id}
-	if !unread && t.result.pending == nil {
+	finishRecovery := s.cfg.RecoveryQuota != nil && t.state == StateAwaitingInput
+	if !unread && t.result.pending == nil && !finishRecovery {
 		return s.st.Q.SetThreadState(ctx, p)
 	}
 	var changed bool
 	err := s.st.Tx(ctx, func(q *db.Queries) error {
 		if err := q.SetThreadState(ctx, p); err != nil {
 			return err
+		}
+		if finishRecovery {
+			if _, err := q.FinishAnsweredRecovery(ctx, t.id); err != nil {
+				return err
+			}
 		}
 		if unread {
 			if err := q.SetThreadUnread(ctx, db.SetThreadUnreadParams{Unread: t.unread, ID: t.id}); err != nil {
