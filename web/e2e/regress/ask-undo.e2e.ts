@@ -171,15 +171,17 @@ test("盖上去的那条不压到选项：选项的框要么完整，要么整�
 		// 卡片底露出来、出场动画放完再量：停在半截的另有用例
 		await card.evaluate((e) => e.scrollIntoView({ block: "end" }));
 		await ripe(page);
-		const cut = await card.evaluate((e) => {
-			const bar = e.querySelector("[data-ask-settled]");
-			const top = bar?.getBoundingClientRect().top ?? 0;
-			return [...e.querySelectorAll("[data-ask-option]")]
-				.filter((x) => getComputedStyle(x).visibility === "visible")
-				.map((x) => x.getBoundingClientRect().bottom - top)
-				.filter((over) => over > 0.5);
-		});
-		expect(cut).toEqual([]);
+		const cut = () =>
+			card.evaluate((e) => {
+				const bar = e.querySelector("[data-ask-settled]");
+				const top = bar?.getBoundingClientRect().top ?? 0;
+				return [...e.querySelectorAll("[data-ask-option]")]
+					.filter((x) => getComputedStyle(x).visibility === "visible")
+					.map((x) => x.getBoundingClientRect().bottom - top)
+					.filter((over) => over > 0.5);
+			});
+		// 滚动事件跟着下一次画面更新才发，慢机器上要多等几帧
+		await expect.poll(cut).toEqual([]);
 		expect(await card.evaluate((e) => e.offsetHeight)).toBe(tall);
 		await undo(card).click();
 		await expect(undo(card)).toHaveCount(0);
