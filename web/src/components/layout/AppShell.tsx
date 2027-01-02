@@ -83,6 +83,7 @@ import { useNativeSinkEngaged } from "../../lib/native-sink";
 import { usePresence } from "../../lib/presence";
 import { pushRegistration, registerServiceWorker } from "../../lib/push";
 import { useRail } from "../../lib/rail";
+import { restoreBoxes } from "../../lib/reload-place";
 import { THEME_EVENT } from "../../lib/theme-event";
 import { parseTitleCard } from "../../lib/title";
 import { useBreakpoint, useViewportSegments } from "../../lib/viewport";
@@ -105,6 +106,7 @@ import {
 } from "../../state/stores";
 import { dismissToast, showToast } from "../../state/toasts";
 import { uiStore, useSidebarShown, useUi } from "../../state/ui";
+import { watchWebBuild } from "../../state/web-build";
 import { ConsentDialog } from "../artifacts/ConsentDialog";
 import { QuickAnswerHost } from "../attention/QuickAnswerOverlay";
 import { AiDataConsentGate } from "../consent/AiDataConsentGate";
@@ -117,6 +119,7 @@ import { ActionError } from "../ui/ActionError";
 import { Button, Spinner } from "../ui/primitives";
 import { ToastLayer } from "../ui/ToastLayer";
 import { Toasts } from "../ui/Toasts";
+import { rowInView } from "./NewVersion";
 import { PhoneSidebar } from "./phone/PhoneSidebar";
 import { useLandColumns } from "./phone/use-land-columns";
 import { Rail } from "./Rail";
@@ -505,6 +508,20 @@ function Shell(): ReactNode {
 	useEffect(() => {
 		document.documentElement.dataset.conn = conn;
 	}, [conn]);
+
+	// 服务升级后，开着的旧网页要能知道
+	useEffect(() => {
+		if (!authenticated) return;
+		const offPlace = restoreBoxes();
+		const offBuild = watchWebBuild({
+			onReconnected: (cb) => realtime.onReconnected(cb),
+			rowInView,
+		});
+		return () => {
+			offPlace();
+			offBuild();
+		};
+	}, [authenticated]);
 
 	useEffect(() => {
 		if (!authenticated) return;

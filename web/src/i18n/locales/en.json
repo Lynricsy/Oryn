@@ -237,8 +237,14 @@
 		"downloadFailed": "Couldn't download {{name}}"
 	},
 	"newVersion": {
-		"title": "New version",
-		"reload": "Reload"
+		"title": "Oryn was updated",
+		"reload": "Reload",
+		"ask": "Reload now?",
+		"breaks": {
+			"upload": "Your attachment is still uploading. Reloading stops it.",
+			"unsaved": "Unsaved changes will be lost.",
+			"desktop": "You’re controlling the desktop. Reloading disconnects you for a few seconds."
+		}
 	},
 	"connection": {
 		"idle": "Not connected",

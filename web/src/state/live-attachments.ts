@@ -18,13 +18,15 @@ export interface LiveAttachments {
 
 const byDraft = new Map<string, LiveAttachments>();
 
-holdsOnUnload(() =>
+/** 有附件还没传完。 */
+export const uploading = (): boolean =>
 	[...byDraft.values()].some((l) =>
 		l.items
 			.getState()
 			.some((i) => i.status === "preparing" || i.status === "uploading"),
-	),
-);
+	);
+
+holdsOnUnload(uploading);
 
 export function newLiveAttachments(library: boolean): LiveAttachments {
 	return {

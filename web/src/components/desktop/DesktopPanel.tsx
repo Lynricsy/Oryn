@@ -82,6 +82,7 @@ import {
 	turnTo,
 	useLandscape,
 } from "../../lib/landscape";
+import { holdsDesktop } from "../../lib/reload-page";
 import { parseTitleCard } from "../../lib/title";
 import { useBreakpoint, useCoarsePointer } from "../../lib/viewport";
 import { answerUi, wakeThread } from "../../state/actions";
@@ -954,6 +955,11 @@ function DesktopView({
 	};
 
 	const shownStatus: DesktopStatus = want ? status : "closed";
+	// 接管着、画面也连着：刷新网页前先问一句
+	const drives = useRef(false);
+	drives.current =
+		control && ctl.state === "user" && shownStatus === "connected";
+	useEffect(() => holdsDesktop(() => drives.current), []);
 	const running = desktop.browser === "running";
 	// 有任务栏时，启动浏览器改由任务栏的 Chromium 图标负责
 	const hasDock = (desktop.apps?.length ?? 0) > 0;

@@ -43,6 +43,12 @@ import {
 	parseIrcCustomMessage,
 } from "../../lib/custom-messages";
 import { motionAllowed } from "../../lib/motion";
+import {
+	doneReading,
+	keepsReading,
+	type ReadingPlace,
+	readingPlace,
+} from "../../lib/reload-place";
 import { RowRevealedContext } from "../../lib/reveal-open";
 import {
 	type ModelSourceRecord,
@@ -2760,6 +2766,41 @@ export const Transcript = memo(function Transcript({
 		loadEarlier,
 		holdRow,
 	]);
+	// 主人点了刷新：回到刷新前顶上那一条，还没加载就先翻到；跟着最新的不用管
+	const [place, setPlace] = useState(() =>
+		readOnly ? null : readingPlace(threadId),
+	);
+	useLayoutEffect(() => {
+		if (!place || rows.length === 0 || !virtualizer.scrollRect?.height) return;
+		if (place.seq <= windowStart) {
+			if (!earlierFailed) {
+				if (!loadingEarlier) loadEarlier();
+				return;
+			}
+		}
+		doneReading(threadId);
+		setPlace(null);
+		const row = rows.findLast((r) => "seq" in r && r.seq <= place.seq);
+		if (row) holdRow(rowKeyOf(row), place.top, "view");
+	});
+	const readingAt = useRef<() => ReadingPlace | null>(() => null);
+	readingAt.current = () => {
+		const el = scrollRef.current;
+		if (!el || stick.current) return null;
+		const at = virtualizer.getVirtualItemForOffset(el.scrollTop + insetTop);
+		for (let i = at?.index ?? -1; i >= 0; i--) {
+			const row = rows[i];
+			const start = virtualizer.measurementsCache[i]?.start;
+			if (row && "seq" in row && start !== undefined)
+				return { seq: row.seq, top: start - el.scrollTop };
+		}
+		return null;
+	};
+	useEffect(
+		() =>
+			readOnly ? undefined : keepsReading(threadId, () => readingAt.current()),
+		[threadId, readOnly],
+	);
 	const seekTo = useCallback((turn: RailTurn) => {
 		// 点之前那一下滚动的余程不算「途中又滚了」
 		intentUntil.current = 0;

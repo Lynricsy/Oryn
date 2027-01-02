@@ -237,8 +237,14 @@
 		"downloadFailed": "{{name}} 下载失败"
 	},
 	"newVersion": {
-		"title": "有新版本",
-		"reload": "刷新"
+		"title": "Oryn 已更新",
+		"reload": "刷新",
+		"ask": "现在刷新？",
+		"breaks": {
+			"upload": "附件还没传完，刷新会中断上传。",
+			"unsaved": "没保存的内容会丢。",
+			"desktop": "你正在操作桌面，刷新时会断开几秒。"
+		}
 	},
 	"connection": {
 		"idle": "未连接",
