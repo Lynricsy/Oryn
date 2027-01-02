@@ -22,6 +22,7 @@ var statusFields = map[string]bool{
 
 	"id": false, "state": false, "spaceId": false, "unread": false, "parentId": false, "scheduleId": false, "updatedAt": false,
 	"schedule.enabled": false, "schedule.nextRunAt": false, "kind": false, "createdAt": false, "url": false,
+	"schedule.quotaWait.reason": false, "schedule.quotaWait.resumeAt": false, // 只返回控制面的固定原因码和 UTC 毫秒，不是外部文本
 	"detail.costUsd": false, "detail.toolErrors": false,
 	"detail.pulls.number": false, "detail.pulls.state": false, "detail.pulls.draft": false, "detail.pulls.checks": false,
 	"unconfirmedReport.report": false, "unconfirmedReport.sentAt": false, "unconfirmedReport.missing": false, // 控制面写下的编号、时刻与类别

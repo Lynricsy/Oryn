@@ -39,12 +39,29 @@ func retryStore(ctx context.Context, attempts int, fn func() error) error {
 // 只在状态事务里记边界。转录经另一条流到达，不能把此刻的 lastSeq 当成答复的结尾。
 type resultActivity struct {
 	recovered, extend, stopped bool
+	watchRecovery, failed      bool
 	assistant, expected        string
 	pending                    func(context.Context, *db.Queries, int64) (bool, error)
 }
 
 func (a *resultActivity) frame(h *frameHead, frame []byte) {
 	switch h.Type {
+	case "agent_end":
+		if (!a.watchRecovery && !a.recovered) || h.IsTerminal != nil && !*h.IsTerminal {
+			return
+		}
+		// 失败帧可能先于转录到达，紧跟的 idle、prompt_result(error) 都不能结算。
+		var end struct {
+			Messages []struct{ Role, StopReason string }
+		}
+		if json.Unmarshal(frame, &end) == nil {
+			for i := len(end.Messages) - 1; i >= 0; i-- {
+				if m := end.Messages[i]; m.Role == "assistant" {
+					a.failed = m.StopReason == "error"
+					break
+				}
+			}
+		}
 	case "message_start":
 		var m struct{ Message messageHead }
 		if json.Unmarshal(frame, &m) == nil && m.Message.Role == "assistant" {
@@ -58,7 +75,7 @@ func (a *resultActivity) frame(h *frameHead, frame []byte) {
 	}
 }
 
-func (a *resultActivity) transition(ev StateEvent, cursor int64) {
+func (a *resultActivity) transition(ev StateEvent, cursor int64, recovery bool) {
 	// 上一次写状态失败时先补做它的边界，再在同一个事务里推进到当前状态。
 	previous := a.pending
 	a.pending = nil
@@ -82,13 +99,8 @@ func (a *resultActivity) transition(ev StateEvent, cursor int64) {
 	}()
 	id := ev.ThreadID
 	switch {
-	case ev.State == StateError:
-		*a = resultActivity{}
-		a.pending = func(ctx context.Context, q *db.Queries, _ int64) (bool, error) {
-			n, err := q.DropThreadResult(ctx, id)
-			return n > 0, err
-		}
 	case ev.State == StateWorking:
+		a.watchRecovery, a.failed = recovery, false
 		if a.extend {
 			cursor = -1
 		}
@@ -101,9 +113,15 @@ func (a *resultActivity) transition(ev StateEvent, cursor int64) {
 			if resending {
 				return true, q.ForgetResultBoundary(ctx, id)
 			}
+			// 归档或整台环境停用可能已批量撤销等待。恢复本轮则仍有登记，不能另起活动。
+			if recovery && (ev.Prev == StateIdle || ev.Prev == StateError) {
+				if err := clearCanceledResult(ctx, q, id); err != nil {
+					return false, err
+				}
+			}
 			return false, q.BeginResultActivity(ctx, db.BeginResultActivityParams{ThreadID: id, Cursor: &cursor, Automated: ev.Auto})
 		}
-	case ev.Settled() || (ev.Prev == StateAwaitingInput && ev.State == StateIdle):
+	case ev.State == StateError || ev.Settled() || (ev.Prev == StateAwaitingInput && ev.State == StateIdle):
 		// 只剩确认卡时上次已经结算，active_from 为空，不再写一次。
 		p := db.EndResultActivityParams{ThreadID: id, Stopped: a.stopped}
 		if a.expected != "" {
@@ -112,8 +130,29 @@ func (a *resultActivity) transition(ev StateEvent, cursor int64) {
 		if a.recovered {
 			p.Recovering = 1
 		}
-		*a = resultActivity{}
+		failed := a.failed
+		*a = resultActivity{failed: failed}
 		a.pending = func(ctx context.Context, q *db.Queries, at int64) (bool, error) {
+			drop := ev.State == StateError
+			if recovery {
+				r, err := q.GetThreadRecovery(ctx, id)
+				switch {
+				case errors.Is(err, sql.ErrNoRows):
+					if failed {
+						return false, nil
+					}
+				case err != nil:
+					return false, err
+				case r.DueAt != nil:
+					return false, nil
+				default:
+					drop = true
+				}
+			}
+			if drop {
+				n, err := q.DropThreadResult(ctx, id)
+				return n > 0, err
+			}
 			if ev.Quiet {
 				return false, q.QuietResultActivity(ctx, id)
 			}
@@ -125,6 +164,14 @@ func (a *resultActivity) transition(ev StateEvent, cursor int64) {
 }
 
 func resetResultBranch(ctx context.Context, q *db.Queries, id string) error {
+	// 自动 retry 只撤掉失败消息，不是主人换分支。当前活动和上次成果都仍在原分支。
+	r, err := q.GetThreadRecovery(ctx, id)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if r.Phase == "resuming" && r.SentAt != nil {
+		return nil
+	}
 	if err := q.DeleteInactiveResult(ctx, id); err != nil {
 		return err
 	}
@@ -160,11 +207,66 @@ type resultDiff struct {
 	at           int64
 }
 
+func clearCanceledResult(ctx context.Context, q *db.Queries, id string) error {
+	bounds, err := q.ResultBounds(ctx, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil || bounds.ActiveFrom == nil {
+		return err
+	}
+	r, err := q.GetThreadRecovery(ctx, id)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && r.DueAt == nil {
+		return q.QuietResultActivity(ctx, id)
+	}
+	return err
+}
+
+// 撤销的是等待，不能抹掉上一次已发布的成果，也不能打断仍在工作的回合。
+func (t *thread) cancelWaitingResult(ctx context.Context, q *db.Queries) error {
+	if t.state == StateIdle || t.state == StateError || t.cardsOnlyLocked() {
+		return q.QuietResultActivity(ctx, t.id)
+	}
+	return nil
+}
+
+func (s *Service) cancelRecoveryLocked(ctx context.Context, t *thread, q *db.Queries, stopped bool) error {
+	cancel := func(q *db.Queries) error {
+		reason := "owner_took_over"
+		if stopped {
+			reason = "owner_stopped"
+		}
+		n, err := q.MarkRecoveryHistory(ctx, db.MarkRecoveryHistoryParams{ThreadID: t.id, Reason: reason})
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return q.ForgetThreadRecovery(ctx, t.id)
+		}
+		return t.cancelWaitingResult(ctx, q)
+	}
+	// 暂持命令已有自己的受理事务，直接下发的命令则在这里开事务。
+	if q == s.st.Q {
+		return s.st.Tx(ctx, cancel)
+	}
+	return cancel(q)
+}
+
+// 核对额度后可能直接停下，没有第二次线程状态变化。只删除同一活动尚未结算的失败。
+const stoppedResult = `r.active_from IS NOT NULL AND EXISTS (
+ SELECT 1 FROM thread_recoveries h JOIN threads t ON t.id=h.thread_id
+ WHERE h.thread_id=r.thread_id AND h.phase='stopped' AND h.reason NOT IN ('owner_stopped','owner_took_over','disabled') AND t.state IN ('idle','error'))`
+
 // StartResults 在开放客户端连接前调用。重启时只补上次事务已登记的收尾，不用旧转录猜测换叶、出错或静默的活动。
 func (s *Service) StartResults(ctx context.Context, excerpt func(string) string, sample resultSampler, changed func(string), backTag string) error {
 	w := &resultWorker{s: s, excerpt: excerpt, sample: sample, changed: changed, backTag: backTag, jobs: make(map[string]resultJob), waiting: make(map[string]chan struct{}), running: make(map[string]context.CancelFunc), wake: make(chan struct{}, 2), diffs: make(chan resultDiff, 128)}
 	w.advisors = make(map[string]time.Time)
 	w.cancelRead = make(map[string]context.CancelFunc)
+	if s.RecoveryEnabled() {
+		if _, err := s.st.DB.ExecContext(ctx, `DELETE FROM thread_results AS r WHERE `+stoppedResult); err != nil {
+			return err
+		}
+	}
 	if _, err := s.st.DB.ExecContext(ctx, `UPDATE thread_results SET changes_state='none' WHERE changes_state='pending'`); err != nil {
 		return err
 	}
@@ -196,6 +298,9 @@ func (w *resultWorker) InputRequested(InputEvent)    {}
 func (w *resultWorker) InputResolved(string, string) {}
 func (w *resultWorker) Seen(string)                  {}
 func (w *resultWorker) TurnEnded(TurnEvent)          {}
+func (w *resultWorker) RecoveryChanged(id string) {
+	w.enqueue(id, resultJob{})
+}
 func (w *resultWorker) StateChanged(ev StateEvent) {
 	if ev.State == StateWorking || ev.State == StateError {
 		w.mu.Lock()
@@ -337,7 +442,13 @@ func (w *resultWorker) collect(ctx context.Context, id string, job resultJob, ap
 	var at, from int64
 	var stop, check bool
 	var expected, orb, after string
-	err := st.ReadDB.QueryRowContext(ctx, `SELECT collect_at,collect_from,stopped,check_quiet,coalesce(expected,''),coalesce(t.orb_id,''),coalesce(collect_after,'') FROM thread_results r JOIN threads t ON t.id=r.thread_id WHERE thread_id=? AND changes_state='collecting'`, id).Scan(&at, &from, &stop, &check, &expected, &orb, &after)
+	const query = `SELECT collect_at,coalesce(collect_from,0),stopped,check_quiet,coalesce(expected,''),coalesce(t.orb_id,''),coalesce(collect_after,'') FROM thread_results r JOIN threads t ON t.id=r.thread_id WHERE thread_id=? AND `
+	stmt := query + `changes_state='collecting'`
+	if w.s.RecoveryEnabled() {
+		stmt = query + `(changes_state='collecting' OR (` + stoppedResult + `))`
+	}
+	var collection sql.NullInt64
+	err := st.ReadDB.QueryRowContext(ctx, stmt, id).Scan(&collection, &from, &stop, &check, &expected, &orb, &after)
 	if job.advisor && errors.Is(err, sql.ErrNoRows) {
 		if busy, e := st.Reader().MainResending(ctx, id); e != nil || busy {
 			return e
@@ -347,6 +458,18 @@ func (w *resultWorker) collect(ctx context.Context, id string, job resultJob, ap
 	if err != nil {
 		return err
 	}
+	if !collection.Valid {
+		// 重查终态，避免排队期间主人接管或接续已开始。
+		res, err := st.DB.ExecContext(ctx, `DELETE FROM thread_results AS r WHERE thread_id=? AND `+stoppedResult, id)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n > 0 {
+			w.changed(id)
+		}
+		return nil
+	}
+	at = collection.Int64
 	*generation = at
 	wait, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()

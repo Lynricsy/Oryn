@@ -261,6 +261,8 @@ type Service struct {
 	// 以下只在持 loopMu 时读写：到期事务持续失败时不热转、不挡其余定时。
 	// fireFails 是触发事务连续失败的定时（id → 失败次数与隔离到期时刻）：隔离期内 tick 跳过它。
 	fireFails map[string]fireFail
+	// quotaNotices 仅用于对比一次性定时已发布的待补信息。是否应补跑始终由库中的记录决定。
+	quotaNotices map[string]quotaNotice
 	// listStall 是读到期列表 / 最早触发时间连续失败时的退避时长（成功即清零）。
 	listStall time.Duration
 	// holdUntil 非 0 表示上一轮 tick 之后剩下的已到期定时都暂不处理（在隔离期，或读库失败退避中）：
@@ -310,6 +312,8 @@ const (
 	evTurn
 	// evRecheck 是恢复运行所在线程有新条目入库（EntriesAppended）。
 	evRecheck
+	// evRecovery 是工作线程的额度恢复登记发生变化。
+	evRecovery
 	// evSettleTimeout 是恢复运行等可验证终态超时。
 	evSettleTimeout
 	// evGate 是一次运行前闸门执行完毕。
@@ -352,16 +356,17 @@ func New(cfg Config, st *store.Store, th Threads, orbs Orbs, n Notifier) *Servic
 	life, stopLife := context.WithCancel(context.Background())
 	return &Service{
 		cfg: cfg, st: st, th: th, orbs: orbs, n: n,
-		open:       map[string][]string{},
-		pending:    map[string]*delivery{},
-		tagged:     map[string]string{},
-		recovered:  map[string]*recoveredRun{},
-		wake:       make(chan struct{}, 1),
-		fireFails:  map[string]fireFail{},
-		localGates: newGateLimiter(localGateWorkers, localGateQueue),
-		sshGates:   newGateLimiter(sshGateWorkers, sshGateQueue),
-		life:       life,
-		stopLife:   stopLife,
+		open:         map[string][]string{},
+		pending:      map[string]*delivery{},
+		tagged:       map[string]string{},
+		recovered:    map[string]*recoveredRun{},
+		wake:         make(chan struct{}, 1),
+		fireFails:    map[string]fireFail{},
+		quotaNotices: map[string]quotaNotice{},
+		localGates:   newGateLimiter(localGateWorkers, localGateQueue),
+		sshGates:     newGateLimiter(sshGateWorkers, sshGateQueue),
+		life:         life,
+		stopLife:     stopLife,
 	}
 }
 
@@ -1294,6 +1299,16 @@ func (s *Service) toAPI(ctx context.Context, r db.Schedule) (apigen.Schedule, er
 		out.Every = new(r.Spec)
 	case KindOnce:
 		out.At = r.RunAt
+		if r.Mode == ModeThread && r.Enabled && r.NextRunAt != nil && r.RunAt != nil && *r.NextRunAt > *r.RunAt {
+			summary, err := s.st.Reader().GetScheduleSummary(ctx, deref(r.ThreadID))
+			if err != nil {
+				return apigen.Schedule{}, err
+			}
+			if summary.ID == r.ID && summary.QuotaPending {
+				out.NextRunAt = nil
+				out.QuotaWait = threads.ScheduleWait(true, summary.QuotaResumeAt, summary.QuotaReason, s.cfg.Now().UnixMilli())
+			}
+		}
 	}
 	if r.PausedReason != nil {
 		out.PausedReason = new(apigen.SchedulePausedReason(*r.PausedReason))

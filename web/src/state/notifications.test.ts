@@ -83,6 +83,40 @@ afterEach(() => {
 const s = () => notificationsStore.getState();
 
 describe("通知 store", () => {
+	it("额度核实后静默替换当前通知，保留首次倒计时；未缓存的旧提醒不响也不计数", () => {
+		const pending = note({ kind: "error", title: "原任务" });
+		s().onNotification(pending);
+		vi.advanceTimersByTime(TOAST_MS - 1);
+		const updated = {
+			...pending,
+			silentUpdate: true,
+			title: "同组任务",
+			recovery: {
+				phase: "waiting",
+				reason: "quota",
+				provider: "lab",
+				providerName: "Lab",
+				count: 2,
+				resumeAt: 12345,
+				tasks: [
+					{ threadId: TID, title: "原任务" },
+					{ threadId: "other", title: "另一个任务" },
+				],
+			},
+		};
+		s().onNotification(updated);
+		expect(s().items).toEqual([updated]);
+		expect(s().toasts).toEqual([updated]);
+		expect(s().unread).toBe(1);
+		vi.advanceTimersByTime(1);
+		expect(s().toasts).toEqual([]);
+		visibility = "hidden";
+		s().onNotification({ ...updated, id: "old" });
+		s().onNotification(updated);
+		expect(FakeNotification.created).toEqual([]);
+		expect(s().items).toEqual([updated]);
+		expect(s().unread).toBe(1);
+	});
 	it("先收着的不计时；放出来时已读的不再弹，其余从那时起算", () => {
 		s().onNotification(note({ id: "a", threadId: "T-a" }));
 		s().holdToasts(true);

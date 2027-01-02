@@ -29,19 +29,28 @@ type quotaReading struct {
 }
 
 type recoveryWorker struct {
-	s        *Service
-	now      func() int64
-	budget   func(context.Context) (apigen.BudgetStatus, error)
-	readings map[string]quotaReading // 只属于一轮中的一个供应商，串行访问
+	s            *Service
+	now          func() int64
+	budget       func(context.Context) (apigen.BudgetStatus, error)
+	readings     map[string]quotaReading // 只属于一轮中的一个供应商，串行访问
+	changedQuota func(string) apigen.QuotaStatus
+	batchStarted int64
 }
 
 // StartRecovery 在接受请求前调用一次。关闭功能后重启不会留下可在下次启用时复活的意图。
 func (s *Service) StartRecovery(ctx context.Context, budget func(context.Context) (apigen.BudgetStatus, error)) error {
-	if s.cfg.RecoveryQuota == nil {
-		return s.st.Q.DiscardDisabledRecoveries(ctx)
+	if s.recoverySource() == nil {
+		// 未装配服务的嵌入环境只清理活动意图，不抹掉主人保留的卡。
+		_, err := s.st.Q.DisablePendingRecoveries(ctx)
+		return err
 	}
 	if budget == nil {
 		return errors.New("额度恢复缺少预算检查")
+	}
+	if s.RecoveryEnabled() {
+		if err := s.st.Q.ResumeUnsentClaims(ctx, new(s.now())); err != nil {
+			return err
+		}
 	}
 	w := &recoveryWorker{s: s, now: s.now, budget: budget}
 	s.go_(w.run)
@@ -57,12 +66,32 @@ func (w *recoveryWorker) run(ctx context.Context) {
 	var wg sync.WaitGroup
 	defer wg.Wait()
 	for {
+		// 关闭且没有历史卡时，连第一次到期查询也不需要，以设置变化为唯一唤醒源。
+		if w.s.recoveryOff.Load() && !w.s.recoveryCards.Load() {
+			select {
+			case <-ctx.Done():
+				return
+			case <-w.s.recoveryWake:
+				continue
+			}
+		}
 		now := w.now()
 		due, err := w.s.st.Reader().ListDueThreadRecoveries(ctx, db.ListDueThreadRecoveriesParams{Now: now, Cutoff: now - recoveryHorizon.Milliseconds(), Limit: 32})
 		if err != nil && ctx.Err() == nil {
 			slog.Warn("读取到期额度记录失败", "err", err)
 		}
 		batches := make(map[string][]string)
+		if len(due) == 0 && w.s.recoveryOff.Load() {
+			has, err := w.s.st.Reader().HasDueRecoveries(ctx)
+			if err == nil && !has {
+				select {
+				case <-ctx.Done():
+					return
+				case <-w.s.recoveryWake:
+					continue
+				}
+			}
+		}
 		for _, r := range due {
 			batches[r.Provider] = append(batches[r.Provider], r.ThreadID)
 		}
@@ -74,6 +103,7 @@ func (w *recoveryWorker) run(ctx context.Context) {
 			wg.Go(func() {
 				defer providers.Delete(provider)
 				batch := *w
+				batch.batchStarted = now
 				batch.readings = make(map[string]quotaReading)
 				for _, id := range ids {
 					if ctx.Err() != nil || len(slots) == cap(slots) {
@@ -108,6 +138,7 @@ func (w *recoveryWorker) run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-tick.C:
+		case <-w.s.recoveryWake:
 		}
 	}
 }
@@ -118,7 +149,7 @@ func (w *recoveryWorker) quota(ctx context.Context, r db.ThreadRecovery) (apigen
 	}
 	read, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	status, err := w.s.cfg.RecoveryQuota.Status(read, r.Provider, r.Model)
+	status, err := w.s.recoverySource().Status(read, r.Provider, r.Model)
 	if w.readings != nil {
 		w.readings[r.Model] = quotaReading{status, err}
 	}
@@ -173,6 +204,12 @@ func recoveryAllowed(ctx context.Context, q *db.Queries, r db.ThreadRecovery, or
 	if th.ArchivedAt != nil {
 		return "archived", nil
 	}
+	if orb == "" && th.OrbID == nil && th.WorkspaceArchiveID != nil {
+		if explicitRecovery(r.Reason) || r.Reason == "login_continue" {
+			return "", nil
+		}
+		return "workspace_saved", nil
+	}
 	if orb == "" || deref(th.OrbID) != orb {
 		return "workspace_changed", nil
 	}
@@ -201,6 +238,9 @@ func (w *recoveryWorker) prepareFor(ctx context.Context, id, provider string) (*
 	if r.DueAt == nil || *r.DueAt > now || provider != "" && r.Provider != provider {
 		return nil, nil
 	}
+	if r.Reason == "model_switching" {
+		return nil, w.stop(ctx, r, "model_switch_failed")
+	}
 	t, err := w.s.get(ctx, id)
 	if err != nil {
 		return nil, err
@@ -219,7 +259,7 @@ func (w *recoveryWorker) prepareFor(ctx context.Context, id, provider string) (*
 	if stopped {
 		return nil, w.stop(ctx, r, "manual_stop")
 	}
-	if busy {
+	if busy && orb != "" || t.recoveryHolds.Load() != 0 {
 		return nil, w.later(ctx, r, recoveryGrace)
 	}
 	if now-r.Since >= recoveryHorizon.Milliseconds() && r.SentAt == nil {
@@ -233,6 +273,18 @@ func (w *recoveryWorker) prepareFor(ctx context.Context, id, provider string) (*
 	if r.SentAt == nil {
 		if r.Attempt >= recoveryLimit {
 			return nil, w.stop(ctx, r, "attempt_limit")
+		}
+		// 读额度期间又换过凭据的行留给下一批，不能套用前一次的快照。
+		if w.batchStarted != 0 && r.CheckAt != nil && *r.CheckAt > w.batchStarted && w.changedQuota != nil {
+			return nil, nil
+		}
+		switch r.Reason {
+		case "credential_changed", "key_changed", "login_continue":
+			return nil, w.checkCredentials(ctx, r)
+		case "credential_unknown", "key_unknown":
+			if r.ResumeAt == nil {
+				return nil, w.checkCredentials(ctx, r)
+			}
 		}
 		if r.ResumeAt != nil && now < *r.ResumeAt {
 			return nil, w.later(ctx, r, time.Duration(*r.ResumeAt-now)*time.Millisecond)
@@ -256,23 +308,25 @@ func (w *recoveryWorker) prepareFor(ctx context.Context, id, provider string) (*
 				return nil, nil
 			}
 		}
-		status, err := w.quota(ctx, r)
-		if err != nil {
-			return nil, w.later(ctx, r, time.Minute)
-		}
-		// 有确切时间、后来反代令牌失效：到原定时刻仍试一次，不把它误说成账户登出。
-		unreadable := status.Reason != nil && *status.Reason == apigen.QuotaUnreadable
-		if status.State != apigen.QuotaAvailable && !unreadable {
-			p := initialQuotaDecision(status, r.Since, w.now())
-			if p.Phase == "checking" && r.ResumeAt != nil {
-				p.ResumeAt, p.WindowLabel, p.WindowMs, p.WindowScope = r.ResumeAt, r.WindowLabel, r.WindowMs, r.WindowScope
+		if !explicitRecovery(r.Reason) {
+			status, err := w.quota(ctx, r)
+			if err != nil {
+				return nil, w.later(ctx, r, time.Minute)
 			}
-			p.ThreadID, p.ID, p.Revision = id, r.ID, r.Revision
-			n, err := w.s.st.Q.ClassifyThreadRecovery(ctx, p)
-			if n > 0 {
-				w.changed(id)
+			// 有确切时间、后来反代令牌失效：到原定时刻仍试一次，不把它误说成账户登出。
+			unreadable := status.Reason != nil && *status.Reason == apigen.QuotaUnreadable
+			if status.State != apigen.QuotaAvailable && !unreadable {
+				p := initialQuotaDecision(status, r.Since, w.now())
+				if p.Phase == "checking" && r.ResumeAt != nil {
+					p.ResumeAt, p.WindowLabel, p.WindowMs, p.WindowScope = r.ResumeAt, r.WindowLabel, r.WindowMs, r.WindowScope
+				}
+				p.ThreadID, p.ID, p.Revision = id, r.ID, r.Revision
+				n, err := w.s.st.Q.ClassifyThreadRecovery(ctx, p)
+				if n > 0 {
+					w.changed(id)
+				}
+				return nil, err
 			}
-			return nil, err
 		}
 	}
 	if r.SentAt == nil {
@@ -317,12 +371,23 @@ func (w *recoveryWorker) claim(ctx context.Context, r *db.ThreadRecovery) (bool,
 	return claimed, err
 }
 
+func explicitRecovery(reason string) bool {
+	switch reason {
+	case "model_waking", "model_selected", "manual_retry", "manual_continue":
+		return true
+	}
+	return false
+}
+
 func (w *recoveryWorker) failedWake(ctx context.Context, r db.ThreadRecovery, why string, permanent bool) error {
 	p := db.RecoveryWakeFailedParams{ThreadID: r.ThreadID, ID: r.ID, Revision: r.Revision, Phase: "waiting", Reason: "wake_failed", WakeReason: &why}
 	if permanent || r.WakeAttempts >= int64(len(recoveryWakeDelays)) {
 		p.Phase = "stopped"
 	} else {
 		p.DueAt = new(w.now() + recoveryWakeDelays[r.WakeAttempts].Milliseconds())
+		if explicitRecovery(r.Reason) {
+			p.Reason = r.Reason
+		}
 		if r.SentAt != nil {
 			p.Phase = "resuming"
 		}
@@ -345,46 +410,27 @@ func (w *recoveryWorker) dispatch(ctx context.Context, r db.ThreadRecovery) erro
 	ready := t.agentReady() && s.orbState(orb) == orbStateReady
 	t.mu.Unlock()
 	if !ready {
-		var why string
-		err = s.orbs.WakeIf(ctx, orb, func(q *db.Queries) error {
-			if t.recoveryHolds.Load() != 0 {
-				return errRecoveryMoved
-			}
-			var e error
-			why, e = recoveryAllowed(ctx, q, r, orb)
-			if why != "" || w.now() < deref(r.ResumeAt) {
-				return errRecoveryMoved
-			}
+		orb, err = w.wake(ctx, t, r, orb)
+		if err != nil || orb == "" {
+			return err
+		}
+	}
+	restored := false
+	if explicitRecovery(r.Reason) {
+		move, e := s.st.Reader().RecoveryMove(ctx, db.RecoveryMoveParams{ThreadID: t.id, Since: r.Since})
+		if e != nil && !errors.Is(e, sql.ErrNoRows) {
 			return e
-		})
-		switch {
-		case why != "":
-			return w.stop(ctx, r, why)
-		case errors.Is(err, errRecoveryMoved):
-			return nil
-		case errors.Is(err, orbs.ErrBoxStopped):
-			return w.stop(ctx, r, "manual_stop")
-		case errors.Is(err, orbs.ErrOrbLost):
-			return w.failedWake(ctx, r, "machine_lost", true)
-		case errors.Is(err, orbs.ErrRunnerOffline):
-			return w.failedWake(ctx, r, "runner_offline", false)
-		case err != nil:
-			return w.failedWake(ctx, r, "provider_offline", false)
 		}
-		if s.orbState(orb) == orbStateReady {
-			s.scheduleStart(t.id)
-		}
-		if err = s.waitAgentReady(ctx, t, s.cfg.AgentStartTimeout); err != nil {
-			if s.orbState(orb) == orbStateFailed {
-				if detail, e := orbs.FailureReason(ctx, s.st.Reader(), orb); e == nil {
-					cause, _ := classifyFailure(apigen.OrbFailed, detail)
-					if cause == apigen.ImageMissing || cause == apigen.ImagePullDenied || cause == apigen.MachineLost {
-						return w.failedWake(ctx, r, string(cause), true)
-					}
-				}
+		if e == nil {
+			if move.Kind != SwapKindRestore || deref(move.ToOrbID) != orb {
+				return w.stop(ctx, r, "workspace_changed")
 			}
-			return w.failedWake(ctx, r, "wake_timeout", false)
+			restored = true
 		}
+	}
+	if r.Reason == "model_waking" && !restored {
+		t.mu.Lock()
+		return s.selectAndUnlock(ctx, t, apigen.StopThreadRecoveryRequest{ID: r.ID, Revision: r.Revision}, r.Role, r.Provider, r.Model)
 	}
 	// 先问当前进程，再让会话文件追平。期间若换流、主人发话或已开始别的回合，不能沿用快照。
 	t.mu.Lock()
@@ -416,6 +462,15 @@ func (w *recoveryWorker) dispatch(ctx context.Context, r db.ThreadRecovery) erro
 	}
 	if current, err := s.orbs.FlushEntries(ctx, orb, t.id); err != nil || !current {
 		return w.failedWake(ctx, r, "history_not_synced", errors.Is(err, orbs.ErrOrbdOutdated))
+	}
+	if restored && r.SentAt == nil {
+		if !s.sameRestoredSession(ctx, t, r, snapshot) {
+			return w.stop(ctx, r, "workspace_changed")
+		}
+		if r.Reason == "model_waking" {
+			t.mu.Lock()
+			return s.selectAndUnlock(ctx, t, apigen.StopThreadRecoveryRequest{ID: r.ID, Revision: r.Revision}, r.Role, r.Provider, r.Model)
+		}
 	}
 	var over bool
 	var budgetErr error
@@ -456,7 +511,19 @@ func (w *recoveryWorker) dispatch(ctx context.Context, r db.ThreadRecovery) erro
 	if over {
 		return w.stop(ctx, r, "budget")
 	}
-	frame, err := recoveryRetry(ctx, s.st.Reader(), r, snapshot)
+	if r.Reason == "model_selected" {
+		selected, ok := omprpc.ParseModelState(snapshot)
+		if !ok || selected.Provider != r.Provider || selected.ModelID != r.Model {
+			return w.stop(ctx, r, "model_start_failed")
+		}
+	}
+	var frame json.RawMessage
+	if r.Reason == "manual_retry" {
+		// 只有主人从带版本的重试入口明确确认后才允许原生重试。
+		frame = json.RawMessage(`{"type":"retry"}`)
+	} else {
+		frame, err = recoveryRetry(ctx, s.st.Reader(), r, snapshot)
+	}
 	if err != nil {
 		return err
 	}
@@ -500,8 +567,12 @@ func (w *recoveryWorker) dispatch(ctx context.Context, r db.ThreadRecovery) erro
 	frame = mustSetKeys(frame, map[string]any{"id": id, orynKeyField: key})
 	t.pending[id] = &pendingCmd{cmdType: "retry", id: id, origin: originAuto, proc: t.rxProc, after: func(t *thread, env omprpc.Envelope, data json.RawMessage) {
 		var result struct{ Retried bool }
-		if env.OK() && json.Unmarshal(data, &result) == nil && !result.Retried {
-			if err := w.stop(s.ctx, r, "retry_refused"); err != nil {
+		if !env.OK() || json.Unmarshal(data, &result) == nil && !result.Retried {
+			reason := "retry_refused"
+			if r.Reason == "model_selected" {
+				reason = "model_start_failed"
+			}
+			if err := w.stop(s.ctx, r, reason); err != nil {
 				slog.Warn("记录重试被拒失败", "thread", t.id, "err", err)
 			}
 		}

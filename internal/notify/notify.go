@@ -205,6 +205,10 @@ type pendingTimer struct {
 	waitingTitle bool
 	gen          uint64
 	titleGen     uint64
+	// recoveryOnly 只核对登记，不能凭它补发普通通知。recoveryID 非空时在等待这次核对或接续的结果。
+	recoveryOnly bool
+	recoveryID   string
+	answered     bool
 	// waitingAdvisor（done）：本轮还有 advisor 没表态，定时器是等待上限；AdvisorsSettled 时改为普通去抖。
 	waitingAdvisor bool
 	// sum（done）：去抖期间的后台总结；awaitingSummary：定时器已到点、在等总结结束（见 summary.go）。
@@ -226,6 +230,8 @@ type eventKind int
 
 const (
 	evEmit eventKind = iota
+	evRecovery
+	evSettled
 	evResolve
 	evAsk
 	evRead
@@ -381,7 +387,7 @@ func (s *Service) revokeLoop(ctx context.Context) {
 		case edit := <-s.revokeCh:
 			rctx, cancel := context.WithTimeout(ctx, httpTimeout)
 			if edit.deliveryID != "" {
-				s.editAsk(rctx, edit.deliveryID)
+				s.editTelegram(rctx, edit.deliveryID)
 			} else {
 				s.revokeButtons(rctx, edit.id)
 				s.withdraw(rctx, edit.id)
@@ -596,6 +602,11 @@ func (s *Service) armLocked(threadID string, key timerKey, d time.Duration, pt *
 		old.release()
 	}
 	tm[key] = pt
+	if pt.recoveryID != "" && d == 0 {
+		// 等本轮接续结清或 Core 静止，只由对应事件唤醒。
+		pt.stop = nil
+		return
+	}
 	if pt.watch.Active && pt.watch.Until.IsZero() {
 		// 旧客户端没有活跃期限，等焦点变化或断开即可。
 		pt.stop = nil
@@ -645,6 +656,11 @@ func (s *Service) processEvents(ctx context.Context) {
 		}
 		ev := s.queue[0]
 		s.queue = s.queue[1:]
+		if ev.kind == evRecovery || ev.kind == evSettled {
+			s.recheckRecoveryLocked(ev)
+			s.mu.Unlock()
+			continue
+		}
 		if ev.kind == evEmit {
 			// 触发后被取消（Seen / 状态回到 working / 请求已作答）：放弃
 			if s.timers[ev.threadID][ev.key] != ev.timer {
@@ -715,6 +731,31 @@ func (s *Service) emit(ctx context.Context, threadID string, key timerKey, pt *p
 		s.dropUnreadIfNone(ctx, threadID)
 		return
 	}
+	var noticeID string
+	var expected *db.ThreadRecovery
+	enabled, hasSwitch := s.th.(interface{ RecoveryEnabled() bool })
+	if key.kind != KindInput && (th.Kind == nil || *th.Kind == apigen.ThreadKindWork) && (!hasSwitch || enabled.RecoveryEnabled()) {
+		r, err := currentRecovery(ctx, s.st.Reader(), threadID)
+		if err != nil {
+			slog.Warn("notify: 读取线程额度恢复失败", "thread", threadID, "err", err)
+			s.dropUnreadIfNone(ctx, threadID)
+			return
+		}
+		var send bool
+		noticeID, send = s.recoveryNotice(ctx, &th, key, pt, &r)
+		if !send {
+			s.dropUnreadIfNone(ctx, threadID)
+			return
+		}
+		expected = &r
+		if noticeID != "" {
+			key.kind = KindError
+		}
+	} else if pt.recoveryOnly || pt.recoveryID != "" && !pt.answered {
+		// 关掉开关且最后一张卡已清除，不能把旧复查事件变成空的普通错误。
+		s.dropUnreadIfNone(ctx, threadID)
+		return
+	}
 	// Space 协调对话按主人选的档位（见 space.go）；off 时待答与出错同样只写进列表、直接记为已读
 	space := s.spaceOf(ctx, th)
 	if key.kind == KindDone && pt.doneWithheld(space.NotifyLevel) {
@@ -756,7 +797,10 @@ func (s *Service) emit(ctx context.Context, threadID string, key timerKey, pt *p
 		}
 	}
 	title := s.threadTitle(ctx, th)
-	p := db.InsertNotificationParams{ID: ids.New("ntf"), ThreadID: &threadID, Kind: key.kind, Title: title, CreatedAt: s.now()}
+	if noticeID == "" {
+		noticeID = ids.New("ntf")
+	}
+	p := db.InsertNotificationParams{ID: noticeID, ThreadID: &threadID, Kind: key.kind, Title: title, CreatedAt: s.now()}
 	switch key.kind {
 	case KindDone:
 		answers, nothing := s.lastAnswers(ctx, threadID)
@@ -793,9 +837,9 @@ func (s *Service) emit(ctx context.Context, threadID string, key timerKey, pt *p
 	if silent {
 		p.ReadAt = &p.CreatedAt
 	}
-	err = s.record(ctx, p)
-	if errors.Is(err, errDuplicate) {
-		// 同一未决请求已通知过（控制面重启后 orbd 重放了它）
+	err = s.recordCurrent(ctx, p, expected)
+	if errors.Is(err, errDuplicate) || errors.Is(err, errRecoveryMoved) {
+		// 同一未决请求或额度恢复事件已经通知过，或写入时原判断已失效。
 		s.dropUnreadIfNone(ctx, threadID)
 		return
 	}
@@ -882,15 +926,38 @@ func sameJSON(a, b []byte) bool {
 	return reflect.DeepEqual(va, vb)
 }
 
-// errDuplicate 表示同一未决请求的通知已存在（InsertNotification 忽略了重复行）。
+// errDuplicate 表示同一通知已存在（InsertNotification 忽略了重复行）。
 var errDuplicate = errors.New("notify: duplicate notification")
 
 // record 落库一条通知、为每个匹配的渠道与推送订阅排一条待投递，然后广播并唤醒投递循环（emit 与 Post 共用）。
 // p.ReadAt 非空（静音线程的待答请求）时只落库与广播，不排投递；客户端对已读的通知不弹提示。
 func (s *Service) record(ctx context.Context, p db.InsertNotificationParams) error {
+	return s.recordCurrent(ctx, p, nil)
+}
+
+var errRecoveryMoved = errors.New("notify: recovery changed")
+
+// 核对 Core 或生成正文时，登记可能已经新建、改变或撤销。写入通知与最后一次核对处在同一事务。
+func (s *Service) recordCurrent(ctx context.Context, p db.InsertNotificationParams, expected *db.ThreadRecovery) error {
 	now := p.CreatedAt
 	var dels []db.NotificationDelivery
+	var edits []db.Notification
 	err := s.st.Tx(ctx, func(q *db.Queries) error {
+		if expected != nil {
+			r, err := currentRecovery(ctx, q, *p.ThreadID)
+			if err != nil {
+				return err
+			}
+			if r.ID != expected.ID || r.Revision != expected.Revision {
+				return errRecoveryMoved
+			}
+			if r.ID != "" && (r.Reason != "model_error" || p.ID == checkingID(r.ThreadID, r.Since)) {
+				edits, err = s.prepareRecoveryNotice(ctx, q, &p, &r)
+				if err != nil || len(edits) > 0 {
+					return err
+				}
+			}
+		}
 		n, err := q.InsertNotification(ctx, p)
 		if err != nil {
 			return err
@@ -933,6 +1000,13 @@ func (s *Service) record(ctx context.Context, p db.InsertNotificationParams) err
 	})
 	if err != nil {
 		return err
+	}
+	if len(edits) > 0 {
+		for _, n := range edits {
+			s.broadcastEdit(ctx, n, true)
+		}
+		s.dropUnreadIfNone(ctx, *p.ThreadID)
+		return nil
 	}
 	names, _ := s.channelNames(ctx)
 	avatars := s.newAvatarResolver()
@@ -1212,6 +1286,13 @@ func notificationAPI(n db.Notification, dels []db.NotificationDelivery, names ma
 		ID: n.ID, Kind: apigen.NotificationKind(n.Kind), Title: n.Title, Body: n.Body, CreatedAt: n.CreatedAt,
 		ThreadID: n.ThreadID, ReadAt: n.ReadAt, ResolvedAt: n.ResolvedAt, Deliveries: make([]apigen.NotificationDelivery, 0, len(dels)),
 		QuickAnswer: QuickAnswer(n), Request: questionFrame(n), Avatar: avatar, URL: url,
+	}
+	if n.Kind == KindError && n.Request != nil {
+		var meta apigen.RecoveryNotice
+		if json.Unmarshal([]byte(*n.Request), &meta) == nil && meta.Count > 0 && meta.Reason != "" {
+			out.Recovery = &meta
+			out.Body = ""
+		}
 	}
 	out.QuestionIds = questionIDs(n)
 	for _, d := range dels {

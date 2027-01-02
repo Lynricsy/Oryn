@@ -125,6 +125,10 @@ func (s *Service) RestoreWorkspace(ctx context.Context, threadID, by string) (Or
 // startRestore 启动归档的恢复并返回搬迁 id：已有未结束的恢复（swap_ops_active_from：来源是归档的 orb）时直接加入。
 // 归档不是 ready（已过期、被释放）或已没有挂在它上面的线程 → no_orb。
 func (s *Service) startRestore(ctx context.Context, archiveID, by string) (string, error) {
+	return s.startRestoreIf(ctx, archiveID, by, nil)
+}
+
+func (s *Service) startRestoreIf(ctx context.Context, archiveID, by string, check func(*db.Queries) error) (string, error) {
 	a, err := s.wsa.Get(ctx, archiveID)
 	if err != nil || a.State != archiveStateReady {
 		return "", errf("no_orb", "this thread's saved workspace is no longer available")
@@ -136,6 +140,11 @@ func (s *Service) startRestore(ctx context.Context, archiveID, by string) (strin
 	id := ids.New("swp")
 	created := false
 	err = s.st.Tx(ctx, func(q *db.Queries) error {
+		if check != nil {
+			if err := check(q); err != nil {
+				return err
+			}
+		}
 		if cur, err := q.GetActiveSwapOpByOrb(ctx, a.OrbID); err == nil {
 			if cur.Kind != SwapKindRestore || deref(cur.ArchiveID) != a.ID {
 				return errf(CodeWorkspaceRestoring, "this thread's workspace is being restored")

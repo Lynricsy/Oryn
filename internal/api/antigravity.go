@@ -185,6 +185,9 @@ func (s *Server) FinishAntigravityLogin(w http.ResponseWriter, r *http.Request, 
 		writeAgyErr(w, r, err)
 		return
 	}
+	if s.Threads != nil && s.Threads.Service != nil {
+		s.Threads.Service.RecoveryCredentials("antigravity", false, true)
+	}
 	writeAgyStatus(w, http.StatusOK, st)
 }
 

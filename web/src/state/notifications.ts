@@ -300,6 +300,13 @@ export const notificationsStore = createStore<NotificationsState>(
 			onNotification: (n) => {
 				const s = get();
 				const old = s.items.find((x) => x.id === n.id);
+				if (n.silentUpdate && !old) {
+					// 列表尚未装载或该项已挤出缓存：不把旧通知当作新到达，也不增加未读。
+					readGeneration++;
+					if (s.toasts.some((t) => t.id === n.id))
+						set({ toasts: s.toasts.map((t) => (t.id === n.id ? n : t)) });
+					return;
+				}
 				if (old) {
 					// 同一条又来：服务端晚一步才认出这是提问，补上了原文和选项。原位换内容，不再提醒；已经答完的不动
 					if (old.resolvedAt !== undefined) return;
@@ -313,7 +320,12 @@ export const notificationsStore = createStore<NotificationsState>(
 							? {}
 							: { localAnswerFor: old.localAnswerFor }),
 					};
-					set({ items: s.items.map((x) => (x === old ? next : x)) });
+					set({
+						items: s.items.map((x) => (x === old ? next : x)),
+						...(n.silentUpdate
+							? { toasts: s.toasts.map((t) => (t.id === n.id ? next : t)) }
+							: {}),
+					});
 					return;
 				}
 				for (const list of arrivedDuringLoad) list.push(n);

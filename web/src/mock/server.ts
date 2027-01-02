@@ -30,6 +30,7 @@ import {
 import { MAIN_SCREEN } from "../lib/desktop-screens";
 import { buildDraftEditsBlock } from "../lib/draft-edits";
 import { readConfigDoc } from "../lib/omp-config";
+import recoveryCommands from "../lib/recovery-commands.json";
 import { parseSideQuestion } from "../lib/side-ask";
 import { parseModelSource } from "../lib/turn-role";
 import { parseTurnShip, type TurnShip } from "../lib/turn-ship";
@@ -161,6 +162,7 @@ import { WithheldModel } from "./withheld-model";
 import { MockWorkItems } from "./workitems";
 
 type Json = Record<string, unknown>;
+const recoveryPolicy: Readonly<Record<string, string>> = recoveryCommands;
 
 /** 多步工具调用示例里的一步（`runToolSteps`）。 */
 interface MockToolStep {
@@ -445,6 +447,7 @@ interface MockRolePick {
  * `@<role>` 只跟一跳并记为别名；`provider/id:level` 或裸 id 在 MOCK_ROLE_MODELS 里查。
  */
 function resolveMockRole(role: string): MockRolePick | undefined {
+	if (!Object.hasOwn(MOCK_ROLE_SELECTORS, role)) return undefined;
 	const raw = MOCK_ROLE_SELECTORS[role];
 	if (!raw) return undefined;
 	const target = raw.startsWith("@") ? raw.slice(1).split(":")[0] : undefined;
@@ -457,6 +460,54 @@ function resolveMockRole(role: string): MockRolePick | undefined {
 		: undefined;
 	if (!model) return undefined;
 	return { model, level: m?.[3], ...(target ? { alias: target } : {}) };
+}
+
+/** 卡片和普通菜单用同一套角色、模型表，区分参数错误和确实没有可用模型。 */
+function resolveMockSelection({
+	role,
+	provider,
+	modelId,
+}: Json):
+	| { pick: MockRolePick; role?: string }
+	| { code: "invalid_request" | "model_unavailable"; error: string } {
+	if (
+		typeof role === "string" &&
+		role.trim() &&
+		provider === undefined &&
+		modelId === undefined
+	) {
+		const pick = resolveMockRole(role);
+		return pick
+			? { pick, role }
+			: {
+					code: "model_unavailable",
+					error: `Role has no available model: ${role}`,
+				};
+	}
+	if (
+		role === undefined &&
+		typeof provider === "string" &&
+		provider.trim() &&
+		typeof modelId === "string" &&
+		modelId.trim()
+	) {
+		const model = MOCK_ROLE_MODELS.find(
+			(m) => m.provider === provider && m.id === modelId,
+		);
+		return model
+			? { pick: { model } }
+			: {
+					code: "model_unavailable",
+					error: `Model not found: ${provider}/${modelId}`,
+				};
+	}
+	return {
+		code: "invalid_request",
+		error:
+			role === undefined && (provider || modelId)
+				? "provider and modelId must be given together"
+				: "oryn_select_model requires either role or provider+modelId",
+	};
 }
 
 /**
@@ -1480,6 +1531,9 @@ export class MockServer {
 	agentAutoResumeSettings: Schemas["AgentAutoResumeSettings"] = {
 		enabled: true,
 	};
+	private quotaRecoverySettings: Schemas["QuotaRecoverySettings"] = {
+		enabled: false,
+	};
 	/** 控制面运维参数的覆盖：JSON 路径（分组.字段）→ 值与写入时间。 */
 	opsOverrides = new Map<string, { value: number | boolean; at: number }>();
 	/** 自定义选区快捷动作（`owner.selection_actions`，M22）。 */
@@ -1836,38 +1890,8 @@ export class MockServer {
 		try {
 			if (globalThis.localStorage?.getItem("oryn.debug") === "1")
 				(globalThis as { __orynMock?: MockServer }).__orynMock = this;
-			const phase = globalThis.localStorage?.getItem("oryn.mock.recovery");
-			const demo = this.threads.get(MAIN_THREAD);
-			if (demo && (phase === "waiting" || phase === "stopped")) {
-				const since = Date.now();
-				const resumeAt =
-					since + (phase === "waiting" ? 2 * 60_000 : 3 * 86_400_000);
-				demo.state = "error";
-				demo.recovery = {
-					id: "rec_demo",
-					revision: 1,
-					phase,
-					reason: phase === "waiting" ? "quota" : "weekly",
-					provider: demo.model?.provider ?? "demo",
-					model: demo.model?.id ?? "demo",
-					role: demo.modelRole,
-					groupId: "demo",
-					window:
-						phase === "waiting"
-							? { label: "5 小时", windowMs: 18_000_000 }
-							: { label: "7 天", windowMs: 604_800_000 },
-					since,
-					resumeAt,
-					...(phase === "waiting" ? { checkAt: resumeAt } : {}),
-					attempt: 0,
-					maxAttempts: 3,
-					wakeAttempts: 0,
-					actions:
-						phase === "waiting"
-							? ["stop_waiting", "change_role"]
-							: ["change_role", "wait"],
-				};
-			}
+			const scene = globalThis.localStorage?.getItem("oryn.mock.recovery");
+			if (scene) this.seedRecovery(scene);
 		} catch {
 			// 无 localStorage
 		}
@@ -3350,6 +3374,24 @@ export class MockServer {
 			}
 			return json(this.generativeUiSettings);
 		}
+		if (p === "settings/quota-recovery" && (m === "GET" || m === "PUT")) {
+			if (m === "PUT") {
+				const enabled = (await body())?.enabled;
+				if (typeof enabled !== "boolean")
+					return json(
+						{ code: "invalid_request", message: "enabled 须为布尔值" },
+						400,
+					);
+				this.quotaRecoverySettings = { enabled };
+				if (!enabled) {
+					for (const t of this.threads.values()) {
+						if (t.recovery?.actions.includes("stop_waiting"))
+							this.stopRecovery(t.id, "disabled");
+					}
+				}
+			}
+			return json(this.quotaRecoverySettings);
+		}
 		if (p === "settings/agent-auto-resume") {
 			if (m === "PUT") {
 				const b = (await body()) as Schemas["AgentAutoResumeSettings"];
@@ -3799,10 +3841,116 @@ export class MockServer {
 			}
 			return res;
 		}
-		const stopRecovery = /^threads\/([^/]+)\/recovery\/stop$/.exec(p);
-		if (stopRecovery && m === "POST") {
-			const { id, revision } = await body();
-			const thread = this.threads.get(stopRecovery[1] ?? "");
+		if (p === "recovery/login" && m === "GET") {
+			const provider = url.searchParams.get("provider");
+			if (!provider?.trim())
+				return json({ code: "invalid_request", message: "provider" }, 400);
+			return json(
+				Array.from(this.threads.values()).flatMap((t) => {
+					const r = t.recovery;
+					return !t.archivedAt &&
+						r?.provider === provider &&
+						r.reason === "login_ready"
+						? [
+								{
+									threadId: t.id,
+									id: r.id,
+									revision: r.revision,
+									title: t.title,
+								},
+							]
+						: [];
+				}),
+			);
+		}
+		if (p === "recovery/login" && m === "POST") {
+			const { provider, action, items } = await body();
+			const bad = () =>
+				json({ code: "invalid_request", message: "items" }, 400);
+			if (
+				typeof provider !== "string" ||
+				!provider.trim() ||
+				(action !== "continue" && action !== "dismiss") ||
+				!Array.isArray(items) ||
+				!items.length
+			)
+				return bad();
+			const seen = new Set<string>();
+			for (const item of items) {
+				if (
+					!item ||
+					typeof item.threadId !== "string" ||
+					!item.threadId ||
+					seen.has(item.threadId) ||
+					typeof item.id !== "string" ||
+					!item.id ||
+					!Number.isSafeInteger(item.revision) ||
+					item.revision < 1
+				)
+					return bad();
+				seen.add(item.threadId);
+			}
+			const results = [];
+			for (const { threadId, id, revision } of items) {
+				const t = this.threads.get(threadId);
+				const r = t?.recovery;
+				if (
+					!t ||
+					t.archivedAt ||
+					!r ||
+					r.id !== id ||
+					r.revision !== revision ||
+					r.provider !== provider ||
+					r.phase !== "stopped" ||
+					!(
+						r.reason === "login_ready" ||
+						(action === "continue" &&
+							(r.reason === "login_dismissed" || r.reason === "disabled"))
+					)
+				) {
+					results.push({
+						threadId,
+						status: "changed",
+						reason: "recovery_changed",
+					});
+					continue;
+				}
+				results.push({
+					threadId,
+					status: action === "continue" ? "continued" : "dismissed",
+				});
+				const now = Date.now();
+				this.upsertThread({
+					...t,
+					recovery:
+						action === "dismiss"
+							? { ...r, revision: revision + 1, reason: "login_dismissed" }
+							: {
+									...r,
+									revision: revision + 1,
+									phase: "waiting",
+									reason:
+										r.reason === "disabled"
+											? "manual_continue"
+											: "login_continue",
+									since: now,
+									checkAt: now,
+									resumeAt: r.reason === "disabled" ? now : undefined,
+									attempt: 0,
+									wakeAttempts: 0,
+									actions: ["stop_waiting", "change_role"],
+								},
+				});
+			}
+			return json(results);
+		}
+		const recoveryAction =
+			/^threads\/([^/]+)\/recovery\/(stop|role|retry)$/.exec(p);
+		if (recoveryAction && m === "POST") {
+			const data = await body();
+			const { id, revision } = data ?? {};
+			const action = recoveryAction[2];
+			const thread = this.threads.get(recoveryAction[1] ?? "");
 			if (!thread) return json({ code: "not_found", message: "thread" }, 404);
 			if (
 				typeof id !== "string" ||
@@ -3815,14 +3963,85 @@ export class MockServer {
 					{ code: "invalid_request", message: "等待标识或版本无效" },
 					400,
 				);
-			const { recovery, ...rest } = thread;
-			if (
-				!recovery?.actions.includes("stop_waiting") ||
-				id !== recovery.id ||
-				revision !== recovery.revision
-			)
-				return json({ code: "recovery_changed", message: "等待已变化" }, 409);
-			this.upsertThread(rest);
+			const { recovery } = thread;
+			const stale = (code: string) => json({ code, message: code }, 409);
+			if (!recovery || thread.archivedAt) return stale("recovery_gone");
+			if (id !== recovery.id) return stale("recovery_replaced");
+			const canStop = recovery.actions.includes("stop_waiting");
+			if (recovery.phase === "resuming" && !canStop)
+				return stale("recovery_sent");
+			if (action === "stop" && !canStop) return stale("recovery_gone");
+			if (revision !== recovery.revision) return stale("recovery_changed");
+			if (action === "stop") {
+				this.stopRecovery(thread.id, "owner_stopped");
+			} else {
+				if (
+					!recovery.actions.includes(
+						action === "role" ? "change_role" : "retry",
+					)
+				)
+					return stale("recovery_gone");
+				const selection =
+					action === "role" ? resolveMockSelection(data) : undefined;
+				if (
+					selection &&
+					"code" in selection &&
+					selection.code === "invalid_request"
+				)
+					return json({ code: selection.code, message: selection.error }, 400);
+				// 换代后不沿用旧额度窗口或定时，仍指向原来的失败消息。
+				const now = Date.now();
+				const next: Schemas["ThreadRecovery"] = {
+					id: `rec_${this.idSeq++}`,
+					entryId: recovery.entryId,
+					revision: revision + 1,
+					phase: "waiting",
+					reason: "manual_retry",
+					provider: recovery.provider,
+					model: recovery.model,
+					role: recovery.role,
+					since: now,
+					resumeAt: now,
+					attempt: 0,
+					maxAttempts: recovery.maxAttempts,
+					wakeAttempts: 0,
+					actions: ["stop_waiting", "change_role"],
+				};
+				if (selection) {
+					if ("code" in selection || this.legacyThreads.has(thread.id)) {
+						this.upsertThread({
+							...thread,
+							recovery: {
+								...next,
+								phase: "stopped",
+								reason: "model_unavailable",
+								resumeAt: undefined,
+								actions: ["change_role", "retry"],
+							},
+						});
+						return stale("model_unavailable");
+					}
+					const { pick, role } = selection;
+					const result = this.applyModelSelection(thread.id, pick, role);
+					const { provider, id: model } = pick.model;
+					this.upsertThread({
+						...(this.threads.get(thread.id) ?? thread),
+						model: { provider, id: model },
+						modelRole: role,
+						modelRoleAlias: pick.alias,
+						thinkingLevel: result.thinkingLevel,
+						recovery: {
+							...next,
+							revision: next.revision + 1,
+							reason: "model_selected",
+							provider,
+							model,
+							role,
+							actions: ["stop_waiting"],
+						},
+					});
+				} else this.upsertThread({ ...thread, recovery: next });
+			}
 			return new Response(null, { status: 204 });
 		}
 		const refsMatch = /^threads\/([^/]+)\/refs\/resolve$/.exec(p);
@@ -4922,6 +5141,103 @@ export class MockServer {
 		this.upsertThread(t);
 	}
 
+	/** 样例也要把卡挂在实际失败的助手消息上；普通模型错误只保留消息。 */
+	private seedRecovery(scene: string) {
+		const demo = this.threads.get(MAIN_THREAD);
+		if (
+			!demo?.model ||
+			![
+				"waiting",
+				"stopped",
+				"login_ready",
+				"unsafe_retry",
+				"resuming",
+				"model_error",
+			].includes(scene)
+		)
+			return;
+		const since = Date.now();
+		const entryId = this.appendEntry(
+			demo.id,
+			assistant([], since, {
+				stopReason: "error",
+				errorMessage:
+					scene === "model_error"
+						? "模型响应失败"
+						: scene === "login_ready"
+							? "登录已失效"
+							: "模型额度用完了",
+				...this.turnModel(demo.id),
+			}),
+		);
+		demo.state = "error";
+		if (scene === "model_error") return;
+		const r: Schemas["ThreadRecovery"] = {
+			id: scene === "login_ready" ? "rec_login" : "rec_demo",
+			entryId,
+			revision: 1,
+			phase: "stopped",
+			reason: scene,
+			provider: demo.model.provider,
+			model: demo.model.id,
+			role: demo.modelRole,
+			since,
+			attempt: 0,
+			maxAttempts: 3,
+			wakeAttempts: 0,
+			actions: ["continue", "change_role"],
+		};
+		if (scene === "waiting" || scene === "stopped") {
+			const waiting = scene === "waiting";
+			r.phase = scene;
+			r.reason = waiting ? "quota" : "weekly";
+			r.groupId = "demo";
+			r.window = waiting
+				? { label: "5 小时", windowMs: 18_000_000 }
+				: { label: "7 天", windowMs: 604_800_000 };
+			r.resumeAt = since + (waiting ? 2 * 60_000 : 3 * 86_400_000);
+			if (waiting) r.checkAt = r.resumeAt;
+			r.actions = waiting
+				? ["stop_waiting", "change_role"]
+				: ["change_role", "wait"];
+		} else if (scene === "unsafe_retry") {
+			r.actions = ["view_previous", "retry"];
+		} else if (scene === "resuming") {
+			demo.state = "working";
+			r.phase = "resuming";
+			r.reason = "quota";
+			r.actions = [];
+		}
+		demo.recovery = r;
+	}
+
+	private stopRecovery(
+		threadId: string,
+		reason: "owner_took_over" | "owner_stopped" | "disabled",
+	) {
+		const t = this.threads.get(threadId);
+		const r = t?.recovery;
+		if (!t || !r || r.reason === "owner_took_over") return;
+		this.upsertThread({
+			...t,
+			recovery: {
+				...r,
+				revision: r.revision + 1,
+				phase: "stopped",
+				reason,
+				checkAt: undefined,
+				resumeAt: undefined,
+				wakeReason: undefined,
+				actions:
+					reason === "disabled"
+						? ["continue", "change_role"]
+						: reason === "owner_stopped"
+							? ["change_role", "retry"]
+							: [],
+			},
+		});
+	}
+
 	private upsertThread(input: Thread) {
 		const was = this.threads.get(input.id);
 		// 同 orynd：离开 working 即清空活动，状态一变就记下时刻
@@ -5149,6 +5465,7 @@ export class MockServer {
 			);
 		keys.add(key);
 		this.messageKeys.set(t.id, keys);
+		this.stopRecovery(t.id, "owner_took_over");
 		this.composer.learn(t.id, message);
 		this.bots.endFirstRun(t.id);
 		void this.runPrompt(t.id, text);
@@ -6578,6 +6895,12 @@ export class MockServer {
 		data?: unknown,
 		error?: string,
 	) {
+		// 只有卡片 REST 选择能安排启动。普通命令复用控制面校对过的接管分类。
+		if (
+			!error &&
+			(command === "abort_and_prompt" || recoveryPolicy[command] === "take")
+		)
+			this.stopRecovery(threadId, "owner_took_over");
 		socket.deliver({
 			type: "res",
 			threadId,
@@ -6816,6 +7139,47 @@ export class MockServer {
 		this.respond(socket, threadId, id, "btw_cancel", {
 			cancelled: running !== undefined,
 		});
+	}
+
+	/** 同 oryn_select_model：切换模型、套用思考级别，写模型变化和来源记录。 */
+	private applyModelSelection(
+		threadId: string,
+		pick: MockRolePick,
+		role?: string,
+	) {
+		const key = `${pick.model.provider}/${pick.model.id}`;
+		const level = pick.level as SessionState["thinkingLevel"] | undefined;
+		this.states.set(threadId, {
+			...(this.states.get(threadId) ?? mainState()),
+			model: { ...pick.model, api: "mock" } as unknown as SessionState["model"],
+			...mockSpeedCaps(pick.model.provider),
+			...mockThinkingCaps(pick.model.provider, pick.model.id),
+			...(level
+				? {
+						thinkingLevel: level,
+						thinkingConfigured: level as SessionState["thinkingConfigured"],
+					}
+				: {}),
+		});
+		const source = role ? "role" : "manual";
+		const named = {
+			...(role ? { role } : {}),
+			...(pick.alias ? { alias: pick.alias } : {}),
+		};
+		this.appendRaw(threadId, "model_change", {
+			model: key,
+			role: role ?? "default",
+		});
+		this.appendRaw(threadId, "custom", {
+			customType: MODEL_SOURCE_TYPE,
+			data: { v: 1, source, model: key, ...named },
+		});
+		return {
+			model: { ...pick.model, api: "mock" },
+			thinkingLevel: this.states.get(threadId)?.thinkingLevel,
+			source,
+			...named,
+		};
 	}
 
 	private async handleCmd(
@@ -7108,64 +7472,23 @@ export class MockServer {
 			}
 			// 新 Core 的选择命令（M9.6）：切模型的同时写 model_change 与来源记录
 			case "oryn_select_model": {
-				const role = typeof frame.role === "string" ? frame.role : undefined;
-				const provider =
-					typeof frame.provider === "string" ? frame.provider : "";
-				const modelId = typeof frame.modelId === "string" ? frame.modelId : "";
-				const fail = (error: string) =>
-					this.respond(socket, threadId, id, type, undefined, error);
-				let pick: MockRolePick | undefined;
-				if (role && !provider && !modelId) {
-					pick = resolveMockRole(role);
-					if (!pick) return fail(`Role has no available model: ${role}`);
-				} else if (provider && modelId && role === undefined) {
-					const m = MOCK_ROLE_MODELS.find(
-						(x) => x.provider === provider && x.id === modelId,
+				const selection = resolveMockSelection(frame);
+				if ("error" in selection)
+					return this.respond(
+						socket,
+						threadId,
+						id,
+						type,
+						undefined,
+						selection.error,
 					);
-					if (!m) return fail(`Model not found: ${provider}/${modelId}`);
-					pick = { model: m };
-				} else if ((provider || modelId) && role === undefined)
-					return fail("provider and modelId must be given together");
-				else
-					return fail(
-						"oryn_select_model requires either role or provider+modelId",
-					);
-				const key = `${pick.model.provider}/${pick.model.id}`;
-				const level = pick.level as SessionState["thinkingLevel"] | undefined;
-				this.states.set(threadId, {
-					...state,
-					model: {
-						...pick.model,
-						api: "mock",
-					} as unknown as SessionState["model"],
-					...mockSpeedCaps(pick.model.provider),
-					...mockThinkingCaps(pick.model.provider, pick.model.id),
-					...(level
-						? {
-								thinkingLevel: level,
-								thinkingConfigured: level as SessionState["thinkingConfigured"],
-							}
-						: {}),
-				});
-				const source = role ? "role" : "manual";
-				const named = {
-					...(role ? { role } : {}),
-					...(pick.alias ? { alias: pick.alias } : {}),
-				};
-				this.appendRaw(threadId, "model_change", {
-					model: key,
-					role: role ?? "default",
-				});
-				this.appendRaw(threadId, "custom", {
-					customType: MODEL_SOURCE_TYPE,
-					data: { v: 1, source, model: key, ...named },
-				});
-				return this.respond(socket, threadId, id, type, {
-					model: { ...pick.model, api: "mock" },
-					thinkingLevel: this.states.get(threadId)?.thinkingLevel,
-					source,
-					...named,
-				});
+				return this.respond(
+					socket,
+					threadId,
+					id,
+					type,
+					this.applyModelSelection(threadId, selection.pick, selection.role),
+				);
 			}
 			// 只允许控制面自己发（同 orynd 的 managedCommands）
 			case "oryn_mark_session_start":

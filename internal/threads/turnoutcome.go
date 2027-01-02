@@ -111,6 +111,7 @@ func claimInput(rows []db.TaggedInput, tag string, seqs []int64) (int64, bool) {
 // turnScan 从投递的那条消息往后逐条读，得出它所在回合的结局。
 type turnScan struct {
 	end     *yieldInfo // 回合最近一次结束；之后又接着跑时清掉
+	endID   string     // end 对应的 assistant 条目
 	said    transcript.AnswerTracker
 	text    string // 最近一段有正文的，一段说完的也没有时用它
 	hasText bool
@@ -161,7 +162,7 @@ func (c *turnScan) message(e transcript.Entry) (next bool) {
 		} else if c.hasText {
 			y.text = truncText(c.text, MaxTurnTextRunes)
 		}
-		c.end = &y
+		c.end, c.endID = &y, e.EntryID
 	}
 	return false
 }
@@ -174,15 +175,19 @@ type branchEntries struct {
 	customs  map[int64]db.ListEntryCustomsRow
 }
 
-func (s *Service) branchAfter(ctx context.Context, row db.Thread, after int64) (*branchEntries, error) {
+func (s *Service) branchAfter(ctx context.Context, row db.Thread, after int64, failure *db.ThreadRecovery) (*branchEntries, error) {
 	links, err := s.st.MainBranchLinks(ctx, row.ID, math.MaxInt64)
 	if err != nil {
 		return nil, err
 	}
 	b := &branchEntries{threadID: row.ID, q: s.st.Reader(), customs: map[int64]db.ListEntryCustomsRow{}}
 	var customs []int64
+	if failure != nil {
+		// 主人接手后可能已经换了分支；沿失败条目在原文件里的父链找投递。
+		row.LeafEntryID = &failure.EntryID
+	}
 	b.seqs = transcript.BranchSeqs(links, row.LeafEntryID, func(e *transcript.Entry) bool {
-		if e.Seq <= after {
+		if e.Seq <= after || failure != nil && e.File != failure.File {
 			return false
 		}
 		if e.Type == "custom" || e.Type == "custom_message" {
@@ -243,6 +248,16 @@ func (b *branchEntries) each(ctx context.Context, from int, fn func(e transcript
 // 一直没有新条目时该给出的结局。两种情况都不带别的回合的正文与状态。HasText 恒为真：没有正文就是没有，调用方不必再去读库。
 // err 不为空表示没查成，不说明那个回合怎么了：调用方要留着以后再查。
 func (s *Service) RecoveredOutcomeMatch(ctx context.Context, threadID, tag string, match func(text string) bool, since int64) (ev TurnEvent, ok bool, err error) {
+	return s.recoveredOutcomeMatch(ctx, threadID, tag, match, since, nil)
+}
+
+// RecoveryFailureMatches 只认能由写出记录唯一定位到本次失败回合的标签，不按收件方或时间推断。
+func (s *Service) RecoveryFailureMatches(ctx context.Context, rec *db.ThreadRecovery, tag string) (bool, error) {
+	ev, ok, err := s.recoveredOutcomeMatch(ctx, rec.ThreadID, tag, nil, 0, rec)
+	return ok && !ev.NotRun && ev.Status == TurnError, err
+}
+
+func (s *Service) recoveredOutcomeMatch(ctx context.Context, threadID, tag string, match func(text string) bool, since int64, failure *db.ThreadRecovery) (ev TurnEvent, ok bool, err error) {
 	unknown := TurnEvent{ThreadID: threadID, Status: TurnUnknown, HasText: true}
 	rq := s.st.Reader()
 	row, err := rq.GetThread(ctx, threadID)
@@ -262,12 +277,14 @@ func (s *Service) RecoveredOutcomeMatch(ctx context.Context, threadID, tag strin
 		if own := rows[slices.IndexFunc(rows, func(r db.TaggedInput) bool { return r.Tag == tag })]; own.Failed != nil {
 			return TurnEvent{ThreadID: threadID, Status: TurnError, Error: *own.Failed, HasText: true, NotRun: true}, true, nil
 		}
+	} else if failure != nil {
+		return unknown, false, nil
 	} else if n, err := rq.CountWaitingTaggedSends(ctx, db.CountWaitingTaggedSendsParams{ThreadID: threadID, Tag: tag}); err != nil {
 		return TurnEvent{}, false, err
 	} else if n > 0 {
 		return unknown, false, nil // 还排着，没写给 agent
 	}
-	branch, err := s.branchAfter(ctx, row, after)
+	branch, err := s.branchAfter(ctx, row, after, failure)
 	if err != nil {
 		return TurnEvent{}, false, err
 	}
@@ -316,6 +333,8 @@ func (s *Service) RecoveredOutcomeMatch(ctx context.Context, threadID, tag strin
 	switch {
 	case err != nil:
 		return TurnEvent{}, false, err
+	case failure != nil && (scan.end == nil || scan.end.status != TurnError || scan.endID != failure.EntryID):
+		return unknown, false, nil
 	case scan.end != nil && !(scan.crashed && scan.end.status == TurnAborted):
 		return TurnEvent{ThreadID: threadID, Status: scan.end.status, Error: scan.end.err, Text: scan.end.text, Replies: scan.end.replies, HasText: true}, true, nil
 	case scan.crashed: // 续跑可能还没投出来

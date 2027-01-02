@@ -151,11 +151,21 @@ UPDATE schedules SET failures = @failures WHERE id = @id;
 
 -- Thread.schedule for one thread (thread-mode schedule only).
 -- name: GetScheduleSummary :one
-SELECT id, enabled, next_run_at FROM schedules WHERE thread_id = CAST(@thread_id AS TEXT);
+SELECT s.id,s.enabled,s.next_run_at,c.resume_at AS quota_resume_at,c.reason AS quota_reason,
+  EXISTS (SELECT 1 FROM schedule_runs r WHERE r.id=(SELECT x.id FROM schedule_runs x
+    WHERE x.schedule_id=s.id AND x.trigger<>'manual' ORDER BY x.started_at DESC,x.id DESC LIMIT 1)
+    AND r.status='skipped' AND r.error='quota_waiting' AND s.enabled AND s.kind='once' AND s.next_run_at>s.run_at) AS quota_pending
+FROM schedules s LEFT JOIN thread_recoveries c ON c.thread_id=s.thread_id AND c.due_at IS NOT NULL
+WHERE s.thread_id=CAST(@thread_id AS TEXT);
 
 -- Thread.schedule for list paths: every thread-mode schedule.
 -- name: ListScheduleSummaries :many
-SELECT id, CAST(thread_id AS TEXT) AS thread_id, enabled, next_run_at FROM schedules WHERE mode = 'thread';
+SELECT s.id,CAST(s.thread_id AS TEXT) AS thread_id,s.enabled,s.next_run_at,c.resume_at AS quota_resume_at,c.reason AS quota_reason,
+  EXISTS (SELECT 1 FROM schedule_runs r WHERE r.id=(SELECT x.id FROM schedule_runs x
+    WHERE x.schedule_id=s.id AND x.trigger<>'manual' ORDER BY x.started_at DESC,x.id DESC LIMIT 1)
+    AND r.status='skipped' AND r.error='quota_waiting' AND s.enabled AND s.kind='once' AND s.next_run_at>s.run_at) AS quota_pending
+FROM schedules s LEFT JOIN thread_recoveries c ON c.thread_id=s.thread_id AND c.due_at IS NOT NULL
+WHERE s.mode='thread';
 
 -- Runs.
 
@@ -350,3 +360,11 @@ WHERE r.phase = '' AND r.requested_at < @before
   AND t.state IN ('idle', 'error') AND t.state_changed_at < @before
   AND NOT EXISTS (SELECT 1 FROM thread_sends s WHERE s.thread_id = r.thread_id AND s.tag = r.gen AND s.state NOT IN ('done', 'returned'))
 ORDER BY r.requested_at, r.thread_id, r.report_to;
+
+-- name: RecordThreadReportWait :exec
+INSERT INTO coord_actions (id, ts, actor_kind, actor_thread_id, origin, action, target_thread_id, summary, ok)
+SELECT 'cac_' || substr(r.gen, 5), CAST(@now AS INTEGER), 'agent', r.thread_id, 'auto', 'send_message', r.report_to, CAST(@summary AS TEXT), 1
+FROM thread_reports r JOIN thread_recoveries c ON c.thread_id = r.thread_id
+WHERE r.thread_id = @thread_id AND r.gen = @gen AND r.phase = ''
+  AND c.id = @recovery_id AND c.revision = @revision AND c.due_at IS NOT NULL
+ON CONFLICT(id) DO NOTHING;

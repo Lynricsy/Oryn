@@ -62,39 +62,48 @@ func (s *Service) upgradeAsk(ctx context.Context, ev event) {
 		return
 	}
 	n.Request = &marked
-	dels, err := q.ListDeliveriesByNotifications(ctx, []string{n.ID})
+	s.broadcastEdit(ctx, n, false)
+}
+
+// 原地更新只广播已有通知、编辑已有 Telegram 消息，绝不再进投递队列。
+func (s *Service) broadcastEdit(ctx context.Context, n db.Notification, silent bool) {
+	dels, err := s.st.Reader().ListDeliveriesByNotifications(ctx, []string{n.ID})
 	if err != nil {
-		slog.Warn("notify: 提问投递记录读取失败", "id", n.ID, "err", err)
+		slog.Warn("notify: 投递记录读取失败", "id", n.ID, "err", err)
 	}
 	names, _ := s.channelNames(ctx)
 	avatars := s.newAvatarResolver()
-	s.out.Notification(notificationAPI(n, dels, names, avatars.resolve(ctx, n), avatars.path(ctx, n.ThreadID, n.Link)))
+	out := notificationAPI(n, dels, names, avatars.resolve(ctx, n), avatars.path(ctx, n.ThreadID, n.Link))
+	if silent {
+		out.SilentUpdate = new(true)
+	}
+	s.out.Notification(out)
 	for _, d := range dels {
 		if d.Target == "telegram" && d.ExternalRef != nil {
-			s.scheduleAskEdit(ctx, d.ID)
+			s.scheduleTelegramEdit(ctx, d.ID)
 		}
 	}
 }
 
 type notificationEdit struct{ id, deliveryID string }
 
-func (s *Service) scheduleAskEdit(ctx context.Context, id string) {
+func (s *Service) scheduleTelegramEdit(ctx context.Context, id string) {
 	if !s.runActive.Load() {
-		s.editAsk(ctx, id)
+		s.editTelegram(ctx, id)
 		return
 	}
 	select {
 	case s.revokeCh <- notificationEdit{deliveryID: id}:
 	default:
-		slog.Warn("notify: 提问编辑队列已满", "delivery", id)
+		slog.Warn("notify: Telegram 编辑队列已满", "delivery", id)
 	}
 }
 
 // 仅编辑原绑定里的原消息。手机与 Web Push 没有可靠的静默编辑，不能重发。
-func (s *Service) editAsk(ctx context.Context, id string) {
+func (s *Service) editTelegram(ctx context.Context, id string) {
 	q := s.st.Reader()
 	d, err := q.GetNotificationDelivery(ctx, id)
-	if err != nil || d.ExternalRef == nil || d.ChannelID == nil {
+	if err != nil || d.Target != "telegram" || d.ExternalRef == nil || d.ChannelID == nil {
 		return
 	}
 	chat, msg, ok := parseRef(*d.ExternalRef)
@@ -111,16 +120,26 @@ func (s *Service) editAsk(ctx context.Context, id string) {
 		return
 	}
 	n, err := q.GetNotification(ctx, d.NotificationID)
-	if err != nil || n.ResolvedAt != nil || n.ThreadID == nil || n.Request == nil || !uiprompt.IsQuestion(json.RawMessage(*n.Request)) {
+	if err != nil || n.ResolvedAt != nil || n.ThreadID == nil {
+		return
+	}
+	if n.Kind != KindError && (n.Kind != KindInput || n.Request == nil || !uiprompt.IsQuestion(json.RawMessage(*n.Request))) {
 		return
 	}
 	m := s.message(ctx, n, d)
 	m.Locale = ch.Locale
-	txt, markup := telegramText(m)
-	if markup == nil {
-		return
+	if d.FinishedAt != nil {
+		renderRecoveryMessage(&m, n, *d.FinishedAt)
 	}
-	if err := tgCall(ctx, s.cfg.HTTP, cfg, "editMessageText", map[string]any{"chat_id": chat, "message_id": msg, "text": txt, "reply_markup": markup, "link_preview_options": map[string]bool{"is_disabled": true}}, nil); err != nil {
-		slog.Debug("notify: 原地更新 Telegram 提问失败", "id", n.ID)
+	txt, markup := telegramText(m)
+	body := map[string]any{"chat_id": chat, "message_id": msg, "text": txt, "link_preview_options": map[string]bool{"is_disabled": true}}
+	if n.Kind == KindInput {
+		if markup == nil {
+			return
+		}
+		body["reply_markup"] = markup
+	}
+	if err := tgCall(ctx, s.cfg.HTTP, cfg, "editMessageText", body, nil); err != nil {
+		slog.Debug("notify: 原地更新 Telegram 消息失败", "id", n.ID)
 	}
 }

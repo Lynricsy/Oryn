@@ -2255,6 +2255,90 @@ paths:
       responses:
         '204': { description: 已删除 }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/recovery/login:
+    get:
+      tags: [threads]
+      operationId: listLoginRecoveries
+      summary: 登录成功后，列出本供应商尚未确认是否继续的工作线程
+      security:
+        - cookieAuth: []
+        - deviceBearer: []
+      parameters:
+        - name: provider
+          in: query
+          required: true
+          schema: { type: string, minLength: 1 }
+      responses:
+        '200':
+          description: 仅主人可见。按停下时间排序，不包含凭据。
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/LoginRecovery' }
+        default: { $ref: '#/components/responses/Error' }
+    post:
+      tags: [threads]
+      operationId: decideLoginRecoveries
+      summary: 继续所选工作线程或不再提示这一批；单条操作也使用本接口
+      description: 仅主人可用。全部继续也须提交眼前这批线程及版本。逐条在写入时核对，已换代或被接手的只返回 changed。
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LoginRecoveryDecision' }
+      responses:
+        '200':
+          description: 与请求同序，每条独立受理。continued 代表已安排检查和接着做，不保证已送到模型。
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/LoginRecoveryResult' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/threads/{id}/recovery/role:
+    parameters:
+      - $ref: '#/components/parameters/ThreadIdPath'
+    post:
+      tags: [threads]
+      operationId: selectRecoveryRole
+      summary: 仅从这张卡换角色或模型，确认成功后立即安排这一轮
+      description: 旧卡返回 409，角色不可用为 model_unavailable，未收到确认是 model_switch_failed。不会沿用原定时。后续启动失败看卡片状态。
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RecoveryRoleRequest' }
+      responses:
+        '204': { description: 已受理。环境未就绪时先叫醒或还原，随后切换角色，进展看线程卡。 }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/threads/{id}/recovery/retry:
+    parameters:
+      - $ref: '#/components/parameters/ThreadIdPath'
+    post:
+      tags: [threads]
+      operationId: retryThreadRecovery
+      summary: 主人按眼前这一代手动重试，可能重放工具，须先确认
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/StopThreadRecoveryRequest' }
+      responses:
+        '204': { description: 已受理手动重试 }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/threads/{id}/recovery/stop:
     parameters:
       - { $ref: '#/components/parameters/ThreadIdPath' }
@@ -2262,7 +2346,7 @@ paths:
       tags: [threads]
       operationId: stopThreadRecovery
       summary: 停止这一次额度等待，不唤醒环境或中断已经发出的回合
-      description: 仅主人的网页会话和设备。代次或版本变化、已经发出或不再等待时返回 409 recovery_changed，刷新后再操作。
+      description: 仅主人的网页会话和设备。409 区分 recovery_changed（版本变更）、recovery_replaced（换代）、recovery_sent（已发出）、recovery_gone（不再等待）。不会停止新一轮。
       security:
         - cookieAuth: []
           csrfHeader: []
@@ -6349,6 +6433,41 @@ paths:
               schema: { $ref: '#/components/schemas/NotificationSummarySettings' }
         default: { $ref: '#/components/responses/Error' }
 
+  /api/v1/settings/quota-recovery:
+    get:
+      tags: [settings]
+      operationId: getQuotaRecoverySettings
+      summary: 额度恢复后是否自动接着做（全局，默认关）
+      security:
+        - cookieAuth: []
+        - deviceBearer: []
+      responses:
+        '200':
+          description: 当前开关
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/QuotaRecoverySettings' }
+        default: { $ref: '#/components/responses/Error' }
+    put:
+      tags: [settings]
+      operationId: putQuotaRecoverySettings
+      summary: 仅主人可改。关掉会停下未发出的等待，再开不自动恢复旧任务
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/QuotaRecoverySettings' }
+      responses:
+        '200':
+          description: 保存后的设置
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/QuotaRecoverySettings' }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/settings/agent-auto-resume:
     get:
       tags: [settings]
@@ -18976,6 +19095,11 @@ components:
         recipientIds:
           type: array
           items: { type: string }
+    QuotaRecoverySettings:
+      type: object
+      required: [enabled]
+      properties:
+        enabled: { type: boolean, default: false }
     AgentAutoResumeSettings:
       type: object
       required: [enabled]
@@ -24672,6 +24796,47 @@ components:
         parentSubagentId:
           type: string
           description: 嵌套派发时派出它的子 agent 的 id；根上省略
+    LoginRecovery:
+      type: object
+      required: [threadId, id, revision]
+      properties:
+        threadId: { type: string, minLength: 1 }
+        id: { type: string, minLength: 1 }
+        revision: { type: integer, format: int64, minimum: 1 }
+        title: { type: string, description: 仅列表返回，操作时不需要 }
+    LoginRecoveryResult:
+      type: object
+      required: [threadId, status]
+      properties:
+        threadId: { type: string }
+        status:
+          type: string
+          enum: [continued, dismissed, changed, failed]
+          x-enum-varnames: [LoginContinued, LoginDismissed, LoginChanged, LoginFailed]
+        reason: { type: string, description: 'changed 为 recovery_changed；failed 为 storage_error。不含错误原文。' }
+    LoginRecoveryDecision:
+      type: object
+      required: [provider, action, items]
+      properties:
+        provider: { type: string, minLength: 1 }
+        action:
+          type: string
+          enum: [continue, dismiss]
+          x-enum-varnames: [LoginRecoveryContinue, LoginRecoveryDismiss]
+        items:
+          type: array
+          minItems: 1
+          items: { $ref: '#/components/schemas/LoginRecovery' }
+    RecoveryRoleRequest:
+      type: object
+      description: role 与 provider + modelId 二选一
+      required: [id, revision]
+      properties:
+        id: { type: string, minLength: 1 }
+        revision: { type: integer, format: int64, minimum: 1 }
+        role: { type: string }
+        provider: { type: string }
+        modelId: { type: string }
     StopThreadRecoveryRequest:
       type: object
       required: [id, revision]
@@ -24683,9 +24848,10 @@ components:
       description: |
         工作线程当前的模型失败和恢复进度。等待不算完成、出错或等待主人作答。未启用或没有记录时整个字段省略。
         同一次失败以 id 标识，进度变化时 revision 增加。展示用的窗口名不可转交模型。
-      required: [id, revision, phase, reason, provider, model, since, attempt, maxAttempts, wakeAttempts, actions]
+      required: [id, entryId, revision, phase, reason, provider, model, since, attempt, maxAttempts, wakeAttempts, actions]
       properties:
         id: { type: string }
+        entryId: { type: string, description: 原失败消息在主会话里的条目标识 }
         revision: { type: integer, format: int64 }
         phase:
           type: string
@@ -24713,8 +24879,8 @@ components:
           type: array
           items:
             type: string
-            enum: [stop_waiting, change_role, login, settings, retry, wait]
-            x-enum-varnames: [RecoveryStopWaiting, RecoveryChangeRole, RecoveryLogin, RecoverySettings, RecoveryRetry, RecoveryWait]
+            enum: [stop_waiting, change_role, login, settings, retry, wait, continue, view_budget, view_environment, view_previous]
+            x-enum-varnames: [RecoveryStopWaiting, RecoveryChangeRole, RecoveryLogin, RecoverySettings, RecoveryRetry, RecoveryWait, RecoveryContinue, RecoveryViewBudget, RecoveryViewEnvironment, RecoveryViewPrevious]
           description: 主人可选的操作，未识别的值忽略
     ThreadError:
       type: object
@@ -26232,12 +26398,20 @@ components:
         后两者合称「协调对话」：跑在控制面宿主的协调宿主里，没有工作区，只有 Oryn 宿主工具。
       enum: [work, space, assistant]
       x-enum-varnames: [ThreadKindWork, ThreadKindSpace, ThreadKindAssistant]
+    ScheduleQuotaWait:
+      type: object
+      description: 一次性定时已到期但在等额度；内部检查时间不是预计运行时间。
+      required: [reason]
+      properties:
+        reason: { type: string, description: quota 等额度，credential_unknown 更换凭据后还没读到额度 }
+        resumeAt: { $ref: '#/components/schemas/TimestampMs' }
     ThreadScheduleSummary:
       type: object
       description: 线程内定时（`mode = thread`）的摘要；完整定义见 `GET threads/{id}/schedule`
       required: [enabled]
       properties:
         enabled: { type: boolean }
+        quotaWait: { $ref: '#/components/schemas/ScheduleQuotaWait' }
         nextRunAt: { $ref: '#/components/schemas/TimestampMs' }
     ThreadScheduleRun:
       type: object
@@ -26774,6 +26948,7 @@ components:
             - $ref: '#/components/schemas/ScheduleWebhook'
           description: 入站 Webhook；省略 = 没有
         pausedReason: { $ref: '#/components/schemas/SchedulePausedReason' }
+        quotaWait: { $ref: '#/components/schemas/ScheduleQuotaWait' }
         nextRunAt:
           allOf:
             - $ref: '#/components/schemas/TimestampMs'
@@ -28998,10 +29173,35 @@ components:
         error:
           type: string
           description: 最近一次失败原因（≤500 字符）
+    RecoveryNoticeTask:
+      type: object
+      required: [threadId, title]
+      properties:
+        threadId: { type: string }
+        title: { type: string }
+    RecoveryNotice:
+      type: object
+      description: 额度提醒的结构化快照，站内按它生成本地文案，body 为空。count 是提醒时同组可通知任务数。
+      required: [provider, providerName, phase, reason, count, tasks]
+      properties:
+        provider: { type: string, description: 发生错误时的供应商标识，不是账号或密钥 }
+        providerName: { type: string, description: 用于通知的供应商显示名 }
+        tasks:
+          type: array
+          items: { $ref: '#/components/schemas/RecoveryNoticeTask' }
+        phase: { type: string }
+        reason: { type: string }
+        count: { type: integer, minimum: 1 }
+        resumeAt: { $ref: '#/components/schemas/TimestampMs' }
     Notification:
       type: object
       required: [id, kind, title, body, url, createdAt, deliveries]
       properties:
+        recovery:
+          $ref: '#/components/schemas/RecoveryNotice'
+        silentUpdate:
+          type: boolean
+          description: 仅用于已有通知的 WS 静默更新。替换内容，不响铃、不新弹提示、不增加未读。
         id: { $ref: '#/components/schemas/NotificationId' }
         kind: { $ref: '#/components/schemas/NotificationKind' }
         threadId:
