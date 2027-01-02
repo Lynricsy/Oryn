@@ -1,0 +1,120 @@
+/*
+ * 手机上浮着的弹窗（`Dialog` 与操作面板）：左、右、下离屏幕边都是 8，四个角都圆。
+ * 跟着屏幕走的圆角由 lib/device-corners.ts 的 `applyFloatCorners` 算好写进 `--float-*`，这里只取用；
+ * 没有屏幕的角可跟时（键盘开着、按键栏、直角屏、浏览器里）是自己的 32。
+ */
+.float-box {
+	/* 正文离两边多远；要顶到边的内容用它抵掉 */
+	--dialog-x: 20px;
+	/* 里面定高的内容（搜索、旁路提问）最多能有多高：键盘开着时跟着变矮，输入框不被挤出去 */
+	--dialog-room: calc(100dvh - var(--safe-top) - var(--kb-inset, 0px) - 8.5rem);
+}
+:root[data-float-fit]:not([data-kb]) .float-box {
+	/* 已经是最终半径：不认 corner-shape 的引擎里不再按超椭圆折算（lib/squircle-fallback.ts） */
+	--sq-s: 1;
+}
+@media (max-width: 639.98px) {
+	.float-box {
+		/* 底部横条（安全区不超过 40）：弹窗照样离屏幕底 8，里面让开；安卓三个键更高，整个弹窗抬到按键栏上面 */
+		--lift: clamp(0px, (var(--safe-bottom) - 40px) * 999, var(--safe-bottom));
+		/* 弹窗里最靠底的东西离弹窗底边多远：让开横条 */
+		--float-foot: max(16px, min(var(--safe-bottom), 40px) - 8px);
+		--dialog-x: var(--float-side, 16px);
+		width: calc(100% - 16px);
+		margin-bottom: calc(max(var(--lift), var(--kb-inset, 0px)) + 8px);
+		max-height: min(
+			88%,
+			100% -
+			var(--safe-top) -
+			16px -
+			max(var(--lift), var(--kb-inset, 0px))
+		);
+		border-radius: var(--float-rl, var(--r-xl)) var(--float-rr, var(--r-xl))
+			var(--float-rr, var(--r-xl)) var(--float-rl, var(--r-xl));
+		corner-shape: var(--float-sl, superellipse(1.6))
+			var(--float-sr, superellipse(1.6)) var(--float-sr, superellipse(1.6))
+			var(--float-sl, superellipse(1.6));
+		transition: transform 0.26s var(--float-ease);
+		animation: float-in 0.28s var(--float-ease);
+	}
+	:root[data-kb] .float-box {
+		--float-foot: 16px;
+		border-radius: var(--r-xl);
+		corner-shape: superellipse(1.6);
+	}
+	/* 能往下拖着收的：顶上一道短横。确认框必须选一个，不画 */
+	.float-box[data-drag]::before {
+		content: "";
+		position: absolute;
+		z-index: 2;
+		top: 7px;
+		left: 50%;
+		width: 36px;
+		height: 4px;
+		margin-left: -18px;
+		border-radius: 9px;
+		corner-shape: round;
+		background: color-mix(in oklab, var(--text) 18%, transparent);
+		pointer-events: none;
+	}
+	/* 上面又开了一层：下面这层往后退 */
+	[data-dialog]:has(~ [data-dialog]) > .float-box {
+		transform: translateY(-12px) scale(0.94);
+		transform-origin: 50% 0;
+	}
+}
+/* 居中的（电脑、平板、横着拿的手机）：在键盘上面的那块里居中，上下至少留 8 */
+@media (min-width: 640px) {
+	[data-dialog] {
+		padding-bottom: var(--kb-inset, 0px);
+	}
+	.float-box {
+		max-height: min(85dvh, 100% - 16px);
+	}
+}
+:root {
+	--float-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+@keyframes float-in {
+	from {
+		transform: translateY(40px);
+		opacity: 0;
+	}
+	40% {
+		opacity: 1;
+	}
+}
+[data-ghost] {
+	pointer-events: none;
+}
+
+/* ---------- 弹窗底部的按钮：手机上撑满一行，比正文轻 ---------- */
+@media (max-width: 639.98px) {
+	.float-foot {
+		padding-bottom: var(--float-foot);
+	}
+	.float-foot > :is(button, a) {
+		position: relative;
+		flex: 1 1 auto;
+		height: 40px;
+		border-radius: var(--float-btn, 16px);
+		font-size: 0.875rem;
+	}
+	:root[data-float-fit]:not([data-kb]) .float-foot > :is(button, a) {
+		--sq-s: 1;
+		corner-shape: round;
+	}
+	/* 看着 40，点得到 48 */
+	.float-foot > :is(button, a)::after {
+		content: "";
+		position: absolute;
+		inset: -4px 0;
+	}
+	/* 不是主按钮的都垫同一块浅底：白底描边的一颗在白纸上太碎 */
+	.float-foot > :is([data-variant="secondary"], [data-variant="ghost"]) {
+		border-color: transparent;
+		background: color-mix(in oklab, var(--text) 6%, transparent);
+		box-shadow: none;
+		color: var(--text);
+	}
+}

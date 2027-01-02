@@ -10,7 +10,6 @@
 import {
 	type CSSProperties,
 	type ReactNode,
-	type PointerEvent as ReactPointerEvent,
 	useEffect,
 	useLayoutEffect,
 	useRef,
@@ -380,40 +379,6 @@ export function ActionPanel({
 	);
 }
 
-/** 收起的过渡：弹窗已经卸下，留一张不能点的影子滑出去，焦点和状态不用等它。 */
-function slideAway(host: HTMLElement) {
-	if (!motionAllowed() || typeof host.animate !== "function") return;
-	const ghost = host.cloneNode(true) as HTMLElement;
-	const panel = ghost.querySelector<HTMLElement>("[role=dialog]");
-	if (!panel) return;
-	for (const el of [ghost, ...ghost.querySelectorAll<HTMLElement>("*")]) {
-		el.removeAttribute("data-testid");
-		el.removeAttribute("id");
-		// 重新放进页面会再播一遍入场
-		el.style.animation = "none";
-		el.style.transition = "none";
-	}
-	panel.removeAttribute("role");
-	ghost.inert = true;
-	ghost.ariaHidden = "true";
-	ghost.dataset.ghost = "";
-	document.body.append(ghost);
-	const from = panel.style.transform || "none";
-	const y = panel.dataset.at === "middle" ? 12 : 40;
-	panel.animate(
-		[
-			{ transform: from, opacity: 1 },
-			{ transform: `translateY(${y}px)`, opacity: 0 },
-		],
-		{ duration: 170, easing: "ease-in", fill: "forwards" },
-	);
-	ghost.firstElementChild?.animate([{ opacity: 1 }, { opacity: 0 }], {
-		duration: 170,
-		fill: "forwards",
-	});
-	setTimeout(() => ghost.remove(), 180);
-}
-
 /** 手机上浮起来的面板：离屏幕边 8，四角跟着屏幕走；竖屏在底部、能往下拖着收，横屏和平板居中。 */
 export function ActionSheet({
 	open,
@@ -443,23 +408,10 @@ export function ActionSheet({
 }): ReactNode {
 	const { t } = useTranslation();
 	const head = useRef<HTMLDivElement>(null);
-	const from = useRef<number | null>(null);
 	useLayoutEffect(() => {
 		if (!open) return;
-		const panel = head.current?.closest<HTMLElement>("[role=dialog]");
-		const host = panel?.parentElement;
-		if (!panel || !host) return;
-		// 收起时节点已经摘下，位置要趁还在页面里时记
-		panel.dataset.at = window.matchMedia?.("(min-width: 640px)").matches
-			? "middle"
-			: "bottom";
 		// 手指点开的：焦点停在标题上（读屏先读出是对谁操作），第一格不平白带着焦点框
 		head.current?.querySelector("h2")?.focus({ preventScroll: true });
-		// 等这次提交完：真摘下了才滑走（原地重新挂载的不算）
-		return () =>
-			queueMicrotask(() => {
-				if (!panel.isConnected) slideAway(host);
-			});
 	}, [open]);
 	const body = useRef<HTMLDivElement>(null);
 	const seen = useRef<{ page: string; depth: number; height: number } | null>(
@@ -495,28 +447,16 @@ export function ActionSheet({
 			timing,
 		);
 	});
-	/** 往下拖和返回也会丢掉写了一半的内容：和关闭钮一样先问 */
+	/** 返回也会丢掉写了一半的内容：和关闭钮一样先问 */
 	const leave = (then: () => void) => {
 		const panel = head.current?.closest<HTMLElement>("[role=dialog]");
 		if (!panel || !holdsLongEdit(panel)) {
 			then();
 			return;
 		}
-		panel.style.transform = "";
 		void confirmDiscard(t).then((ok) => {
 			if (ok) then();
 		});
-	};
-	const panelOf = (e: ReactPointerEvent) =>
-		e.currentTarget.closest<HTMLElement>("[role=dialog]");
-	const drop = (e: ReactPointerEvent, cancelled = false) => {
-		const panel = panelOf(e);
-		if (from.current === null || !panel) return;
-		const far = e.clientY - from.current > 70;
-		from.current = null;
-		panel.style.transition = "";
-		if (far && !cancelled) leave(onClose);
-		else panel.style.transform = "";
 	};
 	return (
 		<Dialog
@@ -524,31 +464,9 @@ export function ActionSheet({
 			open={open}
 			onClose={onClose}
 			title={title}
-			float
+			panel
 			header={
-				<div
-					ref={head}
-					className="fs-head"
-					onPointerDown={(e) => {
-						if (
-							(e.target as Element).closest("button") ||
-							panelOf(e)?.dataset.at !== "bottom"
-						)
-							return;
-						from.current = e.clientY;
-						e.currentTarget.setPointerCapture?.(e.pointerId);
-						const panel = panelOf(e);
-						if (panel) panel.style.transition = "none";
-					}}
-					onPointerMove={(e) => {
-						const panel = panelOf(e);
-						if (from.current !== null && panel)
-							panel.style.transform = `translateY(${Math.max(0, e.clientY - from.current)}px)`;
-					}}
-					onPointerUp={(e) => drop(e)}
-					onPointerCancel={(e) => drop(e, true)}
-				>
-					<span aria-hidden className="fs-grab" />
+				<div ref={head} className="fs-head">
 					{picture && !onBack && (
 						<span aria-hidden className="fs-pic">
 							{picture}

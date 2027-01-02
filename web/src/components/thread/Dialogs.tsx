@@ -107,6 +107,7 @@ import {
 import { EmptyLine, LoadError, Skeleton } from "../ui/QueryState";
 import { StructuredView } from "../ui/StructuredView";
 import { BtwDialog } from "./BtwDialog";
+import { FileArt } from "./ConfirmArt";
 import {
 	ContextBar,
 	ContextGauge,
@@ -1927,6 +1928,10 @@ function AttachmentsDialog({
 													title: t("attachments.deleteConfirm", {
 														name: a.name,
 													}),
+													art: {
+														title: t("attachments.deleteThis"),
+														picture: <FileArt file={a} />,
+													},
 													body: t("attachments.deleteConfirmBody"),
 													action: t("common.delete"),
 													danger: true,

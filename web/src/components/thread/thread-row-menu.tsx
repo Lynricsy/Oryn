@@ -4,6 +4,7 @@
  * 状态一律读传入的线程对象（索引里的摘要），不读线程 store——非当前线程的 store 是空的。
  * 改名 / 标签 / fork 对话框的初值读线程 store，所以打开前先把线程摘要灌进去（与 `patchThread` 的做法相同）。
  */
+
 import type { TFunction } from "i18next";
 import { lazy, type ReactNode, Suspense } from "react";
 import type { NavigateFunction } from "react-router";
@@ -27,6 +28,7 @@ import { getThreadStore } from "../../state/stores";
 import { showToast } from "../../state/toasts";
 import { closeOnCompact } from "../layout/pane-parts";
 import { describeError, type MenuItem } from "../ui/primitives";
+import { ThreadArt } from "./ConfirmArt";
 
 // 线程菜单对话框按需加载，不把 ThreadHeader / Dialogs / ArchiveDialog 拉进冷启动入口
 const ArchiveDialog = lazy(() =>
@@ -235,6 +237,10 @@ export function threadRowGroups(
 									title:
 										parseTitleCard(thread.title).text || t("thread.untitled"),
 								}),
+								art: {
+									title: t("thread.deleteThis"),
+									picture: <ThreadArt id={id} />,
+								},
 								body: t(
 									threadOrbNow(id)?.missing
 										? "thread.deleteConfirmBodyMissing"

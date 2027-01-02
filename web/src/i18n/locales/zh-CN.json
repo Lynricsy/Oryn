@@ -1896,7 +1896,8 @@
 		"debug": "调试面板",
 		"delete": "删除线程",
 		"deleteConfirm": "删除线程「{{title}}」？",
-		"deleteConfirmBody": "转录和它独占的环境会一并删除。",
+		"deleteThis": "删除这条线程？",
+		"deleteConfirmBody": "对话、附件和它独占的环境会一并删除，找不回来。",
 		"fork": "分叉",
 		"labels": "标签",
 		"labelsHint": "用逗号分隔",
@@ -2007,7 +2008,7 @@
 				"moreReviews_other": "另有 {{count}} 条未解决的意见未列出。"
 			}
 		},
-		"deleteConfirmBodyMissing": "转录和它独占的环境会一并删除。现在找不到这个环境，无法确认里面还有什么；删除后不能取回。",
+		"deleteConfirmBodyMissing": "对话、附件和它独占的环境会一并删除，找不回来。现在找不到这个环境，没法确认里面还有什么。",
 		"deleted": "已删除「{{title}}」"
 	},
 	"color": {
@@ -8474,11 +8475,14 @@
 		"download": "下载",
 		"delete": "删除",
 		"deleteConfirm": "删除附件 {{name}}？",
-		"deleteConfirmBody": "orb 内的副本也会被删除。",
+		"deleteThis": "删除这个附件？",
+		"deleteConfirmBody": "Oryn 和 orb 里的都会删掉，找不回来。公开链接也会失效。",
 		"hint": "附件保存在 Oryn 中、随线程保留，不会进入仓库；删除线程时一并删除。",
 		"unsure": "先不发送：无法确认它和打过码的图是不是同一张。查看后决定",
 		"unsureNotice": "无法确认 {{names}} 和刚打码的图是不是同一张，先不发送。无关的话，在附件条上点「查看」确认",
-		"nameSep": "、"
+		"nameSep": "、",
+		"count_one": "{{count}} 个附件",
+		"count_other": "{{count}} 个附件"
 	},
 	"portal": {
 		"toolbar": "Portal 工具条",

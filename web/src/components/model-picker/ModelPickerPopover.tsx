@@ -30,7 +30,10 @@ export function ModelPickerPopover({
 	if (compact)
 		return (
 			<Dialog open title={title} onClose={onClose}>
-				<div data-testid={testId} className="-mx-1 flex h-[70dvh] min-h-0">
+				<div
+					data-testid={testId}
+					className="-mx-1 flex h-[min(70dvh,var(--dialog-room))] min-h-0"
+				>
 					{children}
 				</div>
 			</Dialog>

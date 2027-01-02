@@ -1,0 +1,182 @@
+/** 手机上浮着的弹窗的手感：往下拖着收，收起时从手指松开的地方滑出去。 */
+import { type RefObject, useEffect, useRef } from "react";
+import { motionAllowed } from "../../lib/motion";
+
+/** 拖过这么远（或面板高度的三成，取小）就收 */
+const FAR = 120;
+/** 甩得比这快（px/ms）也收 */
+const FAST = 0.6;
+const EASE = "cubic-bezier(0.2, 0.8, 0.2, 1)";
+
+/** 弹窗现在贴着底浮着（手机竖屏），不是居中 */
+export const atBottom = (): boolean =>
+	window.matchMedia?.("(max-width: 639.98px)").matches ?? false;
+
+/** 从手指落点到面板之间都在顶上，往下拖才是收弹窗；滚了一半的列表、滑块、画布和里面开着的菜单自己用这个手势 */
+function free(target: EventTarget | null, panel: HTMLElement): boolean {
+	for (
+		let el = target instanceof Element ? target : null;
+		el;
+		el = el.parentElement
+	) {
+		if (el === panel) return true;
+		if (
+			el.scrollTop > 0 ||
+			el.matches("input[type=range], [data-floating], [draggable=true]") ||
+			getComputedStyle(el).touchAction === "none"
+		)
+			return false;
+	}
+	return false;
+}
+
+/**
+ * 往下拖着收：内容滚到顶再往下拖才接手，没拖够就弹回去。`close` 和右上角关闭走同一条路：要先问的（没保存）留在原地。
+ * 正在打字（键盘开着）时第一下只收键盘，不关弹窗。
+ */
+export function useDragClose(
+	panel: RefObject<HTMLElement | null>,
+	close: () => void,
+	on: boolean,
+): void {
+	const closeRef = useRef(close);
+	closeRef.current = close;
+	useEffect(() => {
+		const el = panel.current;
+		if (!on || !el) return;
+		let from: { x: number; y: number; at: number } | null = null;
+		let dragging = false;
+		let dy = 0;
+		const back = () => {
+			if (!el.isConnected) return;
+			el.style.transition = motionAllowed() ? `transform 0.24s ${EASE}` : "";
+			el.style.transform = "";
+		};
+		const start = (e: TouchEvent) => {
+			const t = e.touches[0];
+			dragging = false;
+			dy = 0;
+			from =
+				t && e.touches.length === 1 && atBottom() && free(e.target, el)
+					? { x: t.clientX, y: t.clientY, at: e.timeStamp }
+					: null;
+		};
+		const move = (e: TouchEvent) => {
+			const t = e.touches[0];
+			if (!from || !t) return;
+			const down = t.clientY - from.y;
+			if (!dragging) {
+				// 第一下就要定：再晚 Safari 已经当成滚动，拦不住了
+				if (down === 0 && t.clientX === from.x) return;
+				if (down <= 0 || Math.abs(t.clientX - from.x) > down || !e.cancelable) {
+					from = null;
+					return;
+				}
+				dragging = true;
+				el.style.animation = "none";
+				el.style.transition = "none";
+			}
+			e.preventDefault();
+			dy = Math.max(0, down);
+			el.style.transform = `translateY(${dy}px)`;
+		};
+		const end = (e: TouchEvent) => {
+			if (!from || !dragging) return;
+			const speed = dy / Math.max(1, e.timeStamp - from.at);
+			from = null;
+			dragging = false;
+			const far = Math.min(FAR, el.offsetHeight * 0.3);
+			if (e.type === "touchcancel" || !(dy > far || (speed > FAST && dy > 24)))
+				return back();
+			const typing = document.activeElement;
+			if (
+				document.documentElement.hasAttribute("data-kb") &&
+				typing instanceof HTMLElement &&
+				el.contains(typing)
+			) {
+				typing.blur();
+				return back();
+			}
+			closeRef.current();
+			// 还开着就是要先问，或调用方没让关：弹回去
+			requestAnimationFrame(back);
+		};
+		el.addEventListener("touchstart", start, { passive: true });
+		el.addEventListener("touchmove", move, { passive: false });
+		el.addEventListener("touchend", end);
+		el.addEventListener("touchcancel", end);
+		return () => {
+			el.removeEventListener("touchstart", start);
+			el.removeEventListener("touchmove", move);
+			el.removeEventListener("touchend", end);
+			el.removeEventListener("touchcancel", end);
+		};
+	}, [on, panel]);
+}
+
+/** 记着弹窗里每个滚动区滚到哪：收起时节点已经摘下，量不到了 */
+export function trackScroll(panel: HTMLElement): {
+	tops: Map<Element, number>;
+	stop: () => void;
+} {
+	const tops = new Map<Element, number>();
+	const onScroll = (e: Event) => {
+		if (e.target instanceof Element) tops.set(e.target, e.target.scrollTop);
+	};
+	panel.addEventListener("scroll", onScroll, { capture: true, passive: true });
+	return {
+		tops,
+		stop: () =>
+			panel.removeEventListener("scroll", onScroll, { capture: true }),
+	};
+}
+
+/** 收起的过渡：弹窗已经卸下，留一张不能点的影子滑出去，焦点和状态不用等它。 */
+export function slideAway(
+	host: HTMLElement,
+	bottom: boolean,
+	tops: ReadonlyMap<Element, number>,
+): void {
+	if (!motionAllowed() || typeof host.animate !== "function") return;
+	const ghost = host.cloneNode(true) as HTMLElement;
+	const panel = ghost.querySelector<HTMLElement>("[role=dialog]");
+	if (!panel) return;
+	const live = [host, ...host.querySelectorAll<HTMLElement>("*")];
+	const copies = [ghost, ...ghost.querySelectorAll<HTMLElement>("*")];
+	for (const el of copies) {
+		el.removeAttribute("data-testid");
+		el.removeAttribute("id");
+		// 重新放进页面会再播一遍入场
+		el.style.animation = "none";
+		el.style.transition = "none";
+	}
+	// 重新放进页面会从头加载
+	for (const el of ghost.querySelectorAll("iframe, video, audio")) el.remove();
+	panel.removeAttribute("role");
+	// 下面那层这时就该回到原位
+	ghost.removeAttribute("data-dialog");
+	ghost.inert = true;
+	ghost.ariaHidden = "true";
+	ghost.dataset.ghost = "";
+	document.body.append(ghost);
+	for (const [i, el] of live.entries()) {
+		const top = tops.get(el);
+		const copy = copies[i];
+		if (top && copy) copy.scrollTop = top;
+	}
+	const from = panel.style.transform || "none";
+	// 拖着松手的接着往下走，点掉的只退一小段
+	const y = bottom ? (new DOMMatrix(from).m42 || 0) + 64 : 12;
+	panel.animate(
+		[
+			{ transform: from, opacity: 1 },
+			{ transform: `translateY(${y}px)`, opacity: 0 },
+		],
+		{ duration: 180, easing: "ease-in", fill: "forwards" },
+	);
+	ghost.firstElementChild?.animate([{ opacity: 1 }, { opacity: 0 }], {
+		duration: 180,
+		fill: "forwards",
+	});
+	setTimeout(() => ghost.remove(), 190);
+}

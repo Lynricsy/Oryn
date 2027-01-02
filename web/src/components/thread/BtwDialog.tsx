@@ -397,7 +397,7 @@ export function BtwDialog({
 					))}
 				</div>
 			)}
-			<div className="-mx-5 -mb-2 flex h-[min(68dvh,640px)] border-border border-y">
+			<div className="-mx-(--dialog-x) -mb-2 flex h-[min(68dvh,640px,var(--dialog-room))] border-border border-y">
 				{body}
 			</div>
 		</Dialog>

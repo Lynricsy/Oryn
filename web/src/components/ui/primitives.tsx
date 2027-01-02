@@ -51,6 +51,8 @@ import { Icon, type IconName } from "./icons";
 import { MenuSheet } from "./MenuSheet";
 import type { PanelSpec } from "./menu-panel";
 import { OrbBead } from "./OrbBead";
+import { atBottom, slideAway, trackScroll, useDragClose } from "./sheet-motion";
+import "./float-box.css";
 
 type Variant = "primary" | "accent" | "secondary" | "soft" | "ghost" | "danger";
 
@@ -258,6 +260,7 @@ export function Button({
 	const press = usePressState(rest);
 	return (
 		<ActionButton
+			data-variant={variant}
 			{...rest}
 			press={press}
 			className={`${buttonClass(variant, size)} ${className}`}
@@ -337,7 +340,7 @@ export const Spinner = memo(function Spinner({ size = 14 }: { size?: number }) {
 });
 
 /**
- * 模态对话框：Esc / 点遮罩关闭；compact 屏上为底部抽屉（贴屏幕底边，下两角与屏幕圆角同心，见 index.css 的 `.dc-*`）。
+ * 模态对话框：Esc / 点遮罩关闭；手机上从底部浮起来，离屏幕边 8、四角跟着屏幕走（float-box.css），能往下拖着收。
  * 版式：一整块纸面，标题、正文、按钮之间不画分隔线，只靠留白分层；四边 20px 内边距配 32px 圆角（正文里的卡片用
  * 12px 圆角，与外框同心）；标题 16px 半粗，关闭按钮是右上角的小圆钮。正文超高时只有正文滚动。
  * 渲染到 body 下（有元素全屏时渲染进全屏元素，打开那一刻定下，见 `overlayRoot`）；打开时把焦点移入对话框、Tab 在其中循环、背景 `inert`，关闭后焦点回到打开前的元素。
@@ -352,12 +355,12 @@ export function Dialog({
 	wide,
 	size,
 	wrapTitle,
-	floating = false,
+	confirm = false,
 	header,
 	actions,
 	divided,
 	bodyTestId,
-	float,
+	panel: isPanel = false,
 	unsaved,
 	onBackKey,
 	gate = false,
@@ -372,8 +375,8 @@ export function Dialog({
 	size?: "xl";
 	/** 标题折行而不是单行截断：确认框的标题是带名字的问句，截断会吞掉关键信息 */
 	wrapTitle?: boolean;
-	/** 窄屏不贴底贴边：四周留 8px 缝，四角都圆 */
-	floating?: boolean;
+	/** 确认框：窄一些，右上角没有关闭（底下就有「取消」） */
+	confirm?: boolean;
 	/** 自定义页头内容（替代默认的单行标题；`title` 仍作为对话框的读屏名，传字符串）。内容里应自带标题元素。 */
 	header?: ReactNode;
 	/** 标题行右侧、关闭钮之前的操作 */
@@ -382,8 +385,8 @@ export function Dialog({
 	divided?: boolean;
 	/** 正文滚动体的 `data-testid`（截图的溢出断言量的是真正的滚动体） */
 	bodyTestId?: string;
-	/** 离屏幕边 8 浮着的底座（`ActionPanel` 的 `ActionSheet`）：正文自己滚、自己留边 */
-	float?: boolean;
+	/** 操作面板的底座（`ActionPanel` 的 `ActionSheet`）：页头、正文的留边和滚动都自己管，电脑上也有收起的过渡 */
+	panel?: boolean;
 	/**
 	 * 里面有没有还没保存的内容；为 false 时换页不用先确认（`lib/leave-page.ts`）。不给就当作可能有，
 	 * 并由对话框自己按输入框判断：写了长内容时，Esc、点遮罩与右上角关闭先确认（{@link holdsLongEdit}）。给了的由调用方确认。
@@ -416,6 +419,7 @@ export function Dialog({
 	onCloseRef.current = onClose;
 	const requestCloseRef = useRef(requestClose);
 	requestCloseRef.current = requestClose;
+	useDragClose(panelRef, requestClose, open && !!onClose);
 	useLayerBack(open && !gate, () => {
 		// 里面还开着菜单（开着才挂载）：先收菜单
 		if (hostRef.current?.querySelector("[data-floating]")) {
@@ -448,6 +452,8 @@ export function Dialog({
 		const opener = openerRef.current;
 		const previous = opener && !host.contains(opener) ? opener : null;
 		const release = pushModal(host);
+		const bottom = atBottom();
+		const scrolls = trackScroll(panel);
 		// 内容里的 autoFocus 已生效则不动；否则聚焦正文第一个可聚焦元素，再退到面板本身
 		if (!panel.contains(document.activeElement)) {
 			const first =
@@ -467,18 +473,25 @@ export function Dialog({
 		return () => {
 			window.removeEventListener("keydown", onKey);
 			release();
+			scrolls.stop();
+			// 等这次提交完：真摘下了才滑走（原地重新挂载的不算）。电脑上的弹窗照旧直接收
+			if (bottom || isPanel)
+				queueMicrotask(() => {
+					if (!host.isConnected) slideAway(host, bottom, scrolls.tops);
+				});
 			// 从提示层打开、下面还有模态：`release` 已把焦点交还那层模态，再拉回提示层的话模态自己的按键就不起作用了
 			if (modalHosts().length > 0 && previous?.closest(`[${OVER_MODAL}]`))
 				return;
 			// 打开前的焦点可能早已滚出屏幕（点过顶上的筛选再往下翻），还给它时不把列表拉回去
 			if (previous?.isConnected) previous.focus({ preventScroll: true });
 		};
-	}, [open]);
+	}, [open, isPanel]);
 	if (!open) return null;
 	return createPortal(
 		<div
 			ref={hostRef}
-			className={`fixed inset-0 z-50 flex items-end justify-center sm:items-center ${floating ? "max-sm:p-2" : ""}`}
+			data-dialog=""
+			className="fixed inset-0 z-50 flex items-end justify-center sm:items-center"
 		>
 			{onClose ? (
 				<button
@@ -499,19 +512,20 @@ export function Dialog({
 				role="dialog"
 				aria-modal="true"
 				data-leave-free={unsaved === false ? "" : undefined}
+				data-drag={onClose && !confirm ? "" : undefined}
 				tabIndex={-1}
 				aria-label={typeof title === "string" ? title : undefined}
-				className={
-					float
-						? "float-sheet relative flex flex-col shadow-xl outline-none ring-1 ring-[var(--glass-line)]"
-						: `pop-in dc-bl dc-br relative flex max-h-[85dvh] w-full flex-col bg-panel shadow-xl outline-none ring-1 ring-[var(--glass-line)] ${floating ? "dc-tl dc-tr rounded-xl [--dc-gap:0.5rem] [--dc-r:var(--r-xl)] pb-[max(0px,calc(var(--safe-bottom)_-_0.5rem))]" : "rounded-t-xl pb-safe [--dc-gap:0px] [--dc-r:0px]"} sm:rounded-xl sm:[--dc-gap:100vmax] sm:[--dc-r:var(--r-xl)] ${size === "xl" ? "sm:max-w-5xl" : wide ? "sm:max-w-3xl" : "sm:max-w-lg"}`
-				}
+				className={`float-box relative flex flex-col shadow-xl outline-none ring-1 ring-[var(--glass-line)] ${
+					isPanel
+						? "float-sheet"
+						: `pop-in w-full rounded-xl bg-panel ${size === "xl" ? "sm:max-w-5xl" : wide ? "sm:max-w-3xl" : confirm ? "sm:max-w-[25rem]" : "sm:max-w-lg"}`
+				}`}
 			>
 				<div
 					className={
-						float
+						isPanel
 							? "fs-bar"
-							: `flex items-start gap-3 pt-5 pr-4 pl-5 ${divided ? "border-border/70 border-b pb-4" : "pb-2"}`
+							: `flex items-start gap-3 pt-5 pr-4 pl-(--dialog-x) max-sm:pr-3.5 ${divided ? "border-border/70 border-b pb-4 max-sm:pb-3" : "pb-2"}`
 					}
 				>
 					{header ? (
@@ -524,7 +538,7 @@ export function Dialog({
 						</h2>
 					)}
 					{actions}
-					{onClose && float && (
+					{onClose && isPanel && (
 						<button
 							type="button"
 							aria-label={t("common.close")}
@@ -536,7 +550,7 @@ export function Dialog({
 							</i>
 						</button>
 					)}
-					{onClose && !float && (
+					{onClose && !isPanel && !confirm && (
 						<IconButton
 							icon="close"
 							box="sm"
@@ -550,16 +564,16 @@ export function Dialog({
 					ref={bodyRef}
 					data-testid={bodyTestId}
 					className={
-						float
+						isPanel
 							? "flex min-h-0 flex-1 flex-col"
-							: `min-h-0 flex-1 overflow-y-auto px-5 ${divided ? "py-4" : `pt-1 ${footer ? "pb-2" : "pb-5"}`}`
+							: `min-h-0 flex-1 overflow-y-auto overscroll-contain px-(--dialog-x) ${divided ? "py-4" : `pt-1 ${footer ? "pb-2" : "pb-5"}`} ${footer ? "" : "max-sm:pb-[var(--float-foot,1rem)]"}`
 					}
 				>
 					{children}
 				</div>
 				{footer && (
 					<div
-						className={`flex flex-wrap justify-end gap-2 px-5 pb-5 ${divided ? "border-border/70 border-t pt-4" : "pt-3"}`}
+						className={`float-foot flex flex-wrap justify-end gap-2 px-(--dialog-x) pb-5 ${divided ? "border-border/70 border-t pt-4 max-sm:pt-3" : "pt-3"}`}
 					>
 						{footer}
 					</div>

@@ -1896,7 +1896,7 @@
 		"debug": "Debug panel",
 		"delete": "Delete thread",
 		"deleteConfirm": "Delete thread “{{title}}”?",
-		"deleteConfirmBody": "Its transcript and the environment only it uses are deleted too.",
+		"deleteConfirmBody": "The conversation, its attachments and the environment only it uses are deleted for good.",
 		"fork": "Fork",
 		"labels": "Labels",
 		"labelsHint": "Comma separated",
@@ -2007,8 +2007,9 @@
 				"moreReviews_other": "{{count}} more unresolved comments are not listed."
 			}
 		},
-		"deleteConfirmBodyMissing": "The transcript and the environment only it uses are deleted too. The environment can't be found right now, so there is no way to tell what it still holds. This cannot be undone.",
-		"deleted": "Deleted “{{title}}”"
+		"deleteConfirmBodyMissing": "The conversation, its attachments and the environment only it uses are deleted for good. The environment can't be found right now, so there is no way to tell what it still holds.",
+		"deleted": "Deleted “{{title}}”",
+		"deleteThis": "Delete this thread?"
 	},
 	"color": {
 		"none": "None",
@@ -8474,11 +8475,14 @@
 		"download": "Download",
 		"delete": "Delete",
 		"deleteConfirm": "Delete attachment {{name}}?",
-		"deleteConfirmBody": "The copy inside the orb is removed too.",
+		"deleteConfirmBody": "It is removed from Oryn and the orb for good. Public links to it stop working.",
 		"hint": "Attachments are stored in Oryn with the thread and never enter the repository; they are deleted with the thread.",
 		"unsure": "Not sent for now: may be the same image as one you redacted. Review it to decide",
 		"unsureNotice": "{{names}} may be the same image as the one you just redacted, so it won't be sent for now. If it isn't, choose Review on the attachment strip and confirm",
-		"nameSep": ", "
+		"nameSep": ", ",
+		"count_one": "{{count}} attachment",
+		"count_other": "{{count}} attachments",
+		"deleteThis": "Delete this attachment?"
 	},
 	"portal": {
 		"toolbar": "Portal toolbar",
