@@ -1409,6 +1409,10 @@ func (s *Service) pause(ctx context.Context, orbID, mode, reason string) error {
 	}
 	switch {
 	case mode == PauseFreeze && orb.State == StateFrozen, mode == PauseStop && orb.State == StateStopped:
+		// 闲置停机后主人又明确点了停机，也不能在额度恢复时唤醒。
+		if reason == "manual" && mode == PauseStop {
+			return s.st.Q.CancelOrbRecoveries(ctx, &orbID)
+		}
 		return nil
 	case mode == PauseFreeze && orb.State == StateReady:
 		// 冻结前的 Profile 活体保存必须先于 freezeTx（它与 pause 任务同一事务提交）。
@@ -1439,6 +1443,9 @@ func (s *Service) stopTx(ctx context.Context, orbID, from, reason string, guard 
 	if reason == "manual" || opts.spawnJob {
 		opts.then = func(t *txn) error {
 			if reason == "manual" {
+				if err := t.q.CancelOrbRecoveries(t.ctx, &orbID); err != nil {
+					return err
+				}
 				if err := t.q.StopOrbHeldAnswers(t.ctx, db.StopOrbHeldAnswersParams{OrbID: &orbID, SettledAt: &t.now}); err != nil {
 					return err
 				}

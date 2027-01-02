@@ -17,21 +17,23 @@ import (
 
 // threadErrStatus 把线程服务的错误码映射为 HTTP 状态。
 var threadErrStatus = map[string]int{
-	"not_found":               http.StatusNotFound,
-	"attachment_not_found":    http.StatusNotFound,
-	"invalid":                 http.StatusBadRequest,
-	"invalid_frame":           http.StatusBadRequest,
-	"orb_create_failed":       http.StatusBadRequest,
-	"github_repo_unavailable": http.StatusConflict,
-	"github_org_restricted":   http.StatusConflict,
-	"github_sso_required":     http.StatusConflict,
-	"no_orb":                  http.StatusConflict,
-	"orb_unavailable":         http.StatusConflict,
-	"profile_not_found":       http.StatusNotFound,
-	"profile_in_use":          http.StatusConflict,
-	"queue_full":              http.StatusTooManyRequests,
-	"agent_error":             http.StatusBadGateway,
-	"timeout":                 http.StatusGatewayTimeout,
+	threads.CodeRecoveryChanged: http.StatusConflict,
+	threads.CodeQuotaWaiting:    http.StatusConflict,
+	"not_found":                 http.StatusNotFound,
+	"attachment_not_found":      http.StatusNotFound,
+	"invalid":                   http.StatusBadRequest,
+	"invalid_frame":             http.StatusBadRequest,
+	"orb_create_failed":         http.StatusBadRequest,
+	"github_repo_unavailable":   http.StatusConflict,
+	"github_org_restricted":     http.StatusConflict,
+	"github_sso_required":       http.StatusConflict,
+	"no_orb":                    http.StatusConflict,
+	"orb_unavailable":           http.StatusConflict,
+	"profile_not_found":         http.StatusNotFound,
+	"profile_in_use":            http.StatusConflict,
+	"queue_full":                http.StatusTooManyRequests,
+	"agent_error":               http.StatusBadGateway,
+	"timeout":                   http.StatusGatewayTimeout,
 	// M9
 	threads.CodeCoordinatorRestricted: http.StatusBadRequest,
 	"coordinator_unavailable":         http.StatusConflict,
@@ -381,6 +383,30 @@ func (s *Server) UpdateThread(w http.ResponseWriter, r *http.Request, id apigen.
 		return
 	}
 	WriteJSON(w, http.StatusOK, t)
+}
+
+// StopThreadRecovery 只撤销未发出的额度等待。
+func (s *Server) StopThreadRecovery(w http.ResponseWriter, r *http.Request, id apigen.ThreadIDPath) {
+	if !requireOwnerClient(w, r) {
+		return
+	}
+	svc, ok := s.threadsSvc(w)
+	if !ok {
+		return
+	}
+	var p apigen.StopThreadRecoveryRequest
+	if !decodeJSON(w, r, &p) {
+		return
+	}
+	if p.ID == "" || p.Revision < 1 {
+		WriteError(w, http.StatusBadRequest, "invalid_request", "缺少有效的等待标识或版本")
+		return
+	}
+	if err := svc.StopWaitingRecovery(r.Context(), id, p); err != nil {
+		writeThreadErr(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // DeleteThread 对应 `DELETE threads/{id}`。

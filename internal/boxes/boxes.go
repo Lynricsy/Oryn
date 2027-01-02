@@ -528,6 +528,9 @@ func (s *Service) setDesired(ctx context.Context, ref, desired string, by Actor)
 			return err
 		}
 		if ownerStop {
+			if err := q.CancelOrbRecoveries(ctx, &b.OrbID); err != nil {
+				return err
+			}
 			if err := q.StopOrbHeldAnswers(ctx, db.StopOrbHeldAnswersParams{OrbID: &b.OrbID, SettledAt: &now}); err != nil {
 				return err
 			}

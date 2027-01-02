@@ -94,6 +94,25 @@ func TestHoldTargetAwaitsImport(t *testing.T) {
 	assert.Equal(t, "resume.run", ms[len(ms)-1])
 }
 
+func TestOwnerStopCancelsRecovery(t *testing.T) {
+	for _, from := range []string{StateReady, StateFrozen, StateStopped} {
+		t.Run(from, func(t *testing.T) {
+			b := newBare(t, nil)
+			o, other := b.orb(from, 1), b.orb(StateReady, 1)
+			_, err := b.st.DB.Exec(`INSERT INTO threads(id,orb_id,state_changed_at,session_dir,created_at,updated_at)
+				VALUES ('a',?,1,'a',1,1),('b',?,1,'b',1,1)`, o.ID, other.ID)
+			require.NoError(t, err)
+			_, err = b.st.DB.Exec(`INSERT INTO thread_recoveries(thread_id,id,file,entry_id,provider,model,phase,reason,since,due_at)
+				SELECT id,'r'||id,'m','failed','lab','m','waiting','quota',1,2 FROM threads WHERE id IN ('a','b')`)
+			require.NoError(t, err)
+			require.NoError(t, b.svc.PauseByOwner(t.Context(), o.ID, PauseStop))
+			var remaining string
+			require.NoError(t, b.st.DB.QueryRow(`SELECT group_concat(thread_id) FROM thread_recoveries`).Scan(&remaining))
+			require.Equal(t, "b", remaining)
+		})
+	}
+}
+
 func TestOwnerStopSettlesOrbHeldAnswers(t *testing.T) {
 	ctx := t.Context()
 	for _, tc := range []struct {
@@ -118,6 +137,9 @@ func TestOwnerStopSettlesOrbHeldAnswers(t *testing.T) {
 				('sending','a','ui','4','d','sending',x'04',1,2,NULL),
 				('sent','a','ui','5','e','sent',NULL,1,2,3)`)
 			require.NoError(t, err)
+			_, err = b.st.DB.Exec(`INSERT INTO thread_recoveries(thread_id,id,file,entry_id,provider,model,phase,reason,since,due_at)
+				VALUES ('a','r','m','failed','lab','m','waiting','quota',1,2)`)
+			require.NoError(t, err)
 			get := func(id string) db.HeldAnswer {
 				r, err := b.st.Q.GetHeldAnswer(ctx, id)
 				require.NoError(t, err)
@@ -134,10 +156,15 @@ func TestOwnerStopSettlesOrbHeldAnswers(t *testing.T) {
 				require.ErrorContains(t, pause(ctx, o.ID, tc.mode), "stop failed")
 				require.Equal(t, tc.from, b.state(o.ID))
 				require.Equal(t, before[0], get("a"))
+				_, err = b.st.Reader().GetThreadRecovery(ctx, "a")
+				require.NoError(t, err, "停机回滚不能撤销等待")
 				_, err = b.st.DB.Exec(`DROP TRIGGER fail_stop`)
 				require.NoError(t, err)
 			}
 			require.NoError(t, pause(ctx, o.ID, tc.mode))
+			var pending bool
+			require.NoError(t, b.st.DB.QueryRow(`SELECT EXISTS (SELECT 1 FROM thread_recoveries WHERE thread_id='a')`).Scan(&pending))
+			require.Equal(t, !tc.stop, pending)
 			cur, err := b.st.Q.GetOrb(ctx, o.ID)
 			require.NoError(t, err)
 			for _, want := range before {

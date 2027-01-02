@@ -8,12 +8,18 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/Lynricsy/Oryn/internal/agentlink"
+	"github.com/Lynricsy/Oryn/internal/quota"
 	"github.com/Lynricsy/Oryn/internal/secrets"
 )
 
 func heldCommandScene(t *testing.T) *answerScene {
+	return heldCommandSceneWith(t, Config{})
+}
+
+func heldCommandSceneWith(t *testing.T, cfg Config) *answerScene {
 	t.Helper()
-	f := newFixture(t, Config{})
+	f := newFixture(t, cfg)
 	orb := f.orb("ready")
 	th := f.thread(orb, StateIdle)
 	sc := &answerScene{fixture: f, l: newAgentLink(f, orb), th: th}
@@ -55,6 +61,34 @@ func (sc *answerScene) nextOwnerFrame() string {
 }
 
 const queuedB = `{"type":"follow_up","message":"B"}`
+
+func TestHeldOwnerTakesOverBeforeAck(t *testing.T) {
+	sc := heldCommandSceneWith(t, Config{RecoveryQuota: quota.New(quota.Config{})})
+	_, err := sc.fixture.st.DB.Exec(`INSERT INTO thread_recoveries(thread_id,id,file,entry_id,provider,model,phase,reason,since,due_at)
+		VALUES (?,'r','m','failed','lab','m','waiting','quota',1,2)`, sc.th.id)
+	require.NoError(t, err)
+	cmd := sc.dispatch(sc.ctx, "a", "owner-b1", []byte(queuedB))
+	n, _ := sc.readAnswer()
+	// 受理还可能失败，但核对时已认领的自动接续也不能在回答确认前唤醒环境。
+	r, err := sc.fixture.st.Reader().GetThreadRecovery(sc.ctx, sc.th.id)
+	require.NoError(t, err)
+	sc.setOrb("frozen")
+	w := recoveryWorker{s: sc.s, now: sc.s.now}
+	require.NoError(t, w.dispatch(sc.ctx, r))
+	require.Empty(t, sc.orbs.wakes)
+	sc.setOrb("ready")
+	select {
+	case <-cmd:
+		t.Fatal("插话越过了暂存回答")
+	default:
+	}
+	writeLine(t, sc.st, string(agentlink.EncodeAck(n)))
+	require.NoError(t, <-cmd)
+	require.Equal(t, "B", messageOf(t, sc.nextOwnerFrame()))
+	var count int
+	require.NoError(t, sc.fixture.st.DB.QueryRow(`SELECT count(*) FROM thread_recoveries WHERE thread_id=?`, sc.th.id).Scan(&count))
+	require.Zero(t, count)
+}
 
 func TestHeldStopBypassesMissingAck(t *testing.T) {
 	for _, tc := range []struct {

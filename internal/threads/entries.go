@@ -294,8 +294,7 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 	out := make([]ingested, 0, len(parsed))
 	var billed []db.InsertUsageBillingParams
 	var bounds [4]resultBoundary
-	var latest *ParsedEntry
-	var newInput, answered bool
+	var recovery recoveryBatch
 	var checking *db.RegisterThreadRecoveryParams
 	var groupStopped []string
 	trackRecovery := s.cfg.RecoveryQuota != nil && main && resending == nil && t.kind == KindWork && !t.hidden && !t.main && t.archivedAt == nil
@@ -415,7 +414,7 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 					if !eqPtr(next, leaf) {
 						leafJumped = true
 						// 只看最后一次切换之后的新失败，批次边界不能改变是否登记。
-						latest, answered = nil, false
+						recovery = recoveryBatch{input: recovery.input}
 						jumped = append(jumped, *next)
 					}
 					leaf = next
@@ -432,10 +431,15 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 			}
 			if isNew && (pe.Type == "message" || ownerSkill) {
 				if trackRecovery && !synthetic && !pe.OffBranch {
-					newInput = newInput || pe.TurnTS != nil || ownerSkill
-					answered = answered || pe.Assistant && !pe.failedAssistant
+					recovery.input = recovery.input || pe.TurnTS != nil || ownerSkill
+					if pe.Assistant {
+						if pe.stopReason == "stop" || pe.stopReason == "length" {
+							recovery.completed = true
+						}
+						recovery.answered = recovery.answered || recovery.completed || pe.stopReason == "toolUse"
+					}
 					if pe.Assistant || pe.TurnTS != nil || ownerSkill {
-						latest = pe
+						recovery.last = pe
 					}
 				}
 				ts := now
@@ -481,9 +485,9 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 				}
 			}
 		}
-		if trackRecovery && (latest != nil || leafJumped) {
+		if trackRecovery && (recovery.last != nil || leafJumped) {
 			var err error
-			checking, err = ingestRecovery(ctx, q, t, p.File, latest, leafJumped, newInput, answered, now, &groupStopped)
+			checking, err = ingestRecovery(ctx, q, t, p.File, recovery, leafJumped, now, &groupStopped)
 			if err != nil {
 				return err
 			}
