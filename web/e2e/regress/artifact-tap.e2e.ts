@@ -101,6 +101,36 @@ test("页面换过版本后照样点得中，连着点几处都对", async ({ pa
 	await expect(inner(page).locator("#n")).toHaveText("0");
 });
 
+test("页面里有东西一直自己滚着：点旁边的段落、按钮照样选中", async ({
+	page,
+}) => {
+	await open(page);
+	await inner(page)
+		.locator("#p")
+		.evaluate((p) => {
+			const box = document.createElement("div");
+			box.id = "log";
+			box.style.cssText = "height:40px;overflow:auto";
+			box.innerHTML = '<div style="height:4000px">滚动日志</div>';
+			p.after(box);
+			const roll = () => {
+				box.scrollTop = (box.scrollTop + 3) % 3000;
+				requestAnimationFrame(roll);
+			};
+			roll();
+		});
+	await expect
+		.poll(() =>
+			inner(page)
+				.locator("#log")
+				.evaluate((el) => el.scrollTop),
+		)
+		.toBeGreaterThan(0);
+	await tap(page, "#p", "p");
+	await tap(page, "#b", "button");
+	await tap(page, "#li", "li");
+});
+
 test("滑动翻页、长按、双指：都不算点中", async ({ page, browserName }) => {
 	test.skip(browserName !== "chromium", "只有 Chromium 能模拟按住与滑动的手指");
 	await open(page);

@@ -374,6 +374,62 @@ describe("选择与评论模式", () => {
 			expect(selects(posted)).toHaveLength(0);
 		});
 
+		it("移了一点、浏览器仍给了 `click`：照旧算一次", () => {
+			const { posted, click, el, fire, settle } = finger();
+			fire("pointerdown", "title");
+			fire("pointermove", "title", { clientX: 22 });
+			fire("pointerup", "title", { clientX: 22 });
+			click(el("title"), 22, 20);
+			settle();
+			expect(selects(posted)).toMatchObject([{ selection: { src: 120 } }]);
+		});
+
+		it("只有包着它的容器在滚才不补算，旁边的自己滚着不碍事", () => {
+			const { page, posted, el, fire, settle } = finger();
+			const box = page.document.createElement("div");
+			const beside = page.document.createElement("div");
+			el("title").before(box, beside);
+			box.append(el("title"));
+			const scroll = (at: Node) => at.dispatchEvent(new page.Event("scroll"));
+			const tap = (during: Node) => {
+				posted.mockClear();
+				scroll(during);
+				fire("pointerdown", "title");
+				scroll(during);
+				fire("pointerup", "title");
+				settle();
+				clock.at = (clock.at ?? 0) + 1000;
+				return selects(posted).length;
+			};
+			expect(tap(beside)).toBe(1);
+			expect(tap(box)).toBe(0);
+			expect(tap(page.document)).toBe(0);
+			expect(tap(beside)).toBe(1);
+		});
+
+		it("还没松手页面就被换掉：原地按着的算，滑开、按久了的不算；鼠标照旧", () => {
+			const { page, posted, fire } = finger();
+			const leave = () => {
+				page.dispatchEvent(new page.Event("beforeunload"));
+				fire("pointercancel", "title");
+				const n = selects(posted).length;
+				posted.mockClear();
+				return n;
+			};
+			fire("pointerdown", "title");
+			expect(leave()).toBe(1);
+			fire("pointerdown", "title");
+			fire("pointermove", "title", { clientY: 60 });
+			expect(leave()).toBe(0);
+			fire("pointerdown", "title");
+			clock.at = 1600;
+			expect(leave()).toBe(0);
+			fire("pointerdown", "title", { pointerType: "mouse" });
+			fire("pointermove", "title", { pointerType: "mouse", clientY: 60 });
+			clock.at = 2600;
+			expect(leave()).toBe(1);
+		});
+
 		it("同一处紧接着再点一下：两下都算", () => {
 			const { posted, click, el, fire, settle } = finger();
 			fire("pointerdown", "title");
