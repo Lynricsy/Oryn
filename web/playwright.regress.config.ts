@@ -24,6 +24,7 @@ const WEBKIT = [
 	"fold-motion.e2e.ts",
 	"follow-end.e2e.ts",
 	"home-send.e2e.ts",
+	"lightbox-fit.e2e.ts",
 	"rail-ask.e2e.ts",
 	"scroll-up.e2e.ts",
 	"touch-stall.e2e.ts",

@@ -7657,6 +7657,7 @@
 			"designSource": "这是设计画布的源码元素，请在对话里让 Agent 修改",
 			"text": "文字",
 			"textTooLong": "文字不能超过 {{max}} 个字符",
+			"sourceMissing": "暂时读不到这个元素的完整文字",
 			"textUnavailable": "暂时读不到这个元素的完整文字，只能改样式",
 			"color": "颜色",
 			"background": "背景",
