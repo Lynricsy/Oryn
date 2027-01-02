@@ -294,7 +294,8 @@ for (const kind of ["wide", "tall"] as const)
 		// 卡片比屏幕高时先滚到底：停在半截的另有用例
 		await card.evaluate((e) => e.scrollIntoView({ block: "end" }));
 		await page.waitForTimeout(600);
-		expect(await cut(card)).toEqual([]);
+		// 滚动事件跟着下一次画面更新才发，慢机器上 600 毫秒里可能一帧都没画
+		await expect.poll(() => cut(card)).toEqual([]);
 
 		await card.locator("img").first().click();
 		await expect(viewer(page, "收成一行")).toBeVisible();
