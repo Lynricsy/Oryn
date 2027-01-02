@@ -3662,6 +3662,7 @@
 		"log_too_large": "The log is larger than 64 MiB. View it on GitHub.",
 		"workspace_saved": "The workspace is saved. Send a message to restore it.",
 		"workspace_restoring": "The workspace is being restored. Try again once it's done.",
+		"workspace_archive_corrupt": "This workspace's archive is damaged and can't be restored. The conversation is still here. Copy what you need and start a new thread.",
 		"import_in_progress": "This source is already being imported. Try again once it's done.",
 		"bot_memory_unavailable": "Memory isn't available (off, or Hindsight isn't configured), so it can't be exported. Uncheck “Include memory” and try again.",
 		"question_answered": "This question was already answered",

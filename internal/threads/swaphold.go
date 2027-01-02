@@ -204,6 +204,11 @@ func (s *Service) swapGateLocked(ctx context.Context, t *thread, cmdType string)
 	}
 	if reclaimWindow(row, t.orbID) {
 		if heldCommands[cmdType] {
+			if s.wsa != nil {
+				if _, err := s.restoreArchive(ctx, *row.WorkspaceArchiveID); err != nil {
+					return false, err
+				}
+			}
 			return true, nil
 		}
 		return false, errf(CodeWorkspaceSaved, cmdType+" is not available: this thread's workspace was saved; send a message to restore it")

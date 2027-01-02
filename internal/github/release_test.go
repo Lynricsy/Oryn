@@ -690,6 +690,18 @@ func TestReleaseContinueFixingBeforeDeliver(t *testing.T) {
 	assert.Len(t, e.delivered(), 1)
 }
 
+func TestBrokenArchiveEndsRelease(t *testing.T) {
+	e := newReleaseEnv(t)
+	e.publish("1.2.3", relSHA(1))
+	require.Equal(t, "handled", e.fire(e.addRun(relSHA(1), bump, "completed", "failure")))
+	e.s.th = &hookThreads{Threads: e.ct, hook: func(string) error {
+		return &threads.Error{Code: "workspace_archive_corrupt"}
+	}}
+	e.publish("1.2.3", relSHA(2))
+	assert.Contains(t, e.fire(e.addRun(relSHA(2), bump+": fix", "completed", "failure")), "workspace_archive_corrupt")
+	assert.Equal(t, releaseFailed, e.release("1.2.3").State)
+}
+
 // 投递返回普通错误：状态、轮数与 updated_at 回滚到调用前；重试成功后轮数只加 1。
 func TestReleaseContinueDeliverErrorRollsBack(t *testing.T) {
 	e := newReleaseEnv(t)

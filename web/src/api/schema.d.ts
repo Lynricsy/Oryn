@@ -736,6 +736,7 @@ export interface paths {
         /**
          * 向本令牌所建线程追加消息（作用域 `threads:write`）
          * @description 以自动化身份投递（同定时任务：不清未读、支持 `[SILENT]`），正文包进不可信数据块。线程已归档或没有 orb → 409，队列已满 → 429 `queue_full`。
+         *     工作区存档损坏 → 409 `workspace_archive_corrupt`，消息未受理，不要重试。
          */
         post: operations["postExternalThreadMessage"];
         delete?: never;
@@ -2062,6 +2063,7 @@ export interface paths {
          *     `Thread.workspace.state`；恢复期间线程报 `provisioning`。发消息、唤醒线程同样会触发恢复，这个接口用于失败后的重试或提前恢复。
          *     同一归档已有未结束的恢复时返回那一条，不重复发起。
          *     线程有 orb → 409 `conflict`；没有 orb 也没有可恢复的工作区（备份已过期或被删除）→ 409 `no_orb`。
+         *     存档清单损坏 → 409 `workspace_archive_corrupt`，不启动恢复，也不删除存档。
          */
         post: operations["restoreThreadWorkspace"];
         delete?: never;
@@ -12860,7 +12862,8 @@ export interface components {
              *     `thread_quota_exceeded`（429，本令牌每小时建线程数已满，带 `Retry-After`）、`cursor_invalid`（409，游标已不在活动分支上）；
              *     `rate_limited`（429）与 `github_agent_required`（409）同上。
              *     M39（工作区保存与恢复）：`workspace_saved`（409，线程所在 orb 已因闲置被保存并释放；调用 agent、作答、fork、读写 orb 文件等
-             *     不触发恢复的操作返回它，发消息即可恢复）、`workspace_restoring`（409，线程的工作区正在恢复，恢复完成前不接受消息以外的命令）。
+             *     不触发恢复的操作返回它，发消息即可恢复）、`workspace_restoring`（409，线程的工作区正在恢复，恢复完成前不接受消息以外的命令）、
+             *     `workspace_archive_corrupt`（409，存档损坏，工作区无法恢复，不要重试）。
              *     对话密钥（`/chat-secrets`）：`chat_secret_exists`（409，同名的命名密钥已存在且值不同，未给 `overwrite`）。
              */
             code: string;

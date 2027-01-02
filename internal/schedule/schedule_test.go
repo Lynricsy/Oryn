@@ -666,6 +666,23 @@ func TestThreadOverlapSkips(t *testing.T) {
 	}
 }
 
+func TestBrokenArchivePausesSchedule(t *testing.T) {
+	f := newFixture(t)
+	s := f.putThread(f.thread(), Input{Name: "nightly", Kind: KindEvery, Every: "1m", Prompt: "p"})
+	f.th.deliverErr = &threads.Error{Code: "workspace_archive_corrupt", Message: "cannot restore; do not retry"}
+	f.advanceTick(time.Minute)
+	f.advanceTick(time.Minute)
+	runs := f.runs(s.ID)
+	require.Len(t, runs, 1)
+	require.Equal(t, runFailed, runs[0].Status)
+	require.NotNil(t, runs[0].Error)
+	assert.Contains(t, *runs[0].Error, "workspace_archive_corrupt")
+	sc := f.sched(s.ID)
+	assert.False(t, sc.Enabled)
+	assert.EqualValues(t, 1, sc.Failures)
+	assert.Equal(t, new("failures"), sc.PausedReason)
+}
+
 func TestFailuresAutoPauseAndNotify(t *testing.T) {
 	f := newFixture(t)
 	th := f.thread()

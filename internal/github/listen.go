@@ -700,6 +700,13 @@ func (s *Service) flushKey(ctx context.Context, k outboxKey, now time.Time) {
 	switch {
 	case err == nil:
 		return
+	case errors.As(err, &te) && te.Code == threads.CodeWorkspaceArchiveCorrupt:
+		s.settleOutbox(ctx, k.threadID, sent, true)
+		if s.n != nil {
+			s.postThreadError(ctx, k.threadID, s.st.OwnerText(ctx,
+				fmt.Sprintf("%s#%d 的消息没有送达：工作区存档损坏，无法恢复，不再重试。", repo, k.number),
+				fmt.Sprintf("Messages for %s#%d were not delivered: the workspace archive is damaged and cannot be restored. No retries.", repo, k.number)))
+		}
 	case errors.As(err, &te) && (te.Code == "not_found" || te.Code == "archived"):
 		// 线程没了：丢弃
 		s.settleOutbox(ctx, k.threadID, sent, true)

@@ -608,7 +608,9 @@ func (s *Service) deliver(ctx context.Context, fp fireParams, text string) {
 		delete(s.pending, fp.runID)
 		s.dropOpenLocked(threadID, fp.runID)
 		s.mu.Unlock()
-		s.deliveryFailed(ctx, fp.sc, threadID, fp.runID, errText(err))
+		var te *threads.Error
+		permanent := errors.As(err, &te) && te.Code == threads.CodeWorkspaceArchiveCorrupt
+		s.deliveryFailed(ctx, fp.sc, threadID, fp.runID, errText(err), permanent)
 		return
 	}
 	stop := s.cfg.AfterFunc(s.cfg.DeliverTimeout, func() { s.enqueue(event{kind: evTimeout, runID: fp.runID}) })
@@ -622,7 +624,7 @@ func (s *Service) deliver(ctx context.Context, fp fireParams, text string) {
 }
 
 // deliveryFailed 记一次投递失败（同步错误 / 应答出错 / 超时 / 未开始就失败的回合）：运行 failed、通知、计入失败次数。
-func (s *Service) deliveryFailed(ctx context.Context, sc db.Schedule, threadID, runID, reason string) {
+func (s *Service) deliveryFailed(ctx context.Context, sc db.Schedule, threadID, runID, reason string, permanent bool) {
 	reason = truncate(reason, maxRunError)
 	if s.missing(ctx, sc) {
 		reason = reasonMissing
@@ -639,7 +641,7 @@ func (s *Service) deliveryFailed(ctx context.Context, sc db.Schedule, threadID, 
 	s.post(ctx, threadID, "", s.st.OwnerText(ctx,
 		fmt.Sprintf("定时「%s」这次没送达：%s", cmp.Or(sc.Name, unnamedZH), reason),
 		fmt.Sprintf("Scheduled run %q could not be delivered: %s", displayName(sc.Name), reason)))
-	s.countFailure(ctx, sc.ID)
+	s.countFailure(ctx, sc.ID, permanent)
 }
 
 // createThread 以运行 id 为标签新建线程（契约 C1.5）：首条提示词的终态由 TurnEnded 结算。
@@ -680,7 +682,7 @@ func (s *Service) createThread(ctx context.Context, fp fireParams, loc *time.Loc
 		reason := truncate(errText(err), maxRunError)
 		s.finishRun(ctx, sc.ID, fp.runID, runFailed, reason)
 		s.post(ctx, "", s.noticeTitle(ctx, sc.Name), s.st.OwnerText(ctx, "定时运行没能开出线程："+reason, "Scheduled run could not start a thread: "+reason))
-		s.countFailure(ctx, sc.ID)
+		s.countFailure(ctx, sc.ID, false)
 		return
 	}
 	if err := s.st.Q.SetScheduleRunThread(ctx, db.SetScheduleRunThreadParams{ID: fp.runID, ThreadID: &t.ID}); err != nil {
@@ -762,7 +764,7 @@ func (s *Service) onAck(ctx context.Context, runID string, err error) {
 			return
 		}
 		// 随后到达的 TurnEnded{error} 因运行已结束被忽略：只计一次失败
-		s.deliveryFailed(ctx, sc, d.threadID, runID, errText(err))
+		s.deliveryFailed(ctx, sc, d.threadID, runID, errText(err), false)
 		return
 	}
 	s.markDelivered(ctx, d.scheduleID, runID)
@@ -790,7 +792,7 @@ func (s *Service) onTimeout(ctx context.Context, runID string) {
 	if err != nil {
 		return
 	}
-	s.deliveryFailed(ctx, sc, d.threadID, runID, "deliver_timeout")
+	s.deliveryFailed(ctx, sc, d.threadID, runID, "deliver_timeout", false)
 }
 
 // onState 按线程状态推进该线程上每个未结束的运行（主线可有多条提醒同时未结束）。
@@ -833,7 +835,7 @@ func (s *Service) applyState(ctx context.Context, run db.ScheduleRun, threadID, 
 		default:
 			s.dropOpen(threadID, run.ID)
 			s.finishRun(ctx, run.ScheduleID, run.ID, runFailed, "thread_error")
-			s.countFailure(ctx, run.ScheduleID)
+			s.countFailure(ctx, run.ScheduleID, false)
 		}
 	case apigen.ThreadStateAwaitingInput:
 		if run.Status == runRunning {
@@ -926,12 +928,12 @@ func (s *Service) settle(ctx context.Context, run db.ScheduleRun, threadID strin
 		}
 		if run.Status == runPending {
 			if sc, err := s.st.Q.GetSchedule(ctx, run.ScheduleID); err == nil {
-				s.deliveryFailed(ctx, sc, threadID, run.ID, reason)
+				s.deliveryFailed(ctx, sc, threadID, run.ID, reason, false)
 				return
 			}
 		}
 		s.finishRun(ctx, run.ScheduleID, run.ID, runFailed, reason)
-		s.countFailure(ctx, run.ScheduleID)
+		s.countFailure(ctx, run.ScheduleID, false)
 		s.handOff(ctx, run, threadID, "failed", ev, reason)
 	default:
 		s.finishRun(ctx, run.ScheduleID, run.ID, runFailed, "outcome_unknown")
@@ -1130,8 +1132,8 @@ func (s *Service) finishRun(ctx context.Context, scheduleID, runID, status, reas
 	s.notifyChanged(scheduleID)
 }
 
-// countFailure 计一次失败；达到 MaxFailures 且仍启用时自动暂停并通知。
-func (s *Service) countFailure(ctx context.Context, scheduleID string) {
+// countFailure 计一次失败；永久错误不等累计到 MaxFailures 就暂停。
+func (s *Service) countFailure(ctx context.Context, scheduleID string, permanent bool) {
 	sc, err := s.st.Q.GetSchedule(ctx, scheduleID)
 	if err != nil {
 		return
@@ -1140,7 +1142,7 @@ func (s *Service) countFailure(ctx context.Context, scheduleID string) {
 		return // 不是任务本身的失败：之后的触发由 decide 拦下并通知
 	}
 	failures := sc.Failures + 1
-	if failures < int64(s.cfg.MaxFailures) || !sc.Enabled {
+	if !sc.Enabled || (!permanent && failures < int64(s.cfg.MaxFailures)) {
 		if err := s.st.Q.SetScheduleFailures(ctx, db.SetScheduleFailuresParams{ID: scheduleID, Failures: failures}); err != nil {
 			slog.Warn("schedule: 记录失败次数失败", "schedule", scheduleID, "err", err)
 		}

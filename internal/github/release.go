@@ -486,6 +486,9 @@ func (s *Service) continueRelease(ctx context.Context, rel db.GithubRelease, ful
 	_, err := s.th.Deliver(ctx, tid, threads.AutoMessage{Text: releaseFollowup(full, info)}, nil)
 	var te *threads.Error
 	switch {
+	case errors.As(err, &te) && te.Code == threads.CodeWorkspaceArchiveCorrupt:
+		return "ignored:" + te.Code, s.finishRelease(ctx, rel, full, releaseFailed, "error",
+			releaseWhy{"发布线程的工作区存档损坏，无法恢复，不再重试", te.Message})
 	case errors.As(err, &te) && (te.Code == "not_found" || te.Code == "archived"):
 		return "ignored:thread_gone", s.finishRelease(ctx, rel, full, releaseFailed, "error", releaseWhy{"发布线程已归档或删除", "the release thread was archived or deleted"})
 	case err != nil:

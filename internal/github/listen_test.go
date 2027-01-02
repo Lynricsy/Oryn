@@ -309,6 +309,20 @@ func TestListenRateLimit(t *testing.T) {
 	assert.Equal(t, "handled", e.delivery(g).Outcome)
 }
 
+func TestBrokenArchiveStopsGithubDelivery(t *testing.T) {
+	e := newListenEnv(t)
+	ft := &failingThreads{stubThreads: e.th, err: &threads.Error{Code: "workspace_archive_corrupt"}}
+	e.s.th = ft
+	e.deliver("issue_comment", issueCommentEvent(12, true, "alice", "review"))
+	e.clock.Add(16 * time.Second)
+	e.s.flush(e.ctx)
+	ft.err = nil
+	e.clock.Add(outboxRetryAfter)
+	e.s.flush(e.ctx)
+	assert.Empty(t, e.delivered())
+	assert.Equal(t, []string{"error"}, e.n.kinds())
+}
+
 func TestFlushDeliverErrors(t *testing.T) {
 	e := newListenEnv(t)
 	ft := &failingThreads{stubThreads: e.th, err: &threads.Error{Code: "queue_full", Message: "full"}}

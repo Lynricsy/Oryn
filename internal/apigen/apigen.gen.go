@@ -14902,7 +14902,8 @@ type Error struct {
 	// `thread_quota_exceeded`（429，本令牌每小时建线程数已满，带 `Retry-After`）、`cursor_invalid`（409，游标已不在活动分支上）；
 	// `rate_limited`（429）与 `github_agent_required`（409）同上。
 	// M39（工作区保存与恢复）：`workspace_saved`（409，线程所在 orb 已因闲置被保存并释放；调用 agent、作答、fork、读写 orb 文件等
-	// 不触发恢复的操作返回它，发消息即可恢复）、`workspace_restoring`（409，线程的工作区正在恢复，恢复完成前不接受消息以外的命令）。
+	// 不触发恢复的操作返回它，发消息即可恢复）、`workspace_restoring`（409，线程的工作区正在恢复，恢复完成前不接受消息以外的命令）、
+	// `workspace_archive_corrupt`（409，存档损坏，工作区无法恢复，不要重试）。
 	// 对话密钥（`/chat-secrets`）：`chat_secret_exists`（409，同名的命名密钥已存在且值不同，未给 `overwrite`）。
 	Code    string `json:"code"`
 	Message string `json:"message"`
