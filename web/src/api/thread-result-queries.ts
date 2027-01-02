@@ -72,7 +72,10 @@ export function useRealtimeThreadResultsSync(
 			if (threadId !== null)
 				qc.setQueryData<Schemas["ThreadResultList"] | null>(KEY, (list) =>
 					list?.results.some((r) => r.threadId === threadId)
-						? { results: list.results.filter((r) => r.threadId !== threadId) }
+						? {
+								...list,
+								results: list.results.filter((r) => r.threadId !== threadId),
+							}
 						: list,
 				);
 			timer ??= setTimeout(() => {

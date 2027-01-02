@@ -39,7 +39,8 @@ function th(id: string, p: Partial<Thread> = {}): Thread {
 		title: id,
 		titleSource: "auto",
 		state: "idle",
-		stateChangedAt: NOW,
+		// 刚停下来问的头几秒先等内容，不马上列
+		stateChangedAt: NOW - 5_000,
 		pinned: false,
 		labels: [],
 		unread: false,
@@ -478,8 +479,8 @@ describe("收件箱页", () => {
 			.getState()
 			.setAll(
 				[
-					th("wait", { state: "awaiting_input", stateChangedAt: NOW }),
-					th("other", { state: "awaiting_input", stateChangedAt: NOW - 1 }),
+					th("wait", { state: "awaiting_input", stateChangedAt: NOW - 5_000 }),
+					th("other", { state: "awaiting_input", stateChangedAt: NOW - 5_001 }),
 				],
 				1,
 			);

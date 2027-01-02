@@ -154,7 +154,8 @@ export class MockAttention {
 			oryn: {
 				action: "api_call",
 				targetLabel: "删除线程 · 旧的发布检查清单",
-				createdAt: now - 20 * 60_000,
+				// 和协调者那件（20 分钟）错开：同一毫秒时先后会变
+				createdAt: now - 19 * 60_000,
 				card: {
 					kind: "api_call",
 					op: "deleteThread",

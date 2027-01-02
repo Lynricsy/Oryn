@@ -115,13 +115,14 @@ import {
 } from "./fixtures";
 import { MockGate } from "./gate";
 import { MockGitHub } from "./github";
+import { MockHeldAnswers } from "./held-answers";
 import { intakeTargets } from "./intake";
 import { MockKeptCode } from "./kept-code";
 import { MockLibrary } from "./library";
 import { MockMcpOAuth } from "./mcp-oauth";
 import { MockMemory } from "./memory";
 import { mockMentionCandidates } from "./mentions";
-import { handleNotifyFetch, openInputNote } from "./notify";
+import { handleNotifyFetch, notificationOf, openInputNote } from "./notify";
 import { MockOnePassword } from "./onepassword";
 import {
 	handleOrbFetch,
@@ -1412,6 +1413,27 @@ export class MockServer {
 	userIdentity: Schemas["AvatarIdentity"] = { avatarIcon: "🦊" };
 	/** 模型目录的读取时间；`?refresh=true` 时更新。 */
 	catalogFetchedAt = Date.now();
+	/** 暂存的回答。 */
+	readonly heldAnswers = new MockHeldAnswers({
+		changed: (answer) =>
+			this.broadcast({ type: "held_answer.changed", answer }),
+		target: (b) => this.heldTarget(b),
+		deliver: async (b) => {
+			const post = (path: string, body: unknown) =>
+				this.handleFetch(
+					new Request(new URL(`/api/v1/${path}`, location.origin), {
+						method: "POST",
+						body: JSON.stringify(body),
+					}),
+				);
+			if (b.question)
+				await post(`owner-questions/${b.question.id}/answer`, b.question);
+			else if (b.notification)
+				await post(`notifications/${b.notification.id}/answer`, b.notification);
+			else if (b.ui)
+				this.resolveUi(b.ui.threadId, b.ui.response as Json, b.key);
+		},
+	});
 	/** role 头像（`role_avatars`）：行存在 = 设了头像。 */
 	roleAvatars: Record<string, Schemas["AvatarIdentity"]> = {
 		...MOCK_ROLE_AVATARS,
@@ -3418,6 +3440,8 @@ export class MockServer {
 		}
 		const questionsRes = await this.ownerQuestions.handle(p, m, body);
 		if (questionsRes) return questionsRes;
+		const heldRes = await this.heldAnswers.handle(p, m, body);
+		if (heldRes) return heldRes;
 		const resultRes = this.threadResults.handle(p, m);
 		if (resultRes) return resultRes;
 		const todosRes = await this.projectTodos.handle(p, m, body);
@@ -4777,6 +4801,54 @@ export class MockServer {
 		this.setupRuns.set(orbId, [run, ...(this.setupRuns.get(orbId) ?? [])]);
 		this.setupLogs.set(run.id, "[setup] + oryn orb setup run\n[setup] ok\n");
 		this.setOrb({ ...orb, lastSetup: run, stateChangedAt: now });
+	}
+
+	/** 线程里的一个待答请求有了回答。 */
+	private resolveUi(threadId: string, frame: Json, key?: string): void {
+		const reqId = String(frame.id ?? "");
+		this.answeredUi.set(threadId, [
+			...(this.answeredUi.get(threadId) ?? []),
+			{ requestId: reqId, key },
+		]);
+		this.pendingUi.set(
+			threadId,
+			(this.pendingUi.get(threadId) ?? []).filter((r) => r.id !== reqId),
+		);
+		this.broadcast(
+			{ type: "ui.resolved", threadId, requestId: reqId },
+			threadId,
+		);
+		this.waiters.get(reqId)?.(frame);
+		this.waiters.delete(reqId);
+		this.refreshThreadState(threadId);
+	}
+
+	/** 暂存的回答答的是哪个提问；审批、确认不能暂存。 */
+	private heldTarget(
+		b: Schemas["HoldAnswerRequest"],
+	): ReturnType<ConstructorParameters<typeof MockHeldAnswers>[0]["target"]> {
+		if (b.question) {
+			const q = this.ownerQuestions.open.find((x) => x.id === b.question?.id);
+			return q ? { threadId: q.threadId, requestId: q.id } : null;
+		}
+		if (b.notification) {
+			const n = notificationOf(b.notification.id);
+			if (!n?.threadId) return null;
+			if (!n.quickAnswer?.ask) return "direct";
+			return {
+				threadId: n.threadId,
+				requestId: String((n.request as Json | undefined)?.id ?? n.id),
+				notificationId: n.id,
+			};
+		}
+		const { threadId = "", response } = b.ui ?? {};
+		const req = (this.pendingUi.get(threadId) ?? []).find(
+			(r) => r.id === response?.id,
+		);
+		if (!req) return null;
+		return "confirmed" in (response ?? {})
+			? "direct"
+			: { threadId, requestId: String(req.id) };
 	}
 
 	/** 登记一个新线程（空转录、默认会话状态）并推送 index.patch。 */
@@ -6265,18 +6337,7 @@ export class MockServer {
 					reply(false, "answer_undelivered");
 					return;
 				}
-				this.answeredUi.set(threadId, [...answered, { requestId: reqId, key }]);
-				this.pendingUi.set(
-					threadId,
-					list.filter((r) => r.id !== reqId),
-				);
-				this.broadcast(
-					{ type: "ui.resolved", threadId, requestId: reqId },
-					threadId,
-				);
-				this.waiters.get(reqId)?.(frame);
-				this.waiters.delete(reqId);
-				this.refreshThreadState(threadId);
+				this.resolveUi(threadId, frame, key);
 				reply(true);
 				return;
 			}
@@ -7380,6 +7441,7 @@ export class MockServer {
 				});
 			case "prompt":
 			case "abort_and_prompt": {
+				this.heldAnswers.flush(threadId);
 				if (frame.orynAsideSteer !== undefined)
 					this.setAside(threadId, String(frame.orynAsideSteer), {
 						handling: "steered",
