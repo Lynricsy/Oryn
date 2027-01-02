@@ -72,6 +72,12 @@ test("在窗口底边的脚本框里打字：保存条浮出来，不盖住正�
 	await expect(box).toBeFocused();
 });
 
+/** 收放途中一段段量到的卡高，和卸下那一刻的 */
+interface Steps {
+	steps: { in: number[]; out: number[] };
+	last?: number;
+}
+
 test("保存条收放不跳：刚挂上时和卸下前，卡和没有条时一样高，中间一路连着变", async ({
 	page,
 }) => {
@@ -83,50 +89,52 @@ test("保存条收放不跳：刚挂上时和卸下前，卡和没有条时一�
 	const plain = await formCard(page).evaluate((card) => {
 		const bar = () => card.querySelector("[data-testid=save-bar]");
 		const height = () => card.getBoundingClientRect().height;
-		const w = window as unknown as {
-			seen: number[];
-			first?: number;
-			last?: number;
+		const w = window as unknown as Steps;
+		w.steps = { in: [], out: [] };
+		// 过渡一开始就停住，从头到尾一段段量：不靠逐帧采样，机器忙、后台节流时也量得到
+		const walk = (into: number[]) => {
+			const moving = bar()?.getAnimations() ?? [];
+			if (into.length > 0 || moving.length === 0) return;
+			for (const a of moving) a.pause();
+			for (const at of [0, 30, 60, 90, 120, 150, 180]) {
+				for (const a of moving) a.currentTime = at;
+				into.push(height());
+			}
+			// 量完从头照常播：没收完就卸下的话，下面那一刻的高度对不上
+			for (const a of moving) {
+				a.currentTime = 0;
+				a.play();
+			}
 		};
-		w.seen = [];
-		// 卸下的那一刻量，不靠逐帧采样：机器忙时会漏掉最后几帧
+		new MutationObserver(() => {
+			const el = bar();
+			if (el) walk((el as HTMLElement).inert ? w.steps.out : w.steps.in);
+		}).observe(card, { childList: true, subtree: true, attributes: true });
 		const remove = Node.prototype.removeChild;
 		Node.prototype.removeChild = function <T extends Node>(child: T): T {
 			if (child === (bar() as Node | null)) w.last = height();
 			return remove.call(this, child) as T;
 		};
-		new MutationObserver(() => {
-			if (bar() && w.first === undefined) w.first = height();
-		}).observe(card, { childList: true, subtree: true });
-		const tick = () => {
-			if (bar()) w.seen.push(height());
-			requestAnimationFrame(tick);
-		};
-		tick();
 		return height();
 	});
 	const bar = page.getByTestId("save-bar");
 	await branch.fill("develop");
 	await expect(bar).toContainText("基线分支");
-	await page.waitForTimeout(400);
+	await expect(bar).toHaveCSS("opacity", "1");
 	await branch.fill("main");
 	await expect(bar).toHaveCount(0);
-	const { first, last, seen } = await page.evaluate(() => {
-		const w = window as unknown as {
-			seen: number[];
-			first?: number;
-			last?: number;
-		};
-		return { first: w.first, last: w.last, seen: w.seen };
+	const { steps, last } = await page.evaluate(() => {
+		const { steps, last } = window as unknown as Steps;
+		return { steps, last };
 	});
-	expect(Math.abs((first ?? 0) - plain)).toBeLessThan(1);
-	expect(Math.abs((last ?? 0) - plain)).toBeLessThan(1);
-	expect(Math.max(...seen)).toBeGreaterThan(plain + 40);
-	// 只先长高、后变矮，中途不来回
-	const top = seen.indexOf(Math.max(...seen));
+	// 刚挂上、收完、卸下的那一刻都和没有条时一样高
+	for (const h of [steps.in[0], steps.out.at(-1), last])
+		expect(Math.abs((h ?? 0) - plain)).toBeLessThan(1);
+	expect(steps.in.at(-1)).toBeGreaterThan(plain + 40);
+	// 出现一路长高，收起一路变矮
 	const grows = (a: number[]) => a.every((h, i) => h + 0.5 >= (a[i - 1] ?? 0));
-	expect(grows(seen.slice(0, top + 1))).toBe(true);
-	expect(grows(seen.slice(top).reverse())).toBe(true);
+	expect(grows(steps.in)).toBe(true);
+	expect(grows([...steps.out].reverse())).toBe(true);
 });
 
 test("保存条让开屏幕底部的横条；弹出键盘时贴着键盘，两份不叠加", async ({
@@ -136,7 +144,7 @@ test("保存条让开屏幕底部的横条；弹出键盘时贴着键盘，两�
 	await expect(page.getByTestId("env-snapshots")).toContainText("份");
 	await page
 		.getByLabel("节点", { exact: true })
-		.evaluate((e) => e.scrollIntoView({ block: "center" }));
+		.evaluate((e) => e.scrollIntoView({ block: "start" }));
 	await page.getByRole("switch", { name: "从快照启动" }).press("Space");
 	const save = page
 		.getByTestId("save-bar")
@@ -164,6 +172,29 @@ test("保存条让开屏幕底部的横条；弹出键盘时贴着键盘，两�
 	expect(await gap()).toBeLessThanOrEqual(plain + 34 + 1);
 	await inset("--kb-inset", 300);
 	await near(300 + 23);
+});
+
+test("用 Tab 走到靠下的开关：页头留在原处", async ({
+	page,
+	browserName,
+	hasTouch,
+}) => {
+	test.skip(hasTouch, "手机没有 Tab");
+	await page.setViewportSize({ width: 1280, height: 560 });
+	await page.goto(ENV);
+	await expect(page.getByTestId("env-snapshots")).toContainText("份");
+	const crumb = page.getByRole("heading", { level: 1 });
+	const top = (await crumb.boundingBox())?.y;
+	await page.getByLabel("节点", { exact: true }).focus();
+	const last = page.getByRole("switch", { name: "保存没推送的代码" });
+	// Safari 里 Tab 只走输入框，Alt+Tab 才走到每个控件
+	const tab = browserName === "webkit" ? "Alt+Tab" : "Tab";
+	for (let i = 0; i < 20; i++) {
+		if (await last.evaluate((e) => e === document.activeElement)) break;
+		await page.keyboard.press(tab);
+	}
+	await expect(last).toBeFocused();
+	expect((await crumb.boundingBox())?.y).toBe(top);
 });
 
 test("不认 field-sizing 的浏览器：介绍有几行就露几行，改短了跟着变矮", async ({
