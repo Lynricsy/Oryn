@@ -83,7 +83,7 @@ export function SpaceProgress({
 	return (
 		<div
 			data-testid="space-progress"
-			className="flex flex-col gap-3 rounded-lg bg-raised p-3.5"
+			className="relative flex flex-col gap-3 rounded-lg bg-raised p-3.5"
 		>
 			{n > 0 && (
 				<input

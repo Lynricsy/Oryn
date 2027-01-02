@@ -1284,7 +1284,8 @@ export function Toggle({
 		if (!busy) setAsked(false);
 	}, [busy]);
 	return (
-		<label className="tap inline-flex shrink-0 cursor-pointer items-center gap-2 text-sm has-disabled:cursor-default has-aria-disabled:cursor-default">
+		// relative：藏着的输入框留在开关里，不然 Tab 到它时，外层裁剪的容器会连页头一起被推走
+		<label className="tap relative inline-flex shrink-0 cursor-pointer items-center gap-2 text-sm has-disabled:cursor-default has-aria-disabled:cursor-default">
 			<input
 				type="checkbox"
 				role="switch"
