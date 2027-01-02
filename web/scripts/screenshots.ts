@@ -2246,7 +2246,7 @@ const SCREENS: Screen[] = [
 			await settle(page, 400);
 		},
 	},
-	// M11a：项目设置里的快照开关与预热步进器、快照与预热卡、信息面板的快照来源、执行位置选择器的 Docker 徽标
+	// M11a：项目设置里的快照开关与预热步进器、「现在」卡、信息面板的快照来源、执行位置选择器的 Docker 徽标
 	{
 		name: "m11a-project-settings",
 		widths: M11A_WIDTHS,
@@ -2254,7 +2254,7 @@ const SCREENS: Screen[] = [
 			await open(
 				page,
 				`/projects/${projects[0]?.id}/settings/environment`,
-				"[data-testid=project-accel]",
+				"[data-testid=env-now]",
 			);
 			await scrollWithin(page, "[data-testid=warm-orbs-value]", "center");
 		},
@@ -2266,9 +2266,9 @@ const SCREENS: Screen[] = [
 			await open(
 				page,
 				`/projects/${projects[0]?.id}/settings/environment`,
-				"[data-testid=snapshot-list]",
+				"[data-testid=env-rows]",
 			);
-			await scrollWithin(page, "[data-testid=project-accel]", "start");
+			await scrollWithin(page, "[data-testid=env-now]", "start");
 		},
 	},
 	{

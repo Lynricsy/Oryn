@@ -390,9 +390,17 @@ const dimAt60 = (page: Page, ghost: boolean) =>
 			document.querySelector<HTMLElement>(
 				closing ? "[data-ghost]" : "[data-dialog]:has([role=dialog] input)",
 			);
-		act?.click();
-		while (!find()) await new Promise(requestAnimationFrame);
-		const host = find() as HTMLElement;
+		// 收起的影子只在 180 毫秒：机器慢时一帧就过去了，按帧找会错过，要在插进来的那一刻抓住
+		const host = await new Promise<HTMLElement>((found) => {
+			const seen = new MutationObserver(() => {
+				const el = find();
+				if (!el) return;
+				seen.disconnect();
+				found(el);
+			});
+			seen.observe(document, { childList: true, subtree: true });
+			act?.click();
+		});
 		for (const a of host.getAnimations({ subtree: true })) {
 			a.pause();
 			a.currentTime = 60;

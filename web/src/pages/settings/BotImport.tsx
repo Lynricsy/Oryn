@@ -1241,7 +1241,7 @@ export function BotImportPage(): ReactNode {
 									type="button"
 									role="radio"
 									aria-checked={source === s}
-									className={`${tabClass(source === s)} ${source === s ? "bg-panel shadow-xs" : ""}`}
+									className={`${tabClass(source === s)} ${source === s ? "bg-[var(--segment-on)] shadow-xs" : ""}`}
 									onClick={() => {
 										setSource(s);
 										preview.reset();

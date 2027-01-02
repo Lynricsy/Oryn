@@ -831,7 +831,7 @@ export function ModelPicker({
 								// 竖轨是鼠标的快捷跳转；键盘在搜索框里用 ↑↓ / ⌘1–9，不让竖轨抢走对话框的初始焦点
 								tabIndex={-1}
 								onClick={() => jump(s)}
-								className={`relative grid h-8 w-8 shrink-0 place-items-center rounded-sm transition-colors duration-100 ${activeId === s.id ? "bg-panel text-fg shadow-xs" : "text-muted hover:bg-hover hover:text-fg"}`}
+								className={`relative grid h-8 w-8 shrink-0 place-items-center rounded-sm transition-colors duration-100 ${activeId === s.id ? "bg-[var(--segment-on)] text-fg shadow-xs" : "text-muted hover:bg-hover hover:text-fg"}`}
 							>
 								{s.rail}
 								{activeId === s.id && (

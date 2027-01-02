@@ -4286,30 +4286,20 @@
 	},
 	"projects": {
 		"baseBranch": "基线分支",
-		"defaultOrbType": "默认 orb 类型",
-		"defaultProvider": "默认节点",
 		"deleteConfirm": "删除项目 {{name}}？",
 		"description": "一句话简介",
 		"empty": "还没有项目。",
-		"gitAuthorEmail": "提交者邮箱（覆盖）",
-		"gitAuthorName": "提交者名字（覆盖）",
-		"gitHint": "本项目 orb 内 git 提交使用的身份；留空则使用全局 Git 身份（设置 → Git 与 GitHub）。两项须同时填写。",
-		"gitPairError": "git 提交者名字与邮箱须同时填写或同时留空。",
-		"inherit": "继承全局默认",
 		"name": "名称",
 		"new": "新建项目",
 		"noRepo": "无仓库",
 		"repoUrl": "仓库地址",
 		"resumeScript": "唤醒脚本",
-		"setupHint": "首次创建 orb 时在仓库目录执行。",
 		"setupScript": "初始化脚本",
 		"shallowClone": "浅克隆",
 		"icon": "项目图标",
 		"iconAuto": "自动",
 		"iconAutoHint": "不手选图标，改用首个会话标题卡上的图标；没有时用名称首字。",
 		"title": "项目",
-		"defaultBrowserProfile": "默认浏览器 Profile",
-		"defaultBrowserProfileHint": "这个项目的新线程默认装载它（新建线程时可改）。",
 		"schedules": "定时任务",
 		"newSchedule": "新建定时任务",
 		"noSchedules": "这个项目还没有定时任务。"
@@ -5763,10 +5753,6 @@
 			"auto": "自动",
 			"manual": "手动"
 		},
-		"repoScript": "仓库内脚本：{{value}}",
-		"repoScriptYes": "有",
-		"repoScriptNo": "无",
-		"repoScriptUnknown": "未知（尚无初始化记录）",
 		"diag": {
 			"projectScript": "项目设置里的 {{phase}} 脚本",
 			"repoScript": "「{{path}}」",
@@ -11327,18 +11313,17 @@
 			"secrets": "密钥与环境变量"
 		},
 		"general": "基本信息",
-		"envForm": "默认环境与脚本",
 		"danger": "危险操作",
 		"archive": "归档项目",
-		"archiveHint": "从侧栏收起，停用它的 GitHub 钩子、预热 orb、定时任务与触发规则；线程保留，随时可以取消归档。",
-		"archiveHintHosted": "从侧栏收起，停用预热 orb、定时任务与触发规则，托管仓库变为只读；线程保留，随时可以取消归档。",
+		"archiveHint": "钩子、预热 orb、定时和触发规则会停，线程保留，随时能取消归档",
+		"archiveHintHosted": "预热 orb、定时和触发规则会停，托管仓库变成只读，线程保留，随时能取消归档",
 		"archiveConfirm": "归档项目 {{name}}？",
 		"archiveConfirmBody": "GitHub 仓库钩子会被释放，预热 orb 清零，定时任务与触发规则停止运行；线程不受影响，仍可在这个项目里新建线程。项目的记忆仍会在后台整理；要停下，先在项目设置里关掉记忆。",
 		"archiveConfirmBodyHosted": "预热 orb 清零，定时任务与触发规则停止运行，托管仓库变为只读；线程不受影响。项目的记忆仍会在后台整理；要停下，先在项目设置里关掉记忆。",
-		"unarchiveHint": "项目回到侧栏，定时任务与触发规则重新生效。",
+		"unarchiveHint": "回到侧栏，定时和触发规则重新生效",
 		"delete": "删除项目",
-		"deleteHint": "线程保留但不再属于任何项目；定时任务、Agent 配置与项目记忆一并删除，不可恢复。",
-		"deleteHintHosted": "线程保留但不再属于任何项目；托管仓库（全部分支、标签与提交）、Webhook、定时任务、Agent 配置与项目记忆一并删除，不可恢复。",
+		"deleteHint": "定时任务、Agent 配置和项目记忆永久删除。线程保留，但不再属于这个项目",
+		"deleteHintHosted": "托管仓库（全部分支、标签和提交）、Webhook、定时任务、Agent 配置和项目记忆永久删除。线程保留，但不再属于这个项目",
 		"memory": {
 			"title": "项目记忆",
 			"archived": "归档不改变记忆开关：开着的，已存的内容仍会在后台整理并发给模型。要停下，先取消归档、关掉记忆再归档，或关总开关。"
@@ -11357,9 +11342,8 @@
 			"editRepo": "改仓库地址"
 		},
 		"untrusted": {
-			"title": "外部触发线程可用的凭据",
-			"intro": "访问令牌与 Webhook 建的线程（以及它们派生的子线程）由外部输入驱动，默认拿不到你的任何凭据，只能用模型、Agent 账号的 GitHub 与本项目的托管仓库。勾选的条目会注入这些线程的 orb，线程内容可能被外部读到，请只勾必需的。出站代理立即按新设置执行，环境变量与 Git 主机在 orb 下次初始化 / 唤醒时生效。",
-			"memory": "主人的记忆",
+			"title": "外部触发的线程能用的凭据",
+			"memory": "你的记忆",
 			"kinds": {
 				"env": "全局环境变量密钥",
 				"project_env": "本项目的环境变量",
@@ -11367,7 +11351,16 @@
 				"proxy_secret": "代理模式密钥",
 				"mcp": "MCP 服务器",
 				"memory": "记忆"
-			}
+			},
+			"pick": "选择…",
+			"none": "一个都没给",
+			"givenRisk": "这些会交给外部触发的线程，可能泄露",
+			"pickTitle": "给外部触发的线程哪些凭据",
+			"risk": "勾上的会交给访问令牌和 Webhook 触发的线程，连它们派的子线程，内容可能被外人看到。",
+			"when": "代理密钥改完立刻生效；环境变量和 Git 令牌要等 orb 下次启动。",
+			"give_one": "给 {{count}} 个",
+			"give_other": "给 {{count}} 个",
+			"giveNone": "都不给"
 		},
 		"keywords": {
 			"overview": "基本信息 图标 仓库 删除 project",
@@ -11378,6 +11371,38 @@
 			"schedules": "定时 cron schedule",
 			"ssh": "主机 hosts",
 			"secrets": "密钥 环境变量 项目密钥 secrets env"
+		},
+		"newThreads": "新线程",
+		"fields": {
+			"description": "介绍",
+			"descriptionHint": "一句话介绍，可以不写",
+			"nameRequired": "名称不能空着",
+			"repo": "仓库",
+			"signature": "提交署名",
+			"signatureOwn": "单独设",
+			"signaturePair": "名字和邮箱要一起填",
+			"gitName": "名字",
+			"gitEmail": "邮箱",
+			"followGlobal": "跟随全局",
+			"where": "在哪跑",
+			"provider": "节点",
+			"orbType": "规格",
+			"defaultType": "默认规格",
+			"profile": "浏览器 Profile",
+			"profileTip": "新线程默认带上它的登录状态，开线程时可以换。",
+			"profileNone": "不用",
+			"fromSnapshot": "从快照启动",
+			"fromSnapshotTip": "跳过初始化，直接从做好的快照开始，再更新到最新提交。一份快照最长用 72 小时。",
+			"warm": "预热 orb",
+			"warmTip": "提前开好，新线程直接用，不用等启动。所有项目加起来最多几台由 pool.max_total 定，默认 2 台。",
+			"warmNote": "每台都常驻占内存",
+			"warmDec": "少一台",
+			"warmInc": "多一台",
+			"shallowTip": "只拉最近的提交，克隆更快，本地看不到更早的历史。",
+			"scripts": "脚本",
+			"repoScript": "仓库里还有一份",
+			"setupScriptHint": "第一次启动时在仓库目录里跑，比如 bun install",
+			"resumeScriptHint": "每次唤醒都跑，要快"
 		}
 	},
 	"projectSecrets": {
@@ -11427,9 +11452,6 @@
 		"bulkFailed_other": "{{count}} 项没有导入，原因见下"
 	},
 	"projectsPage": {
-		"environment": "环境配置",
-		"noSetupRun": "还没有环境配置记录。",
-		"openThread": "打开线程",
 		"services": "服务",
 		"notFound": "项目不存在或已删除。",
 		"empty": "还没有项目。项目把仓库、环境与脚本绑在一起。",
@@ -12331,79 +12353,14 @@
 		}
 	},
 	"accel": {
-		"cardTitle": "快照与预热",
-		"snapshotsToggle": "项目快照",
-		"snapshotsHint": "把跑完初始化的 orb 存成快照，之后的新 orb 直接从快照启动、跳过初始化（仍会跑唤醒脚本并更新到基线最新提交）。快照由后台构建 orb 跟着基线提前做好；控制面关闭了预构建时，改由本项目 orb 第一次初始化成功后建立。同一血统最长复用 72 小时。",
-		"warmOrbs": "预热 orb",
-		"warmHint": "提前开好、跑完初始化的 orb，新线程直接认领，省去启动等待。全局最多同时预热的台数由控制面的 pool.max_total 决定（默认 2 台），超出时排队补位。每台预热 orb 都会常驻占用内存。",
-		"warmDec": "减少预热 orb",
-		"warmInc": "增加预热 orb",
-		"snapshots": "项目快照",
-		"snapshotsOff": "这个项目已关闭项目快照：新 orb 每次都从基础镜像跑初始化。",
-		"snapshotsEmpty": "还没有快照。项目近期有新线程时，后台会在基线上自动建立（控制面关闭了预构建时，由本项目 orb 第一次初始化成功后建立）。",
-		"col": {
-			"type": "类型",
-			"state": "状态",
-			"commit": "提交",
-			"age": "血统年龄",
-			"size": "大小",
-			"uses": "使用次数",
-			"reason": "退役原因"
-		},
-		"uses": "使用 {{count}} 次",
-		"state": {
-			"building": "建立中",
-			"ready": "可用",
-			"retired": "已退役"
-		},
-		"reason": {
-			"config_changed": "项目配置已变",
-			"setup_changed": "初始化文件已变或基线回退",
-			"expired": "超过 72 小时",
-			"image_missing": "镜像丢失",
-			"refresh_failed": "刷新失败",
-			"depth": "刷新次数超限",
-			"superseded": "已被新快照取代",
-			"quota": "超出空间配额",
-			"manual": "手动清除",
-			"project_deleted": "项目已删除",
-			"provider_removed": "节点已移除"
-		},
-		"clear": "清除快照",
-		"clearConfirm": "清除 {{name}} 的全部可用快照？",
-		"clearConfirmBody": "下一台新 orb 会从基础镜像重新跑初始化，快照镜像随后被回收。",
 		"pool": {
-			"title": "预热 orb",
-			"none": "当前没有预热中的 orb。",
-			"pending": "还没有预热 orb：可能正在补位，或暂不满足预热条件（72 小时内没有新线程、节点离线、全局已满、上次初始化失败后 1 小时内）。",
 			"warming": "预热中：正在启动并跑初始化",
 			"idle": "待认领：新线程会直接用它",
 			"claimed": "已被线程认领，正在刷新",
 			"prebuild": "预构建：后台构建 orb，正在为项目快照跑初始化，不能被线程认领"
 		},
 		"prebuild": {
-			"title": "预构建",
-			"hint": "项目基线前进后，控制面用不绑定线程的构建 orb 在后台提前做好快照：兼容的新提交在旧快照上增量构建，初始化相关文件变了则从基础镜像重建。",
-			"badge": "预构建",
-			"state": {
-				"idle": "空闲",
-				"waiting": "等待中",
-				"building": "构建中",
-				"backoff": "失败退避"
-			},
-			"stateHint": {
-				"idle": "没有要做的事",
-				"waiting": "基线已前进或还没有快照：等连续推送合并完、且距上次开建满最短间隔后开建",
-				"building": "构建 orb 正在制作新快照",
-				"backoff": "这个提交上次构建失败，退避结束或基线再前进后重试"
-			},
-			"col": {
-				"target": "目标提交",
-				"next": "下次开建",
-				"error": "最近错误"
-			},
-			"soon": "即将",
-			"nextAt": "{{when}}开建"
+			"badge": "预构建"
 		},
 		"warm": "预热",
 		"docker": "Docker",
@@ -14831,13 +14788,16 @@
 		"deleteBodyBack": "代码已经放回新环境，删除的只是保存的这一份。",
 		"deleteBodyCurrent": "环境里的代码不受影响。下一轮有改动时会重新存一份。",
 		"toggle": "保存没推送的代码",
-		"toggleHint": "每轮结束后加密保存一份没推送的提交和改动，环境没了也能找回。关闭后不再新存，已有的保留到你删除。",
-		"usage_one": "现在存着 {{count}} 个仓库，共 {{size}}",
-		"usage_other": "现在存着 {{count}} 个仓库，共 {{size}}",
+		"usage_one": "存着 {{count}} 份，{{size}}",
+		"usage_other": "存着 {{count}} 份，{{size}}",
 		"deleteAll": "全部删除",
 		"deleteAllConfirm": "删除这个项目保存的全部代码？",
 		"deleteAllBody": "包括还没放回新环境的，删除后无法恢复。环境里的代码不受影响。",
-		"retry": "重试"
+		"retry": "重试",
+		"toggleTip": "每轮结束后加密存一份没推送的提交和改动，环境没了也能找回。",
+		"offKept": "不再存新的，已有的留到你删除",
+		"offNone": "环境没了就找不回来",
+		"deleteAllAsk": "全部删除…"
 	},
 	"crosscheck": {
 		"ship": {
@@ -15118,5 +15078,78 @@
 				"no_key": "重新填一次"
 			}
 		}
+	},
+	"settingRow": {
+		"about": "{{title}}的说明"
+	},
+	"saveBar": {
+		"unsaved": "还没保存",
+		"reset": "还原",
+		"separator": "、"
+	},
+	"envNow": {
+		"title": "现在",
+		"more": "快照的更多操作",
+		"clear": "清除快照…",
+		"clearConfirm": "清除「{{name}}」的快照？",
+		"clearConfirmBody": "新线程要重新跑初始化，直到后台做好新的快照。",
+		"comma": "，",
+		"seconds": "{{s}} 秒",
+		"minutes": "{{m}} 分 {{s}} 秒",
+		"never": "没跑过",
+		"skipped": "跳过了",
+		"thread": "看线程",
+		"off": "关着",
+		"snapshots": "快照",
+		"copies_one": "{{count}} 份",
+		"copies_other": "{{count}} 份",
+		"notYet": "还没做",
+		"pool": "预热",
+		"machines_one": "{{count}} 台",
+		"machines_other": "{{count}} 台",
+		"warming_one": "{{count}} 台在启动",
+		"warming_other": "{{count}} 台在启动",
+		"notOn": "没开",
+		"notFilled": "还没补上",
+		"poolWhy": "72 小时内没有新线程、节点离线、全局已满，或上次初始化失败还不到 1 小时，都不会补。",
+		"retired": "不用了的快照 {{count}}",
+		"row": {
+			"ready": "能直接启动",
+			"building": "在做",
+			"cold": "要跑初始化",
+			"unused": "没在用",
+			"updating": "在更新",
+			"uses_one": "用过 {{count}} 次",
+			"uses_other": "用过 {{count}} 次",
+			"made": "{{ago}}做的",
+			"commit": "提交 {{commit}}",
+			"updateFailed": "更新没成：{{error}}",
+			"buildFailed": "没做成：{{error}}",
+			"next": {
+				"update": "{{when}}更新",
+				"build": "{{when}}开始做",
+				"retry": "{{when}}重试"
+			},
+			"soon": {
+				"update": "马上更新",
+				"build": "马上开始做",
+				"retry": "马上重试"
+			}
+		},
+		"reason": {
+			"superseded": "换成新的了",
+			"config_changed": "项目配置变了",
+			"setup_changed": "初始化变了",
+			"expired": "超过 72 小时",
+			"image_missing": "镜像没了",
+			"refresh_failed": "更新没成",
+			"depth": "叠了太多层",
+			"quota": "超过空间上限",
+			"manual": "手动清的",
+			"project_deleted": "项目删了",
+			"provider_removed": "节点没了"
+		},
+		"setup": "初始化",
+		"resume": "唤醒"
 	}
 }
