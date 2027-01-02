@@ -35,6 +35,7 @@ import {
 	type TurnUndoReason,
 	type TurnUndoRecord,
 	type TurnUndoRepo,
+	type UndoTarget,
 } from "./git";
 import {
 	hasToolCall,
@@ -88,6 +89,8 @@ export function useOrbBusy(
 }
 
 const turnsKey = (orbId: string | undefined) => ["git-turns", orbId];
+/** 形状和清单不同（一轮一条），另立一个前缀：`patchUndos` 会改写清单那个前缀下的全部 */
+const linesKey = (orbId: string | undefined) => ["git-turn-lines", orbId];
 
 /** 各轮与撤回记录；`undos` 只要后者（便宜，转录里每一轮的标记都用它）。环境没在跑时不请求，也不唤醒它。 */
 export function useTurnList(
@@ -107,8 +110,93 @@ export function useTurnList(
 	});
 }
 
+/** 一次请求数几轮：小一点，先看到的先出来 */
+const LINES_BATCH = 8;
+interface LinesJob {
+	resolve: (turn: GitTurn | undefined) => void;
+	reject: (error: unknown) => void;
+}
+const waiting = new Map<
+	string,
+	{
+		target: UndoTarget;
+		turns: Map<string, LinesJob>;
+	}
+>();
+let counting = false;
+
+/** 攒着一批批数：每一问各自来要，不各发一个请求，也不同时发几个。 */
+function countLines(
+	target: UndoTarget,
+	turn: string,
+): Promise<GitTurn | undefined> {
+	const key = `${target.orbId} ${target.threadId}`;
+	const queue = waiting.get(key) ?? { target, turns: new Map() };
+	waiting.set(key, queue);
+	if (!counting) {
+		counting = true;
+		setTimeout(() => void drainLines(), 30);
+	}
+	return new Promise((resolve, reject) => {
+		queue.turns.set(turn, { resolve, reject });
+	});
+}
+
+/** 快照在，只是这次没比成 */
+const missed = (turn: GitTurn | undefined) =>
+	turn?.repos.some((r) => r.reason === "timeout" || r.reason === "git_error");
+
+async function drainLines(): Promise<void> {
+	for (;;) {
+		const next = waiting.entries().next();
+		if (next.done) break;
+		const [key, { target, turns }] = next.value;
+		const batch = [...turns].slice(0, LINES_BATCH);
+		for (const [turn] of batch) turns.delete(turn);
+		if (turns.size === 0) waiting.delete(key);
+		try {
+			const list = await listTurns(
+				target,
+				false,
+				undefined,
+				batch.map(([turn]) => turn),
+			);
+			for (const [turn, job] of batch) {
+				const got = list.turns.find((x) => x.turn === turn);
+				if (missed(got)) job.reject(new Error("turn diff unavailable"));
+				else job.resolve(got);
+			}
+		} catch (error) {
+			for (const [, job] of batch) job.reject(error);
+		}
+	}
+	counting = false;
+}
+
+/**
+ * 一轮增减几行、改得最多的是哪几个文件；`enabled` 为假时只用已经取过的。没有快照时为 `null`，不再问；
+ * 断网、没比成的不记，下次打开再问。
+ */
+export function useTurnLines(
+	threadId: string,
+	turn: string,
+	enabled: boolean,
+): GitTurn | null | undefined {
+	const orb = useOrbOf(threadId);
+	const orbId = orb?.id;
+	return useQuery({
+		queryKey: [...linesKey(orbId), threadId, turn],
+		queryFn: async () =>
+			(await countLines({ orbId: orbId as string, threadId }, turn)) ?? null,
+		enabled: enabled && canUndo(orb) && orb?.state === "ready",
+		staleTime: Number.POSITIVE_INFINITY,
+		retry: false,
+	}).data;
+}
+
 export function refreshTurns(client: QueryClient, orbId: string): void {
 	void client.invalidateQueries({ queryKey: turnsKey(orbId) });
+	void client.invalidateQueries({ queryKey: linesKey(orbId) });
 }
 
 /**

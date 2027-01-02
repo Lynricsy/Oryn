@@ -1,6 +1,7 @@
 package orbdrt
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -21,6 +22,9 @@ import (
 
 // featureTurnUndo 是撤回一轮文件改动的 hello 特性（/git/turns、/git/turn-undo*）；runner 与协调宿主没有。
 const featureTurnUndo = "turn-undo"
+
+// 一次最多数这么多轮的行数：界面只要看得见的那几问
+const maxLineTurns = 50
 
 const maxUndoTurns = 200
 
@@ -109,6 +113,10 @@ func (r *Runtime) gitTurns(req *http.Request) (apigen.GitTurnList, error) {
 	if err != nil {
 		return res, err
 	}
+	lines := req.URL.Query()["lines"]
+	if len(lines) > maxLineTurns {
+		return res, badRequest("too many lines")
+	}
 	var repos []turnRepo
 	if !undosOnly {
 		if repos, err = r.turnRepos(req); err != nil {
@@ -159,18 +167,28 @@ func (r *Runtime) gitTurns(req *http.Request) (apigen.GitTurnList, error) {
 				continue
 			}
 			g.Go(func() error {
-				key := s.Start + s.End
+				key, diffArgs, withLines := s.Start+s.End, []string{"--name-only"}, slices.Contains(lines, c.turn)
+				if withLines {
+					key, diffArgs = key+"+", []string{"--raw", "--numstat"}
+				}
 				if n, ok := r.turnFiles.Load(key); ok { // 两棵树不会变，数过一次就够
-					c.repo.Files = n.(int)
+					c.repo = withMount(n.(apigen.GitTurnRepo), c.repo)
 					return nil
 				}
-				out, truncated, err := r.gitOK(ctx, repo.top, nil, maxGitOutput, "diff", "--no-ext-diff", "-M", "--name-only", "-z", "--ignore-submodules=none", s.Start, s.End, "--")
+				args := slices.Concat([]string{"diff", "--no-ext-diff", "-M"}, diffArgs, []string{"-z", "--ignore-submodules=none", s.Start, s.End, "--"})
+				out, truncated, err := r.gitOK(ctx, repo.top, nil, maxGitOutput, args...)
 				if err != nil || truncated {
 					c.repo.Reason = new(apigen.TurnUndoReason(snapshotError(ctx)))
 					return nil
 				}
-				c.repo.Files = len(gitdiff.NULFields(out))
-				r.turnFiles.Store(key, c.repo.Files)
+				n := apigen.GitTurnRepo{}
+				if withLines {
+					n = turnCounts(out)
+				} else {
+					n.Files = len(gitdiff.NULFields(out))
+				}
+				r.turnFiles.Store(key, n)
+				c.repo = withMount(n, c.repo)
 				return nil
 			})
 		}
@@ -197,6 +215,46 @@ func (r *Runtime) gitTurns(req *http.Request) (apigen.GitTurnList, error) {
 	}
 	res.Interrupted = st.Interrupted
 	return res, nil
+}
+
+// turnPaths 是每一轮最多写出的文件名：列表里只画图标、写名字。
+const turnPaths = 3
+
+// turnCounts 从 `--raw --numstat` 数出一轮的净改动。
+func turnCounts(out []byte) apigen.GitTurnRepo {
+	byPath, order := gitdiff.ParseRawNumstat(out, 0)
+	n := apigen.GitTurnRepo{Files: len(order)}
+	if len(order) == 0 {
+		return n
+	}
+	lines := func(c *apigen.GitFileChange) (add, del int) {
+		if c.Additions != nil {
+			add = *c.Additions
+		}
+		if c.Deletions != nil {
+			del = *c.Deletions
+		}
+		return add, del
+	}
+	var adds, dels int
+	for _, p := range order {
+		a, d := lines(byPath[p])
+		adds, dels = adds+a, dels+d
+	}
+	slices.SortStableFunc(order, func(x, y string) int {
+		xa, xd := lines(byPath[x])
+		ya, yd := lines(byPath[y])
+		return cmp.Compare(ya+yd, xa+xd)
+	})
+	n.Additions, n.Deletions = &adds, &dels
+	n.Paths = slices.Clone(order[:min(len(order), turnPaths)])
+	return n
+}
+
+// withMount 把数出来的几项放进这个仓库的条目。
+func withMount(n, repo apigen.GitTurnRepo) apigen.GitTurnRepo {
+	n.Mount, n.Reason = repo.Mount, repo.Reason
+	return n
 }
 
 func (u undoRecord) public() apigen.TurnUndoRecord {

@@ -166,13 +166,26 @@ function outlineOf(entries: readonly Entry[]): Schemas["ThreadOutline"] {
 		if (!last) continue;
 		last.chars += Math.min(text.length, 6000);
 		if (message.role !== "assistant") continue;
-		if (
-			Array.isArray(message.content) &&
-			message.content.some(
-				(b) => b?.type === "toolCall" && /^(?:ast_)?edit$|^write$/.test(b.name),
-			)
-		)
+		if (e.ts !== undefined && last.at !== undefined)
+			last.tookMs = e.ts - last.at;
+		for (const b of Array.isArray(message.content) ? message.content : []) {
+			if (b?.type !== "toolCall" || !/^(?:ast_)?edit$|^write$/.test(b.name))
+				continue;
 			last.edited = true;
+			const { path, input } = b.arguments ?? {};
+			const named =
+				typeof input === "string"
+					? [
+							...input.matchAll(
+								/^(?:\[([^\]#\n]+)(?:#\w+)?\]|@@\W*open (.+))$/gm,
+							),
+						].map((m) => m[1] ?? m[2])
+					: [path];
+			last.paths = [
+				...new Set([...(last.paths ?? []), ...named.filter(Boolean)]),
+			];
+			last.files = last.paths.length;
+		}
 		const stop = message.stopReason;
 		if (stop === "error" || stop === "aborted") last.stopped = stop;
 		else delete last.stopped;

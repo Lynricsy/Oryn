@@ -22,6 +22,9 @@ func (f *fixture) talk(thread, id, parent string, message map[string]any) {
 	payload, err := json.Marshal(map[string]any{"type": "message", "id": id, "message": message})
 	require.NoError(f.t, err)
 	ts := int64(1000)
+	if at, ok := message["timestamp"].(int64); ok {
+		ts = at
+	}
 	_, err = f.st.Q.UpsertEntry(f.ctx, db.UpsertEntryParams{ThreadID: thread, File: "s.jsonl", EntryID: id, ParentID: p, Type: "message", Ts: &ts, Payload: payload})
 	require.NoError(f.t, err)
 }
@@ -81,9 +84,65 @@ func TestThreadOutline(t *testing.T) {
 
 	_, err = f.svc.ThreadOutline(f.ctx, "T-none")
 	require.ErrorIs(t, err, sql.ErrNoRows)
-	f.svc.timeout = time.Nanosecond
+	f.svc.outlines.timeout = time.Nanosecond
 	_, err = f.svc.ThreadOutline(context.Background(), "T-a")
-	require.ErrorIs(t, err, ErrTimeout)
+	require.ErrorIs(t, err, ErrOutlineTimeout)
+}
+
+// TestThreadOutlineFilesAndTime：改了哪些文件、干了多久。
+func TestThreadOutlineFilesAndTime(t *testing.T) {
+	f := newFixture(t)
+	f.thread("T-f", 1)
+	prev, n, at := "", 0, int64(1_000_000)
+	add := func(after int64, message map[string]any) string {
+		n++
+		at += after
+		id := "e" + strconv.Itoa(n)
+		message["timestamp"] = at
+		f.talk("T-f", id, prev, message)
+		prev = id
+		return id
+	}
+	text := func(s string) []any { return []any{map[string]any{"type": "text", "text": s}} }
+	// 调用与结果各隔 1 秒
+	tool := func(name, path string, failed bool, details map[string]any) {
+		id := "c" + strconv.Itoa(n)
+		add(1000, map[string]any{"role": "assistant", "stopReason": "toolUse", "content": []any{
+			map[string]any{"type": "toolCall", "id": id, "name": name, "arguments": map[string]any{"path": path}},
+		}})
+		add(1000, map[string]any{"role": "toolResult", "toolCallId": id, "toolName": name, "isError": failed, "details": details, "content": text("ok")})
+	}
+	changed := func(path string) map[string]any { return map[string]any{"path": path, "diff": "+1|x"} }
+
+	add(0, map[string]any{"role": "user", "content": text("改四个文件")})
+	tool("edit", "a.go", false, changed("/repo/a.go"))
+	tool("write", "a.go", false, nil) // 只有参数里的相对路径，和上面是同一个
+	tool("write", "b.go", false, map[string]any{"resolvedPath": "/repo/b.go"})
+	tool("edit", "", true, map[string]any{"perFileResults": []any{
+		changed("/repo/c.go"),
+		map[string]any{"path": "/repo/no.go", "isError": true},
+		map[string]any{"path": "/repo/same.go", "op": "update"},
+		map[string]any{"path": "/repo/old.go", "move": "/repo/d.go"},
+	}})
+	tool("edit", "e.go", true, changed("/repo/e.go")) // 整体失败
+	// 正在干活时来的别的线程的消息：前面那段仍算
+	add(5000, map[string]any{"role": "user", "attribution": "agent", "content": text("顺便说一句")})
+	add(1000, map[string]any{"role": "assistant", "stopReason": "stop", "content": text("好")})
+	// 停下来一小时才说下一句：空档不算
+	add(3_600_000, map[string]any{"role": "user", "content": text("只是问问")})
+	add(2000, map[string]any{"role": "assistant", "stopReason": "stop", "content": text("答")})
+
+	res, err := f.svc.ThreadOutline(f.ctx, "T-f")
+	require.NoError(t, err)
+	require.Len(t, res.Turns, 2)
+	first, second := res.Turns[0], res.Turns[1]
+	require.True(t, first.Edited)
+	require.Equal(t, new(4), first.Files)
+	require.Equal(t, []string{"/repo/a.go", "/repo/b.go", "/repo/c.go"}, first.Paths, "最多三个")
+	require.Equal(t, new(int64(16_000)), first.TookMs)
+	require.False(t, second.Edited)
+	require.Nil(t, second.Files)
+	require.Equal(t, new(int64(2000)), second.TookMs)
 }
 
 // TestThreadOutlineEdited：「改过文件」看结果，失败、只出预览、放弃的都不算。

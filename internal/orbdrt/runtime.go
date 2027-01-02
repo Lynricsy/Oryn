@@ -357,7 +357,7 @@ type Runtime struct {
 	turnIndexes turnIndexes
 	// undoMu：撤回、恢复与中断后的收拾独占，拍快照与预览共享（见 turnundo.go）。
 	undoMu sync.RWMutex
-	// turnFiles 是各轮首尾两棵树之间的文件数，键为两个树 id。
+	// turnFiles 是各轮首尾两棵树之间改了什么（只有数的那几项的 GitTurnRepo），键为两个树 id；数了行的另存，键后加 `+`。
 	turnFiles sync.Map
 
 	// lib 是全局助手文件库的同步清单与正在存入的路径（M13，见 library.go）。

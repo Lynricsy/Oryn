@@ -15845,9 +15845,18 @@ type GitTurnList struct {
 
 // GitTurnRepo defines model for GitTurnRepo.
 type GitTurnRepo struct {
+	// Additions 净增的行数，二进制文件不算；只给 `lines` 点到、有改动的那几轮，旧版 orbd 没有
+	Additions *int `json:"additions,omitempty"`
+
+	// Deletions 净删的行数，同上
+	Deletions *int `json:"deletions,omitempty"`
+
 	// Files 净改动的文件数；快照不可用时为 0
 	Files int     `json:"files"`
 	Mount *string `json:"mount,omitempty"`
+
+	// Paths 改得最多的几个文件，仓库内路径；同上
+	Paths []string `json:"paths,omitempty"`
 
 	// Reason 这一轮在这个仓库里撤不了的原因：除快照本身不可用（同 `GitSnapshotReason`）外，`head_moved` 这一轮里切换、拉取、
 	// 合并或重置过代码，和 agent 的改动分不开；`legacy` 快照拍摄于支持撤回之前，没有记录是否切换过代码；
@@ -26642,6 +26651,12 @@ type ThreadOutlineTurn struct {
 	Edited  bool   `json:"edited"`
 	EntryID string `json:"entryId"`
 
+	// Files 这些工具改过的文件数；没改过、或记录里没写是哪些时省略。行数不在这里：同一个文件改几次，累加不等于最后的差别，要看 `GET orbs/{id}/git/turns`
+	Files *int `json:"files,omitempty"`
+
+	// Paths 其中先改的几个，多为绝对路径
+	Paths []string `json:"paths,omitempty"`
+
 	// Seq 提问条目在线程内的序号（定位用）
 	Seq int64 `json:"seq"`
 
@@ -26650,6 +26665,9 @@ type ThreadOutlineTurn struct {
 
 	// Text 主人写的话，最多 240 字；附件、改稿与包成块的粘贴不在内，只发附件时为空
 	Text string `json:"text"`
+
+	// TookMs 这一轮 agent 干活的时间，停下来等话的空档不算；条目没有时间时省略
+	TookMs *int64 `json:"tookMs,omitempty"`
 }
 
 // ThreadOutlineTurnStopped 这一轮没做完：最后一条回复是出错或被停下的
@@ -30373,6 +30391,9 @@ type RestoreOrbTurnUndoParams struct {
 type ListOrbGitTurnsParams struct {
 	// Undos 为真时只要撤回记录：`turns` 为空，不必逐轮比较快照
 	Undos *bool `form:"undos,omitempty" json:"undos,omitempty"`
+
+	// Lines 另数这几轮（`GitTurn.turn`）的行数、写出改得最多的文件；第一次比只数文件慢几倍，之后有缓存，所以只要看得见的
+	Lines []string `form:"lines,omitempty" json:"lines,omitempty"`
 
 	// Thread 发起请求的线程（M11b）：须是该 orb 上的线程（否则 400 `invalid_request`）；该线程有工作目录（`Thread.cwd`）时，
 	// 控制面以请求头 `X-Oryn-Workdir` 把它转给 orbd，文件与改动的范围、`root` 的缺省值随之改为该目录。
@@ -52639,6 +52660,19 @@ func (siw *ServerInterfaceWrapper) ListOrbGitTurns(w http.ResponseWriter, r *htt
 			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "undos"})
 		} else {
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "undos", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "lines" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "lines", r.URL.Query(), &params.Lines, runtime.BindQueryParameterOptions{Type: "array", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "lines"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "lines", Err: err})
 		}
 		return
 	}

@@ -287,7 +287,7 @@ export type TurnUndoRecord = Schemas["TurnUndoRecord"];
 /** 撤回相关请求的上限：要逐个核对文件，大仓库比普通请求久（服务端 5 分钟）。 */
 const UNDO_REQUEST_TIMEOUT_MS = 300_000;
 
-type UndoTarget = Pick<GitRepo, "orbId" | "threadId">;
+export type UndoTarget = Pick<GitRepo, "orbId" | "threadId">;
 
 function undoParams({ orbId, threadId }: UndoTarget) {
 	return { path: { id: orbId }, query: { thread: threadId } };
@@ -297,17 +297,22 @@ function undoSignal(signal?: AbortSignal): AbortSignal {
 	return withTimeout(signal, UNDO_REQUEST_TIMEOUT_MS);
 }
 
-/** 有快照的各轮与还没恢复的撤回；`undos` 为真时只要后者。不唤醒 orb。 */
+/** 有快照的各轮与还没恢复的撤回；`undos` 为真时只要后者，`lines` 是另数行数的那几轮。不唤醒 orb。 */
 export function listTurns(
 	{ orbId, threadId }: UndoTarget,
 	undos: boolean,
 	signal?: AbortSignal,
+	lines?: string[],
 ): Promise<GitTurnList> {
 	return unwrap(
 		api.GET("/api/v1/orbs/{id}/git/turns", {
 			params: {
 				path: { id: orbId },
-				query: { thread: threadId, undos: undos || undefined },
+				query: {
+					thread: threadId,
+					undos: undos || undefined,
+					lines,
+				},
 			},
 			signal: requestSignal(signal),
 		}),

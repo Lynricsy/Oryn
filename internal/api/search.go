@@ -60,6 +60,12 @@ func (s *Server) GetThreadOutline(w http.ResponseWriter, r *http.Request, id api
 		WriteError(w, http.StatusNotFound, "not_found", "thread not found")
 		return
 	}
+	if errors.Is(err, search.ErrOutlineTimeout) {
+		// 读过的部分已经在系统缓存里，再来一次会快得多
+		w.Header().Set("Retry-After", "1")
+		WriteError(w, http.StatusServiceUnavailable, "outline_timeout", "对话太长，这次没读完，再试一次")
+		return
+	}
 	writeSearch(w, res, err)
 }
 

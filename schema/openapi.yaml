@@ -3974,6 +3974,11 @@ paths:
           in: query
           description: 为真时只要撤回记录：`turns` 为空，不必逐轮比较快照
           schema: { type: boolean }
+        - name: lines
+          in: query
+          description: 另数这几轮（`GitTurn.turn`）的行数、写出改得最多的文件；第一次比只数文件慢几倍，之后有缓存，所以只要看得见的
+          explode: true
+          schema: { type: array, maxItems: 50, items: { type: string } }
       summary: 有工作区快照的各轮、撤不了的原因，与还没有恢复的撤回
       description: 不唤醒 orb，未就绪 → 409 `orb_not_ready`。orbd 没有 `turn-undo` 特性 → 409 `orbd_outdated`。
       responses:
@@ -6733,7 +6738,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ThreadOutline' }
         '503':
-          description: '`search_timeout`：超过服务端期限被中断（带 `Retry-After`），稍后重试'
+          description: '`outline_timeout`：对话太长，期限（20 秒）内没读完（带 `Retry-After`），再试一次会快得多'
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -24794,6 +24799,18 @@ components:
         edited:
           type: boolean
           description: 这一轮用改文件的工具改过文件（命令行里改的看不出来）
+        files:
+          type: integer
+          description: 这些工具改过的文件数；没改过、或记录里没写是哪些时省略。行数不在这里：同一个文件改几次，累加不等于最后的差别，要看 `GET orbs/{id}/git/turns`
+        paths:
+          type: array
+          maxItems: 3
+          items: { type: string }
+          description: 其中先改的几个，多为绝对路径
+        tookMs:
+          type: integer
+          format: int64
+          description: 这一轮 agent 干活的时间，停下来等话的空档不算；条目没有时间时省略
         stopped:
           type: string
           enum: [error, aborted]
@@ -28473,6 +28490,13 @@ components:
       properties:
         mount: { type: string }
         files: { type: integer, description: 净改动的文件数；快照不可用时为 0 }
+        additions: { type: integer, description: 净增的行数，二进制文件不算；只给 `lines` 点到、有改动的那几轮，旧版 orbd 没有 }
+        deletions: { type: integer, description: 净删的行数，同上 }
+        paths:
+          type: array
+          maxItems: 3
+          items: { type: string }
+          description: 改得最多的几个文件，仓库内路径；同上
         reason: { $ref: '#/components/schemas/TurnUndoReason' }
     GitTurn:
       type: object

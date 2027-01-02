@@ -19948,6 +19948,15 @@ export interface components {
             chars: number;
             /** @description 这一轮用改文件的工具改过文件（命令行里改的看不出来） */
             edited: boolean;
+            /** @description 这些工具改过的文件数；没改过、或记录里没写是哪些时省略。行数不在这里：同一个文件改几次，累加不等于最后的差别，要看 `GET orbs/{id}/git/turns` */
+            files?: number;
+            /** @description 其中先改的几个，多为绝对路径 */
+            paths?: string[];
+            /**
+             * Format: int64
+             * @description 这一轮 agent 干活的时间，停下来等话的空档不算；条目没有时间时省略
+             */
+            tookMs?: number;
             /**
              * @description 这一轮没做完：最后一条回复是出错或被停下的
              * @enum {string}
@@ -22692,6 +22701,12 @@ export interface components {
             mount?: string;
             /** @description 净改动的文件数；快照不可用时为 0 */
             files: number;
+            /** @description 净增的行数，二进制文件不算；只给 `lines` 点到、有改动的那几轮，旧版 orbd 没有 */
+            additions?: number;
+            /** @description 净删的行数，同上 */
+            deletions?: number;
+            /** @description 改得最多的几个文件，仓库内路径；同上 */
+            paths?: string[];
             reason?: components["schemas"]["TurnUndoReason"];
         };
         GitTurn: {
@@ -31856,6 +31871,8 @@ export interface operations {
                 thread?: components["parameters"]["OrbThreadQuery"];
                 /** @description 为真时只要撤回记录：`turns` 为空，不必逐轮比较快照 */
                 undos?: boolean;
+                /** @description 另数这几轮（`GitTurn.turn`）的行数、写出改得最多的文件；第一次比只数文件慢几倍，之后有缓存，所以只要看得见的 */
+                lines?: string[];
             };
             header?: never;
             path: {
@@ -35300,7 +35317,7 @@ export interface operations {
                     "application/json": components["schemas"]["ThreadOutline"];
                 };
             };
-            /** @description `search_timeout`：超过服务端期限被中断（带 `Retry-After`），稍后重试 */
+            /** @description `outline_timeout`：对话太长，期限（20 秒）内没读完（带 `Retry-After`），再试一次会快得多 */
             503: {
                 headers: {
                     [name: string]: unknown;

@@ -38,6 +38,30 @@ describe("client fetch timeout", () => {
 		await settled;
 	});
 
+	it("对话目录等得比服务端的 20 秒期限久：慢盘上第 19 秒才回也收得到", async () => {
+		vi.useFakeTimers();
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(
+				(_input: RequestInfo | URL, init?: RequestInit) =>
+					new Promise<Response>((done, reject) => {
+						init?.signal?.addEventListener("abort", () =>
+							reject(init.signal?.reason),
+						);
+						setTimeout(() => done(Response.json({ turns: [] })), 19_000);
+					}),
+			),
+		);
+		const req = unwrap(
+			api.GET("/api/v1/threads/{id}/outline", {
+				params: { path: { id: "T-1" } },
+			}),
+		);
+		const settled = expect(req).resolves.toEqual({ turns: [] });
+		await vi.advanceTimersByTimeAsync(19_000);
+		await settled;
+	});
+
 	it("ws-ticket 请求挂死超过 WS_TICKET_TIMEOUT_MS 即快速超时", async () => {
 		vi.useFakeTimers();
 		vi.stubGlobal("fetch", hangingFetch());

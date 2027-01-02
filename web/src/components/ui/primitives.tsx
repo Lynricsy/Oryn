@@ -1586,6 +1586,8 @@ const FRIENDLY_CODES = [
 	// 保存的密钥读不出来，分享、导出、发布先停下；message 是原因
 	"secrets_unreadable",
 	"rate_limited",
+	// 对话目录没读完（「我的提问」）
+	"outline_timeout",
 	"unauthorized",
 	"forbidden",
 	"managed_by_oryn",

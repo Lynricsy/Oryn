@@ -25,7 +25,11 @@ export function formatDuration(ms: number): string {
 }
 
 /** 已运行时长：只取最大单位（47 分钟 / 3 小时 / 2 天），不足一分钟写「<1 分钟」；单位文字交给 Intl 按界面语言给出。 */
-export function formatUptime(ms: number, lang: string): string {
+export function formatUptime(
+	ms: number,
+	lang: string,
+	unitDisplay: "long" | "short" = "long",
+): string {
 	const min = Math.max(1, Math.floor(ms / 60_000));
 	const [n, unit] =
 		min < 60
@@ -36,9 +40,19 @@ export function formatUptime(ms: number, lang: string): string {
 	const text = new Intl.NumberFormat(lang, {
 		style: "unit",
 		unit,
-		unitDisplay: "long",
+		unitDisplay,
 	}).format(n);
 	return ms < 60_000 ? `<${text}` : text;
+}
+
+/** 一次用时：不足一分钟写秒，往上同 `formatUptime`，单位都用短写；不到半秒的按 1 秒写。 */
+export function formatTook(ms: number, lang: string): string {
+	if (ms >= 59_500) return formatUptime(Math.max(ms, 60_000), lang, "short");
+	return new Intl.NumberFormat(lang, {
+		style: "unit",
+		unit: "second",
+		unitDisplay: "short",
+	}).format(Math.max(1, Math.round(ms / 1000)));
 }
 
 const UNITS: [Intl.RelativeTimeFormatUnit, number][] = [
