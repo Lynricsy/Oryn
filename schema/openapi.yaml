@@ -1559,6 +1559,21 @@ paths:
       responses:
         '204': { description: 已删除 }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/projects/{id}/kept-code/list:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectIdPath' }
+    get:
+      tags: [projects]
+      operationId: listProjectKeptCode
+      summary: 「全部删除」会删掉的各份
+      description: 环境里已经没有的在前，其余新存的在前。至多列 50 份，其余只给个数。
+      responses:
+        '200':
+          description: 各份的线程、分支与没推送的数量
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/KeptCodeList' }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/projects/{id}/snapshots:
     parameters:
       - { $ref: '#/components/parameters/ProjectIdPath' }
@@ -32097,6 +32112,34 @@ components:
       properties:
         repos: { type: integer }
         bytes: { type: integer, format: int64 }
+    KeptCodeList:
+      type: object
+      required: [items, more]
+      properties:
+        items: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/KeptCodeItem' } }
+        more: { type: integer, description: 没有列出来的份数 }
+    KeptCodeItem:
+      type: object
+      required: [id, path, savedAt, onlyCopy]
+      properties:
+        id: { type: string }
+        thread: { $ref: '#/components/schemas/KeptCodeThread' }
+        path: { type: string, description: 仓库相对家目录的路径 }
+        branch: { type: string, description: 游离 HEAD、不是 git 仓库或内容损坏时省略 }
+        commitCount: { type: integer, description: 没推送的提交数；内容损坏时省略 }
+        changeCount: { type: integer, description: 没提交的改动数；内容损坏时省略 }
+        savedAt: { $ref: '#/components/schemas/TimestampMs' }
+        onlyCopy: { type: boolean, description: 环境里已经没有这份代码，删掉就找不回来 }
+    KeptCodeThread:
+      type: object
+      description: 这一份是哪条线程的；线程已删除时 `KeptCodeItem.thread` 省略。role 各字段含义同 `Thread`
+      required: [id, title]
+      properties:
+        id: { $ref: '#/components/schemas/ThreadId' }
+        title: { type: string }
+        agentRole: { type: string }
+        modelRole: { type: string }
+        modelRoleAlias: { type: string }
     KeptBtwHistory:
       type: object
       required: [records]

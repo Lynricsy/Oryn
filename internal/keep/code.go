@@ -3,6 +3,7 @@ package keep
 import (
 	"archive/tar"
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha1" //nolint:gosec // git 的 pack 校验和
 	"crypto/sha256"
@@ -671,6 +672,83 @@ func (s *Service) ProjectCode(ctx context.Context, projectID string) (repos int,
 		bytes += r.Bytes
 	}
 	return len(rows), bytes, err
+}
+
+// keptListMax 是删除确认里列出的份数：每份都要读出并解开整份清单，慢盘上一份就要几十次读盘。
+const keptListMax = 50
+
+// ProjectCodeList 是「全部删除」会删掉的各份：环境里已经没有的在前，其余新存的在前。
+func (s *Service) ProjectCodeList(ctx context.Context, projectID string) (apigen.KeptCodeList, error) {
+	out := apigen.KeptCodeList{Items: []apigen.KeptCodeItem{}}
+	q := s.st.Reader()
+	all, err := q.ListProjectKeptIDs(ctx, &projectID)
+	if err != nil || len(all) == 0 {
+		return out, err
+	}
+	shown := all[:min(len(all), keptListMax)]
+	out.More = len(all) - len(shown)
+	ids, away := make([]string, len(shown)), map[string]bool{}
+	for i, r := range shown {
+		ids[i], away[r.ID] = r.ID, r.Away
+	}
+	rows, err := q.GetKeptReposByID(ctx, ids)
+	if err != nil {
+		return out, err
+	}
+	from := make([]string, len(rows)) // 各份是哪条线程的
+	var orphans []*string             // 没记下线程的，按环境找
+	for i, r := range rows {
+		v := apigen.KeptCodeItem{ID: r.ID, Path: r.Path, SavedAt: apigen.TimestampMs(r.SavedAt), OnlyCopy: away[r.ID] && !r.Back}
+		k, err := s.repoMeta(db.KeptRepo{ID: r.ID, Meta: r.Meta})
+		switch {
+		case err == nil:
+			v.Branch, v.CommitCount, v.ChangeCount = k.Repo.Branch, &k.Repo.CommitCount, &k.Repo.ChangeCount
+		case !lost(err): // 解不开的只少了内容，照样列出来
+			return out, err
+		}
+		if k.Turn != nil {
+			from[i] = k.Turn.ThreadID
+		} else {
+			orphans = append(orphans, &rows[i].OrbID)
+		}
+		out.Items = append(out.Items, v)
+	}
+	if len(orphans) > 0 {
+		ths, err := q.ListKeptOrbThreads(ctx, db.ListKeptOrbThreadsParams{Orbs: orphans, Left: orphans})
+		if err != nil {
+			return out, err
+		}
+		on := map[string]string{}
+		for _, t := range ths {
+			on[deref(t.OrbID)] = t.ID
+		}
+		for i, r := range rows {
+			if from[i] == "" {
+				from[i] = on[r.OrbID]
+			}
+		}
+	}
+	ths, err := q.ListKeptThreads(ctx, from)
+	if err != nil {
+		return out, err
+	}
+	who := map[string]*apigen.KeptCodeThread{}
+	for _, t := range ths {
+		who[t.ID] = &apigen.KeptCodeThread{ID: t.ID, Title: t.Title, AgentRole: t.AgentRole, ModelRole: t.ModelRole, ModelRoleAlias: t.ModelRoleAlias}
+	}
+	for i := range out.Items {
+		out.Items[i].Thread = who[from[i]]
+	}
+	slices.SortStableFunc(out.Items, func(a, b apigen.KeptCodeItem) int {
+		if a.OnlyCopy != b.OnlyCopy {
+			if a.OnlyCopy {
+				return -1
+			}
+			return 1
+		}
+		return cmp.Compare(b.SavedAt, a.SavedAt)
+	})
+	return out, nil
 }
 
 // DeleteProjectCode 删掉一个项目的全部留存。

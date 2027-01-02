@@ -7,6 +7,7 @@ package db
 
 import (
 	"context"
+	"strings"
 )
 
 const appendKeptFilePart = `-- name: AppendKeptFilePart :exec
@@ -235,6 +236,69 @@ func (q *Queries) GetKeptRepo(ctx context.Context, id string) (KeptRepo, error) 
 	return i, err
 }
 
+const getKeptReposByID = `-- name: GetKeptReposByID :many
+SELECT r.id, r.orb_id, r.path, r.tag, r.meta, r.saved_at, r.restored_to, r.result, r.gone_at, CAST(r.restored_to IS NOT NULL AND EXISTS (
+    SELECT 1 FROM orbs AS n WHERE n.id = r.restored_to AND n.state <> 'deleted') AS BOOLEAN) AS back
+FROM kept_repos AS r WHERE r.id IN (/*SLICE:ids*/?)
+`
+
+type GetKeptReposByIDRow struct {
+	ID         string  `json:"id"`
+	OrbID      string  `json:"orbId"`
+	Path       string  `json:"path"`
+	Tag        string  `json:"tag"`
+	Meta       []byte  `json:"meta"`
+	SavedAt    int64   `json:"savedAt"`
+	RestoredTo *string `json:"restoredTo"`
+	Result     []byte  `json:"result"`
+	GoneAt     *int64  `json:"goneAt"`
+	Back       bool    `json:"back"`
+}
+
+func (q *Queries) GetKeptReposByID(ctx context.Context, ids []string) ([]GetKeptReposByIDRow, error) {
+	query := getKeptReposByID
+	var queryParams []interface{}
+	if len(ids) > 0 {
+		for _, v := range ids {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:ids*/?", strings.Repeat(",?", len(ids))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:ids*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []GetKeptReposByIDRow{}
+	for rows.Next() {
+		var i GetKeptReposByIDRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.OrbID,
+			&i.Path,
+			&i.Tag,
+			&i.Meta,
+			&i.SavedAt,
+			&i.RestoredTo,
+			&i.Result,
+			&i.GoneAt,
+			&i.Back,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const insertKeptBlob = `-- name: InsertKeptBlob :exec
 
 INSERT INTO kept_blobs (id, size, sealed) VALUES (?1, ?2, ?3)
@@ -450,6 +514,65 @@ func (q *Queries) ListKeptFiles(ctx context.Context, threadID string) ([]KeptFil
 	return items, nil
 }
 
+const listKeptOrbThreads = `-- name: ListKeptOrbThreads :many
+SELECT t.orb_id AS orb_id, t.id FROM threads AS t WHERE t.orb_id IN (/*SLICE:orbs*/?)
+UNION ALL
+SELECT s.from_orb_id, st.thread_id FROM swap_ops AS s JOIN swap_op_threads AS st ON st.op_id = s.id
+WHERE s.from_orb_id IN (/*SLICE:left*/?) AND s.kind = 'renew' AND s.stage = 'done'
+`
+
+type ListKeptOrbThreadsParams struct {
+	Orbs []*string `json:"orbs"`
+	Left []*string `json:"left"`
+}
+
+type ListKeptOrbThreadsRow struct {
+	OrbID *string `json:"orbId"`
+	ID    string  `json:"id"`
+}
+
+// The threads whose code an environment held: the ones on it now, and the ones that moved away from it.
+func (q *Queries) ListKeptOrbThreads(ctx context.Context, arg ListKeptOrbThreadsParams) ([]ListKeptOrbThreadsRow, error) {
+	query := listKeptOrbThreads
+	var queryParams []interface{}
+	if len(arg.Orbs) > 0 {
+		for _, v := range arg.Orbs {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:orbs*/?", strings.Repeat(",?", len(arg.Orbs))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:orbs*/?", "NULL", 1)
+	}
+	if len(arg.Left) > 0 {
+		for _, v := range arg.Left {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:left*/?", strings.Repeat(",?", len(arg.Left))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:left*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListKeptOrbThreadsRow{}
+	for rows.Next() {
+		var i ListKeptOrbThreadsRow
+		if err := rows.Scan(&i.OrbID, &i.ID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listKeptRepoPacks = `-- name: ListKeptRepoPacks :many
 SELECT p.n, p.oid, b.id, b.size, CAST(b.sealed IS NULL AS BOOLEAN) AS on_disk FROM kept_repo_packs AS p JOIN kept_blobs AS b ON b.id = p.blob_id
 WHERE p.repo_id = ?1 ORDER BY p.n
@@ -517,6 +640,98 @@ func (q *Queries) ListKeptRepos(ctx context.Context, orbID string) ([]KeptRepo, 
 			&i.Result,
 			&i.GoneAt,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listKeptThreads = `-- name: ListKeptThreads :many
+SELECT id, title, agent_role, model_role, model_role_alias FROM threads WHERE id IN (/*SLICE:ids*/?)
+`
+
+type ListKeptThreadsRow struct {
+	ID             string  `json:"id"`
+	Title          string  `json:"title"`
+	AgentRole      *string `json:"agentRole"`
+	ModelRole      *string `json:"modelRole"`
+	ModelRoleAlias *string `json:"modelRoleAlias"`
+}
+
+func (q *Queries) ListKeptThreads(ctx context.Context, ids []string) ([]ListKeptThreadsRow, error) {
+	query := listKeptThreads
+	var queryParams []interface{}
+	if len(ids) > 0 {
+		for _, v := range ids {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:ids*/?", strings.Repeat(",?", len(ids))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:ids*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListKeptThreadsRow{}
+	for rows.Next() {
+		var i ListKeptThreadsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Title,
+			&i.AgentRole,
+			&i.ModelRole,
+			&i.ModelRoleAlias,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listProjectKeptIDs = `-- name: ListProjectKeptIDs :many
+SELECT r.id, CAST(
+    NOT EXISTS (SELECT 1 FROM kept_repos AS l WHERE l.orb_id = r.orb_id AND l.path = r.path AND l.gone_at IS NULL AND +l.id = r.id)
+    OR o.state = 'deleted'
+    OR r.orb_id IN (SELECT w.from_orb_id FROM swap_ops AS w WHERE w.kind = 'renew' AND w.stage = 'done' AND w.from_orb_id IS NOT NULL)
+AS BOOLEAN) AS away
+FROM kept_repos AS r JOIN orbs AS o ON o.id = r.orb_id WHERE o.project_id = ?1
+ORDER BY away DESC, r.id DESC
+`
+
+type ListProjectKeptIDsRow struct {
+	ID   string `json:"id"`
+	Away bool   `json:"away"`
+}
+
+// What "delete all" would remove, without touching anything stored after meta: on a slow disk reading one of those
+// columns walks the whole encrypted list of every row. away: the environment no longer has this repository, it was
+// deleted, or its threads moved on (whether the code came back with them is in restored_to, read for the shown rows only).
+func (q *Queries) ListProjectKeptIDs(ctx context.Context, projectID *string) ([]ListProjectKeptIDsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listProjectKeptIDs, projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListProjectKeptIDsRow{}
+	for rows.Next() {
+		var i ListProjectKeptIDsRow
+		if err := rows.Scan(&i.ID, &i.Away); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

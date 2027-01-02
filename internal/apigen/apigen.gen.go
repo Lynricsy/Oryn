@@ -16315,6 +16315,39 @@ type KeptCode struct {
 // KeptCodePending 最近一轮还没有存好的原因，含义同 `SessionFiles.pending`
 type KeptCodePending string
 
+// KeptCodeItem defines model for KeptCodeItem.
+type KeptCodeItem struct {
+	// Branch 游离 HEAD、不是 git 仓库或内容损坏时省略
+	Branch *string `json:"branch,omitempty"`
+
+	// ChangeCount 没提交的改动数；内容损坏时省略
+	ChangeCount *int `json:"changeCount,omitempty"`
+
+	// CommitCount 没推送的提交数；内容损坏时省略
+	CommitCount *int   `json:"commitCount,omitempty"`
+	ID          string `json:"id"`
+
+	// OnlyCopy 环境里已经没有这份代码，删掉就找不回来
+	OnlyCopy bool `json:"onlyCopy"`
+
+	// Path 仓库相对家目录的路径
+	Path string `json:"path"`
+
+	// SavedAt UTC 毫秒时间戳
+	SavedAt TimestampMs `json:"savedAt"`
+
+	// Thread 这一份是哪条线程的；线程已删除时 `KeptCodeItem.thread` 省略。role 各字段含义同 `Thread`
+	Thread *KeptCodeThread `json:"thread,omitempty"`
+}
+
+// KeptCodeList defines model for KeptCodeList.
+type KeptCodeList struct {
+	Items []KeptCodeItem `json:"items"`
+
+	// More 没有列出来的份数
+	More int `json:"more"`
+}
+
 // KeptCodeRepo defines model for KeptCodeRepo.
 type KeptCodeRepo struct {
 	Bytes int64 `json:"bytes"`
@@ -16338,6 +16371,19 @@ type KeptCodeRepo struct {
 
 	// Turn 存下时这台环境上最近的一条用户消息：说明这是哪一轮之后的样子
 	Turn *KeptTurn `json:"turn,omitempty"`
+}
+
+// KeptCodeThread 这一份是哪条线程的；线程已删除时 `KeptCodeItem.thread` 省略。role 各字段含义同 `Thread`
+type KeptCodeThread struct {
+	AgentRole *string `json:"agentRole,omitempty"`
+
+	// ID `T-<uuidv7>`
+	//
+	// Example: T-01932f6e-8d1a-7c3b-9f2e-0123456789ab
+	ID             ThreadID `json:"id"`
+	ModelRole      *string  `json:"modelRole,omitempty"`
+	ModelRoleAlias *string  `json:"modelRoleAlias,omitempty"`
+	Title          string   `json:"title"`
 }
 
 // KeptCodeUsage defines model for KeptCodeUsage.
@@ -36776,6 +36822,9 @@ type ServerInterface interface {
 	// GetProjectKeptCode 项目里没推送代码的留存用量
 	// (GET /api/v1/projects/{id}/kept-code)
 	GetProjectKeptCode(w http.ResponseWriter, r *http.Request, id ProjectIDPath)
+	// ListProjectKeptCode 「全部删除」会删掉的各份
+	// (GET /api/v1/projects/{id}/kept-code/list)
+	ListProjectKeptCode(w http.ResponseWriter, r *http.Request, id ProjectIDPath)
 	// ListProjectLinks 项目的关联项目（M53）
 	// (GET /api/v1/projects/{id}/links)
 	ListProjectLinks(w http.ResponseWriter, r *http.Request, id ProjectIDPath)
@@ -40244,6 +40293,12 @@ func (_ Unimplemented) DeleteProjectKeptCode(w http.ResponseWriter, r *http.Requ
 // GetProjectKeptCode 项目里没推送代码的留存用量
 // (GET /api/v1/projects/{id}/kept-code)
 func (_ Unimplemented) GetProjectKeptCode(w http.ResponseWriter, r *http.Request, id ProjectIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListProjectKeptCode 「全部删除」会删掉的各份
+// (GET /api/v1/projects/{id}/kept-code/list)
+func (_ Unimplemented) ListProjectKeptCode(w http.ResponseWriter, r *http.Request, id ProjectIDPath) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -54881,6 +54936,32 @@ func (siw *ServerInterfaceWrapper) GetProjectKeptCode(w http.ResponseWriter, r *
 	handler.ServeHTTP(w, r)
 }
 
+// ListProjectKeptCode operation middleware
+func (siw *ServerInterfaceWrapper) ListProjectKeptCode(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ProjectIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListProjectKeptCode(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListProjectLinks operation middleware
 func (siw *ServerInterfaceWrapper) ListProjectLinks(w http.ResponseWriter, r *http.Request) {
 
@@ -64375,6 +64456,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/projects/{id}/kept-code", wrapper.GetProjectKeptCode)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/projects/{id}/kept-code/list", wrapper.ListProjectKeptCode)
 	})
 	r.Group(func(r chi.Router) {
 		r.Delete(options.BaseURL+"/api/v1/projects/{id}/snapshots", wrapper.DeleteProjectSnapshots)
