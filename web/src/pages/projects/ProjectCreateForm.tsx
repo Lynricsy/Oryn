@@ -2,6 +2,7 @@
  * 新建项目的表单（`/projects/new` 与首页的新建对话框）：名称、仓库来源（已有仓库 / 空白仓库（Oryn 托管）/ 不带仓库）、图标、
  * 描述、仓库地址（可从 GitHub 选择）、基线分支；发 POST，只带填了的字段，其余由服务端补默认值。
  */
+
 import { useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -14,8 +15,8 @@ import {
 	ErrorText,
 	Field,
 	TextInput,
-	tabClass,
 } from "../../components/ui/primitives";
+import { segmentClass } from "../../components/ui/Segmented";
 import { useFieldEdits } from "../../lib/field-edits";
 import { leaveNow, useUnsaved } from "../../lib/leave-page";
 import type { ProjectForm } from "./project-form";
@@ -69,7 +70,7 @@ function RepoSourcePicker({
 						data-source={s}
 						aria-pressed={value === s}
 						onClick={() => onChange(s)}
-						className={`${tabClass(value === s)} h-6 ${value === s ? "bg-panel shadow-xs" : ""}`}
+						className={segmentClass(value === s)}
 					>
 						{t(`hostedRepo.source.${s}`)}
 					</button>

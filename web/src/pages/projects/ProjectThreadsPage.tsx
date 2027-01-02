@@ -2,6 +2,7 @@
  * 项目的线程子页（M24）：本项目全部线程（含已归档），按标题与标签搜索、按状态筛选；搜索词与状态写进 URL
  * （`?q=`、`?status=`），分区记住的地址带着它们，刷新与切分区回来都保持。
  */
+
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useSearchParams } from "react-router";
@@ -9,13 +10,9 @@ import type { Project } from "../../api/client";
 import { useNow } from "../../components/layout/pane-parts";
 import { Card } from "../../components/ui/data";
 import { Icon } from "../../components/ui/icons";
-import {
-	Button,
-	EmptyState,
-	TextInput,
-	tabClass,
-} from "../../components/ui/primitives";
+import { Button, EmptyState, TextInput } from "../../components/ui/primitives";
 import { LoadError, Skeleton } from "../../components/ui/QueryState";
+import { segmentClass } from "../../components/ui/Segmented";
 import { useDebounced } from "../../lib/use-debounced";
 import { NewThreadButton, useNewThreadTool } from "./home/HeaderActions";
 import { ProjectThreadRow } from "./home/ProjectThreadRow";
@@ -130,7 +127,7 @@ function ProjectThreads({ project }: { project: Project }): ReactNode {
 								type="button"
 								aria-pressed={status === s}
 								onClick={() => pickStatus(s)}
-								className={`${tabClass(status === s)} h-6 ${status === s ? "bg-panel shadow-xs" : ""}`}
+								className={segmentClass(status === s)}
 							>
 								{t(`projectThreads.status.${s}`)}
 							</button>
