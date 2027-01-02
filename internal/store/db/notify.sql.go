@@ -315,17 +315,30 @@ func (q *Queries) GetPushSubscriptionByEndpoint(ctx context.Context, endpoint st
 
 const getRecoveryNoticeAlias = `-- name: GetRecoveryNoticeAlias :one
 SELECT id, thread_id, kind, title, body, link, request_id, request, created_at, read_at, resolved_at, bot_id FROM notifications WHERE created_at>=CAST(?1 AS INTEGER) AND kind='error' AND request IS NOT NULL
-  AND json_extract(request,'$.groupID')=CAST(?2 AS TEXT)
+  AND json_valid(request)
+  AND (json_extract(request,'$.groupID')=CAST(?2 AS TEXT)
+    OR (json_extract(request,'$.windowID')=CAST(?3 AS TEXT)
+      AND json_extract(request,'$.firstReset')>=CAST(?4 AS INTEGER)
+      AND json_extract(request,'$.resumeAt')<=CAST(?5 AS INTEGER)))
 ORDER BY created_at,id LIMIT 1
 `
 
 type GetRecoveryNoticeAliasParams struct {
 	Earliest int64  `json:"earliest"`
 	GroupID  string `json:"groupId"`
+	WindowID string `json:"windowId"`
+	Low      int64  `json:"low"`
+	High     int64  `json:"high"`
 }
 
 func (q *Queries) GetRecoveryNoticeAlias(ctx context.Context, arg GetRecoveryNoticeAliasParams) (Notification, error) {
-	row := q.db.QueryRowContext(ctx, getRecoveryNoticeAlias, arg.Earliest, arg.GroupID)
+	row := q.db.QueryRowContext(ctx, getRecoveryNoticeAlias,
+		arg.Earliest,
+		arg.GroupID,
+		arg.WindowID,
+		arg.Low,
+		arg.High,
+	)
 	var i Notification
 	err := row.Scan(
 		&i.ID,
@@ -832,30 +845,33 @@ func (q *Queries) ListQuestionNotifications(ctx context.Context, arg ListQuestio
 }
 
 const listRecoveryNoticeTasks = `-- name: ListRecoveryNoticeTasks :many
-SELECT h.thread_id, t.title, h.since FROM thread_recoveries h JOIN threads t ON t.id=h.thread_id
+SELECT h.thread_id, t.title, h.since, h.resume_at FROM thread_recoveries h JOIN threads t ON t.id=h.thread_id
 WHERE h.phase=?1 AND h.reason=?2 AND h.provider=?3
   AND coalesce(h.window_ms,0)=CAST(?4 AS INTEGER) AND coalesce(h.window_scope,'')=CAST(?5 AS TEXT)
-  AND h.resume_at IS ?6
-  AND (h.resume_at IS NOT NULL OR (h.since>=CAST(?7 AS INTEGER) AND h.since<CAST(?8 AS INTEGER)))
+  AND (h.resume_at IS ?6 OR
+       h.resume_at BETWEEN ?6-CAST(?7 AS INTEGER) AND ?6+CAST(?7 AS INTEGER))
+  AND (h.resume_at IS NOT NULL OR (h.since>=CAST(?8 AS INTEGER) AND h.since<CAST(?9 AS INTEGER)))
   AND t.muted=0 AND t.hidden=0 AND t.archived_at IS NULL AND t.state IN ('idle','error')
 ORDER BY h.since,h.thread_id
 `
 
 type ListRecoveryNoticeTasksParams struct {
-	Phase    string `json:"phase"`
-	Reason   string `json:"reason"`
-	Provider string `json:"provider"`
-	WindowMs int64  `json:"windowMs"`
-	Scope    string `json:"scope"`
-	ResumeAt *int64 `json:"resumeAt"`
-	Start    int64  `json:"start"`
-	EndTime  int64  `json:"endTime"`
+	Phase     string `json:"phase"`
+	Reason    string `json:"reason"`
+	Provider  string `json:"provider"`
+	WindowMs  int64  `json:"windowMs"`
+	Scope     string `json:"scope"`
+	ResumeAt  *int64 `json:"resumeAt"`
+	Tolerance int64  `json:"tolerance"`
+	Start     int64  `json:"start"`
+	EndTime   int64  `json:"endTime"`
 }
 
 type ListRecoveryNoticeTasksRow struct {
 	ThreadID string `json:"threadId"`
 	Title    string `json:"title"`
 	Since    int64  `json:"since"`
+	ResumeAt *int64 `json:"resumeAt"`
 }
 
 func (q *Queries) ListRecoveryNoticeTasks(ctx context.Context, arg ListRecoveryNoticeTasksParams) ([]ListRecoveryNoticeTasksRow, error) {
@@ -866,6 +882,7 @@ func (q *Queries) ListRecoveryNoticeTasks(ctx context.Context, arg ListRecoveryN
 		arg.WindowMs,
 		arg.Scope,
 		arg.ResumeAt,
+		arg.Tolerance,
 		arg.Start,
 		arg.EndTime,
 	)
@@ -876,7 +893,12 @@ func (q *Queries) ListRecoveryNoticeTasks(ctx context.Context, arg ListRecoveryN
 	items := []ListRecoveryNoticeTasksRow{}
 	for rows.Next() {
 		var i ListRecoveryNoticeTasksRow
-		if err := rows.Scan(&i.ThreadID, &i.Title, &i.Since); err != nil {
+		if err := rows.Scan(
+			&i.ThreadID,
+			&i.Title,
+			&i.Since,
+			&i.ResumeAt,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

@@ -341,6 +341,7 @@ func (s *Service) deliverOne(ctx context.Context, now int64, d db.NotificationDe
 		// 两个目标都为空的行永远发不出去：记失败，否则它每轮都留在到期集合里
 		return s.settle(d, func() error { return s.finish(ctx, d, statusFailed, d.Attempts, "no target", "") })
 	}
+	renderRecoveryMessage(&m, n, s.now())
 	r = sender.Send(ctx, m)
 	ok, err = s.settle(d, func() error { return s.applyResult(ctx, d, r) })
 	if err != nil {
@@ -357,7 +358,7 @@ func (s *Service) deliverOne(ctx context.Context, now int64, d db.NotificationDe
 	if r.Err == nil && err == nil && d.Target == "telegram" && n.Request != nil {
 		ask := n.Kind == KindInput && !uiprompt.IsQuestion(m.Request) && omprpc.FormHTML(m.Request) != ""
 		if ask || n.Kind == KindError {
-			if fresh, err := rq.GetNotification(ctx, n.ID); err == nil && fresh.ResolvedAt == nil && fresh.Request != nil && *fresh.Request != *n.Request {
+			if fresh, err := rq.GetNotification(ctx, n.ID); err == nil && fresh.ResolvedAt == nil && (fresh.Request == nil && n.Kind == KindError || fresh.Request != nil && *fresh.Request != *n.Request) {
 				s.scheduleTelegramEdit(ctx, d.ID)
 			}
 		}

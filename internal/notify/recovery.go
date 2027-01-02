@@ -75,12 +75,15 @@ func checkingID(id string, since int64) string {
 	return recoveryNoticeID(fmt.Sprintf("check:%s:%d", id, since))
 }
 
-// 等待按实际恢复时刻分组；没有时刻的终止按首次失败每三分钟合并，且原因必须相同。
+// Reset-After-Seconds 是采样时刻加剩余秒数，跨分钟也可能只差几秒。
+// 容差只用于通知；不改调度时刻。整组最大和最小值之差不得超过两分钟。
+const resetSlack = int64(2 * time.Minute / time.Millisecond)
+
 func noticeGroup(r *db.ThreadRecovery) db.ListRecoveryNoticeTasksParams {
 	start := r.Since - r.Since%checkingGrace.Milliseconds()
 	group := db.ListRecoveryNoticeTasksParams{
 		Phase: r.Phase, Reason: r.Reason, Provider: r.Provider, Scope: deref(r.WindowScope), ResumeAt: r.ResumeAt,
-		Start: start, EndTime: start + checkingGrace.Milliseconds(),
+		Start: start, EndTime: start + checkingGrace.Milliseconds(), Tolerance: resetSlack,
 	}
 	if r.WindowMs != nil {
 		group.WindowMs = *r.WindowMs
@@ -181,11 +184,18 @@ func (s *Service) recoveryNotice(ctx context.Context, th *apigen.Thread, key tim
 	return "", false
 }
 
-// 慢查先以线程和本轮开始时间生成 ID，确认时保留原 ID。只有这种情况才在库里额外保存
-// 真正的组键，供重启后新加入的任务查找；外发元数据只解码公开的 RecoveryNotice。
+// 私有字段只用于重启后找到原组、或在确定为普通出错时还原原来的提示。
+// 站内和外送均只读取公开的 RecoveryNotice，不能把原报错拼进额度通知。
 type storedNotice struct {
 	apigen.RecoveryNotice
-	GroupID string `json:"groupID,omitempty"`
+	GroupID      string `json:"groupID,omitempty"`
+	WindowID     string `json:"windowID,omitempty"`
+	FirstReset   int64  `json:"firstReset,omitempty"`
+	OriginalBody string `json:"originalBody,omitempty"`
+}
+
+func windowID(g db.ListRecoveryNoticeTasksParams) string {
+	return recoveryNoticeID(fmt.Sprintf("%s:%s:%q:%d:%q", g.Phase, g.Reason, g.Provider, g.WindowMs, g.Scope))
 }
 
 func priorGroup(ctx context.Context, q *db.Queries, id string, group db.ListRecoveryNoticeTasksParams) (db.Notification, error) {
@@ -193,14 +203,13 @@ func priorGroup(ctx context.Context, q *db.Queries, id string, group db.ListReco
 	if !errors.Is(err, sql.ErrNoRows) {
 		return n, err
 	}
-	var earliest int64
-	if group.ResumeAt == nil {
-		earliest = group.Start
-	} else if group.Phase == "waiting" && *group.ResumeAt <= group.EndTime+(24*time.Hour).Milliseconds() {
-		// 自动等待不超过一天，按创建时间索引缩小慢查别名的搜索范围。
-		earliest = *group.ResumeAt - (24 * time.Hour).Milliseconds()
+	p := db.GetRecoveryNoticeAliasParams{Earliest: group.Start, GroupID: id}
+	if group.ResumeAt != nil {
+		p.Earliest -= (24 * time.Hour).Milliseconds() + resetSlack
+		p.WindowID = windowID(group)
+		p.Low, p.High = *group.ResumeAt-resetSlack, *group.ResumeAt+resetSlack
 	}
-	return q.GetRecoveryNoticeAlias(ctx, db.GetRecoveryNoticeAliasParams{Earliest: earliest, GroupID: id})
+	return q.GetRecoveryNoticeAlias(ctx, p)
 }
 
 func pendingCheck(ctx context.Context, q *db.Queries, id string) (bool, error) {
@@ -210,6 +219,9 @@ func pendingCheck(ctx context.Context, q *db.Queries, id string) (bool, error) {
 	}
 	if err != nil {
 		return false, err
+	}
+	if n.Request == nil {
+		return false, nil
 	}
 	var prev apigen.RecoveryNotice
 	if err := json.Unmarshal([]byte(*n.Request), &prev); err != nil {
@@ -224,22 +236,42 @@ func (s *Service) prepareRecoveryNotice(ctx context.Context, q *db.Queries, p *d
 		Provider: r.Provider, Phase: r.Phase, Reason: r.Reason, ResumeAt: r.ResumeAt,
 	}}
 	var targets []string
-	if r.Phase == "checking" || r.Reason == "model_error" {
-		if r.Reason == "model_error" {
-			pending, err := pendingCheck(ctx, q, p.ID)
-			if err != nil {
-				return nil, err
-			}
-			if !pending {
-				return nil, errDuplicate
-			}
-			targets = append(targets, p.ID)
+	if r.Reason == "model_error" {
+		old, err := q.GetNotification(ctx, p.ID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, errDuplicate
 		}
+		if err != nil {
+			return nil, err
+		}
+		if old.Request == nil {
+			return nil, errDuplicate
+		}
+		var check storedNotice
+		if err = json.Unmarshal([]byte(*old.Request), &check); err != nil {
+			return nil, err
+		}
+		if check.Phase != "checking" {
+			return nil, errDuplicate
+		}
+		n, err := q.UpdateRecoveryNotice(ctx, db.UpdateRecoveryNoticeParams{ID: p.ID, Title: p.Title, Body: check.OriginalBody})
+		if err != nil {
+			return nil, err
+		}
+		return []db.Notification{n}, nil
+	}
+	if r.Phase == "checking" {
+		meta.OriginalBody = p.Body
 		meta.Tasks = []apigen.RecoveryNoticeTask{{ThreadID: r.ThreadID, Title: p.Title}}
 	} else {
 		group := noticeGroup(r)
+		if group.ResumeAt != nil {
+			meta.WindowID = windowID(group)
+			meta.FirstReset = *group.ResumeAt
+		}
 		old, err := priorGroup(ctx, q, p.ID, group)
 		if err == nil {
+			meta = storedNotice{}
 			if err := json.Unmarshal([]byte(*old.Request), &meta); err != nil {
 				return nil, err
 			}
@@ -259,12 +291,19 @@ func (s *Service) prepareRecoveryNotice(ctx context.Context, q *db.Queries, p *d
 				return nil, err
 			}
 		} else {
-			rows = []db.ListRecoveryNoticeTasksRow{{ThreadID: r.ThreadID, Title: p.Title, Since: r.Since}}
+			rows = []db.ListRecoveryNoticeTasksRow{{ThreadID: r.ThreadID, Title: p.Title, Since: r.Since, ResumeAt: r.ResumeAt}}
 		}
 		before := len(meta.Tasks)
 		for _, row := range rows {
 			if s.Watching(row.ThreadID) {
 				continue
+			}
+			if row.ResumeAt != nil {
+				first, last := min(meta.FirstReset, *row.ResumeAt), max(*meta.ResumeAt, *row.ResumeAt)
+				if last-first > resetSlack {
+					continue
+				}
+				meta.FirstReset, meta.ResumeAt = first, &last
 			}
 			meta.Tasks = append(meta.Tasks, apigen.RecoveryNoticeTask{ThreadID: row.ThreadID, Title: row.Title})
 			if p.CreatedAt-row.Since < checkingGrace.Milliseconds() {
@@ -291,7 +330,7 @@ func (s *Service) prepareRecoveryNotice(ctx context.Context, q *db.Queries, p *d
 	}
 	meta.ProviderName = providerName(r.Provider, locale)
 	p.Title, p.Body = recoveryText(&meta.RecoveryNotice, locale, p.CreatedAt)
-	if len(targets) > 1 || len(targets) == 1 && targets[0] != p.ID {
+	if meta.GroupID == "" && (len(targets) > 1 || len(targets) == 1 && targets[0] != p.ID) {
 		meta.GroupID = p.ID
 	}
 	b, err := json.Marshal(meta)
@@ -358,15 +397,53 @@ func providerName(id, locale string) string {
 	return "模型供应商"
 }
 
+// 外部渠道不知道主人当前时区。编辑已发消息时，接收者仍看到原发送时间。
+func renderRecoveryMessage(m *Message, n db.Notification, sentAt int64) {
+	if n.Kind != KindError || n.Request == nil {
+		return
+	}
+	var notice apigen.RecoveryNotice
+	if json.Unmarshal([]byte(*n.Request), &notice) != nil || len(notice.Tasks) == 0 {
+		return
+	}
+	notice.ProviderName = providerName(notice.Provider, m.Locale)
+	m.Title, m.Body = recoveryText(&notice, m.Locale, sentAt)
+}
+
 func recoveryTime(at, now int64, english bool) string {
-	t := time.UnixMilli(at).UTC()
-	if at-now <= (24 * time.Hour).Milliseconds() {
-		return t.Format("15:04 UTC")
+	left := max(int64(0), at-now)
+	// 「约」取最近的分钟，几秒钟的去抖和网络延迟不应把整小时写成多一分钟。
+	minutes := max(int64(1), (left+30000)/60000)
+	hours, mins := minutes/60, minutes%60
+	if left > (24 * time.Hour).Milliseconds() {
+		days := (minutes + 720) / 1440
+		if english {
+			if days == 1 {
+				return "1 day"
+			}
+			return fmt.Sprintf("%d days", days)
+		}
+		return fmt.Sprintf("%d 天后", days)
+	}
+	var parts []string
+	if hours != 0 {
+		if english {
+			parts = append(parts, fmt.Sprintf("%d hr", hours))
+		} else {
+			parts = append(parts, fmt.Sprintf("%d 小时", hours))
+		}
+	}
+	if mins != 0 {
+		if english {
+			parts = append(parts, fmt.Sprintf("%d min", mins))
+		} else {
+			parts = append(parts, fmt.Sprintf("%d 分钟", mins))
+		}
 	}
 	if english {
-		return t.Format("Mon 15:04 UTC")
+		return strings.Join(parts, " ")
 	}
-	return "周" + string([]rune("日一二三四五六")[t.Weekday()]) + t.Format(" 15:04 UTC")
+	return strings.Join(parts, " ") + "后"
 }
 
 func recoveryText(n *apigen.RecoveryNotice, locale string, now int64) (title, body string) {
@@ -390,14 +467,27 @@ func recoveryText(n *apigen.RecoveryNotice, locale string, now int64) (title, bo
 	}
 	if n.Phase == "waiting" {
 		if n.Count == 1 {
-			return names[0], fmt.Sprintf(pick("额度用完了，约 %s 接着做", "Quota exhausted. Resuming around %s."), at)
+			return names[0], fmt.Sprintf(pick("额度用完了，约 %s接着做", "Quota exhausted. Resuming in about %s."), at)
 		}
-		title = fmt.Sprintf(pick("%s 额度用完了，%d 个任务约 %s 接着做", "%s quota exhausted. %d tasks will resume around %s."), n.ProviderName, n.Count, at)
+		title = fmt.Sprintf(pick("%s 额度用完了，%d 个任务约 %s接着做", "%s quota exhausted. %d tasks will resume in about %s."), n.ProviderName, n.Count, at)
 	} else {
 		var why string
+		provider := n.ProviderName + " "
 		switch n.Reason {
 		case "workspace_saved":
-			why = pick("工作区收起来了，点继续就恢复", "workspace saved; choose Continue to restore")
+			if n.Count == 1 {
+				return names[0], pick("工作区收起来了，点继续就恢复", "Workspace saved. Choose Continue to restore it.")
+			}
+			return fmt.Sprintf(pick("%d 个任务的工作区收起来了", "Workspaces saved for %d tasks"), n.Count), strings.Join(names, pick("、", ", "))
+		case "budget":
+			provider = ""
+			why = pick("到花费上限了", "Spending limit reached")
+		case "wake_failed":
+			provider = ""
+			why = pick("环境没能叫醒", "Environment could not start")
+		case "workspace_changed":
+			provider = ""
+			why = pick("工作区已变更", "Workspace changed")
 		case "signed_out":
 			why = pick("登录失效", "sign-in expired")
 		case "unreadable", "quota_unknown", "no_reset":
@@ -407,21 +497,23 @@ func recoveryText(n *apigen.RecoveryNotice, locale string, now int64) (title, bo
 		case "attempt_limit":
 			why = pick("连续三次额度不足", "quota exhausted on three attempts")
 		case "unsafe_retry", "delivery_unknown":
+			provider = ""
 			why = pick("无法确认能否安全重试", "retry safety unknown")
 		case "weekly", "too_late":
 			why = pick("额度恢复时间超出自动等待范围", "quota reset beyond the automatic wait period")
 			if at != "" {
-				why = fmt.Sprintf(pick("额度约 %s 恢复", "quota resets around %s"), at)
+				why = fmt.Sprintf(pick("额度约 %s恢复", "quota resets in about %s"), at)
 			}
-		case "balance", "budget":
-			why = pick("余额或预算不足", "insufficient balance or budget")
+		case "balance":
+			why = pick("余额不足", "insufficient balance")
 		default:
-			why = pick("无法自动接着做", "automatic resume unavailable")
+			provider = ""
+			why = pick("无法自动接着做", "Automatic resume unavailable")
 		}
 		if english && n.Count == 1 {
-			title = fmt.Sprintf("%s %s: 1 task stopped", n.ProviderName, why)
+			title = provider + why + ": 1 task stopped"
 		} else {
-			title = fmt.Sprintf(pick("%s %s，%d 个任务停下了", "%s %s: %d tasks stopped"), n.ProviderName, why, n.Count)
+			title = fmt.Sprintf(pick("%s，%d 个任务停下了", "%s: %d tasks stopped"), provider+why, n.Count)
 		}
 	}
 	return title, strings.Join(names, pick("、", ", "))

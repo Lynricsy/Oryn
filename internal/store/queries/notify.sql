@@ -84,17 +84,22 @@ ON CONFLICT DO NOTHING;
 SELECT * FROM notifications WHERE id = @id;
 
 -- name: ListRecoveryNoticeTasks :many
-SELECT h.thread_id, t.title, h.since FROM thread_recoveries h JOIN threads t ON t.id=h.thread_id
+SELECT h.thread_id, t.title, h.since, h.resume_at FROM thread_recoveries h JOIN threads t ON t.id=h.thread_id
 WHERE h.phase=@phase AND h.reason=@reason AND h.provider=@provider
   AND coalesce(h.window_ms,0)=CAST(@window_ms AS INTEGER) AND coalesce(h.window_scope,'')=CAST(@scope AS TEXT)
-  AND h.resume_at IS sqlc.narg(resume_at)
+  AND (h.resume_at IS sqlc.narg(resume_at) OR
+       h.resume_at BETWEEN sqlc.narg(resume_at)-CAST(@tolerance AS INTEGER) AND sqlc.narg(resume_at)+CAST(@tolerance AS INTEGER))
   AND (h.resume_at IS NOT NULL OR (h.since>=CAST(@start AS INTEGER) AND h.since<CAST(@end_time AS INTEGER)))
   AND t.muted=0 AND t.hidden=0 AND t.archived_at IS NULL AND t.state IN ('idle','error')
 ORDER BY h.since,h.thread_id;
 
 -- name: GetRecoveryNoticeAlias :one
 SELECT * FROM notifications WHERE created_at>=CAST(@earliest AS INTEGER) AND kind='error' AND request IS NOT NULL
-  AND json_extract(request,'$.groupID')=CAST(@group_id AS TEXT)
+  AND json_valid(request)
+  AND (json_extract(request,'$.groupID')=CAST(@group_id AS TEXT)
+    OR (json_extract(request,'$.windowID')=CAST(@window_id AS TEXT)
+      AND json_extract(request,'$.firstReset')>=CAST(@low AS INTEGER)
+      AND json_extract(request,'$.resumeAt')<=CAST(@high AS INTEGER)))
 ORDER BY created_at,id LIMIT 1;
 
 -- name: UpdateRecoveryNotice :one

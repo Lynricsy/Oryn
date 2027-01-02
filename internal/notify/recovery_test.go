@@ -270,7 +270,7 @@ func TestRecoveryLateWaitingOnce(t *testing.T) {
 	require.Equal(t, note.CreatedAt, ns[0].CreatedAt)
 	require.NotNil(t, ns[0].ReadAt)
 	require.Len(t, f.out.Notes(), 2)
-	require.Contains(t, ns[0].Body, "额度用完了，约 09:04 UTC 接着做")
+	require.Equal(t, "额度用完了，约 1 小时后接着做", ns[0].Body)
 	update := f.out.Notes()[1]
 	require.Equal(t, note.ID, update.ID)
 	require.Equal(t, new(true), update.SilentUpdate)
@@ -356,7 +356,7 @@ func TestRecoveryWaitingGroups(t *testing.T) {
 	ns := f.notifications()
 	require.Len(t, ns, 1)
 	require.Equal(t, "补测试", ns[0].Title)
-	require.Equal(t, "额度用完了，约 15:00 UTC 接着做", ns[0].Body)
+	require.Equal(t, "额度用完了，约 7 小时后接着做", ns[0].Body)
 	require.Nil(t, f.out.Notes()[0].SilentUpdate)
 	require.NoError(t, f.s.MarkRead(f.ctx, "", ns[0].ID))
 	f.s = f.newService()
@@ -378,7 +378,7 @@ func TestRecoveryWaitingGroups(t *testing.T) {
 	require.Equal(t, merged.Recovery, f.out.Notes()[1].Recovery)
 	require.Equal(t, 1, f.deliverDue())
 	sent := next(t, b, "sendMessage")
-	for _, want := range []string{"2 个任务", "补测试", "调样式", "15:00 UTC"} {
+	for _, want := range []string{"2 个任务", "补测试", "调样式", "7 小时后"} {
 		require.Contains(t, sent.Str("text"), want)
 	}
 	require.NotContains(t, sent.Str("text"), "private")
@@ -396,7 +396,7 @@ func TestRecoveryWaitingGroups(t *testing.T) {
 	}
 	ns = f.notifications()
 	require.Len(t, ns, 4)
-	require.Contains(t, ns[0].Body, "周日 15:00 UTC")
+	require.Contains(t, ns[0].Body, "约 2 天后")
 }
 
 func TestRecoveryBatchResolvesCheckingLast(t *testing.T) {
@@ -428,12 +428,18 @@ func TestRecoveryBatchResolvesCheckingLast(t *testing.T) {
 
 func TestRecoveryCheckingOrdinaryAfterNotice(t *testing.T) {
 	f := newFixture(t)
+	b := newTestBot(t)
+	f.linked(b)
 	f.s.th = &recoveryThreads{fakeThreads: f.th}
 	id := f.thread("慢查后确认不是额度问题")
 	r := f.recovery(id, "checking", "quota_unknown")
 	f.fail(id)
 	f.advance(4 * time.Minute)
 	require.Len(t, f.notifications(), 1)
+	require.Equal(t, 1, f.deliverDue())
+	sent := next(t, b, "sendMessage")
+	require.NotContains(t, sent.Str("text"), "private-error")
+	f.s = f.newService()
 	n, err := f.st.Q.StopThreadRecovery(f.ctx, db.StopThreadRecoveryParams{ThreadID: id, ID: r.ID, Revision: r.Revision, Reason: "model_error"})
 	require.NoError(t, err)
 	require.EqualValues(t, 1, n)
@@ -443,10 +449,15 @@ func TestRecoveryCheckingOrdinaryAfterNotice(t *testing.T) {
 	require.Len(t, ns, 2)
 	require.Equal(t, ns[0].ID, ns[1].ID)
 	require.Equal(t, new(true), ns[1].SilentUpdate)
-	require.Equal(t, "model_error", ns[1].Recovery.Reason)
-	require.Equal(t, "stopped", ns[1].Recovery.Phase)
+	require.Nil(t, ns[1].Recovery)
+	require.Equal(t, "慢查后确认不是额度问题", ns[1].Title)
+	require.Equal(t, "private-error", ns[1].Body)
 	require.Len(t, f.notifications(), 1)
-	require.NotContains(t, f.notifications()[0].Title, "额度用完")
+	require.Equal(t, ns[1].Body, f.notifications()[0].Body)
+	edit := next(t, b, "editMessageText")
+	require.Contains(t, edit.Str("text"), "private-error")
+	require.NotContains(t, edit.Str("text"), "无法自动接着做")
+	require.Zero(t, f.deliverDue())
 }
 
 func TestRecoveryStoppedLateJoin(t *testing.T) {
@@ -487,9 +498,105 @@ func TestRecoverySavedWorkspaceOnce(t *testing.T) {
 	f.changed(id)
 	notes := f.notifications()
 	require.Len(t, notes, 1)
-	require.Contains(t, notes[0].Title, "工作区收起来了")
-	require.Contains(t, notes[0].Title, "点继续就恢复")
+	require.Equal(t, "待补任务", notes[0].Title)
+	require.Equal(t, "工作区收起来了，点继续就恢复", notes[0].Body)
 	require.Equal(t, "workspace_saved", f.out.Notes()[0].Recovery.Reason)
+	for _, title := range []string{"补测试", "补文档"} {
+		id = f.thread(title)
+		f.recovery(id, "stopped", "workspace_saved")
+		f.changed(id)
+	}
+	notes = f.notifications()
+	require.Len(t, notes, 1)
+	require.Equal(t, "3 个任务的工作区收起来了", notes[0].Title)
+	require.Equal(t, "待补任务、补测试、补文档", notes[0].Body)
+}
+
+func TestRecoveryResetJitter(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		delta time.Duration
+	}{
+		{"跨分钟先早后晚", 5 * time.Second}, {"跨分钟先晚后早", -5 * time.Second}, {"两分钟边界", 2 * time.Minute},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			first := f.clock.Now().Add(3*time.Hour + 59*time.Second)
+			if tc.delta < 0 {
+				first = first.Add(5 * time.Second)
+			}
+			second := first.Add(tc.delta)
+			for i, at := range []time.Time{first, second, first.Add(time.Hour)} {
+				id := f.thread("任务")
+				f.waitForQuota(id, at.UnixMilli(), "same", 18000000)
+				f.changed(id)
+				if i == 1 {
+					require.Len(t, f.notifications(), 1)
+					ns := f.out.Notes()
+					require.Len(t, ns, 2)
+					require.Equal(t, ns[0].ID, ns[1].ID)
+					require.Equal(t, new(true), ns[1].SilentUpdate)
+					require.Equal(t, 2, ns[1].Recovery.Count)
+					require.Equal(t, new(max(first.UnixMilli(), second.UnixMilli())), ns[1].Recovery.ResumeAt)
+				}
+				f.s = f.newService()
+			}
+			require.Len(t, f.notifications(), 2)
+		})
+	}
+}
+
+func TestRecoveryJitterSameBatch(t *testing.T) {
+	f := newFixture(t)
+	due := f.clock.Now().Add(time.Hour).UnixMilli()
+	a, b := f.thread("先到"), f.thread("后到")
+	f.waitForQuota(a, due, "scope", 500)
+	f.waitForQuota(b, due+4200, "scope", 500)
+	f.changed(a)
+	f.changed(b)
+	ns := f.out.Notes()
+	require.Len(t, ns, 1)
+	require.Equal(t, 2, ns[0].Recovery.Count)
+	require.Equal(t, new(due+4200), ns[0].Recovery.ResumeAt)
+}
+
+func TestRecoveryRelativeTelegram(t *testing.T) {
+	f := newFixture(t)
+	b := newTestBot(t)
+	f.linked(b)
+	a := f.thread("甲")
+	due := f.clock.Now().Add(3*time.Hour + 30*time.Minute).UnixMilli()
+	f.waitForQuota(a, due, "same", 1)
+	f.changed(a)
+	f.clock.Advance(10 * time.Minute)
+	require.Equal(t, 1, f.deliverDue())
+	txt := next(t, b, "sendMessage").Str("text")
+	require.Contains(t, txt, "约 3 小时 20 分钟后接着做")
+	require.NotContains(t, txt, "UTC")
+	f.clock.Advance(35 * time.Minute)
+	c := f.thread("乙")
+	f.waitForQuota(c, due, "same", 1)
+	f.changed(c)
+	edit := next(t, b, "editMessageText").Str("text")
+	require.Contains(t, edit, "3 小时 20 分钟后")
+	require.NotContains(t, edit, "UTC")
+	require.Zero(t, f.deliverDue())
+}
+
+func TestRecoveryNoProviderForLocalLimit(t *testing.T) {
+	n := &apigen.RecoveryNotice{ProviderName: "Claude", Phase: "stopped", Count: 2, Tasks: []apigen.RecoveryNoticeTask{{Title: "甲"}, {Title: "乙"}}}
+	for _, reason := range []string{"budget", "wake_failed", "workspace_changed", "unsafe_retry", "delivery_unknown", "retry_refused"} {
+		n.Reason = reason
+		title, body := recoveryText(n, "zh-CN", 0)
+		require.NotContains(t, title, "Claude", reason)
+		require.Equal(t, "甲、乙", body)
+		if reason == "budget" {
+			require.Equal(t, "到花费上限了，2 个任务停下了", title)
+		}
+	}
+	n.Reason = "balance"
+	title, _ := recoveryText(n, "zh-CN", 0)
+	require.Equal(t, "Claude 余额不足，2 个任务停下了", title)
 }
 
 func TestRecoveryOffOrdinaryError(t *testing.T) {

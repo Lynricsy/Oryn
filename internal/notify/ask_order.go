@@ -120,14 +120,17 @@ func (s *Service) editTelegram(ctx context.Context, id string) {
 		return
 	}
 	n, err := q.GetNotification(ctx, d.NotificationID)
-	if err != nil || n.ResolvedAt != nil || n.ThreadID == nil || n.Request == nil {
+	if err != nil || n.ResolvedAt != nil || n.ThreadID == nil {
 		return
 	}
-	if n.Kind != KindError && (n.Kind != KindInput || !uiprompt.IsQuestion(json.RawMessage(*n.Request))) {
+	if n.Kind != KindError && (n.Kind != KindInput || n.Request == nil || !uiprompt.IsQuestion(json.RawMessage(*n.Request))) {
 		return
 	}
 	m := s.message(ctx, n, d)
 	m.Locale = ch.Locale
+	if d.FinishedAt != nil {
+		renderRecoveryMessage(&m, n, *d.FinishedAt)
+	}
 	txt, markup := telegramText(m)
 	body := map[string]any{"chat_id": chat, "message_id": msg, "text": txt, "link_preview_options": map[string]bool{"is_disabled": true}}
 	if n.Kind == KindInput {
