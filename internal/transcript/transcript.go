@@ -369,6 +369,24 @@ func Public(e Entry) (Entry, bool) {
 	return e, true
 }
 
+// ProjectRulesCustomType 是随消息送进对话的项目规矩（orbdrt/assets/oryn-orb.ts 的 RULES_TYPE）。恒为 `display:false`，
+// 公开页由 Public 清空。
+const ProjectRulesCustomType = "oryn-rules"
+
+// WithoutProjectRules 把规矩条目清成只剩类型的空壳（保留链）：主人导出的对话会拿给别人看，里面不能有他定的规矩。
+func WithoutProjectRules(e Entry) Entry {
+	if e.Type != "custom_message" {
+		return e
+	}
+	var p struct {
+		CustomType string `json:"customType"`
+	}
+	if json.Unmarshal(e.Payload, &p) == nil && p.CustomType == ProjectRulesCustomType {
+		e.Payload = json.RawMessage(`{"type":"custom_message"}`)
+	}
+	return e
+}
+
 // AgentCrashCustomType 是 orbd 在回合中途崩溃后写进会话的提示（orbdrt/crashmark.go 的 crashCustomType）。
 const AgentCrashCustomType = "oryn-agent-crash"
 

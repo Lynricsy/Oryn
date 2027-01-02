@@ -60,6 +60,7 @@ func (s *Service) registerOrbMethods(handle func(method string, fn orbs.RequestF
 	handle(string(apigen.MethodRepoList), s.onRepoList)
 	handle(string(apigen.MethodRepoAdd), s.onRepoAdd)
 	handle(string(apigen.MethodRefsList), s.onRefsList)
+	handle(string(apigen.MethodRulesGet), s.onRulesGet)
 }
 
 func ctlErr(code, msg string) *link.CtlError { return &link.CtlError{Code: code, Message: msg} }

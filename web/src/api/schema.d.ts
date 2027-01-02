@@ -1520,6 +1520,62 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{id}/rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 列出项目的规矩，含原话
+         * @description 只有主人能读：出处里有他的原话。全局助手、Bot 与协调者调不了这个接口。项目不存在 → 404 `not_found`。
+         */
+        get: operations["listProjectRules"];
+        put?: never;
+        /**
+         * 主人自己写一条规矩，马上生效
+         * @description 换行并成空格；去掉首尾空白后为空或超过 120 字、`topic` 超过 12 字、`scope = space` 却没给（或给了不存在的）`spaceId` → 400
+         *     `invalid_request`。生效中的合计超过 2000 字 → 409 `rules_full`，不会截短。项目不存在 → 404 `not_found`；
+         *     已归档 → 409 `project_archived`；这个项目已有 200 条（含停用、提议与不要的）→ 409 `rule_limit`。
+         */
+        post: operations["createProjectRule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/rules/{ruleId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectIdPath"];
+                ruleId: components["parameters"]["ProjectRuleIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * 删掉一条规矩，连同出处
+         * @description 项目或规矩不存在 → 404 `not_found`；项目已归档 → 409 `project_archived`。
+         */
+        delete: operations["deleteProjectRule"];
+        options?: never;
+        head?: never;
+        /**
+         * 改一条规矩，或让它生效、停用、不要
+         * @description `rev` 是看到的那一版，和现在的不同 → 409 `conflict`，什么都不改。`state` 可改成 `active`、`paused`、`declined`；`declined` 只用在
+         *     还没点过头的提议上。字数与上限同新建。正在跑的线程在下一条消息里收到变化，包括「这条不再算数」。
+         */
+        patch: operations["updateProjectRule"];
+        trace?: never;
+    };
     "/api/v1/projects/{id}/todos": {
         parameters: {
             query?: never;
@@ -12679,6 +12735,8 @@ export interface components {
         OrbId: string;
         /** @description `prj_<ulid>` */
         ProjectId: string;
+        /** @description `prl_<ulid>` */
+        ProjectRuleId: string;
         /** @description `ptd_<ulid>` */
         ProjectTodoId: string;
         /** @description `prov_<ulid>` */
@@ -21614,6 +21672,76 @@ export interface components {
             secrets: components["schemas"]["ChatSecret"][];
         };
         /**
+         * @description 管谁：整个项目、全局助手和它派的线程、某个 Space 和它派的线程
+         * @enum {string}
+         */
+        ProjectRuleScope: "project" | "assistant" | "space";
+        /**
+         * @description 提议、生效、停用、不要。只有 `active` 会带给线程
+         * @enum {string}
+         */
+        ProjectRuleState: "proposed" | "active" | "paused" | "declined";
+        /** @description 一条规矩从哪句话来 */
+        ProjectRuleSource: {
+            /**
+             * @description 主人在规矩页写的、他亲手发的消息、他在卡上选的、别人转述的
+             * @enum {string}
+             */
+            kind: "written" | "message" | "card" | "relay";
+            /** @description 原话 */
+            quote: string;
+            /** @description `kind = relay` 时是谁转述的 */
+            saidBy?: string;
+            threadId?: components["schemas"]["ThreadId"];
+            /** @description 消息条目或卡片的 id */
+            ref?: string;
+            saidAt?: components["schemas"]["TimestampMs"];
+            /** @description 控制面核对过，确实是主人说的或选的；转述的恒为假 */
+            verified: boolean;
+        };
+        ProjectRule: {
+            id: components["schemas"]["ProjectRuleId"];
+            /** @description 送给 agent 的那句话 */
+            text: string;
+            /** @description 什么时候用得上，例如「改界面时」；空串 = 一直 */
+            topic: string;
+            scope: components["schemas"]["ProjectRuleScope"];
+            spaceId?: components["schemas"]["SpaceId"];
+            state: components["schemas"]["ProjectRuleState"];
+            /**
+             * Format: int64
+             * @description 每改一次加一
+             */
+            rev: number;
+            sources: components["schemas"]["ProjectRuleSource"][];
+            createdAt: components["schemas"]["TimestampMs"];
+            updatedAt: components["schemas"]["TimestampMs"];
+        };
+        ProjectRuleList: {
+            /** @description 按记下的先后 */
+            rules: components["schemas"]["ProjectRule"][];
+            /** @description 生效中的合计多少字 */
+            chars: number;
+            /** @description 合计上限 */
+            maxChars: number;
+        };
+        ProjectRuleCreate: {
+            text: string;
+            topic?: string;
+            scope: components["schemas"]["ProjectRuleScope"];
+            spaceId?: components["schemas"]["SpaceId"];
+        };
+        /** @description 除 `rev` 外至少给一个字段；改 `scope` 时一并给 `spaceId`（只在 `space` 时） */
+        ProjectRulePatch: {
+            /** Format: int64 */
+            rev: number;
+            text?: string;
+            topic?: string;
+            scope?: components["schemas"]["ProjectRuleScope"];
+            spaceId?: components["schemas"]["SpaceId"];
+            state?: components["schemas"]["ProjectRuleState"];
+        };
+        /**
          * @description 谁添加的：`owner` 主人（网页 / 设备）、`assistant` 全局助手、`agent` orb 内线程的 agent（`oryn todo add`）或 Space 协调者（`sourceSpace`）
          * @enum {string}
          */
@@ -25092,6 +25220,8 @@ export interface components {
          *     只作用于调用方线程所属项目，runner 的 link 拒绝）。
          *     `linked.apply`（orynd→orbd 请求，M53，参数 `LinkCtlSetupRunParams`，结果 `LinkCtlLinkedApplyResult`；只在 hello 含 `linked-repos` 时发送）：
          *     按 `linkedRepos` 克隆关联仓库，不跑任何脚本、不改记住的 setup 参数。
+         *     `rules.get`（orbd→orynd 请求，由 Core 扩展在每条消息送达前经 `orbd.sock` / `runner.sock` 转来，参数 `LinkCtlRulesGetParams`，结果
+         *     `LinkCtlRulesGetResult`；只回规矩正文，不回原话）。
          *     `repo.list`、`repo.add`（orbd→orynd 请求，M53，由 orb 内 `oryn repo ls|add` 经 `orbd.sock` 转来，参数 `LinkCtlRepoListParams` /
          *     `LinkCtlRepoAddParams`，结果 `LinkCtlRepoListResult` / `LinkCtlRepoAddResult`；runner 与协调宿主的 link 拒绝）。
          *     `computer.start`、`computer.call`、`computer.cancel`、`computer.stop`（orynd→orbd 请求，M19，助手的电脑里的工具执行器：参数分别为
@@ -25112,7 +25242,7 @@ export interface components {
          *     文件交给控制面留底。控制面写入并读回核对之后才应答）。
          * @enum {string}
          */
-        LinkCtlMethod: "hello" | "entries.cursors" | "entries.append" | "entries.reset" | "entries.reset_done" | "agent.status" | "setup.log" | "metrics.sample" | "setup.run" | "resume.run" | "agent.start" | "agent.stop" | "entries.flush" | "blob.fetch" | "spotlight.read" | "fs.copyTree" | "fs.move" | "shutdown" | "setup.result" | "project.scripts.get" | "project.scripts.set" | "terminal.gap" | "services.state" | "portal.configure" | "desktop.state" | "profile.mode" | "thread.create" | "thread.send" | "thread.get" | "thread.pull" | "thread.list" | "refs.list" | "schedule.get" | "schedule.put" | "schedule.delete" | "schedule.enable" | "snapshot.prepare" | "worktree.add" | "worktree.remove" | "omphome.apply" | "library.sync" | "library.fetch" | "library.put" | "artifact.call" | "github.call" | "github.prepare.report" | "ssh.call" | "computer.start" | "computer.call" | "computer.cancel" | "computer.stop" | "computer.update" | "box.call" | "follow.add" | "todo.list" | "orb.resize" | "todo.add" | "todo.edit" | "todo.remove" | "todo.done" | "linked.apply" | "repo.list" | "repo.add" | "desktop.proxy" | "desktop.profile.list" | "desktop.profile.use" | "swap.probe" | "login.list" | "login.get" | "config.keep";
+        LinkCtlMethod: "hello" | "entries.cursors" | "entries.append" | "entries.reset" | "entries.reset_done" | "agent.status" | "setup.log" | "metrics.sample" | "setup.run" | "resume.run" | "agent.start" | "agent.stop" | "entries.flush" | "blob.fetch" | "spotlight.read" | "fs.copyTree" | "fs.move" | "shutdown" | "setup.result" | "project.scripts.get" | "project.scripts.set" | "terminal.gap" | "services.state" | "portal.configure" | "desktop.state" | "profile.mode" | "thread.create" | "thread.send" | "thread.get" | "thread.pull" | "thread.list" | "refs.list" | "rules.get" | "schedule.get" | "schedule.put" | "schedule.delete" | "schedule.enable" | "snapshot.prepare" | "worktree.add" | "worktree.remove" | "omphome.apply" | "library.sync" | "library.fetch" | "library.put" | "artifact.call" | "github.call" | "github.prepare.report" | "ssh.call" | "computer.start" | "computer.call" | "computer.cancel" | "computer.stop" | "computer.update" | "box.call" | "follow.add" | "todo.list" | "orb.resize" | "todo.add" | "todo.edit" | "todo.remove" | "todo.done" | "linked.apply" | "repo.list" | "repo.add" | "desktop.proxy" | "desktop.profile.list" | "desktop.profile.use" | "swap.probe" | "login.list" | "login.get" | "config.keep";
         LinkCtlRequest: {
             /**
              * Format: int64
@@ -26614,6 +26744,21 @@ export interface components {
             /** @description 线程在 Web 上的地址（`<public_url>/t/<id>`） */
             url: string;
         };
+        LinkCtlRulesGetParams: {
+            /** @description 调用方线程 */
+            threadId: components["schemas"]["ThreadId"];
+        };
+        LinkCtlRule: {
+            id: components["schemas"]["ProjectRuleId"];
+            /** Format: int64 */
+            rev: number;
+            text: string;
+            topic: string;
+        };
+        LinkCtlRulesGetResult: {
+            /** @description 这条线程现在该照做的全部规矩；没有时为空数组 */
+            rules: components["schemas"]["LinkCtlRule"][];
+        };
         /**
          * @description M51 orbd→orynd 请求：列出调用方线程可以在回复里引用的控制面对象（`oryn://<kind>/<id>`），由 Core 扩展命令 `list_refs`
          *     与 orb 内 `oryn refs` 发出；orbd.sock 与 runner.sock 都提供。每类至多 100 项。密钥只给 id 与 label，永不含值；
@@ -26768,6 +26913,7 @@ export interface components {
         RoomIdPath: string;
         AccessTokenIdPath: components["schemas"]["AccessTokenId"];
         ProjectIdPath: components["schemas"]["ProjectId"];
+        ProjectRuleIdPath: components["schemas"]["ProjectRuleId"];
         ProjectTodoIdPath: components["schemas"]["ProjectTodoId"];
         /** @description 事项 id（`wit_…`）或编号 */
         WorkItemRefPath: string;
@@ -29070,6 +29216,106 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listProjectRules: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 规矩与用量 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectRuleList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createProjectRule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectRuleCreate"];
+            };
+        };
+        responses: {
+            /** @description 新的规矩 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectRule"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteProjectRule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectIdPath"];
+                ruleId: components["parameters"]["ProjectRuleIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已删除 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    updateProjectRule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectIdPath"];
+                ruleId: components["parameters"]["ProjectRuleIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectRulePatch"];
+            };
+        };
+        responses: {
+            /** @description 改后的规矩 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectRule"];
+                };
             };
             default: components["responses"]["Error"];
         };

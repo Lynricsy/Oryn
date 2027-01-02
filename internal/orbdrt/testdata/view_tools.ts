@@ -83,9 +83,9 @@ function makePi() {
 	};
 	const prompt = async (ctx: Ctx, base: string[] = []) => {
 		const out = (await emit("before_agent_start", { type: "before_agent_start", systemPrompt: base }, ctx)) as {
-			systemPrompt: string[];
+			systemPrompt?: string[];
 		}[];
-		return out.map((r) => r.systemPrompt.join("\n")).join("\n");
+		return out.map((r) => (r.systemPrompt ?? []).join("\n")).join("\n");
 	};
 	// load 经 load_tools 加载工具组（与 agent 的调用同一条路径）
 	const loadGroups = (ctx: Ctx, groups: string[]) =>

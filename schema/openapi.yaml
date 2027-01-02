@@ -1778,6 +1778,88 @@ paths:
       responses:
         '204': { description: 已删除 }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/projects/{id}/rules:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectIdPath' }
+    get:
+      tags: [projects]
+      operationId: listProjectRules
+      summary: 列出项目的规矩，含原话
+      description: |
+        只有主人能读：出处里有他的原话。全局助手、Bot 与协调者调不了这个接口。项目不存在 → 404 `not_found`。
+      security:
+        - cookieAuth: []
+        - deviceBearer: []
+      responses:
+        '200':
+          description: 规矩与用量
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectRuleList' }
+        default: { $ref: '#/components/responses/Error' }
+    post:
+      tags: [projects]
+      operationId: createProjectRule
+      summary: 主人自己写一条规矩，马上生效
+      description: |
+        换行并成空格；去掉首尾空白后为空或超过 120 字、`topic` 超过 12 字、`scope = space` 却没给（或给了不存在的）`spaceId` → 400
+        `invalid_request`。生效中的合计超过 2000 字 → 409 `rules_full`，不会截短。项目不存在 → 404 `not_found`；
+        已归档 → 409 `project_archived`；这个项目已有 200 条（含停用、提议与不要的）→ 409 `rule_limit`。
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProjectRuleCreate' }
+      responses:
+        '201':
+          description: 新的规矩
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectRule' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/projects/{id}/rules/{ruleId}:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectIdPath' }
+      - { $ref: '#/components/parameters/ProjectRuleIdPath' }
+    patch:
+      tags: [projects]
+      operationId: updateProjectRule
+      summary: 改一条规矩，或让它生效、停用、不要
+      description: |
+        `rev` 是看到的那一版，和现在的不同 → 409 `conflict`，什么都不改。`state` 可改成 `active`、`paused`、`declined`；`declined` 只用在
+        还没点过头的提议上。字数与上限同新建。正在跑的线程在下一条消息里收到变化，包括「这条不再算数」。
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProjectRulePatch' }
+      responses:
+        '200':
+          description: 改后的规矩
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectRule' }
+        default: { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [projects]
+      operationId: deleteProjectRule
+      summary: 删掉一条规矩，连同出处
+      description: 项目或规矩不存在 → 404 `not_found`；项目已归档 → 409 `project_archived`。
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      responses:
+        '204': { description: 已删除 }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/projects/{id}/todos:
     parameters:
       - { $ref: '#/components/parameters/ProjectIdPath' }
@@ -14684,6 +14766,11 @@ components:
       in: path
       required: true
       schema: { $ref: '#/components/schemas/ProjectId' }
+    ProjectRuleIdPath:
+      name: ruleId
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/ProjectRuleId' }
     ProjectTodoIdPath:
       name: todoId
       in: path
@@ -15241,6 +15328,10 @@ components:
       type: string
       pattern: '^prj_[0-9A-Z]{26}$'
       description: '`prj_<ulid>`'
+    ProjectRuleId:
+      type: string
+      pattern: '^prl_[0-9A-Z]{26}$'
+      description: '`prl_<ulid>`'
     ProjectTodoId:
       type: string
       pattern: '^ptd_[0-9A-Z]{26}$'
@@ -27154,6 +27245,77 @@ components:
         secrets:
           type: array
           items: { $ref: '#/components/schemas/ChatSecret' }
+    ProjectRuleScope:
+      type: string
+      enum: [project, assistant, space]
+      x-enum-varnames: [ProjectRuleScopeProject, ProjectRuleScopeAssistant, ProjectRuleScopeSpace]
+      description: 管谁：整个项目、全局助手和它派的线程、某个 Space 和它派的线程
+    ProjectRuleState:
+      type: string
+      enum: [proposed, active, paused, declined]
+      x-enum-varnames: [ProjectRuleStateProposed, ProjectRuleStateActive, ProjectRuleStatePaused, ProjectRuleStateDeclined]
+      description: 提议、生效、停用、不要。只有 `active` 会带给线程
+    ProjectRuleSource:
+      type: object
+      description: 一条规矩从哪句话来
+      required: [kind, quote, verified]
+      properties:
+        kind:
+          type: string
+          enum: [written, message, card, relay]
+          x-enum-varnames: [ProjectRuleSourceWritten, ProjectRuleSourceMessage, ProjectRuleSourceCard, ProjectRuleSourceRelay]
+          description: 主人在规矩页写的、他亲手发的消息、他在卡上选的、别人转述的
+        quote: { type: string, description: 原话 }
+        saidBy: { type: string, description: '`kind = relay` 时是谁转述的' }
+        threadId: { $ref: '#/components/schemas/ThreadId' }
+        ref: { type: string, description: 消息条目或卡片的 id }
+        saidAt: { $ref: '#/components/schemas/TimestampMs' }
+        verified: { type: boolean, description: 控制面核对过，确实是主人说的或选的；转述的恒为假 }
+    ProjectRule:
+      type: object
+      required: [id, text, topic, scope, state, rev, sources, createdAt, updatedAt]
+      properties:
+        id: { $ref: '#/components/schemas/ProjectRuleId' }
+        text: { type: string, description: 送给 agent 的那句话 }
+        topic: { type: string, description: 什么时候用得上，例如「改界面时」；空串 = 一直 }
+        scope: { $ref: '#/components/schemas/ProjectRuleScope' }
+        spaceId: { $ref: '#/components/schemas/SpaceId' }
+        state: { $ref: '#/components/schemas/ProjectRuleState' }
+        rev: { type: integer, format: int64, description: 每改一次加一 }
+        sources:
+          type: array
+          items: { $ref: '#/components/schemas/ProjectRuleSource' }
+        createdAt: { $ref: '#/components/schemas/TimestampMs' }
+        updatedAt: { $ref: '#/components/schemas/TimestampMs' }
+    ProjectRuleList:
+      type: object
+      required: [rules, chars, maxChars]
+      properties:
+        rules:
+          type: array
+          description: 按记下的先后
+          items: { $ref: '#/components/schemas/ProjectRule' }
+        chars: { type: integer, description: 生效中的合计多少字 }
+        maxChars: { type: integer, description: 合计上限 }
+    ProjectRuleCreate:
+      type: object
+      required: [text, scope]
+      properties:
+        text: { type: string, minLength: 1, maxLength: 120 }
+        topic: { type: string, maxLength: 12 }
+        scope: { $ref: '#/components/schemas/ProjectRuleScope' }
+        spaceId: { $ref: '#/components/schemas/SpaceId' }
+    ProjectRulePatch:
+      type: object
+      required: [rev]
+      description: 除 `rev` 外至少给一个字段；改 `scope` 时一并给 `spaceId`（只在 `space` 时）
+      properties:
+        rev: { type: integer, format: int64 }
+        text: { type: string, minLength: 1, maxLength: 120 }
+        topic: { type: string, maxLength: 12 }
+        scope: { $ref: '#/components/schemas/ProjectRuleScope' }
+        spaceId: { $ref: '#/components/schemas/SpaceId' }
+        state: { $ref: '#/components/schemas/ProjectRuleState' }
     ProjectTodoOrigin:
       type: string
       description: 谁添加的：`owner` 主人（网页 / 设备）、`assistant` 全局助手、`agent` orb 内线程的 agent（`oryn todo add`）或 Space 协调者（`sourceSpace`）
@@ -31383,6 +31545,8 @@ components:
         只作用于调用方线程所属项目，runner 的 link 拒绝）。
         `linked.apply`（orynd→orbd 请求，M53，参数 `LinkCtlSetupRunParams`，结果 `LinkCtlLinkedApplyResult`；只在 hello 含 `linked-repos` 时发送）：
         按 `linkedRepos` 克隆关联仓库，不跑任何脚本、不改记住的 setup 参数。
+        `rules.get`（orbd→orynd 请求，由 Core 扩展在每条消息送达前经 `orbd.sock` / `runner.sock` 转来，参数 `LinkCtlRulesGetParams`，结果
+        `LinkCtlRulesGetResult`；只回规矩正文，不回原话）。
         `repo.list`、`repo.add`（orbd→orynd 请求，M53，由 orb 内 `oryn repo ls|add` 经 `orbd.sock` 转来，参数 `LinkCtlRepoListParams` /
         `LinkCtlRepoAddParams`，结果 `LinkCtlRepoListResult` / `LinkCtlRepoAddResult`；runner 与协调宿主的 link 拒绝）。
         `computer.start`、`computer.call`、`computer.cancel`、`computer.stop`（orynd→orbd 请求，M19，助手的电脑里的工具执行器：参数分别为
@@ -31434,6 +31598,7 @@ components:
         - thread.pull
         - thread.list
         - refs.list
+        - rules.get
         - schedule.get
         - schedule.put
         - schedule.delete
@@ -31505,6 +31670,7 @@ components:
         - MethodThreadPull
         - MethodThreadList
         - MethodRefsList
+        - MethodRulesGet
         - MethodScheduleGet
         - MethodSchedulePut
         - MethodScheduleDelete
@@ -33543,6 +33709,30 @@ components:
         url:
           type: string
           description: 线程在 Web 上的地址（`<public_url>/t/<id>`）
+    LinkCtlRulesGetParams:
+      type: object
+      required: [threadId]
+      properties:
+        threadId:
+          allOf:
+            - $ref: '#/components/schemas/ThreadId'
+          description: 调用方线程
+    LinkCtlRule:
+      type: object
+      required: [id, rev, text, topic]
+      properties:
+        id: { $ref: '#/components/schemas/ProjectRuleId' }
+        rev: { type: integer, format: int64 }
+        text: { type: string }
+        topic: { type: string }
+    LinkCtlRulesGetResult:
+      type: object
+      required: [rules]
+      properties:
+        rules:
+          type: array
+          description: 这条线程现在该照做的全部规矩；没有时为空数组
+          items: { $ref: '#/components/schemas/LinkCtlRule' }
     LinkCtlRefsListParams:
       type: object
       description: |

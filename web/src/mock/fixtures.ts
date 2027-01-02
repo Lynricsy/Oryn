@@ -15,6 +15,7 @@ import { CHART_SHA, DEMO_SHA } from "./embeds";
 export const NOW = Date.now();
 const MIN = 60_000;
 const HOUR = 60 * MIN;
+const DAY = 24 * HOUR;
 
 export const SESSION_FILE =
 	"2026-11-12T10-00-00-000Z_0193a1b2-0000-7000-8000-000000000001.jsonl";
@@ -1025,6 +1026,66 @@ export const ownerQuestions: Schemas["OwnerQuestion"][] = [
 		expiresAt: NOW + 7 * 24 * HOUR,
 	},
 ];
+
+/** 项目规矩，按项目 id：主人写的一条、只管全局助手派的一条、停用的一条。 */
+export const projectRules: Record<string, Schemas["ProjectRule"][]> = {
+	[projects[0]?.id ?? ""]: [
+		{
+			id: "prl_01JCZ0000000000000000RL001",
+			text: "发版、部署，先问我。",
+			topic: "",
+			scope: "project",
+			state: "active",
+			rev: 1,
+			sources: [
+				{
+					kind: "written",
+					quote: "发版、部署，先问我。",
+					saidAt: NOW - 5 * DAY,
+					verified: false,
+				},
+			],
+			createdAt: NOW - 5 * DAY,
+			updatedAt: NOW - 5 * DAY,
+		},
+		{
+			id: "prl_01JCZ0000000000000000RL002",
+			text: "CI 全过就合并，不用再问。",
+			topic: "合并 PR 时",
+			scope: "assistant",
+			state: "active",
+			rev: 1,
+			sources: [
+				{
+					kind: "written",
+					quote: "CI 全过就合并，不用再问。",
+					saidAt: NOW - 4 * DAY,
+					verified: false,
+				},
+			],
+			createdAt: NOW - 4 * DAY,
+			updatedAt: NOW - 4 * DAY,
+		},
+		{
+			id: "prl_01JCZ0000000000000000RL003",
+			text: "新用例要证明撤掉修复会红。",
+			topic: "写测试时",
+			scope: "project",
+			state: "paused",
+			rev: 2,
+			sources: [
+				{
+					kind: "written",
+					quote: "新用例要证明撤掉修复会红。",
+					saidAt: NOW - 3 * DAY,
+					verified: false,
+				},
+			],
+			createdAt: NOW - 3 * DAY,
+			updatedAt: NOW - 2 * DAY,
+		},
+	],
+};
 
 /**
  * 项目待办，按项目 id：Oryn 一条普通未完成、一条未完成且由主线程承接、一条被 Space 协调者改过文字、一条由协调者登记、

@@ -80,6 +80,7 @@ func (s *Service) Export(ctx context.Context, id string, after int64, p apigen.E
 		if doc != nil && e.Type != "message" {
 			return nil
 		}
+		e = transcript.WithoutProjectRules(e)
 		// 工具的 details、参数和被节选掉的结果也要检查，不能只看可见正文。
 		scan.Scanned++
 		if !scan.Truncated {

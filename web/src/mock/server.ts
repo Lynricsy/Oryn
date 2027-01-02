@@ -140,6 +140,7 @@ import { MockPatrol } from "./patrol";
 import { MockPayments } from "./payments";
 import { previewSamples } from "./preview-files";
 import { MockProjectLinks } from "./project-links";
+import { MockProjectRules } from "./project-rules";
 import { MockProjectTodos } from "./project-todos";
 import { MockProviderLogins } from "./provider-logins";
 import { buildMockProvidersOverview } from "./providers-overview";
@@ -1292,6 +1293,8 @@ export class MockServer {
 		projects: () => this.projects,
 		threads: this.threads,
 	});
+	/** 项目规矩。 */
+	readonly projectRules = new MockProjectRules(() => this.projects);
 	/** 项目关联（M53）：两端项目各推一条 `project_links.changed`。 */
 	readonly projectLinks = new MockProjectLinks({
 		changed: (projectId) =>
@@ -3480,6 +3483,8 @@ export class MockServer {
 		if (resultRes) return resultRes;
 		const todosRes = await this.projectTodos.handle(p, m, body);
 		if (todosRes) return todosRes;
+		const rulesRes = await this.projectRules.handle(p, m, body);
+		if (rulesRes) return rulesRes;
 		const linksRes = await this.projectLinks.handle(p, m, body);
 		if (linksRes) return linksRes;
 		const repoRes = await this.repo.handle(req, p, m, url);

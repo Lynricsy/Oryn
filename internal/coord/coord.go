@@ -34,6 +34,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/link"
 	"github.com/Lynricsy/Oryn/internal/orbs"
 	"github.com/Lynricsy/Oryn/internal/refs"
+	"github.com/Lynricsy/Oryn/internal/rules"
 	"github.com/Lynricsy/Oryn/internal/schedule"
 	"github.com/Lynricsy/Oryn/internal/search"
 	"github.com/Lynricsy/Oryn/internal/store"
@@ -179,6 +180,8 @@ type Service struct {
 	topics   Topics
 	// todos 是项目待办（SetTodos 设置）；nil 时 orb 内 todo.* 与协调者的待办工具不可用。
 	todos Todos
+	// rules 是项目规矩（SetRules 设置）；nil 时 orb 内 rules.get 不可用。
+	rules *rules.Service
 	// todoDone 记各协调对话本回合完成的待办条数（spacetodos.go）。
 	todoDone turnTodoDone
 	// bots 是 M41 的 Bot 服务（SetBots 设置）；nil 时自管理工具不可用。

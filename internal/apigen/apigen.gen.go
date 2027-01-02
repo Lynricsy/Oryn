@@ -3393,6 +3393,7 @@ const (
 	MethodRepoAdd             LinkCtlMethod = "repo.add"
 	MethodRepoList            LinkCtlMethod = "repo.list"
 	MethodResumeRun           LinkCtlMethod = "resume.run"
+	MethodRulesGet            LinkCtlMethod = "rules.get"
 	MethodSSHCall             LinkCtlMethod = "ssh.call"
 	MethodScheduleDelete      LinkCtlMethod = "schedule.delete"
 	MethodScheduleEnable      LinkCtlMethod = "schedule.enable"
@@ -3511,6 +3512,8 @@ func (e LinkCtlMethod) Valid() bool {
 	case MethodRepoList:
 		return true
 	case MethodResumeRun:
+		return true
+	case MethodRulesGet:
 		return true
 	case MethodSSHCall:
 		return true
@@ -6014,6 +6017,75 @@ func (e ProjectRepoTreeEntryType) Valid() bool {
 	case RepoEntrySubmodule:
 		return true
 	case RepoEntrySymlink:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ProjectRuleScope.
+const (
+	ProjectRuleScopeAssistant ProjectRuleScope = "assistant"
+	ProjectRuleScopeProject   ProjectRuleScope = "project"
+	ProjectRuleScopeSpace     ProjectRuleScope = "space"
+)
+
+// Valid indicates whether the value is a known member of the ProjectRuleScope enum.
+func (e ProjectRuleScope) Valid() bool {
+	switch e {
+	case ProjectRuleScopeAssistant:
+		return true
+	case ProjectRuleScopeProject:
+		return true
+	case ProjectRuleScopeSpace:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ProjectRuleSourceKind.
+const (
+	ProjectRuleSourceCard    ProjectRuleSourceKind = "card"
+	ProjectRuleSourceMessage ProjectRuleSourceKind = "message"
+	ProjectRuleSourceRelay   ProjectRuleSourceKind = "relay"
+	ProjectRuleSourceWritten ProjectRuleSourceKind = "written"
+)
+
+// Valid indicates whether the value is a known member of the ProjectRuleSourceKind enum.
+func (e ProjectRuleSourceKind) Valid() bool {
+	switch e {
+	case ProjectRuleSourceCard:
+		return true
+	case ProjectRuleSourceMessage:
+		return true
+	case ProjectRuleSourceRelay:
+		return true
+	case ProjectRuleSourceWritten:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ProjectRuleState.
+const (
+	ProjectRuleStateActive   ProjectRuleState = "active"
+	ProjectRuleStateDeclined ProjectRuleState = "declined"
+	ProjectRuleStatePaused   ProjectRuleState = "paused"
+	ProjectRuleStateProposed ProjectRuleState = "proposed"
+)
+
+// Valid indicates whether the value is a known member of the ProjectRuleState enum.
+func (e ProjectRuleState) Valid() bool {
+	switch e {
+	case ProjectRuleStateActive:
+		return true
+	case ProjectRuleStateDeclined:
+		return true
+	case ProjectRuleStatePaused:
+		return true
+	case ProjectRuleStateProposed:
 		return true
 	default:
 		return false
@@ -17275,6 +17347,8 @@ type LinkCtlLoginListResult struct {
 // 只作用于调用方线程所属项目，runner 的 link 拒绝）。
 // `linked.apply`（orynd→orbd 请求，M53，参数 `LinkCtlSetupRunParams`，结果 `LinkCtlLinkedApplyResult`；只在 hello 含 `linked-repos` 时发送）：
 // 按 `linkedRepos` 克隆关联仓库，不跑任何脚本、不改记住的 setup 参数。
+// `rules.get`（orbd→orynd 请求，由 Core 扩展在每条消息送达前经 `orbd.sock` / `runner.sock` 转来，参数 `LinkCtlRulesGetParams`，结果
+// `LinkCtlRulesGetResult`；只回规矩正文，不回原话）。
 // `repo.list`、`repo.add`（orbd→orynd 请求，M53，由 orb 内 `oryn repo ls|add` 经 `orbd.sock` 转来，参数 `LinkCtlRepoListParams` /
 // `LinkCtlRepoAddParams`，结果 `LinkCtlRepoListResult` / `LinkCtlRepoAddResult`；runner 与协调宿主的 link 拒绝）。
 // `computer.start`、`computer.call`、`computer.cancel`、`computer.stop`（orynd→orbd 请求，M19，助手的电脑里的工具执行器：参数分别为
@@ -17333,6 +17407,8 @@ type LinkCtlNotification struct {
 	// 只作用于调用方线程所属项目，runner 的 link 拒绝）。
 	// `linked.apply`（orynd→orbd 请求，M53，参数 `LinkCtlSetupRunParams`，结果 `LinkCtlLinkedApplyResult`；只在 hello 含 `linked-repos` 时发送）：
 	// 按 `linkedRepos` 克隆关联仓库，不跑任何脚本、不改记住的 setup 参数。
+	// `rules.get`（orbd→orynd 请求，由 Core 扩展在每条消息送达前经 `orbd.sock` / `runner.sock` 转来，参数 `LinkCtlRulesGetParams`，结果
+	// `LinkCtlRulesGetResult`；只回规矩正文，不回原话）。
 	// `repo.list`、`repo.add`（orbd→orynd 请求，M53，由 orb 内 `oryn repo ls|add` 经 `orbd.sock` 转来，参数 `LinkCtlRepoListParams` /
 	// `LinkCtlRepoAddParams`，结果 `LinkCtlRepoListResult` / `LinkCtlRepoAddResult`；runner 与协调宿主的 link 拒绝）。
 	// `computer.start`、`computer.call`、`computer.cancel`、`computer.stop`（orynd→orbd 请求，M19，助手的电脑里的工具执行器：参数分别为
@@ -17687,6 +17763,8 @@ type LinkCtlRequest struct {
 	// 只作用于调用方线程所属项目，runner 的 link 拒绝）。
 	// `linked.apply`（orynd→orbd 请求，M53，参数 `LinkCtlSetupRunParams`，结果 `LinkCtlLinkedApplyResult`；只在 hello 含 `linked-repos` 时发送）：
 	// 按 `linkedRepos` 克隆关联仓库，不跑任何脚本、不改记住的 setup 参数。
+	// `rules.get`（orbd→orynd 请求，由 Core 扩展在每条消息送达前经 `orbd.sock` / `runner.sock` 转来，参数 `LinkCtlRulesGetParams`，结果
+	// `LinkCtlRulesGetResult`；只回规矩正文，不回原话）。
 	// `repo.list`、`repo.add`（orbd→orynd 请求，M53，由 orb 内 `oryn repo ls|add` 经 `orbd.sock` 转来，参数 `LinkCtlRepoListParams` /
 	// `LinkCtlRepoAddParams`，结果 `LinkCtlRepoListResult` / `LinkCtlRepoAddResult`；runner 与协调宿主的 link 拒绝）。
 	// `computer.start`、`computer.call`、`computer.cancel`、`computer.stop`（orynd→orbd 请求，M19，助手的电脑里的工具执行器：参数分别为
@@ -17725,6 +17803,27 @@ type LinkCtlResumeRunParams = LinkCtlSetupRunParams
 
 // LinkCtlResumeRunResult defines model for LinkCtlResumeRunResult.
 type LinkCtlResumeRunResult = LinkCtlSetupRunResult
+
+// LinkCtlRule defines model for LinkCtlRule.
+type LinkCtlRule struct {
+	// ID `prl_<ulid>`
+	ID    ProjectRuleID `json:"id"`
+	Rev   int64         `json:"rev"`
+	Text  string        `json:"text"`
+	Topic string        `json:"topic"`
+}
+
+// LinkCtlRulesGetParams defines model for LinkCtlRulesGetParams.
+type LinkCtlRulesGetParams struct {
+	// ThreadID 调用方线程
+	ThreadID ThreadID `json:"threadId"`
+}
+
+// LinkCtlRulesGetResult defines model for LinkCtlRulesGetResult.
+type LinkCtlRulesGetResult struct {
+	// Rules 这条线程现在该照做的全部规矩；没有时为空数组
+	Rules []LinkCtlRule `json:"rules"`
+}
 
 // LinkCtlScheduleEnableParams `schedule.enable`（M9）：暂停 / 恢复调用方线程的线程内定时；结果 `LinkCtlScheduleResult`
 type LinkCtlScheduleEnableParams struct {
@@ -22863,6 +22962,114 @@ type ProjectRepoTreeEntry struct {
 
 // ProjectRepoTreeEntryType defines model for ProjectRepoTreeEntry.Type.
 type ProjectRepoTreeEntryType string
+
+// ProjectRule defines model for ProjectRule.
+type ProjectRule struct {
+	// CreatedAt UTC 毫秒时间戳
+	CreatedAt TimestampMs `json:"createdAt"`
+
+	// ID `prl_<ulid>`
+	ID ProjectRuleID `json:"id"`
+
+	// Rev 每改一次加一
+	Rev int64 `json:"rev"`
+
+	// Scope 管谁：整个项目、全局助手和它派的线程、某个 Space 和它派的线程
+	Scope   ProjectRuleScope    `json:"scope"`
+	Sources []ProjectRuleSource `json:"sources"`
+
+	// SpaceID `spc_<ulid>`（M9）
+	SpaceID *SpaceID `json:"spaceId,omitempty"`
+
+	// State 提议、生效、停用、不要。只有 `active` 会带给线程
+	State ProjectRuleState `json:"state"`
+
+	// Text 送给 agent 的那句话
+	Text string `json:"text"`
+
+	// Topic 什么时候用得上，例如「改界面时」；空串 = 一直
+	Topic string `json:"topic"`
+
+	// UpdatedAt UTC 毫秒时间戳
+	UpdatedAt TimestampMs `json:"updatedAt"`
+}
+
+// ProjectRuleCreate defines model for ProjectRuleCreate.
+type ProjectRuleCreate struct {
+	// Scope 管谁：整个项目、全局助手和它派的线程、某个 Space 和它派的线程
+	Scope ProjectRuleScope `json:"scope"`
+
+	// SpaceID `spc_<ulid>`（M9）
+	SpaceID *SpaceID `json:"spaceId,omitempty"`
+	Text    string   `json:"text"`
+	Topic   *string  `json:"topic,omitempty"`
+}
+
+// ProjectRuleID `prl_<ulid>`
+type ProjectRuleID = string
+
+// ProjectRuleList defines model for ProjectRuleList.
+type ProjectRuleList struct {
+	// Chars 生效中的合计多少字
+	Chars int `json:"chars"`
+
+	// MaxChars 合计上限
+	MaxChars int `json:"maxChars"`
+
+	// Rules 按记下的先后
+	Rules []ProjectRule `json:"rules"`
+}
+
+// ProjectRulePatch 除 `rev` 外至少给一个字段；改 `scope` 时一并给 `spaceId`（只在 `space` 时）
+type ProjectRulePatch struct {
+	Rev int64 `json:"rev"`
+
+	// Scope 管谁：整个项目、全局助手和它派的线程、某个 Space 和它派的线程
+	Scope *ProjectRuleScope `json:"scope,omitempty"`
+
+	// SpaceID `spc_<ulid>`（M9）
+	SpaceID *SpaceID `json:"spaceId,omitempty"`
+
+	// State 提议、生效、停用、不要。只有 `active` 会带给线程
+	State *ProjectRuleState `json:"state,omitempty"`
+	Text  *string           `json:"text,omitempty"`
+	Topic *string           `json:"topic,omitempty"`
+}
+
+// ProjectRuleScope 管谁：整个项目、全局助手和它派的线程、某个 Space 和它派的线程
+type ProjectRuleScope string
+
+// ProjectRuleSource 一条规矩从哪句话来
+type ProjectRuleSource struct {
+	// Kind 主人在规矩页写的、他亲手发的消息、他在卡上选的、别人转述的
+	Kind ProjectRuleSourceKind `json:"kind"`
+
+	// Quote 原话
+	Quote string `json:"quote"`
+
+	// Ref 消息条目或卡片的 id
+	Ref *string `json:"ref,omitempty"`
+
+	// SaidAt UTC 毫秒时间戳
+	SaidAt *TimestampMs `json:"saidAt,omitempty"`
+
+	// SaidBy `kind = relay` 时是谁转述的
+	SaidBy *string `json:"saidBy,omitempty"`
+
+	// ThreadID `T-<uuidv7>`
+	//
+	// Example: T-01932f6e-8d1a-7c3b-9f2e-0123456789ab
+	ThreadID *ThreadID `json:"threadId,omitempty"`
+
+	// Verified 控制面核对过，确实是主人说的或选的；转述的恒为假
+	Verified bool `json:"verified"`
+}
+
+// ProjectRuleSourceKind 主人在规矩页写的、他亲手发的消息、他在卡上选的、别人转述的
+type ProjectRuleSourceKind string
+
+// ProjectRuleState 提议、生效、停用、不要。只有 `active` 会带给线程
+type ProjectRuleState string
 
 // ProjectSecret defines model for ProjectSecret.
 type ProjectSecret struct {
@@ -29369,6 +29576,9 @@ type PortalPortPath = int
 // ProjectIDPath `prj_<ulid>`
 type ProjectIDPath = ProjectID
 
+// ProjectRuleIDPath `prl_<ulid>`
+type ProjectRuleIDPath = ProjectRuleID
+
 // ProjectTodoIDPath `ptd_<ulid>`
 type ProjectTodoIDPath = ProjectTodoID
 
@@ -31649,6 +31859,12 @@ type PutProjectLinkJSONRequestBody = PutProjectLinkRequest
 
 // StartProjectRepoCleanupJSONRequestBody defines body for StartProjectRepoCleanup for application/json ContentType.
 type StartProjectRepoCleanupJSONRequestBody = ProjectRepoCleanupInput
+
+// CreateProjectRuleJSONRequestBody defines body for CreateProjectRule for application/json ContentType.
+type CreateProjectRuleJSONRequestBody = ProjectRuleCreate
+
+// UpdateProjectRuleJSONRequestBody defines body for UpdateProjectRule for application/json ContentType.
+type UpdateProjectRuleJSONRequestBody = ProjectRulePatch
 
 // PutProjectSecretJSONRequestBody defines body for PutProjectSecret for application/json ContentType.
 type PutProjectSecretJSONRequestBody = ProjectSecretPut
@@ -36869,6 +37085,18 @@ type ServerInterface interface {
 	// GetProjectRepoTree 项目仓库镜像在某个 ref 下的目录或文件（M24）
 	// (GET /api/v1/projects/{id}/repo/tree)
 	GetProjectRepoTree(w http.ResponseWriter, r *http.Request, id ProjectIDPath, params GetProjectRepoTreeParams)
+	// ListProjectRules 列出项目的规矩，含原话
+	// (GET /api/v1/projects/{id}/rules)
+	ListProjectRules(w http.ResponseWriter, r *http.Request, id ProjectIDPath)
+	// CreateProjectRule 主人自己写一条规矩，马上生效
+	// (POST /api/v1/projects/{id}/rules)
+	CreateProjectRule(w http.ResponseWriter, r *http.Request, id ProjectIDPath)
+	// DeleteProjectRule 删掉一条规矩，连同出处
+	// (DELETE /api/v1/projects/{id}/rules/{ruleId})
+	DeleteProjectRule(w http.ResponseWriter, r *http.Request, id ProjectIDPath, ruleID ProjectRuleIDPath)
+	// UpdateProjectRule 改一条规矩，或让它生效、停用、不要
+	// (PATCH /api/v1/projects/{id}/rules/{ruleId})
+	UpdateProjectRule(w http.ResponseWriter, r *http.Request, id ProjectIDPath, ruleID ProjectRuleIDPath)
 	// SearchProjectFiles 在项目镜像的指定提交中搜索文本，不克隆或更新镜像
 	// (GET /api/v1/projects/{id}/search)
 	SearchProjectFiles(w http.ResponseWriter, r *http.Request, id ProjectIDPath, params SearchProjectFilesParams)
@@ -40418,6 +40646,30 @@ func (_ Unimplemented) ListProjectRepoTags(w http.ResponseWriter, r *http.Reques
 // GetProjectRepoTree 项目仓库镜像在某个 ref 下的目录或文件（M24）
 // (GET /api/v1/projects/{id}/repo/tree)
 func (_ Unimplemented) GetProjectRepoTree(w http.ResponseWriter, r *http.Request, id ProjectIDPath, params GetProjectRepoTreeParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListProjectRules 列出项目的规矩，含原话
+// (GET /api/v1/projects/{id}/rules)
+func (_ Unimplemented) ListProjectRules(w http.ResponseWriter, r *http.Request, id ProjectIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// CreateProjectRule 主人自己写一条规矩，马上生效
+// (POST /api/v1/projects/{id}/rules)
+func (_ Unimplemented) CreateProjectRule(w http.ResponseWriter, r *http.Request, id ProjectIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// DeleteProjectRule 删掉一条规矩，连同出处
+// (DELETE /api/v1/projects/{id}/rules/{ruleId})
+func (_ Unimplemented) DeleteProjectRule(w http.ResponseWriter, r *http.Request, id ProjectIDPath, ruleID ProjectRuleIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// UpdateProjectRule 改一条规矩，或让它生效、停用、不要
+// (PATCH /api/v1/projects/{id}/rules/{ruleId})
+func (_ Unimplemented) UpdateProjectRule(w http.ResponseWriter, r *http.Request, id ProjectIDPath, ruleID ProjectRuleIDPath) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -56092,6 +56344,128 @@ func (siw *ServerInterfaceWrapper) GetProjectRepoTree(w http.ResponseWriter, r *
 	handler.ServeHTTP(w, r)
 }
 
+// ListProjectRules operation middleware
+func (siw *ServerInterfaceWrapper) ListProjectRules(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ProjectIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListProjectRules(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateProjectRule operation middleware
+func (siw *ServerInterfaceWrapper) CreateProjectRule(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ProjectIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateProjectRule(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeleteProjectRule operation middleware
+func (siw *ServerInterfaceWrapper) DeleteProjectRule(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ProjectIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "ruleId" -------------
+	var ruleID ProjectRuleIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "ruleId", chi.URLParam(r, "ruleId"), &ruleID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "ruleId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteProjectRule(w, r, id, ruleID)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UpdateProjectRule operation middleware
+func (siw *ServerInterfaceWrapper) UpdateProjectRule(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ProjectIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "ruleId" -------------
+	var ruleID ProjectRuleIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "ruleId", chi.URLParam(r, "ruleId"), &ruleID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "ruleId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdateProjectRule(w, r, id, ruleID)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // SearchProjectFiles operation middleware
 func (siw *ServerInterfaceWrapper) SearchProjectFiles(w http.ResponseWriter, r *http.Request) {
 
@@ -64458,6 +64832,18 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Put(options.BaseURL+"/api/v1/projects/{id}/secrets/{name}", wrapper.PutProjectSecret)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/projects/{id}/rules", wrapper.ListProjectRules)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/projects/{id}/rules", wrapper.CreateProjectRule)
+	})
+	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/api/v1/projects/{id}/rules/{ruleId}", wrapper.DeleteProjectRule)
+	})
+	r.Group(func(r chi.Router) {
+		r.Patch(options.BaseURL+"/api/v1/projects/{id}/rules/{ruleId}", wrapper.UpdateProjectRule)
 	})
 	r.Group(func(r chi.Router) {
 		r.Delete(options.BaseURL+"/api/v1/projects/{id}/todos", wrapper.ClearDoneProjectTodos)

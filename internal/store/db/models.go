@@ -1822,6 +1822,45 @@ type ProjectRepo struct {
 	UpdatedAt     int64   `json:"updatedAt"`
 }
 
+type ProjectRule struct {
+	ID         string  `json:"id"`
+	ProjectID  string  `json:"projectId"`
+	Text       string  `json:"text"`
+	Topic      string  `json:"topic"`
+	Scope      string  `json:"scope"`
+	SpaceID    *string `json:"spaceId"`
+	State      string  `json:"state"`
+	Rev        int64   `json:"rev"`
+	Phrases    string  `json:"phrases"`
+	ProposedBy *string `json:"proposedBy"`
+	CreatedAt  int64   `json:"createdAt"`
+	UpdatedAt  int64   `json:"updatedAt"`
+	DecidedAt  *int64  `json:"decidedAt"`
+}
+
+type ProjectRuleDispatch struct {
+	ThreadID  string  `json:"threadId"`
+	EntryID   string  `json:"entryId"`
+	ProjectID string  `json:"projectId"`
+	FromKind  string  `json:"fromKind"`
+	FromSpace *string `json:"fromSpace"`
+	Hits      string  `json:"hits"`
+	SentAt    int64   `json:"sentAt"`
+}
+
+type ProjectRuleSource struct {
+	ID        string  `json:"id"`
+	RuleID    string  `json:"ruleId"`
+	Kind      string  `json:"kind"`
+	Quote     string  `json:"quote"`
+	SaidBy    string  `json:"saidBy"`
+	ThreadID  *string `json:"threadId"`
+	Ref       string  `json:"ref"`
+	SaidAt    *int64  `json:"saidAt"`
+	Verified  int64   `json:"verified"`
+	CreatedAt int64   `json:"createdAt"`
+}
+
 type ProjectSnapshot struct {
 	ID           string  `json:"id"`
 	ProjectID    *string `json:"projectId"`
