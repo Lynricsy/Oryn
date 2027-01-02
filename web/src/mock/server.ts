@@ -3902,6 +3902,9 @@ export class MockServer {
 			for (const { threadId, id, revision } of items) {
 				const t = this.threads.get(threadId);
 				const r = t?.recovery;
+				// 和登录无关，只能在卡上亲自点「继续」的两种
+				const byHand =
+					r?.reason === "disabled" || r?.reason === "workspace_saved";
 				if (
 					!t ||
 					t.archivedAt ||
@@ -3913,7 +3916,7 @@ export class MockServer {
 					!(
 						r.reason === "login_ready" ||
 						(action === "continue" &&
-							(r.reason === "login_dismissed" || r.reason === "disabled"))
+							(r.reason === "login_dismissed" || byHand))
 					)
 				) {
 					results.push({
@@ -3937,19 +3940,15 @@ export class MockServer {
 									...r,
 									revision: revision + 1,
 									phase: "waiting",
-									reason:
-										r.reason === "disabled"
-											? "manual_continue"
-											: "login_continue",
+									reason: byHand ? "manual_continue" : "login_continue",
 									since: now,
 									checkAt: now,
-									resumeAt: r.reason === "disabled" ? now : undefined,
+									resumeAt: byHand ? now : undefined,
 									attempt: 0,
 									wakeAttempts: 0,
-									actions:
-										r.reason === "disabled"
-											? ["stop_waiting"]
-											: ["stop_waiting", "change_role"],
+									actions: byHand
+										? ["stop_waiting"]
+										: ["stop_waiting", "change_role"],
 								},
 				});
 				if (action === "continue") void this.launchRecovery(threadId);

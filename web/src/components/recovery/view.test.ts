@@ -126,6 +126,11 @@ describe("卡上写什么、放哪两个按钮", () => {
 			right: "continue",
 			tag: "自动接着做已关",
 		});
+		expect(stop("workspace_saved", ["continue", "change_role"])).toMatchObject({
+			left: "change_role",
+			right: "continue",
+			tag: "工作区已保存",
+		});
 	});
 
 	it("换过账号就不倒计时：时间是旧的", () => {

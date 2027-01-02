@@ -2510,6 +2510,7 @@
 			"queued": "Queued",
 			"switching": "Switching",
 			"disabled": "Auto-resume off",
+			"workspaceSaved": "Workspace saved",
 			"notSwitched": "Not switched",
 			"switched": "Switched",
 			"offline": "Env offline",

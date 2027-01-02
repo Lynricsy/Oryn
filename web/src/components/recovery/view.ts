@@ -250,6 +250,13 @@ function stopped(
 				title: t("recovery.title.signedIn"),
 				tag: t("recovery.tag.disabled"),
 			};
+		// 环境已释放，到点不自己还原；点「继续」才恢复并接着做
+		case "workspace_saved":
+			return {
+				...base,
+				title: t("recovery.title.signedIn"),
+				tag: t("recovery.tag.workspaceSaved"),
+			};
 		case "model_unavailable":
 			return {
 				...base,
@@ -361,8 +368,9 @@ export function blockedText(r: Recovery, t: TFunction): string | undefined {
 	switch (r.reason) {
 		case "login_ready":
 		case "login_dismissed":
-		// 关着开关时不知道额度还在不在、没换成时毛病不在额度：不拦着选
+		// 关着开关、环境收起来时不知道额度还在不在、没换成时毛病不在额度：不拦着选
 		case "disabled":
+		case "workspace_saved":
 		case "model_unavailable":
 		case "model_switch_failed":
 		case "model_start_failed":

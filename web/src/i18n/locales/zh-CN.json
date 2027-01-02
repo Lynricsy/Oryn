@@ -2510,6 +2510,7 @@
 			"queued": "排队",
 			"switching": "换角色中",
 			"disabled": "自动接着做已关",
+			"workspaceSaved": "工作区已保存",
 			"notSwitched": "没换成",
 			"switched": "换好了",
 			"offline": "环境没连上",
